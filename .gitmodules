@@ -68,3 +68,8 @@
 	url = git@github.com:andrakis/c4-SW.git
 	branch = c4
 	update = none
+[submodule "blood"]
+	path = games/blood
+	url = git@github.com:andrakis/c4-Blood.git
+	branch = c4
+	update = none

@@ -75,6 +75,12 @@ const RUNS = {
                  args: ['/v1', '/l1', '/s2', '/ns', '/nm', '-sum', '0', '-frames', '600', '-script'],
                  page: 'duke3d /v1 /l1 /s2 /ns /nm -sum 0 -frames 600 -script -show',
                  about: "test-duke3d's E1L1 script on the shareware GRP, 600 frames" },
+  // Blood (games/blood): the shareware's demo loop, on blood-host.c's virtual
+  // clock (-frames: a test), from a directory of its files with c4dos.dir
+  // and a BLOOD.CFG of no sound card (--data; c4cxx's blood-c4lc.sh makes one)
+  'blood': { image: 'blood.c4r', frame: 'Video_BlitPage', mem: 256, skip: 1, data: true,
+             args: ['-sum', '0', '-frames', '600'],
+             about: 'the shareware demo loop, 600 frames, with --data (a run directory)' },
   // Shadow Warrior's shareware has no demos: test-sw's script, played
   'sw': { image: 'sw.c4r', frame: 'sw_sum_frame', mem: 128, skip: 1,
           args: ['-level1', '-s2', '-nosound', '-sum', '0', '-frames', '600', '-script'],

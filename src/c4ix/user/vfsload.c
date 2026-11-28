@@ -24,7 +24,7 @@ enum {
     MAX_LINES   = 4000,
     MAX_VARS    = 32,
     MAX_WORDS   = 64,
-    MAX_ENTRIES = 300,
+    MAX_ENTRIES = 600,  // c4ix.vfs.txt with every game: 313 (Blood brought 27; 300 dropped others)
     MAX_SUBST   = 8,
     READ_CAP    = 262144,
     SUBST_SLOP  = 512,

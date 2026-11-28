@@ -1389,8 +1389,9 @@ static void call (Node *n)
 			return;
 		}
 	}
+	// gcc's builtins, and c4lc's own (__c4_opcode, __c4_info), are no one's to declare
 	if (opt_cplusplus && n->lhs->kind == ND_IDENT && !n->lhs->qual && !find_sym (n->lhs->tok) &&
-	    strncmp (n->lhs->tok->loc, "__builtin_", 10))
+	    strncmp (n->lhs->tok->loc, "__builtin_", 10) && strncmp (n->lhs->tok->loc, "__c4_", 5))
 		error_at (n->lhs->tok, "'%.*s' is not declared (C++ has no implicit declarations)", n->lhs->tok->len,
 		          n->lhs->tok->loc);
 	if (n->lhs->kind == ND_IDENT && !find_sym (n->lhs->tok)) {
@@ -1417,7 +1418,8 @@ static void call (Node *n)
 	else
 		n->ty = unqualified (f->base);
 	// gcc knows its builtins' types (__builtin_va_start's is void); c4cxx not
-	if (n->lhs->kind == ND_IDENT && !strncmp (n->lhs->tok->loc, "__builtin_", 10))
+	if (n->lhs->kind == ND_IDENT && (!strncmp (n->lhs->tok->loc, "__builtin_", 10) ||
+	                                  !strncmp (n->lhs->tok->loc, "__c4_", 5)))
 		n->unsure = 1;
 }
 

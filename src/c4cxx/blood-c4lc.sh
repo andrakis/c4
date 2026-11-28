@@ -215,6 +215,10 @@ check "C4DOS" $W/dos.out $OSF || exit 1
 rm -rf $W/disk && mkdir -p $W/disk
 for f in $(ls -A $IMG/disk); do ln -s $IMG/disk/$f $W/disk/$f; done
 rm $W/disk/c4ix.vfs.txt $W/disk/c4ix.sizes
+# the images' own Blood (games/blood's c4-images.sh) out of the way: the
+# links would otherwise stand for the test's files, and cp write through
+# them into the images
+rm -f $W/disk/c4ix-blood.c4r $W/disk/blood-*
 cp $W/c4ix-blood.c4r $W/disk/
 for f in $NAMES; do ln -s $(readlink -f $W/run/$f) $W/disk/blood-$f; done
 {
@@ -222,7 +226,14 @@ for f in $NAMES; do ln -s $(readlink -f $W/run/$f) $W/disk/blood-$f; done
 	# C4IX lists a directory newest entry first: the last in c4ix.vfs.txt
 	for f in $(echo $NAMES | tr ' ' '\n' | tac); do printf '\t\t\t\t%s: blood-%s\n' $f $f; done
 } > $W/vfs-blood.txt
-awk -v add=$W/vfs-blood.txt '/^\t\t\tduke3d\/:$/ && !done { while ((getline l < add) > 0) print l; done = 1 } { print } END { if (!done) exit 1 }' \
+# ... and the images' blood/ block, if they have one, left out
+awk -v add=$W/vfs-blood.txt '
+	skip && /^\t\t\t\t/ { next }
+	{ skip = 0 }
+	/^\t\t\tblood\/:$/ { skip = 1; next }
+	/^\t\t\tduke3d\/:$/ && !done { while ((getline l < add) > 0) print l; done = 1 }
+	{ print }
+	END { if (!done) exit 1 }' \
 	$IMG/disk/c4ix.vfs.txt > $W/disk/c4ix.vfs.txt || { echo "blood-c4lc: no /usr/games/duke3d in $IMG/disk/c4ix.vfs.txt to put Blood beside"; exit 1; }
 {
 	echo "$(stat -c %s $W/disk/c4ix-blood.c4r) c4ix-blood.c4r"

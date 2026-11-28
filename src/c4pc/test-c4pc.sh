@@ -349,6 +349,48 @@ n=$(( $(pre 3) - $(pre 2) ))
 [ "$(scr 2)" = 1 ] && [ "$(scr 3)" = 1 ] && [ $n -gt 20 ] && ok "Alt+Tab in the desktop: doom's screen again, and $n frames in the next 10 s" ||
   bad "Alt+Tab back to doom: screens $(scr 2) $(scr 3), $n frames in 10 s"
 grep -a -E "panic|illegal" $W/alttab.out | head -3
+# Blood (games/blood) from the desktop, as the ISO has it: blood typed into
+# the Terminal takes the whole display, on a screen of its own, and draws its
+# main menu over its demos; the keyboard works the menu (Up to QUIT, Enter,
+# Y to "Do you really want to quit?", then a key for the shareware's last
+# screens, the second of which goes by itself), after which the game has
+# ended and the desktop has its screen back; and the card played the game's
+# sounds and its music on the OPL. At 200 MHz, as a PC runs it, not
+# c4pc-host's 20, at which Blood loads for a minute of the machine's time.
+if tar -tf $W/disk.tar | grep -q 'c4ix-blood\.c4r$'; then
+  echo "  ---   Blood from the desktop"
+  cat > $W/blood-events.txt <<EV
+30000 type blood|
+60000 stats
+60100 shot $W/blood-menu.png
+61000 keydown 38 0 0
+61100 keyup 38 0 0
+64000 keydown 13 13 0
+64100 keyup 13 13 0
+67000 keydown 89 121 0
+67100 keyup 89 121 0
+70000 keydown 13 13 0
+70100 keyup 13 13 0
+90000 stats
+90100 quit
+EV
+  timeout 900 ./c4pc-host -s --mmu -hz 200 -m 256 --gui 1024x768 --events $W/blood-events.txt --wav $W/blood.wav \
+    --tar $W/disk.tar $W/kernel/c4ix32.c4r --desktop --no-top > $W/blood.out 2> $W/blood.err
+  at=( $(grep "^c4pc: at " $W/blood.err | awk '{ sub(",", "", $6); print $6 ":" $7 }') )
+  read bw bh blit bedge <<< "$(png_lit $W/blood-menu.png)"
+  [ "$(scr 0)" = 1 ] && [ "$(pre 0)" -gt 100 ] && [ "${blit:-0}" -ge 40 ] &&
+    ok "blood has the whole display and draws its menu ($(pre 0) frames, ${bw}x${bh}, $blit% lit)" ||
+    bad "blood on the whole display: screen $(scr 0), $(pre 0) frames, ${blit:-?}% lit ($W/blood-menu.png, $W/blood.err)"
+  [ "$(scr 1)" = 0 ] && ok "Blood's menu by the keyboard: Quit, Y and a key end it, and the desktop has its screen back" ||
+    bad "Blood's quit by the keyboard: screen $(scr 1) after it, not the desktop's ($W/blood.err)"
+  snd=( $(sed -n 's/^c4pc: sound: \([0-9]*\) OPL writes, \([0-9]*\) samples played.*/\1 \2/p' $W/blood.err) )
+  [ "${snd[0]:-0}" -gt 100 ] && [ "${snd[1]:-0}" -gt 100 ] &&
+    ok "Blood's music on the OPL and its sounds on the card (${snd[0]} OPL writes, ${snd[1]} samples)" ||
+    bad "Blood's sound: ${snd[0]:-0} OPL writes, ${snd[1]:-0} samples played"
+  grep -a -E "panic|illegal" $W/blood.out | head -3
+else
+  echo "  skip  Blood from the desktop (the disk has no c4ix-blood.c4r: games/blood and its data)"
+fi
 # The screen's modes (gui.c MODE; pc.c and screen.c on a PC, here --modes'
 # list taken as asked): the desktop starts in the screen's mode, Settings
 # lists them in a dropdown, and a size chosen and applied is the display's,

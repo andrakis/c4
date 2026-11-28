@@ -276,6 +276,7 @@ static const acc_fn acc_c4ix[] = {cx_crc32, cx_inflate};
 typedef struct { const char *name; int os; const acc_fn *ops; const int *n; } module;
 static const module MODS[] = {
 #if WB == 4                             /* the games: the 32-bit machine's */
+  {"blood", 0, acc_blood, &acc_blood_n},
   {"doom", 0, acc_doom, &acc_doom_n},
   {"duke3d", 0, acc_duke3d, &acc_duke3d_n},
   {"quake", 0, acc_quake, &acc_quake_n},

@@ -47,7 +47,7 @@ Its repository's branch `c4` carries, beside the game:
   sources it twice. The first time it links the game for C4IX and puts its
   data on the disk; the second, for the bare machine and C4DOS, on the
   games disk.
-- `c4/accel.mjs`, if it has one (Doom, Duke Nukem 3D, Quake, Rise of the
+- `c4/accel.mjs`, if it has one (Blood, Doom, Duke Nukem 3D, Quake, Rise of the
   Triad, Shadow Warrior, Super Blit Kart, Tyrian and Wolfenstein 3D have): its accelerators,
   its heaviest loops run by the page in JavaScript. `build-images.sh` lists
   the games that have one in `accel.json`, and libjs loads them

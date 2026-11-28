@@ -118,6 +118,22 @@ and 64-bit helpers (`pragmas.h`), called from them under c4lc; c4pc's are `src/c
 
 The translucent ones write last, as Duke's do. test-sw's `acceltest.c4r` holds each to its loop.
 
+**Blood** (`games/blood/c4/accel.mjs`, `c4/inc/c4accel.h`; `BA_*`), chocolate-blood's loops
+(`source/build/a_asm.c`, A.ASM in C), called from them under c4lc; c4pc's are
+`src/c4pc/games/blood.c`. Its 64-bit arithmetic is Shadow Warrior's ops 10 to 14 (`c4blood.h`):
+
+| op | macro | a_asm.c's | what it is |
+|---|---|---|---|
+| 0 | `blood_hline4` | `hlineasm4` | a floor's or ceiling's row, right to left; the coordinates a 64-bit pair stepped down with a borrow |
+| 1 | `blood_vline4` | `vlineasm4` | four walls' columns, packed in a 64-bit sum and a 16-bit one whose carry goes to another column; `vplce[]` after |
+| 2 | `blood_mvline4` | `mvlineasm4` | the masked four, texel 255 left out; its counters in `vplce[0]`'s low byte and `asm3`'s |
+| 3, 4 | `blood_vline1`, `blood_mvline1` | `vlineasm1`, `mvlineasm1` | one column, plain or masked; the coordinate after |
+
+A.ASM's ways are kept where SW's loops differ: a texel goes into its offset's low byte before the
+palette is read with the whole offset. test-blood's `acceltest.c4r` holds each to its loop, which
+it includes, on libjs and on c4pc-host. They took the demo loop from 13 to 45 frames a second at
+c4pc-host's `-hz 200`: in C the 64-bit steps were calls to c4lc's long long routines.
+
 **Duke Nukem 3D** (`games/duke3d/c4/accel.mjs`, `c4/c4accel.h`; `DA_*`):
 
 | op | macro | Duke's C | what it is |

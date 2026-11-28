@@ -287,13 +287,15 @@ PNG
   [ "${lit:-0}" -ge 30 ] && ok "the desktop's windowed $nm draws its window ($lit% of its middle lit)" ||
     bad "the desktop's windowed $nm: its window is black (${lit:-?}% lit; $W/win-$nm.png)"
 done
-# A PNG's size, how much of it is lit (pixels brighter than near-black,
-# every 8th each way) and how much of its right edge: "W H PERCENT EDGE"
+# png_lit FILE [CUTOFF]: a PNG's size, how much of it is lit (pixels whose
+# R+G+B is above CUTOFF, 90 unless given: brighter than near-black; every
+# 8th each way) and how much of its right edge: "W H PERCENT EDGE"
 png_lit () {
-  python3 - "$1" << 'PNG'
+  python3 - "$1" "${2:-90}" << 'PNG'
 import sys, zlib, struct
 d = open(sys.argv[1], "rb").read()
 w, h = struct.unpack(">II", d[16:24])
+cut = int(sys.argv[2])
 i, z = 8, b""
 while i < len(d):
     n, t = struct.unpack(">I4s", d[i:i + 8])
@@ -305,9 +307,9 @@ for y in range(0, h, 8):
     row = raw[y * (1 + w * 3) + 1:(y + 1) * (1 + w * 3)]
     for x in range(0, w, 8):
         tot += 1
-        if sum(row[x * 3:x * 3 + 3]) > 90: lit += 1
+        if sum(row[x * 3:x * 3 + 3]) > cut: lit += 1
     etot += 1
-    if sum(row[(w - 6) * 3:(w - 5) * 3]) > 90: edge += 1
+    if sum(row[(w - 6) * 3:(w - 5) * 3]) > cut: edge += 1
 print(w, h, lit * 100 // tot, edge * 100 // etot)
 PNG
 }
@@ -357,6 +359,9 @@ grep -a -E "panic|illegal" $W/alttab.out | head -3
 # ended and the desktop has its screen back; and the card played the game's
 # sounds and its music on the OPL. At 200 MHz, as a PC runs it, not
 # c4pc-host's 20, at which Blood loads for a minute of the machine's time.
+# "Lit" here is drawn, not black (R+G+B above 24): at speed its demo is
+# already playing behind the menu by the shot, in the dark reds of its
+# first level, a fifth of it above png_lit's usual cutoff.
 if tar -tf $W/disk.tar | grep -q 'c4ix-blood\.c4r$'; then
   echo "  ---   Blood from the desktop"
   cat > $W/blood-events.txt <<EV
@@ -377,7 +382,7 @@ EV
   timeout 900 ./c4pc-host -s --mmu -hz 200 -m 256 --gui 1024x768 --events $W/blood-events.txt --wav $W/blood.wav \
     --tar $W/disk.tar $W/kernel/c4ix32.c4r --desktop --no-top > $W/blood.out 2> $W/blood.err
   at=( $(grep "^c4pc: at " $W/blood.err | awk '{ sub(",", "", $6); print $6 ":" $7 }') )
-  read bw bh blit bedge <<< "$(png_lit $W/blood-menu.png)"
+  read bw bh blit bedge <<< "$(png_lit $W/blood-menu.png 24)"
   [ "$(scr 0)" = 1 ] && [ "$(pre 0)" -gt 100 ] && [ "${blit:-0}" -ge 40 ] &&
     ok "blood has the whole display and draws its menu ($(pre 0) frames, ${bw}x${bh}, $blit% lit)" ||
     bad "blood on the whole display: screen $(scr 0), $(pre 0) frames, ${blit:-?}% lit ($W/blood-menu.png, $W/blood.err)"

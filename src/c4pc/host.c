@@ -64,6 +64,11 @@ double plat_now_us(void) {
   clock_gettime(CLOCK_MONOTONIC, &ts);
   return (double)ts.tv_sec * 1e6 + ts.tv_nsec / 1000.0;
 }
+/* C4PC_FRAMES=FILE: each frame the guest shows (gui.c's frame hook, a
+ * present or a flip), the host's time in microseconds, a line each: the
+ * games' frame times as the display has them */
+static FILE *frames_log;
+static void log_frame(gui *g) { (void)g; fprintf(frames_log, "%.0f\n", plat_now_us()); }
 void plat_fatal(const char *msg) { fflush(stdout); fprintf(stderr, "%s\n", msg); exit(70); }
 
 static u8 outbuf[4096]; static u32 outn;
@@ -438,6 +443,11 @@ int main(int argc, char **argv) {
     m->dv->wall = 1; m->dv->wall_base = plat_now_ms();
   }
   if (gw > 0 && gh > 0) m->gui = gui_new(m, gw, gh);
+  if (m->gui && getenv("C4PC_FRAMES")) {
+    extern void (*gui_frame_hook)(gui *);
+    frames_log = fopen(getenv("C4PC_FRAMES"), "w");
+    if (frames_log) { setvbuf(frames_log, 0, _IOFBF, 1 << 16); gui_frame_hook = log_frame; }
+  }
   if (m->gui && modes) {
     static const int mw[] = { 640, 800, 1024, 1152, 1280, 1280, 1280, 1366, 1440, 1600, 1680, 1920, 1920 };
     static const int mh[] = { 480, 600, 768, 864, 720, 800, 1024, 768, 900, 1200, 1050, 1080, 1200 };

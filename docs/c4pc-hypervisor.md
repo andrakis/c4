@@ -37,6 +37,7 @@ are the plan.
 | 12 DISK, 14 CDROM | extents (A1 the table, A2 how many, A3 sectors); CDROM with none: VM 0's CD drive | VM 0 |
 | 15 SEND | bytes (A1, A2) typed at a guest's console | VM 0 |
 | 16 THUMB | a running guest's screen scaled to A2 x A3 (at most 640x480), a word a pixel at A1 | VM 0 |
+| 22 PLACE | running guest A0 onto the PC's processor A1 (0, or one of the pool's no guest of several CPUs has to itself), from its next slice; `vm place NAME K` | VM 0 |
 
 - **Every processor**: under `--hv` c4pc starts all the PC's processors.
   VM 0's CPUs have the first (`--cpus N`; 2 of 4 or more when it does
@@ -64,6 +65,21 @@ are the plan.
   (the serial line's, a line at a time, "vm1 NAME: ..."); no swap of the
   host's. Their accelerators hold their writes in their processor's
   place (accel.h acc_k), apart from VM 0's CPUs.
+- **Moving a guest** (2026-12-03, `vm place NAME K`, PLACE): a running
+  guest of one CPU, or of several taking turns, goes to processor K --
+  0, where it runs in turn with VM 0, or a pool processor no guest of
+  several CPUs has to itself -- from its next slice. A slice is one
+  processor's at a time (hv.c slice_take: `on`, the processor running
+  it, taken by compare-and-swap), so the old processor finishes the
+  slice it is in (4 ms at most) and the new one starts the next; its
+  accelerators' place (acc_k) is set at each slice's start, their holds
+  lasting one operation. A guest whose CPUs have processors of their
+  own stays put. Processor 0 runs a guest's slice without the device
+  lock, as the pool's do (it held it before, and every other machine's
+  devices waited out the slice). INFO's `processor`/`cpuproc0` follow;
+  VM 0's INFO counts `sliceswaited`, slices skipped because the guest
+  was still running elsewhere. `make test-c4pc-place` moves one seven
+  times, four while it pings another, and every reply comes.
 - **The device lock**: with a pool, what the machines share is one
   processor's at a time (engine.c eng_lock_fn, pc/ap.c pc_lock): every
   machine's device registers, rare opcodes (OPEN, READ, PRTF ...) and

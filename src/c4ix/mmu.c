@@ -768,13 +768,14 @@ static int mmu_mhigh(int n);
 static int mmu_still();
 static void mmu_unstill();
 static int mmu_rerun(struct urgn *r, int raw);
+static int mmu_shootdown(int d);
 
 // Off its owner's list, out of its space, back to the heap
 static void mmu_release(struct urgn *r) {
     struct urgn **pp;
     struct fchunk *own;
     int *ring;
-    int k;
+    int k, d;
     // out of the spaces it was lent to, which forget it before they next run
     k = 0;
     while (k < 2) {
@@ -787,7 +788,14 @@ static void mmu_release(struct urgn *r) {
         while (*pp && *pp != r) pp = &(*pp)->next;
         if (*pp) *pp = r->next;
         klock_drop(mmu_ulock);
-        if (r->kind != UR_SLAB) mmu_rmap(r, 0);
+        // out of its space, and out of every other CPU's translations of
+        // that space before its frames can be anyone else's: a CPU that
+        // ran it last (or runs it now, a thread of it) keeps them until
+        // flushed, and mmu_switch does not flush a space it finds loaded
+        // (tlbtest: a block freed on CPU 0 read on CPU 1, another task's
+        // data in it, 2026-12-03)
+        d = r->dir;
+        if (r->kind != UR_SLAB) { mmu_rmap(r, 0); if (d) mmu_shootdown(d); }
     }
     // a display ring the task never detached: the host would go on
     // writing events into memory that is someone else's now

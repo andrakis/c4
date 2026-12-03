@@ -11,6 +11,11 @@
 #   - a moved four times while it pings b twelve times: every reply comes
 #     (no slice lost or run twice: a guest's slice is one processor's at a
 #     time, hv.c slice_take)
+#   - the placement: c starts beside a (the pool full); attaching c gives
+#     it processor 2 alone (a moved off to 3); `vm place off`, then b
+#     attached: nothing moves; `vm place auto`, c stopped: a spread back
+#     onto the empty 2. Detached by Ctrl+Alt+Home on the PC's keyboard
+#     (QEMU's monitor): an attached guest takes the serial line's bytes
 # Needs c4pc.elf, c4pc.iso, .c4pc/kernel/c4ix32.c4r and .c4pc/disk.tar
 # (make c4pc.iso), and QEMU with KVM (~/opt/pctools: qemu-system-x86_64).
 #   QEMU=path    the emulator
@@ -27,14 +32,14 @@ for f in c4pc.elf c4pc.iso .c4pc/kernel/c4ix32.c4r .c4pc/disk.tar; do
 done
 if [ ! -x "$Q" ] || [ ! -w /dev/kvm ]; then echo "  skip  the moves in QEMU (no qemu-system-x86_64 with KVM)"; exit 0; fi
 accel="-accel kvm -cpu host"
-rm -f $W/hd.img $W/ser.sock $W/s.txt; truncate -s 512M $W/hd.img
+rm -f $W/hd.img $W/ser.sock $W/mon.sock $W/s.txt; truncate -s 512M $W/hd.img
 timeout 600 "$Q" $accel -smp 4 -m 2048 -machine pc,vmport=off -display none -no-reboot \
-  -serial unix:$W/ser.sock,server=on,wait=off \
+  -serial unix:$W/ser.sock,server=on,wait=off -monitor unix:$W/mon.sock,server=on,wait=off \
   -drive file=$W/hd.img,format=raw,if=ide,index=0 -drive file=c4pc.iso,media=cdrom,if=ide,index=2 \
   -kernel c4pc.elf -append "--hv --mmu --no-store --gui 1024x768 -- --no-top" \
   -initrd ".c4pc/kernel/c4ix32.c4r,.c4pc/disk.tar drive" 2> $W/qemu.err &
 q=$!
-QSER_T=60 python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep:2" \
+QSER_T=60 QSER_MON=$W/mon.sock python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep:2" \
   "send:mount cdrom\\n" "sleep:1" "send:mkfs hd0\\n" "sleep:2" "send:mkdir /vm\\n" "send:mount hd0 /vm\\n" "sleep:1" \
   "send:vm create a 0 0 c4ix-text\\n" "expect:vm up a starts it" "send:vm create b 0 0 c4ix-text\\n" "expect:vm up b starts it" \
   "send:vm up a\\n" "expect:vm1 a: c4ix-sh" "send:vm up b\\n" "expect:vm2 b: c4ix-sh" "sleep:1" \
@@ -53,6 +58,13 @@ QSER_T=60 python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep:
   "send:vm place a 0\\n" "sleep:1" "send:vm place a 3\\n" "sleep:1" "send:vm place a 0\\n" "sleep:1" "send:vm place a 2\\n" \
   "expect:vm1 a: 12 packets transmitted" \
   "send:vm send a echo a-after\\n" "expect:vm1 a: a-after" "send:vm send b echo b-after\\n" "expect:vm2 b: b-after" \
+  "send:vm create c 0 0 c4ix-text\\n" "expect:vm up c starts it" "send:vm up c\\n" "expect:vm3 c: c4ix-sh" "sleep:1" \
+  "send:vm attach c\\n" "expect:vm1 a moved from processor 2 to 3" "sleep:2" "mon:sendkey ctrl-alt-home" "sleep:2" \
+  "send:vm place off\\n" "expect:placement off: machines stay" \
+  "send:vm attach b\\n" "sleep:2" "mon:sendkey ctrl-alt-home" "sleep:2" \
+  "send:vm place auto\\n" "expect:placement auto" \
+  "send:vm stop c\\n" "expect:vm3 c halted" "expect:vm1 a moved from processor 3 to 2" \
+  "send:vm send a ping -c 3 b\\n" "expect:vm1 a: rtt min" \
   "send:vm info 0\\n" "expect:sliceswaited" "sleep:1" \
   "send:shutdown\\n" "sleep:30" > $W/qser.out
 st=$?
@@ -76,6 +88,13 @@ has "... and b" "vm2 b: b-too"
 has "twelve pings while it moved: every reply" "vm1 a: 12 packets transmitted, 12 received, 0% packet loss"
 has "a answers after the moves" "vm1 a: a-after"
 has "b answers after the moves" "vm2 b: b-after"
+grep -qaE "vm3 c started, [0-9]+ MB, on processor 2$" $L && ok "c started beside a, on 2 (the pool full)" || bad "c did not start on processor 2"
+has "attaching c gave it processor 2 alone: a moved off" "vm1 a moved from processor 2 to 3"
+has "placement off" "c4pc: hv: placement off: machines stay where they are"
+grep -qa "vm2 b moved" $L && bad "b moved, attached with the placement off" || ok "b attached with the placement off: nothing moved"
+has "placement auto again" "c4pc: hv: placement auto"
+[ "$(grep -ac "vm1 a moved from processor 3 to 2" $L)" -ge 2 ] && ok "c halted: a spread back onto the empty processor 2" || bad "a not spread back after c halted"
+[ "$(grep -ac "vm1 a: 3 packets transmitted, 3 received" $L)" -ge 2 ] && ok "a pings b after the placements" || bad "a's last ping"
 grep -aE "^sliceswaited" $L | tail -1 | sed 's/^/        VM 0 /'
 grep -aE "vm1 a: rtt min" $L | sed 's/^/        /'
 grep -aqE "panic|c4ix: task [0-9]+ .*(fault|killing)" $L && { bad "a panic or a fault:"; grep -aE "panic|fault|killing" $L | head -5; }

@@ -13,6 +13,9 @@
 //   vm place ID K                      a running machine onto the PC's processor K
 //                                      (0, or one of the machines' pool), from its
 //                                      next slice; one of several CPUs stays put
+//   vm place auto | off                the attached machine on a processor of its
+//                                      own and the others spread (the default),
+//                                      or every machine left where it is
 //   vm pause ID | resume ID            a running machine stopped where it is
 //                                      (its memory and screen kept, its clock
 //                                      stopped), and on again
@@ -535,7 +538,7 @@ static int mkswap(char *name, int mb) {
 static int usage() {
     ufprintf(STDERR, "usage: vm [new NAME KERNEL BOOT.tar MB [ARGS...] | disk ID IMAGE | cdrom ID ISO |\n");
     ufprintf(STDERR, "          start ID | stop ID [-f] | pause ID | resume ID | attach ID | detach | delete NAME [-y] |\n");
-    ufprintf(STDERR, "          info ID | send ID TEXT | place ID PROCESSOR |\n");
+    ufprintf(STDERR, "          info ID | send ID TEXT | place ID PROCESSOR | place auto|off |\n");
     ufprintf(STDERR, "          mkdisk FILE MB | create NAME MB DISK_MB [c4ix|c4ix-text|c4ke|c4dos|ISO] [cpus=N] [swap=MB] [autostart] |\n");
     ufprintf(STDERR, "          images | mkswap NAME MB | up NAME | autostart | log]\n");
     return 2;
@@ -596,6 +599,11 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc < 3) return usage();
+    if (!ustrcmp(cmd, "place") && argc == 3 && (!ustrcmp(argv[2], "auto") || !ustrcmp(argv[2], "off"))) {
+        hv(C_PLACE, 0, argv[2][0] == 'a', 0, 0);
+        uprintf("vm: placement %s\n", argv[2]);
+        return 0;
+    }
     if (!ustrcmp(cmd, "delete")) return delete(argv[2], argc > 3 && !ustrcmp(argv[3], "-y"));
     if ((id = find(argv[2])) < 0) { ufprintf(STDERR, "vm: no machine %s\n", argv[2]); return 1; }
     if (!ustrcmp(cmd, "disk") || !ustrcmp(cmd, "cdrom")) {

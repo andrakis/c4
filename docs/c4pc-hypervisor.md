@@ -37,7 +37,7 @@ are the plan.
 | 12 DISK, 14 CDROM | extents (A1 the table, A2 how many, A3 sectors); CDROM with none: VM 0's CD drive | VM 0 |
 | 15 SEND | bytes (A1, A2) typed at a guest's console | VM 0 |
 | 16 THUMB | a running guest's screen scaled to A2 x A3 (at most 640x480), a word a pixel at A1 | VM 0 |
-| 22 PLACE | running guest A0 onto the PC's processor A1 (0, or one of the pool's no guest of several CPUs has to itself), from its next slice; `vm place NAME K` | VM 0 |
+| 22 PLACE | running guest A0 onto the PC's processor A1 (0, or one of the pool's no guest of several CPUs has to itself), from its next slice; `vm place NAME K`. A0 0: the placement, A1 1 auto, 0 off (`vm place auto\|off`) | VM 0 |
 
 - **Every processor**: under `--hv` c4pc starts all the PC's processors.
   VM 0's CPUs have the first (`--cpus N`; 2 of 4 or more when it does
@@ -104,6 +104,20 @@ are the plan.
   processor to itself, not processor 0; whether VirtualBox or VMware,
   where processor 0 was seen to matter, say otherwise is still to be
   measured there.
+- **The placement** (2026-12-03, from those numbers; `vm place auto`,
+  the default, or `off`): the attached machine has a pool processor to
+  itself. Attaching one moves it to an empty pool processor if there is
+  one; else it keeps its own (or takes the quietest) and the others on it
+  move to the quietest of the rest (processor 0, in turn with VM 0, when
+  the pool has no other). At every attach, detach and halt the rest are
+  spread again: while a processor (0 counting VM 0 as one) has two more
+  machines than the quietest pool processor, one moves there. A machine
+  started meanwhile goes beside the attached one only if nothing else is
+  left (pick_cpu). Guests whose CPUs have processors of their own
+  (`claim`) are left alone, and so is everything with `vm place off`
+  (VM 0's INFO: `placement`). `make test-c4pc-place` checks it: c attached
+  beside a gets its processor alone, nothing moves with the placement
+  off, and a halt spreads the rest back.
 - **The device lock**: with a pool, what the machines share is one
   processor's at a time (engine.c eng_lock_fn, pc/ap.c pc_lock): every
   machine's device registers, rare opcodes (OPEN, READ, PRTF ...) and

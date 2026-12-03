@@ -202,12 +202,13 @@ static int guests_on(int k, int id) {
   for (int j = 1; j < HV_MAX; j++) if (j != id && vms[j].cpu == k && (vms[j].state == S_RUN || vms[j].state == S_PAUSE)) n++;
   return n;
 }
+static int excl = -1;                   /* the attached machine's processor, its own (place_attached), or -1 */
 static int pick_cpu(int id) {
   if (pool_hi <= pool_lo) return 0;
   int best = 0, bn = 1 << 30;
   for (int k = pool_lo; k < pool_hi; k++) {
     if (owner[k] && owner[k] != id) continue;
-    int n = guests_on(k, id);
+    int n = guests_on(k, id) + (k == excl ? 1000 : 0);     /* the attached machine's: only if nothing else is left */
     if (n < bn) { bn = n; best = k; }
   }
   return best;                          /* 0: every one is another's alone (hv_run, on 0) */
@@ -257,6 +258,75 @@ static int hv_move(int id, int k) {
   hv_out("c4pc: hv: vm"); outn(id); hv_out(" "); hv_out(v->name); hv_out(" moved from processor "); outn(was);
   hv_out(" to "); outn(k); hv_out("\n");
   return 0;
+}
+/* The placement (2026-12-03, docs/c4pc-hypervisor.md "Moving a guest"):
+ * the attached machine has a pool processor to itself -- measured in
+ * QEMU, its own processor gave a game the most frames, more than
+ * processor 0 (VM 0's loop, the screen and the mixing share that) and
+ * four times what a processor shared with a busy guest gave -- and the
+ * others are spread over the rest, again at each attach, detach, start
+ * and halt. `vm place off` (PLACE with A0 0) leaves them where they are */
+static int place_auto = 1;
+/* may guest J be moved by the placement: running or paused, one CPU or
+ * several taking turns, not the attached one */
+static int movable(int j) {
+  vm *v = &vms[j];
+  return (v->state == S_RUN || v->state == S_PAUSE) && !v->par && v->m && !v->fin && j != attached;
+}
+/* the pool processor, not K and not another's alone, with the fewest
+ * machines on it (the attached one's last), or 0 */
+static int quietest(int k) {
+  int best = 0, bn = 1 << 30;
+  for (int j = pool_lo; j < pool_hi; j++) {
+    if (j == k || owner[j]) continue;
+    int n = guests_on(j, 0) + (j == excl ? 1000 : 0);
+    if (n < bn) { bn = n; best = j; }
+  }
+  return best;
+}
+/* the others spread: while some processor (0 counting VM 0 as one) has
+ * two more than the quietest pool processor, one of its movable guests
+ * goes there. The attached machine's processor is left out */
+static void rebalance(void) {
+  if (!place_auto || pool_hi <= pool_lo) return;
+  for (int round = 0; round < 2 * HV_MAX; round++) {
+    int q = quietest(-1);
+    if (!q || q == excl) return;
+    int qn = guests_on(q, 0), from = -1, fn = 0;
+    for (int k = 0; k < pool_hi; k++) {
+      if (k && k < pool_lo) continue;                     /* VM 0's other CPUs' */
+      if (k == excl || (k && owner[k])) continue;
+      int n = guests_on(k, 0) + (k == 0 ? 1 : 0);
+      if (n > fn) { fn = n; from = k; }
+    }
+    if (from < 0 || fn - qn < 2) return;
+    int who = 0;
+    for (int j = 1; j < HV_MAX && !who; j++) if (vms[j].cpu == from && movable(j)) who = j;
+    if (!who || hv_move(who, q)) return;
+  }
+}
+/* guest ID attached: a pool processor of its own -- an empty one, or
+ * the one it is on (or the quietest) with the others moved off it */
+static void place_attached(int id) {
+  excl = -1;
+  if (!place_auto || pool_hi <= pool_lo) return;
+  vm *g = &vms[id];
+  if (id && !g->par && g->m) {
+    int k = g->cpu;
+    if (k < pool_lo || k >= pool_hi || guests_on(k, id)) {
+      int e = 0;
+      for (int j = pool_lo; j < pool_hi && !e; j++) if (!owner[j] && !guests_on(j, id)) e = j;
+      if (e) k = e;
+      else if (k < pool_lo || k >= pool_hi) k = pick_cpu(id);
+      if (k && k != g->cpu) hv_move(id, k);
+    }
+    if (k >= pool_lo && k < pool_hi) {
+      excl = k;
+      for (int j = 1; j < HV_MAX; j++)
+        if (j != id && vms[j].cpu == k && movable(j)) hv_move(j, quietest(k));
+    }
+  }
+  rebalance();
 }
 static int start(int id) {
   vm *v = &vms[id];
@@ -349,6 +419,7 @@ static void hv_attach_(int id) {
   if (id && (vms[id].state != S_RUN || !vms[id].m || !vms[id].m->gui)) return;
   if (attached == id) return;
   attached = id;
+  place_attached(id);
   machine *m = id ? vms[id].m : ctl;
   extern void screen_full(void);
   if (m->gui) gui_redraw_all(m->gui);
@@ -443,7 +514,7 @@ static i32 info(int id, u32 addr, u32 len) {
     else if (cm) { PUT("\ncpu0 "); NUM((uint64_t)cm->cycle); } }
   if (id && v->state == S_HALT) { PUT("\nstatus "); NUM((u32)v->status); }
   if (id) { PUT("\nmmu "); PUT(v->mmu == 1 || (!v->mmu && hv_mmu) ? "yes" : "no"); PUT("\ncpus "); NUM(v->cpus > 0 ? v->cpus : 1); }
-  else { PUT("\ncpus "); NUM(ctl->smp ? ctl->smp->n : 1); PUT("\nsliceswaited "); NUM(slices_waited); }
+  else { PUT("\ncpus "); NUM(ctl->smp ? ctl->smp->n : 1); PUT("\nsliceswaited "); NUM(slices_waited); PUT("\nplacement "); PUT(place_auto ? "auto" : "off"); }
   if (id && v->state == S_RUN) { PUT("\nscreen "); PUT(text_shown(v) ? "text" : "display"); }
   /* its network card (net.c): frames in and out, bytes in and out, dropped;
    * the address it was given (Machines' Network) */
@@ -567,7 +638,14 @@ static i32 command(machine *m, i32 c) {
     }
     case C_ATTACH: hv_attach(a[0]); return attached == a[0] ? 0 : -1;
     /* guest A0 onto processor A1 (hv_move) */
-    case C_PLACE: return hv_move(a[0], a[1]);
+    case C_PLACE:
+      if (a[0] == 0) {
+        place_auto = a[1] != 0;
+        hv_out(place_auto ? "c4pc: hv: placement auto: the attached machine on a processor of its own\n" : "c4pc: hv: placement off: machines stay where they are\n");
+        if (place_auto) place_attached(attached); else excl = -1;
+        return 0;
+      }
+      return hv_move(a[0], a[1]);
     case C_STATE: return a[0] >= 0 && a[0] < HV_MAX ? (a[0] ? vms[a[0]].state : S_RUN) : -1;
     case C_INFO: return info(a[0], (u32)a[1], (u32)a[2]);
     /* a running guest's screen scaled to A2 x A3, a word a pixel at A1 in
@@ -887,6 +965,7 @@ static int hv_run_(void) {
       }
       unclaim(id);
       release(v);
+      rebalance();
       /* 82, C4IX's restart (reboot; C4DOS's REBOOT, c4sh's reboot): it
        * starts again, unless VM 0 is shutting the machines down */
       if (v->status == 82 && !stopping) {

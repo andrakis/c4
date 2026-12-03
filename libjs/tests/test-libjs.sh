@@ -441,6 +441,17 @@ if echo "$out" | grep -a '^pthreadtest:' | cmp -s - src/c4ix/libc/tests/pthreadt
 else bad "pthreadtest: pthread.h, errno per thread, FILEs from four threads"
      echo "$out" | grep -a '^pthreadtest:' | diff - src/c4ix/libc/tests/pthreadtest.txt | head -10
      echo "  pstorm lines whole: $(echo "$out" | grep -ac -E '^pstorm [0-3] [0-9]+ xyz$') of 200"; fi
+
+# hload against httpd on loopback (docs/c4pc-network.md): two threads,
+# four connections kept alive (the requests' CR LF heads read to their
+# empty line, not to the client's end), then HEADs, a connection each
+out=$(printf 'httpd -d -q /bin\nhload -n 40 -c 4 -t 2 -q -k http://localhost/hello\nhload -n 20 -c 2 -t 2 -q -i http://localhost/hello\nexit\n' |
+      timeout 300 $LIBJS -m 64 -c 4000000000 -d $IMAGES/disk $IMAGES/c4ix32.c4r 2>/dev/null)
+h=$(echo "$out" | grep -a -E '^(Server Software|Document Length|Complete requests|Failed requests|Connections made|Keep-Alive requests):' | tr -s ' ' | tr '\n' '|')
+if [ "$h" = "Server Software: c4ix-httpd|Document Length: $(stat -c %s $IMAGES/disk/c4ix-hello.c4r) bytes|Complete requests: 40|Failed requests: 0|Connections made: 4|Keep-Alive requests: 36|Server Software: c4ix-httpd|Document Length: 0 bytes|Complete requests: 20|Failed requests: 0|Connections made: 20|" ]; then
+    ok "hload: httpd's answers on loopback, kept alive and not, from two threads"
+else bad "hload: httpd's answers on loopback, kept alive and not, from two threads"
+     echo "  $h"; fi
 }
 
 # The sound card (snd-device.js). Its AdLib, opl.js, is DOSBox's dbopl

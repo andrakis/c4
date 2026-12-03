@@ -12,17 +12,23 @@
 // something -- a connection to take, a request's bytes, room to send --
 // and each connection's socket does not wait (uaccept4's C4IX_O_NONBLOCK).
 // A directory is its index.html if it has one, else a list of it. A
-// connection is closed once its answer is sent, or after 10 s with
-// nothing (HTTP/1.0's Connection: close); NC at once, a 503 for more.
-// A request ends at its empty line, or at the client's end (FIN):
+// connection is closed once its answer is sent (Connection: close), or
+// after 10 s with nothing; NC at once, a 503 for more. A request ends at
+// its empty line, or at the client's end (FIN):
 // `echo "GET / HTTP/1.0" | nc host 80` is a request.
+//
+// Keep-alive: a request that asks for it (Connection: keep-alive, or
+// HTTP/1.1 without Connection: close) whose answer has a length is
+// answered with Connection: keep-alive, and its connection kept for the
+// next request; bytes after a request's head (a pipelined request) are
+// kept for it. A list of a directory has no length, so it closes.
 
 #include "c4ix_user.h"
 #include "c4ix_net.h"
 
 enum {
-    NC = 16, NPOLL = 17, RQ = 1024, OB = 2048, PATHMAX = 256, IDLE = 10000,
-    C_FREE = 0, C_READ = 1, C_SEND = 2,
+    NC = 63, NPOLL = 64, RQ = 1024, OB = 2048, PATHMAX = 256, IDLE = 10000,
+    C_FREE = 0, C_READ = 1, C_SEND = 2, CR = 13,
     O_NONBLOCK = 2048
 };
 
@@ -31,6 +37,9 @@ static int quiet;
 static int lfd;
 static int c_fd[NC], c_st[NC], c_rn[NC], c_ff[NC], c_dir[NC], c_di[NC], c_on[NC], c_oo[NC], c_last[NC], c_ip[NC];
 static int c_eof[NC];              // the answer's last bytes are in the buffer
+static int c_ka[NC];               // the connection is kept after this answer
+static int c_hend[NC];             // where the request's head ends in c_rq
+static int c_nans[NC];             // answers on this connection
 static char c_rq[NC * RQ];         // the request as it comes
 static char c_ob[NC * OB];         // what is to be sent
 static char c_path[NC * PATHMAX];  // a directory being listed
@@ -38,6 +47,13 @@ static int served;
 
 static char *cat(char *p, char *s) { while (*s) *p++ = *s++; *p = 0; return p; }
 static char *catn(char *p, int v) { char b[12]; return cat(p, uitoa(v, b)); }
+// cat for a head: each \n as HTTP's CR LF. c4lc's own escapes (without
+// -conforming) make '\r' a 10, as c4cc's did, so a CR is written as 13
+static char *hcat(char *p, char *s) {
+    while (*s) { if (*s == 10) *p++ = CR; *p++ = *s++; }
+    *p = 0;
+    return p;
+}
 
 static int ends(char *s, char *suf) {
     int a, b;
@@ -72,7 +88,7 @@ static int urlpath(char *s, char *out, int max) {
     int a, b, n;
     o = out; n = 0;
     if (*s != '/') return 0;
-    while (*s && *s != ' ' && *s != '?' && *s != '\r' && *s != '\n') {
+    while (*s && *s != ' ' && *s != '?' && *s != CR && *s != '\n') {
         if (n + 1 >= max) return 0;
         if (*s == '%' && (a = hexv(s[1])) >= 0 && (b = hexv(s[2])) >= 0) { *o++ = a * 16 + b; s = s + 3; }
         else *o++ = *s++;
@@ -100,10 +116,13 @@ static char *head(int k, int code, char *words, char *type, int len) {
     p = catn(p, code);
     p = cat(p, " ");
     p = cat(p, words);
-    p = cat(p, "\r\nServer: c4ix-httpd\r\nConnection: close\r\nContent-Type: ");
+    if (len < 0) c_ka[k] = 0;
+    p = hcat(p, "\nServer: c4ix-httpd\nConnection: ");
+    p = cat(p, c_ka[k] ? "keep-alive" : "close");
+    p = hcat(p, "\nContent-Type: ");
     p = cat(p, type);
-    if (len >= 0) { p = cat(p, "\r\nContent-Length: "); p = catn(p, len); }
-    p = cat(p, "\r\n\r\n");
+    if (len >= 0) { p = hcat(p, "\nContent-Length: "); p = catn(p, len); }
+    p = hcat(p, "\n\n");
     return p;
 }
 
@@ -139,23 +158,20 @@ static void answer(int k) {
     c_dir[k] = 0;
     body = 1;
     ++served;
+    ++c_nans[k];
     if (ustarts(r, "GET ")) { m = "GET"; r = r + 4; }
     else if (ustarts(r, "HEAD ")) { m = "HEAD"; r = r + 5; body = 0; }
-    else { fail(k, 501, "Not Implemented", 1); logline(k, "?", "-", 501); return; }
-    if (!urlpath(r, path, PATHMAX)) { fail(k, 400, "Bad Request", body); logline(k, m, "-", 400); return; }
+    else { c_ka[k] = 0; fail(k, 501, "Not Implemented", 1); logline(k, "?", "-", 501); return; }
+    if (!urlpath(r, path, PATHMAX)) { c_ka[k] = 0; fail(k, 400, "Bad Request", body); logline(k, m, "-", 400); return; }
     n = upathjoin(file, sizeof file, root, path + 1);
     if (n < 0 || ustat(file, st) < 0) { fail(k, 404, "Not Found", body); logline(k, m, path, 404); return; }
     if (st[0] == 1 && !ends(path, "/")) {
         // a directory named without its /: there, so that its links are its own
-        p = cat(c_ob + k * OB, "HTTP/1.0 301 Moved Permanently
-Server: c4ix-httpd
-Connection: close
-Location: ");
+        p = hcat(c_ob + k * OB, "HTTP/1.0 301 Moved Permanently\nServer: c4ix-httpd\nConnection: ");
+        p = cat(p, c_ka[k] ? "keep-alive" : "close");
+        p = hcat(p, "\nLocation: ");
         p = cat(p, path);
-        p = cat(p, "/
-Content-Length: 0
-
-");
+        p = hcat(p, "/\nContent-Length: 0\n\n");
         c_on[k] = p - (c_ob + k * OB);
         c_oo[k] = 0;
         c_eof[k] = 1;
@@ -195,6 +211,69 @@ Content-Length: 0
     logline(k, m, path, 200);
 }
 
+static int lower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
+
+// has the head H a line KEY (lower case, ':' included) whose value
+// begins VAL, case aside
+static int hdrval(char *h, char *key, char *val) {
+    char *p, *k, *q;
+    p = h;
+    while (*p) {
+        if (*p == '\n') {
+            q = p + 1; k = key;
+            while (*k && lower(*q) == *k) { ++q; ++k; }
+            if (!*k) {
+                while (*q == ' ' || *q == '\t') ++q;
+                k = val;
+                while (*k && lower(*q) == *k) { ++q; ++k; }
+                if (!*k) return 1;
+            }
+        }
+        ++p;
+    }
+    return 0;
+}
+
+// does the request R (its head END bytes) ask to keep its connection
+static int wantka(char *r, int end) {
+    int save, ka, i;
+    save = r[end];
+    r[end] = 0;
+    ka = hdrval(r, "connection:", "keep-alive");
+    if (!ka && !hdrval(r, "connection:", "close")) {
+        // HTTP/1.1 keeps it unless it says not to
+        i = 0;
+        while (r[i] && r[i] != '\n') ++i;
+        while (i > 0 && (r[i - 1] == CR || r[i - 1] == '\n')) --i;
+        ka = i >= 8 && !ustrncmp(r + i - 8, "HTTP/1.1", 8);
+    }
+    r[end] = save;
+    return ka;
+}
+
+static void scanreq(int k, int eof);
+
+// K's answer is all sent: its connection kept for the next request (and
+// what came after this one's head, a pipelined request, kept for it), or closed
+static void answered(int k) {
+    char *r;
+    int rest, i, h;
+    if (!c_ka[k]) { closeconn(k); return; }
+    if (c_ff[k] >= 0) uclose(c_ff[k]);
+    c_ff[k] = 0 - 1;
+    c_st[k] = C_READ;
+    c_dir[k] = 0; c_eof[k] = 0; c_on[k] = 0; c_oo[k] = 0;
+    r = c_rq + k * RQ;
+    h = c_hend[k];
+    rest = c_rn[k] - h;
+    if (rest < 0) rest = 0;
+    i = 0;
+    while (i < rest) { r[i] = r[h + i]; ++i; }
+    c_rn[k] = rest;
+    r[rest] = 0;
+    if (rest) scanreq(k, 0);
+}
+
 // K's buffer sent: more of its answer into it, or the end
 static void refill(int k) {
     char name[64], *b, *p, *dir;
@@ -202,10 +281,10 @@ static void refill(int k) {
     b = c_ob + k * OB;
     c_on[k] = 0;
     c_oo[k] = 0;
-    if (c_eof[k]) { closeconn(k); return; }
+    if (c_eof[k]) { answered(k); return; }
     if (c_ff[k] >= 0) {
         n = uread(c_ff[k], b, OB);
-        if (n <= 0) { closeconn(k); return; }
+        if (n <= 0) { answered(k); return; }
         c_on[k] = n;
         return;
     }
@@ -235,19 +314,19 @@ static void refill(int k) {
         c_on[k] = p - b;
         return;
     }
-    closeconn(k);
+    answered(k);
 }
 
 // a new connection: a slot for it, or a 503
 static void take() {
     int k, fd, ip, port;
-    char *p;
+    char *p, busy[96];
     if ((fd = uaccept4(lfd, &ip, &port, O_NONBLOCK)) < 0) return;
     k = 0;
     while (k < NC && c_st[k] != C_FREE) ++k;
     if (k == NC) {
-        p = "HTTP/1.0 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
-        write(fd, p, ustrlen(p));
+        p = hcat(busy, "HTTP/1.0 503 Service Unavailable\nConnection: close\nContent-Length: 0\n\n");
+        write(fd, busy, p - busy);
         uclose(fd);
         return;
     }
@@ -256,28 +335,49 @@ static void take() {
     c_rn[k] = 0;
     c_ff[k] = 0 - 1;
     c_ip[k] = ip;
+    c_ka[k] = 0;
+    c_eof[k] = 0;
+    c_hend[k] = 0;
+    c_nans[k] = 0;
     c_last[k] = __time();
+}
+
+// K's buffer holds a request's head, or the client's end (EOF) came: answered
+static void scanreq(int k, int eof) {
+    char *r;
+    int i, end;
+    r = c_rq + k * RQ;
+    // the empty line that ends the head: \r\n\r\n, or \n\n
+    end = 0 - 1;
+    i = 0;
+    while (end < 0 && i + 1 < c_rn[k]) {
+        if (r[i] == '\n') {
+            if (r[i + 1] == '\n') end = i + 2;
+            else if (r[i + 1] == CR && r[i + 2] == '\n') end = i + 3;
+        }
+        ++i;
+    }
+    if (end < 0 && !eof) {
+        if (c_rn[k] >= RQ - 1) { c_ka[k] = 0; fail(k, 413, "Request Too Large", 1); c_st[k] = C_SEND; }
+        return;
+    }
+    if (end < 0) end = c_rn[k];
+    c_hend[k] = end;
+    c_ka[k] = !eof && wantka(r, end);
+    answer(k);
 }
 
 // K's socket has bytes, or its end: the request's
 static void readreq(int k) {
     char *r;
-    int n, i, done;
+    int n;
     r = c_rq + k * RQ;
     n = uread(c_fd[k], r + c_rn[k], RQ - 1 - c_rn[k]);
     if (n < 0) return;                         // nothing after all
-    done = n == 0;
     if (n == 0 && c_rn[k] == 0) { closeconn(k); return; }
     c_rn[k] = c_rn[k] + n;
     r[c_rn[k]] = 0;
-    // the empty line that ends the head: \r\n\r\n, or \n\n
-    i = 0;
-    while (!done && i + 1 < c_rn[k]) {
-        if (r[i] == '\n' && (r[i + 1] == '\n' || (r[i + 1] == '\r' && r[i + 2] == '\n'))) done = 1;
-        ++i;
-    }
-    if (!done && c_rn[k] >= RQ - 1) { fail(k, 413, "Request Too Large", 1); c_st[k] = C_SEND; return; }
-    if (done) answer(k);
+    scanreq(k, n == 0);
 }
 
 // K's socket has room: what its buffer holds, as much as goes
@@ -288,7 +388,7 @@ static void sendsome(int k) {
     n = write(c_fd[k], c_ob + k * OB + c_oo[k], c_on[k] - c_oo[k]);
     if (n < 0) { closeconn(k); return; }
     c_oo[k] = c_oo[k] + n;
-    if (c_oo[k] >= c_on[k] && c_eof[k]) closeconn(k);
+    if (c_oo[k] >= c_on[k] && c_eof[k]) answered(k);
 }
 
 static void usage() {
@@ -364,7 +464,12 @@ int main(int argc, char **argv) {
             else if (c_st[k] == C_SEND && (ev & POLL_HUP)) closeconn(k);
             ++i;
         }
-        // -n: its answers given, and sent, it is done
+        // -n: its answers given, and sent, it is done; a kept connection
+        // with no request in it is not waited for
+        if (limit > 0 && served >= limit) {
+            k = 0;
+            while (k < NC) { if (c_st[k] == C_READ && c_rn[k] == 0 && c_nans[k] > 0) closeconn(k); ++k; }
+        }
         busy = 0; k = 0; while (k < NC) { if (c_st[k] != C_FREE) busy = 1; ++k; }
         if (limit > 0 && served >= limit && !busy) { uclose(lfd); return 0; }
         if (p[2] & POLL_IN) take();

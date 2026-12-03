@@ -298,7 +298,9 @@ the natural model. As built in M7c (`sched_vfork`, `sys_execve`):
   data, and gets a copy of the fd table, close-on-exec descriptors too.
   The parent is parked in `TS_VFORK` until the child execs or exits. Then
   the parent's vfork returns the child's id. The child's allocations are
-  the parent's, since libc's allocator lives in the data they share.
+  the parent's: the kernel's allocator follows vfparent to the parent's
+  heap (umem_alloc, task_ualloc), as it does for a thread's
+  (docs/c4ix-threads.md, which builds threads on this).
 - **Not the parent's stack, after all.** The plan was for the child to run
   on the parent's stack, below the `vfork` frame, as on a register
   machine. On this stack machine the caller F keeps its expression

@@ -8,7 +8,17 @@
 #include "sys.h"
 #include "libc.h"
 
+// errno: the first thread's, and the one programs built before threads
+// name; a thread's is a word of its block (libc.h's errno)
+#undef errno
 int errno;
+int *__c4ix_tb();
+int *__c4ix_errno() {
+    int *tb;
+    tb = __c4ix_tb();
+    return tb ? tb + 4 : &errno;
+}
+#define errno (*__c4ix_errno())
 
 static char *err_text[40];
 static int err_ready;

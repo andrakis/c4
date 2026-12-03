@@ -634,7 +634,7 @@ int ufprintf(int fd, char *fmt, ...) {
 // The program's first thread has none (its word is 0): it keeps the
 // globals, and a program that never makes a thread never reads the slot.
 enum { SYS_THREAD = 241, SYS_FUTEX = 268,
-       TB_VA = 0, TB_VP = 1, TB_FN = 2, TB_ARG = 3, TB_N = 4 };
+       TB_VA = 0, TB_VP = 1, TB_FN = 2, TB_ARG = 3, TB_ERRNO = 4, TB_N = 5 };
 
 // this thread's block, or 0 for the first thread's (the globals)
 static int *uthr_tb() { return uthr_slot ? (int *)*uthr_slot : 0; }
@@ -666,6 +666,7 @@ int uthread_create(int fn, int arg, int stack) {
     if (!(tb = (int *)malloc(TB_N * sizeof(int)))) return 0 - 1;
     if (!(tb[TB_VA] = (int)malloc(UVA_STACK * sizeof(int)))) { free((char *)tb); return 0 - 1; }
     tb[TB_VP] = 0;
+    tb[TB_ERRNO] = 0;
     tb[TB_FN] = fn;
     tb[TB_ARG] = arg;
     if (stack > 0) ustack(stack);
@@ -692,6 +693,11 @@ int uthread_join(int id, int *ret) {
 }
 
 int uthread_self() { return __c4ix_syscall(SYS_THREAD, 3, 0, 0); }
+
+// for libc (unix.c, stdio.c): this thread's block (0: the first thread),
+// and whether the program has made a thread yet
+int *__c4ix_tb() { return uthr_tb(); }
+int __c4ix_threads() { return uthr_slot != 0; }
 
 // A mutex is a word: 0 free, 1 held, 2 held with some waiting (Drepper's
 // "Futexes are tricky", mutex 2). Its waits are the kernel's (SYS_FUTEX):

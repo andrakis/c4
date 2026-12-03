@@ -86,6 +86,11 @@ for `ftell`).
 - `fseek` on a stream C4IX cannot seek (a pipe, the console, a host
   file) fails and keeps what it had read ahead.
 - No locales, wide characters, `setjmp`/`longjmp` or signal handlers.
+- Threads (`pthread.h`, libc4ix's: docs/c4ix-threads.md): each thread's
+  varargs and `errno` are its own (`fp.c` and `math.c` set the program's
+  for a range error), and a `FILE` is one thread's at a time (a lock in
+  each); `strtok`, `rand`, `localtime`, `getenv`/`setenv` and `atexit`
+  are the program's, as in POSIX.
 - `lseek` moves in RAM files only: a pipe, the console and a host file
   are `ESPIPE`.
 - The environment is what `execve` passed, or for a spawned task its

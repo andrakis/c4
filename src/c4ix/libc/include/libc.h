@@ -70,6 +70,9 @@ typedef int time_t;
 
 // ---- errno ----
 extern int errno;
+// each thread's own (docs/c4ix-threads.md): the first thread's is errno
+int *__c4ix_errno();
+#define errno (*__c4ix_errno())
 enum {
     EPERM = 1, ENOENT = 2, ESRCH = 3, EINTR = 4, EIO = 5, EBADF = 9, ECHILD = 10,
     EAGAIN = 11, ENOMEM = 12, EACCES = 13, EEXIST = 17, ENOTDIR = 20, EISDIR = 21,
@@ -228,6 +231,7 @@ typedef struct __c4ix_file {
     int pos;            // read: next byte; write: bytes waiting
     int len;            // read: bytes in buf
     int ungot;          // -1, or the byte ungetc gave back
+    int lk, lkown, lkdep;   // threads: the lock, whose (its block), how deep (stdio.c)
 } FILE;
 // __F_DIRTY: buf holds output not yet written, pos bytes of it. Otherwise it
 // holds what was read ahead, if anything: one or the other, for "r+" and the rest

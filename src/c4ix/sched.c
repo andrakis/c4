@@ -1193,6 +1193,9 @@ static void sched_trap(int interval, int trap, int param, int mode, int a, int b
     }
     // the stack an execve left, which its handler was standing on
     if (sched_stale_stack) { ufree(sched_stale_stack); sched_stale_stack = 0; }
+    // a thread's that took its program over by execve: its old leader's
+    // memory can go now (sys.c sys_exec_takeover)
+    if (sched_stale_leader) { --sched_stale_leader->nthreads; sched_stale_leader = 0; }
     // The stack guard. A task whose stack pointer is inside the guard,
     // or whose top guard word has been written, ran off the end of its
     // stack: kill it here, before what it wrote under the stack -- some

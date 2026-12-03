@@ -615,17 +615,81 @@ int sys_readdir(char *path, int index, char *name) {
 // parent's, so it is all copied, and the task renamed, before any of
 // that is freed. The old stack is the one this handler runs on, so it
 // goes at the next trap.
+// execve in a program with threads (docs/c4ix-threads.md): every thread
+// of leader L but KEEP ended, and released once off its CPU -- its stack
+// is in L's space, which the new image may replace. 1 when none is left,
+// 0 while one is still on a CPU.
+static int sys_threads_end(struct task *l, struct task *keep) {
+    struct task *w;
+    int busy, again;
+    busy = 0;
+    again = 1;
+    while (again) {
+        again = 0;
+        w = task_head;
+        while (w && !again) {
+            if (w != keep && (w->tflags & TF_THREAD) && w->vfparent == l) {
+                if (w->state != TS_ZOMBIE) {
+                    w->thread_alone = 1;          // ended alone: not taking the program with it
+                    task_zombify(w, 0);
+                    again = 1;
+                } else if (!task_busy(w)) {
+                    task_release(w);
+                    again = 1;
+                } else busy = 1;
+            }
+            if (!again) w = w->next;
+        }
+    }
+    return !busy;
+}
+
+// Thread T, execve'ing, takes its program over from leader L (Linux's
+// way): L's id, parent, descriptors and cwd become T's, T leaves the
+// group (the new image is in a space of its own, mmu_adopt), and L ends
+// with no parent, its memory kept until T's old stack in it is freed
+// (stale_leader, at this CPU's next trap).
+static void sys_exec_takeover(struct task *t, struct task *l) {
+    int id, k;
+    id = t->id; t->id = l->id; l->id = id;
+    t->parent = l->parent;
+    l->parent = 0 - 1;
+    k = 0;
+    while (k < FD_MAX) {
+        t->fds[k] = l->fds[k]; l->fds[k] = 0;
+        t->fdcloexec[k] = l->fdcloexec[k]; l->fdcloexec[k] = 0;
+        ++k;
+    }
+    t->fdtop = l->fdtop; l->fdtop = 0;
+    t->cwd = l->cwd;
+    TF_CLR(t, TF_THREAD);
+    t->vfparent = 0;
+    t->img_libs = 0; t->img_nlibs = 0;
+    t->thread_alone = 0;
+    sched_stale_leader = l;              // its nthreads still counts T, for the old stack
+    task_zombify(l, 0);
+}
+
 static int sys_execve(char *path, char **argv, char **envp) {
     struct c4r_image img;
     struct task *t;
     char *name;
     int argc, av, ad, ev, ed, ostack, ok, i;
+    struct task *l;
 
     t = sched_current();
     if (!t || !sched_in_trap() || t->privs != PRIV_USER) return -1;
-    // a threaded program's: its threads would be left in an image that
-    // goes (docs/c4ix-threads.md: end them first)
-    if ((t->tflags & TF_THREAD) || t->nthreads) return -1;
+    // a program with threads: the others end first, and are off their CPUs
+    // before the image they run goes (a millisecond's sleep at a time,
+    // the call run again)
+    l = (t->tflags & TF_THREAD) ? (struct task *)t->vfparent : t;
+    if (l->nthreads && !sys_threads_end(l, t)) {
+        t->ev_wait = 0;
+        t->ck_wake = __time() + 1;
+        task_state(t, TS_SLEEPING);
+        sys_restart = 1;
+        return 0;
+    }
     loader_uva = mmu_on;
     ok = c4r_load(path, &img);
     loader_uva = 0;
@@ -636,6 +700,8 @@ static int sys_execve(char *path, char **argv, char **envp) {
         c4r_unload(&img);
         return -1;
     }
+    // a thread's: the image loads, so the program is its now
+    if (t != l) sys_exec_takeover(t, l);
     // A vfork child's stack is its parent's choice for its children; any
     // other task keeps the size it has
     ostack = t->stack;

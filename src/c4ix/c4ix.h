@@ -1080,6 +1080,7 @@ struct cpu {
     int slice0;                // acct_in when the running task's slice began
     int reload;                // SYS_EXECVE: resume the running task from its forged frame
     int stale_stack;           // SYS_EXECVE: the old stack, freed at this CPU's next trap
+    struct task *stale_leader; // ... a thread's, in this leader's space, which waits for it (nthreads)
     struct task *prev;         // switched out here; its oncpu is cleared once this CPU is off its stack
     struct task *idle;         // this CPU's idle task
     int bkl_task;              // the running task holds the kernel lock (a kernel task)
@@ -1107,6 +1108,7 @@ int klock_drop_slow(int *lk);
 // at the next trap.
 #define sched_reload (cpu_self->reload)
 #define sched_stale_stack (cpu_self->stale_stack)
+#define sched_stale_leader (cpu_self->stale_leader)
 // The running task, and whether the trap handler is running (no
 // re-entry allowed). Read by every module on every syscall, so they are
 // macros rather than calls: -minline cannot inline across modules.

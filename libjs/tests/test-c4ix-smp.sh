@@ -154,4 +154,26 @@ if echo "$out" | sed -n '/^lseek: set/,/unixtest: done/p' | cmp -s - src/c4ix/li
 else bad "unixtest: vfork, execve, waitpid, lseek, fstat, links and truncate"
      echo "$out" | sed -n '/^lseek: set/,/unixtest: done/p' | diff - src/c4ix/libc/tests/unixtest.txt | head -10; fi
 
+# Threads (docs/c4ix-threads.md): threadtest's checks, printed by its first
+# thread after the others are joined, line by line as threadtest.txt has
+# them, and the 200 lines four threads print at once, every one whole.
+out=$(printf 'threadtest\nexit\n' | c4ix 2000000000)
+if echo "$out" | grep -a '^threadtest:' | cmp -s - src/c4ix/tests/threadtest.txt &&
+   [ "$(echo "$out" | grep -ac -E '^storm [0-3] [0-9]+ abcdefghij$')" = 200 ]; then
+    ok "threadtest: threads, a mutex, a condition, printf from four at once, group exit"
+else bad "threadtest: threads, a mutex, a condition, printf from four at once, group exit"
+     echo "$out" | grep -a '^threadtest:' | diff - src/c4ix/tests/threadtest.txt | head -10
+     echo "  storm lines whole: $(echo "$out" | grep -ac -E '^storm [0-3] [0-9]+ abcdefghij$') of 200"; fi
+
+# pthreads in libc: pthread.h's names, errno each thread's own, a FILE from
+# four threads at once (pthreadtest.txt), and the 200 lines four print at
+# once through printf, every one whole
+out=$(printf 'pthreadtest\nexit\n' | c4ix 2000000000)
+if echo "$out" | grep -a '^pthreadtest:' | cmp -s - src/c4ix/libc/tests/pthreadtest.txt &&
+   [ "$(echo "$out" | grep -ac -E '^pstorm [0-3] [0-9]+ xyz$')" = 200 ]; then
+    ok "pthreadtest: pthread.h, errno per thread, FILEs from four threads"
+else bad "pthreadtest: pthread.h, errno per thread, FILEs from four threads"
+     echo "$out" | grep -a '^pthreadtest:' | diff - src/c4ix/libc/tests/pthreadtest.txt | head -10
+     echo "  pstorm lines whole: $(echo "$out" | grep -ac -E '^pstorm [0-3] [0-9]+ xyz$') of 200"; fi
+
 if [ $fail = 0 ]; then echo "$TAG: OK"; else echo "$TAG: FAILURES"; exit 1; fi

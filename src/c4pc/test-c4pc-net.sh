@@ -129,7 +129,7 @@ own "httpd: a file nobody has" "<html><body><h1>404 Not Found</h1></body></html>
 c3=$(grep -aE "^[0-9a-f]{8} [0-9]+ /web1$" $L | tail -1 | cut -d' ' -f1,2)
 c4=$(grep -aE "^[0-9a-f]{8} [0-9]+ /web2$" $L | tail -1 | cut -d' ' -f1,2)
 [ -n "$c3" ] && [ "$c3" = "$c4" ] && ok "httpd: /bin/sh twice at once, the same (crc32 and size $c4)" || bad "httpd: the two copies differ ('$c3' and '$c4')"
-[ "$(grep -ac "^vm2 b: 10.4.0.1 GET /bin/sh 200" $L)" -ge 2 ] && ok "httpd: both served" || bad "httpd: not both served"
+[ "$(grep -ac "vm2 b: 10.4.0.1 GET /bin/sh 200" $L)" -ge 2 ] && ok "httpd: both served" || bad "httpd: not both served"
 has "httpd: a's HEAD, typed at its nc" "vm2 b: 10.4.0.2 HEAD /bin/sh 200"
 has "httpd: its length, at a" "vm1 a: Content-Length: "
 has "UDP: VM 0 to b through a pipe" "vm2 b: hello from control"

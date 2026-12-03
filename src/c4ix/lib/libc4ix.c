@@ -133,10 +133,25 @@ static int *uva_m_ptr;
 static int *uva_m_arg;
 static int  uva_m_n;
 
+static int *uthr_tb();
 int *__c4cc_make_va(int count) {
+    int *tb, *st, *m, *arg, n, vp;
     // &count is a fixed frame slot, so the call below cannot disturb
     // the argument walk that follows it.
     if (!uva_ready) libc4ix_ready();
+    // a thread's own: its block's stack and place in it (threads, below)
+    if ((tb = uthr_tb())) {
+        st = (int *)tb[0];
+        vp = tb[1];
+        n = count;
+        arg = &count + count;
+        if (vp < 0 || vp + count + 1 > UVA_STACK) vp = 0;
+        m = &st[vp];
+        st[vp] = count; ++vp;
+        while (n--) { st[vp] = *arg; ++vp; --arg; }
+        tb[1] = vp;
+        return m;
+    }
     uva_m_n   = count;
     uva_m_arg = &count + count;
     if (uva_vptr < 0 || uva_vptr + count + 1 > UVA_STACK) uva_vptr = 0;
@@ -151,6 +166,8 @@ int *__c4cc_make_va(int count) {
 }
 
 void __c4ix_uva_adj(int n) {
+    int *tb;
+    if ((tb = uthr_tb())) { tb[1] = tb[1] - n; if (tb[1] < 0) tb[1] = 0; return; }
     uva_vptr = uva_vptr - n;
     if (uva_vptr < 0) uva_vptr = 0;
 }
@@ -393,6 +410,10 @@ int uputs(char *s) {
 // task per image.
 enum { UFMT_BUF = 256 };
 static char ufmt_buf[UFMT_BUF];
+static int  uprint_lock;      // uformat's buffer, one thread's at a time (threads, below)
+static int *uthr_slot;
+void umutex_lock(int *m);
+void umutex_unlock(int *m);
 static int  ufmt_n;
 static int  ufmt_fd;
 
@@ -583,7 +604,9 @@ int uprintf(char *fmt, ...) {
 
     va_start(ap, fmt);
     walk = ap;
+    if (uthr_slot) umutex_lock(&uprint_lock);
     n = uformat(STDOUT, fmt, walk);
+    if (uthr_slot) umutex_unlock(&uprint_lock);
     va_end(ap);
     return n;
 }
@@ -595,10 +618,150 @@ int ufprintf(int fd, char *fmt, ...) {
 
     va_start(ap, fmt);
     walk = ap;
+    if (uthr_slot) umutex_lock(&uprint_lock);
     n = uformat(fd, fmt, walk);
+    if (uthr_slot) umutex_unlock(&uprint_lock);
     va_end(ap);
     return n;
 }
+
+// ---- threads (docs/c4ix-threads.md) ----
+//
+// A thread is a task in its program's memory (SYS_THREAD). Each has a
+// block of its own, which its TLS word points at and the TLS slot gives
+// back without a syscall (SYS_THREAD 6): its varargs stack, so that two
+// threads' printf calls gather their arguments apart, and what it runs.
+// The program's first thread has none (its word is 0): it keeps the
+// globals, and a program that never makes a thread never reads the slot.
+enum { SYS_THREAD = 241, SYS_FUTEX = 268,
+       TB_VA = 0, TB_VP = 1, TB_FN = 2, TB_ARG = 3, TB_N = 4 };
+
+// this thread's block, or 0 for the first thread's (the globals)
+static int *uthr_tb() { return uthr_slot ? (int *)*uthr_slot : 0; }
+
+static void uthr_free(int *tb) {
+    if (!tb) return;
+    free((char *)tb[TB_VA]);
+    free((char *)tb);
+}
+
+// a thread's first function: its block made its TLS word, then FN(ARG),
+// and its end alone with what FN returned, which its join gets
+static void uthr_start(int *tb) {
+    int r;
+    int (*fn)(int);
+    __c4ix_syscall(SYS_THREAD, 4, (int)tb, 0);
+    fn = (int (*)(int))tb[TB_FN];
+    r = fn(tb[TB_ARG]);
+    uthread_exit(r);
+}
+
+// a thread running FN(ARG), on a stack of STACK bytes (0: the default):
+// its id, or -1
+int uthread_create(int fn, int arg, int stack) {
+    int *tb;
+    int id;
+    if (!uthr_slot) uthr_slot = (int *)__c4ix_syscall(SYS_THREAD, 6, 0, 0);
+    if (!uthr_slot) return 0 - 1;
+    if (!(tb = (int *)malloc(TB_N * sizeof(int)))) return 0 - 1;
+    if (!(tb[TB_VA] = (int)malloc(UVA_STACK * sizeof(int)))) { free((char *)tb); return 0 - 1; }
+    tb[TB_VP] = 0;
+    tb[TB_FN] = fn;
+    tb[TB_ARG] = arg;
+    if (stack > 0) ustack(stack);
+    id = __c4ix_syscall(SYS_THREAD, 1, (int)uthr_start, (int)tb);
+    if (stack > 0) ustack(0);
+    if (id < 0) { uthr_free(tb); return 0 - 1; }
+    return id;
+}
+
+// this thread done, V its join's; the first thread's is its program's exit
+void uthread_exit(int v) {
+    int *tb;
+    if (!(tb = uthr_tb())) { uexit(v); return; }
+    uthr_free(tb);
+    __c4ix_syscall(SYS_THREAD, 2, v, 0);
+}
+
+// thread ID's end, waited for: 0 and its value at *RET (if not 0), or -1
+int uthread_join(int id, int *ret) {
+    int r;
+    r = uwait(id);
+    if (ret) *ret = r;
+    return 0;
+}
+
+int uthread_self() { return __c4ix_syscall(SYS_THREAD, 3, 0, 0); }
+
+// A mutex is a word: 0 free, 1 held, 2 held with some waiting (Drepper's
+// "Futexes are tricky", mutex 2). Its waits are the kernel's (SYS_FUTEX):
+// an uncontended lock and unlock are one atomic each, no syscall.
+void umutex_lock(int *m) {
+    int c;
+    if ((c = __c4_cas((int)m, 0, 1)) == 0) return;
+    if (c != 2) c = __c4_xchg((int)m, 2);
+    while (c != 0) {
+        __c4ix_syscall(SYS_FUTEX, 1, (int)m, 2);
+        c = __c4_xchg((int)m, 2);
+    }
+}
+int umutex_trylock(int *m) { return __c4_cas((int)m, 0, 1) == 0 ? 0 : 0 - 1; }
+void umutex_unlock(int *m) {
+    if (__c4_fadd((int)m, 0 - 1) != 1) {
+        *m = 0;
+        __c4ix_syscall(SYS_FUTEX, 2, (int)m, 1);
+    }
+}
+
+// A condition is a word counted up at each signal: a waiter sleeps while
+// it still holds what it read before letting the mutex go, so a signal
+// between the two is not lost.
+void ucond_wait(int *c, int *m) {
+    int s;
+    s = *c;
+    umutex_unlock(m);
+    __c4ix_syscall(SYS_FUTEX, 1, (int)c, s);
+    umutex_lock(m);
+}
+void ucond_signal(int *c)    { __c4_fadd((int)c, 1); __c4ix_syscall(SYS_FUTEX, 2, (int)c, 1); }
+void ucond_broadcast(int *c) { __c4_fadd((int)c, 1); __c4ix_syscall(SYS_FUTEX, 2, (int)c, 0); }
+
+// FN run once, by the first to ask; the rest wait for it to have run
+void uonce(int *o, int fn) {
+    int (*f)();
+    if (__c4_cas((int)o, 0, 1) == 0) {
+        f = (int (*)())fn;
+        f();
+        __c4_xchg((int)o, 2);
+        __c4ix_syscall(SYS_FUTEX, 2, (int)o, 0);
+        return;
+    }
+    while (*o != 2) __c4ix_syscall(SYS_FUTEX, 1, (int)o, 1);
+}
+
+// The POSIX names (libc/include/pthread.h), for ports: a pthread_t, a
+// mutex, a condition and a once are each a word; attributes are not kept.
+int pthread_create(int *t, int attr, int fn, int arg) {
+    int id;
+    if ((id = uthread_create(fn, arg, 0)) < 0) return 11;      // EAGAIN
+    *t = id;
+    return 0;
+}
+int pthread_join(int t, int *ret)              { return uthread_join(t, ret); }
+void pthread_exit(int v)                       { uthread_exit(v); }
+int pthread_self()                             { return uthread_self(); }
+int pthread_equal(int a, int b)                { return a == b; }
+int pthread_mutex_init(int *m, int attr)       { *m = 0; return 0; }
+int pthread_mutex_destroy(int *m)              { return 0; }
+int pthread_mutex_lock(int *m)                 { umutex_lock(m); return 0; }
+int pthread_mutex_trylock(int *m)              { return umutex_trylock(m) ? 16 : 0; }   // EBUSY
+int pthread_mutex_unlock(int *m)               { umutex_unlock(m); return 0; }
+int pthread_cond_init(int *c, int attr)        { *c = 0; return 0; }
+int pthread_cond_destroy(int *c)               { return 0; }
+int pthread_cond_wait(int *c, int *m)          { ucond_wait(c, m); return 0; }
+int pthread_cond_signal(int *c)                { ucond_signal(c); return 0; }
+int pthread_cond_broadcast(int *c)             { ucond_broadcast(c); return 0; }
+int pthread_once(int *o, int fn)               { uonce(o, fn); return 0; }
 
 // ---- startup ----
 //

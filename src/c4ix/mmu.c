@@ -104,6 +104,7 @@ struct tchunk {
 };
 static int *mmu_tc;            // a page of memory's block of table pages (struct tchunk), by page number
 
+static int mmu_slock[2];       // a slab made from a heap's chunk, one at a time (two threads of it)
 static int mmu_ulock[2];       // the regions, the map and the page list (klock: SMP's light path)
 
 // The pages of the heap block RAW, N pages long, to the list
@@ -1028,12 +1029,21 @@ int umem_alloc(struct task *t, int n) {
         return r->va;
     }
     k = mmu_cls(n);
-    klock_take(mmu_ulock);
-    s = (struct urgn *)t->uslab[k];
-    while (s && !s->nfree) s = s->snext;
-    klock_drop(mmu_ulock);
-    if (!s && !(s = mmu_newslab(t, k))) return 0;
-    klock_take(mmu_ulock);
+    // a slab with room, found under the lock and taken from under it: two
+    // threads of one heap may want its last block at once. A slab made
+    // when there is none (mmu_newslab, its chunk carved) is made one at a
+    // time, and looked in again under the lock
+    while (1) {
+        klock_take(mmu_ulock);
+        s = (struct urgn *)t->uslab[k];
+        while (s && !s->nfree) s = s->snext;
+        if (s) break;
+        klock_drop(mmu_ulock);
+        klock_take(mmu_slock);
+        s = mmu_newslab(t, k);
+        klock_drop(mmu_slock);
+        if (!s) return 0;
+    }
     i = 0;
     while (i < MMU_PAGE / s->size) {
         w = s->used[i >> 5];

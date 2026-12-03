@@ -145,11 +145,11 @@ int sys_pollready(struct task *t, int changed) {
     if ((k = poll_slot(t)) < 0) return 1;
     if (!changed && !poll_con[k]) return 0;
     fd = 0;
-    while (fd < t->fdtop && fd < FD_MAX) {
+    while (fd < FDT(t)->fdtop && fd < FD_MAX) {
         w = k * 2 + (fd >> 5);
         b = 1 << (fd & 31);
         if (poll_any[w] & b) {
-            if (!(f = (struct file *)t->fds[fd])) return 1;
+            if (!(f = (struct file *)FDT(t)->fds[fd])) return 1;
             ev = POLL_ERR | POLL_HUP;
             if (poll_rd[w] & b) ev = ev | POLL_IN;
             if (poll_wr[w] & b) ev = ev | POLL_OUT;
@@ -623,6 +623,9 @@ static int sys_execve(char *path, char **argv, char **envp) {
 
     t = sched_current();
     if (!t || !sched_in_trap() || t->privs != PRIV_USER) return -1;
+    // a threaded program's: its threads would be left in an image that
+    // goes (docs/c4ix-threads.md: end them first)
+    if ((t->tflags & TF_THREAD) || t->nthreads) return -1;
     loader_uva = mmu_on;
     ok = c4r_load(path, &img);
     loader_uva = 0;
@@ -704,7 +707,7 @@ static int sys_waitpid(int pid, int *st, int opts) {
     any = 0;
     c = task_head;
     while (c) {
-        if (c->parent == t->id && c != t && (pid == -1 || c->id == pid)) {
+        if (c->parent == t->id && c != t && !(c->tflags & TF_THREAD) && (pid == -1 || c->id == pid)) {
             if (c->state == TS_ZOMBIE) {
                 if (st) { st[0] = c->exitcode; st[1] = c->killsig; }
                 id = c->id;
@@ -1227,7 +1230,7 @@ int sys_dispatch(int num, int *args) {
         return 0;
     case SYS_CLOEXEC:
         if (!t || !fd_get(t, args[0])) return -1;
-        t->fdcloexec[args[0]] = args[1] ? 1 : 0;
+        FDT(t)->fdcloexec[args[0]] = args[1] ? 1 : 0;
         return 0;
     // Sleep for args[0] milliseconds. In a trap it is a state change, the
     // same one C4KE's OP_USER_SLEEP makes (c4ke.c): park on the clock and
@@ -1269,6 +1272,22 @@ int sys_dispatch(int num, int *args) {
     // Freed with the task if it does not free it itself (task.c)
     case SYS_SBRK:     return task_ualloc(t, args[0]);
     case SYS_EXIT:     task_exit(args[0]); return 0;
+    // Threads (task.c task_thread, docs/c4ix-threads.md): 1 START ARG, a
+    // thread of this task's group running START(ARG): its id; 2 CODE, this
+    // thread ends alone, CODE its join's (SYS_WAIT); 3, this task's id;
+    // 4 V, this thread's word (its TLS: loader_switch, SYS_THREAD 5)
+    case SYS_THREAD:
+        if (args[0] == 1) { s = task_thread(t, args[1], args[2]); return s ? s->id : -1; }
+        if (args[0] == 2) {
+            if (!(t->tflags & TF_THREAD)) return -1;
+            t->thread_alone = 1;
+            task_exit(args[1]);
+            return 0;
+        }
+        if (args[0] == 3) return t->id;
+        if (args[0] == 4) { t->tls = args[1]; return 0; }
+        if (args[0] == 5) return t->tls;
+        return -1;
     case SYS_SPAWN:
         sched_next_stack_words = (t && t->spawn_stack) ? t->spawn_stack / sizeof(int) : 0;
         s = task_spawn((char *)args[0], args[1], args[2]);

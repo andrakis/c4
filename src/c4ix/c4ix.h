@@ -119,6 +119,8 @@ enum {
     SYS_FSTAT = 236, SYS_LINK = 237, SYS_FTRUNCATE = 238, SYS_ENVIRON = 239,
     // libjs's display, taken and given back (sys.c, "The display")
     SYS_DISPLAY = 240,
+    // a thread of the task's: made, ended, named (task.c task_thread, docs/c4ix-threads.md)
+    SYS_THREAD = 241,
     // the CPUs a task may run on (sched.c, sched_affinity)
     SYS_AFFINITY = 242,
     // a task's priority (sched.c, sched_nice)
@@ -805,6 +807,13 @@ struct task {
     // read's buffer (sys_rsteps: two runs of the file in flight at a time)
     int  stepfail;
     char *stepbuf;
+    // Threads (task_thread): a leader's count of its threads not yet freed,
+    // which keeps its memory (task_busy); a thread's word of its own for
+    // libc (SYS_THREAD 4, loader_switch); and a thread ending alone
+    // (its uthread_exit), not taking its group with it
+    int  nthreads;
+    int  tls;
+    int  thread_alone;
 };
 
 // What the hot paths ask of a task, answered from one word, kept where the
@@ -821,17 +830,20 @@ enum {
     TF_NOPAGE = 64,            // TS_ZOMBIE or TS_VFORK: its pages stay
     TF_PINNED = 128,           // cpumask: only some CPUs may run it
     TF_PINSOFT = 256,          // ... CPU 0 by default, not asked for: its children do not inherit it
-    TF_PARKED = 512            // a game Alt+Tab put in the background: not run (sys.c, "The display")
+    TF_PARKED = 512,           // a game Alt+Tab put in the background: not run (sys.c, "The display")
+    TF_THREAD = 1024           // a thread: vfparent is its group's leader, whose memory and descriptors it uses
 };
 #define TF_SET(t, b) ((t)->tflags = (t)->tflags | (b))
 #define TF_CLR(t, b) ((t)->tflags = (t)->tflags & ~(b))
 #define TF_PUT(t, b, on) ((on) ? TF_SET(t, b) : TF_CLR(t, b))
+// whose descriptors and cwd a task uses: a thread its leader's (task_thread)
+#define FDT(t) (((t)->tflags & TF_THREAD) ? (struct task *)(t)->vfparent : (t))
 // ... ck_sigpend has gone to 0: no signal left, unless it is dying of one
 #define TF_UNSIG(t) ((t)->killsig || (t)->ck_sigpend ? 0 : TF_CLR(t, TF_SIG))
 // May its pages go out? (mmu.c, with the region's own flag)
-#define TF_PAGEOK(t) (((t)->tflags & (TF_USER | TF_VFCHILD | TF_NOPAGE)) == TF_USER)
+#define TF_PAGEOK(t) (((t)->tflags & (TF_USER | TF_VFCHILD | TF_THREAD | TF_NOPAGE)) == TF_USER)
 // May it be held? (mmu.c)
-#define TF_HOLDOK(t) (((t)->tflags & (TF_USER | TF_VFCHILD | TF_GUI | TF_FAV | TF_SIG | TF_HELD)) == TF_USER && ((t)->state == TS_READY || (t)->state == TS_RUNNING))
+#define TF_HOLDOK(t) (((t)->tflags & (TF_USER | TF_VFCHILD | TF_THREAD | TF_GUI | TF_FAV | TF_SIG | TF_HELD)) == TF_USER && ((t)->state == TS_READY || (t)->state == TS_RUNNING))
 
 // What SYS_CPUSTAT copies out (sched_cpustat): a header, then one record
 // per task, all taken in one trap so that every number describes the
@@ -877,6 +889,7 @@ struct task *task_adopt(char *name);
 // ones too), directory, environment and libraries. Its registers are
 // sched_vfork's to set.
 struct task *task_vchild(struct task *p);
+struct task *task_thread(struct task *p, int start, int arg);
 void         task_unlink(struct task *t);
 void         task_release(struct task *t);
 void         task_reap();      // free tasks released while they ran

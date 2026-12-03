@@ -349,6 +349,7 @@ int vfs_isdir(struct vnode *vn) {
 struct vnode *vfs_cwd() {
     struct task *t;
     if (!(t = sched_current())) return rootdir;
+    t = FDT(t);
     if (!t->cwd) t->cwd = rootdir;
     return t->cwd;
 }
@@ -1387,7 +1388,7 @@ int vfs_chdir(char *path) {
     if (!(vn = vfs_lookup(path))) return -1;
     if (!vfs_isdir(vn)) return -1;
     if (!(t = sched_current())) return -1;
-    t->cwd = vn;
+    FDT(t)->cwd = vn;
     return 0;
 }
 
@@ -1900,11 +1901,12 @@ static void file_unref(struct file *f) {
 
 struct file *fd_get(struct task *t, int fd) {
     if (fd < 0 || fd >= FD_MAX) return 0;
-    return (struct file *)t->fds[fd];
+    return (struct file *)FDT(t)->fds[fd];
 }
 
 int fd_install(struct task *t, struct file *f) {
     int fd;
+    t = FDT(t);
     sched_lock();
     fd = 0;
     while (fd < FD_MAX) {
@@ -1930,6 +1932,7 @@ int fd_open_vnode(struct task *t, struct vnode *vn, int flags) {
 
 int fd_close(struct task *t, int fd) {
     struct file *f;
+    t = FDT(t);
     sched_lock();
     if (!(f = fd_get(t, fd))) { sched_unlock(); return -1; }
     t->fds[fd] = 0;
@@ -1959,6 +1962,8 @@ int fd_dup2(struct task *t, int oldfd, int newfd) {
 // (SYS_FDGIVE). Counted before what newfd was is closed, which may be it.
 int fd_give(struct task *from, int oldfd, struct task *to, int newfd) {
     struct file *f;
+    from = FDT(from);
+    to = FDT(to);
     sched_lock();
     if (!(f = fd_get(from, oldfd)) || newfd < 0 || newfd >= FD_MAX) { sched_unlock(); return -1; }
     ++f->refs;
@@ -1985,6 +1990,7 @@ void fd_init_console(struct task *t) {
 void fd_clone(struct task *dst, struct task *src) {
     struct file *f;
     int fd;
+    src = FDT(src);
     sched_lock();
     fd = 0;
     while (fd < FD_MAX) {
@@ -2003,6 +2009,7 @@ void fd_clone(struct task *dst, struct task *src) {
 void fd_clone_all(struct task *dst, struct task *src) {
     struct file *f;
     int fd;
+    src = FDT(src);
     sched_lock();
     fd = 0;
     while (fd < FD_MAX) {
@@ -2019,6 +2026,7 @@ void fd_clone_all(struct task *dst, struct task *src) {
 
 void fd_close_on_exec(struct task *t) {
     int fd;
+    t = FDT(t);
     sched_lock();
     fd = 0;
     while (fd < FD_MAX) {
@@ -2030,6 +2038,7 @@ void fd_close_on_exec(struct task *t) {
 
 void fd_closeall(struct task *t) {
     int fd;
+    if (t->tflags & TF_THREAD) return;    // its leader's, closed with the leader
     sched_lock();
     fd = 0;
     while (fd < FD_MAX) {

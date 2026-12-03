@@ -1101,7 +1101,10 @@ default, which the node tests use, and the browser checks' `?mmu=1`) --
 and is off by default for use: `cli.js` without `--mmu`, and the page
 without `?mmu=1`, wherever it is served from (2026-10-30; until then the
 tree's page fitted one, and only GitHub Pages' build wrote
-`libjs/web/site.js` with it off).
+`libjs/web/site.js` with it off). Since 2026-12-03 the page fits one again
+on C4IX's systems unless `?mmu=0` (the user: it is ready to be the
+default), and its default pace is 200 MHz; `cli.js` still fits one only
+with `--mmu`.
 
 **Stage 11** (memory on demand, 2026-10-31, c4ix-swap). All with the MMU
 (`cli.js -s --mmu -m MB`), on helios, a game's timedemo after `wait 4`;

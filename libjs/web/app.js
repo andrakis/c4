@@ -9,7 +9,7 @@
 //   ?image=URL&disk=URL          any other image and disk instead
 //   ?args=A+B                    more arguments for the system's program, after its
 //                                own: ?system=wolf3d&args=--secrets+--nodeath
-//   ?mhz=N                       how fast the machine runs, paced (default 100)
+//   ?mhz=N                       how fast the machine runs, paced (default 200)
 //   ?snd=0                       no sound card
 //   ?music=gm | midi             the games' music in General MIDI rather than on the
 //                                AdLib: gm plays it with a SoundFont from the Uploads
@@ -21,9 +21,9 @@
 //                                page is cross-origin isolated (serve.mjs --isolate)
 //   ?mmu=1 | 0                   fit an MMU (mmu.js, docs/c4ix-mmu.md), or not: C4IX
 //                                turns it on, and its user tasks each get an address
-//                                space of their own; nothing else uses it. Off
-//                                unless ?mmu=1 (or the Configuration dialog says
-//                                so), for what it costs; the browser checks fit one
+//                                space of their own; nothing else uses it. On by
+//                                default for C4IX's systems (since 2026-12-03);
+//                                ?mmu=0 or the Configuration dialog leaves it out
 //   ?persist=0 | reset           the system's saved files (its store, SYSTEMS' `persist`) are
 //                                not kept between visits / are forgotten first
 //   ?uploads=0                   the Uploads (your own files) are not put on the disk
@@ -204,10 +204,10 @@ const sys = params.get('image')
   ? { image: params.get('image'), disk: params.get('disk'), argv: [params.get('image').split('/').pop()] }
   : SYSTEMS[which] || SYSTEMS.c4ix;
 
-// The MMU: off unless asked for (?mmu=1), since what it costs is what the
-// games feel (docs/c4ix-mmu.md 12); a site may fit one by default
-// (site.js), on a system that has one. The tests ask for it.
-const mmuDefault = !!sys.mmu && SITE.mmu === true;
+// The MMU: fitted by default on a system that has one (C4IX's), since
+// 2026-12-03; ?mmu=0 leaves it out, and a site may (site.js `mmu: false`).
+// Until then it was off for its cost (docs/c4ix-mmu.md 12).
+const mmuDefault = !!sys.mmu && SITE.mmu !== false;
 
 const status = $('status');
 const kbd = $('kbd');
@@ -238,10 +238,10 @@ const opts = {
   argv: sys.argv.concat(extraArgs),
   terminal: term,
   display: canvas,
-  // 100 MHz: the interpreter manages well over that on a desktop, an idle
-  // machine sleeps whatever the figure, and at c4bb's 20 a full-screen
-  // program in the C4IX desktop managed a few frames a second.
-  mhz: Number(params.get('mhz')) || sys.mhz || 100,
+  // 200 MHz (100 until 2026-12-03): the interpreter manages well over that
+  // on a desktop, an idle machine sleeps whatever the figure, and at c4bb's
+  // 20 a full-screen program in the C4IX desktop managed a few frames a second.
+  mhz: Number(params.get('mhz')) || sys.mhz || 200,
   unpaced: params.has('fast') || !!sys.unpaced,
   realtime: params.get('realtime') !== '0',
   fpu: params.get('fpu') !== '0',
@@ -273,7 +273,7 @@ const CONFIG = [
   { key: 'system', label: 'System', kind: 'select', def: 'c4ix', tab: 'machine',
     options: Object.entries(SYSTEMS).map(([k, s]) => [k, s.label]) },
   { key: 'mhz', label: 'Speed (MHz)', kind: 'text', tab: 'machine', options: ['20', '50', '100', '200', '400', '800'],
-    help: `paced to this clock; empty is the system's own (${sys.mhz || 100})` },
+    help: `paced to this clock; empty is the system's own (${sys.mhz || 200})` },
   { key: 'cpus', label: 'Processors', kind: 'text', tab: 'machine', options: ['1', '2', '4', '8'],
     help: 'empty or 1 is one; more are simulated, taking turns' },
   { key: 'parallel', label: 'A thread each', kind: 'flag', tab: 'machine',

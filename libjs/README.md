@@ -100,14 +100,14 @@ URL parameters (from `web/app.js`). The page's Configuration button shows them a
 | `?uploads=0` | The Uploads are not put on the disk. |
 | `?persist=0\|reset` | The system's saved files are not kept between visits / are forgotten first. |
 | `?music=gm\|midi` | The games' music in General MIDI instead of on the AdLib (the default), as DOSBox's General MIDI is: Doom, Duke Nukem 3D and Rise of the Triad. `gm` plays it with a SoundFont from the Uploads, `?soundfont=NAME` naming which (else the first in `/home/soundfonts`, else the first `.sf2`, `.sf3` or `.dls`); `midi` sends it to the computer's own synth by Web MIDI (on Windows the Microsoft GS Wavetable Synth; `?midiout=NAME` picks the output), and the browser asks first. Configuration's Music and SoundFont set them. Without a SoundFont, or without Web MIDI, it is the AdLib, and the page says why beside the status. |
-| `?mhz=N` | Paced speed (default the system's own: 100, or 400 for C4DOS, the ladder and the games). |
+| `?mhz=N` | Paced speed (default the system's own: 200, or 400 for C4DOS, the ladder and the games). |
 | `?fast` | Unpaced. |
 | `?realtime=0` | When the host cannot keep up with `?mhz`, the machine's clock slows with it. By default it keeps the wall's time (`worker.js`), so a game drops frames rather than playing in slow motion. |
 | `?mem=MB` | Arena size (default the system's own: 64, or C4DOS's 256, the ladder's 128, `quake` and `doom-full` 128, `duke3d-full` and `sw-full` 192, `sw` 128, `quake-full` 256). |
 | `?snd=0` | No sound card. |
 | `?cpus=N` | N processors, simulated (`smp.js`, docs/c4ix-smp.md). |
 | `?parallel` | ... each on a worker of its own (`par.js`), when the page is cross-origin isolated. |
-| `?mmu=1\|0` | Fit an MMU or not (`mmu.js`, docs/c4ix-mmu.md): C4IX turns it on. Off unless `?mmu=1`, for its cost (`web/site.js` can make it the default). |
+| `?mmu=1\|0` | Fit an MMU or not (`mmu.js`, docs/c4ix-mmu.md): C4IX turns it on. On by default for C4IX's systems; `?mmu=0` leaves it out (`web/site.js` `mmu: false` makes that the default). |
 | `?fpu=0` | No FPU opcode: floats in software. |
 | `?accel=0` | No accelerators (docs/accel.md). |
 | `?osaccel=0` | Not C4IX's own (its gzip and CRC-32). |

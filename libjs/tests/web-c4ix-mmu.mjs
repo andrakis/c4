@@ -64,13 +64,29 @@ try {
   const sel = await tab.eval(`(() => { const s = document.getElementById('cfg-mmu');
     return s ? s.value + ' ' + [...s.options].map(o => o.value).join(',') + ' ' + !s.closest('.cfg-panel').hidden : 'none'; })()`);
   ok(`the Configuration dialog's Machine tab has the MMU (${sel})`, /^1 0,1 true$/.test(sel), sel);
-  // and with no ?mmu, none: it is off by default, for its cost
+  // and with no ?mmu and no ?mhz, the page's defaults (since 2026-12-03):
+  // the MMU on, 200 MHz -- the Configuration dialog says so, and so does
+  // the kernel's log of a boot with neither asked for
   await tab.goto(`${base}/libjs/web/?system=c4ix&persist=0&fast`);
   await sleep(500);
   await tab.eval('document.getElementById("configure").click()');
   await sleep(300);
   const def = await tab.eval(`(() => { const s = document.getElementById('cfg-mmu'); return s ? s.value : 'none'; })()`);
-  ok(`with no ?mmu, C4IX's page has the MMU off (${def})`, def === '0', def);
+  ok(`with no ?mmu, C4IX's page has the MMU on (${def})`, def === '1', def);
+  await tab.goto(`${base}/libjs/web/?system=c4ix&persist=0&fast`);
+  await tab.eval(`window.__out = ''; const td = new TextDecoder();
+    window.c4m.on('out', b => { window.__out += td.decode(new Uint8Array(b), { stream: true }); })`);
+  t = '';
+  for (let i = 0; i < 1200 && !/desktop: running on the display/.test(t); i++) { await sleep(250); t = await out(); }
+  ok('with neither asked for, the desktop is up', /desktop: running on the display/.test(t), t);
+  await tab.eval('window.c4m.signal(2)');
+  await sleep(1000);
+  await tab.eval("window.__out = ''; window.c4m.write('dmesg\\n')");
+  t = '';
+  for (let i = 0; i < 80 && !/clock calibrated/.test(t); i++) { await sleep(250); t = await out(); }
+  const clock = (t.match(/clock calibrated: (\d+) cycles a millisecond, ([\d.]+) MHz/) || []).slice(1).join(' ');
+  ok(`with neither asked for, the MMU is on and the clock 200 MHz (${clock})`,
+     /\] mmu: CPU 0 translating user mode/.test(t) && /clock calibrated: 2000\d\d cycles a millisecond/.test(t), t);
 } finally {
   await tab.close();
   b.disconnect();

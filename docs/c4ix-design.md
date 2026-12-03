@@ -966,7 +966,8 @@ with nothing shown). On one CPU, a spinner at -3 beside one at 0 gets
 - **An MMU** (branch ix-mmu, 2026-10-29): docs/c4ix-mmu.md. When the host
   fits one (`cli.js --mmu`, the page's `?mmu=1` or its Configuration
   dialog, and the tests: `createMachine` fits one unless `mmu: false`; off
-  by default for use since 2026-10-30, docs/c4ix-mmu.md 12), user tasks
+  in the page 2026-10-30 to 2026-12-03, on again since unless `?mmu=0`,
+  docs/c4ix-mmu.md 12), user tasks
   run translated, each in an address space of its own, at user addresses
   from 0x10000000 that are not physical ones. A store into the kernel or
   into another task, or a null pointer's read, is a page fault that kills

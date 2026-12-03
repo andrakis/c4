@@ -80,6 +80,30 @@ are the plan.
   VM 0's INFO counts `sliceswaited`, slices skipped because the guest
   was still running elsewhere. `make test-c4pc-place` moves one seven
   times, four while it pings another, and every reply comes.
+- **Where an attached game runs best** (2026-12-03, measured with `vm
+  place` before choosing a policy; QEMU with KVM on helios, 4 processors:
+  VM 0 on 0 and 1, the pool 2 and 3; `~/gate/hvplace/meas.sh`). Guest g
+  plays Blood's demo loop, attached; h plays Duke 3D's; the 30 s
+  reports' frames a second and instructions a second, g's:
+
+  | g's place | h | VM 0 | Blood fps | g's M inst/s |
+  |---|---|---|---|---|
+  | processor 2, alone | none | idle | 20-31 | 104-112 |
+  | processor 2 | Duke 3D on 3 | idle | 19-20 | 89-94 |
+  | processor 2, h beside it | Duke 3D on 2 | idle | 4-5 | 32-48 |
+  | processor 0 | Duke 3D on 3 | idle | 15-18 | 85-88 |
+  | processor 0 | Duke 3D on 3 | Duke 3D | 4 | 42-44 |
+  | processor 2 again | Duke 3D on 3 | Duke 3D | 16-20 | 85-87 |
+
+  In QEMU, processor 0 is no better than a pool processor of the game's
+  own: a little worse with VM 0 idle (its loop, the screen and the
+  mixing share it), and half the speed with VM 0 busy. What costs most is
+  a processor shared with another busy guest (a quarter of the frames),
+  then the device lock: with h busy, g's processor waited for it 12-18%
+  of the time. So far, then, the attached machine is best given a
+  processor to itself, not processor 0; whether VirtualBox or VMware,
+  where processor 0 was seen to matter, say otherwise is still to be
+  measured there.
 - **The device lock**: with a pool, what the machines share is one
   processor's at a time (engine.c eng_lock_fn, pc/ap.c pc_lock): every
   machine's device registers, rare opcodes (OPEN, READ, PRTF ...) and

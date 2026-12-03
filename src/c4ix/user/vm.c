@@ -10,6 +10,12 @@
 //                                      (vm mkdisk), read and written where it lies
 //   vm cdrom ID ISO                    its CD drive: ISO, a file on a disk here
 //   vm start ID | stop ID [-f] | info ID
+//   vm place ID K                      a running machine onto the PC's processor K
+//                                      (0, or one of the machines' pool), from its
+//                                      next slice; one of several CPUs stays put
+//   vm place auto | off                the attached machine on a processor of its
+//                                      own and the others spread (the default),
+//                                      or every machine left where it is
 //   vm pause ID | resume ID            a running machine stopped where it is
 //                                      (its memory and screen kept, its clock
 //                                      stopped), and on again
@@ -62,7 +68,7 @@
 enum { R_ID = 0x560, R_A0 = 0x564, R_A1 = 0x568, R_A2 = 0x56c, R_A3 = 0x570, R_CMD = 0x574, R_RES = 0x578, R_COUNT = 0x57c };
 enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_ATTACH = 7, C_DETACH = 8,
        C_STATE = 9, C_INFO = 10, C_DELETE = 11, C_DISK = 12, C_ATTACHED = 13, C_CDROM = 14, C_SEND = 15,
-       C_LOG = 17, C_PAUSE = 18, C_RESUME = 19, C_SWAP = 20 };
+       C_LOG = 17, C_PAUSE = 18, C_RESUME = 19, C_SWAP = 20, C_PLACE = 22 };
 enum { S_RUN = 2, S_PAUSE = 4 };
 enum { DISK_COUNT = 0x188, N_SYS = 4, N_IMG = 5, LOGW = 32768 };
 enum { SYS_SYNC = 252, SYS_FMAP = 257, C4I_MMU = 0x80000, C4I_HV = 0x400000, CHUNK = 1048576, ARGW = 256 };
@@ -532,7 +538,7 @@ static int mkswap(char *name, int mb) {
 static int usage() {
     ufprintf(STDERR, "usage: vm [new NAME KERNEL BOOT.tar MB [ARGS...] | disk ID IMAGE | cdrom ID ISO |\n");
     ufprintf(STDERR, "          start ID | stop ID [-f] | pause ID | resume ID | attach ID | detach | delete NAME [-y] |\n");
-    ufprintf(STDERR, "          info ID | send ID TEXT |\n");
+    ufprintf(STDERR, "          info ID | send ID TEXT | place ID PROCESSOR | place auto|off |\n");
     ufprintf(STDERR, "          mkdisk FILE MB | create NAME MB DISK_MB [c4ix|c4ix-text|c4ke|c4dos|ISO] [cpus=N] [swap=MB] [autostart] |\n");
     ufprintf(STDERR, "          images | mkswap NAME MB | up NAME | autostart | log]\n");
     return 2;
@@ -593,6 +599,11 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc < 3) return usage();
+    if (!ustrcmp(cmd, "place") && argc == 3 && (!ustrcmp(argv[2], "auto") || !ustrcmp(argv[2], "off"))) {
+        hv(C_PLACE, 0, argv[2][0] == 'a', 0, 0);
+        uprintf("vm: placement %s\n", argv[2]);
+        return 0;
+    }
     if (!ustrcmp(cmd, "delete")) return delete(argv[2], argc > 3 && !ustrcmp(argv[3], "-y"));
     if ((id = find(argv[2])) < 0) { ufprintf(STDERR, "vm: no machine %s\n", argv[2]); return 1; }
     if (!ustrcmp(cmd, "disk") || !ustrcmp(cmd, "cdrom")) {
@@ -618,6 +629,12 @@ int main(int argc, char **argv) {
     else if (!ustrcmp(cmd, "attach")) k = hv(C_ATTACH, id, 0, 0, 0);
     else if (!ustrcmp(cmd, "pause")) k = hv(C_PAUSE, id, 0, 0, 0);
     else if (!ustrcmp(cmd, "resume")) k = hv(C_RESUME, id, 0, 0, 0);
+    else if (!ustrcmp(cmd, "place")) {
+        if (argc < 4) return usage();
+        k = hv(C_PLACE, id, uatoi(argv[3]), 0, 0);
+        if (k < 0) { ufprintf(STDERR, "vm: place %d: no -- not running, its CPUs on processors of their own, or %s is not 0 or one of the machines' processors free for it\n", id, argv[3]); return 1; }
+        return 0;
+    }
     else if (!ustrcmp(cmd, "info")) { show(id); return 0; }
     else return usage();
     if (k < 0) { ufprintf(STDERR, "vm: %s %d: no (%d)\n", cmd, id, k); return 1; }

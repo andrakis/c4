@@ -4,7 +4,10 @@
 # c4pc.elf in QEMU (test-c4pc-net.sh). Each STEP is "expect:TEXT" (wait for
 # TEXT, QSER_T seconds at most, 120 if not said), "send:TEXT" (\n, \r, \e
 # and \d, a down arrow, understood; a byte each 10 ms, as typing), or
-# "sleep:S". Everything read goes to LOG. Exit 1 on a timeout, 0 when the
+# "sleep:S", or "mon:TEXT" (a line to QEMU's monitor, QSER_MON=its unix
+# socket: mon:sendkey ctrl-alt-home is the PC's keyboard, which an
+# attached guest does not take as it takes the serial line's bytes).
+# Everything read goes to LOG. Exit 1 on a timeout, 0 when the
 # steps are done and QEMU closed the line (or 120 s more passed).
 import socket, sys, time, os
 
@@ -17,6 +20,14 @@ for _ in range(100):
         time.sleep(0.1)
 s.settimeout(0.2)
 seen = b""
+mon = None
+if os.environ.get("QSER_MON"):
+    for _ in range(100):
+        try:
+            mon = socket.socket(socket.AF_UNIX); mon.connect(os.environ["QSER_MON"]); break
+        except OSError:
+            time.sleep(0.1)
+    mon.settimeout(0.2)
 
 def pump():
     global seen
@@ -45,6 +56,10 @@ for step in sys.argv[3:]:
     elif kind == "send":
         for b in unesc(arg):
             s.send(bytes([b])); time.sleep(0.01)
+    elif kind == "mon":
+        mon.send(arg.encode() + b"\n"); time.sleep(0.3)
+        try: mon.recv(65536)
+        except OSError: pass
     elif kind == "sleep":
         t0 = time.time()
         while time.time() - t0 < float(arg):

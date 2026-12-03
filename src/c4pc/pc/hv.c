@@ -35,7 +35,7 @@ enum { HV_MAX = 8 };
 enum { R_ID = 0x560, R_A0 = 0x564, R_A1 = 0x568, R_A2 = 0x56c, R_A3 = 0x570, R_CMD = 0x574, R_RES = 0x578, R_COUNT = 0x57c };
 enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_ATTACH = 7, C_DETACH = 8,
        C_STATE = 9, C_INFO = 10, C_DELETE = 11, C_DISK = 12, C_ATTACHED = 13, C_CDROM = 14, C_SEND = 15,
-       C_THUMB = 16, C_LOG = 17, C_PAUSE = 18, C_RESUME = 19, C_SWAP = 20, C_HOST = 21 };
+       C_THUMB = 16, C_LOG = 17, C_PAUSE = 18, C_RESUME = 19, C_SWAP = 20, C_HOST = 21, C_PLACE = 22 };
 enum { S_FREE, S_MADE, S_RUN, S_HALT, S_PAUSE };
 static const char *STATE_NAME[] = { "free", "made", "running", "halted", "paused" };
 
@@ -55,6 +55,8 @@ typedef struct vm {
   int mmu;                             /* 1 an MMU, 2 none, 0 as c4pc's --mmu says */
   int cpus;                            /* its CPUs, taking turns (smp.c): 1 to 8 */
   int cpu;                             /* the PC processor it runs on: one of the pool's, or 0 (hv_run) */
+  volatile int on;                     /* the processor running its slice now, or -1: a move (hv_move)
+                                        * takes effect between slices, never two processors at once */
   volatile int fin;                    /* halted on its processor: hv_run, on 0, finishes it */
   int par, procs[8];                   /* several CPUs, each on a processor of its own (par.c): procs[k] CPU k's */
   u64 rep_cyc;                         /* its instructions at the last report */
@@ -200,12 +202,13 @@ static int guests_on(int k, int id) {
   for (int j = 1; j < HV_MAX; j++) if (j != id && vms[j].cpu == k && (vms[j].state == S_RUN || vms[j].state == S_PAUSE)) n++;
   return n;
 }
+static int excl = -1;                   /* the attached machine's processor, its own (place_attached), or -1 */
 static int pick_cpu(int id) {
   if (pool_hi <= pool_lo) return 0;
   int best = 0, bn = 1 << 30;
   for (int k = pool_lo; k < pool_hi; k++) {
     if (owner[k] && owner[k] != id) continue;
-    int n = guests_on(k, id);
+    int n = guests_on(k, id) + (k == excl ? 1000 : 0);     /* the attached machine's: only if nothing else is left */
     if (n < bn) { bn = n; best = k; }
   }
   return best;                          /* 0: every one is another's alone (hv_run, on 0) */
@@ -221,6 +224,110 @@ static int claim(int id, int n, int *procs) {
   return 1;
 }
 static void unclaim(int id) { for (int k = 0; k < 32; k++) if (owner[k] == id) owner[k] = 0; }
+/* a slice of guest V's, on processor K: 1 if it is K's to run now -- no
+ * other processor is running it, and it is K's (ANY: whoever's it is,
+ * for processor 0 finishing a halt). Its accelerators' place follows
+ * it (accel.h acc_k), so that a move between slices takes nothing along */
+static u32 slices_waited;               /* a slice skipped: its machine still running elsewhere (INFO) */
+static int slice_take(vm *v, int k, int any) {
+  int none = -1;
+  if (!__atomic_compare_exchange_n(&v->on, &none, k, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) { slices_waited++; return 0; }
+  if (!any && v->cpu != k) { __atomic_store_n(&v->on, -1, __ATOMIC_RELEASE); return 0; }
+  machine *m = v->m;
+  m->acc_k = k;
+  if (m->smp && !v->par) for (int i = 0; i < m->smp->n; i++) m->smp->cpu[i]->acc_k = k;
+  return 1;
+}
+static void slice_done(vm *v) { __atomic_store_n(&v->on, -1, __ATOMIC_RELEASE); }
+/* guest ID onto processor K -- 0, or one of the pool's that no guest of
+ * several CPUs has to itself -- from its next slice (PLACE, 22). A guest
+ * whose CPUs have processors of their own (par) stays: 0, or -1 */
+static int hv_move(int id, int k) {
+  if (id <= 0 || id >= HV_MAX) return -1;
+  vm *v = &vms[id];
+  if ((v->state != S_RUN && v->state != S_PAUSE) || v->par || !v->m) return -1;
+  if (k != 0 && (k < pool_lo || k >= pool_hi)) return -1;
+  if (k && owner[k] && owner[k] != id) return -1;
+  int was = v->cpu;
+  if (was == k) return 0;
+  lk(1);
+  v->cpu = k;
+  v->nap_until = 0;
+  lk(-1);
+  wake(k); wake(was);
+  hv_out("c4pc: hv: vm"); outn(id); hv_out(" "); hv_out(v->name); hv_out(" moved from processor "); outn(was);
+  hv_out(" to "); outn(k); hv_out("\n");
+  return 0;
+}
+/* The placement (2026-12-03, docs/c4pc-hypervisor.md "Moving a guest"):
+ * the attached machine has a pool processor to itself -- measured in
+ * QEMU, its own processor gave a game the most frames, more than
+ * processor 0 (VM 0's loop, the screen and the mixing share that) and
+ * four times what a processor shared with a busy guest gave -- and the
+ * others are spread over the rest, again at each attach, detach, start
+ * and halt. `vm place off` (PLACE with A0 0) leaves them where they are */
+static int place_auto = 1;
+/* may guest J be moved by the placement: running or paused, one CPU or
+ * several taking turns, not the attached one */
+static int movable(int j) {
+  vm *v = &vms[j];
+  return (v->state == S_RUN || v->state == S_PAUSE) && !v->par && v->m && !v->fin && j != attached;
+}
+/* the pool processor, not K and not another's alone, with the fewest
+ * machines on it (the attached one's last), or 0 */
+static int quietest(int k) {
+  int best = 0, bn = 1 << 30;
+  for (int j = pool_lo; j < pool_hi; j++) {
+    if (j == k || owner[j]) continue;
+    int n = guests_on(j, 0) + (j == excl ? 1000 : 0);
+    if (n < bn) { bn = n; best = j; }
+  }
+  return best;
+}
+/* the others spread: while some processor (0 counting VM 0 as one) has
+ * two more than the quietest pool processor, one of its movable guests
+ * goes there. The attached machine's processor is left out */
+static void rebalance(void) {
+  if (!place_auto || pool_hi <= pool_lo) return;
+  for (int round = 0; round < 2 * HV_MAX; round++) {
+    int q = quietest(-1);
+    if (!q || q == excl) return;
+    int qn = guests_on(q, 0), from = -1, fn = 0;
+    for (int k = 0; k < pool_hi; k++) {
+      if (k && k < pool_lo) continue;                     /* VM 0's other CPUs' */
+      if (k == excl || (k && owner[k])) continue;
+      int n = guests_on(k, 0) + (k == 0 ? 1 : 0);
+      if (n > fn) { fn = n; from = k; }
+    }
+    if (from < 0 || fn - qn < 2) return;
+    int who = 0;
+    for (int j = 1; j < HV_MAX && !who; j++) if (vms[j].cpu == from && movable(j)) who = j;
+    if (!who || hv_move(who, q)) return;
+  }
+}
+/* guest ID attached: a pool processor of its own -- an empty one, or
+ * the one it is on (or the quietest) with the others moved off it */
+static void place_attached(int id) {
+  excl = -1;
+  if (!place_auto || pool_hi <= pool_lo) return;
+  vm *g = &vms[id];
+  if (id && !g->par && g->m) {
+    int k = g->cpu;
+    if (k < pool_lo || k >= pool_hi || guests_on(k, id)) {
+      int e = 0;
+      for (int j = pool_lo; j < pool_hi && !e; j++) if (!owner[j] && !guests_on(j, id)) e = j;
+      if (e) k = e;
+      else if (k < pool_lo || k >= pool_hi) k = pick_cpu(id);
+      if (k && k != g->cpu) hv_move(id, k);
+    }
+    if (k >= pool_lo && k < pool_hi) {
+      excl = k;
+      for (int j = 1; j < HV_MAX; j++)
+        if (j != id && vms[j].cpu == k && movable(j)) hv_move(j, quietest(k));
+    }
+  }
+  rebalance();
+}
 static int start(int id) {
   vm *v = &vms[id];
   if (v->state != S_MADE && v->state != S_HALT) return -1;
@@ -283,7 +390,7 @@ static int start(int id) {
     for (int k = 0; k < v->cpus && k < 8; k++) v->procs[k] = procs[k];
     for (int k = 1; k < v->cpus && k < 8; k++) wake(procs[k]);   /* each takes its CPU (par_ap_take) */
   }
-  v->m = m; v->nap_until = 0; v->ll = 0; v->fin = 0; v->slept_at = 0; v->idle_ms = 0; v->rep_cyc = 0; v->rep_frames = 0;
+  v->m = m; v->on = -1; v->nap_until = 0; v->ll = 0; v->fin = 0; v->slept_at = 0; v->idle_ms = 0; v->rep_cyc = 0; v->rep_frames = 0;
   __atomic_thread_fence(__ATOMIC_SEQ_CST);
   __atomic_store_n(&v->state, S_RUN, __ATOMIC_RELEASE);     /* its processor's worker may take it now */
   glog(v, "c4pc: started\n");
@@ -312,6 +419,7 @@ static void hv_attach_(int id) {
   if (id && (vms[id].state != S_RUN || !vms[id].m || !vms[id].m->gui)) return;
   if (attached == id) return;
   attached = id;
+  place_attached(id);
   machine *m = id ? vms[id].m : ctl;
   extern void screen_full(void);
   if (m->gui) gui_redraw_all(m->gui);
@@ -406,7 +514,7 @@ static i32 info(int id, u32 addr, u32 len) {
     else if (cm) { PUT("\ncpu0 "); NUM((uint64_t)cm->cycle); } }
   if (id && v->state == S_HALT) { PUT("\nstatus "); NUM((u32)v->status); }
   if (id) { PUT("\nmmu "); PUT(v->mmu == 1 || (!v->mmu && hv_mmu) ? "yes" : "no"); PUT("\ncpus "); NUM(v->cpus > 0 ? v->cpus : 1); }
-  else { PUT("\ncpus "); NUM(ctl->smp ? ctl->smp->n : 1); }
+  else { PUT("\ncpus "); NUM(ctl->smp ? ctl->smp->n : 1); PUT("\nsliceswaited "); NUM(slices_waited); PUT("\nplacement "); PUT(place_auto ? "auto" : "off"); }
   if (id && v->state == S_RUN) { PUT("\nscreen "); PUT(text_shown(v) ? "text" : "display"); }
   /* its network card (net.c): frames in and out, bytes in and out, dropped;
    * the address it was given (Machines' Network) */
@@ -529,6 +637,15 @@ static i32 command(machine *m, i32 c) {
       return 0;
     }
     case C_ATTACH: hv_attach(a[0]); return attached == a[0] ? 0 : -1;
+    /* guest A0 onto processor A1 (hv_move) */
+    case C_PLACE:
+      if (a[0] == 0) {
+        place_auto = a[1] != 0;
+        hv_out(place_auto ? "c4pc: hv: placement auto: the attached machine on a processor of its own\n" : "c4pc: hv: placement off: machines stay where they are\n");
+        if (place_auto) place_attached(attached); else excl = -1;
+        return 0;
+      }
+      return hv_move(a[0], a[1]);
     case C_STATE: return a[0] >= 0 && a[0] < HV_MAX ? (a[0] ? vms[a[0]].state : S_RUN) : -1;
     case C_INFO: return info(a[0], (u32)a[1], (u32)a[2]);
     /* a running guest's screen scaled to A2 x A3, a word a pixel at A1 in
@@ -685,6 +802,7 @@ static void guest_ap(int k) {
       if (v->cpu != k || __atomic_load_n(&v->state, __ATOMIC_ACQUIRE) != S_RUN || v->fin) continue;
       machine *m = v->m;
       if (!m->halted && v->nap_until > now) { if (v->nap_until < soon) soon = v->nap_until; continue; }
+      if (!slice_take(v, k, 0)) continue;
       if (v->slept_at) { v->idle_ms += now - v->slept_at; v->slept_at = 0; }
       int r = m->halted ? STOP_HALT : machine_run(m, (i64)m->cycles_per_ms * 4);
       ran = 1;
@@ -706,6 +824,7 @@ static void guest_ap(int k) {
       else if (r == STOP_SLEEP) { v->nap_until = m->wall_base + m->nap_until; v->slept_at = plat_now_ms(); }
       else if (r == STOP_INPUT) { v->nap_until = now + 10; v->slept_at = plat_now_ms(); }
       lk(-1);
+      slice_done(v);
       now = plat_now_ms();
     }
     if (!ran) {
@@ -813,10 +932,15 @@ static int hv_run_(void) {
     if (v->state != S_RUN) continue;
     machine *m = v->m;
     /* on a processor of its own: here only to be finished, once halted */
-    if (v->cpu) { if (!v->fin) continue; v->fin = 0; m->halted = 1; }
+    if (v->cpu) { if (!v->fin || !slice_take(v, 0, 1)) continue; v->fin = 0; m->halted = 1; }
     if (!m->halted && v->nap_until > now) continue;
+    if (!v->cpu && !m->halted && !slice_take(v, 0, 0)) continue;
     if (v->slept_at && !v->cpu) { v->idle_ms += now - v->slept_at; v->slept_at = 0; }
-    int r = m->halted ? STOP_HALT : machine_run(m, (i64)m->cycles_per_ms * 4);
+    /* its slice without the device lock, as on the pool's processors
+     * (guest_ap): held, it kept every other machine's devices waiting */
+    int r;
+    if (m->halted) r = STOP_HALT;
+    else { int d = eng_lock_mark(); eng_lock_back(0); r = machine_run(m, (i64)m->cycles_per_ms * 4); while (eng_lock_mark() < d) lk(1); }
     busy = 1;
     pc_audio();                     /* the card kept fed between guests' slices */
     if (m->gui) gui_tick(m->gui);
@@ -841,6 +965,7 @@ static int hv_run_(void) {
       }
       unclaim(id);
       release(v);
+      rebalance();
       /* 82, C4IX's restart (reboot; C4DOS's REBOOT, c4sh's reboot): it
        * starts again, unless VM 0 is shutting the machines down */
       if (v->status == 82 && !stopping) {
@@ -852,6 +977,7 @@ static int hv_run_(void) {
     if (r == STOP_SLEEP && net_waiting(m)) v->nap_until = 0;
     else if (r == STOP_SLEEP) { v->nap_until = m->wall_base + m->nap_until; v->slept_at = plat_now_ms(); }
     else if (r == STOP_INPUT) { v->nap_until = now + 10; v->slept_at = plat_now_ms(); }
+    slice_done(v);                      /* (a halted one keeps it: start() gives it back) */
   }
   return busy;
 }

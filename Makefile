@@ -3529,6 +3529,11 @@ PHONY += test-c4pc
 test-c4pc-net: c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-net.sh
 PHONY += test-c4pc-net
+# a running guest moved between the PC's processors (`vm place`,
+# docs/c4pc-hypervisor.md): VM 0 and two guests in QEMU with KVM
+test-c4pc-place: c4pc.elf c4pc.iso
+	bash $(C4PC_SRC)/test-c4pc-place.sh
+PHONY += test-c4pc-place
 # ... and outside the hypervisor (N2): two c4pc-hosts on a UDP cable, then
 # cli.js and a c4pc-host, no QEMU (src/c4pc/test-c4pc-hostnet.sh)
 test-c4pc-hostnet: c4pc-host c4pc.iso

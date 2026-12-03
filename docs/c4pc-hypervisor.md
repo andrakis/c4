@@ -37,6 +37,7 @@ are the plan.
 | 12 DISK, 14 CDROM | extents (A1 the table, A2 how many, A3 sectors); CDROM with none: VM 0's CD drive | VM 0 |
 | 15 SEND | bytes (A1, A2) typed at a guest's console | VM 0 |
 | 16 THUMB | a running guest's screen scaled to A2 x A3 (at most 640x480), a word a pixel at A1 | VM 0 |
+| 22 PLACE | running guest A0 onto the PC's processor A1 (0, or one of the pool's no guest of several CPUs has to itself), from its next slice; `vm place NAME K`. A0 0: the placement, A1 1 auto, 0 off (`vm place auto\|off`) | VM 0 |
 
 - **Every processor**: under `--hv` c4pc starts all the PC's processors.
   VM 0's CPUs have the first (`--cpus N`; 2 of 4 or more when it does
@@ -64,6 +65,59 @@ are the plan.
   (the serial line's, a line at a time, "vm1 NAME: ..."); no swap of the
   host's. Their accelerators hold their writes in their processor's
   place (accel.h acc_k), apart from VM 0's CPUs.
+- **Moving a guest** (2026-12-03, `vm place NAME K`, PLACE): a running
+  guest of one CPU, or of several taking turns, goes to processor K --
+  0, where it runs in turn with VM 0, or a pool processor no guest of
+  several CPUs has to itself -- from its next slice. A slice is one
+  processor's at a time (hv.c slice_take: `on`, the processor running
+  it, taken by compare-and-swap), so the old processor finishes the
+  slice it is in (4 ms at most) and the new one starts the next; its
+  accelerators' place (acc_k) is set at each slice's start, their holds
+  lasting one operation. A guest whose CPUs have processors of their
+  own stays put. Processor 0 runs a guest's slice without the device
+  lock, as the pool's do (it held it before, and every other machine's
+  devices waited out the slice). INFO's `processor`/`cpuproc0` follow;
+  VM 0's INFO counts `sliceswaited`, slices skipped because the guest
+  was still running elsewhere. `make test-c4pc-place` moves one seven
+  times, four while it pings another, and every reply comes.
+- **Where an attached game runs best** (2026-12-03, measured with `vm
+  place` before choosing a policy; QEMU with KVM on helios, 4 processors:
+  VM 0 on 0 and 1, the pool 2 and 3; `~/gate/hvplace/meas.sh`). Guest g
+  plays Blood's demo loop, attached; h plays Duke 3D's; the 30 s
+  reports' frames a second and instructions a second, g's:
+
+  | g's place | h | VM 0 | Blood fps | g's M inst/s |
+  |---|---|---|---|---|
+  | processor 2, alone | none | idle | 20-31 | 104-112 |
+  | processor 2 | Duke 3D on 3 | idle | 19-20 | 89-94 |
+  | processor 2, h beside it | Duke 3D on 2 | idle | 4-5 | 32-48 |
+  | processor 0 | Duke 3D on 3 | idle | 15-18 | 85-88 |
+  | processor 0 | Duke 3D on 3 | Duke 3D | 4 | 42-44 |
+  | processor 2 again | Duke 3D on 3 | Duke 3D | 16-20 | 85-87 |
+
+  In QEMU, processor 0 is no better than a pool processor of the game's
+  own: a little worse with VM 0 idle (its loop, the screen and the
+  mixing share it), and half the speed with VM 0 busy. What costs most is
+  a processor shared with another busy guest (a quarter of the frames),
+  then the device lock: with h busy, g's processor waited for it 12-18%
+  of the time. So far, then, the attached machine is best given a
+  processor to itself, not processor 0; whether VirtualBox or VMware,
+  where processor 0 was seen to matter, say otherwise is still to be
+  measured there.
+- **The placement** (2026-12-03, from those numbers; `vm place auto`,
+  the default, or `off`): the attached machine has a pool processor to
+  itself. Attaching one moves it to an empty pool processor if there is
+  one; else it keeps its own (or takes the quietest) and the others on it
+  move to the quietest of the rest (processor 0, in turn with VM 0, when
+  the pool has no other). At every attach, detach and halt the rest are
+  spread again: while a processor (0 counting VM 0 as one) has two more
+  machines than the quietest pool processor, one moves there. A machine
+  started meanwhile goes beside the attached one only if nothing else is
+  left (pick_cpu). Guests whose CPUs have processors of their own
+  (`claim`) are left alone, and so is everything with `vm place off`
+  (VM 0's INFO: `placement`). `make test-c4pc-place` checks it: c attached
+  beside a gets its processor alone, nothing moves with the placement
+  off, and a halt spreads the rest back.
 - **The device lock**: with a pool, what the machines share is one
   processor's at a time (engine.c eng_lock_fn, pc/ap.c pc_lock): every
   machine's device registers, rare opcodes (OPEN, READ, PRTF ...) and

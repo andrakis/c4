@@ -12,7 +12,7 @@ enum {
     SYS_CONNECT = 263, SYS_LISTEN = 264, SYS_ACCEPT = 265, SYS_SHUTSOCK = 266, SYS_POLL = 267,
     POLL_IN = 1, POLL_OUT = 4, POLL_ERR = 8, POLL_HUP = 16, POLL_NVAL = 32, POLL_MAX = 64, USET_WORDS = 2,
     SOCK_UDP = 1, SOCK_ICMP = 2, SOCK_TCP = 3,
-    NET_TIMEDOUT = -2, NET_NOWAIT = -1, NET_REFUSED = -4,
+    NET_TIMEDOUT = -2, NET_NOWAIT = -1, NET_REFUSED = -4, NET_INPROGRESS = -5,
     // NETCTL 0's words: the card, its MAC's six bytes, address, mask, frames
     // and bytes in and out, dropped, round inside, malformed, to no port,
     // sockets open, TCP segments sent, TCP timeouts, RSTs sent
@@ -30,6 +30,9 @@ enum {
 static int nsys(int num, int a, int b, int c) { return __c4_opcode(c, b, a, num); }
 // a socket: SOCK_UDP or SOCK_ICMP (echo); its fd, or -1
 static int usocket(int kind) { return nsys(SYS_SOCKET, kind, 0, 0); }
+// ... the same, with FLAGS C4IX_O_NONBLOCK (2048, Linux's SOCK_NONBLOCK):
+// its connect, reads and writes do not wait
+static int usocket2(int kind, int flags) { return nsys(SYS_SOCKET, kind, flags, 0); }
 // its port (UDP) or ident (ICMP): PORT, or one chosen (0); the port, or -1
 static int ubind(int fd, int port) { return nsys(SYS_BIND, fd, port, 0); }
 // LEN bytes at BUF to IP:PORT (ICMP: a message, its checksum filled in); bytes sent, or -1
@@ -59,7 +62,9 @@ static int unetsocks(int *v, int n) { return nsys(SYS_NETCTL, 3, (int)v, n); }
 // waits for bytes and says 0 at the connection's end, write waits for room
 // to send them all; uavail says the bytes waiting, -1 at the end.
 // A connection to IP:PORT: 0, -1 (no route, reset), NET_REFUSED (nobody
-// listens there) or NET_TIMEDOUT (nobody answered, 5 s)
+// listens there) or NET_TIMEDOUT (nobody answered, 5 s). On a socket that
+// does not wait (usocket2) it says NET_INPROGRESS, the SYN sent; once upoll
+// says POLL_OUT (made) or POLL_ERR (not), uconnect again gives the answer
 static int uconnect(int fd, int ip, int port) { return nsys(SYS_CONNECT, fd, ip, port); }
 // connections to its port (ubind first) taken, BACKLOG waiting at most
 static int ulisten(int fd, int backlog) { return nsys(SYS_LISTEN, fd, backlog, 0); }

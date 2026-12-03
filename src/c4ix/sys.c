@@ -1232,7 +1232,8 @@ int sys_dispatch(int num, int *args) {
     case SYS_SOCKET:
         if (!t || (ns = net_socket(args[0])) < 0) return -1;
         if (!(nv = vfs_socket(ns))) { net_close(ns); return -1; }
-        if ((nr = fd_open_vnode(t, nv, C4IX_O_RDWR)) < 0) net_close(ns);
+        // args[1] C4IX_O_NONBLOCK: its connect, reads and writes do not wait
+        if ((nr = fd_open_vnode(t, nv, C4IX_O_RDWR | (args[1] & C4IX_O_NONBLOCK))) < 0) net_close(ns);
         return nr;
     case SYS_BIND: case SYS_SENDTO: case SYS_RECVFROM:
         if (!t || !(f = fd_get(t, args[0])) || f->vn->type != VN_SOCK) return -1;
@@ -1253,8 +1254,11 @@ int sys_dispatch(int num, int *args) {
         if (num == SYS_LISTEN) return net_listen(f->vn->host, args[1]);
         if (num == SYS_SHUTSOCK) return net_shutdown(f->vn->host);
         if (num == SYS_CONNECT) {
-            // the handshake, waited for a ms at a time
+            // the handshake, waited for a ms at a time; or, on a socket that
+            // does not wait, begun (or asked after): NET_INPROGRESS until it
+            // is done, and poll's POLL_OUT (or POLL_ERR) says when
             while ((nr = net_connect(f->vn->host, args[1], args[2])) == NET_AGAIN) {
+                if (f->flags & C4IX_O_NONBLOCK) return NET_INPROGRESS;
                 if (sys_nap(1)) return 0;         // trap path: restarting
                 if (!(f = fd_get(t, args[0])) || f->vn->type != VN_SOCK) return -1;
             }

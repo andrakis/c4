@@ -373,12 +373,23 @@ static void sched_wakeup(struct task *n) {
 // Whoever's time has come
 #define SCHED_DUE(now) while (sl_head && (now) - sl_head->ck_wake >= 0) sched_wakeup(sl_head)
 
+// A pipe or socket changed (sched_pipegen) on a CPU other than 0: CPU 0's
+// idle nap ends, so that its next ms looks at the poll queue (sched_tick).
+// The nap was IDLE_NAP_LONG, 100 ms, with nobody reading the console: a
+// poller on another task's socket waited out the rest of it -- 101 ms
+// for each request on a kept HTTP connection (hload -k). The nap begun on
+// CPU 0 itself is the shorter for it (sched_sleep_due).
+static void sched_pollkick() {
+    if (sched_napto && pl_head && cpu_self->id) { sched_napto = 0; __c4_ipi(0); }
+}
+
 // Data has come to a pipe, or its last writer has gone. Their reads run again,
 // and whoever is too late blocks again.
 // ... and to a socket, or it changed (net.c): SYS_EVWAIT's sleepers look
 // again. Its readers are on the poll queue, looked at each ms.
 void sched_netgen() {
     ++sched_pipegen;
+    sched_pollkick();
 }
 
 // SYS_POLL is about to look at T's fds: what changes after, its sleep sees
@@ -390,6 +401,7 @@ void sched_pipewake(struct vnode *vn) {
     sched_lock();
     ++sched_pipegen;
     while (vn->waiters) sched_wakeup((struct task *)vn->waiters);
+    sched_pollkick();
     sched_unlock();
 }
 
@@ -803,7 +815,7 @@ static int sched_evpoll(struct task *t) {
 // loop uses it to cap its nap so a short sleep is not served late.
 int sched_sleep_due(int *pms) {
     struct task *t;
-    int found;
+    int found, w;
 
     found = 0;
     sched_lock();
@@ -811,7 +823,11 @@ int sched_sleep_due(int *pms) {
     t = pl_head;
     while (t) {
         if (t->state == TS_SLEEPING) {
-            if (!found || t->ck_wake - *pms < 0) { *pms = t->ck_wake; found = 1; }
+            // a poll's or EVWAIT's pipes or sockets changed since it last
+            // looked: it is looked at the next ms (sched_tick), which the
+            // nap must not outlast
+            w = (t->ev_wait & 6) && t->evgen != sched_pipegen ? __time() + 1 : t->ck_wake;
+            if (!found || w - *pms < 0) { *pms = w; found = 1; }
         }
         t = t->qnext;
     }

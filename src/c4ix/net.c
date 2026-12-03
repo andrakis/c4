@@ -30,7 +30,8 @@
 // connection. What it does, and leaves out, for machines a switch apart:
 //   - the handshake both ways (CONNECT, LISTEN with a backlog, ACCEPT),
 //     the MSS option on a SYN, the close both ways (SHUTDOWN, close),
-//     TIME_WAIT (2 s), RST for a port nobody listens on;
+//     TIME_WAIT (2 s; with no slot free, the closed connection longest
+//     in it gives its slot up), RST for a port nobody listens on;
 //   - a window of TB bytes each way: what comes in order is taken, what
 //     comes out of order is dropped and the ACK asks again (the switch
 //     loses a frame only when a queue of 64 is full);
@@ -393,12 +394,39 @@ static void udp_in(int src, int dst, char *u, int n) {
 
 // a slot of KIND (under net_lk): its queue (UDP, ICMP) or tcb (TCP) made
 // the first time, kept for the next. The slot, or -1
+static void sock_free(int s);
+
+// the closed connection (an orphan) longest in TIME_WAIT, or -1
+static int sock_twoldest() {
+    int s, best;
+    best = 0 - 1;
+    s = 0;
+    while (s < NSOCK) {
+        if (s_kind[s] == K_TCP && tcb[s]->state == T_TIMEWAIT && tcb[s]->orphan &&
+            (best < 0 || tcb[s]->twat - tcb[best]->twat < 0)) best = s;
+        ++s;
+    }
+    return best;
+}
+
 static int sock_new(int kind) {
     int s;
     struct tcb *c;
     s = 0;
     while (s < NSOCK && s_kind[s]) ++s;
-    if (s == NSOCK) return 0 - 1;
+    if (s == NSOCK) {
+        // none free: the closed connection longest in TIME_WAIT gives its
+        // slot up. Its 2 s are for a late segment of the old connection,
+        // which a switch's machines do not hold that long; under load
+        // (hload, a connection a request) they were the table: each closer
+        // keeps one 2 s, so 32 slots let 12 requests a second through on
+        // loopback, and a SYN that found none was dropped (resent 200,
+        // 400, 800 ms on)
+        if ((s = sock_twoldest()) < 0) return 0 - 1;
+        tcb[s]->rtat = 0;
+        tcb[s]->twat = 0;
+        sock_free(s);
+    }
     if (kind == K_TCP) {
         if (!tcb[s]) {
             if (!(c = malloc(sizeof(struct tcb) + 2 * TB))) return 0 - 1;

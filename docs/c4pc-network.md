@@ -139,7 +139,11 @@ the end; SYS_EVWAIT with pipes set wakes for a socket too.
   peer's address, TCP state) and TCP's counts (segments, timeouts, resets).
 - `httpd [-p PORT] [-q] [-d] [-n COUNT] [DIR]` -- a directory's files over
   HTTP/1.0 (GET, HEAD; a directory's index.html or a list of it), its
-  connections at once in one task through poll; `-d` in the background.
+  connections at once in one task through poll; `-d` in the background;
+  keep-alive when asked (2026-12).
+- `hload [-n N] [-c C] [-t T] [-k] [-i] [-s S] [-q] URL` -- an HTTP load
+  maker after Apache's `ab`: N requests, C at once, from T threads, and
+  ab's report (2026-12, below).
 
 ### libjs, the browser machine
 
@@ -357,6 +361,110 @@ fetched by a; `libjs/tests/test-net.mjs` (in test-libjs) the card itself.
 | `libjs/net.js` (new), `bus.js`, `boot.js`, `c4m.js`, `ap.js`, `cli.js`, `worker.js`, `page.js`, `web/app.js` | the card; cli.js's `--net`, the page's `?net=N` |
 | `src/c4pc/test-c4pc-hostnet.sh` (new), `test-c4pc-net.sh` | the checks |
 
+## hload, keep-alive, and what loading httpd found (2026-12-03)
+
+**hload** (`src/c4ix/user/hload.c`), after Apache's `ab`:
+
+```
+hload [-n N] [-c C] [-t T] [-k] [-i] [-s S] [-q] [http://]HOST[:PORT][/PATH]
+```
+
+- N requests (1), C at once (1), from T threads (1; docs/c4ix-threads.md).
+  Each thread polls its share of the C connections, 64 at most.
+- `-k` asks for keep-alive, and keeps a connection for the next request
+  when the answer says it may. `-i` sends HEADs. `-s` is a request's
+  limit in seconds (30). `-q` leaves out the "Completed" lines.
+- The report is ab's:
+  - requests a second, time per request, transfer rate;
+  - Connect, Processing, Waiting and Total: min, mean, sd, median, max;
+  - the percentiles.
+- Times are the machine's milliseconds. Failed requests are counted by
+  kind (Connect, Write, Receive, Length, Exceptions) and not timed.
+- A socket the kernel has none of is waited for a millisecond at a time,
+  with the request given back, and counted ("Waits for a socket").
+- A connection is made with `uconnect`, which waits. Meanwhile the
+  thread's other connections wait too, so `-t` matters without `-k`
+  (below).
+
+**httpd** keeps a connection when the request asks for it and the answer
+has a length:
+- a request asks with `Connection: keep-alive`, or by being HTTP/1.1
+  without `Connection: close`;
+- it is answered `Connection: keep-alive`;
+- bytes after the request's head are kept for the next request
+  (pipelining).
+
+A directory's list has no length, so it still closes. httpd holds 63
+connections at once (16 before).
+
+**CR.** Without `-conforming`, c4lc's escapes are c4cc's, and `'\r'` is
+10. That broke both directions:
+- httpd's heads were `HTTP/1.0 200 OK\n\nServer: ...`: a client took the
+  head to end at its first line.
+- httpd's check for a request's `\r\n\r\n` never matched, so a browser's
+  or curl's request was answered only at the client's end.
+
+httpd and hload now write a head's lines with `\n` and copy each as CR LF
+(`hcat`), and compare against `CR = 13`.
+
+**Measured.** QEMU with KVM, 4 processors: the hypervisor with VM 0 and
+guests a and b, httpd on VM 0 and on b, `/bin/hello` (449 bytes). All
+figures are requests a second, with the 99th percentile in brackets.
+
+| hload | before | after the two fixes below |
+|---|---|---|
+| loopback (VM 0) `-c 1` | 12.7 (1508 ms) | 215 (8 ms) |
+| loopback `-c 1 -k` | 8.9 (203 ms) | 281 (6 ms) |
+| loopback `-c 8 -t 1` | 7.7 (3037 ms) | 535 (18 ms) |
+| loopback `-c 8 -t 1 -k` | 897 (11 ms) | 933 (10 ms) |
+| VM 0 to b `-c 1` | 10.3 (3025 ms) | 220 (6 ms) |
+| VM 0 to b `-c 1 -k` | 322 (4 ms) | 431 (3 ms) |
+| VM 0 to b `-c 8 -t 1` | 9.3 (3050 ms) | 424 (23 ms) |
+| VM 0 to b `-c 8 -t 4` | 9.4 (3033 ms) | 1194 (8 ms) |
+| VM 0 to b `-c 8 -t 4 -k` | 772 (106 ms) | 1364 (8 ms) |
+| VM 0 to b `-c 24 -t 4 -k` | 1942 (15 ms) | 1818 (15 ms) |
+| VM 0 to b, `/bin/sh` `-c 4 -t 2 -k` | 116, 4.7 MB/s | 111, 4.5 MB/s |
+| a to b `-c 8 -t 4` | 11.0 (5033 ms) | 1187 (9 ms) |
+| a to b `-c 8 -t 4 -k` | 1789 (6 ms) | 1808 (6 ms) |
+
+**The two fixes**
+
+- **A poller slept through its socket.**
+  - A task asleep in `poll` (or in EVWAIT on pipes) is looked at by
+    `sched_tick` each millisecond.
+  - But with nobody reading the console, CPU 0's idle task naps
+    `IDLE_NAP_LONG`, 100 ms, and a socket or pipe that changed did not end
+    the nap.
+  - So every request on a kept connection waited out the rest of a nap:
+    a median of 101 ms on loopback.
+  - Now `sched_sleep_due` takes a poller whose pipes or sockets changed
+    since it last looked as due in the next millisecond.
+  - And `sched_netgen` and `sched_pipewake` on another CPU end CPU 0's
+    nap (`sched_pollkick`), as a sleeper's sooner deadline already did.
+- **TIME_WAIT filled the socket table.**
+  - A connection's closer keeps its socket for 2 s in TIME_WAIT, and the
+    kernel has 32 sockets.
+  - At a connection a request, closed connections filled the table, and a
+    SYN that found no slot was dropped. The peer resent it 200, 400 and
+    800 ms later: Connect and Processing tails of 1.5 to 7 s, and 7 to 13
+    requests a second.
+  - Now, with no slot free, the closed connection longest in TIME_WAIT
+    gives its slot up (`sock_twoldest`). Its 2 s are for a late segment
+    of the old connection, which a switch's machines do not hold that long.
+
+**Still to do**
+- `uconnect` waits, so a thread making connections does nothing else:
+  VM 0 to b `-c 8` without `-k` is 424 requests a second from one thread
+  and 1194 from four. A connect that does not wait (C4IX_O_NONBLOCK on
+  the socket, POLL_OUT when it is made) would let one thread keep all of
+  its connections going.
+- 32 sockets is the limit for client and server together on loopback: at
+  `-c 16 -k` one connection waits for a socket, since the listener makes
+  33.
+- The backlog is at most 8 (`BACKLOG`); a SYN past it is dropped.
+- On loopback, hload's threads and httpd share VM 0's processors, so
+  `-t 4` is slower than `-t 1` there (751 against 933 with `-k`).
+
 ## Trying it (the ISO)
 
 *(the ISO's path, md5 and time are in the report; the steps:)*
@@ -398,3 +506,10 @@ fetched by a; `libjs/tests/test-net.mjs` (in test-libjs) the card itself.
 6. A web server: `vm send b httpd -d /`, then in the control's Terminal
    `echo GET /bin/ HTTP/1.0 | nc b 80` -- b's /bin as a page. Machines'
    Load, Network: each machine's traffic.
+7. Load on it: `hload -n 1000 -c 8 -t 4 -k http://b/bin/hello` in the
+   control's Terminal -- 1000 requests, 8 at once from 4 threads, each
+   connection kept -- and ab's report. Without `-k` each request is a
+   connection of its own; `vm send a hload ...` loads b from a (its report
+   in `vm log`), and `httpd -d -q /` on the control with
+   `hload ... http://localhost/...` is loopback. Machines' Load shows the
+   processors as it runs.

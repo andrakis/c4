@@ -430,6 +430,16 @@ void mmu_st8(mmu *u, word x, word v) {
   if (p < 0) fault(u);
   m->u8[(uword)p | ((uword)x & 4095)] = (u8)v;
 }
+/* The physical address of the aligned word at X, for a write: an atomic's
+ * (par.c), done on the arena's word with the host's atomics. A fault as
+ * mmu_st32's; -1 for a word below 0x1000 or not aligned, which the caller
+ * does the plain way */
+word mmu_phys(mmu *u, word x) {
+  if ((uword)x < 0x1000 || (x & (WB - 1))) return -1;
+  word p = page(u, x, FK_WRITE);
+  if (p < 0) fault(u);
+  return (word)((uword)p | ((uword)x & 4095));
+}
 void mmu_st32(mmu *u, word x, word v) {
   machine *m = u->m;
   if ((uword)x < 0x1000) {

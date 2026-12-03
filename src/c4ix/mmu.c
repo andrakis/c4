@@ -104,7 +104,6 @@ struct tchunk {
 };
 static int *mmu_tc;            // a page of memory's block of table pages (struct tchunk), by page number
 
-static int mmu_slock[2];       // a slab made from a heap's chunk, one at a time (two threads of it)
 static int mmu_ulock[2];       // the regions, the map and the page list (klock: SMP's light path)
 
 // The pages of the heap block RAW, N pages long, to the list
@@ -977,27 +976,41 @@ static int mmu_cls(int n) {
     return k;
 }
 
+// A page of T's chunk for a slab of blocks of 16 << K bytes. Two threads
+// of one heap may want one at once: the page is taken from the chunk
+// under mmu_ulock (a decrement), and a chunk made when the last is used
+// up is made with no lock held -- mmu_region may want the kernel's, and
+// a syscall holding that may want mmu_ulock -- and put in under it. Two
+// threads making one each keep both: the second is a chunk all the same.
 static struct urgn *mmu_newslab(struct task *t, int k) {
-    struct urgn *c, *s;
-    c = (struct urgn *)t->uchunk;
-    if (!c || !c->left) {
-        if (!(c = mmu_region(UR_CHUNK_PAGES * MMU_PAGE, UR_CHUNK))) return 0;
-        c->left = c->npages;
-        c->heap = 1;
-        mmu_give(c, t, PTE_P | PTE_U | PTE_W);
-        t->uchunk = (int)c;
+    struct urgn *c, *s, *nc;
+    int pg;
+    pg = 0 - 1;
+    while (pg < 0) {
+        klock_take(mmu_ulock);
+        c = (struct urgn *)t->uchunk;
+        if (c && c->left) { pg = c->npages - c->left; --c->left; }
+        klock_drop(mmu_ulock);
+        if (pg >= 0) break;
+        if (!(nc = mmu_region(UR_CHUNK_PAGES * MMU_PAGE, UR_CHUNK))) return 0;
+        nc->left = nc->npages;
+        nc->heap = 1;
+        mmu_give(nc, t, PTE_P | PTE_U | PTE_W);
+        klock_take(mmu_ulock);
+        c = (struct urgn *)t->uchunk;
+        if (!c || !c->left) t->uchunk = (int)nc;
+        klock_drop(mmu_ulock);
     }
     if (!(s = (struct urgn *)sl4b_alloc(mmu_rcache))) return 0;
     s->kind = UR_SLAB;
     s->heap = 1;
-    s->base = c->base + (c->npages - c->left) * MMU_PAGE;
+    s->base = c->base + pg * MMU_PAGE;
     s->va = c->va + (s->base - c->base);
     s->npages = 1;
     s->owner = t;
     s->canmove = 1;
     s->size = 16 << k;
     s->nfree = MMU_PAGE / s->size;
-    --c->left;
     klock_take(mmu_ulock);
     mmu_pg[s->base >> 12] = (int)s;
     if (mmu_uoff) mmu_vpg[(s->va - mmu_uoff) >> 12] = (int)s;
@@ -1031,18 +1044,14 @@ int umem_alloc(struct task *t, int n) {
     k = mmu_cls(n);
     // a slab with room, found under the lock and taken from under it: two
     // threads of one heap may want its last block at once. A slab made
-    // when there is none (mmu_newslab, its chunk carved) is made one at a
-    // time, and looked in again under the lock
+    // when there is none (mmu_newslab) is looked in again under the lock
     while (1) {
         klock_take(mmu_ulock);
         s = (struct urgn *)t->uslab[k];
         while (s && !s->nfree) s = s->snext;
         if (s) break;
         klock_drop(mmu_ulock);
-        klock_take(mmu_slock);
-        s = mmu_newslab(t, k);
-        klock_drop(mmu_slock);
-        if (!s) return 0;
+        if (!mmu_newslab(t, k)) return 0;
     }
     i = 0;
     while (i < MMU_PAGE / s->size) {

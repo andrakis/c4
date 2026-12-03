@@ -166,7 +166,10 @@ enum {
     // revents filled in: how many have some, 0 when args[2] ms passed
     // first (-1: no limit, 0: do not wait); -1 a bad list
     SYS_POLL = 267,
-    SYS_TOP = 268          // one past the last: sched_trap's range check
+    // wait while a word holds a value, and wake those waiting on it
+    // (sys.c sys_futex, docs/c4ix-threads.md)
+    SYS_FUTEX = 268,
+    SYS_TOP = 269          // one past the last: sched_trap's range check
 };
 // SYS_POLL's events, Linux's numbers; POLL_MAX entries at most
 enum { POLL_IN = 1, POLL_OUT = 4, POLL_ERR = 8, POLL_HUP = 16, POLL_NVAL = 32, POLL_MAX = 64 };
@@ -814,7 +817,13 @@ struct task {
     int  nthreads;
     int  tls;
     int  thread_alone;
+    // SYS_FUTEX: the word it waits on (wait_for FX_WAIT)
+    int  fx_addr;
 };
+// a task's wait_for while it waits on a futex: no task's id
+enum { FX_WAIT = -1000 };
+// the TLS slot (loader.c): the running task's tls, a word user mode reads
+int loader_tls_slot();
 
 // What the hot paths ask of a task, answered from one word, kept where the
 // fields change (TF_SET, TF_CLR) instead of read field by field at each test.

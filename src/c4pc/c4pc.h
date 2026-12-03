@@ -468,6 +468,7 @@ word mmu_ld8(mmu *u, word x);
 /* the physical page at va for a read or a write, or the fault (accel.c) */
 word mmu_frame(mmu *u, word va, int write);
 void mmu_st32(mmu *u, word x, word v);
+word mmu_phys(mmu *u, word x);       /* an atomic's word: its physical address, or a fault */
 void mmu_st8(mmu *u, word x, word v);
 int mmu_block(mmu *u, word op);         /* MSET, MCMP, MCPY in user mode */
 word mmu_peek(mmu *u, word pc);

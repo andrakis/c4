@@ -110,20 +110,21 @@ export class ParCore {
         this.ring();
         return STOP.CPUHALT;
       case OP.CAS: {
-        const t = m.ld32(sp + 8), e = m.ld32(sp + 4), v = m.ld32(sp);
-        if (aligned(t)) m.a = Atomics.compareExchange(i32, t >> 2, e, v);
+        // in user mode the word's address is virtual: its frame's, from the MMU
+        const t = m.ld32(sp + 8), e = m.ld32(sp + 4), v = m.ld32(sp), pa = m.vm ? m.mmu.phys32(t) : t;
+        if (pa >= 0 && aligned(pa)) m.a = Atomics.compareExchange(i32, pa >> 2, e, v);
         else { const o = m.ld32(t); if (o === e) m.st32(t, v); m.a = o; }
         return STOP.BUDGET;
       }
       case OP.XCHG: {
-        const t = m.ld32(sp + 4), v = m.ld32(sp);
-        if (aligned(t)) m.a = Atomics.exchange(i32, t >> 2, v);
+        const t = m.ld32(sp + 4), v = m.ld32(sp), pa = m.vm ? m.mmu.phys32(t) : t;
+        if (pa >= 0 && aligned(pa)) m.a = Atomics.exchange(i32, pa >> 2, v);
         else { const o = m.ld32(t); m.st32(t, v); m.a = o; }
         return STOP.BUDGET;
       }
       case OP.FADD: {
-        const t = m.ld32(sp + 4), d = m.ld32(sp);
-        if (aligned(t)) m.a = Atomics.add(i32, t >> 2, d);
+        const t = m.ld32(sp + 4), d = m.ld32(sp), pa = m.vm ? m.mmu.phys32(t) : t;
+        if (pa >= 0 && aligned(pa)) m.a = Atomics.add(i32, pa >> 2, d);
         else { const o = m.ld32(t); m.st32(t, (o + d) | 0); m.a = o; }
         return STOP.BUDGET;
       }

@@ -871,6 +871,27 @@ static void task_group_end(struct task *l, int code) {
     }
 }
 
+// CAS, XCHG and FADD (70, 71, 72) on a machine of one CPU, which has no
+// atomics: done here, in the trap, where nothing else runs, as the CPU
+// would (smp.c smp_op: CAS's word at sp[2], what it expects at sp[1],
+// the new value at sp[0]; XCHG's and FADD's word at sp[1], the value at
+// sp[0]); the word as it was. A thread library uses them unasked
+// (docs/c4ix-threads.md).
+static int sched_atomic(int op, int *sp) {
+    int w, v;
+    w = op == 70 ? sp[2] : sp[1];
+    if (mmu_on && !uaccess(w, sizeof(int), 1)) {
+        kprintf("c4ix: task %d: atomic opcode %d on %x, not its memory; killing it\n", sched_cur->id, op, w);
+        task_exit(-1);
+        return 0;
+    }
+    v = *(int *)w;
+    if (op == 70) { if (v == sp[1]) *(int *)w = sp[0]; }
+    else if (op == 71) *(int *)w = sp[0];
+    else *(int *)w = v + sp[0];
+    return v;
+}
+
 void task_zombify(struct task *t, int code) {
     struct task *w;
     int was;
@@ -1204,6 +1225,8 @@ static void sched_trap(int interval, int trap, int param, int mode, int a, int b
             // A C4KE program. Same door, same argument shape --
             // C4KE's ABI puts the opcode at sp[0] too.
             a = ck_dispatch(param, (int *)sp + 1);
+        } else if (param >= 70 && param <= 72 && smp_ncpu < 2 && sched_cur && sched_cur->privs == PRIV_USER) {
+            a = sched_atomic(param, (int *)sp);
         } else {
             // 89 is FPU. softfp's helpers ask first, so only a program built
             // with c4lc -mfpu gets here, and the machine is why it cannot run

@@ -984,6 +984,41 @@ static int sys_display(struct task *t, int op, int flags) {
 // never a read or a write of someone else's memory by the kernel. (The
 // kernel's own calls to sys_write and the rest pass its own buffers, so
 // the checks are here and in sys_pmviolation, not in them.)
+// A futex (SYS_FUTEX, docs/c4ix-threads.md): 1 ADDR VAL, wait while the
+// word at ADDR is VAL -- 0 once woken, 1 if it already was not; 2 ADDR N,
+// wake N of the tasks waiting on ADDR (N < 1: all) -- how many. ADDR is
+// a user address, which names one word on the machine (one user window,
+// docs/c4ix-mmu.md 13). The test and the wait are one, under the lock,
+// so a wake between a thread's look and its wait is not lost: the word
+// has changed, and the wait returns at once.
+static int sys_futex(struct task *t, int op, int addr, int val) {
+    struct task *w;
+    int n;
+    if (op == 1) {
+        if (*(int *)addr != val || !sched_in_trap()) return 1;
+        t->fx_addr = addr;
+        t->wait_for = FX_WAIT;
+        t->wait_posix = 0;
+        task_state(t, TS_WAITING);
+        return 0;
+    }
+    if (op != 2) return -1;
+    n = 0;
+    w = task_head;
+    while (w && (val < 1 || n < val)) {
+        if (w->state == TS_WAITING && w->wait_for == FX_WAIT && w->fx_addr == addr) {
+            w->wait_for = 0;
+            w->sv_a = 0;
+            task_state(w, TS_READY);
+            sched_wake = 1;
+            w->woke = 1;
+            ++n;
+        }
+        w = w->next;
+    }
+    return n;
+}
+
 static int sys_args_ok(int num, int *args) {
     int k;
     if (!mmu_on) return 1;
@@ -993,6 +1028,7 @@ static int sys_args_ok(int num, int *args) {
     // a read or write's first step only: each step is checked as it comes
     // (sys_steps), and one served whole has the rest checked there. Checked
     // whole at each step, a read of 53 MB walked its 13,000 pages 416 times
+    case SYS_FUTEX:    return args[0] != 1 || uaccess(args[1], sizeof(int), 0);
     case SYS_WRITE:    return uaccess(args[1], args[2] > SYS_STEP ? SYS_STEP : args[2], 0);
     case SYS_READ:     return uaccess(args[1], args[2] > SYS_STEP ? SYS_STEP : args[2], 1);
     case SYS_OPEN:     return ustrlen((char *)args[0]) >= 0;
@@ -1275,7 +1311,8 @@ int sys_dispatch(int num, int *args) {
     // Threads (task.c task_thread, docs/c4ix-threads.md): 1 START ARG, a
     // thread of this task's group running START(ARG): its id; 2 CODE, this
     // thread ends alone, CODE its join's (SYS_WAIT); 3, this task's id;
-    // 4 V, this thread's word (its TLS: loader_switch, SYS_THREAD 5)
+    // 4 V, this thread's word (its TLS), 5 reads it, 6 the address user
+    // mode reads it at (loader.c loader_tls_slot)
     case SYS_THREAD:
         if (args[0] == 1) { s = task_thread(t, args[1], args[2]); return s ? s->id : -1; }
         if (args[0] == 2) {
@@ -1285,9 +1322,11 @@ int sys_dispatch(int num, int *args) {
             return 0;
         }
         if (args[0] == 3) return t->id;
-        if (args[0] == 4) { t->tls = args[1]; return 0; }
+        if (args[0] == 4) { t->tls = args[1]; loader_tls_slot(); return 0; }
         if (args[0] == 5) return t->tls;
+        if (args[0] == 6) return loader_tls_slot();     // where user mode reads its tls
         return -1;
+    case SYS_FUTEX: return sys_futex(t, args[0], args[1], args[2]);
     case SYS_SPAWN:
         sched_next_stack_words = (t && t->spawn_stack) ? t->spawn_stack / sizeof(int) : 0;
         s = task_spawn((char *)args[0], args[1], args[2]);

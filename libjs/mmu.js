@@ -355,6 +355,17 @@ export class Mmu {
   // Loads and stores for everything but the loop's inline paths: sys(),
   // the FPU, OPCD. In user mode c4m.js's ld32 and friends come here. A
   // fault throws FAULT, which the user loop catches.
+  // The physical address of the aligned word at x, for a write: an
+  // atomic's (par.js), done on the arena's word with the host's Atomics.
+  // A fault throws as st32's; -1 for a word below 0x1000 or not aligned,
+  // which the caller does the plain way.
+  phys32(x) {
+    x = x | 0;
+    if ((x >>> 0) < 0x1000 || (x & 3)) return -1;
+    const p = this.page(x, FK.WRITE);
+    if (p < 0) throw FAULT;
+    return p | (x & 4095);
+  }
   ld32(x) {
     x = x | 0;
     if ((x >>> 0) < 0x1000) {

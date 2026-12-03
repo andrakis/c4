@@ -1,0 +1,15 @@
+threadtest: four threads count 8000 under a mutex: ok
+threadtest: ... and 8000 by FADD: ok
+threadtest: joins give each thread's value: ok
+threadtest: four threads printed: ok
+threadtest: malloc and free from four threads, every block its own: ok
+threadtest: a condition hands over 100 values: ok
+threadtest: a thread reads a descriptor the first opened: ok
+threadtest: uonce runs its function once: ok
+threadtest: a program ends with its first thread, its threads with it: ok
+threadtest: a thread's fault ends its program: ok
+threadtest: exec ran: leader
+threadtest: exec from the first thread ends the others: ok
+threadtest: exec ran: thread
+threadtest: exec from another thread takes the program over: ok
+threadtest: done

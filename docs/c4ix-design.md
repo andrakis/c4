@@ -19,7 +19,8 @@ them. Sections 1–5 are the original design and keep its dates.
 
 STATUS (2026-11-21): since that line, C4IX has persistence on drive 1,
 a kernel log, the root archive read where it is kept, an MMU with swap
-(docs/c4ix-mmu.md), several CPUs (docs/c4ix-smp.md), nice, the run
+(docs/c4ix-mmu.md), several CPUs (docs/c4ix-smp.md), threads (2026-12,
+docs/c4ix-threads.md), nice, the run
 queue, pipe-poll wakes, the kernel's memory given back and moved once
 tasks have gone, and a loader that reads a program's code where it
 goes. Each has a dated entry below. C4IX's own accelerators run

@@ -145,11 +145,11 @@ int sys_pollready(struct task *t, int changed) {
     if ((k = poll_slot(t)) < 0) return 1;
     if (!changed && !poll_con[k]) return 0;
     fd = 0;
-    while (fd < t->fdtop && fd < FD_MAX) {
+    while (fd < FDT(t)->fdtop && fd < FD_MAX) {
         w = k * 2 + (fd >> 5);
         b = 1 << (fd & 31);
         if (poll_any[w] & b) {
-            if (!(f = (struct file *)t->fds[fd])) return 1;
+            if (!(f = (struct file *)FDT(t)->fds[fd])) return 1;
             ev = POLL_ERR | POLL_HUP;
             if (poll_rd[w] & b) ev = ev | POLL_IN;
             if (poll_wr[w] & b) ev = ev | POLL_OUT;
@@ -615,14 +615,81 @@ int sys_readdir(char *path, int index, char *name) {
 // parent's, so it is all copied, and the task renamed, before any of
 // that is freed. The old stack is the one this handler runs on, so it
 // goes at the next trap.
+// execve in a program with threads (docs/c4ix-threads.md): every thread
+// of leader L but KEEP ended, and released once off its CPU -- its stack
+// is in L's space, which the new image may replace. 1 when none is left,
+// 0 while one is still on a CPU.
+static int sys_threads_end(struct task *l, struct task *keep) {
+    struct task *w;
+    int busy, again;
+    busy = 0;
+    again = 1;
+    while (again) {
+        again = 0;
+        w = task_head;
+        while (w && !again) {
+            if (w != keep && (w->tflags & TF_THREAD) && w->vfparent == l) {
+                if (w->state != TS_ZOMBIE) {
+                    w->thread_alone = 1;          // ended alone: not taking the program with it
+                    task_zombify(w, 0);
+                    again = 1;
+                } else if (!task_busy(w)) {
+                    task_release(w);
+                    again = 1;
+                } else busy = 1;
+            }
+            if (!again) w = w->next;
+        }
+    }
+    return !busy;
+}
+
+// Thread T, execve'ing, takes its program over from leader L (Linux's
+// way): L's id, parent, descriptors and cwd become T's, T leaves the
+// group (the new image is in a space of its own, mmu_adopt), and L ends
+// with no parent, its memory kept until T's old stack in it is freed
+// (stale_leader, at this CPU's next trap).
+static void sys_exec_takeover(struct task *t, struct task *l) {
+    int id, k;
+    id = t->id; t->id = l->id; l->id = id;
+    t->parent = l->parent;
+    l->parent = 0 - 1;
+    k = 0;
+    while (k < FD_MAX) {
+        t->fds[k] = l->fds[k]; l->fds[k] = 0;
+        t->fdcloexec[k] = l->fdcloexec[k]; l->fdcloexec[k] = 0;
+        ++k;
+    }
+    t->fdtop = l->fdtop; l->fdtop = 0;
+    t->cwd = l->cwd;
+    TF_CLR(t, TF_THREAD);
+    t->vfparent = 0;
+    t->img_libs = 0; t->img_nlibs = 0;
+    t->thread_alone = 0;
+    sched_stale_leader = l;              // its nthreads still counts T, for the old stack
+    task_zombify(l, 0);
+}
+
 static int sys_execve(char *path, char **argv, char **envp) {
     struct c4r_image img;
     struct task *t;
     char *name;
     int argc, av, ad, ev, ed, ostack, ok, i;
+    struct task *l;
 
     t = sched_current();
     if (!t || !sched_in_trap() || t->privs != PRIV_USER) return -1;
+    // a program with threads: the others end first, and are off their CPUs
+    // before the image they run goes (a millisecond's sleep at a time,
+    // the call run again)
+    l = (t->tflags & TF_THREAD) ? (struct task *)t->vfparent : t;
+    if (l->nthreads && !sys_threads_end(l, t)) {
+        t->ev_wait = 0;
+        t->ck_wake = __time() + 1;
+        task_state(t, TS_SLEEPING);
+        sys_restart = 1;
+        return 0;
+    }
     loader_uva = mmu_on;
     ok = c4r_load(path, &img);
     loader_uva = 0;
@@ -633,6 +700,8 @@ static int sys_execve(char *path, char **argv, char **envp) {
         c4r_unload(&img);
         return -1;
     }
+    // a thread's: the image loads, so the program is its now
+    if (t != l) sys_exec_takeover(t, l);
     // A vfork child's stack is its parent's choice for its children; any
     // other task keeps the size it has
     ostack = t->stack;
@@ -704,7 +773,7 @@ static int sys_waitpid(int pid, int *st, int opts) {
     any = 0;
     c = task_head;
     while (c) {
-        if (c->parent == t->id && c != t && (pid == -1 || c->id == pid)) {
+        if (c->parent == t->id && c != t && !(c->tflags & TF_THREAD) && (pid == -1 || c->id == pid)) {
             if (c->state == TS_ZOMBIE) {
                 if (st) { st[0] = c->exitcode; st[1] = c->killsig; }
                 id = c->id;
@@ -981,6 +1050,41 @@ static int sys_display(struct task *t, int op, int flags) {
 // never a read or a write of someone else's memory by the kernel. (The
 // kernel's own calls to sys_write and the rest pass its own buffers, so
 // the checks are here and in sys_pmviolation, not in them.)
+// A futex (SYS_FUTEX, docs/c4ix-threads.md): 1 ADDR VAL, wait while the
+// word at ADDR is VAL -- 0 once woken, 1 if it already was not; 2 ADDR N,
+// wake N of the tasks waiting on ADDR (N < 1: all) -- how many. ADDR is
+// a user address, which names one word on the machine (one user window,
+// docs/c4ix-mmu.md 13). The test and the wait are one, under the lock,
+// so a wake between a thread's look and its wait is not lost: the word
+// has changed, and the wait returns at once.
+static int sys_futex(struct task *t, int op, int addr, int val) {
+    struct task *w;
+    int n;
+    if (op == 1) {
+        if (*(int *)addr != val || !sched_in_trap()) return 1;
+        t->fx_addr = addr;
+        t->wait_for = FX_WAIT;
+        t->wait_posix = 0;
+        task_state(t, TS_WAITING);
+        return 0;
+    }
+    if (op != 2) return -1;
+    n = 0;
+    w = task_head;
+    while (w && (val < 1 || n < val)) {
+        if (w->state == TS_WAITING && w->wait_for == FX_WAIT && w->fx_addr == addr) {
+            w->wait_for = 0;
+            w->sv_a = 0;
+            task_state(w, TS_READY);
+            sched_wake = 1;
+            w->woke = 1;
+            ++n;
+        }
+        w = w->next;
+    }
+    return n;
+}
+
 static int sys_args_ok(int num, int *args) {
     int k;
     if (!mmu_on) return 1;
@@ -990,6 +1094,7 @@ static int sys_args_ok(int num, int *args) {
     // a read or write's first step only: each step is checked as it comes
     // (sys_steps), and one served whole has the rest checked there. Checked
     // whole at each step, a read of 53 MB walked its 13,000 pages 416 times
+    case SYS_FUTEX:    return args[0] != 1 || uaccess(args[1], sizeof(int), 0);
     case SYS_WRITE:    return uaccess(args[1], args[2] > SYS_STEP ? SYS_STEP : args[2], 0);
     case SYS_READ:     return uaccess(args[1], args[2] > SYS_STEP ? SYS_STEP : args[2], 1);
     case SYS_OPEN:     return ustrlen((char *)args[0]) >= 0;
@@ -1227,7 +1332,7 @@ int sys_dispatch(int num, int *args) {
         return 0;
     case SYS_CLOEXEC:
         if (!t || !fd_get(t, args[0])) return -1;
-        t->fdcloexec[args[0]] = args[1] ? 1 : 0;
+        FDT(t)->fdcloexec[args[0]] = args[1] ? 1 : 0;
         return 0;
     // Sleep for args[0] milliseconds. In a trap it is a state change, the
     // same one C4KE's OP_USER_SLEEP makes (c4ke.c): park on the clock and
@@ -1269,6 +1374,25 @@ int sys_dispatch(int num, int *args) {
     // Freed with the task if it does not free it itself (task.c)
     case SYS_SBRK:     return task_ualloc(t, args[0]);
     case SYS_EXIT:     task_exit(args[0]); return 0;
+    // Threads (task.c task_thread, docs/c4ix-threads.md): 1 START ARG, a
+    // thread of this task's group running START(ARG): its id; 2 CODE, this
+    // thread ends alone, CODE its join's (SYS_WAIT); 3, this task's id;
+    // 4 V, this thread's word (its TLS), 5 reads it, 6 the address user
+    // mode reads it at (loader.c loader_tls_slot)
+    case SYS_THREAD:
+        if (args[0] == 1) { s = task_thread(t, args[1], args[2]); return s ? s->id : -1; }
+        if (args[0] == 2) {
+            if (!(t->tflags & TF_THREAD)) return -1;
+            t->thread_alone = 1;
+            task_exit(args[1]);
+            return 0;
+        }
+        if (args[0] == 3) return t->id;
+        if (args[0] == 4) { t->tls = args[1]; loader_tls_slot(); return 0; }
+        if (args[0] == 5) return t->tls;
+        if (args[0] == 6) return loader_tls_slot();     // where user mode reads its tls
+        return -1;
+    case SYS_FUTEX: return sys_futex(t, args[0], args[1], args[2]);
     case SYS_SPAWN:
         sched_next_stack_words = (t && t->spawn_stack) ? t->spawn_stack / sizeof(int) : 0;
         s = task_spawn((char *)args[0], args[1], args[2]);

@@ -746,10 +746,29 @@ int c4r_load(char *path, struct c4r_image *img) {
 // The running task changes: point each shared library's __c4_dbase at
 // the incoming task's copy of its data. The scheduler calls this at
 // every switch; a task that uses no -fpic library costs one test.
+// Threads' TLS (docs/c4ix-threads.md): a word each task has (tls, set
+// by SYS_THREAD 4), kept where user mode reads it without a syscall --
+// a CPU-local window's slot under SMP, as a shared library's __c4_dbase
+// is, so that two CPUs running two threads each see their own. Made
+// when first asked for (SYS_THREAD 6), and the asker's set then; every
+// switch after sets the incoming task's.
+static int tls_slot;
+int loader_tls_slot() {
+    struct task *t;
+    if (!tls_slot) {
+        if (smp_ncpu > 1) tls_slot = smp_slot_alloc();
+        else tls_slot = mmu_on ? mmu_slot() : (int)kmem_alloc(sizeof(int));
+    }
+    if (tls_slot && (t = sched_current())) *(int *)tls_slot = t->tls;
+    // user mode reads a CPU window's slot where it is, a slot page's at its user address
+    return smp_ncpu < 2 && mmu_on && tls_slot ? mmu_uva(tls_slot) : tls_slot;
+}
+
 void loader_switch(struct task *t) {
     int *l;
     int k;
     mmu_switch(t);                // and its address space (mmu.c)
+    if (tls_slot && t) *(int *)tls_slot = t->tls;
     if (!t || !t->img_libs) return;
     l = (int *)t->img_libs;
     k = 0;

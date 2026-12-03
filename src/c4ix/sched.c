@@ -228,6 +228,7 @@ static void smp_settle() {
 }
 
 int task_busy(struct task *t) {
+    if (t->nthreads) return 1;            // its threads are in its memory still
     if (smp_ncpu < 2) return t == sched_cur;
     return t->oncpu != 0;
 }
@@ -761,8 +762,8 @@ static int sched_pipesready(struct task *t) {
     int fd;
     t->evgen = sched_pipegen;
     fd = 0;
-    while (fd < t->fdtop) {
-        f = (struct file *)t->fds[fd];
+    while (fd < FDT(t)->fdtop) {
+        f = (struct file *)FDT(t)->fds[fd];
         if (f && f->vn->type == VN_PIPE && (f->flags & 3) == C4IX_O_RDONLY
             && (f->vn->size > f->vn->rpos || !f->vn->writers)) return 1;
         if (f && f->vn->type == VN_SOCK && net_readable(f->vn->host)) return 1;
@@ -849,6 +850,48 @@ static char *sched_signame(int sig) {
 //
 // A vfork child's death gives its parent its memory back; a vfork
 // parent's takes the child with it, since what it was running in goes.
+// A group's end (docs/c4ix-threads.md): every thread of leader L, dead
+// with it -- what it was running in goes. Zombies, reaped as a thread's
+// are (task_reap_orphans) once off their CPUs; L's memory waits for them.
+static void task_group_end(struct task *l, int code) {
+    struct task *w;
+    int again;
+    again = 1;
+    while (again) {
+        again = 0;
+        w = task_head;
+        while (w && !again) {
+            if ((w->tflags & TF_THREAD) && w->vfparent == l && w->state != TS_ZOMBIE) {
+                if (!w->killsig) w->killsig = l->killsig;
+                task_zombify(w, code);
+                again = 1;
+            }
+            w = w->next;
+        }
+    }
+}
+
+// CAS, XCHG and FADD (70, 71, 72) on a machine of one CPU, which has no
+// atomics: done here, in the trap, where nothing else runs, as the CPU
+// would (smp.c smp_op: CAS's word at sp[2], what it expects at sp[1],
+// the new value at sp[0]; XCHG's and FADD's word at sp[1], the value at
+// sp[0]); the word as it was. A thread library uses them unasked
+// (docs/c4ix-threads.md).
+static int sched_atomic(int op, int *sp) {
+    int w, v;
+    w = op == 70 ? sp[2] : sp[1];
+    if (mmu_on && !uaccess(w, sizeof(int), 1)) {
+        kprintf("c4ix: task %d: atomic opcode %d on %x, not its memory; killing it\n", sched_cur->id, op, w);
+        task_exit(-1);
+        return 0;
+    }
+    v = *(int *)w;
+    if (op == 70) { if (v == sp[1]) *(int *)w = sp[0]; }
+    else if (op == 71) *(int *)w = sp[0];
+    else *(int *)w = v + sp[0];
+    return v;
+}
+
 void task_zombify(struct task *t, int code) {
     struct task *w;
     int was;
@@ -872,11 +915,20 @@ void task_zombify(struct task *t, int code) {
     task_unborrow(t);
     sys_display_drop(t->id);      // the desktop has the display back
     con_task_gone(t->id);         // ... and the console its line, should it have asked for raw keys
+    // threads: a thread's death that is not its own uthread_exit takes its
+    // group, its leader first (an exit, a fault, a signal), and a leader's
+    // death takes its threads
+    if ((t->tflags & TF_THREAD) && !t->thread_alone && t->vfparent) {
+        w = (struct task *)t->vfparent;
+        if (t->killsig && !w->killsig) w->killsig = t->killsig;
+        task_zombify(w, code);
+    }
+    if (t->nthreads) task_group_end(t, code);
     if (was == TS_VFORK && (w = task_get(t->wait_for)) && w->vfparent == t) task_zombify(w, code);
     w = task_head;
     while (w) {
         if (w->state == TS_WAITING && w->wait_posix &&
-            (w->wait_for == t->id || (w->wait_for == -1 && t->parent == w->id))) {
+            (w->wait_for == t->id || (w->wait_for == -1 && t->parent == w->id && !(t->tflags & TF_THREAD)))) {
             w->wait_posix = 0;
             task_state(w, TS_READY);
             sched_wake = 1;
@@ -1141,6 +1193,9 @@ static void sched_trap(int interval, int trap, int param, int mode, int a, int b
     }
     // the stack an execve left, which its handler was standing on
     if (sched_stale_stack) { ufree(sched_stale_stack); sched_stale_stack = 0; }
+    // a thread's that took its program over by execve: its old leader's
+    // memory can go now (sys.c sys_exec_takeover)
+    if (sched_stale_leader) { --sched_stale_leader->nthreads; sched_stale_leader = 0; }
     // The stack guard. A task whose stack pointer is inside the guard,
     // or whose top guard word has been written, ran off the end of its
     // stack: kill it here, before what it wrote under the stack -- some
@@ -1173,6 +1228,8 @@ static void sched_trap(int interval, int trap, int param, int mode, int a, int b
             // A C4KE program. Same door, same argument shape --
             // C4KE's ABI puts the opcode at sp[0] too.
             a = ck_dispatch(param, (int *)sp + 1);
+        } else if (param >= 70 && param <= 72 && smp_ncpu < 2 && sched_cur && sched_cur->privs == PRIV_USER) {
+            a = sched_atomic(param, (int *)sp);
         } else {
             // 89 is FPU. softfp's helpers ask first, so only a program built
             // with c4lc -mfpu gets here, and the machine is why it cannot run

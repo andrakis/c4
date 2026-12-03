@@ -768,13 +768,14 @@ static int mmu_mhigh(int n);
 static int mmu_still();
 static void mmu_unstill();
 static int mmu_rerun(struct urgn *r, int raw);
+static int mmu_shootdown(int d);
 
 // Off its owner's list, out of its space, back to the heap
 static void mmu_release(struct urgn *r) {
     struct urgn **pp;
     struct fchunk *own;
     int *ring;
-    int k;
+    int k, d;
     // out of the spaces it was lent to, which forget it before they next run
     k = 0;
     while (k < 2) {
@@ -787,7 +788,14 @@ static void mmu_release(struct urgn *r) {
         while (*pp && *pp != r) pp = &(*pp)->next;
         if (*pp) *pp = r->next;
         klock_drop(mmu_ulock);
-        if (r->kind != UR_SLAB) mmu_rmap(r, 0);
+        // out of its space, and out of every other CPU's translations of
+        // that space before its frames can be anyone else's: a CPU that
+        // ran it last (or runs it now, a thread of it) keeps them until
+        // flushed, and mmu_switch does not flush a space it finds loaded
+        // (tlbtest: a block freed on CPU 0 read on CPU 1, another task's
+        // data in it, 2026-12-03)
+        d = r->dir;
+        if (r->kind != UR_SLAB) { mmu_rmap(r, 0); if (d) mmu_shootdown(d); }
     }
     // a display ring the task never detached: the host would go on
     // writing events into memory that is someone else's now
@@ -968,27 +976,41 @@ static int mmu_cls(int n) {
     return k;
 }
 
+// A page of T's chunk for a slab of blocks of 16 << K bytes. Two threads
+// of one heap may want one at once: the page is taken from the chunk
+// under mmu_ulock (a decrement), and a chunk made when the last is used
+// up is made with no lock held -- mmu_region may want the kernel's, and
+// a syscall holding that may want mmu_ulock -- and put in under it. Two
+// threads making one each keep both: the second is a chunk all the same.
 static struct urgn *mmu_newslab(struct task *t, int k) {
-    struct urgn *c, *s;
-    c = (struct urgn *)t->uchunk;
-    if (!c || !c->left) {
-        if (!(c = mmu_region(UR_CHUNK_PAGES * MMU_PAGE, UR_CHUNK))) return 0;
-        c->left = c->npages;
-        c->heap = 1;
-        mmu_give(c, t, PTE_P | PTE_U | PTE_W);
-        t->uchunk = (int)c;
+    struct urgn *c, *s, *nc;
+    int pg;
+    pg = 0 - 1;
+    while (pg < 0) {
+        klock_take(mmu_ulock);
+        c = (struct urgn *)t->uchunk;
+        if (c && c->left) { pg = c->npages - c->left; --c->left; }
+        klock_drop(mmu_ulock);
+        if (pg >= 0) break;
+        if (!(nc = mmu_region(UR_CHUNK_PAGES * MMU_PAGE, UR_CHUNK))) return 0;
+        nc->left = nc->npages;
+        nc->heap = 1;
+        mmu_give(nc, t, PTE_P | PTE_U | PTE_W);
+        klock_take(mmu_ulock);
+        c = (struct urgn *)t->uchunk;
+        if (!c || !c->left) t->uchunk = (int)nc;
+        klock_drop(mmu_ulock);
     }
     if (!(s = (struct urgn *)sl4b_alloc(mmu_rcache))) return 0;
     s->kind = UR_SLAB;
     s->heap = 1;
-    s->base = c->base + (c->npages - c->left) * MMU_PAGE;
+    s->base = c->base + pg * MMU_PAGE;
     s->va = c->va + (s->base - c->base);
     s->npages = 1;
     s->owner = t;
     s->canmove = 1;
     s->size = 16 << k;
     s->nfree = MMU_PAGE / s->size;
-    --c->left;
     klock_take(mmu_ulock);
     mmu_pg[s->base >> 12] = (int)s;
     if (mmu_uoff) mmu_vpg[(s->va - mmu_uoff) >> 12] = (int)s;
@@ -1020,12 +1042,17 @@ int umem_alloc(struct task *t, int n) {
         return r->va;
     }
     k = mmu_cls(n);
-    klock_take(mmu_ulock);
-    s = (struct urgn *)t->uslab[k];
-    while (s && !s->nfree) s = s->snext;
-    klock_drop(mmu_ulock);
-    if (!s && !(s = mmu_newslab(t, k))) return 0;
-    klock_take(mmu_ulock);
+    // a slab with room, found under the lock and taken from under it: two
+    // threads of one heap may want its last block at once. A slab made
+    // when there is none (mmu_newslab) is looked in again under the lock
+    while (1) {
+        klock_take(mmu_ulock);
+        s = (struct urgn *)t->uslab[k];
+        while (s && !s->nfree) s = s->snext;
+        if (s) break;
+        klock_drop(mmu_ulock);
+        if (!mmu_newslab(t, k)) return 0;
+    }
     i = 0;
     while (i < MMU_PAGE / s->size) {
         w = s->used[i >> 5];

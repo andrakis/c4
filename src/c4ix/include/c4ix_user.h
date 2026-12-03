@@ -189,4 +189,22 @@ int  uputs(char *s);
 int  uprintf(char *fmt, ...);
 int  ufprintf(int fd, char *fmt, ...);
 
+// Threads (docs/c4ix-threads.md): tasks in this program's memory. A
+// thread runs FN(ARG) on a stack of STACK bytes (0: the default), and
+// ends when FN returns or it calls uthread_exit; uthread_join waits for
+// it and gives its value. The first thread's uthread_exit, an exit from
+// any, and a fault in any end them all.
+int  uthread_create(int fn, int arg, int stack);   // its id, or -1
+void uthread_exit(int v);
+int  uthread_join(int id, int *ret);
+int  uthread_self();
+// a mutex, a condition and a once are each an int, 0 to begin with
+void umutex_lock(int *m);
+int  umutex_trylock(int *m);                    // 0 taken, -1 held
+void umutex_unlock(int *m);
+void ucond_wait(int *c, int *m);
+void ucond_signal(int *c);
+void ucond_broadcast(int *c);
+void uonce(int *once, int fn);
+
 #endif // __C4IX_USER_H

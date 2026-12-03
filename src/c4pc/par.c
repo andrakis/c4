@@ -319,20 +319,24 @@ int par_op(machine *m, word op) {
       ring0(p);
       return STOP_CPUHALT;
     case OP_CAS: {
+      /* in user mode the word's address is virtual: its frame's, from the MMU */
       word t = m_ldw(m, sp + 2 * WB), e = m_ldw(m, sp + WB), v = m_ldw(m, sp);
-      if (ALIGNED(t)) { word x = e; __atomic_compare_exchange_n(&m->w[(uword)t >> WSH], &x, v, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); m->a = x; }
+      word pa = C4PC_HAS_MMU && m->vm ? mmu_phys(m->mmu, t) : t;
+      if (pa >= 0 && ALIGNED(pa)) { word x = e; __atomic_compare_exchange_n(&m->w[(uword)pa >> WSH], &x, v, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); m->a = x; }
       else { word o = m_ldw(m, t); if (o == e) m_stw(m, t, v); m->a = o; }
       return STOP_BUDGET;
     }
     case OP_XCHG: {
       word t = m_ldw(m, sp + WB), v = m_ldw(m, sp);
-      if (ALIGNED(t)) m->a = __atomic_exchange_n(&m->w[(uword)t >> WSH], v, __ATOMIC_SEQ_CST);
+      word pa = C4PC_HAS_MMU && m->vm ? mmu_phys(m->mmu, t) : t;
+      if (pa >= 0 && ALIGNED(pa)) m->a = __atomic_exchange_n(&m->w[(uword)pa >> WSH], v, __ATOMIC_SEQ_CST);
       else { word o = m_ldw(m, t); m_stw(m, t, v); m->a = o; }
       return STOP_BUDGET;
     }
     case OP_FADD: {
       word t = m_ldw(m, sp + WB), d = m_ldw(m, sp);
-      if (ALIGNED(t)) m->a = (word)__atomic_fetch_add((uword *)&m->w[(uword)t >> WSH], (uword)d, __ATOMIC_SEQ_CST);
+      word pa = C4PC_HAS_MMU && m->vm ? mmu_phys(m->mmu, t) : t;
+      if (pa >= 0 && ALIGNED(pa)) m->a = (word)__atomic_fetch_add((uword *)&m->w[(uword)pa >> WSH], (uword)d, __ATOMIC_SEQ_CST);
       else { word o = m_ldw(m, t); m_stw(m, t, (word)((uword)o + (uword)d)); m->a = o; }
       return STOP_BUDGET;
     }

@@ -1,0 +1,7 @@
+pthreadtest: four threads count 4000 under a pthread mutex: ok
+pthreadtest: pthread_join gives each thread's value: ok
+pthreadtest: pthread_once runs once: ok
+pthreadtest: errno is each thread's own: ok
+pthreadtest: ... and the first thread's its own: ok
+pthreadtest: four threads write one FILE, 200 whole lines: ok
+pthreadtest: done

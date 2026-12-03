@@ -17,6 +17,8 @@ int main() {
     w[0] = 7; w[63] = 9;
     stack = (int *)malloc(4096);
     __c4_cpu_start(1, (int)second, (int)stack + 4096);
+    // at least once: CPU 1 may be done before this loop first looks
+    w[0] = w[0] + 1;
     while (!done1) w[0] = w[0] + 1;
     printf("smpwin: cpu 1 saw %d, cpu 0 sees %d and %d\n", seen1, w[0] > 7, w[63]);
     return 0;

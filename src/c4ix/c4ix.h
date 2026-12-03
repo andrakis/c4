@@ -152,13 +152,16 @@ enum {
     // `vm`: a guest's disk image read and written where it lies)
     SYS_FMAP = 257,
     // the network (net.c, docs/c4pc-network.md): a socket's fd (args[0] 1
-    // UDP, 2 ICMP echo); its port or ident (0: one chosen); a datagram out
+    // UDP, 2 ICMP echo, 3 TCP; args[1] C4IX_O_NONBLOCK, Linux's
+    // SOCK_NONBLOCK); its port or ident (0: one chosen); a datagram out
     // ({buf, len, ip, port} at args[1]); the next in ({buf, len, ip, port,
     // deadline} at args[1]: the deadline the machine's ms, 0 none, -1 do
     // not wait; -2 when it passed); the card's counts (op 0), its address
     // (1), a machine's address by its name (2), the sockets (3). TCP (args[0]
     // the fd): a connection to args[1]:args[2] (0, -1, NET_REFUSED,
-    // NET_TIMEDOUT); listening, a backlog of args[1]; the next connection's
+    // NET_TIMEDOUT; on a socket that does not wait, NET_INPROGRESS while
+    // the handshake goes on, asked again once poll says POLL_OUT or
+    // POLL_ERR); listening, a backlog of args[1]; the next connection's
     // fd ({ip, port} its peer at args[1], if not 0); no more to send (the FIN)
     SYS_SOCKET = 258, SYS_BIND = 259, SYS_SENDTO = 260, SYS_RECVFROM = 261, SYS_NETCTL = 262,
     SYS_CONNECT = 263, SYS_LISTEN = 264, SYS_ACCEPT = 265, SYS_SHUTSOCK = 266,
@@ -457,7 +460,7 @@ int   host_has(int bit);
 // The block devices: libjs/blk.js and c4pc's, the window at 0x540 (blk.c)
 enum { C4IX_I_BLK = 0x200000 };
 // ---- the network (net.c, docs/c4pc-network.md): c4pc's c4net card ----
-enum { C4IX_I_NET = 0x1000000, NET_AGAIN = -3, NET_TIMEDOUT = -2, NET_REFUSED = -4 };
+enum { C4IX_I_NET = 0x1000000, NET_AGAIN = -3, NET_TIMEDOUT = -2, NET_REFUSED = -4, NET_INPROGRESS = -5 };
 extern int net_up;
 extern int net_ms;
 extern int net_tcp;                    // TCP sockets in use: net_tick runs for their timers

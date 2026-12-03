@@ -2,19 +2,21 @@
 // (docs/c4pc-network.md): N requests for one URL, C at a time, from T
 // threads (docs/c4ix-threads.md), and ab's report of them.
 //
-//   hload [-n N] [-c C] [-t T] [-k] [-i] [-s S] [-q] URL
+//   hload [-n N] [-c C] [-t T] [-k] [-i] [-s S] [-q] [-B] URL
 //                 N requests in all (1); C of them at once (1), each on
 //                 a connection of its own; T threads (1, C at most), each
 //                 polling its share of the C; -k: keep-alive, a
 //                 connection kept for the next request when the server
 //                 says it may be; -i: HEAD, not GET; -s: S seconds a
-//                 request may take (30); -q: no "Completed" lines.
+//                 request may take (30); -q: no "Completed" lines; -B:
+//                 connections made by a uconnect that waits, the thread's
+//                 others waiting meanwhile (to compare).
 //                 URL: [http://]HOST[:PORT][/PATH]
 //
-// A connection is made with uconnect, which waits: a thread's other
-// connections wait meanwhile (a connect that does not wait is not in the
-// kernel yet). Times are the machine's milliseconds (__time).
-//   Connect     uconnect's, 0 for a kept connection
+// A connection is made on a socket that does not wait (usocket2): its
+// uconnect says NET_INPROGRESS, and the thread polls it for POLL_OUT
+// with its others. Times are the machine's milliseconds (__time).
+//   Connect     from the SYN to the connection made, 0 for a kept one
 //   Waiting     from the request sent to the answer's first bytes
 //   Processing  from the request sent to its answer's end
 //   Total       Connect + Processing
@@ -29,11 +31,11 @@
 
 enum {
     MAXT = 16, MAXC = 256, PERT = 64, HB = 512, RB = 4096, MAXN = 1000000,
-    S_NEED = 0, S_READ = 1, S_DONE = 2, CR = 13
+    S_NEED = 0, S_READ = 1, S_DONE = 2, S_CONN = 3, CR = 13, O_NONBLOCK = 2048
 };
 
 // the options and the request
-static int nreq, conc, nthr, keep, headonly, tmo, quiet;
+static int nreq, conc, nthr, keep, headonly, tmo, quiet, blocking;
 static int hip, hport;
 static char *host, *path;
 static char req[600];
@@ -59,7 +61,7 @@ static int s_fd[MAXC], s_st[MAXC], s_t0[MAXC], s_tc[MAXC], s_tw[MAXC], s_hn[MAXC
 static char s_hdr[MAXC * HB];
 
 static void usage() {
-    ufprintf(STDERR, "usage: hload [-n N] [-c C] [-t T] [-k] [-i] [-s S] [-q] [http://]HOST[:PORT][/PATH]\n");
+    ufprintf(STDERR, "usage: hload [-n N] [-c C] [-t T] [-k] [-i] [-s S] [-q] [-B] [http://]HOST[:PORT][/PATH]\n");
     uexit(2);
 }
 
@@ -97,14 +99,41 @@ static void endconn(int s) {
     s_fd[s] = 0 - 1;
 }
 
-// S needs a request: the next one, sent; or none left, and S is done
+// S's request sent on its connection, begun at T0: S reads its answer
+static void sendreq(int k, int s, int t0) {
+    // (a socket that does not wait may take less than all of it: a
+    // connection's first request, or one after a whole answer, finds its
+    // send ring empty, so that is a failure too)
+    if (write(s_fd[s], req, reqlen) != reqlen) { endconn(s); ++t_fwrite[k]; s_st[s] = S_NEED; return; }
+    s_t0[s] = t0;
+    s_tw[s] = 0 - 1;
+    s_hn[s] = 0;
+    s_inb[s] = 0;
+    s_blen[s] = 0 - 1;
+    s_bgot[s] = 0;
+    s_ka[s] = 0;
+    s_code[s] = 0;
+    ++s_reqs[s];
+    s_st[s] = S_READ;
+}
+
+// S's connection made (uconnect 0), NOW: timed and counted, and its request sent
+static void connected(int k, int s, int now) {
+    s_reqs[s] = 0;
+    ++t_conns[k];
+    s_tc[s] = now - s_t0[s];
+    sendreq(k, s, s_t0[s]);
+}
+
+// S needs a request: the next one, sent, or its connection begun; or none
+// left, and S is done
 static void start(int k, int s) {
     int fd, r, t0;
     if (__c4_fadd((int)&issued, 1) >= nreq) { endconn(s); s_st[s] = S_DONE; return; }
     t0 = __time();
     s_tc[s] = 0;
     if (s_fd[s] < 0) {
-        if ((fd = usocket(SOCK_TCP)) < 0) {
+        if ((fd = blocking ? usocket(SOCK_TCP) : usocket2(SOCK_TCP, O_NONBLOCK)) < 0) {
             // the kernel's sockets all in use (NSOCK, closed ones waiting
             // out TIME_WAIT among them): the request given back, and a
             // millisecond's wait for one; 5 s of none fails it
@@ -116,25 +145,26 @@ static void start(int k, int s) {
             return;
         }
         s_ws[s] = 0;
+        s_t0[s] = t0;
         r = uconnect(fd, hip, hport);
+        // the SYN sent: the worker polls for POLL_OUT, the connection made
+        if (r == NET_INPROGRESS) { s_fd[s] = fd; s_st[s] = S_CONN; return; }
         if (r < 0) { uclose(fd); ++t_fconn[k]; return; }
         s_fd[s] = fd;
-        s_reqs[s] = 0;
-        ++t_conns[k];
-        s_tc[s] = __time() - t0;
+        connected(k, s, __time());
+        return;
     }
-    else ++t_kareq[k];
-    if (write(s_fd[s], req, reqlen) != reqlen) { endconn(s); ++t_fwrite[k]; return; }
-    s_t0[s] = t0;
-    s_tw[s] = 0 - 1;
-    s_hn[s] = 0;
-    s_inb[s] = 0;
-    s_blen[s] = 0 - 1;
-    s_bgot[s] = 0;
-    s_ka[s] = 0;
-    s_code[s] = 0;
-    ++s_reqs[s];
-    s_st[s] = S_READ;
+    ++t_kareq[k];
+    sendreq(k, s, t0);
+}
+
+// S's handshake has an answer (POLL_OUT, POLL_ERR): made, or failed
+static void connecting(int k, int s, int now) {
+    int r;
+    r = uconnect(s_fd[s], hip, hport);
+    if (r == NET_INPROGRESS) return;
+    if (r < 0) { endconn(s); ++t_fconn[k]; s_st[s] = S_NEED; return; }
+    connected(k, s, now);
 }
 
 // S's answer is whole: timed and counted, and S ready for the next request
@@ -183,13 +213,14 @@ static void parsehead(int s) {
     }
 }
 
-// S's socket has bytes, or its end
-static void readsome(int k, int s, int now) {
+// S's socket has bytes, or its end (poll said EV)
+static void readsome(int k, int s, int now, int ev) {
     char *b, *h;
     int n, i, c, hn;
     b = t_buf + k * RB;
     n = uread(s_fd[s], b, RB);
-    if (n < 0) return;
+    // nothing (a socket that does not wait), or, with POLL_ERR, a reset
+    if (n < 0) { if (ev & POLL_ERR) { endconn(s); ++t_frecv[k]; s_st[s] = S_NEED; } return; }
     if (n == 0) {
         // the end: an answer without a length is whole; any other is short
         if (s_inb[s] && s_blen[s] < 0) { s_blen[s] = s_bgot[s]; s_ka[s] = 0; finish(k, s, now); endconn(s); return; }
@@ -238,7 +269,10 @@ static int worker(int k) {
         s = lo;
         while (s < hi) {
             while (s_st[s] == S_NEED) start(k, s);
-            if (s_st[s] == S_READ) { p[n * 3] = s_fd[s]; p[n * 3 + 1] = POLL_IN; p[n * 3 + 2] = 0; who[n] = s; ++n; }
+            if (s_st[s] == S_READ || s_st[s] == S_CONN) {
+                p[n * 3] = s_fd[s]; p[n * 3 + 1] = s_st[s] == S_READ ? POLL_IN : POLL_OUT; p[n * 3 + 2] = 0;
+                who[n] = s; ++n;
+            }
             ++s;
         }
         if (n == 0) return 0;
@@ -248,7 +282,11 @@ static int worker(int k) {
         while (i < n) {
             s = who[i];
             ev = p[i * 3 + 2];
-            if (ev & (POLL_IN | POLL_HUP | POLL_ERR)) readsome(k, s, now);
+            if (s_st[s] == S_CONN) {
+                if (ev & (POLL_OUT | POLL_HUP | POLL_ERR)) connecting(k, s, now);
+                if (s_st[s] == S_CONN && now - s_t0[s] >= tmo) { endconn(s); ++t_fconn[k]; s_st[s] = S_NEED; }
+            }
+            else if (ev & (POLL_IN | POLL_HUP | POLL_ERR)) readsome(k, s, now, ev);
             if (s_st[s] == S_READ && now - s_t0[s] >= tmo) { endconn(s); ++t_fexc[k]; s_st[s] = S_NEED; }
             ++i;
         }
@@ -446,7 +484,7 @@ static char *hcat(char *p, char *s) {
 int main(int argc, char **argv) {
     int k, t0, ms, ids[MAXT];
     char *url, *p, *a;
-    nreq = 1; conc = 1; nthr = 1; keep = 0; headonly = 0; tmo = 30; quiet = 0;
+    nreq = 1; conc = 1; nthr = 1; keep = 0; headonly = 0; tmo = 30; quiet = 0; blocking = 0;
     url = 0;
     k = 1;
     while (k < argc) {
@@ -454,6 +492,7 @@ int main(int argc, char **argv) {
         if (!ustrcmp(a, "-k")) keep = 1;
         else if (!ustrcmp(a, "-i")) headonly = 1;
         else if (!ustrcmp(a, "-q")) quiet = 1;
+        else if (!ustrcmp(a, "-B")) blocking = 1;
         else if ((!ustrcmp(a, "-n") || !ustrcmp(a, "-c") || !ustrcmp(a, "-t") || !ustrcmp(a, "-s")) && k + 1 < argc) {
             ++k;
             if (a[1] == 'n') nreq = uatoi(argv[k]);

@@ -141,7 +141,7 @@ the end; SYS_EVWAIT with pipes set wakes for a socket too.
   HTTP/1.0 (GET, HEAD; a directory's index.html or a list of it), its
   connections at once in one task through poll; `-d` in the background;
   keep-alive when asked (2026-12).
-- `hload [-n N] [-c C] [-t T] [-k] [-i] [-s S] [-q] URL` -- an HTTP load
+- `hload [-n N] [-c C] [-t T] [-k] [-i] [-s S] [-q] [-B] URL` -- an HTTP load
   maker after Apache's `ab`: N requests, C at once, from T threads, and
   ab's report (2026-12, below).
 
@@ -366,7 +366,7 @@ fetched by a; `libjs/tests/test-net.mjs` (in test-libjs) the card itself.
 **hload** (`src/c4ix/user/hload.c`), after Apache's `ab`:
 
 ```
-hload [-n N] [-c C] [-t T] [-k] [-i] [-s S] [-q] [http://]HOST[:PORT][/PATH]
+hload [-n N] [-c C] [-t T] [-k] [-i] [-s S] [-q] [-B] [http://]HOST[:PORT][/PATH]
 ```
 
 - N requests (1), C at once (1), from T threads (1; docs/c4ix-threads.md).
@@ -382,9 +382,11 @@ hload [-n N] [-c C] [-t T] [-k] [-i] [-s S] [-q] [http://]HOST[:PORT][/PATH]
   kind (Connect, Write, Receive, Length, Exceptions) and not timed.
 - A socket the kernel has none of is waited for a millisecond at a time,
   with the request given back, and counted ("Waits for a socket").
-- A connection is made with `uconnect`, which waits. Meanwhile the
-  thread's other connections wait too, so `-t` matters without `-k`
-  (below).
+- A connection is made on a socket that does not wait (`usocket2`, below):
+  `uconnect` sends the SYN and says `NET_INPROGRESS`, and the thread polls
+  the socket for `POLL_OUT` along with its other connections. `-B` makes
+  connections with a `uconnect` that waits instead, the thread's other
+  connections waiting meanwhile, as hload did at first.
 
 **httpd** keeps a connection when the request asks for it and the answer
 has a length:
@@ -452,16 +454,45 @@ figures are requests a second, with the 99th percentile in brackets.
     gives its slot up (`sock_twoldest`). Its 2 s are for a late segment
     of the old connection, which a switch's machines do not hold that long.
 
+**A connect that does not wait (2026-12-04).** `uconnect` waited for the
+handshake, so a thread making a connection did nothing else meanwhile:
+VM 0 to b `-c 8` without `-k` was 424 requests a second from one thread
+and 1194 from four. Now:
+- `usocket2(kind, C4IX_O_NONBLOCK)` (SYS_SOCKET's `args[1]`, Linux's
+  `SOCK_NONBLOCK`) makes a socket whose connect, reads and writes do not
+  wait.
+- Its `uconnect` sends the SYN and says `NET_INPROGRESS` (-5). `poll` says
+  `POLL_OUT` once the connection is made, or `POLL_ERR` once it has failed,
+  and `uconnect` again then gives 0 or the failure (`NET_REFUSED`,
+  `NET_TIMEDOUT`, -1). Asked earlier, it says `NET_INPROGRESS` again.
+- hload makes its connections that way; `-B` keeps the old way.
+
+Measured as above (single runs; `-c 8 -t 4` three each):
+
+| hload, no `-k` | `-B` (waits) | does not wait |
+|---|---|---|
+| loopback `-c 8 -t 1` | 498 (19 ms) | 571 (15 ms) |
+| loopback `-c 8 -t 4` | 496 (18 ms) | 518 (17 ms) |
+| VM 0 to b `-c 8 -t 1` | 435 (23 ms) | 926, 1003 (11 ms) |
+| VM 0 to b `-c 8 -t 4` | 1173, 1102, 1198 (8-9 ms) | 955, 1072, 1013 (11-12 ms) |
+| a to b `-c 8 -t 1` | 522 (16 ms) | 1266 (9 ms) |
+
+- One thread now does what four did: b's httpd, one task, is the limit
+  at about 1000 a second without `-k` (`-t 2` gives 1026).
+- With four threads, two connections each, not waiting is a little
+  slower (about 1013 against 1158): each connection costs a poll more.
+- `-c 24 -t 1` (no `-k`) is the next limit: 325 and 735 a second, with
+  a 99th percentile of 637 and 296 ms and connects of up to 3 s. A
+  thread now sends 24 SYNs at once, and b's listener takes 8 at most
+  (`BACKLOG`, `tcp_child`): the rest are dropped and sent again 200,
+  400, 800 ms later (VM 0 counted 109 timeouts).
+
 **Still to do**
-- `uconnect` waits, so a thread making connections does nothing else:
-  VM 0 to b `-c 8` without `-k` is 424 requests a second from one thread
-  and 1194 from four. A connect that does not wait (C4IX_O_NONBLOCK on
-  the socket, POLL_OUT when it is made) would let one thread keep all of
-  its connections going.
+- The backlog is at most 8 (`BACKLOG`); a SYN past it is dropped, which
+  a burst of connects from one thread now meets (above).
 - 32 sockets is the limit for client and server together on loopback: at
   `-c 16 -k` one connection waits for a socket, since the listener makes
   33.
-- The backlog is at most 8 (`BACKLOG`); a SYN past it is dropped.
 - On loopback, hload's threads and httpd share VM 0's processors, so
   `-t 4` is slower than `-t 1` there (751 against 933 with `-k`).
 

@@ -172,7 +172,17 @@ enum {
     // wait while a word holds a value, and wake those waiting on it
     // (sys.c sys_futex, docs/c4ix-threads.md)
     SYS_FUTEX = 268,
-    SYS_TOP = 269          // one past the last: sched_trap's range check
+    // fcntl's few (sys.c), Linux's numbers: args[1] F_GETFL 3, F_SETFL 4
+    // (O_NONBLOCK and O_APPEND, on the description), F_GETFD 1, F_SETFD 2
+    // (FD_CLOEXEC 1: SYS_CLOEXEC's byte), F_DUPFD 0 (the lowest free fd
+    // from args[2])
+    SYS_FCNTL = 269,
+    // a socket's addresses and state (net.c net_sockinfo, BSD's
+    // getsockname, getpeername, SO_TYPE and SO_ERROR): args[1] 0 its own
+    // {ip, port} into args[2], 1 its peer's (-1: none), 2 its kind, 3 what
+    // a connect has come to so far
+    SYS_SOCKINFO = 270,
+    SYS_TOP = 271          // one past the last: sched_trap's range check
 };
 // SYS_POLL's events, Linux's numbers; POLL_MAX entries at most
 enum { POLL_IN = 1, POLL_OUT = 4, POLL_ERR = 8, POLL_HUP = 16, POLL_NVAL = 32, POLL_MAX = 64 };
@@ -460,7 +470,7 @@ int   host_has(int bit);
 // The block devices: libjs/blk.js and c4pc's, the window at 0x540 (blk.c)
 enum { C4IX_I_BLK = 0x200000 };
 // ---- the network (net.c, docs/c4pc-network.md): c4pc's c4net card ----
-enum { C4IX_I_NET = 0x1000000, NET_AGAIN = -3, NET_TIMEDOUT = -2, NET_REFUSED = -4, NET_INPROGRESS = -5 };
+enum { C4IX_I_NET = 0x1000000, NET_AGAIN = -3, NET_TIMEDOUT = -2, NET_REFUSED = -4, NET_INPROGRESS = -5, NET_RESET = -6 };
 extern int net_up;
 extern int net_ms;
 extern int net_tcp;                    // TCP sockets in use: net_tick runs for their timers
@@ -481,6 +491,7 @@ int  net_connect(int s, int ip, int port);   // NET_AGAIN while the handshake go
 int  net_listen(int s, int backlog);
 int  net_accept(int s, int *w);              // a slot; NET_AGAIN none yet
 int  net_shutdown(int s);
+int  net_sockinfo(int s, int op, int *out);  // SYS_SOCKINFO
 int  net_ctl(int op, int a, int b);
 void sched_netgen();                   // a socket's state changed: SYS_EVWAIT's pipes looked at again
 struct vnode *vfs_socket(int s);

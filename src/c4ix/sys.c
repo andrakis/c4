@@ -1129,6 +1129,7 @@ static int sys_args_ok(int num, int *args) {
     case SYS_RECVFROM: return uaccess(args[1], 5 * sizeof(int), 1) && uaccess(((int *)args[1])[0], ((int *)args[1])[1], 1);
     case SYS_NETCTL:   return args[0] == 0 || args[0] == 3 ? uaccess(args[1], args[2] * sizeof(int), 1) : (args[0] != 2 || ustrlen((char *)args[1]) >= 0);
     case SYS_ACCEPT:   return !args[1] || uaccess(args[1], 2 * sizeof(int), 1);
+    case SYS_SOCKINFO: return args[1] > 1 || uaccess(args[2], 2 * sizeof(int), 1);
     case SYS_POLL:     return args[1] <= 0 || args[1] > POLL_MAX || uaccess(args[0], args[1] * 3 * sizeof(int), 1);
     }
     return 1;
@@ -1278,6 +1279,26 @@ int sys_dispatch(int num, int *args) {
     case SYS_POLL:
         if (!t || args[1] < 0 || args[1] > POLL_MAX) return -1;
         return sys_poll(t, (int *)args[0], args[1], args[2]);
+    // a socket's addresses and state (net.c net_sockinfo)
+    case SYS_SOCKINFO:
+        if (!t || !(f = fd_get(t, args[0])) || f->vn->type != VN_SOCK) return -1;
+        return net_sockinfo(f->vn->host, args[1], (int *)args[2]);
+    // fcntl's few, Linux's numbers (c4ix.h SYS_FCNTL)
+    case SYS_FCNTL:
+        if (!t || !(f = fd_get(t, args[0]))) return -1;
+        if (args[1] == 3) return f->flags & (3 | C4IX_O_NONBLOCK | C4IX_O_APPEND);
+        if (args[1] == 4) {
+            f->flags = (f->flags & ~(C4IX_O_NONBLOCK | C4IX_O_APPEND)) | (args[2] & (C4IX_O_NONBLOCK | C4IX_O_APPEND));
+            return 0;
+        }
+        if (args[1] == 1) return FDT(t)->fdcloexec[args[0]] ? 1 : 0;
+        if (args[1] == 2) { FDT(t)->fdcloexec[args[0]] = args[2] & 1; return 0; }
+        if (args[1] == 0) {
+            nr = args[2] < 0 ? 0 : args[2];
+            while (nr < FD_MAX && fd_get(t, nr)) ++nr;
+            return nr < FD_MAX ? fd_dup2(t, args[0], nr) : -1;
+        }
+        return -1;
     // where a disk's file keeps a block (c4ix.h SYS_FMAP)
     case SYS_FMAP:
         if (!t || !(f = fd_get(t, args[0])) || !f->vn->e2) return -1;

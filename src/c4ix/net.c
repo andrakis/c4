@@ -120,6 +120,8 @@ static int s_qport[NSOCK * SQ];
 static int s_head[NSOCK];
 static int s_tail[NSOCK];
 static int s_drop[NSOCK];
+static int s_rip[NSOCK];        // a UDP socket's peer (connect): only its datagrams taken, write's to it; 0 none
+static int s_rport[NSOCK];
 static int s_next = EPHEM;
 
 // a TCP socket's connection. Sequence numbers are 32 bits, masked with
@@ -390,7 +392,12 @@ static void udp_in(int src, int dst, char *u, int n) {
     port = g16(u + 2);
     s = 0;
     while (s < NSOCK) {
-        if (s_kind[s] == K_UDP && s_port[s] == port) { sock_put(s, src, g16(u), u + 8, ulen - 8); return; }
+        if (s_kind[s] == K_UDP && s_port[s] == port) {
+            // connected: from its peer only
+            if (s_rip[s] && (s_rip[s] != src || s_rport[s] != g16(u))) { ++s_drop[s]; return; }
+            sock_put(s, src, g16(u), u + 8, ulen - 8);
+            return;
+        }
         ++s;
     }
     ++n_noport;
@@ -454,6 +461,8 @@ static int sock_new(int kind) {
     s_head[s] = 0;
     s_tail[s] = 0;
     s_drop[s] = 0;
+    s_rip[s] = 0;
+    s_rport[s] = 0;
     return s;
 }
 static void sock_free(int s) {
@@ -1099,6 +1108,17 @@ int net_bind(int s, int port) {
 int net_connect(int s, int ip, int port) {
     struct tcb *c;
     int e;
+    // UDP: a peer to send to and take from (ip 0: none again); bound if it was not
+    if (s >= 0 && s < NSOCK && s_kind[s] == K_UDP) {
+        ip = ip & ALL;
+        if (ip && (port <= 0 || port > 65535)) return 0 - 1;
+        klock_take(net_lk);
+        if (ip && !s_port[s] && bind_locked(s, 0) < 0) { net_unlock(); return 0 - 1; }
+        s_rip[s] = ip;
+        s_rport[s] = ip ? port : 0;
+        net_unlock();
+        return 0;
+    }
     if (!is_tcp(s)) return 0 - 1;
     klock_take(net_lk);
     c = tcb[s];
@@ -1175,7 +1195,13 @@ int net_shutdown(int s) {
 // the connection can send no more
 int net_write(int s, char *buf, int len) {
     struct tcb *c;
-    int n, at, n1;
+    int n, at, n1, w[4];
+    // a connected UDP socket: a datagram to its peer
+    if (s >= 0 && s < NSOCK && s_kind[s] == K_UDP) {
+        if (!s_rip[s]) return 0 - 1;
+        w[0] = (int)buf; w[1] = len; w[2] = s_rip[s]; w[3] = s_rport[s];
+        return net_sendto(s, w);
+    }
     if (!is_tcp(s)) return 0 - 1;
     klock_take(net_lk);
     c = tcb[s];
@@ -1244,6 +1270,33 @@ int net_recvfrom(int s, int *w) {
     net_unlock();
     return n;
 }
+// SOCKINFO: OP 0 its own {ip, port} into OUT -- the ip its datagrams go
+// from once it has a peer, 0 (any) before --; 1 its peer's {ip, port}
+// (-1: none); 2 its kind; 3 what a connect has come to, left for connect
+// to take: 0 (connected, or none tried), NET_INPROGRESS, NET_REFUSED,
+// NET_TIMEDOUT, NET_RESET (reset, no route). -1 not a socket
+int net_sockinfo(int s, int op, int *out) {
+    struct tcb *c;
+    int rip, rport, r;
+    if (s < 0 || s >= NSOCK || !s_kind[s]) return 0 - 1;
+    klock_take(net_lk);
+    c = s_kind[s] == K_TCP ? tcb[s] : 0;
+    rip = 0;
+    rport = 0;
+    if (c && c->state != T_CLOSED && c->state != T_LISTEN) { rip = c->rip; rport = c->rport; }
+    if (!c) { rip = s_rip[s]; rport = s_rport[s]; }
+    r = 0;
+    if (op == 0) { out[0] = rip ? src_for(rip) : 0; out[1] = s_port[s]; }
+    else if (op == 1) { if (rip) { out[0] = rip; out[1] = rport; } else r = 0 - 1; }
+    else if (op == 2) r = s_kind[s];
+    else if (op == 3) {
+        if (c && c->state == T_SYNSENT) r = NET_INPROGRESS;
+        else if (c && c->err) r = c->err == E_REFUSED ? NET_REFUSED : c->err == E_TIMEDOUT ? NET_TIMEDOUT : NET_RESET;
+    } else r = 0 - 1;
+    net_unlock();
+    return r;
+}
+
 // read() on a connection: what the receive ring holds, LEN at most (0 at
 // its end); the window offered again once half the ring is free
 static int tcp_read(int s, char *buf, int len) {

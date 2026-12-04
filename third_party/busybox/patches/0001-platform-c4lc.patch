@@ -1,0 +1,55 @@
+--- a/include/platform.h
++++ b/include/platform.h
+@@ -7,6 +7,12 @@
+ #ifndef BB_PLATFORM_H
+ #define BB_PLATFORM_H 1
+ 
++/* c4lc, C4IX's compiler (docs/busybox-port.md 6): it has no -include,
++ * so Kbuild's -include include/autoconf.h is here */
++#ifdef __c4__
++# include "autoconf.h"
++#endif
++
+ 
+ /* Convenience macros to test the version of gcc. */
+ #undef __GNUC_PREREQ
+@@ -25,7 +31,7 @@
+ #endif
+ 
+ #if !__GNUC_PREREQ(2,7)
+-# ifndef __attribute__
++# if !defined __attribute__ && !defined __c4__
+ #  define __attribute__(x)
+ # endif
+ #endif
+@@ -432,6 +438,30 @@
+ #define HAVE_DEV_FD 1
+ #define DEV_FD_PREFIX "/dev/fd/"
+ 
++/* C4IX's libc (src/c4ix/libc): what it has not */
++#if defined(__c4__)
++# undef HAVE_CLEARENV
++# undef HAVE_FDATASYNC
++# undef HAVE_MEMRCHR
++# undef HAVE_MKDTEMP
++# undef HAVE_PTSNAME_R
++# undef HAVE_SETBIT
++# undef HAVE_STRSIGNAL
++# undef HAVE_STRVERSCMP
++# undef HAVE_UNLOCKED_STDIO
++# undef HAVE_UNLOCKED_LINE_OPS
++# undef HAVE_MNTENT_H
++# undef HAVE_NET_ETHERNET_H
++# undef HAVE_SYS_STATFS_H
++# undef HAVE_PRINTF_PERCENTM
++# undef HAVE_WAIT3
++# undef HAVE_DEV_FD
++/* no alloca in c4lc: a heap block, never freed. Its uses here are
++ * getopt32's once per run and xconnect's host name copy, a few bytes
++ * each (docs/busybox-port.md 3, alloca) */
++# define alloca(n) malloc(n)
++#endif
++
+ #if defined(__UCLIBC__)
+ # if UCLIBC_VERSION < KERNEL_VERSION(0, 9, 32)
+ #  undef HAVE_STRVERSCMP

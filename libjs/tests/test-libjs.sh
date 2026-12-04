@@ -441,6 +441,18 @@ if echo "$out" | sed -n '/^htons 0x1234/,/nettest: done/p' | cmp -s - src/c4ix/l
 else bad "nettest: BSD sockets over loopback, and the names"
      echo "$out" | sed -n '/^htons 0x1234/,/nettest: done/p' | diff - src/c4ix/libc/tests/nettest.txt | head -10; fi
 
+# Busybox's network applets (docs/busybox-port.md), over loopback: what
+# src/tests/bbport/bbnet.sh checks, with the MMU and without -- httpd
+# re-execs itself for each connection from a vfork child, which runs in
+# its parent's space
+for m in --mmu ""; do
+    if [ -n "$m" ]; then w="with the MMU"; else w="without the MMU"; fi
+    if out=$(IMAGES=$IMAGES LIBJS="node libjs/cli.js" bash src/tests/bbport/bbnet.sh $m); then
+        ok "busybox $w: httpd to wget, nc both ways, telnet, ping, nslookup over loopback"
+    else bad "busybox $w: httpd to wget, nc both ways, telnet, ping, nslookup over loopback"
+         echo "$out" | grep FAILED; fi
+done
+
 # Threads (docs/c4ix-threads.md): threadtest's checks, printed by its first
 # thread after the others are joined, line by line as threadtest.txt has
 # them, and the 200 lines four threads print at once, every one whole.

@@ -184,4 +184,12 @@ else bad "pthreadtest: pthread.h, errno per thread, FILEs from four threads"
      echo "$out" | grep -a '^pthreadtest:' | diff - src/c4ix/libc/tests/pthreadtest.txt | head -10
      echo "  pstorm lines whole: $(echo "$out" | grep -ac -E '^pstorm [0-3] [0-9]+ xyz$') of 200"; fi
 
+# Busybox's network applets over loopback (src/tests/bbport/bbnet.sh):
+# httpd's re-exec for each connection, and the transfers, with the tasks
+# on every CPU
+if out=$(IMAGES=$IMAGES LIBJS="node libjs/cli.js $ENGINE" bash src/tests/bbport/bbnet.sh --mmu); then
+    ok "busybox: httpd to wget, nc both ways, telnet, ping, nslookup over loopback"
+else bad "busybox: httpd to wget, nc both ways, telnet, ping, nslookup over loopback"
+     echo "$out" | grep FAILED; fi
+
 if [ $fail = 0 ]; then echo "$TAG: OK"; else echo "$TAG: FAILURES"; exit 1; fi

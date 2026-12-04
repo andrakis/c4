@@ -53,6 +53,7 @@ QSER_T=60 python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep:
   "send:vm send b ifconfig\\n" "expect:vm2 b:         RX packets" \
   "send:ping -c 3 a\\n" "expect:rtt min" \
   "send:vm send a ping -c 3 b\\n" "expect:vm1 a: rtt min" \
+  "send:vm send a busybox ping -c 2 10.4.0.3\\n" "expect:vm1 a: round-trip min" \
   "send:vm send b ping -c 3 control\\n" "expect:vm2 b: rtt min" \
   "send:vm send b ping -c 2 localhost\\n" "expect:vm2 b: rtt min" \
   "send:ping -c 2 -W 500 10.4.0.99\\n" "expect:packet loss" \
@@ -101,6 +102,7 @@ has "b's card: 10.4.0.3" "vm2 b:         inet 10.4.0.3"
 has "the kernel found the card" "vm1 a: net0: c4net, MAC 52:54:00:c4:00:01, 10.4.0.2/24"
 own "VM 0 pings a: 3 replies" "3 packets transmitted, 3 received, 0% packet loss"
 has "a pings b: 3 replies" "vm1 a: 3 packets transmitted, 3 received, 0% packet loss"
+has "a's busybox ping reaches b: 2 replies" "vm1 a: 2 packets transmitted, 2 packets received, 0% packet loss"
 has "b pings VM 0 by its name: 3 replies" "vm2 b: 3 packets transmitted, 3 received, 0% packet loss"
 has "b pings itself (loopback)" "vm2 b: 2 packets transmitted, 2 received, 0% packet loss"
 own "nobody at 10.4.0.99: no replies" "2 packets transmitted, 0 received, 100% packet loss"

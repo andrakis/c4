@@ -430,7 +430,7 @@ int main(int argc, char **argv) {
     }
     if ((lfd = usocket(SOCK_TCP)) < 0) { ufprintf(STDERR, "httpd: no socket (no network in this kernel?)\n"); return 1; }
     if (ubind(lfd, port) < 0) { ufprintf(STDERR, "httpd: port %d is taken\n", port); return 1; }
-    if (ulisten(lfd, 8) < 0) { ufprintf(STDERR, "httpd: cannot listen on %d\n", port); return 1; }
+    if (ulisten(lfd, 32) < 0) { ufprintf(STDERR, "httpd: cannot listen on %d\n", port); return 1; }
     ufprintf(STDERR, "httpd: serving %s on TCP port %d\n", root, port);
     k = 0;
     while (k < NC) { c_st[k] = C_FREE; ++k; }

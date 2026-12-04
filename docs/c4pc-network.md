@@ -104,7 +104,7 @@ Syscalls (three words each, as every C4IX syscall):
 | 261 RECVFROM (fd, msg) | msg = {buf, len, ip out, port out, deadline ms (0 none, -1 don't wait)} | bytes, -1, -2 timed out |
 | 262 NETCTL (op, a, b) | 0 the card's counts into a (b words), 1 set the address (a ip, b mask bits), 2 resolve the name at a, 3 the sockets into a (8 words each, b words at most) | |
 | 263 CONNECT (fd, ip, port) | a TCP connection (N3) | 0, -1 no route or reset, -4 refused, -2 timed out (5 s) |
-| 264 LISTEN (fd, backlog) | after BIND; backlog 1 to 8 | 0 or -1 |
+| 264 LISTEN (fd, backlog) | after BIND; backlog 1 to 32 | 0 or -1 |
 | 265 ACCEPT (fd, peer) | the next connection, waited for; peer = {ip, port} out (or 0) | its fd |
 | 266 SHUTSOCK (fd) | no more to send: the FIN after what is queued | 0 or -1 |
 | 267 POLL (list, n, ms) | n entries {fd, events, revents} (64 at most), any fds: POLLIN 1, POLLOUT 4, POLLERR 8, POLLHUP 16, POLLNVAL 32; ms -1 no limit, 0 none | how many have revents, 0 timed out, -1 |
@@ -257,7 +257,7 @@ socket an error. Sequence numbers work on the 64-bit word too (`sdiff`).
 (each segment with data is ACKed), urgent data, window scaling, SACK, an
 RTT estimate (200 ms is far above the switch's 1-4 ms), simultaneous open,
 keepalives. A connection is 16 KB of the kernel's (its two rings), made the
-first time a slot is used and kept for the next; 32 sockets at most.
+first time a slot is used and kept for the next; 64 sockets at most.
 
 **Streams as fds.** read() waits as a pipe's reader does (the scheduler's
 poll queue) and says 0 at the end; write() waits a millisecond at a time
@@ -380,8 +380,11 @@ hload [-n N] [-c C] [-t T] [-k] [-i] [-s S] [-q] [-B] [http://]HOST[:PORT][/PATH
   - the percentiles.
 - Times are the machine's milliseconds. Failed requests are counted by
   kind (Connect, Write, Receive, Length, Exceptions) and not timed.
-- A socket the kernel has none of is waited for a millisecond at a time,
-  with the request given back, and counted ("Waits for a socket").
+- A socket the kernel has none of is waited for, with the request given
+  back, and counted ("Waits for a socket"). The thread goes on polling
+  its other connections meanwhile, a millisecond at most each time, and
+  tries again: on loopback httpd's sockets are in the same table, and
+  only reading their answers frees them.
 - A connection is made on a socket that does not wait (`usocket2`, below):
   `uconnect` sends the SYN and says `NET_INPROGRESS`, and the thread polls
   the socket for `POLL_OUT` along with its other connections. `-B` makes
@@ -445,7 +448,7 @@ figures are requests a second, with the 99th percentile in brackets.
     nap (`sched_pollkick`), as a sleeper's sooner deadline already did.
 - **TIME_WAIT filled the socket table.**
   - A connection's closer keeps its socket for 2 s in TIME_WAIT, and the
-    kernel has 32 sockets.
+    kernel had 32 sockets (64 since, below).
   - At a connection a request, closed connections filled the table, and a
     SYN that found no slot was dropped. The peer resent it 200, 400 and
     800 ms later: Connect and Processing tails of 1.5 to 7 s, and 7 to 13
@@ -487,12 +490,42 @@ Measured as above (single runs; `-c 8 -t 4` three each):
   (`BACKLOG`, `tcp_child`): the rest are dropped and sent again 200,
   400, 800 ms later (VM 0 counted 109 timeouts).
 
+**A bigger backlog and socket table (2026-12-04).** The kernel has 64
+sockets now (`NSOCK`, 32 before), a listener's backlog is at most 32
+(`BACKLOG`, 8 before), and httpd asks for 32. A connection's 16 KB is
+still made the first time its slot is used, so a machine that makes few
+connections spends no more. Measured as above, single runs, no `-k`:
+
+| hload | before | after |
+|---|---|---|
+| loopback `-c 8 -t 1` | 564 (max connect 3 ms) | 538 (2 ms) |
+| loopback `-c 16 -t 1 -k` | 701 (1419 ms) | 904 (6 ms) |
+| loopback `-c 24 -t 1` | never finished | 509 (8 ms) |
+| VM 0 to b `-c 8 -t 1` | 926, 1003 | 905 |
+| VM 0 to b `-c 24 -t 1` | 325, 735 (3070 ms) | 1170 (6 ms) |
+| VM 0 to b `-c 24 -t 4` | | 1172 (11 ms) |
+| VM 0 to b `-c 32 -t 1` | | 1161 (8 ms) |
+| VM 0 to b `-c 24 -t 4 -k` | 1873 | 1880 |
+| a to b `-c 24 -t 1` | | 1127 |
+
+("before" for VM 0 to b `-c 8` and `-c 24` are the runs above; the old
+ISO did not get past loopback `-c 24`.)
+
+**A burst on loopback hung hload.** With more connections than the table
+holds for client and server together (`-c 24` with 32 sockets), hload
+stopped for good: its sockets held answers it never read, and httpd's
+held requests hload never sent. A connection that found no socket was
+tried again in a loop, a millisecond's nap each time, and the thread
+polled none of its other connections meanwhile; on loopback only reading
+those frees sockets (httpd closes first, and its TIME_WAIT is reclaimed;
+between machines the peer's table is another one, which hid it). Now
+such a connection waits (`S_WAIT`) while the thread polls the others a
+millisecond at most, and tries again. Loopback `-c 40` and `-c 60` (81
+and 121 sockets wanted) make all 2000 requests, about 400 a second; a
+few connects take 5 s, a SYN that met a full table answered on its fifth
+resend.
+
 **Still to do**
-- The backlog is at most 8 (`BACKLOG`); a SYN past it is dropped, which
-  a burst of connects from one thread now meets (above).
-- 32 sockets is the limit for client and server together on loopback: at
-  `-c 16 -k` one connection waits for a socket, since the listener makes
-  33.
 - On loopback, hload's threads and httpd share VM 0's processors, so
   `-t 4` is slower than `-t 1` there (751 against 933 with `-k`).
 

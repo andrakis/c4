@@ -446,14 +446,16 @@ else bad "pthreadtest: pthread.h, errno per thread, FILEs from four threads"
 # four connections kept alive (the requests' CR LF heads read to their
 # empty line, not to the client's end), then HEADs, a connection each;
 # then connections made by a uconnect that waits (-B, not the poll for
-# POLL_OUT), and connects to a port nobody listens on, each refused
-out=$(printf 'httpd -d -q /bin\nhload -n 40 -c 4 -t 2 -q -k http://localhost/hello\nhload -n 20 -c 2 -t 2 -q -i http://localhost/hello\nhload -n 12 -c 3 -q -B http://localhost/hello\nhload -n 6 -c 2 -q http://localhost:81/hello\nexit\n' |
+# POLL_OUT), and connects to a port nobody listens on, each refused; then
+# 40 connections, more than the 64 sockets hold with httpd's on loopback:
+# those without a socket wait while the thread reads the others' answers
+out=$(printf 'httpd -d -q /bin\nhload -n 40 -c 4 -t 2 -q -k http://localhost/hello\nhload -n 20 -c 2 -t 2 -q -i http://localhost/hello\nhload -n 12 -c 3 -q -B http://localhost/hello\nhload -n 6 -c 2 -q http://localhost:81/hello\nhload -n 60 -c 40 -q http://localhost/hello\nexit\n' |
       timeout 300 $LIBJS -m 64 -c 6000000000 -d $IMAGES/disk $IMAGES/c4ix32.c4r 2>/dev/null)
 h=$(echo "$out" | grep -a -E '^(Server Software|Document Length|Complete requests|Failed requests|   \(Connect|Connections made|Keep-Alive requests):' | tr -s ' ' | tr '\n' '|')
 hl=$(stat -c %s $IMAGES/disk/c4ix-hello.c4r)
-if [ "$h" = "Server Software: c4ix-httpd|Document Length: $hl bytes|Complete requests: 40|Failed requests: 0|Connections made: 4|Keep-Alive requests: 36|Server Software: c4ix-httpd|Document Length: 0 bytes|Complete requests: 20|Failed requests: 0|Connections made: 20|Server Software: c4ix-httpd|Document Length: $hl bytes|Complete requests: 12|Failed requests: 0|Connections made: 12|Server Software: (none)|Document Length: 0 bytes|Complete requests: 0|Failed requests: 6| (Connect: 6, Write: 0, Receive: 0, Length: 0, Exceptions: 0)|Connections made: 0|" ]; then
-    ok "hload: httpd's answers on loopback, kept alive and not, from two threads, connects waited for and refused"
-else bad "hload: httpd's answers on loopback, kept alive and not, from two threads, connects waited for and refused"
+if [ "$h" = "Server Software: c4ix-httpd|Document Length: $hl bytes|Complete requests: 40|Failed requests: 0|Connections made: 4|Keep-Alive requests: 36|Server Software: c4ix-httpd|Document Length: 0 bytes|Complete requests: 20|Failed requests: 0|Connections made: 20|Server Software: c4ix-httpd|Document Length: $hl bytes|Complete requests: 12|Failed requests: 0|Connections made: 12|Server Software: (none)|Document Length: 0 bytes|Complete requests: 0|Failed requests: 6| (Connect: 6, Write: 0, Receive: 0, Length: 0, Exceptions: 0)|Connections made: 0|Server Software: c4ix-httpd|Document Length: $hl bytes|Complete requests: 60|Failed requests: 0|Connections made: 60|" ]; then
+    ok "hload: httpd's answers on loopback, kept alive and not, from two threads, connects waited for and refused, more connections than sockets"
+else bad "hload: httpd's answers on loopback, kept alive and not, from two threads, connects waited for and refused, more connections than sockets"
      echo "  $h"; fi
 }
 

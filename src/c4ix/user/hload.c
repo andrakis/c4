@@ -31,7 +31,7 @@
 
 enum {
     MAXT = 16, MAXC = 256, PERT = 64, HB = 512, RB = 4096, MAXN = 1000000,
-    S_NEED = 0, S_READ = 1, S_DONE = 2, S_CONN = 3, CR = 13, O_NONBLOCK = 2048
+    S_NEED = 0, S_READ = 1, S_DONE = 2, S_CONN = 3, S_WAIT = 4, CR = 13, O_NONBLOCK = 2048
 };
 
 // the options and the request
@@ -135,13 +135,16 @@ static void start(int k, int s) {
     if (s_fd[s] < 0) {
         if ((fd = blocking ? usocket(SOCK_TCP) : usocket2(SOCK_TCP, O_NONBLOCK)) < 0) {
             // the kernel's sockets all in use (NSOCK, closed ones waiting
-            // out TIME_WAIT among them): the request given back, and a
-            // millisecond's wait for one; 5 s of none fails it
+            // out TIME_WAIT among them): the request given back, and S
+            // waits (S_WAIT) while the worker polls its other connections
+            // a millisecond at most -- on loopback httpd's sockets are in
+            // the same table, and only reading those answers frees them;
+            // 5 s of none fails it
             if (s_ws[s] == 0) s_ws[s] = t0;
             else if (t0 - s_ws[s] >= 5000) { s_ws[s] = 0; ++t_fconn[k]; return; }
             __c4_fadd((int)&issued, 0 - 1);
             ++t_nosock[k];
-            umsleep(1);
+            s_st[s] = S_WAIT;
             return;
         }
         s_ws[s] = 0;
@@ -259,24 +262,28 @@ static void readsome(int k, int s, int now, int ev) {
 // thread K: its share of the connections, until every request is taken and answered
 static int worker(int k) {
     int p[PERT * 3], who[PERT];
-    int lo, hi, s, n, i, ev, now;
+    int lo, hi, s, n, i, ev, now, waiting;
     lo = k * conc / nthr;
     hi = (k + 1) * conc / nthr;
     s = lo;
     while (s < hi) { s_fd[s] = 0 - 1; s_st[s] = S_NEED; s_ws[s] = 0; ++s; }
     while (1) {
         n = 0;
+        waiting = 0;
         s = lo;
         while (s < hi) {
+            if (s_st[s] == S_WAIT) s_st[s] = S_NEED;
             while (s_st[s] == S_NEED) start(k, s);
+            if (s_st[s] == S_WAIT) ++waiting;
             if (s_st[s] == S_READ || s_st[s] == S_CONN) {
                 p[n * 3] = s_fd[s]; p[n * 3 + 1] = s_st[s] == S_READ ? POLL_IN : POLL_OUT; p[n * 3 + 2] = 0;
                 who[n] = s; ++n;
             }
             ++s;
         }
-        if (n == 0) return 0;
-        if (upoll(p, n, 1000) < 0) { ufprintf(STDERR, "hload: poll failed\n"); return 1; }
+        if (n == 0 && !waiting) return 0;
+        if (n == 0) { umsleep(1); continue; }
+        if (upoll(p, n, waiting ? 1 : 1000) < 0) { ufprintf(STDERR, "hload: poll failed\n"); return 1; }
         now = __time();
         i = 0;
         while (i < n) {
@@ -416,7 +423,7 @@ static void report(int ms) {
                 sum(t_fconn), sum(t_fwrite), sum(t_frecv), fl, sum(t_fexc));
     if (sum(t_non2xx)) uprintf("%-24s%d\n", "Non-2xx responses:", sum(t_non2xx));
     uprintf("%-24s%d\n", "Connections made:", conns);
-    if (sum(t_nosock)) uprintf("%-24s%d (1 ms each)\n", "Waits for a socket:", sum(t_nosock));
+    if (sum(t_nosock)) uprintf("%-24s%d (none free)\n", "Waits for a socket:", sum(t_nosock));
     if (keep) uprintf("%-24s%d\n", "Keep-Alive requests:", kareq);
     bytesline("Total transferred:", kb, b);
     bytesline("HTML transferred:", hkb, hb);

@@ -5,7 +5,7 @@
 #include "c4ix_user.h"
 #include "c4ix_net.h"
 
-enum { MAXS = 32 };
+enum { MAXS = 64 };
 
 static char *tstate[11];
 

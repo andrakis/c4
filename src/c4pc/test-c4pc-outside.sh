@@ -9,7 +9,9 @@
 #   - VM 0 and b, through the router's NAT: ping the host; nslookup
 #     localhost (the router's DNS, sent on to slirp's); a file from a
 #     server on the host, VM 0's to a file (its crc32 the host's) and b's
-#     printed (every line of it); hload, 50 requests 4 at once
+#     printed (every line of it); hload, 50 requests 4 at once; the HTTP
+#     file fetched by libc's BSD sockets (nettest get, N5): VM 0's by
+#     address and by a name in /etc/hosts (crc32 the host's), b's printed
 #   - a public name looked up, when the host itself can
 #   - `vm forward tcp 8080 b:80` and b's httpd: curl on the host at
 #     QEMU's forward of a host port to 8080 gets b's / listed; `vm forward`
@@ -41,7 +43,9 @@ HP=${PORT:-$((18000 + $$ % 2000))}; RP=$((HP + 1)); FP=$((HP + 2))
 # then the server's FIN, then the server waits for the other's)
 head -c 3000 /dev/urandom | base64 > $W/www/hello.txt
 head -c 6000 /dev/urandom | base64 > $W/raw.txt
-rawcrc=$(python3 -c 'import zlib,sys; d=open(sys.argv[1],"rb").read(); print("%08x %d" % (zlib.crc32(d), len(d)))' $W/raw.txt)
+crc () { python3 -c 'import zlib,sys; d=open(sys.argv[1],"rb").read(); print("%08x %d" % (zlib.crc32(d), len(d)))' $1; }
+rawcrc=$(crc $W/raw.txt)
+hellocrc=$(crc $W/www/hello.txt)
 python3 -m http.server $HP --bind 127.0.0.1 --directory $W/www > $W/http.log 2>&1 &
 hp=$!
 python3 - $RP $W/raw.txt > $W/raw.log 2>&1 <<'EOF' &
@@ -103,7 +107,9 @@ cp=$!
 set -- e1000 e1000e e1000-82545em
 [ -n "${MODELS:-}" ] && set -- $MODELS
 m=$1; shift
-pub=(); [ -n "$public" ] && pub=("send:nslookup github.com\\n" "expect:Address:" "sleep:1")
+# ... and through libc's getaddrinfo, its DNS (N5): nettest get connects, or says why not
+pub=(); [ -n "$public" ] && pub=("send:nslookup github.com\\n" "expect:Address:" "sleep:1" \
+  "send:nettest get github.com 80 / > /get2\\n" "sleep:5" "send:crc32 /get2\\n" "expect: /get2")
 run $m "expect:c4ix-sh" "sleep:2" \
   "send:ifconfig\\n" "expect:RX packets" \
   "send:ping -c 3 10.0.2.2\\n" "expect:rtt min" \
@@ -111,6 +117,9 @@ run $m "expect:c4ix-sh" "sleep:2" \
   "${pub[@]}" \
   "send:echo x | nc 10.0.2.2 $RP > /raw0\\n" "sleep:3" "send:crc32 /raw0\\n" "expect: /raw0" \
   "send:hload -q -n 50 -c 4 http://10.0.2.2:$HP/hello.txt\\n" "expect:(longest request)" "sleep:1" \
+  "send:nettest get 10.0.2.2 $HP /hello.txt > /get0\\n" "sleep:3" "send:crc32 /get0\\n" "expect: /get0" \
+  "send:mkdir /etc\\n" "send:echo 10.0.2.2 thehost > /etc/hosts\\n" "sleep:1" \
+  "send:nettest get thehost $HP /hello.txt > /get1\\n" "sleep:3" "send:crc32 /get1\\n" "expect: /get1" \
   "send:mount cdrom\\n" "sleep:1" "send:mkfs hd0\\n" "sleep:2" "send:mkdir /vm\\n" "send:mount hd0 /vm\\n" "sleep:1" \
   "send:vm create b 0 0 c4ix-text\\n" "expect:vm up b starts it" \
   "send:vm up b\\n" "expect:vm1 b: c4ix-sh" "sleep:1" \
@@ -119,6 +128,7 @@ run $m "expect:c4ix-sh" "sleep:2" \
   "send:vm send b nslookup localhost\\n" "expect:vm1 b: Address:" "sleep:1" \
   "send:vm send b nc -w 3 10.0.2.2 $RP\\n" "sleep:8" "send:vm send b echo b-raw-done\\n" "expect:vm1 b: b-raw-done" \
   "send:vm send b hload -q -n 50 -c 4 http://10.0.2.2:$HP/hello.txt\\n" "expect:vm1 b:  100%" "sleep:1" \
+  "send:vm send b nettest get 10.0.2.2 $HP /hello.txt\\n" "sleep:5" "send:vm send b echo b-get-done\\n" "expect:vm1 b: b-get-done" \
   "send:vm send b httpd -d /\\n" "expect:vm1 b: httpd: serving / on TCP port 80" "sleep:1" \
   "send:vm forward tcp 8080 b:80\\n" "expect:forwarded to b" "sleep:10" \
   "send:vm forward\\n" "expect:forward tcp 8080" "sleep:1" \
@@ -130,15 +140,24 @@ lease $m "e1000 8086:100e"
 own "$m: VM 0's ifconfig: the gateway" "        gateway 10.4.0.254  dns 10.4.0.254"
 own "$m: VM 0 looks up localhost through the router" "Address: 127.0.0.1"
 if [ -n "$public" ]; then
+  grep -aqE "^[0-9a-f]{8} [0-9]+ /get2$" $L && ! grep -aq "^nettest: github.com" $L \
+    && ok "$m: VM 0's getaddrinfo finds github.com by DNS, and nettest get connects" \
+    || bad "$m: nettest get github.com ($(grep -a "^nettest: " $L | head -1))"
   n=$(grep -ac "^Address: " $L); [ "$n" -ge 2 ] && ok "$m: VM 0 looks up github.com ($(grep -a "^Address: " $L | tail -1))" || bad "$m: github.com not found"
 else echo "  skip  a public name (the host cannot look up github.com)"; fi
 own "$m: VM 0's hload: 50 requests" "Complete requests:      50"
 own "$m: VM 0's hload: none failed" "Failed requests:        0"
+for g in 0 1; do
+  c=$(grep -aE "^[0-9a-f]{8} [0-9]+ /get$g$" $L | tail -1 | cut -d' ' -f1,2)
+  [ $g = 0 ] && how="by address" || how="by /etc/hosts' name"
+  [ -n "$c" ] && [ "$c" = "$hellocrc" ] && ok "$m: VM 0's nettest get $how: the host's file (crc32 and size $c)" \
+    || bad "$m: VM 0's nettest get $how ('$c', the host's '$hellocrc')"
+done
 has "b given the router" "vm1 b: net0: gateway and DNS 10.4.0.254 (the switch's router)"
 has "b pings the host through NAT: 3 replies" "vm1 b: 3 packets transmitted, 3 received, 0% packet loss"
 has "b looks up localhost" "vm1 b: Address: 127.0.0.1"
-# b's nc printed the file: every line of it, in order
-python3 - $W/raw.txt $L <<'EOF' && ok "b's copy of the host's file, every line" || bad "b's copy of the host's file differs"
+# b's nc printed the file, and its nettest get the other: every line, in order
+printed () { python3 - $1 $L <<'EOF'
 import sys
 want = open(sys.argv[1]).read().split("\n")[:-1]
 got = [l[7:] for l in open(sys.argv[2], errors="replace").read().split("\n") if l.startswith("vm1 b: ")]
@@ -146,6 +165,9 @@ for i in range(len(got)):
     if got[i:i + len(want)] == want: sys.exit(0)
 sys.exit(1)
 EOF
+}
+printed $W/raw.txt && ok "b's copy of the host's file, every line" || bad "b's copy of the host's file differs"
+printed $W/www/hello.txt && ok "b's nettest get: the host's HTTP file, every line" || bad "b's nettest get: the host's HTTP file differs"
 has "b's hload: 50 requests" "vm1 b: Complete requests:      50"
 has "b's hload: none failed" "vm1 b: Failed requests:        0"
 grep -qaF '<li><a href="bin/">bin/</a></li>' $W/curl1.out && ok "the host's curl at the forward: b's / listed" || bad "the host's curl at the forward ($(tail -1 $W/curl1.out))"

@@ -437,7 +437,7 @@ if [ ! -f $OUT/c4ix32.c4r ] || [ ! -f $PB/c4ix.c4r ] || \
     # all of it, so its code is loaded once and shared by every task.
     # fp.c (printf's %f, strtod) and math.c are the units that say double.
     step "C4IX's libc:"
-    for m in string stdlib stdio unix fp math; do
+    for m in string stdlib stdio unix fp math net netdb; do
         item $m
         lc32 -c $C4IX_CELLS -O $G -fno-builtin -fpic -c -I src/c4ix/libc/include -I src/c4ix/libc src/c4ix/libc/$m.c .c4bb_ix_libc_$m.c4o > /dev/null
         keep .c4bb_ix_libc_$m.c4o libc/$m.c4o
@@ -445,13 +445,13 @@ if [ ! -f $OUT/c4ix32.c4r ] || [ ! -f $PB/c4ix.c4r ] || \
     lc32 -c $C4IX_CELLS -O $G -fpic -c src/c4ix/libc/opcodes.c .c4bb_ix_libc_opcodes.c4o > /dev/null
     lc32 -c $C4IX_CELLS -O $G -fpic -c -I src/c4ix/include src/c4ix/lib/libc4ix.c .c4bb_ix_libc_u.c4o > /dev/null
     ./c4rlink32 -r .c4bb_ix_libc_string.c4o .c4bb_ix_libc_stdlib.c4o .c4bb_ix_libc_stdio.c4o .c4bb_ix_libc_unix.c4o \
-        .c4bb_ix_libc_fp.c4o .c4bb_ix_libc_math.c4o .c4bb_ix_libc_opcodes.c4o .c4bb_ix_libc_u.c4o -o .c4bb_lib/libc.c4s > /dev/null
+        .c4bb_ix_libc_fp.c4o .c4bb_ix_libc_math.c4o .c4bb_ix_libc_net.c4o .c4bb_ix_libc_netdb.c4o .c4bb_ix_libc_opcodes.c4o .c4bb_ix_libc_u.c4o -o .c4bb_lib/libc.c4s > /dev/null
     echo
     keep .c4bb_ix_libc_opcodes.c4o libc/opcodes.c4o
     keep .c4bb_ix_libc_u.c4o libc/libc4ix.c4o
     keep .c4bb_lib/libc.c4s lib/libc.c4s
     cp .c4bb_lib/libc.c4s $DISK/c4ix-libc.c4s
-    say "libc's tests: libctest, pictest, unixtest, pthreadtest"
+    say "libc's tests: libctest, pictest, unixtest, pthreadtest, nettest"
     # libctest exercises it (libjs/tests/test-libjs.sh compares its output)
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/libctest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-libctest.c4r > /dev/null
@@ -467,6 +467,11 @@ if [ ! -f $OUT/c4ix32.c4r ] || [ ! -f $PB/c4ix.c4r ] || \
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-unixtest.c4r > /dev/null
     keep .c4bb_ix_u.c4o libc/unixtest.c4o
     keep $DISK/c4ix-unixtest.c4r bin/c4ix-unixtest.c4r
+    # nettest: BSD sockets over loopback, and the names (N5, docs/c4pc-network.md)
+    lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/nettest.c .c4bb_ix_u.c4o > /dev/null
+    ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-nettest.c4r > /dev/null
+    keep .c4bb_ix_u.c4o libc/nettest.c4o
+    keep $DISK/c4ix-nettest.c4r bin/c4ix-nettest.c4r
     # pthreadtest: pthread.h, errno per thread, FILEs from four threads (docs/c4ix-threads.md)
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/pthreadtest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-pthreadtest.c4r > /dev/null
@@ -900,10 +905,10 @@ fi
 [ -f $OUT/libc4ix32.c4l ] && cp $OUT/libc4ix32.c4l $ROOT/usr/lib/libc4ix.c4l
 [ -f $OUT/libarc32.c4l ] && cp $OUT/libarc32.c4l $ROOT/usr/lib/libarc.c4l
 cp src/c4ix/include/*.h src/c4ix/include/*.c libjs/guest/gui.h libjs/guest/gui.c libjs/guest/snd.h libjs/guest/snd.c $ROOT/usr/include/
-# libc's headers, for -fno-builtin -I /usr/include/libc
-mkdir -p $ROOT/usr/include/libc/sys
-cp src/c4ix/libc/include/*.h $ROOT/usr/include/libc/
-cp src/c4ix/libc/include/sys/*.h $ROOT/usr/include/libc/sys/
+# libc's headers with their directories (sys/, netinet/, arpa/), for
+# -fno-builtin -I /usr/include/libc
+mkdir -p $ROOT/usr/include/libc
+cp -r src/c4ix/libc/include/. $ROOT/usr/include/libc/
 mkdir -p $ROOT/build/bin
 cp -r $PB/. $ROOT/build/
 # src/c4cc/BUILD.B4K's: built by c4cc above, as they are inside C4IX

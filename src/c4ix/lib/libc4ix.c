@@ -47,6 +47,10 @@ static int __c4ix_syscall(int num, int a, int b, int c) {
     return __c4_opcode(c, b, a, num);
 }
 
+// ... and for libc's sources, which call the network's syscalls through
+// it (src/c4ix/libc/net.c)
+int __c4ix_sys(int num, int a, int b, int c) { return __c4ix_syscall(num, a, b, c); }
+
 int write(int fd, char *buf, int len) { return __c4ix_syscall(SYS_WRITE, fd, (int)buf, len); }
 int uread(int fd, char *buf, int len) { return __c4ix_syscall(SYS_READ, fd, (int)buf, len); }
 int uopen(char *path, int flags)      { return __c4ix_syscall(SYS_OPEN, (int)path, flags, 0); }

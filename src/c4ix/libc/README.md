@@ -4,7 +4,8 @@ A C library for programs that run on C4IX: stdio with buffered `FILE`s, a
 full `printf` (floating point too), `scanf` and `fseek`, the string and ctype functions, `malloc` with `realloc`,
 `strtol`, `qsort`, `getenv`/`setenv`, `getopt`, `opendir`, the POSIX file
 calls over C4IX's syscalls (`lseek`, `fstat`, `link` and `truncate` among
-them), `vfork`, `execve` and `waitpid`, and `<math.h>`. [`include/libc.h`](include/libc.h) is the
+them), `vfork`, `execve` and `waitpid`, `<math.h>`, and BSD sockets with
+`poll`, `select`, `fcntl` and `getaddrinfo` (docs/c4pc-network.md, N5). [`include/libc.h`](include/libc.h) is the
 interface, and `stdio.h`, `string.h` and the other standard names include
 it; [`include/math.h`](include/math.h) adds the floating-point part, with
 `strtod` and `atof` (docs/c4-float.md says why they are there).
@@ -33,7 +34,7 @@ the same compiler interpreted) and `-I src/c4ix/libc/include`.
 
 | file | what |
 |---|---|
-| `include/libc.h` | the interface; `include/*.h` are the standard names for it |
+| `include/libc.h` | the interface; `include/*.h` are the standard names for it. `sys/socket.h`, `netinet/in.h`, `netinet/tcp.h`, `arpa/inet.h`, `netdb.h`, `poll.h`, `sys/select.h`, `sys/time.h` and `sys/ioctl.h` are net.c's and netdb.c's |
 | `sys.h` | private: the libc4ix functions the library is built on |
 | `string.c` | string.h and ctype.h |
 | `stdlib.c` | `malloc` (a size word ahead of each block), `realloc`, `exit` and `atexit`, `strtol`, `qsort`, the environment (read in from the kernel's copy, which `execve` set), `rand` |
@@ -41,6 +42,8 @@ the same compiler interpreted) and `-I src/c4ix/libc/include`.
 | `fp.c` | `printf`'s `%f %e %g` digits and `strtod`/`strtof`/`atof`, exact both ways (glibc's answers) |
 | `math.c` | `<math.h>`, after fdlibm: within an ulp or two of glibc, the bit-exact ones exact |
 | `unix.c` | `open` … `rename`, `lseek`, `stat` and `fstat`, `link`, `truncate`, `execve` and `waitpid`, `opendir`, `getopt`, `errno` and `strerror`, `time`. `vfork` is libc4ix's, since it must execute the syscall itself (`src/c4ix/sched.c`) |
+| `net.c` | BSD sockets over C4IX's network (docs/c4pc-network.md, N5): `socket` … `getsockopt`, `poll`, `select`, `fcntl`, `ioctl`, `gettimeofday`, `inet_*` and the byte order |
+| `netdb.c` | the names: `getaddrinfo`, `getnameinfo`, `gethostbyname`, the services and protocols, `gethostname`; DNS as `c4ix_net.h` asks it |
 | `opcodes.c` | the VM's `MALC`, `FREE`, `MCPY`, `MSET` and `MCMP`, as `__libc_*`. Compiled without `-fno-builtin` |
 | `bare.c` | `sys.h` with no C4IX: the machine's own opcodes, and C4DOS's API when there is one (below). Compiled without `-fno-builtin` |
 | `bareu.c` | the rest of libc4ix such a program needs: the varargs stack, `ualloc`, `uprintf` |
@@ -48,7 +51,8 @@ the same compiler interpreted) and `-I src/c4ix/libc/include`.
 | `tests/fptest.c`, `tests/mathtest.c` | fp.c and math.c alone against glibc's vectors (`fpconvgen.c`, `mathgen.c`), in `make test-c4fp` |
 | `tests/pictest.c` | two at once must keep their own libc data while sharing its code (`make test-libjs`) |
 | `tests/unixtest.c` | the kernel's POSIX calls: `vfork` and `execve` with an environment, `waitpid`, `lseek`, `fstat`, `O_APPEND`/`O_EXCL`, `link`, `truncate`; `tests/unixtest.txt` is its output (`make test-libjs`) |
-| `BUILD.B4K` | rebuilds `libc.c4s`, `libctest`, `pictest` and `unixtest` inside C4IX |
+| `tests/nettest.c` | the sockets over loopback (TCP, UDP, ICMP, poll, select, the options, fcntl) and the names; `tests/nettest.txt` is its output (`make test-libjs`). `nettest get HOST PORT PATH` fetches a file over HTTP |
+| `BUILD.B4K` | rebuilds `libc.c4s`, `libctest`, `pictest`, `unixtest`, `nettest` and `pthreadtest` inside C4IX |
 
 ## Without C4IX
 
@@ -61,7 +65,8 @@ c4rlink prog.c4o string.c4o stdlib.c4o stdio.c4o unix.c4o fp.c4o math.c4o \
         opcodes.c4o bare.c4o bareu.c4o -o prog.c4r
 ```
 
-(`make libc-bare-objs` builds them, in `.libc-bare/libc-*.c4o`.)
+(`make libc-bare-objs` builds them, in `.libc-bare/libc-*.c4o`.) net.c and
+netdb.c are not among them: without C4IX there is no network.
 Files are the machine's drives: read from drive 1, then drive 0, and
 written to drive 1 when the machine has a write head (otherwise only the
 console takes output). A file opened for reading is read whole into

@@ -25,6 +25,11 @@ DEPS $(OUT)/libc/stdio.c4o : src/c4ix/libc/stdio.c $(H)
 RUN $(LCF) src/c4ix/libc/stdio.c $(OUT)/libc/stdio.c4o
 DEPS $(OUT)/libc/unix.c4o : src/c4ix/libc/unix.c $(H)
 RUN $(LCF) src/c4ix/libc/unix.c $(OUT)/libc/unix.c4o
+# BSD sockets and names (N5); the headers under include/ they say
+DEPS $(OUT)/libc/net.c4o : src/c4ix/libc/net.c $(H)
+RUN $(LCF) src/c4ix/libc/net.c $(OUT)/libc/net.c4o
+DEPS $(OUT)/libc/netdb.c4o : src/c4ix/libc/netdb.c $(H)
+RUN $(LCF) src/c4ix/libc/netdb.c $(OUT)/libc/netdb.c4o
 # the two units that say double, so carry c4lc's float helpers: slow
 DEPS $(OUT)/libc/fp.c4o : src/c4ix/libc/fp.c
 RUN $(LCF) src/c4ix/libc/fp.c $(OUT)/libc/fp.c4o
@@ -36,7 +41,7 @@ RUN $(LC) -fpic -c src/c4ix/libc/opcodes.c $(OUT)/libc/opcodes.c4o
 # libc4ix's syscall layer, again, -fpic
 DEPS $(OUT)/libc/libc4ix.c4o : src/c4ix/lib/libc4ix.c src/c4ix/include/c4ix_user.h
 RUN $(LC) -fpic -c -I src/c4ix/include src/c4ix/lib/libc4ix.c $(OUT)/libc/libc4ix.c4o
-SET OBJS $(OUT)/libc/string.c4o $(OUT)/libc/stdlib.c4o $(OUT)/libc/stdio.c4o $(OUT)/libc/unix.c4o $(OUT)/libc/fp.c4o $(OUT)/libc/math.c4o $(OUT)/libc/opcodes.c4o $(OUT)/libc/libc4ix.c4o
+SET OBJS $(OUT)/libc/string.c4o $(OUT)/libc/stdlib.c4o $(OUT)/libc/stdio.c4o $(OUT)/libc/unix.c4o $(OUT)/libc/fp.c4o $(OUT)/libc/math.c4o $(OUT)/libc/net.c4o $(OUT)/libc/netdb.c4o $(OUT)/libc/opcodes.c4o $(OUT)/libc/libc4ix.c4o
 DEPS $(OUT)/lib/libc.c4s : $(OBJS)
 RUN c4rlink -r $(OBJS) -o $(OUT)/lib/libc.c4s
 DEPS $(OUT)/libc/libctest.c4o : src/c4ix/libc/tests/libctest.c $(H)
@@ -51,6 +56,11 @@ DEPS $(OUT)/libc/unixtest.c4o : src/c4ix/libc/tests/unixtest.c $(H)
 RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/unixtest.c $(OUT)/libc/unixtest.c4o
 DEPS $(OUT)/bin/c4ix-unixtest.c4r : $(OUT)/libc/unixtest.c4o $(OUT)/lib/libc.c4s
 RUN c4rlink $(OUT)/libc/unixtest.c4o -l $(OUT)/lib/libc.c4s -o $(OUT)/bin/c4ix-unixtest.c4r
+# nettest: BSD sockets over loopback, and the names (N5)
+DEPS $(OUT)/libc/nettest.c4o : src/c4ix/libc/tests/nettest.c $(H)
+RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/nettest.c $(OUT)/libc/nettest.c4o
+DEPS $(OUT)/bin/c4ix-nettest.c4r : $(OUT)/libc/nettest.c4o $(OUT)/lib/libc.c4s
+RUN c4rlink $(OUT)/libc/nettest.c4o -l $(OUT)/lib/libc.c4s -o $(OUT)/bin/c4ix-nettest.c4r
 DEPS $(OUT)/libc/pthreadtest.c4o : src/c4ix/libc/tests/pthreadtest.c $(H)
 RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/pthreadtest.c $(OUT)/libc/pthreadtest.c4o
 DEPS $(OUT)/bin/c4ix-pthreadtest.c4r : $(OUT)/libc/pthreadtest.c4o $(OUT)/lib/libc.c4s

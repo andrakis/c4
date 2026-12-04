@@ -47,6 +47,7 @@ ARCHIVES = c4ix-root.tgz
 		libctest: c4ix-libctest.c4r
 		pictest: c4ix-pictest.c4r
 		unixtest: c4ix-unixtest.c4r
+		nettest: c4ix-nettest.c4r
 		pthreadtest: c4ix-pthreadtest.c4r
 	# the person's own files: the web page's Uploads, each on drive 0 as
 	# home/NAME too and listed in c4ix.sizes (libjs/uploads.js). Empty

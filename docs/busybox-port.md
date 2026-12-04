@@ -374,10 +374,18 @@ configured build imports 156 symbols (§2.1). 99 are not in `libc.h`:
   - **terminal:** `ioctl`, `tcgetattr`, `tcsetattr`, `ttyname_r`.
   - **resources:** `getrlimit`/`setrlimit`, `settimeofday`, `mallopt`,
     `prctl`, `mmap`.
-  - **network:** `socket`, `bind`, `listen`, `sendto`.
+  - **network:** `socket`, `bind`, `listen`, `sendto`. Real since N5
+    (below).
 
   None of these runs in the configured applets. They are there because
   c4rlink links whole units.
+
+**Since N5 (2026-12-05, docs/c4pc-network.md):** BSD's sockets and
+`netdb.h` are real, not stubs. So are `fcntl` (`F_GETFL`/`F_SETFL`,
+`F_GETFD`/`F_SETFD`, `F_DUPFD`, over the kernel's SYS_FCNTL), `poll`,
+`select`, `gettimeofday`, and `ioctl` for `FIONBIO` and `FIONREAD` (any
+other request is `ENOTTY`, the terminal's included). `poll.h`,
+`sys/ioctl.h`, `sys/select.h`, `sys/time.h` and the socket headers exist.
 
 Not needed after all: `memrchr`, `strverscmp`, `strsignal`, and
 `basename`/`dirname` (libbb has its own `bb_basename`).

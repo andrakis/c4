@@ -1,0 +1,124 @@
+htons 0x1234: 0x3412
+htonl 0x0a040002: 0x200040a
+ntohs(htons(80)): 80
+network order in memory: 10 4 0 2
+inet_aton 10.4.0.2: 1, 10.4.0.2
+inet_aton 1.2.3: 0
+inet_aton 1.2.3.256: 0
+inet_addr 255.255.255.255 is INADDR_NONE: 1
+inet_pton 192.168.1.202: 1, inet_ntop: 192.168.1.202
+inet_pton AF_INET6: -1 EAFNOSUPPORT
+inet_ntop into 4 bytes: too short
+socket AF_INET6: -1 EAFNOSUPPORT
+socket SOCK_STREAM with IPPROTO_UDP: -1 EPROTONOSUPPORT
+getsockname of the console: -1 ENOTSOCK
+getsockname of fd 50: -1 EBADF
+listen on fd 50: -1 EBADF
+send on the console: -1 ENOTSOCK
+SO_REUSEADDR: 0
+bind 127.0.0.1, any port: 0
+getsockname: a port given: 1
+bind again: -1 EINVAL
+listen: 0
+SO_ACCEPTCONN: 1
+SO_TYPE is SOCK_STREAM: 1
+bind a second socket to its port: -1 EADDRINUSE
+bind 10.9.9.9: -1 EADDRNOTAVAIL
+bind an AF_INET6 address: -1 EAFNOSUPPORT
+bind a short address: -1 EINVAL
+connect: 0
+connect again: -1 EISCONN
+getpeername: the listener's port: 1, 127.0.0.1
+getsockname: 127.0.0.1, a port of its own: 1
+TCP_NODELAY: 0
+the child says: peer 127.0.0.1
+send hello: 5
+echoed: hello
+sendmsg of 3 and 5: 8
+recvmsg: 8, abc then defgh
+shutdown SHUT_WR: 0
+send after it: -1 EPIPE
+then: bye
+and at the end, recv: 0
+the child: 0
+connect to a port nobody listens on: -1 ECONNREFUSED
+F_SETFL O_NONBLOCK on the listener: 0
+F_GETFL has O_NONBLOCK: 1
+F_GETFD (SOCK_CLOEXEC): 1
+accept, none waiting: -1 EAGAIN
+connect, not waiting: -1 EINPROGRESS
+poll: 1, POLLOUT 1
+SO_ERROR: 0
+SO_ERROR's value: 0
+connect once made: -1 EISCONN
+accept: 1, its peer the connecting socket: 1
+recv MSG_DONTWAIT, nothing yet: -1 EAGAIN
+recv on the socket that does not wait: -1 EAGAIN
+select, 50 ms: 0
+select, once sent: 1, the connection 1, the listener 0
+FIONREAD: 0
+FIONREAD's count: 1
+recv: 1 z
+SO_RCVTIMEO 100 ms: 0
+recv with it: -1 EAGAIN
+waited 80 ms or more: 1
+SO_RCVTIMEO read back: 0 s 100000 us
+SO_KEEPALIVE: 0
+an option there is not: -1 ENOPROTOOPT
+FIONBIO 1: 0
+connect to nobody, not waiting: -1 EINPROGRESS
+poll: 1, POLLERR 1, the -1 entry 0
+SO_ERROR: ECONNREFUSED
+SO_ERROR again: 0
+poll of a closed fd: POLLNVAL 1
+sendto, unbound: 4
+bound by it: 1
+recvfrom: 4 ping, from 127.0.0.1, its port: 1
+send, no peer: -1 EDESTADDRREQ
+sendto 2000 bytes: -1 EMSGSIZE
+recv MSG_DONTWAIT, none: -1 EAGAIN
+connect u1 to u2: 0
+getpeername: u2's port: 1
+write: 4
+read: 4 pong
+FIONREAD, the peer's datagram only: 10
+recv into 4 bytes: 4
+recv into 4, MSG_TRUNC: 10
+recv MSG_DONTWAIT, the stranger's dropped: -1 EAGAIN
+connect AF_UNSPEC: 0
+getpeername after it: -1 ENOTCONN
+shutdown UDP: -1 ENOTCONN
+listen UDP: -1 EOPNOTSUPP
+ICMP SOCK_DGRAM echo: 64
+reply: 64 bytes, type 0, from 127.0.0.1, the ident its port: 1, seq 1
+ICMP SOCK_RAW echo: 64
+reply: 84 bytes, IPv4 1, protocol 1, type 0, ident 4660, seq 2
+F_GETFD: 0
+F_SETFD FD_CLOEXEC: 0
+F_GETFD: 1
+F_DUPFD 20: 20 or more: 1
+F_GETFL of a bad fd: -1 EBADF
+ioctl TCGETS: -1 ENOTTY
+after exec, FD_CLOEXEC's open: 0
+after exec, the other end open: 1
+getaddrinfo 127.0.0.1 80: 0, 127.0.0.1:80 stream 1 tcp 1
+getaddrinfo localhost http: 0, 1 results, 127.0.0.1:80, named localhost
+getaddrinfo passive 5353: 0, 0.0.0.0:5353 dgram 1
+getaddrinfo no.such.name, AI_NUMERICHOST: Name or service not known
+getaddrinfo 127.0.0.1 http, AI_NUMERICSERV: Name or service not known
+getaddrinfo 127.0.0.1 nosuchservice: Servname not supported for ai_socktype
+getaddrinfo AF_INET6: ai_family not supported
+getaddrinfo no.such.name.invalid: fails 1, no list 1
+getservbyname http tcp: 80 tcp
+getservbyport 53 udp: domain
+getservbyname nosuch: 0
+getprotobyname udp: 17
+getnameinfo 127.0.0.1 80: 0 localhost http
+... numeric: 0 127.0.0.1 80
+getnameinfo 10.9.9.9, NI_NAMEREQD: Name or service not known
+getnameinfo into 3 bytes: Argument buffer overflow
+gethostbyname localhost: localhost, length 4, 127.0.0.1
+gethostname: 1
+strerror ECONNREFUSED: Connection refused
+strerror EADDRINUSE: Address already in use
+nettest: done

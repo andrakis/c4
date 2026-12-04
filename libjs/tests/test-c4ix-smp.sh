@@ -154,6 +154,14 @@ if echo "$out" | sed -n '/^lseek: set/,/unixtest: done/p' | cmp -s - src/c4ix/li
 else bad "unixtest: vfork, execve, waitpid, lseek, fstat, links and truncate"
      echo "$out" | sed -n '/^lseek: set/,/unixtest: done/p' | diff - src/c4ix/libc/tests/unixtest.txt | head -10; fi
 
+# BSD sockets (N5): a child echoing over loopback, poll, select, UDP, the
+# names -- nettest.txt, line by line, on N processors
+out=$(printf 'nettest\nexit\n' | c4ix 4000000000)
+if echo "$out" | sed -n '/^htons 0x1234/,/nettest: done/p' | cmp -s - src/c4ix/libc/tests/nettest.txt; then
+    ok "nettest: BSD sockets over loopback, and the names"
+else bad "nettest: BSD sockets over loopback, and the names"
+     echo "$out" | sed -n '/^htons 0x1234/,/nettest: done/p' | diff - src/c4ix/libc/tests/nettest.txt | head -10; fi
+
 # Threads (docs/c4ix-threads.md): threadtest's checks, printed by its first
 # thread after the others are joined, line by line as threadtest.txt has
 # them, and the 200 lines four threads print at once, every one whole.

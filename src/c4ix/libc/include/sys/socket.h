@@ -1,0 +1,77 @@
+// sys/socket.h -- BSD sockets over C4IX's network (src/c4ix/libc/net.c,
+// docs/c4pc-network.md N5). AF_INET only: TCP (SOCK_STREAM), UDP
+// (SOCK_DGRAM) and ICMP echo (SOCK_DGRAM or SOCK_RAW with IPPROTO_ICMP).
+// Linux's numbers throughout, so a program's constants mean here what they
+// mean there.
+
+#ifndef __C4IX_SYS_SOCKET_H
+#define __C4IX_SYS_SOCKET_H 1
+#include "../libc.h"
+
+typedef int socklen_t;
+typedef unsigned short sa_family_t;
+
+enum { AF_UNSPEC = 0, AF_UNIX = 1, AF_LOCAL = 1, AF_INET = 2, AF_INET6 = 10,
+       PF_UNSPEC = 0, PF_UNIX = 1, PF_LOCAL = 1, PF_INET = 2, PF_INET6 = 10 };
+enum { SOCK_STREAM = 1, SOCK_DGRAM = 2, SOCK_RAW = 3,
+       SOCK_NONBLOCK = 2048,            // C4IX's O_NONBLOCK, as Linux's is its own
+       SOCK_CLOEXEC = 524288 };
+// a socket's options (setsockopt, getsockopt): those not noted are kept
+// and read back, and change nothing
+enum { SOL_SOCKET = 1,
+       SO_DEBUG = 1, SO_REUSEADDR = 2, SO_TYPE = 3, SO_ERROR = 4, SO_DONTROUTE = 5,
+       SO_BROADCAST = 6, SO_SNDBUF = 7, SO_RCVBUF = 8, SO_KEEPALIVE = 9, SO_OOBINLINE = 10,
+       SO_LINGER = 13, SO_REUSEPORT = 15, SO_RCVLOWAT = 18, SO_SNDLOWAT = 19,
+       SO_RCVTIMEO = 20,                // honoured: recv, recvfrom, accept
+       SO_SNDTIMEO = 21,                // honoured: send, sendto, connect
+       SO_ACCEPTCONN = 30 };
+enum { MSG_OOB = 1, MSG_PEEK = 2,       // MSG_PEEK: EOPNOTSUPP
+       MSG_DONTROUTE = 4, MSG_TRUNC = 32, MSG_DONTWAIT = 64, MSG_EOR = 128,
+       MSG_WAITALL = 256, MSG_NOSIGNAL = 16384 };
+enum { SHUT_RD = 0, SHUT_WR = 1, SHUT_RDWR = 2 };
+enum { SOMAXCONN = 32 };                // the kernel's BACKLOG
+
+// sa_data is as long as struct sockaddr_in needs: 14 at 32 bits, 22 at 64
+struct sockaddr {
+    sa_family_t sa_family;
+    char sa_data[2 * sizeof(int) + 6];
+};
+struct sockaddr_storage {
+    sa_family_t ss_family;
+    char __ss_pad[126];
+};
+struct linger { int l_onoff; int l_linger; };
+
+#ifndef __C4IX_IOVEC
+#define __C4IX_IOVEC 1
+struct iovec { void *iov_base; size_t iov_len; };
+#endif
+struct msghdr {
+    void *msg_name;             // a struct sockaddr_in, or 0
+    socklen_t msg_namelen;
+    struct iovec *msg_iov;
+    int msg_iovlen;
+    void *msg_control;          // none here: msg_controllen comes back 0
+    socklen_t msg_controllen;
+    int msg_flags;
+};
+
+int socket(int domain, int type, int protocol);
+int bind(int fd, struct sockaddr *addr, socklen_t len);
+int listen(int fd, int backlog);
+int accept(int fd, struct sockaddr *addr, socklen_t *len);
+int accept4(int fd, struct sockaddr *addr, socklen_t *len, int flags);
+int connect(int fd, struct sockaddr *addr, socklen_t len);
+ssize_t send(int fd, void *buf, size_t n, int flags);
+ssize_t recv(int fd, void *buf, size_t n, int flags);
+ssize_t sendto(int fd, void *buf, size_t n, int flags, struct sockaddr *to, socklen_t tolen);
+ssize_t recvfrom(int fd, void *buf, size_t n, int flags, struct sockaddr *from, socklen_t *fromlen);
+ssize_t sendmsg(int fd, struct msghdr *m, int flags);
+ssize_t recvmsg(int fd, struct msghdr *m, int flags);
+int shutdown(int fd, int how);
+int getsockname(int fd, struct sockaddr *addr, socklen_t *len);
+int getpeername(int fd, struct sockaddr *addr, socklen_t *len);
+int setsockopt(int fd, int level, int opt, void *val, socklen_t len);
+int getsockopt(int fd, int level, int opt, void *val, socklen_t *len);
+
+#endif

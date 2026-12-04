@@ -30,6 +30,10 @@ int  ufstat(int fd, int *out, int n);
 int  ulink(char *path, char *newpath);
 int  uftruncate(int fd, int len);
 char **uenviron();
+int  uavail(int fd);
+// any syscall, NUM with three arguments: net.c's and netdb.c's, which
+// libc4ix has no u* function for (c4ix.h's numbers)
+int  __c4ix_sys(int num, int a, int b, int c);
 // the kernel's stat record (c4ix_user.h's ST_*)
 enum { ST_TYPE = 0, ST_SIZE = 1, ST_PROG = 2, ST_MTIME = 3, ST_INO = 4,
        ST_NLINK = 5, ST_MODE = 6, ST_DEV = 7, ST_WORDS = 8 };

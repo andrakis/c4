@@ -134,7 +134,7 @@ IMG=${C4_IMAGES:-$R/src/c4bb/images}
 if [ -f $IMG/c4ix32.c4r ] && [ -f $IMG/disk/c4ix.vfs.txt ]; then
 	X=$W/ixlibc
 	mkdir -p $X
-	for m in string stdlib stdio unix fp math; do
+	for m in string stdlib stdio unix fp math net netdb; do
 		./c4sc-host32 -c 400000 compile -O -fno-builtin -c -I src/c4ix/libc/include -I src/c4ix/libc src/c4ix/libc/$m.c $X/$m.c4o \
 			> $X/$m.lc 2>&1 || { echo "blood-c4lc: C4IX's libc: $m.c"; exit 1; }
 	done

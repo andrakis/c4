@@ -3423,6 +3423,25 @@ C4PC_DESK_MODS := shell tools host term files taskmgr apps edit hl explore wall 
 	mkdir -p .c4pc/lib
 	for m in lib/libc4ix include/window include/cpustat; do ./c4sc-host32 -c 400000 compile -O -fpic -c -D C4IX_SHARED -I $(SRCS)/c4ix/include $(SRCS)/c4ix/$$m.c .c4pc/lib/s_$${m#*/}.c4o > /dev/null || exit 1; done
 	./c4rlink32 -r .c4pc/lib/s_libc4ix.c4o .c4pc/lib/s_window.c4o .c4pc/lib/s_cpustat.c4o -o $@ > /dev/null
+# libc as this tree has it -- its sockets (N5) are in no other tree's
+# images -- built as build-images.sh builds the shared one, and on the boot
+# disk over the images' own: what is linked against either finds its
+# functions by name (loader.c), and this one has the other's all. With it,
+# nettest, which test-c4pc-outside runs (src/c4ix/libc/tests)
+C4PC_LIBC := string stdlib stdio unix fp math net netdb
+.c4pc/lib/libc.c4s: $(patsubst %,$(SRCS)/c4ix/libc/%.c,$(C4PC_LIBC)) $(SRCS)/c4ix/libc/opcodes.c $(SRCS)/c4ix/libc/sys.h \
+		$(wildcard $(SRCS)/c4ix/libc/include/*.h $(SRCS)/c4ix/libc/include/*/*.h) $(SRCS)/c4ix/lib/libc4ix.c $(SRCS)/c4ix/include/c4ix_user.h
+	mkdir -p .c4pc/lib
+	for m in $(C4PC_LIBC); do ./c4sc-host32 -c 400000 compile -O -fno-builtin -fpic -c -I $(SRCS)/c4ix/libc/include -I $(SRCS)/c4ix/libc \
+	  $(SRCS)/c4ix/libc/$$m.c .c4pc/lib/c_$$m.c4o > /dev/null || exit 1; done
+	./c4sc-host32 -c 400000 compile -O -fpic -c $(SRCS)/c4ix/libc/opcodes.c .c4pc/lib/c_opcodes.c4o > /dev/null
+	./c4sc-host32 -c 400000 compile -O -fpic -c -I $(SRCS)/c4ix/include $(SRCS)/c4ix/lib/libc4ix.c .c4pc/lib/c_u.c4o > /dev/null
+	./c4rlink32 -r $(patsubst %,.c4pc/lib/c_%.c4o,$(C4PC_LIBC) opcodes u) -o $@ > /dev/null
+.c4pc/bin/c4ix-nettest.c4r: $(SRCS)/c4ix/libc/tests/nettest.c .c4pc/lib/libc.c4s
+	mkdir -p .c4pc/bin
+	./c4sc-host32 -c 400000 compile -O -fno-builtin -c -I $(SRCS)/c4ix/libc/include $< .c4pc/u_nettest.c4o > /dev/null
+	./c4rlink32 .c4pc/u_nettest.c4o -l .c4pc/lib/libc.c4s -o $@ > /dev/null
+	rm -f .c4pc/u_nettest.c4o
 # C4IX's kernel as this tree has it (its disks: blk.c, ext2.c), built as
 # build-images.sh builds it, for the ISO (test-c4pc holds C4PC_IMAGES's
 # against libjs)
@@ -3432,7 +3451,8 @@ C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu blk
 	for m in $(C4PC_IX_MODS); do ./c4sc-host32 -c 400000 compile -O -c -I $(SRCS)/c4ix $(SRCS)/c4ix/$$m.c .c4pc/kernel/$$m.c4o > /dev/null || exit 1; done
 	./c4rlink32 $(patsubst %,.c4pc/kernel/%.c4o,$(C4PC_IX_MODS)) -o $@ > /dev/null
 # The boot disk as one archive, for a loader to hand c4pc as a module
-.c4pc/disk.tar: $(C4PC_IMAGES_DEP) $(patsubst %,.c4pc/bin/c4ix-%.c4r,$(C4PC_IX_NEW)) .c4pc/bin/c4ix-vmd.c4r .c4pc/bin/c4ix-desktop.c4r .c4pc/lib/libc4ix.c4s $(C4PC_SRC)/pc/disksizes.py .c4pc/images.from
+.c4pc/disk.tar: $(C4PC_IMAGES_DEP) $(patsubst %,.c4pc/bin/c4ix-%.c4r,$(C4PC_IX_NEW)) .c4pc/bin/c4ix-vmd.c4r .c4pc/bin/c4ix-desktop.c4r .c4pc/lib/libc4ix.c4s \
+		.c4pc/lib/libc.c4s .c4pc/bin/c4ix-nettest.c4r $(C4PC_SRC)/pc/disksizes.py .c4pc/images.from
 	@# images made where the games are not checked out have none (games/README.md)
 	@[ -d $(C4PC_IMAGES)/disk/games ] || echo "c4pc: $(C4PC_IMAGES) has no games (games/ not checked out?), so neither has this disk:" \
 	  "C4PC_IMAGES=~/git/c4/src/c4bb/images C4PC_IMAGES_DEP= for main's" >&2
@@ -3440,8 +3460,11 @@ C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu blk
 	tar --format=ustar -C $(C4PC_IMAGES)/disk -cf $@ .
 	cp $(patsubst %,.c4pc/bin/c4ix-%.c4r,$(C4PC_IX_NEW)) .c4pc/bin/c4ix-vmd.c4r .c4pc/add/
 	cp .c4pc/lib/libc4ix.c4s .c4pc/add/c4ix-libc4ix.c4s
+	cp .c4pc/lib/libc.c4s .c4pc/add/c4ix-libc.c4s
+	cp .c4pc/bin/c4ix-nettest.c4r .c4pc/add/
 	cp .c4pc/bin/c4ix-desktop.c4r .c4pc/add/
-	awk -v add="$(C4PC_IX_NEW) vmd" '/^BIN_ALL = /{n=split(add,w," "); for(i=1;i<=n;i++) if ((" " $$0 " ") !~ (" " w[i] " ")) $$0 = $$0 " " w[i]} {print}' $(C4PC_IMAGES)/disk/c4ix.vfs.txt > .c4pc/add/c4ix.vfs.txt
+	@# nettest named in /bin as libc's other tests are, unless the images' manifest has it
+	awk -v add="$(C4PC_IX_NEW) vmd$$(grep -q 'c4ix-nettest\.c4r' $(C4PC_IMAGES)/disk/c4ix.vfs.txt || echo ' nettest')" '/^BIN_ALL = /{n=split(add,w," "); for(i=1;i<=n;i++) if ((" " $$0 " ") !~ (" " w[i] " ")) $$0 = $$0 " " w[i]} {print}' $(C4PC_IMAGES)/disk/c4ix.vfs.txt > .c4pc/add/c4ix.vfs.txt
 	@# and the sizes C4IX's VFS believes until it reads a file: the new ones'
 	python3 $(C4PC_SRC)/pc/disksizes.py $(C4PC_IMAGES)/disk/c4ix.sizes .c4pc/add > .c4pc/add/c4ix.sizes.new
 	mv .c4pc/add/c4ix.sizes.new .c4pc/add/c4ix.sizes
@@ -3610,8 +3633,8 @@ libc4ix.c4s: libc4ix.c4l
 # libc: C4IX's C library, a shared library (src/c4ix/libc). -fno-builtin
 # but for opcodes.c, with libc4ix's syscall layer linked in, and -fpic
 # throughout, so C4IX loads its code once for every task.
-C4IX_LIBC := string stdlib stdio unix fp math
-libc.c4s: $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) $(C4IX_LIBC:%=$(C4IX_SRC)/libc/%.c) $(C4IX_SRC)/libc/opcodes.c $(C4IX_SRC)/libc/include/libc.h $(C4IX_SRC)/libc/sys.h $(C4IX_SRC)/lib/libc4ix.c
+C4IX_LIBC := string stdlib stdio unix fp math net netdb
+libc.c4s: $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) $(C4IX_LIBC:%=$(C4IX_SRC)/libc/%.c) $(C4IX_SRC)/libc/opcodes.c $(wildcard $(C4IX_SRC)/libc/include/*.h $(C4IX_SRC)/libc/include/*/*.h) $(C4IX_SRC)/libc/sys.h $(C4IX_SRC)/lib/libc4ix.c
 	for m in $(C4IX_LIBC); do \
 	  $(call lc64,) -O -fno-builtin -fpic -c -I $(C4IX_SRC)/libc/include -I $(C4IX_SRC)/libc $(C4IX_SRC)/libc/$$m.c .c4ix_libc_$$m.c4o > /dev/null || exit 1; \
 	done

@@ -1,0 +1,14 @@
+// arpa/inet.h -- IPv4 addresses as text and back (src/c4ix/libc/net.c).
+// AF_INET6 is not here: inet_pton and inet_ntop say EAFNOSUPPORT.
+
+#ifndef __C4IX_ARPA_INET_H
+#define __C4IX_ARPA_INET_H 1
+#include "../netinet/in.h"
+
+int inet_aton(char *s, struct in_addr *out);       // 1, or 0 not an address
+in_addr_t inet_addr(char *s);                       // INADDR_NONE not an address
+char *inet_ntoa(struct in_addr a);                  // a buffer of its own, the next call's too
+int inet_pton(int af, char *s, void *out);          // 1, 0 not an address, -1 not AF_INET
+char *inet_ntop(int af, void *a, char *out, socklen_t n);
+
+#endif

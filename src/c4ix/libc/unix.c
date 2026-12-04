@@ -20,7 +20,7 @@ int *__c4ix_errno() {
 }
 #define errno (*__c4ix_errno())
 
-static char *err_text[40];
+static char *err_text[120];
 static int err_ready;
 
 char *strerror(int e) {
@@ -50,8 +50,32 @@ char *strerror(int e) {
         err_text[ERANGE] = "Numerical result out of range";
         err_text[ENOSYS] = "Function not implemented";
         err_text[ENOTEMPTY] = "Directory not empty";
+        err_text[EFAULT] = "Bad address";
+        err_text[ENOTTY] = "Inappropriate ioctl for device";
+        err_text[EDOM] = "Numerical argument out of domain";
+        err_text[ENAMETOOLONG] = "File name too long";
+        err_text[ENOTSOCK] = "Socket operation on non-socket";
+        err_text[EDESTADDRREQ] = "Destination address required";
+        err_text[EMSGSIZE] = "Message too long";
+        err_text[ENOPROTOOPT] = "Protocol not available";
+        err_text[EPROTONOSUPPORT] = "Protocol not supported";
+        err_text[ESOCKTNOSUPPORT] = "Socket type not supported";
+        err_text[EOPNOTSUPP] = "Operation not supported";
+        err_text[EAFNOSUPPORT] = "Address family not supported by protocol";
+        err_text[EADDRINUSE] = "Address already in use";
+        err_text[EADDRNOTAVAIL] = "Cannot assign requested address";
+        err_text[ENETUNREACH] = "Network is unreachable";
+        err_text[ECONNABORTED] = "Software caused connection abort";
+        err_text[ECONNRESET] = "Connection reset by peer";
+        err_text[EISCONN] = "Transport endpoint is already connected";
+        err_text[ENOTCONN] = "Transport endpoint is not connected";
+        err_text[ETIMEDOUT] = "Connection timed out";
+        err_text[ECONNREFUSED] = "Connection refused";
+        err_text[EHOSTUNREACH] = "No route to host";
+        err_text[EALREADY] = "Operation already in progress";
+        err_text[EINPROGRESS] = "Operation now in progress";
     }
-    if (e >= 0 && e < 40 && err_text[e]) return err_text[e];
+    if (e >= 0 && e < 120 && err_text[e]) return err_text[e];
     return "Unknown error";
 }
 

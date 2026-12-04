@@ -57,11 +57,11 @@ $LINK -r $T/s_arc.c4o -o $T/lib/libarc.c4s > /dev/null
 $LC $PIC -I libjs/guest libjs/guest/gui.c $T/s_gui.c4o > /dev/null
 $LC $PIC -I libjs/guest libjs/guest/snd.c $T/s_snd.c4o > /dev/null
 $LINK -r $T/s_gui.c4o $T/s_snd.c4o -o $T/lib/libgui.c4s > /dev/null
-par "-fno-builtin -fpic -c -I src/c4ix/libc/include -I src/c4ix/libc" libc_ src/c4ix/libc string stdlib stdio unix fp math
+par "-fno-builtin -fpic -c -I src/c4ix/libc/include -I src/c4ix/libc" libc_ src/c4ix/libc string stdlib stdio unix fp math net netdb
 $LC -fpic -c src/c4ix/libc/opcodes.c $T/libc_opcodes.c4o > /dev/null
 $LC -fpic -c -I src/c4ix/include src/c4ix/lib/libc4ix.c $T/libc_u.c4o > /dev/null
 $LINK -r $T/libc_string.c4o $T/libc_stdlib.c4o $T/libc_stdio.c4o $T/libc_unix.c4o \
-    $T/libc_fp.c4o $T/libc_math.c4o $T/libc_opcodes.c4o $T/libc_u.c4o -o $T/lib/libc.c4s > /dev/null
+    $T/libc_fp.c4o $T/libc_math.c4o $T/libc_net.c4o $T/libc_netdb.c4o $T/libc_opcodes.c4o $T/libc_u.c4o -o $T/lib/libc.c4s > /dev/null
 for m in libc4ix libarc libgui libc; do cp $T/lib/$m.c4s "$OUT/c4ix-$m.c4s"; done
 
 # ---- the programs (build-images.sh's C4IX_USER and C4IX_ARC_USER) ----
@@ -119,7 +119,7 @@ cp c4ke.c4r "$OUT/c4ke.c4r"
 say "the manifest (c4ix.vfs.txt)"
 sed -e 's/^BIN_ALL = .*/BIN_ALL = '"$(echo $C4IX_USER $C4IX_ARC_USER desktop c4m | tr -s ' ')"'/' \
     -e 's/^TOOLS = .*/TOOLS = c4cc c4rlink c4rdump cpp c4sc/' \
-    -e '/c4ix-libctest\.c4r\|c4ix-pictest\.c4r\|c4ix-unixtest\.c4r\|c4ix-pthreadtest\.c4r\|exercises libc/d' \
+    -e '/c4ix-libctest\.c4r\|c4ix-pictest\.c4r\|c4ix-unixtest\.c4r\|c4ix-nettest\.c4r\|c4ix-pthreadtest\.c4r\|exercises libc/d' \
     src/c4bb/fs/c4ix.vfs.txt > $T/c4ix.vfs.in
 python3 -I src/c4bb/tests/vfs-games.py $T/c4ix.vfs.in "$OUT/c4ix.vfs.txt"
 cp src/c4ix/art/c4ix.c4p.gz "$OUT/c4ix-splash.c4p.gz"
@@ -149,9 +149,8 @@ fi
 cp $T/libc4ix.c4l $ROOT/usr/lib/libc4ix.c4l
 cp $T/libarc.c4l $ROOT/usr/lib/libarc.c4l
 cp src/c4ix/include/*.h src/c4ix/include/*.c libjs/guest/gui.h libjs/guest/gui.c libjs/guest/snd.h libjs/guest/snd.c $ROOT/usr/include/
-mkdir -p $ROOT/usr/include/libc/sys
-cp src/c4ix/libc/include/*.h $ROOT/usr/include/libc/
-cp src/c4ix/libc/include/sys/*.h $ROOT/usr/include/libc/sys/
+mkdir -p $ROOT/usr/include/libc
+cp -r src/c4ix/libc/include/. $ROOT/usr/include/libc/
 tar --format=ustar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C $ROOT -cf - usr | gzip -9n > "$OUT/c4ix-root.tgz"
 sha256sum "$OUT/c4ix-root.tgz" | cut -c1-16 > "$OUT/c4ix-root.tgz.id"
 rm -rf $ROOT

@@ -420,6 +420,19 @@ if echo "$out" | sed -n '/^lseek: set/,/unixtest: done/p' | cmp -s - src/c4ix/li
 else bad "unixtest: vfork, execve, waitpid, lseek, fstat, links and truncate"
      echo "$out" | sed -n '/^lseek: set/,/unixtest: done/p' | diff - src/c4ix/libc/tests/unixtest.txt | head -10; fi
 
+# BSD sockets in libc (N5, docs/c4pc-network.md), over loopback: TCP with
+# a child that echoes, connect's and bind's errors, a connect that does
+# not wait with poll and SO_ERROR, select, SO_RCVTIMEO, UDP connected and
+# not, ICMP echo, fcntl and FD_CLOEXEC across an exec, getaddrinfo and the
+# rest of the names. What nettest prints, line by line, is
+# src/c4ix/libc/tests/nettest.txt.
+out=$(printf 'nettest\nexit\n' | \
+      timeout 300 $LIBJS -m 64 -c 4000000000 -d $IMAGES/disk $IMAGES/c4ix32.c4r 2>/dev/null)
+if echo "$out" | sed -n '/^htons 0x1234/,/nettest: done/p' | cmp -s - src/c4ix/libc/tests/nettest.txt; then
+    ok "nettest: BSD sockets over loopback, and the names"
+else bad "nettest: BSD sockets over loopback, and the names"
+     echo "$out" | sed -n '/^htons 0x1234/,/nettest: done/p' | diff - src/c4ix/libc/tests/nettest.txt | head -10; fi
+
 # Threads (docs/c4ix-threads.md): threadtest's checks, printed by its first
 # thread after the others are joined, line by line as threadtest.txt has
 # them, and the 200 lines four threads print at once, every one whole.

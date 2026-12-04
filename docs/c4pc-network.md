@@ -108,6 +108,11 @@ Syscalls (three words each, as every C4IX syscall):
 | 265 ACCEPT (fd, peer) | the next connection, waited for; peer = {ip, port} out (or 0) | its fd |
 | 266 SHUTSOCK (fd) | no more to send: the FIN after what is queued | 0 or -1 |
 | 267 POLL (list, n, ms) | n entries {fd, events, revents} (64 at most), any fds: POLLIN 1, POLLOUT 4, POLLERR 8, POLLHUP 16, POLLNVAL 32; ms -1 no limit, 0 none | how many have revents, 0 timed out, -1 |
+| 269 FCNTL (fd, cmd, arg) | (N5) any fd, Linux's numbers: 3 F_GETFL and 4 F_SETFL (O_NONBLOCK 2048 and O_APPEND, on what the fd's dups share), 1 F_GETFD and 2 F_SETFD (FD_CLOEXEC), 0 F_DUPFD (the lowest free fd from arg) | the flags, 0, or the new fd; -1 |
+| 270 SOCKINFO (fd, op, out) | (N5) 0 its own {ip, port} into out (ip 0 until it has a peer), 1 its peer's, 2 its kind, 3 what a connect has come to, left for CONNECT to take | 0; op 1 -1 with no peer; op 2 the kind; op 3 0, -5 under way, -4 refused, -2 timed out, -6 reset or no route; -1 not a socket |
+
+(N5) CONNECT on a UDP socket gives it a peer: only the peer's datagrams are
+taken, write sends one to it and read takes the next; ip 0 forgets it.
 
 ACCEPT's third word, C4IX_O_NONBLOCK (2048), makes the connection's fd
 not wait (accept4's SOCK_NONBLOCK): a read with nothing is -1, a write
@@ -182,6 +187,8 @@ milestone N2.
   NAT, below**; the bridge, virtio-net and `vm netdump` not yet.
 - **N5**: the C4IX socket API in libc as BSD's (`socket`, `sendto`, ...),
   so ports that want networking (jor1k's, games' multiplayer) compile.
+  **Built (2026-12-05): below**; Quake's LAN play and Busybox's network
+  applets on it come after.
 
 ## Risks
 
@@ -672,7 +679,87 @@ not slirp; a run under them is still to come.
   errors carried back through NAT, `vm netdump`.
 - Machines' Network tab could show the router's lines (they are INFO's
   for VM 0).
-- N5: BSD sockets in libc; Busybox's network applets after.
+- Busybox's network applets, and Quake's LAN play, on N5's sockets.
+
+## N5: BSD sockets in libc (2026-12-05)
+
+A program written for BSD sockets compiles against C4IX's libc and runs:
+`<sys/socket.h>`, `<netinet/in.h>`, `<netinet/tcp.h>`, `<arpa/inet.h>`,
+`<netdb.h>`, `<poll.h>`, `<sys/select.h>`, `<sys/time.h>` and
+`<sys/ioctl.h>`, with Linux's numbers for every constant and errno, so code
+that looks for `EINPROGRESS` or sets `SO_REUSEADDR` means here what it
+means there. `src/c4ix/libc/net.c` has the calls and `netdb.c` the names.
+The kernel gained what they needed: FCNTL and SOCKINFO (the table above)
+and UDP's connect. C4IX's own tools keep `c4ix_net.h`'s `u*` calls.
+
+Addresses in a `struct sockaddr_in` are in network order, as BSD has
+them, and libc turns them into the kernel's host-order ints and back.
+`in_addr_t` is `unsigned int`, 32 bits of value at both word sizes, so
+`sockaddr_in` is 16 bytes at 32 bits and 24 at 64; libc builds at both.
+
+| libc | the kernel |
+|---|---|
+| `socket(AF_INET, SOCK_STREAM, 0)`; `SOCK_DGRAM`; `SOCK_DGRAM` or `SOCK_RAW` with `IPPROTO_ICMP` | SOCKET: TCP; UDP; ICMP echo. `SOCK_NONBLOCK` and `SOCK_CLOEXEC` honoured |
+| `bind` | BIND: a port. The address may be `INADDR_ANY`, 127.x or the machine's own (else `EADDRNOTAVAIL`), and the socket takes what comes to its port whichever it named |
+| `listen`, `accept`, `accept4` | LISTEN, ACCEPT |
+| `connect` | CONNECT, its answers as `ECONNREFUSED`, `ETIMEDOUT` (5 s), `EINPROGRESS` on a socket that does not wait, then `EALREADY` and `EISCONN`. On UDP, a peer (`AF_UNSPEC` forgets it) |
+| `send`, `recv` on TCP | write and read, as a pipe's; `MSG_DONTWAIT`, `MSG_WAITALL` |
+| `sendto`, `recvfrom` on UDP and ICMP | SENDTO, RECVFROM (its deadline for `SO_RCVTIMEO` and `MSG_DONTWAIT`); a datagram longer than the buffer is cut, its length said with `MSG_TRUNC` |
+| `sendmsg`, `recvmsg` | the same, the pieces gathered into one buffer and scattered back |
+| `getsockname`, `getpeername`, `getsockopt(SO_ERROR)` | SOCKINFO |
+| `shutdown` | SHUTSOCK (`SHUT_WR`, `SHUT_RDWR`; `SHUT_RD` does nothing) |
+| `poll`, `select` | POLL; `select`'s sets are fds 0 to 63, all a task has |
+| `fcntl`, `ioctl(FIONBIO)`; `ioctl(FIONREAD)` | FCNTL; AVAIL |
+| `getaddrinfo`, `gethostbyname` | a dotted address, `/etc/hosts`, the switch's names (NETCTL 2), DNS |
+
+**ICMP.** A `SOCK_DGRAM` socket with `IPPROTO_ICMP` is Linux's ping socket:
+the echo's ident becomes the socket's (bound if it was not), and a reply
+comes as the ICMP message alone. `SOCK_RAW` sends the message as it is and
+takes every reply, each after an IPv4 header made from its source and TTL,
+as Linux's raw sockets give them. Neither needs privileges here.
+
+**Names.** getaddrinfo looks at a dotted address, then `/etc/hosts`
+(`localhost` needs no file), then the machines on the hypervisor's switch,
+then DNS: an A record, past CNAMEs, asked of `/etc/resolv.conf`'s
+nameserver, or else the router's (N4). A DNS server that never answers is
+`EAI_AGAIN`, after two tries of 1.5 s. Services are numeric, a short table
+of the well-known ones, or `/etc/services`. getnameinfo names an address
+from `/etc/hosts` only: no reverse DNS. gethostname reads `/etc/hostname`,
+else says `vmN` for the switch's 10.4.0.N+1, else `c4ix`.
+
+**Options.** `SO_RCVTIMEO` (recv, recvfrom, accept) and `SO_SNDTIMEO`
+(send; connect, `EINPROGRESS` when it runs out, as on Linux) are honoured;
+`SO_ERROR`, `SO_TYPE` and `SO_ACCEPTCONN` say what is so. `SO_REUSEADDR`,
+`SO_KEEPALIVE`, `SO_BROADCAST`, `SO_LINGER`, the buffer sizes,
+`TCP_NODELAY`, `IP_TTL` and `IP_TOS` are kept and read back, and change
+nothing; any other is `ENOPROTOOPT`. They are kept in the task, by fd: an
+exec loses them, and a dup starts without them.
+
+**Not here:** IPv6 and `AF_UNIX` (`EAFNOSUPPORT`); `MSG_PEEK` and
+`MSG_OOB` (`EOPNOTSUPP`); SIGPIPE (C4IX has no signals: `EPIPE` is all);
+reverse DNS; broadcast. A socket's address is its port, so two sockets
+cannot share a port on two addresses.
+
+**Tests.** `src/c4ix/libc/tests/nettest.c`, over loopback, line by line
+against `nettest.txt`, in test-libjs and in test-c4ix-smp (on 1, 2 and 4
+processors, the last in parallel). It covers:
+- byte order and addresses as text;
+- TCP to a child that echoes, and bind's and connect's errors;
+- a connect that does not wait, with poll and `SO_ERROR`, made and refused;
+- select, `SO_RCVTIMEO`, `FIONREAD`;
+- UDP, connected and not, cut datagrams;
+- ICMP echo both ways;
+- fcntl and `FD_CLOEXEC` across an exec;
+- getaddrinfo, getnameinfo and the services.
+
+`nettest get HOST PORT PATH` is HTTP's GET through getaddrinfo, connect,
+send and recv alone. test-c4pc-outside fetches the host's file with it
+from VM 0, by address and by a name in `/etc/hosts`, and from a guest.
+nettest runs at 32 bits, as libc's other tests do.
+
+c4pc's boot disk gets this tree's libc and nettest over the images' own,
+as it gets libc4ix: the loader finds a library's functions by name, so a
+game linked against the older libc runs on the newer.
 
 ## Trying it (the ISO)
 

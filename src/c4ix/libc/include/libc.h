@@ -13,7 +13,8 @@
 // ctype functions, malloc with realloc, strtol, qsort, getenv, getopt,
 // opendir, and the file calls over C4IX's syscalls (lseek, fstat, link
 // and truncate among them), vfork, execve and waitpid, and printf's %f
-// %e %g. What is not (yet): locales, wide characters, setjmp and signal
+// %e %g; and BSD sockets over C4IX's network, with poll, select and
+// fcntl (net.c and netdb.c: sys/socket.h, netdb.h and the rest). What is not (yet): locales, wide characters, setjmp and signal
 // handlers. docs/c4ix-design.md lists the gaps.
 //
 // Floating point is math.h's: the math functions, and strtod, strtof and
@@ -77,8 +78,16 @@ enum {
     EPERM = 1, ENOENT = 2, ESRCH = 3, EINTR = 4, EIO = 5, EBADF = 9, ECHILD = 10,
     EAGAIN = 11, ENOMEM = 12, EACCES = 13, EEXIST = 17, ENOTDIR = 20, EISDIR = 21,
     EINVAL = 22, EMFILE = 24, ENOSPC = 28, ESPIPE = 29, EROFS = 30, EPIPE = 32,
-    ERANGE = 34, ENOSYS = 38, ENOTEMPTY = 39, ENOEXEC = 8
+    ERANGE = 34, ENOSYS = 38, ENOTEMPTY = 39, ENOEXEC = 8, EFAULT = 14, ENOTTY = 25,
+    EDOM = 33, ENAMETOOLONG = 36,
+    // the network's (net.c), Linux's numbers
+    ENOTSOCK = 88, EDESTADDRREQ = 89, EMSGSIZE = 90, ENOPROTOOPT = 92, EPROTONOSUPPORT = 93,
+    ESOCKTNOSUPPORT = 94, EOPNOTSUPP = 95, EAFNOSUPPORT = 97, EADDRINUSE = 98, EADDRNOTAVAIL = 99,
+    ENETUNREACH = 101, ECONNABORTED = 103, ECONNRESET = 104, EISCONN = 106, ENOTCONN = 107,
+    ETIMEDOUT = 110, ECONNREFUSED = 111, EHOSTUNREACH = 113, EALREADY = 114, EINPROGRESS = 115
 };
+#define EWOULDBLOCK EAGAIN
+#define ENOTSUP EOPNOTSUPP
 char *strerror(int e);
 void perror(char *s);
 
@@ -86,8 +95,14 @@ void perror(char *s);
 enum { O_RDONLY = 0, O_WRONLY = 1, O_RDWR = 2, O_ACCMODE = 3,
        O_CREAT = 256, O_TRUNC = 512, O_NONBLOCK = 2048, O_APPEND = 4096, O_EXCL = 8192 };
 enum { STDIN_FILENO = 0, STDOUT_FILENO = 1, STDERR_FILENO = 2 };
+// fcntl's (net.c, over SYS_FCNTL): Linux's numbers. F_GETFL and F_SETFL
+// are O_NONBLOCK and O_APPEND, on what the fd and its dups share;
+// FD_CLOEXEC is the fd's own
+enum { F_DUPFD = 0, F_GETFD = 1, F_SETFD = 2, F_GETFL = 3, F_SETFL = 4, F_DUPFD_CLOEXEC = 1030,
+       FD_CLOEXEC = 1 };
 
 int  open(char *path, int flags, ...);
+int  fcntl(int fd, int cmd, ...);
 int  creat(char *path, int mode);
 int  close(int fd);
 int  read(int fd, char *buf, int n);

@@ -16,12 +16,17 @@
 # (built and named plainly as vfsload.c4r, not the c4ix-NAME.c4r
 # convention every other user program follows), not a typical app.
 # c4m is c4m.c built for C4IX (build-images.sh), not a src/c4ix/user program
-BIN_ALL = hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui desktop tar gunzip crc32 splash b4ke cc c4m persist dmesg free mount umount df cp mkfs chmod shutdown reboot install ping ifconfig nc netstat httpd hload nslookup threadtest
+BIN_ALL = hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui desktop tar gunzip crc32 splash b4ke cc c4m persist dmesg free mount umount df cp mkfs chmod shutdown reboot install ping ifconfig nc netstat httpd hload nslookup threadtest busybox
 # The toolchain (docs/c4ix-desktop.md, part three): C4KE programs, which
 # run here through the compatibility layer, and write what they build
 # through its OP_VFS_PUT. In /bin only, under their own names.
 # c4sc is the compiled c4lc, what the BUILD.B4K files under /usr run.
 TOOLS = c4cc c4rlink c4rdump cpp c4sp c4th c4sc
+# Busybox's network applets (docs/busybox-port.md): /bin/busybox, in
+# BIN_ALL above, runs the one its first argument or its own name says.
+# Their names are in /usr/busybox/bin, off PATH: C4IX's own ping, nc,
+# httpd and nslookup keep those names in /bin.
+BUSYBOX = wget nc telnet httpd ping nslookup
 # Unpacked over / after everything above, by c4ix-persist (which then
 # lays the last session's saved changes over it): in the background
 # at the console's boot (vfsload prints the task; "wait ID" blocks on it),
@@ -74,6 +79,12 @@ ARCHIVES = c4ix-root.tgz
 		# c4m.c and load-c4r.c, so cd /usr; c4m load-c4r.c -- c4ke.c4r
 		# works here as it does on the host
 		c4ke.c4r: ilink(/usr/lib/c4ke.c4r)
+		# Busybox's applets by name: PATH=/usr/busybox/bin:$PATH puts
+		# them first (BUSYBOX, above)
+		busybox/:
+			bin/:
+				each($BUSYBOX):
+					$1: ilink(/bin/busybox)
 		# headers a program compiled here is built against
 		include/:
 			window.h: c4ix-window.h

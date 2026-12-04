@@ -547,6 +547,11 @@ if [ ! -f $OUT/c4ix32.c4r ] || [ ! -f $PB/c4ix.c4r ] || \
 else
     say "C4IX is up to date"
 fi
+# Busybox's network applets (docs/busybox-port.md), beside C4IX's own
+# tools: /bin/busybox, and the applets' names in /usr/busybox/bin.
+# tools/bb-build.sh compiles them again only when they changed, and links
+# them against the libc kept above
+C4LC32=$C4LC32 G=$G tools/bb-build.sh 32 $PB/lib/libc.c4s $DISK/c4ix-busybox.c4r $OUT/build-busybox
 
 # The games (games/README.md): each one checked out links itself for C4IX
 # here, from the objects its c4.mk made, against the libc kept from the

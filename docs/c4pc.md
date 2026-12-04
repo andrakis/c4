@@ -282,6 +282,31 @@ what multiboot loaders take. A CPU without long mode gets a line on the
 screen saying to boot c4pc.elf. DOSBox has no long mode: its package keeps
 c4pc.elf.
 
+**Memory above 4 GB.** Multiboot's mem_upper is the RAM from 1 MB to the
+first hole, below 4 GB; a PC with more has the rest above 4 GB
+(VirtualBox puts what is past 3.5 GB there, QEMU what is past 3 GB). pc.c
+reads the loader's memory map for it; c4pc64.elf and c4pcw64.elf map it
+(2 MB pages, more page directories under boot_pdpt, 512 GB at most) and
+give it to the heap (pc/libc.c) as a second pool, in regions of under
+2 GB, since a block's size is 32 bits: `c4pc: 3043 MB free above the
+modules, 2048 MB above 4 GB (the machines' memory)`. Only the machines'
+arenas take from it (`xmalloc_arena`, engine.c machine_new), the low
+memory when it has no room; everything else stays below 4 GB, where the
+drivers' DMA buffers and rings and the processors' stacks must be.
+`c4pc: its arena is above 4 GB` (and, under the hypervisor, `vmN NAME
+started, 256 MB above 4 GB`) says where a machine went. c4pc.elf, an
+i486 without PAE, leaves it and says so: `2048 MB above 4 GB left (the
+x86-64 entries use it)`. The arena is the machine's memory only through
+the engine's own pointer, so nothing in it is a 32-bit physical address:
+c4pc-host's arenas are anywhere in a 64-bit process, too.
+
+*Measured* (2026-12-04, QEMU with KVM on helios, 5 GB): each build's
+session (ps, shutdown) with a 64 MB and a 1 GB arena, the 64-bit one
+above 4 GB, the same cycles as with 2 GB; the hypervisor (c4pc64.elf)
+with VM 0 and four 256 MB guests all above 4 GB, the fourth with a
+2048 MB swap image. In VirtualBox (4 GB, 512 MB of it above 4 GB) the
+hypervisor's VM 0 runs above 4 GB.
+
 *Measured* (2026-11-23, QEMU 10.2 with KVM on helios, test-c4pc's
 session, two runs each, alternating):
 
@@ -352,11 +377,12 @@ queue each, a kernel lock, c4mp's ten processor opcodes (CPUI to IPI) and
 a window of 64 words at 0x800 that each CPU sees its own of. libjs has two
 engines for them, and c4pc has both.
 
-The menus' "every processor" entries (32-bit and x86-64) pass `--cpus
-all`; the others run one CPU, as the web page does, so a VM given four
-processors still shows one in the System Monitor unless one of those is
-chosen. `c4pc: 4 processors, each the machine's CPU on one of the PC's
-own` in the boot log says how many came up.
+The menus' desktop entries (32-bit, x86-64 and 64-bit, "every
+processor") pass `--cpus all`: on a PC with one processor that is one
+CPU, as before. The text entries run one CPU, as the web page does, so a
+VM given four processors shows one in the System Monitor there. `c4pc: 4
+processors, each the machine's CPU on one of the PC's own` in the boot
+log says how many came up.
 
 **Taking turns** (smp.c, smp.js line for line): `--cpus N` (and `-q`,
 the quantum) makes N machines over one arena, heap and devices, and CPU
@@ -840,6 +866,37 @@ PS/2 mouse as before. The monitor's `mouse_move` is relative motion,
 which QEMU gives the PS/2 mouse, not the vmmouse: `--debug-mouse` logs
 each vmmouse packet. QEMU has no GuestRPC, so the clipboard, TCLO (Shut
 Down Guest) and the shared folders are untried there: VMware's to try.
+
+### VirtualBox's mouse, without Guest Additions
+
+pc/vbox.c speaks to VirtualBox's VMMDev (PCI 80EE:CAFE, which every
+VirtualBox VM has) as the Guest Additions' driver does: a request is a
+structure in memory, a header {size, version 0x10001, type, rc} and its
+fields, handed over by writing its physical address to the port at BAR0,
+answered before the write returns. ReportGuestInfo (50) first, which
+VirtualBox wants before anything else; then SetMouseStatus (2) with
+"the guest can take absolute positions". `c4pc: a display of 1024 x 768,
+and VirtualBox's absolute mouse` says it took. From then on the pointer
+goes in and out of the VM's window as the host's does, and VirtualBox
+gives the VM the keyboard while its window has the focus: no click to
+capture, no Host key to let go.
+
+No interrupt: screen.c's mouse_poll asks GetMouseStatus (1) for the
+position (0 to 65535 across the screen, to the display as VMware's is)
+whenever the PS/2 mouse has sent something and every 10 ms besides. The
+guest does not set VMMDEV_MOUSE_NEW_PROTOCOL, so VirtualBox still sends
+a PS/2 packet as each move's wake-up, and the buttons and the wheel stay
+the PS/2 mouse's (their motion is not used). A program that locks the
+pointer (`gui_locked`: Quake, Duke Nukem 3D, a desktop window's lock)
+turns the absolute mode off while it holds it, so VirtualBox captures the
+mouse and its relative motion comes through the PS/2 mouse; VirtualBox's
+own "Mouse Integration" switch off does the same.
+
+*Tried* (2026-12-04, VirtualBox 7.2.22 on Windows, VMSVGA, 6 CPUs, by
+IMouse's putMouseEventAbsolute): a double-click on the desktop's
+Calculator icon opens it, and its 7, 8 and Xor buttons each take a
+click, on the 32-bit desktop and on the 64-bit one; Quake running turns
+VirtualBox's AbsoluteSupported off, and quitting it turns it back on.
 
 ### Installed onto a disk
 

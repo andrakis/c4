@@ -680,7 +680,7 @@ not slirp; a run under them is still to come.
 
 1. Boot `c4pc.iso` in VMware or VirtualBox: 2 or more processors, 2 GB of
    memory, no hard disk needed. In GRUB choose **"C4PC hypervisor: this
-   CD's C4IX runs the machines (vm)"** (the third entry).
+   CD's C4IX runs the machines (vm)"** (the second entry).
 2. On the control C4IX's desktop (dark, with Machines open), open a
    Terminal and make two guests -- C4IX at its text console starts in a
    couple of seconds:

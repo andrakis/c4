@@ -347,7 +347,12 @@ c4sh's reboot) starts again; one halted gives its arena and screen back
 (c4pc's engine frees nothing else). Its accelerators are on (hv.c says
 why that is safe; not for a machine of several CPUs while VM 0 runs on
 several of the PC's processors). Its swap is an image (`vm mkswap NAME
-MB`, vm.cfg's swap line). The control C4IX's Shut Down and Restart, with
+MB`, vm.cfg's swap line), 1 to 2048 MB: 2048 is 2 GB less a page, as a
+32-bit C4IX's file stops at 2^31 - 1 bytes. On the x86-64 entries
+(c4pc64.elf) the machines' arenas, VM 0's too, are put above 4 GB where
+the PC has memory there (docs/c4pc.md, "Memory above 4 GB"), and below
+when it has no room; a machine starts when either has room for its arena
+(its MB, up to a power of two), with 16 MB still free below. The control C4IX's Shut Down and Restart, with
 machines running, shut them down first in Machines' window, with how each
 goes, Stop them now and Cancel; and however VM 0 ends (`shutdown` in a
 Terminal, the power button, VMware's Shut Down Guest), c4pc asks each

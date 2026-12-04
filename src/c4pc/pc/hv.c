@@ -30,6 +30,7 @@
 #include "../snd.h"
 
 extern u32 pc_heap_free_bytes;
+int pc_room(u32 bytes, u32 spare);      /* pc/libc.c: above 4 GB, or below with SPARE left */
 
 enum { HV_MAX = 8 };
 enum { R_ID = 0x560, R_A0 = 0x564, R_A1 = 0x568, R_A2 = 0x56c, R_A3 = 0x570, R_CMD = 0x574, R_RES = 0x578, R_COUNT = 0x57c };
@@ -332,7 +333,11 @@ static void place_attached(int id) {
 static int start(int id) {
   vm *v = &vms[id];
   if (v->state != S_MADE && v->state != S_HALT) return -1;
-  if (pc_heap_free_bytes < (v->mb << 20) + (48u << 20)) { hv_out("c4pc: hv: no room for vm"); outn(id); hv_out("'s memory\n"); return -2; }
+  /* its arena (a power of two: machine_new) above 4 GB, where the PC has
+   * memory there (c4pc64), or below with 48 MB left for c4pc */
+  u32 need = 1u << 20;
+  while (need < (v->mb << 20) && need < (1u << 31)) need <<= 1;
+  if (pc_heap_free_bytes < (16u << 20) || !pc_room(need, 48u << 20)) { hv_out("c4pc: hv: no room for vm"); outn(id); hv_out("'s memory\n"); return -2; }
   v->drives[0] = drive_new(0);
   if (v->tar) drive_add_tar(v->drives[0], v->tar, v->tar_len);
   v->drives[0]->kind = "boot";
@@ -396,6 +401,7 @@ static int start(int id) {
   __atomic_store_n(&v->state, S_RUN, __ATOMIC_RELEASE);     /* its processor's worker may take it now */
   glog(v, "c4pc: started\n");
   hv_out("c4pc: hv: vm"); outn(id); hv_out(" "); hv_out(v->name); hv_out(" started, "); outn(v->mb); hv_out(" MB");
+  if ((uint64_t)(uintptr_t)m->u8 >> 32) hv_out(" above 4 GB");
   if (v->par) {
     hv_out(", its CPUs on processors ");
     for (int k = 0; k < v->cpus; k++) { if (k) hv_out(k == v->cpus - 1 ? " and " : ", "); outn(v->procs[k]); }

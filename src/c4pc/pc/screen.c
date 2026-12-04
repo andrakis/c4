@@ -859,6 +859,39 @@ void mouse_poll(gui *g) {
     if (vmw_mouse_poll(g, gui_locked(g))) return;
     pc_log("c4pc: VMware's mouse stopped answering: the PS/2 mouse's motion again\n");
   }
+  /* VirtualBox's (vbox.c): the position asked for when the PS/2 mouse has
+   * sent something (its wake-up on a move, or the buttons, the wheel) or
+   * 10 ms have gone; the packets' buttons and wheel at it, their motion
+   * not used. Relative (below) while a program has the pointer, or
+   * VirtualBox's mouse integration is off */
+  if (vbox_mouse()) {
+    static i64 vb_at; static int vb_x = -1, vb_y = -1, vb_b;
+    i64 now = plat_now_ms();
+    if (mq_head != mq_tail || now - vb_at >= 10) {
+      int ax, ay, x, y, w, h, r = vbox_mouse_abs(!gui_locked(g), &ax, &ay);
+      vb_at = now;
+      if (r < 0) pc_log("c4pc: VirtualBox's mouse stopped answering: the PS/2 mouse's motion again\n");
+      if (r > 0) {
+        screen_size(&w, &h);
+        if (w > 0 && h > 0) screen_to_display(g, (int)((uint64_t)(u32)ax * (u32)w / 65536), (int)((uint64_t)(u32)ay * (u32)h / 65536), &x, &y);
+        else { gui_size(g, &w, &h); x = (int)((uint64_t)(u32)ax * (u32)w / 65536); y = (int)((uint64_t)(u32)ay * (u32)h / 65536); }
+        if (x != vb_x || y != vb_y) {
+          vb_x = x; vb_y = y;
+          if (mouse_debug) { pc_log("vbox at "); pc_logn(x); pc_log(" "); pc_logn(y); pc_log(" on the display\n"); }
+          gui_mouse_at(g, x, y, vb_b);
+        }
+        while (mq_head != mq_tail) {
+          mpkt p = *(mpkt *)&mq[mq_head & 255];
+          mq_head++;
+          vb_b = p.buttons;
+          gui_mouse_at(g, x, y, p.buttons);
+          if (p.wheel) gui_mouse(g, 0, 0, p.buttons, p.wheel);
+        }
+        return;
+      }
+      vb_x = vb_y = -1;
+    }
+  }
   while (mq_head != mq_tail) {
     mpkt p = *(mpkt *)&mq[mq_head & 255];
     mq_head++;

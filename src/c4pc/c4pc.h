@@ -591,6 +591,10 @@ int vmw_present(void);
 int vmw_mouse_init(void);
 int vmw_mouse(void);
 int vmw_mouse_poll(gui *g, int locked);
+/* VirtualBox's absolute mouse, through its VMMDev (pc/vbox.c) */
+int vbox_mouse_init(void);
+int vbox_mouse(void);
+int vbox_mouse_abs(int want, int *x, int *y);
 struct drive *vmw_drive(void);
 int vmw_poll(void);
 int vmw_host_us(uint64_t *us);
@@ -624,6 +628,7 @@ drive *cdrom_image(int (*rd)(void *, u32, u32, u8 *), void *ctx, u32 blocks, con
 
 /* the little of libc the engine uses: the PC build has its own (pc/libc.c) */
 void *xmalloc(size_t n);               /* zeroed; fatal when there is none */
+void *xmalloc_arena(size_t n);         /* the same, for a machine's arena: above 4 GB on a PC that has it (pc/libc.c) */
 void *xrealloc(void *p, size_t n);
 char *xstrdup(const char *s);
 void xfree(void *p);

@@ -17,7 +17,9 @@
  *                    address of the machine named at ADDR (a C string:
  *                    its name, vmN or control); r: the result -- bytes
  *                    sent or received (0: none waiting), the address (0:
- *                    no such machine), or -1
+ *                    no such machine), or -1; 4 the route (N4): word LEN
+ *                    of {gateway, DNS server, prefix bits, MTU}, 0 when
+ *                    there is no router (nat.c)
  *   0x59c RXQ     r: frames waiting
  *
  * The switch: a port a machine, by its hypervisor id (VM 0 the control,
@@ -35,7 +37,7 @@
 
 enum { NQ = 64, FMAX = 1536, NPORT = 16 };
 enum { R_STATUS = 0x580, R_MAC0 = 0x584, R_MAC1 = 0x588, R_IP = 0x58c, R_ADDR = 0x590, R_LEN = 0x594, R_CMD = 0x598, R_RXQ = 0x59c };
-enum { C_SEND = 1, C_RECV = 2, C_RESOLVE = 3 };
+enum { C_SEND = 1, C_RECV = 2, C_RESOLVE = 3, C_ROUTE = 4 };
 
 struct netport {
   int used, id; char name[32];
@@ -101,10 +103,14 @@ void net_counts(machine *m, unsigned long long *c) {
   c[0] = p->rx; c[1] = p->tx; c[2] = p->rxb; c[3] = p->txb; c[4] = p->drops;
 }
 
-/* a frame from port SRC through the switch (0: from the uplink) */
-static void sw_send(struct netport *src, const u8 *f, u32 len) {
+/* a frame through the switch: from port SRC (FROM 0), the uplink (1) or
+ * the router (2). The router (nat.c) is given a machine's frames for its
+ * MAC and its broadcasts (ARP), out of the switch's lock: it answers
+ * through net_from_router */
+static void sw_deliver(struct netport *src, const u8 *f, u32 len, int from) {
   int kick[NPORT], nk = 0, mine = 0;
   int bcast = f[0] & 1;
+  int rt = from == 0 && router_on && (bcast || !memcmp(f, router_mac, 6));
   sw_lock();
   if (src) { src->tx++; src->txb += len; }
   for (int k = 0; k < NPORT; k++) {
@@ -120,17 +126,23 @@ static void sw_send(struct netport *src, const u8 *f, u32 len) {
     p->rx++; p->rxb += len;
     kick[nk++] = p->id;
   }
-  int up = src && net_uplink_fn && (bcast || !mine);
+  int up = from == 0 && net_uplink_fn && (bcast || (!mine && !rt));
   if (up) { net_up_counts[0]++; net_up_counts[2] += len; }
-  else if (!src) { net_up_counts[1]++; net_up_counts[3] += len; }
+  else if (from == 1) { net_up_counts[1]++; net_up_counts[3] += len; }
   sw_unlock();
   if (net_kick_fn) for (int k = 0; k < nk; k++) net_kick_fn(kick[k]);
   if (up) net_uplink_fn(f, len);
+  if (rt) router_inside(f, len);
 }
+static void sw_send(struct netport *src, const u8 *f, u32 len) { sw_deliver(src, f, len, 0); }
 
 /* a frame from outside (the uplink) onto the switch */
 void net_inject(const u8 *f, u32 len) {
-  if (len >= 14 && len <= FMAX) sw_send(0, f, len);
+  if (len >= 14 && len <= FMAX) sw_deliver(0, f, len, 1);
+}
+/* a frame from the router (nat.c) to the machines */
+void net_from_router(const u8 *f, u32 len) {
+  if (len >= 14 && len <= FMAX) sw_deliver(0, f, len, 2);
 }
 
 static u32 resolve(const char *s) {
@@ -197,5 +209,8 @@ void net_wr(machine *m, u32 a, i32 v) {
     u32 k = dma_cstring(m, p->addr, s, sizeof s - 1);
     s[k < sizeof s ? k : sizeof s - 1] = 0;
     p->result = (i32)resolve(s);
+  } else if (v == C_ROUTE) {
+    u32 w[4];
+    p->result = router_route(w) && p->len < 4 ? (i32)w[p->len] : 0;
   }
 }

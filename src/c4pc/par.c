@@ -636,6 +636,8 @@ static void deadlock(par *p) {
   m0->status = -1;
 }
 
+void (*par_poll_fn)(void);
+
 /* After CPU 0's run stopped with r (cli.js's loop): 0, the host carries on
  * with r as it would; 1, CPU 0 napped or waited here, so run again; 2, the
  * machine is over, with *status */
@@ -647,8 +649,10 @@ int par_after(smp *s, int r, i32 *status) {
     /* a machine with a network card looks at it every 2 ms of the nap, and
      * a frame ends it (net.c): VM 0 asleep here answered its first ping
      * from a guest 95 ms late */
-    while (slept < nap && !ipi_for0(p) && !m0->halted && !net_waiting(m0))
+    while (slept < nap && !ipi_for0(p) && !m0->halted && !net_waiting(m0)) {
+      if (par_poll_fn) par_poll_fn();
       slept += sleep_sync(p, m0->dv->net && nap - slept > 2 ? 2 : nap - slept);
+    }
     if (slept < nap) m0->sleep_ms -= nap - slept;
     return 1;
   }
@@ -658,6 +662,7 @@ int par_after(smp *s, int r, i32 *status) {
     i64 now = plat_now_ms();
     p->stuck = all_parked(p) ? (p->stuck ? p->stuck : now) : 0;
     if (p->stuck && now - p->stuck >= 3000) { deadlock(p); *status = m0->status; return 2; }
+    if (par_poll_fn) par_poll_fn();
     park_sync(p, 10);
     return 1;
   }

@@ -17,8 +17,10 @@
 // and nothing here sends a datagram past it) -- ICMP echo requests
 // (answered here) and replies (to ping's sockets), and UDP (to the socket
 // bound to its port). 127.0.0.0/8 and the machine's own address go round
-// inside, never to the card. One subnet, no gateway: an address off it
-// has no route.
+// inside, never to the card. One subnet, and beyond it a gateway when
+// the switch has a router (c4pc's nat.c, N4: 10.4.0.254, which is the DNS
+// server too); the card's ROUTE command says so at start. An address off
+// the subnet with no gateway has no route.
 //
 // A socket is a vnode (VN_SOCK, vn->host its slot here) behind an fd, so
 // close() and a task's end free it; its datagrams wait in a queue of 8,
@@ -57,7 +59,7 @@
 enum {
     NET_STATUS = 0x580, NET_MAC0 = 0x584, NET_MAC1 = 0x588, NET_IP = 0x58c,
     NET_ADDR = 0x590, NET_LEN = 0x594, NET_CMD = 0x598, NET_RXQ = 0x59c,
-    NCMD_SEND = 1, NCMD_RECV = 2, NCMD_RESOLVE = 3,
+    NCMD_SEND = 1, NCMD_RECV = 2, NCMD_RESOLVE = 3, NCMD_ROUTE = 4,
     FRAME = 1536, MTU = 1500, UDP_MAX = 1472, QD = 1480,
     NSOCK = 64, SQ = 8, NARP = 16, LOQ = 24,
     ET_IP = 2048, ET_ARP = 2054,
@@ -88,6 +90,7 @@ static char lof[FRAME];         // a datagram going round inside (loopback)
 static char hold[FRAME];        // ARP's held datagrams are copied out of txf through here
 static char mac[6];
 static int my_ip, my_mask;
+static int my_gw, my_dns, my_mtu;       // the router's (NCMD_ROUTE), or ifconfig's; 0 none
 static int ip_id;
 static int n_rx, n_rxb, n_tx, n_txb, n_drop, n_lo, n_bad, n_noport, n_echo;
 static int n_tseg, n_trex, n_trst;
@@ -267,7 +270,7 @@ static void arp_in(char *a, int len) {
 static int ip_out(int proto, int dst, int plen) {
     char *h;
     char ff[6];
-    int len, k, src;
+    int len, k, src, hop;
     h = txf + 14;
     len = 20 + plen;
     src = src_for(dst);
@@ -293,8 +296,10 @@ static int ip_out(int proto, int dst, int plen) {
         card_send(txf, 14 + len);
         return plen;
     }
-    if ((dst ^ my_ip) & my_mask) return 0 - 1;        // off the subnet: no gateway yet
-    k = arp_find(dst);
+    // off the subnet: by the gateway, if there is one
+    hop = dst;
+    if ((dst ^ my_ip) & my_mask) { if (!my_gw) return 0 - 1; hop = my_gw; }
+    k = arp_find(hop);
     if (k >= 0 && arp_ok[k]) {
         eth_hdr(txf, arp_mac + k * 6, ET_IP);
         card_send(txf, 14 + len);
@@ -304,13 +309,13 @@ static int ip_out(int proto, int dst, int plen) {
     if (k < 0) {
         k = arp_next;
         arp_next = (arp_next + 1) % NARP;
-        arp_ip[k] = dst;
+        arp_ip[k] = hop;
         arp_ok[k] = 0;
     }
     if (!arp_pend[k] && !(arp_pend[k] = malloc(MTU))) return 0 - 1;
     memcpy(arp_pend[k], h, len);
     arp_plen[k] = len;
-    arp_send(1, dst, 0);
+    arp_send(1, hop, 0);
     return plen;
 }
 
@@ -899,6 +904,22 @@ void net_init() {
     mac[0] = lo; mac[1] = lo >> 8; mac[2] = lo >> 16; mac[3] = lo >> 24; mac[4] = hi; mac[5] = hi >> 8;
     my_ip = *(int *)NET_IP & ALL;
     net_up = 1;
+    // the route: word LEN of {gateway, DNS, prefix bits, MTU}; 0 (or -1: a
+    // card that has no such command) when the switch has no router
+    my_gw = 0; my_dns = 0; my_mtu = 1500;
+    *(int *)NET_LEN = 0;
+    *(int *)NET_CMD = NCMD_ROUTE;
+    k = *(int *)NET_CMD;
+    if (k != 0 - 1 && k) {
+        my_gw = k & ALL;
+        *(int *)NET_LEN = 1;
+        *(int *)NET_CMD = NCMD_ROUTE;
+        my_dns = *(int *)NET_CMD & ALL;
+        *(int *)NET_LEN = 3;
+        *(int *)NET_CMD = NCMD_ROUTE;
+        k = *(int *)NET_CMD;
+        if (k >= 576 && k <= 1500) my_mtu = k;
+    }
     k = 0;
     while (k < 6) {
         m[k * 3] = hexc((mac[k] >> 4) & 15);
@@ -907,6 +928,7 @@ void net_init() {
         ++k;
     }
     klog("net0: c4net, MAC %s, %s/24 (the hypervisor's switch)\n", m, ip_str(my_ip, a));
+    if (my_gw) klog("net0: gateway and DNS %s (the switch's router)\n", ip_str(my_gw, a));
 }
 
 // ---- sockets (sys.c's syscalls) ----
@@ -1223,7 +1245,7 @@ int net_read(int s, char *buf, int len) {
 // (closed, finishing) -- and how many
 static char rname[40];
 int net_ctl(int op, int a, int b) {
-    int *o, v[21], k, n;
+    int *o, v[24], k, n;
     char *s;
     struct tcb *c;
     if (op == 3) {
@@ -1259,8 +1281,9 @@ int net_ctl(int op, int a, int b) {
         while (k < NSOCK) { if (s_kind[k]) ++n; ++k; }
         v[17] = n;
         v[18] = n_tseg; v[19] = n_trex; v[20] = n_trst;
+        v[21] = my_gw; v[22] = my_dns; v[23] = my_mtu;
         k = 0;
-        while (k < b && k < 21) { o[k] = v[k]; ++k; }
+        while (k < b && k < 24) { o[k] = v[k]; ++k; }
         return k;
     }
     if (op == 1) {
@@ -1270,6 +1293,14 @@ int net_ctl(int op, int a, int b) {
         my_mask = (ALL << (32 - b)) & ALL;
         k = 0;
         while (k < NARP) { arp_ok[k] = 0; arp_plen[k] = 0; arp_ip[k] = 0; ++k; }
+        net_unlock();
+        return 0;
+    }
+    if (op == 4) {
+        // the gateway A and DNS server B (ifconfig gw, dns)
+        klock_take(net_lk);
+        my_gw = a & ALL;
+        my_dns = b & ALL;
         net_unlock();
         return 0;
     }

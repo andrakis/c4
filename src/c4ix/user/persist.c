@@ -42,7 +42,7 @@
 // Files go in the order they were changed, so b4ke still sees an object
 // newer than its source when they come back.
 //
-// /tmp, /proc, /var/log and /var/persist are never kept.
+// /tmp, /proc, /dev, /var/log and /var/persist are never kept.
 //
 // The unpacked system, kept. Inflating the root archive is seconds of
 // interpreted work at every boot, and the archive is megabytes to fetch.
@@ -233,6 +233,7 @@ static int excluded(char *path) {
     return same(path, "/tmp") || ustarts(path, "/tmp/") ||
            same(path, "/var/log") || ustarts(path, "/var/log/") ||
            same(path, "/proc") || ustarts(path, "/proc/") ||
+           same(path, "/dev") || ustarts(path, "/dev/") ||
            same(path, "/var/persist") || ustarts(path, "/var/persist/");
 }
 
@@ -960,7 +961,7 @@ static int dl_tree(char *abs, char *rel) {
         ustrcpy(ustrcpy(ustrcpy(a, abs[1] ? abs : "") - 1, "/") - 1, name);
         ustrcpy(ustrcpy(ustrcpy(r, rel) - 1, "/") - 1, name);
         // what is made up as it is read is not taken away
-        if (ustarts(a, "/proc/") || same(a, "/proc")) continue;
+        if (ustarts(a, "/proc/") || same(a, "/proc") || ustarts(a, "/dev/") || same(a, "/dev")) continue;
         if (ustat(a, st) < 0) continue;
         if (st[0] == 1) n = n + dl_tree(a, r);
         else if (st[0] == 2 && dl_file(a, r, st[1])) ++n;

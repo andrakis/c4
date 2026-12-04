@@ -16,6 +16,9 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <math.h>
+#include <time.h>
+#include <signal.h>
+#include <net/if.h>
 
 int by_value(int *a, int *b) { return *a - *b; }
 int by_name(char **a, char **b) { return strcmp(*a, *b); }
@@ -31,6 +34,12 @@ int main(int argc, char **argv) {
     int i, c, n, verbose, seen, fd, pid;
     struct stat sb;
     double x;
+    struct option lo[4];
+    char *av[10];
+    int flag;
+    struct tm tm;
+    time_t t;
+    sigset_t ss;
 
     // printf: flags, widths, precisions, bases
     printf("printf: [%d] [%5d] [%-5d|] [%05d] [%+d] [% d]\n", 42, 42, 42, 42, 42, 42);
@@ -165,6 +174,55 @@ int main(int argc, char **argv) {
     if (!(pid = vfork())) _exit(7);
     printf("unix: vfork child %d waitpid status %d", pid > 0, waitpid(pid, &n, 0) == pid ? WEXITSTATUS(n) : -1);
     printf(" again %d\n", waitpid(pid, &n, WNOHANG));
+
+    // what Busybox's network applets call besides (M7: string.c, stdlib.c,
+    // stdio.c, unix.c's getopt_long, posix.c)
+    strcpy(buf, "k=v;x");
+    printf("string: strchrnul %d %d", strchrnul(buf, ';') - buf, *strchrnul(buf, '#') == 0);
+    printf(" stpcpy %d", stpcpy(buf, "abc") - buf);
+    printf(" mempcpy %d", mempcpy(buf, "xy", 2) - buf);
+    printf(" %s strcasestr %s\n", buf, strcasestr("Content-Length: 5", "LENGTH"));
+    strcpy(buf, "a,b,,c");
+    p = buf;
+    printf("string: strsep");
+    while ((s = strsep(&p, ","))) printf(" [%s]", s);
+    printf("\n");
+    printf("stdlib: strtoll %lld %lld strtoull %llu atoll %lld\n", strtoll("-5000000000", 0, 10),
+           strtoll("0x7fffffffffff", &end, 0), strtoull("18446744073709551615", 0, 10), atoll(" 42"));
+    n = asprintf(&s, "%s-%d", "ab", 123);
+    printf("stdio: asprintf %d %s\n", n, s);
+    free(s);
+    lo[0].name = "output"; lo[0].has_arg = required_argument; lo[0].flag = 0; lo[0].val = 'O';
+    lo[1].name = "quiet"; lo[1].has_arg = no_argument; lo[1].flag = &flag; lo[1].val = 7;
+    lo[2].name = "timeout"; lo[2].has_arg = required_argument; lo[2].flag = 0; lo[2].val = 'T';
+    lo[3].name = 0;
+    av[0] = "wget"; av[1] = "--output=f"; av[2] = "--qu"; av[3] = "-T"; av[4] = "5";
+    av[5] = "--timeout"; av[6] = "9"; av[7] = "url"; av[8] = 0;
+    optind = 0;
+    flag = 0;
+    printf("getopt_long:");
+    while ((c = getopt_long(8, av, "+O:qT:", lo, &i)) != -1) printf(" %c=%s", c ? c : '0', optarg ? optarg : "-");
+    printf(" flag %d rest %s\n", flag, av[optind]);
+    t = 1733400000;
+    gmtime_r(&t, &tm);
+    strftime(buf, 64, "%a, %d %b %Y %H:%M:%S GMT", &tm);
+    printf("time: %s", buf);
+    strftime(buf, 64, "%F %T %j[%e] %I%p %u", &tm);
+    printf(" | %s", buf);
+    printf(" | short %d\n", strftime(buf, 5, "%Y-%m", &tm));
+    strcpy(buf, "/tmp/lcXXXXXX");
+    fd = mkstemp(buf);
+    printf("unix: mkstemp %d %d", fd >= 0, !strncmp(buf, "/tmp/lc", 7) && strlen(buf) == 13 && strcmp(buf, "/tmp/lcXXXXXX") != 0);
+    close(fd);
+    unlink(buf);
+    p = realpath("/tmp/../bin/./", 0);
+    printf(" realpath %s", p ? p : "(null)");
+    free(p);
+    printf(" getppid %d euid %d\n", getppid() > 0, geteuid());
+    sigemptyset(&ss);
+    sigaddset(&ss, SIGALRM);
+    printf("signal: member %d %d", sigismember(&ss, SIGALRM), sigismember(&ss, SIGINT));
+    printf(" if_nametoindex %d %d\n", if_nametoindex("lo"), if_nametoindex("eth0"));
 
     // an offset on another library's global: c4opt folds it into the
     // patch's value, and the loader has to add it

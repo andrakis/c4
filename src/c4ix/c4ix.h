@@ -182,7 +182,15 @@ enum {
     // {ip, port} into args[2], 1 its peer's (-1: none), 2 its kind, 3 what
     // a connect has come to so far
     SYS_SOCKINFO = 270,
-    SYS_TOP = 271          // one past the last: sched_trap's range check
+    // alarm and setitimer's ITIMER_REAL (sched.c sched_alarm): SIGALRM to
+    // the task args[0] ms from now (0: none, -1: only asked), again every
+    // args[1] ms; {ms left, every} it was before into args[2], if given
+    SYS_ALARM = 271,
+    // readlink: /proc/self/exe and /proc/N/exe say their image's path
+    // (sys.c sys_exe) into args[1], at most args[2] bytes; nothing else
+    // is a link
+    SYS_READLINK = 272,
+    SYS_TOP = 273          // one past the last: sched_trap's range check
 };
 // SYS_POLL's events, Linux's numbers; POLL_MAX entries at most
 enum { POLL_IN = 1, POLL_OUT = 4, POLL_ERR = 8, POLL_HUP = 16, POLL_NVAL = 32, POLL_MAX = 64 };
@@ -270,7 +278,8 @@ extern int sys_restart;
 enum {
     VN_CONSOLE = 1, VN_RAMFILE = 2, VN_HOSTFILE = 3, VN_PIPE = 4,
     VN_DIR = 5, VN_LINK = 6, VN_PROC = 7,
-    VN_SOCK = 8                // a socket (net.c): host is its slot there
+    VN_SOCK = 8,               // a socket (net.c): host is its slot there
+    VN_NULL = 9                // /dev/null: reads end at once, writes go nowhere
 };
 // 64: the root archive carries the repo's own tree, whose longest file
 // name is 26 characters (24 truncated them). Userland buffers that
@@ -770,6 +779,9 @@ struct task {
     int  ck_sigpend;           // pending signal count, so the fast path is one test
     int  ck_excl;              // holds the exclusive (preemption-masked) lock
     int  ck_wake;              // TS_SLEEPING: __time() value to wake at
+    int  al_at;                // SYS_ALARM: __time() value of its SIGALRM, 0 none (sched_alarm)
+    int  al_every;             // ... and again every so many ms after, 0 once
+    int  exe;                  // char *: its image's absolute path, the kernel's (sys_abspath), 0 a vfork child's or a thread's
     int  argv_vec;             // char ** owned by this task, 0 if not owned
     int  argv_data;            // char *  backing store for the above
     int  ublocks;              // int * : its SYS_SBRK / malloc blocks (task_ualloc), freed with it
@@ -1010,7 +1022,7 @@ enum {
 // so this is purely how many the export can describe at once.
 enum { CK_TASK_SLOTS = 128 };
 enum { CK_SIG_MAX = 64 };
-enum { CK_SIGINT = 2, CK_SIGKILL = 9, CK_SIGUSR1 = 10, CK_SIGTERM = 15 };
+enum { CK_SIGINT = 2, CK_SIGKILL = 9, CK_SIGUSR1 = 10, CK_SIGALRM = 14, CK_SIGTERM = 15 };
 // The machine's TLEV word (libjs's ROM, at TLEV_ADDR): where a signal
 // handler returns under the MMU, which lets user mode run nothing else
 // of the kernel's
@@ -1052,6 +1064,9 @@ void         task_unqueue(struct task *t);        // ... off them all, as it lea
 void         sched_pipewake(struct vnode *vn);    // data or end of file on a pipe: its readers run again
 extern int   sched_rqlost;                        // tasks the watch found off their queues: must stay 0
 int          sched_sleep_due(int *pms);   // earliest sleeper deadline, 0 if none
+int          sched_alarm(struct task *t, int ms, int every, int *old);   // SYS_ALARM
+char        *sys_abspath(char *path);     // a path from the cwd, in the kernel's heap
+char        *sys_exe(char *path);         // /proc/self/exe's and /proc/N/exe's image path, else 0
 void         sched_forge_argv(struct task *t, int argv);  // pre-start argv patch
 void         sched_stop();
 void         sched_yield();

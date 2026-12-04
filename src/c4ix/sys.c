@@ -415,6 +415,63 @@ static int sys_same(char *a, char *b) {
     return *a == *b;
 }
 
+// PATH from the caller's working directory, in the kernel's heap (a
+// task's image, sys_exe), or 0 with no memory
+char *sys_abspath(char *path) {
+    char cwd[PATH_MAX];
+    char *s;
+    int n, k, i;
+    if (path[0] == '.' && path[1] == '/') path = path + 2;
+    n = 0;
+    while (path[n]) ++n;
+    k = 0;
+    if (path[0] != '/') {
+        k = sys_getcwd(cwd, PATH_MAX);
+        if (k <= 1) k = 0;          // "/" itself: the path's own / follows
+    }
+    if (!(s = (char *)malloc(k + n + 2))) return 0;
+    i = 0;
+    while (i < k) { s[i] = cwd[i]; ++i; }
+    if (path[0] != '/') { s[i] = '/'; ++i; }
+    k = 0;
+    while (k < n) { s[i] = path[k]; ++i; ++k; }
+    s[i] = 0;
+    return s;
+}
+
+// /proc/self/exe and /proc/N/exe: the path of the image the task runs,
+// which open, execve, spawn and readlink use in their place. A vfork
+// child that has not exec'd, and a thread, run their parent's image, so
+// it is the parent's (Busybox's NOMMU re_exec, a vfork child's execv of
+// /proc/self/exe). 0 for any other path.
+char *sys_exe(char *path) {
+    char *p;
+    struct task *t;
+    int id;
+    p = "/proc/";
+    while (*p && *p == *path) { ++p; ++path; }
+    if (*p) return 0;
+    if (sys_same(path, "self/exe")) t = sched_current();
+    else {
+        if (*path < '0' || *path > '9') return 0;
+        id = 0;
+        while (*path >= '0' && *path <= '9') { id = id * 10 + *path - '0'; ++path; }
+        if (!sys_same(path, "/exe") || !(t = task_get(id))) return 0;
+    }
+    while (t && !t->exe && t->vfparent) t = t->vfparent;
+    return t ? (char *)t->exe : 0;
+}
+
+// readlink: only sys_exe's paths are links. The bytes put, no 0 after.
+static int sys_readlink(char *path, char *buf, int len) {
+    char *e;
+    int n;
+    if (!(e = sys_exe(path))) return -1;
+    n = 0;
+    while (e[n] && n < len) { buf[n] = e[n]; ++n; }
+    return n;
+}
+
 // RAM files first, host files second -- the same precedence C4KE's
 // loader uses, and the reason a program can be handed a "file" that
 // only ever existed in memory.
@@ -431,9 +488,11 @@ int sys_open(char *path, int flags) {
     struct vnode *vn;
     struct task *t;
     struct file *in;
+    char *e;
     int h, fd;
 
     t = sched_current();
+    if ((e = sys_exe(path))) path = e;
     if ((sys_same(path, "/dev/stdin") || sys_same(path, "/dev/tty"))
         && (in = fd_get(t, FD_STDIN)) && in->vn->type != VN_CONSOLE)
         return fd_open_vnode(t, in->vn, C4IX_O_RDONLY | (flags & C4IX_O_NONBLOCK));
@@ -445,7 +504,7 @@ int sys_open(char *path, int flags) {
     }
     if ((vn = vfs_lookup(path))) {
         if (vn->type == VN_PROC && (flags & 3)) return -1;   // /proc/uptime is read-only
-        if (flags & C4IX_O_TRUNC) vfs_truncate(vn, 0);   // the host bytes are not wanted
+        if ((flags & C4IX_O_TRUNC) && vn->type != VN_NULL) vfs_truncate(vn, 0);   // the host bytes are not wanted
         return fd_open_vnode(t, vn, flags);
     }
     if (flags & C4IX_O_CREAT) {
@@ -679,6 +738,7 @@ static int sys_execve(char *path, char **argv, char **envp) {
 
     t = sched_current();
     if (!t || !sched_in_trap() || t->privs != PRIV_USER) return -1;
+    if ((name = sys_exe(path))) path = name;
     // a program with threads: the others end first, and are off their CPUs
     // before the image they run goes (a millisecond's sleep at a time,
     // the call run again)
@@ -721,6 +781,12 @@ static int sys_execve(char *path, char **argv, char **envp) {
     i = 0;
     while (name[i] && i < TASK_NAME_MAX - 1) { t->name[i] = name[i]; ++i; }
     t->name[i] = 0;
+    // its image now, for /proc/self/exe (copied before the old goes: PATH
+    // may be it)
+    if ((name = sys_abspath(path))) {
+        if (t->exe) free((char *)t->exe);
+        t->exe = (int)name;
+    }
 
     task_drop_image(t);
     ck_exec_reset(t);
@@ -1130,6 +1196,8 @@ static int sys_args_ok(int num, int *args) {
     case SYS_NETCTL:   return args[0] == 0 || args[0] == 3 ? uaccess(args[1], args[2] * sizeof(int), 1) : (args[0] != 2 || ustrlen((char *)args[1]) >= 0);
     case SYS_ACCEPT:   return !args[1] || uaccess(args[1], 2 * sizeof(int), 1);
     case SYS_SOCKINFO: return args[1] > 1 || uaccess(args[2], 2 * sizeof(int), 1);
+    case SYS_ALARM:    return !args[2] || uaccess(args[2], 2 * sizeof(int), 1);
+    case SYS_READLINK: return ustrlen((char *)args[0]) >= 0 && args[2] > 0 && uaccess(args[1], args[2], 1);
     case SYS_POLL:     return args[1] <= 0 || args[1] > POLL_MAX || uaccess(args[0], args[1] * 3 * sizeof(int), 1);
     }
     return 1;
@@ -1283,6 +1351,12 @@ int sys_dispatch(int num, int *args) {
     case SYS_SOCKINFO:
         if (!t || !(f = fd_get(t, args[0])) || f->vn->type != VN_SOCK) return -1;
         return net_sockinfo(f->vn->host, args[1], (int *)args[2]);
+    // alarm and setitimer (sched.c sched_alarm): a thread's is its
+    // program's, its group leader's
+    case SYS_ALARM:
+        if (!t) return -1;
+        return sched_alarm((t->tflags & TF_THREAD) ? (struct task *)t->vfparent : t, args[0], args[1], (int *)args[2]);
+    case SYS_READLINK: return sys_readlink((char *)args[0], (char *)args[1], args[2]);
     // fcntl's few, Linux's numbers (c4ix.h SYS_FCNTL)
     case SYS_FCNTL:
         if (!t || !(f = fd_get(t, args[0]))) return -1;

@@ -57,11 +57,11 @@ $LINK -r $T/s_arc.c4o -o $T/lib/libarc.c4s > /dev/null
 $LC $PIC -I libjs/guest libjs/guest/gui.c $T/s_gui.c4o > /dev/null
 $LC $PIC -I libjs/guest libjs/guest/snd.c $T/s_snd.c4o > /dev/null
 $LINK -r $T/s_gui.c4o $T/s_snd.c4o -o $T/lib/libgui.c4s > /dev/null
-par "-fno-builtin -fpic -c -I src/c4ix/libc/include -I src/c4ix/libc" libc_ src/c4ix/libc string stdlib stdio unix fp math net netdb
+par "-fno-builtin -fpic -c -I src/c4ix/libc/include -I src/c4ix/libc" libc_ src/c4ix/libc string stdlib stdio unix fp math net netdb posix
 $LC -fpic -c src/c4ix/libc/opcodes.c $T/libc_opcodes.c4o > /dev/null
 $LC -fpic -c -I src/c4ix/include src/c4ix/lib/libc4ix.c $T/libc_u.c4o > /dev/null
 $LINK -r $T/libc_string.c4o $T/libc_stdlib.c4o $T/libc_stdio.c4o $T/libc_unix.c4o \
-    $T/libc_fp.c4o $T/libc_math.c4o $T/libc_net.c4o $T/libc_netdb.c4o $T/libc_opcodes.c4o $T/libc_u.c4o -o $T/lib/libc.c4s > /dev/null
+    $T/libc_fp.c4o $T/libc_math.c4o $T/libc_net.c4o $T/libc_netdb.c4o $T/libc_posix.c4o $T/libc_opcodes.c4o $T/libc_u.c4o -o $T/lib/libc.c4s > /dev/null
 for m in libc4ix libarc libgui libc; do cp $T/lib/$m.c4s "$OUT/c4ix-$m.c4s"; done
 
 # ---- the programs (build-images.sh's C4IX_USER and C4IX_ARC_USER) ----

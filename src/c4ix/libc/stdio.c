@@ -787,6 +787,26 @@ int sprintf(char *s, char *fmt, ...) {
     return n;
 }
 
+// a new block holding what FMT makes: its length, or -1
+int vasprintf(char **out, char *fmt, int *ap) {
+    char one[4];
+    int n;
+    n = vsnprintf(one, 1, fmt, ap);
+    if (n < 0 || !(*out = malloc(n + 1))) { *out = 0; return -1; }
+    return vsnprintf(*out, n + 1, fmt, ap);
+}
+
+int asprintf(char **out, char *fmt, ...) {
+    va_list ap;
+    va_list walk;
+    int n;
+    va_start(ap, fmt);
+    walk = ap;
+    n = vasprintf(out, fmt, walk);
+    va_end(ap);
+    return n;
+}
+
 int snprintf(char *s, int cap, char *fmt, ...) {
     va_list ap;
     va_list walk;

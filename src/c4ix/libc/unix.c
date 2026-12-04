@@ -74,6 +74,22 @@ char *strerror(int e) {
         err_text[EHOSTUNREACH] = "No route to host";
         err_text[EALREADY] = "Operation already in progress";
         err_text[EINPROGRESS] = "Operation now in progress";
+        err_text[ENXIO] = "No such device or address";
+        err_text[E2BIG] = "Argument list too long";
+        err_text[EXDEV] = "Invalid cross-device link";
+        err_text[ENODEV] = "No such device";
+        err_text[ENFILE] = "Too many open files in system";
+        err_text[ETXTBSY] = "Text file busy";
+        err_text[EFBIG] = "File too large";
+        err_text[EMLINK] = "Too many links";
+        err_text[ENOLCK] = "No locks available";
+        err_text[ELOOP] = "Too many levels of symbolic links";
+        err_text[ENOMSG] = "No message of desired type";
+        err_text[EOVERFLOW] = "Value too large for defined data type";
+        err_text[EILSEQ] = "Invalid or incomplete multibyte or wide character";
+        err_text[ENOBUFS] = "No buffer space available";
+        err_text[ESHUTDOWN] = "Cannot send after transport endpoint shutdown";
+        err_text[EHOSTDOWN] = "Host is down";
     }
     if (e >= 0 && e < 120 && err_text[e]) return err_text[e];
     return "Unknown error";
@@ -275,6 +291,8 @@ int getopt(int argc, char **argv, char *opts) {
     char *a, *p;
     int c;
     optarg = 0;
+    if (optind == 0) { optind = 1; optpos = 0; }       // glibc's way to start over
+    if (*opts == '+' || *opts == '-') ++opts;           // GNU's: no permuting, which this never does
     if (optind >= argc) return -1;
     a = argv[optind];
     if (optpos == 0) {
@@ -305,6 +323,57 @@ int getopt(int argc, char **argv, char *opts) {
     }
     if (!a[optpos]) { ++optind; optpos = 0; }
     return c;
+}
+
+// --NAME[=VALUE] among LO, or else getopt's
+int getopt_long(int argc, char **argv, char *opts, struct option *lo, int *idx) {
+    char *a, *eq;
+    int i, n, hit, nhit, quiet;
+    if (optind == 0) { optind = 1; optpos = 0; }
+    if (*opts == '+' || *opts == '-') ++opts;
+    quiet = !opterr || opts[0] == ':';
+    if (optpos || optind >= argc || !lo) return getopt(argc, argv, opts);
+    a = argv[optind];
+    if (a[0] != '-' || a[1] != '-' || !a[2]) return getopt(argc, argv, opts);
+    a = a + 2;
+    eq = strchrnul(a, '=');
+    n = eq - a;
+    hit = -1; nhit = 0;
+    i = 0;
+    while (lo[i].name) {
+        if (!strncmp(lo[i].name, a, n)) {
+            if (strlen(lo[i].name) == n) { hit = i; nhit = 1; break; }
+            if (hit < 0) hit = i;
+            ++nhit;
+        }
+        ++i;
+    }
+    ++optind;
+    optarg = 0;
+    optopt = 0;
+    if (nhit != 1) {
+        if (!quiet) fprintf(stderr, "%s: %s option '--%s'\n", argv[0], nhit ? "ambiguous" : "unrecognized", a);
+        return '?';
+    }
+    if (idx) *idx = hit;
+    if (*eq) {
+        if (lo[hit].has_arg == no_argument) {
+            optopt = lo[hit].val;
+            if (!quiet) fprintf(stderr, "%s: option '--%s' doesn't allow an argument\n", argv[0], lo[hit].name);
+            return '?';
+        }
+        optarg = eq + 1;
+    } else if (lo[hit].has_arg == required_argument) {
+        if (optind >= argc) {
+            optopt = lo[hit].val;
+            if (!quiet) fprintf(stderr, "%s: option '--%s' requires an argument\n", argv[0], lo[hit].name);
+            return opts[0] == ':' ? ':' : '?';
+        }
+        optarg = argv[optind];
+        ++optind;
+    }
+    if (lo[hit].flag) { *lo[hit].flag = lo[hit].val; return 0; }
+    return lo[hit].val;
 }
 
 // ---- time: C4IX knows how long it has been up, not the date ----

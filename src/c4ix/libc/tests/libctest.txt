@@ -37,5 +37,13 @@ getopt: verbose 1 n 3 rest one two
 dirent: libctest.txt found
 unix: lseek 6 world fstat 11 100644 nlink 1 ftruncate 5 link nlink 2 1 excl 1
 unix: vfork child 1 waitpid status 7 again -1
+string: strchrnul 3 1 stpcpy 3 mempcpy 2 xyc strcasestr Length: 5
+string: strsep [a] [b] [] [c]
+stdlib: strtoll -5000000000 140737488355327 strtoull 18446744073709551615 atoll 42
+stdio: asprintf 6 ab-123
+getopt_long: O=f 0=- T=5 T=9 flag 7 rest url
+time: Thu, 05 Dec 2024 12:00:00 GMT | 2024-12-05 12:00:00 340[ 5] 12PM 4 | short 0
+unix: mkstemp 1 1 realpath /bin getppid 1 euid 0
+signal: member 1 0 if_nametoindex 1 2
 loader: &optind + 1 is 1 on
 libctest: done

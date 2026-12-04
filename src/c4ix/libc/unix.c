@@ -108,7 +108,11 @@ int open(char *path, int flags, ...) {
 
 int creat(char *path, int mode) { return open(path, O_WRONLY | O_CREAT | O_TRUNC, mode); }
 int close(int fd) { return uclose(fd) < 0 ? fail(EBADF) : 0; }
-int read(int fd, char *buf, int n) { int r; r = uread(fd, buf, n); return r < 0 ? fail(EBADF) : r; }
+// the kernel's -1 as errno: nothing yet on a descriptor with O_NONBLOCK
+// is EAGAIN (sys.c's sys_read). net.c knows the descriptor's flags; the
+// bare machine's libc says EBADF (bareu.c)
+int __libc_io_errno(int fd);
+int read(int fd, char *buf, int n) { int r; r = uread(fd, buf, n); return r < 0 ? fail(__libc_io_errno(fd)) : r; }
 
 // A RAM file seeks; anything else is a pipe, the console or a host file
 int lseek(int fd, int off, int whence) {

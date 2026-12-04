@@ -476,7 +476,8 @@ check(until(() => has('Files - /')), 'Go > Files opens at the root', screen());
 check(['bin', 'tmp', 'usr', 'build'].every(has) && has('Folder') && has('C4IX (/)'), 'it lists the root folders and shows the tree', screen());
 // The folder tree: the root archive's folders are more than its pane
 // shows. It scrolls (the wheel here), and a folder collapses and expands
-// (the keyboard, then its +/- box).
+// (the keyboard, then its +/- box). /usr open is told by its docs, near
+// its top: its src is below the pane's bottom row.
 const inTree = all => {
   const e = explorer();
   if (!e) return undefined;
@@ -501,7 +502,7 @@ check(!!inTree(find('usr')) && !!inTree(find('bin')) && !inTree(find('src')) && 
   check(has('Files - /usr/src/c4ix/libc/include') && !!inTree(find('libc')) && !!inTree(find('c4ix')),
     'opening a folder deep down opens the folders above it in the tree', screen());
   for (let i = 0; i < 5; i++) key('\b');
-  check(until(() => has('Files - /') && !!inTree(find('C4IX (/)'))) && !!inTree(find('src')),
+  check(until(() => has('Files - /') && !!inTree(find('C4IX (/)'))) && !!inTree(find('docs')),
     'and they stay open back at the root', screen());
 }
 {
@@ -527,13 +528,13 @@ check(until(() => !!inTree(find('C4IX (/)')) && !inTree(find('usr')) && !!inList
 key('F5');
 check(until(() => !inTree(find('usr')) && has('Files - /')), 'it stays collapsed through a refresh', screen());
 key('', 0, 39);                                           // Right
-check(until(() => !!inTree(find('usr')) && !!inTree(find('src'))), 'Right expands it again', screen());
+check(until(() => !!inTree(find('usr')) && !!inTree(find('docs'))), 'Right expands it again', screen());
 {
   const u = inTree(find('usr'));
   click(u.x - 29, u.y + 6);                               // its +/- box, left of the icon
-  check(until(() => !!inTree(find('usr')) && !inTree(find('src'))), "clicking /usr's box collapses it", screen());
+  check(until(() => !!inTree(find('usr')) && !inTree(find('docs'))), "clicking /usr's box collapses it", screen());
   click(u.x - 29, u.y + 6);
-  check(until(() => !!inTree(find('src'))), 'and again expands it', screen());
+  check(until(() => !!inTree(find('docs'))), 'and again expands it', screen());
 }
 key('TAB');                                               // the list has the keyboard again
 dbl('usr', inList);
@@ -1203,11 +1204,13 @@ check(until(() => !!inPane(find('src'))), 'a click opens a folder', screen());
 clickText('src', inPane);
 check(until(() => !!inPane(find('c4ix'))), 'and one inside it');
 clickText('c4ix', inPane);
-until(() => !!inPane(find('examples')));
+// The tree is taller than the pane by now (examples, and its files after
+// it, can be below the bottom row), so turns of the wheel bring them up:
+// as many as it takes, as the folders above them come and go (/usr/busybox)
+const wheelTo = name => { const e = ed(); for (let i = 0; i < 8 && !until(() => !!inPane(find(name)), 100); i++) ev({ kind: 'wheel', x: e.x + 60, y: e.y + 200, dy: 1 }); };
+wheelTo('examples');
 clickText('examples', inPane);
-// The tree is taller than the pane by now (examples' files come last,
-// below the bottom row), so a turn of the wheel brings them up.
-{ const e = ed(); ev({ kind: 'wheel', x: e.x + 60, y: e.y + 200, dy: 1 }); }
+wheelTo('hello.c');
 check(until(() => !!inPane(find('hello.c'))), 'which lists its files', screen());
 clickText('hello.c', inPane);
 check(until(() => has('hello.c - IDE') && edLine('int main(int argc, char **argv) {')), 'a click on a file opens it in the editor', screen());

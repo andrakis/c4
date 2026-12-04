@@ -141,6 +141,30 @@ extern void (*net_kick_fn)(int id);
 extern void (*net_uplink_fn)(const u8 *f, u32 len);
 extern unsigned long long net_up_counts[4];
 void net_inject(const u8 *f, u32 len);
+/* the router (nat.c, docs/c4pc-network.md N4): the machines' way out
+ * through the PC's own card, 10.4.0.254 on the switch */
+extern int router_on;
+extern const u8 router_mac[6];
+extern void (*router_log)(const char *s);
+void router_start(const u8 *mac, void (*out)(const u8 *f, u32 len), u32 ip, int bits, u32 gw, u32 dns);
+void router_outside(const u8 *f, u32 len);
+void router_inside(const u8 *f, u32 len);
+void router_tick(i64 now_ms);
+int router_route(u32 *w);
+int router_forward(int proto, int oport, u32 ip, int port, int del);
+int router_info(char *s, int max);
+void net_from_router(const u8 *f, u32 len);
+/* the PC's own card (pc/e1000.c) */
+const char *e1000_init(void);
+int e1000_send(const u8 *f, u32 len);
+int e1000_poll(void (*fn)(const u8 *f, u32 len));
+int e1000_waiting(void);
+int e1000_link(void);
+extern u8 e1000_mac[6];
+extern const char *e1000_why;
+extern unsigned long long e1000_counts[5];
+/* the platform's devices, looked at while CPU 0 waits in par.c (pc.c: the card) */
+extern void (*par_poll_fn)(void);
 typedef struct blkdev {
   u32 sectors; int flags;              /* 512-byte sectors; 1 read-only, 2 removable */
   /* n sectors at lba to or from buf: 0, or -1 */

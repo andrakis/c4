@@ -17,8 +17,10 @@
 // and nothing here sends a datagram past it) -- ICMP echo requests
 // (answered here) and replies (to ping's sockets), and UDP (to the socket
 // bound to its port). 127.0.0.0/8 and the machine's own address go round
-// inside, never to the card. One subnet, no gateway: an address off it
-// has no route.
+// inside, never to the card. One subnet, and beyond it a gateway when
+// the switch has a router (c4pc's nat.c, N4: 10.4.0.254, which is the DNS
+// server too); the card's ROUTE command says so at start. An address off
+// the subnet with no gateway has no route.
 //
 // A socket is a vnode (VN_SOCK, vn->host its slot here) behind an fd, so
 // close() and a task's end free it; its datagrams wait in a queue of 8,
@@ -32,16 +34,16 @@
 //     the MSS option on a SYN, the close both ways (SHUTDOWN, close),
 //     TIME_WAIT (2 s; with no slot free, the closed connection longest
 //     in it gives its slot up), RST for a port nobody listens on;
-//   - a window of TB bytes each way: what comes in order is taken, what
-//     comes out of order is dropped and the ACK asks again (the switch
-//     loses a frame only when a queue of 64 is full);
-//   - a retransmission timer (RTO0 doubling to RTO_MAX), go-back-N from
-//     the first byte unacknowledged; a shut window probed a byte at a
-//     time; a peer silent through TRIES timeouts (SYN_TRIES for the
-//     handshake) gets a RST and the socket an error;
+//   - a window of TB (32 KB) bytes each way: what comes in order is taken,
+//     what comes out of order is dropped and the ACK asks again (the
+//     switch loses a frame only when a queue of 64 is full);
+//   - a retransmission timer from a round-trip estimate (RFC 6298, Karn's
+//     rule; RTO0 before the first sample, at least RTO_MIN), doubling to
+//     RTO_MAX, go-back-N from the first byte unacknowledged; a shut window
+//     probed a byte at a time; a peer silent through TRIES timeouts
+//     (SYN_TRIES for the handshake) gets a RST and the socket an error;
 //   - no Nagle, no delayed ACKs (an ACK for every segment with data), no
-//     urgent data, no window scaling, no RTT estimate (RTO0 is far above
-//     a switch's milliseconds).
+//     urgent data, no window scaling, no SACK, no congestion window.
 // A connection's last close sends a FIN (a RST if bytes came that were
 // never read); the slot stays the kernel's until the close is done
 // (orphan). Timers run in net_tick each TCP_TICK ms while a TCP socket is
@@ -57,7 +59,7 @@
 enum {
     NET_STATUS = 0x580, NET_MAC0 = 0x584, NET_MAC1 = 0x588, NET_IP = 0x58c,
     NET_ADDR = 0x590, NET_LEN = 0x594, NET_CMD = 0x598, NET_RXQ = 0x59c,
-    NCMD_SEND = 1, NCMD_RECV = 2, NCMD_RESOLVE = 3,
+    NCMD_SEND = 1, NCMD_RECV = 2, NCMD_RESOLVE = 3, NCMD_ROUTE = 4,
     FRAME = 1536, MTU = 1500, UDP_MAX = 1472, QD = 1480,
     NSOCK = 64, SQ = 8, NARP = 16, LOQ = 24,
     ET_IP = 2048, ET_ARP = 2054,
@@ -70,7 +72,7 @@ enum {
     T_CLOSED = 0, T_LISTEN = 1, T_SYNSENT = 2, T_SYNRCVD = 3, T_EST = 4, T_FW1 = 5, T_FW2 = 6,
     T_CLOSEWAIT = 7, T_CLOSING = 8, T_LASTACK = 9, T_TIMEWAIT = 10,
     F_FIN = 1, F_SYN = 2, F_RST = 4, F_PSH = 8, F_ACK = 16,
-    TB = 8192, MSS = 1460, RTO0 = 200, RTO_MAX = 2000, TRIES = 8, SYN_TRIES = 5,
+    TB = 32768, MSS = 1460, RTO0 = 200, RTO_MIN = 200, RTO_MAX = 8000, TRIES = 8, SYN_TRIES = 5,
     TW_MS = 2000, FW2_MS = 10000, TCP_TICK = 10, BACKLOG = 32,
     E_REFUSED = 1, E_TIMEDOUT = 2, E_RESET = 3
 };
@@ -88,6 +90,7 @@ static char lof[FRAME];         // a datagram going round inside (loopback)
 static char hold[FRAME];        // ARP's held datagrams are copied out of txf through here
 static char mac[6];
 static int my_ip, my_mask;
+static int my_gw, my_dns, my_mtu;       // the router's (NCMD_ROUTE), or ifconfig's; 0 none
 static int ip_id;
 static int n_rx, n_rxb, n_tx, n_txb, n_drop, n_lo, n_bad, n_noport, n_echo;
 static int n_tseg, n_trex, n_trst;
@@ -130,6 +133,7 @@ struct tcb {
     int sbase, txs, txn, rxs, rxn;
     int finq, finsent, finever, finseq, finrcvd;
     int rto, rtat, tries, twat;
+    int rtob, srtt8, rttv4, rtn, rtt0, rtseq;
     char *rx;
     char *tx;
 };
@@ -267,7 +271,7 @@ static void arp_in(char *a, int len) {
 static int ip_out(int proto, int dst, int plen) {
     char *h;
     char ff[6];
-    int len, k, src;
+    int len, k, src, hop;
     h = txf + 14;
     len = 20 + plen;
     src = src_for(dst);
@@ -293,8 +297,10 @@ static int ip_out(int proto, int dst, int plen) {
         card_send(txf, 14 + len);
         return plen;
     }
-    if ((dst ^ my_ip) & my_mask) return 0 - 1;        // off the subnet: no gateway yet
-    k = arp_find(dst);
+    // off the subnet: by the gateway, if there is one
+    hop = dst;
+    if ((dst ^ my_ip) & my_mask) { if (!my_gw) return 0 - 1; hop = my_gw; }
+    k = arp_find(hop);
     if (k >= 0 && arp_ok[k]) {
         eth_hdr(txf, arp_mac + k * 6, ET_IP);
         card_send(txf, 14 + len);
@@ -304,13 +310,13 @@ static int ip_out(int proto, int dst, int plen) {
     if (k < 0) {
         k = arp_next;
         arp_next = (arp_next + 1) % NARP;
-        arp_ip[k] = dst;
+        arp_ip[k] = hop;
         arp_ok[k] = 0;
     }
     if (!arp_pend[k] && !(arp_pend[k] = malloc(MTU))) return 0 - 1;
     memcpy(arp_pend[k], h, len);
     arp_plen[k] = len;
-    arp_send(1, dst, 0);
+    arp_send(1, hop, 0);
     return plen;
 }
 
@@ -438,6 +444,7 @@ static int sock_new(int kind) {
         c->tx = c->rx + TB;
         c->parent = 0 - 1;
         c->rto = RTO0;
+        c->rtob = RTO0;
         c->mss = MSS;
         c->backlog = 1;
         ++net_tcp;
@@ -464,6 +471,37 @@ static int tnow(int ms) {
 }
 // the retransmission timer, if it is not running
 static void tcp_arm(struct tcb *c) { if (!c->rtat) c->rtat = tnow(c->rto); }
+// the round trip (RFC 6298): one segment at a time is timed, from RTT0
+// until an ACK reaches RTSEQ, and never one sent again (Karn's rule).
+// SRTT8 is the smoothed time times 8, RTTV4 the variation times 4; the
+// timeout they give, RTOB, is what an ACK of new data sets RTO back to
+static void tcp_time(struct tcb *c, int end) {
+    if (c->rtt0) return;
+    c->rtt0 = tnow(0);
+    c->rtseq = end & ALL;
+}
+static void tcp_rtt(struct tcb *c, int ack) {
+    int r, d;
+    if (!c->rtt0 || sdiff(ack, c->rtseq) < 0) return;
+    r = __time() - c->rtt0;
+    c->rtt0 = 0;
+    if (r < 0) r = 0;
+    if (!c->rtn) {
+        c->srtt8 = r * 8;
+        c->rttv4 = r * 2;
+    } else {
+        d = r - c->srtt8 / 8;
+        c->srtt8 = c->srtt8 + d;
+        if (d < 0) d = 0 - d;
+        c->rttv4 = c->rttv4 + d - c->rttv4 / 4;
+    }
+    c->rtn = c->rtn + 1;
+    d = c->rttv4 > TCP_TICK ? c->rttv4 : TCP_TICK;
+    r = c->srtt8 / 8 + d;
+    if (r < RTO_MIN) r = RTO_MIN;
+    if (r > RTO_MAX) r = RTO_MAX;
+    c->rtob = r;
+}
 // the window offered: the receive ring's room
 static int tcp_win(struct tcb *c) {
     c->lastwnd = TB - c->rxn;
@@ -505,6 +543,7 @@ static void tcp_rst(int s) { tcp_send(s, F_RST | F_ACK, tcb[s]->nxt, 0, 0); }
 static int tcp_syn(int s) {
     struct tcb *c;
     c = tcb[s];
+    if (!c->tries) tcp_time(c, c->iss + 1);
     if (c->state == T_SYNSENT) return tcp_send(s, F_SYN, c->iss, 0, 0);
     return tcp_send(s, F_SYN | F_ACK, c->iss, 0, 0);
 }
@@ -567,6 +606,7 @@ static void tcp_output(int s, int force) {
         n = left;
         if (n > room) n = room;
         if (n > c->mss) n = c->mss;
+        if (c->nxt == c->hinxt) tcp_time(c, c->nxt + n);       // new bytes, not sent before
         tcp_send(s, F_ACK | F_PSH, c->nxt, off, n);
         c->nxt = (c->nxt + n) & ALL;
         if (sdiff(c->nxt, c->hinxt) > 0) c->hinxt = c->nxt;
@@ -594,6 +634,7 @@ static void tcp_rexmit(int s) {
     struct tcb *c;
     c = tcb[s];
     c->rtat = 0;
+    c->rtt0 = 0;                                            // Karn: nothing timed is sent again
     ++n_trex;
     c->tries = c->tries + 1;
     if (c->tries > (c->state <= T_SYNRCVD ? SYN_TRIES : TRIES)) {
@@ -718,7 +759,8 @@ static void tcp_synsent(int s, int src, int seq, int ack, int fl, int win, char 
     c->mss = tcp_mss(g, hl);
     c->state = T_EST;
     c->tries = 0;
-    c->rto = RTO0;
+    tcp_rtt(c, ack);
+    c->rto = c->rtob;
     c->rtat = 0;
     tcp_ack(s);
     tcp_output(s, 0);
@@ -760,7 +802,7 @@ static void tcp_in(int src, int dst, char *g, int n) {
     }
     if (fl & F_SYN) {
         // our SYN-ACK lost (the SYN again), or a SYN in a connection: an ACK says where we are
-        if (c->state == T_SYNRCVD && seq == ((c->rnxt - 1) & ALL)) tcp_syn(s);
+        if (c->state == T_SYNRCVD && seq == ((c->rnxt - 1) & ALL)) { c->rtt0 = 0; tcp_syn(s); }
         else tcp_ack(s);
         return;
     }
@@ -787,7 +829,8 @@ static void tcp_in(int src, int dst, char *g, int n) {
             }
             c->una = ack;
             if (sdiff(ack, c->nxt) > 0) c->nxt = ack;
-            c->rto = RTO0;
+            tcp_rtt(c, ack);
+            c->rto = c->rtob;
             c->rtat = 0;
             if (c->una != c->hinxt) tcp_arm(c);
             sched_netgen();
@@ -899,6 +942,22 @@ void net_init() {
     mac[0] = lo; mac[1] = lo >> 8; mac[2] = lo >> 16; mac[3] = lo >> 24; mac[4] = hi; mac[5] = hi >> 8;
     my_ip = *(int *)NET_IP & ALL;
     net_up = 1;
+    // the route: word LEN of {gateway, DNS, prefix bits, MTU}; 0 (or -1: a
+    // card that has no such command) when the switch has no router
+    my_gw = 0; my_dns = 0; my_mtu = 1500;
+    *(int *)NET_LEN = 0;
+    *(int *)NET_CMD = NCMD_ROUTE;
+    k = *(int *)NET_CMD;
+    if (k != 0 - 1 && k) {
+        my_gw = k & ALL;
+        *(int *)NET_LEN = 1;
+        *(int *)NET_CMD = NCMD_ROUTE;
+        my_dns = *(int *)NET_CMD & ALL;
+        *(int *)NET_LEN = 3;
+        *(int *)NET_CMD = NCMD_ROUTE;
+        k = *(int *)NET_CMD;
+        if (k >= 576 && k <= 1500) my_mtu = k;
+    }
     k = 0;
     while (k < 6) {
         m[k * 3] = hexc((mac[k] >> 4) & 15);
@@ -907,6 +966,7 @@ void net_init() {
         ++k;
     }
     klog("net0: c4net, MAC %s, %s/24 (the hypervisor's switch)\n", m, ip_str(my_ip, a));
+    if (my_gw) klog("net0: gateway and DNS %s (the switch's router)\n", ip_str(my_gw, a));
 }
 
 // ---- sockets (sys.c's syscalls) ----
@@ -1058,6 +1118,9 @@ int net_connect(int s, int ip, int port) {
         c->state = T_SYNSENT;
         c->tried = 1;
         c->rto = RTO0;
+        c->rtob = RTO0;
+        c->rtn = 0;
+        c->rtt0 = 0;
         c->tries = 0;
         if (tcp_syn(s) < 0) { c->state = T_CLOSED; c->tried = 0; net_unlock(); return 0 - 1; }
         tcp_arm(c);
@@ -1223,7 +1286,7 @@ int net_read(int s, char *buf, int len) {
 // (closed, finishing) -- and how many
 static char rname[40];
 int net_ctl(int op, int a, int b) {
-    int *o, v[21], k, n;
+    int *o, v[24], k, n;
     char *s;
     struct tcb *c;
     if (op == 3) {
@@ -1259,8 +1322,9 @@ int net_ctl(int op, int a, int b) {
         while (k < NSOCK) { if (s_kind[k]) ++n; ++k; }
         v[17] = n;
         v[18] = n_tseg; v[19] = n_trex; v[20] = n_trst;
+        v[21] = my_gw; v[22] = my_dns; v[23] = my_mtu;
         k = 0;
-        while (k < b && k < 21) { o[k] = v[k]; ++k; }
+        while (k < b && k < 24) { o[k] = v[k]; ++k; }
         return k;
     }
     if (op == 1) {
@@ -1270,6 +1334,14 @@ int net_ctl(int op, int a, int b) {
         my_mask = (ALL << (32 - b)) & ALL;
         k = 0;
         while (k < NARP) { arp_ok[k] = 0; arp_plen[k] = 0; arp_ip[k] = 0; ++k; }
+        net_unlock();
+        return 0;
+    }
+    if (op == 4) {
+        // the gateway A and DNS server B (ifconfig gw, dns)
+        klock_take(net_lk);
+        my_gw = a & ALL;
+        my_dns = b & ALL;
         net_unlock();
         return 0;
     }

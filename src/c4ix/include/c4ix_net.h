@@ -15,10 +15,11 @@ enum {
     NET_TIMEDOUT = -2, NET_NOWAIT = -1, NET_REFUSED = -4, NET_INPROGRESS = -5,
     // NETCTL 0's words: the card, its MAC's six bytes, address, mask, frames
     // and bytes in and out, dropped, round inside, malformed, to no port,
-    // sockets open, TCP segments sent, TCP timeouts, RSTs sent
+    // sockets open, TCP segments sent, TCP timeouts, RSTs sent; the
+    // gateway, the DNS server (0 none) and the MTU
     NI_UP = 0, NI_MAC = 1, NI_IP = 7, NI_MASK = 8, NI_RX = 9, NI_RXB = 10, NI_TX = 11, NI_TXB = 12,
     NI_DROP = 13, NI_LO = 14, NI_BAD = 15, NI_NOPORT = 16, NI_SOCKS = 17,
-    NI_TSEG = 18, NI_TREX = 19, NI_TRST = 20, NI_WORDS = 21,
+    NI_TSEG = 18, NI_TREX = 19, NI_TRST = 20, NI_GW = 21, NI_DNS = 22, NI_MTU = 23, NI_WORDS = 24,
     // NETCTL 3's words for each socket: kind, TCP state (TS_*), local port,
     // peer's address and port, bytes (datagrams) in, bytes to go, closing
     NS_KIND = 0, NS_STATE = 1, NS_PORT = 2, NS_RIP = 3, NS_RPORT = 4, NS_IN = 5, NS_OUT = 6,
@@ -55,6 +56,8 @@ static int urecvfrom(int fd, char *buf, int len, int *ip, int *port, int deadlin
 }
 static int unetinfo(int *v) { return nsys(SYS_NETCTL, 0, (int)v, NI_WORDS); }
 static int unetset(int ip, int bits) { return nsys(SYS_NETCTL, 1, ip, bits); }
+// the gateway and the DNS server (0: none)
+static int unetroute(int gw, int dns) { return nsys(SYS_NETCTL, 4, gw, dns); }
 // the sockets, NS_WORDS each, into V (N words): how many
 static int unetsocks(int *v, int n) { return nsys(SYS_NETCTL, 3, (int)v, n); }
 
@@ -153,13 +156,81 @@ static int uparseip(char *s, int *bits) {
     if (*s) return 0;
     return a & NET_ALL;
 }
-// HOST's address: a dotted one, localhost, or a machine's name on the
-// hypervisor's switch (its name, vmN, or control: the switch knows them); 0 none
+// DNS's name at R[K] (N bytes) passed over: where what follows it is, -1 none
+static int udns_skip(char *r, int n, int k) {
+    int l;
+    while (k < n) {
+        l = r[k] & 255;
+        if (l == 0) return k + 1;
+        if ((l & 192) == 192) return k + 2;
+        k = k + 1 + l;
+    }
+    return 0 - 1;
+}
+// DNS: NAME's first A record (past any CNAMEs the answer has), asked of
+// SERVER's port 53, two tries of 1.5 s; 0 none
+static int udnsq(char *name, int server) {
+    char q[300], r[512];
+    char *p;
+    int fd, k, lab, n, id, tries, until, ip, port, an, i, type, rdlen, a;
+    if (!server || !*name) return 0;
+    id = (__time() * 7919 + 17) & 65535;
+    q[0] = id >> 8; q[1] = id; q[2] = 1; q[3] = 0; q[4] = 0; q[5] = 1;     // recursion wanted; a question
+    k = 6;
+    while (k < 12) { q[k] = 0; ++k; }
+    p = name;
+    while (*p) {
+        lab = k; ++k; n = 0;
+        while (*p && *p != '.') { if (k > 280) return 0; q[k] = *p; ++k; ++p; ++n; }
+        if (n == 0 || n > 63) return 0;
+        q[lab] = n;
+        if (*p == '.') ++p;
+    }
+    q[k] = 0; q[k + 1] = 0; q[k + 2] = 1; q[k + 3] = 0; q[k + 4] = 1;     // type A, class IN
+    k = k + 5;
+    if ((fd = usocket(SOCK_UDP)) < 0) return 0;
+    if (ubind(fd, 0) < 0) { uclose(fd); return 0; }
+    a = 0;
+    tries = 0;
+    while (tries < 2 && !a) {
+        if (usendto(fd, q, k, server, 53) < 0) break;
+        until = __time() + 1500;
+        while (!a) {
+            n = urecvfrom(fd, r, 512, &ip, &port, until);
+            if (n < 0) break;
+            if (n < 12 || ip != server || port != 53 || (((r[0] & 255) << 8) | (r[1] & 255)) != id || !(r[2] & 128)) continue;
+            if (r[3] & 15) { tries = 2; break; }                       // no such name, or the server failed
+            if ((i = udns_skip(r, n, 12)) < 0) break;
+            i = i + 4;
+            an = ((r[6] & 255) << 8) | (r[7] & 255);
+            while (an > 0 && i < n) {
+                if ((i = udns_skip(r, n, i)) < 0 || i + 10 > n) break;
+                type = ((r[i] & 255) << 8) | (r[i + 1] & 255);
+                rdlen = ((r[i + 8] & 255) << 8) | (r[i + 9] & 255);
+                if (type == 1 && rdlen == 4 && i + 14 <= n) {
+                    a = ((r[i + 10] & 255) << 24) | ((r[i + 11] & 255) << 16) | ((r[i + 12] & 255) << 8) | (r[i + 13] & 255);
+                    break;
+                }
+                i = i + 10 + rdlen;
+                --an;
+            }
+            break;
+        }
+        ++tries;
+    }
+    uclose(fd);
+    return a & NET_ALL;
+}
+// HOST's address: a dotted one, localhost, a machine's name on the
+// hypervisor's switch (its name, vmN, or control: the switch knows them),
+// or DNS's, asked of the server the switch's router names; 0 none
 static int uresolve(char *s) {
-    int a;
+    int a, v[NI_WORDS];
     if ((a = uparseip(s, 0))) return a;
     if (!ustrcmp(s, "localhost")) return 2130706433;
-    return nsys(SYS_NETCTL, 2, (int)s, 0) & NET_ALL;
+    if ((a = nsys(SYS_NETCTL, 2, (int)s, 0) & NET_ALL)) return a;
+    if (nsys(SYS_NETCTL, 0, (int)v, NI_WORDS) < NI_WORDS || !v[NI_DNS]) return 0;
+    return udnsq(s, v[NI_DNS]);
 }
 // A as "a.b.c.d" into OUT (16 bytes)
 static char *uipstr(int a, char *out) {

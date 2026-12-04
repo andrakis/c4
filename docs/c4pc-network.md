@@ -64,7 +64,7 @@ a port (INFO's bit `C4I_NET`, 0x1000000):
 | 0x58c IP | r | the address the switch suggests (10.4.0.N+1 for VM N), 0 none |
 | 0x590 ADDR | w | physical address for the next command |
 | 0x594 LEN | w | its length |
-| 0x598 CMD | w | 1 send LEN bytes at ADDR; 2 the next frame received into ADDR (LEN at most); 3 an address for the name at ADDR; r: the result (bytes, or the address; -1) |
+| 0x598 CMD | w | 1 send LEN bytes at ADDR; 2 the next frame received into ADDR (LEN at most); 3 an address for the name at ADDR; 4 the route (N4): word LEN of {gateway, DNS server, prefix bits, MTU}, 0 with no router; r: the result (bytes, or the address; -1) |
 | 0x59c RXQ | r | frames waiting |
 
 A frame is copied on each command, as a disk's sectors are. Rings shared
@@ -178,7 +178,8 @@ milestone N2.
   VMware and VirtualBox all offer it; virtio-net after), and the switch
   gets an uplink port: NAT for the guests (simplest for the user: no
   addresses to hand out on the LAN) or a bridge; a DHCP client for VM 0, a
-  DNS resolver; packet dumps (`vm netdump`, pcap).
+  DNS resolver; packet dumps (`vm netdump`, pcap). **Built (2026-12-04):
+  NAT, below**; the bridge, virtio-net and `vm netdump` not yet.
 - **N5**: the C4IX socket API in libc as BSD's (`socket`, `sendto`, ...),
   so ports that want networking (jor1k's, games' multiplayer) compile.
 
@@ -529,6 +530,150 @@ resend.
 - On loopback, hload's threads and httpd share VM 0's processors, so
   `-t 4` is slower than `-t 1` there (751 against 933 with `-k`).
 
+## N4: the outside network (2026-12-04)
+
+The machines reach the PC's network, and through it the internet, the way
+QEMU's user-mode network gives a guest the host's: **a router below every
+machine, in c4pc's C**, with one address outside and NAT for all of them.
+Nothing in the PC's VM settings changes: VirtualBox's NAT or bridged
+adapter, VMware's NAT or bridged, QEMU's `-nic user` -- all see one card
+with one MAC asking DHCP for one address.
+
+```
+ machines     VM 0 10.4.0.1   a 10.4.0.2   b 10.4.0.3 ...   (gateway and DNS: 10.4.0.254)
+              ---------------- the switch (net.c) -----------------
+ router       10.4.0.254, 52:54:00:c4:00:fe: ARP, ping, DNS on 53 (nat.c)
+              NAT: TCP, UDP, ICMP echo -> the outside address, ports 40000-59999
+ the PC       e1000 (pc/e1000.c): DHCP's address, e.g. 10.0.2.15 under QEMU
+```
+
+**The card** (`src/c4pc/pc/e1000.c`). Intel's e1000 family, which QEMU,
+VirtualBox and VMware all offer: 8086:100E (82540EM, QEMU's and
+VirtualBox's default), 100F (82545EM, VMware's), 1004, 100C, 1015, 1026 and
+10D3 (82574L, QEMU's and VMware's `e1000e`). Polled, as the sound cards are,
+with no interrupt: legacy descriptors, 128 receive buffers of 2048 bytes
+and 64 to send; CPU 0 looks after each slice of the machines' run, in VM
+0's naps and in par.c's. The console says what it found:
+
+```
+c4pc: net: e1000 8086:100e, 52:54:00:12:34:56, link up
+c4pc: net: DHCP: 10.0.2.15/24 via 10.0.2.2, DNS 10.0.2.3, MTU 1500, lease 86400 s
+```
+
+`--no-nic` leaves the card alone; `--nic-ip A.B.C.D/N,GW,DNS` sets the
+address instead of asking DHCP (a bridged adapter on a LAN with no DHCP).
+
+**The router** (`src/c4pc/nat.c`, portable C: a send hook and frames given
+to it, so c4pc-host could have one over a TAP device later). On the switch
+it is one more port. It answers ARP and ping for 10.4.0.254 and takes the
+frames sent to its MAC:
+- **NAT** for TCP, UDP and ICMP echo: 1024 flows, each an outside port of
+  40000-59999 (an echo's id), the addresses and ports rewritten and the
+  checksums mended (RFC 1624's sums), TTL less one. A TCP flow begins only
+  with a SYN; it is dropped 2 hours after the last segment once
+  established, 75 s while opening, 120 s after a FIN and 10 s after a RST;
+  UDP after 60 s, ICMP after 30 s. A full table drops the flow longest
+  unused.
+- **The MSS** of a SYN, either way, is cut to the outside MTU less 40.
+- **DNS**: UDP to 10.4.0.254:53 goes on to the lease's DNS server (the
+  answer back from 10.4.0.254), so a machine's resolver needs no outside
+  address.
+- **Forwards**: `vm forward tcp 8080 b:80` (HV command FORWARD) gives the
+  outside address's port 8080 to b's port 80 -- b's httpd from the LAN, or
+  through QEMU's `hostfwd` from the host. 32 of them; not in 40000-59999.
+- **Outside**: ARP (8 neighbours, a frame held for each while it asks),
+  the DHCP client (DISCOVER, REQUEST, renewed at T1, its message on the
+  console), nothing else answered but ping.
+- Dropped, and counted: fragments, TTL 1, IP options... `vm forward` lists
+  the counts:
+
+  ```
+  nic 10.0.2.15/24 gw 10.0.2.2 dns 10.0.2.3 mtu 1500 lease 86400
+  nat flows 106 out 886 in 753 drops lease 0 frag 0 ttl 0 noflow 0 proto 0 arp 0 icmperr 0 evicted 0
+  forward tcp 8080 10.4.0.3:80
+  ```
+
+  (`out`, `in`: frames each way; `noflow`: in with no flow, or a TCP
+  segment other than a SYN with none; `proto`: IP options, another
+  protocol, an ICMP message other than echo; `evicted`: flows the full
+  table dropped.) The router's lock comes before the switch's, never the other
+  way: the switch hands a frame to the router after letting its own go.
+
+**The machines** learn the route from the card: command 4 (`C_ROUTE`) gives
+the gateway, DNS server, prefix and MTU, 0 when there is no router (no
+e1000, `--no-nic`, c4pc-host, libjs -- whose card answers -1 to any command
+it does not know, which reads the same). C4IX's net.c sends what is not on
+10.4.0.0/24 to the gateway's MAC (it was dropped, "no route"), and
+`ifconfig` shows it:
+
+```
+net0: gateway and DNS 10.4.0.254 (the switch's router)
+        gateway 10.4.0.254  dns 10.4.0.254
+```
+
+`ifconfig gw A [dns B]` sets them by hand (NETCTL op 4; 0.0.0.0 none).
+NETCTL op 0's words grow to 24: `NI_GW`, `NI_DNS`, `NI_MTU`.
+
+**Names**: `uresolve` (c4ix_net.h) tries a dotted address, `localhost`, the
+switch's names, then DNS: an A query over UDP to the DNS server, two tries
+of 1.5 s, the answer's first A record. ping, nc and hload take outside
+names with it, and `nslookup NAME [SERVER]` is new:
+
+```
+$ nslookup github.com
+Server:  10.4.0.254
+Name:    github.com
+Address: 4.237.22.38
+```
+
+**TCP over longer paths** (`src/c4ix/net.c`). The retransmission timer was
+a fixed 200 ms doubling to 2 s -- far above a switch's milliseconds, too
+short for some outside paths. It now follows the round trip, as RFC 6298
+has it: one segment at a time is timed, never one sent again (Karn's
+rule); SRTT and RTTVAR smoothed by 1/8 and 1/4; RTO = SRTT + 4 RTTVAR, at
+least 200 ms (and RTO0, 200 ms, until the first sample), doubling to
+8 s. Each way's ring is 32 KB, up from 8 KB, the window a 16-bit field
+still holds; a connection's two rings and its block are 65 KB of the
+kernel's heap, made at a socket's first use and kept with its slot (64 of
+them: 4 MB at most).
+
+**The test**: `make test-c4pc-outside` (`src/c4pc/test-c4pc-outside.sh`),
+QEMU with KVM and `-nic user`: the lease; VM 0 and a guest b ping the
+host, look up localhost through the router (and github.com, when the host
+can), copy a file from a server on the host (VM 0's crc32 against the
+host's; b's printed lines against the file) and run hload, 50 requests 4
+at once; `vm forward tcp 8080 b:80` with b's httpd, and curl on the host at
+QEMU's forward to the PC's 8080 gets b's page, then nothing once `vm
+forward -d` takes it away. Then the e1000e and 82545EM cards, VM 0 alone:
+the lease, ping and the file. test-c4pc-net and test-c4pc-hostnet pass
+unchanged (QEMU gives those an e1000 too, so the router is there).
+
+**Measured** (QEMU KVM on helios, VM 0 to a python server on the host
+through slirp):
+
+| | before N4d | after |
+|---|---|---|
+| a 1 MB file, 5 times | 500 ms each (2050 KB/s) | 403 ms (2540 KB/s) |
+| 4 KB, 200 requests, 4 at once | 128.5 ms each | 131.1 ms |
+| 60 connections at once (loopback, libjs, 64 MB): the kernel's memory | 3.1 MB | 6.2 MB |
+
+Each connection to the host costs about 200 ms under QEMU's `-nic user`:
+slirp answers the first SYN only when the second comes. Its connect to
+the host finishes, but nothing wakes QEMU's main loop to see it (the PC's
+card makes no interrupts, the vCPUs no exits), so the answer waits for
+the SYN sent again at RTO0. That is the small requests' 130 ms, and 200 of
+the 1 MB file's 400. VirtualBox's and VMware's NAT and a bridged card are
+not slirp; a run under them is still to come.
+
+**Still to do**
+- The bridge (each machine its own MAC on the LAN and its own lease),
+  virtio-net, IPv6, fragments (sent or reassembled), TCP's congestion
+  window and holding segments out of order (a loss is go-back-N), ICMP
+  errors carried back through NAT, `vm netdump`.
+- Machines' Network tab could show the router's lines (they are INFO's
+  for VM 0).
+- N5: BSD sockets in libc; Busybox's network applets after.
+
 ## Trying it (the ISO)
 
 *(the ISO's path, md5 and time are in the report; the steps:)*
@@ -577,3 +722,13 @@ resend.
    in `vm log`), and `httpd -d -q /` on the control with
    `hload ... http://localhost/...` is loopback. Machines' Load shows the
    processors as it runs.
+8. The outside (N4): give the VM a network adapter (NAT is simplest;
+   bridged works where the LAN has DHCP). The console shows
+   `c4pc: net: DHCP: ...` once it has an address. In the control's
+   Terminal: `ifconfig` (gateway 10.4.0.254), `nslookup github.com`,
+   `ping -c 3 1.1.1.1`, and `echo GET / HTTP/1.0 | nc example.com 80`.
+   `vm send a nslookup example.com` does the same from a guest.
+9. Serving outside: `vm send b httpd -d /`, then `vm forward tcp 8080 b:80`.
+   With a bridged adapter, a browser on the LAN at the PC's address (the
+   `c4pc: net: DHCP:` line), port 8080, gets b's page; with NAT, the VM's
+   own port forwarding to its 8080 first. `vm forward` lists it.

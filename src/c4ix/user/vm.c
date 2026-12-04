@@ -27,6 +27,12 @@
 //                                      Ctrl+Alt+Home, or `detach` in it, back
 //   vm detach                          the same as `detach`
 //   vm send ID TEXT...                 TEXT and a newline typed at ID's console
+//   vm forward                         the PC's own network card and its router:
+//                                      address, flows, drops, the forwards
+//   vm forward tcp|udp PORT ID:PORT2   the PC's outside address's PORT to
+//                                      machine ID's PORT2 (0 the control
+//                                      machine); PORT not one of 40000-59999
+//   vm forward -d tcp|udp PORT         that forward taken away
 //   vm mkdisk FILE MB                  a disk image of MB, all of its blocks
 //                                      written (a guest's disk must have them)
 //   vm create NAME MB DISK_MB [SYSTEM|ISO] [cpus=N] [swap=MB] [autostart]
@@ -68,7 +74,8 @@
 enum { R_ID = 0x560, R_A0 = 0x564, R_A1 = 0x568, R_A2 = 0x56c, R_A3 = 0x570, R_CMD = 0x574, R_RES = 0x578, R_COUNT = 0x57c };
 enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_ATTACH = 7, C_DETACH = 8,
        C_STATE = 9, C_INFO = 10, C_DELETE = 11, C_DISK = 12, C_ATTACHED = 13, C_CDROM = 14, C_SEND = 15,
-       C_LOG = 17, C_PAUSE = 18, C_RESUME = 19, C_SWAP = 20, C_PLACE = 22 };
+       C_LOG = 17, C_PAUSE = 18, C_RESUME = 19, C_SWAP = 20, C_PLACE = 22,
+       C_FORWARD = 23 };
 enum { S_RUN = 2, S_PAUSE = 4 };
 enum { DISK_COUNT = 0x188, N_SYS = 4, N_IMG = 5, LOGW = 32768 };
 enum { SYS_SYNC = 252, SYS_FMAP = 257, C4I_MMU = 0x80000, C4I_HV = 0x400000, CHUNK = 1048576, ARGW = 256 };
@@ -539,9 +546,59 @@ static int usage() {
     ufprintf(STDERR, "usage: vm [new NAME KERNEL BOOT.tar MB [ARGS...] | disk ID IMAGE | cdrom ID ISO |\n");
     ufprintf(STDERR, "          start ID | stop ID [-f] | pause ID | resume ID | attach ID | detach | delete NAME [-y] |\n");
     ufprintf(STDERR, "          info ID | send ID TEXT | place ID PROCESSOR | place auto|off |\n");
+    ufprintf(STDERR, "          forward [tcp|udp PORT ID:PORT2] | forward -d tcp|udp PORT |\n");
     ufprintf(STDERR, "          mkdisk FILE MB | create NAME MB DISK_MB [c4ix|c4ix-text|c4ke|c4dos|ISO] [cpus=N] [swap=MB] [autostart] |\n");
     ufprintf(STDERR, "          images | mkswap NAME MB | up NAME | autostart | log]\n");
     return 2;
+}
+
+// vm forward: the router's lines of the control machine's INFO ("nic",
+// "nat", "forward"); or a forward made (tcp|udp PORT ID:PORT2) or taken
+// away (-d tcp|udp PORT)
+static char fwd_buf[3072];
+static int forward(int argc, char **argv) {
+    char *p, *q;
+    int del, proto, id, port, k, c;
+    if (argc == 2) {
+        if (hv(C_INFO, 0, (int)fwd_buf, sizeof fwd_buf, 0) < 0) return 1;
+        p = fwd_buf;
+        k = 0;
+        while (*p) {
+            q = p;
+            while (*q && *q != 10) ++q;
+            if (!ustrncmp(p, "nic ", 4) || !ustrncmp(p, "nat ", 4) || !ustrncmp(p, "forward ", 8)) {
+                c = *q; *q = 0; uprintf("%s\n", p); *q = c;
+                k = 1;
+            }
+            p = *q ? q + 1 : q;
+        }
+        if (!k) uprintf("vm: the PC has no network card of its own (or c4pc --no-nic): no router\n");
+        return 0;
+    }
+    del = !ustrcmp(argv[2], "-d");
+    k = del ? 3 : 2;
+    if (argc != 5) return usage();                          // -d tcp PORT, or tcp PORT ID:PORT2
+    proto = !ustrcmp(argv[k], "tcp") ? 6 : !ustrcmp(argv[k], "udp") ? 17 : 0;
+    port = uatoi(argv[k + 1]);
+    if (!proto || port <= 0 || port > 65535) return usage();
+    if (del) {
+        if (hv(C_FORWARD, proto + 256, port, 0, 0) < 0) { ufprintf(STDERR, "vm: no forward of %s %d\n", argv[k], port); return 1; }
+        uprintf("vm: %s %d no longer forwarded\n", argv[k], port);
+        return 0;
+    }
+    p = argv[k + 2];
+    q = p;
+    while (*q && *q != ':') ++q;
+    if (*q != ':' || q == p || !q[1]) return usage();
+    *q = 0;
+    id = find(p);
+    if (id < 0) { ufprintf(STDERR, "vm: no machine %s\n", p); return 1; }
+    if (hv(C_FORWARD, proto, port, id, uatoi(q + 1)) < 0) {
+        ufprintf(STDERR, "vm: forward %s %d: no -- no router (the PC's own card), a port the router uses (40000-59999), already forwarded, or no room\n", argv[k], port);
+        return 1;
+    }
+    uprintf("vm: %s %d forwarded to %s (10.4.0.%d) port %d\n", argv[k], port, p, id + 1, uatoi(q + 1));
+    return 0;
 }
 
 int main(int argc, char **argv) {
@@ -598,6 +655,7 @@ int main(int argc, char **argv) {
         uprintf("vm %d: %s, %s MB (vm start %d)\n", id, argv[2], argv[5], id);
         return 0;
     }
+    if (!ustrcmp(cmd, "forward")) return forward(argc, argv);
     if (argc < 3) return usage();
     if (!ustrcmp(cmd, "place") && argc == 3 && (!ustrcmp(argv[2], "auto") || !ustrcmp(argv[2], "off"))) {
         hv(C_PLACE, 0, argv[2][0] == 'a', 0, 0);

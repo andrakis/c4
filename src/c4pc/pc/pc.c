@@ -315,7 +315,41 @@ static volatile int kbd_to_gui;
 static volatile int want_reboot, vt_text, vt_back;
 static volatile int show_fps;
 static int hv;                          /* --hv: VM 0 of the hypervisor (hv.c) */
-static int hv_loud;                     /* the hypervisor's messages on the screen too (its guests shutting down) */
+static int hv_loud;
+/* the PC's own network card (e1000.c) and the router behind it (nat.c, N4):
+ * --no-nic leaves it alone; --nic-ip A.B.C.D/N,GW,DNS gives the address
+ * DHCP would */
+static int no_nic, nic_bits;
+static u32 nic_ip, nic_gw, nic_dns;
+static const char *ip_scan(const char *p, u32 *ip) {
+  u32 v = 0;
+  for (int k = 0; k < 4; k++) {
+    u32 d = 0;
+    if (*p < '0' || *p > '9') return 0;
+    while (*p >= '0' && *p <= '9') d = d * 10 + (u32)(*p++ - '0');
+    v = v << 8 | (d & 255);
+    if (k < 3) { if (*p != '.') return 0; p++; }
+  }
+  *ip = v;
+  return p;
+}
+static void nic_parse(const char *s) {
+  u32 ip, gw = 0, dns = 0; int nb = 24;
+  if (!(s = ip_scan(s, &ip))) return;
+  if (*s == '/') { nb = 0; s++; while (*s >= '0' && *s <= '9') nb = nb * 10 + (*s++ - '0'); }
+  if (*s == ',') { if (!(s = ip_scan(s + 1, &gw))) return; }
+  if (*s == ',') { if (!ip_scan(s + 1, &dns)) return; }
+  nic_ip = ip; nic_bits = nb; nic_gw = gw; nic_dns = dns;
+}
+static void nic_out(const u8 *f, u32 len) { e1000_send(f, len); }
+/* what the card has brought, to the router; its timers, a millisecond apart */
+static void nic_poll(void) {
+  static i64 t;
+  if (!router_on) return;
+  e1000_poll(router_outside);
+  i64 n = plat_now_ms();
+  if (n != t) { t = n; router_tick(n); }
+}                     /* the hypervisor's messages on the screen too (its guests shutting down) */
 static volatile int hv_detach;          /* Ctrl+Alt+Home: the screen VM 0's again */
 void hv_init(machine *m, double mhz, int mmu_on, int w, int h);
 int hv_run(void);
@@ -676,6 +710,8 @@ void pc_main(u32 magic, struct mb_info *mb) {
     else if (!strcmp(args[a], "--no-store")) store = 0;
     else if (!strcmp(args[a], "--no-cdrom")) cdrom = 0;      /* the CD drives left be (cdrom.c): a session libjs can match */
     else if (!strcmp(args[a], "--hv")) hv = 1;                  /* the hypervisor: this machine VM 0 (hv.c) */
+    else if (!strcmp(args[a], "--no-nic")) no_nic = 1;          /* the PC's network card left alone (e1000.c) */
+    else if (!strcmp(args[a], "--nic-ip") && a + 1 < nargs) nic_parse(args[++a]);   /* A.B.C.D/N,GW,DNS: not DHCP's */
     else if (!strcmp(args[a], "--no-vmware")) vmware = 0;    /* VMware's backdoor left be (vmware.c) */
     else if (!strcmp(args[a], "--vmware-lb")) vmware = 2;    /* ... its messages 4 bytes at a time, no high-bandwidth port */
     else if (!strcmp(args[a], "--no-acpi")) acpi = 0;        /* ACPI left be (acpi.c): off by the fixed ports, no power button */
@@ -917,6 +953,18 @@ void pc_main(u32 magic, struct mb_info *mb) {
       con_puts("; "); con_puts(es137x_why); con_puts("\n");
     }
   }
+  /* the PC's own network card (e1000.c) behind the router (nat.c): the
+   * hypervisor's machines' way out (docs/c4pc-network.md, N4) */
+  if (hv && !no_nic) {
+    const char *how = e1000_init();
+    if (how) {
+      con_puts("c4pc: net: "); con_puts(how); con_puts("\n");
+      hw_str("nic "); hw_str(how); hw_str("\n");
+      router_log = con_puts;
+      router_start(e1000_mac, nic_out, nic_ip, nic_bits, nic_gw, nic_dns);
+      par_poll_fn = nic_poll;
+    } else { con_puts("c4pc: no network card of its own: "); con_puts(e1000_why); con_puts("\n"); }
+  }
   /* the processors: the PC's others started (ap.c), each the machine's
    * CPU on a processor of its own (par.c); with none, the machine's CPUs
    * take turns on this one (smp.c) */
@@ -1042,6 +1090,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
     i64 slice = paced ? (i64)m->cycles_per_ms * 4 : 20000000;
     int r = machine_run(m, left < slice ? left : slice);
     if (m->snd) audio();
+    nic_poll();
     if (m->gui) { display_tick(hv ? hv_shown(m) : m); if (m->snd) audio(); }
     if (hv) { if (hv_detach) { hv_detach = 0; hv_attach(0); } hv_run(); }
     /* -s at the keyboard: every 10 s, on COM1 alone, how the PC kept up */
@@ -1092,6 +1141,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
         if (until > now + 100) until = now + 100;
         while (plat_now_ms() < until && inq_head == inq_tail && scq_head == scq_tail && !mouse_pending() && !net_waiting(m)) {
           if (m->snd) audio();
+          nic_poll();
           /* the hypervisor's guests run while VM 0 naps; their screen is kept */
           if (hv) { int ran = hv_run(); if (m->gui) display_tick(hv_shown(m)); if (hv_detach) { hv_detach = 0; hv_attach(0); } if (ran) continue; }
           idle0(m);
@@ -1106,6 +1156,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
         i64 until = plat_now_ms() + (ahead < 100 ? ahead : 100);
         while (plat_now_ms() < until && inq_head == inq_tail && scq_head == scq_tail && !mouse_pending() && !net_waiting(m)) {
           if (m->snd) audio();
+          nic_poll();
           idle0(m);
         }
         /* input during a nap: the guest wakes now, and its clock gets only

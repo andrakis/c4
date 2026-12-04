@@ -35,7 +35,8 @@ enum { HV_MAX = 8 };
 enum { R_ID = 0x560, R_A0 = 0x564, R_A1 = 0x568, R_A2 = 0x56c, R_A3 = 0x570, R_CMD = 0x574, R_RES = 0x578, R_COUNT = 0x57c };
 enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_ATTACH = 7, C_DETACH = 8,
        C_STATE = 9, C_INFO = 10, C_DELETE = 11, C_DISK = 12, C_ATTACHED = 13, C_CDROM = 14, C_SEND = 15,
-       C_THUMB = 16, C_LOG = 17, C_PAUSE = 18, C_RESUME = 19, C_SWAP = 20, C_HOST = 21, C_PLACE = 22 };
+       C_THUMB = 16, C_LOG = 17, C_PAUSE = 18, C_RESUME = 19, C_SWAP = 20, C_HOST = 21, C_PLACE = 22,
+       C_FORWARD = 23 };
 enum { S_FREE, S_MADE, S_RUN, S_HALT, S_PAUSE };
 static const char *STATE_NAME[] = { "free", "made", "running", "halted", "paused" };
 
@@ -497,7 +498,7 @@ static int hv_key_(int c) {
 static i32 info(int id, u32 addr, u32 len) {
   if (id < 0 || id >= HV_MAX) return -1;
   vm *v = &vms[id];
-  char b[2048]; int n = 0;
+  char b[3072]; int n = 0;
 #define PUT(s) do { const char *q_ = (s); while (*q_ && n < (int)sizeof b - 1) b[n++] = *q_++; } while (0)
 #define NUM(x) do { char t_[24]; int k_ = 0; uint64_t x_ = (uint64_t)(x); do t_[k_++] = (char)('0' + x_ % 10); while (x_ /= 10); while (k_ && n < (int)sizeof b - 1) b[n++] = t_[--k_]; } while (0)
   PUT("id "); NUM(id); PUT("\nname "); PUT(id ? v->name : "control"); PUT("\nstate "); PUT(id ? STATE_NAME[v->state] : "running");
@@ -551,6 +552,9 @@ static i32 info(int id, u32 addr, u32 len) {
       }
     } }
   PUT("\nattached "); PUT(attached == id ? "yes" : "no"); PUT("\n");
+  /* the router's (nat.c), last, so a short buffer loses only them: "nic",
+   * "nat" (flows, frames, drops) and a "forward" line each */
+  if (!id) { static char rb[1600]; if (router_info(rb, sizeof rb) > 0) PUT(rb); }
 #undef PUT
 #undef NUM
   b[n] = 0;
@@ -646,6 +650,21 @@ static i32 command(machine *m, i32 c) {
         return 0;
       }
       return hv_move(a[0], a[1]);
+    /* a port of the PC's outside address to machine A2's port A3 (the
+     * router, nat.c): A0 the protocol (6 TCP, 17 UDP), +256 to take the
+     * forward of A1 away; A1 the outside port, not one of 40000-59999 */
+    case C_FORWARD: {
+      int del = a[0] >> 8 & 1, proto = a[0] & 255;
+      if (a[2] < 0 || a[2] >= HV_MAX) return -1;
+      int r = router_forward(proto, a[1], 0x0a040001u + (u32)a[2], a[3], del);
+      if (!r) {
+        hv_out("c4pc: hv: "); hv_out(del ? "no forward of " : "forward ");
+        hv_out(proto == 6 ? "tcp " : "udp "); outn(a[1]);
+        if (!del) { hv_out(" to vm"); outn(a[2]); hv_out(":"); outn(a[3]); }
+        hv_out("\n");
+      }
+      return r;
+    }
     case C_STATE: return a[0] >= 0 && a[0] < HV_MAX ? (a[0] ? vms[a[0]].state : S_RUN) : -1;
     case C_INFO: return info(a[0], (u32)a[1], (u32)a[2]);
     /* a running guest's screen scaled to A2 x A3, a word a pixel at A1 in

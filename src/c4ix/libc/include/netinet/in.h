@@ -21,7 +21,7 @@ struct sockaddr_in {
 enum { IPPROTO_IP = 0, IPPROTO_ICMP = 1, IPPROTO_TCP = 6, IPPROTO_UDP = 17,
        IPPROTO_IPV6 = 41, IPPROTO_RAW = 255 };
 // IPPROTO_IP's options: kept and read back, no effect
-enum { IP_TOS = 1, IP_TTL = 2 };
+enum { IP_TOS = 1, IP_TTL = 2, IP_MULTICAST_IF = 32, IP_MULTICAST_TTL = 33 };
 #define INADDR_ANY       ((in_addr_t)0x00000000)
 #define INADDR_BROADCAST ((in_addr_t)0xffffffff)
 #define INADDR_NONE      ((in_addr_t)0xffffffff)

@@ -482,6 +482,19 @@ static void icmp() {
     got = recv(s, r, 128, 0);
     printf("reply: %d bytes, IPv4 %d, protocol %d, type %d, ident %d, seq %d\n", got, (r[0] & 255) == 69, r[9],
            r[20], ((r[24] & 255) << 8) | (r[25] & 255), r[27]);
+    // moved as Busybox's ping moves it (xmove_fd: dup2, then close), it
+    // is still raw: a socket's options go with the descriptor
+    k = dup2(s, 30);
+    close(s);
+    m[7] = 3;
+    said("ICMP SOCK_RAW echo after dup2", sendto(k, m, 64, 0, (struct sockaddr *)&a, sizeof(struct sockaddr_in)));
+    got = recv(k, r, 128, 0);
+    printf("reply: %d bytes, IPv4 %d, seq %d\n", got, (r[0] & 255) == 69, r[27]);
+    s = fcntl(k, F_DUPFD, 31);
+    close(k);
+    n = sizeof(int);
+    getsockopt(s, SOL_SOCKET, SO_TYPE, &got, &n);
+    printf("F_DUPFD of it: SOCK_RAW %d\n", got == SOCK_RAW);
     close(s);
 }
 

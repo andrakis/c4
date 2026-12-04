@@ -64,6 +64,17 @@ static void fresh(int fd, int bits) {
     o_rcvbuf[fd] = K_RING; o_sndbuf[fd] = K_RING; o_linger[fd] = 0 - 1; o_ttl[fd] = 64; o_tos[fd] = 0;
 }
 
+// TO is a copy of FROM (dup, dup2, F_DUPFD): its options are FROM's.
+// Busybox's ping moves its raw socket to fd 0 so (xmove_fd), and fd 0
+// was a SOCK_DGRAM one to libc.
+void __libc_net_dup(int from, int to) {
+    if (from < 0 || from >= NFD || to < 0 || to >= NFD) return;
+    o_bits[to] = o_bits[from]; o_flag[to] = o_flag[from];
+    o_rcvto[to] = o_rcvto[from]; o_sndto[to] = o_sndto[from];
+    o_rcvbuf[to] = o_rcvbuf[from]; o_sndbuf[to] = o_sndbuf[from];
+    o_linger[to] = o_linger[from]; o_ttl[to] = o_ttl[from]; o_tos[to] = o_tos[from];
+}
+
 // FD's kind (KK_*); -1 with EBADF not open, ENOTSOCK not a socket
 static int kind_of(int fd) {
     int k;
@@ -616,12 +627,14 @@ int fcntl(int fd, int cmd, ...) {
     if (cmd == F_DUPFD_CLOEXEC) {
         if ((r = __c4ix_sys(KS_FCNTL, fd, F_DUPFD, arg)) < 0) return fail(__c4ix_sys(KS_FCNTL, fd, 3, 0) < 0 ? EBADF : EMFILE);
         __c4ix_sys(KS_FCNTL, r, F_SETFD, 1);
+        __libc_net_dup(fd, r);
         return r;
     }
     if (cmd < F_DUPFD || cmd > F_SETFL) return fail(EINVAL);
     if (cmd == F_DUPFD && (arg < 0 || arg >= NFD)) return fail(EINVAL);
     if ((r = __c4ix_sys(KS_FCNTL, fd, cmd, arg)) < 0)
         return fail(__c4ix_sys(KS_FCNTL, fd, 3, 0) < 0 ? EBADF : EMFILE);
+    if (cmd == F_DUPFD) __libc_net_dup(fd, r);
     return r;
 }
 

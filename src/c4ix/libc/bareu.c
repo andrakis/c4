@@ -72,3 +72,6 @@ int *__c4ix_tb() { return 0; }
 int __c4ix_threads() { return 0; }
 void umutex_lock(int *m) { }
 void umutex_unlock(int *m) { }
+
+// no sockets here: dup and dup2 have no socket options to copy (net.c)
+void __libc_net_dup(int from, int to) { }

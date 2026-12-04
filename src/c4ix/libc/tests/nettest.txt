@@ -93,6 +93,9 @@ ICMP SOCK_DGRAM echo: 64
 reply: 64 bytes, type 0, from 127.0.0.1, the ident its port: 1, seq 1
 ICMP SOCK_RAW echo: 64
 reply: 84 bytes, IPv4 1, protocol 1, type 0, ident 4660, seq 2
+ICMP SOCK_RAW echo after dup2: 64
+reply: 84 bytes, IPv4 1, seq 3
+F_DUPFD of it: SOCK_RAW 1
 F_GETFD: 0
 F_SETFD FD_CLOEXEC: 0
 F_GETFD: 1

@@ -35,7 +35,7 @@
 #define __C4IX_LIBC_H 1
 
 #define NULL 0
-// a member's offset; an expression, not yet a constant c4lc can fold (M7b)
+// a member's offset; c4lc and c4fc fold it in constants too (M7 B5)
 #define offsetof(T, m) ((int)&((T *)0)->m)
 #define EOF (-1)
 #define BUFSIZ 1024
@@ -52,6 +52,12 @@
 #define LONG_MAX 2147483647
 #define LONG_MIN (-2147483647 - 1)
 #define ULONG_MAX 4294967295U
+// long long is 64 bits at both word sizes. In #if at 32 bits these are
+// wider than a word: unequal to every word, and beyond them all on their
+// sign's side (c4lc-pp's pp:ewide)
+#define LLONG_MAX 0x7fffffffffffffffLL
+#define LLONG_MIN (-0x7fffffffffffffffLL - 1)
+#define ULLONG_MAX 0xffffffffffffffffULL
 #define SCHAR_MAX 127
 #define SCHAR_MIN (-128)
 #define UCHAR_MAX 255

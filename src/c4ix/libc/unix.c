@@ -160,8 +160,22 @@ int waitpid(int pid, int *status, int options) {
 }
 
 int wait(int *status) { return waitpid(-1, status, 0); }
-int dup(int fd) { int r; r = udup(fd); return r < 0 ? fail(EBADF) : r; }
-int dup2(int fd, int to) { int r; r = udup2(fd, to); return r < 0 ? fail(EBADF) : r; }
+// A socket's options are net.c's, by descriptor: dup and dup2 copy them
+void __libc_net_dup(int from, int to);
+int dup(int fd) {
+    int r;
+    r = udup(fd);
+    if (r < 0) return fail(EBADF);
+    __libc_net_dup(fd, r);
+    return r;
+}
+int dup2(int fd, int to) {
+    int r;
+    r = udup2(fd, to);
+    if (r < 0) return fail(EBADF);
+    if (r != fd) __libc_net_dup(fd, r);
+    return r;
+}
 int pipe(int *fds) { return upipe(fds) < 0 ? fail(EMFILE) : 0; }
 int unlink(char *path) { return uunlink(path) < 0 ? fail(ENOENT) : 0; }
 int remove(char *path) { return unlink(path); }

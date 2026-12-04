@@ -100,12 +100,13 @@ int res_init() {
     _res.retrans = 5;
     _res.retry = 2;
     _res.options = RES_INIT | RES_RECURSE | RES_DEFNAMES | RES_DNSRCH;
-    if (a) {
-        _res.nscount = 1;
-        _res.nsaddr_list[0].sin_family = AF_INET;
-        _res.nsaddr_list[0].sin_port = htons(53);
-        _res.nsaddr_list[0].sin_addr.s_addr = htonl(a);
-    }
+    // with none configured the first is still an address, 127.0.0.1
+    // as glibc's, but nscount stays 0: lookups go on finding the
+    // network's own (dns_server)
+    _res.nscount = a ? 1 : 0;
+    _res.nsaddr_list[0].sin_family = AF_INET;
+    _res.nsaddr_list[0].sin_port = htons(53);
+    _res.nsaddr_list[0].sin_addr.s_addr = htonl(a ? a : LOOPBACK);
     return 0;
 }
 

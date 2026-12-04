@@ -125,5 +125,14 @@ int main(void) {
     // long long literals in a constant expression (libbb.h's BB_FATAL_SIGS)
     printf("enum %d %d\n", LL_SIGS, (int)LL_U);
     printf("size %d\n", (int)sizeof(long long));
+    // a word initialized from a long long, as an assignment converts it
+    // (Busybox's ping: unsigned tavg = tsum / n)
+    {
+        unsigned w = x / 4;
+        int s = (x - 9876543200LL) * -1;
+        unsigned v;
+        v = x / 4;
+        printf("init-narrow %u %d %u\n", w, s, v);
+    }
     return 0;
 }

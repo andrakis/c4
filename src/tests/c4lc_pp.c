@@ -76,6 +76,28 @@ struct blue { int hname; } blue0 = { 5 };
 #define ARG1(x) x
 #define ARG2(x) ARG1(x)
 
+// an argument that expands to nothing is nothing, not the parameter's
+// name (Busybox's applets.h: IF_BUSYBOX(IF_FEATURE_SH_STANDALONE(...)),
+// the inner one off, came out as __VA_ARGS__)
+#define IF_ON(...) __VA_ARGS__
+#define IF_OFF(...)
+#define NOTHING
+int empty_args(void) { return 3 IF_ON(IF_OFF(+ 4)) ARG1(NOTHING) IF_ON() ARG2(); }
+
+// long long constants in #if, as Busybox's xatonum.h compares ULONG_MAX
+// with ULLONG_MAX: at 32 bits one wider than a word is unequal to every
+// word, and beyond them all on its sign's side
+#if 0xffffffffULL != 0xffffffffffffffffULL && 0x7fffffffffffffffLL > 0
+int ll_if(void) { return 1; }
+#else
+int ll_if(void) { return 0; }
+#endif
+#if 0x7fffffffLL == 2147483647 && 5LL + 1 == 6
+int ll_if_word(void) { return 1; }
+#else
+int ll_if_word(void) { return 0; }
+#endif
+
 // `defined(X)` must not expand X first. With VERSION defined as 7, c4lc
 // asked whether `7` was defined, so this was always 0 (M7b; Busybox's
 // headers use the form 107 times).
@@ -187,5 +209,7 @@ int main() {
     printf("paste-empty %d %d %d\n", CAT(, 6), CAT(7, ), CAT3(8, , 9));
     printf("paste-many %d\n", CAT(1 + 2, 3 * 4));
     printf("blue-arg %d %d %d\n", ARG1(hname), ARG2(hname), hname);
+    printf("ll-if %d %d\n", ll_if(), ll_if_word());
+    printf("empty-arg %d [%s] [%s]\n", empty_args(), STR(), XSTR(NOTHING));
     return 0;
 }

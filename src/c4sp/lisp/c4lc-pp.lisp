@@ -305,6 +305,7 @@
 	(begin
 		(define k (pp:epeek))
 		(if (if (= k 'Num) true (if (= k 'NumU) true (= k 'NumUL))) (pp:val (pp:enext))
+		(if (if (= k 'NumLL) true (= k 'NumULL)) (pp:ewide (pp:enext))
 		(if (= k 'Lparen)
 			(begin
 				(pp:enext)
@@ -312,14 +313,56 @@
 				(if (= (pp:epeek) 'Rparen) (pp:enext) nil)
 				v)
 		(if (= k 'Not) (begin (pp:enext) (if (= 0 (pp:eprimary)) 1 0))
-		(if (= k 'Sub) (begin (pp:enext) (- 0 (pp:eprimary)))
+		(if (= k 'Sub) (begin (pp:enext) (- 0 (pp:eword (pp:eprimary))))
 		(if (= k 'Id)
 			(begin
 				(define t (pp:enext))
 				(if (= (pp:val t) "defined") (pp:edefined)
 				;; any surviving identifier is an undefined macro: 0
 				0))
-		0))))))))
+		0)))))))))
+
+;; A long long literal in #if. At 32 bits the lexer makes it NumLL or
+;; NumULL, its value (LO HI). One that fits a word is that word, as in a
+;; constant expression (c4lc-parse's p:llconst); a wider one is
+;; (wide SIGN LO HI), which is unequal to every word and beyond all of
+;; them on its sign's side -- what Busybox's xatonum.h asks of ULLONG_MAX
+;; and LLONG_MAX (`#if ULONG_MAX == ULLONG_MAX`). Arithmetic on it is
+;; refused (pp:eword). At 64 bits the lexer gives a word, and none of
+;; this is met. c4fc's #if takes the low word (docs/busybox-port.md).
+(define pp:ewide (lambda (t)
+	(begin
+		(define v (pp:val t))
+		(define lo (head v))
+		(define hi (head (tail v)))
+		(if (if (= (pp:kind t) 'NumLL) (= hi (if (< lo 0) -1 0)) (= hi 0)) lo
+			(list 'wide (if (= (pp:kind t) 'NumULL) 1 (if (< hi 0) -1 1)) lo hi)))))
+(define pp:wide? (lambda (v) (= (typeof v) (quote list))))
+(define pp:eword (lambda (v)
+	(if (pp:wide? v) (pp:die "#if: arithmetic on a long long constant wider than a word") v)))
+;; l OP r for the comparisons, a wide side included
+(define pp:ecmpv (lambda (k l r)
+	(if (if (pp:wide? l) false (if (pp:wide? r) false true))
+		(if (= k 'Lt) (if (< l r) 1 0)
+		(if (= k 'Gt) (if (> l r) 1 0)
+		(if (= k 'Le) (if (<= l r) 1 0)
+		(if (= k 'Ge) (if (>= l r) 1 0)
+		(if (= k 'Eq) (if (= l r) 1 0)
+		(if (= l r) 0 1))))))
+	(begin
+		(define same (if (pp:wide? l) (if (pp:wide? r)
+			(if (= (index l 2) (index r 2)) (= (index l 3) (index r 3)) false) false) false))
+		(if (= k 'Eq) (if same 1 0)
+		(if (= k 'Ne) (if same 0 1)
+		(if (if (pp:wide? l) (pp:wide? r) false)
+			(if same (if (if (= k 'Le) true (= k 'Ge)) 1 0)
+				(pp:die "#if: two different long long constants wider than a word compared"))
+		;; one side wide: it is beyond the word on its sign's side
+		(begin
+			(define lw (if (pp:wide? l) (index l 1) 0))
+			(define rw (if (pp:wide? r) (index r 1) 0))
+			(if (if (= k 'Lt) true (= k 'Le)) (if (< lw rw) 1 0)
+				(if (> lw rw) 1 0))))))))))
 
 ;; defined(X) or defined X
 (define pp:edefined (lambda ()
@@ -337,8 +380,8 @@
 (define pp:emul/2 (lambda (l)
 	(begin
 		(define k (pp:epeek))
-		(if (= k 'Mul) (begin (pp:enext) (next pp:emul/2 (* l (pp:eprimary))))
-		(if (= k 'Div) (begin (pp:enext) (next pp:emul/2 (/ l (pp:eprimary))))
+		(if (= k 'Mul) (begin (pp:enext) (next pp:emul/2 (* (pp:eword l) (pp:eword (pp:eprimary)))))
+		(if (= k 'Div) (begin (pp:enext) (next pp:emul/2 (/ (pp:eword l) (pp:eword (pp:eprimary)))))
 		l)))))
 
 (define pp:eadd (lambda ()
@@ -348,8 +391,8 @@
 (define pp:eadd/2 (lambda (l)
 	(begin
 		(define k (pp:epeek))
-		(if (= k 'Add) (begin (pp:enext) (next pp:eadd/2 (+ l (pp:emul))))
-		(if (= k 'Sub) (begin (pp:enext) (next pp:eadd/2 (- l (pp:emul))))
+		(if (= k 'Add) (begin (pp:enext) (next pp:eadd/2 (+ (pp:eword l) (pp:eword (pp:emul)))))
+		(if (= k 'Sub) (begin (pp:enext) (next pp:eadd/2 (- (pp:eword l) (pp:eword (pp:emul)))))
 		l)))))
 
 (define pp:ecmp (lambda ()
@@ -359,13 +402,10 @@
 (define pp:ecmp/2 (lambda (l)
 	(begin
 		(define k (pp:epeek))
-		(if (= k 'Lt) (begin (pp:enext) (next pp:ecmp/2 (if (< l (pp:eadd)) 1 0)))
-		(if (= k 'Gt) (begin (pp:enext) (next pp:ecmp/2 (if (> l (pp:eadd)) 1 0)))
-		(if (= k 'Le) (begin (pp:enext) (next pp:ecmp/2 (if (<= l (pp:eadd)) 1 0)))
-		(if (= k 'Ge) (begin (pp:enext) (next pp:ecmp/2 (if (>= l (pp:eadd)) 1 0)))
-		(if (= k 'Eq) (begin (pp:enext) (next pp:ecmp/2 (if (= l (pp:eadd)) 1 0)))
-		(if (= k 'Ne) (begin (pp:enext) (next pp:ecmp/2 (if (= l (pp:eadd)) 0 1)))
-		l)))))))))
+		(if (if (= k 'Lt) true (if (= k 'Gt) true (if (= k 'Le) true
+				(if (= k 'Ge) true (if (= k 'Eq) true (= k 'Ne))))))
+			(begin (pp:enext) (next pp:ecmp/2 (pp:ecmpv k l (pp:eadd))))
+		l))))
 
 (define pp:eand (lambda ()
 	(begin
@@ -602,7 +642,9 @@
 				(define nx (head (tail body)))
 				(define sa (if (= (pp:kind nx) 'Id)
 					(pp:argfor (pp:val nx) params args) false))
-				(if sa
+				;; an empty argument is an empty list, which `if` takes
+				;; for false: only false says "not a parameter"
+				(if (if (= sa false) false true)
 					(next pp:subst (tail (tail body)) params args eargs
 						(pp:cons (list 'Str (pp:spelllist sa "" true)
 							(pp:line t)) acc))
@@ -632,7 +674,7 @@
 		(begin
 			;; ordinary parameter: the EXPANDED argument
 			(define a (if (= k 'Id) (pp:argfor (pp:val t) params eargs) false))
-			(if a (next pp:subst (tail body) params args eargs (pp:revonto a acc))
+			(if (if (= a false) false true) (next pp:subst (tail body) params args eargs (pp:revonto a acc))
 			(next pp:subst (tail body) params args eargs (pp:cons t acc)))))))))) 
 
 ;; A chain of pastes, A ## B ## C (C99 6.10.3.3; Busybox's xatonum.h

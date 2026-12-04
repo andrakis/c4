@@ -36,6 +36,11 @@ Status (2026-10-22):
 - 2026-11-21: nothing done on Busybox since. The games brought `sscanf`,
   `localtime` and `mktime` to libc (§5); M7d's other items, and M7e on,
   are as below.
+- 2026-12-05: the first install is now the **network applets** (wget, nc,
+  telnet, httpd, ping, nslookup), measured in §2.2, after N5 gave libc
+  its sockets. They go beside C4IX's own tools, not in place of them. The
+  14-applet configuration of §1 comes after. An MMU build, which forks,
+  waits for fork (`docs/c4ix-mmu.md` §13).
 
 ## 1. The target
 
@@ -148,6 +153,61 @@ It reads the link map. What it found:
 | bitfields, `.x =` designators, statement expressions, case ranges, `typeof`, compound literals, `for (int …)` | **0** | |
 
   `asm` appears only in headers, as `barrier()`.
+### 2.2 The network config (2026-12-05)
+
+`src/tests/bbport/bbnet-config.sh` makes it, from `allnoconfig`:
+
+- **On:**
+  - `NOMMU`, `BUSYBOX`, `FEATURE_INSTALLER`, `LONG_OPTS`, `SHOW_USAGE`;
+  - the applets `WGET`, `NC`, `TELNET`, `HTTPD`, `PING` and `NSLOOKUP`;
+  - `FEATURE_FANCY_PING`, `NC_SERVER`, `NC_EXTRA`, telnet's `TTYPE` and
+    `WIDTH`;
+  - wget's long options, status bar, timeout and authentication;
+  - httpd's ranges, `ETag`, `Last-Modified` and `Date`.
+- **`SH_IS_NONE`.** `allnoconfig` names ash as `sh`, and oldconfig then
+  settles on hush, which links all 12,365 lines of it.
+- **Off:**
+  - wget's https and ftp;
+  - httpd's auth, CGI, proxy, gzip, setuid and IP lists;
+  - the big nslookup, IPv6, and nc's 1.10 clone.
+
+That is 31 options. It stays NOMMU: an MMU build forks, and C4IX has no
+fork.
+
+Built with gcc 15.2 out of tree, `bb-measure.py` says:
+
+- **What links:** 49 units, 15,448 source lines, and 44 KB of `-Os` x86-64
+  text. The stripped binary is 55 KB.
+  - `networking/httpd.c` and `wget.c` are about 5 KB each.
+  - Next come `libbb/xfuncs_printf.c`, `ping.c`, `appletlib.c` and
+    `telnet.c`, at 2–3 KB each.
+- **What it imports:** 155 symbols. `bb-measure.py` now checks them
+  against all of libc's headers, N5's included. What libc lacks:
+  - **glibc artifacts:** the `__*_chk` wrappers, `__isoc23_*`,
+    `__errno_location`, `__stack_chk_fail` and `_GLOBAL_OFFSET_TABLE_`.
+    C4IX's headers never produce them, but four of their plain names are
+    missing: `vasprintf`, `mempcpy`, `strtoll` and `strtoull`.
+  - **stdio's `*_unlocked`:** macros.
+  - **signals:** `signal`, `sigaction`, the `sig*set` functions,
+    `sigprocmask`, `sigsuspend`, `kill`, `raise`, `alarm`, `setitimer`.
+  - **time:** `strftime`, `gmtime_r`, `nanosleep`, `settimeofday`.
+  - **terminal:** `tcgetattr`, `tcsetattr`, `cfmakeraw`, `ttyname_r`.
+  - **process and files:** `execvp`, `setsid`, `chroot`, `fchdir`,
+    `readlink`, `realpath`, `mkstemp`, `symlink`.
+  - **identity:** `geteuid`, `getegid`, `setuid`, `setgid`, `seteuid`,
+    `setegid`.
+  - **strings and options:** `strcasestr`, `strchrnul`, `getopt_long`.
+  - **the rest:** `mmap`, `mallopt`, `prctl`, `if_nametoindex`.
+  - **nslookup's resolver state:** `res_init` and `_res` (glibc's
+    `__res_init` and `__res_state`). The small nslookup prints the server
+    from `_res.nsaddr_list[0]`, and sets it for `nslookup HOST SERVER`.
+- **Constructs the compiler lacks** (P2), in what links: one bitfield and
+  one `typeof`. Both become patches (§6).
+  - The bitfield is in ping.c's own `struct iphdr` (`ihl:4`).
+    nslookup.c's other 25 are in its big version, which is off.
+  - The `typeof` is in `libbb/duration.c`.
+  - The four 2-D array matches are `argv[i][j]`, which c4 already does.
+
 ## 3. The compiler
 
 Priorities:

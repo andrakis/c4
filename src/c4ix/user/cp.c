@@ -5,8 +5,10 @@
 //   cp -r SRC... DST    a directory and everything in it too
 //
 // A copy is a RAM file like any other (persist keeps it at the next
-// save); copied off a mounted disc (mount.c) it is read from the drive
-// as it is copied, a buffer at a time.
+// save), or on a mounted disk's file system written to the disk; copied
+// off a mounted disc (mount.c) it is read from the drive as it is copied,
+// a buffer at a time. A short write is a full disk, or no memory left for
+// a RAM file: cp says how much went in, and leaves that much.
 
 #include "c4ix_user.h"
 
@@ -30,7 +32,7 @@ static char *base(char *p) {
 static int join(char *out, char *a, char *b) { return upathjoin(out, PATHW, a, b); }
 
 static int copy_file(char *src, char *dst) {
-    int in, out, n, w, bad;
+    int in, out, n, w, bad, kb, rem;
     if ((in = uopen(src, O_RD)) < 0) { ufprintf(STDERR, "cp: cannot read %s\n", src); return 1; }
     if ((out = uopen(dst, O_WR + O_CREATE + O_TRUNCATE)) < 0) {
         uclose(in);
@@ -38,9 +40,16 @@ static int copy_file(char *src, char *dst) {
         return 1;
     }
     bad = 0;
+    kb = 0;     // KB written, kept apart from the bytes over so 2 GB fits
+    rem = 0;
     while ((n = uread(in, buf, BUF)) > 0) {
         w = write(out, buf, n);
-        if (w != n) { ufprintf(STDERR, "cp: %s: out of room (memory)\n", dst); bad = 1; break; }
+        if (w > 0) { rem = rem + w; kb = kb + (rem >> 10); rem = rem & 1023; }
+        if (w != n) {
+            ufprintf(STDERR, "cp: %s: no room after %d KB (the disk is full, or memory for a RAM file)\n", dst, kb);
+            bad = 1;
+            break;
+        }
     }
     if (n < 0) { ufprintf(STDERR, "cp: %s: a read failed\n", src); bad = 1; }
     uclose(in);

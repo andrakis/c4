@@ -984,7 +984,8 @@ static int mmu_cls(int n) {
 // threads making one each keep both: the second is a chunk all the same.
 static struct urgn *mmu_newslab(struct task *t, int k) {
     struct urgn *c, *s, *nc;
-    int pg;
+    int *e;
+    int pg, moved;
     pg = 0 - 1;
     while (pg < 0) {
         klock_take(mmu_ulock);
@@ -1004,15 +1005,27 @@ static struct urgn *mmu_newslab(struct task *t, int k) {
     if (!(s = (struct urgn *)sl4b_alloc(mmu_rcache))) return 0;
     s->kind = UR_SLAB;
     s->heap = 1;
+    s->va = c->va + pg * MMU_PAGE;
+    // Its frame is the chunk's page -- unless that page has moved (a
+    // chunk's pages may: mmu_move), when it is wherever the page is now,
+    // and the page list is not this slab's to write: the chunk's block
+    // goes back to the heap once all its pages have moved, and is another
+    // region's then. Written there, the slab took over a frame of
+    // libc.c4s's code, where the loader found the address of every later
+    // program's calls into it (busybox at two CPUs, 2026-12-06).
     s->base = c->base + pg * MMU_PAGE;
-    s->va = c->va + (s->base - c->base);
+    moved = 0;
+    if (mmu_uoff && (e = MMU_PTE0(mmu_kdir, s->va)) && (*e & PTE_P) && (*e & ~(MMU_PAGE - 1)) != s->base) {
+        s->base = *e & ~(MMU_PAGE - 1);
+        moved = 1;
+    }
     s->npages = 1;
     s->owner = t;
     s->canmove = 1;
     s->size = 16 << k;
     s->nfree = MMU_PAGE / s->size;
     klock_take(mmu_ulock);
-    mmu_pg[s->base >> 12] = (int)s;
+    if (!moved) mmu_pg[s->base >> 12] = (int)s;
     if (mmu_uoff) mmu_vpg[(s->va - mmu_uoff) >> 12] = (int)s;
     s->next = (struct urgn *)t->urgns;
     t->urgns = (int)s;

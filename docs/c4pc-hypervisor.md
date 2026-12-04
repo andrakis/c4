@@ -38,6 +38,7 @@ are the plan.
 | 15 SEND | bytes (A1, A2) typed at a guest's console | VM 0 |
 | 16 THUMB | a running guest's screen scaled to A2 x A3 (at most 640x480), a word a pixel at A1 | VM 0 |
 | 22 PLACE | running guest A0 onto the PC's processor A1 (0, or one of the pool's no guest of several CPUs has to itself), from its next slice; `vm place NAME K`. A0 0: the placement, A1 1 auto, 0 off (`vm place auto\|off`) | VM 0 |
+| 23 FORWARD | the router's (docs/c4pc-network.md, N4): the PC's outside port A1 to machine A2's port A3; A0 the protocol (6 TCP, 17 UDP), +256 to take A1's forward away; `vm forward tcp 8080 b:80`, `vm forward -d tcp 8080`. INFO for VM 0 adds the router's `nic`, `nat` and `forward` lines | VM 0 |
 
 - **Every processor**: under `--hv` c4pc starts all the PC's processors.
   VM 0's CPUs have the first (`--cpus N`; 2 of 4 or more when it does

@@ -3539,6 +3539,11 @@ PHONY += test-c4pc-place
 test-c4pc-hostnet: c4pc-host c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-hostnet.sh
 PHONY += test-c4pc-hostnet
+# the machines on the outside network (docs/c4pc-network.md "N4"): the
+# e1000 and its router's NAT, DNS and forwards, in QEMU with -nic user
+test-c4pc-outside: c4pc.elf c4pc.iso
+	bash $(C4PC_SRC)/test-c4pc-outside.sh
+PHONY += test-c4pc-outside
 
 # C4IX (docs/c4ix-design.md): the c4lc-compiled OS. Each module is
 # preprocessed, compiled to a .c4o object with full optimization, and

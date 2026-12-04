@@ -7,6 +7,8 @@ void *xmalloc(size_t n) {
   if (!p) plat_fatal("c4pc: out of host memory");
   return p;
 }
+/* the bare PC's (pc/libc.c) puts it above 4 GB where it can */
+__attribute__((weak)) void *xmalloc_arena(size_t n) { return xmalloc(n); }
 void *xrealloc(void *p, size_t n) {
   void *q = realloc(p, n ? n : 1);
   if (!q) plat_fatal("c4pc: out of host memory");

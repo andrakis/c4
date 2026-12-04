@@ -1211,7 +1211,7 @@ machine *machine_new(u32 arena_bytes, drive **drives, int ndrives, double mhz) {
   u32 size = 1u << 20;
   while (size < arena_bytes && size < (1u << 31)) size <<= 1;
   m->size = size;
-  m->u8 = xmalloc(size);
+  m->u8 = xmalloc_arena(size);
   m->w = (word *)m->u8;
   m->wmask = (size >> WSH) - 1;
   m->stack_top = size - ARGS_RESERVE;

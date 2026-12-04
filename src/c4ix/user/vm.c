@@ -51,8 +51,9 @@
 //                                      whose vm.cfg says "autostart yes"
 //   vm log                             c4pc's log: what it and the guests said
 //
-//   vm mkswap NAME MB                  /vm/NAME/swap.img of MB, its swap from
-//                                      its next start (vm.cfg's swap line)
+//   vm mkswap NAME MB                  /vm/NAME/swap.img of MB (1 to 2048; 2048
+//                                      is 2 GB less 4 KB), its swap from its
+//                                      next start (vm.cfg's swap line)
 //
 // vm.cfg, a line each: kernel FILE, boot FILE (the boot archive; - for none:
 // a machine that boots from its disk, args --root hd0p1), mb N, mmu yes|no
@@ -206,24 +207,30 @@ static void list() {
     }
 }
 
-static int mkdisk(char *path, int mb) {
-    int fd, k, n;
-    if (mb < 1) { ufprintf(STDERR, "vm: mkdisk FILE MB\n"); return 1; }
-    // a file's size and place are an int at the 32-bit word (C4IX_LFS's
-    // 64-bit ones not in vm yet): an image of 2 GB or more is later work
-    if (sizeof(int) == 4 && mb > 2047) { ufprintf(STDERR, "vm: a disk image is 2047 MB at most for now\n"); return 1; }
+// An image of MB at PATH, its last SHORT bytes left off: 0, or 1
+static int mkimage(char *path, int mb, int short_) {
+    int fd, k, n, w;
     if ((fd = uopen(path, O_WR + O_CREATE + O_TRUNCATE)) < 0) { ufprintf(STDERR, "vm: cannot make %s\n", path); return 1; }
     n = mb * (1048576 / CHUNK);
     k = 0;
     while (k < n) {
-        if (write(fd, zeros, CHUNK) != CHUNK) { uclose(fd); ufprintf(STDERR, "vm: %s: the disk is full at %d MB\n", path, k * CHUNK / 1048576); return 1; }
+        w = k == n - 1 ? CHUNK - short_ : CHUNK;
+        if (write(fd, zeros, w) != w) { uclose(fd); ufprintf(STDERR, "vm: %s: the disk is full at %d MB\n", path, k * CHUNK / 1048576); return 1; }
         ++k;
         if (k % (64 * 1048576 / CHUNK) == 0) uprintf("vm: %s: %d of %d MB\n", path, k * CHUNK / 1048576, mb);
     }
     uclose(fd);
     ksys(SYS_SYNC, 0, 0, 0);
-    uprintf("vm: %s: %d MB\n", path, mb);
+    if (short_) uprintf("vm: %s: %d MB, less %d bytes\n", path, mb, short_);
+    else uprintf("vm: %s: %d MB\n", path, mb);
     return 0;
+}
+static int mkdisk(char *path, int mb) {
+    if (mb < 1) { ufprintf(STDERR, "vm: mkdisk FILE MB\n"); return 1; }
+    // a file's size and place are an int at the 32-bit word (C4IX_LFS's
+    // 64-bit ones not in vm yet): an image of 2 GB or more is later work
+    if (sizeof(int) == 4 && mb > 2047) { ufprintf(STDERR, "vm: a disk image is 2047 MB at most for now\n"); return 1; }
+    return mkimage(path, mb, 0);
 }
 
 // KEY's value in the vm.cfg text at CFG, into OUT (W bytes): 1, or 0
@@ -523,7 +530,10 @@ static int mkswap(char *name, int mb) {
     cfg[k] = 0;
     upathjoin(img, 128, "/vm", name);
     upathjoin(img, 128, img, "swap.img");
-    if (mkdisk(img, mb)) return 1;
+    // 2048 MB at most: at the 32-bit word that is 2 GB less a page (a
+    // file stops at 2^31 - 1 bytes), whose last slot the guest goes without
+    if (mb < 1 || mb > 2048) { ufprintf(STDERR, "vm: swap is 1 to 2048 MB\n"); return 1; }
+    if (sizeof(int) == 4 && mb == 2048 ? mkimage(img, mb, 4096) : mkdisk(img, mb)) return 1;
     // vm.cfg again, its swap line this image
     if (!(out = (char *)ualloc(sizeof cfg + 160))) return 1;
     p = cfg; q = out; done = 0;

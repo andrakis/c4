@@ -831,7 +831,7 @@ static int cfield_ok(struct machines *t, int f) {
     if (f == CF_ISO) return t->csys.sel != 4 || (ustat(cv(t, f), st) >= 0 && st[0] == 2);
     if (f == CF_MB) return ui_num_ok(cv(t, f), 16, 1024);
     if (f == CF_DISK) return ui_num_ok(cv(t, f), 0, 2047);
-    if (f == CF_SWAP) return ui_num_ok(cv(t, f), 0, 1024);
+    if (f == CF_SWAP) return ui_num_ok(cv(t, f), 0, 2048);
     return 1;
 }
 static void create_go(struct machines *t) {
@@ -1349,7 +1349,7 @@ static void draw_load_cpu(struct machines *t, int x, int y, int w, int h) {
             else if (c < used) graph(t->chist + (CTL * MAXC + c) * HIST, t->nchist[CTL], gx, gy + 16, gw, gh, 0, G_KIPS);
             else {
                 d_rect(gx, gy + 16, gw, gh, C_BLACK);
-                d_text(gx + 8, gy + 24, 0xa0a0a0, F_SANS, "idle: GRUB's \"every processor\" entries run C4IX on it");
+                d_text(gx + 8, gy + 24, 0xa0a0a0, F_SANS, "idle: GRUB's desktop entries (--cpus all) run C4IX on it");
             }
         } else {
             ui_cpy(buf, "CPU "); ui_num(buf + 4, c); ui_cat(buf, ": ");
@@ -1598,7 +1598,7 @@ static void draw_create(struct machines *t, int x, int y, int w, int focused) {
     ui_button(x + 230, fy, 100, 26, "Create", 0, 1);
     ui_button(x + 340, fy, 100, 26, "Cancel", 0, 0);
     d_text(x + 8, fy + 40, C_DARK, F_SANS, "A name of letters, digits, - and _. Memory 16 to 1024 MB; a disk image 0 to 2047 MB");
-    d_text(x + 8, fy + 58, C_DARK, F_SANS, "(512 or more to install C4IX on it); swap 0 to 1024 MB (C4IX's MMU puts pages there).");
+    d_text(x + 8, fy + 58, C_DARK, F_SANS, "(512 or more to install C4IX on it); swap 0 to 2048 MB (C4IX's MMU puts pages there).");
 }
 static void create_lists(struct machines *t, int x, int y) {
     int r;

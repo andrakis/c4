@@ -614,8 +614,69 @@ void cpu_init_ap(void) {
 }
 
 /* ---- multiboot ---- */
-struct mb_info { u32 flags, mem_lower, mem_upper, boot_device, cmdline, mods_count, mods_addr; };
+struct mb_info { u32 flags, mem_lower, mem_upper, boot_device, cmdline, mods_count, mods_addr, syms[4], mmap_length, mmap_addr; };
 struct mb_mod { u32 start, end, string, reserved; };
+
+/* ---- the RAM above 4 GB ----
+ * mem_upper (multiboot's) is the memory from 1 MB to the first hole, below
+ * 4 GB; a PC with more has the rest above 4 GB (VirtualBox puts what is
+ * over 3.5 GB there, VMware what is over 3 GB). The loader's memory map
+ * (flags bit 6) says where: its RAM above 4 GB, in whole 2 MB pages, is
+ * kept here before the heap is made over the loader's own information.
+ * The x86-64 builds map it (2 MB pages, the boot's own tables: boot64.S
+ * maps the low 4 GB) and give it to the heap as a second pool, for the
+ * machines' arenas (pc/libc.c); the i486 build says what it leaves. */
+enum { NHIGH = 16 };
+static uint64_t high_at[NHIGH], high_len[NHIGH];
+static int nhigh;
+static uint64_t high_total;
+static void high_find(struct mb_info *mb) {
+  if (!(mb->flags & 0x40)) return;
+  const u8 *p = (const u8 *)(uintptr_t)mb->mmap_addr, *e = p + mb->mmap_length;
+  while (p + 24 <= e) {
+    u32 sz, type; uint64_t at, len;
+    memcpy(&sz, p, 4); memcpy(&at, p + 4, 8); memcpy(&len, p + 12, 8); memcpy(&type, p + 20, 4);
+    if (type == 1 && at + len > (1ull << 32)) {
+      uint64_t a = at < (1ull << 32) ? 1ull << 32 : at, z = at + len;
+      a = (a + 0x1fffff) & ~0x1fffffull; z &= ~0x1fffffull;
+      if (z > a && nhigh < NHIGH) { high_at[nhigh] = a; high_len[nhigh] = z - a; nhigh++; high_total += z - a; }
+    }
+    p += sz + 4;
+  }
+}
+#ifdef __x86_64__
+extern uint64_t boot_pdpt[512];
+void pc_malloc_add(void *lo, void *hi);
+/* mapped, and the heap's: the MB given it */
+static u32 high_add(void) {
+  uint64_t given = 0;
+  for (int i = 0; i < nhigh; i++) {
+    uint64_t a = high_at[i], z = a + high_len[i];
+    if (z > (512ull << 30)) z = 512ull << 30;           /* the one PDPT's reach */
+    uint64_t at;
+    for (at = a; at < z; at += 2u << 20) {
+      u32 g = (u32)(at >> 30);
+      if (!(boot_pdpt[g] & 1)) {
+        u8 *raw = malloc(8192);                         /* a page directory, 4 KB aligned */
+        if (!raw) break;
+        uint64_t *pd = (uint64_t *)(((uintptr_t)raw + 4095) & ~(uintptr_t)4095);
+        memset(pd, 0, 4096);
+        boot_pdpt[g] = (uint64_t)(uintptr_t)pd | 3;     /* present, writable */
+      }
+      ((uint64_t *)(uintptr_t)(boot_pdpt[g] & ~0xfffull))[(at >> 21) & 511] = at | 0x83;   /* 2 MB, writable */
+    }
+    z = at;
+    __asm__ volatile("mov %%cr3, %%rax; mov %%rax, %%cr3" : : : "rax", "memory");
+    /* in regions of under 2 GB: a heap block's size is 32 bits */
+    for (; a < z; a += 0x7fe00000ull) {
+      uint64_t e = z - a > 0x7fe00000ull ? a + 0x7fe00000ull : z;
+      pc_malloc_add((void *)(uintptr_t)a, (void *)(uintptr_t)e);
+      given += e - a;
+    }
+  }
+  return (u32)(given >> 20);
+}
+#endif
 
 static void on_byte(machine *m, int b) { (void)m; if (eng_lock_fn) eng_lock_fn(1); from_vm0 = 1; con_put(b); from_vm0 = 0; if (eng_lock_fn) eng_lock_fn(-1); }
 
@@ -660,9 +721,17 @@ void pc_main(u32 magic, struct mb_info *mb) {
   if (mb->flags & 4) { u32 s = mb->cmdline, e = s + (u32)strlen((char *)(uintptr_t)s) + 1; if (e > lo && s >= (u32)(uintptr_t)_end) lo = e; }
   u32 hi = 0x100000 + (mb->flags & 1 ? mb->mem_upper : 0) * 1024u;
   if (hi <= lo + (4u << 20)) { con_puts("c4pc: too little memory\n"); power_off(73); }
+  high_find(mb);
   pc_malloc_init((void *)(uintptr_t)lo, (void *)(uintptr_t)hi);
   con_puts("c4pc: "); con_dec((hi - lo) >> 20); con_puts(" MB free above the modules, ");
-  hw_str("memory "); hw_num(hi >> 20); hw_str(" MB\n");
+#ifdef __x86_64__
+  u32 high_mb = high_add();
+  if (high_mb) { con_dec(high_mb); con_puts(" MB above 4 GB (the machines' memory), "); }
+#else
+  u32 high_mb = 0;
+  if (high_total) { con_dec((u32)(high_total >> 20)); con_puts(" MB above 4 GB left (the x86-64 entries use it), "); }
+#endif
+  hw_str("memory "); hw_num((hi >> 20) + high_mb); hw_str(" MB\n");
   con_dec(nmods); con_puts(" modules\n");
 
   __asm__ volatile("sti");
@@ -929,9 +998,11 @@ void pc_main(u32 magic, struct mb_info *mb) {
     int mouse = mouse_init();
     if (mouse) outb(0xA1, (u8)(inb(0xA1) & 0xEF));   /* IRQ 12 (the SCI's may be unmasked: acpi.c) */
     int vmouse = mouse && vmw_mouse_init();
+    int vbmouse = mouse && !vmouse && vbox_mouse_init();
     con_puts("c4pc: a display of "); con_dec(w); con_puts(" x "); con_dec(h);
     hw_str("display "); hw_num(w); hw_str(" x "); hw_num(h); hw_str("\n");
-    con_puts(vmouse ? ", and VMware's absolute mouse (the pointer leaves at the edge)\n" : mouse ? ", and a mouse\n" : ", and no mouse\n");
+    con_puts(vmouse ? ", and VMware's absolute mouse (the pointer leaves at the edge)\n" :
+             vbmouse ? ", and VirtualBox's absolute mouse (the pointer leaves at the edge)\n" : mouse ? ", and a mouse\n" : ", and no mouse\n");
     pcv.mirror = 0;                     /* graphics: the VGA's text is not shown */
     screen_console(pcv.cells, vt_cursor(&pcv));
     if (hv) { hv_init(m, (double)m->cycles_per_ms / 1000, mmu_on, w, h); extern void (*gui_frame_hook)(gui *); gui_frame_hook = guest_frame; }
@@ -998,6 +1069,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
   con_puts("c4pc: "); con_dec(m->size >> 20); con_puts(mmu_on ? " MB arena with an MMU" : " MB arena");
   con_puts(mem_all ? " (the PC's memory but c4pc's own; -m N for less), running " : ", running ");
   con_puts(img_name); con_puts("\n");
+  if ((uint64_t)(uintptr_t)m->u8 >> 32) con_puts("c4pc: its arena is above 4 GB\n");
   /* the processors: what the firmware lists (the MADT: acpi.c), else what
    * the CPU says of its package, and how many c4pc runs on */
   {

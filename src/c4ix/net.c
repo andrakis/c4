@@ -59,7 +59,7 @@ enum {
     NET_ADDR = 0x590, NET_LEN = 0x594, NET_CMD = 0x598, NET_RXQ = 0x59c,
     NCMD_SEND = 1, NCMD_RECV = 2, NCMD_RESOLVE = 3,
     FRAME = 1536, MTU = 1500, UDP_MAX = 1472, QD = 1480,
-    NSOCK = 32, SQ = 8, NARP = 16, LOQ = 24,
+    NSOCK = 64, SQ = 8, NARP = 16, LOQ = 24,
     ET_IP = 2048, ET_ARP = 2054,
     IP_ICMP = 1, IP_TCP = 6, IP_UDP = 17,
     EPHEM = 49152,
@@ -71,7 +71,7 @@ enum {
     T_CLOSEWAIT = 7, T_CLOSING = 8, T_LASTACK = 9, T_TIMEWAIT = 10,
     F_FIN = 1, F_SYN = 2, F_RST = 4, F_PSH = 8, F_ACK = 16,
     TB = 8192, MSS = 1460, RTO0 = 200, RTO_MAX = 2000, TRIES = 8, SYN_TRIES = 5,
-    TW_MS = 2000, FW2_MS = 10000, TCP_TICK = 10, BACKLOG = 8,
+    TW_MS = 2000, FW2_MS = 10000, TCP_TICK = 10, BACKLOG = 32,
     E_REFUSED = 1, E_TIMEDOUT = 2, E_RESET = 3
 };
 // An address is its 32 bits, in a word: on the 64-bit word the high half

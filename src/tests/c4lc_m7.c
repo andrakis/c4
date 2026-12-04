@@ -43,6 +43,12 @@ int carr[sizeof(short) * 3 + 2];
 enum { E_ONE = sizeof(char) == 1 ? 1 : -1, E_AND = (3 > 2) && (1 || 0), E_LT = 2 < 1,
        E_LE = 2 <= 2, E_NE = 5 != 5, E_COND = 0 ? 10 : 20 };
 struct BUG_check { char ok[sizeof(int) >= 4 ? 1 : -1]; };
+// offsetof as libc.h spells it, ((long)&((T *)0)->m), in constants
+// (libbb.h's LSA_LEN_SIZE); written out, as this file is also parsed
+// without the preprocessor
+struct lsa { int len; union { char sa[16]; int in; } u; struct rec r; };
+enum { OFF_U = ((long)&((struct lsa *)0)->u), OFF_TAG = ((long)&((struct lsa *)0)->r.tag) };
+int offs[((long)&((struct lsa *)0)->r) / sizeof(int)];
 
 // function pointers (M7b): declarators for locals, globals, arrays,
 // parameters and struct members, and calls through any expression
@@ -340,6 +346,9 @@ int main(void) {
     sizes(&grec);
     printf("const-sizeof %d %d\n", sizeof cbuf == 6, sizeof carr == 8 * sizeof(int));
     printf("const-ops %d %d %d %d %d %d\n", E_ONE, E_AND, E_LT, E_LE, E_NE, E_COND);
+    printf("const-offsetof %d %d %d\n", OFF_U == sizeof(int),
+           OFF_TAG == ((long)&((struct lsa *)0)->r) + ((long)&((struct rec *)0)->tag),
+           sizeof offs == ((long)&((struct lsa *)0)->r));
     fnptrs();
     labels();
     enums();

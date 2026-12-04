@@ -901,6 +901,7 @@
 			(if (= 0 v) 1 0))
 	(if (p:numtok? (p:kind)) (p:numtok)
 	(if (p:lltok? (p:kind)) (p:llconst what)
+	(if (= (p:kind) 'And) (p:constaddr what)
 	(if (= (p:kind) 'Sizeof) (p:constsizeof what)
 	(if (if (= (p:kind) 'Lparen) (p:declstart-tok? (head (tail p:toks))) false)
 		(p:constcast what)
@@ -920,7 +921,7 @@
 				(if (= sc false) (p:die (+ what " must be an integer constant"))
 					(begin (p:advance) (set! p:ct (index sc 2)) (p:second sc)))
 				(begin (p:advance) (set! p:ct p:INT) ev)))
-	(p:die (+ what " must be an integer constant"))))))))))))))
+	(p:die (+ what " must be an integer constant")))))))))))))))
 
 ;; A long long literal in a constant (libbb.h's BB_FATAL_SIGS, built of
 ;; (1LL << SIGHUP) and the rest). At 32 bits its value is two words,
@@ -938,6 +939,32 @@
 		(p:advance)
 		(set! p:ct (if (= k 'NumLL) p:INT p:ULONG))
 		lo)))
+
+;; &X in a constant: offsetof as libc.h spells it, ((int)&((T *)0)->m)
+;; (libbb.h's LSA_LEN_SIZE = offsetof(len_and_sockaddr, u)). X is a chain
+;; of -> and . from a constant pointer, and its address is that pointer
+;; plus the members' offsets; nothing else has a constant address here.
+;; c4fc's CADDR is the same.
+(define p:constaddr (lambda (what)
+	(begin
+		(p:advance)
+		(define v (p:caddr (p:expr 21) what))
+		(set! p:ct p:INT)
+		v)))
+(define p:caddr (lambda (e what)
+	(if (if (= (head e) 'arrow) true (= (head e) 'member))
+		(begin
+			(define base (if (= (head e) 'arrow) (p:cptr (p:second e) what) (p:caddr (p:second e) what)))
+			(define r (p:membrec e what))
+			(if (> (length r) 5) (p:die (+ what ": the address of a bit-field")) nil)
+			(+ base (p:second r)))
+	(p:die (+ what ": only offsetof's &((T *)0)->m has a constant address here")))))
+;; the value of the pointer a member chain starts from: (T *)0
+(define p:cptr (lambda (e what)
+	(if (= (head e) 'cast) (p:cptr (index e 2) what)
+	(if (= (head e) 'num) (p:second e)
+	(if (= (head e) 'addr) (p:caddr (p:second e) what)
+	(p:die (+ what ": only offsetof's &((T *)0)->m has a constant address here")))))))
 
 ;; a cast in a constant, `case (Uint32)KMOD_SHIFT << 16:` (step 4 of
 ;; docs/ports-feasibility.md §8): the operand converted as the generated

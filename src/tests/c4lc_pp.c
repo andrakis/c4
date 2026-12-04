@@ -47,6 +47,12 @@ int nested() { return LONG_MACRO(ADD(1, 2)); }
 #define CAT(a, b) a ## b
 #define VERSION 7
 #define PREFIXED(n) c4lc_ ## n
+// a chain of pastes, as Busybox's xatonum.h writes xstrto##UT##_range:
+// each operand is pasted onto what the one before made (M7). An empty
+// argument is a placemarker, which pastes to nothing, and an argument
+// of many tokens keeps them all beside the paste.
+#define CAT3(a, b, c) a ## b ## c
+#define XSTRTO(UT) xstrto##UT##_range
 
 // # spells its argument as the source did, and ## pastes spellings
 // (found by c4cxx's oracle, 2026-11-26). A string or character constant
@@ -59,6 +65,16 @@ int nested() { return LONG_MACRO(ADD(1, 2)); }
 
 int CAT(fo, ur)() { return 4; }
 int PREFIXED(probe)() { return 11; }
+int xstrtoull_range(void) { return 64; }
+
+// a name its own expansion left alone stays alone for good, after it
+// has been through an argument too (Busybox's ping.c: #define hostname
+// (G.hostname), G a macro as well, then xhost2sockaddr(hostname, 0))
+struct blue { int hname; } blue0 = { 5 };
+#define BG blue0
+#define hname (BG.hname)
+#define ARG1(x) x
+#define ARG2(x) ARG1(x)
 
 // `defined(X)` must not expand X first. With VERSION defined as 7, c4lc
 // asked whether `7` was defined, so this was always 0 (M7b; Busybox's
@@ -167,5 +183,9 @@ int main() {
     printf("str-ops %s\n", STR(a[i] += b->c %= d <<= (e ^= f)));
     printf("paste-hex %d\n", CAT(0x, 10));
     printf("paste-wide %d\n", (int)(CAT(0xfffffffff, ULL) >> 32));
+    printf("paste-chain %d %d %d\n", CAT3(1, 2, 3), XSTRTO(ull)(), CAT3(, 4, 5));
+    printf("paste-empty %d %d %d\n", CAT(, 6), CAT(7, ), CAT3(8, , 9));
+    printf("paste-many %d\n", CAT(1 + 2, 3 * 4));
+    printf("blue-arg %d %d %d\n", ARG1(hname), ARG2(hname), hname);
     return 0;
 }

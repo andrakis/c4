@@ -112,6 +112,18 @@
 	(begin
 		(set! pp:busy (pp:cons name pp:busy))
 		(list (pp:append expansion (list (list 'EndMac name -1))) rest))))
+;; A name met while its macro is busy is painted for good (C99 6.10.3.4p2,
+;; gcc's NO_EXPAND): flag 4 on the token. Without it, a name that went
+;; through an argument came out plain once the argument's own markers
+;; had surfaced, and the rescan of the macro it was an argument of
+;; expanded it again -- ping.c's `#define hostname (G.hostname)`, G a
+;; macro too, in xhost2sockaddr(hostname, 0). c4fc's ADJ-BLUE.
+(define pp:blue? (lambda (t) (pp:flag? t 4)))
+(define pp:blue (lambda (t)
+	(if (> (length t) 3)
+		(+ (list (pp:kind t) (pp:val t) (pp:line t) (bit:or (index t 3) 4))
+			(tail (tail (tail (tail t)))))
+		(list (pp:kind t) (pp:val t) (pp:line t) 4))))
 
 (define pp:undef! (lambda (n)
 	(set! pp:macros (pp:undef/2 n pp:macros nil))))
@@ -416,12 +428,14 @@
 				;; `defined X` must not expand X
 				(if (if m (= (pp:val t) "defined") false) (set! m false) nil)
 				(if (pp:after-defined? acc) (set! m false) nil)
-				(if (if m (pp:busy? (pp:val t)) false) (set! m false) nil)
+				(if (pp:blue? t) (set! m false) nil)
+				(define bz (if m (pp:busy? (pp:val t)) false))
+				(if bz (set! m false) nil)
 				(if m
 					(begin
 						(define r (pp:apply m (tail toks) (pp:line t)))
 						(next pp:expandall (pp:append (head r) (head (tail r))) acc))
-				(next pp:expandall (tail toks) (pp:cons (pp:builtin t) acc))))
+				(next pp:expandall (tail toks) (pp:cons (if bz (pp:blue t) (pp:builtin t)) acc))))
 		(next pp:expandall (tail toks) (pp:cons t acc))))))))
 
 ;; Apply macro M at the head of REST. Returns (EXPANSION REMAINDER),
@@ -593,7 +607,7 @@
 						(pp:cons (list 'Str (pp:spelllist sa "" true)
 							(pp:line t)) acc))
 				(next pp:subst (tail body) params args eargs (pp:cons t acc))))
-		;; paste: A ## B, with either side possibly a parameter
+		;; paste: A ## B ## ..., with any operand possibly a parameter
 		(if (if (empty? (tail body)) false
 				(= (pp:kind (head (tail body))) 'HashHash))
 			(begin
@@ -613,16 +627,41 @@
 						(next pp:subst (tail rhs) params args eargs
 							(pp:revonto va (pp:cons t acc)))))
 				(begin
-					(define lt (pp:lastof (pp:one t params args) t))
-					(define rt (pp:firstof (pp:one (head rhs) params args)
-						(head rhs)))
-					(next pp:subst (tail rhs) params args eargs
-						(pp:revonto (pp:paste lt rt) acc))))))
+					(define st (pp:pasteonto acc true (pp:opnd t params args)))
+					(next pp:pastechain rhs params args eargs (head st) (head (tail st)))))))
 		(begin
 			;; ordinary parameter: the EXPANDED argument
 			(define a (if (= k 'Id) (pp:argfor (pp:val t) params eargs) false))
 			(if a (next pp:subst (tail body) params args eargs (pp:revonto a acc))
 			(next pp:subst (tail body) params args eargs (pp:cons t acc)))))))))) 
+
+;; A chain of pastes, A ## B ## C (C99 6.10.3.3; Busybox's xatonum.h
+;; writes xstrto##UT##_range_sfx). Each operand is the raw argument when
+;; it is a parameter, or the token itself. The first goes out whole; each
+;; next one's first token is pasted onto the last token out, and the rest
+;; of it follows. An empty argument is a placemarker: it pastes to
+;; nothing, and an operand after it is not pasted onto what went out
+;; before the chain. c4fc's PASTE-ONTO is the same.
+(define pp:opnd (lambda (t params args)
+	(begin
+		(define a (pp:one t params args))
+		(if (= a false) (list t) a))))
+;; operand V onto ACC (reversed); PE says the left side is a placemarker.
+;; (list PE' ACC')
+(define pp:pasteonto (lambda (acc pe v)
+	(if (empty? v) (list pe acc)
+	(if pe (list false (pp:revonto v acc))
+	(list false (pp:revonto (tail v)
+		(pp:revonto (pp:paste (head acc) (head v)) (tail acc))))))))
+;; after a ##: RHS starts with its right operand
+(define pp:pastechain (lambda (rhs params args eargs pe acc)
+	(begin
+		(define st (pp:pasteonto acc pe (pp:opnd (head rhs) params args)))
+		(define more (tail rhs))
+		(if (if (empty? more) false
+				(if (= (pp:kind (head more)) 'HashHash) (if (empty? (tail more)) false true) false))
+			(next pp:pastechain (tail more) params args eargs (head st) (head (tail st)))
+			(next pp:subst more params args eargs (head (tail st)))))))
 
 ;; the argument list for a parameter token, or false
 (define pp:one (lambda (t params args)
@@ -810,7 +849,8 @@
 			(next pp:go (tail toks) skip acc)     ;; inside a dead branch
 		(if (= (pp:kind t) 'Id)
 			(begin
-				(define m (if (pp:busy? (pp:val t)) false (pp:find (pp:val t) pp:macros)))
+				(define m (if (pp:blue? t) false
+					(if (pp:busy? (pp:val t)) false (pp:find (pp:val t) pp:macros))))
 				(if m
 					(begin
 						(define r (pp:apply m (tail toks) (pp:line t)))

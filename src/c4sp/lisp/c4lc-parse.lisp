@@ -900,6 +900,7 @@
 			(set! p:ct p:INT)
 			(if (= 0 v) 1 0))
 	(if (p:numtok? (p:kind)) (p:numtok)
+	(if (p:lltok? (p:kind)) (p:llconst what)
 	(if (= (p:kind) 'Sizeof) (p:constsizeof what)
 	(if (if (= (p:kind) 'Lparen) (p:declstart-tok? (head (tail p:toks))) false)
 		(p:constcast what)
@@ -919,7 +920,24 @@
 				(if (= sc false) (p:die (+ what " must be an integer constant"))
 					(begin (p:advance) (set! p:ct (index sc 2)) (p:second sc)))
 				(begin (p:advance) (set! p:ct p:INT) ev)))
-	(p:die (+ what " must be an integer constant")))))))))))))
+	(p:die (+ what " must be an integer constant"))))))))))))))
+
+;; A long long literal in a constant (libbb.h's BB_FATAL_SIGS, built of
+;; (1LL << SIGHUP) and the rest). At 32 bits its value is two words,
+;; (LO HI), and a constant folds in one: a literal that fits a word is
+;; that word -- int for ll, unsigned long for ull, the types c4fc's lexer,
+;; which keeps the low word, gives them -- and a wider one is refused.
+(define p:llconst (lambda (what)
+	(begin
+		(define k (p:kind))
+		(define v (p:value))
+		(define lo (head v))
+		(define hi (p:second v))
+		(if (if (= k 'NumLL) (= hi (if (< lo 0) -1 0)) (= hi 0)) nil
+			(p:die (+ what ": a long long constant wider than a word")))
+		(p:advance)
+		(set! p:ct (if (= k 'NumLL) p:INT p:ULONG))
+		lo)))
 
 ;; a cast in a constant, `case (Uint32)KMOD_SHIFT << 16:` (step 4 of
 ;; docs/ports-feasibility.md §8): the operand converted as the generated

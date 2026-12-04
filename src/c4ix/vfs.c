@@ -1501,7 +1501,9 @@ int vfs_umount(char *path) {
     while (i < VFS_MOUNTS && (!vfs_mpt[i] || vfs_mpt[i] != dir)) ++i;
     // / is the shutdown's to let go (vfs_umount_all)
     if (i == VFS_MOUNTS || dir == rootdir || e2_busy(dir)) { sched_unlock(); return 0 - 1; }
-    e2_flush_tree(dir);
+    // files the disk could not take (it is full): kept, and the mount with
+    // them, until there is room or they are removed -- not dropped unsaid
+    if (e2_flush_tree(dir)) { sched_unlock(); return 0 - 2; }
     e2_forget(dir);
     ext2_umount(vfs_mfs[i]);
     dir->e2 = 0; dir->e2ino = 0; dir->e2unlisted = 0;
@@ -1833,8 +1835,16 @@ int vfs_write(struct file *f, char *buf, int len) {
     if (sizeof(int) == 4 && f->pos > 0x7FFFFFFF - len) { sched_unlock(); return -1; }
     i = (int)f->pos;
     end = i + len;
-    // a disk's file past E2_SPILL: the disk's from here on
-    if (vn->e2 && end > E2_SPILL && !e2_spill(vn)) { i = e2_write_through(vn, f, buf, len); sched_unlock(); return i; }
+    // a disk's file past E2_SPILL: the disk's from here on. Where it cannot
+    // be written out (the disk is full) the write fails: held on in RAM, it
+    // would fail again at the close, and only the log would know
+    if (vn->e2 && end > E2_SPILL) {
+        i = e2_spill(vn) < 0 ? 0 - 1 : e2_write_through(vn, f, buf, len);
+        sched_unlock();
+        return i;
+    }
+    // one held in RAM grows only as far as the disk has room for it
+    if (vn->e2 && end > vn->size && !ext2_room(vn->e2, vn->e2ino, end)) { sched_unlock(); return -1; }
     if (!vn_grow(vn, end)) { sched_unlock(); return -1; }
     // past the end (lseek): the gap reads as zeros, whatever a truncate left in the buffer
     if (i > vn->size) memset(vn->data + vn->size, 0, i - vn->size);
@@ -1882,19 +1892,25 @@ static struct file *file_alloc(struct vnode *vn, int flags) {
     return f;
 }
 
-static void file_unref(struct file *f) {
+// the description's last reference gone: 0, or -1 when its file, a
+// disk's, could not be written back (the disk full): it stays in RAM,
+// changed, for a sync or umount to try again
+static int file_unref(struct file *f) {
+    int r;
+    r = 0;
     sched_lock();
     --f->refs;
-    if (f->refs > 0) { sched_unlock(); return; }
+    if (f->refs > 0) { sched_unlock(); return 0; }
     if ((f->flags & 3) != C4IX_O_RDONLY) {
         --f->vn->writers;
         sched_wake = 1;
         if (!f->vn->writers && f->vn->type == VN_PIPE) sched_pipewake(f->vn);
-        if (!f->vn->writers && f->vn->e2dirty) e2_flush(f->vn);   // on a disk: written back
+        if (!f->vn->writers && f->vn->e2dirty) r = e2_flush(f->vn);   // on a disk: written back
     }
     vn_release(f->vn);
     sl4b_free(file_cache, (char *)f);
     sched_unlock();
+    return r;
 }
 
 // ---- per-task descriptor tables ----
@@ -1932,14 +1948,15 @@ int fd_open_vnode(struct task *t, struct vnode *vn, int flags) {
 
 int fd_close(struct task *t, int fd) {
     struct file *f;
+    int r;
     t = FDT(t);
     sched_lock();
     if (!(f = fd_get(t, fd))) { sched_unlock(); return -1; }
     t->fds[fd] = 0;
     t->fdcloexec[fd] = 0;
-    file_unref(f);
+    r = file_unref(f);      // -1: closed, but its disk could not take it
     sched_unlock();
-    return 0;
+    return r;
 }
 
 // Point newfd at oldfd's description: same flags, same position.

@@ -53,7 +53,8 @@ static int copy_file(char *src, char *dst) {
     }
     if (n < 0) { ufprintf(STDERR, "cp: %s: a read failed\n", src); bad = 1; }
     uclose(in);
-    uclose(out);
+    // a disk's file is written back at the close: that can find it full
+    if (uclose(out) < 0 && !bad) { ufprintf(STDERR, "cp: %s: could not be written to its disk (full?)\n", dst); bad = 1; }
     return bad;
 }
 static int copy(char *src, char *dst);

@@ -9,6 +9,7 @@
 // The directory's entries go (as rm -r takes them: only the made entries,
 // nothing on the drive), and DIR stays, empty, for the next mount. A file
 // still open there keeps the mount: umount says it is busy and leaves it.
+// So does a file the disk had no room for (vfs.c keeps it in RAM).
 // Then a CD drive's tray opens (DISK_EJECT; pc/cdrom.c), so that the
 // machine's own drive can be given another disc.
 
@@ -23,7 +24,7 @@ static char proc[BUF];
 
 static int ksys(int num, int a, int b, int c) { return __c4_opcode(c, b, a, num); }
 // a disk's mount (/proc/mounts) by its directory or its disk, let go: 1
-// done, -1 refused (busy), 0 not one
+// done, -1 refused (busy, or files the full disk could not take), 0 not one
 static int disk_umount(char *want) {
     char *p, *dev, *at;
     int fd, got, r;
@@ -39,7 +40,11 @@ static int disk_umount(char *want) {
         at = p; while (*p && *p != ' ') ++p; if (*p) { *p = 0; ++p; }
         while (*p && *p != 10) ++p; if (*p) ++p;
         if (!ustrcmp(want, dev) || !ustrcmp(want, at)) {
-            if (ksys(SYS_UMOUNT, (int)at, 0, 0) < 0) {
+            if ((r = ksys(SYS_UMOUNT, (int)at, 0, 0)) == 0 - 2) {
+                ufprintf(STDERR, "umount: %s: files there could not be written back (the disk is full: dmesg names them); remove them or make room, then umount again\n", at);
+                return 0 - 1;
+            }
+            if (r < 0) {
                 ufprintf(STDERR, "umount: %s is busy: a file there is open, or a task is in it\n", at);
                 return 0 - 1;
             }

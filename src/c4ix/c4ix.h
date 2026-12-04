@@ -526,6 +526,7 @@ extern int ext2_awrite;      // ext2_pwrite's runs as commands that do not wait 
 c4off ext2_size(struct e2fs *fs, int ino);   // a file's whole size: past 4 GB with C4IX_LFS
 int  ext2_pwrite(struct e2fs *fs, int ino, char *buf, c4off pos, int len);   // LEN bytes at POS, on the disk
 int  ext2_write(struct e2fs *fs, int ino, char *buf, int len);      // the whole file
+int  ext2_room(struct e2fs *fs, int ino, int bytes);   // 1 if the disk has the blocks for INO to be BYTES long
 int  ext2_dir_next(struct e2fs *fs, int dir, int *pos, char *name, int *ino, int *isdir);
 int  ext2_lookup(struct e2fs *fs, int dir, char *name);
 int  ext2_create(struct e2fs *fs, int dir, char *name, int mode);

@@ -933,6 +933,21 @@ int ext2_stat(struct e2fs *fs, int ino, int *out) {
 }
 // the filesystem's counts: out[0] block size, [1] blocks, [2] free, [3]
 // inodes, [4] free, [5] read-only
+// could inode INO be BYTES long: the blocks it would need then, its
+// indirect ones counted generously, less those it has (ext2_write reuses
+// them), against the disk's free ones. 1 or 0. vfs.c asks before a disk's
+// file held in RAM grows, so that a full disk refuses the write instead
+// of the write-back failing at the close, with nobody told
+int ext2_room(struct e2fs *fs, int ino, int bytes) {
+    char ib[256];
+    int n, need, have;
+    if (fs->ro || bytes < 0 || iget(fs, ino, ib) < 0) return 0;
+    n = (bytes + fs->bsize - 1) / fs->bsize;
+    need = n;
+    if (n > E2_NDIR) need = need + 2 * (n / (fs->bsize / 4)) + 3;
+    have = rd32(ib + 28) / fs->spb;
+    return need - have <= rd32(fs->sb + 12);
+}
 void ext2_statfs(struct e2fs *fs, int *out) {
     out[0] = fs->bsize; out[1] = fs->blocks; out[2] = rd32(fs->sb + 12);
     out[3] = fs->inodes; out[4] = rd32(fs->sb + 16); out[5] = fs->ro;

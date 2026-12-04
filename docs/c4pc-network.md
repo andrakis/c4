@@ -733,10 +733,11 @@ else says `vmN` for the switch's 10.4.0.N+1, else `c4ix`.
 `SO_KEEPALIVE`, `SO_BROADCAST`, `SO_LINGER`, the buffer sizes,
 `TCP_NODELAY`, `IP_TTL` and `IP_TOS` are kept and read back, and change
 nothing; any other is `ENOPROTOOPT`. They are kept in the task, by fd: an
-exec loses them, and a dup starts without them.
+exec loses them, and a dup, dup2 or `F_DUPFD` copies them (since M7 B5:
+Busybox's ping moves its raw socket to fd 0).
 
 **Not here:** IPv6 and `AF_UNIX` (`EAFNOSUPPORT`); `MSG_PEEK` and
-`MSG_OOB` (`EOPNOTSUPP`); SIGPIPE (C4IX has no signals: `EPIPE` is all);
+`MSG_OOB` (`EOPNOTSUPP`); SIGPIPE (never sent: `EPIPE` is all);
 reverse DNS; broadcast. A socket's address is its port, so two sockets
 cannot share a port on two addresses.
 
@@ -760,6 +761,29 @@ nettest runs at 32 bits, as libc's other tests do.
 c4pc's boot disk gets this tree's libc and nettest over the images' own,
 as it gets libc4ix: the loader finds a library's functions by name, so a
 game linked against the older libc runs on the newer.
+
+## Busybox's network applets (2026-12-06)
+
+Busybox 1.37.0's `wget`, `nc`, `telnet`, `httpd`, `ping` and `nslookup`,
+compiled from source by c4lc (docs/busybox-port.md): `/bin/busybox`, with
+the applets' names in `/usr/busybox/bin`. They are alternatives beside
+C4IX's own tools, not in their place: `busybox wget URL`, or
+`PATH=/usr/busybox/bin:$PATH` first. It is a NOMMU build: httpd runs each
+connection by re-executing itself from a vfork child (`/proc/self/exe`).
+
+What they do here, tested:
+- over loopback (`src/tests/bbport/bbnet.sh`, in test-libjs with the MMU
+  and without, and test-c4ix-smp on 1, 2 and 4 processors and threads):
+  `httpd -f` to `wget`, every byte of 216 KB and a 404; `nc` both ways
+  against C4IX's nc; `telnet` to `nc -l`; `ping -c 3`; `nslookup
+  localhost`;
+- through the NAT (test-c4pc-outside): `busybox wget` of the host's file,
+  and, when the host can see the internet, `busybox nslookup github.com`
+  and a `busybox wget` that gets github.com's 301 (https is not built);
+- between guests (test-c4pc-net): a's `busybox ping` reaches b.
+
+Not built: wget's https and ftp, httpd's CGI, auth and proxy, IPv6, the
+big nslookup.
 
 ## Trying it (the ISO)
 
@@ -815,7 +839,11 @@ game linked against the older libc runs on the newer.
    Terminal: `ifconfig` (gateway 10.4.0.254), `nslookup github.com`,
    `ping -c 3 1.1.1.1`, and `echo GET / HTTP/1.0 | nc example.com 80`.
    `vm send a nslookup example.com` does the same from a guest.
-9. Serving outside: `vm send b httpd -d /`, then `vm forward tcp 8080 b:80`.
+9. Busybox (M7): `busybox wget -O /got http://example.com/`,
+   `busybox nslookup github.com`, `busybox ping -c 3 10.4.0.2`; or
+   `PATH=/usr/busybox/bin:$PATH` and the names alone. `busybox httpd -p
+   8080 -h /` serves the control's files (it runs in the background).
+10. Serving outside: `vm send b httpd -d /`, then `vm forward tcp 8080 b:80`.
    With a bridged adapter, a browser on the LAN at the PC's address (the
    `c4pc: net: DHCP:` line), port 8080, gets b's page; with NAT, the VM's
    own port forwarding to its 8080 first. `vm forward` lists it.

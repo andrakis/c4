@@ -1764,7 +1764,11 @@ naming the opcode; 89 (FPU) is named as a program built with `-mfpu`.
 | reports | `TASKINFO` 214, `CPUSTAT` 229 |
 | the display | `DISPLAY` 240 |
 
-(241 is unused; `SYS_TOP` is 248.) `SYS_SPAWN` is C4IX's process creation:
+(Since then: `THREAD` 241, `MOUNT` to `SYNC` 248–252, `CHMOD` 253,
+`SHUTDOWN` 254, `BLKIO` 255, `FMAP` 257, `FUTEX` 268; the network's 258–270
+(docs/c4pc-network.md); `ALARM` 271 and `READLINK` 272 for Busybox
+(docs/busybox-port.md §4.2). `SYS_TOP` is 273; `src/c4ix/c4ix.h` has them
+all.) `SYS_SPAWN` is C4IX's process creation:
 load an image, give the child a copy of the parent's fd table, cwd and
 argv, and return its id. There is no `fork`. `SYS_VFORK`, `SYS_EXECVE` and
 `SYS_WAITPID` were added for Busybox (docs/busybox-port.md); `SYS_VFORK` is

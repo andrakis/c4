@@ -41,6 +41,13 @@ Status (2026-10-22):
   its sockets. They go beside C4IX's own tools, not in place of them. The
   14-applet configuration of §1 comes after. An MMU build, which forks,
   waits for fork (`docs/c4ix-mmu.md` §13).
+- 2026-12-06: **the network applets are built and installed** (branch
+  `c4pc-busybox`, worktree `~/git/c4-n5`): `/bin/busybox`, and
+  `/usr/busybox/bin/{wget,nc,telnet,httpd,ping,nslookup}`, on the libjs
+  images, the c4pc boot disk and the 64-bit disk. §2.3 says what it took;
+  `src/tests/bbport/bbnet.sh` checks them over loopback in test-libjs (with
+  and without the MMU) and test-c4ix-smp, and test-c4pc-outside and
+  test-c4pc-net use them across machines and through the NAT.
 
 ## 1. The target
 
@@ -202,11 +209,44 @@ Built with gcc 15.2 out of tree, `bb-measure.py` says:
     `__res_init` and `__res_state`). The small nslookup prints the server
     from `_res.nsaddr_list[0]`, and sets it for `nslookup HOST SERVER`.
 - **Constructs the compiler lacks** (P2), in what links: one bitfield and
-  one `typeof`. Both become patches (§6).
+  one `typeof`. The `typeof` became a patch (§6); the bitfield needed none,
+  as c4lc has bit-fields.
   - The bitfield is in ping.c's own `struct iphdr` (`ihl:4`).
     nslookup.c's other 25 are in its big version, which is off.
   - The `typeof` is in `libbb/duration.c`.
   - The four 2-D array matches are `argv[i][j]`, which c4 already does.
+
+### 2.3 Built by c4lc (2026-12-06)
+
+What it took, beyond the measured list (§2.2):
+
+- **The compiler**, c4lc (c4fc where it has the feature: test-c4fc holds
+  the two to the same preprocessor output):
+  - `long long` literals in constant expressions (`BB_FATAL_SIGS`);
+  - `offsetof` in constants: `&((T *)0)->m`, chains of `.` and `->`;
+  - chains of `##`, and an empty operand of `##`;
+  - blue paint that lasts: a macro's own name in its expansion is never
+    expanded again, however it is reached (ping.c's `hostname`);
+  - `#if` with a `long long` literal at 32 bits (`#if ULONG_MAX ==
+    ULLONG_MAX`, xatonum.h);
+  - an empty macro argument is an argument: applets.h's nested `IF_`
+    macros left `__VA_ARGS__` in the expansion;
+  - a word-sized local initialized from a `long long` at 32 bits gets its
+    low word, not the long long's address (ping's average round trip).
+- **The patches,** four (§6): `platform.h`'s block, `typeof`, statement
+  expressions, and two variable-length arrays.
+- **libc,** besides B3's list (§5): a socket's options follow `dup`,
+  `dup2` and `F_DUPFD` (ping moves its raw socket to fd 0); `res_init`'s
+  127.0.0.1 when no DNS server is set (nslookup printed "(null)");
+  `read`'s `EAGAIN` with `O_NONBLOCK`, and stdio reading through `read`
+  (wget reads its socket non-blocking through `fread`); `LLONG_MAX`,
+  `LLONG_MIN`, `ULLONG_MAX`; a few socket option names.
+
+The result: 50 units (49 linked by gcc, and `applets.c`). `busybox.c4r`
+is 212,045 bytes at 32 bits (`-O`, `-g`) and 387,521 at 64; gcc's
+stripped x86-64 binary is 55 KB. `tools/bb-build.sh` compiles the 50 in
+about 45 s with four at once. The applets' `--help` texts are the host
+build's, line for line.
 
 ## 3. The compiler
 
@@ -391,6 +431,25 @@ for whichever task runs.
 `spawn` stays: it is what C4IX's own programs use, and libc's `posix_spawn`
 can be built on it.
 
+### 4.2 For the network applets (2026-12-05)
+
+- **`SYS_ALARM` (271), `(ms, interval_ms)`:** a timer per task, checked
+  by the scheduler beside the sleep deadlines, that sends SIGALRM, and
+  again every `interval_ms` (setitimer's `ITIMER_REAL`). It returns the ms
+  that were left. SIGALRM with no handler is ignored: still only SIGINT,
+  SIGTERM and SIGKILL end a task, unlike POSIX.
+- **`/dev/null`:** reads end at once, writes are swallowed.
+- **`/proc/self/exe`** (and `/proc/<pid>/exe`): each task keeps the path
+  of the image it was spawned or exec'd from, and `open`, `execve` and
+  `readlink` (`SYS_READLINK`, 272) of it give that image. Busybox's NOMMU
+  `re_exec` runs itself so: httpd for each connection, and daemonizing.
+- **A signal a task sends itself without the MMU** (`raise`, `kill` of
+  its own pid) is delivered in the same trap, whose frame is on the task's
+  own stack. The handler's frame now goes `CK_DELIVER_GAP` words below the
+  delivering function's, where it used to overwrite it.
+
+`unixtest` has a line for each, with and without the MMU.
+
 ## 5. libc
 
 `/lib/libc.c4s` has about 140 functions (`src/c4ix/libc/README.md`). The
@@ -446,6 +505,23 @@ configured build imports 156 symbols (§2.1). 99 are not in `libc.h`:
 `select`, `gettimeofday`, and `ioctl` for `FIONBIO` and `FIONREAD` (any
 other request is `ENOTTY`, the terminal's included). `poll.h`,
 `sys/ioctl.h`, `sys/select.h`, `sys/time.h` and the socket headers exist.
+
+**Since B3 (2026-12-05), for the network applets:** `src/c4ix/libc/posix.c`
+has real signals (`sigaction`, `signal`, `kill`, `raise`, `alarm`,
+`setitimer`, `sigprocmask` and `sigsuspend`, `pause`, `nanosleep`; a
+handler runs as C4KE's are, on the task's stack, and a blocked call goes
+on afterwards, as `SA_RESTART` has it), termios over the console's raw
+mode, `execvp`, `getppid`, `readlink`, `realpath`, `mkstemp`, `strftime`,
+`gmtime_r`/`localtime_r`, and honest stubs for identities, `chroot`,
+`symlink`, `mmap` (`MAP_FAILED`) and `setjmp`/`longjmp` (`longjmp`
+aborts). string.c, stdlib.c and stdio.c gained `strchrnul`, `stpcpy`,
+`mempcpy`, `strsep`, `strcasestr`, `strtoll`, `strtoull`, `vasprintf`;
+unix.c `getopt_long`; netdb.c `_res` and `res_init`. The headers are
+`signal.h`, `termios.h`, `setjmp.h`, `stdint.h`, `inttypes.h`, `paths.h`,
+`libgen.h`, `pwd.h`, `grp.h`, `resolv.h`, `arpa/telnet.h`, `net/if.h`,
+`netinet/ip.h`, `netinet/ip_icmp.h` and a few more. B5's fixes are in
+§2.3. What is left of this section is hush's and grep's: `fnmatch`,
+`glob` and `regcomp`.
 
 Not needed after all: `memrchr`, `strverscmp`, `strsignal`, and
 `basename`/`dirname` (libbb has its own `bb_basename`).
@@ -506,7 +582,29 @@ Not needed after all: `memrchr`, `strverscmp`, `strsignal`, and
 
 | patch | why |
 |---|---|
-| (none yet) | |
+| `0001-platform-c4lc` | `platform.h`'s `__c4__` block: `autoconf.h` included, `__attribute__` dropped, the `HAVE_` features libc lacks undefined, `alloca` as `malloc` (c4lc has no `alloca`; what it gives is never freed) |
+| `0002-duration-no-typeof` | `libbb/duration.c`'s `typeof` |
+| `0003-no-statement-expressions` | `({ ... })`: `APPLET_INSTALL_LOC` as a conditional; `isblank`, `iscntrl`, `isspace` as static functions; `xvfork()` as `bb_c4_xvfork(vfork())` (a C4IX vfork child has a stack of its own and returns from vfork into the caller, so the call is safe); `barrier()` as nothing |
+| `0004-no-vla-c4lc` | the variable-length arrays in `libbb/progress.c` (a fixed 1000 bytes) and `httpd.c` (`xmalloc`) |
+
+**As built (2026-12-06):** `tools/bb-build.sh BITS LIBC OUT OBJDIR` is
+the host build. It compiles every `unit` line of `FILES` with c4lc (`-O
+-conforming -fno-builtin -funsigned-char -D __c4__`, at 32 bits by
+c4sc-host32 or 64 by c4sc-host) and links them against a `libc.c4s`.
+It compiles again only when the vendored tree, libc's headers or the
+compiler changed, and links again when libc did. build-images.sh calls it
+for the images (objects in `images/build-busybox`), `src/c4pc/disk64.sh`
+for the 64-bit disk, and the Makefile for the c4pc boot disk, against
+that tree's libc.
+
+The program is `/bin/busybox` (`c4ix-busybox.c4r`, in `BIN_ALL`). Its
+applets' names are links to it in `/usr/busybox/bin`, from the manifest's
+`BUSYBOX` list, not `busybox --install`, and off the default PATH: C4IX's
+own `ping`, `nc`, `httpd` and `nslookup` keep those names in `/bin`.
+`PATH=/usr/busybox/bin:$PATH` puts Busybox's first.
+
+The in-machine build is not there: the root archive carries `src`,
+`docs` and `include`, not `third_party`.
 
 ## 7. Order of work
 
@@ -579,6 +677,12 @@ Each step lands with tests, and the next starts only when they are green.
    - Busybox already dispatches on `basename(argv[0])`;
    - add the `BUILD.B4K`.
 
+**The network scope (2026-12-06):** for the six network applets, M7d's
+share is done (§5), and so are M7e (`tools/bb-vendor.sh`, §6), M7f (§2.3;
+`bbnet.sh`) and M7g (`/bin/busybox` and `/usr/busybox/bin`, as above). The
+14-applet configuration still needs `fnmatch`, `glob` and `regcomp`, and
+hush.
+
 ## 8. Risks
 
 - **Image size is not a risk after all.** C4IX caps an image at 4 MB
@@ -611,3 +715,27 @@ Each step lands with tests, and the next starts only when they are green.
   disk without it. It is C4KE's own flake (`docs/c4ix-desktop.md`), and
   unrelated to this work. *Fixed 2026-10-24:* a PIT tick between C4KE's
   re-arm and its TLEV; c4bb and libjs hold the PIT inside a handler now.
+
+## 9. Open items (2026-12-06)
+
+- **`#if` and wide constants.** c4lc's `#if` is signed only: unsigned
+  comparisons of values past `INT_MAX` give the signed answer. A `long
+  long` literal wider than a word compares as beyond every word on its
+  sign's side, and arithmetic on it is refused. c4fc's `#if` keeps a
+  literal's low word: its lexer has no high one.
+- **`LONG_MAX` and `ULONG_MAX` are 32-bit at 64 bits** in libc.h, as
+  `long` is a word only where libc says so. Busybox at 64 bits builds
+  and runs; nothing in the network applets compares them.
+- **`alloca` is `malloc`** (patch 0001), never freed.
+- **A call through a function pointer in the PIC libc.** A global
+  function pointer that net.c set and unix.c called (the first form of the
+  dup fix) jumped to address 4. The same code outside a library works.
+  Not chased: libc calls net.c directly now.
+- **nc against nc.** Busybox's nc ends when the other side closes, as nc
+  1.10 does, and a background job's stdin in C4IX's shell is at its end
+  from the start. So `busybox nc -l PORT > file &` closes its sending half
+  at once, and a Busybox client sending to it stops there. C4IX's own nc
+  waits while its stdin is the console. bbnet.sh pairs them so.
+- **httpd re-execs `busybox.c4r` for each connection** (NOMMU): correct,
+  a load of the whole image per request. Not measured.
+- **An MMU Busybox** (forking) waits for `fork` (`docs/c4ix-mmu.md` §13).

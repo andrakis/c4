@@ -5,6 +5,7 @@
 // what ualloc gives, libc's free takes back.
 
 #include "libc.h"
+#include "signal.h"
 
 // ---- varargs: libc4ix's, as c4lc's variadic calls expect them ----
 //
@@ -77,3 +78,8 @@ void umutex_unlock(int *m) { }
 void __libc_net_dup(int from, int to) { }
 // ... and no O_NONBLOCK: read's -1 is EBADF (unix.c)
 int __libc_io_errno(int fd) { return EBADF; }
+
+// No signals either: nothing sends one, so a handler is taken and never
+// called (signal.h, posix.c's is C4IX's). PDCurses' ozdemo traps SIGINT;
+// its demo rule finds libc's signal.h before the stub header it has.
+sighandler_t signal(int sig, sighandler_t h) { return SIG_DFL; }

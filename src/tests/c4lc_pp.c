@@ -76,6 +76,15 @@ struct blue { int hname; } blue0 = { 5 };
 #define ARG1(x) x
 #define ARG2(x) ARG1(x)
 
+// a function-like macro's name passed as an argument, with no ( after
+// it there, is called in the body: the name is not left painted (Doom's
+// sha1.c: R(a, b, c, d, e, F1, K1, x[0]), its body f( b, c, d ))
+#define ADD1(x) ((x) + 1)
+#define TWICE(f, v) f(f(v))
+#define CALL3(f, a, b, c) f(a, b, c)
+#define PICK(x, y, z) ((z) ^ ((x) & ((y) ^ (z))))
+int macro_arg_call(void) { return TWICE(ADD1, 3) * 100 + CALL3(PICK, 12, 10, 5); }
+
 // an argument that expands to nothing is nothing, not the parameter's
 // name (Busybox's applets.h: IF_BUSYBOX(IF_FEATURE_SH_STANDALONE(...)),
 // the inner one off, came out as __VA_ARGS__)
@@ -210,6 +219,7 @@ int main() {
     printf("paste-many %d\n", CAT(1 + 2, 3 * 4));
     printf("blue-arg %d %d %d\n", ARG1(hname), ARG2(hname), hname);
     printf("ll-if %d %d\n", ll_if(), ll_if_word());
+    printf("macro-arg-call %d\n", macro_arg_call());
     printf("empty-arg %d [%s] [%s]\n", empty_args(), STR(), XSTR(NOTHING));
     return 0;
 }

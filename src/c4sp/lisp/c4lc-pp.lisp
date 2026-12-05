@@ -119,6 +119,14 @@
 ;; expanded it again -- ping.c's `#define hostname (G.hostname)`, G a
 ;; macro too, in xhost2sockaddr(hostname, 0). c4fc's ADJ-BLUE.
 (define pp:blue? (lambda (t) (pp:flag? t 4)))
+;; A function-like macro's name with no argument list after it stands for
+;; itself (pp:apply): it goes out once as it is, flag 8, neither busy nor
+;; painted, so a rescan that later finds a ( after it -- AP(F1, a) with
+;; #define AP(f,v) f(v), Doom's sha1.c R(...,F1,...) -- expands it. It
+;; used to be made busy and met again, which the paint above made
+;; permanent. c4fc's (APPLY) emits the name the same way.
+(define pp:once? (lambda (t) (pp:flag? t 8)))
+(define pp:plain (lambda (t) (list (pp:kind t) (pp:val t) (pp:line t))))
 (define pp:blue (lambda (t)
 	(if (> (length t) 3)
 		(+ (list (pp:kind t) (pp:val t) (pp:line t) (bit:or (index t 3) 4))
@@ -469,13 +477,15 @@
 				(if (if m (= (pp:val t) "defined") false) (set! m false) nil)
 				(if (pp:after-defined? acc) (set! m false) nil)
 				(if (pp:blue? t) (set! m false) nil)
+				(define once (pp:once? t))
+				(if once (set! m false) nil)
 				(define bz (if m (pp:busy? (pp:val t)) false))
 				(if bz (set! m false) nil)
 				(if m
 					(begin
 						(define r (pp:apply m (tail toks) (pp:line t)))
 						(next pp:expandall (pp:append (head r) (head (tail r))) acc))
-				(next pp:expandall (tail toks) (pp:cons (if bz (pp:blue t) (pp:builtin t)) acc))))
+				(next pp:expandall (tail toks) (pp:cons (if once (pp:plain t) (if bz (pp:blue t) (pp:builtin t))) acc))))
 		(next pp:expandall (tail toks) (pp:cons t acc))))))))
 
 ;; Apply macro M at the head of REST. Returns (EXPANSION REMAINDER),
@@ -497,7 +507,7 @@
 			;; so the rescan leaves it alone). This used to be an error.
 			(define rest2 (pp:settle rest))
 			(if (if (empty? rest2) true (if (= (pp:kind (head rest2)) 'Lparen) false true))
-				(pp:painted (head m) (list (list 'Id (head m) ln)) rest2)
+				(list (list (list 'Id (head m) ln 8)) rest2)
 			(begin
 				;; a variadic macro's arguments stop splitting at commas
 				;; once the named parameters are filled
@@ -891,14 +901,14 @@
 			(next pp:go (tail toks) skip acc)     ;; inside a dead branch
 		(if (= (pp:kind t) 'Id)
 			(begin
-				(define m (if (pp:blue? t) false
-					(if (pp:busy? (pp:val t)) false (pp:find (pp:val t) pp:macros))))
+				(define m (if (pp:blue? t) false (if (pp:once? t) false
+					(if (pp:busy? (pp:val t)) false (pp:find (pp:val t) pp:macros)))))
 				(if m
 					(begin
 						(define r (pp:apply m (tail toks) (pp:line t)))
 						;; push the expansion back so it is rescanned
 						(next pp:go (pp:append (head r) (head (tail r))) skip acc))
-				(next pp:go (tail toks) skip (pp:cons (pp:builtin t) acc))))
+				(next pp:go (tail toks) skip (pp:cons (if (pp:once? t) (pp:plain t) (pp:builtin t)) acc))))
 		(next pp:go (tail toks) skip (pp:cons t acc))))))))))))
 
 ;; ---- entry points ----

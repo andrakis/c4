@@ -224,6 +224,11 @@ int main(int argc, char **argv) {
     printf("signal: member %d %d", sigismember(&ss, SIGALRM), sigismember(&ss, SIGINT));
     printf(" if_nametoindex %d %d\n", if_nametoindex("lo"), if_nametoindex("eth0"));
 
+    // long is the word, and so are its limits (busybox-port.md 9, O3)
+    printf("limits: ULONG_MAX %d LONG_MAX %d LONG_MIN %d bits %d\n",
+        ULONG_MAX == (unsigned long)-1, LONG_MAX == (long)(ULONG_MAX >> 1),
+        LONG_MIN == -LONG_MAX - 1, (LONG_MAX >> (sizeof(long) * CHAR_BIT - 2)) == 1);
+
     // an offset on another library's global: c4opt folds it into the
     // patch's value, and the loader has to add it
     printf("loader: &optind + 1 is %d on\n", (int)((&optind + 1) - &optind));

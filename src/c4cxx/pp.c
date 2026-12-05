@@ -558,24 +558,41 @@ static Token *read_const_expr (Token **rest, Token *t)
 	return head.next;
 }
 
+// #if works in intmax_t and uintmax_t (C11 6.10.1), as c4lc's and c4fc's
+// do (docs/busybox-port.md section 9, O2): a value is 64 bits, signed or
+// unsigned. A u suffix, or a literal past LLONG_MAX, is unsigned, and the
+// usual conversions spread it; a shift has its left operand's type, and a
+// count past 63 shifts everything out. An operand that is not evaluated
+// (the right of && and ||, the arm ?: does not take) may divide by zero.
 typedef long long ll;
+typedef unsigned long long ull;
+typedef struct { ull v; int u; } CV;
 static Token *ce_tok;
+static int ce_skip;
 
-static ll ce_expr (void);
+static CV ce_expr (void);
 
-static ll num_value (Token *t)
+static CV cv (ull v, int u)
+{
+	CV r;
+	r.v = v;
+	r.u = u;
+	return r;
+}
+
+static CV num_value (Token *t)
 {
 	char *s = xstrndup (t->loc, t->len), *end;
-	ll v;
+	ull v;
+	int u = 0;
 	if (t->kind == TK_CHAR) {
 		char *p = s;
-		v = 0;
+		int c = 0;
 		if (*p == 'L' || *p == 'u' || *p == 'U')
 			p++;
 		p++;
 		// c4lc's rule: the value of the last character
 		while (*p && *p != '\'') {
-			int c;
 			if (*p == '\\') {
 				p++;
 				switch (*p) {
@@ -589,30 +606,30 @@ static ll num_value (Token *t)
 				}
 			} else
 				c = (unsigned char)*p++;
-			v = c;
 		}
-		return v;
+		return cv ((ull)(ll)c, 0);
 	}
 	if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X'))
-		v = (ll)strtoull (s + 2, &end, 16);
+		v = strtoull (s + 2, &end, 16);
 	else if (s[0] == '0' && (s[1] == 'b' || s[1] == 'B'))
-		v = (ll)strtoull (s + 2, &end, 2);
+		v = strtoull (s + 2, &end, 2);
 	else if (s[0] == '0')
-		v = (ll)strtoull (s, &end, 8);
+		v = strtoull (s, &end, 8);
 	else
-		v = (ll)strtoull (s, &end, 10);
-	while (*end == 'u' || *end == 'U' || *end == 'l' || *end == 'L')
-		end++;
+		v = strtoull (s, &end, 10);
+	for (; *end == 'u' || *end == 'U' || *end == 'l' || *end == 'L'; end++)
+		if (*end == 'u' || *end == 'U')
+			u = 1;
 	if (*end)
 		error_at (t, "bad number in #if");
-	return v;
+	return cv (v, u || v >> 63);
 }
 
-static ll ce_primary (void)
+static CV ce_primary (void)
 {
 	Token *t = ce_tok;
 	if (equal (t, "(")) {
-		ll v;
+		CV v;
 		ce_tok = t->next;
 		v = ce_expr ();
 		if (!equal (ce_tok, ")"))
@@ -625,16 +642,17 @@ static ll ce_primary (void)
 		return num_value (t);
 	}
 	error_at (t, "bad #if expression");
-	return 0;
+	return cv (0, 0);
 }
 
-static ll ce_unary (void)
+static CV ce_unary (void)
 {
 	Token *t = ce_tok;
+	CV a;
 	if (equal (t, "+")) { ce_tok = t->next; return ce_unary (); }
-	if (equal (t, "-")) { ce_tok = t->next; return -ce_unary (); }
-	if (equal (t, "!")) { ce_tok = t->next; return !ce_unary (); }
-	if (equal (t, "~")) { ce_tok = t->next; return ~ce_unary (); }
+	if (equal (t, "-")) { ce_tok = t->next; a = ce_unary (); return cv (0 - a.v, a.u); }
+	if (equal (t, "!")) { ce_tok = t->next; a = ce_unary (); return cv (!a.v, 0); }
+	if (equal (t, "~")) { ce_tok = t->next; a = ce_unary (); return cv (~a.v, a.u); }
 	return ce_primary ();
 }
 
@@ -652,51 +670,78 @@ static int binprec (Token *t)
 	return 0;
 }
 
-static ll ce_binary (int minprec)
+static CV ce_binary (int minprec)
 {
-	ll lhs = ce_unary ();
+	CV lhs = ce_unary ();
 	for (;;) {
 		Token *op = ce_tok;
-		int p = binprec (op);
-		ll rhs;
+		int p = binprec (op), skip, u;
+		ull l, r;
+		CV rhs;
 		if (!p || p < minprec)
 			return lhs;
 		ce_tok = op->next;
+		skip = (equal (op, "&&") && !lhs.v) || (equal (op, "||") && lhs.v);
+		ce_skip += skip;
 		rhs = ce_binary (p + 1);
-		if (equal (op, "*")) lhs *= rhs;
-		else if (equal (op, "/")) { if (!rhs) error_at (op, "division by zero in #if"); lhs /= rhs; }
-		else if (equal (op, "%")) { if (!rhs) error_at (op, "division by zero in #if"); lhs %= rhs; }
-		else if (equal (op, "+")) lhs += rhs;
-		else if (equal (op, "-")) lhs -= rhs;
-		else if (equal (op, "<<")) lhs <<= rhs;
-		else if (equal (op, ">>")) lhs >>= rhs;
-		else if (equal (op, "<")) lhs = lhs < rhs;
-		else if (equal (op, ">")) lhs = lhs > rhs;
-		else if (equal (op, "<=")) lhs = lhs <= rhs;
-		else if (equal (op, ">=")) lhs = lhs >= rhs;
-		else if (equal (op, "==")) lhs = lhs == rhs;
-		else if (equal (op, "!=")) lhs = lhs != rhs;
-		else if (equal (op, "&")) lhs &= rhs;
-		else if (equal (op, "^")) lhs ^= rhs;
-		else if (equal (op, "|")) lhs |= rhs;
-		else if (equal (op, "&&")) lhs = lhs && rhs;
-		else if (equal (op, "||")) lhs = lhs || rhs;
+		ce_skip -= skip;
+		l = lhs.v;
+		r = rhs.v;
+		u = lhs.u || rhs.u;
+		if (equal (op, "&&")) lhs = cv (l && r, 0);
+		else if (equal (op, "||")) lhs = cv (l || r, 0);
+		else if (equal (op, "<<")) lhs.v = r > 63 ? 0 : l << r;
+		else if (equal (op, ">>")) {
+			if (lhs.u)
+				lhs.v = r > 63 ? 0 : l >> r;
+			else
+				lhs.v = (ull)((ll)l >> (r > 63 ? 63 : r));
+		}
+		else if (equal (op, "<")) lhs = cv (u ? l < r : (ll)l < (ll)r, 0);
+		else if (equal (op, ">")) lhs = cv (u ? l > r : (ll)l > (ll)r, 0);
+		else if (equal (op, "<=")) lhs = cv (u ? l <= r : (ll)l <= (ll)r, 0);
+		else if (equal (op, ">=")) lhs = cv (u ? l >= r : (ll)l >= (ll)r, 0);
+		else if (equal (op, "==")) lhs = cv (l == r, 0);
+		else if (equal (op, "!=")) lhs = cv (l != r, 0);
+		else if (equal (op, "/") || equal (op, "%")) {
+			int div = equal (op, "/");
+			if (!r) {
+				if (!ce_skip)
+					error_at (op, "division by zero in #if");
+				lhs = cv (0, u);
+			} else if (u)
+				lhs = cv (div ? l / r : l % r, 1);
+			else if ((ll)r == -1)	// LLONG_MIN / -1 wraps; % is 0
+				lhs = cv (div ? 0 - l : 0, 0);
+			else
+				lhs = cv (div ? (ull)((ll)l / (ll)r) : (ull)((ll)l % (ll)r), 0);
+		}
+		else if (equal (op, "*")) lhs = cv (l * r, u);
+		else if (equal (op, "+")) lhs = cv (l + r, u);
+		else if (equal (op, "-")) lhs = cv (l - r, u);
+		else if (equal (op, "&")) lhs = cv (l & r, u);
+		else if (equal (op, "^")) lhs = cv (l ^ r, u);
+		else if (equal (op, "|")) lhs = cv (l | r, u);
 	}
 }
 
-static ll ce_expr (void)
+static CV ce_expr (void)
 {
-	ll c = ce_binary (1);
-	if (equal (ce_tok, "?")) {
-		ll a, b;
-		ce_tok = ce_tok->next;
-		a = ce_expr ();
-		if (!equal (ce_tok, ":"))
-			error_at (ce_tok, "expected ':' in #if");
-		ce_tok = ce_tok->next;
-		b = ce_expr ();
-		return c ? a : b;
-	}
+	CV c = ce_binary (1), a, b;
+	if (!equal (ce_tok, "?"))
+		return c;
+	ce_tok = ce_tok->next;
+	ce_skip += !c.v;
+	a = ce_expr ();
+	ce_skip -= !c.v;
+	if (!equal (ce_tok, ":"))
+		error_at (ce_tok, "expected ':' in #if");
+	ce_tok = ce_tok->next;
+	ce_skip += !!c.v;
+	b = ce_expr ();
+	ce_skip -= !!c.v;
+	c = c.v ? a : b;
+	c.u = a.u || b.u;
 	return c;
 }
 
@@ -716,7 +761,8 @@ static ll eval_const_expr (Token **rest, Token *t)
 			p->len = 1;
 		}
 	ce_tok = e;
-	v = ce_expr ();
+	ce_skip = 0;
+	v = ce_expr ().v != 0;
 	if (ce_tok->kind != TK_EOF)
 		error_at (ce_tok, "extra tokens in #if");
 	return v;

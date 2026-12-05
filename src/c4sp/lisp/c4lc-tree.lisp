@@ -1022,12 +1022,30 @@
 ;; Taking an address is the only signal available here for "something
 ;; else knows the shape of this function", so it has to gate both
 ;; directions.
+;;
+;; Nor is a function that calls __builtin_alloca: its two frame words
+;; for that come after its locals, and c4fc's splices go after them --
+;; keeping it out keeps the two compilers' frames the same.
+(define t:alloca? (lambda (e)
+	(if (= 'list (typeof e))
+		(if (empty? e) false
+		(if (if (= (head e) 'call) (= (t:second e) "__builtin_alloca") false) true
+		(next t:alloca?/l (tail e))))
+	false)))
+(define t:alloca?/l (lambda (l)
+	(if (empty? l) false
+	(if (= 'list (typeof l))
+		(if (t:alloca? (head l)) true
+		(next t:alloca?/l (tail l)))
+	false))))
 (define t:inlinedecls (lambda (c taken ds acc)
 	(if (empty? ds) (t:reverse acc)
 	(begin
 		(define d (head ds))
 		(next t:inlinedecls c taken (tail ds) (t:cons
-			(if (if (= (head d) 'func) (not (t:member? (t:third d) taken)) false)
+			(if (if (= (head d) 'func)
+					(if (t:member? (t:third d) taken) false (not (t:alloca? d)))
+					false)
 				(t:qn (list 'func (t:second d) (t:third d) (index d 3)
 					(index d 4) (index d 5) (index d 6)
 					(t:cons 'block (t:istmts c (tail (index d 7)) (list)))) (index d 8))

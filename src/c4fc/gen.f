@@ -597,7 +597,82 @@ VARIABLE TMAX   0 TMAX !
    a GEN  f IF a i f ARGCHECK THEN
    oPSH OP,  1 ;
 
+\ __builtin_alloca (busybox-port.md section 9, O4), as c4lc-gen's
+\ g:alloca: n bytes in the frame, rounded up to words, freed by the
+\ return. A function that calls it has two more frame words after its
+\ locals (parse.f's FUNCTION): S, the frame's bottom so far, which the
+\ prologue sets, and T, the words being added. No opcode reads sp, so
+\ sp is moved by how much: _ADJ adds the word on top of the stack to
+\ sp, in words. The stack must then hold nothing of the expression
+\ around the call, so the allocation is code of its own ahead of the
+\ statement -- an expression statement, a for's first or third clause,
+\ a local's initializer -- and the call itself is just S. One a
+\ statement, found through plain expression nodes only (ALLOCA-WALK);
+\ not under ?: && || or a comma, where it might not be evaluated, or not
+\ first. One there, or a second, is an error where it is compiled.
+999 CONSTANT oALCA                      \ its BUILTIN op: never emitted
+VARIABLE ALLOCA-S   0 ALLOCA-S !        \ S's LEA offset (0: none); T is S - 1
+VARIABLE ALLOCA-READY   0 ALLOCA-READY !
+VARIABLE ALLOCA-P                       \ the prologue's LEA of the bottom
+VARIABLE FN-ALLOCA   0 FN-ALLOCA !      \ the parser saw a call to it
+: ALLOCA-CALL? ( n -- f ) {: n -- f :}
+   n >TAG n_call = IF
+      n >fn @ y.class @ c_builtin =  n >fn @ y.val @ oALCA =  AND
+   ELSE 0 THEN ;
+\ the calls to it in n that may go ahead of n, counted in ALLOCA-N, the
+\ last in ALLOCA-C: c4lc-gen's g:allocafind
+VARIABLE ALLOCA-N   VARIABLE ALLOCA-C
+: ALLOCA-WALK ( n -- ) {: n | k -- :}
+   n 0= IF EXIT THEN
+   n >TAG TO k
+   k n_call = IF
+      n ALLOCA-CALL? IF 1 ALLOCA-N +!  n ALLOCA-C ! THEN
+      n >argn @ 0 ?DO  n >args @ I CELLS + @ RECURSE  LOOP  EXIT THEN
+   k n_icall = IF
+      n >fn @ RECURSE
+      n >argn @ 0 ?DO  n >args @ I CELLS + @ RECURSE  LOOP  EXIT THEN
+   k n_asgn = k n_opasgn = OR  k n_bin = OR  k n_index = OR IF
+      n >lhs @ RECURSE  n >rhs @ RECURSE  EXIT THEN
+   k n_member = IF n >lhs @ RECURSE EXIT THEN
+   k n_not = k n_bnot = OR  k n_neg = OR  k n_deref = OR  k n_addr = OR
+   k n_preinc = OR  k n_predec = OR  k n_postinc = OR  k n_postdec = OR
+   IF n >opnd @ RECURSE EXIT THEN
+   k n_cast = IF n >expr @ RECURSE EXIT THEN ;
+\ T = (n + W - 1) / W; S = S - T * W; sp down T words (1 - T, less the
+\ word _ADJ is given)
+: ALLOCA-SEQ ( c -- ) {: c | s t w -- :}
+   ALLOCA-S @ 0= IF ." c4fc: __builtin_alloca: no frame words for it" CR ABORT THEN
+   c >argn @ 1 <> IF ." c4fc: __builtin_alloca takes one argument" CR ABORT THEN
+   ALLOCA-S @ TO s   s 1- TO t   1 CELLS TO w
+   t oLEA OP2,  oPSH OP,
+   c >args @ @ GEN
+   oPSH OP,  w 1- oIMM OP2,  oADD OP,
+   oPSH OP,  w oIMM OP2,  oDIV OP,
+   oSI OP,
+   s oLEA OP2,  oPSH OP,
+   s oLEA OP2,  oLI OP,  oPSH OP,
+   t oLEA OP2,  oLI OP,  oPSH OP,
+   w oIMM OP2,  oMUL OP,  oSUB OP,
+   oSI OP,
+   1 oIMM OP2,  oPSH OP,
+   t oLEA OP2,  oLI OP,  oSUB OP,
+   oPSH OP,  o_ADJ OP,
+   1 ALLOCA-READY ! ;
+\ ahead of statement x, an expression, or a local's initializer: its one
+\ allocation
+: ALLOCA-PRE ( x -- )
+   0 ALLOCA-N !  ALLOCA-WALK  ALLOCA-N @ 1 = IF ALLOCA-C @ ALLOCA-SEQ THEN ;
+: ALLOCA-PRE/E ( x -- )  ALLOCA-PRE ;
+: ALLOCA-USE ( n -- )
+   DROP
+   ALLOCA-READY @ 0= IF
+      ." c4fc: __builtin_alloca: one a statement, not under ?: && || , or sizeof"
+      CR ABORT THEN
+   0 ALLOCA-READY !
+   ALLOCA-S @ oLEA OP2,  oLI OP, ;
+
 :M GEN n_call {: n | f k i w -- :}
+   n ALLOCA-CALL? IF n ALLOCA-USE EXIT THEN
    \ The splice replaces the call entirely -- arguments into the
    \ callee's parameter slots, then its body generated in place. The
    \ value arrives the same way it would have: in A.
@@ -781,6 +856,7 @@ VARIABLE UFN   0 UFN !
    n >icount @ TO s
    s 0< IF
       TCUR @                               \ (n_opasgn's temporaries: see there)
+      n >expr @ ALLOCA-PRE/E
       off oLEA OP2,  oPSH OP,  n >expr @ GEN
       y y.ct @ T-PTR? IF
          y y.q @  n >expr @ CQ  DROPPED? IF S" initialization" QWARN THEN THEN
@@ -840,7 +916,7 @@ VARIABLE UFN   0 UFN !
 \ Every statement that evaluates an expression puts TCUR back as it found
 \ it, after the statements inside it have: an n_opasgn's temporary lives
 \ to the end of its statement (c4lc-gen's g:stmt).
-:M STMT n_expst  TCUR @ SWAP  >expr @ EFFECT  TCUR ! ;M
+:M STMT n_expst  TCUR @ SWAP  >expr @ DUP ALLOCA-PRE EFFECT  TCUR ! ;M
 \ Inside a spliced body there is no frame to leave, so a return is a
 \ jump to the end of the splice rather than a LEV. The value is already
 \ in A either way, which is the whole reason this needs no rewriting of
@@ -1037,13 +1113,13 @@ CREATE CNTM MMAX CELLS ALLOT   VARIABLE CNTN   0 CNTN !
 :M STMT n_for {: n | top m bb cb cont -- :}
    TCUR @
    BRKN @ TO bb   CNTN @ TO cb
-   n >init @ ?DUP IF EFFECT THEN
+   n >init @ ?DUP IF DUP ALLOCA-PRE EFFECT THEN
    CHERE TO top
    -1 TO m                              \ patch 0 is a real patch index
    n >cond @ ?DUP IF DUP KTRUE? IF DROP ELSE GEN  oBZ BR, TO m THEN THEN
    n >body @ STMT
    CHERE TO cont
-   n >step @ ?DUP IF EFFECT THEN
+   n >step @ ?DUP IF DUP ALLOCA-PRE EFFECT THEN
    oJMP top BACK,
    m 0< 0= IF m >RES THEN
    bb cb CHERE cont RESOLVE-LOOP

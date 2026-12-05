@@ -34,7 +34,8 @@ VARIABLE NOBUILTIN   0 NOBUILTIN !
    S" __c4_cas" oCAS BUILTIN   S" __c4_xchg" oXCHG BUILTIN
    S" __c4_fadd" oFADD BUILTIN S" __c4_wait" oCWAI BUILTIN
    S" __c4_wake" oCWAK BUILTIN S" __c4_ipi" oIPI BUILTIN
-   S" __c4_termraw" oTRAW BUILTIN ;
+   S" __c4_termraw" oTRAW BUILTIN
+   S" __builtin_alloca" oALCA BUILTIN ;  \ no opcode: gen.f's ALLOCA-SEQ
 
 \ The arena has to exist before -I and -D can be recorded, so the setup
 \ is its own word and C4FC falls back to it -- which keeps the bare

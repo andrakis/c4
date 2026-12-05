@@ -275,7 +275,7 @@ Priorities:
 | `restrict_` | `restrict`, `__restrict`, `__extension__` | **DONE** (M7b), with the same filter | P1 | a few libbb prototypes |
 | `array2d`, `array2d_init` | `int g[3][4]`, `char t[][8] = {…}` | CFAIL | P2 | no declaration in this configuration's units (§2.1) |
 | `struct_copy` | `a = b` for structs | **DONE** (M7b): an `MCPY` of the size, which needs no libc | P0 | libbb's `*ptm = *lt;`, hush's `*ctx = *old;` |
-| (no probe yet) | `alloca(n)` | not a builtin | P1 | 5 uses: hush, getopt32, copyfd. It can start as `malloc` in the `platform.h` block, a small leak per call, and become a real stack allocation later. |
+| `c4lc_alloca` | `alloca(n)` | **DONE** (O4, section 9): `__builtin_alloca`, by libc's `alloca.h` | P1 | 5 uses: hush, getopt32, copyfd. It started as `malloc` in the `platform.h` block, a small leak per call. |
 | `bitfield` | `unsigned a : 3;` | CFAIL | P2 | 0 uses in this configuration |
 | `struct_byval` | struct parameters and returns by value | CFAIL: "must be pointers" | P2 | rare. Patch it, or lower it to hidden pointers. |
 | `for_decl` | `for (int i = …)` | CFAIL | P2 | 0 uses |
@@ -582,7 +582,7 @@ Not needed after all: `memrchr`, `strverscmp`, `strsignal`, and
 
 | patch | why |
 |---|---|
-| `0001-platform-c4lc` | `platform.h`'s `__c4__` block: `autoconf.h` included, `__attribute__` dropped, the `HAVE_` features libc lacks undefined, `alloca` as `malloc` (c4lc has no `alloca`; what it gives is never freed) |
+| `0001-platform-c4lc` | `platform.h`'s `__c4__` block: `autoconf.h` included, `__attribute__` dropped, the `HAVE_` features libc lacks undefined, and, until O4 (section 9), `alloca` as `malloc` |
 | `0002-duration-no-typeof` | `libbb/duration.c`'s `typeof` |
 | `0003-no-statement-expressions` | `({ ... })`: `APPLET_INSTALL_LOC` as a conditional; `isblank`, `iscntrl`, `isspace` as static functions; `xvfork()` as `bb_c4_xvfork(vfork())` (a C4IX vfork child has a stack of its own and returns from vfork into the caller, so the call is safe); `barrier()` as nothing |
 | `0004-no-vla-c4lc` | the variable-length arrays in `libbb/progress.c` (a fixed 1000 bytes) and `httpd.c` (`xmalloc`) |
@@ -631,7 +631,8 @@ Each step lands with tests, and the next starts only when they are green.
    13. ~~the P1 items~~: done -- `__func__`, `__LINE__` and `__FILE__`; a
        global's address in an initializer, also another unit's data; and
        local aggregate initializers. What the compiler still lacks is P2.
-       `alloca` is left to `platform.h` (§3.1).
+       `alloca` was left to `platform.h` (§3.1), and is real now
+       (section 9, O4).
 
    Each turns its probes PASS, and gets gcc-checked tests in
    `src/tests/c4lc_*.c` like M4's. `run.sh` joins `make test-c4lc` when it
@@ -718,19 +719,58 @@ hush.
 
 ## 9. Open items (2026-12-05)
 
-- **`#if` and wide constants.** c4lc's `#if` is signed only: unsigned
-  comparisons of values past `INT_MAX` give the signed answer. A `long
-  long` literal wider than a word compares as beyond every word on its
-  sign's side, and arithmetic on it is refused. c4fc's `#if` keeps a
-  literal's low word: its lexer has no high one.
-- **`LONG_MAX` and `ULONG_MAX` are 32-bit at 64 bits** in libc.h, as
-  `long` is a word only where libc says so. Busybox at 64 bits builds
-  and runs; nothing in the network applets compares them.
-- **`alloca` is `malloc`** (patch 0001), never freed.
-- **A call through a function pointer in the PIC libc.** A global
-  function pointer that net.c set and unix.c called (the first form of the
-  dup fix) jumped to address 4. The same code outside a library works.
-  Not chased: libc calls net.c directly now.
+- **`#if` and wide constants.** Closed (O2). c4lc's `#if` was signed
+  only, a `long long` literal wider than a word compared as beyond every
+  word on its sign's side, and c4fc's kept a literal's low word. Both now
+  work in `intmax_t` and `uintmax_t` as C asks: 64 bits whatever the
+  word, held as four 16-bit limbs, unsigned where an operand is (a `u`
+  suffix, or a literal past `INTMAX_MAX`), with the usual conversions,
+  and with all of C's operators -- `~ % << >> & | ^ ?:` and unary `+`
+  were missing. A literal is read again from its spelling, so c4fc's
+  lexer needs no high word. An arm that is not evaluated (`0 && 1 / 0`)
+  may divide by zero; one that is, is an error. `src/tests/c4lc_ppif.c`
+  is 89 checks, each an `#if` gcc agrees with, run by test-c4lc at 64
+  and 32 bits and by test-c4fc against c4lc's image.
+- **`LONG_MAX` and `ULONG_MAX` were 32-bit at 64 bits.** Closed (O3).
+  `long` is the word in c4lc and c4fc, and both now predefine
+  `__c4_word__` (4 or 8), by which libc.h gives `LONG_MAX`, `LONG_MIN`
+  and `ULONG_MAX` 64-bit values at 64 bits. libctest checks them against
+  `(unsigned long)-1` and `sizeof(long)`. `INT_MAX` and `UINT_MAX` stay
+  32-bit, though `int` is the word at 64 bits too: a follow-up.
+- **`alloca` was `malloc`** (patch 0001), never freed. Closed (O4).
+  c4lc and c4fc have `__builtin_alloca(n)`, and libc's `alloca.h` (which
+  `stdlib.h` includes, as glibc's does) makes `alloca` that. The block
+  is in the caller's frame, rounded up to words, and goes with its
+  return. A function that calls it gets two more frame words after its
+  locals: S, the frame's bottom so far (the prologue sets it to the
+  ENT's), and T, the words being added. No opcode reads sp, so sp is
+  moved by how much, with `__c4_adjust`'s `_ADJ`; for that the stack
+  must hold nothing of the expression around the call. So the
+  allocation is code of its own ahead of its statement (an expression
+  statement, a `for`'s first or third clause, a local's initializer),
+  its size worked out first, and the call is then just S. A statement
+  may have one, found through plain expression nodes: an argument, an
+  assignment's side, a cast, an operand -- Busybox has `x = alloca(n)`
+  and `strcpy(alloca(n), s)`. Under `?:`, `&&`, `||` or a comma, where
+  it might not be evaluated, or a second one, is a compile error. Nothing
+  is spliced into such a function, in either compiler. A tail call
+  (`-O`) from one into another works: S moves down from where it is,
+  whatever sp holds below. Code that enters a function past its ENT and
+  prologue (C4KE's custom opcodes) must not use it.
+  `src/tests/c4lc_alloca.c` (recursion, a loop, every allowed form, a
+  thousand calls, a tail call) runs in test-c4lc at 64 and 32 bits,
+  plain and `-O`, and test-c4fc compares c4fc's images.
+- **A call through a function pointer in the PIC libc.** Closed (O1).
+  A global function pointer that net.c set and unix.c called (the first
+  form of the dup fix) jumped to address 4. Under `-fpic` a global's
+  address is an offset from `__c4_dbase`, which `g:picify` adds to an
+  IMM's operand only; a `JSRI` of the global kept the bare offset and
+  called whatever word was there. c4lc now loads the pointer through an
+  IMM and calls it as a call through an expression does (return address
+  pushed, `JMPA`). c4fc has no `-fpic`. `src/tests/picfp/picfp.sh`
+  (`[--mmu]`) builds a two-unit `-fpic` library that calls through a
+  global, a static, an array element and an extern pointer, and runs a
+  program using it in C4IX.
 - **nc against nc.** Busybox's nc ends when the other side closes, as nc
   1.10 does, and a background job's stdin in C4IX's shell is at its end
   from the start. So `busybox nc -l PORT > file &` closes its sending half

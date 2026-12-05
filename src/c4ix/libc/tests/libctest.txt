@@ -45,5 +45,6 @@ getopt_long: O=f 0=- T=5 T=9 flag 7 rest url
 time: Thu, 05 Dec 2024 12:00:00 GMT | 2024-12-05 12:00:00 340[ 5] 12PM 4 | short 0
 unix: mkstemp 1 1 realpath /bin getppid 1 euid 0
 signal: member 1 0 if_nametoindex 1 2
+limits: ULONG_MAX 1 LONG_MAX 1 LONG_MIN 1 bits 1
 loader: &optind + 1 is 1 on
 libctest: done

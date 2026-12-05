@@ -178,3 +178,5 @@ libjs/images/
 /C4PC.COM
 /c4pc.iso
 /c4cxx
+# src/tests/picfp/picfp.sh's build and drives
+.picfp/

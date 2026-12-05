@@ -49,12 +49,19 @@
 #define SHRT_MIN (-32768)
 #define USHRT_MAX 65535
 #define UINT_MAX 4294967295U
+// long is the word: 64 bits where the word is. c4lc and c4fc say which
+// in __c4_word__; without it (a gcc -E standing in), 32
+#if defined(__c4_word__) && __c4_word__ == 8
+#define LONG_MAX 0x7fffffffffffffffL
+#define LONG_MIN (-0x7fffffffffffffffL - 1)
+#define ULONG_MAX 0xffffffffffffffffUL
+#else
 #define LONG_MAX 2147483647
 #define LONG_MIN (-2147483647 - 1)
 #define ULONG_MAX 4294967295U
-// long long is 64 bits at both word sizes. In #if at 32 bits these are
-// wider than a word: unequal to every word, and beyond them all on their
-// sign's side (c4lc-pp's pp:ewide)
+#endif
+// long long is 64 bits at both word sizes, and so is #if's arithmetic
+// (intmax_t), whatever the word
 #define LLONG_MAX 0x7fffffffffffffffLL
 #define LLONG_MIN (-0x7fffffffffffffffLL - 1)
 #define ULLONG_MAX 0xffffffffffffffffULL

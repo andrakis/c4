@@ -997,12 +997,12 @@ too.
 `-D NAME=VALUE` no longer leaves the lexer's `Eof` inside the macro,
 which made `#if N == 1` misread.
 
-`#if` arithmetic is one word, signed, and suffixes are dropped, where C
-asks for `intmax_t`, at least 64 bits, and unsigned where a `u` says so.
-On a 32-bit target `#if 4294967295u >= 1` is false, and a test such as
-`UINTPTR_MAX >= UINT64_MAX` cannot tell 32 bits from 64. OpenTyrian's
-`swar.h` makes exactly that test, and its port settles it by hand
-(games/tyrian/README.md).
+`#if` arithmetic is `intmax_t` and `uintmax_t`, 64 bits at either word
+size, as C asks (docs/busybox-port.md section 9, O2): four 16-bit limbs,
+unsigned where an operand is, every operator of C's. It was one word,
+signed, before. A test such as `UINTPTR_MAX >= UINT64_MAX` now tells 32
+bits from 64; OpenTyrian's `swar.h` makes exactly that test, and its
+port settled it by hand before (games/tyrian/README.md).
 
 c4lc runs its preprocessor with `-P`, or with `-I` or `-D`, which imply
 it. Otherwise the source is taken as already preprocessed, as `gcc -E`

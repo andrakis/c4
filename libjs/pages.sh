@@ -21,7 +21,12 @@
 # else from the games' MIRRORS (games/README.md), checked by SHA-256 --
 # never Tyrian's (there is no tyrian-data; TYRIAN_ZIP set stops this
 # here). Quake's is its whole shareware zip (QUAKE_AS_ZIP=1), which the
-# page unpacks.
+# page unpacks. Blood's is its shareware episode, version 1.11, every
+# one of its files as its terms want (BLOODHLP.TXT): this tree's
+# games/blood/data/blood111, else games/blood/c4/fetch-shareware.sh's
+# ($BLOOD_EXE, else the web, checked by SHA-256); a directory with any
+# other file than the shareware's (the registered game's TILES*.ART, say)
+# stops this here.
 #
 # The site repository is built by Jekyll (its _config.yml), which keeps
 # a file without front matter as it is, but:
@@ -41,7 +46,7 @@ repo=${PAGES_REPO:-$HOME/git/andrakis.github.io}
 [ -z "$(git -C "$repo" status --porcelain -- c4)" ] || die "$repo/c4 has changes of its own: commit or drop them first"
 [ -z "${TYRIAN_ZIP+x}" ] || die "TYRIAN_ZIP is set: Tyrian 2.1's data may not be published (unset it)"
 # the games: every one but sbk
-GAMES="wolf3d doom rott quake duke3d sw frotz advent puzzles ace bsdgames pdcurses tyrian"
+GAMES="wolf3d doom rott quake duke3d sw blood frotz advent puzzles ace bsdgames pdcurses tyrian"
 
 # the build tree, at BRANCH
 [ -d "$tree/.git" ] || git clone -q --no-checkout "$here" "$tree"
@@ -74,6 +79,16 @@ ZORK1_Z3=${ZORK1_Z3:-$(have frotz/data/zork1.z3)} \
 ZORK2_Z3=${ZORK2_Z3:-$(have frotz/data/zork2.z3)} \
 ZORK3_Z3=${ZORK3_Z3:-$(have frotz/data/zork3.z3)} \
     make -s wolf3d-data doom-data rott-data quake-data duke3d-data sw-data frotz-data
+# Blood's shareware: this tree's, else fetch-shareware.sh's; nothing but
+# its files (games/blood/c4-images.sh's BLOOD_FILES, all of which go on the disk)
+bd=games/blood/data/blood111
+if [ ! -f $bd/BLOOD.RFF ] && [ -f "$here/$bd/BLOOD.RFF" ]; then
+    mkdir -p $bd && cp "$here/$bd"/* $bd/
+fi
+make -s blood-data
+want=$(sed -n 's/^BLOOD_FILES="\(.*\)"$/\1/p' games/blood/c4-images.sh | tr ' ' '\n' | sort)
+[ -n "$want" ] || die "games/blood/c4-images.sh names no BLOOD_FILES"
+[ "$(ls $bd | sort)" = "$want" ] || die "$tree/$bd is not Blood's shareware, file for file (only it may be published): $(ls $bd | tr '\n' ' ')"
 echo "libjs/pages.sh: building the images in $tree at $branch ($rev)"
 QUAKE_AS_ZIP=1 make -s -j"${PAGES_JOBS:-2}" c4bb-images
 

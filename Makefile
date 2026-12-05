@@ -2899,7 +2899,8 @@ PHONY += test-lazy-root
 # scantest.c), printf's long longs (llprint.c) and qsort's order of equal
 # elements, glibc's (sorttest.c) on the bare machine,
 # and opendir, readdir and stat (dirtest.c) there and under C4DOS,
-# against gcc's build of the same.
+# against gcc's build of the same; and signal() and raise() (sigtest.c),
+# with Ctrl+C sent by libjs/tests/test-bare-signal.mjs.
 test-libc-bare: libc-bare-objs c4rlink32 c4dos32.c4r $(C4LC_LISP) | $(LC32_BIN)
 	@rm -rf .libc_t && mkdir -p .libc_t && cp src/c4ix/libc/tests/scantest.c .libc_t/
 	@$(call lc32,-c 400000) -O -fno-builtin -c -I src/c4ix/libc/include .libc_t/scantest.c .libc_t/scantest.c4o > /dev/null
@@ -2926,6 +2927,11 @@ test-libc-bare: libc-bare-objs c4rlink32 c4dos32.c4r $(C4LC_LISP) | $(LC32_BIN)
 	@cd .libc_t/d && ../dirtest-host > ../dirhost.txt && node ../../libjs/cli.js -m 64 -d . dirtest.c4r > ../dirc4.txt
 	@cd .libc_t/d && printf 'dirtest\nver\n' | node ../../libjs/cli.js -m 64 -d . ../../c4dos32.c4r 2>/dev/null | grep -v 'C4DOS\|^A:' > ../dirdos.txt
 	@for w in c4 dos; do cmp -s .libc_t/dirhost.txt .libc_t/dir$$w.txt || { echo "test-libc-bare: dirtest ($$w) differs from gcc's:"; diff .libc_t/dir$$w.txt .libc_t/dirhost.txt; exit 1; }; done
+	@# signals: signal() and raise(), and Ctrl+C reaching a handler, on the
+	@# bare machine and under C4DOS (bare.c)
+	@$(call lc32,-c 400000) -O -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/sigtest.c .libc_t/sigtest.c4o > /dev/null
+	@./c4rlink32 .libc_t/sigtest.c4o --start-lib .libc-bare/libc-*.c4o -o .libc_t/sigtest.c4r > /dev/null
+	@node libjs/tests/test-bare-signal.mjs .libc_t/sigtest.c4r c4dos32.c4r > .libc_t/sig.txt || { cat .libc_t/sig.txt; exit 1; }
 	@rm -rf .libc_t
 	@echo "test-libc-bare: OK"
 PHONY += test-libc-bare

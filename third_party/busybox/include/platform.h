@@ -456,10 +456,6 @@ typedef unsigned smalluint;
 # undef HAVE_PRINTF_PERCENTM
 # undef HAVE_WAIT3
 # undef HAVE_DEV_FD
-/* no alloca in c4lc: a heap block, never freed. Its uses here are
- * getopt32's once per run and xconnect's host name copy, a few bytes
- * each (docs/busybox-port.md 3, alloca) */
-# define alloca(n) malloc(n)
 #endif
 
 #if defined(__UCLIBC__)

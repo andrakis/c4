@@ -22,7 +22,7 @@
  #  define __attribute__(x)
  # endif
  #endif
-@@ -432,6 +438,30 @@
+@@ -432,6 +438,26 @@
  #define HAVE_DEV_FD 1
  #define DEV_FD_PREFIX "/dev/fd/"
  
@@ -44,10 +44,6 @@
 +# undef HAVE_PRINTF_PERCENTM
 +# undef HAVE_WAIT3
 +# undef HAVE_DEV_FD
-+/* no alloca in c4lc: a heap block, never freed. Its uses here are
-+ * getopt32's once per run and xconnect's host name copy, a few bytes
-+ * each (docs/busybox-port.md 3, alloca) */
-+# define alloca(n) malloc(n)
 +#endif
 +
  #if defined(__UCLIBC__)

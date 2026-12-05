@@ -695,6 +695,7 @@ CREATE SLBUF 8192 ALLOT
          TNEXT ARGS TO k TO v
          n_call 4 CELLS NEW TO nd
          s nd >fn !  v nd >args !  k nd >argn !
+         s y.class @ c_builtin =  s y.val @ oALCA =  AND IF 1 FN-ALLOCA ! THEN
          nd EXIT
       THEN
       s y.class @ c_const = IF s y.val @ t_int NUM-OF EXIT THEN
@@ -1197,6 +1198,7 @@ VARIABLE PWORDS   0 PWORDS !            \ what PARAMS's fixed parameters take
    TP @ TO bodytp                       \ for the inliner's size budget
    0 FN-LABELS !
    a u STATICS-RESET
+   0 FN-ALLOCA !
    BLOCK TO body                        \ parse first: ENT needs the count
    OPTIMIZE @ IF body FOLD TO body THEN
    \ Pass one of -O: who does this function reach, and is it a root?
@@ -1218,20 +1220,31 @@ VARIABLE PWORDS   0 PWORDS !            \ what PARAMS's fixed parameters take
    \ frame words, and by then this instruction is already emitted -- so
    \ its operand is patched afterwards rather than guessed at up front.
    \ OP2, lays down [op][operand], so the operand is the next word.
+   \ __builtin_alloca's two words, S and T, after the locals (gen.f)
+   FN-ALLOCA @ IF  NLOC @ 1+ NEGATE ALLOCA-S !  2 NLOC +!  ELSE  0 ALLOCA-S !  THEN
+   0 ALLOCA-READY !
    CHERE TO entp
    0 TCUR !  0 TMAX !
    NLOC @ oENT OP2,
+   \ S starts at the frame's bottom, its LEA patched with the ENT's
+   ALLOCA-S @ IF
+      ALLOCA-S @ oLEA OP2,  oPSH OP,  CHERE ALLOCA-P !  0 oLEA OP2,  oSI OP,
+   THEN
    \ A function whose address is taken must not be spliced INTO: C4KE
    \ reads its ENT operand and jumps past it, so the frame that operand
    \ describes is a contract with code elsewhere, and a splice grows it.
    INLINING @ TO inlsv
    a u ATK? IF 0 INLINING ! THEN
+   \ nor into one that calls __builtin_alloca: its S and T come after
+   \ the locals, and c4lc's splices go before them (c4lc-tree's t:alloca?)
+   FN-ALLOCA @ IF 0 INLINING ! THEN
    a u FN-NAME!  ct rq FN-RET!
    ULAB-RESET
    body STMT
    ULAB-CHECK
    inlsv INLINING !
    NLOC @ TMAX @ +  entp 1+ CELLS CODE @ + !
+   ALLOCA-S @ IF  NLOC @ TMAX @ + NEGATE  ALLOCA-P @ 1+ CELLS CODE @ + !  THEN
    \ return emits its own LEV, so a function ending in one gets one LEV
    \ -- unless a branch lands here, in which case the LEV that is here
    \ belongs to the arm that took it and the other arm needs its own.

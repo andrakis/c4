@@ -295,7 +295,10 @@
 	("__c4_cpu_start" CPUS) ("__c4_cpu_halt" CPUH)
 	("__c4_cas" CAS) ("__c4_xchg" XCHG) ("__c4_fadd" FADD)
 	("__c4_wait" CWAI) ("__c4_wake" CWAK) ("__c4_ipi" IPI)
-	("__c4_termraw" TRAW)))
+	("__c4_termraw" TRAW)
+	;; __builtin_alloca(n): no opcode, but frame words and code of its own
+	;; (g:alloca); listed so that it is known, as an int, everywhere
+	("__builtin_alloca" ALCA)))
 ;; -fno-builtin (gen:nobuiltin): c4cc's library names are not opcodes but
 ;; ordinary identifiers, so a C library can define them and its callers
 ;; call them. Everything from install_trap_handler on stays a builtin:
@@ -2264,7 +2267,103 @@
 			(g:emit '(JMPA))
 			(g:label! l))
 		(g:emit (list 'JSRI op)))))
+;; ---- __builtin_alloca (busybox-port.md section 9, O4) ----
+;; n bytes in the caller's frame, rounded up to words, given back by its
+;; return. A function that calls it has two more frame words after its
+;; locals: S, the frame's bottom so far -- the ENT's, the prologue puts
+;; it there -- and T, the words being added. No opcode reads sp, so sp
+;; is only ever moved by how much: __c4_adjust (_ADJ) adds the word on
+;; top of the stack to sp, in words. For that the stack must hold
+;; nothing of the expression around the call, so alloca is code of its
+;; own, ahead of the statement that wants it -- an expression statement,
+;; a for's first or third clause, or a local's initializer -- and the
+;; call itself is then just S. A statement may have one, which its size
+;; and all are worked out first, found through plain expression nodes
+;; only: an argument, an assignment's side, a cast, an operand. Not under
+;; ?:, && or ||, a comma or sizeof, where it might not be evaluated, or
+;; not first; one there, or a second, is an error where it is compiled.
+;; What sp holds below S -- a tail call's leftovers -- does not matter:
+;; S moves down from where it is, and sp by as much.
+(define g:allocas 0)        ;; S's LEA offset in this function (0: none); T is S - 1
+(define g:allocaready false)
+(define g:allocacall? (lambda (x)
+	(if (= 'list (typeof x))
+		(if (empty? x) false
+		(if (= (head x) 'call) (= (g:second x) "__builtin_alloca") false))
+	false)))
+;; the calls to it in x that may go ahead of x: not under ?:, && or ||,
+;; a comma, sizeof or a compound literal (c4fc's ALLOCA-WALK goes where
+;; this does)
+(define g:allocaopaque? (lambda (h)
+	(if (= h 'cond) true (if (= h 'land) true (if (= h 'lor) true
+	(if (= h 'comma) true (if (= h 'sizeof) true (if (= h 'sizeofe) true
+	(if (= h 'sizeofa) true (= h 'cmpd))))))))))
+(define g:allocafind (lambda (x acc)
+	(if (= 'list (typeof x))
+		(if (empty? x) acc
+		(if (g:allocaopaque? (head x)) acc
+		(g:allocafind/l (tail x) (if (g:allocacall? x) (g:cons x acc) acc))))
+	acc)))
+(define g:allocafind/l (lambda (l acc)
+	(if (empty? l) acc
+	(if (= 'list (typeof l))
+		(next g:allocafind/l (tail l) (g:allocafind (head l) acc))
+	acc))))
+(define g:usesalloca? (lambda (x)
+	(if (= 'list (typeof x))
+		(if (g:allocacall? x) true (g:usesalloca?/l x))
+	false)))
+(define g:usesalloca?/l (lambda (l)
+	(if (empty? l) false
+	(if (= 'list (typeof l))
+		(if (g:usesalloca? (head l)) true
+		(next g:usesalloca?/l (tail l)))
+	false))))
+;; the allocation: T = (n + W - 1) / W; S = S - T * W; sp moves down T
+;; words (_ADJ adds 1 - T to sp less the word it is given)
+(define g:allocaseq (lambda (c)
+	(begin
+		(if (= g:allocas 0) (g:die "__builtin_alloca: no frame words for it") nil)
+		(if (= 3 (length c)) nil (g:die "__builtin_alloca takes one argument"))
+		(define S g:allocas)
+		(define T (- g:allocas 1))
+		(define W g:WORD)
+		(g:emit (list 'LEA T)) (g:emit '(PSH))
+		(g:expr (g:third c))
+		(g:emit '(PSH)) (g:emit (list 'IMM (- W 1))) (g:emit '(ADD))
+		(g:emit '(PSH)) (g:emit (list 'IMM W)) (g:emit '(DIV))
+		(g:emit '(SI))
+		(g:emit (list 'LEA S)) (g:emit '(PSH))
+		(g:emit (list 'LEA S)) (g:emit '(LI)) (g:emit '(PSH))
+		(g:emit (list 'LEA T)) (g:emit '(LI)) (g:emit '(PSH))
+		(g:emit (list 'IMM W)) (g:emit '(MUL)) (g:emit '(SUB))
+		(g:emit '(SI))
+		(g:emit '(IMM 1)) (g:emit '(PSH))
+		(g:emit (list 'LEA T)) (g:emit '(LI)) (g:emit '(SUB))
+		(g:emit '(PSH)) (g:emit '(_ADJ))
+		(set! g:allocaready true))))
+;; ahead of statement x, an expression, or a local's initializer: its
+;; one allocation
+(define g:allocapre (lambda (x)
+	(begin
+		(define cs (g:allocafind x (list)))
+		(if (= 1 (length cs)) (g:allocaseq (head cs)) nil))))
+(define g:allocapre/e (lambda (x) (g:allocapre x)))
+(define g:effect/s (lambda (x)
+	(begin
+		(g:allocapre x)
+		(g:effect x))))
+;; the call: S, made ready just before
+(define g:alloca (lambda (e)
+	(begin
+		(if g:allocaready nil
+			(g:die "__builtin_alloca: one a statement, not under ?: && || , or sizeof"))
+		(set! g:allocaready false)
+		(g:emit (list 'LEA g:allocas)) (g:emit '(LI))
+		(set! g:ty g:INT))))
 (define g:call (lambda (e)
+	(if (g:allocacall? e) (g:alloca e) (g:call/n e))))
+(define g:call/n (lambda (e)
 	(begin
 		(define n (g:second e))
 		(define s (g:find n))
@@ -2746,7 +2845,7 @@
 				(set! g:syms scope))
 		(if (= h 'expr)
 			(begin
-				(g:effect (g:second s)))
+				(g:effect/s (g:second s)))
 		(if (= h 'if) (g:ifstmt s)
 		(if (= h 'while) (g:whilestmt s)
 		(if (= h 'dowhile) (g:dowhilestmt s)
@@ -2872,7 +2971,7 @@
 		(define oc g:cont)
 		(set! g:brk lend)
 		(set! g:cont lstep)
-		(if (= (g:second s) nil) nil (g:effect (g:second s)))
+		(if (= (g:second s) nil) nil (g:effect/s (g:second s)))
 		(g:label! lc)
 		(define tested (if (= (g:third s) nil) false (not (g:ktrue? (g:third s)))))
 		(if tested
@@ -2884,7 +2983,7 @@
 		(g:stmt (index s 4))
 		(g:loopline here)
 		(g:label! lstep)
-		(if (= (index s 3) nil) nil (g:effect (index s 3)))
+		(if (= (index s 3) nil) nil (g:effect/s (index s 3)))
 		(g:emit (list 'JMP (list 'code lc)))
 		(if tested (g:label! lend) (g:label-jumped! lend))
 		(set! g:brk ob)
@@ -4034,6 +4133,7 @@
 						(g:emit '(PSH)) (g:emit (list 'IMM (g:tysize (g:second d)))) (g:emit '(PSH))
 						(g:emit '(MCPY)) (g:emit '(ADJ 3)))
 				(begin
+					(g:allocapre/e (g:second init))
 					(g:emit (list 'LEA (- g:loc val)))
 					(g:emit '(PSH))
 					;; a long long's low word (32 bits), as an
@@ -4133,7 +4233,12 @@
 		(define fini (g:localdefs ls (+ argc 1)))
 		;; block-scoped declarations deeper in the body still need
 		;; their frame words reserved by ENT; a pre-scan counts them
-		(define extra (g:scanstmt body))
+		(define extra0 (g:scanstmt body))
+		;; __builtin_alloca's two words, S and T, after the locals
+		(define al (if (g:usesalloca? body) true (g:usesalloca? ls)))
+		(define extra (if al (+ extra0 2) extra0))
+		(set! g:allocas (if al (- g:loc (+ fini (+ extra0 1))) 0))
+		(set! g:allocaready false)
 		(set! g:lcur fini)
 		;; -g: the function's entry in the map's function table and its
 		;; first row, at the line of its name; both size 0, ahead of the
@@ -4155,6 +4260,14 @@
 		(define fid g:fid)
 		(set! g:fid (+ g:fid 1))
 		(g:emit (list 'ENT (list 'frame fid (+ (- fini g:loc) extra))))
+		;; S starts at the frame's bottom: (nframe ID WORDS) is the
+		;; LEA of it, known at the end as the ENT's is
+		(if al
+			(begin
+				(g:emit (list 'LEA g:allocas)) (g:emit '(PSH))
+				(g:emit (list 'LEA (list 'nframe fid (+ (- fini g:loc) extra))))
+				(g:emit '(SI)))
+			nil)
 		(g:localinits ls)
 		(set! g:ulabs (list))
 		(set! g:uplaced (list))
@@ -4328,8 +4441,9 @@
 				s)
 			acc))))))
 
-;; rewrite (bss N) operands in the code to absolute (data base+N), and
-;; (frame ID WORDS) to the frame's final size
+;; rewrite (bss N) operands in the code to absolute (data base+N),
+;; (frame ID WORDS) to the frame's final size, and (nframe ID WORDS) to
+;; minus that, the LEA of the frame's bottom (__builtin_alloca's S)
 (define g:resolvecode (lambda (cs base acc)
 	(if (empty? cs) (g:reverse acc)
 	(begin
@@ -4343,7 +4457,11 @@
 					(if (= 'list (typeof (second i))) (= 'frame (head (second i))) false)
 					false)
 				(list (head i) (+ (index (second i) 2) (g:framewords (second (second i)) g:frames)))
-				i))
+			(if (if (= 2 (length i))
+					(if (= 'list (typeof (second i))) (= 'nframe (head (second i))) false)
+					false)
+				(list (head i) (- 0 (+ (index (second i) 2) (g:framewords (second (second i)) g:frames))))
+				i)))
 			acc))))))
 
 (define gen:module (lambda (ast)

@@ -2168,9 +2168,9 @@ test-c4fc: c4th c4th.c4r $(C4M) c4sp c4mp c4 c4l.c $(C4RDUMP)
 	     || { echo "test-c4fc: $$f.c ($$ms $$m) differs from c4lc"; exit 1; }; \
 	 done; done; done
 	@echo "  bit-fields: c4lc's images, by gcc's layout and by -mms-bitfields's"
-	# busybox-port.md section 9 (O2): #if in 64 bits, c4lc's images,
-	# plain and -O, and what they print
-	@for f in c4lc_ppif; do for m in "" "1 OPTIMIZE !"; do \
+	# busybox-port.md section 9: #if in 64 bits (O2) and __builtin_alloca
+	# (O4), c4lc's images, plain and -O, and what they print
+	@for f in c4lc_ppif c4lc_alloca; do for m in "" "1 OPTIMIZE !"; do \
 	   lf="-P"; ff="C4FC-INIT -P"; \
 	   if [ -n "$$m" ]; then lf="$$lf -O"; ff="$$ff $$m"; fi; \
 	   ./c4sp src/c4sp/lisp/c4lc.lisp $$lf $(TESTS)/$$f.c .c4fc_lc.c4r > /dev/null 2>&1 \
@@ -2181,7 +2181,7 @@ test-c4fc: c4th c4th.c4r $(C4M) c4sp c4mp c4 c4l.c $(C4RDUMP)
 	   $(C4M) load-c4r.c -- .c4fc_fc.c4r | cmp - src/c4sp/tests/expected/$$(echo $$f | tr _ -).txt \
 	     || { echo "test-c4fc: $$f.c ($$m) printed something else"; exit 1; }; \
 	 done; done
-	@echo "  c4lc_ppif: c4lc's images, plain and -O, and what they print"
+	@echo "  c4lc_ppif, c4lc_alloca: c4lc's images, plain and -O, and what they print"
 	# pointers to arrays: c4lc's objects, -c (rowptr's extern struct, which
 	# a whole program would give storage in c4fc and none in c4lc)
 	@for m in "" "1 OPTIMIZE !"; do \
@@ -4102,9 +4102,10 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	./c4m load-c4r.c -- .c4lc_ol.c4r | cmp - src/c4sp/tests/expected/c4lc-extdata.txt
 	rm -f .c4lc_oa1.c4o .c4lc_ob1.c4o .c4lc_oa2.c4o .c4lc_ob2.c4o .c4lc_ol.c4r
 	# busybox-port.md section 9: c4lc_ppif.c, #if in intmax_t and
-	# uintmax_t whatever the word (O2). By the Lisp at 64 bits and lc32 at
-	# 32, plain and -O; each prints its count and how many were wrong.
-	for f in c4lc_ppif; do for o in "" -O; do \
+	# uintmax_t whatever the word (O2), and c4lc_alloca.c, __builtin_alloca
+	# (O4). By the Lisp at 64 bits and lc32 at 32, plain and -O; each
+	# prints its count and how many were wrong.
+	for f in c4lc_ppif c4lc_alloca; do for o in "" -O; do \
 	   e=src/c4sp/tests/expected/$$(echo $$f | tr _ -).txt; \
 	   ./c4sp src/c4sp/lisp/c4lc.lisp -P $$o $(TESTS)/$$f.c .c4lc_b.c4r > /dev/null || exit 1; \
 	   ./c4m load-c4r.c -- .c4lc_b.c4r | cmp - $$e || exit 1; \

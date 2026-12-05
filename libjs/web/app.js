@@ -53,15 +53,18 @@ import { keptFiles, keptFolders, folderTar } from '../kept.js';
 await globalThis.c4coi?.ready;
 
 const IMAGES = '../../src/c4bb/images';
-const LJIMAGES = '../images';          // the page's own disks (build-images.sh)
+// its directories, the disks and the games' (build-images.sh), and the
+// page's own disks: here, unless the site keeps them elsewhere (site.js)
+const DISKS = (SITE.images || IMAGES).replace(/\/+$/, '');
+const LJIMAGES = (SITE.ljimages || '../images').replace(/\/+$/, '');
 // `persist` names the system's store: drive 1 (B:), kept in this browser's
 // IndexedDB under that name and given back at the next boot (page.js).
 // Every system has its own -- C4DOS's saves are not the bare games', and
 // the ladder system has `ladder` -- so Reset Files and
 // ?persist= touch the current system's alone (docs/grin-plan.md 3.8).
 const SYSTEMS = {
-  c4ix: { label: 'C4IX', image: `${IMAGES}/c4ix32.c4r`, disk: `${IMAGES}/disk`, argv: ['c4ix32.c4r', '--desktop'], persist: 'c4ix', mmu: true },
-  c4ke: { label: 'C4KE', image: `${IMAGES}/c4ke32.c4r`, disk: `${IMAGES}/disk`, argv: ['c4ke32.c4r'] },
+  c4ix: { label: 'C4IX', image: `${IMAGES}/c4ix32.c4r`, disk: `${DISKS}/disk`, argv: ['c4ix32.c4r', '--desktop'], persist: 'c4ix', mmu: true },
+  c4ke: { label: 'C4KE', image: `${IMAGES}/c4ke32.c4r`, disk: `${DISKS}/disk`, argv: ['c4ke32.c4r'] },
   // C4DOS on the page's own disk (build-images.sh, libjs/images/dos):
   // its AUTOEXEC.BAT starts grin, the graphical shell (docs/grin-plan.md),
   // whose File > Exit grin comes back to the prompt. The games are on it
@@ -94,51 +97,51 @@ const SYSTEMS = {
   // and on C4IX drawing on the display itself rather than in a window
   // (wolf3d --direct, like raycast -G). The game times itself against the
   // machine's clock, so these are paced, at a clock it can keep up with.
-  wolf3d: { label: 'Wolfenstein 3D (bare machine)', image: `${IMAGES}/games/wolf3d.c4r`, disk: `${IMAGES}/games`,
+  wolf3d: { label: 'Wolfenstein 3D (bare machine)', image: `${DISKS}/games/wolf3d.c4r`, disk: `${DISKS}/games`,
             argv: ['wolf3d.c4r'], mhz: 400, persist: 'wolf3d' },
   // ... and the registered game (games/wolf3d, wolf3d6), whose files are
   // the person's own: Uploads put them on the disk. Its saves (.WL6) sit
   // beside the shareware's (.WL1) in the one Wolfenstein store.
-  wolf3d6: { label: 'Wolfenstein 3D, registered (bare machine)', image: `${IMAGES}/games/wolf3d6.c4r`,
-             disk: `${IMAGES}/games`, argv: ['wolf3d6.c4r'], mhz: 400, persist: 'wolf3d' },
-  doom: { label: 'Doom (bare machine)', image: `${IMAGES}/games/doom.c4r`, disk: `${IMAGES}/games`,
+  wolf3d6: { label: 'Wolfenstein 3D, registered (bare machine)', image: `${DISKS}/games/wolf3d6.c4r`,
+             disk: `${DISKS}/games`, argv: ['wolf3d6.c4r'], mhz: 400, persist: 'wolf3d' },
+  doom: { label: 'Doom (bare machine)', image: `${DISKS}/games/doom.c4r`, disk: `${DISKS}/games`,
           argv: ['doom.c4r'], mhz: 400, persist: 'doom' },
   // ... and the person's own IWAD (doom.wad, doom2.wad, plutonia.wad,
   // tnt.wad), which the Uploads put in doom/ or at the root (doom -home,
   // games/doom/README.md): read whole when it opens, Doom II's 14 MB
-  'doom-full': { label: 'Doom, your files (bare machine)', image: `${IMAGES}/games/doom.c4r`, disk: `${IMAGES}/games`,
+  'doom-full': { label: 'Doom, your files (bare machine)', image: `${DISKS}/games/doom.c4r`, disk: `${DISKS}/games`,
                  argv: ['doom.c4r', '-home'], mhz: 400, mem: 128, persist: 'doom' },
   // ... or one of them by name (-iwad), when there are several
   ...Object.fromEntries([['doom1', 'The Ultimate Doom', 'doom.wad'], ['doom2', 'Doom II', 'doom2.wad'],
                          ['tnt', 'Final Doom: TNT', 'tnt.wad'], ['plutonia', 'Final Doom: Plutonia', 'plutonia.wad']]
-    .map(([k, what, wad]) => [`${k}-full`, { label: `Doom, your files: ${what} (bare machine)`, image: `${IMAGES}/games/doom.c4r`,
-      disk: `${IMAGES}/games`, argv: ['doom.c4r', '-home', '-iwad', wad], mhz: 400, mem: 128, persist: 'doom' }])),
+    .map(([k, what, wad]) => [`${k}-full`, { label: `Doom, your files: ${what} (bare machine)`, image: `${DISKS}/games/doom.c4r`,
+      disk: `${DISKS}/games`, argv: ['doom.c4r', '-home', '-iwad', wad], mhz: 400, mem: 128, persist: 'doom' }])),
   // OpenTyrian (games/tyrian), where Tyrian's data was there to put on
   // the disk (games/tyrian/data/README.md; left off the menu below where
   // it was not)
-  tyrian: { label: 'Tyrian (bare machine)', image: `${IMAGES}/games/tyrian.c4r`, disk: `${IMAGES}/games`,
+  tyrian: { label: 'Tyrian (bare machine)', image: `${DISKS}/games/tyrian.c4r`, disk: `${DISKS}/games`,
             argv: ['tyrian.c4r'], mhz: 400, persist: 'tyrian' },
   // ... and from the person's own tyrian21.zip, which the Uploads take
   // apart into tyrian/ (tyrian --home, uploads.js): the page never has
   // Tyrian's data, whose licence lets nobody pass it on
-  'tyrian-full': { label: 'Tyrian, your files (bare machine)', image: `${IMAGES}/games/tyrian.c4r`, disk: `${IMAGES}/games`,
+  'tyrian-full': { label: 'Tyrian, your files (bare machine)', image: `${DISKS}/games/tyrian.c4r`, disk: `${DISKS}/games`,
                    argv: ['tyrian.c4r', '--home'], mhz: 400, persist: 'tyrian' },
   // Rise of the Triad (games/rott), the shareware episode
-  rott: { label: 'Rise of the Triad (bare machine)', image: `${IMAGES}/games/rott.c4r`, disk: `${IMAGES}/games`,
+  rott: { label: 'Rise of the Triad (bare machine)', image: `${DISKS}/games/rott.c4r`, disk: `${DISKS}/games`,
           argv: ['rott.c4r'], mhz: 400, persist: 'rott' },
   // ... and the registered game, rottreg, from the person's own DARKWAR
   // files, which the Uploads put in rott/ or at the root (games/rott/README.md).
   // A store of its own: its saved games are not the shareware's.
-  rottreg: { label: 'Rise of the Triad, your files (bare machine)', image: `${IMAGES}/games/rottreg.c4r`,
-             disk: `${IMAGES}/games`, argv: ['rottreg.c4r'], mhz: 400, persist: 'rottreg' },
+  rottreg: { label: 'Rise of the Triad, your files (bare machine)', image: `${DISKS}/games/rottreg.c4r`,
+             disk: `${DISKS}/games`, argv: ['rottreg.c4r'], mhz: 400, persist: 'rottreg' },
   // Quake (games/quake), the shareware episode. The bare libc holds a file in
   // memory whole, and its pak is 18 MB.
-  quake: { label: 'Quake (bare machine)', image: `${IMAGES}/games/quake.c4r`, disk: `${IMAGES}/games`,
+  quake: { label: 'Quake (bare machine)', image: `${DISKS}/games/quake.c4r`, disk: `${DISKS}/games`,
            argv: ['quake.c4r'], mhz: 400, mem: 128, persist: 'quake' },
   // ... and the registered game from the person's own pak1.pak (and
   // pak0.pak), which the Uploads put in quake/ or at the root (quake -home,
   // games/quake/README.c4.md): 18 and 34 MB, each read whole when it opens
-  'quake-full': { label: 'Quake, your files (bare machine)', image: `${IMAGES}/games/quake.c4r`, disk: `${IMAGES}/games`,
+  'quake-full': { label: 'Quake, your files (bare machine)', image: `${DISKS}/games/quake.c4r`, disk: `${DISKS}/games`,
                   argv: ['quake.c4r', '-home'], mhz: 400, mem: 256, persist: 'quake' },
   // Duke Nukem 3D (games/duke3d), the shareware episode; and the full game
   // from the person's own DUKE3D.GRP, which the Uploads put on the disk
@@ -146,19 +149,19 @@ const SYSTEMS = {
   // Atomic Edition's GRP is 44 MB: read into a buffer that doubles as it
   // fills, 32 MB and 64 MB at once, which 128 MB did not have room for
   // (160 MB did; more for the bigger screen sizes).
-  duke3d: { label: 'Duke Nukem 3D (bare machine)', image: `${IMAGES}/games/duke3d.c4r`, disk: `${IMAGES}/games`,
+  duke3d: { label: 'Duke Nukem 3D (bare machine)', image: `${DISKS}/games/duke3d.c4r`, disk: `${DISKS}/games`,
             argv: ['duke3d.c4r'], mhz: 400, mem: 64, persist: 'duke3d' },
-  'duke3d-full': { label: 'Duke Nukem 3D, your files (bare machine)', image: `${IMAGES}/games/duke3d.c4r`,
-                   disk: `${IMAGES}/games`, argv: ['duke3d.c4r', '-home'], mhz: 400, mem: 192, persist: 'duke3d' },
+  'duke3d-full': { label: 'Duke Nukem 3D, your files (bare machine)', image: `${DISKS}/games/duke3d.c4r`,
+                   disk: `${DISKS}/games`, argv: ['duke3d.c4r', '-home'], mhz: 400, mem: 192, persist: 'duke3d' },
   // Shadow Warrior (games/sw), the shareware episode; and the full game
   // from the person's own SW.GRP, which the Uploads put on the disk (sw
   // -home). Read whole, as Duke's: the shareware's GRP is 26 MB, the
   // registered game's 47 MB.
-  sw: { label: 'Shadow Warrior (bare machine)', image: `${IMAGES}/games/sw.c4r`, disk: `${IMAGES}/games`,
+  sw: { label: 'Shadow Warrior (bare machine)', image: `${DISKS}/games/sw.c4r`, disk: `${DISKS}/games`,
         argv: ['sw.c4r'], mhz: 400, mem: 128, persist: 'sw' },
-  'sw-full': { label: 'Shadow Warrior, your files (bare machine)', image: `${IMAGES}/games/sw.c4r`,
-               disk: `${IMAGES}/games`, argv: ['sw.c4r', '-home'], mhz: 400, mem: 192, persist: 'sw' },
-  'wolf3d-c4ix': { label: 'Wolfenstein 3D (C4IX, direct)', image: `${IMAGES}/c4ix32.c4r`, disk: `${IMAGES}/disk`,
+  'sw-full': { label: 'Shadow Warrior, your files (bare machine)', image: `${DISKS}/games/sw.c4r`,
+               disk: `${DISKS}/games`, argv: ['sw.c4r', '-home'], mhz: 400, mem: 192, persist: 'sw' },
+  'wolf3d-c4ix': { label: 'Wolfenstein 3D (C4IX, direct)', image: `${IMAGES}/c4ix32.c4r`, disk: `${DISKS}/disk`,
                    argv: ['c4ix32.c4r', '-e', 'persist -d 60 &', '-e', 'wolf3d --direct'], persist: 'c4ix', mhz: 400, mmu: true },
   'gui-demo': { label: 'GUI demo (bare machine)', image: `${IMAGES}/gui-demo.c4r`, disk: null, argv: ['gui-demo.c4r'] },
   // Computes every pixel itself, so it claims a faster clock than c4bb's 20 MHz.
@@ -166,7 +169,7 @@ const SYSTEMS = {
   'snd-demo': { label: 'Sound card demo (bare machine)', image: `${IMAGES}/snd-demo.c4r`, disk: null, argv: ['snd-demo.c4r'] },
   // The raycaster drawing 640x480 on the display, as fast as the host can:
   // unpaced, so the frame rate is the machine's and the display path's.
-  raycast: { label: 'Raycast 640x480 (bare machine)', image: `${IMAGES}/disk/raycast.c4r`, disk: null,
+  raycast: { label: 'Raycast 640x480 (bare machine)', image: `${DISKS}/disk/raycast.c4r`, disk: null,
              argv: ['raycast.c4r', '31x31', '-G', '640x480'], unpaced: true },
 };
 
@@ -178,9 +181,9 @@ const onDisk = async d => {
     return r.ok ? new Set((await r.json()).map(e => e[0])) : new Set();
   } catch { return new Set(); }
 };
-const GAMES = await onDisk(`${IMAGES}/games`);
+const GAMES = await onDisk(`${DISKS}/games`);
 for (const [k, s] of Object.entries(SYSTEMS))
-  if (s.disk === `${IMAGES}/games` && !GAMES.has(s.image.split('/').pop())) delete SYSTEMS[k];
+  if (s.disk === `${DISKS}/games` && !GAMES.has(s.image.split('/').pop())) delete SYSTEMS[k];
 // ... nor is Tyrian, where its data was not there to put on the disk (the
 // site's): tyrian-full plays the person's own
 if (!GAMES.has('tyrian/data/tyrian1.lvl')) delete SYSTEMS.tyrian;

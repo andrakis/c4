@@ -18,6 +18,7 @@ import { BoardRenderer } from './board.js';
 import { RegsPanel, UcodePanel, Terminal } from './panels.js';
 import { DriveSet, DrivePanel, EMPTY, humanBytes } from './drives.js';
 import { MediaStore, indexedDbBackend } from './store.js';
+import { SITE } from '../../../libjs/web/site.js';
 
 const $ = id => document.getElementById(id);
 
@@ -49,6 +50,9 @@ const DISKS = {
   [BIOS]:  'climb',          // the whole ladder: LADDER, install, b4ke
 };
 const DEFAULT_DISK = 'disk';
+// where the disk directories are: ../images, unless the site keeps them
+// elsewhere (libjs/web/site.js)
+const DISK_BASE = (SITE.images || '../images').replace(/\/+$/, '');
 
 // The media that ship with the machine. Read-only, fetched the first
 // time one is put in a drive rather than at startup -- the climb disk
@@ -253,9 +257,9 @@ async function loadDisk(dir) {
   const files = new Map();
   diskCache.set(dir, files);
   try {
-    const names = await (await fetch(`../images/${dir}/manifest.json`)).json();
+    const names = await (await fetch(`${DISK_BASE}/${dir}/manifest.json`)).json();
     await Promise.all(names.map(async n =>
-      files.set(n, await fetchBin(`../images/${dir}/${n}`))));
+      files.set(n, await fetchBin(`${DISK_BASE}/${dir}/${n}`))));
   } catch { /* no disk built; programs that open files will get -1 */ }
   return files;
 }

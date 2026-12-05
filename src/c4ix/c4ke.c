@@ -336,8 +336,8 @@ int ck_argv_copy(struct task *t, int argc, char **argv) {
     int i, n, bytes;
 
     // a copy made before (task_spawn's, under the MMU) goes
-    if (t->argv_vec) ufree(t->argv_vec);
-    if (t->argv_data) ufree(t->argv_data);
+    if (t->argv_vec) utfree(t, t->argv_vec);
+    if (t->argv_data) utfree(t, t->argv_data);
     t->argv_vec = 0;
     t->argv_data = 0;
     if (argc <= 0 || !argv) return 1;
@@ -590,8 +590,8 @@ void ck_signal_deliver(struct task *t, int *pa, int *pbp, int *psp,
 
 void ck_task_free(struct task *t) {
     ck_exec_reset(t);
-    if (t->argv_vec) { ufree(t->argv_vec); t->argv_vec = 0; }
-    if (t->argv_data) { ufree(t->argv_data); t->argv_data = 0; }
+    if (t->argv_vec) { utfree(t, t->argv_vec); t->argv_vec = 0; }
+    if (t->argv_data) { utfree(t, t->argv_data); t->argv_data = 0; }
 }
 
 // A new image: the handlers, and the signals waiting for them, were the

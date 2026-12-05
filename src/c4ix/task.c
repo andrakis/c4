@@ -108,6 +108,82 @@ struct task *task_vchild(struct task *p) {
     return t;
 }
 
+// fork's child (sched_fork). Its memory is P's, copied at the same
+// addresses (mmu_fork): its image, stack, arguments, environment and heap
+// are at P's addresses, in copies of its own, and its exit or execve frees
+// those (by name, utfree). Its registers are P's at the trap but for the
+// result: it returns from the function that executed the syscall, whose
+// frame is at BP, into that function's caller -- pc its return address,
+// bp its caller's frame, sp just past its own frame -- with 0, as
+// sched_vfork's child does. Its descriptors, directory and the rest, as
+// a vfork child's; its own lists of its libraries and C4KE signal
+// handlers, and its own path. Not P's alarm, window or pending signals.
+struct task *task_fork(struct task *p, int bp) {
+    struct task *t;
+    int *w, *l, *s;
+    char *x, *e;
+    int n;
+    if (!(t = task_alloc(p->name))) return 0;
+    l = 0; s = 0; x = 0;
+    if (p->img_libs && p->img_nlibs && (l = (int *)malloc(3 * p->img_nlibs * sizeof(int))))
+        memcpy((char *)l, (char *)p->img_libs, 3 * p->img_nlibs * sizeof(int));
+    if (p->ck_sigh && (s = (int *)malloc(CK_SIG_MAX * 3 * sizeof(int))))
+        memcpy((char *)s, (char *)p->ck_sigh, CK_SIG_MAX * 3 * sizeof(int));
+    if (p->exe) {
+        e = (char *)p->exe;
+        n = 0;
+        while (e[n]) ++n;
+        if ((x = malloc(n + 1))) memcpy(x, e, n + 1);
+    }
+    t->privs = PRIV_USER;
+    TF_PUT(t, TF_USER, 1);
+    if ((p->img_libs && p->img_nlibs && !l) || (p->ck_sigh && !s) || (p->exe && !x) || !mmu_fork(p, t)) {
+        umem_free_all(t, 1);
+        mmu_task_done(t);
+        if (l) free((char *)l);
+        if (s) free((char *)s);
+        if (x) free(x);
+        sl4b_free(task_cache, (char *)t);
+        return 0;
+    }
+    t->img_libs = (int)l;
+    t->img_nlibs = l ? p->img_nlibs : 0;
+    t->ck_sigh = (int)s;
+    t->exe = (int)x;
+    t->entry = p->entry;
+    t->stack = p->stack;
+    t->stack_words = p->stack_words;
+    t->spawn_stack = p->spawn_stack;
+    t->img_bytes = p->img_bytes;
+    t->img_code = p->img_code;
+    t->img_data = p->img_data;
+    t->argv_vec = p->argv_vec;
+    t->argv_data = p->argv_data;
+    t->env_vec = p->env_vec;
+    t->env_data = p->env_data;
+    t->ckabi = p->ckabi;
+    t->iopm = p->iopm;
+    t->tls = p->tls;
+    w = (int *)bp;
+    t->sv = SV_REGS;
+    t->sv_a = 0;
+    t->sv_bp = w[0];
+    t->sv_pc = w[1];
+    t->sv_sp = bp + 2 * sizeof(int);
+    sched_lock();
+    fd_clone_all(t, p);
+    t->cwd = p->cwd;
+    t->parent = p->id;
+    t->cpumask = (p->tflags & TF_PINSOFT) ? 0 : p->cpumask;
+    TF_PUT(t, TF_PINNED, t->cpumask);
+    sched_setnice(t, p->nice);
+    task_append(t);
+    task_state(t, TS_READY);
+    sched_wake = 1;
+    sched_unlock();
+    return t;
+}
+
 // A thread (SYS_THREAD 1, docs/c4ix-threads.md): a task in its group
 // leader's address space, as a vfork child is in its parent's, but run
 // beside it. Its own stack (guarded; pinned, TF_PAGEOK), registers,
@@ -450,9 +526,9 @@ static void task_destroy(struct task *t) {
     t->al_at = 0;
     if (t->exe) { free((char *)t->exe); t->exe = 0; }
     task_drop_image(t);
-    if (t->stack) ufree(t->stack);
-    if (t->env_vec) ufree(t->env_vec);
-    if (t->env_data) ufree(t->env_data);
+    if (t->stack) utfree(t, t->stack);
+    if (t->env_vec) utfree(t, t->env_vec);
+    if (t->env_data) utfree(t, t->env_data);
     umem_free_all(t, 1);
     mmu_task_done(t);
     sl4b_free(task_cache, (char *)t);
@@ -468,16 +544,16 @@ void task_drop_image(struct task *t) {
     int i;
     task_unborrow(t);
     task_ufree_all(t);
-    if (t->img_code) ufree(t->img_code);
-    if (t->img_data) ufree(t->img_data);
+    if (t->img_code) utfree(t, t->img_code);
+    if (t->img_data) utfree(t, t->img_data);
     if (t->img_cons) free((int *)t->img_cons);
     if (t->img_des) free((int *)t->img_des);
     if (t->img_libs) {
         i = 0;
         while (i < t->img_nlibs) {
             // code is 0 for a shared (-fpic) library: the loader's cache keeps it
-            if (((int *)t->img_libs)[3 * i]) ufree(((int *)t->img_libs)[3 * i]);
-            ufree(((int *)t->img_libs)[3 * i + 1]);
+            if (((int *)t->img_libs)[3 * i]) utfree(t, ((int *)t->img_libs)[3 * i]);
+            utfree(t, ((int *)t->img_libs)[3 * i + 1]);
             ++i;
         }
         free((int *)t->img_libs);

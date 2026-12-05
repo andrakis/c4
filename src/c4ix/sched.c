@@ -988,6 +988,13 @@ void task_zombify(struct task *t, int code) {
     ++sched_nzombies;
     if (t != kernel_task && !t->cpuidle) --sched_nlive;
     task_unborrow(t);
+    // its descriptors closed now, as POSIX's _exit does, not when its
+    // parent reaps it (task_release): a pipe's reader sees end of file
+    // while the writer is a zombie -- `cmd | cat` in a shell that waits
+    // for both after, forktest's pipes. Only from its own context (exit,
+    // its own fault or signal): one killed while it runs on another CPU
+    // may be in a syscall on one of them, and closes them when released.
+    if (t == sched_current()) fd_closeall(t);
     sys_display_drop(t->id);      // the desktop has the display back
     con_task_gone(t->id);         // ... and the console its line, should it have asked for raw keys
     // threads: a thread's death that is not its own uthread_exit takes its
@@ -1267,7 +1274,8 @@ static void sched_trap(int interval, int trap, int param, int mode, int a, int b
         }
     }
     // the stack an execve left, which its handler was standing on
-    if (sched_stale_stack) { ufree(sched_stale_stack); sched_stale_stack = 0; }
+    // (by its task: a fork's copies share its address, utfree)
+    if (sched_stale_stack) { utfree(task_get(sched_stale_owner), sched_stale_stack); sched_stale_stack = 0; }
     // a thread's that took its program over by execve: its old leader's
     // memory can go now (sys.c sys_exec_takeover)
     if (sched_stale_leader) { --sched_stale_leader->nthreads; sched_stale_leader = 0; }
@@ -1298,6 +1306,7 @@ static void sched_trap(int interval, int trap, int param, int mode, int a, int b
             // int parameter, so "sp + 1" would step one byte.
             // vfork needs the trap's frame pointer, so it is served here
             if (param == SYS_VFORK) a = sched_vfork(bp);
+            else if (param == SYS_FORK) a = sched_fork(bp);
             else a = sys_dispatch(param, (int *)sp + 1);
         } else if (param >= CK_BASE && param < CK_TOP) {
             // A C4KE program. Same door, same argument shape --
@@ -1909,6 +1918,29 @@ int sched_vfork(int bp) {
     p->wait_for = c->id;
     task_state(p, TS_VFORK);
     TF_SET(p, TF_NOPAGE);
+    return c->id;
+}
+
+// ---- fork ----
+//
+// With the MMU a child can have memory of its own at the parent's
+// addresses (mmu.c mmu_fork): a copy of all of it, its stack among it.
+// So the child goes on from where the parent does, in its own copy of the
+// same frames, and nothing is borrowed: the parent does not wait. As with
+// vfork, the trap returns the child from the function that executed
+// SYS_FORK (libc4ix's ufork) into its caller, with 0 (task_fork), and the
+// parent from it as from any syscall, with the child's id. Without the
+// MMU there is one heap and nowhere to put a copy at the same addresses:
+// ENOSYS (libc's fork sets errno from the result). Nor from a vfork child,
+// which has its parent's memory, nor a thread (POSIX copies the calling
+// thread alone; C4IX's threads share their leader's stack region list).
+int sched_fork(int bp) {
+    struct task *p, *c;
+    p = sched_cur;
+    ++p->nsyscalls;
+    if (p->privs != PRIV_USER || !mmu_on || !mmu_uoff || (p->tflags & (TF_VFCHILD | TF_THREAD)) || p->nthreads) return 0 - 38;
+    if (!(c = task_fork(p, bp))) return 0 - 12;
+    p->posix = 1;
     return c->id;
 }
 

@@ -23,6 +23,7 @@ enum {
   MMU_CTL = 0x500, MMU_PTBR = 0x504, MMU_KSP = 0x508, MMU_FADDR = 0x50c, MMU_FINFO = 0x510,
   MMU_FPC = 0x514, MMU_INVLPG = 0x518, MMU_FLUSH = 0x51c, MMU_IOPM = 0x520, MMU_MISSES = 0x524,
   MMU_FAULTS = 0x528, MMU_MEMSIZE = 0x52c, MMU_UWIN = 0x530, MMU_UDIR = 0x534,
+  MMU_TDIR = 0x538,
 };
 enum { PTE_P = 1, PTE_W = 2, PTE_U = 4, PTE_X = 8, PTE_A = 0x20, PTE_D = 0x40 };
 /* what a fault was (FINFO): the access, and whether the page was there.
@@ -92,14 +93,20 @@ word kernel_pte(machine *m, u32 udir, u32 x) {
   return w < 0 ? 0 : m->w[w];
 }
 /* the memory at user address x by the kernel's map, the page pinned
- * unless PIN is 0; -1 if it maps nothing there */
+ * unless PIN is 0; -1 if it maps nothing there. A page the map marks
+ * PTE_ALIAS (a fork's copies) is where the running task's own directory
+ * (tdir) has it, if it has it; the pin is the kernel's map's */
 i64 kernel_phys(machine *m, u32 udir, u32 x, int pin) {
   i64 w = pte_word(m, udir, x);
   if (w < 0) return -1;
-  word pte = m->w[w];
-  if (!(pte & 1) || (i64)((uword)pte & ~4095u) + 4096 > m->size) return -1;
+  word pte = m->w[w], f = pte;
+  if ((pte & PTE_ALIAS) && m->tdir) {
+    i64 t = pte_word(m, m->tdir, x);
+    if (t >= 0 && (m->w[t] & 1)) f = m->w[t];
+  }
+  if (!(f & 1) || (i64)((uword)f & ~4095u) + 4096 > m->size) return -1;
   if (pin && !(pte & PTE_PIN)) m->w[w] = pte | PTE_PIN;
-  return ((uword)pte & ~4095u) | (x & 4095);
+  return ((uword)f & ~4095u) | (x & 4095);
 }
 
 /* the entry for va in the space at ptbr: 0 when there is none */
@@ -209,6 +216,7 @@ word mmu_read32(mmu *u, word x) {
     case MMU_MEMSIZE: return (word)m->size;
     case MMU_UWIN: return (word)m->uwin;
     case MMU_UDIR: return (word)m->udir;
+    case MMU_TDIR: return (word)m->tdir;
   }
   return 0;
 }
@@ -224,6 +232,8 @@ void mmu_write32(mmu *u, word x, word v) {
     /* the user window: where user addresses start (engine.c kpa) */
     case MMU_UWIN: m->uwin = (uword)v & ~4095u; return;
     case MMU_UDIR: m->udir = (uword)v & ~4095u; return;
+    /* the running task's directory: where a PTE_ALIAS page is (kernel_phys) */
+    case MMU_TDIR: m->tdir = (uword)v & ~4095u; return;
   }
 }
 

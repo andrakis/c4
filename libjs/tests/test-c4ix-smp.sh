@@ -154,6 +154,14 @@ if echo "$out" | sed -n '/^lseek: set/,/unixtest: done/p' | cmp -s - src/c4ix/li
 else bad "unixtest: vfork, execve, waitpid, lseek, fstat, links and truncate"
      echo "$out" | sed -n '/^lseek: set/,/unixtest: done/p' | diff - src/c4ix/libc/tests/unixtest.txt | head -10; fi
 
+# fork (docs/c4ix-mmu.md): the copies on N processors, a child on one
+# and its parent on another, each reaching its own frames at one address
+out=$(printf "wait $U\nforktest\nexit\n" | c4ix 6000000000)
+if echo "$out" | sed -n '/^copies: the child/,/forktest: done/p' | cmp -s - src/c4ix/libc/tests/forktest.txt; then
+    ok "forktest: fork's copies, pipes, wait, exec, no leak"
+else bad "forktest: fork's copies, pipes, wait, exec, no leak"
+     echo "$out" | sed -n '/^copies: the child/,/forktest: done/p' | diff - src/c4ix/libc/tests/forktest.txt | head -10; fi
+
 # BSD sockets (N5): a child echoing over loopback, poll, select, UDP, the
 # names -- nettest.txt, line by line, on N processors
 out=$(printf 'nettest\nexit\n' | c4ix 4000000000)

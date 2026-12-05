@@ -790,10 +790,10 @@ static int sys_execve(char *path, char **argv, char **envp) {
 
     task_drop_image(t);
     ck_exec_reset(t);
-    if (t->argv_vec) ufree(t->argv_vec);
-    if (t->argv_data) ufree(t->argv_data);
-    if (t->env_vec) ufree(t->env_vec);
-    if (t->env_data) ufree(t->env_data);
+    if (t->argv_vec) utfree(t, t->argv_vec);
+    if (t->argv_data) utfree(t, t->argv_data);
+    if (t->env_vec) utfree(t, t->env_vec);
+    if (t->env_data) utfree(t, t->env_data);
     t->argv_vec = av; t->argv_data = ad;
     t->env_vec = ev; t->env_data = ed;
     fd_close_on_exec(t);
@@ -807,7 +807,7 @@ static int sys_execve(char *path, char **argv, char **envp) {
     t->img_libs = img.libs;
     t->img_nlibs = img.nlibs;
     t->img_bytes = img.bytes;
-    if (ostack) sched_stale_stack = ostack;
+    if (ostack) { sched_stale_stack = ostack; sched_stale_owner = t->id; }
     // the new image, stack and arguments are its own, and it starts in
     // a page of its own (mmu.c)
     mmu_adopt(t);

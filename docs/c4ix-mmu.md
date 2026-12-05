@@ -455,6 +455,8 @@ take it. So a pointer a task passes in a syscall is one the kernel follows
 as it always did, and nothing in its syscalls changed; and an address the
 map does not have is a bug in the kernel, which halts the machine there
 ("libjs: the kernel used user address ..., which nothing is at").
+A fork's copies are the one exception: they share their parent's
+addresses, and the host finds the running task's copy (below, "fork").
 
 The kernel's own handles on user memory stay physical addresses -- what
 the loader writes an image through, what `ufree` frees -- and what it hands
@@ -987,6 +989,53 @@ of their pages once they are gone. With CPUS=2 the holders spin, and the
 log has pages going from a task another CPU was running, which forgot
 them first.
 
+### fork: copies at the same addresses
+
+`fork()` (`SYS_FORK` 273, `sched_fork`, `task_fork`, `mmu_fork`) gives the
+child a copy of all of its parent's memory at the parent's addresses: its
+image (code too, since C4DOS's programs and C4KE's may write theirs), its
+stack, arguments and environment, its libraries' data and slots, and every
+block it has allocated, small and big. Only the shared libraries' code is
+the same frames in both. The copy is made at the call: there is no
+copy-on-write. Each region's copy is one run of frames where the heap has
+one (`mmu_mhigh`, as `mmu_raw` takes them), else a frame a page. A page
+the parent has out on swap comes in first. A page it never touched
+(`PTE_ZERO`) is zeros in the child and stays untouched in the parent.
+While it is copied the parent's pages stay where they are (`TF_NOPAGE`).
+
+So an address that was one region's is now two or more: the parent's and
+its copies, in a ring (`urgn.alias`). Each copy is mapped in its own
+task's space alone. Its frames are named only there (`urgn.kd`, `MMU_KD`);
+a stack's guard frame is named in an entry that is not present. The
+kernel's map keeps one of them, at first the parent's, and marks those
+pages `PTE_ALIAS` (0x100). The host's walk of the kernel's map
+(`arena.js kernelPhys`, c4pc's `kernel_phys`) takes the frame the running
+task's own directory has at such a page. That directory is a register of
+each CPU's, **TDIR** (0x538), which `mmu_switch` writes: the task's
+directory for a user task, 0 for a kernel task. So a syscall that follows
+the child's pointer reaches the child's copy, and the parent's reaches
+the parent's. (par.js passes the asker's TDIR with its UDIR; the pin bit
+stays in the kernel's map's entry.) The kernel finds the region at such
+an address in the task's own list (`mmu_rgn_in`, `mmu_mine`).
+
+Pages that share an address neither move nor go out (`MMU_RCAN` leaves
+alias regions out, and swap's and compaction's steps each check the bit).
+The clock and the movers go by the kernel's map, which names only one of
+them. When one of them is freed (`mmu_release`, `mmu_unalias`), its
+frames go back. If it was the kernel map's, the map takes the next copy's
+frames, each entry written before the old frame goes, since another CPU
+may be reaching it. The last one left is an ordinary region again.
+Blocks are freed by their task (`utfree`), since the parent's and the
+child's stacks, images and environments share an address.
+
+A vfork child, a thread, or a task with threads gets ENOSYS, and so does
+every task without the MMU, where there is one heap and no second copy
+at the same address. libc's `fork` returns -1 with errno set. `forktest`
+(`src/c4ix/libc/tests/forktest.c`, in `make test-libjs` and
+`test-c4ix-smp`) checks the copies, pipes across a fork, waitpid, exec,
+grandchildren, a block freed on one side and kept on the other, and 200
+forks that leak nothing.
+
 ## 12. Measurements
 
 Everything here was measured on helios (node v26.5.0), under the build
@@ -1263,6 +1312,10 @@ compare costs depends on the machine and the V8 that runs it.
   child's or a borrowed canvas's, without asking whose it is. The same
   addresses in every task would make each such access name its space,
   and a wrong one would read another task's memory where it now halts.
+  fork's copies alone share addresses, and the host takes the running
+  task's (TDIR, "fork" above). A fork copies everything at the call;
+  copy-on-write would make it cheap, if a fork-heavy program
+  (Busybox's httpd or hush built with the MMU) shows the need.
   The window is all tasks' together: 256 MB of user memory at once,
   swap included.
 - **A device that needs one run of memory** -- the display's event ring,

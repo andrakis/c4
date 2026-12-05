@@ -1767,12 +1767,14 @@ naming the opcode; 89 (FPU) is named as a program built with `-mfpu`.
 (Since then: `THREAD` 241, `MOUNT` to `SYNC` 248–252, `CHMOD` 253,
 `SHUTDOWN` 254, `BLKIO` 255, `FMAP` 257, `FUTEX` 268; the network's 258–270
 (docs/c4pc-network.md); `ALARM` 271 and `READLINK` 272 for Busybox
-(docs/busybox-port.md §4.2). `SYS_TOP` is 273; `src/c4ix/c4ix.h` has them
-all.) `SYS_SPAWN` is C4IX's process creation:
+(docs/busybox-port.md §4.2); `FORK` 273 (docs/c4ix-mmu.md, "fork").
+`SYS_TOP` is 274; `src/c4ix/c4ix.h` has them all.) `SYS_SPAWN` is C4IX's process creation:
 load an image, give the child a copy of the parent's fd table, cwd and
-argv, and return its id. There is no `fork`. `SYS_VFORK`, `SYS_EXECVE` and
-`SYS_WAITPID` were added for Busybox (docs/busybox-port.md); `SYS_VFORK` is
-served in `sched_trap` itself, because it needs the trap's frame pointer.
+argv, and return its id. `SYS_VFORK`, `SYS_EXECVE` and `SYS_WAITPID` were
+added for Busybox (docs/busybox-port.md), and then `SYS_FORK`, which copies
+the parent's memory at its addresses under the MMU and is ENOSYS without
+it. `SYS_VFORK` and `SYS_FORK` are served in `sched_trap` itself, because
+they need the trap's frame pointer.
 
 **Host opcodes from a protected task.** A user task that runs `PRTF`,
 `OPEN`, `MALC` and the rest directly gets `TRAP_PM_VIOLATION` instead, and

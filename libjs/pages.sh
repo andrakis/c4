@@ -32,7 +32,8 @@
 # a file without front matter as it is, but:
 # - leaves out any name starting with . (the site has none: .gitignore
 #   and the like are left out here) or _, unless _config.yml's include
-#   names it (it has _*.h, for Rise of the Triad's headers): a name of
+#   names it (it has _*.h and _*.H, for the headers of Rise of the Triad
+#   and Blood; Jekyll's match is case-sensitive): a name of
 #   the site's it would leave out stops this here;
 # - makes every .md a page (jekyll-optional-front-matter), Liquid and
 #   all, so the site has none: the page reads none of them.
@@ -94,11 +95,16 @@ QUAKE_AS_ZIP=1 make -s -j"${PAGES_JOBS:-2}" c4bb-images
 
 # the site, in the site's repository
 sh libjs/site.sh "$repo/c4"
+# two disks the page never loads, so the site stays under Pages' 1 GB:
+# climb, the node tests', and c4ke-root, whose programs only the Code
+# Explorer lists (libjs/web/explore.js skips a disk that is not there)
+rm -rf "$repo/c4/src/c4bb/images/climb" "$repo/c4/src/c4bb/images/c4ke-root"
 find "$repo/c4" -name '*.md' -delete
 find "$repo/c4" -mindepth 1 -name '.*' -prune -exec rm -rf {} +
-hidden=$(cd "$repo/c4" && find . -name '_*' ! -name '_*.h' | head -5 | tr '\n' ' ')
+hidden=$(cd "$repo/c4" && find . -name '_*' ! -name '_*.h' ! -name '_*.H' | head -5 | tr '\n' ' ')
 [ -z "$hidden" ] || die "Jekyll would leave these out of the site (_config.yml's include): $hidden"
 grep -q '_\*\.h' "$repo/_config.yml" || die "$repo/_config.yml does not include _*.h (Rise of the Triad's headers)"
+grep -q '_\*\.H' "$repo/_config.yml" || die "$repo/_config.yml does not include _*.H (Blood's headers)"
 cd "$repo"
 git add -A c4
 if git diff --cached --quiet -- c4; then

@@ -24,7 +24,7 @@ _start: cli
         mov %eax, mb_magic
         mov %ebx, mb_info
         mov $stack_top, %esp
-        /* long mode, or a word on the screen and a halt */
+        /* long mode, or a word on the screen and COM1, and a halt */
         mov $0x80000000, %eax
         cpuid
         cmp $0x80000001, %eax
@@ -74,17 +74,66 @@ _start: cli
         mov %eax, %cr0
         lgdt gdt64_ptr
         ljmp $0x08, $long_entry
-no64:   mov $0xB8000, %edi
+/* No long mode: the message on the VGA text screen, and on COM1 too, as
+ * GRUB's graphics mode hides the text screen (VirtualBox with long mode
+ * off showed nothing at all). COM1 is set up as pc.c's com1_init does,
+ * without its interrupt: 115200, 8N1. */
+no64:   mov $0x3F9, %dx
+        xor %al, %al
+        out %al, %dx                   /* no interrupts */
+        mov $0x3FB, %dx
+        mov $0x80, %al
+        out %al, %dx                   /* the divisor latch */
+        mov $0x3F8, %dx
+        mov $1, %al
+        out %al, %dx                   /* 115200 */
+        mov $0x3F9, %dx
+        xor %al, %al
+        out %al, %dx
+        mov $0x3FB, %dx
+        mov $0x03, %al
+        out %al, %dx                   /* 8N1 */
+        mov $0x3FA, %dx
+        mov $0xC7, %al
+        out %al, %dx                   /* FIFOs */
+        mov $0x3FC, %dx
+        mov $0x03, %al
+        out %al, %dx                   /* DTR, RTS */
+        mov $0xB8000, %edi
         mov $msg64, %esi
 3:      lodsb
         test %al, %al
         jz 4f
+        call com1_put32
         mov $0x4F, %ah
         stosw
         jmp 3b
-4:      cli
+4:      mov $13, %al
+        call com1_put32
+        mov $10, %al
+        call com1_put32
+6:      cli
         hlt
-        jmp 4b
+        jmp 6b
+
+/* %al to COM1 once it has room, waiting a bounded while as com1_put does
+ * (no COM1 reads 0xFF: room at once, and the byte goes nowhere) */
+com1_put32:
+        push %ecx
+        push %edx
+        push %eax
+        mov $0x3FD, %dx
+        mov $100000, %ecx
+7:      in %dx, %al
+        test $0x20, %al
+        jnz 8f
+        loop 7b
+8:      pop %eax
+        mov $0x3F8, %dx
+        out %al, %dx
+        pop %edx
+        pop %ecx
+        ret
 
         .code64
 long_entry:

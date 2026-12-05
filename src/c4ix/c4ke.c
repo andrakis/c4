@@ -527,6 +527,10 @@ int ck_kill(int pid, int sig) {
 //                     Omit it and the handler's return loads garbage:
 //                     preemption stops, or the cycle interrupt fires
 //                     continuously.
+// words left between the trap's frames and a handler's frame built on
+// the same stack (ck_signal_deliver)
+enum { CK_DELIVER_GAP = 256 };
+
 void ck_signal_deliver(struct task *t, int *pa, int *pbp, int *psp,
                        int *ppc, int mode, int interval) {
     int *sp, *s, *h;
@@ -549,6 +553,16 @@ void ck_signal_deliver(struct task *t, int *pa, int *pbp, int *psp,
     if (!ck_tlev_word) ck_tlev_word = __opcode("TLEV");
 
     sp = (int *)*psp;
+    // Without the MMU a trap's own frame is on the stack of the task that
+    // trapped, TRAP_OFFSET below its sp (c4m's trap), and this handler is
+    // running there. A signal the task sent itself (raise, or kill of its
+    // own pid) is delivered in that same trap, and its frame, built here,
+    // would be the trap's -- the one the trap has yet to return through.
+    // So it goes below this function's frame, by a margin for what the
+    // trap calls on its way out; it returns to where the task was all
+    // the same (bp+3 is the task's sp).
+    if (!mmu_on && t->stack && (int)&sig >= t->stack && (int)&sig < (int)sp)
+        sp = (int *)&sig - CK_DELIVER_GAP;
     sp = sp - 15;              // c4m's TRAP_OFFSET, so the frame has slack
     // Under the MMU the frame goes on the task's own stack, which it must
     // be able to write, and its handler returns through the ROM's TLEV

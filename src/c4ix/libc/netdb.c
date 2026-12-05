@@ -3,7 +3,9 @@
 // A host is looked for as a dotted quad, then in /etc/hosts, then among
 // the machines on the hypervisor's switch (NETCTL 2: their names and vmN),
 // then by DNS -- an A record, past any CNAMEs, asked of /etc/resolv.conf's
-// first nameserver or else the one the switch's router names (NETCTL 0).
+// first nameserver or else the one the switch's router names (NETCTL 0),
+// or of _res's first, when res_init has filled it (resolv.h) and a
+// program has put its own there.
 // The DNS query is c4ix_net.h's udnsq, which C4IX's own tools keep.
 // Services are a short table of the well-known ones, then /etc/services.
 
@@ -13,6 +15,7 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <netdb.h>
+#include <resolv.h>
 
 enum { KS_SOCKET = 258, KS_BIND = 259, KS_SENDTO = 260, KS_RECVFROM = 261, KS_NETCTL = 262 };
 enum { KK_UDP = 1, KNI_IP = 7, KNI_DNS = 22, KNI_WORDS = 24 };
@@ -86,7 +89,34 @@ static int hosts(char *name, int ip, char *out, int outlen) {
 }
 
 // the DNS server: resolv.conf's, or the router's; 0 none
+static int dns_server_conf();
+struct __res_state _res;
+
+// _res as the configuration has it: one server, port 53
+int res_init() {
+    int a;
+    a = dns_server_conf();
+    memset((char *)&_res, 0, sizeof(struct __res_state));
+    _res.retrans = 5;
+    _res.retry = 2;
+    _res.options = RES_INIT | RES_RECURSE | RES_DEFNAMES | RES_DNSRCH;
+    // with none configured the first is still an address, 127.0.0.1
+    // as glibc's, but nscount stays 0: lookups go on finding the
+    // network's own (dns_server)
+    _res.nscount = a ? 1 : 0;
+    _res.nsaddr_list[0].sin_family = AF_INET;
+    _res.nsaddr_list[0].sin_port = htons(53);
+    _res.nsaddr_list[0].sin_addr.s_addr = htonl(a ? a : LOOPBACK);
+    return 0;
+}
+
 static int dns_server() {
+    if (_res.nscount > 0 && _res.nsaddr_list[0].sin_family == AF_INET)
+        return ntohl(_res.nsaddr_list[0].sin_addr.s_addr) & ALL32;
+    return dns_server_conf();
+}
+
+static int dns_server_conf() {
     FILE *f;
     char line[256];
     char *w[4];

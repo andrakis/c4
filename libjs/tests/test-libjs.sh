@@ -419,6 +419,14 @@ if echo "$out" | sed -n '/^lseek: set/,/unixtest: done/p' | cmp -s - src/c4ix/li
     ok "unixtest: vfork, execve, waitpid, lseek, fstat, links and truncate"
 else bad "unixtest: vfork, execve, waitpid, lseek, fstat, links and truncate"
      echo "$out" | sed -n '/^lseek: set/,/unixtest: done/p' | diff - src/c4ix/libc/tests/unixtest.txt | head -10; fi
+# ... and without the MMU, where a trap's frame is on the task's own stack:
+# a signal it sends itself is delivered in that trap (c4ke.c)
+out=$(printf 'unixtest\nexit\n' | \
+      timeout 300 node libjs/cli.js -m 64 -c 1000000000 -d $IMAGES/disk $IMAGES/c4ix32.c4r 2>/dev/null)
+if echo "$out" | sed -n '/^lseek: set/,/unixtest: done/p' | cmp -s - src/c4ix/libc/tests/unixtest.txt; then
+    ok "unixtest without the MMU: signals, alarm, /dev/null, /proc/self/exe"
+else bad "unixtest without the MMU: signals, alarm, /dev/null, /proc/self/exe"
+     echo "$out" | sed -n '/^lseek: set/,/unixtest: done/p' | diff - src/c4ix/libc/tests/unixtest.txt | head -10; fi
 
 # BSD sockets in libc (N5, docs/c4pc-network.md), over loopback: TCP with
 # a child that echoes, connect's and bind's errors, a connect that does
@@ -432,6 +440,18 @@ if echo "$out" | sed -n '/^htons 0x1234/,/nettest: done/p' | cmp -s - src/c4ix/l
     ok "nettest: BSD sockets over loopback, and the names"
 else bad "nettest: BSD sockets over loopback, and the names"
      echo "$out" | sed -n '/^htons 0x1234/,/nettest: done/p' | diff - src/c4ix/libc/tests/nettest.txt | head -10; fi
+
+# Busybox's network applets (docs/busybox-port.md), over loopback: what
+# src/tests/bbport/bbnet.sh checks, with the MMU and without -- httpd
+# re-execs itself for each connection from a vfork child, which runs in
+# its parent's space
+for m in --mmu ""; do
+    if [ -n "$m" ]; then w="with the MMU"; else w="without the MMU"; fi
+    if out=$(IMAGES=$IMAGES LIBJS="node libjs/cli.js" bash src/tests/bbport/bbnet.sh $m); then
+        ok "busybox $w: httpd to wget, nc both ways, telnet, ping, nslookup over loopback"
+    else bad "busybox $w: httpd to wget, nc both ways, telnet, ping, nslookup over loopback"
+         echo "$out" | grep FAILED; fi
+done
 
 # Threads (docs/c4ix-threads.md): threadtest's checks, printed by its first
 # thread after the others are joined, line by line as threadtest.txt has

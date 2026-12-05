@@ -30,6 +30,8 @@ unsigned long long umax() { return 0xFFFFFFFFFFFFFFFFULL; }
 // (unsigned) cuts to 32 bits at both word sizes; c4's int is the word
 int low(long long v) { return (int)(unsigned)v; }
 
+enum { LL_SIGS = (int)(0 + (1LL << 1) + (1LL << 15) + (1LL << 26)), LL_U = (int)(0xFFFFFFFFULL >> 4) };
+
 int main(void) {
     long long a, b, x, y, *p;
     unsigned long long u;
@@ -120,6 +122,17 @@ int main(void) {
     // what the CPU accounting does: big counters, a percentage of them
     x = 9876543210LL; y = 3 * x / 4;
     printf("pct %d\n", (int)(y * 100 / x));
+    // long long literals in a constant expression (libbb.h's BB_FATAL_SIGS)
+    printf("enum %d %d\n", LL_SIGS, (int)LL_U);
     printf("size %d\n", (int)sizeof(long long));
+    // a word initialized from a long long, as an assignment converts it
+    // (Busybox's ping: unsigned tavg = tsum / n)
+    {
+        unsigned w = x / 4;
+        int s = (x - 9876543200LL) * -1;
+        unsigned v;
+        v = x / 4;
+        printf("init-narrow %u %d %u\n", w, s, v);
+    }
     return 0;
 }

@@ -788,6 +788,8 @@ struct task *task_spawn_priv(char *path, int argc, int argv, int privs) {
     char *name;
     int i;
 
+    // /proc/self/exe: the spawner's own image (sys_exe)
+    if ((name = sys_exe(path))) path = name;
     loader_uva = mmu_on && privs == PRIV_USER;
     i = c4r_load(path, &img);
     loader_uva = 0;
@@ -819,6 +821,7 @@ struct task *task_spawn_priv(char *path, int argc, int argv, int privs) {
     t->img_libs = img.libs;
     t->img_nlibs = img.nlibs;
     t->img_bytes = img.bytes;
+    t->exe = (int)sys_abspath(path);   // for /proc/self/exe (sys_exe)
     t->privs = privs;
     TF_PUT(t, TF_USER, privs == PRIV_USER);
     // Under the MMU: argv in its own memory (init's is the kernel's), what

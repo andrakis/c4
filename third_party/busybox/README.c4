@@ -1,0 +1,27 @@
+Busybox 1.37.0's network applets, for C4IX
+==========================================
+
+This directory is part of Busybox 1.37.0 (https://busybox.net), GPLv2
+(LICENSE), vendored by tools/bb-vendor.sh. It is not the whole tree: only
+the units the network configuration links (FILES: "unit"), the headers
+they include ("src") and the headers Kbuild generated ("gen"), with the
+.config they were generated from. Building here never runs Kconfig.
+
+The configuration is src/tests/bbport/bbnet-config.sh's: NOMMU (vfork and
+re-exec through /proc/self/exe), with wget, nc, telnet, httpd, ping and
+nslookup. docs/busybox-port.md says how it was measured and what C4IX
+gained for it.
+
+patches/NNNN-*.patch are applied by tools/bb-vendor.sh in order, after
+the copy. Each is a construct c4lc does not take (a P2 item), listed in
+docs/busybox-port.md section 6 with why it is a patch and not a compiler
+change.
+
+To vendor again (a new release, or a changed configuration):
+
+    bash src/tests/bbport/bbnet-config.sh SRC_DIR BUILD_DIR
+    make -C BUILD_DIR                          # host gcc
+    tools/bb-vendor.sh busybox-1.37.0.tar.bz2 BUILD_DIR
+
+Without BUILD_DIR, tools/bb-vendor.sh takes FILES and the generated
+headers already here, and only copies and patches again.

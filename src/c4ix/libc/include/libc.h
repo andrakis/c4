@@ -14,8 +14,11 @@
 // opendir, and the file calls over C4IX's syscalls (lseek, fstat, link
 // and truncate among them), vfork, execve and waitpid, and printf's %f
 // %e %g; and BSD sockets over C4IX's network, with poll, select and
-// fcntl (net.c and netdb.c: sys/socket.h, netdb.h and the rest). What is not (yet): locales, wide characters, setjmp and signal
-// handlers. docs/c4ix-design.md lists the gaps.
+// fcntl (net.c and netdb.c: sys/socket.h, netdb.h and the rest); and
+// posix.c's signals with handlers, alarm and setitimer, termios over the
+// console's raw mode, execvp, readlink, realpath, mkstemp and strftime
+// (signal.h, termios.h and the rest). What is not (yet): locales, wide
+// characters and longjmp. docs/c4ix-design.md lists the gaps.
 //
 // Floating point is math.h's: the math functions, and strtod, strtof and
 // atof too, which C puts in stdlib.h. A unit that says float or double
@@ -32,7 +35,7 @@
 #define __C4IX_LIBC_H 1
 
 #define NULL 0
-// a member's offset; an expression, not yet a constant c4lc can fold (M7b)
+// a member's offset; c4lc and c4fc fold it in constants too (M7 B5)
 #define offsetof(T, m) ((int)&((T *)0)->m)
 #define EOF (-1)
 #define BUFSIZ 1024
@@ -49,6 +52,12 @@
 #define LONG_MAX 2147483647
 #define LONG_MIN (-2147483647 - 1)
 #define ULONG_MAX 4294967295U
+// long long is 64 bits at both word sizes. In #if at 32 bits these are
+// wider than a word: unequal to every word, and beyond them all on their
+// sign's side (c4lc-pp's pp:ewide)
+#define LLONG_MAX 0x7fffffffffffffffLL
+#define LLONG_MIN (-0x7fffffffffffffffLL - 1)
+#define ULLONG_MAX 0xffffffffffffffffULL
 #define SCHAR_MAX 127
 #define SCHAR_MIN (-128)
 #define UCHAR_MAX 255
@@ -68,6 +77,16 @@ typedef int off_t;
 typedef int pid_t;
 typedef int mode_t;
 typedef int time_t;
+typedef int uid_t;
+typedef int gid_t;
+typedef int dev_t;
+typedef int ino_t;
+typedef int nlink_t;
+typedef int blksize_t;
+typedef int blkcnt_t;
+typedef int id_t;
+typedef int suseconds_t;
+typedef unsigned int useconds_t;
 
 // ---- errno ----
 extern int errno;
@@ -79,12 +98,15 @@ enum {
     EAGAIN = 11, ENOMEM = 12, EACCES = 13, EEXIST = 17, ENOTDIR = 20, EISDIR = 21,
     EINVAL = 22, EMFILE = 24, ENOSPC = 28, ESPIPE = 29, EROFS = 30, EPIPE = 32,
     ERANGE = 34, ENOSYS = 38, ENOTEMPTY = 39, ENOEXEC = 8, EFAULT = 14, ENOTTY = 25,
-    EDOM = 33, ENAMETOOLONG = 36,
+    EDOM = 33, ENAMETOOLONG = 36, ENXIO = 6, E2BIG = 7, EXDEV = 18, ENODEV = 19, ENFILE = 23,
+    ETXTBSY = 26, EFBIG = 27, EMLINK = 31, ENOLCK = 37, ELOOP = 40, ENOMSG = 42, EOVERFLOW = 75,
+    EILSEQ = 84,
     // the network's (net.c), Linux's numbers
     ENOTSOCK = 88, EDESTADDRREQ = 89, EMSGSIZE = 90, ENOPROTOOPT = 92, EPROTONOSUPPORT = 93,
     ESOCKTNOSUPPORT = 94, EOPNOTSUPP = 95, EAFNOSUPPORT = 97, EADDRINUSE = 98, EADDRNOTAVAIL = 99,
     ENETUNREACH = 101, ECONNABORTED = 103, ECONNRESET = 104, EISCONN = 106, ENOTCONN = 107,
-    ETIMEDOUT = 110, ECONNREFUSED = 111, EHOSTUNREACH = 113, EALREADY = 114, EINPROGRESS = 115
+    ETIMEDOUT = 110, ECONNREFUSED = 111, EHOSTUNREACH = 113, EALREADY = 114, EINPROGRESS = 115,
+    ENOBUFS = 105, ESHUTDOWN = 108, EHOSTDOWN = 112
 };
 #define EWOULDBLOCK EAGAIN
 #define ENOTSUP EOPNOTSUPP
@@ -134,6 +156,33 @@ void _exit(int code);
 int  link(char *path, char *newpath);
 int  truncate(char *path, int len);
 int  ftruncate(int fd, int len);
+// posix.c's: C4IX has no users, sessions or process groups -- everyone
+// is root, and every task its own group and session
+int  getppid();
+int  getuid();
+int  geteuid();
+int  getgid();
+int  getegid();
+int  setuid(int id);       // 0 only, else EPERM; and the next three
+int  seteuid(int id);
+int  setgid(int id);
+int  setegid(int id);
+int  setgroups(int n, int *list);
+int  initgroups(char *user, int group);
+int  setsid();
+int  getsid(int pid);
+int  setpgid(int pid, int pg);
+int  getpgrp();
+int  getpgid(int pid);
+int  chroot(char *path);    // EPERM
+int  fchdir(int fd);        // ENOSYS
+int  symlink(char *target, char *path);    // EPERM: there are no links
+// /proc/self/exe and /proc/N/exe, which name the task's program; else EINVAL
+int  readlink(char *path, char *buf, int n);
+int  pause();
+unsigned int alarm(unsigned int s);
+char *ttyname(int fd);
+int  ttyname_r(int fd, char *buf, int n);
 
 // ---- processes: vfork and exec, as a machine without an MMU has them ----
 // vfork's child shares the parent's memory until it calls execve or
@@ -143,6 +192,7 @@ int  ftruncate(int fd, int len);
 int  vfork();
 int  execve(char *path, char **argv, char **envp);
 int  execv(char *path, char **argv);      // with this task's environment
+int  execvp(char *file, char **argv);     // FILE along $PATH
 int  waitpid(int pid, int *status, int options);
 int  wait(int *status);
 enum { WNOHANG = 1, WUNTRACED = 2 };
@@ -208,6 +258,12 @@ char *memmove(char *d, char *s, int n);
 char *memset(char *d, int c, int n);
 int   memcmp(char *a, char *b, int n);
 char *memchr(char *s, int c, int n);
+char *strchrnul(char *s, int c);
+char *stpcpy(char *d, char *s);
+char *stpncpy(char *d, char *s, int n);
+char *mempcpy(char *d, char *s, int n);
+char *strsep(char **sp, char *delim);
+char *strcasestr(char *h, char *n);
 
 // ---- ctype ----
 int isalpha(int c); int isdigit(int c); int isalnum(int c); int isspace(int c);
@@ -237,6 +293,12 @@ int   unsetenv(char *name);
 int   system(char *cmd);
 int   rand();
 void  srand(unsigned int seed);
+long long strtoll(char *s, char **end, int base);
+unsigned long long strtoull(char *s, char **end, int base);
+long long atoll(char *s);
+char *realpath(char *path, char *out);
+int   mkstemp(char *tmpl);
+int   mallopt(int param, int value);       // accepted, and nothing done
 
 // ---- stdio ----
 typedef struct __c4ix_file {
@@ -297,11 +359,24 @@ int vfprintf(FILE *f, char *fmt, int *ap);
 int vsprintf(char *s, char *fmt, int *ap);
 int vsnprintf(char *s, int n, char *fmt, int *ap);
 int dprintf(int fd, char *fmt, ...);
+int vasprintf(char **out, char *fmt, int *ap);
+int asprintf(char **out, char *fmt, ...);
 
 // ---- getopt ----
 extern char *optarg;
 extern int optind, opterr, optopt;
 int getopt(int argc, char **argv, char *opts);
+// GNU's: --name, --name=value and --name value, a name shortened as far as
+// it is not ambiguous. optind = 0 starts over, as glibc has it; OPTS may
+// start with + or -, which are taken as read (no arguments are permuted)
+struct option {
+    char *name;
+    int has_arg;
+    int *flag;          // 0: getopt_long returns val; else *flag = val, and 0
+    int val;
+};
+enum { no_argument = 0, required_argument = 1, optional_argument = 2 };
+int getopt_long(int argc, char **argv, char *opts, struct option *lo, int *idx);
 
 // ---- dirent ----
 struct dirent {
@@ -331,6 +406,11 @@ struct tm *localtime(time_t *t);
 time_t mktime(struct tm *tm);
 int clock();
 enum { CLOCKS_PER_SEC = 1000 };
+struct tm *gmtime_r(time_t *t, struct tm *out);
+struct tm *localtime_r(time_t *t, struct tm *out);
+int strftime(char *s, int max, char *fmt, struct tm *tm);
+struct timespec { time_t tv_sec; long tv_nsec; };
+int nanosleep(struct timespec *req, struct timespec *rem);
 
 // ---- varargs, as libc4ix does them (c4ix_user.h) ----
 #ifndef va_start

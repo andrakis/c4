@@ -47,6 +47,12 @@ int nested() { return LONG_MACRO(ADD(1, 2)); }
 #define CAT(a, b) a ## b
 #define VERSION 7
 #define PREFIXED(n) c4lc_ ## n
+// a chain of pastes, as Busybox's xatonum.h writes xstrto##UT##_range:
+// each operand is pasted onto what the one before made (M7). An empty
+// argument is a placemarker, which pastes to nothing, and an argument
+// of many tokens keeps them all beside the paste.
+#define CAT3(a, b, c) a ## b ## c
+#define XSTRTO(UT) xstrto##UT##_range
 
 // # spells its argument as the source did, and ## pastes spellings
 // (found by c4cxx's oracle, 2026-11-26). A string or character constant
@@ -59,6 +65,38 @@ int nested() { return LONG_MACRO(ADD(1, 2)); }
 
 int CAT(fo, ur)() { return 4; }
 int PREFIXED(probe)() { return 11; }
+int xstrtoull_range(void) { return 64; }
+
+// a name its own expansion left alone stays alone for good, after it
+// has been through an argument too (Busybox's ping.c: #define hostname
+// (G.hostname), G a macro as well, then xhost2sockaddr(hostname, 0))
+struct blue { int hname; } blue0 = { 5 };
+#define BG blue0
+#define hname (BG.hname)
+#define ARG1(x) x
+#define ARG2(x) ARG1(x)
+
+// an argument that expands to nothing is nothing, not the parameter's
+// name (Busybox's applets.h: IF_BUSYBOX(IF_FEATURE_SH_STANDALONE(...)),
+// the inner one off, came out as __VA_ARGS__)
+#define IF_ON(...) __VA_ARGS__
+#define IF_OFF(...)
+#define NOTHING
+int empty_args(void) { return 3 IF_ON(IF_OFF(+ 4)) ARG1(NOTHING) IF_ON() ARG2(); }
+
+// long long constants in #if, as Busybox's xatonum.h compares ULONG_MAX
+// with ULLONG_MAX: at 32 bits one wider than a word is unequal to every
+// word, and beyond them all on its sign's side
+#if 0xffffffffULL != 0xffffffffffffffffULL && 0x7fffffffffffffffLL > 0
+int ll_if(void) { return 1; }
+#else
+int ll_if(void) { return 0; }
+#endif
+#if 0x7fffffffLL == 2147483647 && 5LL + 1 == 6
+int ll_if_word(void) { return 1; }
+#else
+int ll_if_word(void) { return 0; }
+#endif
 
 // `defined(X)` must not expand X first. With VERSION defined as 7, c4lc
 // asked whether `7` was defined, so this was always 0 (M7b; Busybox's
@@ -167,5 +205,11 @@ int main() {
     printf("str-ops %s\n", STR(a[i] += b->c %= d <<= (e ^= f)));
     printf("paste-hex %d\n", CAT(0x, 10));
     printf("paste-wide %d\n", (int)(CAT(0xfffffffff, ULL) >> 32));
+    printf("paste-chain %d %d %d\n", CAT3(1, 2, 3), XSTRTO(ull)(), CAT3(, 4, 5));
+    printf("paste-empty %d %d %d\n", CAT(, 6), CAT(7, ), CAT3(8, , 9));
+    printf("paste-many %d\n", CAT(1 + 2, 3 * 4));
+    printf("blue-arg %d %d %d\n", ARG1(hname), ARG2(hname), hname);
+    printf("ll-if %d %d\n", ll_if(), ll_if_word());
+    printf("empty-arg %d [%s] [%s]\n", empty_args(), STR(), XSTR(NOTHING));
     return 0;
 }

@@ -186,6 +186,51 @@ char *strtok_r(char *s, char *delim, char **save) {
     return s;
 }
 
+// the first C in S, or its end
+char *strchrnul(char *s, int c) {
+    c = c & 255;
+    while (*s && (*s & 255) != c) ++s;
+    return s;
+}
+
+// copies that say where they ended
+char *stpcpy(char *d, char *s) {
+    while ((*d = *s)) { ++d; ++s; }
+    return d;
+}
+char *stpncpy(char *d, char *s, int n) {
+    char *e;
+    while (n > 0 && *s) { *d = *s; ++d; ++s; --n; }
+    e = d;
+    while (n > 0) { *d = 0; ++d; --n; }
+    return e;
+}
+char *mempcpy(char *d, char *s, int n) {
+    memcpy(d, s, n);
+    return d + n;
+}
+
+// *SP's next field, ended by any of DELIM (an empty one between two)
+char *strsep(char **sp, char *delim) {
+    char *s, *e;
+    s = *sp;
+    if (!s) return 0;
+    e = s + strcspn(s, delim);
+    if (*e) { *e = 0; *sp = e + 1; }
+    else *sp = 0;
+    return s;
+}
+
+char *strcasestr(char *h, char *n) {
+    int k;
+    k = strlen(n);
+    while (*h) {
+        if (!strncasecmp(h, n, k)) return h;
+        ++h;
+    }
+    return k ? 0 : h;
+}
+
 static char *strtok_save;
 char *strtok(char *s, char *delim) { return strtok_r(s, delim, &strtok_save); }
 

@@ -132,12 +132,15 @@ VARIABLE CTY   1 CTY !
 \ makes of an expression, all defined further down
 DEFER CSIZEOF-EXPR ( -- n )
 DEFER CSIZEOF-UNARY ( -- n )
+DEFER CADDR-UNARY ( -- n )              \ &X, defined with them
 : CPRIMARY ( -- v ) {: | s v -- v :}
    TK NUMK?      IF TV TK LIT-TYPE CTY !  TV TNEXT EXIT THEN
    TK Sub    = IF TNEXT 13 CEXPR TO v  0 t_int v CTY @ oSUB CAPPLY EXIT THEN
    TK Add    = IF TNEXT 13 CEXPR EXIT THEN
    TK Not    = IF TNEXT 13 CEXPR 0= 1 AND t_int CTY ! EXIT THEN
    TK Tilde  = IF TNEXT 13 CEXPR TO v  -1 t_int v CTY @ oXOR CAPPLY EXIT THEN
+   \ &X: offsetof as libc.h spells it, ((int)&((T *)0)->m)
+   TK And    = IF TNEXT CADDR-UNARY t_int CTY ! EXIT THEN
    \ a cast (docs/ports-feasibility.md §8, step 4): the operand converted
    \ as the generated code converts it, c4lc-parse's p:constcast. A
    \ pointer type keeps the value.
@@ -836,6 +839,24 @@ DEFER LOCAL-RECS ( ety cnt ai -- v )
 ' (CSIZEOF-EXPR) IS CSIZEOF-EXPR
 : (CSIZEOF-UNARY) ( -- n )  UNARY SIZEOF-NODE ;
 ' (CSIZEOF-UNARY) IS CSIZEOF-UNARY
+\ &X in a constant (c4lc-parse's p:constaddr): X is a chain of -> and .
+\ from a constant pointer, and its address is that pointer plus the
+\ members' offsets -- offsetof's &((T *)0)->m. x.m is (&x)->m here.
+: CADDR-BAD ( -- )
+   ." c4fc: only offsetof's &((T *)0)->m has a constant address here" CR ABORT ;
+DEFER CADDR ( nd -- n )
+: CPTR ( nd -- n )
+   DUP @ n_cast = IF >expr @ RECURSE EXIT THEN
+   DUP @ n_num = IF >val @ EXIT THEN
+   DUP @ n_addr = IF >opnd @ CADDR EXIT THEN
+   DROP CADDR-BAD ;
+: (CADDR) ( nd -- n )
+   DUP @ n_member <> IF DROP CADDR-BAD THEN
+   DUP >mbit @ IF ." c4fc: the address of a bit-field in a constant" CR ABORT THEN
+   DUP >lhs @ CPTR  SWAP >moff @ + ;
+' (CADDR) IS CADDR
+: (CADDR-UNARY) ( -- n )  13 EXPR CADDR ;
+' (CADDR-UNARY) IS CADDR-UNARY
 
 : LOCAL-DECLS ( v -- ) {: v | ct dt t a u sz ag na iv ivn y nd nn bq q fn ai -- :}
    BEGIN TYPE? TK Static = OR TK Extern = OR WHILE

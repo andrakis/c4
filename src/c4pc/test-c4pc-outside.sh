@@ -109,7 +109,9 @@ set -- e1000 e1000e e1000-82545em
 m=$1; shift
 # ... and through libc's getaddrinfo, its DNS (N5): nettest get connects, or says why not
 pub=(); [ -n "$public" ] && pub=("send:nslookup github.com\\n" "expect:Address:" "sleep:1" \
-  "send:nettest get github.com 80 / > /get2\\n" "sleep:5" "send:crc32 /get2\\n" "expect: /get2")
+  "send:nettest get github.com 80 / > /get2\\n" "sleep:5" "send:crc32 /get2\\n" "expect: /get2" \
+  "send:busybox nslookup github.com\\n" "expect:Name:      github.com" "sleep:1" \
+  "send:busybox wget -S --spider http://github.com/\\n" "expect:HTTP/1.1 301" "sleep:2")
 run $m "expect:c4ix-sh" "sleep:2" \
   "send:ifconfig\\n" "expect:RX packets" \
   "send:ping -c 3 10.0.2.2\\n" "expect:rtt min" \
@@ -120,6 +122,7 @@ run $m "expect:c4ix-sh" "sleep:2" \
   "send:nettest get 10.0.2.2 $HP /hello.txt > /get0\\n" "sleep:3" "send:crc32 /get0\\n" "expect: /get0" \
   "send:mkdir /etc\\n" "send:echo 10.0.2.2 thehost > /etc/hosts\\n" "sleep:1" \
   "send:nettest get thehost $HP /hello.txt > /get1\\n" "sleep:3" "send:crc32 /get1\\n" "expect: /get1" \
+  "send:busybox wget -q -O /get3 http://10.0.2.2:$HP/hello.txt\\n" "sleep:3" "send:crc32 /get3\\n" "expect: /get3" \
   "send:mount cdrom\\n" "sleep:1" "send:mkfs hd0\\n" "sleep:2" "send:mkdir /vm\\n" "send:mount hd0 /vm\\n" "sleep:1" \
   "send:vm create b 0 0 c4ix-text\\n" "expect:vm up b starts it" \
   "send:vm up b\\n" "expect:vm1 b: c4ix-sh" "sleep:1" \
@@ -144,14 +147,16 @@ if [ -n "$public" ]; then
     && ok "$m: VM 0's getaddrinfo finds github.com by DNS, and nettest get connects" \
     || bad "$m: nettest get github.com ($(grep -a "^nettest: " $L | head -1))"
   n=$(grep -ac "^Address: " $L); [ "$n" -ge 2 ] && ok "$m: VM 0 looks up github.com ($(grep -a "^Address: " $L | tail -1))" || bad "$m: github.com not found"
+  own "$m: VM 0's busybox nslookup finds github.com" "Address 1: [0-9]"
+  has "$m: VM 0's busybox wget reaches github.com (its 301)" "HTTP/1.1 301"
 else echo "  skip  a public name (the host cannot look up github.com)"; fi
 own "$m: VM 0's hload: 50 requests" "Complete requests:      50"
 own "$m: VM 0's hload: none failed" "Failed requests:        0"
-for g in 0 1; do
+for g in 0 1 3; do
   c=$(grep -aE "^[0-9a-f]{8} [0-9]+ /get$g$" $L | tail -1 | cut -d' ' -f1,2)
-  [ $g = 0 ] && how="by address" || how="by /etc/hosts' name"
-  [ -n "$c" ] && [ "$c" = "$hellocrc" ] && ok "$m: VM 0's nettest get $how: the host's file (crc32 and size $c)" \
-    || bad "$m: VM 0's nettest get $how ('$c', the host's '$hellocrc')"
+  case $g in 0) how="nettest get by address" ;; 1) how="nettest get by /etc/hosts' name" ;; 3) how="busybox wget" ;; esac
+  [ -n "$c" ] && [ "$c" = "$hellocrc" ] && ok "$m: VM 0's $how: the host's file (crc32 and size $c)" \
+    || bad "$m: VM 0's $how ('$c', the host's '$hellocrc')"
 done
 has "b given the router" "vm1 b: net0: gateway and DNS 10.4.0.254 (the switch's router)"
 has "b pings the host through NAT: 3 replies" "vm1 b: 3 packets transmitted, 3 received, 0% packet loss"

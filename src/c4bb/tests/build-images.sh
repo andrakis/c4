@@ -437,7 +437,7 @@ if [ ! -f $OUT/c4ix32.c4r ] || [ ! -f $PB/c4ix.c4r ] || \
     # all of it, so its code is loaded once and shared by every task.
     # fp.c (printf's %f, strtod) and math.c are the units that say double.
     step "C4IX's libc:"
-    for m in string stdlib stdio unix fp math net netdb; do
+    for m in string stdlib stdio unix fp math net netdb posix; do
         item $m
         lc32 -c $C4IX_CELLS -O $G -fno-builtin -fpic -c -I src/c4ix/libc/include -I src/c4ix/libc src/c4ix/libc/$m.c .c4bb_ix_libc_$m.c4o > /dev/null
         keep .c4bb_ix_libc_$m.c4o libc/$m.c4o
@@ -445,7 +445,7 @@ if [ ! -f $OUT/c4ix32.c4r ] || [ ! -f $PB/c4ix.c4r ] || \
     lc32 -c $C4IX_CELLS -O $G -fpic -c src/c4ix/libc/opcodes.c .c4bb_ix_libc_opcodes.c4o > /dev/null
     lc32 -c $C4IX_CELLS -O $G -fpic -c -I src/c4ix/include src/c4ix/lib/libc4ix.c .c4bb_ix_libc_u.c4o > /dev/null
     ./c4rlink32 -r .c4bb_ix_libc_string.c4o .c4bb_ix_libc_stdlib.c4o .c4bb_ix_libc_stdio.c4o .c4bb_ix_libc_unix.c4o \
-        .c4bb_ix_libc_fp.c4o .c4bb_ix_libc_math.c4o .c4bb_ix_libc_net.c4o .c4bb_ix_libc_netdb.c4o .c4bb_ix_libc_opcodes.c4o .c4bb_ix_libc_u.c4o -o .c4bb_lib/libc.c4s > /dev/null
+        .c4bb_ix_libc_fp.c4o .c4bb_ix_libc_math.c4o .c4bb_ix_libc_net.c4o .c4bb_ix_libc_netdb.c4o .c4bb_ix_libc_posix.c4o .c4bb_ix_libc_opcodes.c4o .c4bb_ix_libc_u.c4o -o .c4bb_lib/libc.c4s > /dev/null
     echo
     keep .c4bb_ix_libc_opcodes.c4o libc/opcodes.c4o
     keep .c4bb_ix_libc_u.c4o libc/libc4ix.c4o
@@ -547,6 +547,11 @@ if [ ! -f $OUT/c4ix32.c4r ] || [ ! -f $PB/c4ix.c4r ] || \
 else
     say "C4IX is up to date"
 fi
+# Busybox's network applets (docs/busybox-port.md), beside C4IX's own
+# tools: /bin/busybox, and the applets' names in /usr/busybox/bin.
+# tools/bb-build.sh compiles them again only when they changed, and links
+# them against the libc kept above
+C4LC32=$C4LC32 G=$G tools/bb-build.sh 32 $PB/lib/libc.c4s $DISK/c4ix-busybox.c4r $OUT/build-busybox
 
 # The games (games/README.md): each one checked out links itself for C4IX
 # here, from the objects its c4.mk made, against the libc kept from the

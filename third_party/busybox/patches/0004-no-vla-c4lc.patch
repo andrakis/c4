@@ -1,0 +1,29 @@
+--- a/libbb/progress.c
++++ b/libbb/progress.c
+@@ -148,7 +148,11 @@
+ 				barlength = 999;
+ 			{
+ 				/* god bless gcc for variable arrays :) */
++#ifdef __c4__
++				char buf[999 + 1]; /* c4lc: no VLA; barlength <= 999 */
++#else
+ 				char buf[barlength + 1];
++#endif
+ 				unsigned stars = (unsigned)barlength * beg_and_transferred / totalsize;
+ 				/* can't overflow ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ */
+ 				memset(buf, ' ', barlength);
+--- a/networking/httpd.c
++++ b/networking/httpd.c
+@@ -2680,7 +2680,12 @@
+ static void mini_httpd_nommu(int server_socket, int argc, char **argv) NORETURN;
+ static void mini_httpd_nommu(int server_socket, int argc, char **argv)
+ {
++#ifdef __c4__
++	/* c4lc: no VLA. This process execs itself, so nothing is freed */
++	char **argv_copy = xmalloc((argc + 2) * sizeof(argv_copy[0]));
++#else
+ 	char *argv_copy[argc + 2];
++#endif
+ 
+ 	argv_copy[0] = argv[0];
+ 	argv_copy[1] = (char*)"-i";

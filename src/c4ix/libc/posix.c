@@ -1,0 +1,555 @@
+// libc: the rest of POSIX that Busybox's network applets call (M7d,
+// docs/busybox-port.md 2.2) -- signals with handlers, alarm and
+// setitimer, kill and raise; termios over the console's raw mode;
+// execvp, and the session, identity and file calls C4IX answers simply;
+// realpath, mkstemp and readlink; nanosleep and strftime; and setjmp,
+// which only stops the program if longjmp is ever called.
+
+#include "sys.h"
+#include "libc.h"
+#include <signal.h>
+#include <termios.h>
+#include <setjmp.h>
+#include <sys/time.h>
+#include <sys/mman.h>
+#include <sys/prctl.h>
+#include <net/if.h>
+
+// c4ix.h's numbers
+enum { KS_TASKINFO = 214, KS_KILL = 219, KS_ALARM = 271, KS_READLINK = 272 };
+
+int __libc_sigh(int sig, int h);     // opcodes.c: the kernel's handler for SIG
+
+// ---- signals ----
+//
+// The kernel runs a handler as C4KE's are run (c4ke.c, ck_signal_deliver):
+// on the task's own stack, as a call of eight words, after which the
+// interrupted instruction runs again -- a call that was waiting waits
+// again, as SA_RESTART has it. One trampoline is every signal's handler
+// there, and it calls the program's. Blocking is the library's: a signal
+// that comes while blocked waits in sig_pend until sigprocmask lets it
+// through, and runs then.
+static int sig_handler[NSIG];        // the program's: SIG_DFL 0, SIG_IGN 1, or a function
+static int sig_flags[NSIG];          // its sa_flags (SA_RESETHAND)
+static unsigned int sig_blocked[2];
+static unsigned int sig_pend[2];
+static int sig_count;                // handlers run so far: sigsuspend waits for it to move
+
+#define SIG_HAS(set, s) ((set)[((s) - 1) >> 5] & (1 << (((s) - 1) & 31)))
+
+static void sig_run(int sig) {
+    int h;
+    h = sig_handler[sig];
+    if (sig_flags[sig] & SA_RESETHAND) { sig_handler[sig] = 0; __libc_sigh(sig, 0); }
+    ++sig_count;
+    if (h > 1) h(sig);
+}
+
+// what the kernel calls: the frame it builds (c4ke.c), of which only SIG matters
+static void sig_tramp(int interval, int type, int sig, int mode, int a, int *bp, int *sp, int *pc) {
+    if (sig < 1 || sig >= NSIG) return;
+    if (SIG_HAS(sig_blocked, sig)) { sig_pend[(sig - 1) >> 5] = sig_pend[(sig - 1) >> 5] | (1 << ((sig - 1) & 31)); return; }
+    sig_run(sig);
+}
+
+// the blocked ones that came, now let through
+static void sig_unpend() {
+    int s;
+    s = 1;
+    while (s < NSIG) {
+        if (SIG_HAS(sig_pend, s) && !SIG_HAS(sig_blocked, s)) {
+            sig_pend[(s - 1) >> 5] = sig_pend[(s - 1) >> 5] & ~(1 << ((s - 1) & 31));
+            sig_run(s);
+        }
+        ++s;
+    }
+}
+
+int sigemptyset(sigset_t *s) { s->__bits[0] = 0; s->__bits[1] = 0; return 0; }
+int sigfillset(sigset_t *s) { s->__bits[0] = ~0; s->__bits[1] = ~0; return 0; }
+int sigaddset(sigset_t *s, int sig) {
+    if (sig < 1 || sig >= NSIG) { errno = EINVAL; return -1; }
+    s->__bits[(sig - 1) >> 5] = s->__bits[(sig - 1) >> 5] | (1 << ((sig - 1) & 31));
+    return 0;
+}
+int sigdelset(sigset_t *s, int sig) {
+    if (sig < 1 || sig >= NSIG) { errno = EINVAL; return -1; }
+    s->__bits[(sig - 1) >> 5] = s->__bits[(sig - 1) >> 5] & ~(1 << ((sig - 1) & 31));
+    return 0;
+}
+int sigismember(sigset_t *s, int sig) {
+    if (sig < 1 || sig >= NSIG) { errno = EINVAL; return -1; }
+    return SIG_HAS(s->__bits, sig) ? 1 : 0;
+}
+int sigisemptyset(sigset_t *s) { return !s->__bits[0] && !s->__bits[1]; }
+
+int sigaction(int sig, struct sigaction *act, struct sigaction *old) {
+    int h;
+    if (sig < 1 || sig >= NSIG || (act && (sig == SIGKILL || sig == SIGSTOP))) { errno = EINVAL; return -1; }
+    if (old) {
+        old->sa_handler = (sighandler_t)sig_handler[sig];
+        old->sa_flags = sig_flags[sig];
+        sigemptyset(&old->sa_mask);
+    }
+    if (act) {
+        h = (int)act->sa_handler;
+        sig_handler[sig] = h;
+        sig_flags[sig] = act->sa_flags;
+        // SIG_DFL is the kernel's own: SIGINT, SIGTERM and SIGKILL end the
+        // task, the rest do nothing. SIG_IGN and a handler are the
+        // trampoline's, which knows which.
+        __libc_sigh(sig, h ? (int)&sig_tramp : 0);
+    }
+    return 0;
+}
+
+sighandler_t signal(int sig, sighandler_t h) {
+    struct sigaction sa, old;
+    sa.sa_handler = h;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_RESTART;
+    if (sigaction(sig, &sa, &old) < 0) return SIG_ERR;
+    return old.sa_handler;
+}
+
+int sigprocmask(int how, sigset_t *set, sigset_t *old) {
+    int i;
+    if (old) { old->__bits[0] = sig_blocked[0]; old->__bits[1] = sig_blocked[1]; }
+    if (!set) return 0;
+    if (how != SIG_BLOCK && how != SIG_UNBLOCK && how != SIG_SETMASK) { errno = EINVAL; return -1; }
+    i = 0;
+    while (i < 2) {
+        if (how == SIG_BLOCK) sig_blocked[i] = sig_blocked[i] | set->__bits[i];
+        else if (how == SIG_UNBLOCK) sig_blocked[i] = sig_blocked[i] & ~set->__bits[i];
+        else sig_blocked[i] = set->__bits[i];
+        ++i;
+    }
+    // SIGKILL and SIGSTOP cannot be blocked
+    sig_blocked[0] = sig_blocked[0] & ~((1 << (SIGKILL - 1)) | (1 << (SIGSTOP - 1)));
+    sig_unpend();
+    return 0;
+}
+int pthread_sigmask(int how, sigset_t *set, sigset_t *old) {
+    if (sigprocmask(how, set, old) < 0) return errno;
+    return 0;
+}
+
+// Until a handler has run. The kernel runs it in a sleep, and may then
+// sleep the rest; so the sleeps are short ones.
+int pause() {
+    int n;
+    n = sig_count;
+    while (sig_count == n) umsleep(10);
+    errno = EINTR;
+    return -1;
+}
+int sigsuspend(sigset_t *mask) {
+    sigset_t old;
+    int n;
+    n = sig_count;
+    sigprocmask(SIG_SETMASK, mask, &old);
+    while (sig_count == n) umsleep(10);
+    sigprocmask(SIG_SETMASK, &old, 0);
+    errno = EINTR;
+    return -1;
+}
+
+// Whether task PID is there, by the task list (the kernel's kill would
+// signal it)
+static int task_there(int pid) {
+    int out[64];
+    int i;
+    i = 0;
+    while (__c4ix_sys(KS_TASKINFO, i, (int)out, 0) > 0) {
+        if (out[0] == pid && out[2] != 3) return 1;     // TS_ZOMBIE is 3
+        ++i;
+    }
+    return 0;
+}
+
+int kill(int pid, int sig) {
+    if (sig == 0) {
+        if (task_there(pid)) return 0;
+        errno = ESRCH;
+        return -1;
+    }
+    if (sig < 0 || sig >= NSIG || __c4ix_sys(KS_KILL, pid, sig, 0) < 0) { errno = sig < 0 || sig >= NSIG ? EINVAL : ESRCH; return -1; }
+    return 0;
+}
+int raise(int sig) { return kill(getpid(), sig); }
+
+// The parent's id, from the task list
+int getppid() {
+    int out[64];
+    int i, me;
+    me = getpid();
+    i = 0;
+    while (__c4ix_sys(KS_TASKINFO, i, (int)out, 0) > 0) {
+        if (out[0] == me) return out[1];
+        ++i;
+    }
+    return 0;
+}
+
+// ---- alarm and setitimer: the kernel's SYS_ALARM, in milliseconds ----
+
+static int tv_ms(struct timeval *tv) {
+    if (tv->tv_sec < 0 || tv->tv_usec < 0) return 0;
+    return tv->tv_sec * 1000 + (tv->tv_usec + 999) / 1000;
+}
+static void ms_tv(int ms, struct timeval *tv) {
+    tv->tv_sec = ms / 1000;
+    tv->tv_usec = ms % 1000 * 1000;
+}
+
+unsigned int alarm(unsigned int s) {
+    int left;
+    left = __c4ix_sys(KS_ALARM, s * 1000, 0, 0);
+    return (left + 999) / 1000;
+}
+
+int setitimer(int which, struct itimerval *nv, struct itimerval *ov) {
+    int o[2];
+    if (which != ITIMER_REAL) { errno = EINVAL; return -1; }
+    __c4ix_sys(KS_ALARM, nv ? tv_ms(&nv->it_value) : -1, nv ? tv_ms(&nv->it_interval) : 0, (int)o);
+    if (ov) { ms_tv(o[0], &ov->it_value); ms_tv(o[1], &ov->it_interval); }
+    return 0;
+}
+int getitimer(int which, struct itimerval *cur) {
+    int o[2];
+    if (which != ITIMER_REAL) { errno = EINVAL; return -1; }
+    __c4ix_sys(KS_ALARM, -1, 0, (int)o);
+    ms_tv(o[0], &cur->it_value);
+    ms_tv(o[1], &cur->it_interval);
+    return 0;
+}
+
+int nanosleep(struct timespec *req, struct timespec *rem) {
+    if (req->tv_sec < 0 || req->tv_nsec < 0 || req->tv_nsec > 999999999) { errno = EINVAL; return -1; }
+    umsleep(req->tv_sec * 1000 + (req->tv_nsec + 999999) / 1000000);
+    if (rem) { rem->tv_sec = 0; rem->tv_nsec = 0; }
+    return 0;
+}
+
+// The machine has no clock to set
+int settimeofday(struct timeval *tv, struct timezone *tz) { errno = EPERM; return -1; }
+
+// ---- termios: the console's raw mode ----
+//
+// The console has two modes: lines, edited and echoed, and raw keys. A
+// program asks for one by writing ESC _ T r ESC \ or ESC _ T c ESC \ to
+// it (console.c, and the desktop's Terminal), as top does. ICANON is
+// which; ECHO goes with it. The rest of what tcsetattr is given is kept,
+// so tcgetattr says it back, and does nothing.
+static struct termios tio;
+static int tio_made;
+
+static void tio_init() {
+    if (tio_made) return;
+    tio_made = 1;
+    tio.c_iflag = ICRNL | IXON;
+    tio.c_oflag = OPOST | ONLCR;
+    tio.c_cflag = CS8 | CREAD | B38400;
+    tio.c_lflag = ISIG | ICANON | ECHO | ECHOE | ECHOK | IEXTEN;
+    tio.c_cc[VINTR] = 3;
+    tio.c_cc[VQUIT] = 28;
+    tio.c_cc[VERASE] = 127;
+    tio.c_cc[VKILL] = 21;
+    tio.c_cc[VEOF] = 4;
+    tio.c_cc[VMIN] = 1;
+    tio.c_cc[VTIME] = 0;
+    tio.c_ispeed = B38400;
+    tio.c_ospeed = B38400;
+}
+
+int tcgetattr(int fd, struct termios *t) {
+    if (!isatty(fd)) { errno = ENOTTY; return -1; }
+    tio_init();
+    memcpy((char *)t, (char *)&tio, sizeof(struct termios));
+    return 0;
+}
+
+int tcsetattr(int fd, int how, struct termios *t) {
+    char b[6];
+    int was;
+    if (!isatty(fd)) { errno = ENOTTY; return -1; }
+    tio_init();
+    was = tio.c_lflag & ICANON;
+    memcpy((char *)&tio, (char *)t, sizeof(struct termios));
+    if (was != (tio.c_lflag & ICANON)) {
+        b[0] = 27; b[1] = '_'; b[2] = 'T'; b[3] = (tio.c_lflag & ICANON) ? 'c' : 'r'; b[4] = 27; b[5] = 92;
+        write(fd ? fd : 1, b, 6);       // the console reads its modes from what is written to it
+    }
+    return 0;
+}
+
+void cfmakeraw(struct termios *t) {
+    t->c_iflag = t->c_iflag & ~(IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR | IGNCR | ICRNL | IXON);
+    t->c_oflag = t->c_oflag & ~OPOST;
+    t->c_lflag = t->c_lflag & ~(ECHO | ECHONL | ICANON | ISIG | IEXTEN);
+    t->c_cflag = (t->c_cflag & ~(CSIZE | PARENB)) | CS8;
+    t->c_cc[VMIN] = 1;
+    t->c_cc[VTIME] = 0;
+}
+speed_t cfgetispeed(struct termios *t) { return t->c_ispeed; }
+speed_t cfgetospeed(struct termios *t) { return t->c_ospeed; }
+int cfsetispeed(struct termios *t, speed_t s) { t->c_ispeed = s; return 0; }
+int cfsetospeed(struct termios *t, speed_t s) { t->c_ospeed = s; return 0; }
+int tcflush(int fd, int q) { return isatty(fd) ? 0 : -1; }
+int tcdrain(int fd) { return isatty(fd) ? 0 : -1; }
+
+int ttyname_r(int fd, char *buf, int n) {
+    if (!isatty(fd)) return ENOTTY;
+    if (n < 9) return ERANGE;
+    strcpy(buf, "/dev/tty");
+    return 0;
+}
+char *ttyname(int fd) {
+    static char name[16];
+    int e;
+    if ((e = ttyname_r(fd, name, 16))) { errno = e; return 0; }
+    return name;
+}
+
+// ---- processes ----
+
+// FILE along $PATH, as the shell finds it
+int execvp(char *file, char **argv) {
+    char path[PATH_MAX];
+    char *p, *e;
+    int n;
+    if (strchr(file, '/')) return execv(file, argv);
+    if (!(p = getenv("PATH"))) p = "/bin:/usr/bin";
+    while (1) {
+        e = strchrnul(p, ':');
+        n = e - p;
+        if (n + 2 + strlen(file) < PATH_MAX) {
+            memcpy(path, p, n);
+            if (n) { path[n] = '/'; ++n; }
+            strcpy(path + n, file);
+            execv(path, argv);       // back only if it failed
+        }
+        if (!*e) break;
+        p = e + 1;
+    }
+    errno = ENOENT;
+    return -1;
+}
+
+// C4IX has no sessions, process groups or users: every task is its own
+// group, and everyone is root
+int setsid() { return getpid(); }
+int getsid(int pid) { return pid ? pid : getpid(); }
+int setpgid(int pid, int pg) { return 0; }
+int getpgrp() { return getpid(); }
+int getpgid(int pid) { return pid ? pid : getpid(); }
+int getuid() { return 0; }
+int geteuid() { return 0; }
+int getgid() { return 0; }
+int getegid() { return 0; }
+static int only_root(int id) {
+    if (id == 0) return 0;
+    errno = EPERM;
+    return -1;
+}
+int setuid(int id) { return only_root(id); }
+int seteuid(int id) { return only_root(id); }
+int setgid(int id) { return only_root(id); }
+int setegid(int id) { return only_root(id); }
+int setgroups(int n, int *list) { return 0; }
+int initgroups(char *user, int group) { return 0; }
+
+int chroot(char *path) { errno = EPERM; return -1; }
+int fchdir(int fd) { errno = ENOSYS; return -1; }
+int symlink(char *target, char *path) { errno = EPERM; return -1; }
+
+// /proc/self/exe and /proc/N/exe are the only links (the kernel's
+// SYS_READLINK); anything else that is there is no link
+int readlink(char *path, char *buf, int n) {
+    struct stat st;
+    int k;
+    if ((k = __c4ix_sys(KS_READLINK, (int)path, (int)buf, n)) >= 0) return k;
+    errno = stat(path, &st) < 0 ? ENOENT : EINVAL;
+    return -1;
+}
+
+// PATH from the root, without . and .., and there; there are no links to
+// follow. OUT, or a new PATH_MAX block.
+char *realpath(char *path, char *out) {
+    char all[PATH_MAX * 2];
+    char res[PATH_MAX];
+    struct stat st;
+    char *p, *e;
+    int n, k;
+    if (!path) { errno = EINVAL; return 0; }
+    if (stat(path, &st) < 0) { errno = ENOENT; return 0; }
+    all[0] = 0;
+    if (path[0] != '/' && !getcwd(all, PATH_MAX)) return 0;
+    if (strlen(all) + strlen(path) + 2 > PATH_MAX * 2) { errno = ENAMETOOLONG; return 0; }
+    strcat(all, "/");
+    strcat(all, path);
+    k = 0;
+    p = all;
+    while (*p) {
+        while (*p == '/') ++p;
+        if (!*p) break;
+        e = strchrnul(p, '/');
+        n = e - p;
+        if (n == 1 && p[0] == '.') { p = e; continue; }
+        if (n == 2 && p[0] == '.' && p[1] == '.') {
+            while (k > 0 && res[k - 1] != '/') --k;
+            if (k > 0) --k;
+            p = e;
+            continue;
+        }
+        if (k + n + 2 > PATH_MAX) { errno = ENAMETOOLONG; return 0; }
+        res[k] = '/';
+        memcpy(res + k + 1, p, n);
+        k = k + n + 1;
+        p = e;
+    }
+    if (!k) { res[0] = '/'; k = 1; }
+    res[k] = 0;
+    if (!out && !(out = malloc(PATH_MAX))) { errno = ENOMEM; return 0; }
+    strcpy(out, res);
+    return out;
+}
+
+// TMPL's XXXXXX made a name nobody has, and that file made and opened
+static int tmp_seq;
+int mkstemp(char *tmpl) {
+    char *x, *digits;
+    unsigned int v;
+    int n, i, tries, fd;
+    n = strlen(tmpl);
+    if (n < 6 || strcmp(tmpl + n - 6, "XXXXXX")) { errno = EINVAL; return -1; }
+    x = tmpl + n - 6;
+    digits = "abcdefghijklmnopqrstuvwxyz0123456789";
+    tries = 0;
+    while (tries < 100) {
+        ++tmp_seq;
+        v = getpid() * 7919 + tmp_seq * 104729 + time(0);
+        i = 0;
+        while (i < 6) { x[i] = digits[v % 36]; v = v / 36; ++i; }
+        if ((fd = open(tmpl, O_RDWR | O_CREAT | O_EXCL, 384)) >= 0) return fd;
+        ++tries;
+    }
+    errno = EEXIST;
+    return -1;
+}
+
+// ---- memory and the rest, which C4IX does without ----
+
+char *mmap(char *addr, int len, int prot, int flags, int fd, int off) { errno = ENOMEM; return MAP_FAILED; }
+int munmap(char *addr, int len) { errno = EINVAL; return -1; }
+int mallopt(int param, int value) { return 1; }
+int prctl(int option, ...) { return 0; }
+
+// the network's interfaces (net.c): lo, and eth0 when there is a card
+int if_nametoindex(char *name) {
+    if (!strcmp(name, "lo")) return 1;
+    if (!strcmp(name, "eth0")) return 2;
+    errno = ENXIO;
+    return 0;
+}
+char *if_indextoname(int i, char *name) {
+    if (i == 1) return strcpy(name, "lo");
+    if (i == 2) return strcpy(name, "eth0");
+    errno = ENXIO;
+    return 0;
+}
+
+// ---- setjmp: not yet ----
+//
+// A real one restores the machine's pc, sp and bp, which is a kernel
+// trap's work (docs/busybox-port.md 5). Busybox links it but its
+// network applets never jump; a program that does is stopped, saying so.
+int __c4ix_setjmp(jmp_buf *b) { return 0; }
+void __c4ix_longjmp(jmp_buf *b, int v) {
+    char *m;
+    m = "longjmp: C4IX's libc has no longjmp yet\n";
+    write(2, m, strlen(m));
+    abort();
+}
+
+// ---- time ----
+
+struct tm *gmtime_r(time_t *t, struct tm *out) {
+    memcpy((char *)out, (char *)gmtime(t), sizeof(struct tm));
+    return out;
+}
+struct tm *localtime_r(time_t *t, struct tm *out) { return gmtime_r(t, out); }
+
+// the Ith of LIST's comma-separated words into BUF; LEN the first so many letters, 0 all
+static char *nth_word(char *list, int i, char *buf, int len) {
+    int k;
+    while (i > 0 && *list) { if (*list == ',') --i; ++list; }
+    k = 0;
+    while (list[k] && list[k] != ',' && (!len || k < len)) { buf[k] = list[k]; ++k; }
+    buf[k] = 0;
+    return buf;
+}
+
+// T onto S at N, as much as fits in MAX (strftime's count goes on, to say it did not)
+static int sf_put(char *s, int max, int n, char *t) {
+    while (*t) { if (n < max) s[n] = *t; ++n; ++t; }
+    return n;
+}
+
+static char *sf_days = "Sunday,Monday,Tuesday,Wednesday,Thursday,Friday,Saturday";
+static char *sf_months = "January,February,March,April,May,June,July,August,September,October,November,December";
+
+// The C locale's: %a %A %b %B %c %C %d %D %e %F %h %H %I %j %k %l %m %M
+// %n %p %r %R %s %S %t %T %u %w %y %Y %z %Z %%. C4IX keeps no time zone:
+// %z is +0000 and %Z UTC.
+int strftime(char *s, int max, char *fmt, struct tm *tm) {
+    char t[64];
+    int n, h;
+    n = 0;
+    while (*fmt) {
+        if (*fmt != '%') { if (n < max) s[n] = *fmt; ++n; ++fmt; continue; }
+        ++fmt;
+        t[0] = 0;
+        switch (*fmt) {
+        case 'a': nth_word(sf_days, tm->tm_wday, t, 3); break;
+        case 'A': nth_word(sf_days, tm->tm_wday, t, 0); break;
+        case 'b': case 'h': nth_word(sf_months, tm->tm_mon, t, 3); break;
+        case 'B': nth_word(sf_months, tm->tm_mon, t, 0); break;
+        case 'c': strftime(t, 64, "%a %b %e %H:%M:%S %Y", tm); break;
+        case 'C': sprintf(t, "%02d", (tm->tm_year + 1900) / 100); break;
+        case 'd': sprintf(t, "%02d", tm->tm_mday); break;
+        case 'D': strftime(t, 64, "%m/%d/%y", tm); break;
+        case 'e': sprintf(t, "%2d", tm->tm_mday); break;
+        case 'F': strftime(t, 64, "%Y-%m-%d", tm); break;
+        case 'H': sprintf(t, "%02d", tm->tm_hour); break;
+        case 'I': h = tm->tm_hour % 12; sprintf(t, "%02d", h ? h : 12); break;
+        case 'j': sprintf(t, "%03d", tm->tm_yday + 1); break;
+        case 'k': sprintf(t, "%2d", tm->tm_hour); break;
+        case 'l': h = tm->tm_hour % 12; sprintf(t, "%2d", h ? h : 12); break;
+        case 'm': sprintf(t, "%02d", tm->tm_mon + 1); break;
+        case 'M': sprintf(t, "%02d", tm->tm_min); break;
+        case 'n': strcpy(t, "\n"); break;
+        case 'p': strcpy(t, tm->tm_hour < 12 ? "AM" : "PM"); break;
+        case 'r': strftime(t, 64, "%I:%M:%S %p", tm); break;
+        case 'R': strftime(t, 64, "%H:%M", tm); break;
+        case 's': sprintf(t, "%d", mktime(tm)); break;
+        case 'S': sprintf(t, "%02d", tm->tm_sec); break;
+        case 't': t[0] = 9; t[1] = 0; break;
+        case 'T': strftime(t, 64, "%H:%M:%S", tm); break;
+        case 'u': sprintf(t, "%d", tm->tm_wday ? tm->tm_wday : 7); break;
+        case 'w': sprintf(t, "%d", tm->tm_wday); break;
+        case 'y': sprintf(t, "%02d", (tm->tm_year + 1900) % 100); break;
+        case 'Y': sprintf(t, "%d", tm->tm_year + 1900); break;
+        case 'z': strcpy(t, "+0000"); break;
+        case 'Z': strcpy(t, "UTC"); break;
+        case '%': strcpy(t, "%"); break;
+        case 0: --fmt; break;
+        default: t[0] = '%'; t[1] = *fmt; t[2] = 0; break;
+        }
+        n = sf_put(s, max, n, t);
+        ++fmt;
+    }
+    if (n >= max) { if (max > 0) s[max - 1] = 0; return 0; }
+    s[n] = 0;
+    return n;
+}

@@ -1533,6 +1533,39 @@ static void member (Node *n)
 		deref_ref (n);
 }
 
+// &X's value when X is a chain of -> and . from a constant pointer, as
+// libc.h's offsetof spells it, ((T *)0)->m (c4lc's p:constaddr, c4fc's
+// CADDR): 1 if it is one, its value in *V. A bit-field is not.
+static int const_addr (Node *n, long long *v)
+{
+	Ty *o;
+	Field *f;
+	int off = 0;
+	if (n->kind != ND_MEMBER || n->bitfield)
+		return 0;
+	if (equal (n->op, "->")) {
+		Node *p = n->lhs;
+		if (p->is_const)
+			*v = p->val;
+		else if (p->kind == ND_CAST && p->lhs->is_const && is_ptr (p->ty))
+			*v = p->lhs->val;
+		else
+			return 0;
+		o = decay (p->ty)->base;
+	} else {
+		if (!const_addr (n->lhs, v))
+			return 0;
+		o = n->lhs->ty;
+	}
+	if (o->kind != T_STRUCT && o->kind != T_UNION)
+		return 0;
+	f = find_field (o, n->name, &off);
+	if (!f || f->bit_width >= 0)
+		return 0;
+	*v += off;
+	return 1;
+}
+
 // C++: a member inside anonymous structs and unions, which have names in C
 // (_u0): obj.x as obj._u0.x. 1 if it was one (and N is typed).
 static int anon_path (Node *n, Ty *o)
@@ -1892,6 +1925,13 @@ static void expr (Node *n)
 		if (n->lhs->is_const && is_integer (n->ty)) {
 			n->is_const = 1;
 			n->val = truncate (n->lhs->val, n->ty);
+		} else if (is_integer (n->ty) && n->lhs->kind == ND_PREFIX && equal (n->lhs->op, "&")) {
+			// (long)&((T *)0)->m: offsetof
+			long long v;
+			if (const_addr (n->lhs->lhs, &v)) {
+				n->is_const = 1;
+				n->val = truncate (v, n->ty);
+			}
 		}
 		return;
 	case ND_SIZEOF_TYPE:

@@ -1,0 +1,62 @@
+#!/bin/bash
+# tools/bb-build.sh -- Busybox's network applets for C4IX: busybox.c4r,
+# from third_party/busybox (tools/bb-vendor.sh; docs/busybox-port.md 6)
+#
+#   tools/bb-build.sh BITS LIBC OUT OBJDIR
+#
+# BITS 32 compiles with c4sc-host32 (or c4lc under c4sp32, C4LC32=interp,
+# as build-images.sh's lc32) and links with c4rlink32; BITS 64 with
+# c4sc-host and c4rlink, as src/c4pc/disk64.sh does. LIBC is the shared
+# libc.c4s to link against, OUT the image, OBJDIR where the units'
+# objects are kept. JOBS compiles at once (default 3); G a -g flag for
+# them all (build-images.sh's IMG_G).
+#
+# The units are compiled again only when the vendored tree, libc's
+# headers or the compiler changed since they were (OBJDIR/stamp); linked
+# again when they were, or LIBC changed.
+set -eu
+BITS=$1 LIBC=$2 OUT=$3 O=$4
+JOBS=${JOBS:-3}
+G=${G-}
+BB=third_party/busybox
+INC=src/c4ix/libc/include
+case $BITS in
+32) if [ "${C4LC32:-compiled}" = interp ]; then CC="./c4sp32 -c 400000 src/c4sp/lisp/c4lc.lisp"; COMP=c4sp32
+    else CC="./c4sc-host32 -c 400000 compile"; COMP=c4sc-host32; fi
+    LINK=./c4rlink32 ;;
+64) CC="./c4sc-host compile"; COMP=c4sc-host; LINK=./c4rlink ;;
+*) echo "bb-build: BITS is 32 or 64"; exit 1 ;;
+esac
+units=$(sed -n 's/^unit \(.*\)\.c$/\1/p' $BB/FILES)
+mkdir -p "$O" "$(dirname "$OUT")"
+
+if [ ! -f "$O/stamp" ] || [ "$(cat "$O/stamp")" != "$BITS $G $COMP" ] || \
+   [ -n "$(find $BB $INC $COMP src/c4sp/lisp/c4lc*.lisp -newer "$O/stamp" -type f -print -quit)" ]; then
+    echo "bb-build: compiling Busybox's $(echo $units | wc -w) units at $BITS bits"
+    rm -f "$O"/*.c4o "$O"/*.log "$O"/*.bad "$O/stamp"
+    unit() {
+        local n
+        n=$(echo $1 | tr / _)
+        $CC -O $G -conforming -fno-builtin -funsigned-char -c \
+            -D __c4__ -D NDEBUG -D _GNU_SOURCE -D 'BB_VER="1.37.0"' \
+            -I $BB/include -I $BB/libbb -I $INC $BB/$1.c "$O/$n.c4o" > "$O/$n.log" 2>&1 || touch "$O/$n.bad"
+    }
+    for u in $units; do
+        unit $u &
+        while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n || true; done
+    done
+    wait
+    bad=$(ls "$O"/*.bad 2> /dev/null || true)
+    if [ -n "$bad" ]; then
+        for b in $bad; do
+            echo "bb-build: $(basename $b .bad) did not compile:"
+            grep -v '^;;' "${b%.bad}.log" | tail -5
+        done
+        exit 1
+    fi
+    echo "$BITS $G $COMP" > "$O/stamp"
+fi
+if [ ! -f "$OUT" ] || [ "$O/stamp" -nt "$OUT" ] || [ "$LIBC" -nt "$OUT" ] || [ "$LINK" -nt "$OUT" ]; then
+    $LINK "$O"/*.c4o -l "$LIBC" -o "$OUT" > "$O/link.log" 2>&1 || { echo "bb-build: the link failed:"; tail -5 "$O/link.log"; exit 1; }
+    echo "bb-build: $OUT, $(wc -c < "$OUT") bytes"
+fi

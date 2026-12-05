@@ -119,6 +119,37 @@ unsigned int strtoul(char *s, char **end, int base) {
     return neg ? -v : v;
 }
 
+// long long's: 64 bits, at 32 bits as at 64
+static unsigned long long parse_ll(char *s, char **end, int base, int *neg) {
+    unsigned long long v;
+    int d, any;
+    char *p;
+    p = s;
+    while (isspace(*p)) ++p;
+    *neg = 0;
+    if (*p == '-') { *neg = 1; ++p; } else if (*p == '+') ++p;
+    if ((base == 0 || base == 16) && p[0] == '0' && (p[1] == 'x' || p[1] == 'X') && digit_of(p[2]) < 16) { p = p + 2; base = 16; }
+    else if (base == 0 && p[0] == '0') base = 8;
+    else if (base == 0) base = 10;
+    v = 0; any = 0;
+    while ((d = digit_of(*p)) < base) { v = v * base + d; ++p; any = 1; }
+    if (end) *end = any ? p : s;
+    return v;
+}
+long long strtoll(char *s, char **end, int base) {
+    unsigned long long v;
+    int neg;
+    v = parse_ll(s, end, base, &neg);
+    return neg ? -(long long)v : (long long)v;
+}
+unsigned long long strtoull(char *s, char **end, int base) {
+    unsigned long long v;
+    int neg;
+    v = parse_ll(s, end, base, &neg);
+    return neg ? -v : v;
+}
+long long atoll(char *s) { return strtoll(s, 0, 10); }
+
 int atoi(char *s) { return strtol(s, 0, 10); }
 int atol(char *s) { return strtol(s, 0, 10); }
 

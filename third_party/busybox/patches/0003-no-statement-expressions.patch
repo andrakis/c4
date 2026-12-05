@@ -1,0 +1,111 @@
+--- a/include/busybox.h
++++ b/include/busybox.h
+@@ -34,11 +34,18 @@
+ #endif
+ 
+ #if ENABLE_FEATURE_INSTALLER
++#ifdef __c4__
++/* c4lc has no ({ }); i is evaluated twice */
++#define APPLET_INSTALL_LOC(i) (((unsigned)(i) & 1) \
++	? applet_install_loc[(unsigned)(i)/2] >> 4 \
++	: applet_install_loc[(unsigned)(i)/2] & 0xf)
++#else
+ #define APPLET_INSTALL_LOC(i) ({ \
+ 	unsigned v = (i); \
+ 	if (v & 1) v = applet_install_loc[v/2] >> 4; \
+ 	else v = applet_install_loc[v/2] & 0xf; \
+ 	v; })
++#endif
+ #endif
+ 
+ 
+--- a/include/libbb.h
++++ b/include/libbb.h
+@@ -1236,6 +1236,12 @@
+ 
+ /* xvfork() can't be a _function_, return after vfork in child mangles stack
+  * in the parent. It must be a macro. */
++#ifdef __c4__
++/* c4lc has no ({ }): C4IX's vfork child returns into the caller on a
++ * stack of its own, so a function can check vfork's result */
++pid_t bb_c4_xvfork(pid_t pid) FAST_FUNC;
++#define xvfork() bb_c4_xvfork(vfork())
++#else
+ #define xvfork() \
+ ({ \
+ 	pid_t bb__xvfork_pid = vfork(); \
+@@ -1243,6 +1249,7 @@
+ 		bb_simple_perror_msg_and_die("vfork"); \
+ 	bb__xvfork_pid; \
+ })
++#endif
+ #if BB_MMU
+ pid_t xfork(void) FAST_FUNC;
+ #endif
+@@ -2320,7 +2327,12 @@
+  * If you want to assign a value, use SET_PTR_TO_GLOBALS(x) */
+ extern struct globals *BB_GLOBAL_CONST ptr_to_globals;
+ 
++#ifdef __c4__
++/* c4lc has no asm, and nothing to keep in order across it */
++#define barrier() ((void)0)
++#else
+ #define barrier() asm volatile ("":::"memory")
++#endif
+ 
+ #if defined(__clang_major__) && __clang_major__ >= 9
+ /* Clang/llvm drops assignment to "constant" storage. Silently.
+@@ -2472,12 +2484,35 @@
+ #define isupper(a) ((unsigned char)((a) - 'A') <= ('Z' - 'A'))
+ #define islower(a) ((unsigned char)((a) - 'a') <= ('z' - 'a'))
+ #define isalpha(a) ((unsigned char)(((a)|0x20) - 'a') <= ('z' - 'a'))
++#ifdef __c4__
++/* c4lc has no ({ }) */
++#define isblank(a) bb_ascii_isblank(a)
++static ALWAYS_INLINE int bb_ascii_isblank(unsigned char a)
++{
++	return a == ' ' || a == '\t';
++}
++#define iscntrl(a) bb_ascii_iscntrl(a)
++static ALWAYS_INLINE int bb_ascii_iscntrl(unsigned char a)
++{
++	return a < ' ' || a == 0x7f;
++}
++#else
+ #define isblank(a) ({ unsigned char bb__isblank = (a); bb__isblank == ' ' || bb__isblank == '\t'; })
+ #define iscntrl(a) ({ unsigned char bb__iscntrl = (a); bb__iscntrl < ' ' || bb__iscntrl == 0x7f; })
++#endif
+ /* In POSIX/C locale isspace is only these chars: "\t\n\v\f\r" and space.
+  * "\t\n\v\f\r" happen to have ASCII codes 9,10,11,12,13.
+  */
++#ifdef __c4__
++#define isspace(a) bb_ascii_isspace(a)
++static ALWAYS_INLINE int bb_ascii_isspace(unsigned char a)
++{
++	unsigned char b = a - 9;
++	return b == (' ' - 9) || b <= (13 - 9);
++}
++#else
+ #define isspace(a) ({ unsigned char bb__isspace = (a) - 9; bb__isspace == (' ' - 9) || bb__isspace <= (13 - 9); })
++#endif
+ // Unsafe wrt NUL: #define ispunct(a) (strchr("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~", (a)) != NULL)
+ #define ispunct(a) (strchrnul("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~", (a))[0])
+ // Bigger code: #define isalnum(a) ({ unsigned char bb__isalnum = (a) - '0'; bb__isalnum <= 9 || ((bb__isalnum - ('A' - '0')) & 0xdf) <= 25; })
+--- a/libbb/vfork_daemon_rexec.c
++++ b/libbb/vfork_daemon_rexec.c
+@@ -15,6 +15,15 @@
+  * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+  */
+ #include "busybox.h" /* uses applet tables */
++
++#ifdef __c4__
++pid_t FAST_FUNC bb_c4_xvfork(pid_t pid)
++{
++	if (pid < 0)
++		bb_simple_perror_msg_and_die("vfork");
++	return pid;
++}
++#endif
+ #include "NUM_APPLETS.h"
+ 
+ #define NOFORK_SUPPORT ((NUM_APPLETS > 1) && (ENABLE_FEATURE_PREFER_APPLETS || ENABLE_FEATURE_SH_NOFORK))

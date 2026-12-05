@@ -167,7 +167,7 @@ static int fgetc__u(FILE *f) {
     if ((f->flags & __F_DIRTY) && fflush(f) == EOF) return EOF;
     if (f->pos >= f->len) {
         if (!file_buf(f)) return EOF;
-        f->len = uread(f->fd, f->buf, BUFSIZ);
+        f->len = read(f->fd, f->buf, BUFSIZ);
         f->pos = 0;
         if (f->len <= 0) {
             if (f->len < 0) f->flags = f->flags | __F_ERR;
@@ -242,7 +242,7 @@ static int fread__u(char *p, int size, int n, FILE *f) {
         }
         if (!(f->flags & __F_READ) || (f->flags & __F_EOF)) break;
         if (total - got >= BUFSIZ && f != stdin) {
-            k = uread(f->fd, p + got, total - got);
+            k = read(f->fd, p + got, total - got);
             if (k <= 0) { f->flags = f->flags | (k < 0 ? __F_ERR | __F_EOF : __F_EOF); break; }
             got = got + k;
             continue;
@@ -783,6 +783,26 @@ int sprintf(char *s, char *fmt, ...) {
     va_start(ap, fmt);
     walk = ap;
     n = vsnprintf(s, INT_MAX, fmt, walk);
+    va_end(ap);
+    return n;
+}
+
+// a new block holding what FMT makes: its length, or -1
+int vasprintf(char **out, char *fmt, int *ap) {
+    char one[4];
+    int n;
+    n = vsnprintf(one, 1, fmt, ap);
+    if (n < 0 || !(*out = malloc(n + 1))) { *out = 0; return -1; }
+    return vsnprintf(*out, n + 1, fmt, ap);
+}
+
+int asprintf(char **out, char *fmt, ...) {
+    va_list ap;
+    va_list walk;
+    int n;
+    va_start(ap, fmt);
+    walk = ap;
+    n = vasprintf(out, fmt, walk);
     va_end(ap);
     return n;
 }

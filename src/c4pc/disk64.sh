@@ -57,11 +57,11 @@ $LINK -r $T/s_arc.c4o -o $T/lib/libarc.c4s > /dev/null
 $LC $PIC -I libjs/guest libjs/guest/gui.c $T/s_gui.c4o > /dev/null
 $LC $PIC -I libjs/guest libjs/guest/snd.c $T/s_snd.c4o > /dev/null
 $LINK -r $T/s_gui.c4o $T/s_snd.c4o -o $T/lib/libgui.c4s > /dev/null
-par "-fno-builtin -fpic -c -I src/c4ix/libc/include -I src/c4ix/libc" libc_ src/c4ix/libc string stdlib stdio unix fp math net netdb
+par "-fno-builtin -fpic -c -I src/c4ix/libc/include -I src/c4ix/libc" libc_ src/c4ix/libc string stdlib stdio unix fp math net netdb posix
 $LC -fpic -c src/c4ix/libc/opcodes.c $T/libc_opcodes.c4o > /dev/null
 $LC -fpic -c -I src/c4ix/include src/c4ix/lib/libc4ix.c $T/libc_u.c4o > /dev/null
 $LINK -r $T/libc_string.c4o $T/libc_stdlib.c4o $T/libc_stdio.c4o $T/libc_unix.c4o \
-    $T/libc_fp.c4o $T/libc_math.c4o $T/libc_net.c4o $T/libc_netdb.c4o $T/libc_opcodes.c4o $T/libc_u.c4o -o $T/lib/libc.c4s > /dev/null
+    $T/libc_fp.c4o $T/libc_math.c4o $T/libc_net.c4o $T/libc_netdb.c4o $T/libc_posix.c4o $T/libc_opcodes.c4o $T/libc_u.c4o -o $T/lib/libc.c4s > /dev/null
 for m in libc4ix libarc libgui libc; do cp $T/lib/$m.c4s "$OUT/c4ix-$m.c4s"; done
 
 # ---- the programs (build-images.sh's C4IX_USER and C4IX_ARC_USER) ----
@@ -97,6 +97,12 @@ $LC -c src/c4ix/libc/fp.c $T/d_fp.c4o > /dev/null
 $LINK $(for m in $DESKTOP $WINKIT fp; do echo $T/d_$m.c4o; done) \
     -l $T/lib/libgui.c4s -l $T/lib/libarc.c4s -l $T/lib/libc4ix.c4s -o "$OUT/c4ix-desktop.c4r" > /dev/null
 
+# ---- Busybox's network applets (docs/busybox-port.md), at 64 bits:
+# compiled again only when they changed (tools/bb-build.sh), so their
+# objects are kept outside $T ----
+say "Busybox's network applets"
+JOBS=$JOBS G=$G tools/bb-build.sh 64 $T/lib/libc.c4s "$OUT/c4ix-busybox.c4r" .c4pc/bb64
+
 # ---- the toolchain: cc and b4ke (above) run c4sc and c4rlink ----
 # c4sc and cpp as make builds them (cpp: src/c4cc/BUILD.B4K runs it, so
 # b4ke -C /usr needs it on PATH); c4cc, c4rdump and c4rlink by the native
@@ -117,7 +123,7 @@ cp c4ke.c4r "$OUT/c4ke.c4r"
 
 # ---- the manifest: the 32-bit disk's, less what this disk has not ----
 say "the manifest (c4ix.vfs.txt)"
-sed -e 's/^BIN_ALL = .*/BIN_ALL = '"$(echo $C4IX_USER $C4IX_ARC_USER desktop c4m | tr -s ' ')"'/' \
+sed -e 's/^BIN_ALL = .*/BIN_ALL = '"$(echo $C4IX_USER $C4IX_ARC_USER desktop c4m busybox | tr -s ' ')"'/' \
     -e 's/^TOOLS = .*/TOOLS = c4cc c4rlink c4rdump cpp c4sc/' \
     -e '/c4ix-libctest\.c4r\|c4ix-pictest\.c4r\|c4ix-unixtest\.c4r\|c4ix-nettest\.c4r\|c4ix-pthreadtest\.c4r\|exercises libc/d' \
     src/c4bb/fs/c4ix.vfs.txt > $T/c4ix.vfs.in

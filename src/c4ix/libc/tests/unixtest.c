@@ -1,6 +1,8 @@
 // unixtest -- the kernel's POSIX calls, through libc (M7c,
 // docs/busybox-port.md §4): lseek; fstat and stat; O_APPEND and O_EXCL;
-// link and truncate; waitpid; and vfork with execve and an environment.
+// link and truncate; waitpid; and vfork with execve and an environment;
+// then signals with handlers, alarm and setitimer, /dev/null, and
+// /proc/self/exe (M7, Busybox's network applets).
 // Its output is compared with unixtest.txt (libjs/tests/test-libjs.sh),
 // and every line says what it checks.
 //
@@ -22,6 +24,8 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <sys/time.h>
+#include <signal.h>
 
 int ukill(int pid, int sig);       // libc4ix's, in libc.c4s; kill() is M7d's
 int ucloexec(int fd, int on);      // fcntl(F_SETFD) is M7d's
@@ -291,6 +295,96 @@ static void test_vfork() {
     unlink("/tmp/vout");
 }
 
+static int alarms, usr1s, pipe_w;
+static void on_alarm(int sig) { ++alarms; }
+static void on_alarm_write(int sig) { ++alarms; write(pipe_w, "x", 1); }
+static void on_usr1(int sig) { usr1s = usr1s * 10 + sig; }
+
+static void test_signals() {
+    struct itimerval it, old;
+    sigset_t set;
+    int fds[2], n, a, b;
+    char c[4];
+
+    // The handler runs while the task waits in read, and the read, which
+    // waits again after it, then has what the handler wrote
+    pipe(fds);
+    pipe_w = fds[1];
+    signal(SIGALRM, on_alarm_write);
+    alarms = 0;
+    memset((char *)&it, 0, sizeof(struct itimerval));
+    it.it_value.tv_usec = 100000;
+    setitimer(ITIMER_REAL, &it, 0);
+    n = read(fds[0], c, 4);
+    printf("signal: an alarm while blocked in read: handler ran %d, read %d %c\n", alarms, n, n > 0 ? c[0] : '?');
+    close(fds[0]);
+    close(fds[1]);
+
+    // an interval timer fires again and again, until it is stopped
+    signal(SIGALRM, on_alarm);
+    alarms = 0;
+    it.it_value.tv_sec = 0; it.it_value.tv_usec = 100000;
+    it.it_interval.tv_sec = 0; it.it_interval.tv_usec = 100000;
+    setitimer(ITIMER_REAL, &it, 0);
+    while (alarms < 3) pause();
+    memset((char *)&it, 0, sizeof(struct itimerval));
+    setitimer(ITIMER_REAL, &it, &old);
+    printf("setitimer: fired %d times, every %d ms\n", alarms, old.it_interval.tv_usec / 1000);
+    a = alarm(5);
+    b = alarm(0);
+    printf("alarm: none set %d, then %d left, then %d\n", a, b, alarm(0));
+    signal(SIGALRM, SIG_DFL);
+
+    // raise runs the handler at once; a blocked signal waits for sigprocmask
+    usr1s = 0;
+    signal(SIGUSR1, on_usr1);
+    raise(SIGUSR1);
+    a = usr1s;
+    sigemptyset(&set);
+    sigaddset(&set, SIGUSR1);
+    sigprocmask(SIG_BLOCK, &set, 0);
+    kill(getpid(), SIGUSR1);
+    b = usr1s;
+    sigprocmask(SIG_UNBLOCK, &set, 0);
+    printf("signal: raise %d, blocked %d, let through %d\n", a, b, usr1s);
+    signal(SIGUSR1, SIG_DFL);
+    a = kill(getpid(), 0);
+    b = kill(99999, 0);
+    printf("kill: 0 to me %d, to nobody %d %s\n", a, b, errno == ESRCH ? "ESRCH" : "?");
+}
+
+// /dev/null: nothing to read, and anything written goes
+static void test_devnull() {
+    struct stat st;
+    char c[4];
+    int fd, r, w;
+    fd = open("/dev/null", O_RDWR);
+    r = read(fd, c, 4);
+    w = write(fd, "abc", 3);
+    close(fd);
+    fd = open("/dev/null", O_WRONLY | O_CREAT | O_TRUNC, 420);
+    w = w * 10 + write(fd, "de", 2);
+    close(fd);
+    printf("/dev/null: open %d, read %d, writes %d, size %d\n", fd >= 0, r, w, stat("/dev/null", &st) == 0 ? st.st_size : -1);
+}
+
+// /proc/self/exe: the program's own path, and a vfork child execs it
+static void test_exe() {
+    char buf[64];
+    char *av[4];
+    int n, pid, st;
+    n = readlink("/proc/self/exe", buf, 63);
+    buf[n > 0 ? n : 0] = 0;
+    printf("readlink: /proc/self/exe %d %s", n, buf);
+    n = readlink("/tmp", buf, 63);
+    printf(", /tmp %d %s\n", n, errno == EINVAL ? "EINVAL" : "?");
+    av[0] = "unixtest"; av[1] = "child"; av[2] = "via-exe"; av[3] = 0;
+    fflush(stdout);
+    if (!(pid = vfork())) { execve("/proc/self/exe", av, env_hello); _exit(127); }
+    waitpid(pid, &st, 0);
+    printf("vfork: exec of /proc/self/exe exited %d\n", WEXITSTATUS(st));
+}
+
 // is descriptor FD open?
 int fcheck(int fd) {
     struct stat st;
@@ -314,6 +408,9 @@ int main(int argc, char **argv) {
     test_truncate();
     test_waitpid();
     test_vfork();
+    test_signals();
+    test_devnull();
+    test_exe();
     // exec that fails in a task that is no vfork child changes nothing
     ok = execve("/bin/no-such-program", argv, 0);
     printf("execve: missing %d %s, still here\n", ok, errno == ENOENT ? "ENOENT" : "?");

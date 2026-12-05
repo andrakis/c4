@@ -42,7 +42,8 @@ the same compiler interpreted) and `-I src/c4ix/libc/include`.
 | `fp.c` | `printf`'s `%f %e %g` digits and `strtod`/`strtof`/`atof`, exact both ways (glibc's answers) |
 | `math.c` | `<math.h>`, after fdlibm: within an ulp or two of glibc, the bit-exact ones exact |
 | `unix.c` | `open` … `rename`, `lseek`, `stat` and `fstat`, `link`, `truncate`, `execve` and `waitpid`, `opendir`, `getopt`, `errno` and `strerror`, `time`. `vfork` is libc4ix's, since it must execute the syscall itself (`src/c4ix/sched.c`) |
-| `net.c` | BSD sockets over C4IX's network (docs/c4pc-network.md, N5): `socket` … `getsockopt`, `poll`, `select`, `fcntl`, `ioctl`, `gettimeofday`, `inet_*` and the byte order |
+| `net.c` | BSD sockets over C4IX's network (docs/c4pc-network.md, N5): `socket` … `getsockopt`, `poll`, `select`, `fcntl`, `ioctl`, `gettimeofday`, `inet_*` and the byte order. A socket's options are kept by fd, and `dup`, `dup2` and `F_DUPFD` copy them |
+| `posix.c` | what Busybox's network applets asked for (docs/busybox-port.md §5): signals (`sigaction` … `setitimer`, a handler run on the task's stack), termios over the console's raw mode, `execvp`, `getppid`, `readlink`, `realpath`, `mkstemp`, `strftime`, `gmtime_r`; stubs for identities, `chroot`, `symlink`, `mmap`, `setjmp`/`longjmp` (`longjmp` aborts) |
 | `netdb.c` | the names: `getaddrinfo`, `getnameinfo`, `gethostbyname`, the services and protocols, `gethostname`; DNS as `c4ix_net.h` asks it |
 | `opcodes.c` | the VM's `MALC`, `FREE`, `MCPY`, `MSET` and `MCMP`, as `__libc_*`. Compiled without `-fno-builtin` |
 | `bare.c` | `sys.h` with no C4IX: the machine's own opcodes, and C4DOS's API when there is one (below). Compiled without `-fno-builtin` |
@@ -50,7 +51,7 @@ the same compiler interpreted) and `-I src/c4ix/libc/include`.
 | `tests/libctest.c` | exercises all of the above; `tests/libctest.txt` is its output, compared by `make test-libjs` |
 | `tests/fptest.c`, `tests/mathtest.c` | fp.c and math.c alone against glibc's vectors (`fpconvgen.c`, `mathgen.c`), in `make test-c4fp` |
 | `tests/pictest.c` | two at once must keep their own libc data while sharing its code (`make test-libjs`) |
-| `tests/unixtest.c` | the kernel's POSIX calls: `vfork` and `execve` with an environment, `waitpid`, `lseek`, `fstat`, `O_APPEND`/`O_EXCL`, `link`, `truncate`; `tests/unixtest.txt` is its output (`make test-libjs`) |
+| `tests/unixtest.c` | the kernel's POSIX calls: `vfork` and `execve` with an environment, `waitpid`, `lseek`, `fstat`, `O_APPEND`/`O_EXCL`, `link`, `truncate`, signals, `alarm` and `setitimer`, `/dev/null`, `/proc/self/exe`; `tests/unixtest.txt` is its output (`make test-libjs`, with the MMU and without) |
 | `tests/nettest.c` | the sockets over loopback (TCP, UDP, ICMP, poll, select, the options, fcntl) and the names; `tests/nettest.txt` is its output (`make test-libjs`). `nettest get HOST PORT PATH` fetches a file over HTTP |
 | `BUILD.B4K` | rebuilds `libc.c4s`, `libctest`, `pictest`, `unixtest`, `nettest` and `pthreadtest` inside C4IX |
 
@@ -90,7 +91,12 @@ for `ftell`).
   else fails with `ENOSYS`.
 - `fseek` on a stream C4IX cannot seek (a pipe, the console, a host
   file) fails and keeps what it had read ahead.
-- No locales, wide characters, `setjmp`/`longjmp` or signal handlers.
+- No locales or wide characters. `setjmp` returns 0 and `longjmp` aborts.
+  Signal handlers run (posix.c); SIGALRM without one is ignored, and
+  SIGPIPE is never sent.
+- `read`'s -1 is `EAGAIN` on a descriptor with `O_NONBLOCK` and `EBADF`
+  otherwise: the kernel says no more. `write` is libc4ix's and sets no
+  `errno`.
 - Threads (`pthread.h`, libc4ix's: docs/c4ix-threads.md): each thread's
   varargs and `errno` are its own (`fp.c` and `math.c` set the program's
   for a range error), and a `FILE` is one thread's at a time (a lock in

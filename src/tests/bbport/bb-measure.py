@@ -11,7 +11,7 @@
 #   - how often each construct the probes cover appears in those units.
 import os, re, subprocess, sys
 B, SRC = sys.argv[1], sys.argv[2]
-LIBC_H = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'c4ix', 'libc', 'include', 'libc.h')
+LIBC_INC = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'c4ix', 'libc', 'include')
 mp = open(os.path.join(B, 'busybox_unstripped.map')).read()
 objs = sorted(set(d + '/' + o for d, o in re.findall(r'([a-z_0-9/]+)/lib\.a\(([^)]+\.o)\)', mp)))
 
@@ -33,10 +33,14 @@ for o in objs:
         if len(f) == 2 and f[0] == 'U': undef.add(f[1])
         elif len(f) == 3 and f[1] in 'TtDdBbRrCVWw': defined.add(f[2])
 ext = sorted(undef - defined)
-h = open(LIBC_H).read()
+# every header libc has, its directories' too (sys/, netinet/, arpa/)
+h = ''
+for d, _, fs in os.walk(LIBC_INC):
+    for f in fs:
+        if f.endswith('.h'): h += open(os.path.join(d, f)).read()
 have = set(re.findall(r'\b([a-z_][a-z_0-9]*)\s*[(;,]', h))
 print('\nimported: %d symbols' % len(ext))
-print('not in libc.h: ' + ' '.join(s for s in ext if s not in have))
+print('not in libc\'s headers: ' + ' '.join(s for s in ext if s not in have))
 
 def strip(s):
     s = re.sub(r'/\*.*?\*/', ' ', s, flags=re.S)

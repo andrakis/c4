@@ -405,6 +405,62 @@ void sched_pipewake(struct vnode *vn) {
     sched_unlock();
 }
 
+// ---- alarms (SYS_ALARM) ----
+//
+// A task's SIGALRM at a time of the machine's clock, and again every so
+// often after, as alarm and setitimer's ITIMER_REAL. The tick looks at
+// the soonest only; when it is due, a walk of the table sends each that
+// is due and finds the next. A task blocked or asleep is woken for its
+// handler (ck_kill), and the call it was in runs again after. With no
+// handler, SIGALRM does nothing (ck_default_kills), where POSIX would end
+// the task.
+static int sched_alarm_at;     // the soonest armed alarm's time, 0 none
+
+static void sched_alarms(int now) {
+    struct task *n;
+    int next;
+    next = 0;
+    n = task_head;
+    while (n) {
+        if (n->al_at && n->state == TS_ZOMBIE) n->al_at = 0;
+        if (n->al_at && now - n->al_at >= 0) {
+            if (n->al_every) {
+                n->al_at = n->al_at + n->al_every;
+                if (now - n->al_at >= 0) n->al_at = now + n->al_every;
+                if (!n->al_at) n->al_at = 1;
+            } else n->al_at = 0;
+            ck_kill(n->id, CK_SIGALRM);
+        }
+        if (n->al_at && (!next || n->al_at - next < 0)) next = n->al_at;
+        n = n->next;
+    }
+    sched_alarm_at = next;
+}
+
+// T's alarm in MS (0: off; -1: left as it is), again every EVERY ms
+// (0: once). OLD, if given, gets what was left and the interval. The ms
+// that were left.
+int sched_alarm(struct task *t, int ms, int every, int *old) {
+    int now, left;
+    sched_lock();
+    now = __time();
+    left = t->al_at ? t->al_at - now : 0;
+    if (t->al_at && left <= 0) left = 1;
+    if (old) { old[0] = left; old[1] = t->al_every; }
+    if (ms >= 0) {
+        t->al_at = ms > 0 ? now + ms : 0;
+        if (ms > 0 && !t->al_at) t->al_at = 1;
+        t->al_every = ms > 0 && every > 0 ? every : 0;
+        if (t->al_at && (!sched_alarm_at || t->al_at - sched_alarm_at < 0)) {
+            sched_alarm_at = t->al_at;
+            // CPU 0's idle nap ends for it, as for a sleeper (task_state)
+            if (sched_napto && t->al_at - sched_napto < 0 && cpu_self->id) { sched_napto = 0; __c4_ipi(0); }
+        }
+    }
+    sched_unlock();
+    return left;
+}
+
 // a shutdown (sched_halt, below): when it began, its stragglers' last sweep
 int sched_halt_how;
 int sched_halting;
@@ -418,6 +474,7 @@ static void sched_tick(int now) {
     int s;
     sched_tickms = now;
     SCHED_DUE(now);
+    if (sched_alarm_at && now - sched_alarm_at >= 0) sched_alarms(now);
     // a shutdown's stragglers (sched_halt)
     if (sched_halting && now - sched_halting >= SCHED_HALT_GRACE && now - sched_halt_ms >= SCHED_HALT_SWEEP) {
         sched_halt_ms = now;
@@ -831,6 +888,8 @@ int sched_sleep_due(int *pms) {
         }
         t = t->qnext;
     }
+    // an alarm (sched_alarm): the nap ends for it too
+    if (sched_alarm_at && (!found || sched_alarm_at - *pms < 0)) { *pms = sched_alarm_at; found = 1; }
     sched_unlock();
     return found;
 }

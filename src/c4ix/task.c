@@ -447,6 +447,8 @@ static void task_destroy(struct task *t) {
         t->img_libs = 0; t->img_nlibs = 0;
     }
     ck_task_free(t);
+    t->al_at = 0;
+    if (t->exe) { free((char *)t->exe); t->exe = 0; }
     task_drop_image(t);
     if (t->stack) ufree(t->stack);
     if (t->env_vec) ufree(t->env_vec);

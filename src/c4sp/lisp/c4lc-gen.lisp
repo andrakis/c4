@@ -4019,7 +4019,9 @@
 				(begin
 					(g:emit (list 'LEA (- g:loc val)))
 					(g:emit '(PSH))
-					(g:expr (g:second init))
+					;; a long long's low word (32 bits), as an
+					;; assignment converts it -- not its address
+					(g:iexpr (g:second init))
 					(if (g:isptr (g:second d))
 						(if (g:dropped? (g:nz (index d 5)) (g:qualof (g:second init)))
 							(g:qwarn "initialization") nil)

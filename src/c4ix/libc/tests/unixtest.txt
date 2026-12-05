@@ -17,5 +17,14 @@ vfork: the parent's pending sum survived 1, the child churned and exited 5
 vfork: exec failed ENOENT, status 111
 vfork: the parent's stdout, and the child's: pre-exec has-keep child: redirected GREETING=(unset)
 vfork: after exec, the close-on-exec fd is closed
+signal: an alarm while blocked in read: handler ran 1, read 1 x
+setitimer: fired 3 times, every 100 ms
+alarm: none set 0, then 5 left, then 0
+signal: raise 10, blocked 10, let through 110
+kill: 0 to me 0, to nobody -1 ESRCH
+/dev/null: open 1, read 0, writes 32, size 0
+readlink: /proc/self/exe 13 /bin/unixtest, /tmp -1 EINVAL
+child: via-exe GREETING=hello
+vfork: exec of /proc/self/exe exited 13
 execve: missing -1 ENOENT, still here
 unixtest: done

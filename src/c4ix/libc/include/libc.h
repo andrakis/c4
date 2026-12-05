@@ -43,6 +43,8 @@
 #define L_tmpnam 20         // tmpnam's names: tmp<pid>.<n>
 #define TMP_MAX 10000
 #define PATH_MAX 256
+#define CHARCLASS_NAME_MAX 14   // [[:name:]]'s longest (regex)
+#define RE_DUP_MAX 255          // a{n,m}'s largest
 #define INT_MAX 2147483647
 #define INT_MIN (-2147483647 - 1)
 #define SHRT_MAX 32767
@@ -78,7 +80,12 @@
 #define SEEK_CUR 1
 #define SEEK_END 2
 
+#ifndef __C4IX_UNSIGNED_SIZE_T
 typedef int size_t;
+#else
+typedef unsigned int size_t;   // musl's units (musl/README): their -1 is "no limit"
+#endif
+typedef int ptrdiff_t;
 typedef int ssize_t;
 typedef int off_t;
 typedef int pid_t;
@@ -282,6 +289,53 @@ int isupper(int c); int islower(int c); int isxdigit(int c); int isprint(int c);
 int ispunct(int c); int iscntrl(int c); int isgraph(int c); int isblank(int c);
 int toupper(int c); int tolower(int c);
 
+// ---- wide characters (wchar.c): the C locale's, a byte each ----
+typedef int wchar_t;
+typedef int wint_t;
+typedef int wctype_t;
+typedef int wctrans_t;
+typedef struct { int __state; } mbstate_t;
+#define WEOF (-1)
+#define MB_CUR_MAX 1
+#ifndef MB_LEN_MAX
+#define MB_LEN_MAX 4
+#endif
+int mbtowc(wchar_t *wc, char *s, int n);
+int mbrtowc(wchar_t *wc, char *s, int n, mbstate_t *ps);
+int mblen(char *s, int n);
+int mbrlen(char *s, int n, mbstate_t *ps);
+int mbsinit(mbstate_t *ps);
+int wctomb(char *s, wchar_t wc);
+int wcrtomb(char *s, wchar_t wc, mbstate_t *ps);
+wint_t btowc(int c);
+int wctob(wint_t c);
+int mbstowcs(wchar_t *ws, char *s, int n);
+int wcstombs(char *s, wchar_t *ws, int n);
+int wcslen(wchar_t *s);
+int wcscmp(wchar_t *a, wchar_t *b);
+wchar_t *wcschr(wchar_t *s, wchar_t c);
+wchar_t *wcscpy(wchar_t *d, wchar_t *s);
+int iswalnum(wint_t c); int iswalpha(wint_t c); int iswblank(wint_t c); int iswcntrl(wint_t c);
+int iswdigit(wint_t c); int iswgraph(wint_t c); int iswlower(wint_t c); int iswprint(wint_t c);
+int iswpunct(wint_t c); int iswspace(wint_t c); int iswupper(wint_t c); int iswxdigit(wint_t c);
+wint_t towlower(wint_t c);
+wint_t towupper(wint_t c);
+wctype_t wctype(char *name);
+int iswctype(wint_t c, wctype_t t);
+wctrans_t wctrans(char *name);
+wint_t towctrans(wint_t c, wctrans_t t);
+
+// ---- files: modes, owners, nodes (posix.c). chmod is the kernel's;
+// there are no owners (everyone is root), so chown changes nothing; umask
+// is kept and nothing yet reads it; mknod and mkfifo are ENOSYS ----
+int  chmod(char *path, mode_t mode);
+mode_t umask(mode_t mask);
+int  chown(char *path, uid_t uid, gid_t gid);
+int  lchown(char *path, uid_t uid, gid_t gid);
+int  fchown(int fd, uid_t uid, gid_t gid);
+int  mknod(char *path, mode_t mode, dev_t dev);
+int  mkfifo(char *path, mode_t mode);
+
 // ---- stdlib ----
 char *malloc(int n);
 char *calloc(int n, int size);
@@ -373,6 +427,25 @@ int dprintf(int fd, char *fmt, ...);
 int vasprintf(char **out, char *fmt, int *ap);
 int asprintf(char **out, char *fmt, ...);
 
+// ... the _unlocked names, which are the same: a FILE is one task's
+#ifndef getc_unlocked
+#define getc_unlocked(f)        getc(f)
+#define getchar_unlocked()      getchar()
+#define putc_unlocked(c, f)     putc(c, f)
+#define putchar_unlocked(c)     putchar(c)
+#define fgetc_unlocked(f)       fgetc(f)
+#define fputc_unlocked(c, f)    fputc(c, f)
+#define fgets_unlocked(s, n, f) fgets(s, n, f)
+#define fputs_unlocked(s, f)    fputs(s, f)
+#define fread_unlocked(p, s, n, f)  fread(p, s, n, f)
+#define fwrite_unlocked(p, s, n, f) fwrite(p, s, n, f)
+#define fflush_unlocked(f)      fflush(f)
+#define feof_unlocked(f)        feof(f)
+#define ferror_unlocked(f)      ferror(f)
+#define clearerr_unlocked(f)    clearerr(f)
+#define fileno_unlocked(f)      fileno(f)
+#endif
+
 // ---- getopt ----
 extern char *optarg;
 extern int optind, opterr, optopt;
@@ -394,7 +467,7 @@ struct dirent {
     char d_name[64];
     int d_type;         // DT_DIR or DT_REG
 };
-enum { DT_UNKNOWN = 0, DT_REG = 8, DT_DIR = 4 };
+enum { DT_UNKNOWN = 0, DT_FIFO = 1, DT_CHR = 2, DT_DIR = 4, DT_BLK = 6, DT_REG = 8, DT_LNK = 10, DT_SOCK = 12, DT_WHT = 14 };
 typedef struct __c4ix_dir {
     struct dirent *ent;     // what readdir returns, refilled each call
     int index;

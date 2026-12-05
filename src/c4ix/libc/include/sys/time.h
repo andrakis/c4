@@ -10,6 +10,8 @@
 struct timeval { long tv_sec; long tv_usec; };
 struct timezone { int tz_minuteswest; int tz_dsttime; };
 int gettimeofday(struct timeval *tv, struct timezone *tz);
+// a file's times: accepted, and the file's mtime left as it is (posix.c)
+int utimes(char *path, struct timeval *tv);
 int settimeofday(struct timeval *tv, struct timezone *tz);     // EPERM
 struct itimerval { struct timeval it_interval; struct timeval it_value; };
 enum { ITIMER_REAL = 0, ITIMER_VIRTUAL = 1, ITIMER_PROF = 2 };

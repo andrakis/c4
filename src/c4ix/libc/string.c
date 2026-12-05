@@ -49,6 +49,8 @@ int strlen(char *s) {
 
 int strnlen(char *s, int n) {
     int i;
+    // n below 0: (size_t)-1 and the like, past any memory here, so no limit
+    if (n < 0) return strlen(s);
     i = 0;
     while (i < n && s[i]) ++i;
     return i;

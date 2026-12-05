@@ -447,6 +447,17 @@ if echo "$out" | grep -qx "fork: ENOSYS without the MMU"; then
     ok "forktest without the MMU: ENOSYS"
 else bad "forktest without the MMU: ENOSYS"; echo "$out" | grep -E 'fork' | head -4; fi
 
+# musl's regex, fnmatch and glob in libc (src/c4ix/libc/musl), the wide
+# characters under them, and the file calls Busybox's applets want:
+# regextest.txt, line by line (all but its files: lines are what the
+# host's glibc prints for the same program)
+out=$(printf 'regextest\nexit\n' | \
+      timeout 300 $LIBJS -m 64 -c 2000000000 -d $IMAGES/disk $IMAGES/c4ix32.c4r 2>/dev/null)
+if echo "$out" | sed -n '/^re BRE /,/regextest: done/p' | cmp -s - src/c4ix/libc/tests/regextest.txt; then
+    ok "regextest: regex (BRE, ERE, groups, flags, errors), fnmatch, glob, wide characters, chmod and the rest"
+else bad "regextest: regex (BRE, ERE, groups, flags, errors), fnmatch, glob, wide characters, chmod and the rest"
+     echo "$out" | sed -n '/^re BRE /,/regextest: done/p' | diff - src/c4ix/libc/tests/regextest.txt | head -10; fi
+
 # BSD sockets in libc (N5, docs/c4pc-network.md), over loopback: TCP with
 # a child that echoes, connect's and bind's errors, a connect that does
 # not wait with poll and SO_ERROR, select, SO_RCVTIMEO, UDP connected and

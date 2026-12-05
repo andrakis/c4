@@ -723,6 +723,17 @@
 				(set! lex:want-header false)
 				(next lex:go (+ e 1) line (lex:emit
 					(list 'Str (string:substr lex:src j (- e j)) line 1) false acc)))
+		;; L'x', a wide character constant: the character's value, as
+		;; 'x' (libc's wchar_t is the C locale's byte: wchar.c), and
+		;; spelled with its L. c4fc's lex.f T-WCHAR the same.
+		(if (if (= c 76) (= (lex:peek j) 39) false)
+			(begin
+				(define e (lex:strend (+ j 1) 39))
+				(define buf (string:alloc (- e (+ j 1))))
+				(define n (lex:strdecode (+ j 1) e buf 0))
+				(next lex:go (+ e 1) line (lex:emit
+					(list 'Num (lex:charval buf n) line)
+					(lex:text i (+ e 1)) acc)))
 		(if (lex:identstart? c)
 			(begin
 				(define e (lex:identend j))
@@ -791,7 +802,7 @@
 			(if k
 				(next lex:go (+ i lex:oplen) line
 					(lex:emit (list k 0 line) false acc))
-			(next lex:go j line acc))))))))))))))))))  ;; unknown byte: skip, as c4cc
+			(next lex:go j line acc)))))))))))))))))))  ;; unknown byte: skip, as c4cc
 
 ;; ---- entry points ----
 

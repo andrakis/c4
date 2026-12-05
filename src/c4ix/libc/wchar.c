@@ -1,0 +1,135 @@
+// libc: wide characters in the one locale C4IX's libc has, C's: a
+// character is a byte, and its wide character is its value, 0 to 255
+// (MB_CUR_MAX 1). What musl's regex, fnmatch and glob call (musl/,
+// docs/busybox-port.md 5): mbtowc and the rest, the classes by name
+// (wctype, iswctype) and each, and the case of each.
+
+#include "libc.h"
+
+// ---- one byte, one character ----
+
+// N below 0 is (size_t)-1 or so, as musl's regcomp passes it: past any
+// memory here, so no limit (libc's size_t is an int)
+int mbtowc(wchar_t *wc, char *s, int n) {
+    if (!s) return 0;                    // no shift states
+    if (!n) return -1;
+    if (wc) *wc = *s & 255;
+    return *s ? 1 : 0;
+}
+int mbrtowc(wchar_t *wc, char *s, int n, mbstate_t *ps) {
+    if (!s) return 0;
+    if (!n) return -2;                   // incomplete: nothing yet
+    return mbtowc(wc, s, n);
+}
+int mblen(char *s, int n) { return mbtowc(0, s, n); }
+int mbrlen(char *s, int n, mbstate_t *ps) { return mbrtowc(0, s, n, ps); }
+int mbsinit(mbstate_t *ps) { return 1; }
+
+// one wide character as bytes: those 0 to 255 are themselves, the rest
+// are not in this locale (EILSEQ)
+int wctomb(char *s, wchar_t wc) {
+    if (!s) return 0;
+    if (wc < 0 || wc > 255) { errno = EILSEQ; return -1; }
+    *s = wc;
+    return 1;
+}
+int wcrtomb(char *s, wchar_t wc, mbstate_t *ps) {
+    char b[4];
+    return wctomb(s ? s : b, s ? wc : 0);
+}
+wint_t btowc(int c) { return c == EOF ? WEOF : c & 255; }
+int wctob(wint_t c) { return c >= 0 && c <= 255 ? c : EOF; }
+
+int mbstowcs(wchar_t *ws, char *s, int n) {
+    int k;
+    k = 0;
+    while (s[k] && (!ws || k < n)) {
+        if (ws) ws[k] = s[k] & 255;
+        ++k;
+    }
+    if (ws && k < n) ws[k] = 0;
+    return k;
+}
+int wcstombs(char *s, wchar_t *ws, int n) {
+    int k;
+    k = 0;
+    while (ws[k] && (!s || k < n)) {
+        if (ws[k] < 0 || ws[k] > 255) { errno = EILSEQ; return -1; }
+        if (s) s[k] = ws[k];
+        ++k;
+    }
+    if (s && k < n) s[k] = 0;
+    return k;
+}
+
+int wcslen(wchar_t *s) {
+    int n;
+    n = 0;
+    while (s[n]) ++n;
+    return n;
+}
+int wcscmp(wchar_t *a, wchar_t *b) {
+    while (*a && *a == *b) { ++a; ++b; }
+    return *a < *b ? -1 : *a > *b;
+}
+wchar_t *wcschr(wchar_t *s, wchar_t c) {
+    while (*s && *s != c) ++s;
+    return *s == c ? s : 0;
+}
+wchar_t *wcscpy(wchar_t *d, wchar_t *s) {
+    wchar_t *r;
+    r = d;
+    while ((*d = *s)) { ++d; ++s; }
+    return r;
+}
+
+// ---- the classes: ctype's, for the bytes; nothing past them ----
+
+static int byte(wint_t c) { return c >= 0 && c <= 255; }
+int iswalnum(wint_t c) { return byte(c) && isalnum(c); }
+int iswalpha(wint_t c) { return byte(c) && isalpha(c); }
+int iswblank(wint_t c) { return byte(c) && isblank(c); }
+int iswcntrl(wint_t c) { return byte(c) && iscntrl(c); }
+int iswdigit(wint_t c) { return byte(c) && isdigit(c); }
+int iswgraph(wint_t c) { return byte(c) && isgraph(c); }
+int iswlower(wint_t c) { return byte(c) && islower(c); }
+int iswprint(wint_t c) { return byte(c) && isprint(c); }
+int iswpunct(wint_t c) { return byte(c) && ispunct(c); }
+int iswspace(wint_t c) { return byte(c) && isspace(c); }
+int iswupper(wint_t c) { return byte(c) && isupper(c); }
+int iswxdigit(wint_t c) { return byte(c) && isxdigit(c); }
+wint_t towlower(wint_t c) { return byte(c) ? tolower(c) : c; }
+wint_t towupper(wint_t c) { return byte(c) ? toupper(c) : c; }
+
+// A class by its name, as [[:alpha:]] says it: 1 to 12, 0 for none
+static char *wct_names[13] = { "", "alnum", "alpha", "blank", "cntrl", "digit", "graph",
+                               "lower", "print", "punct", "space", "upper", "xdigit" };
+wctype_t wctype(char *name) {
+    int k;
+    k = 1;
+    while (k < 13) {
+        if (!strcmp(name, wct_names[k])) return k;
+        ++k;
+    }
+    return 0;
+}
+int iswctype(wint_t c, wctype_t t) {
+    switch (t) {
+    case 1: return iswalnum(c);
+    case 2: return iswalpha(c);
+    case 3: return iswblank(c);
+    case 4: return iswcntrl(c);
+    case 5: return iswdigit(c);
+    case 6: return iswgraph(c);
+    case 7: return iswlower(c);
+    case 8: return iswprint(c);
+    case 9: return iswpunct(c);
+    case 10: return iswspace(c);
+    case 11: return iswupper(c);
+    case 12: return iswxdigit(c);
+    }
+    return 0;
+}
+// ... and towctrans's: "tolower" 1, "toupper" 2
+wctrans_t wctrans(char *name) { return !strcmp(name, "tolower") ? 1 : !strcmp(name, "toupper") ? 2 : 0; }
+wint_t towctrans(wint_t c, wctrans_t t) { return t == 1 ? towlower(c) : t == 2 ? towupper(c) : c; }

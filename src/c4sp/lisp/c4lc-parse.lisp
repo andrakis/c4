@@ -1896,6 +1896,15 @@
 ;; resolve an array's element count from its initializer when [] was
 ;; given; also the implicit size of char t[] = "...". Returns the
 ;; final SIZE for the AST node (nil = scalar).
+;; `char m[] = { "..." };`: the string, as without the braces (C 6.7.9),
+;; for an array of bytes whose brace list is that one string
+(define p:strbrace (lambda (init elem size)
+	(if (if (= size nil) true (= init nil)) init
+	(if (if (= (head init) 'agg) (p:bytety? elem) false)
+		(begin
+			(define items (p:second init))
+			(if (if (= (length items) 1) (= (head (head items)) 'str) false) (head items) init))
+	init))))
 (define p:initsize (lambda (size elem init what)
 	(if (= size nil) nil
 	(if (> size 0) size
@@ -2389,8 +2398,10 @@
 					(p:init)))
 			nil))
 		(set! p:curgv false)
-		;; a scalar's initializer may be in braces
-		(define init (if (if (= size nil) (not (p:svalue? ty)) false) (p:unbrace init0) init0))
+		;; a scalar's initializer may be in braces, and a char array's
+		;; string (musl's regerror.c; c4fc's DECL sbr)
+		(define init (p:strbrace
+			(if (if (= size nil) (not (p:svalue? ty)) false) (p:unbrace init0) init0) elem size))
 		;; `extern T x[];` (M7b): a declaration, sized where x is defined
 		(define fsize (if (if (= init nil) (if (= size 0) (= 16 (bit:and attr 16)) false) false)
 			0 (p:initsize size elem init "global")))

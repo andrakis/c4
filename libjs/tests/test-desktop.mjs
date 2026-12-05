@@ -12,7 +12,7 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { createMachine, boot } from '../boot.js';
 import { STOP } from '../c4m.js';
-import { GuiDevice, CMD } from '../gui-device.js';
+import { GuiDevice, CMD, GUI } from '../gui-device.js';
 import { SoundDevice, SND, EVT, MUTE } from '../snd-device.js';
 import { typeBytes } from '../keys.js';
 import { layUploads } from '../uploads.js';
@@ -58,6 +58,13 @@ const upBytes = (n, z) => { const b = new TextEncoder().encode(`uploaded ${n}\n`
 const FOLDER_UP = ['wolf3d/delta.wl6', 700];
 layUploads(files, [...UPLOADS, FOLDER_UP].map(([n, z]) => [n, upBytes(n, z)]));
 const gui = new GuiDevice({ w: 640, h: 480 });
+// Every size the guest writes to the device, as it writes it, with the
+// frames presented by then: a program can take the whole display and give
+// it back between two of until()'s looks (when the machine does not stop
+// at the program's sleeps, its 40 frames fit in one run)
+const sizes = [];
+{ const write32 = gui.write32.bind(gui);
+  gui.write32 = (addr, v) => { write32(addr, v); if (addr === GUI.H) sizes.push({ w: gui.w, h: gui.h }); }; }
 // a sound card too, for the tray's volume: what it is told to play is
 // let go of, but each master volume the desktop sets is kept
 const snd = new SoundDevice();
@@ -1508,10 +1515,13 @@ if (/^\s*wolf3d: ilink/m.test(readFileSync(join(ROOT, 'disk/c4ix.vfs.txt'), 'utf
 clickText(/^Terminal - task/, 'first');
 type('gui 40\n');
 {
-  // the demo's text is GUI_TEXT, which the screen here does not read: its frames are counted
-  const ok = until(() => gui.w === 640 && gui.h === 480, 1500), p = presents;
-  check(ok && until(() => presents >= p + 10 || gui.w !== 640, 1500) && presents >= p + 10,
-    'a program on the whole display: the desktop gives way', `${gui.w}x${gui.h}, ${presents - p} frames`);
+  // the demo's text is GUI_TEXT, which the screen here does not read: the
+  // sizes written are watched (sizes), and the frames counted
+  const s0 = sizes.length, p = presents;
+  const took = () => sizes.slice(s0).some(z => z.w === 640 && z.h === 480);
+  check(until(() => took() && (presents >= p + 10 || gui.w !== 640), 1500) && presents >= p + 10,
+    'a program on the whole display: the desktop gives way',
+    `${sizes.slice(s0).map(z => z.w + 'x' + z.h).join(' ')}, ${presents - p} frames`);
 }
 check(until(() => gui.w === SW && has(/^Terminal - task/) && has(/gui: done after 40 frames/), 1500),
   'and has it back when the program ends, and draws it all again', `${gui.w}x${gui.h} ` + screen().slice(-300));

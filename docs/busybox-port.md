@@ -730,9 +730,12 @@ hush.
   may divide by zero; one that is, is an error. `src/tests/c4lc_ppif.c`
   is 89 checks, each an `#if` gcc agrees with, run by test-c4lc at 64
   and 32 bits and by test-c4fc against c4lc's image.
-- **`LONG_MAX` and `ULONG_MAX` are 32-bit at 64 bits** in libc.h, as
-  `long` is a word only where libc says so. Busybox at 64 bits builds
-  and runs; nothing in the network applets compares them.
+- **`LONG_MAX` and `ULONG_MAX` were 32-bit at 64 bits.** Closed (O3).
+  `long` is the word in c4lc and c4fc, and both now predefine
+  `__c4_word__` (4 or 8), by which libc.h gives `LONG_MAX`, `LONG_MIN`
+  and `ULONG_MAX` 64-bit values at 64 bits. libctest checks them against
+  `(unsigned long)-1` and `sizeof(long)`. `INT_MAX` and `UINT_MAX` stay
+  32-bit, though `int` is the word at 64 bits too: a follow-up.
 - **`alloca` is `malloc`** (patch 0001), never freed.
 - **A call through a function pointer in the PIC libc.** Closed (O1).
   A global function pointer that net.c set and unix.c called (the first

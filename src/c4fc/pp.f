@@ -976,10 +976,12 @@ DIRECTIVE  error   D-ERROR
 \ __c4_inttypes__: signed, unsigned, short and long are real types
 \ here (M4), so stddef.h must not #define them away as it does for
 \ c4cc. A gcc -E standing in for this passes it as -D (PREPROC_LC).
+\ __c4_word__: the cell's bytes, 4 or 8 (libc.h's LONG_MAX).
 : PP-RESET ( -- )
    MACROS 256 VEC-INIT  0 CDEPTH !  0 #INCL !  0 #PATHS !  0 SPLN !
    0 PP-PACK !  0 #PACKS !
-   S" __c4_inttypes__=1" PP-DEFINE ;
+   S" __c4_inttypes__=1" PP-DEFINE
+   1 CELLS 8 = IF S" __c4_word__=8" ELSE S" __c4_word__=4" THEN PP-DEFINE ;
 
 : PP-FILE ( a u -- )                      \ preprocess that file into TOKS
    1 PPMODE !

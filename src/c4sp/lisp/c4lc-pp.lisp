@@ -1053,11 +1053,15 @@
 
 ;; What is defined before any -D. __c4_inttypes__: signed, unsigned,
 ;; short and long are real types here (M4), so stddef.h must not
-;; #define them away the way it does for c4cc. c4fc's PP-RESET
-;; predefines the same; a gcc -E that stands in for this preprocessor
-;; passes it as -D (PREPROC_LC in the Makefile).
+;; #define them away the way it does for c4cc. __c4_word__: the word's
+;; bytes, 4 or 8 -- an int's, a long's and a pointer's (libc.h's
+;; LONG_MAX). c4fc's PP-RESET predefines the same; a gcc -E that stands
+;; in for this preprocessor passes __c4_inttypes__ as -D (PREPROC_LC in
+;; the Makefile).
 (define pp:builtins (lambda ()
-	(pp:predefine "__c4_inttypes__=1")))
+	(begin
+		(pp:predefine "__c4_inttypes__=1")
+		(pp:predefine (if (= (sys:wordsize) 8) "__c4_word__=8" "__c4_word__=4")))))
 
 ;; -D NAME or -D NAME=VALUE
 (define pp:predefine (lambda (spec)

@@ -44,17 +44,28 @@ export function kernelPte(i32, size, udir, x) {
 // ... and its bit for a page put out to swap (C4IX's PTE_SWAP): the slot
 // is in the entry's upper 20 bits
 export const PTE_SWAP = 0x400;
+// ... and its bit for a page whose user address other spaces have too
+// (C4IX's PTE_ALIAS): a fork's copies, each its own frame at the same
+// address. The kernel's map has one of them; the running task's own
+// directory (TDIR, 0 for none) has the one that is its, where it has it
+export const PTE_ALIAS = 0x100;
 // The memory at user address x by the kernel's map (UDIR), the page
 // pinned unless PIN is false (the kernel's own loads and stores through
 // the window, which find the page again each time, wherever it is); -1
-// if it maps nothing there
-export function kernelPhys(i32, size, udir, x, pin = true) {
+// if it maps nothing there. TDIR: the running task's directory, which
+// says where a page marked PTE_ALIAS is; the pin is the kernel's map's
+export function kernelPhys(i32, size, udir, x, pin = true, tdir = 0) {
   const w = pteWord(i32, size, udir, x);
   if (w < 0) return -1;
   const pte = i32[w] | 0;
-  if (!(pte & 1) || ((pte & -4096) >>> 0) + 4096 > size) return -1;
+  let f = pte;
+  if ((pte & PTE_ALIAS) && tdir) {
+    const t = pteWord(i32, size, tdir, x);
+    if (t >= 0 && (i32[t] & 1)) f = i32[t] | 0;
+  }
+  if (!(f & 1) || ((f & -4096) >>> 0) + 4096 > size) return -1;
   if (pin && !(pte & PTE_PIN)) i32[w] = pte | PTE_PIN;
-  return (pte & -4096) | (x & 4095);
+  return (f & -4096) | (x & 4095);
 }
 
 export class Arena {
@@ -79,6 +90,16 @@ export class Arena {
     // kernel's map of user addresses, 0 for none (an offset, then).
     this.uwin = 0;
     this.udir = 0;
+    this.dmaTdir = -1;
+  }
+
+  // The running task's directory, where a page of the window is marked
+  // PTE_ALIAS: the CPU at the device's (Devices.machine), or the asker's
+  // while par.js serves another CPU's request (dmaTdir, -1 for none)
+  ktdir() {
+    if (this.dmaTdir >= 0) return this.dmaTdir;
+    const m = this.io && this.io.machine;
+    return m ? m.tdir | 0 : 0;
   }
 
   // ---- what devices do at an address the guest gave them ----
@@ -99,7 +120,7 @@ export class Arena {
     addr = addr >>> 0;
     if (this.dmaCtx) return this.dmaCtx.dmaCheck(addr, len, write, pin);
     if (this.uwin && addr >= this.uwin) {
-      if (this.udir) return kernelPhys(this.i32, this.size, this.udir, addr, pin);
+      if (this.udir) return kernelPhys(this.i32, this.size, this.udir, addr, pin, this.ktdir());
       const off = addr - this.uwin;
       return off < this.size ? off : -1;
     }

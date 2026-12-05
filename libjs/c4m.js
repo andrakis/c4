@@ -141,10 +141,12 @@ export class Machine {
     // accel.js's accel when the accelerators are fitted (boot.js)
     this.accel = null;
     // The user window (kpa, below): where user addresses start, 0 for
-    // none, and the space kernel-mode accesses into it look in first.
-    // Set through the MMU's registers (UWIN, UDIR).
+    // none, and the space kernel-mode accesses into it look in first;
+    // tdir, the running task's own, for a page marked PTE_ALIAS there.
+    // Set through the MMU's registers (UWIN, UDIR, TDIR).
     this.uwin = 0;
     this.udir = 0;
+    this.tdir = 0;
     dev.machine = this;
     arena.io = dev;
     this.i32 = arena.i32;
@@ -283,7 +285,7 @@ export class Machine {
   kpa(x) {
     x = x >>> 0;
     if (this.udir) {
-      const p = kernelPhys(this.i32, this.u8.length, this.udir, x, false);
+      const p = kernelPhys(this.i32, this.u8.length, this.udir, x, false, this.tdir);
       if (p < 0 && this.kswap(x) < 0) this.kmiss(x);
       return p;
     }

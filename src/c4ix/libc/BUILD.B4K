@@ -59,6 +59,11 @@ DEPS $(OUT)/libc/unixtest.c4o : src/c4ix/libc/tests/unixtest.c $(H)
 RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/unixtest.c $(OUT)/libc/unixtest.c4o
 DEPS $(OUT)/bin/c4ix-unixtest.c4r : $(OUT)/libc/unixtest.c4o $(OUT)/lib/libc.c4s
 RUN c4rlink $(OUT)/libc/unixtest.c4o -l $(OUT)/lib/libc.c4s -o $(OUT)/bin/c4ix-unixtest.c4r
+# forktest: fork under the MMU
+DEPS $(OUT)/libc/forktest.c4o : src/c4ix/libc/tests/forktest.c $(H)
+RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/forktest.c $(OUT)/libc/forktest.c4o
+DEPS $(OUT)/bin/c4ix-forktest.c4r : $(OUT)/libc/forktest.c4o $(OUT)/lib/libc.c4s
+RUN c4rlink $(OUT)/libc/forktest.c4o -l $(OUT)/lib/libc.c4s -o $(OUT)/bin/c4ix-forktest.c4r
 # nettest: BSD sockets over loopback, and the names (N5)
 DEPS $(OUT)/libc/nettest.c4o : src/c4ix/libc/tests/nettest.c $(H)
 RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/nettest.c $(OUT)/libc/nettest.c4o

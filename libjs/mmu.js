@@ -26,7 +26,7 @@ export { C4I_MMU, MMU_BASE, MMU_END };
 export const MMU = {
   CTL: 0x500, PTBR: 0x504, KSP: 0x508, FADDR: 0x50c, FINFO: 0x510, FPC: 0x514,
   INVLPG: 0x518, FLUSH: 0x51c, IOPM: 0x520, MISSES: 0x524, FAULTS: 0x528, MEMSIZE: 0x52c,
-  UWIN: 0x530, UDIR: 0x534,
+  UWIN: 0x530, UDIR: 0x534, TDIR: 0x538,
 };
 export const PTE = { P: 1, W: 2, U: 4, X: 8, A: 0x20, D: 0x40 };
 // What a fault was (FINFO): the access, and whether the page was there.
@@ -168,6 +168,7 @@ export class Mmu {
       case MMU.MEMSIZE: return this.m.arena.size;
       case MMU.UWIN: return this.m.uwin;
       case MMU.UDIR: return this.m.udir;
+      case MMU.TDIR: return this.m.tdir;
     }
     return 0;
   }
@@ -183,6 +184,9 @@ export class Mmu {
       // arena's devices reach it as the kernel does.
       case MMU.UWIN: this.m.uwin = v & -4096; this.m.arena.uwin = this.m.uwin; return;
       case MMU.UDIR: this.m.udir = v & -4096; this.m.arena.udir = this.m.udir; return;
+      // the running task's directory, this CPU's: where a page the
+      // kernel's map marks PTE_ALIAS is (arena.js kernelPhys)
+      case MMU.TDIR: this.m.tdir = v & -4096; return;
     }
   }
 

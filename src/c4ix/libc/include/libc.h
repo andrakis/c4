@@ -190,6 +190,10 @@ int  ttyname_r(int fd, char *buf, int n);
 // -- and must not return from the function that called vfork. The
 // parent waits until it has.
 int  vfork();
+// fork: with C4IX's MMU, a copy of this process, memory and all, which
+// goes on from the call with 0 while the parent has its id; without it,
+// -1 and ENOSYS
+int  fork();
 int  execve(char *path, char **argv, char **envp);
 int  execv(char *path, char **argv);      // with this task's environment
 int  execvp(char *file, char **argv);     // FILE along $PATH

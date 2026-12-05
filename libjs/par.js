@@ -47,7 +47,7 @@ export const C = {
   DOOR: 1,                      // CPU 0's doorbell: bumped and notified with each request
   TIMEMS: 2,                    // the machine's time in ms, as CPU 0 last published it
   GUARD: 3, GLO: 4, GHI: 5,     // the boot stack's guard (devices.js STACK_GUARD): on, and where
-  CPU0: 16, STRIDE: 28,         // CPU k's words start at CPU0 + k * STRIDE
+  CPU0: 16, STRIDE: 29,         // CPU k's words start at CPU0 + k * STRIDE
 };
 export const K = {              // offsets within a CPU's words
   STATE: 0, ENTRY: 1, STACK: 2, IPI: 3, WAITADDR: 4,
@@ -60,6 +60,7 @@ export const K = {              // offsets within a CPU's words
   PTBR: 24,                     // a device access's: the asker's space when it is in user mode, else 0
   FADDR: 25, FINFO: 26,         // ... and what the device refused there (RSTOP DMA_FAULT)
   UDIR: 27,                     // the asker's UDIR: the space its kernel mode reaches user addresses in
+  TDIR: 28,                     // ... and its TDIR: its running task's own, for a page marked PTE_ALIAS
 };
 // RSTOP for a device access the asker's space refused (mmu.js dmaCheck):
 // the asker raises the page fault, with FADDR and FINFO
@@ -345,7 +346,7 @@ export class ParHost extends ParCore {
         const s = this.shadows[k];
         s.sp = ctl[b + K.SP]; s.a = ctl[b + K.A]; s.mode = 0; s.pc = ctl[b + K.RPC]; s.cycleInterval = 0;
         // its kernel mode's user window (c4m.js kpa), as on its own CPU
-        s.uwin = this.m0.uwin; s.udir = ctl[b + K.UDIR];
+        s.uwin = this.m0.uwin; s.udir = ctl[b + K.UDIR]; s.tdir = ctl[b + K.TDIR];
         s.symbols = this.m0.symbols;
         this.dev.machine = s;
         rstop = s.sys(ctl[b + K.OP]);
@@ -377,6 +378,7 @@ export class ParHost extends ParCore {
         // device reads or writes at the task's word is checked against
         // the task's space, as on its own CPU (mmu.js dmaCheck)
         const ar = this.m0.arena, ptbr = ctl[b + K.PTBR];
+        ar.dmaTdir = ctl[b + K.TDIR];
         if (ptbr) {
           if (!this.dma) this.dma = new DmaSpace(ar);
           this.dma.ptbr = ptbr;
@@ -393,6 +395,7 @@ export class ParHost extends ParCore {
           ctl[b + K.FADDR] = this.dma.faddr; ctl[b + K.FINFO] = this.dma.finfo;
         } finally {
           ar.dmaCtx = null;
+          ar.dmaTdir = -1;
         }
       }
       ctl[b + K.RA] = ra;

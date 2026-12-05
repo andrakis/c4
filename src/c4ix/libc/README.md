@@ -52,8 +52,9 @@ the same compiler interpreted) and `-I src/c4ix/libc/include`.
 | `tests/fptest.c`, `tests/mathtest.c` | fp.c and math.c alone against glibc's vectors (`fpconvgen.c`, `mathgen.c`), in `make test-c4fp` |
 | `tests/pictest.c` | two at once must keep their own libc data while sharing its code (`make test-libjs`) |
 | `tests/unixtest.c` | the kernel's POSIX calls: `vfork` and `execve` with an environment, `waitpid`, `lseek`, `fstat`, `O_APPEND`/`O_EXCL`, `link`, `truncate`, signals, `alarm` and `setitimer`, `/dev/null`, `/proc/self/exe`; `tests/unixtest.txt` is its output (`make test-libjs`, with the MMU and without) |
+| `tests/forktest.c` | `fork` under the MMU: the child's copies of globals, stack and blocks at the parent's addresses, pipes, `waitpid`, exec, grandchildren, frees on either side, 200 forks without a leak; `tests/forktest.txt` is its output (`make test-libjs`, `test-c4ix-smp`); ENOSYS without the MMU |
 | `tests/nettest.c` | the sockets over loopback (TCP, UDP, ICMP, poll, select, the options, fcntl) and the names; `tests/nettest.txt` is its output (`make test-libjs`). `nettest get HOST PORT PATH` fetches a file over HTTP |
-| `BUILD.B4K` | rebuilds `libc.c4s`, `libctest`, `pictest`, `unixtest`, `nettest` and `pthreadtest` inside C4IX |
+| `BUILD.B4K` | rebuilds `libc.c4s`, `libctest`, `pictest`, `unixtest`, `forktest`, `nettest` and `pthreadtest` inside C4IX |
 
 ## Without C4IX
 

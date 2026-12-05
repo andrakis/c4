@@ -23,6 +23,7 @@ int  uunlink(char *path);
 int  urename(char *path, char *newname);
 int  getpid();
 int  uexecve(char *path, char **argv, char **envp);
+int  ufork();             // the child's id, 0 in the child, or -errno
 int  uwaitpid(int pid, int *st, int opts);
 int  ulseek(int fd, int off, int whence);
 int  ustat2(char *path, int *out, int n);

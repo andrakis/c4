@@ -154,6 +154,14 @@ int execve(char *path, char **argv, char **envp) {
 
 int execv(char *path, char **argv) { return execve(path, argv, __libc_envp()); }
 
+// A copy of this process, memory and all: with C4IX's MMU (the kernel's
+// sched_fork); without it, ENOSYS -- vfork and exec are what there is
+int fork() {
+    int r;
+    if ((r = ufork()) < 0) return fail(0 - r);
+    return r;
+}
+
 // The kernel's exit code and signal, as POSIX encodes them in a status
 int waitpid(int pid, int *status, int options) {
     int r, st[2];

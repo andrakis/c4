@@ -188,6 +188,7 @@ typedef struct blkdev {
 /* a C4IX page table entry's bits the host looks at (src/c4bb/sim/arena.js) */
 #define PTE_PIN   0x200
 #define PTE_SWAP  0x400
+#define PTE_ALIAS 0x100   /* ... a fork's: the running task's directory (tdir) has its frame */
 
 /* ---- a file's bytes: shared by the drive that holds it and every fd
  * open on it, freed when the last lets go (a file the ramdisk brought
@@ -362,9 +363,10 @@ struct machine {
   /* the MMU when one is fitted (mmu_new); vm while the user loop runs,
    * which makes the loads and stores translate. The user window (c4m.js
    * kpa): where user addresses start, 0 for none, and udir the kernel's
-   * map of them. dma_ctx: the user task's MMU while its load or store is
+   * map of them; tdir the running task's own directory, which has the
+   * page where the kernel's map marks one PTE_ALIAS (kernel_phys). dma_ctx: the user task's MMU while its load or store is
    * at a device, which checks the addresses it is given (arena.js dmaCtx) */
-  mmu *mmu; int vm; u32 uwin, udir; mmu *dma_ctx;
+  mmu *mmu; int vm; u32 uwin, udir, tdir; mmu *dma_ctx;
 
   /* ---- several CPUs (smp.c: libjs/smp.js, par.js) ----
    * Every CPU is a machine of its own over the same arena, heap and

@@ -190,7 +190,13 @@ enum {
     // (sys.c sys_exe) into args[1], at most args[2] bytes; nothing else
     // is a link
     SYS_READLINK = 272,
-    SYS_TOP = 273          // one past the last: sched_trap's range check
+    // fork: a copy of the caller, memory and all, at the same addresses
+    // (sched.c sched_fork, mmu.c mmu_fork), which returns from the
+    // function that executed the syscall with 0; the parent gets the
+    // child's id, or -38 (ENOSYS: no MMU, or a vfork child's or a
+    // thread's call), -12 (ENOMEM)
+    SYS_FORK = 273,
+    SYS_TOP = 274          // one past the last: sched_trap's range check
 };
 // SYS_POLL's events, Linux's numbers; POLL_MAX entries at most
 enum { POLL_IN = 1, POLL_OUT = 4, POLL_ERR = 8, POLL_HUP = 16, POLL_NVAL = 32, POLL_MAX = 64 };
@@ -925,6 +931,11 @@ struct task *task_adopt(char *name);
 // ones too), directory, environment and libraries. Its registers are
 // sched_vfork's to set.
 struct task *task_vchild(struct task *p);
+// fork's child of P (sched_fork): P's memory copied (mmu_fork), its own
+// stack among it, and the rest as a vfork child's; it goes on from BP's
+// caller (the trap's frame, as sched_vfork has it). 0 if there was not
+// the memory.
+struct task *task_fork(struct task *p, int bp);
 struct task *task_thread(struct task *p, int start, int arg);
 void         task_unlink(struct task *t);
 void         task_release(struct task *t);
@@ -1093,6 +1104,9 @@ int          sched_forge(struct task *t, int entry, int argc, int argv);
 // frame of the function that executed the syscall: the child returns
 // from it). The child's id, or -1.
 int          sched_vfork(int bp);
+// SYS_FORK, the same way (the child returns from the function that
+// executed the syscall): the child's id, or -errno
+int          sched_fork(int bp);
 // What each processor keeps for itself (docs/c4ix-smp.md S3). cpu_self
 // points at it: at an ordinary struct on one CPU, and at the CPU-local
 // window under SMP, the same address on every CPU, through which each
@@ -1117,6 +1131,7 @@ struct cpu {
     int light;                 // a trap on the light path, without the kernel lock: sched_lock takes it
     int okva;                  // a page the running task may read, checked (UARGS_OK), -1 for none
     int okgen;                 // ... as of this mmu_mapgen
+    int stale_owner;           // SYS_EXECVE: whose the stale stack is, by id (a fork's copies share its address)
 };
 extern struct cpu *cpu_self;
 extern int smp_ncpu;           // processors in use: 1 unless the host has SMP
@@ -1138,6 +1153,7 @@ int klock_drop_slow(int *lk);
 // at the next trap.
 #define sched_reload (cpu_self->reload)
 #define sched_stale_stack (cpu_self->stale_stack)
+#define sched_stale_owner (cpu_self->stale_owner)
 #define sched_stale_leader (cpu_self->stale_leader)
 // The running task, and whether the trap handler is running (no
 // re-entry allowed). Read by every module on every syscall, so they are
@@ -1196,7 +1212,7 @@ enum {
     MMU_CTL = 0x500, MMU_PTBR = 0x504, MMU_KSP = 0x508, MMU_FADDR = 0x50c,
     MMU_FINFO = 0x510, MMU_FPC = 0x514, MMU_INVLPG = 0x518, MMU_FLUSH = 0x51c,
     MMU_IOPM = 0x520, MMU_MISSES = 0x524, MMU_FAULTS = 0x528, MMU_MEMSIZE = 0x52c,
-    MMU_UWIN = 0x530, MMU_UDIR = 0x534
+    MMU_UWIN = 0x530, MMU_UDIR = 0x534, MMU_TDIR = 0x538
 };
 // Where user addresses start: a user page is mapped at its physical
 // address plus this, and kernel mode reaches it at either (libjs's user
@@ -1212,6 +1228,11 @@ enum { PTE_PIN = 0x200 };
 // ... and the bit, in the kernel's map, of a page put out to swap: not
 // present, and the host's slot for it in the entry's upper 20 bits
 enum { PTE_SWAP = 0x400 };
+// ... and of a page whose user address other spaces have too, each its
+// own frame there: a fork's copies (mmu.c mmu_fork). Kernel mode reaches
+// it where the running task's own directory (MMU_TDIR) has it, else as
+// the map has it. Such a page neither moves nor goes out.
+enum { PTE_ALIAS = 0x100 };
 // A page; a CPU's stack for the traps that come from user mode
 enum { MMU_PAGE = 4096, MMU_KSTACK = 262144 };
 // A page table entry: the frame's address and these
@@ -1270,6 +1291,12 @@ int  mmu_mapfrom(struct task *t, int va, int n);   // SYS_MAPFROM
 extern int loader_uva;
 int  umalloc(int n);
 void ufree(int p);
+// ... T's region at P (where a fork's copies share the address, the one
+// that is T's; T 0: none of those)
+void utfree(struct task *t, int p);
+// fork's memory: every region of P's copied for C, at the same addresses
+// (sched_fork). 0 if there was not the memory: what was copied is C's.
+int  mmu_fork(struct task *p, struct task *c);
 void umem_share(int p);                // a cached library's code: in every space, never freed
 void mmu_adopt(struct task *t);        // what was made for T is T's
 int  umem_alloc(struct task *t, int n);

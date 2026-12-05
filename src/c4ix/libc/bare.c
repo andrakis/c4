@@ -448,3 +448,4 @@ int uwaitpid(int pid, int *st, int opts) { return 0 - 1; }
 int ulink(char *path, char *newpath) { return 0 - 1; }
 int uftruncate(int fd, int len) { return 0 - 1; }
 int vfork() { return 0 - 1; }
+int ufork() { return 0 - 38; }   // ENOSYS: no MMU

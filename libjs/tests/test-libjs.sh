@@ -428,6 +428,25 @@ if echo "$out" | sed -n '/^lseek: set/,/unixtest: done/p' | cmp -s - src/c4ix/li
 else bad "unixtest without the MMU: signals, alarm, /dev/null, /proc/self/exe"
      echo "$out" | sed -n '/^lseek: set/,/unixtest: done/p' | diff - src/c4ix/libc/tests/unixtest.txt | head -10; fi
 
+# fork under the MMU (docs/c4ix-mmu.md, "fork"): copies of all of a
+# task's memory at its addresses -- globals, stack, small, big and
+# untouched blocks -- pipes across, waitpid, exec, grandchildren, a block
+# freed on one side and kept on the other, and 200 forks that leak
+# nothing. forktest.txt, line by line; without the MMU, ENOSYS. (After
+# the root archive's unpack, task 4, which uses the heap meanwhile.)
+out=$(printf 'wait 4\nforktest\nexit\n' | \
+      timeout 600 $LIBJS -m 64 -c 4000000000 -d $IMAGES/disk $IMAGES/c4ix32.c4r 2>/dev/null)
+if echo "$out" | sed -n '/^copies: the child/,/forktest: done/p' | cmp -s - src/c4ix/libc/tests/forktest.txt; then
+    ok "forktest: fork copies memory at its addresses, pipes, wait, exec, no leak"
+else bad "forktest: fork copies memory at its addresses, pipes, wait, exec, no leak"
+     echo "$out" | sed -n '/^copies: the child/,/forktest: done/p' | diff - src/c4ix/libc/tests/forktest.txt | head -10
+     echo "$out" | grep -iE 'fault|panic|halt|forktest' | head -5; fi
+out=$(printf 'forktest\nexit\n' | \
+      timeout 300 node libjs/cli.js -m 64 -c 400000000 -d $IMAGES/disk $IMAGES/c4ix32.c4r 2>/dev/null)
+if echo "$out" | grep -qx "fork: ENOSYS without the MMU"; then
+    ok "forktest without the MMU: ENOSYS"
+else bad "forktest without the MMU: ENOSYS"; echo "$out" | grep -E 'fork' | head -4; fi
+
 # BSD sockets in libc (N5, docs/c4pc-network.md), over loopback: TCP with
 # a child that echoes, connect's and bind's errors, a connect that does
 # not wait with poll and SO_ERROR, select, SO_RCVTIMEO, UDP connected and

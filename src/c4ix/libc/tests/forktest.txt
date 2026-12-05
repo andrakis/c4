@@ -1,0 +1,10 @@
+copies: the child saw the parent's 1, and has its own
+copies: the parent's are as they were 1 1 1 1 1, the child exited 0
+pipes: the child answered pong:ping
+wait: the child 1 (its own pid, and we its parent) exited 1 status 42
+exec: a forked child execs, and exits 13
+grandchildren: 7 8 9
+grandchildren: the child exited 7, ours is still 5
+free: the child's block whole after the parent freed its own y, the parent's new one 1
+200 forks: failed 0, the heap's use flat 1
+forktest: done

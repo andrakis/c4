@@ -718,11 +718,18 @@ hush.
 
 ## 9. Open items (2026-12-05)
 
-- **`#if` and wide constants.** c4lc's `#if` is signed only: unsigned
-  comparisons of values past `INT_MAX` give the signed answer. A `long
-  long` literal wider than a word compares as beyond every word on its
-  sign's side, and arithmetic on it is refused. c4fc's `#if` keeps a
-  literal's low word: its lexer has no high one.
+- **`#if` and wide constants.** Closed (O2). c4lc's `#if` was signed
+  only, a `long long` literal wider than a word compared as beyond every
+  word on its sign's side, and c4fc's kept a literal's low word. Both now
+  work in `intmax_t` and `uintmax_t` as C asks: 64 bits whatever the
+  word, held as four 16-bit limbs, unsigned where an operand is (a `u`
+  suffix, or a literal past `INTMAX_MAX`), with the usual conversions,
+  and with all of C's operators -- `~ % << >> & | ^ ?:` and unary `+`
+  were missing. A literal is read again from its spelling, so c4fc's
+  lexer needs no high word. An arm that is not evaluated (`0 && 1 / 0`)
+  may divide by zero; one that is, is an error. `src/tests/c4lc_ppif.c`
+  is 89 checks, each an `#if` gcc agrees with, run by test-c4lc at 64
+  and 32 bits and by test-c4fc against c4lc's image.
 - **`LONG_MAX` and `ULONG_MAX` are 32-bit at 64 bits** in libc.h, as
   `long` is a word only where libc says so. Busybox at 64 bits builds
   and runs; nothing in the network applets compares them.

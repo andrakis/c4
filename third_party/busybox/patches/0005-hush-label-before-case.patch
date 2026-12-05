@@ -1,0 +1,17 @@
+hush's parse_stream: the goto label case_SPECIAL_VAR_SYMBOL stands just
+before a case label, which c4lc and c4fc take only as the switch's own
+statement (a label on a label). The two swapped: they mark the same
+place, so a goto and the case still arrive where they did.
+
+--- a/shell/hush.c
++++ b/shell/hush.c
+@@ -5884,8 +5884,8 @@
+ 		/* Note: nommu_addchr(&ctx.as_string, ch) is already done */
+ 
+ 		switch (ch) {
+-		case_SPECIAL_VAR_SYMBOL:
+ 		case SPECIAL_VAR_SYMBOL:
++		case_SPECIAL_VAR_SYMBOL:
+ 			/* Convert raw ^C to corresponding special variable reference */
+ 			o_addchr(&ctx.word, SPECIAL_VAR_SYMBOL);
+ 			o_addchr(&ctx.word, SPECIAL_VAR_QUOTED_SVS);

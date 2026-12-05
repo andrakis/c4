@@ -1,0 +1,109 @@
+== echo
+hello world
+no newline (then one)
+a	b|c\d
+== pipelines
+3
+2
+x
+== command substitution
+x=4
+nested deep
+backticks old style
+== subshells
+in a subshell: /
+inner 2
+outer 1
+back where it was
+== heredocs
+line one, a is 1
+line two
+quoted: $a stays
+65536
+65536
+== if, for, while, case
+not alpha
+found beta
+last gamma
+n=x
+n=xx
+n=xxx
+a.txt: text
+b.c: source
+c.h: source
+d: other
+== export
+a child sees [hi]
+a child sees []
+unexported []
+== exit statuses, set -e
+false: 1
+true: 0
+exit 3: 3
+before
+set -e: 1
+grep, nothing: 1
+negated
+== files
+apple
+banana
+cherry
+deep
+d2
+moved.txt
+d1copy:
+d2
+moved.txt
+
+d1copy/d2:
+d3
+
+d1copy/d2/d3:
+f
+a.txt
+d1
+d2
+== head, tail, wc, cat
+apple
+banana
+cherry
+banana
+cherry
+3 a.txt
+20
+3 a.txt
+6
+== grep
+banana
+2
+apple
+cherry
+3:cherry
+apple
+apple
+cherry
+banana
+apple
+banana
+fixed, none: 1
+a.txt
+c.txt
+a.txt:3
+c.txt:3
+== ls
+a.txt
+c.txt
+d1
+a.txt
+c.txt
+d1
+d1:
+d2
+
+d1/d2:
+d3
+
+d1/d2/d3:
+f
+ls missing: 1
+== done

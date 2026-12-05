@@ -1811,6 +1811,9 @@ VARIABLE DYN-Z
          TNEXT
          \ a scalar's string in braces, `char *s = { "..." };`: the string
          ag 0=  TK Lbrace = AND  TP @ 1+ TOKS V@ t.kind @ Str = AND IF TNEXT 1 TO sbr THEN
+         \ ... and a char array's, `char m[] = { "..." };` (musl's regerror.c;
+         \ c4lc's p:strbrace): the string, as without the braces
+         ag  TK Lbrace = AND  TP @ 1+ TOKS V@ t.kind @ Str = AND  es T-BYTE? AND IF TNEXT 1 TO sbr THEN
          ag TK Lbrace = AND IF INIT-BRACES TO ai ELSE   \ an array's or a struct's
          TK And = IF                              \ int *fp = &fn;  int *p = &x;
             TNEXT  TV TO fa  TL TO fu  Id WANT

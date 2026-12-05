@@ -281,29 +281,64 @@ int fstat(int fd, struct stat *s) {
 
 // ---- dirent ----
 
+// opendir reads every entry's name at once, and readdir gives them from
+// there: the kernel numbers a directory's entries (ureaddir), and a
+// program that removes the entry it just read (rm -r) would otherwise
+// find the next one moved up into its place, and skip it
 DIR *opendir(char *path) {
     DIR *d;
-    int st[4];
+    char *nn, *nd;
+    int st[4], cap, r;
     if (ustat(path, st) < 0) { errno = ENOENT; return 0; }
     if (st[0] != 1) { errno = ENOTDIR; return 0; }
     if (!(d = (DIR *)malloc(sizeof(DIR)))) { errno = ENOMEM; return 0; }
+    memset((char *)d, 0, sizeof(DIR));
     if (!(d->ent = (struct dirent *)malloc(sizeof(struct dirent)))) { free((char *)d); errno = ENOMEM; return 0; }
     strncpy(d->path, path, 255);
     d->path[255] = 0;
-    d->index = 0;
+    cap = 0;
+    while (1) {
+        if (d->n == cap) {
+            cap = cap ? cap * 2 : 16;
+            nn = malloc(cap * 64);
+            nd = malloc(cap);
+            if (!nn || !nd) {
+                if (nn) free(nn);
+                if (nd) free(nd);
+                closedir(d);
+                errno = ENOMEM;
+                return 0;
+            }
+            if (d->n) { memcpy(nn, d->names, d->n * 64); memcpy(nd, d->dirs, d->n); }
+            if (d->names) { free(d->names); free(d->dirs); }
+            d->names = nn;
+            d->dirs = nd;
+        }
+        if ((r = ureaddir(d->path, d->n, d->names + d->n * 64)) < 0) break;
+        d->names[d->n * 64 + 63] = 0;
+        d->dirs[d->n] = r != 0;
+        ++d->n;
+    }
     return d;
 }
 
 struct dirent *readdir(DIR *d) {
-    int r;
-    r = ureaddir(d->path, d->index, d->ent->d_name);
-    if (r < 0) return 0;
+    if (d->index >= d->n) return 0;
+    strcpy(d->ent->d_name, d->names + d->index * 64);
+    d->ent->d_type = d->dirs[d->index] ? DT_DIR : DT_REG;
     ++d->index;
-    d->ent->d_type = r ? DT_DIR : DT_REG;
     return d->ent;
 }
 
-int closedir(DIR *d) { free((char *)d->ent); free((char *)d); return 0; }
+void rewinddir(DIR *d) { d->index = 0; }
+
+int closedir(DIR *d) {
+    if (d->names) free(d->names);
+    if (d->dirs) free(d->dirs);
+    free((char *)d->ent);
+    free((char *)d);
+    return 0;
+}
 
 // ---- getopt: POSIX's, with "--" and grouped flags ----
 

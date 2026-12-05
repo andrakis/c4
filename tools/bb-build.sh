@@ -2,7 +2,12 @@
 # tools/bb-build.sh -- Busybox's network applets for C4IX: busybox.c4r,
 # from third_party/busybox (tools/bb-vendor.sh; docs/busybox-port.md 6)
 #
-#   tools/bb-build.sh BITS LIBC OUT OBJDIR
+#   tools/bb-build.sh BITS LIBC OUT OBJDIR [CONFIG]
+#
+# CONFIG is nommu (the default: vfork, and re-exec through
+# /proc/self/exe) or mmu (busybox-mmu: fork, which C4IX has under its
+# MMU). Each has its generated headers (gen/, gen-mmu/) and its units in
+# FILES ("unit" both, "nommu" or "mmu" one).
 #
 # BITS 32 compiles with c4sc-host32 (or c4lc under c4sp32, C4LC32=interp,
 # as build-images.sh's lc32) and links with c4rlink32; BITS 64 with
@@ -15,11 +20,16 @@
 # headers or the compiler changed since they were (OBJDIR/stamp); linked
 # again when they were, or LIBC changed.
 set -eu
-BITS=$1 LIBC=$2 OUT=$3 O=$4
+BITS=$1 LIBC=$2 OUT=$3 O=$4 CONFIG=${5:-nommu}
 JOBS=${JOBS:-3}
 G=${G-}
 BB=third_party/busybox
 INC=src/c4ix/libc/include
+case $CONFIG in
+nommu) GEN=$BB/gen/include ;;
+mmu)   GEN=$BB/gen-mmu/include ;;
+*) echo "bb-build: CONFIG is nommu or mmu"; exit 1 ;;
+esac
 case $BITS in
 32) if [ "${C4LC32:-compiled}" = interp ]; then CC="./c4sp32 -c 400000 src/c4sp/lisp/c4lc.lisp"; COMP=c4sp32
     else CC="./c4sc-host32 -c 400000 compile"; COMP=c4sc-host32; fi
@@ -27,19 +37,24 @@ case $BITS in
 64) CC="./c4sc-host compile"; COMP=c4sc-host; LINK=./c4rlink ;;
 *) echo "bb-build: BITS is 32 or 64"; exit 1 ;;
 esac
-units=$(sed -n 's/^unit \(.*\)\.c$/\1/p' $BB/FILES)
+units=$(sed -n 's/^\(unit\|'$CONFIG'\) \(.*\)\.c$/\2/p' $BB/FILES)
 mkdir -p "$O" "$(dirname "$OUT")"
 
-if [ ! -f "$O/stamp" ] || [ "$(cat "$O/stamp")" != "$BITS $G $COMP" ] || \
+if [ ! -f "$O/stamp" ] || [ "$(cat "$O/stamp")" != "$BITS $G $COMP $CONFIG" ] || \
    [ -n "$(find $BB $INC $COMP src/c4sp/lisp/c4lc*.lisp -newer "$O/stamp" -type f -print -quit)" ]; then
-    echo "bb-build: compiling Busybox's $(echo $units | wc -w) units at $BITS bits"
-    rm -f "$O"/*.c4o "$O"/*.log "$O"/*.bad "$O/stamp"
+    echo "bb-build: compiling Busybox's $(echo $units | wc -w) units at $BITS bits ($CONFIG)"
+    rm -f "$O"/*.c4o "$O"/*.log "$O"/*.bad "$O"/*.w.c "$O/stamp"
+    # each unit through a wrapper that includes autoconf.h first, as
+    # Kbuild's -include does (hush tests ENABLE_HUSH_CASE before it has
+    # included anything that would), then the unit by its whole path, so
+    # its own "..." includes are found beside it
     unit() {
         local n
         n=$(echo $1 | tr / _)
+        printf '#include "autoconf.h"\n#include "%s"\n' "$PWD/$BB/$1.c" > "$O/$n.w.c"
         $CC -O $G -conforming -fno-builtin -funsigned-char -c \
             -D __c4__ -D NDEBUG -D _GNU_SOURCE -D 'BB_VER="1.37.0"' \
-            -I $BB/include -I $BB/libbb -I $INC $BB/$1.c "$O/$n.c4o" > "$O/$n.log" 2>&1 || touch "$O/$n.bad"
+            -I $GEN -I $BB/include -I $BB/libbb -I $INC "$O/$n.w.c" "$O/$n.c4o" > "$O/$n.log" 2>&1 || touch "$O/$n.bad"
     }
     for u in $units; do
         unit $u &
@@ -54,7 +69,7 @@ if [ ! -f "$O/stamp" ] || [ "$(cat "$O/stamp")" != "$BITS $G $COMP" ] || \
         done
         exit 1
     fi
-    echo "$BITS $G $COMP" > "$O/stamp"
+    echo "$BITS $G $COMP $CONFIG" > "$O/stamp"
 fi
 if [ ! -f "$OUT" ] || [ "$O/stamp" -nt "$OUT" ] || [ "$LIBC" -nt "$OUT" ] || [ "$LINK" -nt "$OUT" ]; then
     $LINK "$O"/*.c4o -l "$LIBC" -o "$OUT" > "$O/link.log" 2>&1 || { echo "bb-build: the link failed:"; tail -5 "$O/link.log"; exit 1; }

@@ -447,6 +447,17 @@ if echo "$out" | grep -qx "fork: ENOSYS without the MMU"; then
     ok "forktest without the MMU: ENOSYS"
 else bad "forktest without the MMU: ENOSYS"; echo "$out" | grep -E 'fork' | head -4; fi
 
+# musl's regex, fnmatch and glob in libc (src/c4ix/libc/musl), the wide
+# characters under them, and the file calls Busybox's applets want:
+# regextest.txt, line by line (all but its files: lines are what the
+# host's glibc prints for the same program)
+out=$(printf 'regextest\nexit\n' | \
+      timeout 300 $LIBJS -m 64 -c 2000000000 -d $IMAGES/disk $IMAGES/c4ix32.c4r 2>/dev/null)
+if echo "$out" | sed -n '/^re BRE /,/regextest: done/p' | cmp -s - src/c4ix/libc/tests/regextest.txt; then
+    ok "regextest: regex (BRE, ERE, groups, flags, errors), fnmatch, glob, wide characters, chmod and the rest"
+else bad "regextest: regex (BRE, ERE, groups, flags, errors), fnmatch, glob, wide characters, chmod and the rest"
+     echo "$out" | sed -n '/^re BRE /,/regextest: done/p' | diff - src/c4ix/libc/tests/regextest.txt | head -10; fi
+
 # BSD sockets in libc (N5, docs/c4pc-network.md), over loopback: TCP with
 # a child that echoes, connect's and bind's errors, a connect that does
 # not wait with poll and SO_ERROR, select, SO_RCVTIMEO, UDP connected and
@@ -470,6 +481,25 @@ for m in --mmu ""; do
         ok "busybox $w: httpd to wget, nc both ways, telnet, ping, nslookup over loopback"
     else bad "busybox $w: httpd to wget, nc both ways, telnet, ping, nslookup over loopback"
          echo "$out" | grep FAILED; fi
+done
+# ... and busybox-mmu, built to fork: httpd forks a child for each
+# connection (fork under the MMU, docs/c4ix-mmu.md)
+if out=$(IMAGES=$IMAGES LIBJS="node libjs/cli.js" bash src/tests/bbport/bbnet.sh --fork); then
+    ok "busybox-mmu: httpd forks for wget, nc both ways, telnet, ping, nslookup over loopback"
+else bad "busybox-mmu: httpd forks for wget, nc both ways, telnet, ping, nslookup over loopback"
+     echo "$out" | grep FAILED; fi
+# Busybox's fourteen applets (src/tests/bbport/bbapps.sh): its hush runs
+# bbapps.hush -- pipelines, $(...), subshells, a heredoc bigger than a
+# pipe, if, loops, case, export, set -e, exit statuses; cat, cp, mv, rm,
+# mkdir, ls, head, tail, wc and grep -- and prints what the host's
+# Busybox printed (bbapps.txt). busybox re-executes itself for each
+# pipeline stage and subshell, with the MMU and without; busybox-mmu forks.
+for m in "" --mmu --fork; do
+    case $m in --mmu) w="busybox with the MMU" ;; --fork) w="busybox-mmu, forking" ;; *) w="busybox without the MMU" ;; esac
+    if out=$(IMAGES=$IMAGES LIBJS="node libjs/cli.js" bash src/tests/bbport/bbapps.sh $m); then
+        ok "$w: hush, cat, cp, mv, rm, mkdir, ls, head, tail, wc and grep, as the host's Busybox"
+    else bad "$w: hush, cat, cp, mv, rm, mkdir, ls, head, tail, wc and grep, as the host's Busybox"
+         echo "$out" | head -12; fi
 done
 
 # Threads (docs/c4ix-threads.md): threadtest's checks, printed by its first

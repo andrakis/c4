@@ -49,6 +49,8 @@ int strlen(char *s) {
 
 int strnlen(char *s, int n) {
     int i;
+    // n below 0: (size_t)-1 and the like, past any memory here, so no limit
+    if (n < 0) return strlen(s);
     i = 0;
     while (i < n && s[i]) ++i;
     return i;
@@ -250,3 +252,13 @@ int isgraph(int c) { return c > 32 && c < 127; }
 int ispunct(int c) { return isgraph(c) && !isalnum(c); }
 int toupper(int c) { return islower(c) ? c - 32 : c; }
 int tolower(int c) { return isupper(c) ? c + 32 : c; }
+
+// The one locale's collation, C's: a string's bytes in order (strcmp), and
+// strxfrm's copy is the string itself
+int strcoll(char *a, char *b) { return strcmp(a, b); }
+int strxfrm(char *d, char *s, int n) {
+    int k;
+    k = strlen(s);
+    if (k < n) memcpy(d, s, k + 1);
+    return k;
+}

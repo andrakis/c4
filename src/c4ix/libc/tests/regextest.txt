@@ -1,0 +1,69 @@
+re BRE  "a*b" on "xaaab": 1-5, 0 groups
+re BRE  "\(ab\)*c" on "ababc": 0-5 2-4, 1 groups
+re BRE  "^abc$" on "abc": 0-3, 0 groups
+re BRE  "^abc$" on "abcd": no match (1), 0 groups
+re BRE  "a\{2,3\}" on "caaaa": 1-4, 0 groups
+re BRE  "\(a\)\1" on "xaa": 1-3 1-2, 1 groups
+re BRE  "\([a-c]\)x\1" on "axb bxb": 4-7 4-5, 1 groups
+re BRE  "[[:digit:]][[:digit:]]*" on "ab123c": 2-5, 0 groups
+re BRE  "[^a-c]" on "abcd": 3-4, 0 groups
+re BRE  "a.c" on "a\nc": 0-3, 0 groups
+re BRE  "[]x]" on "a]": 1-2, 0 groups
+re BRE  "a\.c" on "abc a.c": 4-7, 0 groups
+re ERE  "(foo|bar)+" on "xfoobarz": 1-7 4-7, 1 groups
+re ERE  "a{2}" on "aaa": 0-2, 0 groups
+re ERE  "^[a-z]+@[a-z]+\.com$" on "me@x.com": 0-8, 0 groups
+re ERE  "colou?r" on "my color": 3-8, 0 groups
+re ERE  "(a|ab)(c|bcd)(d*)" on "abcd": 0-4 0-1 1-4 4-4, 3 groups
+re ERE  "x(y(z))" on "wxyz": 1-4 2-4 3-4, 2 groups
+re ERE  "[[:alpha:]_][[:alnum:]_]*" on "12 ab_3 c": 3-7, 0 groups
+re ERE  "[[:space:]]+" on "a 	 b": 1-4, 0 groups
+re BRE icase  "HeLLo" on "say hello": 4-9, 0 groups
+re ERE icase  "[A-Z]+" on "xyz": 0-3, 0 groups
+re BRE  "^b" on "a\nb": no match (1), 0 groups
+re BRE newline  "^b" on "a\nb": 2-3, 0 groups
+re BRE newline  "a.b" on "a\nb": no match (1), 0 groups
+re BRE notbol  "^a" on "a": no match (1), 0 groups
+re ERE  "b$" on "ab": no match (1), 0 groups
+re BRE  "a" on "cat": 2-3, 0 groups
+re ERE  "a(" on "a": error 8, a message 1
+re BRE  "[a" on "a": error 7, a message 1
+re ERE  "a{1" on "a": error 10, a message 1
+re BRE  "a\" on "a": error 5, a message 1
+re BRE  "\(a" on "a": error 8, a message 1
+re BRE  "[[:nope:]]" on "a": error 4, a message 1
+re BRE  "a\{2,1\}" on "a": error 10, a message 1
+re BRE  "\(a\)\2" on "aa": error 6, a message 1
+fnmatch "*.c" "main.c" 0: yes
+fnmatch "*.c" "dir/main.c" 1: no
+fnmatch "*.c" "dir/main.c" 0: yes
+fnmatch "?at" "cat" 0: yes
+fnmatch "?at" "at" 0: no
+fnmatch "[a-c]x" "bx" 0: yes
+fnmatch "[!a-c]x" "dx" 0: yes
+fnmatch "[!a-c]x" "ax" 0: no
+fnmatch "\*" "*" 0: yes
+fnmatch "\*" "x" 0: no
+fnmatch "\*" "\*" 2: yes
+fnmatch "*" "foo/bar" 1: no
+fnmatch "*/*" "foo/bar" 1: yes
+fnmatch "*" ".hidden" 4: no
+fnmatch ".*" ".hidden" 4: yes
+fnmatch "a/*" "a/.b" 5: no
+fnmatch "[[:upper:]]*" "Abc" 0: yes
+fnmatch "[[:upper:]]*" "abc" 0: no
+fnmatch "*[0-9]" "file7" 0: yes
+glob /tmp/regextest/*.c 0: 0, 2: /tmp/regextest/a.c /tmp/regextest/b.c
+glob /tmp/regextest/* 0: 0, 4: /tmp/regextest/a.c /tmp/regextest/b.c /tmp/regextest/c.h /tmp/regextest/sub
+glob /tmp/regextest/*/*.c 0: 0, 1: /tmp/regextest/sub/d.c
+glob /tmp/regextest/s* 2: 0, 1: /tmp/regextest/sub/
+glob /tmp/regextest/?.h 0: 0, 1: /tmp/regextest/c.h
+glob /tmp/regextest/[ab].c 0: 0, 2: /tmp/regextest/a.c /tmp/regextest/b.c
+glob /tmp/regextest/*.x 0: 3,
+glob /tmp/regextest/*.x 16: 0, 1: /tmp/regextest/*.x
+glob /tmp/regextest/.*.c 0: 0, 1: /tmp/regextest/.e.c
+wchar: mbtowc 1 65, then 0; wctomb 1 122; classes 1 0 1 1, case Q q
+files: chmod 0 mode 600, missing -1 ENOENT; umask 22 then 77
+files: chown 0, lchown missing -1, mknod -1 ENOSYS, utimes 0
+files: getpwnam root 1 uid 0, getpwuid 0 root, getpwnam nobody 0
+regextest: done

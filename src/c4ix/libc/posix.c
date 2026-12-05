@@ -14,9 +14,14 @@
 #include <sys/mman.h>
 #include <sys/prctl.h>
 #include <net/if.h>
+#include <pwd.h>
+#include <sys/resource.h>
+#include <sys/times.h>
+#include <sys/utsname.h>
+#include <netdb.h>
 
 // c4ix.h's numbers
-enum { KS_TASKINFO = 214, KS_KILL = 219, KS_ALARM = 271, KS_READLINK = 272 };
+enum { KS_TASKINFO = 214, KS_KILL = 219, KS_CHMOD = 253, KS_ALARM = 271, KS_READLINK = 272 };
 
 int __libc_sigh(int sig, int h);     // opcodes.c: the kernel's handler for SIG
 
@@ -552,4 +557,128 @@ int strftime(char *s, int max, char *fmt, struct tm *tm) {
     if (n >= max) { if (max > 0) s[max - 1] = 0; return 0; }
     s[n] = 0;
     return n;
+}
+
+// ---- files: modes, owners, nodes, times ----
+//
+// A file's mode is the kernel's (vfs_chmod: ext2 keeps it, as RAM files
+// do). There are no owners: chown succeeds on a file that is there and
+// changes nothing. umask is kept for the programs that ask; nothing C4IX
+// makes reads it. C4IX has no device nodes or fifos to make, and keeps no
+// time a program may set: utimes accepts and leaves the mtime.
+static mode_t file_umask = 18;       // 022
+
+int chmod(char *path, mode_t mode) {
+    struct stat st;
+    if (__c4ix_sys(KS_CHMOD, (int)path, mode & 4095, 0) >= 0) return 0;
+    errno = stat(path, &st) < 0 ? ENOENT : EPERM;
+    return -1;
+}
+mode_t umask(mode_t mask) {
+    mode_t old;
+    old = file_umask;
+    file_umask = mask & 511;
+    return old;
+}
+static int file_there(char *path) {
+    struct stat st;
+    if (stat(path, &st) < 0) { errno = ENOENT; return -1; }
+    return 0;
+}
+int chown(char *path, uid_t uid, gid_t gid) { return file_there(path); }
+int lchown(char *path, uid_t uid, gid_t gid) { return file_there(path); }
+int fchown(int fd, uid_t uid, gid_t gid) {
+    struct stat st;
+    if (fstat(fd, &st) < 0) { errno = EBADF; return -1; }
+    return 0;
+}
+int mknod(char *path, mode_t mode, dev_t dev) { errno = ENOSYS; return -1; }
+int mkfifo(char *path, mode_t mode) { errno = ENOSYS; return -1; }
+int utimes(char *path, struct timeval *tv) { return file_there(path); }
+
+// ---- users: root alone ----
+static struct passwd pw_root;
+static char *pw_home() {
+    char *h;
+    h = getenv("HOME");
+    return h && *h ? h : "/";
+}
+static void pw_fill(struct passwd *pw, char *home) {
+    pw->pw_name = "root";
+    pw->pw_passwd = "";
+    pw->pw_uid = 0;
+    pw->pw_gid = 0;
+    pw->pw_gecos = "root";
+    pw->pw_dir = home;
+    pw->pw_shell = "/bin/sh";
+}
+struct passwd *getpwnam(char *name) {
+    if (!name || strcmp(name, "root")) return 0;
+    pw_fill(&pw_root, pw_home());
+    return &pw_root;
+}
+struct passwd *getpwuid(uid_t uid) {
+    if (uid) return 0;
+    pw_fill(&pw_root, pw_home());
+    return &pw_root;
+}
+// ... into the caller's: the home's name in BUF
+static int pw_into(struct passwd *pw, char *buf, size_t n, struct passwd **res) {
+    char *h;
+    int k;
+    h = pw_home();
+    k = strlen(h);
+    if (k + 1 > n) { *res = 0; return ERANGE; }
+    memcpy(buf, h, k + 1);
+    pw_fill(pw, buf);
+    *res = pw;
+    return 0;
+}
+int getpwnam_r(char *name, struct passwd *pw, char *buf, size_t n, struct passwd **res) {
+    if (!name || strcmp(name, "root")) { *res = 0; return 0; }
+    return pw_into(pw, buf, n, res);
+}
+int getpwuid_r(uid_t uid, struct passwd *pw, char *buf, size_t n, struct passwd **res) {
+    if (uid) { *res = 0; return 0; }
+    return pw_into(pw, buf, n, res);
+}
+
+// ---- groups, limits, times ----
+int getgroups(int n, gid_t *list) {
+    if (n > 0) list[0] = 0;
+    return 1;
+}
+int getrlimit(int resource, struct rlimit *r) {
+    r->rlim_cur = RLIM_INFINITY;
+    r->rlim_max = RLIM_INFINITY;
+    return 0;
+}
+int setrlimit(int resource, struct rlimit *r) { return 0; }
+// the clock since boot, in CLK_TCK's hundredths; no task's own times
+clock_t times(struct tms *t) {
+    struct timeval tv;
+    if (t) { t->tms_utime = 0; t->tms_stime = 0; t->tms_cutime = 0; t->tms_cstime = 0; }
+    gettimeofday(&tv, 0);
+    return (tv.tv_sec % 20000000) * 100 + tv.tv_usec / 10000;   // (wrapping inside an int)
+}
+
+// ---- the calendar as text, and the system's names ----
+static char *tm_days = "SunMonTueWedThuFriSat";
+static char *tm_months = "JanFebMarAprMayJunJulAugSepOctNovDec";
+char *asctime(struct tm *tm) {
+    static char buf[32];
+    snprintf(buf, 32, "%.3s %.3s%3d %02d:%02d:%02d %d\n", tm_days + 3 * (tm->tm_wday % 7), tm_months + 3 * (tm->tm_mon % 12),
+             tm->tm_mday, tm->tm_hour, tm->tm_min, tm->tm_sec, 1900 + tm->tm_year);
+    return buf;
+}
+char *ctime(time_t *t) { return asctime(localtime(t)); }
+
+int uname(struct utsname *u) {
+    memset((char *)u, 0, sizeof(struct utsname));
+    strcpy(u->sysname, "C4IX");
+    if (gethostname(u->nodename, 64) < 0) strcpy(u->nodename, "c4ix");
+    strcpy(u->release, "1");
+    strcpy(u->version, "C4IX");
+    strcpy(u->machine, "c4");
+    return 0;
 }

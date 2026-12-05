@@ -335,8 +335,8 @@ VARIABLE T-SU   0 T-SU !
    end 1+ POS !  s SPELLED
    Str dst n TOK, ;
 
-: T-CHAR {: | s end dst n -- :}
-   POS @ TO s  1 POS +!
+: T-CHAR-FROM {: s | end dst n -- :}      \ S: where its spelling starts
+   1 POS +!
    39 STR-END TO end
    end POS @ - 1+ ALLOT: TO dst
    end dst DECODE TO n
@@ -349,6 +349,10 @@ VARIABLE T-SU   0 T-SU !
       Num  n 0> IF dst n 1- + C@ 255 AND ELSE 0 THEN  0 TOK, EXIT
    THEN
    Num  0  n  n 4 - 0 MAX  ?DO  256 *  dst I + C@ 255 AND +  LOOP  0 TOK, ;
+: T-CHAR  POS @ T-CHAR-FROM ;
+\ L'x', a wide character constant: the character's value, as 'x' (libc's
+\ wchar_t is the C locale's byte: wchar.c), spelled with its L, as c4lc
+: T-WCHAR  POS @  1 POS +!  T-CHAR-FROM ;
 
 : T-SLASH {: | d -- :}
    POS @ 1+ PEEK TO d
@@ -395,6 +399,7 @@ VARIABLE T-SU   0 T-SU !
    c 33 < IF 1 POS +! 1 T-WS ! EXIT THEN
    c 35 = IF T-HASH EXIT THEN
    WANT-HDR @ c 60 = AND IF T-HEADER EXIT THEN
+   c 76 = POS @ 1+ PEEK 39 = AND IF T-WCHAR EXIT THEN
    c ID1? IF T-IDENT EXIT THEN
    c DIG? IF T-NUM   EXIT THEN
    c 47  = IF T-SLASH EXIT THEN

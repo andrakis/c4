@@ -48,6 +48,19 @@ Status (2026-10-22):
   `src/tests/bbport/bbnet.sh` checks them over loopback in test-libjs (with
   and without the MMU) and test-c4ix-smp, and test-c4pc-outside and
   test-c4pc-net use them across machines and through the NAT.
+- 2026-12-05: **section 9's open items** are closed: PIC calls through a
+  function pointer, `#if` in `intmax_t`, `LONG_MAX` at 64 bits, and a real
+  `alloca`.
+- 2026-12-05: **an MMU build**, after C4IX's `fork` (`docs/c4ix-mmu.md`,
+  "fork"): `/bin/busybox-mmu`, with its names in `/usr/busybox/mmu/bin`,
+  built with `CONFIG_NOMMU` off. Where busybox re-executes itself, it
+  forks; httpd serves about 85 times as many requests a second (section 9).
+- 2026-12-05: **the full configuration** (§2.4, branch `c4pc-bb2`): section
+  1's fourteen applets beside the network's six, in both builds. libc gained
+  musl 1.2.5's regex, fnmatch and glob, wide characters, POSIX's `environ`
+  and the file calls (§5). `src/tests/bbport/bbapps.sh` runs them under
+  Busybox's own hush and compares with the host's Busybox, in test-libjs
+  (busybox with the MMU and without, busybox-mmu) and test-c4ix-smp.
 
 ## 1. The target
 
@@ -162,7 +175,8 @@ It reads the link map. What it found:
   `asm` appears only in headers, as `barrier()`.
 ### 2.2 The network config (2026-12-05)
 
-`src/tests/bbport/bbnet-config.sh` makes it, from `allnoconfig`:
+`src/tests/bbport/bbnet-config.sh` made it, from `allnoconfig`. It is now
+`bb-config.sh`, with the fourteen applets too (§2.4):
 
 - **On:**
   - `NOMMU`, `BUSYBOX`, `FEATURE_INSTALLER`, `LONG_OPTS`, `SHOW_USAGE`;
@@ -247,6 +261,29 @@ is 212,045 bytes at 32 bits (`-O`, `-g`) and 387,521 at 64; gcc's
 stripped x86-64 binary is 55 KB. `tools/bb-build.sh` compiles the 50 in
 about 45 s with four at once. The applets' `--help` texts are the host
 build's, line for line.
+
+### 2.4 The full configuration (2026-12-05)
+
+`src/tests/bbport/bb-config.sh` adds section 1's applets to §2.2's: `HUSH`
+(with `HUSH_TICK`, `_IF`, `_LOOPS`, `_CASE`, `_ECHO`, `_EXPORT`, `_SET`,
+`_UNSET` and `_TEST`; no job control, history, functions or arithmetic),
+`CAT`, `CP`, `ECHO`, `FALSE`, `HEAD`, `LS` (file types, `-R`, sorting,
+times; no colours or user names), `MKDIR`, `MV`, `RM`, `TAIL`, `TRUE`,
+`WC` and `GREP`. `SH_IS_NONE`: hush is named hush, and C4IX's `/bin/sh` is
+its own. `MMU=1` makes the same with `NOMMU` off.
+
+Both link the same 89 units: 548 KB (busybox) and 532 KB (busybox-mmu)
+at 32 bits. What the step took:
+- **libc** (§5): musl's regex, fnmatch and glob; wide characters;
+  `environ`; mode macros, `getgroups`, `getrlimit`, `times`, `uname`,
+  `ctime`, `strcoll`, `putenv`, errno's other names; and `readdir` from a
+  snapshot, without which `rm -r` skipped entries.
+- **The compilers** (c4lc and c4fc alike): `L'x'`, and a char array's
+  string in braces (musl's).
+- **The build:** `tools/bb-build.sh` gives every unit `autoconf.h` first,
+  as Kbuild's `-include` does. hush tests `ENABLE_HUSH_CASE` before it
+  has included it.
+- **Patches 0005-0007** (§6).
 
 ## 3. The compiler
 
@@ -520,8 +557,8 @@ unix.c `getopt_long`; netdb.c `_res` and `res_init`. The headers are
 `signal.h`, `termios.h`, `setjmp.h`, `stdint.h`, `inttypes.h`, `paths.h`,
 `libgen.h`, `pwd.h`, `grp.h`, `resolv.h`, `arpa/telnet.h`, `net/if.h`,
 `netinet/ip.h`, `netinet/ip_icmp.h` and a few more. B5's fixes are in
-§2.3. What is left of this section is hush's and grep's: `fnmatch`,
-`glob` and `regcomp`.
+§2.3. What was left of this section, hush's and grep's `fnmatch`, `glob` and
+`regcomp`, is musl's now (below, 2026-12-05).
 
 Not needed after all: `memrchr`, `strverscmp`, `strsignal`, and
 `basename`/`dirname` (libbb has its own `bb_basename`).
@@ -531,7 +568,14 @@ Not needed after all: `memrchr`, `strverscmp`, `strsignal`, and
   - **`regcomp`/`regexec`**, for `grep`. This is the largest piece. The
     candidates are musl's TRE-based regex (MIT, about 3,500 lines) or a
     small Thompson-NFA BRE/ERE. Either one is also a good workout for
-    c4lc's §3 features. Until it exists, `grep -F` is all `grep` can do.
+    c4lc's §3 features. **Done (2026-12-05):** musl 1.2.5's
+    `src/regex`, in `src/c4ix/libc/musl/` (its README), as libc's units
+    `regcomp`, `regexec`, `tremem` and `fnmatch` (which has glob). They
+    see `size_t` unsigned, as musl does: musl's `(size_t)-1` is "no
+    limit", and libc's own `size_t` is an `int`. `wchar.c` gives them
+    wide characters in the C locale, a byte each.
+    `src/c4ix/libc/tests/regextest.c` matches glibc's answers, but for one
+    error code POSIX leaves open.
 - **Headers:**
   - `stdint.h`, `inttypes.h` (`PRIu64` and the rest map to word formats),
     `setjmp.h`, `signal.h`, `sys/wait.h`, `sys/ioctl.h`, `termios.h`,
@@ -586,22 +630,31 @@ Not needed after all: `memrchr`, `strverscmp`, `strsignal`, and
 | `0002-duration-no-typeof` | `libbb/duration.c`'s `typeof` |
 | `0003-no-statement-expressions` | `({ ... })`: `APPLET_INSTALL_LOC` as a conditional; `isblank`, `iscntrl`, `isspace` as static functions; `xvfork()` as `bb_c4_xvfork(vfork())` (a C4IX vfork child has a stack of its own and returns from vfork into the caller, so the call is safe); `barrier()` as nothing |
 | `0004-no-vla-c4lc` | the variable-length arrays in `libbb/progress.c` (a fixed 1000 bytes) and `httpd.c` (`xmalloc`) |
+| `0005-hush-label-before-case` | hush's goto label `case_SPECIAL_VAR_SYMBOL` just before a case label: the two swapped, which mark the same place. c4lc and c4fc take a case label only as the switch's own statement |
+| `0006-environ-macro` | `libbb.h` declares `environ` only where it is no macro. libc's is one, `(*__c4ix_environ())`: a shared library hands out functions, not data |
+| `0007-hush-nofork-if` | hush's NOFORK branch under `#if`, not `if`: its condition is a constant 0, and c4lc and c4fc fold no constant condition in a function that has labels, so `run_nofork_applet`, not built, was called |
 
-**As built (2026-12-05):** `tools/bb-build.sh BITS LIBC OUT OBJDIR` is
-the host build. It compiles every `unit` line of `FILES` with c4lc (`-O
--conforming -fno-builtin -funsigned-char -D __c4__`, at 32 bits by
-c4sc-host32 or 64 by c4sc-host) and links them against a `libc.c4s`.
+**As built (2026-12-05):** `tools/bb-build.sh BITS LIBC OUT OBJDIR
+[CONFIG]` is the host build. CONFIG is `nommu` (the default) or `mmu`;
+each has its generated headers, in `gen/` and `gen-mmu/` (out of
+`include/`, since `platform.h` includes `autoconf.h` beside itself), and
+`FILES` says which units are whose (`unit`, `nommu`, `mmu`). It compiles
+every unit with c4lc (`-O -conforming -fno-builtin -funsigned-char -D
+__c4__`, at 32 bits by c4sc-host32 or 64 by c4sc-host), each through a
+wrapper that includes `autoconf.h` first, and links them against a
+`libc.c4s`.
 It compiles again only when the vendored tree, libc's headers or the
 compiler changed, and links again when libc did. build-images.sh calls it
 for the images (objects in `images/build-busybox`), `src/c4pc/disk64.sh`
 for the 64-bit disk, and the Makefile for the c4pc boot disk, against
 that tree's libc.
 
-The program is `/bin/busybox` (`c4ix-busybox.c4r`, in `BIN_ALL`). Its
-applets' names are links to it in `/usr/busybox/bin`, from the manifest's
-`BUSYBOX` list, not `busybox --install`, and off the default PATH: C4IX's
-own `ping`, `nc`, `httpd` and `nslookup` keep those names in `/bin`.
-`PATH=/usr/busybox/bin:$PATH` puts Busybox's first.
+The program is `/bin/busybox` (`c4ix-busybox.c4r`, in `BIN_ALL`), and
+`/bin/busybox-mmu` beside it. Their applets' names are links in
+`/usr/busybox/bin` and `/usr/busybox/mmu/bin`, from the manifest's
+`BUSYBOX` list (all twenty), not `busybox --install`, and off the default
+PATH: C4IX's own `ls`, `cat`, `ping`, `nc` and the rest keep their names
+in `/bin`. `PATH=/usr/busybox/bin:$PATH` puts Busybox's first.
 
 The in-machine build is not there: the root archive carries `src`,
 `docs` and `include`, not `third_party`.
@@ -777,5 +830,19 @@ hush.
   at once, and a Busybox client sending to it stops there. C4IX's own nc
   waits while its stdin is the console. bbnet.sh pairs them so.
 - **httpd re-execs `busybox.c4r` for each connection** (NOMMU): correct,
-  a load of the whole image per request. Not measured.
-- **An MMU Busybox** (forking) waits for `fork` (`docs/c4ix-mmu.md` §13).
+  a load of the whole image per request. **Measured (O5, 2026-12-05):**
+  `hload -n 20 -c 4` of a 25-byte page, under libjs at its 20 MHz, after
+  the root archive's unpack:
+
+  | httpd | requests a second | a request's total, median |
+  |---|---|---|
+  | busybox, re-exec per connection, with the MMU | 0.43 | 6.8 s |
+  | busybox, re-exec, without the MMU | 0.45 | 6.7 s |
+  | busybox-mmu, fork per connection | 36.5 | 94 ms |
+
+  The image is 548 KB, and loading it is nearly all of a re-exec's time.
+  With more than about 29 connections in quick succession, C4IX resets
+  the rest: each loopback connection holds two of its 64 sockets, and a
+  closed one waits in TIME_WAIT. That is C4IX's network, not Busybox.
+- **An MMU Busybox** (forking): done, `/bin/busybox-mmu`, after `fork`
+  (`docs/c4ix-mmu.md`, "fork").

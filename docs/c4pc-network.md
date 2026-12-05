@@ -770,6 +770,10 @@ the applets' names in `/usr/busybox/bin`. They are alternatives beside
 C4IX's own tools, not in their place: `busybox wget URL`, or
 `PATH=/usr/busybox/bin:$PATH` first. It is a NOMMU build: httpd runs each
 connection by re-executing itself from a vfork child (`/proc/self/exe`).
+`/bin/busybox-mmu`, with its names in `/usr/busybox/mmu/bin`, is the same
+built to fork, which C4IX's MMU allows: its httpd forks for each
+connection, about 85 times as fast (docs/busybox-port.md section 9). Both
+now have section 1's fourteen applets too, hush and grep among them.
 
 What they do here, tested:
 - over loopback (`src/tests/bbport/bbnet.sh`, in test-libjs with the MMU

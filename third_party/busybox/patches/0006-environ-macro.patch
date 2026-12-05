@@ -1,0 +1,18 @@
+libbb.h's own declaration of environ, made only where environ is no
+macro. C4IX's libc has it as one, (*__c4ix_environ()): a shared library
+hands programs functions, not data. Declared again here, it would be
+`extern char **(*__c4ix_environ());`, a parenthesised function returning
+a pointer, which c4lc and c4fc do not take.
+
+--- a/include/libbb.h
++++ b/include/libbb.h
+@@ -182,7 +182,9 @@
+ 
+ /* Some libc's forget to declare these, do it ourself */
+ 
++#ifndef environ
+ extern char **environ;
++#endif
+ /* klogctl is in libc's klog.h, but we cheat and not #include that */
+ int klogctl(int type, char *b, int len);
+ #ifndef PATH_MAX

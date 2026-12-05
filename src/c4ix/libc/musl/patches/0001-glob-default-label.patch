@@ -1,0 +1,18 @@
+glob.c's expand_tilde: a default label inside an if (case 0 falls into
+the if's body, whose return is default's too). c4lc and c4fc take labels
+on a switch's own statements only; the same meaning, written so.
+
+--- a/glob.c
++++ b/glob.c
+@@ -209,8 +209,10 @@
+ 			return GLOB_NOSPACE;
+ 		case 0:
+ 			if (!res)
+-		default:
+ 				return GLOB_NOMATCH;
++			break;
++		default:
++			return GLOB_NOMATCH;
+ 		}
+ 		home = pw.pw_dir;
+ 	}

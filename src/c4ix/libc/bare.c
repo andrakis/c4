@@ -253,9 +253,137 @@ int uclose(int fd) {
     return r < 0 ? 0 - 1 : 0;
 }
 
+// ---- signals: signal() and raise() ----
+//
+// The machine has one signal handler per number (SIGH, __c4_signal), and
+// it traps into it between two instructions when a signal comes: Ctrl+C
+// is SIGINT, from libjs's terminal (keys.js, the page's Ctrl+C button) and
+// from cli.js's (which, with no handler, ends the run instead), and SIGTERM
+// is cli.js's. So a handler here runs whatever the program is doing --
+// a loop that never calls libc included -- and not only at the next read.
+// signal() makes the machine's handler sig_trap while the program has a
+// handler or SIG_IGN, and puts the one before back for SIG_DFL and at
+// exit: under C4DOS that is DOS's (none), and a program's left there would
+// be called after DOS has freed it.
+//
+// The program's handler does not run inside the trap: a trap holds the
+// machine's interrupts until its TLEV, and C4DOS's exit leaves by setting
+// bp (dos_exit), so a handler that exits -- ozdemo's does -- would leave
+// them held for whatever DOS runs next (C4KE, from the ladder). sig_trap
+// builds a second frame instead, as C4IX's kernel does for C4KE programs
+// (src/c4ix/c4ke.c, ck_signal_deliver): its TLEV goes on into sig_tramp,
+// an ordinary call, whose return lands on a TLEV that puts back what the
+// signal interrupted. One handler runs at a time; one that comes meanwhile
+// runs after it.
+//
+// Under C4KE the machine's handler is C4KE's (a task's SIGH is its own,
+// c4ke_pm.c), so there signal() only records the handler, for raise.
+// With SIG_DFL, SIGINT, SIGTERM and SIGKILL end the program and the rest
+// do nothing, as C4IX has it (signal.h).
+enum { NSIGS = 65, SIG_GAP = 256 };
+int uexit(int code);
+static int sig_h[NSIGS];          // the program's: 0 SIG_DFL, 1 SIG_IGN, or a function
+static int sig_mine[NSIGS];       // 1 while the machine's handler for it is sig_trap
+static int sig_before[NSIGS];     // the machine's handler before sig_trap
+static int sig_pend[NSIGS];       // came while a handler ran
+static int sig_busy;              // a handler is running
+static int sig_tlev;              // a TLEV instruction, as data: where sig_tramp returns to
+
+static void sig_run(int sig) {
+    int h;
+    void (*f)(int);
+    h = sig_h[sig];
+    if (h == 0) { if (sig == 2 || sig == 9 || sig == 15) uexit(128 + sig); }
+    else if (h != 1) { f = (void (*)(int))h; f(sig); }
+}
+static int sig_next() {
+    int s;
+    s = 1;
+    while (s < NSIGS && !sig_pend[s]) ++s;
+    if (s == NSIGS) return 0;
+    sig_pend[s] = 0;
+    return s;
+}
+// SIG's handler, and then any that came while it ran
+static void sig_loop(int sig) {
+    while (sig) {
+        sig_busy = 1;
+        sig_run(sig);
+        sig_busy = 0;
+        sig = sig_next();
+    }
+}
+// what the second frame calls: of its eight words only SIG matters
+static void sig_tramp(int interval, int type, int sig, int mode, int a, int bp, int sp, int pc) {
+    sig_loop(sig);
+}
+// the machine's handler. Its parameters are the trap's frame, and what is
+// assigned to them is what the trap's TLEV resumes with (as sched.c's
+// sched_trap): here sig_tramp, on a frame below this one that holds what
+// the trap holds
+static void sig_trap(int interval, int type, int sig, int mode, int a, int bp, int sp, int pc) {
+    int *f, *h;
+    if (sig < 1 || sig >= NSIGS || sig_h[sig] == 1) return;
+    if (sig_busy) { sig_pend[sig] = 1; return; }
+    sig_busy = 1;
+    if (!sig_tlev) sig_tlev = __opcode("TLEV");
+    h = (int *)&sig_tramp;
+    f = (int *)&f - SIG_GAP;      // clear of this frame and the trap's
+    *--f = interval;              // bp+9
+    *--f = type;                  // bp+8
+    *--f = sig;                   // bp+7
+    *--f = mode;                  // bp+6
+    *--f = a;                     // bp+5
+    *--f = bp;                    // bp+4
+    *--f = sp;                    // bp+3
+    *--f = pc;                    // bp+2
+    *--f = (int)&sig_tlev;        // bp+1: where sig_tramp's LEV lands
+    --f;
+    *f = (int)f;                  // bp+0, itself, as the machine's are
+    bp = (int)f;
+    sp = (int)(f - h[1]);         // room for sig_tramp's locals (its ENT's operand)
+    pc = (int)(h + 2);            // past the ENT
+}
+// the machine's handlers as they were before the program's
+static void sig_restore() {
+    int s;
+    s = 1;
+    while (s < NSIGS) {
+        if (sig_mine[s]) { sig_mine[s] = 0; __c4_signal(s, sig_before[s]); }
+        ++s;
+    }
+}
+// a program that returns from main never calls uexit: its image's
+// destructors run, here and under C4DOS
+void __attribute__((destructor)) __bare_sig_fini() { sig_restore(); }
+
+int signal(int sig, int h) {
+    int old;
+    if (sig < 1 || sig >= NSIGS || sig == 9 || sig == 19) return 0 - 1;   // SIG_ERR; SIGKILL and SIGSTOP are not caught
+    old = sig_h[sig];
+    sig_h[sig] = h;
+    if (h && !sig_mine[sig] && !__c4ke_exit) {
+        sig_before[sig] = (int)__c4_signal(sig, (int)&sig_trap);
+        sig_mine[sig] = 1;
+    } else if (!h && sig_mine[sig]) {
+        sig_mine[sig] = 0;
+        __c4_signal(sig, sig_before[sig]);
+    }
+    return old;
+}
+// SIG's handler, before raise returns (or after the one running, if
+// raised from a handler)
+int raise(int sig) {
+    if (sig < 1 || sig >= NSIGS) return 0 - 1;
+    if (sig_busy) sig_pend[sig] = 1;
+    else sig_loop(sig);
+    return 0;
+}
+
 // exit: back to DOS's prompt, the task ends under C4KE, or the machine
-// stops
+// stops. Signals go back to the machine's handlers first.
 int uexit(int code) {
+    sig_restore();
     if (dos() && __c4dos_api[DOS_EXIT]) dos1(DOS_EXIT, code);
     if (__c4ke_exit) __c4_opcode(code, __c4ke_exit);
     exit(code);

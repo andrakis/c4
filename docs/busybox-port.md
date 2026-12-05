@@ -727,10 +727,17 @@ hush.
   `long` is a word only where libc says so. Busybox at 64 bits builds
   and runs; nothing in the network applets compares them.
 - **`alloca` is `malloc`** (patch 0001), never freed.
-- **A call through a function pointer in the PIC libc.** A global
-  function pointer that net.c set and unix.c called (the first form of the
-  dup fix) jumped to address 4. The same code outside a library works.
-  Not chased: libc calls net.c directly now.
+- **A call through a function pointer in the PIC libc.** Closed (O1).
+  A global function pointer that net.c set and unix.c called (the first
+  form of the dup fix) jumped to address 4. Under `-fpic` a global's
+  address is an offset from `__c4_dbase`, which `g:picify` adds to an
+  IMM's operand only; a `JSRI` of the global kept the bare offset and
+  called whatever word was there. c4lc now loads the pointer through an
+  IMM and calls it as a call through an expression does (return address
+  pushed, `JMPA`). c4fc has no `-fpic`. `src/tests/picfp/picfp.sh`
+  (`[--mmu]`) builds a two-unit `-fpic` library that calls through a
+  global, a static, an array element and an extern pointer, and runs a
+  program using it in C4IX.
 - **nc against nc.** Busybox's nc ends when the other side closes, as nc
   1.10 does, and a background job's stdin in C4IX's shell is at its end
   from the start. So `busybox nc -l PORT > file &` closes its sending half

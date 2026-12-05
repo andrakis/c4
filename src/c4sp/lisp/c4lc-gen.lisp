@@ -2247,6 +2247,23 @@
 		(define t (g:third s))
 		(if (if (= (g:second s) 'fun) true (= (g:second s) 'ext)) t
 		(if (g:fnty? t) (g:fnret t) t)))))
+;; a call through a global function pointer: JSRI of the global's
+;; address. Under -fpic that address is an offset from __c4_dbase, which
+;; g:picify adds to an IMM's operand only -- a JSRI kept the bare offset,
+;; and called whatever word was there (busybox-port.md section 9). So
+;; there the pointer is loaded through an IMM that g:picify rebases, and
+;; called as g:callexpr calls: the return address pushed, JMPA to it.
+(define g:jsri (lambda (op)
+	(if (if gen:pic gen:objmode false)
+		(begin
+			(define l (g:newlabel))
+			(g:emit (list 'IMM (list 'code l)))
+			(g:emit '(PSH))
+			(g:emit (list 'IMM op))
+			(g:emit '(LI))
+			(g:emit '(JMPA))
+			(g:label! l))
+		(g:emit (list 'JSRI op)))))
 (define g:call (lambda (e)
 	(begin
 		(define n (g:second e))
@@ -2290,8 +2307,8 @@
 					(begin (g:emit (list 'LEA rtmp)) (g:emit '(PSH)) (set! t (+ t 1)))
 				nil)
 				(g:emit (list 'JSR (g:funref s))))
-		(if (= cl 'glo) (g:emit (list 'JSRI (g:glooperand (index s 3))))
-		(if (= cl 'extg) (g:emit (list 'JSRI (list 'extph (index s 3))))
+		(if (= cl 'glo) (g:jsri (g:glooperand (index s 3)))
+		(if (= cl 'extg) (g:jsri (list 'extph (index s 3)))
 		(if (= cl 'loc) (g:emit (list 'JSRS (- g:loc (index s 3))))
 		(g:die (+ "bad function call: " n)))))))
 		(if (> t 0) (g:emit (list 'ADJ t)) nil)

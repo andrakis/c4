@@ -182,7 +182,9 @@
 
 /* Some libc's forget to declare these, do it ourself */
 
+#ifndef environ
 extern char **environ;
+#endif
 /* klogctl is in libc's klog.h, but we cheat and not #include that */
 int klogctl(int type, char *b, int len);
 #ifndef PATH_MAX

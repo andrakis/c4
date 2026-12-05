@@ -15,6 +15,10 @@
 #include <sys/prctl.h>
 #include <net/if.h>
 #include <pwd.h>
+#include <sys/resource.h>
+#include <sys/times.h>
+#include <sys/utsname.h>
+#include <netdb.h>
 
 // c4ix.h's numbers
 enum { KS_TASKINFO = 214, KS_KILL = 219, KS_CHMOD = 253, KS_ALARM = 271, KS_READLINK = 272 };
@@ -637,4 +641,44 @@ int getpwnam_r(char *name, struct passwd *pw, char *buf, size_t n, struct passwd
 int getpwuid_r(uid_t uid, struct passwd *pw, char *buf, size_t n, struct passwd **res) {
     if (uid) { *res = 0; return 0; }
     return pw_into(pw, buf, n, res);
+}
+
+// ---- groups, limits, times ----
+int getgroups(int n, gid_t *list) {
+    if (n > 0) list[0] = 0;
+    return 1;
+}
+int getrlimit(int resource, struct rlimit *r) {
+    r->rlim_cur = RLIM_INFINITY;
+    r->rlim_max = RLIM_INFINITY;
+    return 0;
+}
+int setrlimit(int resource, struct rlimit *r) { return 0; }
+// the clock since boot, in CLK_TCK's hundredths; no task's own times
+clock_t times(struct tms *t) {
+    struct timeval tv;
+    if (t) { t->tms_utime = 0; t->tms_stime = 0; t->tms_cutime = 0; t->tms_cstime = 0; }
+    gettimeofday(&tv, 0);
+    return (tv.tv_sec % 20000000) * 100 + tv.tv_usec / 10000;   // (wrapping inside an int)
+}
+
+// ---- the calendar as text, and the system's names ----
+static char *tm_days = "SunMonTueWedThuFriSat";
+static char *tm_months = "JanFebMarAprMayJunJulAugSepOctNovDec";
+char *asctime(struct tm *tm) {
+    static char buf[32];
+    snprintf(buf, 32, "%.3s %.3s%3d %02d:%02d:%02d %d\n", tm_days + 3 * (tm->tm_wday % 7), tm_months + 3 * (tm->tm_mon % 12),
+             tm->tm_mday, tm->tm_hour, tm->tm_min, tm->tm_sec, 1900 + tm->tm_year);
+    return buf;
+}
+char *ctime(time_t *t) { return asctime(localtime(t)); }
+
+int uname(struct utsname *u) {
+    memset((char *)u, 0, sizeof(struct utsname));
+    strcpy(u->sysname, "C4IX");
+    if (gethostname(u->nodename, 64) < 0) strcpy(u->nodename, "c4ix");
+    strcpy(u->release, "1");
+    strcpy(u->version, "C4IX");
+    strcpy(u->machine, "c4");
+    return 0;
 }

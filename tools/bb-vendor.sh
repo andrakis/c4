@@ -6,7 +6,7 @@
 #
 # TARBALL is busybox-1.37.0.tar.bz2, which must match its sha256. What is
 # taken from it is what the host builds used (src/tests/bbport/
-# bbnet-config.sh, then make): BUILD, the NOMMU configuration, and
+# bb-config.sh, then make): BUILD, the NOMMU configuration, and
 # BUILD_MMU, the same with CONFIG_NOMMU off (busybox-mmu). From each, the
 # units its link pulled in (busybox_unstripped.map, and applets.c) and
 # the headers Kbuild saw them include (.*.o.cmd). Each build's generated

@@ -70,10 +70,11 @@ check() {
 yes_if() { if "$@" > /dev/null 2>&1; then echo yes; else echo no; fi; }
 section() { printf '%s\n' "$out" | sed -n "/^$1\$/,/^BB-END\$/p" | grep -v "^$1\$\|^BB-END\$\|^c4ix:\|^\$" | sort; }
 
-check "busybox --list says the six" \
-    $( [ "$(section BB-LIST | tr '\n' ' ')" = "httpd nc nslookup ping telnet wget " ] && echo yes || echo no)
-check "$NAMES holds the six" \
-    $( [ "$(section BB-NAMES | tr '\n' ' ')" = "httpd nc nslookup ping telnet wget " ] && echo yes || echo no)
+ALL="cat cp echo false grep head httpd hush ls mkdir mv nc nslookup ping rm tail telnet true wc wget "
+check "busybox --list says the twenty" \
+    $( [ "$(section BB-LIST | tr '\n' ' ')" = "$ALL" ] && echo yes || echo no)
+check "$NAMES holds the twenty" \
+    $( [ "$(section BB-NAMES | tr '\n' ' ')" = "$ALL" ] && echo yes || echo no)
 crc=$(printf '%s\n' "$out" | sed -n "s|^\([0-9a-f]*\) [0-9]* $F\$|\1 |p" | head -1)
 size=$(printf '%s\n' "$out" | sed -n "s|^[0-9a-f]* \([0-9]*\) $F\$|\1|p" | head -1)
 same() { printf '%s\n' "$out" | grep -qx "${crc}$size $1"; }

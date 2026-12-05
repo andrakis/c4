@@ -1,0 +1,26 @@
+hush's NOFORK branch in run_pipe under #if rather than if. Its
+condition, ENABLE_FEATURE_SH_NOFORK && NUM_APPLETS > 1, is a constant (0
+here), and gcc drops the branch with its call of run_nofork_applet, which
+is not built then. c4lc and c4fc fold no constant condition in a function
+that has a label, since a goto may enter the branch, and run_pipe has many.
+
+--- a/shell/hush.c
++++ b/shell/hush.c
+@@ -9576,7 +9576,8 @@
+ #endif
+ 			}
+ 		} else
+-		if (ENABLE_FEATURE_SH_NOFORK && NUM_APPLETS > 1) {
++#if ENABLE_FEATURE_SH_NOFORK && NUM_APPLETS > 1
++		if (1) {
+ 			int n = find_applet_by_name(argv_expanded[0]);
+ 			if (n < 0 || !APPLET_IS_NOFORK(n))
+ 				goto must_fork;
+@@ -9601,6 +9602,7 @@
+ 				rcode = run_nofork_applet(n, argv_expanded);
+ 			}
+ 		} else
++#endif
+ 			goto must_fork;
+ 
+ 		restore_redirects(squirrel);

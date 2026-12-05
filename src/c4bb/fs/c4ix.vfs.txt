@@ -22,13 +22,13 @@ BIN_ALL = hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice
 # through its OP_VFS_PUT. In /bin only, under their own names.
 # c4sc is the compiled c4lc, what the BUILD.B4K files under /usr run.
 TOOLS = c4cc c4rlink c4rdump cpp c4sp c4th c4sc
-# Busybox's network applets (docs/busybox-port.md): /bin/busybox, in
-# BIN_ALL above, runs the one its first argument or its own name says.
-# Their names are in /usr/busybox/bin, off PATH: C4IX's own ping, nc,
-# httpd and nslookup keep those names in /bin. /bin/busybox-mmu is the
+# Busybox's applets (docs/busybox-port.md): /bin/busybox, in BIN_ALL
+# above, runs the one its first argument or its own name says. Their names
+# are in /usr/busybox/bin, off PATH: C4IX's own ls, cat, wc, sh, ping, nc
+# and the rest keep their names in /bin. /bin/busybox-mmu is the
 # same applets built to fork (CONFIG_NOMMU off), which needs the MMU; its
 # names are in /usr/busybox/mmu/bin.
-BUSYBOX = wget nc telnet httpd ping nslookup
+BUSYBOX = cat cp echo false grep head httpd hush ls mkdir mv nc nslookup ping rm tail telnet true wc wget
 # Unpacked over / after everything above, by c4ix-persist (which then
 # lays the last session's saved changes over it): in the background
 # at the console's boot (vfsload prints the task; "wait ID" blocks on it),

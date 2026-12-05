@@ -120,8 +120,11 @@ enum {
     ESOCKTNOSUPPORT = 94, EOPNOTSUPP = 95, EAFNOSUPPORT = 97, EADDRINUSE = 98, EADDRNOTAVAIL = 99,
     ENETUNREACH = 101, ECONNABORTED = 103, ECONNRESET = 104, EISCONN = 106, ENOTCONN = 107,
     ETIMEDOUT = 110, ECONNREFUSED = 111, EHOSTUNREACH = 113, EALREADY = 114, EINPROGRESS = 115,
-    ENOBUFS = 105, ESHUTDOWN = 108, EHOSTDOWN = 112
+    ENOBUFS = 105, ESHUTDOWN = 108, EHOSTDOWN = 112,
+    // the rest of Linux's that programs name (Busybox's hush: EBUSY)
+    ENOTBLK = 15, EBUSY = 16, EDEADLK = 35, EIDRM = 43, ENOSTR = 60, ENODATA = 61, ETIME = 62, ENOSR = 63, ENOLINK = 67, EPROTO = 71, EMULTIHOP = 72, EBADMSG = 74, EPROTOTYPE = 91, ENETDOWN = 100, ENETRESET = 102, ETOOMANYREFS = 109, ESTALE = 116, EDQUOT = 122, ECANCELED = 125, EOWNERDEAD = 130, ENOTRECOVERABLE = 131
 };
+#define EDEADLOCK EDEADLK
 #define EWOULDBLOCK EAGAIN
 #define ENOTSUP EOPNOTSUPP
 char *strerror(int e);
@@ -238,14 +241,43 @@ struct stat {
     int st_blksize;
     int st_blocks;      // 512-byte blocks
 };
-enum { S_IFMT = 61440, S_IFDIR = 16384, S_IFREG = 32768, S_IFCHR = 8192, S_IFIFO = 4096,
-       S_IXUSR = 64, S_IWUSR = 128, S_IRUSR = 256,
-       // the old names, which code from DOS days uses
-       S_IWRITE = 128, S_IREAD = 256 };
+// a mode's bits, POSIX's values, as macros: #if sees them (Busybox's
+// mode_string.c checks them so). C4IX makes directories, files, the
+// console's character device and pipes; the rest are named for programs.
+#define S_IFMT   61440    // 0170000
+#define S_IFSOCK 49152    // 0140000
+#define S_IFLNK  40960    // 0120000
+#define S_IFREG  32768    // 0100000
+#define S_IFBLK  24576    // 0060000
+#define S_IFDIR  16384    // 0040000
+#define S_IFCHR  8192     // 0020000
+#define S_IFIFO  4096     // 0010000
+#define S_ISUID  2048     // 04000
+#define S_ISGID  1024     // 02000
+#define S_ISVTX  512      // 01000
+#define S_IRWXU  448      // 0700
+#define S_IRUSR  256
+#define S_IWUSR  128
+#define S_IXUSR  64
+#define S_IRWXG  56       // 070
+#define S_IRGRP  32
+#define S_IWGRP  16
+#define S_IXGRP  8
+#define S_IRWXO  7
+#define S_IROTH  4
+#define S_IWOTH  2
+#define S_IXOTH  1
+// the old names, which code from DOS days uses
+#define S_IREAD  S_IRUSR
+#define S_IWRITE S_IWUSR
+#define S_IEXEC  S_IXUSR
 #define S_ISDIR(m)  (((m) & S_IFMT) == S_IFDIR)
 #define S_ISREG(m)  (((m) & S_IFMT) == S_IFREG)
 #define S_ISCHR(m)  (((m) & S_IFMT) == S_IFCHR)
 #define S_ISFIFO(m) (((m) & S_IFMT) == S_IFIFO)
+#define S_ISLNK(m)  (((m) & S_IFMT) == S_IFLNK)
+#define S_ISBLK(m)  (((m) & S_IFMT) == S_IFBLK)
+#define S_ISSOCK(m) (((m) & S_IFMT) == S_IFSOCK)
 int  stat(char *path, struct stat *st);
 int  lstat(char *path, struct stat *st);   // stat: there are no symbolic links
 int  fstat(int fd, struct stat *st);
@@ -277,6 +309,9 @@ char *memset(char *d, int c, int n);
 int   memcmp(char *a, char *b, int n);
 char *memchr(char *s, int c, int n);
 char *strchrnul(char *s, int c);
+// the C locale's collation: bytes, as strcmp
+int   strcoll(char *a, char *b);
+int   strxfrm(char *d, char *s, int n);
 char *stpcpy(char *d, char *s);
 char *stpncpy(char *d, char *s, int n);
 char *mempcpy(char *d, char *s, int n);
@@ -335,6 +370,8 @@ int  lchown(char *path, uid_t uid, gid_t gid);
 int  fchown(int fd, uid_t uid, gid_t gid);
 int  mknod(char *path, mode_t mode, dev_t dev);
 int  mkfifo(char *path, mode_t mode);
+// the groups: root's alone, 0
+int  getgroups(int n, gid_t *list);
 
 // ---- stdlib ----
 char *malloc(int n);
@@ -355,6 +392,13 @@ char *bsearch(char *key, char *base, int n, int size, int cmp);
 char *getenv(char *name);
 int   setenv(char *name, char *value, int overwrite);
 int   unsetenv(char *name);
+int   putenv(char *s);          // NAME=VALUE itself (kept), or NAME alone, out
+int   clearenv();
+// environ: NAME=VALUE each, ending in 0 (stdlib.c). A shared library hands
+// programs functions, not data: so `extern char **environ;` is a
+// declaration of this, and environ an lvalue as POSIX's is.
+char ***__c4ix_environ();
+#define environ (*__c4ix_environ())
 int   system(char *cmd);
 int   rand();
 void  srand(unsigned int seed);
@@ -468,13 +512,19 @@ struct dirent {
     int d_type;         // DT_DIR or DT_REG
 };
 enum { DT_UNKNOWN = 0, DT_FIFO = 1, DT_CHR = 2, DT_DIR = 4, DT_BLK = 6, DT_REG = 8, DT_LNK = 10, DT_SOCK = 12, DT_WHT = 14 };
+// A directory's entries as opendir found them: removing one while reading
+// (rm -r) skips none of the rest. C4IX's directories have no . or ..
 typedef struct __c4ix_dir {
     struct dirent *ent;     // what readdir returns, refilled each call
-    int index;
+    int index;              // the next of them to give
     char path[256];
+    char *names;            // each entry's name, 64 bytes each
+    char *dirs;             // ... and whether it is a directory
+    int n;
 } DIR;
 DIR *opendir(char *path);
 struct dirent *readdir(DIR *d);
+void rewinddir(DIR *d);
 int closedir(DIR *d);
 
 // ---- time ----
@@ -493,6 +543,9 @@ enum { CLOCKS_PER_SEC = 1000 };
 struct tm *gmtime_r(time_t *t, struct tm *out);
 struct tm *localtime_r(time_t *t, struct tm *out);
 int strftime(char *s, int max, char *fmt, struct tm *tm);
+// "Thu Jan  1 00:00:00 1970\n", as C has it (in a buffer of the library's)
+char *asctime(struct tm *tm);
+char *ctime(time_t *t);
 struct timespec { time_t tv_sec; long tv_nsec; };
 int nanosleep(struct timespec *req, struct timespec *rem);
 

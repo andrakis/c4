@@ -43,13 +43,18 @@ mkdir -p "$O" "$(dirname "$OUT")"
 if [ ! -f "$O/stamp" ] || [ "$(cat "$O/stamp")" != "$BITS $G $COMP $CONFIG" ] || \
    [ -n "$(find $BB $INC $COMP src/c4sp/lisp/c4lc*.lisp -newer "$O/stamp" -type f -print -quit)" ]; then
     echo "bb-build: compiling Busybox's $(echo $units | wc -w) units at $BITS bits ($CONFIG)"
-    rm -f "$O"/*.c4o "$O"/*.log "$O"/*.bad "$O/stamp"
+    rm -f "$O"/*.c4o "$O"/*.log "$O"/*.bad "$O"/*.w.c "$O/stamp"
+    # each unit through a wrapper that includes autoconf.h first, as
+    # Kbuild's -include does (hush tests ENABLE_HUSH_CASE before it has
+    # included anything that would), then the unit by its whole path, so
+    # its own "..." includes are found beside it
     unit() {
         local n
         n=$(echo $1 | tr / _)
+        printf '#include "autoconf.h"\n#include "%s"\n' "$PWD/$BB/$1.c" > "$O/$n.w.c"
         $CC -O $G -conforming -fno-builtin -funsigned-char -c \
             -D __c4__ -D NDEBUG -D _GNU_SOURCE -D 'BB_VER="1.37.0"' \
-            -I $GEN -I $BB/include -I $BB/libbb -I $INC $BB/$1.c "$O/$n.c4o" > "$O/$n.log" 2>&1 || touch "$O/$n.bad"
+            -I $GEN -I $BB/include -I $BB/libbb -I $INC "$O/$n.w.c" "$O/$n.c4o" > "$O/$n.log" 2>&1 || touch "$O/$n.bad"
     }
     for u in $units; do
         unit $u &

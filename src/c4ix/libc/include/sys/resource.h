@@ -1,6 +1,6 @@
 // sys/resource.h -- limits and usage: the structs and names, for the
-// programs that mention them; C4IX keeps neither, and its libc has no
-// getrlimit yet
+// programs that mention them. C4IX keeps neither: getrlimit says there is
+// no limit, and setrlimit accepts and keeps nothing (posix.c)
 
 #ifndef __C4IX_SYS_RESOURCE_H
 #define __C4IX_SYS_RESOURCE_H 1
@@ -20,5 +20,7 @@ struct rusage {
 };
 enum { RUSAGE_SELF = 0, RUSAGE_CHILDREN = -1 };
 enum { PRIO_PROCESS = 0, PRIO_PGRP = 1, PRIO_USER = 2 };
+int getrlimit(int resource, struct rlimit *r);
+int setrlimit(int resource, struct rlimit *r);
 
 #endif

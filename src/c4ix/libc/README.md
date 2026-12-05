@@ -37,13 +37,15 @@ the same compiler interpreted) and `-I src/c4ix/libc/include`.
 | `include/libc.h` | the interface; `include/*.h` are the standard names for it. `sys/socket.h`, `netinet/in.h`, `netinet/tcp.h`, `arpa/inet.h`, `netdb.h`, `poll.h`, `sys/select.h`, `sys/time.h` and `sys/ioctl.h` are net.c's and netdb.c's |
 | `sys.h` | private: the libc4ix functions the library is built on |
 | `string.c` | string.h and ctype.h |
-| `stdlib.c` | `malloc` (a size word ahead of each block), `realloc`, `exit` and `atexit`, `strtol`, `qsort`, the environment (read in from the kernel's copy, which `execve` set), `rand` |
+| `stdlib.c` | `malloc` (a size word ahead of each block), `realloc`, `exit` and `atexit`, `strtol`, `qsort`, the environment: `environ` as POSIX has it, one `NAME=VALUE` vector, read in from the kernel's copy that `execve` set, which `getenv`, `setenv`, `unsetenv` and `putenv` (the caller's string, kept) work on; `rand` |
 | `stdio.c` | `FILE`s, `fopen` and the rest, `fseek`/`ftell`/`rewind`, `fread` straight into the caller's memory for large reads, `printf` with flags, widths, precisions and every conversion but `%a`, and `scanf`/`sscanf`/`fscanf`: `d i u o x X p n c s [set] f e g a`, widths, `*`, `h hh l ll` |
 | `fp.c` | `printf`'s `%f %e %g` digits and `strtod`/`strtof`/`atof`, exact both ways (glibc's answers) |
 | `math.c` | `<math.h>`, after fdlibm: within an ulp or two of glibc, the bit-exact ones exact |
-| `unix.c` | `open` … `rename`, `lseek`, `stat` and `fstat`, `link`, `truncate`, `execve` and `waitpid`, `opendir`, `getopt`, `errno` and `strerror`, `time`. `vfork` is libc4ix's, since it must execute the syscall itself (`src/c4ix/sched.c`) |
+| `unix.c` | `open` … `rename`, `lseek`, `stat` and `fstat`, `link`, `truncate`, `execve` and `waitpid`, `opendir` (which reads a directory's names at once, so `rm -r` skips none), `getopt`, `errno` and `strerror`, `time`. `vfork` is libc4ix's, since it must execute the syscall itself (`src/c4ix/sched.c`) |
 | `net.c` | BSD sockets over C4IX's network (docs/c4pc-network.md, N5): `socket` … `getsockopt`, `poll`, `select`, `fcntl`, `ioctl`, `gettimeofday`, `inet_*` and the byte order. A socket's options are kept by fd, and `dup`, `dup2` and `F_DUPFD` copy them |
-| `posix.c` | what Busybox's network applets asked for (docs/busybox-port.md §5): signals (`sigaction` … `setitimer`, a handler run on the task's stack), termios over the console's raw mode, `execvp`, `getppid`, `readlink`, `realpath`, `mkstemp`, `strftime`, `gmtime_r`; stubs for identities, `chroot`, `symlink`, `mmap`, `setjmp`/`longjmp` (`longjmp` aborts) |
+| `posix.c` | what Busybox's network applets asked for (docs/busybox-port.md §5): signals (`sigaction` … `setitimer`, a handler run on the task's stack), termios over the console's raw mode, `execvp`, `getppid`, `readlink`, `realpath`, `mkstemp`, `strftime`, `gmtime_r`; stubs for identities, `chroot`, `symlink`, `mmap`, `setjmp`/`longjmp` (`longjmp` aborts); for the full Busybox: `chmod`, `umask`, `chown`, `mknod` (ENOSYS), `utimes`, root's `getpwnam`/`getpwuid`, `getgroups`, `getrlimit`, `times`, `uname`, `ctime` |
+| `wchar.c` | wide characters in the C locale, a byte each: `mbtowc` and the rest, the `isw*` classes, `wctype`/`iswctype`, `towupper`/`towlower` |
+| `regcomp.c`, `regexec.c`, `tremem.c`, `fnmatch.c` | musl 1.2.5's `regcomp`, `regexec`, `regerror`, `fnmatch`, `glob` (TRE, MIT and BSD), each including its file in `musl/` (its README and COPYRIGHT). They see `size_t` unsigned, as musl does |
 | `netdb.c` | the names: `getaddrinfo`, `getnameinfo`, `gethostbyname`, the services and protocols, `gethostname`; DNS as `c4ix_net.h` asks it |
 | `opcodes.c` | the VM's `MALC`, `FREE`, `MCPY`, `MSET` and `MCMP`, as `__libc_*`. Compiled without `-fno-builtin` |
 | `bare.c` | `sys.h` with no C4IX: the machine's own opcodes, and C4DOS's API when there is one (below). Compiled without `-fno-builtin` |
@@ -53,8 +55,9 @@ the same compiler interpreted) and `-I src/c4ix/libc/include`.
 | `tests/pictest.c` | two at once must keep their own libc data while sharing its code (`make test-libjs`) |
 | `tests/unixtest.c` | the kernel's POSIX calls: `vfork` and `execve` with an environment, `waitpid`, `lseek`, `fstat`, `O_APPEND`/`O_EXCL`, `link`, `truncate`, signals, `alarm` and `setitimer`, `/dev/null`, `/proc/self/exe`; `tests/unixtest.txt` is its output (`make test-libjs`, with the MMU and without) |
 | `tests/forktest.c` | `fork` under the MMU: the child's copies of globals, stack and blocks at the parent's addresses, pipes, `waitpid`, exec, grandchildren, frees on either side, 200 forks without a leak; `tests/forktest.txt` is its output (`make test-libjs`, `test-c4ix-smp`); ENOSYS without the MMU |
+| `tests/regextest.c` | `regex.h` (BRE, ERE, groups, flags, errors), `fnmatch`, `glob`, wide characters and the file calls; `tests/regextest.txt` is its output (`make test-libjs`), which glibc prints too but for one error code |
 | `tests/nettest.c` | the sockets over loopback (TCP, UDP, ICMP, poll, select, the options, fcntl) and the names; `tests/nettest.txt` is its output (`make test-libjs`). `nettest get HOST PORT PATH` fetches a file over HTTP |
-| `BUILD.B4K` | rebuilds `libc.c4s`, `libctest`, `pictest`, `unixtest`, `forktest`, `nettest` and `pthreadtest` inside C4IX |
+| `BUILD.B4K` | rebuilds `libc.c4s`, `libctest`, `pictest`, `unixtest`, `forktest`, `regextest`, `nettest` and `pthreadtest` inside C4IX |
 
 ## Without C4IX
 

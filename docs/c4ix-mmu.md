@@ -1314,8 +1314,10 @@ compare costs depends on the machine and the V8 that runs it.
   and a wrong one would read another task's memory where it now halts.
   fork's copies alone share addresses, and the host takes the running
   task's (TDIR, "fork" above). A fork copies everything at the call;
-  copy-on-write would make it cheap, if a fork-heavy program
-  (Busybox's httpd or hush built with the MMU) shows the need.
+  copy-on-write would make it cheap, if a fork-heavy program shows the
+  need. Busybox's httpd built with the MMU, forking for each connection,
+  serves about 85 times as many requests as the build that re-executes
+  itself (docs/busybox-port.md section 9), copies and all.
   The window is all tasks' together: 256 MB of user memory at once,
   swap included.
 - **A device that needs one run of memory** -- the display's event ring,

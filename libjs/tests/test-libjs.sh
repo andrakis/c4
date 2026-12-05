@@ -488,6 +488,19 @@ if out=$(IMAGES=$IMAGES LIBJS="node libjs/cli.js" bash src/tests/bbport/bbnet.sh
     ok "busybox-mmu: httpd forks for wget, nc both ways, telnet, ping, nslookup over loopback"
 else bad "busybox-mmu: httpd forks for wget, nc both ways, telnet, ping, nslookup over loopback"
      echo "$out" | grep FAILED; fi
+# Busybox's fourteen applets (src/tests/bbport/bbapps.sh): its hush runs
+# bbapps.hush -- pipelines, $(...), subshells, a heredoc bigger than a
+# pipe, if, loops, case, export, set -e, exit statuses; cat, cp, mv, rm,
+# mkdir, ls, head, tail, wc and grep -- and prints what the host's
+# Busybox printed (bbapps.txt). busybox re-executes itself for each
+# pipeline stage and subshell, with the MMU and without; busybox-mmu forks.
+for m in "" --mmu --fork; do
+    case $m in --mmu) w="busybox with the MMU" ;; --fork) w="busybox-mmu, forking" ;; *) w="busybox without the MMU" ;; esac
+    if out=$(IMAGES=$IMAGES LIBJS="node libjs/cli.js" bash src/tests/bbport/bbapps.sh $m); then
+        ok "$w: hush, cat, cp, mv, rm, mkdir, ls, head, tail, wc and grep, as the host's Busybox"
+    else bad "$w: hush, cat, cp, mv, rm, mkdir, ls, head, tail, wc and grep, as the host's Busybox"
+         echo "$out" | head -12; fi
+done
 
 # Threads (docs/c4ix-threads.md): threadtest's checks, printed by its first
 # thread after the others are joined, line by line as threadtest.txt has

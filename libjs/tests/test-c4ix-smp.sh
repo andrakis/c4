@@ -199,6 +199,12 @@ if out=$(IMAGES=$IMAGES LIBJS="node libjs/cli.js $ENGINE" bash src/tests/bbport/
     ok "busybox: httpd to wget, nc both ways, telnet, ping, nslookup over loopback"
 else bad "busybox: httpd to wget, nc both ways, telnet, ping, nslookup over loopback"
      echo "$out" | grep FAILED; fi
+# ... and its hush and the rest (bbapps.sh), forking, with the tasks on
+# every CPU
+if out=$(IMAGES=$IMAGES LIBJS="node libjs/cli.js $ENGINE" CPUS=$N bash src/tests/bbport/bbapps.sh --fork); then
+    ok "busybox-mmu: hush forking for pipelines and subshells, and the fourteen applets"
+else bad "busybox-mmu: hush forking for pipelines and subshells, and the fourteen applets"
+     echo "$out" | head -12; fi
 # ... and busybox-mmu, whose httpd forks for each connection
 if out=$(IMAGES=$IMAGES LIBJS="node libjs/cli.js $ENGINE" bash src/tests/bbport/bbnet.sh --fork); then
     ok "busybox-mmu: httpd forks for wget, nc both ways, telnet, ping, nslookup"

@@ -1,0 +1,138 @@
+# bbapps.hush -- Busybox's fourteen applets (docs/busybox-port.md 1), run
+# by its own hush: src/tests/bbport/bbapps.sh runs it in C4IX and compares
+# what it prints with bbapps.txt, which the host's Busybox (the same
+# configuration, built by gcc) printed for it.
+#
+#   busybox hush bbapps.hush BIN WORK
+#
+# BIN is where the applets are by name (/usr/busybox/bin, or
+# /usr/busybox/mmu/bin for busybox-mmu), first on PATH; WORK a directory
+# it makes and works in. Nothing here prints a path, a time, an owner or
+# a mode, which differ between machines; and ls is asked for a name a
+# line (on C4IX's console it makes columns) and for -A, not -a (C4IX's
+# directories have no . or .., as POSIX allows).
+BIN=$1
+WORK=$2
+export PATH=$BIN:$PATH
+rm -rf $WORK
+mkdir -p $WORK
+cd $WORK
+
+echo "== echo"
+echo hello world
+echo -n "no newline"; echo " (then one)"
+echo -e "a\tb|c\\d"
+
+echo "== pipelines"
+echo one two three | wc -w
+echo apple banana cherry | grep -o an | wc -l
+echo x | cat | cat | cat
+
+echo "== command substitution"
+x=$(echo abc | wc -c)
+echo "x=$x"
+echo "nested $(echo $(echo deep))"
+echo "backticks `echo old style`"
+
+echo "== subshells"
+(cd /; echo "in a subshell: $(pwd)")
+a=1
+(a=2; echo "inner $a")
+echo "outer $a"
+[ "$(pwd)" = "$WORK" ] && echo "back where it was"
+
+echo "== heredocs"
+cat <<EOF
+line one, a is $a
+line two
+EOF
+cat <<'EOF'
+quoted: $a stays
+EOF
+echo 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde > f
+for i in 1 2 3 4 5 6 7 8 9 10; do cat f f > g; mv g f; done
+big=$(cat f)
+cat <<EOF | wc -c
+$big
+EOF
+wc -c < f
+
+echo "== if, for, while, case"
+for w in alpha beta gamma; do
+    if [ $w = beta ]; then echo "found $w"; elif [ $w = gamma ]; then echo "last $w"; else echo "not $w"; fi
+done
+n=
+while [ "$n" != xxx ]; do n=${n}x; echo "n=$n"; done
+for f in a.txt b.c c.h d; do
+    case $f in
+    *.txt) echo "$f: text" ;;
+    *.c|*.h) echo "$f: source" ;;
+    *) echo "$f: other" ;;
+    esac
+done
+
+echo "== export"
+export GREETING=hi
+hush -c 'echo "a child sees [$GREETING]"'
+unset GREETING
+hush -c 'echo "a child sees [$GREETING]"'
+LOCAL=only
+hush -c 'echo "unexported [$LOCAL]"'
+
+echo "== exit statuses, set -e"
+false; echo "false: $?"
+true; echo "true: $?"
+hush -c 'exit 3'; echo "exit 3: $?"
+hush -c 'set -e; echo before; false; echo after'; echo "set -e: $?"
+grep -q nothing /dev/null; echo "grep, nothing: $?"
+! false && echo "negated"
+
+echo "== files"
+echo apple > a.txt
+echo banana >> a.txt
+echo cherry >> a.txt
+cp a.txt b.txt
+cat b.txt
+mkdir -p d1/d2/d3
+echo deep > d1/d2/d3/f
+cat d1/d2/d3/f
+mv b.txt d1/moved.txt
+ls -1 d1
+cp -r d1 d1copy
+ls -1R d1copy
+rm -r d1copy
+rm f
+ls -1
+rm d1/moved.txt
+ls -1 d1
+
+echo "== head, tail, wc, cat"
+head -n 2 a.txt
+tail -n 1 a.txt
+tail -n +2 a.txt
+wc -l a.txt
+wc -c < a.txt
+wc -w a.txt
+cat a.txt a.txt | wc -l
+
+echo "== grep"
+grep an a.txt
+grep -c a a.txt
+grep -v an a.txt
+grep -n err a.txt
+grep -i APPLE a.txt
+grep -E 'ap+le|che' a.txt
+grep 'b\(an\)*a' a.txt
+grep '^[ab]' a.txt
+grep -F 'a.t' a.txt; echo "fixed, none: $?"
+cp a.txt c.txt
+grep -l cherry a.txt c.txt
+grep -c '' a.txt c.txt
+
+echo "== ls"
+ls -1
+ls -1A
+ls -1R d1
+ls nothing-here 2>/dev/null; echo "ls missing: $?"
+
+echo "== done"

@@ -199,5 +199,10 @@ if out=$(IMAGES=$IMAGES LIBJS="node libjs/cli.js $ENGINE" bash src/tests/bbport/
     ok "busybox: httpd to wget, nc both ways, telnet, ping, nslookup over loopback"
 else bad "busybox: httpd to wget, nc both ways, telnet, ping, nslookup over loopback"
      echo "$out" | grep FAILED; fi
+# ... and busybox-mmu, whose httpd forks for each connection
+if out=$(IMAGES=$IMAGES LIBJS="node libjs/cli.js $ENGINE" bash src/tests/bbport/bbnet.sh --fork); then
+    ok "busybox-mmu: httpd forks for wget, nc both ways, telnet, ping, nslookup"
+else bad "busybox-mmu: httpd forks for wget, nc both ways, telnet, ping, nslookup"
+     echo "$out" | grep FAILED; fi
 
 if [ $fail = 0 ]; then echo "$TAG: OK"; else echo "$TAG: FAILURES"; exit 1; fi

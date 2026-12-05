@@ -3449,6 +3449,11 @@ BB_SRCS := third_party/busybox/FILES $(wildcard third_party/busybox/*/*.[ch] thi
 	mkdir -p .c4pc/bin
 	tools/bb-build.sh 32 .c4pc/lib/libc.c4s $@ .c4pc/bb32
 	touch $@
+# ... and busybox-mmu, the same applets built to fork (C4IX's MMU)
+.c4pc/bin/c4ix-busybox-mmu.c4r: .c4pc/lib/libc.c4s $(BB_SRCS) tools/bb-build.sh | c4sc-host32 c4rlink32
+	mkdir -p .c4pc/bin
+	tools/bb-build.sh 32 .c4pc/lib/libc.c4s $@ .c4pc/bb32-mmu mmu
+	touch $@
 # C4IX's kernel as this tree has it (its disks: blk.c, ext2.c), built as
 # build-images.sh builds it, for the ISO (test-c4pc holds C4PC_IMAGES's
 # against libjs)
@@ -3459,7 +3464,7 @@ C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu blk
 	./c4rlink32 $(patsubst %,.c4pc/kernel/%.c4o,$(C4PC_IX_MODS)) -o $@ > /dev/null
 # The boot disk as one archive, for a loader to hand c4pc as a module
 .c4pc/disk.tar: $(C4PC_IMAGES_DEP) $(patsubst %,.c4pc/bin/c4ix-%.c4r,$(C4PC_IX_NEW)) .c4pc/bin/c4ix-vmd.c4r .c4pc/bin/c4ix-desktop.c4r .c4pc/lib/libc4ix.c4s \
-		.c4pc/lib/libc.c4s .c4pc/bin/c4ix-nettest.c4r .c4pc/bin/c4ix-busybox.c4r $(C4PC_SRC)/pc/disksizes.py .c4pc/images.from
+		.c4pc/lib/libc.c4s .c4pc/bin/c4ix-nettest.c4r .c4pc/bin/c4ix-busybox.c4r .c4pc/bin/c4ix-busybox-mmu.c4r $(C4PC_SRC)/pc/disksizes.py .c4pc/images.from
 	@# images made where the games are not checked out have none (games/README.md)
 	@[ -d $(C4PC_IMAGES)/disk/games ] || echo "c4pc: $(C4PC_IMAGES) has no games (games/ not checked out?), so neither has this disk:" \
 	  "C4PC_IMAGES=~/git/c4/src/c4bb/images C4PC_IMAGES_DEP= for main's" >&2
@@ -3468,10 +3473,10 @@ C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu blk
 	cp $(patsubst %,.c4pc/bin/c4ix-%.c4r,$(C4PC_IX_NEW)) .c4pc/bin/c4ix-vmd.c4r .c4pc/add/
 	cp .c4pc/lib/libc4ix.c4s .c4pc/add/c4ix-libc4ix.c4s
 	cp .c4pc/lib/libc.c4s .c4pc/add/c4ix-libc.c4s
-	cp .c4pc/bin/c4ix-nettest.c4r .c4pc/bin/c4ix-busybox.c4r .c4pc/add/
+	cp .c4pc/bin/c4ix-nettest.c4r .c4pc/bin/c4ix-busybox.c4r .c4pc/bin/c4ix-busybox-mmu.c4r .c4pc/add/
 	cp .c4pc/bin/c4ix-desktop.c4r .c4pc/add/
 	@# nettest named in /bin as libc's other tests are, unless the images' manifest has it
-	awk -v add="$(C4PC_IX_NEW) vmd busybox$$(grep -q 'c4ix-nettest\.c4r' $(C4PC_IMAGES)/disk/c4ix.vfs.txt || echo ' nettest')" '/^BIN_ALL = /{n=split(add,w," "); for(i=1;i<=n;i++) if ((" " $$0 " ") !~ (" " w[i] " ")) $$0 = $$0 " " w[i]} {print}' $(C4PC_IMAGES)/disk/c4ix.vfs.txt > .c4pc/add/c4ix.vfs.txt
+	awk -v add="$(C4PC_IX_NEW) vmd busybox busybox-mmu$$(grep -q 'c4ix-nettest\.c4r' $(C4PC_IMAGES)/disk/c4ix.vfs.txt || echo ' nettest')" '/^BIN_ALL = /{n=split(add,w," "); for(i=1;i<=n;i++) if ((" " $$0 " ") !~ (" " w[i] " ")) $$0 = $$0 " " w[i]} {print}' $(C4PC_IMAGES)/disk/c4ix.vfs.txt > .c4pc/add/c4ix.vfs.txt
 	@# and the sizes C4IX's VFS believes until it reads a file: the new ones'
 	python3 $(C4PC_SRC)/pc/disksizes.py $(C4PC_IMAGES)/disk/c4ix.sizes .c4pc/add > .c4pc/add/c4ix.sizes.new
 	mv .c4pc/add/c4ix.sizes.new .c4pc/add/c4ix.sizes

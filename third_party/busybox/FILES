@@ -4,6 +4,12 @@ gen include/autoconf.h
 gen include/common_bufsiz.h
 gen include/NUM_APPLETS.h
 gen include/usage_compressed.h
+genmmu include/applets.h
+genmmu include/applet_tables.h
+genmmu include/autoconf.h
+genmmu include/common_bufsiz.h
+genmmu include/NUM_APPLETS.h
+genmmu include/usage_compressed.h
 src include/applet_metadata.h
 src include/busybox.h
 src include/libbb.h

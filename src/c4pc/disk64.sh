@@ -102,6 +102,7 @@ $LINK $(for m in $DESKTOP $WINKIT fp; do echo $T/d_$m.c4o; done) \
 # objects are kept outside $T ----
 say "Busybox's network applets"
 JOBS=$JOBS G=$G tools/bb-build.sh 64 $T/lib/libc.c4s "$OUT/c4ix-busybox.c4r" .c4pc/bb64
+JOBS=$JOBS G=$G tools/bb-build.sh 64 $T/lib/libc.c4s "$OUT/c4ix-busybox-mmu.c4r" .c4pc/bb64-mmu mmu
 
 # ---- the toolchain: cc and b4ke (above) run c4sc and c4rlink ----
 # c4sc and cpp as make builds them (cpp: src/c4cc/BUILD.B4K runs it, so
@@ -123,7 +124,7 @@ cp c4ke.c4r "$OUT/c4ke.c4r"
 
 # ---- the manifest: the 32-bit disk's, less what this disk has not ----
 say "the manifest (c4ix.vfs.txt)"
-sed -e 's/^BIN_ALL = .*/BIN_ALL = '"$(echo $C4IX_USER $C4IX_ARC_USER desktop c4m busybox | tr -s ' ')"'/' \
+sed -e 's/^BIN_ALL = .*/BIN_ALL = '"$(echo $C4IX_USER $C4IX_ARC_USER desktop c4m busybox busybox-mmu | tr -s ' ')"'/' \
     -e 's/^TOOLS = .*/TOOLS = c4cc c4rlink c4rdump cpp c4sc/' \
     -e '/c4ix-libctest\.c4r\|c4ix-pictest\.c4r\|c4ix-unixtest\.c4r\|c4ix-forktest\.c4r\|c4ix-nettest\.c4r\|c4ix-pthreadtest\.c4r\|exercises libc/d' \
     src/c4bb/fs/c4ix.vfs.txt > $T/c4ix.vfs.in

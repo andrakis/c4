@@ -471,6 +471,12 @@ for m in --mmu ""; do
     else bad "busybox $w: httpd to wget, nc both ways, telnet, ping, nslookup over loopback"
          echo "$out" | grep FAILED; fi
 done
+# ... and busybox-mmu, built to fork: httpd forks a child for each
+# connection (fork under the MMU, docs/c4ix-mmu.md)
+if out=$(IMAGES=$IMAGES LIBJS="node libjs/cli.js" bash src/tests/bbport/bbnet.sh --fork); then
+    ok "busybox-mmu: httpd forks for wget, nc both ways, telnet, ping, nslookup over loopback"
+else bad "busybox-mmu: httpd forks for wget, nc both ways, telnet, ping, nslookup over loopback"
+     echo "$out" | grep FAILED; fi
 
 # Threads (docs/c4ix-threads.md): threadtest's checks, printed by its first
 # thread after the others are joined, line by line as threadtest.txt has

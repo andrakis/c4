@@ -557,6 +557,10 @@ fi
 # tools/bb-build.sh compiles them again only when they changed, and links
 # them against the libc kept above
 C4LC32=$C4LC32 G=$G tools/bb-build.sh 32 $PB/lib/libc.c4s $DISK/c4ix-busybox.c4r $OUT/build-busybox
+# ... and /bin/busybox-mmu, the same applets with CONFIG_NOMMU off: they
+# fork (C4IX's MMU) where busybox re-executes itself. Names in
+# /usr/busybox/mmu/bin.
+C4LC32=$C4LC32 G=$G tools/bb-build.sh 32 $PB/lib/libc.c4s $DISK/c4ix-busybox-mmu.c4r $OUT/build-busybox-mmu mmu
 
 # The games (games/README.md): each one checked out links itself for C4IX
 # here, from the objects its c4.mk made, against the libc kept from the

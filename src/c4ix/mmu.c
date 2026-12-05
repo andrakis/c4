@@ -1012,7 +1012,7 @@ static struct urgn *mmu_newslab(struct task *t, int k) {
     // goes back to the heap once all its pages have moved, and is another
     // region's then. Written there, the slab took over a frame of
     // libc.c4s's code, where the loader found the address of every later
-    // program's calls into it (busybox at two CPUs, 2026-12-06).
+    // program's calls into it (busybox at two CPUs, 2026-12-05).
     s->base = c->base + pg * MMU_PAGE;
     moved = 0;
     if (mmu_uoff && (e = MMU_PTE0(mmu_kdir, s->va)) && (*e & PTE_P) && (*e & ~(MMU_PAGE - 1)) != s->base) {

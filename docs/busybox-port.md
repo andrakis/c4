@@ -41,7 +41,7 @@ Status (2026-10-22):
   its sockets. They go beside C4IX's own tools, not in place of them. The
   14-applet configuration of §1 comes after. An MMU build, which forks,
   waits for fork (`docs/c4ix-mmu.md` §13).
-- 2026-12-06: **the network applets are built and installed** (branch
+- 2026-12-05: **the network applets are built and installed** (branch
   `c4pc-busybox`, worktree `~/git/c4-n5`): `/bin/busybox`, and
   `/usr/busybox/bin/{wget,nc,telnet,httpd,ping,nslookup}`, on the libjs
   images, the c4pc boot disk and the 64-bit disk. §2.3 says what it took;
@@ -216,7 +216,7 @@ Built with gcc 15.2 out of tree, `bb-measure.py` says:
   - The `typeof` is in `libbb/duration.c`.
   - The four 2-D array matches are `argv[i][j]`, which c4 already does.
 
-### 2.3 Built by c4lc (2026-12-06)
+### 2.3 Built by c4lc (2026-12-05)
 
 What it took, beyond the measured list (§2.2):
 
@@ -587,7 +587,7 @@ Not needed after all: `memrchr`, `strverscmp`, `strsignal`, and
 | `0003-no-statement-expressions` | `({ ... })`: `APPLET_INSTALL_LOC` as a conditional; `isblank`, `iscntrl`, `isspace` as static functions; `xvfork()` as `bb_c4_xvfork(vfork())` (a C4IX vfork child has a stack of its own and returns from vfork into the caller, so the call is safe); `barrier()` as nothing |
 | `0004-no-vla-c4lc` | the variable-length arrays in `libbb/progress.c` (a fixed 1000 bytes) and `httpd.c` (`xmalloc`) |
 
-**As built (2026-12-06):** `tools/bb-build.sh BITS LIBC OUT OBJDIR` is
+**As built (2026-12-05):** `tools/bb-build.sh BITS LIBC OUT OBJDIR` is
 the host build. It compiles every `unit` line of `FILES` with c4lc (`-O
 -conforming -fno-builtin -funsigned-char -D __c4__`, at 32 bits by
 c4sc-host32 or 64 by c4sc-host) and links them against a `libc.c4s`.
@@ -677,7 +677,7 @@ Each step lands with tests, and the next starts only when they are green.
    - Busybox already dispatches on `basename(argv[0])`;
    - add the `BUILD.B4K`.
 
-**The network scope (2026-12-06):** for the six network applets, M7d's
+**The network scope (2026-12-05):** for the six network applets, M7d's
 share is done (§5), and so are M7e (`tools/bb-vendor.sh`, §6), M7f (§2.3;
 `bbnet.sh`) and M7g (`/bin/busybox` and `/usr/busybox/bin`, as above). The
 14-applet configuration still needs `fnmatch`, `glob` and `regcomp`, and
@@ -716,7 +716,7 @@ hush.
   unrelated to this work. *Fixed 2026-10-24:* a PIT tick between C4KE's
   re-arm and its TLEV; c4bb and libjs hold the PIT inside a handler now.
 
-## 9. Open items (2026-12-06)
+## 9. Open items (2026-12-05)
 
 - **`#if` and wide constants.** c4lc's `#if` is signed only: unsigned
   comparisons of values past `INT_MAX` give the signed answer. A `long

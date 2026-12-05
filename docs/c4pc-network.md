@@ -762,7 +762,7 @@ c4pc's boot disk gets this tree's libc and nettest over the images' own,
 as it gets libc4ix: the loader finds a library's functions by name, so a
 game linked against the older libc runs on the newer.
 
-## Busybox's network applets (2026-12-06)
+## Busybox's network applets (2026-12-05)
 
 Busybox 1.37.0's `wget`, `nc`, `telnet`, `httpd`, `ping` and `nslookup`,
 compiled from source by c4lc (docs/busybox-port.md): `/bin/busybox`, with

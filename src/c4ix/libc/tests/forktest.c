@@ -18,6 +18,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/wait.h>
+#include <signal.h>
 
 char *self = "/bin/forktest";
 int g = 1;                       // a global
@@ -210,6 +211,29 @@ static void test_many() {
     if (u1 - u0 >= 32) printf("  used %d KB before, %d after\n", u0, u1);
 }
 
+// SIGCHLD ignored: children that end leave no zombies (POSIX), so none
+// to wait for, and the memory each had is free again
+static void test_nocldwait() {
+    int pid, st, e, k, bad, u0, u1, r;
+    signal(SIGCHLD, SIG_IGN);
+    u0 = meminfo("used");
+    k = 0;
+    bad = 0;
+    while (k < 50) {
+        if (!(pid = forked(&e))) _exit(0);
+        if (pid < 0) ++bad;
+        ++k;
+    }
+    usleep(200000);                       // (they end meanwhile)
+    r = waitpid(-1, &st, WNOHANG);
+    e = errno;
+    u1 = meminfo("used");
+    signal(SIGCHLD, SIG_DFL);
+    printf("SIGCHLD ignored: 50 children unwaited, failed %d, waitpid then %d %s, the heap's use flat %d\n", bad, r,
+           e == ECHILD ? "ECHILD" : "?", u1 - u0 < 32);
+    if (u1 - u0 >= 32) printf("  used %d KB before, %d after\n", u0, u1);
+}
+
 int main(int argc, char **argv) {
     int pid, e;
     if (argc >= 3 && !strcmp(argv[1], "exit")) return atoi(argv[2]);
@@ -232,6 +256,7 @@ int main(int argc, char **argv) {
     test_grandchildren();
     test_free();
     test_many();
+    test_nocldwait();
     printf("forktest: done\n");
     return 0;
 }

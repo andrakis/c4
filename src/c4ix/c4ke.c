@@ -598,6 +598,7 @@ void ck_task_free(struct task *t) {
 // old one's, so the dispositions go back to their defaults, as execve's do.
 void ck_exec_reset(struct task *t) {
     if (t->ck_sigh) { free((int *)t->ck_sigh); t->ck_sigh = 0; }
+    TF_CLR(t, TF_NOCLDWAIT);      // SIGCHLD to its default too (libc's own table starts afresh)
     t->ck_sigpend = 0;
     TF_UNSIG(t);
 }

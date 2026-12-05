@@ -841,8 +841,14 @@ hush.
   | busybox-mmu, fork per connection | 36.5 | 94 ms |
 
   The image is 548 KB, and loading it is nearly all of a re-exec's time.
-  With more than about 29 connections in quick succession, C4IX resets
-  the rest: each loopback connection holds two of its 64 sockets, and a
-  closed one waits in TIME_WAIT. That is C4IX's network, not Busybox.
+  At first, after about 29 connections in quick succession, C4IX reset
+  the rest. The cause was not the sockets (TIME_WAIT's are taken back
+  when they are needed). httpd ignores SIGCHLD and never waits for its
+  children, one per connection. C4IX kept each one as a zombie with all
+  its memory until the 64 MB machine was full, and then the next child
+  would not load (`loader: out of memory`). C4IX now honours SIGCHLD
+  ignored, so a child that ends is released at once
+  (`SYS_NOCLDWAIT`, docs/internals.md). bbnet.sh `--fork` sends 40
+  connections, 4 at once, and none is lost.
 - **An MMU Busybox** (forking): done, `/bin/busybox-mmu`, after `fork`
   (`docs/c4ix-mmu.md`, "fork").

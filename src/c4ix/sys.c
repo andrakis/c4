@@ -1357,6 +1357,12 @@ int sys_dispatch(int num, int *args) {
         if (!t) return -1;
         return sched_alarm((t->tflags & TF_THREAD) ? (struct task *)t->vfparent : t, args[0], args[1], (int *)args[2]);
     case SYS_READLINK: return sys_readlink((char *)args[0], (char *)args[1], args[2]);
+    // SIGCHLD ignored, or not (task_zombify): a thread's is its program's
+    case SYS_NOCLDWAIT:
+        if (!t) return -1;
+        if (t->tflags & TF_THREAD) t = (struct task *)t->vfparent;
+        TF_PUT(t, TF_NOCLDWAIT, args[0] != 0);
+        return 0;
     // fcntl's few, Linux's numbers (c4ix.h SYS_FCNTL)
     case SYS_FCNTL:
         if (!t || !(f = fd_get(t, args[0]))) return -1;

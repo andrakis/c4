@@ -25,9 +25,11 @@
 #               pages.sh's: what it had is replaced
 #   PAGES_DISKS_URL  where that site is on the page's host (default
 #               /c4-disks)
-#   PAGES_DISKS_FRESH  set: the disks' commit has no parent, and replaces
-#               the branch's, so the repository's history is only ever one
-#               publish (pushing it is then git push --force)
+#   PAGES_DISKS_FRESH  1 (the default): the disks' commit has no parent,
+#               and replaces the branch's, so their repository is only ever
+#               one publish deep, not every image each build changed (the
+#               user's choice, 2026-12-05): pushing it is git push --force.
+#               0: an ordinary commit on the last
 #   PAGES_JOBS  make's -j (default 2)
 #
 # BRANCH (default: the one checked out here) is fetched from this
@@ -173,7 +175,7 @@ cd "$disks"
 git add -A .
 if git diff --cached --quiet; then
     echo "libjs/pages.sh: the disks are as they were"
-elif [ -n "${PAGES_DISKS_FRESH:-}" ] && git rev-parse -q --verify HEAD >/dev/null; then
+elif [ "${PAGES_DISKS_FRESH:-1}" != 0 ] && git rev-parse -q --verify HEAD >/dev/null; then
     b=$(git symbolic-ref --short HEAD)
     git checkout -q --orphan c4-disks-fresh
     msg "The c4m.js page's disks" '' | git commit -q -F -

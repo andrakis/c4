@@ -325,7 +325,9 @@ int ispunct(int c); int iscntrl(int c); int isgraph(int c); int isblank(int c);
 int toupper(int c); int tolower(int c);
 
 // ---- wide characters (wchar.c): the C locale's, a byte each ----
+#ifndef __cplusplus           // C++ has wchar_t built in (c4cxx makes it long)
 typedef int wchar_t;
+#endif
 typedef int wint_t;
 typedef int wctype_t;
 typedef int wctrans_t;

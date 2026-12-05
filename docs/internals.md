@@ -1767,14 +1767,28 @@ naming the opcode; 89 (FPU) is named as a program built with `-mfpu`.
 (Since then: `THREAD` 241, `MOUNT` to `SYNC` 248–252, `CHMOD` 253,
 `SHUTDOWN` 254, `BLKIO` 255, `FMAP` 257, `FUTEX` 268; the network's 258–270
 (docs/c4pc-network.md); `ALARM` 271 and `READLINK` 272 for Busybox
-(docs/busybox-port.md §4.2); `FORK` 273 (docs/c4ix-mmu.md, "fork").
-`SYS_TOP` is 274; `src/c4ix/c4ix.h` has them all.) `SYS_SPAWN` is C4IX's process creation:
+(docs/busybox-port.md §4.2); `FORK` 273 (docs/c4ix-mmu.md, "fork");
+`NOCLDWAIT` 274 (below). `SYS_TOP` is 275; `src/c4ix/c4ix.h` has them
+all.) `SYS_SPAWN` is C4IX's process creation:
 load an image, give the child a copy of the parent's fd table, cwd and
 argv, and return its id. `SYS_VFORK`, `SYS_EXECVE` and `SYS_WAITPID` were
 added for Busybox (docs/busybox-port.md), and then `SYS_FORK`, which copies
 the parent's memory at its addresses under the MMU and is ENOSYS without
 it. `SYS_VFORK` and `SYS_FORK` are served in `sched_trap` itself, because
 they need the trap's frame pointer.
+
+**SIGCHLD ignored.** libc's `sigaction` (and `signal`, which calls it)
+makes `SYS_NOCLDWAIT` whenever it sets SIGCHLD: 1 when the handler is
+`SIG_IGN` or the flags have `SA_NOCLDWAIT`, else 0. The kernel keeps it
+as `TF_NOCLDWAIT` on the task (a thread's goes to its program), a fork's
+child inherits it, and exec clears it (`ck_exec_reset`). When a child
+ends, nothing waits for it and its parent has the flag, `task_zombify`
+releases it at once, so it leaves no zombie, as POSIX has it. A zombie
+holds all its memory until it is reaped. Busybox's httpd ignores SIGCHLD
+and never waits for the child it starts for each connection. Before
+this, some 29 of those zombies filled a 64 MB machine, and the next
+connection was reset because its child would not load. forktest checks
+it with 50 children never waited for.
 
 **Host opcodes from a protected task.** A user task that runs `PRTF`,
 `OPEN`, `MALC` and the rest directly gets `TRAP_PM_VIOLATION` instead, and

@@ -196,7 +196,12 @@ enum {
     // child's id, or -38 (ENOSYS: no MMU, or a vfork child's or a
     // thread's call), -12 (ENOMEM)
     SYS_FORK = 273,
-    SYS_TOP = 274          // one past the last: sched_trap's range check
+    // SIGCHLD ignored, or SA_NOCLDWAIT (libc's sigaction): args[0] 1, the
+    // caller's children that end are released then, no zombie left to
+    // wait for (task_zombify); 0, they wait to be reaped again. Kept
+    // across fork, not exec
+    SYS_NOCLDWAIT = 274,
+    SYS_TOP = 275          // one past the last: sched_trap's range check
 };
 // SYS_POLL's events, Linux's numbers; POLL_MAX entries at most
 enum { POLL_IN = 1, POLL_OUT = 4, POLL_ERR = 8, POLL_HUP = 16, POLL_NVAL = 32, POLL_MAX = 64 };
@@ -873,7 +878,8 @@ enum {
     TF_PINNED = 128,           // cpumask: only some CPUs may run it
     TF_PINSOFT = 256,          // ... CPU 0 by default, not asked for: its children do not inherit it
     TF_PARKED = 512,           // a game Alt+Tab put in the background: not run (sys.c, "The display")
-    TF_THREAD = 1024           // a thread: vfparent is its group's leader, whose memory and descriptors it uses
+    TF_THREAD = 1024,          // a thread: vfparent is its group's leader, whose memory and descriptors it uses
+    TF_NOCLDWAIT = 2048        // SIGCHLD ignored (SYS_NOCLDWAIT): its children leave no zombies
 };
 #define TF_SET(t, b) ((t)->tflags = (t)->tflags | (b))
 #define TF_CLR(t, b) ((t)->tflags = (t)->tflags & ~(b))

@@ -1031,6 +1031,11 @@ void task_zombify(struct task *t, int code) {
         }
         w = w->next;
     }
+    // nobody waits, and its parent ignores SIGCHLD (SYS_NOCLDWAIT): no
+    // zombie, as POSIX has it -- released now, and its memory with it.
+    // Busybox's httpd never waits for its children, a child a connection;
+    // their zombies, each with its memory, filled the machine.
+    if (!(t->tflags & TF_THREAD) && (w = task_get(t->parent)) && (w->tflags & TF_NOCLDWAIT)) task_release(t);
 }
 
 // The queue's first that this CPU may run (sched_mine), and the idle task is

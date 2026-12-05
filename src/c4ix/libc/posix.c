@@ -21,7 +21,7 @@
 #include <netdb.h>
 
 // c4ix.h's numbers
-enum { KS_TASKINFO = 214, KS_KILL = 219, KS_CHMOD = 253, KS_ALARM = 271, KS_READLINK = 272 };
+enum { KS_TASKINFO = 214, KS_KILL = 219, KS_CHMOD = 253, KS_ALARM = 271, KS_READLINK = 272, KS_NOCLDWAIT = 274 };
 
 int __libc_sigh(int sig, int h);     // opcodes.c: the kernel's handler for SIG
 
@@ -104,6 +104,9 @@ int sigaction(int sig, struct sigaction *act, struct sigaction *old) {
         // task, the rest do nothing. SIG_IGN and a handler are the
         // trampoline's, which knows which.
         __libc_sigh(sig, h ? (int)&sig_tramp : 0);
+        // SIGCHLD ignored, or SA_NOCLDWAIT: the kernel releases a child
+        // that ends, no zombie left (POSIX), which only it can do
+        if (sig == SIGCHLD) __c4ix_sys(KS_NOCLDWAIT, h == (int)SIG_IGN || (act->sa_flags & SA_NOCLDWAIT) != 0, 0, 0);
     }
     return 0;
 }

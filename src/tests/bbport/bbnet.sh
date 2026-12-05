@@ -40,6 +40,7 @@ $BB httpd -f -p 8080 -h /usr/lib &
 $BB ping -c 3 127.0.0.1
 $BB wget -O /got1 http://127.0.0.1:8080/c4ke.c4r
 $BB wget -q -O - http://127.0.0.1:8080/nothing-here
+${FORK:+hload -n 40 -c 4 -q http://127.0.0.1:8080/c4ke.c4r}
 kill %1
 wait
 crc32 /got1 $F
@@ -83,6 +84,8 @@ check "ping -c 3: three replies, no loss" \
                    [ $(printf "%s\n" "$out" | grep -c "^64 bytes from 127.0.0.1: seq=[0-2] ttl=64 time=") -ge 3 ]')
 check "httpd -f to wget: $F, every byte" $(yes_if same /got1)
 check "httpd's 404 to wget" $(yes_if eval 'printf "%s\n" "$out" | grep -q "^wget: server returned error: HTTP/1.1 404 Not Found"')
+[ -n "$FORK" ] && check "httpd forks for 40 quick connections, 4 at once: none lost" \
+    $(yes_if eval 'printf "%s\n" "$out" | grep -q "^Complete requests: *40$" && printf "%s\n" "$out" | grep -q "^Failed requests: *0$"')
 check "nc -l from C4IX's nc: every byte" $(yes_if same /got2)
 check "nc to C4IX's nc -l: every byte" $(yes_if same /got3)
 check "telnet's line to nc -l" \

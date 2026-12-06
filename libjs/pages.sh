@@ -21,13 +21,19 @@
 # else from the games' MIRRORS (games/README.md), checked by SHA-256 --
 # never Tyrian's (there is no tyrian-data; TYRIAN_ZIP set stops this
 # here). Quake's is its whole shareware zip (QUAKE_AS_ZIP=1), which the
-# page unpacks.
+# page unpacks. Blood's is its shareware episode, version 1.11, every
+# one of its files as its terms want (BLOODHLP.TXT): this tree's
+# games/blood/data/blood111, else games/blood/c4/fetch-shareware.sh's
+# ($BLOOD_EXE, else the web, checked by SHA-256); a directory with any
+# other file than the shareware's (the registered game's TILES*.ART, say)
+# stops this here.
 #
 # The site repository is built by Jekyll (its _config.yml), which keeps
 # a file without front matter as it is, but:
 # - leaves out any name starting with . (the site has none: .gitignore
 #   and the like are left out here) or _, unless _config.yml's include
-#   names it (it has _*.h, for Rise of the Triad's headers): a name of
+#   names it (it has _*.h and _*.H, for the headers of Rise of the Triad
+#   and Blood; Jekyll's match is case-sensitive): a name of
 #   the site's it would leave out stops this here;
 # - makes every .md a page (jekyll-optional-front-matter), Liquid and
 #   all, so the site has none: the page reads none of them.
@@ -41,7 +47,7 @@ repo=${PAGES_REPO:-$HOME/git/andrakis.github.io}
 [ -z "$(git -C "$repo" status --porcelain -- c4)" ] || die "$repo/c4 has changes of its own: commit or drop them first"
 [ -z "${TYRIAN_ZIP+x}" ] || die "TYRIAN_ZIP is set: Tyrian 2.1's data may not be published (unset it)"
 # the games: every one but sbk
-GAMES="wolf3d doom rott quake duke3d sw frotz advent puzzles ace bsdgames pdcurses tyrian"
+GAMES="wolf3d doom rott quake duke3d sw blood frotz advent puzzles ace bsdgames pdcurses tyrian"
 
 # the build tree, at BRANCH
 [ -d "$tree/.git" ] || git clone -q --no-checkout "$here" "$tree"
@@ -74,16 +80,31 @@ ZORK1_Z3=${ZORK1_Z3:-$(have frotz/data/zork1.z3)} \
 ZORK2_Z3=${ZORK2_Z3:-$(have frotz/data/zork2.z3)} \
 ZORK3_Z3=${ZORK3_Z3:-$(have frotz/data/zork3.z3)} \
     make -s wolf3d-data doom-data rott-data quake-data duke3d-data sw-data frotz-data
+# Blood's shareware: this tree's, else fetch-shareware.sh's; nothing but
+# its files (games/blood/c4-images.sh's BLOOD_FILES, all of which go on the disk)
+bd=games/blood/data/blood111
+if [ ! -f $bd/BLOOD.RFF ] && [ -f "$here/$bd/BLOOD.RFF" ]; then
+    mkdir -p $bd && cp "$here/$bd"/* $bd/
+fi
+make -s blood-data
+want=$(sed -n 's/^BLOOD_FILES="\(.*\)"$/\1/p' games/blood/c4-images.sh | tr ' ' '\n' | sort)
+[ -n "$want" ] || die "games/blood/c4-images.sh names no BLOOD_FILES"
+[ "$(ls $bd | sort)" = "$want" ] || die "$tree/$bd is not Blood's shareware, file for file (only it may be published): $(ls $bd | tr '\n' ' ')"
 echo "libjs/pages.sh: building the images in $tree at $branch ($rev)"
 QUAKE_AS_ZIP=1 make -s -j"${PAGES_JOBS:-2}" c4bb-images
 
 # the site, in the site's repository
 sh libjs/site.sh "$repo/c4"
+# two disks the page never loads, so the site stays under Pages' 1 GB:
+# climb, the node tests', and c4ke-root, whose programs only the Code
+# Explorer lists (libjs/web/explore.js skips a disk that is not there)
+rm -rf "$repo/c4/src/c4bb/images/climb" "$repo/c4/src/c4bb/images/c4ke-root"
 find "$repo/c4" -name '*.md' -delete
 find "$repo/c4" -mindepth 1 -name '.*' -prune -exec rm -rf {} +
-hidden=$(cd "$repo/c4" && find . -name '_*' ! -name '_*.h' | head -5 | tr '\n' ' ')
+hidden=$(cd "$repo/c4" && find . -name '_*' ! -name '_*.h' ! -name '_*.H' | head -5 | tr '\n' ' ')
 [ -z "$hidden" ] || die "Jekyll would leave these out of the site (_config.yml's include): $hidden"
 grep -q '_\*\.h' "$repo/_config.yml" || die "$repo/_config.yml does not include _*.h (Rise of the Triad's headers)"
+grep -q '_\*\.H' "$repo/_config.yml" || die "$repo/_config.yml does not include _*.H (Blood's headers)"
 cd "$repo"
 git add -A c4
 if git diff --cached --quiet -- c4; then

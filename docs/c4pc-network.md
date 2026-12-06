@@ -162,6 +162,11 @@ browser machine and a c4pc guest could share one switch. The kernel is the
 same kernel: it looks for `C4I_NET` and stays quiet without it. That is
 milestone N2.
 
+Since 2026-12-07 the page's C4IX also has the internet, jor1k's way: the
+card on a relay, a WebSocket whose messages are frames, with libjs leasing
+the address by DHCP and handing it down through the window, as c4pc does
+for a bridged machine. See "libjs on a relay" below.
+
 ## Milestones
 
 - **N1 (this session): host-only ping and talk.** The NET window and the
@@ -905,6 +910,97 @@ ftp://root:PASSWORD@ADDRESS/`, or another machine's `ftpput` and `ftpget`.
 - `ftpd -a root` takes anonymous logins, as root: only on a network you
   trust.
 - A login hashes the password: SHA-256's about 3 s at VirtualBox's pace.
+
+## libjs on a relay: jor1k's network (2026-12-07)
+
+The page's C4IX reaches the internet the way jor1k's Linux did: through a
+**relay**, a WebSocket whose messages are Ethernet frames
+([websockproxy](https://github.com/benjamincburns/websockproxy), the one
+jor1k and jorconsole used). The relay is a switch with a TAP device behind
+it:
+- **Addresses:** dnsmasq leases 10.5.0.0/16, with gateway and DNS 10.5.0.1, for 15 minutes.
+- **NAT:** iptables NATs what goes out.
+- **Firewall:** it drops guests' traffic to private ranges (no LAN), and nothing unsolicited comes in.
+- **Rate:** each client gets about 40 KB/s each way.
+- **MACs:** it learns each client's MAC and refuses one that another client already has.
+
+```
+ C4IX (net.c) -- NET window -- net.js NetCard ==WebSocket== relay -- TAP -- NAT -- internet
+                                 Dhcp: the lease      (a frame a message)   10.5.0.1
+```
+
+**The card** (`libjs/net.js`). It is the same card, with the rest of
+c4pc's window added: STATUS's 4 (the address or route changed), command 4
+(the route: gateway, DNS, prefix bits, MTU) and command 5 (the change
+seen). C4IX's `net_conf` already reads these for c4pc's bridged machines,
+so the kernel is unchanged.
+
+A relay's card (`relayCard`):
+- **MAC:** a random MAC of its own, `02:c4:` and 4 random bytes, for each tab and each boot.
+- **Address:** none until the lease comes. C4IX logs `net0: c4net, MAC 02:c4:..., waiting for an address`, and loopback works meanwhile.
+
+**The lease** (`Dhcp`, in net.js). libjs runs DHCP's client for the card,
+as c4pc runs it for a bridged machine. C4IX has no DHCP client and needs
+none.
+- **Asking:** DISCOVER, OFFER, REQUEST, ACK, renewing at T1 and rebinding at T2. A NAK or the lease's end starts again.
+- **Matching:** the relay floods every client's DHCP, so only replies with the card's xid and MAC are taken.
+- **The kernel never sees DHCP:** UDP to port 68 never reaches it.
+- **Handing it down:** the ACK sets the card's address and route (option 1 as the prefix, 3 the gateway, the first of 6 the DNS server, 26 the MTU) and STATUS's 4. C4IX reads them again, says `net0: ... 10.5.x.y/16` and `net0: gateway 10.5.0.1, DNS 10.5.0.1`, and `ping`, `nslookup` and Busybox's `wget http://example.com/` work.
+
+**The socket** (`RelayPort`). It is jor1k's `ethernet.js`, reworked:
+- **Frames:** binary messages, one frame each, with no FCS.
+- **Keep-alive:** a text `ping:X` from an old relay is answered `pong:X`.
+- **Reconnects:** when it closes it opens again after 1 s, then 2, 4, up to 30 s. An address held is asked for again (INIT-REBOOT), so a dropped socket keeps its address.
+- **Where it runs:** in the page's worker beside the card. Node 22+ has the same WebSocket, so `cli.js` uses it too.
+
+**Settings.**
+
+| where | what |
+|---|---|
+| the page, no `?net` | C4IX's systems: a card on the relay (other systems: none) |
+| `?net=relay` | a card on the relay, any system |
+| `?net=0` | no card: loopback alone, as before |
+| `?net=N` | the tabs' hub, machine N (10.4.0.N+1), as before |
+| `?relay=URL` | the relay: ws://, wss://, or `/relay`, the page's own server's; Settings' Machine tab has both |
+| `site.js` `relay` | a site's own default relay, in place of `wss://relay.jaithe.dev/` (`pages.sh` writes `$C4_PAGES_RELAY` when it is set) |
+| `cli.js --net relay:URL` | the same card under Node; what the relay and the lease do goes to stderr |
+
+The default relay is c4's own, `wss://relay.jaithe.dev/`: the websockproxy
+below, behind nginx on helios and Cloudflare (orange cloud), which pass
+WebSockets. nginx lets through only c4's pages by their Origin
+(`andrakis.github.io`, `PORT.code.home.stargazer.onl`, localhost) and
+clients that send none (`cli.js`); its site is in the user's nginx
+repository (`helios/sites/relay.jaithe.dev.conf`). An https page may open
+only `wss://`: `relay.widgetry.org`, jor1k's public relay, answered
+`ws://` but its certificate expired on 2026-12-06.
+
+`?relay=/relay` uses the page's own server instead: `serve.mjs` passes a
+WebSocket asked for there, byte for byte, to a websockproxy at `--relay
+HOST:PORT` (else `$C4_RELAY`, else 127.0.0.1:8086), on the page's own
+origin, wherever it is served.
+
+**Running a relay.** websockproxy in docker on helios, localhost only, back
+after a reboot (docker.service is enabled):
+
+```
+docker run -d --restart unless-stopped --privileged -p 127.0.0.1:8086:80 \
+  --name c4relay benjamincburns/jor1k-relay:latest
+```
+
+`--privileged` lets it make its TAP device. Its iptables and dnsmasq stay
+in the container's own network namespace. `docker logs c4relay` shows the
+clients and their MACs.
+
+**Tests.**
+- **`libjs/tests/test-wsnet.mjs`**, in test-libjs's units, needs no internet. It has a relay of its own (WebSocket framing, a learning switch, a DHCP server and a gateway that answers ARP and ping) and checks:
+  - two cards lease two addresses, and the STATUS/ROUTE/ACK registers;
+  - a unicast reaches its card alone, and another client's DHCP is taken by neither;
+  - a dropped socket comes back with the same address;
+  - with `--c4ix`, C4IX under `cli.js --net relay:` takes the lease and pings 10.5.0.1.
+- **`libjs/tests/web-wsnet.mjs`** checks the page in a browser over CDP:
+  - the desktop leases an address, and pings the relay and 8.8.8.8;
+  - `nslookup example.com` answers, and Busybox's `wget` fetches `http://example.com/`;
+  - `?net=0` has no card and loopback still answers.
 
 ## Trying it (the ISO)
 

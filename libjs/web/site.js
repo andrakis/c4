@@ -13,4 +13,10 @@
 // images at the top of src/c4bb/images (c4ix32.c4r, accel.json, ...) do
 // not. A host other than the page's would have to send the headers an
 // isolated page needs of it (Cross-Origin-Resource-Policy, or CORS).
+//
+// The network's relay (net.js RelayPort): C4IX's systems get a network
+// card on it by default, on wss://relay.jaithe.dev/ (c4's own relay)
+// unless a site names another with `relay`, a ws:// or wss:// URL (an
+// https page may open only wss://), or '/relay', its own server's
+// (serve.mjs passes it on to a websockproxy). ?relay= overrides both.
 export const SITE = {};

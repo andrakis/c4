@@ -164,6 +164,8 @@ cat >> "$repo/c4/libjs/web/site.js" <<EOF
 // andrakis/c4-disks, on this host
 Object.assign(SITE, { images: '$durl/src/c4bb/images', ljimages: '$durl/libjs/images' });
 EOF
+# the network's relay is the page's own default (wss://relay.jaithe.dev/) unless C4_PAGES_RELAY names another
+[ -z "${C4_PAGES_RELAY:-}" ] || echo "Object.assign(SITE, { relay: '$C4_PAGES_RELAY' });" >> "$repo/c4/libjs/web/site.js"
 # GitHub Pages refuses a site over 1 GB
 for t in "$repo/c4" "$disks"; do
     n=$(du -sb --exclude=.git "$t" | cut -f1)

@@ -58,13 +58,13 @@ a port (INFO's bit `C4I_NET`, 0x1000000):
 
 | reg | | |
 |---|---|---|
-| 0x580 STATUS | r | 1 a port (link), 2 frames waiting |
+| 0x580 STATUS | r | 1 a port (link), 2 frames waiting, 4 the MAC, address or route changed (vm net: "Bridged" below) |
 | 0x584 MAC0 | r | the MAC's first four bytes (low byte first) |
 | 0x588 MAC1 | r | its last two |
-| 0x58c IP | r | the address the switch suggests (10.4.0.N+1 for VM N), 0 none |
+| 0x58c IP | r | the port's address: 10.4.0.N+1 for VM N inside, the LAN's when bridged; 0 none yet |
 | 0x590 ADDR | w | physical address for the next command |
 | 0x594 LEN | w | its length |
-| 0x598 CMD | w | 1 send LEN bytes at ADDR; 2 the next frame received into ADDR (LEN at most); 3 an address for the name at ADDR; 4 the route (N4): word LEN of {gateway, DNS server, prefix bits, MTU}, 0 with no router; r: the result (bytes, or the address; -1) |
+| 0x598 CMD | w | 1 send LEN bytes at ADDR; 2 the next frame received into ADDR (LEN at most); 3 an address for the name at ADDR; 4 the route (N4): word LEN of {gateway, DNS server, prefix bits, MTU}, 0 with no router; 5 the change seen (STATUS's 4 cleared); r: the result (bytes, or the address; -1) |
 | 0x59c RXQ | r | frames waiting |
 
 A frame is copied on each command, as a disk's sectors are. Rings shared
@@ -673,12 +673,11 @@ the 1 MB file's 400. VirtualBox's and VMware's NAT and a bridged card are
 not slirp; a run under them is still to come.
 
 **Still to do**
-- The bridge (each machine its own MAC on the LAN and its own lease),
-  virtio-net, IPv6, fragments (sent or reassembled), TCP's congestion
+- virtio-net, IPv6, fragments (sent or reassembled), TCP's congestion
   window and holding segments out of order (a loss is go-back-N), ICMP
-  errors carried back through NAT, `vm netdump`.
-- Machines' Network tab could show the router's lines (they are INFO's
-  for VM 0).
+  errors carried back through NAT, `vm netdump`. (The bridge, a machine
+  with its own MAC and lease on the LAN, and the router's address in
+  Machines' Network tab: "Bridged", below.)
 - Busybox's network applets, and Quake's LAN play, on N5's sockets.
 
 ## N5: BSD sockets in libc (2026-12-05)
@@ -789,6 +788,90 @@ What they do here, tested:
 Not built: wget's https and ftp, httpd's CGI, auth and proxy, IPv6, the
 big nslookup.
 
+## Bridged: machines on the PC's LAN (2026-12-06)
+
+A machine can be a station of the PC's own LAN instead of sitting behind
+the router: its own MAC, its own address from the LAN's DHCP server (or
+given), reached by the rest of the LAN directly, with no `vm forward`.
+Per machine: NAT and bridged ones run side by side, and the router stays
+for the NAT ones.
+
+```
+ inside (NAT)   VM 0 10.4.0.1   c 10.4.0.3   router inside 10.4.0.254
+                ------------- segment 0 (as before) --------------
+ the LAN        b 192.168.1.23 (06:..:01)    router outside, the card's MAC
+                ------------- segment 1: the PC's card -------------
+```
+
+**The switch** (`src/c4pc/net.c`). Each port is on a segment: 0 inside, 1
+the LAN. A frame stays on its segment. On the LAN:
+- a frame for a bridged port's MAC goes to that port;
+- a frame for the card's MAC goes to the router's outside, the PC's own
+  address (so a bridged machine reaches the router, and through `vm
+  forward` the NAT machines, without the wire);
+- a broadcast goes to all of them and out of the card;
+- anything else from a machine goes out of the card, and anything else
+  from the card is dropped, as is a frame of our own coming back.
+
+A bridged port's MAC is locally administered, `06:` and the card's bytes
+2-5 and the machine's id, so two PCs' machines on one LAN differ. The card
+is promiscuous (RCTL.UPE) while any machine is bridged, and the router's
+outside sends through the same switch (`net_lan_from_router`).
+
+**Leases** (`src/c4pc/dhcp.c`). c4pc runs DHCP's client for every address
+it has on the LAN, a lease a MAC: the router's own (as N4's), and each
+bridged machine's, with the machine's name as its host name, so the LAN's
+DHCP server lists them by name. Renewed at T1, rebound at T2, begun again
+on a NAK or at the end, given back (RELEASE) when the machine leaves the
+LAN or is deleted. The card's frames to UDP port 68 go to it first: the
+machines never see DHCP. A machine's lease reaches it through its card:
+IP, the route (`C_ROUTE`: the LAN's gateway, DNS server, prefix and MTU),
+and STATUS's 4, which C4IX's `net_tick` sees: it reads them again
+(`net_conf`), starts ARP again, and resets the connections an old address
+had. With no lease after a minute the console says so once.
+
+**Choosing.**
+- `vm net` lists each machine: `1 b: bridge 192.168.1.23/24 gw
+  192.168.1.1 dns 192.168.1.1 lease 86400, MAC 06:00:12:34:56:01`, or
+  `2 c: nat 10.4.0.3, MAC 52:54:00:c4:00:02`.
+- `vm net NAME bridge` (DHCP), `vm net NAME bridge A.B.C.D/N[,GW[,DNS]]`
+  (given), `vm net NAME nat`. A running machine has it at once; one `vm
+  create` made keeps it in its vm.cfg (`net bridge`), and every `vm up`
+  gives it the hypervisor before the machine starts.
+- The control: `vm net control bridge`, or from the start, c4pc's
+  `--control-bridge[=A.B.C.D/N,GW,DNS]`: GRUB's "C4PC hypervisor, the
+  control on the LAN (bridged)" (and its x86-64 twin).
+- Machines' Network tab says where each one is ("192.168.1.23/24 on the
+  LAN (leased)", "10.4.0.3, inside (NAT)") and, for the control, the
+  router's outside address; `ifconfig` says "bridged onto the PC's LAN"
+  or "inside: the switch's router, NAT".
+
+**The VM's adapter.** VirtualBox gives a bridged adapter only its own
+MAC's frames unless its Promiscuous Mode is "Allow All" (Settings,
+Network, Advanced); a host-only network is the same. Over Wi-Fi a host
+bridges one MAC only: the bridged machines get nothing (the NAT ones
+still work). VMware on Windows passes other MACs on a bridged adapter; a
+real PC's e1000-family card does in promiscuous mode.
+
+**Tested** (`make test-c4pc-bridge`): two PCs in QEMU on one LAN (a
+multicast socket, no DHCP on it), each with its control and a guest
+bridged by address and a guest inside -- pings and hload across, a NAT
+guest through its router to the other PC's bridged guest, `vm net b nat`
+back inside at once; and one PC on QEMU's user network, booted with
+`--control-bridge`: the router's lease, the control's and a guest's each
+their own, each reaching the host, a NAT guest beside them, and the
+guest's lease back when it goes inside and bridged again.
+
+**VLANs, later.** The segments are numbers so that 802.1Q VLANs can be
+more of them: `vm net NAME bridge vlan N` would tag that machine's frames
+with VLAN N on the card and take frames tagged N for it (the PC's switch
+port a trunk), with the e1000's own tag handling (CTRL.VME, the VFTA
+filter) or tags made in software. A lab VLAN with nothing else on it
+would want c4pc as its router and DHCP server too (a TP-Link TL-SG3216 has
+neither). Proved first under QEMU; VirtualBox on Windows needs the host's
+NIC driver to keep tags (Intel's MonitorModeEnabled, Realtek's "Priority
+& VLAN"), a bare-metal PC on a trunk port does not.
+
 ## Trying it (the ISO)
 
 *(the ISO's path, md5 and time are in the report; the steps:)*
@@ -851,3 +934,9 @@ big nslookup.
    With a bridged adapter, a browser on the LAN at the PC's address (the
    `c4pc: net: DHCP:` line), port 8080, gets b's page; with NAT, the VM's
    own port forwarding to its 8080 first. `vm forward` lists it.
+11. Bridged (above): a bridged adapter with Promiscuous Mode "Allow All",
+   then `vm net b bridge` and `vm up b` (or `vm net` on a running one):
+   the console's `c4pc: net: DHCP for vm1 b: ...` line is b's own address
+   on the LAN, and a browser on another PC of the LAN reaches b's httpd
+   there directly. GRUB's "the control on the LAN (bridged)" entry puts
+   the control there from the start; `vm net` lists them all.

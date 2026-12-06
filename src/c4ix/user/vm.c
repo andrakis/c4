@@ -76,7 +76,7 @@ enum { R_ID = 0x560, R_A0 = 0x564, R_A1 = 0x568, R_A2 = 0x56c, R_A3 = 0x570, R_C
 enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_ATTACH = 7, C_DETACH = 8,
        C_STATE = 9, C_INFO = 10, C_DELETE = 11, C_DISK = 12, C_ATTACHED = 13, C_CDROM = 14, C_SEND = 15,
        C_LOG = 17, C_PAUSE = 18, C_RESUME = 19, C_SWAP = 20, C_PLACE = 22,
-       C_FORWARD = 23 };
+       C_FORWARD = 23, C_NETMODE = 24 };
 enum { S_RUN = 2, S_PAUSE = 4 };
 enum { DISK_COUNT = 0x188, N_SYS = 4, N_IMG = 5, LOGW = 32768 };
 enum { SYS_SYNC = 252, SYS_FMAP = 257, C4I_MMU = 0x80000, C4I_HV = 0x400000, CHUNK = 1048576, ARGW = 256 };
@@ -261,6 +261,7 @@ static int find(char *s) {
     int id, n;
     char *q;
     if (s[0] >= '0' && s[0] <= '9') return uatoi(s);
+    if (!ustrcmp(s, "control")) return 0;
     n = *(int *)R_COUNT;
     id = 1;
     while (id < n) {
@@ -272,6 +273,47 @@ static int find(char *s) {
         ++id;
     }
     return 0 - 1;
+}
+
+// an address A.B.C.D at P into *IP: past it, or 0
+static char *ip_scan(char *p, int *ip) {
+    int v, d, k;
+    v = 0;
+    k = 0;
+    while (k < 4) {
+        if (*p < '0' || *p > '9') return 0;
+        d = 0;
+        while (*p >= '0' && *p <= '9') { d = d * 10 + *p - '0'; ++p; }
+        if (d > 255) return 0;
+        v = (v << 8) | d;
+        if (k < 3) { if (*p != '.') return 0; ++p; }
+        ++k;
+    }
+    *ip = v;
+    return p;
+}
+
+// a machine's port on the switch from SPEC: "nat", "bridge" (its address
+// by DHCP) or "bridge A.B.C.D/N[,GW[,DNS]]" (given). 0; -1 the hypervisor
+// said no (no card of the PC's); -2 SPEC is not one
+static int net_apply(int id, char *spec) {
+    char *p;
+    int ip, bits, gw, dns;
+    ip = 0; bits = 0; gw = 0; dns = 0;
+    if (!ustrcmp(spec, "nat")) return hv(C_NETMODE, id, 0, 0, 0) < 0 ? 0 - 1 : 0;
+    if (ustrncmp(spec, "bridge", 6) || (spec[6] && spec[6] != ' ')) return 0 - 2;
+    p = spec + 6;
+    while (*p == ' ') ++p;
+    if (*p) {
+        bits = 24;
+        if (!(p = ip_scan(p, &ip))) return 0 - 2;
+        if (*p == '/') { ++p; bits = 0; while (*p >= '0' && *p <= '9') { bits = bits * 10 + *p - '0'; ++p; } }
+        if (bits < 8 || bits > 30) return 0 - 2;
+        if (*p == ',') { if (!(p = ip_scan(p + 1, &gw))) return 0 - 2; }
+        if (*p == ',') { if (!(p = ip_scan(p + 1, &dns))) return 0 - 2; }
+        if (*p) return 0 - 2;
+    }
+    return hv(C_NETMODE, id | 256 | (bits << 16), ip, gw, dns) < 0 ? 0 - 1 : 0;
 }
 
 // the machine NAME's vm.cfg made and started: 0, or 1
@@ -319,6 +361,8 @@ static int up(char *name) {
             if (k < 0) { ufprintf(STDERR, "vm: %s: its CD %s was not given\n", name, cd); hv(C_DELETE, id, 0, 0, 0); return 1; }
         }
     }
+    // its port on the switch (vm net): inside unless vm.cfg's net line says bridge
+    if (cfg_get("net", cd, 128) && net_apply(id, cd) < 0) uprintf("vm: %s: net %s not taken (no card of the PC's?): inside, behind the router\n", name, cd);
     if (hv(C_START, id, 0, 0, 0) < 0) { ufprintf(STDERR, "vm: %s did not start: not memory enough for its %s MB (vm log says)\n", name, mb); hv(C_DELETE, id, 0, 0, 0); return 1; }
     uprintf("vm %d: %s up, %s MB%s%s\n", id, name, mb, cfg_get("disk", disk, 128) ? ", hd0 " : "", cfg_get("disk", disk, 128) ? disk : "");
     return 0;
@@ -557,6 +601,7 @@ static int usage() {
     ufprintf(STDERR, "          start ID | stop ID [-f] | pause ID | resume ID | attach ID | detach | delete NAME [-y] |\n");
     ufprintf(STDERR, "          info ID | send ID TEXT | place ID PROCESSOR | place auto|off |\n");
     ufprintf(STDERR, "          forward [tcp|udp PORT ID:PORT2] | forward -d tcp|udp PORT |\n");
+    ufprintf(STDERR, "          net [ID nat | ID bridge [A.B.C.D/N[,GW[,DNS]]]] |\n");
     ufprintf(STDERR, "          mkdisk FILE MB | create NAME MB DISK_MB [c4ix|c4ix-text|c4ke|c4dos|ISO] [cpus=N] [swap=MB] [autostart] |\n");
     ufprintf(STDERR, "          images | mkswap NAME MB | up NAME | autostart | log]\n");
     return 2;
@@ -608,6 +653,92 @@ static int forward(int argc, char **argv) {
         return 1;
     }
     uprintf("vm: %s %d forwarded to %s (10.4.0.%d) port %d\n", argv[k], port, p, id + 1, uatoi(q + 1));
+    return 0;
+}
+
+// VALUE of the line KEY in INFO's text T, copied to OUT (or "?")
+static void info_line(char *t, char *key, char *out, int max) {
+    char *q;
+    int n, k;
+    n = ustrlen(key);
+    q = t;
+    while (*q) {
+        if (!ustrncmp(q, key, n) && q[n] == ' ') {
+            q = q + n + 1;
+            k = 0;
+            while (*q && *q != 10 && k < max - 1) { out[k] = *q; ++k; ++q; }
+            out[k] = 0;
+            return;
+        }
+        while (*q && *q != 10) ++q;
+        if (*q) ++q;
+    }
+    ustrcpy(out, "?");
+}
+
+// /vm/NAME/vm.cfg's KEY line VALUE (the others kept): 0; 1 no such file
+static int cfg_put(char *name, char *key, char *value) {
+    char *out, *p, *q;
+    int k, n, fd;
+    upathjoin(path_buf, 256, "/vm", name);
+    upathjoin(path_buf, 256, path_buf, "vm.cfg");
+    if ((k = uslurp(path_buf, cfg, sizeof cfg - 1)) < 0) return 1;
+    cfg[k] = 0;
+    if (!(out = (char *)ualloc(sizeof cfg + 160))) return 1;
+    n = ustrlen(key);
+    p = cfg; q = out;
+    while (*p) {
+        if (!ustrncmp(p, key, n) && (p[n] == ' ' || p[n] == 9 || p[n] == 10)) { while (*p && *p != 10) ++p; if (*p) ++p; continue; }
+        while (*p && *p != 10) { *q = *p; ++q; ++p; }
+        if (*p) { *q = *p; ++q; ++p; }
+    }
+    *q = 0;
+    if (q > out && q[-1] != 10) ustrcat(out, "\n");
+    ustrcat(out, key); ustrcat(out, " "); ustrcat(out, value); ustrcat(out, "\n");
+    if ((fd = uopen(path_buf, O_WR + O_CREATE + O_TRUNCATE)) < 0) return 1;
+    write(fd, out, ustrlen(out));
+    uclose(fd);
+    return 0;
+}
+
+// vm net: each machine's port on the switch -- inside, behind the
+// router (nat, 10.4.0.N), or on the PC's LAN (bridge, its own MAC and
+// address); vm net NAME nat; vm net NAME bridge [A.B.C.D/N[,GW[,DNS]]]
+// (docs/c4pc-network.md, "Bridged"). A machine vm create made keeps it
+// in its vm.cfg (net ...), for every vm up; one running has it at once
+static int net(int argc, char **argv) {
+    char nm[40], mode[96], mc[24], spec[96];
+    int id, n, k, kept;
+    if (argc == 2) {
+        n = *(int *)R_COUNT;
+        id = 0;
+        while (id < n) {
+            if ((!id || hv(C_STATE, id, 0, 0, 0) > 0) && hv(C_INFO, id, (int)fwd_buf, sizeof fwd_buf, 0) >= 0) {
+                info_line(fwd_buf, "name", nm, sizeof nm);
+                info_line(fwd_buf, "netmode", mode, sizeof mode);
+                info_line(fwd_buf, "netmac", mc, sizeof mc);
+                uprintf("%d %s: %s, MAC %s\n", id, id ? nm : "control", mode, mc);
+            }
+            ++id;
+        }
+        return 0;
+    }
+    if (argc < 4 || argc > 5) return usage();
+    ustrcpy(spec, argv[3]);
+    if (argc == 5) { ustrcat(spec, " "); if (ustrlen(spec) + ustrlen(argv[4]) < sizeof spec) ustrcat(spec, argv[4]); }
+    if (ustrcmp(spec, "nat") && ustrncmp(spec, "bridge", 6)) return usage();
+    id = find(argv[2]);
+    kept = 0;
+    if (ustrcmp(argv[2], "control") && (argv[2][0] < '0' || argv[2][0] > '9')) kept = !cfg_put(argv[2], "net", spec);
+    if (id < 0 && !kept) { ufprintf(STDERR, "vm: no machine %s (vm create makes one)\n", argv[2]); return 1; }
+    if (id >= 0) {
+        k = net_apply(id, spec);
+        if (k == 0 - 2) return usage();
+        if (k < 0) { ufprintf(STDERR, "vm: net %s %s: no -- the PC has no network card of its own (or c4pc --no-nic)\n", argv[2], spec); return 1; }
+    }
+    if (!ustrcmp(spec, "nat")) uprintf("vm: %s inside, behind the router (NAT)%s\n", argv[2], id < 0 ? ", from its next vm up" : "");
+    else if (argc == 5) uprintf("vm: %s bridged onto the LAN, %s%s\n", argv[2], argv[4], id < 0 ? ", from its next vm up" : "");
+    else uprintf("vm: %s bridged onto the LAN, waiting for an address%s\n", argv[2], id < 0 ? " from its next vm up" : "");
     return 0;
 }
 
@@ -666,6 +797,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (!ustrcmp(cmd, "forward")) return forward(argc, argv);
+    if (!ustrcmp(cmd, "net")) return net(argc, argv);
     if (argc < 3) return usage();
     if (!ustrcmp(cmd, "place") && argc == 3 && (!ustrcmp(argv[2], "auto") || !ustrcmp(argv[2], "off"))) {
         hv(C_PLACE, 0, argv[2][0] == 'a', 0, 0);

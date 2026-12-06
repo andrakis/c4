@@ -146,6 +146,9 @@ struct machines {
     long long nrxf[MAXM], ntxf[MAXM], nrxb[MAXM], ntxb[MAXM], ndrop[MAXM];
     int nhr[MAXM * HIST], nht[MAXM * HIST];
     char nip[MAXM * 16];
+    // and its port (INFO's netmode: "nat 10.4.0.3", "bridge A/N ... lease
+    // N"), and the router's outside (the control's nic line)
+    char nmode[MAXM * 64], nrouter[64];
     int nall[HIST], nnall;
 };
 
@@ -317,6 +320,7 @@ static void row_move(struct machines *t, int i, int j) {
     memcpy((char *)(t->nhr + i * HIST), (char *)(t->nhr + j * HIST), HIST * sizeof(int));
     memcpy((char *)(t->nht + i * HIST), (char *)(t->nht + j * HIST), HIST * sizeof(int));
     memcpy(t->nip + i * 16, t->nip + j * 16, 16);
+    memcpy(t->nmode + i * 64, t->nmode + j * 64, 64);
 }
 // row K's memory and disks from info_buf (INFO's heap, heapused, swapslots,
 // swapused, blk<k>): the disks' KB a second onto their histories
@@ -362,6 +366,8 @@ static void net_from_info(struct machines *t, int k, int dt) {
     t->nrxf[k] = fi; t->ntxf[k] = fo; t->nrxb[k] = bi; t->ntxb[k] = bo; t->ndrop[k] = dr;
     t->hasnet[k] = 1;
     if (!line_get(info_buf, "netip", t->nip + k * 16, 16)) t->nip[k * 16] = 0;
+    if (!line_get(info_buf, "netmode", t->nmode + k * 64, 64)) t->nmode[k * 64] = 0;
+    if (k == CTL && !line_get(info_buf, "nic", t->nrouter, 64)) t->nrouter[0] = 0;
 }
 // the control C4IX's own: /proc/meminfo's heap, used, free, cached and swap
 // (KB), and each of its CPUs' time busy and its tasks' shares (cpustat.h)
@@ -1490,18 +1496,56 @@ static void cntfmt(long long v, char *out) {
     if (v < 10000000) { ui_num(out, (int)(v / 1000)); ui_cat(out, "k"); return; }
     ui_num(out, (int)(v / 1000000)); ui_cat(out, "M");
 }
-// row J's card, as a block at X, Y, W wide (64 high): its name and address,
-// frames and drops, and bytes a second received and sent, the last minute
+// the first word of S into OUT (W bytes)
+static void first_word(char *s, char *out, int w) {
+    int k;
+    k = 0;
+    while (s[k] && s[k] != ' ' && k < w - 1) { out[k] = s[k]; ++k; }
+    out[k] = 0;
+}
+// " (given)" or " (leased)" after S, as netmode M says
+static void k_given(char *m, char *s) {
+    int k;
+    k = 0;
+    while (m[k]) {
+        if (m[k] == ' ' && m[k + 1] == 'g' && m[k + 2] == 'i') { ui_cat(s, " (given)"); return; }
+        if (m[k] == ' ' && m[k + 1] == 'l' && m[k + 2] == 'e') { ui_cat(s, " (leased)"); return; }
+        ++k;
+    }
+}
+// row J's address and where it is, from its netmode: "10.4.0.3, inside
+// (NAT)", "192.168.1.23/24 on the LAN (leased)", "on the LAN, waiting for
+// an address" (docs/c4pc-network.md, "Bridged"); else its netip alone
+static void net_where(struct machines *t, int j, char *s) {
+    char *m, a[24];
+    m = t->nmode + j * 64;
+    if (!ui_len(m)) { ui_cpy(s, t->nip[j * 16] ? t->nip + j * 16 : "-"); return; }
+    if (m[0] == 'n') { first_word(m + 4, a, 24); ui_cpy(s, a); ui_cat(s, ", inside (NAT)"); return; }
+    if (m[7] == 'w') { ui_cpy(s, "on the LAN, waiting for an address"); return; }
+    first_word(m + 7, a, 24);
+    ui_cpy(s, a);
+    ui_cat(s, " on the LAN");
+    k_given(m, s);
+}
+// row J's card, as a block at X, Y, W wide (64 high): its name, address
+// and segment, frames and drops (the control: the router's outside), and
+// bytes a second received and sent, the last minute
 static void net_block(struct machines *t, int j, int x, int y, int w) {
     char s[96], n2[16];
     int gw;
     gw = (w - 150 - 10) / 2;
     d_text(x, y + 10, C_DARK, F_BOLD, j == CTL ? "control" : mname(t, j));
     if (!t->hasnet[j]) { d_text(x, y + 26, C_LBL, F_SANS, up(t, j) || j == CTL ? "no network card" : "not running"); return; }
-    d_text(x, y + 26, C_LBL, F_SANS, t->nip[j * 16] ? t->nip + j * 16 : "-");
+    net_where(t, j, s);
+    d_text(x, y + 26, C_LBL, F_SANS, s);
     ui_cpy(s, "in "); cntfmt(t->nrxf[j], n2); ui_cat(s, n2); ui_cat(s, ", out "); cntfmt(t->ntxf[j], n2); ui_cat(s, n2);
-    d_text(x, y + 40, C_LBL, F_SANS, s);
-    if (t->ndrop[j]) { ui_cpy(s, "dropped "); cntfmt(t->ndrop[j], n2); ui_cat(s, n2); d_text(x, y + 54, C_WR, F_SANS, s); }
+    if (t->ndrop[j]) { ui_cat(s, ", dropped "); cntfmt(t->ndrop[j], n2); ui_cat(s, n2); }
+    d_text(x, y + 40, t->ndrop[j] ? C_WR : C_LBL, F_SANS, s);
+    if (j == CTL && t->nrouter[0]) {
+        ui_cpy(s, "the router outside: ");
+        if (t->nrouter[0] == 'w') ui_cat(s, "waiting for DHCP"); else { first_word(t->nrouter, n2, 16); ui_cat(s, n2); }
+        d_text(x, y + 54, C_LBL, F_SANS, s);
+    }
     d_text(x + 150, y - 2, C_RD, F_SANS, "received"); graphc(t->nhr + j * HIST, t->nnh[j], x + 150, y + 12, gw, 40, 0, G_BPS, C_RD);
     d_text(x + 160 + gw, y - 2, C_WR, F_SANS, "sent"); graphc(t->nht + j * HIST, t->nnh[j], x + 160 + gw, y + 12, gw, 40, 0, G_BPS, C_WR);
 }

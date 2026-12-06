@@ -40,13 +40,17 @@ int main(int argc, char **argv) {
     if (argc != 1) { ufprintf(STDERR, "usage: ifconfig [net0 A.B.C.D[/BITS] | gw A.B.C.D [dns A.B.C.D]]\n"); return 2; }
     if (unetinfo(v) < NI_WORDS) { ufprintf(STDERR, "ifconfig: this kernel has no network\n"); return 1; }
     if (v[NI_UP]) {
-        uprintf("net0: flags=UP,BROADCAST,RUNNING  mtu 1500  (c4net, the hypervisor's switch)\n");
+        // where on the switch (docs/c4pc-network.md): a bridged port's MAC is
+        // locally administered, 06:..., and inside the router is 10.4.0.254
+        if ((v[NI_MAC] & 255) == 6) uprintf("net0: flags=UP,BROADCAST,RUNNING  mtu 1500  (c4net, bridged onto the PC's LAN)\n");
+        else if (v[NI_GW] == 168034558) uprintf("net0: flags=UP,BROADCAST,RUNNING  mtu 1500  (c4net, inside: the switch's router, NAT)\n");
+        else uprintf("net0: flags=UP,BROADCAST,RUNNING  mtu 1500  (c4net, the hypervisor's switch)\n");
         uprintf("        inet %s  netmask %s  broadcast %s\n", uipstr(v[NI_IP], a), uipstr(v[NI_MASK], b),
             uipstr(v[NI_IP] | (v[NI_MASK] ^ NET_ALL), c));
         uprintf("        ether %02x:%02x:%02x:%02x:%02x:%02x\n", v[NI_MAC], v[NI_MAC + 1], v[NI_MAC + 2],
             v[NI_MAC + 3], v[NI_MAC + 4], v[NI_MAC + 5]);
         if (v[NI_GW]) uprintf("        gateway %s  dns %s\n", uipstr(v[NI_GW], a), uipstr(v[NI_DNS], b));
-        else uprintf("        no gateway (no router on the switch)\n");
+        else uprintf("        no gateway\n");
         uprintf("        RX packets %d  bytes %d\n", v[NI_RX], v[NI_RXB]);
         uprintf("        TX packets %d  bytes %d\n", v[NI_TX], v[NI_TXB]);
         uprintf("        dropped %d  malformed %d  to no port %d\n", v[NI_DROP], v[NI_BAD], v[NI_NOPORT]);

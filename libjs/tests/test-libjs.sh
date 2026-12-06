@@ -769,11 +769,14 @@ else bad "--parallel: four CPUs work at once"; echo "$out" | tail -3; fi
 
 # ---- the run ----------------------------------------------------------------
 # The longest first, so that with JOBS > 1 the short ones fill in at the end
+# (the order of a c4pc gate's times, 2026-12-07: swap 757 s, desktop 703,
+# ladder 425, c4ix 383, ixlib 222, c4m 146, ixbuild 135, the rest under 20;
+# swap once started eighth and ran on alone at the end)
 for p in ${PARTS:-}; do
     declare -F part_$p > /dev/null || { echo "test-libjs: there is no part '$p'"; exit 2; }
 done
 s0=$SECONDS
-for p in desktop ladder c4ix native c4m grin ixbuild swap ixsh c4ke c4dos ixlib ixpersist smp sound units maps; do
+for p in swap desktop ladder c4ix ixlib c4m ixbuild smp ixsh grin units native ixpersist sound c4ke maps c4dos; do
     part $p
 done
 wait

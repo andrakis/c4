@@ -350,6 +350,15 @@ frames in and out, drops, and bytes a second each way over the last minute
 (INFO's `net` and `netip`, from hv.c); Overview's net box the switch's
 traffic, all of it.
 
+Inside any C4IX -- a guest, the control, the bare PC, the page -- the
+desktop's System Monitor has a **Network** tab of its own machine's card
+(`taskmgr.c`, 2026-12): where it is (bridged, behind the router, or the
+switch alone, as `ifconfig` decides), its address, mask, gateway, DNS and
+MAC, its counts, a minute of bytes a second each way, and the sockets as
+`netstat` lists them. It reads NETCTL 0 and 3 each second, so a bridged
+machine's new lease shows at the next; with no card (the page without
+`?net`) it says loopback is all there is.
+
 `make test-c4pc-hostnet` (`src/c4pc/test-c4pc-hostnet.sh`, no QEMU): two
 c4pc-hosts, then cli.js and a c4pc-host, a ping each way's replies, b's
 `/bin/` over HTTP, a line over TCP; round trips of 1 to 20 ms. `make

@@ -178,7 +178,15 @@ and `/* */` comments.
 - An empty char literal `''` is Num 0 (c4cc leaves stale ival).
 - A multi-char literal `'ab'` is the last char, as c4cc.
 
-Those three are unconditional. One divergence is **opt-in**, because
+- A second definition of a function in one unit, static or not, is an
+  error, "redefinition of function NAME" (c4fc's says the same). c4cc
+  took the later one without a word, and every call in the unit went to
+  it, the earlier body's included; `src/tests/multifun.c` is c4cc's test
+  of that, and `c4lc_funredef.c` the static pair. A prototype before the
+  definition is still fine, and so is a function another unit defines
+  again (c4rlink's "duplicate definition", §13.1).
+
+Those four are unconditional. One divergence is **opt-in**, because
 turning it on by default would break the differential battery's
 premise (the same source, both compilers, byte-identical output):
 
@@ -718,7 +726,9 @@ had written. The rule now:
   `int x; int x = 1;` are each one object, the initialized one if there is
   one (c4fc's DECL already did this; c4lc made two objects of the first two).
   `int x = 1; int x = 2;` is an error, "redefinition of x"; a static's two
-  stay two objects in both compilers, as before.
+  stay two objects in both compilers, as before. A function given two
+  bodies is an error too, static or not: "redefinition of function f"
+  (2026-12-07, §5.1).
 - **A global set at start-up is initialized (2026-11-15).** `int *p =
   &t[4];`, which `__c4lc_init` sets before `main` (14.8), is a definition
   with an initializer: c4lc and c4fc give it a zero word in the

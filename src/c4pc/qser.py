@@ -6,7 +6,9 @@
 # and \d, a down arrow, understood; a byte each 10 ms, as typing), or
 # "sleep:S", or "mon:TEXT" (a line to QEMU's monitor, QSER_MON=its unix
 # socket: mon:sendkey ctrl-alt-home is the PC's keyboard, which an
-# attached guest does not take as it takes the serial line's bytes).
+# attached guest does not take as it takes the serial line's bytes),
+# or "until:S:PATH" (as sleep:S, but over as soon as the file PATH is
+# there: another qser's machine done with this one, test-c4pc-bridge.sh).
 # Everything read goes to LOG. Exit 1 on a timeout, 0 when the
 # steps are done and QEMU closed the line (or 120 s more passed).
 import socket, sys, time, os
@@ -63,6 +65,11 @@ for step in sys.argv[3:]:
     elif kind == "sleep":
         t0 = time.time()
         while time.time() - t0 < float(arg):
+            if not pump(): break
+    elif kind == "until":
+        secs, _, there = arg.partition(":")
+        t0 = time.time()
+        while time.time() - t0 < float(secs) and not os.path.exists(there):
             if not pump(): break
 t0 = time.time()
 while time.time() - t0 < 120 and pump():

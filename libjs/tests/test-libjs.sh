@@ -109,6 +109,7 @@ node libjs/tests/test-sswap.mjs  || fail=1   # the swap pages on threads (sswap.
 node libjs/tests/test-gui.mjs    || fail=1
 node libjs/tests/test-snd.mjs    || fail=1   # the sound card: a sample in one write (PCM_START), whoever else is playing; the OPL3 mode a program leaves on
 node libjs/tests/test-net.mjs    || fail=1   # the network card (net.js): three on a hub of BroadcastChannels, its registers, the MAC filter, drops
+node libjs/tests/test-wsnet.mjs --c4ix || fail=1   # ... on a relay of its own (jor1k's network): leases by DHCP, the route, the switch, a reconnect; C4IX pings its gateway
 node libjs/tests/test-shared.mjs || fail=1
 node libjs/tests/test-rom.mjs    || fail=1
 node libjs/tests/test-unpack.mjs || fail=1   # a file made from its package when opened: pak0.pak from quake106.zip (QUAKE_AS_ZIP=1)
@@ -769,11 +770,14 @@ else bad "--parallel: four CPUs work at once"; echo "$out" | tail -3; fi
 
 # ---- the run ----------------------------------------------------------------
 # The longest first, so that with JOBS > 1 the short ones fill in at the end
+# (the order of a c4pc gate's times, 2026-12-07: swap 757 s, desktop 703,
+# ladder 425, c4ix 383, ixlib 222, c4m 146, ixbuild 135, the rest under 20;
+# swap once started eighth and ran on alone at the end)
 for p in ${PARTS:-}; do
     declare -F part_$p > /dev/null || { echo "test-libjs: there is no part '$p'"; exit 2; }
 done
 s0=$SECONDS
-for p in desktop ladder c4ix native c4m grin ixbuild swap ixsh c4ke c4dos ixlib ixpersist smp sound units maps; do
+for p in swap desktop ladder c4ix ixlib c4m ixbuild smp ixsh grin units native ixpersist sound c4ke maps c4dos; do
     part $p
 done
 wait

@@ -110,6 +110,8 @@ BEGIN-STRUCTURE SYMR
    \ M9. The words a function's fixed parameters take: a struct passed
    \ by value takes its own size (y.nfix counts the parameters)
    FIELD: y.nfixw
+   \ A function the unit has given a body: a second is an error
+   FIELD: y.def
 END-STRUCTURE
 VARIABLE VA-MAKE   0 VA-MAKE !          \ code index of __c4cc_make_va
 : SYM[] ( i -- a )  SYMR * SYMS @ + ;

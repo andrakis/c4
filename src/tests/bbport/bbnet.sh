@@ -69,7 +69,9 @@ check() {
     if [ "$2" = yes ]; then echo "$TAG: $1"; else echo "$TAG: FAILED: $1"; fails=$((fails + 1)); fi
 }
 yes_if() { if "$@" > /dev/null 2>&1; then echo yes; else echo no; fi; }
-section() { printf '%s\n' "$out" | sed -n "/^$1\$/,/^BB-END\$/p" | grep -v "^$1\$\|^BB-END\$\|^c4ix:\|^\$" | sort; }
+# persist (the root's copy, written at a first boot) runs beside the test and
+# may print into a section, as it ran out of memory in bbftp's 64 MB
+section() { printf '%s\n' "$out" | sed -n "/^$1\$/,/^BB-END\$/p" | grep -v "^$1\$\|^BB-END\$\|^c4ix:\|^\$\|^persist: \|^tar: cannot write /build/" | sort; }
 
 ALL="cat cp cryptpw echo false ftpd ftpget ftpput grep head httpd hush ls mkdir mv nc nslookup passwd ping rm tail tcpsvd telnet true udpsvd wc wget "
 check "busybox --list says the twenty-seven" \

@@ -19,7 +19,9 @@
 //           cross-origin isolated; simulated otherwise
 //           shared: { ring, fb } SharedArrayBuffers from shared.js, when the page is isolated
 //           net: { channel, id } fits a network card (net.js) whose port is the
-//           BroadcastChannel CHANNEL: the page's tabs on one hub, this one machine ID
+//           BroadcastChannel CHANNEL: the page's tabs on one hub, this one machine ID;
+//           { relay } one on a relay, the WebSocket RELAY (ws: or wss:), its
+//           address leased by DHCP (net.js relayCard)
 //   key     { key, ctrlKey, altKey, metaKey }     a keydown on the terminal
 //   input   { bytes: Uint8Array }                 typed programmatically
 //   paste   { text }                              pasted: typed a line at a time, as the guest reads (keys.js Paste)
@@ -50,8 +52,8 @@
 //   error   { message }
 
 import { createMachine, boot } from './boot.js';
-import { NetCard, ChannelPort } from './net.js';
-let netCard = null;                    // boot's net: the card, on the page's tabs' hub
+import { NetCard, ChannelPort, relayCard } from './net.js';
+let netCard = null;                    // boot's net: the card, on the page's tabs' hub or a relay
 import { STOP } from './c4m.js';
 import { keyDown, typeBytes, Paste } from './keys.js';
 import { GuiDevice } from './gui-device.js';
@@ -199,8 +201,11 @@ function start(msg) {
       remove: msg.persist ? persistDrive.remove : null,
     };
   }
-  if (netCard) { netCard.port.close(); netCard = null; }
-  if (msg.net && typeof BroadcastChannel !== 'undefined') {
+  if (netCard) { netCard.close(); netCard = null; }
+  if (msg.net && msg.net.relay && typeof WebSocket !== 'undefined') {
+    netCard = relayCard(msg.net.relay, { log: m => console.log(m) });
+    netCard.onwake = () => wake();
+  } else if (msg.net && msg.net.channel && typeof BroadcastChannel !== 'undefined') {
     netCard = new NetCard(new ChannelPort(msg.net.channel || 'c4net'), msg.net.id | 0 || 1);
     netCard.onwake = () => wake();
   }

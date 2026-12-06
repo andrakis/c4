@@ -2986,12 +2986,10 @@ test-libjs-ladder: c4bb-images
 
 # C4IX on several processors (docs/c4ix-smp.md S3): test-libjs's C4IX
 # checks that say whether the kernel holds together with several CPUs in
-# it, at 1, 2 and 4 CPUs on the simulated engine and at 2 on threads.
+# it, at 1, 2 and 4 CPUs on the simulated engine (side by side, up to
+# three at once) and then at 2 on threads.
 test-c4ix-smp: c4bb-images c4sp32
-	bash libjs/tests/test-c4ix-smp.sh 1
-	bash libjs/tests/test-c4ix-smp.sh 2
-	bash libjs/tests/test-c4ix-smp.sh 4
-	bash libjs/tests/test-c4ix-smp.sh 2 --parallel
+	bash libjs/tests/test-c4ix-smp.sh all
 
 # The page: http://localhost:8472/libjs/web/ (served from the repo root),
 # cross-origin isolated so the display takes the shared-memory path.

@@ -16,13 +16,16 @@
 #   W64=1  the 64-bit machine (docs/c4pc-64.md): c4pc-host64w and the 64-bit
 #          disk (.c4pc/disk64), held against c4pcw64.elf in QEMU rather than
 #          libjs, which has no 64-bit word
+#   QEMU_TCG=1  QEMU's own emulator, not KVM (test-c4pc.sh's)
 set -u
 IMAGES=${IMAGES:-src/c4bb/images}
 W=.c4pc/mmu-cases
-HOSTB=./c4pc-host DISK=$IMAGES/disk KERN=$IMAGES/c4ix32.c4r ELF=c4pc.elf QB=qemu-system-i386 QACC="" REFN="libjs's" NULLA=0x00000004
+HOSTB=./c4pc-host DISK=$IMAGES/disk KERN=$IMAGES/c4ix32.c4r ELF=c4pc.elf QB=qemu-system-i386 REFN="libjs's" NULLA=0x00000004
+# KVM where it can be had, for 32 bits too (on QEMU's emulator the 32-bit
+# run took 3.5 minutes, 2026-12-07); the output must still be libjs's
+QACC=""; [ -z "${QEMU_TCG:-}" ] && [ -r /dev/kvm ] && [ -w /dev/kvm ] && QACC="-accel kvm -cpu host"
 if [ -n "${W64:-}" ]; then
   W=.c4pc/mmu-cases64 HOSTB=./c4pc-host64w DISK=.c4pc/disk64 KERN=.c4pc/disk64/c4ix.c4r ELF=c4pcw64.elf QB=qemu-system-x86_64 REFN="c4pc-host64w's" NULLA=0x00000008   # wild.c reads p[1]: 8 bytes in
-  [ -r /dev/kvm ] && [ -w /dev/kvm ] && QACC="-accel kvm -cpu host"
 fi
 CYC=${CYC:-20000000000}
 fail=0

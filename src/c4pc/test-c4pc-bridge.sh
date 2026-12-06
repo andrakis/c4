@@ -33,7 +33,7 @@ set -u
 cd "$(dirname "$0")/../.."
 [ -f ~/opt/pctools/env.sh ] && . ~/opt/pctools/env.sh
 Q=${QEMU:-$(command -v qemu-system-x86_64 || echo ~/opt/pctools/bin/qemu-system-x86_64)}
-W=.c4pc/bridge; mkdir -p $W
+W=.c4pc/bridge; mkdir -p $W; rm -f $W/*.done   # (B waits for A.done, not a fixed 240 s)
 fail=0
 ok () { echo "  ok    $*"; }
 bad () { echo "  FAIL  $*"; fail=1; }
@@ -57,6 +57,7 @@ pc () {
   local q=$!
   QSER_T=180 python3 src/c4pc/qser.py $W/$n.sock $W/$n.txt "$@" > $W/$n-qser.out
   echo $? > $W/$n.st
+  touch $W/$n.done
   kill $q 2> /dev/null; wait $q 2> /dev/null
   rm -f $W/$n.img
   tr -d '\r' < $W/$n.txt > $W/$n.lf
@@ -72,7 +73,7 @@ pc B 52:54:00:12:34:0b 192.168.77.2/24 "${setup[@]}" \
   "send:vm net control bridge 192.168.77.21/24\\n" "expect:vm: control bridged onto the LAN" "sleep:1" \
   "send:vm up b\\n" "expect:vm1 b: c4ix-sh" "sleep:1" \
   "send:vm send b httpd -d /\\n" "expect:vm1 b: httpd: serving / on TCP port 80" \
-  "send:echo B-ready\\n" "expect:B-ready" "sleep:240" \
+  "send:echo B-ready\\n" "expect:B-ready" "until:240:$W/A.done" \
   "send:shutdown\\n" "sleep:20" &
 bp=$!
 pc A 52:54:00:12:34:0a 192.168.77.1/24 "${setup[@]}" \

@@ -794,8 +794,23 @@ static i32 command(machine *m, i32 c) {
         bad = xmap_rw(x, 0, s, n, p + (size_t)s * 512);
         dev_blk_hold(0);
       }
+      u32 nx = x->n;
       xfree(x->e); xfree(x);
       if (bad) { xfree(p); return -3; }
+      /* what was read, to set beside crc32 of the file in VM 0; not a tar
+       * (no ustar header first) is refused, and vm asks again (a guest
+       * once started with an archive it could not read, 2026-12-06) */
+      int tar = len > 262 && !memcmp(p + 257, "ustar", 5);
+      u32 crc = 0xffffffffu;
+      for (u32 k = 0; k < len; k++) { crc ^= p[k]; for (int j = 0; j < 8; j++) crc = crc & 1 ? 0xEDB88320u ^ (crc >> 1) : crc >> 1; }
+      crc ^= 0xffffffffu;
+      static const char hx[] = "0123456789abcdef";
+      char cs[9];
+      for (int j = 0; j < 8; j++) cs[j] = hx[(crc >> (28 - 4 * j)) & 15];
+      cs[8] = 0;
+      hv_out("c4pc: hv: vm"); outn(a[0]); hv_out("'s boot archive read from the disk: "); outn(len); hv_out(" bytes in ");
+      outn(nx); hv_out(" extents, crc32 "); hv_out(cs); hv_out(tar ? ", a tar\n" : ", NOT a tar: refused\n");
+      if (!tar) { xfree(p); return -4; }
       vms[a[0]].tar = p; vms[a[0]].tar_len = len;
       return 0;
     }

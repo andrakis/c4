@@ -371,7 +371,20 @@ static int up(char *name) {
     hv(C_MB, uatoi(mb), mmu, cpus, 0);
     hv(C_ARGS, (int)args_buf, 0, 0, 0);
     if ((id = hv(C_NEW, (int)img, ilen, (int)tar, bt ? 0 : tlen)) < 0) { ufprintf(STDERR, "vm: %s was not made (%d: no free slot, or no memory for its files)\n", name, id); return 1; }
-    if (bt && hv(C_BOOTMAP, id, (int)bt, bn, tlen) < 0) { ufprintf(STDERR, "vm: %s: its boot archive %s could not be read from the disk\n", name, boot); hv(C_DELETE, id, 0, 0, 0); return 1; }
+    // the hypervisor refuses what is not a tar: synced and mapped again and
+    // asked again; then read here and copied, the machine made again with it
+    if (bt && hv(C_BOOTMAP, id, (int)bt, bn, tlen) < 0) {
+        ksys(SYS_SYNC, 0, 0, 0);
+        if (!(bt = extents(boot, &bn, &bsec)) || hv(C_BOOTMAP, id, (int)bt, bn, tlen) < 0) {
+            uprintf("vm: %s: its boot archive %s did not read whole from the disk: read here instead\n", name, boot);
+            hv(C_DELETE, id, 0, 0, 0);
+            if (!(tar = read_whole(boot, &tlen))) return 1;
+            hv(C_NAME, (int)name, 0, 0, 0);
+            hv(C_MB, uatoi(mb), mmu, cpus, 0);
+            hv(C_ARGS, (int)args_buf, 0, 0, 0);
+            if ((id = hv(C_NEW, (int)img, ilen, (int)tar, tlen)) < 0) { ufprintf(STDERR, "vm: %s was not made (%d: no free slot, or no memory for its files)\n", name, id); return 1; }
+        }
+    }
     if (cfg_get("disk", disk, 128)) {
         if (!(t = extents(disk, &n, &sectors)) || hv(C_DISK, id, (int)t, n, sectors) < 0) { ufprintf(STDERR, "vm: %s: its disk %s was not given\n", name, disk); hv(C_DELETE, id, 0, 0, 0); return 1; }
     }

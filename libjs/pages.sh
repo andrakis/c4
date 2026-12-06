@@ -134,6 +134,17 @@ for d in src/c4bb/images libjs/images; do
 done
 rmdir "$repo/c4/libjs/images" 2>/dev/null || true
 : > "$disks/.nojekyll"
+# GitHub's secret scanning reads Blood's tile art (*.ART) as text: some
+# of its pixels spell a WeChat App ID by chance (WX6666655F6204A0A4 in
+# SHARE000.ART, as in every repository with Blood's tiles), and each
+# publish would raise the alert again
+mkdir -p "$disks/.github"
+cat > "$disks/.github/secret_scanning.yml" <<EOF
+# libjs/pages.sh: Blood's tile art is pixels, not secrets
+paths-ignore:
+  - "**/*.ART"
+  - "**/*.art"
+EOF
 cat > "$disks/README.md" <<EOF
 # c4-disks
 

@@ -18,6 +18,12 @@
 #   - httpd on b (-d: in the background): its / listed, a directory's /
 #     added, a 404, /bin/sh to VM 0 twice at once (one task, its connections
 #     polled: the same bytes), a HEAD typed at a's nc
+#   - networks (vm network, vm net; docs/c4pc-network.md "Networks"): lab
+#     10.3.0.0/24 and the host-only iso 10.5.0.0/24 made, an overlapping one
+#     refused; a onto lab at once (10.3.0.2: its gateway answers, nat does
+#     not), b too (a reaches it by name), b onto iso (host-only), the list,
+#     lab not deleted while used; a unplugged (no link, no route), both
+#     back inside, lab deleted, iso given its way out, /vm/networks.cfg
 #   - UDP: b listening (nc -u -l 7000), VM 0 sends it a line through a
 #     pipe, a talks to it (nc -u b 7000, lines typed at a), b answers a
 # Needs c4pc.elf, c4pc.iso, .c4pc/kernel/c4ix32.c4r and .c4pc/disk.tar
@@ -81,6 +87,28 @@ QSER_T=60 python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep:
   "send:wait\\n" "send:crc32 /web1 /web2\\n" "sleep:1" \
   "send:vm send a nc b 80\\n" "sleep:1" "send:vm send a HEAD /bin/sh HTTP/1.0\\n" "send:vm send a\\n" \
   "expect:vm1 a: Content-Length: " "sleep:1" "send:vm send a echo a-done\\n" "expect:vm1 a: a-done" \
+  "send:vm network add lab 10.3.0.0/24\\n" "expect:vm: network lab: 10.3.0.0/24" \
+  "send:vm network add iso 10.5.0.0/24 hostonly\\n" "expect:vm: network iso: 10.5.0.0/24" \
+  "send:vm network add bad 10.3.0.128/25\\n" "expect:overlaps another" \
+  "send:vm net a lab\\n" "expect:vm: a on network lab" "sleep:1" \
+  "send:vm send a ifconfig\\n" "expect:vm1 a:         inet 10.3.0.2" \
+  "send:vm send a ping -c 2 10.3.0.254\\n" "expect:vm1 a: rtt min" \
+  "send:vm send a ping -c 2 -W 500 10.4.0.3\\n" "expect:vm1 a: 2 packets transmitted, 0 received" \
+  "send:vm net b lab\\n" "expect:vm: b on network lab" "sleep:1" \
+  "send:vm send a ping -c 2 b\\n" "expect:vm1 a: rtt min" \
+  "send:vm net b iso\\n" "expect:vm: b on network iso" "sleep:1" \
+  "send:vm send b ifconfig\\n" "expect:vm2 b: sockets open" \
+  "send:vm send b ping -c 2 10.5.0.254\\n" "expect:vm2 b: rtt min" \
+  "send:vm network\\n" "expect:MACHINES" "sleep:1" \
+  "send:vm network del lab\\n" "expect:machines are on lab" \
+  "send:vm net a none\\n" "expect:vm: a unplugged" "sleep:1" \
+  "send:vm send a ifconfig\\n" "expect:vm1 a: lo: flags" \
+  "send:vm send a ping -c 1 control\\n" "expect:vm1 a: ping: sendto" \
+  "send:vm net a nat\\n" "expect:vm: a inside" "send:vm net b nat\\n" "expect:vm: b inside" "sleep:1" \
+  "send:vm send a ping -c 2 b\\n" "expect:vm1 a: rtt min" "send:vm send a ifconfig\\n" "expect:vm1 a: sockets open" \
+  "send:vm network del lab\\n" "expect:vm: network lab deleted" \
+  "send:vm network set iso outside\\n" "expect:vm: network iso: 10.5.0.0/24, its way out on" \
+  "send:cat /vm/networks.cfg\\n" "expect:iso nat 10.5.0.0/24 outside" "sleep:1" \
   "send:vm send b nc -u -l 7000\\n" "expect:vm2 b: nc: listening" \
   "send:echo hello from control | nc -u b 7000\\n" "expect:vm2 b: hello from control" \
   "send:vm send a nc -u b 7000\\n" "sleep:2" "send:vm send a hello from a\\n" "expect:vm2 b: hello from a" \
@@ -134,6 +162,22 @@ c4=$(grep -aE "^[0-9a-f]{8} [0-9]+ /web2$" $L | tail -1 | cut -d' ' -f1,2)
 [ "$(grep -ac "vm2 b: 10.4.0.1 GET /bin/sh 200" $L)" -ge 2 ] && ok "httpd: both served" || bad "httpd: not both served"
 has "httpd: a's HEAD, typed at its nc" "vm2 b: 10.4.0.2 HEAD /bin/sh 200"
 has "httpd: its length, at a" "vm1 a: Content-Length: "
+has "networks: a on lab, 10.3.0.2 (vm1: its base + 2)" "vm1 a:         inet 10.3.0.2"
+has "networks: lab's gateway and DNS, the router" "vm1 a:         gateway 10.3.0.254  dns 10.3.0.254"
+has "networks: a pings lab's gateway" "vm1 a: 64 bytes from 10.3.0.254"
+has "networks: lab does not reach nat (a to b's 10.4.0.3)" "vm1 a: 2 packets transmitted, 0 received, 100% packet loss"
+has "networks: a reaches b on lab, by its name" "vm1 a: 64 bytes from 10.3.0.3"
+own "networks: a subnet overlapping lab refused" "vm: network bad: its subnet overlaps another network's"
+has "networks: b on the host-only iso" "vm2 b: net0: flags=UP,BROADCAST,RUNNING  mtu 1500  (c4net, host-only"
+has "networks: b pings iso's gateway" "vm2 b: 64 bytes from 10.5.0.254"
+own "networks: vm network lists lab with its machines" "lab       nat      10.3.0.0/24       10.3.0.254       outside    a"
+own "networks: iso, host-only" "iso       nat      10.5.0.0/24       10.5.0.254       host-only  b"
+own "networks: lab not deleted with a on it" "vm: machines are on lab"
+has "networks: a unplugged (no link)" "vm1 a: net0: flags=BROADCAST  mtu 1500  (c4net, no link"
+has "networks: unplugged, ping has no route" "vm1 a: ping: sendto"
+[ "$(grep -ac "vm1 a:         inet 10.4.0.2 " $L)" -ge 2 ] && ok "networks: a back inside, 10.4.0.2 again" || bad "networks: a not back at 10.4.0.2"
+own "networks: lab deleted once empty" "vm: network lab deleted"
+own "networks: kept in /vm/networks.cfg" "iso nat 10.5.0.0/24 outside"
 has "UDP: VM 0 to b through a pipe" "vm2 b: hello from control"
 has "UDP: a to b, typed at a" "vm2 b: hello from a"
 has "UDP: b answers a" "vm1 a: hi from b"

@@ -7,7 +7,8 @@
 //                                 the switch's router (c4pc's, N4) gives both
 //
 // The card is c4pc's: each machine of the hypervisor's has one on its
-// switch, 10.4.0.ID+1/24 (VM 0, the control, is 10.4.0.1).
+// switch, 10.4.0.ID+1/24 on nat (VM 0, the control, is 10.4.0.1), or on
+// another network (vm net, vm network: docs/c4pc-network.md "Networks").
 
 #include "c4ix_user.h"
 #include "c4ix_net.h"
@@ -39,11 +40,17 @@ int main(int argc, char **argv) {
     }
     if (argc != 1) { ufprintf(STDERR, "usage: ifconfig [net0 A.B.C.D[/BITS] | gw A.B.C.D [dns A.B.C.D]]\n"); return 2; }
     if (unetinfo(v) < NI_WORDS) { ufprintf(STDERR, "ifconfig: this kernel has no network\n"); return 1; }
-    if (v[NI_UP]) {
+    if (v[NI_UP] == 2) {
+        uprintf("net0: flags=BROADCAST  mtu 1500  (c4net, no link: unplugged -- vm net NAME none)\n");
+        uprintf("        ether %02x:%02x:%02x:%02x:%02x:%02x\n", v[NI_MAC], v[NI_MAC + 1], v[NI_MAC + 2],
+            v[NI_MAC + 3], v[NI_MAC + 4], v[NI_MAC + 5]);
+    } else if (v[NI_UP]) {
         // where on the switch (docs/c4pc-network.md): a bridged port's MAC is
-        // locally administered, 06:..., and inside the router is 10.4.0.254
+        // locally administered, 06:...; inside a NAT network the router is the
+        // gateway and DNS server both, on a host-only one the gateway alone
         if ((v[NI_MAC] & 255) == 6) uprintf("net0: flags=UP,BROADCAST,RUNNING  mtu 1500  (c4net, bridged onto the PC's LAN)\n");
-        else if (v[NI_GW] == 168034558) uprintf("net0: flags=UP,BROADCAST,RUNNING  mtu 1500  (c4net, inside: the switch's router, NAT)\n");
+        else if (v[NI_GW] && v[NI_GW] == v[NI_DNS]) uprintf("net0: flags=UP,BROADCAST,RUNNING  mtu 1500  (c4net, inside: the switch's router, NAT)\n");
+        else if (v[NI_GW]) uprintf("net0: flags=UP,BROADCAST,RUNNING  mtu 1500  (c4net, host-only: the switch's router, no way out)\n");
         else uprintf("net0: flags=UP,BROADCAST,RUNNING  mtu 1500  (c4net, the hypervisor's switch)\n");
         uprintf("        inet %s  netmask %s  broadcast %s\n", uipstr(v[NI_IP], a), uipstr(v[NI_MASK], b),
             uipstr(v[NI_IP] | (v[NI_MASK] ^ NET_ALL), c));

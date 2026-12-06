@@ -2530,8 +2530,6 @@
 ;; and the char conversion void's cast is (void is char).
 (define g:VBITS 715827882)    ;; the volatile bit of pointer levels 0..14
 (define g:dropops '(add sub mul shl shr band bor bxor eq ne lt gt le ge))
-(define g:inlist? (lambda (x l)
-	(if (empty? l) false (if (= (head l) x) true (next g:inlist? x (tail l))))))
 (define g:dropvar? (lambda (s)
 	(begin
 		(define cl (g:second s))

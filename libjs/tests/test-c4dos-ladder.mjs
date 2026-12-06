@@ -114,18 +114,23 @@ const cost = what => costs.push(`${what}: ${((Date.now() - t0) / 1000).toFixed(1
 // DOS's prompt has its current directory in it: A:\>, A:\GAMES\DOOM>
 const A = /A:\\[^>\n]*>\s*$/, KE = /c4sh>\s*$/, IX = /c4ix:\/\$\s*$/;
 const idle = re => re.test(text().slice(-200));
-// type a line at a prompt; what it printed up to the next prompt
-const cmd = (line, prompt, secs = 120) => {
+// type a line at a prompt; what it printed up to the next prompt (or up
+// to `also`, a prompt that says it went wrong: kboot back at c4sh>)
+const cmd = (line, prompt, secs = 120, also = null) => {
   const at = text().length;
   vm.dev.pushInput(line + '\n');
-  until(() => prompt.test(text().slice(at)), secs);
+  until(() => prompt.test(text().slice(at)) || (also && also.test(text().slice(at))), secs);
   return text().slice(at);
 };
-// a game: start it, 40 frames, F10 then Y, and its shell's prompt again
+// a game: start it, 40 frames, F10 then Y, and its shell's prompt again.
+// The prompt back with no frame drawn is a game that never started (not
+// on the disk: a tree without games/ checked out): that fails at once,
+// where it once waited out the 120 s, five times a run (2026-12-07)
 const doom = (line, prompt) => {
-  const f = presents;
+  const f = presents, at = text().length;
   vm.dev.pushInput(line + '\n');
-  const drew = until(() => presents >= f + 40, 120);
+  until(() => presents >= f + 40 || (presents === f && prompt.test(text().slice(at))), 120);
+  const drew = presents >= f + 40;
   key(121); key(89, 121);
   return drew && until(() => idle(prompt), 60);
 };
@@ -249,12 +254,23 @@ if (!quick) {
   cost(`b4ke -f c4ix.b4k (c4ix.c4r ${ixbytes ? ixbytes[1] : '?'} bytes)`);
 
   begin();
-  o = cmd('kboot c4ix.c4r', IX, 300);
+  o = cmd('kboot c4ix.c4r', IX, 300, KE);
   check(o.includes('c4ke: clean shutdown') && o.includes('c4ke: booting c4ix.c4r') && o.includes('C4IX booting'),
     'kboot: C4KE stops cleanly and the C4IX it built boots', o);
   cost('kboot c4ix.c4r');
 
   // ---- C4IX ---------------------------------------------------------------
+  // With no C4IX at its prompt (b4ke or kboot failed), the checks of it
+  // fail as they would, without waiting minutes on each for a prompt that
+  // is not coming: 300 s on kboot, 120 on Doom, 180 on the desktop
+  // (2026-12-07); the run carries on at c4sh>, and exit takes it to A>
+  const ixUp = idle(IX);
+  if (!ixUp) {
+    for (const name of ["C4IX's tree has the page's userland", 'Doom under C4IX, played and quit',
+      "C4IX's /lib has the shared libraries (libc4ix, libc, libarc, libgui)", "the desktop starts under the ladder's C4IX",
+      'Ctrl+C ends it, and C4IX is at its prompt again'])
+      check(false, name, 'C4IX did not boot (kboot, above)');
+  } else {
   o = cmd('ls /bin', IX, 60) + cmd('ls /usr/games/bin', IX, 60);
   check(/\bdoom\b/.test(o) && /\bdesktop\b/.test(o), "C4IX's tree has the page's userland", o);
   begin();
@@ -276,6 +292,7 @@ if (!quick) {
   check(until(() => idle(IX), 60), 'Ctrl+C ends it, and C4IX is at its prompt again', text().slice(-500));
   cost('the desktop under C4IX');
   if (process.env.LADDER_DEBUG) console.log('--- desktop and Ctrl+C:\n' + text().slice(at0));
+  }
   begin();
   o = cmd('exit', A, 300);
   check(o.includes('c4ix: shutdown complete') && o.includes('c4ke: c4ix.c4r returned 0'),

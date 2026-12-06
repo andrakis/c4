@@ -262,7 +262,11 @@ int net_port_info(int id, char *s, int max) {
   if (!p) { sw_unlock(); return 0; }
   k = put(s, k, "netmode ");
   if (p->seg == SEG_NONE) k = put(s, k, "none");
-  else if (p->seg != SEG_LAN) { k = put(s, k, "nat "); k = putip(s, k, p->ip); k = put(s, k, " net "); k = put(s, k, nets[p->seg].name); }
+  else if (p->seg != SEG_LAN) {
+    // the network's name only when it is not nat: "nat 10.4.0.3" as before
+    k = put(s, k, "nat "); k = putip(s, k, p->ip);
+    if (p->seg != SEG_IN) { k = put(s, k, " net "); k = put(s, k, nets[p->seg].name); }
+  }
   else if (!p->ip) k = put(s, k, "bridge waiting");
   else {
     k = put(s, k, "bridge "); k = putip(s, k, p->ip); s[k++] = '/'; k = putn(s, k, (u32)p->bits);

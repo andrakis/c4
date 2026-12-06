@@ -958,7 +958,8 @@ port 2 b net none ip 0.0.0.0 up rx ...
 
 The counts are 32 bits and wrap (the 32-bit c4pc.elf has no 64-bit
 division); a difference a second survives a wrap. INFO's `netmode` adds the
-network's name (`netmode nat 10.3.0.3 net lab`), or says `none`.
+network's name when it is not `nat` (`netmode nat 10.3.0.3 net lab`;
+`netmode nat 10.4.0.3` as before), or says `none`.
 
 **Networks** (`src/c4ix/user/desktop/netmgr.c`, Go > Networks on the
 hypervisor's control): the networks on the left, and "(unplugged)" when a

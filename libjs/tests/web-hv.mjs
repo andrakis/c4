@@ -79,6 +79,25 @@ try {
   ok('the network: g pings VM 0', /vm1 g: .*bytes from 10\.4\.0\.1/.test(t), t);
   t = await run('ping -c 2 10.4.0.254', /packet loss/, 80);
   ok('VM 0 pings the router', /2 received/.test(t), t);
+  // the way out: the router's own address, leased from the relay (net.js
+  // RelayPort, Dhcp), then a guest's ping to the relay's gateway through
+  // NAT, and its DNS through 10.4.0.254
+  let nic = null;
+  for (let i = 0; i < 30 && !nic; i++) {
+    t = await run('vm forward', /nat flows/, 40);
+    nic = /nic (\d+\.\d+\.\d+\.\d+)\/\d+ gw (\d+\.\d+\.\d+\.\d+)/.exec(t);
+    if (!nic) await sleep(1000);
+  }
+  if (ok(`the router leased its address from the relay${nic ? ` (${nic[1]}, gateway ${nic[2]})` : ''}`, !!nic, t)) {
+    await run(`vm send g ping -c 2 ${nic[2]}`, /\$|#/, 8);
+    await sleep(6000);
+    t = await run('vm log', /\$ $/, 40);
+    ok("the way out: g pings the relay's gateway through the router (NAT)", t.includes(`bytes from ${nic[2]}`) && /vm1 g: .*bytes from/.test(t), t);
+    await run('vm send g nslookup github.com', /\$|#/, 8);
+    await sleep(8000);
+    t = await run('vm log', /\$ $/, 40);
+    ok("... and looks up github.com through 10.4.0.254's DNS", /vm1 g: .*Address: \d+\.\d+\.\d+\.\d+/.test(t), t);
+  }
 
   t = await run('vm create d 192 0 c4ix', /made:|at most|cannot/, 400);
   t = await run('vm up d', /vm 2: d up|did not/, 400);

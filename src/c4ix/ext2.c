@@ -962,6 +962,50 @@ int ext2_fmap(struct e2fs *fs, int ino, int lbn, int *spb) {
     if (lbn < 0 || iget(fs, ino, ib) < 0) return 0 - 1;
     return bmap(fs, ino, ib, lbn, 0);
 }
+// the block whose slots map file block LBN, and the slot in it: 0 for the
+// inode's own (*I its direct slot), -1 for none (a hole of indirect blocks)
+static int fleaf(struct e2fs *fs, char *ib, int lbn, int *i) {
+    int ppb, b, top, idx;
+    ppb = fs->ppb;
+    if (lbn < E2_NDIR) { *i = lbn; return 0; }
+    lbn = lbn - E2_NDIR;
+    if (lbn < ppb) { top = 12; idx = 1; }
+    else if (lbn - ppb < ppb * ppb) { lbn = lbn - ppb; top = 13; idx = 2; }
+    else { lbn = lbn - ppb - ppb * ppb; top = 14; idx = 3; }
+    b = rd32(ib + 40 + top * 4);
+    if (!b) return 0 - 1;
+    if (idx == 3) { b = slot(fs, b, lbn / (ppb * ppb), 0, 0, ib, 0); if (!b) return 0 - 1; lbn = lbn % (ppb * ppb); }
+    if (idx >= 2) { b = slot(fs, b, lbn / ppb, 0, 0, ib, 0); if (!b) return 0 - 1; lbn = lbn % ppb; }
+    *i = lbn;
+    return b;
+}
+// ext2_fmap's block, and in *RUN how many file blocks from LBN (MAX at
+// most) lie one after another on the disk from it: each leaf's slots read
+// in a row, a leaf at a time, so a disk image's map is a call a run, not
+// a bmap a block (vm's extents: 577,000 calls for a 2 GB image and its
+// swap took a minute at VM 0's pace, 2026-12-06)
+int ext2_fmap_run(struct e2fs *fs, int ino, int lbn, int max, int *spb, int *run) {
+    char ib[256], *p;
+    int b, n, lf, i;
+    *spb = fs->spb;
+    *run = 0;
+    if (lbn < 0 || iget(fs, ino, ib) < 0) return 0 - 1;
+    if (!(b = bmap(fs, ino, ib, lbn, 0))) return 0;
+    n = 1;
+    while (n < max) {
+        if ((lf = fleaf(fs, ib, lbn + n, &i)) < 0) break;
+        if (!lf) {
+            if (rd32(ib + 40 + i * 4) != b + n) break;
+            ++n;
+            continue;
+        }
+        if (!(p = bget(fs, lf))) break;
+        while (n < max && i < fs->ppb && rd32(p + i * 4) == b + n) { ++n; ++i; }
+        if (n < max && i < fs->ppb) break;
+    }
+    *run = n;
+    return b;
+}
 int ext2_ro(struct e2fs *fs) { return fs->ro; }
 
 // ---- mounting ----

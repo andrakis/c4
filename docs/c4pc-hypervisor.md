@@ -182,6 +182,21 @@ are the plan.
   args ... (none: the text console), autostart yes|no, system NAME.
   `vmd` (vm under another name) starts every machine whose vm.cfg says
   autostart.
+- **Starting (2026-12-06)**: `vm up` reads the machine's kernel (1 MB)
+  and maps its disk, swap and boot archive where their files lie, with
+  SYS_FMAP's runs: a call a run of blocks one after another on the disk
+  (ext2_fmap_run reads an indirect block's slots in a row), not a call a
+  block. The hypervisor reads the boot archive (C4IX's is 90 MB) from the
+  disk itself (`C_BOOTMAP`), a chunk at a time under the disks' lock,
+  after a sync; only an archive on no disk (a CD's) is still read by `vm`
+  and copied out of VM 0's memory. Before, a 2,000 MB disk and 256 MB of
+  swap were 577,000 calls and a minute at VirtualBox's pace before the
+  machine started, and a guest made at VM 0's boot once got a copy of the
+  archive with no manifest (it halted at once: "vfsload: cannot open
+  c4ix.vfs.txt"). Measured in QEMU (KVM), a 1,000 MB disk and 256 MB of
+  swap: from made to the guest's desktop 15.2 s before, 4.3 s after.
+  `vm up` on a machine made already and halted makes it again from its
+  files; `vm start` starts it as it was made.
 
 ## The systems, and installing the hypervisor
 

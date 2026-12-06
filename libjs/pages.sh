@@ -158,11 +158,12 @@ libjs/web/site.js says where. c4's libjs/pages.sh builds both.
 The games on the disks are their shareware releases, each under its own
 terms, which are on the disks with it.
 EOF
+relay=${C4_PAGES_RELAY:-wss://relay.jaithe.dev/}
 cat >> "$repo/c4/libjs/web/site.js" <<EOF
 
 // libjs/pages.sh: this site's disks are a Pages site of their own,
-// andrakis/c4-disks, on this host
-Object.assign(SITE, { images: '$durl/src/c4bb/images', ljimages: '$durl/libjs/images' });
+// andrakis/c4-disks, on this host; its network's relay is \$C4_PAGES_RELAY's
+Object.assign(SITE, { images: '$durl/src/c4bb/images', ljimages: '$durl/libjs/images', relay: '$relay' });
 EOF
 # GitHub Pages refuses a site over 1 GB
 for t in "$repo/c4" "$disks"; do

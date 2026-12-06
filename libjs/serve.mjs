@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // serve.mjs - serve the repo root for the c4m.js page.
 //
-//   node libjs/serve.mjs [PORT] [--isolate]
+//   node libjs/serve.mjs [PORT] [--isolate] [--relay HOST:PORT]
 //
 // The page is libjs/web/index.html. It has to be served from the repo
 // ROOT, because the Worker imports ../src/c4bb/sim/... and the page
@@ -14,8 +14,18 @@
 //
 // A directory asked for with ?ls is its listing, as JSON: [{name, dir,
 // size}]. The Code Explorer (explore.html) finds images and sources so.
+//
+// /relay is the network's relay (libjs/net.js RelayPort), the page's by
+// default: a WebSocket asked for there is passed, as it is, to a jor1k
+// relay (websockproxy) at --relay HOST:PORT, else $C4_RELAY, else
+// 127.0.0.1:8086 -- the bytes piped both ways, so the page gets the
+// relay on its own origin (wss:// when it is https) wherever it is served.
+// websockproxy in docker on this machine (docs/c4pc-network.md):
+//   docker run -d --restart unless-stopped --privileged -p 127.0.0.1:8086:80 \
+//     --name c4relay benjamincburns/jor1k-relay:latest
 
 import { createServer } from 'node:http';
+import { connect } from 'node:net';
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { networkInterfaces } from 'node:os';
@@ -26,6 +36,7 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const args = process.argv.slice(2);
 const PORT = Number(args.find(a => /^\d+$/.test(a)) || process.env.LIBJS_PORT || 8472);
 const ISOLATE = args.includes('--isolate');
+const RELAY = args.includes('--relay') ? args[args.indexOf('--relay') + 1] : process.env.C4_RELAY || '127.0.0.1:8086';
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript',
@@ -34,8 +45,32 @@ const TYPES = {
   '.uc': 'text/plain', '.hwd': 'text/plain', '.svg': 'image/svg+xml', '.png': 'image/png',
 };
 
-export function makeServer(root = ROOT, isolate = ISOLATE) {
-  return createServer(async (req, res) => {
+// a WebSocket's upgrade on /relay: the request again, to the relay, and
+// then whatever either side sends
+function relayUpgrade(relay, req, sock, head) {
+  if (req.url.split('?')[0] !== '/relay' || !relay) { sock.end('HTTP/1.1 404 Not Found\r\n\r\n'); return; }
+  const m = /^(?:wss?:\/\/)?([^:/]+)(?::(\d+))?/.exec(relay);
+  const host = m ? m[1] : '127.0.0.1';
+  const up = connect(Number(m && m[2]) || 80, host);
+  const lines = ['GET / HTTP/1.1'];
+  for (let k = 0; k < req.rawHeaders.length; k += 2)
+    if (!/^host$/i.test(req.rawHeaders[k])) lines.push(`${req.rawHeaders[k]}: ${req.rawHeaders[k + 1]}`);
+  lines.push(`Host: ${host}`);
+  const from = req.socket.remoteAddress;
+  if (from && !req.headers['x-forwarded-for']) lines.push(`X-Forwarded-For: ${from}`);
+  up.on('connect', () => {
+    up.write(lines.join('\r\n') + '\r\n\r\n');
+    if (head && head.length) up.write(head);
+    up.pipe(sock); sock.pipe(up);
+  });
+  const end = () => { up.destroy(); sock.destroy(); };
+  up.on('error', () => { if (!sock.destroyed) sock.end('HTTP/1.1 502 Bad Gateway\r\n\r\n'); end(); });
+  sock.on('error', end);
+  up.on('close', end); sock.on('close', end);
+}
+
+export function makeServer(root = ROOT, isolate = ISOLATE, relay = RELAY) {
+  const server = createServer(async (req, res) => {
     let p = join(root, normalize(decodeURIComponent(req.url.split('?')[0])));
     if (!p.startsWith(root)) { res.writeHead(403); res.end(); return; }
     try {
@@ -70,6 +105,8 @@ export function makeServer(root = ROOT, isolate = ISOLATE) {
       res.end(body);
     } catch { res.writeHead(404); res.end(); }
   });
+  server.on('upgrade', (req, sock, head) => relayUpgrade(relay, req, sock, head));
+  return server;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
@@ -81,5 +118,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     const proxy = proxyUrl(PORT);
     if (proxy) console.log(`        ${proxy}/libjs/web/`);
     if (ISOLATE) console.log('        (cross-origin isolated)');
+    console.log(`        /relay: the relay at ${RELAY}`);
   });
 }

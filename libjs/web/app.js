@@ -57,6 +57,9 @@ const IMAGES = '../../src/c4bb/images';
 // page's own disks: here, unless the site keeps them elsewhere (site.js)
 const DISKS = (SITE.images || IMAGES).replace(/\/+$/, '');
 const LJIMAGES = (SITE.ljimages || '../images').replace(/\/+$/, '');
+// the network's relay, by default: the site's (site.js), else this server's
+// /relay (serve.mjs)
+const RELAY_DEFAULT = SITE.relay || '/relay';
 // `persist` names the system's store: drive 1 (B:), kept in this browser's
 // IndexedDB under that name and given back at the next boot (page.js).
 // Every system has its own -- C4DOS's saves are not the bare games', and
@@ -212,6 +215,32 @@ const sys = params.get('image')
 // Until then it was off for its cost (docs/c4ix-mmu.md 12).
 const mmuDefault = !!sys.mmu && SITE.mmu !== false;
 
+// The network card (net.js), ?net:
+//   (none)  on C4IX's systems, a card on the relay (?relay, else the
+//           site's, else this server's /relay: serve.mjs passes it to a
+//           websockproxy): jor1k's network, the internet through the
+//           relay's NAT, an address leased by DHCP; other systems none
+//   relay   ... on any system
+//   0       no card: loopback alone
+//   N       a card on a hub that is the tabs of this page (a
+//           BroadcastChannel): this tab machine N, 10.4.0.N+1
+// The relay's URL may be relative, or http(s): it is made ws(s) here.
+function relayUrl() {
+  const u = new URL(params.get('relay') || RELAY_DEFAULT, location.href);
+  if (u.protocol === 'http:') u.protocol = 'ws:';
+  else if (u.protocol === 'https:') u.protocol = 'wss:';
+  return u.href;
+}
+function netOpt() {
+  const n = params.get('net') || '';
+  if (n === '0' || n === 'off') return null;
+  if (n === 'relay' || (n === '' && /c4ix\d*\.c4r$/.test(sys.image || ''))) {
+    try { return { relay: relayUrl() }; } catch { return null; }
+  }
+  if (!n) return null;
+  return { channel: 'c4net', id: Math.max(1, Math.min(253, Number(n) || 1)) };
+}
+
 const status = $('status');
 const kbd = $('kbd');
 const term = $('terminal');
@@ -263,9 +292,8 @@ const opts = {
   persistReset: params.get('persist') === 'reset',
   uploads: params.get('uploads') === '0' ? null : UPLOADS,
   uploadsHome: !!sys.uploadsHome,
-  // a network card (net.js) on a hub that is the tabs of this page (a
-  // BroadcastChannel): ?net=N makes this tab machine N, 10.4.0.N+1
-  net: params.get('net') ? { channel: 'c4net', id: Math.max(1, Math.min(253, Number(params.get('net')) || 1)) } : null,
+  // the network card (net.js): netOpt below
+  net: netOpt(),
 };
 // Configuration: the URL's parameters (above) as a form. OK writes the ones
 // that differ from their defaults into the URL, keeps any it does not know,
@@ -281,8 +309,11 @@ const CONFIG = [
     help: 'empty or 1 is one; more are simulated, taking turns' },
   { key: 'parallel', label: 'A thread each', kind: 'flag', tab: 'machine',
     help: 'several processors at once, each on a worker (needs the page cross-origin isolated)' },
-  { key: 'net', label: 'Network', kind: 'text', tab: 'machine', options: ['', '1', '2', '3'],
-    help: "empty: no network card; N: one, this tab machine N (10.4.0.N+1) on a network of this page's tabs -- ping vm2 from the tab that is 1" },
+  { key: 'net', label: 'Network', kind: 'text', tab: 'machine', options: ['', '0', 'relay', '1', '2', '3'],
+    help: "empty: C4IX's systems on the relay below, the internet (relay: any system); 0: no network card, loopback alone; " +
+      "N: this tab machine N (10.4.0.N+1) on a network of this page's tabs -- ping vm2 from the tab that is 1" },
+  { key: 'relay', label: 'Relay', kind: 'text', tab: 'machine', options: [RELAY_DEFAULT, 'wss://relay.widgetry.org/'],
+    help: `a jor1k relay (websockproxy): a WebSocket whose messages are Ethernet frames, an address by DHCP, NAT to the internet; empty is ${RELAY_DEFAULT}` },
   { key: 'mmu', label: 'MMU', kind: 'select', tab: 'machine', def: mmuDefault ? '1' : '0',
     options: [['0', 'off'], ['1', 'on: C4IX gives each program its own memory']],
     help: 'paged memory with protection: a program that writes where it should not is stopped, and nothing else is hurt (C4IX only)' },

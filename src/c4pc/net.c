@@ -64,6 +64,7 @@ struct netport {
   u8 mac[6]; u32 ip;
   int bits; u32 gw, dns, mtu;          /* the LAN's: prefix bits, gateway, DNS server, MTU */
   int fixed;                           /* the LAN address given (vm net NAME bridge A.B.C.D/N), not leased */
+  u32 lease;                           /* the lease's seconds (dhcp.c) */
   int changed;                         /* STATUS's 4 */
   machine *m;                          /* its machine, 0 while it has none (halted) */
   u8 *q; u16 qlen[NQ]; u32 head, tail; /* frames for it: written at head, taken at tail */
@@ -95,7 +96,7 @@ static void port_inside(struct netport *p) {
   p->seg = SEG_IN;
   p->mac[0] = 0x52; p->mac[1] = 0x54; p->mac[2] = 0x00; p->mac[3] = 0xc4; p->mac[4] = (u8)(p->id >> 8); p->mac[5] = (u8)p->id;
   p->ip = 0x0a040001u + (u32)p->id;
-  p->bits = 24; p->gw = p->dns = 0; p->mtu = 0; p->fixed = 0;
+  p->bits = 24; p->gw = p->dns = 0; p->mtu = 0; p->fixed = 0; p->lease = 0;
 }
 /* on the LAN: locally administered (06:...), from the card's bytes 2-5, so
  * that two PCs' machines on one LAN differ, and the machine's id */
@@ -104,7 +105,7 @@ static void port_lan(struct netport *p) {
   p->mac[0] = 0x06;
   for (int k = 0; k < 4; k++) p->mac[1 + k] = net_card_mac ? net_card_mac[2 + k] : 0;
   p->mac[5] = (u8)p->id;
-  p->ip = 0; p->bits = 24; p->gw = p->dns = 0; p->mtu = 1500; p->fixed = 0;
+  p->ip = 0; p->bits = 24; p->gw = p->dns = 0; p->mtu = 1500; p->fixed = 0; p->lease = 0;
 }
 static struct netport *port_of(int id) {
   for (int k = 0; k < NPORT; k++) if (ports[k].used && ports[k].id == id) return &ports[k];
@@ -159,15 +160,18 @@ void net_forget(int id) {
   if (p && !p->m) { p->used = 0; xfree(p->q); p->q = 0; }
   lan = any_lan();
   sw_unlock();
+  dhcp_stop(id);                       /* its lease given back */
   if (net_promisc_fn) net_promisc_fn(lan);
 }
 
-/* vm net (hv.c): machine ID inside (SEG 0), or on the LAN (1) with
- * IP/BITS, GW, DNS given (IP 0: none yet -- a lease, later). The machine
- * sees it at once (STATUS's 4). 0, or -1: no LAN (no card of the PC's) */
-int net_set_mode(int id, int seg, u32 ip, int bits, u32 gw, u32 dns) {
+/* vm net (hv.c): machine ID (called NAME) inside (SEG 0), or on the LAN
+ * (1) with IP/BITS, GW, DNS given, or IP 0: leased (dhcp.c), the lease
+ * given to it when it comes. The machine sees it at once (STATUS's 4).
+ * 0, or -1: no LAN (no card of the PC's) */
+int net_set_mode(int id, int seg, u32 ip, int bits, u32 gw, u32 dns, const char *name) {
   struct netport *p;
   int kick = -1, lan;
+  u8 mac[6];
   if (seg == SEG_LAN && !net_card_fn) return -1;
   sw_lock();
   if (!(p = port_of(id)) && !(p = port_new(id))) { sw_unlock(); return -1; }
@@ -179,10 +183,35 @@ int net_set_mode(int id, int seg, u32 ip, int bits, u32 gw, u32 dns) {
   p->changed = 1;
   if (p->m) kick = p->id;
   lan = any_lan();
+  memcpy(mac, p->mac, 6);
   sw_unlock();
   if (net_promisc_fn) net_promisc_fn(lan);
+  if (seg == SEG_LAN && !ip) dhcp_start(id, mac, name);
+  else dhcp_stop(id);                  /* a lease it had given back */
   if (kick >= 0 && net_kick_fn) net_kick_fn(kick);
   return 0;
+}
+
+/* a lease came, changed or ended (dhcp.c, out of its lock): OWNER -1 the
+ * router's (nat.c), else machine OWNER's, which sees it at once */
+void net_dhcp_changed(int owner, int first) {
+  u32 ip = 0, mask = 0, gw = 0, dns = 0, mtu = 0, secs = 0;
+  int kick = -1;
+  (void)first;
+  if (owner < 0) { router_lease(); return; }
+  int have = dhcp_get(owner, &ip, &mask, &gw, &dns, &mtu, &secs);
+  sw_lock();
+  struct netport *p = port_of(owner);
+  if (p && p->seg == SEG_LAN && !p->fixed) {
+    int b = 0;
+    while (b < 32 && (mask << b) & 0x80000000u) b++;
+    p->ip = have ? ip : 0; p->bits = have && b >= 8 && b <= 30 ? b : 24;
+    p->gw = have ? gw : 0; p->dns = have ? dns : 0; p->mtu = have ? mtu : 1500; p->lease = have ? secs : 0;
+    p->changed = 1;
+    if (p->m) kick = p->id;
+  }
+  sw_unlock();
+  if (kick >= 0 && net_kick_fn) net_kick_fn(kick);
 }
 
 /* machine ID's port as INFO says it (hv.c), two lines with no newline
@@ -212,7 +241,8 @@ int net_port_info(int id, char *s, int max) {
   else {
     k = put(s, k, "bridge "); k = putip(s, k, p->ip); s[k++] = '/'; k = putn(s, k, (u32)p->bits);
     k = put(s, k, " gw "); k = putip(s, k, p->gw); k = put(s, k, " dns "); k = putip(s, k, p->dns);
-    k = put(s, k, p->fixed ? " given" : " leased");
+    if (p->fixed) k = put(s, k, " given");
+    else { k = put(s, k, " lease "); k = putn(s, k, p->lease); }
   }
   k = put(s, k, "\nnetmac ");
   for (int j = 0; j < 6; j++) { s[k++] = h[p->mac[j] >> 4]; s[k++] = h[p->mac[j] & 15]; if (j < 5) s[k++] = ':'; }
@@ -296,7 +326,9 @@ void net_from_router(const u8 *f, u32 len) {
 /* the PC's card's frames (pc.c's nic_poll), onto the LAN: the router's
  * and the bridged machines' */
 void net_lan_in(const u8 *f, u32 len) {
-  if (len >= 14 && len <= FMAX) sw_deliver(0, f, len, F_CARD);
+  if (len < 14 || len > FMAX) return;
+  if (dhcp_in(f, len)) return;         /* an answer to one of our leases (dhcp.c) */
+  sw_deliver(0, f, len, F_CARD);
 }
 /* the router's outside sends (nat.c's card_out): to a bridged machine, or out of the card */
 void net_lan_from_router(const u8 *f, u32 len) {

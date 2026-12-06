@@ -321,6 +321,10 @@ static int hv_loud;
  * DHCP would */
 static int no_nic, nic_bits;
 static u32 nic_ip, nic_gw, nic_dns;
+/* --control-bridge[=A.B.C.D/N,GW,DNS]: VM 0 on the LAN (docs/c4pc-network.md,
+ * "Bridged"), its address given or leased, as `vm net control bridge` */
+static int ctl_bridge, ctl_bits;
+static u32 ctl_ip, ctl_gw, ctl_dns;
 static const char *ip_scan(const char *p, u32 *ip) {
   u32 v = 0;
   for (int k = 0; k < 4; k++) {
@@ -341,6 +345,13 @@ static void nic_parse(const char *s) {
   if (*s == ',') { if (!ip_scan(s + 1, &dns)) return; }
   nic_ip = ip; nic_bits = nb; nic_gw = gw; nic_dns = dns;
 }
+static void ctl_parse(const char *s) {
+  u32 ip0 = nic_ip, gw0 = nic_gw, dns0 = nic_dns; int nb0 = nic_bits;
+  nic_ip = 0;
+  nic_parse(s);
+  ctl_ip = nic_ip; ctl_bits = nic_bits; ctl_gw = nic_gw; ctl_dns = nic_dns;
+  nic_ip = ip0; nic_bits = nb0; nic_gw = gw0; nic_dns = dns0;
+}
 static void nic_out(const u8 *f, u32 len) { e1000_send(f, len); }
 /* what the card has brought, to the router; its timers, a millisecond apart */
 static void nic_poll(void) {
@@ -348,7 +359,7 @@ static void nic_poll(void) {
   if (!router_on) return;
   e1000_poll(net_lan_in);
   i64 n = plat_now_ms();
-  if (n != t) { t = n; router_tick(n); }
+  if (n != t) { t = n; router_tick(n); dhcp_tick(n); }
 }                     /* the hypervisor's messages on the screen too (its guests shutting down) */
 static volatile int hv_detach;          /* Ctrl+Alt+Home: the screen VM 0's again */
 void hv_init(machine *m, double mhz, int mmu_on, int w, int h);
@@ -781,6 +792,10 @@ void pc_main(u32 magic, struct mb_info *mb) {
     else if (!strcmp(args[a], "--hv")) hv = 1;                  /* the hypervisor: this machine VM 0 (hv.c) */
     else if (!strcmp(args[a], "--no-nic")) no_nic = 1;          /* the PC's network card left alone (e1000.c) */
     else if (!strcmp(args[a], "--nic-ip") && a + 1 < nargs) nic_parse(args[++a]);   /* A.B.C.D/N,GW,DNS: not DHCP's */
+    else if (!strncmp(args[a], "--control-bridge", 16) && (!args[a][16] || args[a][16] == '=')) {
+      ctl_bridge = 1;                                        /* VM 0 on the LAN, leased or =A.B.C.D/N,GW,DNS */
+      if (args[a][16] == '=') ctl_parse(args[a] + 17);
+    }
     else if (!strcmp(args[a], "--no-vmware")) vmware = 0;    /* VMware's backdoor left be (vmware.c) */
     else if (!strcmp(args[a], "--vmware-lb")) vmware = 2;    /* ... its messages 4 bytes at a time, no high-bandwidth port */
     else if (!strcmp(args[a], "--no-acpi")) acpi = 0;        /* ACPI left be (acpi.c): off by the fixed ports, no power button */
@@ -1037,7 +1052,15 @@ void pc_main(u32 magic, struct mb_info *mb) {
       net_card_mac = e1000_mac;
       net_card_fn = nic_out;
       net_promisc_fn = e1000_promisc;
+      dhcp_out_fn = net_lan_from_router;
+      dhcp_changed_fn = net_dhcp_changed;
+      dhcp_log_fn = con_puts;
       router_start(e1000_mac, net_lan_from_router, nic_ip, nic_bits, nic_gw, nic_dns);
+      if (ctl_bridge) {
+        net_set_mode(0, 1, ctl_ip, ctl_bits, ctl_gw, ctl_dns, "control");
+        con_puts(ctl_ip ? "c4pc: net: the control machine bridged onto the LAN, its address given\n"
+                        : "c4pc: net: the control machine bridged onto the LAN, its address by DHCP\n");
+      }
       par_poll_fn = nic_poll;
     } else { con_puts("c4pc: no network card of its own: "); con_puts(e1000_why); con_puts("\n"); }
   }

@@ -13,8 +13,9 @@
  * Outside, it is one machine with the card's MAC (pc/e1000.c), so a
  * hypervisor's NAT, a bridged adapter and QEMU's -nic user all take it
  * as they would any PC: its address, mask, gateway, DNS server and MTU
- * from DHCP (or given: --nic-ip), ARP for the next hop, pings to it
- * answered.
+ * from DHCP (dhcp.c's lease, or given: --nic-ip), ARP for the next hop,
+ * pings to it answered. Its outside is a station of the LAN beside the
+ * bridged machines (net.c): its frames go out through the switch's LAN.
  *
  * Left out: fragments (dropped, counted: nothing inside sends one, and
  * the clamp keeps TCP's segments under the outside MTU), IP options, ICMP
@@ -324,13 +325,8 @@ static void echo_reply(u8 *f, u32 len, int inside) {
   else card_out(f, len);
 }
 
-/* ---- DHCP (RFC 2131), the outside's address ---- */
-static int dh_st;                        /* 0 given (or off), 1 discovering, 2 requesting, 3 bound */
-static u32 dh_xid, dh_offer, dh_server, dh_tries;
-static i64 dh_next, dh_t1, dh_t2, dh_end;
-static u32 lease_s;
-static char logbuf[160];
-static volatile int logq;
+/* ---- the outside's lease (dhcp.c's), and INFO's words ---- */
+static u32 lease_s;                      /* its seconds; 0 given (--nic-ip) */
 
 static void put_ipstr(char *b, int *n, u32 a) {
   for (int k = 3; k >= 0; k--) {
@@ -349,97 +345,15 @@ static void put_dec(char *b, int *n, u32 v) {
 }
 static int bits(u32 m) { int n = 0; while (m & 0x80000000u) { n++; m <<= 1; } return n; }
 
-static void dh_send(int type) {
-  u8 f[14 + 20 + 8 + 300];
-  memset(f, 0, sizeof f);
-  memset(f, 0xff, 6); memcpy(f + 6, mac, 6); p16(f + 12, 0x0800);
-  u8 *ip = f + 14, *u = ip + 20, *b = u + 8;
-  b[0] = 1; b[1] = 1; b[2] = 6;
-  p32(b + 4, dh_xid);
-  p16(b + 8, (u32)(dh_tries > 0 ? dh_tries : 0));
-  if (dh_st == 3) p32(b + 12, oip); else p16(b + 10, 0x8000);         /* renewing: our address; else: answer by broadcast */
-  memcpy(b + 28, mac, 6);
-  p32(b + 236, 0x63825363u);
-  u8 *o = b + 240;
-  *o++ = 53; *o++ = 1; *o++ = (u8)type;
-  if (type == 3 && dh_st == 2) {
-    *o++ = 50; *o++ = 4; p32(o, dh_offer); o += 4;
-    *o++ = 54; *o++ = 4; p32(o, dh_server); o += 4;
-  }
-  *o++ = 12; *o++ = 4; memcpy(o, "c4pc", 4); o += 4;
-  *o++ = 55; *o++ = 7; *o++ = 1; *o++ = 3; *o++ = 6; *o++ = 26; *o++ = 51; *o++ = 58; *o++ = 59;
-  *o++ = 255;
-  u32 ulen = 8 + 300;
-  ip[0] = 0x45; p16(ip + 2, 20 + ulen); ip[8] = 64; ip[9] = P_UDP;
-  if (dh_st == 3) p32(ip + 12, oip);
-  p32(ip + 16, 0xffffffffu);
-  p16(ip + 10, ~fold(sum(ip, 20, 0)) & 0xffff);
-  p16(u, 68); p16(u + 2, 67); p16(u + 4, ulen);
-  card_out(f, 14 + 20 + ulen);
-}
-static void dh_begin(void) {
-  dh_st = 1; dh_tries = 0; dh_xid = (u32)(now * 2654435761u) ^ g32(mac + 2);
-  dh_send(1); dh_next = now + 1000;
-}
-static void dh_in(const u8 *b, u32 n) {
-  if (n < 240 || b[0] != 2 || g32(b + 4) != dh_xid || memcmp(b + 28, mac, 6) || g32(b + 236) != 0x63825363u) return;
-  int type = 0; u32 server = 0, mask = 0, gw = 0, dns = 0, mtu = 0, lease = 0, t1 = 0, t2 = 0;
-  for (u32 k = 240; k < n; ) {
-    u32 c = b[k];
-    if (c == 255) break;
-    if (c == 0) { k++; continue; }
-    if (k + 1 >= n) break;
-    u32 l = b[k + 1];
-    const u8 *v = b + k + 2;
-    if (k + 2 + l > n) break;
-    if (c == 53 && l >= 1) type = v[0];
-    else if (c == 54 && l >= 4) server = g32(v);
-    else if (c == 1 && l >= 4) mask = g32(v);
-    else if (c == 3 && l >= 4) gw = g32(v);
-    else if (c == 6 && l >= 4) dns = g32(v);
-    else if (c == 26 && l >= 2) mtu = g16(v);
-    else if (c == 51 && l >= 4) lease = g32(v);
-    else if (c == 58 && l >= 4) t1 = g32(v);
-    else if (c == 59 && l >= 4) t2 = g32(v);
-    k += 2 + l;
-  }
-  if (type == 2 && dh_st == 1) {                                     /* OFFER */
-    dh_offer = g32(b + 16); dh_server = server;
-    dh_st = 2; dh_tries = 0; dh_send(3); dh_next = now + 1000;
-  } else if (type == 5 && (dh_st == 2 || dh_st == 3)) {              /* ACK */
-    int first = dh_st == 2 || oip != g32(b + 16);
-    oip = g32(b + 16); omask = mask ? mask : 0xffffff00u; ogw = gw; odns = dns;
-    omtu = mtu >= 576 && mtu <= 1500 ? mtu : 1500;
-    if (!lease || lease > 0x7fffffffu / 1000) lease = 86400;
-    lease_s = lease;
-    if (!t1 || t1 >= lease) t1 = lease / 2;
-    if (!t2 || t2 >= lease || t2 <= t1) t2 = lease / 8 * 7;
-    dh_t1 = now + (i64)t1 * 1000; dh_t2 = now + (i64)t2 * 1000; dh_end = now + (i64)lease * 1000;
-    dh_st = 3; dh_server = server ? server : dh_server;
-    if (first) {
-      /* said by router_tick, out of the lock (the console takes the engine's) */
-      char *s = logbuf; int k = 0;
-      put_str(s, &k, "c4pc: net: DHCP: "); put_ipstr(s, &k, oip); s[k++] = '/'; put_dec(s, &k, (unsigned)bits(omask));
-      put_str(s, &k, " via "); put_ipstr(s, &k, ogw); put_str(s, &k, ", DNS "); put_ipstr(s, &k, odns);
-      put_str(s, &k, ", MTU "); put_dec(s, &k, omtu); put_str(s, &k, ", lease "); put_dec(s, &k, lease); put_str(s, &k, " s\n");
-      s[k] = 0; logq = 1;
-    }
-  } else if (type == 6 && dh_st >= 2) {                              /* NAK: from the start */
-    oip = 0; dh_begin();
-  }
-}
-static void dh_tick(void) {
-  if (dh_st == 1 || dh_st == 2) {
-    if (now < dh_next) return;
-    dh_tries++;
-    if (dh_tries > 4 && dh_st == 2) { dh_begin(); return; }
-    dh_send(dh_st == 1 ? 1 : 3);
-    i64 w = 1000; for (u32 k = 0; k < dh_tries && w < 32000; k++) w *= 2;
-    dh_next = now + w;
-  } else if (dh_st == 3) {
-    if (now >= dh_end) { oip = 0; dh_begin(); return; }
-    if (now >= dh_t1 && now >= dh_next) { dh_xid++; dh_send(3); dh_next = now + (now >= dh_t2 ? 10000 : 60000); }
-  }
+/* the outside's lease changed (dhcp.c, out of its lock): its address,
+ * mask, gateway, DNS server and MTU taken -- or lost, none until the next */
+void router_lease(void) {
+  u32 ip = 0, mask = 0, gw = 0, dns = 0, mtu = 0, secs = 0;
+  int have = dhcp_get(-1, &ip, &mask, &gw, &dns, &mtu, &secs);
+  rt_lock();
+  if (have) { oip = ip; omask = mask; ogw = gw; odns = dns; omtu = mtu; lease_s = secs; }
+  else { oip = 0; lease_s = 0; }
+  rt_unlock();
 }
 
 /* ---- the hooks ---- */
@@ -451,10 +365,11 @@ void router_start(const u8 *m, void (*out)(const u8 *f, u32 len), u32 ip, int nb
   card_out = out;
   router_on = 1;
   if (ip) {
-    oip = ip; omask = nbits > 0 && nbits < 32 ? 0xffffffffu << (32 - nbits) : 0xffffff00u; ogw = gw; odns = dns; dh_st = 0;
+    oip = ip; omask = nbits > 0 && nbits < 32 ? 0xffffffffu << (32 - nbits) : 0xffffff00u; ogw = gw; odns = dns; lease_s = 0;
     arp_send(1, oip, 0);                                             /* gratuitous: ours now */
-  } else dh_begin();
+  }
   rt_unlock();
+  if (!ip) dhcp_start(-1, m, "c4pc");                                /* (its lock before ours, never after) */
 }
 
 void router_outside(const u8 *f, u32 len) {
@@ -473,7 +388,6 @@ void router_outside(const u8 *f, u32 len) {
     u32 hl = (u32)(ip[0] & 15) * 4, tot = g16(ip + 2), dst = g32(ip + 16);
     if (hl != 20 || tot > len - 14) d_proto++;
     else if (g16(ip + 6) & 0x3fff) d_frag++;
-    else if (ip[9] == P_UDP && tot >= 28 && g16(ip + 22) == 68 && g16(ip + 20) == 67) dh_in(ip + 28, tot - 28);
     else if (!oip || dst != oip) ;
     else if (ip[9] == P_ICMP && tot >= 28 && ip[20] == 8) echo_reply(b, 14 + tot, 0);
     else nat_in(b, 14 + tot);
@@ -516,7 +430,6 @@ void router_tick(i64 ms) {
   if (!router_on) return;
   rt_lock();
   now = ms;
-  dh_tick();
   for (int k = 0; k < NARP; k++)
     if (arp[k].ip && !arp[k].known && arp[k].hlen && now - arp[k].asked >= 1000) {
       if (now - arp[k].asked > 5000) arp[k].hlen = 0;                /* given up: the frame dropped */
@@ -527,7 +440,6 @@ void router_tick(i64 ms) {
     for (int k = 0; k < NFLOW; k++) if (fl[k].used && now - fl[k].last > flow_life(&fl[k])) flow_drop(&fl[k]);
   }
   rt_unlock();
-  if (logq) { logq = 0; if (router_log) router_log(logbuf); }
 }
 
 /* C_ROUTE (net.c): gateway, DNS, prefix bits, MTU into W; 4, or 0 no router */
@@ -570,7 +482,7 @@ int router_info(char *s, int max) {
     put_str(s, &k, "nic "); put_ipstr(s, &k, oip); s[k++] = '/'; put_dec(s, &k, (unsigned)bits(omask));
     put_str(s, &k, " gw "); put_ipstr(s, &k, ogw); put_str(s, &k, " dns "); put_ipstr(s, &k, odns);
     put_str(s, &k, " mtu "); put_dec(s, &k, omtu);
-    if (dh_st == 3) { put_str(s, &k, " lease "); put_dec(s, &k, lease_s); }
+    if (lease_s) { put_str(s, &k, " lease "); put_dec(s, &k, lease_s); }
     s[k++] = '\n';
   } else put_str(s, &k, "nic waiting for DHCP\n");
   put_str(s, &k, "nat flows "); put_dec(s, &k, (unsigned)nflows);

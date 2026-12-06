@@ -17,6 +17,14 @@
 #   - A's c, inside, reaches B's b through A's router (NAT) on the LAN
 #   - vm net b nat on A takes b back inside: 10.4.0.2 again, the change
 #     seen by C4IX at once, and b still reaches B's b, through NAT now
+# Then leases (DHCP, dhcp.c): one PC C under QEMU's user network (-nic
+# user: slirp leases each MAC its own address, 10.0.2.15 upward), booted
+# with --control-bridge, as GRUB's bridged entry is:
+#   - the router's lease (the card's MAC) and the control's, each its own
+#   - b bridged by DHCP, c inside: each pings the host (10.0.2.2) and
+#     loads a file from a server on it (hload); the control too
+#   - vm net lists the leases; b taken inside and bridged again gets its
+#     lease back, and C4IX follows each change
 # Needs c4pc.elf, c4pc.iso, .c4pc/kernel/c4ix32.c4r and .c4pc/disk.tar
 # (make c4pc.iso), QEMU with KVM (~/opt/pctools) and python3.
 #   QEMU=path    the emulator   SMP=N   each PC's processors (default 2)
@@ -114,8 +122,68 @@ has "vm net b nat: b inside again, at once" "vm1 b:         inet 10.4.0.2  netma
 own "vm net: b inside" "1 b: nat 10.4.0.2, MAC 52:54:00:c4:00:01"
 grep -qaF "vm1 b: httpd: serving / on TCP port 80" $W/B.lf && ok "B's b serves /" || bad "B's b's httpd did not start"
 grep -qaF "        inet 192.168.77.21" $W/B.lf || grep -qaF "vm: control bridged onto the LAN, 192.168.77.21/24" $W/B.lf && ok "B's control bridged" || bad "B's control not bridged"
-for p in A B; do
+
+# ---- leases: PC C on QEMU's user network ----
+HP=$((LANP + 1)); mkdir -p $W/www
+head -c 3000 /dev/urandom | base64 > $W/www/hello.txt
+python3 -m http.server $HP --bind 127.0.0.1 --directory $W/www > $W/http.log 2>&1 &
+hp=$!
+trap 'kill $hp 2> /dev/null' EXIT
+rm -f $W/C.sock $W/C.txt $W/C.img; truncate -s 512M $W/C.img
+timeout 900 "$Q" -accel kvm -cpu host -smp ${SMP:-2} -m 1536 -machine pc,vmport=off -display none -no-reboot \
+  -nic user,model=e1000 \
+  -serial unix:$W/C.sock,server=on,wait=off \
+  -drive file=$W/C.img,format=raw,if=ide,index=0 -drive file=c4pc.iso,media=cdrom,if=ide,index=2,readonly=on \
+  -kernel c4pc.elf -append "--hv --mmu --no-store --gui 1024x768 --control-bridge -- --no-top" \
+  -initrd ".c4pc/kernel/c4ix32.c4r,.c4pc/disk.tar drive" 2> $W/C-qemu.err &
+q=$!
+QSER_T=180 python3 src/c4pc/qser.py $W/C.sock $W/C.txt "${setup[@]}" \
+  "send:ifconfig\\n" "expect:RX packets" \
+  "send:ping -c 3 10.0.2.2\\n" "expect:rtt min" \
+  "send:hload -q -n 10 -c 2 http://10.0.2.2:$HP/hello.txt\\n" "expect:(longest request)" "sleep:1" \
+  "send:vm net b bridge\\n" "expect:vm: b bridged onto the LAN, waiting" \
+  "send:vm up b\\n" "expect:vm1 b: c4ix-sh" "sleep:1" \
+  "send:vm up c\\n" "expect:vm2 c: c4ix-sh" "sleep:3" \
+  "send:vm send b ifconfig\\n" "expect:vm1 b:         RX packets" "sleep:1" \
+  "send:vm send b ping -c 3 10.0.2.2\\n" "expect:vm1 b: rtt min" \
+  "send:vm send b hload -q -n 10 -c 2 http://10.0.2.2:$HP/hello.txt\\n" "expect:vm1 b:  100%" "sleep:1" \
+  "send:vm send c ping -c 3 10.0.2.2\\n" "expect:vm2 c: rtt min" \
+  "send:vm net\\n" "expect:2 c: " "sleep:1" \
+  "send:vm net b nat\\n" "expect:vm: b inside" "sleep:2" \
+  "send:vm send b ifconfig\\n" "expect:vm1 b:         RX packets" "sleep:1" \
+  "send:vm net b bridge\\n" "expect:vm: b bridged" "sleep:5" \
+  "send:vm send b ifconfig\\n" "expect:vm1 b:         RX packets" "sleep:1" \
+  "send:vm send b ping -c 3 10.0.2.2\\n" "expect:vm1 b: rtt min" \
+  "send:shutdown\\n" "sleep:20" > $W/C-qser.out
+st=$?
+kill $q 2> /dev/null; wait $q 2> /dev/null
+rm -f $W/C.img
+tr -d '\r' < $W/C.txt > $W/C.lf
+L=$W/C.lf
+[ $st = 0 ] && ok "C: every step's answer came" || bad "C: a step's answer never came (qser: $(cat $W/C-qser.out))"
+has "C: the router's own lease" "c4pc: net: DHCP: 10.0.2.15/24 via 10.0.2.2, DNS 10.0.2.3"
+ctl=$(grep -aoE "c4pc: net: DHCP for vm0 control: 10\.0\.2\.[0-9]+" $L | head -1 | sed 's/.*: //')
+[ -n "$ctl" ] && [ "$ctl" != 10.0.2.15 ] && ok "C: the control's own lease ($ctl)" || bad "C: the control's lease ('$ctl')"
+has "C: the control has its lease (ifconfig)" "        inet $ctl  netmask 255.255.255.0"
+has "C: the control's gateway and DNS, the LAN's" "        gateway 10.0.2.2  dns 10.0.2.3"
+own "C: the control pings the host" "3 packets transmitted, 3 received, 0% packet loss"
+own "C: the control's hload of the host: 10 requests" "Complete requests:      10"
+own "... none failed" "Failed requests:        0"
+bip=$(grep -aoE "c4pc: net: DHCP for vm1 b: 10\.0\.2\.[0-9]+" $L | head -1 | sed 's/.*: //')
+[ -n "$bip" ] && [ "$bip" != "$ctl" ] && [ "$bip" != 10.0.2.15 ] && ok "C: b's own lease ($bip)" || bad "C: b's lease ('$bip')"
+n=$(grep -ac "^vm1 b:         inet $bip  netmask 255.255.255.0" $L)
+[ "$n" -ge 2 ] && ok "C: b has it, and has it again after vm net b nat, bridge ($n)" || bad "C: b's address in its ifconfig ($n of 2)"
+has "C: b inside between" "vm1 b:         inet 10.4.0.2  netmask 255.255.255.0"
+n=$(grep -ac "^vm1 b: 3 packets transmitted, 3 received, 0% packet loss" $L)
+[ "$n" -ge 2 ] && ok "C: b pings the host on its lease, before and after ($n)" || bad "C: b's pings ($n of 2)"
+has "C: b's hload of the host: 10 requests" "vm1 b: Complete requests:      10"
+has "... none failed" "vm1 b: Failed requests:        0"
+has "C: c, inside, pings the host through the router" "vm2 c: 3 packets transmitted, 3 received, 0% packet loss"
+own "C: vm net: b's lease" "1 b: bridge $bip/24 gw 10.0.2.2 dns 10.0.2.3 lease "
+own "C: vm net: c inside" "2 c: nat 10.4.0.3"
+
+for p in A B C; do
   grep -aqE "panic|c4ix: task [0-9]+ .*(fault|killing)" $W/$p.lf && { bad "$p: a panic or a fault:"; grep -aE "panic|fault|killing" $W/$p.lf | head -5; }
 done
-[ $fail = 0 ] && echo "test-c4pc-bridge: passed" || echo "test-c4pc-bridge: FAILED (the serial logs: $W/A.lf, $W/B.lf)"
+[ $fail = 0 ] && echo "test-c4pc-bridge: passed" || echo "test-c4pc-bridge: FAILED (the serial logs: $W/A.lf, $W/B.lf, $W/C.lf)"
 exit $fail

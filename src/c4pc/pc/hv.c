@@ -679,10 +679,11 @@ static i32 command(machine *m, i32 c) {
     case C_NETMODE: {
       int id = a[0] & 255, seg = a[0] >> 8 & 255, bits = a[0] >> 16 & 255;
       if (id >= HV_MAX || (id && vms[id].state == S_FREE) || seg > 1) return -1;
-      int r = net_set_mode(id, seg, (u32)a[1], bits, (u32)a[2], (u32)a[3]);
+      int r = net_set_mode(id, seg, (u32)a[1], bits, (u32)a[2], (u32)a[3], id ? vms[id].name : "control");
       if (!r) {
         hv_out("c4pc: hv: vm"); outn(id); hv_out(seg ? " bridged onto the LAN" : " inside, behind the router (NAT)");
         if (seg && a[1]) { u32 ip = (u32)a[1]; hv_out(", "); for (int k = 3; k >= 0; k--) { outn(ip >> (8 * k) & 255); hv_out(k ? "." : "/"); } outn(bits); }
+        else if (seg) hv_out(", its address by DHCP");
         hv_out("\n");
       }
       return r;

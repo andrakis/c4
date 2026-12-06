@@ -341,6 +341,15 @@ int vfs_logc(struct vnode *vn, int c, int max) {
 
 struct vnode *vfs_root() { return rootdir; }
 
+// The task's "/": the directory chroot made its root, or the system's.
+// Absolute paths start there, ".." stops there, getcwd counts from there
+struct vnode *vfs_troot() {
+    struct task *t;
+    if (!(t = sched_current())) return rootdir;
+    t = FDT(t);
+    return t->root ? t->root : rootdir;
+}
+
 int vfs_isdir(struct vnode *vn) {
     if (!vn) return 0;
     return vn->type == VN_DIR;
@@ -407,7 +416,9 @@ static struct vnode *vfs_walk2(char *path, int create, int mkdir) {
     struct vnode *vn;
     int i, start, len, ino;
 
-    dir = (path[0] == '/') ? rootdir : vfs_cwd();
+    struct vnode *top;
+    top = vfs_troot();
+    dir = (path[0] == '/') ? top : vfs_cwd();
     i = 0;
     if (path[0] == '/') ++i;
 
@@ -421,7 +432,8 @@ static struct vnode *vfs_walk2(char *path, int create, int mkdir) {
         if (len == 1) { if (path[start] == '.') continue; }
         if (len == 2) {
             if (path[start] == '.') {
-                if (path[start + 1] == '.') { dir = dir->parent; continue; }
+                // not above the task's root (chroot), nor the system's
+                if (path[start + 1] == '.') { if (dir != top && dir->parent) dir = dir->parent; continue; }
             }
         }
 
@@ -1392,6 +1404,19 @@ int vfs_chdir(char *path) {
     if (!vfs_isdir(vn)) return -1;
     if (!(t = sched_current())) return -1;
     FDT(t)->cwd = vn;
+    return 0;
+}
+
+// The directory PATH names the task's "/" (SYS_CHROOT), for it and what it
+// starts. Its cwd is left where it is, as chroot(2) leaves it: chdir("/")
+// after, or ".." can still reach what is above. The system's root is no
+// root: 0 again
+int vfs_chroot(char *path) {
+    struct vnode *vn;
+    struct task *t;
+    if (!(vn = vfs_lookup(path)) || !vfs_isdir(vn)) return -1;
+    if (!(t = sched_current())) return -1;
+    FDT(t)->root = vn == rootdir ? 0 : vn;
     return 0;
 }
 

@@ -3448,11 +3448,11 @@ C4PC_DESK_MODS := shell tools host term files taskmgr apps edit hl explore wall 
 # disk over the images' own: what is linked against either finds its
 # functions by name (loader.c), and this one has the other's all. With it,
 # nettest, which test-c4pc-outside runs (src/c4ix/libc/tests)
-C4PC_LIBC := string stdlib stdio unix fp math net netdb posix wchar regcomp regexec tremem fnmatch
+C4PC_LIBC := string stdlib stdio unix fp math net netdb posix wchar regcomp regexec tremem fnmatch crypt users
 .c4pc/lib/libc.c4s: $(patsubst %,$(SRCS)/c4ix/libc/%.c,$(C4PC_LIBC)) $(wildcard $(SRCS)/c4ix/libc/musl/*) $(SRCS)/c4ix/libc/opcodes.c $(SRCS)/c4ix/libc/sys.h \
 		$(wildcard $(SRCS)/c4ix/libc/include/*.h $(SRCS)/c4ix/libc/include/*/*.h) $(SRCS)/c4ix/lib/libc4ix.c $(SRCS)/c4ix/include/c4ix_user.h
 	mkdir -p .c4pc/lib
-	for m in $(C4PC_LIBC); do ./c4sc-host32 -c 400000 compile -O -fno-builtin -fpic -c -I $(SRCS)/c4ix/libc/include -I $(SRCS)/c4ix/libc \
+	for m in $(C4PC_LIBC); do ./c4sc-host32 -c 400000 compile -O $$([ $$m = crypt ] && echo -conforming) -fno-builtin -fpic -c -I $(SRCS)/c4ix/libc/include -I $(SRCS)/c4ix/libc \
 	  $(SRCS)/c4ix/libc/$$m.c .c4pc/lib/c_$$m.c4o > /dev/null || exit 1; done
 	./c4sc-host32 -c 400000 compile -O -fpic -c $(SRCS)/c4ix/libc/opcodes.c .c4pc/lib/c_opcodes.c4o > /dev/null
 	./c4sc-host32 -c 400000 compile -O -fpic -c -I $(SRCS)/c4ix/include $(SRCS)/c4ix/lib/libc4ix.c .c4pc/lib/c_u.c4o > /dev/null
@@ -3669,10 +3669,10 @@ libc4ix.c4s: libc4ix.c4l
 # libc: C4IX's C library, a shared library (src/c4ix/libc). -fno-builtin
 # but for opcodes.c, with libc4ix's syscall layer linked in, and -fpic
 # throughout, so C4IX loads its code once for every task.
-C4IX_LIBC := string stdlib stdio unix fp math net netdb posix wchar regcomp regexec tremem fnmatch
+C4IX_LIBC := string stdlib stdio unix fp math net netdb posix wchar regcomp regexec tremem fnmatch crypt users
 libc.c4s: $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) $(C4IX_LIBC:%=$(C4IX_SRC)/libc/%.c) $(wildcard $(C4IX_SRC)/libc/musl/*) $(C4IX_SRC)/libc/opcodes.c $(wildcard $(C4IX_SRC)/libc/include/*.h $(C4IX_SRC)/libc/include/*/*.h) $(C4IX_SRC)/libc/sys.h $(C4IX_SRC)/lib/libc4ix.c
 	for m in $(C4IX_LIBC); do \
-	  $(call lc64,) -O -fno-builtin -fpic -c -I $(C4IX_SRC)/libc/include -I $(C4IX_SRC)/libc $(C4IX_SRC)/libc/$$m.c .c4ix_libc_$$m.c4o > /dev/null || exit 1; \
+	  $(call lc64,) -O $$([ $$m = crypt ] && echo -conforming) -fno-builtin -fpic -c -I $(C4IX_SRC)/libc/include -I $(C4IX_SRC)/libc $(C4IX_SRC)/libc/$$m.c .c4ix_libc_$$m.c4o > /dev/null || exit 1; \
 	done
 	$(call lc64,) -O -fpic -c $(C4IX_SRC)/libc/opcodes.c .c4ix_libc_opcodes.c4o > /dev/null
 	$(call lc64,) -O -fpic -c -I $(C4IX_SRC)/include $(C4IX_SRC)/lib/libc4ix.c .c4ix_libc_u.c4o > /dev/null

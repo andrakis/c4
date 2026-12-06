@@ -28,6 +28,11 @@ def app(l):
     return None
 apps = [a for g in games for a in map(app, block(g)) if a]
 apps_file = os.path.join(disk, 'c4ix-desktop.apps')
+# /etc/shadow: root locked ("*": no password opens it) until passwd sets
+# one; /etc/passwd: root, its password there ("x"), its home empty: $HOME
+# or / (libc's users.c). Busybox's passwd rewrites both lines
+open(os.path.join(disk, 'c4ix-shadow'), 'w').write('root:*:::::::\n')
+open(os.path.join(disk, 'c4ix-passwd'), 'w').write('root:x:0:0:root::/bin/sh\n')
 if apps:
     open(apps_file, 'w').write(''.join(a + '\n' for a in apps))
 elif os.path.exists(apps_file):
@@ -56,8 +61,10 @@ for line in open(src).read().split('\n'):
                 owner[p] = n
                 lines.append(f'{pad}{p}: ilink(/usr/games/{n}/{p}.c4r)')
     elif mark == '#@desktop-apps':
+        lines.append(f'{pad}etc/:')
+        lines.append(f'{pad}\tpasswd: c4ix-passwd')
+        lines.append(f'{pad}\tshadow: c4ix-shadow')
         if apps:
-            lines.append(f'{pad}etc/:')
             lines.append(f'{pad}\tdesktop.apps: c4ix-desktop.apps')
     else:
         lines.append(line)

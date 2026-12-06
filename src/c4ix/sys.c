@@ -518,6 +518,8 @@ int sys_open(char *path, int flags) {
     // than parking one. vfs_readable already answers 1 unconditionally
     // for host files, so nothing parks on this path either way, and a
     // -1/EAGAIN return is what a non-blocking reader already expects.
+    // a task in a jail (chroot) has the VFS beneath its root, no host file
+    if (vfs_troot() != vfs_root()) return -1;
     if ((h = open(path, (flags & 3) | (flags & C4IX_O_NONBLOCK))) < 0) return -1;
     if (!(vn = vn_hostfile(h))) { close(h); return -1; }
     if ((fd = fd_open_vnode(t, vn, flags)) < 0) { close(h); return -1; }
@@ -629,7 +631,8 @@ int sys_getcwd(char *buf, int len) {
 
     vn = vfs_cwd();
     n = 0;
-    while (vn != vfs_root() && n < 16) { chain[n] = vn; ++n; vn = vn->parent; }
+    // from the task's "/" (chroot): a cwd above it counts from the system's
+    while (vn != vfs_root() && vn != vfs_troot() && n < 16) { chain[n] = vn; ++n; vn = vn->parent; }
     if (!n) {
         if (len < 2) return -1;
         buf[0] = '/'; buf[1] = 0;
@@ -721,6 +724,7 @@ static void sys_exec_takeover(struct task *t, struct task *l) {
     }
     t->fdtop = l->fdtop; l->fdtop = 0;
     t->cwd = l->cwd;
+    t->root = l->root;
     TF_CLR(t, TF_THREAD);
     t->vfparent = 0;
     t->img_libs = 0; t->img_nlibs = 0;
@@ -1168,7 +1172,7 @@ static int sys_args_ok(int num, int *args) {
     case SYS_TASKINFO: return uaccess(args[1], TASKINFO_WORDS * sizeof(int), 1);
     case SYS_CPUSTAT:  return uaccess(args[0], sizeof(struct cpustat), 1) &&
                               uaccess(args[1], args[2] * sizeof(struct cpustat_task), 1);
-    case SYS_CHDIR: case SYS_MKDIR: case SYS_UNLINK:
+    case SYS_CHDIR: case SYS_MKDIR: case SYS_UNLINK: case SYS_CHROOT:
                        return ustrlen((char *)args[0]) >= 0;
     case SYS_GETCWD:   return uaccess(args[0], args[1], 1);
     case SYS_READDIR:  return ustrlen((char *)args[0]) >= 0 && uaccess(args[2], VN_NAME_MAX, 1);
@@ -1208,7 +1212,7 @@ int sys_dispatch(int num, int *args) {
     struct file *f;
     c4off off;
     int *w;
-    int fm_spb, fm_b, fm_dev, fm_d;     // SYS_FMAP's
+    int fm_spb, fm_b, fm_dev, fm_d, fm_run;     // SYS_FMAP's
     int ns, nr;                         // the network's
     struct vnode *nv;
 
@@ -1243,6 +1247,7 @@ int sys_dispatch(int num, int *args) {
     case SYS_CPUSTAT:
         return sched_cpustat((struct cpustat *)args[0], (struct cpustat_task *)args[1], args[2]);
     case SYS_CHDIR:    return sys_chdir((char *)args[0]);
+    case SYS_CHROOT:   return vfs_chroot((char *)args[0]);
     case SYS_MKDIR:    return sys_mkdir((char *)args[0]);
     case SYS_GETCWD:   return sys_getcwd((char *)args[0], args[1]);
     case SYS_READDIR:  return sys_readdir((char *)args[0], args[1], (char *)args[2]);
@@ -1379,16 +1384,24 @@ int sys_dispatch(int num, int *args) {
             return nr < FD_MAX ? fd_dup2(t, args[0], nr) : -1;
         }
         return -1;
+    // the working directory: the directory open as fd args[0] (c4ix.h SYS_FCHDIR)
+    case SYS_FCHDIR:
+        if (!t || !(f = fd_get(t, args[0])) || !vfs_isdir(f->vn)) return -1;
+        FDT(t)->cwd = f->vn;
+        return 0;
     // where a disk's file keeps a block (c4ix.h SYS_FMAP)
     case SYS_FMAP:
         if (!t || !(f = fd_get(t, args[0])) || !f->vn->e2) return -1;
-        fm_b = ext2_fmap(f->vn->e2, f->vn->e2ino, args[1], &fm_spb);
+        // with FMAP_RUN: the run of blocks in a row from it, the result
+        fm_run = 0;
+        if (args[1] & 0x40000000) fm_b = ext2_fmap_run(f->vn->e2, f->vn->e2ino, args[1] & 0x3FFFFFFF, 1 << 20, &fm_spb, &fm_run);
+        else fm_b = ext2_fmap(f->vn->e2, f->vn->e2ino, args[1], &fm_spb);
         if (fm_b < 0) return -1;
         fm_dev = ext2_dev(f->vn->e2);
         if ((fm_d = blk_disk(fm_dev)) < 0) return -1;
         w = (int *)args[2];
         w[0] = fm_d; w[1] = fm_b ? blk_start(fm_dev) + fm_b * fm_spb : 0; w[2] = fm_spb;
-        return fm_b ? 1 : 0;
+        return fm_b ? (fm_run > 0 ? fm_run : 1) : 0;
     // the same, its offset in two words (docs/c4ix-lfs.md): a disk's file
     // past 2 GB, with C4IX_LFS; without, an offset a word holds
     case SYS_LSEEK64:

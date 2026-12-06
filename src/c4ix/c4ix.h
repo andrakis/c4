@@ -149,7 +149,9 @@ enum {
     // fd, block, out[3]: where a file on a disk keeps its BLOCKth block --
     // out[0] the disk (hdN), out[1] its first sector there, out[2] sectors
     // a block -- 1, 0 for a hole, -1 if not a disk's file (the hypervisor's
-    // `vm`: a guest's disk image read and written where it lies)
+    // `vm`: a guest's disk image read and written where it lies). BLOCK
+    // with FMAP_RUN (0x40000000) set: for a block there, how many blocks
+    // from it lie one after another on the disk, not 1 (a call a run)
     SYS_FMAP = 257,
     // the network (net.c, docs/c4pc-network.md): a socket's fd (args[0] 1
     // UDP, 2 ICMP echo, 3 TCP; args[1] C4IX_O_NONBLOCK, Linux's
@@ -201,7 +203,14 @@ enum {
     // wait for (task_zombify); 0, they wait to be reaped again. Kept
     // across fork, not exec
     SYS_NOCLDWAIT = 274,
-    SYS_TOP = 275          // one past the last: sched_trap's range check
+    // the working directory: the directory open as fd args[0] (fchdir:
+    // Busybox's ftpd hands a child the directory to list as fd 3). 0, or -1
+    SYS_FCHDIR = 275,
+    // the task's root: the directory args[0] names becomes its "/", which
+    // ".." does not climb above, for it and what it starts (chroot:
+    // Busybox's ftpd jails a login in its folder). Its cwd stays. 0, or -1
+    SYS_CHROOT = 276,
+    SYS_TOP = 277          // one past the last: sched_trap's range check
 };
 // SYS_POLL's events, Linux's numbers; POLL_MAX entries at most
 enum { POLL_IN = 1, POLL_OUT = 4, POLL_ERR = 8, POLL_HUP = 16, POLL_NVAL = 32, POLL_MAX = 64 };
@@ -442,6 +451,8 @@ char        *vfs_fname(int i);                          // C4KE OP_VFS_NAME
 struct vnode *vfs_root();
 struct vnode *vfs_cwd();
 int          vfs_chdir(char *path);
+int          vfs_chroot(char *path);                     // the task's "/" (SYS_CHROOT)
+struct vnode *vfs_troot();                               // the task's "/": its chroot's, or the system's
 int          vfs_isdir(struct vnode *vn);
 // Directory listing, one entry at a time: index-based so userland
 // gets a stable interface without seeing kernel pointers.
@@ -571,6 +582,7 @@ void ext2_statfs(struct e2fs *fs, int *out);          // block size, blocks, fre
 char *ext2_label(struct e2fs *fs);
 int  ext2_dev(struct e2fs *fs);
 int  ext2_fmap(struct e2fs *fs, int ino, int lbn, int *spb);   // the fs block of a file's LBNth, 0 a hole
+int  ext2_fmap_run(struct e2fs *fs, int ino, int lbn, int max, int *spb, int *run);   // ... and *RUN: how many from it lie in a row
 int  ext2_ro(struct e2fs *fs);
 // the VFS's side (vfs.c)
 int  vfs_mount(int dev, char *path, int ro);
@@ -759,6 +771,7 @@ struct task {
     char fdcloexec[FD_MAX];    // 1: this fd is not inherited on spawn (SYS_CLOEXEC); a byte
                                //   each, so 64 fds cost a task 576 bytes, not 1024
     struct vnode *cwd;         // working directory, inherited on spawn
+    struct vnode *root;        // its "/" (chroot), inherited as cwd is; 0: the system's
     int  lockdepth;            // preemption-mask depth, saved across switches
     int  parent;               // task id that spawned this one
     // Cycles (sched.c, "accounting"): what the task ran itself, outside

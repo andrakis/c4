@@ -47,14 +47,19 @@ if [ ! -f "$O/stamp" ] || [ "$(cat "$O/stamp")" != "$BITS $G $COMP $CONFIG" ] ||
     # each unit through a wrapper that includes autoconf.h first, as
     # Kbuild's -include does (hush tests ENABLE_HUSH_CASE before it has
     # included anything that would), then the unit by its whole path, so
-    # its own "..." includes are found beside it
+    # its own "..." includes are found beside it. By its path in the repo
+    # (-I .), so the source map names third_party/busybox/..., which
+    # C4IX has at /usr/third_party/busybox, where the
+    # IDE's Code tab looks (explore.c: lazy files under a hostdir, as the
+    # games' sources are, build-images.sh); an absolute path was the build
+    # machine's, found nowhere
     unit() {
         local n
         n=$(echo $1 | tr / _)
-        printf '#include "autoconf.h"\n#include "%s"\n' "$PWD/$BB/$1.c" > "$O/$n.w.c"
+        printf '#include "autoconf.h"\n#include "%s"\n' "$BB/$1.c" > "$O/$n.w.c"
         $CC -O $G -conforming -fno-builtin -funsigned-char -c \
             -D __c4__ -D NDEBUG -D _GNU_SOURCE -D 'BB_VER="1.37.0"' \
-            -I $GEN -I $BB/include -I $BB/libbb -I $INC "$O/$n.w.c" "$O/$n.c4o" > "$O/$n.log" 2>&1 || touch "$O/$n.bad"
+            -I $GEN -I $BB/include -I $BB/libbb -I $INC -I . "$O/$n.w.c" "$O/$n.c4o" > "$O/$n.log" 2>&1 || touch "$O/$n.bad"
     }
     for u in $units; do
         unit $u &

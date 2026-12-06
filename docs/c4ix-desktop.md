@@ -157,7 +157,13 @@ tabs); a message box; resizable windows (drag the bottom-right corner).
   Load (a CPU gauge and a scrolling history graph; Totals, Memory
   and Swap side by side, Memory with the largest free block and Swap with
   what is on it, pages in and out per second and the tasks load control
-  holds, all from `/proc/meminfo`; and the memory's own history). The status
+  holds, all from `/proc/meminfo`; and the memory's own history), and
+  Network (the card as `ifconfig` shows it -- where it is, bridged onto the
+  PC's LAN, behind the switch's router (NAT) or on the machines' switch
+  alone, and its address, mask, gateway, DNS and MAC; its packets and bytes
+  each way, drops and loopback's packets; a minute of bytes a second each
+  way, received yellow and sent red, scaled to the largest; and the sockets
+  as `netstat` lists them; all `SYS_NETCTL`'s, read each second). The status
   bar says the memory in use on every page.
   - A task's memory is its image (code, data, the constructor and
     destructor lists), its stack, its copies of the shared libraries'
@@ -203,7 +209,8 @@ tabs); a message box; resizable windows (drag the bottom-right corner).
 - [x] System Monitor: Programs (Close, Show, New Task),
       Tasks (name, PID, CPU %, CPU time, syscalls, state; Kill,
       confirmed; kernel tasks refused), Load (gauge, 60 s history,
-      totals, memory and swap); also Ctrl+Shift+Esc -- which in a browser on Windows is
+      totals, memory and swap), Network (the card, its counts, a
+      60 s history each way, the sockets; 2026-12); also Ctrl+Shift+Esc -- which in a browser on Windows is
       taken by Windows itself, so the Go menu and the icon are the way
       in there
 - [x] Text Editor: open, edit, save (Ctrl+S, Save As), scroll bar, wheel,
@@ -658,7 +665,7 @@ It keeps the era's feel, but nothing it shows is Microsoft's any more:
 | My Computer | Filesystem |
 | Explorer, "Exploring - /path" | Files, "Files - /path" |
 | Notepad | Text Editor |
-| Task Manager: Applications, Processes, Performance | System Monitor: Programs, Tasks, Load |
+| Task Manager: Applications, Processes, Performance, Networking | System Monitor: Programs, Tasks, Load, Network |
 | End Task, Switch To, New Task..., End Process | Close, Show, Run..., Kill |
 | Image Name, System Idle Process | Name, idle |
 | Windows Standard, Slate, Rainy Day, Desert, Rose, Spruce, Lilac, Storm | Classic Teal, Granite, Drizzle, Sandstone, Blush, Pine, Lavender, Thunder |

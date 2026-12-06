@@ -350,6 +350,15 @@ frames in and out, drops, and bytes a second each way over the last minute
 (INFO's `net` and `netip`, from hv.c); Overview's net box the switch's
 traffic, all of it.
 
+Inside any C4IX -- a guest, the control, the bare PC, the page -- the
+desktop's System Monitor has a **Network** tab of its own machine's card
+(`taskmgr.c`, 2026-12): where it is (bridged, behind the router, or the
+switch alone, as `ifconfig` decides), its address, mask, gateway, DNS and
+MAC, its counts, a minute of bytes a second each way, and the sockets as
+`netstat` lists them. It reads NETCTL 0 and 3 each second, so a bridged
+machine's new lease shows at the next; with no card (the page without
+`?net`) it says loopback is all there is.
+
 `make test-c4pc-hostnet` (`src/c4pc/test-c4pc-hostnet.sh`, no QEMU): two
 c4pc-hosts, then cli.js and a c4pc-host, a ping each way's replies, b's
 `/bin/` over HTTP, a line over TCP; round trips of 1 to 20 ms. `make
@@ -979,6 +988,31 @@ gateway answers; b on nat does not), b too (a reaches it by name), then b
 onto iso (host-only, its gateway answers); the list; lab not deleted while
 used; a unplugged (no link, ping has no route) and back inside; lab
 deleted; iso given its way out; `/vm/networks.cfg`.
+
+## Copying files: FTP (2026-12-06)
+
+Busybox's ftpd (docs/busybox-port.md 10) serves a machine's files. Once,
+in a Terminal of the machine, set root's password:
+
+    /usr/busybox/bin/passwd
+
+then start the server, here for /home, uploads allowed (`-w`):
+
+    /usr/busybox/mmu/bin/tcpsvd -vE 0 21 /usr/busybox/mmu/bin/ftpd -w /home &
+
+(`/usr/busybox/bin/...`, the NOMMU build, on a machine without the MMU.)
+Any FTP client then logs in as root with that password: Windows
+Explorer's `ftp://ADDRESS/`, FileZilla, WinSCP, `curl -T FILE
+ftp://root:PASSWORD@ADDRESS/`, or another machine's `ftpput` and `ftpget`.
+
+- **Bridged machines** (`vm net NAME bridge`) are the ones to serve from:
+  the clients' passive data connections go to ports ftpd picks, which a
+  NAT machine's `vm forward` does not open.
+- The folder is the login's `/` (chroot): nothing above it can be read
+  or written.
+- `ftpd -a root` takes anonymous logins, as root: only on a network you
+  trust.
+- A login hashes the password: SHA-256's about 3 s at VirtualBox's pace.
 
 ## Trying it (the ISO)
 

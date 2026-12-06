@@ -114,6 +114,14 @@ node libjs/tests/test-rom.mjs    || fail=1
 node libjs/tests/test-unpack.mjs || fail=1   # a file made from its package when opened: pak0.pak from quake106.zip (QUAKE_AS_ZIP=1)
 node libjs/tests/test-kept.mjs   || fail=1   # the Uploads' folders, and Saved Files' lists and tars
 node libjs/tests/test-paste.mjs  || fail=1   # a paste typed a line at a time into C4DOS and C4KE; the terminal's cursor
+node libjs/tests/test-pcdisk.mjs || fail=1   # the hypervisor's PC disk (pcdisk.js): sparse chunks, zeros given back, the quota, its server
+node libjs/tests/test-nat.mjs    || fail=1   # the hypervisor's router (nat.js): ARP, pings, NAT out and back, DNS, forwards
+}
+
+# ---- the hypervisor (hv.js): C4IX as VM 0 under cli.js --hv, two guests on
+# threads, a disk kept across a restart, pings, the cap ----------------------
+part_hv () {
+node libjs/tests/test-hv.mjs "$IMAGES" || fail=1
 }
 
 # ---- machines booted and driven ------------------------------------------
@@ -773,7 +781,7 @@ for p in ${PARTS:-}; do
     declare -F part_$p > /dev/null || { echo "test-libjs: there is no part '$p'"; exit 2; }
 done
 s0=$SECONDS
-for p in desktop ladder c4ix native c4m grin ixbuild swap ixsh c4ke c4dos ixlib ixpersist smp sound units maps; do
+for p in desktop ladder c4ix native c4m grin ixbuild swap ixsh c4ke c4dos ixlib ixpersist hv smp sound units maps; do
     part $p
 done
 wait

@@ -46,6 +46,17 @@
 //                --net, so the two (or two cli.js) are machines on one cable.
 //                The machine is paced to the real clock then, as -i is
 //   --net-id N   its id there: MAC 52:54:00:c4:00:N, address 10.4.0.N+1 (1)
+//   --hv         the machine is the hypervisor's control, VM 0 (hv.js,
+//                docs/c4pc-hypervisor.md): C4IX's vm makes and starts
+//                guests, each on a thread of its own (hvguest.mjs), their
+//                systems the host's (--hv-images); paced to the real clock
+//   --hv-mem MB  the machines' memory at most, VM 0's too (3072)
+//   --hv-disk DIR  the PC disk (pcdisk.js), its store in DIR: VM 0's hd0,
+//                where /vm goes (vm pcdisk); --hv-disk-mb its size (2048),
+//                --hv-cap the most a guest's image may be (512 MB)
+//   --hv-images DIR  the systems' images: c4ix32.c4r, c4ke32.c4r and the
+//                disk/ C4IX boots from (src/c4bb/images); C4DOS's are
+//                libjs/images/dos
 //
 // The flags are c4bb's (src/c4bb/sim/cli.js), so a test can swap one
 // runner for the other. Piped stdin without -i is fed to the keyboard up
@@ -64,7 +75,7 @@ import { STOP } from './c4m.js';
 import { requireSlot } from './hostlock.mjs';
 import { SoundDevice, EVT } from './snd-device.js';
 import { renderWav } from './snd-mix.js';
-import { NetCard } from './net.js';
+import { NetCard, ChannelPort } from './net.js';
 import { createSocket } from 'node:dgram';
 
 function usage() {
@@ -100,6 +111,13 @@ function parseArgs(argv) {
     else if (f === '-q') o.quantum = parseInt(argv[++i], 10);
     else if (f === '--parallel') o.parallel = true;
     else if (f === '--mmu') o.mmu = true;
+    else if (f === '--hv') o.hv = true;
+    else if (f === '--hv-mem') o.hvMem = parseInt(argv[++i], 10);
+    else if (f === '--hv-images') o.hvImages = argv[++i];
+    else if (f === '--hv-disk') o.hvDisk = argv[++i];
+    else if (f === '--hv-disk-mb') o.hvDiskMb = parseInt(argv[++i], 10);
+    else if (f === '--hv-cap') o.hvCap = parseInt(argv[++i], 10);
+    else if (f === '--hv-relay') o.hvRelay = argv[++i];
     else if (f === '--no-mmu') o.mmu = false;
     else if (f === '--') { i++; break; }
     else { console.error(`libjs: unknown option ${f}`); usage(); }
@@ -145,6 +163,78 @@ function fileDisk(path) {
   };
 }
 
+// --hv: VM 0's window (hv.js), and the host it asks to make and end the
+// guests: a worker_thread each (hvguest.mjs). The systems (HOSTSYS) are
+// the build's images, as the page's are its own
+async function hvControl(o) {
+  const { HvControl, slotViews, W } = await import('./hv.js');
+  const root = join(dirname(new URL(import.meta.url).pathname), '..');
+  const img = o.hvImages || join(root, 'src/c4bb/images');
+  const dos = join(root, 'libjs/images/dos');
+  const systems = {
+    c4ix: { image: join(img, 'c4ix32.c4r'), disk: join(img, 'disk') },
+    c4ke: { image: join(img, 'c4ke32.c4r'), disk: join(img, 'disk') },
+    c4dos: { image: join(dos, 'c4dos32.c4r'), disk: dos },
+  };
+  const guests = new Map();
+  const { cpus } = await import('node:os');
+  const host = {
+    systems,
+    hostInfo: () => [`processor ${cpus()[0] ? cpus()[0].model : 'node'}`, `processors ${Math.max(4, cpus().length)} (VM 0 on ${o.cpus || 1}, a thread each guest's CPU)`,
+      'host node (libjs cli.js --hv)', 'images host', `memory ${o.hvMem || 3072} MB`],
+    post(m) {
+      const w = guests.get(m.id);
+      switch (m.op) {
+        case 'start': {
+          if (w) w.terminate();
+          const d = { ...m };
+          if (m.ksys) d.image = new Uint8Array(readFileSync(systems[m.ksys].image));
+          if (m.bsys) d.sysDisk = systems[m.bsys].disk;
+          const g = new Worker(new URL('./hvguest.mjs', import.meta.url), { workerData: d });
+          g.on('error', e => {
+            process.stderr.write(`c4pc: hv: vm${m.id}: ${e.message}\n`);
+            const s = slotViews(m.sab, m.id);
+            if (Atomics.load(s.w, W.RUNID) === m.runId) { Atomics.store(s.w, W.STATUS, -1); Atomics.store(s.w, W.HALTED, 1); }
+          });
+          g.unref();
+          guests.set(m.id, g);
+          break;
+        }
+        case 'kill': if (w) { w.terminate(); guests.delete(m.id); } break;
+        case 'attach': break;
+        default: if (w) w.postMessage(m);
+      }
+    },
+    end() { for (const g of guests.values()) g.terminate(); guests.clear(); if (diskThread) diskThread.terminate(); },
+  };
+  // --hv-disk DIR: the PC disk (pcdisk.js), its server a thread of its own;
+  // VM 0's hd0 (hvc.pcdisk, for main's createMachine)
+  let diskThread = null, disk = null;
+  if (o.hvDisk) {
+    const { makeDiskSab } = await import('./pcdisk.js');
+    const { pcDisk } = await import('./hv.js');
+    const sab = makeDiskSab();
+    diskThread = new Worker(new URL('./diskworker.js', import.meta.url), { workerData: { sab, dir: o.hvDisk, mb: o.hvDiskMb || 2048 } });
+    const r = await new Promise(res => { diskThread.once('message', res); diskThread.once('error', e => res({ type: 'error', message: e.message })); });
+    if (r.type !== 'ready') { console.error(`cli.js: --hv-disk ${o.hvDisk}: ${r.message}`); process.exit(1); }
+    diskThread.unref();
+    disk = { sab, sectors: r.sectors, client: pcDisk({ sab, sectors: r.sectors }) };
+  }
+  const hvc = new HvControl(host, { mhz: o.mhz, mmu: o.mmu, memMb: o.hvMem || 3072, vm0Mb: o.arenaMb,
+    capMb: o.hvCap || 512, disk, onLog: s => process.stderr.write(s) });
+  hvc.pcdisk = disk ? disk.client : null;
+  // the machines' switch and its router (hvnet.js): VM 0 at 10.4.0.1 on it,
+  // the router's way out a relay (--hv-relay URL) or none
+  const { HvNet, newChannel, ROUTE } = await import('./hvnet.js');
+  const channel = newChannel();
+  hvc.net = new HvNet(channel, o.hvRelay || '', s => process.stderr.write(s.endsWith('\n') ? s : s + '\n'));
+  hvc.vm0Card = new NetCard(new ChannelPort(channel), 0, 'control');
+  hvc.vm0Card.route = { ...ROUTE };
+  hvc.opts.onGuestLine = (id, name, line) => process.stderr.write(`vm${id} ${name}: ${line}\n`);
+  setInterval(() => hvc.pump(), 250).unref();
+  return hvc;
+}
+
 async function main(argv) {
   const o = parseArgs(argv);
   const image = new Uint8Array(readFileSync(o.progPath));
@@ -179,15 +269,18 @@ async function main(argv) {
     udp.unref();
     net = new NetCard(port, id);
   }
-  const paced = (o.interactive || net) && !o.unpaced;
+  // --hv: VM 0 of the hypervisor (hv.js), its guests on threads (hvguest.mjs)
+  const hvc = o.hv ? await hvControl(o) : null;
+  if (hvc && hvc.vm0Card && !net) net = hvc.vm0Card;
+  const paced = (o.interactive || net || hvc) && !o.unpaced;
   const played = [];
   // the games' accelerators, the build's list (accel.js), before it starts
   if (o.accel !== false) await loadAccel(await accelManifest());
   const machine = createMachine({
     arenaMb: o.arenaMb, drives, mhz: o.mhz, fpu: o.fpu, accel: o.accel, osAccel: o.osAccel, snd, cpus: o.cpus, quantum: o.quantum,
     parallel: o.parallel, spawn: url => new Worker(url), mmu: o.mmu,
-    disks: (o.disks || []).map(fileDisk), net,
-    onByte: b => { out.push(b); if (out.length >= 4096 || b === 10) flush(); },
+    disks: [...(hvc && hvc.pcdisk ? [hvc.pcdisk] : []), ...(o.disks || []).map(fileDisk)], net, hv: hvc,
+    onByte: b => { out.push(b); if (hvc) hvc.conByte(b); if (out.length >= 4096 || b === 10) flush(); },
   });
   const dev = machine.dev;
 
@@ -314,7 +407,7 @@ async function main(argv) {
       parkedMs += Date.now() - t;
       continue;
     }
-    if (o.interactive || net) {
+    if (o.interactive || net || hvc) {
       if (paced) {
         // Pace to the machine's own clock (cli.js in c4bb does the same):
         // a simulated second should take a real one, or `top` redraws
@@ -337,6 +430,7 @@ async function main(argv) {
   }
   flush();
   if (par) par.shutdown();
+  if (hvc) hvc.host.end();
   if (process.stdin.isTTY && o.interactive) process.stdin.setRawMode(false);
   const sndStats = {};
   if (snd) {

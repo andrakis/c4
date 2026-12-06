@@ -374,6 +374,78 @@ Terminal, the power button, VMware's Shut Down Guest), c4pc asks each
 machine still running to shut down and runs them until they have, a
 minute at most, on the screen, before the PC powers off.
 
+## In the browser
+
+The user's idea (2026-12-07): the hypervisor on the libjs page, so that
+what the C4PC ISO does in a VM can be seen without one. The page's
+system **C4PC hypervisor** (`?system=hv`) boots C4IX as VM 0, the
+control, its desktop the hypervisor's (Machines, the dark scheme), and
+`vm`, vmd and Machines make and run guests as they do on a PC. The
+choices were the user's: the hypervisor written again in JS rather than
+c4pc built for WebAssembly; the PC's disk in the browser's storage, with
+a cap on each machine's; the switch and the way out.
+
+- **The machine manager** is `libjs/hv.js`: the same window at 0x560, the
+  same commands and INFO's keys, answered on VM 0's CPU 0 (a request from
+  another of its CPUs is answered there too, with that CPU's set of
+  arguments, as hv.c's wins). Each guest is a libjs machine of its own on
+  a thread of its own -- a Worker running `worker.js`, made by the page
+  (`libjs/hvhub.js`), or a worker_thread running `libjs/hvguest.mjs`
+  under `cli.js --hv` -- and a guest of several CPUs has a thread each
+  (par.js). So there is no pool of processors to place guests on: PLACE
+  is taken and noted, and INFO says each guest is on a processor of its
+  own. What VM 0 reads back at once (a guest's state, its counters, its
+  console, its screen) is in one SharedArrayBuffer each guest writes its
+  slot of; what VM 0 asks of a guest (start, stop, send, pause, attach)
+  goes to its thread as a message. The page needs cross-origin isolation.
+- **The systems are the host's.** In the browser `vm` sees HOST's
+  `images host` and writes `kernel host:c4ix` and `boot host:c4ix` in
+  vm.cfg (`host:c4ke`, `host:c4dos`); `vm up` names them with HOSTSYS
+  (29; 26-28 are the named networks'), and the guest's thread fetches the
+  page's own image and lazy disk, as the page does for itself -- nothing
+  is copied out of VM 0, and /vm/images is not used. A machine that boots
+  from its own disk (`boot -`) or an archive file of VM 0's works as on
+  the PC (BOOTMAP reads it by extents). Machines' Options take `host:`
+  names.
+- **The PC's disk is the browser's storage** (`libjs/pcdisk.js`): VM 0's
+  hd0, 2 GB, in the origin's private file system (OPFS). `vm pcdisk`,
+  which VM 0's arguments run (`-e 'vm pcdisk'`), mounts its ext2 at /vm
+  -- making it the first time -- and starts what says autostart. Guests'
+  images are files there, given to the hypervisor as extents (SYS_FMAP,
+  C_DISK) as on the PC, and read and written where they lie. The store is
+  sparse: 64 KB chunks, kept only once something not all zeros is written
+  to them, so mkfs and `vm mkdisk`'s zeros cost nothing, and a chunk
+  zeroed again is given back -- `vm delete` zeroes a machine's images
+  before it removes them, and the store's file is packed at the next
+  start. One thread has the files (OPFS lets one handle a file); every
+  machine reaches it through a channel of a SharedArrayBuffer, a
+  synchronous request as blk.js's commands are.
+- **Caps**: an image (a disk or a swap) is 512 MB at most (HOST's
+  `diskcap`, which `vm mkdisk`, `vm create` and `vm mkswap` read first,
+  and DISK and SWAP refuse past); the machines' memory is 3 GB in all
+  (`?hvmem=`). When the browser's storage refuses a write the guest sees a
+  disk error and the page says the disk is full; the page asks the browser
+  to keep its storage (`navigator.storage.persist`). `?pcdisk=erase`
+  starts the disk afresh. Where there is no OPFS (a private window) the
+  disk is in memory, for the visit.
+- **The network** (`libjs/hvnet.js`, `libjs/nat.js`): the machines'
+  switch is a BroadcastChannel of the page's own, every machine's card on
+  it (VM 0 10.4.0.1, guest N 10.4.0.N+1); the router at 10.4.0.254 is
+  nat.c in JS, on VM 0's thread, the gateway and DNS server the cards are
+  given (C_ROUTE). Its way out is a relay (the libjs-wsnet work's
+  RelayPort: a websockproxy over a WebSocket, an address leased by DHCP),
+  `?relay=URL`, the site's, or the page's server's `/relay`; `vm forward`
+  works as on the PC, from the relay's side. `vm net NAME bridge` puts a
+  machine on the relay with an address of its own, from its next start.
+- **Not in the browser (yet)**: CD images and VM 0's CD drive for guests,
+  swap images (taken, not used: libjs's swap is in memory), sound from
+  guests, a suspend kept on the disk.
+- **Under node**: `node libjs/cli.js --hv --hv-disk DIR -d
+  src/c4bb/images/disk --mmu src/c4bb/images/c4ix32.c4r` runs the same,
+  the guests on threads, their consoles on stderr; `libjs/tests/test-hv.mjs`
+  is its test (two guests, a disk kept across a restart, pings, the cap),
+  and test-pcdisk.mjs and test-nat.mjs the store's and the router's.
+
 ## Stages
 
 1. **Done**: the manager, machines made from VM 0's files, attach and

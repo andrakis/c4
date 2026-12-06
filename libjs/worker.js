@@ -60,6 +60,17 @@ import { RingWriter, FbProducer } from './shared.js';
 import { layUploads, HomeFiles } from './uploads.js';
 import { LazyFiles } from './lazy.js';
 import { loadAccel, accelManifest, osAccelOn } from './accel.js';
+import { HvControl, HvGuest, guestDisks, pcDisk } from './hv.js';
+
+// The hypervisor (hv.js), when the page boots its control or one of its
+// guests: boot's hv is { control: true, systems, hostInfo, memMb } for VM 0
+// -- its window here, its guests the page's to make (an 'hv' message for
+// each thing it asks: start, stop, send, attach ...; 'hv-init' gives the
+// page the block they all share) -- or { guest: true, sab, id, runId } for
+// a guest, whose window and slot are its HvGuest's. A guest's 'hv-stop'
+// { now } is its power button, as hv.c's STOP.
+let hvc = null, hvg = null, hvNet = null;
+import { HvNet } from './hvnet.js';
 
 // A disk read on demand (lazy.js). The page sends an index and a base
 // URL; the first get() of a name fetches that one file with a
@@ -201,15 +212,45 @@ function start(msg) {
   }
   if (netCard) { netCard.port.close(); netCard = null; }
   if (msg.net && typeof BroadcastChannel !== 'undefined') {
-    netCard = new NetCard(new ChannelPort(msg.net.channel || 'c4net'), msg.net.id | 0 || 1);
+    // (the hypervisor's machines: VM 0 is 0, 10.4.0.1, as on c4pc's switch;
+    // route: the router's, 10.4.0.254, its gateway and DNS server: nat.js)
+    netCard = new NetCard(new ChannelPort(msg.net.channel || 'c4net'), msg.net.hv ? msg.net.id | 0 : msg.net.id | 0 || 1, msg.net.name || '');
+    if (msg.net.route) netCard.route = { ...msg.net.route };
     netCard.onwake = () => wake();
   }
+  // the hypervisor's window: VM 0's anew at each boot, its guests gone
+  // and its disks: VM 0's hd0 the PC disk, a guest's its image's extents
+  // in it (pcdisk.js); none otherwise
+  let hv = null, disks = [];
+  if (msg.hv && msg.hv.control) {
+    if (hvc) postMessage({ type: 'hv', op: 'killall' });
+    const pc = pcDisk(msg.hv.pcdisk);
+    if (pc) disks = [pc];
+    hvc = new HvControl({
+      post: m => postMessage({ type: 'hv', ...m }),
+      systems: msg.hv.systems || {},
+      hostInfo: () => (msg.hv.hostInfo || []).slice(),
+    }, {
+      mhz: msg.mhz || 20, mmu: !!msg.mmu, memMb: msg.hv.memMb || 3072, vm0Mb: msg.arenaMb || 64, capMb: msg.hv.capMb || 512,
+      disk: pc ? { sab: msg.hv.pcdisk.sab, sectors: msg.hv.pcdisk.sectors, client: pc } : null,
+    });
+    hvc.vm0Idle = () => Math.max(0, performance.now() - tRun - busyMs);
+    // the machines' switch and its router, here on VM 0's thread (hvnet.js)
+    if (hvNet) { hvNet.close(); hvNet = null; }
+    if (msg.hv.net && typeof BroadcastChannel !== 'undefined') hvc.net = hvNet = new HvNet(msg.hv.net.channel, msg.hv.net.relay || '', m => console.log(m));
+    postMessage({ type: 'hv-init', sab: hvc.sab });
+    hv = hvc;
+  } else if (msg.hv && msg.hv.guest) {
+    hvg = new HvGuest(msg.hv.sab, msg.hv.id, msg.hv.runId, m => postMessage(m));
+    disks = guestDisks(msg.hv);
+    hv = hvg;
+  }
   vm = createMachine({
-    unpackLog: m => console.log(m), net: netCard,
+    unpackLog: m => console.log(m), net: netCard, hv, disks,
     arenaMb: msg.arenaMb || 64, drives, mhz: msg.mhz || 20, gui, snd, fpu: msg.fpu, accel: msg.accel, osAccel: msg.osAccel,
     cpus: msg.cpus | 0, quantum: msg.quantum | 0, mmu: !!msg.mmu,
     parallel: !!msg.parallel, spawn: url => new Worker(url, { type: 'module' }),
-    onByte: b => { out.push(b); if (out.length >= 4096) flush(); },
+    onByte: b => { out.push(b); if (hv) hv.conByte(b); if (out.length >= 4096) flush(); },
     onDownload: (name, bytes) => { const b = bytes.slice(); postMessage({ type: 'download', name, bytes: b }, [b.buffer]); },
   });
   boot(vm, new Uint8Array(msg.image), msg.argv || ['image.c4r'], { mbox: msg.mbox | 0 });
@@ -234,6 +275,29 @@ function feedPaste() {
   return !!e;
 }
 
+// the machine has halted: the page told, and a guest's slot (hv.js)
+function exited(status) {
+  postMessage({ type: 'exit', status, cycles: vm.cycle });
+  if (hvg) hvg.halted(status);
+}
+// a guest's power button (hv.js STOP): SIGTERM, which C4IX shuts down on,
+// or at once (NOW, or a machine that takes no SIGTERM)
+function hvStop(now) {
+  if (!vm || halted) return;
+  if (!now && vm.signalHandlers.get(15)) { vm.pendingSignal = 15; paused = false; wake(); return; }
+  if (par) par.shutdown();
+  halted = true; state = 'halted';
+  flush();
+  postStatus(true);
+  exited(0);
+}
+// what hv.js reads of a guest, about twice a second; VM 0's guests' consoles
+// into its log, and their halts seen
+setInterval(() => {
+  if (hvg && vm) hvg.publish(Math.max(0, performance.now() - tRun - busyMs));
+  if (hvc) hvc.pump();
+}, 500);
+
 function tick() {
   if (!vm || paused || halted) return;
   if (parWaiting()) return;
@@ -255,6 +319,7 @@ function tick() {
     flush();
     halted = true; state = 'halted';
     postMessage({ type: 'error', message: `libjs: ${e.message}` });
+    if (hvg) hvg.halted(-1);
     return;
   }
   busyMs += performance.now() - t;
@@ -271,7 +336,7 @@ function tick() {
       if (dev.halted) {
         halted = true; state = 'halted';
         postStatus(true);
-        postMessage({ type: 'exit', status: dev.status, cycles: vm.cycle });
+        exited(dev.status);
         par.shutdown();
         return;
       }
@@ -294,7 +359,7 @@ function tick() {
     if (par) par.shutdown();
     halted = true; state = 'halted';
     postStatus(true);
-    postMessage({ type: 'exit', status: dev.status, cycles: vm.cycle });
+    exited(dev.status);
     return;
   }
   if (r === STOP.INPUT) {
@@ -463,6 +528,7 @@ const onMessage = e => {
       case 'signal': paste.clear(); if (vm) { vm.pendingSignal = m.sig | 0 || 2; wake(); } break;
       case 'eof': if (vm) { vm.dev.rxEof = true; wake(); } break;
       case 'gui': if (gui) { gui.event(m); wake(); } break;
+      case 'hv-stop': hvStop(!!m.now); break;
       case 'pause':
         if (vm && !paused) { paused = true; parkedAt = performance.now(); parked = true; postStatus(true); }
         break;

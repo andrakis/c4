@@ -187,6 +187,19 @@ for (const [k, s] of Object.entries(SYSTEMS))
 // ... nor is Tyrian, where its data was not there to put on the disk (the
 // site's): tyrian-full plays the person's own
 if (!GAMES.has('tyrian/data/tyrian1.lvl')) delete SYSTEMS.tyrian;
+// The C4PC hypervisor (docs/c4pc-hypervisor.md, "In the browser"): C4IX as
+// VM 0, the control, its desktop Machines and `vm`; its guests machines of
+// their own on threads of their own (hv.js, hvhub.js), their systems the
+// page's: C4IX, C4KE and C4DOS. It needs threads: a cross-origin isolated page
+const HV_SYSTEMS = {
+  c4ix: { image: SYSTEMS.c4ix.image, disk: SYSTEMS.c4ix.disk },
+  c4ke: { image: SYSTEMS.c4ke.image, disk: SYSTEMS.c4ke.disk },
+  ...(SYSTEMS.c4dos ? { c4dos: { image: SYSTEMS.c4dos.image, disk: SYSTEMS.c4dos.disk, mhz: SYSTEMS.c4dos.mhz } } : {}),
+};
+SYSTEMS.hv = {
+  label: 'C4PC hypervisor', image: SYSTEMS.c4ix.image, disk: SYSTEMS.c4ix.disk,
+  argv: ['c4ix32.c4r', '--desktop', '--no-top'], persist: 'c4pc-hv', mmu: true, mem: 256, hv: true,
+};
 
 const $ = id => document.getElementById(id);
 const UPLOADS = 'uploads';   // the IndexedDB medium the Uploads are kept in (page.js)
@@ -267,6 +280,39 @@ const opts = {
   // BroadcastChannel): ?net=N makes this tab machine N, 10.4.0.N+1
   net: params.get('net') ? { channel: 'c4net', id: Math.max(1, Math.min(253, Number(params.get('net')) || 1)) } : null,
 };
+// the hypervisor's control, VM 0: two CPUs of its own on threads (as c4pc
+// gives VM 0 two of four or more processors), the rest the guests'
+const PROCESSORS = Math.max(4, navigator.hardwareConcurrency || 4);
+if (sys.hv) {
+  if (!params.get('cpus')) opts.cpus = 2;
+  if (!params.has('parallel')) opts.parallel = true;
+  // the machines' switch (hvnet.js): a channel of this page's alone; VM 0
+  // on it as 10.4.0.1, the router 10.4.0.254 its way out, through the relay
+  // (?relay=URL, the site's, else this server's /relay; ?relay=0 none)
+  const { newChannel, ROUTE } = await import('../hvnet.js');
+  const channel = newChannel();
+  let relay = '';
+  try {
+    const r = params.get('relay') ?? (SITE.relay || '/relay');
+    if (r && r !== '0') {
+      const u = new URL(r, location.href);
+      u.protocol = u.protocol === 'https:' ? 'wss:' : u.protocol === 'http:' ? 'ws:' : u.protocol;
+      relay = u.href;
+    }
+  } catch { relay = ''; }
+  opts.net = { channel, id: 0, hv: true, name: 'control', route: ROUTE };
+  opts.hv = {
+    control: true, systems: HV_SYSTEMS, net: { channel, relay },
+    memMb: Number(params.get('hvmem')) || 3072,
+    hostInfo: [
+      `processor ${(navigator.userAgentData?.brands || []).filter(x => !/Not/.test(x.brand)).map(x => `${x.brand} ${x.version}`).pop() || navigator.userAgent.split(' ').pop()} on ${navigator.userAgentData?.platform || navigator.platform || 'this computer'}`,
+      `processors ${PROCESSORS} (VM 0 on ${opts.cpus || 1}, a thread each guest's CPU)`,
+      'host browser (libjs, the page\'s C4PC hypervisor)', 'images host',
+      `memory ${Number(params.get('hvmem')) || 3072} MB`,
+      globalThis.crossOriginIsolated ? 'threads yes' : 'threads no (the page is not cross-origin isolated)',
+    ],
+  };
+}
 // Configuration: the URL's parameters (above) as a form. OK writes the ones
 // that differ from their defaults into the URL, keeps any it does not know,
 // and so boots the machine again with them. A text box takes any value and
@@ -559,6 +605,40 @@ vm.on('resize', () => requestAnimationFrame(fitDisplay));
 new MutationObserver(() => requestAnimationFrame(fitDisplay))
   .observe(canvas, { attributes: true, attributeFilter: ['width', 'height'] });
 fitDisplay();
+
+// the hypervisor's guests (hvhub.js): their screens beside VM 0's, scaled as its is
+if (sys.hv) {
+  const { HvHub, openPcDisk, erasePcDisk } = await import('../hvhub.js');
+  // its machines share memory with it (SharedArrayBuffer): a cross-origin isolated page alone
+  if (!globalThis.crossOriginIsolated) {
+    status.textContent = 'The C4PC hypervisor needs a cross-origin isolated page (serve.mjs --isolate, or coi.js): it is not here';
+    throw new Error('the hypervisor: the page is not cross-origin isolated');
+  }
+  // the PC disk: VM 0's hd0, /vm on it (vm pcdisk: made and mounted, then
+  // the machines that start at boot started), in this browser's storage;
+  // ?pcdisk=erase starts it afresh, ?pcdisk=MB another size the first time
+  let pc = null;
+  try {
+    if (params.get('pcdisk') === 'erase') {
+      await erasePcDisk(null);
+      const p = new URLSearchParams(location.search); p.delete('pcdisk');
+      history.replaceState(history.state, '', location.pathname + (p.toString() ? '?' + p : '') + location.hash);
+    }
+    pc = await openPcDisk(Number(params.get('pcdisk')) || 2048);
+    window.c4pcdisk = { kind: pc.kind, usage: pc.usage, sectors: pc.sectors };
+    console.log(`the PC disk: ${pc.kind}, ${(pc.usage.bytes / 1048576).toFixed(1)} MB kept`);
+    if (pc.kind !== 'opfs') status.textContent = `The PC disk is in ${pc.kind}: nothing on it is kept after this visit`;
+    opts.hv.pcdisk = { sab: pc.sab, sectors: pc.sectors };
+    opts.argv = opts.argv.concat(['-e', 'vm pcdisk']);
+  } catch (e) { console.error('the PC disk:', e); }
+  window.c4hv = new HvHub(vm, {
+    pcdisk: pc,
+    canvas, terminal: term, stage: wrap, termStage: $('term-pane'),
+    systems: HV_SYSTEMS, parallel: !!globalThis.crossOriginIsolated,
+    onShow: (id, name) => { info.textContent = id ? `vm${id} ${name} on the screen · Ctrl+Alt+Home: back to VM 0` : ''; },
+    onNotice: text => { status.textContent = text; },
+  });
+}
 
 try {
   await vm.start(opts);

@@ -750,6 +750,8 @@ static int field_ok(struct machines *t, int f) {
     if (!is_path_field(f) || !v[0]) return f != F_KERNEL;
     if (f == F_CD && (same(v, "pc") || same(v, "none"))) return 1;
     if (f == F_ARCH && same(v, "-")) return 1;
+    // the host's system (libjs's hypervisor in the browser: vm.c host:)
+    if ((f == F_KERNEL || f == F_ARCH) && !memcmp(v, "host:", 5) && v[5]) return 1;
     return ustat(v, st) >= 0 && st[0] == 2;
 }
 // the form's fields of tab TAB: the first and last
@@ -779,7 +781,8 @@ static void bootfrom_args(struct machines *t, int disk) {
     else {
         cfg_read(mname(t, t->form_row));
         line_get(cfg, "system", sys, 40);
-        ui_cpy(fv(t, F_ARCH), same(sys, "c4dos") ? "/vm/images/c4dos.tar" : "/vm/images/c4ix.tar");
+        if (!memcmp(fv(t, F_KERNEL), "host:", 5)) ui_cpy(fv(t, F_ARCH), same(sys, "c4dos") ? "host:c4dos" : "host:c4ix");
+        else ui_cpy(fv(t, F_ARCH), same(sys, "c4dos") ? "/vm/images/c4dos.tar" : "/vm/images/c4ix.tar");
     }
     t->fcaret[F_ARGS] = ui_len(fv(t, F_ARGS)); t->fcaret[F_ARCH] = ui_len(fv(t, F_ARCH));
 }

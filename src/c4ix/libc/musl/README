@@ -1,10 +1,11 @@
-musl 1.2.5's regex, fnmatch and glob, for C4IX's libc
-=====================================================
+musl 1.2.5's regex, fnmatch, glob and crypt, for C4IX's libc
+============================================================
 
 From musl-1.2.5.tar.gz (https://musl.libc.org/releases/, sha256
 a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4, its signature checked against musl's key
-8364 8929 0BB6 B70F 99FF DA05 56BC DB59 3020 450F), src/regex/, as they
-are: MIT, and TRE's BSD terms for regcomp.c, regexec.c, tre-mem.c and
+8364 8929 0BB6 B70F 99FF DA05 56BC DB59 3020 450F), src/regex/ and
+src/crypt/ (crypt.c, crypt_r.c, crypt_md5.c, crypt_sha256.c, crypt_sha512.c,
+crypt_blowfish.c, crypt_des.c and .h, encrypt.c), as they are: MIT, and TRE's BSD terms for regcomp.c, regexec.c, tre-mem.c and
 tre.h (COPYRIGHT), but for patches/NNNN-*.patch, applied in order, each a
 construct c4lc and c4fc do not take, with why:
 
@@ -24,6 +25,10 @@ libc's units (src/c4ix/libc), each including some of these:
   regexec.c   regexec.c               regexec
   tremem.c    tre-mem.c               TRE's allocator
   fnmatch.c   fnmatch.c, glob.c       fnmatch, glob, globfree
+  crypt.c     crypt*.c, encrypt.c     crypt, crypt_r, encrypt, setkey: each
+              file's own statics renamed apart, its macros undefined after
+              it, and the unit compiled -conforming (its self-tests' keys
+              are \x and octal escapes, which c4lc decodes only so)
 
 What they need of libc's own is wchar.c: wide characters in the C locale,
 a byte each (docs/busybox-port.md 5).

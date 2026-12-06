@@ -439,16 +439,17 @@ if [ ! -f $OUT/c4ix32.c4r ] || [ ! -f $PB/c4ix.c4r ] || \
     # all of it, so its code is loaded once and shared by every task.
     # fp.c (printf's %f, strtod) and math.c are the units that say double.
     step "C4IX's libc:"
-    for m in string stdlib stdio unix fp math net netdb posix wchar regcomp regexec tremem fnmatch; do
+    # crypt.c is musl's crypt, whose escapes (\x, octal) want -conforming
+    for m in string stdlib stdio unix fp math net netdb posix wchar regcomp regexec tremem fnmatch crypt users; do
         item $m
-        lc32 -c $C4IX_CELLS -O $G -fno-builtin -fpic -c -I src/c4ix/libc/include -I src/c4ix/libc src/c4ix/libc/$m.c .c4bb_ix_libc_$m.c4o > /dev/null
+        lc32 -c $C4IX_CELLS -O $G $([ $m = crypt ] && echo -conforming) -fno-builtin -fpic -c -I src/c4ix/libc/include -I src/c4ix/libc src/c4ix/libc/$m.c .c4bb_ix_libc_$m.c4o > /dev/null
         keep .c4bb_ix_libc_$m.c4o libc/$m.c4o
     done
     lc32 -c $C4IX_CELLS -O $G -fpic -c src/c4ix/libc/opcodes.c .c4bb_ix_libc_opcodes.c4o > /dev/null
     lc32 -c $C4IX_CELLS -O $G -fpic -c -I src/c4ix/include src/c4ix/lib/libc4ix.c .c4bb_ix_libc_u.c4o > /dev/null
     ./c4rlink32 -r .c4bb_ix_libc_string.c4o .c4bb_ix_libc_stdlib.c4o .c4bb_ix_libc_stdio.c4o .c4bb_ix_libc_unix.c4o \
         .c4bb_ix_libc_fp.c4o .c4bb_ix_libc_math.c4o .c4bb_ix_libc_net.c4o .c4bb_ix_libc_netdb.c4o .c4bb_ix_libc_posix.c4o \
-        .c4bb_ix_libc_wchar.c4o .c4bb_ix_libc_regcomp.c4o .c4bb_ix_libc_regexec.c4o .c4bb_ix_libc_tremem.c4o .c4bb_ix_libc_fnmatch.c4o .c4bb_ix_libc_opcodes.c4o .c4bb_ix_libc_u.c4o -o .c4bb_lib/libc.c4s > /dev/null
+        .c4bb_ix_libc_wchar.c4o .c4bb_ix_libc_regcomp.c4o .c4bb_ix_libc_regexec.c4o .c4bb_ix_libc_tremem.c4o .c4bb_ix_libc_fnmatch.c4o .c4bb_ix_libc_crypt.c4o .c4bb_ix_libc_users.c4o .c4bb_ix_libc_opcodes.c4o .c4bb_ix_libc_u.c4o -o .c4bb_lib/libc.c4s > /dev/null
     echo
     keep .c4bb_ix_libc_opcodes.c4o libc/opcodes.c4o
     keep .c4bb_ix_libc_u.c4o libc/libc4ix.c4o
@@ -973,6 +974,18 @@ for g in $GAMES; do
         done
 done
 
+# Busybox's sources too, for the same Code tab: its source map names
+# third_party/busybox/... (tools/bb-build.sh), C4IX's /usr/third_party/busybox
+# (c4ix.vfs.txt's hostdir(third_party/)). Lazy as the games' are: in the
+# root archive they were 2.2 MB more, and a 64 MB machine could not unpack it
+rm -rf $DISK/third_party
+git ls-files -- third_party 2> /dev/null |
+    while read -r f; do
+        [ -f "$f" ] && grep -Iq . "$f" 2>/dev/null || continue
+        mkdir -p "$DISK/$(dirname "$f")"
+        cp "$f" "$DISK/$f"
+    done
+
 # The hostdir(PREFIX) directories of C4IX's manifest, listed: each
 # directory under PREFIX gets a .c4ix-dir, from which the kernel makes its
 # entries when something first looks in it (vfs.c, vfs_lazydir). The
@@ -986,7 +999,7 @@ say "the disk's manifest, sizes and index"
 # manifest for the web app's disk loader (recursive: some entries,
 # like src/c4ke/c4ke.c, are real subdirectories on purpose - see the
 # innerbench comment above); not the games' sources, which are lazy only
-(cd $DISK && find . -type f -not -name manifest.json -not -path './games/*' | sed 's|^\./||') | \
+(cd $DISK && find . -type f -not -name manifest.json -not -path './games/*' -not -path './third_party/*' | sed 's|^\./||') | \
     awk 'BEGIN{printf "["} NR>1{printf ","} {printf "\"%s\"", $0} END{print "]"}' > $DISK/manifest.json
 
 # LAZY LOADING (docs/c4ix-desktop.md, part three). c4ix.sizes is a
@@ -1006,9 +1019,10 @@ say "the disk's manifest, sizes and index"
 # disk, after its own files and before the games' sources.
 UNPACKED=$(python3 -I src/c4bb/tests/unpacked.py sizes $DISK)
 (cd $DISK && { find . -type f -not -name manifest.json -not -name c4ix.sizes -not -name index.json -not -name c4ix.sizes.tmp \
-    -not -path './games/*' -printf '%s %P\n' | sort -k2
+    -not -path './games/*' -not -path './third_party/*' -printf '%s %P\n' | sort -k2
     if [ -n "$UNPACKED" ]; then echo "$UNPACKED"; fi
-    if [ -d games ]; then find games -type f -printf '%s %p\n' | sort -k2; fi; }) > $OUT/.disk-sizes
+    if [ -d games ]; then find games -type f -printf '%s %p\n' | sort -k2; fi
+    if [ -d third_party ]; then find third_party -type f -printf '%s %p\n' | sort -k2; fi; }) > $OUT/.disk-sizes
 awk -v pfx="$HOSTDIRS" 'BEGIN { n = split(pfx, p, " ") }
     { name = substr($0, index($0, " ") + 1)
       for (i = 1; i <= n; i++) if (index(name, p[i]) == 1 && name != p[i] ".c4ix-dir") next; print }' \
@@ -1017,10 +1031,10 @@ mv $DISK/c4ix.sizes.tmp $DISK/c4ix.sizes
 # index.json lists every file, and c4ix.sizes -- a lazy disk serves only
 # what its index names, and without the table vfsload falls back to
 # copying all. The games' sources have their hashes in it.
-python3 -I src/c4bb/tests/lazy-index.py $DISK $OUT/.disk-sizes games/
+python3 -I src/c4bb/tests/lazy-index.py $DISK $OUT/.disk-sizes games/ third_party/
 python3 -I src/c4bb/tests/unpacked.py index $DISK
 # and the manifest again, so the eager loader sees c4ix.sizes too
-(cd $DISK && find . -type f -not -name manifest.json -not -path './games/*' | sed 's|^\./||') | \
+(cd $DISK && find . -type f -not -name manifest.json -not -path './games/*' -not -path './third_party/*' | sed 's|^\./||') | \
     awk 'BEGIN{printf "["} NR>1{printf ","} {printf "\"%s\"", $0} END{print "]"}' > $DISK/manifest.json
 
 # ---- per-system disks -----------------------------------------------

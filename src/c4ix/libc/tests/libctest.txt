@@ -46,5 +46,9 @@ time: Thu, 05 Dec 2024 12:00:00 GMT | 2024-12-05 12:00:00 340[ 5] 12PM 4 | short
 unix: mkstemp 1 1 realpath /bin getppid 1 euid 0
 signal: member 1 0 if_nametoindex 1 2
 limits: ULONG_MAX 1 LONG_MAX 1 LONG_MIN 1 bits 1
+crypt: des 1 md5 1 sha256 1 sha512 1 bcrypt 1 empty 1 long 1
+users: root 1 uid 0 shadow * group root 0 nobody 1
+fchdir: 1 0 cwd /tmp file 1 1 setlk 0 getlk 0 1 fsync 0
 loader: &optind + 1 is 1 on
+chroot: 0 cwd /sub in 1 out 1 up / dotdot 1
 libctest: done

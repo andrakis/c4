@@ -1202,7 +1202,7 @@ test-c4sc-front: c4sc-host c4sp
 # interpreted any more -- lexer, preprocessor, parser, tree passes, code
 # generator, peephole passes and the .c4r writer are all compiled, and
 # only file:read and file:write are still c4sp's.
-C4SC_BACK_DIFF := c4_jailbreak factorial hello multifun puts reverse \
+C4SC_BACK_DIFF := c4_jailbreak factorial hello puts reverse \
                   test_basic test_continue test_coop_switch test_globals \
                   test_malloc test-order test-ptrs test_static test_switch \
                   tests c4lc_l2 global test_gcscan test-oisc test_printf \
@@ -1220,6 +1220,15 @@ test-c4sc-back: c4sc-host c4sp $(C4RLINK) $(C4M)
 	   done; \
 	 done; [ $$fail = 0 ] || exit 1
 	@echo "  corpus ok: $(words $(C4SC_BACK_DIFF)) programs, plain, -O and both under -g, byte-identical"
+	@# A function defined twice in one unit stops the compiled c4lc too
+	@# (multifun.c is c4cc's test that the later one wins)
+	@for f in multifun:test c4lc_funredef:f; do \
+	   ./c4sc-host -c 16000000 compile $(TESTS)/$${f%%:*}.c .c4sc_back_c.c4r > .c4sc_back_log 2>&1 \
+	     && { echo "test-c4sc-back: $${f%%:*} compiles"; exit 1; }; \
+	   grep -q "redefinition of function $${f#*:}" .c4sc_back_log \
+	     || { echo "test-c4sc-back: $${f%%:*}: no redefinition of function $${f#*:}"; exit 1; }; \
+	 done; rm -f .c4sc_back_log
+	@echo "  redefinition ok: a function defined twice is refused"
 	@fail=0; for m in $(C4IX_MODS); do \
 	   ./c4sp -R -c 33554432 $(SRCS)/c4sp/lisp/c4lc.lisp -O -c -I $(C4IX_SRC) \
 	       $(C4IX_SRC)/$$m.c .c4sc_back_i.c4o >/dev/null 2>&1; \
@@ -1863,7 +1872,7 @@ C4FC_PP_SWEEP = $(patsubst %,src/c4ix/%.c:src/c4ix,$(C4IX_MODS)) \
 # test_malloc, test-oisc and test_printf are absent because c4lc cannot
 # compile them by this route (they have their own paths in test-c4lc),
 # so there would be no oracle.
-C4FC_GEN_SWEEP := hello multifun puts reverse test_basic test_continue \
+C4FC_GEN_SWEEP := hello puts reverse test_basic test_continue \
                   test_coop_switch test_globals test-order test-ptrs \
                   test_static test_switch tests c4lc_l2 global \
                   test_gcscan vararg2 test_vprintf c4_jailbreak \
@@ -2087,6 +2096,9 @@ test-c4fc: c4th c4th.c4r $(C4M) c4sp c4mp c4 c4l.c $(C4RDUMP)
 	done
 	./c4th $(C4FC_ALL) -e ': GO -c S" $(TESTS)/c4lc_redef.c" C4FC ; GO' 2>&1 | grep -aq "c4fc: redefinition of r"
 	./c4th $(C4FC_ALL) -e ': GO -c S" $(TESTS)/c4lc_dynredef.c" C4FC ; GO' 2>&1 | grep -aq "c4fc: redefinition of r"
+	./c4th $(C4FC_ALL) -e ': GO S" $(TESTS)/multifun.c" C4FC ; GO' 2>&1 | grep -aq "c4fc: redefinition of function test"
+	./c4th $(C4FC_ALL) -e ': GO S" $(TESTS)/c4lc_funredef.c" C4FC ; GO' 2>&1 | grep -aq "c4fc: redefinition of function f"
+	./c4th $(C4FC_ALL) -e ': GO 1 OPTIMIZE ! S" $(TESTS)/c4lc_funredef.c" C4FC ; GO' 2>&1 | grep -aq "c4fc: redefinition of function f"
 	./c4th $(C4FC_ALL) -e ': GO S" $(TESTS)/c4fc_dyninit.c" C4FC ; GO' > .c4fc_fc.c4r
 	$(C4M) load-c4r.c -- .c4fc_fc.c4r 2>&1 | grep -q "^dyninit 30 7 9 5 4 12 1 3 8 10 2 11 60 22 7 40$$"
 	@rm -f .c4fc_lc.c4o .c4fc_fc.c4o .c4fc_fc.c4r
@@ -2540,7 +2552,7 @@ test-c4sp-opt: c4sp c4sp.c4r c4m $(C4KE_C4R)
 # The L3 differential battery: raw tests both compilers build, compared
 # byte-for-byte (MASKED = prints runtime addresses, pointers stripped
 # first; PP = variadic, preprocessed so stdarg.h is inlined).
-C4LC_DIFF := c4_jailbreak factorial hello multifun puts reverse \
+C4LC_DIFF := c4_jailbreak factorial hello puts reverse \
              test_basic test_continue test_coop_switch test_globals \
              test_malloc test-order test-ptrs test_static test_switch \
              tests c4lc_l2
@@ -2986,12 +2998,10 @@ test-libjs-ladder: c4bb-images
 
 # C4IX on several processors (docs/c4ix-smp.md S3): test-libjs's C4IX
 # checks that say whether the kernel holds together with several CPUs in
-# it, at 1, 2 and 4 CPUs on the simulated engine and at 2 on threads.
+# it, at 1, 2 and 4 CPUs on the simulated engine (side by side, up to
+# three at once) and then at 2 on threads.
 test-c4ix-smp: c4bb-images c4sp32
-	bash libjs/tests/test-c4ix-smp.sh 1
-	bash libjs/tests/test-c4ix-smp.sh 2
-	bash libjs/tests/test-c4ix-smp.sh 4
-	bash libjs/tests/test-c4ix-smp.sh 2 --parallel
+	bash libjs/tests/test-c4ix-smp.sh all
 
 # The page: http://localhost:8472/libjs/web/ (served from the repo root),
 # cross-origin isolated so the display takes the shared-memory path.
@@ -3448,11 +3458,11 @@ C4PC_DESK_MODS := shell tools host term files taskmgr apps edit hl explore wall 
 # disk over the images' own: what is linked against either finds its
 # functions by name (loader.c), and this one has the other's all. With it,
 # nettest, which test-c4pc-outside runs (src/c4ix/libc/tests)
-C4PC_LIBC := string stdlib stdio unix fp math net netdb posix wchar regcomp regexec tremem fnmatch
+C4PC_LIBC := string stdlib stdio unix fp math net netdb posix wchar regcomp regexec tremem fnmatch crypt users
 .c4pc/lib/libc.c4s: $(patsubst %,$(SRCS)/c4ix/libc/%.c,$(C4PC_LIBC)) $(wildcard $(SRCS)/c4ix/libc/musl/*) $(SRCS)/c4ix/libc/opcodes.c $(SRCS)/c4ix/libc/sys.h \
 		$(wildcard $(SRCS)/c4ix/libc/include/*.h $(SRCS)/c4ix/libc/include/*/*.h) $(SRCS)/c4ix/lib/libc4ix.c $(SRCS)/c4ix/include/c4ix_user.h
 	mkdir -p .c4pc/lib
-	for m in $(C4PC_LIBC); do ./c4sc-host32 -c 400000 compile -O -fno-builtin -fpic -c -I $(SRCS)/c4ix/libc/include -I $(SRCS)/c4ix/libc \
+	for m in $(C4PC_LIBC); do ./c4sc-host32 -c 400000 compile -O $$([ $$m = crypt ] && echo -conforming) -fno-builtin -fpic -c -I $(SRCS)/c4ix/libc/include -I $(SRCS)/c4ix/libc \
 	  $(SRCS)/c4ix/libc/$$m.c .c4pc/lib/c_$$m.c4o > /dev/null || exit 1; done
 	./c4sc-host32 -c 400000 compile -O -fpic -c $(SRCS)/c4ix/libc/opcodes.c .c4pc/lib/c_opcodes.c4o > /dev/null
 	./c4sc-host32 -c 400000 compile -O -fpic -c -I $(SRCS)/c4ix/include $(SRCS)/c4ix/lib/libc4ix.c .c4pc/lib/c_u.c4o > /dev/null
@@ -3669,10 +3679,10 @@ libc4ix.c4s: libc4ix.c4l
 # libc: C4IX's C library, a shared library (src/c4ix/libc). -fno-builtin
 # but for opcodes.c, with libc4ix's syscall layer linked in, and -fpic
 # throughout, so C4IX loads its code once for every task.
-C4IX_LIBC := string stdlib stdio unix fp math net netdb posix wchar regcomp regexec tremem fnmatch
+C4IX_LIBC := string stdlib stdio unix fp math net netdb posix wchar regcomp regexec tremem fnmatch crypt users
 libc.c4s: $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) $(C4IX_LIBC:%=$(C4IX_SRC)/libc/%.c) $(wildcard $(C4IX_SRC)/libc/musl/*) $(C4IX_SRC)/libc/opcodes.c $(wildcard $(C4IX_SRC)/libc/include/*.h $(C4IX_SRC)/libc/include/*/*.h) $(C4IX_SRC)/libc/sys.h $(C4IX_SRC)/lib/libc4ix.c
 	for m in $(C4IX_LIBC); do \
-	  $(call lc64,) -O -fno-builtin -fpic -c -I $(C4IX_SRC)/libc/include -I $(C4IX_SRC)/libc $(C4IX_SRC)/libc/$$m.c .c4ix_libc_$$m.c4o > /dev/null || exit 1; \
+	  $(call lc64,) -O $$([ $$m = crypt ] && echo -conforming) -fno-builtin -fpic -c -I $(C4IX_SRC)/libc/include -I $(C4IX_SRC)/libc $(C4IX_SRC)/libc/$$m.c .c4ix_libc_$$m.c4o > /dev/null || exit 1; \
 	done
 	$(call lc64,) -O -fpic -c $(C4IX_SRC)/libc/opcodes.c .c4ix_libc_opcodes.c4o > /dev/null
 	$(call lc64,) -O -fpic -c -I $(C4IX_SRC)/include $(C4IX_SRC)/lib/libc4ix.c .c4ix_libc_u.c4o > /dev/null

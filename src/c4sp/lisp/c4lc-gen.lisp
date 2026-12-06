@@ -3154,7 +3154,9 @@
 	(begin
 		(if (= (head (head decls)) 'structdef) (g:structdef (head decls)) nil)
 		(next g:structpass (tail decls))))))
-;; pre-pass: register every defined function so forward calls resolve
+;; pre-pass: register every defined function so forward calls resolve.
+;; A second definition of a function in the unit, static or not, is an
+;; error: c4cc took the later one without a word, and every call went to it
 (define g:prepass (lambda (decls)
 	(if (empty? decls) nil
 	(begin
@@ -3164,6 +3166,9 @@
 				(if (= (g:third d) "__c4f_add") (set! g:fpon true) nil)
 				(set! g:llsrc (g:cons (list (g:third d) d) g:llsrc)))
 		(if (= (head d) 'func)
+			(begin
+			(if (g:funname? (g:third d) g:syms)
+				(g:die (+ "redefinition of function " (g:third d))) nil)
 			(set! g:syms (g:cons
 				(list (g:third d) 'fun (g:second d) (g:newlabel)
 					;; ArgCount includes the variadic fake slot, as c4cc
@@ -3172,9 +3177,14 @@
 					(index d 5)    ;; declaration attrs (static etc.)
 					;; M4: return mask, parameter types and masks
 					(g:nz (index d 8)) (g:ptys (index d 3) (list)) (g:pqs (index d 3) (list)))
-				g:syms))
+				g:syms)))
 			nil))
 		(next g:prepass (tail decls))))))
+;; has the unit defined function N already (g:prepass)?
+(define g:funname? (lambda (n l)
+	(if (empty? l) false
+	(if (if (= (head (head l)) n) (= (g:second (head l)) 'fun) false) true
+	(next g:funname? n (tail l))))))
 (define g:ptys (lambda (ps acc)
 	(if (empty? ps) (g:reverse acc)
 	(next g:ptys (tail ps) (g:cons (head (head ps)) acc)))))

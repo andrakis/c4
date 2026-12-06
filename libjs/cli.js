@@ -45,6 +45,11 @@
 //                no HOST), what comes to LPORT a frame in -- c4pc-host's
 //                --net, so the two (or two cli.js) are machines on one cable.
 //                The machine is paced to the real clock then, as -i is
+//   --net relay:URL
+//                ... on a relay (ws:// or wss://), jor1k's network: a
+//                WebSocket to a websockproxy, its frames a message each; the
+//                card has a random MAC of its own and leases its address
+//                by DHCP (net.js relayCard). Paced too
 //   --net-id N   its id there: MAC 52:54:00:c4:00:N, address 10.4.0.N+1 (1)
 //   --hv         the machine is the hypervisor's control, VM 0 (hv.js,
 //                docs/c4pc-hypervisor.md): C4IX's vm makes and starts
@@ -75,7 +80,7 @@ import { STOP } from './c4m.js';
 import { requireSlot } from './hostlock.mjs';
 import { SoundDevice, EVT } from './snd-device.js';
 import { renderWav } from './snd-mix.js';
-import { NetCard, ChannelPort } from './net.js';
+import { NetCard, ChannelPort, relayCard } from './net.js';
 import { createSocket } from 'node:dgram';
 
 function usage() {
@@ -254,9 +259,19 @@ async function main(argv) {
   }));
 
   const snd = o.wav || o.midi || o.sf2 ? new SoundDevice({ midi: !!(o.midi || o.sf2) }) : null;
-  // --net udp:LPORT:[HOST:]PPORT: the card, its port a UDP socket
+  // --net udp:LPORT:[HOST:]PPORT: the card, its port a UDP socket; --net
+  // relay:URL: a relay's (what it and the lease do said on stderr)
   let net = null, udp = null;
-  if (o.net) {
+  if (o.net && o.net.startsWith('relay:')) {
+    const url = o.net.slice(6);
+    if (!/^wss?:\/\//.test(url)) { console.error(`cli.js: --net ${o.net}: not relay:ws://... or relay:wss://...`); process.exit(1); }
+    net = relayCard(url, { log: m => console.error(`libjs: ${m}`) });
+    // the lease before the machine starts, as a PC's DHCP at boot: a script
+    // fed on stdin runs at once, long before a relay's DHCP would answer
+    // (C4IX takes a lease that comes later too, as the page's does)
+    for (const t = Date.now() + 10000; !net.ip && Date.now() < t;) await new Promise(r => setTimeout(r, 20));
+    if (!net.ip) console.error('libjs: net: no lease in 10 s; starting without an address');
+  } else if (o.net) {
     const m = /^udp:(\d+):(?:(.+):)?(\d+)$/.exec(o.net);
     const id = o.netId === undefined ? 1 : o.netId;
     if (!m || !(id >= 1 && id <= 253)) { console.error(`cli.js: --net ${o.net}: not udp:LPORT:[HOST:]PPORT (--net-id 1 to 253)`); process.exit(1); }

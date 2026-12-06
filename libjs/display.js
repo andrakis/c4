@@ -76,6 +76,11 @@ export class Display {
     this.presentMode = false;
   }
 
+  // What the worker put in the shared ring and has not been drawn yet,
+  // drawn now (attachShared; nothing on the message path, whose frames
+  // arrive in order with everything else)
+  drainRing() {}
+
   resize(w, h) {
     if (w === this.width && h === this.height) return;
     this.width = this.canvas.width = this.back.width = w;
@@ -100,6 +105,7 @@ export class Display {
       const words = this.ring.read();
       if (words) this.drawCoalesced(words);
     };
+    this.drainRing = pump;
     const loop = () => { pump(); requestAnimationFrame(loop); };
     requestAnimationFrame(loop);
     // A hidden page gets no animation frames. Keep emptying the ring

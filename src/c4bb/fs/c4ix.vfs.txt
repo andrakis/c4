@@ -28,7 +28,7 @@ TOOLS = c4cc c4rlink c4rdump cpp c4sp c4th c4sc
 # and the rest keep their names in /bin. /bin/busybox-mmu is the
 # same applets built to fork (CONFIG_NOMMU off), which needs the MMU; its
 # names are in /usr/busybox/mmu/bin.
-BUSYBOX = cat cp echo false grep head httpd hush ls mkdir mv nc nslookup ping rm tail telnet true wc wget
+BUSYBOX = cat cp cryptpw echo false ftpd ftpget ftpput grep head httpd hush ls mkdir mv nc nslookup passwd ping rm tail tcpsvd telnet true udpsvd wc wget
 # Unpacked over / after everything above, by c4ix-persist (which then
 # lays the last session's saved changes over it): in the background
 # at the console's boot (vfsload prints the task; "wait ID" blocks on it),
@@ -62,8 +62,11 @@ ARCHIVES = c4ix-root.tgz
 	# home/NAME too and listed in c4ix.sizes (libjs/uploads.js). Empty
 	# where there are none, and on a disk with no c4ix.sizes.
 	home/: hostdir(home/)
-	# what the desktop's Go menu lists besides its own tools: a line from
-	# each game on the disk that has one (src/c4bb/tests/vfs-games.py)
+	# /etc: passwd and shadow, root's password locked until Busybox's
+	# passwd sets one (ftpd's logins check it; libc's users.c reads them,
+	# root's empty home there $HOME or /); and what the
+	# desktop's Go menu lists besides its own tools, a line from each game
+	# on the disk that has one (src/c4bb/tests/vfs-games.py)
 	#@desktop-apps
 	# shared libraries: what a program linked with c4rlink -l loads
 	lib/:
@@ -106,6 +109,10 @@ ARCHIVES = c4ix-root.tgz
 				c4ix-wide.c4p.gz: c4ix-splash-wide.c4p.gz
 				hv.c4p.gz: c4ix-splash-hv.c4p.gz
 				hv-wide.c4p.gz: c4ix-splash-hv-wide.c4p.gz
+		# Busybox's sources, at their paths in the repository, for the
+		# IDE's Code tab (tools/bb-build.sh's map names third_party/...):
+		# lazy, as the games' are, not in the root archive
+		third_party/: hostdir(third_party/)
 		# the games that are on the disk, each its own block, its own
 		# directory (games/NAME/c4ix.vfs.txt, src/c4bb/tests/vfs-games.py);
 		# and each one's sources, at their paths in the repository, so the

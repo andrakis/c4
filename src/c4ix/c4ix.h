@@ -149,7 +149,9 @@ enum {
     // fd, block, out[3]: where a file on a disk keeps its BLOCKth block --
     // out[0] the disk (hdN), out[1] its first sector there, out[2] sectors
     // a block -- 1, 0 for a hole, -1 if not a disk's file (the hypervisor's
-    // `vm`: a guest's disk image read and written where it lies)
+    // `vm`: a guest's disk image read and written where it lies). BLOCK
+    // with FMAP_RUN (0x40000000) set: for a block there, how many blocks
+    // from it lie one after another on the disk, not 1 (a call a run)
     SYS_FMAP = 257,
     // the network (net.c, docs/c4pc-network.md): a socket's fd (args[0] 1
     // UDP, 2 ICMP echo, 3 TCP; args[1] C4IX_O_NONBLOCK, Linux's
@@ -571,6 +573,7 @@ void ext2_statfs(struct e2fs *fs, int *out);          // block size, blocks, fre
 char *ext2_label(struct e2fs *fs);
 int  ext2_dev(struct e2fs *fs);
 int  ext2_fmap(struct e2fs *fs, int ino, int lbn, int *spb);   // the fs block of a file's LBNth, 0 a hole
+int  ext2_fmap_run(struct e2fs *fs, int ino, int lbn, int max, int *spb, int *run);   // ... and *RUN: how many from it lie in a row
 int  ext2_ro(struct e2fs *fs);
 // the VFS's side (vfs.c)
 int  vfs_mount(int dev, char *path, int ro);

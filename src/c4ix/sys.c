@@ -1208,7 +1208,7 @@ int sys_dispatch(int num, int *args) {
     struct file *f;
     c4off off;
     int *w;
-    int fm_spb, fm_b, fm_dev, fm_d;     // SYS_FMAP's
+    int fm_spb, fm_b, fm_dev, fm_d, fm_run;     // SYS_FMAP's
     int ns, nr;                         // the network's
     struct vnode *nv;
 
@@ -1382,13 +1382,16 @@ int sys_dispatch(int num, int *args) {
     // where a disk's file keeps a block (c4ix.h SYS_FMAP)
     case SYS_FMAP:
         if (!t || !(f = fd_get(t, args[0])) || !f->vn->e2) return -1;
-        fm_b = ext2_fmap(f->vn->e2, f->vn->e2ino, args[1], &fm_spb);
+        // with FMAP_RUN: the run of blocks in a row from it, the result
+        fm_run = 0;
+        if (args[1] & 0x40000000) fm_b = ext2_fmap_run(f->vn->e2, f->vn->e2ino, args[1] & 0x3FFFFFFF, 1 << 20, &fm_spb, &fm_run);
+        else fm_b = ext2_fmap(f->vn->e2, f->vn->e2ino, args[1], &fm_spb);
         if (fm_b < 0) return -1;
         fm_dev = ext2_dev(f->vn->e2);
         if ((fm_d = blk_disk(fm_dev)) < 0) return -1;
         w = (int *)args[2];
         w[0] = fm_d; w[1] = fm_b ? blk_start(fm_dev) + fm_b * fm_spb : 0; w[2] = fm_spb;
-        return fm_b ? 1 : 0;
+        return fm_b ? (fm_run > 0 ? fm_run : 1) : 0;
     // the same, its offset in two words (docs/c4ix-lfs.md): a disk's file
     // past 2 GB, with C4IX_LFS; without, an offset a word holds
     case SYS_LSEEK64:

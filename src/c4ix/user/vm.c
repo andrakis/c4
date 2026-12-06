@@ -69,6 +69,9 @@
 // Only the control machine (VM 0) may make, start, stop and attach; any may
 // detach. A guest's disk or CD is its file's blocks as this disk keeps them
 // (SYS_FMAP): leave the file alone, and do not move it, while the guest runs.
+// So is its boot archive, which the hypervisor reads from the disk itself
+// (C_BOOTMAP) when it lies on one. vm up on a machine made already and
+// halted makes it again from its files (vm start starts it as it was made).
 
 #include "c4ix_user.h"
 
@@ -76,10 +79,10 @@ enum { R_ID = 0x560, R_A0 = 0x564, R_A1 = 0x568, R_A2 = 0x56c, R_A3 = 0x570, R_C
 enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_ATTACH = 7, C_DETACH = 8,
        C_STATE = 9, C_INFO = 10, C_DELETE = 11, C_DISK = 12, C_ATTACHED = 13, C_CDROM = 14, C_SEND = 15,
        C_LOG = 17, C_PAUSE = 18, C_RESUME = 19, C_SWAP = 20, C_PLACE = 22,
-       C_FORWARD = 23, C_NETMODE = 24 };
+       C_FORWARD = 23, C_NETMODE = 24, C_BOOTMAP = 25 };
 enum { S_RUN = 2, S_PAUSE = 4 };
 enum { DISK_COUNT = 0x188, N_SYS = 4, N_IMG = 5, LOGW = 32768 };
-enum { SYS_SYNC = 252, SYS_FMAP = 257, C4I_MMU = 0x80000, C4I_HV = 0x400000, CHUNK = 1048576, ARGW = 256 };
+enum { FMAP_RUN = 0x40000000, SYS_SYNC = 252, SYS_FMAP = 257, C4I_MMU = 0x80000, C4I_HV = 0x400000, CHUNK = 1048576, ARGW = 256 };
 
 // a system call by number (install.c's)
 static int ksys(int num, int a, int b, int c) { return __c4_opcode(c, b, a, num); }
@@ -135,25 +138,30 @@ static char *read_whole(char *path, int *n) {
 
 // IMAGE's blocks as extents for the hypervisor (4 words each: its first
 // sector in the image, the disk, the first sector there, how many): the
-// table's address, how many in *N, the image's sectors in *SECTORS; 0
+// table's address, how many in *N, the image's sectors in *SECTORS; 0.
+// A call a run of blocks (SYS_FMAP's FMAP_RUN), not a block. map_quiet:
+// a file on no disk is no error (up's boot archive, read the old way)
+static int map_quiet;
 static int *extents(char *image, int *n, int *sectors) {
-    int fd, size, lbn, nb, r, ne, cap, *t, out[3], spb, img;
+    int fd, size, lbn, nb, r, ne, cap, *t, out[3], spb, img, run;
     if ((size = file_size(image)) <= 0) { ufprintf(STDERR, "vm: no file %s\n", image); return 0; }
     if ((fd = uopen(image, O_RD)) < 0) { ufprintf(STDERR, "vm: cannot open %s\n", image); return 0; }
     r = ksys(SYS_FMAP, fd, 0, (int)out);
-    if (r < 0) { uclose(fd); ufprintf(STDERR, "vm: %s is not a file on a disk (an ext2 one: mount hdNpP)\n", image); return 0; }
+    if (r < 0) { uclose(fd); if (!map_quiet) ufprintf(STDERR, "vm: %s is not a file on a disk (an ext2 one: mount hdNpP)\n", image); return 0; }
     spb = out[2];
     nb = (size + spb * 512 - 1) / (spb * 512);
     cap = 64; ne = 0;
     if (!(t = (int *)ualloc(cap * 4 * sizeof(int)))) { uclose(fd); return 0; }
     lbn = 0;
     while (lbn < nb) {
-        r = ksys(SYS_FMAP, fd, lbn, (int)out);
+        r = ksys(SYS_FMAP, fd, lbn | FMAP_RUN, (int)out);
         if (r < 0) { uclose(fd); ufprintf(STDERR, "vm: %s: its block %d cannot be found\n", image, lbn); return 0; }
-        if (r == 1) {
+        run = r > 0 ? r : 1;
+        if (run > nb - lbn) run = nb - lbn;
+        if (r > 0) {
             img = lbn * spb;
             if (ne && t[4 * (ne - 1) + 1] == out[0] && t[4 * (ne - 1)] + t[4 * (ne - 1) + 3] == img &&
-                t[4 * (ne - 1) + 2] + t[4 * (ne - 1) + 3] == out[1]) t[4 * (ne - 1) + 3] = t[4 * (ne - 1) + 3] + spb;
+                t[4 * (ne - 1) + 2] + t[4 * (ne - 1) + 3] == out[1]) t[4 * (ne - 1) + 3] = t[4 * (ne - 1) + 3] + run * spb;
             else {
                 if (ne == cap) {
                     cap = cap * 2;
@@ -162,11 +170,11 @@ static int *extents(char *image, int *n, int *sectors) {
                     memcpy((char *)r, (char *)t, ne * 4 * sizeof(int));
                     t = (int *)r;
                 }
-                t[4 * ne] = img; t[4 * ne + 1] = out[0]; t[4 * ne + 2] = out[1]; t[4 * ne + 3] = spb;
+                t[4 * ne] = img; t[4 * ne + 1] = out[0]; t[4 * ne + 2] = out[1]; t[4 * ne + 3] = run * spb;
                 ++ne;
             }
         }
-        ++lbn;
+        lbn = lbn + run;
     }
     uclose(fd);
     if (!ne) { ufprintf(STDERR, "vm: %s has no blocks written (vm mkdisk makes one that has)\n", image); return 0; }
@@ -319,12 +327,19 @@ static int net_apply(int id, char *spec) {
 // the machine NAME's vm.cfg made and started: 0, or 1
 static int up(char *name) {
     char kernel[128], boot[128], mb[16], disk[128], cd[128], v[16], *img, *tar, *av[3];
-    int ilen, tlen, id, k, n, sectors, *t, mmu, cpus;
+    int ilen, tlen, id, k, n, sectors, *t, mmu, cpus, *bt, bn, bsec, st;
     upathjoin(path_buf, 256, "/vm", name);
     upathjoin(path_buf, 256, path_buf, "vm.cfg");
     if ((k = uslurp(path_buf, cfg, sizeof cfg - 1)) <= 0) { ufprintf(STDERR, "vm: no %s\n", path_buf); return 1; }
     cfg[k] = 0;
-    if (find(name) > 0) { ufprintf(STDERR, "vm: %s is made already (vm start, or vm delete)\n", name); return 1; }
+    // made already: running, it is left alone; halted, it is taken out and
+    // made again from its files (what it was made with may be gone stale)
+    if ((id = find(name)) > 0) {
+        st = hv(C_STATE, id, 0, 0, 0);
+        if (st == S_RUN || st == S_PAUSE) { ufprintf(STDERR, "vm: %s is %s (vm stop %s, then vm up)\n", name, st == S_RUN ? "running" : "paused", name); return 1; }
+        if (hv(C_DELETE, id, 0, 0, 0) < 0) { ufprintf(STDERR, "vm: %s could not be taken out of the hypervisor\n", name); return 1; }
+        uprintf("vm: %s made again from its files\n", name);
+    }
     if (!cfg_get("kernel", kernel, 128)) ustrcpy(kernel, "/boot/c4ix32.c4r");
     // its kernel on the C4PC disc, not mounted yet: mount cdrom
     if (!ustrncmp(kernel, "/mnt/cdrom/", 11) && file_size(kernel) <= 0) {
@@ -339,12 +354,24 @@ static int up(char *name) {
     // a system's file in /vm/images not there yet: copied from the disc now
     if (!ustrncmp(kernel, "/vm/images/", 11) && file_size(kernel) <= 0 && is_image(kernel + 11) && images()) return 1;
     if (!(img = read_whole(kernel, &ilen))) return 1;
-    tar = 0; tlen = 0;
-    if (ustrcmp(boot, "-") && !(tar = read_whole(boot, &tlen))) return 1;
+    // its boot archive (C4IX's is 90 MB): where its file lies on a disk, the
+    // hypervisor reads it from there itself (C_BOOTMAP, below), synced
+    // first; a file on no disk (a CD's) is read here and copied, as every
+    // one was before. The copy out of VM 0's memory left a guest made at
+    // VM 0's boot an archive with no manifest (2026-12-06)
+    tar = 0; tlen = 0; bt = 0; bn = 0;
+    if (ustrcmp(boot, "-")) {
+        ksys(SYS_SYNC, 0, 0, 0);
+        map_quiet = 1;
+        bt = (tlen = file_size(boot)) > 0 ? extents(boot, &bn, &bsec) : 0;
+        map_quiet = 0;
+        if (!bt && !(tar = read_whole(boot, &tlen))) return 1;
+    }
     hv(C_NAME, (int)name, 0, 0, 0);
     hv(C_MB, uatoi(mb), mmu, cpus, 0);
     hv(C_ARGS, (int)args_buf, 0, 0, 0);
-    if ((id = hv(C_NEW, (int)img, ilen, (int)tar, tlen)) < 0) { ufprintf(STDERR, "vm: %s was not made (%d: no free slot, or no memory for its files)\n", name, id); return 1; }
+    if ((id = hv(C_NEW, (int)img, ilen, (int)tar, bt ? 0 : tlen)) < 0) { ufprintf(STDERR, "vm: %s was not made (%d: no free slot, or no memory for its files)\n", name, id); return 1; }
+    if (bt && hv(C_BOOTMAP, id, (int)bt, bn, tlen) < 0) { ufprintf(STDERR, "vm: %s: its boot archive %s could not be read from the disk\n", name, boot); hv(C_DELETE, id, 0, 0, 0); return 1; }
     if (cfg_get("disk", disk, 128)) {
         if (!(t = extents(disk, &n, &sectors)) || hv(C_DISK, id, (int)t, n, sectors) < 0) { ufprintf(STDERR, "vm: %s: its disk %s was not given\n", name, disk); hv(C_DELETE, id, 0, 0, 0); return 1; }
     }

@@ -37,7 +37,7 @@ enum { R_ID = 0x560, R_A0 = 0x564, R_A1 = 0x568, R_A2 = 0x56c, R_A3 = 0x570, R_C
 enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_ATTACH = 7, C_DETACH = 8,
        C_STATE = 9, C_INFO = 10, C_DELETE = 11, C_DISK = 12, C_ATTACHED = 13, C_CDROM = 14, C_SEND = 15,
        C_THUMB = 16, C_LOG = 17, C_PAUSE = 18, C_RESUME = 19, C_SWAP = 20, C_HOST = 21, C_PLACE = 22,
-       C_FORWARD = 23, C_NETMODE = 24 };
+       C_FORWARD = 23, C_NETMODE = 24, C_BOOTMAP = 25 };
 enum { S_FREE, S_MADE, S_RUN, S_HALT, S_PAUSE };
 static const char *STATE_NAME[] = { "free", "made", "running", "halted", "paused" };
 
@@ -773,6 +773,30 @@ static i32 command(machine *m, i32 c) {
       g->img = g->tar = 0; g->m = 0;     /* (its machine, halted, is not freed: the engine has no free) */
       g->state = S_FREE;
       net_forget(a[0]);                  /* a new machine with its id starts inside (NAT) */
+      return 0;
+    }
+    /* machine A0's boot archive, A3 bytes, read here from the disk where
+     * VM 0's file keeps it (A1 a table of A2 extents, as C_DISK's): at the
+     * disk's pace, the disks' lock taken a chunk at a time, not copied out
+     * of VM 0's memory as C_NEW's is (a 90 MB copy out of a VM 0 still
+     * booting left a guest an archive with no manifest, 2026-12-06) */
+    case C_BOOTMAP: {
+      if (a[0] <= 0 || a[0] >= HV_MAX || vms[a[0]].state != S_MADE || vms[a[0]].tar) return -1;
+      u32 len = (u32)a[3], sectors = (len + 511) / 512;
+      if (!len || len > (256u << 20) || pc_heap_free_bytes < len + (64u << 20)) return -2;
+      struct xmap *x = xmap_new((u32)a[1], (u32)a[2], sectors);
+      if (!x) return -2;
+      u8 *p = xmalloc((size_t)sectors * 512);
+      int bad = 0;
+      for (u32 s = 0; s < sectors && !bad; s += 256) {
+        u32 n = sectors - s < 256 ? sectors - s : 256;
+        dev_blk_hold(1);
+        bad = xmap_rw(x, 0, s, n, p + (size_t)s * 512);
+        dev_blk_hold(0);
+      }
+      xfree(x->e); xfree(x);
+      if (bad) { xfree(p); return -3; }
+      vms[a[0]].tar = p; vms[a[0]].tar_len = len;
       return 0;
     }
     case C_DISK: case C_CDROM: case C_SWAP: {

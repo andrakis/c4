@@ -11,7 +11,10 @@
 # docs/c4ix-mmu.md).
 #
 # The applets: the network's six (wget, nc, telnet, httpd, ping,
-# nslookup) and the fourteen of section 1 -- hush, cat, cp, echo, false,
+# nslookup), FTP's four (ftpd, which tcpsvd starts for each connection,
+# and ftpget and ftpput), udpsvd, the passwords' two (passwd, and cryptpw,
+# also mkpasswd: ftpd's logins check /etc/shadow's hash with libc's crypt)
+# and the fourteen of section 1 -- hush, cat, cp, echo, false,
 # head, ls, mkdir, mv, rm, tail, true, wc and grep. hush has $(...),
 # if, loops, case, echo, export, set, unset and test; no job control, no
 # history, no functions.
@@ -30,7 +33,7 @@ settle() { yes "" | make oldconfig >> config.log 2>&1 || true; }
 off SH_IS_ASH SH_IS_HUSH SHELL_ASH
 on SH_IS_NONE BUSYBOX FEATURE_INSTALLER NOMMU NO_DEBUG_LIB FEATURE_BUFFERS_USE_MALLOC \
    LONG_OPTS SHOW_USAGE \
-   WGET NC TELNET HTTPD PING NSLOOKUP \
+   WGET NC TELNET HTTPD PING NSLOOKUP FTPD TCPSVD UDPSVD FTPGET FTPPUT PASSWD CRYPTPW \
    HUSH CAT CP ECHO FALSE HEAD LS MKDIR MV RM TAIL TRUE WC GREP
 settle
 # allnoconfig leaves every feature off: the ones worth having
@@ -38,17 +41,21 @@ on FEATURE_FANCY_PING NC_SERVER NC_EXTRA \
    FEATURE_TELNET_TTYPE FEATURE_TELNET_WIDTH \
    FEATURE_WGET_LONG_OPTIONS FEATURE_WGET_STATUSBAR FEATURE_WGET_TIMEOUT FEATURE_WGET_AUTHENTICATION \
    FEATURE_HTTPD_RANGES FEATURE_HTTPD_ETAG FEATURE_HTTPD_LAST_MODIFIED FEATURE_HTTPD_DATE \
+   FEATURE_FTPD_WRITE FEATURE_FTPD_ACCEPT_BROKEN_LIST FEATURE_FTPD_AUTHENTICATION FEATURE_SHADOWPASSWDS \
    HUSH_TICK HUSH_IF HUSH_LOOPS HUSH_CASE HUSH_ECHO HUSH_EXPORT HUSH_SET HUSH_UNSET HUSH_TEST \
    FEATURE_FANCY_ECHO FEATURE_FANCY_HEAD FEATURE_FANCY_TAIL \
    FEATURE_LS_FILETYPES FEATURE_LS_FOLLOWLINKS FEATURE_LS_RECURSIVE FEATURE_LS_SORTFILES FEATURE_LS_TIMESTAMPS
 settle
-# what is left out: https, auth, CGI, proxy, gzip, IPv6, the big
+# what is left out: https, httpd's auth, Busybox's own crypt and its own
+# passwd and group files (libc's are used), CGI, proxy, gzip, IPv6, the big
 # nslookup, nc's 1.10 clone; hush's job control, history, functions and
 # the rest; ls's colours and user names (C4IX has root alone)
 off FEATURE_WGET_HTTPS FEATURE_WGET_OPENSSL \
     FEATURE_HTTPD_BASIC_AUTH FEATURE_HTTPD_AUTH_MD5 FEATURE_HTTPD_CGI \
     FEATURE_HTTPD_CONFIG_WITH_SCRIPT_INTERPR FEATURE_HTTPD_SET_REMOTE_PORT_TO_ENV \
     FEATURE_HTTPD_PROXY FEATURE_HTTPD_GZIP FEATURE_HTTPD_SETUID FEATURE_HTTPD_ACL_IP \
+    USE_BB_CRYPT USE_BB_CRYPT_SHA USE_BB_PWD_GRP USE_BB_SHADOW FEATURE_FTPGETPUT_LONG_OPTIONS \
+    FEATURE_PASSWD_WEAK_CHECK \
     FEATURE_NSLOOKUP_BIG FEATURE_NSLOOKUP_LONG_OPTIONS \
     PING6 FEATURE_IPV6 FEATURE_UNIX_LOCAL NC_110_COMPAT FEATURE_VERBOSE_USAGE \
     FEATURE_COMPRESS_USAGE FEATURE_SUID FEATURE_SYSLOG FEATURE_PIDFILE \
@@ -60,6 +67,12 @@ off FEATURE_WGET_HTTPS FEATURE_WGET_OPENSSL \
     FEATURE_LS_COLOR FEATURE_LS_COLOR_IS_DEFAULT FEATURE_LS_USERNAME FEATURE_LS_WIDTH \
     FEATURE_CP_LONG_OPTIONS FEATURE_CP_REFLINK FEATURE_MKDIR_LONG_OPTIONS FEATURE_WC_LARGE \
     FEATURE_GREP_CONTEXT FEATURE_SKIP_ROOTFS FEATURE_PRESERVE_HARDLINKS
+settle
+# passwd's new hashes: SHA-256 ($5$), whose 32-bit arithmetic C4IX does at
+# its word. SHA-512's 64-bit is done in software on 32-bit C4IX: a hash
+# was about 2,400 M cycles against SHA-256's 400 M (cryptpw, measured
+# 2026-12-06), some 20 s a login against 3 s at VirtualBox's c4pc pace
+sed -i 's/^CONFIG_FEATURE_DEFAULT_PASSWD_ALGO=.*/CONFIG_FEATURE_DEFAULT_PASSWD_ALGO="sha256"/' .config
 settle
 if [ "${MMU:-}" = 1 ]; then off NOMMU; settle; fi
 grep "=y" .config > config.on

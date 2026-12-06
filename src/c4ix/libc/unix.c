@@ -100,6 +100,8 @@ static int fail(int e) { errno = e; return -1; }
 
 int open(char *path, int flags, ...) {
     int fd, st[4];
+    struct stat s;
+    if ((flags & O_DIRECTORY) && stat(path, &s) == 0 && !S_ISDIR(s.st_mode)) return fail(ENOTDIR);
     fd = uopen(path, flags & (O_ACCMODE | O_CREAT | O_TRUNC | O_NONBLOCK | O_APPEND | O_EXCL));
     if (fd >= 0) return fd;
     if (ustat(path, st) == 0) return fail((flags & O_EXCL) && (flags & O_CREAT) ? EEXIST : EACCES);

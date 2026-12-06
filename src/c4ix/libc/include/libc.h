@@ -132,13 +132,18 @@ void perror(char *s);
 
 // ---- fcntl / unistd: C4IX's own flag values ----
 enum { O_RDONLY = 0, O_WRONLY = 1, O_RDWR = 2, O_ACCMODE = 3,
-       O_CREAT = 256, O_TRUNC = 512, O_NONBLOCK = 2048, O_APPEND = 4096, O_EXCL = 8192 };
+       O_CREAT = 256, O_TRUNC = 512, O_NONBLOCK = 2048, O_APPEND = 4096, O_EXCL = 8192,
+       O_DIRECTORY = 65536 };   // libc's alone (open: a directory, or ENOTDIR)
 enum { STDIN_FILENO = 0, STDOUT_FILENO = 1, STDERR_FILENO = 2 };
 // fcntl's (net.c, over SYS_FCNTL): Linux's numbers. F_GETFL and F_SETFL
 // are O_NONBLOCK and O_APPEND, on what the fd and its dups share;
 // FD_CLOEXEC is the fd's own
 enum { F_DUPFD = 0, F_GETFD = 1, F_SETFD = 2, F_GETFL = 3, F_SETFL = 4, F_DUPFD_CLOEXEC = 1030,
        FD_CLOEXEC = 1 };
+// record locks (passwd's /etc/shadow): F_SETLK and F_SETLKW take, F_GETLK
+// finds none -- C4IX's tools that write those files run one at a time
+enum { F_GETLK = 5, F_SETLK = 6, F_SETLKW = 7, F_RDLCK = 0, F_WRLCK = 1, F_UNLCK = 2 };
+struct flock { short l_type; short l_whence; int l_start; int l_len; int l_pid; };
 
 int  open(char *path, int flags, ...);
 int  fcntl(int fd, int cmd, ...);
@@ -370,6 +375,10 @@ mode_t umask(mode_t mask);
 int  chown(char *path, uid_t uid, gid_t gid);
 int  lchown(char *path, uid_t uid, gid_t gid);
 int  fchown(int fd, uid_t uid, gid_t gid);
+int  fchmod(int fd, mode_t mode);
+void sync();
+int  fsync(int fd);
+int  fdatasync(int fd);
 int  mknod(char *path, mode_t mode, dev_t dev);
 int  mkfifo(char *path, mode_t mode);
 // the groups: root's alone, 0

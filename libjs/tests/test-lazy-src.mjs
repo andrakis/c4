@@ -36,7 +36,8 @@ const read = n => { try { return new Uint8Array(readFileSync(join(DISK, n))); } 
 // their directories' listings (.c4ix-dir), which C4IX reads when it first
 // looks in a directory (vfs.c, vfs_lazydir)
 const isListing = n => n.endsWith('/.c4ix-dir');
-const ofGames = a => a.filter(n => n.startsWith('games/') && !isListing(n));
+// the lazy sources: the games', and Busybox's (third_party/, build-images.sh)
+const ofGames = a => a.filter(n => (n.startsWith('games/') || n.startsWith('third_party/')) && !isListing(n));
 async function run(cached, cmds) {
   const fetched = [], kept = [];
   const files = new LazyFiles(index, n => { fetched.push(n); return read(n); },

@@ -201,7 +201,10 @@ enum {
     // wait for (task_zombify); 0, they wait to be reaped again. Kept
     // across fork, not exec
     SYS_NOCLDWAIT = 274,
-    SYS_TOP = 275          // one past the last: sched_trap's range check
+    // the working directory: the directory open as fd args[0] (fchdir:
+    // Busybox's ftpd hands a child the directory to list as fd 3). 0, or -1
+    SYS_FCHDIR = 275,
+    SYS_TOP = 276          // one past the last: sched_trap's range check
 };
 // SYS_POLL's events, Linux's numbers; POLL_MAX entries at most
 enum { POLL_IN = 1, POLL_OUT = 4, POLL_ERR = 8, POLL_HUP = 16, POLL_NVAL = 32, POLL_MAX = 64 };

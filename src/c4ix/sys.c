@@ -1379,6 +1379,11 @@ int sys_dispatch(int num, int *args) {
             return nr < FD_MAX ? fd_dup2(t, args[0], nr) : -1;
         }
         return -1;
+    // the working directory: the directory open as fd args[0] (c4ix.h SYS_FCHDIR)
+    case SYS_FCHDIR:
+        if (!t || !(f = fd_get(t, args[0])) || !vfs_isdir(f->vn)) return -1;
+        FDT(t)->cwd = f->vn;
+        return 0;
     // where a disk's file keeps a block (c4ix.h SYS_FMAP)
     case SYS_FMAP:
         if (!t || !(f = fd_get(t, args[0])) || !f->vn->e2) return -1;

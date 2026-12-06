@@ -19,6 +19,10 @@
 #include <time.h>
 #include <signal.h>
 #include <net/if.h>
+#include <crypt.h>
+#include <pwd.h>
+#include <shadow.h>
+#include <grp.h>
 
 int by_value(int *a, int *b) { return *a - *b; }
 int by_name(char **a, char **b) { return strcmp(*a, *b); }
@@ -228,6 +232,62 @@ int main(int argc, char **argv) {
     printf("limits: ULONG_MAX %d LONG_MAX %d LONG_MIN %d bits %d\n",
         ULONG_MAX == (unsigned long)-1, LONG_MAX == (long)(ULONG_MAX >> 1),
         LONG_MIN == -LONG_MAX - 1, (LONG_MAX >> (sizeof(long) * CHAR_BIT - 2)) == 1);
+
+    // crypt: musl's, each method against glibc's answer (cryptvec.pl)
+    printf("crypt: des %d", !strcmp(crypt("secret", "ab"), "abNANd1rDfiNc"));
+    printf(" md5 %d", !strcmp(crypt("secret", "$1$saltsalt$"), "$1$saltsalt$9xy1btjgzLYfb7hivXtC//"));
+    printf(" sha256 %d", !strcmp(crypt("secret", "$5$saltsalt$"), "$5$saltsalt$0IyaXrmV7.sGNS6tirgqHLqX/G.FBvgkYA.lpPdS5sA"));
+    printf(" sha512 %d", !strcmp(crypt("secret", "$6$saltsalt$"),
+        "$6$saltsalt$TVLlQcbpFVof5W3Yz4DTP6gRstiNuHwwTt6GLc1E5n0U0aDehy0S5knV8wiOQSpT0Y77vwPZN.Pq.H91p5hVO1"));
+    printf(" rounds %d", !strcmp(crypt("secret", "$5$rounds=1000$saltsalt$"), "$5$rounds=1000$saltsalt$eKLZU9t9OoPWrqOQsoTIKG0aYkZ5rGOoOQhiIvoSWX2"));
+    printf(" %d", !strcmp(crypt("secret", "$6$rounds=1000$saltsalt$"),
+        "$6$rounds=1000$saltsalt$LAV5VE5Y7w1d73x1mFNspYWUpazfmwv2SoepNXNKJ/otop/Zok96Hr8Q13LEv0DRY/x8v0/crpIjl8NJSAqXV/"));
+    printf(" bcrypt %d", !strcmp(crypt("secret", "$2b$05$abcdefghijklmnopqrstuu"), "$2b$05$abcdefghijklmnopqrstuuOQiyCxlgf/oeuTqixKmWdcYUh4Hjl0a"));
+    printf(" empty %d", !strcmp(crypt("", "$6$x$"),
+        "$6$x$QSmr1Bx2g4O6BzKvdkgOcyU6H91X6I/XBv5pSalMhSPkwdH6Beo3F455xZJg0v//bxVK5F4OE5k1.0xuR26MK0"));
+    printf(" long %d\n", !strcmp(crypt("a much longer password, with spaces", "$6$0123456789abcdef$"),
+        "$6$0123456789abcdef$Y7jfflD1p0Dam.vbT285IyCj3SRltk0u7iqj89EIKx1kTzm0aXYnnhqoP4BeDfMzQ.BPVRpeY1Z.ioAOu4uSV0"));
+
+    // users and groups: root, from /etc/passwd or built in; its shadow
+    // line, as the disk has it (root locked); the group root
+    {
+        struct passwd *pw;
+        struct spwd *sp;
+        struct group *gr;
+        pw = getpwnam("root");
+        sp = getspnam("root");
+        gr = getgrgid(0);
+        printf("users: root %d uid %d shadow %s group %s %d nobody %d\n", pw != 0, pw ? pw->pw_uid : -1,
+            sp ? sp->sp_pwdp : "(none)", gr ? gr->gr_name : "(none)", gr ? gr->gr_gid : -1, getpwnam("nobody") == 0);
+    }
+
+    // fchdir to a directory opened O_DIRECTORY; a file is not one; the
+    // record locks are taken and found free
+    {
+        struct flock lk;
+        char cwd[64];
+        int d, f, r;
+        d = open("/tmp", O_RDONLY | O_DIRECTORY);
+        chdir("/");
+        r = fchdir(d);
+        getcwd(cwd, 64);
+        printf("fchdir: %d %d cwd %s", d >= 0, r, cwd);
+        close(d);
+        chdir("/");
+        f = open("/tmp/lcfile", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        write(f, "x", 1);
+        close(f);
+        errno = 0;
+        d = open("/tmp/lcfile", O_RDONLY | O_DIRECTORY);
+        printf(" file %d %d", d < 0, errno == ENOTDIR);
+        f = open("/tmp/lcfile", O_RDWR);
+        lk.l_type = F_WRLCK; lk.l_whence = 0; lk.l_start = 0; lk.l_len = 0;
+        printf(" setlk %d", fcntl(f, F_SETLK, &lk));
+        lk.l_type = F_WRLCK;
+        printf(" getlk %d %d fsync %d\n", fcntl(f, F_GETLK, &lk), lk.l_type == F_UNLCK, fsync(f));
+        close(f);
+        unlink("/tmp/lcfile");
+    }
 
     // an offset on another library's global: c4opt folds it into the
     // patch's value, and the loader has to add it

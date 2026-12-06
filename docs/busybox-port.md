@@ -852,3 +852,53 @@ hush.
   connections, 4 at once, and none is lost.
 - **An MMU Busybox** (forking): done, `/bin/busybox-mmu`, after `fork`
   (`docs/c4ix-mmu.md`, "fork").
+
+## 10. FTP, passwords and udpsvd (2026-12-06)
+
+Seven applets more, in both builds: **ftpd**, started for each
+connection by **tcpsvd** (and **udpsvd**, its UDP twin), **ftpget** and
+**ftpput**, **passwd** and **cryptpw** (Busybox's mkpasswd). ftpd takes
+logins: a user of /etc/passwd and the password whose hash /etc/shadow
+holds, checked with libc's `crypt`. Busybox's own crypt and its own
+passwd and group files are off (`USE_BB_CRYPT`, `USE_BB_PWD_GRP`):
+libc's are used. `ftpd -a USER` takes anonymous logins as USER.
+
+What libc gained for them:
+
+- `crypt`, `crypt_r`, `encrypt`, `setkey`: musl 1.2.5's
+  (`libc/musl/crypt*.c`, one unit, `crypt.c`). The salt picks the method:
+  `$1$` MD5, `$2b$` bcrypt, `$5$` SHA-256, `$6$` SHA-512, else DES. Each
+  file's statics are renamed apart, and the unit is compiled
+  `-conforming`, alone of libc's: its self-tests' keys are `\x` and octal
+  escapes. libctest holds each method to glibc's answer.
+- `users.c`: /etc/passwd, /etc/shadow and /etc/group, read where they are
+  (`getpwnam`, `getpwuid`, the `_r` and `ent` kin, `getspnam`,
+  `putspent`, `getgrnam`, `getgrgid`, `getgrouplist`). Root, and the
+  group root, are there where the files do not name them, root's home
+  `$HOME` or `/`, as before. An empty home field reads the same way.
+- `syslog` and its kin: to standard error, `IDENT[PID]: ` first.
+- `fchdir`, over a new syscall, `SYS_FCHDIR` (275): NOMMU ftpd hands the
+  directory to list to a child as fd 3. `open`'s `O_DIRECTORY`.
+- `fcntl`'s record locks (no-ops: C4IX's tools that write the password
+  files run one at a time), `fchmod`, `sync`, `fsync`, `fdatasync`.
+
+The disk carries /etc/passwd (`root:x:0:0:root::/bin/sh`) and
+/etc/shadow (`root:*:::::::`, root locked): `passwd` sets the password
+(it rewrites both lines), and until it does, ftpd's logins fail.
+`passwd`'s new hashes are SHA-256's: SHA-512's 64-bit arithmetic is done
+in software on 32-bit C4IX, about 2,400 M cycles a hash against 400 M.
+
+**Source maps.** `tools/bb-build.sh` names each unit by its path in the
+repository (`third_party/busybox/...`, `-I .`), not the build machine's,
+so the map's files are where C4IX has them: `/usr/third_party/busybox`,
+lazy files under a hostdir as the games' sources are (in the root
+archive they made it 2.2 MB bigger, and a 64 MB machine could not unpack
+it).
+
+**c4lc took a second definition of a static function without a word**:
+musl's SHA-256 and SHA-512 both define `ror`, and in one unit SHA-256
+rotated with SHA-512's (the second). An item for c4lc.
+
+`src/tests/bbport/bbftp.sh [--fork]` checks it in a booted C4IX:
+cryptpw's hashes against the host's, passwd, ftpput and ftpget as root,
+a wrong password refused (530), and anonymous logins.

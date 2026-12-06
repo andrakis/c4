@@ -632,6 +632,12 @@ int fcntl(int fd, int cmd, ...) {
         __libc_net_dup(fd, r);
         return r;
     }
+    if (cmd == F_SETLK || cmd == F_SETLKW) return __c4ix_sys(KS_FCNTL, fd, 3, 0) < 0 ? fail(EBADF) : 0;
+    if (cmd == F_GETLK) {
+        if (__c4ix_sys(KS_FCNTL, fd, 3, 0) < 0) return fail(EBADF);
+        ((struct flock *)arg)->l_type = F_UNLCK;
+        return 0;
+    }
     if (cmd < F_DUPFD || cmd > F_SETFL) return fail(EINVAL);
     if (cmd == F_DUPFD && (arg < 0 || arg >= NFD)) return fail(EINVAL);
     if ((r = __c4ix_sys(KS_FCNTL, fd, cmd, arg)) < 0)

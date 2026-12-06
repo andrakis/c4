@@ -2,8 +2,9 @@
 // docs/busybox-port.md 2.2) -- signals with handlers, alarm and
 // setitimer, kill and raise; termios over the console's raw mode;
 // execvp, and the session, identity and file calls C4IX answers simply;
-// realpath, mkstemp and readlink; nanosleep and strftime; and setjmp,
-// which only stops the program if longjmp is ever called.
+// realpath, mkstemp and readlink; nanosleep and strftime; syslog, on
+// standard error; and setjmp, which only stops the program if longjmp is
+// ever called. Users and groups are users.c's.
 
 #include "sys.h"
 #include "libc.h"
@@ -15,13 +16,14 @@
 #include <sys/prctl.h>
 #include <net/if.h>
 #include <pwd.h>
+#include <syslog.h>
 #include <sys/resource.h>
 #include <sys/times.h>
 #include <sys/utsname.h>
 #include <netdb.h>
 
 // c4ix.h's numbers
-enum { KS_TASKINFO = 214, KS_KILL = 219, KS_CHMOD = 253, KS_ALARM = 271, KS_READLINK = 272, KS_NOCLDWAIT = 274 };
+enum { KS_TASKINFO = 214, KS_KILL = 219, KS_CHMOD = 253, KS_ALARM = 271, KS_READLINK = 272, KS_SYNC = 252, KS_NOCLDWAIT = 274, KS_FCHDIR = 275 };
 
 int __libc_sigh(int sig, int h);     // opcodes.c: the kernel's handler for SIG
 
@@ -368,7 +370,14 @@ int setgroups(int n, int *list) { return 0; }
 int initgroups(char *user, int group) { return 0; }
 
 int chroot(char *path) { errno = EPERM; return -1; }
-int fchdir(int fd) { errno = ENOSYS; return -1; }
+// the directory open as FD the working one (SYS_FCHDIR)
+int fchdir(int fd) {
+    struct stat s;
+    if (fstat(fd, &s) < 0) { errno = EBADF; return -1; }
+    if (!S_ISDIR(s.st_mode)) { errno = ENOTDIR; return -1; }
+    if (__c4ix_sys(KS_FCHDIR, fd, 0, 0) < 0) { errno = EBADF; return -1; }
+    return 0;
+}
 int symlink(char *target, char *path) { errno = EPERM; return -1; }
 
 // /proc/self/exe and /proc/N/exe are the only links (the kernel's
@@ -595,55 +604,60 @@ int fchown(int fd, uid_t uid, gid_t gid) {
     if (fstat(fd, &st) < 0) { errno = EBADF; return -1; }
     return 0;
 }
+// the disks' dirty files and blocks written (SYS_SYNC): all of them, for
+// fsync and fdatasync too, whose descriptor is checked
+void sync() { __c4ix_sys(KS_SYNC, 0, 0, 0); }
+int fsync(int fd) {
+    struct stat st;
+    if (fstat(fd, &st) < 0) { errno = EBADF; return -1; }
+    if (__c4ix_sys(KS_SYNC, 0, 0, 0) < 0) { errno = EIO; return -1; }
+    return 0;
+}
+int fdatasync(int fd) { return fsync(fd); }
+// FD's mode: the descriptor checked, the mode left (a file's mode is
+// chmod's, by its path; passwd's new /etc/shadow takes the old one's)
+int fchmod(int fd, mode_t mode) {
+    struct stat st;
+    if (fstat(fd, &st) < 0) { errno = EBADF; return -1; }
+    return 0;
+}
 int mknod(char *path, mode_t mode, dev_t dev) { errno = ENOSYS; return -1; }
 int mkfifo(char *path, mode_t mode) { errno = ENOSYS; return -1; }
 int utimes(char *path, struct timeval *tv) { return file_there(path); }
 
-// ---- users: root alone ----
-static struct passwd pw_root;
-static char *pw_home() {
-    char *h;
-    h = getenv("HOME");
-    return h && *h ? h : "/";
+// ---- syslog: a daemon's messages, on its standard error (syslog.h) ----
+static char *log_ident;
+static int log_opt;
+static int log_mask = 0xff;
+void openlog(char *ident, int option, int facility) { log_ident = ident; log_opt = option; }
+void closelog() { log_ident = 0; log_opt = 0; }
+int setlogmask(int mask) {
+    int old;
+    old = log_mask;
+    if (mask) log_mask = mask;
+    return old;
 }
-static void pw_fill(struct passwd *pw, char *home) {
-    pw->pw_name = "root";
-    pw->pw_passwd = "";
-    pw->pw_uid = 0;
-    pw->pw_gid = 0;
-    pw->pw_gecos = "root";
-    pw->pw_dir = home;
-    pw->pw_shell = "/bin/sh";
+void vsyslog(int pri, char *fmt, int *ap) {
+    char buf[600];
+    int n;
+    if (!(log_mask & LOG_MASK(pri & LOG_PRIMASK))) return;
+    n = 0;
+    if (log_ident && (log_opt & LOG_PID)) n = snprintf(buf, 80, "%s[%d]: ", log_ident, getpid());
+    else if (log_ident) n = snprintf(buf, 80, "%s: ", log_ident);
+    if (n < 0) n = 0;
+    if (n > 79) n = 79;
+    vsnprintf(buf + n, sizeof(buf) - n - 1, fmt, ap);
+    n = strlen(buf);
+    if (!n || buf[n - 1] != 10) { buf[n] = 10; ++n; }
+    write(2, buf, n);
 }
-struct passwd *getpwnam(char *name) {
-    if (!name || strcmp(name, "root")) return 0;
-    pw_fill(&pw_root, pw_home());
-    return &pw_root;
-}
-struct passwd *getpwuid(uid_t uid) {
-    if (uid) return 0;
-    pw_fill(&pw_root, pw_home());
-    return &pw_root;
-}
-// ... into the caller's: the home's name in BUF
-static int pw_into(struct passwd *pw, char *buf, size_t n, struct passwd **res) {
-    char *h;
-    int k;
-    h = pw_home();
-    k = strlen(h);
-    if (k + 1 > n) { *res = 0; return ERANGE; }
-    memcpy(buf, h, k + 1);
-    pw_fill(pw, buf);
-    *res = pw;
-    return 0;
-}
-int getpwnam_r(char *name, struct passwd *pw, char *buf, size_t n, struct passwd **res) {
-    if (!name || strcmp(name, "root")) { *res = 0; return 0; }
-    return pw_into(pw, buf, n, res);
-}
-int getpwuid_r(uid_t uid, struct passwd *pw, char *buf, size_t n, struct passwd **res) {
-    if (uid) { *res = 0; return 0; }
-    return pw_into(pw, buf, n, res);
+void syslog(int pri, char *fmt, ...) {
+    va_list ap;
+    va_list walk;
+    va_start(ap, fmt);
+    walk = ap;
+    vsyslog(pri, fmt, walk);
+    va_end(ap);
 }
 
 // ---- groups, limits, times ----

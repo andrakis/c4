@@ -144,6 +144,14 @@ const char *e1000_init(void) {
 
 int e1000_link(void) { return e1000_on && (R32(STATUS) & 2); }
 
+/* every frame on the wire (RCTL.UPE), not the card's MAC's alone: while a
+ * machine is bridged (net.c), its frames are for MACs of its own */
+void e1000_promisc(int on) {
+  if (!e1000_on) return;
+  u32 r = R32(RCTL);
+  R32(RCTL) = on ? r | (1u << 3) : r & ~(1u << 3);
+}
+
 /* a frame out: copied into the next slot (its last send done), 0; -1 the ring full */
 int e1000_send(const u8 *f, u32 len) {
   if (!e1000_on || len < 14 || len > BUF) return -1;

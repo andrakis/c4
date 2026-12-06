@@ -59,7 +59,8 @@
 enum {
     NET_STATUS = 0x580, NET_MAC0 = 0x584, NET_MAC1 = 0x588, NET_IP = 0x58c,
     NET_ADDR = 0x590, NET_LEN = 0x594, NET_CMD = 0x598, NET_RXQ = 0x59c,
-    NCMD_SEND = 1, NCMD_RECV = 2, NCMD_RESOLVE = 3, NCMD_ROUTE = 4,
+    NCMD_SEND = 1, NCMD_RECV = 2, NCMD_RESOLVE = 3, NCMD_ROUTE = 4, NCMD_ACK = 5,
+    NST_RX = 2, NST_CHANGED = 4,
     FRAME = 1536, MTU = 1500, UDP_MAX = 1472, QD = 1480,
     NSOCK = 64, SQ = 8, NARP = 16, LOQ = 24,
     ET_IP = 2048, ET_ARP = 2054,
@@ -927,12 +928,15 @@ static void net_poll() {
 // (with a card, or with TCP sockets open): the card's frames, and TCP's
 // timers each TCP_TICK ms
 void net_tick(int now) {
-    int rx, tm;
+    int st, rx, tm;
     net_ms = now;
-    rx = net_up && *(int *)NET_RXQ > 0;
+    st = net_up ? *(int *)NET_STATUS : 0;
+    rx = st & NST_RX;
     tm = net_tcp && now - tcp_ms >= TCP_TICK;
-    if (!rx && !tm) return;
+    if (!rx && !tm && !(st & NST_CHANGED)) return;
     klock_take(net_lk);
+    // the MAC, address or route changed (vm net): seen first, then taken
+    if (st & NST_CHANGED) { *(int *)NET_CMD = NCMD_ACK; net_conf(0); }
     if (rx) net_poll();
     if (tm) { tcp_ms = now; tcp_timers(now); }
     net_unlock();
@@ -940,32 +944,47 @@ void net_tick(int now) {
 
 static int hexc(int v) { return v < 10 ? '0' + v : 'a' + v - 10; }
 
-void net_init() {
-    char m[24], a[20];
-    int lo, hi, k;
-    net_up = 0;
-    my_mask = (0 - 256) & ALL;
-    if (!(__c4_info() & C4IX_I_NET) || !(*(int *)NET_STATUS & 1)) return;
+// word K of the card's route: {gateway, DNS, prefix bits, MTU}; 0 none,
+// -1 a card with no such command
+static int route_word(int k) {
+    *(int *)NET_LEN = k;
+    *(int *)NET_CMD = NCMD_ROUTE;
+    return *(int *)NET_CMD;
+}
+
+// The card's MAC, address and route: at the start, and again when the card
+// says they have changed (STATUS's 4: vm net put the machine on the LAN, or
+// back inside, or its lease came). The route is the switch's router's
+// (10.4.0.254, /24) inside, the LAN's when bridged (docs/c4pc-network.md).
+// A new address ends the connections the old one had, as a real change of
+// address does; ARP starts again.
+static void net_conf(int boot) {
+    char m[24], a[20], g[20];
+    int lo, hi, k, b, was;
+    was = my_ip;
     lo = *(int *)NET_MAC0;
     hi = *(int *)NET_MAC1;
     mac[0] = lo; mac[1] = lo >> 8; mac[2] = lo >> 16; mac[3] = lo >> 24; mac[4] = hi; mac[5] = hi >> 8;
     my_ip = *(int *)NET_IP & ALL;
-    net_up = 1;
-    // the route: word LEN of {gateway, DNS, prefix bits, MTU}; 0 (or -1: a
-    // card that has no such command) when the switch has no router
-    my_gw = 0; my_dns = 0; my_mtu = 1500;
-    *(int *)NET_LEN = 0;
-    *(int *)NET_CMD = NCMD_ROUTE;
-    k = *(int *)NET_CMD;
-    if (k != 0 - 1 && k) {
+    my_gw = 0; my_dns = 0; my_mtu = 1500; b = 24;
+    k = route_word(0);
+    if (k != 0 - 1) {
         my_gw = k & ALL;
-        *(int *)NET_LEN = 1;
-        *(int *)NET_CMD = NCMD_ROUTE;
-        my_dns = *(int *)NET_CMD & ALL;
-        *(int *)NET_LEN = 3;
-        *(int *)NET_CMD = NCMD_ROUTE;
-        k = *(int *)NET_CMD;
+        my_dns = route_word(1) & ALL;
+        k = route_word(2);
+        if (k >= 8 && k <= 30) b = k;
+        k = route_word(3);
         if (k >= 576 && k <= 1500) my_mtu = k;
+    }
+    my_mask = (ALL << (32 - b)) & ALL;
+    k = 0;
+    while (k < NARP) { arp_ok[k] = 0; arp_plen[k] = 0; arp_ip[k] = 0; ++k; }
+    if (!boot && was && was != my_ip) {
+        k = 0;
+        while (k < NSOCK) {
+            if (s_kind[k] == K_TCP && tcb[k] && tcb[k]->state > T_LISTEN && tcb[k]->state != T_CLOSED) { tcb[k]->err = E_RESET; tcp_closed(k); }
+            ++k;
+        }
     }
     k = 0;
     while (k < 6) {
@@ -974,8 +993,19 @@ void net_init() {
         m[k * 3 + 2] = k < 5 ? ':' : 0;
         ++k;
     }
-    klog("net0: c4net, MAC %s, %s/24 (the hypervisor's switch)\n", m, ip_str(my_ip, a));
-    if (my_gw) klog("net0: gateway and DNS %s (the switch's router)\n", ip_str(my_gw, a));
+    if (!my_ip) klog("net0: c4net, MAC %s, waiting for an address\n", m);
+    else klog("net0: c4net, MAC %s, %s/%d%s\n", m, ip_str(my_ip, a), b, boot ? " (the hypervisor's switch)" : "");
+    // inside, the switch's router (10.4.0.254) is both, as it has always said
+    if (my_gw && my_gw == my_dns && my_gw == 168034558) klog("net0: gateway and DNS %s (the switch's router)\n", ip_str(my_gw, a));
+    else if (my_gw) klog("net0: gateway %s, DNS %s\n", ip_str(my_gw, a), ip_str(my_dns, g));
+}
+
+void net_init() {
+    net_up = 0;
+    my_mask = (0 - 256) & ALL;
+    if (!(__c4_info() & C4IX_I_NET) || !(*(int *)NET_STATUS & 1)) return;
+    net_up = 1;
+    net_conf(1);
 }
 
 // ---- sockets (sys.c's syscalls) ----

@@ -141,6 +141,17 @@ extern void (*net_kick_fn)(int id);
 extern void (*net_uplink_fn)(const u8 *f, u32 len);
 extern unsigned long long net_up_counts[4];
 void net_inject(const u8 *f, u32 len);
+/* the LAN (bridged machines, vm net): the PC's card (pc.c), frames from it
+ * and from the router's outside; a machine's segment, and INFO's lines */
+extern void (*net_card_fn)(const u8 *f, u32 len);
+extern const u8 *net_card_mac;
+extern void (*net_promisc_fn)(int on);
+extern unsigned long long net_lan_counts[3];
+void net_lan_in(const u8 *f, u32 len);
+void net_lan_from_router(const u8 *f, u32 len);
+int net_set_mode(int id, int seg, u32 ip, int bits, u32 gw, u32 dns);
+void net_forget(int id);
+int net_port_info(int id, char *s, int max);
 /* the router (nat.c, docs/c4pc-network.md N4): the machines' way out
  * through the PC's own card, 10.4.0.254 on the switch */
 extern int router_on;
@@ -160,6 +171,7 @@ int e1000_send(const u8 *f, u32 len);
 int e1000_poll(void (*fn)(const u8 *f, u32 len));
 int e1000_waiting(void);
 int e1000_link(void);
+void e1000_promisc(int on);
 extern u8 e1000_mac[6];
 extern const char *e1000_why;
 extern unsigned long long e1000_counts[5];

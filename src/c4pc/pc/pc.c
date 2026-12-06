@@ -346,7 +346,7 @@ static void nic_out(const u8 *f, u32 len) { e1000_send(f, len); }
 static void nic_poll(void) {
   static i64 t;
   if (!router_on) return;
-  e1000_poll(router_outside);
+  e1000_poll(net_lan_in);
   i64 n = plat_now_ms();
   if (n != t) { t = n; router_tick(n); }
 }                     /* the hypervisor's messages on the screen too (its guests shutting down) */
@@ -1032,7 +1032,12 @@ void pc_main(u32 magic, struct mb_info *mb) {
       con_puts("c4pc: net: "); con_puts(how); con_puts("\n");
       hw_str("nic "); hw_str(how); hw_str("\n");
       router_log = con_puts;
-      router_start(e1000_mac, nic_out, nic_ip, nic_bits, nic_gw, nic_dns);
+      /* the card is the LAN's way out (net.c): the router's outside and
+       * the bridged machines (vm net) share it */
+      net_card_mac = e1000_mac;
+      net_card_fn = nic_out;
+      net_promisc_fn = e1000_promisc;
+      router_start(e1000_mac, net_lan_from_router, nic_ip, nic_bits, nic_gw, nic_dns);
       par_poll_fn = nic_poll;
     } else { con_puts("c4pc: no network card of its own: "); con_puts(e1000_why); con_puts("\n"); }
   }

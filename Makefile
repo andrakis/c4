@@ -3599,6 +3599,10 @@ PHONY += test-c4pc-hostnet
 test-c4pc-outside: c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-outside.sh
 PHONY += test-c4pc-outside
+# machines bridged onto the PC's LAN (vm net): two PCs in QEMU on one LAN
+test-c4pc-bridge: c4pc.elf c4pc.iso
+	bash $(C4PC_SRC)/test-c4pc-bridge.sh
+PHONY += test-c4pc-bridge
 
 # C4IX (docs/c4ix-design.md): the c4lc-compiled OS. Each module is
 # preprocessed, compiled to a .c4o object with full optimization, and

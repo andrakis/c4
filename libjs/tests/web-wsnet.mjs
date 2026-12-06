@@ -1,21 +1,22 @@
 // web-wsnet.mjs - the page's network on a relay (net.js RelayPort,
-// docs/c4pc-network.md "libjs, the browser machine"): C4IX's page with no
-// ?net has a card on the relay, the page's server's /relay by default
-// (serve.mjs passes it to a websockproxy). It boots to its desktop, leases
-// an address by DHCP, and on the console's shell (top runs there: Ctrl-C
-// it) pings its gateway and the internet, looks a name up and fetches a
-// page over HTTP. Then ?net=0: no card, loopback alone. Over CDP, in a tab
-// of its own in one of the user's Chromes (cdp.mjs), against a page served
-// from this tree with a relay behind it:
+// docs/c4pc-network.md "libjs on a relay"): C4IX's page with no ?net has a
+// card on the relay, wss://relay.jaithe.dev/ by default. It boots to its
+// desktop, leases an address by DHCP, and on the console's shell (top runs
+// there: Ctrl-C it) pings its gateway and the internet, looks a name up and
+// fetches a page over HTTP. Then ?net=0: no card, loopback alone. Over CDP,
+// in a tab of its own in one of the user's Chromes (cdp.mjs), against a
+// page served from this tree:
 //
-//   docker run -d --restart unless-stopped --privileged -p 127.0.0.1:8086:80 \
-//     --name c4relay benjamincburns/jor1k-relay:latest
 //   node libjs/serve.mjs PORT &
 //   node libjs/tests/web-wsnet.mjs http://127.0.0.1:9224 https://PORT.code.home.stargazer.onl [QUERY]
 //
-// QUERY is added to the page's (&parallel, say). Every boot is ?persist=0,
-// so it leaves nothing in the page's store. The internet's checks need
-// the relay to reach it (WSNET_OFFLINE=1 leaves them out).
+// QUERY is added to the page's: &relay=/relay for the page's own server's
+// (serve.mjs, to the websockproxy on 127.0.0.1:8086:
+//   docker run -d --restart unless-stopped --privileged -p 127.0.0.1:8086:80 \
+//     --name c4relay benjamincburns/jor1k-relay:latest
+// ), &parallel, ... Every boot is ?persist=0, so it leaves nothing in the
+// page's store. The internet's checks need the relay to reach it
+// (WSNET_OFFLINE=1 leaves them out).
 
 import { Browser } from './cdp.mjs';
 

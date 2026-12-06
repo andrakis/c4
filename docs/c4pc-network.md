@@ -936,18 +936,23 @@ none.
 | `?net=relay` | a card on the relay, any system |
 | `?net=0` | no card: loopback alone, as before |
 | `?net=N` | the tabs' hub, machine N (10.4.0.N+1), as before |
-| `?relay=URL` | the relay: ws://, wss://, or a path on the page's own server; Settings' Machine tab has both |
-| `site.js` `relay` | a site's default relay (`pages.sh` writes `$C4_PAGES_RELAY`, by default `wss://relay.jaithe.dev/`) |
+| `?relay=URL` | the relay: ws://, wss://, or `/relay`, the page's own server's; Settings' Machine tab has both |
+| `site.js` `relay` | a site's own default relay, in place of `wss://relay.jaithe.dev/` (`pages.sh` writes `$C4_PAGES_RELAY` when it is set) |
 | `cli.js --net relay:URL` | the same card under Node; what the relay and the lease do goes to stderr |
 
-The default relay is the page's own server's `/relay`. `serve.mjs` passes
-a WebSocket asked for there, byte for byte, to a websockproxy at `--relay
-HOST:PORT` (else `$C4_RELAY`, else 127.0.0.1:8086). So a page served
-anywhere, including `https://PORT.code.home.stargazer.onl` behind its
-sign-in, gets the relay on its own origin. An https page may open only
-`wss://`: `relay.widgetry.org`, jor1k's public relay, answered `ws://`
-but its certificate expired on 2026-12-06, which is why the default is
-local.
+The default relay is c4's own, `wss://relay.jaithe.dev/`: the websockproxy
+below, behind nginx on helios and Cloudflare (orange cloud), which pass
+WebSockets. nginx lets through only c4's pages by their Origin
+(`andrakis.github.io`, `PORT.code.home.stargazer.onl`, localhost) and
+clients that send none (`cli.js`); its site is in the user's nginx
+repository (`helios/sites/relay.jaithe.dev.conf`). An https page may open
+only `wss://`: `relay.widgetry.org`, jor1k's public relay, answered
+`ws://` but its certificate expired on 2026-12-06.
+
+`?relay=/relay` uses the page's own server instead: `serve.mjs` passes a
+WebSocket asked for there, byte for byte, to a websockproxy at `--relay
+HOST:PORT` (else `$C4_RELAY`, else 127.0.0.1:8086), on the page's own
+origin, wherever it is served.
 
 **Running a relay.** websockproxy in docker on helios, localhost only, back
 after a reboot (docker.service is enabled):

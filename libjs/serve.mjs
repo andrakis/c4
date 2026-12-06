@@ -15,8 +15,8 @@
 // A directory asked for with ?ls is its listing, as JSON: [{name, dir,
 // size}]. The Code Explorer (explore.html) finds images and sources so.
 //
-// /relay is the network's relay (libjs/net.js RelayPort), the page's by
-// default: a WebSocket asked for there is passed, as it is, to a jor1k
+// /relay is a network relay (libjs/net.js RelayPort) on the page's own
+// origin (?relay=/relay): a WebSocket asked for there is passed, as it is, to a jor1k
 // relay (websockproxy) at --relay HOST:PORT, else $C4_RELAY, else
 // 127.0.0.1:8086 -- the bytes piped both ways, so the page gets the
 // relay on its own origin (wss:// when it is https) wherever it is served.

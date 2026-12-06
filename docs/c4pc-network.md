@@ -881,6 +881,31 @@ neither). Proved first under QEMU; VirtualBox on Windows needs the host's
 NIC driver to keep tags (Intel's MonitorModeEnabled, Realtek's "Priority
 & VLAN"), a bare-metal PC on a trunk port does not.
 
+## Copying files: FTP (2026-12-06)
+
+Busybox's ftpd (docs/busybox-port.md 10) serves a machine's files. Once,
+in a Terminal of the machine, set root's password:
+
+    /usr/busybox/bin/passwd
+
+then start the server, here for /home, uploads allowed (`-w`):
+
+    /usr/busybox/mmu/bin/tcpsvd -vE 0 21 /usr/busybox/mmu/bin/ftpd -w /home &
+
+(`/usr/busybox/bin/...`, the NOMMU build, on a machine without the MMU.)
+Any FTP client then logs in as root with that password: Windows
+Explorer's `ftp://ADDRESS/`, FileZilla, WinSCP, `curl -T FILE
+ftp://root:PASSWORD@ADDRESS/`, or another machine's `ftpput` and `ftpget`.
+
+- **Bridged machines** (`vm net NAME bridge`) are the ones to serve from:
+  the clients' passive data connections go to ports ftpd picks, which a
+  NAT machine's `vm forward` does not open.
+- The folder is the login's `/` (chroot): nothing above it can be read
+  or written.
+- `ftpd -a root` takes anonymous logins, as root: only on a network you
+  trust.
+- A login hashes the password: SHA-256's about 3 s at VirtualBox's pace.
+
 ## Trying it (the ISO)
 
 *(the ISO's path, md5 and time are in the report; the steps:)*

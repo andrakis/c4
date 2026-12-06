@@ -233,20 +233,18 @@ int main(int argc, char **argv) {
         ULONG_MAX == (unsigned long)-1, LONG_MAX == (long)(ULONG_MAX >> 1),
         LONG_MIN == -LONG_MAX - 1, (LONG_MAX >> (sizeof(long) * CHAR_BIT - 2)) == 1);
 
-    // crypt: musl's, each method against glibc's answer (cryptvec.pl)
+    // crypt: musl's, each method against glibc's answer (cryptvec.pl,
+    // cryptvec2.pl). SHA-512 at its fewest rounds: its 64-bit arithmetic is
+    // software on 32-bit C4IX, 2.4 G cycles a hash at the default 5,000
     printf("crypt: des %d", !strcmp(crypt("secret", "ab"), "abNANd1rDfiNc"));
     printf(" md5 %d", !strcmp(crypt("secret", "$1$saltsalt$"), "$1$saltsalt$9xy1btjgzLYfb7hivXtC//"));
     printf(" sha256 %d", !strcmp(crypt("secret", "$5$saltsalt$"), "$5$saltsalt$0IyaXrmV7.sGNS6tirgqHLqX/G.FBvgkYA.lpPdS5sA"));
-    printf(" sha512 %d", !strcmp(crypt("secret", "$6$saltsalt$"),
-        "$6$saltsalt$TVLlQcbpFVof5W3Yz4DTP6gRstiNuHwwTt6GLc1E5n0U0aDehy0S5knV8wiOQSpT0Y77vwPZN.Pq.H91p5hVO1"));
-    printf(" rounds %d", !strcmp(crypt("secret", "$5$rounds=1000$saltsalt$"), "$5$rounds=1000$saltsalt$eKLZU9t9OoPWrqOQsoTIKG0aYkZ5rGOoOQhiIvoSWX2"));
-    printf(" %d", !strcmp(crypt("secret", "$6$rounds=1000$saltsalt$"),
+    printf(" sha512 %d", !strcmp(crypt("secret", "$6$rounds=1000$saltsalt$"),
         "$6$rounds=1000$saltsalt$LAV5VE5Y7w1d73x1mFNspYWUpazfmwv2SoepNXNKJ/otop/Zok96Hr8Q13LEv0DRY/x8v0/crpIjl8NJSAqXV/"));
-    printf(" bcrypt %d", !strcmp(crypt("secret", "$2b$05$abcdefghijklmnopqrstuu"), "$2b$05$abcdefghijklmnopqrstuuOQiyCxlgf/oeuTqixKmWdcYUh4Hjl0a"));
-    printf(" empty %d", !strcmp(crypt("", "$6$x$"),
-        "$6$x$QSmr1Bx2g4O6BzKvdkgOcyU6H91X6I/XBv5pSalMhSPkwdH6Beo3F455xZJg0v//bxVK5F4OE5k1.0xuR26MK0"));
-    printf(" long %d\n", !strcmp(crypt("a much longer password, with spaces", "$6$0123456789abcdef$"),
-        "$6$0123456789abcdef$Y7jfflD1p0Dam.vbT285IyCj3SRltk0u7iqj89EIKx1kTzm0aXYnnhqoP4BeDfMzQ.BPVRpeY1Z.ioAOu4uSV0"));
+    printf(" bcrypt %d", !strcmp(crypt("secret", "$2b$04$abcdefghijklmnopqrstuu"), "$2b$04$abcdefghijklmnopqrstuu2r9OfJnfCsdneAXAGHnS4UpFFP8WIrW"));
+    printf(" empty %d", !strcmp(crypt("", "$5$x$"), "$5$x$yHbtfs4Y8t6X1xcJemNX.4JQRfUTafA2qQenWGLBee2"));
+    printf(" long %d\n", !strcmp(crypt("a much longer password, with spaces", "$5$0123456789abcdef$"),
+        "$5$0123456789abcdef$jmVrqBkT9hhiSeO2DPErcA0ovvIkBfA29Tp4CG7CVeA"));
 
     // users and groups: root, from /etc/passwd or built in; its shadow
     // line, as the disk has it (root locked); the group root

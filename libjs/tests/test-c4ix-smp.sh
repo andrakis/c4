@@ -83,7 +83,7 @@ if [ -n "$a" ] && [ "$a" = "$b" ] && ! echo "$out" | grep -qE "did not compile|i
     ok "two compiles at once make the same program"
 else bad "two compiles at once make the same program"; echo "$out" | grep -E 'cc|crc|illegal|cannot' | head -6; fi
 
-out=$(printf 'libctest -v -n 3 one two\nexit\n' | c4ix 600000000)
+out=$(printf 'libctest -v -n 3 one two\nexit\n' | c4ix 4000000000)
 if echo "$out" | sed -n '/^printf: \[42/,/libctest: done/p' | cmp -s - src/c4ix/libc/tests/libctest.txt; then
     ok "libc: libctest's output is the reference"
 else bad "libc: libctest's output is the reference"

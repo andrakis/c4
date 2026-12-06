@@ -1202,7 +1202,7 @@ test-c4sc-front: c4sc-host c4sp
 # interpreted any more -- lexer, preprocessor, parser, tree passes, code
 # generator, peephole passes and the .c4r writer are all compiled, and
 # only file:read and file:write are still c4sp's.
-C4SC_BACK_DIFF := c4_jailbreak factorial hello multifun puts reverse \
+C4SC_BACK_DIFF := c4_jailbreak factorial hello puts reverse \
                   test_basic test_continue test_coop_switch test_globals \
                   test_malloc test-order test-ptrs test_static test_switch \
                   tests c4lc_l2 global test_gcscan test-oisc test_printf \
@@ -1220,6 +1220,15 @@ test-c4sc-back: c4sc-host c4sp $(C4RLINK) $(C4M)
 	   done; \
 	 done; [ $$fail = 0 ] || exit 1
 	@echo "  corpus ok: $(words $(C4SC_BACK_DIFF)) programs, plain, -O and both under -g, byte-identical"
+	@# A function defined twice in one unit stops the compiled c4lc too
+	@# (multifun.c is c4cc's test that the later one wins)
+	@for f in multifun:test c4lc_funredef:f; do \
+	   ./c4sc-host -c 16000000 compile $(TESTS)/$${f%%:*}.c .c4sc_back_c.c4r > .c4sc_back_log 2>&1 \
+	     && { echo "test-c4sc-back: $${f%%:*} compiles"; exit 1; }; \
+	   grep -q "redefinition of function $${f#*:}" .c4sc_back_log \
+	     || { echo "test-c4sc-back: $${f%%:*}: no redefinition of function $${f#*:}"; exit 1; }; \
+	 done; rm -f .c4sc_back_log
+	@echo "  redefinition ok: a function defined twice is refused"
 	@fail=0; for m in $(C4IX_MODS); do \
 	   ./c4sp -R -c 33554432 $(SRCS)/c4sp/lisp/c4lc.lisp -O -c -I $(C4IX_SRC) \
 	       $(C4IX_SRC)/$$m.c .c4sc_back_i.c4o >/dev/null 2>&1; \
@@ -1863,7 +1872,7 @@ C4FC_PP_SWEEP = $(patsubst %,src/c4ix/%.c:src/c4ix,$(C4IX_MODS)) \
 # test_malloc, test-oisc and test_printf are absent because c4lc cannot
 # compile them by this route (they have their own paths in test-c4lc),
 # so there would be no oracle.
-C4FC_GEN_SWEEP := hello multifun puts reverse test_basic test_continue \
+C4FC_GEN_SWEEP := hello puts reverse test_basic test_continue \
                   test_coop_switch test_globals test-order test-ptrs \
                   test_static test_switch tests c4lc_l2 global \
                   test_gcscan vararg2 test_vprintf c4_jailbreak \
@@ -2087,6 +2096,9 @@ test-c4fc: c4th c4th.c4r $(C4M) c4sp c4mp c4 c4l.c $(C4RDUMP)
 	done
 	./c4th $(C4FC_ALL) -e ': GO -c S" $(TESTS)/c4lc_redef.c" C4FC ; GO' 2>&1 | grep -aq "c4fc: redefinition of r"
 	./c4th $(C4FC_ALL) -e ': GO -c S" $(TESTS)/c4lc_dynredef.c" C4FC ; GO' 2>&1 | grep -aq "c4fc: redefinition of r"
+	./c4th $(C4FC_ALL) -e ': GO S" $(TESTS)/multifun.c" C4FC ; GO' 2>&1 | grep -aq "c4fc: redefinition of function test"
+	./c4th $(C4FC_ALL) -e ': GO S" $(TESTS)/c4lc_funredef.c" C4FC ; GO' 2>&1 | grep -aq "c4fc: redefinition of function f"
+	./c4th $(C4FC_ALL) -e ': GO 1 OPTIMIZE ! S" $(TESTS)/c4lc_funredef.c" C4FC ; GO' 2>&1 | grep -aq "c4fc: redefinition of function f"
 	./c4th $(C4FC_ALL) -e ': GO S" $(TESTS)/c4fc_dyninit.c" C4FC ; GO' > .c4fc_fc.c4r
 	$(C4M) load-c4r.c -- .c4fc_fc.c4r 2>&1 | grep -q "^dyninit 30 7 9 5 4 12 1 3 8 10 2 11 60 22 7 40$$"
 	@rm -f .c4fc_lc.c4o .c4fc_fc.c4o .c4fc_fc.c4r
@@ -2540,7 +2552,7 @@ test-c4sp-opt: c4sp c4sp.c4r c4m $(C4KE_C4R)
 # The L3 differential battery: raw tests both compilers build, compared
 # byte-for-byte (MASKED = prints runtime addresses, pointers stripped
 # first; PP = variadic, preprocessed so stdarg.h is inlined).
-C4LC_DIFF := c4_jailbreak factorial hello multifun puts reverse \
+C4LC_DIFF := c4_jailbreak factorial hello puts reverse \
              test_basic test_continue test_coop_switch test_globals \
              test_malloc test-order test-ptrs test_static test_switch \
              tests c4lc_l2

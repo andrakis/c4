@@ -12,7 +12,8 @@
 # an initialized definition: common_f.c's tentative one gives way to it,
 # and common_e.c's, set at start-up too, stops the link. In one unit,
 # c4lc_tentative.c's twice-defined globals must each be one symbol, and
-# c4lc_redef.c and c4lc_dynredef.c must not compile.
+# c4lc_redef.c and c4lc_dynredef.c must not compile, nor multifun.c and
+# c4lc_funredef.c, which define a function twice (static in the second).
 # At 64 and 32 bits, plain and -O.
 #
 #   bash src/c4sp/tests/common-link.sh
@@ -76,6 +77,13 @@ for w in "" 32; do
       bad "c4lc_dynredef.c $k compiles"
     fi
     grep -q "redefinition of r" $T/log || bad "c4lc_dynredef.c $k: no redefinition of r: $(cat $T/log)"
+    for f in multifun:test c4lc_funredef:f; do
+      u=${f%%:*}; n=${f#*:}
+      if $lc $o -c src/tests/$u.c $T/r.c4o > $T/log 2>&1; then
+        bad "$u.c $k compiles"
+      fi
+      grep -q "redefinition of function $n" $T/log || bad "$u.c $k: no redefinition of function $n: $(cat $T/log)"
+    done
   done
 done
 

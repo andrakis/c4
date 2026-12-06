@@ -1,6 +1,7 @@
 #!/bin/sh
 # libjs/pages.sh [BRANCH] -- the c4m.js page for GitHub Pages, built here
-# and committed to the site's repository; pushing it is yours (make pages).
+# and committed to the site's repository, its disks to theirs; pushing
+# them is yours (make pages).
 #
 #   PAGES_TREE  the tree it builds in (default ~/git/c4-pages): a clone of
 #               this repository with every game checked out that may be
@@ -12,6 +13,23 @@
 #               libjs/site.sh refuses a site with any of it
 #   PAGES_REPO  the site's repository (default ~/git/andrakis.github.io);
 #               the site is its c4/, https://andrakis.github.io/c4/libjs/web/
+#   PAGES_DISKS the disks' repository (default ~/git/c4-disks), a clone of
+#               andrakis/c4-disks: GitHub Pages takes a site of 1 GB at most,
+#               and the disks are most of it, so they are a Pages site of
+#               their own, https://andrakis.github.io/c4-disks/ -- on the
+#               page's host, so the page reads them as its own (no CORS,
+#               and coi.js isolates it as before). Every directory under
+#               src/c4bb/images and libjs/images goes there, at the same
+#               path, and the site's libjs/web/site.js says where
+#               (SITE.images, SITE.ljimages). The repository is all
+#               pages.sh's: what it had is replaced
+#   PAGES_DISKS_URL  where that site is on the page's host (default
+#               /c4-disks)
+#   PAGES_DISKS_FRESH  1 (the default): the disks' commit has no parent,
+#               and replaces the branch's, so their repository is only ever
+#               one publish deep, not every image each build changed (the
+#               user's choice, 2026-12-05): pushing it is git push --force.
+#               0: an ordinary commit on the last
 #   PAGES_JOBS  make's -j (default 2)
 #
 # BRANCH (default: the one checked out here) is fetched from this
@@ -45,6 +63,11 @@ tree=${PAGES_TREE:-$HOME/git/c4-pages}
 repo=${PAGES_REPO:-$HOME/git/andrakis.github.io}
 [ -d "$repo/.git" ] || die "$repo is not the site's repository (PAGES_REPO)"
 [ -z "$(git -C "$repo" status --porcelain -- c4)" ] || die "$repo/c4 has changes of its own: commit or drop them first"
+disks=${PAGES_DISKS:-$HOME/git/c4-disks}
+durl=${PAGES_DISKS_URL:-/c4-disks}
+durl=${durl%/}
+[ -d "$disks/.git" ] || die "$disks is not the disks' repository (PAGES_DISKS): git clone git@github.com:andrakis/c4-disks.git $disks"
+[ -z "$(git -C "$disks" status --porcelain)" ] || die "$disks has changes of its own: commit or drop them first"
 [ -z "${TYRIAN_ZIP+x}" ] || die "TYRIAN_ZIP is set: Tyrian 2.1's data may not be published (unset it)"
 # the games: every one but sbk
 GAMES="wolf3d doom rott quake duke3d sw blood frotz advent puzzles ace bsdgames pdcurses tyrian"
@@ -95,24 +118,92 @@ QUAKE_AS_ZIP=1 make -s -j"${PAGES_JOBS:-2}" c4bb-images
 
 # the site, in the site's repository
 sh libjs/site.sh "$repo/c4"
-# two disks the page never loads, so the site stays under Pages' 1 GB:
+# two disks the page never loads, so the disks stay under Pages' 1 GB:
 # climb, the node tests', and c4ke-root, whose programs only the Code
 # Explorer lists (libjs/web/explore.js skips a disk that is not there)
 rm -rf "$repo/c4/src/c4bb/images/climb" "$repo/c4/src/c4bb/images/c4ke-root"
+# the disks, in theirs: every directory under the two images directories,
+# at the same path. Their site is served as it is (.nojekyll), so their
+# .c4ix-dir files, sources' .md and _*.h stay. The site's site.js is the
+# tree's, and where the disks are
+grep -q '^export const SITE = ' "$repo/c4/libjs/web/site.js" || die "libjs/web/site.js exports no SITE"
+find "$disks" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+for d in src/c4bb/images libjs/images; do
+    mkdir -p "$disks/$d"
+    for s in "$repo/c4/$d"/*/; do mv "${s%/}" "$disks/$d/"; done
+done
+rmdir "$repo/c4/libjs/images" 2>/dev/null || true
+: > "$disks/.nojekyll"
+# GitHub's secret scanning reads Blood's tile art (*.ART) as text: some
+# of its pixels spell a WeChat App ID by chance (WX6666655F6204A0A4 in
+# SHARE000.ART, as in every repository with Blood's tiles), and each
+# publish would raise the alert again
+mkdir -p "$disks/.github"
+cat > "$disks/.github/secret_scanning.yml" <<EOF
+# libjs/pages.sh: Blood's tile art is pixels, not secrets
+paths-ignore:
+  - "**/*.ART"
+  - "**/*.art"
+EOF
+cat > "$disks/README.md" <<EOF
+# c4-disks
+
+The disks of the c4m.js page, https://andrakis.github.io/c4/libjs/web/,
+from c4 $rev (andrakis/c4, $branch): the directories of its
+src/c4bb/images and libjs/images, at the same paths. The page is a site
+of its own (andrakis.github.io's c4/), and GitHub Pages takes a site of
+1 GB at most, so its disks are here, served on the same host; the page's
+libjs/web/site.js says where. c4's libjs/pages.sh builds both.
+
+The games on the disks are their shareware releases, each under its own
+terms, which are on the disks with it.
+EOF
+cat >> "$repo/c4/libjs/web/site.js" <<EOF
+
+// libjs/pages.sh: this site's disks are a Pages site of their own,
+// andrakis/c4-disks, on this host
+Object.assign(SITE, { images: '$durl/src/c4bb/images', ljimages: '$durl/libjs/images' });
+EOF
+# GitHub Pages refuses a site over 1 GB
+for t in "$repo/c4" "$disks"; do
+    n=$(du -sb --exclude=.git "$t" | cut -f1)
+    [ "$n" -le 1000000000 ] || die "$t is $n bytes: GitHub Pages takes 1 GB at most"
+done
 find "$repo/c4" -name '*.md' -delete
 find "$repo/c4" -mindepth 1 -name '.*' -prune -exec rm -rf {} +
 hidden=$(cd "$repo/c4" && find . -name '_*' ! -name '_*.h' ! -name '_*.H' | head -5 | tr '\n' ' ')
 [ -z "$hidden" ] || die "Jekyll would leave these out of the site (_config.yml's include): $hidden"
 grep -q '_\*\.h' "$repo/_config.yml" || die "$repo/_config.yml does not include _*.h (Rise of the Triad's headers)"
 grep -q '_\*\.H' "$repo/_config.yml" || die "$repo/_config.yml does not include _*.H (Blood's headers)"
+# the disks' commit, then the site's, which names it
+msg() {
+    printf '%s at c4 %s (%s)\n\nBuilt by c4'"'"'s libjs/pages.sh, with the games that may be published:\n%s; Tyrian\nwith the visitor'"'"'s own data (Uploads).\n%s%s' \
+        "$1" "$rev" "$branch" "$GAMES" "$2" "${PAGES_TRAILER:+
+$PAGES_TRAILER
+}"
+}
+cd "$disks"
+git add -A .
+if git diff --cached --quiet; then
+    echo "libjs/pages.sh: the disks are as they were"
+elif [ "${PAGES_DISKS_FRESH:-1}" != 0 ] && git rev-parse -q --verify HEAD >/dev/null; then
+    b=$(git symbolic-ref --short HEAD)
+    git checkout -q --orphan c4-disks-fresh
+    msg "The c4m.js page's disks" '' | git commit -q -F -
+    git branch -q -M "$b"
+    echo "libjs/pages.sh: committed $(git rev-parse --short HEAD) in $disks with no parent, $(du -sh --exclude=.git . | cut -f1); git -C $disks push --force to publish it"
+else
+    msg "The c4m.js page's disks" '' | git commit -q -F -
+    echo "libjs/pages.sh: committed $(git rev-parse --short HEAD) in $disks, $(du -sh --exclude=.git . | cut -f1); git -C $disks push to publish it"
+fi
+drev=$(git rev-parse --short HEAD)
 cd "$repo"
 git add -A c4
 if git diff --cached --quiet -- c4; then
     echo "libjs/pages.sh: the site is as it was; nothing to commit"
     exit 0
 fi
-printf 'c4: the c4m.js page at c4 %s (%s)\n\nBuilt by c4'"'"'s libjs/pages.sh, with the games that may be published:\n%s; Tyrian\nwith the visitor'"'"'s own data (Uploads).\n%s' \
-    "$rev" "$branch" "$GAMES" "${PAGES_TRAILER:+
-$PAGES_TRAILER
-}" | git commit -q -F - -- c4
-echo "libjs/pages.sh: committed $(git rev-parse --short HEAD) in $repo, $(du -sh c4 | cut -f1); git -C $repo push to publish it"
+msg 'c4: the c4m.js page' "
+Its disks: andrakis/c4-disks $drev.
+" | git commit -q -F - -- c4
+echo "libjs/pages.sh: committed $(git rev-parse --short HEAD) in $repo, $(du -sh c4 | cut -f1); git -C $repo push to publish it, after the disks"

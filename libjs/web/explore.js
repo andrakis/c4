@@ -12,8 +12,12 @@
 import { readC4r, analyse, opName, hex, PATCH, SCLASS } from '../c4r.js';
 import { OP } from '../c4m.js';
 import { opDoc } from './opdoc.js';
+import { SITE } from './site.js';
 
 const ROOT = new URL('../../', location.href);
+const IMAGES = 'src/c4bb/images/';
+// its directories (the disks), where the site keeps them (site.js)
+const DISKS = SITE.images ? SITE.images.replace(/\/*$/, '/') : IMAGES;
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const store = {
@@ -29,7 +33,8 @@ const S = {
 // ---------------------------------------------------------------- images
 
 // The repository's images: the server's listing if it gives one
-// (serve.mjs ?ls), else the disks' index.json files.
+// (serve.mjs ?ls), else the disks' index.json files -- and those where the
+// site keeps its disks elsewhere (site.js), with the listing's top.
 async function listDir(path) {
   try {
     const r = await fetch(new URL(path + '?ls', ROOT));
@@ -38,24 +43,24 @@ async function listDir(path) {
   } catch { return null; }
 }
 async function findImages() {
-  const base = 'src/c4bb/images/', out = [];
+  const base = IMAGES, out = [];
   const top = await listDir(base);
   if (top) {
     for (const e of top) {
-      if (e.dir && e.name !== 'build') {
+      if (e.dir && e.name !== 'build' && DISKS === base) {
         const sub = await listDir(base + e.name + '/');
         for (const s of sub || []) if (/\.c4[rol]$/.test(s.name)) out.push({ path: `${base}${e.name}/${s.name}`, size: s.size });
       } else if (/\.c4[rol]$/.test(e.name)) out.push({ path: base + e.name, size: e.size });
     }
-    return out;
+    if (DISKS === base) return out;
   }
   for (const d of ['disk', 'games', 'c4ke-root']) {
     try {
-      const idx = await (await fetch(new URL(`${base}${d}/index.json`, ROOT))).json();
-      for (const [n, size] of idx) if (/\.c4[rol]$/.test(n)) out.push({ path: `${base}${d}/${n}`, size });
+      const idx = await (await fetch(new URL(`${DISKS}${d}/index.json`, ROOT))).json();
+      for (const [n, size] of idx) if (/\.c4[rol]$/.test(n)) out.push({ path: `${DISKS}${d}/${n}`, size });
     } catch { /* not built */ }
   }
-  for (const n of ['hello32.c4r', 'c4ix32.c4r', 'c4dos32.c4r', 'c4ke32.c4r']) out.push({ path: base + n });
+  if (!top) for (const n of ['hello32.c4r', 'c4ix32.c4r', 'c4dos32.c4r', 'c4ke32.c4r']) out.push({ path: base + n });
   return out;
 }
 async function fillImages() {
@@ -68,7 +73,7 @@ async function fillImages() {
     groups.get(dir).push(im);
   }
   sel.innerHTML = '<option value="">choose&hellip;</option>' + [...groups].map(([dir, l]) =>
-    `<optgroup label="${esc(dir.replace('src/c4bb/images/', 'images/'))}">` +
+    `<optgroup label="${esc(dir.startsWith(DISKS) ? 'images/' + dir.slice(DISKS.length) : dir.replace(IMAGES, 'images/'))}">` +
     l.sort((x, y) => x.path.localeCompare(y.path)).map(im =>
       `<option value="${esc(im.path)}">${esc(im.path.slice(dir.length))}${im.size ? ` (${kb(im.size)})` : ''}</option>`).join('') +
     '</optgroup>').join('');

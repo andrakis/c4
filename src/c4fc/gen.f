@@ -290,9 +290,45 @@ VARIABLE BFOK   0 BFOK !
    i BF-LOAD,  oPSH OP,  i BF-LOW i BF-O LSHIFT INVERT oIMM OP2,  oAND OP, ;
 DEFER BF-ASGN ( lhs rhs -- )
 
+\ -O: a value nobody wants that costs nothing to leave out, as c4lc-gen's
+\ g:drop?: a literal, a string, a variable whose qualifiers say nothing
+\ volatile at any level, a function's name, and casts, + - * << >> & | ^,
+\ comparisons, ! ~ unary -, && || ?: and commas over those. Never a call, a
+\ store, ++ or --, a load through a pointer or an index, or a division,
+\ which can trap. So `(void) x;` is no code at all.
+715827882 CONSTANT DROP-VBITS          \ the volatile bit of levels 0..14
+: DROP-OP? ( op -- f ) {: o -- f :}
+   o oADD = o oSUB = OR o oMUL = OR o oSHL = OR o oSHR = OR
+   o oAND = OR o oOR = OR o oXOR = OR o CMPOP? OR ;
+: DROP? ( x -- f ) {: x | k v -- f :}
+   x >TAG TO k
+   k n_num = k n_str = OR k n_fnref = OR IF -1 EXIT THEN
+   k n_var = k n_gvar = OR IF x >sym @ y.q @ DROP-VBITS AND 0= EXIT THEN
+   k n_cast = IF x >expr @ RECURSE EXIT THEN
+   k n_not = k n_bnot = OR k n_neg = OR IF x >opnd @ RECURSE EXIT THEN
+   k n_bin = IF x >op @ DROP-OP? 0= IF 0 EXIT THEN THEN
+   k n_bin = k n_land = OR k n_lor = OR IF
+      x >lhs @ RECURSE 0= IF 0 EXIT THEN  x >rhs @ RECURSE EXIT THEN
+   k n_cond = IF
+      x >cond @ RECURSE 0= IF 0 EXIT THEN  x >body @ RECURSE 0= IF 0 EXIT THEN
+      x >else @ RECURSE EXIT THEN
+   k n_comma = IF
+      x >args @ TO v
+      x >argn @ 0 ?DO I CELLS v + @ RECURSE 0= IF 0 UNLOOP EXIT THEN LOOP
+      -1 EXIT THEN
+   0 ;
+
 \ x, whose value nobody wants (c4lc's g:effect). A store to a bit-field,
-\ then, costs no reading back.
-: EFFECT ( x -- ) {: x -- :}
+\ then, costs no reading back. Under -O, what is left once DROP? is taken
+\ out: a cast's operand, each of a comma's operands, or nothing.
+: EFFECT ( x -- ) {: x | v -- :}
+   OPTIMIZE @ IF
+      x DROP? IF EXIT THEN
+      x >TAG n_cast = IF x >expr @ RECURSE EXIT THEN
+      x >TAG n_comma = IF
+         x >args @ TO v
+         x >argn @ 0 ?DO I CELLS v + @ RECURSE LOOP EXIT THEN
+   THEN
    x >TAG n_preinc =  x >TAG n_predec = OR  x >TAG n_postinc = OR  x >TAG n_postdec = OR
    IF 1 VUNUSED ! THEN
    x >TAG n_asgn = x >TAG n_opasgn = OR IF

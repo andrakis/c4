@@ -326,7 +326,9 @@ cp src/c4ke/include/service.h $DISK/
 # modules compiled by 32-bit c4lc (its own preprocessor), linked by
 # the 32-bit c4rlink; userland links against libc4ix
 C4IX_MODS="boot console va host sl4b task sched vfs sys c4ke loader mmu blk ext2 net init"
-C4IX_USER="hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui b4ke cc dmesg free mount umount df cp mkfs chmod shutdown reboot install ping ifconfig nc netstat httpd hload nslookup threadtest"
+# (vm and detach: the hypervisor's, which the page has too: its "C4PC
+# hypervisor" system, libjs/hv.js; vmd is vm under another name)
+C4IX_USER="hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui b4ke cc dmesg free mount umount df cp mkfs chmod shutdown reboot install ping ifconfig nc netstat httpd hload nslookup threadtest vm detach"
 # userland that also links libarc (gzip and tar): the root archive's unpacker
 C4IX_ARC_USER="tar gunzip crc32 splash persist"
 # c4sp arena, in cells. 8000000 was a guess with no measurement behind
@@ -502,6 +504,9 @@ if [ ! -f $OUT/c4ix32.c4r ] || [ ! -f $PB/c4ix.c4r ] || \
         keep .c4bb_ix_u.c4o user/$u.c4o
         keep $DISK/c4ix-$u.c4r bin/c4ix-$u.c4r
     done
+    # vmd is vm, its argv[0] saying autostart (src/c4ix/user/vm.c)
+    cp $DISK/c4ix-vm.c4r $DISK/c4ix-vmd.c4r
+    keep $DISK/c4ix-vmd.c4r bin/c4ix-vmd.c4r
     for u in $C4IX_ARC_USER; do
         item $u
         # splash runs while the boot unpacks the root archive, before

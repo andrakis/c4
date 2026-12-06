@@ -341,6 +341,8 @@ export class Mmu {
     if (x < 0x400) return (io & IOPM.ROM) !== 0 && kind === FK.READ;
     if (x < 0x480) return (io & IOPM.GUI) !== 0;
     if (x < 0x500) return (io & IOPM.SND) !== 0;
+    // the hypervisor's window (hv.js; c4pc's mmu.c low_ok): vm, Machines
+    if (x >= 0x560 && x < 0x580) return (io & IOPM.DEV) !== 0;
     if (x >= LOCAL_BASE && x < LOCAL_END) return (io & (kind === FK.READ ? IOPM.LOCAL : IOPM.LOCALW)) !== 0;
     return false;
   }

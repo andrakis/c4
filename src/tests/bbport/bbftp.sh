@@ -9,7 +9,8 @@
 # by Perl); passwd sets root's password in /etc/shadow; tcpsvd starts ftpd
 # for each connection, which takes root and that password (libc's
 # getpwnam, getspnam and crypt), and ftpput and ftpget move a file both
-# ways; a wrong password is refused; ftpd -a takes anonymous logins.
+# ways; a wrong password is refused; ftpd's folder is its root (chroot:
+# nothing above it reachable); ftpd -a takes anonymous logins.
 # --fork runs busybox-mmu (the MMU on): tcpsvd forks its children, where
 # busybox re-executes itself.
 #
@@ -49,6 +50,11 @@ crc32 /tmp/ftp/put.txt
 echo BB-BAD
 $BB ftpget -u root -p wrong 127.0.0.1 /tmp/bad.txt put.txt
 echo BB-END
+echo BB-JAIL
+$BB ftpget -u root -p secret 127.0.0.1 /tmp/esc1.txt /etc/shadow
+$BB ftpget -u root -p secret 127.0.0.1 /tmp/esc2.txt ../../etc/shadow
+echo BB-END
+ls /tmp/esc1.txt /tmp/esc2.txt
 kill %1
 wait
 $NAMES/tcpsvd -vE 127.0.0.1 2121 $NAMES/ftpd -a root /tmp/ftp &
@@ -82,6 +88,9 @@ same() { [ -n "$crc" ] && printf '%s\n' "$out" | grep -qx "$crc $1"; }
 check "ftpput as root, its password: the file in ftpd's folder" $(yes_if same /tmp/ftp/put.txt)
 check "ftpget as root: every byte back" $(yes_if same /tmp/got.txt)
 check "a wrong password: 530" $(yes_if eval 'section BB-BAD | grep -q "530"')
+check "ftpd's folder is its root: /etc/shadow, and ../../etc/shadow, not there (550)" \
+    $(yes_if eval '[ $(section BB-JAIL | grep -c "550") -ge 2 ] && ! printf "%s
+" "$out" | grep -q "^/tmp/esc"')
 check "ftpd -a: anonymous gets the file" $(yes_if same /tmp/anon.txt)
 check "tcpsvd said each connection" $(yes_if eval 'printf "%s\n" "$out" | grep -q "^tcpsvd: .*127.0.0.1"')
 if [ $fails = 0 ]; then echo "$TAG: ok"; exit 0; fi

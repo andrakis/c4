@@ -50,4 +50,5 @@ crypt: des 1 md5 1 sha256 1 sha512 1 rounds 1 1 bcrypt 1 empty 1 long 1
 users: root 1 uid 0 shadow * group root 0 nobody 1
 fchdir: 1 0 cwd /tmp file 1 1 setlk 0 getlk 0 1 fsync 0
 loader: &optind + 1 is 1 on
+chroot: 0 cwd /sub in 1 out 1 up / dotdot 1
 libctest: done

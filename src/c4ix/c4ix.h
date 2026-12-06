@@ -204,7 +204,11 @@ enum {
     // the working directory: the directory open as fd args[0] (fchdir:
     // Busybox's ftpd hands a child the directory to list as fd 3). 0, or -1
     SYS_FCHDIR = 275,
-    SYS_TOP = 276          // one past the last: sched_trap's range check
+    // the task's root: the directory args[0] names becomes its "/", which
+    // ".." does not climb above, for it and what it starts (chroot:
+    // Busybox's ftpd jails a login in its folder). Its cwd stays. 0, or -1
+    SYS_CHROOT = 276,
+    SYS_TOP = 277          // one past the last: sched_trap's range check
 };
 // SYS_POLL's events, Linux's numbers; POLL_MAX entries at most
 enum { POLL_IN = 1, POLL_OUT = 4, POLL_ERR = 8, POLL_HUP = 16, POLL_NVAL = 32, POLL_MAX = 64 };
@@ -445,6 +449,8 @@ char        *vfs_fname(int i);                          // C4KE OP_VFS_NAME
 struct vnode *vfs_root();
 struct vnode *vfs_cwd();
 int          vfs_chdir(char *path);
+int          vfs_chroot(char *path);                     // the task's "/" (SYS_CHROOT)
+struct vnode *vfs_troot();                               // the task's "/": its chroot's, or the system's
 int          vfs_isdir(struct vnode *vn);
 // Directory listing, one entry at a time: index-based so userland
 // gets a stable interface without seeing kernel pointers.
@@ -762,6 +768,7 @@ struct task {
     char fdcloexec[FD_MAX];    // 1: this fd is not inherited on spawn (SYS_CLOEXEC); a byte
                                //   each, so 64 fds cost a task 576 bytes, not 1024
     struct vnode *cwd;         // working directory, inherited on spawn
+    struct vnode *root;        // its "/" (chroot), inherited as cwd is; 0: the system's
     int  lockdepth;            // preemption-mask depth, saved across switches
     int  parent;               // task id that spawned this one
     // Cycles (sched.c, "accounting"): what the task ran itself, outside

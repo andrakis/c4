@@ -902,3 +902,11 @@ rotated with SHA-512's (the second). An item for c4lc.
 `src/tests/bbport/bbftp.sh [--fork]` checks it in a booted C4IX:
 cryptpw's hashes against the host's, passwd, ftpput and ftpget as root,
 a wrong password refused (530), and anonymous logins.
+
+**chroot (2026-12-06).** C4IX has it now: a task's root
+(`FDT(t)->root`, inherited as its cwd is), where absolute paths start
+and `..` stops, getcwd counting from it; a jailed task's open finds no
+host file. `SYS_CHROOT` (276), libc's `chroot`. ftpd with a folder takes
+it as the login's `/` (NOMMU ftpd steps out to the system's root to
+re-execute itself for a listing, with the descriptor of `/` it kept, as
+on Linux). bbftp.sh checks that /etc/shadow is out of reach.

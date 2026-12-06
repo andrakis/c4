@@ -518,6 +518,8 @@ int sys_open(char *path, int flags) {
     // than parking one. vfs_readable already answers 1 unconditionally
     // for host files, so nothing parks on this path either way, and a
     // -1/EAGAIN return is what a non-blocking reader already expects.
+    // a task in a jail (chroot) has the VFS beneath its root, no host file
+    if (vfs_troot() != vfs_root()) return -1;
     if ((h = open(path, (flags & 3) | (flags & C4IX_O_NONBLOCK))) < 0) return -1;
     if (!(vn = vn_hostfile(h))) { close(h); return -1; }
     if ((fd = fd_open_vnode(t, vn, flags)) < 0) { close(h); return -1; }
@@ -629,7 +631,8 @@ int sys_getcwd(char *buf, int len) {
 
     vn = vfs_cwd();
     n = 0;
-    while (vn != vfs_root() && n < 16) { chain[n] = vn; ++n; vn = vn->parent; }
+    // from the task's "/" (chroot): a cwd above it counts from the system's
+    while (vn != vfs_root() && vn != vfs_troot() && n < 16) { chain[n] = vn; ++n; vn = vn->parent; }
     if (!n) {
         if (len < 2) return -1;
         buf[0] = '/'; buf[1] = 0;
@@ -721,6 +724,7 @@ static void sys_exec_takeover(struct task *t, struct task *l) {
     }
     t->fdtop = l->fdtop; l->fdtop = 0;
     t->cwd = l->cwd;
+    t->root = l->root;
     TF_CLR(t, TF_THREAD);
     t->vfparent = 0;
     t->img_libs = 0; t->img_nlibs = 0;
@@ -1168,7 +1172,7 @@ static int sys_args_ok(int num, int *args) {
     case SYS_TASKINFO: return uaccess(args[1], TASKINFO_WORDS * sizeof(int), 1);
     case SYS_CPUSTAT:  return uaccess(args[0], sizeof(struct cpustat), 1) &&
                               uaccess(args[1], args[2] * sizeof(struct cpustat_task), 1);
-    case SYS_CHDIR: case SYS_MKDIR: case SYS_UNLINK:
+    case SYS_CHDIR: case SYS_MKDIR: case SYS_UNLINK: case SYS_CHROOT:
                        return ustrlen((char *)args[0]) >= 0;
     case SYS_GETCWD:   return uaccess(args[0], args[1], 1);
     case SYS_READDIR:  return ustrlen((char *)args[0]) >= 0 && uaccess(args[2], VN_NAME_MAX, 1);
@@ -1243,6 +1247,7 @@ int sys_dispatch(int num, int *args) {
     case SYS_CPUSTAT:
         return sched_cpustat((struct cpustat *)args[0], (struct cpustat_task *)args[1], args[2]);
     case SYS_CHDIR:    return sys_chdir((char *)args[0]);
+    case SYS_CHROOT:   return vfs_chroot((char *)args[0]);
     case SYS_MKDIR:    return sys_mkdir((char *)args[0]);
     case SYS_GETCWD:   return sys_getcwd((char *)args[0], args[1]);
     case SYS_READDIR:  return sys_readdir((char *)args[0], args[1], (char *)args[2]);

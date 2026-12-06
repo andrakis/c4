@@ -891,8 +891,8 @@ ftp://root:PASSWORD@ADDRESS/`, or another machine's `ftpput` and `ftpget`.
 - **Bridged machines** (`vm net NAME bridge`) are the ones to serve from:
   the clients' passive data connections go to ports ftpd picks, which a
   NAT machine's `vm forward` does not open.
-- C4IX's `chroot` fails, so ftpd changes to the folder instead: a client
-  logged in can go above it. It is root's machine.
+- The folder is the login's `/` (chroot): nothing above it can be read
+  or written.
 - `ftpd -a root` takes anonymous logins, as root: only on a network you
   trust.
 - A login hashes the password: SHA-256's about 3 s at VirtualBox's pace.

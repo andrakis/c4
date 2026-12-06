@@ -293,6 +293,32 @@ int main(int argc, char **argv) {
     // patch's value, and the loader has to add it
     printf("loader: &optind + 1 is %d on\n", (int)((&optind + 1) - &optind));
 
+    // chroot, last: /tmp/jail the root -- a file in it by its new name,
+    // /tmp beyond reach, ".." stopping at "/", and getcwd from there
+    {
+        char cwd[64];
+        int f;
+        mkdir("/tmp/jail", 0755);
+        mkdir("/tmp/jail/sub", 0755);
+        f = open("/tmp/jail/in.txt", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        write(f, "jailed", 6);
+        close(f);
+        chdir("/tmp/jail/sub");
+        printf("chroot: %d", chroot("/tmp/jail"));
+        getcwd(cwd, 64);
+        printf(" cwd %s", cwd);
+        chdir("/");
+        f = open("/in.txt", O_RDONLY);
+        printf(" in %d", f >= 0);
+        close(f);
+        printf(" out %d", open("/tmp/jail/in.txt", O_RDONLY) < 0);
+        chdir("/sub/../../..");
+        getcwd(cwd, 64);
+        printf(" up %s", cwd);
+        f = open("../../in.txt", O_RDONLY);
+        printf(" dotdot %d\n", f >= 0);
+        close(f);
+    }
     printf("libctest: done\n");
     return 0;
 }

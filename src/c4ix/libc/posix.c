@@ -23,7 +23,7 @@
 #include <netdb.h>
 
 // c4ix.h's numbers
-enum { KS_TASKINFO = 214, KS_KILL = 219, KS_CHMOD = 253, KS_ALARM = 271, KS_READLINK = 272, KS_SYNC = 252, KS_NOCLDWAIT = 274, KS_FCHDIR = 275 };
+enum { KS_TASKINFO = 214, KS_KILL = 219, KS_CHMOD = 253, KS_ALARM = 271, KS_READLINK = 272, KS_SYNC = 252, KS_NOCLDWAIT = 274, KS_FCHDIR = 275, KS_CHROOT = 276 };
 
 int __libc_sigh(int sig, int h);     // opcodes.c: the kernel's handler for SIG
 
@@ -369,7 +369,15 @@ int setegid(int id) { return only_root(id); }
 int setgroups(int n, int *list) { return 0; }
 int initgroups(char *user, int group) { return 0; }
 
-int chroot(char *path) { errno = EPERM; return -1; }
+// PATH the task's "/" (SYS_CHROOT): for it and what it starts. Its working
+// directory stays where it was, as chroot(2) leaves it
+int chroot(char *path) {
+    struct stat st;
+    if (stat(path, &st) < 0) { errno = ENOENT; return -1; }
+    if (!S_ISDIR(st.st_mode)) { errno = ENOTDIR; return -1; }
+    if (__c4ix_sys(KS_CHROOT, (int)path, 0, 0) < 0) { errno = EACCES; return -1; }
+    return 0;
+}
 // the directory open as FD the working one (SYS_FCHDIR)
 int fchdir(int fd) {
     struct stat s;

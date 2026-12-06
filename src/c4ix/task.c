@@ -63,6 +63,7 @@ struct task *task_create(char *name, int entry, int argc, int argv) {
     if ((parent = sched_current())) {
         fd_clone(t, parent);
         t->cwd = parent->cwd;      // children start where the parent is
+        t->root = parent->root;    // and in its jail (chroot)
         t->parent = parent->id;
         // and with its environment, as execve last gave it
         if (parent->env_vec) task_strvec((char **)parent->env_vec, -1, &t->env_vec, &t->env_data);
@@ -88,6 +89,7 @@ struct task *task_vchild(struct task *p) {
     sched_lock();
     fd_clone_all(t, p);
     t->cwd = p->cwd;
+    t->root = p->root;
     t->parent = p->id;
     t->privs = p->privs;
     TF_PUT(t, TF_USER, t->privs == PRIV_USER);
@@ -174,6 +176,7 @@ struct task *task_fork(struct task *p, int bp) {
     sched_lock();
     fd_clone_all(t, p);
     t->cwd = p->cwd;
+    t->root = p->root;
     t->parent = p->id;
     t->cpumask = (p->tflags & TF_PINSOFT) ? 0 : p->cpumask;
     TF_PUT(t, TF_PINNED, t->cpumask);

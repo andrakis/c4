@@ -14,7 +14,30 @@
 # task comes before init.
 #
 # Run from the repo root, after make c4bb-images. `make test-c4ix-smp`
-# runs it at 1, 2 and 4 CPUs and at 2 on threads.
+# runs it at 1, 2 and 4 CPUs and at 2 on threads (test-c4ix-smp.sh all).
+#
+# all: the three simulated runs side by side, as many at once as there
+# are processors to run them (nproc, 3 at most), each one's lines shown
+# when it is done, in the order 1, 2, 4; then the run on threads, alone,
+# since its interleaving is the host's. Each simulated run's machines have
+# their cycle budgets, so what they see does not depend on how fast they
+# go. One after another they took 15 minutes of a gate (2026-12-07)
+if [ "${1:-}" = all ]; then
+    j=$(nproc); [ "$j" -gt 3 ] && j=3
+    d=$(mktemp -d); trap 'rm -rf $d' EXIT
+    st=0
+    for n in 1 2 4; do
+        while [ "$(jobs -rp | wc -l)" -ge "$j" ]; do wait -n; done
+        ( bash "$0" $n > $d/$n.out 2>&1; echo $? > $d/$n.st ) &
+    done
+    wait
+    for n in 1 2 4; do
+        cat $d/$n.out
+        [ "$(cat $d/$n.st 2>/dev/null)" = 0 ] || { st=1; [ -f $d/$n.st ] || echo "test-c4ix-smp($n): ended early FAIL"; }
+    done
+    bash "$0" 2 --parallel || st=1
+    exit $st
+fi
 
 N=${1:-2}
 ENGINE="--cpus $N $2"

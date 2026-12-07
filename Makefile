@@ -1230,9 +1230,9 @@ test-c4sc-back: c4sc-host c4sp $(C4RLINK) $(C4M)
 	 done; rm -f .c4sc_back_log
 	@echo "  redefinition ok: a function defined twice is refused"
 	@fail=0; for m in $(C4IX_MODS); do \
-	   ./c4sp -R -c 33554432 $(SRCS)/c4sp/lisp/c4lc.lisp -O -c -I $(C4IX_SRC) \
+	   ./c4sp -R -c 33554432 $(SRCS)/c4sp/lisp/c4lc.lisp $(C4IX_CFLAGS) -c -I $(C4IX_SRC) \
 	       $(C4IX_SRC)/$$m.c .c4sc_back_i.c4o >/dev/null 2>&1; \
-	   ./c4sc-host -c 33554432 compile -O -c -I $(C4IX_SRC) \
+	   ./c4sc-host -c 33554432 compile $(C4IX_CFLAGS) -c -I $(C4IX_SRC) \
 	       $(C4IX_SRC)/$$m.c .c4sc_back_$$m.c4o >/dev/null 2>&1; \
 	   cmp -s .c4sc_back_i.c4o .c4sc_back_$$m.c4o \
 	     || { echo "test-c4sc-back: $$m.c4o DIFFERS"; fail=1; continue; }; \
@@ -2067,7 +2067,7 @@ test-c4fc: c4th c4th.c4r $(C4M) c4sp c4mp c4 c4l.c $(C4RDUMP)
 	# patches that reference those names carry a symbol id where a
 	# whole-program image would carry -1 or -2.
 	@for m in $(C4IX_MODS); do \
-	   ./c4sp src/c4sp/lisp/c4lc.lisp -O -c -D C4IX_LFS -I $(C4IX_SRC) $(C4IX_SRC)/$$m.c .c4fc_lc.c4o >/dev/null 2>&1 \
+	   ./c4sp src/c4sp/lisp/c4lc.lisp $(C4IX_CFLAGS) -c -I $(C4IX_SRC) $(C4IX_SRC)/$$m.c .c4fc_lc.c4o >/dev/null 2>&1 \
 	     || { echo "test-c4fc: c4lc could not compile $$m"; exit 1; }; \
 	   ./c4th $(C4FC_ALL) -e ": GO 1 OPTIMIZE ! -c C4FC-INIT -P S\" include\" -I S\" .\" -I S\" $(C4IX_SRC)\" -I S\" C4CC=1\" -D S\" __c4__=1\" -D S\" __C4CC__=1\" -D S\" __c4cc__=1\" -D S\" C4IX_LFS=1\" -D S\" $(C4IX_SRC)/$$m.c\" C4FC ; GO" > .c4fc_ix_$$m.c4o 2>&1; \
 	   cmp -s .c4fc_lc.c4o .c4fc_ix_$$m.c4o \
@@ -3619,15 +3619,17 @@ PHONY += test-c4pc-bridge
 # the kernel image is linked by c4rlink.
 C4IX_SRC  := src/c4ix
 C4IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu blk ext2 net init
+# C4IX_LFS: 64-bit file positions, which on the 64-bit word cost nothing
+# (long long is the word: docs/c4ix-lfs.md). Every compile of the kernel
+# that must match c4ix.c4r uses these (test-c4sc-back, test-c4fc).
+C4IX_CFLAGS := -O -D C4IX_LFS
 c4ix.c4r: $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) $(C4IX_SRC)/c4ix.h $(patsubst %,$(C4IX_SRC)/%.c,$(C4IX_MODS))
 	@# No gcc here: c4lc preprocesses the modules itself (L9). Each
 	@# object is byte-identical to the gcc -E path, pinned by test-c4lc.
 	@# The thirteen modules are independent .c -> .c4o compiles, so run
 	@# them in parallel exactly as the c4or1k rules do. c4lc_compile_par
 	@# propagates any module's failure through xargs.
-	@# C4IX_LFS: 64-bit file positions, which on the 64-bit word cost nothing
-	@# (long long is the word: docs/c4ix-lfs.md)
-	$(call c4lc_compile_par,-O -D C4IX_LFS,$(C4IX_MODS),$(C4IX_SRC),.c4ix_)
+	$(call c4lc_compile_par,$(C4IX_CFLAGS),$(C4IX_MODS),$(C4IX_SRC),.c4ix_)
 	$(C4RLINK) $(patsubst %,.c4ix_%.c4o,$(C4IX_MODS)) -o c4ix.c4r
 	@# its own objects only: .c4ix_* is every C4IX rule's prefix, and
 	@# under -j a wildcard here deleted the userland's mid-build

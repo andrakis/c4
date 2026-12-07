@@ -30,7 +30,7 @@ const ok = (what, cond, more = '') => {
 };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 // the shell's prompt again after what a line wrote (C4IX's sh has no ';')
-const DONE = /c4ix:[^\n]*\$ $/;
+const DONE = /c4ix@c4ix:[^\n]*\$ $/;
 
 const b = await Browser.connect(cdp);
 console.log(`web-wsnet: ${b.version}`);

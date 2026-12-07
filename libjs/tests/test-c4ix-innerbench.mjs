@@ -54,7 +54,7 @@ const sh = cmds => {
   return text(n0);
 };
 
-check(until(() => text().includes('c4ix:/$')), 'C4IX boots to its shell, the MMU on');
+check(until(() => text().includes('c4ix@c4ix:/$')), 'C4IX boots to its shell, the MMU on');
 sh('wait 4');                 // the root archive's unpack (one CPU)
 check(/persist: c4ix-root\.tgz: \d+ files, unpacked onto drive 1 and read from there/.test(text()),
   'the root archive is read from drive 1, not unpacked into RAM', text().split('\n').filter(l => /persist/.test(l)).join(' | '));

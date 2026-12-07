@@ -43,7 +43,7 @@ const sh = (cmds, want) => {
   return text(n0);
 };
 
-check(until(() => text().includes('c4ix:/$')), 'C4IX boots to its shell, without the MMU');
+check(until(() => text().includes('c4ix@c4ix:/$')), 'C4IX boots to its shell, without the MMU');
 // the root archive's unpack (task 4) done, so it takes no heap meanwhile
 let t = sh('wait 4\necho @@1@@', /^@@1@@$/m);
 

@@ -210,7 +210,13 @@ enum {
     // ".." does not climb above, for it and what it starts (chroot:
     // Busybox's ftpd jails a login in its folder). Its cwd stays. 0, or -1
     SYS_CHROOT = 276,
-    SYS_TOP = 277          // one past the last: sched_trap's range check
+    // the machine's name (sys.c): args[0] 0 reads it into args[1], args[2]
+    // bytes, and returns its length; 1 sets it to the args[2] bytes at
+    // args[1] (1 to 64 printed characters, no blank); 2 takes
+    // /etc/hostname again, unless a name was set (persist, once the root
+    // archive is unpacked). -1: too long, no room, or no such one
+    SYS_HOSTNAME = 277,
+    SYS_TOP = 278          // one past the last: sched_trap's range check
 };
 // SYS_POLL's events, Linux's numbers; POLL_MAX entries at most
 enum { POLL_IN = 1, POLL_OUT = 4, POLL_ERR = 8, POLL_HUP = 16, POLL_NVAL = 32, POLL_MAX = 64 };
@@ -496,6 +502,7 @@ int   host_detect();
 int   host_info();
 int   task_info();   // host_info() as a task sees it: plus C4I_TRAPH
 int   host_has(int bit);
+void  hostname_boot();   // sys.c: the machine's name, once / is there
 
 // ---- disks (docs/c4ix-ext2.md) ----
 // The block devices: libjs/blk.js and c4pc's, the window at 0x540 (blk.c)

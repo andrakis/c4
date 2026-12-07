@@ -25,7 +25,7 @@ are the plan.
   HV_BASE 0x560-0x57c (C4I_HV in the host's info), user mode's where the
   MMU's IOPM allows the devices. A command is its arguments (A0..A3),
   then CMD; RES answers. VM 0 alone makes, starts, stops and attaches;
-  any machine may ask its id and detach.
+  any machine may ask its id and name (MYNAME) and detach.
 
 | CMD | | |
 |---|---|---|
@@ -33,6 +33,7 @@ are the plan.
 | 4 NEW | its kernel (A0, A1) and boot archive (A2, A3, 0 for none) copied from VM 0's memory: its id | VM 0 |
 | 5 START, 6 STOP (A1: at once), 11 DELETE | | VM 0 |
 | 7 ATTACH, 8 DETACH, 13 ATTACHED | the screen, keyboard and mouse | 8: any |
+| 30 MYNAME | the asker's own name, at A0 in its memory, A1 bytes at most: the name `vm create` gave, `control` for VM 0 | any |
 | 9 STATE, 10 INFO (text into A1, A2 bytes) | | VM 0 |
 | 12 DISK, 14 CDROM | extents (A1 the table, A2 how many, A3 sectors); CDROM with none: VM 0's CD drive | VM 0 |
 | 15 SEND | bytes (A1, A2) typed at a guest's console | VM 0 |
@@ -266,6 +267,15 @@ running 11 s after `vm start`; in the guest by `vm send`: mkfs hd0,
 mount, a file written; attach (Ctrl+Shift+Esc opened the guest's System
 Monitor: 126 MB, the guest's), Ctrl+Alt+Home (VM 0's desktop, whole);
 stop, start again, mount: the file read back from the image.
+
+**Names** (2026-12-07). A C4IX guest takes its machine's name as its
+hostname, so its prompt says which it is: `c4ix@one:/$`, and VM 0's is
+`c4ix@control:/$`. The kernel asks the hypervisor (MYNAME) at boot, so it
+works for a guest booted from the CD's archive or from its own disk, with
+nothing written into either. The guest's own `/etc/hostname` wins, and
+`hostname NEW` renames it while it runs (docs/c4ix-design.md, "The
+hostname"). The switch's names (`ping one`) and a bridged machine's DHCP
+host name stay the machine's, whatever it calls itself.
 
 ## Machines
 

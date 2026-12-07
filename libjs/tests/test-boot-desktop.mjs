@@ -83,7 +83,7 @@ check(until(() => presents > before, 200), 'a resize from the page draws the sce
 // it and gives the prompt back; the desktop, in the background, carries on
 const n0 = out.length;
 vm.pendingSignal = 2;   // Ctrl-C, as keys.js keyDown raises it
-check(until(() => /c4ix:\/\$/.test(Buffer.from(out.slice(n0)).toString('latin1')), 300), 'Ctrl-C at the console stops top and the prompt comes back', Buffer.from(out.slice(n0)).toString('latin1').slice(-400));
+check(until(() => /c4ix@c4ix:\/\$/.test(Buffer.from(out.slice(n0)).toString('latin1')), 300), 'Ctrl-C at the console stops top and the prompt comes back', Buffer.from(out.slice(n0)).toString('latin1').slice(-400));
 const n1 = out.length;
 typeBytes(vm, new TextEncoder().encode('echo still here\n'));
 check(until(() => Buffer.from(out.slice(n1)).toString('latin1').includes('still here\n'), 300), 'and the console shell runs commands', Buffer.from(out.slice(n1)).toString('latin1').slice(-400));

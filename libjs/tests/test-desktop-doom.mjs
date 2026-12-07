@@ -102,13 +102,13 @@ const until = (cond, budget = 400) => { for (let i = 0; i < budget && !halted; i
 const sh = cmd => {
   const c0 = consoleText().length;
   typeBytes(vm, new TextEncoder().encode(cmd + '\n'));
-  until(() => /c4ix:\/\$ ?$/.test(consoleText().slice(c0).trimEnd() + ' '), 3000);
+  until(() => /c4ix@c4ix:\/\$ ?$/.test(consoleText().slice(c0).trimEnd() + ' '), 3000);
 };
 const key = ch => { gui.event({ kind: 'keydown', code: ch === '\n' ? 13 : ch.toUpperCase().charCodeAt(0), char: ch === '\n' ? 10 : ch.charCodeAt(0), mods: 0 }); run(); };
 const type = s => { for (const ch of s) key(ch); };
 const bad = () => /page fault|killed|panic|nothing is at/.test(consoleText());
 
-check(until(() => consoleText().includes('c4ix:/$'), 3000), `C4IX boots in ${MB} MB, MMU on, ${CPUS} CPU${CPUS > 1 ? 's' : ''}${PARALLEL ? ' on threads' : ''}`);
+check(until(() => consoleText().includes('c4ix@c4ix:/$'), 3000), `C4IX boots in ${MB} MB, MMU on, ${CPUS} CPU${CPUS > 1 ? 's' : ''}${PARALLEL ? ' on threads' : ''}`);
 const unpack = (/unpacking c4ix-root\.tgz in the background as task (\d+)/.exec(consoleText()) || [])[1];
 if (unpack) sh(`wait ${unpack}`);
 // no screen saver: headless, an idle machine would reach it
@@ -116,7 +116,7 @@ sh('mkdir /etc');
 sh('echo scheme 0 bg -1 wall 1 saver 0 wait 5 > /etc/desktop.cfg');
 typeBytes(vm, new TextEncoder().encode('desktop\n'));
 check(until(() => consoleText().includes('desktop: running on the display'), 3000), 'the desktop starts', consoleText().slice(-600));
-check(until(() => frame.some(s => /c4ix:\/\$/.test(s)), 1500), 'its Terminal has a prompt', frame.join(' | '));
+check(until(() => frame.some(s => /c4ix@c4ix:\/\$/.test(s)), 1500), 'its Terminal has a prompt', frame.join(' | '));
 type('doom --window -nosound\n');
 check(until(() => rgbFrames >= FRAMES || bad(), 20000) && !bad(),
   `Doom's frames come through the display in its window (${rgbFrames}, the last ${rgbLast ? rgbLast.w + 'x' + rgbLast.h : 'none'})`,

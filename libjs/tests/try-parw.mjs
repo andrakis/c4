@@ -57,7 +57,7 @@ const until = (cond, budget) => {
 };
 let seq = 0;
 const sh = cmds => { const n0 = out.length, mark = `@@${++seq}@@`; typeBytes(vm, new TextEncoder().encode(`${cmds}\necho ${mark}\n`)); until(() => text(n0).includes(mark + '\n'), 5000000); return text(n0); };
-until(() => text().includes('c4ix:/$'), 30000);
+until(() => text().includes('c4ix@c4ix:/$'), 30000);
 const unpack = (/unpacking c4ix-root\.tgz in the background as task (\d+)/.exec(text()) || [])[1] || 7;
 sh(`wait ${unpack}`);
 const N = process.env.N || 50, LIMIT = +(process.env.LIMIT || 600) * 1000;

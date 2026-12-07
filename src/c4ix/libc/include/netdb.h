@@ -54,5 +54,6 @@ struct servent *getservbyport(int port, char *proto);   // PORT in network order
 struct protoent *getprotobyname(char *name);
 struct protoent *getprotobynumber(int proto);
 int gethostname(char *name, size_t len);
+int sethostname(char *name, size_t len);
 
 #endif

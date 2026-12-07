@@ -1155,6 +1155,95 @@ static int sys_futex(struct task *t, int op, int addr, int val) {
     return n;
 }
 
+// ---- the machine's name (SYS_HOSTNAME) ----
+//
+// What sh's prompt and libc's gethostname say. At boot (init, once / is
+// there): /etc/hostname's first word, or else the name the hypervisor
+// gives this machine (vm create's; "control" for VM 0), or else c4ix.
+// `hostname NAME` sets it while the machine runs; /etc/hostname keeps it.
+// A console boot unpacks the root archive behind the shell, so persist
+// asks for the file again once it has (op 2).
+enum { HOSTNAME_MAX = 64 };
+// c4pc's hypervisor and libjs's (docs/c4pc-hypervisor.md): the window at
+// 0x560, whose MYNAME any machine may ask, VM 0 or a guest
+enum { C4IX_I_HV = 0x400000, C4IX_I_HVG = 0x800000,
+       HV_A0 = 0x564, HV_A1 = 0x568, HV_CMD = 0x574, HV_RES = 0x578, HV_MYNAME = 30 };
+static char hostname_now[HOSTNAME_MAX + 1];
+static char hostname_buf[256];
+static int  hostname_set;          // by a task: /etc/hostname no longer wins
+
+static void hostname_put(char *s, int n) {
+    if (n > HOSTNAME_MAX) n = HOSTNAME_MAX;
+    memcpy(hostname_now, s, n);
+    hostname_now[n] = 0;
+}
+// a byte a name may have: a printed one, not a blank
+static int hostname_char(int c) { return c > 32 && c < 127; }
+
+// /etc/hostname's first word, lines starting # skipped: 1 if it had one
+static int hostname_file() {
+    struct vnode *vn;
+    int n, i, k;
+
+    n = 0;
+    sched_lock();
+    if ((vn = vfs_lookup("/etc/hostname")) && vn->type == VN_RAMFILE) n = vfs_pread(vn, hostname_buf, 0, 255);
+    sched_unlock();
+    i = 0;
+    while (i < n && (!hostname_char(hostname_buf[i]) || hostname_buf[i] == '#')) {
+        if (hostname_buf[i] == '#') while (i < n && hostname_buf[i] != 10) ++i;
+        else ++i;
+    }
+    k = 0;
+    while (i + k < n && hostname_char(hostname_buf[i + k])) ++k;
+    if (!k) return 0;
+    hostname_put(hostname_buf + i, k);
+    return 1;
+}
+
+// this machine's name as the hypervisor has it: 1 if there is one (an
+// older hypervisor answers -1)
+static int hostname_hv() {
+    int n;
+    if (!(__c4_info() & (C4IX_I_HV | C4IX_I_HVG))) return 0;
+    *(int *)HV_A0 = (int)hostname_buf;
+    *(int *)HV_A1 = HOSTNAME_MAX + 1;
+    *(int *)HV_CMD = HV_MYNAME;
+    n = *(int *)HV_RES;
+    if (n <= 0 || n > HOSTNAME_MAX) return 0;
+    hostname_put(hostname_buf, n);
+    return 1;
+}
+
+void hostname_boot() {
+    if (!hostname_file() && !hostname_hv()) hostname_put("c4ix", 4);
+}
+
+static int sys_hostname(int op, char *buf, int len) {
+    char *s;
+    int n;
+
+    if (op == 0) {
+        s = hostname_now[0] ? hostname_now : "c4ix";   // --demo: never booted a name
+        n = 0;
+        while (s[n]) ++n;
+        if (len <= n) return -1;
+        memcpy(buf, s, n + 1);
+        return n;
+    }
+    if (op == 1) {
+        if (len < 1 || len > HOSTNAME_MAX) return -1;
+        n = 0;
+        while (n < len) { if (!hostname_char(buf[n])) return -1; ++n; }
+        hostname_put(buf, len);
+        hostname_set = 1;
+        return 0;
+    }
+    if (op != 2) return -1;
+    if (!hostname_set) hostname_file();
+    return 0;
+}
+
 static int sys_args_ok(int num, int *args) {
     int k;
     if (!mmu_on) return 1;
@@ -1175,6 +1264,7 @@ static int sys_args_ok(int num, int *args) {
     case SYS_CHDIR: case SYS_MKDIR: case SYS_UNLINK: case SYS_CHROOT:
                        return ustrlen((char *)args[0]) >= 0;
     case SYS_GETCWD:   return uaccess(args[0], args[1], 1);
+    case SYS_HOSTNAME: return args[0] > 1 || args[2] < 1 || uaccess(args[1], args[2] > HOSTNAME_MAX + 1 ? HOSTNAME_MAX + 1 : args[2], args[0] == 0);
     case SYS_READDIR:  return ustrlen((char *)args[0]) >= 0 && uaccess(args[2], VN_NAME_MAX, 1);
     case SYS_STAT:     return ustrlen((char *)args[0]) >= 0 && uaccess(args[1], (args[2] ? args[2] : 4) * sizeof(int), 1);
     case SYS_FSTAT:    return uaccess(args[1], (args[2] ? args[2] : 4) * sizeof(int), 1);
@@ -1250,6 +1340,7 @@ int sys_dispatch(int num, int *args) {
     case SYS_CHROOT:   return vfs_chroot((char *)args[0]);
     case SYS_MKDIR:    return sys_mkdir((char *)args[0]);
     case SYS_GETCWD:   return sys_getcwd((char *)args[0], args[1]);
+    case SYS_HOSTNAME: return sys_hostname(args[0], (char *)args[1], args[2]);
     case SYS_READDIR:  return sys_readdir((char *)args[0], args[1], (char *)args[2]);
     // Signals are the compat layer's machinery, but they are useful to
     // C4IX's own shell too: `jobs` could list a background task and

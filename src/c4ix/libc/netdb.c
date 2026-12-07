@@ -17,7 +17,7 @@
 #include <netdb.h>
 #include <resolv.h>
 
-enum { KS_SOCKET = 258, KS_BIND = 259, KS_SENDTO = 260, KS_RECVFROM = 261, KS_NETCTL = 262 };
+enum { KS_SOCKET = 258, KS_BIND = 259, KS_SENDTO = 260, KS_RECVFROM = 261, KS_NETCTL = 262, KS_HOSTNAME = 277 };
 enum { KK_UDP = 1, KNI_IP = 7, KNI_DNS = 22, KNI_WORDS = 24 };
 #define LOOPBACK 2130706433
 #define ALL32 0xffffffff
@@ -507,23 +507,18 @@ struct protoent *getprotobynumber(int proto) {
     return 0;
 }
 
-// /etc/hostname's first word; else vmN, for the switch's 10.4.0.N+1; else c4ix
+// The kernel's name (SYS_HOSTNAME): /etc/hostname's, else the hypervisor's
+// for this machine, else c4ix, until sethostname gives another
 int gethostname(char *name, size_t len) {
-    FILE *f;
-    char line[256], buf[64];
-    char *w[2];
-    int v[KNI_WORDS], ip;
-    buf[0] = 0;
-    if ((f = fopen("/etc/hostname", "r"))) {
-        if (words(f, line, 256, w, 1) > 0) { strncpy(buf, w[0], 63); buf[63] = 0; }
-        fclose(f);
-    }
-    if (!buf[0] && __c4ix_sys(KS_NETCTL, 0, (int)v, KNI_WORDS) >= KNI_WORDS) {
-        ip = v[KNI_IP] & ALL32;
-        if (((ip >> 8) & 16777215) == 656384 && (ip & 255) >= 1 && (ip & 255) <= 253) sprintf(buf, "vm%d", (ip & 255) - 1);
-    }
-    if (!buf[0]) strcpy(buf, "c4ix");
+    char buf[68];
+    if (__c4ix_sys(KS_HOSTNAME, 0, (int)buf, 68) < 0) strcpy(buf, "c4ix");
     if (strlen(buf) + 1 > len) { errno = ENAMETOOLONG; return 0 - 1; }
     strcpy(name, buf);
+    return 0;
+}
+
+// 1 to 64 printed characters, no blank; EINVAL for any other
+int sethostname(char *name, size_t len) {
+    if (len < 1 || len > 64 || __c4ix_sys(KS_HOSTNAME, 1, (int)name, (int)len) < 0) { errno = EINVAL; return 0 - 1; }
     return 0;
 }

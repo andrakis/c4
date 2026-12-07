@@ -27,11 +27,11 @@ const check = (ok, what, detail) => {
   console.log(`test-c4ix-c4m: ${what} ${ok ? 'OK' : 'FAILED'}`);
   if (!ok) { fail = 1; if (detail) console.log(detail.slice(-1200)); }
 };
-// the console shell's prompt ends its line ("c4ix:/usr$" and a newline)
-const prompt = from => /(^|\n)c4ix:[^\n]*\$/.test(text(from));
+// the console shell's prompt ends its line ("c4ix@c4ix:/usr$" and a newline)
+const prompt = from => /(^|\n)c4ix@c4ix:[^\n]*\$/.test(text(from));
 const type = (s, from) => typeBytes(vm, new TextEncoder().encode(s + '\n'));
 
-until(() => text().includes('c4ix:/$'), 3000);
+until(() => text().includes('c4ix@c4ix:/$'), 3000);
 for (const c of ['wait 4', 'cd /usr', 'cc -o /tmp/h.c4r /usr/src/c4ix/examples/hello.c']) {
   const n0 = out.length; type(c); until(() => prompt(n0), 20000);
 }

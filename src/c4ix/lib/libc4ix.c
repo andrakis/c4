@@ -85,6 +85,9 @@ void udisplay_give()                  { udisplay(DISP_GIVE, 0); }
 int uchdir(char *path)                { return __c4ix_syscall(SYS_CHDIR, (int)path, 0, 0); }
 int umkdir(char *path)                { return __c4ix_syscall(SYS_MKDIR, (int)path, 0, 0); }
 int ugetcwd(char *buf, int len)       { return __c4ix_syscall(SYS_GETCWD, (int)buf, len, 0); }
+int ugethostname(char *buf, int len)   { return __c4ix_syscall(SYS_HOSTNAME, 0, (int)buf, len); }
+int usethostname(char *name, int len)  { return __c4ix_syscall(SYS_HOSTNAME, 1, (int)name, len); }
+int ureload_hostname()                 { return __c4ix_syscall(SYS_HOSTNAME, 2, 0, 0); }
 int ureaddir(char *path, int i, char *nm) { return __c4ix_syscall(SYS_READDIR, (int)path, i, (int)nm); }
 int ukill(int pid, int sig)           { return __c4ix_syscall(SYS_KILL, pid, sig, 0); }
 int umsleep(int ms)                   { return __c4ix_syscall(SYS_SLEEP, ms, 0, 0); }

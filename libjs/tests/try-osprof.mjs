@@ -161,7 +161,7 @@ async function end(name, s0, units) {
 // ---- boot ----
 let s = begin();
 if (SCEN.includes('boot')) { prof = s && new Map(); upc = new Map(); }
-const booted = until(() => consoleText().includes('desktop: running on the display'), 3000) && until(() => presents > 0 && has(/c4ix:\/\$/), 1500);
+const booted = until(() => consoleText().includes('desktop: running on the display'), 3000) && until(() => presents > 0 && has(/c4ix@c4ix:\/\$/), 1500);
 if (!booted) { log('no desktop'); log(consoleText().slice(-1500)); process.exit(1); }
 if (SCEN.includes('boot')) await end('boot', s); else { prof = null; upc = null; }
 settle(40);
@@ -192,7 +192,7 @@ for (const sc of SCEN) {
     const n0 = presents; s = begin();
     type('cat /usr/src/c4ix/user/desktop/term.c\n');
     const t0 = vm.dev.simMs();
-    until(() => vm.dev.simMs() - t0 > 500 && has(/c4ix:\/\$ *$/) && find(/c4ix:\/\$ *$/).some(t => t.y > 300), 20000);
+    until(() => vm.dev.simMs() - t0 > 500 && has(/c4ix@c4ix:\/\$ *$/) && find(/c4ix@c4ix:\/\$ *$/).some(t => t.y > 300), 20000);
     await end('term', s);
   } else if (sc === 'files') {
     start('Files'); settle(40);

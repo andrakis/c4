@@ -59,7 +59,7 @@
 # At the SHIPPED preemption rate:
 #
 #     make run-c4ix
-#     c4ix:/$ spin 1
+#     c4ix@c4ix:/$ spin 1
 #
 # spin would do its work, print its tick, then hang instead of
 # exiting, while the same program run standalone always completed.

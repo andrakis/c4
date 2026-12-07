@@ -25,7 +25,8 @@ enum {
     SYS_VFORK = 232, SYS_EXECVE = 233, SYS_WAITPID = 234, SYS_LSEEK = 235,
     SYS_FSTAT = 236, SYS_LINK = 237, SYS_FTRUNCATE = 238, SYS_ENVIRON = 239,
     SYS_DISPLAY = 240, SYS_AFFINITY = 242, SYS_NICE = 243, SYS_IOPERM = 244, SYS_MAPFROM = 245, SYS_RELAZY = 246,
-    SYS_FDGIVE = 247, SYS_LSEEK64 = 256, SYS_FORK = 273, SYS_NOCLDWAIT = 274, SYS_FCHDIR = 275, SYS_CHROOT = 276
+    SYS_FDGIVE = 247, SYS_LSEEK64 = 256, SYS_FORK = 273, SYS_NOCLDWAIT = 274, SYS_FCHDIR = 275, SYS_CHROOT = 276,
+    SYS_HOSTNAME = 277
 };
 // libjs's display, taken from the desktop and given back (include/display.h)
 #ifndef __C4IX_DISPLAY_H
@@ -122,6 +123,11 @@ int  uevwait(int ms, int *ring, int pipes);
 int  uchdir(char *path);
 int  umkdir(char *path);
 int  ugetcwd(char *buf, int len);
+// the machine's name (c4ix.h SYS_HOSTNAME): its length read into BUF, or
+// -1; set to LEN bytes of NAME; /etc/hostname taken again (persist)
+int  ugethostname(char *buf, int len);
+int  usethostname(char *name, int len);
+int  ureload_hostname();
 int  ureaddir(char *path, int index, char *name);   // 1 dir, 0 file, -1 end
 int  ukill(int pid, int sig);   // SIGTERM/SIGINT/SIGKILL end a task
 int  umsleep(int ms);            // sleep; other tasks run meanwhile

@@ -47,7 +47,7 @@ async function run(cached, cmds) {
   const vm = createMachine({ arenaMb: 64, drives: [{ files, writable: false, sink: null }], onByte: b => out.push(b) });
   boot(vm, image, ['c4ix32.c4r']);
   const text = (from = 0) => Buffer.from(out.slice(from)).toString('latin1');
-  const prompts = from => text(from).split('c4ix:/$').length - 1;
+  const prompts = from => text(from).split('c4ix@c4ix:/$').length - 1;
   for (let i = 0; i < 3000 && !prompts(0); i++) vm.run(2e6);
   const task = /unpacking \S+ in the background as task (\d+)/.exec(text());
   const res = { ok: prompts(0) > 0 && !!task, files, outs: [], games: [], listings: [] };

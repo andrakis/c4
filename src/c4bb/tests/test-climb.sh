@@ -318,8 +318,8 @@ printf 'reboot 0\n' >&3
 await "BIOS boots drive 1" "bios: drive 1 has c4ix.c4r"      120 || exit 1
 await "C4IX came up"       "c4ix-sh -- 'help' for builtins"  300 || exit 1
 await "C4IX has its tree"  "vfsload: 15/15 entries loaded"    60 || exit 1
-run "and a userland"       'c4ix:/\$' 'ls /bin' "^uhello"    120 || exit 1
-run "clean shutdown"       'c4ix:/\$' 'exit' \
+run "and a userland"       'c4ix@c4ix:/\$' 'ls /bin' "^uhello"    120 || exit 1
+run "clean shutdown"       'c4ix@c4ix:/\$' 'exit' \
     "c4ix: shutdown complete"    120 || exit 1
 
 exec 3>&-

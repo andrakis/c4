@@ -73,14 +73,14 @@ const type = s => { for (const ch of s) key(ch); };
 const start = item => { click(20, SH - TASK_H + 12); until(() => has('Power Off...')); const ok = clickText(item); settle(); return ok; };
 const log = (...a) => console.log(...a);
 
-if (!until(() => consoleText().includes('c4ix:/$'), 2000)) { log('no boot'); process.exit(1); }
+if (!until(() => consoleText().includes('c4ix@c4ix:/$'), 2000)) { log('no boot'); process.exit(1); }
 if (MODE !== 'nowait') { typeBytes(vm, new TextEncoder().encode('wait 4\n')); until(() => consoleText().includes('[4] done (0)'), 3000); }
 if (MODE === 'conspin') { typeBytes(vm, new TextEncoder().encode((process.env.PROG || 'c4ix-spin.c4r 1000') + '\n')); for (let i = 0; i < 20; i++) run(); }
 if (MODE === 'shell' || MODE === 'nowait' || MODE === 'conspin') {
 } else {
   typeBytes(vm, new TextEncoder().encode('desktop\n'));
   until(() => consoleText().includes('desktop: running on the display'));
-  until(() => presents > 0 && has(/c4ix:\/\$/), 800);
+  until(() => presents > 0 && has(/c4ix@c4ix:\/\$/), 800);
   if (MODE !== 'desk1') { start('System Monitor'); start('Text Editor'); start('Calculator'); }
   if (MODE === 'spin') {
     const t = find(/^Terminal - task/).filter(t => t.y < SH - TASK_H)[0]; if (t) click(t.x + 40, t.y + 3); else log('no prompt title');

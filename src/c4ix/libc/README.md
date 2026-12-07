@@ -46,7 +46,7 @@ the same compiler interpreted) and `-I src/c4ix/libc/include`.
 | `posix.c` | what Busybox's network applets asked for (docs/busybox-port.md §5): signals (`sigaction` … `setitimer`, a handler run on the task's stack), termios over the console's raw mode, `execvp`, `getppid`, `readlink`, `realpath`, `mkstemp`, `strftime`, `gmtime_r`; stubs for identities, `chroot`, `symlink`, `mmap`, `setjmp`/`longjmp` (`longjmp` aborts); for the full Busybox: `chmod`, `umask`, `chown`, `mknod` (ENOSYS), `utimes`, root's `getpwnam`/`getpwuid`, `getgroups`, `getrlimit`, `times`, `uname`, `ctime` |
 | `wchar.c` | wide characters in the C locale, a byte each: `mbtowc` and the rest, the `isw*` classes, `wctype`/`iswctype`, `towupper`/`towlower` |
 | `regcomp.c`, `regexec.c`, `tremem.c`, `fnmatch.c` | musl 1.2.5's `regcomp`, `regexec`, `regerror`, `fnmatch`, `glob` (TRE, MIT and BSD), each including its file in `musl/` (its README and COPYRIGHT). They see `size_t` unsigned, as musl does |
-| `netdb.c` | the names: `getaddrinfo`, `getnameinfo`, `gethostbyname`, the services and protocols, `gethostname`; DNS as `c4ix_net.h` asks it |
+| `netdb.c` | the names: `getaddrinfo`, `getnameinfo`, `gethostbyname`, the services and protocols, `gethostname` and `sethostname`; DNS as `c4ix_net.h` asks it |
 | `opcodes.c` | the VM's `MALC`, `FREE`, `MCPY`, `MSET` and `MCMP`, as `__libc_*`. Compiled without `-fno-builtin` |
 | `bare.c` | `sys.h` with no C4IX: the machine's own opcodes, and C4DOS's API when there is one (below). Compiled without `-fno-builtin` |
 | `bareu.c` | the rest of libc4ix such a program needs: the varargs stack, `ualloc`, `uprintf` |

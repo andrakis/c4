@@ -40,7 +40,7 @@ const rowre = smp => new RegExp('^\\s*(\\d+)\\s+(\\d+)\\s+(user|kernel)\\s+(-|-?
 const top = n => {
   const n0 = out.length;
   type(`top -b ${n}\n`);
-  until(() => (text(n0).match(/^top - up /gm) || []).length >= n && /c4ix:\/\$ *$/.test(text(n0)), 3000);
+  until(() => (text(n0).match(/^top - up /gm) || []).length >= n && /c4ix@c4ix:\/\$ *$/.test(text(n0)), 3000);
   if (process.env.SHOW) console.log(text(n0));
   return text(n0).split(/^top - (?=up )/m).slice(1).map(s => {
     const lines = s.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').split('\n');
@@ -53,7 +53,7 @@ const top = n => {
 const sum = sc => sc.rows.reduce((a, r) => a + r.pct, 0) + sc.sys;
 const valid = sc => sc.rows.length >= 3 && sc.sys !== null && [...sc.rows.map(r => r.pct), sc.sys].every(p => p >= 0 && p <= 100);
 
-check(until(() => text().includes('c4ix:/$'), 3000), 'C4IX boots to its shell');
+check(until(() => text().includes('c4ix@c4ix:/$'), 3000), 'C4IX boots to its shell');
 // the root archive's unpack first, which would otherwise be busy too
 type('wait 4\n');
 until(() => text().includes('[4] done'), 3000);
@@ -81,7 +81,7 @@ for (let i = 0; i < 50; i++) vm.run(2e6);
   const n0 = out.length, ms0 = vm.dev.simMs(), s0 = vm.dev.sleepMs;
   const c0 = vm.cycle - vm.skipped;
   type('raycast.c4r 32x12 -d -n 40 -f 50 > /tmp/rc.txt\n');
-  const done = until(() => /c4ix:\/\$/.test(text(n0)), 3000);
+  const done = until(() => /c4ix@c4ix:\/\$/.test(text(n0)), 3000);
   const ms = vm.dev.simMs() - ms0, slept = vm.dev.sleepMs - s0;
   const busy = (vm.cycle - vm.skipped - c0) / (ms * 100000);
   check(done && ms >= 2000, `usleep: raycast -f 50 runs its 40 frames over ${ms} ms`, text(n0));

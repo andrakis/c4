@@ -11,7 +11,7 @@
 #     reboot 0                  floppy OUT, restart
 #                     BIOS boots drive 1 (C4KE -- the kernel C4DOS compiled)
 #     tar x c4ix-src.tar        the sources the medium was carrying
-#     b4ke -f c4ix.b4k <share>  its share of the thirteen modules
+#     b4ke -f c4ix.b4k <share>  its share of the sixteen modules
 #     tar c objs.tar <share>    the objects it compiled...
 #     save 2: objs.tar          ...onto its own blank medium
 #
@@ -24,7 +24,7 @@
 #                     and the four object media in drives 2 to 5
 #                     BIOS boots drive 0 (C4KE)
 #     tar x 2:objs.tar ...      every object, off the medium it came on
-#     b4ke -f c4ix.b4k          thirteen already here, skipped; the link
+#     b4ke -f c4ix.b4k          sixteen already here, skipped; the link
 #     kinstall B:               writes the C4IX medium, from c4ix.lst
 #     reboot 0                  C4KE's medium OUT, restart
 #                     BIOS boots drive 1 (C4IX -- the kernel C4KE compiled)
@@ -38,13 +38,13 @@
 # nothing: on a medium, written by the system that made them (`tar c`,
 # `save`) and read by the one that links them (`tar x 2:objs.tar`). The
 # host packs nothing; it only puts disks in drives. And the link
-# machine's b4ke runs the WHOLE c4ix.b4k, so "13 skipped" is the check
+# machine's b4ke runs the WHOLE c4ix.b4k, so "16 skipped" is the check
 # that every module arrived -- one left out of every share would be
 # compiled there instead, and fail that count.
 #
 # The shares are balanced by measured time (SHARES below). mmu.c is
-# the longest single compile, so it is a share on its own and the
-# floor for the whole test.
+# the longest single compile, so its share is the floor for the whole
+# test.
 #
 # Driven by what comes OUT rather than by a clock: a sleep long enough
 # for b4ke on a slow host is minutes of waiting on a fast one, and one
@@ -69,13 +69,16 @@ cd "$(dirname "$0")/../../.."
 #   mmu 518  vfs 373  sched 347  sys 229  c4ke 172  loader 159
 #   console 157  task 145  sl4b 109  boot 94  init 81  va 54  host 45
 #
+# and blk, ext2 and net, which came later, estimated from their size at
+# the others' seconds a line (2026-12-07): ext2 240  net 220  blk 55.
+#
 # Four at once, each share takes about 1.3 times its sum (mmu and va
-# together took 776 s), and mmu alone sets the floor.
+# together took 776 s). Every module of c4ix.b4k must be in a share.
 SHARES=(
-    "mmu.c4o"                                                # 518
-    "vfs.c4o sys.c4o host.c4o"                               # 647
-    "sched.c4o c4ke.c4o sl4b.c4o"                            # 628
-    "loader.c4o console.c4o task.c4o boot.c4o init.c4o va.c4o"  # 690
+    "mmu.c4o net.c4o"                                        # 738
+    "vfs.c4o sys.c4o c4ke.c4o"                               # 774
+    "sched.c4o ext2.c4o sl4b.c4o va.c4o"                     # 750
+    "loader.c4o console.c4o task.c4o boot.c4o init.c4o host.c4o blk.c4o"  # 736
 )
 
 T=.bbclimb
@@ -304,7 +307,7 @@ done || fail=1
 idle 'c4sh>' 300 || exit 1
 printf 'b4ke -f c4ix.b4k\n' >&3
 await_busy "C4KE linked C4IX" "b4ke: C4IX built" 900 "^b4ke: [0-9]* ran," || exit 1
-want "every module arrived, and only the link ran" "b4ke: 1 ran, 13 skipped, 0 failed"
+want "every module arrived, and only the link ran" "b4ke: 1 ran, 16 skipped, 0 failed"
 run "installed the C4IX medium" 'c4sh>' 'kinstall B:' \
     "kinstall: eject drive 0"    300 || exit 1
 want "kinstall summary" "^kinstall: [0-9]* files, [0-9]* bytes onto drive 1, boot.cfg -> c4ix.c4r"

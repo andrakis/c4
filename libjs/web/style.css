@@ -74,14 +74,15 @@ body {
 .pill.live { color: var(--green); border-color: var(--green); }
 .pill.raw { color: var(--yellow); border-color: var(--yellow); }
 
-#terminal {
+/* (.hv-term, .hv-display: the hypervisor's guests' own, hvhub.js) */
+#terminal, .hv-term {
   flex: 1 1 0; min-height: 0; overflow-y: auto;
   white-space: pre-wrap; word-break: break-all;
   background: var(--screen); color: var(--green);
   padding: 10px; font-size: 14px; line-height: 1; outline: none; cursor: text;
   border-radius: 0 0 6px 6px;
 }
-#terminal:focus { box-shadow: 0 0 0 1px var(--green) inset; }
+#terminal:focus, .hv-term:focus { box-shadow: 0 0 0 1px var(--green) inset; }
 #terminal:empty::before { content: attr(data-placeholder); color: var(--dim); font-style: italic; }
 
 /* The terminal's right-click menu, and the box a paste goes in when the
@@ -121,9 +122,9 @@ body {
   flex: 1 1 0; min-height: 0; min-width: 0; display: flex; align-items: flex-start; justify-content: center;
   background: var(--screen); border-radius: 0 0 6px 6px; padding: 8px; overflow: hidden;
 }
-#display { background: #000; outline: none; cursor: default; flex: none; }
-#display.crisp { image-rendering: pixelated; }
-#display:focus { box-shadow: 0 0 0 1px var(--cyan); }
+#display, .hv-display { background: #000; outline: none; cursor: default; flex: none; }
+#display.crisp, .hv-display.crisp { image-rendering: pixelated; }
+#display:focus, .hv-display:focus { box-shadow: 0 0 0 1px var(--cyan); }
 
 @media (max-width: 900px) {
   #panes { flex-direction: column; overflow-y: auto; }

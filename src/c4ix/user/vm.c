@@ -64,6 +64,9 @@
 //                                      says; `vmd` (or vm autostart) every one
 //                                      whose vm.cfg says "autostart yes"
 //   vm log                             c4pc's log: what it and the guests said
+//   vm pcdisk                          in the browser (libjs's hypervisor): hd0, the
+//                                      PC's disk, mounted at /vm (made the first
+//                                      time), then vmd
 //
 //   vm mkswap NAME MB                  /vm/NAME/swap.img of MB (1 to 2048; 2048
 //                                      is 2 GB less 4 KB), its swap from its
@@ -86,14 +89,21 @@
 // So is its boot archive, which the hypervisor reads from the disk itself
 // (C_BOOTMAP) when it lies on one. vm up on a machine made already and
 // halted makes it again from its files (vm start starts it as it was made).
+//
+// Where the hypervisor is libjs's (the page's "C4PC hypervisor", cli.js --hv:
+// HOST says "images host"), the systems are the host's own, its images and
+// disks, not files in /vm/images: vm create writes kernel host:SYSTEM and boot
+// host:SYSTEM, and vm up names them to the hypervisor (C_HOSTSYS), which
+// starts the guest on them -- nothing is copied out of this machine.
 
 #include "c4ix_user.h"
 
 enum { R_ID = 0x560, R_A0 = 0x564, R_A1 = 0x568, R_A2 = 0x56c, R_A3 = 0x570, R_CMD = 0x574, R_RES = 0x578, R_COUNT = 0x57c };
 enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_ATTACH = 7, C_DETACH = 8,
        C_STATE = 9, C_INFO = 10, C_DELETE = 11, C_DISK = 12, C_ATTACHED = 13, C_CDROM = 14, C_SEND = 15,
-       C_LOG = 17, C_PAUSE = 18, C_RESUME = 19, C_SWAP = 20, C_PLACE = 22,
-       C_FORWARD = 23, C_NETMODE = 24, C_BOOTMAP = 25, C_NETDEF = 26, C_NETDEL = 27, C_NETINFO = 28 };
+       C_LOG = 17, C_PAUSE = 18, C_RESUME = 19, C_SWAP = 20, C_HOST = 21, C_PLACE = 22,
+       C_FORWARD = 23, C_NETMODE = 24, C_BOOTMAP = 25, C_NETDEF = 26, C_NETDEL = 27, C_NETINFO = 28,
+       C_HOSTSYS = 29 };
 enum { NET_NONE = 255 };
 enum { S_RUN = 2, S_PAUSE = 4 };
 enum { DISK_COUNT = 0x188, N_SYS = 4, N_IMG = 5, LOGW = 32768 };
@@ -118,6 +128,9 @@ static char *sys_kernel[N_SYS] = { "c4ix32.c4r", "c4ix32.c4r", "c4ke32.c4r", "c4
 static char *sys_boot[N_SYS] = { "c4ix.tar", "c4ix.tar", "c4ix.tar", "c4dos.tar" };
 static char *sys_args[N_SYS] = { "--desktop --no-top", "", "", "" };
 static int sys_mb[N_SYS] = { 256, 128, 128, 256 };
+// ... and the host's systems they are, where it has its own (host_images)
+static char *sys_hostk[N_SYS] = { "c4ix", "c4ix", "c4ke", "c4dos" };
+static char *sys_hostb[N_SYS] = { "c4ix", "c4ix", "c4ix", "c4dos" };
 // /vm/images' files, and where each is on the C4PC disc
 static char *img_name[N_IMG] = { "c4ix32.c4r", "c4ix.tar", "c4ke32.c4r", "c4dos32.c4r", "c4dos.tar" };
 static char *img_disc[N_IMG] = { "boot/c4ix32.c4r", "boot/disk.tar", "boot/images/c4ke32.c4r", "boot/images/c4dos32.c4r", "boot/images/c4dos.tar" };
@@ -130,6 +143,42 @@ static int hv(int c, int a0, int a1, int a2, int a3) {
     return *(int *)R_RES;
 }
 static int there() { return (__c4_info() & C4I_HV) != 0; }
+// HOST's line KEY (what the hypervisor says of its host): its value, or 0
+static char host_val[64];
+static char *host_line(char *key) {
+    char *p;
+    int n, k;
+    if (!there() || hv(C_HOST, (int)text, sizeof text, 0, 0) < 0) return 0;
+    n = ustrlen(key);
+    p = text;
+    while (*p) {
+        if (!ustrncmp(p, key, n) && (p[n] == ' ' || p[n] == 10 || !p[n])) {
+            p = p + n;
+            while (*p == ' ') ++p;
+            k = 0;
+            while (*p && *p != 10 && k < 63) { host_val[k] = *p; ++k; ++p; }
+            host_val[k] = 0;
+            return host_val;
+        }
+        while (*p && *p != 10) ++p;
+        if (*p) ++p;
+    }
+    return 0;
+}
+// the hypervisor has the systems itself (libjs's: HOST's "images host")
+static int host_imgs = 0 - 1;
+static int host_images() {
+    char *v;
+    if (host_imgs >= 0) return host_imgs;
+    host_imgs = (v = host_line("images")) && !ustrcmp(v, "host") ? 1 : 0;
+    return host_imgs;
+}
+// the most MB a disk image may be here (libjs's: the browser's storage is
+// the PC's disk, HOST's "diskcap"), or 0 for no such limit
+static int disk_cap() {
+    char *v;
+    return (v = host_line("diskcap")) ? uatoi(v) : 0;
+}
 
 static int file_size(char *path) {
     int st[4];
@@ -232,7 +281,8 @@ static void list() {
 
 // An image of MB at PATH, its last SHORT bytes left off: 0, or 1
 static int mkimage(char *path, int mb, int short_) {
-    int fd, k, n, w;
+    int fd, k, n, w, cap;
+    if ((cap = disk_cap()) > 0 && mb > cap) { ufprintf(STDERR, "vm: an image is %d MB at most here (the PC's disk is this browser's storage)\n", cap); return 1; }
     if ((fd = uopen(path, O_WR + O_CREATE + O_TRUNCATE)) < 0) { ufprintf(STDERR, "vm: cannot make %s\n", path); return 1; }
     n = mb * (1048576 / CHUNK);
     k = 0;
@@ -547,7 +597,7 @@ static int net_apply(int id, char *spec) {
 // the machine NAME's vm.cfg made and started: 0, or 1
 static int up(char *name) {
     char kernel[128], boot[128], mb[16], disk[128], cd[128], v[16], *img, *tar, *av[3];
-    int ilen, tlen, id, k, n, sectors, *t, mmu, cpus, *bt, bn, bsec, st;
+    int ilen, tlen, id, k, n, sectors, *t, mmu, cpus, *bt, bn, bsec, st, hostk, hostb;
     upathjoin(path_buf, 256, "/vm", name);
     upathjoin(path_buf, 256, path_buf, "vm.cfg");
     if ((k = uslurp(path_buf, cfg, sizeof cfg - 1)) <= 0) { ufprintf(STDERR, "vm: no %s\n", path_buf); return 1; }
@@ -573,14 +623,19 @@ static int up(char *name) {
     if (!cfg_get("args", args_buf, ARGW)) ustrcpy(args_buf, "--desktop --no-top");
     // a system's file in /vm/images not there yet: copied from the disc now
     if (!ustrncmp(kernel, "/vm/images/", 11) && file_size(kernel) <= 0 && is_image(kernel + 11) && images()) return 1;
-    if (!(img = read_whole(kernel, &ilen))) return 1;
+    // the host's system (kernel host:SYSTEM, boot host:SYSTEM): nothing read here
+    hostk = !ustrncmp(kernel, "host:", 5);
+    hostb = !ustrncmp(boot, "host:", 5);
+    if ((hostk || hostb) && !host_images()) { ufprintf(STDERR, "vm: %s: %s is the host's, and this hypervisor has no systems of its own\n", name, hostk ? kernel : boot); return 1; }
+    img = 0; ilen = 0;
+    if (!hostk && !(img = read_whole(kernel, &ilen))) return 1;
     // its boot archive (C4IX's is 90 MB): where its file lies on a disk, the
     // hypervisor reads it from there itself (C_BOOTMAP, below), synced
     // first; a file on no disk (a CD's) is read here and copied, as every
     // one was before. The copy out of VM 0's memory left a guest made at
     // VM 0's boot an archive with no manifest (2026-12-06)
     tar = 0; tlen = 0; bt = 0; bn = 0;
-    if (ustrcmp(boot, "-")) {
+    if (ustrcmp(boot, "-") && !hostb) {
         ksys(SYS_SYNC, 0, 0, 0);
         map_quiet = 1;
         bt = (tlen = file_size(boot)) > 0 ? extents(boot, &bn, &bsec) : 0;
@@ -590,6 +645,8 @@ static int up(char *name) {
     hv(C_NAME, (int)name, 0, 0, 0);
     hv(C_MB, uatoi(mb), mmu, cpus, 0);
     hv(C_ARGS, (int)args_buf, 0, 0, 0);
+    // a host's kernel needs one (its boot archive host: too, or its own file's)
+    if ((hostk || hostb) && hv(C_HOSTSYS, hostk ? (int)(kernel + 5) : 0, hostb ? (int)(boot + 5) : 0, 0, 0) < 0) { ufprintf(STDERR, "vm: %s: the host has no system %s\n", name, hostk ? kernel : boot); return 1; }
     if ((id = hv(C_NEW, (int)img, ilen, (int)tar, bt ? 0 : tlen)) < 0) { ufprintf(STDERR, "vm: %s was not made (%d: no free slot, or no memory for its files)\n", name, id); return 1; }
     // the hypervisor refuses what is not a tar: synced and mapped again and
     // asked again; then read here and copied, the machine made again with it
@@ -754,11 +811,13 @@ static int create(char *name, int mb, int dmb, char *system, int cpus, int autos
         }
     }
     if (mb <= 0) mb = sys_mb[s];
-    // its system's files, from the disc if they are not here yet
-    upathjoin(from_buf, 256, "/vm/images", sys_kernel[s]);
-    if (file_size(from_buf) <= 0 && images()) return 1;
-    upathjoin(from_buf, 256, "/vm/images", sys_boot[s]);
-    if (file_size(from_buf) <= 0 && images()) return 1;
+    // its system's files, from the disc if they are not here yet (none: the host's)
+    if (!host_images()) {
+        upathjoin(from_buf, 256, "/vm/images", sys_kernel[s]);
+        if (file_size(from_buf) <= 0 && images()) return 1;
+        upathjoin(from_buf, 256, "/vm/images", sys_boot[s]);
+        if (file_size(from_buf) <= 0 && images()) return 1;
+    }
     umkdir("/vm");
     upathjoin(path_buf, 256, "/vm", name);
     umkdir(path_buf);
@@ -769,7 +828,8 @@ static int create(char *name, int mb, int dmb, char *system, int cpus, int autos
     ufprintf(fd, "# %s: %s. vm up %s starts it (docs/c4pc-hypervisor.md)\n", name, sys_label[s], name);
     if (dmb > 0 && s < 2)
         ufprintf(fd, "# install, in it, puts C4IX on hd0; then boot -, args --root hd0p1 --desktop --no-top\n");
-    ufprintf(fd, "system %s\nkernel /vm/images/%s\nboot /vm/images/%s\nmb %d\nmmu yes\n", sys_name[s], sys_kernel[s], sys_boot[s], mb);
+    if (host_images()) ufprintf(fd, "system %s\nkernel host:%s\nboot host:%s\nmb %d\nmmu yes\n", sys_name[s], sys_hostk[s], sys_hostb[s], mb);
+    else ufprintf(fd, "system %s\nkernel /vm/images/%s\nboot /vm/images/%s\nmb %d\nmmu yes\n", sys_name[s], sys_kernel[s], sys_boot[s], mb);
     if (dmb > 0) ufprintf(fd, "disk %s\n", disk);
     if (iso) ufprintf(fd, "cdrom %s\n", iso);
     ufprintf(fd, "args %s\nautostart %s\n", sys_args[s], autostart ? "yes" : "no");
@@ -788,6 +848,25 @@ static int show_log() {
     if (n < 0) { ufprintf(STDERR, "vm: no log (an older c4pc?)\n"); return 1; }
     write(STDOUT, b, n);
     return 0;
+}
+
+// PATH's every byte written 0, where it lies (the browser's PC disk keeps
+// no chunk of zeros, so this gives its storage back): 0, or 1
+static int zero_file(char *path) {
+    int fd, size, done, k, w;
+    if ((size = file_size(path)) <= 0) return 0;
+    k = 0;
+    while (k < CHUNK) { zeros[k] = 0; ++k; }      // copy_file uses it as its buffer
+    if ((fd = uopen(path, O_WR)) < 0) return 1;
+    done = 0;
+    while (done < size) {
+        w = size - done > CHUNK ? CHUNK : size - done;
+        if (write(fd, zeros, w) != w) break;
+        done = done + w;
+    }
+    uclose(fd);
+    ksys(SYS_SYNC, 0, 0, 0);
+    return done < size;
 }
 
 // NAME gone: out of the hypervisor if it was made (not while it runs or is
@@ -819,10 +898,12 @@ static int delete(char *name, int yes) {
         if (ustrncmp(ans, "yes", 3)) { uprintf("vm: %s kept\n", name); return 1; }
     }
     if (id > 0 && hv(C_DELETE, id, 0, 0, 0) < 0) { ufprintf(STDERR, "vm: %s could not be taken out of the hypervisor\n", name); return 1; }
-    // its files (flat: vm create makes no directories in it), then it
+    // its files (flat: vm create makes no directories in it), then it; in
+    // the browser each zeroed first, so its storage is given back
     n = 0;
     while (ureaddir(dir, 0, file) >= 0 && n < 1000) {
         upathjoin(path_buf, 256, dir, file);
+        if (host_images()) zero_file(path_buf);
         if (uunlink(path_buf) < 0) { ufprintf(STDERR, "vm: %s could not be removed\n", path_buf); return 1; }
         ++n;
     }
@@ -830,6 +911,26 @@ static int delete(char *name, int yes) {
     ksys(SYS_SYNC, 0, 0, 0);
     uprintf("vm: %s deleted (%d files)\n", name, n);
     return 0;
+}
+
+// the PC's disk, in the browser (libjs's hypervisor: pcdisk.js), as an
+// installed C4PC disc has it: hd0's ext2 at /vm, made the first time (the
+// disk is empty), then the machines that say autostart started (vmd).
+// VM 0's argv runs it (-e 'vm pcdisk'): 0, or 1
+static int pcdisk() {
+    char *av[6];
+    int k;
+    umkdir("/vm");
+    av[0] = "mount"; av[1] = "hd0"; av[2] = "/vm"; av[3] = 0;
+    if ((k = spawn("/bin/mount", 3, av)) < 0 || uwait(k) != 0) {
+        uprintf("vm: the PC's disk has no filesystem yet: mkfs hd0\n");
+        av[0] = "mkfs"; av[1] = "-L"; av[2] = "c4pc"; av[3] = "hd0"; av[4] = 0;
+        if ((k = spawn("/bin/mkfs", 4, av)) < 0 || uwait(k) != 0) { ufprintf(STDERR, "vm: mkfs hd0 failed: no PC disk here?\n"); return 1; }
+        av[0] = "mount"; av[1] = "hd0"; av[2] = "/vm"; av[3] = 0;
+        if ((k = spawn("/bin/mount", 3, av)) < 0 || uwait(k) != 0) { ufprintf(STDERR, "vm: mount hd0 /vm failed\n"); return 1; }
+    }
+    uprintf("vm: /vm is the PC's disk (hd0)\n");
+    return there() ? autostart() : 0;
 }
 
 // /vm/NAME/swap.img of MB, and vm.cfg's swap line set to it: 0, or 1
@@ -1079,6 +1180,7 @@ int main(int argc, char **argv) {
     int ilen, tlen, id, k, n, sectors, *t;
     if (__c4_info() & C4I_MMU) uioperm(UIOPERM_DEV);
     if (argc > 1 && !ustrcmp(argv[1], "mkdisk")) return argc == 4 ? mkdisk(argv[2], uatoi(argv[3])) : usage();
+    if (argc == 2 && !ustrcmp(argv[1], "pcdisk")) return pcdisk();
     // vmd: vm autostart, at the control machine's boot (GRUB's hypervisor entry: -e vmd)
     k = ustrlen(argv[0]);
     if (k >= 3 && !ustrcmp(argv[0] + k - 3, "vmd")) return there() ? autostart() : 0;

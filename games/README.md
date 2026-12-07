@@ -59,9 +59,12 @@ Its repository's branch `c4` carries, beside the game:
   `NAME.c4r` its block puts there (Wolfenstein 3D has two, `wolf3d` and
   the registered `wolf3d6`). So `wolf3d` runs from any directory.
   A `#@app CATEGORY|NAME|COMMAND` line in it puts a game in the desktop's
-  Go menu: `#@app Games|Doom|doom`, or `#@app Games/BSD Games|Robots|robots`
+  Go menu: `#@app Games|Super Blit Kart|sbk`, or `#@app Games/BSD Games|Robots|robots`
   for a menu of its own within Games. A game can have as many as it has
-  things to start. vfs-games.py gathers them into `/etc/desktop.apps`
+  things to start. A game that plays the person's own files too (the
+  page's Uploads, `/home`) has a folder of its own, its shareware and
+  theirs in it: `#@app Games/Doom|Shareware|doom`, `#@app Games/Doom|Your
+  files: Doom II|doom -home -iwad doom2.wad`. vfs-games.py gathers them into `/etc/desktop.apps`
   (docs/c4ix-desktop.md, part twenty-three). The command runs in a new
   Terminal. A fourth field of words, FLAGS, can say otherwise: `window`
   starts the program in a window that is only its canvas, with no shell,
@@ -72,8 +75,8 @@ Its repository's branch `c4` carries, beside the game:
   (docs/c4ix-desktop.md, part twenty-four).
   `#@app-if PATH LINE` is such a line only where the disk has PATH: Tyrian,
   whose data may not be passed on, is in the menu where its data was there
-  to put on the disk (`#@app-if tyrian/tyrian1.lvl Games|Tyrian|tyrian`),
-  and Tyrian (your files), `tyrian --home`, wherever the game is.
+  to put on the disk (`#@app-if tyrian/tyrian1.lvl Games/Tyrian|Tyrian 2.1|tyrian`),
+  and its Your files, `tyrian --home`, wherever the game is.
 
   The menu has Cards and Puzzles in windows of their own; Blood, Doom, Duke Nukem 3D,
   Quake, Rise of the Triad, Shadow Warrior, Super Blit Kart, Tyrian and Wolfenstein 3D, which take

@@ -34,6 +34,7 @@
 export const FOLDERS = [
   ['', '/home'],
   ['wolf3d', '/home/wolf3d', 'Wolfenstein 3D: wolf3d6 plays the registered *.WL6 files'],
+  ['blood', '/home/blood', 'Blood: bloodreg plays the registered 1.11: BLOOD.RFF, GUI.RFF, SOUNDS.RFF, TILES*.ART and the rest'],
   ['duke3d', '/home/duke3d', 'Duke Nukem 3D: duke3d -home plays DUKE3D.GRP'],
   ['sw', '/home/sw', 'Shadow Warrior: sw -home plays SW.GRP'],
   ['quake', '/home/quake', 'Quake: quake -home plays pak0.pak and pak1.pak'],
@@ -48,8 +49,14 @@ export const FOLDERS = [
 // are under C4DOS (`dos`), and where to start it on each system: C4IX's
 // Go > Games and a Terminal, C4DOS's grin (Program Manager's Full Games
 // group, progman.c) and its prompt, and the page's own system for the
-// bare machine. Names are as uploadName makes them, lower case.
+// bare machine; a game that is not on C4DOS or the bare machine has no
+// `dos`, `c4dos` or `bare`. Names are as uploadName makes them, lower case.
 export const NEEDS = [
+  // bloodreg, Blood 1.11's registered game, on C4IX alone (games/blood)
+  { folder: 'blood', game: 'Blood (registered 1.11)',
+    all: ['blood.rff', 'gui.rff', 'sounds.rff', 'blood.ini', 'surface.dat', 'tables.dat', 'voxel.dat',
+          'tiles000.art', 'tiles001.art', 'tiles002.art', 'tiles003.art', 'tiles004.art', 'tiles005.art', 'tiles006.art', 'tiles007.art', 'tiles008.art', 'tiles009.art', 'tiles010.art', 'tiles011.art', 'tiles012.art', 'tiles013.art', 'tiles014.art', 'tiles015.art'],
+    c4ix: 'bloodreg' },
   { folder: 'wolf3d', game: 'Wolfenstein 3D (registered)',
     all: ['audiohed.wl6', 'audiot.wl6', 'gamemaps.wl6', 'maphead.wl6', 'vgadict.wl6', 'vgagraph.wl6', 'vgahead.wl6', 'vswap.wl6'],
     c4ix: 'wolf3d6', dos: 'B:\\WOLF3D', c4dos: 'Full Games > Wolfenstein 3D, or \\GAMES\\WOLF3D\\WOLF3D6', bare: 'wolf3d6' },
@@ -342,7 +349,7 @@ export function uploadsReadme(drive = 'B') {
   L.push('');
   wrap(`Under C4DOS the files are then on ${where} in the game's folder: ${d}\\DUKE3D\\DUKE3D.GRP. They are kept in the browser, not on the disk, and Forget in the Uploads dialog takes them away. While a file is uploaded, it hides a file of the same name on ${d}.`);
   L.push('', 'WHAT EACH GAME NEEDS', '');
-  for (const n of NEEDS) {
+  for (const n of NEEDS.filter(n => n.dos)) {
     L.push(n.game);
     // a game whose zip the Uploads take apart: the zip, and where it is
     if (n.zip) {

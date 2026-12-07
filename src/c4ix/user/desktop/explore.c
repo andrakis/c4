@@ -388,12 +388,40 @@ static char *xp_helper(struct xmod *m, int i) {
     return 0;
 }
 
+// A map's path with its ./ and dir/.. folded, into OUT (128 bytes): the
+// compiler writes the path it was given, ./games/blood/source/blood/db.h
+// or src/c4ix/include/../lib/archive.c. A .. with nothing to fold stays.
+static void xp_norm(char *in, char *out) {
+    char buf[128], *seg[32], *s, *w;
+    int n, k;
+    ui_ncpy(buf, in, 128);
+    out[0] = 0;
+    s = buf;
+    if (*s == '/') { ui_cpy(out, "/"); ++s; }
+    n = 0;
+    while (*s) {
+        w = s;
+        while (*s && *s != '/') ++s;
+        if (*s) { *s = 0; ++s; }
+        if (!w[0] || ui_eq(w, ".")) continue;
+        if (ui_eq(w, "..") && n > 0 && !ui_eq(seg[n - 1], "..")) { --n; continue; }
+        if (n < 32) { seg[n] = w; ++n; }
+    }
+    k = 0;
+    while (k < n) {
+        if (k) ui_ncat(out, "/", 128);
+        ui_ncat(out, seg[k], 128);
+        ++k;
+    }
+}
+
 // Where module M's map file I is on this disk, into OUT: the file edited;
-// the map's path as it is, or under /usr; or beside the module; the
-// compiler's helpers, in its parser's source. 0 if nowhere.
+// the map's path as it is (./ and .. folded), or under /usr; or beside the
+// module; the compiler's helpers, in its parser's source. 0 if nowhere.
 static int xp_where(struct xp *x, struct xmod *m, int i, char *out) {
-    char *p, dir[128];
-    p = m->fpath[i];
+    char *p, dir[128], np[128];
+    xp_norm(m->fpath[i], np);
+    p = np;
     if (xp_helper(m, i)) { ui_cpy(out, "/usr/src/c4sp/lisp/c4lc-parse.lisp"); return xp_isfile(out); }
     if (xm_own(m, i)) return 0;
     if (m == x->mods[0] && i == x->here) { ui_ncpy(out, x->path, 128); return 1; }

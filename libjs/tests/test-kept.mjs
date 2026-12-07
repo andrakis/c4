@@ -119,10 +119,12 @@ check(uploadParts('doom/doom2.wad').join('|') === 'doom|doom2.wad' && uploadPart
 // A:\GAMES\README.TXT, from NEEDS: each game's files, where, and how to start it
 {
   const r = uploadsReadme('B'), a = uploadsReadme('A');
-  // (a game whose zip the Uploads take apart: the zip, and where to get it)
-  check(NEEDS.every(n => (n.zip ? [n.zip] : [...(n.all || []), ...(n.any || [])]).every(f => r.includes(f.toUpperCase())) &&
+  // (a game whose zip the Uploads take apart: the zip, and where to get it;
+  // a game C4DOS has not, Blood's bloodreg, is not grin's to start)
+  check(NEEDS.filter(n => n.dos).every(n => (n.zip ? [n.zip] : [...(n.all || []), ...(n.any || [])]).every(f => r.includes(f.toUpperCase())) &&
                          (!n.url || r.includes(n.url)) && r.includes(n.game) && r.includes('B:' + n.dos.slice(2))),
     "README.TXT names every game's files (Tyrian's zip, and where it is), its folder on B: and how to start it", r);
+  check(NEEDS.filter(n => !n.dos).every(n => !r.includes(n.game)), "and no game C4DOS has not (Blood's registered game)", r);
   check(r.includes('Click Uploads') && r.split('\r\n').every(l => l.length <= 70) && /\r\n$/.test(r),
     "... says how to upload them, in lines Notepad's window holds, with DOS's line ends");
   check(a.includes('A:\\DUKE3D') && !a.includes('B:\\'), "... and the Build Ladder's says A:, where its C4DOS has them");

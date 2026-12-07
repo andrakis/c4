@@ -85,6 +85,9 @@ export const C4I_C4MJS = 0x8, C4I_GUI = 0x4000, C4I_SND = 0x8000;
 export const C4I_BLK = 0x200000;
 // A network card is fitted (net.js, docs/c4pc-network.md): the window at 0x580
 export const C4I_NET = 0x1000000;
+// The world's clock and random numbers are there (world.js, docs/c4ix-tls.md):
+// the window at 0x5a0
+export const C4I_WORLD = 0x2000000;
 // c4mp's: the processor opcodes and the CPU-local window are there. The
 // count is __c4_cpu_count()'s to say. (c4m.c gives 0x100 to its memory
 // protection guard too, which libjs never runs.)
@@ -507,6 +510,7 @@ export class Machine {
            (this.accel !== null ? C4I_ACCEL : 0) |
            (this.bus && this.bus.blk ? C4I_BLK : 0) |
            (this.bus && this.bus.net ? C4I_NET : 0) |
+           (this.bus && this.bus.world ? C4I_WORLD : 0) |
            (this.bus && this.bus.hv ? this.bus.hv.infoBits : 0) |
            (this.trapHandler ? C4I_TRAPH : 0);
   }

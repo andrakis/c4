@@ -39,6 +39,8 @@ const KEYSEQ = {
   Tab: '\t', Escape: '\x1b', Enter: '\r', Backspace: '\x7f',
 };
 const enc = new TextEncoder();
+// what Linux says as it powers off (busybox poweroff, then the kernel)
+const POWEROFF = /Requesting system (poweroff|halt)|reboot: (Power down|System halted)/;
 
 // a keydown in the terminal: the bytes it sends, or null
 export function keyBytes(e) {
@@ -107,10 +109,15 @@ export class Or1kMachine {
     this.worker = w;
     this.fsReady = false;
     this.halted = false;
+    this.stopping = false; this.haltText = '';
     this.t0 = Date.now();
+    this.instTotal = 0;
+    this.nc = [0, 0, 0, 0, 0];      // the card's frames and bytes in and out, drops (net.js counts())
+    this.netIp = 0;
     w.onmessage = e => this.receive(e.data);
     w.onerror = e => this.emit('error', { message: `or1k: ${e.message || 'the worker failed'}` });
-    if (this.opts.net && this.opts.net.relay) this.openNet(this.opts.net.relay);
+    if (this.opts.hv) await this.hvSlot(this.opts.hv);
+    if (this.opts.net && (this.opts.net.relay || this.opts.net.channel)) await this.openNet(this.opts.net);
     this.timers.push(setInterval(() => this.send('GetIPS', 0), 1000));
     const fps = this.opts.fps || 20;
     this.timers.push(setInterval(() => {
@@ -136,26 +143,36 @@ export class Or1kMachine {
       case 'tty0': {
         const b = Uint8Array.from(d);
         if (this.term) for (const c of b) this.term.PutChar(c);
+        if (this.hv) for (const c of b) this.hv.conByte(c);
         this.emit('out', b);
+        if (this.stopping) this.watchHalt(b);
         break;
       }
       case 'tty1': this.emit('out1', Uint8Array.from(d)); break;
       case 'GetIPS': {
         this.ips = d;
+        this.instTotal += d;
         this.status = { state: this.paused ? 'paused' : 'running', or1k: true, ips: d, cpuIps: [d], simMs: Date.now() - this.t0, mb: this.mb };
         this.emit('status', this.status);
+        if (this.hv) this.hvPublish();
         break;
       }
       case 'GetFB': this.drawFB(d); break;
-      case 'ethmac': if (this.net) this.net.send(new Uint8Array(d)); this.netOut++; break;
+      case 'ethmac': {
+        const f = new Uint8Array(d);
+        if (this.net) { this.net.send(f); this.nc[1]++; this.nc[3] += f.length; }
+        break;
+      }
       case 'tar': this.emit('download', { name: this.tarName || 'home.tar', bytes: new Uint8Array(d) }); break;
       // jor1k's own log: in the console's verbose level (an error's last lines say why it stopped)
       case 'Debug': this.lastDebug = String(d); (this.opts.debug ? console.log : console.debug)('or1k:', d); break;
+      // (Linux's power-off ends in an Abort too: jor1k's CPU stops on it --
+      // a halt asked for, status 0)
       case 'Abort':
         if (!this.halted) {
-          this.halted = true;
-          console.error('or1k: the machine stopped:', this.lastDebug || '');
-          this.emit('exit', { status: -1, cycles: 0, or1k: true, why: this.lastDebug || '' });
+          const off = this.stopping && POWEROFF.test(this.haltText);
+          if (!off) console.error('or1k: the machine stopped:', this.lastDebug || '');
+          this.haltNow(off ? 0 : -1);
         }
         break;
     }
@@ -166,8 +183,19 @@ export class Or1kMachine {
   async fsLoaded() {
     if (this.fsReady) return;
     this.fsReady = true;
-    const net = this.net ? 1 : 0;
-    this.mergeText('etc/emulator_info', `network:${net}\ncolumns:${TERM_COLS}\nrows:${TERM_ROWS}\n`);
+    const n = this.opts.net || {};
+    this.mergeText('etc/emulator_info', `network:${n.relay || n.channel ? 1 : 0}\ncolumns:${TERM_COLS}\nrows:${TERM_ROWS}\n`);
+    // on the hypervisor's switch (NAT): the address hvnet.js gives machine
+    // ID, 10.4.0.ID+1, its MAC 52:54:00:c4:00:ID, the router 10.4.0.254 its
+    // gateway and DNS server (no DHCP there: c4pc's guests are told theirs).
+    // On the relay the sysroot's own stands: eth0 by DHCP, from the relay
+    if (n.channel) {
+      const id = n.id | 0, hex = id.toString(16).padStart(2, '0');
+      this.mergeText('etc/network/interfaces', 'auto lo\niface lo inet loopback\n\nauto eth0\niface eth0 inet static\n' +
+        `  address 10.4.0.${id + 1}\n  netmask 255.255.255.0\n  gateway 10.4.0.254\n  hwaddress ether 52:54:00:c4:00:${hex}\n`);
+      this.mergeText('etc/resolv.conf', 'nameserver 10.4.0.254\n');
+      this.netIp = (0x0a040001 + id) | 0;
+    }
     if (this.opts.uploads) await this.mergeUploads(this.opts.uploads).catch(e => console.warn('or1k: uploads:', e));
     this.send('LoadAndStart', this.boot.kernel);
   }
@@ -191,14 +219,77 @@ export class Or1kMachine {
     this.send('tar', path);
   }
 
-  // ---- the network: the ethoc card's frames on the relay, as jor1k's ----
-  async openNet(relay) {
-    const { RelayPort } = await import('./net.js');
-    const port = new RelayPort(relay, { log: s => console.log(s) });
-    port.onframe = f => { this.netIn++; const b = f.slice().buffer; this.send('ethmac', b, [b]); };
-    port.open();
+  // ---- the network: the ethoc card's frames on the relay, as jor1k's,
+  // or on the hypervisor's switch (hvnet.js: NAT behind its router) ----
+  async openNet(n) {
+    const net = await import('./net.js');
+    const port = n.relay ? new net.RelayPort(n.relay, { log: s => console.log(s) }) : new net.ChannelPort(n.channel);
+    port.onframe = f => {
+      this.nc[0]++; this.nc[2] += f.length;
+      if (n.relay) this.sniffLease(f);
+      const b = f.slice().buffer;
+      this.send('ethmac', b, [b]);
+    };
+    if (port.open) port.open();
     this.net = port;
-    this.netIn = 0; this.netOut = 0;
+  }
+  // the address the relay leased the guest (a DHCP ACK on its way in), for
+  // the hypervisor's INFO (netip): the guest's own udhcpc asked for it
+  sniffLease(f) {
+    if (f.length < 282 || f[12] !== 8 || f[13] !== 0 || f[23] !== 17) return;
+    const ip = 14 + ((f[14] & 15) << 2);
+    if (((f[ip] << 8) | f[ip + 1]) !== 67 || ((f[ip + 2] << 8) | f[ip + 3]) !== 68) return;
+    const d = ip + 8;
+    if (f[d] !== 2 || f[d + 236] !== 99 || f[d + 237] !== 130) return;   // a reply, with the magic cookie
+    for (let o = d + 240; o < f.length && f[o] !== 255;) {
+      if (f[o] === 0) { o++; continue; }
+      if (f[o] === 53 && f[o + 2] === 5) { this.netIp = ((f[d + 16] << 24) | (f[d + 17] << 16) | (f[d + 18] << 8) | f[d + 19]) | 0; return; }
+      o += 2 + f[o + 1];
+    }
+  }
+
+  // ---- a guest of the hypervisor (hvhub.js): its slot in hv.js's block ----
+  // what VM 0 reads at once (INFO, vm log, Machines): alive, its console,
+  // its counters, its screen, its card, and halted with its status
+  async hvSlot(h) {
+    const { HvGuest, slotViews, W, F, SCREEN } = await import('./hv.js');
+    this.hv = new HvGuest(h.sab, h.id, h.runId, h.post);
+    this.hvV = { s: slotViews(h.sab, h.id), W, F, SCREEN };
+  }
+  hvPublish() {
+    if (!this.hv.mine()) return;
+    const { s, W, F, SCREEN } = this.hvV, w = s.w, f = s.f;
+    w[W.NCPU] = 1;
+    f[F.CYC] = this.instTotal; f[F.CYCLES] = this.instTotal;
+    f[F.HEAP] = this.mb * 1024;
+    f[F.UP] = Date.now() - this.t0;
+    w[W.SCREEN] = this.fbUsed ? SCREEN.DISPLAY : SCREEN.TEXT;
+    w[W.HASNET] = this.net ? 1 : 0;
+    if (this.net) { for (let k = 0; k < 5; k++) f[F.NET + k] = this.nc[k]; w[W.NETIP] = this.netIp | 0; }
+  }
+  // halted: its status for VM 0, and the machine gone
+  haltNow(status) {
+    if (this.halted) return;
+    this.halted = true;
+    clearTimeout(this.stopTimer);
+    if (this.hv) { this.hvPublish(); this.hv.halted(status); }
+    this.stopWorker();
+    this.emit('exit', { status, cycles: this.instTotal, or1k: true, why: status < 0 ? this.lastDebug || '' : '' });
+  }
+  // the hypervisor's STOP: at once (NOW), or Linux shut down first --
+  // poweroff on its root console (ttyS1), and halted when the kernel says
+  // it powered down (or 30 s on, whatever it says)
+  hvStop(now) {
+    if (now || !this.worker) { this.haltNow(0); return; }
+    if (this.paused) this.resume();
+    this.stopping = true;
+    this.send('tty1', [...enc.encode('\npoweroff\n')]);
+    this.stopTimer = setTimeout(() => this.haltNow(0), 30000);
+  }
+  watchHalt(b) {
+    this.haltText = (this.haltText || '') + String.fromCharCode(...b);
+    if (POWEROFF.test(this.haltText)) setTimeout(() => this.haltNow(0), 1000);
+    if (this.haltText.length > 4096) this.haltText = this.haltText.slice(-1024);
   }
 
   // ---- the console: jor1k's terminal (the Linux console's sequences) ----

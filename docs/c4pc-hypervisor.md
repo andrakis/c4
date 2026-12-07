@@ -441,6 +441,16 @@ a cap on each machine's; the switch and the way out.
   `?relay=URL`, the site's, or the page's server's `/relay`; `vm forward`
   works as on the PC, from the relay's side. `vm net NAME bridge` puts a
   machine on the relay with an address of its own, from its next start.
+- **Linux on OpenRISC 1000** (`vm create NAME 64 0 linux-openrisc1000`): a
+  guest of another machine's. It is jor1k's OpenRISC emulator running
+  Linux 4.1 (`libjs/or1k.js`, `libjs/or1k/README.md`), not a c4m.
+  - It has one CPU, no disk (its files are the host's sysroot, in memory)
+    and is bridged onto the relay, where its own udhcpc leases its address.
+    `vm net NAME nat` puts it behind the router.
+  - Its console, counters, screen and card fill its slot as other guests do,
+    so `vm log`, `vm info`, Machines and attach work.
+  - `vm stop` powers Linux off.
+  - Only libjs's hypervisor has it: on a PC, `vm create` refuses it.
 - **Not in the browser (yet)**: CD images and VM 0's CD drive for guests,
   swap images (taken, not used: libjs's swap is in memory), sound from
   guests, a suspend kept on the disk.

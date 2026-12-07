@@ -32,6 +32,56 @@ What the page gives it:
 - **One CPU, the asm.js core.** jor1k's `safe` core is far slower and never
   idles; its SMP core never worked well.
 
+## In the C4PC hypervisor
+
+On the page's C4PC hypervisor (`?system=hv`), `linux-openrisc1000` is one
+more system that `vm` and Machines make machines of:
+
+```
+vm create lin 64 0 linux-openrisc1000
+vm up lin
+```
+
+- **Where it's made:** `hvhub.js` `startOr1k` makes it, an `Or1kMachine`
+  with its own canvas and console, hidden until attached.
+- **What VM 0 reads:** the machine writes its slot of hv.js's block, as
+  worker.js's guests do. It has:
+  - its console, which reaches c4pc's log (`vm log`, a line at a time);
+  - its instructions as cpu0;
+  - its screen, a display once something draws on the framebuffer, plus the
+    thumbnail;
+  - its card's frames and bytes, and its address.
+- **`vm create`** (vm.c): it is libjs's alone, so on a PC `vm create`
+  refuses it. It gets no disk (its files are the sysroot's, in memory), one
+  CPU, and `net bridge`.
+- **The network:**
+  - **Bridged** (the default, jor1k's way): its card is on the relay and the
+    guest's own udhcpc leases its address. The page reads the lease from the
+    DHCP ACK going in, for `vm info`'s netip.
+  - **`vm net NAME nat`:** it sits on the switch behind the router, at
+    10.4.0.ID+1 with MAC 52:54:00:c4:00:ID. hvnet.js's router serves no
+    DHCP, so the page writes the address, gateway and DNS (10.4.0.254) into
+    its `/etc/network/interfaces` and `/etc/resolv.conf`. VM 0 and the other
+    machines reach it, and `vm forward` works.
+- **`vm stop`:**
+  - `vm stop` runs `poweroff` on its root console (ttyS1). Once Linux says
+    "Requesting system poweroff", it halts with status 0; jor1k's CPU stops
+    there with an Abort. After 30 s it halts anyway.
+  - `vm stop NAME now` ends it at once.
+- **Pause, resume, attach and Ctrl+Alt+Home** work as for the other guests.
+- **Its memory:** the machine's MB, rounded up to a power of two (jor1k's
+  rule), plus the files it has opened, held in its Worker.
+
+`libjs/tests/web-hv-or1k.mjs` tests it:
+- a bridged machine: its boot in `vm log`, `vm send`, `vm info`, the lease,
+  a ping, the framebuffer and thumbnail, attach;
+- a second machine on NAT, pinged from VM 0 and pinging VM 0;
+- `vm stop`.
+
+```
+node libjs/tests/web-hv-or1k.mjs http://127.0.0.1:9224 https://8499.code.home.stargazer.onl '&relay=/relay' [SHOTS]
+```
+
 ## c4's changes to jor1k
 
 Each is marked `c4:` in the source. `~/gate/or1k/vendor.py` on helios

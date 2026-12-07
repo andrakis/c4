@@ -198,9 +198,12 @@ if (!GAMES.has('tyrian/data/tyrian1.lvl')) delete SYSTEMS.tyrian;
 // The C4PC hypervisor (docs/c4pc-hypervisor.md, "In the browser"): C4IX as
 // VM 0, the control, its desktop Machines and `vm`; its guests machines of
 // their own on threads of their own (hv.js, hvhub.js), their systems the
-// page's: C4IX, C4KE and C4DOS. It needs threads: a cross-origin isolated page
+// page's: C4IX, C4KE and C4DOS -- and Linux on OpenRISC 1000, jor1k's machine
+// (../or1k.js), its sysroot beside the page. It needs threads: a cross-origin isolated page
+const OR1K_SYSROOT = new URL(SITE.or1k || '../or1k/sysroot/', location.href).href;
 const HV_SYSTEMS = {
   c4ix: { image: SYSTEMS.c4ix.image, disk: SYSTEMS.c4ix.disk },
+  'linux-openrisc1000': { arch: 'or1k', sysroot: OR1K_SYSROOT, image: OR1K_SYSROOT + 'or1k/vmlinux.bin.bz2', disk: OR1K_SYSROOT },
   c4ke: { image: SYSTEMS.c4ke.image, disk: SYSTEMS.c4ke.disk },
   ...(SYSTEMS.c4dos ? { c4dos: { image: SYSTEMS.c4dos.image, disk: SYSTEMS.c4dos.disk, mhz: SYSTEMS.c4dos.mhz } } : {}),
 };
@@ -532,7 +535,7 @@ $('config-form').addEventListener('submit', e => {
 });
 
 // Linux on OpenRISC 1000 is jor1k's machine (or1k.js), with C4M's events and calls
-if (sys.or1k) opts.sysroot = new URL(SITE.or1k || '../or1k/sysroot/', location.href).href;
+if (sys.or1k) opts.sysroot = OR1K_SYSROOT;
 const vm = sys.or1k ? new (await import('../or1k.js')).Or1kMachine(opts) : new C4M(opts);
 window.c4m = vm;
 

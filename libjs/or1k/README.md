@@ -113,6 +113,16 @@ re-vendors and re-applies them.
 
 ## Tests
 
+`libjs/tests/test-or1k.mjs`, in test-libjs's units, runs it under node for the
+gate:
+- `node-worker.cjs` runs jor1k's worker on a worker_threads thread, with
+  postMessage and an XMLHttpRequest that reads the sysroot from disk.
+  `jor1k/package.json` makes its files CommonJS in libjs's ES-module tree.
+- It checks the boot, the shell, the framebuffer, a merged file and the tar,
+  Pause, and that V8 accepts the asm.js core.
+- It needs `libjs/or1k/sysroot` (or `$OR1K_SYSROOT`). Without one it says so
+  and is skipped, so a gate's tree should have the link.
+
 `libjs/tests/web-or1k.mjs` drives the page over CDP. It checks:
 - the boot, the console, a framebuffer write, an upload and Download home,
   and Pause;

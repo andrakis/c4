@@ -160,6 +160,50 @@ DEPS $(OUT)/user/install.c4o : src/c4ix/user/install.c $(U)
 RUN $(LC) src/c4ix/user/install.c $(OUT)/user/install.c4o
 DEPS $(OUT)/bin/c4ix-install.c4r : $(OUT)/user/install.c4o $(LIBC)
 RUN c4rlink $(OUT)/user/install.c4o -l $(LIBC) -o $(OUT)/bin/c4ix-install.c4r
+# the network's tools (docs/c4pc-network.md)
+DEPS $(OUT)/user/ping.c4o : src/c4ix/user/ping.c $(U) src/c4ix/include/c4ix_net.h
+RUN $(LC) src/c4ix/user/ping.c $(OUT)/user/ping.c4o
+DEPS $(OUT)/bin/c4ix-ping.c4r : $(OUT)/user/ping.c4o $(LIBC)
+RUN c4rlink $(OUT)/user/ping.c4o -l $(LIBC) -o $(OUT)/bin/c4ix-ping.c4r
+DEPS $(OUT)/user/ifconfig.c4o : src/c4ix/user/ifconfig.c $(U) src/c4ix/include/c4ix_net.h
+RUN $(LC) src/c4ix/user/ifconfig.c $(OUT)/user/ifconfig.c4o
+DEPS $(OUT)/bin/c4ix-ifconfig.c4r : $(OUT)/user/ifconfig.c4o $(LIBC)
+RUN c4rlink $(OUT)/user/ifconfig.c4o -l $(LIBC) -o $(OUT)/bin/c4ix-ifconfig.c4r
+DEPS $(OUT)/user/nc.c4o : src/c4ix/user/nc.c $(U) src/c4ix/include/c4ix_net.h
+RUN $(LC) src/c4ix/user/nc.c $(OUT)/user/nc.c4o
+DEPS $(OUT)/bin/c4ix-nc.c4r : $(OUT)/user/nc.c4o $(LIBC)
+RUN c4rlink $(OUT)/user/nc.c4o -l $(LIBC) -o $(OUT)/bin/c4ix-nc.c4r
+DEPS $(OUT)/user/netstat.c4o : src/c4ix/user/netstat.c $(U) src/c4ix/include/c4ix_net.h
+RUN $(LC) src/c4ix/user/netstat.c $(OUT)/user/netstat.c4o
+DEPS $(OUT)/bin/c4ix-netstat.c4r : $(OUT)/user/netstat.c4o $(LIBC)
+RUN c4rlink $(OUT)/user/netstat.c4o -l $(LIBC) -o $(OUT)/bin/c4ix-netstat.c4r
+DEPS $(OUT)/user/httpd.c4o : src/c4ix/user/httpd.c $(U) src/c4ix/include/c4ix_net.h
+RUN $(LC) src/c4ix/user/httpd.c $(OUT)/user/httpd.c4o
+DEPS $(OUT)/bin/c4ix-httpd.c4r : $(OUT)/user/httpd.c4o $(LIBC)
+RUN c4rlink $(OUT)/user/httpd.c4o -l $(LIBC) -o $(OUT)/bin/c4ix-httpd.c4r
+DEPS $(OUT)/user/hload.c4o : src/c4ix/user/hload.c $(U) src/c4ix/include/c4ix_net.h
+RUN $(LC) src/c4ix/user/hload.c $(OUT)/user/hload.c4o
+DEPS $(OUT)/bin/c4ix-hload.c4r : $(OUT)/user/hload.c4o $(LIBC)
+RUN c4rlink $(OUT)/user/hload.c4o -l $(LIBC) -o $(OUT)/bin/c4ix-hload.c4r
+DEPS $(OUT)/user/nslookup.c4o : src/c4ix/user/nslookup.c $(U) src/c4ix/include/c4ix_net.h
+RUN $(LC) src/c4ix/user/nslookup.c $(OUT)/user/nslookup.c4o
+DEPS $(OUT)/bin/c4ix-nslookup.c4r : $(OUT)/user/nslookup.c4o $(LIBC)
+RUN c4rlink $(OUT)/user/nslookup.c4o -l $(LIBC) -o $(OUT)/bin/c4ix-nslookup.c4r
+DEPS $(OUT)/user/threadtest.c4o : src/c4ix/user/threadtest.c $(U)
+RUN $(LC) src/c4ix/user/threadtest.c $(OUT)/user/threadtest.c4o
+DEPS $(OUT)/bin/c4ix-threadtest.c4r : $(OUT)/user/threadtest.c4o $(LIBC)
+RUN c4rlink $(OUT)/user/threadtest.c4o -l $(LIBC) -o $(OUT)/bin/c4ix-threadtest.c4r
+# the hypervisor's: vm, and vmd, which is vm under the name that says
+# autostart (src/c4ix/user/vm.c); and detach
+DEPS $(OUT)/user/vm.c4o : src/c4ix/user/vm.c $(U)
+RUN $(LC) src/c4ix/user/vm.c $(OUT)/user/vm.c4o
+DEPS $(OUT)/bin/c4ix-vm.c4r : $(OUT)/user/vm.c4o $(LIBC)
+RUN c4rlink $(OUT)/user/vm.c4o -l $(LIBC) -o $(OUT)/bin/c4ix-vm.c4r
+COPY $(OUT)/bin/c4ix-vm.c4r $(OUT)/bin/c4ix-vmd.c4r
+DEPS $(OUT)/user/detach.c4o : src/c4ix/user/detach.c $(U)
+RUN $(LC) src/c4ix/user/detach.c $(OUT)/user/detach.c4o
+DEPS $(OUT)/bin/c4ix-detach.c4r : $(OUT)/user/detach.c4o $(LIBC)
+RUN c4rlink $(OUT)/user/detach.c4o -l $(LIBC) -o $(OUT)/bin/c4ix-detach.c4r
 DEPS $(OUT)/user/crc32.c4o : src/c4ix/user/crc32.c $(U) src/c4ix/include/archive.h
 RUN $(LC) src/c4ix/user/crc32.c $(OUT)/user/crc32.c4o
 DEPS $(OUT)/bin/c4ix-crc32.c4r : $(OUT)/user/crc32.c4o $(LIBARC) $(LIBC)

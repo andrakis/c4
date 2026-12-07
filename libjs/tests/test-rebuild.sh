@@ -19,7 +19,10 @@
 #
 # On two processors, a thread each, with b4ke -j 2: the same images from
 # two steps at once, in a 128 MB machine (two compiles want more than
-# 64), in seven minutes rather than twelve. REBUILD_CPUS=1 is the one
+# 64), in seven minutes rather than twelve when that was written; on
+# 2026-12-07, with libc grown (musl's regex, crypt) and 55 programs, about
+# 24 minutes, so the machine gets REBUILD_TIMEOUT seconds (3000), and the
+# test says how long it ran. REBUILD_CPUS=1 is the one
 # processor and 64 MB of before; 4 wants more than 128 MB (c4sp cannot
 # have its arena). Every task id is N - 1 higher on N.
 set -u
@@ -33,7 +36,12 @@ fail=0
 ok()  { echo "test-rebuild: $1 OK"; }
 bad() { echo "test-rebuild: $1 FAILED"; fail=1; }
 
-LC_PROGS="hello uhello echo wc cat sh ps bench cycles ls mkdir top spin fmt gui vfsload b4ke cc tar gunzip crc32 splash persist desktop libctest pictest unixtest forktest regextest dmesg free"
+# every program build-images.sh keeps in images/build/bin, its copy of what
+# `b4ke -C /usr` makes in /build: one the BUILD.B4K files leave out shows
+# up as a difference (with a hand-kept list here, ten programs went
+# unbuilt inside C4IX unnoticed)
+LC_PROGS=$(ls $IMAGES/build/bin 2>/dev/null | sed -n 's/^c4ix-\(.*\)\.c4r$/\1/p' | tr '\n' ' ')
+[ -n "$LC_PROGS" ] || { echo "test-rebuild: no $IMAGES/build/bin (make c4bb-images)"; exit 1; }
 CC_PROGS="c4cc c4rdump c4rlink cpp c4 c4m"
 {
     echo "wait $U"
@@ -55,8 +63,12 @@ CC_PROGS="c4cc c4rdump c4rlink cpp c4 c4m"
     echo "cat /proc/meminfo"
     echo "exit"
 } > .rebuild.cmds
-out=$(timeout 1500 $LIBJS -m $MB -d $IMAGES/disk $IMAGES/c4ix32.c4r < .rebuild.cmds 2>&1)
+T=${REBUILD_TIMEOUT:-3000}
+t0=$(date +%s)
+out=$(timeout $T $LIBJS -m $MB -d $IMAGES/disk $IMAGES/c4ix32.c4r < .rebuild.cmds 2>&1)
+code=$?
 rm -f .rebuild.cmds
+echo "test-rebuild: the machine ran $(( $(date +%s) - t0 )) s of $T$([ $code = 124 ] && echo ', and was stopped')"
 
 # all built, and nothing failed or overran on the way (the second run
 # would say "all built" too, after making what the first did not)

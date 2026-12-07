@@ -180,3 +180,5 @@ libjs/images/
 /c4cxx
 # src/tests/picfp/picfp.sh's build and drives
 .picfp/
+# the OpenRISC sysroot (jor1k-sysroot), linked beside libjs/or1k.js for the page
+libjs/or1k/sysroot

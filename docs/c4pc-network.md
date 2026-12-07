@@ -58,7 +58,7 @@ a port (INFO's bit `C4I_NET`, 0x1000000):
 
 | reg | | |
 |---|---|---|
-| 0x580 STATUS | r | 1 a port (link), 2 frames waiting, 4 the MAC, address or route changed (vm net: "Bridged" below) |
+| 0x580 STATUS | r | 1 a port (the link: none while unplugged, vm net NAME none), 2 frames waiting, 4 the MAC, address or route changed (vm net: "Bridged" and "Networks" below) |
 | 0x584 MAC0 | r | the MAC's first four bytes (low byte first) |
 | 0x588 MAC1 | r | its last two |
 | 0x58c IP | r | the port's address: 10.4.0.N+1 for VM N inside, the LAN's when bridged; 0 none yet |
@@ -886,6 +886,114 @@ neither). Proved first under QEMU; VirtualBox on Windows needs the host's
 NIC driver to keep tags (Intel's MonitorModeEnabled, Realtek's "Priority
 & VLAN"), a bare-metal PC on a trunk port does not.
 
+## Networks: a manager for them (2026-12-06)
+
+The user asked for VirtualBox's way: each machine on a network of its
+choosing -- none, NAT, bridged -- and networks that can be made and
+changed, with a window that shows them and their traffic. Asked and
+settled with them:
+- a NAT network may be host-only: its router keeps its gateway address
+  (ARP and ping) and lets nothing past it -- no NAT, no DNS, no `vm
+  forward` into it -- and the way out is a switch that may be thrown while
+  its machines run;
+- a machine has one card, on one network or on none;
+- Networks is an app of its own beside Machines, and Machines' Hardware
+  has a Network choice;
+- its graphs are received and sent, each machine's bytes a second stacked
+  in its own colour.
+
+**A network** is a segment of the switch with a name. There are eight at
+most:
+
+| | | |
+|---|---|---|
+| 0 `nat` | NAT, built in | 10.4.0.0/24, the router 10.4.0.254, its way out on: what every machine has had. Its subnet and way out may be changed, not its name |
+| 1 `lan` | bridged, built in | the PC's LAN ("Bridged", above) |
+| 2-7 | NAT, `vm network add` | a subnet of its own (/16 to /28), the router at its last address, its way out on or off |
+
+A machine of a NAT network is at its base + its id + 1 (VM 0 at .1, as on
+nat), with MAC 52:54:00:c4:00:ID whatever the network; the router there
+is 52:54:00:c4:SEG:fe. Subnets may not overlap, and the networks do not
+reach each other: the router drops a datagram for another one ("other").
+A machine on `lan` still reaches the PC's outside address, and through it
+`vm forward`s, as before.
+
+**None** is a card with no link: STATUS's 1 clear, no address. C4IX's
+kernel keeps looking at a card that has no link at its start, so a
+machine started unplugged comes up when `vm net` gives it a network.
+`ifconfig` says `no link`.
+
+```
+vm network                                     the networks, their subnets, gateways, way out, machines
+vm network add lab 10.3.0.0/24                 a NAT network with its way out
+vm network add iso 10.5.0.0/24 hostonly        one without
+vm network set iso outside                     (or a new subnet: its machines' addresses change at once)
+vm network del lab                             once no machine is on it
+vm net b lab                                   b onto lab: at once if it runs, and in its vm.cfg
+vm net b none                                  unplugged
+vm net b lan [A.B.C.D/N[,GW[,DNS]]]            bridged (vm net b bridge ... is the same)
+```
+
+```
+NETWORK   KIND     SUBNET            GATEWAY          WAY OUT    MACHINES
+nat       nat      10.4.0.0/24       10.4.0.254       outside    control c
+lan       bridged  the PC's LAN      its own          the card   -
+lab       nat      10.3.0.0/24       10.3.0.254       outside    a
+iso       nat      10.5.0.0/24       10.5.0.254       host-only  b
+```
+
+**Kept.** c4pc keeps the networks until it restarts; the control's
+`/vm/networks.cfg` keeps them for good, a line each (`lab nat 10.3.0.0/24
+outside`), written by every `vm network` change. `vmd` (the boot's
+autostart) and `vm up` give c4pc those it has not got before the machines
+that are on them start. A vm.cfg's `net` line names its network (`net
+lab`, `net none`, `net lan 192.168.1.40/24,192.168.1.1`); a network that is
+gone leaves its machine unplugged at its next `vm up`, and says so.
+
+**The router** (`nat.c`) is the gateway of every NAT network (`rn[SEG]`):
+ARP and ping at its address; DNS relay, NAT out and NAT in (flows and
+forwards) only where the way out is on. Its route for a machine
+(`C_ROUTE`) gives the gateway, and the DNS server only with the way out,
+so C4IX's kernel says `host-only: no way out` and `ifconfig` the same. A
+network's flows go when its addresses or its way out do, its forwards when
+its addresses do. It counts each network's frames out and in, those
+dropped as host-only and those for another network.
+
+**The hypervisor's commands** (docs/c4pc-hypervisor.md): NETMODE (24)
+takes a network's index; NETDEF (26), NETDEL (27) and NETINFO (28), a line
+for every network and port:
+
+```
+network 2 lab nat 10.3.0.0/24 gw 10.3.0.254 outside frames 812 bytes 90311 rout 0 rin 0 hostonly 0 other 2
+network 1 lan bridge card yes frames 0 bytes 0
+port 1 a net 2 ip 10.3.0.2 up rx 410 tx 402 rxbytes 45120 txbytes 45191 drops 0
+port 2 b net none ip 0.0.0.0 up rx ...
+```
+
+The counts are 32 bits and wrap (the 32-bit c4pc.elf has no 64-bit
+division); a difference a second survives a wrap. INFO's `netmode` adds the
+network's name when it is not `nat` (`netmode nat 10.3.0.3 net lab`;
+`netmode nat 10.4.0.3` as before), or says `none`.
+
+**Networks** (`src/c4ix/user/desktop/netmgr.c`, Go > Networks on the
+hypervisor's control): the networks on the left, and "(unplugged)" when a
+machine is on none; on the right the one chosen -- its subnet and way out
+(Apply), the router's counts, its machines each in its colour with its
+address, bytes a second each way and Move to... (another network, at once
+and in its vm.cfg), then the minute's received and sent graphs, each
+machine's bytes a second stacked in its colour, and a legend. New network
+and Delete above. What it changes it does through `vm network` and `vm
+net`, run in the background; a refusal is shown as vm said it. Machines'
+Hardware has Network (written to vm.cfg for the next start), and its Load
+> Network says which network a card is on.
+
+**Tested** (`make test-c4pc-net`): lab and the host-only iso made and an
+overlapping one refused; a moved onto lab while it runs (10.3.0.2; lab's
+gateway answers; b on nat does not), b too (a reaches it by name), then b
+onto iso (host-only, its gateway answers); the list; lab not deleted while
+used; a unplugged (no link, ping has no route) and back inside; lab
+deleted; iso given its way out; `/vm/networks.cfg`.
+
 ## Copying files: FTP (2026-12-06)
 
 Busybox's ftpd (docs/busybox-port.md 10) serves a machine's files. Once,
@@ -1070,3 +1178,11 @@ clients and their MACs.
    on the LAN, and a browser on another PC of the LAN reaches b's httpd
    there directly. GRUB's "the control on the LAN (bridged)" entry puts
    the control there from the start; `vm net` lists them all.
+12. Networks ("Networks", above): Go > Networks. New network makes `lab`
+   (10.3.0.0/24, its way out on); a's Move to... on nat's page puts a on
+   it (a pings 10.3.0.254, and b at 10.4.0.3 no longer). Another, `iso`,
+   host-only: b on it reaches its gateway and nothing further, and its
+   page counts what it dropped. `ping -c 100 -i 10 a` in the control's
+   Terminal draws the graphs, each machine in its colour. In a Terminal,
+   `vm network` lists them; they are in `/vm/networks.cfg` for the next
+   boot when /vm is a disk.

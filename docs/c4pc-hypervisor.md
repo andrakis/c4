@@ -39,6 +39,10 @@ are the plan.
 | 16 THUMB | a running guest's screen scaled to A2 x A3 (at most 640x480), a word a pixel at A1 | VM 0 |
 | 22 PLACE | running guest A0 onto the PC's processor A1 (0, or one of the pool's no guest of several CPUs has to itself), from its next slice; `vm place NAME K`. A0 0: the placement, A1 1 auto, 0 off (`vm place auto\|off`) | VM 0 |
 | 23 FORWARD | the router's (docs/c4pc-network.md, N4): the PC's outside port A1 to machine A2's port A3; A0 the protocol (6 TCP, 17 UDP), +256 to take A1's forward away; `vm forward tcp 8080 b:80`, `vm forward -d tcp 8080`. INFO for VM 0 adds the router's `nic`, `nat` and `forward` lines | VM 0 |
+| 24 NETMODE | machine A0's byte 0 onto network A0's byte 1 (0 nat, 1 lan, 2-7 vm network's, 255 none); on lan A1/A0's byte 2, gateway A2, DNS A3 (A1 0: by DHCP); `vm net` (docs/c4pc-network.md, "Bridged" and "Networks") | VM 0 |
+| 26 NETDEF | NAT network A0's byte 0 (255 a new one, or the one named) called the string at A2, A1/A0's byte 1, its way out on (A0's byte 2: 1) or host-only; its index, -1 bad, -2 full, -3 overlapping; `vm network add`, `set` | VM 0 |
+| 27 NETDEL | network A0 (2-7, with no machine on it); `vm network del` | VM 0 |
+| 28 NETINFO | a line for every network and every port (their counts) into A0, A1 bytes; `vm network`, Networks | VM 0 |
 
 - **Every processor**: under `--hv` c4pc starts all the PC's processors.
   VM 0's CPUs have the first (`--cpus N`; 2 of 4 or more when it does

@@ -17,6 +17,12 @@
  * pings to it answered. Its outside is a station of the LAN beside the
  * bridged machines (net.c): its frames go out through the switch's LAN.
  *
+ * Every NAT network of the switch's (docs/c4pc-network.md, "Networks") has
+ * the router inside as its gateway, the subnet's last host (10.4.0.254 on
+ * nat), MAC 52:54:00:c4:SEG:fe: rn[SEG]. A host-only one (its outside off)
+ * gets ARP and ping from it, and nothing more: no NAT, no DNS, no forward
+ * into it. The networks do not reach each other through it.
+ *
  * Left out: fragments (dropped, counted: nothing inside sends one, and
  * the clamp keeps TCP's segments under the outside MTU), IP options, ICMP
  * errors from outside (not translated back to the machine: dropped),
@@ -33,10 +39,14 @@
 
 enum { FMAX = 1536, NFLOW = 1024, NFWD = 32, NARP = 8, PLO = 40000, PHI = 60000 };
 enum { P_TCP = 6, P_UDP = 17, P_ICMP = 1 };
-#define RIP 0x0a0400feu                  /* 10.4.0.254 */
-#define INNET 0x0a040000u                /* 10.4.0.0/24 */
-
-const u8 router_mac[6] = { 0x52, 0x54, 0x00, 0xc4, 0x00, 0xfe };
+const u8 router_mac[6] = { 0x52, 0x54, 0x00, 0xc4, 0x00, 0xfe };   /* nat's (network 0) */
+/* each NAT network's inside: its subnet, the router's address and MAC
+ * there, its way out on or off; frames NATed out and in, dropped for
+ * being host-only or for another network (router_net, net.c's net_def) */
+static struct rnet {
+  int used, outside, bits; u32 base, mask, gw; u8 mac[6];
+  unsigned long long out, in, hostonly, other;
+} rn[NNET] = { { 1, 1, 24, 0x0a040000u, 0xffffff00u, 0x0a0400feu, { 0x52, 0x54, 0x00, 0xc4, 0x00, 0xfe }, 0, 0, 0, 0 } };
 int router_on;
 void (*router_log)(const char *s);
 
@@ -110,22 +120,23 @@ static void arp_learn(u32 ip, const u8 *m) {
 }
 
 /* ---- the switch's side ---- */
-/* machine 10.4.0.N's MAC (net.c's: 52:54:00:c4:ID>>8:ID, ID = N - 1) */
-static void inmac(u32 ip, u8 *m) {
-  u32 id = (ip & 255) - 1;
+/* the MAC of network SEG's machine at IP (net.c's: 52:54:00:c4:ID>>8:ID, at base + ID + 1) */
+static void inmac(int seg, u32 ip, u8 *m) {
+  u32 id = ip - rn[seg].base - 1;
   m[0] = 0x52; m[1] = 0x54; m[2] = 0x00; m[3] = 0xc4; m[4] = (u8)(id >> 8); m[5] = (u8)id;
 }
-static void to_inside(u8 *f, u32 len) {
-  inmac(g32(f + 30), f);
-  memcpy(f + 6, router_mac, 6);
+static void to_inside(int seg, u8 *f, u32 len) {
+  inmac(seg, g32(f + 30), f);
+  memcpy(f + 6, rn[seg].mac, 6);
   p16(f + 12, 0x0800);
-  n_in++;
-  net_from_router(f, len);
+  n_in++; rn[seg].in++;
+  net_from_router(seg, f, len);
 }
 
 /* ---- NAT ---- */
 struct flow {
   u8 used, proto, fwd, st;               /* st (TCP): 0 a SYN, 1 answered, 2 a FIN seen, 3 a RST */
+  u8 seg;                                /* the machine's network */
   u16 in_port, out_port, rem_port;
   u32 in_ip, rem_ip, in_rem_ip;          /* in_rem_ip: the peer as the machine sees it (10.4.0.254 for DNS) */
   i64 last;
@@ -134,7 +145,7 @@ static struct flow fl[NFLOW];
 static int nflows;
 static u32 busy[3][(PHI - PLO + 31) / 32];   /* the ports given out: TCP, UDP, ICMP ids */
 static u32 pnext[3];
-static struct { u8 used, proto; u16 oport, port; u32 ip; } fw[NFWD];
+static struct { u8 used, proto, seg; u16 oport, port; u32 ip; } fw[NFWD];
 
 static int pidx(int proto) { return proto == P_TCP ? 0 : proto == P_UDP ? 1 : 2; }
 static void port_free(struct flow *e) {
@@ -207,9 +218,10 @@ static int l4(u8 *ip, u32 len, u8 **t, u32 *tl, int *proto) {
   return 0;
 }
 
-/* a datagram from machine to anywhere off the switch: out, as ours */
-static void nat_out(u8 *f, u32 len) {
+/* a datagram from a machine of network SEG to anywhere off the switch: out, as ours */
+static void nat_out(int seg, u8 *f, u32 len) {
   u8 *ip = f + 14, *t; u32 tl; int proto;
+  if (!rn[seg].outside) { rn[seg].hostonly++; return; }
   if (!oip) { d_lease++; return; }
   if (!l4(ip, len - 14, &t, &tl, &proto)) { d_proto++; return; }
   u32 src = g32(ip + 12), dst = g32(ip + 16), rem = dst;
@@ -218,24 +230,25 @@ static void nat_out(u8 *f, u32 len) {
     if (t[0] != 8) { d_proto++; return; }                            /* echo requests only */
     sp = g16(t + 4); dp = 0;
   } else { sp = g16(t); dp = g16(t + 2); }
-  if (dst == RIP) {                                                    /* DNS, to the PC's network's server */
+  if (dst == rn[seg].gw) {                                             /* DNS, to the PC's network's server */
     if (proto != P_UDP || dp != 53 || !odns) { d_proto++; return; }
     rem = odns;
   }
   struct flow *e = 0;
   for (int k = 0; k < NFLOW && !e; k++) {
     struct flow *c = &fl[k];
-    if (c->used && c->proto == proto && c->in_ip == src && c->in_port == sp && c->rem_ip == rem && c->rem_port == dp && c->in_rem_ip == dst) e = c;
+    if (c->used && c->seg == seg && c->proto == proto && c->in_ip == src && c->in_port == sp && c->rem_ip == rem && c->rem_port == dp && c->in_rem_ip == dst) e = c;
   }
   if (!e) {
     if (proto == P_TCP && (t[13] & 0x16) != 2) { d_noflow++; return; }   /* only a SYN begins one */
     int op = port_new(proto);
     if (op < 0) { d_noflow++; return; }
     e = flow_new();
-    e->proto = (u8)proto; e->in_ip = src; e->in_port = (u16)sp; e->rem_ip = rem; e->rem_port = (u16)dp;
+    e->proto = (u8)proto; e->seg = (u8)seg; e->in_ip = src; e->in_port = (u16)sp; e->rem_ip = rem; e->rem_port = (u16)dp;
     e->in_rem_ip = dst; e->out_port = (u16)op;
   }
   e->last = now;
+  rn[seg].out++;
   if (proto == P_TCP) tcp_note(e, t[13], 0);
   /* the rewrite: the source ours, the port the flow's; the TTL one less */
   u8 *ck = proto == P_TCP ? t + 16 : proto == P_UDP ? t + 6 : t + 2;
@@ -277,8 +290,9 @@ static void nat_in(u8 *f, u32 len) {
     for (int k = 0; k < NFWD && !e; k++)
       if (fw[k].used && fw[k].proto == proto && fw[k].oport == dp) {
         if (proto == P_TCP && (t[13] & 0x16) != 2) break;
+        if (!rn[fw[k].seg].used || !rn[fw[k].seg].outside) { rn[fw[k].seg].hostonly++; return; }
         e = flow_new();
-        e->proto = (u8)proto; e->fwd = 1; e->in_ip = fw[k].ip; e->in_port = fw[k].port;
+        e->proto = (u8)proto; e->fwd = 1; e->seg = fw[k].seg; e->in_ip = fw[k].ip; e->in_port = fw[k].port;
         e->rem_ip = src; e->rem_port = (u16)sp; e->in_rem_ip = src; e->out_port = (u16)dp;
       }
   if (!e) { d_noflow++; return; }
@@ -303,11 +317,12 @@ static void nat_in(u8 *f, u32 len) {
     p16(t + 2, e->in_port);
     if (proto == P_TCP) mss_clamp(t, tl);
   }
-  to_inside(f, len);
+  to_inside(e->seg, f, len);
 }
 
-/* an echo request at IP (an IPv4 datagram in F, LEN bytes) answered back out of its way in */
-static void echo_reply(u8 *f, u32 len, int inside) {
+/* an echo request at IP (an IPv4 datagram in F, LEN bytes) answered back
+ * out of its way in: INSIDE, network SEG's */
+static void echo_reply(int seg, u8 *f, u32 len, int inside) {
   u8 *ip = f + 14, *t; u32 tl; int proto;
   if (!l4(ip, len - 14, &t, &tl, &proto) || proto != P_ICMP || t[0] != 8) { d_proto++; return; }
   u32 a = g32(ip + 12), b = g32(ip + 16);
@@ -315,8 +330,8 @@ static void echo_reply(u8 *f, u32 len, int inside) {
   adj(t + 2, 0x0800, 0x0000); t[0] = 0;
   u8 m[6]; memcpy(m, f + 6, 6);
   memcpy(f, m, 6);
-  memcpy(f + 6, inside ? router_mac : mac, 6);
-  if (inside) net_from_router(f, len);
+  memcpy(f + 6, inside ? rn[seg].mac : mac, 6);
+  if (inside) net_from_router(seg, f, len);
   else card_out(f, len);
 }
 
@@ -384,38 +399,47 @@ void router_outside(const u8 *f, u32 len) {
     if (hl != 20 || tot > len - 14) d_proto++;
     else if (g16(ip + 6) & 0x3fff) d_frag++;
     else if (!oip || dst != oip) ;
-    else if (ip[9] == P_ICMP && tot >= 28 && ip[20] == 8) echo_reply(b, 14 + tot, 0);
+    else if (ip[9] == P_ICMP && tot >= 28 && ip[20] == 8) echo_reply(0, b, 14 + tot, 0);
     else nat_in(b, 14 + tot);
   }
   rt_unlock();
 }
 
-void router_inside(const u8 *f, u32 len) {
+/* is IP on another of the NAT networks than SEG */
+static int other_net(int seg, u32 ip) {
+  for (int k = 0; k < NNET; k++) if (k != seg && rn[k].used && ((ip ^ rn[k].base) & rn[k].mask) == 0) return 1;
+  return 0;
+}
+/* a frame from a machine of NAT network SEG, for the router's MAC there or a broadcast */
+void router_inside(int seg, const u8 *f, u32 len) {
   u8 b[FMAX];
-  if (!router_on || len < 14 || len > FMAX) return;
+  if (!router_on || len < 14 || len > FMAX || seg < 0 || seg >= NNET) return;
   rt_lock();
+  struct rnet *r0 = &rn[seg];
+  if (!r0->used) { rt_unlock(); return; }
   memcpy(b, f, len);
   u32 type = g16(b + 12);
   if (type == 0x0806 && len >= 42 && g16(b + 14) == 1 && g16(b + 16) == 0x0800) {
-    /* ARP: who has 10.4.0.254 */
-    if (g16(b + 20) == 1 && g32(b + 38) == RIP) {
+    /* ARP: who has the gateway (10.4.0.254 on nat) */
+    if (g16(b + 20) == 1 && g32(b + 38) == r0->gw) {
       u8 r[60];
       memset(r, 0, sizeof r);
-      memcpy(r, b + 22, 6); memcpy(r + 6, router_mac, 6); p16(r + 12, 0x0806);
+      memcpy(r, b + 22, 6); memcpy(r + 6, r0->mac, 6); p16(r + 12, 0x0806);
       p16(r + 14, 1); p16(r + 16, 0x0800); r[18] = 6; r[19] = 4; p16(r + 20, 2);
-      memcpy(r + 22, router_mac, 6); p32(r + 28, RIP);
+      memcpy(r + 22, r0->mac, 6); p32(r + 28, r0->gw);
       memcpy(r + 32, b + 22, 6); memcpy(r + 38, b + 28, 4);
-      net_from_router(r, sizeof r);
+      net_from_router(seg, r, sizeof r);
     }
-  } else if (type == 0x0800 && len >= 34 && !memcmp(b, router_mac, 6)) {
+  } else if (type == 0x0800 && len >= 34 && !memcmp(b, r0->mac, 6)) {
     u8 *ip = b + 14;
     u32 hl = (u32)(ip[0] & 15) * 4, tot = g16(ip + 2), dst = g32(ip + 16);
     if ((ip[0] >> 4) != 4 || hl != 20 || tot > len - 14 || tot < 28) d_proto++;
     else if (g16(ip + 6) & 0x3fff) d_frag++;
-    else if (dst == RIP && ip[9] == P_ICMP && ip[20] == 8) echo_reply(b, 14 + tot, 1);
-    else if ((dst & 0xffffff00u) == INNET && dst != RIP) d_proto++;
+    else if (dst == r0->gw && ip[9] == P_ICMP && ip[20] == 8) echo_reply(seg, b, 14 + tot, 1);
+    else if (((dst ^ r0->base) & r0->mask) == 0 && dst != r0->gw) d_proto++;
+    else if (other_net(seg, dst)) r0->other++;
     else if (ip[8] <= 1) d_ttl++;
-    else nat_out(b, 14 + tot);
+    else nat_out(seg, b, 14 + tot);
   }
   rt_unlock();
 }
@@ -437,15 +461,48 @@ void router_tick(i64 ms) {
   rt_unlock();
 }
 
-/* C_ROUTE (net.c): gateway, DNS, prefix bits, MTU into W; 4, or 0 no router */
-int router_route(u32 *w) {
-  if (!router_on) return 0;
-  w[0] = RIP; w[1] = RIP; w[2] = 24; w[3] = 1500;
-  return 4;
+/* C_ROUTE (net.c), network SEG's: gateway, DNS (none when host-only),
+ * prefix bits, MTU into W; 4, or 0 no router */
+int router_route(int seg, u32 *w) {
+  if (!router_on || seg < 0 || seg >= NNET) return 0;
+  rt_lock();
+  int on = rn[seg].used;
+  if (on) { w[0] = rn[seg].gw; w[1] = rn[seg].outside ? rn[seg].gw : 0; w[2] = (u32)rn[seg].bits; w[3] = 1500; }
+  rt_unlock();
+  return on ? 4 : 0;
 }
 
-/* vm forward (hv.c): PROTO (6, 17) port OPORT on the PC's address to IP:PORT; DEL takes it away. 0, or -1 */
-int router_forward(int proto, int oport, u32 ip, int port, int del) {
+/* network SEG defined or changed (USED, BASE/BITS, the router at GW, its
+ * way out OUTSIDE), or gone (net.c's net_def, net_undef; out of the
+ * switch's lock). Its flows go when its addresses or its way out do, its
+ * forwards when its addresses do */
+void router_net(int seg, int used, u32 base, int bits, u32 gw, int outside) {
+  if (seg < 0 || seg >= NNET) return;
+  rt_lock();
+  struct rnet *r = &rn[seg];
+  int moved = !used || !r->used || r->base != base || r->bits != bits;
+  if (moved || !outside)
+    for (int k = 0; k < NFLOW; k++) if (fl[k].used && fl[k].seg == seg) flow_drop(&fl[k]);
+  if (moved) for (int k = 0; k < NFWD; k++) if (fw[k].used && fw[k].seg == seg) fw[k].used = 0;
+  if (!used) { r->used = 0; rt_unlock(); return; }
+  if (moved) { r->out = r->in = r->hostonly = r->other = 0; }
+  r->used = 1; r->outside = outside != 0; r->bits = bits; r->base = base;
+  r->mask = 0xffffffffu << (32 - bits); r->gw = gw;
+  r->mac[0] = 0x52; r->mac[1] = 0x54; r->mac[2] = 0x00; r->mac[3] = 0xc4; r->mac[4] = (u8)seg; r->mac[5] = 0xfe;
+  rt_unlock();
+}
+/* network SEG's counts: frames out, in; dropped host-only, for another network */
+void router_net_counts(int seg, unsigned long long *c) {
+  c[0] = c[1] = c[2] = c[3] = 0;
+  if (seg < 0 || seg >= NNET) return;
+  rt_lock();
+  c[0] = rn[seg].out; c[1] = rn[seg].in; c[2] = rn[seg].hostonly; c[3] = rn[seg].other;
+  rt_unlock();
+}
+
+/* vm forward (hv.c): PROTO (6, 17) port OPORT on the PC's address to IP:PORT
+ * of network SEG (not host-only); DEL takes it away. 0, or -1 */
+int router_forward(int proto, int oport, int seg, u32 ip, int port, int del) {
   int r = -1;
   /* not a port the router gives its flows (40000-59999) */
   if (!router_on || (proto != P_TCP && proto != P_UDP) || oport <= 0 || oport > 65535 || (oport >= PLO && oport < PHI)) return -1;
@@ -460,9 +517,9 @@ int router_forward(int proto, int oport, u32 ip, int port, int del) {
       rt_unlock();
       return r;
     }
-  if (!del && port > 0 && port <= 65535 && (ip & 0xffffff00u) == INNET)
+  if (!del && port > 0 && port <= 65535 && seg >= 0 && seg < NNET && rn[seg].used && rn[seg].outside && ((ip ^ rn[seg].base) & rn[seg].mask) == 0)
     for (int k = 0; k < NFWD; k++)
-      if (!fw[k].used) { fw[k].used = 1; fw[k].proto = (u8)proto; fw[k].oport = (u16)oport; fw[k].ip = ip; fw[k].port = (u16)port; r = 0; break; }
+      if (!fw[k].used) { fw[k].used = 1; fw[k].proto = (u8)proto; fw[k].seg = (u8)seg; fw[k].oport = (u16)oport; fw[k].ip = ip; fw[k].port = (u16)port; r = 0; break; }
   rt_unlock();
   return r;
 }

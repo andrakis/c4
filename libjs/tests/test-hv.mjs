@@ -5,7 +5,13 @@
 // vm create writes the host's systems; vm up starts a guest on a thread of
 // its own; vm send types at it and its console comes back in the log; a
 // file written on its disk is there after a restart; a second guest, and
-// pings between them, to VM 0 and to the router; an image over the cap is
+// pings between them, to VM 0 and to the router; the networks (vm
+// network, vm net: docs/c4pc-network.md "Networks"): lab made, an
+// overlapping one refused, t moved onto lab while it runs (10.3.0.2, lab's
+// gateway answers, u on nat does not), u onto the host-only iso (its
+// gateway answers, ifconfig says host-only, nothing past it), the list, lab
+// kept while used, t unplugged (no link) and both back on nat, lab deleted,
+// iso given its way out, /vm/networks.cfg; an image over the cap is
 // refused; vm delete gives the storage back.
 //
 //   node libjs/tests/test-hv.mjs [IMAGES]    (under c4-lock: it runs cli.js)
@@ -87,6 +93,43 @@ try {
   await step('vm info t', /attached (yes|no)/, 20000);
   const it = text.slice(text.lastIndexOf('id 1\n'));
   ok(/state running/.test(it) && /cpu0 \d+/.test(it) && /netip 10\.4\.0\.2/.test(it) && /net \d+ \d+/.test(it), "vm info t: running, its CPU and card counted");
+  // the networks
+  ok(await step('vm network add lab 10.3.0.0/24', /vm: network lab: 10\.3\.0\.0\/24/, 20000), 'vm network add lab 10.3.0.0/24');
+  ok(await step('vm network add iso 10.6.0.0/24 hostonly', /vm: network iso: 10\.6\.0\.0\/24/, 20000), '... iso 10.6.0.0/24, host-only');
+  ok(await step('vm network add bad 10.3.0.128/25', /overlaps another/, 20000), '... one overlapping lab refused');
+  ok(await step('vm net t lab', /vm: t on network lab/, 20000), 'vm net t lab: moved while it runs');
+  await sleep(1000);
+  ok(await step('vm send t ifconfig', /vm1 t: +inet 10\.3\.0\.2\b/, 30000), '... t is 10.3.0.2 there (its base + 2)');
+  await settle(1, 't');
+  ok(/vm1 t: +gateway 10\.3\.0\.254 +dns 10\.3\.0\.254/.test(text), "... lab's gateway and DNS, the router");
+  ok(await step('vm send t ping -c 2 10.3.0.254', /vm1 t: .*bytes from 10\.3\.0\.254/, 40000), "... t pings lab's gateway");
+  await settle(1, 't');
+  ok(await step('vm send t ping -c 2 -W 500 10.4.0.3', /vm1 t: 2 packets transmitted, 0 received/, 40000), '... lab does not reach nat (u, 10.4.0.3)');
+  await settle(1, 't');
+  await step('vm info t', /attached (yes|no)/, 20000);
+  ok(/netmode nat 10\.3\.0\.2 net lab/.test(text.slice(text.lastIndexOf('id 1\n'))), "vm info t: netmode nat 10.3.0.2 net lab");
+  ok(await step('vm net u iso', /vm: u on network iso/, 20000), 'vm net u iso: onto the host-only network');
+  await sleep(1000);
+  ok(await step('vm send u ifconfig', /vm2 u: .*host-only/, 30000), "... u's ifconfig says host-only");
+  await settle(2, 'u');
+  ok(await step('vm send u ping -c 2 10.6.0.254', /vm2 u: .*bytes from 10\.6\.0\.254/, 40000), "... u pings iso's gateway");
+  await settle(2, 'u');
+  ok(await step('vm send u ping -c 2 -W 500 10.4.0.1', /vm2 u: 2 packets transmitted, 0 received/, 40000), '... nothing past it (VM 0 on nat not reached)');
+  await settle(2, 'u');
+  ok(await step('vm network', /MACHINES[^]*iso +nat +10\.6\.0\.0\/24 +10\.6\.0\.254 +host-only +u/, 20000) &&
+    /lab +nat +10\.3\.0\.0\/24 +10\.3\.0\.254 +outside +t/.test(text), 'vm network lists lab (t) and iso (host-only, u)');
+  ok(await step('vm network del lab', /machines are on lab/, 20000), 'lab not deleted with t on it');
+  ok(await step('vm net t none', /vm: t unplugged/, 20000), 'vm net t none: unplugged');
+  await sleep(1000);
+  ok(await step('vm send t ifconfig', /vm1 t: .*no link/, 30000), '... no link');
+  await settle(1, 't');
+  ok(await step('vm net t nat', /vm: t inside/, 20000) && await step('vm net u nat', /vm: u inside/, 20000), 'both back on nat');
+  await sleep(1000);
+  ok(await step('vm send u ping -c 2 t', /vm2 u: .*bytes from 10\.4\.0\.2\b/, 40000), '... u reaches t by its name, 10.4.0.2 again');
+  await settle(2, 'u');
+  ok(await step('vm network del lab', /vm: network lab deleted/, 20000), 'lab deleted once empty');
+  ok(await step('vm network set iso outside', /vm: network iso: 10\.6\.0\.0\/24, its way out on/, 20000), 'iso given its way out');
+  ok(await step('cat /vm/networks.cfg', /iso nat 10\.6\.0\.0\/24 outside/, 20000), 'kept in /vm/networks.cfg');
   ok(await step('vm stop u -f', /vm2 u halted/, 60000), 'vm stop -f: at once');
   ok(await step('vm stop t -f', /vm1 t halted/, 60000), '... and t');
   ok(await step('vm create big 64 600 c4ix-text', /an image is 512 MB at most here/, 60000), 'an image over the cap (600 MB) is refused');

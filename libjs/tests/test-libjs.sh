@@ -116,11 +116,11 @@ node libjs/tests/test-unpack.mjs || fail=1   # a file made from its package when
 node libjs/tests/test-kept.mjs   || fail=1   # the Uploads' folders, and Saved Files' lists and tars
 node libjs/tests/test-paste.mjs  || fail=1   # a paste typed a line at a time into C4DOS and C4KE; the terminal's cursor
 node libjs/tests/test-pcdisk.mjs || fail=1   # the hypervisor's PC disk (pcdisk.js): sparse chunks, zeros given back, the quota, its server
-node libjs/tests/test-nat.mjs    || fail=1   # the hypervisor's router (nat.js): ARP, pings, NAT out and back, DNS, forwards
+node libjs/tests/test-nat.mjs    || fail=1   # the hypervisor's router (nat.js): ARP, pings, NAT out and back, DNS, forwards; the networks (hvnet.js)
 }
 
 # ---- the hypervisor (hv.js): C4IX as VM 0 under cli.js --hv, two guests on
-# threads, a disk kept across a restart, pings, the cap ----------------------
+# threads, a disk kept across a restart, pings, the networks, the cap ----------------------
 part_hv () {
 node libjs/tests/test-hv.mjs "$IMAGES" || fail=1
 }

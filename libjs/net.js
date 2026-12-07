@@ -38,6 +38,12 @@
 //     STATUS's 4 and reads IP and the route again. C4IX has no DHCP client
 //     and needs none.
 //
+// A card of the hypervisor's machines (hvCard: hvnet.js's cardFor) is on
+// one of its networks (docs/c4pc-network.md, "Networks"), a channel each,
+// or on none (STATUS without its link): it hears where it is to be, and
+// the other machines' names and addresses, on the switch's control channel
+// (CHANNEL-ctl), and moves at once, as a c4pc machine does at vm net.
+//
 // It keeps 64 frames for the kernel, takes only those for its MAC or
 // broadcast, and drops (counted) what it has no room for. Nothing here is
 // Node's: a page's worker fits one, and so does Node 22's WebSocket.
@@ -57,6 +63,9 @@ export class NetCard {
     this.ip = opts.mac ? 0 : (0x0a040001 + this.id) >>> 0;
     this.route = null;                  // {gw, dns, bits, mtu}: a lease's; null on a hub
     this.changed = false;               // STATUS's 4
+    this.link = true;                   // STATUS's 1: false unplugged (hvCard, vm net NAME none)
+    this.peers = null;                  // the hypervisor's machines: [id, name, ip] each (hvCard)
+    this.ctl = null;
     this.dhcp = null;                   // a relay's card: its lease (Dhcp)
     this.q = [];
     this.addr = 0; this.len = 0; this.result = 0;
@@ -93,16 +102,33 @@ export class NetCard {
     this.ip = 0; this.route = null; this.changed = true;
     if (this.onwake) this.onwake();
   }
-  // a name to an address: vmN is 10.4.0.N+1, as beyond c4pc's switch (a hub's)
+  // onto another port (the hypervisor's network SEG's, or none: no link)
+  // at address IP with route ROUTE: the kernel sees it at STATUS's 4
+  retune(port, ip, route, link = true) {
+    if (this.port && this.port.close) this.port.close();
+    this.port = port || { send() {}, close() {} };
+    this.port.onframe = f => this.receive(f);
+    this.q = [];                        // what waited was the other network's
+    this.ip = ip >>> 0; this.route = route ? { ...route } : null; this.link = !!link;
+    this.changed = true;
+    if (this.onwake) this.onwake();
+  }
+  // a name to an address: one of the hypervisor's machines (its name, or
+  // vmN), as c4pc's switch answers; else vmN is 10.4.0.N+1, as beyond it (a hub's)
   resolve(s) {
     const m = /^vm(\d+)$/.exec(s);
+    if (this.peers) {
+      for (const [id, name, ip] of this.peers) if (ip && m && id === +m[1]) return ip | 0;
+      for (const [, name, ip] of this.peers) if (ip && name === s) return ip | 0;
+      return s === this.name ? this.ip | 0 : 0;
+    }
     if (m && +m[1] < 254 && !this.dhcp) return (0x0a040001 + +m[1]) | 0;
     if (s === this.name) return this.ip | 0;
     return 0;
   }
   read32(a) {
     switch (a) {
-      case STATUS: return 1 | (this.q.length ? 2 : 0) | (this.changed ? 4 : 0);
+      case STATUS: return (this.link ? 1 : 0) | (this.q.length ? 2 : 0) | (this.changed ? 4 : 0);
       case MAC0: return (this.mac[0] | this.mac[1] << 8 | this.mac[2] << 16 | this.mac[3] << 24) | 0;
       case MAC1: return this.mac[4] | this.mac[5] << 8;
       case IP: return this.ip | 0;
@@ -153,6 +179,7 @@ export class NetCard {
   // frames in and out, bytes in and out, dropped (c4pc's net_counts)
   counts() { return [this.rx, this.tx, this.rxb, this.txb, this.drops]; }
   close() {
+    if (this.ctl) { this.ctl.close(); this.ctl = null; }
     if (this.dhcp) this.dhcp.stop();
     if (this.port && this.port.close) this.port.close();
   }
@@ -168,6 +195,42 @@ export class ChannelPort {
   }
   send(f) { this.bc.postMessage(f); }
   close() { this.bc.close(); }
+}
+
+// The hypervisor's networks (hvnet.js): network SEG's channel, the
+// switch's CHANNEL for nat (0) as before; and its control channel
+export const segChannel = (channel, seg) => seg ? `${channel}-n${seg}` : channel;
+export const ctlChannel = channel => `${channel}-ctl`;
+// A card of the hypervisor's machine SPEC.id (hvnet.js cardFor: { channel,
+// id, name, hv, seg, ip, route, link }; seg 255 none). It says hello on
+// the control channel, and is told there where it is to be ({ op: 'tune',
+// id, seg, ip, route, link }) and who the machines are ({ op: 'peers',
+// list }), at its start and whenever that changes (vm net, vm network)
+export function hvCard(spec) {
+  const id = spec.id | 0, seg = spec.seg === undefined ? 0 : spec.seg;
+  const on = spec.link !== false && seg !== 255;
+  const card = new NetCard(on ? new ChannelPort(segChannel(spec.channel, seg)) : { send() {}, close() {} }, id, spec.name || '');
+  card.ip = on ? (spec.ip === undefined ? (0x0a040001 + id) >>> 0 : spec.ip >>> 0) : 0;
+  if (spec.route && on) card.route = { ...spec.route };
+  card.link = on;
+  card.seg = on ? seg : 255;
+  if (spec.peers) card.peers = spec.peers;
+  if (typeof BroadcastChannel === 'undefined') return card;
+  const bc = new BroadcastChannel(ctlChannel(spec.channel));
+  bc.onmessage = e => {
+    const m = e.data;
+    if (!m || typeof m !== 'object') return;
+    if (m.op === 'peers') card.peers = m.list;
+    else if (m.op === 'tune' && m.id === id) {
+      const s = m.link ? m.seg : 255;
+      if (s === card.seg && card.ip === m.ip >>> 0 && JSON.stringify(card.route) === JSON.stringify(m.route || null)) return;
+      card.seg = s;
+      card.retune(m.link ? new ChannelPort(segChannel(spec.channel, s)) : null, m.link ? m.ip : 0, m.link ? m.route : null, m.link);
+    }
+  };
+  card.ctl = bc;
+  bc.postMessage({ op: 'hello', id });
+  return card;
 }
 
 // A relay: a WebSocket to URL (ws: or wss:), one binary message a frame

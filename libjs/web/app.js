@@ -687,7 +687,8 @@ function upNeeds(names) {
     for (const f of need.opt || []) file(f, 'opt');
     const left = missing.length ? `${missing.length} to add` : anyMissing.length ? 'one of them to add' : 'ready';
     const run = document.createElement('div'); run.className = 'run dim';
-    run.textContent = `${left} — C4DOS: on ${need.dos}, grin's ${need.c4dos}; C4IX: ${need.c4ix}; bare machine: system ${need.bare}`;
+    run.textContent = `${left} — ` + [need.dos && `C4DOS: on ${need.dos}, grin's ${need.c4dos}`, `C4IX: ${need.c4ix}`,
+                                     need.bare && `bare machine: system ${need.bare}`].filter(Boolean).join('; ');
     li.append(head, files, run);
     el.append(li);
   }

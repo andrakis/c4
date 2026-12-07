@@ -463,7 +463,7 @@ static void desktop(int x, int y, int w, int h) {
 // themselves in /etc/desktop.apps (games/README.md).
 
 enum { GO_RUN = 0 - 1, GO_OFF = 0 - 2, GO_CMD = 0 - 3 };
-enum { M_GO, M_GAMES, M_GROUPS, N_MENUS = 12, N_GAMES = 128, APPS_MAX = 8192, GO_ROW = 26, GO_DEPTH = 3 };
+enum { M_GO, M_GAMES, M_GROUPS, N_MENUS = 32, N_GAMES = 192, APPS_MAX = 8192, GO_ROW = 26, GO_DEPTH = 3 };
 struct go_item { char *label; int kind; int opens; char *cmd; int menu; };
 static struct go_item start_items[] = {
     { "Terminal", K_TERM }, { "Files", K_FILES }, { "Text Editor", K_NOTE }, { "IDE", K_EDIT },

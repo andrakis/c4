@@ -120,7 +120,7 @@ node libjs/tests/test-nat.mjs    || fail=1   # the hypervisor's router (nat.js):
 }
 
 # ---- the hypervisor (hv.js): C4IX as VM 0 under cli.js --hv, two guests on
-# threads, a disk kept across a restart, pings, the cap ----------------------
+# threads, a disk kept across a restart, pings, the networks, the cap ----------------------
 part_hv () {
 node libjs/tests/test-hv.mjs "$IMAGES" || fail=1
 }

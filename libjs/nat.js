@@ -17,13 +17,20 @@
 // it), under node whatever the host gives. Its lease is setLease(ip,
 // bits, gw, dns, mtu), or none (clearLease).
 //
+// Every NAT network of the switch's (docs/c4pc-network.md, "Networks";
+// hvnet.js) has the router as its gateway, at the subnet's last host
+// (10.4.0.254 on nat, network 0), MAC 52:54:00:c4:SEG:fe: rn[SEG]
+// (net()). A host-only one (its way out off) gets ARP and ping from it and
+// nothing more: no NAT, no DNS, no forward into it. The networks do not
+// reach each other through it (counted, "other").
+//
 // Left out, as nat.c: fragments, IP options, ICMP errors from outside,
 // IPv6. A SYN's MSS is cut to the outside MTU - 40, both ways.
 
 const FMAX = 1536, NFLOW = 1024, NFWD = 32, NARP = 8, PLO = 40000, PHI = 60000;
 const P_TCP = 6, P_UDP = 17, P_ICMP = 1;
 export const RIP = 0x0a0400fe;            // 10.4.0.254
-const INNET = 0x0a040000;                 // 10.4.0.0/24
+export const NNET = 8;                    // the switch's networks: 0 nat, 1 lan, 2-7 the user's
 export const ROUTER_MAC = Uint8Array.from([0x52, 0x54, 0x00, 0xc4, 0x00, 0xfe]);
 
 const g16 = (p, k) => p[k] << 8 | p[k + 1];
@@ -35,13 +42,20 @@ const fold = s => { while (s >>> 16) s = (s & 0xffff) + (s >>> 16); return s; };
 const adj = (p, k, old, nw) => p16(p, k, ~fold((~g16(p, k) & 0xffff) + (~old & 0xffff) + (nw & 0xffff)) & 0xffff);
 const adj32 = (p, k, old, nw) => { adj(p, k, old >>> 16, nw >>> 16); adj(p, k, old & 0xffff, nw & 0xffff); };
 const ipstr = a => `${a >>> 24}.${(a >>> 16) & 255}.${(a >>> 8) & 255}.${a & 255}`;
+const rmac = seg => Uint8Array.from([0x52, 0x54, 0x00, 0xc4, seg & 255, 0xfe]);
 const bits = m => { let n = 0; while (m & 0x80000000) { n++; m = (m << 1) >>> 0; } return n; };
 
 export class Router {
-  // INSIDE(frame): a frame onto the switch; OUTSIDE: the way out's port
-  // ({ send(frame), onframe }), its MAC MAC (6 bytes)
+  // INSIDE(frame, seg): a frame onto NAT network SEG of the switch;
+  // OUTSIDE: the way out's port ({ send(frame), onframe }), its MAC MAC (6 bytes)
   constructor(inside, outside, mac) {
     this.inside = inside;
+    // each NAT network's inside: its subnet, the router's address and MAC
+    // there, its way out on or off; frames NATed out and in, dropped for
+    // being host-only or for another network (nat.c's rn[])
+    this.rn = [];
+    for (let k = 0; k < NNET; k++) this.rn.push({ used: false, outside: false, bits: 0, base: 0, mask: 0, gw: 0, mac: rmac(k), out: 0, in: 0, hostonly: 0, other: 0 });
+    Object.assign(this.rn[0], { used: true, outside: true, bits: 24, base: 0x0a040000, mask: 0xffffff00, gw: RIP });
     this.port = outside; this.mac = Uint8Array.from(mac);
     this.oip = 0; this.omask = 0; this.ogw = 0; this.odns = 0; this.omtu = 1500; this.leaseS = 0;
     this.now = Date.now();
@@ -104,12 +118,14 @@ export class Router {
   }
 
   // ---- the switch's side ----
-  toInside(f) {
-    const id = (f[33] & 255) - 1;               // 10.4.0.N's MAC: 52:54:00:c4:ID>>8:ID, ID = N - 1
+  // to the machine of network SEG at the datagram's destination: its MAC
+  // 52:54:00:c4:ID>>8:ID, at base + ID + 1
+  toInside(f, seg) {
+    const r = this.rn[seg], id = (g32(f, 30) - r.base - 1) >>> 0;
     f.set([0x52, 0x54, 0x00, 0xc4, (id >> 8) & 255, id & 255], 0);
-    f.set(ROUTER_MAC, 6); p16(f, 12, 0x0800);
-    this.c.in++;
-    this.inside(f);
+    f.set(r.mac, 6); p16(f, 12, 0x0800);
+    this.c.in++; r.in++;
+    this.inside(f, seg);
   }
 
   // ---- NAT ----
@@ -130,7 +146,7 @@ export class Router {
       for (const e of this.fl) if (e.last < old.last) old = e;
       this.c.evict++; this.flowDrop(old);
     }
-    const e = { proto: 0, fwd: false, st: 0, in_port: 0, out_port: 0, rem_port: 0, in_ip: 0, rem_ip: 0, in_rem_ip: 0, last: this.now };
+    const e = { proto: 0, seg: 0, fwd: false, st: 0, in_port: 0, out_port: 0, rem_port: 0, in_ip: 0, rem_ip: 0, in_rem_ip: 0, last: this.now };
     this.fl.push(e);
     return e;
   }
@@ -170,8 +186,10 @@ export class Router {
     if (proto === P_TCP ? tl >= 20 : proto === P_UDP || proto === P_ICMP ? tl >= 8 : false) return { t: ip + 20, tl, proto };
     return null;
   }
-  // a datagram from a machine to anywhere off the switch: out, as ours
-  natOut(f) {
+  // a datagram from a machine of network SEG to anywhere off the switch: out, as ours
+  natOut(f, seg) {
+    const r = this.rn[seg];
+    if (!r.outside) { r.hostonly++; return; }
     if (!this.oip) { this.c.lease++; return; }
     const x = this.l4(f, f.length);
     if (!x) { this.c.proto++; return; }
@@ -180,19 +198,20 @@ export class Router {
     let rem = dst, sp, dp;
     if (proto === P_ICMP) { if (f[t] !== 8) { this.c.proto++; return; } sp = g16(f, t + 4); dp = 0; }
     else { sp = g16(f, t); dp = g16(f, t + 2); }
-    if (dst === RIP) {                                  // DNS, to the outside's server
+    if (dst === r.gw) {                                 // DNS, to the outside's server
       if (proto !== P_UDP || dp !== 53 || !this.odns) { this.c.proto++; return; }
       rem = this.odns;
     }
-    let e = this.fl.find(c => c.proto === proto && c.in_ip === src && c.in_port === sp && c.rem_ip === rem && c.rem_port === dp && c.in_rem_ip === dst);
+    let e = this.fl.find(c => c.seg === seg && c.proto === proto && c.in_ip === src && c.in_port === sp && c.rem_ip === rem && c.rem_port === dp && c.in_rem_ip === dst);
     if (!e) {
       if (proto === P_TCP && (f[t + 13] & 0x16) !== 2) { this.c.noflow++; return; }   // only a SYN begins one
       const op = this.portNew(proto);
       if (op < 0) { this.c.noflow++; return; }
       e = this.flowNew();
-      Object.assign(e, { proto, in_ip: src, in_port: sp, rem_ip: rem, rem_port: dp, in_rem_ip: dst, out_port: op });
+      Object.assign(e, { proto, seg, in_ip: src, in_port: sp, rem_ip: rem, rem_port: dp, in_rem_ip: dst, out_port: op });
     }
     e.last = this.now;
+    r.out++;
     if (proto === P_TCP) this.tcpNote(e, f[t + 13], false);
     const ck = proto === P_TCP ? t + 16 : proto === P_UDP ? t + 6 : t + 2;
     const udp0 = proto === P_UDP && !g16(f, ck);
@@ -229,8 +248,10 @@ export class Router {
     if (!e && proto !== P_ICMP) {
       const w = this.fw.find(w => w.proto === proto && w.oport === dp);
       if (w && !(proto === P_TCP && (f[t + 13] & 0x16) !== 2)) {
+        const r = this.rn[w.seg];
+        if (!r.used || !r.outside) { r.hostonly++; return; }
         e = this.flowNew();
-        Object.assign(e, { proto, fwd: true, in_ip: w.ip, in_port: w.port, rem_ip: src, rem_port: sp, in_rem_ip: src, out_port: dp });
+        Object.assign(e, { proto, seg: w.seg, fwd: true, in_ip: w.ip, in_port: w.port, rem_ip: src, rem_port: sp, in_rem_ip: src, out_port: dp });
       }
     }
     if (!e) { this.c.noflow++; return; }
@@ -255,18 +276,18 @@ export class Router {
       p16(f, t + 2, e.in_port);
       if (proto === P_TCP) this.mssClamp(f, t, tl);
     }
-    this.toInside(f);
+    this.toInside(f, e.seg);
   }
-  // an echo request answered back out of its way in
-  echoReply(f, inside) {
+  // an echo request answered back out of its way in: INSIDE, network SEG's
+  echoReply(f, inside, seg = 0) {
     const x = this.l4(f, f.length);
     if (!x || x.proto !== P_ICMP || f[x.t] !== 8) { this.c.proto++; return; }
     const a = g32(f, 26), b = g32(f, 30);
     p32(f, 26, b); p32(f, 30, a);
     adj(f, x.t + 2, 0x0800, 0x0000); f[x.t] = 0;
     const m = f.slice(6, 12);
-    f.set(m, 0); f.set(inside ? ROUTER_MAC : this.mac, 6);
-    if (inside) this.inside(f); else this.cardOut(f);
+    f.set(m, 0); f.set(inside ? this.rn[seg].mac : this.mac, 6);
+    if (inside) this.inside(f, seg); else this.cardOut(f);
   }
 
   // a frame from the way out
@@ -289,29 +310,62 @@ export class Router {
       else this.natIn(b.subarray(0, 14 + tot));
     }
   }
-  // a frame from the switch (a machine's): ARP for 10.4.0.254, or to our MAC
-  fromInside(f0) {
-    const len = f0.length;
-    if (len < 14 || len > FMAX) return;
+  // is IP on another of the NAT networks than SEG
+  otherNet(seg, ip) {
+    return this.rn.some((r, k) => k !== seg && r.used && ((ip ^ r.base) & r.mask) === 0);
+  }
+  // a frame from a machine of NAT network SEG (0 nat): ARP for its gateway,
+  // or to the router's MAC there
+  fromInside(f0, seg = 0) {
+    const len = f0.length, r0 = this.rn[seg];
+    if (len < 14 || len > FMAX || !r0 || !r0.used) return;
     const b = Uint8Array.from(f0), type = g16(b, 12);
     if (type === 0x0806 && len >= 42 && g16(b, 14) === 1 && g16(b, 16) === 0x0800) {
-      if (g16(b, 20) === 1 && g32(b, 38) === RIP) {
+      if (g16(b, 20) === 1 && g32(b, 38) === r0.gw) {
         const r = new Uint8Array(60);
-        r.set(b.subarray(22, 28), 0); r.set(ROUTER_MAC, 6); p16(r, 12, 0x0806);
+        r.set(b.subarray(22, 28), 0); r.set(r0.mac, 6); p16(r, 12, 0x0806);
         p16(r, 14, 1); p16(r, 16, 0x0800); r[18] = 6; r[19] = 4; p16(r, 20, 2);
-        r.set(ROUTER_MAC, 22); p32(r, 28, RIP);
+        r.set(r0.mac, 22); p32(r, 28, r0.gw);
         r.set(b.subarray(22, 28), 32); r.set(b.subarray(28, 32), 38);
-        this.inside(r);
+        this.inside(r, seg);
       }
-    } else if (type === 0x0800 && len >= 34 && b.subarray(0, 6).every((v, k) => v === ROUTER_MAC[k])) {
+    } else if (type === 0x0800 && len >= 34 && b.subarray(0, 6).every((v, k) => v === r0.mac[k])) {
       const hl = (b[14] & 15) * 4, tot = g16(b, 16), dst = g32(b, 30);
       if ((b[14] >> 4) !== 4 || hl !== 20 || tot > len - 14 || tot < 28) this.c.proto++;
       else if (g16(b, 20) & 0x3fff) this.c.frag++;
-      else if (dst === RIP && b[23] === P_ICMP && b[34] === 8) this.echoReply(b.subarray(0, 14 + tot), true);
-      else if ((dst & 0xffffff00) >>> 0 === INNET && dst !== RIP) this.c.proto++;
+      else if (dst === r0.gw && b[23] === P_ICMP && b[34] === 8) this.echoReply(b.subarray(0, 14 + tot), true, seg);
+      else if (((dst ^ r0.base) & r0.mask) === 0 && dst !== r0.gw) this.c.proto++;
+      else if (this.otherNet(seg, dst)) r0.other++;
       else if (b[22] <= 1) this.c.ttl++;
-      else this.natOut(b.subarray(0, 14 + tot));
+      else this.natOut(b.subarray(0, 14 + tot), seg);
     }
+  }
+
+  // C_ROUTE of network SEG's machines: gateway, DNS (none when host-only),
+  // prefix bits, MTU; null, no such network (nat.c router_route)
+  route(seg) {
+    const r = this.rn[seg];
+    return r && r.used ? { gw: r.gw, dns: r.outside ? r.gw : 0, bits: r.bits, mtu: 1500 } : null;
+  }
+  // network SEG defined or changed (USED, BASE/BITS, the router at GW, its
+  // way out OUTSIDE), or gone (nat.c router_net; hvnet.js's netdef). Its
+  // flows go when its addresses or its way out do, its forwards when its
+  // addresses do
+  net(seg, used, base, nbits, gw, outside) {
+    const r = this.rn[seg];
+    if (!r) return;
+    base >>>= 0;
+    const moved = !used || !r.used || r.base !== base || r.bits !== nbits;
+    if (moved || !outside) for (const e of this.fl.slice()) if (e.seg === seg) this.flowDrop(e);
+    if (moved) this.fw = this.fw.filter(w => w.seg !== seg);
+    if (!used) { r.used = false; return; }
+    if (moved) r.out = r.in = r.hostonly = r.other = 0;
+    Object.assign(r, { used: true, outside: !!outside, bits: nbits, base, mask: (0xffffffff << (32 - nbits)) >>> 0, gw: gw >>> 0 });
+  }
+  // network SEG's counts: frames out, in; dropped host-only, for another network
+  netCounts(seg) {
+    const r = this.rn[seg];
+    return r ? [r.out, r.in, r.hostonly, r.other] : [0, 0, 0, 0];
   }
 
   tick(ms) {
@@ -324,8 +378,9 @@ export class Router {
     for (const e of this.fl.slice()) if (ms - e.last > this.flowLife(e)) this.flowDrop(e);
   }
 
-  // C_FORWARD: PROTO port OPORT of the outside's address to IP:PORT; DEL takes it away. 0, or -1
-  forward(proto, oport, ip, port, del) {
+  // C_FORWARD: PROTO port OPORT of the outside's address to IP:PORT of
+  // network SEG (not host-only); DEL takes it away. 0, or -1
+  forward(proto, oport, ip, port, del, seg = 0) {
     if ((proto !== P_TCP && proto !== P_UDP) || oport <= 0 || oport > 65535 || (oport >= PLO && oport < PHI)) return -1;
     const i = this.fw.findIndex(w => w.proto === proto && w.oport === oport);
     if (i >= 0) {
@@ -334,8 +389,9 @@ export class Router {
       for (const e of this.fl.slice()) if (e.fwd && e.proto === proto && e.out_port === oport) this.flowDrop(e);
       return 0;
     }
-    if (del || port <= 0 || port > 65535 || ((ip & 0xffffff00) >>> 0) !== INNET || this.fw.length >= NFWD) return -1;
-    this.fw.push({ proto, oport, ip: ip >>> 0, port });
+    const r = this.rn[seg];
+    if (del || port <= 0 || port > 65535 || !r || !r.used || !r.outside || ((ip ^ r.base) & r.mask) !== 0 || this.fw.length >= NFWD) return -1;
+    this.fw.push({ proto, seg, oport, ip: ip >>> 0, port });
     return 0;
   }
 

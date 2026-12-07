@@ -433,14 +433,22 @@ a cap on each machine's; the switch and the way out.
   starts the disk afresh. Where there is no OPFS (a private window) the
   disk is in memory, for the visit.
 - **The network** (`libjs/hvnet.js`, `libjs/nat.js`): the machines'
-  switch is a BroadcastChannel of the page's own, every machine's card on
-  it (VM 0 10.4.0.1, guest N 10.4.0.N+1); the router at 10.4.0.254 is
-  nat.c in JS, on VM 0's thread, the gateway and DNS server the cards are
-  given (C_ROUTE). Its way out is a relay (the libjs-wsnet work's
-  RelayPort: a websockproxy over a WebSocket, an address leased by DHCP),
-  `?relay=URL`, the site's, or the page's server's `/relay`; `vm forward`
-  works as on the PC, from the relay's side. `vm net NAME bridge` puts a
-  machine on the relay with an address of its own, from its next start.
+  switch has the PC's networks (docs/c4pc-network.md, "Networks"): nat
+  (VM 0 10.4.0.1, guest N 10.4.0.N+1), lan, and up to six of `vm network
+  add`'s, each a BroadcastChannel of the page's own that its machines'
+  cards are on. The router is nat.c in JS, on VM 0's thread, on each NAT
+  network at its gateway (10.4.0.254 on nat), the gateway and DNS server
+  the cards are given (C_ROUTE; no DNS when host-only). NETDEF, NETDEL,
+  NETINFO and NETMODE are hv.c's, so `vm network`, `vm net NAME
+  NETWORK|none` and Networks work as on the PC. A card hears where it is
+  to be, and the other machines' names and addresses, on a control
+  channel (net.js hvCard): `vm net` moves a running C4IX guest at once (a
+  Linux guest from its next start). The way out is a relay (the
+  libjs-wsnet work's RelayPort: a websockproxy over a WebSocket, an
+  address leased by DHCP), `?relay=URL`, the site's, or the page's
+  server's `/relay`; `vm forward` works as on the PC, from the relay's
+  side. `vm net NAME bridge` (or `lan`) puts a machine on the relay with
+  an address of its own, from its next start.
 - **Linux on OpenRISC 1000** (`vm create NAME 64 0 linux-openrisc1000`): a
   guest of another machine's. It is jor1k's OpenRISC emulator running
   Linux 4.1 (`libjs/or1k.js`, `libjs/or1k/README.md`), not a c4m.
@@ -457,8 +465,9 @@ a cap on each machine's; the switch and the way out.
 - **Under node**: `node libjs/cli.js --hv --hv-disk DIR -d
   src/c4bb/images/disk --mmu src/c4bb/images/c4ix32.c4r` runs the same,
   the guests on threads, their consoles on stderr; `libjs/tests/test-hv.mjs`
-  is its test (two guests, a disk kept across a restart, pings, the cap),
-  and test-pcdisk.mjs and test-nat.mjs the store's and the router's.
+  is its test (two guests, a disk kept across a restart, pings, the
+  networks, the cap), and test-pcdisk.mjs and test-nat.mjs the store's and
+  the router's and networks'.
 
 ## Stages
 

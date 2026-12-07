@@ -2,7 +2,8 @@
 // "In the browser"): ?system=hv boots C4IX as VM 0 on two CPUs with the PC
 // disk (OPFS, erased first); on its console's shell vm makes and starts a
 // text guest and a desktop guest, each on threads of its own; one is typed
-// at and pings VM 0; the desktop guest is attached (its screen on the
+// at and pings VM 0, and is moved onto a network of its own (lab) and
+// back; the desktop guest is attached (its screen on the
 // page) and Ctrl+Alt+Home comes back; an image over the cap is refused;
 // and after a reload /vm and its machines are still there. Over CDP, in a
 // tab of its own in one of the user's Chromes (cdp.mjs), against a page
@@ -98,6 +99,21 @@ try {
     t = await run('vm log', /\$ $/, 40);
     ok("... and looks up github.com through 10.4.0.254's DNS", /vm1 g: .*Address: \d+\.\d+\.\d+\.\d+/.test(t), t);
   }
+
+  // the networks (docs/c4pc-network.md, "Networks"; hvnet.js): g moved onto
+  // lab while it runs, where lab's gateway answers; then back on nat
+  t = await run('vm network add lab 10.3.0.0/24', /vm: network lab|overlaps|\$ $/, 40);
+  ok('vm network add lab 10.3.0.0/24', /vm: network lab: 10\.3\.0\.0\/24/.test(t), t);
+  t = await run('vm net g lab', /vm: g |\$ $/, 40);
+  ok('vm net g lab: moved while it runs', /vm: g on network lab/.test(t), t);
+  await sleep(2000);
+  await run('vm send g ping -c 2 10.3.0.254', /\$|#/, 8);
+  await sleep(6000);
+  t = await run('vm log', /\$ $/, 40);
+  ok("... g (10.3.0.2 there) pings lab's gateway", /vm1 g: .*bytes from 10\.3\.0\.254/.test(t), t);
+  await run('vm net g nat', /vm: g |\$ $/, 40);
+  t = await run('vm network del lab', /vm: network lab|machines are|\$ $/, 40);
+  ok('... g back on nat, lab deleted', /vm: network lab deleted/.test(t), t);
 
   t = await run('vm create d 192 0 c4ix', /made:|at most|cannot/, 400);
   t = await run('vm up d', /vm 2: d up|did not/, 400);

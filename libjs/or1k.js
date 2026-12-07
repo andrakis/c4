@@ -117,7 +117,8 @@ export class Or1kMachine {
     w.onmessage = e => this.receive(e.data);
     w.onerror = e => this.emit('error', { message: `or1k: ${e.message || 'the worker failed'}` });
     if (this.opts.hv) await this.hvSlot(this.opts.hv);
-    if (this.opts.net && (this.opts.net.relay || this.opts.net.channel)) await this.openNet(this.opts.net);
+    // (unplugged, vm net NAME none: no card)
+    if (this.opts.net && (this.opts.net.relay || (this.opts.net.channel && this.opts.net.link !== false))) await this.openNet(this.opts.net);
     this.timers.push(setInterval(() => this.send('GetIPS', 0), 1000));
     const fps = this.opts.fps || 20;
     this.timers.push(setInterval(() => {
@@ -184,17 +185,23 @@ export class Or1kMachine {
     if (this.fsReady) return;
     this.fsReady = true;
     const n = this.opts.net || {};
-    this.mergeText('etc/emulator_info', `network:${n.relay || n.channel ? 1 : 0}\ncolumns:${TERM_COLS}\nrows:${TERM_ROWS}\n`);
-    // on the hypervisor's switch (NAT): the address hvnet.js gives machine
-    // ID, 10.4.0.ID+1, its MAC 52:54:00:c4:00:ID, the router 10.4.0.254 its
-    // gateway and DNS server (no DHCP there: c4pc's guests are told theirs).
+    const on = !!(n.relay || (n.channel && n.link !== false));
+    this.mergeText('etc/emulator_info', `network:${on ? 1 : 0}\ncolumns:${TERM_COLS}\nrows:${TERM_ROWS}\n`);
+    // on one of the hypervisor's NAT networks: the address hvnet.js gives
+    // machine ID there (10.4.0.ID+1 on nat), its MAC 52:54:00:c4:00:ID, the
+    // network's router (10.4.0.254 on nat) its gateway and DNS server (none
+    // when host-only; no DHCP there: c4pc's guests are told theirs). Its
+    // network is the one it starts on: vm net moves it at its next start.
     // On the relay the sysroot's own stands: eth0 by DHCP, from the relay
-    if (n.channel) {
+    if (n.channel && on) {
       const id = n.id | 0, hex = id.toString(16).padStart(2, '0');
+      const r = n.route || { gw: 0x0a0400fe, dns: 0x0a0400fe, bits: 24 };
+      const ip = n.ip === undefined ? (0x0a040001 + id) >>> 0 : n.ip >>> 0;
+      const q = a => `${a >>> 24}.${(a >>> 16) & 255}.${(a >>> 8) & 255}.${a & 255}`;
       this.mergeText('etc/network/interfaces', 'auto lo\niface lo inet loopback\n\nauto eth0\niface eth0 inet static\n' +
-        `  address 10.4.0.${id + 1}\n  netmask 255.255.255.0\n  gateway 10.4.0.254\n  hwaddress ether 52:54:00:c4:00:${hex}\n`);
-      this.mergeText('etc/resolv.conf', 'nameserver 10.4.0.254\n');
-      this.netIp = (0x0a040001 + id) | 0;
+        `  address ${q(ip)}\n  netmask ${q((0xffffffff << (32 - r.bits)) >>> 0)}\n  gateway ${q(r.gw)}\n  hwaddress ether 52:54:00:c4:00:${hex}\n`);
+      if (r.dns) this.mergeText('etc/resolv.conf', `nameserver ${q(r.dns)}\n`);
+      this.netIp = ip | 0;
     }
     if (this.opts.uploads) await this.mergeUploads(this.opts.uploads).catch(e => console.warn('or1k: uploads:', e));
     this.send('LoadAndStart', this.boot.kernel);
@@ -223,7 +230,7 @@ export class Or1kMachine {
   // or on the hypervisor's switch (hvnet.js: NAT behind its router) ----
   async openNet(n) {
     const net = await import('./net.js');
-    const port = n.relay ? new net.RelayPort(n.relay, { log: s => console.log(s) }) : new net.ChannelPort(n.channel);
+    const port = n.relay ? new net.RelayPort(n.relay, { log: s => console.log(s) }) : new net.ChannelPort(net.segChannel(n.channel, n.seg | 0));
     port.onframe = f => {
       this.nc[0]++; this.nc[2] += f.length;
       if (n.relay) this.sniffLease(f);

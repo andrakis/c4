@@ -80,7 +80,7 @@ import { STOP } from './c4m.js';
 import { requireSlot } from './hostlock.mjs';
 import { SoundDevice, EVT } from './snd-device.js';
 import { renderWav } from './snd-mix.js';
-import { NetCard, ChannelPort, relayCard } from './net.js';
+import { NetCard, ChannelPort, relayCard, hvCard } from './net.js';
 import { createSocket } from 'node:dgram';
 
 function usage() {
@@ -230,11 +230,11 @@ async function hvControl(o) {
   hvc.pcdisk = disk ? disk.client : null;
   // the machines' switch and its router (hvnet.js): VM 0 at 10.4.0.1 on it,
   // the router's way out a relay (--hv-relay URL) or none
-  const { HvNet, newChannel, ROUTE } = await import('./hvnet.js');
+  const { HvNet, newChannel } = await import('./hvnet.js');
   const channel = newChannel();
   hvc.net = new HvNet(channel, o.hvRelay || '', s => process.stderr.write(s.endsWith('\n') ? s : s + '\n'));
-  hvc.vm0Card = new NetCard(new ChannelPort(channel), 0, 'control');
-  hvc.vm0Card.route = { ...ROUTE };
+  // VM 0's card on nat, moved where vm net says (net.js hvCard)
+  hvc.vm0Card = hvCard({ channel, id: 0, name: 'control', hv: true, ...hvc.net.cardFor(0, 'control') });
   hvc.opts.onGuestLine = (id, name, line) => process.stderr.write(`vm${id} ${name}: ${line}\n`);
   setInterval(() => hvc.pump(), 250).unref();
   return hvc;

@@ -994,6 +994,18 @@ onto iso (host-only, its gateway answers); the list; lab not deleted while
 used; a unplugged (no link, ping has no route) and back inside; lab
 deleted; iso given its way out; `/vm/networks.cfg`.
 
+**In the browser** (2026-12-07): libjs's hypervisor (`?system=hv`,
+docs/c4pc-hypervisor.md "In the browser") has the same networks:
+`libjs/hvnet.js` keeps net.c's tables and answers NETDEF, NETDEL,
+NETINFO and NETMODE alike, a BroadcastChannel a network; `libjs/nat.js`
+is nat.c's router with its `rn[]`. A running C4IX guest moved with `vm
+net` hears it on the switch's control channel and moves at once; there
+is no LAN but the relay (`lan` is bridged onto it). Tested by
+`libjs/tests/test-nat.mjs` (the router on lab and a host-only iso, the
+commands, a card moved, NETINFO's lines), `test-hv.mjs` (as
+test-c4pc-net, under node) and `web-hv.mjs` (a guest onto lab on the
+page).
+
 ## Copying files: FTP (2026-12-06)
 
 Busybox's ftpd (docs/busybox-port.md 10) serves a machine's files. Once,

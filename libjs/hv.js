@@ -28,6 +28,8 @@
 //   once a second for THUMB;
 // - the PC's disk is the browser's storage (pcdisk.js): VM 0's hd0, /vm on
 //   it, guests' images extents of it as hv.c's are, and each CAP_MB at most.
+// - the switch and its networks are hvnet.js's (FORWARD, NETMODE, NETDEF,
+//   NETDEL, NETINFO): the same networks, with no LAN but the relay.
 
 import { readExtents, DiskClient, XmapDisk } from './pcdisk.js';
 
@@ -47,7 +49,7 @@ const R_ID = 0x560, R_A0 = 0x564, R_A1 = 0x568, R_A2 = 0x56c, R_A3 = 0x570, R_CM
 export const C = {
   NAME: 1, MB: 2, ARGS: 3, NEW: 4, START: 5, STOP: 6, ATTACH: 7, DETACH: 8, STATE: 9, INFO: 10, DELETE: 11,
   DISK: 12, ATTACHED: 13, CDROM: 14, SEND: 15, THUMB: 16, LOG: 17, PAUSE: 18, RESUME: 19, SWAP: 20, HOST: 21,
-  PLACE: 22, FORWARD: 23, NETMODE: 24, BOOTMAP: 25, HOSTSYS: 29,
+  PLACE: 22, FORWARD: 23, NETMODE: 24, BOOTMAP: 25, NETDEF: 26, NETDEL: 27, NETINFO: 28, HOSTSYS: 29,
 };
 export const S = { FREE: 0, MADE: 1, RUN: 2, HALT: 3, PAUSE: 4 };
 const STATE_NAME = ['free', 'made', 'running', 'halted', 'paused'];
@@ -373,11 +375,13 @@ export class HvControl {
         if (!this.guestOk(a[0], S.MADE, S.HALT)) return -1;
         this.host.post({ op: 'kill', id: a[0] });
         this.vms[a[0]] = { state: S.FREE, runId: this.vms[a[0]].runId | 0 };
+        if (this.net && this.net.forget) this.net.forget(a[0]);   // a new machine with its id starts on nat
         return 0;
       }
       case C.DISK: case C.CDROM: case C.SWAP: case C.BOOTMAP:
         return this.extents(c, a);
-      case C.FORWARD: case C.NETMODE:
+      // the switch's (hvnet.js): vm forward, vm net, vm network
+      case C.FORWARD: case C.NETMODE: case C.NETDEF: case C.NETDEL: case C.NETINFO:
         return this.net ? this.net.command(c, a, this) : -1;
     }
     return -1;
@@ -497,6 +501,18 @@ export class HvControl {
     if (text.length + 1 > len) text = text.slice(0, Math.max(0, len - 1));
     if (len < 1) return -1;
     return this.wrText(addr, text, len);
+  }
+  // machine ID's card, for NETINFO's port lines (hvnet.js infoAll): up
+  // (running), its counts (rx, tx, rx bytes, tx bytes, drops) and address
+  portStat(id) {
+    if (!id) {
+      const n = (this.machine && this.machine.bus && this.machine.bus.net) || this.vm0Card;
+      return n ? { up: true, c: n.counts(), ip: n.ip >>> 0 } : { up: true, c: [0, 0, 0, 0, 0], ip: 0 };
+    }
+    const v = this.vms[id], s = this.slots[id];
+    const live = v && (v.state === S.RUN || v.state === S.PAUSE);
+    if (!live || !s.w[W.HASNET]) return { up: !!live, c: [0, 0, 0, 0, 0], ip: 0 };
+    return { up: true, c: [0, 1, 2, 3, 4].map(k => s.f[F.NET + k]), ip: s.w[W.NETIP] >>> 0 };
   }
   // VM 0's CPU K's count, its low 32 bits (par.js, smp.js), carried on
   cyc32(k, c) {

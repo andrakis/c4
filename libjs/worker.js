@@ -52,7 +52,7 @@
 //   error   { message }
 
 import { createMachine, boot } from './boot.js';
-import { NetCard, ChannelPort, relayCard } from './net.js';
+import { NetCard, ChannelPort, relayCard, hvCard } from './net.js';
 let netCard = null;                    // boot's net: the card, on the page's tabs' hub or a relay
 import { STOP } from './c4m.js';
 import { keyDown, typeBytes, Paste } from './keys.js';
@@ -216,9 +216,13 @@ function start(msg) {
   if (msg.net && msg.net.relay && typeof WebSocket !== 'undefined') {
     netCard = relayCard(msg.net.relay, { log: m => console.log(m) });
     netCard.onwake = () => wake();
+  } else if (msg.net && msg.net.hv && typeof BroadcastChannel !== 'undefined') {
+    // the hypervisor's machines: on one of its networks (hvnet.js cardFor;
+    // VM 0 is 0, 10.4.0.1 on nat, as on c4pc's switch), moved at vm net
+    netCard = hvCard(msg.net);
+    netCard.onwake = () => wake();
   } else if (msg.net && msg.net.channel && typeof BroadcastChannel !== 'undefined') {
-    // (the hypervisor's machines: VM 0 is 0, 10.4.0.1, as on c4pc's switch;
-    // route: the router's, 10.4.0.254, its gateway and DNS server: nat.js)
+    // (a page's tabs as a hub: machine ID at 10.4.0.ID+1)
     netCard = new NetCard(new ChannelPort(msg.net.channel || 'c4net'), msg.net.hv ? msg.net.id | 0 : msg.net.id | 0 || 1, msg.net.name || '');
     if (msg.net.route) netCard.route = { ...msg.net.route };
     netCard.onwake = () => wake();

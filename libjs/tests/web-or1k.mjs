@@ -2,7 +2,8 @@
 // libjs/or1k.js: jor1k's machine in a Worker, its sysroot beside the page).
 // It boots to a shell on its console, runs a command or two, draws on its
 // framebuffer, takes an upload into /home/user and hands /home/user back as
-// a tar. Then, with its card on the relay (the page's default, as jor1k's):
+// a tar, and pauses; Doom (prboom) plays its demo on the framebuffer and
+// opens its menu on Escape, typed on its screen. Then, with its card on the relay (the page's default, as jor1k's):
 // a DHCP lease from the relay, a ping of the relay, and (unless
 // WSNET_OFFLINE=1) a page fetched from the internet. Over CDP, in a tab of
 // its own in one of the user's Chromes (cdp.mjs):
@@ -91,6 +92,26 @@ try {
   await a.eval('window.c4m.resume()');
   t = await until(a, /after-pause\n[\s\S]*\$ $/, 80);
   ok('resumed, it runs again', /after-pause\n/.test(t), t);
+
+  // ---- Doom on its framebuffer, and keys to it (the keyboard device, while
+  // the screen has the focus): Escape brings up its menu, the red of
+  // NEW GAME ... QUIT GAME where the demo had little ----
+  t = await run(a, 'prboom -height 400', /G_DoPlayDemo/, 480);
+  ok('prboom starts on the framebuffer and plays its demo', /I_SetRes: Using resolution 640x400/.test(t) && /G_DoPlayDemo/.test(t), t);
+  await sleep(4000);
+  const red = () => a.eval(`(() => { const d = document.getElementById('display').getContext('2d').getImageData(190, 120, 240, 190).data;
+    let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 150 && d[i + 1] < 70 && d[i + 2] < 70) n++; return n; })()`);
+  const before = await red();
+  const at = await a.eval(`(() => { const r = document.getElementById('display').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+  await a.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: at[0], y: at[1], button: 'left', clickCount: 1 });
+  await a.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: at[0], y: at[1], button: 'left', clickCount: 1 });
+  ok('a click gives the screen the focus', await a.eval(`document.activeElement && document.activeElement.id === 'display'`));
+  await a.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await sleep(150);
+  await a.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await sleep(2500);
+  const after = await red();
+  ok(`Escape on its screen brings up Doom's menu (red pixels where it draws: ${before} -> ${after})`, after > 4000 && after > 3 * before);
 
   // ---- M2: the card on the relay, jor1k's way: the guest's own DHCP lease ----
   const r = await boot('');

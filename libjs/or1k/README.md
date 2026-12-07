@@ -29,6 +29,17 @@ What the page gives it:
 - **Files:** the Uploads go into `/home/user` at boot (`Or1kMachine.upload`).
   Download home saves `/home/user` as a tar. Everything else is in memory, as
   in jor1k: Reset or a reload loses it.
+- **No sound.** The kernel on disk can't drive jor1k's sound device:
+  - Its device tree's `sound@98000000` is a Renesas FSI with an AK4554 codec
+    on a simple-audio-card. The kernel has the card and codec drivers but no
+    FSI driver, so the card never binds.
+  - ALSA's only card is the dummy, and Doom's sound goes there ("underrun").
+    The 4.4 SMP kernel has no ASoC at all.
+  - jor1k's worker never raises the device's period interrupt anyway: its
+    `Progress` is commented out.
+  - A page-side player and a wall-clock period interrupt were tried; they
+    are kept on helios as `~/gate/or1k/sound-clock.patch` and
+    `vendor-sound.py`, ready for a kernel built with a driver for the device.
 - **One CPU, the asm.js core.** jor1k's `safe` core is far slower and never
   idles; its SMP core never worked well.
 
@@ -105,6 +116,8 @@ re-vendors and re-applies them.
 `libjs/tests/web-or1k.mjs` drives the page over CDP. It checks:
 - the boot, the console, a framebuffer write, an upload and Download home,
   and Pause;
+- Doom (`prboom -height 400`) playing its demo, and Escape typed on its
+  screen bringing up its menu;
 - with the card on the relay: a DHCP lease, a ping of the relay, and curl
   reaching example.com.
 

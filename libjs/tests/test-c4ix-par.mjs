@@ -66,7 +66,7 @@ const check = (ok, what, detail) => {
   console.log(`test-c4ix-par: ${what} ${ok ? 'OK' : 'FAILED'}`);
   if (!ok) { fail = 1; if (detail) console.log(detail.slice(-2000)); }
 };
-const back = t => /(^|\n)c4ix:[^\n]*\$/.test(t);
+const back = t => /(^|\n)c4ix@c4ix:[^\n]*\$/.test(t);
 const type = s => typeBytes(vm, new TextEncoder().encode(s + '\n'));
 // a command, until its own output matches RE, and the prompt after it
 const runFor = (c, re, budget) => { const n0 = out.length; type(c); until(() => re.test(text(n0)), budget); until(() => back(text(n0)), 2000); return text(n0); };

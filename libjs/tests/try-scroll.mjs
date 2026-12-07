@@ -79,7 +79,7 @@ const type = s => { for (const ch of s) key(ch); };
 const start = item => { click(20, SH - TASK_H + 12); until(() => has('Power Off...')); clickText(item); settle(); };
 const executed = () => vm.cycle - vm.skipped;
 
-until(() => consoleText().includes('c4ix:/$'), 2000);
+until(() => consoleText().includes('c4ix@c4ix:/$'), 2000);
 typeBytes(vm, new TextEncoder().encode('wait 4\n'));
 until(() => consoleText().includes('[4] done (0)'), 3000);
 typeBytes(vm, new TextEncoder().encode('mkdir /etc\n'));
@@ -89,7 +89,7 @@ settle();
 typeBytes(vm, new TextEncoder().encode('desktop\n'));
 until(() => consoleText().includes('desktop: running on the display'));
 until(() => gui.w === SW && presents > 0);
-until(() => has(/c4ix:\/\$/), 800);
+until(() => has(/c4ix@c4ix:\/\$/), 800);
 
 // one wheel event, and the instructions until the desktop is idle with its frame shown
 const wheel = (x, y, dy) => {

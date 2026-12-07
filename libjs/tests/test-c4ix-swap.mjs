@@ -164,7 +164,7 @@ const check = (ok, what, detail) => {
   console.log(`test-c4ix-swap: ${what} ${ok ? 'OK' : 'FAILED'}`);
   if (!ok) { fail = 1; if (detail) console.log(detail.slice(-2000)); }
 };
-const back = t => /(^|\n)c4ix:[^\n]*\$/.test(t);
+const back = t => /(^|\n)c4ix@c4ix:[^\n]*\$/.test(t);
 const prompt = from => back(text(from));
 const type = s => typeBytes(vm, new TextEncoder().encode(s + '\n'));
 // a command, and what it printed up to the prompt after it: after its own
@@ -183,7 +183,7 @@ const runFor = (c, re, budget) => { const n0 = out.length; type(c); until(() => 
 const swapLines = t => [...t.matchAll(/swap: (\d+) KB of task (\d+) \(([^)]*)\) at (0x[0-9a-f]+) (out|back in)/g)]
   .map(m => ({ kb: Number(m[1]), task: m[2], name: m[3], va: m[4], dir: m[5] }));
 
-until(() => text().includes('c4ix:/$'), 3000);
+until(() => text().includes('c4ix@c4ix:/$'), 3000);
 // the root archive's unpack, which brings /usr/lib/libc4ix.c4l: task 4 on
 // one CPU, but each CPU's idle task comes before init, so 5 on two -- and
 // "wait 4" there waited for vfsload, long gone, and cc raced the unpack

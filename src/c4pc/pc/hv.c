@@ -37,7 +37,8 @@ enum { R_ID = 0x560, R_A0 = 0x564, R_A1 = 0x568, R_A2 = 0x56c, R_A3 = 0x570, R_C
 enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_ATTACH = 7, C_DETACH = 8,
        C_STATE = 9, C_INFO = 10, C_DELETE = 11, C_DISK = 12, C_ATTACHED = 13, C_CDROM = 14, C_SEND = 15,
        C_THUMB = 16, C_LOG = 17, C_PAUSE = 18, C_RESUME = 19, C_SWAP = 20, C_HOST = 21, C_PLACE = 22,
-       C_FORWARD = 23, C_NETMODE = 24, C_BOOTMAP = 25, C_NETDEF = 26, C_NETDEL = 27, C_NETINFO = 28 };
+       C_FORWARD = 23, C_NETMODE = 24, C_BOOTMAP = 25, C_NETDEF = 26, C_NETDEL = 27, C_NETINFO = 28,
+       C_MYNAME = 30 };                 /* 29 is HOSTSYS, libjs's alone */
 enum { S_FREE, S_MADE, S_RUN, S_HALT, S_PAUSE };
 static const char *STATE_NAME[] = { "free", "made", "running", "halted", "paused" };
 
@@ -601,6 +602,15 @@ static i32 command(machine *m, i32 c) {
   memcpy(a, win(m), sizeof win_args);
   if (c == C_DETACH) { hv_attach(0); return 0; }
   if (c == C_ATTACHED) return attached;
+  /* the asker's name (vm create's; VM 0 "control"), NUL and all, at A0 of
+   * its memory, A1 bytes at most: its length, or -1. C4IX's hostname */
+  if (c == C_MYNAME) {
+    const char *s = me ? vms[me].name : "control";
+    u32 n = 0;
+    while (n < sizeof vms[0].name - 1 && s[n]) n++;
+    if (a[1] <= (i32)n) return -1;
+    return dev_dma_write(m, (u32)a[0], (const u8 *)s, n + 1) == n + 1 ? (i32)n : -1;
+  }
   if (me != 0) return -1;              /* the rest are the control machine's */
   switch (c) {
     case C_NAME: ctl_string((u32)a[0], pend_name, sizeof pend_name); return 0;

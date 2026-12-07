@@ -26,6 +26,6 @@ At c4sh>  (C4KE)
   kboot c4ix.c4r --desktop     ... straight into the desktop
   exit                         back to A:\>
 
-At c4ix:/$  (C4IX)
+At c4ix@c4ix:/$  (C4IX)
   ls, ps, top, desktop         the system C4KE built
   exit                         C4IX stops; C4KE returns, then to A:\>

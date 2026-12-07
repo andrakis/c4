@@ -6,7 +6,7 @@
 //   A:\>     DIR; CD \GAMES\DOOM, DIR, CD \ (the disk's directories)
 //   A:\>     DOOM (quit with F10, Y); BUILD; RUN dosload.c4r c4ke.c4r
 //   c4sh>    doom; tar x c4ix-src.tar; b4ke -f c4ix.b4k; kboot c4ix.c4r
-//   c4ix:/$  doom; exit
+//   c4ix@c4ix:/$  doom; exit
 //   A:\>     MEM
 //
 //   node libjs/serve.mjs PORT --isolate &
@@ -85,7 +85,7 @@ try {
     await tab.key('y'); await sleep(600);
     return ok(what, drawing && await waitRe(prompt, from, 60000), await tail());
   };
-  const A = /A:\\[^>\n]*>\s*$/, KE = /c4sh>\s*$/, IX = /c4ix:\/\$\s*$/;
+  const A = /A:\\[^>\n]*>\s*$/, KE = /c4sh>\s*$/, IX = /c4ix@c4ix:\/\$\s*$/;
 
   ok('the page boots C4DOS on the ladder disk', await waitRe(/TYPE LADDER\.TXT[^]*A:\\>\s*$/, 0, 90000), await tail());
   ok("drive 1 is the ladder's own store", (await tab.eval('window.c4m.persistName')) === 'ladder');
@@ -133,7 +133,7 @@ try {
   o = await step('kboot c4ix.c4r', 'kboot c4ix.c4r', IX, 120000);
   ok('kboot: C4KE stops and the C4IX it built boots', o && o.includes('c4ke: booting c4ix.c4r') && o.includes('C4IX booting'), await tail());
   await step('ls', 'ls', IX);
-  ok('a cursor at c4ix:/$', await cursorShown());
+  ok('a cursor at c4ix@c4ix:/$', await cursorShown());
   await shot('6-c4ix');
   await game('Doom under C4IX, played and quit', 'doom', IX, '7-doom-c4ix');
   o = await step('exit', 'exit', A, 120000);

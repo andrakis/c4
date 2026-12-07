@@ -430,6 +430,8 @@ int init_main(int argc, int argv) {
             if (hd < 0 || vfs_mount_sub(hd, "home", "/home", 0) < 0)
                 kprintf("init: --home %s: its /home could not be mounted at /home (dmesg says why)\n", home);
         }
+        // the machine's name (sys.c), from /etc/hostname if / has it yet
+        hostname_boot();
         boot_done();
         con_booted();
 
@@ -460,6 +462,7 @@ int init_main(int argc, int argv) {
         return 0;
     }
 
+    hostname_boot();
     boot_done();
     con_booted();
     if (!(a = task_spawn(av[i], argc - i, (int)(av + i)))) {

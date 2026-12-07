@@ -58,7 +58,7 @@ const near = (a, b, slack) => Math.abs(a - b) <= slack;
 const USED_SLACK = 1024 + 1028;
 const h = vm.heap, K = n => n >> 10;
 
-check(until(() => text().includes('c4ix:/$')), 'C4IX boots to its shell, the MMU on');
+check(until(() => text().includes('c4ix@c4ix:/$')), 'C4IX boots to its shell, the MMU on');
 sh('wait 4');
 
 let t = sh('cat /proc/meminfo');

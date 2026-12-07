@@ -143,13 +143,13 @@ const check = (ok, what, detail) => {
   if (!ok) { fail = 1; if (detail) console.log(detail.slice(-1500)); }
 };
 // the shell's prompt, after the command's output
-const back = t => /(^|\n)c4ix:[^\n]*\$/.test(t);
+const back = t => /(^|\n)c4ix@c4ix:[^\n]*\$/.test(t);
 const prompt = from => back(text(from));
 const type = s => typeBytes(vm, new TextEncoder().encode(s + '\n'));
 // a command at the prompt, and what it printed
 const run = (c, budget = 20000) => { const n0 = out.length; type(c); until(() => prompt(n0), budget); return text(n0); };
 
-until(() => text().includes('c4ix:/$'), 3000);
+until(() => text().includes('c4ix@c4ix:/$'), 3000);
 check(vm.mmu && vm.mmu.on, 'C4IX turned the MMU on');
 run('wait 4', 40000);
 let t = run('cc -l c4ix -o /tmp/wild.c4r wild.c', 40000);

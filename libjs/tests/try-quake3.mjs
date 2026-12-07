@@ -102,7 +102,7 @@ const type = s => { for (const ch of s) key(ch); };
 const t0 = Date.now();
 const log = s => console.log(`[${((Date.now() - t0) / 1000).toFixed(0)}s sim ${(vm.dev.simMs() / 1000).toFixed(1)}] ${s}`);
 log('boot ' + argv.join(' '));
-if (!until(() => frame.some(s => /c4ix:.*\$/.test(s)), 20000)) { log('no prompt: ' + frame.join(' | ') + '\n' + consoleText().slice(-1500)); process.exit(2); }
+if (!until(() => frame.some(s => /c4ix@c4ix:.*\$/.test(s)), 20000)) { log('no prompt: ' + frame.join(' | ') + '\n' + consoleText().slice(-1500)); process.exit(2); }
 log('terminal prompt');
 const cmd = process.env.CMD || 'pin %d quake --window &';
 for (let k = 1; k <= N; k++) { type(cmd.replace('%d', k) + '\n'); until(() => false, 50); log('started ' + k); }

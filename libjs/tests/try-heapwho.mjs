@@ -73,7 +73,7 @@ if (process.env.DESKTOP) {
   for (let i = 0; i < 200; i++) { vm.run(2e6); gui.drain(); }
   const n1 = out.length;
   vm.pendingSignal = 2;
-  until(() => /c4ix:\/\$/.test(text(n1)), 20000);
+  until(() => /c4ix@c4ix:\/\$/.test(text(n1)), 20000);
   console.log('at the shell');
 } else sh('wait 7');
 const fr0 = sh('free');

@@ -98,7 +98,7 @@ const check = (ok, what, detail) => {
 const type = s => typeBytes(vm, new TextEncoder().encode(s + '\n'));
 const runFor = (c, re, budget) => { const n0 = out.length; type(c); until(() => re.test(text(n0)), budget); return text(n0); };
 
-until(() => text().includes('c4ix:/$'), 3000);
+until(() => text().includes('c4ix@c4ix:/$'), 3000);
 const unpack = (/unpacking c4ix-root\.tgz in the background as task (\d+)/.exec(text()) || [])[1] || 7;
 runFor(`wait ${unpack}`, new RegExp(`\\[${unpack}\\] done`), 40000);
 let t = runFor('cc -l c4ix -o /tmp/racetest.c4r racetest.c', /c4rlink: wrote|error|did not compile/, 400000);

@@ -5,6 +5,8 @@
 # text console on COM1) and two guests, a and b, C4IX at their text
 # consoles from the ISO's /vm/images, their consoles on COM1 as "vm1 a:"
 # and "vm2 b:" lines. Driven over COM1 (qser.py):
+#   - hostnames: VM 0 "control", a and b their machines' names in their
+#     prompts; `hostname box-a` at a changes its prompt
 #   - each machine's card (ifconfig): 10.4.0.1, .2 and .3
 #   - ping: VM 0 to a, a to b, b to VM 0 (by name), b to itself (loopback),
 #     and to an address nobody has (no replies, the ARP unanswered)
@@ -54,6 +56,9 @@ QSER_T=60 python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep:
   "send:mount cdrom\\n" "sleep:1" "send:mkfs hd0\\n" "sleep:2" "send:mkdir /vm\\n" "send:mount hd0 /vm\\n" "sleep:1" \
   "send:vm create a 0 0 c4ix-text\\n" "expect:vm up a starts it" "send:vm create b 0 0 c4ix-text\\n" "expect:vm up b starts it" \
   "send:vm up a\\n" "expect:vm1 a: c4ix-sh" "send:vm up b\\n" "expect:vm2 b: c4ix-sh" "sleep:1" \
+  "send:hostname\\n" "expect:c4ix@control:/$" "send:vm send a hostname\\n" "expect:vm1 a: c4ix@a:/$" \
+  "send:vm send a hostname box-a\\n" "expect:vm1 a: c4ix@box-a:/$" "send:vm send a hostname\\n" "expect:vm1 a: box-a" \
+  "send:vm send a hostname a\\n" "expect:vm1 a: c4ix@a:/$" \
   "send:ifconfig\\n" "expect:RX packets" \
   "send:vm send a ifconfig\\n" "expect:vm1 a:         RX packets" \
   "send:vm send b ifconfig\\n" "expect:vm2 b:         RX packets" \
@@ -124,6 +129,10 @@ L=$W/s.lf
 has () { grep -qaF -- "$2" $L && ok "$1" || bad "$1 ('$2')"; }
 # ... at the start of a line: VM 0's own output, not a guest's
 own () { grep -qa -- "^$2" $L && ok "$1" || bad "$1 ('$2')"; }
+own "hostname: VM 0 is control" "control$"
+has "hostname: a's prompt has its machine's name" "vm1 a: c4ix@a:/$"
+has "hostname: ... and b's" "vm2 b: c4ix@b:/$"
+has "hostname: a renamed, in its prompt" "vm1 a: c4ix@box-a:/$"
 own "VM 0's card: 10.4.0.1" "        inet 10.4.0.1  netmask 255.255.255.0"
 has "a's card: 10.4.0.2" "vm1 a:         inet 10.4.0.2"
 has "b's card: 10.4.0.3" "vm2 b:         inet 10.4.0.3"

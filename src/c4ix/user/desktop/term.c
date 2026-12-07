@@ -348,7 +348,8 @@ int term_open(char *cmd) {
     int i, k;
     struct win *w;
     struct term *t;
-    i = win_open(K_TERM, "Terminal", TG_W + 2 * BORDER + TG_SB_W, TG_H + 2 * BORDER + TITLE_H + 1 + MENU_H, sizeof(struct term));
+    char host[68];
+    i = win_open(K_TERM, "Terminal",TG_W + 2 * BORDER + TG_SB_W, TG_H + 2 * BORDER + TITLE_H + 1 + MENU_H, sizeof(struct term));
     if (i < 0) return 0 - 1;
     w = win_get(i);
     w->resizable = 0;
@@ -360,10 +361,16 @@ int term_open(char *cmd) {
     t->g->apc = apc; t->g->ctx = (char *)t;
     if (cmd) ui_ncpy(t->pending, cmd, 128);
     if (!start(t, "c4ix-sh.c4r", 2, sh_argv)) { tg_say(t->g, "desktop: could not start a shell\n"); t->ended = 1; t->pid = 0 - 1; return i; }
-    // "Terminal - task N": the id ps shows for this window's shell
+    // "Terminal - task N": the id ps shows for this window's shell; then the
+    // machine's name (hostname), unless it is plain c4ix
     ui_cpy(tmp, "Terminal - task ");
     k = ui_len(tmp);
     ui_num(tmp + k, t->pid);
+    if (ugethostname(host, 68) > 0 && ustrcmp(host, "c4ix")) {
+        ui_cat(tmp, " - ");
+        host[20] = 0;
+        ui_cat(tmp, host);
+    }
     win_title(w, tmp);
     return i;
 }

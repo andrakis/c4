@@ -9,7 +9,7 @@
 //   0x57c COUNT  r: machines at most (HV_MAX)
 //
 // VM 0 (HvControl) makes, starts, stops and attaches; any machine may ask
-// its id and detach (HvGuest, a guest's own window). Each guest is a libjs
+// its id and name (MYNAME, 30) and detach (HvGuest, a guest's own window). Each guest is a libjs
 // machine of its own on threads of its own -- a Worker running worker.js
 // on the page, a worker_thread running hvguest.mjs under cli.js --hv --
 // which the HOST makes and ends: VM 0's commands become messages to it,
@@ -50,6 +50,7 @@ export const C = {
   NAME: 1, MB: 2, ARGS: 3, NEW: 4, START: 5, STOP: 6, ATTACH: 7, DETACH: 8, STATE: 9, INFO: 10, DELETE: 11,
   DISK: 12, ATTACHED: 13, CDROM: 14, SEND: 15, THUMB: 16, LOG: 17, PAUSE: 18, RESUME: 19, SWAP: 20, HOST: 21,
   PLACE: 22, FORWARD: 23, NETMODE: 24, BOOTMAP: 25, NETDEF: 26, NETDEL: 27, NETINFO: 28, HOSTSYS: 29,
+  MYNAME: 30,
 };
 export const S = { FREE: 0, MADE: 1, RUN: 2, HALT: 3, PAUSE: 4 };
 const STATE_NAME = ['free', 'made', 'running', 'halted', 'paused'];
@@ -67,6 +68,8 @@ export const W = {
   REQW: 9, REQH: 10, NBLK: 11, HASNET: 12, NETIP: 13, RUNID: 14,
 };
 export const F = { CYC: 0, CYCLES: 8, HEAP: 9, HUSED: 10, SSLOTS: 11, SUSED: 12, BLK: 13, NET: 25, IDLE: 30, UP: 38 };
+// NAME: the guest's name, NUL-ended, in words 16 to 23 (MYNAME)
+const NAME = 64, NAMELEN = 32;
 const WORDS = 0, F64 = 256, CON = 1024, CONLEN = 16384, THUMB = CON + CONLEN, THMAX = 640 * 480;
 export const SLOT = 1310720;               // THUMB + THMAX * 4, rounded up
 export const BLOCK_BYTES = HEADER + HV_MAX * SLOT;
@@ -76,6 +79,7 @@ export function slotViews(sab, id) {
   const at = HEADER + id * SLOT;
   return {
     w: new Int32Array(sab, at + WORDS, 64),
+    name: new Uint8Array(sab, at + WORDS + NAME, NAMELEN),
     f: new Float64Array(sab, at + F64, 96),
     con: new Uint8Array(sab, at + CON, CONLEN),
     thumb: new Int32Array(sab, at + THUMB, THMAX),
@@ -208,6 +212,7 @@ export class HvControl {
     s.w.fill(0); s.f.fill(0);
     v.runId = (v.runId | 0) + 1;
     Atomics.store(s.w, W.RUNID, v.runId);
+    s.name.set(enc.encode(v.name).subarray(0, NAMELEN - 1));
     this.conRead[id] = 0; this.line[id] = '';
     // its arguments: the image's name, then the words of ARGS (hv.c start)
     const argv = ['c4ix.c4r', ...v.args.split(' ').filter(Boolean)].slice(0, 23);
@@ -280,6 +285,7 @@ export class HvControl {
     this.pump();
     if (c === C.DETACH) { this.setAttached(0); return 0; }
     if (c === C.ATTACHED) return Atomics.load(this.hdr, H_ATTACHED);
+    if (c === C.MYNAME) return a[1] > 7 ? this.wrText(a[0], 'control', a[1]) : -1;
     const p = this.pend;
     switch (c) {
       case C.NAME: p.name = this.rdStr(a[0], 31); return 0;
@@ -605,9 +611,21 @@ export class HvGuest {
           if (Atomics.load(this.hdr, H_ATTACHED) === this.id) Atomics.store(this.hdr, H_ATTACHED, 0);
           this.post({ type: 'hv-detach', id: this.id });
           this.win[4] = 0;
-        } else this.win[4] = v === C.ATTACHED ? Atomics.load(this.hdr, H_ATTACHED) : -1;
+        } else if (v === C.MYNAME) this.win[4] = this.myName(this.win[0], this.win[1]);
+        else this.win[4] = v === C.ATTACHED ? Atomics.load(this.hdr, H_ATTACHED) : -1;
         return;
     }
+  }
+  // its name, as VM 0 left it in its slot, into its own memory (hv.c's
+  // MYNAME): the length, or -1
+  myName(addr, max) {
+    const end = this.s.name.indexOf(0);
+    const n = end < 0 ? this.s.name.length : end;
+    if (!n || max <= n || !this.machine) return -1;
+    const b = new Uint8Array(n + 1);
+    b.set(this.s.name.subarray(0, n));
+    this.machine.arena.dmaWrite(addr >>> 0, b);
+    return n;
   }
   conByte(b) {
     if (!this.mine()) return;

@@ -649,10 +649,13 @@ static int boot(int argc, char **argv) {
         }
         ++i;
     }
-    if (!have_drive()) return 0;
+    // a console boot has its shell up already: an /etc/hostname the archive
+    // or the saved changes brought names the machine now
+    if (!have_drive()) { ureload_hostname(); return 0; }
     walk_all();
     if (write_base() < 0) { ufprintf(STDERR, "persist: cannot write %s\n", BASE); return 1; }
     restore();
+    ureload_hostname();
     return 0;
 }
 

@@ -47,11 +47,11 @@ const check = (ok, what, detail) => {
   console.log(`test-c4ix-sigh: ${what} ${ok ? 'OK' : 'FAILED'}`);
   if (!ok) { fail = 1; if (detail) console.log(detail.slice(-1200)); }
 };
-const prompt = from => /(^|\n)c4ix:[^\n]*\$/.test(text(from));
+const prompt = from => /(^|\n)c4ix@c4ix:[^\n]*\$/.test(text(from));
 const type = s => typeBytes(vm, new TextEncoder().encode(s + '\n'));
 const ctrlC = () => { vm.pendingSignal = 2; };
 
-until(() => text().includes('c4ix:/$'), 3000);
+until(() => text().includes('c4ix@c4ix:/$'), 3000);
 for (const c of ['wait 4', 'cc -l c4ix -o /tmp/sigh.c4r test-sigh.c']) {
   const n0 = out.length; type(c); until(() => prompt(n0), 20000);
 }

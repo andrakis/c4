@@ -737,8 +737,9 @@ then DNS: an A record, past CNAMEs, asked of `/etc/resolv.conf`'s
 nameserver, or else the router's (N4). A DNS server that never answers is
 `EAI_AGAIN`, after two tries of 1.5 s. Services are numeric, a short table
 of the well-known ones, or `/etc/services`. getnameinfo names an address
-from `/etc/hosts` only: no reverse DNS. gethostname reads `/etc/hostname`,
-else says `vmN` for the switch's 10.4.0.N+1, else `c4ix`.
+from `/etc/hosts` only: no reverse DNS. gethostname says the kernel's
+name: `/etc/hostname`'s, else the hypervisor's for the machine, else
+`c4ix` (docs/c4ix-design.md, "The hostname"; sethostname sets it).
 
 **Options.** `SO_RCVTIMEO` (recv, recvfrom, accept) and `SO_SNDTIMEO`
 (send; connect, `EINPROGRESS` when it runs out, as on Linux) are honoured;
@@ -835,7 +836,9 @@ outside sends through the same switch (`net_lan_from_router`).
 **Leases** (`src/c4pc/dhcp.c`). c4pc runs DHCP's client for every address
 it has on the LAN, a lease a MAC: the router's own (as N4's), and each
 bridged machine's, with the machine's name as its host name, so the LAN's
-DHCP server lists them by name. Renewed at T1, rebound at T2, begun again
+DHCP server lists them by name (the same name the guest takes as its
+hostname, unless its `/etc/hostname` or `hostname` says another, which the
+lease does not follow). Renewed at T1, rebound at T2, begun again
 on a NAK or at the end, given back (RELEASE) when the machine leaves the
 LAN or is deleted. The card's frames to UDP port 68 go to it first: the
 machines never see DHCP. A machine's lease reaches it through its card:

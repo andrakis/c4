@@ -667,12 +667,14 @@ static int sh_runline(char **w, int nw) {
 //
 // The desktop's Terminal reads the shell through a pipe, where
 // every write arrives at once, so it passes -p and the prompt sits on
-// the input line: "c4ix:/$ ls".
+// the input line: "c4ix@NAME:/$ ls", NAME the machine's (hostname), asked
+// for each time, so a new one shows at once.
 static void sh_prompt() {
-    char cwd[128];
+    char cwd[128], host[68];
     if (!interactive) return;
-    if (ugetcwd(cwd, 128) > 0) uprintf(inline_prompt ? "c4ix:%s$ " : "c4ix:%s$\n", cwd);
-    else uprintf(inline_prompt ? "c4ix$ " : "c4ix$\n");
+    if (ugethostname(host, 68) < 0) ustrcpy(host, "c4ix");
+    if (ugetcwd(cwd, 128) > 0) uprintf(inline_prompt ? "c4ix@%s:%s$ " : "c4ix@%s:%s$\n", host, cwd);
+    else uprintf(inline_prompt ? "c4ix@%s$ " : "c4ix@%s$\n", host);
 }
 
 int main(int argc, char **argv) {

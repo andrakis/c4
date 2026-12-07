@@ -121,7 +121,7 @@ export async function run(ctx) {
   console.log('test-web: the C4IX desktop');
   tab.errors.length = 0;
   await open('system=c4ix');
-  if (!ok('C4IX boots to its shell', await waitTerm('c4ix:/$', 90000))) return;
+  if (!ok('C4IX boots to its shell', await waitTerm('c4ix@c4ix:/$', 90000))) return;
   await tab.eval('window.c4m.display.recordText = true');
   await focusTerm();
   await tab.type('desktop\n');
@@ -148,7 +148,7 @@ export async function run(ctx) {
     await clickText(item);
     await sleep(300);
   };
-  ok('a Terminal shows the shell prompt', await shownHas('/c4ix:\\/\\$/', 60000));
+  ok('a Terminal shows the shell prompt', await shownHas('/c4ix@c4ix:\\/\\$/', 60000));
   await clickAt(300, 200);
   await tab.type('ps\n');
   ok('ps typed on the display runs in that window', await shownHas('/c4ix-desktop/') && await shownHas('/tasks,/'));
@@ -250,7 +250,7 @@ export async function run(ctx) {
   console.log('test-web: gui under C4IX');
   tab.errors.length = 0;
   await open('system=c4ix');
-  if (!ok('C4IX boots to its shell', await waitTerm('c4ix:/$', 90000))) return;
+  if (!ok('C4IX boots to its shell', await waitTerm('c4ix@c4ix:/$', 90000))) return;
   await focusTerm();
   await tab.type('gui &\n');
   ok('gui starts from the shell', await waitTerm('gui: fitted, 640x480', 30000), (await term()).slice(-300));

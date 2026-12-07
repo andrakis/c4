@@ -31,6 +31,7 @@
 #include <sys/select.h>
 #include <sys/time.h>
 #include <sys/ioctl.h>
+#include <sys/utsname.h>
 #include <sys/wait.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -520,6 +521,30 @@ static void fds() {
     close(p[0]); close(p[1]); close(d);
 }
 
+// sethostname: gethostname and uname say it; a blank or an empty one is
+// EINVAL and changes nothing. The machine's own name is put back
+static void hostname_checks() {
+    char was[68], now[68];
+    struct utsname u;
+    int r;
+    gethostname(was, 68);
+    r = sethostname("nettest-host", 12);
+    gethostname(now, 68);
+    uname(&u);
+    printf("sethostname: %d %s, uname %s %s\n", r, now, u.sysname, u.nodename);
+    errno = 0;
+    r = sethostname("a b", 3);
+    printf("sethostname with a blank: %d %s\n", r, errno == EINVAL ? "EINVAL" : strerror(errno));
+    r = sethostname("", 0);
+    gethostname(now, 68);
+    printf("sethostname empty: %d, still %s\n", r, now);
+    r = gethostname(now, 4);
+    printf("gethostname into 4 bytes: %d\n", r);
+    sethostname(was, strlen(was));
+    gethostname(now, 68);
+    printf("put back: %d\n", !strcmp(now, was));
+}
+
 static void names() {
     struct addrinfo hints, *res, *ai;
     struct sockaddr_in a;
@@ -585,6 +610,7 @@ static void names() {
     printf("gethostbyname localhost: %s, length %d, %d.%d.%d.%d\n", he ? he->h_name : "-", he ? he->h_length : 0,
            he->h_addr[0], he->h_addr[1], he->h_addr[2], he->h_addr[3]);
     printf("gethostname: %d\n", gethostname(host, 64) == 0 && strlen(host) > 0);
+    hostname_checks();
     printf("strerror ECONNREFUSED: %s\n", strerror(ECONNREFUSED));
     printf("strerror EADDRINUSE: %s\n", strerror(EADDRINUSE));
 }

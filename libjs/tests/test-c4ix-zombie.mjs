@@ -27,8 +27,8 @@ const text = () => Buffer.from(out).toString('latin1');
 let fail = 0;
 const check = (ok, what, extra = '') => { console.log(`test-c4ix-zombie: ${what} ${ok ? 'OK' : 'FAILED'}${!ok && extra ? '\n' + extra : ''}`); if (!ok) fail = 1; };
 
-for (let i = 0; i < 3000 && !text().includes('c4ix:/$'); i++) vm.run(2e6);
-check(text().includes('c4ix:/$'), 'C4IX boots to its shell');
+for (let i = 0; i < 3000 && !text().includes('c4ix@c4ix:/$'); i++) vm.run(2e6);
+check(text().includes('c4ix@c4ix:/$'), 'C4IX boots to its shell');
 // the unpack: a few machine-seconds of tar; then ps
 const t0 = vm.dev.simMs();
 while (vm.dev.simMs() - t0 < 40000) vm.run(2e6);

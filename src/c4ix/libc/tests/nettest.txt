@@ -122,6 +122,11 @@ getnameinfo 10.9.9.9, NI_NAMEREQD: Name or service not known
 getnameinfo into 3 bytes: Argument buffer overflow
 gethostbyname localhost: localhost, length 4, 127.0.0.1
 gethostname: 1
+sethostname: 0 nettest-host, uname C4IX nettest-host
+sethostname with a blank: -1 EINVAL
+sethostname empty: -1, still nettest-host
+gethostname into 4 bytes: -1
+put back: 1
 strerror ECONNREFUSED: Connection refused
 strerror EADDRINUSE: Address already in use
 nettest: done

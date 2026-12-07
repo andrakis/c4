@@ -22,7 +22,7 @@ and is the machine with something in ROM instead.
 | `c4sh>` | `tar x c4ix-src.tar` | C4KE unpacks C4IX's source into its own RAM filesystem — about fifty files |
 | `c4sh>` | `b4ke -t -f c4ix.b4k` | thirteen modules through the compiled compiler, then the link. This is the long one — `-t` runs `top` alongside so there is something to watch |
 | `c4sh>` | `c4ix.c4r c4ix-sh.c4r` | boots C4IX — protected mode, preemption — with a shell |
-| `c4ix:/$` | `ls`, `ps` | C4IX, running, showing its own tasks |
+| `c4ix@c4ix:/$` | `ls`, `ps` | C4IX, running, showing its own tasks |
 
 Three systems, each one compiled by the one before it, in a single
 power-on of a machine whose CPU is 80 microcoded opcodes.
@@ -49,9 +49,9 @@ Driven by a script with sleeps in it (`-i` streams a pipe now), on a
     C4IX booting, 203277198 cycles spent loading the kernel image
     c4ix: protected mode on for user tasks, preemption on
     c4ix-sh -- 'help' for builtins, 'exit' or end-of-file to leave
-    c4ix:/$ ls
+    c4ix@c4ix:/$ ls
     ram/
-    c4ix:/$ ps
+    c4ix@c4ix:/$ ps
       ID  PPID STATE   PRIV    SYSCALLS     TRAPS      CYCLES  NAME
        0     0 ready   kernel         0   2122118 ...           boot
        1     0 wait    kernel         0         7     69.883k  init

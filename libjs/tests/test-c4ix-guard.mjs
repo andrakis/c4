@@ -86,7 +86,7 @@ function start(cpus) {
     return cond();
   };
   const type = s => typeBytes(vm, new TextEncoder().encode(s + '\n'));
-  const prompt = from => /(^|\n)c4ix:[^\n]*\$/.test(text(from));
+  const prompt = from => /(^|\n)c4ix@c4ix:[^\n]*\$/.test(text(from));
   const cmd = (s, budget) => { const n0 = out.length; type(s); run(() => prompt(n0), budget); return text(n0); };
   return { vm, par, out, text, run, cmd, end: () => { if (par) par.shutdown(); } };
 }
@@ -96,7 +96,7 @@ const hex = v => '0x' + (v >>> 0).toString(16).toUpperCase().padStart(8, '0');
 // Nothing run off the end: the layout, and the way back at shutdown
 {
   const m = start(1);
-  m.run(() => m.text().includes('c4ix:/$'), 3000);
+  m.run(() => m.text().includes('c4ix@c4ix:/$'), 3000);
   const boot = m.text();
   check(/Kernel arena - tasks, files, kernel stacks/.test(boot) && /Boot stack, guarded \(1024 KB\)/.test(boot) &&
         m.vm.dev.stackGuard === 1,
@@ -121,7 +121,7 @@ for (const [cpus, how, what] of [
   [2, 'w', 'on two threads, stores from CPU 1 halt the machine, and CPU 0 says where'],
 ]) {
   const m = start(cpus);
-  m.run(() => m.text().includes('c4ix:/$'), 3000);
+  m.run(() => m.text().includes('c4ix@c4ix:/$'), 3000);
   for (const c of ['wait ' + (4 + cpus - 1), 'cc -l c4ix -o /tmp/overrun.c4r overrun.c']) m.cmd(c, 20000);
   const n0 = m.out.length;
   m.cmd((cpus > 1 ? 'pin 1 ' : '') + '/tmp/overrun.c4r ' + how, 20000);

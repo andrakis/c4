@@ -11,7 +11,7 @@
 //           BUILD; RUN dosload.c4r c4ke.c4r
 //   c4sh>   doom, quit, three times; HEAP_USED the same each time; rps, q
 //           tar x c4ix-src.tar; b4ke -f c4ix.b4k; kboot c4ix.c4r
-//   c4ix:/$ ls /bin; doom, quit; exit
+//   c4ix@c4ix:/$ ls /bin; doom, quit; exit
 //   A:\>    MEM: C4IX returned to C4KE, C4KE to dosload, dosload to DOS
 //
 // and says what each step cost: wall time, cycles, and the heap.
@@ -112,7 +112,7 @@ const cost = what => costs.push(`${what}: ${((Date.now() - t0) / 1000).toFixed(1
   `${((vm.cycle - c0) / 1e6).toFixed(0)}M cycles, heap ${MB(vm.heap.used)} after, ${MB(vm.heap.peak)} at most`);
 
 // DOS's prompt has its current directory in it: A:\>, A:\GAMES\DOOM>
-const A = /A:\\[^>\n]*>\s*$/, KE = /c4sh>\s*$/, IX = /c4ix:\/\$\s*$/;
+const A = /A:\\[^>\n]*>\s*$/, KE = /c4sh>\s*$/, IX = /c4ix@c4ix:\/\$\s*$/;
 const idle = re => re.test(text().slice(-200));
 // type a line at a prompt; what it printed up to the next prompt (or up
 // to `also`, a prompt that says it went wrong: kboot back at c4sh>)

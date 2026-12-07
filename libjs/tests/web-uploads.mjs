@@ -55,7 +55,7 @@ try {
   await tab.goto(consolePage);
   await tab.waitFor(CATCH, 30000);
   const termText = "document.getElementById('terminal').textContent";
-  ok('C4IX boots to its shell', !!await tab.waitFor(`${termText}.includes('c4ix:/$')`, 180000), await tab.eval(termText).catch(() => ''));
+  ok('C4IX boots to its shell', !!await tab.waitFor(`${termText}.includes('c4ix@c4ix:/$')`, 180000), await tab.eval(termText).catch(() => ''));
   const sh = async (cmd, want, t = 60000) => {
     const n = (await tab.eval(`${termText}.length`)) | 0;
     await tab.eval(`window.c4m.write(${JSON.stringify(cmd + '\n')})`);
@@ -107,7 +107,7 @@ try {
   await tab.goto(desk);
   await tab.waitFor(CATCH, 30000);
   const shown = '(window.c4m.display.recordText = true, window.c4m.display.shownText)';
-  ok('the desktop comes up, with a Terminal', !!await tab.waitFor(`${shown}.some(t => /c4ix:\\/\\$/.test(t.s))`, 300000));
+  ok('the desktop comes up, with a Terminal', !!await tab.waitFor(`${shown}.some(t => /c4ix@c4ix:\\/\\$/.test(t.s))`, 300000));
   ok('Saved Files is offered for C4IX', await tab.eval("getComputedStyle(document.getElementById('savedbtn')).display !== 'none'"));
   // type into the desktop's Terminal: a file, then sync (persist save)
   const r = await tab.eval("(() => { const r = document.getElementById('display').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()");

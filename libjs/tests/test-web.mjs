@@ -118,7 +118,7 @@ try {
     if (!ok('the page loads and window.c4m exists', !!base, BASES.join(', '))) throw new Error('no page');
     console.log(`  (served at ${base})`);
     const t0 = Date.now();
-    ok('C4IX boots to its shell', await waitTerm('c4ix-sh', 90000) && await waitTerm('c4ix:/$', 30000),
+    ok('C4IX boots to its shell', await waitTerm('c4ix-sh', 90000) && await waitTerm('c4ix@c4ix:/$', 30000),
        (await term()).slice(-400));
     console.log(`  (shell prompt ${((Date.now() - t0) / 1000).toFixed(1)}s after the page loaded)`);
     const disk = await tab.eval('window.c4m.status.disk');

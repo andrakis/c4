@@ -1841,10 +1841,37 @@ In the shell, a bare name is looked for in the directories `PATH`
 names (`/bin:/usr/bin:/usr/games/bin`), then as `c4ix-NAME.c4r` or
 `NAME.c4r`. `/bin` has the userland (src/c4ix/user/README.md) and the
 toolchain; `gui` and `desktop` need the libjs display. The
-prompt carries the working directory, `help` lists the builtins, and
+prompt carries the machine's name and the working directory
+(`c4ix@NAME:/$`, below), `help` lists the builtins, and
 `exit` or end-of-file leaves, which shuts the kernel down. Ctrl-C
 cancels the foreground job and does nothing at an idle prompt;
 `jobs` lists background tasks and `kill [-SIG] %JOB|PID` ends one.
+
+### The hostname (2026-12-07)
+
+Each machine has a name, so it is easy to tell which one a terminal is on.
+The shell's prompt shows it, `c4ix@NAME:/$`, and so does the title of a
+desktop Terminal ("Terminal - task 7 - NAME") unless the name is plain
+`c4ix`. `hostname` prints it; `hostname NAME` sets it at once, until the
+machine stops. A name is 1 to 64 printed characters with no blank.
+
+At boot the kernel takes the first of these:
+
+1. the first word of `/etc/hostname` (lines starting `#` skipped);
+2. the hypervisor's name for the machine: what `vm create NAME` gave a
+   guest, and `control` for VM 0 (docs/c4pc-hypervisor.md);
+3. `c4ix`, on a plain PC and in the browser.
+
+So `echo NAME > /etc/hostname` keeps a name wherever `/etc` is kept: on
+an installed disk, or where `persist` saves changes. A console boot
+unpacks the root archive behind its shell, so there the first prompt can
+still say the default; `persist` has the kernel read the file again once
+it is unpacked, which never undoes a name set with `hostname`.
+
+For programs: `SYS_HOSTNAME` (277; `ugethostname`, `usethostname` in
+libc4ix), and libc's `gethostname`, `sethostname` and `uname`'s
+`nodename`. Busybox's `hostname` applet is not built (it would use the
+same two libc calls), and its hush has no interactive mode, so no `PS1`.
 
 ## 6.2 The C4KE compatibility layer (2026-08-05)
 

@@ -234,7 +234,7 @@ const inFiles = all => {
 const noDialog = () => !has('OK') && !has('Yes');
 
 // ---- boot C4IX, start the desktop ----------------------------------------------
-check(until(() => consoleText().includes('c4ix:/$'), 2000), 'C4IX boots to its shell');
+check(until(() => consoleText().includes('c4ix@c4ix:/$'), 2000), 'C4IX boots to its shell');
 check(/entries left on the host until first use/.test(consoleText()) && files.fetched.size < 12,
   `booting reads ${files.fetched.size} of ${index.length} disk files; the rest stay lazy`, [...files.fetched].join(' '));
 // The IDE's :make links with /usr/lib/libc4ix.c4l, which the root
@@ -249,10 +249,10 @@ check(until(() => consoleText().includes('[4] done (0)'), 3000) &&
 {
   const c0 = consoleText().length;
   typeBytes(vm, new TextEncoder().encode('mkdir /etc\n'));
-  until(() => /c4ix:\/\$ ?$/.test(consoleText().slice(c0).trimEnd() + ' '));
+  until(() => /c4ix@c4ix:\/\$ ?$/.test(consoleText().slice(c0).trimEnd() + ' '));
   const c1 = consoleText().length;
   typeBytes(vm, new TextEncoder().encode('echo scheme 0 bg -1 wall 1 saver 0 wait 5 > /etc/desktop.cfg\n'));
-  until(() => /c4ix:\/\$ ?$/.test(consoleText().slice(c1).trimEnd() + ' '));
+  until(() => /c4ix@c4ix:\/\$ ?$/.test(consoleText().slice(c1).trimEnd() + ' '));
 }
 // The uploads are in /home, where ls lists them, and open there and by
 // their bare names, as they did before they were listed anywhere
@@ -260,7 +260,7 @@ check(until(() => consoleText().includes('[4] done (0)'), 3000) &&
   const sh = cmd => {
     const c0 = consoleText().length;
     typeBytes(vm, new TextEncoder().encode(cmd + '\n'));
-    until(() => /c4ix:\/\$ ?$/.test(consoleText().slice(c0).trimEnd() + ' '));
+    until(() => /c4ix@c4ix:\/\$ ?$/.test(consoleText().slice(c0).trimEnd() + ' '));
     return consoleText().slice(c0);
   };
   const ls = sh('ls /home');
@@ -286,7 +286,7 @@ typeBytes(vm, new TextEncoder().encode('desktop\n'));
 check(until(() => consoleText().includes('desktop: running on the display')), 'desktop starts from the console');
 check(until(() => gui.w === SW && gui.h === SH && presents > 0), `it asks for ${SW}x${SH} and draws`);
 check(until(() => masters.length > 0) && snd.read32(SND.MASTER) === 255, 'and sets the sound card\'s volume, full and not muted', `masters ${masters}`);
-check(until(() => has(/c4ix:\/\$/), 800), 'a Terminal opens with a shell prompt', screen());
+check(until(() => has(/c4ix@c4ix:\/\$/), 800), 'a Terminal opens with a shell prompt', screen());
 check(has('Go') && has(/[0-9]{1,2}:[0-9]{2} [AP]M/), 'the taskbar has Go and a clock');
 check(until(() => has(/^CPU \d{1,3}%$/)), 'and a CPU meter beside the clock', screen());
 check(['Filesystem', 'Terminal', 'Text Editor', 'IDE', 'Calculator', 'System Monitor'].every(has), 'the desktop icons are there, the IDE among them');
@@ -299,11 +299,11 @@ check(until(() => has(/ (c4ix-)?desktop/) && has(/tasks,/)), 'ps typed in the Te
 // ---- the Terminal's line editing, history and scrollback --------------------------
 // What is typed after the last prompt (the Terminal runs c4ix-sh -p: the prompt is on the input line).
 const inputLine = () => {
-  const ps = frame.filter(t => /^c4ix:\S*\$/.test(t.s));
+  const ps = frame.filter(t => /^c4ix@c4ix:\S*\$/.test(t.s));
   if (!ps.length) return null;
   const y = Math.max(...ps.map(t => t.y)), x = ps[0].x;
   const row = frame.filter(t => t.y === y && t.x >= x && t.x < x + 640).sort((a, b) => a.x - b.x).map(t => t.s).join('');
-  return row.replace(/^c4ix:\S*\$ ?/, '').trimEnd();
+  return row.replace(/^c4ix@c4ix:\S*\$ ?/, '').trimEnd();
 };
 check(until(() => inputLine() === ''), 'the prompt sits on the input line', screen());
 type('echo one\n');
@@ -347,7 +347,8 @@ until(() => termText('blk').length > 0 && inputLine() === '');
   const t = termText('blk').pop();
   const n = termText('blk').length;
   ev({ kind: 'keydown', code: 18, char: 0, mods: 4 });
-  drag(t.x + 8 * 8 + 2, t.y - 16 + 6, t.x + 15 * 8 + 3, t.y + 6);
+  // (the prompt, "c4ix@c4ix:/$ ", is thirteen)
+  drag(t.x + 13 * 8 + 2, t.y - 16 + 6, t.x + 20 * 8 + 3, t.y + 6);
   ev({ kind: 'keyup', code: 18, char: 0, mods: 0 });
   check(until(() => frame.some(s => s.s === 'echo blk' && s.rgb === 0) && !frame.some(s => s.s === 'blk' && s.rgb === 0)),
     'with Alt held a drag selects a block', screen());
@@ -373,7 +374,7 @@ type('top\n');
 check(until(() => has(/^top - up /), 800), 'top starts in the Terminal', screen());
 const t0 = vm.dev.simMs();
 until(() => vm.dev.simMs() - t0 > 5000, 3000);
-check(has(/^top - up /) && !frame.some(t => /^c4ix:\/\$/.test(t.s) && t.y > 300), 'and is still running five machine-seconds later', screen());
+check(has(/^top - up /) && !frame.some(t => /^c4ix@c4ix:\/\$/.test(t.s) && t.y > 300), 'and is still running five machine-seconds later', screen());
 // it has asked for the keys as they are typed (ESC _ T r): no Enter, no echo
 key('h');
 check(until(() => has(/^Keys, as in Linux's top/), 400), 'h shows its help at once, with no Enter', screen());
@@ -381,7 +382,7 @@ key('x');
 check(until(() => !has(/^Keys, as in Linux's top/) && has(/PID +PPID/), 400), 'and any key takes it away', screen());
 key('q');
 const headY = () => Math.max(-1, ...frame.filter(t => /PID +PPID/.test(t.s)).map(t => t.y));
-check(until(() => frame.some(t => /(^|\s)c4ix:\/\$/.test(t.s) && t.y > headY()), 400), 'q quits it, the prompt under its screen', screen());
+check(until(() => frame.some(t => /(^|\s)c4ix@c4ix:\/\$/.test(t.s) && t.y > headY()), 400), 'q quits it, the prompt under its screen', screen());
 type('echo lines-again\n');
 check(until(() => has('lines-again')), 'and the Terminal edits lines again', screen());
 type('top\n');
@@ -389,7 +390,7 @@ check(until(() => has(/^top - up /), 800), 'top again', screen());
 key('c', 2, 67);
 // top may be stopped partway through a line, and the shell doesn't start
 // its prompt on a fresh one, so the prompt can follow what top had written
-check(until(() => has(/\^C/) && frame.filter(t => /(^|\s)c4ix:\/\$/.test(t.s)).length >= 1), 'Ctrl-C stops it and the prompt comes back', screen());
+check(until(() => has(/\^C/) && frame.filter(t => /(^|\s)c4ix@c4ix:\/\$/.test(t.s)).length >= 1), 'Ctrl-C stops it and the prompt comes back', screen());
 
 // ---- Ctrl-C drops what was typed at the job and not read --------------------------------------
 // as a tty flushes its input: before, the shell read the line next and ran it
@@ -409,7 +410,7 @@ check(has(/\^C/) && inputLine() === '' && !has(/libarc\.c4l/), 'Ctrl-C drops a l
 // in a Terminal that is nobody's keyboard, and every command waited for ever
 key('l', 2, 76);
 type('cd /usr\n');
-until(() => has(/^c4ix:\/usr\$/));
+until(() => has(/^c4ix@c4ix:\/usr\$/));
 type('c4m load-c4r.c -- c4ke.c4r\n');
 check(until(() => has(/^c4sh>/), 20000), 'c4m boots C4KE to its shell in the Terminal, from /usr/c4ke.c4r', screen());
 type('echo from-c4ke\n');
@@ -420,17 +421,17 @@ key('l', 2, 76);
 type('spin\n');
 check(until(() => has(/^spin: running forever/), 4000), 'C4KE runs spin there', screen());
 key('c', 2, 67);
-check(until(() => has(/^spin: SIGINT/) && has(/^c4sh>/), 4000) && !has(/^c4ix:\/usr\$/),
+check(until(() => has(/^spin: SIGINT/) && has(/^c4sh>/), 4000) && !has(/^c4ix@c4ix:\/usr\$/),
   'Ctrl-C reaches spin inside C4KE, and C4KE\'s shell carries on', screen());
 type('\\q\n');
-check(until(() => has(/^c4ix:\/usr\$/) && inputLine() === '', 4000), '\\q leaves C4KE for C4IX\'s shell', screen());
+check(until(() => has(/^c4ix@c4ix:\/usr\$/) && inputLine() === '', 4000), '\\q leaves C4KE for C4IX\'s shell', screen());
 type('cd /\n');
-until(() => has(/^c4ix:\/\$/));
+until(() => has(/^c4ix@c4ix:\/\$/));
 
 // ---- raycast in the Terminal: 256 colours ---------------------------------------------
 type('raycast.c4r 15x15 -s 3 -d -n 30 -g 80x25\n');
 check(until(() => new Set(rects.map(r => r.rgb)).size > 8, 1500), `raycast draws in colour in the Terminal (${new Set(rects.map(r => r.rgb)).size} colours)`);
-until(() => has(/^c4ix:\/\$/), 1500);
+until(() => has(/^c4ix@c4ix:\/\$/), 1500);
 key('l', 2, 76);                                               // Ctrl-L: a clean screen for what follows
 
 // ---- compile a windowed program inside the machine, and run it ------------------------------

@@ -477,7 +477,7 @@ Then, at the `A>` prompt:
 | `LADDER` | the seed c4cc rebuilds itself and cpp, reaches a fixed point, and the tools it just built compile C4KE from source | ~40 s |
 | `RUN dosload.c4r c4ke.c4r` | boots the kernel the machine compiled | ~1 s |
 | `IX` | the **compiled** c4lc compiles the C4IX modules (thirteen since mmu.c, 2026-10-29) and c4rlink joins them | ~3m45s (twelve modules, before mmu.c) |
-| `RUN dosload.c4r c4ix.c4r` | boots C4IX, protected mode and preemption on, to `c4ix:/$` | ~1 s |
+| `RUN dosload.c4r c4ix.c4r` | boots C4IX, protected mode and preemption on, to `c4ix@c4ix:/$` | ~1 s |
 
 `LADDER` and `IX` are alternatives, not a sequence — booting C4KE ends
 the DOS session, and the RAM disk goes with it. Type one or the other.

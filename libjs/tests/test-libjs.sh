@@ -672,7 +672,25 @@ else bad "the sound card's MIDI port: stamped on the stream, and played by a Sou
 # as they were left. A third, after persist forget, starts clean. The
 # first also keeps the unpacked root archive on the drive, and the two
 # after it unpack that copy instead of the archive.
+# Then the machine's name (docs/c4ix-design.md, "The hostname"): c4ix
+# until set, `hostname NAME` in the prompt at once, and /etc/hostname,
+# kept by persist, naming the next boot -- whose shell is up before the
+# file is back, so it is c4ix first.
 part_ixpersist () {
+T=$(mktemp -d)
+h1=$(printf 'wait 4\nhostname\nhostname box\nhostname\nhostname two words\necho kept-host > /etc/hostname\nsync\nexit\n' | \
+      timeout 300 $LIBJS -m 64 -c 3000000000 -d $IMAGES/disk -w $T $IMAGES/c4ix32.c4r 2>&1)
+h2=$(printf 'wait 4\nhostname\nexit\n' | \
+      timeout 300 $LIBJS -m 64 -c 3000000000 -d $IMAGES/disk -w $T $IMAGES/c4ix32.c4r 2>&1)
+if echo "$h1" | grep -qxF 'c4ix@c4ix:/$' && echo "$h1" | grep -qx 'c4ix' &&
+   echo "$h1" | grep -qxF 'c4ix@box:/$' && echo "$h1" | grep -qx 'box' &&
+   echo "$h1" | grep -qF 'usage: hostname [NAME]'; then
+    ok "hostname: c4ix on a plain machine, and NAME in the prompt once set"
+else bad "hostname: c4ix on a plain machine, and NAME in the prompt once set"; echo "$h1" | grep -E 'c4ix@|hostname|^box' | head -8; fi
+if echo "$h2" | grep -qx 'kept-host' && echo "$h2" | grep -qxF 'c4ix@kept-host:/$'; then
+    ok "hostname: /etc/hostname names the next boot"
+else bad "hostname: /etc/hostname names the next boot"; echo "$h2" | grep -E 'c4ix@|hostname|persist' | head -8; fi
+rm -rf $T
 T=$(mktemp -d)
 out=$(printf 'wait 4\necho kept > /usr/kept.txt\nmkdir /usr/kdir\nrm /usr/README.md\nsync\nexit\n' | \
       timeout 300 $LIBJS -m 64 -c 3000000000 -d $IMAGES/disk -w $T $IMAGES/c4ix32.c4r 2>/dev/null)

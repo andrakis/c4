@@ -49,7 +49,7 @@ const sh = c => { const n0 = out.length, mark = `@@${++seq}@@`; typeBytes(vm, ne
 let fail = 0;
 const check = (ok, what, detail) => { console.log(`test-c4ix-softpin: ${what} ${ok ? 'OK' : 'FAILED'}`); if (!ok) { fail = 1; if (detail) console.log(detail.slice(-800)); } };
 
-until(() => text().includes('c4ix:/$'), 30000);
+until(() => text().includes('c4ix@c4ix:/$'), 30000);
 sh('wait 7');
 let t = sh('cc -l c4ix -o /tmp/softpin.c4r softpin.c');
 check(/c4rlink: wrote/.test(t), 'softpin.c compiles inside C4IX', t);

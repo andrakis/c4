@@ -168,7 +168,7 @@ const type = s => typeBytes(vm, new TextEncoder().encode(s + '\n'));
 const runFor = (c, re, budget, ms = 300000) => { const n0 = out.length, t0 = Date.now(); type(c); until(() => re.test(text(n0)) || Date.now() - t0 > ms, budget); return text(n0); };
 
 const name = 'test-c4ix-tidy';
-until(() => text().includes('c4ix:/$'), 30000);
+until(() => text().includes('c4ix@c4ix:/$'), 30000);
 const unpack = (/unpacking c4ix-root\.tgz in the background as task (\d+)/.exec(text()) || [])[1] || 7;
 runFor(`wait ${unpack}`, new RegExp(`\\[${unpack}\\] done`), 5000000);
 for (const p of ['rgn', 'dirs', 'big', 'holder']) {

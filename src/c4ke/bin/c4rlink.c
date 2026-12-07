@@ -79,7 +79,8 @@
 //     - take the entry point from the first module that has one (rebased).
 //  4: Resolve: every symbol-typed patch whose master symbol is now defined
 //     becomes a CODE patch pointing at the definition.
-//  5: Fold the copies of c4lc's helpers into one (unless --no-fold), drop
+//  5: Leave out the calls to functions that do nothing (stub_calls, unless
+//     --no-stubs). Fold the copies of c4lc's helpers into one (unless --no-fold), drop
 //     the functions nothing reaches (unless --no-gc), move the rest down.
 //  6: Write the master image out.
 //
@@ -190,7 +191,7 @@ static void show_help (char *spec) {
 	else
 	printf("%s: Link multiple .c4r files into one\n"
 	       "%s: [-dvrs] [-g0] [-l lib.c4s] [-o outfile] [--] file1.c4r [...fileN.c4r]\n"
-	       "         [--no-gc] [--no-fold] [--warn-common] [--start-lib member.c4o ... [--end-lib]]\n"
+	       "         [--no-gc] [--no-fold] [--no-stubs] [--warn-common] [--start-lib member.c4o ... [--end-lib]]\n"
 	       "     -d            Turn on debug mode\n"
 	       "     -v            Turn on verbose mode\n"
 	       "     -r            Library mode: allow unresolved symbols\n"
@@ -203,6 +204,7 @@ static void show_help (char *spec) {
 	       "     --end-lib     The inputs after it are linked whole again\n"
 	       "     --no-gc       Keep the functions nothing reaches (dropped by default)\n"
 	       "     --no-fold     Keep every object's copy of c4lc's helpers (one by default)\n"
+	       "     --no-stubs    Keep the calls to functions that do nothing (left out by default)\n"
 	       "     --warn-common Name each global defined in several inputs, made one\n"
 	       "     --            End arguments\n", spec, spec);
 }
@@ -1509,6 +1511,105 @@ static int gc_functions (int *master, int *c4rs, int count) {
 
 // Serialize a c4r structure to a file. Layout must match c4r_load_opt_real
 // in load-c4r.c. Returns 0 on success.
+// Calls to functions that do nothing. A JSR whose target is ENT n; LEV
+// becomes ADJ 0, and one whose target is ENT n; IMM k; LEV (k a number,
+// not an address a patch writes) becomes IMM k: the same two words in
+// place, so nothing moves, and the call's CODE patch goes. A is then what
+// the call would have left in it -- ENT and LEV never touch A, so after a
+// function with no IMM it is still what it was before the JSR. The
+// arguments are still worked out, pushed and dropped as before; what goes
+// is the JSR, the ENT, the IMM and the LEV, and then the function itself
+// when nothing else reaches it (gc_functions, after this). It runs on the
+// whole image, so a call from one object to another's stub goes too (Shadow
+// Warrior's audiolib to sw-snd.c's DPMI_LockMemory). --no-stubs keeps
+// every call. Returns 0, or 1 when out of memory.
+int cl_stubs;
+static int stub_calls (int *master, int *c4rs, int count) {
+	int *mhdr, *code, *sym, *patch, *q, *w;
+	int  codelen, n, np, i, k, a, t, op, pc, kept, done;
+	char *start, *ins, *pat;
+
+	mhdr = (int *)master[C4R_HEADER];
+	code = (int *)master[C4R_CODE];
+	codelen = mhdr[C4R_HDR_CODELEN];
+	if (!codelen) return 0;
+	start = malloc(codelen + 1);
+	ins = malloc(codelen + 1);
+	pat = malloc(codelen + 1);
+	if (!start || !ins || !pat) return 1;
+	memset(start, 0, codelen + 1);
+	memset(ins, 0, codelen + 1);
+	memset(pat, 0, codelen + 1);
+	// Which words are instructions, decoded as gc_functions decodes: from
+	// word 0, each input's first word and each function, starting again
+	// where an operand lands on one of those
+	start[0] = 1;
+	k = 0;
+	while (k < count) {
+		a = c4rs[k * CL__Sz + CL_OFFSET_CODE];
+		if (a >= 0 && a < codelen) start[a] = 1;
+		++k;
+	}
+	sym = (int *)master[C4R_SYMBOLS];
+	n = mhdr[C4R_HDR_SYMBOLSLEN];
+	i = 0;
+	while (i < n) {
+		if (sym[C4R_SYMB_CLASS] == C4R_SCLASS_Fun && !(sym[C4R_SYMB_ATTRS] & ATTR_EXTERN) &&
+		    sym[C4R_SYMB_VALUE] >= 0 && sym[C4R_SYMB_VALUE] < codelen)
+			start[sym[C4R_SYMB_VALUE]] = 1;
+		sym = sym + C4R_SYMB__Sz; ++i;
+	}
+	pc = 0;
+	while (pc < codelen) {
+		ins[pc] = 1;
+		op = code[pc];
+		if (gc_operand(op) && pc + 1 < codelen && start[pc + 1]) pc = pc + 1;
+		else pc = pc + (gc_operand(op) ? 2 : 1);
+	}
+	// the code words a loader writes: an IMM of one is an address, not k
+	patch = (int *)master[C4R_PATCHES];
+	np = mhdr[C4R_HDR_PATCHLEN];
+	i = 0; q = patch;
+	while (i < np) {
+		t = q[C4R_PAT_TYPE];
+		a = q[C4R_PAT_ADDRESS];
+		if ((t >= 0 || t == C4R_PTYPE_CODE || t == C4R_PTYPE_DATA) && a >= 0 && a < codelen) pat[a] = 1;
+		q = q + C4R_PAT__Sz; ++i;
+	}
+	// each call, and the patches that are left, kept in their order
+	done = 0; kept = 0;
+	i = 0; q = patch; w = patch;
+	while (i < np) {
+		k = 0;
+		a = q[C4R_PAT_ADDRESS];
+		t = q[C4R_PAT_VALUE];
+		if (q[C4R_PAT_TYPE] == C4R_PTYPE_CODE && a > 0 && a < codelen && code[a - 1] == JSR && ins[a - 1] &&
+		    t >= 0 && t + 2 < codelen && ins[t] && code[t] == ENT && !pat[t + 1] && ins[t + 2]) {
+			if (code[t + 2] == LEV) {
+				code[a - 1] = ADJ; code[a] = 0; k = 1;
+			} else if (code[t + 2] == IMM && t + 4 < codelen && !pat[t + 3] && ins[t + 4] && code[t + 4] == LEV) {
+				code[a - 1] = IMM; code[a] = code[t + 3]; k = 1;
+			}
+		}
+		if (k) {
+			if (cl_debug) printf("c4rlink: stub: the call at %d to %d left out\n", a - 1, t);
+			++done;
+		} else {
+			if (w != q) {
+				w[C4R_PAT_TYPE] = q[C4R_PAT_TYPE];
+				w[C4R_PAT_ADDRESS] = q[C4R_PAT_ADDRESS];
+				w[C4R_PAT_VALUE] = q[C4R_PAT_VALUE];
+			}
+			w = w + C4R_PAT__Sz; ++kept;
+		}
+		q = q + C4R_PAT__Sz; ++i;
+	}
+	mhdr[C4R_HDR_PATCHLEN] = kept;
+	if (cl_verbose) printf("c4rlink: %d calls to functions that do nothing left out\n", done);
+	free(start); free(ins); free(pat);
+	return 0;
+}
+
 static int c4r_write (int *c4r, char *file) {
 	int  fd, i, n, tmp, vfsput;
 	int *hdr, *p, *sym;
@@ -2075,6 +2176,7 @@ int main (int argc, char **argv) {
 	cl_debug = cl_verbose = cl_libmode = cl_strip = cl_nomap = 0;
 	cl_gc = 1;
 	cl_fold = 1;
+	cl_stubs = 1;
 	cl_warncommon = 0;
 	// The strip tool is this program under another name (argv[0] ends in
 	// "c4rstrip", with or without .c4r): one input, strip on.
@@ -2125,6 +2227,8 @@ int main (int argc, char **argv) {
 			cl_gc = 0;
 		} else if (endargs == 0 && !my_strcmp(*argv, "--no-fold")) {
 			cl_fold = 0;
+		} else if (endargs == 0 && !my_strcmp(*argv, "--no-stubs")) {
+			cl_stubs = 0;
 		} else if (endargs == 0 && !my_strcmp(*argv, "--warn-common")) {
 			cl_warncommon = 1;
 		} else if (endargs == 0 && **argv == '-') {
@@ -2349,6 +2453,10 @@ int main (int argc, char **argv) {
 		// c4rstrip, which is -s)
 		if (!cl_strip && !cl_nomap && link_srcmap(master, c4rs, c4r_pos))
 			printf("%s: warning: out of memory for the source map; the image has none\n", spec);
+		if (cl_stubs && !cl_striptool && stub_calls(master, c4rs, c4r_pos)) {
+			printf("%s: out of memory leaving out calls to empty functions (--no-stubs links without)\n", spec);
+			return 4;
+		}
 		if (cl_gc && !cl_striptool && gc_functions(master, c4rs, c4r_pos)) {
 			printf("%s: out of memory dropping unreached functions (--no-gc links without)\n", spec);
 			return 4;

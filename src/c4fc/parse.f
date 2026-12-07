@@ -1244,7 +1244,12 @@ VARIABLE PWORDS   0 PWORDS !            \ what PARAMS's fixed parameters take
    FN-ALLOCA @ IF 0 INLINING ! THEN
    a u FN-NAME!  ct rq FN-RET!
    ULAB-RESET
+   \ -O: who reads which name (tree.f's DS-NOTE) -- not while a callee may
+   \ be spliced in, whose names the count would not have seen
+   0 #DS !  0 DS-ON !
+   OPTIMIZE @ INLINING @ 0= AND IF  -1 DS-COUNTING !  body REFS  0 DS-COUNTING !  -1 DS-ON !  THEN
    body STMT
+   0 DS-ON !
    ULAB-CHECK
    inlsv INLINING !
    NLOC @ TMAX @ +  entp 1+ CELLS CODE @ + !

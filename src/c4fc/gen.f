@@ -318,9 +318,22 @@ DEFER BF-ASGN ( lhs rhs -- )
       -1 EXIT THEN
    0 ;
 
+\ -O: is y a local whose stores are left out (c4lc-gen's g:ds-sym?)? A
+\ non-volatile local or parameter, a scalar but not a long long, whose name
+\ tree.f's count says nothing reads.
+: DS-TY? ( t -- f )
+   DUP 896 < IF DROP -1 EXIT THEN  DUP 1024 < IF DROP 0 EXIT THEN  1024 - 63 AND 0<> ;
+: DS-SYM? ( y -- f ) {: y -- f :}
+   DS-ON @ 0= IF 0 EXIT THEN
+   y y.class @ c_loc <> IF 0 EXIT THEN
+   y y.q @ DROP-VBITS AND IF 0 EXIT THEN
+   y y.ct @ DS-TY? 0= IF 0 EXIT THEN
+   y y.name @ y y.nlen @ DS-DEAD? ;
+
 \ x, whose value nobody wants (c4lc's g:effect). A store to a bit-field,
 \ then, costs no reading back. Under -O, what is left once DROP? is taken
-\ out: a cast's operand, each of a comma's operands, or nothing.
+\ out: a cast's operand, each of a comma's operands, or nothing; and of a
+\ store to a local nothing reads (DS-SYM?), its value.
 : EFFECT ( x -- ) {: x | v -- :}
    OPTIMIZE @ IF
       x DROP? IF EXIT THEN
@@ -328,6 +341,8 @@ DEFER BF-ASGN ( lhs rhs -- )
       x >TAG n_comma = IF
          x >args @ TO v
          x >argn @ 0 ?DO I CELLS v + @ RECURSE LOOP EXIT THEN
+      x >TAG n_asgn = IF x >lhs @ >TAG n_var = IF x >lhs @ >sym @ DS-SYM? IF
+         x >rhs @ RECURSE EXIT THEN THEN THEN
    THEN
    x >TAG n_preinc =  x >TAG n_predec = OR  x >TAG n_postinc = OR  x >TAG n_postdec = OR
    IF 1 VUNUSED ! THEN
@@ -891,6 +906,8 @@ VARIABLE UFN   0 UFN !
    n >isym @ TO y   y y.val @ TO off
    n >icount @ TO s
    s 0< IF
+      y DS-SYM? IF                         \ -O: nothing reads it (tree.f's DS-NOTE)
+         TCUR @  n >expr @ ALLOCA-PRE/E  n >expr @ EFFECT  TCUR !  EXIT THEN
       TCUR @                               \ (n_opasgn's temporaries: see there)
       n >expr @ ALLOCA-PRE/E
       off oLEA OP2,  oPSH OP,  n >expr @ GEN

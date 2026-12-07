@@ -385,6 +385,7 @@ export class ParHost extends ParCore {
           this.dma.udir = ctl[b + K.UDIR];
           ar.dmaCtx = this.dma;
         }
+        this.m0.bus.asker = k;
         try {
           if (kind === KIND.RD32) ra = this.m0.bus.read32(ctl[b + K.ADDR]);
           else if (kind === KIND.WR32) this.m0.bus.write32(ctl[b + K.ADDR], ctl[b + K.VAL]);
@@ -396,6 +397,7 @@ export class ParHost extends ParCore {
         } finally {
           ar.dmaCtx = null;
           ar.dmaTdir = -1;
+          this.m0.bus.asker = undefined;
         }
       }
       ctl[b + K.RA] = ra;

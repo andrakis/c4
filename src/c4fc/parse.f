@@ -27,7 +27,7 @@
    a y y.name !  u y y.nlen !  1 y y.type !  c y y.class !  v y y.val !
    ct y y.ct !  ag y y.agg !  sz y y.sz !
    0 y y.atk !  0 y y.fwd !
-   0 y y.q !  0 y y.rq !  0 y y.pt !  0 y y.pq !  0 y y.cv !
+   0 y y.q !  0 y y.rq !  0 y y.pt !  0 y y.pq !  0 y y.cv !  0 y y.def !
    1 STN +! ;
 \ the symbol just made
 : ST-LAST ( -- y )  STN @ 1- ST[] ;
@@ -1181,6 +1181,10 @@ VARIABLE PWORDS   0 PWORDS !            \ what PARAMS's fixed parameters take
          fi 0< 0= IF c_ext y y.class !  fi y y.val ! THEN
       THEN
       base STN ! EXIT THEN
+   \ A second body for one name in the unit, static or not, is an error:
+   \ c4cc took the later one without a word (c4lc's g:prepass says so too)
+   y y.def @ IF ." c4fc: redefinition of function " a u TYPE CR ABORT THEN
+   1 y y.def !
    \ Pass two of -O: a function nothing live can reach is skipped whole
    \ -- no symbol, no code, no strings, as if it had not been written.
    OPTIMIZE @ COLLECT @ 0= AND IF

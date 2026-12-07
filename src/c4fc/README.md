@@ -8,7 +8,9 @@ has no `typedef`, `float` or `double` (c4lc has all three), nor C11's
 anonymous struct and union members and no `long long` on a 32-bit target, and its `-minline` is a
 different inliner whose images differ from c4lc's. It also stops at a name
 used before anything declares it (`c4fc: undeclared NAME`), such as a global
-declared further down; c4lc accepts that. A call to a function the unit
+declared further down; c4lc accepts that. Both refuse a function given
+two bodies in one unit (`c4fc: redefinition of function NAME`), where c4cc
+took the later one. A call to a function the unit
 defines further down, with no prototype, works in both: c4fc reads the unit
 once first to find its functions.
 It is written in c4th ([../c4th/README.md](../c4th/README.md)) as a

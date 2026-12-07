@@ -1,0 +1,644 @@
+// hv.js - c4pc's hypervisor (src/c4pc/pc/hv.c, docs/c4pc-hypervisor.md)
+// in libjs: the machine manager's window in page 0, HV_BASE 0x560-0x57c,
+// the same registers and commands, so C4IX's vm, vmd and Machines run as
+// they do on a PC booted from the C4PC disc.
+//
+//   0x560 ID     r: this machine's id (VM 0, the control, is 0)
+//   0x564-0x570  A0..A3, a command's arguments
+//   0x574 CMD    w: the command; 0x578 RES r: its answer
+//   0x57c COUNT  r: machines at most (HV_MAX)
+//
+// VM 0 (HvControl) makes, starts, stops and attaches; any machine may ask
+// its id and detach (HvGuest, a guest's own window). Each guest is a libjs
+// machine of its own on threads of its own -- a Worker running worker.js
+// on the page, a worker_thread running hvguest.mjs under cli.js --hv --
+// which the HOST makes and ends: VM 0's commands become messages to it,
+// host.post({ op, id, ... }) (start, stop, pause, resume, send, attach,
+// kill). What VM 0 reads back, at once, as hv.c does -- a guest's state,
+// counters, console and screen -- is in one SharedArrayBuffer (the BLOCK,
+// below) that every guest writes its own slot of.
+//
+// What differs from hv.c (docs/c4pc-hypervisor.md, "In the browser"):
+// - no processors to place guests on: each guest's CPUs are threads of
+//   their own, so PLACE is taken and noted, and INFO's processor is its own;
+// - the systems a guest runs (C4IX, C4KE, C4DOS) are the host's own
+//   (HOSTSYS, 29: the page's images and disks), fetched by the guest
+//   rather than copied out of VM 0's memory; NEW's copy still works;
+// - its screen is drawn on the page, which leaves a thumbnail in its slot
+//   once a second for THUMB;
+// - the PC's disk is the browser's storage (pcdisk.js): VM 0's hd0, /vm on
+//   it, guests' images extents of it as hv.c's are, and each CAP_MB at most.
+
+import { readExtents, DiskClient, XmapDisk } from './pcdisk.js';
+
+// a guest's disks, from hv.js's start message: its hd0, the extents VM 0
+// gave (C_DISK), on its own channel to the PC disk (its id's)
+export function guestDisks(m) {
+  if (!m || !m.diskSab || !m.disk) return [];
+  return [new XmapDisk(new DiskClient(m.diskSab, m.id, m.diskSectors), m.disk.table, m.disk.sectors)];
+}
+// VM 0's: the whole PC disk, channel 0
+export function pcDisk(pc) { return pc && pc.sab ? new DiskClient(pc.sab, 0, pc.sectors) : null; }
+
+export const HV_BASE = 0x560, HV_END = 0x580;
+export const C4I_HV = 0x400000, C4I_HVG = 0x800000;
+export const HV_MAX = 8;
+const R_ID = 0x560, R_A0 = 0x564, R_A1 = 0x568, R_A2 = 0x56c, R_A3 = 0x570, R_CMD = 0x574, R_RES = 0x578, R_COUNT = 0x57c;
+export const C = {
+  NAME: 1, MB: 2, ARGS: 3, NEW: 4, START: 5, STOP: 6, ATTACH: 7, DETACH: 8, STATE: 9, INFO: 10, DELETE: 11,
+  DISK: 12, ATTACHED: 13, CDROM: 14, SEND: 15, THUMB: 16, LOG: 17, PAUSE: 18, RESUME: 19, SWAP: 20, HOST: 21,
+  PLACE: 22, FORWARD: 23, NETMODE: 24, BOOTMAP: 25, HOSTSYS: 29,
+};
+export const S = { FREE: 0, MADE: 1, RUN: 2, HALT: 3, PAUSE: 4 };
+const STATE_NAME = ['free', 'made', 'running', 'halted', 'paused'];
+
+// ---- the block: a header, then a slot a guest ----
+// header (i32): ATTACHED, the machine on the screen (the page and VM 0 both
+// write it: Ctrl+Alt+Home on the page, ATTACH and DETACH here)
+export const H_ATTACHED = 0;
+const HEADER = 4096;
+// a slot: words (i32) the guest publishes, counters (f64), its console's
+// last 16 KB (a ring), and its screen's thumbnail, 640 x 480 at most, a
+// word a pixel (0x00RRGGBB), which the page writes
+export const W = {
+  ALIVE: 0, HALTED: 1, STATUS: 2, SCREEN: 3, NCPU: 4, CONHEAD: 5, THSEQ: 6, THW: 7, THH: 8,
+  REQW: 9, REQH: 10, NBLK: 11, HASNET: 12, NETIP: 13, RUNID: 14,
+};
+export const F = { CYC: 0, CYCLES: 8, HEAP: 9, HUSED: 10, SSLOTS: 11, SUSED: 12, BLK: 13, NET: 25, IDLE: 30, UP: 38 };
+const WORDS = 0, F64 = 256, CON = 1024, CONLEN = 16384, THUMB = CON + CONLEN, THMAX = 640 * 480;
+export const SLOT = 1310720;               // THUMB + THMAX * 4, rounded up
+export const BLOCK_BYTES = HEADER + HV_MAX * SLOT;
+export const SCREEN = { NONE: 0, TEXT: 1, DISPLAY: 2 };
+
+export function slotViews(sab, id) {
+  const at = HEADER + id * SLOT;
+  return {
+    w: new Int32Array(sab, at + WORDS, 64),
+    f: new Float64Array(sab, at + F64, 96),
+    con: new Uint8Array(sab, at + CON, CONLEN),
+    thumb: new Int32Array(sab, at + THUMB, THMAX),
+  };
+}
+export const headerView = sab => new Int32Array(sab, 0, HEADER >> 2);
+
+const enc = new TextEncoder(), dec = new TextDecoder('latin1');
+
+// ---- VM 0's side ----
+//
+// host: { post(msg) } -- the page's or cli.js's, which makes the guests;
+//       { systems: { NAME: ... } } the systems it has (HOSTSYS), and
+//       hostInfo(): lines for HOST that the host knows (processors, ...)
+// opts: { mhz, mmu, processors, memMb (all machines' arenas at most),
+//         vm0Mb, onLog(line) }
+export class HvControl {
+  constructor(host, opts = {}) {
+    this.host = host;
+    this.opts = opts;
+    this.sab = new SharedArrayBuffer(BLOCK_BYTES);
+    this.hdr = headerView(this.sab);
+    this.slots = [];
+    for (let id = 0; id < HV_MAX; id++) this.slots.push(slotViews(this.sab, id));
+    this.vms = [];
+    for (let id = 0; id < HV_MAX; id++) this.vms.push({ state: S.FREE });
+    this.vms[0] = { state: S.RUN, name: 'control' };
+    this.pend = { name: '', args: '', mb: 64, mmu: 0, cpus: 1, ksys: '', bsys: '' };
+    this.wins = new Map();                 // a set of arguments for each CPU that asks
+    this.log = { pc: [], vm0: [] };        // c4pc's own log, and VM 0's console
+    this.logBytes = { pc: 0, vm0: 0 };
+    this.conRead = new Array(HV_MAX).fill(0);   // each guest's console, read into the log so far
+    this.line = new Array(HV_MAX).fill('');
+    this.t0 = Date.now();
+    this.machine = null;
+    this.infoBits = C4I_HV;
+    this.placeAuto = true;
+    // the PC disk (pcdisk.js): { sab, sectors, client }, VM 0's hd0 on channel 0
+    this.disk = opts.disk || null;
+    this.out('c4pc: hv: the hypervisor: this machine is VM 0, the control; `vm` makes others\n');
+  }
+  // the machine this is VM 0's window on (boot.js createMachine)
+  attach(machine) { this.machine = machine; }
+
+  // c4pc's log: a line of its own
+  out(s) {
+    this.logPut('pc', s);
+    if (this.opts.onLog) this.opts.onLog(s);
+  }
+  logPut(which, s) {
+    const b = typeof s === 'string' ? enc.encode(s) : s;
+    const r = this.log[which];
+    for (const x of b) r.push(x);
+    if (r.length > 65536) r.splice(0, r.length - 32768);
+    this.logBytes[which] += b.length;
+  }
+  // VM 0's console, a byte at a time (worker.js, cli.js onByte)
+  conByte(b) {
+    if (b === 13) return;
+    const r = this.log.vm0;
+    r.push(b);
+    if (r.length > 65536) r.splice(0, r.length - 32768);
+  }
+
+  // the guests' consoles into c4pc's log, a line at a time ("vm1 NAME: ..."),
+  // and their halts noticed: before every command, and from the host's timer
+  pump() {
+    for (let id = 1; id < HV_MAX; id++) {
+      const v = this.vms[id];
+      if (v.state === S.FREE || v.state === S.MADE) continue;
+      const s = this.slots[id];
+      const head = Atomics.load(s.w, W.CONHEAD) >>> 0;
+      let from = this.conRead[id] >>> 0;
+      if (head - from > CONLEN) from = head - CONLEN;
+      let line = this.line[id];
+      for (let k = from; k !== head; k = (k + 1) >>> 0) {
+        const c = s.con[k % CONLEN];
+        if (c === 10 || line.length >= 200) {
+          this.logPut('pc', `vm${id} ${v.name}: ${line}\n`);
+          if (this.opts.onGuestLine) this.opts.onGuestLine(id, v.name, line);
+          line = c === 10 ? '' : String.fromCharCode(c);
+        } else if (c !== 13) line += String.fromCharCode(c);
+      }
+      this.line[id] = line;
+      this.conRead[id] = head;
+      if ((v.state === S.RUN || v.state === S.PAUSE) && Atomics.load(s.w, W.RUNID) === v.runId && Atomics.load(s.w, W.HALTED)) this.halted(id);
+    }
+  }
+  // guest ID halted on its thread: status 82 (C4IX's reboot) starts it again
+  halted(id) {
+    const v = this.vms[id], s = this.slots[id];
+    const status = Atomics.load(s.w, W.STATUS);
+    v.status = status;
+    this.host.post({ op: 'kill', id });
+    if (Atomics.load(this.hdr, H_ATTACHED) === id) this.setAttached(0);
+    if (status === 82 && !this.stopping) {
+      this.out(`c4pc: hv: vm${id} ${v.name} restarts\n`);
+      v.state = S.HALT;
+      this.start(id);
+      return;
+    }
+    v.state = S.HALT;
+    this.out(`c4pc: hv: vm${id} ${v.name} halted, status ${status}\n`);
+  }
+
+  setAttached(id) {
+    Atomics.store(this.hdr, H_ATTACHED, id);
+    this.host.post({ op: 'attach', id });
+  }
+
+  // memory given to the machines running (MB), VM 0's included
+  memInUse() {
+    let mb = this.opts.vm0Mb || 0;
+    for (let id = 1; id < HV_MAX; id++) {
+      const v = this.vms[id];
+      if (v.state === S.RUN || v.state === S.PAUSE) mb += v.mb;
+    }
+    return mb;
+  }
+
+  start(id) {
+    const v = this.vms[id];
+    if (v.state !== S.MADE && v.state !== S.HALT) return -1;
+    const cap = this.opts.memMb || 3072;
+    if (this.memInUse() + v.mb > cap) {
+      this.out(`c4pc: hv: no room for vm${id}'s memory (${v.mb} MB: the machines have ${this.memInUse()} of the ${cap} MB this page gives them)\n`);
+      return -2;
+    }
+    const s = this.slots[id];
+    s.w.fill(0); s.f.fill(0);
+    v.runId = (v.runId | 0) + 1;
+    Atomics.store(s.w, W.RUNID, v.runId);
+    this.conRead[id] = 0; this.line[id] = '';
+    // its arguments: the image's name, then the words of ARGS (hv.c start)
+    const argv = ['c4ix.c4r', ...v.args.split(' ').filter(Boolean)].slice(0, 23);
+    const mmu = v.mmu === 1 || (!v.mmu && this.opts.mmu);
+    this.host.post({
+      op: 'start', id, runId: v.runId, name: v.name, mb: v.mb, cpus: v.cpus, mmu, argv,
+      image: v.img || null, tar: v.tar || null, ksys: v.ksys || '', bsys: v.bsys || '',
+      disk: v.disk || null, swap: v.swap || null, cd: v.cd || null,
+      // its images' channel to the PC disk (pcdisk.js), its id's
+      diskSab: this.disk ? this.disk.sab : null, diskSectors: this.disk ? this.disk.sectors : 0,
+      // its card: on the machines' switch, or bridged onto the relay (hvnet.js)
+      net: this.net ? this.net.cardFor(id, v.name) : null,
+      mhz: this.opts.mhz || 200, sab: this.sab,
+    });
+    v.state = S.RUN;
+    v.startedAt = Date.now();
+    this.out(`c4pc: hv: vm${id} ${v.name} started, ${v.mb} MB${v.cpus > 1 ? `, ${v.cpus} CPUs on threads of their own` : ''}\n`);
+    return 0;
+  }
+
+  // a window's arguments and answer, a set for each CPU (hv.c's wins): a
+  // command of Machines' on one CPU never mixes with vm's on another
+  win() {
+    const m = this.machine;
+    const k = m && m.bus && m.bus.asker !== undefined ? m.bus.asker | 0 :
+      m && m.dev && m.dev.machine ? m.dev.machine.cpuId | 0 : 0;
+    let w = this.wins.get(k);
+    if (!w) this.wins.set(k, w = new Int32Array(5));
+    return w;
+  }
+  read32(a) {
+    const w = this.win();
+    switch (a) {
+      case R_ID: return 0;
+      case R_A0: return w[0]; case R_A1: return w[1]; case R_A2: return w[2]; case R_A3: return w[3];
+      case R_RES: return w[4];
+      case R_COUNT: return HV_MAX;
+    }
+    return 0;
+  }
+  write32(a, val) {
+    const w = this.win();
+    switch (a) {
+      case R_A0: w[0] = val; return; case R_A1: w[1] = val; return;
+      case R_A2: w[2] = val; return; case R_A3: w[3] = val; return;
+      case R_CMD: w[4] = this.command(val, w); return;
+    }
+  }
+
+  // VM 0's memory, as the task that asked sees it (arena.js dma*)
+  get arena() { return this.machine.arena; }
+  rdStr(addr, max) { return this.arena.dmaCstring(addr >>> 0, max); }
+  rdBytes(addr, len) {
+    const b = this.arena.dmaRead(addr >>> 0, len);
+    return b.length === len ? b : null;
+  }
+  wrBytes(addr, bytes) { return this.arena.dmaWrite(addr >>> 0, bytes); }
+  wrText(addr, s, max) {
+    let b = enc.encode(s);
+    if (b.length + 1 > max) b = b.subarray(0, Math.max(0, max - 1));
+    const z = new Uint8Array(b.length + 1); z.set(b);
+    this.wrBytes(addr, z);
+    return b.length;
+  }
+
+  guestOk(id, ...states) { return id > 0 && id < HV_MAX && states.includes(this.vms[id].state); }
+
+  command(c, w) {
+    const a = [w[0], w[1], w[2], w[3]];
+    this.pump();
+    if (c === C.DETACH) { this.setAttached(0); return 0; }
+    if (c === C.ATTACHED) return Atomics.load(this.hdr, H_ATTACHED);
+    const p = this.pend;
+    switch (c) {
+      case C.NAME: p.name = this.rdStr(a[0], 31); return 0;
+      // A0 MB of memory; A1 its MMU: 1 one, 2 none, 0 as the host's; A2 CPUs
+      case C.MB:
+        p.mb = a[0] < 4 ? 4 : a[0] > 1024 ? 1024 : a[0]; p.mmu = a[1] === 1 || a[1] === 2 ? a[1] : 0;
+        p.cpus = a[2] < 1 ? 1 : a[2] > 8 ? 8 : a[2]; return 0;
+      case C.ARGS: p.args = this.rdStr(a[0], 255); return 0;
+      // the host's systems (the page's images and disks): A0 the kernel's
+      // system, A1 the boot archive's (0: none, a machine that boots from
+      // its own disk). NEW then needs no kernel of VM 0's
+      case C.HOSTSYS: {
+        const k = a[0] ? this.rdStr(a[0], 31) : '', b = a[1] ? this.rdStr(a[1], 31) : '';
+        const sys = this.host.systems || {};
+        if ((!k && !b) || (k && !(sys[k] && sys[k].image)) || (b && !(sys[b] && sys[b].disk))) return -1;
+        p.ksys = k; p.bsys = b;
+        return 0;
+      }
+      case C.NEW: {
+        let id = 1;
+        while (id < HV_MAX && this.vms[id].state !== S.FREE) id++;
+        if (id === HV_MAX) return -1;
+        let img = null, tar = null;
+        if (!p.ksys && !(img = a[1] > 0 ? this.rdBytes(a[0], a[1]) : null)) return -2;
+        if (!p.bsys && a[3] && !(tar = this.rdBytes(a[2], a[3]))) return -2;
+        const v = this.vms[id] = {
+          state: S.MADE, name: p.name || 'guest', args: p.args, mb: p.mb, mmu: p.mmu, cpus: p.cpus,
+          img, tar, ksys: p.ksys, bsys: p.bsys, runId: this.vms[id].runId | 0,
+        };
+        this.pend = { name: '', args: '', mb: 64, mmu: 0, cpus: 1, ksys: '', bsys: '' };
+        this.out(`c4pc: hv: vm${id} ${v.name} made${v.ksys ? ` (the host's ${v.ksys}${v.bsys ? `, on ${v.bsys}'s disk` : ''})` : ''}\n`);
+        return id;
+      }
+      case C.START: return a[0] > 0 && a[0] < HV_MAX ? this.start(a[0]) : -1;
+      // bytes typed at a running guest's console (vm send)
+      case C.SEND: {
+        if (!this.guestOk(a[0], S.RUN) || a[2] < 0 || a[2] > 4096) return -1;
+        const b = this.rdBytes(a[1], a[2]);
+        if (!b) return -1;
+        this.host.post({ op: 'send', id: a[0], bytes: b.slice() });
+        return a[2];
+      }
+      case C.STOP: {
+        if (!this.guestOk(a[0], S.RUN, S.PAUSE)) return -1;
+        if (this.vms[a[0]].state === S.PAUSE) this.resume(a[0]);
+        // SIGTERM, as the power button: C4IX shuts down; or at once (A1)
+        this.host.post({ op: 'stop', id: a[0], now: !!a[1] });
+        return 0;
+      }
+      case C.ATTACH: {
+        const id = a[0];
+        if (id && !this.guestOk(id, S.RUN)) return -1;
+        this.setAttached(id);
+        if (id) this.out(`c4pc: hv: vm${id} ${this.vms[id].name} on the screen (Ctrl+Alt+Home: back to VM 0)\n`);
+        return 0;
+      }
+      // no processors to move a guest between here: each has threads of its own
+      case C.PLACE:
+        if (a[0] === 0) { this.placeAuto = a[1] !== 0; return 0; }
+        return this.guestOk(a[0], S.RUN, S.PAUSE) ? 0 : -1;
+      case C.STATE: return a[0] >= 0 && a[0] < HV_MAX ? (a[0] ? this.vms[a[0]].state : S.RUN) : -1;
+      case C.INFO: return this.info(a[0], a[1], a[2]);
+      case C.THUMB: return this.thumb(a[0], a[1], a[2], a[3]);
+      // the log: A2 0 c4pc's own, 1 VM 0's console, ID + 1 guest ID's
+      case C.LOG: {
+        if (a[1] < 2 || a[2] < 0 || a[2] > HV_MAX) return -1;
+        const max = Math.min(a[1] - 1, 32768);
+        let b;
+        if (a[2] <= 1) { const r = this.log[a[2] ? 'vm0' : 'pc']; b = Uint8Array.from(r.slice(Math.max(0, r.length - max))); }
+        else b = this.conTail(a[2] - 1, max);
+        const z = new Uint8Array(b.length + 1); z.set(b);
+        this.wrBytes(a[0], z);
+        return b.length;
+      }
+      case C.PAUSE: {
+        if (!this.guestOk(a[0], S.RUN)) return -1;
+        const v = this.vms[a[0]];
+        v.state = S.PAUSE;
+        this.host.post({ op: 'pause', id: a[0] });
+        if (Atomics.load(this.hdr, H_ATTACHED) === a[0]) this.setAttached(0);
+        this.out(`c4pc: hv: vm${a[0]} ${v.name} paused\n`);
+        return 0;
+      }
+      case C.RESUME:
+        if (!this.guestOk(a[0], S.PAUSE)) return -1;
+        this.resume(a[0]);
+        return 0;
+      case C.HOST: {
+        if (a[1] < 2) return -1;
+        return this.wrText(a[0], this.hostText(), Math.min(a[1], 4096));
+      }
+      case C.DELETE: {
+        if (!this.guestOk(a[0], S.MADE, S.HALT)) return -1;
+        this.host.post({ op: 'kill', id: a[0] });
+        this.vms[a[0]] = { state: S.FREE, runId: this.vms[a[0]].runId | 0 };
+        return 0;
+      }
+      case C.DISK: case C.CDROM: case C.SWAP: case C.BOOTMAP:
+        return this.extents(c, a);
+      case C.FORWARD: case C.NETMODE:
+        return this.net ? this.net.command(c, a, this) : -1;
+    }
+    return -1;
+  }
+
+  // A guest's disk, swap or CD, or its boot archive, as extents of a file
+  // of VM 0's on the PC disk (pcdisk.js: VM 0's hd0, disk 0): A0 the
+  // machine, A1 the table (4 words an extent: its first sector in the
+  // image, the disk, the first sector there, how many), A2 how many, A3
+  // the image's sectors (BOOTMAP: its bytes). An image is CAP_MB at most:
+  // the browser's storage is the PC's disk here
+  extents(c, a) {
+    const id = a[0];
+    if (!this.guestOk(id, S.MADE, S.HALT)) return -1;
+    const v = this.vms[id];
+    if (c === C.CDROM) {
+      if (!a[2]) return -2;                     // no CD drive of the PC's to share
+      v.cd = null;
+      this.out(`c4pc: hv: vm${id}: no CD images in the browser yet\n`);
+      return -1;
+    }
+    if (!this.disk || a[2] <= 0 || a[2] > 65536) return -1;
+    const t = this.rdBytes(a[1], a[2] * 16);
+    if (!t) return -1;
+    const table = new Int32Array(t.buffer.slice(t.byteOffset, t.byteOffset + t.length));
+    for (let i = 0; i < table.length; i += 4) if (table[i + 1] !== 0) return -2;   // on VM 0's hd0, the PC disk, alone
+    if (c === C.BOOTMAP) {
+      if (v.tar || a[3] <= 0 || a[3] > (256 << 20)) return -2;
+      let p;
+      try { p = this.readImage(table, a[3]); } catch { return -3; }
+      const tar = p.length > 262 && String.fromCharCode(...p.subarray(257, 262)) === 'ustar';
+      this.out(`c4pc: hv: vm${id}'s boot archive read from the disk: ${a[3]} bytes in ${table.length / 4} extents${tar ? ', a tar' : ', NOT a tar: refused'}\n`);
+      if (!tar) return -4;
+      v.tar = p;
+      return 0;
+    }
+    const cap = this.opts.capMb || 512;
+    if (a[3] / 2048 > cap) {
+      this.out(`c4pc: hv: vm${id} ${v.name}: its ${c === C.DISK ? 'disk' : 'swap'} is ${Math.round(a[3] / 2048)} MB, over the ${cap} MB a machine's image may be in the browser\n`);
+      return -3;
+    }
+    if (c === C.DISK) v.disk = { table, sectors: a[3] };
+    else v.swap = { table, sectors: a[3] };
+    return 0;
+  }
+
+  readImage(table, len) { return readExtents(this.disk.client, table, len).slice(); }
+
+  resume(id) {
+    const v = this.vms[id];
+    v.state = S.RUN;
+    this.host.post({ op: 'resume', id });
+    this.out(`c4pc: hv: vm${id} ${v.name} resumed\n`);
+  }
+
+  // guest ID's console, its last MAX bytes
+  conTail(id, max) {
+    const s = this.slots[id];
+    const head = Atomics.load(s.w, W.CONHEAD) >>> 0;
+    const n = Math.min(head, CONLEN, max);
+    const b = new Uint8Array(n);
+    for (let k = 0; k < n; k++) b[k] = s.con[(head - n + k) % CONLEN];
+    return b;
+  }
+
+  // hv.c's info(): "key value" lines, the same keys Machines and vm read
+  info(id, addr, len) {
+    if (id < 0 || id >= HV_MAX) return -1;
+    const v = this.vms[id];
+    const L = [];
+    const m0 = this.machine;
+    L.push(`id ${id}`, `name ${id ? v.name : 'control'}`, `state ${id ? STATE_NAME[v.state] : 'running'}`);
+    L.push(`mb ${id ? v.mb : this.opts.vm0Mb || (m0 ? m0.arena.size >> 20 : 0)}`);
+    const live = id && (v.state === S.RUN || v.state === S.PAUSE);
+    const s = this.slots[id];
+    if (id && v.state !== S.FREE && v.state !== S.MADE) L.push(`cycles ${Math.round(s.f[F.CYCLES])}`);
+    if (live) {
+      // its CPUs are threads of their own: each its own "processor"
+      L.push(`processor ${id + 1}`);
+      for (let k = 0; k < v.cpus && k < 8; k++) L.push(`cpuproc${k} ${id + 1}`);
+    }
+    if (id) {
+      if (live) { const n = Math.max(1, s.w[W.NCPU]); for (let k = 0; k < n && k < 8; k++) L.push(`cpu${k} ${Math.round(s.f[F.CYC + k])}`); }
+    } else if (m0) {
+      const smp = m0.smp && m0.smp.cpuCycles ? m0.smp : null;
+      if (smp) { this.vm0cyc = this.vm0cyc || []; for (let k = 0; k < smp.n && k < 16; k++) L.push(`cpu${k} ${this.cyc32(k, smp.cpuCycles(k))}`); }
+      else L.push(`cpu0 ${m0.cycle - m0.skipped}`);
+    }
+    if (id && v.state === S.HALT) L.push(`status ${v.status >>> 0}`);
+    if (id) L.push(`mmu ${v.mmu === 1 || (!v.mmu && this.opts.mmu) ? 'yes' : 'no'}`, `cpus ${v.cpus > 0 ? v.cpus : 1}`);
+    else L.push(`cpus ${m0 && m0.smp ? m0.smp.n : 1}`, 'sliceswaited 0', `placement ${this.placeAuto ? 'auto' : 'off'}`);
+    if (id && v.state === S.RUN) L.push(`screen ${s.w[W.SCREEN] === SCREEN.DISPLAY ? 'display' : 'text'}`);
+    if (live && s.w[W.HASNET]) {
+      L.push(`net ${[0, 1, 2, 3, 4].map(k => Math.round(s.f[F.NET + k])).join(' ')}`);
+      const ip = s.w[W.NETIP] >>> 0;
+      L.push(`netip ${ip >>> 24}.${ip >>> 16 & 255}.${ip >>> 8 & 255}.${ip & 255}`);
+    } else if (!id && m0 && m0.bus && m0.bus.net) {
+      const c = m0.bus.net.counts(), ip = m0.bus.net.ip >>> 0;
+      L.push(`net ${c.join(' ')}`, `netip ${ip >>> 24}.${ip >>> 16 & 255}.${ip >>> 8 & 255}.${ip & 255}`);
+    }
+    if (live) {
+      L.push(`heap ${Math.round(s.f[F.HEAP])}`, `heapused ${Math.round(s.f[F.HUSED])}`,
+        `swapslots ${Math.round(s.f[F.SSLOTS])}`, `swapused ${Math.round(s.f[F.SUSED])}`);
+      const nb = s.w[W.NBLK];
+      for (let k = 0; k < nb && k < 4; k++)
+        L.push(`blk${k} ${Math.round(s.f[F.BLK + 3 * k])} ${Math.round(s.f[F.BLK + 3 * k + 1])} ${Math.round(s.f[F.BLK + 3 * k + 2])} ${k === nb - 1 && v.swap ? 'swap' : `hd${k}`}`);
+      const n = Math.max(1, s.w[W.NCPU]);
+      for (let k = 0; k < n && k < 8; k++) L.push(`idle${k} ${Math.round(s.f[F.IDLE + k])}`);
+    } else if (!id && m0) {
+      L.push(`heap ${Math.round((m0.heap.end - m0.heap.base) / 1024)}`, `heapused ${Math.round(m0.heap.used / 1024)}`);
+      if (this.vm0Stats) for (const l of this.vm0Stats()) L.push(l);
+    }
+    if (this.net && this.net.portInfo) { const t = this.net.portInfo(id); if (t) L.push(t); }
+    L.push(`attached ${Atomics.load(this.hdr, H_ATTACHED) === id ? 'yes' : 'no'}`);
+    let text = L.join('\n') + '\n';
+    if (!id && this.net && this.net.routerInfo) text += this.net.routerInfo();
+    if (text.length + 1 > len) text = text.slice(0, Math.max(0, len - 1));
+    if (len < 1) return -1;
+    return this.wrText(addr, text, len);
+  }
+  // VM 0's CPU K's count, its low 32 bits (par.js, smp.js), carried on
+  cyc32(k, c) {
+    const last = this.vm0cyc[k] || { c: 0, t: 0 };
+    let d = (c - last.c) | 0;
+    if (d < 0) d = c >>> 0;
+    this.vm0cyc[k] = { c, t: last.t + d };
+    return last.t + d;
+  }
+
+  // what the host is: hv.c's HOST lines (pc.c pc_host_info), the host's own
+  hostText() {
+    const up = Date.now() - this.t0;
+    const lines = this.host.hostInfo ? this.host.hostInfo() : [];
+    // the PC disk: its size, what the browser keeps of it, and the cap on
+    // an image (vm create and Machines ask first)
+    const c = this.disk && this.disk.client;
+    if (c) {
+      const u = c.usage();
+      lines.push(`disk ${Math.round(c.sectors / 2048)} MB, the PC disk (this browser's storage)`);
+      if (u) lines.push(`pcdisk ${Math.round(u.bytes)} ${c.sectors}`, `io ${Math.round(u.rd)} ${Math.round(u.wr)}`, `diskio0 ${Math.round(u.rd)} ${Math.round(u.wr)}`);
+      lines.push(`diskcap ${this.opts.capMb || 512}`);
+    }
+    lines.push(`uptime ${up}`, `idle ${Math.round(this.vm0Idle ? this.vm0Idle() : 0)}`);
+    return lines.join('\n') + '\n';
+  }
+
+  // guest ID's screen as its last thumbnail (the page's, in its slot),
+  // scaled to W x H, a word a pixel at ADDR in VM 0's memory
+  thumb(id, addr, w, h) {
+    if (w <= 0 || h <= 0 || w > 640 || h > 480) return -1;
+    // VM 0's own is in slot 0, the page's too
+    if (id !== 0 && !this.guestOk(id, S.RUN, S.PAUSE)) return -1;
+    const s = this.slots[id];
+    // the size asked for, for the page's next one
+    Atomics.store(s.w, W.REQW, w); Atomics.store(s.w, W.REQH, h);
+    const tw = s.w[W.THW], th = s.w[W.THH];
+    if (!tw || !th) return -1;
+    const px = new Int32Array(w * h);
+    for (let y = 0; y < h; y++) {
+      const row = Math.floor(y * th / h) * tw;
+      for (let x = 0; x < w; x++) px[y * w + x] = s.thumb[row + Math.floor(x * tw / w)];
+    }
+    return this.wrBytes(addr, new Uint8Array(px.buffer)) === w * h * 4 ? 0 : -1;
+  }
+
+  // everything stopped (the page going away): a running guest asked to
+  // shut down, as c4pc does when VM 0 ends
+  stopAll() {
+    this.stopping = true;
+    for (let id = 1; id < HV_MAX; id++)
+      if (this.vms[id].state === S.RUN || this.vms[id].state === S.PAUSE) this.host.post({ op: 'stop', id, now: false });
+  }
+}
+
+// ---- a guest's side, on its own thread ----
+//
+// Its window: its id, DETACH (Ctrl+Alt+Home's, `detach` in C4IX), and the
+// machine on the screen. It writes its slot: alive, its counters, its
+// console, and halted with its status.
+export class HvGuest {
+  constructor(sab, id, runId, post) {
+    this.sab = sab; this.id = id | 0; this.runId = runId | 0; this.post = post || (() => {});
+    this.hdr = headerView(sab);
+    this.s = slotViews(sab, this.id);
+    this.infoBits = C4I_HVG;
+    this.win = new Int32Array(5);
+    this.t0 = Date.now();
+    this.machine = null;
+    this.ipsLast = []; this.ipsTotal = [];
+    Atomics.store(this.s.w, W.ALIVE, 1);
+  }
+  attach(machine) { this.machine = machine; }
+  mine() { return Atomics.load(this.s.w, W.RUNID) === this.runId; }
+  read32(a) {
+    switch (a) {
+      case R_ID: return this.id;
+      case R_A0: return this.win[0]; case R_A1: return this.win[1]; case R_A2: return this.win[2]; case R_A3: return this.win[3];
+      case R_RES: return this.win[4];
+      case R_COUNT: return HV_MAX;
+    }
+    return 0;
+  }
+  write32(a, v) {
+    switch (a) {
+      case R_A0: this.win[0] = v; return; case R_A1: this.win[1] = v; return;
+      case R_A2: this.win[2] = v; return; case R_A3: this.win[3] = v; return;
+      case R_CMD:
+        if (v === C.DETACH) {
+          if (Atomics.load(this.hdr, H_ATTACHED) === this.id) Atomics.store(this.hdr, H_ATTACHED, 0);
+          this.post({ type: 'hv-detach', id: this.id });
+          this.win[4] = 0;
+        } else this.win[4] = v === C.ATTACHED ? Atomics.load(this.hdr, H_ATTACHED) : -1;
+        return;
+    }
+  }
+  conByte(b) {
+    if (!this.mine()) return;
+    const w = this.s.w, h = Atomics.load(w, W.CONHEAD) >>> 0;
+    this.s.con[h % CONLEN] = b;
+    Atomics.store(w, W.CONHEAD, (h + 1) | 0);
+  }
+  halted(status) {
+    if (!this.mine()) return;
+    this.publish();
+    Atomics.store(this.s.w, W.STATUS, status | 0);
+    Atomics.store(this.s.w, W.HALTED, 1);
+  }
+  // the counters, about once a second (worker.js, hvguest.mjs); IDLEMS:
+  // CPU 0's time not running, as its host counts it
+  publish(idleMs = 0) {
+    const m = this.machine;
+    if (!m || !this.mine()) return;
+    const w = this.s.w, f = this.s.f;
+    const smp = m.smp && m.smp.cpuCycles ? m.smp : null, n = smp ? smp.n : 1;
+    w[W.NCPU] = n;
+    for (let k = 0; k < n && k < 8; k++) {
+      const c = smp ? smp.cpuCycles(k) : (m.cycle - m.skipped) | 0;
+      let d = (c - (this.ipsLast[k] | 0)) | 0;
+      if (d < 0) d = c >>> 0;
+      this.ipsLast[k] = c;
+      this.ipsTotal[k] = (this.ipsTotal[k] || 0) + d;
+      f[F.CYC + k] = this.ipsTotal[k];
+    }
+    f[F.CYCLES] = m.cycle;
+    if (m.heap) { f[F.HEAP] = (m.heap.end - m.heap.base) / 1024; f[F.HUSED] = m.heap.used / 1024; }
+    const dev = m.dev;
+    f[F.SSLOTS] = dev.swapSlots | 0;
+    f[F.SUSED] = dev.swapPages ? dev.swapPages.size | 0 : 0;
+    const blk = m.bus && m.bus.blk;
+    const disks = blk ? blk.disks : [];
+    w[W.NBLK] = Math.min(4, disks.length);
+    for (let k = 0; k < disks.length && k < 4; k++) {
+      const d = disks[k];
+      f[F.BLK + 3 * k] = (d.rdSectors || 0) * 512; f[F.BLK + 3 * k + 1] = (d.wrSectors || 0) * 512; f[F.BLK + 3 * k + 2] = d.sectors * 512;
+    }
+    const net = m.bus && m.bus.net;
+    w[W.HASNET] = net ? 1 : 0;
+    if (net) { const c = net.counts(); for (let k = 0; k < 5; k++) f[F.NET + k] = c[k]; w[W.NETIP] = net.ip | 0; }
+    f[F.IDLE] = idleMs;
+    f[F.UP] = Date.now() - this.t0;
+    const g = m.gui;
+    w[W.SCREEN] = g && (g.ringBase || g.flips) ? SCREEN.DISPLAY : SCREEN.TEXT;
+  }
+}

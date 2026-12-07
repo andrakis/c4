@@ -40,6 +40,8 @@ static struct tool tools[N_KINDS] = {
     [K_SETTINGS] = { .draw = settings_draw, .mouse = settings_mouse, .key = settings_key },
     [K_VMS]      = { .draw = machines_draw, .mouse = machines_mouse, .key = machines_key,
                      .command = machines_command, .answer = machines_answer, .second = machines_tick },
+    [K_NETS]     = { .draw = netmgr_draw, .mouse = netmgr_mouse, .key = netmgr_key,
+                     .answer = netmgr_answer, .second = netmgr_tick },
     [K_ABOUT]    = { .draw = about_draw }
 };
 static struct wk_class classes[N_KINDS];
@@ -244,4 +246,5 @@ void launch(int kind) {
     else if (kind == K_SETTINGS) settings_open();
     else if (kind == K_ABOUT) about_open();
     else if (kind == K_VMS) machines_open();
+    else if (kind == K_NETS) netmgr_open();
 }

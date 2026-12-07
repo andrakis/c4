@@ -11,7 +11,8 @@
 //   Summary   its state and settings, its CPU a second, and its screen large
 //   Console   its screen, and Attach: the PC's screen, keyboard and mouse
 //             until Ctrl+Alt+Home
-//   Hardware  memory, CPUs, MMU, its hard disk, swap and CD images; for
+//   Hardware  memory, CPUs, MMU, its hard disk, swap and CD images, its
+//             network (nat, lan, none or vm network's: Networks shows them); for
 //             c4pc, what c4pc found of the PC (HOST)
 //   Options   what it boots from, its kernel, boot archive and arguments,
 //             start at boot
@@ -59,7 +60,7 @@
 
 enum { R_A0 = 0x564, R_A1 = 0x568, R_A2 = 0x56c, R_A3 = 0x570, R_CMD = 0x574, R_RES = 0x578, R_COUNT = 0x57c };
 enum { C_START = 5, C_STOP = 6, C_ATTACH = 7, C_STATE = 9, C_INFO = 10, C_DELETE = 11, C_THUMB = 16, C_LOG = 17,
-       C_PAUSE = 18, C_RESUME = 19, C_HOST = 21 };
+       C_PAUSE = 18, C_RESUME = 19, C_HOST = 21, C_NETINFO = 28 };
 enum { S_FREE = 0, S_MADE = 1, S_RUN = 2, S_HALT = 3, S_PAUSE = 4, S_NONE = 9 };
 // the toolbar: Create VM, then seven buttons 74 wide, 78 apart, to the right
 enum { N_TB = 7, TB = 78, TBW = 74 };
@@ -67,10 +68,10 @@ enum { MAXM = 16, NAMEW = 32, HIST = 60, MAXC = 8, TREE_W = 170, TOOL_H = 34, TA
        SW_MAX = 640, SH_MAX = 504, STRIP = 36, IMG_ID = 300, N_TABS = 7, LOGW = 32768, LOG_MAX = 800, LROW = 14,
        CTL = 1,                                   // the control C4IX's row
        A_DEL = 45, A_BOOT = 46, A_BROWSE = 60, A_CBROWSE = 80,
-       N_F = 11, FROW = 30, FLX = 170 };
-// the form's fields (Hardware 0-5, Options 6-10) and Create VM's (C_*)
-enum { F_MB = 0, F_CPUS = 1, F_MMU = 2, F_DISK = 3, F_SWAP = 4, F_CD = 5, F_BOOT = 6, F_KERNEL = 7, F_ARCH = 8,
-       F_ARGS = 9, F_AUTO = 10 };
+       N_F = 12, FROW = 30, FLX = 170, N_NET = 10 };
+// the form's fields (Hardware 0-6, Options 7-11) and Create VM's (C_*)
+enum { F_MB = 0, F_CPUS = 1, F_MMU = 2, F_DISK = 3, F_SWAP = 4, F_CD = 5, F_NET = 6, F_BOOT = 7, F_KERNEL = 8, F_ARCH = 9,
+       F_ARGS = 10, F_AUTO = 11 };
 enum { CF_NAME = 0, CF_SYS = 1, CF_ISO = 2, CF_MB = 3, CF_CPUS = 4, CF_DISK = 5, CF_SWAP = 6, CF_AUTO = 7, N_CF = 8 };
 // the tabs, Load's own, and the counters' sizes: disks a machine, PC processors
 enum { T_SUM = 0, T_CON = 1, T_HW = 2, T_OPT = 3, T_LOAD = 4, T_TOP = 5, T_LOG = 6 };
@@ -105,7 +106,7 @@ struct machines {
     int form_row;                        // whose it is (-1 none)
     char fv[N_F * 128];
     int fcaret[N_F], focus;              // the field with the keyboard (-1 none)
-    struct ui_drop dcpu, dmmu, dboot;
+    struct ui_drop dcpu, dmmu, dboot, dnet;
     int fauto;
     // Create VM
     int create;                          // its form is shown
@@ -174,7 +175,7 @@ static char *sys_items[5] = { "C4IX, its desktop", "C4IX, its text console", "C4
 static char *sys_names[5] = { "c4ix", "c4ix-text", "c4ke", "c4dos", "iso" };
 static int sys_mb[5] = { 256, 128, 128, 256, 256 };
 static char *f_label[N_F] = { "Memory (MB)", "CPUs", "MMU (memory protection)", "Hard disk image", "Swap image",
-                              "CD/DVD (an ISO, pc, or none)", "Boots from", "Kernel", "Boot archive", "Kernel arguments", "Start at boot" };
+                              "CD/DVD (an ISO, pc, or none)", "Network", "Boots from", "Kernel", "Boot archive", "Kernel arguments", "Start at boot" };
 static char *c_label[N_CF] = { "Name", "System", "ISO file", "Memory (MB)", "CPUs", "Hard disk image (MB, 0: none)",
                                "Swap image (MB, 0: none)", "Start at boot" };
 
@@ -711,6 +712,37 @@ static void delete_one(struct machines *t, int k) {
 
 // ---- the form: Hardware and Options ----
 
+// Network's choices: c4pc's networks (C_NETINFO's "network I NAME ..."
+// lines), then none; and NAME if it is none of them (a network deleted)
+static char *net_items[N_NET];
+static char net_names[N_NET * 16];
+static char net_info[4096];
+static int net_list(char *name) {
+    char *p;
+    int n, k;
+    n = 0;
+    if (hv(C_NETINFO, (int)net_info, sizeof net_info, 0, 0) < 0) net_info[0] = 0;
+    p = net_info;
+    while (*p && n < N_NET - 2) {
+        if (p[0] == 'n' && p[1] == 'e' && p[2] == 't' && p[3] == 'w' && p[4] == 'o') {
+            // "network I NAME ...": the third word
+            k = 0; while (*p && *p != ' ') ++p; while (*p == ' ') ++p;
+            while (*p && *p != ' ') ++p; while (*p == ' ') ++p;
+            while (*p && *p != ' ' && *p != 10 && k < 15) { net_names[n * 16 + k] = *p; ++k; ++p; }
+            net_names[n * 16 + k] = 0;
+            net_items[n] = net_names + n * 16;
+            ++n;
+        }
+        while (*p && *p != 10) ++p;
+        if (*p) ++p;
+    }
+    if (!n) { ui_cpy(net_names, "nat"); net_items[0] = net_names; n = 1; }
+    net_items[n] = "none"; ++n;
+    k = 0; while (k < n && !same(net_items[k], name)) ++k;
+    if (k == n && name[0] && n < N_NET) { ui_ncpy(net_names + (N_NET - 1) * 16, name, 16); net_items[n] = net_names + (N_NET - 1) * 16; ++n; }
+    return n;
+}
+
 static int drop_of(struct ui_drop *d, char *v, char **items, int n) {
     int k;
     d->items = items; d->n = n; d->open = 0; d->hover = 0; d->sel = 0;
@@ -730,6 +762,14 @@ static void form_load(struct machines *t, int k) {
     line_get(cfg, "disk", fv(t, F_DISK), 128);
     line_get(cfg, "swap", fv(t, F_SWAP), 128);
     line_get(cfg, "cdrom", fv(t, F_CD), 128);
+    // its network: vm.cfg's net line whole in the field (lan's address kept),
+    // its first word the list's choice (bridge is lan; none said is nat)
+    line_get(cfg, "net", fv(t, F_NET), 128);
+    i = 0; while (fv(t, F_NET)[i] && fv(t, F_NET)[i] != ' ' && i < 15) { buf[i] = fv(t, F_NET)[i]; ++i; }
+    buf[i] = 0;
+    if (!buf[0]) ui_cpy(buf, "nat");
+    if (same(buf, "bridge")) ui_cpy(buf, "lan");
+    drop_of(&t->dnet, buf, net_items, net_list(buf));
     line_get(cfg, "boot", fv(t, F_ARCH), 128);
     drop_of(&t->dboot, "", boot_items, 2); t->dboot.sel = same(fv(t, F_ARCH), "-") ? 1 : 0;
     line_get(cfg, "kernel", fv(t, F_KERNEL), 128);
@@ -738,8 +778,8 @@ static void form_load(struct machines *t, int k) {
     i = 0; while (i < N_F) { t->fcaret[i] = ui_len(fv(t, i)); ++i; }
 }
 static int is_path_field(int f) { return f == F_DISK || f == F_SWAP || f == F_CD || f == F_KERNEL || f == F_ARCH; }
-static int is_drop_field(int f) { return f == F_CPUS || f == F_MMU || f == F_BOOT; }
-static struct ui_drop *drop_for(struct machines *t, int f) { return f == F_CPUS ? &t->dcpu : f == F_MMU ? &t->dmmu : &t->dboot; }
+static int is_drop_field(int f) { return f == F_CPUS || f == F_MMU || f == F_BOOT || f == F_NET; }
+static struct ui_drop *drop_for(struct machines *t, int f) { return f == F_CPUS ? &t->dcpu : f == F_MMU ? &t->dmmu : f == F_NET ? &t->dnet : &t->dboot; }
 // does field F hold what it may: the memory a number from 16 to 1024; a
 // file named, one there (pc and none for the CD)
 static int field_ok(struct machines *t, int f) {
@@ -750,11 +790,13 @@ static int field_ok(struct machines *t, int f) {
     if (!is_path_field(f) || !v[0]) return f != F_KERNEL;
     if (f == F_CD && (same(v, "pc") || same(v, "none"))) return 1;
     if (f == F_ARCH && same(v, "-")) return 1;
+    // the host's system (libjs's hypervisor in the browser: vm.c host:)
+    if ((f == F_KERNEL || f == F_ARCH) && !memcmp(v, "host:", 5) && v[5]) return 1;
     return ustat(v, st) >= 0 && st[0] == 2;
 }
 // the form's fields of tab TAB: the first and last
 static void tab_fields(int tab, int *first, int *last) {
-    if (tab == 2) { *first = F_MB; *last = F_CD; } else { *first = F_BOOT; *last = F_AUTO; }
+    if (tab == 2) { *first = F_MB; *last = F_NET; } else { *first = F_BOOT; *last = F_AUTO; }
 }
 // "Boots from": DISK, boot - and --root hd0p1 first in args; or the system's
 // archive again, and no --root. Into the form's ARGS and ARCH
@@ -779,7 +821,8 @@ static void bootfrom_args(struct machines *t, int disk) {
     else {
         cfg_read(mname(t, t->form_row));
         line_get(cfg, "system", sys, 40);
-        ui_cpy(fv(t, F_ARCH), same(sys, "c4dos") ? "/vm/images/c4dos.tar" : "/vm/images/c4ix.tar");
+        if (!memcmp(fv(t, F_KERNEL), "host:", 5)) ui_cpy(fv(t, F_ARCH), same(sys, "c4dos") ? "host:c4dos" : "host:c4ix");
+        else ui_cpy(fv(t, F_ARCH), same(sys, "c4dos") ? "/vm/images/c4dos.tar" : "/vm/images/c4ix.tar");
     }
     t->fcaret[F_ARGS] = ui_len(fv(t, F_ARGS)); t->fcaret[F_ARCH] = ui_len(fv(t, F_ARCH));
 }
@@ -798,6 +841,12 @@ static void form_apply(struct machines *t) {
     cfg_set(nm, "disk", fv(t, F_DISK)[0] ? fv(t, F_DISK) : "");
     cfg_set(nm, "swap", fv(t, F_SWAP));
     cfg_set(nm, "cdrom", fv(t, F_CD)[0] && !same(fv(t, F_CD), "none") ? fv(t, F_CD) : "");
+    // its network: the line as it was when the choice is still its first
+    // word (lan's address kept), else the choice
+    f = 0; while (fv(t, F_NET)[f] && fv(t, F_NET)[f] != ' ' && f < 15) { buf[f] = fv(t, F_NET)[f]; ++f; }
+    buf[f] = 0;
+    if (same(buf, "bridge")) ui_cpy(buf, "lan");
+    cfg_set(nm, "net", same(buf, net_items[t->dnet.sel]) ? fv(t, F_NET) : net_items[t->dnet.sel]);
     cfg_set(nm, "kernel", fv(t, F_KERNEL));
     cfg_set(nm, "boot", fv(t, F_ARCH)[0] ? fv(t, F_ARCH) : "-");
     cfg_set(nm, "args", fv(t, F_ARGS));
@@ -1241,7 +1290,7 @@ static void draw_form(struct machines *t, int x, int y, int w, int focused) {
     fy = y + 8 + r * FROW + 8;
     ui_button(x + FLX, fy, 90, 26, "Apply", 0, 1);
     ui_button(x + FLX + 100, fy, 90, 26, "Revert", 0, 0);
-    d_text(x + 8, fy + 36, C_DARK, F_SANS, t->tab == 2 ? "The machine has these at its next start. CD: an ISO file, pc (the PC's drive) or none."
+    d_text(x + 8, fy + 36, C_DARK, F_SANS, t->tab == 2 ? "The machine has these at its next start. CD: an ISO file, pc (the PC's drive) or none. Networks: Go > Networks."
                                                      : "Boots from its disk: once install, in it, has put C4IX on its hd0.");
 }
 static void draw_form_lists(struct machines *t, int x, int y) {
@@ -1520,7 +1569,15 @@ static void net_where(struct machines *t, int j, char *s) {
     char *m, a[24];
     m = t->nmode + j * 64;
     if (!ui_len(m)) { ui_cpy(s, t->nip[j * 16] ? t->nip + j * 16 : "-"); return; }
-    if (m[0] == 'n') { first_word(m + 4, a, 24); ui_cpy(s, a); ui_cat(s, ", inside (NAT)"); return; }
+    if (m[0] == 'n' && m[1] == 'o') { ui_cpy(s, "unplugged: on no network"); return; }
+    if (m[0] == 'n') {
+        first_word(m + 4, a, 24); ui_cpy(s, a);
+        // "nat 10.3.0.3 net lab": the network's name, when it is not nat
+        m = m + 4; while (*m && !(m[0] == ' ' && m[1] == 'n' && m[2] == 'e' && m[3] == 't' && m[4] == ' ')) ++m;
+        if (*m && !(m[5] == 'n' && m[6] == 'a' && m[7] == 't' && !m[8])) { first_word(m + 5, a, 24); ui_cat(s, ", on "); ui_cat(s, a); return; }
+        ui_cat(s, ", inside (NAT)");
+        return;
+    }
     if (m[7] == 'w') { ui_cpy(s, "on the LAN, waiting for an address"); return; }
     first_word(m + 7, a, 24);
     ui_cpy(s, a);

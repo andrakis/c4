@@ -33,6 +33,20 @@
 //                                      machine ID's PORT2 (0 the control
 //                                      machine); PORT not one of 40000-59999
 //   vm forward -d tcp|udp PORT         that forward taken away
+//   vm net [ID NETWORK]                each machine's network; ID onto NETWORK:
+//                                      nat (the default), none (unplugged), lan
+//                                      [A.B.C.D/N[,GW[,DNS]]] (bridged onto the
+//                                      PC's LAN; bridge is the same) or one of
+//                                      vm network's -- at once if it runs, and
+//                                      in its vm.cfg (net ...) for vm up
+//   vm network                         the networks: subnet, gateway, way out,
+//                                      machines (docs/c4pc-network.md "Networks")
+//   vm network add NAME A.B.C.D/N [outside|hostonly]
+//                                      a NAT network of its own: the router at
+//                                      its last address; hostonly: no way out
+//   vm network set NAME [A.B.C.D/N] [outside|hostonly]
+//   vm network del NAME                (no machine on it; nat and lan stay)
+//                                      kept in /vm/networks.cfg
 //   vm mkdisk FILE MB                  a disk image of MB, all of its blocks
 //                                      written (a guest's disk must have them)
 //   vm create NAME MB DISK_MB [SYSTEM|ISO] [cpus=N] [swap=MB] [autostart]
@@ -50,6 +64,9 @@
 //                                      says; `vmd` (or vm autostart) every one
 //                                      whose vm.cfg says "autostart yes"
 //   vm log                             c4pc's log: what it and the guests said
+//   vm pcdisk                          in the browser (libjs's hypervisor): hd0, the
+//                                      PC's disk, mounted at /vm (made the first
+//                                      time), then vmd
 //
 //   vm mkswap NAME MB                  /vm/NAME/swap.img of MB (1 to 2048; 2048
 //                                      is 2 GB less 4 KB), its swap from its
@@ -72,14 +89,22 @@
 // So is its boot archive, which the hypervisor reads from the disk itself
 // (C_BOOTMAP) when it lies on one. vm up on a machine made already and
 // halted makes it again from its files (vm start starts it as it was made).
+//
+// Where the hypervisor is libjs's (the page's "C4PC hypervisor", cli.js --hv:
+// HOST says "images host"), the systems are the host's own, its images and
+// disks, not files in /vm/images: vm create writes kernel host:SYSTEM and boot
+// host:SYSTEM, and vm up names them to the hypervisor (C_HOSTSYS), which
+// starts the guest on them -- nothing is copied out of this machine.
 
 #include "c4ix_user.h"
 
 enum { R_ID = 0x560, R_A0 = 0x564, R_A1 = 0x568, R_A2 = 0x56c, R_A3 = 0x570, R_CMD = 0x574, R_RES = 0x578, R_COUNT = 0x57c };
 enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_ATTACH = 7, C_DETACH = 8,
        C_STATE = 9, C_INFO = 10, C_DELETE = 11, C_DISK = 12, C_ATTACHED = 13, C_CDROM = 14, C_SEND = 15,
-       C_LOG = 17, C_PAUSE = 18, C_RESUME = 19, C_SWAP = 20, C_PLACE = 22,
-       C_FORWARD = 23, C_NETMODE = 24, C_BOOTMAP = 25 };
+       C_LOG = 17, C_PAUSE = 18, C_RESUME = 19, C_SWAP = 20, C_HOST = 21, C_PLACE = 22,
+       C_FORWARD = 23, C_NETMODE = 24, C_BOOTMAP = 25, C_NETDEF = 26, C_NETDEL = 27, C_NETINFO = 28,
+       C_HOSTSYS = 29 };
+enum { NET_NONE = 255 };
 enum { S_RUN = 2, S_PAUSE = 4 };
 enum { DISK_COUNT = 0x188, N_SYS = 4, N_IMG = 5, LOGW = 32768 };
 enum { FMAP_RUN = 0x40000000, SYS_SYNC = 252, SYS_FMAP = 257, C4I_MMU = 0x80000, C4I_HV = 0x400000, CHUNK = 1048576, ARGW = 256 };
@@ -103,6 +128,9 @@ static char *sys_kernel[N_SYS] = { "c4ix32.c4r", "c4ix32.c4r", "c4ke32.c4r", "c4
 static char *sys_boot[N_SYS] = { "c4ix.tar", "c4ix.tar", "c4ix.tar", "c4dos.tar" };
 static char *sys_args[N_SYS] = { "--desktop --no-top", "", "", "" };
 static int sys_mb[N_SYS] = { 256, 128, 128, 256 };
+// ... and the host's systems they are, where it has its own (host_images)
+static char *sys_hostk[N_SYS] = { "c4ix", "c4ix", "c4ke", "c4dos" };
+static char *sys_hostb[N_SYS] = { "c4ix", "c4ix", "c4ix", "c4dos" };
 // /vm/images' files, and where each is on the C4PC disc
 static char *img_name[N_IMG] = { "c4ix32.c4r", "c4ix.tar", "c4ke32.c4r", "c4dos32.c4r", "c4dos.tar" };
 static char *img_disc[N_IMG] = { "boot/c4ix32.c4r", "boot/disk.tar", "boot/images/c4ke32.c4r", "boot/images/c4dos32.c4r", "boot/images/c4dos.tar" };
@@ -115,6 +143,42 @@ static int hv(int c, int a0, int a1, int a2, int a3) {
     return *(int *)R_RES;
 }
 static int there() { return (__c4_info() & C4I_HV) != 0; }
+// HOST's line KEY (what the hypervisor says of its host): its value, or 0
+static char host_val[64];
+static char *host_line(char *key) {
+    char *p;
+    int n, k;
+    if (!there() || hv(C_HOST, (int)text, sizeof text, 0, 0) < 0) return 0;
+    n = ustrlen(key);
+    p = text;
+    while (*p) {
+        if (!ustrncmp(p, key, n) && (p[n] == ' ' || p[n] == 10 || !p[n])) {
+            p = p + n;
+            while (*p == ' ') ++p;
+            k = 0;
+            while (*p && *p != 10 && k < 63) { host_val[k] = *p; ++k; ++p; }
+            host_val[k] = 0;
+            return host_val;
+        }
+        while (*p && *p != 10) ++p;
+        if (*p) ++p;
+    }
+    return 0;
+}
+// the hypervisor has the systems itself (libjs's: HOST's "images host")
+static int host_imgs = 0 - 1;
+static int host_images() {
+    char *v;
+    if (host_imgs >= 0) return host_imgs;
+    host_imgs = (v = host_line("images")) && !ustrcmp(v, "host") ? 1 : 0;
+    return host_imgs;
+}
+// the most MB a disk image may be here (libjs's: the browser's storage is
+// the PC's disk, HOST's "diskcap"), or 0 for no such limit
+static int disk_cap() {
+    char *v;
+    return (v = host_line("diskcap")) ? uatoi(v) : 0;
+}
 
 static int file_size(char *path) {
     int st[4];
@@ -217,7 +281,8 @@ static void list() {
 
 // An image of MB at PATH, its last SHORT bytes left off: 0, or 1
 static int mkimage(char *path, int mb, int short_) {
-    int fd, k, n, w;
+    int fd, k, n, w, cap;
+    if ((cap = disk_cap()) > 0 && mb > cap) { ufprintf(STDERR, "vm: an image is %d MB at most here (the PC's disk is this browser's storage)\n", cap); return 1; }
     if ((fd = uopen(path, O_WR + O_CREATE + O_TRUNCATE)) < 0) { ufprintf(STDERR, "vm: cannot make %s\n", path); return 1; }
     n = mb * (1048576 / CHUNK);
     k = 0;
@@ -301,17 +366,222 @@ static char *ip_scan(char *p, int *ip) {
     return p;
 }
 
-// a machine's port on the switch from SPEC: "nat", "bridge" (its address
-// by DHCP) or "bridge A.B.C.D/N[,GW[,DNS]]" (given). 0; -1 the hypervisor
-// said no (no card of the PC's); -2 SPEC is not one
-static int net_apply(int id, char *spec) {
-    char *p;
-    int ip, bits, gw, dns;
-    ip = 0; bits = 0; gw = 0; dns = 0;
-    if (!ustrcmp(spec, "nat")) return hv(C_NETMODE, id, 0, 0, 0) < 0 ? 0 - 1 : 0;
-    if (ustrncmp(spec, "bridge", 6) || (spec[6] && spec[6] != ' ')) return 0 - 2;
-    p = spec + 6;
+// ---- the networks (vm network; docs/c4pc-network.md, "Networks") ----
+// c4pc keeps them until it restarts; /vm/networks.cfg keeps them for good,
+// a line each: NAME nat A.B.C.D/N outside|hostonly. vmd (vm autostart) and
+// vm up give c4pc the ones it has not got first.
+static char ni_buf[4096];
+static char nets_cfg[2048];
+
+// c4pc's networks and ports, a line each (C_NETINFO), into ni_buf: 1, or
+// 0 (an older c4pc, with no networks)
+static int ninfo() { return hv(C_NETINFO, (int)ni_buf, sizeof ni_buf, 0, 0) >= 0; }
+
+// word K (0 the first) of the line at P into OUT (W bytes): 1, or 0
+static int word_at(char *p, int k, char *out, int w) {
+    int n;
     while (*p == ' ') ++p;
+    while (k > 0) {
+        while (*p && *p != ' ' && *p != 10) ++p;
+        while (*p == ' ') ++p;
+        if (!*p || *p == 10) { out[0] = 0; return 0; }
+        --k;
+    }
+    n = 0;
+    while (*p && *p != ' ' && *p != 10 && n < w - 1) { out[n] = *p; ++n; ++p; }
+    out[n] = 0;
+    return n > 0;
+}
+// the next line after P's, or its end
+static char *next_line(char *p) {
+    while (*p && *p != 10) ++p;
+    if (*p) ++p;
+    return p;
+}
+// ni_buf's line for network NAME ("network I NAME ..."): its start, or 0
+static char *net_line(char *name) {
+    char *p, w[20];
+    p = ni_buf;
+    while (*p) {
+        if (!ustrncmp(p, "network ", 8) && word_at(p, 2, w, 20) && !ustrcmp(w, name)) return p;
+        p = next_line(p);
+    }
+    return 0;
+}
+// network NAME's index in c4pc: -1 none such
+static int net_index(char *name) {
+    char *p, w[8];
+    if (!ninfo() || !(p = net_line(name))) return 0 - 1;
+    word_at(p, 1, w, 8);
+    return uatoi(w);
+}
+// A.B.C.D/N at S into *BASE, *BITS: 1, or 0
+static int cidr_scan(char *s, int *base, int *bits) {
+    char *p;
+    int b;
+    if (!(p = ip_scan(s, base)) || *p != '/') return 0;
+    ++p;
+    if (*p < '0' || *p > '9') return 0;
+    b = 0;
+    while (*p >= '0' && *p <= '9') { b = b * 10 + *p - '0'; ++p; }
+    *bits = b;
+    return !*p;
+}
+// outside: 1; hostonly (host-only): 0; else -1
+static int out_word(char *s) {
+    if (!ustrcmp(s, "outside")) return 1;
+    if (!ustrcmp(s, "hostonly") || !ustrcmp(s, "host-only")) return 0;
+    return 0 - 1;
+}
+// network NAME (nat, or another: a new one, or the one of that name)
+// given c4pc as BASE/BITS, its way out OUTSIDE: its index; -1 a bad name or
+// subnet, -2 no room, -3 overlapping another
+static int net_define(char *name, int base, int bits, int outside) {
+    int idx;
+    idx = !ustrcmp(name, "nat") ? 0 : NET_NONE;
+    return hv(C_NETDEF, idx | (bits << 8) | (outside << 16), base, idx ? (int)name : 0, 0);
+}
+static void net_why(char *name, int r) {
+    if (r == 0 - 2) ufprintf(STDERR, "vm: network %s: no room (8 networks at most, nat and lan among them)\n", name);
+    else if (r == 0 - 3) ufprintf(STDERR, "vm: network %s: its subnet overlaps another network's\n", name);
+    else ufprintf(STDERR, "vm: network %s: no -- a name of a-z, 0-9, - and _ (15 at most), and a subnet A.B.C.D/16 to /28 on its boundary (10.3.0.0/24)\n", name);
+}
+// every network /vm/networks.cfg has, given c4pc unless it has it already as it is
+static void nets_load() {
+    char *p, nm[20], a[24], o[16], w[24];
+    int k, base, bits, outside;
+    if ((k = uslurp("/vm/networks.cfg", nets_cfg, sizeof nets_cfg - 1)) <= 0) return;
+    nets_cfg[k] = 0;
+    if (!ninfo()) return;
+    p = nets_cfg;
+    while (*p) {
+        if (*p != '#' && word_at(p, 0, nm, 20) && word_at(p, 2, a, 24) && cidr_scan(a, &base, &bits)) {
+            word_at(p, 3, o, 16);
+            outside = out_word(o) != 0;
+            k = 1;
+            if (net_line(nm)) {
+                // as it is already: "network I NAME nat A.B.C.D/N gw G outside|hostonly ..."
+                word_at(net_line(nm), 4, w, 24);
+                k = ustrcmp(w, a);
+                word_at(net_line(nm), 7, w, 24);
+                if (!k && (out_word(w) != 0) == outside) k = 0; else k = 1;
+            }
+            if (k && (k = net_define(nm, base, bits, outside)) < 0) { ufprintf(STDERR, "vm: from /vm/networks.cfg: "); net_why(nm, k); }
+            ninfo();
+        }
+        p = next_line(p);
+    }
+}
+// c4pc's NAT networks into /vm/networks.cfg: 0, or 1 (not written)
+static int nets_save() {
+    char *p, *q, w[24];
+    int fd;
+    if (!ninfo()) return 1;
+    q = nets_cfg; *q = 0;
+    p = ni_buf;
+    while (*p) {
+        if (!ustrncmp(p, "network ", 8) && word_at(p, 3, w, 24) && !ustrcmp(w, "nat")) {
+            word_at(p, 2, w, 24); ustrcat(nets_cfg, w); ustrcat(nets_cfg, " nat ");
+            word_at(p, 4, w, 24); ustrcat(nets_cfg, w); ustrcat(nets_cfg, " ");
+            word_at(p, 7, w, 24); ustrcat(nets_cfg, w); ustrcat(nets_cfg, "\n");
+        }
+        p = next_line(p);
+    }
+    if ((fd = uopen("/vm/networks.cfg", O_WR + O_CREATE + O_TRUNCATE)) < 0) {
+        ufprintf(STDERR, "vm: /vm/networks.cfg not written (no /vm?): c4pc has the networks until it restarts\n");
+        return 1;
+    }
+    write(fd, nets_cfg, ustrlen(nets_cfg));
+    uclose(fd);
+    return 0;
+}
+// S, then spaces to W columns
+static void col(char *s, int w) {
+    int n;
+    uprintf("%s", s);
+    n = ustrlen(s);
+    while (n < w) { uprintf(" "); ++n; }
+}
+// the machines on network IDX (a word: its index, or none), from ni_buf's port lines
+static void members(char *idx) {
+    char *p, w[40];
+    int any;
+    p = ni_buf; any = 0;
+    while (*p) {
+        if (!ustrncmp(p, "port ", 5) && word_at(p, 4, w, 40) && !ustrcmp(w, idx)) {
+            word_at(p, 2, w, 40);
+            uprintf("%s%s", any ? " " : "", w);
+            word_at(p, 7, w, 40);
+            if (!ustrcmp(w, "down")) uprintf("(off)");
+            any = 1;
+        }
+        p = next_line(p);
+    }
+    if (!any) uprintf("-");
+}
+// vm network: each network, its subnet, gateway, way out and machines
+static int nets_list() {
+    char *p, i[8], nm[20], kind[12], a[24], g[24], o[16];
+    uprintf("NETWORK   KIND     SUBNET            GATEWAY          WAY OUT    MACHINES\n");
+    p = ni_buf;
+    while (*p) {
+        if (!ustrncmp(p, "network ", 8)) {
+            word_at(p, 1, i, 8); word_at(p, 2, nm, 20); word_at(p, 3, kind, 12);
+            col(nm, 10);
+            if (!ustrcmp(kind, "nat")) {
+                word_at(p, 4, a, 24); word_at(p, 6, g, 24); word_at(p, 7, o, 16);
+                col("nat", 9); col(a, 18); col(g, 17); col(!ustrcmp(o, "outside") ? "outside" : "host-only", 11);
+            } else {
+                word_at(p, 5, o, 16);
+                col("bridged", 9); col("the PC's LAN", 18); col("its own", 17); col(!ustrcmp(o, "yes") ? "the card" : "no card", 11);
+            }
+            members(i);
+            uprintf("\n");
+        }
+        p = next_line(p);
+    }
+    p = ni_buf; o[0] = 0;
+    while (*p) { if (!ustrncmp(p, "port ", 5) && word_at(p, 4, a, 24) && !ustrcmp(a, "none")) o[0] = 1; p = next_line(p); }
+    if (o[0]) { col("(none)", 10); col("unplugged", 56); members("none"); uprintf("\n"); }
+    return 0;
+}
+// the vm.cfg of each machine in /vm whose net line names network NAME, said
+static void nets_users(char *name) {
+    char mn[64], v[128], w[24];
+    int i, k;
+    i = 0;
+    while (ureaddir("/vm", i, mn) >= 0) {
+        upathjoin(path_buf, 256, "/vm", mn);
+        upathjoin(path_buf, 256, path_buf, "vm.cfg");
+        if ((k = uslurp(path_buf, cfg, sizeof cfg - 1)) > 0) {
+            cfg[k] = 0;
+            if (cfg_get("net", v, 128) && word_at(v, 0, w, 24) && !ustrcmp(w, name))
+                uprintf("vm: %s's vm.cfg still says net %s: it starts unplugged until vm net %s NETWORK\n", mn, name, mn);
+        }
+        ++i;
+    }
+}
+// a machine's port on the switch from SPEC: a network's name -- "nat"
+// (inside, the default), "none" (unplugged), "lan" or "bridge" (the PC's
+// LAN, its address by DHCP, or "lan A.B.C.D/N[,GW[,DNS]]" given), or one
+// of vm network's. 0; -1 the hypervisor said no (no card of the PC's);
+// -2 SPEC is not one; -3 no such network
+static int net_apply(int id, char *spec) {
+    char *p, w[20];
+    int ip, bits, gw, dns, k, seg;
+    ip = 0; bits = 0; gw = 0; dns = 0;
+    k = 0;
+    while (spec[k] && spec[k] != ' ' && k < 19) { w[k] = spec[k]; ++k; }
+    w[k] = 0;
+    p = spec + k;
+    while (*p == ' ') ++p;
+    if (!ustrcmp(w, "none")) return *p ? 0 - 2 : hv(C_NETMODE, id | (NET_NONE << 8), 0, 0, 0) < 0 ? 0 - 1 : 0;
+    if (ustrcmp(w, "bridge") && ustrcmp(w, "lan")) {
+        if (*p) return 0 - 2;
+        seg = !ustrcmp(w, "nat") ? 0 : net_index(w);
+        if (seg < 0) return 0 - 3;
+        return hv(C_NETMODE, id | (seg << 8), 0, 0, 0) < 0 ? 0 - 1 : 0;
+    }
     if (*p) {
         bits = 24;
         if (!(p = ip_scan(p, &ip))) return 0 - 2;
@@ -327,7 +597,7 @@ static int net_apply(int id, char *spec) {
 // the machine NAME's vm.cfg made and started: 0, or 1
 static int up(char *name) {
     char kernel[128], boot[128], mb[16], disk[128], cd[128], v[16], *img, *tar, *av[3];
-    int ilen, tlen, id, k, n, sectors, *t, mmu, cpus, *bt, bn, bsec, st;
+    int ilen, tlen, id, k, n, sectors, *t, mmu, cpus, *bt, bn, bsec, st, hostk, hostb;
     upathjoin(path_buf, 256, "/vm", name);
     upathjoin(path_buf, 256, path_buf, "vm.cfg");
     if ((k = uslurp(path_buf, cfg, sizeof cfg - 1)) <= 0) { ufprintf(STDERR, "vm: no %s\n", path_buf); return 1; }
@@ -353,14 +623,19 @@ static int up(char *name) {
     if (!cfg_get("args", args_buf, ARGW)) ustrcpy(args_buf, "--desktop --no-top");
     // a system's file in /vm/images not there yet: copied from the disc now
     if (!ustrncmp(kernel, "/vm/images/", 11) && file_size(kernel) <= 0 && is_image(kernel + 11) && images()) return 1;
-    if (!(img = read_whole(kernel, &ilen))) return 1;
+    // the host's system (kernel host:SYSTEM, boot host:SYSTEM): nothing read here
+    hostk = !ustrncmp(kernel, "host:", 5);
+    hostb = !ustrncmp(boot, "host:", 5);
+    if ((hostk || hostb) && !host_images()) { ufprintf(STDERR, "vm: %s: %s is the host's, and this hypervisor has no systems of its own\n", name, hostk ? kernel : boot); return 1; }
+    img = 0; ilen = 0;
+    if (!hostk && !(img = read_whole(kernel, &ilen))) return 1;
     // its boot archive (C4IX's is 90 MB): where its file lies on a disk, the
     // hypervisor reads it from there itself (C_BOOTMAP, below), synced
     // first; a file on no disk (a CD's) is read here and copied, as every
     // one was before. The copy out of VM 0's memory left a guest made at
     // VM 0's boot an archive with no manifest (2026-12-06)
     tar = 0; tlen = 0; bt = 0; bn = 0;
-    if (ustrcmp(boot, "-")) {
+    if (ustrcmp(boot, "-") && !hostb) {
         ksys(SYS_SYNC, 0, 0, 0);
         map_quiet = 1;
         bt = (tlen = file_size(boot)) > 0 ? extents(boot, &bn, &bsec) : 0;
@@ -370,6 +645,8 @@ static int up(char *name) {
     hv(C_NAME, (int)name, 0, 0, 0);
     hv(C_MB, uatoi(mb), mmu, cpus, 0);
     hv(C_ARGS, (int)args_buf, 0, 0, 0);
+    // a host's kernel needs one (its boot archive host: too, or its own file's)
+    if ((hostk || hostb) && hv(C_HOSTSYS, hostk ? (int)(kernel + 5) : 0, hostb ? (int)(boot + 5) : 0, 0, 0) < 0) { ufprintf(STDERR, "vm: %s: the host has no system %s\n", name, hostk ? kernel : boot); return 1; }
     if ((id = hv(C_NEW, (int)img, ilen, (int)tar, bt ? 0 : tlen)) < 0) { ufprintf(STDERR, "vm: %s was not made (%d: no free slot, or no memory for its files)\n", name, id); return 1; }
     // the hypervisor refuses what is not a tar: synced and mapped again and
     // asked again; then read here and copied, the machine made again with it
@@ -401,8 +678,14 @@ static int up(char *name) {
             if (k < 0) { ufprintf(STDERR, "vm: %s: its CD %s was not given\n", name, cd); hv(C_DELETE, id, 0, 0, 0); return 1; }
         }
     }
-    // its port on the switch (vm net): inside unless vm.cfg's net line says bridge
-    if (cfg_get("net", cd, 128) && net_apply(id, cd) < 0) uprintf("vm: %s: net %s not taken (no card of the PC's?): inside, behind the router\n", name, cd);
+    // its port on the switch (vm net): inside (nat) unless vm.cfg's net line says another network
+    if (cfg_get("net", cd, 128)) {
+        nets_load();
+        if ((k = net_apply(id, cd)) == 0 - 3) {
+            uprintf("vm: %s: no network %s (vm network add makes one): unplugged\n", name, cd);
+            hv(C_NETMODE, id | (NET_NONE << 8), 0, 0, 0);
+        } else if (k < 0) uprintf("vm: %s: net %s not taken (no card of the PC's?): inside, behind the router\n", name, cd);
+    }
     if (hv(C_START, id, 0, 0, 0) < 0) { ufprintf(STDERR, "vm: %s did not start: not memory enough for its %s MB (vm log says)\n", name, mb); hv(C_DELETE, id, 0, 0, 0); return 1; }
     uprintf("vm %d: %s up, %s MB%s%s\n", id, name, mb, cfg_get("disk", disk, 128) ? ", hd0 " : "", cfg_get("disk", disk, 128) ? disk : "");
     return 0;
@@ -413,6 +696,8 @@ static int autostart() {
     char name[64], v[16];
     int i, k, bad;
     i = 0; bad = 0;
+    // the networks first, for the machines that are on them
+    if (ninfo()) nets_load();
     while (ureaddir("/vm", i, name) >= 0) {
         upathjoin(path_buf, 256, "/vm", name);
         upathjoin(path_buf, 256, path_buf, "vm.cfg");
@@ -526,11 +811,13 @@ static int create(char *name, int mb, int dmb, char *system, int cpus, int autos
         }
     }
     if (mb <= 0) mb = sys_mb[s];
-    // its system's files, from the disc if they are not here yet
-    upathjoin(from_buf, 256, "/vm/images", sys_kernel[s]);
-    if (file_size(from_buf) <= 0 && images()) return 1;
-    upathjoin(from_buf, 256, "/vm/images", sys_boot[s]);
-    if (file_size(from_buf) <= 0 && images()) return 1;
+    // its system's files, from the disc if they are not here yet (none: the host's)
+    if (!host_images()) {
+        upathjoin(from_buf, 256, "/vm/images", sys_kernel[s]);
+        if (file_size(from_buf) <= 0 && images()) return 1;
+        upathjoin(from_buf, 256, "/vm/images", sys_boot[s]);
+        if (file_size(from_buf) <= 0 && images()) return 1;
+    }
     umkdir("/vm");
     upathjoin(path_buf, 256, "/vm", name);
     umkdir(path_buf);
@@ -541,7 +828,8 @@ static int create(char *name, int mb, int dmb, char *system, int cpus, int autos
     ufprintf(fd, "# %s: %s. vm up %s starts it (docs/c4pc-hypervisor.md)\n", name, sys_label[s], name);
     if (dmb > 0 && s < 2)
         ufprintf(fd, "# install, in it, puts C4IX on hd0; then boot -, args --root hd0p1 --desktop --no-top\n");
-    ufprintf(fd, "system %s\nkernel /vm/images/%s\nboot /vm/images/%s\nmb %d\nmmu yes\n", sys_name[s], sys_kernel[s], sys_boot[s], mb);
+    if (host_images()) ufprintf(fd, "system %s\nkernel host:%s\nboot host:%s\nmb %d\nmmu yes\n", sys_name[s], sys_hostk[s], sys_hostb[s], mb);
+    else ufprintf(fd, "system %s\nkernel /vm/images/%s\nboot /vm/images/%s\nmb %d\nmmu yes\n", sys_name[s], sys_kernel[s], sys_boot[s], mb);
     if (dmb > 0) ufprintf(fd, "disk %s\n", disk);
     if (iso) ufprintf(fd, "cdrom %s\n", iso);
     ufprintf(fd, "args %s\nautostart %s\n", sys_args[s], autostart ? "yes" : "no");
@@ -560,6 +848,25 @@ static int show_log() {
     if (n < 0) { ufprintf(STDERR, "vm: no log (an older c4pc?)\n"); return 1; }
     write(STDOUT, b, n);
     return 0;
+}
+
+// PATH's every byte written 0, where it lies (the browser's PC disk keeps
+// no chunk of zeros, so this gives its storage back): 0, or 1
+static int zero_file(char *path) {
+    int fd, size, done, k, w;
+    if ((size = file_size(path)) <= 0) return 0;
+    k = 0;
+    while (k < CHUNK) { zeros[k] = 0; ++k; }      // copy_file uses it as its buffer
+    if ((fd = uopen(path, O_WR)) < 0) return 1;
+    done = 0;
+    while (done < size) {
+        w = size - done > CHUNK ? CHUNK : size - done;
+        if (write(fd, zeros, w) != w) break;
+        done = done + w;
+    }
+    uclose(fd);
+    ksys(SYS_SYNC, 0, 0, 0);
+    return done < size;
 }
 
 // NAME gone: out of the hypervisor if it was made (not while it runs or is
@@ -591,10 +898,12 @@ static int delete(char *name, int yes) {
         if (ustrncmp(ans, "yes", 3)) { uprintf("vm: %s kept\n", name); return 1; }
     }
     if (id > 0 && hv(C_DELETE, id, 0, 0, 0) < 0) { ufprintf(STDERR, "vm: %s could not be taken out of the hypervisor\n", name); return 1; }
-    // its files (flat: vm create makes no directories in it), then it
+    // its files (flat: vm create makes no directories in it), then it; in
+    // the browser each zeroed first, so its storage is given back
     n = 0;
     while (ureaddir(dir, 0, file) >= 0 && n < 1000) {
         upathjoin(path_buf, 256, dir, file);
+        if (host_images()) zero_file(path_buf);
         if (uunlink(path_buf) < 0) { ufprintf(STDERR, "vm: %s could not be removed\n", path_buf); return 1; }
         ++n;
     }
@@ -602,6 +911,26 @@ static int delete(char *name, int yes) {
     ksys(SYS_SYNC, 0, 0, 0);
     uprintf("vm: %s deleted (%d files)\n", name, n);
     return 0;
+}
+
+// the PC's disk, in the browser (libjs's hypervisor: pcdisk.js), as an
+// installed C4PC disc has it: hd0's ext2 at /vm, made the first time (the
+// disk is empty), then the machines that say autostart started (vmd).
+// VM 0's argv runs it (-e 'vm pcdisk'): 0, or 1
+static int pcdisk() {
+    char *av[6];
+    int k;
+    umkdir("/vm");
+    av[0] = "mount"; av[1] = "hd0"; av[2] = "/vm"; av[3] = 0;
+    if ((k = spawn("/bin/mount", 3, av)) < 0 || uwait(k) != 0) {
+        uprintf("vm: the PC's disk has no filesystem yet: mkfs hd0\n");
+        av[0] = "mkfs"; av[1] = "-L"; av[2] = "c4pc"; av[3] = "hd0"; av[4] = 0;
+        if ((k = spawn("/bin/mkfs", 4, av)) < 0 || uwait(k) != 0) { ufprintf(STDERR, "vm: mkfs hd0 failed: no PC disk here?\n"); return 1; }
+        av[0] = "mount"; av[1] = "hd0"; av[2] = "/vm"; av[3] = 0;
+        if ((k = spawn("/bin/mount", 3, av)) < 0 || uwait(k) != 0) { ufprintf(STDERR, "vm: mount hd0 /vm failed\n"); return 1; }
+    }
+    uprintf("vm: /vm is the PC's disk (hd0)\n");
+    return there() ? autostart() : 0;
 }
 
 // /vm/NAME/swap.img of MB, and vm.cfg's swap line set to it: 0, or 1
@@ -641,10 +970,67 @@ static int usage() {
     ufprintf(STDERR, "          start ID | stop ID [-f] | pause ID | resume ID | attach ID | detach | delete NAME [-y] |\n");
     ufprintf(STDERR, "          info ID | send ID TEXT | place ID PROCESSOR | place auto|off |\n");
     ufprintf(STDERR, "          forward [tcp|udp PORT ID:PORT2] | forward -d tcp|udp PORT |\n");
-    ufprintf(STDERR, "          net [ID nat | ID bridge [A.B.C.D/N[,GW[,DNS]]]] |\n");
+    ufprintf(STDERR, "          net [ID nat|none|NETWORK | ID lan [A.B.C.D/N[,GW[,DNS]]]] |\n");
+    ufprintf(STDERR, "          network [add NAME A.B.C.D/N [outside|hostonly] | set NAME [A.B.C.D/N] [outside|hostonly] | del NAME] |\n");
     ufprintf(STDERR, "          mkdisk FILE MB | create NAME MB DISK_MB [c4ix|c4ix-text|c4ke|c4dos|ISO] [cpus=N] [swap=MB] [autostart] |\n");
     ufprintf(STDERR, "          images | mkswap NAME MB | up NAME | autostart | log]\n");
     return 2;
+}
+
+// vm network [add NAME A.B.C.D/N [outside|hostonly] | set NAME [A.B.C.D/N]
+// [outside|hostonly] | del NAME]
+static int network(int argc, char **argv) {
+    char *p, w[24], a[24], o[16];
+    int base, bits, outside, idx, k, r;
+    if (!ninfo()) { ufprintf(STDERR, "vm: this c4pc has no networks of its own (an older c4pc)\n"); return 1; }
+    nets_load();
+    ninfo();
+    if (argc == 2) return nets_list();
+    if (argc < 4) return usage();
+    if (!ustrcmp(argv[2], "add")) {
+        if (argc < 5 || argc > 6 || !cidr_scan(argv[4], &base, &bits)) return usage();
+        if (net_line(argv[3])) { ufprintf(STDERR, "vm: there is a network %s already (vm network set changes it)\n", argv[3]); return 1; }
+        outside = 1;
+        if (argc == 6 && (outside = out_word(argv[5])) < 0) return usage();
+        if (!ustrcmp(argv[3], "nat") || !ustrcmp(argv[3], "lan") || (r = hv(C_NETDEF, NET_NONE | (bits << 8) | (outside << 16), base, (int)argv[3], 0)) < 0) {
+            net_why(argv[3], !ustrcmp(argv[3], "nat") || !ustrcmp(argv[3], "lan") ? 0 - 1 : r);
+            return 1;
+        }
+        nets_save();
+        uprintf("vm: network %s: %s, %s (vm net NAME %s puts a machine on it)\n", argv[3], argv[4],
+            outside ? "its way out through the PC's address (NAT)" : "host-only: the machines and the gateway, no way out", argv[3]);
+        return 0;
+    }
+    if (!ustrcmp(argv[2], "set")) {
+        if (!(p = net_line(argv[3]))) { ufprintf(STDERR, "vm: no network %s (vm network lists them)\n", argv[3]); return 1; }
+        word_at(p, 3, w, 24);
+        if (ustrcmp(w, "nat")) { ufprintf(STDERR, "vm: %s is the PC's own LAN: nothing of it to set\n", argv[3]); return 1; }
+        word_at(p, 4, a, 24); cidr_scan(a, &base, &bits);
+        word_at(p, 7, o, 16); outside = out_word(o) != 0;
+        k = 4;
+        while (k < argc) {
+            if (cidr_scan(argv[k], &base, &bits)) ustrcpy(a, argv[k]);
+            else if ((r = out_word(argv[k])) >= 0) outside = r;
+            else return usage();
+            ++k;
+        }
+        if ((r = net_define(argv[3], base, bits, outside)) < 0) { net_why(argv[3], r); return 1; }
+        nets_save();
+        uprintf("vm: network %s: %s, %s\n", argv[3], a, outside ? "its way out on" : "host-only");
+        return 0;
+    }
+    if (!ustrcmp(argv[2], "del") || !ustrcmp(argv[2], "delete")) {
+        if ((idx = net_index(argv[3])) < 0) { ufprintf(STDERR, "vm: no network %s\n", argv[3]); return 1; }
+        if (idx < 2) { ufprintf(STDERR, "vm: nat and lan are built in: they stay\n"); return 1; }
+        r = hv(C_NETDEL, idx, 0, 0, 0);
+        if (r == 0 - 2) { ufprintf(STDERR, "vm: machines are on %s: vm net NAME nat (or another network) first\n", argv[3]); return 1; }
+        if (r < 0) { ufprintf(STDERR, "vm: network %s was not deleted\n", argv[3]); return 1; }
+        nets_save();
+        uprintf("vm: network %s deleted\n", argv[3]);
+        nets_users(argv[3]);
+        return 0;
+    }
+    return usage();
 }
 
 // vm forward: the router's lines of the control machine's INFO ("nic",
@@ -689,10 +1075,10 @@ static int forward(int argc, char **argv) {
     id = find(p);
     if (id < 0) { ufprintf(STDERR, "vm: no machine %s\n", p); return 1; }
     if (hv(C_FORWARD, proto, port, id, uatoi(q + 1)) < 0) {
-        ufprintf(STDERR, "vm: forward %s %d: no -- no router (the PC's own card), a port the router uses (40000-59999), already forwarded, or no room\n", argv[k], port);
+        ufprintf(STDERR, "vm: forward %s %d: no -- no router (the PC's own card), %s on a host-only network or none, a port the router uses (40000-59999), already forwarded, or no room\n", argv[k], port, p);
         return 1;
     }
-    uprintf("vm: %s %d forwarded to %s (10.4.0.%d) port %d\n", argv[k], port, p, id + 1, uatoi(q + 1));
+    uprintf("vm: %s %d forwarded to %s port %d\n", argv[k], port, p, uatoi(q + 1));
     return 0;
 }
 
@@ -742,10 +1128,11 @@ static int cfg_put(char *name, char *key, char *value) {
 }
 
 // vm net: each machine's port on the switch -- inside, behind the
-// router (nat, 10.4.0.N), or on the PC's LAN (bridge, its own MAC and
-// address); vm net NAME nat; vm net NAME bridge [A.B.C.D/N[,GW[,DNS]]]
-// (docs/c4pc-network.md, "Bridged"). A machine vm create made keeps it
-// in its vm.cfg (net ...), for every vm up; one running has it at once
+// router (nat, 10.4.0.N), on another of vm network's, on the PC's LAN (lan
+// or bridge, its own MAC and address), or none; vm net NAME nat|none|NETWORK;
+// vm net NAME lan [A.B.C.D/N[,GW[,DNS]]] (docs/c4pc-network.md, "Bridged"
+// and "Networks"). A machine vm create made keeps it in its vm.cfg (net
+// ...), for every vm up; one running has it at once
 static int net(int argc, char **argv) {
     char nm[40], mode[96], mc[24], spec[96];
     int id, n, k, kept;
@@ -766,7 +1153,11 @@ static int net(int argc, char **argv) {
     if (argc < 4 || argc > 5) return usage();
     ustrcpy(spec, argv[3]);
     if (argc == 5) { ustrcat(spec, " "); if (ustrlen(spec) + ustrlen(argv[4]) < sizeof spec) ustrcat(spec, argv[4]); }
-    if (ustrcmp(spec, "nat") && ustrncmp(spec, "bridge", 6)) return usage();
+    nets_load();
+    if (ustrcmp(argv[3], "nat") && ustrcmp(argv[3], "none") && ustrcmp(argv[3], "lan") && ustrcmp(argv[3], "bridge")) {
+        if (argc == 5) return usage();
+        if (net_index(argv[3]) < 0) { ufprintf(STDERR, "vm: no network %s (vm network lists them; vm network add makes one)\n", argv[3]); return 1; }
+    }
     id = find(argv[2]);
     kept = 0;
     if (ustrcmp(argv[2], "control") && (argv[2][0] < '0' || argv[2][0] > '9')) kept = !cfg_put(argv[2], "net", spec);
@@ -777,6 +1168,8 @@ static int net(int argc, char **argv) {
         if (k < 0) { ufprintf(STDERR, "vm: net %s %s: no -- the PC has no network card of its own (or c4pc --no-nic)\n", argv[2], spec); return 1; }
     }
     if (!ustrcmp(spec, "nat")) uprintf("vm: %s inside, behind the router (NAT)%s\n", argv[2], id < 0 ? ", from its next vm up" : "");
+    else if (!ustrcmp(spec, "none")) uprintf("vm: %s unplugged: no network%s\n", argv[2], id < 0 ? ", from its next vm up" : "");
+    else if (ustrcmp(argv[3], "lan") && ustrcmp(argv[3], "bridge")) uprintf("vm: %s on network %s%s\n", argv[2], spec, id < 0 ? ", from its next vm up" : "");
     else if (argc == 5) uprintf("vm: %s bridged onto the LAN, %s%s\n", argv[2], argv[4], id < 0 ? ", from its next vm up" : "");
     else uprintf("vm: %s bridged onto the LAN, waiting for an address%s\n", argv[2], id < 0 ? " from its next vm up" : "");
     return 0;
@@ -787,6 +1180,7 @@ int main(int argc, char **argv) {
     int ilen, tlen, id, k, n, sectors, *t;
     if (__c4_info() & C4I_MMU) uioperm(UIOPERM_DEV);
     if (argc > 1 && !ustrcmp(argv[1], "mkdisk")) return argc == 4 ? mkdisk(argv[2], uatoi(argv[3])) : usage();
+    if (argc == 2 && !ustrcmp(argv[1], "pcdisk")) return pcdisk();
     // vmd: vm autostart, at the control machine's boot (GRUB's hypervisor entry: -e vmd)
     k = ustrlen(argv[0]);
     if (k >= 3 && !ustrcmp(argv[0] + k - 3, "vmd")) return there() ? autostart() : 0;
@@ -838,6 +1232,7 @@ int main(int argc, char **argv) {
     }
     if (!ustrcmp(cmd, "forward")) return forward(argc, argv);
     if (!ustrcmp(cmd, "net")) return net(argc, argv);
+    if (!ustrcmp(cmd, "network") || !ustrcmp(cmd, "networks")) return network(argc, argv);
     if (argc < 3) return usage();
     if (!ustrcmp(cmd, "place") && argc == 3 && (!ustrcmp(argv[2], "auto") || !ustrcmp(argv[2], "off"))) {
         hv(C_PLACE, 0, argv[2][0] == 'a', 0, 0);

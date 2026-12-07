@@ -109,11 +109,20 @@ node libjs/tests/test-sswap.mjs  || fail=1   # the swap pages on threads (sswap.
 node libjs/tests/test-gui.mjs    || fail=1
 node libjs/tests/test-snd.mjs    || fail=1   # the sound card: a sample in one write (PCM_START), whoever else is playing; the OPL3 mode a program leaves on
 node libjs/tests/test-net.mjs    || fail=1   # the network card (net.js): three on a hub of BroadcastChannels, its registers, the MAC filter, drops
+node libjs/tests/test-wsnet.mjs --c4ix || fail=1   # ... on a relay of its own (jor1k's network): leases by DHCP, the route, the switch, a reconnect; C4IX pings its gateway
 node libjs/tests/test-shared.mjs || fail=1
 node libjs/tests/test-rom.mjs    || fail=1
 node libjs/tests/test-unpack.mjs || fail=1   # a file made from its package when opened: pak0.pak from quake106.zip (QUAKE_AS_ZIP=1)
 node libjs/tests/test-kept.mjs   || fail=1   # the Uploads' folders, and Saved Files' lists and tars
 node libjs/tests/test-paste.mjs  || fail=1   # a paste typed a line at a time into C4DOS and C4KE; the terminal's cursor
+node libjs/tests/test-pcdisk.mjs || fail=1   # the hypervisor's PC disk (pcdisk.js): sparse chunks, zeros given back, the quota, its server
+node libjs/tests/test-nat.mjs    || fail=1   # the hypervisor's router (nat.js): ARP, pings, NAT out and back, DNS, forwards
+}
+
+# ---- the hypervisor (hv.js): C4IX as VM 0 under cli.js --hv, two guests on
+# threads, a disk kept across a restart, pings, the cap ----------------------
+part_hv () {
+node libjs/tests/test-hv.mjs "$IMAGES" || fail=1
 }
 
 # ---- machines booted and driven ------------------------------------------
@@ -776,7 +785,7 @@ for p in ${PARTS:-}; do
     declare -F part_$p > /dev/null || { echo "test-libjs: there is no part '$p'"; exit 2; }
 done
 s0=$SECONDS
-for p in swap desktop ladder c4ix ixlib c4m ixbuild smp ixsh grin units native ixpersist sound c4ke maps c4dos; do
+for p in swap desktop ladder c4ix ixlib c4m ixbuild smp hv ixsh grin units native ixpersist sound c4ke maps c4dos; do
     part $p
 done
 wait

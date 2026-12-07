@@ -251,6 +251,12 @@ void d_icon(int kind, int x, int y) {
         gui_rect(x + 3, y + 2, 10, 3, 0x8090a0); gui_rect(x + 11, y + 3, 1, 1, C_GREEN);
         gui_rect(x + 3, y + 7, 10, 3, 0x8090a0); gui_rect(x + 11, y + 8, 1, 1, C_GREEN);
         gui_rect(x + 3, y + 12, 10, 3, 0x8090a0); gui_rect(x + 11, y + 13, 1, 1, 0xe0a000);
+    } else if (kind == ICON_NETS) {
+        // three machines on a cable
+        gui_rect(x, y + 10, 16, 2, 0x404040);
+        gui_rect(x + 2, y + 6, 1, 4, 0x404040); gui_rect(x + 8, y + 6, 1, 4, 0x404040); gui_rect(x + 14, y + 6, 1, 4, 0x404040);
+        gui_rect(x, y + 1, 5, 5, 0x4e9be0); gui_rect(x + 6, y + 1, 5, 5, 0x5cc05c); gui_rect(x + 12, y + 1, 4, 5, 0xe0904e);
+        gui_rect(x + 6, y + 12, 5, 4, 0x384048);
     } else if (kind == ICON_CLOCK) {
         gui_disc(x + 8, y + 8, 7, 0x000000); gui_disc(x + 8, y + 8, 6, 0xffffff);
         gui_line(x + 8, y + 8, x + 8, y + 4, 0x000000); gui_line(x + 8, y + 8, x + 11, y + 8, 0x000000);

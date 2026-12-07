@@ -507,6 +507,7 @@ export class Machine {
            (this.accel !== null ? C4I_ACCEL : 0) |
            (this.bus && this.bus.blk ? C4I_BLK : 0) |
            (this.bus && this.bus.net ? C4I_NET : 0) |
+           (this.bus && this.bus.hv ? this.bus.hv.infoBits : 0) |
            (this.trapHandler ? C4I_TRAPH : 0);
   }
 

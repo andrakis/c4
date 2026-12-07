@@ -83,6 +83,7 @@ enum {
 #define ALL 0xffffffff
 
 int net_up;                     // a card (C4IX_I_NET)
+int net_link;                   // its link (STATUS 1): none while unplugged (vm net NAME none)
 int net_ms;                     // the machine ms the card was last looked at (net_tick)
 static int net_lk[2];
 static char rxf[FRAME];         // a frame from the card
@@ -953,8 +954,8 @@ static int route_word(int k) {
 }
 
 // The card's MAC, address and route: at the start, and again when the card
-// says they have changed (STATUS's 4: vm net put the machine on the LAN, or
-// back inside, or its lease came). The route is the switch's router's
+// says they have changed (STATUS's 4: vm net put the machine on the LAN, on
+// another network, back inside or unplugged it, or its lease came). The route is the switch's router's
 // (10.4.0.254, /24) inside, the LAN's when bridged (docs/c4pc-network.md).
 // A new address ends the connections the old one had, as a real change of
 // address does; ARP starts again.
@@ -966,6 +967,8 @@ static void net_conf(int boot) {
     hi = *(int *)NET_MAC1;
     mac[0] = lo; mac[1] = lo >> 8; mac[2] = lo >> 16; mac[3] = lo >> 24; mac[4] = hi; mac[5] = hi >> 8;
     my_ip = *(int *)NET_IP & ALL;
+    net_link = *(int *)NET_STATUS & 1;
+    if (!net_link) my_ip = 0;
     my_gw = 0; my_dns = 0; my_mtu = 1500; b = 24;
     k = route_word(0);
     if (k != 0 - 1) {
@@ -993,17 +996,22 @@ static void net_conf(int boot) {
         m[k * 3 + 2] = k < 5 ? ':' : 0;
         ++k;
     }
-    if (!my_ip) klog("net0: c4net, MAC %s, waiting for an address\n", m);
+    if (!net_link) klog("net0: c4net, MAC %s, no link (unplugged: vm net NAME none)\n", m);
+    else if (!my_ip) klog("net0: c4net, MAC %s, waiting for an address\n", m);
     else klog("net0: c4net, MAC %s, %s/%d%s\n", m, ip_str(my_ip, a), b, boot ? " (the hypervisor's switch)" : "");
-    // inside, the switch's router (10.4.0.254) is both, as it has always said
-    if (my_gw && my_gw == my_dns && my_gw == 168034558) klog("net0: gateway and DNS %s (the switch's router)\n", ip_str(my_gw, a));
+    // inside a NAT network, the switch's router (10.4.0.254 on nat) is
+    // both, as it has always said; a host-only one's gives no DNS server
+    if (my_gw && my_gw == my_dns && (mac[0] & 255) != 6) klog("net0: gateway and DNS %s (the switch's router)\n", ip_str(my_gw, a));
+    else if (my_gw && !my_dns && (mac[0] & 255) != 6) klog("net0: gateway %s (the switch's router), host-only: no way out\n", ip_str(my_gw, a));
     else if (my_gw) klog("net0: gateway %s, DNS %s\n", ip_str(my_gw, a), ip_str(my_dns, g));
 }
 
 void net_init() {
     net_up = 0;
     my_mask = (0 - 256) & ALL;
-    if (!(__c4_info() & C4IX_I_NET) || !(*(int *)NET_STATUS & 1)) return;
+    // a card with no link yet (vm net NAME none) is looked at all the same:
+    // the link may come (STATUS 4)
+    if (!(__c4_info() & C4IX_I_NET)) return;
     net_up = 1;
     net_conf(1);
 }
@@ -1359,7 +1367,7 @@ int net_read(int s, char *buf, int len) {
     return n < len ? n : len;
 }
 
-// NETCTL: OP 0 the counts into A (B words: up, MAC 0-5, ip, mask, rx, rx
+// NETCTL: OP 0 the counts into A (B words: up -- 2 a card with no link --, MAC 0-5, ip, mask, rx, rx
 // bytes, tx, tx bytes, dropped, loopback, bad, no port, echoes answered,
 // sockets open, TCP segments sent, TCP timeouts, RSTs sent); 1 the
 // address A, mask of B bits; 2 the address of the machine named at A (the
@@ -1394,7 +1402,7 @@ int net_ctl(int op, int a, int b) {
     }
     if (op == 0) {
         o = (int *)a;
-        v[0] = net_up;
+        v[0] = net_up ? (net_link ? 1 : 2) : 0;   // 2: a card, no link
         k = 0;
         while (k < 6) { v[1 + k] = mac[k] & 255; ++k; }
         v[7] = my_ip; v[8] = my_mask; v[9] = n_rx; v[10] = n_rxb; v[11] = n_tx; v[12] = n_txb;

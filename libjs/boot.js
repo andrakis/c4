@@ -60,6 +60,8 @@ import { fitUnpack } from './unpack.js';
 //             false: one is fitted by default. It does nothing until the
 //             guest turns it on, which only C4IX does
 //   accel     the accelerators (accel.js): on unless false
+//   hv        the hypervisor's window (hv.js): VM 0's HvControl or a guest's
+//             HvGuest, fitted before the CPUs so they announce it too
 //   osAccel   ... an operating system's among them (C4IX's src/c4ix/accel.mjs):
 //             on unless false; the guest may turn them (ACC_OS)
 export function createMachine(opts = {}) {
@@ -77,11 +79,12 @@ export function createMachine(opts = {}) {
   // the block devices (blk.js): opts.disks, each a disk blk.js describes
   // ... and the network card (net.js): opts.net, a NetCard on its port
   const bus = new Bus(arena, opts.gui || null, opts.snd || null,
-    opts.disks && opts.disks.length ? new BlockDevices(opts.disks) : null, opts.net || null);
+    opts.disks && opts.disks.length ? new BlockDevices(opts.disks) : null, opts.net || null, opts.hv || null);
   // on threads, a heap every CPU's thread allocates from itself (sheap.js)
   const machine = new Machine(arena, dev, bus, par ? new SharedHeap(arena, null) : new Heap(0, 0));
   // the FPU opcode (F3): on unless asked otherwise (fpu: false)
   machine.noFpu = opts.fpu === false;
+  if (opts.hv) opts.hv.attach(machine);
   // the drawing accelerators (accel.js): on unless asked otherwise (accel: false)
   machine.accel = opts.accel === false ? null : accel;
   setOsAccel(opts.osAccel !== false);

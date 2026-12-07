@@ -69,7 +69,11 @@ check(m.heap === K(h.end - h.base) && near(m.used, K(h.used), USED_SLACK) && nea
 
 t = sh('free');
 let r = row(t, 'memory');
-check(r && r[0] === m.heap && near(r[1], K(h.used), USED_SLACK) && near(r[3], K(h.largest()), 256) && /^swap: /m.test(t) && !/in pieces/.test(t),
+// (free's own stack, 256 KB and its guard page, is out of the heap while it
+// prints: from the biggest block, when that is where it fits best, which
+// depends on where the holes lie -- 265 K less, with c4pc-or1k's slightly
+// bigger vm and desktop. So the slack is that much, not 256 K.)
+check(r && r[0] === m.heap && near(r[1], K(h.used), USED_SLACK) && near(r[3], K(h.largest()), 272) && /^swap: /m.test(t) && !/in pieces/.test(t),
   'free prints them, with swap, and the free memory in one piece', t);
 
 // the heap in pieces: 384 KB blocks while they come, every other given back

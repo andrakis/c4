@@ -76,7 +76,8 @@ export class HvHub {
     const g = this.guests.get(m.id);
     switch (m.op) {
       case 'start': this.start(m); break;
-      case 'stop': if (g) g.vm.worker.postMessage({ type: 'hv-stop', now: !!m.now }); break;
+      // (Linux on OpenRISC is shut down by or1k.js itself: poweroff on its root console)
+      case 'stop': if (g) { if (g.vm.hvStop) g.vm.hvStop(!!m.now); else g.vm.worker.postMessage({ type: 'hv-stop', now: !!m.now }); } break;
       case 'pause': if (g) g.vm.pause(); break;
       case 'resume': if (g) g.vm.resume(); break;
       case 'send': if (g) g.vm.write(m.bytes); break;
@@ -104,13 +105,16 @@ export class HvHub {
     term.dataset.hv = m.id;
     stage.append(canvas);
     (this.opts.termStage || stage).append(term);
+    const sys = this.opts.systems || {};
+    const ks = m.ksys ? sys[m.ksys] : null, bs = m.bsys ? sys[m.bsys] : null;
+    // a system of another machine's: Linux on OpenRISC 1000 is jor1k's
+    // (or1k.js), its kernel and files the host's sysroot, its CPU jor1k's
+    if (ks && ks.arch === 'or1k') return this.startOr1k(m, ks, canvas, term);
     const vm = new C4M({ display: canvas, terminal: term });
     const g = { vm, canvas, term, name: m.name, id: m.id, runId: m.runId, lines: [] };
     this.guests.set(m.id, g);
     vm.on('hv-detach', () => this.detach());
     vm.on('error', e => console.error(`hv: vm${m.id} ${m.name}:`, e.message));
-    const sys = this.opts.systems || {};
-    const ks = m.ksys ? sys[m.ksys] : null, bs = m.bsys ? sys[m.bsys] : null;
     // its drive 0: the host's disk, or the boot archive VM 0 gave it, as files
     let disk = bs ? bs.disk : null;
     if (!disk && m.tar) {
@@ -125,6 +129,29 @@ export class HvHub {
         mmu: !!m.mmu, cpus: m.cpus > 1 ? m.cpus : 0, parallel: m.cpus > 1 && !!this.opts.parallel,
         accel: true, osAccel: true, net: m.net || null,
         hv: { guest: true, sab: m.sab, id: m.id, runId: m.runId, disk: m.disk, diskSab: m.diskSab, diskSectors: m.diskSectors },
+      });
+    } catch (e) {
+      console.error(`hv: vm${m.id} ${m.name} did not start:`, e);
+      const s = slotViews(m.sab, m.id);
+      if (Atomics.load(s.w, W.RUNID) === m.runId) { Atomics.store(s.w, W.STATUS, -1); Atomics.store(s.w, W.HALTED, 1); }
+    }
+  }
+
+  // Linux on OpenRISC 1000 (or1k.js): one CPU, jor1k's asm.js core; its
+  // RAM the machine's MB (a power of two); no disk of its own (its files are
+  // the sysroot's, in memory); its card on the relay (bridged, vm.c's
+  // default for it) or on the switch (NAT, its address written into its
+  // /etc); it writes its slot as worker.js's guests do (hv.js HvGuest)
+  async startOr1k(m, ks, canvas, term) {
+    const { Or1kMachine } = await import('./or1k.js');
+    const vm = new Or1kMachine({ display: canvas, terminal: term });
+    const g = { vm, canvas, term, name: m.name, id: m.id, runId: m.runId, lines: [] };
+    this.guests.set(m.id, g);
+    vm.on('error', e => console.error(`hv: vm${m.id} ${m.name}:`, e.message));
+    try {
+      await vm.start({
+        sysroot: ks.sysroot, arenaMb: m.mb, net: m.net || null,
+        hv: { sab: m.sab, id: m.id, runId: m.runId, post: () => {} },
       });
     } catch (e) {
       console.error(`hv: vm${m.id} ${m.name} did not start:`, e);
@@ -196,6 +223,7 @@ export class HvHub {
     const ctx = c.getContext('2d', { willReadFrequently: true });
     ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, h);
     if (canvas) ctx.drawImage(canvas, 0, 0, w, h);
+    else if (term && term.querySelector('canvas')) ctx.drawImage(term.querySelector('canvas'), 0, 0, w, h);   // (or1k.js's console)
     else if (term) {
       // its text, as a text screen draws it: 80 x 25, light grey on black
       const lines = (term.innerText || '').split('\n').slice(-25);

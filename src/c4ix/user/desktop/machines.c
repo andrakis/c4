@@ -170,10 +170,12 @@ static char start_log[1024], why_title[64];
 static char *cpu_items[4] = { "1", "2", "4", "8" };
 static char *yn_items[2] = { "yes", "no" };
 static char *boot_items[2] = { "its system's archive", "its disk (after install in it)" };
-static char *sys_items[5] = { "C4IX, its desktop", "C4IX, its text console", "C4KE, at its shell", "C4DOS, grin and the games",
-                              "C4IX, an ISO file as its CD" };
-static char *sys_names[5] = { "c4ix", "c4ix-text", "c4ke", "c4dos", "iso" };
-static int sys_mb[5] = { 256, 128, 128, 256, 256 };
+// (Linux on OpenRISC 1000: libjs's hypervisor alone -- vm create says so on a PC)
+enum { N_SYSI = 6, SYS_ISO = 5 };
+static char *sys_items[N_SYSI] = { "C4IX, its desktop", "C4IX, its text console", "C4KE, at its shell", "C4DOS, grin and the games",
+                                   "Linux on OpenRISC 1000 (jor1k)", "C4IX, an ISO file as its CD" };
+static char *sys_names[N_SYSI] = { "c4ix", "c4ix-text", "c4ke", "c4dos", "linux-openrisc1000", "iso" };
+static int sys_mb[N_SYSI] = { 256, 128, 128, 256, 64, 256 };
 static char *f_label[N_F] = { "Memory (MB)", "CPUs", "MMU (memory protection)", "Hard disk image", "Swap image",
                               "CD/DVD (an ISO, pc, or none)", "Network", "Boots from", "Kernel", "Boot archive", "Kernel arguments", "Start at boot" };
 static char *c_label[N_CF] = { "Name", "System", "ISO file", "Memory (MB)", "CPUs", "Hard disk image (MB, 0: none)",
@@ -861,7 +863,7 @@ static void create_open(struct machines *t) {
     int i;
     t->create = 1; t->cfocus = CF_NAME; t->cauto = 0; t->cmb_said = 0;
     i = 0; while (i < N_CF) { cv(t, i)[0] = 0; t->ccaret[i] = 0; ++i; }
-    drop_of(&t->csys, "", sys_items, 5); t->csys.sel = 0;
+    drop_of(&t->csys, "", sys_items, N_SYSI); t->csys.sel = 0;
     drop_of(&t->ccpus, "1", cpu_items, 4);
     ui_cpy(cv(t, CF_MB), "256"); ui_cpy(cv(t, CF_DISK), "0"); ui_cpy(cv(t, CF_SWAP), "0");
     i = 0; while (i < N_CF) { t->ccaret[i] = ui_len(cv(t, i)); ++i; }
@@ -883,7 +885,7 @@ static int cfield_ok(struct machines *t, int f) {
         upathjoin(path, 128, "/vm", cv(t, f));
         return ureaddir(path, 0, buf) < 0;
     }
-    if (f == CF_ISO) return t->csys.sel != 4 || (ustat(cv(t, f), st) >= 0 && st[0] == 2);
+    if (f == CF_ISO) return t->csys.sel != SYS_ISO || (ustat(cv(t, f), st) >= 0 && st[0] == 2);
     if (f == CF_MB) return ui_num_ok(cv(t, f), 16, 1024);
     if (f == CF_DISK) return ui_num_ok(cv(t, f), 0, 2047);
     if (f == CF_SWAP) return ui_num_ok(cv(t, f), 0, 2048);
@@ -897,7 +899,7 @@ static void create_go(struct machines *t) {
     // in a Terminal: the image being written shows there, and any error
     ui_cpy(cmd, "vm create "); ui_cat(cmd, cv(t, CF_NAME)); ui_cat(cmd, " "); ui_cat(cmd, cv(t, CF_MB));
     ui_cat(cmd, " "); ui_cat(cmd, cv(t, CF_DISK)); ui_cat(cmd, " ");
-    ui_cat(cmd, t->csys.sel == 4 ? cv(t, CF_ISO) : sys_names[t->csys.sel]);
+    ui_cat(cmd, t->csys.sel == SYS_ISO ? cv(t, CF_ISO) : sys_names[t->csys.sel]);
     if (t->ccpus.sel) { ui_cat(cmd, " cpus="); ui_cat(cmd, cpu_items[t->ccpus.sel]); }
     if (uatoi(cv(t, CF_SWAP)) > 0) { ui_cat(cmd, " swap="); ui_cat(cmd, cv(t, CF_SWAP)); }
     if (t->cauto) ui_cat(cmd, " autostart");
@@ -1680,7 +1682,7 @@ static void draw_create(struct machines *t, int x, int y, int w, int focused) {
     d_text(x + 8, y + 4, C_DARK, F_BOLD, "Create VM");
     f = 0; r = 0;
     while (f < N_CF) {
-        if (f == CF_ISO && t->csys.sel != 4) { ++f; continue; }
+        if (f == CF_ISO && t->csys.sel != SYS_ISO) { ++f; continue; }
         fy = y + 28 + r * FROW;
         d_text(x + 8, fy + 5, C_DARK, F_SANS, c_label[f]);
         fw = w - 230 - 16 - (f == CF_ISO ? 90 : 0);
@@ -1703,7 +1705,7 @@ static void draw_create(struct machines *t, int x, int y, int w, int focused) {
 }
 static void create_lists(struct machines *t, int x, int y) {
     int r;
-    r = t->csys.sel == 4 ? 4 : 3;
+    r = t->csys.sel == SYS_ISO ? 4 : 3;
     ui_drop_list(x + 230, y + 28 + r * FROW, 120, &t->ccpus);
     ui_drop_list(x + 230, y + 28 + 1 * FROW, 280, &t->csys);
 }
@@ -2138,7 +2140,7 @@ static int form_mouse(struct win *w, struct machines *t, int ev, int x, int y, i
 // Create VM's mouse
 static void create_mouse(struct win *w, struct machines *t, int ev, int x, int y, int cx, int cy, int cwid) {
     int f, r, fy, fw, k, isor;
-    isor = t->csys.sel == 4;
+    isor = t->csys.sel == SYS_ISO;
     // an open list first
     if (t->csys.open) {
         k = ui_drop_mouse(ev, x, y, cx + 230, cy + 28 + FROW, 280, &t->csys);
@@ -2268,7 +2270,7 @@ void machines_key(struct win *w, int code, int ch, int mods) {
         else if (code == KEY_ENTER) create_go(t);
         else if (code == KEY_TAB) {
             f = t->cfocus;
-            while (1) { f = (f + 1) % N_CF; if (f == CF_NAME || f == CF_MB || f == CF_DISK || f == CF_SWAP || (f == CF_ISO && t->csys.sel == 4)) break; }
+            while (1) { f = (f + 1) % N_CF; if (f == CF_NAME || f == CF_MB || f == CF_DISK || f == CF_SWAP || (f == CF_ISO && t->csys.sel == SYS_ISO)) break; }
             t->cfocus = f;
         } else if (t->cfocus == CF_MB || t->cfocus == CF_DISK || t->cfocus == CF_SWAP) {
             if (ui_numfield_key(cv(t, t->cfocus), 9, t->ccaret + t->cfocus, code, ch, mods) && t->cfocus == CF_MB) t->cmb_said = 1;

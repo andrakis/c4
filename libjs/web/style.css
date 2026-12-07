@@ -197,3 +197,7 @@ body.dropping #panes { outline: 2px dashed var(--cyan); outline-offset: -6px; }
   .cfg-panel { grid-template-columns: 1fr; }
   .cfg-panel .help { grid-column: 1; }
 }
+
+/* Linux on OpenRISC 1000's console (or1k.js: jor1k's terminal, on a canvas) */
+:is(#terminal, .hv-term):not([hidden]):has(> .or1k-tty) { overflow: hidden; display: flex; align-items: flex-start; justify-content: center; }
+.or1k-tty { display: block; width: auto; height: auto; max-width: 100%; max-height: 100%; }

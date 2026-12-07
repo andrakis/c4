@@ -5,7 +5,7 @@
 //                                c4dos, c4dos-ladder, wolf3d, wolf3d6, wolf3d-c4ix, doom, doom-full,
 //                                doom1-full, doom2-full, tnt-full, plutonia-full, tyrian, tyrian-full, rott,
 //                                rottreg, quake, quake-full, duke3d, duke3d-full, sw, sw-full, gui-demo, fb-demo,
-//                                snd-demo, raycast -- SYSTEMS below
+//                                snd-demo, raycast, linux-openrisc1000 -- SYSTEMS below
 //   ?image=URL&disk=URL          any other image and disk instead
 //   ?args=A+B                    more arguments for the system's program, after its
 //                                own: ?system=wolf3d&args=--secrets+--nodeath
@@ -167,6 +167,10 @@ const SYSTEMS = {
                disk: `${DISKS}/games`, argv: ['sw.c4r', '-home'], mhz: 400, mem: 192, persist: 'sw' },
   'wolf3d-c4ix': { label: 'Wolfenstein 3D (C4IX, direct)', image: `${IMAGES}/c4ix32.c4r`, disk: `${DISKS}/disk`,
                    argv: ['c4ix32.c4r', '-e', 'persist -d 60 &', '-e', 'wolf3d --direct'], persist: 'c4ix', mhz: 400, mmu: true },
+  // Linux on OpenRISC 1000: jor1k's machine, not c4m's (../or1k.js), beside
+  // C4IX for comparison; its sysroot (kernel and files) is served beside
+  // the page: ../or1k/sysroot, or the site's (site.js `or1k`)
+  'linux-openrisc1000': { label: 'Linux on OpenRISC 1000 (jor1k)', or1k: true, mem: 64, argv: [] },
   'gui-demo': { label: 'GUI demo (bare machine)', image: `${IMAGES}/gui-demo.c4r`, disk: null, argv: ['gui-demo.c4r'] },
   // Computes every pixel itself, so it claims a faster clock than c4bb's 20 MHz.
   'fb-demo': { label: 'Framebuffer demo (bare machine)', image: `${IMAGES}/fb-demo.c4r`, disk: null, argv: ['fb-demo.c4r'], mhz: 100 },
@@ -194,9 +198,12 @@ if (!GAMES.has('tyrian/data/tyrian1.lvl')) delete SYSTEMS.tyrian;
 // The C4PC hypervisor (docs/c4pc-hypervisor.md, "In the browser"): C4IX as
 // VM 0, the control, its desktop Machines and `vm`; its guests machines of
 // their own on threads of their own (hv.js, hvhub.js), their systems the
-// page's: C4IX, C4KE and C4DOS. It needs threads: a cross-origin isolated page
+// page's: C4IX, C4KE and C4DOS -- and Linux on OpenRISC 1000, jor1k's machine
+// (../or1k.js), its sysroot beside the page. It needs threads: a cross-origin isolated page
+const OR1K_SYSROOT = new URL(SITE.or1k || '../or1k/sysroot/', location.href).href;
 const HV_SYSTEMS = {
   c4ix: { image: SYSTEMS.c4ix.image, disk: SYSTEMS.c4ix.disk },
+  'linux-openrisc1000': { arch: 'or1k', sysroot: OR1K_SYSROOT, image: OR1K_SYSROOT + 'or1k/vmlinux.bin.bz2', disk: OR1K_SYSROOT },
   c4ke: { image: SYSTEMS.c4ke.image, disk: SYSTEMS.c4ke.disk },
   ...(SYSTEMS.c4dos ? { c4dos: { image: SYSTEMS.c4dos.image, disk: SYSTEMS.c4dos.disk, mhz: SYSTEMS.c4dos.mhz } } : {}),
 };
@@ -248,7 +255,7 @@ function relayUrl() {
 function netOpt() {
   const n = params.get('net') || '';
   if (n === '0' || n === 'off') return null;
-  if (n === 'relay' || (n === '' && /c4ix\d*\.c4r$/.test(sys.image || ''))) {
+  if (n === 'relay' || (n === '' && (/c4ix\d*\.c4r$/.test(sys.image || '') || sys.or1k))) {
     try { return { relay: relayUrl() }; } catch { return null; }
   }
   if (!n) return null;
@@ -527,7 +534,9 @@ $('config-form').addEventListener('submit', e => {
   if (q !== location.search.replace(/^\?/, '')) location.search = q;
 });
 
-const vm = new C4M(opts);
+// Linux on OpenRISC 1000 is jor1k's machine (or1k.js), with C4M's events and calls
+if (sys.or1k) opts.sysroot = OR1K_SYSROOT;
+const vm = sys.or1k ? new (await import('../or1k.js')).Or1kMachine(opts) : new C4M(opts);
 window.c4m = vm;
 
 vm.on('loading', ({ n, of }) => { status.textContent = `loading disk ${n}/${of}`; });
@@ -542,9 +551,10 @@ vm.on('status', s => {
     const q = p.toString();
     history.replaceState(history.state, '', location.pathname + (q ? '?' + q : '') + location.hash);
   }
-  const parts = [s.state, fmtSpeed(s), `cpu ${Math.round((s.busy || 0) * 100)}%`,
-                 `t ${((s.simMs || 0) / 1000).toFixed(1)}s`];
+  const parts = s.or1k ? [s.state, `${fmtRate(s.ips || 0)} inst/s`, `${s.mb || '-'} MB`, `t ${((s.simMs || 0) / 1000).toFixed(1)}s`]
+    : [s.state, fmtSpeed(s), `cpu ${Math.round((s.busy || 0) * 100)}%`, `t ${((s.simMs || 0) / 1000).toFixed(1)}s`];
   status.textContent = parts.join(' · ');
+  if (s.or1k) info.textContent = vm.fbUsed ? '640×400 framebuffer' : 'framebuffer: nothing drawn yet';
   if (s.gui && s.gui.attached)
     info.textContent = `${s.gui.w}×${s.gui.h} ×${canvas.dataset.scale || '1'} · ${s.gui.presents + s.gui.flips} frames${s.gui.shared ? ' · shared' : ''}`;
 });
@@ -894,7 +904,17 @@ async function svShow() {
   $('saved-all').disabled = !files.length;
 }
 if (vm.persistName) $('savedbtn').style.display = '';
-$('savedbtn').addEventListener('click', async () => { await svShow(); svDialog.showModal(); });
+// Linux on OpenRISC keeps its files in memory, gone at Reset: as on
+// jor1k's page, /home/user downloads as a tar instead
+if (sys.or1k) {
+  const b = $('savedbtn');
+  b.style.display = ''; b.textContent = 'Download home';
+  b.title = 'download /home/user as a tar: this machine keeps its files in memory, and Reset or a reload loses them';
+}
+$('savedbtn').addEventListener('click', async () => {
+  if (sys.or1k) { vm.downloadHome(); return; }
+  await svShow(); svDialog.showModal();
+});
 $('saved-refresh').addEventListener('click', svShow);
 $('saved-all').addEventListener('click', async () => {
   const t = folderTar(await svFiles(), '', vm.persistName);

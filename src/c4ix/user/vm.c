@@ -56,6 +56,10 @@
 //                                        c4ix-text  C4IX at its text console
 //                                        c4ke       C4KE, at its shell
 //                                        c4dos      C4DOS, grin and the games
+//                                        linux-openrisc1000  Linux on OpenRISC 1000
+//                                                   (jor1k): libjs's hypervisor
+//                                                   alone; no disk, one CPU,
+//                                                   bridged onto the relay
 //                                      or C4IX's desktop with ISO as its CD
 //   vm images [DIR]                    the systems into /vm/images (DIR) from the
 //                                      C4PC disc (vm create does, the first
@@ -106,7 +110,10 @@ enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_A
        C_HOSTSYS = 29 };
 enum { NET_NONE = 255 };
 enum { S_RUN = 2, S_PAUSE = 4 };
-enum { DISK_COUNT = 0x188, N_SYS = 4, N_IMG = 5, LOGW = 32768 };
+enum { DISK_COUNT = 0x188, N_SYS = 5, N_IMG = 5, LOGW = 32768 };
+// Linux on OpenRISC 1000: jor1k's machine, not c4m's (libjs/or1k.js), which
+// only libjs's hypervisor has: its kernel and files are the host's
+enum { SYS_OR1K = 4 };
 enum { FMAP_RUN = 0x40000000, SYS_SYNC = 252, SYS_FMAP = 257, C4I_MMU = 0x80000, C4I_HV = 0x400000, CHUNK = 1048576, ARGW = 256 };
 
 // a system call by number (install.c's)
@@ -122,15 +129,16 @@ static char from_buf[256];
 
 // the systems vm create knows: their names, what they are, their kernels,
 // boot archives, arguments and memory
-static char *sys_name[N_SYS] = { "c4ix", "c4ix-text", "c4ke", "c4dos" };
-static char *sys_label[N_SYS] = { "C4IX, its desktop", "C4IX, its text console", "C4KE, at its shell", "C4DOS, grin and the games" };
-static char *sys_kernel[N_SYS] = { "c4ix32.c4r", "c4ix32.c4r", "c4ke32.c4r", "c4dos32.c4r" };
-static char *sys_boot[N_SYS] = { "c4ix.tar", "c4ix.tar", "c4ix.tar", "c4dos.tar" };
-static char *sys_args[N_SYS] = { "--desktop --no-top", "", "", "" };
-static int sys_mb[N_SYS] = { 256, 128, 128, 256 };
+static char *sys_name[N_SYS] = { "c4ix", "c4ix-text", "c4ke", "c4dos", "linux-openrisc1000" };
+static char *sys_label[N_SYS] = { "C4IX, its desktop", "C4IX, its text console", "C4KE, at its shell", "C4DOS, grin and the games",
+                                  "Linux on OpenRISC 1000 (jor1k)" };
+static char *sys_kernel[N_SYS] = { "c4ix32.c4r", "c4ix32.c4r", "c4ke32.c4r", "c4dos32.c4r", "-" };
+static char *sys_boot[N_SYS] = { "c4ix.tar", "c4ix.tar", "c4ix.tar", "c4dos.tar", "-" };
+static char *sys_args[N_SYS] = { "--desktop --no-top", "", "", "", "" };
+static int sys_mb[N_SYS] = { 256, 128, 128, 256, 64 };
 // ... and the host's systems they are, where it has its own (host_images)
-static char *sys_hostk[N_SYS] = { "c4ix", "c4ix", "c4ke", "c4dos" };
-static char *sys_hostb[N_SYS] = { "c4ix", "c4ix", "c4ix", "c4dos" };
+static char *sys_hostk[N_SYS] = { "c4ix", "c4ix", "c4ke", "c4dos", "linux-openrisc1000" };
+static char *sys_hostb[N_SYS] = { "c4ix", "c4ix", "c4ix", "c4dos", "linux-openrisc1000" };
 // /vm/images' files, and where each is on the C4PC disc
 static char *img_name[N_IMG] = { "c4ix32.c4r", "c4ix.tar", "c4ke32.c4r", "c4dos32.c4r", "c4dos.tar" };
 static char *img_disc[N_IMG] = { "boot/c4ix32.c4r", "boot/disk.tar", "boot/images/c4ke32.c4r", "boot/images/c4dos32.c4r", "boot/images/c4dos.tar" };
@@ -804,13 +812,20 @@ static int create(char *name, int mb, int dmb, char *system, int cpus, int autos
         while (s < N_SYS && ustrcmp(system, sys_name[s])) ++s;
         if (s == N_SYS) {
             if (file_size(system) <= 0) {
-                ufprintf(STDERR, "vm: %s is not a system (c4ix, c4ix-text, c4ke, c4dos) or an ISO file\n", system);
+                ufprintf(STDERR, "vm: %s is not a system (c4ix, c4ix-text, c4ke, c4dos, linux-openrisc1000) or an ISO file\n", system);
                 return 1;
             }
             iso = system; s = 0;
         }
     }
     if (mb <= 0) mb = sys_mb[s];
+    // Linux on OpenRISC 1000: the host's (libjs's) alone, its files in memory
+    // (no disk of its own), one CPU (jor1k's asm.js core)
+    if (s == SYS_OR1K) {
+        if (!host_images()) { ufprintf(STDERR, "vm: %s: only libjs's hypervisor (the page's C4PC hypervisor) runs it\n", sys_name[s]); return 1; }
+        if (dmb > 0) { uprintf("vm: %s has no disk of its own (its files are the host's, kept in memory): none made\n", sys_name[s]); dmb = 0; }
+        cpus = 1;
+    }
     // its system's files, from the disc if they are not here yet (none: the host's)
     if (!host_images()) {
         upathjoin(from_buf, 256, "/vm/images", sys_kernel[s]);
@@ -834,6 +849,8 @@ static int create(char *name, int mb, int dmb, char *system, int cpus, int autos
     if (iso) ufprintf(fd, "cdrom %s\n", iso);
     ufprintf(fd, "args %s\nautostart %s\n", sys_args[s], autostart ? "yes" : "no");
     if (cpus > 1) ufprintf(fd, "cpus %d\n", cpus);
+    // bridged onto the relay, as jor1k is: its own address by DHCP (vm net NAME nat: behind the router)
+    if (s == SYS_OR1K) ufprintf(fd, "net bridge\n");
     uclose(fd);
     uprintf("vm: %s made: %s. vm up %s starts it\n", path_buf, sys_label[s], name);
     return 0;

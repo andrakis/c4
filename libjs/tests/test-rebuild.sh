@@ -33,7 +33,12 @@ fail=0
 ok()  { echo "test-rebuild: $1 OK"; }
 bad() { echo "test-rebuild: $1 FAILED"; fail=1; }
 
-LC_PROGS="hello uhello echo wc cat sh ps bench cycles ls mkdir top spin fmt gui vfsload b4ke cc tar gunzip crc32 splash persist desktop libctest pictest unixtest forktest regextest dmesg free"
+# every program build-images.sh keeps in images/build/bin, its copy of what
+# `b4ke -C /usr` makes in /build: one the BUILD.B4K files leave out shows
+# up as a difference (with a hand-kept list here, ten programs went
+# unbuilt inside C4IX unnoticed)
+LC_PROGS=$(ls $IMAGES/build/bin 2>/dev/null | sed -n 's/^c4ix-\(.*\)\.c4r$/\1/p' | tr '\n' ' ')
+[ -n "$LC_PROGS" ] || { echo "test-rebuild: no $IMAGES/build/bin (make c4bb-images)"; exit 1; }
 CC_PROGS="c4cc c4rdump c4rlink cpp c4 c4m"
 {
     echo "wait $U"

@@ -3,14 +3,19 @@ B4KE1
 #
 # This is the rung C4DOS cannot reach. Not because the compiler will not
 # run there -- it does -- but because C4DOS never returns a transient's
-# memory, so twelve compiler runs in one session accumulate every image
+# memory, so sixteen compiler runs in one session accumulate every image
 # and every arena any of them touched. C4KE runs each one as a TASK and
 # reclaims it, which is most of what "a more capable system" means here.
 #
 # Each TARGET is checked after its RUN: a step is judged by what it
 # produced, because that is the only thing this machine can check
 # afterwards. Deleting an object is how you force one step to re-run.
-ECHO b4ke: C4IX, thirteen modules and a link
+#
+# The modules are the Makefile's C4IX_MODS, in its order (the link's).
+# `make c4dos-c4ix32` refuses to build the disk when they differ: blk,
+# ext2 and net came to C4IX without coming here, and every ladder after
+# that failed at the link (2026-12-07).
+ECHO b4ke: C4IX, sixteen modules and a link
 TARGET boot.c4o
 RUN c4sc.c4r -c 200000 compile -O -c -I src/c4ix src/c4ix/boot.c boot.c4o
 TARGET console.c4o
@@ -35,10 +40,16 @@ TARGET loader.c4o
 RUN c4sc.c4r -c 200000 compile -O -c -I src/c4ix src/c4ix/loader.c loader.c4o
 TARGET mmu.c4o
 RUN c4sc.c4r -c 200000 compile -O -c -I src/c4ix src/c4ix/mmu.c mmu.c4o
+TARGET blk.c4o
+RUN c4sc.c4r -c 200000 compile -O -c -I src/c4ix src/c4ix/blk.c blk.c4o
+TARGET ext2.c4o
+RUN c4sc.c4r -c 200000 compile -O -c -I src/c4ix src/c4ix/ext2.c ext2.c4o
+TARGET net.c4o
+RUN c4sc.c4r -c 200000 compile -O -c -I src/c4ix src/c4ix/net.c net.c4o
 TARGET init.c4o
 RUN c4sc.c4r -c 200000 compile -O -c -I src/c4ix src/c4ix/init.c init.c4o
 ECHO b4ke: linking
-LIST c4ix.objs boot.c4o console.c4o va.c4o host.c4o sl4b.c4o task.c4o sched.c4o vfs.c4o sys.c4o c4ke.c4o loader.c4o mmu.c4o init.c4o
+LIST c4ix.objs boot.c4o console.c4o va.c4o host.c4o sl4b.c4o task.c4o sched.c4o vfs.c4o sys.c4o c4ke.c4o loader.c4o mmu.c4o blk.c4o ext2.c4o net.c4o init.c4o
 TARGET c4ix.c4r
 RUN c4rlink.c4r @c4ix.objs -o c4ix.c4r
 ECHO b4ke: C4IX built

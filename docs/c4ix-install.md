@@ -70,8 +70,10 @@ an older system shipped and this one does not is left on the disk.
 GRUB's two images are written again (core.img before partition 1, and
 boot.img's code into sector 0 with the disk's signature and partition
 table as they are), and `/boot` -- c4pc, the kernel, the menu -- is the
-new system's. A disk whose menu started the hypervisor first still does,
-and its `/vm/images` are updated (`vm images`).
+new system's. The disk's menu keeps the first entry it had (its `set
+default`, when the new menu has an entry of that title): a disk that
+started the hypervisor, bridged or not, still does, and its `/vm/images`
+are updated (`vm images`).
 
 install -u checks first that partition 1 is ext2 with an installed
 C4IX's `/bin` and `/etc` on it, that its system is of the running one's
@@ -163,7 +165,11 @@ its partitions again. install.c is its user.
 (2026-11-24) Run in c4pc's hypervisor's control C4IX (GRUB's "C4PC
 hypervisor" entry), or with `-h`, install makes the disk's menu start
 the hypervisor's entry first (`set default="C4PC hypervisor..."`, by
-its title) and copies the systems Machines makes machines of onto the
+its title) -- the bridged one, "C4PC hypervisor, the control on the LAN
+(bridged): the machines in /vm", when the control install runs on is on
+the LAN (GRUB's bridged entry, `--control-bridge` or `vm net control
+bridge`; before 2026-12-07 an installed disk had no bridged entry) --
+and copies the systems Machines makes machines of onto the
 disk's /vm/images (`vm images`, from the CD): the disk is then the
 hypervisor's, needing no CD. Run in a guest of the hypervisor, it writes
 no GRUB (the hypervisor starts the guest's kernel itself), needs no CD

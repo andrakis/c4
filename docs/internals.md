@@ -35,7 +35,7 @@ c4.c        original interpreter: compiler + VM in one file, ~535 lines
     └ load-c4r.c   loads a .c4r image into memory and calls it as a C function
        ├ c4ke.c    pre-emptive multitasking kernel, built on c4m's traps
        │  └ u0.h   user-side runtime; turns kernel traps into C functions
-       └ c4ix.c4r  the Unix-like kernel: thirteen modules, protected user
+       └ c4ix.c4r  the Unix-like kernel: sixteen modules, protected user
                    tasks, a VFS, pipes, an MMU and SMP where libjs has them,
                    and C4KE's programs through a compatibility layer (Part 10)
 c4cc.c      separate, richer compiler (for/continue/varargs/attributes),
@@ -1540,7 +1540,7 @@ libjs, an MMU and several CPUs. This Part explains how it works inside.
 ## 10.1 What builds it
 
 C4IX is written in the C that c4lc compiles: structs, unions, typedef,
-block-scoped declarations and its own preprocessor. It is thirteen modules,
+block-scoped declarations and its own preprocessor. It is sixteen modules,
 each compiled to a `.c4o` object by `c4lc -O -c` and linked by `c4rlink`
 (`make c4ix.c4r`; `src/c4bb/tests/build-images.sh` builds the 32-bit
 `c4ix32.c4r` that c4bb and libjs boot):
@@ -1568,7 +1568,7 @@ reached through extern functions. And `-minline` cannot inline across
 modules, so the hot one-liners (`sched_cur`, `sched_lock`, `UARGS_OK`) are
 macros in `c4ix.h`.
 
-The same thirteen objects come out byte for byte the same from c4sc (c4lc
+The same sixteen objects come out byte for byte the same from c4sc (c4lc
 translated to C) and from c4fc (the C compiler written in Forth): `make
 test-c4sc-back` and `test-c4fc` link them and compare with `c4ix.c4r`.
 Inside C4IX, `b4ke -C /usr` rebuilds the kernel with `c4sc`.

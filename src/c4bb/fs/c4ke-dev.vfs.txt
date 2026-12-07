@@ -37,6 +37,9 @@
 				c4ke.c: src/c4ix/c4ke.c
 				loader.c: src/c4ix/loader.c
 				mmu.c: src/c4ix/mmu.c
+				blk.c: src/c4ix/blk.c
+				ext2.c: src/c4ix/ext2.c
+				net.c: src/c4ix/net.c
 				init.c: src/c4ix/init.c
 				c4ix.h: src/c4ix/c4ix.h
 				libc4ix.c: src/c4ix/lib/libc4ix.c

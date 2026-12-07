@@ -175,20 +175,59 @@ static int read_all(char *name, char *to, int max) {
     uclose(fd);
     return got;
 }
+// the control's network: 1 when it is on the LAN (bridged: GRUB's bridged
+// entry, --control-bridge, or `vm net control bridge`), from the
+// hypervisor's INFO for machine 0 ("netmode bridge ..."), as vm.c asks it
+enum { R_A0 = 0x564, R_A1 = 0x568, R_A2 = 0x56c, R_A3 = 0x570, R_CMD = 0x574, R_RES = 0x578, C_INFO = 10 };
+static char info_buf[1024];
+static int ctl_bridged() {
+    char *q;
+    if (!(__c4_info() & C4I_HV)) return 0;
+    *(int *)R_A0 = 0; *(int *)R_A1 = (int)info_buf; *(int *)R_A2 = sizeof info_buf - 1; *(int *)R_A3 = 0;
+    *(int *)R_CMD = C_INFO;
+    if (*(int *)R_RES < 0) return 0;
+    info_buf[sizeof info_buf - 1] = 0;
+    q = info_buf;
+    while (*q) {
+        if (!ustrncmp(q, "netmode bridge", 14)) return 1;
+        while (*q && *q != 10) ++q;
+        if (*q) ++q;
+    }
+    return 0;
+}
 // the title of the menu's hypervisor entry (menuentry "C4PC hypervisor..."),
-// in a buffer of its own; 0 if it has none
+// in a buffer of its own: BRIDGED, the first whose title says "(bridged)",
+// else the first that does not; 0 if it has none
 static char hv_title[128];
-static char *default_hv(char *cfg) {
+static char *default_hv(char *cfg, int bridged) {
     char *p;
-    int k;
+    int k, b;
     p = cfg;
     while (*p) {
         if (!ustrncmp(p, "menuentry \"C4PC hypervisor", 26)) {
-            p = p + 11; k = 0;
-            while (*p && *p != '"' && k < 127) { hv_title[k] = *p; ++k; ++p; }
+            p = p + 11; k = 0; b = 0;
+            while (*p && *p != '"' && k < 127) {
+                if (!ustrncmp(p, "(bridged)", 9)) b = 1;
+                hv_title[k] = *p; ++k; ++p;
+            }
             hv_title[k] = 0;
-            return hv_title;
+            if (b == bridged) return hv_title;
         }
+        while (*p && *p != 10) ++p;
+        if (*p) ++p;
+    }
+    return 0;
+}
+// install -u: the default the disk's menu had (its set default="..."), kept
+// when the new menu has an entry of that title; "" if none
+static char kept_default[128];
+static int has_entry(char *cfg, char *title) {
+    char *p;
+    int n;
+    n = ustrlen(title);
+    p = cfg;
+    while (*p) {
+        if (!ustrncmp(p, "menuentry \"", 11) && !ustrncmp(p + 11, title, n) && p[11 + n] == '"') return 1;
         while (*p && *p != 10) ++p;
         if (*p) ++p;
     }
@@ -386,8 +425,13 @@ static int put_system(char *disk, char *dev1, int guest, int hvdef, int cfgn, in
     text[cfgn] = 0;
     if (copy_boot(text) < 0) return 1;
     if ((fd = uopen("/mnt/install/boot/grub/grub.cfg", O_WR + O_CREATE + O_TRUNCATE)) < 0) { ufprintf(STDERR, "install: grub.cfg cannot be made\n"); return 1; }
-    // the hypervisor's entry first: GRUB's default by its title
-    if (hvdef && (p = default_hv(text))) {
+    // the hypervisor's entry first: GRUB's default by its title. An
+    // upgrade keeps the one the disk had; an install takes the bridged
+    // one when the control it runs on is on the LAN
+    p = 0;
+    if (kept_default[0] && has_entry(text, kept_default)) p = kept_default;
+    else if (hvdef && !(p = default_hv(text, ctl_bridged()))) p = default_hv(text, 0);
+    if (p) {
         write(fd, "set default=\"", 13); write(fd, p, ustrlen(p)); write(fd, "\"\n", 2);
     }
     i = 0;
@@ -396,7 +440,8 @@ static int put_system(char *disk, char *dev1, int guest, int hvdef, int cfgn, in
         else { k = i; while (text[k] && text[k] != '@') ++k; if (k == i) k = i + 1; write(fd, text + i, k - i); i = k; }
     }
     uclose(fd);
-    uprintf("install:   /boot/grub/grub.cfg%s\n", hvdef ? " (the hypervisor first)" : "");
+    if (p) uprintf("install:   /boot/grub/grub.cfg (first: %s)\n", p);
+    else uprintf("install:   /boot/grub/grub.cfg\n");
     // the hypervisor's systems, for Machines (vm images)
     if (hvdef) {
         uprintf("install: the hypervisor's systems into /vm/images\n");
@@ -452,6 +497,11 @@ static int up_main(char *disk, int d, int yes, int guest, int hvdef, int cfgn, i
     if (!guest && (n = uslurp("/mnt/install/boot/grub/grub.cfg", buf, BUFSZ - 1)) > 0) {
         buf[n] = 0;
         if (!ustrncmp(buf, "set default=\"C4PC hypervisor", 28)) hvdef = 1;
+        if (!ustrncmp(buf, "set default=\"", 13)) {
+            i = 13; k = 0;
+            while (buf[i] && buf[i] != '"' && buf[i] != 10 && k < 127) { kept_default[k] = buf[i]; ++k; ++i; }
+            kept_default[k] = 0;
+        }
         k = 0; i = 0;
         while (buf[i] && !k) { if (!ustrncmp(buf + i, "c4pcw64", 7)) k = 1; ++i; }
         if (k != (sizeof(int) == 8)) {

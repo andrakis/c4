@@ -3638,6 +3638,11 @@ test-c4pc-bridge: c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-bridge.sh
 PHONY += test-c4pc-bridge
 
+# an installed disk boots the hypervisor bridged, and install -u keeps it so
+test-c4pc-instbr: c4pc.elf c4pc.iso
+	bash $(C4PC_SRC)/test-c4pc-instbr.sh
+PHONY += test-c4pc-instbr
+
 # C4IX (docs/c4ix-design.md): the c4lc-compiled OS. Each module is
 # preprocessed, compiled to a .c4o object with full optimization, and
 # the kernel image is linked by c4rlink.

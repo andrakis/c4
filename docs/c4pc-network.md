@@ -854,7 +854,9 @@ had. With no lease after a minute the console says so once.
   gives it the hypervisor before the machine starts.
 - The control: `vm net control bridge`, or from the start, c4pc's
   `--control-bridge[=A.B.C.D/N,GW,DNS]`: GRUB's "C4PC hypervisor, the
-  control on the LAN (bridged)" (and its x86-64 twin).
+  control on the LAN (bridged)" (and its x86-64 twin), on the CD and,
+  since 2026-12-07, on an installed disk's menu too, which install makes
+  the first when the control it runs on is bridged.
 - Machines' Network tab says where each one is ("192.168.1.23/24 on the
   LAN (leased)", "10.4.0.3, inside (NAT)") and, for the control, the
   router's outside address; `ifconfig` says "bridged onto the PC's LAN"

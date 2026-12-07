@@ -109,11 +109,20 @@ node libjs/tests/test-sswap.mjs  || fail=1   # the swap pages on threads (sswap.
 node libjs/tests/test-gui.mjs    || fail=1
 node libjs/tests/test-snd.mjs    || fail=1   # the sound card: a sample in one write (PCM_START), whoever else is playing; the OPL3 mode a program leaves on
 node libjs/tests/test-net.mjs    || fail=1   # the network card (net.js): three on a hub of BroadcastChannels, its registers, the MAC filter, drops
+node libjs/tests/test-wsnet.mjs --c4ix || fail=1   # ... on a relay of its own (jor1k's network): leases by DHCP, the route, the switch, a reconnect; C4IX pings its gateway
 node libjs/tests/test-shared.mjs || fail=1
 node libjs/tests/test-rom.mjs    || fail=1
 node libjs/tests/test-unpack.mjs || fail=1   # a file made from its package when opened: pak0.pak from quake106.zip (QUAKE_AS_ZIP=1)
 node libjs/tests/test-kept.mjs   || fail=1   # the Uploads' folders, and Saved Files' lists and tars
 node libjs/tests/test-paste.mjs  || fail=1   # a paste typed a line at a time into C4DOS and C4KE; the terminal's cursor
+node libjs/tests/test-pcdisk.mjs || fail=1   # the hypervisor's PC disk (pcdisk.js): sparse chunks, zeros given back, the quota, its server
+node libjs/tests/test-nat.mjs    || fail=1   # the hypervisor's router (nat.js): ARP, pings, NAT out and back, DNS, forwards; the networks (hvnet.js)
+}
+
+# ---- the hypervisor (hv.js): C4IX as VM 0 under cli.js --hv, two guests on
+# threads, a disk kept across a restart, pings, the networks, the cap ----------------------
+part_hv () {
+node libjs/tests/test-hv.mjs "$IMAGES" || fail=1
 }
 
 # ---- machines booted and driven ------------------------------------------
@@ -393,7 +402,7 @@ else bad "ls loads libc4ix as a shared library"; echo "$out" | tail -8; fi
 # libc: libctest is linked with -l libc.c4s; what it prints, line by line,
 # is what libc's functions did (src/c4ix/libc/tests/libctest.txt)
 out=$(printf 'libctest -v -n 3 one two\nexit\n' | \
-      timeout 300 $LIBJS -m 64 -c 600000000 -d $IMAGES/disk $IMAGES/c4ix32.c4r 2>/dev/null)
+      timeout 300 $LIBJS -m 64 -c 4000000000 -d $IMAGES/disk $IMAGES/c4ix32.c4r 2>/dev/null)
 if echo "$out" | sed -n '/^printf: \[42/,/libctest: done/p' | cmp -s - src/c4ix/libc/tests/libctest.txt; then
     ok "libc: libctest's output is the reference"
 else bad "libc: libctest's output is the reference"
@@ -769,11 +778,14 @@ else bad "--parallel: four CPUs work at once"; echo "$out" | tail -3; fi
 
 # ---- the run ----------------------------------------------------------------
 # The longest first, so that with JOBS > 1 the short ones fill in at the end
+# (the order of a c4pc gate's times, 2026-12-07: swap 757 s, desktop 703,
+# ladder 425, c4ix 383, ixlib 222, c4m 146, ixbuild 135, the rest under 20;
+# swap once started eighth and ran on alone at the end)
 for p in ${PARTS:-}; do
     declare -F part_$p > /dev/null || { echo "test-libjs: there is no part '$p'"; exit 2; }
 done
 s0=$SECONDS
-for p in desktop ladder c4ix native c4m grin ixbuild swap ixsh c4ke c4dos ixlib ixpersist smp sound units maps; do
+for p in swap desktop ladder c4ix ixlib c4m ixbuild smp hv ixsh grin units native ixpersist sound c4ke maps c4dos; do
     part $p
 done
 wait

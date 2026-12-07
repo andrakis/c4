@@ -312,6 +312,9 @@ export class C4M {
       // C4DOS has them on B:, its home drive, rather than on A: (uploads.js)
       uploadsHome: !!opts.uploadsHome,
       shared: this.shared || null,
+      // the hypervisor (hv.js): VM 0's { control, systems, hostInfo, memMb },
+      // or a guest's { guest, sab, id, runId } (hvhub.js makes them)
+      hv: opts.hv || null,
     };
     this.worker.postMessage(this.bootMsg);
     // The lazy disk's files that are worth keeping (index.json gives them
@@ -393,6 +396,8 @@ export class C4M {
       // a file the machine handed the person (C4IX's download): the page saves it
       case 'download': this.emit('download', { name: m.name, bytes: m.bytes }); break;
       case 'gui': this.emit('resize', m); break;
+      // the hypervisor's: what VM 0 asks of the guests, its block, a guest's detach
+      case 'hv': case 'hv-init': case 'hv-detach': this.emit(m.type, m); break;
       case 'exit': this.exited = m; this.emit('exit', m); break;
       case 'error': this.emit('error', m); break;
       case 'files-reset':
@@ -602,7 +607,14 @@ export class C4M {
   attachDisplay(canvas) {
     this.display = new Display(canvas, ev => this.guiEvent(ev));
     this.on('display', frames => this.display.draw(frames));
-    this.on('resize', ({ w, h }) => this.display.resize(w, h));
+    // A size the worker posts (a program's W and H: gui_attach) comes as a
+    // message, and is taken at once; what it put in the shared ring before
+    // it -- a screen switch's SIZE among it -- is read at the next animation
+    // frame, so the ring is read first: the two in the order they were sent.
+    // Without that, a game taking the display from the desktop sized the
+    // canvas to its own 640x480, and the switch's SIZE, the desktop's
+    // 1024x768, came after: the game drew in a corner (2026-12-07)
+    this.on('resize', ({ w, h }) => { this.display.drainRing(); this.display.resize(w, h); });
     return this.display;
   }
 }

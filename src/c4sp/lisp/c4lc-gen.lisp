@@ -2521,9 +2521,59 @@
 		(g:effect (head es))
 		(next g:comma (tail es))))))
 
-;; x, whose value nobody wants. A float's or a long long's ++ goes another way
-;; (g:fpincdec, g:llexpr), which never reads g:vunused: it must not be left set.
+;; -O: a value nobody wants that costs nothing to leave out (c4fc's DROP?):
+;; a literal, a string, a sizeof, a variable whose qualifiers say nothing
+;; volatile at any level, a function's name, and casts, + - * << >> & | ^,
+;; comparisons, ! ~ unary -, && || ?: and commas over those. Never a call, a
+;; store, ++ or --, a load through a pointer or an index, or a division,
+;; which can trap. So `(void) x;` is no code at all, where it was x's load
+;; and the char conversion void's cast is (void is char).
+(define g:VBITS 715827882)    ;; the volatile bit of pointer levels 0..14
+(define g:dropops '(add sub mul shl shr band bor bxor eq ne lt gt le ge))
+(define g:dropvar? (lambda (s)
+	(begin
+		(define cl (g:second s))
+		(if (if (= cl 'loc) true (if (= cl 'glo) true (= cl 'extg)))
+			(= 0 (bit:and (g:symq s) g:VBITS))
+		(if (= cl 'fun) true (= cl 'ext))))))
+(define g:drop? (lambda (e)
+	(begin
+		(define h (head e))
+		(if (if (= h 'num) true (if (= h 'str) true
+				(if (= h 'sizeof) true (if (= h 'sizeofa) true (= h 'sizeofe)))))
+			true
+		(if (= h 'var) (g:dropvar? (g:find (g:second e)))
+		(if (= h 'cast) (g:drop? (g:third e))
+		(if (if (= h 'neg) true (if (= h 'bitnot) true (= h 'lognot)))
+			(g:drop? (g:second e))
+		(if (if (g:inlist? h g:dropops) true (if (= h 'land) true (= h 'lor)))
+			(if (g:drop? (g:second e)) (g:drop? (g:third e)) false)
+		(if (= h 'cond)
+			(if (g:drop? (g:second e))
+				(if (g:drop? (g:third e)) (g:drop? (index e 3)) false)
+				false)
+		(if (= h 'comma) (g:drop?/l (tail e))
+		false))))))))))
+(define g:drop?/l (lambda (l)
+	(if (empty? l) true
+	(if (g:drop? (head l)) (next g:drop?/l (tail l)) false))))
+;; x, whose value nobody wants: under -O, what is left of it once the above
+;; is taken out -- a cast's operand, each of a comma's operands, or nothing
 (define g:effect (lambda (x)
+	(if gen:opt (g:effect/o x) (g:effect/0 x))))
+(define g:effect/o (lambda (x)
+	(if (g:drop? x) nil
+	(if (= (head x) 'cast) (g:effect/o (g:third x))
+	(if (= (head x) 'comma) (g:effect/l (tail x))
+	(g:effect/0 x))))))
+(define g:effect/l (lambda (l)
+	(if (empty? l) nil
+	(begin
+		(g:effect/o (head l))
+		(next g:effect/l (tail l))))))
+;; A float's or a long long's ++ goes another way (g:fpincdec, g:llexpr),
+;; which never reads g:vunused: it must not be left set.
+(define g:effect/0 (lambda (x)
 	(begin
 		(define h (head x))
 		(if (g:incdec? h)
@@ -3154,7 +3204,9 @@
 	(begin
 		(if (= (head (head decls)) 'structdef) (g:structdef (head decls)) nil)
 		(next g:structpass (tail decls))))))
-;; pre-pass: register every defined function so forward calls resolve
+;; pre-pass: register every defined function so forward calls resolve.
+;; A second definition of a function in the unit, static or not, is an
+;; error: c4cc took the later one without a word, and every call went to it
 (define g:prepass (lambda (decls)
 	(if (empty? decls) nil
 	(begin
@@ -3164,6 +3216,9 @@
 				(if (= (g:third d) "__c4f_add") (set! g:fpon true) nil)
 				(set! g:llsrc (g:cons (list (g:third d) d) g:llsrc)))
 		(if (= (head d) 'func)
+			(begin
+			(if (g:funname? (g:third d) g:syms)
+				(g:die (+ "redefinition of function " (g:third d))) nil)
 			(set! g:syms (g:cons
 				(list (g:third d) 'fun (g:second d) (g:newlabel)
 					;; ArgCount includes the variadic fake slot, as c4cc
@@ -3172,9 +3227,14 @@
 					(index d 5)    ;; declaration attrs (static etc.)
 					;; M4: return mask, parameter types and masks
 					(g:nz (index d 8)) (g:ptys (index d 3) (list)) (g:pqs (index d 3) (list)))
-				g:syms))
+				g:syms)))
 			nil))
 		(next g:prepass (tail decls))))))
+;; has the unit defined function N already (g:prepass)?
+(define g:funname? (lambda (n l)
+	(if (empty? l) false
+	(if (if (= (head (head l)) n) (= (g:second (head l)) 'fun) false) true
+	(next g:funname? n (tail l))))))
 (define g:ptys (lambda (ps acc)
 	(if (empty? ps) (g:reverse acc)
 	(next g:ptys (tail ps) (g:cons (head (head ps)) acc)))))

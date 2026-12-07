@@ -164,19 +164,28 @@ void dhcp_tick(i64 now_ms);
 void router_lease(void);
 void net_forget(int id);
 int net_port_info(int id, char *s, int max);
+/* the networks (docs/c4pc-network.md, "Networks"): segments with names --
+ * 0 nat (10.4.0.0/24), 1 lan (bridged), 2-7 the user's NAT ones */
+enum { NNET = 8, NET_NONE = 255 };
+int net_def(int idx, const char *name, u32 base, int bits, int outside);
+int net_undef(int idx);
+int net_info_all(char *s, int max);
+int net_port_addr(int id, u32 *ip, int *seg);
 /* the router (nat.c, docs/c4pc-network.md N4): the machines' way out
- * through the PC's own card, 10.4.0.254 on the switch */
+ * through the PC's own card, each NAT network's gateway (10.4.0.254 on nat) */
 extern int router_on;
 extern const u8 router_mac[6];
 extern void (*router_log)(const char *s);
 void router_start(const u8 *mac, void (*out)(const u8 *f, u32 len), u32 ip, int bits, u32 gw, u32 dns);
 void router_outside(const u8 *f, u32 len);
-void router_inside(const u8 *f, u32 len);
+void router_inside(int seg, const u8 *f, u32 len);
 void router_tick(i64 now_ms);
-int router_route(u32 *w);
-int router_forward(int proto, int oport, u32 ip, int port, int del);
+int router_route(int seg, u32 *w);
+int router_forward(int proto, int oport, int seg, u32 ip, int port, int del);
 int router_info(char *s, int max);
-void net_from_router(const u8 *f, u32 len);
+void router_net(int seg, int used, u32 base, int bits, u32 gw, int outside);
+void router_net_counts(int seg, unsigned long long *c);
+void net_from_router(int seg, const u8 *f, u32 len);
 /* the PC's own card (pc/e1000.c) */
 const char *e1000_init(void);
 int e1000_send(const u8 *f, u32 len);

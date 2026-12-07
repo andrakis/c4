@@ -37,7 +37,7 @@ enum { R_ID = 0x560, R_A0 = 0x564, R_A1 = 0x568, R_A2 = 0x56c, R_A3 = 0x570, R_C
 enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_ATTACH = 7, C_DETACH = 8,
        C_STATE = 9, C_INFO = 10, C_DELETE = 11, C_DISK = 12, C_ATTACHED = 13, C_CDROM = 14, C_SEND = 15,
        C_THUMB = 16, C_LOG = 17, C_PAUSE = 18, C_RESUME = 19, C_SWAP = 20, C_HOST = 21, C_PLACE = 22,
-       C_FORWARD = 23, C_NETMODE = 24 };
+       C_FORWARD = 23, C_NETMODE = 24, C_BOOTMAP = 25, C_NETDEF = 26, C_NETDEL = 27, C_NETINFO = 28 };
 enum { S_FREE, S_MADE, S_RUN, S_HALT, S_PAUSE };
 static const char *STATE_NAME[] = { "free", "made", "running", "halted", "paused" };
 
@@ -664,7 +664,10 @@ static i32 command(machine *m, i32 c) {
     case C_FORWARD: {
       int del = a[0] >> 8 & 1, proto = a[0] & 255;
       if (a[2] < 0 || a[2] >= HV_MAX) return -1;
-      int r = router_forward(proto, a[1], 0x0a040001u + (u32)a[2], a[3], del);
+      /* the machine's address on its network (a NAT one, not host-only) */
+      u32 fip = 0x0a040001u + (u32)a[2]; int fseg = 0;
+      if (!del && net_port_addr(a[2], &fip, &fseg) < 0) { fip = 0x0a040001u + (u32)a[2]; fseg = 0; }
+      int r = router_forward(proto, a[1], fseg, fip, a[3], del);
       if (!r) {
         hv_out("c4pc: hv: "); hv_out(del ? "no forward of " : "forward ");
         hv_out(proto == 6 ? "tcp " : "udp "); outn(a[1]);
@@ -673,20 +676,56 @@ static i32 command(machine *m, i32 c) {
       }
       return r;
     }
-    /* vm net: machine A0's byte 0 inside (A0's byte 1 0: NAT) or on the
-     * LAN (1: bridged), there A1/A0's byte 2 with gateway A2, DNS A3 (A1
-     * 0: none yet). The machine sees it at once (net.c's STATUS 4) */
+    /* vm net: machine A0's byte 0 onto network A0's byte 1 -- 0 nat,
+     * 1 the LAN (bridged), 2-7 vm network's, 255 none (unplugged) -- on
+     * the LAN at A1/A0's byte 2 with gateway A2, DNS A3 (A1 0: by DHCP).
+     * The machine sees it at once (net.c's STATUS 4) */
     case C_NETMODE: {
       int id = a[0] & 255, seg = a[0] >> 8 & 255, bits = a[0] >> 16 & 255;
-      if (id >= HV_MAX || (id && vms[id].state == S_FREE) || seg > 1) return -1;
+      if (id >= HV_MAX || (id && vms[id].state == S_FREE) || (seg >= NNET && seg != NET_NONE)) return -1;
       int r = net_set_mode(id, seg, (u32)a[1], bits, (u32)a[2], (u32)a[3], id ? vms[id].name : "control");
       if (!r) {
-        hv_out("c4pc: hv: vm"); outn(id); hv_out(seg ? " bridged onto the LAN" : " inside, behind the router (NAT)");
-        if (seg && a[1]) { u32 ip = (u32)a[1]; hv_out(", "); for (int k = 3; k >= 0; k--) { outn(ip >> (8 * k) & 255); hv_out(k ? "." : "/"); } outn(bits); }
-        else if (seg) hv_out(", its address by DHCP");
+        hv_out("c4pc: hv: vm"); outn(id);
+        hv_out(seg == NET_NONE ? " unplugged (no network)" : seg == 1 ? " bridged onto the LAN" : seg ? " on network " : " inside, behind the router (NAT)");
+        if (seg > 1 && seg != NET_NONE) outn(seg);
+        if (seg == 1 && a[1]) { u32 ip = (u32)a[1]; hv_out(", "); for (int k = 3; k >= 0; k--) { outn(ip >> (8 * k) & 255); hv_out(k ? "." : "/"); } outn(bits); }
+        else if (seg == 1) hv_out(", its address by DHCP");
         hv_out("\n");
       }
       return r;
+    }
+    /* vm network: NAT network A0's byte 0 (255: a new one, or the one
+     * named) called the string at A2, A1/A0's byte 1, its way out on (A0's
+     * byte 2 1) or not (host-only). Its index; -1 bad, -2 full, -3 overlaps */
+    case C_NETDEF: {
+      char nm[16];
+      nm[0] = 0;
+      if (a[2]) ctl_string((u32)a[2], nm, sizeof nm);
+      int r = net_def(a[0] & 255, nm, (u32)a[1], a[0] >> 8 & 255, a[0] >> 16 & 1);
+      if (r >= 0) {
+        u32 ip = (u32)a[1];
+        hv_out("c4pc: hv: network "); outn(r); hv_out(" "); hv_out(nm[0] ? nm : "nat"); hv_out(" ");
+        for (int k = 3; k >= 0; k--) { outn(ip >> (8 * k) & 255); hv_out(k ? "." : "/"); } outn(a[0] >> 8 & 255);
+        hv_out(a[0] >> 16 & 1 ? ", its way out on\n" : ", host-only\n");
+      }
+      return r;
+    }
+    /* network A0 gone: 0; -1 no such one (or built in), -2 a machine is on it */
+    case C_NETDEL: {
+      int r = net_undef(a[0]);
+      if (!r) { hv_out("c4pc: hv: network "); outn(a[0]); hv_out(" deleted\n"); }
+      return r;
+    }
+    /* every network and port, a line each (net.c's net_info_all), at A0 in
+     * VM 0's memory, A1 bytes at most: its length, or -1 */
+    case C_NETINFO: {
+      static char nib[4096];
+      int n = net_info_all(nib, sizeof nib);
+      if (n <= 0 || a[1] <= 0) return -1;
+      if (n + 1 > a[1]) n = a[1] - 1;
+      nib[n] = 0;
+      dev_dma_write(cm ? cm : ctl, (u32)a[0], (const u8 *)nib, (u32)n + 1);
+      return n;
     }
     case C_STATE: return a[0] >= 0 && a[0] < HV_MAX ? (a[0] ? vms[a[0]].state : S_RUN) : -1;
     case C_INFO: return info(a[0], (u32)a[1], (u32)a[2]);
@@ -773,6 +812,45 @@ static i32 command(machine *m, i32 c) {
       g->img = g->tar = 0; g->m = 0;     /* (its machine, halted, is not freed: the engine has no free) */
       g->state = S_FREE;
       net_forget(a[0]);                  /* a new machine with its id starts inside (NAT) */
+      return 0;
+    }
+    /* machine A0's boot archive, A3 bytes, read here from the disk where
+     * VM 0's file keeps it (A1 a table of A2 extents, as C_DISK's): at the
+     * disk's pace, the disks' lock taken a chunk at a time, not copied out
+     * of VM 0's memory as C_NEW's is (a 90 MB copy out of a VM 0 still
+     * booting left a guest an archive with no manifest, 2026-12-06) */
+    case C_BOOTMAP: {
+      if (a[0] <= 0 || a[0] >= HV_MAX || vms[a[0]].state != S_MADE || vms[a[0]].tar) return -1;
+      u32 len = (u32)a[3], sectors = (len + 511) / 512;
+      if (!len || len > (256u << 20) || pc_heap_free_bytes < len + (64u << 20)) return -2;
+      struct xmap *x = xmap_new((u32)a[1], (u32)a[2], sectors);
+      if (!x) return -2;
+      u8 *p = xmalloc((size_t)sectors * 512);
+      int bad = 0;
+      for (u32 s = 0; s < sectors && !bad; s += 256) {
+        u32 n = sectors - s < 256 ? sectors - s : 256;
+        dev_blk_hold(1);
+        bad = xmap_rw(x, 0, s, n, p + (size_t)s * 512);
+        dev_blk_hold(0);
+      }
+      u32 nx = x->n;
+      xfree(x->e); xfree(x);
+      if (bad) { xfree(p); return -3; }
+      /* what was read, to set beside crc32 of the file in VM 0; not a tar
+       * (no ustar header first) is refused, and vm asks again (a guest
+       * once started with an archive it could not read, 2026-12-06) */
+      int tar = len > 262 && !memcmp(p + 257, "ustar", 5);
+      u32 crc = 0xffffffffu;
+      for (u32 k = 0; k < len; k++) { crc ^= p[k]; for (int j = 0; j < 8; j++) crc = crc & 1 ? 0xEDB88320u ^ (crc >> 1) : crc >> 1; }
+      crc ^= 0xffffffffu;
+      static const char hx[] = "0123456789abcdef";
+      char cs[9];
+      for (int j = 0; j < 8; j++) cs[j] = hx[(crc >> (28 - 4 * j)) & 15];
+      cs[8] = 0;
+      hv_out("c4pc: hv: vm"); outn(a[0]); hv_out("'s boot archive read from the disk: "); outn(len); hv_out(" bytes in ");
+      outn(nx); hv_out(" extents, crc32 "); hv_out(cs); hv_out(tar ? ", a tar\n" : ", NOT a tar: refused\n");
+      if (!tar) { xfree(p); return -4; }
+      vms[a[0]].tar = p; vms[a[0]].tar_len = len;
       return 0;
     }
     case C_DISK: case C_CDROM: case C_SWAP: {

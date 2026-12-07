@@ -1395,6 +1395,8 @@ type('alpha beta\ngamma beta\n');
 
 // ---- System Monitor ------------------------------------------------------------------------
 clickText(/^Terminal - task/);
+// a socket for the Network tab to list: nc listening on 7777, in the background
+type('nc -l 7777 &\n');
 type('spin 5000\n');
 until(() => has(/spin: tick 1\//), 1500);
 key('ESC', 3, 27);                                             // Ctrl+Shift+Esc
@@ -1418,6 +1420,24 @@ check(until(() => has('Memory Usage History') && has('In use (MB)') && has('Free
 // and swap: how much is on it, how fast pages go, and the tasks held
 check(until(() => has('Swap') && has('On swap (MB)') && has('Pages in /s') && has('Pages out /s') && has('Tasks held') && has('Largest free (MB)')),
       'it shows swap, and the largest free run', frame.filter(t => t.y > 150).map(t => t.s.trim()).join(' | '));
+// Network: the card (the page without ?net fits none: loopback alone), its
+// counts and a minute of bytes a second, and the sockets as netstat lists them
+{
+  const netText = () => frame.filter(t => t.y > 60).map(t => t.s.trim()).join(' | ');
+  const figureOf = label => { const l = frame.find(t => t.s.trim() === label); const v = l && frame.find(t => t.y === l.y && t.x > l.x && /^[\d,]+$/.test(t.s.trim())); return v ? +v.s.trim().replace(/,/g, '') : -1; };
+  clickText('Network');
+  check(until(() => has('Network Usage History') && has('Received bytes') && has('Sent packets') && has('Loopback packets') && has('scale 1 KB/s')),
+        'the Network tab shows the card\'s counts and their history', netText());
+  check(has('No network card') && has('Loopback (127.0.0.1) only.'), 'a machine with no card says it has loopback alone', netText());
+  check(until(() => has('Local Address') && has('Foreign Address') && has('*:7777') && has('LISTEN')), 'it lists the sockets: nc listening on 7777', netText());
+  // nc talks to it over loopback: the listener prints what came and both end
+  clickText(/^Terminal - task/);
+  type('echo bye | nc 127.0.0.1 7777\n');
+  check(until(() => rows().some(r => r.s.trim() === 'bye'), 1500), 'nc reaches the listener over loopback', screen().slice(-300));
+  key('ESC', 3, 27);                                           // Ctrl+Shift+Esc: the System Monitor, forward
+  check(until(() => has('Loopback packets') && figureOf('Loopback packets') > 0 && !has('LISTEN')),
+        'the loopback packets count, and the listener is gone (its connection closing)', netText());
+}
 clickText('Programs');
 check(until(() => has('Status') && find('Running').length >= 3), 'the Applications tab lists the windows');
 

@@ -16,6 +16,10 @@
 #   - `vm forward tcp 8080 b:80` and b's httpd: curl on the host at
 #     QEMU's forward of a host port to 8080 gets b's / listed; `vm forward`
 #     lists it with the router's counts; `vm forward -d` takes it away
+#   - networks (docs/c4pc-network.md "Networks"): b onto lab, 10.3.0.0/24,
+#     reaches the host through NAT, and a forward to it is made; lab made
+#     host-only while b runs: the host no longer reached, its gateway
+#     still, no forward into it, and `vm network` says so
 #   - the e1000e (82574L) and e1000-82545em cards: the lease, ping and the
 #     file, VM 0 alone
 # Needs c4pc.elf, c4pc.iso, .c4pc/kernel/c4ix32.c4r and .c4pc/disk.tar
@@ -137,6 +141,16 @@ run $m "expect:c4ix-sh" "sleep:2" \
   "send:vm forward\\n" "expect:forward tcp 8080" "sleep:1" \
   "send:vm forward -d tcp 8080\\n" "expect:no longer forwarded" "sleep:8" \
   "send:vm forward tcp 45000 b:80\\n" "expect:no --" "sleep:1" \
+  "send:vm network add lab 10.3.0.0/24\\n" "expect:vm: network lab:" \
+  "send:vm net b lab\\n" "expect:vm: b on network lab" "sleep:2" \
+  "send:vm send b ping -c 2 10.0.2.2\\n" "expect:vm1 b: rtt min" \
+  "send:vm forward tcp 8081 b:80\\n" "expect:forwarded to b" "send:vm forward\\n" "expect:forward tcp 8081" "sleep:1" \
+  "send:vm network set lab hostonly\\n" "expect:host-only" "sleep:2" \
+  "send:vm send b ifconfig\\n" "expect:vm1 b: sockets open" \
+  "send:vm send b ping -c 2 -W 500 10.0.2.2\\n" "expect:vm1 b: 2 packets transmitted, 0 received" \
+  "send:vm send b ping -c 1 10.3.0.254\\n" "expect:vm1 b: 1 packets transmitted" \
+  "send:vm forward tcp 8082 b:80\\n" "expect:no --" \
+  "send:vm network\\n" "expect:MACHINES" "sleep:1" \
   "send:shutdown\\n" "sleep:30"
 kill $cp 2> /dev/null; wait $cp 2> /dev/null
 lease $m "e1000 8086:100e"
@@ -182,6 +196,13 @@ own "vm forward: the router's counts" "nat flows "
 grep -aE "^(nic|nat) " $L | tail -2 | sed 's/^/        /'
 grep -qaF '<li><a href="bin/">' $W/curl2.out && bad "the forward taken away, but curl still reached b" || ok "the forward taken away: curl gets nothing ($(tail -1 $W/curl2.out))"
 own "a port the router uses is not forwarded" "vm: forward tcp 45000: no --"
+has "networks: b on lab reaches the host through NAT" "vm1 b: 2 packets transmitted, 2 received, 0% packet loss"
+own "networks: a forward to b on lab" "forward tcp 8081 10.3.0.2:80"
+has "networks: lab host-only, the host is not reached" "vm1 b: 2 packets transmitted, 0 received, 100% packet loss"
+has "networks: host-only, its gateway still answers" "vm1 b: 1 packets transmitted, 1 received"
+has "networks: b's ifconfig says host-only" "vm1 b: net0: flags=UP,BROADCAST,RUNNING  mtu 1500  (c4net, host-only"
+own "networks: no forward into a host-only network" "vm: forward tcp 8082: no --"
+own "networks: lab listed host-only" "lab       nat      10.3.0.0/24       10.3.0.254       host-only  b"
 grep -aqE "panic|c4ix: task [0-9]+ .*(fault|killing)" $L && { bad "$m: a panic or a fault:"; grep -aE "panic|fault|killing" $L | head -5; }
 for m in "$@"; do
   case $m in e1000e) card="e1000e 8086:10d3";; e1000-82545em) card="e1000 8086:100f";; *) card="e1000 8086:";; esac

@@ -14,6 +14,7 @@
 #               ~/opt/pctools/bin/qemu-system-i386)
 #   NO_QEMU=1   only libjs and c4pc-host
 #   NO_MMU=1    only the session without an MMU
+#   QEMU_TCG=1  c4pc.elf's sessions on QEMU's own emulator (TCG), not KVM
 set -u
 IMAGES=${IMAGES:-src/c4bb/images}
 W=.c4pc
@@ -29,6 +30,12 @@ cp $IMAGES/c4ix32.c4r $W/c4ix32.c4r
 [ $W/test-disk.tar -nt $IMAGES/disk/c4ix.vfs.txt ] && [ "$(cat $W/test-disk.from 2>/dev/null)" = "$IMAGES" ] ||
   { tar --format=ustar -C $IMAGES/disk -cf $W/test-disk.tar . && echo "$IMAGES" > $W/test-disk.from; }
 Q=${QEMU:-$(command -v qemu-system-i386 || echo ~/opt/pctools/bin/qemu-system-i386)}
+# The sessions' c4pc.elf runs under KVM where /dev/kvm can be had, on the
+# PC's own processor as VirtualBox and VMware run it; its output and its
+# cycles (c4pc's engine counts them, not the PC) must still be libjs's.
+# On QEMU's emulator the three sessions took 5.5 of test-c4pc's 16 minutes
+# (2026-12-07); QEMU_TCG=1 runs them there, as before
+KVM=""; [ -z "${QEMU_TCG:-}" ] && [ -r /dev/kvm ] && [ -w /dev/kvm ] && KVM="-accel kvm -cpu host"
 
 # session TAG FLAG [accel]: the session on libjs, c4pc-host and QEMU, FLAG
 # --mmu or --no-mmu; with accel, C4IX's own accelerators on both (accel.c)
@@ -61,7 +68,7 @@ session () {
     return
   fi
   rm -f $W/serial$t.txt
-  timeout 1800 "$Q" -machine vmport=off -m 512 -display none -no-reboot -serial file:$W/serial$t.txt \
+  timeout 1800 "$Q" $KVM -machine vmport=off -m 512 -display none -no-reboot -serial file:$W/serial$t.txt \
     -device isa-debug-exit,iobase=0xf4,iosize=4 -kernel c4pc.elf \
     -append "--no-cdrom -s $f $ca -m 64 -c $CYC" -initrd "$W/c4ix32.c4r,$W/test-disk.tar drive,$W/in.txt stdin"
   st=$?
@@ -136,7 +143,9 @@ fi
 # --tar it gives the plain archive's session, byte for byte and in its
 # cycles.
 echo "  ---   a packed boot disk"
-python3 src/c4pc/pc/packdisk.py $W/test-disk.tar $W/test-diskz.tar > /dev/null
+# (packed again only when the plain one or packdisk.py is newer: 40 s)
+[ $W/test-diskz.tar -nt $W/test-disk.tar ] && [ $W/test-diskz.tar -nt src/c4pc/pc/packdisk.py ] ||
+  python3 src/c4pc/pc/packdisk.py $W/test-disk.tar $W/test-diskz.tar > /dev/null
 for t in test-disk test-diskz; do
   timeout 600 ./c4pc-host -s --mmu -m 64 -c $CYC --tar $W/$t.tar $W/c4ix32.c4r < $W/in.txt > $W/$t.out 2> $W/$t.err
 done

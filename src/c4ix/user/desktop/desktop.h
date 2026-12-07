@@ -31,7 +31,7 @@ enum { TASK_H = 30, SIGINT = 2, SIGTERM = 15 };
 
 // window kinds (the kit's icons have the same numbers)
 enum { K_TERM = 1, K_ABOUT = 2, K_FILES = 3, K_TASKS = 4, K_NOTE = 5, K_CALC = 6,
-       K_MSG = 7, K_INPUT = 8, K_EDIT = 9, K_SETTINGS = 10, K_CLOCK = 11, K_VMS = 13, N_KINDS = 14 };
+       K_MSG = 7, K_INPUT = 8, K_EDIT = 9, K_SETTINGS = 10, K_CLOCK = 11, K_VMS = 13, K_NETS = 14, N_KINDS = 15 };
 // __c4_info's bit for c4pc's hypervisor (Machines; docs/c4pc-hypervisor.md)
 enum { C4I_HV_BIT = 0x400000 };       // the hypervisor's control C4IX (a guest's is 0x800000: c4pc's C4I_HVG)
 
@@ -103,6 +103,14 @@ void machines_key(struct win *w, int code, int ch, int mods);
 void machines_tick(struct win *w);
 void machines_answer(struct win *w, int action, int yes);
 void machines_command(struct win *w, int menu, int item);   // View: Proxmox's look or VMware's
+
+// ---- netmgr.c: Networks, the hypervisor's networks (c4pc --hv) ----
+int  netmgr_open();
+void netmgr_draw(struct win *w, int ox, int oy, int cw, int ch, int focused);
+void netmgr_mouse(struct win *w, int ev, int x, int y, int cw, int ch);
+void netmgr_key(struct win *w, int code, int ch, int mods);
+void netmgr_tick(struct win *w);
+void netmgr_answer(struct win *w, int action, int yes);
 
 int  note_open(char *path);       // the kit's Notepad, as the Text Editor
 

@@ -5,7 +5,7 @@
 //                                c4dos, c4dos-ladder, wolf3d, wolf3d6, wolf3d-c4ix, doom, doom-full,
 //                                doom1-full, doom2-full, tnt-full, plutonia-full, tyrian, tyrian-full, rott,
 //                                rottreg, quake, quake-full, duke3d, duke3d-full, sw, sw-full, gui-demo, fb-demo,
-//                                snd-demo, raycast -- SYSTEMS below
+//                                snd-demo, raycast, linux-openrisc1000 -- SYSTEMS below
 //   ?image=URL&disk=URL          any other image and disk instead
 //   ?args=A+B                    more arguments for the system's program, after its
 //                                own: ?system=wolf3d&args=--secrets+--nodeath
@@ -57,6 +57,10 @@ const IMAGES = '../../src/c4bb/images';
 // page's own disks: here, unless the site keeps them elsewhere (site.js)
 const DISKS = (SITE.images || IMAGES).replace(/\/+$/, '');
 const LJIMAGES = (SITE.ljimages || '../images').replace(/\/+$/, '');
+// the network's relay, by default: the site's (site.js), else c4's own,
+// relay.jaithe.dev (websockproxy on helios, behind Cloudflare); '/relay'
+// is the page's own server's (serve.mjs passes it to a websockproxy)
+const RELAY_DEFAULT = SITE.relay || 'wss://relay.jaithe.dev/';
 // `persist` names the system's store: drive 1 (B:), kept in this browser's
 // IndexedDB under that name and given back at the next boot (page.js).
 // Every system has its own -- C4DOS's saves are not the bare games', and
@@ -163,6 +167,10 @@ const SYSTEMS = {
                disk: `${DISKS}/games`, argv: ['sw.c4r', '-home'], mhz: 400, mem: 192, persist: 'sw' },
   'wolf3d-c4ix': { label: 'Wolfenstein 3D (C4IX, direct)', image: `${IMAGES}/c4ix32.c4r`, disk: `${DISKS}/disk`,
                    argv: ['c4ix32.c4r', '-e', 'persist -d 60 &', '-e', 'wolf3d --direct'], persist: 'c4ix', mhz: 400, mmu: true },
+  // Linux on OpenRISC 1000: jor1k's machine, not c4m's (../or1k.js), beside
+  // C4IX for comparison; its sysroot (kernel and files) is served beside
+  // the page: ../or1k/sysroot, or the site's (site.js `or1k`)
+  'linux-openrisc1000': { label: 'Linux on OpenRISC 1000 (jor1k)', or1k: true, mem: 64, argv: [] },
   'gui-demo': { label: 'GUI demo (bare machine)', image: `${IMAGES}/gui-demo.c4r`, disk: null, argv: ['gui-demo.c4r'] },
   // Computes every pixel itself, so it claims a faster clock than c4bb's 20 MHz.
   'fb-demo': { label: 'Framebuffer demo (bare machine)', image: `${IMAGES}/fb-demo.c4r`, disk: null, argv: ['fb-demo.c4r'], mhz: 100 },
@@ -187,6 +195,22 @@ for (const [k, s] of Object.entries(SYSTEMS))
 // ... nor is Tyrian, where its data was not there to put on the disk (the
 // site's): tyrian-full plays the person's own
 if (!GAMES.has('tyrian/data/tyrian1.lvl')) delete SYSTEMS.tyrian;
+// The C4PC hypervisor (docs/c4pc-hypervisor.md, "In the browser"): C4IX as
+// VM 0, the control, its desktop Machines and `vm`; its guests machines of
+// their own on threads of their own (hv.js, hvhub.js), their systems the
+// page's: C4IX, C4KE and C4DOS -- and Linux on OpenRISC 1000, jor1k's machine
+// (../or1k.js), its sysroot beside the page. It needs threads: a cross-origin isolated page
+const OR1K_SYSROOT = new URL(SITE.or1k || '../or1k/sysroot/', location.href).href;
+const HV_SYSTEMS = {
+  c4ix: { image: SYSTEMS.c4ix.image, disk: SYSTEMS.c4ix.disk },
+  'linux-openrisc1000': { arch: 'or1k', sysroot: OR1K_SYSROOT, image: OR1K_SYSROOT + 'or1k/vmlinux.bin.bz2', disk: OR1K_SYSROOT },
+  c4ke: { image: SYSTEMS.c4ke.image, disk: SYSTEMS.c4ke.disk },
+  ...(SYSTEMS.c4dos ? { c4dos: { image: SYSTEMS.c4dos.image, disk: SYSTEMS.c4dos.disk, mhz: SYSTEMS.c4dos.mhz } } : {}),
+};
+SYSTEMS.hv = {
+  label: 'C4PC hypervisor', image: SYSTEMS.c4ix.image, disk: SYSTEMS.c4ix.disk,
+  argv: ['c4ix32.c4r', '--desktop', '--no-top'], persist: 'c4pc-hv', mmu: true, mem: 256, hv: true,
+};
 
 const $ = id => document.getElementById(id);
 const UPLOADS = 'uploads';   // the IndexedDB medium the Uploads are kept in (page.js)
@@ -211,6 +235,32 @@ const sys = params.get('image')
 // 2026-12-03; ?mmu=0 leaves it out, and a site may (site.js `mmu: false`).
 // Until then it was off for its cost (docs/c4ix-mmu.md 12).
 const mmuDefault = !!sys.mmu && SITE.mmu !== false;
+
+// The network card (net.js), ?net:
+//   (none)  on C4IX's systems, a card on the relay (?relay, else the
+//           site's, else relay.jaithe.dev): jor1k's network, the internet
+//           through the relay's NAT, an address leased by DHCP; other
+//           systems none
+//   relay   ... on any system
+//   0       no card: loopback alone
+//   N       a card on a hub that is the tabs of this page (a
+//           BroadcastChannel): this tab machine N, 10.4.0.N+1
+// The relay's URL may be relative, or http(s): it is made ws(s) here.
+function relayUrl() {
+  const u = new URL(params.get('relay') || RELAY_DEFAULT, location.href);
+  if (u.protocol === 'http:') u.protocol = 'ws:';
+  else if (u.protocol === 'https:') u.protocol = 'wss:';
+  return u.href;
+}
+function netOpt() {
+  const n = params.get('net') || '';
+  if (n === '0' || n === 'off') return null;
+  if (n === 'relay' || (n === '' && (/c4ix\d*\.c4r$/.test(sys.image || '') || sys.or1k))) {
+    try { return { relay: relayUrl() }; } catch { return null; }
+  }
+  if (!n) return null;
+  return { channel: 'c4net', id: Math.max(1, Math.min(253, Number(n) || 1)) };
+}
 
 const status = $('status');
 const kbd = $('kbd');
@@ -263,10 +313,36 @@ const opts = {
   persistReset: params.get('persist') === 'reset',
   uploads: params.get('uploads') === '0' ? null : UPLOADS,
   uploadsHome: !!sys.uploadsHome,
-  // a network card (net.js) on a hub that is the tabs of this page (a
-  // BroadcastChannel): ?net=N makes this tab machine N, 10.4.0.N+1
-  net: params.get('net') ? { channel: 'c4net', id: Math.max(1, Math.min(253, Number(params.get('net')) || 1)) } : null,
+  // the network card (net.js): netOpt below
+  net: netOpt(),
 };
+// the hypervisor's control, VM 0: two CPUs of its own on threads (as c4pc
+// gives VM 0 two of four or more processors), the rest the guests'
+const PROCESSORS = Math.max(4, navigator.hardwareConcurrency || 4);
+if (sys.hv) {
+  if (!params.get('cpus')) opts.cpus = 2;
+  if (!params.has('parallel')) opts.parallel = true;
+  // the machines' switch (hvnet.js): a channel of this page's alone; VM 0
+  // on it as 10.4.0.1, the router 10.4.0.254 its way out, through the relay
+  // (?relay=URL, the site's, else this server's /relay)
+  const { newChannel, ROUTE } = await import('../hvnet.js');
+  const channel = newChannel();
+  // (the relay as the page's own card would have it: relayUrl; ?relay=0 or ?net=0 none)
+  let relay = '';
+  try { if (params.get('relay') !== '0' && params.get('net') !== '0') relay = relayUrl(); } catch { relay = ''; }
+  opts.net = { channel, id: 0, hv: true, name: 'control', route: ROUTE };
+  opts.hv = {
+    control: true, systems: HV_SYSTEMS, net: { channel, relay },
+    memMb: Number(params.get('hvmem')) || 3072,
+    hostInfo: [
+      `processor ${(navigator.userAgentData?.brands || []).filter(x => !/Not/.test(x.brand)).map(x => `${x.brand} ${x.version}`).pop() || navigator.userAgent.split(' ').pop()} on ${navigator.userAgentData?.platform || navigator.platform || 'this computer'}`,
+      `processors ${PROCESSORS} (VM 0 on ${opts.cpus || 1}, a thread each guest's CPU)`,
+      'host browser (libjs, the page\'s C4PC hypervisor)', 'images host',
+      `memory ${Number(params.get('hvmem')) || 3072} MB`,
+      globalThis.crossOriginIsolated ? 'threads yes' : 'threads no (the page is not cross-origin isolated)',
+    ],
+  };
+}
 // Configuration: the URL's parameters (above) as a form. OK writes the ones
 // that differ from their defaults into the URL, keeps any it does not know,
 // and so boots the machine again with them. A text box takes any value and
@@ -281,8 +357,11 @@ const CONFIG = [
     help: 'empty or 1 is one; more are simulated, taking turns' },
   { key: 'parallel', label: 'A thread each', kind: 'flag', tab: 'machine',
     help: 'several processors at once, each on a worker (needs the page cross-origin isolated)' },
-  { key: 'net', label: 'Network', kind: 'text', tab: 'machine', options: ['', '1', '2', '3'],
-    help: "empty: no network card; N: one, this tab machine N (10.4.0.N+1) on a network of this page's tabs -- ping vm2 from the tab that is 1" },
+  { key: 'net', label: 'Network', kind: 'text', tab: 'machine', options: ['', '0', 'relay', '1', '2', '3'],
+    help: "empty: C4IX's systems on the relay below, the internet (relay: any system); 0: no network card, loopback alone; " +
+      "N: this tab machine N (10.4.0.N+1) on a network of this page's tabs -- ping vm2 from the tab that is 1" },
+  { key: 'relay', label: 'Relay', kind: 'text', tab: 'machine', options: [RELAY_DEFAULT, '/relay', 'wss://relay.widgetry.org/'],
+    help: `a jor1k relay (websockproxy): a WebSocket whose messages are Ethernet frames, an address by DHCP, NAT to the internet; empty is ${RELAY_DEFAULT}; /relay is this page's own server's (serve.mjs)` },
   { key: 'mmu', label: 'MMU', kind: 'select', tab: 'machine', def: mmuDefault ? '1' : '0',
     options: [['0', 'off'], ['1', 'on: C4IX gives each program its own memory']],
     help: 'paged memory with protection: a program that writes where it should not is stopped, and nothing else is hurt (C4IX only)' },
@@ -455,7 +534,9 @@ $('config-form').addEventListener('submit', e => {
   if (q !== location.search.replace(/^\?/, '')) location.search = q;
 });
 
-const vm = new C4M(opts);
+// Linux on OpenRISC 1000 is jor1k's machine (or1k.js), with C4M's events and calls
+if (sys.or1k) opts.sysroot = OR1K_SYSROOT;
+const vm = sys.or1k ? new (await import('../or1k.js')).Or1kMachine(opts) : new C4M(opts);
 window.c4m = vm;
 
 vm.on('loading', ({ n, of }) => { status.textContent = `loading disk ${n}/${of}`; });
@@ -470,9 +551,10 @@ vm.on('status', s => {
     const q = p.toString();
     history.replaceState(history.state, '', location.pathname + (q ? '?' + q : '') + location.hash);
   }
-  const parts = [s.state, fmtSpeed(s), `cpu ${Math.round((s.busy || 0) * 100)}%`,
-                 `t ${((s.simMs || 0) / 1000).toFixed(1)}s`];
+  const parts = s.or1k ? [s.state, `${fmtRate(s.ips || 0)} inst/s`, `${s.mb || '-'} MB`, `t ${((s.simMs || 0) / 1000).toFixed(1)}s`]
+    : [s.state, fmtSpeed(s), `cpu ${Math.round((s.busy || 0) * 100)}%`, `t ${((s.simMs || 0) / 1000).toFixed(1)}s`];
   status.textContent = parts.join(' · ');
+  if (s.or1k) info.textContent = vm.fbUsed ? '640×400 framebuffer' : 'framebuffer: nothing drawn yet';
   if (s.gui && s.gui.attached)
     info.textContent = `${s.gui.w}×${s.gui.h} ×${canvas.dataset.scale || '1'} · ${s.gui.presents + s.gui.flips} frames${s.gui.shared ? ' · shared' : ''}`;
 });
@@ -559,6 +641,40 @@ vm.on('resize', () => requestAnimationFrame(fitDisplay));
 new MutationObserver(() => requestAnimationFrame(fitDisplay))
   .observe(canvas, { attributes: true, attributeFilter: ['width', 'height'] });
 fitDisplay();
+
+// the hypervisor's guests (hvhub.js): their screens beside VM 0's, scaled as its is
+if (sys.hv) {
+  const { HvHub, openPcDisk, erasePcDisk } = await import('../hvhub.js');
+  // its machines share memory with it (SharedArrayBuffer): a cross-origin isolated page alone
+  if (!globalThis.crossOriginIsolated) {
+    status.textContent = 'The C4PC hypervisor needs a cross-origin isolated page (serve.mjs --isolate, or coi.js): it is not here';
+    throw new Error('the hypervisor: the page is not cross-origin isolated');
+  }
+  // the PC disk: VM 0's hd0, /vm on it (vm pcdisk: made and mounted, then
+  // the machines that start at boot started), in this browser's storage;
+  // ?pcdisk=erase starts it afresh, ?pcdisk=MB another size the first time
+  let pc = null;
+  try {
+    if (params.get('pcdisk') === 'erase') {
+      await erasePcDisk(null);
+      const p = new URLSearchParams(location.search); p.delete('pcdisk');
+      history.replaceState(history.state, '', location.pathname + (p.toString() ? '?' + p : '') + location.hash);
+    }
+    pc = await openPcDisk(Number(params.get('pcdisk')) || 2048);
+    window.c4pcdisk = { kind: pc.kind, usage: pc.usage, sectors: pc.sectors };
+    console.log(`the PC disk: ${pc.kind}, ${(pc.usage.bytes / 1048576).toFixed(1)} MB kept`);
+    if (pc.kind !== 'opfs') status.textContent = `The PC disk is in ${pc.kind}: nothing on it is kept after this visit`;
+    opts.hv.pcdisk = { sab: pc.sab, sectors: pc.sectors };
+    opts.argv = opts.argv.concat(['-e', 'vm pcdisk']);
+  } catch (e) { console.error('the PC disk:', e); }
+  window.c4hv = new HvHub(vm, {
+    pcdisk: pc,
+    canvas, terminal: term, stage: wrap, termStage: $('term-pane'),
+    systems: HV_SYSTEMS, parallel: !!globalThis.crossOriginIsolated,
+    onShow: (id, name) => { info.textContent = id ? `vm${id} ${name} on the screen · Ctrl+Alt+Home: back to VM 0` : ''; },
+    onNotice: text => { status.textContent = text; },
+  });
+}
 
 try {
   await vm.start(opts);
@@ -789,7 +905,17 @@ async function svShow() {
   $('saved-all').disabled = !files.length;
 }
 if (vm.persistName) $('savedbtn').style.display = '';
-$('savedbtn').addEventListener('click', async () => { await svShow(); svDialog.showModal(); });
+// Linux on OpenRISC keeps its files in memory, gone at Reset: as on
+// jor1k's page, /home/user downloads as a tar instead
+if (sys.or1k) {
+  const b = $('savedbtn');
+  b.style.display = ''; b.textContent = 'Download home';
+  b.title = 'download /home/user as a tar: this machine keeps its files in memory, and Reset or a reload loses them';
+}
+$('savedbtn').addEventListener('click', async () => {
+  if (sys.or1k) { vm.downloadHome(); return; }
+  await svShow(); svDialog.showModal();
+});
 $('saved-refresh').addEventListener('click', svShow);
 $('saved-all').addEventListener('click', async () => {
   const t = folderTar(await svFiles(), '', vm.persistName);

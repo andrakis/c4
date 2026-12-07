@@ -58,7 +58,7 @@ a port (INFO's bit `C4I_NET`, 0x1000000):
 
 | reg | | |
 |---|---|---|
-| 0x580 STATUS | r | 1 a port (link), 2 frames waiting, 4 the MAC, address or route changed (vm net: "Bridged" below) |
+| 0x580 STATUS | r | 1 a port (the link: none while unplugged, vm net NAME none), 2 frames waiting, 4 the MAC, address or route changed (vm net: "Bridged" and "Networks" below) |
 | 0x584 MAC0 | r | the MAC's first four bytes (low byte first) |
 | 0x588 MAC1 | r | its last two |
 | 0x58c IP | r | the port's address: 10.4.0.N+1 for VM N inside, the LAN's when bridged; 0 none yet |
@@ -161,6 +161,11 @@ over a UDP socket to another cli.js or c4pc-host -- the same frames, so a
 browser machine and a c4pc guest could share one switch. The kernel is the
 same kernel: it looks for `C4I_NET` and stays quiet without it. That is
 milestone N2.
+
+Since 2026-12-07 the page's C4IX also has the internet, jor1k's way: the
+card on a relay, a WebSocket whose messages are frames, with libjs leasing
+the address by DHCP and handing it down through the window, as c4pc does
+for a bridged machine. See "libjs on a relay" below.
 
 ## Milestones
 
@@ -349,6 +354,15 @@ Machines' **Network** tab (Load) shows each machine's card: its address,
 frames in and out, drops, and bytes a second each way over the last minute
 (INFO's `net` and `netip`, from hv.c); Overview's net box the switch's
 traffic, all of it.
+
+Inside any C4IX -- a guest, the control, the bare PC, the page -- the
+desktop's System Monitor has a **Network** tab of its own machine's card
+(`taskmgr.c`, 2026-12): where it is (bridged, behind the router, or the
+switch alone, as `ifconfig` decides), its address, mask, gateway, DNS and
+MAC, its counts, a minute of bytes a second each way, and the sockets as
+`netstat` lists them. It reads NETCTL 0 and 3 each second, so a bridged
+machine's new lease shows at the next; with no card (the page without
+`?net`) it says loopback is all there is.
 
 `make test-c4pc-hostnet` (`src/c4pc/test-c4pc-hostnet.sh`, no QEMU): two
 c4pc-hosts, then cli.js and a c4pc-host, a ping each way's replies, b's
@@ -872,6 +886,242 @@ neither). Proved first under QEMU; VirtualBox on Windows needs the host's
 NIC driver to keep tags (Intel's MonitorModeEnabled, Realtek's "Priority
 & VLAN"), a bare-metal PC on a trunk port does not.
 
+## Networks: a manager for them (2026-12-06)
+
+The user asked for VirtualBox's way: each machine on a network of its
+choosing -- none, NAT, bridged -- and networks that can be made and
+changed, with a window that shows them and their traffic. Asked and
+settled with them:
+- a NAT network may be host-only: its router keeps its gateway address
+  (ARP and ping) and lets nothing past it -- no NAT, no DNS, no `vm
+  forward` into it -- and the way out is a switch that may be thrown while
+  its machines run;
+- a machine has one card, on one network or on none;
+- Networks is an app of its own beside Machines, and Machines' Hardware
+  has a Network choice;
+- its graphs are received and sent, each machine's bytes a second stacked
+  in its own colour.
+
+**A network** is a segment of the switch with a name. There are eight at
+most:
+
+| | | |
+|---|---|---|
+| 0 `nat` | NAT, built in | 10.4.0.0/24, the router 10.4.0.254, its way out on: what every machine has had. Its subnet and way out may be changed, not its name |
+| 1 `lan` | bridged, built in | the PC's LAN ("Bridged", above) |
+| 2-7 | NAT, `vm network add` | a subnet of its own (/16 to /28), the router at its last address, its way out on or off |
+
+A machine of a NAT network is at its base + its id + 1 (VM 0 at .1, as on
+nat), with MAC 52:54:00:c4:00:ID whatever the network; the router there
+is 52:54:00:c4:SEG:fe. Subnets may not overlap, and the networks do not
+reach each other: the router drops a datagram for another one ("other").
+A machine on `lan` still reaches the PC's outside address, and through it
+`vm forward`s, as before.
+
+**None** is a card with no link: STATUS's 1 clear, no address. C4IX's
+kernel keeps looking at a card that has no link at its start, so a
+machine started unplugged comes up when `vm net` gives it a network.
+`ifconfig` says `no link`.
+
+```
+vm network                                     the networks, their subnets, gateways, way out, machines
+vm network add lab 10.3.0.0/24                 a NAT network with its way out
+vm network add iso 10.5.0.0/24 hostonly        one without
+vm network set iso outside                     (or a new subnet: its machines' addresses change at once)
+vm network del lab                             once no machine is on it
+vm net b lab                                   b onto lab: at once if it runs, and in its vm.cfg
+vm net b none                                  unplugged
+vm net b lan [A.B.C.D/N[,GW[,DNS]]]            bridged (vm net b bridge ... is the same)
+```
+
+```
+NETWORK   KIND     SUBNET            GATEWAY          WAY OUT    MACHINES
+nat       nat      10.4.0.0/24       10.4.0.254       outside    control c
+lan       bridged  the PC's LAN      its own          the card   -
+lab       nat      10.3.0.0/24       10.3.0.254       outside    a
+iso       nat      10.5.0.0/24       10.5.0.254       host-only  b
+```
+
+**Kept.** c4pc keeps the networks until it restarts; the control's
+`/vm/networks.cfg` keeps them for good, a line each (`lab nat 10.3.0.0/24
+outside`), written by every `vm network` change. `vmd` (the boot's
+autostart) and `vm up` give c4pc those it has not got before the machines
+that are on them start. A vm.cfg's `net` line names its network (`net
+lab`, `net none`, `net lan 192.168.1.40/24,192.168.1.1`); a network that is
+gone leaves its machine unplugged at its next `vm up`, and says so.
+
+**The router** (`nat.c`) is the gateway of every NAT network (`rn[SEG]`):
+ARP and ping at its address; DNS relay, NAT out and NAT in (flows and
+forwards) only where the way out is on. Its route for a machine
+(`C_ROUTE`) gives the gateway, and the DNS server only with the way out,
+so C4IX's kernel says `host-only: no way out` and `ifconfig` the same. A
+network's flows go when its addresses or its way out do, its forwards when
+its addresses do. It counts each network's frames out and in, those
+dropped as host-only and those for another network.
+
+**The hypervisor's commands** (docs/c4pc-hypervisor.md): NETMODE (24)
+takes a network's index; NETDEF (26), NETDEL (27) and NETINFO (28), a line
+for every network and port:
+
+```
+network 2 lab nat 10.3.0.0/24 gw 10.3.0.254 outside frames 812 bytes 90311 rout 0 rin 0 hostonly 0 other 2
+network 1 lan bridge card yes frames 0 bytes 0
+port 1 a net 2 ip 10.3.0.2 up rx 410 tx 402 rxbytes 45120 txbytes 45191 drops 0
+port 2 b net none ip 0.0.0.0 up rx ...
+```
+
+The counts are 32 bits and wrap (the 32-bit c4pc.elf has no 64-bit
+division); a difference a second survives a wrap. INFO's `netmode` adds the
+network's name when it is not `nat` (`netmode nat 10.3.0.3 net lab`;
+`netmode nat 10.4.0.3` as before), or says `none`.
+
+**Networks** (`src/c4ix/user/desktop/netmgr.c`, Go > Networks on the
+hypervisor's control): the networks on the left, and "(unplugged)" when a
+machine is on none; on the right the one chosen -- its subnet and way out
+(Apply), the router's counts, its machines each in its colour with its
+address, bytes a second each way and Move to... (another network, at once
+and in its vm.cfg), then the minute's received and sent graphs, each
+machine's bytes a second stacked in its colour, and a legend. New network
+and Delete above. What it changes it does through `vm network` and `vm
+net`, run in the background; a refusal is shown as vm said it. Machines'
+Hardware has Network (written to vm.cfg for the next start), and its Load
+> Network says which network a card is on.
+
+**Tested** (`make test-c4pc-net`): lab and the host-only iso made and an
+overlapping one refused; a moved onto lab while it runs (10.3.0.2; lab's
+gateway answers; b on nat does not), b too (a reaches it by name), then b
+onto iso (host-only, its gateway answers); the list; lab not deleted while
+used; a unplugged (no link, ping has no route) and back inside; lab
+deleted; iso given its way out; `/vm/networks.cfg`.
+
+**In the browser** (2026-12-07): libjs's hypervisor (`?system=hv`,
+docs/c4pc-hypervisor.md "In the browser") has the same networks:
+`libjs/hvnet.js` keeps net.c's tables and answers NETDEF, NETDEL,
+NETINFO and NETMODE alike, a BroadcastChannel a network; `libjs/nat.js`
+is nat.c's router with its `rn[]`. A running C4IX guest moved with `vm
+net` hears it on the switch's control channel and moves at once; there
+is no LAN but the relay (`lan` is bridged onto it). Tested by
+`libjs/tests/test-nat.mjs` (the router on lab and a host-only iso, the
+commands, a card moved, NETINFO's lines), `test-hv.mjs` (as
+test-c4pc-net, under node) and `web-hv.mjs` (a guest onto lab on the
+page).
+
+## Copying files: FTP (2026-12-06)
+
+Busybox's ftpd (docs/busybox-port.md 10) serves a machine's files. Once,
+in a Terminal of the machine, set root's password:
+
+    /usr/busybox/bin/passwd
+
+then start the server, here for /home, uploads allowed (`-w`):
+
+    /usr/busybox/mmu/bin/tcpsvd -vE 0 21 /usr/busybox/mmu/bin/ftpd -w /home &
+
+(`/usr/busybox/bin/...`, the NOMMU build, on a machine without the MMU.)
+Any FTP client then logs in as root with that password: Windows
+Explorer's `ftp://ADDRESS/`, FileZilla, WinSCP, `curl -T FILE
+ftp://root:PASSWORD@ADDRESS/`, or another machine's `ftpput` and `ftpget`.
+
+- **Bridged machines** (`vm net NAME bridge`) are the ones to serve from:
+  the clients' passive data connections go to ports ftpd picks, which a
+  NAT machine's `vm forward` does not open.
+- The folder is the login's `/` (chroot): nothing above it can be read
+  or written.
+- `ftpd -a root` takes anonymous logins, as root: only on a network you
+  trust.
+- A login hashes the password: SHA-256's about 3 s at VirtualBox's pace.
+
+## libjs on a relay: jor1k's network (2026-12-07)
+
+The page's C4IX reaches the internet the way jor1k's Linux did: through a
+**relay**, a WebSocket whose messages are Ethernet frames
+([websockproxy](https://github.com/benjamincburns/websockproxy), the one
+jor1k and jorconsole used). The relay is a switch with a TAP device behind
+it:
+- **Addresses:** dnsmasq leases 10.5.0.0/16, with gateway and DNS 10.5.0.1, for 15 minutes.
+- **NAT:** iptables NATs what goes out.
+- **Firewall:** it drops guests' traffic to private ranges (no LAN), and nothing unsolicited comes in.
+- **Rate:** each client gets about 40 KB/s each way.
+- **MACs:** it learns each client's MAC and refuses one that another client already has.
+
+```
+ C4IX (net.c) -- NET window -- net.js NetCard ==WebSocket== relay -- TAP -- NAT -- internet
+                                 Dhcp: the lease      (a frame a message)   10.5.0.1
+```
+
+**The card** (`libjs/net.js`). It is the same card, with the rest of
+c4pc's window added: STATUS's 4 (the address or route changed), command 4
+(the route: gateway, DNS, prefix bits, MTU) and command 5 (the change
+seen). C4IX's `net_conf` already reads these for c4pc's bridged machines,
+so the kernel is unchanged.
+
+A relay's card (`relayCard`):
+- **MAC:** a random MAC of its own, `02:c4:` and 4 random bytes, for each tab and each boot.
+- **Address:** none until the lease comes. C4IX logs `net0: c4net, MAC 02:c4:..., waiting for an address`, and loopback works meanwhile.
+
+**The lease** (`Dhcp`, in net.js). libjs runs DHCP's client for the card,
+as c4pc runs it for a bridged machine. C4IX has no DHCP client and needs
+none.
+- **Asking:** DISCOVER, OFFER, REQUEST, ACK, renewing at T1 and rebinding at T2. A NAK or the lease's end starts again.
+- **Matching:** the relay floods every client's DHCP, so only replies with the card's xid and MAC are taken.
+- **The kernel never sees DHCP:** UDP to port 68 never reaches it.
+- **Handing it down:** the ACK sets the card's address and route (option 1 as the prefix, 3 the gateway, the first of 6 the DNS server, 26 the MTU) and STATUS's 4. C4IX reads them again, says `net0: ... 10.5.x.y/16` and `net0: gateway 10.5.0.1, DNS 10.5.0.1`, and `ping`, `nslookup` and Busybox's `wget http://example.com/` work.
+
+**The socket** (`RelayPort`). It is jor1k's `ethernet.js`, reworked:
+- **Frames:** binary messages, one frame each, with no FCS.
+- **Keep-alive:** a text `ping:X` from an old relay is answered `pong:X`.
+- **Reconnects:** when it closes it opens again after 1 s, then 2, 4, up to 30 s. An address held is asked for again (INIT-REBOOT), so a dropped socket keeps its address.
+- **Where it runs:** in the page's worker beside the card. Node 22+ has the same WebSocket, so `cli.js` uses it too.
+
+**Settings.**
+
+| where | what |
+|---|---|
+| the page, no `?net` | C4IX's systems: a card on the relay (other systems: none) |
+| `?net=relay` | a card on the relay, any system |
+| `?net=0` | no card: loopback alone, as before |
+| `?net=N` | the tabs' hub, machine N (10.4.0.N+1), as before |
+| `?relay=URL` | the relay: ws://, wss://, or `/relay`, the page's own server's; Settings' Machine tab has both |
+| `site.js` `relay` | a site's own default relay, in place of `wss://relay.jaithe.dev/` (`pages.sh` writes `$C4_PAGES_RELAY` when it is set) |
+| `cli.js --net relay:URL` | the same card under Node; what the relay and the lease do goes to stderr |
+
+The default relay is c4's own, `wss://relay.jaithe.dev/`: the websockproxy
+below, behind nginx on helios and Cloudflare (orange cloud), which pass
+WebSockets. nginx lets through only c4's pages by their Origin
+(`andrakis.github.io`, `PORT.code.home.stargazer.onl`, localhost) and
+clients that send none (`cli.js`); its site is in the user's nginx
+repository (`helios/sites/relay.jaithe.dev.conf`). An https page may open
+only `wss://`: `relay.widgetry.org`, jor1k's public relay, answered
+`ws://` but its certificate expired on 2026-12-06.
+
+`?relay=/relay` uses the page's own server instead: `serve.mjs` passes a
+WebSocket asked for there, byte for byte, to a websockproxy at `--relay
+HOST:PORT` (else `$C4_RELAY`, else 127.0.0.1:8086), on the page's own
+origin, wherever it is served.
+
+**Running a relay.** websockproxy in docker on helios, localhost only, back
+after a reboot (docker.service is enabled):
+
+```
+docker run -d --restart unless-stopped --privileged -p 127.0.0.1:8086:80 \
+  --name c4relay benjamincburns/jor1k-relay:latest
+```
+
+`--privileged` lets it make its TAP device. Its iptables and dnsmasq stay
+in the container's own network namespace. `docker logs c4relay` shows the
+clients and their MACs.
+
+**Tests.**
+- **`libjs/tests/test-wsnet.mjs`**, in test-libjs's units, needs no internet. It has a relay of its own (WebSocket framing, a learning switch, a DHCP server and a gateway that answers ARP and ping) and checks:
+  - two cards lease two addresses, and the STATUS/ROUTE/ACK registers;
+  - a unicast reaches its card alone, and another client's DHCP is taken by neither;
+  - a dropped socket comes back with the same address;
+  - with `--c4ix`, C4IX under `cli.js --net relay:` takes the lease and pings 10.5.0.1.
+- **`libjs/tests/web-wsnet.mjs`** checks the page in a browser over CDP:
+  - the desktop leases an address, and pings the relay and 8.8.8.8;
+  - `nslookup example.com` answers, and Busybox's `wget` fetches `http://example.com/`;
+  - `?net=0` has no card and loopback still answers.
+
 ## Trying it (the ISO)
 
 *(the ISO's path, md5 and time are in the report; the steps:)*
@@ -940,3 +1190,11 @@ NIC driver to keep tags (Intel's MonitorModeEnabled, Realtek's "Priority
    on the LAN, and a browser on another PC of the LAN reaches b's httpd
    there directly. GRUB's "the control on the LAN (bridged)" entry puts
    the control there from the start; `vm net` lists them all.
+12. Networks ("Networks", above): Go > Networks. New network makes `lab`
+   (10.3.0.0/24, its way out on); a's Move to... on nat's page puts a on
+   it (a pings 10.3.0.254, and b at 10.4.0.3 no longer). Another, `iso`,
+   host-only: b on it reaches its gateway and nothing further, and its
+   page counts what it dropped. `ping -c 100 -i 10 a` in the control's
+   Terminal draws the graphs, each machine in its colour. In a Terminal,
+   `vm network` lists them; they are in `/vm/networks.cfg` for the next
+   boot when /vm is a disk.

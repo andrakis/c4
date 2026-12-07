@@ -39,6 +39,10 @@ are the plan.
 | 16 THUMB | a running guest's screen scaled to A2 x A3 (at most 640x480), a word a pixel at A1 | VM 0 |
 | 22 PLACE | running guest A0 onto the PC's processor A1 (0, or one of the pool's no guest of several CPUs has to itself), from its next slice; `vm place NAME K`. A0 0: the placement, A1 1 auto, 0 off (`vm place auto\|off`) | VM 0 |
 | 23 FORWARD | the router's (docs/c4pc-network.md, N4): the PC's outside port A1 to machine A2's port A3; A0 the protocol (6 TCP, 17 UDP), +256 to take A1's forward away; `vm forward tcp 8080 b:80`, `vm forward -d tcp 8080`. INFO for VM 0 adds the router's `nic`, `nat` and `forward` lines | VM 0 |
+| 24 NETMODE | machine A0's byte 0 onto network A0's byte 1 (0 nat, 1 lan, 2-7 vm network's, 255 none); on lan A1/A0's byte 2, gateway A2, DNS A3 (A1 0: by DHCP); `vm net` (docs/c4pc-network.md, "Bridged" and "Networks") | VM 0 |
+| 26 NETDEF | NAT network A0's byte 0 (255 a new one, or the one named) called the string at A2, A1/A0's byte 1, its way out on (A0's byte 2: 1) or host-only; its index, -1 bad, -2 full, -3 overlapping; `vm network add`, `set` | VM 0 |
+| 27 NETDEL | network A0 (2-7, with no machine on it); `vm network del` | VM 0 |
+| 28 NETINFO | a line for every network and every port (their counts) into A0, A1 bytes; `vm network`, Networks | VM 0 |
 
 - **Every processor**: under `--hv` c4pc starts all the PC's processors.
   VM 0's CPUs have the first (`--cpus N`; 2 of 4 or more when it does
@@ -182,6 +186,21 @@ are the plan.
   args ... (none: the text console), autostart yes|no, system NAME.
   `vmd` (vm under another name) starts every machine whose vm.cfg says
   autostart.
+- **Starting (2026-12-06)**: `vm up` reads the machine's kernel (1 MB)
+  and maps its disk, swap and boot archive where their files lie, with
+  SYS_FMAP's runs: a call a run of blocks one after another on the disk
+  (ext2_fmap_run reads an indirect block's slots in a row), not a call a
+  block. The hypervisor reads the boot archive (C4IX's is 90 MB) from the
+  disk itself (`C_BOOTMAP`), a chunk at a time under the disks' lock,
+  after a sync; only an archive on no disk (a CD's) is still read by `vm`
+  and copied out of VM 0's memory. Before, a 2,000 MB disk and 256 MB of
+  swap were 577,000 calls and a minute at VirtualBox's pace before the
+  machine started, and a guest made at VM 0's boot once got a copy of the
+  archive with no manifest (it halted at once: "vfsload: cannot open
+  c4ix.vfs.txt"). Measured in QEMU (KVM), a 1,000 MB disk and 256 MB of
+  swap: from made to the guest's desktop 15.2 s before, 4.3 s after.
+  `vm up` on a machine made already and halted makes it again from its
+  files; `vm start` starts it as it was made.
 
 ## The systems, and installing the hypervisor
 
@@ -358,6 +377,97 @@ goes, Stop them now and Cancel; and however VM 0 ends (`shutdown` in a
 Terminal, the power button, VMware's Shut Down Guest), c4pc asks each
 machine still running to shut down and runs them until they have, a
 minute at most, on the screen, before the PC powers off.
+
+## In the browser
+
+The user's idea (2026-12-07): the hypervisor on the libjs page, so that
+what the C4PC ISO does in a VM can be seen without one. The page's
+system **C4PC hypervisor** (`?system=hv`) boots C4IX as VM 0, the
+control, its desktop the hypervisor's (Machines, the dark scheme), and
+`vm`, vmd and Machines make and run guests as they do on a PC. The
+choices were the user's: the hypervisor written again in JS rather than
+c4pc built for WebAssembly; the PC's disk in the browser's storage, with
+a cap on each machine's; the switch and the way out.
+
+- **The machine manager** is `libjs/hv.js`: the same window at 0x560, the
+  same commands and INFO's keys, answered on VM 0's CPU 0 (a request from
+  another of its CPUs is answered there too, with that CPU's set of
+  arguments, as hv.c's wins). Each guest is a libjs machine of its own on
+  a thread of its own -- a Worker running `worker.js`, made by the page
+  (`libjs/hvhub.js`), or a worker_thread running `libjs/hvguest.mjs`
+  under `cli.js --hv` -- and a guest of several CPUs has a thread each
+  (par.js). So there is no pool of processors to place guests on: PLACE
+  is taken and noted, and INFO says each guest is on a processor of its
+  own. What VM 0 reads back at once (a guest's state, its counters, its
+  console, its screen) is in one SharedArrayBuffer each guest writes its
+  slot of; what VM 0 asks of a guest (start, stop, send, pause, attach)
+  goes to its thread as a message. The page needs cross-origin isolation.
+- **The systems are the host's.** In the browser `vm` sees HOST's
+  `images host` and writes `kernel host:c4ix` and `boot host:c4ix` in
+  vm.cfg (`host:c4ke`, `host:c4dos`); `vm up` names them with HOSTSYS
+  (29; 26-28 are the named networks'), and the guest's thread fetches the
+  page's own image and lazy disk, as the page does for itself -- nothing
+  is copied out of VM 0, and /vm/images is not used. A machine that boots
+  from its own disk (`boot -`) or an archive file of VM 0's works as on
+  the PC (BOOTMAP reads it by extents). Machines' Options take `host:`
+  names.
+- **The PC's disk is the browser's storage** (`libjs/pcdisk.js`): VM 0's
+  hd0, 2 GB, in the origin's private file system (OPFS). `vm pcdisk`,
+  which VM 0's arguments run (`-e 'vm pcdisk'`), mounts its ext2 at /vm
+  -- making it the first time -- and starts what says autostart. Guests'
+  images are files there, given to the hypervisor as extents (SYS_FMAP,
+  C_DISK) as on the PC, and read and written where they lie. The store is
+  sparse: 64 KB chunks, kept only once something not all zeros is written
+  to them, so mkfs and `vm mkdisk`'s zeros cost nothing, and a chunk
+  zeroed again is given back -- `vm delete` zeroes a machine's images
+  before it removes them, and the store's file is packed at the next
+  start. One thread has the files (OPFS lets one handle a file); every
+  machine reaches it through a channel of a SharedArrayBuffer, a
+  synchronous request as blk.js's commands are.
+- **Caps**: an image (a disk or a swap) is 512 MB at most (HOST's
+  `diskcap`, which `vm mkdisk`, `vm create` and `vm mkswap` read first,
+  and DISK and SWAP refuse past); the machines' memory is 3 GB in all
+  (`?hvmem=`). When the browser's storage refuses a write the guest sees a
+  disk error and the page says the disk is full; the page asks the browser
+  to keep its storage (`navigator.storage.persist`). `?pcdisk=erase`
+  starts the disk afresh. Where there is no OPFS (a private window) the
+  disk is in memory, for the visit.
+- **The network** (`libjs/hvnet.js`, `libjs/nat.js`): the machines'
+  switch has the PC's networks (docs/c4pc-network.md, "Networks"): nat
+  (VM 0 10.4.0.1, guest N 10.4.0.N+1), lan, and up to six of `vm network
+  add`'s, each a BroadcastChannel of the page's own that its machines'
+  cards are on. The router is nat.c in JS, on VM 0's thread, on each NAT
+  network at its gateway (10.4.0.254 on nat), the gateway and DNS server
+  the cards are given (C_ROUTE; no DNS when host-only). NETDEF, NETDEL,
+  NETINFO and NETMODE are hv.c's, so `vm network`, `vm net NAME
+  NETWORK|none` and Networks work as on the PC. A card hears where it is
+  to be, and the other machines' names and addresses, on a control
+  channel (net.js hvCard): `vm net` moves a running C4IX guest at once (a
+  Linux guest from its next start). The way out is a relay (the
+  libjs-wsnet work's RelayPort: a websockproxy over a WebSocket, an
+  address leased by DHCP), `?relay=URL`, the site's, or the page's
+  server's `/relay`; `vm forward` works as on the PC, from the relay's
+  side. `vm net NAME bridge` (or `lan`) puts a machine on the relay with
+  an address of its own, from its next start.
+- **Linux on OpenRISC 1000** (`vm create NAME 64 0 linux-openrisc1000`): a
+  guest of another machine's. It is jor1k's OpenRISC emulator running
+  Linux 4.1 (`libjs/or1k.js`, `libjs/or1k/README.md`), not a c4m.
+  - It has one CPU, no disk (its files are the host's sysroot, in memory)
+    and is bridged onto the relay, where its own udhcpc leases its address.
+    `vm net NAME nat` puts it behind the router.
+  - Its console, counters, screen and card fill its slot as other guests do,
+    so `vm log`, `vm info`, Machines and attach work.
+  - `vm stop` powers Linux off.
+  - Only libjs's hypervisor has it: on a PC, `vm create` refuses it.
+- **Not in the browser (yet)**: CD images and VM 0's CD drive for guests,
+  swap images (taken, not used: libjs's swap is in memory), sound from
+  guests, a suspend kept on the disk.
+- **Under node**: `node libjs/cli.js --hv --hv-disk DIR -d
+  src/c4bb/images/disk --mmu src/c4bb/images/c4ix32.c4r` runs the same,
+  the guests on threads, their consoles on stderr; `libjs/tests/test-hv.mjs`
+  is its test (two guests, a disk kept across a restart, pings, the
+  networks, the cap), and test-pcdisk.mjs and test-nat.mjs the store's and
+  the router's and networks'.
 
 ## Stages
 

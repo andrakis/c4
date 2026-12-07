@@ -24,11 +24,16 @@
  *   0x59c RXQ     r: frames waiting
  *
  * The switch: a port a machine, by its hypervisor id (VM 0 the control,
- * pc/hv.c). Each port is on a segment:
+ * pc/hv.c). Each port is on a segment, a network (docs/c4pc-network.md,
+ * "Networks"), or none (vm net NAME none: STATUS without its link):
  *
- *   0 inside (NAT, the default): MAC 52:54:00:c4:00:ID, address
+ *   0 nat, inside (the default): MAC 52:54:00:c4:00:ID, address
  *     10.4.0.ID+1/24, behind the router (nat.c) at 10.4.0.254 -- and the
  *     N2 uplink (c4pc-host --net udp:...);
+ *   2-7 the user's NAT networks (vm network add, net_def): each a subnet of
+ *     its own, a machine at its base + ID + 1, the router at its last host
+ *     (MAC 52:54:00:c4:SEG:fe), its way out on or off (host-only). The
+ *     networks do not reach each other;
  *   1 the LAN (bridged: vm net NAME bridge): MAC 06 and the PC's card's
  *     bytes 2-5 and ID, the address the LAN's (given, or leased), the
  *     PC's card (net_card_fn) its way out. The router's outside -- the
@@ -54,13 +59,14 @@
 enum { NQ = 64, FMAX = 1536, NPORT = 16 };
 enum { R_STATUS = 0x580, R_MAC0 = 0x584, R_MAC1 = 0x588, R_IP = 0x58c, R_ADDR = 0x590, R_LEN = 0x594, R_CMD = 0x598, R_RXQ = 0x59c };
 enum { C_SEND = 1, C_RECV = 2, C_RESOLVE = 3, C_ROUTE = 4, C_ACK = 5 };
-enum { SEG_IN = 0, SEG_LAN = 1 };
+enum { SEG_IN = 0, SEG_LAN = 1, SEG_NONE = -1 };
+enum { NK_NAT = 1, NK_LAN = 2 };       /* a network's kind; 0 none there */
 /* where a frame comes from (sw_deliver) */
 enum { F_PORT, F_UPLINK, F_ROUTER, F_CARD, F_ROUTER_OUT };
 
 struct netport {
   int used, id; char name[32];
-  int seg;                             /* SEG_IN, SEG_LAN */
+  int seg;                             /* the network's index, SEG_NONE */
   u8 mac[6]; u32 ip;
   int bits; u32 gw, dns, mtu;          /* the LAN's: prefix bits, gateway, DNS server, MTU */
   int fixed;                           /* the LAN address given (vm net NAME bridge A.B.C.D/N), not leased */
@@ -72,6 +78,17 @@ struct netport {
   unsigned long long rx, tx, rxb, txb, drops;
 };
 static struct netport ports[NPORT];
+/* the networks: 0 and 1 built in, 2-7 net_def's. A NAT one's router MAC is
+ * 52:54:00:c4:SEG:fe, its gateway the subnet's last host */
+struct netdef {
+  int kind, outside, bits; char name[16];
+  u32 base, gw; u8 rmac[6];
+  unsigned long long frames, bytes;    /* every frame on it, once */
+};
+static struct netdef nets[NNET] = {
+  { NK_NAT, 1, 24, "nat", 0x0a040000u, 0x0a0400feu, { 0x52, 0x54, 0x00, 0xc4, 0x00, 0xfe }, 0, 0 },
+  { NK_LAN, 0, 0, "lan", 0, 0, { 0 }, 0, 0 },
+};
 static volatile int sw_lk;
 void (*net_kick_fn)(int id);           /* hv.c: a frame for machine ID, napping perhaps */
 /* The uplink (N2): the switch's way out, c4pc-host's --net udp:... (host.c),
@@ -91,12 +108,17 @@ unsigned long long net_lan_counts[3];  /* frames from the card dropped: no port'
 static void sw_lock(void) { while (__atomic_exchange_n(&sw_lk, 1, __ATOMIC_ACQUIRE)) __builtin_ia32_pause(); }
 static void sw_unlock(void) { __atomic_store_n(&sw_lk, 0, __ATOMIC_RELEASE); }
 
-/* a port's MAC and address for its segment */
-static void port_inside(struct netport *p) {
-  p->seg = SEG_IN;
+/* a port's MAC and address for its segment: NAT network SEG's */
+static void port_nat(struct netport *p, int seg) {
+  p->seg = seg;
   p->mac[0] = 0x52; p->mac[1] = 0x54; p->mac[2] = 0x00; p->mac[3] = 0xc4; p->mac[4] = (u8)(p->id >> 8); p->mac[5] = (u8)p->id;
-  p->ip = 0x0a040001u + (u32)p->id;
-  p->bits = 24; p->gw = p->dns = 0; p->mtu = 0; p->fixed = 0; p->lease = 0;
+  p->ip = nets[seg].base + 1 + (u32)p->id;
+  p->bits = nets[seg].bits; p->gw = p->dns = 0; p->mtu = 0; p->fixed = 0; p->lease = 0;
+}
+/* unplugged: no link, no address (its MAC kept) */
+static void port_none(struct netport *p) {
+  port_nat(p, SEG_IN);
+  p->seg = SEG_NONE; p->ip = 0;
 }
 /* on the LAN: locally administered (06:...), from the card's bytes 2-5, so
  * that two PCs' machines on one LAN differ, and the machine's id */
@@ -117,7 +139,7 @@ static struct netport *port_new(int id) {
       struct netport *p = &ports[k];
       memset(p, 0, sizeof *p);
       p->used = 1; p->id = id;
-      port_inside(p);
+      port_nat(p, SEG_IN);
       return p;
     }
   return 0;
@@ -164,21 +186,24 @@ void net_forget(int id) {
   if (net_promisc_fn) net_promisc_fn(lan);
 }
 
-/* vm net (hv.c): machine ID (called NAME) inside (SEG 0), or on the LAN
- * (1) with IP/BITS, GW, DNS given, or IP 0: leased (dhcp.c), the lease
- * given to it when it comes. The machine sees it at once (STATUS's 4).
- * 0, or -1: no LAN (no card of the PC's) */
+/* vm net (hv.c): machine ID (called NAME) on NAT network SEG (0 nat, or
+ * one of net_def's), none (NET_NONE: unplugged), or on the LAN (1) with
+ * IP/BITS, GW, DNS given, or IP 0: leased (dhcp.c), the lease given to it
+ * when it comes. The machine sees it at once (STATUS's 4). 0, or -1: no
+ * such network, or no LAN (no card of the PC's) */
 int net_set_mode(int id, int seg, u32 ip, int bits, u32 gw, u32 dns, const char *name) {
   struct netport *p;
   int kick = -1, lan;
   u8 mac[6];
   if (seg == SEG_LAN && !net_card_fn) return -1;
   sw_lock();
+  if (seg != NET_NONE && (seg < 0 || seg >= NNET || !nets[seg].kind)) { sw_unlock(); return -1; }
   if (!(p = port_of(id)) && !(p = port_new(id))) { sw_unlock(); return -1; }
   if (seg == SEG_LAN) {
     port_lan(p);
     if (ip) { p->ip = ip; p->bits = bits > 0 && bits < 32 ? bits : 24; p->gw = gw; p->dns = dns; p->fixed = 1; }
-  } else port_inside(p);
+  } else if (seg == NET_NONE) port_none(p);
+  else port_nat(p, seg);
   p->head = p->tail;                   /* what waited was the other segment's */
   p->changed = 1;
   if (p->m) kick = p->id;
@@ -236,7 +261,12 @@ int net_port_info(int id, char *s, int max) {
   struct netport *p = port_of(id);
   if (!p) { sw_unlock(); return 0; }
   k = put(s, k, "netmode ");
-  if (p->seg == SEG_IN) { k = put(s, k, "nat "); k = putip(s, k, p->ip); }
+  if (p->seg == SEG_NONE) k = put(s, k, "none");
+  else if (p->seg != SEG_LAN) {
+    // the network's name only when it is not nat: "nat 10.4.0.3" as before
+    k = put(s, k, "nat "); k = putip(s, k, p->ip);
+    if (p->seg != SEG_IN) { k = put(s, k, " net "); k = put(s, k, nets[p->seg].name); }
+  }
   else if (!p->ip) k = put(s, k, "bridge waiting");
   else {
     k = put(s, k, "bridge "); k = putip(s, k, p->ip); s[k++] = '/'; k = putn(s, k, (u32)p->bits);
@@ -269,12 +299,14 @@ void net_counts(machine *m, unsigned long long *c) {
  * broadcasts (ARP), and the LAN's for the card's MAC and its broadcasts,
  * out of the switch's lock: it answers through net_from_router (inside)
  * and net_lan_from_router (outside) */
-static void sw_deliver(struct netport *src, const u8 *f, u32 len, int from) {
+static void sw_deliver(struct netport *src, int rseg, const u8 *f, u32 len, int from) {
   int kick[NPORT], nk = 0, mine = 0;
   int bcast = f[0] & 1;
-  int seg = from == F_PORT ? src->seg : from == F_CARD || from == F_ROUTER_OUT ? SEG_LAN : SEG_IN;
+  int seg = from == F_PORT ? src->seg : from == F_ROUTER ? rseg : from == F_CARD || from == F_ROUTER_OUT ? SEG_LAN : SEG_IN;
   int card = seg == SEG_LAN && net_card_mac && !memcmp(f, net_card_mac, 6);
+  if (seg < 0 || seg >= NNET) return;  /* unplugged: nowhere */
   sw_lock();
+  nets[seg].frames++; nets[seg].bytes += len;
   if (from == F_CARD) {
     /* one of our own frames, back from the wire (a host that reflects them): dropped */
     int ours = net_card_mac && !memcmp(f + 6, net_card_mac, 6);
@@ -295,8 +327,9 @@ static void sw_deliver(struct netport *src, const u8 *f, u32 len, int from) {
     p->rx++; p->rxb += len;
     kick[nk++] = p->id;
   }
-  /* inside: the router for its MAC and broadcasts, the uplink for the rest */
-  int rt = seg == SEG_IN && from == F_PORT && router_on && (bcast || !memcmp(f, router_mac, 6));
+  /* a NAT network: its router for its MAC and broadcasts; inside (nat) the
+   * uplink for the rest */
+  int rt = nets[seg].kind == NK_NAT && from == F_PORT && router_on && (bcast || !memcmp(f, nets[seg].rmac, 6));
   int up = seg == SEG_IN && from == F_PORT && net_uplink_fn && (bcast || (!mine && !rt));
   if (up) { net_up_counts[0]++; net_up_counts[2] += len; }
   else if (from == F_UPLINK) { net_up_counts[1]++; net_up_counts[3] += len; }
@@ -309,30 +342,148 @@ static void sw_deliver(struct netport *src, const u8 *f, u32 len, int from) {
   sw_unlock();
   if (net_kick_fn) for (int k = 0; k < nk; k++) net_kick_fn(kick[k]);
   if (up) net_uplink_fn(f, len);
-  if (rt) router_inside(f, len);
+  if (rt) router_inside(seg, f, len);
   if (wire) net_card_fn(f, len);
   if (rout) router_outside(f, len);
 }
-static void sw_send(struct netport *src, const u8 *f, u32 len) { sw_deliver(src, f, len, F_PORT); }
+static void sw_send(struct netport *src, const u8 *f, u32 len) { sw_deliver(src, 0, f, len, F_PORT); }
 
 /* a frame from outside (the uplink) onto the switch */
 void net_inject(const u8 *f, u32 len) {
-  if (len >= 14 && len <= FMAX) sw_deliver(0, f, len, F_UPLINK);
+  if (len >= 14 && len <= FMAX) sw_deliver(0, 0, f, len, F_UPLINK);
 }
-/* a frame from the router (nat.c) to the machines inside */
-void net_from_router(const u8 *f, u32 len) {
-  if (len >= 14 && len <= FMAX) sw_deliver(0, f, len, F_ROUTER);
+/* a frame from the router (nat.c) to the machines of NAT network SEG */
+void net_from_router(int seg, const u8 *f, u32 len) {
+  if (len >= 14 && len <= FMAX) sw_deliver(0, seg, f, len, F_ROUTER);
 }
 /* the PC's card's frames (pc.c's nic_poll), onto the LAN: the router's
  * and the bridged machines' */
 void net_lan_in(const u8 *f, u32 len) {
   if (len < 14 || len > FMAX) return;
   if (dhcp_in(f, len)) return;         /* an answer to one of our leases (dhcp.c) */
-  sw_deliver(0, f, len, F_CARD);
+  sw_deliver(0, 0, f, len, F_CARD);
 }
 /* the router's outside sends (nat.c's card_out): to a bridged machine, or out of the card */
 void net_lan_from_router(const u8 *f, u32 len) {
-  if (len >= 14 && len <= FMAX) sw_deliver(0, f, len, F_ROUTER_OUT);
+  if (len >= 14 && len <= FMAX) sw_deliver(0, 0, f, len, F_ROUTER_OUT);
+}
+
+/* ---- the networks (vm network, hv.c's C_NETDEF, C_NETDEL, C_NETINFO) ---- */
+static int name_ok(const char *s) {
+  int n = 0;
+  for (; s[n]; n++) if (!((s[n] >= 'a' && s[n] <= 'z') || (s[n] >= '0' && s[n] <= '9') || s[n] == '-' || s[n] == '_')) return 0;
+  return n > 0 && n < 16 && strcmp(s, "none") && strcmp(s, "bridge") && strcmp(s, "control");
+}
+static int net_named(const char *s) {
+  for (int k = 0; k < NNET; k++) if (nets[k].kind && !strcmp(nets[k].name, s)) return k;
+  return -1;
+}
+/* NAT network IDX (0 nat, 2-7; NET_NONE a new one, or the one already
+ * called NAME) as NAME, BASE/BITS (16 to 28: the router and 8 machines
+ * fit), OUTSIDE on or off (host-only). Its machines see a change at once.
+ * Its index; -1 a bad name or subnet, -2 no room, -3 overlapping another */
+int net_def(int idx, const char *name, u32 base, int bits, int outside) {
+  int kick[NPORT], nk = 0;
+  if (bits < 16 || bits > 28) return -1;
+  u32 mask = 0xffffffffu << (32 - bits), gw = (base | ~mask) - 1;
+  if (base & ~mask) return -1;
+  sw_lock();
+  if (idx == NET_NONE && name) idx = net_named(name);
+  if (idx < 0 || idx == NET_NONE) {
+    if (!name || !name_ok(name)) { sw_unlock(); return -1; }
+    for (idx = 2; idx < NNET && nets[idx].kind; idx++) ;
+    if (idx == NNET) { sw_unlock(); return -2; }
+  } else if (idx >= NNET || nets[idx].kind != NK_NAT) { sw_unlock(); return -1; }
+  /* nat keeps its name; another's may change, to one no other has */
+  if (name && *name && strcmp(name, nets[idx].kind ? nets[idx].name : "")) {
+    int o = net_named(name);
+    if (idx < 2 || !name_ok(name) || (o >= 0 && o != idx)) { sw_unlock(); return -1; }
+  }
+  for (int k = 0; k < NNET; k++) {
+    if (k == idx || nets[k].kind != NK_NAT) continue;
+    u32 m = 0xffffffffu << (32 - (bits < nets[k].bits ? bits : nets[k].bits));
+    if (!((base ^ nets[k].base) & m)) { sw_unlock(); return -3; }
+  }
+  int moved = !nets[idx].kind || nets[idx].base != base || nets[idx].bits != bits;
+  struct netdef *d = &nets[idx];
+  if (!d->kind) { memset(d, 0, sizeof *d); d->kind = NK_NAT; }
+  if (name && *name && idx >= 2) { int k = 0; while (name[k] && k < 15) { d->name[k] = name[k]; k++; } d->name[k] = 0; }
+  d->base = base; d->bits = bits; d->gw = gw; d->outside = outside != 0;
+  d->rmac[0] = 0x52; d->rmac[1] = 0x54; d->rmac[2] = 0x00; d->rmac[3] = 0xc4; d->rmac[4] = (u8)idx; d->rmac[5] = 0xfe;
+  for (int k = 0; k < NPORT; k++) {
+    struct netport *p = &ports[k];
+    if (!p->used || p->seg != idx) continue;
+    if (moved) { port_nat(p, idx); p->head = p->tail; }
+    p->changed = 1;                    /* the route, at least */
+    if (p->m) kick[nk++] = p->id;
+  }
+  sw_unlock();
+  router_net(idx, 1, base, bits, gw, outside);
+  if (net_kick_fn) for (int k = 0; k < nk; k++) net_kick_fn(kick[k]);
+  return idx;
+}
+/* network IDX (2-7) gone: 0; -1 no such one, -2 a machine is on it */
+int net_undef(int idx) {
+  if (idx < 2 || idx >= NNET) return -1;
+  sw_lock();
+  if (!nets[idx].kind) { sw_unlock(); return -1; }
+  for (int k = 0; k < NPORT; k++) if (ports[k].used && ports[k].seg == idx) { sw_unlock(); return -2; }
+  nets[idx].kind = 0;
+  sw_unlock();
+  router_net(idx, 0, 0, 0, 0, 0);
+  return 0;
+}
+/* machine ID's address and network (vm forward): 0, or -1 no port */
+int net_port_addr(int id, u32 *ip, int *seg) {
+  int r = -1;
+  sw_lock();
+  struct netport *p = port_of(id);
+  if (p) { *ip = p->ip; *seg = p->seg; r = 0; }
+  sw_unlock();
+  return r;
+}
+/* every network and every port, a line each (C_NETINFO; Networks, vm network):
+ *   network I NAME nat BASE/BITS gw G outside|hostonly frames F bytes B rout O rin I hostonly H other X
+ *   network 1 lan bridge card yes|no frames F bytes B
+ *   port ID NAME net I|none ip A up|down rx R tx T rxbytes RB txbytes TB drops D
+ * counts at 32 bits (they wrap) */
+int net_info_all(char *s, int max) {
+  unsigned long long rc[NNET][4];
+  int k = 0;
+  if (max < 2048) return 0;
+  for (int j = 0; j < NNET; j++) router_net_counts(j, rc[j]);   /* the router's lock before ours */
+  sw_lock();
+  for (int j = 0; j < NNET && k < max - 300; j++) {
+    struct netdef *d = &nets[j];
+    if (!d->kind) continue;
+    k = put(s, k, "network "); k = putn(s, k, (u32)j); s[k++] = ' '; k = put(s, k, d->name);
+    if (d->kind == NK_LAN) { k = put(s, k, " bridge card "); k = put(s, k, net_card_fn ? "yes" : "no"); }
+    else {
+      k = put(s, k, " nat "); k = putip(s, k, d->base); s[k++] = '/'; k = putn(s, k, (u32)d->bits);
+      k = put(s, k, " gw "); k = putip(s, k, d->gw); k = put(s, k, d->outside ? " outside" : " hostonly");
+    }
+    k = put(s, k, " frames "); k = putn(s, k, (u32)d->frames); k = put(s, k, " bytes "); k = putn(s, k, (u32)d->bytes);
+    if (d->kind == NK_NAT) {
+      k = put(s, k, " rout "); k = putn(s, k, (u32)rc[j][0]); k = put(s, k, " rin "); k = putn(s, k, (u32)rc[j][1]);
+      k = put(s, k, " hostonly "); k = putn(s, k, (u32)rc[j][2]); k = put(s, k, " other "); k = putn(s, k, (u32)rc[j][3]);
+    }
+    s[k++] = '\n';
+  }
+  for (int j = 0; j < NPORT && k < max - 200; j++) {
+    struct netport *p = &ports[j];
+    if (!p->used) continue;
+    k = put(s, k, "port "); k = putn(s, k, (u32)p->id); s[k++] = ' '; k = put(s, k, p->name[0] ? p->name : "-");
+    k = put(s, k, " net ");
+    if (p->seg == SEG_NONE) k = put(s, k, "none"); else k = putn(s, k, (u32)p->seg);
+    k = put(s, k, " ip "); k = putip(s, k, p->ip); k = put(s, k, p->m ? " up" : " down");
+    k = put(s, k, " rx "); k = putn(s, k, (u32)p->rx); k = put(s, k, " tx "); k = putn(s, k, (u32)p->tx);
+    k = put(s, k, " rxbytes "); k = putn(s, k, (u32)p->rxb); k = put(s, k, " txbytes "); k = putn(s, k, (u32)p->txb);
+    k = put(s, k, " drops "); k = putn(s, k, (u32)p->drops);
+    s[k++] = '\n';
+  }
+  s[k] = 0;
+  sw_unlock();
+  return k;
 }
 
 static u32 resolve(const char *s) {
@@ -344,7 +495,7 @@ static u32 resolve(const char *s) {
     while (*q >= '0' && *q <= '9') id = id * 10 + (*q++ - '0');
     if (!*q) for (int k = 0; k < NPORT; k++) if (ports[k].used && ports[k].id == id) ip = ports[k].ip;
     /* beyond the uplink, a machine N is 10.4.0.N+1 all the same */
-    if (!*q && !ip && net_uplink_fn && id < 254) ip = 0x0a040001u + (u32)id;
+    if (!*q && !ip && net_uplink_fn && id < 254) ip = nets[SEG_IN].base + 1 + (u32)id;
   }
   for (int k = 0; k < NPORT && !ip; k++) {
     if (!ports[k].used) continue;
@@ -360,7 +511,7 @@ i32 net_rd(machine *m, u32 a) {
   struct netport *p = m->dv->net;
   if (!p) return 0;
   switch (a) {
-    case R_STATUS: return 1 | (p->head != p->tail ? 2 : 0) | (p->changed ? 4 : 0);
+    case R_STATUS: return (p->seg != SEG_NONE ? 1 : 0) | (p->head != p->tail ? 2 : 0) | (p->changed ? 4 : 0);
     case R_MAC0: return (i32)((u32)p->mac[0] | (u32)p->mac[1] << 8 | (u32)p->mac[2] << 16 | (u32)p->mac[3] << 24);
     case R_MAC1: return (i32)((u32)p->mac[4] | (u32)p->mac[5] << 8);
     case R_IP: return (i32)p->ip;
@@ -404,7 +555,7 @@ void net_wr(machine *m, u32 a, i32 v) {
     if (p->seg == SEG_LAN) {
       w[0] = p->gw; w[1] = p->dns; w[2] = p->ip ? (u32)p->bits : 0; w[3] = p->mtu;
       p->result = p->len < 4 ? (i32)w[p->len] : 0;
-    } else p->result = router_route(w) && p->len < 4 ? (i32)w[p->len] : 0;
+    } else p->result = p->seg >= 0 && router_route(p->seg, w) && p->len < 4 ? (i32)w[p->len] : 0;
   } else if (v == C_ACK) {
     p->changed = 0;
     p->result = 0;

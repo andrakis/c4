@@ -70,7 +70,9 @@ try {
   ok(await step('cat /vm/t/vm.cfg', /kernel host:c4ix\s+boot host:c4ix/, 20000), "vm.cfg names the host's systems");
   ok(await step('vm up t', /vm 1: t up, 64 MB, hd0 \/vm\/t\/disk0\.img/, 120000), 'vm up t: made and started');
   ok(await step(null, /vm1 t: .*c4ix-sh/, 180000), `t booted: its console in c4pc's log (${at()})`);
-  ok(await step(null, /vm1 t: c4ix@t:\/\$/, 60000), "... its prompt has its machine's name: c4ix@t:/$");
+  await settle(1, 't');
+  ok(await step('vm send t hostname', /vm1 t: t\r?\n[^]*vm1 t: c4ix@t:\/\$/, 30000), "... its hostname is its machine's name, in its prompt: c4ix@t:/$");
+  await settle(1, 't');
   ok(await step('vm send t hostname other', /vm1 t: c4ix@other:\/\$/, 30000), 'hostname other, typed there: the prompt says it');
   ok(await step('vm send t hostname', /vm1 t: other\r?$/m, 30000), '... and hostname prints it');
   await settle(1, 't');

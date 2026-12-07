@@ -73,7 +73,7 @@ check() {
 yes_if() { if "$@" > /dev/null 2>&1; then echo yes; else echo no; fi; }
 # persist (the root's copy, written at a first boot) runs beside the test and
 # may print into a section, as it ran out of memory in bbftp's 64 MB
-section() { printf '%s\n' "$out" | sed -n "/^$1\$/,/^BB-END\$/p" | grep -v "^$1\$\|^BB-END\$\|^c4ix:\|^\$\|^persist: \|^tar: cannot write /build/"; }
+section() { printf '%s\n' "$out" | sed -n "/^$1\$/,/^BB-END\$/p" | grep -v "^$1\$\|^BB-END\$\|^c4ix@\|^\$\|^persist: \|^tar: cannot write /build/"; }
 host() { perl -e 'print crypt($ARGV[0], $ARGV[1]), "\n"' "$@"; }
 
 want="$(host secret '$6$saltsalt$')

@@ -1,5 +1,5 @@
-# the thirteen C4IX objects, in link order -- the command line that
-# names them is seventeen tokens and C4DOS holds fifteen.
+# the sixteen C4IX objects, in link order -- the command line that
+# names them is twenty tokens and C4DOS holds fifteen.
 boot.c4o
 console.c4o
 va.c4o
@@ -12,4 +12,7 @@ sys.c4o
 c4ke.c4o
 loader.c4o
 mmu.c4o
+blk.c4o
+ext2.c4o
+net.c4o
 init.c4o

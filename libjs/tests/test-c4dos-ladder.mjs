@@ -43,9 +43,15 @@ const check = (cond, what, extra = '') => {
   if (!cond) fail = 1;
   return cond;
 };
+let skipped = 0;
+const skip = what => { console.log(`${T}: ${what} SKIPPED (no games on the disk)`); skipped++; };
 
 // the disk, read lazily as the page reads it
 const index = JSON.parse(readFileSync(join(disk, 'index.json'), 'utf8'));
+// A tree without games/ checked out (a worktree) makes a ladder disk with
+// no GAMES: what needs Doom is skipped, and said so, rather than failed;
+// the rest of the climb is checked all the same (the user, 2026-12-07)
+const games = index.some(([n]) => n === 'GAMES/DOOM/doom.c4r');
 class LazyDisk extends Map {
   constructor(idx) { super(); this.sizes = new Map(idx); }
   has(n) { return super.has(n) || this.sizes.has(n); }
@@ -143,17 +149,26 @@ check(text().includes("installed: each program's memory is freed when it ends"),
 // the root has them, and the games, the build kit and C4KE and C4IX's
 // files are found from it (Doom, BUILD and everything above DOS below)
 let o = cmd('DIR', A, 60);
-check(/^GAMES  <DIR>$/m.test(o) && /^BUILD  <DIR>$/m.test(o) && /^C4IX  <DIR>$/m.test(o) && !/doom1\.wad/i.test(o),
+check((!games || /^GAMES  <DIR>$/m.test(o)) && /^BUILD  <DIR>$/m.test(o) && /^C4IX  <DIR>$/m.test(o) && !/doom1\.wad/i.test(o),
   'DIR at A:\\: the directories, not the 250 files', o);
 o = cmd('APPEND', A, 60);
-check(/^APPEND=A:\\BUILD;A:\\C4KE;A:\\C4IX;A:\\GRIN;A:\\BIN;(A:\\GAMES\\\w+;)*A:\\GAMES\\DOOM/m.test(o), "APPEND, AUTOEXEC.BAT's", o);
-o = cmd('CD GAMES\\DOOM', /A:\\GAMES\\DOOM>\s*$/, 60) + cmd('DIR', /A:\\GAMES\\DOOM>\s*$/, 60) + cmd('CD \\', A, 60);
-check(/doom1\.wad/.test(o) && /doom\.c4r/.test(o), 'CD GAMES\\DOOM, DIR there, CD \\', o);
+check((games ? /^APPEND=A:\\BUILD;A:\\C4KE;A:\\C4IX;A:\\GRIN;A:\\BIN;(A:\\GAMES\\\w+;)*A:\\GAMES\\DOOM/m
+  : /^APPEND=A:\\BUILD;A:\\C4KE;A:\\C4IX;A:\\GRIN;A:\\BIN;?$/m).test(o), "APPEND, AUTOEXEC.BAT's", o);
+if (games) {
+  o = cmd('CD GAMES\\DOOM', /A:\\GAMES\\DOOM>\s*$/, 60) + cmd('DIR', /A:\\GAMES\\DOOM>\s*$/, 60) + cmd('CD \\', A, 60);
+  check(/doom1\.wad/.test(o) && /doom\.c4r/.test(o), 'CD GAMES\\DOOM, DIR there, CD \\', o);
+}
+// DOS's heap before anything ran: every rung must give it back (the end)
 const used0 = vm.heap.used;
-begin();
-check(doom('DOOM', A), 'Doom at A>, played and quit', text().slice(-1500));
-cost('Doom at A>');
-check(vm.heap.used === used0, 'and it gave all its memory back', `${used0} -> ${vm.heap.used}`);
+if (games) {
+  begin();
+  check(doom('DOOM', A), 'Doom at A>, played and quit', text().slice(-1500));
+  cost('Doom at A>');
+  check(vm.heap.used === used0, 'and it gave all its memory back', `${used0} -> ${vm.heap.used}`);
+} else {
+  for (const name of ['CD GAMES\\DOOM, DIR there, CD \\', 'Doom at A>, played and quit', 'and it gave all its memory back'])
+    skip(name);
+}
 
 begin();
 o = cmd('BUILD', A, 600);
@@ -188,13 +203,18 @@ check(o.includes('heap generations (C4DOS HEAP.SYS)'), 'C4KE takes heap generati
 const settled = () => { for (let i = 0; i < 50; i++) run(); return vm.heap.used; };
 const keUsed = [];
 for (let round = 1; round <= 3; round++) {
+  const what = `Doom under C4KE (round ${round}), played and quit back to c4sh`;
+  if (!games) { skip(what); continue; }
   begin();
-  check(doom('doom', KE), `Doom under C4KE (round ${round}), played and quit back to c4sh`, text().slice(-1500));
+  check(doom('doom', KE), what, text().slice(-1500));
   keUsed.push(settled());
   cost(`Doom under C4KE, round ${round}`);
 }
-check(keUsed[1] === keUsed[0] && keUsed[2] === keUsed[0],
-  `and HEAP_USED at c4sh> stays flat (${keUsed[0]} bytes)`, keUsed.join(' -> '));
+if (games)
+  check(keUsed[1] === keUsed[0] && keUsed[2] === keUsed[0],
+    `and HEAP_USED at c4sh> stays flat (${keUsed[0]} bytes)`, keUsed.join(' -> '));
+else
+  skip('and HEAP_USED at c4sh> stays flat');
 o = cmd('rps', /move/, 30) + cmd('q', KE, 30);
 check(/Your move/.test(o) && idle(KE), 'rps under C4KE', o);
 
@@ -248,13 +268,18 @@ if (!quick) {
   o = cmd('tar x c4ix-src.tar', KE, 300);
   check(/tar: extracted \d+ files/.test(o), "tar unpacks C4IX's sources", o);
   begin();
+  // as many steps as the disk's c4ix.b4k has RUNs: its modules and the link
+  const b4kRuns = readFileSync(join(disk, 'BUILD', 'c4ix.b4k'), 'latin1').split('\n').filter(l => l.startsWith('RUN ')).length;
   o = cmd('b4ke -f c4ix.b4k', KE, 3000);
   const ixbytes = /c4rlink: wrote (\d+) bytes to ramfs:c4ix\.c4r/.exec(o);
-  check(ixbytes && o.includes('b4ke: 14 ran, 0 skipped, 0 failed'), 'b4ke builds C4IX: thirteen modules and a link', o.slice(-1500));
+  check(ixbytes && o.includes(`b4ke: ${b4kRuns} ran, 0 skipped, 0 failed`), `b4ke builds C4IX: ${b4kRuns - 1} modules and a link`, o.slice(-1500));
   cost(`b4ke -f c4ix.b4k (c4ix.c4r ${ixbytes ? ixbytes[1] : '?'} bytes)`);
 
   begin();
-  o = cmd('kboot c4ix.c4r', IX, 300, KE);
+  // c4sh> back means kboot failed, unless C4KE said it is stopping: then
+  // that prompt is the shell's, printed as kboot returns and before the
+  // kernel shuts down, and C4IX is on its way (2026-12-07)
+  o = cmd('kboot c4ix.c4r', IX, 300, /^(?![^]*kboot: C4KE stops)[^]*c4sh>\s*$/);
   check(o.includes('c4ke: clean shutdown') && o.includes('c4ke: booting c4ix.c4r') && o.includes('C4IX booting'),
     'kboot: C4KE stops cleanly and the C4IX it built boots', o);
   cost('kboot c4ix.c4r');
@@ -272,10 +297,12 @@ if (!quick) {
       check(false, name, 'C4IX did not boot (kboot, above)');
   } else {
   o = cmd('ls /bin', IX, 60) + cmd('ls /usr/games/bin', IX, 60);
-  check(/\bdoom\b/.test(o) && /\bdesktop\b/.test(o), "C4IX's tree has the page's userland", o);
-  begin();
-  check(doom('doom', IX), 'Doom under C4IX, played and quit', text().slice(-1500));
-  cost('Doom under C4IX');
+  check((!games || /\bdoom\b/.test(o)) && /\bdesktop\b/.test(o), "C4IX's tree has the page's userland", o);
+  if (games) {
+    begin();
+    check(doom('doom', IX), 'Doom under C4IX, played and quit', text().slice(-1500));
+    cost('Doom under C4IX');
+  } else skip('Doom under C4IX, played and quit');
   // its filesystem is the page's C4IX's (the shared disk's c4ix.vfs.txt):
   // the libraries the desktop and its programs are linked against, and
   // the desktop itself, which loads /lib/libgui.c4s
@@ -312,5 +339,5 @@ const m = /heap: \d+ bytes free of \d+, (\d+) in use/.exec(o);
 check(m && +m[1] <= used0, 'every rung gave its memory back to DOS', `${used0} at the start, ${m && m[1]} now`);
 check(!halted, 'the machine never stopped');
 for (const c of costs) console.log(`${T}: ${c}`);
-console.log(`${T}: ${fail ? 'FAILED' : 'OK'} (${(vm.cycle / 1e9).toFixed(1)}G cycles in all, heap at most ${MB(vm.heap.peak)} in the last step)`);
+console.log(`${T}: ${fail ? 'FAILED' : 'OK'}${skipped ? `, ${skipped} skipped (no games on the disk)` : ''} (${(vm.cycle / 1e9).toFixed(1)}G cycles in all, heap at most ${MB(vm.heap.peak)} in the last step)`);
 process.exit(fail);

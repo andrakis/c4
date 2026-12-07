@@ -477,13 +477,20 @@ C4KE_KIT_SRCS := $(foreach p,$(C4KE_KIT),$(firstword $(subst :, ,$(p))))
 # src/c4ix spelled out rather than $(C4IX_SRC): both it and C4IX_MODS
 # are defined further down, and := expands now. The Makefile already
 # carries one bug of exactly this shape (see c4rlink.c's note on $(U0)).
+# The modules and c4ix.h, which is all they include. It carried include/
+# and include/c4ke/ too, 36 headers nothing read, and IX.BAT unpacks the
+# kit onto C4DOS's RAM disk, which holds 64 files: the sources and the
+# objects stopped fitting there at the twelfth object (2026-12-07).
+# `make c4dos-c4ix32` checks the modules against C4IX_MODS.
 C4IX_KIT := $(foreach m,boot console va host sl4b task sched vfs sys c4ke loader mmu blk ext2 net init,\
               src/c4ix/$(m).c:src/c4ix/$(m).c) \
-            src/c4ix/c4ix.h:src/c4ix/c4ix.h \
-            $(foreach h,$(wildcard include/*.h),$(h):$(h)) \
-            $(foreach h,$(wildcard include/c4ke/*.h),$(h):$(h))
+            src/c4ix/c4ix.h:src/c4ix/c4ix.h
 C4IX_KIT_SRCS := $(foreach p,$(C4IX_KIT),$(firstword $(subst :, ,$(p))))
-c4ix-src.tar: $(C4IX_KIT_SRCS)
+# The kit's list as a file, rewritten only when the list changes, so a
+# changed kit makes a new archive: the files alone said the old one, 53
+# files, was up to date when the headers left (2026-12-07).
+$(shell echo '$(C4IX_KIT)' | cmp -s - .c4ix-kit.lst || echo '$(C4IX_KIT)' > .c4ix-kit.lst)
+c4ix-src.tar: $(C4IX_KIT_SRCS) .c4ix-kit.lst
 	$(call c4tar_build,c4ix-src.tar,$(C4IX_KIT))
 
 c4ke-src.tar: $(C4KE_KIT_SRCS)
@@ -837,6 +844,23 @@ $(C4DOS_IX_DISK): c4dos32.c4r dostar32.c4r cpp32.c4r c4cc32.c4r dosload32.c4r \
                   $(BIN_D)/c4ix.b4k \
                   $(SRCS)/c4dos/fs/LADDER.BAT $(SRCS)/c4dos/fs/IX.BAT \
                   $(SRCS)/c4dos/fs/c4ix.objs $(SRCS)/c4dos/fs/CONFIG.SYS
+	@# The three recipes that build C4IX on this disk (b4ke's, IX.BAT's
+	@# compiles, the link's c4ix.objs) and the kit they build from
+	@# (c4ix-src.tar) name C4IX_MODS's modules, in its order. blk, ext2
+	@# and net joined C4IX_MODS and the kit, but none of the recipes, and
+	@# every ladder failed at the link until 2026-12-07.
+	@want='$(C4IX_MODS:%=%.c4o)'; \
+	 for f in $(BIN_D)/c4ix.b4k:run $(BIN_D)/c4ix.b4k:list \
+	          $(SRCS)/c4dos/fs/IX.BAT:run $(SRCS)/c4dos/fs/c4ix.objs:objs c4ix-src.tar:kit; do \
+	   case $${f#*:} in \
+	     run)  got=$$(sed -n 's/^RUN c4sc\.c4r .* \([a-z0-9]*\.c4o\)$$/\1/p' $${f%:*}) ;; \
+	     list) got=$$(sed -n 's/^LIST c4ix\.objs //p' $${f%:*}) ;; \
+	     objs) got=$$(grep -v '^#' $${f%:*}) ;; \
+	     kit)  got='$(patsubst src/c4ix/%.c,%.c4o,$(filter %.c,$(C4IX_KIT_SRCS)))' ;; \
+	   esac; \
+	   [ "$$(echo $$got)" = "$$want" ] || \
+	     { echo "$(C4DOS_IX_DISK): $${f%:*} builds $$(echo $$got), not C4IX_MODS's $$want" >&2; exit 1; }; \
+	 done
 	@mkdir -p $(C4DOS_IX_DISK)
 	@sed 's/SIZE=[0-9]*/SIZE=33554432/' $(SRCS)/c4dos/fs/CONFIG.SYS > $(C4DOS_IX_DISK)/config.sys
 	@# c4bb's UART emits each byte as it is written, so the classic
@@ -864,7 +888,7 @@ $(C4DOS_IX_DISK): c4dos32.c4r dostar32.c4r cpp32.c4r c4cc32.c4r dosload32.c4r \
 	@# The C4KE rung. Everything above this line is what C4DOS needs to
 	@# build and boot a kernel; these four are what that kernel needs to
 	@# build C4IX ITSELF -- tar unpacks the source into its own RAM
-	@# filesystem, b4ke drives the twelve compiles and the link, and ls
+	@# filesystem, b4ke drives the compiles and the link, and ls
 	@# and ps are there so the shell has something to show.
 	@cp b4ke32.c4r     $(C4DOS_IX_DISK)/b4ke.c4r
 	@cp tar32.c4r      $(C4DOS_IX_DISK)/tar.c4r

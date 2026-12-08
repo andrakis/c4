@@ -1250,9 +1250,13 @@ static int sys_hostname(int op, char *buf, int len) {
 // checked against the real one and keys no one can guess.
 //
 // The date is the machine's world window's (libjs/world.js, c4pc's dev.c
-// world_rd): the host's time, read whenever it is asked for. There is no
-// window under native c4m and older machines: no date there (SYS_CLOCK's
-// realtime is -1, and libc's time() counts from the boot as before).
+// world_rd): the host's time, read once, when it is first asked for, and
+// carried on from there by the machine's own clock (TIME), so that every
+// clock here runs at one rate: a timeout (TIME's) measured with
+// gettimeofday (the date's) is the time it took, in a run slower than the
+// host's clock as in one that keeps up with it. There is no window under
+// native c4m and older machines: no date there (SYS_CLOCK's realtime is
+// -1, and libc's time() counts from the boot as before).
 //
 // Random numbers are the kernel's own generator's: ChaCha20's block
 // function (RFC 8439), its key taken from the window's RANDOM at boot and
@@ -1274,19 +1278,27 @@ static int rng_ready;           // 0 never seeded, 1 weak, 2 from the window, 3 
 static int world_caps() { return (__c4_info() & C4IX_I_WORLD) ? *(int *)W_CAPS : 0; }
 
 // the date: whole seconds since 1970 UTC, and *ms past them; 0 with none
+static int wall_s0, wall_ms0, wall_t0, wall_got;   // the date at TIME wall_t0
 int k_wall(int *ms) {
-    int s, t, m, tries;
+    int s, t, m, tries, d;
     *ms = 0;
-    if (!(world_caps() & WC_CLOCK)) return 0;
-    tries = 0;
-    do {
-        s = *(int *)W_SECS;
-        m = *(int *)W_MSECS;
-        t = *(int *)W_SECS;
-        ++tries;
-    } while (s != t && tries < 4);
-    *ms = m;
-    return t;
+    if (!wall_got) {
+        if (!(world_caps() & WC_CLOCK)) return 0;
+        tries = 0;
+        do {
+            s = *(int *)W_SECS;
+            m = *(int *)W_MSECS;
+            t = *(int *)W_SECS;
+            ++tries;
+        } while (s != t && tries < 4);
+        wall_t0 = __time();
+        wall_s0 = t;
+        wall_ms0 = m;
+        wall_got = 1;
+    }
+    d = __time() - wall_t0 + wall_ms0;
+    *ms = d % 1000;
+    return wall_s0 + d / 1000;
 }
 
 static unsigned rng_rotl(unsigned x, int n) {

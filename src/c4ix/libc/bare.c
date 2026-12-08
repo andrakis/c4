@@ -580,17 +580,24 @@ int ufork() { return 0 - 38; }   // ENOSYS: no MMU
 
 // The date and random numbers (docs/c4ix-tls.md, TLS0): the machine's
 // world window, read directly where INFO announces it, as C4IX's kernel
-// reads it; none (-1) where it does not. WHICH 1 is the machine's own
-// milliseconds since the start.
+// reads it; none (-1) where it does not. The date is read once and carried
+// on by the machine's own clock, as the kernel carries it (sys.c k_wall).
+// WHICH 1 is the machine's own milliseconds since the start.
 enum { C4I_WORLD_B = 0x2000000, BW_SECS = 0x5a0, BW_MSECS = 0x5a4, BW_RANDOM = 0x5a8, BW_CAPS = 0x5ac };
+static int bw_s0, bw_ms0, bw_t0, bw_got;
 int uclock(int which, int *out) {
-    int s, t, m, n;
+    int s, t, m, n, d;
     if (which == 1) { t = __time(); out[0] = t / 1000; out[1] = (t % 1000) * 1000000; return 0; }
-    if (which != 0 || !(__c4_info() & C4I_WORLD_B) || !(*(int *)BW_CAPS & 1)) return 0 - 1;
-    n = 0;
-    do { s = *(int *)BW_SECS; m = *(int *)BW_MSECS; t = *(int *)BW_SECS; ++n; } while (s != t && n < 4);
-    out[0] = t;
-    out[1] = m * 1000000;
+    if (which != 0) return 0 - 1;
+    if (!bw_got) {
+        if (!(__c4_info() & C4I_WORLD_B) || !(*(int *)BW_CAPS & 1)) return 0 - 1;
+        n = 0;
+        do { s = *(int *)BW_SECS; m = *(int *)BW_MSECS; t = *(int *)BW_SECS; ++n; } while (s != t && n < 4);
+        bw_t0 = __time(); bw_s0 = t; bw_ms0 = m; bw_got = 1;
+    }
+    d = __time() - bw_t0 + bw_ms0;
+    out[0] = bw_s0 + d / 1000;
+    out[1] = (d % 1000) * 1000000;
     return 0;
 }
 int ugetrandom(char *buf, int len) {

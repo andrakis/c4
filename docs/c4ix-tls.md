@@ -65,7 +65,12 @@ they were. The world window is the world's, which no run can repeat.
 
 ### The kernel (`src/c4ix/sys.c`)
 
-**The date** (`k_wall`) is read from the window whenever it is asked for.
+**The date** (`k_wall`) is read from the window once, when it is first asked for, and carried
+on from there by the machine's own clock (`TIME`). Every clock in C4IX then runs at one rate. A
+timeout, which runs on `TIME`, measured with `gettimeofday`, which gives the date, takes the time it
+says, even in a run slower than the host's clock: test-c4ix-smp's nettest found this. The date
+drifts from the host's only as far as the machine falls behind it, which a certificate's dates
+don't notice. The bare libc's `uclock` does the same.
 
 **`SYS_CLOCK` (279)** fills `out[0]` with seconds and `out[1]` with nanoseconds:
 - `which` 0 is the date (`CLOCK_REALTIME`), or -1 with no window;

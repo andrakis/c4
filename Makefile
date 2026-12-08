@@ -1907,6 +1907,7 @@ test-c4fc: c4th c4th.c4r $(C4M) c4sp c4mp c4 c4l.c $(C4RDUMP)
 	# -D, -U and -I spaced and joined (-DNAME, -UNAME, -IDIR) in c4lc and
 	# c4sc-host, the same image; then c4fc's -U, which must make it too
 	sh src/tests/c4lc-flags.sh
+	sh src/tests/c4lc-decl.sh
 	./c4th $(C4FC_ALL) -e ': GO C4FC-INIT -P S" ONE" -D S" TWO=2" -D S" GONE" -D S" GONE" -U S" src/tests/flagsinc" -I S" src/tests/c4lc_flags.c" C4FC ; GO' > .flags_fc.c4r
 	cmp .flags_s.c4r .flags_fc.c4r && echo "  c4fc: -U, the same image" && rm -f .flags_s.c4r .flags_fc.c4r
 	./c4th $(C4FC_LIB) src/c4fc/tests/dsl.f | cmp - src/c4fc/tests/expected/dsl.txt

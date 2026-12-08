@@ -319,13 +319,15 @@ DEFER BF-ASGN ( lhs rhs -- )
    0 ;
 
 \ -O: is y a local whose stores are left out (c4lc-gen's g:ds-sym?)? A
-\ non-volatile local or parameter, a scalar but not a long long, whose name
-\ tree.f's count says nothing reads.
+\ non-volatile local, a scalar but not a long long, whose name tree.f's count
+\ says nothing reads. Never a parameter (a slot above bp, the caller's: C4KE's
+\ trap handlers return a value by storing to theirs).
 : DS-TY? ( t -- f )
    DUP 896 < IF DROP -1 EXIT THEN  DUP 1024 < IF DROP 0 EXIT THEN  1024 - 63 AND 0<> ;
 : DS-SYM? ( y -- f ) {: y -- f :}
    DS-ON @ 0= IF 0 EXIT THEN
    y y.class @ c_loc <> IF 0 EXIT THEN
+   y y.val @ 0< 0= IF 0 EXIT THEN
    y y.q @ DROP-VBITS AND IF 0 EXIT THEN
    y y.ct @ DS-TY? 0= IF 0 EXIT THEN
    y y.name @ y y.nlen @ DS-DEAD? ;

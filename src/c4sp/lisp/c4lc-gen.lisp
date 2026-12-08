@@ -2561,12 +2561,14 @@
 ;; function is generated, how often each name is used in it, and how often as
 ;; the left side of an assignment whose value nobody wants (`x = E;`, a for's
 ;; first or third part): (NAME USES THOSE). A name used only that way is
-;; never read, so a non-volatile local or parameter of that name -- a scalar,
-;; not a float or a long long -- has its stores left out, and its initializer:
+;; never read, so a non-volatile local of that name -- a scalar, not a float
+;; or a long long -- has its stores left out, and its initializer:
 ;; what is left of each is E as a value nobody wants. A call by name counts as
 ;; a use (a local pointer to a function, called), and so does every name in
 ;; the unit, a global's too, so a name shared with one is never dead. sizeof's
-;; operand is not looked at: c4fc's parser has made it a number.
+;; operand is not looked at: c4fc's parser has made it a number. Never a
+;; parameter: its slot is in the caller's frame, and C4KE's trap handlers
+;; return a value by storing to theirs (op_time's `a = kernel_last_time;`).
 (define g:dsnames (list))
 (define g:ds-bump (lambda (n lhs) (set! g:dsnames (g:ds-bump/2 g:dsnames n lhs (list)))))
 (define g:ds-bump/2 (lambda (l n lhs acc)
@@ -2613,7 +2615,7 @@
 		(if (g:ds-dead? n)
 			(begin
 				(define s (g:find n))
-				(if (= (g:second s) 'loc)
+				(if (if (= (g:second s) 'loc) (< (- g:loc (index s 3)) 0) false)
 					(if (= 0 (bit:and (g:symq s) g:VBITS)) (g:dsty? (g:third s)) false)
 					false))
 			false)

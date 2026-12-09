@@ -63,7 +63,19 @@ sh('wait 4');
 
 let t = sh('cat /proc/meminfo');
 let m = info(t);
-check(m.heap === K(h.end - h.base) && near(m.used, K(h.used), USED_SLACK) && near(m.largest, K(h.largest()), 256) &&
+// The biggest block, as C4IX says it while cat runs, and the heap's once
+// cat has gone, may differ by blocks of frames that a few pages keep from
+// the heap: a block goes back only with its last frame (mmu.c), and cat's
+// own pages can take a block for as long as cat runs -- with S1's kernel
+// 1032 K of pages were in use, 8 K into a second 1 MB block, and the
+// biggest block was 1 MB short while cat ran (2026-12-09). meminfo says
+// how much is so kept (sparse). So the biggest block may be below the
+// heap's by that much (never above it), and it, with what is kept, holds
+// all that is free: no fixed slack that stops holding once the frames in
+// use pass the next block.
+const oneBlock = (largest, kept, free, slack) => largest <= K(h.largest()) + slack && largest + kept + slack >= K(h.largest()) &&
+  largest + kept + slack >= free;
+check(m.heap === K(h.end - h.base) && near(m.used, K(h.used), USED_SLACK) && oneBlock(m.largest, m.sparse || 0, m.free, 256) &&
   near(m.free, m.heap - m.used, 1) && m.swap > 0 && m.frames >= 0,
   `/proc/meminfo has the heap's size, use and biggest block (${m.heap} K, ${m.used} K, ${m.largest} K)`, t);
 
@@ -73,7 +85,10 @@ let r = row(t, 'memory');
 // prints: from the biggest block, when that is where it fits best, which
 // depends on where the holes lie -- 265 K less, with c4pc-or1k's slightly
 // bigger vm and desktop. So the slack is that much, not 256 K.)
-check(r && r[0] === m.heap && near(r[1], K(h.used), USED_SLACK) && near(r[3], K(h.largest()), 272) && /^swap: /m.test(t) && !/in pieces/.test(t),
+// ... and what free says is kept so (its "in blocks less than an eighth
+// in use" line, none when there is none), for the same reason
+const kept = +((/^Of programs' memory, +(\d+) K is in blocks less than an eighth in use/m.exec(t) || [])[1] || 0);
+check(r && r[0] === m.heap && near(r[1], K(h.used), USED_SLACK) && oneBlock(r[3], kept, r[2], 272) && /^swap: /m.test(t) && !/in pieces/.test(t),
   'free prints them, with swap, and the free memory in one piece', t);
 
 // the heap in pieces: 384 KB blocks while they come, every other given back

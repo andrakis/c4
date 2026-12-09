@@ -43,6 +43,18 @@ What the page gives it:
 - **One CPU, the asm.js core.** jor1k's `safe` core is far slower and never
   idles; its SMP core never worked well.
 
+## On the Pages site
+
+The site's sysroot is **andrakis/c4-or1k-sysroot**, a Pages site of its own
+on the same host, at `/c4-or1k-sysroot/`. `pages.sh` writes site.js `or1k`
+to point at it.
+- `libjs/or1k/mksysroot.py DIR` makes it from jor1k-sysroot. Left out are
+  Frontier: Elite II, the Monkey Island demo, the mikmod modules, and the
+  kernels and images the page doesn't use. `fs.json` is rewritten to match.
+- It is about 114 MB in 5779 files. Its README says what it has, what was
+  left out, and the licences.
+- It is published apart from the site, by hand: it changes almost never.
+
 ## In the C4PC hypervisor
 
 On the page's C4PC hypervisor (`?system=hv`), `linux-openrisc1000` is one

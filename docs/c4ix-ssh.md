@@ -205,7 +205,7 @@ cycle. The bulk figures are for 16 KB. The plan's estimates are given for compar
 - `fd_set` and `select` from `<sys/time.h>`, as POSIX has them (Dropbear includes no
   `<sys/select.h>`);
 - `basename` and `dirname` (`libgen.h`, string.c);
-- `getpass` (users.c; the bare libc has no termios), with ECHO off while the line is read;
+- `getpass`: S0 wrote one, and c4pc-intr's (posix.c) came in the merge, so that one stays;
 - `clock_t` in `<time.h>`;
 - `O_NOFOLLOW` (C4IX has no links to follow);
 - `IOV_MAX` and `IPPORT_RESERVED`;

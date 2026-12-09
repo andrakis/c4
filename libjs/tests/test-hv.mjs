@@ -5,7 +5,9 @@
 // vm create writes the host's systems; vm up starts a guest on a thread of
 // its own; vm send types at it and its console comes back in the log; a
 // file written on its disk is there after a restart; a second guest, and
-// pings between them, to VM 0 and to the router; the networks (vm
+// pings between them, to VM 0 and to the router; a name in use refused
+// (a machine's, and two vm creates of one name at once: one is made, with
+// net=lan in its vm.cfg); the networks (vm
 // network, vm net: docs/c4pc-network.md "Networks"): lab made, an
 // overlapping one refused, t moved onto lab while it runs (10.3.0.2, lab's
 // gateway answers, u on nat does not), u onto the host-only iso (its
@@ -90,6 +92,24 @@ try {
   ok(await step('vm create u 64 0 c4ix-text', /made: C4IX, its text console/, 60000), 'vm create u: no disk');
   ok(await step('vm up u', /vm 2: u up/, 120000), 'vm up u');
   ok(await step(null, /vm2 u: .*c4ix-sh/, 180000), `u booted (${at()})`);
+  // a name in use: a machine's (u running, t), and one two vm creates make at once
+  ok(await step('vm create u 64 0 c4ix', /vm: there is a machine u already/, 60000), 'vm create u again: refused (u is running)');
+  ok(await step('vm create t 64 0', /vm: there is a machine t already/, 60000), '... and t');
+  {
+    const at0 = text.length;
+    p.stdin.write('vm create dup 64 0 c4ix-text net=lan &\nvm create dup 64 0 c4ix-text net=lan\n');
+    const both = () => {
+      const s = text.slice(at0);
+      return [(s.match(/vm: \/vm\/dup\/vm\.cfg made/g) || []).length, (s.match(/vm: there is a machine dup already/g) || []).length];
+    };
+    for (const end = Date.now() + 120000; Date.now() < end && both()[0] + both()[1] < 2; ) await sleep(200);
+    const [made, refused] = both();
+    ok(made === 1 && refused === 1, `two vm create dup at once: one made, one refused (${made} made, ${refused} refused)`);
+    await step('wait', /done/, 30000);
+  }
+  ok(await step('cat /vm/dup/vm.cfg', /^net lan\r?$/m, 20000), '... net=lan in its vm.cfg');
+  ok(await step('vm create x 64 0 c4ix-text net=nosuch', /vm: no network nosuch/, 60000), 'vm create net=nosuch: refused');
+  ok(await step('vm delete dup -y', /vm: dup deleted/, 60000), 'vm delete dup');
   ok(await step('vm send t ping -c 2 10.4.0.3', /vm1 t: .*bytes from 10\.4\.0\.3/, 40000), 'the network: t pings u (10.4.0.3)');
   await settle(1, 't');
   ok(await step('vm send u ping -c 2 vm1', /vm2 u: .*bytes from 10\.4\.0\.2/, 40000), '... u pings t by its name (vm1)');

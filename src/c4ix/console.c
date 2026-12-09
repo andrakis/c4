@@ -55,6 +55,24 @@ static void con_open() { int k; k = 0; while (k < CPU_MAX) { con_gate[k] = 0; ++
 // reads come from it: the host still holds /dev/stdin's bytes back until
 // Enter, whatever else is open. 0 while cooked.
 static int  con_rawfd;
+// A terminal's line discipline, for when the kernel edits the line: lines
+// not echoed (ESC _ T n ESC \, termios's ICANON without ECHO: passwd's
+// password). The host is asked for its raw keys, as for top, since what
+// it does with a line is echo it, and they are made into lines here
+// that nobody sees typed: Backspace takes a character back, Ctrl-U the
+// line, Enter (CR, LF, or CR LF as one) ends it. What was read and not
+// yet taken stays in `in`, and goes out as it is (a line at a time,
+// cooked) once the program has the echo back: keys typed ahead are kept.
+// One per terminal -- the console's is con_ld; a pty would have its own.
+struct ttyld {
+    int  on;                    // lines are edited here, not echoed
+    int  cr;                    // the last key was CR: a LF straight after it is the same Enter
+    char in[CON_BUF];           // the host's keys, read and not yet taken
+    int  inpos, inlen;
+    char line[CON_BUF];         // the line being typed
+    int  nline;
+};
+static struct ttyld con_ld;
 // /var/log/kernel (below): the file, what waits for it, and whether tasks'
 // output is still logged -- declared up here, ahead of con_init
 enum { CON_PRE = 2048, CON_LOG_MAX = 262144 };
@@ -93,6 +111,55 @@ void con_wake() {
     con_open();
 }
 
+// The keys L has read and not handed on, into OUT (CON_BUF): while it
+// edits, the next whole line, if one has been typed; otherwise what is
+// there as it is -- a line at a time, unless RAW. Returns its length, 0
+// for nothing yet.
+static int ld_take(struct ttyld *l, char *out, int raw) {
+    int c, n;
+    if (!l->on) {
+        n = 0;
+        while (l->inpos < l->inlen) {
+            c = l->in[l->inpos];
+            ++l->inpos;
+            if (c == 10 && l->cr) { l->cr = 0; continue; }   // the Enter that ended the last line
+            l->cr = 0;
+            out[n] = c;
+            ++n;
+            if (c == 10 && !raw) return n;
+        }
+        return n;
+    }
+    while (l->inpos < l->inlen) {
+        c = l->in[l->inpos] & 255;
+        ++l->inpos;
+        if (c == 10 && l->cr) { l->cr = 0; continue; }
+        l->cr = c == 13;
+        if (c == 13 || c == 10) {
+            n = 0;
+            while (n < l->nline) { out[n] = l->line[n]; ++n; }
+            out[n] = 10;
+            l->nline = 0;
+            return n + 1;
+        }
+        if (c == 8 || c == 127) { if (l->nline) --l->nline; }
+        else if (c == 21 || c == 3) l->nline = 0;   // Ctrl-U; a Ctrl-C the host passed on
+        // Ctrl-D is the host's (its end of input): not a key of the line
+        else if (c != 4 && l->nline < CON_BUF - 1) { l->line[l->nline] = c; ++l->nline; }
+    }
+    return 0;
+}
+
+// The line discipline on or off. Off, a line half typed is dropped: it
+// was typed unseen, for the program that asked, and is no command. A CR
+// that ended the last line is kept in mind: its LF, read with it, is the
+// same Enter, whatever the program asks for meanwhile (passwd turns the
+// echo on and off again between its two questions).
+static void ld_set(struct ttyld *l, int on) {
+    if (l->on && !on) l->nline = 0;
+    l->on = on;
+}
+
 // 1 if a console read can be answered without stopping the machine.
 // End of file counts: a read there returns 0 immediately.
 //
@@ -105,6 +172,7 @@ int con_poll() {
     if (con_pos < con_len) return 1;
     if (con_eof) return 1;
     if (con_fd < 0) return 1;      // blocking fallback: pretend, then block
+    if ((n = ld_take(&con_ld, con_buf, con_rawfd != 0))) { con_pos = 0; con_len = n; return 1; }
 
     now = __c4_cycles();
     if (con_gate[cpu_self->id] && now - con_gate[cpu_self->id] < CON_POLL_CYCLES) return 0;
@@ -112,6 +180,24 @@ int con_poll() {
 
     con_pos = 0;
     con_len = 0;
+    if (con_ld.on) {
+        n = read(con_rawfd - 1, con_ld.in, CON_BUF);
+        if (n > 0) {
+            con_ld.inpos = 0;
+            con_ld.inlen = n;
+            if ((n = ld_take(&con_ld, con_buf, 1))) { con_len = n; return 1; }
+            return 0;
+        }
+        if (n == 0) {                  // the end of input: the line so far, then the end
+            con_eof = 1;
+            n = 0;
+            while (n < con_ld.nline) { con_buf[n] = con_ld.line[n]; ++n; }
+            con_ld.nline = 0;
+            con_len = n;
+            return 1;
+        }
+        return 0;
+    }
     n = read(con_rawfd ? con_rawfd - 1 : con_fd, con_buf, CON_BUF);
     if (n > 0) { con_len = n; return 1; }
     if (n == 0) { con_eof = 1; return 1; }
@@ -318,6 +404,11 @@ void con_booted() { con_booting = 0; klog_boot = 0; }
 // Ctrl-C stays an interrupt. The task that asked gives it back when it
 // dies (task_zombify), so a program stopped by Ctrl-C leaves the console
 // as it found it.
+//
+// Lines not echoed: ESC _ T n ESC \ (libc's tcsetattr, for ICANON without
+// ECHO: Busybox's passwd asking for a password). The keys are raw at the
+// host as for top, and con_ld makes them into lines (above); ESC _ T c
+// ESC \, or the task dying, gives the echo back.
 enum { CON_RUN = 256 };
 static char con_run[CON_RUN + 1];
 static int  con_nrun;
@@ -340,6 +431,7 @@ static void con_raw(int on) {
     int h;
     if (on && !con_rawfd && (h = open("/dev/tty", CON_O_RDONLY | CON_O_NONBLOCK)) >= 0) con_rawfd = h + 1;
     if (!on && con_rawfd) { close(con_rawfd - 1); con_rawfd = 0; }
+    if (!on) ld_set(&con_ld, 0);
     if (on && (t = sched_current())) con_rawown = t->id;
 }
 
@@ -355,7 +447,7 @@ static void con_tbyte(int c) {
     if (con_tst == 4 && c == 27) { con_tst = 5; return; }
     if (con_tst == 5 && c == '\\') {
         con_tst = 0;
-        if (con_tmode == 'r') con_raw(1);
+        if (con_tmode == 'r' || con_tmode == 'n') { con_raw(1); ld_set(&con_ld, con_tmode == 'n' && con_rawfd); }
         if (con_tmode == 'c') con_raw(0);
         return;
     }

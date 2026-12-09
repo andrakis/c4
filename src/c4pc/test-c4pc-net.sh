@@ -7,6 +7,8 @@
 # and "vm2 b:" lines. Driven over COM1 (qser.py):
 #   - hostnames: VM 0 "control", a and b their machines' names in their
 #     prompts; `hostname box-a` at a changes its prompt
+#   - a password typed at VM 0 over COM1 (Busybox's passwd) is not echoed
+#     (console.c's lines not echoed), and the echo is back after it
 #   - each machine's card (ifconfig): 10.4.0.1, .2 and .3
 #   - ping: VM 0 to a, a to b, b to VM 0 (by name), b to itself (loopback),
 #     and to an address nobody has (no replies, the ARP unanswered)
@@ -59,6 +61,8 @@ QSER_T=60 python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep:
   "send:hostname\\n" "expect:c4ix@control:/$" "send:vm send a hostname\\n" "expect:vm1 a: c4ix@a:/$" \
   "send:vm send a hostname box-a\\n" "expect:vm1 a: c4ix@box-a:/$" "send:vm send a hostname\\n" "expect:vm1 a: box-a" \
   "send:vm send a hostname a\\n" "expect:vm1 a: c4ix@a:/$" \
+  "send:busybox passwd\\n" "expect:New password:" "send:Pw-c0m1-unseen\\n" "expect:Retype password:" \
+  "send:Pw-c0m1-unseen\\n" "expect:changed" "send:echo seen-again\\n" "expect:seen-again" \
   "send:ifconfig\\n" "expect:RX packets" \
   "send:vm send a ifconfig\\n" "expect:vm1 a:         RX packets" \
   "send:vm send b ifconfig\\n" "expect:vm2 b:         RX packets" \
@@ -130,6 +134,9 @@ has () { grep -qaF -- "$2" $L && ok "$1" || bad "$1 ('$2')"; }
 # ... at the start of a line: VM 0's own output, not a guest's
 own () { grep -qa -- "^$2" $L && ok "$1" || bad "$1 ('$2')"; }
 own "hostname: VM 0 is control" "control$"
+has "passwd at VM 0 over COM1: the password changed" "changed"
+grep -qaF "Pw-c0m1-unseen" $L && bad "passwd: the password was echoed over COM1" || ok "passwd: the password typed over COM1, never shown"
+grep -qa "^echo seen-again" $L && ok "passwd: the echo is back after it" || bad "passwd: the echo is back after it"
 has "hostname: a's prompt has its machine's name" "vm1 a: c4ix@a:/$"
 has "hostname: ... and b's" "vm2 b: c4ix@b:/$"
 has "hostname: a renamed, in its prompt" "vm1 a: c4ix@box-a:/$"

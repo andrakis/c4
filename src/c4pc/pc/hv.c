@@ -1001,6 +1001,18 @@ static void report(void) {
   extern int pc_lock_report(char *, int);
   static char b[600];
   if (pc_lock_report(b, sizeof b)) { hv_out("c4pc: hv: the device lock, the last 30 s: "); hv_out(b); hv_out("\n"); }
+  /* the PC's card, when it took or sent anything: its frames, and what it
+   * lost (e1000.c's counts, those of vm network's card line) */
+  { static unsigned long long c0[E1000_NCOUNTS];
+    unsigned long long *c = e1000_counts;
+    if (e1000_on_card() && (c[E1000_RX] != c0[E1000_RX] || c[E1000_TX] != c0[E1000_TX] || c[E1000_RESETS] != c0[E1000_RESETS])) {
+      hv_out("c4pc: hv: the PC's card, the last 30 s: "); outn((i64)(c[E1000_RX] - c0[E1000_RX])); hv_out(" frames in, ");
+      outn((i64)(c[E1000_TX] - c0[E1000_TX])); hv_out(" out; "); outn((i64)(c[E1000_MISSED] - c0[E1000_MISSED])); hv_out(" missed, every buffer full ");
+      outn((i64)(c[E1000_RXFULL] - c0[E1000_RXFULL])); hv_out(" times, "); outn((i64)(c[E1000_TXFULL] - c0[E1000_TXFULL])); hv_out(" sends dropped, ");
+      outn((i64)(c[E1000_RESETS] - c0[E1000_RESETS])); hv_out(" resets\n");
+      for (int k = 0; k < E1000_NCOUNTS; k++) c0[k] = c[k];
+    }
+  }
   /* (VM 0's sound: the card's own line, aring.h) */
   /* the frames a second each display drew (its presents and flips), and
    * the screen showed (pc.c: display_tick's that found a new one) */

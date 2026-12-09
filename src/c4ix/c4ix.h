@@ -155,7 +155,8 @@ enum {
     SYS_FMAP = 257,
     // the network (net.c, docs/c4pc-network.md): a socket's fd (args[0] 1
     // UDP, 2 ICMP echo, 3 TCP; args[1] C4IX_O_NONBLOCK, Linux's
-    // SOCK_NONBLOCK); its port or ident (0: one chosen); a datagram out
+    // SOCK_NONBLOCK); its port or ident (0: one chosen), and the address
+    // it is bound to at args[2] (0 any: getsockname's); a datagram out
     // ({buf, len, ip, port} at args[1]); the next in ({buf, len, ip, port,
     // deadline} at args[1]: the deadline the machine's ms, 0 none, -1 do
     // not wait; -2 when it passed); the card's counts (op 0), its address
@@ -471,7 +472,9 @@ void         vfs_touch(struct vnode *vn);        // it changed: give it the next
 int          vfs_link(char *path, char *newpath);   // a second name for a RAM file
 int          vfs_truncate(struct vnode *vn, int len);  // a RAM file cut, or grown with zeros, to LEN
 int          vfs_unlink(char *path);
-int          vfs_rename(char *path, char *newname);
+// PATH moved to NEWPATH on its filesystem, what is there replaced; a NEWPATH
+// with no '/' is a name in PATH's directory. 0, or -errno (EXDEV: another)
+int          vfs_rename(char *path, char *newpath);
 int          vfs_lazyfile(char *path, char *host, int size);
 int          vfs_relazy(char *path, char *host, int stamp);
 void         mmu_counts(int *c);   // /proc/meminfo's, ten: user frames, swap, the heap's biggest block (mmu.c)
@@ -559,7 +562,7 @@ void net_tick(int now);                // each ms, from the scheduler's trap
 int  net_socket(int kind);             // a slot, or -1
 void net_close(int s);
 int  net_readable(int s);
-int  net_bind(int s, int port);
+int  net_bind(int s, int port, int ip);
 int  net_sendto(int s, int *w);
 int  net_recvfrom(int s, int *w);      // NET_AGAIN: none yet
 int  net_read(int s, char *buf, int len);

@@ -183,6 +183,7 @@ int  ftruncate(int fd, int len);
 // groups are the kernel's (setsid, setpgid, tcsetpgrp), for its ptys
 int  getppid();
 int  getuid();
+int  getpagesize();
 int  geteuid();
 int  getgid();
 int  getegid();

@@ -280,7 +280,40 @@ VARIABLE NDROP     0 NDROP !
 
 GENERIC: REFS ( node -- )
 
-: SYM-REF ( y -- )  DUP y.name @ SWAP y.nlen @ REF, ;
+\ -O: stores to a local nothing reads (c4lc-gen's g:ds-walk). Before a
+\ function is generated, how often each name is used in it (DS-T), and how
+\ often as the left side of an assignment whose value nobody wants (DS-L):
+\ `x = E;`, a for's first or third part. A name used only that way is never
+\ read, so gen.f leaves out a non-volatile scalar local's stores of that name
+\ and its initializer (DS-SYM?). The walk is REFS with DS-COUNTING set, so
+\ every name REFS sees counts: a call's, a global's, a function's.
+1024 CONSTANT DSMAX
+CREATE DS-A DSMAX CELLS ALLOT   CREATE DS-U DSMAX CELLS ALLOT
+CREATE DS-T DSMAX CELLS ALLOT   CREATE DS-L DSMAX CELLS ALLOT
+VARIABLE #DS   0 #DS !
+VARIABLE DS-COUNTING   0 DS-COUNTING !
+VARIABLE DS-ON   0 DS-ON !                \ this function's counts hold
+: DS-FIND ( a u -- i|-1 ) {: a u -- i :}
+   #DS @ 0 ?DO
+      u I CELLS DS-U + @ = IF
+         a  I CELLS DS-A + @  u BYTES= IF I UNLOOP EXIT THEN
+      THEN
+   LOOP -1 ;
+: DS-NOTE ( a u lhs -- ) {: a u l | i -- :}
+   a u DS-FIND TO i
+   i 0< IF
+      #DS @ DSMAX < 0= IF ." c4fc: too many names in one function" CR ABORT THEN
+      #DS @ TO i  1 #DS +!
+      a i CELLS DS-A + !  u i CELLS DS-U + !  0 i CELLS DS-T + !  0 i CELLS DS-L + !
+   THEN
+   1 i CELLS DS-T + +!  l i CELLS DS-L + +! ;
+: DS-DEAD? ( a u -- f ) {: a u | i -- f :}
+   a u DS-FIND TO i
+   i 0< IF -1 EXIT THEN
+   i CELLS DS-T + @  i CELLS DS-L + @ = ;
+: SYM-REF ( y -- )
+   DS-COUNTING @ IF DUP y.name @ SWAP y.nlen @ 0 DS-NOTE EXIT THEN
+   DUP y.name @ SWAP y.nlen @ REF, ;
 : REFS? ( n -- )    ?DUP IF REFS THEN ;
 : REFS-ARGS ( n -- ) {: n | v -- :}
    n >args @ TO v
@@ -318,7 +351,15 @@ GENERIC: REFS ( node -- )
 :M REFS n_land  {: n -- :}  n >lhs @ REFS  n >rhs @ REFS ;M
 :M REFS n_member  >lhs @ REFS ;M
 :M REFS n_cast    >expr @ REFS ;M
-:M REFS n_expst   >expr @ REFS ;M
+\ a value nobody wants: counting, a store to a name is that name's DS-L too
+: DS-EXPR ( x -- ) {: x | l -- :}
+   DS-COUNTING @ IF x >TAG n_asgn = IF
+      x >lhs @ TO l
+      l >TAG n_var = l >TAG n_gvar = OR IF
+         l >sym @ DUP y.name @ SWAP y.nlen @ 1 DS-NOTE
+         x >rhs @ REFS EXIT THEN THEN THEN
+   x REFS ;
+:M REFS n_expst   >expr @ DS-EXPR ;M
 :M REFS n_ret     >expr @ REFS? ;M
 :M REFS n_linit   >expr @ REFS? ;M
 :M REFS n_lagg {: n | v -- :}
@@ -336,7 +377,8 @@ GENERIC: REFS ( node -- )
 :M REFS n_do     {: n -- :}  n >cond @ REFS  n >body @ REFS ;M
 :M REFS n_switch {: n -- :}  n >cond @ REFS  n >body @ REFS ;M
 :M REFS n_for    {: n -- :}
-   n >init @ REFS?  n >cond @ REFS?  n >step @ REFS?  n >body @ REFS ;M
+   n >init @ ?DUP IF DS-EXPR THEN  n >cond @ REFS?
+   n >step @ ?DUP IF DS-EXPR THEN  n >body @ REFS ;M
 :M REFS n_blk    {: n | v -- :}
    n >list @ TO v
    n >len @ 0 ?DO I CELLS v + @ REFS LOOP ;M

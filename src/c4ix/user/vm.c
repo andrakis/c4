@@ -49,9 +49,14 @@
 //                                      kept in /vm/networks.cfg
 //   vm mkdisk FILE MB                  a disk image of MB, all of its blocks
 //                                      written (a guest's disk must have them)
-//   vm create NAME MB DISK_MB [SYSTEM|ISO] [cpus=N] [swap=MB] [autostart]
+//   vm create NAME MB DISK_MB [SYSTEM|ISO] [cpus=N] [swap=MB] [net=NET] [autostart]
 //                                      /vm/NAME: a disk image (none for 0) and
-//                                      vm.cfg, for SYSTEM (c4ix by default):
+//                                      vm.cfg (net: nat, lan, none or one of
+//                                      vm network's; nat by default). A NAME a
+//                                      machine has, or another vm create is
+//                                      making, is refused: /vm/NAME is made
+//                                      first, and only if it is not there.
+//                                      For SYSTEM (c4ix by default):
 //                                        c4ix       C4IX's desktop
 //                                        c4ix-text  C4IX at its text console
 //                                        c4ke       C4KE, at its shell
@@ -802,12 +807,38 @@ static int is_image(char *name) {
     return 0;
 }
 
+// a new machine's name: letters, digits, - and _, 23 at most, not starting
+// with a digit (vm reads that as a machine's number), not images or control
+static int new_name_ok(char *s) {
+    int k;
+    if (s[0] >= '0' && s[0] <= '9') return 0;
+    k = 0;
+    while (s[k]) {
+        if (!((s[k] >= 'a' && s[k] <= 'z') || (s[k] >= 'A' && s[k] <= 'Z') || (s[k] >= '0' && s[k] <= '9') || s[k] == '-' || s[k] == '_')) return 0;
+        ++k;
+    }
+    return k > 0 && k < 24 && ustrcmp(s, "images") && ustrcmp(s, "control");
+}
+// DIR (/vm/NAME, made by create_dir) and the files put in it, gone again
+static void create_undo(char *dir) {
+    char f[64], p[160];
+    int n;
+    n = 0;
+    while (ureaddir(dir, 0, f) >= 0 && n < 100) { upathjoin(p, 160, dir, f); if (uunlink(p) < 0) break; ++n; }
+    uunlink(dir);
+}
+
 // /vm/NAME: its disk image and a vm.cfg for SYSTEM (c4ix if 0), or for
-// C4IX's desktop with the ISO file SYSTEM as its CD
-static int create(char *name, int mb, int dmb, char *system, int cpus, int autostart) {
+// C4IX's desktop with the ISO file SYSTEM as its CD; on network NET (0: nat)
+static int create(char *name, int mb, int dmb, char *system, int cpus, int autostart, char *net) {
     int fd, s;
-    char disk[128], *iso;
+    char disk[128], dir[96], *iso;
     s = 0; iso = 0;
+    if (!new_name_ok(name)) { ufprintf(STDERR, "vm: %s: a name is letters, digits, - and _, 23 at most, not starting with a digit\n", name); return 1; }
+    if (net && there() && ustrcmp(net, "nat") && ustrcmp(net, "lan") && ustrcmp(net, "bridge") && ustrcmp(net, "none")) {
+        nets_load();
+        if (net_index(net) < 0) { ufprintf(STDERR, "vm: no network %s (vm network lists them; vm network add makes one)\n", net); return 1; }
+    }
     if (system) {
         while (s < N_SYS && ustrcmp(system, sys_name[s])) ++s;
         if (s == N_SYS) {
@@ -826,20 +857,27 @@ static int create(char *name, int mb, int dmb, char *system, int cpus, int autos
         if (dmb > 0) { uprintf("vm: %s has no disk of its own (its files are the host's, kept in memory): none made\n", sys_name[s]); dmb = 0; }
         cpus = 1;
     }
+    // the name, taken: none of the hypervisor's machines has it, and
+    // /vm/NAME is made here or not at all -- the kernel's mkdir fails on one
+    // there already, so of two vm creates of one name at once only one gets it
+    if (there() && find(name) > 0) { ufprintf(STDERR, "vm: there is a machine %s already (vm lists them): choose another name\n", name); return 1; }
+    umkdir("/vm");
+    upathjoin(dir, 96, "/vm", name);
+    if (umkdir(dir) < 0) {
+        ufprintf(STDERR, "vm: there is a machine %s already (%s is there; vm delete %s removes it): choose another name\n", name, dir, name);
+        return 1;
+    }
     // its system's files, from the disc if they are not here yet (none: the host's)
     if (!host_images()) {
         upathjoin(from_buf, 256, "/vm/images", sys_kernel[s]);
-        if (file_size(from_buf) <= 0 && images()) return 1;
+        if (file_size(from_buf) <= 0 && images()) { create_undo(dir); return 1; }
         upathjoin(from_buf, 256, "/vm/images", sys_boot[s]);
-        if (file_size(from_buf) <= 0 && images()) return 1;
+        if (file_size(from_buf) <= 0 && images()) { create_undo(dir); return 1; }
     }
-    umkdir("/vm");
-    upathjoin(path_buf, 256, "/vm", name);
-    umkdir(path_buf);
-    upathjoin(disk, 128, path_buf, "disk0.img");
-    if (dmb > 0 && mkdisk(disk, dmb)) return 1;
-    upathjoin(path_buf, 256, path_buf, "vm.cfg");
-    if ((fd = uopen(path_buf, O_WR + O_CREATE + O_TRUNCATE)) < 0) { ufprintf(STDERR, "vm: cannot write %s\n", path_buf); return 1; }
+    upathjoin(disk, 128, dir, "disk0.img");
+    if (dmb > 0 && mkdisk(disk, dmb)) { create_undo(dir); return 1; }
+    upathjoin(path_buf, 256, dir, "vm.cfg");
+    if ((fd = uopen(path_buf, O_WR + O_CREATE + O_TRUNCATE)) < 0) { ufprintf(STDERR, "vm: cannot write %s\n", path_buf); create_undo(dir); return 1; }
     ufprintf(fd, "# %s: %s. vm up %s starts it (docs/c4pc-hypervisor.md)\n", name, sys_label[s], name);
     if (dmb > 0 && s < 2)
         ufprintf(fd, "# install, in it, puts C4IX on hd0; then boot -, args --root hd0p1 --desktop --no-top\n");
@@ -849,8 +887,10 @@ static int create(char *name, int mb, int dmb, char *system, int cpus, int autos
     if (iso) ufprintf(fd, "cdrom %s\n", iso);
     ufprintf(fd, "args %s\nautostart %s\n", sys_args[s], autostart ? "yes" : "no");
     if (cpus > 1) ufprintf(fd, "cpus %d\n", cpus);
-    // bridged onto the relay, as jor1k is: its own address by DHCP (vm net NAME nat: behind the router)
-    if (s == SYS_OR1K) ufprintf(fd, "net bridge\n");
+    // its network, as said (vm net's words); Linux on OpenRISC bridged onto
+    // the relay unless said, as jor1k is: its own address by DHCP
+    if (net && ustrcmp(net, "nat")) ufprintf(fd, "net %s\n", ustrcmp(net, "bridge") ? net : "lan");
+    else if (!net && s == SYS_OR1K) ufprintf(fd, "net bridge\n");
     uclose(fd);
     uprintf("vm: %s made: %s. vm up %s starts it\n", path_buf, sys_label[s], name);
     return 0;
@@ -989,7 +1029,7 @@ static int usage() {
     ufprintf(STDERR, "          forward [tcp|udp PORT ID:PORT2] | forward -d tcp|udp PORT |\n");
     ufprintf(STDERR, "          net [ID nat|none|NETWORK | ID lan [A.B.C.D/N[,GW[,DNS]]]] |\n");
     ufprintf(STDERR, "          network [add NAME A.B.C.D/N [outside|hostonly] | set NAME [A.B.C.D/N] [outside|hostonly] | del NAME] |\n");
-    ufprintf(STDERR, "          mkdisk FILE MB | create NAME MB DISK_MB [c4ix|c4ix-text|c4ke|c4dos|ISO] [cpus=N] [swap=MB] [autostart] |\n");
+    ufprintf(STDERR, "          mkdisk FILE MB | create NAME MB DISK_MB [c4ix|c4ix-text|c4ke|c4dos|ISO] [cpus=N] [swap=MB] [net=NET] [autostart] |\n");
     ufprintf(STDERR, "          images | mkswap NAME MB | up NAME | autostart | log]\n");
     return 2;
 }
@@ -1203,22 +1243,23 @@ int main(int argc, char **argv) {
     if (k >= 3 && !ustrcmp(argv[0] + k - 3, "vmd")) return there() ? autostart() : 0;
     if (k >= 7 && !ustrcmp(argv[0] + k - 7, "vmd.c4r")) return there() ? autostart() : 0;
     if (argc > 1 && !ustrcmp(argv[1], "create")) {
-        // NAME MB DISK_MB [SYSTEM|ISO], then cpus=N, swap=MB, autostart
-        char *sys;
+        // NAME MB DISK_MB [SYSTEM|ISO], then cpus=N, swap=MB, net=NET, autostart
+        char *sys, *cnet;
         int cpus, swapmb, autos, a;
         if (argc < 5) return usage();
-        sys = 0; cpus = 1; swapmb = 0; autos = 0;
+        sys = 0; cpus = 1; swapmb = 0; autos = 0; cnet = 0;
         a = 5;
-        if (a < argc && ustrncmp(argv[a], "cpus=", 5) && ustrncmp(argv[a], "swap=", 5) && ustrcmp(argv[a], "autostart")) { sys = argv[a]; ++a; }
+        if (a < argc && ustrncmp(argv[a], "cpus=", 5) && ustrncmp(argv[a], "swap=", 5) && ustrncmp(argv[a], "net=", 4) && ustrcmp(argv[a], "autostart")) { sys = argv[a]; ++a; }
         while (a < argc) {
             if (!ustrncmp(argv[a], "cpus=", 5)) cpus = uatoi(argv[a] + 5);
             else if (!ustrncmp(argv[a], "swap=", 5)) swapmb = uatoi(argv[a] + 5);
+            else if (!ustrncmp(argv[a], "net=", 4) && argv[a][4]) cnet = argv[a] + 4;
             else if (!ustrcmp(argv[a], "autostart")) autos = 1;
             else return usage();
             ++a;
         }
         if (cpus < 1 || cpus > 8) { ufprintf(STDERR, "vm: cpus=1 to 8\n"); return 1; }
-        if (create(argv[2], uatoi(argv[3]), uatoi(argv[4]), sys, cpus, autos)) return 1;
+        if (create(argv[2], uatoi(argv[3]), uatoi(argv[4]), sys, cpus, autos, cnet)) return 1;
         return swapmb > 0 ? mkswap(argv[2], swapmb) : 0;
     }
     if (argc > 1 && !ustrcmp(argv[1], "images")) return argc == 3 ? vm_images(argv[2]) : images();

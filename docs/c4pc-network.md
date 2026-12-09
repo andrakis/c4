@@ -1096,6 +1096,21 @@ Two faults, both reproduced with Python's ftplib (test-c4pc-ftp):
   root` in both columns, from libc's `getpwuid`, root built in where a
   chroot hides /etc/passwd.
 
+**duke3d.grp came out wrong (2026-12-09).** The user's 44 MB GRP,
+uploaded by WinSCP and then copied with `cp`, failed Duke3D's check.
+FTP was not at fault: TYPE is a no-op in Busybox's ftpd (always binary,
+no line endings touched), and 44,348,015 random bytes came through intact
+in PASV, PORT and WinSCP's way (`NAME.filepart`, then a rename), as
+`crc32`, `cp` and Busybox's `cp` on ext2 (double indirect blocks, read
+again after a remount, and by the host's debugfs) all said. **RAM files**
+were: a RAM file's buffer doubled as it grew, a new block twice its size
+while the old was still held, and past 32 MB that was 64 MB in one
+piece. With 170 MB of 260 free, a second 44 MB file, or a `cp` of one
+into RAM, stopped at 32 MB: `cp` said "no room after 32768 KB", ftpd
+answered 451, and each left a 32 MB file behind. `vn_grow` (vfs.c) now
+doubles only up to 1 MB, then grows to a quarter more than asked, or
+exactly what was asked when that is not there.
+
 `make test-c4pc-ftp` (`src/c4pc/test-c4pc-ftp.sh`) checks it: c4pc in
 QEMU, VM 0 bridged onto QEMU's user network (`--control-bridge`), and
 `src/c4pc/ftpcheck.py` on the host, ftplib forwarding each data port the
@@ -1104,7 +1119,8 @@ machine's), EPSV, PORT, LIST in `ls -l`'s form with the new folder and
 file and their sizes, NLST, MKD, STOR, RETR, SIZE, CWD, DELE, RNFR/RNTO,
 for ftpd started by hand (NOMMU and MMU) and by `ftpserver` (and `-r -a`:
 anonymous, uploads refused), and `ftpserver`'s own messages, `status`
-and `stop`.
+and `stop`; then the 44 MB file three ways into RAM and onto ext2, with
+`crc32` and `cp` in the machine.
 
 ## libjs on a relay: jor1k's network (2026-12-07)
 

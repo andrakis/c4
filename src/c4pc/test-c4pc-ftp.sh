@@ -19,6 +19,14 @@
 #   - ftpserver on port 21 (the MMU's Busybox, chosen by itself): the
 #     same checks, and it names the lease to connect to; then ftpserver
 #     -r -a: anonymous logins, read-only (STOR and MKD refused)
+#   - binary and big (a duke3d.grp of random bytes, 44,348,015 of them,
+#     TYPE I): up in PASV, in PORT and as WinSCP sends one (NAME.filepart,
+#     then a rename), each fetched back to the host's CRC-32; into RAM
+#     (where a second such file, or a cp of one, stopped at 32 MB: vfs.c's
+#     vn_grow) and onto an ext2 disk (hd0, its double indirect blocks).
+#     In the machine: crc32 of each, cp (C4IX's, and Busybox's) to another
+#     file, RAM to ext2, all the host's CRC-32, again after a remount, and
+#     the host's debugfs reads the disk's copies the same
 # Needs c4pc.elf, c4pc.iso, .c4pc/kernel/c4ix32.c4r and .c4pc/disk.tar
 # (make c4pc.iso), QEMU with KVM (~/opt/pctools) and python3.
 #   QEMU=path    the emulator   SMP=N   the PC's processors (default 2)
@@ -38,8 +46,10 @@ done
 if [ ! -x "$Q" ] || [ ! -w /dev/kvm ]; then echo "  skip  FTP in QEMU (no qemu-system-x86_64 with KVM)"; exit 0; fi
 CP=${PORT:-$((30000 + $$ % 2000))}
 
-rm -f $W/ser.sock $W/mon.sock $W/s.txt $W/hd.img; truncate -s 512M $W/hd.img
-timeout 1500 "$Q" -accel kvm -cpu host -smp ${SMP:-2} -m 1536 -machine pc,vmport=off -display none -no-reboot \
+# the big file: Duke Nukem 3D's GRP's size, random bytes
+BIGCRC=$(python3 -c 'import os,sys,zlib; d=os.urandom(44348015); open(sys.argv[1],"wb").write(d); print("%08x %d" % (zlib.crc32(d), len(d)))' $W/big.bin)
+rm -f $W/ser.sock $W/mon.sock $W/s.txt $W/hd.img; truncate -s 1G $W/hd.img
+timeout 2400 "$Q" -accel kvm -cpu host -smp ${SMP:-2} -m 1536 -machine pc,vmport=off -display none -no-reboot \
   -netdev user,id=n0 -device e1000,netdev=n0 \
   -serial unix:$W/ser.sock,server=on,wait=off -monitor unix:$W/mon.sock,server=on,wait=off \
   -drive file=$W/hd.img,format=raw,if=ide,index=0 -drive file=c4pc.iso,media=cdrom,if=ide,index=2,readonly=on \
@@ -64,7 +74,9 @@ EOF
 ( client 1 21 nommu 'tcpsvd: listening on' 1
   client 2 2121 mmu 'tcpsvd: listening on' 2
   client 3 21 ftpserver '^ftpserver: serving /srv3 on port 21,' 1
-  client 4 2200 anon-ro '^ftpserver: serving /srv3 on port 2200,' 1 anonymous guest ro ) &
+  client 4 2200 anon-ro '^ftpserver: serving /srv3 on port 2200,' 1 anonymous guest ro
+  client 5 2300 big-ram '^ftpserver: serving /srv4 on port 2300,' 1 root secret big $W/big.bin
+  client 6 2400 big-ext2 '^ftpserver: serving /vm/srv on port 2400,' 1 root secret big $W/big.bin ) &
 cl=$!
 QSER_T=300 python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep:2" \
   "send:mkdir /srv\\n" "send:mkdir /srv2\\n" "send:mkdir /srv3\\n" "sleep:1" \
@@ -86,11 +98,37 @@ QSER_T=300 python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep
   "until:700:$W/c4.done" "send:ftpserver status\\n" "expect:port 2200, task" "sleep:1" \
   "send:ftpserver stop -p 2200\\n" "expect:stopped" "sleep:1" \
   "send:ftpserver status\\n" "expect:none running" "sleep:1" \
+  "send:mkdir /srv4\\n" "send:ftpserver -p 2300 /srv4\\n" "expect:stop it with" \
+  "until:900:$W/c5.done" "send:ftpserver stop\\n" "expect:stopped" "sleep:1" \
+  "send:crc32 /srv4/pasv.bin /srv4/port.bin /srv4/winscp.bin\\n" "expect: /srv4/winscp.bin" "sleep:1" \
+  "send:rm /srv4/port.bin /srv4/winscp.bin\\n" "sleep:2" \
+  "send:cp /srv4/pasv.bin /srv4/cp.bin\\n" "sleep:5" "send:crc32 /srv4/cp.bin\\n" "expect: /srv4/cp.bin" "sleep:1" \
+  "send:mkfs hd0\\n" "sleep:3" "send:mkdir /vm\\n" "send:mount hd0 /vm\\n" "sleep:2" "send:mkdir /vm/srv\\n" "sleep:1" \
+  "send:cp /srv4/pasv.bin /vm/fromram.bin\\n" "sleep:5" "send:crc32 /vm/fromram.bin\\n" "expect: /vm/fromram.bin" "sleep:1" \
+  "send:rm /srv4/pasv.bin /srv4/cp.bin\\n" "sleep:2" \
+  "send:ftpserver -p 2400 /vm/srv\\n" "expect:stop it with" \
+  "until:900:$W/c6.done" "send:ftpserver stop\\n" "expect:stopped" "sleep:1" \
+  "send:crc32 /vm/srv/pasv.bin /vm/srv/port.bin /vm/srv/winscp.bin\\n" "expect: /vm/srv/winscp.bin" "sleep:1" \
+  "send:cp /vm/srv/pasv.bin /vm/cp.bin\\n" "sleep:5" "send:crc32 /vm/cp.bin\\n" "expect: /vm/cp.bin" "sleep:1" \
+  "send:busybox cp /vm/srv/port.bin /vm/bbcp.bin\\n" "sleep:5" "send:crc32 /vm/bbcp.bin\\n" "expect: /vm/bbcp.bin" "sleep:1" \
+  "send:umount /vm\\n" "sleep:3" "send:mount hd0 /vm\\n" "sleep:3" \
+  "send:crc32 /vm/srv/winscp.bin /vm/cp.bin /vm/bbcp.bin /vm/fromram.bin\\n" "expect: /vm/fromram.bin" "sleep:1" \
+  "send:umount /vm\\n" "sleep:3" \
   "send:shutdown\\n" "sleep:10" > $W/qser.out
 st=$?
 kill $q 2> /dev/null; wait $q 2> /dev/null
 kill $cl 2> /dev/null; wait $cl 2> /dev/null
-rm -f $W/hd.img
+# the disk's copies as the host's debugfs reads them
+dbgcrc=
+if command -v debugfs > /dev/null; then
+  for f in /srv/pasv.bin /srv/port.bin /srv/winscp.bin /cp.bin /bbcp.bin /fromram.bin; do
+    rm -f $W/dump.bin
+    debugfs -R "dump $f $W/dump.bin" $W/hd.img > /dev/null 2>&1
+    dbgcrc="$dbgcrc$f $( [ -f $W/dump.bin ] && python3 -c 'import sys,zlib; d=open(sys.argv[1],"rb").read(); print("%08x %d" % (zlib.crc32(d), len(d)))' $W/dump.bin)
+"
+  done
+fi
+rm -f $W/hd.img $W/dump.bin $W/big.bin
 tr -d '\r' < $W/s.txt > $W/s.lf
 L=$W/s.lf
 [ $st = 0 ] && ok "every step's answer came" || bad "a step's answer never came (qser: $(cat $W/qser.out))"
@@ -108,10 +146,28 @@ has "ftpserver stop stops it" "ftpserver: stopped the one on port 2100"
 has "ftpserver on port 21: ftp://ADDRESS/" "  connect to ftp://$ip/ as root"
 has "ftpserver -r -a: read-only and anonymous, said" "ftpserver: serving /srv3 on port 2200, read-only, logins as root or anonymous"
 has "ftpserver status: none at the end" "ftpserver: none running"
-for t in nommu mmu ftpserver anon-ro; do
+for t in nommu mmu ftpserver anon-ro big-ram big-ext2; do
   grep -a "^$t: " $W/client.log | grep -v "^$t: | \|^$t: FEAT\|^$t: SYST\|^$t: the control" | sed 's/^/    /'
   grep -qa "^$t: passed" $W/client.log && ok "$t: the client's checks passed" || bad "$t: the client's checks"
 done
+# the big file in the machine: crc32's "CRC SIZE PATH", the host's CRC and size
+same () { grep -qaxF -- "$BIGCRC $2" $L && ok "$1" || bad "$1 ($(grep -a " $2\$" $L | head -1), the host's $BIGCRC)"; }
+same "in RAM: the PASV upload, crc32 in the machine" /srv4/pasv.bin
+same "in RAM: the PORT upload" /srv4/port.bin
+same "in RAM: WinSCP's way (.filepart, renamed)" /srv4/winscp.bin
+same "in RAM: cp to a second 44 MB RAM file" /srv4/cp.bin
+same "cp from RAM onto ext2" /vm/fromram.bin
+same "on ext2: the PASV upload" /vm/srv/pasv.bin
+same "on ext2: the PORT upload" /vm/srv/port.bin
+same "on ext2: cp" /vm/cp.bin
+same "on ext2: Busybox's cp" /vm/bbcp.bin
+n=$(grep -acxF -- "$BIGCRC /vm/fromram.bin" $L)
+[ "$n" -ge 2 ] && grep -qaxF -- "$BIGCRC /vm/srv/winscp.bin" $L && ok "on ext2, after a remount: the same" || bad "on ext2, after a remount ($n)"
+grep -qa "no room" $L && { bad "a file ran out of room:"; grep -a "no room" $L | head -3; }
+if [ -n "$dbgcrc" ]; then
+  n=$(printf '%s' "$dbgcrc" | grep -c " $BIGCRC\$")
+  [ "$n" = 6 ] && ok "the host's debugfs reads the disk's six copies the same" || { bad "debugfs's copies ($n of 6 the host's)"; printf '%s' "$dbgcrc"; }
+fi
 grep -aqE "panic|c4ix: task [0-9]+ .*(fault|killing)" $L && { bad "a panic or a fault:"; grep -aE "panic|fault|killing" $L | head -5; }
 [ $fail = 0 ] && echo "test-c4pc-ftp: passed" || echo "test-c4pc-ftp: FAILED (the serial log: $W/s.lf, the client's: $W/client.log)"
 exit $fail

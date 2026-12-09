@@ -3625,7 +3625,8 @@ test-c4pc-net: c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-net.sh
 PHONY += test-c4pc-net
 # mv and SYS_RENAME (test-c4ix-mv.sh, which test-c4pc runs too): on an ext2
-# disk in C4IX on c4pc-host, and across its mount; e2fsck checks the disk
+# disk in C4IX on c4pc-host, across its mount and between two disks, with
+# the shell's mv and Busybox's; e2fsck checks the disks
 test-c4ix-mv: c4pc-host c4bb-images
 	bash $(C4PC_SRC)/test-c4ix-mv.sh
 PHONY += test-c4ix-mv

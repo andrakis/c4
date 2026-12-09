@@ -159,8 +159,10 @@ int klock_let(int *lk) {
 // handler does, and the rest waits for the next look. The mask's depth
 // counts the lock from before it is taken until after it is let go.
 int klock_take_slow(int *lk) {
-    ++cpu_self->lkop;
+    // masked first and unmasked last: the clock, and a signal, wait for the
+    // mask; a trap that lkop turns into a nested one would be lost
     if (sched_lockdepth == 0 && sched_interval) __c4_configure(C4IX_CONF_INTERVAL, 0);
+    ++cpu_self->lkop;
     ++sched_lockdepth;
     klock_spin(lk);
     --cpu_self->lkop;
@@ -171,8 +173,8 @@ int klock_drop_slow(int *lk) {
     ++cpu_self->lkop;
     klock_let(lk);
     --sched_lockdepth;
-    if (sched_lockdepth == 0 && sched_interval) __c4_configure(C4IX_CONF_INTERVAL, sched_interval);
     --cpu_self->lkop;
+    if (sched_lockdepth == 0 && sched_interval) __c4_configure(C4IX_CONF_INTERVAL, sched_interval);
     return 0;
 }
 

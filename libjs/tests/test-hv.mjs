@@ -154,7 +154,7 @@ try {
   ok(await step('vm stop t -f', /vm1 t halted/, 60000), '... and t');
   ok(await step('vm create big 64 600 c4ix-text', /an image is 512 MB at most here/, 60000), 'an image over the cap (600 MB) is refused');
   ok(await step('vm rename t tee', /vm: t is now tee\r?$/m, 30000), 'vm rename t tee, stopped');
-  ok(await step('cat /vm/tee/vm.cfg', /disk \/vm\/tee\/disk0\.img/, 20000), "... its disk's path with it");
+  ok(await step('cat /vm/tee/vm.cfg', /# tee: [^\n]*vm up tee starts it[^]*disk \/vm\/tee\/disk0\.img/, 20000), "... its disk's path with it, and vm create's comment");
   ok(await step('vm up tee', /vm \d: tee up, 64 MB, hd0 \/vm\/tee\/disk0\.img/, 120000), '... vm up tee');
   ok(await step(null, /vm\d tee: c4ix@tee:\/\$/, 180000), '... it boots as tee');
   await settle(1, 'tee');

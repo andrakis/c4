@@ -1001,26 +1001,35 @@ static int good_name(char *s) {
     }
     return k > 0 && k < 24 && !(s[0] >= '0' && s[0] <= '9') && ustrcmp(s, "images") && ustrcmp(s, "control");
 }
-// vm.cfg's paths under /vm/OLD/, in /vm/NEW's: made /vm/NEW/ ones
+// P starts with A, OLD and B: how much of it that is, else 0
+static int starts(char *p, char *a, char *old, char *b) {
+    char s[64];
+    ustrcpy(s, a); ustrcat(s, old); ustrcat(s, b);
+    return ustrncmp(p, s, ustrlen(s)) ? 0 : ustrlen(s);
+}
+// Q gets A, NEW and B: past them
+static char *put3(char *q, char *a, char *new, char *b) {
+    ustrcpy(q, a); ustrcat(q, new); ustrcat(q, b);
+    return q + ustrlen(q);
+}
+// /vm/NEW/vm.cfg, where it says OLD: its paths under /vm/OLD/, and what vm
+// create's first line calls it ("# OLD: ... vm up OLD starts it")
 static int repath(char *old, char *new) {
-    char from[64], to[64], *out, *p, *q;
-    int k, n, fd, nf;
+    char *out, *p, *q;
+    int k, n, fd;
     upathjoin(path_buf, 256, "/vm", new);
     upathjoin(path_buf, 256, path_buf, "vm.cfg");
     if ((k = uslurp(path_buf, cfg, sizeof cfg - 1)) < 0) return 1;
     cfg[k] = 0;
-    ustrcpy(from, "/vm/"); ustrcat(from, old); ustrcat(from, "/");
-    ustrcpy(to, "/vm/"); ustrcat(to, new); ustrcat(to, "/");
-    nf = ustrlen(from);
-    // a path a line at most, each 24 bytes longer at most
+    // a name is a path's or a comment's, each 24 bytes longer at most
     if (!(out = (char *)ualloc(sizeof cfg * 2))) return 1;
     p = cfg; q = out;
     while (*p && q - out < sizeof cfg * 2 - 64) {
-        if (!ustrncmp(p, from, nf)) {
-            n = 0;
-            while (to[n]) { *q = to[n]; ++q; ++n; }
-            p = p + nf;
-        } else { *q = *p; ++q; ++p; }
+        if ((n = starts(p, "/vm/", old, "/"))) q = put3(q, "/vm/", new, "/");
+        else if (p == cfg && (n = starts(p, "# ", old, ": "))) q = put3(q, "# ", new, ": ");
+        else if ((n = starts(p, "vm up ", old, " starts it"))) q = put3(q, "vm up ", new, " starts it");
+        else { *q = *p; ++q; n = 1; }
+        p = p + n;
     }
     *q = 0;
     if ((fd = uopen(path_buf, O_WR + O_CREATE + O_TRUNCATE)) < 0) return 1;

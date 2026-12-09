@@ -143,16 +143,36 @@ int klock_let(int *lk) {
 // killed it, "the kernel's, for a task being made"). On one CPU, where
 // the lock itself is nothing, the same. So outside the handler a lock
 // masks preemption while it is held, as sched_lock does.
+//
+// The mask holds the clock back, but not an IPI or the display's
+// interrupt (c4m.js boundary): they land wherever this CPU stands, and
+// outside the handler that is a whole trap. One that landed while a lock
+// was half taken or half let go -- its owner word set and its count not
+// yet, its count down to 0 and its word not yet cleared, the mask not
+// yet raised or already lowered -- ran the handler's own take and drop
+// of the kernel lock on top of it: the drop let go of a lock the code
+// below still thought it had, or the lock stayed held while the handler
+// switched this CPU to another task. On four CPUs, every CPU parked
+// (test-c4ix-smp's busybox -- httpd forking -- at some quanta). So
+// cpu_self->lkop says a lock is changing hands here, and a trap that
+// lands then is a nested one (sched_trap): it does what an IPI inside the
+// handler does, and the rest waits for the next look. The mask's depth
+// counts the lock from before it is taken until after it is let go.
 int klock_take_slow(int *lk) {
+    ++cpu_self->lkop;
     if (sched_lockdepth == 0 && sched_interval) __c4_configure(C4IX_CONF_INTERVAL, 0);
     ++sched_lockdepth;
-    return klock_spin(lk);
+    klock_spin(lk);
+    --cpu_self->lkop;
+    return 0;
 }
 
 int klock_drop_slow(int *lk) {
+    ++cpu_self->lkop;
     klock_let(lk);
     --sched_lockdepth;
     if (sched_lockdepth == 0 && sched_interval) __c4_configure(C4IX_CONF_INTERVAL, sched_interval);
+    --cpu_self->lkop;
     return 0;
 }
 
@@ -771,20 +791,33 @@ int sched_switches;          // context switches since boot
 // at once, freed by a task's exit on one CPU as a compile's malloc took
 // it on another: a region list with a cycle in it, and c4sc writing where
 // it had no memory (a -j 3 build in 32 MB).
+//
+// Outside the handler the lock changes hands under cpu_self->lkop, and
+// the mask is up from before it is taken until after it is let go, as
+// klock_take_slow's (above): an IPI that lands in between is a nested
+// trap, and one after keeps the task.
 int sched_lock_slow() {
+    int d;
     if (!sched_intrap) {
         if (sched_lockdepth == 0 && sched_interval) __c4_configure(C4IX_CONF_INTERVAL, 0);
+        ++cpu_self->lkop;
+        d = ++sched_lockdepth;
         bkl_take();
-    } else bkl_take();
+        --cpu_self->lkop;
+        return d;
+    }
+    bkl_take();
     return ++sched_lockdepth;
 }
 
 int sched_unlock_slow() {
-    --sched_lockdepth;
     if (!sched_intrap) {
+        ++cpu_self->lkop;
         bkl_drop();
+        --sched_lockdepth;
+        --cpu_self->lkop;
         if (sched_lockdepth == 0 && sched_interval) __c4_configure(C4IX_CONF_INTERVAL, sched_interval);
-    } else bkl_drop();
+    } else { --sched_lockdepth; bkl_drop(); }
     return 0;
 }
 
@@ -1176,8 +1209,15 @@ static void sched_trap(int interval, int trap, int param, int mode, int a, int b
     // frame of the trap it landed in ("jump to ... the kernel's image").
     // It is only a shootdown's flush to do, if one is asked of this CPU
     // (mmu.c); the handler it landed in does the rest.
-    if (sched_intrap || (mode == C4IX_MODE_UNPROTECTED && sched_cur && sched_cur->privs == PRIV_USER)) {
+    //
+    // So too one that lands outside the handler while a lock changes hands
+    // on this CPU (cpu_self->lkop, klock_take_slow): what it came for is
+    // looked at once the lock is had, or, as it is let go, by an idle loop
+    // that would have parked -- its park word is set, and it looks again.
+    if (sched_intrap || (smp_ncpu > 1 && cpu_self->lkop) ||
+        (mode == C4IX_MODE_UNPROTECTED && sched_cur && sched_cur->privs == PRIV_USER)) {
         if (mmu_on && smp_ncpu > 1) mmu_trap_nested();
+        if (!sched_intrap && smp_ncpu > 1 && cpu_self->lkop) smp_park[cpu_self->id] = 1;
         return;
     }
     // A shootdown another CPU is waiting on (mmu.c): before anything that
@@ -2068,7 +2108,9 @@ static void smp_ap() {
         // park then would keep the mark of the task it ran meanwhile
         // (oncpu, smp_settle), which no CPU then resumes and no IPI is
         // sent for (smp_kick). A -j 3 build in 32 MB stopped so: b4ke
-        // ready, three children to reap, three CPUs parked.
+        // ready, three children to reap, three CPUs parked. (Not while
+        // the lock changes hands, though: an IPI then waits, and one that
+        // waited as the lock was let go sets the park word too.)
         //
         // And any idle CPU sweeps the zombies nobody waits on, as CPU 0's
         // idle task does: a shell's background job is collected only so,
@@ -2237,13 +2279,17 @@ static void smp_stop() {
     if (smp_ncpu < 2) return;
     __c4_configure(C4IX_CONF_INTERVAL, 0);
     ++sched_lockdepth;
+    ++cpu_self->lkop;
     if (cpu_self->bkl_task) { cpu_self->bkl_task = 0; bkl_drop(); }
+    --cpu_self->lkop;
     smp_stopping = 1;
     k = 1;
     while (k < smp_ncpu) { __c4_ipi(k); ++k; }
     while ((h = smp_halted) < smp_ncpu - 1) __c4_wait((int)&smp_halted, h);
+    ++cpu_self->lkop;
     bkl_take();
     cpu_self->bkl_task = 1;
+    --cpu_self->lkop;
     --sched_lockdepth;
     if (sched_interval) __c4_configure(C4IX_CONF_INTERVAL, sched_interval);
     k = 1;
@@ -2299,6 +2345,9 @@ static int sched_idle(int argc, int argv) {
         ready = 0;
         if (smp_ncpu > 1) {
             sched_lock();
+            // set again by an IPI that lands as the lock is let go below
+            // (sched_trap): then it does not nap
+            smp_park[0] = 0;
             smp_settle();
             ready = sched_ready_here();
             SMP_IDLE(0, !ready);
@@ -2337,7 +2386,7 @@ static int sched_idle(int argc, int argv) {
         // the counter stands still meanwhile: idle time in ms instead
         ms = __time();
         if (smp_ncpu > 1) {
-            if (!ready) { acct_park(); __c4_usleep(nap); acct_unpark(); }
+            if (!ready && !smp_park[0]) { acct_park(); __c4_usleep(nap); acct_unpark(); }
         } else {
             __c4_usleep(nap);
             acct_napms = acct_napms + (__time() - ms);

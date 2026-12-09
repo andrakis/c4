@@ -1171,6 +1171,7 @@ struct cpu {
     int okva;                  // a page the running task may read, checked (UARGS_OK), -1 for none
     int okgen;                 // ... as of this mmu_mapgen
     int stale_owner;           // SYS_EXECVE: whose the stale stack is, by id (a fork's copies share its address)
+    int lkop;                  // outside the handler, taking or letting go a lock: a trap now is a nested one (sched.c)
 };
 extern struct cpu *cpu_self;
 extern int smp_ncpu;           // processors in use: 1 unless the host has SMP

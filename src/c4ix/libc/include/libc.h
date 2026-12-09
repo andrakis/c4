@@ -168,8 +168,7 @@ int  chdir(char *path);
 char *getcwd(char *buf, int n);
 int  getpid();
 int  isatty(int fd);
-// a line from the terminal, the prompt on it, not echoed: termios ECHO
-// off while it is read (users.c)
+// posix.c's: a password read with the echo off, after PROMPT on stderr; 0 at end of input
 char *getpass(char *prompt);
 // the modes access takes; C4IX answers whether the file is there,
 // whatever is asked

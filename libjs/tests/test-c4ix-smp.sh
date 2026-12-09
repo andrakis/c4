@@ -233,5 +233,21 @@ if out=$(IMAGES=$IMAGES LIBJS="node libjs/cli.js $ENGINE" bash src/tests/bbport/
     ok "busybox-mmu: httpd forks for wget, nc both ways, telnet, ping, nslookup"
 else bad "busybox-mmu: httpd forks for wget, nc both ways, telnet, ping, nslookup"
      echo "$out" | grep FAILED; fi
+# ... again at other quanta (-q), each another interleaving of the four
+# CPUs, as deterministic as the first. An IPI that landed outside the
+# handler while a lock changed hands there ran the handler's own take and
+# drop of the kernel lock on top of it (sched.c, cpu_self->lkop), and every
+# CPU parked: on c4pc's images of 2026-12-09 at these four, of 31 quanta
+# from 940 to 1060. Other kernels interleave otherwise; these are a few
+# more looks.
+if [ "$N" = 4 ] && [ -z "${2:-}" ]; then
+    qs=""
+    for q in 1036 1040 1044 1048; do
+        IMAGES=$IMAGES LIBJS="node libjs/cli.js $ENGINE -q $q" bash src/tests/bbport/bbnet.sh --fork > /dev/null 2>&1 || qs="$qs $q"
+    done
+    if [ -z "$qs" ]; then ok "busybox-mmu: httpd forks, at quanta 1036 1040 1044 1048 (the kernel lock taken under IPIs)"
+    else bad "busybox-mmu: httpd forks, at quanta 1036 1040 1044 1048 (the kernel lock taken under IPIs)"
+         echo "  failed at -q$qs"; fi
+fi
 
 if [ $fail = 0 ]; then echo "$TAG: OK"; else echo "$TAG: FAILURES"; exit 1; fi

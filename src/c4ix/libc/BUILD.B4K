@@ -96,3 +96,8 @@ DEPS $(OUT)/libc/pthreadtest.c4o : src/c4ix/libc/tests/pthreadtest.c $(H)
 RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/pthreadtest.c $(OUT)/libc/pthreadtest.c4o
 DEPS $(OUT)/bin/c4ix-pthreadtest.c4r : $(OUT)/libc/pthreadtest.c4o $(OUT)/lib/libc.c4s
 RUN c4rlink $(OUT)/libc/pthreadtest.c4o -l $(OUT)/lib/libc.c4s -o $(OUT)/bin/c4ix-pthreadtest.c4r
+# randtest: the date and random numbers TLS needs (docs/c4ix-tls.md, TLS0)
+DEPS $(OUT)/libc/randtest.c4o : src/c4ix/libc/tests/randtest.c $(H)
+RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/randtest.c $(OUT)/libc/randtest.c4o
+DEPS $(OUT)/bin/c4ix-randtest.c4r : $(OUT)/libc/randtest.c4o $(OUT)/lib/libc.c4s
+RUN c4rlink $(OUT)/libc/randtest.c4o -l $(OUT)/lib/libc.c4s -o $(OUT)/bin/c4ix-randtest.c4r

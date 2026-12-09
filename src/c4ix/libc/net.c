@@ -665,10 +665,11 @@ int ioctl(int fd, int req, ...) {
     return fail(ENOTTY);
 }
 
+// the date where the machine has one, else the time since the boot (unix.c clock_gettime)
 int gettimeofday(struct timeval *tv, struct timezone *tz) {
-    int ms;
-    ms = __time();
-    if (tv) { tv->tv_sec = ms / 1000; tv->tv_usec = ms % 1000 * 1000; }
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    if (tv) { tv->tv_sec = ts.tv_sec; tv->tv_usec = ts.tv_nsec / 1000; }
     if (tz) { tz->tz_minuteswest = 0; tz->tz_dsttime = 0; }
     return 0;
 }

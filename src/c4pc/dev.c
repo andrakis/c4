@@ -590,6 +590,25 @@ int dev_opcode_by_name(const char *name) {
 
 i32 machine_info(machine *m);
 
+/* ---- the world's clock and random numbers (WORLD_BASE, libjs/world.js):
+ * the date and the host's random numbers, as the platform has them. The
+ * milliseconds are not latched: the kernel reads WALL_S, WALL_MS, WALL_S
+ * and again while the seconds differ (several CPUs read at once) ---- */
+i32 world_rd(machine *m, u32 r) {
+  (void)m;
+  u32 ms = 0, s, v = 0;
+  switch (r) {
+    case WALL_S: return (i32)plat_wall(&ms);
+    case WALL_MS: s = plat_wall(&ms); return s ? (i32)ms : 0;
+    case WRANDOM: plat_random(&v); return (i32)v;
+    case WCAPS: {
+      int strong = plat_random(&v);
+      return (plat_wall(&ms) ? WC_CLOCK : 0) | (strong ? WC_RANDOM : 0) | (strong == 2 ? WC_STRONG : 0);
+    }
+  }
+  return 0;
+}
+
 i32 dev_read32(machine *m, u32 addr) {
   switch (addr) {
     case UART_RX: if (m->dv->rx_head < m->dv->rx_tail) return kbd_shift(m); m->dv->rx_starved = 1; return -1;

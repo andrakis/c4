@@ -1904,6 +1904,12 @@ C4FC_GEN_SWEEP := hello puts reverse test_basic test_continue \
                   c4lc_m7fwd c4lc_m9 c4lc_m10 c4lc_linit c4lc_h16 c4lc_u8
 
 test-c4fc: c4th c4th.c4r $(C4M) c4sp c4mp c4 c4l.c $(C4RDUMP)
+	# -D, -U and -I spaced and joined (-DNAME, -UNAME, -IDIR) in c4lc and
+	# c4sc-host, the same image; then c4fc's -U, which must make it too
+	sh src/tests/c4lc-flags.sh
+	sh src/tests/c4lc-decl.sh
+	./c4th $(C4FC_ALL) -e ': GO C4FC-INIT -P S" ONE" -D S" TWO=2" -D S" GONE" -D S" GONE" -U S" src/tests/flagsinc" -I S" src/tests/c4lc_flags.c" C4FC ; GO' > .flags_fc.c4r
+	cmp .flags_s.c4r .flags_fc.c4r && echo "  c4fc: -U, the same image" && rm -f .flags_s.c4r .flags_fc.c4r
 	./c4th $(C4FC_LIB) src/c4fc/tests/dsl.f | cmp - src/c4fc/tests/expected/dsl.txt
 	$(C4M) load-c4r.c -- c4th.c4r $(C4FC_LIB) src/c4fc/tests/dsl.f | cmp - src/c4fc/tests/expected/dsl.txt
 	./c4th $(C4FC_LIB) -e ': GO 4194304 ARENA-INIT S" src/tests/c4lc_lex_sample.c" LEX-FILE DUMP-TOKENS ; GO' > .c4fc_lex.txt
@@ -3450,7 +3456,7 @@ C4PC.COM: $(C4PC_SRC)/dos/start.S $(C4PC_SRC)/dos/c4pcload.c $(C4PC_SRC)/dos/com
 # C4IX's programs this tree has that a C4PC_IMAGES built from another may
 # not (mount, umount, df, cp: the CD's), built as build-images.sh builds
 # them, and laid on the boot disk over its own, named in its manifest's BIN_ALL
-C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot install cc nice pin hostcp top vm detach eject ping ifconfig nc netstat httpd hload nslookup hostname ftpserver
+C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot install cc nice pin hostcp top vm detach eject ping ifconfig nc netstat httpd hload nslookup hostname date ftpserver
 # vmd is vm under another name (its argv[0]: autostart)
 .c4pc/bin/c4ix-vmd.c4r: .c4pc/bin/c4ix-vm.c4r
 	cp $< $@
@@ -3618,6 +3624,11 @@ PHONY += test-c4pc
 test-c4pc-net: c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-net.sh
 PHONY += test-c4pc-net
+# mv and SYS_RENAME (test-c4ix-mv.sh, which test-c4pc runs too): on an ext2
+# disk in C4IX on c4pc-host, and across its mount; e2fsck checks the disk
+test-c4ix-mv: c4pc-host c4bb-images
+	bash $(C4PC_SRC)/test-c4ix-mv.sh
+PHONY += test-c4ix-mv
 # a running guest moved between the PC's processors (`vm place`,
 # docs/c4pc-hypervisor.md): VM 0 and two guests in QEMU with KVM
 test-c4pc-place: c4pc.elf c4pc.iso

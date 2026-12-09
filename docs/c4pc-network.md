@@ -1072,8 +1072,9 @@ Passive mode (PASV, EPSV) and active mode (PORT) both work.
 - `ftpd -a root` takes anonymous logins, as root: only on a network you
   trust.
 - A login hashes the password: SHA-256's about 3 s at VirtualBox's pace.
-- Every file is dated 1 January 1970: C4IX has no clock yet, and a file's
-  time is not kept.
+- Every file is dated 1 January 1970: C4IX keeps no time for a file
+  (`stat`'s times are 0), though it has the date since TLS0
+  (docs/c4ix-tls.md).
 
 **WinSCP showed no files (2026-12-09).** On a bridged VirtualBox machine
 WinSCP logged in, but in passive mode never got a listing, and in active

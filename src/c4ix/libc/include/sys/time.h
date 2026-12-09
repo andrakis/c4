@@ -1,7 +1,7 @@
-// sys/time.h -- timeval and gettimeofday (src/c4ix/libc/unix.c). C4IX
-// knows how long it has been up, not the date: gettimeofday counts from
-// the boot, as time() does. setitimer is ITIMER_REAL's alone, over the
-// kernel's SYS_ALARM (posix.c), in milliseconds.
+// sys/time.h -- timeval and gettimeofday (src/c4ix/libc/net.c). Where the
+// machine has a date (the host's: docs/c4ix-tls.md) gettimeofday gives it,
+// as time() does; else it counts from the boot. setitimer is ITIMER_REAL's
+// alone, over the kernel's SYS_ALARM (posix.c), in milliseconds.
 
 #ifndef __C4IX_SYS_TIME_H
 #define __C4IX_SYS_TIME_H 1

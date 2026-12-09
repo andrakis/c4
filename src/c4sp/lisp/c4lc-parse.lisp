@@ -2585,19 +2585,31 @@
 	(if (= (p:kind) 'Comma)
 		(begin (p:advance) (p:typedef1 bt bq) (next p:typedefmore bt bq))
 		nil)))
+;; `( NAME )`: a declarator's name in parentheses, as NetSurf's log.h
+;; writes `typedef bool(nslog_ensure_t)(FILE *fptr);` -- the same as NAME
+(define p:parenname? (lambda ()
+	(if (= (p:kind) 'Lparen)
+		(if (= (head (head (tail p:toks))) 'Id)
+			(= (head (head (tail (tail p:toks)))) 'Rparen)
+			false)
+		false)))
 ;; one typedef name of base type BT (qualifiers BQ): it is registered,
 ;; and its node returned
 (define p:typedef1 (lambda (bt bq)
 	(begin
 		(set! p:fnbase p:fndecl)
 		(define ty0 (p:stars bt bq))
-		(define fp (if (p:fnptr?) (p:fnptrdecl) false))
+		;; (NAME): the parentheses taken here, the name as any other
+		(define pn (p:parenname?))
+		(if pn (p:advance) nil)
+		(define fp (if pn false (if (p:fnptr?) (p:fnptrdecl) false)))
 		(define ty (if fp p:fnty ty0))
 		(define q (if fp 0 p:sq))
 		(if fp (if (head fp) nil (p:die "typedef needs a name"))
 			(if (= (p:kind) 'Id) nil (p:die "typedef needs a name")))
 		(define n (if fp (head fp) (p:value)))
 		(if fp nil (p:advance))
+		(if pn (p:expect 'Rparen ") after a typedef's name") nil)
 		;; typedef T NAME(params): a function type, its parameter list
 		;; kept for the declarations of it (p:fntds); typedef F NAME, F
 		;; one, is another name for it

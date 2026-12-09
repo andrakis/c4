@@ -94,6 +94,30 @@ if [ -z "${NO_MMU:-}" ]; then
   echo "$cases" | grep -v '^test-c4pc-mmu: '
   [ $r = 0 ] || fail=1
 fi
+# The date and random numbers TLS needs (docs/c4ix-tls.md, TLS0): randtest
+# (randtest.txt, line by line) and date, on c4pc-host (the host's clock and
+# getrandom) and on the bare PC in QEMU (its RTC; RDRAND where the processor
+# has it)
+if [ -f $IMAGES/disk/c4ix-randtest.c4r ]; then
+  echo "  ---   the date and random numbers"
+  printf 'randtest\ndate\nexit\n' > $W/rand-in.txt
+  wd='^[A-Z][a-z][a-z] [A-Z][a-z][a-z] [ 0-9][0-9] [0-9][0-9]:[0-9][0-9]:[0-9][0-9] UTC 20[2-9][0-9]$'
+  randcheck () {
+    if tr -d '\r' < $2 | sed -n '/^getrandom 32: /,/randtest: done/p' | cmp -s - src/c4ix/libc/tests/randtest.txt; then ok "$1: randtest"
+    else bad "$1: randtest"; tr -d '\r' < $2 | sed -n '/^getrandom 32: /,/randtest: done/p' | diff - src/c4ix/libc/tests/randtest.txt | head -8; fi
+    d=$(tr -d '\r' < $2 | grep -E "$wd" | head -1)
+    [ -n "$d" ] && ok "$1: date says $d (the host: $(date -u '+%a %b %e %H:%M:%S UTC %Y'))" || bad "$1: date"
+  }
+  timeout 600 ./c4pc-host -s --mmu --no-accel --no-osaccel -m 64 -c $CYC -d $IMAGES/disk $W/c4ix32.c4r < $W/rand-in.txt > $W/host-rand.out 2>&1
+  randcheck c4pc-host $W/host-rand.out
+  if [ -z "${NO_QEMU:-}" ] && [ -x "$Q" ]; then
+    rm -f $W/serial-rand.txt
+    timeout 1800 "$Q" $KVM -machine vmport=off -m 512 -display none -no-reboot -serial file:$W/serial-rand.txt \
+      -device isa-debug-exit,iobase=0xf4,iosize=4 -kernel c4pc.elf \
+      -append "--no-cdrom -s --mmu --no-accel --no-osaccel -m 64 -c $CYC" -initrd "$W/c4ix32.c4r,$W/test-disk.tar drive,$W/rand-in.txt stdin" > /dev/null 2>&1
+    randcheck "c4pc.elf in QEMU" $W/serial-rand.txt
+  fi
+else echo "  skip  randtest (no c4ix-randtest.c4r in $IMAGES/disk)"; fi
 # The display (gui.c): the desktop booted on c4pc-host with a display
 # fitted (C4IX --desktop, as the web page boots it), the Calculator's icon
 # double-clicked, and the strings it then draws looked for. "mouse" waits
@@ -201,6 +225,9 @@ if [ -f $IMAGES/disk/c4ix-mkfs.c4r ] && command -v mke2fs > /dev/null && command
 else
   echo "  skip  a disk of C4IX's own (no c4ix-mkfs.c4r in $IMAGES/disk, or no e2fsprogs)"
 fi
+# Moving files (test-c4ix-mv.sh): mv and SYS_RENAME on a disk and across a
+# mount, with this tree's own kernel and shell
+bash src/c4pc/test-c4ix-mv.sh || fail=1
 # Several CPUs (smp.c, par.c). Taking turns (--cpus N): c4mp's own
 # transcripts, and the session with the MMU on 4 CPUs byte for byte libjs's
 # --cpus 4, in its cycles. On threads (--parallel), and on a PC's own

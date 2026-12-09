@@ -560,6 +560,18 @@ char *asctime(struct tm *tm);
 char *ctime(time_t *t);
 struct timespec { time_t tv_sec; long tv_nsec; };
 int nanosleep(struct timespec *req, struct timespec *rem);
+// Linux's clock numbers. CLOCK_REALTIME is the date where the machine has
+// one (docs/c4ix-tls.md), and time() with it; else the seconds since the
+// boot, as every other clock here is
+typedef int clockid_t;
+enum { CLOCK_REALTIME = 0, CLOCK_MONOTONIC = 1, CLOCK_PROCESS_CPUTIME_ID = 2, CLOCK_THREAD_CPUTIME_ID = 3,
+       CLOCK_MONOTONIC_RAW = 4, CLOCK_REALTIME_COARSE = 5, CLOCK_MONOTONIC_COARSE = 6, CLOCK_BOOTTIME = 7 };
+int clock_gettime(clockid_t id, struct timespec *tp);
+int clock_getres(clockid_t id, struct timespec *res);
+// random bytes, the kernel's (sys/random.h; /dev/urandom has the same)
+enum { GRND_NONBLOCK = 1, GRND_RANDOM = 2, GRND_INSECURE = 4 };
+ssize_t getrandom(void *buf, size_t len, unsigned flags);
+int getentropy(void *buf, size_t len);
 
 // ---- varargs, as libc4ix does them (c4ix_user.h) ----
 #ifndef va_start

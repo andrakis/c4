@@ -17,6 +17,7 @@ import { C, K, S, R, KIND, ParCore, POSTED, PQLEN, PQSTRIDE, DMA_FAULT } from '.
 import { SharedHeap } from './sheap.js';
 import { SharedSwap } from './sswap.js';
 import { Devices } from '../src/c4bb/sim/devices.js';
+import { World, WORLD_BASE, WORLD_END } from './world.js';
 
 const word = (k, f) => C.CPU0 + k * C.STRIDE + f;
 // the swap's registers (src/c4bb/sim/devices.js): this CPU's own (ApBus)
@@ -169,6 +170,7 @@ class ApMachine extends Machine {
 class ApBus {
   constructor(arena) {
     this.arena = arena; this.m = null;
+    this.world = new World();                   // the world's clock and numbers, read here (world.js)
     this.swapAddr = 0; this.swapResult = 0;     // devices.js's, this CPU's
     this.swapPages = null; this.swapSlots = 0;  // the shared pages (sswap.js), if the host has them
   }
@@ -176,6 +178,7 @@ class ApBus {
   dev(addr) { return (addr >= 0x100 && addr < 0x200) || (addr >= 0x400 && addr < 0x500) || (addr >= 0x540 && addr < 0x5a0); }
   read32(addr) {
     addr = addr >>> 0;
+    if (addr >= WORLD_BASE && addr < WORLD_END) return this.world.read32(addr & ~3) | 0;
     if (this.dev(addr)) {
       if ((addr & ~3) === SWAP_CMD) return this.swapResult | 0;
       const r = this.m.ask(KIND.RD32, 0, addr & ~3, 0); return r === STOP.HALT ? 0 : r.ra | 0;
@@ -184,6 +187,7 @@ class ApBus {
   }
   write32(addr, val) {
     addr = addr >>> 0;
+    if (addr >= WORLD_BASE && addr < WORLD_END) return;
     if (this.dev(addr)) {
       const w = addr & ~3;
       if (w === SWAP_ADDR) { this.swapAddr = val >>> 0; return; }

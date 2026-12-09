@@ -129,6 +129,16 @@ enum { TRAP_ILLOP, TRAP_HARD_IRQ, TRAP_SOFT_IRQ, TRAP_SIGNAL, TRAP_SEGV, TRAP_OP
 #define NET_BASE 0x580
 #define NET_END  0x5a0
 #define C4I_NET  0x1000000
+/* ---- the world's clock and random numbers (dev.c world_rd; libjs/world.js,
+ * docs/c4ix-tls.md): the date and the host's random numbers, a window the
+ * kernel's alone, on every machine ---- */
+#define WORLD_BASE 0x5a0
+#define WORLD_END  0x5c0
+#define C4I_WORLD  0x2000000
+enum { WALL_S = 0x5a0, WALL_MS = 0x5a4, WRANDOM = 0x5a8, WCAPS = 0x5ac };
+enum { WC_CLOCK = 1, WC_RANDOM = 2, WC_STRONG = 4 };
+struct machine;
+i32 world_rd(struct machine *m, u32 r);
 struct netport; struct machine;
 void net_attach(struct machine *m, int id, const char *name);
 void net_detach(struct machine *m);
@@ -605,6 +615,8 @@ int drive_add_tar(drive *d, u8 *tar, u32 len);
 i64 plat_now_ms(void);                 /* a real millisecond clock */
 double plat_now_us(void);              /* ... and in microseconds, for the sound card */
 i32 plat_clock_secs(void);             /* the local time of day, in seconds since midnight */
+u32 plat_wall(u32 *ms);                /* the date: seconds since 1970 UTC (0: none), *ms past it */
+int plat_random(u32 *v);               /* 32 random bits: 2 from a cryptographic source, 1 weak */
 
 /* ---- the display (gui.c) ---- */
 gui *gui_new(machine *m, int w, int h);

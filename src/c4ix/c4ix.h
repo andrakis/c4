@@ -503,6 +503,7 @@ int   host_info();
 int   task_info();   // host_info() as a task sees it: plus C4I_TRAPH
 int   host_has(int bit);
 void  hostname_boot();   // sys.c: the machine's name, once / is there
+void  hostname_changed(); // ... asked again if it is the hypervisor's (net.c: vm rename)
 
 // ---- disks (docs/c4ix-ext2.md) ----
 // The block devices: libjs/blk.js and c4pc's, the window at 0x540 (blk.c)

@@ -1162,15 +1162,19 @@ static int sys_futex(struct task *t, int op, int addr, int val) {
 // gives this machine (vm create's; "control" for VM 0), or else c4ix.
 // `hostname NAME` sets it while the machine runs; /etc/hostname keeps it.
 // A console boot unpacks the root archive behind the shell, so persist
-// asks for the file again once it has (op 2).
+// asks for the file again once it has (op 2). Under a hypervisor, the
+// name is told to it (its DHCP lease asks by it); and a name that was the
+// hypervisor's is asked for again when the card changes (vm rename).
 enum { HOSTNAME_MAX = 64 };
 // c4pc's hypervisor and libjs's (docs/c4pc-hypervisor.md): the window at
-// 0x560, whose MYNAME any machine may ask, VM 0 or a guest
+// 0x560, whose MYNAME and SETHOST any machine may use, VM 0 or a guest
 enum { C4IX_I_HV = 0x400000, C4IX_I_HVG = 0x800000,
-       HV_A0 = 0x564, HV_A1 = 0x568, HV_CMD = 0x574, HV_RES = 0x578, HV_MYNAME = 30 };
+       HV_A0 = 0x564, HV_A1 = 0x568, HV_CMD = 0x574, HV_MYNAME = 30, HV_SETHOST = 32 };
 static char hostname_now[HOSTNAME_MAX + 1];
 static char hostname_buf[256];
+static char hostname_hvbuf[HOSTNAME_MAX + 1];
 static int  hostname_set;          // by a task: /etc/hostname no longer wins
+static int  hostname_from_hv;      // the name is the hypervisor's own for us
 
 static void hostname_put(char *s, int n) {
     if (n > HOSTNAME_MAX) n = HOSTNAME_MAX;
@@ -1201,22 +1205,58 @@ static int hostname_file() {
     return 1;
 }
 
+static int hostname_hosted() { return (__c4_info() & (C4IX_I_HV | C4IX_I_HVG)) != 0; }
+
+// A hypervisor call of the kernel's, which can come while a task is halfway
+// through one of its own (vm, Machines) on this CPU: A0 and A1 are put back,
+// and the two commands used leave RES alone
+static void hostname_hvcall(int cmd, char *buf, int len) {
+    int a0, a1;
+    a0 = *(int *)HV_A0;
+    a1 = *(int *)HV_A1;
+    *(int *)HV_A0 = (int)buf;
+    *(int *)HV_A1 = len;
+    *(int *)HV_CMD = cmd;
+    *(int *)HV_A0 = a0;
+    *(int *)HV_A1 = a1;
+}
+
 // this machine's name as the hypervisor has it: 1 if there is one (an
-// older hypervisor answers -1)
+// older hypervisor writes nothing)
 static int hostname_hv() {
     int n;
-    if (!(__c4_info() & (C4IX_I_HV | C4IX_I_HVG))) return 0;
-    *(int *)HV_A0 = (int)hostname_buf;
-    *(int *)HV_A1 = HOSTNAME_MAX + 1;
-    *(int *)HV_CMD = HV_MYNAME;
-    n = *(int *)HV_RES;
-    if (n <= 0 || n > HOSTNAME_MAX) return 0;
-    hostname_put(hostname_buf, n);
+    if (!hostname_hosted()) return 0;
+    memset(hostname_hvbuf, 0, HOSTNAME_MAX + 1);
+    hostname_hvcall(HV_MYNAME, hostname_hvbuf, HOSTNAME_MAX + 1);
+    n = 0;
+    while (n < HOSTNAME_MAX && hostname_hvbuf[n]) ++n;
+    if (!n) return 0;
+    hostname_put(hostname_hvbuf, n);
     return 1;
 }
 
+// the hypervisor told what this machine calls itself
+static void hostname_tell() {
+    int n;
+    if (!hostname_hosted()) return;
+    n = 0;
+    while (hostname_now[n]) ++n;
+    if (n) hostname_hvcall(HV_SETHOST, hostname_now, n);
+}
+
 void hostname_boot() {
-    if (!hostname_file() && !hostname_hv()) hostname_put("c4ix", 4);
+    hostname_from_hv = 0;
+    if (!hostname_file()) {
+        if (hostname_hv()) hostname_from_hv = 1;
+        else hostname_put("c4ix", 4);
+    }
+    hostname_tell();
+}
+
+// the card changed (net.c), which vm rename does too: a name that is the
+// hypervisor's is asked for again
+void hostname_changed() {
+    if (hostname_from_hv && hostname_hv()) hostname_tell();
 }
 
 static int sys_hostname(int op, char *buf, int len) {
@@ -1237,10 +1277,12 @@ static int sys_hostname(int op, char *buf, int len) {
         while (n < len) { if (!hostname_char(buf[n])) return -1; ++n; }
         hostname_put(buf, len);
         hostname_set = 1;
+        hostname_from_hv = 0;
+        hostname_tell();
         return 0;
     }
     if (op != 2) return -1;
-    if (!hostname_set) hostname_file();
+    if (!hostname_set && hostname_file()) { hostname_from_hv = 0; hostname_tell(); }
     return 0;
 }
 

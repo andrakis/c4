@@ -50,8 +50,11 @@ export const C = {
   NAME: 1, MB: 2, ARGS: 3, NEW: 4, START: 5, STOP: 6, ATTACH: 7, DETACH: 8, STATE: 9, INFO: 10, DELETE: 11,
   DISK: 12, ATTACHED: 13, CDROM: 14, SEND: 15, THUMB: 16, LOG: 17, PAUSE: 18, RESUME: 19, SWAP: 20, HOST: 21,
   PLACE: 22, FORWARD: 23, NETMODE: 24, BOOTMAP: 25, NETDEF: 26, NETDEL: 27, NETINFO: 28, HOSTSYS: 29,
-  MYNAME: 30,
+  MYNAME: 30, RENAME: 31, SETHOST: 32,
 };
+// the guest kernel's own, which may come between a task's command and its
+// read of RES: they leave RES as it was (hv.c hv_wr)
+const QUIET = c => c === C.MYNAME || c === C.SETHOST;
 export const S = { FREE: 0, MADE: 1, RUN: 2, HALT: 3, PAUSE: 4 };
 const STATE_NAME = ['free', 'made', 'running', 'halted', 'paused'];
 
@@ -74,6 +77,12 @@ const WORDS = 0, F64 = 256, CON = 1024, CONLEN = 16384, THUMB = CON + CONLEN, TH
 export const SLOT = 1310720;               // THUMB + THMAX * 4, rounded up
 export const BLOCK_BYTES = HEADER + HV_MAX * SLOT;
 export const SCREEN = { NONE: 0, TEXT: 1, DISPLAY: 2 };
+// a guest's name into its slot, NUL-ended
+function setName(s, name) {
+  const b = new Uint8Array(NAMELEN);
+  b.set(new TextEncoder().encode(name).subarray(0, NAMELEN - 1));
+  s.name.set(b);
+}
 
 export function slotViews(sab, id) {
   const at = HEADER + id * SLOT;
@@ -212,7 +221,7 @@ export class HvControl {
     s.w.fill(0); s.f.fill(0);
     v.runId = (v.runId | 0) + 1;
     Atomics.store(s.w, W.RUNID, v.runId);
-    s.name.set(enc.encode(v.name).subarray(0, NAMELEN - 1));
+    setName(s, v.name);
     this.conRead[id] = 0; this.line[id] = '';
     // its arguments: the image's name, then the words of ARGS (hv.c start)
     const argv = ['c4ix.c4r', ...v.args.split(' ').filter(Boolean)].slice(0, 23);
@@ -258,7 +267,7 @@ export class HvControl {
     switch (a) {
       case R_A0: w[0] = val; return; case R_A1: w[1] = val; return;
       case R_A2: w[2] = val; return; case R_A3: w[3] = val; return;
-      case R_CMD: w[4] = this.command(val, w); return;
+      case R_CMD: { const r = this.command(val, w); if (!QUIET(val)) w[4] = r; return; }
     }
   }
 
@@ -286,9 +295,23 @@ export class HvControl {
     if (c === C.DETACH) { this.setAttached(0); return 0; }
     if (c === C.ATTACHED) return Atomics.load(this.hdr, H_ATTACHED);
     if (c === C.MYNAME) return a[1] > 7 ? this.wrText(a[0], 'control', a[1]) : -1;
+    if (c === C.SETHOST) return 0;              // VM 0's card holds no lease of its own here
     const p = this.pend;
     switch (c) {
       case C.NAME: p.name = this.rdStr(a[0], 31); return 0;
+      // vm rename: guest A0 called the string at A1 -- its MYNAME (its
+      // slot's), the switch's name for it, its lease's. 0; -1, -2 taken
+      case C.RENAME: {
+        const id = a[0], name = this.rdStr(a[1], 31);
+        if (!(id > 0 && id < HV_MAX) || this.vms[id].state === S.FREE || !name || name === 'control') return -1;
+        if (this.vms.some((v, k) => k && k !== id && v.state !== S.FREE && v.name === name)) return -2;
+        const v = this.vms[id];
+        this.out(`c4pc: hv: vm${id} ${v.name} is now ${name}\n`);
+        v.name = name;
+        setName(this.slots[id], name);
+        if (this.net) this.net.rename(id, name);
+        return 0;
+      }
       // A0 MB of memory; A1 its MMU: 1 one, 2 none, 0 as the host's; A2 CPUs
       case C.MB:
         p.mb = a[0] < 4 ? 4 : a[0] > 1024 ? 1024 : a[0]; p.mmu = a[1] === 1 || a[1] === 2 ? a[1] : 0;
@@ -589,6 +612,8 @@ export class HvGuest {
     this.t0 = Date.now();
     this.machine = null;
     this.ipsLast = []; this.ipsTotal = [];
+    this.seenName = this.slotName();   // vm rename changes it (publish sees)
+    this.host = '';                    // what it calls itself (SETHOST)
     Atomics.store(this.s.w, W.ALIVE, 1);
   }
   attach(machine) { this.machine = machine; }
@@ -611,21 +636,49 @@ export class HvGuest {
           if (Atomics.load(this.hdr, H_ATTACHED) === this.id) Atomics.store(this.hdr, H_ATTACHED, 0);
           this.post({ type: 'hv-detach', id: this.id });
           this.win[4] = 0;
-        } else if (v === C.MYNAME) this.win[4] = this.myName(this.win[0], this.win[1]);
+        } else if (v === C.MYNAME) this.myName(this.win[0], this.win[1]);
+        else if (v === C.SETHOST) this.setHost(this.win[0], this.win[1]);
         else this.win[4] = v === C.ATTACHED ? Atomics.load(this.hdr, H_ATTACHED) : -1;
         return;
     }
   }
-  // its name, as VM 0 left it in its slot, into its own memory (hv.c's
-  // MYNAME): the length, or -1
-  myName(addr, max) {
+  // its name, as VM 0 left it in its slot
+  slotName() {
     const end = this.s.name.indexOf(0);
-    const n = end < 0 ? this.s.name.length : end;
-    if (!n || max <= n || !this.machine) return -1;
-    const b = new Uint8Array(n + 1);
-    b.set(this.s.name.subarray(0, n));
+    // a copy: TextDecoder takes no view of shared memory
+    return new TextDecoder().decode(this.s.name.slice(0, end < 0 ? this.s.name.length : end));
+  }
+  // ... into its own memory (hv.c's MYNAME): the length, or -1
+  myName(addr, max) {
+    const n = new TextEncoder().encode(this.slotName());
+    if (!n.length || max <= n.length || !this.machine) return -1;
+    const b = new Uint8Array(n.length + 1);
+    b.set(n);
     this.machine.arena.dmaWrite(addr >>> 0, b);
-    return n;
+    return n.length;
+  }
+  card() { return this.machine && this.machine.bus ? this.machine.bus.net : null; }
+  // what it calls itself (SETHOST): its lease asks as that
+  setHost(addr, len) {
+    if (len < 1 || len > 64 || !this.machine) return -1;
+    const b = this.machine.arena.dmaRead(addr >>> 0, len);
+    if (b.length !== len || b.some(c => c <= 32 || c >= 127)) return -1;
+    this.host = String.fromCharCode(...b);
+    const card = this.card();
+    if (card && card.dhcp) card.dhcp.rename(this.host);
+    return 0;
+  }
+  // vm rename, seen in its slot: its card says something changed, so C4IX
+  // asks its name again; a system that never says its own has its lease
+  // renamed here
+  seeName() {
+    const name = this.slotName(), card = this.card();
+    if (name === this.seenName) return;
+    this.seenName = name;
+    if (!card) return;
+    card.changed = true;
+    if (card.onwake) card.onwake();
+    if (card.dhcp && !this.host) card.dhcp.rename(name);
   }
   conByte(b) {
     if (!this.mine()) return;
@@ -644,6 +697,7 @@ export class HvGuest {
   publish(idleMs = 0) {
     const m = this.machine;
     if (!m || !this.mine()) return;
+    this.seeName();
     const w = this.s.w, f = this.s.f;
     const smp = m.smp && m.smp.cpuCycles ? m.smp : null, n = smp ? smp.n : 1;
     w[W.NCPU] = n;

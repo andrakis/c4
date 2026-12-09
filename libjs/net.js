@@ -334,11 +334,19 @@ export class Dhcp {
     this.card = card;
     this.log = opts.log || (() => {});
     this.now = opts.now || (() => Date.now());
+    this.name = opts.name || 'c4ix';    // its host name (option 12)
     this.state = 'off';
     this.xid = 0; this.tries = 0; this.timer = null;
     this.offer = 0; this.server = 0;
     this.lease = null;                  // {ip, bits, gw, dns, mtu, server, at, t1, t2, end} (ms)
     this.leases = 0;                    // ACKs taken (tests)
+  }
+  // it asks as NAME from now on (vm rename, a guest's hostname): at once
+  // if it holds a lease, so the server's list follows (dhcp.c)
+  rename(name) {
+    if (!name || name === this.name) return;
+    this.name = name;
+    if (this.state === 'bound' && this.lease) this.send(D_REQUEST, { ci: this.lease.ip });
   }
   // the relay is up (again)
   linkUp() {
@@ -403,7 +411,8 @@ export class Dhcp {
     const opt = [53, 1, type, 61, 7, 1, ...mac, 55, 5, 1, 3, 6, 26, 51, 57, 2, 2, 64];
     if (o.req) { opt.push(50, 4); const b = [0, 0, 0, 0]; put4(b, 0, o.req); opt.push(...b); }
     if (o.server) { opt.push(54, 4); const b = [0, 0, 0, 0]; put4(b, 0, o.server); opt.push(...b); }
-    opt.push(12, 4, 0x63, 0x34, 0x69, 0x78);                // host name "c4ix"
+    const host = [...this.name.slice(0, 64)].map(c => c.charCodeAt(0) & 255);
+    opt.push(12, host.length, ...host);
     opt.push(255);
     const bl = 240 + opt.length, ul = 8 + bl, il = 20 + ul;
     const f = new Uint8Array(14 + Math.max(il, 46));
@@ -485,7 +494,7 @@ export function relayCard(url, opts = {}) {
   const log = opts.log || (() => {});
   const port = new RelayPort(url, { log, WebSocket: opts.WebSocket });
   const card = new NetCard(port, 1, '', { mac: opts.mac || randomMac() });
-  card.dhcp = new Dhcp(card, { log, now: opts.now });
+  card.dhcp = new Dhcp(card, { log, now: opts.now, name: opts.name });
   port.onopen = () => card.dhcp.linkUp();
   port.open();
   return card;

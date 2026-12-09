@@ -26,6 +26,7 @@
 #     not), b too (a reaches it by name), b onto iso (host-only), the list,
 #     lab not deleted while used; a unplugged (no link, no route), both
 #     back inside, lab deleted, iso given its way out, /vm/networks.cfg
+#   - vm rename of the running b to web: its prompt, and ping web
 #   - UDP: b listening (nc -u -l 7000), VM 0 sends it a line through a
 #     pipe, a talks to it (nc -u b 7000, lines typed at a), b answers a
 # Needs c4pc.elf, c4pc.iso, .c4pc/kernel/c4ix32.c4r and .c4pc/disk.tar
@@ -119,6 +120,10 @@ QSER_T=60 python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep:
   "send:vm send a nc -u b 7000\\n" "sleep:2" "send:vm send a hello from a\\n" "expect:vm2 b: hello from a" \
   "send:vm send b hi from b\\n" "expect:vm1 a: hi from b" "sleep:1" \
   "send:ifconfig\\n" "expect:sockets open" "sleep:1" \
+  "send:vm rename b web\\n" "expect:vm: b is now web" "sleep:2" \
+  "send:vm send web hostname\\n" "expect:vm2 web: c4ix@web:/$" "sleep:1" \
+  "send:ping -c 2 web\\n" "expect:rtt min" \
+  "send:cat /vm/web/vm.cfg\\n" "expect:system c4ix-text" "sleep:1" \
   "send:shutdown\\n" "sleep:30" > $W/qser.out
 st=$?
 kill $q 2> /dev/null; wait $q 2> /dev/null
@@ -190,6 +195,11 @@ own "networks: kept in /vm/networks.cfg" "iso nat 10.5.0.0/24 outside"
 has "UDP: VM 0 to b through a pipe" "vm2 b: hello from control"
 has "UDP: a to b, typed at a" "vm2 b: hello from a"
 has "UDP: b answers a" "vm1 a: hi from b"
+own "rename: b is web, while it runs" "vm: b is now web (running"
+has "rename: the hypervisor says so" "c4pc: hv: vm2 b is now web"
+has "rename: web's own hostname" "vm2 web: web"
+has "rename: ... and its prompt" "vm2 web: c4ix@web:/$"
+own "rename: VM 0 pings it by the new name" "PING web (10.4.0.3)"
 # every ping's round trip a few ms at most (the guests' naps end for a frame)
 worst=$(grep -aoE "time=[0-9]+ ms" $L | grep -oE "[0-9]+" | sort -n | tail -1)
 [ -z "$worst" ] || [ "$worst" -le 20 ] && ok "every round trip under 20 ms (the slowest ${worst:-<1} ms)" || bad "a round trip took $worst ms"

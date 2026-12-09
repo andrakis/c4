@@ -56,7 +56,7 @@ await loadAccel(await accelManifest()).catch(() => {});
 // its card: on the machines' switch (hvnet.js), or bridged onto the relay
 let card = null;
 if (g.net && g.net.channel) card = netmod.hvCard({ hv: true, name: g.name, ...g.net, id: g.id });
-else if (g.net && g.net.relay && netmod.relayCard) card = netmod.relayCard(g.net.relay, {});
+else if (g.net && g.net.relay && netmod.relayCard) card = netmod.relayCard(g.net.relay, { name: g.name });
 if (card) card.onwake = () => poke();
 const machine = createMachine({
   net: card,

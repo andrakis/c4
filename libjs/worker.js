@@ -251,6 +251,7 @@ function start(msg) {
     hv = hvc;
   } else if (msg.hv && msg.hv.guest) {
     hvg = new HvGuest(msg.hv.sab, msg.hv.id, msg.hv.runId, m => postMessage(m));
+    if (netCard && netCard.dhcp) netCard.dhcp.rename(hvg.slotName());   // bridged: its lease in its name
     disks = guestDisks(msg.hv);
     hv = hvg;
   }

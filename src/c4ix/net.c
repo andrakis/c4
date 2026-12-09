@@ -936,8 +936,9 @@ void net_tick(int now) {
     tm = net_tcp && now - tcp_ms >= TCP_TICK;
     if (!rx && !tm && !(st & NST_CHANGED)) return;
     klock_take(net_lk);
-    // the MAC, address or route changed (vm net): seen first, then taken
-    if (st & NST_CHANGED) { *(int *)NET_CMD = NCMD_ACK; net_conf(0); }
+    // the MAC, address or route changed (vm net), or the machine's name (vm
+    // rename): seen first, then taken
+    if (st & NST_CHANGED) { *(int *)NET_CMD = NCMD_ACK; net_conf(0); hostname_changed(); }
     if (rx) net_poll();
     if (tm) { tcp_ms = now; tcp_timers(now); }
     net_unlock();

@@ -158,11 +158,13 @@ extern void (*dhcp_changed_fn)(int owner, int first);
 extern void (*dhcp_log_fn)(const char *s);
 void dhcp_start(int owner, const u8 *mac, const char *name);
 void dhcp_stop(int owner);
+void dhcp_rename(int owner, const char *name);
 int dhcp_get(int owner, u32 *ip, u32 *mask, u32 *gw, u32 *dns, u32 *mtu, u32 *secs);
 int dhcp_in(const u8 *f, u32 len);
 void dhcp_tick(i64 now_ms);
 void router_lease(void);
 void net_forget(int id);
+void net_rename(int id, const char *name);
 int net_port_info(int id, char *s, int max);
 /* the networks (docs/c4pc-network.md, "Networks"): segments with names --
  * 0 nat (10.4.0.0/24), 1 lan (bridged), 2-7 the user's NAT ones */

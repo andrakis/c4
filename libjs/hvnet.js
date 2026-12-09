@@ -114,6 +114,15 @@ export class HvNet {
     return p;
   }
   named(s) { return this.nets.findIndex(d => d && d.name === s); }
+  // machine ID is called NAME now (vm rename, net.c net_rename): what the
+  // others ping it by
+  rename(id, name) {
+    const p = this.ports.get(id);
+    if (!p) return;
+    p.name = name;
+    this.tune(id);
+    this.sendPeers();
+  }
   // where machine ID's card is to be (net.js hvCard's tune), sent on the
   // control channel: its network, address and route, or no link
   tuneOf(p) {

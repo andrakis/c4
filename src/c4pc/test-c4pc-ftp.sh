@@ -82,7 +82,11 @@ cl=$!
 # 132 MB takes a while, and an expect on its path matched its own echo)
 run () { local -n steps=$1; steps+=("cmd:$2"); }
 inram=(); onext2=()
-run inram "crc32 /srv4/pasv.bin /srv4/port.bin /srv4/winscp.bin"
+run inram "free"
+run inram "ps"
+run inram "crc32 /srv4/pasv.bin"
+run inram "crc32 /srv4/port.bin"
+run inram "crc32 /srv4/winscp.bin"
 run inram "rm /srv4/port.bin /srv4/winscp.bin"
 run inram "cp /srv4/pasv.bin /srv4/cp.bin"
 run inram "crc32 /srv4/cp.bin"
@@ -101,7 +105,7 @@ run onext2 "umount /vm"
 run onext2 "mount hd0 /vm"
 run onext2 "crc32 /vm/srv/winscp.bin /vm/cp.bin /vm/bbcp.bin /vm/fromram.bin"
 run onext2 "umount /vm"
-QSER_T=600 python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep:2" \
+QSER_T=${QSER_T:-600} python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep:2" \
   "send:mkdir /srv\\n" "send:mkdir /srv2\\n" "send:mkdir /srv3\\n" "sleep:1" \
   "send:ftpserver -p 2100 /srv3\\n" "expect:stop it with" "sleep:1" \
   "send:ftpserver -p 2100 /srv3\\n" "expect:already serving" "sleep:1" \

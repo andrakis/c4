@@ -1,8 +1,10 @@
-// termios.h -- the console's three modes (src/c4ix/libc/posix.c), Linux's
-// numbers. ICANON and ECHO say which: lines, edited and echoed; lines,
-// edited and not echoed (ICANON without ECHO: a password); or raw keys,
-// never echoed -- as ESC _ T c, n or r ESC \ asks the console (top does
-// the same). The rest is kept, said back by tcgetattr, and has no effect.
+// termios.h -- Linux's numbers (src/c4ix/libc/posix.c). On a pty's slave
+// they are the kernel's line discipline's, all of them (console.c,
+// "terminals"). On the console and a desktop Terminal, its three modes:
+// ICANON and ECHO say which -- lines, edited and echoed; lines, edited
+// and not echoed (ICANON without ECHO: a password); or raw keys, never
+// echoed -- as ESC _ T c, n or r ESC \ asks the console (top does the
+// same). The rest is kept, said back by tcgetattr, and has no effect.
 
 #ifndef __C4IX_TERMIOS_H
 #define __C4IX_TERMIOS_H 1
@@ -100,5 +102,6 @@ int cfsetispeed(struct termios *t, speed_t s);
 int cfsetospeed(struct termios *t, speed_t s);
 int tcflush(int fd, int q);
 int tcdrain(int fd);
+int tcgetsid(int fd);
 
 #endif

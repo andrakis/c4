@@ -102,7 +102,7 @@ int open(char *path, int flags, ...) {
     int fd, st[4];
     struct stat s;
     if ((flags & O_DIRECTORY) && stat(path, &s) == 0 && !S_ISDIR(s.st_mode)) return fail(ENOTDIR);
-    fd = uopen(path, flags & (O_ACCMODE | O_CREAT | O_TRUNC | O_NONBLOCK | O_APPEND | O_EXCL));
+    fd = uopen(path, flags & (O_ACCMODE | O_CREAT | O_TRUNC | O_NONBLOCK | O_APPEND | O_EXCL | O_NOCTTY));
     if (fd >= 0) return fd;
     if (ustat(path, st) == 0) return fail((flags & O_EXCL) && (flags & O_CREAT) ? EEXIST : EACCES);
     return fail(ENOENT);
@@ -216,7 +216,10 @@ int mkdir(char *path, int mode) {
 }
 int chdir(char *path) { return uchdir(path) < 0 ? fail(ENOENT) : 0; }
 char *getcwd(char *buf, int n) { if (ugetcwd(buf, n) < 0) { errno = ERANGE; return 0; } return buf; }
-int isatty(int fd) { return fd >= 0 && fd <= 2; }
+// 0 to 2 are the console's or a Terminal's (what they are is not asked);
+// past them, a pty's slave or master (posix.c's; the bare machine's has none, bareu.c)
+int __libc_ptykind(int fd);
+int isatty(int fd) { return fd >= 0 && (fd <= 2 || __libc_ptykind(fd) > 0); }
 unsigned int sleep(unsigned int s) { umsleep(s * 1000); return 0; }
 int usleep(int us) { umsleep(us / 1000); return 0; }
 

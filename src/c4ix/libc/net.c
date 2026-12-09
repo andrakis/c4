@@ -651,6 +651,8 @@ int fcntl(int fd, int cmd, ...) {
     return r;
 }
 
+int __libc_tty_ioctl(int fd, int req, int *arg);   // posix.c
+
 int ioctl(int fd, int req, ...) {
     va_list ap;
     va_list walk;
@@ -667,6 +669,8 @@ int ioctl(int fd, int req, ...) {
         *arg = r > 0 ? r : 0;
         return 0;
     }
+    // a pty's: its termios, size, groups and the rest (posix.c)
+    if ((r = __libc_tty_ioctl(fd, req, arg)) != 0 - 2) return r;
     return fail(ENOTTY);
 }
 

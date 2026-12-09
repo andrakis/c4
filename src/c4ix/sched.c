@@ -369,7 +369,9 @@ void task_state(struct task *t, int s) {
         // asked (test-c4ix-pipewake's writer).
         if (sched_napto && t->ck_wake - sched_napto < 0 && cpu_self->id) { sched_napto = 0; __c4_ipi(0); }
     } else if (s == TS_BLOCKED) {
-        if (t->block_vn->type == VN_PIPE) {
+        // a pty's reader too, unless its read has a deadline (VTIME), which
+        // the poll queue's look each ms sees pass
+        if (t->block_vn->type == VN_PIPE || ((t->block_vn->type == VN_PTM || t->block_vn->type == VN_PTS) && !t->block_pos)) {
             h = (struct task *)t->block_vn->waiters;
             Q_PUSH(h, t, Q_PIPE);
             t->block_vn->waiters = (int)h;
@@ -871,6 +873,7 @@ static int sched_pipesready(struct task *t) {
         if (f && f->vn->type == VN_PIPE && (f->flags & 3) == C4IX_O_RDONLY
             && (f->vn->size > f->vn->rpos || !f->vn->writers)) return 1;
         if (f && f->vn->type == VN_SOCK && net_readable(f->vn->host)) return 1;
+        if (f && (f->vn->type == VN_PTM || f->vn->type == VN_PTS) && tty_readable(f->vn, 0)) return 1;
         ++fd;
     }
     return 0;
@@ -946,6 +949,8 @@ static char *sched_signame(int sig) {
     if (sig == CK_SIGKILL) return "SIGKILL";
     if (sig == C4IX_SIGSEGV) return "SIGSEGV, a fault";
     if (sig == CK_SIGTERM) return "SIGTERM";
+    if (sig == CK_SIGHUP) return "SIGHUP, a hang-up";
+    if (sig == CK_SIGQUIT) return "SIGQUIT";
     return "a signal";
 }
 
@@ -1032,6 +1037,7 @@ void task_zombify(struct task *t, int code) {
     if (t == sched_current()) fd_closeall(t);
     sys_display_drop(t->id);      // the desktop has the display back
     con_task_gone(t->id);         // ... and the console its line, should it have asked for raw keys
+    tty_task_gone(t);             // ... and a pty its mode, and a session leader's its session
     // threads: a thread's death that is not its own uthread_exit takes its
     // group, its leader first (an exit, a fault, a signal), and a leader's
     // death takes its threads

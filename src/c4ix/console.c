@@ -620,3 +620,774 @@ int klog(char *fmt, ...) {
     sched_unlock();
     return n;
 }
+
+// ---- terminals: pseudo-terminals and their line discipline ----
+//
+// (docs/c4ix-ssh.md, "Pseudo-terminals".) A pair is a master, which a
+// program such as an SSH server holds, and a slave, /dev/pts/N, which a
+// shell has as its terminal. What the master writes is the keyboard: it
+// goes through the line discipline (tty_in) into the slave's input. What
+// the slave writes is the screen: it goes through the output processing
+// (tty_out) to the master. Unix98's names: /dev/ptmx opened makes a pair,
+// and the master's fd is what open returns; the slave is locked until
+// unlockpt (TTY_LOCK), as Linux has it.
+//
+// Each side's bytes wait in its vnode, as a pipe's do: the master's
+// vnode (VN_PTM) holds what the master is to read, /dev/pts/N's
+// (VN_PTS) what the slave is to read. A reader blocked there is on the
+// vnode's own list (task_state) and woken by tty_wake, unless its read
+// has a deadline (VTIME), when the scheduler looks at it each ms.
+//
+// The discipline is one copy, written for any terminal: a struct tty
+// holds the termios words (TW_*, Linux's bits) and the line being typed.
+// The console keeps its own (con_ld, above) for now.
+//
+//   ICANON  lines: VERASE takes a character back, VWERASE a word, VKILL
+//           the line, VEOF ends it without a newline (at its start, the
+//           reader's end of file), VLNEXT takes the next key as it is.
+//           A read takes one line at most.
+//   raw     bytes as they come, a read waiting for VMIN of them; VTIME,
+//           tenths of a second, as POSIX says (a deadline with VMIN 0,
+//           the gap between bytes otherwise)
+//   ECHO    the keys back to the master: ECHOCTL as ^X, ECHOE's and
+//           ECHOKE's erasing, ECHONL
+//   ICRNL, INLCR, IGNCR on the way in; OPOST with ONLCR, OCRNL on the way out
+//   ISIG    VINTR, VQUIT and VSUSP signal the foreground group (tty_isig)
+//
+// Programs that write ESC _ T r, c or n ESC \ to their terminal (top), as
+// they would to the console, have the slave raw, lines, or lines without
+// echo, as console.c does; the escape does not reach the master. The task
+// that asked gives the mode back when it dies (tty_task_gone).
+//
+// Sessions (sys.c's SYS_TTY): a task's session and group are its sid and
+// pgid, its parent's to start with (0: none, and its group is itself). A
+// session leader (setsid) that opens a slave without O_NOCTTY, or asks
+// with TIOCSCTTY, has it as its controlling terminal; /dev/tty is that
+// slave then. The terminal has one foreground group (tcsetpgrp), which
+// its keys signal. Until shells do job control (milestone J), a session
+// leader without a handler is spared its terminal's VINTR, VQUIT and
+// VSUSP: a shell running a job in its own group, on its own terminal,
+// is not ended by the Ctrl-C meant for the job.
+//
+// Hang-up: the master's last close sends SIGHUP to the session, and the
+// slave reads end of file (and writes fail); the slave's last close
+// gives the master end of file.
+enum { TTY_MAX = 32, TTY_CANON = 255, TTY_LINES = 64, TTY_QMAX = 65536 };
+enum { T_ISTRIP = 32, T_INLCR = 64, T_IGNCR = 128, T_ICRNL = 256, T_IXON = 1024,
+       T_OPOST = 1, T_ONLCR = 4, T_OCRNL = 8,
+       T_CS8 = 48, T_CREAD = 128, T_B38400 = 15,
+       T_ISIG = 1, T_ICANON = 2, T_ECHO = 8, T_ECHOE = 16, T_ECHOK = 32, T_ECHONL = 64, T_NOFLSH = 128,
+       T_ECHOCTL = 512, T_ECHOKE = 2048, T_IEXTEN = 32768 };
+enum { V_INTR = 0, V_QUIT = 1, V_ERASE = 2, V_KILL = 3, V_EOF = 4, V_TIME = 5, V_MIN = 6,
+       V_SUSP = 10, V_EOL = 11, V_WERASE = 14, V_LNEXT = 15, V_EOL2 = 16 };
+enum { TTY_SIGHUP = 1, TTY_SIGINT = 2, TTY_SIGQUIT = 3, TTY_SIGTSTP = 20, TTY_SIGWINCH = 28 };
+
+struct tty {
+    int n;                      // /dev/pts/N
+    int locked;                 // the slave refused until unlockpt
+    struct vnode *m;            // the master's vnode (0 once it is closed); its bytes, the master's to read
+    struct vnode *s;            // /dev/pts/N's; its bytes, the slave's to read
+    int sever;                  // the slave has been opened
+    int hup;                    // the master is gone
+    int tw[TW_WORDS];           // termios (TW_*)
+    int rows, cols;             // its size, 0 if never set
+    int sid;                    // the session it controls, 0 none
+    int pgrp;                   // its foreground group
+    char line[TTY_CANON + 1];   // ICANON: the line being typed
+    int nline;
+    int lines[TTY_LINES];       // ... and those typed, in s: each's length, 0 for VEOF at a line's start
+    int nlines;
+    int lnext;                  // VLNEXT came: the next key as it is
+    int lastin;                 // when s last had bytes put in (the machine's ms): VTIME between bytes
+    int rdl, rdlt;              // a read's VTIME deadline (VMIN 0), and its task
+    int tst, tmode, town;       // the slave's ESC _ T mode ESC \ so far, and the task whose mode it is
+    // In use by a write or a close that signals (tty_write, tty_closed): a
+    // task signalled may be the caller, whose death closes its descriptors,
+    // this pair's among them -- its end waits for the caller (dead)
+    int busy, dead;
+};
+static struct tty *ttys[TTY_MAX];
+static void tty_free(struct tty *p);
+
+// a task's group: its own id where it has none
+#define TTY_PG(t) ((t)->pgid ? (t)->pgid : (t)->id)
+
+static struct tty *tty_of(struct vnode *vn) {
+    struct tty *p;
+    if (!vn || (vn->type != VN_PTM && vn->type != VN_PTS) || vn->host < 0 || vn->host >= TTY_MAX) return 0;
+    p = ttys[vn->host];
+    if (!p || (p->m != vn && p->s != vn)) return 0;
+    return p;
+}
+
+// ---- a side's bytes, in its vnode as a pipe's ----
+
+static int tq_avail(struct vnode *vn) { return vn ? vn->size - vn->rpos : 0; }
+
+static int tq_put(struct vnode *vn, char *b, int n) {
+    char *nd;
+    int live, cap;
+    if (!vn || n <= 0) return 0;
+    if (vn->rpos && vn->rpos == vn->size) { vn->rpos = 0; vn->size = 0; }
+    if (vn->size + n > vn->cap) {
+        live = vn->size - vn->rpos;
+        cap = vn->cap ? vn->cap : 256;
+        while (cap < live + n) cap = cap * 2;
+        if (!(nd = vfs_malloc(cap))) return 0;
+        if (live) memcpy(nd, vn->data + vn->rpos, live);
+        if (vn->data) free(vn->data);
+        vn->data = nd;
+        vn->cap = cap;
+        vn->rpos = 0;
+        vn->size = live;
+    }
+    memcpy(vn->data + vn->size, b, n);
+    vn->size = vn->size + n;
+    return n;
+}
+
+static int tq_take(struct vnode *vn, char *b, int n) {
+    int k;
+    k = tq_avail(vn);
+    if (k > n) k = n;
+    if (k <= 0) return 0;
+    memcpy(b, vn->data + vn->rpos, k);
+    vn->rpos = vn->rpos + k;
+    if (vn->rpos == vn->size) { vn->rpos = 0; vn->size = 0; }
+    return k;
+}
+
+static void tq_drop(struct vnode *vn) { if (vn) { vn->rpos = 0; vn->size = 0; } }
+
+// Readers of either side look again
+static void tty_wake(struct tty *p) {
+    sched_wake = 1;
+    if (p->m) sched_pipewake(p->m);
+    sched_pipewake(p->s);
+}
+
+// ---- out: the slave's bytes, and the echo, to the master ----
+
+static void tty_out(struct tty *p, int c) {
+    char b[2];
+    int o;
+    if (!p->m) return;
+    o = p->tw[TW_OFLAG];
+    if ((o & T_OPOST) && c == 10 && (o & T_ONLCR)) { b[0] = 13; b[1] = 10; tq_put(p->m, b, 2); return; }
+    if ((o & T_OPOST) && c == 13 && (o & T_OCRNL)) c = 10;
+    b[0] = c;
+    tq_put(p->m, b, 1);
+}
+
+// how many columns C's echo took: ^X for a control character with ECHOCTL
+static int tty_ecols(struct tty *p, int c) {
+    if ((p->tw[TW_LFLAG] & T_ECHOCTL) && ((c < 32 && c != 9 && c != 10) || c == 127)) return 2;
+    return 1;
+}
+
+static void tty_echo(struct tty *p, int c) {
+    int l;
+    l = p->tw[TW_LFLAG];
+    if (!(l & T_ECHO)) {
+        if (c == 10 && (l & T_ECHONL) && (l & T_ICANON)) tty_out(p, 10);
+        return;
+    }
+    if (tty_ecols(p, c) == 2) { tty_out(p, '^'); tty_out(p, c == 127 ? '?' : c + 64); return; }
+    tty_out(p, c);
+}
+
+// one character of the line typed taken back from the screen
+static void tty_unecho(struct tty *p, int c) {
+    int k;
+    if (!(p->tw[TW_LFLAG] & T_ECHO)) return;
+    if (!(p->tw[TW_LFLAG] & T_ECHOE)) { tty_echo(p, p->tw[TW_CC + V_ERASE]); return; }
+    k = tty_ecols(p, c);
+    while (k) { tty_out(p, 8); tty_out(p, ' '); tty_out(p, 8); --k; }
+}
+
+// ---- in: the master's bytes, the keys ----
+
+// the line typed so far, into s, as a line of its own (LEN 0: an end of file)
+static void tty_pushline(struct tty *p) {
+    if (p->nlines < TTY_LINES) {
+        tq_put(p->s, p->line, p->nline);
+        p->lines[p->nlines] = p->nline;
+        ++p->nlines;
+        p->lastin = __time();
+    }
+    p->nline = 0;
+}
+
+// what s and the line hold, dropped (a signal's key, TCIFLUSH)
+static void tty_flushin(struct tty *p) {
+    tq_drop(p->s);
+    p->nlines = 0;
+    p->nline = 0;
+    p->lnext = 0;
+}
+
+// The tasks of group G, each a signal (0: only counted): SPARE leaves a
+// session leader with no handler for it out (the shell, above). How many had it.
+static int tty_siggroup(int g, int sig, int spare) {
+    struct task *t;
+    int n;
+    if (g <= 0) return 0;
+    n = 0;
+    t = task_head;
+    while (t) {
+        if (t->state != TS_ZOMBIE && t->privs == PRIV_USER && !(t->tflags & TF_THREAD) && TTY_PG(t) == g
+            && !(spare && t->sid == t->id && !ck_has_handler(t, sig))) {
+            if (sig) ck_kill(t->id, sig);
+            ++n;
+        }
+        t = t->next;
+    }
+    return n;
+}
+
+// kill(-G, SIG): -1 if there is no such group (SIG 0: only that)
+int tty_killpg(int g, int sig) {
+    if (g <= 0 || sig < 0 || sig >= CK_SIG_MAX) return -1;
+    return tty_siggroup(g, sig, 0) ? 0 : -1;
+}
+
+// VINTR, VQUIT, VSUSP: the line and what was typed ahead dropped (not
+// with NOFLSH), the key echoed, the foreground group signalled
+static void tty_isig(struct tty *p, int c, int sig) {
+    if (!(p->tw[TW_LFLAG] & T_NOFLSH)) tty_flushin(p);
+    tty_echo(p, c);
+    tty_siggroup(p->pgrp, sig, 1);
+}
+
+static int tty_cc(struct tty *p, int k, int c) {
+    int v;
+    v = p->tw[TW_CC + k] & 255;
+    return v && v == c;
+}
+
+// one key from the master, through the discipline
+static void tty_in(struct tty *p, int c) {
+    char b[1];
+    int l, i, lit;
+    l = p->tw[TW_LFLAG];
+    i = p->tw[TW_IFLAG];
+    c = c & 255;
+    lit = p->lnext;
+    p->lnext = 0;
+    if (i & T_ISTRIP) c = c & 127;
+    if (!lit) {
+        if (c == 13) {
+            if (i & T_IGNCR) return;
+            if (i & T_ICRNL) c = 10;
+        } else if (c == 10 && (i & T_INLCR)) c = 13;
+        if (l & T_ISIG) {
+            if (tty_cc(p, V_INTR, c)) { tty_isig(p, c, TTY_SIGINT); return; }
+            if (tty_cc(p, V_QUIT, c)) { tty_isig(p, c, TTY_SIGQUIT); return; }
+            if (tty_cc(p, V_SUSP, c)) { tty_isig(p, c, TTY_SIGTSTP); return; }
+        }
+    }
+    if (!(l & T_ICANON)) {
+        if (tq_avail(p->s) < TTY_QMAX) {
+            b[0] = c;
+            tq_put(p->s, b, 1);
+            p->lastin = __time();
+        }
+        tty_echo(p, c);
+        return;
+    }
+    if (!lit) {
+        if (tty_cc(p, V_ERASE, c)) {
+            if (p->nline) { --p->nline; tty_unecho(p, p->line[p->nline] & 255); }
+            return;
+        }
+        if ((l & T_IEXTEN) && tty_cc(p, V_WERASE, c)) {
+            while (p->nline && p->line[p->nline - 1] == ' ') { --p->nline; tty_unecho(p, ' '); }
+            while (p->nline && p->line[p->nline - 1] != ' ') { --p->nline; tty_unecho(p, p->line[p->nline] & 255); }
+            return;
+        }
+        if (tty_cc(p, V_KILL, c)) {
+            if ((l & T_ECHOKE) && (l & T_ECHOE)) {
+                while (p->nline) { --p->nline; tty_unecho(p, p->line[p->nline] & 255); }
+            } else {
+                p->nline = 0;
+                tty_echo(p, c);
+                if (l & T_ECHOK) tty_echo(p, 10);
+            }
+            p->nline = 0;
+            return;
+        }
+        if ((l & T_IEXTEN) && tty_cc(p, V_LNEXT, c)) { p->lnext = 1; return; }
+        if (tty_cc(p, V_EOF, c)) { tty_pushline(p); return; }
+        if (c == 10 || tty_cc(p, V_EOL, c) || tty_cc(p, V_EOL2, c)) {
+            p->line[p->nline] = c;
+            ++p->nline;
+            tty_echo(p, c);
+            tty_pushline(p);
+            return;
+        }
+    }
+    // the line's last place is kept for its newline
+    if (p->nline < TTY_CANON - 1) {
+        p->line[p->nline] = c;
+        ++p->nline;
+        tty_echo(p, c);
+    }
+}
+
+// ICANON on or off: lines typed become bytes, or bytes a line
+static void tty_canon(struct tty *p, int on) {
+    int n;
+    if (on) {
+        n = tq_avail(p->s);
+        p->nlines = 0;
+        if (n) { p->lines[0] = n; p->nlines = 1; }
+    } else {
+        if (p->nline) { tq_put(p->s, p->line, p->nline); p->nline = 0; p->lastin = __time(); }
+        p->nlines = 0;
+    }
+}
+
+static void tty_setlflag(struct tty *p, int l) {
+    int was;
+    was = p->tw[TW_LFLAG] & T_ICANON;
+    p->tw[TW_LFLAG] = l;
+    if (was != (l & T_ICANON)) tty_canon(p, (l & T_ICANON) != 0);
+}
+
+// ---- the slave's writes: ESC _ T mode ESC \ read as console.c does ----
+
+static void tty_mode(struct tty *p, int mode) {
+    struct task *t;
+    int l;
+    l = p->tw[TW_LFLAG];
+    if (mode == 'r') l = l & ~(T_ICANON | T_ECHO);
+    else if (mode == 'c') l = l | T_ICANON | T_ECHO;
+    else if (mode == 'n') l = (l | T_ICANON) & ~T_ECHO;
+    else return;
+    tty_setlflag(p, l);
+    p->town = (mode != 'c' && (t = sched_current())) ? t->id : 0;
+}
+
+static void tty_obyte(struct tty *p, int c) {
+    if (p->tst == 0 && c == 27) { p->tst = 1; return; }
+    if (p->tst == 1 && c == '_') { p->tst = 2; return; }
+    if (p->tst == 2 && c == 'T') { p->tst = 3; return; }
+    if (p->tst == 3) { p->tmode = c; p->tst = 4; return; }
+    if (p->tst == 4 && c == 27) { p->tst = 5; return; }
+    if (p->tst == 5 && c == '\\') { p->tst = 0; tty_mode(p, p->tmode); return; }
+    if (p->tst >= 1) tty_out(p, 27);
+    if (p->tst >= 2) tty_out(p, '_');
+    if (p->tst >= 3) tty_out(p, 'T');
+    if (p->tst >= 4) tty_out(p, p->tmode);
+    if (p->tst == 5) tty_out(p, 27);
+    if (p->tst && c == 27) { p->tst = 1; return; }
+    p->tst = 0;
+    tty_out(p, c);
+}
+
+// vfs_write on either side: the slave's bytes out, the master's in. -1
+// once the master is gone (Linux's EIO)
+int tty_write(struct vnode *vn, char *buf, int len) {
+    struct tty *p;
+    int i, k, o;
+    if (!(p = tty_of(vn))) return -1;
+    i = 0;
+    ++p->busy;
+    if (vn == p->s) {
+        if (p->hup || !p->m) { --p->busy; return -1; }
+        o = p->tw[TW_OFLAG];
+        while (i < len) {
+            // a run with nothing to change goes as it is
+            k = i;
+            while (k < len && !p->tst && buf[k] != 27 && !((o & T_OPOST) && (buf[k] == 10 || buf[k] == 13))) ++k;
+            if (k > i) { tq_put(p->m, buf + i, k - i); i = k; continue; }
+            tty_obyte(p, buf[i] & 255);
+            ++i;
+        }
+    } else {
+        while (i < len) { tty_in(p, buf[i]); ++i; }
+    }
+    tty_wake(p);
+    --p->busy;
+    if (p->dead) tty_free(p);
+    return len;
+}
+
+// ---- reads ----
+
+// 1 if a read of VN would not wait, POS a VTIME deadline (0 none)
+int tty_readable(struct vnode *vn, int pos) {
+    struct tty *p;
+    int vmin, vtime, n;
+    if (!(p = tty_of(vn))) return 1;
+    if (vn == p->m) return tq_avail(p->m) > 0 || (p->sever && p->s->refs <= 0);
+    if (p->hup) return 1;
+    if (p->tw[TW_LFLAG] & T_ICANON) return p->nlines > 0;
+    n = tq_avail(p->s);
+    vmin = p->tw[TW_CC + V_MIN] & 255;
+    vtime = p->tw[TW_CC + V_TIME] & 255;
+    if (!vtime) return n >= vmin;
+    if (!vmin) return n > 0 || (pos && __time() - pos >= 0);
+    return n >= vmin || (n > 0 && __time() - (p->lastin + vtime * 100) >= 0);
+}
+
+// vfs_read on either side, once it would not wait: a line at most, when ICANON
+int tty_take(struct vnode *vn, char *buf, int len) {
+    struct tty *p;
+    int k, j;
+    if (!(p = tty_of(vn))) return 0;
+    if (vn == p->m) k = tq_take(p->m, buf, len);
+    else if (p->tw[TW_LFLAG] & T_ICANON) {
+        if (!p->nlines) return 0;
+        k = p->lines[0];
+        if (k > len) k = len;
+        if (k) k = tq_take(p->s, buf, k);
+        p->lines[0] = p->lines[0] - k;
+        if (!p->lines[0]) {
+            --p->nlines;
+            j = 0;
+            while (j < p->nlines) { p->lines[j] = p->lines[j + 1]; ++j; }
+        }
+    } else k = tq_take(p->s, buf, len);
+    if (k) tty_wake(p);
+    return k;
+}
+
+// SYS_READ on a terminal: waits as a pipe's reader waits, until there is
+// a line, or VMIN bytes, or VTIME has passed; O_NONBLOCK has what there is
+int tty_sysread(struct task *t, int fd, char *buf, int len) {
+    struct file *f;
+    struct tty *p;
+    struct vnode *vn;
+    int pos, vmin, vtime, raw;
+    while (1) {
+        if (!(f = fd_get(t, fd))) return -1;
+        vn = f->vn;
+        if (!(p = tty_of(vn))) return -1;
+        pos = 0;
+        raw = vn == p->s && !(p->tw[TW_LFLAG] & T_ICANON) && !p->hup;
+        if (raw) {
+            vmin = p->tw[TW_CC + V_MIN] & 255;
+            vtime = p->tw[TW_CC + V_TIME] & 255;
+            if (vtime && !vmin) {
+                if (!p->rdl || p->rdlt != t->id) { p->rdl = (__time() + vtime * 100) | 1; p->rdlt = t->id; }
+                pos = p->rdl;
+            } else if (vtime && tq_avail(p->s) > 0) pos = (p->lastin + vtime * 100) | 1;
+        }
+        if (tty_readable(vn, pos)) { p->rdl = 0; return vfs_read(f, buf, len); }
+        if (f->flags & C4IX_O_NONBLOCK) {
+            if (raw && tq_avail(p->s) > 0) return vfs_read(f, buf, len);
+            return -1;
+        }
+        if (sys_block(vn, pos)) return 0;          // trap path: restarting
+    }
+    return -1;
+}
+
+// room for a write: what its reader has not taken is under TTY_QMAX
+int tty_room(struct vnode *vn) {
+    struct tty *p;
+    if (!(p = tty_of(vn))) return 1;
+    if (vn == p->s) return !p->m || tq_avail(p->m) < TTY_QMAX;
+    return tq_avail(p->s) < TTY_QMAX;
+}
+
+int tty_pollev(struct file *f) {
+    struct tty *p;
+    struct vnode *vn;
+    int r;
+    vn = f->vn;
+    if (!(p = tty_of(vn))) return POLL_HUP;
+    r = 0;
+    if (vn == p->m) {
+        if (tq_avail(p->m) > 0) r = POLL_IN;
+        if (tty_room(vn)) r = r | POLL_OUT;
+        if (p->sever && p->s->refs <= 0) r = r | POLL_HUP;
+        return r;
+    }
+    if (p->hup) return POLL_IN | POLL_HUP;
+    if (tty_readable(vn, 0)) r = POLL_IN;
+    if (tty_room(vn)) r = r | POLL_OUT;
+    return r;
+}
+
+// SYS_AVAIL: bytes to read now, 0 none yet, -1 at the end
+int tty_avail(struct vnode *vn) {
+    struct tty *p;
+    if (!(p = tty_of(vn))) return -1;
+    if (vn == p->m) return tq_avail(p->m) > 0 ? tq_avail(p->m) : (p->sever && p->s->refs <= 0 ? 0 - 1 : 0);
+    if (p->tw[TW_LFLAG] & T_ICANON) return p->nlines ? p->lines[0] : (p->hup ? 0 - 1 : 0);
+    return tq_avail(p->s) ? tq_avail(p->s) : (p->hup ? 0 - 1 : 0);
+}
+
+// ---- making and ending pairs ----
+
+static void tty_defaults(struct tty *p) {
+    int k;
+    k = 0;
+    while (k < TW_WORDS) { p->tw[k] = 0; ++k; }
+    p->tw[TW_IFLAG] = T_ICRNL | T_IXON;
+    p->tw[TW_OFLAG] = T_OPOST | T_ONLCR;
+    p->tw[TW_CFLAG] = T_CS8 | T_CREAD | T_B38400;
+    p->tw[TW_LFLAG] = T_ISIG | T_ICANON | T_ECHO | T_ECHOE | T_ECHOK | T_ECHOCTL | T_ECHOKE | T_IEXTEN;
+    p->tw[TW_ISPEED] = T_B38400;
+    p->tw[TW_OSPEED] = T_B38400;
+    p->tw[TW_CC + V_INTR] = 3;
+    p->tw[TW_CC + V_QUIT] = 28;
+    p->tw[TW_CC + V_ERASE] = 127;
+    p->tw[TW_CC + V_KILL] = 21;
+    p->tw[TW_CC + V_EOF] = 4;
+    p->tw[TW_CC + V_MIN] = 1;
+    p->tw[TW_CC + V_SUSP] = 26;
+    p->tw[TW_CC + V_WERASE] = 23;
+    p->tw[TW_CC + V_LNEXT] = 22;
+    p->tw[TW_CC + 8] = 17;          // VSTART, VSTOP, VREPRINT, VDISCARD: said, not acted on
+    p->tw[TW_CC + 9] = 19;
+    p->tw[TW_CC + 12] = 18;
+    p->tw[TW_CC + 13] = 15;
+}
+
+static void tty_free(struct tty *p) {
+    struct vnode *s;
+    if (p->busy) { p->dead = 1; return; }
+    s = p->s;
+    if (s->data) free(s->data);
+    s->data = 0;
+    s->cap = 0;
+    s->size = 0;
+    s->rpos = 0;
+    ttys[p->n] = 0;
+    free((char *)p);
+}
+
+// /dev/ptmx opened: a pair, and the master's fd (FLAGS: its O_NONBLOCK). -1 none left
+int tty_openpt(struct task *t, int flags) {
+    struct tty *p;
+    struct vnode *s, *m;
+    char path[16];
+    int n, k, fd;
+    sched_lock();
+    n = 0;
+    while (n < TTY_MAX && ttys[n]) ++n;
+    if (n == TTY_MAX) { sched_unlock(); return -1; }
+    // /dev/pts/N: made the first time N is used, and kept
+    memcpy(path, "/dev/pts/", 9);
+    k = 9;
+    if (n >= 10) { path[k] = '0' + n / 10; ++k; }
+    path[k] = '0' + n % 10;
+    path[k + 1] = 0;
+    if (!(s = vfs_lookup(path))) {
+        if (!(s = vfs_ramfile(path))) { sched_unlock(); return -1; }
+        s->type = VN_PTS;
+        s->host = n;
+    }
+    if (s->type != VN_PTS || s->refs > 0 || !(p = (struct tty *)malloc(sizeof(struct tty)))) { sched_unlock(); return -1; }
+    if (!(m = vfs_pipe())) { free((char *)p); sched_unlock(); return -1; }
+    memset((char *)p, 0, sizeof(struct tty));
+    m->type = VN_PTM;
+    m->host = n;
+    p->n = n;
+    p->locked = 1;
+    p->m = m;
+    p->s = s;
+    tty_defaults(p);
+    tq_drop(s);
+    ttys[n] = p;
+    if ((fd = fd_open_vnode(t, m, C4IX_O_RDWR | (flags & C4IX_O_NONBLOCK))) < 0) {
+        // fd_open_vnode let go of the master's vnode: the pair goes with it
+        if (ttys[n] == p) { ttys[n] = 0; free((char *)p); }
+        sched_unlock();
+        return -1;
+    }
+    sched_unlock();
+    return fd;
+}
+
+// the terminal session T controls, or 0
+static struct tty *tty_ctty(struct task *t) {
+    int n;
+    if (!t || !t->sid) return 0;
+    n = 0;
+    while (n < TTY_MAX) {
+        if (ttys[n] && ttys[n]->sid == t->sid && !ttys[n]->hup) return ttys[n];
+        ++n;
+    }
+    return 0;
+}
+
+// /dev/tty: the caller's controlling terminal's slave, or 0
+struct vnode *tty_cttyvn(struct task *t) {
+    struct tty *p;
+    return (p = tty_ctty(t)) ? p->s : 0;
+}
+
+// /dev/pts/N opened: locked or hung up, -1. A session leader with no
+// terminal, opening one no session has, without O_NOCTTY, takes it as its own
+int tty_openslave(struct task *t, struct vnode *vn, int flags) {
+    struct tty *p;
+    int fd;
+    sched_lock();
+    if (!(p = tty_of(vn)) || p->locked || p->hup) { sched_unlock(); return -1; }
+    if ((fd = fd_open_vnode(t, vn, flags & ~(C4IX_O_NOCTTY | C4IX_O_CREAT | C4IX_O_TRUNC | C4IX_O_EXCL))) >= 0) {
+        p->sever = 1;
+        if (!(flags & C4IX_O_NOCTTY) && t->sid == t->id && !p->sid && !tty_ctty(t)) {
+            p->sid = t->sid;
+            p->pgrp = TTY_PG(t);
+        }
+    }
+    sched_unlock();
+    return fd;
+}
+
+// The last description of a side closed (vn_release): the slave's, and the
+// master reads its end; the master's, and the session is hung up
+void tty_closed(struct vnode *vn) {
+    struct tty *p;
+    int sid;
+    if (!(p = tty_of(vn))) return;
+    if (vn == p->m) {
+        p->m = 0;
+        p->hup = 1;
+        sid = p->sid;
+        p->sid = 0;
+        p->pgrp = 0;
+        ++p->busy;
+        if (sid) tty_sigsession(sid, TTY_SIGHUP);
+        tty_wake(p);
+        --p->busy;
+        if (p->dead || p->s->refs <= 0) tty_free(p);
+        return;
+    }
+    if (p->hup) { tty_free(p); return; }
+    tty_wake(p);
+}
+
+// SIG to session SID's tasks
+int tty_sigsession(int sid, int sig) {
+    struct task *t;
+    int n;
+    n = 0;
+    t = task_head;
+    while (t) {
+        if (t->sid == sid && t->state != TS_ZOMBIE && t->privs == PRIV_USER && !(t->tflags & TF_THREAD)) {
+            ck_kill(t->id, sig);
+            ++n;
+        }
+        t = t->next;
+    }
+    return n;
+}
+
+// Task T is dying (task_zombify): the mode it asked for with ESC _ T goes
+// back; and a session leader's terminal is no longer its session's, its
+// foreground group hung up
+void tty_task_gone(struct task *t) {
+    struct tty *p;
+    int n, g;
+    n = 0;
+    while (n < TTY_MAX) {
+        if ((p = ttys[n])) {
+            if (p->town == t->id) { tty_mode(p, 'c'); p->town = 0; tty_wake(p); }
+            if (t->sid == t->id && p->sid == t->id) {
+                g = p->pgrp;
+                p->sid = 0;
+                p->pgrp = 0;
+                if (g != TTY_PG(t)) tty_siggroup(g, TTY_SIGHUP, 0);
+                tty_wake(p);
+            }
+        }
+        ++n;
+    }
+}
+
+// ---- SYS_TTY: termios, sizes, sessions (c4ix.h TTY_*) ----
+
+int tty_sys(struct task *t, int op, int a, int b) {
+    struct file *f;
+    struct tty *p;
+    struct task *c;
+    int *w;
+    int k, g;
+    if (!t) return -1;
+    // the session calls, which take no fd
+    if (op == TTY_SETSID) {
+        if (t->pgid == t->id || t->sid == t->id) return -1;
+        t->sid = t->id;
+        t->pgid = t->id;
+        return t->id;
+    }
+    if (op == TTY_SETPGID) {
+        c = a ? task_get(a) : t;
+        if (!c || c->state == TS_ZOMBIE || (c != t && c->parent != t->id)) return -1;
+        if (c->sid == c->id || c->sid != t->sid) return -1;
+        c->pgid = b ? b : c->id;
+        return 0;
+    }
+    if (op == TTY_PGID || op == TTY_SID) {
+        c = a ? task_get(a) : t;
+        if (!c) return -1;
+        if (op == TTY_PGID) return TTY_PG(c);
+        return c->sid ? c->sid : c->id;
+    }
+    if (!(f = fd_get(t, a))) return -1;
+    p = tty_of(f->vn);
+    if (op == TTY_ISTTY) return !p ? 0 : (f->vn == p->s ? 1 : 2);
+    if (!p) return -1;
+    switch (op) {
+    case TTY_GETATTR:
+        w = (int *)b;
+        k = 0;
+        while (k < TW_WORDS) { w[k] = p->tw[k]; ++k; }
+        return 0;
+    case TTY_SETATTR:
+        w = (int *)b;
+        k = 0;
+        while (k < TW_WORDS) { if (k != TW_LFLAG) p->tw[k] = w[k]; ++k; }
+        tty_setlflag(p, w[TW_LFLAG]);
+        p->rdl = 0;
+        tty_wake(p);
+        return 0;
+    case TTY_FLUSH:
+        // TCIFLUSH 0, TCOFLUSH 1, TCIOFLUSH 2: the keys not yet read, what the master has not
+        if (b == 0 || b == 2) tty_flushin(p);
+        if ((b == 1 || b == 2) && p->m) tq_drop(p->m);
+        tty_wake(p);
+        return 0;
+    case TTY_GETWINSZ: return (p->rows << 16) | (p->cols & 65535);
+    case TTY_SETWINSZ:
+        k = (p->rows << 16) | (p->cols & 65535);
+        p->rows = (b >> 16) & 65535;
+        p->cols = b & 65535;
+        if (k != b) tty_siggroup(p->pgrp, TTY_SIGWINCH, 0);
+        return 0;
+    case TTY_PTN:  return p->n;
+    case TTY_LOCK:
+        if (f->vn != p->m) return -1;
+        p->locked = b != 0;
+        return 0;
+    case TTY_SCTTY:
+        // a session leader with no terminal takes this one, if no session has it
+        if (t->sid != t->id || tty_ctty(t) || (p->sid && p->sid != t->sid) || p->hup) return -1;
+        p->sid = t->sid;
+        p->pgrp = TTY_PG(t);
+        return 0;
+    case TTY_NOTTY:
+        if (!t->sid || p->sid != t->sid) return -1;
+        if (t->sid == t->id) {
+            g = p->pgrp;
+            p->sid = 0;
+            p->pgrp = 0;
+            tty_siggroup(g, TTY_SIGHUP, 1);
+        }
+        return 0;
+    case TTY_GETPGRP:
+        if (f->vn == p->s && (!t->sid || p->sid != t->sid)) return -1;
+        return p->pgrp;
+    case TTY_SETPGRP:
+        if (!t->sid || p->sid != t->sid || b <= 0) return -1;
+        p->pgrp = b;
+        return 0;
+    case TTY_GETSID:   return p->sid ? p->sid : -1;
+    }
+    return -1;
+}

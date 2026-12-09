@@ -805,6 +805,12 @@ static void sh_prompt() {
     else uprintf(inline_prompt ? "c4ix@%s$ " : "c4ix@%s$\n", host);
 }
 
+// Ctrl-C at an interactive shell does nothing to it, as a shell ignores
+// SIGINT: the console's goes to the job in front (sched.c), and only a
+// shell run from a shell, waiting at its own prompt, is in front itself.
+// Entered through a trap frame: the arguments are the trap's.
+static void sh_on_int(int type, int sig, int mode, int a, int *bp, int *sp, int *returnpc) {}
+
 int main(int argc, char **argv) {
     char line[LINE_MAX];
     char *words[WORD_MAX];
@@ -826,8 +832,10 @@ int main(int argc, char **argv) {
             return 1;
         }
     }
-    if (interactive)
+    if (interactive) {
+        __c4_signal(2, (int *)&sh_on_int);
         uprintf("c4ix-sh -- 'help' for builtins, 'exit' or end-of-file to leave\n");
+    }
     i = first;
     while (i + 1 < argc && !ustrcmp(argv[i], "-e") && !sh_exiting) {
         k = 0;

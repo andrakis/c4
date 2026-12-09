@@ -166,6 +166,8 @@ int  chdir(char *path);
 char *getcwd(char *buf, int n);
 int  getpid();
 int  isatty(int fd);
+// posix.c's: a password read with the echo off, after PROMPT on stderr; 0 at end of input
+char *getpass(char *prompt);
 // the modes access takes; C4IX answers whether the file is there,
 // whatever is asked
 #define F_OK 0

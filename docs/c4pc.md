@@ -80,7 +80,10 @@ sets it to double, so that fpu.c's doubles are IEEE's.
 Each C file names the JavaScript it follows, and keeps its order and its
 comments' reasons, so that a change to libjs has one obvious place to go.
 c4pc-host takes cli.js's flags (`-m -c -s -d -w -i -hz`), so one can stand
-in for the other in a test.
+in for the other in a test. With `-i` its keys are taken from stdin
+between runs, a pipe as well as a terminal (C4IX polls its keyboard and
+never stops the machine for input), cooked as cli.js cooks them, Ctrl-C
+the program's SIGINT.
 
 **The MMU.** `--mmu` (c4pc-host's flag, and c4pc.elf's on its command
 line) fits mmu.c, as cli.js's does; INFO then has C4I_MMU, and C4IX turns

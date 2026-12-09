@@ -1,0 +1,35 @@
+--- a/src/sntrup761.c	2026-12-09 08:39:24.904345878 +0000
++++ b/src/sntrup761.c	2026-12-09 08:39:24.904848860 +0000
+@@ -1813,7 +1813,9 @@
+     }
+   }
+   if (len > 1) {
+-    uint16_t R2[(len + 1) / 2], M2[(len + 1) / 2];
++    /* c4lc has no variable-length arrays: the largest len is p (761),
++     * at the top of the recursion */
++    uint16_t R2[(p + 1) / 2], M2[(p + 1) / 2];
+     long long i;
+     for (i = 0; i < len - 1; i += 2) {
+       uint32_t m0 = M[i];
+@@ -1845,8 +1847,9 @@
+       *out = uint32_mod_uint14(S[0] + (((uint16_t)S[1]) << 8), M[0]);
+   }
+   if (len > 1) {
+-    uint16_t R2[(len + 1) / 2], M2[(len + 1) / 2], bottomr[len / 2];
+-    uint32_t bottomt[len / 2];
++    /* c4lc has no variable-length arrays: the largest len is p (761) */
++    uint16_t R2[(p + 1) / 2], M2[(p + 1) / 2], bottomr[p / 2];
++    uint32_t bottomt[p / 2];
+     long long i;
+     for (i = 0; i < len - 1; i += 2) {
+       uint32_t m = M[i] * (uint32_t)M[i + 1];
+@@ -2012,7 +2015,8 @@
+ }
+ 
+ static void Hash_prefix(unsigned char *out, int b, const unsigned char *in, int inlen) {
+-  unsigned char x[inlen + 1], h[64];
++  /* c4lc has no variable-length arrays: the longest input is a public key */
++  unsigned char x[crypto_kem_sntrup761_PUBLICKEYBYTES + 1], h[64];
+   int i;
+   x[0] = b;
+   for (i = 0; i < inlen; ++i) x[i + 1] = in[i];

@@ -3624,6 +3624,13 @@ PHONY += test-c4pc
 test-c4pc-net: c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-net.sh
 PHONY += test-c4pc-net
+# Dropbear on C4IX (docs/c4ix-ssh.md, S0): tools/db-build.sh's dropbearmulti,
+# dbkat and dbbench at 32 and 64 bits; dbkat's known answers and an ed25519
+# key from dropbearkey, whose fingerprint ssh-keygen must agree with, on
+# c4pc-host and c4pc-host64w (DB_LIBJS=1: libjs too)
+test-dropbear: c4pc-host c4pc-host64w .c4pc/disk64.tar c4sc-host32 c4sc-host c4rlink32 c4rlink
+	bash $(C4PC_SRC)/test-dropbear.sh
+PHONY += test-dropbear
 # a running guest moved between the PC's processors (`vm place`,
 # docs/c4pc-hypervisor.md): VM 0 and two guests in QEMU with KVM
 test-c4pc-place: c4pc.elf c4pc.iso

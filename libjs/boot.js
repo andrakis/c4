@@ -29,6 +29,7 @@ import { BlockDevices } from './blk.js';
 import { Smp } from './smp.js';
 import { ParHost } from './par.js';
 import { Bus } from './bus.js';
+import { World } from './world.js';
 import { Heap } from './heap.js';
 import { SharedHeap } from './sheap.js';
 import { Mmu } from './mmu.js';
@@ -78,8 +79,11 @@ export function createMachine(opts = {}) {
   });
   // the block devices (blk.js): opts.disks, each a disk blk.js describes
   // ... and the network card (net.js): opts.net, a NetCard on its port
+  // ... and the world's clock and random numbers (world.js), unless
+  // world: false; wallNow and wallRandom make a run that repeats
   const bus = new Bus(arena, opts.gui || null, opts.snd || null,
-    opts.disks && opts.disks.length ? new BlockDevices(opts.disks) : null, opts.net || null, opts.hv || null);
+    opts.disks && opts.disks.length ? new BlockDevices(opts.disks) : null, opts.net || null, opts.hv || null,
+    opts.world === false ? null : new World({ now: opts.wallNow || null, random: opts.wallRandom || null }));
   // on threads, a heap every CPU's thread allocates from itself (sheap.js)
   const machine = new Machine(arena, dev, bus, par ? new SharedHeap(arena, null) : new Heap(0, 0));
   // the FPU opcode (F3): on unless asked otherwise (fpu: false)

@@ -216,15 +216,25 @@ enum {
     // /etc/hostname again, unless a name was set (persist, once the root
     // archive is unpacked). -1: too long, no room, or no such one
     SYS_HOSTNAME = 277,
+    // random bytes (sys.c rng_read, docs/c4ix-tls.md): args[1] of them,
+    // at most GETRANDOM_MAX, into args[0]; how many it gave
+    SYS_GETRANDOM = 278,
+    // the date or the time since the start (sys.c sys_clock): args[0] 0
+    // CLOCK_REALTIME, 1 CLOCK_MONOTONIC, into args[1] a word of seconds and
+    // one of nanoseconds; -1 with no date (no world window)
+    SYS_CLOCK = 279,
     // A terminal's size, kept on a pipe as a tty keeps it (the desktop's
     // Terminal sets it on its pipes; ioctl TIOCGWINSZ reads it). args[0]
     // 0: the size on fd args[1], rows << 16 | columns, or -1 for none; 1:
     // set it to args[2] on fd args[1]'s pipe (0, or -1 for no pipe); 2:
     // SIGWINCH to task args[1] and the job it waits on, and that job's
     // (sched_winch_below): how many there were
-    SYS_WINSZ = 278,
-    SYS_TOP = 279          // one past the last: sched_trap's range check
+    SYS_WINSZ = 280,
+    SYS_TOP = 281          // one past the last: sched_trap's range check
 };
+enum { GETRANDOM_MAX = 4096 };
+int k_wall(int *ms);               // the date: seconds since 1970 UTC, 0 with none (sys.c)
+int rng_read(char *buf, int len);  // LEN random bytes (sys.c): /dev/urandom, SYS_GETRANDOM
 // SYS_POLL's events, Linux's numbers; POLL_MAX entries at most
 enum { POLL_IN = 1, POLL_OUT = 4, POLL_ERR = 8, POLL_HUP = 16, POLL_NVAL = 32, POLL_MAX = 64 };
 // Shutdown (sched.c): what the kernel task's end does once every task has
@@ -312,7 +322,8 @@ enum {
     VN_CONSOLE = 1, VN_RAMFILE = 2, VN_HOSTFILE = 3, VN_PIPE = 4,
     VN_DIR = 5, VN_LINK = 6, VN_PROC = 7,
     VN_SOCK = 8,               // a socket (net.c): host is its slot there
-    VN_NULL = 9                // /dev/null: reads end at once, writes go nowhere
+    VN_NULL = 9,               // /dev/null: reads end at once, writes go nowhere
+    VN_RANDOM = 10             // /dev/urandom, /dev/random: the kernel's random bytes (sys.c rng_read); writes go nowhere
 };
 // 64: the root archive carries the repo's own tree, whose longest file
 // name is 26 characters (24 truncated them). Userland buffers that

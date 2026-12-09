@@ -140,6 +140,23 @@ i32 plat_clock_secs(void) {
   localtime_r(&t, &tm);
   return tm.tm_hour * 3600 + tm.tm_min * 60 + tm.tm_sec;
 }
+/* the date, and random numbers: the host's own (WORLD_BASE, dev.c) */
+u32 plat_wall(u32 *ms) {
+  struct timespec ts;
+  if (clock_gettime(CLOCK_REALTIME, &ts) || ts.tv_sec <= 0) { *ms = 0; return 0; }
+  *ms = (u32)(ts.tv_nsec / 1000000);
+  return (u32)ts.tv_sec;
+}
+int plat_random(u32 *v) {
+  if (syscall(SYS_getrandom, v, sizeof *v, 0) == (long)sizeof *v) return 2;
+  /* no getrandom: the clocks' low bits, mixed (weak) */
+  static u32 x = 0x9e3779b9u;
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  x ^= (u32)ts.tv_nsec + ((u32)ts.tv_sec << 7); x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+  *v = x;
+  return 1;
+}
 
 /* ---- the display, for tests: a PNG of what it shows, and events on cue ---- */
 static u32 crc_tab[256];

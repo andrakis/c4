@@ -2082,7 +2082,7 @@ The user's words: "A resizable Terminal so that we can support more than
       from it. Columns are cut or padded, the scrollback's too: nothing is
       wrapped again. A line being typed is drawn again at the new width.
 - [x] **Programs see the size.** It is kept on the Terminal's two pipes,
-      as a tty keeps its own: a new syscall, `SYS_WINSZ` 278, gets it, sets
+      as a tty keeps its own: a new syscall, `SYS_WINSZ` 280, gets it, sets
       it and sends SIGWINCH down the shell's wait chain, as the Terminal's
       Ctrl-C goes (sched_winch_below). Its default is to ignore it. libc's
       `ioctl(fd, TIOCGWINSZ)` answers from it, so Busybox's `ls` and

@@ -1,0 +1,15 @@
+--- a/libtomcrypt/src/headers/tomcrypt_cfg.h	2026-12-09 13:07:32.794779227 +0000
++++ b/libtomcrypt/src/headers/tomcrypt_cfg.h	2026-12-09 13:07:32.794861259 +0000
+@@ -201,8 +201,10 @@
+    typedef unsigned long long ulong64;
+ #endif
+ 
+-/* ulong32: "32-bit at least" data type */
+-#if defined(__x86_64__) || defined(_M_X64) || defined(_M_AMD64) || \
++/* ulong32: "32-bit at least" data type. c4 (C4IX's c4lc): unsigned int is
++ * 32 bits at both word sizes, unsigned long the word */
++#if defined(__c4__) || \
++    defined(__x86_64__) || defined(_M_X64) || defined(_M_AMD64) || \
+     defined(__powerpc64__) || defined(__ppc64__) || defined(__PPC64__) || \
+     defined(__s390x__) || defined(__arch64__) || defined(__aarch64__) || \
+     defined(__sparcv9) || defined(__sparc_v9__) || defined(__sparc64__) || \

@@ -43,6 +43,7 @@
 #define L_tmpnam 20         // tmpnam's names: tmp<pid>.<n>
 #define TMP_MAX 10000
 #define PATH_MAX 256
+#define IOV_MAX 1024     // limits.h's: an iovec array's longest, as Linux's
 #define CHARCLASS_NAME_MAX 14   // [[:name:]]'s longest (regex)
 #define RE_DUP_MAX 255          // a{n,m}'s largest
 #define INT_MAX 2147483647
@@ -136,6 +137,8 @@ enum { O_RDONLY = 0, O_WRONLY = 1, O_RDWR = 2, O_ACCMODE = 3,
        O_NOCTTY = 16384,        // a terminal opened is not made the caller's own (a pty's)
        O_DIRECTORY = 65536 };   // libc's alone (open: a directory, or ENOTDIR)
 enum { STDIN_FILENO = 0, STDOUT_FILENO = 1, STDERR_FILENO = 2 };
+// Linux's number; C4IX has no links to follow, so it changes nothing
+enum { O_NOFOLLOW = 131072 };
 // fcntl's (net.c, over SYS_FCNTL): Linux's numbers. F_GETFL and F_SETFL
 // are O_NONBLOCK and O_APPEND, on what the fd and its dups share;
 // FD_CLOEXEC is the fd's own
@@ -533,6 +536,9 @@ int getopt_long(int argc, char **argv, char *opts, struct option *lo, int *idx);
 struct dirent {
     char d_name[64];
     int d_type;         // DT_DIR or DT_REG
+    ino_t d_ino;        // POSIX's serial number: no inode numbers reach libc, so the
+                        // entry's place in the directory from 1, never 0 (last, so
+                        // programs built before it read the others where they were)
 };
 enum { DT_UNKNOWN = 0, DT_FIFO = 1, DT_CHR = 2, DT_DIR = 4, DT_BLK = 6, DT_REG = 8, DT_LNK = 10, DT_SOCK = 12, DT_WHT = 14 };
 // A directory's entries as opendir found them: removing one while reading
@@ -561,6 +567,10 @@ struct tm {
 struct tm *gmtime(time_t *t);
 struct tm *localtime(time_t *t);
 time_t mktime(struct tm *tm);
+#ifndef __C4IX_CLOCK_T
+#define __C4IX_CLOCK_T 1
+typedef long clock_t;     // time.h's, as sys/times.h's
+#endif
 int clock();
 enum { CLOCKS_PER_SEC = 1000 };
 struct tm *gmtime_r(time_t *t, struct tm *out);

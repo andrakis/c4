@@ -27,6 +27,7 @@ enum { IP_TOS = 1, IP_TTL = 2, IP_MULTICAST_IF = 32, IP_MULTICAST_TTL = 33 };
 #define INADDR_NONE      ((in_addr_t)0xffffffff)
 #define INADDR_LOOPBACK  ((in_addr_t)0x7f000001)
 #define IN_LOOPBACKNET   127
+#define IPPORT_RESERVED  1024    // ports below are root's (and every login is root)
 #define INET_ADDRSTRLEN  16
 #define INET6_ADDRSTRLEN 46
 

@@ -979,7 +979,8 @@
 				(list (if (if lex:locs (= (pp:kind t) 'Num) false)
 					(pp:remark (pp:line t) (pp:val t) body rest) rest) skip)
 			(if (= name "pragma") (list (pp:pragma body rest) skip)
-			(if (= name "error") (pp:die "#error")
+			;; with its text, which says which #error of a header it was
+			(if (= name "error") (pp:die (+ "#error " (pp:spelllist body "" true)))
 			(if (= name "line")
 				(list (if (if lex:locs (if (empty? body) false (= (pp:kind (head body)) 'Num)) false)
 					(pp:remark (pp:line t) (pp:val (head body)) (tail body) rest) rest) skip)

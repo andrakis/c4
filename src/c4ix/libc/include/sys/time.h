@@ -17,5 +17,20 @@ struct itimerval { struct timeval it_interval; struct timeval it_value; };
 enum { ITIMER_REAL = 0, ITIMER_VIRTUAL = 1, ITIMER_PROF = 2 };
 int setitimer(int which, struct itimerval *nv, struct itimerval *ov);
 int getitimer(int which, struct itimerval *cur);
+// BSD's timeval arithmetic, as glibc has it
+#define timerisset(t)    ((t)->tv_sec || (t)->tv_usec)
+#define timerclear(t)    ((t)->tv_sec = (t)->tv_usec = 0)
+#define timercmp(a, b, CMP) \
+    (((a)->tv_sec == (b)->tv_sec) ? ((a)->tv_usec CMP (b)->tv_usec) : ((a)->tv_sec CMP (b)->tv_sec))
+#define timeradd(a, b, r) do { (r)->tv_sec = (a)->tv_sec + (b)->tv_sec; \
+    (r)->tv_usec = (a)->tv_usec + (b)->tv_usec; \
+    if ((r)->tv_usec >= 1000000) { (r)->tv_sec++; (r)->tv_usec -= 1000000; } } while (0)
+#define timersub(a, b, r) do { (r)->tv_sec = (a)->tv_sec - (b)->tv_sec; \
+    (r)->tv_usec = (a)->tv_usec - (b)->tv_usec; \
+    if ((r)->tv_usec < 0) { (r)->tv_sec--; (r)->tv_usec += 1000000; } } while (0)
+// POSIX has <sys/time.h> declare select and fd_set as well, and Dropbear's
+// includes.h counts on it (docs/c4ix-ssh.md): sys/select.h, after timeval,
+// which it needs
+#include "select.h"
 
 #endif

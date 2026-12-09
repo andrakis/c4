@@ -136,7 +136,7 @@ own () { grep -qa -- "^$2" $L && ok "$1" || bad "$1 ('$2')"; }
 own "hostname: VM 0 is control" "control$"
 has "passwd at VM 0 over COM1: the password changed" "changed"
 grep -qaF "Pw-c0m1-unseen" $L && bad "passwd: the password was echoed over COM1" || ok "passwd: the password typed over COM1, never shown"
-grep -qa "^c4ix@control:/\$ echo seen-again" $L && ok "passwd: the echo is back after it" || bad "passwd: the echo is back after it"
+grep -qa "^echo seen-again" $L && ok "passwd: the echo is back after it" || bad "passwd: the echo is back after it"
 has "hostname: a's prompt has its machine's name" "vm1 a: c4ix@a:/$"
 has "hostname: ... and b's" "vm2 b: c4ix@b:/$"
 has "hostname: a renamed, in its prompt" "vm1 a: c4ix@box-a:/$"

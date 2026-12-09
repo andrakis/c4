@@ -652,6 +652,35 @@ static int vn_grow(struct vnode *vn, int need) {
     return 1;
 }
 
+// A RAM file's buffer given back down to its bytes and a page past them,
+// once its last writer has closed it and nobody else has it open
+// (file_unref). A buffer grows by doubling (vn_grow), so a file written
+// whole could hold nearly twice its size for as long as it was there: the
+// tree unpacked into RAM held 38 MB for 27 MB of files, and the kernel's
+// own image in /build, past 1 MB since its terminals (docs/c4ix-ssh.md,
+// S1), a buffer of 2 MB -- the 2 MB test-c4ix-swap's machine went short
+// of. Only where it gives back VN_TRIM_MIN or more; the page left over is
+// for an append, which then need not double it straight away. Not a disk's
+// file (its blocks are what SYS_FMAP and the hypervisor's C_BOOTMAP name),
+// one in the cache (backed: vfs_reclaim's), one whose bytes a caller has
+// in place (held: vfs_getdata), nor without the MMU, where C4KE's
+// VFS_GET hands a program the bytes in place for good, with no mark on the
+// file that says so.
+enum { VN_TRIM_MIN = 65536 };
+static void vn_trim(struct vnode *vn) {
+    char *nd;
+    int cap;
+    if (!mmu_on || vn->type != VN_RAMFILE || vn->lazy || vn->e2 || vn->backed || vn->held || !vn->data) return;
+    cap = (vn->size / 4096 + 1) * 4096;
+    if (vn->cap - cap < VN_TRIM_MIN) return;
+    if (!(nd = vfs_malloc(cap))) return;
+    memcpy(nd, vn->data, vn->size);
+    memset(nd + vn->size, 0, cap - vn->size);
+    free(vn->data);
+    vn->data = nd;
+    vn->cap = cap;
+}
+
 static void vn_release(struct vnode *vn) {
     --vn->refs;
     if (vn->refs > 0) return;
@@ -2046,6 +2075,9 @@ static int file_unref(struct file *f) {
         sched_wake = 1;
         if (!f->vn->writers && f->vn->type == VN_PIPE) sched_pipewake(f->vn);
         if (!f->vn->writers && f->vn->e2dirty) r = e2_flush(f->vn);   // on a disk: written back
+        // ... and in RAM, what its buffer holds past it given back, when
+        // this was the last description of it (vn_trim)
+        if (!f->vn->writers && f->vn->refs == 1) vn_trim(f->vn);
     }
     vn_release(f->vn);
     sl4b_free(file_cache, (char *)f);

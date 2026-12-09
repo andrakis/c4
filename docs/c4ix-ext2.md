@@ -119,8 +119,9 @@ the VFS's machinery for those carries over:
   disk -- ext2_rename moves a directory's `..` and the link counts -- and
   replaces a file, or an empty directory, at the new path. To another
   filesystem or across a mount it says EXDEV, and the shell's `mv`, as
-  Busybox's, copies instead and removes what it copied
-  (src/c4pc/test-c4ix-mv.sh).
+  Busybox's, copies instead and removes what it copied: between the RAM
+  and a disk, and between two disks (src/c4pc/test-c4ix-mv.sh, which runs
+  both mvs).
 - stat gives the inode's mode, size, links and number, and a device of
   its own (4), which persist does not go into: the disk is its own
   persistence.

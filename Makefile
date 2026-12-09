@@ -3456,7 +3456,7 @@ C4PC.COM: $(C4PC_SRC)/dos/start.S $(C4PC_SRC)/dos/c4pcload.c $(C4PC_SRC)/dos/com
 # C4IX's programs this tree has that a C4PC_IMAGES built from another may
 # not (mount, umount, df, cp: the CD's), built as build-images.sh builds
 # them, and laid on the boot disk over its own, named in its manifest's BIN_ALL
-C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot install cc nice pin hostcp top vm detach eject ping ifconfig nc netstat httpd hload nslookup hostname date
+C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot install cc nice pin hostcp top vm detach eject ping ifconfig nc netstat httpd hload nslookup hostname date ftpserver
 # vmd is vm under another name (its argv[0]: autostart)
 .c4pc/bin/c4ix-vmd.c4r: .c4pc/bin/c4ix-vm.c4r
 	cp $< $@
@@ -3625,7 +3625,8 @@ test-c4pc-net: c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-net.sh
 PHONY += test-c4pc-net
 # mv and SYS_RENAME (test-c4ix-mv.sh, which test-c4pc runs too): on an ext2
-# disk in C4IX on c4pc-host, and across its mount; e2fsck checks the disk
+# disk in C4IX on c4pc-host, across its mount and between two disks, with
+# the shell's mv and Busybox's; e2fsck checks the disks
 test-c4ix-mv: c4pc-host c4bb-images
 	bash $(C4PC_SRC)/test-c4ix-mv.sh
 PHONY += test-c4ix-mv
@@ -3648,6 +3649,12 @@ PHONY += test-c4pc-outside
 test-c4pc-bridge: c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-bridge.sh
 PHONY += test-c4pc-bridge
+# FTP to a machine from a real client, Python's ftplib (docs/c4pc-network.md
+# "Copying files: FTP"): ftpd by hand and by ftpserver, passive and active,
+# LIST as WinSCP parses it, in QEMU with KVM
+test-c4pc-ftp: c4pc.elf c4pc.iso
+	bash $(C4PC_SRC)/test-c4pc-ftp.sh
+PHONY += test-c4pc-ftp
 # the PC's card under load (docs/c4pc-network.md, "The card under load"):
 # e1000.c's rings against a card played on Linux (test-e1000.c), then a
 # flood on a QEMU LAN while a machine copies 43 MB three times through it

@@ -182,6 +182,7 @@ int  ftruncate(int fd, int len);
 // is root, and every task its own group and session
 int  getppid();
 int  getuid();
+int  getpagesize();
 int  geteuid();
 int  getgid();
 int  getegid();

@@ -1562,7 +1562,7 @@ int sys_dispatch(int num, int *args) {
         return nr;
     case SYS_BIND: case SYS_SENDTO: case SYS_RECVFROM:
         if (!t || !(f = fd_get(t, args[0])) || f->vn->type != VN_SOCK) return -1;
-        if (num == SYS_BIND) return net_bind(f->vn->host, args[1]);
+        if (num == SYS_BIND) return net_bind(f->vn->host, args[1], args[2]);
         if (num == SYS_SENDTO) return net_sendto(f->vn->host, (int *)args[1]);
         // a datagram, or a wait for one (as a pipe's reader waits) until the deadline
         w = (int *)args[1];

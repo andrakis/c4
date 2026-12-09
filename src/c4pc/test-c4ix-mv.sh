@@ -8,9 +8,13 @@
 # several into a directory, a directory into another (its ".." the new
 # parent: ls .. and cd .. from inside it), a directory into itself
 # (refused). Across the mount, which the kernel refuses with EXDEV: mv
-# copies, a file and a directory, and removes what it copied. Then e2fsck
-# finds nothing wrong with the disk (".." entries, link counts), and
-# debugfs finds each name where it went with its bytes.
+# copies, a file and a directory, and removes what it copied: between the
+# RAM and the disk, and between two disks (hd0 at /mnt/a, hd1 at /mnt/b).
+# Busybox's mv (/bin/busybox, through libc's rename()) the same way: into a
+# directory, in place, over a file, from the RAM, disk to disk, onto the
+# RAM, and a directory into itself refused. Then e2fsck finds nothing
+# wrong with either disk (".." entries, link counts), and debugfs finds
+# each name where it went with its bytes.
 #
 # The kernel and shell are this tree's (MV_IMAGES, default src/c4bb/images):
 # not the IMAGES test-c4pc is given, which may be another tree's with its
@@ -26,10 +30,14 @@ if [ ! -f $IMAGES/c4ix32.c4r ] || [ ! -f $IMAGES/disk/c4ix-mount.c4r ] || ! comm
   exit 0
 fi
 echo "  ---   mv: on a disk, and across a mount"
-rm -rf $W && mkdir -p $W/src/sub $W/src/d1 $W/src/d2
-for f in f1 f2 f3 a b; do echo "$f here" > $W/src/$f.txt; done
+rm -rf $W && mkdir -p $W/src/sub $W/src/d1 $W/src/d2 $W/src/dd/deep $W/src/bbd/in $W/src2/bbd2/in
+for f in f1 f2 f3 a b bb1 bb2 xb; do echo "$f here" > $W/src/$f.txt; done
 echo keep > $W/src/keep.txt; echo old > $W/src/old.txt; echo inner > $W/src/d1/inner.txt
+echo keepb > $W/src/keepb.txt; echo oldb > $W/src/oldb.txt
+echo zed > $W/src/dd/deep/z.txt; echo bbin > $W/src/bbd/in/x.txt
+echo hello > $W/src2/hello.txt; echo bbx > $W/src2/bbx.txt; echo bbq > $W/src2/bbd2/in/q.txt
 mke2fs -q -t ext2 -b 1024 -d $W/src $W/disk.img 4M
+mke2fs -q -t ext2 -b 1024 -d $W/src2 $W/disk2.img 2M
 # (cat /tmp/... after each move off the disk: what is there, or an error)
 printf '%s\n' 'mount hd0 /mnt/a' 'cd /mnt/a' \
   'mv f1.txt sub' 'mv f2.txt sub/' 'mv f3.txt sub/g3.txt' 'mv sub/g3.txt sub/h3.txt' \
@@ -39,12 +47,22 @@ printf '%s\n' 'mount hd0 /mnt/a' 'cd /mnt/a' \
   'echo tmp > /tmp/t.txt' 'mv /tmp/t.txt /mnt/a/sub' 'cat /tmp/t.txt' \
   'mkdir /tmp/td' 'mkdir /tmp/td/deeper' 'echo why > /tmp/td/deeper/y.txt' 'mv /tmp/td /mnt/a' 'cat /tmp/td/deeper/y.txt' \
   'mv /mnt/a/sub/h3.txt /tmp' 'cat /tmp/h3.txt' 'cat /mnt/a/sub/h3.txt' \
-  'cd /' 'umount /mnt/a' 'exit' > $W/in.txt
-timeout 600 ./c4pc-host --mmu -m 64 -d $IMAGES/disk --disk $W/disk.img $IMAGES/c4ix32.c4r < $W/in.txt > $W/out.txt 2>&1
+  'mount hd1 /mnt/b' \
+  'mv /mnt/a/xb.txt /mnt/b' 'mv /mnt/a/dd /mnt/b' 'mv /mnt/b/hello.txt /mnt/a/sub' \
+  'busybox mv /mnt/a/bb1.txt /mnt/a/sub' 'busybox mv /mnt/a/bb2.txt /mnt/a/bbn.txt' \
+  'busybox mv /mnt/a/keepb.txt /mnt/a/oldb.txt' \
+  'echo bbt > /tmp/bbt.txt' 'busybox mv /tmp/bbt.txt /mnt/a/sub' 'cat /tmp/bbt.txt' \
+  'busybox mv /mnt/a/bbd /mnt/b' 'busybox mv /mnt/b/bbx.txt /tmp' 'cat /tmp/bbx.txt' \
+  'busybox mv /mnt/b/bbd2 /mnt/b/bbd2/in' \
+  'cd /' 'umount /mnt/b' 'umount /mnt/a' 'exit' > $W/in.txt
+timeout 600 ./c4pc-host --mmu -m 64 -d $IMAGES/disk --disk $W/disk.img --disk $W/disk2.img $IMAGES/c4ix32.c4r < $W/in.txt > $W/out.txt 2>&1
 o=$W/out.txt
 dbg () { debugfs -R "$1" $W/disk.img 2> /dev/null; }
 has () { dbg "cat $1" | grep -qxF "$2"; }
 gone () { ! dbg "stat $1" | grep -q "Inode:"; }
+dbg2 () { debugfs -R "$1" $W/disk2.img 2> /dev/null; }
+has2 () { dbg2 "cat $1" | grep -qxF "$2"; }
+gone2 () { ! dbg2 "stat $1" | grep -q "Inode:"; }
 has /sub/f1.txt "f1 here" && gone /f1.txt && ok "mv FILE DIR: into it" || bad "mv FILE DIR"
 has /sub/f2.txt "f2 here" && gone /f2.txt && ok "mv FILE DIR/: into it" || bad "mv FILE DIR/"
 # (sub/h3.txt goes on to /tmp, below: its bytes are checked there)
@@ -61,6 +79,17 @@ grep -qF "mv: cannot move nothing.txt to sub/nothing.txt: no such file or direct
 has /sub/t.txt tmp && ! grep -qxF tmp $o && ok "a file from the RAM onto the disk (EXDEV): copied, and gone from /tmp" || bad "a file from the RAM onto the disk"
 has /td/deeper/y.txt why && ! grep -qxF why $o && ok "a directory from the RAM onto the disk: copied whole, and gone" || bad "a directory from the RAM onto the disk"
 grep -qxF "f3 here" $o && gone /sub/h3.txt && ok "a file off the disk into /tmp: there, and gone from the disk" || bad "a file off the disk into /tmp"
+has2 /xb.txt "xb here" && gone /xb.txt && ok "a file from one disk onto another: copied, and gone" || bad "a file from one disk onto another"
+has2 /dd/deep/z.txt zed && gone /dd && ok "a directory from one disk onto another: copied whole, and gone" || bad "a directory from one disk onto another"
+has /sub/hello.txt hello && gone2 /hello.txt && ok "and a file back the other way" || bad "a file from the second disk onto the first"
+has /sub/bb1.txt "bb1 here" && gone /bb1.txt && ok "busybox mv FILE DIR: into it" || bad "busybox mv FILE DIR"
+has /bbn.txt "bb2 here" && gone /bb2.txt && ok "busybox mv: a rename in place" || bad "busybox mv in place"
+has /oldb.txt keepb && gone /keepb.txt && ok "busybox mv: a file over another, replaced" || bad "busybox mv over a file"
+has /sub/bbt.txt bbt && ! grep -qxF bbt $o && ok "busybox mv: a file from the RAM onto the disk (EXDEV), copied and gone" || bad "busybox mv from the RAM onto the disk"
+has2 /bbd/in/x.txt bbin && gone /bbd && ok "busybox mv: a directory from one disk onto another, copied whole and gone" || bad "busybox mv of a directory disk to disk"
+grep -qxF bbx $o && gone2 /bbx.txt && ok "busybox mv: a file off a disk onto the RAM" || bad "busybox mv off a disk onto the RAM"
+grep -qF "mv: can't rename '/mnt/b/bbd2'" $o && has2 /bbd2/in/q.txt bbq && ok "busybox mv: a directory into itself refused, and left" || bad "busybox mv of a directory into itself"
 e2fsck -fn $W/disk.img > $W/fsck.txt 2>&1 && ok "e2fsck finds nothing wrong with the disk" || { bad "e2fsck on the disk"; tail -8 $W/fsck.txt; }
+e2fsck -fn $W/disk2.img > $W/fsck2.txt 2>&1 && ok "e2fsck finds nothing wrong with the second disk" || { bad "e2fsck on the second disk"; tail -8 $W/fsck2.txt; }
 [ $fail = 0 ] || { echo "  (C4IX's session: $o)"; exit 1; }
 exit 0

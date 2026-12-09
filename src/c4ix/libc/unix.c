@@ -328,6 +328,7 @@ struct dirent *readdir(DIR *d) {
     if (d->index >= d->n) return 0;
     strcpy(d->ent->d_name, d->names + d->index * 64);
     d->ent->d_type = d->dirs[d->index] ? DT_DIR : DT_REG;
+    d->ent->d_ino = d->index + 1;
     ++d->index;
     return d->ent;
 }

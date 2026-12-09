@@ -11,6 +11,7 @@
 // group root, gid 0. A field past a line's end is empty; an empty number in
 // /etc/shadow is -1, as glibc reads it.
 
+#include <termios.h>
 #include "libc.h"
 #include <pwd.h>
 #include <shadow.h>
@@ -269,4 +270,37 @@ int getgrouplist(char *user, gid_t group, gid_t *groups, int *ngroups) {
     k = n <= *ngroups;
     *ngroups = n;
     return k ? n : 0 - 1;
+}
+
+// getpass: the prompt and the line on the terminal (/dev/tty, else stdin
+// and stderr), with termios ECHO off while the line is read, so a password
+// is not shown where the terminal can stop echoing; the newline taken off.
+// At most 127 characters, in libc's own buffer, until the next call. Here,
+// not in stdio.c, because the bare libc has no termios (Dropbear's dbclient
+// asks with it: docs/c4ix-ssh.md)
+char *getpass(char *prompt) {
+    static char buf[128];
+    struct termios old, quiet;
+    int fd, ofd, n, on;
+    char c;
+    fd = open("/dev/tty", O_RDWR);
+    ofd = fd;
+    if (fd < 0) { fd = 0; ofd = 2; }
+    on = tcgetattr(fd, &old) == 0;
+    if (on) {
+        quiet = old;
+        quiet.c_lflag = quiet.c_lflag & ~ECHO;
+        tcsetattr(fd, TCSAFLUSH, &quiet);
+    }
+    write(ofd, prompt, strlen(prompt));
+    n = 0;
+    while (read(fd, &c, 1) == 1 && c != '\n' && c != 13)
+        if (n < 127) buf[n++] = c;
+    buf[n] = 0;
+    if (on) {
+        tcsetattr(fd, TCSAFLUSH, &old);
+        write(ofd, "\n", 1);
+    }
+    if (fd != 0) close(fd);
+    return buf;
 }

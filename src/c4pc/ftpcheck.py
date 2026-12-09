@@ -16,6 +16,9 @@
 # folder and the file's size (WinSCP's parser takes no other), NLST, RETR
 # and SIZE, a folder's own file, EPSV, PORT's LIST, RETR and STOR, DELE
 # and a rename. "ro": LIST and RETR of what is there, STOR and MKD refused.
+# "big FILE": TYPE I, then FILE (tens of MB) up in PASV (pasv.bin), PORT
+# (port.bin) and as WinSCP sends a big file (winscp.bin.filepart, then
+# RNFR/RNTO), each's SIZE and CRC-32 fetched back the host's.
 # Prints "TAG: ok ..." or "TAG: FAIL ..." for each check, the listing's
 # lines as "TAG: | ...", and "TAG: passed" or "TAG: N FAILED"; exit 1 if one failed.
 import ftplib, io, os, re, socket, sys, time, zlib
@@ -24,6 +27,9 @@ mon_path, guest, cport, tag = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.ar
 user = sys.argv[5] if len(sys.argv) > 5 else "root"
 password = sys.argv[6] if len(sys.argv) > 6 else "secret"
 readonly = len(sys.argv) > 7 and sys.argv[7] == "ro"
+# "big FILE": FILE (tens of MB) up in PASV, in PORT, and as WinSCP sends a
+# big file (to NAME.filepart, then RNFR/RNTO), each fetched back
+bigfile = sys.argv[8] if len(sys.argv) > 8 and sys.argv[7] == "big" else None
 fails = 0
 
 def ok(what): print("%s: ok    %s" % (tag, what)); sys.stdout.flush()
@@ -111,7 +117,27 @@ print("%s: FEAT %s" % (tag, " ".join(feat.split())))
 print("%s: SYST %s" % (tag, f.sendcmd("SYST")))
 f.set_pasv(True)
 
-if readonly:
+if bigfile:
+    big = open(bigfile, "rb").read()
+    bwant = crc(big)
+    print("%s: the file: %s" % (tag, bwant))
+    f.sendcmd("TYPE I")
+    for name, pasv, part in (("pasv.bin", True, False), ("port.bin", False, False), ("winscp.bin", True, True)):
+        f.set_pasv(pasv)
+        try:
+            t0 = time.time()
+            f.storbinary("STOR " + (name + ".filepart" if part else name), io.BytesIO(big), 65536)
+            if part: f.rename(name + ".filepart", name)
+            secs = time.time() - t0
+            size = f.size(name)
+            check("%s STOR %s%s: %d bytes in %.0f s, SIZE says %s" % ("PASV" if pasv else "PORT", name,
+                  " (as .filepart, then renamed)" if part else "", len(big), secs, size), size == len(big))
+            d = fetch(f, name)
+            check("... RETR %s: %s, the host's %s" % (name, crc(d), bwant), crc(d) == bwant)
+        except Exception as e:
+            bad("%s: %r" % (name, e))
+    f.set_pasv(True)
+elif readonly:
     try:
         g = parse(listing(f, True))
         check("PASV LIST, read-only: what is there, in ls -l's form", len(g) > 0, repr(g))

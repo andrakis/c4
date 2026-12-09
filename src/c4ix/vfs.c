@@ -635,6 +635,14 @@ char *vfs_malloc(int n) {
 // Growable storage for RAM files and pipes. c4m's realloc opcode is
 // the known-broken one, so this is malloc + copy + free by hand. A
 // file grown is about to change: it leaves the cache.
+//
+// Up to VN_STEP the buffer doubles. Past it, it is made a quarter bigger
+// than asked (in 64 KB), and when even that is not there in one piece,
+// exactly what was asked: the old buffer is held while the new one is
+// filled, and doubling asked for one block twice the file's size. A
+// second 44 MB file, or a cp of one, stopped at 32 MB ("no room") with
+// two thirds of the memory free (2026-12-09, duke3d.grp over FTP).
+enum { VN_STEP = 1048576, VN_ROUND = 65535 };
 static int vn_grow(struct vnode *vn, int need) {
     char *nd;
     int cap;
@@ -642,8 +650,12 @@ static int vn_grow(struct vnode *vn, int need) {
     if (vn->cap >= need) return 1;
     if (vn->backed) vn_unback(vn);
     cap = vn->cap ? vn->cap : 64;
-    while (cap < need) cap = cap * 2;
-    if (!(nd = vfs_malloc(cap))) return 0;
+    if (need <= VN_STEP) { while (cap < need) cap = cap * 2; }
+    else if (need < 1073741824) cap = (need + need / 4 + VN_ROUND) & ~VN_ROUND;
+    else cap = need;
+    nd = vfs_malloc(cap);
+    if (!nd && need > VN_STEP && cap > need) { cap = need; nd = vfs_malloc(cap); }
+    if (!nd) return 0;
     memset(nd, 0, cap);
     if (vn->size) memcpy(nd, vn->data, vn->size);
     if (vn->data) free(vn->data);

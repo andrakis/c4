@@ -487,11 +487,50 @@ time_t mktime(struct tm *tm) {
     return days * 86400 + tm->tm_hour * 3600 + tm->tm_min * 60 + tm->tm_sec;
 }
 
+// The date where the machine has one (the kernel's SYS_CLOCK, from the
+// host: docs/c4ix-tls.md), else the seconds since the boot, as before
 time_t time(time_t *t) {
-    int s;
-    s = __time() / 1000;
+    int s, ts[2];
+    if (uclock(0, ts) == 0) s = ts[0];
+    else s = __time() / 1000;
     if (t) *t = s;
     return s;
+}
+
+// Linux's clocks: the realtime ones are the date (the boot's seconds on a
+// machine without one); every other the time since the start
+int clock_gettime(clockid_t id, struct timespec *tp) {
+    int ts[2];
+    if (id < 0 || id > CLOCK_BOOTTIME) return fail(EINVAL);
+    if ((id != CLOCK_REALTIME && id != CLOCK_REALTIME_COARSE) || uclock(0, ts) < 0) uclock(1, ts);
+    if (tp) { tp->tv_sec = ts[0]; tp->tv_nsec = ts[1]; }
+    return 0;
+}
+int clock_getres(clockid_t id, struct timespec *res) {
+    if (id < 0 || id > CLOCK_BOOTTIME) return fail(EINVAL);
+    if (res) { res->tv_sec = 0; res->tv_nsec = 1000000; }   // a millisecond
+    return 0;
+}
+
+// The kernel's random bytes (SYS_GETRANDOM, /dev/urandom's): never waits,
+// so GRND_NONBLOCK and GRND_RANDOM change nothing
+ssize_t getrandom(void *buf, size_t len, unsigned flags) {
+    char *p;
+    int n, r;
+    if (flags & ~(GRND_NONBLOCK | GRND_RANDOM | GRND_INSECURE)) return fail(EINVAL);
+    p = (char *)buf;
+    n = 0;
+    while (n < (int)len) {
+        r = ugetrandom(p + n, (int)len - n > 4096 ? 4096 : (int)len - n);
+        if (r <= 0) return n ? n : fail(EIO);
+        n = n + r;
+    }
+    return n;
+}
+// OpenBSD's: at most 256 bytes, all of them or none
+int getentropy(void *buf, size_t len) {
+    if ((int)len < 0 || (int)len > 256) return fail(EIO);
+    return getrandom(buf, len, 0) == (int)len ? 0 : -1;
 }
 
 int clock() { return __time(); }

@@ -26,7 +26,7 @@ enum {
     SYS_FSTAT = 236, SYS_LINK = 237, SYS_FTRUNCATE = 238, SYS_ENVIRON = 239,
     SYS_DISPLAY = 240, SYS_AFFINITY = 242, SYS_NICE = 243, SYS_IOPERM = 244, SYS_MAPFROM = 245, SYS_RELAZY = 246,
     SYS_FDGIVE = 247, SYS_LSEEK64 = 256, SYS_FORK = 273, SYS_NOCLDWAIT = 274, SYS_FCHDIR = 275, SYS_CHROOT = 276,
-    SYS_HOSTNAME = 277
+    SYS_HOSTNAME = 277, SYS_GETRANDOM = 278, SYS_CLOCK = 279
 };
 // libjs's display, taken from the desktop and given back (include/display.h)
 #ifndef __C4IX_DISPLAY_H
@@ -128,6 +128,13 @@ int  ugetcwd(char *buf, int len);
 int  ugethostname(char *buf, int len);
 int  usethostname(char *name, int len);
 int  ureload_hostname();
+// random bytes from the kernel's generator (c4ix.h SYS_GETRANDOM): LEN of
+// them, at most 4096, into BUF; how many
+int  ugetrandom(char *buf, int len);
+// the date (WHICH 0: seconds since 1970 UTC) or the time since the start
+// (1), into OUT[0] seconds and OUT[1] nanoseconds: 0, or -1 with no date
+// on this machine (c4ix.h SYS_CLOCK)
+int  uclock(int which, int *out);
 int  ureaddir(char *path, int index, char *name);   // 1 dir, 0 file, -1 end
 int  ukill(int pid, int sig);   // SIGTERM/SIGINT/SIGKILL end a task
 int  umsleep(int ms);            // sleep; other tasks run meanwhile

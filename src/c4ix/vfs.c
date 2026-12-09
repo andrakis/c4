@@ -297,6 +297,10 @@ void vfs_init() {
     // /dev/null: reads end at once, writes go nowhere (VN_NULL)
     vfs_mkdir("/dev");
     if ((vn = vfs_ramfile("/dev/null"))) vn->type = VN_NULL;
+    // /dev/urandom and /dev/random: the kernel's random bytes, both never
+    // waiting (Linux's since 5.6), as sys.c's generator is keyed at once
+    if ((vn = vfs_ramfile("/dev/urandom"))) vn->type = VN_RANDOM;
+    if ((vn = vfs_ramfile("/dev/random"))) vn->type = VN_RANDOM;
     // /proc/uptime, the clock (vfs_proc)
     vfs_boot_ms = __time();
     vfs_mkdir("/proc");
@@ -1727,6 +1731,7 @@ int vfs_read(struct file *f, char *buf, int len) {
     }
 
     if (vn->type == VN_NULL) { sched_unlock(); return 0; }
+    if (vn->type == VN_RANDOM) { sched_unlock(); return rng_read(buf, len); }
     // RAM file: read from the description's own position. /proc/uptime
     // is one too, made again whenever it is read from the start.
     if (vn->type == VN_PROC && !f->pos) vfs_proc(vn);
@@ -1838,7 +1843,7 @@ int vfs_write(struct file *f, char *buf, int len) {
     if (vn->type == VN_HOSTFILE) { sched_unlock(); return -1; }  // no write()
     if (vn->type == VN_SOCK) { sched_unlock(); return net_write(vn->host, buf, len); }   // TCP's (sys_write waits for room)
     if (vn->type == VN_DIR || vn->type == VN_PROC) { sched_unlock(); return -1; }
-    if (vn->type == VN_NULL) { sched_unlock(); return len; }
+    if (vn->type == VN_NULL || vn->type == VN_RANDOM) { sched_unlock(); return len; }
 
     if (vn->type == VN_PIPE) {
         // Compact first: a drained pipe reuses its buffer instead of

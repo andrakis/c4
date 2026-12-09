@@ -216,3 +216,7 @@ DEPS $(OUT)/user/hostname.c4o : src/c4ix/user/hostname.c $(U)
 RUN $(LC) src/c4ix/user/hostname.c $(OUT)/user/hostname.c4o
 DEPS $(OUT)/bin/c4ix-hostname.c4r : $(OUT)/user/hostname.c4o $(LIBC)
 RUN c4rlink $(OUT)/user/hostname.c4o -l $(LIBC) -o $(OUT)/bin/c4ix-hostname.c4r
+DEPS $(OUT)/user/date.c4o : src/c4ix/user/date.c $(U)
+RUN $(LC) src/c4ix/user/date.c $(OUT)/user/date.c4o
+DEPS $(OUT)/bin/c4ix-date.c4r : $(OUT)/user/date.c4o $(LIBC)
+RUN c4rlink $(OUT)/user/date.c4o -l $(LIBC) -o $(OUT)/bin/c4ix-date.c4r

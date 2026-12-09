@@ -3,7 +3,8 @@
 // compiler interpreted, many times slower (docs/c4sc-design.md).
 //
 //   cc [-O] [-c] [-g] [-conforming] [-fno-builtin] [-fpic] [-mfuse] [-v]
-//      [-stack bytes] [-I dir] [-D name] [-l lib] [-o out] file.c...
+//      [-stack bytes] [-I dir] [-D name[=value]] [-U name] [-l lib] [-o out] file.c...
+//      (-IDIR, -DNAME and -UNAME joined, as well)
 //
 // c4lc's own preprocessor is always on (-P). After any -I given it
 // searches /usr/include: C4IX's headers, and the repo's own beside them
@@ -173,7 +174,7 @@ static int compile(char *src, char *out, int obj) {
 
 static int usage() {
     ufprintf(STDERR, "usage: cc [-O] [-c] [-g] [-conforming] [-fno-builtin] [-fpic] [-mfuse] [-v]\n");
-    ufprintf(STDERR, "          [-stack bytes] [-I dir] [-D name] [-l lib] [-o out] file.c...\n");
+    ufprintf(STDERR, "          [-stack bytes] [-I dir] [-D name[=value]] [-U name] [-l lib] [-o out] file.c...\n");
     return 2;
 }
 
@@ -186,10 +187,10 @@ int main(int argc, char **argv) {
     while (i < argc) {
         a = argv[i];
         if (!ustrcmp(a, "-o") && i + 1 < argc) { out = argv[i + 1]; i = i + 2; }
-        else if ((!ustrcmp(a, "-I") || !ustrcmp(a, "-D")) && i + 1 < argc && nflags + 2 < MAXA) {
+        else if ((!ustrcmp(a, "-I") || !ustrcmp(a, "-D") || !ustrcmp(a, "-U")) && i + 1 < argc && nflags + 2 < MAXA) {
             flags[nflags] = a; flags[nflags + 1] = argv[i + 1]; nflags = nflags + 2; i = i + 2;
-        } else if ((a[0] == '-' && (a[1] == 'I' || a[1] == 'D') && a[2]) && nflags + 2 < MAXA) {
-            flags[nflags] = a[1] == 'I' ? "-I" : "-D"; flags[nflags + 1] = a + 2; nflags = nflags + 2; ++i;
+        } else if ((a[0] == '-' && (a[1] == 'I' || a[1] == 'D' || a[1] == 'U') && a[2]) && nflags + 2 < MAXA) {
+            flags[nflags] = a[1] == 'I' ? "-I" : a[1] == 'D' ? "-D" : "-U"; flags[nflags + 1] = a + 2; nflags = nflags + 2; ++i;
         } else if (!ustrcmp(a, "-l") && i + 1 < argc && nlib < MAXA) { libs[nlib] = argv[i + 1]; ++nlib; i = i + 2; }
         else if (a[0] == '-' && a[1] == 'l' && a[2] && nlib < MAXA) { libs[nlib] = a + 2; ++nlib; ++i; }
         else if (!ustrcmp(a, "-c")) { objonly = 1; ++i; }

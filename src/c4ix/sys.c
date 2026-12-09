@@ -504,7 +504,7 @@ int sys_open(char *path, int flags) {
     }
     if ((vn = vfs_lookup(path))) {
         if (vn->type == VN_PROC && (flags & 3)) return -1;   // /proc/uptime is read-only
-        if ((flags & C4IX_O_TRUNC) && vn->type != VN_NULL) vfs_truncate(vn, 0);   // the host bytes are not wanted
+        if ((flags & C4IX_O_TRUNC) && vn->type != VN_NULL && vn->type != VN_RANDOM) vfs_truncate(vn, 0);   // the host bytes are not wanted
         return fd_open_vnode(t, vn, flags);
     }
     if (flags & C4IX_O_CREAT) {
@@ -1244,6 +1244,160 @@ static int sys_hostname(int op, char *buf, int len) {
     return 0;
 }
 
+// ---- the date and random numbers (SYS_CLOCK, SYS_GETRANDOM, /dev/urandom) ----
+//
+// docs/c4ix-tls.md, TLS0: what TLS needs first, a certificate's dates
+// checked against the real one and keys no one can guess.
+//
+// The date is the machine's world window's (libjs/world.js, c4pc's dev.c
+// world_rd): the host's time, read once, when it is first asked for, and
+// carried on from there by the machine's own clock (TIME), so that every
+// clock here runs at one rate: a timeout (TIME's) measured with
+// gettimeofday (the date's) is the time it took, in a run slower than the
+// host's clock as in one that keeps up with it. There is no window under
+// native c4m and older machines: no date there (SYS_CLOCK's realtime is
+// -1, and libc's time() counts from the boot as before).
+//
+// Random numbers are the kernel's own generator's: ChaCha20's block
+// function (RFC 8439), its key taken from the window's RANDOM at boot and
+// replaced after every request by the next block's first words ("fast key
+// erasure": what a request was made with cannot be had back), with the
+// window's numbers and the cycle counter mixed into the key again every
+// 64 requests. Without the window the key is the cycle counter's and the
+// clock's, which anyone can guess: the kernel says so once in its log.
+//
+// Words here are 32 bits in a C4IX built for either word size: the sums
+// are masked, and `unsigned` shifts right without the sign.
+enum { C4IX_I_WORLD = 0x2000000, W_SECS = 0x5a0, W_MSECS = 0x5a4, W_RANDOM = 0x5a8, W_CAPS = 0x5ac,
+       WC_CLOCK = 1, WC_RANDOM = 2, WC_STRONG = 4, RNG_REMIX = 64 };
+static unsigned rng_key[8];
+static unsigned rng_ctr;
+static int rng_count;           // requests since the last mix
+static int rng_ready;           // 0 never seeded, 1 weak, 2 from the window, 3 a strong source
+
+static int world_caps() { return (__c4_info() & C4IX_I_WORLD) ? *(int *)W_CAPS : 0; }
+
+// the date: whole seconds since 1970 UTC, and *ms past them; 0 with none
+static int wall_s0, wall_ms0, wall_t0, wall_got;   // the date at TIME wall_t0
+int k_wall(int *ms) {
+    int s, t, m, tries, d;
+    *ms = 0;
+    if (!wall_got) {
+        if (!(world_caps() & WC_CLOCK)) return 0;
+        tries = 0;
+        do {
+            s = *(int *)W_SECS;
+            m = *(int *)W_MSECS;
+            t = *(int *)W_SECS;
+            ++tries;
+        } while (s != t && tries < 4);
+        wall_t0 = __time();
+        wall_s0 = t;
+        wall_ms0 = m;
+        wall_got = 1;
+    }
+    d = __time() - wall_t0 + wall_ms0;
+    *ms = d % 1000;
+    return wall_s0 + d / 1000;
+}
+
+static unsigned rng_rotl(unsigned x, int n) {
+    x = x & 0xffffffff;
+    return ((x << n) | (x >> (32 - n))) & 0xffffffff;
+}
+static void rng_qr(unsigned *x, int a, int b, int c, int d) {
+    x[a] = (x[a] + x[b]) & 0xffffffff; x[d] = rng_rotl(x[d] ^ x[a], 16);
+    x[c] = (x[c] + x[d]) & 0xffffffff; x[b] = rng_rotl(x[b] ^ x[c], 12);
+    x[a] = (x[a] + x[b]) & 0xffffffff; x[d] = rng_rotl(x[d] ^ x[a], 8);
+    x[c] = (x[c] + x[d]) & 0xffffffff; x[b] = rng_rotl(x[b] ^ x[c], 7);
+}
+// ChaCha20's block for KEY, counter CTR and a zero nonce, into OUT[16]
+static void rng_block(unsigned *key, unsigned ctr, unsigned *out) {
+    unsigned x[16];
+    int i;
+    out[0] = 0x61707865; out[1] = 0x3320646e; out[2] = 0x79622d32; out[3] = 0x6b206574;
+    i = 0;
+    while (i < 8) { out[4 + i] = key[i] & 0xffffffff; ++i; }
+    out[12] = ctr & 0xffffffff; out[13] = 0; out[14] = 0; out[15] = 0;
+    memcpy(x, out, sizeof(x));
+    i = 0;
+    while (i < 10) {
+        rng_qr(x, 0, 4, 8, 12); rng_qr(x, 1, 5, 9, 13); rng_qr(x, 2, 6, 10, 14); rng_qr(x, 3, 7, 11, 15);
+        rng_qr(x, 0, 5, 10, 15); rng_qr(x, 1, 6, 11, 12); rng_qr(x, 2, 7, 8, 13); rng_qr(x, 3, 4, 9, 14);
+        ++i;
+    }
+    i = 0;
+    while (i < 16) { out[i] = (out[i] + x[i]) & 0xffffffff; ++i; }
+}
+
+// the key mixed with the window's numbers and the counters (sched lock held)
+static void rng_mix() {
+    int caps, i;
+    caps = world_caps();
+    i = 0;
+    while (i < 8) {
+        if (caps & WC_RANDOM) rng_key[i] = rng_key[i] ^ (*(int *)W_RANDOM & 0xffffffff);
+        ++i;
+    }
+    rng_key[0] = rng_key[0] ^ (__c4_cycles() & 0xffffffff);
+    rng_key[1] = rng_key[1] ^ (__time() & 0xffffffff);
+    rng_count = 0;
+    if (!rng_ready) {
+        rng_ready = (caps & WC_STRONG) ? 3 : (caps & WC_RANDOM) ? 2 : 1;
+        if (rng_ready == 1) klog("random: no source of random numbers on this machine: the generator's key can be guessed\n");
+        else if (rng_ready == 2) klog("random: the machine's random numbers are not a cryptographic source's\n");
+    }
+}
+
+// LEN random bytes into BUF: LEN
+int rng_read(char *buf, int len) {
+    unsigned key[8], w[16];
+    unsigned ctr;
+    int nblocks, i, k, n;
+
+    if (len <= 0) return 0;
+    nblocks = (len + 63) / 64;
+    // the request's key and counters taken, and the key replaced, under
+    // the lock; the bytes made outside it
+    sched_lock();
+    if (!rng_ready || ++rng_count >= RNG_REMIX) rng_mix();
+    memcpy(key, rng_key, sizeof(key));
+    ctr = rng_ctr;
+    rng_ctr = (rng_ctr + nblocks + 1) & 0xffffffff;
+    rng_block(key, ctr + nblocks, w);
+    i = 0;
+    while (i < 8) { rng_key[i] = w[i]; ++i; }
+    sched_unlock();
+    n = 0;
+    k = 0;
+    while (n < len) {
+        if ((n & 63) == 0) rng_block(key, ctr + k++, w);
+        buf[n] = (w[(n & 63) >> 2] >> (8 * (n & 3))) & 255;
+        ++n;
+    }
+    memset(key, 0, sizeof(key));
+    memset(w, 0, sizeof(w));
+    return len;
+}
+
+// SYS_CLOCK: WHICH 0 the date (CLOCK_REALTIME), 1 the time since the
+// machine started (CLOCK_MONOTONIC), into OUT[0] seconds and OUT[1]
+// nanoseconds: 0, or -1 with no date
+static int sys_clock(int which, int *out) {
+    int s, ms, t;
+    if (which == 0) {
+        if (!(s = k_wall(&ms))) return -1;
+        out[0] = s;
+        out[1] = ms * 1000000;
+        return 0;
+    }
+    if (which != 1) return -1;
+    t = __time();
+    out[0] = t / 1000;
+    out[1] = (t % 1000) * 1000000;
+    return 0;
+}
+
 static int sys_args_ok(int num, int *args) {
     int k;
     if (!mmu_on) return 1;
@@ -1265,6 +1419,8 @@ static int sys_args_ok(int num, int *args) {
                        return ustrlen((char *)args[0]) >= 0;
     case SYS_GETCWD:   return uaccess(args[0], args[1], 1);
     case SYS_HOSTNAME: return args[0] > 1 || args[2] < 1 || uaccess(args[1], args[2] > HOSTNAME_MAX + 1 ? HOSTNAME_MAX + 1 : args[2], args[0] == 0);
+    case SYS_GETRANDOM: return args[1] < 1 || uaccess(args[0], args[1] > GETRANDOM_MAX ? GETRANDOM_MAX : args[1], 1);
+    case SYS_CLOCK:    return uaccess(args[1], 2 * sizeof(int), 1);
     case SYS_READDIR:  return ustrlen((char *)args[0]) >= 0 && uaccess(args[2], VN_NAME_MAX, 1);
     case SYS_STAT:     return ustrlen((char *)args[0]) >= 0 && uaccess(args[1], (args[2] ? args[2] : 4) * sizeof(int), 1);
     case SYS_FSTAT:    return uaccess(args[1], (args[2] ? args[2] : 4) * sizeof(int), 1);
@@ -1341,6 +1497,10 @@ int sys_dispatch(int num, int *args) {
     case SYS_MKDIR:    return sys_mkdir((char *)args[0]);
     case SYS_GETCWD:   return sys_getcwd((char *)args[0], args[1]);
     case SYS_HOSTNAME: return sys_hostname(args[0], (char *)args[1], args[2]);
+    // random bytes: at most GETRANDOM_MAX a call, as Linux gives at most
+    // 32 MB; libc's getrandom asks again for the rest
+    case SYS_GETRANDOM: return args[1] < 0 ? -1 : rng_read((char *)args[0], args[1] > GETRANDOM_MAX ? GETRANDOM_MAX : args[1]);
+    case SYS_CLOCK:    return sys_clock(args[0], (int *)args[1]);
     case SYS_READDIR:  return sys_readdir((char *)args[0], args[1], (char *)args[2]);
     // Signals are the compat layer's machinery, but they are useful to
     // C4IX's own shell too: `jobs` could list a background task and

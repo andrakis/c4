@@ -27,7 +27,7 @@
 // the kernel's (c4ix.h): its syscalls, socket kinds and answers
 enum { KS_SOCKET = 258, KS_BIND = 259, KS_SENDTO = 260, KS_RECVFROM = 261, KS_NETCTL = 262,
        KS_CONNECT = 263, KS_LISTEN = 264, KS_ACCEPT = 265, KS_SHUTSOCK = 266, KS_POLL = 267,
-       KS_FCNTL = 269, KS_SOCKINFO = 270 };
+       KS_FCNTL = 269, KS_SOCKINFO = 270, KS_WINSZ = 278 };
 enum { KK_UDP = 1, KK_ICMP = 2, KK_TCP = 3 };
 enum { KN_NOWAIT = -1, KN_TIMEDOUT = -2, KN_REFUSED = -4, KN_INPROGRESS = -5, KN_RESET = -6 };
 enum { KNI_IP = 7, KNI_WORDS = 24, KO_NONBLOCK = 2048, K_UDP_MAX = 1472, K_ICMP_MAX = 1480,
@@ -660,6 +660,15 @@ int ioctl(int fd, int req, ...) {
         // a UDP socket's: the next datagram's bytes, as Linux says
         r = uavail(fd);
         *arg = r > 0 ? r : 0;
+        return 0;
+    }
+    // a Terminal's size, kept on its pipes (SYS_WINSZ); none elsewhere
+    if (req == TIOCGWINSZ) {
+        if ((r = __c4ix_sys(KS_WINSZ, 0, fd, 0)) <= 0) return fail(ENOTTY);
+        ((struct winsize *)arg)->ws_row = r >> 16;
+        ((struct winsize *)arg)->ws_col = r & 65535;
+        ((struct winsize *)arg)->ws_xpixel = 0;
+        ((struct winsize *)arg)->ws_ypixel = 0;
         return 0;
     }
     return fail(ENOTTY);

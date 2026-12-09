@@ -1,7 +1,9 @@
-// sys/ioctl.h -- the two requests C4IX answers (src/c4ix/libc/unix.c):
-// FIONBIO (an int *: O_NONBLOCK on or off) and FIONREAD (an int *: the
-// bytes waiting). Any other is ENOTTY -- TIOCGWINSZ among them, so a
-// program takes its own default size (80 by 24 is what most take).
+// sys/ioctl.h -- the requests C4IX answers (src/c4ix/libc/net.c):
+// FIONBIO (an int *: O_NONBLOCK on or off), FIONREAD (an int *: the
+// bytes waiting) and TIOCGWINSZ (a struct winsize *: a desktop Terminal's
+// size, kept on its pipes; ENOTTY elsewhere, the console too, and a
+// program takes its own default size, 80 by 24 for most). Any other is
+// ENOTTY. A Terminal resized sends SIGWINCH to its job.
 
 #ifndef __C4IX_SYS_IOCTL_H
 #define __C4IX_SYS_IOCTL_H 1

@@ -54,6 +54,12 @@
 // program hears 'f' back, and may draw the next; and it hears keys let
 // go ('K') as well as pressed, which a game needs.
 //
+// A Terminal is any size: its window is resized, and once it has held
+// still at a size its grid takes it in whole characters (regrid; textgrid.c
+// tg_resize keeps the scrollback). The size is kept on its pipes, where
+// programs ask for it (uwinsize, libc's ioctl TIOCGWINSZ, stty size), and
+// the job it runs hears SIGWINCH (SYS_WINSZ). top asks again as it waits.
+//
 // Its Edit menu is the desktop's clipboard, as a console window's is: the
 // mouse selects (a run of lines, or with Alt held a block), Copy takes
 // the selection and Copy All the scrollback and the screen, and Paste
@@ -85,6 +91,7 @@ struct term {
     int fit, gw, gh;              // the canvas follows the window (z); its size
     int lock, mx, my;             // the mouse is to be locked to the canvas (L 1); the pointer in it
     int nw, nh, nat;              // the size the window last had, and since when
+    int gc, gr, gat, gbad;        // the grid size it last came to, since when (0: none waiting); one there was no memory for
     char title[48];               // the window's own title, while a program's shows
     int ncur, nshow;
     int gcur[GLIST];              // [len, op, numbers..., text]
@@ -195,6 +202,42 @@ static void follow(struct term *t, struct win *w) {
         event(t, 's', nw, nh, 0);
         mark_dirty();
     }
+}
+
+// A Terminal's grid follows its window (the comment at the top): the
+// columns and rows inside it, taken once they have held still for 100 ms,
+// a timer waking the desktop meanwhile. A size there is no memory for is
+// not tried again until the window changes.
+enum { RG_TIMER = 2, RG_MS = 100 };
+static void regrid(struct term *t, struct win *w) {
+    int c, r, now;
+    c = (wk_client_w(w) - 4 - TG_SB_W) / TG_CW;
+    r = (wk_client_h(w) - 4) / TG_CH;
+    if (c < TG_MINC) c = TG_MINC;
+    if (c > TG_MAXC) c = TG_MAXC;
+    if (r < TG_MINR) r = TG_MINR;
+    if (r > TG_MAXR) r = TG_MAXR;
+    if ((c == t->g->cols && r == t->g->rows) || ((c << 16) | r) == t->gbad) {
+        if (t->gat) { t->gat = 0; wk_timer(t->win, RG_TIMER, 0); }
+        return;
+    }
+    t->gbad = 0;
+    now = __time();
+    if (!t->gat || c != t->gc || r != t->gr) {
+        t->gc = c; t->gr = r; t->gat = now ? now : 1;
+        wk_timer(t->win, RG_TIMER, RG_MS / 2);
+        return;
+    }
+    if (now - t->gat < RG_MS) return;
+    t->gat = 0;
+    wk_timer(t->win, RG_TIMER, 0);
+    if (!tg_resize(t->g, c, r)) { t->gbad = (c << 16) | r; return; }
+    if (!t->ended) {
+        uwinsize_set(t->in_w, r, c);
+        uwinsize_set(t->out_r, r, c);
+        uwinch(t->pid);
+    }
+    mark_dirty();
 }
 
 static void term_adopt(int pid, char *title);
@@ -352,7 +395,7 @@ int term_open(char *cmd) {
     i = win_open(K_TERM, "Terminal",TG_W + 2 * BORDER + TG_SB_W, TG_H + 2 * BORDER + TITLE_H + 1 + MENU_H, sizeof(struct term));
     if (i < 0) return 0 - 1;
     w = win_get(i);
-    w->resizable = 0;
+    w->resizable = 1;
     menus[0].title = "Edit"; menus[0].items = edit_items;
     wk_menu(i, menus, 1);
     t = T(w);
@@ -361,6 +404,9 @@ int term_open(char *cmd) {
     t->g->apc = apc; t->g->ctx = (char *)t;
     if (cmd) ui_ncpy(t->pending, cmd, 128);
     if (!start(t, "c4ix-sh.c4r", 2, sh_argv)) { tg_say(t->g, "desktop: could not start a shell\n"); t->ended = 1; t->pid = 0 - 1; return i; }
+    // its size on its pipes, for what runs in it to ask (regrid)
+    uwinsize_set(t->in_w, TG_ROWS, TG_COLS);
+    uwinsize_set(t->out_r, TG_ROWS, TG_COLS);
     // "Terminal - task N": the id ps shows for this window's shell; then the
     // machine's name (hostname), unless it is plain c4ix
     ui_cpy(tmp, "Terminal - task ");
@@ -478,6 +524,7 @@ void term_tick(struct win *w) {
     struct term *t;
     int n, k, got, prompt;
     t = T(w);
+    if (!t->bare && t->g) regrid(t, w);
     if (t->ended) return;
     if (t->gfx && t->fit) follow(t, w);
     n = uavail(t->out_r);
@@ -673,7 +720,7 @@ void term_mouse(struct win *w, int ev, int x, int y, int cw, int ch) {
     if (!t->g) return;
     if (!t->gfx) {
         // the grid selects, its scroll bar scrolls
-        if (ev == E_WHEEL || ui_scroll_active() || (ev != E_UP && x >= TG_W)) { tg_mouse(t->g, ev, x, y); return; }
+        if (ev == E_WHEEL || ui_scroll_active() || (ev != E_UP && x >= t->g->cols * TG_CW + 4)) { tg_mouse(t->g, ev, x, y); return; }
         tg_select(t->g, ev, x - 2, y - 2, (wk.mods & M_ALT) != 0);
         return;
     }
@@ -784,6 +831,7 @@ void term_draw(struct win *w, int ox, int oy, int cw, int ch, int focused) {
     if (t->gfx && d_damage_within(ox + 2, oy + 2, t->gw, t->gh)) { gfx_draw(t, ox + 2, oy + 2); return; }
     d_rect(ox, oy, cw, ch, 0x000000);
     if (t->gfx) { d_bevel(ox, oy, t->gw + 4, t->gh + 4, B_SUNKEN); gfx_draw(t, ox + 2, oy + 2); return; }
-    d_bevel(ox, oy, TG_W, TG_H, B_SUNKEN);
-    if (t->g) tg_draw(t->g, ox + 2, oy + 2, focused && !t->ended);
+    if (!t->g) { d_bevel(ox, oy, TG_W, TG_H, B_SUNKEN); return; }
+    d_bevel(ox, oy, t->g->cols * TG_CW + 4, t->g->rows * TG_CH + 4, B_SUNKEN);
+    tg_draw(t->g, ox + 2, oy + 2, focused && !t->ended);
 }

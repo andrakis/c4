@@ -21,7 +21,7 @@ names (`/bin`, `/usr/bin`, `/usr/games/bin`), and then as
 | `sh.c` | `c4ix-sh`, the shell: pipelines of any length, `<` and `>`, `&` jobs (a background job's input has ended, so a `--window` program run that way gets its own window), wildcards (`*`, `?`) in a word's last component, builtins `exit jobs wait kill cd pwd rm [-r] [-f] mv help` (`wait PID` waits for any task), and `PATH=DIR:DIR...`, where a bare name is looked for. No fork: it points its own fd 0/1 at a stage, spawns, and restores them. The prompt is `c4ix@NAME:/dir$`, NAME the machine's (`hostname`). `-p` puts it on the input line (the Terminal passes it); `-e CMD` runs a line first, as if typed |
 | `ls.c`, `cat.c`, `echo.c`, `wc.c`, `mkdir.c` | the usual; `cat` reads fd 0 when given no file, and `wc` reads only fd 0 |
 | `ps.c` | task table, one fixed-shape record per syscall |
-| `top.c` | Linux top's screen and keys over the task table: P M T N sort, V a tree, 1 each CPU, k kill, r renice, d delay, h help, q quit; `-b` prints plain screens, `-d SECS`, `-n N` |
+| `top.c` | Linux top's screen and keys over the task table, the Terminal's size (or `LINES`/`COLUMNS`), redrawn when it is resized: P M T N sort, V a tree, 1 each CPU, k kill, r renice, d delay, h help, q quit; `-b` prints plain screens, `-d SECS`, `-n N` |
 | `spin.c` | burns cycles with progress output, for Ctrl-C and preemption; takes a tick count (default 20) |
 | `bench.c` | the pi/factorial workload of `src/bench/bench.c` plus OS microbenchmarks (used by `make bench-c4ix`) |
 | `cycles.c` | prints the VM cycle counter first thing; the counterpart of `src/tests/cycles.c` under C4KE |
@@ -49,6 +49,7 @@ names (`/bin`, `/usr/bin`, `/usr/games/bin`), and then as
 | `nice.c` | `nice [-n N] COMMAND`, `nice -p PID [N]`: a task's priority, -10 to 10 (`SYS_NICE`) |
 | `pin.c` | `pin CPUS COMMAND`, `pin -p PID [CPUS]`: which CPUs a task may run on (`SYS_AFFINITY`) |
 | `hostname.c` | `hostname [NAME]`: the machine's name, printed or set (docs/c4ix-design.md, "The hostname") |
+| `stty.c` | `stty size`: a desktop Terminal's rows and columns, which follow its window (`SYS_WINSZ`; libc's `ioctl(TIOCGWINSZ)` reads the same); the console has none |
 | `persist.c` | `persist boot\|save\|status\|forget\|-d SECS`, and `/bin/sync`: the filesystem's changes kept on drive 1 |
 | `splash.c` | the boot's loading screen (`splash -p PID`, run by `vfsload -w`) |
 

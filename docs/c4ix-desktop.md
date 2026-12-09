@@ -74,7 +74,8 @@ which is what a character grid needs; 0 is the font's own spacing.
   Power Off...), a button per window, and the tray: the CPU meter, the
   volume and the clock.
 - A terminal window is 80x25 cells of 8x16 pixels (80x24 until the
-  fixes of 2026-09-24), with 300 rows of scrollback. Closing it ends its
+  fixes of 2026-09-24), with 300 rows of scrollback, and any size its
+  window is dragged to since part thirty-one. Closing it ends its
   shell (SIGTERM) and the desktop reaps it.
 
 ## Tracker
@@ -1760,10 +1761,9 @@ htop too if it can be had, by a Busybox port if that was the way.
 
 ### Left
 
-- **The size.** top takes `LINES` and `COLUMNS`, which nothing sets
-  yet, so it draws 24 rows of 80 even in a bigger Terminal. A size
-  query (`ESC [ 18 t`, answered by the Terminal and the page) would
-  let it fill the window.
+- [x] **The size** (part thirty-one): top fills the Terminal, whatever
+  its size, and draws again when it is resized. `LINES` and `COLUMNS`
+  still win where they are set. The console has no size yet.
 - **The console's own top**, which init starts beside the desktop, has
   the console's keys while it runs. Ctrl-C stops it.
 - **htop**, as above, and termios in libc for it (M7d of the Busybox
@@ -2066,3 +2066,43 @@ display"; docs/c4pc.md, "The screen").
 - A game running on another CPU is parked at its next trap there, and
   could draw once more on the desktop's screen before it; the desktop
   draws everything again on coming back anyway.
+
+## Part thirty-one: a resizable Terminal (asked for 2026-12-09)
+
+The user's words: "A resizable Terminal so that we can support more than
+80x25 layout."
+
+- [x] **The window.** A Terminal's window is resizable, and maximizes.
+      Once it has held still at a size for 100 ms (a timer wakes the
+      desktop meanwhile), its grid takes the columns and rows that fit,
+      from 20x4 to 250x100 (term.c regrid; textgrid.c tg_resize). The
+      window is not snapped to whole cells: what is left over is black.
+- [x] **The buffer.** Fewer rows push those above the cursor into the
+      scrollback. More rows, with the text at the foot, bring rows back
+      from it. Columns are cut or padded, the scrollback's too: nothing is
+      wrapped again. A line being typed is drawn again at the new width.
+- [x] **Programs see the size.** It is kept on the Terminal's two pipes,
+      as a tty keeps its own: a new syscall, `SYS_WINSZ` 278, gets it, sets
+      it and sends SIGWINCH down the shell's wait chain, as the Terminal's
+      Ctrl-C goes (sched_winch_below). Its default is to ignore it. libc's
+      `ioctl(fd, TIOCGWINSZ)` answers from it, so Busybox's `ls` and
+      `wget` take the width; libc4ix has `uwinsize`. `stty size` prints it.
+      A Terminal starts at 25x80 on its pipes; the console and a program's
+      own window have no size, and TIOCGWINSZ is ENOTTY there, as before.
+- [x] **Programs that use it.** top asks for the size each time it
+      waits for a key, so a resized Terminal gets a screen its size within
+      50 ms. Nothing else in C4IX's userland assumed 80 columns. The
+      desktop's Text Editor and IDE are windows, not Terminal programs.
+- [x] Pinned by test-desktop: `stty size` says 25 80; top runs; the
+      window is dragged wider and taller, and top draws its screen that
+      wide at once and the grid has the rows; `stty size` says the new
+      size; a line that wide is one row; dragged back, it is 25x80 again.
+
+### Not done
+
+- PDCurses programs (the BSD games) draw a 640x400 canvas, which stays
+  that size at the Terminal's top left (and is cut off in a smaller
+  one). With window.h's `win_resizable` and a screen laid out again they
+  could follow the window.
+- Busybox's `vi` and `less`, which would take SIGWINCH, are not built.
+- The console's size (the page's terminal, c4pc's screen).

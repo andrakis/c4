@@ -88,6 +88,9 @@ int ugetcwd(char *buf, int len)       { return __c4ix_syscall(SYS_GETCWD, (int)b
 int ugethostname(char *buf, int len)   { return __c4ix_syscall(SYS_HOSTNAME, 0, (int)buf, len); }
 int usethostname(char *name, int len)  { return __c4ix_syscall(SYS_HOSTNAME, 1, (int)name, len); }
 int ureload_hostname()                 { return __c4ix_syscall(SYS_HOSTNAME, 2, 0, 0); }
+int uwinsize(int fd)                   { return __c4ix_syscall(SYS_WINSZ, 0, fd, 0); }
+int uwinsize_set(int fd, int rows, int cols) { return __c4ix_syscall(SYS_WINSZ, 1, fd, (rows << 16) | cols); }
+int uwinch(int pid)                    { return __c4ix_syscall(SYS_WINSZ, 2, pid, 0); }
 int ureaddir(char *path, int i, char *nm) { return __c4ix_syscall(SYS_READDIR, (int)path, i, (int)nm); }
 int ukill(int pid, int sig)           { return __c4ix_syscall(SYS_KILL, pid, sig, 0); }
 int umsleep(int ms)                   { return __c4ix_syscall(SYS_SLEEP, ms, 0, 0); }

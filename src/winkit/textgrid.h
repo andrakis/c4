@@ -2,28 +2,34 @@
 // desktop's Terminal draws, and grin's DOS Prompt will. No pipes: the
 // window's code feeds it output and sends on the lines it edits.
 
+// A grid starts TG_COLS by TG_ROWS; tg_resize makes it any size from
+// TG_MINC by TG_MINR to TG_MAXC by TG_MAXR (the desktop's Terminal follows
+// its window).
 enum { TG_COLS = 80, TG_ROWS = 25, TG_CW = 8, TG_CH = 16, TG_FONT = 14, TG_LINE = 250,
        TG_RUNMAX = 24, TG_HIST = 16, TG_HIST_W = 256, TG_SB_ROWS = 300, TG_SB_W = 16,
-       TG_APC = 300 };
-// the grid's size on the screen, inside its sunken edge, and with its scroll bar
+       TG_APC = 300, TG_MINC = 20, TG_MINR = 4, TG_MAXC = 250, TG_MAXR = 100 };
+// a TG_COLS by TG_ROWS grid's size on the screen, inside its sunken edge,
+// and with its scroll bar
 enum { TG_W = TG_COLS * TG_CW + 4, TG_H = TG_ROWS * TG_CH + 4 };
 
 struct tgrid {
     int win;                          // the window it is drawn in
+    int cols, rows;                   // its size now
     int cx, cy, wrap, fg, bg, bold, rev, cursor;
     int esc, np, param[8], priv;
     int alen;
     char abuf[TG_APC + 4];            // an ESC _ ... ESC \ command being read
     void (*apc)(char *ctx, char *s, int n);   // what one is for (0: dropped)
     char *ctx;
-    int cell[TG_ROWS * TG_COLS];      // ch | fg << 8 | bg << 16, xterm-256 indices
+    int *cell;                        // rows * cols: ch | fg << 8 | bg << 16, xterm-256 indices
     // The row cache (row_build): each row's background rectangles and
     // runs of text, as [first column, columns, kind << 8 | colour] with
     // kind 0 a rectangle and 1 text. rowok[r] is 0 until it is built, and
     // again whenever a cell of the row changes; rowk[r] is its run count,
     // or -1 for a row with more than TG_RUNMAX, drawn from the cells.
-    int rowok[TG_ROWS], rowk[TG_ROWS];
-    int runs[TG_ROWS * TG_RUNMAX * 3];
+    // All four are one block, cell's (grid_alloc).
+    int *rowok, *rowk;
+    int *runs;                        // rows * TG_RUNMAX * 3
     // Line editing (tg_key): the line being typed, the cursor's place in
     // it, and where on the grid it starts (erow may go above the top as
     // the line scrolls). The history: hn lines, oldest first; hpos is the
@@ -34,8 +40,9 @@ struct tgrid {
     char hist[TG_HIST * TG_HIST_W];
     char saved[TG_HIST_W];
     // The scrollback: a ring of rows that scrolled off the top, sbn of
-    // them, the next going in at sbhead; view is how many rows back the
-    // window shows (0, the live grid).
+    // them, the next going in at sbhead, each cols wide (a resize cuts or
+    // pads them); view is how many rows back the window shows (0, the
+    // live grid).
     int *sb;
     int sbn, sbhead, view;
     // A selection (tg_select): from a line and column to a line and column,
@@ -49,6 +56,11 @@ extern int tg_pal[256];               // xterm's 256 colours
 
 struct tgrid *tg_new(int win);        // a cleared grid with its scrollback, or 0 for no memory
 void tg_free(struct tgrid *g);
+// A new size, kept within TG_MINC..TG_MAXC and TG_MINR..TG_MAXR: rows that
+// no longer fit above the cursor go to the scrollback, and when it grows
+// with the text at its foot, rows come back from there; columns are cut or
+// padded, not wrapped again. 0 (and the size kept) when there is no memory.
+int  tg_resize(struct tgrid *g, int cols, int rows);
 void tg_feed(struct tgrid *g, char *buf, int n);   // output: text and VT100 sequences
 void tg_say(struct tgrid *g, char *s);
 void tg_echo(struct tgrid *g, int c);

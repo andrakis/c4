@@ -216,3 +216,7 @@ DEPS $(OUT)/user/hostname.c4o : src/c4ix/user/hostname.c $(U)
 RUN $(LC) src/c4ix/user/hostname.c $(OUT)/user/hostname.c4o
 DEPS $(OUT)/bin/c4ix-hostname.c4r : $(OUT)/user/hostname.c4o $(LIBC)
 RUN c4rlink $(OUT)/user/hostname.c4o -l $(LIBC) -o $(OUT)/bin/c4ix-hostname.c4r
+DEPS $(OUT)/user/stty.c4o : src/c4ix/user/stty.c $(U)
+RUN $(LC) src/c4ix/user/stty.c $(OUT)/user/stty.c4o
+DEPS $(OUT)/bin/c4ix-stty.c4r : $(OUT)/user/stty.c4o $(LIBC)
+RUN c4rlink $(OUT)/user/stty.c4o -l $(LIBC) -o $(OUT)/bin/c4ix-stty.c4r

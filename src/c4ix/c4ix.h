@@ -216,7 +216,14 @@ enum {
     // /etc/hostname again, unless a name was set (persist, once the root
     // archive is unpacked). -1: too long, no room, or no such one
     SYS_HOSTNAME = 277,
-    SYS_TOP = 278          // one past the last: sched_trap's range check
+    // A terminal's size, kept on a pipe as a tty keeps it (the desktop's
+    // Terminal sets it on its pipes; ioctl TIOCGWINSZ reads it). args[0]
+    // 0: the size on fd args[1], rows << 16 | columns, or -1 for none; 1:
+    // set it to args[2] on fd args[1]'s pipe (0, or -1 for no pipe); 2:
+    // SIGWINCH to task args[1] and the job it waits on, and that job's
+    // (sched_winch_below): how many there were
+    SYS_WINSZ = 278,
+    SYS_TOP = 279          // one past the last: sched_trap's range check
 };
 // SYS_POLL's events, Linux's numbers; POLL_MAX entries at most
 enum { POLL_IN = 1, POLL_OUT = 4, POLL_ERR = 8, POLL_HUP = 16, POLL_NVAL = 32, POLL_MAX = 64 };
@@ -406,6 +413,7 @@ struct vnode {
     // Its mode's permission bits, with 4096 set where it has one of its
     // own (a disk's, or chmod's); 0: the default, which stat makes up
     int mode;
+    int winsz;                  // PIPE: a terminal's size, rows << 16 | columns (SYS_WINSZ); 0 none
 };
 
 struct file {
@@ -1059,7 +1067,7 @@ enum {
 // so this is purely how many the export can describe at once.
 enum { CK_TASK_SLOTS = 128 };
 enum { CK_SIG_MAX = 64 };
-enum { CK_SIGINT = 2, CK_SIGKILL = 9, CK_SIGUSR1 = 10, CK_SIGALRM = 14, CK_SIGTERM = 15 };
+enum { CK_SIGINT = 2, CK_SIGKILL = 9, CK_SIGUSR1 = 10, CK_SIGALRM = 14, CK_SIGTERM = 15, CK_SIGWINCH = 28 };
 // The machine's TLEV word (libjs's ROM, at TLEV_ADDR): where a signal
 // handler returns under the MMU, which lets user mode run nothing else
 // of the kernel's
@@ -1115,6 +1123,7 @@ int          sched_busiest();     // the cycles the busiest CPU has run since th
 // costs that millisecond, never a wakeup.
 extern int   sched_wake;
 int          sched_intr_below(struct task *root);   // a terminal's Ctrl-C
+int          sched_winch_below(struct task *root);  // ... and its new size (SYS_WINSZ)
 // Preemption masked (nestable). In the trap handler, which nothing
 // preempts, that is only the depth; but for the light path, which has not
 // got the kernel lock, and outside the handler, which has to mask it.

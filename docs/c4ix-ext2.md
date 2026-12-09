@@ -115,6 +115,12 @@ the VFS's machinery for those carries over:
   RAM's until then.
 - mkdir, unlink, rmdir, rename and link in a mounted directory are made
   on the disk at once, and in the vnode tree.
+- rename (`SYS_RENAME`, vfs_rename) moves an entry anywhere on its own
+  disk -- ext2_rename moves a directory's `..` and the link counts -- and
+  replaces a file, or an empty directory, at the new path. To another
+  filesystem or across a mount it says EXDEV, and the shell's `mv`, as
+  Busybox's, copies instead and removes what it copied
+  (src/c4pc/test-c4ix-mv.sh).
 - stat gives the inode's mode, size, links and number, and a device of
   its own (4), which persist does not go into: the disk is its own
   persistence.

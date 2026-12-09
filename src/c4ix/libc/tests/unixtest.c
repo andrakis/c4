@@ -1,6 +1,6 @@
 // unixtest -- the kernel's POSIX calls, through libc (M7c,
 // docs/busybox-port.md §4): lseek; fstat and stat; O_APPEND and O_EXCL;
-// link and truncate; waitpid; and vfork with execve and an environment;
+// link, rename and truncate; waitpid; and vfork with execve and an environment;
 // then signals with handlers, alarm and setitimer, /dev/null, and
 // /proc/self/exe (M7, Busybox's network applets).
 // Its output is compared with unixtest.txt (libjs/tests/test-libjs.sh),
@@ -180,6 +180,60 @@ static void test_link() {
     printf("link: moved to /tmp/ud/y %d %s nlink %d", seen, slurp("/tmp/ud/y"), b.st_nlink);
     printf(", last name gone %d %d\n", unlink("/tmp/ud/y"), stat("/tmp/ud/y", &b));
     rmdir("/tmp/ud");
+}
+
+// rename moves, anywhere on one filesystem (it was a copy between
+// directories before): into a directory, over a file, a directory with
+// what is in it (its ".." the new parent); a bare TO is the working
+// directory's; refused into itself, over a full directory, and a file over
+// a directory. Across filesystems (EXDEV) is test-c4pc's, on a disk.
+static void put(char *path, char *s) {
+    int fd;
+    fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 420);
+    write(fd, s, strlen(s));
+    close(fd);
+}
+static void test_rename() {
+    struct stat a, b;
+    int r1, r2, r3, e3, r4, e4, r5, e5;
+    mkdir("/tmp/ur", 493);
+    mkdir("/tmp/ur/sub", 493);
+    put("/tmp/ur/f", "eff");
+    stat("/tmp/ur/f", &a);
+    r1 = rename("/tmp/ur/f", "/tmp/ur/sub/g");
+    stat("/tmp/ur/sub/g", &b);
+    printf("rename: into a directory %d %s same file %d", r1, slurp("/tmp/ur/sub/g"), a.st_ino == b.st_ino);
+    printf(", old name gone %d", stat("/tmp/ur/f", &a));
+    put("/tmp/ur/h", "aitch");
+    r2 = rename("/tmp/ur/h", "/tmp/ur/sub/g");
+    printf(", over a file %d %s\n", r2, slurp("/tmp/ur/sub/g"));
+    mkdir("/tmp/ur/d", 493);
+    put("/tmp/ur/d/in", "inner");
+    r3 = rename("/tmp/ur/d", "/tmp/ur/sub/d");
+    chdir("/tmp/ur/sub/d");
+    stat("..", &a);
+    stat("/tmp/ur/sub", &b);
+    printf("rename: a directory moved %d %s, its .. the new parent %d", r3, slurp("in"), a.st_ino == b.st_ino);
+    r4 = rename("/tmp/ur/sub", "/tmp/ur/sub/d/x"); e4 = errno;
+    printf(", into itself %d %s", r4, e4 == EINVAL ? "EINVAL" : "?");
+    mkdir("/tmp/ur/full", 493);
+    put("/tmp/ur/full/z", "z");
+    r5 = rename("/tmp/ur/sub/d", "/tmp/ur/full"); e5 = errno;
+    printf(", over a full one %d %s\n", r5, e5 == ENOTEMPTY ? "ENOTEMPTY" : "?");
+    chdir("/tmp/ur");
+    r1 = rename("sub/g", "g2");
+    printf("rename: a bare name is here %d %s", r1, slurp("/tmp/ur/g2"));
+    printf(", not there %d", stat("/tmp/ur/sub/g2", &a));
+    r2 = rename("g2", "g3");
+    printf(", in place %d %s", r2, slurp("g3"));
+    mkdir("/tmp/ur/e", 493);
+    r3 = rename("/tmp/ur/g3", "/tmp/ur/e"); e3 = errno;
+    printf(", a file over a directory %d %s\n", r3, e3 == EISDIR ? "EISDIR" : "?");
+    chdir("/");
+    unlink("/tmp/ur/g3");
+    unlink("/tmp/ur/full/z"); rmdir("/tmp/ur/full");
+    unlink("/tmp/ur/sub/d/in"); rmdir("/tmp/ur/sub/d"); rmdir("/tmp/ur/sub");
+    rmdir("/tmp/ur/e"); rmdir("/tmp/ur");
 }
 
 static void test_truncate() {
@@ -405,6 +459,7 @@ int main(int argc, char **argv) {
     test_stat();
     test_append();
     test_link();
+    test_rename();
     test_truncate();
     test_waitpid();
     test_vfork();

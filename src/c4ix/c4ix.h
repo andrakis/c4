@@ -429,7 +429,9 @@ void         vfs_touch(struct vnode *vn);        // it changed: give it the next
 int          vfs_link(char *path, char *newpath);   // a second name for a RAM file
 int          vfs_truncate(struct vnode *vn, int len);  // a RAM file cut, or grown with zeros, to LEN
 int          vfs_unlink(char *path);
-int          vfs_rename(char *path, char *newname);
+// PATH moved to NEWPATH on its filesystem, what is there replaced; a NEWPATH
+// with no '/' is a name in PATH's directory. 0, or -errno (EXDEV: another)
+int          vfs_rename(char *path, char *newpath);
 int          vfs_lazyfile(char *path, char *host, int size);
 int          vfs_relazy(char *path, char *host, int stamp);
 void         mmu_counts(int *c);   // /proc/meminfo's, ten: user frames, swap, the heap's biggest block (mmu.c)

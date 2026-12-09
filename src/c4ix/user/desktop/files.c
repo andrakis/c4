@@ -96,6 +96,8 @@ static void join(char *out, char *dir, char *name) {
     if (!(out[0] == '/' && out[1] == 0)) ui_cat(out, "/");
     ui_cat(out, name);
 }
+// a name with a '/' in it is a path: Rename's is a name, in this folder
+static int has_slash(char *s) { while (*s) { if (*s == '/') return 1; ++s; } return 0; }
 
 // ---- the order ----
 
@@ -1029,7 +1031,7 @@ void files_command(struct win *w, int menu, int item) {
 void files_answer(struct win *w, int action, int yes) {
     struct files *f;
     char path[256];
-    int i, bad;
+    int i, bad, st[4];
     f = F(w);
     if (!yes) return;
     if (action == A_DELETE && f->n) {
@@ -1052,7 +1054,11 @@ void files_answer(struct win *w, int action, int yes) {
         load(f); tree_load(f);
     } else if (action == A_RENAME && f->n) {
         join(path, f->path, ename(f, f->sel));
-        if (urename(path, dialog_text()) < 0) msgbox(w, "Error Renaming", "Cannot rename: that name is taken or not allowed.", 0, A_NONE);
+        // a bare name: the same folder (urename); one taken is refused here,
+        // as the kernel would replace it
+        join(tbuf, f->path, dialog_text());
+        if (!dialog_text()[0] || has_slash(dialog_text()) || ustat(tbuf, st) == 0 || urename(path, dialog_text()) < 0)
+            msgbox(w, "Error Renaming", "Cannot rename: that name is taken or not allowed.", 0, A_NONE);
         load(f); tree_load(f);
     } else if (action == A_NEWDIR) {
         join(path, f->path, dialog_text());

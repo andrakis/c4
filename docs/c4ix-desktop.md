@@ -1715,6 +1715,23 @@ htop too if it can be had, by a Busybox port if that was the way.
         xterm sends them. Ctrl-C is still the signal. The Terminal goes
         back to lines at Ctrl-C and when the shell's prompt comes back,
         so a program that dies raw doesn't leave it so.
+- [x] **Lines typed unseen** (2026-12-09). `ESC _ T n ESC \` is lines,
+      edited and not echoed: libc's `tcsetattr` asks for it for ICANON
+      without ECHO, as Busybox's `passwd` and `cryptpw` do to ask for a
+      password (`bb_ask_noecho`); `c` again gives the echo back.
+      - On the console, console.c holds the host's `/dev/tty` open as for
+        `r`, so no host echoes (libjs, c4bb, c4pc's screen and COM1, an
+        attached VM's), and its line discipline (`struct ttyld`, the
+        console's `con_ld`) makes the keys into lines: Backspace takes a
+        key back, Ctrl-U the line, Enter is CR, LF or CR LF. Keys read and
+        not yet taken stay there, and go out a line at a time once the
+        echo is back. A line half typed is dropped. A pty would have a
+        `struct ttyld` of its own.
+      - In the desktop's Terminal, term.c's `apc()` sets `noecho`, and
+        `pw_key` keeps the line, unshown, until Enter sends it. Ctrl-C
+        and the prompt coming back end it, as they end `raw`.
+      - libjs/tests/test-c4ix-noecho.mjs (in test-libjs) types passwords
+        at `passwd` and `cryptpw` on libjs and on c4pc-host `-i`.
 - [x] **SYS_CPUSTAT** says the cycles in a millisecond (`cpms`), for
       TIME+, and how many tasks there are in all (`total`), even past
       the ones it has room for. `CPU_MAXT`, a user-side size only, is

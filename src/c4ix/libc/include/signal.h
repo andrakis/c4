@@ -3,8 +3,9 @@
 // stack, between two instructions, after which a call that was waiting
 // waits again (SA_RESTART, whatever sa_flags say). Blocking is the
 // library's: a blocked signal waits until sigprocmask lets it through.
-// With no handler, SIGINT, SIGTERM and SIGKILL end the task and the rest
-// do nothing (SIGALRM and SIGPIPE included, which POSIX makes fatal).
+// With no handler, SIGHUP, SIGINT, SIGQUIT, SIGTERM and SIGKILL end the
+// task and the rest do nothing (SIGALRM and SIGPIPE included, which POSIX
+// makes fatal).
 
 #ifndef __C4IX_SIGNAL_H
 #define __C4IX_SIGNAL_H 1

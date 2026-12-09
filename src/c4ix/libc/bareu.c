@@ -79,3 +79,6 @@ void __libc_net_dup(int from, int to) { }
 int __libc_io_errno(int fd) { return EBADF; }
 
 // signal() and raise() are bare.c's, over the machine's own signal handler
+
+// the bare machine has no ptys (unix.c's isatty asks)
+int __libc_ptykind(int fd) { return 0; }

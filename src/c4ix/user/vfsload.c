@@ -34,6 +34,14 @@ enum {
 // come out as 8 and 10, not 9 and 13 - use numeric constants.
 enum { TAB = 9, CR = 13 };
 
+// Memory ran out (exit status 3: init says the system does not fit, and
+// starts nothing on what there is): for c4ix-persist (below), or for this
+// program's own buffers -- the table of sizes, or a file it reads whole.
+// Without them every entry was left out with nothing said, and init
+// found no shell (a 5 MB machine with the MMU, once the kernel had grown
+// by its terminals, 2026-12-09).
+int g_nomem;
+
 // KNOWN ISSUE, as of 2026-08 on the breadboard: roughly 1 run in a few,
 // exactly one entry's value came back empty or garbled by the time
 // load_entries() read it back, though it was stored correctly
@@ -172,7 +180,7 @@ char *read_whole_file(char *name, int *plen) {
     fd = uopen(name, O_RD);
     if (fd < 0) { uprintf("vfsload: cannot open %s\n", name); return 0; }
     buf = (char *)ualloc(READ_CAP);
-    if (!buf) { uclose(fd); return 0; }
+    if (!buf) { uclose(fd); uprintf("vfsload: out of memory reading %s\n", name); g_nomem = 1; return 0; }
     n = uread(fd, buf, READ_CAP);
     uclose(fd);
     if (n < 0) { uprintf("vfsload: read failed on %s\n", name); return 0; }
@@ -544,7 +552,12 @@ void load_sizes() {
     g_sizes = 0;
     if ((fd = uopen("c4ix.sizes", O_RD)) < 0) return;
     // ~30 KB with the games' sources in it
-    g_sizes = (char *)ualloc(READ_CAP);
+    if (!(g_sizes = (char *)ualloc(READ_CAP))) {
+        uclose(fd);
+        uprintf("vfsload: out of memory reading c4ix.sizes\n");
+        g_nomem = 1;
+        return;
+    }
     n = uread(fd, g_sizes, READ_CAP - 1);
     uclose(fd);
     if (n <= 0) { g_sizes = 0; return; }
@@ -690,8 +703,9 @@ int load_entries() {
             ulazyfile(g_entry_path[i], g_entry_value[i], sz) == 0) { ++ok; ++lazy; g_entry_is_ilink[i] = 2; }
         ++i;
     }
+    // (once memory has run out, the rest would only say so again)
     i = 0;
-    while (i < g_nentries) {
+    while (i < g_nentries && !g_nomem) {
         if (!g_entry_is_ilink[i]) {
             rbuf = read_whole_file(g_entry_value[i], &rlen);
             if (rbuf) {
@@ -702,7 +716,7 @@ int load_entries() {
         ++i;
     }
     i = 0;
-    while (i < g_nentries) {
+    while (i < g_nentries && !g_nomem) {
         // an alias of a lazy file is another lazy file on the same host bytes
         if (g_entry_is_ilink[i] == 1 && (host = host_of(g_entry_value[i])) && (sz = size_of(host)) >= 0 &&
             ulazyfile(g_entry_path[i], host, sz) == 0) { ++ok; ++lazy; }
@@ -744,7 +758,6 @@ int load_entries() {
 // starts no desktop on what there is; if the root archive could not be
 // read (4: damaged), it exits 4, and init stops there too.
 int g_wait;
-int g_nomem;
 int g_damaged;
 
 static char *itoa10(int v) {
@@ -841,6 +854,7 @@ int main(int argc, char **argv) {
 
     ok = load_entries();
     uprintf("vfsload: %d/%d entries loaded from %s\n", ok, g_nentries, manifestName);
+    if (g_nomem) return 3;
     if (g_nhostdirs) uprintf("vfsload: %d hostdir() directories left on the host until first looked in\n", load_hostdirs());
     unpack_archives();
     return g_nomem ? 3 : g_damaged ? 4 : 0;

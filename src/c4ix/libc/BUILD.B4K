@@ -101,6 +101,11 @@ DEPS $(OUT)/libc/randtest.c4o : src/c4ix/libc/tests/randtest.c $(H)
 RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/randtest.c $(OUT)/libc/randtest.c4o
 DEPS $(OUT)/bin/c4ix-randtest.c4r : $(OUT)/libc/randtest.c4o $(OUT)/lib/libc.c4s
 RUN c4rlink $(OUT)/libc/randtest.c4o -l $(OUT)/lib/libc.c4s -o $(OUT)/bin/c4ix-randtest.c4r
+# ptytest: pseudo-terminals, their line discipline, sessions (docs/c4ix-ssh.md, S1)
+DEPS $(OUT)/libc/ptytest.c4o : src/c4ix/libc/tests/ptytest.c $(H)
+RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/ptytest.c $(OUT)/libc/ptytest.c4o
+DEPS $(OUT)/bin/c4ix-ptytest.c4r : $(OUT)/libc/ptytest.c4o $(OUT)/lib/libc.c4s
+RUN c4rlink $(OUT)/libc/ptytest.c4o -l $(OUT)/lib/libc.c4s -o $(OUT)/bin/c4ix-ptytest.c4r
 # getpasstest: getpass, typed unseen, and cut short by Ctrl-C (libjs/tests/test-c4ix-noecho.mjs)
 DEPS $(OUT)/libc/getpasstest.c4o : src/c4ix/libc/tests/getpasstest.c $(H)
 RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/getpasstest.c $(OUT)/libc/getpasstest.c4o

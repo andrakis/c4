@@ -65,6 +65,8 @@ struct task *task_create(char *name, int entry, int argc, int argv) {
         t->cwd = parent->cwd;      // children start where the parent is
         t->root = parent->root;    // and in its jail (chroot)
         t->parent = parent->id;
+        t->sid = parent->sid;      // and in its session and group (console.c, "terminals")
+        t->pgid = parent->pgid;
         // and with its environment, as execve last gave it
         if (parent->env_vec) task_strvec((char **)parent->env_vec, -1, &t->env_vec, &t->env_data);
     }
@@ -91,6 +93,8 @@ struct task *task_vchild(struct task *p) {
     t->cwd = p->cwd;
     t->root = p->root;
     t->parent = p->id;
+    t->sid = p->sid;
+    t->pgid = p->pgid;
     t->privs = p->privs;
     TF_PUT(t, TF_USER, t->privs == PRIV_USER);
     t->cpumask = (p->tflags & TF_PINSOFT) ? 0 : p->cpumask;
@@ -178,6 +182,8 @@ struct task *task_fork(struct task *p, int bp) {
     t->cwd = p->cwd;
     t->root = p->root;
     t->parent = p->id;
+    t->sid = p->sid;
+    t->pgid = p->pgid;
     t->cpumask = (p->tflags & TF_PINSOFT) ? 0 : p->cpumask;
     TF_PUT(t, TF_PINNED, t->cpumask);
     sched_setnice(t, p->nice);
@@ -211,6 +217,8 @@ struct task *task_thread(struct task *p, int start, int arg) {
     sched_lock();
     t->cwd = 0;                   // its leader's (FDT, vfs_cwd)
     t->parent = l->id;
+    t->sid = l->sid;
+    t->pgid = l->pgid;
     t->privs = l->privs;
     TF_PUT(t, TF_USER, t->privs == PRIV_USER);
     t->cpumask = (p->tflags & TF_PINSOFT) ? 0 : p->cpumask;

@@ -301,6 +301,10 @@ void vfs_init() {
     // waiting (Linux's since 5.6), as sys.c's generator is keyed at once
     if ((vn = vfs_ramfile("/dev/urandom"))) vn->type = VN_RANDOM;
     if ((vn = vfs_ramfile("/dev/random"))) vn->type = VN_RANDOM;
+    // pseudo-terminals (console.c, "terminals"): /dev/ptmx makes a pair,
+    // whose slave is /dev/pts/N, made as N is first used
+    if ((vn = vfs_ramfile("/dev/ptmx"))) vn->type = VN_PTMX;
+    vfs_mkdir("/dev/pts");
     // /proc/uptime, the clock (vfs_proc)
     vfs_boot_ms = __time();
     vfs_mkdir("/proc");
@@ -648,6 +652,10 @@ static int vn_grow(struct vnode *vn, int need) {
 static void vn_release(struct vnode *vn) {
     --vn->refs;
     if (vn->refs > 0) return;
+    // a pty's side closed: /dev/pts/N stays, a master goes (console.c)
+    if (vn->type == VN_PTS) { tty_closed(vn); return; }
+    if (vn->type == VN_PTM) tty_closed(vn);
+    if (vn->type == VN_PTMX) return;
     if (vn->type == VN_HOSTFILE) { close(vn->host); }
     if (vn->type == VN_SOCK) net_close(vn->host);
     // RAM files and directories outlive their descriptors: they ARE
@@ -1685,6 +1693,7 @@ struct vnode *vn_hostfile(int host) {
 // reader instead of stopping the machine inside a host read.
 int vfs_readable(struct vnode *vn, int pos) {
     if (vn->type == VN_CONSOLE) return con_poll();
+    if (vn->type == VN_PTM || vn->type == VN_PTS) return tty_readable(vn, pos);
     // a socket: a datagram waiting, or the deadline POS (net.c, SYS_RECVFROM) passed
     if (vn->type == VN_SOCK) return net_readable(vn->host) || (pos && __time() - pos >= 0);
     if (vn->type != VN_PIPE) return 1;
@@ -1702,6 +1711,7 @@ int vfs_pollev(struct file *f) {
     vn = f->vn;
     if (vn->type == VN_SOCK) return net_pollev(vn->host);
     if (vn->type == VN_CONSOLE) return (con_poll() ? POLL_IN : 0) | POLL_OUT;
+    if (vn->type == VN_PTM || vn->type == VN_PTS) return tty_pollev(f);
     if (vn->type != VN_PIPE) return POLL_IN | POLL_OUT;
     if ((f->flags & 3) != C4IX_O_RDONLY) return POLL_OUT;
     r = vn->size > vn->rpos ? POLL_IN : 0;
@@ -1718,6 +1728,7 @@ int vfs_read(struct file *f, char *buf, int len) {
     if (vn->type == VN_CONSOLE) { sched_unlock(); return con_read(buf, len); }
     if (vn->type == VN_HOSTFILE) { sched_unlock(); return read(vn->host, buf, len); }
     if (vn->type == VN_SOCK) { sched_unlock(); return net_read(vn->host, buf, len); }
+    if (vn->type == VN_PTM || vn->type == VN_PTS) { n = tty_take(vn, buf, len); sched_unlock(); return n; }
 
     if (vn->type == VN_PIPE) {
         n = vn->size - vn->rpos;
@@ -1842,6 +1853,7 @@ int vfs_write(struct file *f, char *buf, int len) {
     }
     if (vn->type == VN_HOSTFILE) { sched_unlock(); return -1; }  // no write()
     if (vn->type == VN_SOCK) { sched_unlock(); return net_write(vn->host, buf, len); }   // TCP's (sys_write waits for room)
+    if (vn->type == VN_PTM || vn->type == VN_PTS) { i = tty_write(vn, buf, len); sched_unlock(); return i; }
     if (vn->type == VN_DIR || vn->type == VN_PROC) { sched_unlock(); return -1; }
     if (vn->type == VN_NULL || vn->type == VN_RANDOM) { sched_unlock(); return len; }
 

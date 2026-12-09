@@ -494,6 +494,22 @@ if echo "$out" | grep -qE '^[A-Z][a-z][a-z] [A-Z][a-z][a-z] [ 0-9][0-9] [0-9][0-
     ok "date: the host's date"
 else bad "date: the host's date"; echo "$out" | grep -i -E 'date|UTC' | head -3; fi
 
+# Pseudo-terminals (docs/c4ix-ssh.md, S1): a pair, the kernel's line
+# discipline (cooked lines and their echo, raw with VMIN and VTIME, the
+# console's ESC _ T modes), Ctrl-C and Ctrl-\ to the foreground group
+# only, the size and SIGWINCH, and the hang-up; ptytest.txt, line by line,
+# with the MMU and without (its children are vfork and execve's). After the
+# root archive's unpack (task 4), which without the MMU needs most of the
+# heap while it runs
+for mmu in "$LIBJS:with the MMU" "node libjs/cli.js:without the MMU"; do
+  out=$(printf 'wait 4\nptytest\nexit\n' | \
+        timeout 600 ${mmu%%:*} -m 64 -c 4000000000 -d $IMAGES/disk $IMAGES/c4ix32.c4r 2>/dev/null)
+  if echo "$out" | sed -n '/^pair: master/,/ptytest: done/p' | cmp -s - src/c4ix/libc/tests/ptytest.txt; then
+      ok "ptytest ${mmu#*:}: ptys, their line discipline, Ctrl-C to the foreground job, SIGWINCH, the hang-up"
+  else bad "ptytest ${mmu#*:}: ptys, their line discipline, Ctrl-C to the foreground job, SIGWINCH, the hang-up"
+       echo "$out" | sed -n '/^pair: master/,/ptytest: done/p' | diff - src/c4ix/libc/tests/ptytest.txt | head -12; fi
+done
+
 # Busybox's network applets (docs/busybox-port.md), over loopback: what
 # src/tests/bbport/bbnet.sh checks, with the MMU and without -- httpd
 # re-execs itself for each connection from a vfork child, which runs in

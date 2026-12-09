@@ -133,6 +133,7 @@ void perror(char *s);
 // ---- fcntl / unistd: C4IX's own flag values ----
 enum { O_RDONLY = 0, O_WRONLY = 1, O_RDWR = 2, O_ACCMODE = 3,
        O_CREAT = 256, O_TRUNC = 512, O_NONBLOCK = 2048, O_APPEND = 4096, O_EXCL = 8192,
+       O_NOCTTY = 16384,        // a terminal opened is not made the caller's own (a pty's)
        O_DIRECTORY = 65536 };   // libc's alone (open: a directory, or ENOTDIR)
 enum { STDIN_FILENO = 0, STDOUT_FILENO = 1, STDERR_FILENO = 2 };
 // fcntl's (net.c, over SYS_FCNTL): Linux's numbers. F_GETFL and F_SETFL
@@ -178,8 +179,8 @@ void _exit(int code);
 int  link(char *path, char *newpath);
 int  truncate(char *path, int len);
 int  ftruncate(int fd, int len);
-// posix.c's: C4IX has no users, sessions or process groups -- everyone
-// is root, and every task its own group and session
+// posix.c's: C4IX has no users -- everyone is root. Sessions and process
+// groups are the kernel's (setsid, setpgid, tcsetpgrp), for its ptys
 int  getppid();
 int  getuid();
 int  geteuid();
@@ -196,6 +197,14 @@ int  getsid(int pid);
 int  setpgid(int pid, int pg);
 int  getpgrp();
 int  getpgid(int pid);
+int  tcgetpgrp(int fd);
+int  tcsetpgrp(int fd, int pg);
+// pseudo-terminals (posix.c; openpty, forkpty and login_tty are pty.h's)
+int  posix_openpt(int flags);
+int  grantpt(int fd);
+int  unlockpt(int fd);
+char *ptsname(int fd);
+int  ptsname_r(int fd, char *buf, int n);
 int  chroot(char *path);    // EPERM
 int  fchdir(int fd);        // ENOSYS
 int  symlink(char *target, char *path);    // EPERM: there are no links

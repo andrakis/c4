@@ -223,8 +223,29 @@ enum {
     // CLOCK_REALTIME, 1 CLOCK_MONOTONIC, into args[1] a word of seconds and
     // one of nanoseconds; -1 with no date (no world window)
     SYS_CLOCK = 279,
-    SYS_TOP = 280          // one past the last: sched_trap's range check
+    // terminals and sessions (console.c, "terminals"; docs/c4ix-ssh.md):
+    // args[0] a TTY_* operation, args[1] an fd (a pid for the session
+    // ones), args[2] its argument. (280 is left for terminal-resize's
+    // SYS_WINSZ.)
+    SYS_TTY = 281,
+    SYS_TOP = 282          // one past the last: sched_trap's range check
 };
+// SYS_TTY's operations. On an fd: whether it is a pty's slave (1) or
+// master (2), 0 neither; its termios, TW_WORDS words at args[2] (TW_*), read
+// or set; its size, rows << 16 | columns, read or set (SIGWINCH to its
+// foreground group when it changes); the master's N (/dev/pts/N); the slave
+// locked (args[2] 1) or not (unlockpt); TIOCSCTTY and TIOCNOTTY; its
+// foreground group, read or set (tcsetpgrp); its session; its input
+// (TCIFLUSH 0), output (1) or both (2) dropped. Sessions: setsid; setpgid
+// (args[1] the task, 0 the caller; args[2] the group, 0 its own id); a
+// task's group and session (args[1], 0 the caller)
+enum { TTY_ISTTY = 0, TTY_GETATTR = 1, TTY_SETATTR = 2, TTY_GETWINSZ = 3, TTY_SETWINSZ = 4,
+       TTY_PTN = 5, TTY_LOCK = 6, TTY_SCTTY = 7, TTY_NOTTY = 8, TTY_GETPGRP = 9, TTY_SETPGRP = 10,
+       TTY_GETSID = 11, TTY_FLUSH = 12, TTY_SETSID = 13, TTY_SETPGID = 14, TTY_PGID = 15, TTY_SID = 16 };
+// termios as SYS_TTY passes it, a word each: libc's struct termios, its
+// c_cc[32] last
+enum { TW_IFLAG = 0, TW_OFLAG = 1, TW_CFLAG = 2, TW_LFLAG = 3, TW_ISPEED = 4, TW_OSPEED = 5,
+       TW_CC = 6, TW_WORDS = 38 };
 enum { GETRANDOM_MAX = 4096 };
 int k_wall(int *ms);               // the date: seconds since 1970 UTC, 0 with none (sys.c)
 int rng_read(char *buf, int len);  // LEN random bytes (sys.c): /dev/urandom, SYS_GETRANDOM
@@ -273,6 +294,10 @@ enum { TASKINFO_WORDS = 24, TI_CPU = 20, TI_NCPU = 21 };
 enum { FD_STDIN = 0, FD_STDOUT = 1, FD_STDERR = 2, FD_MAX = 64 };
 
 int  sys_dispatch(int num, int *args);   // args[0]=first, args[1]=second...
+// The running task parked on VN (a read's wait), POS for the vnode's
+// readable test; 1 in a trap, which runs the syscall again when it wakes
+int  sys_block(struct vnode *vn, int pos);
+int  sys_nap(int ms);                    // ... asleep MS ms, and the syscall again
 int  sys_write(int fd, char *buf, int len);
 int  sys_read(int fd, char *buf, int len);
 int  sys_open(char *path, int flags);
@@ -316,7 +341,11 @@ enum {
     VN_DIR = 5, VN_LINK = 6, VN_PROC = 7,
     VN_SOCK = 8,               // a socket (net.c): host is its slot there
     VN_NULL = 9,               // /dev/null: reads end at once, writes go nowhere
-    VN_RANDOM = 10             // /dev/urandom, /dev/random: the kernel's random bytes (sys.c rng_read); writes go nowhere
+    VN_RANDOM = 10,            // /dev/urandom, /dev/random: the kernel's random bytes (sys.c rng_read); writes go nowhere
+    // pseudo-terminals (console.c, "terminals"): /dev/ptmx, which makes a
+    // pair when opened; a pair's master, which has no name; and its slave,
+    // /dev/pts/N. host is the pair's N.
+    VN_PTMX = 11, VN_PTM = 12, VN_PTS = 13
 };
 // 64: the root archive carries the repo's own tree, whose longest file
 // name is 26 characters (24 truncated them). Userland buffers that
@@ -334,7 +363,9 @@ enum {
     C4IX_O_NONBLOCK = 2048,
     // every write lands at the end; and with O_CREAT, fail if it exists.
     // libc's values (libc.h), so its open() passes them straight through.
-    C4IX_O_APPEND = 4096, C4IX_O_EXCL = 8192
+    C4IX_O_APPEND = 4096, C4IX_O_EXCL = 8192,
+    // a terminal opened is not made the caller's controlling one (libc's too)
+    C4IX_O_NOCTTY = 16384
 };
 
 // File positions and sizes (docs/c4ix-lfs.md): 64 bits where C4IX_LFS is
@@ -629,6 +660,22 @@ void con_logopen();        // /var/log/kernel exists now: the console is logged 
 void con_booted();         // boot is over: tasks' console output is no longer logged
 void con_write_task(char *buf, int len);  // a task's bytes to the console
 void con_task_gone(int id);   // task id has died: the raw keys it asked for go back
+// Pseudo-terminals (console.c, "terminals"; docs/c4ix-ssh.md)
+int  tty_openpt(struct task *t, int flags);              // /dev/ptmx: a pair, the master's fd
+int  tty_openslave(struct task *t, struct vnode *vn, int flags);   // /dev/pts/N
+struct vnode *tty_cttyvn(struct task *t);               // /dev/tty: its controlling terminal, or 0
+void tty_closed(struct vnode *vn);                       // a side's last description gone (vn_release)
+int  tty_write(struct vnode *vn, char *buf, int len);    // vfs_write's: in through the discipline, or out
+int  tty_take(struct vnode *vn, char *buf, int len);     // vfs_read's, once it would not wait
+int  tty_readable(struct vnode *vn, int pos);            // POS a VTIME deadline, 0 none
+int  tty_sysread(struct task *t, int fd, char *buf, int len);   // SYS_READ's: waits as VMIN and VTIME say
+int  tty_room(struct vnode *vn);                         // a write would not wait
+int  tty_pollev(struct file *f);
+int  tty_avail(struct vnode *vn);                        // SYS_AVAIL's
+int  tty_sys(struct task *t, int op, int a, int b);      // SYS_TTY
+int  tty_killpg(int g, int sig);                         // kill(-G, SIG)
+int  tty_sigsession(int sid, int sig);
+void tty_task_gone(struct task *t);                      // it is dying (task_zombify)
 int kputs(char *s);
 int kprintf(char *fmt, ...);
 // The kernel log (console.c): every line the kernel says, stamped with
@@ -888,6 +935,10 @@ struct task {
     int  thread_alone;
     // SYS_FUTEX: the word it waits on (wait_for FX_WAIT)
     int  fx_addr;
+    // Its session and process group (console.c, "terminals"): its parent's
+    // to start with; 0 none, which for the group is its own id
+    int  sid;
+    int  pgid;
 };
 // a task's wait_for while it waits on a futex: no task's id
 enum { FX_WAIT = -1000 };
@@ -1070,7 +1121,7 @@ enum {
 // so this is purely how many the export can describe at once.
 enum { CK_TASK_SLOTS = 128 };
 enum { CK_SIG_MAX = 64 };
-enum { CK_SIGINT = 2, CK_SIGKILL = 9, CK_SIGUSR1 = 10, CK_SIGALRM = 14, CK_SIGTERM = 15 };
+enum { CK_SIGHUP = 1, CK_SIGINT = 2, CK_SIGQUIT = 3, CK_SIGKILL = 9, CK_SIGUSR1 = 10, CK_SIGALRM = 14, CK_SIGTERM = 15 };
 // The machine's TLEV word (libjs's ROM, at TLEV_ADDR): where a signal
 // handler returns under the MMU, which lets user mode run nothing else
 // of the kernel's

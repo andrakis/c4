@@ -1,0 +1,33 @@
+pair: master 1, slave /dev/pts/N 1, locked until unlockpt 1, grantpt and unlockpt 0
+pair: isatty 1 1, ttyname is ptsname 1, tcgetpgrp with no session -1
+erase: read [ac\n] echo [ab\b \bc\r\n]
+kill: read [ok\n] echo [xyz\b \b\b \b\b \bok\r\n]
+word erase: read [one three\n] echo [one two\b \b\b \b\b \bthree\r\n]
+CR as NL: read [hi\n] echo [hi\r\n]
+control echo: read [^A\n] echo [^A\r\n]
+lines: half a line readable 0, then [part\n] and [l2\n]
+eof: at the start 0, mid-line [ab] echo [ab]
+output [one\r\ntwo\r\n]
+raw: ICANON 0 ECHO 0 ISIG 0 OPOST 0, read [q^?^C\r], echoed 0
+raw: VMIN 3, readable after two 0, after three [123], VMIN 0 VTIME 0 reads 0
+raw: VTIME 2 reads 0 after 0.2 s 1, or [z]
+raw: cooked again, ICANON 1 ECHO 1
+escape: r makes it raw 1, c cooked 1, the master sees [xy], n lines unseen 1: [pw\n] echoed 0
+size: set on the master, the slave's 30x100
+closed: the slave's last close, the master reads 0
+tty: L: a session leader 1, the terminal's session 1, its group 1, /dev/tty opens 1
+tty: L: A the foreground 1, B in a group of its own 1
+tty: ready1
+tty: ^CL: A killed by SIGINT 1, B still running 1
+tty: ready2
+tty: ^CL: C killed by SIGINT 1, the leader is spared
+tty: ready3
+tty: ^\L: D killed by SIGQUIT 1
+tty: ready4
+tty: L: SIGWINCH 1, the size 40x120
+tty: L: done
+jobs: the leader 1 exits 0
+tty: ready5
+tty: ready6
+hangup: the session's leader 1 had SIGHUP 1 and end of file 1; its job, no handler, killed by SIGHUP 1
+ptytest: done

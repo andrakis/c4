@@ -83,8 +83,13 @@ static int kind_of(int fd) {
     return fail(__c4ix_sys(KS_FCNTL, fd, 3, 0) < 0 ? EBADF : ENOTSOCK);
 }
 static int nonblocking(int fd) { int f; f = __c4ix_sys(KS_FCNTL, fd, 3, 0); return f >= 0 && (f & KO_NONBLOCK); }
-// read's -1 as errno (unix.c): with O_NONBLOCK, nothing yet
-int __libc_io_errno(int fd) { return nonblocking(fd) ? EAGAIN : EBADF; }
+// read's -1 as errno (unix.c): a handler cut it short (posix.c's
+// sig_tramp); with O_NONBLOCK, nothing yet
+int __libc_eintr();
+int __libc_io_errno(int fd) {
+    if (__libc_eintr()) return EINTR;
+    return nonblocking(fd) ? EAGAIN : EBADF;
+}
 static void set_nonblocking(int fd, int on) {
     int f;
     if ((f = __c4ix_sys(KS_FCNTL, fd, 3, 0)) < 0) return;

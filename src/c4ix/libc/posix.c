@@ -52,11 +52,36 @@ static void sig_run(int sig) {
     if (h > 1) h(sig);
 }
 
-// what the kernel calls: the frame it builds (c4ke.c), of which only SIG matters
+// A read a handler without SA_RESTART cut short (sig_tramp): its errno is
+// EINTR, which read takes from __libc_io_errno (net.c), through this.
+enum { SIG_SYS_READ = 201 };         // c4ix.h's SYS_READ
+static int sig_opcd;                 // OPCD, the opcode a syscall is
+static int sig_eintr;
+int __libc_eintr() { int e; e = sig_eintr; sig_eintr = 0; return e; }
+
+// What the kernel calls: the frame it builds (c4ke.c). TLEV takes the
+// task's registers back from it when this returns, so what is written to
+// A and PC here is where the task goes on.
+//
+// A task waiting in a read is at the read's OPCD, which the kernel
+// rewound to run again when it wakes (sched.c, sys_restart), with the
+// syscall's number at *SP. That is SA_RESTART. Without it, as sigaction
+// gives a handler unless asked (Busybox's bb_ask_noecho: Ctrl-C at
+// passwd's prompt), the read ends instead: past the OPCD, -1 in A, and
+// EINTR for read to find. Only reads: they are what a person waits in.
 static void sig_tramp(int interval, int type, int sig, int mode, int a, int *bp, int *sp, int *pc) {
+    int restart;
     if (sig < 1 || sig >= NSIG) return;
     if (SIG_HAS(sig_blocked, sig)) { sig_pend[(sig - 1) >> 5] = sig_pend[(sig - 1) >> 5] | (1 << ((sig - 1) & 31)); return; }
+    restart = (sig_flags[sig] & SA_RESTART) || sig_handler[sig] <= 1;
     sig_run(sig);
+    if (restart || !pc || !sp) return;
+    if (!sig_opcd) sig_opcd = __opcode("OPCD");
+    if (*pc == sig_opcd && *sp == SIG_SYS_READ) {
+        pc = pc + 1;
+        a = 0 - 1;
+        sig_eintr = 1;
+    }
 }
 
 // the blocked ones that came, now let through
@@ -142,6 +167,36 @@ int sigprocmask(int how, sigset_t *set, sigset_t *old) {
 int pthread_sigmask(int how, sigset_t *set, sigset_t *old) {
     if (sigprocmask(how, set, old) < 0) return errno;
     return 0;
+}
+
+// ---- getpass ----
+//
+// A password typed unseen: PROMPT on stderr, then a line read from fd 0
+// with ECHO off and ICANON kept (the terminal's lines not echoed, termios
+// below), the echo back after it, and a newline for the Enter nobody saw.
+// At most 127 characters are kept, without the newline, in a buffer the
+// next call reuses. 0 at end of input, or when a signal cut the read
+// short (a SIGINT handler without SA_RESTART), with nothing typed.
+char *getpass(char *prompt) {
+    static char pw[128];
+    struct termios old, t;
+    int n, r, tty;
+    char c;
+    tty = tcgetattr(0, &old) == 0;
+    write(2, prompt, strlen(prompt));
+    if (tty) {
+        memcpy((char *)&t, (char *)&old, sizeof(struct termios));
+        t.c_lflag = t.c_lflag & ~(ECHO | ECHOE | ECHOK | ECHONL);
+        tcsetattr(0, TCSAFLUSH, &t);
+    }
+    n = 0;
+    while ((r = read(0, &c, 1)) == 1 && c != 10 && c != 13) {
+        if (n < 127) { pw[n] = c; ++n; }
+    }
+    pw[n] = 0;
+    if (tty) { tcsetattr(0, TCSAFLUSH, &old); write(2, "\n", 1); }
+    if (r <= 0 && !n) return 0;
+    return pw;
 }
 
 // Until a handler has run. The kernel runs it in a sleep, and may then

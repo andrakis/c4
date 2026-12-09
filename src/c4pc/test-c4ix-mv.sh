@@ -12,10 +12,11 @@
 # finds nothing wrong with the disk (".." entries, link counts), and
 # debugfs finds each name where it went with its bytes.
 #
-# The kernel and shell are this tree's (IMAGES, default src/c4bb/images):
-# not the games' images test-c4pc may be given (C4PC_IMAGES).
+# The kernel and shell are this tree's (MV_IMAGES, default src/c4bb/images):
+# not the IMAGES test-c4pc is given, which may be another tree's with its
+# games (C4PC_IMAGES in a worktree's gate).
 set -u
-IMAGES=${IMAGES:-src/c4bb/images}
+IMAGES=${MV_IMAGES:-src/c4bb/images}
 W=.c4pc/mv
 fail=0
 ok () { echo "  ok    $*"; }

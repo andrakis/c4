@@ -246,11 +246,14 @@ int settimeofday(struct timeval *tv, struct timezone *tz) { errno = EPERM; retur
 
 // ---- termios: the console's raw mode ----
 //
-// The console has two modes: lines, edited and echoed, and raw keys. A
-// program asks for one by writing ESC _ T r ESC \ or ESC _ T c ESC \ to
-// it (console.c, and the desktop's Terminal), as top does. ICANON is
-// which; ECHO goes with it. The rest of what tcsetattr is given is kept,
-// so tcgetattr says it back, and does nothing.
+// The console has three modes: lines, edited and echoed (c); lines,
+// edited and not echoed (n: a password); and raw keys, not echoed (r). A
+// program asks for one by writing ESC _ T mode ESC \ to it (console.c,
+// and the desktop's Terminal), as top does. ICANON and ECHO say which:
+// without ICANON, r; with it and without ECHO, n. The terminal keeps its
+// mode, and gives it back to c when the program that asked ends. The rest
+// of what tcsetattr is given is kept, so tcgetattr says it back, and does
+// nothing.
 static struct termios tio;
 static int tio_made;
 
@@ -279,15 +282,21 @@ int tcgetattr(int fd, struct termios *t) {
     return 0;
 }
 
+// c, n or r, for the c_lflag L
+static int tio_mode(tcflag_t l) {
+    if (!(l & ICANON)) return 'r';
+    return (l & ECHO) ? 'c' : 'n';
+}
+
 int tcsetattr(int fd, int how, struct termios *t) {
     char b[6];
     int was;
     if (!isatty(fd)) { errno = ENOTTY; return -1; }
     tio_init();
-    was = tio.c_lflag & ICANON;
+    was = tio_mode(tio.c_lflag);
     memcpy((char *)&tio, (char *)t, sizeof(struct termios));
-    if (was != (tio.c_lflag & ICANON)) {
-        b[0] = 27; b[1] = '_'; b[2] = 'T'; b[3] = (tio.c_lflag & ICANON) ? 'c' : 'r'; b[4] = 27; b[5] = 92;
+    if (was != tio_mode(tio.c_lflag)) {
+        b[0] = 27; b[1] = '_'; b[2] = 'T'; b[3] = tio_mode(tio.c_lflag); b[4] = 27; b[5] = 92;
         write(fd ? fd : 1, b, 6);       // the console reads its modes from what is written to it
     }
     return 0;

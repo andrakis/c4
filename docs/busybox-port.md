@@ -549,7 +549,7 @@ has real signals (`sigaction`, `signal`, `kill`, `raise`, `alarm`,
 `setitimer`, `sigprocmask` and `sigsuspend`, `pause`, `nanosleep`; a
 handler runs as C4KE's are, on the task's stack, and a blocked call goes
 on afterwards, as `SA_RESTART` has it), termios over the console's raw
-mode, `execvp`, `getppid`, `readlink`, `realpath`, `mkstemp`, `strftime`,
+mode (and, since 2026-12-09, its lines not echoed: `passwd`'s password), `execvp`, `getppid`, `readlink`, `realpath`, `mkstemp`, `strftime`,
 `gmtime_r`/`localtime_r`, and honest stubs for identities, `chroot`,
 `symlink`, `mmap` (`MAP_FAILED`) and `setjmp`/`longjmp` (`longjmp`
 aborts). string.c, stdlib.c and stdio.c gained `strchrnul`, `stpcpy`,

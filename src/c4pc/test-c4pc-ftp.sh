@@ -82,21 +82,24 @@ cl=$!
 # 132 MB takes a while, and an expect on its path matched its own echo)
 run () { local -n steps=$1; steps+=("cmd:$2"); }
 inram=(); onext2=()
+# (three 44 MB RAM files leave some 58 MB of 260: a crc32 that reads a
+# file whole, as the images' did before 2026-12-10, stalls the machine.
+# winscp.bin's bytes the client fetched back already: it goes first)
 run inram "free"
-run inram "ps"
+run inram "rm /srv4/winscp.bin"
 run inram "crc32 /srv4/pasv.bin"
 run inram "crc32 /srv4/port.bin"
-run inram "crc32 /srv4/winscp.bin"
-run inram "rm /srv4/port.bin /srv4/winscp.bin"
+run inram "rm /srv4/port.bin"
 run inram "cp /srv4/pasv.bin /srv4/cp.bin"
 run inram "crc32 /srv4/cp.bin"
+run inram "rm /srv4/cp.bin"
 run inram "mkfs hd0"
 run inram "mkdir /vm"
 run inram "mount hd0 /vm"
 run inram "mkdir /vm/srv"
 run inram "cp /srv4/pasv.bin /vm/fromram.bin"
+run inram "rm /srv4/pasv.bin"
 run inram "crc32 /vm/fromram.bin"
-run inram "rm /srv4/pasv.bin /srv4/cp.bin"
 run onext2 "crc32 /vm/srv/pasv.bin /vm/srv/port.bin /vm/srv/winscp.bin"
 run onext2 "cp /vm/srv/pasv.bin /vm/cp.bin"
 run onext2 "busybox cp /vm/srv/port.bin /vm/bbcp.bin"
@@ -171,7 +174,6 @@ done
 same () { grep -qaxF -- "$BIGCRC $2" $L && ok "$1" || bad "$1 ($(grep -a " $2\$" $L | head -1), the host's $BIGCRC)"; }
 same "in RAM: the PASV upload, crc32 in the machine" /srv4/pasv.bin
 same "in RAM: the PORT upload" /srv4/port.bin
-same "in RAM: WinSCP's way (.filepart, renamed)" /srv4/winscp.bin
 same "in RAM: cp to a second 44 MB RAM file" /srv4/cp.bin
 same "cp from RAM onto ext2" /vm/fromram.bin
 same "on ext2: the PASV upload" /vm/srv/pasv.bin

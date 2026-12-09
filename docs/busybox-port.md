@@ -92,7 +92,8 @@ Status (2026-10-22):
 - **Off:** everything that only adds surface:
   - line editing, job control and interactive hush;
   - long options;
-  - users and groups (`FEATURE_LS_USERNAME`);
+  - users and groups (`FEATURE_LS_USERNAME`; on since 2026-12-09, for
+    ftpd's LIST: section 10);
   - timestamps in `ls`;
   - SUID handling;
   - compressed usage text;
@@ -633,6 +634,7 @@ Not needed after all: `memrchr`, `strverscmp`, `strsignal`, and
 | `0005-hush-label-before-case` | hush's goto label `case_SPECIAL_VAR_SYMBOL` just before a case label: the two swapped, which mark the same place. c4lc and c4fc take a case label only as the switch's own statement |
 | `0006-environ-macro` | `libbb.h` declares `environ` only where it is no macro. libc's is one, `(*__c4ix_environ())`: a shared library hands out functions, not data |
 | `0007-hush-nofork-if` | hush's NOFORK branch under `#if`, not `if`: its condition is a constant 0, and c4lc and c4fc fold no constant condition in a function that has labels, so `run_nofork_applet`, not built, was called |
+| `0008-procps-fn-param` | `libbb/procps.c`'s `get_cached` takes a parameter of function type, `char* x2x_utoa(uid_t id)`, which C adjusts to a pointer; c4lc and c4fc take only the pointer declarator, `(*x2x_utoa)(uid_t id)`. The unit came with `FEATURE_LS_USERNAME` (2026-12-09, section 10) |
 
 **As built (2026-12-05):** `tools/bb-build.sh BITS LIBC OUT OBJDIR
 [CONFIG]` is the host build. CONFIG is `nommu` (the default) or `mmu`;
@@ -910,3 +912,17 @@ host file. `SYS_CHROOT` (276), libc's `chroot`. ftpd with a folder takes
 it as the login's `/` (NOMMU ftpd steps out to the system's root to
 re-execute itself for a listing, with the descriptor of `/` it kept, as
 on Linux). bbftp.sh checks that /etc/shadow is out of reach.
+
+**ls's owner and group (2026-12-09).** `FEATURE_LS_USERNAME` is on now
+(it was off in section 1's list): without it `ls -l` prints no owner and
+group columns at all, and ftpd's LIST (`ls -lA`) was not the Unix listing
+FTP clients parse; WinSCP showed every folder empty. With it `ls -l` says
+`root root`, by libc's `getpwuid` and `getgrgid` (root built in when a
+chroot hides /etc/passwd). It brings in libbb's `procps.c` (its
+user-name cache, patched: `0008-procps-fn-param`, section 6) and
+`xrealloc_vector.c`, and libc gained `getpagesize` (4096, the MMU's page),
+which procps.c's process scanner sizes a buffer by: libbb has a fixed
+page size only for the arches it knows. The same day C4IX's `bind` kept
+its address, so PASV's reply names the machine and not 0.0.0.0, and
+`ftpserver` starts tcpsvd and ftpd for the user: docs/c4pc-network.md
+"Copying files: FTP", tested by `make test-c4pc-ftp` with Python's ftplib.

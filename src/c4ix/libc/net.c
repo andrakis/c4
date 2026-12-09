@@ -158,7 +158,7 @@ int bind(int fd, struct sockaddr *sa, socklen_t len) {
     if (kind_of(fd) < 0 || get_in(sa, len, &ip, &port) < 0) return 0 - 1;
     if (ip && ((ip >> 24) & 255) != 127 && ip != own_ip()) return fail(EADDRNOTAVAIL);
     if (__c4ix_sys(KS_SOCKINFO, fd, 0, (int)w) >= 0 && w[1]) return fail(EINVAL);   // bound already
-    if (__c4ix_sys(KS_BIND, fd, port, 0) < 0) return fail(port ? EADDRINUSE : EAGAIN);
+    if (__c4ix_sys(KS_BIND, fd, port, ip) < 0) return fail(port ? EADDRINUSE : EAGAIN);
     return 0;
 }
 

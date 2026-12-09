@@ -3450,7 +3450,7 @@ C4PC.COM: $(C4PC_SRC)/dos/start.S $(C4PC_SRC)/dos/c4pcload.c $(C4PC_SRC)/dos/com
 # C4IX's programs this tree has that a C4PC_IMAGES built from another may
 # not (mount, umount, df, cp: the CD's), built as build-images.sh builds
 # them, and laid on the boot disk over its own, named in its manifest's BIN_ALL
-C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot install cc nice pin hostcp top vm detach eject ping ifconfig nc netstat httpd hload nslookup hostname
+C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot install cc nice pin hostcp top vm detach eject ping ifconfig nc netstat httpd hload nslookup hostname ftpserver
 # vmd is vm under another name (its argv[0]: autostart)
 .c4pc/bin/c4ix-vmd.c4r: .c4pc/bin/c4ix-vm.c4r
 	cp $< $@
@@ -3637,6 +3637,12 @@ PHONY += test-c4pc-outside
 test-c4pc-bridge: c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-bridge.sh
 PHONY += test-c4pc-bridge
+# FTP to a machine from a real client, Python's ftplib (docs/c4pc-network.md
+# "Copying files: FTP"): ftpd by hand and by ftpserver, passive and active,
+# LIST as WinSCP parses it, in QEMU with KVM
+test-c4pc-ftp: c4pc.elf c4pc.iso
+	bash $(C4PC_SRC)/test-c4pc-ftp.sh
+PHONY += test-c4pc-ftp
 
 # an installed disk boots the hypervisor bridged, and install -u keeps it so
 test-c4pc-instbr: c4pc.elf c4pc.iso

@@ -357,6 +357,9 @@ int getuid() { return 0; }
 int geteuid() { return 0; }
 int getgid() { return 0; }
 int getegid() { return 0; }
+// the MMU's page (c4ix.h MMU_PAGE), for what sizes buffers by it (Busybox's
+// libbb, on an arch it knows no fixed page size for)
+int getpagesize() { return 4096; }
 static int only_root(int id) {
     if (id == 0) return 0;
     errno = EPERM;

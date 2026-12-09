@@ -3637,6 +3637,12 @@ PHONY += test-c4pc-outside
 test-c4pc-bridge: c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-bridge.sh
 PHONY += test-c4pc-bridge
+# the PC's card under load (docs/c4pc-network.md, "The card under load"):
+# e1000.c's rings against a card played on Linux (test-e1000.c), then a
+# flood on a QEMU LAN while a machine copies 43 MB three times through it
+test-c4pc-nicload: c4pc.elf c4pc.iso
+	bash $(C4PC_SRC)/test-c4pc-nicload.sh
+PHONY += test-c4pc-nicload
 
 # an installed disk boots the hypervisor bridged, and install -u keeps it so
 test-c4pc-instbr: c4pc.elf c4pc.iso

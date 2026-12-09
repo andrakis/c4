@@ -406,6 +406,39 @@ static char *next_line(char *p) {
     if (*p) ++p;
     return p;
 }
+// the count called NAME on the card line at P ("card e1000 rx R tx T ..."):
+// the word after it, into OUT (24 bytes); "0" when there is none
+static void card_word(char *p, char *name, char *out) {
+    char w[16];
+    int k;
+    out[0] = '0'; out[1] = 0;
+    k = 2;
+    while (word_at(p, k, w, 16)) {
+        if (!ustrcmp(w, name)) { word_at(p, k + 1, out, 24); return; }
+        k = k + 2;
+    }
+}
+// the PC's own card, from C_NETINFO's card line (c4pc's e1000.c, since
+// 2026-12-09): what came and went, what it lost -- frames missed with no
+// buffer for them, polls that found every buffer full, sends dropped with
+// the ring full -- and its resets for a ring that had stopped. Nothing
+// when the PC has no card (or c4pc is older)
+static void card_say() {
+    char *p, a[24], b[24], c[24], d[24], e[24], f[24], g[24], h[24], i[24];
+    if (!ninfo()) return;
+    p = ni_buf;
+    while (*p) {
+        if (!ustrncmp(p, "card ", 5)) {
+            word_at(p, 1, a, 24);
+            card_word(p, "rx", b); card_word(p, "tx", c); card_word(p, "missed", d);
+            card_word(p, "ringfull", e); card_word(p, "txfull", f); card_word(p, "resets", g);
+            card_word(p, "rxstuck", h); card_word(p, "txstuck", i);
+            uprintf("the PC's card (%s): %s frames in, %s out; %s missed, every buffer full %s times, %s sends dropped; %s resets (receiving stopped %s, sending %s)\n",
+                    a, b, c, d, e, f, g, h, i);
+        }
+        p = next_line(p);
+    }
+}
 // ni_buf's line for network NAME ("network I NAME ..."): its start, or 0
 static char *net_line(char *name) {
     char *p, w[20];
@@ -551,6 +584,7 @@ static int nets_list() {
     p = ni_buf; o[0] = 0;
     while (*p) { if (!ustrncmp(p, "port ", 5) && word_at(p, 4, a, 24) && !ustrcmp(a, "none")) o[0] = 1; p = next_line(p); }
     if (o[0]) { col("(none)", 10); col("unplugged", 56); members("none"); uprintf("\n"); }
+    card_say();
     return 0;
 }
 // the vm.cfg of each machine in /vm whose net line names network NAME, said
@@ -1165,6 +1199,7 @@ static int net(int argc, char **argv) {
             }
             ++id;
         }
+        card_say();
         return 0;
     }
     if (argc < 4 || argc > 5) return usage();

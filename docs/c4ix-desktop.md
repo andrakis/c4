@@ -2097,6 +2097,12 @@ The user's words: "A resizable Terminal so that we can support more than
       window is dragged wider and taller, and top draws its screen that
       wide at once and the grid has the rows; `stty size` says the new
       size; a line that wide is one row; dragged back, it is 25x80 again.
+      Then with top running: maximised (96x32 at 800x600), restored,
+      dragged to 64x12 and back, top fills each grid (its header on the
+      first row, its hint two columns short of the last, its list to the
+      row above the last, scrolled when it does not fit) and no text is
+      left outside the grid. Looked at in Chrome on the page too, the same
+      steps: no leftovers at any size.
 
 ### Not done
 

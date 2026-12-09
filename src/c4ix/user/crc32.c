@@ -5,7 +5,8 @@
 // The same CRC gzip uses (IEEE), so a host can check what a build
 // inside the machine made: python3 -c 'import zlib,sys;
 // print("%08x" % zlib.crc32(open(sys.argv[1],"rb").read()))' FILE.
-// Links libarc for arc_crc32 and arc_readfile.
+// Links libarc for arc_crc32. A file is read 64 KB at a time (it was read
+// whole: a 44 MB one beside three others in RAM stalled the machine).
 
 #include "c4ix_user.h"
 #include "archive.h"
@@ -24,10 +25,13 @@ static void hex8(int v) {
     uprintf("%s", out);
 }
 
+enum { CHUNK = 65536 };
+
 int main(int argc, char **argv) {
     char *buf;
-    int i, len, bad, st[4];
+    int i, len, bad, st[4], fd, n, crc;
     if (argc < 2) { ufprintf(STDERR, "usage: crc32 FILE ...\n"); return 2; }
+    if (!(buf = malloc(CHUNK))) { ufprintf(STDERR, "crc32: no memory\n"); return 1; }
     bad = 0;
     i = 1;
     while (i < argc) {
@@ -38,12 +42,15 @@ int main(int argc, char **argv) {
             ufprintf(STDERR, "crc32: no such file: %s\n", argv[i]);
             bad = 1; ++i; continue;
         }
-        buf = arc_readfile(argv[i], &len);
-        if (!buf) { ufprintf(STDERR, "crc32: cannot read %s\n", argv[i]); bad = 1; }
+        if ((fd = uopen(argv[i], O_RD)) < 0) { ufprintf(STDERR, "crc32: cannot read %s\n", argv[i]); bad = 1; ++i; continue; }
+        crc = 0;
+        len = 0;
+        while ((n = uread(fd, buf, CHUNK)) > 0) { crc = arc_crc32(crc, buf, n); len = len + n; }
+        uclose(fd);
+        if (n < 0) { ufprintf(STDERR, "crc32: cannot read %s\n", argv[i]); bad = 1; }
         else {
-            hex8(arc_crc32(0, buf, len));
+            hex8(crc);
             uprintf(" %d %s\n", len, argv[i]);
-            free(buf);
         }
         ++i;
     }

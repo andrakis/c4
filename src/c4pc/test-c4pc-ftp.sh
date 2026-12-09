@@ -78,7 +78,30 @@ EOF
   client 5 2300 big-ram '^ftpserver: serving /srv4 on port 2300,' 1 root secret big $W/big.bin
   client 6 2400 big-ext2 '^ftpserver: serving /vm/srv on port 2400,' 1 root secret big $W/big.bin ) &
 cl=$!
-QSER_T=300 python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep:2" \
+# a command whose end is waited for, its next prompt (qser's cmd: crc32 of
+# 132 MB takes a while, and an expect on its path matched its own echo)
+run () { local -n steps=$1; steps+=("cmd:$2"); }
+inram=(); onext2=()
+run inram "crc32 /srv4/pasv.bin /srv4/port.bin /srv4/winscp.bin"
+run inram "rm /srv4/port.bin /srv4/winscp.bin"
+run inram "cp /srv4/pasv.bin /srv4/cp.bin"
+run inram "crc32 /srv4/cp.bin"
+run inram "mkfs hd0"
+run inram "mkdir /vm"
+run inram "mount hd0 /vm"
+run inram "mkdir /vm/srv"
+run inram "cp /srv4/pasv.bin /vm/fromram.bin"
+run inram "crc32 /vm/fromram.bin"
+run inram "rm /srv4/pasv.bin /srv4/cp.bin"
+run onext2 "crc32 /vm/srv/pasv.bin /vm/srv/port.bin /vm/srv/winscp.bin"
+run onext2 "cp /vm/srv/pasv.bin /vm/cp.bin"
+run onext2 "busybox cp /vm/srv/port.bin /vm/bbcp.bin"
+run onext2 "crc32 /vm/cp.bin /vm/bbcp.bin"
+run onext2 "umount /vm"
+run onext2 "mount hd0 /vm"
+run onext2 "crc32 /vm/srv/winscp.bin /vm/cp.bin /vm/bbcp.bin /vm/fromram.bin"
+run onext2 "umount /vm"
+QSER_T=600 python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep:2" \
   "send:mkdir /srv\\n" "send:mkdir /srv2\\n" "send:mkdir /srv3\\n" "sleep:1" \
   "send:ftpserver -p 2100 /srv3\\n" "expect:stop it with" "sleep:1" \
   "send:ftpserver -p 2100 /srv3\\n" "expect:already serving" "sleep:1" \
@@ -100,20 +123,10 @@ QSER_T=300 python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep
   "send:ftpserver status\\n" "expect:none running" "sleep:1" \
   "send:mkdir /srv4\\n" "send:ftpserver -p 2300 /srv4\\n" "expect:stop it with" \
   "until:900:$W/c5.done" "send:ftpserver stop\\n" "expect:stopped" "sleep:1" \
-  "send:crc32 /srv4/pasv.bin /srv4/port.bin /srv4/winscp.bin\\n" "expect: /srv4/winscp.bin" "sleep:1" \
-  "send:rm /srv4/port.bin /srv4/winscp.bin\\n" "sleep:2" \
-  "send:cp /srv4/pasv.bin /srv4/cp.bin\\n" "sleep:5" "send:crc32 /srv4/cp.bin\\n" "expect: /srv4/cp.bin" "sleep:1" \
-  "send:mkfs hd0\\n" "sleep:3" "send:mkdir /vm\\n" "send:mount hd0 /vm\\n" "sleep:2" "send:mkdir /vm/srv\\n" "sleep:1" \
-  "send:cp /srv4/pasv.bin /vm/fromram.bin\\n" "sleep:5" "send:crc32 /vm/fromram.bin\\n" "expect: /vm/fromram.bin" "sleep:1" \
-  "send:rm /srv4/pasv.bin /srv4/cp.bin\\n" "sleep:2" \
+  "${inram[@]}" \
   "send:ftpserver -p 2400 /vm/srv\\n" "expect:stop it with" \
   "until:900:$W/c6.done" "send:ftpserver stop\\n" "expect:stopped" "sleep:1" \
-  "send:crc32 /vm/srv/pasv.bin /vm/srv/port.bin /vm/srv/winscp.bin\\n" "expect: /vm/srv/winscp.bin" "sleep:1" \
-  "send:cp /vm/srv/pasv.bin /vm/cp.bin\\n" "sleep:5" "send:crc32 /vm/cp.bin\\n" "expect: /vm/cp.bin" "sleep:1" \
-  "send:busybox cp /vm/srv/port.bin /vm/bbcp.bin\\n" "sleep:5" "send:crc32 /vm/bbcp.bin\\n" "expect: /vm/bbcp.bin" "sleep:1" \
-  "send:umount /vm\\n" "sleep:3" "send:mount hd0 /vm\\n" "sleep:3" \
-  "send:crc32 /vm/srv/winscp.bin /vm/cp.bin /vm/bbcp.bin /vm/fromram.bin\\n" "expect: /vm/fromram.bin" "sleep:1" \
-  "send:umount /vm\\n" "sleep:3" \
+  "${onext2[@]}" \
   "send:shutdown\\n" "sleep:10" > $W/qser.out
 st=$?
 kill $q 2> /dev/null; wait $q 2> /dev/null

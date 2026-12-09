@@ -2557,15 +2557,81 @@
 (define g:drop?/l (lambda (l)
 	(if (empty? l) true
 	(if (g:drop? (head l)) (next g:drop?/l (tail l)) false))))
+;; -O: stores to a local nothing reads (c4fc's DS-NOTE and DS-SYM?). Before a
+;; function is generated, how often each name is used in it, and how often as
+;; the left side of an assignment whose value nobody wants (`x = E;`, a for's
+;; first or third part): (NAME USES THOSE). A name used only that way is
+;; never read, so a non-volatile local of that name -- a scalar, not a float
+;; or a long long -- has its stores left out, and its initializer:
+;; what is left of each is E as a value nobody wants. A call by name counts as
+;; a use (a local pointer to a function, called), and so does every name in
+;; the unit, a global's too, so a name shared with one is never dead. sizeof's
+;; operand is not looked at: c4fc's parser has made it a number. Never a
+;; parameter: its slot is in the caller's frame, and C4KE's trap handlers
+;; return a value by storing to theirs (op_time's `a = kernel_last_time;`).
+(define g:dsnames (list))
+(define g:ds-bump (lambda (n lhs) (set! g:dsnames (g:ds-bump/2 g:dsnames n lhs (list)))))
+(define g:ds-bump/2 (lambda (l n lhs acc)
+	(if (empty? l) (g:cons (list n 1 lhs) acc)
+	(if (= (head (head l)) n)
+		(+ (g:cons (list n (+ 1 (g:second (head l))) (+ lhs (g:third (head l)))) acc) (tail l))
+	(next g:ds-bump/2 (tail l) n lhs (g:cons (head l) acc))))))
+(define g:ds-walk (lambda (x)
+	(if (= 'list (typeof x))
+		(if (empty? x) nil
+		(begin
+			(define h (head x))
+			(if (= h 'var) (g:ds-bump (g:second x) 0)
+			(if (= h 'call) (begin (g:ds-bump (g:second x) 0) (g:ds-walk/l (tail (tail x))))
+			(if (= h 'sizeofe) nil
+			(if (= h 'expr) (g:ds-eff (g:second x))
+			(if (= h 'for)
+				(begin
+					(g:ds-eff (g:second x)) (g:ds-walk (g:third x))
+					(g:ds-eff (index x 3)) (g:ds-walk (index x 4)))
+			(g:ds-walk/l x))))))))
+	nil)))
+(define g:ds-walk/l (lambda (l)
+	(if (empty? l) nil
+	(begin (g:ds-walk (head l)) (next g:ds-walk/l (tail l))))))
+(define g:ds-eff (lambda (e)
+	(if (= e nil) nil
+	(if (if (= 'list (typeof e)) (if (= (head e) 'assign) (= (head (g:second e)) 'var) false) false)
+		(begin
+			(g:ds-bump (g:second (g:second e)) 1)
+			(g:ds-walk (g:third e)))
+	(g:ds-walk e)))))
+(define g:ds-dead? (lambda (n)
+	(begin
+		(define e (g:lookup n g:dsnames))
+		(if e (= (g:second e) (g:third e)) true))))
+(define g:dsty? (lambda (t)
+	(if (< t 896) true
+	(if (< t 1024) false
+	(not (= 0 (bit:and (- t 1024) 63)))))))
+;; is N, here, a local whose stores are left out?
+(define g:ds-sym? (lambda (n)
+	(if gen:opt
+		(if (g:ds-dead? n)
+			(begin
+				(define s (g:find n))
+				(if (if (= (g:second s) 'loc) (< (- g:loc (index s 3)) 0) false)
+					(if (= 0 (bit:and (g:symq s) g:VBITS)) (g:dsty? (g:third s)) false)
+					false))
+			false)
+		false)))
 ;; x, whose value nobody wants: under -O, what is left of it once the above
-;; is taken out -- a cast's operand, each of a comma's operands, or nothing
+;; is taken out -- a cast's operand, each of a comma's operands, or nothing;
+;; and of a store to a local nothing reads, its value
 (define g:effect (lambda (x)
 	(if gen:opt (g:effect/o x) (g:effect/0 x))))
 (define g:effect/o (lambda (x)
 	(if (g:drop? x) nil
 	(if (= (head x) 'cast) (g:effect/o (g:third x))
 	(if (= (head x) 'comma) (g:effect/l (tail x))
-	(g:effect/0 x))))))
+	(if (if (= (head x) 'assign) (if (= (head (g:second x)) 'var) (g:ds-sym? (g:second (g:second x))) false) false)
+		(g:effect/o (g:third x))
+	(g:effect/0 x)))))))
 (define g:effect/l (lambda (l)
 	(if (empty? l) nil
 	(begin
@@ -4158,8 +4224,17 @@
 		(if (g:fp? et) (list 'einit (list 'cast ty (g:second init)))
 		init))))))))
 
-;; emit the initializer of local node d whose frame slot is val
+;; emit the initializer of local node d whose frame slot is val; under -O,
+;; for a local nothing reads, only what working it out does (g:ds-sym?)
 (define g:eminit (lambda (d val)
+	(if (if (= (index d 3) nil)
+			(if (= 'list (typeof (index d 4))) (if (= (head (index d 4)) 'einit) (g:ds-sym? (g:third d)) false) false)
+			false)
+		(begin
+			(g:allocapre/e (g:second (index d 4)))
+			(g:effect/o (g:second (index d 4))))
+		(g:eminit/0 d val))))
+(define g:eminit/0 (lambda (d val)
 	(begin
 		(define init (g:fpinit/conv (index d 4) (g:second d) (index d 3)))
 		(define size (index d 3))
@@ -4328,6 +4403,8 @@
 				(g:emit (list 'LEA (list 'nframe fid (+ (- fini g:loc) extra))))
 				(g:emit '(SI)))
 			nil)
+		(set! g:dsnames (list))
+		(if gen:opt (begin (g:ds-walk ls) (g:ds-walk body)) nil)
 		(g:localinits ls)
 		(set! g:ulabs (list))
 		(set! g:uplaced (list))

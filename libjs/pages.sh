@@ -30,6 +30,10 @@
 #               one publish deep, not every image each build changed (the
 #               user's choice, 2026-12-05): pushing it is git push --force.
 #               0: an ordinary commit on the last
+#   PAGES_OR1K_URL  where Linux on OpenRISC 1000's sysroot is on the
+#               page's host (default /c4-or1k-sysroot): andrakis/c4-or1k-sysroot,
+#               a Pages site of its own, published apart -- it changes almost
+#               never (libjs/or1k/mksysroot.py makes it, libjs/or1k/README.md)
 #   PAGES_JOBS  make's -j (default 2)
 #
 # BRANCH (default: the one checked out here) is fetched from this
@@ -166,6 +170,8 @@ Object.assign(SITE, { images: '$durl/src/c4bb/images', ljimages: '$durl/libjs/im
 EOF
 # the network's relay is the page's own default (wss://relay.jaithe.dev/) unless C4_PAGES_RELAY names another
 [ -z "${C4_PAGES_RELAY:-}" ] || echo "Object.assign(SITE, { relay: '$C4_PAGES_RELAY' });" >> "$repo/c4/libjs/web/site.js"
+# Linux on OpenRISC 1000's sysroot, andrakis/c4-or1k-sysroot on this host
+echo "Object.assign(SITE, { or1k: '${PAGES_OR1K_URL:-/c4-or1k-sysroot}/' });" >> "$repo/c4/libjs/web/site.js"
 # GitHub Pages refuses a site over 1 GB
 for t in "$repo/c4" "$disks"; do
     n=$(du -sb --exclude=.git "$t" | cut -f1)

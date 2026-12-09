@@ -1,0 +1,17 @@
+libbb/procps.c's get_cached takes the function that names an id as a
+parameter of function type, char* FAST_FUNC x2x_utoa(uid_t id), which C
+adjusts to a pointer; c4lc and c4fc take a parameter only as a pointer
+declarator, so it is written as one. ls -l's owner and group
+(FEATURE_LS_USERNAME, for ftpd's LIST) need this unit.
+
+--- a/libbb/procps.c	2026-12-09 04:56:06.962474689 +0000
++++ b/libbb/procps.c	2026-12-09 04:56:06.979617708 +0000
+@@ -34,7 +34,7 @@
+ }
+ 
+ static char* get_cached(int user_group, uid_t id,
+-			char* FAST_FUNC x2x_utoa(uid_t id))
++			char* FAST_FUNC (*x2x_utoa)(uid_t id))
+ {
+ 	cache_t *cp;
+ 	int i;

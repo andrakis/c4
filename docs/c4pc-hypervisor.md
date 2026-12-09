@@ -206,7 +206,12 @@ are the plan.
 ## The systems, and installing the hypervisor
 
 `vm create NAME MB DISK_MB [SYSTEM]` makes a machine of one of four
-systems, their kernels and boot archives in /vm/images:
+systems, their kernels and boot archives in /vm/images. A NAME a machine
+has already is refused ("there is a machine NAME already"), and so is
+one another `vm create` is making at the same moment: /vm/NAME is made
+first, by the kernel's mkdir, which fails on one that is there, so of two
+at once only one goes on. `net=NET` puts it on a network (nat, the
+default; lan; none; or one of `vm network`'s), as `vm net` would:
 
 | SYSTEM | what it is | its files | memory |
 |---|---|---|---|
@@ -367,9 +372,13 @@ and disk images (`vm delete NAME`, which asks too, or -y; `vm pause ID`,
 `vm resume ID`). **Create VM** is one form: a name, the system (a
 dropdown: C4IX's desktop or text console, C4KE, C4DOS, C4IX with an ISO
 file as its CD), the memory, the CPUs, a disk image's and a swap image's
-size, start at boot; it runs `vm create NAME MB DISK SYSTEM [cpus=N]
-[swap=MB] [autostart]` in a Terminal, which shows the images being
-written.
+size, the network (nat or lan, each said what it is beside the list, or
+another of Networks'), start at boot -- each field with what it takes
+beside it, and under the buttons how to install C4IX on the machine's
+disk once it is made (install in it, then Options, Boots from: its
+disk). A name a machine has is refused there, edged in red. It runs
+`vm create NAME MB DISK SYSTEM [cpus=N] [swap=MB] net=NET [autostart]`
+in a Terminal, which shows the images being written.
 
 A machine that halts with status 82 (C4IX's reboot, C4DOS's REBOOT,
 c4sh's reboot) starts again; one halted gives its arena and screen back

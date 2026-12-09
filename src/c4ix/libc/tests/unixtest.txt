@@ -7,6 +7,9 @@ excl: existing -1 EEXIST, new 1, again -1 EEXIST
 link: 0 same 1 nlink 2 2, onto a file -1 EEXIST, a directory -1 EPERM
 link: through the other name abcd12L, first name gone -1, kept abcd12L nlink 1
 link: moved to /tmp/ud/y 1 abcd12L nlink 1, last name gone 0 -1
+rename: into a directory 0 eff same file 1, old name gone -1, over a file 0 aitch
+rename: a directory moved 0 inner, its .. the new parent 1, into itself -1 EINVAL, over a full one -1 ENOTEMPTY
+rename: a bare name is here 0 aitch, not there -1, in place 0 aitch, a file over a directory -1 EISDIR
 truncate: 4 then 8: y123 0000, by name 2, read-only -1, a pipe -1
 waitpid: still running 0, then any child 1 exited 1 status 3
 waitpid: no children -1 ECHILD, not a child -1

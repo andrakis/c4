@@ -220,29 +220,23 @@ int isatty(int fd) { return fd >= 0 && fd <= 2; }
 unsigned int sleep(unsigned int s) { umsleep(s * 1000); return 0; }
 int usleep(int us) { umsleep(us / 1000); return 0; }
 
-// rename(from, to): C4IX renames within a directory; a move elsewhere is
-// a copy and an unlink
+// rename(from, to): the kernel moves FROM anywhere on its filesystem,
+// replacing what TO names; to another filesystem it says EXDEV, and mv
+// copies. To the kernel a TO with no '/' is a name in FROM's directory, so
+// one of the working directory's goes as "./TO". (Bare machines and C4DOS,
+// whose urename is a copy and a delete, take TO as a path.)
 int rename(char *from, char *to) {
-    char *base, *fdir, *tdir, *buf;
-    int k, fd, st[4], n;
-    base = strrchr(to, '/');
-    fdir = strrchr(from, '/');
-    k = base ? base - to : 0;
-    if ((fdir ? fdir - from : 0) == k && !strncmp(from, to, k)) {
-        if (ustat(to, st) == 0) uunlink(to);
-        return urename(from, base ? base + 1 : to) < 0 ? fail(ENOENT) : 0;
+    char *t;
+    int r;
+    t = 0;
+    if (strchr(from, '/') && !strchr(to, '/')) {
+        if (!(t = malloc(strlen(to) + 3))) return fail(ENOMEM);
+        t[0] = '.'; t[1] = '/';
+        strcpy(t + 2, to);
     }
-    if (ustat(from, st) < 0 || st[0] != 2) return fail(ENOENT);
-    if ((fd = uopen(from, O_RDONLY)) < 0) return fail(ENOENT);
-    buf = malloc(st[1] + 1);
-    n = uread(fd, buf, st[1]);
-    uclose(fd);
-    if ((fd = uopen(to, O_WRONLY | O_CREAT | O_TRUNC)) < 0) { free(buf); return fail(ENOENT); }
-    if (n > 0) write(fd, buf, n);
-    uclose(fd);
-    free(buf);
-    uunlink(from);
-    return 0;
+    r = urename(from, t ? t : to);
+    if (t) free(t);
+    return r < 0 ? fail(0 - r) : 0;
 }
 
 int access(char *path, int mode) {

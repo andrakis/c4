@@ -157,6 +157,11 @@ extern void (*net_card_fn)(const u8 *f, u32 len);
 extern const u8 *net_card_mac;
 extern void (*net_promisc_fn)(int on);
 extern unsigned long long net_lan_counts[3];
+/* the PC's card looked at from any processor (pc.c: e1000_poll, at most
+ * one at a time), as a machine's card is read or sends; its counts, a
+ * line of C_NETINFO's ("card e1000 rx R ..."; e1000_info) */
+extern int (*net_card_poll_fn)(void);
+extern int (*net_card_info_fn)(char *s, int max);
 void net_lan_in(const u8 *f, u32 len);
 void net_lan_from_router(const u8 *f, u32 len);
 int net_set_mode(int id, int seg, u32 ip, int bits, u32 gw, u32 dns, const char *name);
@@ -205,7 +210,17 @@ int e1000_link(void);
 void e1000_promisc(int on);
 extern u8 e1000_mac[6];
 extern const char *e1000_why;
-extern unsigned long long e1000_counts[5];
+/* frames in, out; bytes in, out; sends dropped (the ring full); frames the
+ * card missed (MPC) and overruns seen (ICR.RXO); polls that found every
+ * buffer full; frames with errors; rings found stopped, receiving and
+ * sending; the card's resets for them (e1000_watch) */
+enum { E1000_RX, E1000_TX, E1000_RXB, E1000_TXB, E1000_TXFULL, E1000_MISSED, E1000_OVERRUN, E1000_RXFULL,
+       E1000_RXBAD, E1000_RXSTUCK, E1000_TXSTUCK, E1000_RESETS, E1000_NCOUNTS };
+extern unsigned long long e1000_counts[E1000_NCOUNTS];
+extern const char *e1000_reason;
+int e1000_watch(i64 now);
+int e1000_info(char *s, int max);
+int e1000_on_card(void);
 /* the platform's devices, looked at while CPU 0 waits in par.c (pc.c: the card) */
 extern void (*par_poll_fn)(void);
 typedef struct blkdev {

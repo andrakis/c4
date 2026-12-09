@@ -468,6 +468,137 @@ static void sh_waitall() {
 // ---- builtins ----
 //
 // Returns 1 if the word was a builtin and has been handled.
+// ---- mv ----
+//
+//   mv SRC DST      SRC renamed DST, or moved there: anywhere on its own
+//                   filesystem (urename), a file DST names replaced
+//   mv SRC DIR      into DIR under its own name, when DIR is a directory
+//                   or is written with a '/' at its end
+//   mv SRC... DIR   each into DIR
+//
+// To another filesystem -- a disk and the RAM, two disks -- the kernel
+// says EXDEV, and SRC is copied instead, a directory with all in it, and
+// removed once the copy is whole.
+enum { MV_XDEV = 18, MV_BUF = 8192 };   // EXDEV (libc.h)
+
+static char *mv_buf;
+
+static int sh_isdir(char *p) {
+    int st[4];
+    return ustat(p, st) == 0 && st[0] == 1;
+}
+
+// P's last component into OUT (NAME_MAX), past any '/' at its end
+static void mv_base(char *p, char *out) {
+    int n, k;
+    n = ustrlen(p);
+    while (n > 1 && p[n - 1] == '/') --n;
+    k = n;
+    while (k > 0 && p[k - 1] != '/') --k;
+    if (n - k >= NAME_MAX) n = k + NAME_MAX - 1;
+    n = n - k;
+    out[n] = 0;
+    while (n > 0) { --n; out[n] = p[k + n]; }
+}
+
+static char *mv_why(int r) {
+    if (r == 0 - 2) return "no such file or directory";
+    if (r == 0 - 22) return "a directory cannot go into itself";
+    if (r == 0 - 39) return "a directory with things in it is in the way";
+    if (r == 0 - 21) return "a directory is in the way";
+    if (r == 0 - 20) return "not a directory";
+    if (r == 0 - 16) return "in use, or a mount point";
+    if (r == 0 - 30) return "the disk is read-only";
+    if (r == 0 - 28) return "no room on the disk";
+    if (r == 0 - 36) return "the name is too long";
+    return "not allowed";
+}
+
+static int mv_copyfile(char *src, char *dst) {
+    int in, out, n, bad;
+    if ((in = uopen(src, O_RD)) < 0) { uprintf("mv: cannot read %s\n", src); return 1; }
+    if ((out = uopen(dst, O_WR + O_CREATE + O_TRUNCATE)) < 0) {
+        uclose(in);
+        uprintf("mv: cannot write %s\n", dst);
+        return 1;
+    }
+    bad = 0;
+    while ((n = uread(in, mv_buf, MV_BUF)) > 0) {
+        if (write(out, mv_buf, n) != n) { uprintf("mv: %s: no room (the disk is full, or memory)\n", dst); bad = 1; break; }
+    }
+    if (n < 0) { uprintf("mv: %s: a read failed\n", src); bad = 1; }
+    uclose(in);
+    // a disk's file is written back at the close: that can find it full
+    if (uclose(out) < 0 && !bad) { uprintf("mv: %s: could not be written to its disk\n", dst); bad = 1; }
+    if (bad) uunlink(dst);
+    return bad;
+}
+static int mv_copy(char *src, char *dst);
+static int mv_copydir(char *src, char *dst) {
+    char name[NAME_MAX], s[PATHW], d[PATHW];
+    int i, bad;
+    if (umkdir(dst) < 0 && !sh_isdir(dst)) { uprintf("mv: cannot make %s\n", dst); return 1; }
+    bad = 0;
+    i = 0;
+    while (ureaddir(src, i, name) >= 0) {
+        if (upathjoin(s, PATHW, src, name) < 0 || upathjoin(d, PATHW, dst, name) < 0) { uprintf("mv: %s/%s: too long\n", src, name); ++bad; }
+        else bad = bad + mv_copy(s, d);
+        ++i;
+    }
+    return bad;
+}
+static int mv_copy(char *src, char *dst) {
+    if (sh_isdir(src)) return mv_copydir(src, dst);
+    return mv_copyfile(src, dst);
+}
+
+// SRC to DST, which is where it goes (not a directory to go into)
+static void mv_one(char *src, char *dst) {
+    char rel[PATHW];
+    char *to;
+    int r;
+    // to urename a name with no '/' is one in SRC's directory: here, the
+    // working directory's
+    to = dst;
+    if (!sh_has(dst, "/")) {
+        if (ustrlen(dst) + 3 > PATHW) { uprintf("mv: %s: too long\n", dst); return; }
+        rel[0] = '.'; rel[1] = '/';
+        ustrcpy(rel + 2, dst);
+        to = rel;
+    }
+    if (!(r = urename(src, to))) return;
+    if (r != 0 - MV_XDEV) { uprintf("mv: cannot move %s to %s: %s\n", src, dst, mv_why(r)); return; }
+    // another filesystem: a copy, then the original goes
+    if (!(mv_buf = (char *)ualloc(MV_BUF))) { uprintf("mv: no memory to copy %s\n", src); return; }
+    if (mv_copy(src, dst)) uprintf("mv: %s is on another disk and could not all be copied: left where it is\n", src);
+    else if (sh_isdir(src)) { if (sh_rmtree(src, 1)) uprintf("mv: copied to %s, but %s could not all be removed\n", dst, src); }
+    else if (uunlink(src) < 0) uprintf("mv: copied to %s, but %s could not be removed\n", dst, src);
+    free(mv_buf);
+    mv_buf = 0;
+}
+
+static void sh_mv(char **argv, int argc) {
+    char d[PATHW], b[NAME_MAX];
+    char *dst;
+    int k, n, todir;
+    if (argc < 3) { uprintf("usage: mv SRC DST, or mv SRC... DIR\n"); return; }
+    dst = argv[argc - 1];
+    n = ustrlen(dst);
+    todir = sh_isdir(dst);
+    if (!todir && n && dst[n - 1] == '/') { uprintf("mv: no directory %s\n", dst); return; }
+    if (argc > 3 && !todir) { uprintf("mv: %s is not a directory\n", dst); return; }
+    k = 1;
+    while (k < argc - 1) {
+        if (!todir) mv_one(argv[k], dst);
+        else {
+            mv_base(argv[k], b);
+            if (upathjoin(d, PATHW, dst, b) < 0) uprintf("mv: %s/%s: too long\n", dst, b);
+            else mv_one(argv[k], d);
+        }
+        ++k;
+    }
+}
+
 static int sh_exiting;
 static int sh_status;
 static int sh_path_owned;   // sh_path is a PATH= line's copy, to free
@@ -504,6 +635,7 @@ static int sh_builtin(char **argv, int argc) {
         uprintf("  kill [-SIG] %%JOB | PID   default signal 15 (TERM)\n");
         uprintf("  wait [PID]                every job, or task PID\n");
         uprintf("  rm [-r] [-f] PATH...      -r: a directory and all in it\n");
+        uprintf("  mv SRC DST | SRC... DIR   a new name, or moved (into DIR)\n");
         uprintf("  PATH=DIR:DIR...           where a command is looked for\n");
         uprintf("wildcards: * and ? in a word's last part, as in rm /build/bin/*\n");
         uprintf("PATH=%s\n", sh_path);
@@ -527,11 +659,7 @@ static int sh_builtin(char **argv, int argc) {
     }
     // the syscalls Files and the IDE use, for the console too
     if (!ustrcmp(argv[0], "rm")) { sh_rm(argv, argc); return 1; }
-    if (!ustrcmp(argv[0], "mv")) {
-        if (argc != 3) uprintf("usage: mv PATH NEWNAME (in the same directory)\n");
-        else if (urename(argv[1], argv[2]) < 0) uprintf("mv: cannot rename %s\n", argv[1]);
-        return 1;
-    }
+    if (!ustrcmp(argv[0], "mv")) { sh_mv(argv, argc); return 1; }
     if (!ustrcmp(argv[0], "pwd")) {
         char cwd[128];
         if (ugetcwd(cwd, 128) > 0) uprintf("%s\n", cwd);

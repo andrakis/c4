@@ -225,6 +225,9 @@ if [ -f $IMAGES/disk/c4ix-mkfs.c4r ] && command -v mke2fs > /dev/null && command
 else
   echo "  skip  a disk of C4IX's own (no c4ix-mkfs.c4r in $IMAGES/disk, or no e2fsprogs)"
 fi
+# Moving files (test-c4ix-mv.sh): mv and SYS_RENAME on a disk and across a
+# mount, with this tree's own kernel and shell
+bash src/c4pc/test-c4ix-mv.sh || fail=1
 # Several CPUs (smp.c, par.c). Taking turns (--cpus N): c4mp's own
 # transcripts, and the session with the MMU on 4 CPUs byte for byte libjs's
 # --cpus 4, in its cycles. On threads (--parallel), and on a PC's own

@@ -3624,6 +3624,11 @@ PHONY += test-c4pc
 test-c4pc-net: c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-net.sh
 PHONY += test-c4pc-net
+# mv and SYS_RENAME (test-c4ix-mv.sh, which test-c4pc runs too): on an ext2
+# disk in C4IX on c4pc-host, and across its mount; e2fsck checks the disk
+test-c4ix-mv: c4pc-host c4bb-images
+	bash $(C4PC_SRC)/test-c4ix-mv.sh
+PHONY += test-c4ix-mv
 # a running guest moved between the PC's processors (`vm place`,
 # docs/c4pc-hypervisor.md): VM 0 and two guests in QEMU with KVM
 test-c4pc-place: c4pc.elf c4pc.iso

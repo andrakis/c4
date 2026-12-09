@@ -134,8 +134,9 @@ would not fit it.
 
 **Kernel**: `SYS_STAT` (224: type and size of a path), `SYS_UNLINK` (225:
 remove a file, or an empty directory) and `SYS_RENAME` (226: give an
-entry a new name in the same directory). libc4ix: `ustat`, `uunlink`,
-`urename`.
+entry a new name in the same directory; since 2026-12-09 rename(2)'s move
+anywhere on one filesystem, a bare new name still the same directory's).
+libc4ix: `ustat`, `uunlink`, `urename`.
 
 **Shared pieces**: a drawing layer every window draws through, clipped to
 its client area; widgets (buttons, list views with columns and

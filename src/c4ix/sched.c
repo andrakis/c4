@@ -1558,12 +1558,10 @@ static struct task *sched_waitee(struct task *t) {
     return c;
 }
 
-static struct task *sched_foreground() {
+// The session's top-level program: whatever a kernel task waits on --
+// other than the kernel itself, which waits on the idle task.
+static struct task *sched_session() {
     struct task *t, *n;
-    int guard;
-
-    // The session's top-level program: whatever a kernel task waits on
-    // -- other than the kernel itself, which waits on the idle task.
     t = 0;
     n = task_head;
     while (n) {
@@ -1572,7 +1570,14 @@ static struct task *sched_foreground() {
         }
         n = n->next;
     }
-    if (!t) return 0;
+    return t;
+}
+
+static struct task *sched_foreground() {
+    struct task *t, *n;
+    int guard;
+
+    if (!(t = sched_session())) return 0;
     // Then inwards, one job at a time. The guard is paranoia about a
     // wait cycle, which should be impossible.
     guard = 0;
@@ -1584,9 +1589,11 @@ static struct task *sched_foreground() {
     return (t->state == TS_ZOMBIE) ? 0 : t;
 }
 
-// A task parked on console input is a shell waiting to be typed at,
+// The session's shell parked on console input is waiting to be typed at,
 // which means the Ctrl-C was typed AT it. Nothing to cancel -- and in
 // particular not a background job, which is not in front of anything.
+// A job the shell runs that waits for a line (passwd asking for a
+// password, cat) is in front, and is the one interrupted.
 static int sched_reading_console(struct task *t) {
     return t && t->state == TS_BLOCKED && t->block_vn
         && t->block_vn->type == VN_CONSOLE;
@@ -1624,7 +1631,7 @@ static void sched_interrupt() {
     struct task *t;
 
     t = sched_foreground();
-    if (sched_reading_console(t)) t = 0;
+    if (sched_reading_console(t) && t == sched_session()) t = 0;
     // No foreground job: fall back to the running task, which covers a
     // program with nothing above it at all.
     if (!t) t = sched_cur;

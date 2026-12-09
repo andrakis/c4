@@ -497,7 +497,12 @@ with nothing shown). On one CPU, a spinner at -3 beside one at 0 gets
       another USER task waits on -- init waits on the shell the same
       way, which is exactly why the waiter must be userland. A '&'
       job has nobody waiting on it and is left alone, and a Ctrl-C
-      typed while any shell sits at a prompt cancels nothing at all.)
+      typed while any shell sits at a prompt cancels nothing at all.
+      Since 2026-12-09 that is the session's own shell at its prompt
+      only: a job waiting for a line (passwd asking for a password,
+      cat) is in front and is interrupted; c4ix-sh, when interactive,
+      takes SIGINT and does nothing with it, so a shell run from the
+      shell keeps going at its own prompt.)
 - [x] X6 C4KE compatibility (2026-08-05): C4KE's binaries -- ps, top,
       spin, bench, benchtop, innerbench -- run UNMODIFIED as C4IX
       tasks, including innerbench's nested-kernel mode. See 6.2 for

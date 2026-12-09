@@ -149,6 +149,7 @@ node libjs/tests/test-lazy-src.mjs || fail=1     # the games' sources: lazy in /
 node libjs/tests/test-lazy-root.mjs || fail=1    # C4IX's root archive read from drive 1, cached, dropped when short
 node libjs/tests/test-c4ix-cpu.mjs || fail=1
 node libjs/tests/test-c4ix-sigh.mjs || fail=1
+node libjs/tests/test-c4ix-noecho.mjs || fail=1   # a password typed at passwd and cryptpw is not shown
 node libjs/tests/test-c4ix-mmu.mjs || fail=1   # the MMU: a wild write is killed, the kernel and others carry on
 node libjs/tests/test-c4ix-guard.mjs || fail=1   # the boot stack's guard: a program run off the end of the heap
 node libjs/tests/test-c4ix-spawn.mjs || fail=1   # the shell says why a program did not start: not there, no memory, will not load

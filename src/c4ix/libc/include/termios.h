@@ -1,7 +1,8 @@
-// termios.h -- the console's two modes (src/c4ix/libc/posix.c), Linux's
-// numbers. ICANON is which: lines, edited and echoed, or raw keys, as
-// ESC _ T r ESC \ asks the console (top does the same). ECHO goes with
-// it. The rest is kept, said back by tcgetattr, and has no effect.
+// termios.h -- the console's three modes (src/c4ix/libc/posix.c), Linux's
+// numbers. ICANON and ECHO say which: lines, edited and echoed; lines,
+// edited and not echoed (ICANON without ECHO: a password); or raw keys,
+// never echoed -- as ESC _ T c, n or r ESC \ asks the console (top does
+// the same). The rest is kept, said back by tcgetattr, and has no effect.
 
 #ifndef __C4IX_TERMIOS_H
 #define __C4IX_TERMIOS_H 1

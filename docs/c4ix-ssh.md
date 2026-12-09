@@ -217,7 +217,8 @@ cycle. The bulk figures are for 16 KB. The plan's estimates are given for compar
 **libc, left:**
 - **`u_int`, `u_char`, `u_short`, `u_long`:** bsdgames' c4bsd.h defines its own, so Dropbear's
   localoptions.h has them.
-- **`tcgetpgrp`:** S1 brings it. scp's progress meter waits for it.
+- **scp's progress meter** (`PROGRESS_METER`) is off. It wanted `tcgetpgrp`, which S1 has since
+  brought, so S6 can turn it on.
 - **`writev`:** `HAVE_WRITEV` is off, so Dropbear writes a packet at a time.
 - **`setresgid`:** not needed with `DROPBEAR_SVR_MULTIUSER 0`.
 

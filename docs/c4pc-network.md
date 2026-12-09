@@ -1018,16 +1018,53 @@ page).
 Busybox's ftpd (docs/busybox-port.md 10) serves a machine's files. Once,
 in a Terminal of the machine, set root's password:
 
-    /usr/busybox/bin/passwd
+    busybox passwd
 
-then start the server, here for /home, uploads allowed (`-w`):
+then start the server:
+
+    ftpserver                  /home on port 21, uploads allowed
+    ftpserver -r /usr/games    another folder, read-only
+    ftpserver status           the ones running
+    ftpserver stop             stop them (-p PORT: that one)
+
+`ftpserver [-p PORT] [-r] [-a] [DIR]` (`src/c4ix/user/ftpserver.c`,
+2026-12-09) runs Busybox's tcpsvd in the background, which starts ftpd for
+each connection, and says where to connect:
+
+```
+c4ix@control:/$ ftpserver
+ftpserver: serving /home on port 21, uploads allowed, logins as root (Busybox ftpd, the MMU build; task 23)
+  connect to ftp://192.168.1.114/ as root -- plain FTP (in WinSCP: FTP, no encryption);
+  passive mode and active mode both work
+  (this machine is bridged onto the PC's LAN: any computer there can connect)
+  stop it with: ftpserver stop   (log: /tmp/ftpserver-21.log)
+```
+
+- **DIR** (default `/home`) is each login's `/` (chroot): nothing above it
+  can be read or written.
+- **-r**: read-only, no uploads, folders, renames or deletes (ftpd without
+  `-w`).
+- **-a**: anonymous logins too (any name and password, as root): only on a
+  network you trust. Without it a login is root's, with its password.
+- **-p PORT**: another port than 21.
+- **Which Busybox:** the MMU's (`/usr/busybox/mmu/bin`, ftpd forks) when
+  the MMU is on, the NOMMU one (`/usr/busybox/bin`) when it is not.
+- **It warns** when root has no password (no login works then), when
+  anonymous logins are on, and when the machine is inside NAT (below).
+- tcpsvd's task id and its line are kept in `/tmp/ftpserver-PORT.pid`,
+  which `stop` and `status` read; tcpsvd and ftpd log to
+  `/tmp/ftpserver-PORT.log` (each connection, each refused login).
+  Logins already open when it stops go on until their client leaves.
+
+By hand, `ftpserver` is this (the NOMMU build's `/usr/busybox/bin/...` on
+a machine without the MMU):
 
     /usr/busybox/mmu/bin/tcpsvd -vE 0 21 /usr/busybox/mmu/bin/ftpd -w /home &
 
-(`/usr/busybox/bin/...`, the NOMMU build, on a machine without the MMU.)
-Any FTP client then logs in as root with that password: Windows
-Explorer's `ftp://ADDRESS/`, FileZilla, WinSCP, `curl -T FILE
+Any FTP client then logs in as root with that password: WinSCP, FileZilla,
+Windows Explorer's `ftp://ADDRESS/`, `curl -T FILE
 ftp://root:PASSWORD@ADDRESS/`, or another machine's `ftpput` and `ftpget`.
+Passive mode (PASV, EPSV) and active mode (PORT) both work.
 
 - **Bridged machines** (`vm net NAME bridge`) are the ones to serve from:
   the clients' passive data connections go to ports ftpd picks, which a
@@ -1037,6 +1074,37 @@ ftp://root:PASSWORD@ADDRESS/`, or another machine's `ftpput` and `ftpget`.
 - `ftpd -a root` takes anonymous logins, as root: only on a network you
   trust.
 - A login hashes the password: SHA-256's about 3 s at VirtualBox's pace.
+- Every file is dated 1 January 1970: C4IX keeps no time for a file
+  (`stat`'s times are 0), though it has the date since TLS0
+  (docs/c4ix-tls.md).
+
+**WinSCP showed no files (2026-12-09).** On a bridged VirtualBox machine
+WinSCP logged in, but in passive mode never got a listing, and in active
+mode showed an empty folder, though `curl --list-only` named the files.
+Two faults, both reproduced with Python's ftplib (test-c4pc-ftp):
+- **Passive mode named 0.0.0.0.** ftpd answers PASV with its listener's
+  address, from `getsockname`; C4IX's kernel never kept the address a
+  socket was bound to, so a listener said 0.0.0.0 (`227 PASV ok
+  (0,0,0,0,...)`), where no client connects. Now `SYS_BIND` takes it
+  (args[2], `net_bind`'s `s_lip`), and `SYS_SOCKINFO` 0 says it until the
+  socket has a peer, as BSD's `getsockname` does.
+- **LIST had no owner or group.** ftpd's LIST is Busybox's `ls -lA`,
+  which without `FEATURE_LS_USERNAME` prints neither column (only `-n`
+  would give the numbers): `drwxr-xr-x 1 0 Jan 1 1970 duke3d`. That is
+  not the Unix listing WinSCP parses, so it showed nothing; NLST, names
+  alone, was right. The option is on now (docs/busybox-port.md 10): `root
+  root` in both columns, from libc's `getpwuid`, root built in where a
+  chroot hides /etc/passwd.
+
+`make test-c4pc-ftp` (`src/c4pc/test-c4pc-ftp.sh`) checks it: c4pc in
+QEMU, VM 0 bridged onto QEMU's user network (`--control-bridge`), and
+`src/c4pc/ftpcheck.py` on the host, ftplib forwarding each data port the
+server names through QEMU's monitor: logins, PASV (its address the
+machine's), EPSV, PORT, LIST in `ls -l`'s form with the new folder and
+file and their sizes, NLST, MKD, STOR, RETR, SIZE, CWD, DELE, RNFR/RNTO,
+for ftpd started by hand (NOMMU and MMU) and by `ftpserver` (and `-r -a`:
+anonymous, uploads refused), and `ftpserver`'s own messages, `status`
+and `stop`.
 
 ## libjs on a relay: jor1k's network (2026-12-07)
 

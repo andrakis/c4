@@ -3665,6 +3665,14 @@ PHONY += test-ssh
 test-sshd: c4pc-host c4pc-host64w .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-sshd.sh
 PHONY += test-sshd
+# SSH into the hypervisor's machines (docs/c4ix-ssh.md, S4): VM 0 and two
+# guests, one inside (NAT, through vm forward) and one bridged (its own
+# lease), in QEMU with KVM under c4pc.elf and c4pc64.elf; vm ssh NAME
+# on|off|key from VM 0, dbclient from VM 0, a fresh boot with nothing on 22
+# (src/c4pc/c4pc-ssh-test.py). Needs ssh, ssh-keygen and python3
+test-c4pc-ssh: c4pc.elf c4pc64.elf c4pc.iso
+	bash $(C4PC_SRC)/test-c4pc-ssh.sh
+PHONY += test-c4pc-ssh
 # mv and SYS_RENAME (test-c4ix-mv.sh, which test-c4pc runs too): on an ext2
 # disk in C4IX on c4pc-host, across its mount and between two disks, with
 # the shell's mv and Busybox's; e2fsck checks the disks

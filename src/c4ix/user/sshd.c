@@ -10,6 +10,15 @@
 //   sshd key       the host key's public half and fingerprint, to check
 //                  against what PuTTY or ssh shows at the first login
 //   sshd           whether it is on, running, and how root logs in
+//   sshd add KEY   root's ed25519 public key (its line, as PuTTYgen or
+//                  ssh-keygen gives it) into /root/.ssh/authorized_keys
+//   sshd client    this machine's own key for dbclient, made if it has
+//                  none (/root/.ssh/id_dropbear), and its public half
+//   sshd on -n     never ask (vm ssh, S4): where sshd on would ask for
+//                  root's password, it says so and stops instead
+//
+// From the control machine, vm ssh NAME on|off|key|add types these at
+// machine NAME's console and prints its answer (vm.c, docs/c4ix-ssh.md S4).
 //
 // Off until turned on, on every machine: no image ships a host key or
 // starts a server, so a PC booting the ISO runs none (plan-ssh.md, the
@@ -43,11 +52,18 @@ static char *RC = "/etc/rc";
 static char *PIDF = "/tmp/dropbear.pid";
 static char *LOG = "/var/log/dropbear";
 static char *AUTH = "/root/.ssh/authorized_keys";
+static char *CKEY = "/root/.ssh/id_dropbear";
+// the base64 of an ed25519 public key blob's start: its type's length and
+// name, "ssh-ed25519", then its 32 bytes' length; 68 characters in all
+static char *ED_B64 = "AAAAC3NzaC1lZDI1NTE5AAAAI";
 
 static int usage() {
-    ufprintf(STDERR, "usage: sshd on [-s]   turn the SSH server on, now and at every boot (-s: keys only)\n");
+    ufprintf(STDERR, "usage: sshd on [-s] [-n]  turn the SSH server on, now and at every boot (-s: keys only;\n");
+    ufprintf(STDERR, "                          -n: never ask for root's password, stop instead)\n");
     ufprintf(STDERR, "       sshd off       turn it off (the host key is kept)\n");
     ufprintf(STDERR, "       sshd key       the host key's fingerprint\n");
+    ufprintf(STDERR, "       sshd add ssh-ed25519 KEY [COMMENT]  root's public key, to log in with\n");
+    ufprintf(STDERR, "       sshd client    this machine's key for dbclient (made if none) and its public half\n");
     ufprintf(STDERR, "       sshd           whether it is on\n");
     return 2;
 }
@@ -282,18 +298,22 @@ static int show_key() {
     return run("/bin/dropbearkey", 4, av);
 }
 
-static int on(int keysonly) {
-    char buf[32], line[64], *av[6];
+// a key made from guessable numbers is no key: 1 where the kernel's
+// source is a cryptographic one (sys.c, /proc/random), else 0, said why
+static int strong(char *what) {
+    char buf[32];
+    if (uslurp("/proc/random", buf, 32) > 0 && ustarts(buf, "strong")) return 1;
+    ufprintf(STDERR, "%s: this machine's random numbers are %s, not a cryptographic source's (a PC without\n", me,
+        ustarts(buf, "weak") ? "weak" : "missing");
+    ufprintf(STDERR, "  RDSEED or RDRAND): a key made from them could be guessed, so %s\n", what);
+    return 0;
+}
+
+static int on(int keysonly, int never_ask) {
+    char line[64], *av[6];
     int st[4], pid, pw, keys, other, rc;
 
-    // a key made from guessable numbers is no key: refuse where the
-    // kernel's source is not a cryptographic one (sys.c, /proc/random)
-    if (uslurp("/proc/random", buf, 32) <= 0 || !ustarts(buf, "strong")) {
-        ufprintf(STDERR, "%s: this machine's random numbers are %s, not a cryptographic source's (a PC without\n", me,
-            ustarts(buf, "weak") ? "weak" : "missing");
-        ufprintf(STDERR, "  RDSEED or RDRAND): a host key made from them could be guessed, so the server stays off\n");
-        return 1;
-    }
+    if (!strong("the server stays off")) return 1;
     // each connection is a fork
     if (!(__c4_info() & C4I_MMU)) {
         ufprintf(STDERR, "%s: the server needs C4IX's MMU (it forks for each connection), and this machine runs without it\n", me);
@@ -308,10 +328,16 @@ static int on(int keysonly) {
     if (other) uprintf("%s: NOTE: %s has %d key%s this server does not take: ed25519 only\n", me, AUTH, other, other == 1 ? "" : "s");
     if (keysonly && !keys) {
         ufprintf(STDERR, "%s: keys only (-s), and root has no ed25519 key in %s: no one could log in.\n", me, AUTH);
-        ufprintf(STDERR, "  Put your public key there first (PuTTYgen: an EdDSA, Ed25519 key), then sshd on -s\n");
+        ufprintf(STDERR, "  Put your public key there first (sshd add, its line: PuTTYgen's EdDSA, Ed25519 key), then sshd on -s\n");
         return 1;
     }
     pw = root_password();
+    if (!keysonly && !keys && pw != 0 && never_ask) {
+        // vm ssh's: no one is at this console to answer
+        ufprintf(STDERR, "%s: root has no password and no key, so no one could log in, and -n asks for none:\n", me);
+        ufprintf(STDERR, "  give root a password here (passwd, or sshd on without -n), or a key (sshd add), first\n");
+        return 1;
+    }
     if (!keysonly && !keys && pw != 0) {
         uprintf("%s: root has no password and no key, so no one could log in: give root a password\n", me);
         uprintf("  (or put a public key in %s and sshd on again)\n", AUTH);
@@ -373,14 +399,105 @@ static int status() {
     return 0;
 }
 
+// a base64 character
+static int b64(int c) {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '/' || c == '=';
+}
+
+// sshd add ssh-ed25519 KEY [COMMENT...]: the line, its words joined by a
+// space each as the shell split them, onto root's keys, unless the same
+// key is there already. C4IX's sh has no quotes, so a line typed or pasted
+// after "sshd add " arrives as its words.
+static int add(int argc, char **argv) {
+    char line[512], *buf, *p, *blob;
+    int k, fd, n, len, other;
+    line[0] = 0;
+    k = 2;
+    while (k < argc) {
+        if (ustrlen(line) + ustrlen(argv[k]) + 2 >= 512) { ufprintf(STDERR, "%s: add: that line is too long for a key\n", me); return 1; }
+        if (k > 2) ustrcat(line, " ");
+        ustrcat(line, argv[k]);
+        ++k;
+    }
+    // ssh-ed25519, then the key's 68 characters of base64, which begin as
+    // every ed25519 key's do
+    blob = line + 12;
+    n = 0;
+    while (b64(blob[n])) ++n;
+    if (!ustarts(line, "ssh-ed25519 ") || n != 68 || !ustarts(blob, ED_B64) || (blob[n] && blob[n] != ' ')) {
+        ufprintf(STDERR, "%s: add: not an ed25519 public key: give its line, ssh-ed25519 AAAAC3NzaC1lZDI1NTE5... (PuTTYgen:\n", me);
+        ufprintf(STDERR, "  EdDSA, Ed25519, the box \"Public key for pasting into OpenSSH authorized_keys file\")\n");
+        return 1;
+    }
+    umkdir("/root");
+    umkdir("/root/.ssh");
+    buf = (char *)malloc(BIG);
+    len = uslurp(AUTH, buf, BIG);
+    if (len < 0) len = 0;
+    // the same 68 characters anywhere there: the same key
+    p = buf;
+    while (*p) {
+        if (!ustrncmp(p, blob, 68) && !b64(p[68])) {
+            uprintf("%s: root has that key already (%s)\n", me, AUTH);
+            free(buf);
+            return 0;
+        }
+        ++p;
+    }
+    if ((fd = uopen(AUTH, O_WR | O_CREATE)) < 0) { ufprintf(STDERR, "%s: cannot write %s\n", me, AUTH); free(buf); return 1; }
+    ulseek(fd, 0, 2);
+    if (len > 0 && buf[len - 1] != '\n') write(fd, "\n", 1);
+    write(fd, line, ustrlen(line));
+    write(fd, "\n", 1);
+    uclose(fd);
+    free(buf);
+    n = root_keys(&other);
+    uprintf("%s: root's key added to %s (%d ed25519 key%s there)\n", me, AUTH, n, n == 1 ? "" : "s");
+    keep();
+    return 0;
+}
+
+// sshd client: this machine's own key for dbclient, which looks for it
+// at ~/.ssh/id_dropbear; made here, from this machine's random numbers,
+// if it has none. Its public line is printed, and kept beside it (.pub),
+// where vm ssh on the control machine reads it to give to a guest.
+static int client() {
+    char *av[6];
+    int rc;
+    umkdir("/root");
+    umkdir("/root/.ssh");
+    if (exists(CKEY)) {
+        uprintf("%s: this machine's key for dbclient, made before (%s):\n", me, CKEY);
+        av[0] = "dropbearkey"; av[1] = "-y"; av[2] = "-f"; av[3] = CKEY; av[4] = 0;
+        return run("/bin/dropbearkey", 4, av);
+    }
+    if (!strong("none is made")) return 1;
+    av[0] = "dropbearkey"; av[1] = "-t"; av[2] = "ed25519"; av[3] = "-f"; av[4] = CKEY; av[5] = 0;
+    rc = run("/bin/dropbearkey", 5, av);
+    if (rc != 0 || !exists(CKEY)) { ufprintf(STDERR, "%s: dropbearkey could not make the key (%d)\n", me, rc); return 1; }
+    uprintf("%s: dbclient logs in with it where that public line is in root's keys (sshd add there;\n", me);
+    uprintf("  from the control machine, vm ssh NAME add or vm ssh NAME on gives it to NAME)\n");
+    keep();
+    return 0;
+}
+
 int main(int argc, char **argv) {
+    int k, s, n;
     if (argc == 1 || (argc == 2 && !ustrcmp(argv[1], "status"))) return status();
     if (!ustrcmp(argv[1], "on")) {
-        if (argc == 2) return on(0);
-        if (argc == 3 && !ustrcmp(argv[2], "-s")) return on(1);
-        return usage();
+        s = 0; n = 0;
+        k = 2;
+        while (k < argc) {
+            if (!ustrcmp(argv[k], "-s")) s = 1;
+            else if (!ustrcmp(argv[k], "-n")) n = 1;
+            else return usage();
+            ++k;
+        }
+        return on(s, n);
     }
+    if (!ustrcmp(argv[1], "add")) return argc > 3 ? add(argc, argv) : usage();
     if (argc != 2) return usage();
+    if (!ustrcmp(argv[1], "client")) return client();
     if (!ustrcmp(argv[1], "off")) return off();
     if (!ustrcmp(argv[1], "key")) {
         if (!exists(KEY)) { ufprintf(STDERR, "%s: no host key yet: sshd on makes one\n", me); return 1; }

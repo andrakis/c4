@@ -65,7 +65,7 @@
 
 enum { R_A0 = 0x564, R_A1 = 0x568, R_A2 = 0x56c, R_A3 = 0x570, R_CMD = 0x574, R_RES = 0x578, R_COUNT = 0x57c };
 enum { C_START = 5, C_STOP = 6, C_ATTACH = 7, C_STATE = 9, C_INFO = 10, C_DELETE = 11, C_ATTACHED = 13, C_THUMB = 16, C_LOG = 17,
-       C_PAUSE = 18, C_RESUME = 19, C_HOST = 21, C_NETINFO = 28, C_INPUT = 31, C_VIEW = 32, C_VIEWREQ = 33 };
+       C_PAUSE = 18, C_RESUME = 19, C_HOST = 21, C_NETINFO = 28, C_INPUT = 33, C_VIEW = 34, C_VIEWREQ = 35 };
 enum { S_FREE = 0, S_MADE = 1, S_RUN = 2, S_HALT = 3, S_PAUSE = 4, S_NONE = 9 };
 // the toolbar: Create VM, then seven buttons 74 wide, 78 apart, to the right
 enum { N_TB = 7, TB = 78, TBW = 74 };

@@ -2,7 +2,7 @@
 # test-ssh.sh -- password logins to C4IX over SSH (docs/c4ix-ssh.md, S2),
 # make test-ssh.
 #
-# Dropbear (tools/db-build.sh, as test-dropbear builds it) runs as
+# Dropbear (the images' /bin/dropbear, since S3) runs as
 # `dropbear -F -E -p 22` in C4IX on c4pc-host (32-bit) and c4pc-host64w
 # (64-bit), at 200 MHz with the MMU. The machine's card is on a UDP cable
 # (--net), whose far end is a QEMU with no machine: a hub joining the cable
@@ -12,7 +12,7 @@
 #
 # For the test only, laid over the tree's disk (no key ships in an image,
 # and none is made here: a machine makes its own when sshd is turned on,
-# S3):
+# which test-sshd checks):
 #   - an ed25519 host key, made by ssh-keygen and turned into Dropbear's
 #     format by ssh-hostkey.py, at /etc/dropbear/dropbear_ed25519_host_key;
 #     ssh checks the server has it (StrictHostKeyChecking, known_hosts);
@@ -33,7 +33,6 @@
 set -u
 IMAGES=${IMAGES:-src/c4bb/images}
 W=.c4pc/ssh
-D=.c4pc/dropbear        # test-dropbear's builds, shared
 HERE=$(dirname "$0")
 fail=0
 ok () { echo "  ok    $*"; }
@@ -41,11 +40,7 @@ bad () { echo "  FAIL  $*"; fail=1; }
 for t in ssh ssh-keygen openssl python3 qemu-system-x86_64; do
   command -v $t > /dev/null || { echo "test-ssh: no $t (QEMU: . ~/opt/pctools/env.sh)"; exit 1; }
 done
-rm -rf $W; mkdir -p $W $D
-
-echo "  ---   the builds"
-tools/db-build.sh 32 $IMAGES/build/lib/libc.c4s $D/out32 $D/obj32 > $W/build32.log 2>&1 && ok "32 bits" || { bad "the 32-bit build"; tail -5 $W/build32.log; }
-tools/db-build.sh 64 .c4pc/d64/lib/libc.c4s $D/out64 $D/obj64 > $W/build64.log 2>&1 && ok "64 bits" || { bad "the 64-bit build"; tail -5 $W/build64.log; }
+rm -rf $W; mkdir -p $W
 
 echo "  ---   the host key and root's password, for this test"
 ssh-keygen -q -t ed25519 -N '' -C c4ix-test-ssh -f $W/hostkey || bad "ssh-keygen"
@@ -61,16 +56,16 @@ printf '%s\n' "\$C4_PW"
 EOF
 chmod +x $W/askpass.sh
 
-# a drive: the tree's disk, linked (the guest only reads it), with
-# dropbearmulti, the key, the shadows and a manifest that puts them in
-# /etc laid over it as copies; and the sizes C4IX's VFS believes of them
+# a drive: the tree's disk, linked (the guest only reads it), with the
+# key, the shadows and a manifest that puts them in /etc laid over it as
+# copies; and the sizes C4IX's VFS believes of them
 # (c4ix.sizes, disksizes.py): with the old line, the new /etc/shadow
 # would read as long as the locked one
 mkdrive () {
   local d=$2 a=$2.add
   rm -rf $d $a && mkdir -p $d $a
   cp -as "$(realpath $1)/." $d/
-  cp $3/c4ix-dropbearmulti.c4r $W/c4ix-sshkey $W/c4ix-shadow $W/c4ix-shadow-locked $a/
+  cp $W/c4ix-sshkey $W/c4ix-shadow $W/c4ix-shadow-locked $a/
   for f in $a/*; do rm -f $d/$(basename $f); cp $f $d/; done
   rm -f $d/c4ix.sizes
   python3 $HERE/pc/disksizes.py "$(realpath $1)/c4ix.sizes" $a > $d/c4ix.sizes
@@ -78,16 +73,17 @@ mkdrive () {
   sed 's/^\(\t*\)shadow: c4ix-shadow$/&\n\1shadow-locked: c4ix-shadow-locked\n\1dropbear\/:\n\1\tdropbear_ed25519_host_key: c4ix-sshkey/' \
     "$(realpath $1)/c4ix.vfs.txt" > $d/c4ix.vfs.txt
   grep -q 'dropbear_ed25519_host_key' $d/c4ix.vfs.txt || bad "$d's manifest has no host key"
+  grep -q 'dropbear: ilink(/bin/dropbearmulti)' $d/c4ix.vfs.txt || bad "$1 has no /bin/dropbear (an image from before S3?)"
 }
 
-# one machine: BITS RUN KERNEL DISK LIBC-OUT UDP TCP
+# one machine: BITS RUN KERNEL DISK UDP TCP
 machine () {
-  local bits=$1 run=$2 k=$3 base=$4 out=$5 udp=$6 tcp=$7
+  local bits=$1 run=$2 k=$3 base=$4 udp=$5 tcp=$6
   local m=$W/m$bits qemu guest st n
   mkdir -p $m
   echo "  ---   C4IX on $run ($bits-bit), ssh to 127.0.0.1:$tcp"
-  mkdrive $base $m/disk $out
-  printf 'c4ix-dropbearmulti.c4r dropbear -F -E -p 22\necho sshd-ended\nexit\n' > $m/in.txt
+  mkdrive $base $m/disk
+  printf 'dropbear -F -E -p 22\necho sshd-ended\nexit\n' > $m/in.txt
   echo "[127.0.0.1]:$tcp $(cut -d' ' -f1,2 $W/hostkey.pub)" > $m/known_hosts
   qemu-system-x86_64 -M none -nodefaults -display none \
     -netdev user,id=u,net=10.4.0.0/24,host=10.4.0.254,dhcpstart=10.4.0.100,restrict=on,hostfwd=tcp:127.0.0.1:$tcp-10.4.0.2:22 \
@@ -190,8 +186,8 @@ nommu () {
   local m=$W/nommu
   mkdir -p $m
   echo "  ---   C4IX on ./c4pc-host (32-bit) without the MMU"
-  mkdrive $IMAGES/disk $m/disk $D/out32
-  printf 'c4ix-dropbearmulti.c4r dropbear -F -E -p 22\necho sshd-ended\nexit\n' > $m/in.txt
+  mkdrive $IMAGES/disk $m/disk
+  printf 'dropbear -F -E -p 22\necho sshd-ended\nexit\n' > $m/in.txt
   timeout -k 30 600 ./c4pc-host -s --no-mmu -hz 200 -m 64 -d $m/disk $IMAGES/c4ix32.c4r < $m/in.txt > $m/console.out 2> $m/console.err
   tr -d '\r' < $m/console.out > $m/console.txt
   grep -qa "the server needs C4IX's MMU" $m/console.txt && grep -qa "^sshd-ended" $m/console.txt &&
@@ -201,8 +197,8 @@ nommu () {
 rm -f $W/login-times.txt
 for b in ${SSH_BITS:-32 64}; do
   case $b in
-  32) machine 32 ./c4pc-host $IMAGES/c4ix32.c4r $IMAGES/disk $D/out32 7431 7430; nommu ;;
-  64) machine 64 ./c4pc-host64w .c4pc/disk64/c4ix.c4r .c4pc/disk64 $D/out64 7441 7440 ;;
+  32) machine 32 ./c4pc-host $IMAGES/c4ix32.c4r $IMAGES/disk 7431 7430; nommu ;;
+  64) machine 64 ./c4pc-host64w .c4pc/disk64/c4ix.c4r .c4pc/disk64 7441 7440 ;;
   esac
 done
 [ -f $W/login-times.txt ] && echo "  login and command (echo hi), seconds: $(tr '\n' ' ' < $W/login-times.txt)"

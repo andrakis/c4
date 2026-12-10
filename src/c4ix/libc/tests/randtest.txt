@@ -11,6 +11,11 @@ getentropy 257: -1 EIO
 again, and they differ: 64 yes
 a write to it: 1
 /dev/random 16: 16
+four files made after: 4
+/dev/urandom is still there: 16
+and /dev/random: 16
+and /dev/null, empty: 0
+and the four files go: 4
 clock_gettime REALTIME: 0
 after 2025-01-01: yes
 nanoseconds in range: yes

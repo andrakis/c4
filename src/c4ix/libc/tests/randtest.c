@@ -59,6 +59,33 @@ int main() {
     fd = open("/dev/random", O_RDONLY);
     printf("/dev/random 16: %d\n", fd >= 0 ? (int)read(fd, a, 16) : -1);
     if (fd >= 0) close(fd);
+    fd = open("/dev/null", O_WRONLY);
+    if (fd >= 0) close(fd);
+    // Closed, they stay in /dev: files made now must not take their places
+    // (they were freed while /dev listed them, and dropbearkey -t's key file
+    // closed /tmp's list on itself; docs/c4ix-ssh.md)
+    c = 0;
+    n = 0;
+    while (n < 4) {
+        sprintf(big, "/tmp/randtest.%d", n);
+        fd = open(big, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd >= 0) { if (write(fd, "x", 1) == 1) ++c; close(fd); }
+        ++n;
+    }
+    printf("four files made after: %d\n", c);
+    fd = open("/dev/urandom", O_RDONLY);
+    printf("/dev/urandom is still there: %d\n", fd >= 0 ? (int)read(fd, a, 16) : -1);
+    if (fd >= 0) close(fd);
+    fd = open("/dev/random", O_RDONLY);
+    printf("and /dev/random: %d\n", fd >= 0 ? (int)read(fd, a, 16) : -1);
+    if (fd >= 0) close(fd);
+    fd = open("/dev/null", O_RDONLY);
+    printf("and /dev/null, empty: %d\n", fd >= 0 ? (int)read(fd, a, 16) : -1);
+    if (fd >= 0) close(fd);
+    c = 0;
+    n = 0;
+    while (n < 4) { sprintf(big, "/tmp/randtest.%d", n); if (unlink(big) == 0) ++c; ++n; }
+    printf("and the four files go: %d\n", c);
 
     printf("clock_gettime REALTIME: %d\n", clock_gettime(CLOCK_REALTIME, &t0));
     printf("after 2025-01-01: %s\n", yes(t0.tv_sec > 1735689600));

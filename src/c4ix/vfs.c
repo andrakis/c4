@@ -708,6 +708,15 @@ static void vn_release(struct vnode *vn) {
     if (vn->type == VN_PROC) return;
     if (vn->type == VN_DIR) return;
     if (vn->type == VN_CONSOLE) return;
+    // So does anything else a directory lists, whatever its type: /dev/null
+    // and /dev/urandom were freed at their last close while /dev still
+    // listed them, and the slot came back as the next file made, in two
+    // directories' lists at once. Dropbear's key, made after it read
+    // /dev/urandom, closed /tmp's list on itself, and the next walk of /tmp
+    // spun with the interrupts off (dropbearkey -t stopped the machine).
+    // What goes is what has no name: a pipe, a socket, a host descriptor, a
+    // pty's master (vn_alloc's, parent 0).
+    if (vn->parent) return;
     if (vn->data) free(vn->data);
     sl4b_free(vn_cache, (char *)vn);
 }

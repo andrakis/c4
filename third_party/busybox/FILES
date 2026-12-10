@@ -84,6 +84,7 @@ unit libbb/perror_nomsg_and_die.c
 unit libbb/perror_nomsg.c
 unit libbb/printable_string.c
 unit libbb/process_escape_sequence.c
+unit libbb/procps.c
 unit libbb/progress.c
 unit libbb/ptr_to_globals.c
 unit libbb/pw_encrypt.c
@@ -113,6 +114,7 @@ unit libbb/xfuncs.c
 unit libbb/xfuncs_printf.c
 unit libbb/xgetcwd.c
 unit libbb/xreadlink.c
+unit libbb/xrealloc_vector.c
 unit libbb/xregcomp.c
 unit libpwdgrp/uidgid_get.c
 unit loginutils/cryptpw.c

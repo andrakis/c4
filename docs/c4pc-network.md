@@ -572,9 +572,11 @@ with one MAC asking DHCP for one address.
 VirtualBox and VMware all offer: 8086:100E (82540EM, QEMU's and
 VirtualBox's default), 100F (82545EM, VMware's), 1004, 100C, 1015, 1026 and
 10D3 (82574L, QEMU's and VMware's `e1000e`). Polled, as the sound cards are,
-with no interrupt: legacy descriptors, 128 receive buffers of 2048 bytes
-and 64 to send; CPU 0 looks after each slice of the machines' run, in VM
-0's naps and in par.c's. The console says what it found:
+with no interrupt: legacy descriptors, 512 receive buffers of 2048 bytes
+and 256 to send (128 and 64 before 2026-12-09); CPU 0 looks after each
+slice of the machines' run, in VM 0's naps and in par.c's, and any
+machine's processor as it reads its card or sends (see "The card under
+load"). The console says what it found:
 
 ```
 c4pc: net: e1000 8086:100e, 52:54:00:12:34:56, link up
@@ -1016,16 +1018,53 @@ page).
 Busybox's ftpd (docs/busybox-port.md 10) serves a machine's files. Once,
 in a Terminal of the machine, set root's password:
 
-    /usr/busybox/bin/passwd
+    busybox passwd
 
-then start the server, here for /home, uploads allowed (`-w`):
+then start the server:
+
+    ftpserver                  /home on port 21, uploads allowed
+    ftpserver -r /usr/games    another folder, read-only
+    ftpserver status           the ones running
+    ftpserver stop             stop them (-p PORT: that one)
+
+`ftpserver [-p PORT] [-r] [-a] [DIR]` (`src/c4ix/user/ftpserver.c`,
+2026-12-09) runs Busybox's tcpsvd in the background, which starts ftpd for
+each connection, and says where to connect:
+
+```
+c4ix@control:/$ ftpserver
+ftpserver: serving /home on port 21, uploads allowed, logins as root (Busybox ftpd, the MMU build; task 23)
+  connect to ftp://192.168.1.114/ as root -- plain FTP (in WinSCP: FTP, no encryption);
+  passive mode and active mode both work
+  (this machine is bridged onto the PC's LAN: any computer there can connect)
+  stop it with: ftpserver stop   (log: /tmp/ftpserver-21.log)
+```
+
+- **DIR** (default `/home`) is each login's `/` (chroot): nothing above it
+  can be read or written.
+- **-r**: read-only, no uploads, folders, renames or deletes (ftpd without
+  `-w`).
+- **-a**: anonymous logins too (any name and password, as root): only on a
+  network you trust. Without it a login is root's, with its password.
+- **-p PORT**: another port than 21.
+- **Which Busybox:** the MMU's (`/usr/busybox/mmu/bin`, ftpd forks) when
+  the MMU is on, the NOMMU one (`/usr/busybox/bin`) when it is not.
+- **It warns** when root has no password (no login works then), when
+  anonymous logins are on, and when the machine is inside NAT (below).
+- tcpsvd's task id and its line are kept in `/tmp/ftpserver-PORT.pid`,
+  which `stop` and `status` read; tcpsvd and ftpd log to
+  `/tmp/ftpserver-PORT.log` (each connection, each refused login).
+  Logins already open when it stops go on until their client leaves.
+
+By hand, `ftpserver` is this (the NOMMU build's `/usr/busybox/bin/...` on
+a machine without the MMU):
 
     /usr/busybox/mmu/bin/tcpsvd -vE 0 21 /usr/busybox/mmu/bin/ftpd -w /home &
 
-(`/usr/busybox/bin/...`, the NOMMU build, on a machine without the MMU.)
-Any FTP client then logs in as root with that password: Windows
-Explorer's `ftp://ADDRESS/`, FileZilla, WinSCP, `curl -T FILE
+Any FTP client then logs in as root with that password: WinSCP, FileZilla,
+Windows Explorer's `ftp://ADDRESS/`, `curl -T FILE
 ftp://root:PASSWORD@ADDRESS/`, or another machine's `ftpput` and `ftpget`.
+Passive mode (PASV, EPSV) and active mode (PORT) both work.
 
 - **Bridged machines** (`vm net NAME bridge`) are the ones to serve from:
   the clients' passive data connections go to ports ftpd picks, which a
@@ -1035,6 +1074,53 @@ ftp://root:PASSWORD@ADDRESS/`, or another machine's `ftpput` and `ftpget`.
 - `ftpd -a root` takes anonymous logins, as root: only on a network you
   trust.
 - A login hashes the password: SHA-256's about 3 s at VirtualBox's pace.
+- Every file is dated 1 January 1970: C4IX keeps no time for a file
+  (`stat`'s times are 0), though it has the date since TLS0
+  (docs/c4ix-tls.md).
+
+**WinSCP showed no files (2026-12-09).** On a bridged VirtualBox machine
+WinSCP logged in, but in passive mode never got a listing, and in active
+mode showed an empty folder, though `curl --list-only` named the files.
+Two faults, both reproduced with Python's ftplib (test-c4pc-ftp):
+- **Passive mode named 0.0.0.0.** ftpd answers PASV with its listener's
+  address, from `getsockname`; C4IX's kernel never kept the address a
+  socket was bound to, so a listener said 0.0.0.0 (`227 PASV ok
+  (0,0,0,0,...)`), where no client connects. Now `SYS_BIND` takes it
+  (args[2], `net_bind`'s `s_lip`), and `SYS_SOCKINFO` 0 says it until the
+  socket has a peer, as BSD's `getsockname` does.
+- **LIST had no owner or group.** ftpd's LIST is Busybox's `ls -lA`,
+  which without `FEATURE_LS_USERNAME` prints neither column (only `-n`
+  would give the numbers): `drwxr-xr-x 1 0 Jan 1 1970 duke3d`. That is
+  not the Unix listing WinSCP parses, so it showed nothing; NLST, names
+  alone, was right. The option is on now (docs/busybox-port.md 10): `root
+  root` in both columns, from libc's `getpwuid`, root built in where a
+  chroot hides /etc/passwd.
+
+**duke3d.grp came out wrong (2026-12-09).** The user's 44 MB GRP,
+uploaded by WinSCP and then copied with `cp`, failed Duke3D's check.
+FTP was not at fault: TYPE is a no-op in Busybox's ftpd (always binary,
+no line endings touched), and 44,348,015 random bytes came through intact
+in PASV, PORT and WinSCP's way (`NAME.filepart`, then a rename), as
+`crc32`, `cp` and Busybox's `cp` on ext2 (double indirect blocks, read
+again after a remount, and by the host's debugfs) all said. **RAM files**
+were: a RAM file's buffer doubled as it grew, a new block twice its size
+while the old was still held, and past 32 MB that was 64 MB in one
+piece. With 170 MB of 260 free, a second 44 MB file, or a `cp` of one
+into RAM, stopped at 32 MB: `cp` said "no room after 32768 KB", ftpd
+answered 451, and each left a 32 MB file behind. `vn_grow` (vfs.c) now
+doubles only up to 1 MB, then grows to a quarter more than asked, or
+exactly what was asked when that is not there.
+
+`make test-c4pc-ftp` (`src/c4pc/test-c4pc-ftp.sh`) checks it: c4pc in
+QEMU, VM 0 bridged onto QEMU's user network (`--control-bridge`), and
+`src/c4pc/ftpcheck.py` on the host, ftplib forwarding each data port the
+server names through QEMU's monitor: logins, PASV (its address the
+machine's), EPSV, PORT, LIST in `ls -l`'s form with the new folder and
+file and their sizes, NLST, MKD, STOR, RETR, SIZE, CWD, DELE, RNFR/RNTO,
+for ftpd started by hand (NOMMU and MMU) and by `ftpserver` (and `-r -a`:
+anonymous, uploads refused), and `ftpserver`'s own messages, `status`
+and `stop`; then the 44 MB file three ways into RAM and onto ext2, with
+`crc32` and `cp` in the machine.
 
 ## libjs on a relay: jor1k's network (2026-12-07)
 
@@ -1126,6 +1212,88 @@ clients and their MACs.
   - the desktop leases an address, and pings the relay and 8.8.8.8;
   - `nslookup example.com` answers, and Busybox's `wget` fetches `http://example.com/`;
   - `?net=0` has no card and loopback still answers.
+
+## The card under load (2026-12-09)
+
+**What happened.** The user's VirtualBox PC had a bridged machine serving
+FTP (82540EM, bridged, promiscuous "Allow All"). A 44 MB upload to it,
+with the host's own traffic reaching the card too, left the card dead
+after 27 minutes:
+- VirtualBox's counters showed every frame for the guest lost for want of
+  a receive buffer (`/Drivers/IntNet-0/Packets/Lost` rising, `Received`
+  still) and 37,712 receive overflows before that;
+- almost nothing was sent;
+- VM 0 itself went on, and reached the machine over its own switch.
+
+**What QEMU showed** (`make test-c4pc-nicload`, with the rings watched
+every 2 s). Under a flood of ~30,000 frames a second, CPU 0 came to the
+card only once in 2 s:
+- VM 0 (bridged, so every broadcast was its too) never napped, and a
+  slice that nobody paces runs 20M instructions;
+- each visit took the ring's 127 frames, out of 60,000;
+- 6 pings of 240 were answered.
+
+The ring itself never went out of step there. The send ring had a bug of
+its own, which QEMU cannot show: it sends each frame as TDT is written.
+
+What `pc/e1000.c` does now:
+- **The send ring is never handed over whole.** A ring of 64 could be
+  filled to TDT == TDH, which an 8254x reads as an empty ring: those
+  frames never went, no slot came free again, and every later send was
+  dropped. VirtualBox sends from a thread of its own, late when its buffer
+  to the host is full. At most 255 of 256 slots wait now (`tx_busy`), each
+  freed as the card sets its DD.
+- **Any processor takes frames.** Besides CPU 0's loops, a machine's
+  processor polls when it reads its own card's STATUS (each ms, C4IX's
+  net_tick: VM 0's too, inside its long slices) and when it sends.
+  `e1000_poll` takes its lock with a try: one processor takes frames at a
+  time, and the others go on.
+- **Rings of 512 to receive** (1 MB) **and 256 to send.** RDT is written
+  every 32 slots taken and at the end of a poll, not for each frame: each
+  write is an exit to the emulator.
+- **A watch** (`e1000_watch`, every 100 ms from the polls, one processor
+  each time). It adds up MPC and ICR.RXO, and looks for a stopped ring:
+  - receiving: RDH has moved past a slot whose DD the driver does not see,
+    with no frame taken since the last look;
+  - sending: frames the card has not taken for a second, its link up.
+
+  Twice running for receiving (ten times for sending), the card is reset
+  and its rings are made anew. The console says why:
+
+```
+c4pc: net: e1000: the receive ring stopped (the card wrote slots the driver did not see): the card reset (1 since the boot)
+```
+
+- **Counts.** C_NETINFO has a line for the card: `card e1000 rx R tx T
+  rxbytes .. txbytes .. txfull F missed M overruns O ringfull G rxbad X
+  rxstuck S txstuck U resets Z`. `vm net` and `vm network` end with it:
+
+```
+the PC's card (e1000): 812345 frames in, 40211 out; 0 missed, every buffer full 913 times, 0 sends dropped; 0 resets (receiving stopped 0, sending 0)
+```
+
+  The serial line also gets them every 30 s, beside the device lock's
+  account, whenever the card took or sent anything (`c4pc: hv: the PC's
+  card, the last 30 s: ...`).
+
+**Tested** (`make test-c4pc-nicload`):
+- `test-e1000.c` builds `pc/e1000.c` on Linux, with its registers an array,
+  and plays the card. It checks:
+  - a card that sends late or not at all: every frame taken goes, once and
+    in order, and TDT never comes round to TDH;
+  - floods faster than the polls: each frame taken is whole and in order;
+  - a receive ring out of step: found and reset within 300 ms;
+  - a card that stops sending: reset after a second, but not while the
+    link is down.
+- Then two PCs in QEMU on one LAN, as test-c4pc-bridge has them, with
+  `nicflood.py` a third station:
+  - it floods for 90 s at 6000 frames a second (QEMU's socket LAN
+    carries ~8000 to a PC), mostly for no one (`NICFLOOD_MIX`), and
+    pings throughout;
+  - meanwhile A's bridged b fetches B's 43 MB c4dos.tar three times by
+    HTTP (busybox wget, `-T 60`);
+  - checks: every copy is the CD's (crc32), every ping is answered after
+    the flood, A and b ping B, and `vm network` has the counts.
 
 ## Trying it (the ISO)
 

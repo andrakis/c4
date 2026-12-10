@@ -151,7 +151,12 @@ int  ucloexec(int fd, int on);   // 1: spawned children do not inherit fd
 int  ustat(char *path, int *out); // out[0] 1 dir, 2 file, 3 other; out[1] bytes; out[2] 1 program;
                                   // out[3] mtime, an order of changes (0 = still on the host); -1 none
 int  uunlink(char *path);         // remove a file, or an empty directory
-int  urename(char *path, char *newname);  // a new name in the same directory
+// PATH moved to NEWPATH, rename(2)'s way: on its own filesystem, what
+// NEWPATH names replaced (a file, an empty directory). A NEWPATH with no
+// '/' is a name in PATH's directory ("./NAME" the working directory's).
+// 0, or -errno: -18 (EXDEV) another filesystem, -22 a directory into
+// itself, -39 a directory with things in it, -2 nothing there
+int  urename(char *path, char *newpath);
 int  ulazyfile(char *path, char *host, int size); // a RAM file read from the host on first use
 // PATH, unchanged since STAMP (ustat out[3]), is the host's again at HOST
 // (persist save): read from there when wanted, its RAM the kernel's to

@@ -185,6 +185,14 @@ DEPS $(OUT)/user/hload.c4o : src/c4ix/user/hload.c $(U) src/c4ix/include/c4ix_ne
 RUN $(LC) src/c4ix/user/hload.c $(OUT)/user/hload.c4o
 DEPS $(OUT)/bin/c4ix-hload.c4r : $(OUT)/user/hload.c4o $(LIBC)
 RUN c4rlink $(OUT)/user/hload.c4o -l $(LIBC) -o $(OUT)/bin/c4ix-hload.c4r
+DEPS $(OUT)/user/ftpserver.c4o : src/c4ix/user/ftpserver.c $(U) src/c4ix/include/c4ix_net.h
+RUN $(LC) src/c4ix/user/ftpserver.c $(OUT)/user/ftpserver.c4o
+DEPS $(OUT)/bin/c4ix-ftpserver.c4r : $(OUT)/user/ftpserver.c4o $(LIBC)
+RUN c4rlink $(OUT)/user/ftpserver.c4o -l $(LIBC) -o $(OUT)/bin/c4ix-ftpserver.c4r
+DEPS $(OUT)/user/sshd.c4o : src/c4ix/user/sshd.c $(U)
+RUN $(LC) src/c4ix/user/sshd.c $(OUT)/user/sshd.c4o
+DEPS $(OUT)/bin/c4ix-sshd.c4r : $(OUT)/user/sshd.c4o $(LIBC)
+RUN c4rlink $(OUT)/user/sshd.c4o -l $(LIBC) -o $(OUT)/bin/c4ix-sshd.c4r
 DEPS $(OUT)/user/nslookup.c4o : src/c4ix/user/nslookup.c $(U) src/c4ix/include/c4ix_net.h
 RUN $(LC) src/c4ix/user/nslookup.c $(OUT)/user/nslookup.c4o
 DEPS $(OUT)/bin/c4ix-nslookup.c4r : $(OUT)/user/nslookup.c4o $(LIBC)

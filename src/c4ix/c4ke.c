@@ -473,9 +473,11 @@ int ck_has_handler(struct task *t, int sig) {
 // does kill(parent(), SIGUSR1) unconditionally to say it started, and
 // innerbench -- its parent -- installs no SIGUSR1 handler. A POSIX
 // "terminate" default would kill innerbench the moment top came up.
-// The three that do terminate are the three a person means by them.
+// The three that do terminate are the three a person means by them; and
+// a terminal's hang-up and Ctrl-\ (console.c, "terminals"), as POSIX has
+// them: nothing sent them before ptys.
 static int ck_default_kills(int sig) {
-    return sig == CK_SIGKILL || sig == CK_SIGTERM || sig == CK_SIGINT;
+    return sig == CK_SIGKILL || sig == CK_SIGTERM || sig == CK_SIGINT || sig == CK_SIGHUP || sig == CK_SIGQUIT;
 }
 
 int ck_kill(int pid, int sig) {

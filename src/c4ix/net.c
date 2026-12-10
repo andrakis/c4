@@ -124,6 +124,7 @@ static int s_tail[NSOCK];
 static int s_drop[NSOCK];
 static int s_rip[NSOCK];        // a UDP socket's peer (connect): only its datagrams taken, write's to it; 0 none
 static int s_rport[NSOCK];
+static int s_lip[NSOCK];            // the address bind named (0: any), getsockname's till a peer
 static int s_next = EPHEM;
 
 // a TCP socket's connection. Sequence numbers are 32 bits, masked with
@@ -465,6 +466,7 @@ static int sock_new(int kind) {
     s_drop[s] = 0;
     s_rip[s] = 0;
     s_rport[s] = 0;
+    s_lip[s] = 0;
     return s;
 }
 static void sock_free(int s) {
@@ -1130,12 +1132,16 @@ static int bind_locked(int s, int port) {
     s_port[s] = port;
     return port ? port : 0 - 1;
 }
-// socket S's port (UDP, TCP) or ident (ICMP): PORT, or one chosen (0). The port, or -1 (taken)
-int net_bind(int s, int port) {
+// socket S's port (UDP, TCP) or ident (ICMP): PORT, or one chosen (0),
+// and IP the address it was bound to (0: any; libc's bind has checked it
+// is this machine's or loopback), which getsockname says until it has a
+// peer. The port, or -1 (taken)
+int net_bind(int s, int port, int ip) {
     int r;
     if (s < 0 || s >= NSOCK || !s_kind[s] || port < 0 || port > 65535) return 0 - 1;
     klock_take(net_lk);
     r = bind_locked(s, port);
+    if (r >= 0) s_lip[s] = ip & ALL;
     net_unlock();
     return r;
 }
@@ -1268,7 +1274,7 @@ int net_sendto(int s, int *w) {
     len = w[1];
     dst = w[2] & ALL;
     if (!dst) return 0 - 1;
-    if (s_kind[s] == 1 && !s_port[s] && net_bind(s, 0) < 0) return 0 - 1;
+    if (s_kind[s] == 1 && !s_port[s] && net_bind(s, 0, 0) < 0) return 0 - 1;
     klock_take(net_lk);
     if (s_kind[s] == 1) {
         if (len < 0 || len > UDP_MAX) { net_unlock(); return 0 - 1; }
@@ -1309,7 +1315,8 @@ int net_recvfrom(int s, int *w) {
     return n;
 }
 // SOCKINFO: OP 0 its own {ip, port} into OUT -- the ip its datagrams go
-// from once it has a peer, 0 (any) before --; 1 its peer's {ip, port}
+// from once it has a peer, before that the one bind named (0: any; a
+// listener's, as BSD's getsockname says it) --; 1 its peer's {ip, port}
 // (-1: none); 2 its kind; 3 what a connect has come to, left for connect
 // to take: 0 (connected, or none tried), NET_INPROGRESS, NET_REFUSED,
 // NET_TIMEDOUT, NET_RESET (reset, no route). -1 not a socket
@@ -1324,7 +1331,7 @@ int net_sockinfo(int s, int op, int *out) {
     if (c && c->state != T_CLOSED && c->state != T_LISTEN) { rip = c->rip; rport = c->rport; }
     if (!c) { rip = s_rip[s]; rport = s_rport[s]; }
     r = 0;
-    if (op == 0) { out[0] = rip ? src_for(rip) : 0; out[1] = s_port[s]; }
+    if (op == 0) { out[0] = rip ? src_for(rip) : s_lip[s]; out[1] = s_port[s]; }
     else if (op == 1) { if (rip) { out[0] = rip; out[1] = rport; } else r = 0 - 1; }
     else if (op == 2) r = s_kind[s];
     else if (op == 3) {

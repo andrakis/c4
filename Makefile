@@ -3442,7 +3442,9 @@ C4PC_ISO64 := c4pcw64.elf .c4pc/disk64.tar $(C4PC_SRC)/pc/grub-disk64.cfg
 # toolchain compiled by lc64 (disk64.sh, build-images.sh's counterpart)
 C4PC_D64_SRCS := $(wildcard src/c4ix/*.c src/c4ix/*.h src/c4ix/lib/*.c src/c4ix/include/* src/c4ix/user/*.c \
 	src/c4ix/user/desktop/* src/c4ix/libc/*.c src/c4ix/libc/include/*.h src/winkit/* libjs/guest/*) src/c4bb/fs/c4ix.vfs.txt
-.c4pc/disk64.tar: c4ix.c4r c4sc.c4r c4cc cpp.c4r c4ke.c4r $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) $(C4PC_SRC)/disk64.sh $(C4PC_D64_SRCS)
+# Dropbear's sources (docs/c4ix-ssh.md): its server is on both disks
+DB_SRCS := third_party/dropbear/FILES third_party/dropbear/localoptions.h third_party/dropbear/config.h $(wildcard third_party/dropbear/src/*.[ch])
+.c4pc/disk64.tar: c4ix.c4r c4sc.c4r c4cc cpp.c4r c4ke.c4r $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) $(C4PC_SRC)/disk64.sh $(C4PC_D64_SRCS) $(DB_SRCS) tools/db-build.sh
 	bash $(C4PC_SRC)/disk64.sh
 	tar --format=ustar --sort=name -C .c4pc/disk64 -cf $@ .
 
@@ -3456,7 +3458,7 @@ C4PC.COM: $(C4PC_SRC)/dos/start.S $(C4PC_SRC)/dos/c4pcload.c $(C4PC_SRC)/dos/com
 # C4IX's programs this tree has that a C4PC_IMAGES built from another may
 # not (mount, umount, df, cp: the CD's), built as build-images.sh builds
 # them, and laid on the boot disk over its own, named in its manifest's BIN_ALL
-C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot install cc nice pin hostcp top vm detach eject ping ifconfig nc netstat httpd hload nslookup hostname date stty
+C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot install cc nice pin hostcp top vm detach eject ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd
 # vmd is vm under another name (its argv[0]: autostart)
 .c4pc/bin/c4ix-vmd.c4r: .c4pc/bin/c4ix-vm.c4r
 	cp $< $@
@@ -3514,6 +3516,12 @@ BB_SRCS := third_party/busybox/FILES $(wildcard third_party/busybox/*/*.[ch] thi
 	mkdir -p .c4pc/bin
 	tools/bb-build.sh 32 .c4pc/lib/libc.c4s $@ .c4pc/bb32-mmu mmu
 	touch $@
+# ... and Dropbear's dropbearmulti (docs/c4ix-ssh.md), its objects shared
+# with test-dropbear's (DB_SRCS: above, at the 64-bit disk)
+.c4pc/bin/c4ix-dropbearmulti.c4r: .c4pc/lib/libc.c4s $(DB_SRCS) tools/db-build.sh | c4sc-host32 c4rlink32
+	mkdir -p .c4pc/bin
+	DB_LINK=dropbearmulti tools/db-build.sh 32 .c4pc/lib/libc.c4s .c4pc/bin .c4pc/dropbear/obj32
+	touch $@
 # C4IX's kernel as this tree has it (its disks: blk.c, ext2.c), built as
 # build-images.sh builds it, for the ISO (test-c4pc holds C4PC_IMAGES's
 # against libjs)
@@ -3524,7 +3532,8 @@ C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu blk
 	./c4rlink32 $(patsubst %,.c4pc/kernel/%.c4o,$(C4PC_IX_MODS)) -o $@ > /dev/null
 # The boot disk as one archive, for a loader to hand c4pc as a module
 .c4pc/disk.tar: $(C4PC_IMAGES_DEP) $(patsubst %,.c4pc/bin/c4ix-%.c4r,$(C4PC_IX_NEW)) .c4pc/bin/c4ix-vmd.c4r .c4pc/bin/c4ix-desktop.c4r .c4pc/lib/libc4ix.c4s \
-		.c4pc/lib/libc.c4s .c4pc/bin/c4ix-nettest.c4r .c4pc/bin/c4ix-busybox.c4r .c4pc/bin/c4ix-busybox-mmu.c4r $(C4PC_SRC)/pc/disksizes.py .c4pc/images.from
+		.c4pc/lib/libc.c4s .c4pc/bin/c4ix-nettest.c4r .c4pc/bin/c4ix-busybox.c4r .c4pc/bin/c4ix-busybox-mmu.c4r .c4pc/bin/c4ix-dropbearmulti.c4r \
+		$(C4PC_SRC)/pc/disksizes.py .c4pc/images.from
 	@# images made where the games are not checked out have none (games/README.md)
 	@[ -d $(C4PC_IMAGES)/disk/games ] || echo "c4pc: $(C4PC_IMAGES) has no games (games/ not checked out?), so neither has this disk:" \
 	  "C4PC_IMAGES=~/git/c4/src/c4bb/images C4PC_IMAGES_DEP= for main's" >&2
@@ -3533,10 +3542,10 @@ C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu blk
 	cp $(patsubst %,.c4pc/bin/c4ix-%.c4r,$(C4PC_IX_NEW)) .c4pc/bin/c4ix-vmd.c4r .c4pc/add/
 	cp .c4pc/lib/libc4ix.c4s .c4pc/add/c4ix-libc4ix.c4s
 	cp .c4pc/lib/libc.c4s .c4pc/add/c4ix-libc.c4s
-	cp .c4pc/bin/c4ix-nettest.c4r .c4pc/bin/c4ix-busybox.c4r .c4pc/bin/c4ix-busybox-mmu.c4r .c4pc/add/
+	cp .c4pc/bin/c4ix-nettest.c4r .c4pc/bin/c4ix-busybox.c4r .c4pc/bin/c4ix-busybox-mmu.c4r .c4pc/bin/c4ix-dropbearmulti.c4r .c4pc/add/
 	cp .c4pc/bin/c4ix-desktop.c4r .c4pc/add/
 	@# nettest named in /bin as libc's other tests are, unless the images' manifest has it
-	awk -v add="$(C4PC_IX_NEW) vmd busybox busybox-mmu$$(grep -q 'c4ix-nettest\.c4r' $(C4PC_IMAGES)/disk/c4ix.vfs.txt || echo ' nettest')" '/^BIN_ALL = /{n=split(add,w," "); for(i=1;i<=n;i++) if ((" " $$0 " ") !~ (" " w[i] " ")) $$0 = $$0 " " w[i]} {print}' $(C4PC_IMAGES)/disk/c4ix.vfs.txt > .c4pc/add/c4ix.vfs.txt
+	awk -v add="$(C4PC_IX_NEW) vmd busybox busybox-mmu dropbearmulti$$(grep -q 'c4ix-nettest\.c4r' $(C4PC_IMAGES)/disk/c4ix.vfs.txt || echo ' nettest')" '/^BIN_ALL = /{n=split(add,w," "); for(i=1;i<=n;i++) if ((" " $$0 " ") !~ (" " w[i] " ")) $$0 = $$0 " " w[i]} {print}' $(C4PC_IMAGES)/disk/c4ix.vfs.txt > .c4pc/add/c4ix.vfs.txt
 	@# and the sizes C4IX's VFS believes until it reads a file: the new ones'
 	python3 $(C4PC_SRC)/pc/disksizes.py $(C4PC_IMAGES)/disk/c4ix.sizes .c4pc/add > .c4pc/add/c4ix.sizes.new
 	mv .c4pc/add/c4ix.sizes.new .c4pc/add/c4ix.sizes
@@ -3624,6 +3633,35 @@ PHONY += test-c4pc
 test-c4pc-net: c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-net.sh
 PHONY += test-c4pc-net
+# Dropbear on C4IX (docs/c4ix-ssh.md, S0): tools/db-build.sh's dropbearmulti,
+# dbkat and dbbench at 32 and 64 bits; dbkat's known answers and an ed25519
+# key from dropbearkey, whose fingerprint ssh-keygen must agree with, on
+# c4pc-host and c4pc-host64w (DB_LIBJS=1: libjs too)
+test-dropbear: c4pc-host c4pc-host64w .c4pc/disk64.tar c4sc-host32 c4sc-host c4rlink32 c4rlink
+	bash $(C4PC_SRC)/test-dropbear.sh
+PHONY += test-dropbear
+# Password logins over SSH (docs/c4ix-ssh.md, S2): dropbear -F -E in C4IX on
+# c4pc-host and c4pc-host64w, its card's cable joined to QEMU's user network
+# (a hub, no machine) whose hostfwd is the host's way in; OpenSSH's ssh logs
+# in as root with a password (SSH_ASKPASS): a command's output and status, a
+# terminal with Ctrl+C, a wrong password, root locked. Needs ssh, ssh-keygen,
+# openssl, python3 and qemu-system-x86_64 (~/opt/pctools/env.sh on helios)
+test-ssh: c4pc-host c4pc-host64w .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-ssh.sh
+PHONY += test-ssh
+# sshd on, off and key (docs/c4ix-ssh.md, S3): a machine's own host key,
+# made when sshd is turned on and kept on its drive 1 across boots, root's
+# authorized keys, keys only (-s), a weak random source refused; at 32 and
+# 64 bits, from the images as they are (src/c4pc/sshd-test.py)
+test-sshd: c4pc-host c4pc-host64w .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-sshd.sh
+PHONY += test-sshd
+# mv and SYS_RENAME (test-c4ix-mv.sh, which test-c4pc runs too): on an ext2
+# disk in C4IX on c4pc-host, across its mount and between two disks, with
+# the shell's mv and Busybox's; e2fsck checks the disks
+test-c4ix-mv: c4pc-host c4bb-images
+	bash $(C4PC_SRC)/test-c4ix-mv.sh
+PHONY += test-c4ix-mv
 # a running guest moved between the PC's processors (`vm place`,
 # docs/c4pc-hypervisor.md): VM 0 and two guests in QEMU with KVM
 test-c4pc-place: c4pc.elf c4pc.iso
@@ -3643,6 +3681,18 @@ PHONY += test-c4pc-outside
 test-c4pc-bridge: c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-bridge.sh
 PHONY += test-c4pc-bridge
+# FTP to a machine from a real client, Python's ftplib (docs/c4pc-network.md
+# "Copying files: FTP"): ftpd by hand and by ftpserver, passive and active,
+# LIST as WinSCP parses it, in QEMU with KVM
+test-c4pc-ftp: c4pc.elf c4pc.iso
+	bash $(C4PC_SRC)/test-c4pc-ftp.sh
+PHONY += test-c4pc-ftp
+# the PC's card under load (docs/c4pc-network.md, "The card under load"):
+# e1000.c's rings against a card played on Linux (test-e1000.c), then a
+# flood on a QEMU LAN while a machine copies 43 MB three times through it
+test-c4pc-nicload: c4pc.elf c4pc.iso
+	bash $(C4PC_SRC)/test-c4pc-nicload.sh
+PHONY += test-c4pc-nicload
 
 # an installed disk boots the hypervisor bridged, and install -u keeps it so
 test-c4pc-instbr: c4pc.elf c4pc.iso

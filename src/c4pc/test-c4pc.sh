@@ -118,6 +118,17 @@ if [ -f $IMAGES/disk/c4ix-randtest.c4r ]; then
     randcheck "c4pc.elf in QEMU" $W/serial-rand.txt
   fi
 else echo "  skip  randtest (no c4ix-randtest.c4r in $IMAGES/disk)"; fi
+# Pseudo-terminals (docs/c4ix-ssh.md, S1): ptytest (ptytest.txt, line by
+# line) on c4pc-host, with the MMU and without, as test-libjs runs it
+if [ -f $IMAGES/disk/c4ix-ptytest.c4r ]; then
+  echo "  ---   pseudo-terminals"
+  printf 'wait 4\nptytest\nexit\n' > $W/pty-in.txt
+  for f in --mmu --no-mmu; do
+    timeout 900 ./c4pc-host -s $f --no-accel --no-osaccel -m 64 -c $CYC -d $IMAGES/disk $W/c4ix32.c4r < $W/pty-in.txt > $W/host-pty$f.out 2>&1
+    if tr -d '\r' < $W/host-pty$f.out | sed -n '/^pair: master/,/ptytest: done/p' | cmp -s - src/c4ix/libc/tests/ptytest.txt; then ok "c4pc-host $f: ptytest"
+    else bad "c4pc-host $f: ptytest"; tr -d '\r' < $W/host-pty$f.out | sed -n '/^pair: master/,/ptytest: done/p' | diff - src/c4ix/libc/tests/ptytest.txt | head -8; fi
+  done
+else echo "  skip  ptytest (no c4ix-ptytest.c4r in $IMAGES/disk)"; fi
 # The display (gui.c): the desktop booted on c4pc-host with a display
 # fitted (C4IX --desktop, as the web page boots it), the Calculator's icon
 # double-clicked, and the strings it then draws looked for. "mouse" waits
@@ -225,6 +236,9 @@ if [ -f $IMAGES/disk/c4ix-mkfs.c4r ] && command -v mke2fs > /dev/null && command
 else
   echo "  skip  a disk of C4IX's own (no c4ix-mkfs.c4r in $IMAGES/disk, or no e2fsprogs)"
 fi
+# Moving files (test-c4ix-mv.sh): mv and SYS_RENAME on a disk and across a
+# mount, with this tree's own kernel and shell
+bash src/c4pc/test-c4ix-mv.sh || fail=1
 # Several CPUs (smp.c, par.c). Taking turns (--cpus N): c4mp's own
 # transcripts, and the session with the MMU on 4 CPUs byte for byte libjs's
 # --cpus 4, in its cycles. On threads (--parallel), and on a PC's own

@@ -431,13 +431,30 @@ static void ctl_parse(const char *s) {
   nic_ip = ip0; nic_bits = nb0; nic_gw = gw0; nic_dns = dns0;
 }
 static void nic_out(const u8 *f, u32 len) { e1000_send(f, len); }
+/* the card watched (e1000_watch: reset when a ring stops), from any processor */
+static void nic_watch(i64 n) {
+  if (e1000_watch(n)) {
+    con_puts("c4pc: net: e1000: "); con_puts(e1000_reason); con_puts(": the card reset (");
+    con_dec((i64)e1000_counts[E1000_RESETS]); con_puts(" since the boot)\n");
+  }
+}
+/* the card looked at by a machine's processor (net.c, as it reads its
+ * card or sends): CPU 0 runs VM 0 for long slices when it is busy -- under
+ * a flood of broadcasts in QEMU, it came to the card once in 2 s, and took
+ * 127 frames of 60,000 */
+static int nic_take(void) {
+  if (!router_on) return 0;
+  int n = e1000_poll(net_lan_in);
+  nic_watch(plat_now_ms());
+  return n;
+}
 /* what the card has brought, to the router; its timers, a millisecond apart */
 static void nic_poll(void) {
   static i64 t;
   if (!router_on) return;
   e1000_poll(net_lan_in);
   i64 n = plat_now_ms();
-  if (n != t) { t = n; router_tick(n); dhcp_tick(n); }
+  if (n != t) { t = n; router_tick(n); dhcp_tick(n); nic_watch(n); }
 }                     /* the hypervisor's messages on the screen too (its guests shutting down) */
 static volatile int hv_detach;          /* Ctrl+Alt+Home: the screen VM 0's again */
 void hv_init(machine *m, double mhz, int mmu_on, int w, int h);
@@ -1131,6 +1148,8 @@ void pc_main(u32 magic, struct mb_info *mb) {
       net_card_mac = e1000_mac;
       net_card_fn = nic_out;
       net_promisc_fn = e1000_promisc;
+      net_card_poll_fn = nic_take;
+      net_card_info_fn = e1000_info;
       dhcp_out_fn = net_lan_from_router;
       dhcp_changed_fn = net_dhcp_changed;
       dhcp_log_fn = con_puts;

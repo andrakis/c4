@@ -1,0 +1,67 @@
+C4IX's server changes (docs/c4ix-ssh.md, S2):
+- svr-main.c: the server needs fork, so C4IX's MMU; without it, it says so
+  at its start rather than "Error forking" at each connection;
+- common-session.c: no non-multiuser kernel check (getgroups ENOSYS): C4IX's
+  kernel has no users, but its libc answers getgroups, as Busybox wants;
+- svr-auth.c: MAX_AUTH_TRIES failures end the session, not one more.
+
+diff --git a/src/common-session.c b/src/common-session.c
+--- a/src/common-session.c
++++ b/src/common-session.c
+@@ -68,9 +68,12 @@ void common_session_init(int sock_in, int sock_out) {
+ 	/* Sets it to lowdelay */
+ 	update_channel_prio();
+ 
+-#if !DROPBEAR_SVR_MULTIUSER
++#if !DROPBEAR_SVR_MULTIUSER && !defined(__c4__)
+ 	/* A sanity check to prevent an accidental configuration option
+ 	   leaving multiuser systems exposed */
++	/* C4IX (docs/c4ix-ssh.md, S2): its kernel has no users, every task is
++	   root, so there is nothing to expose; but its libc's getgroups answers
++	   with root's group, as Busybox's programs want, not ENOSYS */
+ 	{
+ 		int ret;
+ 		errno = 0;
+diff --git a/src/svr-auth.c b/src/svr-auth.c
+--- a/src/svr-auth.c
++++ b/src/svr-auth.c
+@@ -425,7 +425,13 @@ void send_msg_userauth_failure(int partial, int incrfail) {
+ 		ses.authstate.failcount++;
+ 	}
+ 
++	/* C4IX (docs/c4ix-ssh.md, S2): at maxauthtries failures, not after
++	   one more, so that -T 3 (MAX_AUTH_TRIES) is three tries */
++#ifdef __c4__
++	if (ses.authstate.failcount >= svr_opts.maxauthtries) {
++#else
+ 	if (ses.authstate.failcount > svr_opts.maxauthtries) {
++#endif
+ 		char * userstr;
+ 		/* XXX - send disconnect ? */
+ 		TRACE(("Max auth tries reached, exiting"))
+diff --git a/src/svr-main.c b/src/svr-main.c
+--- a/src/svr-main.c
++++ b/src/svr-main.c
+@@ -153,6 +153,22 @@ static void main_noinetd(int argc, char ** argv, const char* multipath) {
+ 	   hostkeys. */
+ 	commonsetup();
+ 
++#ifdef __c4__
++	/* C4IX (docs/c4ix-ssh.md, S2): each connection is a fork, and fork
++	 * wants the MMU; without it fork is ENOSYS. Said once, here, rather
++	 * than "Error forking" at each connection. */
++	{
++		pid_t probe = fork();
++		if (probe < 0) {
++			dropbear_exit("fork: %s: the server needs C4IX's MMU", strerror(errno));
++		}
++		if (probe == 0) {
++			_exit(0);
++		}
++		waitpid(probe, NULL, 0);
++	}
++#endif
++
+ 	/* sockets to identify pre-authenticated clients */
+ 	for (i = 0; i < MAX_UNAUTH_CLIENTS; i++) {
+ 		childpipes[i] = -1;

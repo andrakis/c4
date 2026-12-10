@@ -22,6 +22,12 @@
 // (which stays an interrupt) or the prompt coming back. top does this;
 // on the console the kernel does the same (console.c).
 //
+// Or it may have lines typed unseen, as with a tty's ECHO off: after
+// ESC _ T n ESC \ (libc's tcsetattr; Busybox's passwd asking for a
+// password) the keys make a line here that is not shown -- Backspace
+// takes a character back, Ctrl-U the line -- and Enter sends it, until
+// ESC _ T c ESC \, Ctrl-C or the prompt coming back.
+//
 // Or the window is a program's own (term_run): no shell and no menu, the
 // program itself on the pipes, and the window only its canvas. It closes
 // when the program ends -- unless it is showing text the program wrote,
@@ -87,6 +93,8 @@ struct term {
     char pending[128];            // a command to type at the first prompt
     int gfx, buttons;             // a canvas now; mouse buttons held on it
     int raw;                      // keys go to the program as typed (ESC _ T r)
+    int noecho, npw;              // a line typed unseen (ESC _ T n); its length so far
+    char pw[TG_LINE + 2];         // ... and the line
     int fpend;                    // a frame with a framebuffer presented, not yet drawn
     int fit, gw, gh;              // the canvas follows the window (z); its size
     int lock, mx, my;             // the mouse is to be locked to the canvas (L 1); the pointer in it
@@ -249,8 +257,15 @@ static void apc(char *ctx, char *abuf, int alen) {
     int i, n, v, neg, op, len, *g, k, nums[8];
     char *s;
     t = (struct term *)ctx;
-    // T: raw keys (r) or lines (c)
-    if (alen == 2 && abuf[0] == 'T') { if (abuf[1] == 'r' || abuf[1] == 'c') t->raw = abuf[1] == 'r'; return; }
+    // T: raw keys (r), lines (c), or lines typed unseen (n)
+    if (alen == 2 && abuf[0] == 'T') {
+        if (abuf[1] == 'r' || abuf[1] == 'c' || abuf[1] == 'n') {
+            t->raw = abuf[1] == 'r';
+            t->noecho = abuf[1] == 'n';
+            t->npw = 0;
+        }
+        return;
+    }
     if (alen < 2 || abuf[0] != 'G') return;
     op = abuf[1];
     i = 2; n = 0;
@@ -544,7 +559,7 @@ void term_tick(struct win *w) {
         // ack, a key let go -- goes with it, as on a Ctrl-C: the shell
         // would read it next.
         if (t->gfx && prompt) { gfx_mode(t, 0); udiscard(t->in_w); }
-        if (prompt) t->raw = 0;
+        if (prompt) { t->raw = 0; t->noecho = 0; t->npw = 0; }
         // ... and time to type a waiting command
         if (t->pending[0] && prompt) {
             k = ui_len(t->pending);
@@ -586,6 +601,20 @@ void term_drawn(struct win *w) {
     if (t->gfx && !t->ended) event(t, 'f', 0, 0, 0);
 }
 
+// A key of a line typed unseen (t->noecho): nothing is drawn, and Enter
+// sends the line. Its newline is the program's to show (passwd's is).
+static void pw_key(struct term *t, int code, int ch, int mods) {
+    if (code == KEY_ENTER || ch == 10 || ch == 13) {
+        t->pw[t->npw] = 10;
+        write(t->in_w, t->pw, t->npw + 1);
+        t->npw = 0;
+        return;
+    }
+    if (code == KEY_BACK) { if (t->npw) --t->npw; return; }
+    if (mods & M_CTRL) { if (ch == 'u' || ch == 'U' || code == 'U') t->npw = 0; return; }
+    if (ch >= 32 && ch < 127 && t->npw < TG_LINE) { t->pw[t->npw] = ch; ++t->npw; }
+}
+
 // The clipboard typed in, as keys: a line at a time down the pipe, as
 // typing it would send them; to a canvas, each as a key.
 static void paste(struct win *w, struct term *t) {
@@ -598,6 +627,7 @@ static void paste(struct win *w, struct term *t) {
         if (c == 9) c = ' ';
         if (t->gfx) { if (c == 10) event(t, 'k', KEY_ENTER, 13, 0); else if (c >= 32 && c < 127) event(t, 'k', 0, c, 0); }
         else if (t->raw) { tmp[0] = c == 10 ? 13 : c; if (c == 10 || (c >= 32 && c < 127)) write(t->in_w, tmp, 1); }
+        else if (t->noecho) pw_key(t, c == 10 ? KEY_ENTER : 0, c == 10 ? 0 : c, 0);
         else if (c == 10) { if ((c = tg_key(t->g, KEY_ENTER, 0, 0)) > 0) write(t->in_w, t->g->line, c); }
         else if (c >= 32 && c < 127) tg_key(t->g, 0, c, 0);
         ++k;
@@ -697,6 +727,7 @@ void term_key(struct win *w, int code, int ch, int mods) {
         if (t->ended) return;
         if (t->gfx) gfx_mode(t, 0);
         t->raw = 0;
+        t->noecho = 0; t->npw = 0;
         tg_interrupt(t->g);
         // Lines typed at the job and not read by it go with it, as a tty
         // flushes its input on an interrupt: left in the pipe, the shell
@@ -708,6 +739,8 @@ void term_key(struct win *w, int code, int ch, int mods) {
     }
     // raw keys: all of them the program's, Ctrl-L too; the screen, not the scrollback
     if (t->raw && !t->gfx) { if (t->g->view) { t->g->view = 0; wk_redraw_all(); } raw_key(t, code, ch, mods); return; }
+    // a line typed unseen: PgUp and PgDn still scroll
+    if (t->noecho && !t->gfx && !(!ch && (code == KEY_PGUP || code == KEY_PGDN))) { pw_key(t, code, ch, mods); return; }
     if ((mods & M_CTRL) && (ch == 'l' || ch == 'L' || code == 'L')) { tg_clear_screen(t->g); return; }
     if (t->gfx) { event(t, 'k', code, ch, mods); return; }
     if ((n = tg_key(t->g, code, ch, mods)) > 0) write(t->in_w, t->g->line, n);

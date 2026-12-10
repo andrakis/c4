@@ -3684,6 +3684,12 @@
 		(define agg (if (= cnt nil) (g:svalue? ety) true))
 		(if (= agg false)
 			(begin (g:iscalar ety off (g:unwrap it)) (tail cur))
+		;; `{ "..." }` for an array of bytes is the string (C 6.7.9), at
+		;; any depth: a row of a 2-D array (libtomcrypt's hmac_test), a
+		;; struct's member. It filled the bytes one by one, and the first
+		;; took the string's address
+		(if (if (= h 'agg) (if (= cnt nil) false (if (g:bytety? ety) (g:strbraced it) false)) false)
+			(begin (g:istrfill cnt off (g:second (g:strbraced it))) (tail cur))
 		(if (if (= h 'agg) true (= h 'braces))
 			(begin (g:ifillagg ety cnt off (g:items it) true) (tail cur))
 		(if (if (= h 'str) (if (= cnt nil) false (g:bytety? ety)) false)
@@ -3691,7 +3697,12 @@
 		;; a whole struct, not its first member: its bytes
 		(if (if (= cnt nil) (if (= h 'expr) (= (g:typeof (g:second it)) ety) false) false)
 			(begin (g:lstruct ety off (g:second it)) (tail cur))
-		(g:ifillagg ety cnt off cur false))))))))
+		(g:ifillagg ety cnt off cur false)))))))))
+;; a brace list that is one string, its 'str item; else false
+(define g:strbraced (lambda (it)
+	(begin
+		(define l (g:second it))
+		(if (if (empty? l) false (if (empty? (tail l)) (= (head (head l)) 'str) false)) (head l) false))))
 ;; `{ 5 }` for a scalar is 5
 (define g:unwrap (lambda (it)
 	(if (if (= (head it) 'agg) true (= (head it) 'braces))

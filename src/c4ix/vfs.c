@@ -256,6 +256,18 @@ static void vfs_proc(struct vnode *vn) {
         vn->size = n;
         return;
     }
+    // /proc/random: where the kernel's random numbers come from (sys.c,
+    // docs/c4ix-tls.md): "strong", a cryptographic source (the page's
+    // crypto, the host's getrandom, RDSEED or RDRAND); "weak", one that is
+    // not (a PC's TSC); "none". sshd on refuses all but strong
+    // (docs/c4ix-ssh.md, S3): a host key made from the others can be guessed.
+    if (vn->name[0] == 'r') {
+        k = rng_source();
+        n = vfs_puts(vn->data, 0, k == 2 ? "strong\n" : k == 1 ? "weak\n" : "none\n");
+        vn->data[n] = 0;
+        vn->size = n;
+        return;
+    }
     ms = __time() - vfs_boot_ms;
     if (ms < 0) ms = 0;
     n = vfs_fmt(vn->data, ms / 1000, ms % 1000 / 10);
@@ -267,6 +279,9 @@ static void vfs_proc(struct vnode *vn) {
 }
 
 static void vfs_cache_init();
+// /proc and /dev: the kernel's, which a rename neither moves nor fills
+static struct vnode *vfs_procdir;
+static struct vnode *vfs_devdir;
 
 void vfs_init() {
     struct vnode *vn;
@@ -295,15 +310,19 @@ void vfs_init() {
     // silently conjured on first use.
     vfs_mkdir("/tmp");
     // /dev/null: reads end at once, writes go nowhere (VN_NULL)
-    vfs_mkdir("/dev");
+    vfs_devdir = vfs_mkdir("/dev");
     if ((vn = vfs_ramfile("/dev/null"))) vn->type = VN_NULL;
     // /dev/urandom and /dev/random: the kernel's random bytes, both never
     // waiting (Linux's since 5.6), as sys.c's generator is keyed at once
     if ((vn = vfs_ramfile("/dev/urandom"))) vn->type = VN_RANDOM;
     if ((vn = vfs_ramfile("/dev/random"))) vn->type = VN_RANDOM;
+    // pseudo-terminals (console.c, "terminals"): /dev/ptmx makes a pair,
+    // whose slave is /dev/pts/N, made as N is first used
+    if ((vn = vfs_ramfile("/dev/ptmx"))) vn->type = VN_PTMX;
+    vfs_mkdir("/dev/pts");
     // /proc/uptime, the clock (vfs_proc)
     vfs_boot_ms = __time();
-    vfs_mkdir("/proc");
+    vfs_procdir = vfs_mkdir("/proc");
     if ((vn = vfs_ramfile("/proc/uptime"))) vn->type = VN_PROC;
     // /proc/kmsg: the kernel log, which dmesg prints (console.c)
     if ((vn = vfs_ramfile("/proc/kmsg"))) vn->type = VN_PROC;
@@ -317,6 +336,8 @@ void vfs_init() {
     if ((vn = vfs_ramfile("/proc/mounts"))) vn->type = VN_PROC;
     // /proc/disks: the block devices (blk.c)
     if ((vn = vfs_ramfile("/proc/disks"))) vn->type = VN_PROC;
+    // /proc/random: strong, weak or none, the random numbers' source (vfs_proc)
+    if ((vn = vfs_ramfile("/proc/random"))) vn->type = VN_PROC;
     vfs_cache_init();
     // /var/log/kernel: the console, logged (console.c)
     con_logopen();
@@ -628,6 +649,14 @@ char *vfs_malloc(int n) {
 // Growable storage for RAM files and pipes. c4m's realloc opcode is
 // the known-broken one, so this is malloc + copy + free by hand. A
 // file grown is about to change: it leaves the cache.
+//
+// Up to VN_STEP the buffer doubles. Past it, it is made a quarter bigger
+// than asked (in 64 KB), and when even that is not there in one piece,
+// exactly what was asked: the old buffer is held while the new one is
+// filled, and doubling asked for one block twice the file's size. A
+// second 44 MB file, or a cp of one, stopped at 32 MB ("no room") with
+// two thirds of the memory free (2026-12-09, duke3d.grp over FTP).
+enum { VN_STEP = 1048576, VN_ROUND = 65535 };
 static int vn_grow(struct vnode *vn, int need) {
     char *nd;
     int cap;
@@ -635,8 +664,12 @@ static int vn_grow(struct vnode *vn, int need) {
     if (vn->cap >= need) return 1;
     if (vn->backed) vn_unback(vn);
     cap = vn->cap ? vn->cap : 64;
-    while (cap < need) cap = cap * 2;
-    if (!(nd = vfs_malloc(cap))) return 0;
+    if (need <= VN_STEP) { while (cap < need) cap = cap * 2; }
+    else if (need < 1073741824) cap = (need + need / 4 + VN_ROUND) & ~VN_ROUND;
+    else cap = need;
+    nd = vfs_malloc(cap);
+    if (!nd && need > VN_STEP && cap > need) { cap = need; nd = vfs_malloc(cap); }
+    if (!nd) return 0;
     memset(nd, 0, cap);
     if (vn->size) memcpy(nd, vn->data, vn->size);
     if (vn->data) free(vn->data);
@@ -645,9 +678,42 @@ static int vn_grow(struct vnode *vn, int need) {
     return 1;
 }
 
+// A RAM file's buffer given back down to its bytes and a page past them,
+// once its last writer has closed it and nobody else has it open
+// (file_unref). A buffer grows by doubling (vn_grow), so a file written
+// whole could hold nearly twice its size for as long as it was there: the
+// tree unpacked into RAM held 38 MB for 27 MB of files, and the kernel's
+// own image in /build, past 1 MB since its terminals (docs/c4ix-ssh.md,
+// S1), a buffer of 2 MB -- the 2 MB test-c4ix-swap's machine went short
+// of. Only where it gives back VN_TRIM_MIN or more; the page left over is
+// for an append, which then need not double it straight away. Not a disk's
+// file (its blocks are what SYS_FMAP and the hypervisor's C_BOOTMAP name),
+// one in the cache (backed: vfs_reclaim's), one whose bytes a caller has
+// in place (held: vfs_getdata), nor without the MMU, where C4KE's
+// VFS_GET hands a program the bytes in place for good, with no mark on the
+// file that says so.
+enum { VN_TRIM_MIN = 65536 };
+static void vn_trim(struct vnode *vn) {
+    char *nd;
+    int cap;
+    if (!mmu_on || vn->type != VN_RAMFILE || vn->lazy || vn->e2 || vn->backed || vn->held || !vn->data) return;
+    cap = (vn->size / 4096 + 1) * 4096;
+    if (vn->cap - cap < VN_TRIM_MIN) return;
+    if (!(nd = vfs_malloc(cap))) return;
+    memcpy(nd, vn->data, vn->size);
+    memset(nd + vn->size, 0, cap - vn->size);
+    free(vn->data);
+    vn->data = nd;
+    vn->cap = cap;
+}
+
 static void vn_release(struct vnode *vn) {
     --vn->refs;
     if (vn->refs > 0) return;
+    // a pty's side closed: /dev/pts/N stays, a master goes (console.c)
+    if (vn->type == VN_PTS) { tty_closed(vn); return; }
+    if (vn->type == VN_PTM) tty_closed(vn);
+    if (vn->type == VN_PTMX) return;
     if (vn->type == VN_HOSTFILE) { close(vn->host); }
     if (vn->type == VN_SOCK) net_close(vn->host);
     // RAM files and directories outlive their descriptors: they ARE
@@ -656,6 +722,15 @@ static void vn_release(struct vnode *vn) {
     if (vn->type == VN_PROC) return;
     if (vn->type == VN_DIR) return;
     if (vn->type == VN_CONSOLE) return;
+    // So does anything else a directory lists, whatever its type: /dev/null
+    // and /dev/urandom were freed at their last close while /dev still
+    // listed them, and the slot came back as the next file made, in two
+    // directories' lists at once. Dropbear's key, made after it read
+    // /dev/urandom, closed /tmp's list on itself, and the next walk of /tmp
+    // spun with the interrupts off (dropbearkey -t stopped the machine).
+    // What goes is what has no name: a pipe, a socket, a host descriptor, a
+    // pty's master (vn_alloc's, parent 0).
+    if (vn->parent) return;
     if (vn->data) free(vn->data);
     sl4b_free(vn_cache, (char *)vn);
 }
@@ -1304,24 +1379,29 @@ char *vfs_fname(int i) {
 // is the vnode itself, so the file moves into its first link's place and
 // takes that link's name; open descriptors, which point at the vnode,
 // never notice.
-int vfs_unlink(char *path) {
-    struct vnode *vn, *l;
+
+// The errnos a rename says, negated (libc.h's numbers, which are Linux's)
+enum { VE_PERM = 1, VE_NOENT = 2, VE_BUSY = 16, VE_XDEV = 18, VE_NOTDIR = 20, VE_ISDIR = 21,
+       VE_INVAL = 22, VE_NOSPC = 28, VE_ROFS = 30, VE_NAMETOOLONG = 36, VE_NOTEMPTY = 39 };
+
+// May VN's entry go (an unlink, or a rename over it): 0, or an errno. A
+// directory must be empty and not open, a file's last name not open. A
+// disk's mount point is unmounted, not removed, and a RAM entry in a
+// disk's directory (/tmp and /proc on a disk's /) is not the disk's to
+// remove.
+static int vn_unlinkable(struct vnode *vn) {
+    if (vn == rootdir || !vn->parent) return VE_BUSY;
+    if (vn->type == VN_DIR) { vfs_dirfill(vn); if (vn->child) return VE_NOTEMPTY; }
+    if (vn->type != VN_DIR && vn->type != VN_RAMFILE && vn->type != VN_LINK) return VE_PERM;
+    if (vn->e2 != vn->parent->e2 || (vn->e2 && vn->e2ino == 2)) return VE_BUSY;
+    if ((vn->type == VN_DIR || (vn->type == VN_RAMFILE && !vn->nlinks)) && vn->refs > 0) return VE_BUSY;
+    return 0;
+}
+
+// VN's entry out of the tree, the disk's done already (vn_unlinkable said yes)
+static void vn_unlink_mem(struct vnode *vn) {
+    struct vnode *l;
     struct task *t;
-    sched_lock();
-    vn = vfs_walk2(path, 0, 0);
-    if (vn && vn->type == VN_DIR) vfs_dirfill(vn);
-    if (!vn || vn == rootdir || !vn->parent ||
-        (vn->type == VN_DIR && vn->child) ||
-        (vn->type != VN_DIR && vn->type != VN_RAMFILE && vn->type != VN_LINK)) { sched_unlock(); return -1; }
-    // a disk's mount point is unmounted, not removed; an entry on a disk
-    // goes from the disk first (an open file there stays, as the VFS's does)
-    if (vn->e2 && (vn->parent->e2 != vn->e2 || vn->e2ino == 2)) { sched_unlock(); return -1; }
-    if (vn->parent->e2) {
-        if (vn->type == VN_RAMFILE && !vn->nlinks && vn->refs > 0) { sched_unlock(); return -1; }
-        if (ext2_unlink(vn->parent->e2, vn->parent->e2ino, vn->name) < 0) { sched_unlock(); return -1; }
-        ext2_commit(vn->parent->e2);
-        if (vn->type == VN_RAMFILE && !vn->nlinks) vn->e2dirty = 0;
-    }
     if (vn->type == VN_LINK) {
         vn_detach(vn);
         l = vn->target;
@@ -1333,8 +1413,7 @@ int vfs_unlink(char *path) {
         }
         --vn->target->nlinks;
         sl4b_free(vn_cache, (char *)vn);
-        sched_unlock();
-        return 0;
+        return;
     }
     if (vn->nlinks) {
         l = vn->links;
@@ -1347,10 +1426,8 @@ int vfs_unlink(char *path) {
         vn->next = vn->parent->child;
         vn->parent->child = vn;
         sl4b_free(vn_cache, (char *)l);
-        sched_unlock();
-        return 0;
+        return;
     }
-    if (vn->refs > 0) { sched_unlock(); return -1; }
     vn_detach(vn);
     if (vn->type == VN_RAMFILE) {
         cache_out(vn);
@@ -1365,29 +1442,117 @@ int vfs_unlink(char *path) {
         while (t && t->cwd != vn) t = t->next;
         if (!t) { if (vn->hostname) free(vn->hostname); vn->hostname = 0; sl4b_free(vn_cache, (char *)vn); }
     }
+}
+
+int vfs_unlink(char *path) {
+    struct vnode *vn;
+    sched_lock();
+    vn = vfs_walk2(path, 0, 0);
+    if (!vn || vn_unlinkable(vn)) { sched_unlock(); return -1; }
+    // an entry on a disk goes from the disk first (an open file there
+    // stays, as the VFS's does)
+    if (vn->parent->e2) {
+        if (ext2_unlink(vn->parent->e2, vn->parent->e2ino, vn->name) < 0) { sched_unlock(); return -1; }
+        ext2_commit(vn->parent->e2);
+        if (vn->type == VN_RAMFILE && !vn->nlinks) vn->e2dirty = 0;
+    }
+    vn_unlink_mem(vn);
     sched_unlock();
     return 0;
 }
 
-// A new name in the same directory. NEWNAME is one component: no '/',
-// not "." or "..", and not a name the directory already has.
-int vfs_rename(char *path, char *newname) {
-    struct vnode *vn;
-    int n;
-    n = 0;
-    while (newname[n]) { if (newname[n] == '/') return -1; ++n; }
-    if (!n || n >= VN_NAME_MAX) return -1;
-    if (newname[0] == '.' && (n == 1 || (n == 2 && newname[1] == '.'))) return -1;
+// PATH's entry moved to NEWPATH, rename(2)'s way: anywhere on its own
+// filesystem -- the RAM's, or one disk's -- under a new name, and what
+// NEWPATH names already goes (a file, or an empty directory; not one that
+// is open). A NEWPATH with no '/' is a new name in PATH's own directory,
+// as the call was before it moved things (Files' Rename passes one); libc
+// writes a bare name of the working directory's as "./NAME". 0, or an
+// errno negated: EXDEV to another filesystem or across a mount (mv copies
+// then), EINVAL a directory into itself, ENOTEMPTY, EISDIR, ENOTDIR, EBUSY
+// a mount point, the root or an open target. A link moves, not its file.
+int vfs_rename(char *path, char *newpath) {
+    char dpath[PATH_MAX];
+    struct vnode *vn, *d, *t, *p;
+    struct e2fs *fs;
+    char *name;
+    int n, k, nl, slash, bare, r;
+    n = 0; bare = 1;
+    while (newpath[n]) { if (newpath[n] == '/') bare = 0; ++n; }
+    if (!n) return 0 - VE_NOENT;
+    if (n >= PATH_MAX) return 0 - VE_NAMETOOLONG;
+    memcpy(dpath, newpath, n + 1);
+    // "DIR/": DIR itself, which must then be a directory
+    slash = 0;
+    while (n > 1 && dpath[n - 1] == '/') { --n; slash = 1; }
+    dpath[n] = 0;
+    k = n;
+    while (k > 0 && dpath[k - 1] != '/') --k;
+    name = dpath + k;
+    nl = n - k;
+    if (!nl) return 0 - VE_BUSY;                  // "/"
+    if (nl >= VN_NAME_MAX) return 0 - VE_NAMETOOLONG;
+    if (name[0] == '.' && (nl == 1 || (nl == 2 && name[1] == '.'))) return 0 - VE_INVAL;
     sched_lock();
-    vn = vfs_walk2(path, 0, 0);   // a link is renamed, not its file
-    if (!vn || vn == rootdir || !vn->parent || vn->type == VN_PROC || vfs_child(vn->parent, newname, n)) { sched_unlock(); return -1; }
-    if (vn->parent->e2 && ext2_rename(vn->parent->e2, vn->parent->e2ino, vn->name, vn->parent->e2ino, newname) < 0) {
-        ext2_commit(vn->parent->e2);
-        sched_unlock();
-        return -1;
+    vn = vfs_walk2(path, 0, 0);
+    r = 0;
+    if (!vn) r = VE_NOENT;
+    else if (vn == rootdir || vn == vfs_troot() || !vn->parent || vn == vfs_procdir || vn == vfs_devdir) r = VE_BUSY;
+    else if (vn->type != VN_RAMFILE && vn->type != VN_DIR && vn->type != VN_LINK) r = VE_PERM;
+    else if (slash && vn->type != VN_DIR) r = VE_NOTDIR;
+    if (r) { sched_unlock(); return 0 - r; }
+    // NEWPATH's directory
+    if (bare) d = vn->parent;
+    else if (!k) d = vfs_cwd();                   // "NAME/"
+    else if (k == 1) d = vfs_walk("/", 0, 0);     // "/NAME": the task's /
+    else { dpath[k - 1] = 0; d = vfs_walk(dpath, 0, 0); }
+    if (!d) r = VE_NOENT;
+    else if (d->type != VN_DIR) r = VE_NOTDIR;
+    else if (d == vfs_procdir || d == vfs_devdir) r = VE_PERM;
+    // a directory not into itself, nor anything under it
+    if (!r && vn->type == VN_DIR) {
+        p = d;
+        while (p) {
+            if (p == vn) { r = VE_INVAL; break; }
+            if (p == rootdir || p->parent == p) break;
+            p = p->parent;
+        }
     }
-    if (vn->parent->e2) ext2_commit(vn->parent->e2);
-    vfs_namecpy(vn->name, newname);
+    // the same filesystem: a mount point, or a RAM entry in a disk's
+    // directory, is none of its directory's to move
+    fs = 0;
+    if (!r) {
+        fs = vn->parent->e2;
+        if (vn->e2 != fs || (vn->e2 && vn->e2ino == 2)) r = VE_BUSY;
+        else if (d->e2 != fs) r = VE_XDEV;
+    }
+    if (r) { sched_unlock(); return 0 - r; }
+    t = vfs_child(d, name, nl);
+    if (t) {
+        // two names of one file: nothing to do (rename(2) does nothing)
+        if (t == vn || vn_res(t) == vn_res(vn) ||
+            (fs && vn_res(t)->e2 == fs && vn_res(t)->e2ino == vn_res(vn)->e2ino)) { sched_unlock(); return 0; }
+        if (vn->type == VN_DIR) { if (t->type != VN_DIR) r = VE_NOTDIR; }
+        else if (t->type == VN_DIR) r = VE_ISDIR;
+        if (!r) r = vn_unlinkable(t);
+        if (!r && vn_res(t)->held) r = VE_BUSY;  // its bytes in use where they are
+        if (r) { sched_unlock(); return 0 - r; }
+    }
+    if (fs) {
+        // the disk's first: it moves a directory's ".." and the link counts
+        if (ext2_rename(fs, vn->parent->e2ino, vn->name, d->e2ino, name) < 0) {
+            ext2_commit(fs);
+            sched_unlock();
+            return 0 - (ext2_ro(fs) ? VE_ROFS : VE_NOSPC);
+        }
+        ext2_commit(fs);
+        if (t && t->type == VN_RAMFILE && !t->nlinks) t->e2dirty = 0;
+    }
+    if (t) vn_unlink_mem(t);
+    vn_detach(vn);
+    vfs_namecpy2(vn->name, name, nl);
+    vn->parent = d;
+    vn->next = d->child;
+    d->child = vn;
     sched_unlock();
     return 0;
 }
@@ -1685,6 +1850,7 @@ struct vnode *vn_hostfile(int host) {
 // reader instead of stopping the machine inside a host read.
 int vfs_readable(struct vnode *vn, int pos) {
     if (vn->type == VN_CONSOLE) return con_poll();
+    if (vn->type == VN_PTM || vn->type == VN_PTS) return tty_readable(vn, pos);
     // a socket: a datagram waiting, or the deadline POS (net.c, SYS_RECVFROM) passed
     if (vn->type == VN_SOCK) return net_readable(vn->host) || (pos && __time() - pos >= 0);
     if (vn->type != VN_PIPE) return 1;
@@ -1702,6 +1868,7 @@ int vfs_pollev(struct file *f) {
     vn = f->vn;
     if (vn->type == VN_SOCK) return net_pollev(vn->host);
     if (vn->type == VN_CONSOLE) return (con_poll() ? POLL_IN : 0) | POLL_OUT;
+    if (vn->type == VN_PTM || vn->type == VN_PTS) return tty_pollev(f);
     if (vn->type != VN_PIPE) return POLL_IN | POLL_OUT;
     if ((f->flags & 3) != C4IX_O_RDONLY) return POLL_OUT;
     r = vn->size > vn->rpos ? POLL_IN : 0;
@@ -1718,6 +1885,7 @@ int vfs_read(struct file *f, char *buf, int len) {
     if (vn->type == VN_CONSOLE) { sched_unlock(); return con_read(buf, len); }
     if (vn->type == VN_HOSTFILE) { sched_unlock(); return read(vn->host, buf, len); }
     if (vn->type == VN_SOCK) { sched_unlock(); return net_read(vn->host, buf, len); }
+    if (vn->type == VN_PTM || vn->type == VN_PTS) { n = tty_take(vn, buf, len); sched_unlock(); return n; }
 
     if (vn->type == VN_PIPE) {
         n = vn->size - vn->rpos;
@@ -1842,6 +2010,7 @@ int vfs_write(struct file *f, char *buf, int len) {
     }
     if (vn->type == VN_HOSTFILE) { sched_unlock(); return -1; }  // no write()
     if (vn->type == VN_SOCK) { sched_unlock(); return net_write(vn->host, buf, len); }   // TCP's (sys_write waits for room)
+    if (vn->type == VN_PTM || vn->type == VN_PTS) { i = tty_write(vn, buf, len); sched_unlock(); return i; }
     if (vn->type == VN_DIR || vn->type == VN_PROC) { sched_unlock(); return -1; }
     if (vn->type == VN_NULL || vn->type == VN_RANDOM) { sched_unlock(); return len; }
 
@@ -1941,6 +2110,9 @@ static int file_unref(struct file *f) {
         sched_wake = 1;
         if (!f->vn->writers && f->vn->type == VN_PIPE) sched_pipewake(f->vn);
         if (!f->vn->writers && f->vn->e2dirty) r = e2_flush(f->vn);   // on a disk: written back
+        // ... and in RAM, what its buffer holds past it given back, when
+        // this was the last description of it (vn_trim)
+        if (!f->vn->writers && f->vn->refs == 1) vn_trim(f->vn);
     }
     vn_release(f->vn);
     sl4b_free(file_cache, (char *)f);

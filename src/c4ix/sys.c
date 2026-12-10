@@ -31,7 +31,7 @@ int sys_restart;    // set when the current syscall must be re-issued
 // Park the running task on a vnode. In trap context the handler
 // rewinds the pc; in kernel context the caller spins on yield, which
 // costs one context switch rather than one syscall.
-static int sys_block(struct vnode *vn, int pos) {
+int sys_block(struct vnode *vn, int pos) {
     struct task *t;
     t = sched_current();
     t->block_vn = vn;
@@ -44,7 +44,7 @@ static int sys_block(struct vnode *vn, int pos) {
 
 // Sleep MS ms and run the syscall again (TCP's waits for room to write
 // and for a handshake, which nothing wakes a blocked task for)
-static int sys_nap(int ms) {
+int sys_nap(int ms) {
     struct task *t;
     int until;
     t = sched_current();
@@ -203,6 +203,12 @@ int sys_write(int fd, char *buf, int len) {
     int r;
     t = sched_current();
     if (!(f = fd_get(t, fd))) return -1;
+    // a terminal's reader that has TTY_QMAX unread: the writer waits, a ms at a time
+    while ((f->vn->type == VN_PTM || f->vn->type == VN_PTS) && !tty_room(f->vn)) {
+        if (f->flags & C4IX_O_NONBLOCK) return -1;
+        if (sys_nap(1)) return 0;                 // trap path: restarting
+        if (!(f = fd_get(t, fd))) return -1;
+    }
     if (f->vn->type != VN_SOCK) return vfs_write(f, buf, len);
     // a TCP connection's send ring full: the writer waits for room, a ms at a time
     while ((r = net_write(f->vn->host, buf, len)) == NET_AGAIN) {
@@ -223,6 +229,7 @@ int sys_read(int fd, char *buf, int len) {
 
     t = sched_current();
     if (!(f = fd_get(t, fd))) return -1;
+    if (f->vn->type == VN_PTM || f->vn->type == VN_PTS) return tty_sysread(t, fd, buf, len);
     while (!vfs_readable(f->vn, f->pos)) {
         // non-blocking: nothing yet is -1 (EAGAIN), and the caller polls
         if (f->flags & C4IX_O_NONBLOCK) return -1;
@@ -493,6 +500,8 @@ int sys_open(char *path, int flags) {
 
     t = sched_current();
     if ((e = sys_exe(path))) path = e;
+    // a task with a controlling terminal (a pty's, console.c): /dev/tty is it
+    if (sys_same(path, "/dev/tty") && (vn = tty_cttyvn(t))) return tty_openslave(t, vn, flags | C4IX_O_NOCTTY);
     if ((sys_same(path, "/dev/stdin") || sys_same(path, "/dev/tty"))
         && (in = fd_get(t, FD_STDIN)) && in->vn->type != VN_CONSOLE)
         return fd_open_vnode(t, in->vn, C4IX_O_RDONLY | (flags & C4IX_O_NONBLOCK));
@@ -504,6 +513,8 @@ int sys_open(char *path, int flags) {
     }
     if ((vn = vfs_lookup(path))) {
         if (vn->type == VN_PROC && (flags & 3)) return -1;   // /proc/uptime is read-only
+        if (vn->type == VN_PTMX) return tty_openpt(t, flags);
+        if (vn->type == VN_PTS) return tty_openslave(t, vn, flags);
         if ((flags & C4IX_O_TRUNC) && vn->type != VN_NULL && vn->type != VN_RANDOM) vfs_truncate(vn, 0);   // the host bytes are not wanted
         return fd_open_vnode(t, vn, flags);
     }
@@ -715,6 +726,8 @@ static void sys_exec_takeover(struct task *t, struct task *l) {
     int id, k;
     id = t->id; t->id = l->id; l->id = id;
     t->parent = l->parent;
+    t->sid = l->sid;
+    t->pgid = l->pgid;
     l->parent = 0 - 1;
     k = 0;
     while (k < FD_MAX) {
@@ -1277,6 +1290,15 @@ static int rng_ready;           // 0 never seeded, 1 weak, 2 from the window, 3 
 
 static int world_caps() { return (__c4_info() & C4IX_I_WORLD) ? *(int *)W_CAPS : 0; }
 
+// the machine's source of random numbers, as /proc/random says it (vfs.c):
+// 2 a cryptographic one, 1 one that is not, 0 none (the cycle counter and
+// the clock are all the generator's key has)
+int rng_source() {
+    int caps;
+    caps = world_caps();
+    return (caps & WC_STRONG) ? 2 : (caps & WC_RANDOM) ? 1 : 0;
+}
+
 // the date: whole seconds since 1970 UTC, and *ms past them; 0 with none
 static int wall_s0, wall_ms0, wall_t0, wall_got;   // the date at TIME wall_t0
 int k_wall(int *ms) {
@@ -1449,6 +1471,7 @@ static int sys_args_ok(int num, int *args) {
     case SYS_ALARM:    return !args[2] || uaccess(args[2], 2 * sizeof(int), 1);
     case SYS_READLINK: return ustrlen((char *)args[0]) >= 0 && args[2] > 0 && uaccess(args[1], args[2], 1);
     case SYS_POLL:     return args[1] <= 0 || args[1] > POLL_MAX || uaccess(args[0], args[1] * 3 * sizeof(int), 1);
+    case SYS_TTY:      return (args[0] != TTY_GETATTR && args[0] != TTY_SETATTR) || uaccess(args[2], TW_WORDS * sizeof(int), args[0] == TTY_GETATTR);
     }
     return 1;
 }
@@ -1506,7 +1529,13 @@ int sys_dispatch(int num, int *args) {
     // C4IX's own shell too: `jobs` could list a background task and
     // nothing could stop it. A C4IX program installs no handlers, so
     // for one of those this is simply "cancel that job".
-    case SYS_KILL:     return ck_kill(args[0], args[1]);
+    // ... and a process group's, -args[0] (console.c, "terminals"); 0 the caller's
+    case SYS_KILL:
+        if (args[0] < 0) return tty_killpg(0 - args[0], args[1]);
+        if (args[0] == 0) return t && t->pgid ? tty_killpg(t->pgid, args[1]) : -1;
+        return ck_kill(args[0], args[1]);
+    // terminals and sessions (c4ix.h SYS_TTY)
+    case SYS_TTY:      return tty_sys(t, args[0], args[1], args[2]);
     case SYS_YIELD:    sched_yield(); return 0;
     // Bytes waiting on fd, without ever blocking: the desktop reads every
     // terminal's pipe from one loop. 0 means empty with a writer still
@@ -1519,6 +1548,7 @@ int sys_dispatch(int num, int *args) {
         }
         if (f->vn->type == VN_CONSOLE) return con_poll() ? 1 : 0;
         if (f->vn->type == VN_SOCK) return net_avail(f->vn->host);
+        if (f->vn->type == VN_PTM || f->vn->type == VN_PTS) return tty_avail(f->vn);
         if (f->vn->type == VN_RAMFILE || f->vn->type == VN_PROC) return f->vn->size > f->pos ? f->vn->size - f->pos : -1;
         return 1;
     case SYS_INTR:     return sched_intr_below(task_get(args[0]));
@@ -1569,7 +1599,7 @@ int sys_dispatch(int num, int *args) {
         return nr;
     case SYS_BIND: case SYS_SENDTO: case SYS_RECVFROM:
         if (!t || !(f = fd_get(t, args[0])) || f->vn->type != VN_SOCK) return -1;
-        if (num == SYS_BIND) return net_bind(f->vn->host, args[1]);
+        if (num == SYS_BIND) return net_bind(f->vn->host, args[1], args[2]);
         if (num == SYS_SENDTO) return net_sendto(f->vn->host, (int *)args[1]);
         // a datagram, or a wait for one (as a pipe's reader waits) until the deadline
         w = (int *)args[1];

@@ -1818,9 +1818,15 @@
 (define p:inlocal false)
 (define p:linit (lambda ()
 	(begin
+		;; restored, not cleared: a compound literal's brace list is read
+		;; by this too, and one nested in a local's list must leave the
+		;; rest of that list local (libcrux's Eurydice_slice_split_at,
+		;; `(T){ .fst = (S){...}, .snd = (S){...} }`: the second member
+		;; was read as a global's, and was "not a constant")
+		(define was p:inlocal)
 		(set! p:inlocal true)
 		(define r (p:braceinit))
-		(set! p:inlocal false)
+		(set! p:inlocal was)
 		r)))
 (define p:exprleaf? (lambda ()
 	(if (= (p:kind) 'Str) false

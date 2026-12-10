@@ -23,6 +23,12 @@
 //   *.c, a?.txt     -- wildcards in a word's last component (sh_glob)
 //   builtins        -- exit, jobs, wait, cd, pwd, rm [-r] [-f], mv, help
 //   PATH=/bin:...   -- where a bare name is looked for (sh_candidate)
+//   a ; b           -- one command after another (sh_line)
+//   $NAME, $?       -- a word that is all of one: the environment's
+//                      NAME (execve's, which spawns pass on), or the
+//                      last command's status (sh_var)
+//   sh -c 'CMD'     -- CMD alone, its status the shell's: how an SSH
+//                      server runs `ssh host CMD` (docs/c4ix-ssh.md, S2)
 //
 
 #include "c4ix_user.h"
@@ -468,6 +474,137 @@ static void sh_waitall() {
 // ---- builtins ----
 //
 // Returns 1 if the word was a builtin and has been handled.
+// ---- mv ----
+//
+//   mv SRC DST      SRC renamed DST, or moved there: anywhere on its own
+//                   filesystem (urename), a file DST names replaced
+//   mv SRC DIR      into DIR under its own name, when DIR is a directory
+//                   or is written with a '/' at its end
+//   mv SRC... DIR   each into DIR
+//
+// To another filesystem -- a disk and the RAM, two disks -- the kernel
+// says EXDEV, and SRC is copied instead, a directory with all in it, and
+// removed once the copy is whole.
+enum { MV_XDEV = 18, MV_BUF = 8192 };   // EXDEV (libc.h)
+
+static char *mv_buf;
+
+static int sh_isdir(char *p) {
+    int st[4];
+    return ustat(p, st) == 0 && st[0] == 1;
+}
+
+// P's last component into OUT (NAME_MAX), past any '/' at its end
+static void mv_base(char *p, char *out) {
+    int n, k;
+    n = ustrlen(p);
+    while (n > 1 && p[n - 1] == '/') --n;
+    k = n;
+    while (k > 0 && p[k - 1] != '/') --k;
+    if (n - k >= NAME_MAX) n = k + NAME_MAX - 1;
+    n = n - k;
+    out[n] = 0;
+    while (n > 0) { --n; out[n] = p[k + n]; }
+}
+
+static char *mv_why(int r) {
+    if (r == 0 - 2) return "no such file or directory";
+    if (r == 0 - 22) return "a directory cannot go into itself";
+    if (r == 0 - 39) return "a directory with things in it is in the way";
+    if (r == 0 - 21) return "a directory is in the way";
+    if (r == 0 - 20) return "not a directory";
+    if (r == 0 - 16) return "in use, or a mount point";
+    if (r == 0 - 30) return "the disk is read-only";
+    if (r == 0 - 28) return "no room on the disk";
+    if (r == 0 - 36) return "the name is too long";
+    return "not allowed";
+}
+
+static int mv_copyfile(char *src, char *dst) {
+    int in, out, n, bad;
+    if ((in = uopen(src, O_RD)) < 0) { uprintf("mv: cannot read %s\n", src); return 1; }
+    if ((out = uopen(dst, O_WR + O_CREATE + O_TRUNCATE)) < 0) {
+        uclose(in);
+        uprintf("mv: cannot write %s\n", dst);
+        return 1;
+    }
+    bad = 0;
+    while ((n = uread(in, mv_buf, MV_BUF)) > 0) {
+        if (write(out, mv_buf, n) != n) { uprintf("mv: %s: no room (the disk is full, or memory)\n", dst); bad = 1; break; }
+    }
+    if (n < 0) { uprintf("mv: %s: a read failed\n", src); bad = 1; }
+    uclose(in);
+    // a disk's file is written back at the close: that can find it full
+    if (uclose(out) < 0 && !bad) { uprintf("mv: %s: could not be written to its disk\n", dst); bad = 1; }
+    if (bad) uunlink(dst);
+    return bad;
+}
+static int mv_copy(char *src, char *dst);
+static int mv_copydir(char *src, char *dst) {
+    char name[NAME_MAX], s[PATHW], d[PATHW];
+    int i, bad;
+    if (umkdir(dst) < 0 && !sh_isdir(dst)) { uprintf("mv: cannot make %s\n", dst); return 1; }
+    bad = 0;
+    i = 0;
+    while (ureaddir(src, i, name) >= 0) {
+        if (upathjoin(s, PATHW, src, name) < 0 || upathjoin(d, PATHW, dst, name) < 0) { uprintf("mv: %s/%s: too long\n", src, name); ++bad; }
+        else bad = bad + mv_copy(s, d);
+        ++i;
+    }
+    return bad;
+}
+static int mv_copy(char *src, char *dst) {
+    if (sh_isdir(src)) return mv_copydir(src, dst);
+    return mv_copyfile(src, dst);
+}
+
+// SRC to DST, which is where it goes (not a directory to go into)
+static void mv_one(char *src, char *dst) {
+    char rel[PATHW];
+    char *to;
+    int r;
+    // to urename a name with no '/' is one in SRC's directory: here, the
+    // working directory's
+    to = dst;
+    if (!sh_has(dst, "/")) {
+        if (ustrlen(dst) + 3 > PATHW) { uprintf("mv: %s: too long\n", dst); return; }
+        rel[0] = '.'; rel[1] = '/';
+        ustrcpy(rel + 2, dst);
+        to = rel;
+    }
+    if (!(r = urename(src, to))) return;
+    if (r != 0 - MV_XDEV) { uprintf("mv: cannot move %s to %s: %s\n", src, dst, mv_why(r)); return; }
+    // another filesystem: a copy, then the original goes
+    if (!(mv_buf = (char *)ualloc(MV_BUF))) { uprintf("mv: no memory to copy %s\n", src); return; }
+    if (mv_copy(src, dst)) uprintf("mv: %s is on another disk and could not all be copied: left where it is\n", src);
+    else if (sh_isdir(src)) { if (sh_rmtree(src, 1)) uprintf("mv: copied to %s, but %s could not all be removed\n", dst, src); }
+    else if (uunlink(src) < 0) uprintf("mv: copied to %s, but %s could not be removed\n", dst, src);
+    free(mv_buf);
+    mv_buf = 0;
+}
+
+static void sh_mv(char **argv, int argc) {
+    char d[PATHW], b[NAME_MAX];
+    char *dst;
+    int k, n, todir;
+    if (argc < 3) { uprintf("usage: mv SRC DST, or mv SRC... DIR\n"); return; }
+    dst = argv[argc - 1];
+    n = ustrlen(dst);
+    todir = sh_isdir(dst);
+    if (!todir && n && dst[n - 1] == '/') { uprintf("mv: no directory %s\n", dst); return; }
+    if (argc > 3 && !todir) { uprintf("mv: %s is not a directory\n", dst); return; }
+    k = 1;
+    while (k < argc - 1) {
+        if (!todir) mv_one(argv[k], dst);
+        else {
+            mv_base(argv[k], b);
+            if (upathjoin(d, PATHW, dst, b) < 0) uprintf("mv: %s/%s: too long\n", dst, b);
+            else mv_one(argv[k], d);
+        }
+        ++k;
+    }
+}
+
 static int sh_exiting;
 static int sh_status;
 static int sh_path_owned;   // sh_path is a PATH= line's copy, to free
@@ -504,6 +641,7 @@ static int sh_builtin(char **argv, int argc) {
         uprintf("  kill [-SIG] %%JOB | PID   default signal 15 (TERM)\n");
         uprintf("  wait [PID]                every job, or task PID\n");
         uprintf("  rm [-r] [-f] PATH...      -r: a directory and all in it\n");
+        uprintf("  mv SRC DST | SRC... DIR   a new name, or moved (into DIR)\n");
         uprintf("  PATH=DIR:DIR...           where a command is looked for\n");
         uprintf("wildcards: * and ? in a word's last part, as in rm /build/bin/*\n");
         uprintf("PATH=%s\n", sh_path);
@@ -527,11 +665,7 @@ static int sh_builtin(char **argv, int argc) {
     }
     // the syscalls Files and the IDE use, for the console too
     if (!ustrcmp(argv[0], "rm")) { sh_rm(argv, argc); return 1; }
-    if (!ustrcmp(argv[0], "mv")) {
-        if (argc != 3) uprintf("usage: mv PATH NEWNAME (in the same directory)\n");
-        else if (urename(argv[1], argv[2]) < 0) uprintf("mv: cannot rename %s\n", argv[1]);
-        return 1;
-    }
+    if (!ustrcmp(argv[0], "mv")) { sh_mv(argv, argc); return 1; }
     if (!ustrcmp(argv[0], "pwd")) {
         char cwd[128];
         if (ugetcwd(cwd, 128) > 0) uprintf("%s\n", cwd);
@@ -542,6 +676,47 @@ static int sh_builtin(char **argv, int argc) {
 }
 
 // ---- running a line ----
+
+// $NAME and $?, when they are the whole word: NAME's value in the
+// environment execve gave this shell (Dropbear's TERM, HOME, SSH_TTY ...),
+// and the last command's status. Not inside a word, and no quotes: this
+// shell has none. NAME unset gives no word at all, as an unquoted one does.
+// The value lives in the environment, or in the buffer for $?.
+static int sh_last;          // the last command's status
+static char sh_lastbuf[12];
+
+static int sh_namechar(int c, int first) {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_' || (!first && c >= '0' && c <= '9');
+}
+
+// W's value, W itself when it is not a variable, or 0 for an unset one
+static char *sh_var(char *w) {
+    char **e;
+    char *n;
+    int k, v;
+    if (w[0] != '$') return w;
+    if (w[1] == '?' && !w[2]) {
+        // its digits, backwards into the end of the buffer
+        v = sh_last < 0 ? -sh_last : sh_last;
+        k = 11;
+        sh_lastbuf[k] = 0;
+        do { --k; sh_lastbuf[k] = '0' + v % 10; v = v / 10; } while (v);
+        if (sh_last < 0) { --k; sh_lastbuf[k] = '-'; }
+        return sh_lastbuf + k;
+    }
+    if (!sh_namechar(w[1], 1)) return w;
+    k = 2;
+    while (w[k]) { if (!sh_namechar(w[k], 0)) return w; ++k; }
+    e = uenviron();
+    while (e && *e) {
+        n = *e;
+        k = 1;
+        while (w[k] && n[k - 1] == w[k]) ++k;
+        if (!w[k] && n[k - 1] == '=') return n + k;
+        ++e;
+    }
+    return 0;
+}
 
 static int sh_runline(char **w, int nw) {
     char *argv[ARG_MAX];
@@ -572,6 +747,10 @@ static int sh_runline(char **w, int nw) {
         while (i < nw && w[i] != tok_pipe) {
             if (w[i] == tok_in) { ++i; if (i < nw) infile = w[i]; }
             else if (w[i] == tok_out) { ++i; if (i < nw) outfile = w[i]; }
+            else if (argc < ARG_MAX - 1 && w[i][0] == '$') {
+                // a variable's value is a word as it is, never a pattern
+                if ((cand = sh_var(w[i]))) { argv[argc] = cand; ++argc; }
+            }
             else if (argc < ARG_MAX - 1) {
                 k = sh_wild(w[i]) ? sh_glob(w[i], argv, argc, ARG_MAX - 1) : 0;
                 if (k) argc = argc + k;
@@ -677,13 +856,53 @@ static void sh_prompt() {
     else uprintf(inline_prompt ? "c4ix@%s$ " : "c4ix@%s$\n", host);
 }
 
+// Ctrl-C at an interactive shell does nothing to it, as a shell ignores
+// SIGINT: the console's goes to the job in front (sched.c), and only a
+// shell run from a shell, waiting at its own prompt, is in front itself.
+// Entered through a trap frame: the arguments are the trap's.
+static void sh_on_int(int type, int sig, int mode, int a, int *bp, int *sp, int *returnpc) {}
+
+// A line's commands, one after another: split at each ';', up to a '#'
+// that starts a word (a comment's ';' is the comment's). Each one's status
+// is $?'s. Stops at exit.
+static void sh_line(char *line) {
+    char *words[WORD_MAX];
+    char *p, *cmd;
+    int nw, end, word;
+    p = line;
+    end = 0;
+    while (!end && !sh_exiting) {
+        cmd = p;
+        word = 1;
+        while (*p && *p != ';' && !(word && *p == '#')) {
+            word = (*p == ' ' || *p == 9);
+            ++p;
+        }
+        if (*p == ';') { *p = 0; ++p; }
+        else { *p = 0; end = 1; }
+        nw = sh_split(cmd, words, WORD_MAX);
+        if (nw) sh_last = sh_runline(words, nw);
+    }
+}
+
 int main(int argc, char **argv) {
     char line[LINE_MAX];
-    char *words[WORD_MAX];
-    int nw, len, i, k, first;
+    int len, i, k, first;
 
     script_fd = STDIN;
     interactive = 1;
+    // -c CMD: CMD's commands and nothing more, as sh -c does; the status is
+    // the last one's, or exit's. An SSH server runs `ssh host CMD` so, with
+    // argv[0] the shell's name (Dropbear's execchild).
+    if (argc > 2 && !ustrcmp(argv[1], "-c")) {
+        interactive = 0;
+        k = 0;
+        while (argv[2][k] && k < LINE_MAX - 1) { line[k] = argv[2][k]; ++k; }
+        line[k] = 0;
+        sh_line(line);
+        if (njobs) sh_waitall();
+        return sh_exiting ? sh_status : sh_last;
+    }
     // -p first, for a prompt on the input line (above); then -e CMD, as
     // often as wanted: lines run first, as if typed at the prompt
     // (init --desktop: "desktop &", then "top")
@@ -697,9 +916,15 @@ int main(int argc, char **argv) {
             ufprintf(STDERR, "sh: cannot open %s\n", argv[i]);
             return 1;
         }
+        // the script is the shell's to read, not what it starts: a server
+        // the script started held it open, and an open file cannot be
+        // removed (vfs.c), so `sshd off` could not take /etc/rc's line out
+        ucloexec(script_fd, 1);
     }
-    if (interactive)
+    if (interactive) {
+        __c4_signal(2, (int *)&sh_on_int);
         uprintf("c4ix-sh -- 'help' for builtins, 'exit' or end-of-file to leave\n");
+    }
     i = first;
     while (i + 1 < argc && !ustrcmp(argv[i], "-e") && !sh_exiting) {
         k = 0;
@@ -707,8 +932,7 @@ int main(int argc, char **argv) {
         line[k] = 0;
         sh_prompt();
         if (interactive) uprintf("%s\n", line);
-        nw = sh_split(line, words, WORD_MAX);
-        if (nw) sh_runline(words, nw);
+        sh_line(line);
         i = i + 2;
     }
 
@@ -722,9 +946,7 @@ int main(int argc, char **argv) {
         // ESC E: an event the desktop's Terminal sent a program drawing in
         // it (window.h) that ended before reading it. Not a command.
         if (len >= 2 && line[0] == 27 && line[1] == 'E') continue;
-        nw = sh_split(line, words, WORD_MAX);
-        if (!nw) continue;
-        sh_runline(words, nw);
+        sh_line(line);
     }
 
     if (njobs) sh_waitall();

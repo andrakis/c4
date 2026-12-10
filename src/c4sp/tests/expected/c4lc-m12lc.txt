@@ -11,3 +11,5 @@ arr 6
 loop 20
 convert 440 4 40
 sizeof 5
+nested 1 2 3 4 / 5 10 7 8
+rows ab cde 0 / xy z

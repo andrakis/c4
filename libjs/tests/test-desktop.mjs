@@ -405,6 +405,84 @@ const tc = vm.dev.simMs();
 until(() => vm.dev.simMs() - tc > 1000, 2000);                // time enough for the shell to have run it
 check(has(/\^C/) && inputLine() === '' && !has(/libarc\.c4l/), 'Ctrl-C drops a line typed at the job, and the shell does not run it', screen());
 
+// ---- the Terminal resized: its grid follows the window, and what runs in it sees the size --
+{
+  // its scroll bar: the topmost window's, as tall as its rows; the window's
+  // bottom-right corner is 4 pixels past it (BORDER), its text 80 columns left
+  const bar = () => rects.filter(r => r.w === 16 && r.rgb === 0xe0e0e0 && (r.h - 4) % 16 === 0).pop();
+  const b0 = bar();
+  const x0 = b0.x - 80 * 8 - 2;
+  const endCol = t => (t.x - x0) / 8 + t.s.trimEnd().length;
+  const cx = b0.x + 16 + 2, cy = b0.y + b0.h + 2;
+  // as many more columns and rows as the screen has room for, up to 12 and 6
+  const dc = Math.min(12, Math.floor((SW - 4 - cx) / 8)), dr = Math.min(6, Math.floor((SH - TASK_H - 4 - cy) / 16));
+  const said = (r, c) => { key('l', 2, 76); type('stty size\n'); return until(() => termText(`${r} ${c}`).length > 0 && inputLine() === ''); };
+  check(said(25, 80), 'stty size: the Terminal is 25 rows of 80 columns', screen());
+  type('top\n');
+  const hint = () => frame.find(t => t.adv === 8 && /h for help, q to quit$/.test(t.s.trimEnd()));
+  check(until(() => hint() && endCol(hint()) === 78, 800), 'top fills its 80 columns', screen());
+  drag(cx, cy, cx + dc * 8, cy + dr * 16);
+  check(dc > 0 && until(() => hint() && endCol(hint()) === 78 + dc, 800),
+    `its window dragged ${dc} columns wider and ${dr} rows taller, top draws its screen that wide at once`, screen());
+  check(until(() => bar().h === (25 + dr) * 16 + 4), "and the Terminal's grid has the rows", JSON.stringify(bar()));
+  key('q');
+  until(() => has(/^c4ix@c4ix:\/\$/) && inputLine() === '', 400);
+  check(said(25 + dr, 80 + dc), `stty size says ${25 + dr} ${80 + dc}`, screen());
+  type(`echo ${'x'.repeat(78 + dc)}\n`);
+  check(until(() => termText('x'.repeat(78 + dc)).length > 0), 'a line that wide is one row of it', screen());
+  drag(cx + dc * 8, cy + dr * 16, cx, cy);
+  check(said(25, 80) && bar().h === 25 * 16 + 4, 'dragged back, it is 25 by 80 again', screen());
+}
+
+// ---- top in the Terminal maximised, then resized again while it runs ---------------------
+// Each time top must fill the grid it has: its header on the grid's first
+// row (nothing scrolled), its "h for help" ending two columns short of the
+// last, its last task on the row above the last (the last stays empty), or
+// short of it with every task shown; and no text of the Terminal's outside
+// the grid, left from a size it had before.
+{
+  const bar = () => rects.filter(r => r.w === 16 && r.rgb === 0xe0e0e0 && (r.h - 4) % 16 === 0).pop();
+  const lay = () => {
+    const b = bar(), h = frame.filter(t => t.adv === 8 && /^top - up /.test(t.s)).pop();
+    if (!b || !h) return 'no top, or no scroll bar';
+    const x0 = h.x, y0 = b.y + 2, cols = (b.x - 2 - x0) / 8, rows = (b.h - 4) / 16;
+    const row = t => (t.y - 1 - y0) / 16, end = t => (t.x - x0) / 8 + t.s.trimEnd().length;
+    const mono = frame.filter(t => t.adv === 8 && t.s.trim());
+    const inGrid = mono.filter(t => t.x >= x0 && t.y > y0 && t.y < y0 + rows * 16);
+    const stray = mono.filter(t => !inGrid.includes(t) || end(t) > cols).map(t => `${t.s.trim().slice(0, 20)}@${t.x},${t.y}`);
+    const hint = inGrid.find(t => /h for help, q to quit$/.test(t.s.trimEnd()));
+    const head = inGrid.find(t => /PID +PPID/.test(t.s));
+    const last = Math.max(...inGrid.map(row));
+    const m = inGrid.map(t => /^tasks (\d+)-(\d+) of (\d+)/.exec(t.s.trim())).find(Boolean);
+    const room = head ? rows - 2 - row(head) : -1;
+    const said = `${cols}x${rows}: header row ${row(h)}, hint ends ${hint && end(hint)}, PID row ${head && row(head)}, last row ${last}, ${m ? m[0] : 'all tasks shown'}`;
+    if (row(h) !== 0 || !hint || end(hint) !== cols - 2 || !head || last > rows - 2 ||
+        (m && (last !== rows - 2 || +m[2] - +m[1] + 1 !== room)) || stray.length) return said + (stray.length ? ', stray: ' + stray.join(' | ') : '');
+    return { cols, rows, room, said, scrolled: !!m };
+  };
+  const fits = (pred, budget = 800) => { let r; until(() => typeof (r = lay()) === 'object' && pred(r), budget); return r; };
+  key('l', 2, 76);
+  type('top\n');
+  let r = fits(r => r.cols === 80 && r.rows === 25);
+  check(typeof r === 'object', `top in the Terminal as it opened: ${r.said || r}`, screen());
+  dbl(/^Terminal - task/, all => all.filter(t => t.y < SH - TASK_H).pop());
+  r = fits(r => r.cols > 80 && r.rows > 25);
+  check(typeof r === 'object', `the Terminal maximised under it, top fills it: ${r.said || r}`, screen());
+  dbl(/^Terminal - task/, all => all.filter(t => t.y < SH - TASK_H).pop());
+  r = fits(r => r.cols === 80 && r.rows === 25);
+  check(typeof r === 'object', `restored, top is 80 by 25 again, nothing of the wider screen left: ${r.said || r}`, screen());
+  // fewer rows than top has tasks for: its list scrolls, to the row above the last
+  const b = bar(), cx = b.x + 16 + 2, cy = b.y + b.h + 2;
+  drag(cx, cy, cx - 16 * 8, cy - 13 * 16);
+  r = fits(r => r.cols === 64 && r.rows === 12);
+  check(typeof r === 'object' && r.scrolled, `dragged smaller as it runs, 64 by 12, top's list fills the rows it has: ${r.said || r}`, screen());
+  drag(cx - 16 * 8, cy - 13 * 16, cx, cy);
+  r = fits(r => r.cols === 80 && r.rows === 25);
+  check(typeof r === 'object', `and dragged back, 80 by 25: ${r.said || r}`, screen());
+  key('q');
+  check(until(() => has(/^c4ix@c4ix:\/\$/) && inputLine() === '', 400), 'q leaves top', screen());
+}
+
 // ---- c4m boots C4KE in the Terminal, and C4KE reads what is typed there ------------------
 // C4KE's shell polls /dev/stdin, which C4IX gave it as the machine's console;
 // in a Terminal that is nobody's keyboard, and every command waited for ever
@@ -1807,7 +1885,10 @@ type('123*456=');
 check(until(() => has('56088')), 'which still works there: 123 * 456 = 56088', screen().slice(-300));
 gui.event({ kind: 'resize', w: 800, h: 600 }); SW = 800; SH = 600;
 run(3e5);
-check(until(() => taskLine(0) && filling(800, 570) && !filling(640, 450)), 'back at 800x600, the taskbar and the maximised window follow', screen().slice(-400));
+// (drawn over anything 640x450: a Terminal is resizable, and at 640x480
+// the kit made those that did not fit that size, which they keep)
+const fillAt = (w, h) => rects.findLastIndex(r => r.x === 0 && r.y === 0 && r.w === w && r.h === h);
+check(until(() => taskLine(0) && filling(800, 570) && fillAt(800, 570) > fillAt(640, 450)), 'back at 800x600, the taskbar and the maximised window follow', screen().slice(-400));
 
 // ---- the volume: the tray's speaker, its slider and Mute (the sound card's MASTER) ------------
 // The popup sits over the tray: its slider runs from 100% at the top to

@@ -26,7 +26,7 @@ enum {
     SYS_FSTAT = 236, SYS_LINK = 237, SYS_FTRUNCATE = 238, SYS_ENVIRON = 239,
     SYS_DISPLAY = 240, SYS_AFFINITY = 242, SYS_NICE = 243, SYS_IOPERM = 244, SYS_MAPFROM = 245, SYS_RELAZY = 246,
     SYS_FDGIVE = 247, SYS_LSEEK64 = 256, SYS_FORK = 273, SYS_NOCLDWAIT = 274, SYS_FCHDIR = 275, SYS_CHROOT = 276,
-    SYS_HOSTNAME = 277, SYS_GETRANDOM = 278, SYS_CLOCK = 279
+    SYS_HOSTNAME = 277, SYS_GETRANDOM = 278, SYS_CLOCK = 279, SYS_WINSZ = 280
 };
 // libjs's display, taken from the desktop and given back (include/display.h)
 #ifndef __C4IX_DISPLAY_H
@@ -135,6 +135,12 @@ int  ugetrandom(char *buf, int len);
 // (1), into OUT[0] seconds and OUT[1] nanoseconds: 0, or -1 with no date
 // on this machine (c4ix.h SYS_CLOCK)
 int  uclock(int which, int *out);
+// A terminal's size (c4ix.h SYS_WINSZ): on fd FD, rows << 16 | columns, or
+// -1 where FD is no terminal of the desktop's (a program takes its own
+// default then); set on FD's pipe; SIGWINCH to PID and the job it runs
+int  uwinsize(int fd);
+int  uwinsize_set(int fd, int rows, int cols);
+int  uwinch(int pid);
 int  ureaddir(char *path, int index, char *name);   // 1 dir, 0 file, -1 end
 int  ukill(int pid, int sig);   // SIGTERM/SIGINT/SIGKILL end a task
 int  umsleep(int ms);            // sleep; other tasks run meanwhile

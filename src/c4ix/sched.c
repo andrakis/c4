@@ -1690,6 +1690,22 @@ int sched_intr_below(struct task *root) {
     return 1;
 }
 
+// A terminal's new size (SYS_WINSZ): SIGWINCH to ROOT and down the same
+// wait chain, to each task that handles it (its default is to ignore it,
+// c4ke.c). How many tasks there were.
+int sched_winch_below(struct task *root) {
+    struct task *t;
+    int n;
+    n = 0;
+    t = root;
+    while (t && n < 32) {
+        if (t->state != TS_ZOMBIE && t->privs == PRIV_USER) ck_kill(t->id, CK_SIGWINCH);
+        ++n;
+        t = sched_waitee(t);
+    }
+    return n;
+}
+
 // Kernel tasks are spared (killing init or kernel ends everything). The
 // victim becomes a zombie with a distinguishable status, so whoever
 // waits on it learns it was interrupted.

@@ -77,9 +77,20 @@ parentPort.on('message', m => {
     case 'pause': paused = true; break;
     case 'resume': paused = false; break;
     case 'send': for (const b of m.bytes) dev.rxFifo.push(b === 13 ? 10 : b); break;
+    // a key typed in VM 0's view of it (hv.c's INPUT 1), at its console as a terminal gives it
+    case 'input': if (m.kind === 1) for (const b of termKey(m.a & 0xffff, m.b | 0, (m.a >>> 16) & 0xff)) dev.rxFifo.push(b); break;
   }
   poke();
 });
+
+function termKey(code, ch, mods) {
+  const seq = { 38: '\x1b[A', 40: '\x1b[B', 39: '\x1b[C', 37: '\x1b[D', 36: '\x1b[H', 35: '\x1b[F', 46: '\x1b[3~' }[code];
+  if (seq) return [...seq].map(c => c.charCodeAt(0));
+  let c = code === 13 ? 10 : code === 8 ? 8 : code === 9 ? 9 : code === 27 ? 27 : ch;
+  if (c <= 0 || c > 255) return [];
+  if ((mods & 2) && /[a-z]/i.test(String.fromCharCode(c))) c &= 0x1f;
+  return [c];
+}
 
 function finish(status) {
   if (halted) return;

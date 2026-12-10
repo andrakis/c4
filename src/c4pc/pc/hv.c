@@ -38,7 +38,7 @@ enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_A
        C_STATE = 9, C_INFO = 10, C_DELETE = 11, C_DISK = 12, C_ATTACHED = 13, C_CDROM = 14, C_SEND = 15,
        C_THUMB = 16, C_LOG = 17, C_PAUSE = 18, C_RESUME = 19, C_SWAP = 20, C_HOST = 21, C_PLACE = 22,
        C_FORWARD = 23, C_NETMODE = 24, C_BOOTMAP = 25, C_NETDEF = 26, C_NETDEL = 27, C_NETINFO = 28,
-       C_MYNAME = 30 };                 /* 29 is HOSTSYS, libjs's alone */
+       C_MYNAME = 30, C_INPUT = 31, C_VIEW = 32, C_VIEWREQ = 33 };   /* 29 is HOSTSYS, libjs's alone */
 enum { S_FREE, S_MADE, S_RUN, S_HALT, S_PAUSE };
 static const char *STATE_NAME[] = { "free", "made", "running", "halted", "paused" };
 
@@ -64,6 +64,9 @@ typedef struct vm {
   int par, procs[8];                   /* several CPUs, each on a processor of its own (par.c): procs[k] CPU k's */
   u64 rep_cyc;                         /* its instructions at the last report */
   u32 rep_frames;                      /* its display's presents and flips then */
+  u32 tseq;                            /* its text screen's changes (VIEW's count) */
+  u32 *last; int last_w, last_h;       /* its screen, kept every 2 s while it runs (not when blank): THUMB's once it halts */
+  u32 last_seq;                        /* its frame count at that keep */
   i64 slept_at, idle_ms;               /* napping since (0: not), and its naps' time all told (INFO's idleN) */
                                        /* (its window's arguments: wins, by its CPU) */
 } vm;
@@ -98,9 +101,11 @@ static int vm_of(machine *m) { int id = m->dv->hv_id; return id >= 0 && id < HV_
 /* a guest's console, a line at a time on the serial line */
 void hv_out_quiet(const char *s);       /* pc.c: to the serial line, not c4pc's log */
 static void glog(vm *v, const char *s) { while (*s) { v->log[v->logn % sizeof v->log] = *s++; v->logn++; } }
+/* a character onto its text screen, counted (Machines redraws its view when the count moves) */
+static void vput(vm *v, int c) { vt_put(&v->vt, c); v->tseq++; }
 static void guest_byte(machine *m, int b) {
   vm *v = &vms[vm_of(m)];
-  vt_put(&v->vt, b);
+  vput(v, b);
   if (b == '\r') return;
   v->log[v->logn % sizeof v->log] = (char)b; v->logn++;
   if (b != '\n' && v->ll < (int)sizeof v->line - 1) { v->line[v->ll++] = (char)b; return; }
@@ -419,6 +424,15 @@ static int start(int id) {
 }
 
 static void hv_attach_(int id);
+static i64 attached_at;                /* when the attached guest was attached (pc.c's bar) */
+/* the attached guest (0 none), its name and when it was attached: pc.c's
+ * Full Screen bar, and its Ctrl+Alt+Home (a key of VM 0's when none is) */
+int hv_attached_info(const char **name, i64 *at) {
+  if (!attached || vms[attached].state != S_RUN) return 0;
+  if (name) *name = vms[attached].name;
+  if (at) *at = attached_at;
+  return attached;
+}
 /* under the device lock: the guest's screen is redrawn while it may be
  * drawing on its own processor (pc.c's Ctrl+Alt+Home calls it unlocked) */
 void hv_attach(int id) { lk(1); hv_attach_(id); lk(-1); }
@@ -427,13 +441,14 @@ static void hv_attach_(int id) {
   if (id && (vms[id].state != S_RUN || !vms[id].m || !vms[id].m->gui)) return;
   if (attached == id) return;
   attached = id;
+  if (id) attached_at = plat_now_ms();
   place_attached(id);
   machine *m = id ? vms[id].m : ctl;
   extern void screen_full(void);
   if (m->gui) gui_redraw_all(m->gui);
   screen_full();
   hv_out("c4pc: hv: the screen is vm"); outn(id); hv_out("'s"); if (id) { hv_out(" ("); hv_out(vms[id].name); hv_out(")"); }
-  hv_out(id ? "; Ctrl+Alt+Home comes back\n" : "\n");
+  hv_out(id ? "; Ctrl+Alt+Home returns to Machines\n" : "\n");
 }
 /* the card's next n frames (pc/aring.h): the attached guest's mix while
  * one is attached, VM 0's (s0) else. The mixes not heard are made too,
@@ -480,16 +495,20 @@ int hv_key(int c) {
   lk(-1);
   return r;
 }
+static int text_key(vm *v, int c);
 static int hv_key_(int c) {
   if (!attached || vms[attached].state != S_RUN || !text_shown(&vms[attached])) return 0;
-  vm *v = &vms[attached];
+  return text_key(&vms[attached], c);
+}
+/* C, typed at guest V's text screen */
+static int text_key(vm *v, int c) {
   machine *g = v->m;
   v->nap_until = 0;
   if (g->raw_kbd > 0) { kbd_push(g, c); return 1; }
   if (c == 4) { g->rx_eof = 1; return 1; }
   if (c == 3) { if (g->sigh[2]) g->pending_signal = 2; return 1; }
   if (c == 127 || c == 8) {
-    if (g->rx_tail > g->rx_head && g->rx[g->rx_tail - 1] != 10) { g->rx_tail--; vt_put(&v->vt, '\b'); vt_put(&v->vt, ' '); vt_put(&v->vt, '\b'); }
+    if (g->rx_tail > g->rx_head && g->rx[g->rx_tail - 1] != 10) { g->rx_tail--; vput(v, '\b'); vput(v, ' '); vput(v, '\b'); }
     return 1;
   }
   kbd_push(g, c);
@@ -498,9 +517,105 @@ static int hv_key_(int c) {
   if (c == 27) esc = 1;
   else if (esc && ((c >= 64 && c <= 126 && c != 91) || esc > 8)) esc = 0;
   else if (esc) esc++;
-  else vt_put(&v->vt, c);
+  else vput(v, c);
   return 1;
 }
+
+/* ---- Machines' view of a machine (docs/c4pc-hypervisor.md, "Machines"):
+ * its screen drawn into VM 0's display by the display itself (gui.c's
+ * GUEST, through guest_pixels), its frame count and size (VIEW), keys and
+ * the mouse typed there (INPUT), and its screen kept while it runs, shown
+ * once it has halted (THUMB) ---- */
+static u32 frame_count(vm *v) {
+  u32 c, pr, ev, fl;
+  if (!v->m || !v->m->gui) return v->tseq;
+  gui_stats(v->m->gui, &c, &pr, &ev, &fl);
+  return pr + fl + v->tseq;
+}
+/* guest ID's text screen as pixels, 640 x 400, drawn again only when it changed */
+static u32 *tpix; static int tpix_id = -1; static u32 tpix_seq;
+static const u32 *text_pixels(int id) {
+  extern void screen_text_pixels(const u16 *cells, int cur, u32 *out);
+  if (!tpix) tpix = xmalloc((size_t)640 * 400 * 4);
+  if (tpix_id != id || tpix_seq != vms[id].tseq) {
+    screen_text_pixels(vms[id].vt.cells, vt_cursor(&vms[id].vt), tpix);
+    tpix_id = id; tpix_seq = vms[id].tseq;
+  }
+  return tpix;
+}
+/* gui.c's GUEST, on VM 0's display: the pixels of guest ID's screen as it
+ * last showed (running or paused), and its size; the rectangle it is drawn
+ * into kept for INFO 0's "view" (make test-c4pc-view) */
+static int view_id, view_x, view_y, view_w, view_h; static u32 view_frames;
+static int guest_pixels(gui *g, int id, int x, int y, int w, int h, const u32 **px, int *pw, int *ph) {
+  if (!ctl || g != ctl->gui || id <= 0 || id >= HV_MAX) return -1;
+  vm *v = &vms[id];
+  if ((v->state != S_RUN && v->state != S_PAUSE) || !v->m || !v->m->gui) return -1;
+  view_id = id; view_x = x; view_y = y; view_w = w; view_h = h; view_frames++;
+  if (text_shown(v)) { *px = text_pixels(id); *pw = 640; *ph = 400; return 0; }
+  *px = gui_front(v->m->gui, pw, ph);
+  return *px && *pw > 0 && *ph > 0 ? 0 : -1;
+}
+/* every 2 s, each running guest's screen, if it changed and is not one
+ * colour, kept at 320 x 240 at most: what Machines shows of it once it has
+ * halted (its arena and display are freed then, and the screen at a
+ * shutdown's end is a blank one) */
+enum { KEEP_W = 320, KEEP_H = 240 };
+static void keep_frames(void) {
+  static i64 at;
+  i64 now = plat_now_ms();
+  if (now - at < 2000) return;
+  at = now;
+  for (int id = 1; id < HV_MAX; id++) {
+    vm *v = &vms[id];
+    if (v->state != S_RUN || !v->m || !v->m->gui) continue;
+    u32 seq = frame_count(v);
+    if (v->last && seq == v->last_seq) continue;
+    v->last_seq = seq;
+    int sw, sh; const u32 *src;
+    if (text_shown(v)) { src = text_pixels(id); sw = 640; sh = 400; }
+    else src = gui_front(v->m->gui, &sw, &sh);
+    if (!src || sw <= 0 || sh <= 0) continue;
+    int w = KEEP_W, h = (int)((i64)KEEP_W * sh / sw);
+    if (h > KEEP_H) { h = KEEP_H; w = (int)((i64)KEEP_H * sw / sh); }
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    u32 *t = xmalloc((size_t)w * h * 4);
+    int blank = 1;
+    for (int yy = 0; yy < h; yy++) {
+      const u32 *row = src + (size_t)((i64)yy * sh / h) * sw;
+      for (int xx = 0; xx < w; xx++) { u32 p = row[(i64)xx * sw / w] & 0xffffff; t[yy * w + xx] = p; if (p != t[0]) blank = 0; }
+    }
+    if (blank) { xfree(t); continue; }
+    if (v->last) xfree(v->last);
+    v->last = t; v->last_w = w; v->last_h = h;
+  }
+}
+/* a key typed in Machines' view of a guest at its text screen: as the
+ * PC's keyboard gives it one (pc.c kbd_irq), to text_key */
+static void text_input(vm *v, int code, int ch, int mods) {
+  const char *seq = 0;
+  int c = ch;
+  switch (code) {
+    case 38: seq = "\033[A"; break; case 40: seq = "\033[B"; break;
+    case 39: seq = "\033[C"; break; case 37: seq = "\033[D"; break;
+    case 36: seq = "\033[H"; break; case 35: seq = "\033[F"; break;
+    case 46: seq = "\033[3~"; break;
+    case 8: c = 8; break; case 13: c = 10; break; case 9: c = 9; break; case 27: c = 27; break;
+  }
+  if (seq) { while (*seq) text_key(v, *seq++); return; }
+  if (c <= 0 || c > 255) return;
+  if ((mods & 2) && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))) c &= 0x1f;
+  text_key(v, c);
+}
+/* VM 0's words at ADDR (VIEW's size): N of them */
+static void put_words(u32 addr, const i32 *w, int n) {
+  u8 b[16 * WB];
+  memset(b, 0, sizeof b);
+  for (int k = 0; k < n && k < 16; k++) memcpy(b + (size_t)k * WB, &w[k], 4);
+  dev_dma_write(cm ? cm : ctl, addr, b, (u32)n * WB);
+}
+static char view_req[32];             /* VIEWREQ: the machine `vm view` asked Machines to show */
 
 static i32 info(int id, u32 addr, u32 len) {
   if (id < 0 || id >= HV_MAX) return -1;
@@ -522,7 +637,13 @@ static i32 info(int id, u32 addr, u32 len) {
     else if (cm) { PUT("\ncpu0 "); NUM((uint64_t)cm->cycle); } }
   if (id && v->state == S_HALT) { PUT("\nstatus "); NUM((u32)v->status); }
   if (id) { PUT("\nmmu "); PUT(v->mmu == 1 || (!v->mmu && hv_mmu) ? "yes" : "no"); PUT("\ncpus "); NUM(v->cpus > 0 ? v->cpus : 1); }
-  else { PUT("\ncpus "); NUM(ctl->smp ? ctl->smp->n : 1); PUT("\nsliceswaited "); NUM(slices_waited); PUT("\nplacement "); PUT(place_auto ? "auto" : "off"); }
+  else {
+    PUT("\ncpus "); NUM(ctl->smp ? ctl->smp->n : 1); PUT("\nsliceswaited "); NUM(slices_waited); PUT("\nplacement "); PUT(place_auto ? "auto" : "off");
+    /* the last guest's screen VM 0's display drew (Machines' view), where, and how many times */
+    if (view_id) { PUT("\nview "); NUM(view_id); PUT(" "); NUM((u32)view_x); PUT(" "); NUM((u32)view_y); PUT(" "); NUM((u32)view_w); PUT(" "); NUM((u32)view_h); }
+    PUT("\nviewframes "); NUM(view_frames);
+  }
+  if (id && v->last) { PUT("\nkept "); NUM((u32)v->last_w); PUT(" "); NUM((u32)v->last_h); }
   if (id && v->state == S_RUN) { PUT("\nscreen "); PUT(text_shown(v) ? "text" : "display"); }
   /* its network card (net.c): frames in and out, bytes in and out, dropped;
    * the address it was given (Machines' Network) */
@@ -742,11 +863,17 @@ static i32 command(machine *m, i32 c) {
     /* a running guest's screen scaled to A2 x A3, a word a pixel at A1 in
      * VM 0's memory (C4IX's Machines shows it) */
     case C_THUMB: {
-      if (a[0] == 0 ? !ctl->gui : (a[0] < 0 || a[0] >= HV_MAX || (vms[a[0]].state != S_RUN && vms[a[0]].state != S_PAUSE) || !vms[a[0]].m || !vms[a[0]].m->gui)) return -1;
+      /* (a machine not running: its kept screen, if it has one, and RES 1) */
+      int kept = a[0] > 0 && a[0] < HV_MAX && vms[a[0]].state != S_RUN && vms[a[0]].state != S_PAUSE && vms[a[0]].last;
+      if (!kept && (a[0] == 0 ? !ctl->gui : (a[0] < 0 || a[0] >= HV_MAX || (vms[a[0]].state != S_RUN && vms[a[0]].state != S_PAUSE) || !vms[a[0]].m || !vms[a[0]].m->gui))) return -1;
       if (a[2] <= 0 || a[3] <= 0 || a[2] > 640 || a[3] > 480) return -1;
       u32 n = (u32)a[2] * (u32)a[3];
       u32 *px = xmalloc((size_t)n * 4);
-      if (a[0] && text_shown(&vms[a[0]])) {
+      if (kept) {
+        vm *g = &vms[a[0]];
+        for (i32 y = 0; y < a[3]; y++) for (i32 x = 0; x < a[2]; x++)
+          px[(u32)y * (u32)a[2] + (u32)x] = g->last[(u32)(y * g->last_h / a[3]) * (u32)g->last_w + (u32)(x * g->last_w / a[2])];
+      } else if (a[0] && text_shown(&vms[a[0]])) {
         /* its text screen: drawn at 640 x 400, then scaled as gui_thumb scales */
         extern void screen_text_pixels(const u16 *cells, int cur, u32 *out);
         u32 *t = xmalloc((size_t)640 * 400 * 4);
@@ -765,7 +892,67 @@ static i32 command(machine *m, i32 c) {
       xfree(wb);
 #endif
       xfree(px);
-      return got == n * 4 ? 0 : -1;
+      return got == n * 4 ? kept : -1;
+    }
+    /* keys and the mouse typed in Machines' view of running guest A0: A1
+     * 1 a key down, 2 up (A2 the key's code | its modifiers << 16, A3 its
+     * character), 3 the mouse at A2's x | y << 16 in the guest's pixels
+     * with A3's buttons, 4 the wheel (A2 its direction, A3 the buttons),
+     * 5 the locked mouse's motion (A2 dx | dy << 16, 16 bits each,
+     * signed; A3 the buttons), 6 the view has the keys or not (A2): let
+     * go, every key and button it held is let go. A guest at its text
+     * screen takes the keys as a terminal (text_key) */
+    case C_INPUT: {
+      if (a[0] <= 0 || a[0] >= HV_MAX) return -1;
+      vm *g = &vms[a[0]];
+      if (g->state != S_RUN || !g->m || !g->m->gui) return -1;
+      gui *gg = g->m->gui;
+      if (a[1] == 1 || a[1] == 2) {
+        int code = a[2] & 0xffff, mods = (a[2] >> 16) & 0xff;
+        if (text_shown(g)) { if (a[1] == 1) text_input(g, code, a[3], mods); }
+        else gui_key(gg, a[1] == 1, code, a[3], mods);
+      }
+      else if (a[1] == 3) gui_mouse_at(gg, a[2] & 0xffff, (a[2] >> 16) & 0xffff, a[3] & 7);
+      else if (a[1] == 4) gui_mouse(gg, 0, 0, a[3] & 7, a[2] > 0 ? 1 : -1);
+      else if (a[1] == 5) gui_mouse(gg, (int)(int16_t)(a[2] & 0xffff) * 256, (int)(int16_t)((u32)a[2] >> 16) * 256, a[3] & 7, 0);
+      else if (a[1] == 6) { if (!a[2]) gui_let_go(gg); gui_focus(gg, a[2] != 0); }
+      else return -1;
+      g->nap_until = 0;
+      wake(g->cpu);
+      return 0;
+    }
+    /* guest A0's frame count (presents, flips and its text screen's
+     * changes: Machines draws its view again when it moves), or -1 when
+     * it is not running or paused; at A1 (if not 0) four words: its
+     * screen's width and height, then 1 a text screen, 2 the kept one (it
+     * has halted), 4 a program has its pointer (relative motion), 8 paused */
+    case C_VIEW: {
+      if (a[0] <= 0 || a[0] >= HV_MAX) return -1;
+      vm *g = &vms[a[0]];
+      int live = (g->state == S_RUN || g->state == S_PAUSE) && g->m && g->m->gui;
+      if (a[1]) {
+        i32 o[4] = {0, 0, 0, 0};
+        if (live) {
+          if (text_shown(g)) { o[0] = 640; o[1] = 400; o[2] = 1; }
+          else { int w, h; gui_size(g->m->gui, &w, &h); o[0] = w; o[1] = h; if (gui_locked(g->m->gui)) o[2] |= 4; }
+          if (g->state == S_PAUSE) o[2] |= 8;
+        } else if (g->last) { o[0] = g->last_w; o[1] = g->last_h; o[2] = 2; }
+        put_words((u32)a[1], o, 4);
+      }
+      return live ? (i32)(frame_count(g) & 0x7fffffff) : -1;
+    }
+    /* `vm view NAME` (A1 1: the name at A0) asks Machines to show a
+     * machine; Machines takes the ask (A1 0: into A0, A2 bytes at most;
+     * its length, 0 for none) */
+    case C_VIEWREQ: {
+      if (a[1]) { ctl_string((u32)a[0], view_req, sizeof view_req); return 0; }
+      u32 n = 0;
+      while (n < sizeof view_req && view_req[n]) n++;
+      if (!n) return 0;
+      if (a[2] <= (i32)n) return -1;
+      dev_dma_write(cm ? cm : ctl, (u32)a[0], (const u8 *)view_req, n + 1);
+      view_req[0] = 0;
+      return (i32)n;
     }
     /* the PC's log (pc.c), its last A1 bytes at most, at A0 in VM 0's
      * memory, ended by a 0: how many */
@@ -818,6 +1005,7 @@ static i32 command(machine *m, i32 c) {
       if (a[0] <= 0 || a[0] >= HV_MAX || vms[a[0]].state == S_RUN || vms[a[0]].state == S_PAUSE) return -1;
       vm *g = &vms[a[0]];
       release(g);
+      if (g->last) { xfree(g->last); g->last = 0; }
       xfree(g->img); xfree(g->tar);
       g->img = g->tar = 0; g->m = 0;     /* (its machine, halted, is not freed: the engine has no free) */
       g->state = S_FREE;
@@ -914,6 +1102,8 @@ void hv_init(machine *m, double mhz, int mmu_on, int w, int h) {
   m->dv->hv_rd = hv_rd; m->dv->hv_wr = hv_wr; m->dv->hv_id = 0;
   net_kick_fn = hv_net_kick;
   net_attach(m, 0, "control");          /* VM 0's network card: 10.4.0.1 on the machines' switch */
+  { extern int (*gui_guest_hook)(gui *, int, int, int, int, int, const u32 **, int *, int *); extern machine *gui_guest_ctl;
+    gui_guest_hook = guest_pixels; gui_guest_ctl = m; }   /* Machines' view: GUEST on VM 0's display */
   vms[0].state = S_RUN;
   hv_out("c4pc: hv: the hypervisor: this machine is VM 0, the control; `vm` makes others\n");
 }
@@ -1070,6 +1260,7 @@ static int hv_run_(void) {
   int busy = 0;
   i64 now = plat_now_ms();
   report();
+  keep_frames();
   for (int id = 1; id < HV_MAX; id++) {
     vm *v = &vms[id];
     if (v->state != S_RUN) continue;

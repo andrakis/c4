@@ -191,6 +191,7 @@ void gui_image (int id, int x, int y) { gui_cmd3(GUI_IMG, id, x, y); }
 // (0x00RRGGBB) at pal, drawn at (x, y) scaled to dw x dh. The host reads
 // both when the bell next rings, and not after: draw the next frame into
 // them only once it has.
+void gui_guest (int id, int x, int y, int w, int h) { gui_cmd5(GUI_GUEST, id, x, y, w, h); }
 void gui_blit8 (int x, int y, int w, int h, char *src, int pitch, int *pal, int dw, int dh) {
 	int *p;
 	if (!(p = gui_frame(GUI_BLIT8, 9))) return;

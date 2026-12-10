@@ -21,6 +21,7 @@ struct tool {
     void (*answer)(struct win *w, int action, int yes);
     void (*tick)(struct win *w);              // every pass (a pipe to read)
     void (*second)(struct win *w);            // once a machine second (live numbers)
+    void (*fast)(struct win *w);              // its timer 2's (Machines: a machine's screen, live)
     void (*drawn)(struct win *w);             // a frame with it in was shown
     void (*close)(struct win *w);             // going: let go of what it holds
     int  (*pointer)(struct win *w, int x, int y, int cw, int ch);
@@ -38,8 +39,9 @@ static struct tool tools[N_KINDS] = {
     [K_EDIT]     = { .draw = edit_draw, .mouse = edit_mouse, .key = edit_key, .command = edit_command,
                      .answer = edit_answer, .tick = edit_tick, .close = edit_close, .pointer = edit_pointer },
     [K_SETTINGS] = { .draw = settings_draw, .mouse = settings_mouse, .key = settings_key },
-    [K_VMS]      = { .draw = machines_draw, .mouse = machines_mouse, .key = machines_key,
-                     .command = machines_command, .answer = machines_answer, .second = machines_tick },
+    [K_VMS]      = { .draw = machines_draw, .mouse = machines_mouse, .key = machines_key, .keyup = machines_keyup,
+                     .command = machines_command, .answer = machines_answer, .second = machines_tick,
+                     .fast = machines_fast, .pointer = machines_pointer },
     [K_NETS]     = { .draw = netmgr_draw, .mouse = netmgr_mouse, .key = netmgr_key,
                      .answer = netmgr_answer, .second = netmgr_tick },
     [K_ABOUT]    = { .draw = about_draw }
@@ -79,7 +81,12 @@ static void a_answer(int i, int dialog, int yes) {
     if ((w = win_get(i))) tool(w)->answer(w, dialog, yes);
 }
 static void a_idle(int i) { struct win *w; if ((w = win_get(i))) tool(w)->tick(w); }
-static void a_timer(int i, int id) { struct win *w; if ((w = win_get(i))) tool(w)->second(w); }
+static void a_timer(int i, int id) {
+    struct win *w;
+    if (!(w = win_get(i))) return;
+    if (id == 2) { if (tool(w)->fast) tool(w)->fast(w); }
+    else if (tool(w)->second) tool(w)->second(w);
+}
 static void a_drawn(int i) { struct win *w; if ((w = win_get(i))) tool(w)->drawn(w); }
 static void a_destroy(int i) { struct win *w; if ((w = win_get(i))) tool(w)->close(w); }
 static int a_pointer(int i, int x, int y) {
@@ -106,7 +113,7 @@ static void init() {
         if (t->command) c->command = a_command;
         if (t->answer) c->answer = a_answer;
         if (t->tick) c->idle = a_idle;
-        if (t->second) c->timer = a_timer;
+        if (t->second || t->fast) c->timer = a_timer;
         if (t->drawn) c->drawn = a_drawn;
         if (t->close) c->destroy = a_destroy;
         if (t->pointer) c->pointer = a_pointer;

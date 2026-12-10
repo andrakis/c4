@@ -817,6 +817,20 @@ int term_lock_event(int *ev) {
     struct term *t;
     struct win *w;
     int f, b;
+    // Machines' view of a machine whose program has the pointer
+    // (machines.c) has the lock as a canvas does: its motion and buttons
+    // are the machine's until the page lets go, the view lets go of the
+    // keys (Ctrl+Alt+Home), or Machines loses the focus
+    if (ev[0] == GUI_EV_REL && !lk_win && (f = wk_focus()) && (w = win_get(f)) && w->kind == K_VMS && machines_lock_ok(w) && !wk_modal() && !wk_menu_open())
+        lk_win = f;
+    if (lk_win && (w = win_get(lk_win)) && w->kind == K_VMS) {
+        if (ev[0] == GUI_EV_MOVE) { machines_lock_ev(w, 0, 0, 0, 0); lk_win = 0; wk_repoint(); return 0; }
+        if (ev[0] == GUI_EV_FOCUS && !ev[1]) { machines_lock_ev(w, 0, 0, 0, 0); lk_win = 0; desk_unlock(); return 0; }
+        if (ev[0] == GUI_EV_REL) { machines_lock_ev(w, GUI_EV_REL, ev[1], ev[2], 0); return 1; }
+        if (ev[0] == GUI_EV_DOWN || ev[0] == GUI_EV_UP) { machines_lock_ev(w, ev[0], 0, 0, ev[3] & 7); return 1; }
+        if (ev[0] == GUI_EV_WHEEL) return 1;
+        return 0;
+    }
     if (ev[0] == GUI_EV_REL) {
         if (!lk_win) {
             // the page has just locked it: the focused canvas's, if it asked
@@ -852,7 +866,12 @@ int term_lock_event(int *ev) {
 // each pass: the lock let go once its canvas is no longer the one to have it
 void term_lock_tick() {
     struct term *t;
+    struct win *w;
     if (!lk_win) return;
+    if ((w = win_get(lk_win)) && w->kind == K_VMS) {
+        if (!machines_lock_ok(w) || wk_focus() != lk_win || wk_modal() || wk_menu_open()) { machines_lock_ev(w, 0, 0, 0, 0); lk_win = 0; desk_unlock(); }
+        return;
+    }
     if (!(t = lk_term())) { lk_win = 0; desk_unlock(); return; }
     if (t->ended || !t->gfx || !t->lock || wk_focus() != lk_win || wk_modal() || wk_menu_open()) lk_drop(t);
 }

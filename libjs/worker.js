@@ -249,6 +249,8 @@ function start(msg) {
     if (msg.hv.net && typeof BroadcastChannel !== 'undefined') hvc.net = hvNet = new HvNet(msg.hv.net.channel, msg.hv.net.relay || '', m => console.log(m));
     postMessage({ type: 'hv-init', sab: hvc.sab });
     hv = hvc;
+    // the page draws a guest's screen into VM 0's display (GUEST: Machines' view)
+    if (gui) gui.capsGuest = true;
   } else if (msg.hv && msg.hv.guest) {
     hvg = new HvGuest(msg.hv.sab, msg.hv.id, msg.hv.runId, m => postMessage(m));
     disks = guestDisks(msg.hv);

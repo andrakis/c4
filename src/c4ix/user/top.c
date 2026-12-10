@@ -15,7 +15,10 @@
 // quits. `top N` stops after N screens, and `top -b` writes its screens
 // one after another for a file, all its tasks, and reads no keys.
 //
-// A screen fits LINES by COLUMNS from the environment, or 24 by 80, and
+// A screen fits LINES by COLUMNS from the environment, else the
+// terminal's size (uioctl's TIOCGWINSZ: a desktop Terminal's or an ssh
+// login's pty's, looked at again while top waits, so a
+// resized window gets a screen its size at once), else 24 by 80; and
 // lines stop short of the last column, so nothing wraps. It is drawn
 // over the last -- home, each line, erase-to-end-of-line (the last
 // line's erases the screen's rest) -- and ends at the start of the next
@@ -99,6 +102,26 @@ static int env_num(char *name, int def) {
 }
 
 // ---- the screen ----------------------------------------------------------------
+
+// The screen's size, as the comment at the top says; 1 if it changed
+static int env_rows, env_cols;
+static int t_size() {
+    struct winsize w;
+    int r, c;
+    r = env_rows; c = env_cols;
+    if (uioctl(STDOUT, TIOCGWINSZ, &w) == 0 || uioctl(STDIN, TIOCGWINSZ, &w) == 0) {
+        if (!r) r = w.ws_row;
+        if (!c) c = w.ws_col;
+    }
+    if (!r) r = 24;
+    if (!c) c = 80;
+    r = r < 8 ? 8 : r > ROWS_MAX ? ROWS_MAX : r;
+    c = c < 40 ? 40 : c > COLS_MAX ? COLS_MAX : c;
+    if (batch) r = ROWS_MAX;
+    if (r == rows && c == cols) return 0;
+    rows = r; cols = c;
+    return 1;
+}
 
 // ESC [ and S: a VT100 sequence, which a batch screen does without
 static void fb_esc(char *s) {
@@ -262,6 +285,7 @@ static int key_wait(int until) {
     while (1) {
         if ((k = key_next()) >= 0) return k;
         if (key_fill() > 0) continue;
+        if (!batch && t_size()) return ' ';   // the window was resized: a screen its size now
         left = until - __time();
         if (left <= 0) return -1;
         if (batch || in_eof) umsleep(left);
@@ -671,12 +695,10 @@ int main(int argc, char **argv) {
         ++k;
     }
     if (delay < 100) delay = 100;
-    rows = env_num("LINES", 24);
-    cols = env_num("COLUMNS", 80);
-    rows = rows < 8 ? 8 : rows > ROWS_MAX ? ROWS_MAX : rows;
-    cols = cols < 40 ? 40 : cols > COLS_MAX ? COLS_MAX : cols;
-    if (batch) rows = ROWS_MAX;
-    fb = (char *)ualloc(rows * (cols + 16) + 64);   // lines, erases, colours
+    env_rows = env_num("LINES", 0);
+    env_cols = env_num("COLUMNS", 0);
+    t_size();
+    fb = (char *)ualloc(ROWS_MAX * (COLS_MAX + 16) + 64);   // lines, erases, colours: any size it may become
     if (!fb) { uprintf("top: out of memory\n"); return 1; }
     tty_raw(1);
 

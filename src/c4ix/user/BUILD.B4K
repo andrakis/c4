@@ -228,3 +228,7 @@ DEPS $(OUT)/user/date.c4o : src/c4ix/user/date.c $(U)
 RUN $(LC) src/c4ix/user/date.c $(OUT)/user/date.c4o
 DEPS $(OUT)/bin/c4ix-date.c4r : $(OUT)/user/date.c4o $(LIBC)
 RUN c4rlink $(OUT)/user/date.c4o -l $(LIBC) -o $(OUT)/bin/c4ix-date.c4r
+DEPS $(OUT)/user/stty.c4o : src/c4ix/user/stty.c $(U)
+RUN $(LC) src/c4ix/user/stty.c $(OUT)/user/stty.c4o
+DEPS $(OUT)/bin/c4ix-stty.c4r : $(OUT)/user/stty.c4o $(LIBC)
+RUN c4rlink $(OUT)/user/stty.c4o -l $(LIBC) -o $(OUT)/bin/c4ix-stty.c4r

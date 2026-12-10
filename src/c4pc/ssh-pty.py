@@ -7,18 +7,27 @@
 #     gave the shell (TERM from the client, which this sets to xterm; the
 #     pty's /dev/pts/N; QEMU's user network's 10.4.0.254 to 10.4.0.2 22);
 #   - `ls /`, whose listing has bin and etc;
+#   - the size: this pty is 30x100 when ssh starts, and `stty size` says
+#     30 100; top's header is that wide (its hint ends two columns short
+#     of the last); the pty made 40x120 while top runs (ssh's
+#     window-change, Dropbear's TIOCSWINSZ), top's next header is 120
+#     wide; q and Enter (keys come a line at a time on a pty), and
+#     `stty size` says 40 120;
 #   - `spin 100000` (25 minutes of ticks), and Ctrl+C: the prompt comes back
 #     (the shell, the session's leader, is spared; S1);
 #   - `exit 5`: ssh ends, with the status the shell gave.
 # Each step prints "ok STEP" or "FAIL STEP: what came"; the far side's bytes
 # go to LOG. Exit 0 when every step passed.
-import os, pty, re, select, sys, time
+import fcntl, os, pty, re, select, struct, sys, termios, time
 
 log = open(sys.argv[1], 'wb')
 argv = sys.argv[2:]
 env = dict(os.environ, TERM='xterm')
+def winsz(f, rows, cols):
+    fcntl.ioctl(f, termios.TIOCSWINSZ, struct.pack('HHHH', rows, cols, 0, 0))
 pid, fd = pty.fork()
 if pid == 0:
+    winsz(0, 30, 100)
     os.execvpe(argv[0], argv, env)
 
 buf = b''
@@ -38,6 +47,7 @@ def more(t):
     return True
 
 before = b''     # what came before the last match
+last = [None]   # the last match itself
 
 def expect(pat, limit):
     """wait until PAT (a regex over bytes) is in what came since the last
@@ -47,7 +57,7 @@ def expect(pat, limit):
     while True:
         m = re.search(pat, buf)
         if m:
-            before = buf[:m.start()]
+            before = buf[:m.start()]; last[0] = m
             buf = buf[m.end():]
             return True
         left = end - time.time()
@@ -58,7 +68,7 @@ def expect(pat, limit):
         except EOFError:
             m = re.search(pat, buf)
             if m:
-                before = buf[:m.start()]
+                before = buf[:m.start()]; last[0] = m
                 buf = buf[m.end():]
                 return True
             return False
@@ -102,6 +112,30 @@ if ok:
     ok = expect(PROMPT, 60)
     names = re.findall(rb'^(\w+)/?\r?$', before, re.M)
     step('ls / lists bin and etc', ok and b'bin' in names and b'etc' in names, 'no listing')
+    # the terminal's size, and top's screen that size, then resized
+    send(b'stty size\r')
+    step('stty size says the 30x100 ssh started on', expect(rb'\n30 100\r?\n', 60), 'not 30 100')
+    expect(PROMPT, 30)
+    # top's header: home, the line, its hint ending at column COLS-2, erase
+    HDR = rb'\x1b\[H([^\x1b\r\n]*)h for help, q to quit\x1b\[K'
+    send(b'top\r')
+    ok = expect(HDR, 60)
+    w = len(last[0].group(1)) + 21 if ok else -1
+    step('top on the pty: its header 98 wide (it was %d)' % w, w == 98, 'not 98')
+    winsz(fd, 40, 120)
+    t1 = time.time()
+    ok = False
+    while not ok and time.time() < t1 + 30:
+        ok = expect(HDR, t1 + 30 - time.time())
+        w = len(last[0].group(1)) + 21 if ok else -1
+        ok = ok and w == 118
+    step('resized to 40x120, top draws 118 wide (%.1f s)' % (time.time() - t1), ok, 'no header 118 wide')
+    send(b'q\r')
+    step('q and Enter end top', expect(PROMPT, 30), 'no prompt')
+    drain(1)
+    send(b'stty size\r')
+    step('stty size says 40 120', expect(rb'\n40 120\r?\n', 60), 'not 40 120')
+    expect(PROMPT, 30)
     # spin with 100000 ticks of 3 M cycles: 25 minutes at 200 MHz
     send(b'spin 100000\r')
     drain(5)

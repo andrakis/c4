@@ -224,10 +224,16 @@ enum {
     // CLOCK_REALTIME, 1 CLOCK_MONOTONIC, into args[1] a word of seconds and
     // one of nanoseconds; -1 with no date (no world window)
     SYS_CLOCK = 279,
+    // A terminal's size, kept on a pipe as a tty keeps it (the desktop's
+    // Terminal sets it on its pipes; ioctl TIOCGWINSZ reads it). args[0]
+    // 0: the size on fd args[1], rows << 16 | columns, or -1 for none; 1:
+    // set it to args[2] on fd args[1]'s pipe (0, or -1 for no pipe); 2:
+    // SIGWINCH to task args[1] and the job it waits on, and that job's
+    // (sched_winch_below): how many there were
+    SYS_WINSZ = 280,
     // terminals and sessions (console.c, "terminals"; docs/c4ix-ssh.md):
     // args[0] a TTY_* operation, args[1] an fd (a pid for the session
-    // ones), args[2] its argument. (280 is left for terminal-resize's
-    // SYS_WINSZ.)
+    // ones), args[2] its argument.
     SYS_TTY = 281,
     SYS_TOP = 282          // one past the last: sched_trap's range check
 };
@@ -450,6 +456,7 @@ struct vnode {
     // Its mode's permission bits, with 4096 set where it has one of its
     // own (a disk's, or chmod's); 0: the default, which stat makes up
     int mode;
+    int winsz;                  // PIPE: a terminal's size, rows << 16 | columns (SYS_WINSZ); 0 none
 };
 
 struct file {
@@ -1126,7 +1133,7 @@ enum {
 // so this is purely how many the export can describe at once.
 enum { CK_TASK_SLOTS = 128 };
 enum { CK_SIG_MAX = 64 };
-enum { CK_SIGHUP = 1, CK_SIGINT = 2, CK_SIGQUIT = 3, CK_SIGKILL = 9, CK_SIGUSR1 = 10, CK_SIGALRM = 14, CK_SIGTERM = 15, CK_SIGCHLD = 17 };
+enum { CK_SIGHUP = 1, CK_SIGINT = 2, CK_SIGQUIT = 3, CK_SIGKILL = 9, CK_SIGUSR1 = 10, CK_SIGALRM = 14, CK_SIGTERM = 15, CK_SIGCHLD = 17, CK_SIGWINCH = 28 };
 // The machine's TLEV word (libjs's ROM, at TLEV_ADDR): where a signal
 // handler returns under the MMU, which lets user mode run nothing else
 // of the kernel's
@@ -1182,6 +1189,7 @@ int          sched_busiest();     // the cycles the busiest CPU has run since th
 // costs that millisecond, never a wakeup.
 extern int   sched_wake;
 int          sched_intr_below(struct task *root);   // a terminal's Ctrl-C
+int          sched_winch_below(struct task *root);  // ... and its new size (SYS_WINSZ)
 // Preemption masked (nestable). In the trap handler, which nothing
 // preempts, that is only the depth; but for the light path, which has not
 // got the kernel lock, and outside the handler, which has to mask it.

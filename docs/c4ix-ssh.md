@@ -653,7 +653,7 @@ c4pc-host64w, at 200 MHz with the MMU, from the images as they are: nothing is l
 
 | machine | checks |
 |---|---|
-| weak (`c4pc-host --weak-random`: its numbers from the clocks) | `/proc/random` says `weak`; `sshd on` refuses, and makes no key and no boot line |
+| weak (`c4pc-host --weak-random`: its numbers from the clocks) | `/proc/random` says `weak`; `sshd on` refuses, and makes no key and no boot line; `sshd off` says it was off and makes no `/etc/rc` |
 | a, the first boot | `/proc/random` says `strong`. A fresh image: `netstat` has nothing on 22, and nothing answers there from outside. `sshd on` asks for root's password, makes the key and starts the server; `netstat` has 22; `/etc/rc` has `dropbear -p 22`. `ssh` gets in with the password, and the key it is shown is the one `sshd key` prints. A key typed into `/root/.ssh/authorized_keys`: `ssh -o BatchMode=yes -i key` gets in, and its exit status comes back. `/var/log/dropbear` has both logins |
 | a, booted again | the server is up from `/etc/rc`; `sshd key` prints the same fingerprint; `ssh` with the first boot's `known_hosts` and `StrictHostKeyChecking=yes` gets in. `chmod 777 /root/.ssh`: the key is refused, and the log says why. `sshd off`: nothing on 22 in `netstat` or from outside, `sshd key` still prints the key, and `sshd` says off at boot |
 | a, a third boot | still off, nothing on 22, the key there |

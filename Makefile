@@ -3631,6 +3631,15 @@ PHONY += test-c4pc-net
 test-dropbear: c4pc-host c4pc-host64w .c4pc/disk64.tar c4sc-host32 c4sc-host c4rlink32 c4rlink
 	bash $(C4PC_SRC)/test-dropbear.sh
 PHONY += test-dropbear
+# Password logins over SSH (docs/c4ix-ssh.md, S2): dropbear -F -E in C4IX on
+# c4pc-host and c4pc-host64w, its card's cable joined to QEMU's user network
+# (a hub, no machine) whose hostfwd is the host's way in; OpenSSH's ssh logs
+# in as root with a password (SSH_ASKPASS): a command's output and status, a
+# terminal with Ctrl+C, a wrong password, root locked. Needs ssh, ssh-keygen,
+# openssl, python3 and qemu-system-x86_64 (~/opt/pctools/env.sh on helios)
+test-ssh: c4pc-host c4pc-host64w .c4pc/disk64.tar c4sc-host32 c4sc-host c4rlink32 c4rlink
+	bash $(C4PC_SRC)/test-ssh.sh
+PHONY += test-ssh
 # mv and SYS_RENAME (test-c4ix-mv.sh, which test-c4pc runs too): on an ext2
 # disk in C4IX on c4pc-host, across its mount and between two disks, with
 # the shell's mv and Busybox's; e2fsck checks the disks

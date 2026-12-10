@@ -16,7 +16,8 @@
 // one after another for a file, all its tasks, and reads no keys.
 //
 // A screen fits LINES by COLUMNS from the environment, else the
-// Terminal's size (uwinsize, looked at again while top waits, so a
+// terminal's size (uioctl's TIOCGWINSZ: a desktop Terminal's or an ssh
+// login's pty's, looked at again while top waits, so a
 // resized window gets a screen its size at once), else 24 by 80; and
 // lines stop short of the last column, so nothing wraps. It is drawn
 // over the last -- home, each line, erase-to-end-of-line (the last
@@ -105,10 +106,13 @@ static int env_num(char *name, int def) {
 // The screen's size, as the comment at the top says; 1 if it changed
 static int env_rows, env_cols;
 static int t_size() {
-    int s, r, c;
+    struct winsize w;
+    int r, c;
     r = env_rows; c = env_cols;
-    if ((s = uwinsize(STDOUT)) <= 0) s = uwinsize(STDIN);
-    if (s > 0) { if (!r) r = s >> 16; if (!c) c = s & 65535; }
+    if (uioctl(STDOUT, TIOCGWINSZ, &w) == 0 || uioctl(STDIN, TIOCGWINSZ, &w) == 0) {
+        if (!r) r = w.ws_row;
+        if (!c) c = w.ws_col;
+    }
     if (!r) r = 24;
     if (!c) c = 80;
     r = r < 8 ? 8 : r > ROWS_MAX ? ROWS_MAX : r;

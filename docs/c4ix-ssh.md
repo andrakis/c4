@@ -14,7 +14,7 @@ server. This document tracks that work. The reviewed plan, with its decisions, i
 | **S0** | probe: Dropbear 2026.94 built by c4lc, its crypto checked and timed under C4IX | done, below; `dropbearkey -t`'s stop fixed (2026-12-10) |
 | **S1** | pseudo-terminals: `/dev/ptmx` and `/dev/pts/N`, a line discipline in the kernel, termios, the size and `SIGWINCH`, sessions, the hang-up | done, below |
 | **S2** | password logins: `dropbear -F -E`, a shell on a pty or a command, its status back | done, below |
-| S3 | keys and `sshd on` | to do |
+| **S3** | keys and `sshd on`: each machine its own host key, made when turned on; `/etc/rc`; root's keys in `/root/.ssh`; keys only | done, below |
 | S4 | reaching VMs: NAT, bridged, VM 0 | to do |
 | S5 | accelerators for the crypto | to do |
 | S6 | scp and forwarding | to do |
@@ -75,7 +75,7 @@ Dropbear 2026.94, `third_party/dropbear`:
 |---|---|---|---|
 | dropbearmulti | 822 KB | 1.51 MB | 280 KB |
 
-The images do not ship it yet: tests lay it over the disk, and S3's `sshd on` is to put it there.
+Since S3 the images ship it, as `/bin/dropbearmulti` with its names (S3, below).
 
 ### What passes (`make test-dropbear`)
 
@@ -423,8 +423,8 @@ password: at a terminal, or to run one command and come back with its status.
     `exit`'s, is what the client ends with.
 - **The environment** Dropbear gives the shell, which the shell's programs get in turn: `USER`,
   `LOGNAME`, `HOME`, `SHELL`, `PATH`, `TERM` (the client's), `SSH_TTY` (at a terminal),
-  `SSH_CONNECTION` and `SSH_CLIENT`. `HOME` is root's home in `/etc/passwd`. That is empty, so
-  libc's `users.c` gives the server's own `$HOME`, or `/`.
+  `SSH_CONNECTION` and `SSH_CLIENT`. `HOME` is root's home in `/etc/passwd`: `/root` since S3.
+  Before, it was empty, and libc's `users.c` gave the server's own `$HOME`, or `/`.
 - **Its end:** the shell's exit status goes back to the client, which ends with it.
 
 ### What it took
@@ -469,7 +469,7 @@ The checks, at each word size:
 - `ssh root@… 'echo hi; exit 3'` prints `hi` and ends with status 3;
 - two connections that have not logged in are greeted, and a third is closed at once;
 - `src/c4pc/ssh-pty.py` runs `ssh -tt` on a pty of the host's:
-  - `echo $TERM $HOME $SSH_TTY $SSH_CONNECTION` gives `xterm / /dev/pts/0 10.4.0.254 PORT 10.4.0.2 22`;
+  - `echo $TERM $HOME $SSH_TTY $SSH_CONNECTION` gives `xterm /root /dev/pts/0 10.4.0.254 PORT 10.4.0.2 22` (`/` before S3);
   - `ls /` lists `bin` and `etc`;
   - `spin 100000` ticks, Ctrl+C is echoed as `^C`, spin ends, and the prompt comes back;
   - `exit 5`: ssh ends with status 5;
@@ -481,11 +481,194 @@ The checks, at each word size:
 
 ### Left for later
 
-- **The images don't have Dropbear yet.** The test lays `dropbearmulti` over the disk. S3's
-  `sshd on` puts it on the disk, with its names (`dropbear`, `dbclient`, `dropbearkey`, `scp`)
-  in `/bin`.
-- **Root's home is `/`.** S3 decides where `authorized_keys` lives, which is `~/.ssh` by default.
-  The plan says `/root/.ssh`, which would want root's home in `/etc/passwd` to be `/root`, on the
-  persistent drive.
+- **The images don't have Dropbear yet.** The test lays `dropbearmulti` over the disk. *Done in
+  S3:* the images have it in `/bin`, with its names, and test-ssh runs theirs.
+- **Root's home is `/`.** *Done in S3:* root's home is `/root`, and its keys are
+  `/root/.ssh/authorized_keys`.
 - **C4IX's `sh` has no quotes,** so `ssh host CMD` can't pass an argument with a space in it.
   scp (S6) sends only `scp -t PATH`, so that needs none, unless PATH has a space.
+
+## S3: keys and `sshd on`
+
+Each machine's server is turned on by hand, on that machine, and on no other: `sshd on`. A fresh
+boot of any image, the ISO's control machine (VM 0) included, has no host key and nothing on port
+22 (the user's decisions, 2026-12-09). An image ships Dropbear, and never a key.
+
+### The commands
+
+`/bin/sshd` (`src/c4ix/user/sshd.c`):
+
+| | what it does |
+|---|---|
+| `sshd on` | checks the machine can make a key safely, makes sure root can log in, makes the host key if there is none, puts the server in the boot script, starts it, and saves (`sync`) |
+| `sshd on -s` | the same, keys only: no password opens it. For a machine reachable from beyond your own network, and for VM 0 |
+| `sshd off` | stops the server and takes it out of the boot script. The key is kept, so a later `sshd on` has the same one. Logins already open go on until they end |
+| `sshd key` | the host key's public line and fingerprint (`dropbearkey -y`), to check against what PuTTY or `ssh` shows at the first login |
+| `sshd` | on or off at boot, running or not, the key, and how root logs in |
+
+### `sshd on`, step by step
+
+1. **The random numbers.** A key made from numbers that can be guessed is no key. `/proc/random`
+   (new: `sys.c`'s `rng_source`, from TLS0's `WCAPS`) says `strong`, `weak` or `none`, and `sshd on`
+   goes on only at `strong`: the page's `crypto.getRandomValues`, the host's `getrandom` for
+   c4pc-host, RDSEED or RDRAND on a PC. A PC without either mixes its TSC's bits, which is `weak`, and
+   there `sshd on` says so and stops, before anything is made.
+2. **The MMU.** The server forks for each connection, so a machine without the MMU is refused too.
+3. **Root's way in.** `/root/.ssh` is made if it is not there. Then:
+   - With `-s` (keys only), root needs an ed25519 key in `/root/.ssh/authorized_keys`. Without
+     one no one could log in, so `sshd on -s` stops and says how to put one there.
+   - Without `-s`, when root has neither a key nor a password (`*`, as every image has it, or
+     empty), `sshd on` runs Busybox's `passwd root`, which asks for one unseen, twice. Without a
+     password set after it, the server stays off.
+   - Keys of other types in `authorized_keys` are named: this Dropbear has ed25519 only.
+4. **The host key.** If `/etc/dropbear/dropbear_ed25519_host_key` is not there, `dropbearkey -t
+   ed25519` makes it, on this machine, from its own random numbers, and prints the public line and
+   fingerprint. Dropbear writes the public line beside it too, as `….pub`. A key made before is
+   kept, and printed the same way.
+5. **The boot script.** `/etc/rc` gets the line `dropbear -p 22`, or `dropbear -p 22 -s`. Any server
+   line there before is replaced. The file is made, with a comment, if there was none.
+6. **The server.** One already running is stopped. Then `dropbear -p 22` starts as the boot script
+   starts it, with its input `/dev/null` and its output the log, so it runs on after the shell or the
+   Terminal's window it was started from is gone. The first Dropbear loads the key, listens, forks
+   the server into the background and ends. `sshd on` waits for the server's pid file.
+7. **Kept.** `sync` (`persist save`) writes the machine's changes to its drive 1: the key, the
+   boot script, root's password and keys. On a system that boots from its own disk (`--root`), / is
+   that disk, and everything is kept as it is written. On a machine with neither, `sshd on` says
+   that the key and the boot line last until it stops.
+
+### The boot script, `/etc/rc`
+
+C4IX had none. It is run by `sh` at every boot, in the background, once the system's files are
+all there:
+- **A machine that unpacks its system** (the ISO, the page, a guest from a boot archive): `persist
+  boot`, the boot's unpacking task, runs it last, after it has laid the saved changes over the
+  system. The boot script is one of those changes.
+- **A machine whose system is its own disk** (`--root`, an installed guest): there is no persist,
+  so init runs it, once the disk is mounted.
+
+Nothing waits for it: the desktop's boot waits for `persist`, not for what the boot script starts.
+`sshd off` takes the server's line out, and removes `/etc/rc` when nothing but comments is left.
+
+### Where things are
+
+| path | what | kept |
+|---|---|---|
+| `/etc/dropbear/dropbear_ed25519_host_key` | the host key, made by `sshd on` | yes |
+| `/etc/rc` | the boot script, with the server's line | yes |
+| `/root/.ssh/authorized_keys` | root's keys, ed25519 | yes |
+| `/etc/shadow` | root's password (`passwd`) | yes |
+| `/var/log/dropbear` | the server's log: logins, bad passwords | no (`/var/log` never is) |
+| `/tmp/dropbear.pid` | the server's task id, which `sshd off` reads | no (`/tmp` never is) |
+
+### Root's home and the files' modes
+
+- **Root's home is `/root`.** `/etc/passwd` said nothing, so `HOME` was the server's `$HOME`, or
+  `/`. The images' `/etc/passwd` is `root:x:0:0:root:/root:/bin/sh` now, and the manifest makes
+  `/root`. An SSH login starts there, and Dropbear reads `~/.ssh/authorized_keys`, as on Linux.
+  Nothing else reads root's home: Busybox's ftpd serves the folder it is given.
+- **The modes.** Dropbear refuses root's keys if `~/.ssh` or `~` belongs to another user, or can be
+  written by the group or by others. (This release walks up from the file and checks the folders,
+  not `authorized_keys` itself.) C4IX's `stat` gives every file owner 0 (root), and modes of 0755
+  for a folder and 0644 for a file (0755 for a program), unless `chmod` gave it one. So Dropbear's
+  checks pass as they would on Linux, and nothing is relaxed. A `chmod 777 /root/.ssh` makes
+  Dropbear refuse the key, as on Linux, and its log says why.
+- **Modes are not kept.** `persist` keeps no modes yet (`chmod.c`), so at the next boot a file has
+  the default one again. A system on its own disk keeps them in its inodes.
+
+### Keys for PuTTY and OpenSSH
+
+This Dropbear has ed25519 only (S0's configuration), for the host's key and the users' alike:
+- **PuTTYgen:** key type EdDSA, curve Ed25519. "Generate", then copy the public line from its box
+  into `/root/.ssh/authorized_keys` on the machine. Pageant holds the private half.
+- **OpenSSH:** `ssh-keygen -t ed25519`, then the `.pub` file's line.
+
+An RSA key is refused, and `sshd on` names one it finds there.
+
+### Dropbear's changes
+
+- **`localoptions.h`:** `DROPBEAR_PIDFILE` is `/tmp/dropbear.pid`, not `/var/run`, because `persist`
+  keeps `/var/run` and a pid file from another boot would name another task. `DROPBEAR_C4IX_LOG` is
+  `/var/log/dropbear`.
+- **Patch `0004-c4ix-bglog`** (`svr-main.c`): in the background, `daemon()` makes standard error
+  `/dev/null`, and C4IX's syslog writes to standard error, so the log went nowhere. The log goes to
+  `DROPBEAR_C4IX_LOG` instead, as `-E` writes it (`[pid] date message`).
+- **`tools/db-build.sh`:** `DB_LINK` names the programs to link. The images take `dropbearmulti`
+  alone, not the test programs.
+
+### What else it took
+
+| where | what |
+|---|---|
+| kernel, `vfs.c` and `sys.c` | **`/proc/random`:** `strong`, `weak` or `none`, from `WCAPS` (`rng_source`). User programs cannot read the world window, and nothing else said how good the random numbers were. |
+| `persist` | **`/etc/rc`** runs at the end of `persist boot`, after the saved changes. |
+| init | **`/etc/rc`** on a `--root` boot, which has no persist. |
+| `sh` | **A script's file is not handed on.** sh read a script through a descriptor that every program it started inherited. The server `/etc/rc` starts kept `/etc/rc` open, and C4IX does not remove an open RAM file (`vfs.c`, `VE_BUSY`), so `sshd off` could not take the line out. The descriptor is close-on-spawn now (`ucloexec`). `sshd off` also stops the server before it changes the script. |
+| libc, `users.c` | comment only: root's home is `/root` in the images' `/etc/passwd` |
+| c4pc-host | **`--weak-random`**: the clocks' bits instead of `getrandom`, so `WCAPS` says the numbers are not strong, as on a PC without RDSEED or RDRAND (the test's weak machine) |
+
+### The images
+
+- **`/bin/dropbearmulti`**, and `dropbear`, `dropbearkey`, `dbclient` and `scp`, its names:
+  - on the 32-bit images (`build-images.sh`);
+  - on the c4pc disk, linked against that tree's libc (`.c4pc/bin`, as Busybox is);
+  - on the 64-bit disk (`disk64.sh`).
+- **`/bin/sshd`** on all three.
+- **No key, and no `/etc/rc`**, on any of them.
+- **The tests:** test-ssh lays only its host key and shadows over the disk now, and runs the disk's
+  `dropbear`. test-dropbear still builds its own, for `dbkat`.
+
+### Timing at 200 MHz
+
+`sshd on`, typed at the console, until it says it is on, and until its prompt (the `sync` after):
+
+| | 32-bit (c4pc-host) | 64-bit (c4pc-host64w) |
+|---|---|---|
+| `sshd on -s`, a key already there | 8.0 s, 8.6 s | 1.4 s, 1.8 s |
+| `sshd on`, root's password asked for and typed | 10.8 s, 11.2 s | 5.2 s, 5.6 s |
+
+Most of it is `dropbearkey -t` (6.6 s and 1.0 s, S0) and the server's start. With a password,
+Busybox's `passwd` asks twice and hashes it (`$5$`).
+
+Logging in from the host, `ssh root@... 'echo hi'`, end to end, as test-sshd measures them:
+
+| | 32-bit | 64-bit |
+|---|---|---|
+| with root's password | 18.4 s | 4.6 s |
+| with a key | 31 s | 2.7 s |
+
+A key costs more than a password at 32 bits: the server checks the client's Ed25519 signature,
+12.6 s there (S0's table), where a password is 2 s of `$5$`. S5's accelerators are for both.
+
+### The test (`make test-sshd`)
+
+`src/c4pc/sshd-test.py`, run by `test-sshd.sh` at each word size. C4IX boots on c4pc-host or
+c4pc-host64w, at 200 MHz with the MMU, from the images as they are: nothing is laid over the disk.
+- **The console** is the test's: c4pc-host `-i` takes what it types as it comes. Each boot waits for
+  `persist` (`wait` on its task) before it goes on.
+- **The drive:** each machine's drive 1 is a folder (`-w`), which persist keeps the machine's
+  changes on. The same folder again is the same machine booted again.
+- **The way in** is test-ssh's: a QEMU with no machine joins the UDP cable to QEMU's user
+  network, whose `hostfwd` puts a port of the host on the machine's 22.
+- **The client:** OpenSSH's `ssh`. Its key is made by `ssh-keygen -t ed25519` for the run.
+
+| machine | checks |
+|---|---|
+| weak (`c4pc-host --weak-random`: its numbers from the clocks) | `/proc/random` says `weak`; `sshd on` refuses, and makes no key and no boot line; `sshd off` says it was off and makes no `/etc/rc` |
+| a, the first boot | `/proc/random` says `strong`. A fresh image: `netstat` has nothing on 22, and nothing answers there from outside. `sshd on` asks for root's password, makes the key and starts the server; `netstat` has 22; `/etc/rc` has `dropbear -p 22`. `ssh` gets in with the password, and the key it is shown is the one `sshd key` prints. A key typed into `/root/.ssh/authorized_keys`: `ssh -o BatchMode=yes -i key` gets in, and its exit status comes back. `/var/log/dropbear` has both logins |
+| a, booted again | the server is up from `/etc/rc`; `sshd key` prints the same fingerprint; `ssh` with the first boot's `known_hosts` and `StrictHostKeyChecking=yes` gets in. `chmod 777 /root/.ssh`: the key is refused, and the log says why. `sshd off`: nothing on 22 in `netstat` or from outside, `sshd key` still prints the key, and `sshd` says off at boot |
+| a, a third boot | still off, nothing on 22, the key there |
+| b, keys only | a key typed in first. `sshd on -s` asks for no password, makes a key that is not a's, and puts `dropbear -p 22 -s` in `/etc/rc`. The key gets in; a password is refused (`Permission denied (publickey)`, and `ssh` never asks for one) |
+
+c4pc-host has a new switch for it, `--weak-random`: random numbers from the clocks, as if the host had
+no `getrandom`, so `WCAPS` says they are not strong.
+
+### Left for S4
+
+- **`vm ssh NAME on|off|key`** from the control machine. It would be `vm send NAME sshd ...`, but
+  that only types a line: the reply is on the guest's console, which `vm log` shows. A useful `vm
+  ssh` waits for that reply and prints it, and `sshd on`'s password prompt there needs an answer at
+  the guest's screen (`vm attach`), or a key put there first. That is S4's VM plumbing, and its test
+  needs S4's hypervisor in QEMU with a guest, so it is S4's.
+- **VM 0:** `sshd on -s` works there as on any machine. S4's test turns it on in QEMU c4pc and
+  checks that a fresh ISO boot has nothing on 22.
+- **PuTTY:** the user's first try, at S4, against VirtualBox's PC.

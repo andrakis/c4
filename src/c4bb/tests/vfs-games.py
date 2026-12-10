@@ -29,10 +29,11 @@ def app(l):
 apps = [a for g in games for a in map(app, block(g)) if a]
 apps_file = os.path.join(disk, 'c4ix-desktop.apps')
 # /etc/shadow: root locked ("*": no password opens it) until passwd sets
-# one; /etc/passwd: root, its password there ("x"), its home empty: $HOME
-# or / (libc's users.c). Busybox's passwd rewrites both lines
+# one; /etc/passwd: root, its password there ("x"), its home /root, where
+# an SSH login starts and its keys are (.ssh/authorized_keys,
+# docs/c4ix-ssh.md). Busybox's passwd rewrites both lines
 open(os.path.join(disk, 'c4ix-shadow'), 'w').write('root:*:::::::\n')
-open(os.path.join(disk, 'c4ix-passwd'), 'w').write('root:x:0:0:root::/bin/sh\n')
+open(os.path.join(disk, 'c4ix-passwd'), 'w').write('root:x:0:0:root:/root:/bin/sh\n')
 if apps:
     open(apps_file, 'w').write(''.join(a + '\n' for a in apps))
 elif os.path.exists(apps_file):

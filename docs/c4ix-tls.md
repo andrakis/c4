@@ -94,6 +94,9 @@ last time.
 - `SYS_GETRANDOM` (278): at most 4096 bytes a call.
 - `/dev/urandom` and `/dev/random`: neither ever waits, as Linux's haven't since 5.6. Writes to
   them go nowhere.
+- `/proc/random` (2026-12-10) says where they come from: `strong` (a cryptographic source),
+  `weak` (a source that is not one, as a PC's TSC) or `none`, from `WCAPS`, which only the kernel
+  can read. `sshd on` refuses all but `strong` (docs/c4ix-ssh.md, S3).
 
 ### libc and libc4ix
 

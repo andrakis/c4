@@ -256,6 +256,18 @@ static void vfs_proc(struct vnode *vn) {
         vn->size = n;
         return;
     }
+    // /proc/random: where the kernel's random numbers come from (sys.c,
+    // docs/c4ix-tls.md): "strong", a cryptographic source (the page's
+    // crypto, the host's getrandom, RDSEED or RDRAND); "weak", one that is
+    // not (a PC's TSC); "none". sshd on refuses all but strong
+    // (docs/c4ix-ssh.md, S3): a host key made from the others can be guessed.
+    if (vn->name[0] == 'r') {
+        k = rng_source();
+        n = vfs_puts(vn->data, 0, k == 2 ? "strong\n" : k == 1 ? "weak\n" : "none\n");
+        vn->data[n] = 0;
+        vn->size = n;
+        return;
+    }
     ms = __time() - vfs_boot_ms;
     if (ms < 0) ms = 0;
     n = vfs_fmt(vn->data, ms / 1000, ms % 1000 / 10);
@@ -324,6 +336,8 @@ void vfs_init() {
     if ((vn = vfs_ramfile("/proc/mounts"))) vn->type = VN_PROC;
     // /proc/disks: the block devices (blk.c)
     if ((vn = vfs_ramfile("/proc/disks"))) vn->type = VN_PROC;
+    // /proc/random: strong, weak or none, the random numbers' source (vfs_proc)
+    if ((vn = vfs_ramfile("/proc/random"))) vn->type = VN_PROC;
     vfs_cache_init();
     // /var/log/kernel: the console, logged (console.c)
     con_logopen();

@@ -147,8 +147,9 @@ u32 plat_wall(u32 *ms) {
   *ms = (u32)(ts.tv_nsec / 1000000);
   return (u32)ts.tv_sec;
 }
+static int weak_random;   /* --weak-random: as if there were no getrandom */
 int plat_random(u32 *v) {
-  if (syscall(SYS_getrandom, v, sizeof *v, 0) == (long)sizeof *v) return 2;
+  if (!weak_random && syscall(SYS_getrandom, v, sizeof *v, 0) == (long)sizeof *v) return 2;
   /* no getrandom: the clocks' low bits, mixed (weak) */
   static u32 x = 0x9e3779b9u;
   struct timespec ts;
@@ -434,6 +435,9 @@ int main(int argc, char **argv) {
       gui_text_hook = text_hook;
     }
     else if (!strcmp(f, "--no-mmu")) mmu_on = 0;
+    /* random numbers from the clocks' bits, as a PC's without RDSEED or
+     * RDRAND: WCAPS says weak (sshd on must refuse, test-sshd) */
+    else if (!strcmp(f, "--weak-random")) weak_random = 1;
     else if (!strcmp(f, "--net") && i + 1 < argc) net = argv[++i];        /* a network card, its uplink a UDP socket */
     else if (!strcmp(f, "--net-id") && i + 1 < argc) net_id = atoi(argv[++i]);
     else if (!strcmp(f, "--c4m")) c4m_info = 1;          /* INFO as native c4m's: no devices (engine.c machine_info) */

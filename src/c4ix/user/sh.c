@@ -916,6 +916,10 @@ int main(int argc, char **argv) {
             ufprintf(STDERR, "sh: cannot open %s\n", argv[i]);
             return 1;
         }
+        // the script is the shell's to read, not what it starts: a server
+        // the script started held it open, and an open file cannot be
+        // removed (vfs.c), so `sshd off` could not take /etc/rc's line out
+        ucloexec(script_fd, 1);
     }
     if (interactive) {
         __c4_signal(2, (int *)&sh_on_int);

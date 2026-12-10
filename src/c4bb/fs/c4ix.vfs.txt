@@ -16,7 +16,7 @@
 # (built and named plainly as vfsload.c4r, not the c4ix-NAME.c4r
 # convention every other user program follows), not a typical app.
 # c4m is c4m.c built for C4IX (build-images.sh), not a src/c4ix/user program
-BIN_ALL = hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui desktop tar gunzip crc32 splash b4ke cc c4m persist dmesg free mount umount df cp mkfs chmod shutdown reboot install ping ifconfig nc netstat httpd hload nslookup hostname date ftpserver threadtest busybox busybox-mmu vm vmd detach
+BIN_ALL = hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui desktop tar gunzip crc32 splash b4ke cc c4m persist dmesg free mount umount df cp mkfs chmod shutdown reboot install ping ifconfig nc netstat httpd hload nslookup hostname date ftpserver sshd threadtest busybox busybox-mmu dropbearmulti vm vmd detach
 # The toolchain (docs/c4ix-desktop.md, part three): C4KE programs, which
 # run here through the compatibility layer, and write what they build
 # through its OP_VFS_PUT. In /bin only, under their own names.
@@ -48,6 +48,13 @@ ARCHIVES = c4ix-root.tgz
 		# persist download: a file or folder handed to the web page
 		sync: ilink(/bin/persist)
 		download: ilink(/bin/persist)
+		# Dropbear's programs, each dropbearmulti under its own name
+		# (docs/c4ix-ssh.md): the SSH server, which sshd turns on and off,
+		# its key maker, its client, and scp
+		dropbear: ilink(/bin/dropbearmulti)
+		dropbearkey: ilink(/bin/dropbearmulti)
+		dbclient: ilink(/bin/dropbearmulti)
+		scp: ilink(/bin/dropbearmulti)
 		each($TOOLS):
 			$1: $1.c4r
 		# exercises libc (src/c4ix/libc/tests)
@@ -65,6 +72,9 @@ ARCHIVES = c4ix-root.tgz
 	# home/NAME too and listed in c4ix.sizes (libjs/uploads.js). Empty
 	# where there are none, and on a disk with no c4ix.sizes.
 	home/: hostdir(home/)
+	# root's home (/etc/passwd): its .ssh/authorized_keys are the keys an
+	# SSH login takes (docs/c4ix-ssh.md); kept as any change is (persist)
+	root/:
 	# /etc: passwd and shadow, root's password locked until Busybox's
 	# passwd sets one (ftpd's logins check it; libc's users.c reads them,
 	# root's empty home there $HOME or /); and what the

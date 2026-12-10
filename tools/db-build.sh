@@ -11,7 +11,9 @@
 # with c4rlink32; 64 with c4sc-host and c4rlink, as tools/bb-build.sh
 # does. LIBC is the shared libc.c4s to link against, OBJDIR where the
 # objects are kept. JOBS compiles at once (default 3); G a -g flag;
-# DB_CFLAGS more flags for every unit (-D DEBUG_TRACE=1: -v traces).
+# DB_CFLAGS more flags for every unit (-D DEBUG_TRACE=1: -v traces);
+# DB_LINK the programs to link (default all three: the images want
+# dropbearmulti alone).
 #
 # FILES lists the units: "multi" goes into dropbearmulti, "crypto" into
 # all three, "test" (libtomcrypt's self-tests) and "kat" into dbkat,
@@ -91,7 +93,8 @@ link() {    # link NAME OBJS...
     fi
 }
 st=0
-link dropbearmulti $(objs n multi crypto) || st=1
-link dbkat $(objs n kat) $(objs t crypto test) || st=1
-link dbbench $(objs n bench crypto) || st=1
+want() { case " ${DB_LINK:-dropbearmulti dbkat dbbench} " in *" $1 "*) return 0 ;; esac; return 1; }
+if want dropbearmulti; then link dropbearmulti $(objs n multi crypto) || st=1; fi
+if want dbkat; then link dbkat $(objs n kat) $(objs t crypto test) || st=1; fi
+if want dbbench; then link dbbench $(objs n bench crypto) || st=1; fi
 exit $st

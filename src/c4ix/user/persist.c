@@ -6,7 +6,8 @@
 //                            then lay the saved changes over it; the
 //                            unpacked system is kept on the drive, its
 //                            files are read from there, and the next
-//                            boot reads that copy instead
+//                            boot reads that copy instead; then
+//                            /etc/rc, the boot script, if there is one
 //   persist save             write every change since boot to the drive
 //   sync                     the same (/bin/sync is this program)
 //   persist status           what save would write
@@ -620,6 +621,21 @@ static int failed(char *name, int root) {
     return NOMEM;
 }
 
+// /etc/rc, the machine's boot script (docs/c4ix-design.md, "Persistence";
+// docs/c4ix-ssh.md, S3), run by sh once the system's files and the saved
+// changes are all there, which is now: what `sshd on` added to it is one of
+// those changes. Started and not waited for: the desktop's boot waits for
+// this task, and what rc starts (a server) may run on.
+static void boot_rc() {
+    char *av[3];
+    int st[4];
+    if (ustat("/etc/rc", st) < 0 || st[0] != 2) return;
+    av[0] = "/bin/sh";
+    av[1] = "/etc/rc";
+    av[2] = 0;
+    if (spawn(av[0], 2, av) < 0) ufprintf(STDERR, "persist: cannot run /etc/rc\n");
+}
+
 static int boot(int argc, char **argv) {
     int i, n, rc;
     char *id;
@@ -651,11 +667,12 @@ static int boot(int argc, char **argv) {
     }
     // a console boot has its shell up already: an /etc/hostname the archive
     // or the saved changes brought names the machine now
-    if (!have_drive()) { ureload_hostname(); return 0; }
+    if (!have_drive()) { ureload_hostname(); boot_rc(); return 0; }
     walk_all();
     if (write_base() < 0) { ufprintf(STDERR, "persist: cannot write %s\n", BASE); return 1; }
     restore();
     ureload_hostname();
+    boot_rc();
     return 0;
 }
 

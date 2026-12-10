@@ -1,0 +1,31 @@
+C4IX's background server (docs/c4ix-ssh.md, S3):
+- svr-main.c: `dropbear -p 22` (sshd on's line in /etc/rc) forks into the
+  background, and daemon() makes standard error /dev/null. C4IX's syslog
+  writes to standard error, so the log went nowhere. It goes to
+  DROPBEAR_C4IX_LOG (localoptions.h, /var/log/dropbear) instead, as -E
+  writes it.
+
+--- a/src/svr-main.c
++++ b/src/svr-main.c
+@@ -209,6 +209,21 @@
+ 		if (daemon(0, closefds) < 0) {
+ 			dropbear_exit("Failed to daemonize: %s", strerror(errno));
+ 		}
++#ifdef __c4__
++		/* C4IX (docs/c4ix-ssh.md, S3): syslog is standard error there,
++		   which daemon() has just made /dev/null. The log goes to a file
++		   instead, as -E writes it, so failed logins can be read. */
++		if (opts.usingsyslog) {
++			int logfd = open(DROPBEAR_C4IX_LOG, O_WRONLY | O_CREAT | O_APPEND, 0600);
++			if (logfd >= 0) {
++				if (logfd != STDERR_FILENO) {
++					dup2(logfd, STDERR_FILENO);
++					close(logfd);
++				}
++				opts.usingsyslog = 0;
++			}
++		}
++#endif
+ 	}
+ 
+ 	/* should be done after syslog is working */

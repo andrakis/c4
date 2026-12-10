@@ -11,10 +11,10 @@ server. This document tracks that work. The reviewed plan, with its decisions, i
 
 | step | what | state |
 |---|---|---|
-| **S0** | probe: Dropbear 2026.94 built by c4lc, its crypto checked and timed under C4IX | done, below; `dropbearkey -t` is blocked |
+| **S0** | probe: Dropbear 2026.94 built by c4lc, its crypto checked and timed under C4IX | done, below; `dropbearkey -t`'s stop fixed (2026-12-10) |
 | **S1** | pseudo-terminals: `/dev/ptmx` and `/dev/pts/N`, a line discipline in the kernel, termios, the size and `SIGWINCH`, sessions, the hang-up | done, below |
 | S2 | password logins: `dropbear -F -E` on a pty | to do |
-| S3 | keys and `sshd on` | to do; waits on S0's blocker |
+| S3 | keys and `sshd on` | to do |
 | S4 | reaching VMs: NAT, bridged, VM 0 | to do |
 | S5 | accelerators for the crypto | to do |
 | S6 | scp and forwarding | to do |
@@ -102,38 +102,56 @@ Keys that Dropbear itself made under C4IX check out the same way. The steps of
 and one without. `dropbearkey -y` printed fingerprints that ssh-keygen agreed with:
 `SHA256:Z80GTteJ…+mg` and `SHA256:PMJokbpp…Sp8`.
 
-### The blocker: `dropbearkey -t` stops the machine
+### `dropbearkey -t` stopped the machine (fixed 2026-12-10)
 
-`dropbearkey -t ed25519 -f K` prints "Generating 256 bit ed25519 key", and then nothing more
-happens. The host process runs flat out until it is killed. This happens at both word sizes,
-with the MMU and without, and the dropbearkey step of test-dropbear leaves it out.
+`dropbearkey -t ed25519 -f K` printed "Generating 256 bit ed25519 key", and then the whole machine
+stopped: the shell never ran another command, at both word sizes, with the MMU and without.
+S0's traces put it in the Ed25519 scalar multiply. That was stdio: the trace lines still in
+dropbearkey's buffer were never written, so they ended early.
 
-**It is the whole machine, not the program.** With dropbearkey started in the background (`&`)
-and `ps` and dbkat queued after it, the shell never runs the next command.
+**What it was:** a kernel bug in the VFS, not Dropbear's. `vn_release` (vfs.c) frees a vnode at
+its last close unless its type is one that lives in the tree: RAM files, directories, `/proc`'s
+files, the console. `/dev/null` (`VN_NULL`, since M7 B2) and `/dev/urandom` and `/dev/random`
+(`VN_RANDOM`, since TLS0) were not on that list. Their vnodes went back to the slab while `/dev`
+still listed them. Dropbear reads `/dev/urandom` and closes it as it seeds, then makes the key
+and saves it:
+1. It writes `K.tmpPID`.
+2. It calls `link()` to make `K`.
+3. It opens and `fsync`s `/tmp`.
+4. It unlinks `K.tmpPID`.
 
-**The same code runs elsewhere:**
-- `gen_ed25519_priv_key` makes keys in dbkat and in the test program.
-- It works after `crypto_init` and under 64 KB of extra stack.
-- The real `signkey_generate`, called from the test program, finished when it ran third in a
-  session after `ps` and another program. It stopped every time it ran first.
+The link's new entry took the freed slot. That put it at the head of `/tmp`'s list while it was
+also in `/dev`'s, and `/tmp`'s list then led back to itself. The unlink's walk of `/tmp`
+(`vfs_child`) went round that circle forever, in the kernel, with the cycle interrupt off.
 
-**Where it stops:** traces put it partway through the Ed25519 scalar multiply. The pass counter
-stops between two prints, in arithmetic that makes no system call and has no loop that depends
-on its data.
+**How it was found:** the program was not stuck at all. A libjs run with JS-side counters on
+c4m.js's `trap` showed the cycle interrupt every 50,000 cycles, switching between dropbearkey and
+boot's background unpack (`c4ix-persist`). That went on for 13 s of machine time, as long as the
+key takes at 32 bits with the unpack beside it. Then came dropbearkey's last system calls
+(`SYS_LINK`, then `SYS_UNLINK` 225), after which there were no traps at all. Every sample from
+then on was in `vfs_child`. A walk of the vnode tree from `rootdir` found the circle in `/tmp`,
+and the same vnode, named `K`, after `random` in `/dev`. Running it third in a session most likely "worked"
+because other programs had taken the freed slot first. That left `/dev` broken too, but not in a
+circle.
 
-**Not the cause:**
-- c4lc's `-O`: units built without it stop the same way.
-- The stack's depth.
-- The key's bits.
-- Boot's background unpack being reaped: `c4ix-persist` stays a zombie throughout, and is
-  never reaped in these sessions.
+**The fix:** `vn_release` keeps any vnode that has a directory (`parent`), whatever its type. Only
+the anonymous ones go: pipes, sockets, host descriptors, a pty's master. Those come from
+`vn_alloc`, whose slab zeroes them, so `parent` is 0.
 
-**What to look at next:** a fault the kernel retries forever, or a scheduler that never comes
-back to the task. Dropbear's code is out of the question for this, so it is C4IX's to fix.
+**Tests:**
+- **randtest** (test-c4pc, test-libjs) closes `/dev/urandom`, `/dev/random` and `/dev/null`,
+  makes four files in `/tmp`, then reads all three again and removes the files. Before the fix,
+  the three reopens gave -1 on libjs (with and without the MMU) and on c4pc-host.
+- **test-dropbear** runs `dropbearkey -t ed25519` and then `-y` on the new key. The public line
+  `-y` reads must be the one `-t` printed, and ssh-keygen must take it as an Ed25519 key with
+  Dropbear's fingerprint.
 
-**Why it blocks S3:** `sshd on` makes the host key with this same path. Until the kernel is
-fixed, a key can be made by the test program's step-by-step path, or on the build host. The plan
-says a key is never made outside its VM, so the second is not an answer.
+Making the key with `dropbearkey -t`, timed by `c4ix-cycles` either side at 200 MHz with the MMU,
+the program's load and the file's writing included:
+
+| | 32-bit (c4pc-host, libjs) | 64-bit (c4pc-host64w) |
+|---|---|---|
+| `dropbearkey -t ed25519` | 1.32 G cycles, **6.6 s** | 0.20 G, **1.0 s** |
 
 ### Timing at 200 MHz
 

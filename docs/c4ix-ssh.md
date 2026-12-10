@@ -808,11 +808,11 @@ too. S5's accelerators are what makes these quick.
 
 The first try, on a PC under VirtualBox whose network card (an 82540EM) is bridged onto your LAN,
 with C4IX installed on its IDE disk, booting the hypervisor with the control on the LAN. The CD is
-`c4pc-COMMIT.iso`, built from the commit S4 was merged in as.
+`c4pc-1e8a8fa0.iso`, built from the commit S4 was merged in as.
 
 **Before:** PuTTY 0.77 or later, with PuTTYgen and Pageant. The jump host (step 9) needs 0.77+.
 
-1. **The CD.** With the PC off: Settings > Storage, the optical drive, `c4pc-COMMIT.iso`. Start it.
+1. **The CD.** With the PC off: Settings > Storage, the optical drive, `c4pc-1e8a8fa0.iso`. Start it.
 2. **Upgrade the disk** (your files and machines kept: `docs/c4ix-install.md`, "Upgrading"). Pick
    "Upgrade C4IX on the IDE disk (keeps your files: asks first)", and type `yes`. It brings
    `/vm/images` up too, which new guests are made from. The CD's `/etc/shadow` comes with it, so

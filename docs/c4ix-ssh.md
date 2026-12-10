@@ -15,7 +15,7 @@ server. This document tracks that work. The reviewed plan, with its decisions, i
 | **S1** | pseudo-terminals: `/dev/ptmx` and `/dev/pts/N`, a line discipline in the kernel, termios, the size and `SIGWINCH`, sessions, the hang-up | done, below |
 | **S2** | password logins: `dropbear -F -E`, a shell on a pty or a command, its status back | done, below |
 | **S3** | keys and `sshd on`: each machine its own host key, made when turned on; `/etc/rc`; root's keys in `/root/.ssh`; keys only | done, below |
-| S4 | reaching VMs: NAT, bridged, VM 0 | to do |
+| **S4** | reaching the machines: `vm ssh` from VM 0, a guest inside (NAT) and a bridged one, VM 0 itself, dbclient; the first PuTTY try | done, below |
 | S5 | accelerators for the crypto | to do |
 | S6 | scp and forwarding | to do |
 | S7 | sftp | later |
@@ -664,11 +664,209 @@ no `getrandom`, so `WCAPS` says they are not strong.
 
 ### Left for S4
 
-- **`vm ssh NAME on|off|key`** from the control machine. It would be `vm send NAME sshd ...`, but
-  that only types a line: the reply is on the guest's console, which `vm log` shows. A useful `vm
-  ssh` waits for that reply and prints it, and `sshd on`'s password prompt there needs an answer at
-  the guest's screen (`vm attach`), or a key put there first. That is S4's VM plumbing, and its test
-  needs S4's hypervisor in QEMU with a guest, so it is S4's.
-- **VM 0:** `sshd on -s` works there as on any machine. S4's test turns it on in QEMU c4pc and
-  checks that a fresh ISO boot has nothing on 22.
-- **PuTTY:** the user's first try, at S4, against VirtualBox's PC.
+*All done in S4, below:* `vm ssh NAME on|off|key` from the control machine (its answer read back
+from the guest's console), VM 0 turned on in QEMU c4pc with a fresh boot's port 22 checked, and the
+ISO for the first PuTTY try.
+
+## S4: reaching the machines
+
+The hypervisor's machines -- its guests, and the control machine (VM 0) -- reached over SSH from
+PuTTY or OpenSSH on your own computer, and from VM 0. Nothing new runs on any of them: each one's
+server is S3's, turned on with `sshd on` there, or with `vm ssh` from VM 0.
+
+### How you connect
+
+| the machine | how |
+|---|---|
+| **a bridged guest** (`vm net NAME lan`, or `vm create ... net=lan`) | its own address on your LAN, which the LAN's DHCP server leases it: `vm net` on VM 0 shows it (`1 b: bridge 192.168.1.57/24 ... lease`), as do `ifconfig` in the guest and the Networks app. Port 22. |
+| **a guest inside** (NAT, 10.4.0.N) | `vm forward tcp 2201 NAME:22` on VM 0, then the PC's address, port 2201: one port for each guest. Or through VM 0, as a jump host, to `10.4.0.N` port 22, with no forward. |
+| **VM 0, the control** | `sshd on -s` on VM 0 (never on by itself). Booted bridged (GRUB's "the control on the LAN"): its own lease, port 22. Booted inside: `vm forward tcp 22 control:22`, then the PC's address, port 22. |
+| **from VM 0** | `dbclient root@10.4.0.2` into a guest inside, with no forward. VM 0's own key for it: `sshd client` makes it, and `vm ssh NAME on` or `add` gives its public half to NAME. |
+
+The guest at 10.4.0.N is machine N - 1: b, the first made, is VM 1 at 10.4.0.2 (`vm net` lists
+them). A jump host needs VM 0's server to open connections onward (`direct-tcpip`, as `ssh -J`
+and PuTTY's "SSH proxy" ask): Dropbear's local forwarding is on (decision 7), and it only ever
+reaches what VM 0 itself can.
+
+### `vm ssh`
+
+On VM 0 (`src/c4ix/user/vm.c`):
+
+| | what it does |
+|---|---|
+| `vm ssh NAME on` | gives NAME this machine's public keys (below), then turns NAME's server on, passwords and keys: `sshd on -n` there |
+| `vm ssh NAME on -s` | the same, keys only: `sshd on -s -n` |
+| `vm ssh NAME off` | `sshd off` there |
+| `vm ssh NAME key` | NAME's host key and its fingerprint, `sshd key` there: what PuTTY must show at the first login |
+| `vm ssh NAME add` | the keys alone |
+| `vm ssh NAME` | whether it is on (`sshd` there) |
+
+**How the answer comes back.** `vm send` only types a line at a guest's console: the answer is on
+the guest's console, which the hypervisor keeps for `vm log` and the Machines app's Log tab (its
+last 16 KB, `C_LOG` with `ID + 1`). `vm ssh` types
+
+    echo vmssh-N ; sshd on -s -n ; echo vmssh-N-end $?
+
+with N random, this run's, and reads that log until the end's line is there. What came between is
+sshd's answer, printed a line at a time as `NAME: ...`, and sshd's status is `vm ssh`'s. Nothing
+typed by `vm send` is echoed into the log (the hypervisor types as a keyboard would, with no
+terminal of anyone's to echo it), and the end's marker is looked for with a status after it, so an
+echo would not be taken for it. It waits up to 300 s, and says so if nothing came: the guest's shell
+was busy with something in front, or the guest is not C4IX.
+
+- **Any C4IX guest:** a text console's (`c4ix-text`) or a desktop's. The desktop runs beside the
+  console's shell (`--desktop --no-top`), and its keyboard is the display's, so the console's shell
+  takes what `vm ssh` types. Not C4KE's or C4DOS's: they have no sshd.
+- **The key is always made inside the guest,** by its own sshd, from its own random numbers.
+- **What VM 0 gives it:** public halves only, each as `sshd add LINE` there:
+  - the ed25519 lines of VM 0's `/root/.ssh/authorized_keys`, so whoever logs in to VM 0 with a
+    key can log in to the guest;
+  - `/root/.ssh/id_dropbear.pub`, VM 0's own key for dbclient, if `sshd client` made one.
+
+  That gives nothing away: VM 0's root has every guest's disk and console already. A line's
+  options are left out, and its comment goes too if it is plain (letters, digits, `@._+=:,/-`)
+  and fits in the guest shell's 255 characters.
+- **No password goes through `vm ssh`.** `on` is `sshd on -n` there. Where root would have neither
+  a password nor a key, `-n` says so and stops, instead of asking at a console no one is at (and
+  whose next typed line would be taken as the password). Then either give it a key from VM 0
+  (`sshd client`, or `sshd add` your own key on VM 0, then `vm ssh NAME on`), or type at the
+  guest's own screen: `vm attach NAME`, then `passwd` or `sshd on` there, and Ctrl+Alt+Home back.
+- **Not VM 0 itself:** `vm ssh control ...` says to run `sshd` there.
+
+### New in `sshd`
+
+| | what it does |
+|---|---|
+| `sshd add ssh-ed25519 AAAA... [COMMENT]` | the key's line onto `/root/.ssh/authorized_keys` (made if need be), unless the same key is there; anything but an ed25519 key is refused. C4IX's `sh` has no quotes, so the line arrives as its words, joined again by a space: type or paste it after `sshd add `. Saved (`sync`) |
+| `sshd client` | this machine's own key for dbclient, `/root/.ssh/id_dropbear` (where dbclient looks for one), made with `dropbearkey -t ed25519` if it has none, from this machine's random numbers (refused where they are weak, as `sshd on` is). Its public line is printed, and kept beside it as `.pub`, where `vm ssh` reads it. Saved |
+| `sshd on -n` | never asks: where `sshd on` would ask for root's password, it says so and stops (status 1) |
+
+### VM 0
+
+- **Off until turned on.** A fresh boot of the ISO has nothing on port 22: not VM 0, not a guest
+  (the test checks both, from `netstat` and from outside).
+- **`sshd on -s` on VM 0** is as anywhere. Keys only suits it: a login there has every guest's `vm`
+  commands. Put your key there first: `sshd add` and its line, at VM 0's Terminal or its serial
+  console, where a paste works. Or: `sshd on` with a password, log in with it, `sshd add` the
+  key in that session (PuTTY pastes with a right click), and `sshd on -s` to go keys only.
+- **Kept** where VM 0 keeps things: an installed disk (`--root`) keeps the key, `/etc/rc` and
+  root's keys on itself, and the server starts at every boot. Booted from the ISO with no disk to
+  keep changes on, sshd says they last until it stops.
+
+### dbclient
+
+`dbclient root@10.4.0.2` on VM 0 logs in to the guest inside at 10.4.0.2, with VM 0's key
+(`sshd client`, given to the guest by `vm ssh NAME on` or `add`). At the first login it shows the
+guest's key and asks whether to go on; `vm ssh NAME key` is what it should be. `-y` takes it
+without asking. A command after the address runs it, as `ssh` does.
+
+### The test (`make test-c4pc-ssh`)
+
+`src/c4pc/c4pc-ssh-test.py`, run by `test-c4pc-ssh.sh` for `c4pc.elf` (the 32-bit PC) and
+`c4pc64.elf` (the x86-64 one), both running the CD's 32-bit C4IX. The PC boots `--hv --mmu` in QEMU
+with KVM, its e1000 on QEMU's user network (a LAN whose DHCP server leases each MAC its own address,
+as test-c4pc-bridge.sh's PC C has it), and the test types at VM 0's console (COM1). The host's
+ports go to the router's outside address 10.0.2.15, ports 22 and 2201, and to 10.0.2.16 and .17,
+port 22. The machines: VM 0, inside; b, inside (10.4.0.2), through `vm forward tcp 2201 b:22`; c,
+bridged, at its own lease; d, C4IX's desktop, inside. The client is OpenSSH's `ssh`, with a key
+made for the run and put on VM 0 by `sshd add`, as yours would be.
+
+| | checks |
+|---|---|
+| a fresh boot | nothing listens on 22 at VM 0, b or c (`netstat` at each), and nothing answers at VM 0's forward, b's or c's lease from the host; `sshd` and `vm ssh b` say off |
+| no key on VM 0 | `vm ssh b on` asks for no password: b's `sshd on -n` says why it stops, and so does `vm ssh`; b still has nothing on 22. VM 0's `sshd on -n` refuses too |
+| VM 0's keys | `sshd client` makes its key; `sshd add` the host's key; the same again says it is there; an RSA line is refused |
+| b, inside | `vm ssh b on -s` gives both keys, and b's answer says on, keys only; it says where b is. `vm ssh b key` prints a fingerprint. **The host's `ssh` -> QEMU -> the PC's 2201 -> b's 22** runs a command, its status back, and the key it was shown is `vm ssh b key`'s |
+| c, bridged | `vm ssh c on -s`; it says c's lease. **The host's `ssh` reaches c at its own lease**; c's key is its own, and the one shown |
+| d, a desktop | `vm ssh d on -s`, and `off` |
+| dbclient | **`dbclient -y root@10.4.0.2 echo ...` on VM 0** gets into b with VM 0's key, and shows b's fingerprint |
+| VM 0 on | `sshd on -s` on VM 0, its own key; `vm forward tcp 22 control:22`; **the host's `ssh` logs in with a key** and runs `vm`; **`ssh` through VM 0 as a jump host to b** (`-W`, what PuTTY's SSH proxy does) |
+| off, and on again | `vm ssh b off`: nothing on 22, `vm ssh b` says off, `vm ssh b key` still prints the same key. `vm ssh b on`: passwords and keys, and nothing asked, since root has a key there. A machine that is not there, and `vm ssh control`, are refused |
+
+### Timing
+
+In QEMU with KVM on helios (4 processors: VM 0 on two, the guests on the other two), where c4pc
+measured 134-136 million c4 instructions a second and set a clock of 100-102 MHz: about half S3's
+200 MHz, so twice its times. The C4IX is the CD's 32-bit one under both PCs (`make
+test-c4pc-ssh`, 2026-12-11):
+
+| | c4pc.elf | c4pc64.elf |
+|---|---|---|
+| `vm ssh b on -s`, two keys given and the server on | 11.1 s | 9.5 s |
+| `sshd on -s` on VM 0 | 11.9 s | 10.1 s |
+| `sshd client` | 11.3 s | 9.7 s |
+| the host's `ssh` to b (forward) or c (lease), a key, `echo` | 41-42 s | 34-35 s |
+| the host's `ssh` to VM 0, a key | 45 s | 41 s |
+| `dbclient` from VM 0 to b, both ends C4IX | 83 s | 74 s |
+| `ssh` through VM 0 to b, two logins | 86 s | 78 s |
+
+A key login is mostly the server's Ed25519 check of the client's signature and its own signature
+(S0's table). dbclient is slower than a host's ssh, since VM 0 does the client's half in bytecode
+too. S5's accelerators are what makes these quick.
+
+### Trying it with PuTTY
+
+The first try, on a PC under VirtualBox whose network card (an 82540EM) is bridged onto your LAN,
+with C4IX installed on its IDE disk, booting the hypervisor with the control on the LAN. The CD is
+`c4pc-COMMIT.iso`, built from the commit S4 was merged in as.
+
+**Before:** PuTTY 0.77 or later, with PuTTYgen and Pageant. The jump host (step 9) needs 0.77+.
+
+1. **The CD.** With the PC off: Settings > Storage, the optical drive, `c4pc-COMMIT.iso`. Start it.
+2. **Upgrade the disk** (your files and machines kept: `docs/c4ix-install.md`, "Upgrading"). Pick
+   "Upgrade C4IX on the IDE disk (keeps your files: asks first)", and type `yes`. It brings
+   `/vm/images` up too, which new guests are made from. The CD's `/etc/shadow` comes with it, so
+   root is locked again. Then shut it down, empty the optical drive, and start it: the disk's
+   menu starts the hypervisor, the control on the LAN, as before.
+3. **On the control machine (VM 0)**, in a Terminal:
+   - `cat /proc/random` says `strong`. If it says `weak`, VirtualBox gives the PC neither RDSEED
+     nor RDRAND, and `sshd on` refuses: tell me.
+   - `ifconfig`: VM 0's own address on your LAN (`inet`). The Networks app shows it too.
+4. **Your key.** PuTTYgen: Parameters, "EdDSA", curve Ed25519; Generate; "Save private key" (a
+   `.ppk`). Keep its window open: the box "Public key for pasting into OpenSSH authorized_keys file"
+   is the line you need. Load the `.ppk` into Pageant.
+5. **VM 0's server, with a password first.** In VM 0's Terminal: `sshd on`. It asks for root's
+   password twice, unseen, makes VM 0's host key and prints its fingerprint (`SHA256:...`), and
+   starts the server. `sshd key` prints the fingerprint again any time.
+6. **The first login.** PuTTY: Session, VM 0's address, port 22, SSH; Connection > Data,
+   "Auto-login username" `root`. Open. PuTTY shows the server's key, `ssh-ed25519 255 SHA256:...`:
+   it must be the fingerprint `sshd key` printed. Accept, and give the password. (A login takes a
+   while: the 32-bit C4IX does the key exchange and signature in bytecode. S5 is the cure.)
+7. **Keys only.** In that PuTTY session: type `sshd add ` (with the space), paste the public line
+   (a right click), Enter. `sshd on -s`: the server again, keys only. Log in again: with Pageant
+   running, PuTTY uses the key and asks no password.
+8. **A guest, bridged.** In the PuTTY session on VM 0:
+
+       vm create s1 0 0 c4ix-text net=lan
+       vm up s1
+       vm ssh s1 on -s
+
+   (Wait a few seconds after `vm up`, while it unpacks. `c4ix` instead of `c4ix-text` gives it
+   the desktop; `vm ssh` works the same.) `vm ssh` gives s1 VM 0's keys -- yours -- and turns its
+   server on there, keys only. It prints s1's answers as `s1: ...`, and s1's address on your LAN
+   last (`vm net` shows it too). `vm ssh s1 key` is s1's fingerprint. PuTTY to that address,
+   port 22, user root: Pageant's key gets in.
+9. **A guest inside, through VM 0** (NAT, no forward):
+
+       vm create s2 0 0 c4ix-text
+       vm up s2
+       vm ssh s2 on -s
+
+   It says `inside (nat 10.4.0.3)`. PuTTY: Session, `10.4.0.3`, port 22; Connection > Proxy,
+   type "SSH to proxy and use port forwarding", VM 0's address, port 22, username `root`. Pageant
+   answers for both. Or from a login on VM 0: `sshd client` once (VM 0's own key), `vm ssh s2 add`,
+   then `dbclient root@10.4.0.3`. Or a forward: `vm forward tcp 2202 s2:22`, then PuTTY to the
+   router's address (`vm forward` shows it), port 2202.
+10. **Off:** `vm ssh s1 off` from VM 0, `sshd off` on VM 0. Each machine's key is kept for its next
+    `on`. VM 0's server, its key and `/etc/rc` are on the disk, so it starts again at every boot
+    until `sshd off`.
+
+**Things to know:**
+- **C4IX's `sh` has no quotes.** At a prompt over SSH that matters little, but `ssh host 'a "b c"'`
+  cannot pass an argument with a space, and a line pasted after `sshd add ` arrives as its words.
+- **Every login is root,** over the whole machine, and VM 0's root over every guest. Keys only
+  (`-s`) for anything reachable from beyond your LAN; never forward 22 from the internet.
+- **Ctrl+C** stops what runs in front; there is no `fg`, `bg` or Ctrl+Z yet (J).
+- **RSA keys are refused:** ed25519 only, for you and for the servers.
+- **No password through `vm ssh`:** a guest without a key asks for one only at its own screen
+  (`vm attach s1`, then `sshd on`; Ctrl+Alt+Home back).

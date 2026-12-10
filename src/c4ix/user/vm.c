@@ -73,6 +73,13 @@
 //                                      says; `vmd` (or vm autostart) every one
 //                                      whose vm.cfg says "autostart yes"
 //   vm log                             c4pc's log: what it and the guests said
+//   vm ssh NAME on [-s] | off | key | add
+//                                      NAME's SSH server (its sshd, typed at its
+//                                      console, the answer read back from it):
+//                                      on, this machine's public keys given to
+//                                      it first (-s keys only); off; its host
+//                                      key's fingerprint; the keys alone; with
+//                                      no word, whether it is on (docs/c4ix-ssh.md)
 //   vm pcdisk                          in the browser (libjs's hypervisor): hd0, the
 //                                      PC's disk, mounted at /vm (made the first
 //                                      time), then vmd
@@ -1064,7 +1071,8 @@ static int usage() {
     ufprintf(STDERR, "          net [ID nat|none|NETWORK | ID lan [A.B.C.D/N[,GW[,DNS]]]] |\n");
     ufprintf(STDERR, "          network [add NAME A.B.C.D/N [outside|hostonly] | set NAME [A.B.C.D/N] [outside|hostonly] | del NAME] |\n");
     ufprintf(STDERR, "          mkdisk FILE MB | create NAME MB DISK_MB [c4ix|c4ix-text|c4ke|c4dos|ISO] [cpus=N] [swap=MB] [net=NET] [autostart] |\n");
-    ufprintf(STDERR, "          images | mkswap NAME MB | up NAME | autostart | log]\n");
+    ufprintf(STDERR, "          images | mkswap NAME MB | up NAME | autostart | log |\n");
+    ufprintf(STDERR, "          ssh NAME on [-s] | ssh NAME off | ssh NAME key | ssh NAME add | ssh NAME]\n");
     return 2;
 }
 
@@ -1267,6 +1275,247 @@ static int net(int argc, char **argv) {
     return 0;
 }
 
+// ---- vm ssh: a machine's SSH server, from here (docs/c4ix-ssh.md, S4) ----
+//
+// vm ssh NAME on [-s] | off | key | add | status runs sshd at machine NAME's
+// console, as vm send types a line, and prints what it says there. vm send
+// only types: the answer is on NAME's console, which the hypervisor keeps
+// for vm log and the Machines app (C_LOG, A2 = ID + 1: its last 16 KB). So
+// vm ssh types
+//     echo vmssh-N ; sshd ... ; echo vmssh-N-end $?
+// (N random, this run's), reads that log until the end's line is there,
+// and prints what came between, a line at a time as "NAME: ...". sshd's
+// status is vm ssh's. Nothing typed by vm send is echoed into the log (the
+// hypervisor types as a keyboard does, and no terminal of anyone's echoes
+// it), but the markers would be found past an echo too: the end's is
+// looked for with its status after it.
+//
+// The key is always made inside NAME, by its sshd, from its own random
+// numbers. The control machine gives NAME only public halves (add, and on
+// first): the ed25519 lines in its own /root/.ssh/authorized_keys, and
+// /root/.ssh/id_dropbear.pub (sshd client: its key for dbclient), each as
+// `sshd add LINE`. So whoever logs in to the control machine with a key,
+// and the control machine's own dbclient, can log in to NAME too -- which
+// changes nothing: the control machine's root has every machine's disk.
+// A line's comment goes too if it is plain (letters, digits, @._+=:,/-)
+// and fits in the shell's 255 characters; otherwise only the key.
+//
+// No password is typed through here: on is sshd on -n, which, where root
+// would have neither a password nor a key, says so and stops rather than
+// ask at a console no one is at. Give NAME a key from here (vm ssh NAME
+// add, after sshd client or a key in this machine's authorized_keys), or
+// type at its own screen: vm attach NAME, then passwd or sshd on there.
+
+enum { SSH_WAIT_MS = 300000, GLOGW = 16384, SSH_LINEW = 250 };
+static char *glog_buf;
+static char ssh_line[300];     // the line typed
+static char ssh_args[300];     // sshd's words, for ssh_add's lines
+static char ssh_mark[24];      // vmssh-N
+static char ssh_endm[32];      // vmssh-N-end
+static char *hexd = "0123456789abcdef";
+
+// guest ID's console as the hypervisor keeps it, its last bytes, into
+// glog_buf, 0-ended: how many
+static int guest_log(int id) {
+    int n;
+    n = hv(C_LOG, (int)glog_buf, GLOGW + 1, id + 1, 0);
+    if (n < 0) n = 0;
+    glog_buf[n] = 0;
+    return n;
+}
+
+// S in T, from T on: where, or 0
+static char *find_in(char *t, char *s) {
+    int n;
+    n = ustrlen(s);
+    while (*t) { if (*t == *s && !ustrncmp(t, s, n)) return t; ++t; }
+    return 0;
+}
+
+// a comment's word sshd add may be given through the shell: no glob, no
+// $, no ; # | & < > or quotes
+static int plain_word(char *p, char *e) {
+    int c;
+    if (p == e) return 0;
+    while (p < e) {
+        c = *p;
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '@' || c == '.' || c == '_' ||
+              c == '+' || c == '=' || c == ':' || c == ',' || c == '/' || c == '-')) return 0;
+        ++p;
+    }
+    return 1;
+}
+
+// SSHD's words (e.g. "on -s -n") typed at machine ID's console, NAME's,
+// and its answer printed: sshd's status, or -1 if no answer came
+static int ssh_run(int id, char *name, char *sshd) {
+    char r[8], *b, *e, *p, *q;
+    int k, waited, shown, st, step;
+    ugetrandom(r, 4);
+    ustrcpy(ssh_mark, "vmssh-");
+    k = 0;
+    while (k < 4) { ssh_mark[6 + 2 * k] = hexd[(r[k] >> 4) & 15]; ssh_mark[7 + 2 * k] = hexd[r[k] & 15]; ++k; }
+    ssh_mark[14] = 0;
+    ustrcpy(ssh_endm, ssh_mark);
+    ustrcat(ssh_endm, "-end ");
+    p = ustpcpy(ssh_line, "echo ");
+    p = ustpcpy(p, ssh_mark);
+    p = ustpcpy(p, " ; sshd ");
+    p = ustpcpy(p, sshd);
+    p = ustpcpy(p, " ; echo ");
+    p = ustpcpy(p, ssh_endm);
+    p = ustpcpy(p, "$?\n");
+    if (ustrlen(ssh_line) > 255) { ufprintf(STDERR, "vm: ssh: the line for %s is longer than its shell takes\n", name); return 0 - 1; }
+    if (hv(C_SEND, id, (int)ssh_line, ustrlen(ssh_line), 0) < 0) { ufprintf(STDERR, "vm: ssh: %s is not running\n", name); return 0 - 1; }
+    waited = 0;
+    shown = 0;
+    while (waited <= SSH_WAIT_MS) {
+        step = waited < 2000 ? 100 : 250;
+        umsleep(step);
+        waited = waited + step;
+        guest_log(id);
+        // the begin's line, then the answer, then the end's with a status
+        if (!(b = find_in(glog_buf, ssh_mark)) || b[14] != 10) continue;
+        b = b + 15;
+        e = find_in(b, ssh_endm);
+        // the answer's whole lines so far, NAME's before each
+        q = e ? e : b + ustrlen(b);
+        p = b + shown;
+        while (p < q) {
+            k = 0;
+            while (p + k < q && p[k] != 10) ++k;
+            if (p + k == q && !e) break;
+            uprintf("%s: ", name);
+            write(STDOUT, p, k);
+            uprintf("\n");
+            p = p + k + (p + k < q);
+        }
+        shown = p - b;
+        if (!e) continue;
+        p = e + ustrlen(ssh_endm);
+        q = p;
+        if (*q == '-') ++q;
+        while (*q >= '0' && *q <= '9') ++q;
+        if (q == p || *q != 10) continue;
+        st = uatoi(p);
+        return st;
+    }
+    ufprintf(STDERR, "vm: ssh: no answer from %s in %d s: is it at C4IX's shell, with nothing running in front? (vm log %s,\n", name, SSH_WAIT_MS / 1000, name);
+    ufprintf(STDERR, "  or the Machines app's Log tab, shows its console)\n");
+    return 0 - 1;
+}
+
+// this machine's public keys (the ed25519 lines of its authorized_keys,
+// then its own dbclient key's) each typed at ID as `sshd add LINE`: 0, or
+// 1 if NAME's sshd refused one or never answered
+static int ssh_add(int id, char *name, int *given) {
+    char *buf, *p, *q, *c, *w, *e, *files[2];
+    int f, n, bad;
+    files[0] = "/root/.ssh/authorized_keys";
+    files[1] = "/root/.ssh/id_dropbear.pub";
+    *given = 0;
+    bad = 0;
+    if (!(buf = (char *)ualloc(GLOGW))) return 1;
+    f = 0;
+    while (f < 2) {
+        if (uslurp(files[f], buf, GLOGW) > 0) {
+            p = buf;
+            while (*p) {
+                // the line, P to E, 0-ended; Q the next
+                e = p;
+                while (*e && *e != 10) ++e;
+                q = *e ? e + 1 : e;
+                *e = 0;
+                if (e > p && e[-1] == 13) e[-1] = 0;
+                // the type and the key; options before them are left out
+                // (sshd add takes the plain line)
+                while (*p == ' ' || *p == 9) ++p;
+                c = find_in(p, "ssh-ed25519 ");
+                if (c && *p != '#') {
+                    // add, the type, the key: up to its end; then the
+                    // comment's words while they are plain and fit
+                    w = c + 12;
+                    while (*w && *w != ' ' && *w != 9) ++w;
+                    if (w - c > 100) { ufprintf(STDERR, "vm: ssh: %s: a key's line too long, left out\n", files[f]); p = q; continue; }
+                    ustrcpy(ssh_args, "add ");
+                    n = ustrlen(ssh_args);
+                    memcpy(ssh_args + n, c, w - c);
+                    ssh_args[n + (w - c)] = 0;
+                    while (*w) {
+                        while (*w == ' ' || *w == 9) ++w;
+                        c = w;
+                        while (*w && *w != ' ' && *w != 9) ++w;
+                        if (!plain_word(c, w) || ustrlen(ssh_args) + (w - c) + 1 > SSH_LINEW - 60) break;
+                        n = ustrlen(ssh_args);
+                        ssh_args[n] = ' ';
+                        memcpy(ssh_args + n + 1, c, w - c);
+                        ssh_args[n + 1 + (w - c)] = 0;
+                    }
+                    uprintf("vm: ssh: %s to %s\n", f ? "this machine's key for dbclient (sshd client)" : "a key from this machine's authorized_keys", name);
+                    if (ssh_run(id, name, ssh_args)) bad = 1;
+                    else *given = *given + 1;
+                }
+                p = q;
+            }
+        }
+        ++f;
+    }
+    return bad;
+}
+
+static int ssh_usage() {
+    ufprintf(STDERR, "usage: vm ssh NAME on [-s] | off | key | add | status\n");
+    ufprintf(STDERR, "  on [-s]  NAME's SSH server on (-s: keys only), this machine's public keys given to it first;\n");
+    ufprintf(STDERR, "           its host key is made there. Never asks for a password: give root a key (add),\n");
+    ufprintf(STDERR, "           or set one at its own screen (vm attach NAME, then passwd or sshd on)\n");
+    ufprintf(STDERR, "  off      NAME's server off (its key kept)      key  NAME's host key's fingerprint\n");
+    ufprintf(STDERR, "  add      this machine's public keys to NAME's root (authorized_keys, and sshd client's)\n");
+    return 2;
+}
+
+static int ssh_cmd(int argc, char **argv) {
+    char *name, *op, mode[96];
+    int id, k, st, given, ks;
+    if (argc < 3) return ssh_usage();
+    name = argv[2];
+    op = argc > 3 ? argv[3] : "status";
+    if ((id = find(name)) < 0) { ufprintf(STDERR, "vm: no machine %s\n", name); return 1; }
+    if (id == 0) { ufprintf(STDERR, "vm: ssh: %s is this machine: sshd %s, here (it is never on unless turned on)\n", name, op); return 1; }
+    if (hv(C_STATE, id, 0, 0, 0) != S_RUN) { ufprintf(STDERR, "vm: ssh: %s is not running (vm up %s)\n", name, name); return 1; }
+    if (!(glog_buf = (char *)ualloc(GLOGW + 1))) return 1;
+    if (!ustrcmp(op, "status") || !ustrcmp(op, "key") || !ustrcmp(op, "off")) {
+        if (argc > 4) return ssh_usage();
+        st = ssh_run(id, name, ustrcmp(op, "status") ? op : "");
+        return st < 0 ? 1 : st;
+    }
+    if (!ustrcmp(op, "add")) {
+        if (argc > 4) return ssh_usage();
+        if (ssh_add(id, name, &given)) return 1;
+        if (!given) { ufprintf(STDERR, "vm: ssh: this machine has no ed25519 public key to give (sshd add one here, or sshd client)\n"); return 1; }
+        return 0;
+    }
+    if (ustrcmp(op, "on")) return ssh_usage();
+    ks = 0;
+    k = 4;
+    while (k < argc) { if (!ustrcmp(argv[k], "-s")) ks = 1; else return ssh_usage(); ++k; }
+    if (ssh_add(id, name, &given)) return 1;
+    st = ssh_run(id, name, ks ? "on -s -n" : "on -n");
+    if (st < 0) return 1;
+    if (st) {
+        ufprintf(STDERR, "vm: ssh: %s's server stays off%s\n", name, given ? "" :
+            ": this machine has no key to give it (sshd client, or sshd add here), so give it one, or vm attach and set a password");
+        return st;
+    }
+    // where it is reached
+    if (hv(C_INFO, id, (int)fwd_buf, sizeof fwd_buf, 0) >= 0) {
+        info_line(fwd_buf, "netmode", mode, sizeof mode);
+        if (ustarts(mode, "nat "))
+            uprintf("vm: %s is inside (%s): dbclient root@%s from here; from outside, vm forward tcp PORT %s:22\n", name, mode, mode + 4, name);
+        else uprintf("vm: %s's network: %s (vm net)\n", name, mode);
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     char *img, *tar, *cmd;
     int ilen, tlen, id, k, n, sectors, *t;
@@ -1326,6 +1575,7 @@ int main(int argc, char **argv) {
     if (!ustrcmp(cmd, "forward")) return forward(argc, argv);
     if (!ustrcmp(cmd, "net")) return net(argc, argv);
     if (!ustrcmp(cmd, "network") || !ustrcmp(cmd, "networks")) return network(argc, argv);
+    if (!ustrcmp(cmd, "ssh")) return ssh_cmd(argc, argv);
     if (argc < 3) return usage();
     if (!ustrcmp(cmd, "place") && argc == 3 && (!ustrcmp(argv[2], "auto") || !ustrcmp(argv[2], "off"))) {
         hv(C_PLACE, 0, argv[2][0] == 'a', 0, 0);

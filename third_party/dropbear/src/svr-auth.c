@@ -425,7 +425,13 @@ void send_msg_userauth_failure(int partial, int incrfail) {
 		ses.authstate.failcount++;
 	}
 
+	/* C4IX (docs/c4ix-ssh.md, S2): at maxauthtries failures, not after
+	   one more, so that -T 3 (MAX_AUTH_TRIES) is three tries */
+#ifdef __c4__
+	if (ses.authstate.failcount >= svr_opts.maxauthtries) {
+#else
 	if (ses.authstate.failcount > svr_opts.maxauthtries) {
+#endif
 		char * userstr;
 		/* XXX - send disconnect ? */
 		TRACE(("Max auth tries reached, exiting"))

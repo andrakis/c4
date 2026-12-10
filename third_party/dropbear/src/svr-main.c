@@ -153,6 +153,22 @@ static void main_noinetd(int argc, char ** argv, const char* multipath) {
 	   hostkeys. */
 	commonsetup();
 
+#ifdef __c4__
+	/* C4IX (docs/c4ix-ssh.md, S2): each connection is a fork, and fork
+	 * wants the MMU; without it fork is ENOSYS. Said once, here, rather
+	 * than "Error forking" at each connection. */
+	{
+		pid_t probe = fork();
+		if (probe < 0) {
+			dropbear_exit("fork: %s: the server needs C4IX's MMU", strerror(errno));
+		}
+		if (probe == 0) {
+			_exit(0);
+		}
+		waitpid(probe, NULL, 0);
+	}
+#endif
+
 	/* sockets to identify pre-authenticated clients */
 	for (i = 0; i < MAX_UNAUTH_CLIENTS; i++) {
 		childpipes[i] = -1;

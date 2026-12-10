@@ -23,6 +23,12 @@
 //   *.c, a?.txt     -- wildcards in a word's last component (sh_glob)
 //   builtins        -- exit, jobs, wait, cd, pwd, rm [-r] [-f], mv, help
 //   PATH=/bin:...   -- where a bare name is looked for (sh_candidate)
+//   a ; b           -- one command after another (sh_line)
+//   $NAME, $?       -- a word that is all of one: the environment's
+//                      NAME (execve's, which spawns pass on), or the
+//                      last command's status (sh_var)
+//   sh -c 'CMD'     -- CMD alone, its status the shell's: how an SSH
+//                      server runs `ssh host CMD` (docs/c4ix-ssh.md, S2)
 //
 
 #include "c4ix_user.h"
@@ -671,6 +677,47 @@ static int sh_builtin(char **argv, int argc) {
 
 // ---- running a line ----
 
+// $NAME and $?, when they are the whole word: NAME's value in the
+// environment execve gave this shell (Dropbear's TERM, HOME, SSH_TTY ...),
+// and the last command's status. Not inside a word, and no quotes: this
+// shell has none. NAME unset gives no word at all, as an unquoted one does.
+// The value lives in the environment, or in the buffer for $?.
+static int sh_last;          // the last command's status
+static char sh_lastbuf[12];
+
+static int sh_namechar(int c, int first) {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_' || (!first && c >= '0' && c <= '9');
+}
+
+// W's value, W itself when it is not a variable, or 0 for an unset one
+static char *sh_var(char *w) {
+    char **e;
+    char *n;
+    int k, v;
+    if (w[0] != '$') return w;
+    if (w[1] == '?' && !w[2]) {
+        // its digits, backwards into the end of the buffer
+        v = sh_last < 0 ? -sh_last : sh_last;
+        k = 11;
+        sh_lastbuf[k] = 0;
+        do { --k; sh_lastbuf[k] = '0' + v % 10; v = v / 10; } while (v);
+        if (sh_last < 0) { --k; sh_lastbuf[k] = '-'; }
+        return sh_lastbuf + k;
+    }
+    if (!sh_namechar(w[1], 1)) return w;
+    k = 2;
+    while (w[k]) { if (!sh_namechar(w[k], 0)) return w; ++k; }
+    e = uenviron();
+    while (e && *e) {
+        n = *e;
+        k = 1;
+        while (w[k] && n[k - 1] == w[k]) ++k;
+        if (!w[k] && n[k - 1] == '=') return n + k;
+        ++e;
+    }
+    return 0;
+}
+
 static int sh_runline(char **w, int nw) {
     char *argv[ARG_MAX];
     char **spawned;
@@ -700,6 +747,10 @@ static int sh_runline(char **w, int nw) {
         while (i < nw && w[i] != tok_pipe) {
             if (w[i] == tok_in) { ++i; if (i < nw) infile = w[i]; }
             else if (w[i] == tok_out) { ++i; if (i < nw) outfile = w[i]; }
+            else if (argc < ARG_MAX - 1 && w[i][0] == '$') {
+                // a variable's value is a word as it is, never a pattern
+                if ((cand = sh_var(w[i]))) { argv[argc] = cand; ++argc; }
+            }
             else if (argc < ARG_MAX - 1) {
                 k = sh_wild(w[i]) ? sh_glob(w[i], argv, argc, ARG_MAX - 1) : 0;
                 if (k) argc = argc + k;
@@ -811,13 +862,47 @@ static void sh_prompt() {
 // Entered through a trap frame: the arguments are the trap's.
 static void sh_on_int(int type, int sig, int mode, int a, int *bp, int *sp, int *returnpc) {}
 
+// A line's commands, one after another: split at each ';', up to a '#'
+// that starts a word (a comment's ';' is the comment's). Each one's status
+// is $?'s. Stops at exit.
+static void sh_line(char *line) {
+    char *words[WORD_MAX];
+    char *p, *cmd;
+    int nw, end, word;
+    p = line;
+    end = 0;
+    while (!end && !sh_exiting) {
+        cmd = p;
+        word = 1;
+        while (*p && *p != ';' && !(word && *p == '#')) {
+            word = (*p == ' ' || *p == 9);
+            ++p;
+        }
+        if (*p == ';') { *p = 0; ++p; }
+        else { *p = 0; end = 1; }
+        nw = sh_split(cmd, words, WORD_MAX);
+        if (nw) sh_last = sh_runline(words, nw);
+    }
+}
+
 int main(int argc, char **argv) {
     char line[LINE_MAX];
-    char *words[WORD_MAX];
-    int nw, len, i, k, first;
+    int len, i, k, first;
 
     script_fd = STDIN;
     interactive = 1;
+    // -c CMD: CMD's commands and nothing more, as sh -c does; the status is
+    // the last one's, or exit's. An SSH server runs `ssh host CMD` so, with
+    // argv[0] the shell's name (Dropbear's execchild).
+    if (argc > 2 && !ustrcmp(argv[1], "-c")) {
+        interactive = 0;
+        k = 0;
+        while (argv[2][k] && k < LINE_MAX - 1) { line[k] = argv[2][k]; ++k; }
+        line[k] = 0;
+        sh_line(line);
+        if (njobs) sh_waitall();
+        return sh_exiting ? sh_status : sh_last;
+    }
     // -p first, for a prompt on the input line (above); then -e CMD, as
     // often as wanted: lines run first, as if typed at the prompt
     // (init --desktop: "desktop &", then "top")
@@ -843,8 +928,7 @@ int main(int argc, char **argv) {
         line[k] = 0;
         sh_prompt();
         if (interactive) uprintf("%s\n", line);
-        nw = sh_split(line, words, WORD_MAX);
-        if (nw) sh_runline(words, nw);
+        sh_line(line);
         i = i + 2;
     }
 
@@ -858,9 +942,7 @@ int main(int argc, char **argv) {
         // ESC E: an event the desktop's Terminal sent a program drawing in
         // it (window.h) that ended before reading it. Not a command.
         if (len >= 2 && line[0] == 27 && line[1] == 'E') continue;
-        nw = sh_split(line, words, WORD_MAX);
-        if (!nw) continue;
-        sh_runline(words, nw);
+        sh_line(line);
     }
 
     if (njobs) sh_waitall();

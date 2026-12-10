@@ -15,7 +15,13 @@
 #define DISABLE_PAM 1
 #define DISABLE_PUTUTLINE 1
 #define DISABLE_PUTUTXLINE 1
-#define DISABLE_SYSLOG 1	/* C4IX has no log daemon: messages go to stderr */
+/* syslog is on: C4IX has no log daemon, and libc's syslog writes to the
+ * program's standard error (posix.c); -E, which needs it, says the same
+ * in Dropbear's own words (docs/c4ix-ssh.md, S2) */
+/* S1's ptys (docs/c4ix-ssh.md): openpty in <pty.h>, the slave named by
+ * ttyname, which sshpty.c's pty_allocate uses */
+#define HAVE_OPENPTY 1
+#define HAVE_PTY_H 1
 #define DISABLE_UTMP 1
 #define DISABLE_UTMPX 1
 #define DISABLE_WTMP 1

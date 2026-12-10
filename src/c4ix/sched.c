@@ -1007,11 +1007,26 @@ static int sched_atomic(int op, int *sp) {
     return v;
 }
 
+// SIGCHLD to the parent of a task that ended, as POSIX has it, when the
+// parent has a handler for it: the default is to do nothing, so a parent
+// without one is spared the wake. Dropbear learns that a session's shell
+// ended, and its status, this way (its handler reaps it, and writes to a
+// pipe its select is waiting on); tcpsvd that a connection's slot is free.
+// Not for threads, nor a parent that ignores it (SIG_IGN or SA_NOCLDWAIT:
+// TF_NOCLDWAIT). A parent parked in waitpid is woken by its child anyway,
+// and gets the signal as it goes on.
+static void task_sigchld(int ppid) {
+    struct task *p;
+    if ((p = task_get(ppid)) && p->state != TS_ZOMBIE && !(p->tflags & TF_NOCLDWAIT) &&
+        ck_has_handler(p, CK_SIGCHLD)) ck_kill(ppid, CK_SIGCHLD);
+}
+
 void task_zombify(struct task *t, int code) {
     struct task *w;
-    int was;
+    int was, ppid;
     if (t->state == TS_ZOMBIE) return;
     was = t->state;
+    ppid = (t->tflags & TF_THREAD) ? 0 : t->parent;
     // Said in the kernel log (dmesg): every task the boot made, and after
     // it every death that was not a plain exit(0) -- a signal's, or a
     // code that says something went wrong -- so that a program that
@@ -1056,6 +1071,7 @@ void task_zombify(struct task *t, int code) {
             task_state(w, TS_READY);
             sched_wake = 1;
             w->woke = 1;
+            if (ppid) task_sigchld(ppid);
             return;
         }
         if (w->state == TS_WAITING && w->wait_for == t->id && !w->wait_posix) {
@@ -1068,6 +1084,7 @@ void task_zombify(struct task *t, int code) {
             sched_wake = 1;
             w->woke = 1;
             task_release(t);
+            if (ppid) task_sigchld(ppid);
             return;
         }
         w = w->next;
@@ -1077,6 +1094,7 @@ void task_zombify(struct task *t, int code) {
     // Busybox's httpd never waits for its children, a child a connection;
     // their zombies, each with its memory, filled the machine.
     if (!(t->tflags & TF_THREAD) && (w = task_get(t->parent)) && (w->tflags & TF_NOCLDWAIT)) task_release(t);
+    if (ppid) task_sigchld(ppid);
 }
 
 // The queue's first that this CPU may run (sched_mine), and the idle task is

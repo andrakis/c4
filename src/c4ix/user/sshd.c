@@ -160,6 +160,8 @@ static int rc_line(char *line) {
 static int rc_write(char *line) {
     char buf[4096], out[4400], *p, *q, *o;
     int fd, len, other;
+    // nothing to take out of a script that is not there
+    if (!line && !exists(RC)) return 0;
     if ((len = uslurp(RC, buf, 4096)) < 0) { buf[0] = 0; len = 0; }
     if (len == 0)
         ustrcpy(buf, "# /etc/rc: the boot script. sh runs it at every boot, once the system's\n"
@@ -350,7 +352,8 @@ static int off() {
     // the server first: it is what the boot script started
     if (!stop() && !was) uprintf("%s: it was off\n", me);
     if (rc_write(0) < 0) return 1;
-    uprintf("%s: off; the host key is kept (%s), so sshd on gives the same one\n", me, KEY);
+    if (exists(KEY)) uprintf("%s: off; the host key is kept (%s), so sshd on gives the same one\n", me, KEY);
+    else uprintf("%s: off\n", me);
     if (was) keep();
     return 0;
 }

@@ -221,6 +221,10 @@ def weak():
         out = m.cmd('sshd')
         check(out is not None and 'no host key yet' in out and 'off at boot' in out,
               '... and made no key, and put nothing in /etc/rc', f'sshd then: {out!r}')
+        out = m.cmd('sshd off')
+        check(out is not None and 'it was off' in out and 'kept' not in out, 'sshd off: "it was off"', f'sshd off: {out!r}')
+        out = m.cmd('cat /etc/rc')
+        check(out is not None and 'cannot open' in out, '... and it made no /etc/rc', f'/etc/rc: {out!r}')
     finally:
         m.off()
 

@@ -50,7 +50,7 @@ export const C = {
   NAME: 1, MB: 2, ARGS: 3, NEW: 4, START: 5, STOP: 6, ATTACH: 7, DETACH: 8, STATE: 9, INFO: 10, DELETE: 11,
   DISK: 12, ATTACHED: 13, CDROM: 14, SEND: 15, THUMB: 16, LOG: 17, PAUSE: 18, RESUME: 19, SWAP: 20, HOST: 21,
   PLACE: 22, FORWARD: 23, NETMODE: 24, BOOTMAP: 25, NETDEF: 26, NETDEL: 27, NETINFO: 28, HOSTSYS: 29,
-  MYNAME: 30, RENAME: 31, SETHOST: 32,
+  MYNAME: 30, RENAME: 31, SETHOST: 32, INPUT: 33, VIEW: 34, VIEWREQ: 35,
 };
 // the guest kernel's own, which may come between a task's command and its
 // read of RES: they leave RES as it was (hv.c hv_wr)
@@ -66,9 +66,13 @@ const HEADER = 4096;
 // a slot: words (i32) the guest publishes, counters (f64), its console's
 // last 16 KB (a ring), and its screen's thumbnail, 640 x 480 at most, a
 // word a pixel (0x00RRGGBB), which the page writes
+// (words 16 to 23 are its name.) Machines' view (VIEW), which the page
+// writes while VM 0 looks (VIEWING, a tenth of a second): FRAMES its
+// screen's frames drawn, GW x GH its size, LOCKED a program has its pointer
 export const W = {
   ALIVE: 0, HALTED: 1, STATUS: 2, SCREEN: 3, NCPU: 4, CONHEAD: 5, THSEQ: 6, THW: 7, THH: 8,
   REQW: 9, REQH: 10, NBLK: 11, HASNET: 12, NETIP: 13, RUNID: 14,
+  FRAMES: 24, GW: 25, GH: 26, LOCKED: 27, VIEWING: 28,
 };
 export const F = { CYC: 0, CYCLES: 8, HEAP: 9, HUSED: 10, SSLOTS: 11, SUSED: 12, BLK: 13, NET: 25, IDLE: 30, UP: 38 };
 // NAME: the guest's name, NUL-ended, in words 16 to 23 (MYNAME)
@@ -372,6 +376,22 @@ export class HvControl {
       case C.STATE: return a[0] >= 0 && a[0] < HV_MAX ? (a[0] ? this.vms[a[0]].state : S.RUN) : -1;
       case C.INFO: return this.info(a[0], a[1], a[2]);
       case C.THUMB: return this.thumb(a[0], a[1], a[2], a[3]);
+      // Machines' view (hv.c's): keys and the mouse to a running guest
+      // (the page's hub gives them to its display, or its terminal), its
+      // frame count and size, and vm view's ask
+      case C.INPUT:
+        if (!this.guestOk(a[0], S.RUN)) return -1;
+        this.host.post({ op: 'input', id: a[0], kind: a[1], a: a[2], b: a[3] });
+        return 0;
+      case C.VIEW: return this.view(a[0], a[1]);
+      case C.VIEWREQ: {
+        if (a[1]) { this.viewReq = this.rdStr(a[0], 31); return 0; }
+        const r = this.viewReq || '';
+        if (!r) return 0;
+        if (a[2] <= r.length) return -1;
+        this.viewReq = '';
+        return this.wrText(a[0], r, a[2]);
+      }
       // the log: A2 0 c4pc's own, 1 VM 0's console, ID + 1 guest ID's
       case C.LOG: {
         if (a[1] < 2 || a[2] < 0 || a[2] > HV_MAX) return -1;
@@ -403,6 +423,7 @@ export class HvControl {
       case C.DELETE: {
         if (!this.guestOk(a[0], S.MADE, S.HALT)) return -1;
         this.host.post({ op: 'kill', id: a[0] });
+        { const s = this.slots[a[0]]; Atomics.store(s.w, W.THSEQ, 0); Atomics.store(s.w, W.THW, 0); }   // its kept screen gone
         this.vms[a[0]] = { state: S.FREE, runId: this.vms[a[0]].runId | 0 };
         if (this.net && this.net.forget) this.net.forget(a[0]);   // a new machine with its id starts on nat
         return 0;
@@ -573,8 +594,10 @@ export class HvControl {
   // scaled to W x H, a word a pixel at ADDR in VM 0's memory
   thumb(id, addr, w, h) {
     if (w <= 0 || h <= 0 || w > 640 || h > 480) return -1;
-    // VM 0's own is in slot 0, the page's too
-    if (id !== 0 && !this.guestOk(id, S.RUN, S.PAUSE)) return -1;
+    // VM 0's own is in slot 0, the page's too; a guest that has halted
+    // its last (the page keeps no blank one): RES 1
+    const kept = id !== 0 && this.guestOk(id, S.HALT, S.MADE) && this.slots[id].w[W.THSEQ] > 0;
+    if (id !== 0 && !this.guestOk(id, S.RUN, S.PAUSE) && !kept) return -1;
     const s = this.slots[id];
     // the size asked for, for the page's next one
     Atomics.store(s.w, W.REQW, w); Atomics.store(s.w, W.REQH, h);
@@ -585,7 +608,26 @@ export class HvControl {
       const row = Math.floor(y * th / h) * tw;
       for (let x = 0; x < w; x++) px[y * w + x] = s.thumb[row + Math.floor(x * tw / w)];
     }
-    return this.wrBytes(addr, new Uint8Array(px.buffer)) === w * h * 4 ? 0 : -1;
+    return this.wrBytes(addr, new Uint8Array(px.buffer)) === w * h * 4 ? (kept ? 1 : 0) : -1;
+  }
+  // VIEW: guest ID's frame count, or -1 not running; at ADDR (if not 0)
+  // its screen's width and height and 1 a text screen, 2 the kept one, 4
+  // a program has its pointer, 8 paused (hv.c's). The page's hub writes
+  // the counts while it is looked at (VIEWING)
+  view(id, addr) {
+    if (!(id > 0 && id < HV_MAX)) return -1;
+    const s = this.slots[id], live = this.guestOk(id, S.RUN, S.PAUSE);
+    Atomics.store(s.w, W.VIEWING, (Date.now() / 100) | 0);
+    if (addr) {
+      const o = new Int32Array(4);
+      if (live) {
+        const text = s.w[W.SCREEN] !== SCREEN.DISPLAY;
+        o[0] = text ? 640 : s.w[W.GW]; o[1] = text ? 400 : s.w[W.GH];
+        o[2] = (text ? 1 : 0) | (!text && s.w[W.LOCKED] ? 4 : 0) | (this.vms[id].state === S.PAUSE ? 8 : 0);
+      } else if (s.w[W.THSEQ] > 0 && s.w[W.THW] > 0) { o[0] = s.w[W.THW]; o[1] = s.w[W.THH]; o[2] = 2; }
+      this.wrBytes(addr, new Uint8Array(o.buffer));
+    }
+    return live ? s.w[W.FRAMES] & 0x7fffffff : -1;
   }
 
   // everything stopped (the page going away): a running guest asked to

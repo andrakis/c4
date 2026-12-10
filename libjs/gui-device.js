@@ -91,6 +91,8 @@ export const CMD = {
   TEXT2: 14,            // [x, y, rgb, size, font, advance, n, chars]: 0 mono, 1 sans, 2 sans bold,
                         // 3 Courier, 4 Lucida (mono), 5 Verdana, 6 its bold, 7 serif, 8 its bold
   CURSOR: 15,           // [shape]: the pointer over the display, GUI_PTR_* -- no frame needed
+  GUEST: 17,            // [id, x, y, w, h]: hypervisor machine id's screen scaled into x, y, w x h
+                        // (CAPS 64, the page's VM 0 alone: Machines' view, hvhub.js viewSource)
   BLIT8: 16,            // [x, y, w, h, src, pitch, pal, dw, dh]: w x h bytes at src (pitch a
                         // row) through the 256 words 0x00RRGGBB at pal, drawn scaled to dw x dh.
                         // The host reads both when the bell rings and sends RGB in its place
@@ -153,7 +155,7 @@ export class GuiDevice {
 
   read32(addr) {
     switch (addr) {
-      case GUI.CAPS: return 1 | 2 | 4 | 8 | CAPS_SCREENS;
+      case GUI.CAPS: return 1 | 2 | 4 | 8 | CAPS_SCREENS | (this.capsGuest ? 64 : 0);
       case GUI.FB: return this.fbBase;
       case GUI.FBPITCH: return this.fbPitch;
       case GUI.FBMODE: return this.fbMode;

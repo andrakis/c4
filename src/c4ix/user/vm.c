@@ -34,6 +34,12 @@
 //   vm attach ID                       the screen, keyboard and mouse ID's;
 //                                      Ctrl+Alt+Home, or `detach` in it, back
 //   vm detach                          the same as `detach`
+//   vm view NAME                       Machines shows NAME's screen, its view
+//                                      holding the keys (Ctrl+Alt+Home lets go)
+//   vm keys ID TEXT...                 TEXT and Enter typed as keys at ID's
+//                                      screen (its desktop's window with the
+//                                      focus, or its text screen), as
+//                                      Machines' view types them
 //   vm send ID TEXT...                 TEXT and a newline typed at ID's console
 //   vm forward                         the PC's own network card and its router:
 //                                      address, flows, drops, the forwards
@@ -127,7 +133,7 @@ enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_A
        C_STATE = 9, C_INFO = 10, C_DELETE = 11, C_DISK = 12, C_ATTACHED = 13, C_CDROM = 14, C_SEND = 15,
        C_LOG = 17, C_PAUSE = 18, C_RESUME = 19, C_SWAP = 20, C_HOST = 21, C_PLACE = 22,
        C_FORWARD = 23, C_NETMODE = 24, C_BOOTMAP = 25, C_NETDEF = 26, C_NETDEL = 27, C_NETINFO = 28,
-       C_HOSTSYS = 29, C_RENAME = 31 };
+       C_HOSTSYS = 29, C_RENAME = 31, C_INPUT = 33, C_VIEWREQ = 35 };
 enum { NET_NONE = 255 };
 enum { S_RUN = 2, S_PAUSE = 4 };
 enum { DISK_COUNT = 0x188, N_SYS = 5, N_IMG = 5, LOGW = 32768 };
@@ -1161,9 +1167,9 @@ static int rename_machine(char *old, char *new) {
 
 static int usage() {
     ufprintf(STDERR, "usage: vm [new NAME KERNEL BOOT.tar MB [ARGS...] | disk ID IMAGE | cdrom ID ISO |\n");
-    ufprintf(STDERR, "          start ID | stop ID [-f] | pause ID | resume ID | attach ID | detach | delete NAME [-y] |\n");
+    ufprintf(STDERR, "          start ID | stop ID [-f] | pause ID | resume ID | attach ID | detach | view NAME | delete NAME [-y] |\n");
     ufprintf(STDERR, "          rename OLD NEW |\n");
-    ufprintf(STDERR, "          info ID | send ID TEXT | place ID PROCESSOR | place auto|off |\n");
+    ufprintf(STDERR, "          info ID | send ID TEXT | keys ID TEXT | place ID PROCESSOR | place auto|off |\n");
     ufprintf(STDERR, "          forward [tcp|udp PORT ID:PORT2] | forward -d tcp|udp PORT |\n");
     ufprintf(STDERR, "          net [ID nat|none|NETWORK | ID lan [A.B.C.D/N[,GW[,DNS]]]] |\n");
     ufprintf(STDERR, "          network [add NAME A.B.C.D/N [outside|hostonly] | set NAME [A.B.C.D/N] [outside|hostonly] | del NAME] |\n");
@@ -1372,6 +1378,19 @@ static int net(int argc, char **argv) {
     return 0;
 }
 
+// C typed as a key at machine ID's screen (INPUT: down, then up), as the
+// display gives it: its code (the page's keyCode), its character, shift
+static int type_key(int id, int c) {
+    int code, mods;
+    mods = 0;
+    if (c >= 'a' && c <= 'z') code = c - 32;
+    else if (c >= 'A' && c <= 'Z') { code = c; mods = 1; }
+    else if ((c >= '0' && c <= '9') || c == ' ') code = c;
+    else if (c == 10) code = 13;
+    else code = 0;
+    if (hv(C_INPUT, id, 1, code | mods << 16, c) < 0) return 0 - 1;
+    return hv(C_INPUT, id, 2, code | mods << 16, c);
+}
 // ---- vm ssh: a machine's SSH server, from here (docs/c4ix-ssh.md, S4) ----
 //
 // vm ssh NAME on [-s] | off | key | add | status runs sshd at machine NAME's
@@ -1614,7 +1633,7 @@ static int ssh_cmd(int argc, char **argv) {
 }
 
 int main(int argc, char **argv) {
-    char *img, *tar, *cmd;
+    char *img, *tar, *cmd, *p;
     int ilen, tlen, id, k, n, sectors, *t;
     if (__c4_info() & C4I_MMU) uioperm(UIOPERM_DEV);
     if (argc > 1 && !ustrcmp(argv[1], "mkdisk")) return argc == 4 ? mkdisk(argv[2], uatoi(argv[3])) : usage();
@@ -1681,6 +1700,12 @@ int main(int argc, char **argv) {
     }
     if (!ustrcmp(cmd, "delete")) return delete(argv[2], argc > 3 && !ustrcmp(argv[3], "-y"));
     if (!ustrcmp(cmd, "rename")) return argc == 4 ? rename_machine(argv[2], argv[3]) : usage();
+    // Machines takes the ask at its next second (VIEWREQ)
+    if (!ustrcmp(cmd, "view")) {
+        if (ustrlen(argv[2]) > 31 || hv(C_VIEWREQ, (int)argv[2], 1, 0, 0) < 0) { ufprintf(STDERR, "vm: view %s: no\n", argv[2]); return 1; }
+        uprintf("vm: Machines shows %s\n", argv[2]);
+        return 0;
+    }
     if ((id = find(argv[2])) < 0) { ufprintf(STDERR, "vm: no machine %s\n", argv[2]); return 1; }
     if (!ustrcmp(cmd, "disk") || !ustrcmp(cmd, "cdrom")) {
         if (argc < 4) return usage();
@@ -1689,6 +1714,18 @@ int main(int argc, char **argv) {
         k = hv(cmd[0] == 'd' ? C_DISK : C_CDROM, id, (int)t, n, sectors);
         if (k < 0) { ufprintf(STDERR, "vm: %d: the %s was not given (%d: running, no such machine, or a bad map)\n", id, cmd, k); return 1; }
         uprintf("vm %d: %s %s, %d MB in %d pieces\n", id, cmd[0] == 'd' ? "hd0" : "its CD", argv[3], sectors / 2048, n);
+        return 0;
+    }
+    if (!ustrcmp(cmd, "keys")) {
+        k = 3;
+        while (k < argc) {
+            if (k > 3 && type_key(id, ' ') < 0) break;
+            p = argv[k];
+            while (*p && type_key(id, *p) >= 0) ++p;
+            if (*p) break;
+            ++k;
+        }
+        if (k < argc || type_key(id, 10) < 0) { ufprintf(STDERR, "vm: keys %d: not running\n", id); return 1; }
         return 0;
     }
     if (!ustrcmp(cmd, "send")) {

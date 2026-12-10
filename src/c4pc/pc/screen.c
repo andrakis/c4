@@ -590,6 +590,8 @@ static void con_row(const u16 *cells, int r, int cur) {
   }
 }
 static void pointer_gone(void);
+static int bar_on;                     /* Full Screen's bar (below) */
+static void bar_draw(void);
 /* the text screen's cells (VGA's: character, then attribute), and the
  * cursor's cell (-1 for none): the rows that changed */
 void screen_console(const u16 *cells, int cur) {
@@ -601,12 +603,15 @@ void screen_console(const u16 *cells, int cur) {
     con_on = 1;
     cw = ch = 0;                       /* the display, when it comes back, all of it */
   }
+  int drew = 0;
   for (int r = 0; r < 25; r++) {
     int moved = cur != con_cur && (cur / 80 == r || con_cur / 80 == r);
     if (!moved && !memcmp(cells + r * 80, con_seen + r * 80, 160)) continue;
     con_row(cells, r, cur);
     memcpy(con_seen + r * 80, cells + r * 80, 160);
+    drew = 1;
   }
+  if (bar_on && drew) bar_draw();         /* Full Screen's bar, over the rows drawn */
   con_cur = cur;
   flush();
 }
@@ -708,6 +713,66 @@ static void sv_pointer(int x, int y, int on) {
   was = on;
 }
 
+/* ---- Full Screen's bar (pc.c fs_bar): across the screen's top, over an
+ * attached guest's display, drawn again whenever what is under it is ----
+ * a line of text and, at the right, the "Back to Machines" button */
+enum { BAR_H = 30 };
+static char bar_text[96];
+static int bar_on, bar_bx0, bar_bx1, bar_gone;
+static void bar_str(int x, int y0, const char *s, u32 rgb) {
+  int size16 = 14 * 16, base = 2 + font_top(0, size16), pen = x * 64;
+  for (; *s; s++) {
+    const glyph *gl = font_glyph(0, size16, *s);
+    if (gl) for (int j = 0; j < gl->h; j++) for (int q = 0; q < gl->w; q++) {
+      int a = gl->a[j * gl->w + q];
+      if (a < 96) continue;
+      int xx = pen / 64 + gl->x0 + q, yy = y0 + base + gl->y0 + j;
+      if (xx >= 0 && xx < sw && yy >= 0 && yy < sh) put(xx, yy, pix(rgb));
+    }
+    pen += font_advance(0, size16, *s);
+  }
+}
+static int bar_width(const char *s) { int a = 0; for (; *s; s++) a += font_advance(0, 14 * 16, *s); return a / 64; }
+static const char BAR_BUTTON[] = "Back to Machines";
+static void bar_draw(void) {
+  if (!fb || !bar_on || sh < BAR_H) return;
+  for (int y = 0; y < BAR_H; y++) for (int x = 0; x < sw; x++) put(x, y, pix(y == BAR_H - 1 ? 0xd89a2b : 0x262626));
+  bar_str(12, 7, bar_text, 0xf0f0f0);
+  int bw = bar_width(BAR_BUTTON) + 24;
+  bar_bx0 = sw - bw - 8; bar_bx1 = sw - 8;
+  for (int y = 4; y < BAR_H - 5; y++) for (int x = bar_bx0; x < bar_bx1; x++)
+    put(x, y, pix(y == 4 || y == BAR_H - 6 || x == bar_bx0 || x == bar_bx1 - 1 ? 0xd89a2b : 0x444444));
+  bar_str(bar_bx0 + 12, 7, BAR_BUTTON, 0xffffff);
+  touched(0, 0, sw, BAR_H);
+}
+/* the bar shown saying TEXT, or (0) gone: the display all copied again */
+void screen_bar(const char *text) {
+  if (!text) {
+    if (!bar_on) return;
+    /* its rows black again, and what was under it copied at the next look */
+    bar_on = 0; bar_gone = 1;
+    if (fb) { for (int y = 0; y < BAR_H && y < sh; y++) for (int x = 0; x < sw; x++) put(x, y, pix(0)); touched(0, 0, sw, BAR_H); flush(); }
+    if (con_on) memset(con_seen, 0xff, sizeof con_seen);
+    return;
+  }
+  int n = 0;
+  while (text[n] && n < (int)sizeof bar_text - 1) { bar_text[n] = text[n]; n++; }
+  bar_text[n] = 0;
+  bar_on = 1;
+  bar_draw();
+  flush();
+}
+/* display G's point x, y is on the bar's button */
+int screen_bar_hit(int x, int y, gui *g) {
+  (void)g;
+  if (!bar_on) return 0;
+  int sx = ox + x * num / den, sy = oy + y * num / den;
+  return sx >= bar_bx0 && sx < bar_bx1 && sy < BAR_H;
+}
+/* the display's row at the bar's foot (where the pointer leaves it) */
+void screen_to_display(gui *g, int sx, int sy, int *x, int *y);
+int screen_bar_bottom(gui *g) { int x, y; screen_to_display(g, 0, BAR_H, &x, &y); return y; }
+
 /* the next look copies all of the display, not what changed: another
  * machine's is on the screen now (hv.c) */
 void screen_full(void) { cw = ch = 0; }
@@ -735,11 +800,14 @@ void screen_show(gui *g) {
   int full = 0;
   if (w != cw || h != ch) { place(w, h); shown = 0; full = 1; }
   if (!gui_take_dirty(g, &x0, &y0, &x1, &y1)) x1 = x0 = y1 = y0 = 0;
+  if (bar_gone) { bar_gone = 0; full = 1; }       /* Full Screen's bar gone: all of it again */
   if (full) { x0 = 0; y0 = 0; x1 = w; y1 = h; }
   int cx, cy, shape = gui_pointer(g, &cx, &cy);
   int sx = ox + cx * num / den, sy = oy + cy * num / den;
-  if (x1 > x0 && y1 > y0)
+  if (x1 > x0 && y1 > y0) {
     copy(px, ox + x0 * num / den, oy + y0 * num / den, ox + (x1 * num + den - 1) / den, oy + (y1 * num + den - 1) / den);
+    if (bar_on && oy + y0 * num / den < BAR_H) bar_draw();
+  }
   if (sv_hwcur) {
     /* the adapter's pointer: moved, shown or hidden, and nothing drawn */
     if (shape >= 0 && (!hw_on || sx != px_ || sy != py_)) { sv_pointer(sx, sy, 1); px_ = sx; py_ = sy; hw_on = 1; }
@@ -749,7 +817,7 @@ void screen_show(gui *g) {
   }
   int moved = !shown || sx != px_ || sy != py_ || shape < 0;
   if (!(x1 > x0 && y1 > y0) && !moved) { flush(); return; }
-  if (shown) copy(px, px_, py_, px_ + AW, py_ + AH);     /* where it was */
+  if (shown) { copy(px, px_, py_, px_ + AW, py_ + AH); if (bar_on && py_ < BAR_H) bar_draw(); }     /* where it was */
   shown = 0;
   if (shape >= 0) { pointer_draw(sx, sy); px_ = sx; py_ = sy; shown = 1; }
   flush();

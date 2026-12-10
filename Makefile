@@ -3684,6 +3684,13 @@ PHONY += test-c4ix-mv
 test-c4pc-place: c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-place.sh
 PHONY += test-c4pc-place
+# Machines' view of a machine (docs/c4pc-hypervisor.md, "Machines' view"):
+# VM 0's desktop in QEMU with KVM, a text guest's and a desktop guest's
+# screens in the view (screendumps, src/c4pc/viewcheck.py), keys typed on
+# the PC's keyboard reaching the guest, Ctrl+Alt+Home, Full Screen's bar
+test-c4pc-view: c4pc.elf c4pc.iso
+	bash $(C4PC_SRC)/test-c4pc-view.sh
+PHONY += test-c4pc-view
 # ... and outside the hypervisor (N2): two c4pc-hosts on a UDP cable, then
 # cli.js and a c4pc-host, no QEMU (src/c4pc/test-c4pc-hostnet.sh)
 test-c4pc-hostnet: c4pc-host c4pc.iso

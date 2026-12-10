@@ -664,6 +664,7 @@ int vmw_poll(void);
 int vmw_host_us(uint64_t *us);
 void gui_key(gui *g, int down, int code, int ch, int mods);
 void gui_focus(gui *g, int on);
+void gui_let_go(gui *g);       /* every key and button it was told is down, let go */
 int gui_attached(gui *g);
 int gui_wants_mouse(gui *g);   /* a ring that asked for the mouse's moves */
 u32 *gui_front(gui *g, int *w, int *h);

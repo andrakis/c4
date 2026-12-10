@@ -37,6 +37,9 @@ are the plan.
 | 30 MYNAME | the asker's own name, at A0 in its memory, A1 bytes at most: the name `vm create` gave (or `vm rename`), `control` for VM 0; RES left as it was | any |
 | 31 RENAME | guest A0 called the string at A1 from now on: MYNAME's answer, the switch's name, its lease's; -2 if a machine has it | VM 0 |
 | 32 SETHOST | what the asker calls itself, A1 bytes at A0: its DHCP lease asks as that; RES left as it was | any |
+| 33 INPUT | keys and the mouse typed in Machines' view of running guest A0: A1 1 a key down, 2 up (A2 its code \| modifiers << 16, A3 its character), 3 the mouse at A2's x \| y << 16 with A3's buttons, 4 the wheel, 5 the locked mouse's motion, 6 the view has the keys (A2) or lets go (every key and button let go) | VM 0 |
+| 34 VIEW | guest A0's frame count (-1: not running), and at A1 its screen's width, height and flags (1 text, 2 the kept screen, 4 a program has its pointer, 8 paused) | VM 0 |
+| 35 VIEWREQ | `vm view NAME`'s ask (A1 1, the name at A0), and Machines' taking it (A1 0) | VM 0 |
 | 9 STATE, 10 INFO (text into A1, A2 bytes) | | VM 0 |
 | 12 DISK, 14 CDROM | extents (A1 the table, A2 how many, A3 sectors); CDROM with none: VM 0's CD drive | VM 0 |
 | 15 SEND | bytes (A1, A2) typed at a guest's console | VM 0 |
@@ -178,9 +181,12 @@ are the plan.
   past 1 GB). **Later**: guest images of 2 GB or more (`vm mkdisk`
   refuses them now) -- `vm` and the kernel's file positions with
   C4IX_LFS at the 32-bit word, as docs/c4ix-lfs.md has it.
-- **Attach and detach (Q5)**: `vm attach ID`; Ctrl+Alt+Home, or `detach`
-  in a C4IX guest, gives VM 0 back the screen. A detached guest runs on
-  headless. Ctrl+Alt+F1/F2 and the rest are the PC's keys as before.
+- **Attach and detach (Q5)**: `vm attach ID`, or Machines' Full Screen;
+  Ctrl+Alt+Home, Full Screen's "Back to Machines", or `detach` in a C4IX
+  guest, gives VM 0 back the screen. A detached guest runs on headless.
+  Ctrl+Alt+Home is the PC's only while a guest is attached: with none, it
+  is a key of VM 0's (Machines lets go of a machine's view with it).
+  Ctrl+Alt+F1/F2 and the rest are the PC's keys as before.
 - **Sound (Q6)**: VM 0's alone for now (the guests have no card).
 - **Boot and settings (Q7)**: GRUB's "C4PC hypervisor" entries -- on the
   ISO, VM 0 from the CD; on an installed disk, VM 0 from the disk, and
@@ -330,9 +336,9 @@ seven tabs:
   the window lets it (THUMB, once a second; the control C4IX's too). For
   c4pc: its processor, processors, memory and disks (HOST, 21), the
   machines, and CPU 0's time busy.
-- **Console**: its screen larger, and Attach (as the toolbar's, or a
-  double-click in the tree): the PC's screen, keyboard and mouse;
-  Ctrl+Alt+Home comes back.
+- **Console**: its screen, live and as large as the window lets it, and
+  Full Screen (Attach, as the toolbar's, or a double-click in the tree).
+  "Machines' view", below, says how it is drawn and typed at.
 - **Hardware** (memory, CPUs, MMU, hard disk, swap and CD images) and
   **Options** (boots from its archive or its disk, kernel, boot archive,
   arguments, start at boot): a form -- dropdowns for a choice, a field
@@ -372,6 +378,77 @@ A counter c4pc does not keep (an older c4pc) shows as "-", or a line
 saying so: INFO's heap, heapused, swapslots, swapused, blk<k> and
 idle<k>, and HOST's io, diskio<k> and pidle<k>, are cumulative and read
 each second.
+
+**Machines' view of a machine** (2026-12-11, the user's idea: as
+VirtualBox's or VMware's window shows a machine). A running guest's
+screen is drawn live in Summary and Console (and VMware's look), fitted
+to the space with its shape kept, black around it:
+
+- **Drawn by the display itself.** The display's command GUEST (17,
+  `gui_guest`, `d_guest`; the display says it has it with CAPS 64) draws
+  machine ID's screen, as it last showed, scaled into a rectangle inside
+  the clip -- on a PC gui.c from the guest's own canvas (or its text
+  screen, as THUMB draws it), on the page display.js from the guest's
+  canvas. Nothing passes through VM 0's memory, and a window over
+  Machines covers it as it covers anything else. Machines asks VIEW
+  every 33 ms while it shows one, and draws again only when the
+  guest's count of frames (its presents, flips and text screen's
+  changes) moved, and then only the view (the window kit's covered
+  damage): an idle guest costs nothing, a game is shown at its own rate.
+  Where the display has no GUEST (a display of c4pc's before it, or
+  under node) the screen is THUMB's, once a second, as before.
+- **Keys and the mouse.** A click on the view gives it the keys (an amber
+  edge, the status line says so) and is the machine's click too.
+  While it has them, keys and key releases go to the machine (INPUT):
+  into its display, or, at its text screen, as a terminal takes them.
+  The mouse over the view is the machine's wherever it is (VirtualBox's
+  mouse integration): the pointer's place on the view is the same place
+  on the machine's screen, its buttons and wheel there. A click elsewhere
+  in Machines, another window, or **Ctrl+Alt+Home** lets go; every key
+  and button the machine was told is down is let go with it. What the
+  control C4IX's desktop keeps for itself (Alt+Tab, Ctrl+Shift+Esc) and
+  what the PC keeps (Ctrl+Alt+Del, Ctrl+Alt+F1, F2, F11) do not reach the
+  view: Full Screen passes all but Ctrl+Alt+Home.
+- **A program that has the pointer** (a game steered by the mouse: VIEW's
+  flag 4) gets the mouse locked to the view as Terminal's game windows
+  do (term.c's lock, which Machines shares): its motion relative, the
+  pointer hidden; on the page a click locks it (the browser asks) and Esc
+  lets it go; on a PC it is locked while the pointer is on the view.
+  Ctrl+Alt+Home lets go of it with the keys.
+- **Full Screen** (Attach) is today's attach, from the toolbar, the
+  Console's button or a double-click in the tree; the view lets go of the
+  keys first. Across the top of the screen a bar says "NAME (vmN):
+  Ctrl+Alt+Home returns to Machines", with a **Back to Machines** button:
+  for 4 s from the attach, and again whenever the pointer rests at the
+  screen's top edge for half a second, until it leaves the bar (c4pc
+  draws it over the guest's screen, screen.c, and keeps the button's
+  click from the guest; on the page it is the hub's). A program that has
+  the pointer gets no top edge: the bar's 4 s and Ctrl+Alt+Home are its
+  way back. Back, Machines shows that machine, the view not holding the
+  keys.
+- **A machine that has stopped** shows its screen as it last was,
+  dimmed, with **Start** over it (VMware's "Power on"). The hypervisor
+  keeps a guest's screen every 2 s while it runs (320 x 240 at most; not
+  one that is all one colour, so a shutdown's blank end is not what is
+  kept), and THUMB answers it, RES 1, once the guest has halted (its
+  display is freed then). Machines saves it as /vm/NAME/screen.ppm,
+  which it shows after a restart of c4pc, too. A paused machine's view is
+  its screen held, "Paused: Resume goes on" across it.
+- **`vm view NAME`** has Machines show NAME's screen, its view holding the
+  keys (VIEWREQ, taken at Machines' next second). **`vm keys ID TEXT`**
+  types TEXT and Enter at ID's screen as the view does (INPUT).
+- In the browser (`?system=hv`) all of it works as on a PC: the hub
+  (hvhub.js) gives VM 0's display each guest's canvas to draw, keeps the
+  slot's frame count, size and pointer lock while VM 0 looks (VIEW), hands
+  INPUT to the guest's display or terminal, and draws Full Screen's bar
+  over the page. Under node (`cli.js --hv`) guests have no screen: VIEW
+  says so, and INPUT's keys reach a guest's console.
+- `make test-c4pc-view` checks it in QEMU: a text guest's screen in the
+  view (INFO 0's `view ID X Y W H` and `viewframes N`, and QEMU's
+  screendump there), keys typed on the PC's keyboard reaching the guest
+  through the view and not after Ctrl+Alt+Home, `vm keys`, Full Screen's
+  bar and its way back, the kept screen saved, and a desktop guest's
+  screen in the view.
 
 **View** (the window's menu) chooses between that and **VMware's look**,
 kept in /etc/machines.cfg (`view 0` or `view 1`): the same toolbar in

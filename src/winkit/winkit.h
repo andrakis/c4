@@ -224,6 +224,7 @@ void d_clip(int x, int y, int w, int h);  // narrower than the client area, unti
 void d_clip_end();
 void d_imgdef(int id, int w, int h, int *px);
 void d_image(int id, int x, int y);
+void d_guest(int id, int x, int y, int w, int h);   // a hypervisor machine's screen (gui_guest)
 // w x h 8-bit pixels at src through 256 colours at pal, scaled to dw x dh
 void d_blit8(int x, int y, int w, int h, char *src, int pitch, int *pal, int dw, int dh);
 int  d_damage_within(int x, int y, int w, int h);   // 1 if all that is being redrawn is inside

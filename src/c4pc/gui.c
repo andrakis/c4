@@ -33,11 +33,12 @@ enum {
 };
 /* CAPS: the command ring, events, a framebuffer, text; screens (SCREEN,
  * SCRDROP, SWITCH); modes of the screen's own (MODE: a platform with them) */
-enum { CAPS_BASE = 1 | 2 | 4 | 8, CAPS_SCREENS = 16, CAPS_MODES = 32 };
+enum { CAPS_BASE = 1 | 2 | 4 | 8, CAPS_SCREENS = 16, CAPS_MODES = 32, CAPS_GUEST = 64 };
 enum { NSCREENS = 4, NMODES = 32, KEY_TAB = 9, MOD_ALT = 4 };
 enum {
   C_CLEAR = 1, C_RECT = 2, C_RECTO = 3, C_LINE = 4, C_CIRCLE = 5, C_TEXT = 6, C_PIXEL = 7, C_PRESENT = 8,
   C_SIZE = 9, C_IMGDEF = 10, C_IMG = 11, C_CLIP = 12, C_NOCLIP = 13, C_TEXT2 = 14, C_CURSOR = 15, C_BLIT8 = 16,
+  C_GUEST = 17,
 };
 enum { EV_MOVE = 1, EV_DOWN = 2, EV_UP = 3, EV_KEYDOWN = 4, EV_KEYUP = 5, EV_RESIZE = 6, EV_FOCUS = 7, EV_WHEEL = 8, EV_REL = 9 };
 static const i32 MASK[10] = {0, 1, 2, 2, 4, 4, 8, 8, 16, 32};
@@ -449,6 +450,35 @@ static void image_draw(gui *g, i32 id, int x, int y) {
   }
 }
 
+/* GUEST (CAPS_GUEST): a hypervisor machine's screen (id, x, y, w, h),
+ * scaled into that rectangle inside the clip, as blit8 scales -- Machines'
+ * view of a machine (hv.c's guest_pixels gives the pixels). Only on the
+ * display of gui_guest_ctl, the hypervisor's VM 0 */
+int (*gui_guest_hook)(gui *g, int id, int x, int y, int w, int h, const u32 **px, int *pw, int *ph);
+machine *gui_guest_ctl;
+static void guest_draw(gui *g, const i32 *p) {
+  int x = p[1], y = p[2], dw = p[3], dh = p[4], w, h;
+  const u32 *src;
+  if (!gui_guest_hook || g->m != gui_guest_ctl || dw <= 0 || dh <= 0 || dw > 8192 || dh > 8192) return;
+  if (gui_guest_hook(g, p[0], x, y, dw, dh, &src, &w, &h) < 0 || !src || w <= 0 || h <= 0) return;
+  int x0 = x < g->cx0 ? g->cx0 : x, y0 = y < g->cy0 ? g->cy0 : y;
+  int x1 = x + dw > g->cx1 ? g->cx1 : x + dw, y1 = y + dh > g->cy1 ? g->cy1 : y + dh;
+  if (x1 <= x0 || y1 <= y0) return;
+  int *xs = xmalloc((size_t)(x1 - x0) * sizeof(int));
+  for (int xx = x0; xx < x1; xx++) xs[xx - x0] = (int)(((i64)(xx - x) * 2 + 1) * w / (2 * (i64)dw));
+  int last = -1; u32 *prev = 0; size_t n = (size_t)(x1 - x0);
+  for (int yy = y0; yy < y1; yy++) {
+    int sy = (int)(((i64)(yy - y) * 2 + 1) * h / (2 * (i64)dh));
+    u32 *d = g->back + (size_t)yy * g->cw + x0;
+    if (sy == last) { memcpy(d, prev, n * 4); continue; }
+    const u32 *row = src + (size_t)sy * w;
+    for (size_t i = 0; i < n; i++) d[i] = row[xs[i]] & 0xffffff;
+    last = sy; prev = d;
+  }
+  xfree(xs);
+  dirty(g, x0, y0, x1, y1);
+}
+
 /* one frame's command (display.js draw), payload p of n words */
 static void draw(gui *g, i32 type, const i32 *p, int len) {
   char s[4096];
@@ -491,6 +521,7 @@ static void draw(gui *g, i32 type, const i32 *p, int len) {
       break;
     }
     case C_NOCLIP: noclip(g); break;
+    case C_GUEST: if (len >= 7) guest_draw(g, p); break;
   }
 }
 
@@ -594,7 +625,7 @@ void gui_release(gui *g) {
 
 i32 gui_read32(gui *g, u32 a) {
   switch (a) {
-    case CAPS: return CAPS_BASE | CAPS_SCREENS | (g->nmodes ? CAPS_MODES : 0);
+    case CAPS: return CAPS_BASE | CAPS_SCREENS | (g->nmodes ? CAPS_MODES : 0) | (gui_guest_hook && g->m == gui_guest_ctl ? CAPS_GUEST : 0);
     case FB: return g->fb_base;
     case FBPITCH: return g->fb_pitch;
     case FBMODE: return g->fb_mode;
@@ -676,6 +707,17 @@ static void pointer_event(gui *g, i32 type, const i32 *pl, int n) {
   send(g, type, pl, n);
 }
 
+int (*gui_click_hook)(gui *g, int x, int y, int button, int down);
+/* every key and button the display was told is down, let go (Machines'
+ * view of a machine losing the keys: hv.c INPUT) */
+void gui_let_go(gui *g) {
+  for (int c = 0; c < 256; c++)
+    if (g->keys[c >> 3] & (1 << (c & 7))) { i32 pl[3] = {c, 0, 0}; send(g, EV_KEYUP, pl, 3); }
+  memset(g->keys, 0, sizeof g->keys);
+  for (int b = 0; b < 3; b++)
+    if ((g->buttons >> b) & 1) { i32 pl[3] = {g->px, g->py, b}; send(g, EV_UP, pl, 3); }
+  g->buttons = 0;
+}
 /* the mouse moved by dx, dy (canvas pixels in 1/256) with these buttons
  * down (bit 0 left, 1 middle, 2 right) and the wheel turned */
 void gui_mouse(gui *g, int dx256, int dy256, int buttons, int wheel) {
@@ -700,6 +742,8 @@ void gui_mouse(gui *g, int dx256, int dy256, int buttons, int wheel) {
   for (int b = 0; b < 3; b++) {
     int was = (g->buttons >> b) & 1, now = (buttons >> b) & 1;
     if (was == now) continue;
+    /* a click the platform takes for itself (pc.c: Full Screen's "Back to Machines") */
+    if (gui_click_hook && gui_click_hook(g, g->px, g->py, b, now)) continue;
     i32 pl[3] = {g->px, g->py, b};
     if (now) g->buttons |= 1 << b; else g->buttons &= ~(1 << b);
     pointer_event(g, now ? EV_DOWN : EV_UP, pl, 3);

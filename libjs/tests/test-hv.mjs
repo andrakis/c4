@@ -83,6 +83,8 @@ try {
   await step('vm send t mkdir /mnt/d/kept-on-its-disk', /vm1 t: /, 20000); await settle(1, 't');
   await step('vm send t sync', /vm1 t: /, 20000); await settle(1, 't');
   ok(await step('vm send t echo hello-from-t', /vm1 t: .*hello-from-t/, 30000), 'vm send: typed at it, its answer in the log');
+  // keys typed at its screen as Machines' view types them (INPUT): at a text guest, its console's
+  ok(await step('vm keys t echo keys-from-view', /vm1 t: .*keys-from-view/, 30000), 'vm keys: INPUT keys at its text screen, its answer in the log');
   ok(await step('vm stop t', /vm1 t halted, status 0/, 120000), 'vm stop: it shut down (SIGTERM)');
   ok(await step('vm up t', /vm \d: t up/, 120000), 'vm up t again: made again from its files');
   ok(await step(null, /vm\d t: .*c4ix-sh/, 180000), 't booted again');

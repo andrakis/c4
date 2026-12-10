@@ -103,6 +103,11 @@ void machines_key(struct win *w, int code, int ch, int mods);
 void machines_tick(struct win *w);
 void machines_answer(struct win *w, int action, int yes);
 void machines_command(struct win *w, int menu, int item);   // View: Proxmox's look or VMware's
+void machines_keyup(struct win *w, int code, int ch, int mods);
+void machines_fast(struct win *w);        // every 33 ms while a machine's screen is shown live
+int  machines_pointer(struct win *w, int x, int y, int cw, int ch);   // PTR_LOCK over a view whose program has the pointer
+int  machines_lock_ok(struct win *w);     // the mouse may be locked to its view (term.c's lock)
+void machines_lock_ev(struct win *w, int type, int dx, int dy, int button);   // ... its events (0: let go)
 
 // ---- netmgr.c: Networks, the hypervisor's networks (c4pc --hv) ----
 int  netmgr_open();

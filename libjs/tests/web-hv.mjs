@@ -4,7 +4,9 @@
 // text guest and a desktop guest, each on threads of its own; one is typed
 // at and pings VM 0, and is moved onto a network of its own (lab) and
 // back; the desktop guest is attached (its screen on the
-// page) and Ctrl+Alt+Home comes back; an image over the cap is refused;
+// page, Full Screen's bar over it) and Ctrl+Alt+Home comes back; Machines'
+// view of g (vm view g: VM 0's display draws g's screen, keys typed on
+// the page reach g through it, vm keys too); an image over the cap is refused;
 // and after a reload /vm and its machines are still there. Over CDP, in a
 // tab of its own in one of the user's Chromes (cdp.mjs), against a page
 // served from this tree, cross-origin isolated:
@@ -123,6 +125,7 @@ try {
   await shot('vm0-machines');
   t = await run('vm attach d', /\$|#/, 8);
   ok('vm attach d: its screen on the page', await tab.waitFor('window.c4hv.shown === 2', 5000));
+  ok("Full Screen's bar across it: Ctrl+Alt+Home, Back to Machines", await tab.waitFor(`(() => { const b = document.querySelector('.hv-fsbar'); return !!b && b.style.display === 'flex' && b.textContent.includes('Ctrl+Alt+Home returns to Machines'); })()`, 3000));
   await sleep(3000);
   await shot('guest-d-attached');
   await tab.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', modifiers: 3, key: 'Home', code: 'Home', windowsVirtualKeyCode: 36 });
@@ -132,6 +135,28 @@ try {
   ok("vm info d: running, its screen a display, its thumbnail's", /state running/.test(t) && /screen display/.test(t) && /attached no/.test(t), t);
   const thumb = await tab.eval('(() => { const s = window.c4hv; return s.sab ? new Int32Array(s.sab, 4096 + 2 * 1310720, 64)[7] : 0; })()');
   ok('its thumbnail in its slot (THUMB)', thumb > 0, thumb);
+
+  // Machines' view of g (docs/c4pc-hypervisor.md, "Machines' view")
+  t = await run('vm view g', /Machines shows g|no/, 40);
+  ok('vm view g', /vm: Machines shows g/.test(t), t);
+  ok("VM 0's display draws g's screen in Machines (GUEST)", await tab.waitFor('(window.c4hv.viewDrawn | 0) > 0', 10000), await tab.eval('window.c4hv.viewDrawn | 0'));
+  await sleep(2000);
+  await shot('machines-view-g');
+  await tab.eval('window.c4hv.opts.canvas && window.c4hv.opts.canvas.focus()');
+  for (const c of 'echo pk') {
+    const key = c === ' ' ? ' ' : c, vk = c === ' ' ? 32 : c.toUpperCase().charCodeAt(0);
+    await tab.send('Input.dispatchKeyEvent', { type: 'keyDown', key, text: key, windowsVirtualKeyCode: vk });
+    await tab.send('Input.dispatchKeyEvent', { type: 'keyUp', key, windowsVirtualKeyCode: vk });
+  }
+  await tab.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', text: '\r', windowsVirtualKeyCode: 13 });
+  await tab.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  await sleep(3000);
+  t = await run('vm log', /vm1 g: pk|\$ $/, 40);
+  ok('keys typed on the page reach g through the view (INPUT)', /vm1 g: pk/.test(t), t);
+  await run('vm keys g echo vk', /\$|#/, 8);
+  await sleep(3000);
+  t = await run('vm log', /vm1 g: vk|\$ $/, 40);
+  ok('vm keys g: typed at its screen', /vm1 g: vk/.test(t), t);
 
   t = await run('vm create big 64 600 c4ix-text', /at most|made/, 200);
   ok('an image over the cap is refused', /an image is 512 MB at most here/.test(t), t);

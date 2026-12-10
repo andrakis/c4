@@ -339,6 +339,14 @@ export class Display {
           this.images.set(id, cv);
           break;
         }
+        case CMD.GUEST: {
+          // a hypervisor machine's screen (hvhub.js viewSource: its canvas),
+          // scaled into x, y, w x h inside the clip: Machines' view of it
+          const src = this.guestSource ? this.guestSource(words[p]) : null;
+          if (src && src.width && src.height && words[p + 3] > 0 && words[p + 4] > 0)
+            c.drawImage(src, words[p + 1], words[p + 2], words[p + 3], words[p + 4]);
+          break;
+        }
         case CMD.IMG: {
           const cv = this.images.get(words[p]);
           if (cv) c.drawImage(cv, words[p + 1], words[p + 2]);

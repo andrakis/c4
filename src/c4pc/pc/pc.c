@@ -463,6 +463,7 @@ machine *hv_shown(machine *m0);
 const u16 *hv_text(machine *m, int *cur);   /* a guest's text screen, if it shows one */
 int hv_key(int c);                          /* a key for an attached text guest: 1 if it took it */
 void hv_attach(int id);           /* Ctrl+Alt+F11: frames a second, on the screen (screen_fps) */
+int hv_attached_info(const char **name, i64 *at);   /* the attached guest, 0 none */
 static int reboot_after;              /* Ctrl+Alt+Del asked: the PC restarts when C4IX ends */
 static volatile u8 scq[256];
 static volatile u32 scq_head, scq_tail;
@@ -480,7 +481,7 @@ static void kbd_irq(void) {
   if (!up && k_ctrl && k_alt) {
     if (sc == 0x53) { want_reboot++; return; }
     if (sc == 0x3C && vt_text) { vt_text = 0; vt_back = 1; return; }
-    if (sc == 0x47 && hv) { hv_detach = 1; return; }                 /* Home: back to VM 0 from a text guest */
+    if (sc == 0x47 && hv && hv_attached_info(0, 0)) { hv_detach = 1; return; }   /* Home: back to VM 0 from a text guest */
     if (sc == 0x3B) return;
   }
   if (up) return;
@@ -548,7 +549,9 @@ static void key_event(gui *g, u8 sc) {
     if (sc == 0x3B) { vt_text = 1; return; }                     /* F1: the text console */
     if (sc == 0x3C) return;                                      /* F2: the display already */
     if (sc == 0x57) { show_fps = !show_fps; vt_back = 1; return; }  /* F11: frames a second */
-    if (sc == 0x47 && hv) { hv_detach = 1; return; }               /* Home: back to VM 0 (hv.c) */
+    /* Home: back to VM 0 (hv.c) from an attached guest; with none, VM 0's
+     * key (Machines lets go of a machine's view with it) */
+    if (sc == 0x47 && hv && hv_attached_info(0, 0)) { hv_detach = 1; return; }
   }
   if (code == 20 && !up) g_caps = !g_caps;
   int ch = 0;
@@ -580,6 +583,48 @@ static void guest_frame(gui *g) {
   screen_show(g);
   display_ms += plat_now_ms() - t;
 }
+/* Full Screen's bar (docs/c4pc-hypervisor.md, "Machines"): across the top
+ * of an attached guest's screen, for 4 s from its attach, and while the
+ * pointer rests at the screen's top edge (half a second, then until it
+ * leaves the bar), saying Ctrl+Alt+Home, with "Back to Machines": a click
+ * there detaches (fs_click, gui.c's click hook, keeps it from the guest).
+ * A program that has the pointer (relative motion) gets no top edge: the
+ * banner and Ctrl+Alt+Home are its way back */
+void screen_bar(const char *text);
+int screen_bar_hit(int x, int y, gui *g);
+int screen_bar_bottom(gui *g);
+static int fs_swallow;
+static int fs_click(gui *g, int x, int y, int b, int down) {
+  if (b != 0) return 0;
+  if (!down) { if (fs_swallow) { fs_swallow = 0; return 1; } return 0; }
+  if (!hv || g != hv_attached_gui() || !screen_bar_hit(x, y, g)) return 0;
+  fs_swallow = 1; hv_detach = 1;
+  return 1;
+}
+static void fs_bar(gui *g) {
+  static int on, ontop, was_id; static i64 top_since;
+  const char *name = 0; i64 at = 0;
+  int id = hv ? hv_attached_info(&name, &at) : 0;
+  { extern int (*gui_click_hook)(gui *, int, int, int, int); gui_click_hook = fs_click; }
+  if (!id || g != hv_attached_gui()) { if (on) screen_bar(0); on = ontop = 0; top_since = 0; was_id = 0; return; }
+  if (id != was_id) { was_id = id; on = ontop = 0; top_since = 0; }
+  i64 now = plat_now_ms();
+  int px, py, shape = gui_pointer(g, &px, &py), locked = gui_locked(g);
+  if (ontop) { if (locked || py > screen_bar_bottom(g)) ontop = 0; }
+  else if (!locked && shape >= 0 && py <= 0) { if (!top_since) top_since = now; if (now - top_since >= 500) ontop = 1; }
+  else top_since = 0;
+  int want = now - at < 4000 || ontop;
+  if (want && !on) {
+    char t[96]; int n = 0;
+    for (const char *s = name; *s && n < 40; s++) t[n++] = *s;
+    for (const char *s = " (vm"; *s; s++) t[n++] = *s;
+    t[n++] = (char)('0' + id % 10);
+    for (const char *s = "): Ctrl+Alt+Home returns to Machines"; *s; s++) t[n++] = *s;
+    t[n] = 0;
+    screen_bar(t);
+  } else if (!want && on) screen_bar(0);
+  on = want;
+}
 static void display_tick_(machine *m);
 /* under the device lock, when there is one: an attached guest's screen,
  * keys and mouse are its processor's too */
@@ -593,6 +638,7 @@ static void display_tick_(machine *m) {
   if (vt_back) { vt_back = 0; g_ctrl = g_alt = 0; gui_redraw_all(g); }
   mouse_poll(g);
   gui_tick(g);
+  if (hv) fs_bar(g);
   /* a mode asked for (the desktop's Settings): the screen in it, if it can be */
   { int w, h; if (gui_mode_request(g, &w, &h)) { int ok = screen_mode(w, h); screen_size(&w, &h); gui_mode_now(g, w, h); if (!ok) con_puts("c4pc: the screen has no such mode\n"); } }
   static u32 flips; static i64 flip_at = -100000;

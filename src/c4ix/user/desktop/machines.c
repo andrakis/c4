@@ -9,8 +9,12 @@
 // (Start, Shutdown, Stop, Restart, Pause or Resume, Attach, Delete) and
 // tabs:
 //   Summary   its state and settings, its CPU a second, and its screen large
-//   Console   its screen, and Attach: the PC's screen, keyboard and mouse
-//             until Ctrl+Alt+Home
+//   Console   its screen, live, as VirtualBox's window shows it: a click
+//             on it gives it the keys and the mouse (the pointer over it is
+//             the machine's), Ctrl+Alt+Home or a click elsewhere lets go;
+//             Full Screen (Attach): the PC's screen, keyboard and mouse
+//             until Ctrl+Alt+Home. A machine that has stopped shows its
+//             screen as it last was, dimmed, with Start
 //   Hardware  memory, CPUs, MMU, its hard disk, swap and CD images, its
 //             network (nat, lan, none or vm network's: Networks shows them); for
 //             c4pc, what c4pc found of the PC (HOST)
@@ -49,6 +53,7 @@
 // `vm create` -- runs as `vm`, in the background or in a Terminal.
 
 #include "desktop.h"
+#include "wkgui.h"                 // GUI_CAPS, GUI_EV_*: the view of a machine
 // cpustat.c's code is taskmgr.c's (or the shared library's): its declarations alone here
 #ifdef C4IX_SHARED
 #include "cpustat.h"
@@ -59,13 +64,14 @@
 #endif
 
 enum { R_A0 = 0x564, R_A1 = 0x568, R_A2 = 0x56c, R_A3 = 0x570, R_CMD = 0x574, R_RES = 0x578, R_COUNT = 0x57c };
-enum { C_START = 5, C_STOP = 6, C_ATTACH = 7, C_STATE = 9, C_INFO = 10, C_DELETE = 11, C_THUMB = 16, C_LOG = 17,
-       C_PAUSE = 18, C_RESUME = 19, C_HOST = 21, C_NETINFO = 28 };
+enum { C_START = 5, C_STOP = 6, C_ATTACH = 7, C_STATE = 9, C_INFO = 10, C_DELETE = 11, C_ATTACHED = 13, C_THUMB = 16, C_LOG = 17,
+       C_PAUSE = 18, C_RESUME = 19, C_HOST = 21, C_NETINFO = 28, C_INPUT = 33, C_VIEW = 34, C_VIEWREQ = 35 };
 enum { S_FREE = 0, S_MADE = 1, S_RUN = 2, S_HALT = 3, S_PAUSE = 4, S_NONE = 9 };
 // the toolbar: Create VM, then seven buttons 74 wide, 78 apart, to the right
 enum { N_TB = 7, TB = 78, TBW = 74 };
 enum { MAXM = 16, NAMEW = 32, HIST = 60, MAXC = 8, TREE_W = 170, TOOL_H = 34, TAB_Y = 40, PAGE_Y = 62, ROW_H = 22,
        SW_MAX = 640, SH_MAX = 504, STRIP = 36, IMG_ID = 300, N_TABS = 7, LOGW = 32768, LOG_MAX = 800, LROW = 14,
+       IMG_KEPT = 330, KEEP_MAX = 76800, C_EDGE = 0xd89a2b,
        CTL = 1,                                   // the control C4IX's row
        A_DEL = 45, A_BOOT = 46, A_BROWSE = 60, A_CBROWSE = 80,
        N_F = 13, FROW = 30, FLX = 170, N_NET = 10 };
@@ -151,11 +157,24 @@ struct machines {
     // N"), and the router's outside (the control's nic line)
     char nmode[MAXM * 64], nrouter[64];
     int nall[HIST], nnall;
+    // the view of the chosen machine's screen (screen_box, GUEST): whose
+    // (its id, 0 none), where in the window, its screen's size and VIEW's
+    // flags, the frame count drawn; the view has the keys (grab, gid's), its
+    // buttons held, the mouse locked to it; the 33 ms timer set; the machine
+    // attached at the last look; vm view's: the keys at the next draw
+    int vid, vx, vy, vw, vh, gw, gh, gflags, vseq;
+    int grab, gid, vbtn, locked, fast, att, want_grab, lx, ly;
+    // a stopped machine's kept screen: whose row, for what box, its size
+    // there; where its Start is; each row running at the last look
+    int kept, kept_w, kept_h, ksw, ksh, stx, sty;
+    int wasup[MAXM];
 };
 
 static struct machines *S(struct win *w) { return (struct machines *)w->st; }
 static char buf[200], info_buf[2048], host_buf[2048], cfg[2048], path[128], vmpath[96], browse[WK_PATH];
 static int thumb[SW_MAX * SH_MAX];
+static int vinfo[4], kbuf[KEEP_MAX];
+static char ppm[KEEP_MAX * 3 + 64];
 static char *tabs[N_TABS];
 static char *ltabs[N_LTABS];
 static char *view_items[3];
@@ -610,7 +629,7 @@ static void grab(struct machines *t) {
     int k, s, id;
     t->shown = 0 - 1;
     if (t->sel < CTL || (t->view ? t->vpage != 0 : t->tab > T_CON) || t->sw < 32 || t->sh < STRIP) return;
-    if (t->sel > CTL && !up(t, t->sel)) return;
+    if (t->sel > CTL && (!up(t, t->sel) || has_guest())) return;
     id = t->sel == CTL ? 0 : t->id[t->sel];
     if (hv(C_THUMB, id, (int)thumb, t->sw, t->sh) < 0) return;
     s = 0; k = 0;
@@ -673,9 +692,86 @@ static void pause_one(struct machines *t, int k) {
     else if (t->state[k] == S_RUN) ui_cat(t->status, hv(C_PAUSE, t->id[k], 0, 0, 0) < 0 ? ": not paused" : ": paused (Resume goes on)");
     else ui_cat(t->status, ": not running");
 }
+// ---- the view of a machine's screen. c4pc draws it into this window
+// itself (the display's GUEST, GUI_CAP_GUEST), whenever it changed (VIEW's
+// count, every 33 ms: machines_fast). While the view has the keys (a click
+// on it; Ctrl+Alt+Home, a click elsewhere or another window lets go) the
+// keys and the mouse are the machine's (INPUT), the pointer over it moved
+// to the same place in the machine's screen; a program there that has the
+// pointer (VIEW's flag 4) gets the mouse locked to the view (term.c's lock,
+// machines_lock_ev). A machine that has stopped shows the screen c4pc kept
+// of it (THUMB), which is saved in /vm/NAME/screen.ppm for after a restart ----
+static int has_guest() { return (*(int *)GUI_CAPS & GUI_CAP_GUEST) != 0; }
+static void pane_release(struct machines *t, char *why) {
+    if (t->grab && t->gid) hv(C_INPUT, t->gid, 6, 0, 0);
+    t->grab = 0; t->gid = 0; t->vbtn = 0; t->locked = 0;
+    if (why) say(t, why);
+}
+static void pane_take(struct machines *t) {
+    if (!t->vid || (t->grab && t->gid == t->vid)) return;
+    pane_release(t, 0);
+    t->grab = 1; t->gid = t->vid;
+    hv(C_INPUT, t->gid, 6, 1, 0);
+    ui_cpy(t->status, "Typing to "); ui_cat(t->status, mname(t, t->sel));
+    ui_cat(t->status, ". Ctrl+Alt+Home, or a click outside its screen, lets go.");
+}
+// a point in the window, on the view, in the machine's pixels: x | y << 16
+static int pane_xy(struct machines *t, int x, int y) {
+    int gx, gy;
+    gx = (x - t->vx) * t->gw / t->vw; gy = (y - t->vy) * t->gh / t->vh;
+    if (gx < 0) gx = 0;
+    if (gy < 0) gy = 0;
+    if (gx >= t->gw) gx = t->gw - 1;
+    if (gy >= t->gh) gy = t->gh - 1;
+    return gx | gy << 16;
+}
+static int in_pane(struct machines *t, int x, int y) {
+    return t->vid && t->vw > 0 && x >= t->vx && y >= t->vy && x < t->vx + t->vw && y < t->vy + t->vh;
+}
+static int ppm_num(int *p, int n) {
+    int v;
+    while (*p < n && (ppm[*p] < '0' || ppm[*p] > '9')) *p = *p + 1;
+    v = 0;
+    while (*p < n && ppm[*p] >= '0' && ppm[*p] <= '9') { v = v * 10 + ppm[*p] - '0'; *p = *p + 1; }
+    return v;
+}
+static void kept_path(struct machines *t, int k) { upathjoin(path, 128, "/vm", mname(t, k)); upathjoin(path, 128, path, "screen.ppm"); }
+// row K's machine's kept screen into kbuf: its size, w | h << 16, or 0.
+// c4pc's (it stopped since c4pc started), else /vm/NAME/screen.ppm's
+static int kept_get(struct machines *t, int k) {
+    int w, h, n, p, i;
+    if (t->id[k] && hv(C_VIEW, t->id[k], (int)vinfo, 0, 0) < 0 && (vinfo[2] & 2)) {
+        w = vinfo[0]; h = vinfo[1];
+        if (w > 0 && h > 0 && w * h <= KEEP_MAX && hv(C_THUMB, t->id[k], (int)kbuf, w, h) == 1) return w | h << 16;
+    }
+    kept_path(t, k);
+    n = uslurp(path, ppm, KEEP_MAX * 3 + 64);
+    if (n < 11 || ppm[0] != 'P' || ppm[1] != '6') return 0;
+    p = 2; w = ppm_num(&p, n); h = ppm_num(&p, n); ppm_num(&p, n);
+    p = p + 1;
+    if (w <= 0 || h <= 0 || w * h > KEEP_MAX || p + w * h * 3 > n) return 0;
+    i = 0;
+    while (i < w * h) { kbuf[i] = (ppm[p] & 255) << 16 | (ppm[p + 1] & 255) << 8 | (ppm[p + 2] & 255); p = p + 3; ++i; }
+    return w | h << 16;
+}
+// row K's machine has stopped: c4pc's kept screen of it into /vm/NAME/screen.ppm
+static void kept_save(struct machines *t, int k) {
+    int w, h, n, i, fd;
+    if (!t->id[k] || hv(C_VIEW, t->id[k], (int)vinfo, 0, 0) >= 0 || !(vinfo[2] & 2)) return;
+    w = vinfo[0]; h = vinfo[1];
+    if (w <= 0 || h <= 0 || w * h > KEEP_MAX || hv(C_THUMB, t->id[k], (int)kbuf, w, h) != 1) return;
+    ui_cpy(ppm, "P6\n"); ui_num(buf, w); ui_cat(ppm, buf); ui_cat(ppm, " "); ui_num(buf, h); ui_cat(ppm, buf); ui_cat(ppm, "\n255\n");
+    n = ui_len(ppm); i = 0;
+    while (i < w * h) { ppm[n] = kbuf[i] >> 16; ppm[n + 1] = kbuf[i] >> 8; ppm[n + 2] = kbuf[i]; n = n + 3; ++i; }
+    kept_path(t, k);
+    fd = uopen(path, O_WR + O_CREATE + O_TRUNCATE);
+    if (fd >= 0) { write(fd, ppm, n); uclose(fd); }
+}
+
 static void attach_one(struct machines *t, int k) {
     if (not_guest(t, k)) return;
-    if (t->state[k] == S_RUN) hv(C_ATTACH, t->id[k], 0, 0, 0);
+    pane_release(t, 0);
+    if (t->state[k] == S_RUN) { hv(C_ATTACH, t->id[k], 0, 0, 0); t->att = t->id[k]; }
     else say(t, t->state[k] == S_PAUSE ? "It is paused: Resume it first." : "It is not running: Start it first.");
 }
 
@@ -1016,7 +1112,7 @@ int machines_open() {
     i = win_open(K_VMS, "Machines", 820, 600, sizeof(struct machines));
     if (i < 0) return i;
     w = win_get(i);
-    S(w)->ltop = 0 - 1; S(w)->form_row = 0 - 1; S(w)->focus = 0 - 1; S(w)->shown = 0 - 1;
+    S(w)->ltop = 0 - 1; S(w)->form_row = 0 - 1; S(w)->focus = 0 - 1; S(w)->shown = 0 - 1; S(w)->kept = 0 - 1;
     // which look: as last chosen (/etc/machines.cfg), Proxmox's at first
     k = uslurp("/etc/machines.cfg", buf, 60);
     if (k > 0) { buf[k] = 0; line_get(buf, "view", buf + 100, 8); S(w)->view = same(buf + 100, "1"); }
@@ -1067,6 +1163,48 @@ static char *last_line(char *s) {
     return q;
 }
 
+// row K chosen and its screen shown (Summary's or Console's, VMware's page), the window raised
+static void show_row(struct win *w, struct machines *t, int k) {
+    if (k != t->sel) { t->sel = k; t->shown = 0 - 1; t->ltop = 0 - 1; t->form_row = 0 - 1; logbuf[0] = 0; }
+    t->vpage = 0;
+    if (!t->view && t->tab != T_SUM && t->tab != T_CON) t->tab = T_CON;
+    win_raise(w->id);
+}
+static int row_by_id(struct machines *t, int id) {
+    int k;
+    k = CTL + 1;
+    while (k < t->n) { if (t->id[k] == id) return k; ++k; }
+    return 0 - 1;
+}
+// what changes once a second: a machine that stopped (its screen kept),
+// Full Screen left (the machine shown here), vm view's ask
+static void watch(struct win *w, struct machines *t) {
+    int k, a;
+    k = CTL + 1;
+    while (k < t->n) {
+        if (t->wasup[k] && t->state[k] == S_HALT) { kept_save(t, k); if (t->kept == k) t->kept = 0 - 1; }
+        t->wasup[k] = up(t, k);
+        ++k;
+    }
+    a = hv(C_ATTACHED, 0, 0, 0, 0);
+    if (t->att && a <= 0 && (k = row_by_id(t, t->att)) > CTL) {
+        show_row(w, t, k);
+        ui_cpy(t->status, "Back from Full Screen: "); ui_cat(t->status, mname(t, k)); ui_cat(t->status, ". Click its screen to type to it.");
+    }
+    t->att = a > 0 ? a : 0;
+    if (hv(C_VIEWREQ, (int)buf, 0, 32, 0) > 0) {
+        k = CTL + 1;
+        while (k < t->n && !same(mname(t, k), buf)) ++k;
+        if (k >= t->n && buf[0] >= '0' && buf[0] <= '9') k = row_by_id(t, (int)num_of(buf));
+        if (k <= CTL || k >= t->n) { ui_cpy(t->status, "vm view: there is no machine "); ui_cat(t->status, buf); }
+        else {
+            show_row(w, t, k);
+            t->want_grab = up(t, k);
+            ui_cpy(t->status, mname(t, k)); ui_cat(t->status, up(t, k) ? ": its screen (vm view)" : ": not running (vm view)");
+        }
+    }
+}
+
 void machines_tick(struct win *w) {
     struct machines *t;
     int st[2], r, k;
@@ -1103,8 +1241,29 @@ void machines_tick(struct win *w) {
         if (k >= t->n) t->restart = 0;
         else if (t->state[k] != S_RUN) { t->restart = 0; start_one(t, k); }
     }
+    watch(w, t);
+    if (t->grab && wk_focus() != w->id) pane_release(t, "Machines lost the keys: click the machine's screen to type to it again.");
     grab(t);
     mark_win_dirty(w);
+}
+
+// every 33 ms while a machine's screen is shown live: drawn again when it
+// changed, only the view (its draw covers it whole), or all of the window
+// when its size or kind did
+void machines_fast(struct win *w) {
+    struct machines *t;
+    int seq;
+    t = S(w);
+    if (t->grab && wk_focus() != w->id) { pane_release(t, "Machines lost the keys: click the machine's screen to type to it again."); mark_win_dirty(w); }
+    if (!t->vid) return;
+    seq = hv(C_VIEW, t->vid, (int)vinfo, 0, 0);
+    if (seq < 0 || vinfo[0] != t->gw || vinfo[1] != t->gh || vinfo[2] != t->gflags) {
+        if ((vinfo[2] & 4) != (t->gflags & 4)) wk_repoint();
+        t->gw = vinfo[0]; t->gh = vinfo[1]; t->gflags = vinfo[2]; t->vseq = seq;
+        mark_win_dirty(w);
+        return;
+    }
+    if (seq != t->vseq) { t->vseq = seq; wk_invalidate_covered(w->id, t->vx, t->vy, t->vw, t->vh); }
 }
 
 // ---- drawing ----
@@ -1212,8 +1371,64 @@ static void bar(int x, int y, int w, char *label, long long v, long long total, 
 }
 
 // the screen box: as large as fits W x H at 4:3 (its size kept for grab)
+// a stopped machine's kept screen, dimmed, fitted to the box, and Start over it
+static void kept_box(struct machines *t, int k, int x, int y, int w, int h) {
+    int sw, sh, s, i, j, kw, kh, wh, row, n;
+    d_rect(x, y, w, h, C_BLACK);
+    if (t->kept != k || t->kept_w != w || t->kept_h != h) {
+        t->kept = k; t->kept_w = w; t->kept_h = h; t->ksw = 0; t->ksh = 0;
+        wh = kept_get(t, k);
+        kw = wh & 0xffff; kh = wh >> 16;
+        if (kw > 0 && kh > 0) {
+            sw = w; if (sw > SW_MAX) sw = SW_MAX;
+            sh = sw * kh / kw;
+            if (sh > h) { sh = h; sw = sh * kw / kh; }
+            if (sh > SH_MAX) { sh = SH_MAX; sw = sh * kw / kh; }
+            sh = sh / STRIP * STRIP;
+            if (sh >= STRIP && sw > 0) {
+                j = 0;
+                while (j < sh) {
+                    row = (j * kh / sh) * kw; n = j * sw; i = 0;
+                    while (i < sw) { thumb[n + i] = (kbuf[row + i * kw / sw] >> 1) & 0x7f7f7f; ++i; }
+                    ++j;
+                }
+                s = 0; i = 0;
+                while (s < sh) { d_imgdef(IMG_KEPT + i, sw, STRIP, thumb + s * sw); s = s + STRIP; ++i; }
+                t->ksw = sw; t->ksh = sh;
+            }
+        }
+    }
+    if (t->ksw) { s = 0; i = 0; while (s < t->ksh) { d_image(IMG_KEPT + i, x + (w - t->ksw) / 2, y + (h - t->ksh) / 2 + s); s = s + STRIP; ++i; } }
+    ui_cpy(buf, mname(t, k)); ui_cat(buf, t->state[k] == S_HALT ? " has stopped" : " is not running");
+    d_text(x + w / 2 - ui_len(buf) * 3, y + h / 2 - 30, 0xe0e0e0, F_BOLD, buf);
+    t->stx = x + w / 2 - 60; t->sty = y + h / 2 - 8;
+    ui_button(t->stx, t->sty, 120, 28, "Start", 0, 1);
+}
+
 static void screen_box(struct machines *t, int x, int y, int w, int h) {
-    int s, k, sw, sh;
+    int s, k, sw, sh, id;
+    k = t->sel;
+    // a running machine's, live: c4pc draws it, fitted, its shape kept
+    if (guest(t, k) && up(t, k) && t->id[k] && has_guest()) {
+        id = t->id[k];
+        t->vseq = hv(C_VIEW, id, (int)vinfo, 0, 0);
+        t->gw = vinfo[0]; t->gh = vinfo[1]; t->gflags = vinfo[2];
+        if (t->vseq >= 0 && t->gw > 0 && t->gh > 0) {
+            sw = w; sh = w * t->gh / t->gw;
+            if (sh > h) { sh = h; sw = h * t->gw / t->gh; }
+            d_rect(x, y, w, h, C_BLACK);
+            t->vid = id; t->vx = x + (w - sw) / 2; t->vy = y + (h - sh) / 2; t->vw = sw; t->vh = sh;
+            d_guest(id, t->vx, t->vy, sw, sh);
+            if (t->grab && t->gid == id) { d_recto(t->vx - 2, t->vy - 2, sw + 4, sh + 4, C_EDGE); d_recto(t->vx - 1, t->vy - 1, sw + 2, sh + 2, C_EDGE); }
+            if (t->gflags & 8) {
+                d_rect(t->vx, t->vy + sh / 2 - 14, sw, 28, 0x303030);
+                d_text(t->vx + sw / 2 - 66, t->vy + sh / 2 - 6, 0xe0a000, F_BOLD, "Paused: Resume goes on");
+            }
+            return;
+        }
+    }
+    // a stopped one's screen as it last was
+    if (guest(t, k) && !up(t, k)) { kept_box(t, k, x, y, w, h); return; }
     sw = w; if (sw > SW_MAX) sw = SW_MAX;
     sh = sw * 3 / 4;
     if (sh > h) { sh = h; sw = sh * 4 / 3; }
@@ -1291,8 +1506,8 @@ static void draw_console(struct machines *t, int x, int y, int w, int h) {
     if (t->sel == 0) { d_text(x + 8, y + 8, C_DARK, F_SANS, "c4pc has no screen of its own here: choose a machine."); return; }
     screen_box(t, x, y + 4, w, h - 70);
     if (t->sel == CTL) { d_text(x + (w - 300) / 2, y + h - 52, C_DARK, F_SANS, "The control C4IX's screen: the one you are at."); return; }
-    ui_button(x + (w - 220) / 2, y + h - 58, 220, 26, "Attach: its screen, keys, mouse", 0, 1);
-    d_text(x + (w - 280) / 2, y + h - 24, C_DARK, F_SANS, "Ctrl+Alt+Home brings this desktop back.");
+    ui_button(x + (w - 220) / 2, y + h - 58, 220, 26, "Full Screen (Attach)", 0, 1);
+    d_text(x + (w - 460) / 2, y + h - 24, C_DARK, F_SANS, "Click its screen to type to it. Ctrl+Alt+Home lets go, and comes back from Full Screen.");
 }
 
 // what c4pc found of the PC: its HOST lines, a row each
@@ -2055,7 +2270,7 @@ static void draw_vmw(struct machines *t, int x, int y, int w, int h, int focused
         if (k == CTL) d_text(x + 8, y + h - 24, C_LBL, F_SANS, "The control C4IX's own screen: the one you are at.");
         else {
             ui_button(x, y + h - 28, 150, 24, "Full Screen (Attach)", 0, 1);
-            d_text(x + 160, y + h - 23, C_LBL, F_SANS, "Ctrl+Alt+Home comes back.");
+            d_text(x + 160, y + h - 23, C_LBL, F_SANS, "Click its screen to type. Ctrl+Alt+Home lets go and comes back.");
         }
         if (k > CTL) ui_button(x + w - 100, y + h - 28, 100, 24, "Settings...", 0, 0);
         return;
@@ -2065,6 +2280,7 @@ static void draw_vmw(struct machines *t, int x, int y, int w, int h, int focused
     ui_button(x, y + 32, 280, 26, "Edit virtual machine settings", 0, 0);
     draw_vmw_dev(t, k, x, y + 72, w / 2 - 6);
     draw_vmw_details(t, k, x + w / 2 + 6, y + 72, w / 2 - 6);
+    if (h - 252 >= 120) screen_box(t, x, y + 252, w, h - 252);
 }
 // its mouse, on the right: 1 if it took the event
 static int vmw_mouse(struct win *w, struct machines *t, int ev, int x, int y, int cw, int ch) {
@@ -2115,7 +2331,7 @@ void machines_command(struct win *w, int menu, int item) {
     mark_win_dirty(w);
 }
 
-void machines_draw(struct win *w, int ox, int oy, int cw, int ch, int focused) {
+static void draw_all(struct win *w, int ox, int oy, int cw, int ch, int focused) {
     struct machines *t;
     int k, y, rx, rw, bx;
     t = S(w);
@@ -2181,6 +2397,74 @@ void machines_draw(struct win *w, int ox, int oy, int cw, int ch, int focused) {
     d_text(ox + 8, oy + ch - 18, C_DARK, F_SANS, t->status);
     // an open dropdown's list, over the rest
     if ((t->tab == T_HW || t->tab == T_OPT) && guest(t, t->sel) && t->form_row == t->sel) draw_form_lists(t, rx + 8, oy + PAGE_Y + 10);
+}
+
+void machines_draw(struct win *w, int ox, int oy, int cw, int ch, int focused) {
+    struct machines *t;
+    int want;
+    t = S(w);
+    // only the machine's screen being drawn again (a frame of its): it covers all of that
+    if (t->vid && t->vw > 0 && d_damage_within(ox + t->vx, oy + t->vy, t->vw, t->vh)) { d_guest(t->vid, ox + t->vx, oy + t->vy, t->vw, t->vh); return; }
+    t->vid = 0; t->vw = 0; t->stx = 0 - 1000;
+    draw_all(w, ox, oy, cw, ch, focused);
+    // the machine with the keys no longer shown (another one, tab or page): let go
+    if (t->grab && t->gid != t->vid) pane_release(t, 0);
+    if (t->want_grab && t->vid) { t->want_grab = 0; pane_take(t); mark_win_dirty(w); }
+    want = t->vid != 0;
+    if (want != t->fast) { wk_timer(w->id, 2, want ? 33 : 0); t->fast = want; }
+}
+
+// ---- the view's input: the mouse on it (the pointer the machine's),
+// keys while it has them, the locked mouse (term.c) ----
+static int pane_mouse(struct win *w, struct machines *t, int ev, int x, int y) {
+    int b, steps;
+    // (the wheel's steps come as y: it turns where the pointer last was)
+    steps = 0;
+    if (ev == E_WHEEL) { steps = y; x = t->lx; y = t->ly; }
+    else { t->lx = x; t->ly = y; }
+    if (!in_pane(t, x, y)) {
+        // a button let go off it, held since it was pressed on it: the machine's
+        if (t->vbtn && ev == E_UP && t->gid) { b = wm_button; t->vbtn = t->vbtn & ~(1 << (b & 3)); hv(C_INPUT, t->gid, 3, pane_xy(t, x, y), t->vbtn); return 1; }
+        if (t->grab && (ev == E_DOWN || ev == E_DBL)) { pane_release(t, "Machines has the keys again."); mark_win_dirty(w); }
+        return 0;
+    }
+    if (ev == E_DOWN || ev == E_DBL) { if (!t->grab || t->gid != t->vid) { pane_take(t); mark_win_dirty(w); } }
+    if (t->gflags & 1) return 1;            // a text screen: the keys alone
+    if (t->locked) return 1;                // the locked mouse's come by machines_lock_ev
+    if (ev == E_WHEEL) { hv(C_INPUT, t->vid, 4, steps > 0 ? 1 : 0 - 1, t->vbtn); return 1; }
+    b = wm_button & 3;
+    if (ev == E_DOWN || ev == E_DBL) t->vbtn = t->vbtn | (1 << b);
+    else if (ev == E_UP) t->vbtn = t->vbtn & ~(1 << b);
+    hv(C_INPUT, t->vid, 3, pane_xy(t, x, y), t->vbtn);
+    return 1;
+}
+void machines_keyup(struct win *w, int code, int ch, int mods) {
+    struct machines *t;
+    t = S(w);
+    if (t->grab && t->gid) hv(C_INPUT, t->gid, 2, code | mods << 16, ch);
+}
+int machines_pointer(struct win *w, int x, int y, int cw, int ch) {
+    struct machines *t;
+    t = S(w);
+    if (t->grab && t->gid == t->vid && (t->gflags & 4) && in_pane(t, x, y)) return PTR_LOCK;
+    return PTR_ARROW;
+}
+int machines_lock_ok(struct win *w) {
+    struct machines *t;
+    t = S(w);
+    return t->grab && t->gid && t->gid == t->vid && (t->gflags & 4);
+}
+// the locked mouse: its motion and buttons the machine's; type 0: let go
+void machines_lock_ev(struct win *w, int type, int dx, int dy, int b) {
+    struct machines *t;
+    t = S(w);
+    if (!type) { t->locked = 0; if (t->vbtn && t->gid) { t->vbtn = 0; hv(C_INPUT, t->gid, 5, 0, 0); } return; }
+    if (!t->gid) return;
+    t->locked = 1;
+    if (type == GUI_EV_REL) { if (dx || dy) hv(C_INPUT, t->gid, 5, (dx & 0xffff) | (dy & 0xffff) << 16, t->vbtn); return; }
+    if (type == GUI_EV_DOWN) t->vbtn = t->vbtn | (1 << (b & 3));
+    else t->vbtn = t->vbtn & ~(1 << (b & 3));
+    hv(C_INPUT, t->gid, 5, 0, t->vbtn);
 }
 
 // ---- input ----
@@ -2287,6 +2571,8 @@ void machines_mouse(struct win *w, int ev, int x, int y, int cw, int ch) {
         return;
     }
     if (t->create) { create_mouse(w, t, ev, x, y, 8, TOOL_H + 4, cw - 16); mark_win_dirty(w); return; }
+    if (pane_mouse(w, t, ev, x, y)) return;
+    if (ev == E_DOWN && guest(t, t->sel) && !up(t, t->sel) && ui_hit(x, y, t->stx, t->sty, 120, 28)) { start_one(t, t->sel); mark_win_dirty(w); return; }
     rx = TREE_W + 10; rw = cw - TREE_W - 14;
     // VMware's look: the right side's own
     if (t->view && vmw_mouse(w, t, ev, x, y, cw, ch)) { grab(t); mark_win_dirty(w); return; }
@@ -2336,7 +2622,7 @@ void machines_mouse(struct win *w, int ev, int x, int y, int cw, int ch) {
     if (ui_hit(x, y, 4, TOOL_H, TREE_W, ch - TOOL_H - 26)) {
         k = (y - TOOL_H - 4) / ROW_H;
         if (k >= 0 && k < t->n && k != t->sel) { t->sel = k; t->shown = 0 - 1; t->ltop = 0 - 1; t->form_row = 0 - 1; t->vpage = 0; logbuf[0] = 0; grab(t); }
-        if (ev == E_DBL && guest(t, k) && t->state[k] == S_RUN) hv(C_ATTACH, t->id[k], 0, 0, 0);
+        if (ev == E_DBL && guest(t, k) && t->state[k] == S_RUN) attach_one(t, k);
         mark_win_dirty(w);
         return;
     }
@@ -2359,6 +2645,11 @@ void machines_key(struct win *w, int code, int ch, int mods) {
     struct machines *t;
     int f, first, last;
     t = S(w);
+    if (t->grab && t->gid) {
+        if (code == KEY_HOME && (mods & M_CTRL) && (mods & M_ALT)) { pane_release(t, "Machines has the keys again (Ctrl+Alt+Home)."); wk_repoint(); mark_win_dirty(w); return; }
+        hv(C_INPUT, t->gid, 1, code | mods << 16, ch);
+        return;
+    }
     if (t->create) {
         if (code == KEY_ESC) { t->create = 0; say(t, "Not made."); }
         else if (t->csys.open) { if (ui_drop_key(&t->csys, code) == 2) csys_chosen(t); }

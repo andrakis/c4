@@ -1,7 +1,7 @@
-// sys/time.h -- timeval and gettimeofday (src/c4ix/libc/unix.c). C4IX
-// knows how long it has been up, not the date: gettimeofday counts from
-// the boot, as time() does. setitimer is ITIMER_REAL's alone, over the
-// kernel's SYS_ALARM (posix.c), in milliseconds.
+// sys/time.h -- timeval and gettimeofday (src/c4ix/libc/net.c). Where the
+// machine has a date (the host's: docs/c4ix-tls.md) gettimeofday gives it,
+// as time() does; else it counts from the boot. setitimer is ITIMER_REAL's
+// alone, over the kernel's SYS_ALARM (posix.c), in milliseconds.
 
 #ifndef __C4IX_SYS_TIME_H
 #define __C4IX_SYS_TIME_H 1
@@ -17,5 +17,20 @@ struct itimerval { struct timeval it_interval; struct timeval it_value; };
 enum { ITIMER_REAL = 0, ITIMER_VIRTUAL = 1, ITIMER_PROF = 2 };
 int setitimer(int which, struct itimerval *nv, struct itimerval *ov);
 int getitimer(int which, struct itimerval *cur);
+// BSD's timeval arithmetic, as glibc has it
+#define timerisset(t)    ((t)->tv_sec || (t)->tv_usec)
+#define timerclear(t)    ((t)->tv_sec = (t)->tv_usec = 0)
+#define timercmp(a, b, CMP) \
+    (((a)->tv_sec == (b)->tv_sec) ? ((a)->tv_usec CMP (b)->tv_usec) : ((a)->tv_sec CMP (b)->tv_sec))
+#define timeradd(a, b, r) do { (r)->tv_sec = (a)->tv_sec + (b)->tv_sec; \
+    (r)->tv_usec = (a)->tv_usec + (b)->tv_usec; \
+    if ((r)->tv_usec >= 1000000) { (r)->tv_sec++; (r)->tv_usec -= 1000000; } } while (0)
+#define timersub(a, b, r) do { (r)->tv_sec = (a)->tv_sec - (b)->tv_sec; \
+    (r)->tv_usec = (a)->tv_usec - (b)->tv_usec; \
+    if ((r)->tv_usec < 0) { (r)->tv_sec--; (r)->tv_usec += 1000000; } } while (0)
+// POSIX has <sys/time.h> declare select and fd_set as well, and Dropbear's
+// includes.h counts on it (docs/c4ix-ssh.md): sys/select.h, after timeval,
+// which it needs
+#include "select.h"
 
 #endif

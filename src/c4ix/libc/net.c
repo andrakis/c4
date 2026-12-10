@@ -83,8 +83,13 @@ static int kind_of(int fd) {
     return fail(__c4ix_sys(KS_FCNTL, fd, 3, 0) < 0 ? EBADF : ENOTSOCK);
 }
 static int nonblocking(int fd) { int f; f = __c4ix_sys(KS_FCNTL, fd, 3, 0); return f >= 0 && (f & KO_NONBLOCK); }
-// read's -1 as errno (unix.c): with O_NONBLOCK, nothing yet
-int __libc_io_errno(int fd) { return nonblocking(fd) ? EAGAIN : EBADF; }
+// read's -1 as errno (unix.c): a handler cut it short (posix.c's
+// sig_tramp); with O_NONBLOCK, nothing yet
+int __libc_eintr();
+int __libc_io_errno(int fd) {
+    if (__libc_eintr()) return EINTR;
+    return nonblocking(fd) ? EAGAIN : EBADF;
+}
 static void set_nonblocking(int fd, int on) {
     int f;
     if ((f = __c4ix_sys(KS_FCNTL, fd, 3, 0)) < 0) return;
@@ -158,7 +163,7 @@ int bind(int fd, struct sockaddr *sa, socklen_t len) {
     if (kind_of(fd) < 0 || get_in(sa, len, &ip, &port) < 0) return 0 - 1;
     if (ip && ((ip >> 24) & 255) != 127 && ip != own_ip()) return fail(EADDRNOTAVAIL);
     if (__c4ix_sys(KS_SOCKINFO, fd, 0, (int)w) >= 0 && w[1]) return fail(EINVAL);   // bound already
-    if (__c4ix_sys(KS_BIND, fd, port, 0) < 0) return fail(port ? EADDRINUSE : EAGAIN);
+    if (__c4ix_sys(KS_BIND, fd, port, ip) < 0) return fail(port ? EADDRINUSE : EAGAIN);
     return 0;
 }
 
@@ -646,6 +651,8 @@ int fcntl(int fd, int cmd, ...) {
     return r;
 }
 
+int __libc_tty_ioctl(int fd, int req, int *arg);   // posix.c
+
 int ioctl(int fd, int req, ...) {
     va_list ap;
     va_list walk;
@@ -662,13 +669,16 @@ int ioctl(int fd, int req, ...) {
         *arg = r > 0 ? r : 0;
         return 0;
     }
+    // a pty's: its termios, size, groups and the rest (posix.c)
+    if ((r = __libc_tty_ioctl(fd, req, arg)) != 0 - 2) return r;
     return fail(ENOTTY);
 }
 
+// the date where the machine has one, else the time since the boot (unix.c clock_gettime)
 int gettimeofday(struct timeval *tv, struct timezone *tz) {
-    int ms;
-    ms = __time();
-    if (tv) { tv->tv_sec = ms / 1000; tv->tv_usec = ms % 1000 * 1000; }
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    if (tv) { tv->tv_sec = ts.tv_sec; tv->tv_usec = ts.tv_nsec / 1000; }
     if (tz) { tz->tz_minuteswest = 0; tz->tz_dsttime = 0; }
     return 0;
 }

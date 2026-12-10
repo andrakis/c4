@@ -70,7 +70,7 @@ for m in libc4ix libarc libgui libc; do cp $T/lib/$m.c4s "$OUT/c4ix-$m.c4s"; don
 # ---- the programs (build-images.sh's C4IX_USER and C4IX_ARC_USER) ----
 # (and the 32-bit disk's C4PC_IX_NEW, the Makefile's, less the hypervisor's
 # vm, vmd and detach: no GRUB entry makes the 64-bit system a control machine)
-C4IX_USER="hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui b4ke cc dmesg free mount umount df cp mkfs chmod shutdown reboot install eject hostcp ping ifconfig nc netstat httpd hload nslookup hostname"
+C4IX_USER="hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui b4ke cc dmesg free mount umount df cp mkfs chmod shutdown reboot install eject hostcp ping ifconfig nc netstat httpd hload nslookup hostname date ftpserver sshd"
 C4IX_ARC_USER="tar gunzip crc32 splash persist"
 say "programs: $C4IX_USER $C4IX_ARC_USER"
 par "-c -D C4IX_SHARED -I src/c4ix/include" u_ src/c4ix/user $C4IX_USER $(echo $C4IX_ARC_USER | sed 's/splash//')
@@ -106,6 +106,10 @@ $LINK $(for m in $DESKTOP $WINKIT fp; do echo $T/d_$m.c4o; done) \
 say "Busybox's network applets"
 JOBS=$JOBS G=$G tools/bb-build.sh 64 $T/lib/libc.c4s "$OUT/c4ix-busybox.c4r" .c4pc/bb64
 JOBS=$JOBS G=$G tools/bb-build.sh 64 $T/lib/libc.c4s "$OUT/c4ix-busybox-mmu.c4r" .c4pc/bb64-mmu mmu
+# ... and Dropbear's dropbearmulti (docs/c4ix-ssh.md), its objects shared
+# with test-dropbear's 64-bit build
+say "Dropbear"
+DB_LINK=dropbearmulti JOBS=$JOBS G=$G tools/db-build.sh 64 $T/lib/libc.c4s "$OUT" .c4pc/dropbear/obj64
 
 # ---- the toolchain: cc and b4ke (above) run c4sc and c4rlink ----
 # c4sc and cpp as make builds them (cpp: src/c4cc/BUILD.B4K runs it, so
@@ -127,9 +131,9 @@ cp c4ke.c4r "$OUT/c4ke.c4r"
 
 # ---- the manifest: the 32-bit disk's, less what this disk has not ----
 say "the manifest (c4ix.vfs.txt)"
-sed -e 's/^BIN_ALL = .*/BIN_ALL = '"$(echo $C4IX_USER $C4IX_ARC_USER desktop c4m busybox busybox-mmu | tr -s ' ')"'/' \
+sed -e 's/^BIN_ALL = .*/BIN_ALL = '"$(echo $C4IX_USER $C4IX_ARC_USER desktop c4m busybox busybox-mmu dropbearmulti | tr -s ' ')"'/' \
     -e 's/^TOOLS = .*/TOOLS = c4cc c4rlink c4rdump cpp c4sc/' \
-    -e '/c4ix-libctest\.c4r\|c4ix-pictest\.c4r\|c4ix-unixtest\.c4r\|c4ix-forktest\.c4r\|c4ix-regextest\.c4r\|c4ix-nettest\.c4r\|c4ix-pthreadtest\.c4r\|exercises libc/d' \
+    -e '/c4ix-libctest\.c4r\|c4ix-pictest\.c4r\|c4ix-unixtest\.c4r\|c4ix-forktest\.c4r\|c4ix-regextest\.c4r\|c4ix-nettest\.c4r\|c4ix-pthreadtest\.c4r\|c4ix-randtest\.c4r\|c4ix-ptytest\.c4r\|c4ix-getpasstest\.c4r\|exercises libc/d' \
     src/c4bb/fs/c4ix.vfs.txt > $T/c4ix.vfs.in
 python3 -I src/c4bb/tests/vfs-games.py $T/c4ix.vfs.in "$OUT/c4ix.vfs.txt"
 cp src/c4ix/art/c4ix.c4p.gz "$OUT/c4ix-splash.c4p.gz"

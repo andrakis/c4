@@ -284,6 +284,84 @@ i32 plat_clock_secs(void) {
   return h * 3600 + mi * 60 + s;
 }
 
+/* ---- the date (WORLD_BASE, dev.c world_rd): VMware's host time where it
+ * gives it, else the RTC's date and time read once at boot (wall_init), as
+ * UTC -- VirtualBox and QEMU keep it so for a Linux guest -- carried on by
+ * the millisecond clock. 0 before then, or if the RTC's date is not one ---- */
+static u32 wall_s0;            /* the RTC's date at wall_ms0, in seconds since 1970 */
+static i64 wall_ms0;           /* plat_now_ms() when it was read */
+static u32 bcd(u8 v, u8 b) { return (b & 4) ? v : (u32)(v >> 4) * 10 + (v & 15); }
+static void wall_init(void) {
+  u8 r[8], q[8], b;
+  /* twice the same, outside an update: the RTC's registers are not latched */
+  for (int tries = 0; tries < 8; tries++) {
+    while (cmos(0x0a) & 0x80) ;
+    r[0] = cmos(0x00); r[1] = cmos(0x02); r[2] = cmos(0x04); r[3] = cmos(0x07); r[4] = cmos(0x08); r[5] = cmos(0x09); r[6] = cmos(0x32);
+    while (cmos(0x0a) & 0x80) ;
+    q[0] = cmos(0x00); q[1] = cmos(0x02); q[2] = cmos(0x04); q[3] = cmos(0x07); q[4] = cmos(0x08); q[5] = cmos(0x09); q[6] = cmos(0x32);
+    int same = 1;
+    for (int k = 0; k < 7; k++) if (r[k] != q[k]) same = 0;
+    if (same) break;
+  }
+  b = cmos(0x0b);
+  int pm = r[2] & 0x80;
+  u32 s = bcd(r[0], b), mi = bcd(r[1], b), h = bcd(r[2] & 0x7f, b), d = bcd(r[3], b), mo = bcd(r[4], b), y = bcd(r[5], b), c = bcd(r[6], b);
+  if (!(b & 2)) { if (h == 12) h = 0; if (pm) h += 12; }
+  y += (c >= 19 && c <= 30) ? c * 100 : 2000;      /* the century register where it has one */
+  if (s > 59 || mi > 59 || h > 23 || d < 1 || d > 31 || mo < 1 || mo > 12 || y < 2020 || y > 2105) return;
+  /* days since 1970-01-01 (H. Hinnant's days_from_civil) */
+  i32 yy = (i32)y - (mo <= 2), era = yy / 400, yoe = yy - era * 400;
+  i32 doy = (153 * ((i32)mo + (mo > 2 ? -3 : 9)) + 2) / 5 + (i32)d - 1, doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  i32 days = era * 146097 + doe - 719468;
+  wall_ms0 = plat_now_ms();
+  wall_s0 = (u32)days * 86400u + h * 3600 + mi * 60 + s;
+}
+u32 plat_wall(u32 *ms) {
+  uint64_t us;
+  if (clock_vmw && vmw_host_us(&us)) {
+    uint64_t t = udiv64_32(us, 1000);              /* epoch milliseconds */
+    uint64_t sec = udiv64_32(t, 1000);
+    *ms = (u32)(t - sec * 1000);
+    return (u32)sec;
+  }
+  if (!wall_s0) { *ms = 0; return 0; }
+  u32 since = (u32)(plat_now_ms() - wall_ms0);
+  *ms = since % 1000;
+  return wall_s0 + since / 1000;
+}
+
+/* ---- random numbers (WORLD_BASE): RDSEED, else RDRAND, where CPUID says
+ * the processor has them (2: a cryptographic source); else the TSC's low
+ * bits mixed (1: weak) ---- */
+static int rng_kind = -1;       /* 2 RDSEED, 1 RDRAND, 0 neither */
+static int rng_hw(u32 *v) {
+  for (int i = 0; i < 32; i++) {
+    u32 x; u8 ok;
+    if (rng_kind == 2) __asm__ volatile(".byte 0x0f, 0xc7, 0xf8; setc %1" : "=a"(x), "=qm"(ok));   /* rdseed %eax */
+    else __asm__ volatile(".byte 0x0f, 0xc7, 0xf0; setc %1" : "=a"(x), "=qm"(ok));                  /* rdrand %eax */
+    if (ok) { *v = x; return 1; }
+    __builtin_ia32_pause();
+  }
+  return 0;
+}
+int plat_random(u32 *v) {
+  if (rng_kind < 0) {
+    u32 a, b, c, d, k = 0;
+    cpuid_(0, &a, &b, &c, &d);
+    u32 top = a;
+    if (top >= 1) { cpuid_(1, &a, &b, &c, &d); if (c & (1u << 30)) k = 1; }
+    if (top >= 7) { cpuid_(7, &a, &b, &c, &d); if (b & (1u << 18)) k = 2; }
+    rng_kind = (int)k;
+  }
+  if (rng_kind && rng_hw(v)) return 2;
+  static u32 x = 0x9e3779b9u;
+  uint64_t t = rdtsc();
+  u32 y = __atomic_add_fetch(&x, (u32)t ^ (u32)(t >> 29), __ATOMIC_RELAXED);
+  y ^= y << 13; y ^= y >> 17; y ^= y << 5;
+  *v = y;
+  return 1;
+}
+
 /* ---- input: what the interrupts bring, for the run loop ---- */
 static volatile u8 inq[4096];
 static volatile u32 inq_head, inq_tail;
@@ -353,13 +431,30 @@ static void ctl_parse(const char *s) {
   nic_ip = ip0; nic_bits = nb0; nic_gw = gw0; nic_dns = dns0;
 }
 static void nic_out(const u8 *f, u32 len) { e1000_send(f, len); }
+/* the card watched (e1000_watch: reset when a ring stops), from any processor */
+static void nic_watch(i64 n) {
+  if (e1000_watch(n)) {
+    con_puts("c4pc: net: e1000: "); con_puts(e1000_reason); con_puts(": the card reset (");
+    con_dec((i64)e1000_counts[E1000_RESETS]); con_puts(" since the boot)\n");
+  }
+}
+/* the card looked at by a machine's processor (net.c, as it reads its
+ * card or sends): CPU 0 runs VM 0 for long slices when it is busy -- under
+ * a flood of broadcasts in QEMU, it came to the card once in 2 s, and took
+ * 127 frames of 60,000 */
+static int nic_take(void) {
+  if (!router_on) return 0;
+  int n = e1000_poll(net_lan_in);
+  nic_watch(plat_now_ms());
+  return n;
+}
 /* what the card has brought, to the router; its timers, a millisecond apart */
 static void nic_poll(void) {
   static i64 t;
   if (!router_on) return;
   e1000_poll(net_lan_in);
   i64 n = plat_now_ms();
-  if (n != t) { t = n; router_tick(n); dhcp_tick(n); }
+  if (n != t) { t = n; router_tick(n); dhcp_tick(n); nic_watch(n); }
 }                     /* the hypervisor's messages on the screen too (its guests shutting down) */
 static volatile int hv_detach;          /* Ctrl+Alt+Home: the screen VM 0's again */
 void hv_init(machine *m, double mhz, int mmu_on, int w, int h);
@@ -820,6 +915,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
     con_puts("c4pc: the clock: "); con_puts(how);
     if (tsc_per_ms) { con_puts(", "); con_dec(tsc_per_ms / 1000); con_puts(" MHz"); }
     con_puts("\n"); }
+  wall_init();                         /* the date, from the RTC (plat_wall) */
 
   /* the modules: the program, the drives, the input */
   drive *drives[16]; int nd = 0;
@@ -1052,6 +1148,8 @@ void pc_main(u32 magic, struct mb_info *mb) {
       net_card_mac = e1000_mac;
       net_card_fn = nic_out;
       net_promisc_fn = e1000_promisc;
+      net_card_poll_fn = nic_take;
+      net_card_info_fn = e1000_info;
       dhcp_out_fn = net_lan_from_router;
       dhcp_changed_fn = net_dhcp_changed;
       dhcp_log_fn = con_puts;

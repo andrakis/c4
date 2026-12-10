@@ -112,7 +112,7 @@ struct machines {
     int create;                          // its form is shown
     char cv[N_CF * 128];
     int ccaret[N_CF], cfocus;
-    struct ui_drop csys, ccpus;
+    struct ui_drop csys, ccpus, cnet;
     int cauto, cmb_said;                 // Start at boot; the memory typed (not the system's)
     // the look (View): 0 Proxmox's tree and tabs, 1 VMware's library and machine;
     // VMware's page: 0 the machine, 1 its settings (Hardware), 2 (Options)
@@ -715,7 +715,7 @@ static void delete_one(struct machines *t, int k) {
 // ---- the form: Hardware and Options ----
 
 // Network's choices: c4pc's networks (C_NETINFO's "network I NAME ..."
-// lines), then none; and NAME if it is none of them (a network deleted)
+// lines: nat, lan, then vm network's), then none; and NAME if it is none of them (a network deleted)
 static char *net_items[N_NET];
 static char net_names[N_NET * 16];
 static char net_info[4096];
@@ -723,7 +723,7 @@ static int net_list(char *name) {
     char *p;
     int n, k;
     n = 0;
-    if (hv(C_NETINFO, (int)net_info, sizeof net_info, 0, 0) < 0) net_info[0] = 0;
+    if (!(__c4_info() & C4I_HV_BIT) || hv(C_NETINFO, (int)net_info, sizeof net_info, 0, 0) < 0) net_info[0] = 0;
     p = net_info;
     while (*p && n < N_NET - 2) {
         if (p[0] == 'n' && p[1] == 'e' && p[2] == 't' && p[3] == 'w' && p[4] == 'o') {
@@ -738,7 +738,8 @@ static int net_list(char *name) {
         while (*p && *p != 10) ++p;
         if (*p) ++p;
     }
-    if (!n) { ui_cpy(net_names, "nat"); net_items[0] = net_names; n = 1; }
+    // an older c4pc's, which does not say: its two
+    if (!n) { ui_cpy(net_names, "nat"); net_items[0] = net_names; ui_cpy(net_names + 16, "lan"); net_items[1] = net_names + 16; n = 2; }
     net_items[n] = "none"; ++n;
     k = 0; while (k < n && !same(net_items[k], name)) ++k;
     if (k == n && name[0] && n < N_NET) { ui_ncpy(net_names + (N_NET - 1) * 16, name, 16); net_items[n] = net_names + (N_NET - 1) * 16; ++n; }
@@ -897,22 +898,46 @@ static void form_apply(struct machines *t) {
 
 // ---- Create VM ----
 
+// the form's rows, top down: Network is a list of its own (no text in cv);
+// the ISO file's row is shown for "an ISO file" alone. Its rows' y, the
+// Network row two lines high (nat's and lan's words)
+enum { CF_NET = 8, N_CROWS = 9, CF_W = 120, CF_X = 230 };
+static int cf_order[N_CROWS] = { CF_NAME, CF_SYS, CF_ISO, CF_MB, CF_CPUS, CF_DISK, CF_SWAP, CF_NET, CF_AUTO };
+static int crow_y(struct machines *t, int y, int f) {
+    int k, py;
+    k = 0; py = y + 28;
+    while (k < N_CROWS && cf_order[k] != f) {
+        if (cf_order[k] != CF_ISO || t->csys.sel == SYS_ISO) py = py + FROW + (cf_order[k] == CF_NET ? 16 : 0);
+        ++k;
+    }
+    return py;
+}
+// a machine of that name: one in the list (the hypervisor's, and each
+// /vm/NAME/vm.cfg), or a folder /vm/NAME
+static int name_taken(struct machines *t, char *s) {
+    int k;
+    k = CTL + 1;
+    while (k < t->n) { if (same(mname(t, k), s)) return 1; ++k; }
+    upathjoin(path, 128, "/vm", s);
+    return ureaddir(path, 0, buf) >= 0 || ustat(path, (int *)buf) >= 0;
+}
 static void create_open(struct machines *t) {
     int i;
     t->create = 1; t->cfocus = CF_NAME; t->cauto = 0; t->cmb_said = 0;
     i = 0; while (i < N_CF) { cv(t, i)[0] = 0; t->ccaret[i] = 0; ++i; }
     drop_of(&t->csys, "", sys_items, N_SYSI); t->csys.sel = 0;
     drop_of(&t->ccpus, "1", cpu_items, 4);
+    drop_of(&t->cnet, "nat", net_items, net_list("nat"));
     ui_cpy(cv(t, CF_MB), "256"); ui_cpy(cv(t, CF_DISK), "0"); ui_cpy(cv(t, CF_SWAP), "0");
     i = 0; while (i < N_CF) { t->ccaret[i] = ui_len(cv(t, i)); ++i; }
 }
 static int cfield_ok(struct machines *t, int f) {
     int st[4];
     if (f == CF_NAME) {
-        // letters and digits, and no machine of that name already
-        if (!good_name(cv(t, f))) return 0;
-        upathjoin(path, 128, "/vm", cv(t, f));
-        return ureaddir(path, 0, buf) < 0;
+        // letters and digits, not a digit first (vm reads that as a
+        // machine's number), and no machine of that name already
+        if (!good_name(cv(t, f)) || (cv(t, f)[0] >= '0' && cv(t, f)[0] <= '9')) return 0;
+        return !name_taken(t, cv(t, f));
     }
     if (f == CF_ISO) return t->csys.sel != SYS_ISO || (ustat(cv(t, f), st) >= 0 && st[0] == 2);
     if (f == CF_MB) return ui_num_ok(cv(t, f), 16, 1024);
@@ -923,6 +948,10 @@ static int cfield_ok(struct machines *t, int f) {
 static void create_go(struct machines *t) {
     char cmd[300];
     int f;
+    if (good_name(cv(t, CF_NAME)) && name_taken(t, cv(t, CF_NAME))) {
+        ui_cpy(t->status, "Not made: there is a machine "); ui_cat(t->status, cv(t, CF_NAME)); ui_cat(t->status, " already. Choose another name.");
+        return;
+    }
     f = 0;
     while (f < N_CF) { if (!cfield_ok(t, f)) { ui_cpy(t->status, "Not made: "); ui_cat(t->status, c_label[f]); ui_cat(t->status, " is not right (edged in red)."); return; } ++f; }
     // in a Terminal: the image being written shows there, and any error
@@ -931,6 +960,7 @@ static void create_go(struct machines *t) {
     ui_cat(cmd, t->csys.sel == SYS_ISO ? cv(t, CF_ISO) : sys_names[t->csys.sel]);
     if (t->ccpus.sel) { ui_cat(cmd, " cpus="); ui_cat(cmd, cpu_items[t->ccpus.sel]); }
     if (uatoi(cv(t, CF_SWAP)) > 0) { ui_cat(cmd, " swap="); ui_cat(cmd, cv(t, CF_SWAP)); }
+    ui_cat(cmd, " net="); ui_cat(cmd, net_items[t->cnet.sel]);
     if (t->cauto) ui_cat(cmd, " autostart");
     run_command(cmd);
     t->create = 0;
@@ -1705,38 +1735,66 @@ static void draw_log(struct machines *t, int x, int y, int w, int h) {
     ui_scrollbar(x + w - 16, y, h, n, rows, top);
 }
 
-// Create VM's form, over the page
-static void draw_create(struct machines *t, int x, int y, int w, int focused) {
-    int f, fy, fw, r;
-    d_text(x + 8, y + 4, C_DARK, F_BOLD, "Create VM");
-    f = 0; r = 0;
-    while (f < N_CF) {
-        if (f == CF_ISO && t->csys.sel != SYS_ISO) { ++f; continue; }
-        fy = y + 28 + r * FROW;
-        d_text(x + 8, fy + 5, C_DARK, F_SANS, c_label[f]);
-        fw = w - 230 - 16 - (f == CF_ISO ? 90 : 0);
-        if (f == CF_SYS) ui_drop(x + 230, fy, 280, &t->csys);
-        else if (f == CF_CPUS) ui_drop(x + 230, fy, 120, &t->ccpus);
-        else if (f == CF_AUTO) ui_check(x + 230, fy + 4, "start it when the hypervisor starts", t->cauto);
-        else {
-            if (f != CF_NAME && f != CF_ISO) fw = 120;
-            ui_field(x + 230, fy, fw, cv(t, f), t->ccaret[f], focused && t->cfocus == f);
-            if (!cfield_ok(t, f) && (f != CF_NAME || cv(t, f)[0])) ui_field_bad(x + 230, fy, fw);
-        }
-        if (f == CF_ISO) ui_button(x + 230 + fw + 8, fy, 82, 22, "Browse...", 0, 0);
-        ++f; ++r;
+// Create VM's form, over the page: each field, and beside it what it
+// takes; under the buttons, what to do once the machine is made
+static char *cf_hint(struct machines *t, int f) {
+    if (f == CF_NAME) return "letters, digits, - and _ (23 at most); one no machine has";
+    if (f == CF_SYS) return "what it runs";
+    if (f == CF_MB) return "16 to 1024 MB";
+    if (f == CF_CPUS) return "processors it has";
+    if (f == CF_DISK) return "0 to 2047 MB: 512 or more to install C4IX on it";
+    if (f == CF_SWAP) return "0 to 2048 MB: where C4IX's MMU puts pages";
+    return "";
+}
+// Network's words: nat's and lan's, the chosen one bold; another network's,
+// or none's, alone
+static void draw_cnet_hint(struct machines *t, int x, int y) {
+    char *n;
+    n = net_items[t->cnet.sel];
+    if (same(n, "nat") || same(n, "lan")) {
+        d_text(x, y - 3, C_DARK, same(n, "nat") ? F_BOLD : F_SANS, "nat: behind c4pc's router, out of the LAN's reach");
+        d_text(x, y + 15, C_DARK, same(n, "lan") ? F_BOLD : F_SANS, "lan: on the PC's own LAN (bridged), its address by DHCP");
+    } else if (same(n, "none")) d_text(x, y + 5, C_DARK, F_SANS, "none: no network card");
+    else {
+        ui_cpy(buf, n); ui_cat(buf, ": a network of its own, behind its router (Go > Networks)");
+        d_text(x, y + 5, C_DARK, F_SANS, buf);
     }
-    fy = y + 28 + r * FROW + 10;
-    ui_button(x + 230, fy, 100, 26, "Create", 0, 1);
-    ui_button(x + 340, fy, 100, 26, "Cancel", 0, 0);
-    d_text(x + 8, fy + 40, C_DARK, F_SANS, "A name of letters, digits, - and _. Memory 16 to 1024 MB; a disk image 0 to 2047 MB");
-    d_text(x + 8, fy + 58, C_DARK, F_SANS, "(512 or more to install C4IX on it); swap 0 to 2048 MB (C4IX's MMU puts pages there).");
+}
+static void draw_create(struct machines *t, int x, int y, int w, int focused) {
+    int k, f, fy, fw;
+    d_text(x + 8, y + 4, C_DARK, F_BOLD, "Create VM");
+    k = 0;
+    while (k < N_CROWS) {
+        f = cf_order[k]; ++k;
+        if (f == CF_ISO && t->csys.sel != SYS_ISO) continue;
+        fy = crow_y(t, y, f);
+        d_text(x + 8, fy + 5, C_DARK, F_SANS, f == CF_NET ? "Network" : c_label[f]);
+        fw = f == CF_ISO ? w - CF_X - 16 - 90 : f == CF_SYS ? 280 : CF_W;
+        if (f == CF_SYS) ui_drop(x + CF_X, fy, fw, &t->csys);
+        else if (f == CF_CPUS) ui_drop(x + CF_X, fy, fw, &t->ccpus);
+        else if (f == CF_NET) ui_drop(x + CF_X, fy, fw, &t->cnet);
+        else if (f == CF_AUTO) ui_check(x + CF_X, fy + 4, "start it when the hypervisor starts", t->cauto);
+        else {
+            ui_field(x + CF_X, fy, fw, cv(t, f), t->ccaret[f], focused && t->cfocus == f);
+            if (!cfield_ok(t, f) && (f != CF_NAME || cv(t, f)[0])) ui_field_bad(x + CF_X, fy, fw);
+        }
+        if (f == CF_ISO) ui_button(x + CF_X + fw + 8, fy, 82, 22, "Browse...", 0, 0);
+        else if (f == CF_NET) draw_cnet_hint(t, x + CF_X + fw + 12, fy + 5);
+        else if (f != CF_AUTO) d_text(x + CF_X + fw + 12, fy + 5, f == CF_NAME && cv(t, f)[0] && !cfield_ok(t, f) ? C_WR : C_LBL, F_SANS,
+                                      f == CF_NAME && cv(t, f)[0] && good_name(cv(t, f)) && name_taken(t, cv(t, f)) ? "there is a machine of that name already" : cf_hint(t, f));
+    }
+    fy = crow_y(t, y, N_CROWS) + 10;
+    ui_button(x + CF_X, fy, 100, 26, "Create", 0, 1);
+    ui_button(x + CF_X + 110, fy, 100, 26, "Cancel", 0, 0);
+    d_text(x + 8, fy + 44, C_DARK, F_BOLD, "Installing C4IX on its disk, once it is made");
+    d_text(x + 8, fy + 64, C_DARK, F_SANS, "1. Start it, and in it (its Console) type install in a Terminal: C4IX goes onto its hard disk (hd0), erased.");
+    d_text(x + 8, fy + 82, C_DARK, F_SANS, "2. Shut it down; then its Options tab: Boots from: its disk, and Apply.");
+    d_text(x + 8, fy + 100, C_DARK, F_SANS, "From then on it starts from its own disk, and every change made in it is kept.");
 }
 static void create_lists(struct machines *t, int x, int y) {
-    int r;
-    r = t->csys.sel == SYS_ISO ? 4 : 3;
-    ui_drop_list(x + 230, y + 28 + r * FROW, 120, &t->ccpus);
-    ui_drop_list(x + 230, y + 28 + 1 * FROW, 280, &t->csys);
+    ui_drop_list(x + CF_X, crow_y(t, y, CF_NET), CF_W, &t->cnet);
+    ui_drop_list(x + CF_X, crow_y(t, y, CF_CPUS), CF_W, &t->ccpus);
+    ui_drop_list(x + CF_X, crow_y(t, y, CF_SYS), 280, &t->csys);
 }
 // the shutting down's page: each machine and how it is, and the buttons
 static void draw_power(struct machines *t, int x, int y, int w, int h) {
@@ -2166,38 +2224,47 @@ static int form_mouse(struct win *w, struct machines *t, int ev, int x, int y, i
     if (ui_hit(x, y, fx + FLX + 100, ry, 90, 26)) { form_load(t, t->sel); say(t, "As vm.cfg has it."); return 1; }
     return 0;
 }
+// Create VM's System chosen: its memory, unless one was typed; Linux on
+// OpenRISC on lan (bridged onto the relay, as jor1k is), the others on nat
+static void csys_chosen(struct machines *t) {
+    int k;
+    if (!t->cmb_said) { ui_num(cv(t, CF_MB), sys_mb[t->csys.sel]); t->ccaret[CF_MB] = ui_len(cv(t, CF_MB)); }
+    k = 0;
+    while (k < t->cnet.n && !same(net_items[k], t->csys.sel == 4 ? "lan" : "nat")) ++k;
+    if (k < t->cnet.n && (same(net_items[t->cnet.sel], "nat") || same(net_items[t->cnet.sel], "lan"))) t->cnet.sel = k;
+}
 // Create VM's mouse
 static void create_mouse(struct win *w, struct machines *t, int ev, int x, int y, int cx, int cy, int cwid) {
-    int f, r, fy, fw, k, isor;
-    isor = t->csys.sel == SYS_ISO;
+    int f, k, fy, fw;
     // an open list first
     if (t->csys.open) {
-        k = ui_drop_mouse(ev, x, y, cx + 230, cy + 28 + FROW, 280, &t->csys);
-        if (k == 2 && !t->cmb_said) { ui_num(cv(t, CF_MB), sys_mb[t->csys.sel]); t->ccaret[CF_MB] = ui_len(cv(t, CF_MB)); }
+        k = ui_drop_mouse(ev, x, y, cx + CF_X, crow_y(t, cy, CF_SYS), 280, &t->csys);
+        if (k == 2) csys_chosen(t);
         if (k) return;
     }
-    if (t->ccpus.open) { if (ui_drop_mouse(ev, x, y, cx + 230, cy + 28 + (isor ? 4 : 3) * FROW, 120, &t->ccpus)) return; }
+    if (t->ccpus.open) { if (ui_drop_mouse(ev, x, y, cx + CF_X, crow_y(t, cy, CF_CPUS), CF_W, &t->ccpus)) return; }
+    if (t->cnet.open) { if (ui_drop_mouse(ev, x, y, cx + CF_X, crow_y(t, cy, CF_NET), CF_W, &t->cnet)) return; }
     if (ev != E_DOWN && ev != E_DBL) return;
-    f = 0; r = 0;
-    while (f < N_CF) {
-        if (f == CF_ISO && !isor) { ++f; continue; }
-        fy = cy + 28 + r * FROW;
-        fw = cwid - 230 - 16 - (f == CF_ISO ? 90 : 0);
-        if (f != CF_NAME && f != CF_ISO) fw = 120;
-        if (f == CF_SYS) { if (ui_drop_mouse(ev, x, y, cx + 230, fy, 280, &t->csys)) return; }
-        else if (f == CF_CPUS) { if (ui_drop_mouse(ev, x, y, cx + 230, fy, 120, &t->ccpus)) return; }
-        else if (f == CF_AUTO) { if (ui_hit(x, y, cx + 230, fy, 300, 22)) { t->cauto = !t->cauto; return; } }
-        else if (ui_hit(x, y, cx + 230, fy, fw, 22)) { t->cfocus = f; t->ccaret[f] = ui_field_hit(x, cx + 230, fw, cv(t, f), t->ccaret[f]); return; }
-        if (f == CF_ISO && ui_hit(x, y, cx + 230 + fw + 8, fy, 82, 22)) {
+    k = 0;
+    while (k < N_CROWS) {
+        f = cf_order[k]; ++k;
+        if (f == CF_ISO && t->csys.sel != SYS_ISO) continue;
+        fy = crow_y(t, cy, f);
+        fw = f == CF_ISO ? cwid - CF_X - 16 - 90 : CF_W;
+        if (f == CF_SYS) { if (ui_drop_mouse(ev, x, y, cx + CF_X, fy, 280, &t->csys)) return; }
+        else if (f == CF_CPUS) { if (ui_drop_mouse(ev, x, y, cx + CF_X, fy, fw, &t->ccpus)) return; }
+        else if (f == CF_NET) { if (ui_drop_mouse(ev, x, y, cx + CF_X, fy, fw, &t->cnet)) return; }
+        else if (f == CF_AUTO) { if (ui_hit(x, y, cx + CF_X, fy, 300, 22)) { t->cauto = !t->cauto; return; } }
+        else if (ui_hit(x, y, cx + CF_X, fy, fw, 22)) { t->cfocus = f; t->ccaret[f] = ui_field_hit(x, cx + CF_X, fw, cv(t, f), t->ccaret[f]); return; }
+        if (f == CF_ISO && ui_hit(x, y, cx + CF_X + fw + 8, fy, 82, 22)) {
             ui_ncpy(browse, cv(t, f)[0] ? cv(t, f) : "/", WK_PATH - 1);
             wk_filebox(w->id, A_CBROWSE + f, 0, "*.iso", browse, WK_PATH);
             return;
         }
-        ++f; ++r;
     }
-    fy = cy + 28 + r * FROW + 10;
-    if (ui_hit(x, y, cx + 230, fy, 100, 26)) create_go(t);
-    else if (ui_hit(x, y, cx + 340, fy, 100, 26)) { t->create = 0; say(t, "Not made."); }
+    fy = crow_y(t, cy, N_CROWS) + 10;
+    if (ui_hit(x, y, cx + CF_X, fy, 100, 26)) create_go(t);
+    else if (ui_hit(x, y, cx + CF_X + 110, fy, 100, 26)) { t->create = 0; say(t, "Not made."); }
 }
 
 void machines_mouse(struct win *w, int ev, int x, int y, int cw, int ch) {
@@ -2294,8 +2361,9 @@ void machines_key(struct win *w, int code, int ch, int mods) {
     t = S(w);
     if (t->create) {
         if (code == KEY_ESC) { t->create = 0; say(t, "Not made."); }
-        else if (t->csys.open) { if (ui_drop_key(&t->csys, code) == 2 && !t->cmb_said) { ui_num(cv(t, CF_MB), sys_mb[t->csys.sel]); t->ccaret[CF_MB] = ui_len(cv(t, CF_MB)); } }
+        else if (t->csys.open) { if (ui_drop_key(&t->csys, code) == 2) csys_chosen(t); }
         else if (t->ccpus.open) ui_drop_key(&t->ccpus, code);
+        else if (t->cnet.open) ui_drop_key(&t->cnet, code);
         else if (code == KEY_ENTER) create_go(t);
         else if (code == KEY_TAB) {
             f = t->cfocus;

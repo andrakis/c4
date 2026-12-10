@@ -51,22 +51,43 @@ int sc_tokens (int argc, char **argv) {
 // global the compiled unit owns -- a driver's (set! pp:paths ...) would
 // set the interpreter's copy and the compiled code would read its own.
 // Same reason opt mode carries opt:fuse-on across by hand.
+// -U NAME as the predefines have it, "!NAME" (c4lc-pp.lisp pp:predefine:
+// -D and -U are applied in the order given)
+static char sc_undef_pool[4096];
+static int sc_undef_used;
+static char *sc_undef_spec(char *name) {
+	char *s;
+	int n;
+	n = 0;
+	while (name[n]) ++n;
+	if (sc_undef_used + n + 2 > (int)sizeof(sc_undef_pool)) { printf("c4sc-host: too many -U names\n"); return "!"; }
+	s = sc_undef_pool + sc_undef_used;
+	s[0] = '!';
+	memcpy(s + 1, name, n + 1);
+	sc_undef_used = sc_undef_used + n + 2;
+	return s;
+}
+
 int sc_pp (int argc, char **argv) {
-	int *paths, *tail, *e, *toks, *t;
+	int *paths, *tail, *e, *toks, *t, step;
+	char *a, *v;
 
 	sc_init_lex();
 	sc_init_pp();
 	paths = tail = 0;
+	// -I DIR, -D NAME[=VALUE], -U NAME, or joined as cc users write them
 	while (argc > 1 && **argv == '-') {
-		if (!memcmp(*argv, "-I", 3)) {
-			e = cons(mk_string(argv[1]), 0);
+		a = *argv;
+		if ((a[1] == 'I' || a[1] == 'D' || a[1] == 'U') && a[2]) { v = a + 2; step = 1; }
+		else if (!memcmp(a, "-I", 3) || !memcmp(a, "-D", 3) || !memcmp(a, "-U", 3)) { v = argv[1]; step = 2; }
+		else { printf("c4sc-host: unknown flag %s\n", a); return 1; }
+		if (a[1] == 'I') {
+			e = cons(mk_string(v), 0);
 			if (tail) { tail[CELL_B] = (int)e; tail = e; } else paths = tail = e;
-		} else if (!memcmp(*argv, "-D", 3)) {
-			L_pp_58predefine(mk_string(argv[1]));
-		} else { printf("c4sc-host: unknown flag %s\n", *argv); return 1; }
-		argc = argc - 2; argv = argv + 2;
+		} else L_pp_58predefine(mk_string(a[1] == 'U' ? sc_undef_spec(v) : v));
+		argc = argc - step; argv = argv + step;
 	}
-	if (argc < 1) { printf("usage: c4sc-host pp [-I dir] [-D name] file.c\n"); return 1; }
+	if (argc < 1) { printf("usage: c4sc-host pp [-I dir] [-D name[=value]] [-U name] file.c\n"); return 1; }
 	L_pp_58paths = paths;
 
 	toks = L_pp_58file(mk_string(*argv));
@@ -200,6 +221,24 @@ int sc_compile (int argc, char **argv) {
 			e = cons(mk_string(argv[1]), 0);
 			if (dtail) { dtail[CELL_B] = (int)e; dtail = e; } else predefs = dtail = e;
 			--argc; ++argv;
+		}
+		// -U NAME: "!NAME" among the predefines, in the flags' order
+		else if (!memcmp(*argv, "-U", 3) && argc > 1) {
+			usepp = 1;
+			e = cons(mk_string(sc_undef_spec(argv[1])), 0);
+			if (dtail) { dtail[CELL_B] = (int)e; dtail = e; } else predefs = dtail = e;
+			--argc; ++argv;
+		}
+		// -DNAME, -DNAME=VALUE, -UNAME and -IDIR, joined as cc users write them
+		else if ((*argv)[0] == '-' && ((*argv)[1] == 'D' || (*argv)[1] == 'U') && (*argv)[2]) {
+			usepp = 1;
+			e = cons(mk_string((*argv)[1] == 'U' ? sc_undef_spec(*argv + 2) : *argv + 2), 0);
+			if (dtail) { dtail[CELL_B] = (int)e; dtail = e; } else predefs = dtail = e;
+		}
+		else if ((*argv)[0] == '-' && (*argv)[1] == 'I' && (*argv)[2]) {
+			usepp = 1;
+			e = cons(mk_string(*argv + 2), 0);
+			if (ptail) { ptail[CELL_B] = (int)e; ptail = e; } else paths = ptail = e;
 		}
 		else { printf("c4sc-host: unknown flag %s\n", *argv); return 1; }
 		--argc; ++argv;

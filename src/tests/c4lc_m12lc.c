@@ -9,7 +9,11 @@
 //     so each call has its own)
 //   - a struct initialized from a struct: a variable, a member, a call
 //   - compound literals: a struct one returned (OpenTyrian's MemReader), an
-//     array one passed (its demo.c), one in a loop made afresh each time
+//     array one passed (its demo.c), one in a loop made afresh each time;
+//     one whose members are compound literals or calls (libcrux's slices,
+//     ML-KEM-768 in Dropbear: docs/c4ix-ssh.md)
+//   - a braced string as a row of a 2-D array of bytes, static and local
+//     (libtomcrypt's hmac_test)
 //   - sizeof of a local array in an array size (its menus.c)
 //   - a local initialized with a float on one side, converted as an
 //     assignment converts (its JE_gammaCorrect_func: int temp = *col * r)
@@ -135,5 +139,21 @@ int main() {
 
     // sizeof a local in a constant
     printf("sizeof %d\n", (int) (sizeof(parents) / sizeof(parents[0])));
+
+    // compound literals whose members are compound literals, and calls
+    {
+        Box nb = (Box) { .lo = (P) { 1, 2 }, .hi = (P) { 3, 4 } };
+        Box cb = (Box) { .lo = mk(5), .hi = (P) { 7, 8 } };
+        printf("nested %d %d %d %d", nb.lo.a, nb.lo.b, nb.hi.a, nb.hi.b);
+        printf(" / %d %d %d %d\n", cb.lo.a, cb.lo.b, cb.hi.a, cb.hi.b);
+    }
+
+    // a braced string as a row of a 2-D array of bytes
+    {
+        static const unsigned char rows[][6] = { { "ab" }, { "cde" } };
+        char lr[][4] = { { "xy" }, { "z" } };
+        printf("rows %s %s %d", (char *) rows[0], (char *) rows[1], rows[1][3]);
+        printf(" / %s %s\n", lr[0], lr[1]);
+    }
     return 0;
 }

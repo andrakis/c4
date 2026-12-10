@@ -1,0 +1,39 @@
+kat ltc aes ok
+kat ltc sha256 ok
+kat ltc sha512 ok
+kat ltc chacha20 ok
+kat ltc poly1305 ok
+kat ltc ctr ok
+kat ltc hmac ok
+kat hmac-sha256 4231 #1 ok
+kat hmac-sha512 4231 #1 ok
+kat hmac-sha256 4231 #2 ok
+kat hmac-sha512 4231 #2 ok
+kat hmac-sha256 4231 #6 ok
+kat hmac-sha512 4231 #6 ok
+kat poly1305 7539 2.5.2 ok
+kat poly1305 7539 2.5.2 in two pieces ok
+kat x25519 5.2 #1 ok
+kat x25519 5.2 #2 ok
+kat x25519 5.2 iterated once ok
+kat x25519 6.1 Alice's public key ok
+kat x25519 6.1 Bob's public key ok
+kat x25519 6.1 the shared secret ok
+kat ed25519 8032 test 1 public key ok
+kat ed25519 8032 test 1 sign ok
+kat ed25519 8032 test 1 verify ok
+kat ed25519 8032 test 1 refuses a changed signature ok
+kat ed25519 8032 test 2 public key ok
+kat ed25519 8032 test 2 sign ok
+kat ed25519 8032 test 2 verify ok
+kat ed25519 8032 test 2 refuses a changed signature ok
+kat ed25519 8032 test 3 public key ok
+kat ed25519 8032 test 3 sign ok
+kat ed25519 8032 test 3 verify ok
+kat ed25519 8032 test 3 refuses a changed signature ok
+kat chacha20-poly1305 start ok
+kat chacha20-poly1305 seal ok
+sha256 chacha20-poly1305 packet 7 8f258725af7bfbe4d8339925f9d0d8c6
+kat chacha20-poly1305 length ok
+kat chacha20-poly1305 open ok
+kat chacha20-poly1305 refuses a changed packet ok

@@ -1,0 +1,94 @@
+/* localoptions.h: Dropbear's settings for C4IX (docs/c4ix-ssh.md).
+ * Overrides src/default_options.h. The algorithms are the plan's set
+ * only: curve25519-sha256, ed25519 host keys, chacha20-poly1305@openssh.com,
+ * aes-ctr with hmac-sha2. No RSA, DSS, ECDSA, DH groups, SHA-1, CBC or GCM. */
+
+/* Things C4IX lacks or the plan leaves out: X11, agent forwarding,
+ * security keys (FIDO), PAM, sftp (S7), the ssh config file. zlib and
+ * utmp are configure's (--disable-zlib, --disable-utmp and the rest). */
+#define DROPBEAR_X11FWD 0
+#define DROPBEAR_SVR_AGENTFWD 0
+#define DROPBEAR_CLI_AGENTFWD 0
+#define DROPBEAR_SK_KEYS 0
+#define DROPBEAR_SVR_PAM_AUTH 0
+#define DROPBEAR_SFTPSERVER 0
+#define DROPBEAR_USE_SSH_CONFIG 0
+
+/* Every login is root: C4IX's kernel has no users (plan-ssh.md section 5,
+ * until U). Dropbear then logs in only as the user it runs as, and has no
+ * privileges to drop (DROPBEAR_SVR_DROP_PRIVS follows this; it would want
+ * setresgid, which C4IX's libc has not). */
+#define DROPBEAR_SVR_MULTIUSER 0
+
+/* Host and user keys: ed25519 only */
+#define DROPBEAR_RSA 0
+#define DROPBEAR_RSA_SHA1 0
+#define DROPBEAR_DSS 0
+#define DROPBEAR_ECDSA 0
+#define DROPBEAR_ED25519 1
+
+/* Key exchange: curve25519-sha256. The post-quantum hybrids wait
+ * (docs/c4ix-ssh.md, the gaps): sntrup761 builds, but its encapsulation
+ * differs from gcc's at 32 bits, and at 64 bits c4lc's int32_t is 64 bits
+ * wide, which its constant-time code cannot take; ML-KEM-768 (libcrux's)
+ * does not build yet. */
+#define DROPBEAR_DH_GROUP1 0
+#define DROPBEAR_DH_GROUP1_CLIENTONLY 0
+#define DROPBEAR_DH_GROUP14_SHA1 0
+#define DROPBEAR_DH_GROUP14_SHA256 0
+#define DROPBEAR_DH_GROUP16 0
+#define DROPBEAR_ECDH 0
+#define DROPBEAR_CURVE25519 1
+#define DROPBEAR_SNTRUP761 0
+#define DROPBEAR_MLKEM768 0
+
+/* Ciphers and MACs */
+#define DROPBEAR_AES128 1
+#define DROPBEAR_AES256 1
+#define DROPBEAR_3DES 0
+#define DROPBEAR_CHACHA20POLY1305 1
+#define DROPBEAR_ENABLE_CTR_MODE 1
+#define DROPBEAR_ENABLE_CBC_MODE 0
+#define DROPBEAR_ENABLE_GCM_MODE 0
+#define DROPBEAR_SHA1_HMAC 0
+#define DROPBEAR_SHA1_96_HMAC 0
+#define DROPBEAR_SHA2_256_HMAC 1
+#define DROPBEAR_SHA2_512_HMAC 1
+
+/* libtomcrypt in plain C: no inline assembly (tomcrypt_cfg.h reads this
+ * after options.h has included this file) */
+#define LTC_NO_ASM
+
+/* BSD's short type names, which glibc's sys/types.h has and C4IX's libc
+ * leaves to the programs that use them (bsdgames' c4bsd.h makes its own):
+ * compat.c's getusershell wants u_int */
+#ifdef __c4__
+typedef unsigned char u_char;
+typedef unsigned short u_short;
+typedef unsigned int u_int;
+typedef unsigned long u_long;
+#endif
+
+/* c4m is little-endian at both word sizes, which libtomcrypt cannot tell
+ * from any compiler's macros (tomcrypt_cfg.h); c4lc gives the word size */
+#ifdef __c4__
+#define ENDIAN_LITTLE
+#if __c4_word__ == 8
+#define ENDIAN_64BITWORD
+#else
+#define ENDIAN_32BITWORD
+#endif
+#endif
+
+/* `sshd on` (docs/c4ix-ssh.md, S3) starts `dropbear -p 22`, which forks
+ * into the background. Its pid goes in /tmp, which is never kept from one
+ * boot to the next (persist.c), so a pid file is always this boot's: `sshd
+ * off` reads it. Its log goes to a file (patch 0004): C4IX's syslog is
+ * standard error, which daemon() makes /dev/null. /var/log is not kept
+ * either. */
+#define DROPBEAR_PIDFILE "/tmp/dropbear.pid"
+#define DROPBEAR_C4IX_LOG "/var/log/dropbear"
+
+/* A slow password check makes a cheap denial of service (plan section 5) */
+#define MAX_UNAUTH_CLIENTS 2
+#define MAX_AUTH_TRIES 3

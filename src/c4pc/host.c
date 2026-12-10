@@ -140,6 +140,24 @@ i32 plat_clock_secs(void) {
   localtime_r(&t, &tm);
   return tm.tm_hour * 3600 + tm.tm_min * 60 + tm.tm_sec;
 }
+/* the date, and random numbers: the host's own (WORLD_BASE, dev.c) */
+u32 plat_wall(u32 *ms) {
+  struct timespec ts;
+  if (clock_gettime(CLOCK_REALTIME, &ts) || ts.tv_sec <= 0) { *ms = 0; return 0; }
+  *ms = (u32)(ts.tv_nsec / 1000000);
+  return (u32)ts.tv_sec;
+}
+static int weak_random;   /* --weak-random: as if there were no getrandom */
+int plat_random(u32 *v) {
+  if (!weak_random && syscall(SYS_getrandom, v, sizeof *v, 0) == (long)sizeof *v) return 2;
+  /* no getrandom: the clocks' low bits, mixed (weak) */
+  static u32 x = 0x9e3779b9u;
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  x ^= (u32)ts.tv_nsec + ((u32)ts.tv_sec << 7); x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+  *v = x;
+  return 1;
+}
 
 /* ---- the display, for tests: a PNG of what it shows, and events on cue ---- */
 static u32 crc_tab[256];
@@ -338,6 +356,28 @@ static int udp_open(const char *spec) {
 static volatile sig_atomic_t host_terms;
 static void on_term(int s) { (void)s; host_terms++; }
 
+/* -i: what is waiting on stdin, into the keyboard as a terminal would give
+ * it (echoed, Backspace taken back, Enter as LF), unless a program has the
+ * raw keyboard open; Ctrl-C the program's SIGINT, as on a PC (pc/pc.c),
+ * and Ctrl-D the end of input */
+static void keys_in(machine *m) {
+  u8 b[256]; ssize_t n = read(0, b, sizeof b);
+  if (n <= 0) m->rx_eof = 1;
+  for (ssize_t k = 0; k < n; k++) {
+    int c = b[k];
+    if (c == 4) { m->rx_eof = 1; continue; }
+    if (c == 3) { if (m->sigh[2]) m->pending_signal = 2; continue; }
+    if (m->raw_kbd > 0) { kbd_push(m, c); continue; }
+    if (c == 127 || c == 8) {
+      if (m->rx_tail > m->rx_head && m->rx[m->rx_tail - 1] != 10) { m->rx_tail--; fputs("\b \b", stdout); fflush(stdout); }
+      continue;
+    }
+    if (c == 13) c = 10;
+    kbd_push(m, c);
+    putchar(c); fflush(stdout);
+  }
+}
+
 int main(int argc, char **argv) {
   u32 mb = 32; double maxc = -1, mhz = 20; int cpus = 0, quantum = 0, parallel = 0, stats = 0, inter = 0, nofpu = 0, mmu_on = 0, noaccel = 0, noosaccel = 0, gw = 0, gh = 0, c4m_info = 0;
   const char *shot = 0, *wav = 0;
@@ -395,6 +435,9 @@ int main(int argc, char **argv) {
       gui_text_hook = text_hook;
     }
     else if (!strcmp(f, "--no-mmu")) mmu_on = 0;
+    /* random numbers from the clocks' bits, as a PC's without RDSEED or
+     * RDRAND: WCAPS says weak (sshd on must refuse, test-sshd) */
+    else if (!strcmp(f, "--weak-random")) weak_random = 1;
     else if (!strcmp(f, "--net") && i + 1 < argc) net = argv[++i];        /* a network card, its uplink a UDP socket */
     else if (!strcmp(f, "--net-id") && i + 1 < argc) net_id = atoi(argv[++i]);
     else if (!strcmp(f, "--c4m")) c4m_info = 1;          /* INFO as native c4m's: no devices (engine.c machine_info) */
@@ -489,6 +532,13 @@ int main(int argc, char **argv) {
     int r = machine_run(m, left < slice ? left : slice);
     flush_out();
     udp_drain();
+    /* -i: a machine that polls its keyboard (C4IX reads /dev/stdin without
+     * blocking, and naps when idle) never stops for input, so its keys are
+     * taken here, between runs, whatever stopped it */
+    if (inter && r != STOP_INPUT && !m->rx_eof) {
+      struct pollfd pf = { 0, POLLIN, 0 };
+      if (poll(&pf, 1, 0) > 0 && (pf.revents & (POLLIN | POLLHUP))) keys_in(m);
+    }
     /* the parallel engine: CPU 0 answers the others between runs, and
      * waits for them when it is parked or halted (cli.js) */
     if (m->smp && m->smp->par && !m->halted) {
@@ -520,22 +570,7 @@ int main(int argc, char **argv) {
       struct pollfd pfs[2] = { { 0, POLLIN, 0 }, { net_fd, POLLIN, 0 } };
       int wait = 100;
       if (m->pit_ms) { i64 w = m->pit_next - plat_now_ms(); wait = w < 1 ? 1 : (int)w; }
-      if (poll(pfs, net_fd >= 0 ? 2 : 1, wait) > 0 && (pfs[0].revents & (POLLIN | POLLHUP))) {
-        u8 b[256]; ssize_t n = read(0, b, sizeof b);
-        if (n <= 0) m->rx_eof = 1;
-        for (ssize_t k = 0; k < n; k++) {
-          int c = b[k];
-          if (c == 4) { m->rx_eof = 1; continue; }
-          if (m->raw_kbd > 0) { kbd_push(m, c); continue; }
-          if (c == 127 || c == 8) {
-            if (m->rx_tail > m->rx_head && m->rx[m->rx_tail - 1] != 10) { m->rx_tail--; fputs("\b \b", stdout); fflush(stdout); }
-            continue;
-          }
-          if (c == 13) c = 10;
-          kbd_push(m, c);
-          putchar(c); fflush(stdout);
-        }
-      }
+      if (poll(pfs, net_fd >= 0 ? 2 : 1, wait) > 0 && (pfs[0].revents & (POLLIN | POLLHUP))) keys_in(m);
     }
   }
   flush_out();

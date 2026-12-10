@@ -21,6 +21,8 @@
 #include <sys/times.h>
 #include <sys/utsname.h>
 #include <netdb.h>
+#include <sys/ioctl.h>
+#include <pty.h>
 
 // c4ix.h's numbers
 enum { KS_TASKINFO = 214, KS_KILL = 219, KS_CHMOD = 253, KS_ALARM = 271, KS_READLINK = 272, KS_SYNC = 252, KS_NOCLDWAIT = 274, KS_FCHDIR = 275, KS_CHROOT = 276 };
@@ -52,11 +54,36 @@ static void sig_run(int sig) {
     if (h > 1) h(sig);
 }
 
-// what the kernel calls: the frame it builds (c4ke.c), of which only SIG matters
+// A read a handler without SA_RESTART cut short (sig_tramp): its errno is
+// EINTR, which read takes from __libc_io_errno (net.c), through this.
+enum { SIG_SYS_READ = 201 };         // c4ix.h's SYS_READ
+static int sig_opcd;                 // OPCD, the opcode a syscall is
+static int sig_eintr;
+int __libc_eintr() { int e; e = sig_eintr; sig_eintr = 0; return e; }
+
+// What the kernel calls: the frame it builds (c4ke.c). TLEV takes the
+// task's registers back from it when this returns, so what is written to
+// A and PC here is where the task goes on.
+//
+// A task waiting in a read is at the read's OPCD, which the kernel
+// rewound to run again when it wakes (sched.c, sys_restart), with the
+// syscall's number at *SP. That is SA_RESTART. Without it, as sigaction
+// gives a handler unless asked (Busybox's bb_ask_noecho: Ctrl-C at
+// passwd's prompt), the read ends instead: past the OPCD, -1 in A, and
+// EINTR for read to find. Only reads: they are what a person waits in.
 static void sig_tramp(int interval, int type, int sig, int mode, int a, int *bp, int *sp, int *pc) {
+    int restart;
     if (sig < 1 || sig >= NSIG) return;
     if (SIG_HAS(sig_blocked, sig)) { sig_pend[(sig - 1) >> 5] = sig_pend[(sig - 1) >> 5] | (1 << ((sig - 1) & 31)); return; }
+    restart = (sig_flags[sig] & SA_RESTART) || sig_handler[sig] <= 1;
     sig_run(sig);
+    if (restart || !pc || !sp) return;
+    if (!sig_opcd) sig_opcd = __opcode("OPCD");
+    if (*pc == sig_opcd && *sp == SIG_SYS_READ) {
+        pc = pc + 1;
+        a = 0 - 1;
+        sig_eintr = 1;
+    }
 }
 
 // the blocked ones that came, now let through
@@ -144,6 +171,36 @@ int pthread_sigmask(int how, sigset_t *set, sigset_t *old) {
     return 0;
 }
 
+// ---- getpass ----
+//
+// A password typed unseen: PROMPT on stderr, then a line read from fd 0
+// with ECHO off and ICANON kept (the terminal's lines not echoed, termios
+// below), the echo back after it, and a newline for the Enter nobody saw.
+// At most 127 characters are kept, without the newline, in a buffer the
+// next call reuses. 0 at end of input, or when a signal cut the read
+// short (a SIGINT handler without SA_RESTART), with nothing typed.
+char *getpass(char *prompt) {
+    static char pw[128];
+    struct termios old, t;
+    int n, r, tty;
+    char c;
+    tty = tcgetattr(0, &old) == 0;
+    write(2, prompt, strlen(prompt));
+    if (tty) {
+        memcpy((char *)&t, (char *)&old, sizeof(struct termios));
+        t.c_lflag = t.c_lflag & ~(ECHO | ECHOE | ECHOK | ECHONL);
+        tcsetattr(0, TCSAFLUSH, &t);
+    }
+    n = 0;
+    while ((r = read(0, &c, 1)) == 1 && c != 10 && c != 13) {
+        if (n < 127) { pw[n] = c; ++n; }
+    }
+    pw[n] = 0;
+    if (tty) { tcsetattr(0, TCSAFLUSH, &old); write(2, "\n", 1); }
+    if (r <= 0 && !n) return 0;
+    return pw;
+}
+
 // Until a handler has run. The kernel runs it in a sleep, and may then
 // sleep the rest; so the sleeps are short ones.
 int pause() {
@@ -178,7 +235,8 @@ static int task_there(int pid) {
 }
 
 int kill(int pid, int sig) {
-    if (sig == 0) {
+    // a group's (pid 0 or below) is the kernel's to say, as the signal is
+    if (sig == 0 && pid > 0) {
         if (task_there(pid)) return 0;
         errno = ESRCH;
         return -1;
@@ -244,13 +302,206 @@ int nanosleep(struct timespec *req, struct timespec *rem) {
 // The machine has no clock to set
 int settimeofday(struct timeval *tv, struct timezone *tz) { errno = EPERM; return -1; }
 
+// ---- terminals: pseudo-terminals, and the kernel's termios on them ----
+//
+// A pty's slave keeps its termios in the kernel (SYS_TTY, console.c's
+// "terminals"; docs/c4ix-ssh.md): tcgetattr and tcsetattr read and set it
+// there, as TCGETS and TCSETS, and its line discipline acts on it. The
+// console and the desktop's Terminal keep theirs as before (above).
+enum { KS_TTY = 281 };
+enum { KT_ISTTY = 0, KT_GETATTR = 1, KT_SETATTR = 2, KT_GETWINSZ = 3, KT_SETWINSZ = 4, KT_PTN = 5,
+       KT_LOCK = 6, KT_SCTTY = 7, KT_NOTTY = 8, KT_GETPGRP = 9, KT_SETPGRP = 10, KT_GETSID = 11,
+       KT_FLUSH = 12, KT_SETSID = 13, KT_SETPGID = 14, KT_PGID = 15, KT_SID = 16, KT_WORDS = 38 };
+
+// 1 a pty's slave, 2 its master, 0 neither (isatty's too, unix.c)
+int __libc_ptykind(int fd) { int r; r = __c4ix_sys(KS_TTY, KT_ISTTY, fd, 0); return r > 0 ? r : 0; }
+#define pty_kind __libc_ptykind
+
+static void tw_put(int *w, struct termios *t) {
+    int k;
+    w[0] = t->c_iflag; w[1] = t->c_oflag; w[2] = t->c_cflag; w[3] = t->c_lflag;
+    w[4] = t->c_ispeed; w[5] = t->c_ospeed;
+    k = 0;
+    while (k < NCCS) { w[6 + k] = t->c_cc[k]; ++k; }
+}
+static void tw_get(int *w, struct termios *t) {
+    int k;
+    t->c_iflag = w[0]; t->c_oflag = w[1]; t->c_cflag = w[2]; t->c_lflag = w[3];
+    t->c_ispeed = w[4]; t->c_ospeed = w[5];
+    t->c_line = 0;
+    k = 0;
+    while (k < NCCS) { t->c_cc[k] = w[6 + k]; ++k; }
+}
+
+static int pty_getattr(int fd, struct termios *t) {
+    int w[KT_WORDS];
+    if (__c4ix_sys(KS_TTY, KT_GETATTR, fd, (int)w) < 0) { errno = ENOTTY; return -1; }
+    tw_get(w, t);
+    return 0;
+}
+static int pty_setattr(int fd, int how, struct termios *t) {
+    int w[KT_WORDS];
+    tw_put(w, t);
+    if (how == TCSAFLUSH) __c4ix_sys(KS_TTY, KT_FLUSH, fd, TCIFLUSH);
+    if (__c4ix_sys(KS_TTY, KT_SETATTR, fd, (int)w) < 0) { errno = ENOTTY; return -1; }
+    return 0;
+}
+
+// Unix98's: /dev/ptmx makes a pair; its slave is locked until unlockpt
+int posix_openpt(int flags) { return open("/dev/ptmx", flags); }
+int grantpt(int fd) {
+    if (pty_kind(fd) != 2) { errno = EINVAL; return -1; }
+    return 0;      // no users: the slave is root's already
+}
+int unlockpt(int fd) {
+    if (pty_kind(fd) != 2 || __c4ix_sys(KS_TTY, KT_LOCK, fd, 0) < 0) { errno = EINVAL; return -1; }
+    return 0;
+}
+int ptsname_r(int fd, char *buf, int n) {
+    char t[24];
+    int k;
+    if (pty_kind(fd) != 2 || (k = __c4ix_sys(KS_TTY, KT_PTN, fd, 0)) < 0) return ENOTTY;
+    sprintf(t, "/dev/pts/%d", k);
+    if (strlen(t) + 1 > n) return ERANGE;
+    strcpy(buf, t);
+    return 0;
+}
+char *ptsname(int fd) {
+    static char name[24];
+    int e;
+    if ((e = ptsname_r(fd, name, 24))) { errno = e; return 0; }
+    return name;
+}
+
+// a pair, opened, its slave set as T and W say where they are given; NAME
+// (if given) its slave's path
+int openpty(int *am, int *as, char *name, struct termios *t, struct winsize *w) {
+    char path[24];
+    int m, s;
+    if ((m = posix_openpt(O_RDWR | O_NOCTTY)) < 0) return -1;
+    if (grantpt(m) < 0 || unlockpt(m) < 0 || ptsname_r(m, path, 24) || (s = open(path, O_RDWR | O_NOCTTY)) < 0) {
+        close(m);
+        errno = ENOENT;
+        return -1;
+    }
+    if (t) pty_setattr(s, TCSANOW, t);
+    if (w) ioctl(s, TIOCSWINSZ, w);
+    if (name) strcpy(name, path);
+    *am = m;
+    *as = s;
+    return 0;
+}
+
+// FD as the caller's terminal, in a session of its own: its standard input, output and error
+int login_tty(int fd) {
+    setsid();
+    if (__c4ix_sys(KS_TTY, KT_SCTTY, fd, 0) < 0) { errno = ENOTTY; return -1; }
+    dup2(fd, 0);
+    dup2(fd, 1);
+    dup2(fd, 2);
+    if (fd > 2) close(fd);
+    return 0;
+}
+
+// fork, the child on a new pair's slave (fork wants the MMU)
+int forkpty(int *am, char *name, struct termios *t, struct winsize *w) {
+    int m, s, pid;
+    if (openpty(&m, &s, name, t, w) < 0) return -1;
+    if ((pid = fork()) < 0) { close(m); close(s); return -1; }
+    if (pid == 0) {
+        close(m);
+        if (login_tty(s) < 0) _exit(1);
+        return 0;
+    }
+    close(s);
+    *am = m;
+    return pid;
+}
+
+int tcgetpgrp(int fd) {
+    int r;
+    if ((r = __c4ix_sys(KS_TTY, KT_GETPGRP, fd, 0)) < 0) { errno = ENOTTY; return -1; }
+    return r;
+}
+int tcsetpgrp(int fd, int pg) {
+    if (__c4ix_sys(KS_TTY, KT_SETPGRP, fd, pg) < 0) { errno = pty_kind(fd) ? EPERM : ENOTTY; return -1; }
+    return 0;
+}
+int tcgetsid(int fd) {
+    int r;
+    if ((r = __c4ix_sys(KS_TTY, KT_GETSID, fd, 0)) < 0) { errno = ENOTTY; return -1; }
+    return r;
+}
+
+// ioctl's terminal requests on a pty (net.c's ioctl asks here first): -2
+// where FD is no pty, or REQ none of these
+int __libc_tty_ioctl(int fd, int req, int *arg) {
+    struct winsize *ws;
+    int r;
+    if (!pty_kind(fd)) return 0 - 2;
+    if (req == TCGETS) return pty_getattr(fd, (struct termios *)arg);
+    if (req == TCSETS) return pty_setattr(fd, TCSANOW, (struct termios *)arg);
+    if (req == TCSETSW) return pty_setattr(fd, TCSADRAIN, (struct termios *)arg);
+    if (req == TCSETSF) return pty_setattr(fd, TCSAFLUSH, (struct termios *)arg);
+    if (req == TCFLSH) return tcflush(fd, (int)arg);
+    if (req == TIOCGWINSZ) {
+        r = __c4ix_sys(KS_TTY, KT_GETWINSZ, fd, 0);
+        ws = (struct winsize *)arg;
+        ws->ws_row = (r >> 16) & 65535;
+        ws->ws_col = r & 65535;
+        ws->ws_xpixel = 0;
+        ws->ws_ypixel = 0;
+        return 0;
+    }
+    if (req == TIOCSWINSZ) {
+        ws = (struct winsize *)arg;
+        __c4ix_sys(KS_TTY, KT_SETWINSZ, fd, ((ws->ws_row & 65535) << 16) | (ws->ws_col & 65535));
+        return 0;
+    }
+    if (req == TIOCSCTTY) {
+        if (__c4ix_sys(KS_TTY, KT_SCTTY, fd, 0) < 0) { errno = EPERM; return -1; }
+        return 0;
+    }
+    if (req == TIOCNOTTY) {
+        if (__c4ix_sys(KS_TTY, KT_NOTTY, fd, 0) < 0) { errno = ENOTTY; return -1; }
+        return 0;
+    }
+    if (req == TIOCGPGRP) {
+        if ((r = tcgetpgrp(fd)) < 0) return -1;
+        *arg = r;
+        return 0;
+    }
+    if (req == TIOCSPGRP) return tcsetpgrp(fd, *arg);
+    if (req == TIOCGSID) {
+        if ((r = tcgetsid(fd)) < 0) return -1;
+        *arg = r;
+        return 0;
+    }
+    if (req == TIOCGPTN) {
+        if (pty_kind(fd) != 2) { errno = ENOTTY; return -1; }
+        *arg = __c4ix_sys(KS_TTY, KT_PTN, fd, 0);
+        return 0;
+    }
+    if (req == TIOCSPTLCK) {
+        if (pty_kind(fd) != 2) { errno = ENOTTY; return -1; }
+        __c4ix_sys(KS_TTY, KT_LOCK, fd, *arg != 0);
+        return 0;
+    }
+    return 0 - 2;
+}
+
 // ---- termios: the console's raw mode ----
 //
-// The console has two modes: lines, edited and echoed, and raw keys. A
-// program asks for one by writing ESC _ T r ESC \ or ESC _ T c ESC \ to
-// it (console.c, and the desktop's Terminal), as top does. ICANON is
-// which; ECHO goes with it. The rest of what tcsetattr is given is kept,
-// so tcgetattr says it back, and does nothing.
+// (A pty's termios is the kernel's, above: these ask there first.)
+//
+// The console has three modes: lines, edited and echoed (c); lines,
+// edited and not echoed (n: a password); and raw keys, not echoed (r). A
+// program asks for one by writing ESC _ T mode ESC \ to it (console.c,
+// and the desktop's Terminal), as top does. ICANON and ECHO say which:
+// without ICANON, r; with it and without ECHO, n. The terminal keeps its
+// mode, and gives it back to c when the program that asked ends. The rest
+// of what tcsetattr is given is kept, so tcgetattr says it back, and does
+// nothing.
 static struct termios tio;
 static int tio_made;
 
@@ -273,21 +524,29 @@ static void tio_init() {
 }
 
 int tcgetattr(int fd, struct termios *t) {
+    if (pty_kind(fd)) return pty_getattr(fd, t);
     if (!isatty(fd)) { errno = ENOTTY; return -1; }
     tio_init();
     memcpy((char *)t, (char *)&tio, sizeof(struct termios));
     return 0;
 }
 
+// c, n or r, for the c_lflag L
+static int tio_mode(tcflag_t l) {
+    if (!(l & ICANON)) return 'r';
+    return (l & ECHO) ? 'c' : 'n';
+}
+
 int tcsetattr(int fd, int how, struct termios *t) {
     char b[6];
     int was;
+    if (pty_kind(fd)) return pty_setattr(fd, how, t);
     if (!isatty(fd)) { errno = ENOTTY; return -1; }
     tio_init();
-    was = tio.c_lflag & ICANON;
+    was = tio_mode(tio.c_lflag);
     memcpy((char *)&tio, (char *)t, sizeof(struct termios));
-    if (was != (tio.c_lflag & ICANON)) {
-        b[0] = 27; b[1] = '_'; b[2] = 'T'; b[3] = (tio.c_lflag & ICANON) ? 'c' : 'r'; b[4] = 27; b[5] = 92;
+    if (was != tio_mode(tio.c_lflag)) {
+        b[0] = 27; b[1] = '_'; b[2] = 'T'; b[3] = tio_mode(tio.c_lflag); b[4] = 27; b[5] = 92;
         write(fd ? fd : 1, b, 6);       // the console reads its modes from what is written to it
     }
     return 0;
@@ -305,10 +564,23 @@ speed_t cfgetispeed(struct termios *t) { return t->c_ispeed; }
 speed_t cfgetospeed(struct termios *t) { return t->c_ospeed; }
 int cfsetispeed(struct termios *t, speed_t s) { t->c_ispeed = s; return 0; }
 int cfsetospeed(struct termios *t, speed_t s) { t->c_ospeed = s; return 0; }
-int tcflush(int fd, int q) { return isatty(fd) ? 0 : -1; }
+int tcflush(int fd, int q) {
+    if (pty_kind(fd)) return __c4ix_sys(KS_TTY, KT_FLUSH, fd, q) < 0 ? -1 : 0;
+    return isatty(fd) ? 0 : -1;
+}
 int tcdrain(int fd) { return isatty(fd) ? 0 : -1; }
 
 int ttyname_r(int fd, char *buf, int n) {
+    char t[24];
+    int k;
+    // a pty's slave is /dev/pts/N, its master /dev/ptmx
+    if ((k = pty_kind(fd))) {
+        if (k == 2) strcpy(t, "/dev/ptmx");
+        else sprintf(t, "/dev/pts/%d", __c4ix_sys(KS_TTY, KT_PTN, fd, 0));
+        if (strlen(t) + 1 > n) return ERANGE;
+        strcpy(buf, t);
+        return 0;
+    }
     if (!isatty(fd)) return ENOTTY;
     if (n < 9) return ERANGE;
     strcpy(buf, "/dev/tty");
@@ -346,17 +618,37 @@ int execvp(char *file, char **argv) {
     return -1;
 }
 
-// C4IX has no sessions, process groups or users: every task is its own
-// group, and everyone is root
-int setsid() { return getpid(); }
-int getsid(int pid) { return pid ? pid : getpid(); }
-int setpgid(int pid, int pg) { return 0; }
-int getpgrp() { return getpid(); }
-int getpgid(int pid) { return pid ? pid : getpid(); }
+// Sessions and process groups are the kernel's (SYS_TTY, console.c's
+// "terminals"): a task's are its parent's until setsid or setpgid, and
+// one that never had one is its own group. C4IX has no users: everyone is root
+int setsid() {
+    int r;
+    if ((r = __c4ix_sys(KS_TTY, KT_SETSID, 0, 0)) < 0) { errno = EPERM; return -1; }
+    return r;
+}
+int getsid(int pid) {
+    int r;
+    if ((r = __c4ix_sys(KS_TTY, KT_SID, pid, 0)) < 0) { errno = ESRCH; return -1; }
+    return r;
+}
+int setpgid(int pid, int pg) {
+    if (pid < 0 || pg < 0) { errno = EINVAL; return -1; }
+    if (__c4ix_sys(KS_TTY, KT_SETPGID, pid, pg) < 0) { errno = EPERM; return -1; }
+    return 0;
+}
+int getpgrp() { return __c4ix_sys(KS_TTY, KT_PGID, 0, 0); }
+int getpgid(int pid) {
+    int r;
+    if ((r = __c4ix_sys(KS_TTY, KT_PGID, pid, 0)) < 0) { errno = ESRCH; return -1; }
+    return r;
+}
 int getuid() { return 0; }
 int geteuid() { return 0; }
 int getgid() { return 0; }
 int getegid() { return 0; }
+// the MMU's page (c4ix.h MMU_PAGE), for what sizes buffers by it (Busybox's
+// libbb, on an arch it knows no fixed page size for)
+int getpagesize() { return 4096; }
 static int only_root(int id) {
     if (id == 0) return 0;
     errno = EPERM;

@@ -979,7 +979,8 @@
 				(list (if (if lex:locs (= (pp:kind t) 'Num) false)
 					(pp:remark (pp:line t) (pp:val t) body rest) rest) skip)
 			(if (= name "pragma") (list (pp:pragma body rest) skip)
-			(if (= name "error") (pp:die "#error")
+			;; with its text, which says which #error of a header it was
+			(if (= name "error") (pp:die (+ "#error " (pp:spelllist body "" true)))
 			(if (= name "line")
 				(list (if (if lex:locs (if (empty? body) false (= (pp:kind (head body)) 'Num)) false)
 					(pp:remark (pp:line t) (pp:val (head body)) (tail body) rest) rest) skip)
@@ -1073,8 +1074,11 @@
 		(pp:predefine "__c4_inttypes__=1")
 		(pp:predefine (if (= (sys:wordsize) 8) "__c4_word__=8" "__c4_word__=4")))))
 
-;; -D NAME or -D NAME=VALUE
+;; -D NAME or -D NAME=VALUE; "!NAME" is -U NAME: the drivers keep -D and
+;; -U in one list, in the order given, and apply them so, as cc does
 (define pp:predefine (lambda (spec)
+	(if (if (> (length spec) 0) (= (string:byte spec 0) 33) false)
+		(pp:undef! (string:substr spec 1 (- (length spec) 1)))
 	(begin
 		(define eq (pp:eqpos spec 0))
 		(if (< eq 0)
@@ -1091,7 +1095,7 @@
 			(set! lex:pp true)
 			(define vt (lex:string v))
 			(set! lex:pp was)
-			(pp:define! n false (pp:dropeof vt nil) false))))))
+			(pp:define! n false (pp:dropeof vt nil) false)))))))
 (define pp:predefines (lambda (l)
 	(if (empty? l) nil
 	(begin

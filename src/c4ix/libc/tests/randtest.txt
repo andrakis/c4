@@ -1,0 +1,29 @@
+getrandom 32: 32
+getrandom 32 again: 32
+the two differ: yes
+getrandom 4096: 4096
+about half the bits set: yes
+getrandom 8192, two calls' worth: 8192
+getrandom with a bad flag: -1 EINVAL
+getentropy 256: 0
+getentropy 257: -1 EIO
+/dev/urandom 64: 64
+again, and they differ: 64 yes
+a write to it: 1
+/dev/random 16: 16
+four files made after: 4
+/dev/urandom is still there: 16
+and /dev/random: 16
+and /dev/null, empty: 0
+and the four files go: 4
+clock_gettime REALTIME: 0
+after 2025-01-01: yes
+nanoseconds in range: yes
+time() is that date: yes
+gettimeofday is too: yes
+gmtime's year after 2024: yes
+clock_gettime MONOTONIC: 0
+it goes forward: yes
+so does the date: yes
+a bad clock: -1 EINVAL
+randtest: done

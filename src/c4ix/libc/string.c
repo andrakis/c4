@@ -116,6 +116,30 @@ char *strchr(char *s, int c) {
     return 0;
 }
 
+// libgen.h's, POSIX's: the last part of a path, and what comes before it.
+// Slashes at the end are taken off in place; "" or a null path is "."
+char *basename(char *path) {
+    char *e;
+    if (!path || !*path) return ".";
+    e = path + strlen(path) - 1;
+    while (e > path && *e == '/') { *e = 0; --e; }
+    if (e == path) return path;
+    while (e > path && e[-1] != '/') --e;
+    return e;
+}
+
+char *dirname(char *path) {
+    char *e;
+    if (!path || !*path) return ".";
+    e = path + strlen(path) - 1;
+    while (e > path && *e == '/') --e;      // slashes at the end
+    while (e >= path && *e != '/') --e;     // the last part
+    if (e < path) return ".";
+    while (e > path && *e == '/') --e;      // the slashes before it
+    e[1] = 0;
+    return path;
+}
+
 char *strrchr(char *s, int c) {
     char *r;
     c = c & 255;

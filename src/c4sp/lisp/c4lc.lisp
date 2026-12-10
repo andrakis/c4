@@ -34,6 +34,9 @@
 	(define Paths nil)
 	(define PreDefs nil)
 	(define Args argv)
+	;; a flag joined to its argument, as cc users write -DNAME and -IDIR
+	(define c4lc:joined? (lambda (a p) (if (> (length a) 2) (= (string:substr a 0 2) p) false)))
+	(define c4lc:rest (lambda (a) (string:substr a 2 (- (length a) 2))))
 	(define flags (lambda ()
 		(if (empty? Args) nil
 		(if (= (+ "" (head Args)) "-O")
@@ -142,7 +145,36 @@
 				(set! PreDefs (+ PreDefs (list (+ "" (index Args 1)))))
 				(set! Args (tail (tail Args)))
 				(next flags))
-		nil)))))))))))))))))))))
+		;; -U NAME: NAME not defined, though a builtin or a -D before it
+		;; defined it ("!NAME" in PreDefs, which keeps the flags' order:
+		;; c4lc-pp.lisp pp:predefine)
+		(if (= (+ "" (head Args)) "-U")
+			(begin
+				(set! Pp true)
+				(set! PreDefs (+ PreDefs (list (+ "!" (index Args 1)))))
+				(set! Args (tail (tail Args)))
+				(next flags))
+		;; -DNAME, -DNAME=VALUE, -UNAME and -IDIR, joined as cc users
+		;; write them: the same as the spaced forms
+		(if (c4lc:joined? (+ "" (head Args)) "-D")
+			(begin
+				(set! Pp true)
+				(set! PreDefs (+ PreDefs (list (c4lc:rest (+ "" (head Args))))))
+				(set! Args (tail Args))
+				(next flags))
+		(if (c4lc:joined? (+ "" (head Args)) "-U")
+			(begin
+				(set! Pp true)
+				(set! PreDefs (+ PreDefs (list (+ "!" (c4lc:rest (+ "" (head Args)))))))
+				(set! Args (tail Args))
+				(next flags))
+		(if (c4lc:joined? (+ "" (head Args)) "-I")
+			(begin
+				(set! Pp true)
+				(set! Paths (+ Paths (list (c4lc:rest (+ "" (head Args))))))
+				(set! Args (tail Args))
+				(next flags))
+		nil)))))))))))))))))))))))))
 	(flags)
 	(if (< (length Args) 2) (error "usage: c4lc.lisp [-O] [-c] in.c out"))
 	(define In (head Args))

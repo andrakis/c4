@@ -328,7 +328,7 @@ cp src/c4ke/include/service.h $DISK/
 C4IX_MODS="boot console va host sl4b task sched vfs sys c4ke loader mmu blk ext2 net init"
 # (vm and detach: the hypervisor's, which the page has too: its "C4PC
 # hypervisor" system, libjs/hv.js; vmd is vm under another name)
-C4IX_USER="hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui b4ke cc dmesg free mount umount df cp mkfs chmod shutdown reboot install ping ifconfig nc netstat httpd hload nslookup hostname threadtest vm detach"
+C4IX_USER="hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui b4ke cc dmesg free mount umount df cp mkfs chmod shutdown reboot install ping ifconfig nc netstat httpd hload nslookup hostname date ftpserver sshd threadtest vm detach"
 # userland that also links libarc (gzip and tar): the root archive's unpacker
 C4IX_ARC_USER="tar gunzip crc32 splash persist"
 # c4sp arena, in cells. 8000000 was a guess with no measurement behind
@@ -455,7 +455,7 @@ if [ ! -f $OUT/c4ix32.c4r ] || [ ! -f $PB/c4ix.c4r ] || \
     keep .c4bb_ix_libc_u.c4o libc/libc4ix.c4o
     keep .c4bb_lib/libc.c4s lib/libc.c4s
     cp .c4bb_lib/libc.c4s $DISK/c4ix-libc.c4s
-    say "libc's tests: libctest, pictest, unixtest, forktest, regextest, pthreadtest, nettest"
+    say "libc's tests: libctest, pictest, unixtest, forktest, regextest, pthreadtest, nettest, randtest, ptytest, getpasstest"
     # libctest exercises it (libjs/tests/test-libjs.sh compares its output)
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/libctest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-libctest.c4r > /dev/null
@@ -491,6 +491,21 @@ if [ ! -f $OUT/c4ix32.c4r ] || [ ! -f $PB/c4ix.c4r ] || \
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-pthreadtest.c4r > /dev/null
     keep .c4bb_ix_u.c4o libc/pthreadtest.c4o
     keep $DISK/c4ix-pthreadtest.c4r bin/c4ix-pthreadtest.c4r
+    # randtest: the date and random numbers TLS needs (docs/c4ix-tls.md, TLS0)
+    lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/randtest.c .c4bb_ix_u.c4o > /dev/null
+    ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-randtest.c4r > /dev/null
+    keep .c4bb_ix_u.c4o libc/randtest.c4o
+    keep $DISK/c4ix-randtest.c4r bin/c4ix-randtest.c4r
+    # ptytest: pseudo-terminals, their line discipline, sessions (docs/c4ix-ssh.md, S1)
+    lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/ptytest.c .c4bb_ix_u.c4o > /dev/null
+    ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-ptytest.c4r > /dev/null
+    keep .c4bb_ix_u.c4o libc/ptytest.c4o
+    keep $DISK/c4ix-ptytest.c4r bin/c4ix-ptytest.c4r
+    # getpasstest: getpass, typed unseen, and cut short by Ctrl-C (libjs/tests/test-c4ix-noecho.mjs)
+    lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/getpasstest.c .c4bb_ix_u.c4o > /dev/null
+    ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-getpasstest.c4r > /dev/null
+    keep .c4bb_ix_u.c4o libc/getpasstest.c4o
+    keep $DISK/c4ix-getpasstest.c4r bin/c4ix-getpasstest.c4r
     step "C4IX's programs:"
     for u in $C4IX_USER; do
         item $u
@@ -573,6 +588,11 @@ C4LC32=$C4LC32 G=$G tools/bb-build.sh 32 $PB/lib/libc.c4s $DISK/c4ix-busybox.c4r
 # fork (C4IX's MMU) where busybox re-executes itself. Names in
 # /usr/busybox/mmu/bin.
 C4LC32=$C4LC32 G=$G tools/bb-build.sh 32 $PB/lib/libc.c4s $DISK/c4ix-busybox-mmu.c4r $OUT/build-busybox-mmu mmu
+# Dropbear (docs/c4ix-ssh.md): /bin/dropbearmulti, and dropbear, dropbearkey,
+# dbclient and scp its names. No host key: `sshd on` makes a machine's own.
+# tools/db-build.sh compiles again only when the tree changed; DB_LINK: the
+# server alone, not its known-answer test and benchmark
+DB_LINK=dropbearmulti C4LC32=$C4LC32 G=$G tools/db-build.sh 32 $PB/lib/libc.c4s $DISK $OUT/build-dropbear
 
 # The games (games/README.md): each one checked out links itself for C4IX
 # here, from the objects its c4.mk made, against the libc kept from the

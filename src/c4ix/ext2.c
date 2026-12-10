@@ -85,7 +85,13 @@ static int rd32(char *p) { return (p[0] & 255) | (p[1] & 255) << 8 | (p[2] & 255
 static void wr16(char *p, int v) { p[0] = v; p[1] = v >> 8; }
 static void wr32(char *p, int v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }
 
-static int e2_now(struct e2fs *fs) { return fs->base_time + __time() / 1000; }
+// the date (sys.c k_wall), where the machine has one; else the disk's own
+// last time carried on by the time since the mount
+static int e2_now(struct e2fs *fs) {
+    int ms, s;
+    if ((s = k_wall(&ms))) return s;
+    return fs->base_time + __time() / 1000;
+}
 static int e2_cmp(char *a, char *b) {
     while (*a && *a == *b) { ++a; ++b; }
     return (*a & 255) - (*b & 255);
@@ -1462,7 +1468,8 @@ int ext2_mkfs(int dev, int bsize, char *label) {
     if (!(sb = vfs_malloc(1024)) || !(gdt = vfs_malloc(gdtb * bsize)) || !(bm = vfs_malloc(bsize)) ||
         !(zero = vfs_malloc(bsize * 16)) || !(ib = vfs_malloc(256))) return 0 - 1;
     memset(sb, 0, 1024); memset(gdt, 0, gdtb * bsize); memset(zero, 0, bsize * 16);
-    t = __time() / 1000 + 1700000000;           // no calendar here: a plausible one, the same each boot
+    if (!(t = k_wall(&k)))                      // the date; else a plausible one, the same each boot
+        t = __time() / 1000 + 1700000000;
     free_b = 0; free_i = 0;
     rootb = 0; lfb = 0;
     ok = 1;

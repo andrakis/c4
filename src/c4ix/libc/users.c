@@ -6,7 +6,7 @@
 //   group   NAME:PASSWORD:GID:MEMBER,MEMBER...
 // Everything in C4IX runs as root. Where /etc/passwd is not there, or does
 // not name root, root is there anyway: uid 0, gid 0, its home $HOME or /
-// (as an empty home field is: the disk's /etc/passwd leaves root's empty),
+// (as an empty home field is; the disk's /etc/passwd says /root),
 // its password "x" (its hash in /etc/shadow, if anywhere); and so is the
 // group root, gid 0. A field past a line's end is empty; an empty number in
 // /etc/shadow is -1, as glibc reads it.

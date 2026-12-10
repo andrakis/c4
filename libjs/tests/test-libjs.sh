@@ -121,9 +121,11 @@ node libjs/tests/test-or1k.mjs   || fail=1   # Linux on OpenRISC 1000 (jor1k, li
 }
 
 # ---- the hypervisor (hv.js): C4IX as VM 0 under cli.js --hv, two guests on
-# threads, a disk kept across a restart, pings, the networks, the cap ----------------------
+# threads, a disk kept across a restart, pings, names in use, the networks, the cap;
+# Machines' Create VM on VM 0's desktop -----------------------------------------------
 part_hv () {
 node libjs/tests/test-hv.mjs "$IMAGES" || fail=1
+IMAGES="$IMAGES" node libjs/tests/test-desktop-hv.mjs || fail=1  # Machines' Create VM on VM 0's desktop: its form, a machine made, its name refused again
 }
 
 # ---- machines booted and driven ------------------------------------------
@@ -149,6 +151,7 @@ node libjs/tests/test-lazy-src.mjs || fail=1     # the games' sources: lazy in /
 node libjs/tests/test-lazy-root.mjs || fail=1    # C4IX's root archive read from drive 1, cached, dropped when short
 node libjs/tests/test-c4ix-cpu.mjs || fail=1
 node libjs/tests/test-c4ix-sigh.mjs || fail=1
+node libjs/tests/test-c4ix-noecho.mjs || fail=1   # a password typed at passwd and cryptpw is not shown
 node libjs/tests/test-c4ix-mmu.mjs || fail=1   # the MMU: a wild write is killed, the kernel and others carry on
 node libjs/tests/test-c4ix-guard.mjs || fail=1   # the boot stack's guard: a program run off the end of the heap
 node libjs/tests/test-c4ix-spawn.mjs || fail=1   # the shell says why a program did not start: not there, no memory, will not load
@@ -480,6 +483,35 @@ if echo "$out" | sed -n '/^htons 0x1234/,/nettest: done/p' | cmp -s - src/c4ix/l
     ok "nettest: BSD sockets over loopback, and the names"
 else bad "nettest: BSD sockets over loopback, and the names"
      echo "$out" | sed -n '/^htons 0x1234/,/nettest: done/p' | diff - src/c4ix/libc/tests/nettest.txt | head -10; fi
+
+# The date and random numbers TLS needs (docs/c4ix-tls.md, TLS0): libjs's
+# world window (world.js), the kernel's generator, /dev/urandom, and libc's
+# getrandom, clock_gettime and time; randtest.txt, line by line; and date
+out=$(printf 'randtest\ndate\nexit\n' | \
+      timeout 300 $LIBJS -m 64 -c 2000000000 -d $IMAGES/disk $IMAGES/c4ix32.c4r 2>/dev/null)
+if echo "$out" | sed -n '/^getrandom 32: /,/randtest: done/p' | cmp -s - src/c4ix/libc/tests/randtest.txt; then
+    ok "randtest: getrandom, /dev/urandom, clock_gettime and time() as the date"
+else bad "randtest: getrandom, /dev/urandom, clock_gettime and time() as the date"
+     echo "$out" | sed -n '/^getrandom 32: /,/randtest: done/p' | diff - src/c4ix/libc/tests/randtest.txt | head -10; fi
+if echo "$out" | grep -qE '^[A-Z][a-z][a-z] [A-Z][a-z][a-z] [ 0-9][0-9] [0-9][0-9]:[0-9][0-9]:[0-9][0-9] UTC 20[2-9][0-9]$'; then
+    ok "date: the host's date"
+else bad "date: the host's date"; echo "$out" | grep -i -E 'date|UTC' | head -3; fi
+
+# Pseudo-terminals (docs/c4ix-ssh.md, S1): a pair, the kernel's line
+# discipline (cooked lines and their echo, raw with VMIN and VTIME, the
+# console's ESC _ T modes), Ctrl-C and Ctrl-\ to the foreground group
+# only, the size and SIGWINCH, and the hang-up; ptytest.txt, line by line,
+# with the MMU and without (its children are vfork and execve's). After the
+# root archive's unpack (task 4), which without the MMU needs most of the
+# heap while it runs
+for mmu in "$LIBJS:with the MMU" "node libjs/cli.js:without the MMU"; do
+  out=$(printf 'wait 4\nptytest\nexit\n' | \
+        timeout 600 ${mmu%%:*} -m 64 -c 4000000000 -d $IMAGES/disk $IMAGES/c4ix32.c4r 2>/dev/null)
+  if echo "$out" | sed -n '/^pair: master/,/ptytest: done/p' | cmp -s - src/c4ix/libc/tests/ptytest.txt; then
+      ok "ptytest ${mmu#*:}: ptys, their line discipline, Ctrl-C to the foreground job, SIGWINCH, the hang-up"
+  else bad "ptytest ${mmu#*:}: ptys, their line discipline, Ctrl-C to the foreground job, SIGWINCH, the hang-up"
+       echo "$out" | sed -n '/^pair: master/,/ptytest: done/p' | diff - src/c4ix/libc/tests/ptytest.txt | head -12; fi
+done
 
 # Busybox's network applets (docs/busybox-port.md), over loopback: what
 # src/tests/bbport/bbnet.sh checks, with the MMU and without -- httpd

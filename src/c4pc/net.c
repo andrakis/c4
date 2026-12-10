@@ -104,6 +104,12 @@ void (*net_card_fn)(const u8 *f, u32 len);
 const u8 *net_card_mac;
 void (*net_promisc_fn)(int on);
 unsigned long long net_lan_counts[3];  /* frames from the card dropped: no port's; ours coming back; out */
+/* the card looked at by the processor of a machine that reads its own
+ * card's STATUS (each ms, C4IX's net_tick) or sends: CPU 0 may be busy
+ * for many ms, and a gigabit fills the PC's card's ring in one. Its
+ * counts for C_NETINFO */
+int (*net_card_poll_fn)(void);
+int (*net_card_info_fn)(char *s, int max);
 
 static void sw_lock(void) { while (__atomic_exchange_n(&sw_lk, 1, __ATOMIC_ACQUIRE)) __builtin_ia32_pause(); }
 static void sw_unlock(void) { __atomic_store_n(&sw_lk, 0, __ATOMIC_RELEASE); }
@@ -462,7 +468,9 @@ int net_port_addr(int id, u32 *ip, int *seg) {
  *   network I NAME nat BASE/BITS gw G outside|hostonly frames F bytes B rout O rin I hostonly H other X
  *   network 1 lan bridge card yes|no frames F bytes B
  *   port ID NAME net I|none ip A up|down rx R tx T rxbytes RB txbytes TB drops D
- * counts at 32 bits (they wrap) */
+ *   card e1000 rx R tx T rxbytes RB txbytes TB txfull F missed M overruns O
+ *     ringfull G rxbad X rxstuck S txstuck U resets Z  (the PC's card, e1000_info)
+ * counts at 32 bits (they wrap), the card's whole */
 int net_info_all(char *s, int max) {
   unsigned long long rc[NNET][4];
   int k = 0;
@@ -497,6 +505,7 @@ int net_info_all(char *s, int max) {
     k = put(s, k, " drops "); k = putn(s, k, (u32)p->drops);
     s[k++] = '\n';
   }
+  if (net_card_info_fn && k < max - 500) k += net_card_info_fn(s + k, max - k);
   s[k] = 0;
   sw_unlock();
   return k;
@@ -527,7 +536,9 @@ i32 net_rd(machine *m, u32 a) {
   struct netport *p = m->dv->net;
   if (!p) return 0;
   switch (a) {
-    case R_STATUS: return (p->seg != SEG_NONE ? 1 : 0) | (p->head != p->tail ? 2 : 0) | (p->changed ? 4 : 0);
+    case R_STATUS:
+      if (net_card_poll_fn) net_card_poll_fn();
+      return (p->seg != SEG_NONE ? 1 : 0) | (p->head != p->tail ? 2 : 0) | (p->changed ? 4 : 0);
     case R_MAC0: return (i32)((u32)p->mac[0] | (u32)p->mac[1] << 8 | (u32)p->mac[2] << 16 | (u32)p->mac[3] << 24);
     case R_MAC1: return (i32)((u32)p->mac[4] | (u32)p->mac[5] << 8);
     case R_IP: return (i32)p->ip;
@@ -554,6 +565,7 @@ void net_wr(machine *m, u32 a, i32 v) {
     if (dev_dma_read(m, p->addr, p->len, f) != p->len) return;
     sw_send(p, f, p->len);
     p->result = (i32)p->len;
+    if (net_card_poll_fn) net_card_poll_fn();
   } else if (v == C_RECV) {
     if (__atomic_load_n(&p->head, __ATOMIC_ACQUIRE) == p->tail) { p->result = 0; return; }
     u32 at = p->tail % NQ, n = p->qlen[at];

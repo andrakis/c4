@@ -13,6 +13,18 @@ typedef unsigned short sa_family_t;
 
 enum { AF_UNSPEC = 0, AF_UNIX = 1, AF_LOCAL = 1, AF_INET = 2, AF_INET6 = 10,
        PF_UNSPEC = 0, PF_UNIX = 1, PF_LOCAL = 1, PF_INET = 2, PF_INET6 = 10 };
+// ... and macros of themselves, as glibc's are, for a program that asks
+// #ifdef AF_INET6 (Dropbear's fake-rfc2553.h would make its own)
+#define AF_UNSPEC AF_UNSPEC
+#define AF_UNIX AF_UNIX
+#define AF_LOCAL AF_LOCAL
+#define AF_INET AF_INET
+#define AF_INET6 AF_INET6
+#define PF_UNSPEC PF_UNSPEC
+#define PF_UNIX PF_UNIX
+#define PF_LOCAL PF_LOCAL
+#define PF_INET PF_INET
+#define PF_INET6 PF_INET6
 enum { SOCK_STREAM = 1, SOCK_DGRAM = 2, SOCK_RAW = 3,
        SOCK_RDM = 4, SOCK_SEQPACKET = 5, // Linux numbers; socket() refuses them
        SOCK_NONBLOCK = 2048,            // C4IX's O_NONBLOCK, as Linux's is its own

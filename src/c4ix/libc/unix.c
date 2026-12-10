@@ -102,7 +102,7 @@ int open(char *path, int flags, ...) {
     int fd, st[4];
     struct stat s;
     if ((flags & O_DIRECTORY) && stat(path, &s) == 0 && !S_ISDIR(s.st_mode)) return fail(ENOTDIR);
-    fd = uopen(path, flags & (O_ACCMODE | O_CREAT | O_TRUNC | O_NONBLOCK | O_APPEND | O_EXCL));
+    fd = uopen(path, flags & (O_ACCMODE | O_CREAT | O_TRUNC | O_NONBLOCK | O_APPEND | O_EXCL | O_NOCTTY));
     if (fd >= 0) return fd;
     if (ustat(path, st) == 0) return fail((flags & O_EXCL) && (flags & O_CREAT) ? EEXIST : EACCES);
     return fail(ENOENT);
@@ -216,33 +216,30 @@ int mkdir(char *path, int mode) {
 }
 int chdir(char *path) { return uchdir(path) < 0 ? fail(ENOENT) : 0; }
 char *getcwd(char *buf, int n) { if (ugetcwd(buf, n) < 0) { errno = ERANGE; return 0; } return buf; }
-int isatty(int fd) { return fd >= 0 && fd <= 2; }
+// 0 to 2 are the console's or a Terminal's (what they are is not asked);
+// past them, a pty's slave or master (posix.c's; the bare machine's has none, bareu.c)
+int __libc_ptykind(int fd);
+int isatty(int fd) { return fd >= 0 && (fd <= 2 || __libc_ptykind(fd) > 0); }
 unsigned int sleep(unsigned int s) { umsleep(s * 1000); return 0; }
 int usleep(int us) { umsleep(us / 1000); return 0; }
 
-// rename(from, to): C4IX renames within a directory; a move elsewhere is
-// a copy and an unlink
+// rename(from, to): the kernel moves FROM anywhere on its filesystem,
+// replacing what TO names; to another filesystem it says EXDEV, and mv
+// copies. To the kernel a TO with no '/' is a name in FROM's directory, so
+// one of the working directory's goes as "./TO". (Bare machines and C4DOS,
+// whose urename is a copy and a delete, take TO as a path.)
 int rename(char *from, char *to) {
-    char *base, *fdir, *tdir, *buf;
-    int k, fd, st[4], n;
-    base = strrchr(to, '/');
-    fdir = strrchr(from, '/');
-    k = base ? base - to : 0;
-    if ((fdir ? fdir - from : 0) == k && !strncmp(from, to, k)) {
-        if (ustat(to, st) == 0) uunlink(to);
-        return urename(from, base ? base + 1 : to) < 0 ? fail(ENOENT) : 0;
+    char *t;
+    int r;
+    t = 0;
+    if (strchr(from, '/') && !strchr(to, '/')) {
+        if (!(t = malloc(strlen(to) + 3))) return fail(ENOMEM);
+        t[0] = '.'; t[1] = '/';
+        strcpy(t + 2, to);
     }
-    if (ustat(from, st) < 0 || st[0] != 2) return fail(ENOENT);
-    if ((fd = uopen(from, O_RDONLY)) < 0) return fail(ENOENT);
-    buf = malloc(st[1] + 1);
-    n = uread(fd, buf, st[1]);
-    uclose(fd);
-    if ((fd = uopen(to, O_WRONLY | O_CREAT | O_TRUNC)) < 0) { free(buf); return fail(ENOENT); }
-    if (n > 0) write(fd, buf, n);
-    uclose(fd);
-    free(buf);
-    uunlink(from);
-    return 0;
+    r = urename(from, t ? t : to);
+    if (t) free(t);
+    return r < 0 ? fail(0 - r) : 0;
 }
 
 int access(char *path, int mode) {
@@ -328,6 +325,7 @@ struct dirent *readdir(DIR *d) {
     if (d->index >= d->n) return 0;
     strcpy(d->ent->d_name, d->names + d->index * 64);
     d->ent->d_type = d->dirs[d->index] ? DT_DIR : DT_REG;
+    d->ent->d_ino = d->index + 1;
     ++d->index;
     return d->ent;
 }
@@ -487,11 +485,50 @@ time_t mktime(struct tm *tm) {
     return days * 86400 + tm->tm_hour * 3600 + tm->tm_min * 60 + tm->tm_sec;
 }
 
+// The date where the machine has one (the kernel's SYS_CLOCK, from the
+// host: docs/c4ix-tls.md), else the seconds since the boot, as before
 time_t time(time_t *t) {
-    int s;
-    s = __time() / 1000;
+    int s, ts[2];
+    if (uclock(0, ts) == 0) s = ts[0];
+    else s = __time() / 1000;
     if (t) *t = s;
     return s;
+}
+
+// Linux's clocks: the realtime ones are the date (the boot's seconds on a
+// machine without one); every other the time since the start
+int clock_gettime(clockid_t id, struct timespec *tp) {
+    int ts[2];
+    if (id < 0 || id > CLOCK_BOOTTIME) return fail(EINVAL);
+    if ((id != CLOCK_REALTIME && id != CLOCK_REALTIME_COARSE) || uclock(0, ts) < 0) uclock(1, ts);
+    if (tp) { tp->tv_sec = ts[0]; tp->tv_nsec = ts[1]; }
+    return 0;
+}
+int clock_getres(clockid_t id, struct timespec *res) {
+    if (id < 0 || id > CLOCK_BOOTTIME) return fail(EINVAL);
+    if (res) { res->tv_sec = 0; res->tv_nsec = 1000000; }   // a millisecond
+    return 0;
+}
+
+// The kernel's random bytes (SYS_GETRANDOM, /dev/urandom's): never waits,
+// so GRND_NONBLOCK and GRND_RANDOM change nothing
+ssize_t getrandom(void *buf, size_t len, unsigned flags) {
+    char *p;
+    int n, r;
+    if (flags & ~(GRND_NONBLOCK | GRND_RANDOM | GRND_INSECURE)) return fail(EINVAL);
+    p = (char *)buf;
+    n = 0;
+    while (n < (int)len) {
+        r = ugetrandom(p + n, (int)len - n > 4096 ? 4096 : (int)len - n);
+        if (r <= 0) return n ? n : fail(EIO);
+        n = n + r;
+    }
+    return n;
+}
+// OpenBSD's: at most 256 bytes, all of them or none
+int getentropy(void *buf, size_t len) {
+    if ((int)len < 0 || (int)len > 256) return fail(EIO);
+    return getrandom(buf, len, 0) == (int)len ? 0 : -1;
 }
 
 int clock() { return __time(); }

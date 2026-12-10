@@ -1563,6 +1563,13 @@ int sys_dispatch(int num, int *args) {
         f->vn->size = 0; f->vn->rpos = 0;
         sched_unlock();
         return num;
+    // A terminal's size on its pipes, and SIGWINCH to its job (c4ix.h)
+    case SYS_WINSZ:
+        if (args[0] == 2) return sched_winch_below(task_get(args[1]));
+        if (!t || !(f = fd_get(t, args[1])) || f->vn->type != VN_PIPE || args[0] > 1) return -1;
+        if (args[0] == 0) return f->vn->winsz ? f->vn->winsz : -1;
+        f->vn->winsz = args[2];
+        return 0;
     // the first args[2] words of the ST_* record; 0 asks for the four
     // there were before M7c
     case SYS_STAT:     return vfs_stat((char *)args[0], (int *)args[1], args[2]);

@@ -15,11 +15,11 @@
 #include "winkit.h"
 #include "textgrid.h"
 
-enum { COLS = TG_COLS, ROWS = TG_ROWS, CW = TG_CW, CH = TG_CH, RUNMAX = TG_RUNMAX,
+enum { CW = TG_CW, CH = TG_CH, RUNMAX = TG_RUNMAX,
        HIST_N = TG_HIST, HIST_W = TG_HIST_W, SB_ROWS = TG_SB_ROWS };
 
 int tg_pal[256];
-static char tmp[128];
+static char tmp[TG_MAXC + 8];
 
 // xterm's 256 colours: the 16 VGA ones, a 6x6x6 cube, 24 greys.
 static int vga[16] = { 0x000000, 0xaa0000, 0x00aa00, 0xaa5500, 0x0000aa, 0xaa00aa, 0x00aaaa, 0xc0c0c0,
@@ -48,17 +48,38 @@ static void clear(struct tgrid *t, int from, int to) {
     if (from >= to) return;
     k = from;
     while (k < to) { t->cell[k] = ' ' | (7 << 8) | (t->bg << 16); ++k; }
-    k = from / COLS;
-    while (k <= (to - 1) / COLS) { t->rowok[k] = 0; ++k; }
+    k = from / t->cols;
+    while (k <= (to - 1) / t->cols) { t->rowok[k] = 0; ++k; }
+}
+
+// The cells, the row cache and its counts for ROWS by COLS, as one block
+// at P (cell's)
+static void grid_point(struct tgrid *t, int *p, int cols, int rows) {
+    t->cell = p;
+    t->rowok = p + rows * cols;
+    t->rowk = t->rowok + rows;
+    t->runs = t->rowk + rows;
+    t->cols = cols; t->rows = rows;
+}
+
+// ... a new block, every row's cache to be built
+static int grid_alloc(struct tgrid *t, int cols, int rows) {
+    int *p, k;
+    if (!(p = (int *)wk_alloc((rows * cols + 2 * rows + rows * RUNMAX * 3) * sizeof(int)))) return 0;
+    grid_point(t, p, cols, rows);
+    k = 0;
+    while (k < rows) { t->rowok[k] = 0; ++k; }
+    return 1;
 }
 
 struct tgrid *tg_new(int win) {
     struct tgrid *t;
     palette();
     if (!(t = (struct tgrid *)wk_alloc(sizeof(struct tgrid)))) return 0;
-    if (!(t->sb = (int *)wk_alloc(SB_ROWS * COLS * sizeof(int)))) { wk_free((char *)t); return 0; }
+    if (!grid_alloc(t, TG_COLS, TG_ROWS)) { wk_free((char *)t); return 0; }
+    if (!(t->sb = (int *)wk_alloc(SB_ROWS * t->cols * sizeof(int)))) { wk_free((char *)t->cell); wk_free((char *)t); return 0; }
     t->win = win;
-    clear(t, 0, ROWS * COLS);
+    clear(t, 0, t->rows * t->cols);
     t->fg = 7; t->cursor = 1;
     return t;
 }
@@ -66,7 +87,89 @@ struct tgrid *tg_new(int win) {
 void tg_free(struct tgrid *t) {
     if (!t) return;
     wk_free((char *)t->sb);
+    wk_free((char *)t->cell);
     wk_free((char *)t);
+}
+
+// A row of SC cells as one of DC: cut, or padded with blanks.
+static void row_fit(int *dst, int dc, int *src, int sc) {
+    int c;
+    c = 0;
+    while (c < dc) { dst[c] = c < sc ? src[c] : ' ' | (7 << 8); ++c; }
+}
+
+// Row K back in the scrollback, 1 the newest.
+static int *sb_row(struct tgrid *t, int k) {
+    return t->sb + ((t->sbhead - k + SB_ROWS) % SB_ROWS) * t->cols;
+}
+
+static void ed_tail(struct tgrid *t, int from, int extra);
+
+int tg_resize(struct tgrid *t, int nc, int nr) {
+    int *sb, *ocell, k, r, drop, pull, ocols, orows;
+    if (nc < TG_MINC) nc = TG_MINC;
+    if (nc > TG_MAXC) nc = TG_MAXC;
+    if (nr < TG_MINR) nr = TG_MINR;
+    if (nr > TG_MAXR) nr = TG_MAXR;
+    if (nc == t->cols && nr == t->rows) return 1;
+    ocell = t->cell; ocols = t->cols; orows = t->rows;
+    if (!grid_alloc(t, nc, nr)) return 0;
+    sb = t->sb;
+    if (nc != ocols) {
+        // the scrollback again, oldest first from its start, each row cut or padded
+        if (!(sb = (int *)wk_alloc(SB_ROWS * nc * sizeof(int)))) {
+            wk_free((char *)t->cell);
+            grid_point(t, ocell, ocols, orows);
+            return 0;
+        }
+        k = 0;
+        while (k < t->sbn) {
+            row_fit(sb + k * nc, nc, t->sb + ((t->sbhead - t->sbn + k + SB_ROWS) % SB_ROWS) * ocols, ocols);
+            ++k;
+        }
+        wk_free((char *)t->sb);
+        t->sbhead = t->sbn % SB_ROWS;
+    }
+    t->sb = sb;
+    // Fewer rows: those above the cursor that no longer fit go to the
+    // scrollback. More, with the text at the foot: rows come back from it.
+    drop = t->cy + 1 - nr;
+    if (drop < 0) drop = 0;
+    pull = 0;
+    if (nr > orows && t->cy == orows - 1) pull = nr - orows < t->sbn ? nr - orows : t->sbn;
+    k = 0;
+    while (k < drop) {
+        row_fit(t->sb + t->sbhead * nc, nc, ocell + k * ocols, ocols);
+        t->sbhead = (t->sbhead + 1) % SB_ROWS;
+        if (t->sbn < SB_ROWS) ++t->sbn;
+        ++k;
+    }
+    r = 0;
+    while (r < nr) {
+        k = r - pull + drop;   // the old row this one is
+        if (r < pull) row_fit(t->cell + r * nc, nc, sb_row(t, pull - r), nc);
+        else if (k < orows) row_fit(t->cell + r * nc, nc, ocell + k * ocols, ocols);
+        else row_fit(t->cell + r * nc, nc, ocell, 0);
+        ++r;
+    }
+    t->sbn = t->sbn - pull;
+    t->sbhead = (t->sbhead - pull + SB_ROWS) % SB_ROWS;
+    wk_free((char *)ocell);
+    t->nscr = t->nscr + drop - pull;
+    t->cy = t->cy - drop + pull;
+    if (t->cx >= nc) t->cx = nc - 1;
+    t->wrap = 0;
+    t->view = 0; t->sel = 0; t->selecting = 0;
+    // a line being typed: drawn again from where it began, at the new width
+    if (t->llen) {
+        t->erow = t->erow - drop + pull;
+        if (t->erow < 0) { t->erow = 0; t->ecol = 0; }
+        if (t->ecol >= nc) t->ecol = nc - 1;
+        clear(t, t->erow * nc + t->ecol, nr * nc);
+        ed_tail(t, 0, 0);
+    }
+    wk_invalidate(t->win, 0, 0, 0, 0);
+    return 1;
 }
 
 // A scroll moves the cache with the cells: the rows are the same rows.
@@ -75,20 +178,20 @@ void tg_free(struct tgrid *t) {
 static void newline(struct tgrid *t) {
     t->cx = 0; t->wrap = 0;
     ++t->cy;
-    if (t->cy >= ROWS) {
-        memcpy(t->sb + t->sbhead * COLS, t->cell, COLS * sizeof(int));
+    if (t->cy >= t->rows) {
+        memcpy(t->sb + t->sbhead * t->cols, t->cell, t->cols * sizeof(int));
         t->sbhead = (t->sbhead + 1) % SB_ROWS;
         if (t->sbn < SB_ROWS) ++t->sbn;
         ++t->nscr;
         // looking back: stay on the same rows while new ones arrive
         if (t->view && t->view < t->sbn) ++t->view;
         if (t->llen) --t->erow;
-        memcpy(t->cell, t->cell + COLS, (ROWS - 1) * COLS * sizeof(int));
-        memcpy(t->runs, t->runs + RUNMAX * 3, (ROWS - 1) * RUNMAX * 3 * sizeof(int));
-        memcpy(t->rowok, t->rowok + 1, (ROWS - 1) * sizeof(int));
-        memcpy(t->rowk, t->rowk + 1, (ROWS - 1) * sizeof(int));
-        clear(t, (ROWS - 1) * COLS, ROWS * COLS);
-        t->cy = ROWS - 1;
+        memcpy(t->cell, t->cell + t->cols, (t->rows - 1) * t->cols * sizeof(int));
+        memcpy(t->runs, t->runs + RUNMAX * 3, (t->rows - 1) * RUNMAX * 3 * sizeof(int));
+        memcpy(t->rowok, t->rowok + 1, (t->rows - 1) * sizeof(int));
+        memcpy(t->rowk, t->rowk + 1, (t->rows - 1) * sizeof(int));
+        clear(t, (t->rows - 1) * t->cols, t->rows * t->cols);
+        t->cy = t->rows - 1;
     }
 }
 
@@ -102,10 +205,10 @@ static int attr(struct tgrid *t) {
 
 static void putc_(struct tgrid *t, int c) {
     if (t->wrap) newline(t);
-    t->cell[t->cy * COLS + t->cx] = (c & 255) | attr(t);
+    t->cell[t->cy * t->cols + t->cx] = (c & 255) | attr(t);
     t->rowok[t->cy] = 0;
     ++t->cx;
-    if (t->cx >= COLS) { t->cx = COLS - 1; t->wrap = 1; }
+    if (t->cx >= t->cols) { t->cx = t->cols - 1; t->wrap = 1; }
 }
 
 static void sgr(struct tgrid *t) {
@@ -156,20 +259,20 @@ static void csi(struct tgrid *t, int fin) {
     else if (fin == 'G') t->cx = n - 1;
     else if (fin == 'd') t->cy = n - 1;
     else if (fin == 'J') {
-        if (p0 == 2 || p0 == 3) clear(t, 0, ROWS * COLS);
-        else if (p0 == 1) clear(t, 0, t->cy * COLS + t->cx + 1);
-        else clear(t, t->cy * COLS + t->cx, ROWS * COLS);
+        if (p0 == 2 || p0 == 3) clear(t, 0, t->rows * t->cols);
+        else if (p0 == 1) clear(t, 0, t->cy * t->cols + t->cx + 1);
+        else clear(t, t->cy * t->cols + t->cx, t->rows * t->cols);
     }
     else if (fin == 'K') {
-        if (p0 == 2) clear(t, t->cy * COLS, (t->cy + 1) * COLS);
-        else if (p0 == 1) clear(t, t->cy * COLS, t->cy * COLS + t->cx + 1);
-        else clear(t, t->cy * COLS + t->cx, (t->cy + 1) * COLS);
+        if (p0 == 2) clear(t, t->cy * t->cols, (t->cy + 1) * t->cols);
+        else if (p0 == 1) clear(t, t->cy * t->cols, t->cy * t->cols + t->cx + 1);
+        else clear(t, t->cy * t->cols + t->cx, (t->cy + 1) * t->cols);
     }
     else if ((fin == 'h' || fin == 'l') && t->priv && p0 == 25) t->cursor = fin == 'h';
     if (t->cx < 0) t->cx = 0;
     if (t->cy < 0) t->cy = 0;
-    if (t->cx >= COLS) t->cx = COLS - 1;
-    if (t->cy >= ROWS) t->cy = ROWS - 1;
+    if (t->cx >= t->cols) t->cx = t->cols - 1;
+    if (t->cy >= t->rows) t->cy = t->rows - 1;
 }
 
 // The window is drawn again only when the grid changed. The ESC _ commands
@@ -215,7 +318,7 @@ void tg_feed(struct tgrid *t, char *buf, int n) {
         else if (c == 10) newline(t);              // a tty turns \n into \r\n
         else if (c == 13) { t->cx = 0; t->wrap = 0; }
         else if (c == 8) { if (t->cx > 0) --t->cx; t->wrap = 0; }
-        else if (c == 9) { t->cx = (t->cx + 8) & ~7; if (t->cx >= COLS) t->cx = COLS - 1; }
+        else if (c == 9) { t->cx = (t->cx + 8) & ~7; if (t->cx >= t->cols) t->cx = t->cols - 1; }
         else if (c >= 32) putc_(t, c);
     }
     if (grid) wk_invalidate(t->win, 0, 0, 0, 0);
@@ -229,10 +332,10 @@ void tg_say(struct tgrid *t, char *s) { tg_feed(t, s, ui_len(s)); }
 // Put the cursor at character i of the line being typed.
 static void ed_goto(struct tgrid *t, int i) {
     int k;
-    k = t->erow * COLS + t->ecol + i;
+    k = t->erow * t->cols + t->ecol + i;
     if (k < 0) k = 0;
-    if (k >= ROWS * COLS) { t->cy = ROWS - 1; t->cx = COLS - 1; t->wrap = 1; return; }
-    t->cy = k / COLS; t->cx = k % COLS; t->wrap = 0;
+    if (k >= t->rows * t->cols) { t->cy = t->rows - 1; t->cx = t->cols - 1; t->wrap = 1; return; }
+    t->cy = k / t->cols; t->cx = k % t->cols; t->wrap = 0;
 }
 
 // Draw the line from character `from` to its end, then `extra` blanks
@@ -317,15 +420,15 @@ void tg_interrupt(struct tgrid *t) {
 }
 
 void tg_clear_screen(struct tgrid *t) {
-    clear(t, 0, ROWS * COLS); t->cx = 0; t->cy = 0; wk_redraw_all();
+    clear(t, 0, t->rows * t->cols); t->cx = 0; t->cy = 0; wk_redraw_all();
     if (t->llen) { t->erow = 0; t->ecol = 0; ed_tail(t, 0, 0); }
 }
 
 int tg_key(struct tgrid *t, int code, int ch, int mods) {
     int i, n;
     // the scrollback: PgUp and PgDn, a screen at a time
-    if (!ch && code == KEY_PGUP) { tg_scroll(t, ROWS - 1); return 0; }
-    if (!ch && code == KEY_PGDN) { tg_scroll(t, 1 - ROWS); return 0; }
+    if (!ch && code == KEY_PGUP) { tg_scroll(t, t->rows - 1); return 0; }
+    if (!ch && code == KEY_PGDN) { tg_scroll(t, 1 - t->rows); return 0; }
     // anything else is typing, which happens at the bottom
     if (t->view) { t->view = 0; wk_redraw_all(); }
     // a line starts where the cursor is when its first key comes
@@ -390,7 +493,7 @@ int tg_key(struct tgrid *t, int code, int ch, int mods) {
 // the scroll bar beside the grid: its top is the oldest row kept
 void tg_mouse(struct tgrid *t, int ev, int x, int y) {
     int r, bx, bh;
-    bx = COLS * CW + 4; bh = ROWS * CH + 4;
+    bx = t->cols * CW + 4; bh = t->rows * CH + 4;
     if (ev == E_WHEEL) { tg_scroll(t, 0 - 3 * y); return; }
     if (ev == E_MOVE) {
         r = ui_scroll_drag(bx, 0, y);
@@ -398,7 +501,7 @@ void tg_mouse(struct tgrid *t, int ev, int x, int y) {
         return;
     }
     if (ev == E_DOWN) {
-        r = ui_scroll_click(x, y, bx, 0, bh, t->sbn + ROWS, ROWS, t->sbn - t->view);
+        r = ui_scroll_click(x, y, bx, 0, bh, t->sbn + t->rows, t->rows, t->sbn - t->view);
         if (r >= 0) { t->view = t->sbn - r; if (t->view < 0) t->view = 0; if (t->view > t->sbn) t->view = t->sbn; wk_redraw_all(); }
     }
 }
@@ -417,10 +520,10 @@ static int *row_of(struct tgrid *t, int l) {
     d = t->nscr - l;
     if (d > 0) {
         if (d > t->sbn) return 0;
-        return t->sb + ((t->sbhead - d + SB_ROWS) % SB_ROWS) * COLS;
+        return t->sb + ((t->sbhead - d + SB_ROWS) % SB_ROWS) * t->cols;
     }
-    if (0 - d >= ROWS) return 0;
-    return t->cell + (0 - d) * COLS;
+    if (0 - d >= t->rows) return 0;
+    return t->cell + (0 - d) * t->cols;
 }
 
 // the columns of line l the selection takes, a to b: 0 if none
@@ -432,7 +535,7 @@ static int sel_cols(struct tgrid *t, int l, int *a, int *b) {
     if (l < l0 || l > l1) return 0;
     if (t->sel == 2) { *a = c0 < c1 ? c0 : c1; *b = c0 < c1 ? c1 : c0; return 1; }
     *a = l == l0 ? c0 : 0;
-    *b = l == l1 ? c1 : COLS - 1;
+    *b = l == l1 ? c1 : t->cols - 1;
     return 1;
 }
 
@@ -440,9 +543,9 @@ void tg_select(struct tgrid *t, int ev, int x, int y, int block) {
     int l, c, r;
     c = x / CW; r = y / CH;
     if (x < 0 || c < 0) c = 0;
-    if (c >= COLS) c = COLS - 1;
+    if (c >= t->cols) c = t->cols - 1;
     if (y < 0 || r < 0) r = 0;
-    if (r >= ROWS) r = ROWS - 1;
+    if (r >= t->rows) r = t->rows - 1;
     l = t->nscr - t->view + r;
     if (ev == E_DOWN) {
         if (t->sel) wk_invalidate(t->win, 0, 0, 0, 0);
@@ -460,7 +563,7 @@ void tg_select(struct tgrid *t, int ev, int x, int y, int block) {
 void tg_select_all(struct tgrid *t) {
     t->sel = 1; t->selecting = 0;
     t->sl0 = t->nscr - t->sbn; t->sc0 = 0;
-    t->sl1 = t->nscr + ROWS - 1; t->sc1 = COLS - 1;
+    t->sl1 = t->nscr + t->rows - 1; t->sc1 = t->cols - 1;
     wk_invalidate(t->win, 0, 0, 0, 0);
 }
 
@@ -474,17 +577,17 @@ void tg_unselect(struct tgrid *t) {
 int tg_copy(struct tgrid *t, int all) {
     int l, la, lb, a, b, n, end, start, v, *row;
     char *s;
-    if (all) { la = t->nscr - t->sbn; lb = t->nscr + ROWS - 1; }
+    if (all) { la = t->nscr - t->sbn; lb = t->nscr + t->rows - 1; }
     else {
         if (!t->sel) return 0;
         la = t->sl0 < t->sl1 ? t->sl0 : t->sl1;
         lb = t->sl0 < t->sl1 ? t->sl1 : t->sl0;
     }
-    if (!(s = wk_alloc((lb - la + 1) * (COLS + 1) + 1))) return 0;
+    if (!(s = wk_alloc((lb - la + 1) * (t->cols + 1) + 1))) return 0;
     n = 0; end = 0;
     l = la;
     while (l <= lb) {
-        a = 0; b = COLS - 1;
+        a = 0; b = t->cols - 1;
         if ((row = row_of(t, l)) && (all || sel_cols(t, l, &a, &b))) {
             start = n;
             while (a <= b) { v = row[a] & 255; s[n] = v >= 32 && v < 127 ? v : ' '; ++n; ++a; }
@@ -508,14 +611,14 @@ int tg_copy(struct tgrid *t, int all) {
 // rowk -1 and is drawn from its cells every time.
 static void row_build(struct tgrid *t, int r) {
     int c, k, f, b, start, blank, *row, *run;
-    row = t->cell + r * COLS;
+    row = t->cell + r * t->cols;
     run = t->runs + r * RUNMAX * 3;
     k = 0;
     c = 0;
-    while (c < COLS) {
+    while (c < t->cols) {
         b = (row[c] >> 16) & 255;
         start = c;
-        while (c < COLS && ((row[c] >> 16) & 255) == b) ++c;
+        while (c < t->cols && ((row[c] >> 16) & 255) == b) ++c;
         if (b) {
             if (k == RUNMAX) { t->rowk[r] = 0 - 1; t->rowok[r] = 1; return; }
             run[3 * k] = start; run[3 * k + 1] = c - start; run[3 * k + 2] = b;
@@ -523,11 +626,11 @@ static void row_build(struct tgrid *t, int r) {
         }
     }
     c = 0;
-    while (c < COLS) {
+    while (c < t->cols) {
         f = (row[c] >> 8) & 255;
         start = c;
         blank = 1;
-        while (c < COLS && ((row[c] >> 8) & 255) == f) { if ((row[c] & 255) != ' ') blank = 0; ++c; }
+        while (c < t->cols && ((row[c] >> 8) & 255) == f) { if ((row[c] & 255) != ' ') blank = 0; ++c; }
         if (!blank) {
             if (k == RUNMAX) { t->rowk[r] = 0 - 1; t->rowok[r] = 1; return; }
             run[3 * k] = start; run[3 * k + 1] = c - start; run[3 * k + 2] = (1 << 8) | f;
@@ -541,7 +644,7 @@ static void row_build(struct tgrid *t, int r) {
 // n characters of row r from column c, into tmp
 static void row_text(struct tgrid *t, int r, int c, int n) {
     int i, *row;
-    row = t->cell + r * COLS + c;
+    row = t->cell + r * t->cols + c;
     i = 0;
     while (i < n) { tmp[i] = row[i] & 255; ++i; }
     tmp[n] = 0;
@@ -549,22 +652,22 @@ static void row_text(struct tgrid *t, int r, int c, int n) {
 
 // A row from its cells, at screen row r: the grid's own, or one from the
 // scrollback.
-static void row_scan(int *row, int r, int ox, int oy) {
+static void row_scan(int *row, int cols, int r, int ox, int oy) {
     int c, k, a, f, b, start;
     char *s;
     c = 0;
-    while (c < COLS) {
+    while (c < cols) {
         b = (row[c] >> 16) & 255;
         start = c;
-        while (c < COLS && ((row[c] >> 16) & 255) == b) ++c;
+        while (c < cols && ((row[c] >> 16) & 255) == b) ++c;
         if (b) d_rect(ox + start * CW, oy + r * CH, (c - start) * CW, CH, tg_pal[b]);
     }
     c = 0;
-    while (c < COLS) {
+    while (c < cols) {
         f = (row[c] >> 8) & 255;
         start = c;
         s = tmp;
-        while (c < COLS && ((row[c] >> 8) & 255) == f && c - start < 90) { *s = row[c] & 255; ++s; ++c; }
+        while (c < cols && ((row[c] >> 8) & 255) == f && c - start < 90) { *s = row[c] & 255; ++s; ++c; }
         *s = 0;
         k = 0; a = 0;
         while (tmp[k]) { if (tmp[k] != ' ') a = 1; ++k; }
@@ -579,18 +682,18 @@ void tg_draw(struct tgrid *t, int ox, int oy, int focused) {
     int r, k, n, g, v, *run;
     // Looking back, the top `view` rows come from the scrollback, the
     // newest of them last; the grid's rows follow, lower by as many.
-    ui_scrollbar(ox - 2 + COLS * CW + 4, oy - 2, ROWS * CH + 4, t->sbn + ROWS, ROWS, t->sbn - t->view);
+    ui_scrollbar(ox - 2 + t->cols * CW + 4, oy - 2, t->rows * CH + 4, t->sbn + t->rows, t->rows, t->sbn - t->view);
     v = t->view;
     r = 0;
-    while (r < v && r < ROWS) {
-        row_scan(t->sb + ((t->sbhead - v + r + 2 * SB_ROWS) % SB_ROWS) * COLS, r, ox, oy);
+    while (r < v && r < t->rows) {
+        row_scan(t->sb + ((t->sbhead - v + r + 2 * SB_ROWS) % SB_ROWS) * t->cols, t->cols, r, ox, oy);
         ++r;
     }
-    while (r < ROWS) {
+    while (r < t->rows) {
         g = r - v;
         if (!t->rowok[g]) row_build(t, g);
         n = t->rowk[g];
-        if (n < 0) row_scan(t->cell + g * COLS, r, ox, oy);
+        if (n < 0) row_scan(t->cell + g * t->cols, t->cols, r, ox, oy);
         run = t->runs + g * RUNMAX * 3;
         k = 0;
         while (k < n) {
@@ -605,7 +708,7 @@ void tg_draw(struct tgrid *t, int ox, int oy, int focused) {
     }
     // the selection, as a console shows it: black on the text's grey
     r = 0;
-    while (t->sel && r < ROWS) {
+    while (t->sel && r < t->rows) {
         if (sel_cols(t, t->nscr - v + r, &k, &n) && (run = row_of(t, t->nscr - v + r))) {
             d_rect(ox + k * CW, oy + r * CH, (n - k + 1) * CW, CH, tg_pal[7]);
             g = 0;

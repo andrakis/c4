@@ -543,6 +543,15 @@ $(C4DOS_DISK): c4dos-clock.c4r $(TESTS)/hello.c4r raycast-c4.c4r \
 hello32.c4r: c4cc32 $(TESTS)/hello.c
 	./c4cc32 -o $@ $(TESTS)/hello.c > /dev/null
 
+# The BIOS that node src/c4bb/sim/cli.js loads (src/c4bb/fw/README.md). make
+# c4bb-images builds it with its three smaller stages, the same way; a test
+# that runs the simulator depends on this, so it passes in a fresh checkout
+# (a copy worker's) too.
+FW_C4R := src/c4bb/fw/fw.c4r
+$(FW_C4R): $(LC32_BIN) $(C4LC_LISP) src/c4bb/fw/fw.c
+	$(call lc32,-c 64000000) -O -D FW_STAGE=3 -D FW_RAM=1 -D FW_DRIVES=1 -D FW_BOOT=1 \
+		src/c4bb/fw/fw.c $@ > /dev/null
+
 raycast-dos32.c4r: $(LC32_BIN) $(C4LC_LISP) $(TESTS)/raycast.c
 	$(call lc32,) -O -conforming -D RC_DOS=1 \
 		$(TESTS)/raycast.c $@ > /dev/null
@@ -3458,7 +3467,7 @@ C4PC.COM: $(C4PC_SRC)/dos/start.S $(C4PC_SRC)/dos/c4pcload.c $(C4PC_SRC)/dos/com
 # C4IX's programs this tree has that a C4PC_IMAGES built from another may
 # not (mount, umount, df, cp: the CD's), built as build-images.sh builds
 # them, and laid on the boot disk over its own, named in its manifest's BIN_ALL
-C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot install cc nice pin hostcp top vm detach eject ping ifconfig nc netstat httpd hload nslookup hostname date ftpserver sshd
+C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot install cc nice pin hostcp top vm detach eject ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd
 # vmd is vm under another name (its argv[0]: autostart)
 .c4pc/bin/c4ix-vmd.c4r: .c4pc/bin/c4ix-vm.c4r
 	cp $< $@
@@ -3866,7 +3875,7 @@ C4IX_PROGS := c4ix-hello.c4r c4ix-uhello.c4r c4ix-echo.c4r c4ix-wc.c4r \
               c4ix-spin.c4r c4ix-pin.c4r c4ix-nice.c4r c4ix-fmt.c4r c4ix-gui.c4r c4ix-desktop.c4r \
               c4ix-b4ke.c4r c4ix-cc.c4r c4ix-dmesg.c4r c4ix-free.c4r c4ix-mount.c4r c4ix-umount.c4r \
               c4ix-df.c4r c4ix-cp.c4r c4ix-mkfs.c4r c4ix-chmod.c4r \
-              c4ix-shutdown.c4r c4ix-reboot.c4r c4ix-install.c4r c4ix-hostname.c4r $(C4IX_ARC_PROGS)
+              c4ix-shutdown.c4r c4ix-reboot.c4r c4ix-install.c4r c4ix-hostname.c4r c4ix-stty.c4r $(C4IX_ARC_PROGS)
 # test-c4pc64.sh's (c4pc64-test-deps, above): the programs, and the
 # library ls loads beside them
 c4pc64-progs: $(C4IX_PROGS) libc4ix.c4s
@@ -4049,7 +4058,7 @@ test-c4lc-opassign: $(LC32_BIN) c4rlink32 libc-bare-objs
 PHONY += test-c4lc-opassign
 
 test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.c4r \
-           $(LC32_BIN) c4m32 c4rlink32 $(C4RDUMP) c4mp
+           $(LC32_BIN) c4m32 c4rlink32 $(C4RDUMP) c4mp $(FW_C4R)
 	./c4sp src/c4sp/lisp/c4lc-tokens.lisp src/tests/c4lc_lex_sample.c | cmp - src/c4sp/tests/expected/c4lc-tokens.txt
 	./c4m load-c4r.c -- c4sp.c4r src/c4sp/lisp/c4lc-tokens.lisp src/tests/c4lc_lex_sample.c | cmp - src/c4sp/tests/expected/c4lc-tokens.txt
 	./c4sp src/c4sp/lisp/c4lc-tokens.lisp -count src/c4cc/c4cc.c | grep -q "^tokens [0-9]"
@@ -4060,7 +4069,8 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	# test_illins.c are excluded because c4cc itself rejects them (c4lc
 	# fails at the same constructs); c4lc_pp.c, srcmap_probe.c and
 	# srcmap_link.c (test-srcmap's, which include a header) are excluded,
-	# and so is c4lc_bfl.c, whose -mms-bitfields structs are under #ifdef,
+	# and so are c4lc_bfl.c, whose -mms-bitfields structs are under #ifdef,
+	# and c4lc_typedef_paren.c (c4lc-decl.sh's), whose names are macros,
 	# because they are only
 	# meaningful with -P, c4lc_pp.c being the L9 preprocessor test (this
 	# sweep deliberately runs without it); the vararg tests go through
@@ -4068,7 +4078,7 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	for f in src/tests/*.c; do \
 		case $$f in \
 		*/genfloat.c|*/test_illins.c) continue;; \
-		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c) continue;; \
+		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c) continue;; \
 		*/oldtest_vararg*.c|*/oldvararg3.c|*/test_vprintf.c|*/vararg*.c) \
 			$(PREPROC) $$f > .c4lc_pp.c 2>/dev/null; \
 			./c4sp src/c4sp/lisp/c4lc-ast.lisp -check .c4lc_pp.c | grep -q "^parse ok" || exit 1;; \
@@ -4588,7 +4598,7 @@ c4ke32-nopm.c4r: c4cc32 $(C4KE_SRCS)
 # the same test on a kernel WITHOUT protected mode is part of the test:
 # it must fail, or the passing run proves nothing.
 test-task-mem: c4ke-pm.c4r c4ke32-pm.c4r c4ke32-nopm.c4r $(C4M) $(C4CC) c4cc32 $(TESTS)/test_leak.c \
-               $(TESTS)/test_pmputs.c
+               $(TESTS)/test_pmputs.c $(FW_C4R)
 	$(C4CC) -o .tm_leak.c4r $(U0) $(TESTS)/test_leak.c
 	$(C4M) load-c4r.c -- c4ke-pm.c4r .tm_leak.c4r | grep -q "test_leak: 12 rounds done"
 	@mkdir -p .tm_disk
@@ -4748,7 +4758,7 @@ test-c4rstrip: c4rstrip c4rstrip.c4r $(C4M) $(C4RDUMP) $(C4RLINK) hello.c4r fact
 # trailer; a damaged image is refused, not crashed on.
 SRCMAP_LOADERS64 = "$(C4M) load-c4r.c --" "./c4 c4l.c" "./c4mp" "$(OISC4)"
 SRCMAP_LOADERS32 = "./c4m32 load-c4r.c --" "node libjs/cli.js" "node src/c4bb/sim/cli.js"
-test-srcmap: c4sp c4sp32 $(LC64_BIN) $(LC32_BIN) c4 c4m c4m32 c4mp $(OISC4) $(C4RDUMP) $(C4RLINK) $(C4R_C4RLINK) c4rlink32 $(BIN_D)/b4ke.c4r $(C4KE_C4R) c4rstrip hello.c4r hello32.c4r
+test-srcmap: c4sp c4sp32 $(LC64_BIN) $(LC32_BIN) c4 c4m c4m32 c4mp $(OISC4) $(C4RDUMP) $(C4RLINK) $(C4R_C4RLINK) c4rlink32 $(BIN_D)/b4ke.c4r $(C4KE_C4R) c4rstrip hello.c4r hello32.c4r $(FW_C4R)
 	./c4sp src/c4sp/lisp/c4r-mapfixture.lisp hello.c4r .srcmap_f64.c4r > /dev/null
 	./c4sp32 src/c4sp/lisp/c4r-mapfixture.lisp hello32.c4r .srcmap_f32.c4r > /dev/null
 	$(C4RDUMP) -l .srcmap_f64.c4r | diff src/c4sp/tests/expected/srcmap-fixture.txt -

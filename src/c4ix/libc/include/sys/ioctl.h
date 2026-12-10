@@ -4,8 +4,10 @@
 // TCGETS and TCSETS (a struct termios *), its size (TIOCGWINSZ,
 // TIOCSWINSZ: SIGWINCH to its foreground group), TIOCSCTTY, TIOCNOTTY, its
 // foreground group and session, and the master's TIOCGPTN and TIOCSPTLCK.
-// Any other is ENOTTY -- TIOCGWINSZ elsewhere among them, so a program
-// takes its own default size (80 by 24 is what most take).
+// TIOCGWINSZ on a desktop Terminal's pipes reads the size it keeps there
+// (SYS_WINSZ; a Terminal resized sends SIGWINCH to its job). Any other is
+// ENOTTY -- TIOCGWINSZ elsewhere among them (the console too), so a
+// program takes its own default size (80 by 24 is what most take).
 
 #ifndef __C4IX_SYS_IOCTL_H
 #define __C4IX_SYS_IOCTL_H 1

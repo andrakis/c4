@@ -13,7 +13,7 @@ server. This document tracks that work. The reviewed plan, with its decisions, i
 |---|---|---|
 | **S0** | probe: Dropbear 2026.94 built by c4lc, its crypto checked and timed under C4IX | done, below; `dropbearkey -t` is blocked |
 | **S1** | pseudo-terminals: `/dev/ptmx` and `/dev/pts/N`, a line discipline in the kernel, termios, the size and `SIGWINCH`, sessions, the hang-up | done, below |
-| S2 | password logins: `dropbear -F -E` on a pty | to do |
+| **S2** | password logins: `dropbear -F -E`, a shell on a pty or a command, its status back | done, below |
 | S3 | keys and `sshd on` | to do; waits on S0's blocker |
 | S4 | reaching VMs: NAT, bridged, VM 0 | to do |
 | S5 | accelerators for the crypto | to do |
@@ -42,6 +42,7 @@ Dropbear 2026.94, `third_party/dropbear`:
 |---|---|
 | `0001-sntrup761-no-vla` | sntrup761's `Encode`, `Decode` and `Hash_prefix` use variable-length arrays, which c4lc does not have: each gets its largest size |
 | `0002-ltc-ulong32-c4` | libtomcrypt picks `ulong32` by platform macros, and c4lc defines none of them, so it became `unsigned long`: 64 bits wide on c4's 64-bit word, where Poly1305's carries and masks went wrong. `unsigned int` is 32 bits at both of c4's word sizes |
+| `0003-c4ix-sshd` | S2's server changes (below): it says it needs the MMU, no non-multiuser kernel check, and `MAX_AUTH_TRIES` tries exactly |
 
 ### The configuration (`localoptions.h`)
 
@@ -74,7 +75,7 @@ Dropbear 2026.94, `third_party/dropbear`:
 |---|---|---|---|
 | dropbearmulti | 822 KB | 1.51 MB | 280 KB |
 
-The images do not ship it yet; S2 puts it on the disk.
+The images do not ship it yet: tests lay it over the disk, and S3's `sshd on` is to put it there.
 
 ### What passes (`make test-dropbear`)
 
@@ -375,3 +376,98 @@ itself again, by vfork and execv, so it runs the same with the MMU and without. 
 It runs:
 - **test-libjs:** on libjs, with the MMU and without.
 - **test-c4pc:** on c4pc-host, with `--mmu` and `--no-mmu`.
+
+## S2: password logins
+
+`dropbear -F -E` runs in C4IX with the MMU, and OpenSSH's `ssh` logs in to it as root with a
+password: at a terminal, or to run one command and come back with its status.
+
+### A login
+
+- **The server:** `dropbear -F -E -p 22`. `-F` keeps it in front, and `-E` sends its log to its
+  standard error, which is the console. Its host key is `/etc/dropbear/dropbear_ed25519_host_key`
+  unless `-r` names another. S2 makes no key and ships none: S3's `sshd on` makes a machine's own.
+- **Each connection is a fork,** so the server needs the MMU. Without it, fork is `ENOSYS`, and the
+  server says so as it starts ("the server needs C4IX's MMU") instead of failing each connection.
+- **Before a login:** two connections at a time (`MAX_UNAUTH_CLIENTS` 2). A third is closed at once,
+  with no greeting. Each gets three tries at the password (`MAX_AUTH_TRIES` 3), then the server
+  closes it. Each check costs 2 s of `$5$`, so guessing is slow, and more than two at once is
+  refused.
+- **The password** is root's line in `/etc/shadow`, through `getspnam` and musl's `crypt`, as
+  ftpd's logins have it. Root is locked (`*`) until `passwd` sets one, and a locked root is
+  refused whatever is typed. Dropbear's `-g` and `-s` turn password logins off for root, or
+  for everyone.
+- **The shell** is the one `/etc/passwd` names: C4IX's `sh`, for root.
+  - **At a terminal** (`ssh host`, PuTTY): Dropbear opens a pty pair (S1's `openpty`) and runs
+    `-sh` on the slave, as a session leader whose controlling terminal it is. Ctrl+C goes to the
+    job in front and spares the shell (S1).
+  - **To run a command** (`ssh host CMD`): `sh -c CMD`, on pipes. The command's status, or
+    `exit`'s, is what the client ends with.
+- **The environment** Dropbear gives the shell, which the shell's programs get in turn: `USER`,
+  `LOGNAME`, `HOME`, `SHELL`, `PATH`, `TERM` (the client's), `SSH_TTY` (at a terminal),
+  `SSH_CONNECTION` and `SSH_CLIENT`. `HOME` is root's home in `/etc/passwd`. That is empty, so
+  libc's `users.c` gives the server's own `$HOME`, or `/`.
+- **Its end:** the shell's exit status goes back to the client, which ends with it.
+
+### What it took
+
+| where | what |
+|---|---|
+| kernel, `sched.c` | **SIGCHLD.** The kernel sent none. A task's end now sends it to its parent, when the parent has a handler for it (`task_sigchld`). A parent with none is not woken, since doing nothing is the default; nor one that ignores it (`SIG_IGN`, `SA_NOCLDWAIT`). Dropbear's handler reaps the shell, which is how it learns the exit status: before, `ssh host CMD` printed its output and never ended. tcpsvd waits for it too, when it has all the connections it takes. |
+| `sh` | **`sh -c CMD`**, which Dropbear runs for `ssh host CMD`. Its status is the last command's, or `exit`'s. <br> **`a ; b`**, one command after another. A `;` after a `#` that starts a word is the comment's. <br> **`$NAME` and `$?`** when they are the whole word: the environment's NAME, and the last command's status. Not inside a word, and there are still no quotes. |
+| libc, `netdb.h` | **`AI_*`, `EAI_*` and `NI_*` visible to `#ifdef`,** as macros of themselves, as S0 made `AF_*`. Dropbear's `fake-rfc2553.h` makes its own of those it cannot see, with other values: its `NI_NUMERICSERV` was libc's `NI_NOFQDN`, so `SSH_CONNECTION` named port 22 "ssh". |
+| `config.h` | **syslog on:** `-E` needs it. C4IX's syslog writes to standard error anyway. <br> **`HAVE_OPENPTY`** and `HAVE_PTY_H`: S1's ptys. Without them, Dropbear looked for BSD's `/dev/pty??` and found none. |
+| patch `0003-c4ix-sshd` | `svr-main.c`: the MMU check above. <br> `common-session.c`: no "non-multiuser kernel" check. That check wants `getgroups` to be `ENOSYS`. C4IX's kernel has no users at all, but its libc answers `getgroups` with root's group, as Busybox wants. <br> `svr-auth.c`: `MAX_AUTH_TRIES` failures end the session. Upstream ends it after one more, so 3 let a fourth try. |
+
+### Timing at 200 MHz
+
+| | 32-bit (c4pc-host) | 64-bit (c4pc-host64w) |
+|---|---|---|
+| `ssh root@ 'echo hi; exit 3'`, end to end | 19-20 s | 4.8-5.3 s |
+| to the prompt at a terminal | 18-19 s | 4.5 s |
+
+Most of it is the key exchange and the host key's signature (S0's table: about 15 s at 32 bits and
+2.4 s at 64), and then the 2 s password check. S5's accelerators are what makes it quick.
+
+### The test (`make test-ssh`)
+
+C4IX boots on c4pc-host (32-bit) and c4pc-host64w (64-bit), at 200 MHz with the MMU.
+- **The way in:** the machine's card is on a UDP cable (`--net`). Its far end is a QEMU with no
+  machine at all: a hub joining the cable to QEMU's user network, whose `hostfwd` puts the host's
+  `127.0.0.1:PORT` on the machine's `10.4.0.2:22`. `restrict=on` keeps the machine off everything
+  else.
+- **Laid over the tree's disk, for the test only:**
+  - an ed25519 host key, made by `ssh-keygen` and put in Dropbear's format by
+    `src/c4pc/ssh-hostkey.py`. Its bytes are `dropbearconvert`'s for the same key. `ssh` checks
+    the server has it (`StrictHostKeyChecking` against a `known_hosts` of the key);
+  - `/etc/shadow` with a random password for root, made by `openssl passwd -5`;
+  - `/etc/shadow-locked`, root locked;
+  - their lines in `c4ix.sizes`. With the old line, the new `/etc/shadow` read only as long as the
+    locked one.
+- **The client:** OpenSSH's `ssh`, with the password from `SSH_ASKPASS` and
+  `SSH_ASKPASS_REQUIRE=force`.
+
+The checks, at each word size:
+- `ssh root@… 'echo hi; exit 3'` prints `hi` and ends with status 3;
+- two connections that have not logged in are greeted, and a third is closed at once;
+- `src/c4pc/ssh-pty.py` runs `ssh -tt` on a pty of the host's:
+  - `echo $TERM $HOME $SSH_TTY $SSH_CONNECTION` gives `xterm / /dev/pts/0 10.4.0.254 PORT 10.4.0.2 22`;
+  - `ls /` lists `bin` and `etc`;
+  - `spin 100000` ticks, Ctrl+C is echoed as `^C`, spin ends, and the prompt comes back;
+  - `exit 5`: ssh ends with status 5;
+- a wrong password is refused, asked for three times and no more;
+- a login copies `/etc/shadow-locked` over `/etc/shadow`, and then root's right password is
+  refused;
+- the console has Dropbear's log of the three logins and the bad passwords;
+- at 32 bits, booted without the MMU: `dropbear` says it needs the MMU, and ends.
+
+### Left for later
+
+- **The images don't have Dropbear yet.** The test lays `dropbearmulti` over the disk. S3's
+  `sshd on` puts it on the disk, with its names (`dropbear`, `dbclient`, `dropbearkey`, `scp`)
+  in `/bin`.
+- **Root's home is `/`.** S3 decides where `authorized_keys` lives, which is `~/.ssh` by default.
+  The plan says `/root/.ssh`, which would want root's home in `/etc/passwd` to be `/root`, on the
+  persistent drive.
+- **C4IX's `sh` has no quotes,** so `ssh host CMD` can't pass an argument with a space in it.
+  scp (S6) sends only `scp -t PATH`, so that needs none, unless PATH has a space.

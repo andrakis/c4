@@ -68,9 +68,12 @@ void common_session_init(int sock_in, int sock_out) {
 	/* Sets it to lowdelay */
 	update_channel_prio();
 
-#if !DROPBEAR_SVR_MULTIUSER
+#if !DROPBEAR_SVR_MULTIUSER && !defined(__c4__)
 	/* A sanity check to prevent an accidental configuration option
 	   leaving multiuser systems exposed */
+	/* C4IX (docs/c4ix-ssh.md, S2): its kernel has no users, every task is
+	   root, so there is nothing to expose; but its libc's getgroups answers
+	   with root's group, as Busybox's programs want, not ENOSYS */
 	{
 		int ret;
 		errno = 0;

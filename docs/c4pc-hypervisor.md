@@ -261,6 +261,7 @@ vm attach one             # its screen: Install C4IX onto its hd0, then shut it 
 vm up one                 # from its own disk now; and at every boot by vmd
 vm log                    # c4pc's log: its own lines, and the guests' consoles
 vm send one ls /          # a line typed at its console; its output is the serial line's
+vm ssh one on -s          # its SSH server on, keys only, this machine's keys given it (docs/c4ix-ssh.md, S4)
 vm stop one               # SIGTERM: it shuts down (-f: at once); vm delete one
 ```
 

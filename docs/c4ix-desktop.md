@@ -2104,7 +2104,9 @@ The user's words: "A resizable Terminal so that we can support more than
       it and sends SIGWINCH down the shell's wait chain, as the Terminal's
       Ctrl-C goes (sched_winch_below). Its default is to ignore it. libc's
       `ioctl(fd, TIOCGWINSZ)` answers from it, so Busybox's `ls` and
-      `wget` take the width; libc4ix has `uwinsize`. `stty size` prints it.
+      `wget` take the width; libc4ix has `uwinsize`, and `uioctl`, whose
+      TIOCGWINSZ asks a pty first as libc's does, so top and `stty size`
+      follow an ssh login's window too (asked for 2026-12-11).
       A Terminal starts at 25x80 on its pipes; the console and a program's
       own window have no size, and TIOCGWINSZ is ENOTTY there, as before.
 - [x] **Programs that use it.** top asks for the size each time it

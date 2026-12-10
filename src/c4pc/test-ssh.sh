@@ -23,7 +23,8 @@
 #   - two connections that have not logged in are all Dropbear takes
 #     (MAX_UNAUTH_CLIENTS 2): a third is closed with no greeting;
 #   - ssh-pty.py: ssh -tt on a pty, the shell's TERM, HOME, SSH_TTY and
-#     SSH_CONNECTION, ls, Ctrl+C on spin with the prompt back, exit 5;
+#     SSH_CONNECTION, ls, the size (stty, top, resized under top), Ctrl+C
+#     on spin with the prompt back, exit 5;
 #   - a wrong password is refused, three times and no more (MAX_AUTH_TRIES);
 #   - root locked (/etc/shadow-locked copied over /etc/shadow by a login):
 #     the right password is refused;

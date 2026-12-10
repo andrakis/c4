@@ -93,6 +93,22 @@ int uclock(int which, int *out)        { return __c4ix_syscall(SYS_CLOCK, which,
 int uwinsize(int fd)                   { return __c4ix_syscall(SYS_WINSZ, 0, fd, 0); }
 int uwinsize_set(int fd, int rows, int cols) { return __c4ix_syscall(SYS_WINSZ, 1, fd, (rows << 16) | cols); }
 int uwinch(int pid)                    { return __c4ix_syscall(SYS_WINSZ, 2, pid, 0); }
+// SYS_TTY's TTY_ISTTY (0) and TTY_GETWINSZ (3): a pty's size first, as libc's
+// ioctl asks (posix.c __libc_tty_ioctl, then net.c), else a Terminal's pipes'
+int uioctl(int fd, int req, void *arg) {
+    struct winsize *w;
+    int s;
+    if (req != TIOCGWINSZ) return -1;
+    if (__c4ix_syscall(SYS_TTY, 0, fd, 0) > 0) s = __c4ix_syscall(SYS_TTY, 3, fd, 0);
+    else s = __c4ix_syscall(SYS_WINSZ, 0, fd, 0);
+    if (s <= 0) return -1;
+    w = (struct winsize *)arg;
+    w->ws_row = (s >> 16) & 65535;
+    w->ws_col = s & 65535;
+    w->ws_xpixel = 0;
+    w->ws_ypixel = 0;
+    return 0;
+}
 int ureaddir(char *path, int i, char *nm) { return __c4ix_syscall(SYS_READDIR, (int)path, i, (int)nm); }
 int ukill(int pid, int sig)           { return __c4ix_syscall(SYS_KILL, pid, sig, 0); }
 int umsleep(int ms)                   { return __c4ix_syscall(SYS_SLEEP, ms, 0, 0); }

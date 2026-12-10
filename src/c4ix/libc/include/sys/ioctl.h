@@ -14,13 +14,19 @@
 #include "../libc.h"
 
 enum { FIONREAD = 21531, FIONBIO = 21537 };     // Linux's 0x541B and 0x5421
-enum { TIOCGWINSZ = 21523, TIOCSWINSZ = 21524 };
+enum { TIOCSWINSZ = 21524 };
 // Linux's 0x5401 to 0x5404, 0x540B, 0x540E, 0x540F, 0x5410, 0x5422, 0x5429
 enum { TCGETS = 21505, TCSETS = 21506, TCSETSW = 21507, TCSETSF = 21508, TCFLSH = 21515,
        TIOCSCTTY = 21518, TIOCGPGRP = 21519, TIOCSPGRP = 21520, TIOCNOTTY = 21538, TIOCGSID = 21545 };
 #define TIOCGPTN 0x80045430
 #define TIOCSPTLCK 0x40045431
+// TIOCGWINSZ and struct winsize: c4ix_user.h has them too (uioctl), and
+// whichever comes first defines them
+#ifndef __C4IX_WINSIZE
+#define __C4IX_WINSIZE 1
+enum { TIOCGWINSZ = 21523 };
 struct winsize { unsigned short ws_row; unsigned short ws_col; unsigned short ws_xpixel; unsigned short ws_ypixel; };
+#endif
 int ioctl(int fd, int req, ...);
 
 #endif

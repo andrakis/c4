@@ -49,7 +49,7 @@ names (`/bin`, `/usr/bin`, `/usr/games/bin`), and then as
 | `nice.c` | `nice [-n N] COMMAND`, `nice -p PID [N]`: a task's priority, -10 to 10 (`SYS_NICE`) |
 | `pin.c` | `pin CPUS COMMAND`, `pin -p PID [CPUS]`: which CPUs a task may run on (`SYS_AFFINITY`) |
 | `hostname.c` | `hostname [NAME]`: the machine's name, printed or set (docs/c4ix-design.md, "The hostname") |
-| `stty.c` | `stty size`: a desktop Terminal's rows and columns, which follow its window (`SYS_WINSZ`; libc's `ioctl(TIOCGWINSZ)` reads the same); the console has none |
+| `stty.c` | `stty size`: the terminal's rows and columns, an ssh login's pty's or a desktop Terminal's, which follow its window (`uioctl(TIOCGWINSZ)`, as libc's `ioctl`); the console has none |
 | `persist.c` | `persist boot\|save\|status\|forget\|-d SECS`, and `/bin/sync`: the filesystem's changes kept on drive 1 |
 | `splash.c` | the boot's loading screen (`splash -p PID`, run by `vfsload -w`) |
 

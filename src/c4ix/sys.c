@@ -1290,6 +1290,15 @@ static int rng_ready;           // 0 never seeded, 1 weak, 2 from the window, 3 
 
 static int world_caps() { return (__c4_info() & C4IX_I_WORLD) ? *(int *)W_CAPS : 0; }
 
+// the machine's source of random numbers, as /proc/random says it (vfs.c):
+// 2 a cryptographic one, 1 one that is not, 0 none (the cycle counter and
+// the clock are all the generator's key has)
+int rng_source() {
+    int caps;
+    caps = world_caps();
+    return (caps & WC_STRONG) ? 2 : (caps & WC_RANDOM) ? 1 : 0;
+}
+
 // the date: whole seconds since 1970 UTC, and *ms past them; 0 with none
 static int wall_s0, wall_ms0, wall_t0, wall_got;   // the date at TIME wall_t0
 int k_wall(int *ms) {

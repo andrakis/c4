@@ -250,6 +250,7 @@ enum { TW_IFLAG = 0, TW_OFLAG = 1, TW_CFLAG = 2, TW_LFLAG = 3, TW_ISPEED = 4, TW
 enum { GETRANDOM_MAX = 4096 };
 int k_wall(int *ms);               // the date: seconds since 1970 UTC, 0 with none (sys.c)
 int rng_read(char *buf, int len);  // LEN random bytes (sys.c): /dev/urandom, SYS_GETRANDOM
+int rng_source();                  // 2 a cryptographic source, 1 a weak one, 0 none (/proc/random)
 // SYS_POLL's events, Linux's numbers; POLL_MAX entries at most
 enum { POLL_IN = 1, POLL_OUT = 4, POLL_ERR = 8, POLL_HUP = 16, POLL_NVAL = 32, POLL_MAX = 64 };
 // Shutdown (sched.c): what the kernel task's end does once every task has

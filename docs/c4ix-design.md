@@ -823,6 +823,11 @@ with nothing shown). On one CPU, a spinner at -3 beside one at 0 gets
     does nothing on any other host.
   - *The shell* gained `rm` and `mv`, over the `uunlink` and `urename`
     syscalls that Files and the IDE already used.
+  - *The boot script* (2026-12-10, docs/c4ix-ssh.md S3): `persist boot`
+    runs `/etc/rc` with sh last, once the saved changes are laid over the
+    tree, since the script is one of them; init runs it on a `--root`
+    boot, which has no persist. In the background: nothing waits for it.
+    `sshd on` puts the SSH server's line there.
 
 - **A task's memory goes with it** (2026-10-22). `SYS_SBRK` (libc4ix's
   `ualloc`) was a bare kernel `malloc`, and so was `malloc` behind

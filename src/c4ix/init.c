@@ -337,6 +337,7 @@ static int init_demo(int argc, char **av) {
 
 int init_main(int argc, int argv) {
     struct task *a, *v;
+    struct vnode *rcv;
     char **av;
     char *shargv[16];
     char *vav[3];
@@ -452,6 +453,16 @@ int init_main(int argc, int argv) {
         }
         for (k = 0; k < ncmd; ++k) { shargv[shargc++] = "-e"; shargv[shargc++] = cmds[k]; }
         shargv[shargc] = 0;
+        // /etc/rc, the boot script (sshd on's line: docs/c4ix-ssh.md, S3),
+        // in the background. persist runs it where it unpacks the system,
+        // once the saved changes are there; a --root system has no persist,
+        // its files all on its disk already, so it is run here.
+        if (root && !sched_halting && (rcv = vfs_lookup("/etc/rc")) && rcv->type != VN_DIR) {
+            vav[0] = "c4ix-sh.c4r";
+            vav[1] = "/etc/rc";
+            vav[2] = 0;
+            if (!task_spawn(vav[0], 2, (int)vav)) kprintf("init: cannot run /etc/rc\n");
+        }
         // shut down while the boot went on (the power button): no shell
         if (sched_halting) return 0;
         if (!(a = task_spawn(shargv[0], shargc, (int)shargv))) {

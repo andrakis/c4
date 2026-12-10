@@ -171,6 +171,22 @@ void net_attach(machine *m, int id, const char *name) {
   m->dv->net = p;
   sw_unlock();
 }
+/* machine ID is called NAME now (vm rename): what the others ping it by;
+ * and its card says something changed, so C4IX asks its name again */
+void net_rename(int id, const char *name) {
+  struct netport *p;
+  int kick = -1;
+  sw_lock();
+  if ((p = port_of(id))) {
+    int k = 0;
+    while (name[k] && k < (int)sizeof p->name - 1) { p->name[k] = name[k]; k++; }
+    p->name[k] = 0;
+    p->changed = 1;
+    if (p->m) kick = p->id;
+  }
+  sw_unlock();
+  if (kick >= 0 && net_kick_fn) net_kick_fn(kick);
+}
 /* M has stopped: its card out of the switch (its port kept, for its id) */
 void net_detach(machine *m) {
   struct netport *p = m->dv->net;

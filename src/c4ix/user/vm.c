@@ -23,6 +23,14 @@
 //                                      and /vm/NAME (vm.cfg, its disk images)
 //                                      removed, once yes is typed (-y: not
 //                                      asked). Not while it runs or is paused
+//   vm rename OLD NEW                  the machine called NEW: /vm/OLD is
+//                                      /vm/NEW (its vm.cfg's paths with it),
+//                                      and the hypervisor, the switch and its
+//                                      lease know it so -- running or not (its
+//                                      disk's blocks stay where they are). A
+//                                      C4IX in it shows the new name at once,
+//                                      unless it has a name of its own
+//                                      (/etc/hostname, hostname)
 //   vm attach ID                       the screen, keyboard and mouse ID's;
 //                                      Ctrl+Alt+Home, or `detach` in it, back
 //   vm detach                          the same as `detach`
@@ -125,7 +133,7 @@ enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_A
        C_STATE = 9, C_INFO = 10, C_DELETE = 11, C_DISK = 12, C_ATTACHED = 13, C_CDROM = 14, C_SEND = 15,
        C_LOG = 17, C_PAUSE = 18, C_RESUME = 19, C_SWAP = 20, C_HOST = 21, C_PLACE = 22,
        C_FORWARD = 23, C_NETMODE = 24, C_BOOTMAP = 25, C_NETDEF = 26, C_NETDEL = 27, C_NETINFO = 28,
-       C_HOSTSYS = 29, C_INPUT = 33, C_VIEWREQ = 35 };
+       C_HOSTSYS = 29, C_RENAME = 31, C_INPUT = 33, C_VIEWREQ = 35 };
 enum { NET_NONE = 255 };
 enum { S_RUN = 2, S_PAUSE = 4 };
 enum { DISK_COUNT = 0x188, N_SYS = 5, N_IMG = 5, LOGW = 32768 };
@@ -1069,9 +1077,98 @@ static int mkswap(char *name, int mb) {
     return 0;
 }
 
+// a name a machine may be given: letters, digits, - and _, 23 at most, not
+// starting with a digit (that is a machine's number), and not taken
+static int good_name(char *s) {
+    int k;
+    k = 0;
+    while (s[k]) {
+        if (!((s[k] >= 'a' && s[k] <= 'z') || (s[k] >= 'A' && s[k] <= 'Z') || (s[k] >= '0' && s[k] <= '9') || s[k] == '-' || s[k] == '_')) return 0;
+        ++k;
+    }
+    return k > 0 && k < 24 && !(s[0] >= '0' && s[0] <= '9') && ustrcmp(s, "images") && ustrcmp(s, "control");
+}
+// P starts with A, OLD and B: how much of it that is, else 0
+static int starts(char *p, char *a, char *old, char *b) {
+    char s[64];
+    ustrcpy(s, a); ustrcat(s, old); ustrcat(s, b);
+    return ustrncmp(p, s, ustrlen(s)) ? 0 : ustrlen(s);
+}
+// Q gets A, NEW and B: past them
+static char *put3(char *q, char *a, char *new, char *b) {
+    ustrcpy(q, a); ustrcat(q, new); ustrcat(q, b);
+    return q + ustrlen(q);
+}
+// /vm/NEW/vm.cfg, where it says OLD: its paths under /vm/OLD/, and what vm
+// create's first line calls it ("# OLD: ... vm up OLD starts it")
+static int repath(char *old, char *new) {
+    char *out, *p, *q;
+    int k, n, fd;
+    upathjoin(path_buf, 256, "/vm", new);
+    upathjoin(path_buf, 256, path_buf, "vm.cfg");
+    if ((k = uslurp(path_buf, cfg, sizeof cfg - 1)) < 0) return 1;
+    cfg[k] = 0;
+    // a name is a path's or a comment's, each 24 bytes longer at most
+    if (!(out = (char *)ualloc(sizeof cfg * 2))) return 1;
+    p = cfg; q = out;
+    while (*p && q - out < sizeof cfg * 2 - 64) {
+        if ((n = starts(p, "/vm/", old, "/"))) q = put3(q, "/vm/", new, "/");
+        else if (p == cfg && (n = starts(p, "# ", old, ": "))) q = put3(q, "# ", new, ": ");
+        else if ((n = starts(p, "vm up ", old, " starts it"))) q = put3(q, "vm up ", new, " starts it");
+        else { *q = *p; ++q; n = 1; }
+        p = p + n;
+    }
+    *q = 0;
+    if ((fd = uopen(path_buf, O_WR + O_CREATE + O_TRUNCATE)) < 0) return 1;
+    write(fd, out, ustrlen(out));
+    uclose(fd);
+    return 0;
+}
+static int rename_machine(char *old, char *new) {
+    char was[32], olddir[96], newdir[96], file[96], *q;
+    int id, st, k, here, r, run;
+    id = find(old);
+    // given by number: its name
+    if (old[0] >= '0' && old[0] <= '9') {
+        if (id > 0 && hv(C_INFO, id, (int)info_buf, sizeof info_buf, 0) >= 0) {
+            q = info_buf;
+            while (*q && ustrncmp(q, "name ", 5)) { while (*q && *q != 10) ++q; if (*q) ++q; }
+            k = 0;
+            if (*q) q = q + 5;
+            while (*q && *q != 10 && k < 31) { was[k] = *q; ++k; ++q; }
+            was[k] = 0;
+            old = was;
+        } else if (id > 0) { ufprintf(STDERR, "vm: no machine %s\n", old); return 1; }
+    }
+    if (id == 0) { ufprintf(STDERR, "vm: the control machine renames itself: hostname NAME (/etc/hostname keeps it)\n"); return 1; }
+    k = 0;
+    while (old[k] && old[k] != '/') ++k;
+    if (old[k] || !old[0] || old[0] == '.' || !ustrcmp(old, "images")) { ufprintf(STDERR, "vm: %s is not a machine's name\n", old); return 1; }
+    if (!good_name(new)) { ufprintf(STDERR, "vm: %s: a name is letters, digits, - and _, 23 at most, not starting with a digit\n", new); return 1; }
+    upathjoin(olddir, 96, "/vm", old);
+    upathjoin(newdir, 96, "/vm", new);
+    upathjoin(file, 96, olddir, "vm.cfg");
+    here = file_size(file) >= 0;
+    if (!here && id < 0) { ufprintf(STDERR, "vm: no machine %s\n", old); return 1; }
+    upathjoin(file, 96, newdir, "vm.cfg");
+    if (find(new) >= 0 || file_size(file) >= 0 || ureaddir(newdir, 0, file) >= 0) { ufprintf(STDERR, "vm: there is a %s already\n", new); return 1; }
+    run = id > 0 && ((st = hv(C_STATE, id, 0, 0, 0)) == S_RUN || st == S_PAUSE);
+    if (here && urename(olddir, new) < 0) { ufprintf(STDERR, "vm: %s could not be renamed to %s\n", olddir, newdir); return 1; }
+    if (id > 0 && (r = hv(C_RENAME, id, (int)new, 0, 0)) < 0) {
+        if (here) urename(newdir, old);
+        ufprintf(STDERR, "vm: %s was not renamed: %s\n", old, r == 0 - 2 ? "the hypervisor has a machine of that name" : "the hypervisor refused");
+        return 1;
+    }
+    if (here && repath(old, new)) ufprintf(STDERR, "vm: %s/vm.cfg was not rewritten: its paths still say %s\n", newdir, olddir);
+    ksys(SYS_SYNC, 0, 0, 0);
+    uprintf("vm: %s is now %s%s\n", old, new, run ? " (running: a C4IX in it takes the name now, others at their next start)" : "");
+    return 0;
+}
+
 static int usage() {
     ufprintf(STDERR, "usage: vm [new NAME KERNEL BOOT.tar MB [ARGS...] | disk ID IMAGE | cdrom ID ISO |\n");
     ufprintf(STDERR, "          start ID | stop ID [-f] | pause ID | resume ID | attach ID | detach | view NAME | delete NAME [-y] |\n");
+    ufprintf(STDERR, "          rename OLD NEW |\n");
     ufprintf(STDERR, "          info ID | send ID TEXT | keys ID TEXT | place ID PROCESSOR | place auto|off |\n");
     ufprintf(STDERR, "          forward [tcp|udp PORT ID:PORT2] | forward -d tcp|udp PORT |\n");
     ufprintf(STDERR, "          net [ID nat|none|NETWORK | ID lan [A.B.C.D/N[,GW[,DNS]]]] |\n");
@@ -1602,6 +1699,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (!ustrcmp(cmd, "delete")) return delete(argv[2], argc > 3 && !ustrcmp(argv[3], "-y"));
+    if (!ustrcmp(cmd, "rename")) return argc == 4 ? rename_machine(argv[2], argv[3]) : usage();
     // Machines takes the ask at its next second (VIEWREQ)
     if (!ustrcmp(cmd, "view")) {
         if (ustrlen(argv[2]) > 31 || hv(C_VIEWREQ, (int)argv[2], 1, 0, 0) < 0) { ufprintf(STDERR, "vm: view %s: no\n", argv[2]); return 1; }

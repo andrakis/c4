@@ -1863,7 +1863,9 @@ Each machine has a name, so it is easy to tell which one a terminal is on.
 The shell's prompt shows it, `c4ix@NAME:/$`, and so does the title of a
 desktop Terminal ("Terminal - task 7 - NAME") unless the name is plain
 `c4ix`. `hostname` prints it; `hostname NAME` sets it at once, until the
-machine stops. A name is 1 to 64 printed characters with no blank.
+machine stops. A name is 1 to 64 printed characters with no blank. A
+hypervisor guest is renamed for good with `vm rename` on the control
+machine (docs/c4pc-hypervisor.md, "Renaming a machine").
 
 At boot the kernel takes the first of these:
 
@@ -1877,6 +1879,11 @@ an installed disk, or where `persist` saves changes. A console boot
 unpacks the root archive behind its shell, so there the first prompt can
 still say the default; `persist` has the kernel read the file again once
 it is unpacked, which never undoes a name set with `hostname`.
+
+Under a hypervisor the kernel says its hostname back (SETHOST), at boot
+and whenever it changes, and a name that was the hypervisor's own is asked
+for again when the network card says something changed, which `vm rename`
+does.
 
 For programs: `SYS_HOSTNAME` (277; `ugethostname`, `usethostname` in
 libc4ix), and libc's `gethostname`, `sethostname` and `uname`'s

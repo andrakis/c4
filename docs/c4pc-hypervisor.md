@@ -25,7 +25,8 @@ are the plan.
   HV_BASE 0x560-0x57c (C4I_HV in the host's info), user mode's where the
   MMU's IOPM allows the devices. A command is its arguments (A0..A3),
   then CMD; RES answers. VM 0 alone makes, starts, stops and attaches;
-  any machine may ask its id and name (MYNAME) and detach.
+  any machine may ask its id and name (MYNAME), say its hostname
+  (SETHOST) and detach.
 
 | CMD | | |
 |---|---|---|
@@ -33,7 +34,9 @@ are the plan.
 | 4 NEW | its kernel (A0, A1) and boot archive (A2, A3, 0 for none) copied from VM 0's memory: its id | VM 0 |
 | 5 START, 6 STOP (A1: at once), 11 DELETE | | VM 0 |
 | 7 ATTACH, 8 DETACH, 13 ATTACHED | the screen, keyboard and mouse | 8: any |
-| 30 MYNAME | the asker's own name, at A0 in its memory, A1 bytes at most: the name `vm create` gave, `control` for VM 0 | any |
+| 30 MYNAME | the asker's own name, at A0 in its memory, A1 bytes at most: the name `vm create` gave (or `vm rename`), `control` for VM 0; RES left as it was | any |
+| 31 RENAME | guest A0 called the string at A1 from now on: MYNAME's answer, the switch's name, its lease's; -2 if a machine has it | VM 0 |
+| 32 SETHOST | what the asker calls itself, A1 bytes at A0: its DHCP lease asks as that; RES left as it was | any |
 | 33 INPUT | keys and the mouse typed in Machines' view of running guest A0: A1 1 a key down, 2 up (A2 its code \| modifiers << 16, A3 its character), 3 the mouse at A2's x \| y << 16 with A3's buttons, 4 the wheel, 5 the locked mouse's motion, 6 the view has the keys (A2) or lets go (every key and button let go) | VM 0 |
 | 34 VIEW | guest A0's frame count (-1: not running), and at A1 its screen's width, height and flags (1 text, 2 the kept screen, 4 a program has its pointer, 8 paused) | VM 0 |
 | 35 VIEWREQ | `vm view NAME`'s ask (A1 1, the name at A0), and Machines' taking it (A1 0) | VM 0 |
@@ -286,8 +289,28 @@ hostname, so its prompt says which it is: `c4ix@one:/$`, and VM 0's is
 works for a guest booted from the CD's archive or from its own disk, with
 nothing written into either. The guest's own `/etc/hostname` wins, and
 `hostname NEW` renames it while it runs (docs/c4ix-design.md, "The
-hostname"). The switch's names (`ping one`) and a bridged machine's DHCP
-host name stay the machine's, whatever it calls itself.
+hostname").
+
+**Renaming a machine** (2026-12-09). `vm rename OLD NEW`, or the Name
+field on a machine's Options tab in Machines, running or not:
+
+- `/vm/OLD` becomes `/vm/NEW`, and the paths under it in `vm.cfg` follow.
+  A running guest's disk is its file's blocks, which do not move.
+- The hypervisor, `vm`, and the switch (`ping NEW`) know it by the new
+  name at once.
+- A running C4IX takes the new name in its prompt within a second, unless
+  it has a name of its own (`/etc/hostname`, `hostname`), which stays.
+  Other systems have it at their next start.
+
+A name is letters, digits, `-` and `_`, 23 at most, not starting with a
+digit (`vm` reads that as a machine's number). The control machine is
+renamed with `hostname`, and `/etc/hostname` keeps it.
+
+**What each name is.** The *machine's* name (`vm create`, `vm rename`) is
+what `vm` and the switch use. The *hostname* is what the system calls
+itself, the machine's name unless it says otherwise; a bridged machine's
+DHCP lease asks by the hostname, and is renewed at once when it changes,
+so the LAN's list follows.
 
 ## Machines
 

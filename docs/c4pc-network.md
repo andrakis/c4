@@ -837,10 +837,10 @@ outside sends through the same switch (`net_lan_from_router`).
 
 **Leases** (`src/c4pc/dhcp.c`). c4pc runs DHCP's client for every address
 it has on the LAN, a lease a MAC: the router's own (as N4's), and each
-bridged machine's, with the machine's name as its host name, so the LAN's
-DHCP server lists them by name (the same name the guest takes as its
-hostname, unless its `/etc/hostname` or `hostname` says another, which the
-lease does not follow). Renewed at T1, rebound at T2, begun again
+bridged machine's, with its hostname as its host name (the machine's name
+until the guest says another), so the LAN's DHCP server lists them by
+name; a change of name (`vm rename`, `hostname`) renews the lease at once.
+Renewed at T1, rebound at T2, begun again
 on a NAK or at the end, given back (RELEASE) when the machine leaves the
 LAN or is deleted. The card's frames to UDP port 68 go to it first: the
 machines never see DHCP. A machine's lease reaches it through its card:

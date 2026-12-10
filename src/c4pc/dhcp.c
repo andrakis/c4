@@ -27,7 +27,7 @@ void (*dhcp_log_fn)(const char *s);
 
 struct lease {
   int used, owner;                    /* -1 the router, else the machine's id */
-  u8 mac[6]; char name[24];
+  u8 mac[6]; char name[65];           /* its host name, option 12 */
   int st;                             /* 1 discovering, 2 requesting, 3 bound */
   u32 xid, offer, server, tries;
   i64 next, t1, t2, end, began;
@@ -52,9 +52,10 @@ static u32 sum(const u8 *p, u32 n, u32 s) {
 static u32 fold(u32 s) { while (s >> 16) s = (s & 0xffff) + (s >> 16); return s; }
 static int bits(u32 m) { int n = 0; while (m & 0x80000000u) { n++; m <<= 1; } return n; }
 
+enum { BOOTP = 360 };                 /* a message: 240 and the options, a 64-byte name's too */
 /* type TYPE (1 DISCOVER, 3 REQUEST, 7 RELEASE) for lease L, by broadcast */
 static void send(struct lease *l, int type) {
-  u8 f[14 + 20 + 8 + 300];
+  u8 f[14 + 20 + 8 + BOOTP];
   if (!dhcp_out_fn) return;
   memset(f, 0, sizeof f);
   memset(f, 0xff, 6); memcpy(f + 6, l->mac, 6); p16(f + 12, 0x0800);
@@ -73,11 +74,11 @@ static void send(struct lease *l, int type) {
     *o++ = 54; *o++ = 4; p32(o, l->server); o += 4;
   }
   *o++ = 61; *o++ = 7; *o++ = 1; memcpy(o, l->mac, 6); o += 6;
-  int n = 0; while (l->name[n] && n < 20) n++;
+  int n = 0; while (l->name[n] && n < 64) n++;
   if (n && type != 7) { *o++ = 12; *o++ = (u8)n; memcpy(o, l->name, (size_t)n); o += n; }
   if (type != 7) { *o++ = 55; *o++ = 7; *o++ = 1; *o++ = 3; *o++ = 6; *o++ = 26; *o++ = 51; *o++ = 58; *o++ = 59; }
   *o++ = 255;
-  u32 ulen = 8 + 300;
+  u32 ulen = 8 + BOOTP;
   ip[0] = 0x45; p16(ip + 2, 20 + ulen); ip[8] = 64; ip[9] = P_UDP;
   if (ours) p32(ip + 12, l->ip);
   p32(ip + 16, 0xffffffffu);
@@ -110,6 +111,32 @@ void dhcp_start(int owner, const u8 *mac, const char *name) {
   l->began = now;
   begin(l);
   unlk();
+}
+/* OWNER asks as NAME from now on (its hostname, or vm rename): at once if
+ * it holds a lease, so the server's list follows */
+void dhcp_rename(int owner, const char *name) {
+  char s[160];
+  int n = 0, said = 0;
+  lk();
+  struct lease *l = of(owner);
+  if (l) {
+    int k = 0;
+    while (name[k] && k < (int)sizeof l->name - 1 && l->name[k] == name[k]) k++;
+    if (name[k] != l->name[k] && k < (int)sizeof l->name - 1) {
+      for (k = 0; name[k] && k < (int)sizeof l->name - 1; k++) l->name[k] = name[k];
+      l->name[k] = 0;
+      if (l->st == 3) send(l, 3);
+      static const char *a = "c4pc: net: DHCP: vm", *b = " asks as ";
+      for (const char *q = a; *q; q++) s[n++] = *q;
+      if (owner >= 10) s[n++] = (char)('0' + owner / 10);
+      s[n++] = (char)('0' + owner % 10);
+      for (const char *q = b; *q; q++) s[n++] = *q;
+      for (const char *q = l->name; *q; q++) s[n++] = *q;
+      s[n++] = '\n'; s[n] = 0; said = 1;
+    }
+  }
+  unlk();
+  if (said && dhcp_log_fn) dhcp_log_fn(s);
 }
 /* OWNER's lease given back (RELEASE) and forgotten */
 void dhcp_stop(int owner) {

@@ -38,12 +38,14 @@ enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_A
        C_STATE = 9, C_INFO = 10, C_DELETE = 11, C_DISK = 12, C_ATTACHED = 13, C_CDROM = 14, C_SEND = 15,
        C_THUMB = 16, C_LOG = 17, C_PAUSE = 18, C_RESUME = 19, C_SWAP = 20, C_HOST = 21, C_PLACE = 22,
        C_FORWARD = 23, C_NETMODE = 24, C_BOOTMAP = 25, C_NETDEF = 26, C_NETDEL = 27, C_NETINFO = 28,
-       C_MYNAME = 30, C_INPUT = 33, C_VIEW = 34, C_VIEWREQ = 35 };   /* 29 is HOSTSYS, libjs's alone */
+       C_MYNAME = 30,                   /* 29 is HOSTSYS, libjs's alone */
+       C_RENAME = 31, C_SETHOST = 32, C_INPUT = 33, C_VIEW = 34, C_VIEWREQ = 35 };
 enum { S_FREE, S_MADE, S_RUN, S_HALT, S_PAUSE };
 static const char *STATE_NAME[] = { "free", "made", "running", "halted", "paused" };
 
 typedef struct vm {
   int state; char name[32]; u32 mb; char args[256];
+  char host[65];                       /* what it calls itself (SETHOST), or "" */
   u8 *img; u32 img_len; u8 *tar; u32 tar_len;
   machine *m; drive *drives[4];
   blkdev *disk;                        /* its hd0, a file of VM 0's (hv_disk) */
@@ -380,6 +382,8 @@ static int start(int id) {
   vt_init(&v->vt, 0);
   m->dv->hv_rd = hv_rd; m->dv->hv_wr = hv_wr; m->dv->hv_id = id;
   net_attach(m, id, v->name);           /* its network card, on the switch (net.c) */
+  v->host[0] = 0;                       /* it has not said what it calls itself */
+  dhcp_rename(id, v->name);
   m->wall = 1; m->wall_base = plat_now_ms();
   /* its arguments: the image's name, then the words of ARGS */
   static char abuf[256]; static char *argv[24];
@@ -732,6 +736,17 @@ static i32 command(machine *m, i32 c) {
     if (a[1] <= (i32)n) return -1;
     return dev_dma_write(m, (u32)a[0], (const u8 *)s, n + 1) == n + 1 ? (i32)n : -1;
   }
+  /* the asker's hostname, A1 bytes at A0 of its memory (C4IX says it at
+   * boot and when it changes): what its DHCP lease asks as from now on */
+  if (c == C_SETHOST) {
+    char h[sizeof vms[0].host];
+    if (a[1] < 1 || a[1] >= (i32)sizeof h || dev_dma_read(m, (u32)a[0], (u32)a[1], (u8 *)h) != (u32)a[1]) return -1;
+    for (i32 k = 0; k < a[1]; k++) if ((u8)h[k] <= 32 || (u8)h[k] >= 127) return -1;
+    h[a[1]] = 0;
+    memcpy(vms[me].host, h, (size_t)a[1] + 1);
+    dhcp_rename(me, vms[me].host);
+    return 0;
+  }
   if (me != 0) return -1;              /* the rest are the control machine's */
   switch (c) {
     case C_NAME: ctl_string((u32)a[0], pend_name, sizeof pend_name); return 0;
@@ -758,6 +773,22 @@ static i32 command(machine *m, i32 c) {
       return id;
     }
     case C_START: return a[0] > 0 && a[0] < HV_MAX ? start(a[0]) : -1;
+    /* vm rename: guest A0 is called the string at A1 from now on -- its
+     * MYNAME, the name the others ping it by, and its lease's until it
+     * says its own. Running or not. 0; -1 no machine or name, -2 taken */
+    case C_RENAME: {
+      char nm[sizeof vms[0].name];
+      if (a[0] <= 0 || a[0] >= HV_MAX || vms[a[0]].state == S_FREE) return -1;
+      ctl_string((u32)a[1], nm, sizeof nm);
+      if (!nm[0] || !strcmp(nm, "control")) return -1;
+      for (int k = 1; k < HV_MAX; k++) if (k != a[0] && vms[k].state != S_FREE && !strcmp(vms[k].name, nm)) return -2;
+      vm *g = &vms[a[0]];
+      hv_out("c4pc: hv: vm"); outn(a[0]); hv_out(" "); hv_out(g->name); hv_out(" is now "); hv_out(nm); hv_out("\n");
+      memcpy(g->name, nm, sizeof nm);
+      net_rename(a[0], g->name);
+      if (!g->host[0]) dhcp_rename(a[0], g->name);
+      return 0;
+    }
     /* bytes typed at a running guest's console (`vm send`) */
     case C_SEND: {
       if (a[0] <= 0 || a[0] >= HV_MAX || vms[a[0]].state != S_RUN || a[2] < 0 || a[2] > 4096) return -1;
@@ -814,7 +845,8 @@ static i32 command(machine *m, i32 c) {
     case C_NETMODE: {
       int id = a[0] & 255, seg = a[0] >> 8 & 255, bits = a[0] >> 16 & 255;
       if (id >= HV_MAX || (id && vms[id].state == S_FREE) || (seg >= NNET && seg != NET_NONE)) return -1;
-      int r = net_set_mode(id, seg, (u32)a[1], bits, (u32)a[2], (u32)a[3], id ? vms[id].name : "control");
+      /* a lease asks as what the machine calls itself, if it has said */
+      int r = net_set_mode(id, seg, (u32)a[1], bits, (u32)a[2], (u32)a[3], vms[id].host[0] ? vms[id].host : id ? vms[id].name : "control");
       if (!r) {
         hv_out("c4pc: hv: vm"); outn(id);
         hv_out(seg == NET_NONE ? " unplugged (no network)" : seg == 1 ? " bridged onto the LAN" : seg ? " on network " : " inside, behind the router (NAT)");
@@ -1085,7 +1117,9 @@ static void hv_wr(machine *m, u32 a, i32 val) {
   switch (a) {
     case R_A0: w[0] = val; return; case R_A1: w[1] = val; return;
     case R_A2: w[2] = val; return; case R_A3: w[3] = val; return;
-    case R_CMD: w[4] = command(m, val); return;
+    /* MYNAME and SETHOST are the guest kernel's, which may come between a
+     * task's own command and its read of RES: they leave RES as it was */
+    case R_CMD: { i32 r = command(m, val); if (val != C_MYNAME && val != C_SETHOST) w[4] = r; return; }
   }
 }
 

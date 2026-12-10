@@ -74,10 +74,10 @@ enum { MAXM = 16, NAMEW = 32, HIST = 60, MAXC = 8, TREE_W = 170, TOOL_H = 34, TA
        IMG_KEPT = 330, KEEP_MAX = 76800, C_EDGE = 0xd89a2b,
        CTL = 1,                                   // the control C4IX's row
        A_DEL = 45, A_BOOT = 46, A_BROWSE = 60, A_CBROWSE = 80,
-       N_F = 12, FROW = 30, FLX = 170, N_NET = 10 };
-// the form's fields (Hardware 0-6, Options 7-11) and Create VM's (C_*)
-enum { F_MB = 0, F_CPUS = 1, F_MMU = 2, F_DISK = 3, F_SWAP = 4, F_CD = 5, F_NET = 6, F_BOOT = 7, F_KERNEL = 8, F_ARCH = 9,
-       F_ARGS = 10, F_AUTO = 11 };
+       N_F = 13, FROW = 30, FLX = 170, N_NET = 10 };
+// the form's fields (Hardware 0-6, Options 7-12) and Create VM's (C_*)
+enum { F_MB = 0, F_CPUS = 1, F_MMU = 2, F_DISK = 3, F_SWAP = 4, F_CD = 5, F_NET = 6, F_NAME = 7, F_BOOT = 8, F_KERNEL = 9,
+       F_ARCH = 10, F_ARGS = 11, F_AUTO = 12 };
 enum { CF_NAME = 0, CF_SYS = 1, CF_ISO = 2, CF_MB = 3, CF_CPUS = 4, CF_DISK = 5, CF_SWAP = 6, CF_AUTO = 7, N_CF = 8 };
 // the tabs, Load's own, and the counters' sizes: disks a machine, PC processors
 enum { T_SUM = 0, T_CON = 1, T_HW = 2, T_OPT = 3, T_LOAD = 4, T_TOP = 5, T_LOG = 6 };
@@ -196,7 +196,7 @@ static char *sys_items[N_SYSI] = { "C4IX, its desktop", "C4IX, its text console"
 static char *sys_names[N_SYSI] = { "c4ix", "c4ix-text", "c4ke", "c4dos", "linux-openrisc1000", "iso" };
 static int sys_mb[N_SYSI] = { 256, 128, 128, 256, 64, 256 };
 static char *f_label[N_F] = { "Memory (MB)", "CPUs", "MMU (memory protection)", "Hard disk image", "Swap image",
-                              "CD/DVD (an ISO, pc, or none)", "Network", "Boots from", "Kernel", "Boot archive", "Kernel arguments", "Start at boot" };
+                              "CD/DVD (an ISO, pc, or none)", "Network", "Name", "Boots from", "Kernel", "Boot archive", "Kernel arguments", "Start at boot" };
 static char *c_label[N_CF] = { "Name", "System", "ISO file", "Memory (MB)", "CPUs", "Hard disk image (MB, 0: none)",
                                "Swap image (MB, 0: none)", "Start at boot" };
 
@@ -854,6 +854,7 @@ static void form_load(struct machines *t, int k) {
     t->form_row = k; t->focus = 0 - 1;
     i = 0; while (i < N_F) { fv(t, i)[0] = 0; t->fcaret[i] = 0; ++i; }
     if (!guest(t, k) || !t->cfg[k] || cfg_read(mname(t, k)) < 0) return;
+    ui_cpy(fv(t, F_NAME), mname(t, k));
     line_get(cfg, "mb", fv(t, F_MB), 16); if (!fv(t, F_MB)[0]) ui_cpy(fv(t, F_MB), "256");
     line_get(cfg, "cpus", buf, 8); if (!buf[0]) ui_cpy(buf, "1");
     drop_of(&t->dcpu, buf, cpu_items, 4);
@@ -879,6 +880,16 @@ static void form_load(struct machines *t, int k) {
 static int is_path_field(int f) { return f == F_DISK || f == F_SWAP || f == F_CD || f == F_KERNEL || f == F_ARCH; }
 static int is_drop_field(int f) { return f == F_CPUS || f == F_MMU || f == F_BOOT || f == F_NET; }
 static struct ui_drop *drop_for(struct machines *t, int f) { return f == F_CPUS ? &t->dcpu : f == F_MMU ? &t->dmmu : f == F_NET ? &t->dnet : &t->dboot; }
+// a name for a machine: letters, digits, - and _ (vm.c's rule)
+static int good_name(char *s) {
+    int k;
+    k = 0;
+    while (s[k]) {
+        if (!((s[k] >= 'a' && s[k] <= 'z') || (s[k] >= 'A' && s[k] <= 'Z') || (s[k] >= '0' && s[k] <= '9') || s[k] == '-' || s[k] == '_')) return 0;
+        ++k;
+    }
+    return k > 0 && k < 24 && !same(s, "images") && !same(s, "control");
+}
 // does field F hold what it may: the memory a number from 16 to 1024; a
 // file named, one there (pc and none for the CD)
 static int field_ok(struct machines *t, int f) {
@@ -886,6 +897,13 @@ static int field_ok(struct machines *t, int f) {
     char *v;
     v = fv(t, f);
     if (f == F_MB) return ui_num_ok(v, 16, 1024);
+    // its own name, or one no machine has (not a number, which vm reads as one)
+    if (f == F_NAME) {
+        if (same(v, mname(t, t->form_row))) return 1;
+        if (!good_name(v) || (v[0] >= '0' && v[0] <= '9')) return 0;
+        upathjoin(path, 128, "/vm", v);
+        return ureaddir(path, 0, buf) < 0;
+    }
     if (!is_path_field(f) || !v[0]) return f != F_KERNEL;
     if (f == F_CD && (same(v, "pc") || same(v, "none"))) return 1;
     if (f == F_ARCH && same(v, "-")) return 1;
@@ -895,7 +913,7 @@ static int field_ok(struct machines *t, int f) {
 }
 // the form's fields of tab TAB: the first and last
 static void tab_fields(int tab, int *first, int *last) {
-    if (tab == 2) { *first = F_MB; *last = F_NET; } else { *first = F_BOOT; *last = F_AUTO; }
+    if (tab == 2) { *first = F_MB; *last = F_NET; } else { *first = F_NAME; *last = F_AUTO; }
 }
 // "Boots from": DISK, boot - and --root hd0p1 first in args; or the system's
 // archive again, and no --root. Into the form's ARGS and ARCH
@@ -925,7 +943,17 @@ static void bootfrom_args(struct machines *t, int disk) {
     }
     t->fcaret[F_ARGS] = ui_len(fv(t, F_ARGS)); t->fcaret[F_ARCH] = ui_len(fv(t, F_ARCH));
 }
-// Apply: the form's values into vm.cfg (each field that holds what it may)
+// `vm rename OLD NEW`, waited for: 1 renamed, 0 not (the console says why)
+static int rename_one(char *old, char *new) {
+    char *av[5];
+    int id;
+    if (!vmpath[0] && !desk_which("vm", vmpath)) ui_cpy(vmpath, "/bin/vm");
+    av[0] = "vm"; av[1] = "rename"; av[2] = old; av[3] = new; av[4] = 0;
+    id = spawn(vmpath, 4, av);
+    return id >= 0 && uwait(id) == 0;
+}
+// Apply: the form's values into vm.cfg (each field that holds what it may),
+// then the machine renamed if its Name was changed
 static void form_apply(struct machines *t) {
     char *nm;
     int f, bad;
@@ -951,6 +979,16 @@ static void form_apply(struct machines *t) {
     cfg_set(nm, "args", fv(t, F_ARGS));
     if (!cfg_set(nm, "autostart", t->fauto ? "yes" : "no")) { say(t, "vm.cfg was not written."); return; }
     ui_cpy(t->status, nm); ui_cat(t->status, up(t, t->form_row) ? ": written, for its next start" : ": written");
+    if (!same(fv(t, F_NAME), nm)) {
+        if (rename_one(nm, fv(t, F_NAME))) {
+            ui_cpy(t->status, nm); ui_cat(t->status, " is now "); ui_cat(t->status, fv(t, F_NAME));
+            ui_ncpy(nm, fv(t, F_NAME), NAMEW - 1);          // its row, under the new name
+            refresh(t);
+        } else {
+            ui_cpy(t->status, nm); ui_cat(t->status, ": not renamed (vm rename "); ui_cat(t->status, nm);
+            ui_cat(t->status, " "); ui_cat(t->status, fv(t, F_NAME)); ui_cat(t->status, " in a Terminal says why)");
+        }
+    }
     form_load(t, t->form_row);
 }
 
@@ -988,15 +1026,6 @@ static void create_open(struct machines *t) {
     drop_of(&t->cnet, "nat", net_items, net_list("nat"));
     ui_cpy(cv(t, CF_MB), "256"); ui_cpy(cv(t, CF_DISK), "0"); ui_cpy(cv(t, CF_SWAP), "0");
     i = 0; while (i < N_CF) { t->ccaret[i] = ui_len(cv(t, i)); ++i; }
-}
-static int good_name(char *s) {
-    int k;
-    k = 0;
-    while (s[k]) {
-        if (!((s[k] >= 'a' && s[k] <= 'z') || (s[k] >= 'A' && s[k] <= 'Z') || (s[k] >= '0' && s[k] <= '9') || s[k] == '-' || s[k] == '_')) return 0;
-        ++k;
-    }
-    return k > 0 && k < 24 && !same(s, "images") && !same(s, "control");
 }
 static int cfield_ok(struct machines *t, int f) {
     int st[4];
@@ -1538,7 +1567,7 @@ static void draw_form(struct machines *t, int x, int y, int w, int focused) {
     ui_button(x + FLX, fy, 90, 26, "Apply", 0, 1);
     ui_button(x + FLX + 100, fy, 90, 26, "Revert", 0, 0);
     d_text(x + 8, fy + 36, C_DARK, F_SANS, t->tab == 2 ? "The machine has these at its next start. CD: an ISO file, pc (the PC's drive) or none. Networks: Go > Networks."
-                                                     : "Boots from its disk: once install, in it, has put C4IX on its hd0.");
+                                                     : "Name: renames it and its folder, running or not. Boots from its disk: once install has put C4IX on its hd0.");
 }
 static void draw_form_lists(struct machines *t, int x, int y) {
     int f, first, last, r;

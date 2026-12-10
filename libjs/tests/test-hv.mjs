@@ -122,6 +122,19 @@ try {
   await step('vm info t', /attached (yes|no)/, 20000);
   const it = text.slice(text.lastIndexOf('id 1\n'));
   ok(/state running/.test(it) && /cpu0 \d+/.test(it) && /netip 10\.4\.0\.2/.test(it) && /net \d+ \d+/.test(it), "vm info t: running, its CPU and card counted");
+  // renamed while it runs: its prompt, the others' name for it, its folder
+  ok(await step('vm rename u web', /vm: u is now web \(running/, 30000), 'vm rename u web, while it runs');
+  await sleep(2500);                               // its card says so within a second
+  ok(await step('vm send web hostname', /vm2 web: web\r?\n[^]*vm2 web: c4ix@web:\/\$/, 30000), "... its hostname and prompt are web's");
+  await settle(2, 'web');
+  ok(await step('vm send t ping -c 2 web', /vm1 t: .*bytes from 10\.4\.0\.3/, 40000), '... t pings it by the new name');
+  await settle(1, 't');
+  ok(await step('cat /vm/web/vm.cfg', /kernel host:c4ix/, 20000), '... its vm.cfg is in /vm/web');
+  ok(await step('vm rename web t', /vm: there is a t already/, 20000), '... a name taken is refused');
+  ok(await step('vm rename web 2fast', /not starting with a digit/, 20000), '... and one that is a number to vm');
+  ok(await step('vm rename control x', /the control machine renames itself/, 20000), '... and the control, which uses hostname');
+  ok(await step('vm rename web u', /vm: web is now u/, 30000), 'and back to u');
+  await sleep(2500);
   // the networks
   ok(await step('vm network add lab 10.3.0.0/24', /vm: network lab: 10\.3\.0\.0\/24/, 20000), 'vm network add lab 10.3.0.0/24');
   ok(await step('vm network add iso 10.6.0.0/24 hostonly', /vm: network iso: 10\.6\.0\.0\/24/, 20000), '... iso 10.6.0.0/24, host-only');
@@ -162,7 +175,15 @@ try {
   ok(await step('vm stop u -f', /vm2 u halted/, 60000), 'vm stop -f: at once');
   ok(await step('vm stop t -f', /vm1 t halted/, 60000), '... and t');
   ok(await step('vm create big 64 600 c4ix-text', /an image is 512 MB at most here/, 60000), 'an image over the cap (600 MB) is refused');
-  ok(await step('vm delete t -y', /vm: t deleted/, 300000), 'vm delete t: its image zeroed, then removed');
+  ok(await step('vm rename t tee', /vm: t is now tee\r?$/m, 30000), 'vm rename t tee, stopped');
+  ok(await step('cat /vm/tee/vm.cfg', /# tee: [^\n]*vm up tee starts it[^]*disk \/vm\/tee\/disk0\.img/, 20000), "... its disk's path with it, and vm create's comment");
+  ok(await step('vm up tee', /vm \d: tee up, 64 MB, hd0 \/vm\/tee\/disk0\.img/, 120000), '... vm up tee');
+  ok(await step(null, /vm\d tee: c4ix@tee:\/\$/, 180000), '... it boots as tee');
+  await settle(1, 'tee');
+  await step('vm send tee mount hd0 /mnt/d', /vm\d tee: /, 30000); await settle(1, 'tee');
+  ok(await step('vm send tee ls /mnt/d', /vm\d tee: .*kept-on-its-disk/, 30000), '... its disk what it was');
+  ok(await step('vm stop tee -f', /vm\d tee halted/, 60000), '... stopped');
+  ok(await step('vm delete tee -y', /vm: tee deleted/, 300000), 'vm delete tee: its image zeroed, then removed');
   await step('vm delete big -y', /deleted|no machine/, 60000);
   await step('vm delete u -y', /vm: u deleted/, 60000);
   ok(await step('ls /vm', /lost\+found/, 20000), "/vm is the PC disk's ext2 (lost+found)");

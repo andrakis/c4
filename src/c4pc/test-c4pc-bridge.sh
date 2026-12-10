@@ -155,6 +155,9 @@ QSER_T=180 python3 src/c4pc/qser.py $W/C.sock $W/C.txt "${setup[@]}" \
   "send:vm net b bridge\\n" "expect:vm: b bridged" "sleep:5" \
   "send:vm send b ifconfig\\n" "expect:vm1 b:         RX packets" "sleep:1" \
   "send:vm send b ping -c 3 10.0.2.2\\n" "expect:vm1 b: rtt min" \
+  "send:vm rename b web\\n" "expect:c4pc: net: DHCP: vm1 asks as web" "sleep:2" \
+  "send:vm send web hostname lanbox\\n" "expect:c4pc: net: DHCP: vm1 asks as lanbox" "sleep:2" \
+  "send:vm send web ping -c 2 10.0.2.2\\n" "expect:vm1 web: rtt min" \
   "send:shutdown\\n" "sleep:20" > $W/C-qser.out
 st=$?
 kill $q 2> /dev/null; wait $q 2> /dev/null
@@ -182,6 +185,9 @@ has "... none failed" "vm1 b: Failed requests:        0"
 has "C: c, inside, pings the host through the router" "vm2 c: 3 packets transmitted, 3 received, 0% packet loss"
 own "C: vm net: b's lease" "1 b: bridge $bip/24 gw 10.0.2.2 dns 10.0.2.3 lease "
 own "C: vm net: c inside" "2 c: nat 10.4.0.3"
+has "C: b renamed web: its lease asks as web" "c4pc: net: DHCP: vm1 asks as web"
+has "C: hostname lanbox in it: the lease asks as lanbox" "c4pc: net: DHCP: vm1 asks as lanbox"
+has "C: its lease still its own" "vm1 web: 2 packets transmitted, 2 received, 0% packet loss"
 
 for p in A B C; do
   grep -aqE "panic|c4ix: task [0-9]+ .*(fault|killing)" $W/$p.lf && { bad "$p: a panic or a fault:"; grep -aE "panic|fault|killing" $W/$p.lf | head -5; }

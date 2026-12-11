@@ -3379,7 +3379,7 @@ test-c4mp: c4m c4mp c4mp.c4r c4mp-smp0.c4r c4mp-smp1.c4r c4mp-deadlock.c4r $(TES
 # flags, so that it can be held against libjs; c4pc.elf is a multiboot
 # kernel for QEMU, Bochs, GRUB, or the DOS loader (C4PC.COM, for DOSBox).
 C4PC_SRC  := src/c4pc
-C4PC_MODS := engine mmu smp par accel dev cdrom gui font heap fmt fpu drive util inflate snd opl net nat dhcp \
+C4PC_MODS := engine mmu smp par accel cxcrypt dev cdrom gui font heap fmt fpu drive util inflate snd opl net nat dhcp \
 	games/blood games/doom games/duke3d games/quake games/rott games/sbk games/sw games/tyrian games/wolf3d
 C4PC_HDRS := $(C4PC_SRC)/c4pc.h $(C4PC_SRC)/clib.h $(C4PC_SRC)/font.h $(C4PC_SRC)/accel.h $(C4PC_SRC)/snd.h
 # The display's faces (font.c), as tables mkfont.py makes from the system's
@@ -3450,9 +3450,10 @@ C4PC_ISO64 := c4pcw64.elf .c4pc/disk64.tar $(C4PC_SRC)/pc/grub-disk64.cfg
 # The 64-bit system's disk: C4IX, its libraries, programs, desktop and
 # toolchain compiled by lc64 (disk64.sh, build-images.sh's counterpart)
 C4PC_D64_SRCS := $(wildcard src/c4ix/*.c src/c4ix/*.h src/c4ix/lib/*.c src/c4ix/include/* src/c4ix/user/*.c \
-	src/c4ix/user/desktop/* src/c4ix/libc/*.c src/c4ix/libc/include/*.h src/winkit/* libjs/guest/*) src/c4bb/fs/c4ix.vfs.txt
+	src/c4ix/user/desktop/* src/c4ix/libc/*.c src/c4ix/libc/musl/* src/c4ix/libc/include/*.h src/winkit/* libjs/guest/*) src/c4bb/fs/c4ix.vfs.txt
 # Dropbear's sources (docs/c4ix-ssh.md): its server is on both disks
-DB_SRCS := third_party/dropbear/FILES third_party/dropbear/localoptions.h third_party/dropbear/config.h $(wildcard third_party/dropbear/src/*.[ch])
+DB_SRCS := third_party/dropbear/FILES third_party/dropbear/localoptions.h third_party/dropbear/config.h $(wildcard third_party/dropbear/src/*.[ch]) \
+	$(shell find third_party/dropbear/libtomcrypt third_party/dropbear/libtommath -name "*.[ch]")
 .c4pc/disk64.tar: c4ix.c4r c4sc.c4r c4cc cpp.c4r c4ke.c4r $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) $(C4PC_SRC)/disk64.sh $(C4PC_D64_SRCS) $(DB_SRCS) tools/db-build.sh
 	bash $(C4PC_SRC)/disk64.sh
 	tar --format=ustar --sort=name -C .c4pc/disk64 -cf $@ .

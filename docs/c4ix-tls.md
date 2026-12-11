@@ -16,9 +16,45 @@ The plan comes from the browser study of 2026-12-07 (Part B). In short:
 | TLS1 | probe: Busybox's own TLS in wget (no certificate checks), mbedTLS's `benchmark` under C4IX | to do |
 | TLS2 | mbedTLS 3.6's client as a C4IX library | to do |
 | TLS3 | certificates: the roots and an index at image build, names, dates; badssl.com | to do |
-| TLS4 | symmetric accelerators: SHA-256/512, AES, GHASH, ChaCha20, Poly1305 | to do |
-| TLS5 | public-key accelerators: X25519, P-256/P-384, modexp | to do |
+| TLS4 | symmetric accelerators: SHA-256/512, AES, GHASH, ChaCha20, Poly1305 | the operations for SHA-256, SHA-512, AES encryption, ChaCha20 and Poly1305 exist (SSH's S5, below); left: GHASH, and mbedTLS's callers |
+| TLS5 | public-key accelerators: X25519, P-256/P-384, modexp | X25519's operation exists (S5, below); left: P-256/P-384, modexp, and the callers |
 | TLS6 | into the browser's fetcher; resumption, keep-alive | to do |
+
+## The accelerators (TLS4 and TLS5)
+
+SSH's S5 (`docs/c4ix-ssh.md`, 2026-12-11) made the crypto operations TLS4 and TLS5 were to make, as
+primitives, so that Dropbear and mbedTLS call the same numbers. They are C4IX's own accelerators, in
+the `c4ix` module after libarc's two: `src/c4ix/include/c4ix_accel.h` documents each one's arguments,
+`src/c4ix/accel.mjs` has them on the page and `src/c4pc/cxcrypt.c` natively. Each is constant time,
+gives the same bytes as the C it stands in for, and is asked for with `cx_find()` before each piece of
+work; where it is 0 the program runs its own C.
+
+| op | macro | for TLS | state |
+|---|---|---|---|
+| 2 | `cx_sha256` | SHA-256's compression (TLS 1.2 and 1.3's hashes, HMAC, HKDF) | exists |
+| 3 | `cx_sha512` | SHA-512's, SHA-384's (its own H) | exists |
+| 4 | `cx_chacha20` | ChaCha20's blocks, a 32-bit counter (RFC 8439) or a 64-bit one | exists |
+| 5 | `cx_poly1305` | Poly1305's blocks, poly1305-donna's 26-bit limbs | exists |
+| 6 | `cx_aes` | AES encryption of n blocks with FIPS-197's round keys: CTR and GCM's keystream | exists |
+| 7 | `cx_x25519` | X25519 (RFC 7748) | exists |
+| | | GHASH, GCM's multiplication in GF(2^128) | TLS4 |
+| | | P-256 and P-384's scalar multiplications | TLS5 |
+| | | modexp, for RSA's signatures | TLS5 |
+
+**What TLS4 and TLS5 add** is mostly callers. mbedTLS 3.6's own hooks fit them, for example:
+- `MBEDTLS_SHA256_PROCESS_ALT` and `MBEDTLS_SHA512_PROCESS_ALT` (`mbedtls_internal_sha256_process`
+  and `_sha512_process`): one block to `cx_sha256` or `cx_sha512`, its state as it is.
+- `MBEDTLS_AES_ENCRYPT_ALT` (`mbedtls_internal_aes_encrypt`): mbedTLS keeps its round keys as
+  little-endian words, so its caller gives `cx_aes` them as FIPS-197's (each word's bytes turned
+  round), once a key. AES decryption has no operation: CTR and GCM need none, and TLS 1.2's CBC
+  suites are not wanted.
+- `MBEDTLS_CHACHA20_ALT` and `MBEDTLS_POLY1305_ALT`: contexts of their own around `cx_chacha20`
+  and `cx_poly1305`, the C kept for the part blocks.
+- X25519: an ECDH for Curve25519 that calls `cx_x25519` (an ECP or PSA driver hook).
+
+The rules they keep: constant time on the page too (int32 arithmetic only, no BigInt near a secret,
+no branch or table look-up on one), every operation probes what it touches before it writes, and
+each is tested against the C (`dbkat -x`) and against published vectors.
 
 ## TLS0: the date and random numbers
 

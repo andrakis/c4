@@ -8,7 +8,10 @@
 #     X25519, RFC 8032's Ed25519, RFC 4231's HMACs, RFC 7539's Poly1305),
 #     and the digest of a chacha20-poly1305@openssh.com packet, which has no
 #     published vector: third_party/dropbear/c4ix/dbkat.txt's lines, line for
-#     line (gcc's build of the same program on the build host);
+#     line (gcc's build of the same program on the build host). Twice: dbkat
+#     -C with C4IX's accelerators off (Dropbear's C), then with them on (S5);
+#   - dbkat -x: random inputs through every primitive both ways, the same
+#     bytes (S5), and crypt's $5$ and $6$ both ways;
 #   - dropbearkey -y on RFC 8032 test 1's key, which dbkat -k writes in
 #     Dropbear's format: the public line must be the RFC's key, and the
 #     SHA-256 fingerprint the one ssh-keygen gives for that line;
@@ -18,7 +21,10 @@
 #     dropbearkey -y must read the same public line back, one ssh-keygen
 #     takes as an Ed25519 key with the fingerprint Dropbear gave. c4ix-cycles
 #     before and after times it, as the machine's seconds at 200 MHz.
+# And before the machines: libjs/tests/cxcrypt.mjs, the page's operations
+# (src/c4ix/accel.mjs) against node's crypto.
 #   DB_LIBJS=1   the 32-bit session on libjs too (slower)
+#   DB_CROSS=N   dbkat -x's rounds (default 6)
 set -u
 IMAGES=${IMAGES:-src/c4bb/images}
 W=.c4pc/dropbear
@@ -30,6 +36,10 @@ fail=0
 ok () { echo "  ok    $*"; }
 bad () { echo "  FAIL  $*"; fail=1; }
 mkdir -p $W
+echo "  ---   the page's crypto accelerators against node's crypto"
+if node libjs/tests/cxcrypt.mjs src/c4ix/accel.mjs libjs/accel.js 100 > $W/cxcrypt.out 2>&1; then
+  ok "src/c4ix/accel.mjs: $(tail -1 $W/cxcrypt.out)"
+else bad "src/c4ix/accel.mjs: $(tail -1 $W/cxcrypt.out)"; grep FAIL $W/cxcrypt.out | head -5; fi
 echo "  ---   the builds"
 tools/db-build.sh 32 $IMAGES/build/lib/libc.c4s $W/out32 $W/obj32 && ok "32 bits: $(ls $W/out32 | tr '\n' ' ')" || bad "the 32-bit build"
 tools/db-build.sh 64 .c4pc/d64/lib/libc.c4s $W/out64 $W/obj64 && ok "64 bits: $(ls $W/out64 | tr '\n' ' ')" || bad "the 64-bit build"
@@ -43,7 +53,9 @@ mkdrive () {
 }
 mkdrive $IMAGES/disk $W/disk32 $W/out32
 mkdrive .c4pc/disk64 $W/disk64 $W/out64
-{ echo c4ix-dbkat.c4r
+{ echo c4ix-dbkat.c4r -C
+  echo c4ix-dbkat.c4r
+  echo c4ix-dbkat.c4r -x ${DB_CROSS:-6}
   echo c4ix-dbkat.c4r -k /tmp/rfc8032-1.key
   echo c4ix-dropbearmulti.c4r dropbearkey -y -f /tmp/rfc8032-1.key
   echo c4ix-cycles.c4r
@@ -60,9 +72,20 @@ check () {
   # up to dropbearkey -t's line: dbkat, and -y on the RFC's key
   sed '/^Generating /,$d' $out.all > $out.txt
   sed -n '/^Generating /,$p' $out.all > $out.gen
-  if grep -a -E '^(kat|sha256) ' $out.txt | cmp -s - $G; then
-    ok "$name: dbkat's $(grep -c '^kat .* ok$' $G) known answers pass, its digest is gcc's"
-  else bad "$name: dbkat differs from gcc's"; diff <(grep -a -E '^(kat|sha256) ' $out.txt) $G | head -10; fi
+  # dbkat -C (the C), then dbkat (the accelerators): each run's lines
+  for run in off on; do
+    awk -v run=$run '$0 ~ ("dbkat: accelerators " run "$") { on = 1; next } /dbkat: accelerators / { on = 0 } on' $out.txt |
+      sed '/^dbkat: [0-9]* of [0-9]* failed/,$d' > $out.$run
+    if [ ! -s $out.$run ]; then bad "$name: no dbkat run with the accelerators $run"
+    elif grep -a -E '^(kat|sha256) ' $out.$run | cmp -s - $G; then
+      ok "$name: accelerators $run: dbkat's $(grep -c '^kat .* ok$' $G) known answers pass, its digest is gcc's"
+    else bad "$name: accelerators $run: dbkat differs from gcc's"; diff <(grep -a -E '^(kat|sha256) ' $out.$run) $G | head -10; fi
+  done
+  c=$(grep -a -o 'dbkat: cross: .*' $out.txt)
+  case "$c" in
+  "dbkat: cross: 0 of "*) c=${c#dbkat: cross: 0 of }; ok "$name: dbkat -x: the C and the accelerators agree (${c% failed} checks)" ;;
+  *) bad "$name: dbkat -x: ${c:-nothing}"; grep -a '^cross .* FAIL' $out.txt | head -6 ;;
+  esac
   pub=$(grep -a '^ssh-ed25519 ' $out.txt | cut -d' ' -f1,2)
   fp=$(grep -a '^Fingerprint: ' $out.txt | cut -d' ' -f2)
   [ "$pub" = "$PUB" ] && ok "$name: dropbearkey -y gives RFC 8032's public key" ||

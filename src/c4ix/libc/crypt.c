@@ -10,6 +10,21 @@
 #define hidden
 #define weak_alias(old, new)
 #include <crypt.h>
+#include "../include/c4ix_accel.h"
+
+/* SHA-256's and SHA-512's compressions are the machine's where it has them
+   (docs/c4ix-ssh.md, S5): a $5$ password's 5,000 rounds took 2 s of a 32-bit
+   machine at 200 MHz. musl/patches/0002-c4ix-sha-accel.patch calls these */
+static int cx_sha_block(int sha512, void *h, const unsigned char *buf)
+{
+    int b = cx_find();
+    if (!b) return 0;
+    if (sha512) cx_sha512(b, h, buf, 1);
+    else cx_sha256(b, h, buf, 1);
+    return 1;
+}
+#define C4IX_SHA256_BLOCK(h, buf) cx_sha_block(0, (h), (buf))
+#define C4IX_SHA512_BLOCK(h, buf) cx_sha_block(1, (h), (buf))
 
 #include "musl/crypt.c"
 #include "musl/crypt_r.c"

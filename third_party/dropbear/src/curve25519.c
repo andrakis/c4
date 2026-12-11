@@ -25,6 +25,9 @@
 #include "includes.h"
 #include "dbrandom.h"
 #include "curve25519.h"
+#if defined(__c4__)
+#include <c4ix_accel.h>
+#endif
 
 #if DROPBEAR_CURVE25519_DEP || DROPBEAR_ED25519
 
@@ -215,6 +218,11 @@ void dropbear_curve25519_scalarmult(u8 *q,const u8 *n,const u8 *p)
   u8 z[32];
   i64 x[80],r,i;
   gf a,b,c,d,e,f;
+#if defined(__c4__)
+  /* C4IX (docs/c4ix-ssh.md, S5): the machine's X25519 where it has it */
+  int cx = cx_find();
+  if (cx) { cx_x25519(cx, q, n, p); return; }
+#endif
   FOR(i,31) z[i]=n[i];
   z[31]=(n[31]&127)|64;
   z[0]&=248;
@@ -339,6 +347,19 @@ sv scalarbase(gf p[4],const u8 *s)
   scalarmult(p,q,s);
 }
 
+/* the encoding of [s]B: C4IX (docs/c4ix-ssh.md, S5): the machine's where it has
+   it (CX_ED25519_BASE), else the C */
+static void base_pack(u8 *out, const u8 *s)
+{
+  gf p[4];
+#if defined(__c4__)
+  int cx = cx_find();
+  if (cx) { cx_ed25519_base(cx, out, s); return; }
+#endif
+  scalarbase(p,s);
+  pack(out,p);
+}
+
 void dropbear_ed25519_make_key(u8 *pk,u8 *sk)
 {
   u8 d[64];
@@ -351,8 +372,7 @@ void dropbear_ed25519_make_key(u8 *pk,u8 *sk)
   d[31] &= 127;
   d[31] |= 64;
 
-  scalarbase(p,d);
-  pack(pk,p);
+  base_pack(pk,d);
 }
 
 static const u64 L[32] = {0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10};
@@ -411,8 +431,7 @@ void dropbear_ed25519_sign(const u8 *m,u32 mlen,u8 *s,u32 *slen,const u8 *sk, co
   sha512_process(&hs,m,mlen);
   sha512_done(&hs,r);
   reduce(r);
-  scalarbase(p,r);
-  pack(s,p);
+  base_pack(s,r);
 
   sha512_init(&hs);
   sha512_process(&hs,s,32);
@@ -507,6 +526,9 @@ int dropbear_ed25519_verify(const u8 *m,u32 mlen,const u8 *s,u32 slen,const u8 *
   hash_state hs;
   u8 t[32],h[64];
   gf p[4],q[4];
+#if defined(__c4__)
+  int cx;
+#endif
 
   if (slen < 64) return -1;
 
@@ -514,6 +536,11 @@ int dropbear_ed25519_verify(const u8 *m,u32 mlen,const u8 *s,u32 slen,const u8 *
     return -1;
   }
 
+#if defined(__c4__)
+  /* C4IX (docs/c4ix-ssh.md, S5): the machine's point work where it has it
+     (CX_ED25519_CHECK), which finds A none as unpackneg does */
+  if ((cx = cx_find()) == 0)
+#endif
   if (unpackneg(q,pk)) return -1;
 
   sha512_init(&hs);
@@ -523,11 +550,18 @@ int dropbear_ed25519_verify(const u8 *m,u32 mlen,const u8 *s,u32 slen,const u8 *
   sha512_done(&hs,h);
 
   reduce(h);
+#if defined(__c4__)
+  if (cx) {
+    if (cx_ed25519_check(cx, t, s + 32, h, pk)) return -1;
+  } else
+#endif
+  {
   scalarmult(p,q,h);
 
   scalarbase(q,s + 32);
   add(p,q);
   pack(t,p);
+  }
 
   if (crypto_verify_32(s, t))
     return -1;

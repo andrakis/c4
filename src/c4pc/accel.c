@@ -1,7 +1,7 @@
 /* accel.c -- libjs/accel.js's loader and kit, and C4IX's own accelerators,
  * src/c4ix/accel.mjs: libarc's CRC-32 and its inflater's literal/match
  * loop, which are most of what a boot runs (unpacking the root archive,
- * docs/accel.md 7).
+ * docs/accel.md 7), and the crypto primitives of SSH and TLS (cxcrypt.c).
  *
  * The modules are built in, where libjs loads the ones its build lists
  * (src/c4bb/images/accel.json): the games' (games/NAME.c, each its
@@ -270,7 +270,12 @@ static word cx_inflate(machine *m) {
   wrw(&w, st, s->bb); wrw(&w, st + WB, s->bc); wrw(&w, st + 2 * WB, s->ip); wrw(&w, st + 4 * WB, op);
   return res;
 }
-static const acc_fn acc_c4ix[] = {cx_crc32, cx_inflate};
+/* the crypto primitives, CX_SHA256 to CX_ED25519_CHECK: cxcrypt.c */
+word cx_sha256(machine *m), cx_sha512(machine *m), cx_chacha20(machine *m), cx_poly1305(machine *m),
+  cx_aes(machine *m), cx_x25519(machine *m), cx_ed25519_base(machine *m), cx_ed25519_check(machine *m),
+  cx_aes_ctr(machine *m);
+static const acc_fn acc_c4ix[] = {cx_crc32, cx_inflate, cx_sha256, cx_sha512, cx_chacha20, cx_poly1305,
+  cx_aes, cx_x25519, cx_ed25519_base, cx_ed25519_check, cx_aes_ctr};
 
 /* ---- the modules, in the order of the full build's accel.json ---- */
 typedef struct { const char *name; int os; const acc_fn *ops; const int *n; } module;

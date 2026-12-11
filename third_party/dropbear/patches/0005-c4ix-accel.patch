@@ -1,0 +1,306 @@
+C4IX's accelerators for the crypto (docs/c4ix-ssh.md, S5): each primitive asks
+cx_find() (src/c4ix/include/c4ix_accel.h, on -I src/c4ix/include) and, where
+the machine has C4IX's accelerators, hands its work to the host, else runs its
+own C as before. The same bytes either way (make test-dropbear: dbkat -C, dbkat,
+dbkat -x). Only for c4lc's builds (__c4__); gcc's build is unchanged.
+- sha256.c, sha512.c: the compression, CX_SHA256 and CX_SHA512;
+- aes.c: rijndael_ecb_encrypt's block, CX_AES;
+- ctr_encrypt.c: AES's whole blocks in CTR mode with a big-endian 128-bit
+  counter (aes128-ctr, aes256-ctr), CX_AES_CTR; the C keeps the part blocks;
+- chacha_crypt.c: the whole 64-byte blocks, CX_CHACHA20 (the C takes the
+  last part block, and a counter about to wrap);
+- poly1305.c: _poly1305_block's blocks, CX_POLY1305 (the same limbs);
+- curve25519.c: X25519 (CX_X25519); [s]B for the key pair and a signature's
+  R (base_pack, CX_ED25519_BASE); a verification's [s]B - [h]A
+  (CX_ED25519_CHECK), which finds a key no point as unpackneg does.
+
+diff --git a/libtomcrypt/src/ciphers/aes/aes.c b/libtomcrypt/src/ciphers/aes/aes.c
+index dec9cb7d..5f6d5c7f 100644
+--- a/libtomcrypt/src/ciphers/aes/aes.c
++++ b/libtomcrypt/src/ciphers/aes/aes.c
+@@ -29,6 +29,9 @@
+ */
+ 
+ #include "tomcrypt.h"
++#if defined(__c4__)
++#include <c4ix_accel.h>
++#endif
+ 
+ #ifdef LTC_RIJNDAEL
+ 
+@@ -297,6 +300,10 @@ int ECB_ENC(const unsigned char *pt, unsigned char *ct, symmetric_key *skey)
+ 
+     Nr = skey->rijndael.Nr;
+     rk = skey->rijndael.eK;
++#if defined(__c4__)
++    /* C4IX (docs/c4ix-ssh.md, S5): the machine's AES where it has it */
++    { int cx = cx_find(); if (cx && cx_aes(cx, rk, Nr, pt, ct, 1) == 0) return CRYPT_OK; }
++#endif
+ 
+     /*
+      * map byte array block to cipher state
+diff --git a/libtomcrypt/src/hashes/sha2/sha256.c b/libtomcrypt/src/hashes/sha2/sha256.c
+index f1dc4232..50c4d5f0 100644
+--- a/libtomcrypt/src/hashes/sha2/sha256.c
++++ b/libtomcrypt/src/hashes/sha2/sha256.c
+@@ -7,6 +7,9 @@
+  * guarantee it works.
+  */
+ #include "tomcrypt.h"
++#if defined(__c4__)
++#include <c4ix_accel.h>
++#endif
+ 
+ /**
+   @file sha256.c
+@@ -74,6 +77,10 @@ static int  sha256_compress(hash_state * md, unsigned char *buf)
+     ulong32 t;
+ #endif
+     int i;
++#if defined(__c4__)
++    /* C4IX (docs/c4ix-ssh.md, S5): the machine's compression where it has one */
++    { int cx = cx_find(); if (cx) { cx_sha256(cx, md->sha256.state, buf, 1); return CRYPT_OK; } }
++#endif
+ 
+     /* copy state into S */
+     for (i = 0; i < 8; i++) {
+diff --git a/libtomcrypt/src/hashes/sha2/sha512.c b/libtomcrypt/src/hashes/sha2/sha512.c
+index 110203a6..622ab9b8 100644
+--- a/libtomcrypt/src/hashes/sha2/sha512.c
++++ b/libtomcrypt/src/hashes/sha2/sha512.c
+@@ -7,6 +7,9 @@
+  * guarantee it works.
+  */
+ #include "tomcrypt.h"
++#if defined(__c4__)
++#include <c4ix_accel.h>
++#endif
+ 
+ /**
+    @param sha512.c
+@@ -96,6 +99,10 @@ static int  sha512_compress(hash_state * md, unsigned char *buf)
+ {
+     ulong64 S[8], W[80], t0, t1;
+     int i;
++#if defined(__c4__)
++    /* C4IX (docs/c4ix-ssh.md, S5): the machine's compression where it has one */
++    { int cx = cx_find(); if (cx) { cx_sha512(cx, md->sha512.state, buf, 1); return CRYPT_OK; } }
++#endif
+ 
+     /* copy state into S */
+     for (i = 0; i < 8; i++) {
+diff --git a/libtomcrypt/src/mac/poly1305/poly1305.c b/libtomcrypt/src/mac/poly1305/poly1305.c
+index f709f720..4f20bed3 100644
+--- a/libtomcrypt/src/mac/poly1305/poly1305.c
++++ b/libtomcrypt/src/mac/poly1305/poly1305.c
+@@ -13,6 +13,9 @@
+  */
+ 
+ #include "tomcrypt.h"
++#if defined(__c4__)
++#include <c4ix_accel.h>
++#endif
+ 
+ #ifdef LTC_POLY1305
+ 
+@@ -27,6 +30,11 @@ static void _poly1305_block(poly1305_state *st, const unsigned char *in, unsigne
+    ulong64 d0,d1,d2,d3,d4;
+    ulong32 c;
+ 
++#if defined(__c4__)
++   /* C4IX (docs/c4ix-ssh.md, S5): the machine's Poly1305 where it has it: the same limbs */
++   { int cx = cx_find(); if (cx) { cx_poly1305(cx, st->h, st->r, in, inlen, st->final); return; } }
++#endif
++
+    r0 = st->r[0];
+    r1 = st->r[1];
+    r2 = st->r[2];
+diff --git a/libtomcrypt/src/modes/ctr/ctr_encrypt.c b/libtomcrypt/src/modes/ctr/ctr_encrypt.c
+index eb7328c2..7678394e 100644
+--- a/libtomcrypt/src/modes/ctr/ctr_encrypt.c
++++ b/libtomcrypt/src/modes/ctr/ctr_encrypt.c
+@@ -7,6 +7,9 @@
+  * guarantee it works.
+  */
+ #include "tomcrypt.h"
++#if defined(__c4__)
++#include <c4ix_accel.h>
++#endif
+ 
+ /**
+   @file ctr_encrypt.c
+@@ -129,6 +132,32 @@ int ctr_encrypt(const unsigned char *pt, unsigned char *ct, unsigned long len, s
+      }
+    }
+ 
++#if defined(__c4__)
++   /* C4IX (docs/c4ix-ssh.md, S5): the machine's AES in CTR mode where it has
++      it, for the whole blocks of AES with a big-endian 128-bit counter (the
++      SSH aes-ctr ciphers'); the C finishes the pad first and takes the rest */
++   if (len >= 16 && ctr->blocklen == 16 && ctr->mode == CTR_COUNTER_BIG_ENDIAN && ctr->ctrlen == 0 &&
++       cipher_descriptor[ctr->cipher].ecb_encrypt == rijndael_ecb_encrypt) {
++      int cx = cx_find();
++      if (cx) {
++         if (ctr->padlen < 16) {
++            fr = 16 - ctr->padlen;
++            if ((err = _ctr_encrypt(pt, ct, fr, ctr)) != CRYPT_OK) {
++               return err;
++            }
++            pt += fr;
++            ct += fr;
++            len -= fr;
++         }
++         if (len >= 16 && cx_aes_ctr(cx, ctr->key.rijndael.eK, ctr->key.rijndael.Nr, ctr->ctr, pt, ct, len / 16, 1) == 0) {
++            pt += (len / 16) * 16;
++            ct += (len / 16) * 16;
++            len %= 16;
++         }
++      }
++   }
++#endif
++
+    return _ctr_encrypt(pt, ct, len, ctr);
+ }
+ 
+diff --git a/libtomcrypt/src/stream/chacha/chacha_crypt.c b/libtomcrypt/src/stream/chacha/chacha_crypt.c
+index 6814058f..a1a1bb57 100644
+--- a/libtomcrypt/src/stream/chacha/chacha_crypt.c
++++ b/libtomcrypt/src/stream/chacha/chacha_crypt.c
+@@ -13,6 +13,9 @@
+  */
+ 
+ #include "tomcrypt.h"
++#if defined(__c4__)
++#include <c4ix_accel.h>
++#endif
+ 
+ #ifdef LTC_CHACHA
+ 
+@@ -71,6 +74,20 @@ int chacha_crypt(chacha_state *st, const unsigned char *in, unsigned long inlen,
+       out += j;
+       in  += j;
+    }
++#if defined(__c4__)
++   /* C4IX (docs/c4ix-ssh.md, S5): the machine's ChaCha20 for the whole blocks where it has it;
++      the C takes the last part block, and a counter about to wrap */
++   if (inlen >= 64 && st->rounds == 20) {
++      int cx = cx_find();
++      if (cx) {
++         j = 64 * (unsigned long)cx_chacha20(cx, st->input, in, out, inlen & ~63UL, st->ivlen == 8);
++         inlen -= j;
++         if (inlen == 0) { st->ksleft = 0; return CRYPT_OK; }
++         out += j;
++         in  += j;
++      }
++   }
++#endif
+    for (;;) {
+      _chacha_block(buf, st->input, st->rounds);
+      if (st->ivlen == 8) {
+diff --git a/src/curve25519.c b/src/curve25519.c
+index df9ca6ba..d8e5a5cc 100644
+--- a/src/curve25519.c
++++ b/src/curve25519.c
+@@ -25,6 +25,9 @@
+ #include "includes.h"
+ #include "dbrandom.h"
+ #include "curve25519.h"
++#if defined(__c4__)
++#include <c4ix_accel.h>
++#endif
+ 
+ #if DROPBEAR_CURVE25519_DEP || DROPBEAR_ED25519
+ 
+@@ -215,6 +218,11 @@ void dropbear_curve25519_scalarmult(u8 *q,const u8 *n,const u8 *p)
+   u8 z[32];
+   i64 x[80],r,i;
+   gf a,b,c,d,e,f;
++#if defined(__c4__)
++  /* C4IX (docs/c4ix-ssh.md, S5): the machine's X25519 where it has it */
++  int cx = cx_find();
++  if (cx) { cx_x25519(cx, q, n, p); return; }
++#endif
+   FOR(i,31) z[i]=n[i];
+   z[31]=(n[31]&127)|64;
+   z[0]&=248;
+@@ -339,6 +347,19 @@ sv scalarbase(gf p[4],const u8 *s)
+   scalarmult(p,q,s);
+ }
+ 
++/* the encoding of [s]B: C4IX (docs/c4ix-ssh.md, S5): the machine's where it has
++   it (CX_ED25519_BASE), else the C */
++static void base_pack(u8 *out, const u8 *s)
++{
++  gf p[4];
++#if defined(__c4__)
++  int cx = cx_find();
++  if (cx) { cx_ed25519_base(cx, out, s); return; }
++#endif
++  scalarbase(p,s);
++  pack(out,p);
++}
++
+ void dropbear_ed25519_make_key(u8 *pk,u8 *sk)
+ {
+   u8 d[64];
+@@ -351,8 +372,7 @@ void dropbear_ed25519_make_key(u8 *pk,u8 *sk)
+   d[31] &= 127;
+   d[31] |= 64;
+ 
+-  scalarbase(p,d);
+-  pack(pk,p);
++  base_pack(pk,d);
+ }
+ 
+ static const u64 L[32] = {0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10};
+@@ -411,8 +431,7 @@ void dropbear_ed25519_sign(const u8 *m,u32 mlen,u8 *s,u32 *slen,const u8 *sk, co
+   sha512_process(&hs,m,mlen);
+   sha512_done(&hs,r);
+   reduce(r);
+-  scalarbase(p,r);
+-  pack(s,p);
++  base_pack(s,r);
+ 
+   sha512_init(&hs);
+   sha512_process(&hs,s,32);
+@@ -507,6 +526,9 @@ int dropbear_ed25519_verify(const u8 *m,u32 mlen,const u8 *s,u32 slen,const u8 *
+   hash_state hs;
+   u8 t[32],h[64];
+   gf p[4],q[4];
++#if defined(__c4__)
++  int cx;
++#endif
+ 
+   if (slen < 64) return -1;
+ 
+@@ -514,6 +536,11 @@ int dropbear_ed25519_verify(const u8 *m,u32 mlen,const u8 *s,u32 slen,const u8 *
+     return -1;
+   }
+ 
++#if defined(__c4__)
++  /* C4IX (docs/c4ix-ssh.md, S5): the machine's point work where it has it
++     (CX_ED25519_CHECK), which finds A none as unpackneg does */
++  if ((cx = cx_find()) == 0)
++#endif
+   if (unpackneg(q,pk)) return -1;
+ 
+   sha512_init(&hs);
+@@ -523,11 +550,18 @@ int dropbear_ed25519_verify(const u8 *m,u32 mlen,const u8 *s,u32 slen,const u8 *
+   sha512_done(&hs,h);
+ 
+   reduce(h);
++#if defined(__c4__)
++  if (cx) {
++    if (cx_ed25519_check(cx, t, s + 32, h, pk)) return -1;
++  } else
++#endif
++  {
+   scalarmult(p,q,h);
+ 
+   scalarbase(q,s + 32);
+   add(p,q);
+   pack(t,p);
++  }
+ 
+   if (crypto_verify_32(s, t))
+     return -1;

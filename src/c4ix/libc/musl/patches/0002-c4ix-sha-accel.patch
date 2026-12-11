@@ -1,0 +1,35 @@
+C4IX (docs/c4ix-ssh.md, S5): crypt's $5$ and $6$ hand each SHA-256 or SHA-512
+block to the machine where it has C4IX's accelerators. processblock asks
+C4IX_SHA256_BLOCK or C4IX_SHA512_BLOCK first, which crypt.c defines (cx_find,
+CX_SHA256, CX_SHA512) and which give 0 where there are none.
+
+diff --git a/crypt_sha256.c b/crypt_sha256.c
+index e885dc68..d8c5f3a4 100644
+--- a/crypt_sha256.c
++++ b/crypt_sha256.c
+@@ -45,6 +45,10 @@ static void processblock(struct sha256 *s, const uint8_t *buf)
+ 	uint32_t W[64], t1, t2, a, b, c, d, e, f, g, h;
+ 	int i;
+ 
++#ifdef C4IX_SHA256_BLOCK
++	if (C4IX_SHA256_BLOCK(s->h, buf)) return;	/* C4IX: the machine's (crypt.c) */
++#endif
++
+ 	for (i = 0; i < 16; i++) {
+ 		W[i] = (uint32_t)buf[4*i]<<24;
+ 		W[i] |= (uint32_t)buf[4*i+1]<<16;
+diff --git a/crypt_sha512.c b/crypt_sha512.c
+index 39970caf..8dfd8894 100644
+--- a/crypt_sha512.c
++++ b/crypt_sha512.c
+@@ -58,6 +58,10 @@ static void processblock(struct sha512 *s, const uint8_t *buf)
+ 	uint64_t W[80], t1, t2, a, b, c, d, e, f, g, h;
+ 	int i;
+ 
++#ifdef C4IX_SHA512_BLOCK
++	if (C4IX_SHA512_BLOCK(s->h, buf)) return;	/* C4IX: the machine's (crypt.c) */
++#endif
++
+ 	for (i = 0; i < 16; i++) {
+ 		W[i] = (uint64_t)buf[8*i]<<56;
+ 		W[i] |= (uint64_t)buf[8*i+1]<<48;

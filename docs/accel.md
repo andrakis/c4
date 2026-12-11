@@ -621,6 +621,7 @@ instructions a text command to 240, and a boot's 21 M of `gui_imgdef` to almost 
 |---|---|---|---|
 | 0 | `cx_crc32` | `arc_crc32` | the CRC-32 of a buffer, from a CRC so far |
 | 1 | `cx_inflate` | `codes()`'s loop | literals and matches, turn after turn, from the state in `cx_st` and back into it |
+| 2-9 | `cx_sha256` to `cx_ed25519_check` | Dropbear's libtomcrypt and curve25519.c, the libc's `crypt` | the crypto primitives of SSH and TLS: SHA-256 and SHA-512's compressions, ChaCha20, Poly1305, AES encryption, X25519 and Ed25519's point work, constant time (`docs/c4ix-ssh.md`, S5; `c4ix_accel.h`; natively `src/c4pc/cxcrypt.c`) |
 
 `codes()` asks for `CX_INFLATE` at the top of a turn while a whole turn can reach neither the
 window's end (a match is at most 258 bytes) nor the input's (a turn reads fewer than 16 bytes); the

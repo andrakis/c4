@@ -400,15 +400,7 @@ static void xwork(int side, int round, int big) {
 	{
 		chacha_state st;
 		unsigned char nonce[12];
-#if __c4_word__ == 8
-		/* not across 2^32 at 64 bits: there c4lc's ++ of an unsigned int at
-		 * 2^32 - 1 stores 0 but gives 2^32, so chacha_crypt's own C never
-		 * carries into the counter's high word (docs/c4ix-ssh.md, S5). The
-		 * 32-bit machines check the carry, and cxcrypt.mjs the page's */
-		ulong64 c64 = rnd(1000);
-#else
 		ulong64 c64 = round & 1 ? 0xfffffffeULL : rnd(1000);
-#endif
 		unsigned long b;
 		int err;
 		genrandom(key, 32); genrandom(nonce, 12);

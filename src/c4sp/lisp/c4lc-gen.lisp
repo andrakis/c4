@@ -2044,7 +2044,10 @@
 ;; ++x / --x (pre): address, load, adjust, store; value = new. The
 ;; post forms store the new value unconverted and take the step back
 ;; off it -- converting first would lose the carry the undo needs, and
-;; the loads convert anyway.
+;; the loads convert anyway. A 64-bit host's uint converts to itself,
+;; so its pre form stores the word as stepped (the loads cut it) and,
+;; when the value is wanted, cuts that to 32 bits after the store, as
+;; an unsigned char's is cut to 8: ++x of 0xFFFFFFFF is 0, not 2^32.
 (define g:preincdec (lambda (e op)
 	(if (g:bfinfo (g:second e)) (g:bfincdec e op false)
 	(g:incdec e op false))))
@@ -2065,6 +2068,7 @@
 		(if post nil (g:sconv! (g:promote t) t))
 		(if stl (g:stl! (g:second e)) (g:store! t))
 		(if (if post false (if used (= t g:UCHAR) false)) (g:mask! 255) nil)
+		(if (if post false (if used (if (= t g:UINT) g:W64 false) false)) (g:mask! g:M32) nil)
 		(set! g:ty t))))
 
 ;; x++ / x-- (post): as pre, then undo the adjustment in the result

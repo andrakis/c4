@@ -1241,7 +1241,7 @@ C4SC_BACK_DIFF := c4_jailbreak factorial hello puts reverse \
                   tests c4lc_l2 global test_gcscan test-oisc test_printf \
                   c4lc_m4 c4lc_m4q c4lc_m4v c4lc_m7 c4lc_ll c4lc_m9 c4lc_m9lc \
                   c4lc_m10 c4lc_m10lc c4lc_m11lc c4lc_m12lc c4lc_m13lc \
-                  c4lc_linit c4lc_linitlc c4lc_h16 c4lc_u8
+                  c4lc_linit c4lc_linitlc c4lc_h16 c4lc_u8 c4lc_u32
 test-c4sc-back: c4sc-host c4sp $(C4RLINK) $(C4M)
 	@fail=0; for b in $(C4SC_BACK_DIFF); do \
 	   f=$(TESTS)/$$b.c; \
@@ -1910,7 +1910,8 @@ C4FC_GEN_SWEEP := hello puts reverse test_basic test_continue \
                   test_static test_switch tests c4lc_l2 global \
                   test_gcscan vararg2 test_vprintf c4_jailbreak \
                   c4lc_m4 c4lc_m4q c4lc_m4v c4lc_m4std c4lc_m7 c4lc_ll \
-                  c4lc_m7fwd c4lc_m9 c4lc_m10 c4lc_linit c4lc_h16 c4lc_u8
+                  c4lc_m7fwd c4lc_m9 c4lc_m10 c4lc_linit c4lc_h16 c4lc_u8 \
+                  c4lc_u32
 
 test-c4fc: c4th c4th.c4r $(C4M) c4sp c4mp c4 c4l.c $(C4RDUMP)
 	# -D, -U and -I spaced and joined (-DNAME, -UNAME, -IDIR) in c4lc and
@@ -4387,10 +4388,12 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	 done
 	# LH LHU SH LSR LCU (docs/c4-16bit.md): shorts at every alignment, the
 	# values of their assignments and post-increments, an unsigned >> by a
-	# run-time count, unsigned chars beside signed ones, and long long
-	# division by every size of divisor (c4lc_lldiv) -- on c4m at both
-	# word sizes, libjs and the c4bb sim, against gcc's answers
-	@for t in h16 u8 lldiv; do for fl in "" "-O"; do \
+	# run-time count, unsigned chars beside signed ones, unsigned ints
+	# wrapping at 2^32 in the values of ++, --, x++, x-- and the compound
+	# assignments (c4lc_u32: a 64-bit host's ++x of 0xFFFFFFFF was 2^32),
+	# and long long division by every size of divisor (c4lc_lldiv) -- on
+	# c4m at both word sizes, libjs and the c4bb sim, against gcc's answers
+	@for t in h16 u8 u32 lldiv; do for fl in "" "-O"; do \
 	   ./c4sp src/c4sp/lisp/c4lc.lisp $$fl $(TESTS)/c4lc_$$t.c .c4lc_b.c4r > /dev/null || exit 1; \
 	   ./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-$$t.txt || exit 1; \
 	   $(call lc32,) $$fl $(TESTS)/c4lc_$$t.c .c4lc_b.c4r > /dev/null || exit 1; \

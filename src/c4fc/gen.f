@@ -1026,7 +1026,9 @@ VARIABLE UFN   0 UFN !
 \ c4 gets the old value without a temporary.
 \ The post forms store the new value unconverted and take the step back
 \ off it: converting first would lose the carry the undo needs, and the
-\ loads convert anyway.
+\ loads convert anyway. A 64-bit host's uint converts to itself, so its
+\ pre form's value, when wanted, is cut to 32 bits after the store, as
+\ an unsigned char's is cut to 8: ++x of 0xFFFFFFFF is 0, not 2^32.
 : INCDEC, ( node op post -- ) {: n op post | t u -- :}
    VUNUSED @ TO u  0 VUNUSED !
    n >opnd @ CT TO t
@@ -1037,7 +1039,8 @@ VARIABLE UFN   0 UFN !
    oPSH OP,  t STEP-OF oIMM OP2,  op OP,
    post 0= IF t T-PROMOTE t SCONV, THEN
    n >opnd @ STL? IF n >opnd @ STL, ELSE t STORE, THEN
-   post 0=  u 0= AND  t t_uchar = AND IF 255 MASK, THEN ;
+   post 0=  u 0= AND  t t_uchar = AND IF 255 MASK, THEN
+   post 0=  u 0= AND  t t_uint = AND  W64? AND IF M32 MASK, THEN ;
 \ a local, wanted: the value is on the stack through the store, and POPA has it back
 : POST-LOCAL, ( node op -- ) {: n op | t -- :}
    n >opnd @ CT TO t

@@ -973,7 +973,7 @@ Nothing in either implementation branches on a secret or looks a table up with o
     on: both are `dbkat.txt`'s lines, at 32 and 64 bits.
   - `dbkat -x 6`: random inputs through every primitive as Dropbear calls it, off and then on, the
     same bytes. SHA-2 and HMAC in pieces; AES-128 and -256 CTR across a counter's carry; ChaCha20's
-    64-bit counter across 2^32 (32-bit machines) and a 32-bit one run to its end; Poly1305 in three
+    64-bit counter across 2^32 and a 32-bit one run to its end; Poly1305 in three
     pieces and all ones; a chacha20-poly1305@openssh.com packet sealed and opened; X25519 and Ed25519
     key pairs, signatures, checks and refusals (three rounds). Then `crypt`'s `$5$` and `$6$`
     against OpenSSL's answers, both ways.
@@ -1061,11 +1061,11 @@ chacha20-poly1305.
   constructor: `EAGAIN` with `O_NONBLOCK`, `EINTR` when a handler cut it short. A program of libc4ix
   alone, and the bare libc (`bareu.c`), are unchanged. `ptytest` fills a terminal to check it.
 - **The 64-bit disk** (`.c4pc/disk64.tar`) follows libtomcrypt's, libtommath's and musl's files too.
-- **Found, not fixed (c4lc):** at 64 bits, `++` of an `unsigned int` at 2^32 - 1 stores 0 but gives
-  2^32 as its value. So libtomcrypt's own ChaCha20 never carries its 64-bit counter into the high
-  word there, and never reports a 32-bit counter's wrap. It matters only after 2^32 blocks (256 GB)
-  in one packet, but it is wrong; the accelerator is right. `dbkat -x` keeps 64-bit machines off
-  that case.
+- **Found, then fixed in c4lc (2026-12-11):** at 64 bits, `++` of an `unsigned int` at 2^32 - 1
+  stored 0 but gave 2^32 as its value. So libtomcrypt's own ChaCha20 never carried its 64-bit
+  counter into the high word there, and never reported a 32-bit counter's wrap (only after 2^32
+  blocks, 256 GB, in one packet; the accelerator was right). c4lc and c4fc now cut the value
+  (docs/c4lc-design.md 14.1, `src/tests/c4lc_u32.c`), and `dbkat -x` crosses 2^32 at both sizes.
 
 ### What is left
 

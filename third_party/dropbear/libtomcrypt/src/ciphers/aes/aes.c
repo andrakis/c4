@@ -29,6 +29,9 @@
 */
 
 #include "tomcrypt.h"
+#if defined(__c4__)
+#include <c4ix_accel.h>
+#endif
 
 #ifdef LTC_RIJNDAEL
 
@@ -297,6 +300,10 @@ int ECB_ENC(const unsigned char *pt, unsigned char *ct, symmetric_key *skey)
 
     Nr = skey->rijndael.Nr;
     rk = skey->rijndael.eK;
+#if defined(__c4__)
+    /* C4IX (docs/c4ix-ssh.md, S5): the machine's AES where it has it */
+    { int cx = cx_find(); if (cx && cx_aes(cx, rk, Nr, pt, ct, 1) == 0) return CRYPT_OK; }
+#endif
 
     /*
      * map byte array block to cipher state

@@ -45,6 +45,10 @@ static void processblock(struct sha256 *s, const uint8_t *buf)
 	uint32_t W[64], t1, t2, a, b, c, d, e, f, g, h;
 	int i;
 
+#ifdef C4IX_SHA256_BLOCK
+	if (C4IX_SHA256_BLOCK(s->h, buf)) return;	/* C4IX: the machine's (crypt.c) */
+#endif
+
 	for (i = 0; i < 16; i++) {
 		W[i] = (uint32_t)buf[4*i]<<24;
 		W[i] |= (uint32_t)buf[4*i+1]<<16;

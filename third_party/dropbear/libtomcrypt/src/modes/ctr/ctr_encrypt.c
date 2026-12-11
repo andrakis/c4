@@ -7,6 +7,9 @@
  * guarantee it works.
  */
 #include "tomcrypt.h"
+#if defined(__c4__)
+#include <c4ix_accel.h>
+#endif
 
 /**
   @file ctr_encrypt.c
@@ -128,6 +131,32 @@ int ctr_encrypt(const unsigned char *pt, unsigned char *ct, unsigned long len, s
        len %= ctr->blocklen;
      }
    }
+
+#if defined(__c4__)
+   /* C4IX (docs/c4ix-ssh.md, S5): the machine's AES in CTR mode where it has
+      it, for the whole blocks of AES with a big-endian 128-bit counter (the
+      SSH aes-ctr ciphers'); the C finishes the pad first and takes the rest */
+   if (len >= 16 && ctr->blocklen == 16 && ctr->mode == CTR_COUNTER_BIG_ENDIAN && ctr->ctrlen == 0 &&
+       cipher_descriptor[ctr->cipher].ecb_encrypt == rijndael_ecb_encrypt) {
+      int cx = cx_find();
+      if (cx) {
+         if (ctr->padlen < 16) {
+            fr = 16 - ctr->padlen;
+            if ((err = _ctr_encrypt(pt, ct, fr, ctr)) != CRYPT_OK) {
+               return err;
+            }
+            pt += fr;
+            ct += fr;
+            len -= fr;
+         }
+         if (len >= 16 && cx_aes_ctr(cx, ctr->key.rijndael.eK, ctr->key.rijndael.Nr, ctr->ctr, pt, ct, len / 16, 1) == 0) {
+            pt += (len / 16) * 16;
+            ct += (len / 16) * 16;
+            len %= 16;
+         }
+      }
+   }
+#endif
 
    return _ctr_encrypt(pt, ct, len, ctr);
 }

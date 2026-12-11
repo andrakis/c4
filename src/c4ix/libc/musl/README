@@ -10,6 +10,9 @@ tre.h (COPYRIGHT), but for patches/NNNN-*.patch, applied in order, each a
 construct c4lc and c4fc do not take, with why:
 
   0001-glob-default-label.patch   a default label inside an if
+  0002-c4ix-sha-accel.patch      not a construct: crypt's SHA-256 and SHA-512
+                                 blocks go to C4IX's accelerators where the
+                                 machine has them (docs/c4ix-ssh.md, S5)
 
 What they take from musl itself is given beside them:
 

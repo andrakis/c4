@@ -13,6 +13,9 @@
  */
 
 #include "tomcrypt.h"
+#if defined(__c4__)
+#include <c4ix_accel.h>
+#endif
 
 #ifdef LTC_POLY1305
 
@@ -26,6 +29,11 @@ static void _poly1305_block(poly1305_state *st, const unsigned char *in, unsigne
    ulong32 tmp;
    ulong64 d0,d1,d2,d3,d4;
    ulong32 c;
+
+#if defined(__c4__)
+   /* C4IX (docs/c4ix-ssh.md, S5): the machine's Poly1305 where it has it: the same limbs */
+   { int cx = cx_find(); if (cx) { cx_poly1305(cx, st->h, st->r, in, inlen, st->final); return; } }
+#endif
 
    r0 = st->r[0];
    r1 = st->r[1];

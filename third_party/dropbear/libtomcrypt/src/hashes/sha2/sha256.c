@@ -7,6 +7,9 @@
  * guarantee it works.
  */
 #include "tomcrypt.h"
+#if defined(__c4__)
+#include <c4ix_accel.h>
+#endif
 
 /**
   @file sha256.c
@@ -74,6 +77,10 @@ static int  sha256_compress(hash_state * md, unsigned char *buf)
     ulong32 t;
 #endif
     int i;
+#if defined(__c4__)
+    /* C4IX (docs/c4ix-ssh.md, S5): the machine's compression where it has one */
+    { int cx = cx_find(); if (cx) { cx_sha256(cx, md->sha256.state, buf, 1); return CRYPT_OK; } }
+#endif
 
     /* copy state into S */
     for (i = 0; i < 8; i++) {

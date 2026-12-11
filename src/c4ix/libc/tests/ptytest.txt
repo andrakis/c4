@@ -12,6 +12,7 @@ raw: ICANON 0 ECHO 0 ISIG 0 OPOST 0, read [q^?^C\r], echoed 0
 raw: VMIN 3, readable after two 0, after three [123], VMIN 0 VTIME 0 reads 0
 raw: VTIME 2 reads 0 after 0.2 s 1, or [z]
 raw: cooked again, ICANON 1 ECHO 1
+full: the master's writes stop 1 KB on 1, errno EAGAIN 1
 escape: r makes it raw 1, c cooked 1, the master sees [xy], n lines unseen 1: [pw\n] echoed 0
 size: set on the master, the slave's 30x100
 closed: the slave's last close, the master reads 0

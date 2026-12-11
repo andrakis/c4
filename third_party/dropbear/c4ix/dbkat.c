@@ -17,7 +17,12 @@
  *
  * Prints "kat NAME ok" or "kat NAME FAIL ...", then "dbkat: N of M
  * failed"; the status is the number failed. dbkat -k FILE writes RFC 8032
- * test 1's key in Dropbear's format instead, for dropbearkey -y. */
+ * test 1's key in Dropbear's format instead, for dropbearkey -y.
+ *
+ * C4IX's accelerators (S5): where the machine has them, these run through
+ * them, as dropbearmulti's do; dbkat -C runs the same with them off (the C),
+ * restoring the switch after. "dbkat: accelerators on" (off, none) says
+ * which. dbkat -x N compares the two on random inputs (cross(), below). */
 #include "includes.h"
 #include "dbutil.h"
 #include "algo.h"
@@ -26,6 +31,9 @@
 #include "sntrup761.h"
 #if DROPBEAR_MLKEM768
 #include "mlkem768.h"
+#endif
+#if defined(__c4__)
+#include <c4ix_accel.h>
 #endif
 
 int ctr_kat(void);	/* ltc_ctr_kat.c */
@@ -332,11 +340,202 @@ static int writekey(const char *path) {
 	return 0;
 }
 
+#if defined(__c4__)
+/* -x N: S5's accelerators (docs/c4ix-ssh.md) against the C. N rounds of
+ * inputs from the random stream go through each primitive as Dropbear and
+ * the libc call it, once with C4IX's accelerators off and once on, from
+ * the same draw: the bytes must be the same. X25519 and Ed25519 take the
+ * first 3 rounds only (their C is seconds a call at 32 bits). Then crypt's
+ * $5$ and $6$ against OpenSSL's answers, both ways. Prints "cross NAME
+ * FAIL" for each difference, then "dbkat: cross: N of M failed". */
+#include <crypt.h>
+static int xruns, xfails;
+static void xresult(const char *name, int ok) {
+	xruns++;
+	if (!ok) { xfails++; printf("cross %s FAIL\n", name); }
+}
+static unsigned int rnd(unsigned int n) {
+	unsigned char b[4];
+	genrandom(b, 4);
+	return n ? (((unsigned int)b[0] << 24 | (unsigned int)b[1] << 16 | (unsigned int)b[2] << 8 | b[3]) % n) : 0;
+}
+/* what each primitive gave, by its place, the larger for the bulk ones */
+#define XN 12
+#define XSZ 1300
+static unsigned char xout[2][XN][XSZ];
+static int xlen[2][XN];
+static const char *xname[XN] = {"sha256", "sha512", "hmac-sha256", "aes128-ctr", "aes256-ctr",
+	"chacha20 64-bit counter", "chacha20 32-bit counter at its end", "poly1305", "chacha20-poly1305 packet",
+	"x25519", "ed25519", "ed25519 refusals"};
+static void xwork(int side, int round, int big) {
+	static unsigned char msg[1100], key[64], iv[16], tmp[1100];
+	unsigned char *o;
+	unsigned long n, a;
+	hash_state hs;
+	int i, k;
+	memset(xout[side], 0, sizeof(xout[side]));
+	memset(xlen[side], 0, sizeof(xlen[side]));
+	rcount = 50000 + 1000 * round;
+	/* SHA-256 and SHA-512, in two pieces */
+	n = rnd(1100); genrandom(msg, n); a = rnd(n + 1);
+	sha256_init(&hs); sha256_process(&hs, msg, a); sha256_process(&hs, msg + a, n - a); sha256_done(&hs, xout[side][0]); xlen[side][0] = 32;
+	sha512_init(&hs); sha512_process(&hs, msg, a); sha512_process(&hs, msg + a, n - a); sha512_done(&hs, xout[side][1]); xlen[side][1] = 64;
+	/* HMAC-SHA-256 */
+	genrandom(key, 64);
+	a = 32; hmac_memory(find_hash("sha256"), key, 1 + rnd(64), msg, n, xout[side][2], &a); xlen[side][2] = 32;
+	/* AES-128 and -256 in CTR mode, as dropbear_big_endian_ctr_start does, in two pieces */
+	for (k = 0; k < 2; k++) {
+		symmetric_CTR ctr;
+		genrandom(key, 32); genrandom(iv, 16);
+		if (round == 1) memset(iv + 12, 0xff, 4);	/* the counter carries */
+		n = rnd(1100); genrandom(msg, n); a = rnd(n + 1);
+		o = xout[side][3 + k];
+		if (ctr_start(find_cipher("aes"), iv, key, k ? 32 : 16, 0, CTR_COUNTER_BIG_ENDIAN, &ctr) == CRYPT_OK &&
+		    ctr_encrypt(msg, o, a, &ctr) == CRYPT_OK && ctr_encrypt(msg + a, o + a, n - a, &ctr) == CRYPT_OK)
+			xlen[side][3 + k] = n;
+		ctr_done(&ctr);
+	}
+	/* ChaCha20: the 64-bit counter across 2^32, in three pieces; then a
+	 * 32-bit counter run to its end (CRYPT_OVERFLOW, with what came before) */
+	{
+		chacha_state st;
+		unsigned char nonce[12];
+#if __c4_word__ == 8
+		/* not across 2^32 at 64 bits: there c4lc's ++ of an unsigned int at
+		 * 2^32 - 1 stores 0 but gives 2^32, so chacha_crypt's own C never
+		 * carries into the counter's high word (docs/c4ix-ssh.md, S5). The
+		 * 32-bit machines check the carry, and cxcrypt.mjs the page's */
+		ulong64 c64 = rnd(1000);
+#else
+		ulong64 c64 = round & 1 ? 0xfffffffeULL : rnd(1000);
+#endif
+		unsigned long b;
+		int err;
+		genrandom(key, 32); genrandom(nonce, 12);
+		n = rnd(1100); genrandom(msg, n); a = rnd(n + 1); b = a + rnd(n - a + 1);
+		o = xout[side][5];
+		chacha_setup(&st, key, 32, 20); chacha_ivctr64(&st, nonce, 8, c64);
+		chacha_crypt(&st, msg, a, o); chacha_crypt(&st, msg + a, b - a, o + a); chacha_crypt(&st, msg + b, n - b, o + b);
+		xlen[side][5] = n;
+		o = xout[side][6];
+		chacha_setup(&st, key, 32, 20); chacha_ivctr32(&st, nonce, 12, 0xfffffffdUL);
+		memset(tmp, 0, sizeof(tmp));
+		err = chacha_crypt(&st, msg, n, tmp);
+		memcpy(o, tmp, n); o[n] = (unsigned char)err;
+		xlen[side][6] = n + 1;
+	}
+	/* Poly1305 in up to three pieces */
+	{
+		poly1305_state ps;
+		genrandom(key, 32);
+		if (round == 2) memset(key, 0xff, 32);
+		n = rnd(1100); genrandom(msg, n);
+		if (round == 2) memset(msg, 0xff, n);
+		a = rnd(n + 1);
+		poly1305_init(&ps, key, 32);
+		poly1305_process(&ps, msg, a); poly1305_process(&ps, msg + a, (n - a) / 2); poly1305_process(&ps, msg + a + (n - a) / 2, n - a - (n - a) / 2);
+		a = 16; poly1305_done(&ps, xout[side][7], &a); xlen[side][7] = 16;
+	}
+	/* a chacha20-poly1305@openssh.com packet, sealed and opened */
+	{
+		dropbear_chachapoly_state st;
+		const struct dropbear_cipher_mode *m = &dropbear_mode_chachapoly;
+		unsigned int seq = rnd(0xffffffffU), len = 0;
+		int r;
+		genrandom(key, 64);
+		n = 8 * (1 + rnd(120)); genrandom(msg + 4, n);
+		STORE32H(n, msg);
+		o = xout[side][8];
+		m->start(0, NULL, key, 64, 0, &st);
+		r = m->aead_crypt(seq, msg, o, n + 4, 16, &st, LTC_ENCRYPT);
+		o[n + 20] = (unsigned char)r;
+		m->aead_getlength(seq, o, &len, n + 20, &st);
+		r = m->aead_crypt(seq, o, tmp, n + 4, 16, &st, LTC_DECRYPT);
+		o[n + 21] = (unsigned char)(r == CRYPT_OK && len == n && memcmp(tmp, msg, n + 4) == 0);
+		xlen[side][8] = n + 22;
+	}
+	if (!big) return;
+	/* X25519: a random point, its top bit set half the time, and a key pair */
+	genrandom(key, 64);
+	if (round == 1) key[63] |= 0x80;
+	dropbear_curve25519_scalarmult(xout[side][9], key, key + 32);
+	memset(key + 32, 0, 32); key[32] = 9;
+	dropbear_curve25519_scalarmult(xout[side][9] + 32, key, key + 32);
+	xlen[side][9] = 64;
+	/* Ed25519: a key from the stream, a signature, its check */
+	{
+		unsigned char sk[32], pk[32], sig[64], pk2[32];
+		unsigned long slen = 0;
+		o = xout[side][10];
+		dropbear_ed25519_make_key(pk, sk);
+		n = rnd(300); genrandom(msg, n);
+		dropbear_ed25519_sign(msg, n, sig, &slen, sk, pk);
+		memcpy(o, pk, 32); memcpy(o + 32, sig, 64);
+		o[96] = (unsigned char)dropbear_ed25519_verify(msg, n, sig, 64, pk);
+		xlen[side][10] = 97;
+		o = xout[side][11];
+		if (n) { msg[rnd(n)] ^= 1; o[0] = (unsigned char)dropbear_ed25519_verify(msg, n, sig, 64, pk); }
+		sig[rnd(32)] ^= 4;
+		o[1] = (unsigned char)dropbear_ed25519_verify(msg, n, sig, 64, pk);
+		/* a public key of random bytes: mostly no point at all */
+		for (i = 0; i < 4; i++) { genrandom(pk2, 32); o[2 + i] = (unsigned char)dropbear_ed25519_verify(msg, n, sig, 64, pk2); }
+		/* y = p and above: none */
+		memset(pk2, 0xff, 32); pk2[0] = 0xed; pk2[31] = 0x7f;
+		o[6] = (unsigned char)dropbear_ed25519_verify(msg, n, sig, 64, pk2);
+		xlen[side][11] = 7;
+	}
+}
+static int cross(int rounds) {
+	int was = cx_os(-1), r, k;
+	char name[96];
+	if (!(was & 2)) { printf("dbkat: cross: this machine has no OS accelerators\n"); return 1; }
+	for (r = 0; r < rounds; r++) {
+		cx_os(0); xwork(0, r, r < 3);
+		cx_os(1); xwork(1, r, r < 3);
+		for (k = 0; k < XN; k++) {
+			if (r >= 3 && k >= 9) continue;
+			snprintf(name, sizeof(name), "%s, round %d", xname[k], r);
+			xresult(name, xlen[0][k] == xlen[1][k] && xlen[0][k] > 0 && memcmp(xout[0][k], xout[1][k], xlen[0][k]) == 0);
+		}
+	}
+	/* crypt's $5$ and $6$ (the libc's, through musl's processblock):
+	 * OpenSSL's answers, and the same both ways */
+	{
+		static const char *const c[][3] = {
+			{"Hello world!", "$5$saltstring", "$5$saltstring$5B8vYYiY.CVt1RlTTf8KbXBH3hsxY/GNooZaBBGWEc5"},
+			{"a C4IX password", "$5$rounds=1000$c4ixsalt", "$5$rounds=1000$c4ixsalt$GIyeMq/QrXjsUdne0qsL6WfmVtRXnq9Q17oq4pJsFY0"},
+			{"Hello world!", "$6$saltstring", "$6$saltstring$svn8UoSVapNtMuq1ukKS4tPQd8iKwSMHWjl/O817G3uBnIFNjnQJuesI68u4OTLiBFdcbYEdFCoEOfaS35inz1"},
+		};
+		for (k = 0; k < 3; k++) {
+			char *h;
+			for (r = 0; r < 2; r++) {
+				cx_os(r);
+				h = crypt(c[k][0], c[k][1]);
+				snprintf(name, sizeof(name), "crypt %.20s, accelerators %s", c[k][1], r ? "on" : "off");
+				xresult(name, h && !strcmp(h, c[k][2]));
+			}
+		}
+	}
+	cx_os(was & 1);
+	printf("dbkat: cross: %d of %d failed\n", xfails, xruns);
+	return xfails;
+}
+#endif
+
 int main(int argc, char **argv) {
+	int was = -1;
 	if (argc > 2 && !strcmp(argv[1], "-k")) return writekey(argv[2]);
 	register_cipher(&aes_desc);
 	register_hash(&sha256_desc);
 	register_hash(&sha512_desc);
+#if defined(__c4__)
+	if (argc > 2 && !strcmp(argv[1], "-x")) return cross(atoi(argv[2]));
+	if (argc > 1 && !strcmp(argv[1], "-C")) was = cx_os(0);
+	{
+		int sw = cx_os(-1);
+		printf("dbkat: accelerators %s\n", (sw & 2) ? ((sw & 1) ? "on" : "off") : "none");
+	}
+#endif
 	ltc("aes", rijndael_test());
 	ltc("sha256", sha256_test());
 	ltc("sha512", sha512_test());
@@ -351,5 +550,9 @@ int main(int argc, char **argv) {
 	chachapoly();
 	kems();
 	printf("dbkat: %d of %d failed\n", fails, runs);
+#if defined(__c4__)
+	if (was >= 0) cx_os(was & 1);
+#endif
+	(void)was;
 	return fails;
 }

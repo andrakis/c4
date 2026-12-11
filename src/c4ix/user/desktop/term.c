@@ -250,6 +250,14 @@ static void regrid(struct term *t, struct win *w) {
 
 static void term_adopt(int pid, char *title);
 
+// What the grid says back (ESC [ 6 n: where the cursor is), down the
+// program's stdin as if typed, as a terminal answers
+static void term_answer(char *ctx, char *s, int n) {
+    struct term *t;
+    t = (struct term *)ctx;
+    if (!t->ended) write(t->in_w, s, n);
+}
+
 // One command, ESC _ and ESC \ already stripped: G, the op, numbers
 // separated by commas, and for text a ';' and the string.
 static void apc(char *ctx, char *abuf, int alen) {
@@ -366,6 +374,30 @@ static void gfx_draw(struct term *t, int ox, int oy) {
 
 // ---- the shell --------------------------------------------------------------------
 
+// What a Terminal runs is told its terminal type, TERM=c4ix (docs/c4ix-
+// terminal.md), whatever the desktop was given (an ssh login's TERM, say):
+// the desktop's own environment, the kernel's copy that spawn hands on, is
+// set so once, before the first program a Terminal starts.
+static int term_typed;
+static void term_type() {
+    char **e, **v;
+    int n, k, j;
+    if (term_typed) return;
+    term_typed = 1;
+    e = uenviron();
+    n = 0;
+    while (e && e[n]) ++n;
+    if (!(v = (char **)wk_alloc((n + 2) * sizeof(char *)))) return;
+    k = 0; j = 0;
+    while (k < n) {
+        if (e[k][0] != 'T' || e[k][1] != 'E' || e[k][2] != 'R' || e[k][3] != 'M' || e[k][4] != '=') { v[j] = e[k]; ++j; }
+        ++k;
+    }
+    v[j] = "TERM=c4ix"; v[j + 1] = 0;
+    uenviron_set(v);
+    wk_free((char *)v);
+}
+
 // Our ends of the pipes are close-on-spawn, so no shell -- this one or a
 // later window's -- inherits them: that is what lets a shell see end of
 // file, and keeps each window's pipes its own.
@@ -381,6 +413,7 @@ static char *sh_argv[3] = { "c4ix-sh.c4r", "-p", 0 };   // -p: the prompt on the
 static int start(struct term *t, char *path, int argc, char **argv) {
     int pin[2], pout[2], s0, s1, s2;
     t->pid = 0 - 1;
+    term_type();
     if (upipe(pin) < 0) return 0;
     if (upipe(pout) < 0) { uclose(pin[0]); uclose(pin[1]); return 0; }
     s0 = udup(STDIN); s1 = udup(STDOUT); s2 = udup(STDERR);
@@ -416,7 +449,7 @@ int term_open(char *cmd) {
     t = T(w);
     t->win = i;
     if (!(t->g = tg_new(i))) { t->ended = 1; win_close(i); return 0 - 1; }   // no memory left for it
-    t->g->apc = apc; t->g->ctx = (char *)t;
+    t->g->apc = apc; t->g->ctx = (char *)t; t->g->reply = term_answer;
     if (cmd) ui_ncpy(t->pending, cmd, 128);
     if (!start(t, "c4ix-sh.c4r", 2, sh_argv)) { tg_say(t->g, "desktop: could not start a shell\n"); t->ended = 1; t->pid = 0 - 1; return i; }
     // its size on its pipes, for what runs in it to ask (regrid)
@@ -468,7 +501,7 @@ int term_run(char *cmd) {
     t->win = i;
     t->bare = 1;
     if (!(t->g = tg_new(i))) { t->ended = 1; win_close(i); return 0 - 1; }   // no memory left for it
-    t->g->apc = apc; t->g->ctx = (char *)t;
+    t->g->apc = apc; t->g->ctx = (char *)t; t->g->reply = term_answer;
     if (!start(t, path, n, argv)) {
         tg_say(t->g, "desktop: could not start "); tg_say(t->g, path); tg_say(t->g, "\n");
         t->ended = 1; t->pid = 0 - 1;
@@ -500,7 +533,7 @@ static void term_adopt(int pid, char *title) {
     t->pid = pid;
     t->ended = 1;                 // until it has its pipes
     if (!(t->g = tg_new(i))) { win_close(i); return; }
-    t->g->apc = apc; t->g->ctx = (char *)t;
+    t->g->apc = apc; t->g->ctx = (char *)t; t->g->reply = term_answer;
     ok = 0;
     if (upipe(pin) == 0) {
         if (upipe(pout) == 0) {
@@ -647,15 +680,17 @@ void term_command(struct win *w, int menu, int item) {
     else if (item == T_PASTE && !t->ended) { tg_unselect(t->g); paste(w, t); }
 }
 
-// Raw keys (t->raw): what a VT100 sends for a key that is not a character,
-// after its ESC, or 0
-static char *raw_tail(int code) {
-    if (code == KEY_UP) return "[A";
-    if (code == KEY_DOWN) return "[B";
-    if (code == KEY_RIGHT) return "[C";
-    if (code == KEY_LEFT) return "[D";
-    if (code == KEY_HOME) return "[H";
-    if (code == KEY_END) return "[F";
+// Raw keys (t->raw): what an xterm sends for a key that is not a character,
+// after its ESC, or 0 (the c4ix terminfo entry's k* capabilities): the
+// cursor keys and Home and End as O A ... while the program has asked for
+// that (ESC [ ? 1 h, the grid's appcur)
+static char *raw_tail(int code, int app) {
+    if (code == KEY_UP) return app ? "OA" : "[A";
+    if (code == KEY_DOWN) return app ? "OB" : "[B";
+    if (code == KEY_RIGHT) return app ? "OC" : "[C";
+    if (code == KEY_LEFT) return app ? "OD" : "[D";
+    if (code == KEY_HOME) return app ? "OH" : "[H";
+    if (code == KEY_END) return app ? "OF" : "[F";
     if (code == KEY_PGUP) return "[5~";
     if (code == KEY_PGDN) return "[6~";
     if (code == KEY_INS) return "[2~";
@@ -683,7 +718,7 @@ static void raw_key(struct term *t, int code, int ch, int mods) {
     char *s;
     int n, c;
     n = 0;
-    if (!ch && (s = raw_tail(code))) {
+    if (!ch && (s = raw_tail(code, t->g->appcur))) {
         b[0] = 27; n = 1;
         while (*s && n < 7) { b[n] = *s; ++n; ++s; }
         write(t->in_w, b, n);

@@ -27,6 +27,7 @@
 #include "c4ix.h"
 
 int sys_restart;    // set when the current syscall must be re-issued
+int sys_conwinsz = 1638480;   // the console's size for TIOCGWINSZ: 25 << 16 | 80 (SYS_WINSZ)
 
 // Park the running task on a vnode. In trap context the handler
 // rewinds the pc; in kernel context the caller spins on yield, which
@@ -744,6 +745,18 @@ static void sys_exec_takeover(struct task *t, struct task *l) {
     t->thread_alone = 0;
     sched_stale_leader = l;              // its nthreads still counts T, for the old stack
     task_zombify(l, 0);
+}
+
+// SYS_ENVIRON's set: ENVP's strings, copied as execve copies them, T's
+// environment from now on (what its spawns are given); the old copy freed
+static int sys_setenv(struct task *t, char **envp) {
+    int ev, ed;
+    if (task_strvec(envp, -1, &ev, &ed) < 0) return -1;
+    mmu_adopt_env(t, &ev, &ed);
+    if (t->env_vec) utfree(t, t->env_vec);
+    if (t->env_data) utfree(t, t->env_data);
+    t->env_vec = ev; t->env_data = ed;
+    return 0;
 }
 
 static int sys_execve(char *path, char **argv, char **envp) {
@@ -1494,6 +1507,7 @@ static int sys_args_ok(int num, int *args) {
                        return ustrlen((char *)args[0]) >= 0 && ustrlen((char *)args[1]) >= 0;
     case SYS_WAITPID:  return !args[1] || uaccess(args[1], 2 * sizeof(int), 1);
     case SYS_SPAWN:    return ustrlen((char *)args[0]) >= 0 && uvecok((char **)args[2], args[1]);
+    case SYS_ENVIRON:  return args[0] != 1 || uvecok((char **)args[1], -1);
     case SYS_EXECVE:   return ustrlen((char *)args[0]) >= 0 && uvecok((char **)args[1], -1) &&
                               uvecok((char **)args[2], -1);
     case SYS_EVWAIT:   return !args[1] || uaccess(args[1], 3 * sizeof(int), 0);
@@ -1608,7 +1622,15 @@ int sys_dispatch(int num, int *args) {
     // A terminal's size on its pipes, and SIGWINCH to its job (c4ix.h)
     case SYS_WINSZ:
         if (args[0] == 2) return sched_winch_below(task_get(args[1]));
-        if (!t || !(f = fd_get(t, args[1])) || f->vn->type != VN_PIPE || args[0] > 1) return -1;
+        if (!t || !(f = fd_get(t, args[1])) || args[0] > 1) return -1;
+        // the console: its screen's size, 25 rows of 80 (the c4pc console's
+        // vterm.h, the page's terminal pane), unless something set another
+        if (f->vn->type == VN_CONSOLE) {
+            if (args[0] == 0) return sys_conwinsz;
+            sys_conwinsz = args[2];
+            return 0;
+        }
+        if (f->vn->type != VN_PIPE) return -1;
         if (args[0] == 0) return f->vn->winsz ? f->vn->winsz : -1;
         f->vn->winsz = args[2];
         return 0;
@@ -1761,7 +1783,12 @@ int sys_dispatch(int num, int *args) {
     // The environment execve gave the caller, NAME=VALUE strings ending
     // in a null pointer, or 0 for none: the kernel's copy, which libc
     // reads its own from
-    case SYS_ENVIRON:  return t ? mmu_uva(t->env_vec) : 0;
+    // the kernel's copy of the environment, what spawn hands on: args[0] 0
+    // reads it; 1 sets it to a copy of args[1]'s vector (0, or -1 for no memory)
+    case SYS_ENVIRON:
+        if (!t) return args[0] == 1 ? -1 : 0;
+        if (args[0] == 1) return sys_setenv(t, (char **)args[1]);
+        return mmu_uva(t->env_vec);
     case SYS_EXECVE:   return sys_execve((char *)args[0], (char **)args[1], (char **)args[2]);
     case SYS_WAITPID:  return sys_waitpid(args[0], (int *)args[1], args[2]);
     // sched_trap services it: it needs the trap's registers. Outside a

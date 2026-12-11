@@ -1,0 +1,57 @@
+# c4ix.ti -- the c4ix terminal type: what C4IX's three terminal emulators
+# do, and no more. They are the page's terminal pane (src/c4bb/web/panels.js),
+# the desktop's Terminal (src/winkit/textgrid.c) and the c4pc console, also a
+# text guest's screen in Machines (src/c4pc/pc/vterm.h); docs/c4ix-terminal.md
+# describes them, and test-vt holds all three to one script of these
+# sequences. The console and the desktop Terminal set TERM=c4ix.
+#
+# Written for C4IX. Each capability below is one the emulators were made to
+# carry out; a capability left out is one they do not have (no insert mode,
+# no underline on two of them, no tab stops but every eighth column, no
+# mouse yet). Check it with `tic -c c4ix.ti`; ncurses's port compiles it
+# into /usr/share/terminfo.
+#
+# The keys are an xterm's: the cursor keys and Home and End as ESC O A ...
+# while the keypad is transmitting (smkx), F1-F4 as ESC O P ..., the rest
+# as ESC [ N ~, Backspace as DEL, and Alt as an ESC before the key.
+c4ix|C4IX console and Terminal,
+# the screen: 80 x 25, the last column and row written without scrolling
+# (the wrap waits for the next character), colours set without erasing
+	am, xenl, msgr,
+	colors#8, cols#80, it#8, lines#25, pairs#64,
+# the cursor. A line feed returns the carriage too (the emulators turn \n
+# into \r\n themselves), so moving down and scrolling are ESC [ B and ESC D.
+	cr=\r, ind=\ED, ri=\EM, nel=\EE,
+	cub1=^H, cud1=\E[B, cuf1=\E[C, cuu1=\E[A,
+	cub=\E[%p1%dD, cud=\E[%p1%dB, cuf=\E[%p1%dC, cuu=\E[%p1%dA,
+	cup=\E[%i%p1%d;%p2%dH, home=\E[H,
+	hpa=\E[%i%p1%dG, vpa=\E[%i%p1%dd,
+	ht=^I, bel=^G,
+	sc=\E7, rc=\E8,
+	civis=\E[?25l, cnorm=\E[?25h,
+	u6=\E[%i%d;%dR, u7=\E[6n,
+# erasing, and lines and characters in and out
+	clear=\E[H\E[2J, ed=\E[J, el=\E[K, el1=\E[1K,
+	il1=\E[L, il=\E[%p1%dL, dl1=\E[M, dl=\E[%p1%dM,
+	ich=\E[%p1%d@, dch1=\E[P, dch=\E[%p1%dP, ech=\E[%p1%dX,
+# the scroll region, and scrolling it
+	csr=\E[%i%p1%d;%p2%dr,
+	indn=\E[%p1%dS, rin=\E[%p1%dT,
+# the alternate screen, the keypad's sequences, autowrap
+	smcup=\E[?1049h, rmcup=\E[?1049l,
+	smkx=\E[?1h, rmkx=\E[?1l,
+	smam=\E[?7h, rmam=\E[?7l,
+# attributes and colours
+	bold=\E[1m, rev=\E[7m, smso=\E[7m, rmso=\E[27m, sgr0=\E[0m,
+	setaf=\E[3%p1%dm, setab=\E[4%p1%dm, op=\E[39;49m,
+# DEC's line drawing
+	smacs=\E(0, rmacs=\E(B,
+	acsc=``aaffgghhjjkkllmmnnooppqqrrssttuuvvwwxxyyzz{{||}}~~,
+# the keys
+	kbs=\177,
+	kcub1=\EOD, kcud1=\EOB, kcuf1=\EOC, kcuu1=\EOA,
+	khome=\EOH, kend=\EOF,
+	kich1=\E[2~, kdch1=\E[3~, kpp=\E[5~, knp=\E[6~,
+	kf1=\EOP, kf2=\EOQ, kf3=\EOR, kf4=\EOS,
+	kf5=\E[15~, kf6=\E[17~, kf7=\E[18~, kf8=\E[19~,
+	kf9=\E[20~, kf10=\E[21~, kf11=\E[23~, kf12=\E[24~,

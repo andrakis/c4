@@ -70,7 +70,9 @@ static void com1_put(int c) {
 /* the text screen, kept here (pcv: vterm.h) and shown on the VGA's while
  * it is in text mode; on a framebuffer, screen.c draws it (screen_console) */
 #include "vterm.h"
-static vterm pcv = { .attr = 0x0700, .mirror = (volatile uint16_t *)0xB8000 };
+static vterm pcv = { .attr = 0x0700, .sattr = 0x0700, .mirror = (volatile uint16_t *)0xB8000 };
+/* what it says back (ESC [ 6 n): typed, to VM 0's program */
+static void pcv_reply(void *ctx, const char *s, int n) { while (n-- > 0) kbd_push((machine *)ctx, (u8)*s++); }
 static void vga_cursor(void) {
   u32 pos = (u32)vt_cursor(&pcv);
   outb(0x3D4, 0x0F); outb(0x3D5, (u8)pos); outb(0x3D4, 0x0E); outb(0x3D5, (u8)(pos >> 8));
@@ -372,14 +374,15 @@ static void inq_push(int c) {
   inq_tail = t + 1;
 }
 
-/* scancode set 1 to ASCII, unshifted and shifted */
+/* scancode set 1 to ASCII, unshifted and shifted; Backspace is DEL, as an
+ * xterm's is (the c4ix terminfo entry's kbs) */
 static const char km_lo[128] = {
-  0, 27, '1','2','3','4','5','6','7','8','9','0','-','=', 8, '\t',
+  0, 27, '1','2','3','4','5','6','7','8','9','0','-','=', 127, '\t',
   'q','w','e','r','t','y','u','i','o','p','[',']', '\n', 0, 'a','s',
   'd','f','g','h','j','k','l',';','\'','`', 0, '\\','z','x','c','v',
   'b','n','m',',','.','/', 0, '*', 0, ' ', 0 };
 static const char km_hi[128] = {
-  0, 27, '!','@','#','$','%','^','&','*','(',')','_','+', 8, '\t',
+  0, 27, '!','@','#','$','%','^','&','*','(',')','_','+', 127, '\t',
   'Q','W','E','R','T','Y','U','I','O','P','{','}', '\n', 0, 'A','S',
   'D','F','G','H','J','K','L',':','"','~', 0, '|','Z','X','C','V',
   'B','N','M','<','>','?', 0, '*', 0, ' ', 0 };
@@ -464,6 +467,7 @@ const u16 *hv_text(machine *m, int *cur);   /* a guest's text screen, if it show
 int hv_key(int c);                          /* a key for an attached text guest: 1 if it took it */
 void hv_attach(int id);           /* Ctrl+Alt+F11: frames a second, on the screen (screen_fps) */
 int hv_attached_info(const char **name, i64 *at);   /* the attached guest, 0 none */
+int hv_appcur(void);                        /* its text screen wants ESC O cursor keys: 1, 0; -1 none shown */
 static int reboot_after;              /* Ctrl+Alt+Del asked: the PC restarts when C4IX ends */
 static volatile u8 scq[256];
 static volatile u32 scq_head, scq_tail;
@@ -486,25 +490,41 @@ static void kbd_irq(void) {
   }
   if (up) return;
   if (sc == 0x3A) { k_caps = !k_caps; return; }
+  /* the keys that are not characters, as an xterm sends them (the c4ix
+   * terminfo entry's k* capabilities); the cursor keys and Home and End as
+   * ESC O A ... while the screen they go to asks for that (ESC [ ? 1 h) */
+  const char *seq = 0;
   if (e0 || (sc >= 0x47 && sc <= 0x53)) {
-    const char *seq = 0;
+    int app = hv && hv_attached_info(0, 0) ? hv_appcur() : -1;
+    if (app < 0) app = pcv.appcur;
     switch (sc) {
-      case 0x48: seq = "\033[A"; break; case 0x50: seq = "\033[B"; break;
-      case 0x4D: seq = "\033[C"; break; case 0x4B: seq = "\033[D"; break;
-      case 0x47: seq = "\033[H"; break; case 0x4F: seq = "\033[F"; break;
-      case 0x53: seq = "\033[3~"; break;
+      case 0x48: seq = app ? "\033OA" : "\033[A"; break; case 0x50: seq = app ? "\033OB" : "\033[B"; break;
+      case 0x4D: seq = app ? "\033OC" : "\033[C"; break; case 0x4B: seq = app ? "\033OD" : "\033[D"; break;
+      case 0x47: seq = app ? "\033OH" : "\033[H"; break; case 0x4F: seq = app ? "\033OF" : "\033[F"; break;
+      case 0x49: seq = "\033[5~"; break; case 0x51: seq = "\033[6~"; break;
+      case 0x52: seq = "\033[2~"; break; case 0x53: seq = "\033[3~"; break;
       case 0x1C: inq_push('\n'); return;
       case 0x35: inq_push('/'); return;
+      case 0x4A: inq_push('-'); return;
+      case 0x4E: inq_push('+'); return;
     }
-    if (seq) while (*seq) inq_push(*seq++);
+  } else if (sc >= 0x3B && sc <= 0x44) {
+    static const char *const fk[10] = { "\033OP", "\033OQ", "\033OR", "\033OS", "\033[15~",
+                                        "\033[17~", "\033[18~", "\033[19~", "\033[20~", "\033[21~" };
+    seq = fk[sc - 0x3B];
+  } else if (sc == 0x57) seq = "\033[23~";
+  else if (sc == 0x58) seq = "\033[24~";
+  else {
+    char c = k_shift ? km_hi[sc] : km_lo[sc];
+    if (!c) return;
+    if (k_caps && c >= 'a' && c <= 'z') c -= 32;
+    else if (k_caps && c >= 'A' && c <= 'Z' && k_shift) c += 32;
+    if (k_ctrl && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))) c &= 0x1f;
+    if (k_alt) inq_push(27);              /* Alt: an ESC first, as an xterm's meta key does */
+    inq_push(c);
     return;
   }
-  char c = k_shift ? km_hi[sc] : km_lo[sc];
-  if (!c) return;
-  if (k_caps && c >= 'a' && c <= 'z') c -= 32;
-  else if (k_caps && c >= 'A' && c <= 'Z' && k_shift) c += 32;
-  if (k_ctrl && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))) c &= 0x1f;
-  inq_push(c);
+  if (seq) while (*seq) inq_push(*seq++);
 }
 
 /* ---- the keyboard to the display: while a program has the display's
@@ -1101,6 +1121,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
   }
   machine *m = machine_new(mb_arena << 20, drives, nd, mhz);
   m->on_byte = on_byte;
+  pcv.reply = pcv_reply; pcv.ctx = m;   /* the console answers VM 0 (ESC [ 6 n) */
   m->no_fpu = nofpu;
   if (noaccel) m->accel = 0;
   if (noosaccel) m->osaccel = 0;
@@ -1296,7 +1317,13 @@ void pc_main(u32 magic, struct mb_info *mb) {
         continue;
       }
       kbd_push(m, c);
-      con_put(c);
+      /* echoed, but not a key's escape sequence (ESC [ ... a letter or ~,
+       * ESC O and a letter): the screen would take it as one of its own */
+      static int esc;
+      if (c == 27) esc = 1;
+      else if (esc && ((c >= 64 && c <= 126 && c != 91 && !(c == 79 && esc == 1)) || esc > 8)) esc = 0;
+      else if (esc) esc++;
+      else con_put(c);
     }
     /* the power button (acpi.c: its SCI counted it): SIGTERM to the
      * program, which C4IX takes as a shutdown (sched.c); a second press a

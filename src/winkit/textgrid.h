@@ -50,7 +50,22 @@ struct tgrid {
     // so far), so it stays on its text as more arrives. sel is 0 for none,
     // 1 a run of lines, 2 a block.
     int nscr, sel, sl0, sc0, sl1, sc1, selecting;
+    // What a full-screen program sets (docs/c4ix-terminal.md, the c4ix
+    // terminfo entry): the scroll region, rows top to bot; autowrap off
+    // (ESC [ ? 7 l); the cursor keys as ESC O A (ESC [ ? 1 h: the window's
+    // code reads it); line drawing (ESC ( 0); the cursor saved (ESC 7);
+    // and the alternate screen (ESC [ ? 1049 h), with the other screen's
+    // cells kept in other (0 until it is first wanted)
+    int top, bot, nowrap, appcur, g0;
+    int sx, sy, sfg, sbg, sbold, srev, sg0;
+    int alt, *other;
+    // what the grid says back (ESC [ 6 n: where the cursor is), for the
+    // window's code to send the program as if typed (0: nowhere)
+    void (*reply)(char *ctx, char *s, int n);
 };
+// a cell's bit for DEC's line drawing: its character is the DEC one
+// (q a line across, x one down, l a corner ...), drawn as lines
+enum { TG_ACS = 16777216 };
 
 extern int tg_pal[256];               // xterm's 256 colours
 

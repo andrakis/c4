@@ -47,6 +47,9 @@ static void task_append(struct task *t) {
     sched_unlock();
 }
 
+// a task with no parent starts with this environment (task_create)
+static char *task_conenv[2] = { "TERM=c4ix", 0 };
+
 struct task *task_create(char *name, int entry, int argc, int argv) {
     struct task *t;
     struct task *parent;
@@ -70,7 +73,13 @@ struct task *task_create(char *name, int entry, int argc, int argv) {
         // and with its environment, as execve last gave it
         if (parent->env_vec) task_strvec((char **)parent->env_vec, -1, &t->env_vec, &t->env_data);
     }
-    else fd_init_console(t);
+    else {
+        // the first task: the console's, its terminal type that of C4IX's
+        // console emulators (docs/c4ix-terminal.md), which everything
+        // started from it inherits (ssh's logins are given their client's)
+        fd_init_console(t);
+        task_strvec(task_conenv, -1, &t->env_vec, &t->env_data);
+    }
     task_append(t);
     task_state(t, TS_READY);
     sched_wake = 1;

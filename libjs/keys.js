@@ -27,10 +27,17 @@ export const KEYSEQ = {
   F9: '\x1b[20~', F10: '\x1b[21~', F11: '\x1b[23~', F12: '\x1b[24~',
   Tab: '\t', Escape: '\x1b', Enter: '\r', Backspace: '\x7f',
 };
+// ... the cursor keys, Home and End while the terminal has been asked for
+// them as ESC O A (ESC[?1h: the c4ix terminfo entry's smkx)
+export const APPSEQ = {
+  ArrowUp: '\x1bOA', ArrowDown: '\x1bOB', ArrowRight: '\x1bOC', ArrowLeft: '\x1bOD',
+  Home: '\x1bOH', End: '\x1bOF',
+};
 
 const push = (dev, s) => { for (let i = 0; i < s.length; i++) dev.rxFifo.push(s.charCodeAt(i) & 0xff); };
 
-// k: { key, ctrlKey, altKey, metaKey } from a keydown.
+// k: { key, ctrlKey, altKey, metaKey } from a keydown, and appCursor: the
+// terminal's cursor keys are ESC O A.
 // Returns { echo: number[], handled: bool }.
 export function keyDown(machine, k) {
   const dev = machine.dev;
@@ -41,7 +48,7 @@ export function keyDown(machine, k) {
     dev.rxEof = true;
   } else if (dev.rawKbd > 0) {
     if (k.altKey && k.key.length === 1) push(dev, '\x1b' + k.key);
-    else if (KEYSEQ[k.key] !== undefined) push(dev, KEYSEQ[k.key]);
+    else if (KEYSEQ[k.key] !== undefined) push(dev, (k.appCursor && APPSEQ[k.key]) || KEYSEQ[k.key]);
     else if (k.ctrlKey && k.key.length === 1) {
       const c = k.key.toLowerCase().charCodeAt(0);
       if (c >= 97 && c <= 122) dev.rxFifo.push(c - 96);   // Ctrl-A is 1

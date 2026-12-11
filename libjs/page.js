@@ -423,7 +423,9 @@ export class C4M {
     this.worker.postMessage({ type: 'input', bytes }, [bytes.buffer]);
   }
   key(e) {
-    this.worker.postMessage({ type: 'key', key: e.key, ctrlKey: !!e.ctrlKey, altKey: !!e.altKey, metaKey: !!e.metaKey });
+    // appCursor: the terminal's cursor keys are ESC O A (ESC[?1h), keys.js
+    this.worker.postMessage({ type: 'key', key: e.key, ctrlKey: !!e.ctrlKey, altKey: !!e.altKey, metaKey: !!e.metaKey,
+      appCursor: !!(this.term && this.term.appCursor) });
   }
   // Text typed as keys, a line at a time as the machine reads them
   // (keys.js Paste): what the terminal's Paste does, for any system.
@@ -511,6 +513,8 @@ export class C4M {
   attachTerminal(el) {
     this.term = new Terminal(el, 25, 80);
     this.termEl = el;
+    // what it says back (ESC[6n), to the machine as keys
+    this.term.onReply = s => this.worker.postMessage({ type: 'answer', bytes: [...s].map(c => c.charCodeAt(0) & 0xff) });
     this.on('out', bytes => { for (const b of bytes) this.term.write(b); });
     const selected = () => {
       const sel = typeof getSelection === 'function' ? getSelection() : null;

@@ -1414,7 +1414,10 @@ static int type_key(int id, int c) {
 // and the control machine's own dbclient, can log in to NAME too -- which
 // changes nothing: the control machine's root has every machine's disk.
 // A line's comment goes too if it is plain (letters, digits, @._+=:,/-)
-// and fits in the shell's 255 characters; otherwise only the key.
+// and fits in the shell's 255 characters; otherwise only the key. A key's
+// options (no-port-forwarding, S6) go with it, the line in single quotes;
+// a key whose options have a ' or would not fit is left out, never given
+// without them.
 //
 // No password is typed through here: on is sshd on -n, which, where root
 // would have neither a password nor a key, says so and stops rather than
@@ -1525,8 +1528,8 @@ static int ssh_run(int id, char *name, char *sshd) {
 // then its own dbclient key's) each typed at ID as `sshd add LINE`: 0, or
 // 1 if NAME's sshd refused one or never answered
 static int ssh_add(int id, char *name, int *given) {
-    char *buf, *p, *q, *c, *w, *e, *files[2];
-    int f, n, bad;
+    char *buf, *p, *q, *c, *w, *e, *oe, *files[2];
+    int f, n, k, bad;
     files[0] = "/root/.ssh/authorized_keys";
     files[1] = "/root/.ssh/id_dropbear.pub";
     *given = 0;
@@ -1543,8 +1546,7 @@ static int ssh_add(int id, char *name, int *given) {
                 q = *e ? e + 1 : e;
                 *e = 0;
                 if (e > p && e[-1] == 13) e[-1] = 0;
-                // the type and the key; options before them are left out
-                // (sshd add takes the plain line)
+                // the type and the key, and the options before them
                 while (*p == ' ' || *p == 9) ++p;
                 c = find_in(p, "ssh-ed25519 ");
                 if (c && *p != '#') {
@@ -1553,6 +1555,34 @@ static int ssh_add(int id, char *name, int *given) {
                     w = c + 12;
                     while (*w && *w != ' ' && *w != 9) ++w;
                     if (w - c > 100) { ufprintf(STDERR, "vm: ssh: %s: a key's line too long, left out\n", files[f]); p = q; continue; }
+                    // options (P to OE): the line in single quotes, as
+                    // one word for sshd add (C4IX's sh takes quotes), no
+                    // comment; never the key without them
+                    oe = c;
+                    while (oe > p && (oe[0 - 1] == ' ' || oe[0 - 1] == 9)) --oe;
+                    if (oe > p) {
+                        k = 0;
+                        while (p + k < w && p[k] != 39) ++k;
+                        if (p + k < w || (oe - p) + (w - c) + 8 > SSH_LINEW - 60) {
+                            ufprintf(STDERR, "vm: ssh: %s: a key whose options cannot be typed at %s, left out (give it there: vm attach %s, sshd add)\n", files[f], name, name);
+                            p = q;
+                            continue;
+                        }
+                        ustrcpy(ssh_args, "add '");
+                        n = ustrlen(ssh_args);
+                        memcpy(ssh_args + n, p, oe - p);
+                        n = n + (oe - p);
+                        ssh_args[n++] = ' ';
+                        memcpy(ssh_args + n, c, w - c);
+                        n = n + (w - c);
+                        ssh_args[n++] = 39;
+                        ssh_args[n] = 0;
+                        uprintf("vm: ssh: %s, with its options, to %s\n", f ? "this machine's key for dbclient (sshd client)" : "a key from this machine's authorized_keys", name);
+                        if (ssh_run(id, name, ssh_args)) bad = 1;
+                        else *given = *given + 1;
+                        p = q;
+                        continue;
+                    }
                     ustrcpy(ssh_args, "add ");
                     n = ustrlen(ssh_args);
                     memcpy(ssh_args + n, c, w - c);

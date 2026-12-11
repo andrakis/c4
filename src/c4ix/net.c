@@ -396,6 +396,10 @@ static void udp_in(int src, int dst, char *u, int n) {
     s = 0;
     while (s < NSOCK) {
         if (s_kind[s] == K_UDP && s_port[s] == port) {
+            // bound to an address: datagrams to it alone (and, bound to
+            // this machine's own, its broadcasts too), as for TCP
+            if (s_lip[s] && (s_lip[s] & ALL) != (dst & ALL) &&
+                (is_loop(s_lip[s]) || ((dst & ALL) != ALL && (dst & ALL) != bcast()))) { ++n_noport; return; }
             // connected: from its peer only
             if (s_rip[s] && (s_rip[s] != src || s_rport[s] != g16(u))) { ++s_drop[s]; return; }
             sock_put(s, src, g16(u), u + 8, ulen - 8);
@@ -697,11 +701,16 @@ static int tcp_find(int lp, int rip, int rp) {
     }
     return 0 - 1;
 }
-static int tcp_listener(int lp) {
+// the listener on port LP that takes a connection to address DST: one
+// bound to any address, or to DST itself. One bound to 127.0.0.1 takes
+// none made to the machine's own LAN address, as on Linux: Dropbear's
+// remote forwards (ssh -R) listen on loopback alone (docs/c4ix-ssh.md S6)
+static int tcp_listener(int lp, int dst) {
     int s;
     s = 0;
     while (s < NSOCK) {
-        if (s_kind[s] == K_TCP && s_port[s] == lp && tcb[s]->state == T_LISTEN) return s;
+        if (s_kind[s] == K_TCP && s_port[s] == lp && tcb[s]->state == T_LISTEN &&
+            (!s_lip[s] || (s_lip[s] & ALL) == (dst & ALL))) return s;
         ++s;
     }
     return 0 - 1;
@@ -798,7 +807,7 @@ static void tcp_in(int src, int dst, char *g, int n) {
     dlen = n - hl;
     if ((s = tcp_find(dp, src, sp)) < 0) {
         if (fl & F_RST) return;
-        if ((s = tcp_listener(dp)) >= 0 && (fl & F_SYN) && !(fl & F_ACK)) { tcp_child(s, src, sp, seq, win, g, hl); return; }
+        if ((s = tcp_listener(dp, dst)) >= 0 && (fl & F_SYN) && !(fl & F_ACK)) { tcp_child(s, src, sp, seq, win, g, hl); return; }
         tcp_refuse(src, dp, sp, seq, ack, fl, dlen);
         return;
     }
@@ -1382,25 +1391,29 @@ int net_read(int s, char *buf, int len) {
 // switch knows them), 0 none; 3 the sockets into A (B words at most), 8
 // words each -- kind, TCP state, local port, peer's address and port,
 // bytes (datagrams) waiting in, bytes waiting to go, the kernel's
-// (closed, finishing) -- and how many
+// (closed, finishing) -- and how many; 4 the same, 9 words each, the
+// 9th the address the socket was bound to (0 any: netstat shows ssh -R's
+// 127.0.0.1, S6)
 static char rname[40];
 int net_ctl(int op, int a, int b) {
-    int *o, v[24], k, n;
+    int *o, v[24], k, n, w;
     char *s;
     struct tcb *c;
-    if (op == 3) {
+    if (op == 3 || op == 4) {
         o = (int *)a;
+        w = op == 3 ? 8 : 9;
         n = 0;
         k = 0;
         klock_take(net_lk);
-        while (k < NSOCK && (n + 1) * 8 <= b) {
+        while (k < NSOCK && (n + 1) * w <= b) {
             if (s_kind[k]) {
                 o[0] = s_kind[k]; o[2] = s_port[k];
                 if (s_kind[k] == K_TCP) {
                     c = tcb[k];
                     o[1] = c->state; o[3] = c->rip; o[4] = c->rport; o[5] = c->rxn; o[6] = c->txn; o[7] = c->orphan;
                 } else { o[1] = 0; o[3] = 0; o[4] = 0; o[5] = s_head[k] - s_tail[k]; o[6] = 0; o[7] = 0; }
-                o = o + 8;
+                if (w == 9) o[8] = s_lip[k] & ALL;
+                o = o + w;
                 ++n;
             }
             ++k;

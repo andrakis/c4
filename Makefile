@@ -3682,6 +3682,15 @@ PHONY += test-sshd
 test-c4pc-ssh: c4pc.elf c4pc64.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-ssh.sh
 PHONY += test-c4pc-ssh
+# scp and port forwarding (docs/c4ix-ssh.md, S6), in QEMU with KVM under
+# c4pc.elf and c4pc64.elf as test-c4pc-ssh: a 1 MB file both ways with the
+# host's scp -O and with C4IX's own scp (CRCs compared), ssh -L to a guest's
+# httpd (its loopback, and through VM 0), ssh -R on loopback only (the LAN
+# address refused), a no-port-forwarding key's forwards refused
+# (src/c4pc/c4pc-ssh6-test.py). Needs ssh, scp, ssh-keygen and python3
+test-c4pc-ssh6: c4pc.elf c4pc64.elf c4pc.iso
+	bash $(C4PC_SRC)/test-c4pc-ssh6.sh
+PHONY += test-c4pc-ssh6
 # mv and SYS_RENAME (test-c4ix-mv.sh, which test-c4pc runs too): on an ext2
 # disk in C4IX on c4pc-host, across its mount and between two disks, with
 # the shell's mv and Busybox's; e2fsck checks the disks

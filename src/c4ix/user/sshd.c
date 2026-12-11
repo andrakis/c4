@@ -11,7 +11,9 @@
 //                  against what PuTTY or ssh shows at the first login
 //   sshd           whether it is on, running, and how root logs in
 //   sshd add KEY   root's ed25519 public key (its line, as PuTTYgen or
-//                  ssh-keygen gives it) into /root/.ssh/authorized_keys
+//                  ssh-keygen gives it) into /root/.ssh/authorized_keys,
+//                  after options if given (no-port-forwarding: no ssh -L
+//                  or -R with that key; S6)
 //   sshd client    this machine's own key for dbclient, made if it has
 //                  none (/root/.ssh/id_dropbear), and its public half
 //   sshd on -n     never ask (vm ssh, S4): where sshd on would ask for
@@ -62,7 +64,8 @@ static int usage() {
     ufprintf(STDERR, "                          -n: never ask for root's password, stop instead)\n");
     ufprintf(STDERR, "       sshd off       turn it off (the host key is kept)\n");
     ufprintf(STDERR, "       sshd key       the host key's fingerprint\n");
-    ufprintf(STDERR, "       sshd add ssh-ed25519 KEY [COMMENT]  root's public key, to log in with\n");
+    ufprintf(STDERR, "       sshd add [OPTIONS] ssh-ed25519 KEY [COMMENT]  root's public key, to log in with\n");
+    ufprintf(STDERR, "                      (OPTIONS as authorized_keys has them: no-port-forwarding,no-pty)\n");
     ufprintf(STDERR, "       sshd client    this machine's key for dbclient (made if none) and its public half\n");
     ufprintf(STDERR, "       sshd           whether it is on\n");
     return 2;
@@ -404,13 +407,87 @@ static int b64(int c) {
     return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '/' || c == '=';
 }
 
-// sshd add ssh-ed25519 KEY [COMMENT...]: the line, its words joined by a
-// space each as the shell split them, onto root's keys, unless the same
-// key is there already. Quoted (sshd add 'LINE') the line is one word and
-// arrives as it is; unquoted, a line typed or pasted after "sshd add "
-// arrives as its words, which this joins again.
+// The options this Dropbear takes before a key in authorized_keys
+// (svr-authpubkeyoptions.c), between blanks; those ending in = take a
+// "quoted" value. It refuses a key whose options it does not know, so
+// sshd add refuses them first. no-port-forwarding (or restrict) keeps a
+// key from ssh -L and -R (docs/c4ix-ssh.md S6).
+static char *OPTNAMES = " no-port-forwarding no-agent-forwarding no-x11-forwarding no-pty restrict no-touch-required verify-required command= permitopen= permitlisten= ";
+
+// LINE has the key's type as a word after its start: options before it
+static int typed_later(char *line) {
+    char *p;
+    p = line + 1;
+    while (*p) {
+        if ((p[0 - 1] == ' ' || p[0 - 1] == 9) && ustarts(p, "ssh-ed25519 ")) return 1;
+        ++p;
+    }
+    return 0;
+}
+
+// the option name N characters at P (with its = if it has a value) among
+// OPTNAMES, case ignored as Dropbear ignores it
+static int known_option(char *p, int n) {
+    char *o, *w;
+    int k;
+    o = OPTNAMES;
+    while (*o) {
+        w = o + 1;
+        k = 0;
+        while (w[k] && w[k] != ' ') ++k;
+        if (k == n) {
+            k = 0;
+            while (k < n && utolower(p[k]) == w[k]) ++k;
+            if (k == n) return 1;
+        }
+        o = w + k;
+        if (*o == ' ' && !o[1]) return 0;
+    }
+    return 0;
+}
+
+// the options at the start of LINE, before its key: their length (up to
+// the blank after them), or -1 having said why Dropbear would refuse them.
+// Options are NAME or NAME="VALUE" (\" a quote inside), comma between.
+static int options(char *line) {
+    char *q, *o, name[40];
+    int n;
+    q = line;
+    while (1) {
+        o = q;
+        while (*q && *q != ',' && *q != '=' && *q != ' ' && *q != 9 && *q != '"') ++q;
+        n = q - o;
+        if (n > 39) n = 39;
+        memcpy(name, o, n);
+        name[n] = 0;
+        if (!known_option(o, (q - o) + (*q == '='))) {
+            ufprintf(STDERR, "%s: add: \"%s\" is not an option this server takes before a key: it would refuse the key.\n", me, name);
+            ufprintf(STDERR, "  It takes no-port-forwarding, no-pty, restrict, command=\"...\", permitopen=\"...\" and permitlisten=\"...\"\n");
+            return 0 - 1;
+        }
+        if (*q == '=') {
+            if (q[1] != '"') { ufprintf(STDERR, "%s: add: %s= wants its value in double quotes\n", me, name); return 0 - 1; }
+            q = q + 2;
+            while (*q && *q != '"') { if (*q == '\\' && q[1]) ++q; ++q; }
+            if (*q != '"') { ufprintf(STDERR, "%s: add: %s=\"...\" has no closing quote\n", me, name); return 0 - 1; }
+            ++q;
+        }
+        if (*q == ',') { ++q; continue; }
+        if (*q == ' ' || *q == 9) return q - line;
+        ufprintf(STDERR, "%s: add: the options before the key are not as authorized_keys has them (OPTION,OPTION ssh-ed25519 KEY)\n", me);
+        return 0 - 1;
+    }
+}
+
+// sshd add [OPTIONS] ssh-ed25519 KEY [COMMENT...]: the line, its words
+// joined by a space each as the shell split them, onto root's keys,
+// unless the same key is there already. Quoted (sshd add 'LINE') the line
+// is one word and arrives as it is; unquoted, a line typed or pasted after
+// "sshd add " arrives as its words, which this joins again. OPTIONS, as
+// authorized_keys has them (no-port-forwarding,no-pty), limit what the
+// key may do; the same key again with other options takes their place.
 static int add(int argc, char **argv) {
-    char line[512], *buf, *p, *blob;
+    char line[512], *buf, *p, *q, *s, *blob, *key;
     int k, fd, n, len, other;
     line[0] = 0;
     k = 2;
@@ -420,12 +497,19 @@ static int add(int argc, char **argv) {
         ustrcat(line, argv[k]);
         ++k;
     }
+    // options, if the line does not start with the key's type
+    key = line;
+    if (line[0] && !ustarts(line, "ssh-ed25519 ") && typed_later(line)) {
+        if ((k = options(line)) < 0) return 1;
+        key = line + k;
+        while (*key == ' ' || *key == 9) ++key;
+    }
     // ssh-ed25519, then the key's 68 characters of base64, which begin as
     // every ed25519 key's do
-    blob = line + 12;
+    blob = key + 12;
     n = 0;
     while (b64(blob[n])) ++n;
-    if (!ustarts(line, "ssh-ed25519 ") || n != 68 || !ustarts(blob, ED_B64) || (blob[n] && blob[n] != ' ')) {
+    if (!ustarts(key, "ssh-ed25519 ") || n != 68 || !ustarts(blob, ED_B64) || (blob[n] && blob[n] != ' ')) {
         ufprintf(STDERR, "%s: add: not an ed25519 public key: give its line, ssh-ed25519 AAAAC3NzaC1lZDI1NTE5... (PuTTYgen:\n", me);
         ufprintf(STDERR, "  EdDSA, Ed25519, the box \"Public key for pasting into OpenSSH authorized_keys file\")\n");
         return 1;
@@ -435,15 +519,35 @@ static int add(int argc, char **argv) {
     buf = (char *)malloc(BIG);
     len = uslurp(AUTH, buf, BIG);
     if (len < 0) len = 0;
-    // the same 68 characters anywhere there: the same key
+    if (len >= BIG) { ufprintf(STDERR, "%s: %s is too long to add to\n", me, AUTH); free(buf); return 1; }
+    buf[len] = 0;
+    // a line with the same 68 characters: the same key
     p = buf;
     while (*p) {
-        if (!ustrncmp(p, blob, 68) && !b64(p[68])) {
-            uprintf("%s: root has that key already (%s)\n", me, AUTH);
+        q = p;
+        while (*q && *q != '\n') ++q;
+        s = p;
+        while (s + 68 <= q && (ustrncmp(s, blob, 68) || (s > p && b64(s[0 - 1])) || b64(s[68]))) ++s;
+        if (s + 68 <= q) {
+            // its options and type, up to the key, as this line's
+            if (s - p == blob - line && !ustrncmp(p, line, s - p)) {
+                uprintf("%s: root has that key already (%s)\n", me, AUTH);
+                free(buf);
+                return 0;
+            }
+            // other options: the line in its place
+            if ((fd = uopen(AUTH, O_WR | O_CREATE | O_TRUNCATE)) < 0) { ufprintf(STDERR, "%s: cannot write %s\n", me, AUTH); free(buf); return 1; }
+            write(fd, buf, p - buf);
+            write(fd, line, ustrlen(line));
+            if (*q) write(fd, q, len - (q - buf));
+            else write(fd, "\n", 1);
+            uclose(fd);
             free(buf);
+            uprintf("%s: root had that key already: its line now has %s (%s)\n", me, key == line ? "no options" : "these options", AUTH);
+            keep();
             return 0;
         }
-        ++p;
+        p = *q ? q + 1 : q;
     }
     if ((fd = uopen(AUTH, O_WR | O_CREATE)) < 0) { ufprintf(STDERR, "%s: cannot write %s\n", me, AUTH); free(buf); return 1; }
     ulseek(fd, 0, 2);
@@ -453,7 +557,8 @@ static int add(int argc, char **argv) {
     uclose(fd);
     free(buf);
     n = root_keys(&other);
-    uprintf("%s: root's key added to %s (%d ed25519 key%s there)\n", me, AUTH, n, n == 1 ? "" : "s");
+    uprintf("%s: root's key added to %s (%d ed25519 key%s there)%s\n", me, AUTH, n, n == 1 ? "" : "s",
+            key == line ? "" : ", with its options");
     keep();
     return 0;
 }

@@ -41,7 +41,7 @@ int main(int argc, char **argv) {
         proto = w[NS_KIND] == SOCK_TCP ? "tcp" : w[NS_KIND] == SOCK_UDP ? "udp" : "icmp";
         st = w[NS_KIND] == SOCK_TCP && w[NS_STATE] >= 0 && w[NS_STATE] <= 10 ? tstate[w[NS_STATE]] : "";
         uprintf("%-5s %6d %6d %-22s %-22s %s%s\n", proto, w[NS_IN], w[NS_OUT],
-            ep(w[NS_KIND] == SOCK_TCP && w[NS_STATE] != TS_LISTEN && w[NS_STATE] != TS_CLOSED ? me : 0, w[NS_PORT], l),
+            ep(w[NS_KIND] == SOCK_TCP && w[NS_STATE] != TS_LISTEN && w[NS_STATE] != TS_CLOSED ? me : w[NS_LIP] & NET_ALL, w[NS_PORT], l),
             ep(w[NS_RIP] & NET_ALL, w[NS_RPORT], r), st, w[NS_ORPHAN] ? " (closed)" : "");
         ++k;
     }

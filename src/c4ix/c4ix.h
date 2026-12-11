@@ -332,6 +332,7 @@ extern int disp_armed;
 // task re-executes the syscall opcode when it wakes -- the arguments
 // are still on its stack, so the call simply happens again.
 extern int sys_restart;
+extern int task_init_env;     // boot is creating init: TERM=c4ix (task.c)
 
 // ---- the VFS (vfs.c) ----
 //

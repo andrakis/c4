@@ -49,6 +49,11 @@ static void task_append(struct task *t) {
 
 // a task with no parent starts with this environment (task_create)
 static char *task_conenv[2] = { "TERM=c4ix", 0 };
+// set while boot creates init (kernel_main): init's environment is the
+// console's, its terminal type that of C4IX's console emulators
+// (docs/c4ix-terminal.md), which everything started from it inherits
+// (ssh's logins are given their client's). The kernel task has none.
+int task_init_env;
 
 struct task *task_create(char *name, int entry, int argc, int argv) {
     struct task *t;
@@ -72,6 +77,7 @@ struct task *task_create(char *name, int entry, int argc, int argv) {
         t->pgid = parent->pgid;
         // and with its environment, as execve last gave it
         if (parent->env_vec) task_strvec((char **)parent->env_vec, -1, &t->env_vec, &t->env_data);
+        else if (task_init_env) task_strvec(task_conenv, -1, &t->env_vec, &t->env_data);
     }
     else fd_init_console(t);   // the first task, idle: the console's
     task_append(t);
@@ -314,10 +320,6 @@ struct task *task_adopt(char *name) {
     task_state(t, TS_RUNNING);
     t->sv = SV_NONE;
     fd_init_console(t);
-    // the kernel task: the console's, its terminal type that of C4IX's
-    // console emulators (docs/c4ix-terminal.md), which init and everything
-    // started from it inherit (ssh's logins are given their client's)
-    task_strvec(task_conenv, -1, &t->env_vec, &t->env_data);
     task_append(t);
     return t;
 }

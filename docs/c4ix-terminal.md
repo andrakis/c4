@@ -105,8 +105,9 @@ characters again.
 
 ## `TERM` and the terminfo entry
 
-C4IX's kernel task starts with `TERM=c4ix` in its environment (`task.c`,
-`task_adopt`), and init and everything started from the console inherit it.
+C4IX's init starts with `TERM=c4ix` in its environment (`task.c`,
+`task_create`, as `boot.c` makes it), and everything started from the
+console inherits it.
 An ssh login gets its client's `TERM` from Dropbear.
 
 The desktop sets `TERM=c4ix` itself before its first Terminal starts a

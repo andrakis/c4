@@ -362,7 +362,8 @@ with nothing shown). On one CPU, a spinner at -3 beside one at 0 gets
       children read argv out of the parent's memory, so every spawn
       gets its own copy; and the shell's line reader buffers, because
       through the trap gateway a per-character read is a kernel round
-      trip (the X2 lesson).
+      trip (the X2 lesson). Quotes, `$` inside words and variables came
+      on 2026-12-11: §6.1, "The shell: words, quotes and `$`".
       `cd` deliberately reports that the filesystem is flat rather
       than pretending to succeed -- there are no directories yet.
       Pinned by src/c4ix/user/demo.sh, whose output is now identical
@@ -1889,6 +1890,68 @@ For programs: `SYS_HOSTNAME` (277; `ugethostname`, `usethostname` in
 libc4ix), and libc's `gethostname`, `sethostname` and `uname`'s
 `nodename`. Busybox's `hostname` applet is not built (it would use the
 same two libc calls), and its hush has no interactive mode, so no `PS1`.
+
+### The shell: words, quotes and `$` (2026-12-11)
+
+`sh` (`src/c4ix/user/sh.c`; `help` lists its builtins) reads a command's
+text, splits it into words, and runs it. Since 2026-12-11 it quotes as a
+POSIX shell does, so `ssh host 'cmd "a b"'`, a pasted line and a script
+pass words with spaces and special characters in them as they were
+written. Before, it had no quoting at all: a word was what lay between
+blanks, and `$NAME` worked only as a whole word.
+
+| written | what it is |
+|---|---|
+| `'...'` | everything as written, `\` and `$` included. A `'` cannot be inside: `'it'\''s'` |
+| `"..."` | `$NAME`, `${NAME}`, `$?` and the rest expand. `\` escapes only `$` `"` `\` `` ` `` and a newline; before anything else it is a `\`. One word, even empty: `""` is an empty argument |
+| `\x` | outside quotes, `x` as it is (`a\ b` is one word). A `\` that ends a line joins the next line to it |
+| `a"b c"d` | one word: quotes join with whatever touches them |
+| `$NAME`, `${NAME}` | anywhere in a word, as in `pre$NAME.post`: this shell's variable, else the environment's (an SSH login's `HOME`, `TERM` ...), else nothing. A name is letters, digits and `_`, not starting with a digit |
+| `$?` `$#` `$0`..`$9` `${10}` `$$` | the last command's status; how many arguments; the script's (or `-c`'s) name and arguments; the shell's task id |
+| `NAME=VALUE` | alone on a command, one or more: sets this shell's variable NAME. `PATH=` sets where commands are looked for, and `$PATH` says it |
+| `a ; b`, newline, `a & b` | one command after another; `&` runs the one before it in the background |
+| `a \| b`, `< f`, `> f` | a pipeline, and redirections; the file can be quoted (`> "my file"`) |
+| `#` | at a word's start, a comment to the line's end (`x#y` is a word) |
+| `*`, `?` | in a word's last part, the names they match, sorted; when nothing matches, the word as written |
+
+**Quoted, nothing is special:** `'a|b'`, `"c;d"`, `e\&f`, `'#'` and
+`"*.c"` are words like any other. A `*` or `?` matches only when typed bare.
+
+**Values:** an unquoted `$NAME` splits at blanks (space, tab, newline)
+into words, and one that is not set gives no word at all; `"$NAME"` is
+always one word, empty if NAME is not set. A value is never a wildcard
+pattern: `G='*.c'; args $G` gives `*.c`, where a POSIX shell would match
+it (as this shell always did with `$NAME`). `$` with no name after it is a
+`$`. `${` with no `}`, or with anything in it but a name, a digit string
+or `?`, `#`, `$`, is a "bad substitution": the command does not run, and
+`$?` is 1.
+
+**A quote still open at a line's end** goes on in the next line, newline
+included: a prompt asks for it with `>`, and a script reads on. Input that
+ends inside a quote runs nothing ("the input ended inside a quote": status
+2, a script's too). In `sh -c` and `sh -e`, an open quote is an error:
+nothing runs, status 2.
+
+**Variables are the shell's own:** a program it starts does not see them,
+since `spawn` passes no environment. So there is no `export`, and
+`NAME=VALUE cmd` looks for a command named `NAME=VALUE`, as before.
+
+**Sizes:** a command's text up to 4095 characters, continued lines
+included, and 512 words and operators; 512 words in a command once
+expanded; 32 variables.
+
+**Not there:** command substitution (`$(...)`; a `` ` `` is a plain
+character), arithmetic (`$((...))`), `${NAME:-WORD}` and the other forms
+of `${...}`, `$@` and `$*`, `~`, here-documents, `>>`, `2>`, `&&` and
+`||`, `if`, `for`, `while`, functions, `export`, `IFS`.
+
+**The test:** `make test-c4ix-sh`, part of `make test-c4ix`, runs
+`src/c4ix/tests/shquote.sh` through C4IX's `sh` on c4m and holds its
+output against `shquote.txt`. Each case's words are printed in brackets
+by `args` (`src/c4ix/user/args.c`, a host-side test program: `[a b][]` is
+`a b` and an empty word). `make test-ssh` checks the same through an SSH
+login: `ssh root@HOST 'echo "a  b" c'` prints `a  b c`, and a quoted
+`sshd add` line arrives whole.
 
 ## 6.2 The C4KE compatibility layer (2026-08-05)
 

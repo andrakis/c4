@@ -406,8 +406,9 @@ static int b64(int c) {
 
 // sshd add ssh-ed25519 KEY [COMMENT...]: the line, its words joined by a
 // space each as the shell split them, onto root's keys, unless the same
-// key is there already. C4IX's sh has no quotes, so a line typed or pasted
-// after "sshd add " arrives as its words.
+// key is there already. Quoted (sshd add 'LINE') the line is one word and
+// arrives as it is; unquoted, a line typed or pasted after "sshd add "
+// arrives as its words, which this joins again.
 static int add(int argc, char **argv) {
     char line[512], *buf, *p, *blob;
     int k, fd, n, len, other;
@@ -495,7 +496,7 @@ int main(int argc, char **argv) {
         }
         return on(s, n);
     }
-    if (!ustrcmp(argv[1], "add")) return argc > 3 ? add(argc, argv) : usage();
+    if (!ustrcmp(argv[1], "add")) return argc > 2 ? add(argc, argv) : usage();   // one word when quoted
     if (argc != 2) return usage();
     if (!ustrcmp(argv[1], "client")) return client();
     if (!ustrcmp(argv[1], "off")) return off();

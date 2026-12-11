@@ -3917,13 +3917,24 @@ C4IX_MASK := sed -E -e 's/[0-9]+ cycles/N cycles/g' -e 's/info 0x[0-9a-f]+/info 
 # "C4IX under plain c4" means c4 -> c4m -> C4IX, which is what
 # test-c4ix-c4 below runs. In that chain C4IX sees a c4m host and
 # behaves identically, so it compares against the same pin.
-test-c4ix: c4m c4ix.c4r $(C4IX_PROGS) $(C4CC) $(TESTS)/test_ralc.c
+test-c4ix: c4m c4ix.c4r $(C4IX_PROGS) $(C4CC) $(TESTS)/test_ralc.c test-c4ix-sh
 	$(C4M) load-c4r.c -- c4ix.c4r $(C4IX_ARGS) | $(C4IX_MASK) | cmp - $(C4IX_SRC)/tests/x5-c4m.txt
 	@# a C4KE program's realloc, which traps to the kernel (sys.c)
 	$(C4CC) -o .c4ix_ralc.c4r $(U0) $(TESTS)/test_ralc.c
 	$(C4M) load-c4r.c -- c4ix.c4r .c4ix_ralc.c4r | grep -q "^test_ralc: ok$$"
 	@rm -f .c4ix_ralc.c4r
 	@echo "test-c4ix: OK"
+# The shell's quoting and expansion (sh.c; docs/c4ix-design.md, "The
+# shell"): a script of cases, each command's words shown by c4ix-args in
+# brackets, held against its pin. Part of test-c4ix.
+test-c4ix-sh: c4m c4ix.c4r c4ix-sh.c4r c4ix-args.c4r c4ix-echo.c4r c4ix-cat.c4r c4ix-mkdir.c4r \
+              $(C4IX_SRC)/tests/shquote.sh $(C4IX_SRC)/tests/shquote.txt
+	$(C4M) load-c4r.c -- c4ix.c4r c4ix-sh.c4r $(C4IX_SRC)/tests/shquote.sh | \
+	  sed -n '/^shquote: begin/,/^shquote: end/p' > .c4ix_sh.out
+	diff -u $(C4IX_SRC)/tests/shquote.txt .c4ix_sh.out
+	@rm -f .c4ix_sh.out
+	@echo "test-c4ix-sh: OK"
+PHONY += test-c4ix-sh
 # There are two printf implementations a C4IX program can reach --
 # libc4ix formats in userland, while a raw printf traps and the KERNEL
 # formats it -- and output must not depend on which one was used.

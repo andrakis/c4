@@ -7,6 +7,9 @@
 #     gave the shell (TERM from the client, which this sets to xterm; the
 #     pty's /dev/pts/N; QEMU's user network's 10.4.0.254 to 10.4.0.2 22);
 #   - `ls /`, whose listing has bin and etc;
+#   - quotes: `sshd add 'LINE'` pasted, LINE ($C4_KEYLINE) with two spaces
+#     and a # in its comment, and authorized_keys has it whole; two lines
+#     pasted with a quote open across them: a > prompt, then one command;
 #   - the size: this pty is 30x100 when ssh starts, and `stty size` says
 #     30 100; top's header is that wide (its hint ends two columns short
 #     of the last); the pty made 40x120 while top runs (ssh's
@@ -113,6 +116,23 @@ if ok:
     ok = expect(PROMPT, 60)
     names = re.findall(rb'^(\w+)/?\r?$', before, re.M)
     step('ls / lists bin and etc', ok and b'bin' in names and b'etc' in names, 'no listing')
+    # sh's quotes (docs/c4ix-design.md 6.1). A key's line pasted -- one
+    # write -- between sshd add ' and ': its two spaces and # arrive.
+    key = os.environ.get('C4_KEYLINE', '').encode()
+    if key:
+        send(b"sshd add '" + key + b"'\r")
+        step("sshd add 'LINE', pasted: the key is added", expect(rb"root's key added", 120), 'not added')
+        expect(PROMPT, 30)
+        send(b'cat /root/.ssh/authorized_keys\r')
+        ok = expect(PROMPT, 60)
+        ok = ok and re.search(rb'^' + re.escape(key) + rb'\r?$', before, re.M)
+        step('... and authorized_keys has its line whole, spaces and # and all', ok, 'not that line')
+    # two lines pasted at once, a quote open across them: the shell asks
+    # for the rest (>) and runs them as one command, the newline kept
+    send(b'echo "one  two\rthree" four\r')
+    ok = expect(rb'\n>\r?\n', 60) and expect(rb'one  two\r?\nthree four\r?\n', 60)
+    step('a two-line paste with a quote open across it: > and one command', ok, 'not one  two / three four')
+    expect(PROMPT, 30)
     # the terminal's size, and top's screen that size, then resized
     send(b'stty size\r')
     step('stty size says the 30x100 ssh started on', expect(rb'\n30 100\r?\n', 60), 'not 30 100')

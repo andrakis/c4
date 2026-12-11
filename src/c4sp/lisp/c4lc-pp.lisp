@@ -317,6 +317,9 @@
 ;; spelling, so its value is all of its 64 bits, ll or not. c4fc's #if
 ;; is the same (pp.f). (docs/busybox-port.md section 9)
 
+;; The values and their arithmetic are c4lc-lex.lisp's (w64:), which the
+;; parser's constants use too at 32 bits (E1).
+
 (define pp:etoks nil)
 ;; above 0 in an arm that && || or ?: has decided is not evaluated,
 ;; where a division by zero is no error
@@ -330,118 +333,20 @@
 		(set! pp:etoks (tail pp:etoks))
 		t)))
 
-;; -- the values --
-(define pp:iv (lambda (u a b c d) (list u a b c d)))
-(define pp:iu (lambda (x) (head x)))
-(define pp:l0 (lambda (x) (index x 1)))
-(define pp:l1 (lambda (x) (index x 2)))
-(define pp:l2 (lambda (x) (index x 3)))
-(define pp:l3 (lambda (x) (index x 4)))
-(define pp:iwith (lambda (u x) (pp:iv u (pp:l0 x) (pp:l1 x) (pp:l2 x) (pp:l3 x))))
-(define pp:izero (list 0 0 0 0 0))
-(define pp:ione (list 0 1 0 0 0))
-(define pp:ibool (lambda (f) (if f pp:ione pp:izero)))
-(define pp:inz? (lambda (x)
-	(if (= 0 (pp:l0 x)) (if (= 0 (pp:l1 x)) (if (= 0 (pp:l2 x)) (!= 0 (pp:l3 x)) true) true) true)))
-;; below 0: signed, and its top bit set
-(define pp:ineg? (lambda (x) (if (= 0 (pp:iu x)) (>= (pp:l3 x) 32768) false)))
-;; unsigned if either is
-(define pp:iu2 (lambda (x y) (if (= 1 (pp:iu x)) 1 (pp:iu y))))
-;; a word as a value: sign-extended from the word's width (U 0), or not
-(define pp:iword (lambda (w u)
-	(begin
-		(define a (bit:and w 65535))
-		(define b (bit:and (bit:shr w 16) 65535))
-		(if (= (sys:wordsize) 4)
-			(begin
-				(define x (if (= u 0) (if (< w 0) 65535 0) 0))
-				(pp:iv u a b x x))
-			(pp:iv u a b (bit:and (bit:shr w 32) 65535) (bit:and (bit:shr w 48) 65535))))))
-;; limbs of up to 17 bits, their carries passed up, the last one dropped
-(define pp:icarry (lambda (u a b c d)
-	(begin
-		(define b2 (+ b (bit:shr a 16)))
-		(define c2 (+ c (bit:shr b2 16)))
-		(define d2 (+ d (bit:shr c2 16)))
-		(pp:iv u (bit:and a 65535) (bit:and b2 65535) (bit:and c2 65535) (bit:and d2 65535)))))
-
-;; -- arithmetic, mod 2^64 --
-(define pp:iadd (lambda (x y)
-	(pp:icarry (pp:iu2 x y) (+ (pp:l0 x) (pp:l0 y)) (+ (pp:l1 x) (pp:l1 y))
-		(+ (pp:l2 x) (pp:l2 y)) (+ (pp:l3 x) (pp:l3 y)))))
-(define pp:inot (lambda (x)
-	(pp:iv (pp:iu x) (- 65535 (pp:l0 x)) (- 65535 (pp:l1 x)) (- 65535 (pp:l2 x)) (- 65535 (pp:l3 x)))))
-(define pp:ineg (lambda (x) (pp:iadd (pp:inot x) (pp:iwith (pp:iu x) pp:ione))))
-(define pp:isub (lambda (x y) (pp:iadd x (pp:ineg y))))
-(define pp:iand (lambda (x y)
-	(pp:iv (pp:iu2 x y) (bit:and (pp:l0 x) (pp:l0 y)) (bit:and (pp:l1 x) (pp:l1 y))
-		(bit:and (pp:l2 x) (pp:l2 y)) (bit:and (pp:l3 x) (pp:l3 y)))))
-(define pp:ior (lambda (x y)
-	(pp:iv (pp:iu2 x y) (bit:or (pp:l0 x) (pp:l0 y)) (bit:or (pp:l1 x) (pp:l1 y))
-		(bit:or (pp:l2 x) (pp:l2 y)) (bit:or (pp:l3 x) (pp:l3 y)))))
-(define pp:ixor (lambda (x y)
-	(pp:iv (pp:iu2 x y) (bit:xor (pp:l0 x) (pp:l0 y)) (bit:xor (pp:l1 x) (pp:l1 y))
-		(bit:xor (pp:l2 x) (pp:l2 y)) (bit:xor (pp:l3 x) (pp:l3 y)))))
-;; -1, 0 or 1: x against y as unsigned
-(define pp:iucmp (lambda (x y)
-	(if (!= (pp:l3 x) (pp:l3 y)) (if (< (pp:l3 x) (pp:l3 y)) -1 1)
-	(if (!= (pp:l2 x) (pp:l2 y)) (if (< (pp:l2 x) (pp:l2 y)) -1 1)
-	(if (!= (pp:l1 x) (pp:l1 y)) (if (< (pp:l1 x) (pp:l1 y)) -1 1)
-	(if (!= (pp:l0 x) (pp:l0 y)) (if (< (pp:l0 x) (pp:l0 y)) -1 1)
-	0))))))
-;; ... as C compares them: unsigned if either is, else signed -- as
-;; unsigned once both top bits are flipped
-(define pp:iflip (lambda (x) (pp:iv 1 (pp:l0 x) (pp:l1 x) (pp:l2 x) (bit:xor (pp:l3 x) 32768))))
-(define pp:icmp (lambda (x y)
-	(if (= 1 (pp:iu2 x y)) (pp:iucmp x y) (pp:iucmp (pp:iflip x) (pp:iflip y)))))
-;; << 1, and >> 1 with SIGN (0 or 32768) the bit coming in at the top
-(define pp:ishl1 (lambda (x)
-	(pp:icarry (pp:iu x) (* 2 (pp:l0 x)) (* 2 (pp:l1 x)) (* 2 (pp:l2 x)) (* 2 (pp:l3 x)))))
-(define pp:ishr1 (lambda (x sign)
-	(pp:iv (pp:iu x)
-		(+ (bit:shr (pp:l0 x) 1) (* 32768 (bit:and (pp:l1 x) 1)))
-		(+ (bit:shr (pp:l1 x) 1) (* 32768 (bit:and (pp:l2 x) 1)))
-		(+ (bit:shr (pp:l2 x) 1) (* 32768 (bit:and (pp:l3 x) 1)))
-		(+ (bit:shr (pp:l3 x) 1) sign))))
-(define pp:ishl (lambda (x n) (if (<= n 0) x (next pp:ishl (pp:ishl1 x) (- n 1)))))
-(define pp:ishr (lambda (x n sign) (if (<= n 0) x (next pp:ishr (pp:ishr1 x sign) (- n 1) sign))))
-;; a shift's count: one past 63, or below 0, is 64, which leaves the sign
-(define pp:icount (lambda (r)
-	(if (if (= 0 (pp:l3 r)) (if (= 0 (pp:l2 r)) (if (= 0 (pp:l1 r)) (< (pp:l0 r) 64) false) false) false)
-		(pp:l0 r) 64)))
-;; x * y: y's bits from the bottom, x doubled at each
-(define pp:imul (lambda (x y) (pp:iwith (pp:iu2 x y) (pp:imul/2 x y pp:izero 64))))
-(define pp:imul/2 (lambda (x y acc n)
-	(if (= n 0) acc
-	(next pp:imul/2 (pp:ishl1 x) (pp:ishr1 y 0)
-		(if (= 1 (bit:and (pp:l0 y) 1)) (pp:iadd acc x) acc) (- n 1)))))
-;; x / y and x % y as unsigned, y not 0: (Q R), a bit of x at a time from
-;; the top. R is below y, so 2R + 1 can pass 2^64 only when y is past
-;; 2^63, and is then y or more.
-(define pp:iudiv (lambda (x y) (pp:iudiv/2 x y pp:izero pp:izero 64)))
-(define pp:iudiv/2 (lambda (x y q r n)
-	(if (= n 0) (list q r)
-	(begin
-		(define big (>= (pp:l3 r) 32768))
-		(define r2 (pp:iadd (pp:ishl1 r) (pp:iv 1 (bit:shr (pp:l3 x) 15) 0 0 0)))
-		(define ge (if big true (>= (pp:iucmp r2 y) 0)))
-		(next pp:iudiv/2 (pp:ishl1 x) y
-			(if ge (pp:iadd (pp:ishl1 q) pp:ione) (pp:ishl1 q))
-			(if ge (pp:isub r2 y) r2) (- n 1))))))
 ;; x / y, or x % y with M: C's, which truncate toward 0 and give the
 ;; remainder the sign of x
 (define pp:idiv (lambda (x y m)
-	(if (pp:inz? y)
-		(if (= 1 (pp:iu2 x y))
-			(pp:iwith 1 (index (pp:iudiv x y) (if m 1 0)))
+	(if (w64:inz? y)
+		(if (= 1 (w64:iu2 x y))
+			(w64:iwith 1 (index (w64:iudiv x y) (if m 1 0)))
 		(begin
-			(define xn (pp:ineg? x))
-			(define yn (pp:ineg? y))
-			(define qr (pp:iudiv (if xn (pp:ineg x) x) (if yn (pp:ineg y) y)))
+			(define xn (w64:ineg? x))
+			(define yn (w64:ineg? y))
+			(define qr (w64:iudiv (if xn (w64:ineg x) x) (if yn (w64:ineg y) y)))
 			(if m
-				(pp:iwith 0 (if xn (pp:ineg (index qr 1)) (index qr 1)))
-				(pp:iwith 0 (if (if xn (not yn) yn) (pp:ineg (head qr)) (head qr))))))
-	(if (> pp:eskip 0) pp:izero (pp:die "#if: division by zero")))))
+				(w64:iwith 0 (if xn (w64:ineg (index qr 1)) (index qr 1)))
+				(w64:iwith 0 (if (if xn (not yn) yn) (w64:ineg (head qr)) (head qr))))))
+	(if (> pp:eskip 0) w64:izero (pp:die "#if: division by zero")))))
 
 ;; -- literals --
 ;; a digit's value in BASE, or -1
@@ -467,7 +372,7 @@
 	(begin
 		(define v (if (< i (length s)) (pp:idig (string:byte s i) base) -1))
 		(if (< v 0)
-			(pp:iv (if (pp:iusfx? s i) 1 (if (>= d 32768) 1 0)) a b c d)
+			(w64:iv (if (pp:iusfx? s i) 1 (if (>= d 32768) 1 0)) a b c d)
 		(begin
 			(define x0 (+ (* a base) v))
 			(define x1 (+ (* b base) (bit:shr x0 16)))
@@ -485,7 +390,7 @@
 		(define s (pp:spell t))
 		(if (if (> (length s) 0) (lex:digit? (string:byte s 0)) false)
 			(pp:inum s)
-			(pp:iword (pp:val t) 0)))))
+			(w64:iword (pp:val t) 0)))))
 
 ;; -- the grammar --
 ;; defined(X) or defined X
@@ -495,7 +400,7 @@
 		(if paren (pp:enext) nil)
 		(define t (pp:enext))
 		(if paren (if (= (pp:epeek) 'Rparen) (pp:enext) nil) nil)
-		(pp:ibool (pp:defined? (pp:val t))))))
+		(w64:ibool (pp:defined? (pp:val t))))))
 
 (define pp:eprimary (lambda ()
 	(begin
@@ -511,15 +416,15 @@
 			(begin
 				(define t (pp:enext))
 				;; any surviving identifier is an undefined macro: 0
-				(if (= (pp:val t) "defined") (pp:edefined) pp:izero))
-		pp:izero))))))
+				(if (= (pp:val t) "defined") (pp:edefined) w64:izero))
+		w64:izero))))))
 
 (define pp:eunary (lambda ()
 	(begin
 		(define k (pp:epeek))
-		(if (= k 'Not) (begin (pp:enext) (pp:ibool (not (pp:inz? (pp:eunary)))))
-		(if (= k 'Tilde) (begin (pp:enext) (pp:inot (pp:eunary)))
-		(if (= k 'Sub) (begin (pp:enext) (pp:ineg (pp:eunary)))
+		(if (= k 'Not) (begin (pp:enext) (w64:ibool (not (w64:inz? (pp:eunary)))))
+		(if (= k 'Tilde) (begin (pp:enext) (w64:inot (pp:eunary)))
+		(if (= k 'Sub) (begin (pp:enext) (w64:ineg (pp:eunary)))
 		(if (= k 'Add) (begin (pp:enext) (pp:eunary))
 		(pp:eprimary))))))))
 
@@ -537,23 +442,23 @@
 	(if (if (= k 'Mul) true (if (= k 'Div) true (= k 'Mod))) 10
 	0))))))))))))
 (define pp:eop (lambda (k l r)
-	(if (= k 'Lor) (pp:ibool (if (pp:inz? l) true (pp:inz? r)))
-	(if (= k 'Lan) (pp:ibool (if (pp:inz? l) (pp:inz? r) false))
-	(if (= k 'Or) (pp:ior l r)
-	(if (= k 'Xor) (pp:ixor l r)
-	(if (= k 'And) (pp:iand l r)
-	(if (= k 'Eq) (pp:ibool (= 0 (pp:icmp l r)))
-	(if (= k 'Ne) (pp:ibool (!= 0 (pp:icmp l r)))
-	(if (= k 'Lt) (pp:ibool (< (pp:icmp l r) 0))
-	(if (= k 'Gt) (pp:ibool (> (pp:icmp l r) 0))
-	(if (= k 'Le) (pp:ibool (<= (pp:icmp l r) 0))
-	(if (= k 'Ge) (pp:ibool (>= (pp:icmp l r) 0))
+	(if (= k 'Lor) (w64:ibool (if (w64:inz? l) true (w64:inz? r)))
+	(if (= k 'Lan) (w64:ibool (if (w64:inz? l) (w64:inz? r) false))
+	(if (= k 'Or) (w64:ior l r)
+	(if (= k 'Xor) (w64:ixor l r)
+	(if (= k 'And) (w64:iand l r)
+	(if (= k 'Eq) (w64:ibool (= 0 (w64:icmp l r)))
+	(if (= k 'Ne) (w64:ibool (!= 0 (w64:icmp l r)))
+	(if (= k 'Lt) (w64:ibool (< (w64:icmp l r) 0))
+	(if (= k 'Gt) (w64:ibool (> (w64:icmp l r) 0))
+	(if (= k 'Le) (w64:ibool (<= (w64:icmp l r) 0))
+	(if (= k 'Ge) (w64:ibool (>= (w64:icmp l r) 0))
 	;; a shift has its left operand's type
-	(if (= k 'Shl) (pp:ishl l (pp:icount r))
-	(if (= k 'Shr) (pp:ishr l (pp:icount r) (if (pp:ineg? l) 32768 0))
-	(if (= k 'Add) (pp:iadd l r)
-	(if (= k 'Sub) (pp:isub l r)
-	(if (= k 'Mul) (pp:imul l r)
+	(if (= k 'Shl) (w64:ishl l (w64:icount r))
+	(if (= k 'Shr) (w64:ishr l (w64:icount r) (if (w64:ineg? l) 32768 0))
+	(if (= k 'Add) (w64:iadd l r)
+	(if (= k 'Sub) (w64:isub l r)
+	(if (= k 'Mul) (w64:imul l r)
 	(if (= k 'Div) (pp:idiv l r false)
 	(pp:idiv l r true))))))))))))))))))))
 ;; operators of precedence MP or tighter, left to right; the right of
@@ -566,7 +471,7 @@
 		(if (if (> p 0) (>= p mp) false)
 			(begin
 				(pp:enext)
-				(define skip (if (= k 'Lan) (not (pp:inz? l)) (if (= k 'Lor) (pp:inz? l) false)))
+				(define skip (if (= k 'Lan) (not (w64:inz? l)) (if (= k 'Lor) (w64:inz? l) false)))
 				(if skip (set! pp:eskip (+ pp:eskip 1)) nil)
 				(define r (pp:ebin (+ p 1)))
 				(if skip (set! pp:eskip (- pp:eskip 1)) nil)
@@ -579,7 +484,7 @@
 		(if (= (pp:epeek) 'Cond)
 			(begin
 				(pp:enext)
-				(define t (pp:inz? c))
+				(define t (w64:inz? c))
 				(if t nil (set! pp:eskip (+ pp:eskip 1)))
 				(define a (pp:econd))
 				(if t nil (set! pp:eskip (- pp:eskip 1)))
@@ -587,7 +492,7 @@
 				(if t (set! pp:eskip (+ pp:eskip 1)) nil)
 				(define b (pp:econd))
 				(if t (set! pp:eskip (- pp:eskip 1)) nil)
-				(pp:iwith (pp:iu2 a b) (if t a b)))
+				(w64:iwith (w64:iu2 a b) (if t a b)))
 		c))))
 
 ;; Evaluate a directive's tokens: expand macros first (so `#if FOO`
@@ -596,7 +501,7 @@
 	(begin
 		(set! pp:etoks (pp:expandall toks nil))
 		(set! pp:eskip 0)
-		(pp:inz? (pp:econd)))))
+		(w64:inz? (pp:econd)))))
 
 
 ;; ---- macro expansion ----

@@ -936,19 +936,23 @@
 	(if (= (p:kind) 'Sub)
 		(begin (p:advance)
 			(define v (p:constatom what))
-			(define r (p:tfold 'sub 0 p:INT v p:ct))
-			(set! p:ct p:ft) r)
+			(if (p:wide? v) (w64:ineg v)
+			(begin
+				(define r (p:tfold 'sub 0 p:INT v p:ct))
+				(set! p:ct p:ft) r)))
 	(if (= (p:kind) 'Add)   (begin (p:advance) (p:constatom what))
 	(if (= (p:kind) 'Tilde)
 		(begin (p:advance)
 			(define v (p:constatom what))
-			(define r (p:tfold 'bxor -1 p:INT v p:ct))
-			(set! p:ct p:ft) r)
+			(if (p:wide? v) (w64:inot v)
+			(begin
+				(define r (p:tfold 'bxor -1 p:INT v p:ct))
+				(set! p:ct p:ft) r)))
 	(if (= (p:kind) 'Not)
 		(begin (p:advance)
 			(define v (p:constatom what))
 			(set! p:ct p:INT)
-			(if (= 0 v) 1 0))
+			(if (p:cz? v) 1 0))
 	(if (p:numtok? (p:kind)) (p:numtok)
 	(if (p:lltok? (p:kind)) (p:llconst what)
 	(if (= (p:kind) 'And) (p:constaddr what)
@@ -958,7 +962,7 @@
 	(if (= (p:kind) 'Lparen)
 		(begin
 			(p:advance)
-			(define inner (p:const what))
+			(define inner (p:constw what))
 			(define it p:ct)
 			(p:expect 'Rparen ") in constant expression")
 			(set! p:ct it)
@@ -975,20 +979,112 @@
 
 ;; A long long literal in a constant (libbb.h's BB_FATAL_SIGS, built of
 ;; (1LL << SIGHUP) and the rest). At 32 bits its value is two words,
-;; (LO HI), and a constant folds in one: a literal that fits a word is
-;; that word -- int for ll, unsigned long for ull, the types c4fc's lexer,
-;; which keeps the low word, gives them -- and a wider one is refused.
+;; (LO HI), and is all of its 64 bits (p:wide?, below). At 64 bits it is
+;; the word, int for ll and unsigned long for ull, as it always was; a
+;; wider one is refused there.
 (define p:llconst (lambda (what)
 	(begin
 		(define k (p:kind))
 		(define v (p:value))
 		(define lo (head v))
 		(define hi (p:second v))
+		(if (= p:WORD 4)
+			(begin
+				(p:advance)
+				(set! p:ct (if (= k 'NumLL) p:LL p:ULL))
+				(w64:iv (if (= k 'NumLL) 0 1)
+					(bit:and lo 65535) (bit:and (bit:shr lo 16) 65535)
+					(bit:and hi 65535) (bit:and (bit:shr hi 16) 65535)))
+		(begin
 		(if (if (= k 'NumLL) (= hi (if (< lo 0) -1 0)) (= hi 0)) nil
 			(p:die (+ what ": a long long constant wider than a word")))
 		(p:advance)
 		(set! p:ct (if (= k 'NumLL) p:INT p:ULONG))
-		lo)))
+		lo)))))
+
+;; ---- long long constants at 32 bits (E1) ----
+;;
+;; A constant's long long values are all of their 64 bits on a 32-bit
+;; target too: c4lc-lex's w64 values (a list, U and four 16-bit limbs),
+;; typed p:LL or p:ULL. An operator one of whose operands is one works on
+;; 64 bits, the other operand converted as C converts it to long long; the
+;; whole constant is a word again at the end (p:const), as converting it
+;; to the int it sizes or labels does: its low word, int or unsigned long.
+;; gtree.c's `_Static_assert (((1ULL) << (40 - 2)) >= 4294967295U, ...)`
+;; was false at 32 bits, its shift folded in the word. At 64 bits a long
+;; long is the word, and none of this is reached.
+(define p:wide? (lambda (v) (= 'list (typeof v))))
+;; is constant v 0
+(define p:cz? (lambda (v) (if (p:wide? v) (not (w64:inz? v)) (= v 0))))
+;; word v of type t as a long long (U 0): sign-extended unless t is unsigned
+(define p:widen (lambda (v t)
+	(if (p:wide? v) v
+	(begin
+		(define pt (p:promote t))
+		(w64:iwith 0 (w64:iword v (if (if (= pt p:UINT) true (= pt p:ULONG)) 1 0)))))))
+;; its low word
+(define p:wlow (lambda (v) (bit:or (w64:l0 v) (bit:shl (w64:l1 v) 16))))
+;; the word a whole constant is, its type in p:ct
+(define p:narrow (lambda (v)
+	(if (p:wide? v)
+		(begin
+			(set! p:ct (if (= (w64:iu v) 1) p:ULONG p:INT))
+			(p:wlow v))
+	v)))
+;; l (of type lt) op r (of type rt), one of them a long long
+(define p:wstep (lambda (op l lt r rt)
+	(if (if (= op 'shl) true (= op 'shr))
+		(begin
+			(define n (if (p:wide? r) (p:wlow r) r))
+			(if (p:wide? l)
+				(begin
+					(set! p:ct lt)
+					(define c (if (if (< n 0) true (> n 63)) 64 n))
+					(if (= op 'shl) (w64:ishl l c)
+						(w64:ishr l c (if (w64:ineg? l) 32768 0))))
+			(begin
+				(define v (p:tfold op l lt n p:INT))
+				(set! p:ct p:ft)
+				v)))
+	(begin
+		(define a (p:widen l lt))
+		(define b (p:widen r rt))
+		(define cmp (if (= op 'eq) true (if (= op 'ne) true (if (= op 'lt) true
+			(if (= op 'gt) true (if (= op 'le) true (= op 'ge)))))))
+		(if cmp
+			(begin
+				(set! p:ct p:INT)
+				(define c (w64:icmp a b))
+				(if (= op 'eq) (if (= c 0) 1 0)
+				(if (= op 'ne) (if (= c 0) 0 1)
+				(if (= op 'lt) (if (< c 0) 1 0)
+				(if (= op 'gt) (if (> c 0) 1 0)
+				(if (= op 'le) (if (<= c 0) 1 0)
+				(if (>= c 0) 1 0)))))))
+		(begin
+			(set! p:ct (if (= 1 (w64:iu2 a b)) p:ULL p:LL))
+			(if (= op 'add) (w64:iadd a b)
+			(if (= op 'sub) (w64:isub a b)
+			(if (= op 'mul) (w64:imul a b)
+			(if (= op 'band) (w64:iand a b)
+			(if (= op 'bor) (w64:ior a b)
+			(if (= op 'bxor) (w64:ixor a b)
+			(if (= op 'div) (p:wdiv a b false)
+			(if (= op 'mod) (p:wdiv a b true)
+			(p:die "a long long constant: no such operator")))))))))))))))
+;; x / y, or x % y with M: C's, as c4lc-pp's pp:idiv
+(define p:wdiv (lambda (x y m)
+	(if (w64:inz? y)
+		(if (= 1 (w64:iu2 x y))
+			(w64:iwith 1 (index (w64:iudiv x y) (if m 1 0)))
+		(begin
+			(define xn (w64:ineg? x))
+			(define yn (w64:ineg? y))
+			(define qr (w64:iudiv (if xn (w64:ineg x) x) (if yn (w64:ineg y) y)))
+			(if m
+				(w64:iwith 0 (if xn (w64:ineg (index qr 1)) (index qr 1)))
+				(w64:iwith 0 (if (if xn (not yn) yn) (w64:ineg (head qr)) (head qr))))))
+	(p:die "a constant divided by 0"))))
 
 ;; &X in a constant: offsetof as libc.h spells it, ((int)&((T *)0)->m)
 ;; (libbb.h's LSA_LEN_SIZE = offsetof(len_and_sockaddr, u)). X is a chain
@@ -1027,17 +1123,26 @@
 		(define ty (if (p:fnptr?) (begin (p:fnptrdecl) p:fnty) ty0))
 		(p:expect 'Rparen ") after a cast")
 		(define v (p:constatom what))
+		(define vt p:ct)
 		(if (if (p:svalue? ty) true (if (= ty p:FLOAT) true (= ty p:DOUBLE)))
 			(p:die (+ what " must be an integer constant")) nil)
+		;; to a long long at 32 bits: all 64 bits; from one, its low word
+		(if (if (= p:WORD 4) (if (= ty p:LL) true (= ty p:ULL)) false)
+			(begin
+				(set! p:ct ty)
+				(w64:iwith (if (= ty p:ULL) 1 0) (p:widen v vt)))
+		(begin
+		(define v2 (if (p:wide? v) (p:wlow v) v))
 		(set! p:ct (if (p:intty? ty) (if (= ty p:ULL) p:ULONG (if (= ty p:LL) p:INT ty)) p:INT))
-		(if (p:intty? ty) (p:convval v ty) v))))
+		(if (p:intty? ty) (p:convval v2 ty) v2))))))
 
 ;; one binary step: l (of type lt) op the next operand
 (define p:cstep (lambda (op l lt r)
+	(if (if (p:wide? l) true (p:wide? r)) (p:wstep op l lt r p:ct)
 	(begin
 		(define v (p:tfold op l lt r p:ct))
 		(set! p:ct p:ft)
-		v)))
+		v))))
 
 (define p:constmul (lambda (what)
 	(begin (define v (p:constatom what)) (next p:constmul/2 what v p:ct))))
@@ -1127,31 +1232,33 @@
 (define p:constland/2 (lambda (what l)
 	(if (= (p:kind) 'Lan)
 		(begin (p:advance) (define r (p:constbor what)) (set! p:ct p:INT)
-			(next p:constland/2 what (if (if (= l 0) false (if (= r 0) false true)) 1 0)))
+			(next p:constland/2 what (if (if (p:cz? l) false (if (p:cz? r) false true)) 1 0)))
 	l)))
 (define p:constlor (lambda (what)
 	(begin (define v (p:constland what)) (next p:constlor/2 what v))))
 (define p:constlor/2 (lambda (what l)
 	(if (= (p:kind) 'Lor)
 		(begin (p:advance) (define r (p:constland what)) (set! p:ct p:INT)
-			(next p:constlor/2 what (if (if (= l 0) (= r 0) false) 0 1)))
+			(next p:constlor/2 what (if (if (p:cz? l) (p:cz? r) false) 0 1)))
 	l)))
 
 ;; the whole constant expression, with ?: at the top (M7b): Busybox's
-;; libbb.h sizes its compile-time checks as `cond ? 1 : -1`
-(define p:const (lambda (what)
+;; libbb.h sizes its compile-time checks as `cond ? 1 : -1`; a word
+;; (p:narrow), and p:constw's, inside it, a long long's 64 bits
+(define p:const (lambda (what) (p:narrow (p:constw what))))
+(define p:constw (lambda (what)
 	(begin
 		(define c (p:constlor what))
 		(if (= (p:kind) 'Cond)
 			(begin
 				(p:advance)
-				(define a (p:const what))
+				(define a (p:constw what))
 				(define at p:ct)
 				(p:expect 'Colon "colon in constant conditional")
-				(define b (p:const what))
+				(define b (p:constw what))
 				(define bt p:ct)
-				(set! p:ct (if (= c 0) bt at))
-				(if (= c 0) b a))
+				(set! p:ct (if (p:cz? c) bt at))
+				(if (p:cz? c) b a))
 		c))))
 
 ;; ---- expressions ----
@@ -1532,11 +1639,11 @@
 	(begin
 		(p:advance)
 		(p:advance)
-		(define v (p:const "_Static_assert"))
+		(define v (p:constw "_Static_assert"))
 		(define msg (if (= (p:kind) 'Comma)
 			(begin (p:advance) (p:sassertmsg ""))
 			""))
-		(if (= v 0) (p:die (+ "static assertion failed" (if (= msg "") "" (+ ": " msg)))) nil)
+		(if (p:cz? v) (p:die (+ "static assertion failed" (if (= msg "") "" (+ ": " msg)))) nil)
 		(p:expect 'Rparen ") after _Static_assert")
 		(p:expect 'Semi "semicolon after _Static_assert"))))
 (define p:sassertmsg (lambda (acc)

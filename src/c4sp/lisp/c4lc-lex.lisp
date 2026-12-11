@@ -224,6 +224,113 @@
 		(define a (lex:word i "pragma"))
 		(if a (lex:word a "pack") false))))
 
+;; ---- 64-bit integers on any word (w64:) ----
+;;
+;; #if's values (c4lc-pp.lisp), and at 32 bits the long long values of the
+;; parser's constants (c4lc-parse.lisp's p:const, E1): (U L0 L1 L2 L3), U 1
+;; for unsigned, then four 16-bit limbs, low first, each 0 to 65535, which
+;; a 32-bit word carries and adds without overflow. Moved here from the
+;; preprocessor, which not every c4lc loads.
+
+;; -- the values --
+(define w64:iv (lambda (u a b c d) (list u a b c d)))
+(define w64:iu (lambda (x) (head x)))
+(define w64:l0 (lambda (x) (index x 1)))
+(define w64:l1 (lambda (x) (index x 2)))
+(define w64:l2 (lambda (x) (index x 3)))
+(define w64:l3 (lambda (x) (index x 4)))
+(define w64:iwith (lambda (u x) (w64:iv u (w64:l0 x) (w64:l1 x) (w64:l2 x) (w64:l3 x))))
+(define w64:izero (list 0 0 0 0 0))
+(define w64:ione (list 0 1 0 0 0))
+(define w64:ibool (lambda (f) (if f w64:ione w64:izero)))
+(define w64:inz? (lambda (x)
+	(if (= 0 (w64:l0 x)) (if (= 0 (w64:l1 x)) (if (= 0 (w64:l2 x)) (!= 0 (w64:l3 x)) true) true) true)))
+;; below 0: signed, and its top bit set
+(define w64:ineg? (lambda (x) (if (= 0 (w64:iu x)) (>= (w64:l3 x) 32768) false)))
+;; unsigned if either is
+(define w64:iu2 (lambda (x y) (if (= 1 (w64:iu x)) 1 (w64:iu y))))
+;; a word as a value: sign-extended from the word's width (U 0), or not
+(define w64:iword (lambda (w u)
+	(begin
+		(define a (bit:and w 65535))
+		(define b (bit:and (bit:shr w 16) 65535))
+		(if (= (sys:wordsize) 4)
+			(begin
+				(define x (if (= u 0) (if (< w 0) 65535 0) 0))
+				(w64:iv u a b x x))
+			(w64:iv u a b (bit:and (bit:shr w 32) 65535) (bit:and (bit:shr w 48) 65535))))))
+;; limbs of up to 17 bits, their carries passed up, the last one dropped
+(define w64:icarry (lambda (u a b c d)
+	(begin
+		(define b2 (+ b (bit:shr a 16)))
+		(define c2 (+ c (bit:shr b2 16)))
+		(define d2 (+ d (bit:shr c2 16)))
+		(w64:iv u (bit:and a 65535) (bit:and b2 65535) (bit:and c2 65535) (bit:and d2 65535)))))
+
+;; -- arithmetic, mod 2^64 --
+(define w64:iadd (lambda (x y)
+	(w64:icarry (w64:iu2 x y) (+ (w64:l0 x) (w64:l0 y)) (+ (w64:l1 x) (w64:l1 y))
+		(+ (w64:l2 x) (w64:l2 y)) (+ (w64:l3 x) (w64:l3 y)))))
+(define w64:inot (lambda (x)
+	(w64:iv (w64:iu x) (- 65535 (w64:l0 x)) (- 65535 (w64:l1 x)) (- 65535 (w64:l2 x)) (- 65535 (w64:l3 x)))))
+(define w64:ineg (lambda (x) (w64:iadd (w64:inot x) (w64:iwith (w64:iu x) w64:ione))))
+(define w64:isub (lambda (x y) (w64:iadd x (w64:ineg y))))
+(define w64:iand (lambda (x y)
+	(w64:iv (w64:iu2 x y) (bit:and (w64:l0 x) (w64:l0 y)) (bit:and (w64:l1 x) (w64:l1 y))
+		(bit:and (w64:l2 x) (w64:l2 y)) (bit:and (w64:l3 x) (w64:l3 y)))))
+(define w64:ior (lambda (x y)
+	(w64:iv (w64:iu2 x y) (bit:or (w64:l0 x) (w64:l0 y)) (bit:or (w64:l1 x) (w64:l1 y))
+		(bit:or (w64:l2 x) (w64:l2 y)) (bit:or (w64:l3 x) (w64:l3 y)))))
+(define w64:ixor (lambda (x y)
+	(w64:iv (w64:iu2 x y) (bit:xor (w64:l0 x) (w64:l0 y)) (bit:xor (w64:l1 x) (w64:l1 y))
+		(bit:xor (w64:l2 x) (w64:l2 y)) (bit:xor (w64:l3 x) (w64:l3 y)))))
+;; -1, 0 or 1: x against y as unsigned
+(define w64:iucmp (lambda (x y)
+	(if (!= (w64:l3 x) (w64:l3 y)) (if (< (w64:l3 x) (w64:l3 y)) -1 1)
+	(if (!= (w64:l2 x) (w64:l2 y)) (if (< (w64:l2 x) (w64:l2 y)) -1 1)
+	(if (!= (w64:l1 x) (w64:l1 y)) (if (< (w64:l1 x) (w64:l1 y)) -1 1)
+	(if (!= (w64:l0 x) (w64:l0 y)) (if (< (w64:l0 x) (w64:l0 y)) -1 1)
+	0))))))
+;; ... as C compares them: unsigned if either is, else signed -- as
+;; unsigned once both top bits are flipped
+(define w64:iflip (lambda (x) (w64:iv 1 (w64:l0 x) (w64:l1 x) (w64:l2 x) (bit:xor (w64:l3 x) 32768))))
+(define w64:icmp (lambda (x y)
+	(if (= 1 (w64:iu2 x y)) (w64:iucmp x y) (w64:iucmp (w64:iflip x) (w64:iflip y)))))
+;; << 1, and >> 1 with SIGN (0 or 32768) the bit coming in at the top
+(define w64:ishl1 (lambda (x)
+	(w64:icarry (w64:iu x) (* 2 (w64:l0 x)) (* 2 (w64:l1 x)) (* 2 (w64:l2 x)) (* 2 (w64:l3 x)))))
+(define w64:ishr1 (lambda (x sign)
+	(w64:iv (w64:iu x)
+		(+ (bit:shr (w64:l0 x) 1) (* 32768 (bit:and (w64:l1 x) 1)))
+		(+ (bit:shr (w64:l1 x) 1) (* 32768 (bit:and (w64:l2 x) 1)))
+		(+ (bit:shr (w64:l2 x) 1) (* 32768 (bit:and (w64:l3 x) 1)))
+		(+ (bit:shr (w64:l3 x) 1) sign))))
+(define w64:ishl (lambda (x n) (if (<= n 0) x (next w64:ishl (w64:ishl1 x) (- n 1)))))
+(define w64:ishr (lambda (x n sign) (if (<= n 0) x (next w64:ishr (w64:ishr1 x sign) (- n 1) sign))))
+;; a shift's count: one past 63, or below 0, is 64, which leaves the sign
+(define w64:icount (lambda (r)
+	(if (if (= 0 (w64:l3 r)) (if (= 0 (w64:l2 r)) (if (= 0 (w64:l1 r)) (< (w64:l0 r) 64) false) false) false)
+		(w64:l0 r) 64)))
+;; x * y: y's bits from the bottom, x doubled at each
+(define w64:imul (lambda (x y) (w64:iwith (w64:iu2 x y) (w64:imul/2 x y w64:izero 64))))
+(define w64:imul/2 (lambda (x y acc n)
+	(if (= n 0) acc
+	(next w64:imul/2 (w64:ishl1 x) (w64:ishr1 y 0)
+		(if (= 1 (bit:and (w64:l0 y) 1)) (w64:iadd acc x) acc) (- n 1)))))
+;; x / y and x % y as unsigned, y not 0: (Q R), a bit of x at a time from
+;; the top. R is below y, so 2R + 1 can pass 2^64 only when y is past
+;; 2^63, and is then y or more.
+(define w64:iudiv (lambda (x y) (w64:iudiv/2 x y w64:izero w64:izero 64)))
+(define w64:iudiv/2 (lambda (x y q r n)
+	(if (= n 0) (list q r)
+	(begin
+		(define big (>= (w64:l3 r) 32768))
+		(define r2 (w64:iadd (w64:ishl1 r) (w64:iv 1 (bit:shr (w64:l3 x) 15) 0 0 0)))
+		(define ge (if big true (>= (w64:iucmp r2 y) 0)))
+		(next w64:iudiv/2 (w64:ishl1 x) y
+			(if ge (w64:iadd (w64:ishl1 q) w64:ione) (w64:ishl1 q))
+			(if ge (w64:isub r2 y) r2) (- n 1))))))
+
 ;; ---- locations (track S, docs/c4-explorer.md 2.3) ----
 ;;
 ;; A token's LINE is a location: its file's number times 2^20, plus its

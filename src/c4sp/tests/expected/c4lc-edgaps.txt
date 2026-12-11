@@ -1,3 +1,3 @@
 labcase: 13 20 3 -1 99
 dialog: 215
-edgaps: 5017 checks, 0 wrong
+edgaps: 5020 checks, 0 wrong

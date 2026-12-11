@@ -1732,7 +1732,7 @@ has the two that are shared code (C4, C10) and none of the rest:
   one.
 
 The probe run again with these (the plan's section 3 has the counts) met
-three more, and two are done here:
+three more, all done here:
 
 - **`sizeof` over a parameter, and through `&`, in a block's constant**:
   glib's `g_clear_pointer (&dir->dirp, closedir)` asserts `sizeof *(&dir->
@@ -1744,13 +1744,24 @@ three more, and two are done here:
   element's pointer.
 - **`#warning`** (gmain.c, through c4lc's preprocessor) is passed over, as
   c4fc's `D-NOP` always did.
-- Left: **a long long constant wider than a word at 32 bits**: gtree.c's
-  `_Static_assert (((1ULL) << (40 - 2)) >= 4294967295U, ...)`. `p:const`
-  folds in the target's word, so at 32 bits the shift loses its top and
-  the assertion fails. 64-bit constants there are two words, as the
-  generator has them (14.7); the constant folder does not.
+- **A long long constant at 32 bits is all of its 64 bits**: gtree.c's
+  `_Static_assert (((1ULL) << (40 - 2)) >= 4294967295U, ...)` failed,
+  since `p:const` folded in the target's word and the shift lost its top.
+  `#if` already had 64-bit values on any word, as four 16-bit limbs
+  (busybox-port.md section 9, O2); that arithmetic moved from c4lc-pp to
+  c4lc-lex as `w64:`, since a compile without `-P` loads no preprocessor.
+  At 32 bits a long long literal, or a cast to long long, is now such a
+  value, typed `p:LL` or `p:ULL`; an operator with one works on 64 bits,
+  the other operand converted to long long as C converts it (`p:wstep`,
+  `p:widen`); `!`, `&&`, `||` and `?:` test all of it (`p:cz?`). The whole
+  constant is a word again at the end (`p:narrow`): its low word, int or
+  unsigned long, as converting it to what it sizes or labels does. So a
+  literal wider than a word is no longer refused there, and `_Static_assert`
+  tests all 64 bits (`p:constw`). A static initializer's long long
+  (`p:cfold`) is as it was. At 64 bits a long long is the word, and none
+  of this is reached.
 
-Tests: `c4lc_edgaps.c` (C1-C7) against gcc's golden at both sizes, plain,
+Tests: `c4lc_edgaps.c` (C1-C7, and the three above) against gcc's golden at both sizes, plain,
 `-O` and `-minline`; `c4lc-where.sh lc` (C9: c4lc.lisp and c4sc-host32, a
 header two deep, the file, the generator, the preprocessor, gcc -E's
 markers) in test-c4lc, and `c4lc-where.sh fc` (C10) in test-c4fc, which

@@ -178,6 +178,24 @@ int clearp(struct gdir *dir, char *message) {
     return sizeof(assert_dirp) + sizeof(assert_local) + (local == message);
 }
 
+// ---- long long constants, all 64 bits of them at 32 bits too (glib's
+// gtree.c), the whole constant a word again at the end ----
+_Static_assert(((1ULL) << (40 - 2)) >= 4294967295U, "a wide shift");
+_Static_assert((0x100000000LL >> 32) == 1, "a wide literal");
+_Static_assert((unsigned long long) -1 > 0xffffffffULL, "a cast to unsigned long long");
+_Static_assert((1LL << 33) / 3 % 1000 == 530 && -(1LL << 33) / 3 % 1000 == -530, "division");
+_Static_assert(~0LL >> 40 == -1 && ~0ULL >> 40 == 0xffffff, "a shift right");
+_Static_assert((1LL << 40 || 0) && !(1LL << 40 && 0), "&& and ||");
+enum { E_HI = (int) (0x123456789LL >> 8), E_LOW = (int) (0x100000005LL & 0xff) };
+static int wide_arr[(1ULL << 34) > 0 ? 3 : -1];
+int llcase(int x) {
+    switch (x) {
+    case (int) ((1LL << 40) >> 38): return 1;
+    case (int) (1LL << 32 ? 7 : 8): return 2;
+    }
+    return 0;
+}
+
 int main(void) {
     int i, ok;
     struct gdir gd;
@@ -191,6 +209,9 @@ int main(void) {
     for (i = 0; i < 1000; i++) if (allocas(5 + i % 7) != 1234) ok = 0;
     check(ok, 32);
     check(clearp(&gd, "m") == 3 && gd.dirp == 0, 33);
+    check(E_HI == 0x1234567 && E_LOW == 5, 34);
+    check(sizeof(wide_arr) == 3 * sizeof(int), 35);
+    check(llcase(4) == 1 && llcase(7) == 2, 36);
     printf("edgaps: %d checks, %d wrong\n", checks, fails);
     return 0;
 }

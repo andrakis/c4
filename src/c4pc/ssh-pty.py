@@ -11,7 +11,8 @@
 #     30 100; top's header is that wide (its hint ends two columns short
 #     of the last); the pty made 40x120 while top runs (ssh's
 #     window-change, Dropbear's TIOCSWINSZ), top's next header is 120
-#     wide; q and Enter (keys come a line at a time on a pty), and
+#     wide; q alone ends it (top's ESC _ T r ESC \ turns the pty's
+#     ICANON and ECHO off, console.c's tty_mode: a key at a time), and
 #     `stty size` says 40 120;
 #   - `spin 100000` (25 minutes of ticks), and Ctrl+C: the prompt comes back
 #     (the shell, the session's leader, is spared; S1);
@@ -130,8 +131,8 @@ if ok:
         w = len(last[0].group(1)) + 21 if ok else -1
         ok = ok and w == 118
     step('resized to 40x120, top draws 118 wide (%.1f s)' % (time.time() - t1), ok, 'no header 118 wide')
-    send(b'q\r')
-    step('q and Enter end top', expect(PROMPT, 30), 'no prompt')
+    send(b'q')
+    step('q alone ends top: its keys come one at a time', expect(PROMPT, 30), 'no prompt')
     drain(1)
     send(b'stty size\r')
     step('stty size says 40 120', expect(rb'\n40 120\r?\n', 60), 'not 40 120')

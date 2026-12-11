@@ -73,13 +73,7 @@ struct task *task_create(char *name, int entry, int argc, int argv) {
         // and with its environment, as execve last gave it
         if (parent->env_vec) task_strvec((char **)parent->env_vec, -1, &t->env_vec, &t->env_data);
     }
-    else {
-        // the first task: the console's, its terminal type that of C4IX's
-        // console emulators (docs/c4ix-terminal.md), which everything
-        // started from it inherits (ssh's logins are given their client's)
-        fd_init_console(t);
-        task_strvec(task_conenv, -1, &t->env_vec, &t->env_data);
-    }
+    else fd_init_console(t);   // the first task, idle: the console's
     task_append(t);
     task_state(t, TS_READY);
     sched_wake = 1;
@@ -314,6 +308,10 @@ struct task *task_adopt(char *name) {
     task_state(t, TS_RUNNING);
     t->sv = SV_NONE;
     fd_init_console(t);
+    // the kernel task: the console's, its terminal type that of C4IX's
+    // console emulators (docs/c4ix-terminal.md), which init and everything
+    // started from it inherit (ssh's logins are given their client's)
+    task_strvec(task_conenv, -1, &t->env_vec, &t->env_data);
     task_append(t);
     return t;
 }

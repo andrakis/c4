@@ -1,0 +1,78 @@
+shquote: begin
+== single quotes: all as written
+[a b][c  d][$HOME][x\y]["q"][#][|;&<>*?][its]
+== double quotes: $ expands, and \ escapes only $ " \ ` and a newline
+[a  b][val][val][preval.post][$X]["][\][\a][`][it's][0][a'b][a|b;c&d>e<f#g]
+== empty arguments
+[][][a][][b]
+[]
+== an unset variable: no word bare, an empty word quoted
+[][x]
+== backslash outside quotes
+[a b]['x']["y"][\][$X][#][;][a]
+== quotes join what touches them
+[ab cd][efg][hi j][val$Xval]
+== quoted operators are text
+[a|b][c;d][e&f][g>h][<][#no][x#y][*][?]
+[one]
+[one]
+== one command after another
+[one]
+[two]
+[three]
+== the last status
+[3][3][3][x3y]
+[4]
+== a variable inside a word
+[valy][val.z][valy][preval/post][~val]
+== a dollar with no name
+[$][a$][$][$][$/][a $ b]
+== unquoted values split at blanks
+[a][b][c][a  b   c][xa][b][c][lead][trail][ lead trail ]
+[one][two][three][one twothree]
+== backslash-newline continues a line
+[one][two]
+[ab][c\
+d][ef]
+== a quote open across lines
+[multi
+line][single
+quoted][end]
+== wildcards: bare ones only
+[a.c][b.c][*.c][*.c][*.c][c.h][?.h]
+[*.c][*.c]
+[/tmp/gl/a.c][/tmp/gl/b.c][/tmp/gl/c.h]
+== redirection to a quoted name
+hi there
+[one][two]
+hi there
+== -c: its arguments are $0 $1 ...
+[zero][a b][][2][a][b]
+[a  b][c]
+[ssh-ed25519 AAAAC3Nza  key comment]
+a  b c
+== the arguments of a script
+[/tmp/pos.sh][a b][][2]
+== an open quote in -c is an error
+sh: -c: a quote is not closed: not run
+[status][2]
+== a bad substitution runs nothing
+sh: bad substitution: ${X
+[status][1]
+sh: bad substitution: ${A
+[status][1]
+== a prompt waits for the quote to close
+c4ix-sh -- 'help' for builtins, 'exit' or end-of-file to leave
+c4ix@c4ix:/$
+>
+[one
+two][three]
+c4ix@c4ix:/$
+
+== the input ending inside a quote runs nothing
+[before]
+sh: the input ended inside a quote: not run
+[status][2]
+== PATH
+[/bin:/usr/bin:/usr/games/bin]
+shquote: end

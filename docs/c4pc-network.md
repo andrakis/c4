@@ -332,8 +332,8 @@ a time, a directory's list made as it is sent. HTTP/1.0, `Connection:
 close`; 301 for a directory named without its `/`, 403, 404, 501, a 503
 for the seventeenth; a request ends at its empty line or at the client's
 FIN, so `echo "GET / HTTP/1.0" | nc host 80` is one. `-d` starts a copy and
-returns (C4IX's sh has no quoting, so `vm send b httpd -d /` is how a guest
-gets one in the background), `-n COUNT` ends it after COUNT answers.
+returns (so `vm send b httpd -d /` gives a guest one
+in the background), `-n COUNT` ends it after COUNT answers.
 
 **N2, the card outside the hypervisor.** c4pc's switch has an uplink
 (`net_uplink_fn`, `net_inject`): every frame no port is named by goes out

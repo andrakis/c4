@@ -23,19 +23,36 @@
 //   *.c, a?.txt     -- wildcards in a word's last component (sh_glob)
 //   builtins        -- exit, jobs, wait, cd, pwd, rm [-r] [-f], mv, help
 //   PATH=/bin:...   -- where a bare name is looked for (sh_candidate)
-//   a ; b           -- one command after another (sh_line)
-//   $NAME, $?       -- a word that is all of one: the environment's
-//                      NAME (execve's, which spawns pass on), or the
-//                      last command's status (sh_var)
+//   a ; b, a & b    -- one command after another, the first in the
+//                      background with &; a newline is a ; too (sh_line)
+//   'x', "x", \x    -- quoting, as POSIX has it (sh_wordend, x_word):
+//                      'single' keeps all, "double" expands $ and lets \
+//                      escape only $ " \ ` and a newline; \ outside quotes
+//                      keeps the next character, and \ at a line's end
+//                      continues it. Quoted text is one word, joined with
+//                      what touches it, and | < > & ; # * ? lose their
+//                      meaning in it. A line with a quote still open reads
+//                      the next one too ("> " at a prompt).
+//   $NAME, ${NAME}  -- anywhere in a word: this shell's variable NAME
+//                      (NAME=VALUE alone on a command sets one), else the
+//                      environment's (execve's: an SSH login's TERM, HOME
+//                      ...); $? the last status, $0..$9 and $# the script's
+//                      or -c's arguments, $$ this shell. Outside quotes a
+//                      value splits at blanks into words (sh_expand)
 //   sh -c 'CMD'     -- CMD alone, its status the shell's: how an SSH
 //                      server runs `ssh host CMD` (docs/c4ix-ssh.md, S2)
 //
 
 #include "c4ix_user.h"
 
-// ARG_MAX is an expanded line's words: rm /build/bin/* is a few dozen
-enum { LINE_MAX = 256, WORD_MAX = 32, ARG_MAX = 512, JOB_MAX = 8 };
+// LINE_MAX is one command's text, continued lines and all: a pasted key
+// line is a few hundred characters. WORD_MAX is its words and operators;
+// ARG_MAX a command's words once expanded: rm /build/bin/* is a few dozen.
+enum { LINE_MAX = 4096, WORD_MAX = 512, ARG_MAX = 512, JOB_MAX = 8, STAGE_MAX = 64 };
 enum { RDBUF = 512, GLOB_POOL = 32768, NAME_MAX = 64, PATHW = 256 };
+// characters written as numbers: c4lc without -conforming reads some
+// escapes its own way (a tab is 9 everywhere here)
+enum { C_TAB = 9, C_NL = 10, C_DQ = 34, C_SQ = 39, C_BS = 92 };
 
 // ---- buffered line input ----
 //
@@ -47,6 +64,7 @@ static int  rdpos;
 static int  script_fd;
 static int  interactive;   // reading fd 0 with no script: prompt
 static int  inline_prompt; // -p: the prompt stays on the input line
+static int  sh_toolong;    // a line did not fit: the rest of it was dropped
 
 // Returns the line length, or -1 at end of input.
 static int sh_getline(char *line, int max) {
@@ -64,26 +82,32 @@ static int sh_getline(char *line, int max) {
         got = 1;
         if (c == '\n') { line[n] = 0; return n; }
         if (n < max - 1) { line[n] = c; ++n; }
+        else sh_toolong = 1;
     }
 }
 
 // ---- tokenizing ----
 //
-// Words split on whitespace; the operators | < > & are single-
-// character words whether or not they are spaced, so "a|b" and
-// "a | b" both work. '#' starts a comment. Operators are handed back
-// as pointers to these constants so the line itself is only ever
-// split, never rewritten around them.
+// Words split on blanks; the operators | < > & ; are single-character
+// words whether or not they are spaced, so "a|b" and "a | b" both
+// work, and a newline is a ';'. '#' at a word's start begins a comment,
+// to the line's end. Quotes and backslashes are found here only to know
+// where a word ends -- the word keeps them, and sh_expand takes them out
+// when its command runs, after the commands before it (`false; echo $?`).
+// Operators are handed back as pointers to these constants so the line
+// itself is only ever split, never rewritten around them.
 static char *tok_pipe = "|";
 static char *tok_in   = "<";
 static char *tok_out  = ">";
 static char *tok_amp  = "&";
+static char *tok_semi = ";";
 
 static int sh_special(int c) {
     if (c == '|') return 1;
     if (c == '<') return 1;
     if (c == '>') return 1;
     if (c == '&') return 1;
+    if (c == ';') return 1;
     return 0;
 }
 
@@ -91,26 +115,76 @@ static char *sh_optoken(int c) {
     if (c == '|') return tok_pipe;
     if (c == '<') return tok_in;
     if (c == '>') return tok_out;
-    return tok_amp;
+    if (c == '&') return tok_amp;
+    return tok_semi;   // ';' and a newline
 }
 
+static int sh_isop(char *w) {
+    return w == tok_pipe || w == tok_in || w == tok_out || w == tok_amp || w == tok_semi;
+}
+
+static int sh_blank(int c) {
+    return c == ' ' || c == C_TAB;
+}
+
+// Where the word at P ends: an unquoted blank, newline or operator, or
+// the text's end. A quote or backslash still open at the end says so in
+// sh_unclosed: 1 a quote, 2 a backslash, the line's last character.
+static int sh_unclosed;
+
+static char *sh_wordend(char *p) {
+    int c;
+    while ((c = *p) && !sh_blank(c) && c != C_NL && !sh_special(c)) {
+        if (c == C_BS) {
+            if (!p[1]) { sh_unclosed = 2; return p + 1; }
+            p = p + 2;
+        }
+        else if (c == C_SQ || c == C_DQ) {
+            ++p;
+            while (*p && *p != c) {
+                // inside "...", \" is no end
+                if (c == C_DQ && *p == C_BS && p[1]) ++p;
+                ++p;
+            }
+            if (!*p) { sh_unclosed = 1; return p; }
+            ++p;
+        }
+        else ++p;
+    }
+    return p;
+}
+
+// TEXT as sh_split would see it: 1 if it ends inside a quote, 2 in a
+// backslash -- it goes on in the next line -- or 0
+static int sh_open(char *p) {
+    sh_unclosed = 0;
+    while (*p && !sh_unclosed) {
+        if (sh_blank(*p) || *p == C_NL || sh_special(*p)) ++p;
+        else if (*p == '#') { while (*p && *p != C_NL) ++p; }
+        else p = sh_wordend(p);
+    }
+    return sh_unclosed;
+}
+
+// LINE's words and operators into WORDS; -1 for more than MAX
 static int sh_split(char *line, char **words, int max) {
     char *p;
     int n, c;
 
     n = 0;
     p = line;
-    while (*p && n < max) {
-        while (*p == ' ' || *p == 9) ++p;
-        if (!*p) break;
-        if (*p == '#') break;
-        if (sh_special(*p)) {
-            words[n] = sh_optoken(*p); ++n;
+    while (*p) {
+        c = *p;
+        if (sh_blank(c)) { ++p; continue; }
+        if (c == '#') { while (*p && *p != C_NL) ++p; continue; }
+        if (n >= max) return 0 - 1;
+        if (c == C_NL || sh_special(c)) {
+            words[n] = sh_optoken(c); ++n;
             ++p;
             continue;
         }
         words[n] = p; ++n;
-        while (*p && *p != ' ' && *p != 9 && !sh_special(*p)) ++p;
+        p = sh_wordend(p);
         if (!*p) break;
         // Terminate the word in place. If an operator ended it, the
         // character is about to be overwritten -- so emit its token
@@ -118,7 +192,10 @@ static int sh_split(char *line, char **words, int max) {
         c = *p;
         *p = 0;
         ++p;
-        if (sh_special(c) && n < max) { words[n] = sh_optoken(c); ++n; }
+        if (c == C_NL || sh_special(c)) {
+            if (n >= max) return 0 - 1;
+            words[n] = sh_optoken(c); ++n;
+        }
     }
     return n;
 }
@@ -132,32 +209,37 @@ static int sh_split(char *line, char **words, int max) {
 // written, so a command can say what it could not find. The directory
 // part is taken as it is: /usr/*/x is not expanded. The names live in a
 // pool kept for the line; a background job copies its own (sh_dup_argv).
+// Only a * or ? that was not quoted is one: MASK has a byte for each of
+// the word's, nonzero for a quoted one (sh_expand), so "*".c is *.c
+// literally, and so is what a variable gave.
 static char *glob_pool;
 static int glob_used;
 
-static int sh_wild(char *w) {
-    while (*w) { if (*w == '*' || *w == '?') return 1; ++w; }
+static int sh_wild(char *w, char *m, int n) {
+    int i;
+    i = 0;
+    while (i < n && w[i]) { if (!m[i] && (w[i] == '*' || w[i] == '?')) return 1; ++i; }
     return 0;
 }
 
-static int sh_match(char *p, char *s) {
+static int sh_match(char *p, char *m, char *s) {
     if (!*p) return !*s;
-    if (*p == '*') {
+    if (*p == '*' && !*m) {
         while (1) {
-            if (sh_match(p + 1, s)) return 1;
+            if (sh_match(p + 1, m + 1, s)) return 1;
             if (!*s) return 0;
             ++s;
         }
     }
     if (!*s) return 0;
-    if (*p == '?' || *p == *s) return sh_match(p + 1, s + 1);
+    if ((*p == '?' && !*m) || *p == *s) return sh_match(p + 1, m + 1, s + 1);
     return 0;
 }
 
-// Expand WORD into argv from K, up to MAX. Returns how many it added.
-static int sh_glob(char *word, char **argv, int k, int max) {
+// Expand WORD (its MASK) into argv from K, up to MAX. Returns how many it added.
+static int sh_glob(char *word, char *mask, char **argv, int k, int max) {
     char dir[PATHW], name[NAME_MAX];
-    char *pat, *s, *t;
+    char *pat, *pm, *s, *t;
     int i, slash, start, need, j;
 
     slash = 0 - 1;
@@ -165,17 +247,19 @@ static int sh_glob(char *word, char **argv, int k, int max) {
     while (word[i]) { if (word[i] == '/') slash = i; ++i; }
     if (slash >= PATHW - 1) return 0;
     pat = word + slash + 1;
+    pm = mask + slash + 1;
+    if (!sh_wild(pat, pm, GLOB_POOL)) return 0;
     if (slash < 0) { dir[0] = '.'; dir[1] = 0; }
     else if (slash == 0) { dir[0] = '/'; dir[1] = 0; }
     else { i = 0; while (i < slash) { dir[i] = word[i]; ++i; } dir[i] = 0; }
-    if (sh_wild(dir)) return 0;
+    if (slash > 0 && sh_wild(word, mask, slash)) return 0;
     if (!glob_pool && !(glob_pool = (char *)ualloc(GLOB_POOL))) return 0;
     start = k;
     i = 0;
     while (k < max && ureaddir(dir, i, name) >= 0) {
         ++i;
         if (name[0] == '.' && pat[0] != '.') continue;
-        if (!sh_match(pat, name)) continue;
+        if (!sh_match(pat, pm, name)) continue;
         need = slash + 1 + ustrlen(name) + 1;
         if (glob_used + need > GLOB_POOL) { uprintf("sh: too many names for %s\n", word); break; }
         s = glob_pool + glob_used;
@@ -609,13 +693,7 @@ static int sh_exiting;
 static int sh_status;
 static int sh_path_owned;   // sh_path is a PATH= line's copy, to free
 
-static int sh_prefix(char *s, char *p) {
-    while (*p) { if (*s != *p) return 0; ++s; ++p; }
-    return 1;
-}
-
 static int sh_builtin(char **argv, int argc) {
-    char *p;
     if (!ustrcmp(argv[0], "exit")) {
         sh_exiting = 1;
         if (argc > 1) sh_status = sh_atoi(argv[1]);
@@ -643,18 +721,11 @@ static int sh_builtin(char **argv, int argc) {
         uprintf("  rm [-r] [-f] PATH...      -r: a directory and all in it\n");
         uprintf("  mv SRC DST | SRC... DIR   a new name, or moved (into DIR)\n");
         uprintf("  PATH=DIR:DIR...           where a command is looked for\n");
+        uprintf("  NAME=VALUE                this shell's variable NAME: $NAME, ${NAME}\n");
         uprintf("wildcards: * and ? in a word's last part, as in rm /build/bin/*\n");
+        uprintf("quotes: 'all as written'  \"$NAME expands\"  \\x  (docs/c4ix-design.md, 6.1)\n");
+        uprintf("a ; b   a & b   # a comment   $? $0..$9 $# $$\n");
         uprintf("PATH=%s\n", sh_path);
-        return 1;
-    }
-    if (argc == 1 && sh_prefix(argv[0], "PATH=")) {
-        // out of the line, which the next one reuses
-        if ((p = (char *)ualloc(ustrlen(argv[0]) - 4))) {
-            ustrcpy(p, argv[0] + 5);
-            if (sh_path_owned) free(sh_path);
-            sh_path = p;
-            sh_path_owned = 1;
-        }
         return 1;
     }
     if (!ustrcmp(argv[0], "cd")) {
@@ -675,99 +746,352 @@ static int sh_builtin(char **argv, int argc) {
     return 0;
 }
 
-// ---- running a line ----
-
-// $NAME and $?, when they are the whole word: NAME's value in the
-// environment execve gave this shell (Dropbear's TERM, HOME, SSH_TTY ...),
-// and the last command's status. Not inside a word, and no quotes: this
-// shell has none. NAME unset gives no word at all, as an unquoted one does.
-// The value lives in the environment, or in the buffer for $?.
-static int sh_last;          // the last command's status
-static char sh_lastbuf[12];
+// ---- variables ----
+//
+// NAME=VALUE alone on a command (as many as wanted, nothing else) sets
+// this shell's variable NAME; PATH= sets where commands are looked for.
+// They are the shell's own: a program it starts does not see them (spawn
+// passes no environment). $NAME is the shell's NAME, else the
+// environment's -- the one execve gave this shell (Dropbear's TERM, HOME,
+// SSH_TTY ...) -- and nothing when neither has it.
+enum { VAR_MAX = 32 };
+static char *sh_vars[VAR_MAX];   // "NAME=VALUE", each its own block
+static char **sh_pos;            // $1 ...: the script's arguments, or -c's
+static int sh_npos;
+static char *sh_zero;            // $0
+static int sh_last;              // the last command's status: $?
+static char sh_numbuf[12];
 
 static int sh_namechar(int c, int first) {
     return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_' || (!first && c >= '0' && c <= '9');
 }
 
-// W's value, W itself when it is not a variable, or 0 for an unset one
-static char *sh_var(char *w) {
+// V's digits, in sh_numbuf
+static char *sh_num(int v) {
+    int k, neg;
+    neg = v < 0;
+    if (neg) v = -v;
+    k = 11;
+    sh_numbuf[k] = 0;
+    do { --k; sh_numbuf[k] = '0' + v % 10; v = v / 10; } while (v);
+    if (neg) { --k; sh_numbuf[k] = '-'; }
+    return sh_numbuf + k;
+}
+
+// "NAME=VALUE" S's VALUE when its NAME is the N characters at NAME, else 0
+static char *sh_isvar(char *s, char *name, int n) {
+    int k;
+    k = 0;
+    while (k < n && s[k] == name[k]) ++k;
+    if (k == n && s[k] == '=') return s + k + 1;
+    return 0;
+}
+
+// A parameter's value: the N characters at NAME are ?, #, $, digits or
+// a name. 0 when it has none; sh_bad when NAME is none of those.
+static int sh_bad;
+static char *sh_param(char *name, int n) {
     char **e;
-    char *n;
-    int k, v;
-    if (w[0] != '$') return w;
-    if (w[1] == '?' && !w[2]) {
-        // its digits, backwards into the end of the buffer
-        v = sh_last < 0 ? -sh_last : sh_last;
-        k = 11;
-        sh_lastbuf[k] = 0;
-        do { --k; sh_lastbuf[k] = '0' + v % 10; v = v / 10; } while (v);
-        if (sh_last < 0) { --k; sh_lastbuf[k] = '-'; }
-        return sh_lastbuf + k;
+    char *v;
+    int i, num;
+    if (n == 1 && name[0] == '?') return sh_num(sh_last);
+    if (n == 1 && name[0] == '#') return sh_num(sh_npos);
+    if (n == 1 && name[0] == '$') return sh_num(getpid());
+    if (n > 0 && name[0] >= '0' && name[0] <= '9') {
+        i = 0;
+        num = 0;
+        while (i < n) {
+            if (name[i] < '0' || name[i] > '9' || num > 100000) { sh_bad = 1; return 0; }
+            num = num * 10 + (name[i] - '0');
+            ++i;
+        }
+        if (num == 0) return sh_zero;
+        return num <= sh_npos ? sh_pos[num - 1] : 0;
     }
-    if (!sh_namechar(w[1], 1)) return w;
-    k = 2;
-    while (w[k]) { if (!sh_namechar(w[k], 0)) return w; ++k; }
+    if (n < 1 || !sh_namechar(name[0], 1)) { sh_bad = 1; return 0; }
+    i = 1;
+    while (i < n) { if (!sh_namechar(name[i], 0)) { sh_bad = 1; return 0; } ++i; }
+    if (n == 4 && sh_isvar("PATH=", name, 4)) return sh_path;
+    i = 0;
+    while (i < VAR_MAX) {
+        if (sh_vars[i] && (v = sh_isvar(sh_vars[i], name, n))) return v;
+        ++i;
+    }
     e = uenviron();
     while (e && *e) {
-        n = *e;
-        k = 1;
-        while (w[k] && n[k - 1] == w[k]) ++k;
-        if (!w[k] && n[k - 1] == '=') return n + k;
+        if ((v = sh_isvar(*e, name, n))) return v;
         ++e;
     }
     return 0;
 }
 
-static int sh_runline(char **w, int nw) {
-    char *argv[ARG_MAX];
-    char **spawned;
-    char *infile, *outfile;
-    char *cand;
-    int i, k, argc, background, hasnext, pid, fd, st, form, err;
+// NAME= at the word's start, unquoted (a quote is not a name's): NAME's length, or 0
+static int sh_assign(char *w) {
+    int k;
+    if (!sh_namechar(w[0], 1)) return 0;
+    k = 1;
+    while (sh_namechar(w[k], 0)) ++k;
+    return w[k] == '=' ? k : 0;
+}
+
+// NAME (N characters) set to VALUE. 1 if it could not be.
+static int sh_setvar(char *name, int n, char *value) {
+    char *s;
+    int i, free_at;
+    if (n == 4 && sh_isvar("PATH=", name, 4)) {
+        if (!(s = (char *)ualloc(ustrlen(value) + 1))) { uprintf("sh: no memory for a variable\n"); return 1; }
+        ustrcpy(s, value);
+        if (sh_path_owned) free(sh_path);
+        sh_path = s;
+        sh_path_owned = 1;
+        return 0;
+    }
+    if (!(s = (char *)ualloc(n + ustrlen(value) + 2))) { uprintf("sh: no memory for a variable\n"); return 1; }
+    i = 0;
+    while (i < n) { s[i] = name[i]; ++i; }
+    s[n] = '=';
+    ustrcpy(s + n + 1, value);
+    free_at = 0 - 1;
+    i = 0;
+    while (i < VAR_MAX) {
+        if (sh_vars[i] && sh_isvar(sh_vars[i], name, n)) { free(sh_vars[i]); sh_vars[i] = s; return 0; }
+        if (!sh_vars[i] && free_at < 0) free_at = i;
+        ++i;
+    }
+    if (free_at < 0) { uprintf("sh: no room for more than %d variables\n", VAR_MAX); free(s); return 1; }
+    sh_vars[free_at] = s;
+    return 0;
+}
+
+// ---- expanding a word ----
+//
+// A word as written becomes the words its command is given: quotes
+// taken out, $ expanded, a value unquoted split at blanks, wildcards
+// matched (sh_glob). Into a pool reset for each command, with a mask
+// beside it saying which characters were quoted -- or came from a
+// variable -- so that only a * or ? typed bare is a wildcard.
+enum { XPOOL = 16384, XF_ONE = 1 };   // XF_ONE: one word, even empty; no splitting, no wildcards
+static char *xbuf;
+static char *xmask;
+static int xused;     // the pool's use, for this command
+static int xstart;    // where the word being made starts
+static int xhave;     // it is a word, even an empty one ("")
+static int xwild;     // it has a bare * or ?
+static int xerr;      // something was said: the command does not run
+static char **xargv;
+static int xargc;
+static int xmax;
+static int xflags;
+
+static void x_put(int c, int quoted) {
+    if (xused >= XPOOL - 1) {
+        if (!xerr) uprintf("sh: a command's words are longer than %d characters\n", XPOOL);
+        xerr = 1;
+        return;
+    }
+    xbuf[xused] = c;
+    xmask[xused] = quoted;
+    ++xused;
+    xhave = 1;
+    if (!quoted && (c == '*' || c == '?')) xwild = 1;
+}
+
+// the word made so far, if it is one, onto xargv
+static void x_field() {
+    char *w;
+    int n;
+    if (!xhave || xerr) return;
+    xbuf[xused] = 0;
+    xmask[xused] = 1;
+    ++xused;
+    w = xbuf + xstart;
+    n = 0;
+    if (xwild && !(xflags & XF_ONE)) n = sh_glob(w, xmask + xstart, xargv, xargc, xmax);
+    if (n) xargc = xargc + n;
+    else if (xargc < xmax) { xargv[xargc] = w; ++xargc; }
+    else { uprintf("sh: more than %d words in a command\n", xmax); xerr = 1; }
+    xstart = xused;
+    xhave = 0;
+    xwild = 0;
+}
+
+// a parameter's value V: in "..." (Q) as it is, else split at blanks
+static void x_value(char *v, int q) {
+    if (!v) return;
+    while (*v && !xerr) {
+        if (!q && !(xflags & XF_ONE) && (sh_blank(*v) || *v == C_NL)) x_field();
+        else x_put(*v, 1);
+        ++v;
+    }
+}
+
+// the $ at W, in "..." or not (Q): its value, and where the word goes on
+static char *x_dollar(char *w, int q) {
+    char *e;
+    int c, k;
+    c = w[1];
+    if (c == '{') {
+        e = w + 2;
+        while (*e && *e != '}') ++e;
+        sh_bad = 0;
+        if (*e) x_value(sh_param(w + 2, e - (w + 2)), q);
+        if (!*e || sh_bad) {
+            if (!xerr) uprintf("sh: bad substitution: %s\n", w);
+            xerr = 1;
+            return e;
+        }
+        return e + 1;
+    }
+    if (c == '?' || c == '#' || c == '$' || (c >= '0' && c <= '9')) {
+        x_value(sh_param(w + 1, 1), q);
+        return w + 2;
+    }
+    if (sh_namechar(c, 1)) {
+        k = 2;
+        while (sh_namechar(w[k], 0)) ++k;
+        x_value(sh_param(w + 1, k - 1), q);
+        return w + k;
+    }
+    // no name after it: a $ as it is
+    x_put('$', 1);
+    return w + 1;
+}
+
+static void x_word(char *w) {
+    int c, q;
+    q = 0;      // inside "..."
+    while ((c = *w) && !xerr) {
+        if (c == C_SQ && !q) {
+            xhave = 1;
+            ++w;
+            while (*w && *w != C_SQ) { x_put(*w, 1); ++w; }
+            if (*w) ++w;
+        }
+        else if (c == C_DQ) { xhave = 1; q = !q; ++w; }
+        else if (c == C_BS) {
+            c = w[1];
+            if (!c) ++w;
+            else if (c == C_NL) w = w + 2;     // a line continued: nothing
+            // in "...", a \ before anything else is a \ (and that is kept)
+            else if (q && c != '$' && c != C_DQ && c != C_BS && c != '`') { x_put(C_BS, 1); ++w; }
+            else { x_put(c, 1); w = w + 2; }
+        }
+        else if (c == '$') w = x_dollar(w, q);
+        else { x_put(c, q); ++w; }
+    }
+}
+
+// W as written, its words onto ARGV from ARGC (up to MAX): the new count,
+// or -1 when the command cannot run (said why)
+static int sh_expand(char *w, char **argv, int argc, int max, int flags) {
+    xargv = argv;
+    xargc = argc;
+    xmax = max;
+    xflags = flags;
+    xstart = xused;
+    xhave = flags & XF_ONE;
+    xwild = 0;
+    x_word(w);
+    x_field();
+    return xerr ? 0 - 1 : xargc;
+}
+
+// ---- running a command ----
+
+// A command's stages, each its words (expanded, each list ending in a 0
+// in sh_args) and files: all of it made before any stage starts, so a
+// mistake anywhere in it runs nothing.
+static char *sh_args[ARG_MAX];
+static int st_at[STAGE_MAX];
+static int st_n[STAGE_MAX];
+static char *st_in[STAGE_MAX];
+static char *st_out[STAGE_MAX];
+static int sh_pids[STAGE_MAX];
+
+static int sh_runline(char **w, int nw, int background) {
+    char **argv, **spawned;
+    char *one[2];
+    char *infile, *outfile, *cand;
+    int i, k, n, argc, nst, words, hasnext, pid, fd, st, form, err;
     int prev_read, saved0, saved1;
     int p[2], q[2];
-    int pids[ARG_MAX];
     int npids;
 
-    background = 0;
-    if (nw > 0) {
-        if (w[nw - 1] == tok_amp) { background = 1; --nw; }
-    }
     if (!nw) return 0;
     glob_used = 0;          // the last line's names are copied where they were kept
+    xused = 0;
+    xerr = 0;
+    if (!xbuf) {
+        xbuf = (char *)ualloc(XPOOL);
+        xmask = (char *)ualloc(XPOOL);
+        if (!xbuf || !xmask) { uprintf("sh: out of memory\n"); return 1; }
+    }
+
+    // assignments alone: this shell's variables, set in turn
+    i = 0;
+    while (i < nw && !sh_isop(w[i]) && sh_assign(w[i])) ++i;
+    if (i == nw) {
+        i = 0;
+        while (i < nw) {
+            n = sh_assign(w[i]);
+            if (sh_expand(w[i] + n + 1, one, 0, 1, XF_ONE) < 0) return 1;
+            if (sh_setvar(w[i], n, one[0])) return 1;
+            ++i;
+        }
+        return 0;
+    }
+
+    nst = 0;
+    argc = 0;
+    i = 0;
+    while (1) {
+        if (nst >= STAGE_MAX) { uprintf("sh: a pipeline of more than %d commands\n", STAGE_MAX); return 1; }
+        st_at[nst] = argc;
+        st_in[nst] = 0;
+        st_out[nst] = 0;
+        words = 0;
+        while (i < nw && w[i] != tok_pipe) {
+            if (w[i] == tok_in || w[i] == tok_out) {
+                if (i + 1 >= nw || sh_isop(w[i + 1])) { uprintf("sh: no file after %s\n", w[i]); return 1; }
+                if (sh_expand(w[i + 1], one, 0, 1, XF_ONE) < 0) return 1;
+                if (w[i] == tok_in) st_in[nst] = one[0];
+                else st_out[nst] = one[0];
+                i = i + 2;
+            }
+            else {
+                if ((argc = sh_expand(w[i], sh_args, argc, ARG_MAX - 1, 0)) < 0) return 1;
+                ++words;
+                ++i;
+            }
+        }
+        st_n[nst] = argc - st_at[nst];
+        // words that all came to nothing ($UNSET): nothing to run, as sh has it
+        if (!st_n[nst] && words && !nst && i >= nw) return 0;
+        if (!st_n[nst]) { uprintf("sh: empty command\n"); return 1; }
+        sh_args[argc] = 0;
+        ++argc;
+        ++nst;
+        if (i >= nw) break;
+        ++i;    // the |
+    }
+
+    // A builtin only makes sense unpiped and unredirected: it
+    // runs in the shell itself, which has nowhere to put a pipe.
+    if (nst == 1 && !st_in[0] && !st_out[0]) {
+        if (sh_builtin(sh_args, st_n[0])) return 0;
+    }
 
     prev_read = -1;
     npids = 0;
     st = 0;
-    i = 0;
-    while (i < nw) {
-        argc = 0;
-        infile = 0;
-        outfile = 0;
-        while (i < nw && w[i] != tok_pipe) {
-            if (w[i] == tok_in) { ++i; if (i < nw) infile = w[i]; }
-            else if (w[i] == tok_out) { ++i; if (i < nw) outfile = w[i]; }
-            else if (argc < ARG_MAX - 1 && w[i][0] == '$') {
-                // a variable's value is a word as it is, never a pattern
-                if ((cand = sh_var(w[i]))) { argv[argc] = cand; ++argc; }
-            }
-            else if (argc < ARG_MAX - 1) {
-                k = sh_wild(w[i]) ? sh_glob(w[i], argv, argc, ARG_MAX - 1) : 0;
-                if (k) argc = argc + k;
-                else { argv[argc] = w[i]; ++argc; }
-            }
-            ++i;
-        }
-        argv[argc] = 0;
-        hasnext = 0;
-        if (i < nw) { if (w[i] == tok_pipe) { hasnext = 1; ++i; } }
-        if (!argc) { uprintf("sh: empty command\n"); return 1; }
-
-        // A builtin only makes sense unpiped and unredirected: it
-        // runs in the shell itself, which has nowhere to put a pipe.
-        if (!hasnext && prev_read < 0 && !infile && !outfile) {
-            if (sh_builtin(argv, argc)) return 0;
-        }
+    k = 0;
+    while (k < nst) {
+        argv = sh_args + st_at[k];
+        argc = st_n[k];
+        infile = st_in[k];
+        outfile = st_out[k];
+        hasnext = k + 1 < nst;
+        ++k;
 
         if (hasnext) {
             if (upipe(p) < 0) { uprintf("sh: pipe failed\n"); return 1; }
@@ -826,12 +1150,12 @@ static int sh_runline(char **w, int nw) {
             return 1;
         }
         if (background) sh_addjob(pid, spawned);
-        else { pids[npids] = pid; ++npids; free(spawned); }
+        else { sh_pids[npids] = pid; ++npids; free(spawned); }
     }
 
     // Foreground: wait for every stage; the last one gives the status.
     i = 0;
-    while (i < npids) { st = uwait(pids[i]); ++i; }
+    while (i < npids) { st = uwait(sh_pids[i]); ++i; }
     return st;
 }
 
@@ -862,50 +1186,99 @@ static void sh_prompt() {
 // Entered through a trap frame: the arguments are the trap's.
 static void sh_on_int(int type, int sig, int mode, int a, int *bp, int *sp, int *returnpc) {}
 
-// A line's commands, one after another: split at each ';', up to a '#'
-// that starts a word (a comment's ';' is the comment's). Each one's status
-// is $?'s. Stops at exit.
+// A text's commands, one after another: split at each ';', '&' and
+// newline (a comment's are the comment's), each run once those before it
+// have, so its $? is theirs. Stops at exit.
+static char *sh_words[WORD_MAX];
+
 static void sh_line(char *line) {
-    char *words[WORD_MAX];
-    char *p, *cmd;
-    int nw, end, word;
-    p = line;
-    end = 0;
-    while (!end && !sh_exiting) {
-        cmd = p;
-        word = 1;
-        while (*p && *p != ';' && !(word && *p == '#')) {
-            word = (*p == ' ' || *p == 9);
-            ++p;
-        }
-        if (*p == ';') { *p = 0; ++p; }
-        else { *p = 0; end = 1; }
-        nw = sh_split(cmd, words, WORD_MAX);
-        if (nw) sh_last = sh_runline(words, nw);
+    int nw, i, j, bg;
+    if ((nw = sh_split(line, sh_words, WORD_MAX)) < 0) {
+        uprintf("sh: more than %d words and operators: not run\n", WORD_MAX);
+        sh_last = 2;
+        return;
+    }
+    i = 0;
+    while (i < nw && !sh_exiting) {
+        j = i;
+        while (j < nw && sh_words[j] != tok_semi && sh_words[j] != tok_amp) ++j;
+        bg = j < nw && sh_words[j] == tok_amp;
+        if (j > i) sh_last = sh_runline(sh_words + i, j - i, bg);
+        i = j + 1;
     }
 }
 
+// TEXT (a -c or -e argument) into LINE and run, unless a quote in it is
+// left open, or it is too long. WHAT names it in what is said.
+static void sh_text(char *line, char *text, char *what) {
+    int k;
+    k = 0;
+    while (text[k] && k < LINE_MAX - 1) { line[k] = text[k]; ++k; }
+    line[k] = 0;
+    if (text[k]) { uprintf("sh: %s: longer than %d characters: not run\n", what, LINE_MAX - 1); sh_last = 2; return; }
+    if (sh_open(line) == 1) { uprintf("sh: %s: a quote is not closed: not run\n", what); sh_last = 2; return; }
+    sh_line(line);
+}
+
+// One command's text into LINE: a line, and the lines after it while a
+// quote is open or a line ends in a backslash, joined by their newlines
+// (sh_expand takes a backslash-newline out). Its length; -1 at the end of
+// the input; -2 for a text not to run (said why).
+static int sh_read(char *line) {
+    int n, k, open;
+    sh_toolong = 0;
+    if ((n = sh_getline(line, LINE_MAX)) < 0) return 0 - 1;
+    // ESC E: an event the desktop's Terminal sent a program drawing in
+    // it (window.h) that ended before reading it. Not a command, and
+    // whatever it carries is no quote.
+    if (n >= 2 && line[0] == 27 && line[1] == 'E') return 0;
+    while (!sh_toolong && (open = sh_open(line))) {
+        if (n + 2 >= LINE_MAX) { sh_toolong = 1; break; }
+        if (interactive) uprintf(inline_prompt ? "> " : ">\n");
+        line[n] = C_NL;
+        if ((k = sh_getline(line + n + 1, LINE_MAX - n - 1)) < 0) {
+            line[n] = 0;
+            // the end of the input after a backslash: the backslash is nothing
+            if (open == 2) return n;
+            uprintf("sh: the input ended inside a quote: not run\n");
+            sh_last = 2;
+            if (!interactive) sh_status = 2;    // a script's, as sh's syntax error
+            return 0 - 2;
+        }
+        n = n + 1 + k;
+    }
+    if (sh_toolong) {
+        uprintf("sh: a command longer than %d characters: not run\n", LINE_MAX - 1);
+        sh_last = 2;
+        return 0 - 2;
+    }
+    return n;
+}
+
 int main(int argc, char **argv) {
-    char line[LINE_MAX];
-    int len, i, k, first;
+    char *line;
+    int len, i, first;
 
     script_fd = STDIN;
     interactive = 1;
-    // -c CMD: CMD's commands and nothing more, as sh -c does; the status is
-    // the last one's, or exit's. An SSH server runs `ssh host CMD` so, with
-    // argv[0] the shell's name (Dropbear's execchild).
+    sh_zero = argv[0];
+    if (!(line = (char *)ualloc(LINE_MAX))) { uprintf("sh: out of memory\n"); return 1; }
+    // -c CMD [NAME [ARG...]]: CMD's commands and nothing more, as sh -c
+    // does, NAME its $0 and the ARGs $1...; the status is the last one's,
+    // or exit's. An SSH server runs `ssh host CMD` so, with argv[0] the
+    // shell's name (Dropbear's execchild).
     if (argc > 2 && !ustrcmp(argv[1], "-c")) {
         interactive = 0;
-        k = 0;
-        while (argv[2][k] && k < LINE_MAX - 1) { line[k] = argv[2][k]; ++k; }
-        line[k] = 0;
-        sh_line(line);
+        if (argc > 3) sh_zero = argv[3];
+        if (argc > 4) { sh_pos = argv + 4; sh_npos = argc - 4; }
+        sh_text(line, argv[2], "-c");
         if (njobs) sh_waitall();
         return sh_exiting ? sh_status : sh_last;
     }
     // -p first, for a prompt on the input line (above); then -e CMD, as
     // often as wanted: lines run first, as if typed at the prompt
-    // (init --desktop: "desktop &", then "top")
+    // (init --desktop: "desktop &", then "top"); then a script, and the
+    // ARGs after it its $1...
     first = 1;
     if (first < argc && !ustrcmp(argv[first], "-p")) { inline_prompt = 1; ++first; }
     i = first;
@@ -920,6 +1293,9 @@ int main(int argc, char **argv) {
         // the script started held it open, and an open file cannot be
         // removed (vfs.c), so `sshd off` could not take /etc/rc's line out
         ucloexec(script_fd, 1);
+        sh_zero = argv[i];
+        sh_pos = argv + i + 1;
+        sh_npos = argc - i - 1;
     }
     if (interactive) {
         __c4_signal(2, (int *)&sh_on_int);
@@ -927,25 +1303,19 @@ int main(int argc, char **argv) {
     }
     i = first;
     while (i + 1 < argc && !ustrcmp(argv[i], "-e") && !sh_exiting) {
-        k = 0;
-        while (argv[i + 1][k] && k < LINE_MAX - 1) { line[k] = argv[i + 1][k]; ++k; }
-        line[k] = 0;
         sh_prompt();
-        if (interactive) uprintf("%s\n", line);
-        sh_line(line);
+        if (interactive) uprintf("%s\n", argv[i + 1]);
+        sh_text(line, argv[i + 1], "-e");
         i = i + 2;
     }
 
     while (!sh_exiting) {
         sh_prompt();
-        if ((len = sh_getline(line, LINE_MAX)) < 0) {
+        if ((len = sh_read(line)) == 0 - 1) {
             if (interactive) uprintf("\n");
             break;
         }
-        if (!len) continue;
-        // ESC E: an event the desktop's Terminal sent a program drawing in
-        // it (window.h) that ended before reading it. Not a command.
-        if (len >= 2 && line[0] == 27 && line[1] == 'E') continue;
+        if (len <= 0) continue;
         sh_line(line);
     }
 

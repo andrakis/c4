@@ -432,7 +432,7 @@ password: at a terminal, or to run one command and come back with its status.
 | where | what |
 |---|---|
 | kernel, `sched.c` | **SIGCHLD.** The kernel sent none. A task's end now sends it to its parent, when the parent has a handler for it (`task_sigchld`). A parent with none is not woken, since doing nothing is the default; nor one that ignores it (`SIG_IGN`, `SA_NOCLDWAIT`). Dropbear's handler reaps the shell, which is how it learns the exit status: before, `ssh host CMD` printed its output and never ended. tcpsvd waits for it too, when it has all the connections it takes. |
-| `sh` | **`sh -c CMD`**, which Dropbear runs for `ssh host CMD`. Its status is the last command's, or `exit`'s. <br> **`a ; b`**, one command after another. A `;` after a `#` that starts a word is the comment's. <br> **`$NAME` and `$?`** when they are the whole word: the environment's NAME, and the last command's status. Not inside a word, and there are still no quotes. |
+| `sh` | **`sh -c CMD`**, which Dropbear runs for `ssh host CMD`. Its status is the last command's, or `exit`'s. <br> **`a ; b`**, one command after another. A `;` after a `#` that starts a word is the comment's. <br> **`$NAME` and `$?`** when they are the whole word: the environment's NAME, and the last command's status. *Since 2026-12-11* `sh` has quotes, and `$NAME` anywhere in a word (docs/c4ix-design.md §6.1, "The shell: words, quotes and `$`"). |
 | libc, `netdb.h` | **`AI_*`, `EAI_*` and `NI_*` visible to `#ifdef`,** as macros of themselves, as S0 made `AF_*`. Dropbear's `fake-rfc2553.h` makes its own of those it cannot see, with other values: its `NI_NUMERICSERV` was libc's `NI_NOFQDN`, so `SSH_CONNECTION` named port 22 "ssh". |
 | `config.h` | **syslog on:** `-E` needs it. C4IX's syslog writes to standard error anyway. <br> **`HAVE_OPENPTY`** and `HAVE_PTY_H`: S1's ptys. Without them, Dropbear looked for BSD's `/dev/pty??` and found none. |
 | patch `0003-c4ix-sshd` | `svr-main.c`: the MMU check above. <br> `common-session.c`: no "non-multiuser kernel" check. That check wants `getgroups` to be `ENOSYS`. C4IX's kernel has no users at all, but its libc answers `getgroups` with root's group, as Busybox wants. <br> `svr-auth.c`: `MAX_AUTH_TRIES` failures end the session. Upstream ends it after one more, so 3 let a fourth try. |
@@ -485,8 +485,9 @@ The checks, at each word size:
   S3:* the images have it in `/bin`, with its names, and test-ssh runs theirs.
 - **Root's home is `/`.** *Done in S3:* root's home is `/root`, and its keys are
   `/root/.ssh/authorized_keys`.
-- **C4IX's `sh` has no quotes,** so `ssh host CMD` can't pass an argument with a space in it.
-  scp (S6) sends only `scp -t PATH`, so that needs none, unless PATH has a space.
+- **Quotes in `sh`,** so `ssh host CMD` can pass an argument with a space in it. *Done
+  2026-12-11:* `sh` quotes as a POSIX shell does (docs/c4ix-design.md §6.1, "The shell: words,
+  quotes and `$`"), and `ssh host 'echo "a  b" c'` prints `a  b c` (test-ssh).
 
 ## S3: keys and `sshd on`
 
@@ -737,7 +738,7 @@ was busy with something in front, or the guest is not C4IX.
 
 | | what it does |
 |---|---|
-| `sshd add ssh-ed25519 AAAA... [COMMENT]` | the key's line onto `/root/.ssh/authorized_keys` (made if need be), unless the same key is there; anything but an ed25519 key is refused. C4IX's `sh` has no quotes, so the line arrives as its words, joined again by a space: type or paste it after `sshd add `. Saved (`sync`) |
+| `sshd add ssh-ed25519 AAAA... [COMMENT]` | the key's line onto `/root/.ssh/authorized_keys` (made if need be), unless the same key is there; anything but an ed25519 key is refused. Best quoted, `sshd add 'LINE'`, so that it arrives as it is; unquoted, its words are joined again by a space, which is the same for a comment that has no quote, `#`, `;`, `&`, `\|`, `<`, `>`, `$` or `\` in it. Saved (`sync`) |
 | `sshd client` | this machine's own key for dbclient, `/root/.ssh/id_dropbear` (where dbclient looks for one), made with `dropbearkey -t ed25519` if it has none, from this machine's random numbers (refused where they are weak, as `sshd on` is). Its public line is printed, and kept beside it as `.pub`, where `vm ssh` reads it. Saved |
 | `sshd on -n` | never asks: where `sshd on` would ask for root's password, it says so and stops (status 1) |
 
@@ -832,8 +833,8 @@ with C4IX installed on its IDE disk, booting the hypervisor with the control on 
    "Auto-login username" `root`. Open. PuTTY shows the server's key, `ssh-ed25519 255 SHA256:...`:
    it must be the fingerprint `sshd key` printed. Accept, and give the password. (A login takes a
    while: the 32-bit C4IX does the key exchange and signature in bytecode. S5 is the cure.)
-7. **Keys only.** In that PuTTY session: type `sshd add ` (with the space), paste the public line
-   (a right click), Enter. `sshd on -s`: the server again, keys only. Log in again: with Pageant
+7. **Keys only.** In that PuTTY session: type `sshd add '` (with the space and a quote), paste
+   the public line (a right click), type `'`, Enter. `sshd on -s`: the server again, keys only. Log in again: with Pageant
    running, PuTTY uses the key and asks no password.
 8. **A guest, bridged.** In the PuTTY session on VM 0:
 
@@ -862,8 +863,10 @@ with C4IX installed on its IDE disk, booting the hypervisor with the control on 
     until `sshd off`.
 
 **Things to know:**
-- **C4IX's `sh` has no quotes.** At a prompt over SSH that matters little, but `ssh host 'a "b c"'`
-  cannot pass an argument with a space, and a line pasted after `sshd add ` arrives as its words.
+- **C4IX's `sh` quotes as a POSIX shell does** (since 2026-12-11): `ssh host 'cmd "a b"'` passes
+  `a b` as one argument, and a key line pasted between `sshd add '` and `'` arrives whole. A
+  `'` or `"` left open asks for the rest with `>`. It has no `$(...)`, `&&`, `||`, `>>` or `if`
+  (docs/c4ix-design.md §6.1, "The shell: words, quotes and `$`").
 - **Every login is root,** over the whole machine, and VM 0's root over every guest. Keys only
   (`-s`) for anything reachable from beyond your LAN; never forward 22 from the internet.
 - **Ctrl+C** stops what runs in front; there is no `fg`, `bg` or Ctrl+Z yet (J).

@@ -20,11 +20,15 @@
 #     /etc/shadow-locked with root locked ("*"), as the images have it.
 # The checks:
 #   - ssh root@ 'echo hi; exit 3' prints hi and ends with status 3;
+#   - ssh root@ 'echo "a  b" c; ...' prints "a  b c": sh's quotes, and $HOME
+#     inside words and double quotes, not in single ones;
 #   - two connections that have not logged in are all Dropbear takes
 #     (MAX_UNAUTH_CLIENTS 2): a third is closed with no greeting;
 #   - ssh-pty.py: ssh -tt on a pty, the shell's TERM, HOME, SSH_TTY and
-#     SSH_CONNECTION, ls, the size (stty, top, resized under top), Ctrl+C
-#     on spin with the prompt back, exit 5;
+#     SSH_CONNECTION, ls, a key line pasted as sshd add 'LINE' arriving
+#     whole, a paste of two lines with a quote open across them, the size
+#     (stty, top, resized under top), Ctrl+C on spin with the prompt back,
+#     exit 5;
 #   - a wrong password is refused, three times and no more (MAX_AUTH_TRIES);
 #   - root locked (/etc/shadow-locked copied over /etc/shadow by a login):
 #     the right password is refused;
@@ -115,6 +119,16 @@ machine () {
   [ $st = 3 ] && ok "$bits: ... and ends with status 3 (the login and command took $secs s)" || bad "$bits: status $st"
   echo "$bits ${secs}" >> $W/login-times.txt
 
+  # quotes through ssh host CMD (sh -c): a word with two spaces in it, $
+  # inside words and quotes, a quoted $ and ;
+  C4_TRIES=$m/tries-q C4_PW=$PW
+  local q='echo "a  b" c; echo "$HOME" ${HOME}x pre$HOME.post '\''$HOME'\'' "a;b"'
+  ssh "${SSHO[@]}" -o NumberOfPasswordPrompts=1 root@127.0.0.1 "$q" < /dev/null > $m/q.out 2> $m/q.err
+  st=$?
+  [ "$(tr -d '\r' < $m/q.out)" = "$(printf 'a  b c\n/root /rootx pre/root.post $HOME a;b')" ] && [ $st = 0 ] &&
+    ok "$bits: ssh root@ 'echo \"a  b\" c' prints a  b c, and \$HOME expands inside words and quotes" ||
+    { bad "$bits: quotes: status $st, it printed $(head -c 200 $m/q.out | tr '\n' '|')"; head -3 $m/q.err; }
+
   # two that have not logged in, then a third
   python3 - $tcp > $m/unauth.out 2>&1 <<'EOF'
 import socket, sys, time
@@ -138,6 +152,9 @@ EOF
 
   # a terminal
   C4_TRIES=$m/tries-pty C4_PW=$PW
+  # a key line to paste after sshd add ', with two spaces and a # in its
+  # comment (this test's host key: any ed25519 key's line will do)
+  export C4_KEYLINE="$(cut -d' ' -f1,2 $W/hostkey.pub)  pasted  key  #$bits"
   python3 $HERE/ssh-pty.py $m/pty.log ssh "${SSHO[@]}" -o NumberOfPasswordPrompts=1 -tt root@127.0.0.1 > $m/pty.out 2>&1
   st=$?
   while read -r l; do case $l in ok*) ok "$bits: ${l#ok }" ;; FAIL*) bad "$bits: ${l#FAIL }" ;; esac; done < $m/pty.out
@@ -169,7 +186,7 @@ EOF
   # what Dropbear said on the console
   tr -d '\r' < $m/console.out > $m/console.txt
   n=$(grep -ac "Password auth succeeded for 'root'" $m/console.txt)
-  [ "$n" = 3 ] && ok "$bits: the console has 3 password logins" || bad "$bits: the console has $n password logins, not 3"
+  [ "$n" = 4 ] && ok "$bits: the console has 4 password logins" || bad "$bits: the console has $n password logins, not 4"
   n=$(grep -ac "Bad password attempt for 'root'" $m/console.txt)
   [ "$n" -ge 3 ] && ok "$bits: ... and $n bad password attempts" || bad "$bits: $n bad password attempts on the console"
   grep -aE "Exit \(|Early exit|exit before auth|Max auth" $m/console.txt | head -8 | sed 's/^/        /'

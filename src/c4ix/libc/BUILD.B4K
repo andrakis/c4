@@ -51,6 +51,9 @@ DEPS $(OUT)/libc/crypt.c4o : src/c4ix/libc/crypt.c src/c4ix/libc/musl/crypt.c sr
 RUN $(LC) -conforming -fno-builtin -fpic -c -I src/c4ix/libc/include -I src/c4ix/libc src/c4ix/libc/crypt.c $(OUT)/libc/crypt.c4o
 DEPS $(OUT)/libc/users.c4o : src/c4ix/libc/users.c src/c4ix/libc/include/pwd.h src/c4ix/libc/include/shadow.h src/c4ix/libc/include/grp.h $(H)
 RUN $(LCF) src/c4ix/libc/users.c $(OUT)/libc/users.c4o
+# the rest of musl's: tsearch and the rest, wcwidth, strverscmp (musl/README)
+DEPS $(OUT)/libc/musl.c4o : src/c4ix/libc/musl.c src/c4ix/libc/musl/tsearch.h src/c4ix/libc/musl/tsearch.c src/c4ix/libc/musl/tfind.c src/c4ix/libc/musl/tdelete.c src/c4ix/libc/musl/twalk.c src/c4ix/libc/musl/tdestroy.c src/c4ix/libc/musl/wcwidth.c src/c4ix/libc/musl/wcswidth.c src/c4ix/libc/musl/nonspacing.h src/c4ix/libc/musl/wide.h src/c4ix/libc/musl/strverscmp.c src/c4ix/libc/include/search.h $(H)
+RUN $(LCF) src/c4ix/libc/musl.c $(OUT)/libc/musl.c4o
 # the two units that say double, so carry c4lc's float helpers: slow
 DEPS $(OUT)/libc/fp.c4o : src/c4ix/libc/fp.c
 RUN $(LCF) src/c4ix/libc/fp.c $(OUT)/libc/fp.c4o
@@ -62,7 +65,7 @@ RUN $(LC) -fpic -c src/c4ix/libc/opcodes.c $(OUT)/libc/opcodes.c4o
 # libc4ix's syscall layer, again, -fpic
 DEPS $(OUT)/libc/libc4ix.c4o : src/c4ix/lib/libc4ix.c src/c4ix/include/c4ix_user.h
 RUN $(LC) -fpic -c -I src/c4ix/include src/c4ix/lib/libc4ix.c $(OUT)/libc/libc4ix.c4o
-SET OBJS $(OUT)/libc/string.c4o $(OUT)/libc/stdlib.c4o $(OUT)/libc/stdio.c4o $(OUT)/libc/unix.c4o $(OUT)/libc/fp.c4o $(OUT)/libc/math.c4o $(OUT)/libc/net.c4o $(OUT)/libc/netdb.c4o $(OUT)/libc/posix.c4o $(OUT)/libc/wchar.c4o $(OUT)/libc/regcomp.c4o $(OUT)/libc/regexec.c4o $(OUT)/libc/tremem.c4o $(OUT)/libc/fnmatch.c4o $(OUT)/libc/crypt.c4o $(OUT)/libc/users.c4o $(OUT)/libc/opcodes.c4o $(OUT)/libc/libc4ix.c4o
+SET OBJS $(OUT)/libc/string.c4o $(OUT)/libc/stdlib.c4o $(OUT)/libc/stdio.c4o $(OUT)/libc/unix.c4o $(OUT)/libc/fp.c4o $(OUT)/libc/math.c4o $(OUT)/libc/net.c4o $(OUT)/libc/netdb.c4o $(OUT)/libc/posix.c4o $(OUT)/libc/wchar.c4o $(OUT)/libc/regcomp.c4o $(OUT)/libc/regexec.c4o $(OUT)/libc/tremem.c4o $(OUT)/libc/fnmatch.c4o $(OUT)/libc/crypt.c4o $(OUT)/libc/users.c4o $(OUT)/libc/musl.c4o $(OUT)/libc/opcodes.c4o $(OUT)/libc/libc4ix.c4o
 DEPS $(OUT)/lib/libc.c4s : $(OBJS)
 RUN c4rlink -r $(OBJS) -o $(OUT)/lib/libc.c4s
 DEPS $(OUT)/libc/libctest.c4o : src/c4ix/libc/tests/libctest.c $(H)

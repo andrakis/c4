@@ -203,11 +203,14 @@ static char *fgets__u(char *s, int n, FILE *f) {
     return i ? s : 0;
 }
 
-// a line of any length into *LINE (grown as needed); its length, or -1
-static int getline__u(char **line, int *cap, FILE *f) {
+// a line of any length into *LINE (grown as needed), to DELIM and with
+// it (getline's is the newline); its length, or -1
+static int getdelim__u(char **line, int *cap, int delim, FILE *f) {
     int n, c;
     char *nb;
+    if (!line || !cap) { errno = EINVAL; return -1; }
     if (!*line || *cap <= 0) { *cap = 128; if (!(*line = malloc(*cap))) return -1; }
+    delim = delim & 255;
     n = 0;
     while ((c = fgetc(f)) != EOF) {
         if (n + 2 > *cap) {
@@ -216,7 +219,7 @@ static int getline__u(char **line, int *cap, FILE *f) {
             *cap = *cap * 2;
         }
         (*line)[n++] = c;
-        if (c == 10) break;
+        if (c == delim) break;
     }
     (*line)[n] = 0;
     return n ? n : -1;
@@ -903,13 +906,14 @@ char *fgets(char *s, int n, FILE *f) {
     return r;
 }
 
-int getline(char **line, int *cap, FILE *f) {
+int getdelim(char **line, int *cap, int delim, FILE *f) {
     int r;
     stdio_lock(f);
-    r = getline__u(line, cap, f);
+    r = getdelim__u(line, cap, delim, f);
     stdio_unlock(f);
     return r;
 }
+int getline(char **line, int *cap, FILE *f) { return getdelim(line, cap, 10, f); }
 
 int fread(char *p, int size, int n, FILE *f) {
     int r;
@@ -934,6 +938,9 @@ int fseek(FILE *f, long off, int whence) {
     stdio_unlock(f);
     return r;
 }
+// an off_t is a word, as a long is
+off_t ftello(FILE *f) { return ftell(f); }
+int fseeko(FILE *f, off_t off, int whence) { return fseek(f, off, whence); }
 
 void rewind(FILE *f) {
     stdio_lock(f);

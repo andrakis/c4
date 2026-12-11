@@ -224,59 +224,95 @@ char *bsearch(char *key, char *base, int n, int size, int cmp) {
 //
 // environ, as POSIX has it: a vector of NAME=VALUE strings, ending in 0,
 // that getenv, setenv, unsetenv and putenv work on, and that execv hands
-// execve (__libc_envp). Its strings are execve's at first, then setenv's
-// (the library's, freed when replaced), or putenv's, which are the
-// caller's own: a change to one is the environment's. A program reaches
-// the vector through environ (libc.h), *__c4ix_environ(), since a shared
-// library hands programs functions and not data.
-static char **env_vec;       // environ
-static char *env_own;        // each string's: 1 if setenv made it (and frees it)
-static int env_n;            // strings in env_vec
-static int env_cap;          // room for, besides the 0 that ends it
-static int env_ready;
+// execve (__libc_envp). A program sees libc's own variable (the loader
+// gives it libc's globals, as it does stdin), set before main to libc's
+// copy of the vector execve gave. A program may change its strings, or
+// point environ at a vector of its own (vim and mc do): the functions
+// below use whatever environ is, and setenv copies a vector that is not
+// libc's before it changes it. The strings are execve's at first, then
+// setenv's (the library's, freed when replaced or removed), or putenv's,
+// which are the caller's own: a change to one is the environment's.
+char **environ;
+static char **env_mine;     // libc's vector, environ while the program has not swapped it
+static int env_cap;         // room in env_mine, besides the 0 that ends it
+static char **env_made;     // the strings setenv made, which go when they leave environ
+static int env_nmade, env_capmade;
+static char *env_none[1];   // no environment
 
+static int env_count() {
+    int n;
+    n = 0;
+    while (environ && environ[n]) ++n;
+    return n;
+}
+
+// environ as libc's own vector, with room for N strings: 1, or 0 (ENOMEM)
 static int env_room(int n) {
     char **v;
-    char *o;
-    int cap, i;
-    if (env_vec && n <= env_cap) return 1;    // (made even for none: its ending 0)
+    int have, cap, i;
+    if (environ && environ == env_mine && n <= env_cap) return 1;
+    have = env_count();
     cap = env_cap * 2;
     if (cap < n + 16) cap = n + 16;
-    if (!(v = (char **)malloc((cap + 1) * sizeof(int)))) return 0;
-    if (!(o = malloc(cap + 1))) { free((char *)v); return 0; }
+    if (!(v = (char **)malloc((cap + 1) * sizeof(int)))) { errno = ENOMEM; return 0; }
     i = 0;
-    while (i < env_n) { v[i] = env_vec[i]; o[i] = env_own[i]; ++i; }
-    v[env_n] = 0;
-    if (env_vec) { free((char *)env_vec); free(env_own); }
-    env_vec = v;
-    env_own = o;
+    while (i < have) { v[i] = environ[i]; ++i; }
+    v[have] = 0;
+    // libc's old vector goes; one of the program's is the program's
+    if (env_mine && environ == env_mine) free((char *)env_mine);
+    env_mine = v;
     env_cap = cap;
+    environ = v;
     return 1;
 }
 
-static void env_import() {
+// S has left the environment: free it if setenv made it
+static void env_drop(char *s) {
+    int i;
+    i = 0;
+    while (i < env_nmade && env_made[i] != s) ++i;
+    if (i == env_nmade) return;
+    free(s);
+    env_made[i] = env_made[--env_nmade];
+}
+
+static int env_keep(char *s) {
+    char **v;
+    int cap;
+    if (env_nmade == env_capmade) {
+        cap = env_capmade * 2 + 16;
+        if (!(v = (char **)realloc((char *)env_made, cap * sizeof(int)))) { errno = ENOMEM; return 0; }
+        env_made = v;
+        env_capmade = cap;
+    }
+    env_made[env_nmade++] = s;
+    return 1;
+}
+
+// libc's copy of what execve gave (the kernel's), before main
+void __attribute__((constructor)) __env_init() {
     char **e;
-    int n;
-    env_ready = 1;
+    int n, k;
     e = uenviron();
     n = 0;
     while (e && e[n]) ++n;
+    environ = env_none;
     if (!env_room(n)) return;
+    k = 0;
     n = 0;
     while (e && e[n]) {
-        if (strchr(e[n], '=')) { env_vec[env_n] = e[n]; env_own[env_n] = 0; ++env_n; }
+        if (strchr(e[n], '=')) environ[k++] = e[n];
         ++n;
     }
-    env_vec[env_n] = 0;
+    environ[k] = 0;
 }
 
 // the string NAME= starts, -1 if none: N, its length (to an = in NAME, or its end)
 static int env_find(char *name, int n) {
     int i;
-    if (!env_ready) env_import();
     i = 0;
-    while (i < env_n) {
-        if (!strncmp(env_vec[i], name, n) && env_vec[i][n] == '=') return i;
+    while (environ && environ[i]) {
+        if (!strncmp(environ[i], name, n) && environ[i][n] == '=') return i;
         ++i;
     }
     return -1;
@@ -288,35 +324,34 @@ static int env_namelen(char *s) {
     return n;
 }
 
-// S in at I (a new one past the end), its own (setenv's) or not (putenv's)
+// S in at I (a new one past the end), setenv's (OWN) or putenv's
 static int env_put(int i, char *s, int own) {
+    char *old;
+    int n;
+    n = env_count();
+    if (!env_room(i < 0 ? n + 1 : n)) return -1;
+    if (own && !env_keep(s)) return -1;
     if (i < 0) {
-        if (!env_room(env_n + 1)) { errno = ENOMEM; return -1; }
-        i = env_n++;
-        env_vec[env_n] = 0;
-    } else if (env_own[i]) free(env_vec[i]);
-    env_vec[i] = s;
-    env_own[i] = own;
+        environ[n] = s;
+        environ[n + 1] = 0;
+        return 0;
+    }
+    old = environ[i];
+    environ[i] = s;
+    if (old != s) env_drop(old);
     return 0;
 }
 
 char *getenv(char *name) {
     int i;
     if (!name || (i = env_find(name, strlen(name))) < 0) return 0;
-    return env_vec[i] + strlen(name) + 1;
+    return environ[i] + strlen(name) + 1;
 }
 
-char ***__c4ix_environ() {
-    if (!env_ready) env_import();
-    return &env_vec;
-}
+char ***__c4ix_environ() { return &environ; }
 
 // NAME=VALUE for each, ending in 0: what execv hands execve (environ itself)
-char **__libc_envp() {
-    if (!env_ready) env_import();
-    if (!env_vec) env_room(0);
-    return env_vec;
-}
+char **__libc_envp() { return environ ? environ : env_none; }
 
 int setenv(char *name, char *value, int overwrite) {
     char *s;
@@ -343,23 +378,28 @@ int putenv(char *s) {
     return env_put(env_find(s, n), s, 0);
 }
 
+// NAME out, every time it is there, from whatever vector environ is
 int unsetenv(char *name) {
-    int i;
+    int i, n;
+    char *old;
     if (!name || !*name || strchr(name, '=')) { errno = EINVAL; return -1; }
-    if ((i = env_find(name, strlen(name))) < 0) return 0;
-    if (env_own[i]) free(env_vec[i]);
-    while (i < env_n) { env_vec[i] = env_vec[i + 1]; env_own[i] = env_own[i + 1]; ++i; }
-    --env_n;
+    n = strlen(name);
+    while ((i = env_find(name, n)) >= 0) {
+        old = environ[i];
+        while (environ[i]) { environ[i] = environ[i + 1]; ++i; }
+        env_drop(old);
+    }
     return 0;
 }
 
+// none left: libc's vector, emptied (environ is never 0 here)
 int clearenv() {
     int i;
-    if (!env_ready) env_import();
     i = 0;
-    while (i < env_n) { if (env_own[i]) free(env_vec[i]); ++i; }
-    env_n = 0;
-    if (env_vec) env_vec[0] = 0;
+    while (environ && environ[i]) env_drop(environ[i++]);
+    if (environ == env_mine && env_mine) env_mine[0] = 0;
+    else if (env_room(0)) env_mine[0] = 0;
+    else environ = env_none;
     return 0;
 }
 

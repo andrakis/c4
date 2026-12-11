@@ -5,6 +5,8 @@
 // (wctype, iswctype) and each, and the case of each.
 
 #include "libc.h"
+#include <locale.h>
+#include <langinfo.h>
 
 // ---- one byte, one character ----
 
@@ -133,3 +135,60 @@ int iswctype(wint_t c, wctype_t t) {
 // ... and towctrans's: "tolower" 1, "toupper" 2
 wctrans_t wctrans(char *name) { return !strcmp(name, "tolower") ? 1 : !strcmp(name, "toupper") ? 2 : 0; }
 wint_t towctrans(wint_t c, wctrans_t t) { return t == 1 ? towlower(c) : t == 2 ? towupper(c) : c; }
+
+// ---- the locale: C's, the only one (locale.h, langinfo.h) ----
+
+// "C", "POSIX" or "" (the environment's choice, which can only be "C"
+// here), for any category; 0 for any other locale, which is not here
+char *setlocale(int category, char *locale) {
+    if (category < LC_CTYPE || category > LC_ALL) { errno = EINVAL; return 0; }
+    if (locale && *locale && strcmp(locale, "C") && strcmp(locale, "POSIX")) return 0;
+    return "C";
+}
+
+// C's numbers and money: "." and nothing else; the counts CHAR_MAX, none
+static struct lconv lc_c;
+struct lconv *localeconv() {
+    char *none;
+    none = "";
+    lc_c.decimal_point = ".";
+    lc_c.thousands_sep = none; lc_c.grouping = none;
+    lc_c.int_curr_symbol = none; lc_c.currency_symbol = none;
+    lc_c.mon_decimal_point = none; lc_c.mon_thousands_sep = none; lc_c.mon_grouping = none;
+    lc_c.positive_sign = none; lc_c.negative_sign = none;
+    lc_c.int_frac_digits = CHAR_MAX; lc_c.frac_digits = CHAR_MAX;
+    lc_c.p_cs_precedes = CHAR_MAX; lc_c.p_sep_by_space = CHAR_MAX;
+    lc_c.n_cs_precedes = CHAR_MAX; lc_c.n_sep_by_space = CHAR_MAX;
+    lc_c.p_sign_posn = CHAR_MAX; lc_c.n_sign_posn = CHAR_MAX;
+    lc_c.int_p_cs_precedes = CHAR_MAX; lc_c.int_p_sep_by_space = CHAR_MAX;
+    lc_c.int_n_cs_precedes = CHAR_MAX; lc_c.int_n_sep_by_space = CHAR_MAX;
+    lc_c.int_p_sign_posn = CHAR_MAX; lc_c.int_n_sign_posn = CHAR_MAX;
+    return &lc_c;
+}
+
+// the names, each its own string: a program may hold several at once
+static char *li_abday[7] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
+static char *li_day[7] = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };
+static char *li_abmon[12] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+static char *li_mon[12] = { "January", "February", "March", "April", "May", "June", "July", "August",
+                            "September", "October", "November", "December" };
+
+// C's answer for ITEM; "" for one this library lacks
+char *nl_langinfo(nl_item item) {
+    if (item == CODESET) return "ANSI_X3.4-1968";
+    if (item == RADIXCHAR) return ".";
+    if (item >= ABDAY_1 && item <= ABDAY_7) return li_abday[item - ABDAY_1];
+    if (item >= DAY_1 && item <= DAY_7) return li_day[item - DAY_1];
+    if (item >= ABMON_1 && item <= ABMON_12) return li_abmon[item - ABMON_1];
+    if (item >= MON_1 && item <= MON_12) return li_mon[item - MON_1];
+    if (item == AM_STR) return "AM";
+    if (item == PM_STR) return "PM";
+    if (item == D_T_FMT) return "%a %b %e %H:%M:%S %Y";
+    if (item == D_FMT) return "%m/%d/%y";
+    if (item == T_FMT) return "%H:%M:%S";
+    if (item == T_FMT_AMPM) return "%I:%M:%S %p";
+    if (item == CRNCYSTR) return "-";
+    if (item == YESEXPR) return "^[yY]";
+    if (item == NOEXPR) return "^[nN]";
+    return "";
+}

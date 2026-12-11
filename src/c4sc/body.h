@@ -262,7 +262,10 @@ int sc_compile (int argc, char **argv) {
 	L_gen_58nobuiltin = nobuiltin ? cell_true : cell_false;
 	L_gen_58pic = pic ? cell_true : cell_false;
 	L_gen_58opt = opt ? cell_true : cell_false;
-	L_lex_58locs = lines ? cell_true : cell_false;
+	// files numbered always, so a message names its file (E1, C9);
+	// their sizes and CRCs only for -g's map (c4lc.lisp the same)
+	L_lex_58locs = cell_true;
+	L_lex_58srcmap = lines ? cell_true : cell_false;
 	L_p_58lines = lines ? cell_true : cell_false;
 	L_p_58msbf = msbf ? cell_true : cell_false;
 	L_p_58uchar = uchar ? cell_true : cell_false;

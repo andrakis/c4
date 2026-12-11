@@ -135,6 +135,7 @@ VARIABLE C4FC-READY   0 C4FC-READY !
 : C4FC ( a u -- )                       \ compile that file, image to stdout
    C4FC-READY @ 0= IF C4FC-INIT THEN
    PREPROCESS @ IF PP-FILE ELSE LEX-FILE THEN
+   0 WHERE-T !
    UNTAG
    \ The discovery pass, which runs whatever the flags say. -O wants the
    \ call graph and -c wants to know which names this unit defines, but
@@ -143,9 +144,9 @@ VARIABLE C4FC-READY   0 C4FC-READY !
    \ something has read ahead. Making that depend on -O would mean
    \ `c4fc f.c` rejecting a file `c4fc -O f.c` compiles.
    T2-RESET  DECL-RESET  INL-RESET  INLM-RESET  0 EXTN !  1 COLLECT !
-   UNIT-RESET PROGRAM
+   UNIT-RESET 1 PARSING ! PROGRAM 0 PARSING !
    T2-CLOSE  MAKE-EXTERNS  0 COLLECT !
-   UNIT-RESET PREREGISTER PROGRAM
+   UNIT-RESET PREREGISTER 1 PARSING ! PROGRAM 0 PARSING !
    OBJECT @ 0= ENTRY @ 0< AND IF ." c4fc: no main" CR ABORT THEN
    OPTIMIZE @ IF OPT-RUN THEN
    OBJECT @ IF SN @ FIX-EXTERNS  EXT-SYMS THEN

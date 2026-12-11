@@ -32,7 +32,15 @@
 (define g:curret 1)
 (define g:curretq 0)
 (define g:die (lambda (msg)
-	(error (+ "c4lc gen: " msg (if (= g:curfn "") "" (+ " (in function " g:curfn ")"))))))
+	(error (+ "c4lc gen: " msg (if (= g:curfn "") "" (+ " (in function " g:curfn (g:fnwhere g:curfn) ")"))))))
+;; ", FILE:LINE" of function n's name (c4lc-parse's p:fnat), or nothing
+(define g:fnwhere (lambda (n)
+	(begin
+		(define a (p:assoc n p:fnat))
+		(define f (if a (lex:file-of (p:second a)) 0))
+		(if (if a (< f (length lex:files)) false)
+			(+ ", " (head (index lex:files f)) ":" (lex:line-of (p:second a)))
+		""))))
 
 ;; ---- machine constants (c4cc's) ----
 
@@ -2343,24 +2351,112 @@
 		(g:emit '(PSH)) (g:emit '(_ADJ))
 		(set! g:allocaready true))))
 ;; ahead of statement x, an expression, or a local's initializer: its
-;; one allocation
+;; one allocation -- or, past what that allows, all of them (g:allocahoist)
 (define g:allocapre (lambda (x)
 	(begin
+		(set! g:allocatab (list))
 		(define cs (g:allocafind x (list)))
-		(if (= 1 (length cs)) (g:allocaseq (head cs)) nil))))
+		(define all (g:allocaall x (list)))
+		(if (if (= 1 (length cs)) (= 1 (length all)) false) (g:allocaseq (head cs))
+		(if (empty? all) nil
+		(g:allocahoist (g:reverse all) x))))))
 (define g:allocapre/e (lambda (x) (g:allocapre x)))
 (define g:effect/s (lambda (x)
 	(begin
 		(g:allocapre x)
 		(g:effect x))))
-;; the call: S, made ready just before
+;; E1, C7: more than one in a statement, or one under ?:, && or ||, a comma
+;; or a compound literal -- glib's g_alloca0(n), `(n) == 0 ? NULL :
+;; memset(alloca(n), 0, n)`. Each is still made ahead of the statement, in
+;; the order they are written, its S kept in a temporary of the statement's
+;; for the call to read (g:allocatab: ((CALL OFFSET) ...), the call found
+;; by its tree). So one where it might not be evaluated must have a size
+;; whose working out can have no effect and cannot fault -- names,
+;; constants, sizeof, casts and arithmetic (g:allocapure?) -- and it takes
+;; its words whether or not its operand is evaluated, which an alloca may
+;; (its memory is the frame's until the return either way). Two calls
+;; written alike must be pure too: either may be either. Not under sizeof:
+;; that one is never evaluated, and never compiled.
+(define g:allocatab (list))
+(define g:allocaall (lambda (x acc)
+	(if (= 'list (typeof x))
+		(if (empty? x) acc
+		(if (g:sizeofnode? (head x)) acc
+		(g:allocaall/l (tail x) (if (g:allocacall? x) (g:cons x acc) acc))))
+	acc)))
+(define g:allocaall/l (lambda (l acc)
+	(if (empty? l) acc
+	(if (= 'list (typeof l))
+		(next g:allocaall/l (tail l) (g:allocaall (head l) acc))
+	acc))))
+(define g:sizeofnode? (lambda (h)
+	(if (= h 'sizeof) true (if (= h 'sizeofe) true (= h 'sizeofa)))))
+(define g:allocahoist (lambda (cs x)
+	(begin
+		(define plain (g:allocafind x (list)))
+		(g:allocahoist/2 cs cs plain))))
+(define g:allocahoist/2 (lambda (l cs plain)
+	(if (empty? l) nil
+	(begin
+		(define c (head l))
+		(if (if (g:member? c plain) (= 1 (g:allocacount c cs 0)) false) nil
+			(if (g:allocapure? (g:third c)) nil
+				(g:die "__builtin_alloca under ?: && || or a comma, or one of two alike, takes a size that has no effects")))
+		(g:allocaseq c)
+		(set! g:allocaready false)
+		(define t (g:ltempw 1))
+		(g:emit (list 'LEA t)) (g:emit '(PSH))
+		(g:emit (list 'LEA g:allocas)) (g:emit '(LI))
+		(g:emit '(SI))
+		(set! g:allocatab (g:cons (list c t) g:allocatab))
+		(next g:allocahoist/2 (tail l) cs plain)))))
+(define g:member? (lambda (x l)
+	(if (empty? l) false (if (= (head l) x) true (next g:member? x (tail l))))))
+(define g:allocacount (lambda (c l n)
+	(if (empty? l) n (next g:allocacount c (tail l) (if (= (head l) c) (+ n 1) n)))))
+;; nothing in working e out writes, calls, reads through a pointer or divides
+;; by what might be 0
+(define g:allocapure? (lambda (e)
+	(if (= 'list (typeof e))
+		(begin
+			(define h (head e))
+			(if (if (= h 'num) true (if (= h 'var) true (if (= h 'str) true (g:sizeofnode? h)))) true
+			(if (= h 'cast) (g:allocapure? (g:third e))
+			(if (if (= h 'neg) true (if (= h 'bitnot) true (= h 'lognot))) (g:allocapure? (g:second e))
+			(if (= h 'cond)
+				(if (g:allocapure? (g:second e)) (if (g:allocapure? (g:third e)) (g:allocapure? (index e 3)) false) false)
+			(if (if (= h 'div) true (= h 'mod))
+				(if (g:allocapure? (g:second e))
+					(if (= 'list (typeof (g:third e)))
+						(if (= (head (g:third e)) 'num) (!= (g:second (g:third e)) 0) false)
+					false)
+				false)
+			(if (g:member? h '(add sub mul shl shr band bor bxor eq ne lt gt le ge land lor))
+				(if (g:allocapure? (g:second e)) (g:allocapure? (g:third e)) false)
+			false)))))))
+	false)))
+;; the call: S, made ready just before, or the temporary g:allocahoist left
 (define g:alloca (lambda (e)
 	(begin
+		(define hit (if g:allocaready false (g:allocatake e g:allocatab (list))))
+		(if hit
+			(begin
+				(g:emit (list 'LEA (g:second hit))) (g:emit '(LI))
+				(set! g:ty g:INT))
+		(begin
 		(if g:allocaready nil
 			(g:die "__builtin_alloca: one a statement, not under ?: && || , or sizeof"))
 		(set! g:allocaready false)
 		(g:emit (list 'LEA g:allocas)) (g:emit '(LI))
-		(set! g:ty g:INT))))
+		(set! g:ty g:INT))))))
+;; the entry for call e, taken out of the table, or false
+(define g:allocatake (lambda (e l acc)
+	(if (empty? l) false
+	(if (= (head (head l)) e)
+		(begin
+			(set! g:allocatab (+ (g:reverse acc) (tail l)))
+			(head l))
+	(next g:allocatake e (tail l) (g:cons (head l) acc))))))
 (define g:call (lambda (e)
 	(if (g:allocacall? e) (g:alloca e) (g:call/n e))))
 (define g:call/n (lambda (e)
@@ -2940,6 +3036,7 @@
 
 (define g:stmt (lambda (s)
 	(begin
+		(set! g:allocatab (list))
 		(define ts g:tcur)
 		(g:stmt/1 (if g:fpon (g:fpstmt s) s))
 		(set! g:tcur ts))))

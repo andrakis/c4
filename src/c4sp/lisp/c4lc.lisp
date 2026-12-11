@@ -187,7 +187,10 @@
 	(set! gen:nobuiltin NoBuiltin)
 	(set! gen:pic Pic)
 	(set! gen:opt Opt)
-	(set! lex:locs Lines)
+	;; files numbered always, so a message names its file (E1, C9); their
+	;; sizes and CRCs only for -g's map
+	(set! lex:locs true)
+	(set! lex:srcmap Lines)
 	(set! p:lines Lines)
 	(set! p:msbf MsBf)
 	(set! p:uchar UChar)

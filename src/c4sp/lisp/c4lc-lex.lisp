@@ -227,14 +227,17 @@
 ;; ---- locations (track S, docs/c4-explorer.md 2.3) ----
 ;;
 ;; A token's LINE is a location: its file's number times 2^20, plus its
-;; line. File 0 is the file the compiler was given, so without -g, where
-;; nothing numbers the others, a location is the line it always was.
-;; Under -g (lex:locs) every file lexed gets a number, with its size and
-;; CRC-32 for the source map, and gcc's `# N "file"` and `#line` markers
-;; set the location in a source gcc -E has been through.
+;; line. File 0 is the file the compiler was given, so where nothing
+;; numbers the others, a location is the line it always was. With
+;; lex:locs, which c4lc.lisp sets whatever the flags (E1, C9: its
+;; messages name the file), every file lexed gets a number, and gcc's
+;; `# N "file"` and `#line` markers set the location in a source gcc -E
+;; has been through; under -g (lex:srcmap too) each has its size and
+;; CRC-32 for the source map.
 (define lex:LOCF 1048576)
 (define lex:locs false)
-(define lex:files (list))    ;; (PATH SIZE CRC) by file number, under -g
+(define lex:srcmap false)
+(define lex:files (list))    ;; (PATH SIZE CRC) by file number, under lex:locs
 (define lex:splice 0)        ;; backslash-newlines in the current logical line
 (define lex:line-of (lambda (loc) (bit:and loc 1048575)))
 (define lex:file-of (lambda (loc) (bit:shr loc 20)))
@@ -245,7 +248,8 @@
 	(if (empty? l)
 		(begin
 			(set! lex:files (+ lex:files (list (list path
-				(if (= src nil) 0 (length src)) (if (= src nil) 0 (lex:crc src))))))
+				(if (if (= src nil) true (not lex:srcmap)) 0 (length src))
+				(if (if (= src nil) true (not lex:srcmap)) 0 (lex:crc src))))))
 			i)
 	(if (= (head (head l)) path) i
 	(next lex:fileno/2 path src (tail l) (+ i 1))))))
@@ -304,7 +308,8 @@
 (define lex:markfile (lambda (name)
 	(begin
 		(define s lex:src) (define n lex:len)
-		(define r (lex:fileno name (if (file:exists (file:path name)) (file:read (file:path name)) nil)))
+		(define r (lex:fileno name
+			(if lex:srcmap (if (file:exists (file:path name)) (file:read (file:path name)) nil) nil)))
 		(set! lex:src s) (set! lex:len n)
 		r)))
 
@@ -313,15 +318,23 @@
 	(if (= (string:byte lex:src i) 10) i
 	(next lex:skipline (+ i 1))))))
 
-;; /* ... */ body; returns (END LINE) since it counts newlines
+;; /* ... */ body; returns (END LINE) since it counts newlines. In the
+;; preprocessor's mode a backslash-newline inside one is a splice, as
+;; anywhere else -- C joins the lines before it looks for comments -- so a
+;; comment that goes on over one in a #define keeps the directive one
+;; logical line (E1, C4: glib's gmacros.h); c4fc's SKIP-BLOCK the same
 (define lex:skipblock (lambda (i line)
 	(if (>= i lex:len) (list i line)
 	(begin
 		(define c (string:byte lex:src i))
+		(if (if lex:pp (if (= c 92) (> (lex:eolen (+ i 1)) 0) false) false)
+			(begin
+				(set! lex:splice (+ lex:splice 1))
+				(next lex:skipblock (+ (+ i 1) (lex:eolen (+ i 1))) line))
 		(if (= c 10) (next lex:skipblock (+ i 1) (+ line 1))
 		(if (if (= c 42) (= (lex:peek (+ i 1)) 47) false)
 			(list (+ i 2) line)
-		(next lex:skipblock (+ i 1) line)))))))
+		(next lex:skipblock (+ i 1) line))))))))
 
 (define lex:identend (lambda (i)
 	(if (>= i lex:len) i

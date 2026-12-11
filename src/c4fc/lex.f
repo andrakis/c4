@@ -232,12 +232,22 @@ VARIABLE T-SU   0 T-SU !
 \ -- scanners -----------------------------------------------------------
 
 : SKIP-LINE  BEGIN AT-END? 0= CH 10 <> AND WHILE 1 POS +! REPEAT ;
+\ In PPMODE a backslash-newline inside a comment is a splice, as anywhere
+\ else, so a comment over one in a #define keeps the directive one logical
+\ line (glib's gmacros.h); c4lc's lex:skipblock the same
+: CMT-SPLICE? ( -- n )                   \ its bytes, or 0
+   PPMODE @ 0= CH 92 <> OR IF 0 EXIT THEN
+   POS @ 1+ PEEK 10 = IF 2 EXIT THEN
+   POS @ 1+ PEEK 13 = POS @ 2 + PEEK 10 = AND IF 3 EXIT THEN
+   0 ;
 : SKIP-BLOCK
    2 POS +!
    BEGIN AT-END? 0= WHILE
+      CMT-SPLICE? ?DUP IF POS +! 1 SPLICES +! ELSE
       CH 10 = IF 1 LINE +! THEN
       CH 42 = POS @ 1+ PEEK 47 = AND IF 2 POS +! EXIT THEN
       1 POS +!
+      THEN
    REPEAT ;
 
 : SCAN-DEC ( v -- v )  BEGIN CH DIG? WHILE 10 * CH 48 - + 1 POS +! REPEAT ;

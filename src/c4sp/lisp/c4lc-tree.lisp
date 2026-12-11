@@ -340,17 +340,23 @@
 
 ;; ---- T2: dead function elimination ----
 
-;; every identifier a function body references (calls, vars, fnaddr)
+;; every identifier a function body references (calls, vars, fnaddr). A
+;; list whose head is a list is no node but a list of them -- a brace
+;; list's items, `(agg ((mdesig t (expr (call fit ...))) ...))` -- and
+;; every one of them is walked: taken for an operator, the first item was
+;; skipped, and a function only its initializer called, in a block's
+;; declaration, was dropped as dead (E1, C6: mc's QUICK_* dialogs)
 (define t:refs (lambda (x acc)
 	(if (= 'list (typeof x))
 		(begin
 			(define h (head x))
+			(if (= 'list (typeof h)) (t:refs/list x acc)
 			(if (= h 'call)
 				(t:refs/list (tail (tail x)) (t:cons (t:second x) acc))
 			(if (= h 'var) (t:cons (t:second x) acc)
 			(if (= h 'fnaddr) (t:cons (t:second x) acc)
 			(if (= h 'sizeofa) (t:cons (t:second x) acc)
-			(t:refs/list (tail x) acc))))))
+			(t:refs/list (tail x) acc)))))))
 	acc)))
 (define t:refs/list (lambda (l acc)
 	(if (empty? l) acc

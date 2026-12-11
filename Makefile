@@ -1917,6 +1917,7 @@ test-c4fc: c4th c4th.c4r $(C4M) c4sp c4mp c4 c4l.c $(C4RDUMP)
 	# c4sc-host, the same image; then c4fc's -U, which must make it too
 	sh src/tests/c4lc-flags.sh
 	sh src/tests/c4lc-decl.sh
+	sh src/tests/c4lc-where.sh fc
 	./c4th $(C4FC_ALL) -e ': GO C4FC-INIT -P S" ONE" -D S" TWO=2" -D S" GONE" -D S" GONE" -U S" src/tests/flagsinc" -I S" src/tests/c4lc_flags.c" C4FC ; GO' > .flags_fc.c4r
 	cmp .flags_s.c4r .flags_fc.c4r && echo "  c4fc: -U, the same image" && rm -f .flags_s.c4r .flags_fc.c4r
 	./c4th $(C4FC_LIB) src/c4fc/tests/dsl.f | cmp - src/c4fc/tests/expected/dsl.txt
@@ -1984,6 +1985,11 @@ test-c4fc: c4th c4th.c4r $(C4M) c4sp c4mp c4 c4l.c $(C4RDUMP)
 	./c4sp src/c4sp/lisp/c4lc-ppdump.lisp $(TESTS)/c4lc_pp.c > .c4fc_a.txt
 	./c4th $(C4FC_LIB) src/c4fc/pp.f -e ': GO 67108864 ARENA-INIT PP-RESET S" $(TESTS)/c4lc_pp.c" PP-FILE DUMP-PPTOKENS ; GO' > .c4fc_b.txt
 	head -n -1 .c4fc_a.txt | cmp - .c4fc_b.txt
+	# ... and E1's c4lc_edgaps.c, whose #define has a comment over a
+	# backslash-newline (C4: glib's gmacros.h): one logical line in both
+	./c4sp src/c4sp/lisp/c4lc-ppdump.lisp $(TESTS)/c4lc_edgaps.c | head -n -1 > .c4fc_ea.txt
+	./c4th $(C4FC_LIB) src/c4fc/pp.f -e ': GO 67108864 ARENA-INIT PP-RESET S" $(TESTS)/c4lc_edgaps.c" PP-FILE DUMP-PPTOKENS ; GO' | cmp - .c4fc_ea.txt
+	rm -f .c4fc_ea.txt
 	# ... and with CR LF line ends, where a backslash before one
 	# continues the line as before a LF (c4lc's test-c4lc does the same)
 	sed 's/$$/\r/' $(TESTS)/c4lc_pp.c > .c4fc_crlf.c
@@ -4079,6 +4085,7 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	# srcmap_link.c (test-srcmap's, which include a header) are excluded,
 	# and so are c4lc_bfl.c, whose -mms-bitfields structs are under #ifdef,
 	# and c4lc_typedef_paren.c (c4lc-decl.sh's), whose names are macros,
+	# and c4lc_edgaps.c and c4lc_where.c (E1's), which use macros too,
 	# because they are only
 	# meaningful with -P, c4lc_pp.c being the L9 preprocessor test (this
 	# sweep deliberately runs without it); the vararg tests go through
@@ -4086,7 +4093,7 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	for f in src/tests/*.c; do \
 		case $$f in \
 		*/genfloat.c|*/test_illins.c) continue;; \
-		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c) continue;; \
+		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c) continue;; \
 		*/oldtest_vararg*.c|*/oldvararg3.c|*/test_vprintf.c|*/vararg*.c) \
 			$(PREPROC) $$f > .c4lc_pp.c 2>/dev/null; \
 			./c4sp src/c4sp/lisp/c4lc-ast.lisp -check .c4lc_pp.c | grep -q "^parse ok" || exit 1;; \
@@ -4250,6 +4257,21 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	   $(call lc32,) -P $$o $(TESTS)/$$f.c .c4lc_b.c4r > /dev/null || exit 1; \
 	   ./c4m32 load-c4r.c -- .c4lc_b.c4r | cmp - $$e || exit 1; \
 	done; done
+	# E1, the editors' gaps (docs/c4lc-design.md): declarators in
+	# parentheses, _Static_assert, offsetof in a static initializer, a
+	# comment over a backslash-newline in a #define, a label before case, a
+	# block's brace list calling static functions (-O), and alloca under ?:
+	# or twice in a statement. gcc's answers, by the Lisp at 64 bits and
+	# lc32 at 32, plain, -O and -minline; then where c4lc's messages say an
+	# error is (c4lc-where.sh)
+	@for fl in "" "-O" "-minline"; do \
+	   ./c4sp src/c4sp/lisp/c4lc.lisp -P $$fl $(TESTS)/c4lc_edgaps.c .c4lc_b.c4r > /dev/null || exit 1; \
+	   ./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-edgaps.txt || exit 1; \
+	   $(call lc32,) -P $$fl $(TESTS)/c4lc_edgaps.c .c4lc_b.c4r > /dev/null || exit 1; \
+	   ./c4m32 load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-edgaps.txt || exit 1; \
+	   echo "  edgaps ok, gcc's answers at 32 and 64 bits: c4lc $$fl"; \
+	 done
+	sh src/tests/c4lc-where.sh lc
 	# L9: c4lc's own preprocessor. First the feature battery against
 	# committed gcc-verified output (includes, object- and
 	# function-like macros, line continuation, nesting, #ifdef/#ifndef

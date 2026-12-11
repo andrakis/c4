@@ -115,6 +115,12 @@ int close(int fd) { return uclose(fd) < 0 ? fail(EBADF) : 0; }
 // bare machine's libc says EBADF (bareu.c)
 int __libc_io_errno(int fd);
 int read(int fd, char *buf, int n) { int r; r = uread(fd, buf, n); return r < 0 ? fail(__libc_io_errno(fd)) : r; }
+// write is libc4ix's, which knows no errno: it calls this for its -1, so a
+// full socket or terminal with O_NONBLOCK is EAGAIN as for read (Dropbear
+// took the errno before it as a broken connection: docs/c4ix-ssh.md, S5)
+extern void (*__c4ix_write_err)(int fd);
+static void write_err(int fd) { errno = __libc_io_errno(fd); }
+void __attribute__((constructor)) __unix_write_err() { __c4ix_write_err = write_err; }
 
 // A RAM file seeks; anything else is a pipe, the console or a host file
 int lseek(int fd, int off, int whence) {

@@ -440,7 +440,7 @@ if [ ! -f $OUT/c4ix32.c4r ] || [ ! -f $PB/c4ix.c4r ] || \
     # fp.c (printf's %f, strtod) and math.c are the units that say double.
     step "C4IX's libc:"
     # crypt.c is musl's crypt, whose escapes (\x, octal) want -conforming
-    for m in string stdlib stdio unix fp math net netdb posix wchar regcomp regexec tremem fnmatch crypt users; do
+    for m in string stdlib stdio unix fp math net netdb posix wchar regcomp regexec tremem fnmatch crypt users musl; do
         item $m
         lc32 -c $C4IX_CELLS -O $G $([ $m = crypt ] && echo -conforming) -fno-builtin -fpic -c -I src/c4ix/libc/include -I src/c4ix/libc src/c4ix/libc/$m.c .c4bb_ix_libc_$m.c4o > /dev/null
         keep .c4bb_ix_libc_$m.c4o libc/$m.c4o
@@ -449,7 +449,7 @@ if [ ! -f $OUT/c4ix32.c4r ] || [ ! -f $PB/c4ix.c4r ] || \
     lc32 -c $C4IX_CELLS -O $G -fpic -c -I src/c4ix/include src/c4ix/lib/libc4ix.c .c4bb_ix_libc_u.c4o > /dev/null
     ./c4rlink32 -r .c4bb_ix_libc_string.c4o .c4bb_ix_libc_stdlib.c4o .c4bb_ix_libc_stdio.c4o .c4bb_ix_libc_unix.c4o \
         .c4bb_ix_libc_fp.c4o .c4bb_ix_libc_math.c4o .c4bb_ix_libc_net.c4o .c4bb_ix_libc_netdb.c4o .c4bb_ix_libc_posix.c4o \
-        .c4bb_ix_libc_wchar.c4o .c4bb_ix_libc_regcomp.c4o .c4bb_ix_libc_regexec.c4o .c4bb_ix_libc_tremem.c4o .c4bb_ix_libc_fnmatch.c4o .c4bb_ix_libc_crypt.c4o .c4bb_ix_libc_users.c4o .c4bb_ix_libc_opcodes.c4o .c4bb_ix_libc_u.c4o -o .c4bb_lib/libc.c4s > /dev/null
+        .c4bb_ix_libc_wchar.c4o .c4bb_ix_libc_regcomp.c4o .c4bb_ix_libc_regexec.c4o .c4bb_ix_libc_tremem.c4o .c4bb_ix_libc_fnmatch.c4o .c4bb_ix_libc_crypt.c4o .c4bb_ix_libc_users.c4o .c4bb_ix_libc_musl.c4o .c4bb_ix_libc_opcodes.c4o .c4bb_ix_libc_u.c4o -o .c4bb_lib/libc.c4s > /dev/null
     echo
     keep .c4bb_ix_libc_opcodes.c4o libc/opcodes.c4o
     keep .c4bb_ix_libc_u.c4o libc/libc4ix.c4o

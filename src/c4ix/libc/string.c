@@ -257,6 +257,20 @@ char *strcasestr(char *h, char *n) {
     return k ? 0 : h;
 }
 
+// N's NN bytes in H's HN, or 0; an empty N is at H, as glibc has it
+char *memmem(char *h, int hn, char *n, int nn) {
+    char *end;
+    if (nn <= 0) return h;
+    if (hn < nn) return 0;
+    end = h + hn - nn;
+    while (h <= end) {
+        if (!(h = memchr(h, n[0] & 255, end - h + 1))) return 0;
+        if (!memcmp(h, n, nn)) return h;
+        ++h;
+    }
+    return 0;
+}
+
 static char *strtok_save;
 char *strtok(char *s, char *delim) { return strtok_r(s, delim, &strtok_save); }
 
@@ -276,6 +290,7 @@ int isgraph(int c) { return c > 32 && c < 127; }
 int ispunct(int c) { return isgraph(c) && !isalnum(c); }
 int toupper(int c) { return islower(c) ? c - 32 : c; }
 int tolower(int c) { return isupper(c) ? c + 32 : c; }
+int isascii(int c) { return c >= 0 && c < 128; }
 
 // The one locale's collation, C's: a string's bytes in order (strcmp), and
 // strxfrm's copy is the string itself

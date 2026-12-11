@@ -23,6 +23,8 @@
 #include <netdb.h>
 #include <sys/ioctl.h>
 #include <pty.h>
+#include <utime.h>
+#include <sys/file.h>
 
 // c4ix.h's numbers
 enum { KS_TASKINFO = 214, KS_KILL = 219, KS_CHMOD = 253, KS_ALARM = 271, KS_READLINK = 272, KS_SYNC = 252, KS_NOCLDWAIT = 274, KS_FCHDIR = 275, KS_CHROOT = 276 };
@@ -234,6 +236,10 @@ static int task_there(int pid) {
     return 0;
 }
 
+int killpg(int pg, int sig) {
+    if (pg < 0) { errno = EINVAL; return -1; }
+    return kill(-pg, sig);
+}
 int kill(int pid, int sig) {
     // a group's (pid 0 or below) is the kernel's to say, as the signal is
     if (sig == 0 && pid > 0) {
@@ -649,6 +655,72 @@ int getegid() { return 0; }
 // the MMU's page (c4ix.h MMU_PAGE), for what sizes buffers by it (Busybox's
 // libbb, on an arch it knows no fixed page size for)
 int getpagesize() { return 4096; }
+
+// the login's name: $LOGNAME (login and sshd set it), else the user's
+// own (users.c: root's, as everyone is)
+char *getlogin() {
+    char *s;
+    struct passwd *pw;
+    if ((s = getenv("LOGNAME")) && *s) return s;
+    if ((pw = getpwuid(getuid()))) return pw->pw_name;
+    errno = ENXIO;
+    return 0;
+}
+
+// ---- the system's limits ----
+static long ncpus() {
+    int out[64];
+    // task slot 0 is there whenever this runs; its record says the machine's processors
+    if (__c4ix_sys(KS_TASKINFO, 0, (int)out, 0) > 0 && out[21] > 0) return out[21];
+    return 1;
+}
+long sysconf(int name) {
+    switch (name) {
+    case _SC_ARG_MAX: return 131072;
+    case _SC_CHILD_MAX: return -1;          // no limit but memory
+    case _SC_CLK_TCK: return 100;
+    case _SC_NGROUPS_MAX: return 32;
+    case _SC_OPEN_MAX: return 64;           // the kernel's FD_MAX
+    case _SC_STREAM_MAX: return 64;
+    case _SC_VERSION: return 200809;
+    case _SC_PAGESIZE: return 4096;
+    case _SC_LINE_MAX: return 2048;
+    case _SC_RE_DUP_MAX: return RE_DUP_MAX;
+    case _SC_IOV_MAX: return IOV_MAX;
+    case _SC_GETGR_R_SIZE_MAX: return 512;  // users.c's line
+    case _SC_GETPW_R_SIZE_MAX: return 512;
+    case _SC_LOGIN_NAME_MAX: return 256;
+    case _SC_TTY_NAME_MAX: return 32;
+    case _SC_NPROCESSORS_CONF: return ncpus();
+    case _SC_NPROCESSORS_ONLN: return ncpus();
+    case _SC_HOST_NAME_MAX: return 64;
+    }
+    errno = EINVAL;
+    return -1;
+}
+static long path_limit(int name) {
+    switch (name) {
+    case _PC_MAX_CANON: return 255;
+    case _PC_MAX_INPUT: return 255;
+    case _PC_NAME_MAX: return NAME_MAX;
+    case _PC_PATH_MAX: return PATH_MAX;
+    case _PC_CHOWN_RESTRICTED: return 1;
+    case _PC_NO_TRUNC: return 1;
+    case _PC_VDISABLE: return 0;
+    }
+    errno = EINVAL;
+    return -1;
+}
+long pathconf(char *path, int name) {
+    struct stat st;
+    if (stat(path, &st) < 0) { errno = ENOENT; return -1; }
+    return path_limit(name);
+}
+long fpathconf(int fd, int name) {
+    struct stat st;
+    if (fstat(fd, &st) < 0) { errno = EBADF; return -1; }
+    return path_limit(name);
+}
 static int only_root(int id) {
     if (id == 0) return 0;
     errno = EPERM;
@@ -679,6 +751,25 @@ int fchdir(int fd) {
     return 0;
 }
 int symlink(char *target, char *path) { errno = EPERM; return -1; }
+
+// The directory FD is open on, as a DIR that has FD from now on (dirent.h,
+// unix.c). Its name is the kernel's, through the working directory
+// (fchdir there, getcwd, and back): libc's opendir reads by name
+DIR *fdopendir(int fd) {
+    struct stat s;
+    char path[PATH_MAX];
+    int here, ok;
+    DIR *d;
+    if (fstat(fd, &s) < 0) { errno = EBADF; return 0; }
+    if (!S_ISDIR(s.st_mode)) { errno = ENOTDIR; return 0; }
+    if ((here = open(".", O_RDONLY | O_DIRECTORY)) < 0) return 0;
+    ok = fchdir(fd) == 0 && getcwd(path, PATH_MAX) != 0;
+    fchdir(here);
+    close(here);
+    if (!ok || !(d = opendir(path))) return 0;
+    d->fd = fd;
+    return d;
+}
 
 // /proc/self/exe and /proc/N/exe are the only links (the kernel's
 // SYS_READLINK); anything else that is there is no link
@@ -732,15 +823,16 @@ char *realpath(char *path, char *out) {
     return out;
 }
 
-// TMPL's XXXXXX made a name nobody has, and that file made and opened
+// TMPL's XXXXXX (before SUFFIXLEN bytes) made a name nobody has, and that
+// file made and opened
 static int tmp_seq;
-int mkstemp(char *tmpl) {
+int mkstemps(char *tmpl, int suffixlen) {
     char *x, *digits;
     unsigned int v;
     int n, i, tries, fd;
     n = strlen(tmpl);
-    if (n < 6 || strcmp(tmpl + n - 6, "XXXXXX")) { errno = EINVAL; return -1; }
-    x = tmpl + n - 6;
+    if (suffixlen < 0 || n < 6 + suffixlen || strncmp(tmpl + n - suffixlen - 6, "XXXXXX", 6)) { errno = EINVAL; return -1; }
+    x = tmpl + n - suffixlen - 6;
     digits = "abcdefghijklmnopqrstuvwxyz0123456789";
     tries = 0;
     while (tries < 100) {
@@ -754,6 +846,7 @@ int mkstemp(char *tmpl) {
     errno = EEXIST;
     return -1;
 }
+int mkstemp(char *tmpl) { return mkstemps(tmpl, 0); }
 
 // ---- memory and the rest, which C4IX does without ----
 
@@ -791,11 +884,12 @@ void __c4ix_longjmp(jmp_buf *b, int v) {
 
 // ---- time ----
 
-struct tm *gmtime_r(time_t *t, struct tm *out) {
-    memcpy((char *)out, (char *)gmtime(t), sizeof(struct tm));
-    return out;
-}
 struct tm *localtime_r(time_t *t, struct tm *out) { return gmtime_r(t, out); }
+// the one time zone, UTC: what tzset would have set, set already
+char *tzname[2] = { "UTC", "UTC" };
+long timezone;
+int daylight;
+void tzset() { }
 
 // the Ith of LIST's comma-separated words into BUF; LEN the first so many letters, 0 all
 static char *nth_word(char *list, int i, char *buf, int len) {
@@ -924,6 +1018,38 @@ int fchmod(int fd, mode_t mode) {
 int mknod(char *path, mode_t mode, dev_t dev) { errno = ENOSYS; return -1; }
 int mkfifo(char *path, mode_t mode) { errno = ENOSYS; return -1; }
 int utimes(char *path, struct timeval *tv) { return file_there(path); }
+int utime(char *path, struct utimbuf *times) { return file_there(path); }
+// a time's nanoseconds may be UTIME_NOW or UTIME_OMIT, else 0 to 999999999
+static int times_ok(struct timespec *ts) {
+    int i;
+    i = 0;
+    while (ts && i < 2) {
+        if (ts[i].tv_nsec != UTIME_NOW && ts[i].tv_nsec != UTIME_OMIT &&
+            (ts[i].tv_nsec < 0 || ts[i].tv_nsec > 999999999)) { errno = EINVAL; return 0; }
+        ++i;
+    }
+    return 1;
+}
+int utimensat(int dirfd, char *path, struct timespec *times, int flags) {
+    if (!times_ok(times) || (flags & ~AT_SYMLINK_NOFOLLOW)) { errno = EINVAL; return -1; }
+    if (!path) { errno = EFAULT; return -1; }
+    if (path[0] != '/' && dirfd != AT_FDCWD) { errno = ENOSYS; return -1; }
+    return file_there(path);
+}
+int futimens(int fd, struct timespec *times) {
+    struct stat st;
+    if (!times_ok(times)) return -1;
+    if (fstat(fd, &st) < 0) { errno = EBADF; return -1; }
+    return 0;
+}
+// sys/file.h's: any lock, at once (C4IX's programs that lock run one at a time)
+int flock(int fd, int op) {
+    struct stat st;
+    if (fstat(fd, &st) < 0) { errno = EBADF; return -1; }
+    op = op & ~LOCK_NB;
+    if (op != LOCK_SH && op != LOCK_EX && op != LOCK_UN) { errno = EINVAL; return -1; }
+    return 0;
+}
 
 // ---- syslog: a daemon's messages, on its standard error (syslog.h) ----
 static char *log_ident;

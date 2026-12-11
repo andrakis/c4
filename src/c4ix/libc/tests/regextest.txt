@@ -63,7 +63,36 @@ glob /tmp/regextest/*.x 0: 3,
 glob /tmp/regextest/*.x 16: 0, 1: /tmp/regextest/*.x
 glob /tmp/regextest/.*.c 0: 0, 1: /tmp/regextest/.e.c
 wchar: mbtowc 1 65, then 0; wctomb 1 122; classes 1 0 1 1, case Q q
+errno: macros EINTR 4 EAGAIN 11 ENOENT 2 EWOULDBLOCK 11
+environ: E2VAR=one there, unset gone; own vector: E2A x E2B -, setenv E2B: E2A=x E2B=y -, mine[0] E2A=x; E2A x
+locale: C C C C none; lconv [.] [] [] 127 127
+langinfo: [ANSI_X3.4-1968] [.] [] [%a %b %e %H:%M:%S %Y] [%m/%d/%y] [%H:%M:%S] [Tuesday] [Sat] [December] [May] [AM] [%I:%M:%S %p] [^[yY]] [^[nN]] []
+wcwidth: 1 1 0 -1 -1 -1 -1; wcswidth 3 2 -1
+tsearch: again the first, tfind e e q -, tdelete c 1 q 0, walk a e m x z, then z, empty 1
+startend BRE "bb*" on "abbbc" 1-3: 1-3, -1--1, -1--1
+startend BRE "^b" on "ab" 1-2: no match (1)
+startend BRE "^b" on "a\nb" 2-3: 2-3, -1--1, -1--1
+startend BRE "^a" on "abc" 0-3: 0-1, -1--1, -1--1
+startend BRE "^a" on "abc" 0-3 notbol: no match (1)
+startend BRE "c$" on "abcd" 0-3: 2-3, -1--1, -1--1
+startend BRE "c$" on "abcd" 0-3 noteol: no match (1)
+startend BRE "d" on "abcd" 0-3: no match (1)
+startend BRE "\<b" on "ab b" 1-4: 3-4, -1--1, -1--1
+startend BRE "\(b\)\1" on "xbbx" 1-3: 1-3, 1-2, -1--1
+startend BRE "\(b\)\1" on "xbbx" 2-4: no match (1)
+startend ERE "(a|b)c" on "zacbc" 2-5: 3-5, 3-4, -1--1
+startend ERE "x*" on "abc" 1-1: 1-1, -1--1, -1--1
+strverscmp: -1 -1 -1 0 1 -1
+memmem: 5 2 0 0; isascii 1 1 0 0
+mkstemps: 1 23 .txt named, short -1 EINVAL
+getdelim: 3 4 1 6 -1; fseeko 3 c, from the end 12 s
+tzset: UTC 0 0; timegm 1796974200 wday 5 yday 344, 1804121700: 2027-3-4 0:55 wday 4 yday 62, -2678400: 1969-12-1
+killpg: -1 -1 EINVAL; sysconf 4096 100 200809 1, 9999 -1 EINVAL; pathconf missing -1 ENOENT
+scandir: 3: a b10 b9, by version 3: a b9 b10, missing -1; dirfd a directory 1, fdopendir 1 1, of a file 0 ENOTDIR
+constants: /tmp 1 1, B1800 1, below B38400 1; flock 0 0 -1 EINVAL, closed -1 EBADF
 files: chmod 0 mode 600, missing -1 ENOENT; umask 22 then 77
 files: chown 0, lchown missing -1, mknod -1 ENOSYS, utimes 0
 files: getpwnam root 1 uid 0, getpwuid 0 root, getpwnam nobody 0
+files: st_mtim 1 0, atim 1, ctim 1; utime 0, missing -1 ENOENT, utimensat 0, bad -1 EINVAL, futimens 0, closed -1 EBADF
+c4ix: getlogin e2user, NAME_MAX 63, sysconf open 64, pathconf name 63; wcwidth 2 0 -1 2 1
 regextest: done

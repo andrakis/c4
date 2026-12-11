@@ -1,13 +1,15 @@
 // regextest -- libc's regex, fnmatch and glob (musl 1.2.5's, musl/) and
 // the wide characters they stand on (wchar.c), then the file calls
-// Busybox's applets want (posix.c). Its output is compared with
+// Busybox's applets want (posix.c), then what the editors' ports asked for
+// (vi, ncurses, nano: the editors' plan's E2). Its output is compared with
 // regextest.txt (libjs/tests/test-libjs.sh), and each line says what it
-// checks. All but the "files:" lines are what the host's gcc and glibc
-// print too: the cases keep to what POSIX says (no messages, which differ,
-// and no bytes past ASCII, which glibc's C locale refuses) -- but for
-// "a{1", which musl calls REG_BADBR (10) and glibc REG_EBRACE (9), as
-// POSIX lets either. (Built without -conforming, as libc's tests are, c4lc
-// reads "\t" and "\011" otherwise: the tab is put in at run time.)
+// checks. All but the "files:" and "c4ix:" lines are what the host's gcc
+// and glibc print too (gcc -m32 -D_GNU_SOURCE): the cases keep to what
+// POSIX says (no messages, which differ, and no bytes past ASCII, which
+// glibc's C locale refuses) -- but for "a{1", which musl calls REG_BADBR
+// (10) and glibc REG_EBRACE (9), as POSIX lets either. (Built without
+// -conforming, as libc's tests are, c4lc reads "\t" and "\011" otherwise:
+// the tab is put in at run time.)
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,6 +25,16 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <pwd.h>
+#include <dirent.h>
+#include <ctype.h>
+#include <signal.h>
+#include <time.h>
+#include <termios.h>
+#include <locale.h>
+#include <langinfo.h>
+#include <search.h>
+#include <utime.h>
+#include <sys/file.h>
 
 static void re(char *pat, int cflags, char *s, int eflags) {
     regex_t r;
@@ -78,12 +90,279 @@ static void gl(char *pat, int flags) {
     printf("\n");
 }
 
+// ---- what the editors asked for (docs/c4ix-design.md; the editors' plan, E2) ----
+
+// regexec with REG_STARTEND: PAT's match in S's SO to EO
+static void rse(char *pat, int cflags, char *s, int so, int eo, int eflags) {
+    regex_t r;
+    regmatch_t m[3];
+    int e, k;
+    printf("startend %s \"%s\" on \"", cflags & REG_EXTENDED ? "ERE" : "BRE", pat);
+    k = 0;
+    while (s[k]) { if (s[k] == '\n') printf("\\n"); else putchar(s[k]); ++k; }
+    printf("\" %d-%d%s%s:", so, eo, eflags & REG_NOTBOL ? " notbol" : "", eflags & REG_NOTEOL ? " noteol" : "");
+    if (regcomp(&r, pat, cflags)) { printf(" no regcomp\n"); return; }
+    m[0].rm_so = so;
+    m[0].rm_eo = eo;
+    m[1].rm_so = m[1].rm_eo = m[2].rm_so = m[2].rm_eo = -9;
+    e = regexec(&r, s, 3, m, eflags | REG_STARTEND);
+    if (e) printf(" no match (%d)\n", e);
+    else printf(" %d-%d, %d-%d, %d-%d\n", (int)m[0].rm_so, (int)m[0].rm_eo, (int)m[1].rm_so, (int)m[1].rm_eo,
+                (int)m[2].rm_so, (int)m[2].rm_eo);
+    regfree(&r);
+}
+
+static int t_cmp(const void *a, const void *b) { return strcmp((char *)a, (char *)b); }
+static char t_seen[64];
+static void t_walk(const void *node, VISIT v, int depth) {
+    // in order: the keys at postorder and leaf (an AVL tree, musl's, and glibc's red-black
+    // one have other shapes, so preorder, endorder and the depths are not compared)
+    if (v == postorder || v == leaf) { strcat(t_seen, " "); strcat(t_seen, *(char **)node); }
+}
+
+static int no_dots(const struct dirent *e) { return e->d_name[0] != '.'; }
+static int by_version(const struct dirent **a, const struct dirent **b) { return strverscmp((*a)->d_name, (*b)->d_name); }
+
+static int sign(int v) { return v < 0 ? -1 : v > 0; }
+
+static void editors() {
+    char *names[7];
+    void *root, *p;
+    char *mine[3], *line;
+    struct lconv *lc;
+    struct dirent **list;
+    struct tm tm;
+    time_t t;
+    struct termios tio;
+    wchar_t ws[4];
+    char tmpl[40], hay[16];
+    FILE *f;
+    DIR *d;
+    struct stat st;
+    int k, n, e, fd, cap, len[5];
+
+    // errno's codes are macros, which #if sees
+#if defined(EINTR) && defined(EAGAIN) && defined(ENOENT) && EINTR == 4 && EAGAIN == 11
+    printf("errno: macros EINTR %d EAGAIN %d ENOENT %d EWOULDBLOCK %d\n", EINTR, EAGAIN, ENOENT, EWOULDBLOCK);
+#else
+    printf("errno: no macros\n");
+#endif
+
+    // environ: libc's, following setenv, and a vector of the program's own
+    setenv("E2VAR", "one", 1);
+    k = 0;
+    n = -1;
+    while (environ[k]) { if (!strcmp(environ[k], "E2VAR=one")) n = k; ++k; }
+    printf("environ: E2VAR=one %s", n >= 0 ? "there" : "missing");
+    unsetenv("E2VAR");
+    k = 0;
+    n = -1;
+    while (environ[k]) { if (!strncmp(environ[k], "E2VAR=", 6)) n = k; ++k; }
+    printf(", unset %s", n >= 0 ? "there" : "gone");
+    mine[0] = "E2A=x";
+    mine[1] = "E2C=z";
+    mine[2] = 0;
+    environ = mine;
+    printf("; own vector: E2A %s E2B %s", getenv("E2A"), getenv("E2B") ? getenv("E2B") : "-");
+    setenv("E2B", "y", 1);
+    unsetenv("E2C");
+    printf(", setenv E2B: %s %s %s, mine[0] %s", environ[0], environ[1], environ[2] ? environ[2] : "-", mine[0]);
+    // (environ stays the library's copy of mine: glibc's setenv reallocs the
+    // vector it had before, so the one the program had is no longer anyone's)
+    printf("; E2A %s\n", getenv("E2A") ? getenv("E2A") : "-");
+
+    // the locale: C's
+    unsetenv("LC_ALL");
+    unsetenv("LC_CTYPE");
+    unsetenv("LANG");
+    printf("locale: %s", setlocale(LC_ALL, "C"));
+    printf(" %s", setlocale(LC_CTYPE, 0));
+    printf(" %s", setlocale(LC_ALL, ""));
+    printf(" %s", setlocale(LC_NUMERIC, "POSIX"));
+    printf(" %s", setlocale(LC_ALL, "xx_YY.UTF-8") ? "xx" : "none");
+    lc = localeconv();
+    printf("; lconv [%s] [%s] [%s] %d %d\n", lc->decimal_point, lc->thousands_sep, lc->currency_symbol,
+           (int)lc->frac_digits, (int)lc->n_sign_posn);
+    printf("langinfo: [%s] [%s] [%s] [%s] [%s] [%s]", nl_langinfo(CODESET), nl_langinfo(RADIXCHAR),
+           nl_langinfo(THOUSEP), nl_langinfo(D_T_FMT), nl_langinfo(D_FMT), nl_langinfo(T_FMT));
+    printf(" [%s] [%s] [%s] [%s]", nl_langinfo(DAY_3), nl_langinfo(ABDAY_7), nl_langinfo(MON_12), nl_langinfo(ABMON_5));
+    printf(" [%s] [%s] [%s] [%s] [%s]\n", nl_langinfo(AM_STR), nl_langinfo(T_FMT_AMPM), nl_langinfo(YESEXPR),
+           nl_langinfo(NOEXPR), nl_langinfo(ERA));
+
+    // wcwidth: this locale's 0 to 255 as glibc's C locale has them
+    ws[0] = 'a'; ws[1] = 'b'; ws[2] = 'c'; ws[3] = 0;
+    printf("wcwidth: %d %d %d %d %d %d %d", wcwidth('a'), wcwidth(' '), wcwidth(0), wcwidth(10), wcwidth(127),
+           wcwidth(128 + 31), wcwidth(233));
+    k = wcswidth(ws, 3);
+    n = wcswidth(ws, 2);
+    ws[1] = 9;
+    e = wcswidth(ws, 3);
+    printf("; wcswidth %d %d %d\n", k, n, e);
+
+    // search.h
+    names[0] = "m"; names[1] = "c"; names[2] = "x"; names[3] = "a"; names[4] = "e"; names[5] = "z"; names[6] = "c";
+    root = 0;
+    k = 0;
+    while (k < 6) { tsearch(names[k], &root, t_cmp); ++k; }
+    p = tsearch(names[6], &root, t_cmp);
+    printf("tsearch: again %s", p && *(char **)p == names[1] ? "the first" : "?");
+    p = tfind("e", &root, t_cmp);
+    printf(", tfind e %s q %s", p ? *(char **)p : "-", tfind("q", &root, t_cmp) ? "?" : "-");
+    printf(", tdelete c %d q %d", tdelete("c", &root, t_cmp) != 0, tdelete("q", &root, t_cmp) != 0);
+    t_seen[0] = 0;
+    twalk(root, t_walk);
+    printf(", walk%s", t_seen);
+    tdelete("a", &root, t_cmp);
+    tdelete("m", &root, t_cmp);
+    tdelete("x", &root, t_cmp);
+    tdelete("e", &root, t_cmp);
+    t_seen[0] = 0;
+    twalk(root, t_walk);
+    printf(", then%s", t_seen);
+    tdelete("z", &root, t_cmp);
+    printf(", empty %d\n", root == 0);
+
+    // REG_STARTEND
+    rse("bb*", 0, "abbbc", 1, 3, 0);
+    rse("^b", 0, "ab", 1, 2, 0);
+    rse("^b", REG_NEWLINE, "a\nb", 2, 3, 0);
+    rse("^a", 0, "abc", 0, 3, 0);
+    rse("^a", 0, "abc", 0, 3, REG_NOTBOL);
+    rse("c$", 0, "abcd", 0, 3, 0);
+    rse("c$", 0, "abcd", 0, 3, REG_NOTEOL);
+    rse("d", 0, "abcd", 0, 3, 0);
+    rse("\\<b", 0, "ab b", 1, 4, 0);
+    rse("\\(b\\)\\1", 0, "xbbx", 1, 3, 0);
+    rse("\\(b\\)\\1", 0, "xbbx", 2, 4, 0);
+    rse("(a|b)c", REG_EXTENDED, "zacbc", 2, 5, 0);
+    rse("x*", REG_EXTENDED, "abc", 1, 1, 0);
+
+    // the small functions
+    printf("strverscmp: %d %d %d %d %d %d\n", sign(strverscmp("a9", "a10")), sign(strverscmp("1.2", "1.10")),
+           sign(strverscmp("000", "00")), sign(strverscmp("abc", "abc")), sign(strverscmp("jan1", "jan01")),
+           sign(strverscmp("item010", "item9")));
+    strcpy(hay, "abcabcd");
+    p = memmem(hay, 7, "cd", 2);
+    k = p ? (char *)p - hay : -1;
+    p = memmem(hay, 7, "ca", 2);
+    n = p ? (char *)p - hay : -1;
+    p = memmem(hay, 7, "", 0);
+    e = p ? (char *)p - hay : -1;
+    printf("memmem: %d %d %d %d", k, n, e, memmem(hay, 7, "abd", 3) != 0);
+    printf("; isascii %d %d %d %d\n", isascii('A') != 0, isascii(127) != 0, isascii(128) != 0, isascii(-1) != 0);
+
+    mkdir("/tmp/edtest", 493);
+    strcpy(tmpl, "/tmp/edtest/tXXXXXX.txt");
+    fd = mkstemps(tmpl, 4);
+    k = strlen(tmpl);
+    printf("mkstemps: %d %d %s %s", fd >= 0, k, tmpl + k - 4, strstr(tmpl, "XXXXXX") ? "X's" : "named");
+    if (fd >= 0) { close(fd); unlink(tmpl); }
+    strcpy(tmpl, "/tmp/edtest/tXXXXX.txt");
+    fd = mkstemps(tmpl, 4);
+    printf(", short %d %s\n", fd, errno == EINVAL ? "EINVAL" : "?");
+
+    f = fopen("/tmp/edtest/delim", "w");
+    fputs("ab:cde::f\nlast", f);
+    fclose(f);
+    f = fopen("/tmp/edtest/delim", "r");
+    line = 0;
+    cap = 0;
+    k = 0;
+    while (k < 5) { len[k] = getdelim(&line, &cap, ':', f); ++k; }
+    printf("getdelim: %d %d %d %d %d", len[0], len[1], len[2], len[3], len[4]);
+    fseeko(f, 3, SEEK_SET);
+    k = (int)ftello(f);
+    n = fgetc(f);
+    fseeko(f, -2, SEEK_END);
+    e = (int)ftello(f);
+    printf("; fseeko %d %c, from the end %d %c\n", k, n, e, fgetc(f));
+    fclose(f);
+    free(line);
+
+    setenv("TZ", "UTC0", 1);
+    tzset();
+    printf("tzset: %s %ld %d", tzname[0], (long)timezone, daylight);
+    memset((char *)&tm, 0, sizeof(tm));
+    tm.tm_year = 126; tm.tm_mon = 11; tm.tm_mday = 11; tm.tm_hour = 7; tm.tm_min = 30;
+    t = timegm(&tm);
+    printf("; timegm %ld wday %d yday %d", (long)t, tm.tm_wday, tm.tm_yday);
+    tm.tm_mon = 13; tm.tm_mday = 31; tm.tm_hour = 25; tm.tm_min = -5;
+    t = timegm(&tm);
+    printf(", %ld: %d-%d-%d %d:%d wday %d yday %d", (long)t, tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
+           tm.tm_hour, tm.tm_min, tm.tm_wday, tm.tm_yday);
+    tm.tm_year = 70; tm.tm_mon = -1; tm.tm_mday = 1; tm.tm_hour = 0; tm.tm_min = 0; tm.tm_sec = 0;
+    t = timegm(&tm);
+    printf(", %ld: %d-%d-%d\n", (long)t, tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
+
+    k = killpg(-1, 0);
+    e = errno;
+    printf("killpg: -1 %d %s", k, e == EINVAL ? "EINVAL" : "?");
+    printf("; sysconf %ld %ld %ld %d", sysconf(_SC_PAGESIZE), sysconf(_SC_CLK_TCK), sysconf(_SC_VERSION),
+           sysconf(_SC_NPROCESSORS_ONLN) >= 1);
+    k = (int)sysconf(9999);
+    printf(", 9999 %d %s", k, errno == EINVAL ? "EINVAL" : "?");
+    k = (int)pathconf("/tmp/edtest/none", _PC_NAME_MAX);
+    printf("; pathconf missing %d %s\n", k, errno == ENOENT ? "ENOENT" : "?");
+
+    unlink("/tmp/edtest/b10");
+    unlink("/tmp/edtest/b9");
+    unlink("/tmp/edtest/a");
+    unlink("/tmp/edtest/.dot");
+    touch("/tmp/edtest/b10");
+    touch("/tmp/edtest/b9");
+    touch("/tmp/edtest/a");
+    touch("/tmp/edtest/.dot");
+    unlink("/tmp/edtest/delim");
+    n = scandir("/tmp/edtest", &list, no_dots, alphasort);
+    printf("scandir: %d:", n);
+    k = 0;
+    while (k < n) { printf(" %s", list[k]->d_name); free((char *)list[k]); ++k; }
+    if (n >= 0) free((char *)list);
+    n = scandir("/tmp/edtest", &list, no_dots, by_version);
+    printf(", by version %d:", n);
+    k = 0;
+    while (k < n) { printf(" %s", list[k]->d_name); free((char *)list[k]); ++k; }
+    if (n >= 0) free((char *)list);
+    printf(", missing %d", scandir("/tmp/edtest/none", &list, 0, alphasort));
+    d = opendir("/tmp/edtest");
+    fd = dirfd(d);
+    k = fstat(fd, &st) == 0 && S_ISDIR(st.st_mode);
+    closedir(d);
+    fd = open("/tmp/edtest", O_RDONLY | O_DIRECTORY);
+    d = fdopendir(fd);
+    n = 0;
+    while (d && readdir(d)) ++n;     // glibc's . and .. too: not printed
+    e = d && dirfd(d) == fd;
+    if (d) closedir(d);
+    printf("; dirfd a directory %d, fdopendir %d %d", k, d != 0, e);
+    fd = open("/tmp/edtest/a", O_RDONLY);
+    d = fdopendir(fd);
+    printf(", of a file %d %s\n", d != 0, errno == ENOTDIR ? "ENOTDIR" : "?");
+    close(fd);
+
+    printf("constants: %s %d %d", P_tmpdir, FNDELAY == O_NONBLOCK, O_NDELAY == O_NONBLOCK);
+    memset((char *)&tio, 0, sizeof(tio));
+    cfsetospeed(&tio, B1800);
+    k = cfgetospeed(&tio) == B1800;
+    printf(", B1800 %d, below B38400 %d", k, B50 < B75 && B75 < B110 && B110 < B134 && B134 < B150 && B150 < B200 &&
+           B200 < B300 && B300 < B600 && B600 < B1200 && B1200 < B1800 && B1800 < B2400 && B2400 < B38400);
+    fd = open("/tmp/edtest/a", O_RDWR);
+    k = flock(fd, LOCK_EX | LOCK_NB);
+    n = flock(fd, LOCK_UN);
+    e = flock(fd, LOCK_SH | LOCK_EX);
+    printf("; flock %d %d %d %s", k, n, e, errno == EINVAL ? "EINVAL" : "?");
+    close(fd);
+    k = flock(fd, LOCK_SH);
+    printf(", closed %d %s\n", k, errno == EBADF ? "EBADF" : "?");
+}
+
 int main(int argc, char **argv) {
     wchar_t w;
     char b[4];
     struct stat st;
     struct passwd *pw;
-    int n, o, k, e;
+    struct timespec ts[2];
+    int n, o, k, e, fd;
     char sp[8];
 
     // basic
@@ -179,6 +458,8 @@ int main(int argc, char **argv) {
     printf("; classes %d %d %d %d, case %c %c\n", iswctype('a', wctype("alpha")) != 0, iswctype('1', wctype("alpha")) != 0,
            iswctype('7', wctype("digit")) != 0, wctype("nope") == 0, (int)towupper('q'), (int)towlower('Q'));
 
+    editors();
+
     // C4IX's own (the host's differ): modes, owners, nodes, root
     touch("/tmp/regextest/m");
     k = chmod("/tmp/regextest/m", 384);
@@ -202,6 +483,35 @@ int main(int argc, char **argv) {
     pw = getpwuid(0);
     printf("files: getpwnam root %d uid %d, getpwuid 0 %s", k, n, pw ? pw->pw_name : "-");
     printf(", getpwnam nobody %d\n", getpwnam("nobody") != 0);
+
+    // the editors' (E2): a file's times, which C4IX keeps to the second
+    // and lets no program set, and C4IX's own limits and widths
+    stat("/tmp/regextest/m", &st);
+    printf("files: st_mtim %d %d, atim %d, ctim %d", st.st_mtim.tv_sec == st.st_mtime, (int)st.st_mtim.tv_nsec,
+           st.st_atim.tv_sec == st.st_atime, st.st_ctim.tv_sec == st.st_ctime);
+    k = utime("/tmp/regextest/m", 0);
+    n = utime("/tmp/regextest/none", 0);
+    e = errno;
+    printf("; utime %d, missing %d %s", k, n, e == ENOENT ? "ENOENT" : "?");
+    ts[0].tv_sec = 0;
+    ts[0].tv_nsec = UTIME_OMIT;
+    ts[1].tv_sec = 5;
+    ts[1].tv_nsec = UTIME_NOW;
+    k = utimensat(AT_FDCWD, "/tmp/regextest/m", ts, 0);
+    ts[1].tv_nsec = 1000000000;
+    n = utimensat(AT_FDCWD, "/tmp/regextest/m", ts, 0);
+    e = errno;
+    printf(", utimensat %d, bad %d %s", k, n, e == EINVAL ? "EINVAL" : "?");
+    fd = open("/tmp/regextest/m", O_RDONLY);
+    k = futimens(fd, 0);
+    close(fd);
+    n = futimens(fd, 0);
+    e = errno;
+    printf(", futimens %d, closed %d %s\n", k, n, e == EBADF ? "EBADF" : "?");
+    setenv("LOGNAME", "e2user", 1);
+    printf("c4ix: getlogin %s, NAME_MAX %d, sysconf open %ld, pathconf name %ld", getlogin(), NAME_MAX,
+           sysconf(_SC_OPEN_MAX), pathconf("/tmp", _PC_NAME_MAX));
+    printf("; wcwidth %d %d %d %d %d\n", wcwidth(0x4e00), wcwidth(0x301), wcwidth(0xfffe), wcwidth(0x1f600), wcwidth(0x100));
     printf("regextest: done\n");
     return 0;
 }

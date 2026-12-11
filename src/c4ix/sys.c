@@ -753,8 +753,11 @@ static int sys_setenv(struct task *t, char **envp) {
     int ev, ed;
     if (task_strvec(envp, -1, &ev, &ed) < 0) return -1;
     mmu_adopt_env(t, &ev, &ed);
-    if (t->env_vec) utfree(t, t->env_vec);
-    if (t->env_data) utfree(t, t->env_data);
+    // a vfork child's is its parent's, borrowed (task_vchild): kept
+    if (!((t->tflags & TF_VFCHILD) && t->vfparent && t->env_vec == ((struct task *)t->vfparent)->env_vec)) {
+        if (t->env_vec) utfree(t, t->env_vec);
+        if (t->env_data) utfree(t, t->env_data);
+    }
     t->env_vec = ev; t->env_data = ed;
     return 0;
 }

@@ -267,7 +267,7 @@ void task_unborrow(struct task *t) {
     TF_CLR(t, TF_VFCHILD);
     t->img_libs = 0;
     t->img_nlibs = 0;
-    // its environment is the parent's too (task_vfork): not its execve's
+    // its environment is the parent's too (task_vchild): not its execve's
     // or exit's to free
     if (t->env_vec == p->env_vec) { t->env_vec = 0; t->env_data = 0; }
     if (p->state == TS_VFORK && p->wait_for == t->id) { task_state(p, TS_READY); TF_CLR(p, TF_NOPAGE); sched_wake = 1; }

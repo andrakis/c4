@@ -822,6 +822,12 @@ kept in [0, 2^32) there: every load of one masks (`LI; PSH; IMM
 that could leave the range. In that range the signed opcodes already
 give the unsigned answer, so a 64-bit host compares and divides a uint
 with the ordinary `LT`/`DIV`.
+A uint converts to itself, so `++x` and `--x` cut their value after
+the store when it is wanted, as an unsigned char's is cut to 8 bits
+(before 2026-12-11 the word kept the carry: `++x` of 0xFFFFFFFF stored
+what loads as 0 but was 2^32, and libtomcrypt's ChaCha counter never
+carried; `c4lc_u32.c`). `x++` and `x--` give the loaded value, already
+in range, and the compound assignments are their binary operators'.
 
 ### 14.2 What the generator emits
 

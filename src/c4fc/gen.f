@@ -467,7 +467,7 @@ DEFER BF-ASGN ( lhs rhs -- )
 :M GEN-ADDR n_member {: n | ok -- :}
    BFOK @ TO ok  0 BFOK !
    n >lhs @ GEN
-   n >mbit @ ok 0= AND IF ." c4fc: the address of a bit-field" CR ABORT THEN
+   n >mbit @ ok 0= AND IF ." c4fc: the address of a bit-field" .AT CR ABORT THEN
    n >moff @ ?DUP IF oPSH OP, oIMM OP2, oADD OP, THEN ;M
 :M GEN n_member {: n -- :}
    n >mbit @ IF n BF-GET EXIT THEN
@@ -644,7 +644,7 @@ VARIABLE TMAX   0 TMAX !
 : PUSH-ARG ( arg i f -- w ) {: a i f | t -- w :}
    a i f ARG-TYPE TO t
    t T-STRUCT? IF
-      a CT t <> IF ." c4fc: passing the wrong struct in a call" CR ABORT THEN
+      a CT t <> IF ." c4fc: passing the wrong struct in a call" .AT CR ABORT THEN
       a t STRUCT-PUSH EXIT
    THEN
    a GEN  f IF a i f ARGCHECK THEN
@@ -694,8 +694,8 @@ VARIABLE ALLOCA-N   VARIABLE ALLOCA-C
 \ T = (n + W - 1) / W; S = S - T * W; sp down T words (1 - T, less the
 \ word _ADJ is given)
 : ALLOCA-SEQ ( c -- ) {: c | s t w -- :}
-   ALLOCA-S @ 0= IF ." c4fc: __builtin_alloca: no frame words for it" CR ABORT THEN
-   c >argn @ 1 <> IF ." c4fc: __builtin_alloca takes one argument" CR ABORT THEN
+   ALLOCA-S @ 0= IF ." c4fc: __builtin_alloca: no frame words for it" .AT CR ABORT THEN
+   c >argn @ 1 <> IF ." c4fc: __builtin_alloca takes one argument" .AT CR ABORT THEN
    ALLOCA-S @ TO s   s 1- TO t   1 CELLS TO w
    t oLEA OP2,  oPSH OP,
    c >args @ @ GEN
@@ -720,7 +720,7 @@ VARIABLE ALLOCA-N   VARIABLE ALLOCA-C
    DROP
    ALLOCA-READY @ 0= IF
       ." c4fc: __builtin_alloca: one a statement, not under ?: && || , or sizeof"
-      CR ABORT THEN
+      .AT CR ABORT THEN
    0 ALLOCA-READY !
    ALLOCA-S @ oLEA OP2,  oLI OP, ;
 
@@ -742,7 +742,7 @@ VARIABLE ALLOCA-N   VARIABLE ALLOCA-C
       k oIMM OP2,  oPSH OP,
       VA-MAKE @ 0= IF
          ." c4fc: a variadic call needs __c4cc_make_va -- include stdarg.h"
-         CR ABORT THEN
+         .AT CR ABORT THEN
       VA-MAKE @ CALL,
       k 1+ oADJ OP2,
       oPSH OP,
@@ -785,27 +785,27 @@ VARIABLE UFN   0 UFN !
          I CELLS ULA + @ a u BYTES= IF I UNLOOP EXIT THEN
       THEN
    LOOP
-   ULN @ ULAB-MAX < 0= IF ." c4fc: too many labels in one function" CR ABORT THEN
+   ULN @ ULAB-MAX < 0= IF ." c4fc: too many labels in one function" .AT CR ABORT THEN
    a ULN @ CELLS ULA + !  u ULN @ CELLS ULU + !  -1 ULN @ CELLS ULADDR + !
    1 ULN +!  ULN @ 1- ;
 : ULAB-CHECK ( -- )
    UFN @ 0 ?DO
       I CELLS UFL + @ CELLS ULADDR + @ 0< IF
          ." c4fc: goto to a label the function does not have: "
-         I CELLS UFL + @ DUP CELLS ULA + @ SWAP CELLS ULU + @ TYPE CR ABORT
+         I CELLS UFL + @ DUP CELLS ULA + @ SWAP CELLS ULU + @ TYPE .AT CR ABORT
       THEN
    LOOP ;
 :M STMT n_goto {: n | i t -- :}
    n >lname @ n >llen @ ULAB TO i
    i CELLS ULADDR + @ TO t
    t 0< IF
-      UFN @ UFWD-MAX < 0= IF ." c4fc: too many gotos in one function" CR ABORT THEN
+      UFN @ UFWD-MAX < 0= IF ." c4fc: too many gotos in one function" .AT CR ABORT THEN
       oJMP BR,  UFN @ CELLS UFM + !  i UFN @ CELLS UFL + !  1 UFN +!
    ELSE oJMP t BACK, THEN ;M
 :M STMT n_labeled {: n | i -- :}
    n >lname @ n >llen @ ULAB TO i
    i CELLS ULADDR + @ 0< 0= IF
-      ." c4fc: duplicate label: " n >lname @ n >llen @ TYPE CR ABORT THEN
+      ." c4fc: duplicate label: " n >lname @ n >llen @ TYPE .AT CR ABORT THEN
    CHERE i CELLS ULADDR + !   CHERE LABEL@
    UFN @ 0 ?DO  I CELLS UFL + @ i = IF I CELLS UFM + @ >RES THEN  LOOP
    n >body @ STMT ;M
@@ -960,7 +960,7 @@ VARIABLE UFN   0 UFN !
       r 2 CELLS + @ TO e
       e IF
          e GEN
-         e CT T-STRUCT? IF ." c4fc: a struct value in an initializer is not supported" CR ABORT THEN
+         e CT T-STRUCT? IF ." c4fc: a struct value in an initializer is not supported" .AT CR ABORT THEN
       ELSE r 3 CELLS + @ oIMM OP2, THEN
       r CELL+ @ STORE,
       THEN
@@ -1221,18 +1221,18 @@ VARIABLE CURSW   0 CURSW !
 
 :M STMT n_case {: n | w i -- :}
    CURSW @ TO w
-   w 0= IF ." c4fc: case outside a switch" CR ABORT THEN
+   w 0= IF ." c4fc: case outside a switch" .AT CR ABORT THEN
    w w.cv @ IF
       n >val @ w w.cv @ V,   CHERE w w.ca @ V,
    ELSE
       n >val @ w w.lo @ - TO i
       i 0< i w w.hi @ w w.lo @ - > OR IF
-         ." c4fc: case " n >val @ .N ." is outside its switch's range " CR ABORT THEN
+         ." c4fc: case " n >val @ .N ." is outside its switch's range " .AT CR ABORT THEN
       CHERE  w w.ent @  i CELLS +  !
    THEN ;M
 :M STMT n_default {: n | w -- :}
    CURSW @ TO w
-   w 0= IF ." c4fc: default outside a switch" CR ABORT THEN
+   w 0= IF ." c4fc: default outside a switch" .AT CR ABORT THEN
    CHERE w w.def ! ;M
 
 :M STMT n_switch {: n | w save m e bb m1 m2 m3 m4 end def k sp prev -- :}

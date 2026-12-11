@@ -137,7 +137,7 @@ VARIABLE #MEMS   0 #MEMS !
    LOOP -1 ;
 : ST-NEW ( a u -- k ) {: a u | k -- k :}
    #STRUCTS @ TO k
-   k SMAX-STRUCT < 0= IF ." c4fc: too many structs" CR ABORT THEN
+   k SMAX-STRUCT < 0= IF ." c4fc: too many structs" .AT CR ABORT THEN
    a k CELLS ST-NAME + !  u k CELLS ST-NLEN + !  0 k CELLS ST-SIZE + !
    0 k CELLS ST-ROWN + !  0 k CELLS ST-ROWE + !  1 k CELLS ST-ALIGN + !
    1 #STRUCTS +!
@@ -163,7 +163,7 @@ VARIABLE #MEMS   0 #MEMS !
    1 SWAP  BEGIN DUP T-ROW? WHILE  DUP ROW-COUNT ROT * SWAP ROW-ELEM  REPEAT  DROP ;
 
 : MEM, ( struct a u type off agg -- ) {: k a u t o ag -- :}
-   #MEMS @ MMAX-MEM < 0= IF ." c4fc: too many struct members" CR ABORT THEN
+   #MEMS @ MMAX-MEM < 0= IF ." c4fc: too many struct members" .AT CR ABORT THEN
    k #MEMS @ CELLS MB-OWNER + !
    a #MEMS @ CELLS MB-NAME  + !
    u #MEMS @ CELLS MB-NLEN  + !

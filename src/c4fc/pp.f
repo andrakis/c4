@@ -40,6 +40,13 @@
 : TOK-COPY ( t -- t' ) {: t | n -- n :}
    TOK ALLOT: TO n  t n TOK MOVE  n ;
 
+\ Where an error is (E1, C10): .AT prints " at FILE:LINE" of the token
+\ being read, after a message and before its .AT CR ABORT. The preprocessor's
+\ walk keeps its token in WHERE-T; parse.f's (.AT) reads the parser's
+\ cursor while PARSING. A token of no line (a marker, a token c4fc made
+\ itself) or the Eof says nothing.
+VARIABLE WHERE-T   0 WHERE-T !
+DEFER .AT
 CREATE NB2 24 ALLOT   VARIABLE NB2P
 : N>TEXT ( n -- a u )
    DUP 0< >R  R@ IF NEGATE THEN
@@ -55,7 +62,7 @@ CREATE PPATHA PATH-MAX CELLS ALLOT
 CREATE PPATHU PATH-MAX CELLS ALLOT
 VARIABLE #PATHS   0 #PATHS !
 : PP-PATH ( a u -- )  {: a u -- :}          \ one -I directory
-   #PATHS @ PATH-MAX >= IF ." c4fc: too many -I paths" CR ABORT THEN
+   #PATHS @ PATH-MAX >= IF ." c4fc: too many -I paths" .AT CR ABORT THEN
    a u PP-STR  #PATHS @ CELLS PPATHU + !  #PATHS @ CELLS PPATHA + !
    1 #PATHS +! ;
 
@@ -146,7 +153,7 @@ CREATE SPOFF KIND-MAX CELLS ALLOT
 CREATE SPLEN KIND-MAX CELLS ALLOT
 : SPELL-ZERO KIND-MAX 0 ?DO 0 I CELLS SPLEN + ! LOOP ; SPELL-ZERO
 : SPELL ( "kind" "text" -- ) {: | k a u -- :}
-   BL WORD FIND 0= IF ." pp: SPELL: unknown kind" CR ABORT THEN
+   BL WORD FIND 0= IF ." pp: SPELL: unknown kind" .AT CR ABORT THEN
    EXECUTE TO k
    BL WORD COUNT TO u TO a
    SPB @ k CELLS SPOFF + !   u k CELLS SPLEN + !
@@ -198,7 +205,7 @@ SPELL Constructor constructor  SPELL Destructor destructor
 CREATE SPL 8192 ALLOT   VARIABLE SPLN
 : SPL-RESET ( -- )  0 SPLN ! ;
 : SPL+ ( a u -- )
-   DUP SPLN @ + 8192 > IF ." c4fc: stringize buffer full" CR ABORT THEN
+   DUP SPLN @ + 8192 > IF ." c4fc: stringize buffer full" .AT CR ABORT THEN
    DUP >R  SPL SPLN @ +  SWAP MOVE  R> SPLN +! ;
 \ #x: one space wherever the source had white space between two of the
 \ argument's tokens, none elsewhere (C 6.10.3.2, and gcc). A literal's
@@ -239,7 +246,7 @@ CREATE IVS IV-MAX IV * ALLOT   VARIABLE #IV   0 #IV !
 \ a division by zero is no error
 VARIABLE ESKIP   0 ESKIP !
 : IV-NEW ( -- x )
-   #IV @ IV-MAX < 0= IF ." c4fc: #if: the expression is too long" CR ABORT THEN
+   #IV @ IV-MAX < 0= IF ." c4fc: #if: the expression is too long" .AT CR ABORT THEN
    #IV @ IV * IVS +  1 #IV +! ;
 : IV@ ( x k -- n )  1+ CELLS + @ ;
 : IV! ( n x k -- )  1+ CELLS + ! ;
@@ -332,7 +339,7 @@ VARIABLE ESKIP   0 ESKIP !
 : IV-DIV ( x y m -- z ) {: x y m | xn yn q r -- z :}
    y IV-NZ? 0= IF
       ESKIP @ IF 0 IV-SMALL EXIT THEN
-      ." c4fc: #if: division by zero" CR ABORT THEN
+      ." c4fc: #if: division by zero" .AT CR ABORT THEN
    x @ y @ OR IF
       x y IV-UDIV TO r TO q  m IF r ELSE q THEN  1 OVER !  EXIT THEN
    x IV-NEG? TO xn  y IV-NEG? TO yn
@@ -381,9 +388,9 @@ CREATE BOPP BOP-MAX CELLS ALLOT
 CREATE BOPX BOP-MAX CELLS ALLOT
 VARIABLE #BOP   0 #BOP !
 : BINOP ( prec "kind" "word" -- ) {: p | k x -- :}
-   BL WORD FIND 0= IF ." pp: BINOP: unknown kind" CR ABORT THEN
+   BL WORD FIND 0= IF ." pp: BINOP: unknown kind" .AT CR ABORT THEN
    EXECUTE TO k
-   BL WORD FIND 0= IF ." pp: BINOP: unknown word" CR ABORT THEN
+   BL WORD FIND 0= IF ." pp: BINOP: unknown word" .AT CR ABORT THEN
    TO x
    k #BOP @ CELLS BOPK + !  p #BOP @ CELLS BOPP + !
    x #BOP @ CELLS BOPX + !  1 #BOP +! ;
@@ -403,7 +410,7 @@ VARIABLE #BOP   0 #BOP !
    #BOP @ 0 ?DO k I CELLS BOPK + @ = IF I CELLS BOPP + @ UNLOOP EXIT THEN LOOP 0 ;
 : BOP-XT ( kind -- xt ) {: k -- x :}
    #BOP @ 0 ?DO k I CELLS BOPK + @ = IF I CELLS BOPX + @ UNLOOP EXIT THEN LOOP
-   ." pp: no such operator" CR ABORT ;
+   ." pp: no such operator" .AT CR ABORT ;
 
 VARIABLE ETOKS   VARIABLE EPOS
 : E-KIND ( -- k )  EPOS @ ETOKS @ V# < IF EPOS @ ETOKS @ V@ t.kind @ ELSE Eof THEN ;
@@ -525,9 +532,9 @@ VARIABLE ARG-LIM   -1 ARG-LIM !
    16 NEW-VEC TO args   16 NEW-VEC TO cur   0 TO d
    BEGIN
       PP-SETTLE
-      PP# 0= IF ." c4fc: unterminated macro arguments" CR ABORT THEN
+      PP# 0= IF ." c4fc: unterminated macro arguments" .AT CR ABORT THEN
       PP-POP TO t   t t.kind @ TO k
-      k Eof = IF ." c4fc: unterminated macro arguments" CR ABORT THEN
+      k Eof = IF ." c4fc: unterminated macro arguments" .AT CR ABORT THEN
       k Rparen = d 0= AND IF cur args V,  args EXIT THEN
       k Comma = d 0= AND  ARG-LIM @ -1 = args V# ARG-LIM @ < OR  AND
       IF cur args V,  16 NEW-VEC TO cur
@@ -658,7 +665,7 @@ CREATE CSTK COND-MAX 3 * CELLS ALLOT
 VARIABLE CDEPTH   0 CDEPTH !
 : C-TOP ( -- a )  CDEPTH @ 1- 3 * CELLS CSTK + ;
 : C-PUSH ( dead taken active -- )
-   CDEPTH @ COND-MAX >= IF ." c4fc: #if nested too deeply" CR ABORT THEN
+   CDEPTH @ COND-MAX >= IF ." c4fc: #if nested too deeply" .AT CR ABORT THEN
    1 CDEPTH +!
    C-TOP 2 CELLS + !   C-TOP CELL+ !   C-TOP ! ;
 : C-DEAD?   ( -- f )  C-TOP @ ;
@@ -683,11 +690,11 @@ CREATE DXT  DIR-MAX CELLS ALLOT
 CREATE DCND DIR-MAX CELLS ALLOT
 VARIABLE #DIR   0 #DIR !
 : (DIR) ( cond "name" "word" -- ) {: c | a u x -- :}
-   #DIR @ DIR-MAX >= IF ." pp: too many directives" CR ABORT THEN
+   #DIR @ DIR-MAX >= IF ." pp: too many directives" .AT CR ABORT THEN
    BL WORD COUNT TO u TO a
    DNB @ #DIR @ CELLS DOFF + !   u #DIR @ CELLS DLEN + !
    a DNBUF DNB @ + u MOVE  u DNB +!
-   BL WORD FIND 0= IF ." pp: DIRECTIVE: unknown word" CR ABORT THEN
+   BL WORD FIND 0= IF ." pp: DIRECTIVE: unknown word" .AT CR ABORT THEN
    TO x
    x #DIR @ CELLS DXT + !   c #DIR @ CELLS DCND + !
    1 #DIR +! ;
@@ -724,7 +731,7 @@ CREATE PACKS PACKS-MAX CELLS ALLOT   VARIABLE #PACKS   0 #PACKS !
    LOOP
    n 0= IF 0 PP-PACK ! ELSE
    a0 PP-SPELL S" push" BYTES2= IF
-      #PACKS @ PACKS-MAX >= IF ." c4fc: #pragma pack nested too deep" CR ABORT THEN
+      #PACKS @ PACKS-MAX >= IF ." c4fc: #pragma pack nested too deep" .AT CR ABORT THEN
       PP-PACK @ #PACKS @ CELLS PACKS + !  1 #PACKS +!
       n 1 > IF a1 t.val @ PP-PACK ! THEN
    ELSE a0 PP-SPELL S" pop" BYTES2= IF
@@ -732,16 +739,16 @@ CREATE PACKS PACKS-MAX CELLS ALLOT   VARIABLE #PACKS   0 #PACKS !
    ELSE a0 t.val @ PP-PACK ! THEN THEN THEN
    t TOK-COPY TO q   Pack q t.kind !  PP-PACK @ q t.val !  0 q t.len !
    q PP-EMIT ;
-: D-ERROR ( v -- )  DROP ." c4fc: #error" CR ABORT ;
+: D-ERROR ( v -- )  DROP ." c4fc: #error" .AT CR ABORT ;
 
 : D-IFDEF ( v -- ) {: v | c -- :}
    PP-SKIPPING? IF -1 -1 0 C-PUSH v DROP EXIT THEN
-   v V# 0= IF ." c4fc: #ifdef needs a name" CR ABORT THEN
+   v V# 0= IF ." c4fc: #ifdef needs a name" .AT CR ABORT THEN
    0 v V@ DUP t.val @ SWAP t.len @ MAC-DEFINED? TO c
    0 c c C-PUSH ;
 : D-IFNDEF ( v -- ) {: v | c -- :}
    PP-SKIPPING? IF -1 -1 0 C-PUSH v DROP EXIT THEN
-   v V# 0= IF ." c4fc: #ifndef needs a name" CR ABORT THEN
+   v V# 0= IF ." c4fc: #ifndef needs a name" .AT CR ABORT THEN
    0 v V@ DUP t.val @ SWAP t.len @ MAC-DEFINED? 0= TO c
    0 c c C-PUSH ;
 : D-IF ( v -- ) {: v | c -- :}
@@ -749,19 +756,19 @@ CREATE PACKS PACKS-MAX CELLS ALLOT   VARIABLE #PACKS   0 #PACKS !
    v PP-EVALIF TO c
    0 c c C-PUSH ;
 : D-ELIF ( v -- ) {: v | c -- :}
-   CDEPTH @ 0= IF ." c4fc: #elif without #if" CR ABORT THEN
+   CDEPTH @ 0= IF ." c4fc: #elif without #if" .AT CR ABORT THEN
    C-DEAD? IF v DROP EXIT THEN
    C-TAKEN? IF 0 C-ACTIVE! v DROP EXIT THEN
    v PP-EVALIF TO c
    c C-ACTIVE!  c C-TAKEN! ;
 : D-ELSE ( v -- )
    DROP
-   CDEPTH @ 0= IF ." c4fc: #else without #if" CR ABORT THEN
+   CDEPTH @ 0= IF ." c4fc: #else without #if" .AT CR ABORT THEN
    C-DEAD? IF EXIT THEN
    C-TAKEN? 0= C-ACTIVE!  -1 C-TAKEN! ;
 : D-ENDIF ( v -- )
    DROP
-   CDEPTH @ 0= IF ." c4fc: #endif without #if" CR ABORT THEN
+   CDEPTH @ 0= IF ." c4fc: #endif without #if" .AT CR ABORT THEN
    -1 CDEPTH +! ;
 
 \ Function-like only when the '(' TOUCHED the name: "#define A (x)"
@@ -786,20 +793,20 @@ VARIABLE PP-PVAR
          IF i v V@ VA-TOK ps V, THEN
          -1 PP-PVAR !   i 3 + TO i
          i v V# < IF i v V@ t.kind @ Rparen = ELSE 0 THEN
-         0= IF ." c4fc: ... must end the macro parameter list" CR ABORT THEN
+         0= IF ." c4fc: ... must end the macro parameter list" .AT CR ABORT THEN
          ps i 1+ EXIT
       THEN
       i v V@ TO t   t t.kind @ TO k   i 1+ TO i
       k Rparen = IF ps i EXIT THEN
       k Comma = 0= IF
-         k Id <> IF ." c4fc: bad macro parameter" CR ABORT THEN
+         k Id <> IF ." c4fc: bad macro parameter" .AT CR ABORT THEN
          t ps V, THEN
    REPEAT
-   ." c4fc: unterminated macro parameter list" CR ABORT ;
+   ." c4fc: unterminated macro parameter list" .AT CR ABORT ;
 : D-DEFINE ( v -- ) {: v | n ps i -- :}
-   v V# 0= IF ." c4fc: #define needs a name" CR ABORT THEN
+   v V# 0= IF ." c4fc: #define needs a name" .AT CR ABORT THEN
    0 v V@ TO n
-   n t.kind @ Id <> IF ." c4fc: #define needs a name" CR ABORT THEN
+   n t.kind @ Id <> IF ." c4fc: #define needs a name" .AT CR ABORT THEN
    n t.adj @ ADJ-PAREN AND IF
       v 2 PP-PARAMS TO i TO ps
       n t.val @ n t.len @ ps  v i V-TAIL MAC-DEF
@@ -844,11 +851,15 @@ VARIABLE CURFILE   0 CURFILE !
    t t.file @ FNAME@ TO u TO a
    u IF a u TYPE ELSE ." (source)" THEN
    [CHAR] : EMIT  t t.line @ .N ;
+: .AT-TOK ( t -- )
+   ?DUP IF DUP t.line @ OVER t.kind @ Eof <> AND IF ."  at " .WHERE ELSE DROP THEN THEN ;
+: (.AT-PP) ( -- )  WHERE-T @ .AT-TOK ;
+' (.AT-PP) IS .AT
 
 VARIABLE #INCL   0 #INCL !
 CREATE IPATH 1024 ALLOT
 : JOIN-PATH ( dir du name nu -- len ) {: d du n nu -- len :}
-   du nu + 1+ 1024 > IF ." c4fc: include path too long" CR ABORT THEN
+   du nu + 1+ 1024 > IF ." c4fc: include path too long" .AT CR ABORT THEN
    d IPATH du MOVE  n IPATH du + nu MOVE  0 IPATH du + nu + C!
    du nu + ;
 : TRY-PATH ( dir du name nu -- len ) {: d du n nu -- len :}
@@ -871,7 +882,7 @@ CREATE IPATH 1024 ALLOT
       I CELLS PPATHA + @  I CELLS PPATHU + @  a u TRY-PATH TO r
       IPATH r FILE-THERE? IF IPATH r UNLOOP EXIT THEN
    LOOP
-   ." c4fc: cannot find include: " a u TYPE CR ABORT ;
+   ." c4fc: cannot find include: " a u TYPE .AT CR ABORT ;
 : PP-LEX-INCLUDE ( a u -- v ) {: a u | v -- v :}
    a u PP-STR TO u TO a                       \ the path must outlive the read
    a u LEX-FILE>V TO v
@@ -880,11 +891,11 @@ CREATE IPATH 1024 ALLOT
    v ;
 : D-INCLUDE ( v -- ) {: v | ex n -- :}
    1 #INCL +!
-   #INCL @ 4096 > IF ." c4fc: #include runaway" CR ABORT THEN
+   #INCL @ 4096 > IF ." c4fc: #include runaway" .AT CR ABORT THEN
    v EXPANDV TO ex
-   ex V# 0= IF ." c4fc: #include needs a file" CR ABORT THEN
+   ex V# 0= IF ." c4fc: #include needs a file" .AT CR ABORT THEN
    0 ex V@ TO n
-   n t.kind @ Str <> IF ." c4fc: #include needs a quoted name or a bracketed one" CR ABORT THEN
+   n t.kind @ Str <> IF ." c4fc: #include needs a quoted name or a bracketed one" .AT CR ABORT THEN
    n t.val @ n t.len @ n t.adj @ ADJ-PAREN AND PP-RESOLVE PP-LEX-INCLUDE V-NOEOF PP-PUSHV ;
 
 CDIRECTIVE ifdef   D-IFDEF
@@ -925,16 +936,17 @@ DIRECTIVE  error   D-ERROR
    a u DIR-FIND TO i
    i 0< IF
       PP-SKIPPING? IF EXIT THEN
-      ." c4fc: unknown directive: #" a u TYPE CR ABORT THEN
+      ." c4fc: unknown directive: #" a u TYPE .AT CR ABORT THEN
    i CELLS DCND + @ 0= PP-SKIPPING? AND IF EXIT THEN
    v 1 V-TAIL  i CELLS DXT + @ EXECUTE ;
 
 : PP-GO ( -- ) {: | t k m -- :}
    BEGIN PP# 0> WHILE
       PP-POP TO t   t t.kind @ TO k
+      t t.line @ IF t WHERE-T ! THEN
       k EndMac = IF t PP-UNMARK ELSE
       k Eof = IF
-         CDEPTH @ IF ." c4fc: unterminated #if" CR ABORT THEN
+         CDEPTH @ IF ." c4fc: unterminated #if" .AT CR ABORT THEN
          t PP-EMIT  EXIT
       ELSE
       k Hash = IF t PP-DIRECTIVE

@@ -43,7 +43,16 @@
 (define pp:MAXDEPTH 24)
 (define pp:MAXEXPAND 64)    ;; rescan limit per token position
 
-(define pp:die (lambda (m) (error (+ "c4lc: preprocessor: " m))))
+;; with the place of the directive or the macro being read (E1, C9), as
+;; c4lc-parse's p:die gives a token's
+(define pp:at 0)
+(define pp:die (lambda (m)
+	(begin
+		(define f (lex:file-of pp:at))
+		(error (+ "c4lc: preprocessor: "
+			(if (if (> pp:at 0) (< f (length lex:files)) false)
+				(+ (head (index lex:files f)) ":" (lex:line-of pp:at) ": ") "")
+			m)))))
 
 ;; ---- small list helpers (same style as the rest of c4lc) ----
 
@@ -973,18 +982,21 @@
 					(define hn (head ex))
 					(define angle (pp:flag? hn 1))
 					(list (pp:include (pp:val hn) angle rest) skip))
-			;; gcc's `# 12 "f"` markers, and #line: honoured under -g, where
-			;; locations are what the source map is made of
+			;; gcc's `# 12 "f"` markers, and #line: honoured where files are
+			;; numbered -- in c4lc always (E1), for its messages and -g's map
 			(if (= name "")
 				(list (if (if lex:locs (= (pp:kind t) 'Num) false)
 					(pp:remark (pp:line t) (pp:val t) body rest) rest) skip)
 			(if (= name "pragma") (list (pp:pragma body rest) skip)
 			;; with its text, which says which #error of a header it was
 			(if (= name "error") (pp:die (+ "#error " (pp:spelllist body "" true)))
+			;; #warning (gcc's, and C23's): nothing, as c4fc's D-NOP (E1:
+			;; glib's gmain.c)
+			(if (= name "warning") (list rest skip)
 			(if (= name "line")
 				(list (if (if lex:locs (if (empty? body) false (= (pp:kind (head body)) 'Num)) false)
 					(pp:remark (pp:line t) (pp:val (head body)) (tail body) rest) rest) skip)
-			(pp:die (+ "unknown directive: #" name)))))))))))))))))))))
+			(pp:die (+ "unknown directive: #" name))))))))))))))))))))))
 
 ;; A marker at location D says the next line is line N of FILE (a Str
 ;; token, or the same file): this file's tokens that follow, up to the
@@ -1036,6 +1048,7 @@
 			(begin
 				;; #define is the only directive whose body may contain a '#'
 				(define dnm (if (empty? (tail toks)) "" (+ "" (pp:val (head (tail toks))))))
+				(set! pp:at (pp:line t))
 				(define dl (pp:takeline (tail toks) (pp:line t) nil (if (= dnm "define") false true)))
 				(define r (pp:directive (head dl) (head (tail dl)) skip))
 				(next pp:go (head r) (head (tail r)) acc))
@@ -1047,6 +1060,7 @@
 					(if (pp:busy? (pp:val t)) false (pp:find (pp:val t) pp:macros)))))
 				(if m
 					(begin
+						(set! pp:at (pp:line t))
 						(define r (pp:apply m (tail toks) (pp:line t)))
 						;; push the expansion back so it is rescanned
 						(next pp:go (pp:append (head r) (head (tail r))) skip acc))

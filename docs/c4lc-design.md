@@ -1642,6 +1642,114 @@ Tests: `c4lc_uenum.c` (both flags, and multi-character constants) and
 at both sizes ("a 2 b 3"). test-c4fc holds c4fc's images and `-c` objects
 of `c4lc_uenum.c` to c4lc's, without its typedef (`-D NOTYPEDEF`).
 
+### 14.18 The editors' gaps (E1, 2026-12-11)
+
+What the probe for vi, nano, mc, vim and their libraries found c4lc
+refusing (the plan's section 3, C1-C10; one-construct units in helios
+`~/gate/editors/probe/t/gaps*`). The ports build with c4lc only, so c4fc
+has the two that are shared code (C4, C10) and none of the rest:
+
+- **C1, a declarator in parentheses that group nothing.** glib writes `int
+  (g_bit_nth_lsf) (gulong mask, gint nth_bit);` for every function a macro
+  may stand in for, vim `char_u *(names[])` and, in a struct and as a
+  global, `char_u *((*fn)(expand_T *, int))`. After a declarator's stars,
+  `( D )` with D starting with a name (no typedef's) or another `(` is
+  taken out of the token stream, and D read as if written without it
+  (`p:unparen`, called by `p:stars`): only a `*` inside could bind less
+  tightly than what follows, and `(*` is left to the function pointer
+  declarator. It replaces M12's `(name)`, which took a lone name and only
+  in a block. Not taken: `int (*a[3]);`, a pointer declarator in
+  parentheses with nothing after them ("parameter list of a function
+  pointer expected"), which none of the sources writes.
+- **C2, `_Static_assert (CONST, "message");`**, at file scope and in a
+  block, and `static_assert`, C23's spelling (`p:sassert`): the constant
+  is worked out by `p:const` and must not be 0, or the compile stops with
+  "static assertion failed: message". The message may be left out. Not in
+  a struct's members.
+- **C3, offsetof in a static initializer** (ncurses's `lib_screen.c`,
+  glib's `gbytes.c`): libc.h's `((int)&((T *)0)->m)`. `p:constaddr` had it
+  in constant expressions; a global's initializer goes through `p:cfold`,
+  whose `p:cflv` wanted a named object under the `->`. From a constant
+  pointer, `(int ADDR TYPE)`, a member's address is now that number plus
+  the member's offset, an element's plus the index times the element's
+  size, and an array member decays to it (`p:cflv`, `p:cfdecay`).
+- **C4, a comment over a backslash-newline inside a `#define`** (glib's
+  `gmacros.h`, which every glib unit includes). The lexer splices a
+  backslash-newline outside comments; inside one it counted a new line,
+  which ended the directive in the middle of the comment. In the
+  preprocessor's mode `lex:skipblock` now counts it as a splice (c4fc's
+  `SKIP-BLOCK`, through `CMT-SPLICE?`, the same).
+- **C5, a label just before `case` or `default`** (mc's `hotlist.c`, `l1:
+  case 3:`): the label labels an empty statement, and the switch's body
+  reads the case as its next item, as it does a label before `}`.
+- **C6, a block's brace list that calls a static function, under `-O`**
+  (mc's `QUICK_*` dialog macros, `.text = fit(lab(cur), 25)` in a union in
+  a struct in an array, in an inner block). T2's walk for what a body
+  refers to (`t:refs`) took a list's head for an operator, and a brace
+  list's items are a list of lists, so the first item was never looked
+  in. A function only it called was dropped as dead, and the generator
+  said "undefined identifier". A list headed by a list is walked whole now.
+- **C7, `__builtin_alloca` under `?:`, `&&`, `||` or a comma, or more than
+  once in a statement** (glib's `g_alloca0(n)`, `(n) == 0 ? NULL :
+  memset(alloca(n), 0, n)`, and `g_newa0` over it in `goption.c`). The
+  allocation still cannot happen in the middle of an expression
+  (busybox-port.md section 9, O4: sp may only be moved with nothing of the
+  expression on the stack), so each is made ahead of the statement, in the order they
+  are written, and its address kept in a temporary for the call to read
+  (`g:allocahoist`, `g:allocatab`). One that might not be evaluated must
+  have a size whose working out has no effects and cannot fault: names,
+  constants, sizeof, casts and arithmetic, division only by a constant
+  other than 0 (`g:allocapure?`); so must two written alike. Such an
+  allocation takes its words whether or not its operand is evaluated,
+  which is no matter to an alloca: its memory is the frame's until the
+  return either way. A statement with one alloca, not under any of those,
+  compiles to the bytes it always did. Still refused: an alloca in a `return`, an
+  `if`'s or a loop's condition. c4fc is unchanged, so it refuses these.
+- **C9, where an error is.** c4lc numbers every file it reads, `-g` or not
+  (`lex:locs`; the sizes and CRCs `-g`'s map wants only with `-g`,
+  `lex:srcmap`), so a parse error says "c4lc: FILE:LINE: ...", the file
+  compiled too, and a header's own line where it said a line with no file;
+  in a source gcc -E has been through, the markers' file and line. The
+  preprocessor's messages say the directive's or the macro's place
+  (`pp:at`), and the generator's the function's, "(in function f,
+  FILE:LINE)" (`p:fnat`). With the markers honoured, `#line` now sets
+  `__LINE__` without `-g` too, as gcc has it.
+- **C10, where c4fc's errors are.** Most of its messages gave no place.
+  Each in pp.f, parse.f, gen.f, types.f and tree.f now ends " at
+  FILE:LINE" (`.AT`): the token the parser is at, or the one the
+  preprocessor's walk took last (`WHERE-T`). Those that had `.WHERE`
+  already keep it. Messages from after the parse (emit.f's "a function was
+  called but never defined") still give none.
+- **C8, variable-length arrays**, was left: an alloca would do the
+  storage, but `sizeof` of one and its storage given back at the end of
+  its block, in a loop, would not be C's. None of the four programs needs
+  one.
+
+The probe run again with these (the plan's section 3 has the counts) met
+three more, and two are done here:
+
+- **`sizeof` over a parameter, and through `&`, in a block's constant**:
+  glib's `g_clear_pointer (&dir->dirp, closedir)` asserts `sizeof *(&dir->
+  dirp) == sizeof (gpointer)`, by `_Static_assert` or, through c4lc's own
+  preprocessor (gmacros.h's other arm), as an array's size in a typedef.
+  `p:lvars` had a function's locals for `p:gvar`; it starts with its
+  parameters now (`p:pvars`), and `p:ctyof` takes `&X`, a pointer to X's
+  type, unless X is an array (`p:carray?`), whose type here is its
+  element's pointer.
+- **`#warning`** (gmain.c, through c4lc's preprocessor) is passed over, as
+  c4fc's `D-NOP` always did.
+- Left: **a long long constant wider than a word at 32 bits**: gtree.c's
+  `_Static_assert (((1ULL) << (40 - 2)) >= 4294967295U, ...)`. `p:const`
+  folds in the target's word, so at 32 bits the shift loses its top and
+  the assertion fails. 64-bit constants there are two words, as the
+  generator has them (14.7); the constant folder does not.
+
+Tests: `c4lc_edgaps.c` (C1-C7) against gcc's golden at both sizes, plain,
+`-O` and `-minline`; `c4lc-where.sh lc` (C9: c4lc.lisp and c4sc-host32, a
+header two deep, the file, the generator, the preprocessor, gcc -E's
+markers) in test-c4lc, and `c4lc-where.sh fc` (C10) in test-c4fc, which
+also holds c4fc's preprocessor to c4lc's on `c4lc_edgaps.c`.
+
 ## 15. Source maps: `-g` (track S, S0-S2, 2026-10-24)
 
 docs/c4-explorer.md §2 is the design. This section records what c4lc does.

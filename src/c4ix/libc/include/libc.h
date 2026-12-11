@@ -17,8 +17,8 @@
 // fcntl (net.c and netdb.c: sys/socket.h, netdb.h and the rest); and
 // posix.c's signals with handlers, alarm and setitimer, termios over the
 // console's raw mode, execvp, readlink, realpath, mkstemp and strftime
-// (signal.h, termios.h and the rest). What is not (yet): locales, wide
-// characters and longjmp. docs/c4ix-design.md lists the gaps.
+// (signal.h, termios.h and the rest). What is not (yet): a locale but C's
+// (characters are bytes) and longjmp. docs/c4ix-design.md lists the gaps.
 //
 // Floating point is math.h's: the math functions, and strtod, strtof and
 // atof too, which C puts in stdlib.h. A unit that says float or double
@@ -43,6 +43,8 @@
 #define L_tmpnam 20         // tmpnam's names: tmp<pid>.<n>
 #define TMP_MAX 10000
 #define PATH_MAX 256
+#define NAME_MAX 63         // a file name's longest: the VFS keeps 64 bytes, its 0 too (VN_NAME_MAX)
+#define P_tmpdir "/tmp"     // where tmpnam's and mkstemp's names may go
 #define IOV_MAX 1024     // limits.h's: an iovec array's longest, as Linux's
 #define CHARCLASS_NAME_MAX 14   // [[:name:]]'s longest (regex)
 #define RE_DUP_MAX 255          // a{n,m}'s largest
@@ -108,23 +110,94 @@ extern int errno;
 // each thread's own (docs/c4ix-threads.md): the first thread's is errno
 int *__c4ix_errno();
 #define errno (*__c4ix_errno())
-enum {
-    EPERM = 1, ENOENT = 2, ESRCH = 3, EINTR = 4, EIO = 5, EBADF = 9, ECHILD = 10,
-    EAGAIN = 11, ENOMEM = 12, EACCES = 13, EEXIST = 17, ENOTDIR = 20, EISDIR = 21,
-    EINVAL = 22, EMFILE = 24, ENOSPC = 28, ESPIPE = 29, EROFS = 30, EPIPE = 32,
-    ERANGE = 34, ENOSYS = 38, ENOTEMPTY = 39, ENOEXEC = 8, EFAULT = 14, ENOTTY = 25,
-    EDOM = 33, ENAMETOOLONG = 36, ENXIO = 6, E2BIG = 7, EXDEV = 18, ENODEV = 19, ENFILE = 23,
-    ETXTBSY = 26, EFBIG = 27, EMLINK = 31, ENOLCK = 37, ELOOP = 40, ENOMSG = 42, EOVERFLOW = 75,
-    EILSEQ = 84,
-    // the network's (net.c), Linux's numbers
-    ENOTSOCK = 88, EDESTADDRREQ = 89, EMSGSIZE = 90, ENOPROTOOPT = 92, EPROTONOSUPPORT = 93,
-    ESOCKTNOSUPPORT = 94, EOPNOTSUPP = 95, EAFNOSUPPORT = 97, EADDRINUSE = 98, EADDRNOTAVAIL = 99,
-    ENETUNREACH = 101, ECONNABORTED = 103, ECONNRESET = 104, EISCONN = 106, ENOTCONN = 107,
-    ETIMEDOUT = 110, ECONNREFUSED = 111, EHOSTUNREACH = 113, EALREADY = 114, EINPROGRESS = 115,
-    ENOBUFS = 105, ESHUTDOWN = 108, EHOSTDOWN = 112,
-    // the rest of Linux's that programs name (Busybox's hush: EBUSY)
-    ENOTBLK = 15, EBUSY = 16, EDEADLK = 35, EIDRM = 43, ENOSTR = 60, ENODATA = 61, ETIME = 62, ENOSR = 63, ENOLINK = 67, EPROTO = 71, EMULTIHOP = 72, EBADMSG = 74, EPROTOTYPE = 91, ENETDOWN = 100, ENETRESET = 102, ETOOMANYREFS = 109, ESTALE = 116, EDQUOT = 122, ECANCELED = 125, EOWNERDEAD = 130, ENOTRECOVERABLE = 131
-};
+// POSIX's codes, Linux's numbers, as macros: #if sees them (vim asks
+// #ifdef EINTR), as it does the mode bits below
+#define EPERM            1
+#define ENOENT           2
+#define ESRCH            3
+#define EINTR            4
+#define EIO              5
+#define EBADF            9
+#define ECHILD           10
+#define EAGAIN           11
+#define ENOMEM           12
+#define EACCES           13
+#define EEXIST           17
+#define ENOTDIR          20
+#define EISDIR           21
+#define EINVAL           22
+#define EMFILE           24
+#define ENOSPC           28
+#define ESPIPE           29
+#define EROFS            30
+#define EPIPE            32
+#define ERANGE           34
+#define ENOSYS           38
+#define ENOTEMPTY        39
+#define ENOEXEC          8
+#define EFAULT           14
+#define ENOTTY           25
+#define EDOM             33
+#define ENAMETOOLONG     36
+#define ENXIO            6
+#define E2BIG            7
+#define EXDEV            18
+#define ENODEV           19
+#define ENFILE           23
+#define ETXTBSY          26
+#define EFBIG            27
+#define EMLINK           31
+#define ENOLCK           37
+#define ELOOP            40
+#define ENOMSG           42
+#define EOVERFLOW        75
+#define EILSEQ           84
+// the network's (net.c), Linux's numbers
+#define ENOTSOCK         88
+#define EDESTADDRREQ     89
+#define EMSGSIZE         90
+#define ENOPROTOOPT      92
+#define EPROTONOSUPPORT  93
+#define ESOCKTNOSUPPORT  94
+#define EOPNOTSUPP       95
+#define EAFNOSUPPORT     97
+#define EADDRINUSE       98
+#define EADDRNOTAVAIL    99
+#define ENETUNREACH      101
+#define ECONNABORTED     103
+#define ECONNRESET       104
+#define EISCONN          106
+#define ENOTCONN         107
+#define ETIMEDOUT        110
+#define ECONNREFUSED     111
+#define EHOSTUNREACH     113
+#define EALREADY         114
+#define EINPROGRESS      115
+#define ENOBUFS          105
+#define ESHUTDOWN        108
+#define EHOSTDOWN        112
+// the rest of Linux's that programs name (Busybox's hush: EBUSY)
+#define ENOTBLK          15
+#define EBUSY            16
+#define EDEADLK          35
+#define EIDRM            43
+#define ENOSTR           60
+#define ENODATA          61
+#define ETIME            62
+#define ENOSR            63
+#define ENOLINK          67
+#define EPROTO           71
+#define EMULTIHOP        72
+#define EBADMSG          74
+#define EPROTOTYPE       91
+#define ENETDOWN         100
+#define ENETRESET        102
+#define ETOOMANYREFS     109
+#define ESTALE           116
+#define EDQUOT           122
+#define ECANCELED        125
+#define EOWNERDEAD       130
+#define ENOTRECOVERABLE  131
 #define EDEADLOCK EDEADLK
 #define EWOULDBLOCK EAGAIN
 #define ENOTSUP EOPNOTSUPP
@@ -136,6 +209,9 @@ enum { O_RDONLY = 0, O_WRONLY = 1, O_RDWR = 2, O_ACCMODE = 3,
        O_CREAT = 256, O_TRUNC = 512, O_NONBLOCK = 2048, O_APPEND = 4096, O_EXCL = 8192,
        O_NOCTTY = 16384,        // a terminal opened is not made the caller's own (a pty's)
        O_DIRECTORY = 65536 };   // libc's alone (open: a directory, or ENOTDIR)
+// the old names for O_NONBLOCK, System V's and BSD's (nano, ncurses)
+#define O_NDELAY O_NONBLOCK
+#define FNDELAY  O_NONBLOCK
 enum { STDIN_FILENO = 0, STDOUT_FILENO = 1, STDERR_FILENO = 2 };
 // Linux's number; C4IX has no links to follow, so it changes nothing
 enum { O_NOFOLLOW = 131072 };
@@ -212,7 +288,7 @@ int  unlockpt(int fd);
 char *ptsname(int fd);
 int  ptsname_r(int fd, char *buf, int n);
 int  chroot(char *path);    // EPERM
-int  fchdir(int fd);        // ENOSYS
+int  fchdir(int fd);        // the kernel's: into the directory FD is open on
 int  symlink(char *target, char *path);    // EPERM: there are no links
 // /proc/self/exe and /proc/N/exe, which name the task's program; else EINVAL
 int  readlink(char *path, char *buf, int n);
@@ -220,6 +296,46 @@ int  pause();
 unsigned int alarm(unsigned int s);
 char *ttyname(int fd);
 int  ttyname_r(int fd, char *buf, int n);
+// the login's name: $LOGNAME, which login and sshd set, else the user's
+// (users.c), else 0
+char *getlogin();
+// the machine's name (netdb.c; netdb.h has them too): unistd.h's, as POSIX has it
+int  gethostname(char *name, size_t len);
+int  sethostname(char *name, size_t len);
+int  killpg(int pg, int sig);       // kill(-PG): PG's every task
+// The system's limits (posix.c), by glibc's numbers, as macros: #ifdef
+// sees them (glib asks #ifdef _SC_NPROCESSORS_ONLN). sysconf answers
+// these, and -1 (EINVAL) for any other; CHILD_MAX is -1 alone, "no
+// limit". pathconf and fpathconf answer the same for every file
+#define _SC_ARG_MAX           0
+#define _SC_CHILD_MAX         1
+#define _SC_CLK_TCK           2      // times()'s: 100
+#define _SC_NGROUPS_MAX       3
+#define _SC_OPEN_MAX          4      // a task's descriptors, 64
+#define _SC_STREAM_MAX        5
+#define _SC_VERSION           29     // 200809
+#define _SC_PAGESIZE          30     // 4096
+#define _SC_PAGE_SIZE         30
+#define _SC_LINE_MAX          43
+#define _SC_RE_DUP_MAX        44     // RE_DUP_MAX
+#define _SC_IOV_MAX           60     // IOV_MAX
+#define _SC_GETGR_R_SIZE_MAX  69
+#define _SC_GETPW_R_SIZE_MAX  70
+#define _SC_LOGIN_NAME_MAX    71
+#define _SC_TTY_NAME_MAX      72
+#define _SC_NPROCESSORS_CONF  83     // the machine's processors
+#define _SC_NPROCESSORS_ONLN  84
+#define _SC_HOST_NAME_MAX     180
+#define _PC_MAX_CANON         1      // a terminal's line: 255
+#define _PC_MAX_INPUT         2
+#define _PC_NAME_MAX          3      // NAME_MAX
+#define _PC_PATH_MAX          4      // PATH_MAX
+#define _PC_CHOWN_RESTRICTED  6      // 1
+#define _PC_NO_TRUNC          7      // 1: a longer name is refused, not cut
+#define _PC_VDISABLE          8      // 0, which turns a c_cc character off
+long sysconf(int name);
+long pathconf(char *path, int name);
+long fpathconf(int fd, int name);
 
 // ---- processes: vfork and exec, as a machine without an MMU has them ----
 // vfork's child shares the parent's memory until it calls execve or
@@ -243,24 +359,35 @@ enum { WNOHANG = 1, WUNTRACED = 2 };
 #define WIFSIGNALED(s) (WTERMSIG(s) != 0)
 #define WIFSTOPPED(s)  0
 
-// stat: what C4IX can say about a file. The first four are where they
-// always were. Modes are made up, the VFS having none: 0755 for
-// directories and programs, 0644 for files; uid and gid are 0.
+// a time to the nanosecond (time.h's; struct stat's times are these)
+struct timespec { time_t tv_sec; long tv_nsec; };
+
+// stat: what C4IX can say about a file. Modes are the kernel's: a disk's
+// file's own, or made up (0755 for directories and programs, 0644 for
+// files); uid and gid are 0. The times are timespecs, as POSIX 2008 has
+// them, and st_mtime and the rest name their seconds, as glibc's do. The
+// kernel keeps a file's mtime alone, to the second: it is all three, and
+// tv_nsec is 0. (Since the editors' E2, 2026-12-11: a program built
+// before then reads the fields after st_size from the wrong places, and
+// must be built again.)
 struct stat {
     int st_mode;
     int st_size;
-    int st_mtime;
+    struct timespec st_mtim;
     int st_nlink;
     int st_ino;         // the same for two names of one file (link)
     int st_dev;         // 1, the RAM filesystem; 2, a host file; 0, the console or a pipe
     int st_uid;
     int st_gid;
     int st_rdev;
-    int st_atime;
-    int st_ctime;
+    struct timespec st_atim;
+    struct timespec st_ctim;
     int st_blksize;
     int st_blocks;      // 512-byte blocks
 };
+#define st_atime st_atim.tv_sec
+#define st_mtime st_mtim.tv_sec
+#define st_ctime st_ctim.tv_sec
 // a mode's bits, POSIX's values, as macros: #if sees them (Busybox's
 // mode_string.c checks them so). C4IX makes directories, files, the
 // console's character device and pipes; the rest are named for programs.
@@ -301,6 +428,17 @@ struct stat {
 int  stat(char *path, struct stat *st);
 int  lstat(char *path, struct stat *st);   // stat: there are no symbolic links
 int  fstat(int fd, struct stat *st);
+// Setting a file's times (posix.c): C4IX keeps none a program may set, so
+// these say whether the file is there and change nothing, as utimes does.
+// TIMES may be 0, and a tv_nsec may be UTIME_NOW or UTIME_OMIT (Linux's).
+// utimensat's DIRFD is AT_FDCWD, or any when PATH is absolute; FLAGS is 0
+// or AT_SYMLINK_NOFOLLOW (there are no links)
+#define UTIME_NOW  1073741823     // (1 << 30) - 1
+#define UTIME_OMIT 1073741822     // (1 << 30) - 2
+#define AT_FDCWD (-100)
+#define AT_SYMLINK_NOFOLLOW 256
+int  futimens(int fd, struct timespec *times);
+int  utimensat(int dirfd, char *path, struct timespec *times, int flags);
 
 // ---- string ----
 int   strlen(char *s);
@@ -337,12 +475,15 @@ char *stpncpy(char *d, char *s, int n);
 char *mempcpy(char *d, char *s, int n);
 char *strsep(char **sp, char *delim);
 char *strcasestr(char *h, char *n);
+char *memmem(char *h, int hn, char *n, int nn);   // N's NN bytes in H's HN, or 0
+int   strverscmp(char *a, char *b);   // GNU's: digits as numbers, "a9" before "a10" (musl's)
 
 // ---- ctype ----
 int isalpha(int c); int isdigit(int c); int isalnum(int c); int isspace(int c);
 int isupper(int c); int islower(int c); int isxdigit(int c); int isprint(int c);
 int ispunct(int c); int iscntrl(int c); int isgraph(int c); int isblank(int c);
 int toupper(int c); int tolower(int c);
+int isascii(int c);         // 0 to 127
 
 // ---- wide characters (wchar.c): the C locale's, a byte each ----
 #ifndef __cplusplus           // C++ has wchar_t built in (c4cxx makes it long)
@@ -381,6 +522,13 @@ wctype_t wctype(char *name);
 int iswctype(wint_t c, wctype_t t);
 wctrans_t wctrans(char *name);
 wint_t towctrans(wint_t c, wctrans_t t);
+// the columns a character takes on a terminal (musl's, after Unicode's
+// tables): 0 to 255 as this locale has them -- 1 if printable (iswprint),
+// 0 for the 0, else -1, as glibc's C locale says -- and the rest as
+// Unicode does, 0, 1 or 2, for the UTF-8 to come. wcswidth: the sum of N
+// at most, -1 if one is not printable
+int wcwidth(wchar_t wc);
+int wcswidth(wchar_t *s, int n);
 
 // ---- files: modes, owners, nodes (posix.c). chmod is the kernel's;
 // there are no owners (everyone is root), so chown changes nothing; umask
@@ -420,11 +568,13 @@ int   setenv(char *name, char *value, int overwrite);
 int   unsetenv(char *name);
 int   putenv(char *s);          // NAME=VALUE itself (kept), or NAME alone, out
 int   clearenv();
-// environ: NAME=VALUE each, ending in 0 (stdlib.c). A shared library hands
-// programs functions, not data: so `extern char **environ;` is a
-// declaration of this, and environ an lvalue as POSIX's is.
-char ***__c4ix_environ();
-#define environ (*__c4ix_environ())
+// environ: NAME=VALUE each, ending in 0 (stdlib.c), libc's own copy of
+// what execve gave, set before main. getenv and the rest work on it, and
+// execv passes it: a program may change its strings or set it to a vector
+// of its own, and they follow. (The loader gives a program libc's globals
+// as it does stdin: each task its own.)
+extern char **environ;
+char ***__c4ix_environ();       // &environ, for programs built before it was one
 int   system(char *cmd);
 int   rand();
 void  srand(unsigned int seed);
@@ -433,6 +583,7 @@ unsigned long long strtoull(char *s, char **end, int base);
 long long atoll(char *s);
 char *realpath(char *path, char *out);
 int   mkstemp(char *tmpl);
+int   mkstemps(char *tmpl, int suffixlen);   // its XXXXXX before SUFFIXLEN bytes
 int   mallopt(int param, int value);       // accepted, and nothing done
 
 // ---- stdio ----
@@ -475,8 +626,11 @@ int   fileno(FILE *f);
 int   setvbuf(FILE *f, char *buf, int mode, int size);
 enum { _IOFBF = 0, _IOLBF = 1, _IONBF = 2 };
 int   getline(char **line, int *cap, FILE *f);
+int   getdelim(char **line, int *cap, int delim, FILE *f);
 long  ftell(FILE *f);
 int   fseek(FILE *f, long off, int whence);
+off_t ftello(FILE *f);          // ftell and fseek: an off_t is a word, as a long is
+int   fseeko(FILE *f, off_t off, int whence);
 void  rewind(FILE *f);
 int   sscanf(char *s, char *fmt, ...);
 int   fscanf(FILE *f, char *fmt, ...);
@@ -550,11 +704,18 @@ typedef struct __c4ix_dir {
     char *names;            // each entry's name, 64 bytes each
     char *dirs;             // ... and whether it is a directory
     int n;
+    int fd;                 // dirfd's, opened when asked for (or fdopendir's); else -1
 } DIR;
 DIR *opendir(char *path);
 struct dirent *readdir(DIR *d);
 void rewinddir(DIR *d);
-int closedir(DIR *d);
+int closedir(DIR *d);       // and dirfd's descriptor
+int dirfd(DIR *d);          // a descriptor of the directory (open's, O_DIRECTORY)
+DIR *fdopendir(int fd);     // the directory FD is (fchdir's); the DIR has FD now
+// the entries FILTER takes (all, if 0), sorted by CMP, into *LIST, each and
+// the list malloc'd; their count, or -1. alphasort: by name, strcoll's order
+int scandir(char *path, struct dirent ***list, int filter, int cmp);
+int alphasort(struct dirent **a, struct dirent **b);
 
 // ---- time ----
 time_t time(time_t *t);
@@ -567,6 +728,12 @@ struct tm {
 struct tm *gmtime(time_t *t);
 struct tm *localtime(time_t *t);
 time_t mktime(struct tm *tm);
+time_t timegm(struct tm *tm);     // mktime: the time zone is UTC
+// the time zone, UTC's: tzset sets nothing, and these say so
+extern char *tzname[2];           // "UTC", "UTC"
+extern long timezone;             // 0
+extern int daylight;              // 0
+void tzset();
 #ifndef __C4IX_CLOCK_T
 #define __C4IX_CLOCK_T 1
 typedef long clock_t;     // time.h's, as sys/times.h's
@@ -579,7 +746,6 @@ int strftime(char *s, int max, char *fmt, struct tm *tm);
 // "Thu Jan  1 00:00:00 1970\n", as C has it (in a buffer of the library's)
 char *asctime(struct tm *tm);
 char *ctime(time_t *t);
-struct timespec { time_t tv_sec; long tv_nsec; };
 int nanosleep(struct timespec *req, struct timespec *rem);
 // Linux's clock numbers. CLOCK_REALTIME is the date where the machine has
 // one (docs/c4ix-tls.md), and time() with it; else the seconds since the

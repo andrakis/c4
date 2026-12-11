@@ -3,7 +3,7 @@
 // editing and echo, raw bytes with VMIN and VTIME, CR and NL, the console's
 // ESC _ T modes), sessions with a controlling terminal and a foreground
 // group that Ctrl-C and Ctrl-\ signal, the size and SIGWINCH, and the
-// hang-up. Its output is compared with ptytest.txt (libjs/tests/
+// hang-up, and a full terminal's EAGAIN. Its output is compared with ptytest.txt (libjs/tests/
 // test-libjs.sh, with the MMU and without; src/c4pc/test-c4pc.sh), and
 // every line says what it checks. Children are this program again, by
 // vfork and execv, so it runs the same without the MMU:
@@ -219,6 +219,37 @@ static void test_raw() {
 }
 
 // what the console's modes, ESC _ T mode ESC \, do on a pty
+// a full terminal: the master's writes with O_NONBLOCK, raw and nothing
+// reading the slave, until its queue has no room: -1 and errno EAGAIN (since
+// S5; before, write left errno as it was)
+static void test_full() {
+    struct termios t, was;
+    char b[1024];
+    int f, fs, n, r, total, e;
+    tcgetattr(s, &was);
+    memcpy((char *)&t, (char *)&was, sizeof(struct termios));
+    cfmakeraw(&t);
+    tcsetattr(s, TCSANOW, &t);
+    f = fcntl(m, F_GETFL, 0);
+    fcntl(m, F_SETFL, f | O_NONBLOCK);
+    memset(b, 'x', sizeof(b));
+    total = 0; e = 0; r = 0;
+    errno = ENOENT;
+    for (n = 0; n < 400; n++) {
+        r = write(m, b, sizeof(b));
+        if (r < 0) { e = errno; break; }
+        total = total + r;
+    }
+    printf("full: the master's writes stop 1 KB on %d, errno EAGAIN %d\n", r < 0 && total >= 1024, e == EAGAIN);
+    fcntl(m, F_SETFL, f);
+    // what the slave holds, read away
+    fs = fcntl(s, F_GETFL, 0);
+    fcntl(s, F_SETFL, fs | O_NONBLOCK);
+    while (read(s, b, sizeof(b)) > 0) ;
+    fcntl(s, F_SETFL, fs);
+    tcsetattr(s, TCSANOW, &was);
+}
+
 static void test_escape() {
     struct termios t;
     char b[64];
@@ -451,6 +482,7 @@ int main(int argc, char **argv) {
     if (m < 0 || s < 0) { printf("ptytest: no pair\n"); return 1; }
     test_cooked();
     test_raw();
+    test_full();
     test_escape();
     test_size();
     test_jobs();

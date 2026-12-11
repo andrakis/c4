@@ -16,7 +16,7 @@ server. This document tracks that work. The reviewed plan, with its decisions, i
 | **S2** | password logins: `dropbear -F -E`, a shell on a pty or a command, its status back | done, below |
 | **S3** | keys and `sshd on`: each machine its own host key, made when turned on; `/etc/rc`; root's keys in `/root/.ssh`; keys only | done, below |
 | **S4** | reaching the machines: `vm ssh` from VM 0, a guest inside (NAT) and a bridged one, VM 0 itself, dbclient; the first PuTTY try | done, below |
-| S5 | accelerators for the crypto | to do |
+| **S5** | accelerators: each crypto primitive handed to the host, natively and on the page, the same set as TLS's; a login in under a second | done, below |
 | S6 | scp and forwarding | to do |
 | S7 | sftp | later |
 | J | job control: `fg`, `bg`, Ctrl+Z, a session keeper | later |
@@ -832,9 +832,11 @@ with C4IX installed on its IDE disk, booting the hypervisor with the control on 
 6. **The first login.** PuTTY: Session, VM 0's address, port 22, SSH; Connection > Data,
    "Auto-login username" `root`. Open. PuTTY shows the server's key, `ssh-ed25519 255 SHA256:...`:
    it must be the fingerprint `sshd key` printed. Accept, and give the password. (A login takes a
-   while: the 32-bit C4IX does the key exchange and signature in bytecode. S5 is the cure.)
+   while: the 32-bit C4IX does the key exchange and signature in bytecode. Since S5, a CD built
+   after it logs in in under a second.)
 7. **Keys only.** In that PuTTY session: type `sshd add '` (with the space and a quote), paste
-   the public line (a right click), type `'`, Enter. `sshd on -s`: the server again, keys only. Log in again: with Pageant
+   the public line (a right click), type `'`, Enter. `sshd on -s`: the server again, keys only.
+   Log in again: with Pageant
    running, PuTTY uses the key and asks no password.
 8. **A guest, bridged.** In the PuTTY session on VM 0:
 
@@ -873,3 +875,207 @@ with C4IX installed on its IDE disk, booting the hypervisor with the control on 
 - **RSA keys are refused:** ed25519 only, for you and for the servers.
 - **No password through `vm ssh`:** a guest without a key asks for one only at its own screen
   (`vm attach s1`, then `sshd on`; Ctrl+Alt+Home back).
+
+## S5: accelerators
+
+A login spent nearly all its time in the crypto, as c4m bytecode: at 200 MHz a 32-bit password
+login took 19 s and a key login 32 s. S5 hands each primitive to the host, as C4IX's own
+accelerators (`os/c4ix`, `docs/accel.md` 7) already did for the boot's CRC and inflater. A login now
+takes a fraction of a second on every machine. Dropbear's C stays, and runs wherever the machine has
+no accelerators, or they are turned off.
+
+### Where the time went
+
+A profile build of Dropbear (never committed: helios `~/gate/ssh5/t/prof.py`) adds each
+primitive's and each phase's `__c4_cycles()` to a counter, and logs them as a session ends. Machine
+milliseconds at 200 MHz, one session each, accelerators off:
+
+| | 32-bit, password login | 32-bit, key login | 64-bit, password login | 64-bit, key login |
+|---|---:|---:|---:|---:|
+| X25519, twice (the key pair, the shared secret) | 7,470 | 7,470 | 773 | 774 |
+| Ed25519 sign (the host key's signature) | 6,304 | 6,304 | 657 | 660 |
+| Ed25519 verify (the client's signature) | | 12,588 | | 1,314 |
+| `crypt`, `$5$` (5,000 rounds of SHA-256) | 2,252 | | 3,282 | |
+| SHA-256 and SHA-512 blocks, ChaCha20, Poly1305 | 45 | 36 | 46 | 47 |
+| **the login, end to end** (helios's clock) | **19.1 s** | **32.1 s** | **4.5 s** | **2.6 s** |
+
+A 1 MB scp, in machine milliseconds of the session's own crypto:
+
+| | 32-bit | 64-bit |
+|---|---:|---:|
+| chacha20-poly1305: ChaCha20 / Poly1305 | 1,486 / 3,027 | 2,761 / 385 |
+| aes256-ctr with hmac-sha2-256: AES blocks / SHA-256 blocks | 3,871 / 3,136 | 4,709 / 4,226 |
+
+So the key exchange and the host key's signature were nearly all of a 32-bit password login, the
+`$5$` check most of the rest, and a key login added the client signature's check, the biggest
+single piece. At 64 bits the order was the same, smaller, but the `$5$` check came first: a 64-bit
+c4m masks every 32-bit result. (A first login also shares the machine with the boot's unpacking,
+which `--no-osaccel` makes slow too; the timings wait for it.)
+
+### The operations
+
+One set for SSH now and TLS later (`docs/c4ix-tls.md`, TLS4 and TLS5): each is a primitive, not a
+protocol, so libtomcrypt, curve25519.c, the libc's `crypt` and later mbedTLS call the same numbers.
+They are in the `c4ix` module after libarc's two. `src/c4ix/include/c4ix_accel.h` documents each
+one's arguments; `src/c4ix/accel.mjs` has them on the page, `src/c4pc/cxcrypt.c` natively (listed in
+`accel.c`).
+
+| op | macro | what | its caller here |
+|---|---|---|---|
+| 2 | `cx_sha256` | SHA-256's compression of n 64-byte blocks into the state | libtomcrypt `sha256_compress`; `crypt`'s `$5$` |
+| 3 | `cx_sha512` | SHA-512's, n 128-byte blocks | `sha512_compress`; `crypt`'s `$6$` |
+| 4 | `cx_chacha20` | ChaCha20's keystream (RFC 8439) over whole blocks, a 32- or 64-bit counter; stops before a counter would wrap | `chacha_crypt` |
+| 5 | `cx_poly1305` | Poly1305's whole blocks into the accumulator, poly1305-donna's 26-bit limbs, the same limbs as its C | `_poly1305_block` |
+| 6 | `cx_aes` | AES encryption of n blocks with FIPS-197's round keys (10, 12 or 14 rounds) | `rijndael_ecb_encrypt` |
+| 7 | `cx_x25519` | RFC 7748's X25519 | `dropbear_curve25519_scalarmult` |
+| 8 | `cx_ed25519_base` | the encoding of [s]B | the key pair's public key, a signature's R |
+| 9 | `cx_ed25519_check` | the encoding of [s]B - [h]A from A's, or -1 where A is no point | `dropbear_ed25519_verify` |
+| 10 | `cx_aes_ctr` | AES in CTR mode over whole blocks, a big-endian 128-bit counter incremented before each block (libtomcrypt's) or after (NIST's, mbedTLS's) | `ctr_encrypt` (aes128-ctr, aes256-ctr) |
+
+- **Each gives the same bytes as the C it stands in for.** Poly1305 leaves the very limbs the C
+  would. ChaCha20 stops where `chacha_crypt` would refuse. `cx_ed25519_check` finds a key no point
+  exactly where TweetNaCl's `unpackneg` does (y at or above p, or no x).
+- **Hooks at the lowest point**, patch `0005-c4ix-accel`. The compression's, block's, mode's or
+  scalar multiply's function asks `cx_find()` first and returns after the operation, or runs its
+  own C. What stays C: `rijndael_setup`, HMAC, the hashes' padding, the AEAD's framing, CTR's part
+  blocks, and Ed25519's hashing and its reductions mod L.
+- **The libc's `crypt`:** musl's `processblock` for `$5$` and `$6$` asks too
+  (`src/c4ix/libc/crypt.c`, `musl/patches/0002-c4ix-sha-accel.patch`).
+- **Asked each time:** `cx_find()` before each piece of work, so the switch (`--no-osaccel`,
+  `&osaccel=0`, the desktop's Settings, `cx_os()`) takes effect at once.
+
+### Constant time
+
+Nothing in either implementation branches on a secret or looks a table up with one.
+- **The field mod 2^255 - 19, natively:** TweetNaCl's, as Dropbear's curve25519.c has it: 16 limbs
+  of 16 bits in 64-bit integers, swaps by mask, a ladder of fixed length.
+- **On the page:** int32 arithmetic only. No BigInt, whose speed follows the value. No `>>> 0`,
+  whose value can leave V8's small integers. Every sum is truncated with `| 0` or bounded below 2^31
+  by construction:
+  - the field is 17 limbs of 15 bits in an `Int32Array`. A product of two limbs, below 2^32, goes
+    as `Math.imul` gives it into two columns, its low 15 bits and the rest. 2^255 folds in as 19.
+    Differences add 2p first, so nothing is negative.
+  - Poly1305's 58-bit sums are made in 13-bit digits, each product of 13- and 15-bit halves (below
+    2^30) split into two digits.
+  - SHA-512's 64-bit sums go 16 bits at a time, as tweetnacl-js does.
+- **AES** looks nothing up. SubBytes is computed four bytes a word: the inverse in GF(2^8) as
+  x^254 by eleven multiplications, then the affine map. That costs speed (below). The key schedule
+  stays libtomcrypt's C, once a key.
+- **Branches that remain** are on public values only: a loop's bounds, a verification's key and
+  result, a block counter.
+
+### Tests
+
+- **`make test-dropbear`:**
+  - `libjs/tests/cxcrypt.mjs`: the page's operations on a machine of plain memory, 1,307 checks.
+    Against node's crypto: SHA-2 at many lengths and in two calls; ChaCha20 with a counter about to
+    wrap, in place, and its 64-bit counter across 2^32; AES-128/192/256 and FIPS-197 C.3; AES-CTR
+    both ways round, across a carry and a wrap; X25519's RFC 7748 vectors and its 1,000 iterations;
+    Ed25519's public keys, R and checks against node's signatures. Poly1305 against a BigInt one
+    (the test's only BigInt).
+  - `dbkat -C`, the known answers with the accelerators off (Dropbear's C), then `dbkat` with them
+    on: both are `dbkat.txt`'s lines, at 32 and 64 bits.
+  - `dbkat -x 6`: random inputs through every primitive as Dropbear calls it, off and then on, the
+    same bytes. SHA-2 and HMAC in pieces; AES-128 and -256 CTR across a counter's carry; ChaCha20's
+    64-bit counter across 2^32 and a 32-bit one run to its end; Poly1305 in three
+    pieces and all ones; a chacha20-poly1305@openssh.com packet sealed and opened; X25519 and Ed25519
+    key pairs, signatures, checks and refusals (three rounds). Then `crypt`'s `$5$` and `$6$`
+    against OpenSSL's answers, both ways.
+  - `DB_LIBJS=1` runs the 32-bit session on libjs too.
+- **A whole login's bytes** (helios `~/gate/ssh5/t/transcript.sh`). Test-only builds seed
+  Dropbear's PRNG from a fixed string (`seedpatch.py`): C4IX's dropbear, and gcc's `dbclient` on
+  helios. The client logs in with a key, then a password (both chacha20-poly1305), then the key over
+  aes256-ctr and hmac-sha2-256, through a proxy that keeps each direction's bytes. With the
+  accelerators and without, every byte is the same: on c4pc-host, c4pc-host64w and libjs, and
+  libjs's are c4pc-host's. (The 64-bit bytes differ from the 32-bit ones: Dropbear's PRNG hashes an
+  `unsigned int`, 8 bytes there.)
+- **`make test-ssh`, `test-sshd` and `test-c4pc-ssh`** as before, now with the accelerators.
+
+### Timing at 200 MHz
+
+**A login, and a 1 MB scp each way** (helios's clock, OpenSSH's ssh and scp on helios, C4IX at
+`-hz 200` with the MMU, `~/gate/ssh5/t/login.sh`). Before is the same build with `--no-osaccel`.
+Each scp is a connection of its own, its key login included.
+
+| | c4pc-host (32-bit) | c4pc-host64w (64-bit) | libjs (32-bit, node) |
+|---|---|---|---|
+| password login | 19.1 s → **0.42 s** | 4.5 s → **0.31 s** | 38.2 s → **0.74 s** |
+| key login | 32.1 s → **0.18 s** | 2.6 s → **0.17 s** | 64.2 s → **0.18 s** |
+| scp to, chacha20-poly1305 | 36.4 s → 0.73 s | 5.7 s → 0.76 s | 72.6 s → 1.90 s |
+| scp from, chacha20-poly1305 | 36.2 s → 0.70 s | 5.6 s → 0.70 s | 70.6 s → 2.58 s |
+| scp to, aes256-ctr | 38.4 s → 1.61 s | 11.2 s → 1.55 s | 72.7 s → 2.85 s |
+| scp from, aes256-ctr | 37.9 s → 1.59 s | 11.1 s → 1.54 s | 71.9 s → 1.92 s |
+
+Without the login, a megabyte went at 0.24 MB/s with chacha20-poly1305 and 0.16 MB/s with
+aes256-ctr at 32 bits; now 1.8 and 0.7 MB/s. What is left is Dropbear's own C for each packet, and
+the host's AES (below).
+
+**Through the hypervisor** (`make test-c4pc-ssh`, QEMU KVM c4pc, S4's table before):
+
+| | c4pc.elf (32-bit) | c4pc64.elf (64-bit) |
+|---|---|---|
+| `vm ssh b on -s` | 11.1 s → **1.3 s** | 9.7 s → **1.3 s** |
+| ssh b (NAT, `vm forward`) | 41.2 s → **0.2 s** | 34.5 s → **0.2 s** |
+| ssh VM 0 | 44.9 s → **0.2 s** | 39.2 s → **0.3 s** |
+| dbclient VM 0 → b | 81.9 s → **0.8 s** | 74.5 s → **0.8 s** |
+| ssh -J VM 0 b | 87.3 s → **0.3 s** | 77.7 s → **0.2 s** |
+
+The whole test took 706 s, from 1,110 s. `make test-ssh`'s login and command: 0.8 s at 32 bits
+(19.1 s before) and 0.5 s at 64 (5.0 s); `make test-sshd`'s `sshd on -s`: 0.8 s (8.0 s and 1.4 s).
+
+**Each primitive** (`dbbench`, machine cycles; before is S0's table):
+
+| | 32-bit | 64-bit |
+|---|---|---|
+| X25519 | 0.88 G → **836** | 0.18 G → **749** |
+| Ed25519 key pair | 1.25 G → **24 k** | 0.13 G → **64 k** |
+| Ed25519 sign, 100 bytes | 1.26 G → **8.1 M** (40 ms: the reduction mod L, in C) | 0.13 G → **1.4 M** |
+| Ed25519 verify | 2.51 G → **2.4 M** | 0.26 G → **0.2-0.75 M** (runs differ) |
+| SHA-256 | 503 → **33** cycles a byte | 704 → **56** |
+| SHA-512 | 4,937 → **16** | 316 → **29** |
+| HMAC-SHA-256 | 509 → **33** | 713 → **49** |
+| AES-128-CTR | 572 → **0.3** cycles a byte | 692 → **1.1** |
+| AES-256-CTR | 765 → **0.3** | 931 → **0.4** |
+| chacha20-poly1305 | 853 → **1.7-2.5** | 524 → **3.0-3.2** |
+
+**What they cost the host**, which the machine does not see (one cycle each):
+
+| | native (c4pc, helios's gcc -O2) | the page (node 26) |
+|---|---|---|
+| SHA-256 | 149 MB/s | 65 MB/s |
+| SHA-512 | 170 MB/s | 12 MB/s |
+| ChaCha20 | 371 MB/s | 34 MB/s |
+| Poly1305 | | 40 MB/s |
+| AES-256 (CTR) | 1.3 MB/s | 1.3 MB/s |
+| X25519 | 1.1 ms | 3.3 ms |
+| Ed25519 [s]B | 1.8 ms | 4.6 ms |
+
+AES is the slow one: its S-box computed, for constant time, rather than looked up. PuTTY prefers
+aes256-ctr, so a PuTTY session moves about a megabyte a second at best; OpenSSH prefers
+chacha20-poly1305.
+
+### What else it took
+
+- **`write` sets `errno`** (`src/c4ix/lib/libc4ix.c`, `libc/unix.c`). C4IX's `write` was
+  libc4ix's bare system call, so a -1 left `errno` as the call before it had it. Dropbear writes to
+  non-blocking sockets and ptys, and takes anything but `EAGAIN` as a broken connection. With the
+  accelerators it sends fast enough to fill a connection's send ring, and an scp from a libjs
+  machine ended with "Error writing: No such file or directory" (a stale `ENOENT`). A big paste into
+  a pty could do the same. Now libc4ix's `write` calls a hook for its -1, which libc names from a
+  constructor: `EAGAIN` with `O_NONBLOCK`, `EINTR` when a handler cut it short. A program of libc4ix
+  alone, and the bare libc (`bareu.c`), are unchanged. `ptytest` fills a terminal to check it.
+- **The 64-bit disk** (`.c4pc/disk64.tar`) follows libtomcrypt's, libtommath's and musl's files too.
+- **Found, then fixed in c4lc (2026-12-11):** at 64 bits, `++` of an `unsigned int` at 2^32 - 1
+  stored 0 but gave 2^32 as its value. So libtomcrypt's own ChaCha20 never carried its 64-bit
+  counter into the high word there, and never reported a 32-bit counter's wrap (only after 2^32
+  blocks, 256 GB, in one packet; the accelerator was right). c4lc and c4fc now cut the value
+  (docs/c4lc-design.md 14.1, `src/tests/c4lc_u32.c`), and `dbkat -x` crosses 2^32 at both sizes.
+
+### What is left
+
+- **For TLS:** GHASH (GCM is not in this Dropbear), P-256 and P-384, modexp; and mbedTLS's callers
+  (`docs/c4ix-tls.md`).
+- **A faster constant-time AES:** a bitsliced one (as BearSSL's `aes_ct`) would be many times the
+  computed S-box's speed.
+- **Ed25519's scalars mod L** stay C: 40 ms of a 32-bit signature, 7 ms at 64.
+- **The post-quantum key exchanges** (sntrup761, ML-KEM-768) stay off, as in S0.

@@ -1241,7 +1241,7 @@ C4SC_BACK_DIFF := c4_jailbreak factorial hello puts reverse \
                   tests c4lc_l2 global test_gcscan test-oisc test_printf \
                   c4lc_m4 c4lc_m4q c4lc_m4v c4lc_m7 c4lc_ll c4lc_m9 c4lc_m9lc \
                   c4lc_m10 c4lc_m10lc c4lc_m11lc c4lc_m12lc c4lc_m13lc \
-                  c4lc_linit c4lc_linitlc c4lc_h16 c4lc_u8
+                  c4lc_linit c4lc_linitlc c4lc_h16 c4lc_u8 c4lc_u32
 test-c4sc-back: c4sc-host c4sp $(C4RLINK) $(C4M)
 	@fail=0; for b in $(C4SC_BACK_DIFF); do \
 	   f=$(TESTS)/$$b.c; \
@@ -1910,13 +1910,15 @@ C4FC_GEN_SWEEP := hello puts reverse test_basic test_continue \
                   test_static test_switch tests c4lc_l2 global \
                   test_gcscan vararg2 test_vprintf c4_jailbreak \
                   c4lc_m4 c4lc_m4q c4lc_m4v c4lc_m4std c4lc_m7 c4lc_ll \
-                  c4lc_m7fwd c4lc_m9 c4lc_m10 c4lc_linit c4lc_h16 c4lc_u8
+                  c4lc_m7fwd c4lc_m9 c4lc_m10 c4lc_linit c4lc_h16 c4lc_u8 \
+                  c4lc_u32
 
 test-c4fc: c4th c4th.c4r $(C4M) c4sp c4mp c4 c4l.c $(C4RDUMP)
 	# -D, -U and -I spaced and joined (-DNAME, -UNAME, -IDIR) in c4lc and
 	# c4sc-host, the same image; then c4fc's -U, which must make it too
 	sh src/tests/c4lc-flags.sh
 	sh src/tests/c4lc-decl.sh
+	sh src/tests/c4lc-where.sh fc
 	./c4th $(C4FC_ALL) -e ': GO C4FC-INIT -P S" ONE" -D S" TWO=2" -D S" GONE" -D S" GONE" -U S" src/tests/flagsinc" -I S" src/tests/c4lc_flags.c" C4FC ; GO' > .flags_fc.c4r
 	cmp .flags_s.c4r .flags_fc.c4r && echo "  c4fc: -U, the same image" && rm -f .flags_s.c4r .flags_fc.c4r
 	./c4th $(C4FC_LIB) src/c4fc/tests/dsl.f | cmp - src/c4fc/tests/expected/dsl.txt
@@ -1984,6 +1986,11 @@ test-c4fc: c4th c4th.c4r $(C4M) c4sp c4mp c4 c4l.c $(C4RDUMP)
 	./c4sp src/c4sp/lisp/c4lc-ppdump.lisp $(TESTS)/c4lc_pp.c > .c4fc_a.txt
 	./c4th $(C4FC_LIB) src/c4fc/pp.f -e ': GO 67108864 ARENA-INIT PP-RESET S" $(TESTS)/c4lc_pp.c" PP-FILE DUMP-PPTOKENS ; GO' > .c4fc_b.txt
 	head -n -1 .c4fc_a.txt | cmp - .c4fc_b.txt
+	# ... and E1's c4lc_edgaps.c, whose #define has a comment over a
+	# backslash-newline (C4: glib's gmacros.h): one logical line in both
+	./c4sp src/c4sp/lisp/c4lc-ppdump.lisp $(TESTS)/c4lc_edgaps.c | head -n -1 > .c4fc_ea.txt
+	./c4th $(C4FC_LIB) src/c4fc/pp.f -e ': GO 67108864 ARENA-INIT PP-RESET S" $(TESTS)/c4lc_edgaps.c" PP-FILE DUMP-PPTOKENS ; GO' | cmp - .c4fc_ea.txt
+	rm -f .c4fc_ea.txt
 	# ... and with CR LF line ends, where a backslash before one
 	# continues the line as before a LF (c4lc's test-c4lc does the same)
 	sed 's/$$/\r/' $(TESTS)/c4lc_pp.c > .c4fc_crlf.c
@@ -2879,7 +2886,8 @@ PHONY += framebench
 # layer over the machine's own opcodes (src/c4ix/libc/bare.c) for
 # libc4ix's. opcodes.c and bare.c are compiled without -fno-builtin:
 # there, open, read, malloc and the rest are the opcodes.
-LIBC_BARE   := string stdlib stdio unix fp math bareu
+# wchar.c: C's locale and wide characters, which the PDCurses demos ask for
+LIBC_BARE   := string stdlib stdio unix fp math wchar bareu
 LIBC_BARECC := $(call lc32,-c 400000) -O $(IMG_G) -c -I src/c4ix/libc/include -I src/c4ix/libc
 libc-bare-objs: $(LIBC_BARE:%=.libc-bare/libc-%.c4o) .libc-bare/libc-opcodes.c4o .libc-bare/libc-bare.c4o
 .libc-bare/libc-opcodes.c4o .libc-bare/libc-bare.c4o: .libc-bare/libc-%.c4o: src/c4ix/libc/%.c $(C4LC_LISP) .img_g | $(LC32_BIN)
@@ -3379,7 +3387,7 @@ test-c4mp: c4m c4mp c4mp.c4r c4mp-smp0.c4r c4mp-smp1.c4r c4mp-deadlock.c4r $(TES
 # flags, so that it can be held against libjs; c4pc.elf is a multiboot
 # kernel for QEMU, Bochs, GRUB, or the DOS loader (C4PC.COM, for DOSBox).
 C4PC_SRC  := src/c4pc
-C4PC_MODS := engine mmu smp par accel dev cdrom gui font heap fmt fpu drive util inflate snd opl net nat dhcp \
+C4PC_MODS := engine mmu smp par accel cxcrypt dev cdrom gui font heap fmt fpu drive util inflate snd opl net nat dhcp \
 	games/blood games/doom games/duke3d games/quake games/rott games/sbk games/sw games/tyrian games/wolf3d
 C4PC_HDRS := $(C4PC_SRC)/c4pc.h $(C4PC_SRC)/clib.h $(C4PC_SRC)/font.h $(C4PC_SRC)/accel.h $(C4PC_SRC)/snd.h
 # The display's faces (font.c), as tables mkfont.py makes from the system's
@@ -3450,9 +3458,10 @@ C4PC_ISO64 := c4pcw64.elf .c4pc/disk64.tar $(C4PC_SRC)/pc/grub-disk64.cfg
 # The 64-bit system's disk: C4IX, its libraries, programs, desktop and
 # toolchain compiled by lc64 (disk64.sh, build-images.sh's counterpart)
 C4PC_D64_SRCS := $(wildcard src/c4ix/*.c src/c4ix/*.h src/c4ix/lib/*.c src/c4ix/include/* src/c4ix/user/*.c \
-	src/c4ix/user/desktop/* src/c4ix/libc/*.c src/c4ix/libc/include/*.h src/winkit/* libjs/guest/*) src/c4bb/fs/c4ix.vfs.txt
+	src/c4ix/user/desktop/* src/c4ix/libc/*.c src/c4ix/libc/musl/* src/c4ix/libc/include/*.h src/winkit/* libjs/guest/*) src/c4bb/fs/c4ix.vfs.txt
 # Dropbear's sources (docs/c4ix-ssh.md): its server is on both disks
-DB_SRCS := third_party/dropbear/FILES third_party/dropbear/localoptions.h third_party/dropbear/config.h $(wildcard third_party/dropbear/src/*.[ch])
+DB_SRCS := third_party/dropbear/FILES third_party/dropbear/localoptions.h third_party/dropbear/config.h $(wildcard third_party/dropbear/src/*.[ch]) \
+	$(shell find third_party/dropbear/libtomcrypt third_party/dropbear/libtommath -name "*.[ch]")
 .c4pc/disk64.tar: c4ix.c4r c4sc.c4r c4cc cpp.c4r c4ke.c4r $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) $(C4PC_SRC)/disk64.sh $(C4PC_D64_SRCS) $(DB_SRCS) tools/db-build.sh
 	bash $(C4PC_SRC)/disk64.sh
 	tar --format=ustar --sort=name -C .c4pc/disk64 -cf $@ .
@@ -3499,7 +3508,7 @@ C4PC_DESK_MODS := shell tools host term files taskmgr apps edit hl explore wall 
 # disk over the images' own: what is linked against either finds its
 # functions by name (loader.c), and this one has the other's all. With it,
 # nettest, which test-c4pc-outside runs (src/c4ix/libc/tests)
-C4PC_LIBC := string stdlib stdio unix fp math net netdb posix wchar regcomp regexec tremem fnmatch crypt users
+C4PC_LIBC := string stdlib stdio unix fp math net netdb posix wchar regcomp regexec tremem fnmatch crypt users musl
 .c4pc/lib/libc.c4s: $(patsubst %,$(SRCS)/c4ix/libc/%.c,$(C4PC_LIBC)) $(wildcard $(SRCS)/c4ix/libc/musl/*) $(SRCS)/c4ix/libc/opcodes.c $(SRCS)/c4ix/libc/sys.h \
 		$(wildcard $(SRCS)/c4ix/libc/include/*.h $(SRCS)/c4ix/libc/include/*/*.h) $(SRCS)/c4ix/lib/libc4ix.c $(SRCS)/c4ix/include/c4ix_user.h
 	mkdir -p .c4pc/lib
@@ -3790,7 +3799,7 @@ libc4ix.c4s: libc4ix.c4l
 # libc: C4IX's C library, a shared library (src/c4ix/libc). -fno-builtin
 # but for opcodes.c, with libc4ix's syscall layer linked in, and -fpic
 # throughout, so C4IX loads its code once for every task.
-C4IX_LIBC := string stdlib stdio unix fp math net netdb posix wchar regcomp regexec tremem fnmatch crypt users
+C4IX_LIBC := string stdlib stdio unix fp math net netdb posix wchar regcomp regexec tremem fnmatch crypt users musl
 libc.c4s: $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) $(C4IX_LIBC:%=$(C4IX_SRC)/libc/%.c) $(wildcard $(C4IX_SRC)/libc/musl/*) $(C4IX_SRC)/libc/opcodes.c $(wildcard $(C4IX_SRC)/libc/include/*.h $(C4IX_SRC)/libc/include/*/*.h) $(C4IX_SRC)/libc/sys.h $(C4IX_SRC)/lib/libc4ix.c
 	for m in $(C4IX_LIBC); do \
 	  $(call lc64,) -O $$([ $$m = crypt ] && echo -conforming) -fno-builtin -fpic -c -I $(C4IX_SRC)/libc/include -I $(C4IX_SRC)/libc $(C4IX_SRC)/libc/$$m.c .c4ix_libc_$$m.c4o > /dev/null || exit 1; \
@@ -4089,6 +4098,7 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	# srcmap_link.c (test-srcmap's, which include a header) are excluded,
 	# and so are c4lc_bfl.c, whose -mms-bitfields structs are under #ifdef,
 	# and c4lc_typedef_paren.c (c4lc-decl.sh's), whose names are macros,
+	# and c4lc_edgaps.c and c4lc_where.c (E1's), which use macros too,
 	# because they are only
 	# meaningful with -P, c4lc_pp.c being the L9 preprocessor test (this
 	# sweep deliberately runs without it); the vararg tests go through
@@ -4096,7 +4106,7 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	for f in src/tests/*.c; do \
 		case $$f in \
 		*/genfloat.c|*/test_illins.c) continue;; \
-		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c) continue;; \
+		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c) continue;; \
 		*/oldtest_vararg*.c|*/oldvararg3.c|*/test_vprintf.c|*/vararg*.c) \
 			$(PREPROC) $$f > .c4lc_pp.c 2>/dev/null; \
 			./c4sp src/c4sp/lisp/c4lc-ast.lisp -check .c4lc_pp.c | grep -q "^parse ok" || exit 1;; \
@@ -4260,6 +4270,21 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	   $(call lc32,) -P $$o $(TESTS)/$$f.c .c4lc_b.c4r > /dev/null || exit 1; \
 	   ./c4m32 load-c4r.c -- .c4lc_b.c4r | cmp - $$e || exit 1; \
 	done; done
+	# E1, the editors' gaps (docs/c4lc-design.md): declarators in
+	# parentheses, _Static_assert, offsetof in a static initializer, a
+	# comment over a backslash-newline in a #define, a label before case, a
+	# block's brace list calling static functions (-O), and alloca under ?:
+	# or twice in a statement. gcc's answers, by the Lisp at 64 bits and
+	# lc32 at 32, plain, -O and -minline; then where c4lc's messages say an
+	# error is (c4lc-where.sh)
+	@for fl in "" "-O" "-minline"; do \
+	   ./c4sp src/c4sp/lisp/c4lc.lisp -P $$fl $(TESTS)/c4lc_edgaps.c .c4lc_b.c4r > /dev/null || exit 1; \
+	   ./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-edgaps.txt || exit 1; \
+	   $(call lc32,) -P $$fl $(TESTS)/c4lc_edgaps.c .c4lc_b.c4r > /dev/null || exit 1; \
+	   ./c4m32 load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-edgaps.txt || exit 1; \
+	   echo "  edgaps ok, gcc's answers at 32 and 64 bits: c4lc $$fl"; \
+	 done
+	sh src/tests/c4lc-where.sh lc
 	# L9: c4lc's own preprocessor. First the feature battery against
 	# committed gcc-verified output (includes, object- and
 	# function-like macros, line continuation, nesting, #ifdef/#ifndef
@@ -4375,10 +4400,12 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	 done
 	# LH LHU SH LSR LCU (docs/c4-16bit.md): shorts at every alignment, the
 	# values of their assignments and post-increments, an unsigned >> by a
-	# run-time count, unsigned chars beside signed ones, and long long
-	# division by every size of divisor (c4lc_lldiv) -- on c4m at both
-	# word sizes, libjs and the c4bb sim, against gcc's answers
-	@for t in h16 u8 lldiv; do for fl in "" "-O"; do \
+	# run-time count, unsigned chars beside signed ones, unsigned ints
+	# wrapping at 2^32 in the values of ++, --, x++, x-- and the compound
+	# assignments (c4lc_u32: a 64-bit host's ++x of 0xFFFFFFFF was 2^32),
+	# and long long division by every size of divisor (c4lc_lldiv) -- on
+	# c4m at both word sizes, libjs and the c4bb sim, against gcc's answers
+	@for t in h16 u8 u32 lldiv; do for fl in "" "-O"; do \
 	   ./c4sp src/c4sp/lisp/c4lc.lisp $$fl $(TESTS)/c4lc_$$t.c .c4lc_b.c4r > /dev/null || exit 1; \
 	   ./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-$$t.txt || exit 1; \
 	   $(call lc32,) $$fl $(TESTS)/c4lc_$$t.c .c4lc_b.c4r > /dev/null || exit 1; \

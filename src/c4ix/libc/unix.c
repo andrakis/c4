@@ -115,6 +115,12 @@ int close(int fd) { return uclose(fd) < 0 ? fail(EBADF) : 0; }
 // bare machine's libc says EBADF (bareu.c)
 int __libc_io_errno(int fd);
 int read(int fd, char *buf, int n) { int r; r = uread(fd, buf, n); return r < 0 ? fail(__libc_io_errno(fd)) : r; }
+// write is libc4ix's, which knows no errno: it calls this for its -1, so a
+// full socket or terminal with O_NONBLOCK is EAGAIN as for read (Dropbear
+// took the errno before it as a broken connection: docs/c4ix-ssh.md, S5)
+extern void (*__c4ix_write_err)(int fd);
+static void write_err(int fd) { errno = __libc_io_errno(fd); }
+void __attribute__((constructor)) __unix_write_err() { __c4ix_write_err = write_err; }
 
 // A RAM file seeks; anything else is a pipe, the console or a host file
 int lseek(int fd, int off, int whence) {
@@ -252,9 +258,10 @@ static void stat_fill(struct stat *s, int *st) {
     memset((char *)s, 0, sizeof(struct stat));
     s->st_mode = st[ST_MODE];
     s->st_size = st[ST_SIZE];
-    s->st_mtime = st[ST_MTIME];
-    s->st_atime = st[ST_MTIME];
-    s->st_ctime = st[ST_MTIME];
+    // the kernel keeps the mtime alone, to the second (memset: no nanoseconds)
+    s->st_mtim.tv_sec = st[ST_MTIME];
+    s->st_atim.tv_sec = st[ST_MTIME];
+    s->st_ctim.tv_sec = st[ST_MTIME];
     s->st_nlink = st[ST_NLINK];
     s->st_ino = st[ST_INO];
     s->st_dev = st[ST_DEV];
@@ -292,6 +299,7 @@ DIR *opendir(char *path) {
     if (st[0] != 1) { errno = ENOTDIR; return 0; }
     if (!(d = (DIR *)malloc(sizeof(DIR)))) { errno = ENOMEM; return 0; }
     memset((char *)d, 0, sizeof(DIR));
+    d->fd = -1;
     if (!(d->ent = (struct dirent *)malloc(sizeof(struct dirent)))) { free((char *)d); errno = ENOMEM; return 0; }
     strncpy(d->path, path, 255);
     d->path[255] = 0;
@@ -333,12 +341,57 @@ struct dirent *readdir(DIR *d) {
 void rewinddir(DIR *d) { d->index = 0; }
 
 int closedir(DIR *d) {
+    if (d->fd >= 0) close(d->fd);
     if (d->names) free(d->names);
     if (d->dirs) free(d->dirs);
     free((char *)d->ent);
     free((char *)d);
     return 0;
 }
+
+// a descriptor of D's directory, opened the first time it is asked for
+// (fchdir and fstat take it), closed with D
+int dirfd(DIR *d) {
+    if (d->fd < 0) d->fd = open(d->path, O_RDONLY | O_DIRECTORY);
+    return d->fd;
+}
+
+// PATH's entries that FILTER takes (all, with no FILTER), each a copy,
+// sorted by CMP (qsort's, on the pointers) if there is one
+int scandir(char *path, struct dirent ***list, int filter, int cmp) {
+    DIR *d;
+    struct dirent *e, *c, **v, **nv;
+    int n, cap;
+    if (!(d = opendir(path))) return -1;
+    cap = 16;
+    if (!(v = (struct dirent **)malloc(cap * sizeof(int)))) { closedir(d); errno = ENOMEM; return -1; }
+    n = 0;
+    while ((e = readdir(d))) {
+        if (filter && !filter(e)) continue;
+        if (n == cap) {
+            cap = cap * 2;
+            if (!(nv = (struct dirent **)realloc((char *)v, cap * sizeof(int)))) break;
+            v = nv;
+        }
+        if (!(c = (struct dirent *)malloc(sizeof(struct dirent)))) break;
+        memcpy((char *)c, (char *)e, sizeof(struct dirent));
+        v[n++] = c;
+    }
+    if (e) {
+        // out of memory: none of it
+        while (n) free((char *)v[--n]);
+        free((char *)v);
+        closedir(d);
+        errno = ENOMEM;
+        return -1;
+    }
+    closedir(d);
+    if (cmp && n > 1) qsort((char *)v, n, sizeof(int), cmp);
+    *list = v;
+    return n;
+}
+
+int alphasort(struct dirent **a, struct dirent **b) { return strcoll((*a)->d_name, (*b)->d_name); }
 
 // ---- getopt: POSIX's, with "--" and grouped flags ----
 
@@ -442,16 +495,17 @@ int getopt_long(int argc, char **argv, char *opts, struct option *lo, int *idx) 
 // The calendar from seconds since 1970, by days: Howard Hinnant's
 // civil_from_days, which needs nothing but integer division
 static struct tm the_tm;
-struct tm *gmtime(time_t *t) {
+// (into OUT: timegm uses it, and leaves gmtime's own alone, as glibc's does)
+struct tm *gmtime_r(time_t *t, struct tm *out) {
     int s, days, z, era, doe, yoe, doy, mp, y;
     s = *t;
     days = s / 86400;
     s = s % 86400;
     if (s < 0) { s = s + 86400; days = days - 1; }
-    the_tm.tm_hour = s / 3600;
-    the_tm.tm_min = s / 60 % 60;
-    the_tm.tm_sec = s % 60;
-    the_tm.tm_wday = (days % 7 + 11) % 7;           // 1970-01-01 was a Thursday
+    out->tm_hour = s / 3600;
+    out->tm_min = s / 60 % 60;
+    out->tm_sec = s % 60;
+    out->tm_wday = (days % 7 + 11) % 7;           // 1970-01-01 was a Thursday
     z = days + 719468;
     era = (z >= 0 ? z : z - 146096) / 146097;
     doe = z - era * 146097;
@@ -459,31 +513,41 @@ struct tm *gmtime(time_t *t) {
     y = yoe + era * 400;
     doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     mp = (5 * doy + 2) / 153;
-    the_tm.tm_mday = doy - (153 * mp + 2) / 5 + 1;
-    the_tm.tm_mon = mp < 10 ? mp + 2 : mp - 10;
-    if (the_tm.tm_mon <= 1) y = y + 1;
-    the_tm.tm_year = y - 1900;
+    out->tm_mday = doy - (153 * mp + 2) / 5 + 1;
+    out->tm_mon = mp < 10 ? mp + 2 : mp - 10;
+    if (out->tm_mon <= 1) y = y + 1;
+    out->tm_year = y - 1900;
     // day of the year: days since this year's 1 January
     z = (y - 1) * 365 + (y - 1) / 4 - (y - 1) / 100 + (y - 1) / 400;   // days to it from year 0's
-    the_tm.tm_yday = (days + 719162) - z;
-    the_tm.tm_isdst = 0;
-    return &the_tm;
+    out->tm_yday = (days + 719162) - z;
+    out->tm_isdst = 0;
+    return out;
 }
+struct tm *gmtime(time_t *t) { return gmtime_r(t, &the_tm); }
 struct tm *localtime(time_t *t) { return gmtime(t); }
 
-// ... and back: days from civil
-time_t mktime(struct tm *tm) {
+// ... and back: days from civil. Fields out of range count on (a month
+// past 11 is the next year's, a 32nd day the next month's), and *TM is
+// then made the time's own, wday and yday too, as glibc's timegm does.
+// The time zone is UTC, so mktime is timegm
+time_t timegm(struct tm *tm) {
     int y, m, era, yoe, doy, doe, days;
-    y = tm->tm_year + 1900;
-    m = tm->tm_mon + 1;
+    time_t t;
+    y = tm->tm_year + 1900 + tm->tm_mon / 12;
+    m = tm->tm_mon % 12;
+    if (m < 0) { m = m + 12; y = y - 1; }
+    m = m + 1;
     if (m <= 2) y = y - 1;
     era = (y >= 0 ? y : y - 399) / 400;
     yoe = y - era * 400;
     doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + tm->tm_mday - 1;
     doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     days = era * 146097 + doe - 719468;
-    return days * 86400 + tm->tm_hour * 3600 + tm->tm_min * 60 + tm->tm_sec;
+    t = days * 86400 + tm->tm_hour * 3600 + tm->tm_min * 60 + tm->tm_sec;
+    gmtime_r(&t, tm);
+    return t;
 }
+time_t mktime(struct tm *tm) { return timegm(tm); }
 
 // The date where the machine has one (the kernel's SYS_CLOCK, from the
 // host: docs/c4ix-tls.md), else the seconds since the boot, as before

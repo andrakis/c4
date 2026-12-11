@@ -1,0 +1,111 @@
+REG_STARTEND, glibc's and the BSDs' (nano searches with it): regexec
+matches in pmatch[0]'s rm_so to rm_eo of STRING, its offsets still
+STRING's. The end is as the string's 0 is ($ matches there but for
+REG_NOTEOL); before rm_so is context, as in glibc: ^ matches at rm_so
+only when rm_so is 0 (or a newline is before it, with REG_NEWLINE), and
+\< and \b see the character before it. Not a construct: a feature.
+
+--- a/regexec.c
++++ b/regexec.c
+@@ -52,7 +52,8 @@
+ 
+ #define GET_NEXT_WCHAR() do {                                                 \
+     prev_c = next_c; pos += pos_add_next;                                     \
+-    if ((pos_add_next = mbtowc(&next_c, str_byte, MB_LEN_MAX)) <= 0) {        \
++    if (str_end && str_byte >= str_end) { next_c = 0; pos_add_next = 1; }     \
++    else if ((pos_add_next = mbtowc(&next_c, str_byte, MB_LEN_MAX)) <= 0) {   \
+         if (pos_add_next < 0) { ret = REG_NOMATCH; goto error_exit; }         \
+         else pos_add_next++;                                                  \
+     }                                                                         \
+@@ -169,12 +170,12 @@
+ static reg_errcode_t
+ tre_tnfa_run_parallel(const tre_tnfa_t *tnfa, const void *string,
+ 		      regoff_t *match_tags, int eflags,
+-		      regoff_t *match_end_ofs)
++		      regoff_t *match_end_ofs, regoff_t so, const char *str_end)
+ {
+   /* State variables required by GET_NEXT_WCHAR. */
+   tre_char_t prev_c = 0, next_c = 0;
+-  const char *str_byte = string;
+-  regoff_t pos = -1;
++  const char *str_byte = (const char *)string + so;
++  regoff_t pos = so - 1;
+   regoff_t pos_add_next = 1;
+ #ifdef TRE_MBSTATE
+   mbstate_t mbstate;
+@@ -264,8 +265,9 @@
+   for (i = 0; i < tnfa->num_states; i++)
+     reach_pos[i].pos = -1;
+ 
++  if (so > 0) mbtowc(&next_c, (const char *)string + so - 1, 1);
+   GET_NEXT_WCHAR();
+-  pos = 0;
++  pos = so;
+ 
+   reach_next_i = reach_next;
+   while (1)
+@@ -591,12 +593,13 @@
+ 
+ static reg_errcode_t
+ tre_tnfa_run_backtrack(const tre_tnfa_t *tnfa, const void *string,
+-		       regoff_t *match_tags, int eflags, regoff_t *match_end_ofs)
++		       regoff_t *match_tags, int eflags, regoff_t *match_end_ofs,
++		       regoff_t so, const char *str_end)
+ {
+   /* State variables required by GET_NEXT_WCHAR. */
+   tre_char_t prev_c = 0, next_c = 0;
+-  const char *str_byte = string;
+-  regoff_t pos = 0;
++  const char *str_byte = (const char *)string + so;
++  regoff_t pos = so;
+   regoff_t pos_add_next = 1;
+ #ifdef TRE_MBSTATE
+   mbstate_t mbstate;
+@@ -610,7 +613,7 @@
+      started from. */
+   int next_c_start;
+   const char *str_byte_start;
+-  regoff_t pos_start = -1;
++  regoff_t pos_start = so - 1;
+ #ifdef TRE_MBSTATE
+   mbstate_t mbstate_start;
+ #endif /* TRE_MBSTATE */
+@@ -638,6 +641,7 @@
+   memset(&mbstate, '\0', sizeof(mbstate));
+ #endif /* TRE_MBSTATE */
+ 
++  if (so > 0) mbtowc(&next_c, (const char *)string + so - 1, 1);
+   if (!mem)
+     return REG_ESPACE;
+   stack = tre_bt_mem_alloc(mem, sizeof(*stack));
+@@ -999,6 +1003,15 @@
+   tre_tnfa_t *tnfa = (void *)preg->TRE_REGEX_T_FIELD;
+   reg_errcode_t status;
+   regoff_t *tags = NULL, eo;
++  regoff_t so = 0;
++  const char *str_end = NULL;
++  if (eflags & REG_STARTEND)
++    {
++      if (pmatch[0].rm_so < 0 || pmatch[0].rm_eo < pmatch[0].rm_so)
++	return REG_NOMATCH;
++      so = pmatch[0].rm_so;
++      str_end = string + pmatch[0].rm_eo;
++    }
+   if (tnfa->cflags & REG_NOSUB) nmatch = 0;
+   if (tnfa->num_tags > 0 && nmatch > 0)
+     {
+@@ -1011,12 +1024,12 @@
+   if (tnfa->have_backrefs)
+     {
+       /* The regex has back references, use the backtracking matcher. */
+-      status = tre_tnfa_run_backtrack(tnfa, string, tags, eflags, &eo);
++      status = tre_tnfa_run_backtrack(tnfa, string, tags, eflags, &eo, so, str_end);
+     }
+   else
+     {
+       /* Exact matching, no back references, use the parallel matcher. */
+-      status = tre_tnfa_run_parallel(tnfa, string, tags, eflags, &eo);
++      status = tre_tnfa_run_parallel(tnfa, string, tags, eflags, &eo, so, str_end);
+     }
+ 
+   if (status == REG_OK)

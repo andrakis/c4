@@ -59,7 +59,8 @@ int *sc_call_named (char *name, int *args) {
 // extern symbol for c4rlink.
 extern int *L_lex_58conforming;
 extern int *L_lex_58pp;
-extern int *L_lex_58locs;               // -g: tokens keep their files, and the files are listed
+extern int *L_lex_58locs;               // tokens keep their files, and the files are listed (always, E1)
+extern int *L_lex_58srcmap;             // -g: the files' sizes and CRCs too
 extern int *L_lex_58files;
 int *L_lex_58file (int *a0);
 extern int *L_pp_58paths;

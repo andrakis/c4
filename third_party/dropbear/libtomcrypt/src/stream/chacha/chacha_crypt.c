@@ -13,6 +13,9 @@
  */
 
 #include "tomcrypt.h"
+#if defined(__c4__)
+#include <c4ix_accel.h>
+#endif
 
 #ifdef LTC_CHACHA
 
@@ -71,6 +74,20 @@ int chacha_crypt(chacha_state *st, const unsigned char *in, unsigned long inlen,
       out += j;
       in  += j;
    }
+#if defined(__c4__)
+   /* C4IX (docs/c4ix-ssh.md, S5): the machine's ChaCha20 for the whole blocks where it has it;
+      the C takes the last part block, and a counter about to wrap */
+   if (inlen >= 64 && st->rounds == 20) {
+      int cx = cx_find();
+      if (cx) {
+         j = 64 * (unsigned long)cx_chacha20(cx, st->input, in, out, inlen & ~63UL, st->ivlen == 8);
+         inlen -= j;
+         if (inlen == 0) { st->ksleft = 0; return CRYPT_OK; }
+         out += j;
+         in  += j;
+      }
+   }
+#endif
    for (;;) {
      _chacha_block(buf, st->input, st->rounds);
      if (st->ivlen == 8) {

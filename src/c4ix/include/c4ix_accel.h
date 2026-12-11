@@ -1,6 +1,7 @@
 // c4ix_accel.h -- C4IX's accelerators, from inside: loops its programs
-// hand to the host, in C4IX's own JavaScript (src/c4ix/accel.mjs), one
-// instruction however much they do (libjs/accel.js, docs/accel.md 7).
+// hand to the host, in C4IX's own JavaScript (src/c4ix/accel.mjs) and in
+// c4pc's C (src/c4pc/accel.c, cxcrypt.c), one instruction however much
+// they do (libjs/accel.js, docs/accel.md 7).
 //
 // ANNOUNCED, NEVER PROBED, as a game's (libjs/guest/accel.h): only where
 // INFO says the machine has the loader, and only while the machine's switch
@@ -16,6 +17,72 @@
 // cx_os(-1) is the switch as it is: 3 on, 2 off, 0 or 1 where the machine
 // has no OS accelerators (bit 1: it has); cx_os(1) and cx_os(0) turn it,
 // giving it as it was.
+//
+// THE CRYPTO PRIMITIVES (2-10; docs/c4ix-ssh.md S5, docs/c4ix-tls.md TLS4
+// and TLS5). Each is one primitive, not a protocol, so that Dropbear's
+// libtomcrypt and curve25519.c, the libc's crypt and mbedTLS call the same
+// numbers. They are constant time on every machine that has them: nothing
+// branches on a secret or looks a table up with one. Each gives the same
+// bytes as the C it stands in for, which keeps running where they are none.
+// A "32-bit value" is a word of the program, as c4lc stores an unsigned int
+// (4 bytes, 8 on the 64-bit machine); a 64-bit value is 8 bytes, low first.
+// in and out may be the same place, or apart, not otherwise overlapping.
+//
+//   cx_sha256(b, state, buf, n)   n 64-byte blocks of buf into state, 8
+//                                 32-bit values (FIPS 180-4's H0..H7)
+//   cx_sha512(b, state, buf, n)   n 128-byte blocks into state, 8 64-bit
+//                                 values (SHA-384 too: its own H)
+//   cx_chacha20(b, state, in, out, len, ctr64)
+//                                 ChaCha20's keystream (RFC 8439, 20
+//                                 rounds) xored from in into out, over the
+//                                 whole 64-byte blocks of len, from state:
+//                                 16 32-bit values, the block counter the
+//                                 13th (index 12), and with ctr64 the 13th
+//                                 and 14th as one 64-bit counter (the
+//                                 original ChaCha, chacha20-poly1305@
+//                                 openssh.com). Stops before a block whose
+//                                 counter would wrap after it. Writes the
+//                                 counter back; gives the blocks done
+//   cx_poly1305(b, h, r, in, len, final)
+//                                 Poly1305's whole 16-byte blocks of len
+//                                 into h by r, each five 32-bit values of
+//                                 26-bit limbs (poly1305-donna's 32-bit
+//                                 form, libtomcrypt's); final: the padded
+//                                 last block, without the 2^128 bit. The
+//                                 limbs left are the C's to the bit
+//   cx_aes(b, rk, rounds, in, out, n)
+//                                 AES encryption (FIPS-197) of n 16-byte
+//                                 blocks; rk the 4 * (rounds + 1) round-key
+//                                 32-bit values w[i], each with its first
+//                                 byte high (libtomcrypt's eK); rounds 10,
+//                                 12 or 14, else -1
+//   cx_aes_ctr(b, rk, rounds, ctr, in, out, n, pre)
+//                                 AES in CTR mode over n whole 16-byte
+//                                 blocks, xored from in into out; ctr 16
+//                                 bytes, one big-endian number that wraps,
+//                                 incremented before each block with pre
+//                                 (libtomcrypt's ctr_encrypt, whose counter
+//                                 is the last block's), else after it (NIST
+//                                 SP 800-38A's, mbedTLS's); written back.
+//                                 rk and rounds as cx_aes's
+//   cx_x25519(b, out, scalar, point)
+//                                 RFC 7748's X25519, 32 bytes each: the
+//                                 scalar clamped, the point's top bit
+//                                 ignored
+//   cx_ed25519_base(b, out, scalar)
+//                                 the encoding of [scalar]B, Ed25519's
+//                                 base point, the scalar 32 bytes (all 256
+//                                 bits): a public key, a signature's R
+//   cx_ed25519_check(b, out, s, h, a)
+//                                 the encoding of [s]B - [h]A from A's (a,
+//                                 32 bytes): a signature (R, s) on M is
+//                                 good when it is R, h being SHA-512(R || A
+//                                 || M) mod L. -1 where A is no point, as
+//                                 TweetNaCl's unpackneg finds it (y >= p,
+//                                 or no x), and out is not written
+//
+// Each probes all it reads and writes first, so a page that is not there
+// faults before anything is written and the instruction runs again.
 
 #ifndef __C4IX_ACCEL_H
 #define __C4IX_ACCEL_H 1
@@ -25,7 +92,16 @@ enum { CX_INFO = 0x100000, CX_FIND = 0x1000, CX_OS = 0x1001 };
 // the module's operations, by their place in its array
 enum {
     CX_CRC32 = 0,       // (crc, buf, len): libarc's arc_crc32
-    CX_INFLATE = 1      // (state): libarc's codes() loop, as far as it safely goes
+    CX_INFLATE = 1,     // (state): libarc's codes() loop, as far as it safely goes
+    CX_SHA256 = 2,      // (state, buf, n)
+    CX_SHA512 = 3,      // (state, buf, n)
+    CX_CHACHA20 = 4,    // (state, in, out, len, ctr64)
+    CX_POLY1305 = 5,    // (h, r, in, len, final)
+    CX_AES = 6,         // (rk, rounds, in, out, n)
+    CX_X25519 = 7,      // (out, scalar, point)
+    CX_ED25519_BASE = 8,    // (out, scalar)
+    CX_ED25519_CHECK = 9,   // (out, s, h, a)
+    CX_AES_CTR = 10         // (rk, rounds, ctr, in, out, n, pre)
 };
 
 #ifdef __c4_inttypes__
@@ -33,11 +109,29 @@ enum {
 #define cx_os(v) ((__c4_info() & CX_INFO) ? __c4_opcode((v), CX_OS) : 0)
 #define cx_crc32(b, crc, buf, len) __c4_opcode((crc), (buf), (len), (b) + CX_CRC32)
 #define cx_inflate(b, st) __c4_opcode((st), (b) + CX_INFLATE)
+#define cx_sha256(b, st, buf, n) __c4_opcode((st), (buf), (n), (b) + CX_SHA256)
+#define cx_sha512(b, st, buf, n) __c4_opcode((st), (buf), (n), (b) + CX_SHA512)
+#define cx_chacha20(b, st, in, out, len, c64) __c4_opcode((st), (in), (out), (len), (c64), (b) + CX_CHACHA20)
+#define cx_poly1305(b, h, r, in, len, fin) __c4_opcode((h), (r), (in), (len), (fin), (b) + CX_POLY1305)
+#define cx_aes(b, rk, nr, in, out, n) __c4_opcode((rk), (nr), (in), (out), (n), (b) + CX_AES)
+#define cx_x25519(b, out, k, u) __c4_opcode((out), (k), (u), (b) + CX_X25519)
+#define cx_ed25519_base(b, out, s) __c4_opcode((out), (s), (b) + CX_ED25519_BASE)
+#define cx_ed25519_check(b, out, s, h, a) __c4_opcode((out), (s), (h), (a), (b) + CX_ED25519_CHECK)
+#define cx_aes_ctr(b, rk, nr, ctr, in, out, n, pre) __c4_opcode((rk), (nr), (ctr), (in), (out), (n), (pre), (b) + CX_AES_CTR)
 #else
 #define cx_find() 0
 #define cx_os(v) 0
 #define cx_crc32(b, crc, buf, len) 0
 #define cx_inflate(b, st) 0
+#define cx_sha256(b, st, buf, n) 0
+#define cx_sha512(b, st, buf, n) 0
+#define cx_chacha20(b, st, in, out, len, c64) 0
+#define cx_poly1305(b, h, r, in, len, fin) 0
+#define cx_aes(b, rk, nr, in, out, n) (-1)
+#define cx_x25519(b, out, k, u) 0
+#define cx_ed25519_base(b, out, s) 0
+#define cx_ed25519_check(b, out, s, h, a) (-1)
+#define cx_aes_ctr(b, rk, nr, ctr, in, out, n, pre) (-1)
 #endif
 
 #endif

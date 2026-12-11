@@ -7,6 +7,9 @@
  * guarantee it works.
  */
 #include "tomcrypt.h"
+#if defined(__c4__)
+#include <c4ix_accel.h>
+#endif
 
 /**
    @param sha512.c
@@ -96,6 +99,10 @@ static int  sha512_compress(hash_state * md, unsigned char *buf)
 {
     ulong64 S[8], W[80], t0, t1;
     int i;
+#if defined(__c4__)
+    /* C4IX (docs/c4ix-ssh.md, S5): the machine's compression where it has one */
+    { int cx = cx_find(); if (cx) { cx_sha512(cx, md->sha512.state, buf, 1); return CRYPT_OK; } }
+#endif
 
     /* copy state into S */
     for (i = 0; i < 8; i++) {

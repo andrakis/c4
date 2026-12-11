@@ -235,7 +235,7 @@ VARIABLE NDROP     0 NDROP !
 : FN-DEF ( a u -- i ) {: a u | i -- i :}
    a u FN-FIND TO i
    i 0< 0= IF i EXIT THEN
-   #FNS @ FNMAX < 0= IF ." c4fc: too many functions" CR ABORT THEN
+   #FNS @ FNMAX < 0= IF ." c4fc: too many functions" .AT CR ABORT THEN
    a #FNS @ CELLS FN-A + !   u #FNS @ CELLS FN-U + !
    0 #FNS @ CELLS FN-LIVE + !
    1 #FNS @ CELLS FN-T + !  0 #FNS @ CELLS FN-N + !  0 #FNS @ CELLS FN-V + !
@@ -246,7 +246,7 @@ VARIABLE NDROP     0 NDROP !
 : FN-SIG2! ( i rq pt pq -- ) {: i rq pt pq -- :}
    rq i CELLS FN-RQ + !  pt i CELLS FN-PT + !  pq i CELLS FN-PQ + ! ;
 : REF, ( a u -- ) {: a u -- :}
-   #REFS @ REFMAX < 0= IF ." c4fc: too many references" CR ABORT THEN
+   #REFS @ REFMAX < 0= IF ." c4fc: too many references" .AT CR ABORT THEN
    CURFN @ #REFS @ CELLS REF-F + !
    a #REFS @ CELLS REF-A + !   u #REFS @ CELLS REF-U + !
    1 #REFS +! ;
@@ -302,7 +302,7 @@ VARIABLE DS-ON   0 DS-ON !                \ this function's counts hold
 : DS-NOTE ( a u lhs -- ) {: a u l | i -- :}
    a u DS-FIND TO i
    i 0< IF
-      #DS @ DSMAX < 0= IF ." c4fc: too many names in one function" CR ABORT THEN
+      #DS @ DSMAX < 0= IF ." c4fc: too many names in one function" .AT CR ABORT THEN
       #DS @ TO i  1 #DS +!
       a i CELLS DS-A + !  u i CELLS DS-U + !  0 i CELLS DS-T + !  0 i CELLS DS-L + !
    THEN
@@ -397,7 +397,7 @@ CREATE DG-A DGMAX CELLS ALLOT
 CREATE DG-U DGMAX CELLS ALLOT
 VARIABLE #DG   0 #DG !
 : DG-DEF ( a u -- ) {: a u -- :}
-   #DG @ DGMAX < 0= IF ." c4fc: too many definitions" CR ABORT THEN
+   #DG @ DGMAX < 0= IF ." c4fc: too many definitions" .AT CR ABORT THEN
    a #DG @ CELLS DG-A + !  u #DG @ CELLS DG-U + !  1 #DG +! ;
 : DG-DEFINED? ( a u -- f ) {: a u -- f :}
    #DG @ 0 ?DO
@@ -411,7 +411,7 @@ CREATE PL-A PLMAX CELLS ALLOT   CREATE PL-U PLMAX CELLS ALLOT
 CREATE PL-T PLMAX CELLS ALLOT   CREATE PL-V PLMAX CELLS ALLOT
 VARIABLE #PL   0 #PL !
 : PROTO, ( a u ct va -- ) {: a u ct va -- :}
-   #PL @ PLMAX < 0= IF ." c4fc: too many prototypes" CR ABORT THEN
+   #PL @ PLMAX < 0= IF ." c4fc: too many prototypes" .AT CR ABORT THEN
    a #PL @ CELLS PL-A + !  u #PL @ CELLS PL-U + !
    ct #PL @ CELLS PL-T + !  va #PL @ CELLS PL-V + !  1 #PL +! ;
 
@@ -419,7 +419,7 @@ CREATE XG-A PLMAX CELLS ALLOT   CREATE XG-U PLMAX CELLS ALLOT
 CREATE XG-T PLMAX CELLS ALLOT   CREATE XG-G PLMAX CELLS ALLOT
 VARIABLE #XG   0 #XG !
 : EXTG, ( a u ct agg -- ) {: a u ct ag -- :}
-   #XG @ PLMAX < 0= IF ." c4fc: too many extern data" CR ABORT THEN
+   #XG @ PLMAX < 0= IF ." c4fc: too many extern data" .AT CR ABORT THEN
    a #XG @ CELLS XG-A + !  u #XG @ CELLS XG-U + !
    ct #XG @ CELLS XG-T + !  ag #XG @ CELLS XG-G + !  1 #XG +! ;
 

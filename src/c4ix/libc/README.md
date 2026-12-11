@@ -37,15 +37,16 @@ the same compiler interpreted) and `-I src/c4ix/libc/include`.
 | `include/libc.h` | the interface; `include/*.h` are the standard names for it. `sys/socket.h`, `netinet/in.h`, `netinet/tcp.h`, `arpa/inet.h`, `netdb.h`, `poll.h`, `sys/select.h`, `sys/time.h` and `sys/ioctl.h` are net.c's and netdb.c's |
 | `sys.h` | private: the libc4ix functions the library is built on |
 | `string.c` | string.h and ctype.h |
-| `stdlib.c` | `malloc` (a size word ahead of each block), `realloc`, `exit` and `atexit`, `strtol`, `qsort`, the environment: `environ` as POSIX has it, one `NAME=VALUE` vector, read in from the kernel's copy that `execve` set, which `getenv`, `setenv`, `unsetenv` and `putenv` (the caller's string, kept) work on; `rand` |
+| `stdlib.c` | `malloc` (a size word ahead of each block), `realloc`, `exit` and `atexit`, `strtol`, `qsort`, the environment: `environ` as POSIX has it, a real variable (`extern char **environ;`), libc's copy of the kernel's vector that `execve` set, made before `main`; `getenv`, `setenv`, `unsetenv` and `putenv` (the caller's string, kept) work on whatever `environ` is, a vector of the program's own too, which `setenv` copies before it changes it; `rand` |
 | `stdio.c` | `FILE`s, `fopen` and the rest, `fseek`/`ftell`/`rewind`, `fread` straight into the caller's memory for large reads, `printf` with flags, widths, precisions and every conversion but `%a`, and `scanf`/`sscanf`/`fscanf`: `d i u o x X p n c s [set] f e g a`, widths, `*`, `h hh l ll` |
 | `fp.c` | `printf`'s `%f %e %g` digits and `strtod`/`strtof`/`atof`, exact both ways (glibc's answers) |
 | `math.c` | `<math.h>`, after fdlibm: within an ulp or two of glibc, the bit-exact ones exact |
-| `unix.c` | `open` … `rename`, `lseek`, `stat` and `fstat`, `link`, `truncate`, `execve` and `waitpid`, `opendir` (which reads a directory's names at once, so `rm -r` skips none), `getopt`, `errno` and `strerror`, `time`. `vfork` is libc4ix's, since it must execute the syscall itself (`src/c4ix/sched.c`) |
+| `unix.c` | `open` … `rename`, `lseek`, `stat` and `fstat`, `link`, `truncate`, `execve` and `waitpid`, `opendir` (which reads a directory's names at once, so `rm -r` skips none), `dirfd`, `scandir` and `alphasort`, `getopt`, `errno` and `strerror`, `time`, `gmtime_r`, and `timegm` (which `mktime` is: the time zone is UTC). `vfork` is libc4ix's, since it must execute the syscall itself (`src/c4ix/sched.c`) |
 | `net.c` | BSD sockets over C4IX's network (docs/c4pc-network.md, N5): `socket` … `getsockopt`, `poll`, `select`, `fcntl`, `ioctl`, `gettimeofday`, `inet_*` and the byte order. A socket's options are kept by fd, and `dup`, `dup2` and `F_DUPFD` copy them |
-| `posix.c` | what Busybox's network applets asked for (docs/busybox-port.md §5): signals (`sigaction` … `setitimer`, a handler run on the task's stack), termios over the console's raw mode and its lines not echoed, `getpass`, a read a handler without `SA_RESTART` interrupts giving `EINTR`, `execvp`, `getppid`, `readlink`, `realpath`, `mkstemp`, `strftime`, `gmtime_r`; stubs for identities, `chroot`, `symlink`, `mmap`, `setjmp`/`longjmp` (`longjmp` aborts); for the full Busybox: `chmod`, `umask`, `chown`, `mknod` (ENOSYS), `utimes`, root's `getpwnam`/`getpwuid`, `getgroups`, `getrlimit`, `times`, `uname`, `ctime` |
-| `wchar.c` | wide characters in the C locale, a byte each: `mbtowc` and the rest, the `isw*` classes, `wctype`/`iswctype`, `towupper`/`towlower` |
-| `regcomp.c`, `regexec.c`, `tremem.c`, `fnmatch.c` | musl 1.2.5's `regcomp`, `regexec`, `regerror`, `fnmatch`, `glob` (TRE, MIT and BSD), each including its file in `musl/` (its README and COPYRIGHT). They see `size_t` unsigned, as musl does |
+| `posix.c` | what Busybox's network applets asked for (docs/busybox-port.md §5): signals (`sigaction` … `setitimer`, a handler run on the task's stack), termios over the console's raw mode and its lines not echoed, `getpass`, a read a handler without `SA_RESTART` interrupts giving `EINTR`, `execvp`, `getppid`, `readlink`, `realpath`, `mkstemp`, `strftime`; for the editors (vi, ncurses, nano: the E2 of helios `~/gate/plans/plan-editors.md`): `mkstemps`, `utime`, `utimensat`, `futimens` (which, as `utimes`, set nothing: C4IX keeps no time a program may set), `flock`, `killpg`, `getlogin`, `sysconf`, `pathconf`, `fdopendir`, `tzset` and UTC's `tzname`; stubs for identities, `chroot`, `symlink`, `mmap`, `setjmp`/`longjmp` (`longjmp` aborts); for the full Busybox: `chmod`, `umask`, `chown`, `mknod` (ENOSYS), `utimes`, root's `getpwnam`/`getpwuid`, `getgroups`, `getrlimit`, `times`, `uname`, `ctime` |
+| `wchar.c` | wide characters in the C locale, a byte each: `mbtowc` and the rest, the `isw*` classes, `wctype`/`iswctype`, `towupper`/`towlower`; and the locale, C's alone: `setlocale` ("C", "POSIX" and ""), `localeconv`, `nl_langinfo` (`locale.h`, `langinfo.h`) |
+| `musl.c` | the rest of musl's that libc takes as it is: `tsearch`, `tfind`, `tdelete`, `twalk`, `tdestroy` (`search.h`), `wcwidth` and `wcswidth` (128 to 255 as glibc's C locale has them, past 255 Unicode's widths), `strverscmp` |
+| `regcomp.c`, `regexec.c`, `tremem.c`, `fnmatch.c` | musl 1.2.5's `regcomp`, `regexec` (with glibc's `REG_STARTEND`, a patch of ours), `regerror`, `fnmatch`, `glob` (TRE, MIT and BSD), each including its file in `musl/` (its README and COPYRIGHT). They see `size_t` unsigned, as musl does |
 | `netdb.c` | the names: `getaddrinfo`, `getnameinfo`, `gethostbyname`, the services and protocols, `gethostname` and `sethostname`; DNS as `c4ix_net.h` asks it |
 | `opcodes.c` | the VM's `MALC`, `FREE`, `MCPY`, `MSET` and `MCMP`, as `__libc_*`. Compiled without `-fno-builtin` |
 | `bare.c` | `sys.h` with no C4IX: the machine's own opcodes, and C4DOS's API when there is one (below). Compiled without `-fno-builtin` |
@@ -55,7 +56,7 @@ the same compiler interpreted) and `-I src/c4ix/libc/include`.
 | `tests/pictest.c` | two at once must keep their own libc data while sharing its code (`make test-libjs`) |
 | `tests/unixtest.c` | the kernel's POSIX calls: `vfork` and `execve` with an environment, `waitpid`, `lseek`, `fstat`, `O_APPEND`/`O_EXCL`, `link`, `truncate`, signals, `alarm` and `setitimer`, `/dev/null`, `/proc/self/exe`; `tests/unixtest.txt` is its output (`make test-libjs`, with the MMU and without) |
 | `tests/forktest.c` | `fork` under the MMU: the child's copies of globals, stack and blocks at the parent's addresses, pipes, `waitpid`, exec, grandchildren, frees on either side, 200 forks without a leak; `tests/forktest.txt` is its output (`make test-libjs`, `test-c4ix-smp`); ENOSYS without the MMU |
-| `tests/regextest.c` | `regex.h` (BRE, ERE, groups, flags, errors), `fnmatch`, `glob`, wide characters and the file calls; `tests/regextest.txt` is its output (`make test-libjs`), which glibc prints too but for one error code |
+| `tests/regextest.c` | `regex.h` (BRE, ERE, groups, flags, errors, `REG_STARTEND`), `fnmatch`, `glob`, wide characters and the file calls, then the editors' (E2): errno's macros, `environ`, the locale, `wcwidth`, `search.h`, the small functions and constants; `tests/regextest.txt` is its output (`make test-libjs`), which glibc prints too (`gcc -m32 -D_GNU_SOURCE`) but for one error code and the `files:` and `c4ix:` lines |
 | `tests/nettest.c` | the sockets over loopback (TCP, UDP, ICMP, poll, select, the options, fcntl) and the names; `tests/nettest.txt` is its output (`make test-libjs`). `nettest get HOST PORT PATH` fetches a file over HTTP |
 | `BUILD.B4K` | rebuilds `libc.c4s`, `libctest`, `pictest`, `unixtest`, `forktest`, `regextest`, `nettest` and `pthreadtest` inside C4IX |
 
@@ -67,7 +68,7 @@ linked whole, not as `libc.c4s`, with the units built without `-fpic`:
 
 ```
 c4rlink prog.c4o string.c4o stdlib.c4o stdio.c4o unix.c4o fp.c4o math.c4o \
-        opcodes.c4o bare.c4o bareu.c4o -o prog.c4r
+        wchar.c4o opcodes.c4o bare.c4o bareu.c4o -o prog.c4r
 ```
 
 (`make libc-bare-objs` builds them, in `.libc-bare/libc-*.c4o`.) net.c and
@@ -95,7 +96,8 @@ for `ftell`).
   else fails with `ENOSYS`.
 - `fseek` on a stream C4IX cannot seek (a pipe, the console, a host
   file) fails and keeps what it had read ahead.
-- No locales or wide characters. `setjmp` returns 0 and `longjmp` aborts.
+- One locale, C's: a character is a byte, and `setlocale` refuses any other
+  (UTF-8 comes later). `setjmp` returns 0 and `longjmp` aborts.
   Signal handlers run (posix.c); SIGALRM without one is ignored, and
   SIGPIPE is never sent.
 - `read`'s -1 is `EAGAIN` on a descriptor with `O_NONBLOCK` and `EBADF`
@@ -109,8 +111,10 @@ for `ftell`).
 - `lseek` moves in RAM files only: a pipe, the console and a host file
   are `ESPIPE`.
 - The environment is what `execve` passed, or for a spawned task its
-  spawner's; `execv` passes the task's own. `environ` is not there yet
-  (M7d).
+  spawner's; `execv` passes the task's own (`environ`).
+- `struct stat`'s times are timespecs (`st_mtim`; `st_mtime` names its
+  seconds), all three the file's mtime, to the second. Since E2 a program
+  built against the old `struct stat` must be built again.
 - `vfork`'s child shares the parent's memory, libc's data included, until
   it calls `execve` or `_exit`. It must not call `exit` or return from the
   function that called `vfork`. `fflush` before a `vfork`, as Busybox does.

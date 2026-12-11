@@ -634,7 +634,7 @@ Not needed after all: `memrchr`, `strverscmp`, `strsignal`, and
 | `0003-no-statement-expressions` | `({ ... })`: `APPLET_INSTALL_LOC` as a conditional; `isblank`, `iscntrl`, `isspace` as static functions; `xvfork()` as `bb_c4_xvfork(vfork())` (a C4IX vfork child has a stack of its own and returns from vfork into the caller, so the call is safe); `barrier()` as nothing |
 | `0004-no-vla-c4lc` | the variable-length arrays in `libbb/progress.c` (a fixed 1000 bytes) and `httpd.c` (`xmalloc`) |
 | `0005-hush-label-before-case` | hush's goto label `case_SPECIAL_VAR_SYMBOL` just before a case label: the two swapped, which mark the same place. c4lc and c4fc take a case label only as the switch's own statement |
-| `0006-environ-macro` | `libbb.h` declares `environ` only where it is no macro. libc's is one, `(*__c4ix_environ())`: a shared library hands out functions, not data |
+| `0006-environ-macro` | `libbb.h` declares `environ` only where it is no macro. libc's was one, `(*__c4ix_environ())`, until the editors' E2 (2026-12-11) made it a variable, which the loader hands programs as it does `stdin`: the guard is harmless since |
 | `0007-hush-nofork-if` | hush's NOFORK branch under `#if`, not `if`: its condition is a constant 0, and c4lc and c4fc fold no constant condition in a function that has labels, so `run_nofork_applet`, not built, was called |
 | `0008-procps-fn-param` | `libbb/procps.c`'s `get_cached` takes a parameter of function type, `char* x2x_utoa(uid_t id)`, which C adjusts to a pointer; c4lc and c4fc take only the pointer declarator, `(*x2x_utoa)(uid_t id)`. The unit came with `FEATURE_LS_USERNAME` (2026-12-09, section 10) |
 

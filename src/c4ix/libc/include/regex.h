@@ -27,6 +27,7 @@ typedef struct {
 
 #define REG_NOTBOL      1
 #define REG_NOTEOL      2
+#define REG_STARTEND    4   // match in pmatch[0]'s rm_so to rm_eo (glibc's, the BSDs'; musl/patches/0004)
 
 #define REG_OK          0
 #define REG_NOMATCH     1

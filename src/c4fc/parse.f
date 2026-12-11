@@ -22,7 +22,7 @@
 \ needs the symbol table and the frame counter to retarget a spliced
 \ body's locals.
 : ST, ( a u class val ct agg sz -- ) {: a u c v ct ag sz | y -- :}
-   STN @ NSYM < 0= IF ." c4fc: symbol table full" CR ABORT THEN
+   STN @ NSYM < 0= IF ." c4fc: symbol table full" .AT CR ABORT THEN
    STN @ ST[] TO y
    a y y.name !  u y y.nlen !  1 y y.type !  c y y.class !  v y y.val !
    ct y y.ct !  ag y y.agg !  sz y y.sz !
@@ -46,6 +46,9 @@
 : TV   ( -- v )    TOK@ t.val @ ;
 : TL   ( -- n )    TOK@ t.len @ ;
 : TNEXT            1 TP +! ;
+VARIABLE PARSING   0 PARSING !       \ c4fc.f sets it around PROGRAM
+: (.AT) ( -- )  PARSING @ IF TOK@ ELSE WHERE-T @ THEN .AT-TOK ;
+' (.AT) IS .AT
 : WANT ( kind -- )
    TK <> IF ." c4fc: " TOK@ .WHERE ." : unexpected token" CR ABORT THEN
    TNEXT ;
@@ -117,7 +120,7 @@ DEFER CONST-EXPR                        \ the whole thing, ?: and all
 VARIABLE CTY   1 CTY !
 : CAPPLY ( a at b bt op -- v ) {: a at b bt o | v ok -- v :}
    a at b bt o TFOLD TO ok TO v
-   ok 0= IF ." c4fc: that operator is not allowed in a constant" CR ABORT THEN
+   ok 0= IF ." c4fc: that operator is not allowed in a constant" .AT CR ABORT THEN
    FTY @ CTY !  v ;
 
 \ a literal's type: what a U suffix makes of it
@@ -161,10 +164,10 @@ DEFER CADDR-UNARY ( -- n )              \ &X, defined with them
       CSIZEOF-EXPR Rparen WANT t_int CTY ! EXIT THEN
    TK Id = IF
       TV TL ST-FIND TO s
-      s 0= IF ." c4fc: unknown name in a constant" CR ABORT THEN
+      s 0= IF ." c4fc: unknown name in a constant" .AT CR ABORT THEN
       \ a static const scalar with a constant initialiser is one too
       s y.cv @ IF TNEXT s y.cty @ CTY !  s y.cval @ EXIT THEN
-      s y.class @ c_const <> IF ." c4fc: not a constant" CR ABORT THEN
+      s y.class @ c_const <> IF ." c4fc: not a constant" .AT CR ABORT THEN
       TNEXT t_int CTY !  s y.val @ EXIT
    THEN
    ." c4fc: " TOK@ .WHERE ." : a constant was expected" CR ABORT ;
@@ -227,7 +230,7 @@ CREATE SLI SAL-MAX CELLS ALLOT   VARIABLE SLN   0 SLN !   \ their STN indices
       THEN
    LOOP a u ;
 : MANGLE ( a u -- a' u' ) {: a u | d n -- a u :}
-   SALN @ SAL-MAX < 0= IF ." c4fc: too many static locals in one function" CR ABORT THEN
+   SALN @ SAL-MAX < 0= IF ." c4fc: too many static locals in one function" .AT CR ABORT THEN
    CURFN-U @ 1+ u + TO n   n 1+ ALLOT: TO d
    CURFN-A @ d CURFN-U @ MOVE   46 d CURFN-U @ + C!   a d CURFN-U @ + 1+ u MOVE
    a SALN @ CELLS SALA + !   u SALN @ CELLS SALU + !
@@ -237,7 +240,7 @@ CREATE SLI SAL-MAX CELLS ALLOT   VARIABLE SLN   0 SLN !   \ their STN indices
    STN @ TO sb
    -1 ST-MANGLE !  DECL-D  0 ST-MANGLE !
    STN @ sb ?DO
-      SLN @ SAL-MAX < 0= IF ." c4fc: too many static locals in one function" CR ABORT THEN
+      SLN @ SAL-MAX < 0= IF ." c4fc: too many static locals in one function" .AT CR ABORT THEN
       I SLN @ CELLS SLI + !  1 SLN +!
    LOOP
    -1 FN-STATICS ! ;
@@ -251,7 +254,7 @@ CREATE SLI SAL-MAX CELLS ALLOT   VARIABLE SLN   0 SLN !   \ their STN indices
    DECL-D
    nl NLOC !
    STN @ sb ?DO
-      SLN @ SAL-MAX < 0= IF ." c4fc: too many static locals in one function" CR ABORT THEN
+      SLN @ SAL-MAX < 0= IF ." c4fc: too many static locals in one function" .AT CR ABORT THEN
       I SLN @ CELLS SLI + !  1 SLN +!
    LOOP
    -1 FN-STATICS ! ;
@@ -263,7 +266,7 @@ CREATE SLI SAL-MAX CELLS ALLOT   VARIABLE SLN   0 SLN !   \ their STN indices
    BEGIN
       k TO pk   i TOKS V@ t.kind @ TO k
       k Eof = d 0= k Semi = AND OR IF
-         pr lo AND IF ." c4fc: a prototype and a local in one declaration" CR ABORT THEN
+         pr lo AND IF ." c4fc: a prototype and a local in one declaration" .AT CR ABORT THEN
          pr EXIT THEN
       d 0= k Assign = AND IF -1 TO init THEN
       d 0= k Comma = AND IF 0 TO init THEN
@@ -296,7 +299,7 @@ CREATE SLI SAL-MAX CELLS ALLOT   VARIABLE SLN   0 SLN !   \ their STN indices
 : SKIP-PARENS ( -- ) {: | d -- :}           \ a ( to its matching ), inclusive
    0 TO d
    BEGIN
-      TK Eof = IF ." c4fc: unterminated parameter list" CR ABORT THEN
+      TK Eof = IF ." c4fc: unterminated parameter list" .AT CR ABORT THEN
       TK Lparen = IF d 1+ TO d THEN
       TK Rparen = IF d 1- TO d THEN
       TNEXT
@@ -350,7 +353,7 @@ VARIABLE LB-ELEM   0 LB-ELEM !          \ the element type LOCAL-BRACES fills
    \ `T (*p)[N]`, `(T (*)[N])`: a pointer to an array, a row of the type
    \ the stars made (c4lc-parse's p:arrptrdecl)
    TK Brak = IF  LAST-TY @ MORE-DIMS 2 + FN-TY !  a u n EXIT THEN
-   TK Lparen <> IF ." c4fc: the parameter list of a function pointer was expected" CR ABORT THEN
+   TK Lparen <> IF ." c4fc: the parameter list of a function pointer was expected" .AT CR ABORT THEN
    SKIP-PARENS
    a u n ;
 \ C's layout (M9, c4lc-parse's p:slayout): each member at a multiple of its
@@ -387,10 +390,10 @@ VARIABLE BF-UB     0 BF-UB !
    k a u vt uo 0 MEM,  q MEM-Q!  bo w t T-SIZE t BF-UNS? 0= MEM-BF! ;
 : BF-MEMBER ( k a u t w q isu off mx al -- off' mx' al' )
    {: k a u t w q isu off mx al | s na ma ub sb0 sb eb uo bo fits -- off mx al :}
-   t BF-TYPE? 0= IF ." c4fc: a bit-field of a type other than an integer type" CR ABORT THEN
-   w 0< IF ." c4fc: a bit-field of negative width" CR ABORT THEN
-   w t BF-MAX > IF ." c4fc: a bit-field wider than its type" CR ABORT THEN
-   w 0= a 0<> AND IF ." c4fc: a named bit-field of width 0" CR ABORT THEN
+   t BF-TYPE? 0= IF ." c4fc: a bit-field of a type other than an integer type" .AT CR ABORT THEN
+   w 0< IF ." c4fc: a bit-field of negative width" .AT CR ABORT THEN
+   w t BF-MAX > IF ." c4fc: a bit-field wider than its type" .AT CR ABORT THEN
+   w 0= a 0<> AND IF ." c4fc: a named bit-field of width 0" .AT CR ABORT THEN
    t T-SIZE TO s   t T-ALIGN TO na   na PACKED TO ma
    MSBF @ IF
       w 0= IF 0 BF-US !  off mx al EXIT THEN
@@ -401,7 +404,7 @@ VARIABLE BF-UB     0 BF-UB !
       a IF k a u t w q uo bo BF-MEM, THEN
       isu fits OR IF off ELSE uo s + THEN   s mx MAX   ma al MAX  EXIT
    THEN
-   ma na < IF ." c4fc: a bit-field in a packed struct takes -mms-bitfields" CR ABORT THEN
+   ma na < IF ." c4fc: a bit-field in a packed struct takes -mms-bitfields" .AT CR ABORT THEN
    ma 8 * TO ub
    isu IF 0 ELSE BF-END @ 0< IF off 8 * ELSE BF-END @ THEN THEN TO sb0
    w 0= IF sb0 ub ALIGN-UP ELSE
@@ -429,7 +432,7 @@ VARIABLE BF-UB     0 BF-UB !
             TNEXT CONST-EXPR TO bw  1 TO bf  0 TO q    \ an unnamed bit-field
          ELSE FNPTR? IF
             FNPTR-DECL TO fn TO u TO a   FN-TY @ TO mt   0 TO q
-            a 0= IF ." c4fc: bad struct member name" CR ABORT THEN
+            a 0= IF ." c4fc: bad struct member name" .AT CR ABORT THEN
             fn 0< 0= IF fn TO n  1 TO ag  mt DUP TO et 2 + TO mt THEN
          ELSE
             TV TO a  TL TO u  Id WANT
@@ -486,7 +489,7 @@ VARIABLE #ETAGS   0 #ETAGS !
    REPEAT t_int ;
 : ET-ADD ( a u t -- ) {: a u t | k -- :}
    #ETAGS @ TO k
-   k EMAX-TAG < 0= IF ." c4fc: too many enum tags" CR ABORT THEN
+   k EMAX-TAG < 0= IF ." c4fc: too many enum tags" .AT CR ABORT THEN
    a k CELLS ET-NAME + !  u k CELLS ET-NLEN + !  t k CELLS ET-TYPE + !
    k 1+ #ETAGS ! ;
 : ENUM-FIT ( lo hi -- t ) {: lo hi -- t :}
@@ -609,7 +612,7 @@ CREATE SLBUF 8192 ALLOT
 : STR-LIT ( -- a u ) {: | n d -- a u :}
    0 TO n
    BEGIN TK Str = WHILE
-      n TL + 8192 > IF ." c4fc: string literal too long" CR ABORT THEN
+      n TL + 8192 > IF ." c4fc: string literal too long" .AT CR ABORT THEN
       TV SLBUF n + TL MOVE   n TL + TO n   TNEXT
    REPEAT
    n 1+ ALLOT: TO d   SLBUF d n MOVE
@@ -626,7 +629,7 @@ CREATE SLBUF 8192 ALLOT
       s y.agg @ IF s y.sz @ ELSE s y.ct @ T-SIZE THEN EXIT
    THEN
    k n_member = IF
-      nd >mbit @ IF ." c4fc: sizeof of a bit-field" CR ABORT THEN
+      nd >mbit @ IF ." c4fc: sizeof of a bit-field" .AT CR ABORT THEN
       nd >magg @ IF nd >masz @ ELSE nd >mtype @ T-SIZE THEN EXIT
    THEN
    k n_index = IF nd >lhs @ CT T-DEREF T-SIZE EXIT THEN
@@ -689,7 +692,7 @@ CREATE SLBUF 8192 ALLOT
       s 0= IF
          COLLECT @ IF
             a u c_fun -1 t_int 0 0 ST,  STN @ 1- ST[] TO s
-         ELSE ." c4fc: undeclared " a u TYPE CR ABORT THEN
+         ELSE ." c4fc: undeclared " a u TYPE .AT CR ABORT THEN
       THEN
       TK Lparen = IF
          TNEXT ARGS TO k TO v
@@ -716,11 +719,11 @@ CREATE SLBUF 8192 ALLOT
 : MEMBER ( base -- node ) {: b | t k i a u nd -- n :}
    \ n_member is four cells: base, offset, type, aggregate
    b CT T-DEREF TO t
-   t T-STRUCT? 0= IF ." c4fc: not a structure" CR ABORT THEN
+   t T-STRUCT? 0= IF ." c4fc: not a structure" .AT CR ABORT THEN
    t T-INDEX TO k
    TV TO a  TL TO u  Id WANT
    k a u MEM-FIND TO i
-   i 0< IF ." c4fc: no such member: " a u TYPE CR ABORT THEN
+   i 0< IF ." c4fc: no such member: " a u TYPE .AT CR ABORT THEN
    n_member 8 CELLS NEW TO nd
    b nd >lhs !
    i CELLS MB-OFF  + @ nd >moff !
@@ -844,7 +847,7 @@ DEFER LOCAL-RECS ( ety cnt ai -- v )
 \ from a constant pointer, and its address is that pointer plus the
 \ members' offsets -- offsetof's &((T *)0)->m. x.m is (&x)->m here.
 : CADDR-BAD ( -- )
-   ." c4fc: only offsetof's &((T *)0)->m has a constant address here" CR ABORT ;
+   ." c4fc: only offsetof's &((T *)0)->m has a constant address here" .AT CR ABORT ;
 DEFER CADDR ( nd -- n )
 : CPTR ( nd -- n )
    DUP @ n_cast = IF >expr @ RECURSE EXIT THEN
@@ -853,7 +856,7 @@ DEFER CADDR ( nd -- n )
    DROP CADDR-BAD ;
 : (CADDR) ( nd -- n )
    DUP @ n_member <> IF DROP CADDR-BAD THEN
-   DUP >mbit @ IF ." c4fc: the address of a bit-field in a constant" CR ABORT THEN
+   DUP >mbit @ IF ." c4fc: the address of a bit-field in a constant" .AT CR ABORT THEN
    DUP >lhs @ CPTR  SWAP >moff @ + ;
 ' (CADDR) IS CADDR
 : (CADDR-UNARY) ( -- n )  13 EXPR CADDR ;
@@ -868,7 +871,7 @@ DEFER CADDR ( nd -- n )
          bq DQ !  ct STARS TO dt   DQ @ TO q
          FNPTR? IF
             FNPTR-DECL TO fn TO u TO a   FN-TY @ TO dt   0 TO q
-            a 0= IF ." c4fc: bad local declaration" CR ABORT THEN
+            a 0= IF ." c4fc: bad local declaration" .AT CR ABORT THEN
          ELSE
             TV TO a  TL TO u  Id WANT   -2 TO fn
          THEN
@@ -1015,7 +1018,7 @@ CREATE CVAL CVMAX CELLS ALLOT   VARIABLE CVN   0 CVN !
       TNEXT Lparen WANT FULLEXPR TO c Rparen WANT
       CVN @ TO i
       STATEMENT TO b
-      CVN @ i = IF ." c4fc: a switch with no cases" CR ABORT THEN
+      CVN @ i = IF ." c4fc: a switch with no cases" .AT CR ABORT THEN
       CVAL i CELLS + @ TO lo   lo TO hi
       CVN @ i ?DO
          CVAL I CELLS + @ TO s
@@ -1147,7 +1150,7 @@ VARIABLE PWORDS   0 PWORDS !            \ what PARAMS's fixed parameters take
 : SKIP-BODY ( -- ) {: | d -- :}
    0 TO d
    BEGIN
-      TK Eof = IF ." c4fc: unterminated function body" CR ABORT THEN
+      TK Eof = IF ." c4fc: unterminated function body" .AT CR ABORT THEN
       TK Lbrace = IF d 1+ TO d THEN
       TK Rbrace = IF d 1- TO d THEN
       TNEXT
@@ -1183,7 +1186,7 @@ VARIABLE PWORDS   0 PWORDS !            \ what PARAMS's fixed parameters take
       base STN ! EXIT THEN
    \ A second body for one name in the unit, static or not, is an error:
    \ c4cc took the later one without a word (c4lc's g:prepass says so too)
-   y y.def @ IF ." c4fc: redefinition of function " a u TYPE CR ABORT THEN
+   y y.def @ IF ." c4fc: redefinition of function " a u TYPE .AT CR ABORT THEN
    1 y y.def !
    \ Pass two of -O: a function nothing live can reach is skipped whole
    \ -- no symbol, no code, no strings, as if it had not been written.
@@ -1406,23 +1409,23 @@ DEFER INIT-ITEM
 \ must be a row unless the element's address was asked for (AMP)
 : ADDR-INDEX ( a u amp -- node ) {: a u amp | y et off k -- n :}
    a u ST-FIND TO y
-   y 0= IF ." c4fc: an initializer can name only a function or a global: " a u TYPE CR ABORT THEN
-   y y.class @ DUP c_glo = SWAP c_extg = OR  y y.agg @ 0<> AND 0= IF ." c4fc: initializer element is not a constant" CR ABORT THEN
+   y 0= IF ." c4fc: an initializer can name only a function or a global: " a u TYPE .AT CR ABORT THEN
+   y y.class @ DUP c_glo = SWAP c_extg = OR  y y.agg @ 0<> AND 0= IF ." c4fc: initializer element is not a constant" .AT CR ABORT THEN
    y y.ct @ T-DEREF TO et   0 TO off   -1 TO k
    BEGIN TK Brak = WHILE
       k 0< 0= IF
-         et T-ROW? 0= IF ." c4fc: initializer element is not a constant" CR ABORT THEN
+         et T-ROW? 0= IF ." c4fc: initializer element is not a constant" .AT CR ABORT THEN
          et ROW-ELEM TO et THEN
       TNEXT CONST-EXPR TO k  Rbrak WANT
       k et T-SIZE * off + TO off
    REPEAT
-   amp 0= et T-ROW? 0= AND IF ." c4fc: initializer element is not a constant" CR ABORT THEN
+   amp 0= et T-ROW? 0= AND IF ." c4fc: initializer element is not a constant" .AT CR ABORT THEN
    7 a u off INIT-NODE ;
 : ADDR-LEAF ( -- node ) {: | a u amp -- n :}
    BEGIN TP @ CAST-AT? WHILE TP @ CAST-END TP ! REPEAT
    TK Str = IF STR-LIT TO u TO a  1 a u 0 INIT-NODE EXIT THEN
    0 TO amp   TK And = IF TNEXT -1 TO amp THEN
-   TK Id <> IF ." c4fc: & initialiser requires a function name" CR ABORT THEN
+   TK Id <> IF ." c4fc: & initialiser requires a function name" .AT CR ABORT THEN
    TV TO a  TL TO u  TNEXT
    TK Brak = IF a u amp ADDR-INDEX EXIT THEN
    2 a u 0 INIT-NODE ;
@@ -1469,13 +1472,13 @@ DEFER INIT-ITEM
 \ global's record (0 none)
 : INIT-ADDR ( a u -- fr fk gy ) {: a u | y -- fr fk gy :}
    a u ST-FIND TO y
-   y 0= IF ." c4fc: an initialiser can name only a function or a global" CR ABORT THEN
+   y 0= IF ." c4fc: an initialiser can name only a function or a global" .AT CR ABORT THEN
    y GLOBAL? IF -1 0 y EXIT THEN
    COLLECT @ IF a u ROOT, THEN          \ a global holding &fn is a root
    y y.class @ c_ext = IF -3 y y.val @ 0 EXIT THEN
    COLLECT @ y y.class @ c_fun = AND y y.val @ 0< AND IF 0 0 0 EXIT THEN   \ pass one
    y y.class @ c_fun <> y y.val @ 0< OR IF
-      ." c4fc: & initialiser requires a defined function or a global" CR ABORT THEN
+      ." c4fc: & initialiser requires a defined function or a global" .AT CR ABORT THEN
    y y.val @ 0 0 ;
 
 \ how many elements a brace list fills: designators move the index
@@ -1491,7 +1494,7 @@ VARIABLE AMODE   0 AMODE !
 4096 CONSTANT SQ-MAX
 CREATE SQ SQ-MAX CELLS ALLOT   VARIABLE SQN   VARIABLE SQI
 : SQ, ( off -- )
-   SQN @ SQ-MAX < 0= IF ." c4fc: too many strings in one initializer" CR ABORT THEN
+   SQN @ SQ-MAX < 0= IF ." c4fc: too many strings in one initializer" .AT CR ABORT THEN
    SQ SQN @ CELLS + !  1 SQN +! ;
 : SQ> ( -- off )  SQ SQI @ CELLS + @  1 SQI +! ;
 
@@ -1512,12 +1515,12 @@ VARIABLE LREC
       k 0 = IF  o t 0 nd CELL+ @ LREC,  EXIT THEN
       k 1 = IF  o t  nd CELL+ @ nd 2 CELLS + @ n_str N2  0 LREC,  EXIT THEN
       k 6 = IF  o t  nd CELL+ @  0 LREC,  EXIT THEN
-      ." c4fc: unsupported initializer element" CR ABORT THEN
+      ." c4fc: unsupported initializer element" .AT CR ABORT THEN
    k 7 = IF
       AMODE @ 0= IF EXIT THEN
       nd CELL+ @ nd 2 CELLS + @ ST-FIND TO y
       y 0= IF ." c4fc: an initializer can name only a function or a global: "
-         nd CELL+ @ nd 2 CELLS + @ TYPE CR ABORT THEN
+         nd CELL+ @ nd 2 CELLS + @ TYPE .AT CR ABORT THEN
       o y nd 3 CELLS + @ GLOBAL-PAT+  EXIT THEN
    k 0 = IF AMODE @ IF nd CELL+ @ t o AGG-PUT THEN EXIT THEN
    k 1 = IF
@@ -1534,19 +1537,19 @@ VARIABLE LREC
          nd CELL+ @ nd 2 CELLS + @ ROOT,  EXIT THEN THEN THEN
       y IF y y.class @ c_fun <> y y.val @ 0< OR IF 0 TO y THEN THEN
       y 0= IF ." c4fc: an initializer can name only a function or a global: "
-         nd CELL+ @ nd 2 CELLS + @ TYPE CR ABORT THEN
+         nd CELL+ @ nd 2 CELLS + @ TYPE .AT CR ABORT THEN
       o y y.val @ FNPAT,
       COLLECT @ IF nd CELL+ @ nd 2 CELLS + @ ROOT, THEN   \ a table is what reaches it
       EXIT THEN
-   ." c4fc: unsupported initializer element" CR ABORT ;
+   ." c4fc: unsupported initializer element" .AT CR ABORT ;
 \ `{ 5 }` for a scalar is 5
 : AGG-UNWRAP ( node -- node' )
    BEGIN DUP @ 3 = WHILE
-      CELL+ @  DUP V# 1 <> IF ." c4fc: too many initializers for a scalar" CR ABORT THEN
+      CELL+ @  DUP V# 1 <> IF ." c4fc: too many initializers for a scalar" .AT CR ABORT THEN
       0 SWAP V@
    REPEAT ;
 : AGG-STRFILL ( cnt off node -- ) {: c o nd -- :}
-   nd 2 CELLS + @ c > IF ." c4fc: a string does not fit its array" CR ABORT THEN
+   nd 2 CELLS + @ c > IF ." c4fc: a string does not fit its array" .AT CR ABORT THEN
    AMODE @ 2 = IF
       nd 2 CELLS + @ 0 ?DO  o I + t_char 0 nd CELL+ @ I + C@ LREC,  LOOP EXIT THEN
    AMODE @ IF nd 2 CELLS + @ 0 ?DO nd CELL+ @ I + C@ o I + ID-C! LOOP THEN ;
@@ -1564,7 +1567,7 @@ DEFER AGG-FILL ( ety cnt off v i -- i' )
       THEN
       idx c < 0= IF
          sv IF sv i v V! THEN
-         br IF ." c4fc: too many initializers for an array" CR ABORT THEN
+         br IF ." c4fc: too many initializers for an array" .AT CR ABORT THEN
          i EXIT THEN
       i TO j
       et -1  o idx et T-SIZE * +  v i AGG-FILL TO i
@@ -1581,9 +1584,9 @@ DEFER AGG-FILL ( ety cnt off v i -- i' )
       nd @ 0 = IF  o m 1+ NEGATE 0 nd CELL+ @ LREC,  EXIT THEN
       nd @ 6 = IF  o m 1+ NEGATE nd CELL+ @ 0 LREC,  EXIT THEN
       ." c4fc: an initializer of a bit-field that is not an integer: "
-      m CELLS MB-NAME + @ m CELLS MB-NLEN + @ TYPE CR ABORT THEN
+      m CELLS MB-NAME + @ m CELLS MB-NLEN + @ TYPE .AT CR ABORT THEN
    nd @ 0 <> IF ." c4fc: an initializer of a bit-field that is not an integer constant: "
-      m CELLS MB-NAME + @ m CELLS MB-NLEN + @ TYPE CR ABORT THEN
+      m CELLS MB-NAME + @ m CELLS MB-NLEN + @ TYPE .AT CR ABORT THEN
    AMODE @ 0= IF EXIT THEN
    m CELLS MB-BW + @ TO w   m CELLS MB-BO + @ TO b
    w WBITS = IF -1 ELSE 1 w LSHIFT 1- THEN b LSHIFT TO lo     \ the field's mask
@@ -1611,12 +1614,12 @@ DEFER AGG-FILL ( ety cnt off v i -- i' )
          br 0= IF i EXIT THEN
          k nd CELL+ @ nd 2 CELLS + @ MEM-FIND TO m
          m 0< IF ." c4fc: no such member in a designator: "
-            nd CELL+ @ nd 2 CELLS + @ TYPE CR ABORT THEN
+            nd CELL+ @ nd 2 CELLS + @ TYPE .AT CR ABORT THEN
          nd TO sv   nd 3 CELLS + @ i v V!
       THEN
       m 0< IF
          sv IF sv i v V! THEN
-         br IF ." c4fc: too many initializers for a struct" CR ABORT THEN
+         br IF ." c4fc: too many initializers for a struct" .AT CR ABORT THEN
          i EXIT THEN
       m CELLS MB-TYPE + @ TO mt   i TO j
       m CELLS MB-BW + @ IF
@@ -1776,7 +1779,7 @@ VARIABLE DYN-Z
 
 : DECL {: | a u ct dt t n sz ag sc at y ivn off es fa fu fr fs fx fk bq q ce fn ai sa su aet acn gy pm sbr -- :}
    STORAGE TO sc
-   TYPE? 0= IF ." c4fc: a declaration was expected" CR ABORT THEN
+   TYPE? 0= IF ." c4fc: a declaration was expected" .AT CR ABORT THEN
    BASE-TYPE TO ct   BQ @ TO bq
    ATTRS TO at
    TK Semi = IF TNEXT EXIT THEN         \ a struct definition and nothing more
@@ -1784,7 +1787,7 @@ VARIABLE DYN-Z
       bq DQ !  ct STARS TO dt   DQ @ TO q   0 TO pm
       FNPTR? IF
          FNPTR-DECL TO fn TO u TO a   FN-TY @ TO dt   0 TO q
-         a 0= IF ." c4fc: bad global declaration" CR ABORT THEN
+         a 0= IF ." c4fc: bad global declaration" .AT CR ABORT THEN
       ELSE
          TV TO a  TL TO u  Id WANT   -2 TO fn
          ST-MANGLE @ 0= IF
@@ -1797,7 +1800,7 @@ VARIABLE DYN-Z
       THEN
       pm 0= IF
       ST-MANGLE @ IF
-         TK Lparen = IF ." c4fc: a static local must be a variable" CR ABORT THEN
+         TK Lparen = IF ." c4fc: a static local must be a variable" .AT CR ABORT THEN
          a u MANGLE TO u TO a
       THEN
       dt TO t   0 TO ag   1 CELLS TO sz   -1 TO n   0 TO ivn   dt TO es   0 TO ce
@@ -1892,7 +1895,7 @@ VARIABLE DYN-Z
          \ a second initialised definition of a global is an error; a
          \ static's two stay two objects (c4lc-gen's g:datapass)
          y IF y y.class @ c_glo = y y.ini @ 0<> AND sc 8 <> AND IF
-            ." c4fc: redefinition of " a u TYPE CR ABORT
+            ." c4fc: redefinition of " a u TYPE .AT CR ABORT
          THEN THEN
          y IF y y.class @ c_glo = y y.ini @ 0= AND IF
             off  y y.val @ CELLS GOFF + !   c_gone y y.class !   0 y y.nlen !

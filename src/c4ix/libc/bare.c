@@ -46,7 +46,7 @@ enum {
 enum {
     BB_DRIVE = 0x13c, BB_FD = 0x124, BB_WNAME = 0x178, BB_WADDR = 0x17c, BB_WLEN = 0x180,
     BB_WCLOSE = 0x184, BB_COUNT = 0x188, BB_RO = 0x18c, BB_UNLINK = 0x1cc,
-    C4I_DRV = 0x40000, NAME_MAX = 256
+    C4I_DRV = 0x40000, BB_NAME_MAX = 256    // a drive file's name (libc.h's NAME_MAX is C4IX's)
 };
 
 // a descriptor past the console's three: what it is; a file being written
@@ -58,7 +58,7 @@ static int fd_len[FD_MAX];
 static int fd_pos[FD_MAX];
 static char *empty_env[1];
 static int drive1_known, drive1_ok;
-static char drvname[NAME_MAX + 4];
+static char drvname[BB_NAME_MAX + 4];
 
 static int dos() { return __c4dos_api && __c4dos_api[DOS_MAGIC_SLOT] == DOS_MAGIC; }
 static int dos1(int slot, int a) {
@@ -102,7 +102,7 @@ static char *on1(char *path) {
     while (path[0] == '/') ++path;
     drvname[0] = '1'; drvname[1] = ':';
     i = 0;
-    while (path[i]) { if (i >= NAME_MAX) return 0; drvname[i + 2] = path[i]; ++i; }
+    while (path[i]) { if (i >= BB_NAME_MAX) return 0; drvname[i + 2] = path[i]; ++i; }
     drvname[i + 2] = 0;
     return drvname;
 }
@@ -402,12 +402,12 @@ int uexit(int code) {
 // have from the root instead ("x/c4dos.dir" is the root's c4dos.dir when
 // there is no x/, devices.js diskFind), so that a listing opens is not
 // enough.
-static char dir_name[NAME_MAX + 16];
+static char dir_name[BB_NAME_MAX + 16];
 static char *dir_list(char *path) {
     char *s;
     int n;
     n = 0;
-    while (path[n] && n < NAME_MAX) { dir_name[n] = path[n]; ++n; }
+    while (path[n] && n < BB_NAME_MAX) { dir_name[n] = path[n]; ++n; }
     if (n == 2 && dir_name[0] == '.' && dir_name[1] == '/') n = 0;
     if (n == 1 && (dir_name[0] == '.' || dir_name[0] == '/')) n = 0;
     if (n > 0 && dir_name[n - 1] != '/') { dir_name[n] = '/'; ++n; }
@@ -448,10 +448,10 @@ static int dir_has(char *dir, char *name, int n) {
 // 1 when path is a directory: the root when it has a listing, any other
 // when its parent is one and names it
 static int dir_exists(char *path) {
-    char p[NAME_MAX + 4];
+    char p[BB_NAME_MAX + 4];
     int n, k, fd;
     n = 0;
-    while (path[n] && n < NAME_MAX) { p[n] = path[n]; ++n; }
+    while (path[n] && n < BB_NAME_MAX) { p[n] = path[n]; ++n; }
     p[n] = 0;
     k = 0;
     while (p[k] == '/' || (p[k] == '.' && p[k + 1] == '/')) k = k + (p[k] == '/' ? 1 : 2);

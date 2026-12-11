@@ -72,14 +72,15 @@
 (define p:advance (lambda ()
 	(if (tail p:toks) (set! p:toks (tail p:toks)) nil)))
 
-;; A token's line is a location (c4lc-lex.lisp): in the file compiled,
-;; "line N" as always; in another file, which only -g numbers, its name
-;; and line, as gcc says it.
+;; A token's line is a location (c4lc-lex.lisp): its file's name and line,
+;; as gcc says it -- a header's too, and under a gcc -E marker the file
+;; and line it names (E1, C9: c4lc numbers the files it reads whether or
+;; not -g asks for their map). "line N" only where no file has a number.
 (define p:die (lambda (msg)
 	(begin
 		(define loc (p:line))
 		(define f (lex:file-of loc))
-		(error (if (if (> f 0) (< f (length lex:files)) false)
+		(error (if (< f (length lex:files))
 			(+ "c4lc: " (head (index lex:files f)) ":" (lex:line-of loc) ": " msg)
 			(+ "c4lc: line " (lex:line-of loc) ": " msg))))))
 
@@ -94,6 +95,9 @@
 ;; exactly what it was.
 (define p:lines false)
 (define p:fnlocs (list))
+;; (NAME ENTRY) of every function, -g or not: where c4lc-gen's messages
+;; say the function they are about is (E1, C9)
+(define p:fnat (list))
 (define p:nameloc 0)         ;; the location of the name p:function's '(' follows
 (define p:dlocs (list))      ;; DECLS, as p:localdecls reads them
 (define p:rbrace 0)          ;; the location of the last '}' a block ended at
@@ -764,9 +768,39 @@
 	(if (= (p:kind) 'Mul) (begin (p:advance) (next p:stars/2 (+ ty p:PTR) (bit:shl q 2)))
 	(if (= (p:kind) 'Const) (begin (p:advance) (next p:stars/2 ty (bit:or q 1)))
 	(if (= (p:kind) 'Volatile) (begin (p:advance) (next p:stars/2 ty (bit:or q 2)))
-	(begin (set! p:sq q) (set! p:lastty ty) ty))))))
+	(begin (set! p:sq q) (set! p:lastty ty) (p:unparen) ty))))))
 ;; the type p:stars made last: a function pointer declarator's return type
 (define p:lastty 1)
+;; `( D )` after a declarator's stars, D starting with a name or another
+;; '(' (E1, C1): the parentheses group nothing -- only a * of D's own
+;; could bind less tightly than what follows them -- so they are taken out
+;; of the stream and D read as if written without them. glib writes
+;; `int (g_bit_nth_lsf) (gulong mask, gint nth_bit);` for every function a
+;; macro may stand in for, vim `char_u *(names[])` and `char_u *((*fn)(
+;; expand_T *, int))`; and a macro's parameter, OpenTyrian's `unsigned int
+;; (i)` (M12, which took a name alone, in a block). Left alone: `(*fp)(...)`, and an abstract
+;; declarator's parameter list, `(int)`, `(T)` with T a typedef, `()`.
+(define p:unparen (lambda ()
+	(if (= (p:kind) 'Lparen)
+		(begin
+			(define t2 (head (tail p:toks)))
+			(define k2 (head t2))
+			(if (if (= k2 'Lparen) true
+				(if (= k2 'Id) (= (p:assoc (p:second t2) p:typedefs) false) false))
+				(begin
+					(define r (p:unparen/2 (tail p:toks) 1 (list)))
+					(if r (begin (set! p:toks r) (p:unparen)) nil))
+			nil))
+	nil)))
+;; the tokens after a '(' less the ')' that matches it, or false
+(define p:unparen/2 (lambda (ts d acc)
+	(begin
+		(define k (head (head ts)))
+		(if (= k 'Eof) false
+		(if (if (= k 'Rparen) (= d 1) false) (+ (p:reverse acc) (tail ts))
+		(next p:unparen/2 (tail ts)
+			(if (= k 'Lparen) (+ d 1) (if (= k 'Rparen) (- d 1) d))
+			(p:cons (head ts) acc)))))))
 
 ;; ---- constants: an integer constant expression ----
 
@@ -837,8 +871,13 @@
 (define p:gvars nil)
 ;; ... and the current function's locals, in the same form (M12): a local
 ;; array's size is as constant as a global's, `menuParents[sizeof(menus) /
-;; sizeof *(menus)]`
+;; sizeof *(menus)]`; and its parameters (E1): glib's g_clear_pointer(pp,
+;; f) asserts `sizeof *(pp) == sizeof (gpointer)`, pp `&dir->dirp`
 (define p:lvars (list))
+(define p:pvars (lambda (ps acc)
+	(if (empty? ps) acc
+	(next p:pvars (tail ps)
+		(if (p:second (head ps)) (p:cons (list (p:second (head ps)) (head (head ps)) nil) acc) acc)))))
 (define p:gvar (lambda (n what)
 	(begin
 		(define lv (p:assoc n p:lvars))
@@ -875,7 +914,18 @@
 		(if (if (= h 'member) true (= h 'arrow)) (p:third (p:membrec e what))
 		(if (= h 'cast) (p:second e)
 		(if (= h 'str) p:PTR
-		(p:die (+ what ": sizeof of this expression is not a constant here"))))))))))
+		;; &X (E1): a pointer to X's type -- not to an array, whose type
+		;; here is its element's pointer
+		(if (if (= h 'addr) (not (p:carray? (p:second e) what)) false)
+			(+ (p:ctyof (p:second e) what) p:PTR)
+		(p:die (+ what ": sizeof of this expression is not a constant here")))))))))))
+;; an array that expression e names (a variable or a member)
+(define p:carray? (lambda (e what)
+	(begin
+		(define h (head e))
+		(if (= h 'var) (if (= (p:third (p:gvar (p:second e) what)) nil) false true)
+		(if (if (= h 'member) true (= h 'arrow)) (if (= (index (p:membrec e what) 3) nil) false true)
+		false)))))
 
 ;; a static const scalar named by the current token, or false
 (define p:sconst (lambda ()
@@ -886,19 +936,23 @@
 	(if (= (p:kind) 'Sub)
 		(begin (p:advance)
 			(define v (p:constatom what))
-			(define r (p:tfold 'sub 0 p:INT v p:ct))
-			(set! p:ct p:ft) r)
+			(if (p:wide? v) (w64:ineg v)
+			(begin
+				(define r (p:tfold 'sub 0 p:INT v p:ct))
+				(set! p:ct p:ft) r)))
 	(if (= (p:kind) 'Add)   (begin (p:advance) (p:constatom what))
 	(if (= (p:kind) 'Tilde)
 		(begin (p:advance)
 			(define v (p:constatom what))
-			(define r (p:tfold 'bxor -1 p:INT v p:ct))
-			(set! p:ct p:ft) r)
+			(if (p:wide? v) (w64:inot v)
+			(begin
+				(define r (p:tfold 'bxor -1 p:INT v p:ct))
+				(set! p:ct p:ft) r)))
 	(if (= (p:kind) 'Not)
 		(begin (p:advance)
 			(define v (p:constatom what))
 			(set! p:ct p:INT)
-			(if (= 0 v) 1 0))
+			(if (p:cz? v) 1 0))
 	(if (p:numtok? (p:kind)) (p:numtok)
 	(if (p:lltok? (p:kind)) (p:llconst what)
 	(if (= (p:kind) 'And) (p:constaddr what)
@@ -908,7 +962,7 @@
 	(if (= (p:kind) 'Lparen)
 		(begin
 			(p:advance)
-			(define inner (p:const what))
+			(define inner (p:constw what))
 			(define it p:ct)
 			(p:expect 'Rparen ") in constant expression")
 			(set! p:ct it)
@@ -925,20 +979,112 @@
 
 ;; A long long literal in a constant (libbb.h's BB_FATAL_SIGS, built of
 ;; (1LL << SIGHUP) and the rest). At 32 bits its value is two words,
-;; (LO HI), and a constant folds in one: a literal that fits a word is
-;; that word -- int for ll, unsigned long for ull, the types c4fc's lexer,
-;; which keeps the low word, gives them -- and a wider one is refused.
+;; (LO HI), and is all of its 64 bits (p:wide?, below). At 64 bits it is
+;; the word, int for ll and unsigned long for ull, as it always was; a
+;; wider one is refused there.
 (define p:llconst (lambda (what)
 	(begin
 		(define k (p:kind))
 		(define v (p:value))
 		(define lo (head v))
 		(define hi (p:second v))
+		(if (= p:WORD 4)
+			(begin
+				(p:advance)
+				(set! p:ct (if (= k 'NumLL) p:LL p:ULL))
+				(w64:iv (if (= k 'NumLL) 0 1)
+					(bit:and lo 65535) (bit:and (bit:shr lo 16) 65535)
+					(bit:and hi 65535) (bit:and (bit:shr hi 16) 65535)))
+		(begin
 		(if (if (= k 'NumLL) (= hi (if (< lo 0) -1 0)) (= hi 0)) nil
 			(p:die (+ what ": a long long constant wider than a word")))
 		(p:advance)
 		(set! p:ct (if (= k 'NumLL) p:INT p:ULONG))
-		lo)))
+		lo)))))
+
+;; ---- long long constants at 32 bits (E1) ----
+;;
+;; A constant's long long values are all of their 64 bits on a 32-bit
+;; target too: c4lc-lex's w64 values (a list, U and four 16-bit limbs),
+;; typed p:LL or p:ULL. An operator one of whose operands is one works on
+;; 64 bits, the other operand converted as C converts it to long long; the
+;; whole constant is a word again at the end (p:const), as converting it
+;; to the int it sizes or labels does: its low word, int or unsigned long.
+;; gtree.c's `_Static_assert (((1ULL) << (40 - 2)) >= 4294967295U, ...)`
+;; was false at 32 bits, its shift folded in the word. At 64 bits a long
+;; long is the word, and none of this is reached.
+(define p:wide? (lambda (v) (= 'list (typeof v))))
+;; is constant v 0
+(define p:cz? (lambda (v) (if (p:wide? v) (not (w64:inz? v)) (= v 0))))
+;; word v of type t as a long long (U 0): sign-extended unless t is unsigned
+(define p:widen (lambda (v t)
+	(if (p:wide? v) v
+	(begin
+		(define pt (p:promote t))
+		(w64:iwith 0 (w64:iword v (if (if (= pt p:UINT) true (= pt p:ULONG)) 1 0)))))))
+;; its low word
+(define p:wlow (lambda (v) (bit:or (w64:l0 v) (bit:shl (w64:l1 v) 16))))
+;; the word a whole constant is, its type in p:ct
+(define p:narrow (lambda (v)
+	(if (p:wide? v)
+		(begin
+			(set! p:ct (if (= (w64:iu v) 1) p:ULONG p:INT))
+			(p:wlow v))
+	v)))
+;; l (of type lt) op r (of type rt), one of them a long long
+(define p:wstep (lambda (op l lt r rt)
+	(if (if (= op 'shl) true (= op 'shr))
+		(begin
+			(define n (if (p:wide? r) (p:wlow r) r))
+			(if (p:wide? l)
+				(begin
+					(set! p:ct lt)
+					(define c (if (if (< n 0) true (> n 63)) 64 n))
+					(if (= op 'shl) (w64:ishl l c)
+						(w64:ishr l c (if (w64:ineg? l) 32768 0))))
+			(begin
+				(define v (p:tfold op l lt n p:INT))
+				(set! p:ct p:ft)
+				v)))
+	(begin
+		(define a (p:widen l lt))
+		(define b (p:widen r rt))
+		(define cmp (if (= op 'eq) true (if (= op 'ne) true (if (= op 'lt) true
+			(if (= op 'gt) true (if (= op 'le) true (= op 'ge)))))))
+		(if cmp
+			(begin
+				(set! p:ct p:INT)
+				(define c (w64:icmp a b))
+				(if (= op 'eq) (if (= c 0) 1 0)
+				(if (= op 'ne) (if (= c 0) 0 1)
+				(if (= op 'lt) (if (< c 0) 1 0)
+				(if (= op 'gt) (if (> c 0) 1 0)
+				(if (= op 'le) (if (<= c 0) 1 0)
+				(if (>= c 0) 1 0)))))))
+		(begin
+			(set! p:ct (if (= 1 (w64:iu2 a b)) p:ULL p:LL))
+			(if (= op 'add) (w64:iadd a b)
+			(if (= op 'sub) (w64:isub a b)
+			(if (= op 'mul) (w64:imul a b)
+			(if (= op 'band) (w64:iand a b)
+			(if (= op 'bor) (w64:ior a b)
+			(if (= op 'bxor) (w64:ixor a b)
+			(if (= op 'div) (p:wdiv a b false)
+			(if (= op 'mod) (p:wdiv a b true)
+			(p:die "a long long constant: no such operator")))))))))))))))
+;; x / y, or x % y with M: C's, as c4lc-pp's pp:idiv
+(define p:wdiv (lambda (x y m)
+	(if (w64:inz? y)
+		(if (= 1 (w64:iu2 x y))
+			(w64:iwith 1 (index (w64:iudiv x y) (if m 1 0)))
+		(begin
+			(define xn (w64:ineg? x))
+			(define yn (w64:ineg? y))
+			(define qr (w64:iudiv (if xn (w64:ineg x) x) (if yn (w64:ineg y) y)))
+			(if m
+				(w64:iwith 0 (if xn (w64:ineg (index qr 1)) (index qr 1)))
+				(w64:iwith 0 (if (if xn (not yn) yn) (w64:ineg (head qr)) (head qr))))))
+	(p:die "a constant divided by 0"))))
 
 ;; &X in a constant: offsetof as libc.h spells it, ((int)&((T *)0)->m)
 ;; (libbb.h's LSA_LEN_SIZE = offsetof(len_and_sockaddr, u)). X is a chain
@@ -977,17 +1123,26 @@
 		(define ty (if (p:fnptr?) (begin (p:fnptrdecl) p:fnty) ty0))
 		(p:expect 'Rparen ") after a cast")
 		(define v (p:constatom what))
+		(define vt p:ct)
 		(if (if (p:svalue? ty) true (if (= ty p:FLOAT) true (= ty p:DOUBLE)))
 			(p:die (+ what " must be an integer constant")) nil)
+		;; to a long long at 32 bits: all 64 bits; from one, its low word
+		(if (if (= p:WORD 4) (if (= ty p:LL) true (= ty p:ULL)) false)
+			(begin
+				(set! p:ct ty)
+				(w64:iwith (if (= ty p:ULL) 1 0) (p:widen v vt)))
+		(begin
+		(define v2 (if (p:wide? v) (p:wlow v) v))
 		(set! p:ct (if (p:intty? ty) (if (= ty p:ULL) p:ULONG (if (= ty p:LL) p:INT ty)) p:INT))
-		(if (p:intty? ty) (p:convval v ty) v))))
+		(if (p:intty? ty) (p:convval v2 ty) v2))))))
 
 ;; one binary step: l (of type lt) op the next operand
 (define p:cstep (lambda (op l lt r)
+	(if (if (p:wide? l) true (p:wide? r)) (p:wstep op l lt r p:ct)
 	(begin
 		(define v (p:tfold op l lt r p:ct))
 		(set! p:ct p:ft)
-		v)))
+		v))))
 
 (define p:constmul (lambda (what)
 	(begin (define v (p:constatom what)) (next p:constmul/2 what v p:ct))))
@@ -1077,31 +1232,33 @@
 (define p:constland/2 (lambda (what l)
 	(if (= (p:kind) 'Lan)
 		(begin (p:advance) (define r (p:constbor what)) (set! p:ct p:INT)
-			(next p:constland/2 what (if (if (= l 0) false (if (= r 0) false true)) 1 0)))
+			(next p:constland/2 what (if (if (p:cz? l) false (if (p:cz? r) false true)) 1 0)))
 	l)))
 (define p:constlor (lambda (what)
 	(begin (define v (p:constland what)) (next p:constlor/2 what v))))
 (define p:constlor/2 (lambda (what l)
 	(if (= (p:kind) 'Lor)
 		(begin (p:advance) (define r (p:constland what)) (set! p:ct p:INT)
-			(next p:constlor/2 what (if (if (= l 0) (= r 0) false) 0 1)))
+			(next p:constlor/2 what (if (if (p:cz? l) (p:cz? r) false) 0 1)))
 	l)))
 
 ;; the whole constant expression, with ?: at the top (M7b): Busybox's
-;; libbb.h sizes its compile-time checks as `cond ? 1 : -1`
-(define p:const (lambda (what)
+;; libbb.h sizes its compile-time checks as `cond ? 1 : -1`; a word
+;; (p:narrow), and p:constw's, inside it, a long long's 64 bits
+(define p:const (lambda (what) (p:narrow (p:constw what))))
+(define p:constw (lambda (what)
 	(begin
 		(define c (p:constlor what))
 		(if (= (p:kind) 'Cond)
 			(begin
 				(p:advance)
-				(define a (p:const what))
+				(define a (p:constw what))
 				(define at p:ct)
 				(p:expect 'Colon "colon in constant conditional")
-				(define b (p:const what))
+				(define b (p:constw what))
 				(define bt p:ct)
-				(set! p:ct (if (= c 0) bt at))
-				(if (= c 0) b a))
+				(set! p:ct (if (p:cz? c) bt at))
+				(if (p:cz? c) b a))
 		c))))
 
 ;; ---- expressions ----
@@ -1446,20 +1603,53 @@
 				(list 'goto gn))
 		;; NAME : statement. A label just before the closing brace (C23
 		;; allows it, and Busybox writes `out: ; }` and `out: }` both)
-		;; labels an empty statement.
+		;; labels an empty statement, and so does one just before a case
+		;; or default label (E1, C5: mc's hotlist.c, `l1: case 3:`), which
+		;; the switch's body then reads as its next item
 		(if (if (= k 'Id) (= (head (head (tail p:toks))) 'Colon) false)
 			(begin
 				(define ln (p:value))
 				(p:advance)
 				(p:advance)
-				(list 'labeled ln (if (= (p:kind) 'Rbrace) '(empty) (p:stmt))))
+				(define k2 (p:kind))
+				(list 'labeled ln
+					(if (if (= k2 'Rbrace) true (if (= k2 'Case) true (= k2 'Default))) '(empty)
+					(p:stmt))))
+		;; _Static_assert (E1, C2), in a block as at file scope
+		(if (p:sassert?) (begin (p:sassert) '(empty))
 		(if (= k 'Typedef) (begin (p:typedefdecl) '(empty))
 		(if (if (p:declstart?) true (if (= k 'Static) true (= k 'Extern)))
 			(p:cons 'declstmt (p:localline))
 		(begin
 			(define e (p:fullexpr))
 			(p:expect 'Semi "semicolon")
-			(list 'expr e)))))))))))))))))))
+			(list 'expr e))))))))))))))))))))
+
+;; `_Static_assert ( CONST [, "message"] ) ;` (E1, C2: glib's ghash.c,
+;; gtree.c, gbytes.c; C23's static_assert, which assert.h may make of it,
+;; too): the constant is worked out here and must not be 0. Nothing of it
+;; reaches the tree.
+(define p:sassert? (lambda ()
+	(if (= (p:kind) 'Id)
+		(if (if (= (p:value) "_Static_assert") true (= (p:value) "static_assert"))
+			(= (head (head (tail p:toks))) 'Lparen)
+			false)
+		false)))
+(define p:sassert (lambda ()
+	(begin
+		(p:advance)
+		(p:advance)
+		(define v (p:constw "_Static_assert"))
+		(define msg (if (= (p:kind) 'Comma)
+			(begin (p:advance) (p:sassertmsg ""))
+			""))
+		(if (p:cz? v) (p:die (+ "static assertion failed" (if (= msg "") "" (+ ": " msg)))) nil)
+		(p:expect 'Rparen ") after _Static_assert")
+		(p:expect 'Semi "semicolon after _Static_assert"))))
+(define p:sassertmsg (lambda (acc)
+	(if (= (p:kind) 'Str)
+		(begin (define s (+ acc (p:value))) (p:advance) (next p:sassertmsg s))
+	acc)))
 
 (define p:dostmt (lambda ()
 	(begin
@@ -2141,21 +2331,10 @@
 	(begin
 		(set! p:fnbase p:fndecl)
 		(define ty0 (p:stars bt bq))
-		(p:unparen)
 		(p:fnsplice)
 		(if (if (= (p:kind) 'Id) (= (head (head (tail p:toks))) 'Lparen) false)
 			(next p:localproto ty0 bt bq acc)
 			(next p:localline/3 ty0 bt bq acc))))))
-;; `T (name)`: a declarator's name in parentheses, as a macro writes its
-;; parameter (M12; OpenTyrian's foreach_option_i_value declares
-;; `unsigned int (i)` and `const char *(string_value)`). The parentheses
-;; go, and the name is read as usual.
-(define p:unparen (lambda ()
-	(if (if (= (p:kind) 'Lparen)
-			(if (= (head (head (tail p:toks))) 'Id) (= (head (head (tail (tail p:toks)))) 'Rparen) false)
-			false)
-		(set! p:toks (p:cons (head (tail p:toks)) (tail (tail (tail p:toks)))))
-		nil)))
 ;; a prototype among the locals, `T name(params);`: queued as
 ;; p:blockexterns queues one
 (define p:localproto (lambda (ty bt bq acc)
@@ -2334,7 +2513,7 @@
 					(+ pn (list rq pq))))
 			(begin
 				(p:expect 'Lbrace "function body")				(set! p:locals (p:paramnames ps (list)))
-				(set! p:lvars (list))
+				(set! p:lvars (p:pvars ps (list)))
 				(set! p:curfn n)
 				(set! p:srenames (list))
 				(set! p:hiddens (list))
@@ -2345,6 +2524,7 @@
 				(define ls (p:localdecls (list)))
 				(define body (p:block/2 (list)))
 				(if p:lines (set! p:fnlocs (p:cons (list n entry p:rbrace p:dlocs) p:fnlocs)) nil)
+				(set! p:fnat (p:cons (list n entry) p:fnat))
 				(set! p:infn false)
 				(set! p:typedefs tds)
 				(p:endlstructs)
@@ -2638,6 +2818,7 @@
 (define p:top (lambda (acc)
 	(if (= (p:kind) 'Eof) (p:insdyn (p:reverse (p:drain acc)) (list) (p:dynfunc))
 	(if (= (p:kind) 'PragmaPack) (begin (p:pragmapack) (next p:top acc))
+	(if (p:sassert?) (begin (p:sassert) (next p:top acc))
 	(begin
 		(define attr 0)
 		(if (= (p:kind) 'Static)
@@ -2658,7 +2839,7 @@
 		(begin
 			(define bt (p:basetype p:INT))
 			(set! p:fndecl p:fnbase)
-			(next p:top (p:hoist (p:declarators bt p:bq attr (p:drain acc))))))))))))
+			(next p:top (p:hoist (p:declarators bt p:bq attr (p:drain acc)))))))))))))
 
 ;; ---- what c4 has no use for (M7b) ----
 ;;
@@ -3001,15 +3182,33 @@ static int *__c4ll_neg(int *d, int *a) {
 				(define g (p:cfgv (p:second x)))
 				(if (= g false) (list 'adr (p:second x) 0 p:INT)
 				(list 'adr (p:second x) 0 (if (= (index g 2) nil) (+ (p:second g) p:PTR) (p:second g)))))
-		(if (= h 'index) (p:cfbin 'add (p:cfold (p:second x)) (p:cfold (p:third x)))
+		(if (= h 'index)
+			(begin
+				(define bi (p:cfold (p:second x)))
+				(define ii (p:cfold (p:third x)))
+				;; a constant pointer's element (offsetof(T, a[2])): its
+				;; address, by the element's size
+				(if (if (= (head bi) 'int) (if (p:ptrty? (index bi 2)) (= (head ii) 'int) false) false)
+					(list 'int (+ (p:second bi) (* (p:second ii) (p:cfstride (index bi 2)))) (index bi 2))
+				(p:cfbin 'add bi ii)))
 		(if (if (= h 'member) true (= h 'arrow))
 			(begin
 				(define b (if (= h 'member) (p:cflv (p:second x)) (p:cfold (p:second x))))
+				;; from a constant pointer, offsetof's ((T *)0)->m (E1, C3:
+				;; ncurses's lib_screen.c, glib's gbytes.c): a number, the
+				;; pointer plus the member's offset, as p:caddr has it
+				(if (if (= (head b) 'int) (p:ptrty? (index b 2)) false)
+					(begin
+						(define r0 (p:smember (- (index b 2) p:PTR) (p:third x)))
+						(if (> (length r0) 5) (p:die "the address of a bit-field") nil)
+						(list 'int (+ (p:second b) (p:second r0))
+							(if (p:arrmem? r0) (p:third r0) (+ (p:third r0) p:PTR))))
+				(begin
 				(if (if (= (head b) 'adr) (p:ptrty? (index b 3)) false) nil (p:cfdie))
 				(define r (p:smember (- (index b 3) p:PTR) (p:third x)))
 				(if (> (length r) 5) (p:die "the address of a bit-field") nil)
 				(list 'adr (p:second b) (+ (p:third b) (p:second r))
-					(if (p:arrmem? r) (p:third r) (+ (p:third r) p:PTR))))
+					(if (p:arrmem? r) (p:third r) (+ (p:third r) p:PTR))))))
 		(if (= h 'deref) (p:cfold (p:second x))
 		(if (= h 'str) (list 'sad (p:second x) 0 p:PTR)
 		(p:cfdie)))))))))
@@ -3019,17 +3218,24 @@ static int *__c4ll_neg(int *d, int *a) {
 	(if (= (index r 3) nil) false (p:ptrty? (p:third r)))))
 ;; an element or a member used as a value: only an array decays to a
 ;; constant, its address -- a row of an array of arrays, or an array member
+;; -- or, from a constant pointer (offsetof's, C3), a number: (int ADDR TYPE)
 (define p:cfdecay (lambda (e)
 	(begin
 		(define a (p:cflv e))
-		(if (= (head a) 'adr) nil (p:cfdie))
+		(define ai (= (head a) 'int))
+		(if (if ai true (= (head a) 'adr)) nil (p:cfdie))
+		(define aty (if ai (index a 2) (index a 3)))
 		(if (= (head e) 'index)
 			(begin
-				(define row (p:assoc (- (index a 3) p:PTR) p:rows))
-				(if row (list 'adr (p:second a) (p:third a) (+ (p:second row) p:PTR)) (p:cfdie)))
+				(define row (p:assoc (- aty p:PTR) p:rows))
+				(if row
+					(if ai (list 'int (p:second a) (+ (p:second row) p:PTR))
+					(list 'adr (p:second a) (p:third a) (+ (p:second row) p:PTR)))
+				(p:cfdie)))
 		(begin
 			(define b (if (= (head e) 'member) (p:cflv (p:second e)) (p:cfold (p:second e))))
-			(if (p:arrmem? (p:smember (- (index b 3) p:PTR) (p:third e))) a (p:cfdie)))))))
+			(define bty (if (= (head b) 'int) (index b 2) (index b 3)))
+			(if (p:arrmem? (p:smember (- bty p:PTR) (p:third e))) a (p:cfdie)))))))
 (define p:ptrty? (lambda (t)
 	(if (< t 512) (>= t 2) (> (- (- t 512) (* 64 (/ (- t 512) 64))) 0))))
 (define p:fpty? (lambda (t) (if (= t p:FLOAT) true (= t p:DOUBLE))))

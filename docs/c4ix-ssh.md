@@ -432,7 +432,7 @@ password: at a terminal, or to run one command and come back with its status.
 | where | what |
 |---|---|
 | kernel, `sched.c` | **SIGCHLD.** The kernel sent none. A task's end now sends it to its parent, when the parent has a handler for it (`task_sigchld`). A parent with none is not woken, since doing nothing is the default; nor one that ignores it (`SIG_IGN`, `SA_NOCLDWAIT`). Dropbear's handler reaps the shell, which is how it learns the exit status: before, `ssh host CMD` printed its output and never ended. tcpsvd waits for it too, when it has all the connections it takes. |
-| `sh` | **`sh -c CMD`**, which Dropbear runs for `ssh host CMD`. Its status is the last command's, or `exit`'s. <br> **`a ; b`**, one command after another. A `;` after a `#` that starts a word is the comment's. <br> **`$NAME` and `$?`** when they are the whole word: the environment's NAME, and the last command's status. *Since 2026-12-11* `sh` has quotes, and `$NAME` anywhere in a word (docs/c4ix-design.md §6.1, "The shell: words, quotes and `$`"). |
+| `sh` | **`sh -c CMD`**, which Dropbear runs for `ssh host CMD`. Its status is the last command's, or `exit`'s. <br> **`a ; b`**, one command after another. A `;` after a `#` that starts a word is the comment's. <br> **`$NAME` and `$?`** when they are the whole word: the environment's NAME, and the last command's status. *Since 2026-12-11* `sh` has quotes, and `$NAME` anywhere in a word (docs/c4ix-design.md §6.1, "The shell: a POSIX shell's language"). *Since 2026-12-12* the rest of the language: `&&`, `if`, loops, functions, `$(...)`, here-documents, `>>`, `export`. |
 | libc, `netdb.h` | **`AI_*`, `EAI_*` and `NI_*` visible to `#ifdef`,** as macros of themselves, as S0 made `AF_*`. Dropbear's `fake-rfc2553.h` makes its own of those it cannot see, with other values: its `NI_NUMERICSERV` was libc's `NI_NOFQDN`, so `SSH_CONNECTION` named port 22 "ssh". |
 | `config.h` | **syslog on:** `-E` needs it. C4IX's syslog writes to standard error anyway. <br> **`HAVE_OPENPTY`** and `HAVE_PTY_H`: S1's ptys. Without them, Dropbear looked for BSD's `/dev/pty??` and found none. |
 | patch `0003-c4ix-sshd` | `svr-main.c`: the MMU check above. <br> `common-session.c`: no "non-multiuser kernel" check. That check wants `getgroups` to be `ENOSYS`. C4IX's kernel has no users at all, but its libc answers `getgroups` with root's group, as Busybox wants. <br> `svr-auth.c`: `MAX_AUTH_TRIES` failures end the session. Upstream ends it after one more, so 3 let a fourth try. |
@@ -867,8 +867,10 @@ with C4IX installed on its IDE disk, booting the hypervisor with the control on 
 **Things to know:**
 - **C4IX's `sh` quotes as a POSIX shell does** (since 2026-12-11): `ssh host 'cmd "a b"'` passes
   `a b` as one argument, and a key line pasted between `sshd add '` and `'` arrives whole. A
-  `'` or `"` left open asks for the rest with `>`. It has no `$(...)`, `&&`, `||`, `>>` or `if`
-  (docs/c4ix-design.md §6.1, "The shell: words, quotes and `$`").
+  `'` or `"` left open asks for the rest with `>`, as does an `if` without its `fi`. Since
+  2026-12-12 it has the rest of a POSIX shell's language too: `&&`, `||`, `if`, loops, `case`,
+  functions, `$(...)`, `$((...))`, here-documents, `>>`, `2>&1`, `export`, `NAME=V cmd`
+  (docs/c4ix-design.md §6.1, "The shell: a POSIX shell's language").
 - **Every login is root,** over the whole machine, and VM 0's root over every guest. Keys only
   (`-s`) for anything reachable from beyond your LAN; never forward 22 from the internet.
 - **Ctrl+C** stops what runs in front; there is no `fg`, `bg` or Ctrl+Z yet (J).

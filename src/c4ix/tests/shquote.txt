@@ -59,7 +59,7 @@ sh: -c: a quote is not closed: not run
 == a bad substitution runs nothing
 sh: bad substitution: ${X
 [status][1]
-sh: bad substitution: ${A
+sh: bad substitution: ${A B}
 [status][1]
 == a prompt waits for the quote to close
 c4ix-sh -- 'help' for builtins, 'exit' or end-of-file to leave

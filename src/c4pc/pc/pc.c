@@ -1122,6 +1122,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
   machine *m = machine_new(mb_arena << 20, drives, nd, mhz);
   m->on_byte = on_byte;
   pcv.reply = pcv_reply; pcv.ctx = m;   /* the console answers VM 0 (ESC [ 6 n) */
+  m->tty = !have_in;                    /* the keyboard and COM1, echoed (INFO's C4I_TTY); not a scripted stdin */
   m->no_fpu = nofpu;
   if (noaccel) m->accel = 0;
   if (noosaccel) m->osaccel = 0;

@@ -265,6 +265,9 @@ function start(msg) {
     parallel: !!msg.parallel, spawn: url => new Worker(url, { type: 'module' }),
     onByte: b => { out.push(b); if (hv) hv.conByte(b); if (out.length >= 4096) flush(); },
     onDownload: (name, bytes) => { const b = bytes.slice(); postMessage({ type: 'download', name, bytes: b }, [b.buffer]); },
+    // the page's terminal, which echoes what is typed (keys.js): INFO's
+    // C4I_TTY. Not a guest's console, which VM 0 reads a line at a time (hv.js)
+    tty: !hvg,
   });
   boot(vm, new Uint8Array(msg.image), msg.argv || ['image.c4r'], { mbox: msg.mbox | 0 });
   par = vm.smp && vm.smp.parallel ? vm.smp : null;

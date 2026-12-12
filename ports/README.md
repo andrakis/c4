@@ -7,6 +7,7 @@ its own, a fork of its upstream with c4's port on top as commits on a branch
 
 | path | repository | upstream | on C4IX |
 |---|---|---|---|
+| `ports/btop` | [andrakis/c4-btop](https://github.com/andrakis/c4-btop) | [aristocratos/btop](https://github.com/aristocratos/btop) v1.4.8, Jakob P. Liljenberg's resource monitor (Apache-2.0). btop is C++20, which c4lc does not compile: `c4` holds it translated to C by hand, file for file (`c4/src`, `c4/README.md`), its frames held byte for byte to upstream's own C++ (`c4/tests`), and a collector for C4IX | `/bin/btop`; Go > Accessories > Resource Monitor (btop) |
 | `ports/neatvi` | [andrakis/c4-neatvi](https://github.com/andrakis/c4-neatvi) | [aligrudi/neatvi](https://github.com/aligrudi/neatvi), Ali Gholami Rudi's vi (ISC); it has no release tags, so `c4` starts at its head of 2026-12-04, cdc7612 | `/bin/vi` and `/bin/ex`; Go > Accessories > Text Editor (vi) |
 
 A clone of c4 has none of them (`update = none` in `.gitmodules`). To have
@@ -14,6 +15,7 @@ one:
 
 ```
 git submodule update --init --checkout ports/neatvi
+git submodule update --init --checkout ports/btop
 make c4bb-images
 ```
 

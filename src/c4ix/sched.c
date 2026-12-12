@@ -2166,9 +2166,21 @@ static void smp_ap() {
         // and with CPU 0 busy its memory stayed taken -- three programs
         // running on four CPUs kept a finished one's 20 MB, and nothing
         // moved up into it (PARALLEL=0 test-c4ix-movable).
+        //
+        // Shutdown (smp_stop) is looked for again once the park word is
+        // clear. Its IPI says nothing a trap acts on: one that landed after
+        // the loop's look above -- between the unlock below and the park,
+        // where a trap sets no park word, or before the word is cleared
+        // here -- was lost, and the CPU parked for good, smp_stop waiting
+        // for it to count itself out (64-bit C4IX on four CPUs taking
+        // turns, at some layouts and quanta: E0's TERM on the kernel task).
+        // So smp_stop sets the park word too, after smp_stopping; the clear
+        // here is an exchange, so the look comes after it, and the CPU
+        // sees one or the other.
         if (sched_nzombies) task_reap_orphans();
         sched_lock();
-        smp_park[k] = 0;
+        __c4_xchg((int)&smp_park[k], 0);
+        if (smp_stopping) { sched_unlock(); break; }
         smp_settle();
         r = sched_ready_here();
         if (!r) SMP_IDLE(k, 1);
@@ -2331,9 +2343,17 @@ static void smp_stop() {
     ++cpu_self->lkop;
     if (cpu_self->bkl_task) { cpu_self->bkl_task = 0; bkl_drop(); }
     --cpu_self->lkop;
-    smp_stopping = 1;
+    // Each CPU's park word is set and woken as well as its IPI sent: an
+    // IPI alone that landed in an idle loop's pass, after its look at
+    // smp_stopping, was lost (smp_ap), and the CPU parked for good.
+    __c4_xchg((int)&smp_stopping, 1);
     k = 1;
-    while (k < smp_ncpu) { __c4_ipi(k); ++k; }
+    while (k < smp_ncpu) {
+        __c4_xchg((int)&smp_park[k], 1);
+        __c4_wake((int)&smp_park[k], 0);
+        __c4_ipi(k);
+        ++k;
+    }
     while ((h = smp_halted) < smp_ncpu - 1) __c4_wait((int)&smp_halted, h);
     ++cpu_self->lkop;
     bkl_take();

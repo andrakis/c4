@@ -298,7 +298,7 @@ u32 heap_end(heap *h) { return h->end; }
 /* ---- the public calls: under a lock while CPUs share the heap (par.c) ---- */
 static void lock(heap *h) {
   if (!h->locked) return;
-  while (__atomic_exchange_n(&h->lk, 1, __ATOMIC_ACQUIRE)) while (__atomic_load_n(&h->lk, __ATOMIC_RELAXED)) __builtin_ia32_pause();
+  while (__atomic_exchange_n(&h->lk, 1, __ATOMIC_ACQUIRE)) while (__atomic_load_n(&h->lk, __ATOMIC_RELAXED)) cpu_relax();
 }
 static void unlock(heap *h) { if (h->locked) __atomic_store_n(&h->lk, 0, __ATOMIC_RELEASE); }
 void heap_set_locked(heap *h, int on) { h->locked = on; }

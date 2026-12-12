@@ -1,0 +1,20 @@
+# c4ix.service -- C4IX on this Raspberry Pi, started at boot (docs/c4ix-pi.md).
+# 'c4ix-pi setup' installs it with @USER@ and @DIR@ filled in.
+[Unit]
+Description=C4IX on c4pc-host, bridged onto the LAN
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=forking
+User=@USER@
+WorkingDirectory=@DIR@
+ExecStart=@DIR@/c4ix-pi start
+ExecStop=@DIR@/c4ix-pi stop
+# the raw socket --net lan: bridges with, and nothing else
+AmbientCapabilities=CAP_NET_RAW
+TimeoutStartSec=30
+TimeoutStopSec=150
+
+[Install]
+WantedBy=multi-user.target

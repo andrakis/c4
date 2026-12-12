@@ -1,0 +1,135 @@
+#!/bin/bash
+# c4ix-pi -- C4IX on a Raspberry Pi, headless, on the LAN (docs/c4ix-pi.md)
+#
+#   c4ix-pi init      the first boot (or again, to change the keys or the
+#                     name): the name, root's keys from ./authorized_keys,
+#                     and sshd on -s (keys only; the host key is made here)
+#   c4ix-pi start     start it in the background (tmux -L c4ix), bridged
+#                     onto the LAN
+#   c4ix-pi stop      shut it down (its power button) and wait
+#   c4ix-pi console   its console (Ctrl-b d leaves it running)
+#   c4ix-pi status    running or not, its address, its log's last lines
+#   c4ix-pi setup     (sudo) let c4pc-host-pi open a raw socket (setcap),
+#                     and install c4ix.service, enabled: it starts at boot
+#   c4ix-pi update BUNDLE.tgz   a new c4pc-host-pi, kernel and scripts;
+#                     root.img is kept
+#
+# Settings, in ./c4ix-pi.conf if it is there (shell lines):
+#   IFACE=eth0         the Ethernet to bridge onto (default: the default route's)
+#   ADDR=A.B.C.D/N,GW,DNS   a fixed address (default: DHCP)
+#   NAME=c4pi          its name: C4IX's hostname, and DHCP's
+#   MEM=64             its memory, MB
+#   NETID=1            the last byte of its MAC (06:, then IFACE's bytes 2-5)
+set -u
+D=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+IFACE= ADDR= NAME=c4pi MEM=64 NETID=1
+[ -f "$D/c4ix-pi.conf" ] && . "$D/c4ix-pi.conf"
+[ -n "$IFACE" ] || IFACE=$(ip route show default 2>/dev/null | awk '{ for (k = 1; k < NF; k++) if ($k == "dev") { print $(k + 1); exit } }')
+T="tmux -L c4ix"
+PIDF=$D/c4ix.pid
+LOG=$D/c4ix.log
+
+running() { [ -f "$PIDF" ] && kill -0 "$(cat "$PIDF")" 2>/dev/null; }
+unit() { [ -f /etc/systemd/system/c4ix.service ]; }
+need() { [ -f "$D/$1" ] || { echo "c4ix-pi: no $D/$1"; exit 1; }; }
+
+case "${1:-}" in
+run)
+  # (tmux's) the machine, again after a reboot (C4IX's exit 82) or a crash;
+  # not after it was shut down
+  need c4pc-host-pi; need c4ix32.c4r; need root.img
+  [ -n "$IFACE" ] || { echo "c4ix-pi: no IFACE (c4ix-pi.conf)"; exit 1; }
+  while :; do
+    echo "$(date '+%F %T') start: --net lan:$IFACE${ADDR:+=$ADDR} as $NAME, $MEM MB" >> "$LOG"
+    bash -c 'echo $$ > "$0"; exec "$@"' "$PIDF" "$D/c4pc-host-pi" -i -m "$MEM" --mmu \
+      --net "lan:$IFACE${ADDR:+=$ADDR}" --net-id "$NETID" --net-name "$NAME" \
+      --disk "$D/root.img" "$D/c4ix32.c4r" --root hd0p1 2>> "$LOG"
+    st=$?
+    rm -f "$PIDF"
+    echo "$(date '+%F %T') ended: status $st" >> "$LOG"
+    case $st in
+      82) continue ;;                                  # reboot
+      0|143) break ;;                                  # shutdown, SIGTERM
+      *) echo "c4pc-host-pi ended with status $st: again in 5 s (Ctrl-C stops it)"; sleep 5 ;;
+    esac
+  done
+  ;;
+start)
+  if unit && [ -z "${INVOCATION_ID:-}" ]; then exec sudo systemctl start c4ix; fi
+  running && { echo "c4ix-pi: running already (pid $(cat "$PIDF"))"; exit 0; }
+  need c4pc-host-pi; need root.img
+  $T new-session -d -s c4ix -x 100 -y 30 "$D/c4ix-pi run" || exit 1
+  echo "c4ix-pi: started; 'c4ix-pi console' to watch it, 'c4ix-pi status' for its address"
+  ;;
+stop)
+  if unit && [ -z "${INVOCATION_ID:-}" ] && systemctl -q is-active c4ix; then exec sudo systemctl stop c4ix; fi
+  running || { echo "c4ix-pi: not running"; $T kill-server 2>/dev/null; exit 0; }
+  p=$(cat "$PIDF")
+  kill -TERM "$p"
+  for k in $(seq 120); do kill -0 "$p" 2>/dev/null || break; sleep 1; done
+  if kill -0 "$p" 2>/dev/null; then echo "c4ix-pi: no shutdown after 120 s: killed (root.img may need a check)"; kill -KILL "$p"; fi
+  $T kill-server 2>/dev/null
+  echo "c4ix-pi: stopped"
+  ;;
+console)
+  running || { echo "c4ix-pi: not running"; exit 1; }
+  exec $T attach -t c4ix
+  ;;
+status)
+  if running; then echo "running, pid $(cat "$PIDF")"; else echo "not running"; fi
+  unit && echo "c4ix.service: $(systemctl is-enabled c4ix 2>/dev/null), $(systemctl is-active c4ix 2>/dev/null)"
+  a=$(grep -o 'DHCP for [^:]*: [0-9.]*/[0-9]*' "$LOG" 2>/dev/null | tail -1 | awk '{ print $NF }')
+  [ -n "$ADDR" ] && a=${ADDR%%,*}
+  [ -n "$a" ] && echo "address $a (ssh root@${a%/*})"
+  [ -f "$LOG" ] && { echo "--- $LOG"; tail -5 "$LOG"; }
+  ;;
+init)
+  # the first boot, its console fed from here: no network; shutdown at the
+  # end (the server sshd on starts would keep the machine up)
+  running && { echo "c4ix-pi: stop it first"; exit 1; }
+  need c4pc-host-pi; need c4ix32.c4r; need root.img; need authorized_keys
+  in=$(mktemp)
+  {
+    echo "echo $NAME > /etc/hostname"
+    echo "mkdir /root/.ssh"
+    r='>'
+    tr -d '\r' < "$D/authorized_keys" | grep '^ssh-ed25519 ' | while IFS= read -r k; do
+      echo "echo '$k' $r /root/.ssh/authorized_keys"; r='>>'
+    done
+    # sshd on -s once: again, it would stop the server /etc/rc started and
+    # start one at once, which finds port 22 still taken
+    if [ -f "$D/.sshd-on" ]; then echo "sshd key"; else echo "sshd on -s"; fi
+    echo "shutdown"
+  } > "$in"
+  n=$(grep -c '^ssh-ed25519 ' "$D/authorized_keys")
+  [ "$n" -gt 0 ] || { echo "c4ix-pi: authorized_keys has no ssh-ed25519 line (this Dropbear takes ed25519 keys only)"; rm -f "$in"; exit 1; }
+  echo "c4ix-pi: the first boot: name $NAME, $n key(s), sshd on -s (the host key is made now: a minute)"
+  "$D/c4pc-host-pi" -m "$MEM" --mmu --disk "$D/root.img" "$D/c4ix32.c4r" --root hd0p1 < "$in" 2>> "$LOG" | tr -d '\r' |
+    awk '/^c4ix-sh --/ { p = 1 } p && !/^sl4b: /' > "$in.out"
+  cat "$in.out"
+  grep -q '^sshd: on: listening' "$in.out" && touch "$D/.sshd-on"
+  rm -f "$in" "$in.out"
+  ;;
+setup)
+  need c4pc-host-pi
+  sudo setcap cap_net_raw+ep "$D/c4pc-host-pi" || exit 1
+  u=$(id -un)
+  sed -e "s|@USER@|$u|g" -e "s|@DIR@|$D|g" "$D/c4ix.service" | sudo tee /etc/systemd/system/c4ix.service > /dev/null || exit 1
+  sudo systemctl daemon-reload && sudo systemctl enable c4ix && echo "c4ix-pi: c4ix.service installed and enabled: C4IX starts at boot ('c4ix-pi start' starts it now)"
+  ;;
+update)
+  b=${2:-}
+  [ -f "$b" ] || { echo "usage: c4ix-pi update BUNDLE.tgz"; exit 1; }
+  was=0; running && was=1
+  [ $was = 1 ] && "$0" stop
+  if [ -f "$D/root.img" ]; then tar -xzf "$b" -C "$D" --strip-components=1 --exclude='*/root.img' --exclude='*/authorized_keys'
+  else tar -xzf "$b" -C "$D" --strip-components=1 --exclude='*/authorized_keys'; fi || exit 1
+  sudo -n setcap cap_net_raw+ep "$D/c4pc-host-pi" 2>/dev/null || echo "c4ix-pi: run 'c4ix-pi setup' again: the new c4pc-host-pi may not open a raw socket yet"
+  echo "c4ix-pi: updated (root.img kept)"
+  [ $was = 1 ] && "$0" start
+  ;;
+*)
+  sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'
+  exit 1
+  ;;
+esac

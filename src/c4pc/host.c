@@ -3,7 +3,8 @@
  *
  *   c4pc-host [-m MB] [-c cycles] [-s] [-d dir] [-w dir] [-i] [-hz MHz]
  *             [--fpu|--no-fpu] [--mmu|--no-mmu] [--net udp:LPORT:[HOST:]PPORT
- *             [--net-id N]] program.c4r [args...]
+ *             [--net-id N]] [--net lan:IFACE[=A.B.C.D/N[,GW[,DNS]]]
+ *             [--net-id N] [--net-name NAME]] program.c4r [args...]
  *
  * Piped stdin without -i is fed to the keyboard up front with end of
  * input, as cli.js does. The PC's own front end is pc/pc.c.
@@ -29,6 +30,12 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <netdb.h>
+#include <net/if.h>
+#include <net/if_arp.h>
+#include <sys/ioctl.h>
+#include <linux/if_packet.h>
+#include <linux/if_ether.h>
+#include <linux/filter.h>
 #include "snd.h"
 
 /* ---- the parallel engine's CPUs (par.c): a thread each, and a futex ---- */
@@ -319,7 +326,7 @@ static FILE *texts;
 static void text_hook(int x, int y, const char *s, int n) { fprintf(texts, "%d %d %.*s\n", x, y, n, s); }
 
 static void usage(void) {
-  fprintf(stderr, "usage: c4pc-host [-m MB] [-c cycles] [-s] [-d dir] [-w dir] [-i] [-hz MHz] [--no-fpu] [--mmu] [--cpus N [-q N] [--parallel]] [--cdrom FILE.iso] [--disk FILE.img] [--tar FILE.tar] [--no-accel] [--no-osaccel] [--wav FILE] [--gui WxH [--events FILE] [--shot FILE.png] [--texts FILE]] [--c4m] [--net udp:LPORT:[HOST:]PPORT [--net-id N]] [--vt FILE] program.c4r [args...]\n");
+  fprintf(stderr, "usage: c4pc-host [-m MB] [-c cycles] [-s] [-d dir] [-w dir] [-i] [-hz MHz] [--no-fpu] [--mmu] [--cpus N [-q N] [--parallel]] [--cdrom FILE.iso] [--disk FILE.img] [--tar FILE.tar] [--no-accel] [--no-osaccel] [--wav FILE] [--gui WxH [--events FILE] [--shot FILE.png] [--texts FILE]] [--c4m] [--net udp:LPORT:[HOST:]PPORT [--net-id N]] [--net lan:IFACE[=A.B.C.D/N[,GW[,DNS]]] [--net-id N] [--net-name NAME]] [--vt FILE] program.c4r [args...]\n");
   exit(1);
 }
 
@@ -395,6 +402,146 @@ static int udp_open(const char *spec) {
   return 0;
 }
 
+/* --net lan:IFACE[=A.B.C.D/N[,GW[,DNS]]] (docs/c4ix-pi.md): the card
+ * bridged onto the host's own Ethernet IFACE, as the PC's card is in
+ * bridged mode (docs/c4pc-network.md, vm net NAME bridge). A raw socket
+ * (AF_PACKET, which needs CAP_NET_RAW) is net.c's PC card, and IFACE is
+ * in promiscuous mode while the machine is on the LAN. The machine is a
+ * station of the LAN's own: its MAC 06: with IFACE's bytes 2-5 and its
+ * --net-id, its address the LAN's DHCP server's lease (dhcp.c, asked
+ * under --net-name, "c4ix" if not given), or the one given. A BPF filter
+ * lets in only broadcasts and frames for 06:..., so the LAN's other
+ * traffic never wakes the engine. The router (nat.c) stays off. The host
+ * itself cannot reach the machine: what a raw socket sends never comes
+ * back up the host's own IP stack. */
+static int net_lan, lan_ifx;
+static u8 lan_mac[6];
+static unsigned long long lan_big;      /* frames in larger than a frame (GRO's), dropped */
+static void lan_out(const u8 *f, u32 len) {
+  u8 b[60];
+  if (len < 60) { memcpy(b, f, len); memset(b + len, 0, 60 - len); f = b; len = 60; }
+  if (send(net_fd, f, len, MSG_DONTWAIT) < 0) { /* dropped, as a busy wire would */ }
+}
+static void lan_promisc(int on) {
+  static int now;
+  struct packet_mreq mr;
+  if (on == now) return;
+  memset(&mr, 0, sizeof mr);
+  mr.mr_ifindex = lan_ifx; mr.mr_type = PACKET_MR_PROMISC;
+  if (!setsockopt(net_fd, SOL_PACKET, on ? PACKET_ADD_MEMBERSHIP : PACKET_DROP_MEMBERSHIP, &mr, sizeof mr)) now = on;
+}
+/* what has come, onto the LAN (net_lan_in: DHCP's answers to dhcp.c), and
+ * the leases' timers. net.c calls it as the machine reads its card's
+ * STATUS (each ms) or sends, and the loop below between runs */
+static int lan_take(void) {
+  static u8 b[1 << 16];
+  struct sockaddr_ll from;
+  socklen_t fl;
+  ssize_t r;
+  int n = 0;
+  while (net_fd >= 0) {
+    fl = sizeof from;
+    r = recvfrom(net_fd, b, sizeof b, MSG_DONTWAIT, (struct sockaddr *)&from, &fl);
+    if (r <= 0) break;
+    if (from.sll_pkttype == PACKET_OUTGOING) continue;   /* our own, and the host's */
+    if (r > 1514) {
+      if (!lan_big++) fprintf(stderr, "c4pc-host: --net lan: a %d-byte frame in, dropped: turn off the card's receive offload (ethtool -K IFACE gro off)\n", (int)r);
+      continue;
+    }
+    net_lan_in(b, (u32)r);
+    n++;
+  }
+  dhcp_tick(plat_now_ms());
+  return n;
+}
+static int lan_info(char *s, int max) {
+  return snprintf(s, (size_t)max, "\ncard raw socket %02x:%02x:%02x:%02x:%02x:%02x%s",
+                  lan_mac[0], lan_mac[1], lan_mac[2], lan_mac[3], lan_mac[4], lan_mac[5],
+                  lan_big ? " (oversized frames dropped)" : "");
+}
+/* A.B.C.D, ended by the string's end or a comma */
+static int ip4(const char *s, u32 *v) {
+  unsigned a, b, c, d;
+  char t = 0;
+  int n = sscanf(s, "%u.%u.%u.%u%c", &a, &b, &c, &d, &t);
+  if ((n != 4 && !(n == 5 && t == ',')) || a > 255 || b > 255 || c > 255 || d > 255) return -1;
+  *v = a << 24 | b << 16 | c << 8 | d;
+  return 0;
+}
+static void lan_dhcp_log(const char *s) { fputs(s, stderr); }
+static int lan_open(const char *spec, u32 *ip, int *bits, u32 *gw, u32 *dns) {
+  char ifn[IF_NAMESIZE], a[64];
+  const char *p = spec + 4, *e = strchr(p, '=');
+  size_t l = e ? (size_t)(e - p) : strlen(p);
+  *ip = *gw = *dns = 0; *bits = 24;
+  if (!l || l >= sizeof ifn) { fprintf(stderr, "c4pc-host: --net %s: no interface named\n", spec); return -1; }
+  memcpy(ifn, p, l); ifn[l] = 0;
+  if (e) {
+    /* A.B.C.D/N,GW,DNS: the address given, not leased */
+    const char *q = e + 1, *c1 = strchr(q, ','), *c2 = c1 ? strchr(c1 + 1, ',') : 0, *sl = strchr(q, '/');
+    size_t al = c1 ? (size_t)(c1 - q) : strlen(q);
+    if (sl && sl < q + al) { *bits = atoi(sl + 1); al = (size_t)(sl - q); }
+    if (al >= sizeof a) al = sizeof a - 1;
+    memcpy(a, q, al); a[al] = 0;
+    if (ip4(a, ip) || *bits < 8 || *bits > 30 || (c1 && ip4(c1 + 1, gw)) || (c2 && ip4(c2 + 1, dns))) {
+      fprintf(stderr, "c4pc-host: --net %s: not lan:IFACE=A.B.C.D/N[,GW[,DNS]]\n", spec);
+      return -1;
+    }
+  }
+  if (!(lan_ifx = (int)if_nametoindex(ifn))) { fprintf(stderr, "c4pc-host: --net %s: no interface %s\n", spec, ifn); return -1; }
+  if ((net_fd = socket(AF_PACKET, SOCK_RAW, htons(ETH_P_ALL))) < 0) {
+    fprintf(stderr, "c4pc-host: --net %s: no raw socket (%s): it needs CAP_NET_RAW, as setcap cap_net_raw+ep or a systemd unit's AmbientCapabilities give (docs/c4ix-pi.md)\n", spec, strerror(errno));
+    return -1;
+  }
+  struct ifreq ifr;
+  memset(&ifr, 0, sizeof ifr);
+  memcpy(ifr.ifr_name, ifn, l + 1);
+  if (ioctl(net_fd, SIOCGIFHWADDR, &ifr) < 0 || ifr.ifr_hwaddr.sa_family != ARPHRD_ETHER) {
+    fprintf(stderr, "c4pc-host: --net %s: %s is not an Ethernet card\n", spec, ifn);
+    return -1;
+  }
+  memcpy(lan_mac, ifr.ifr_hwaddr.sa_data, 6);
+  /* broadcasts (ff:ff:ff:ff:ff:ff) and 06:MAC[2..5]:*, the bridged machines' */
+  struct sock_filter bpf[] = {
+    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, 0),
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0xffffffffu, 0, 2),
+    BPF_STMT(BPF_LD | BPF_H | BPF_ABS, 4),
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0xffff, 3, 4),
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0x06u << 24 | (u32)lan_mac[2] << 16 | (u32)lan_mac[3] << 8 | lan_mac[4], 0, 3),
+    BPF_STMT(BPF_LD | BPF_B | BPF_ABS, 4),
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, lan_mac[5], 0, 1),
+    BPF_STMT(BPF_RET | BPF_K, 0xffff),
+    BPF_STMT(BPF_RET | BPF_K, 0),
+  };
+  struct sock_fprog prog = { (unsigned short)(sizeof bpf / sizeof bpf[0]), bpf };
+  struct sockaddr_ll me;
+  memset(&me, 0, sizeof me);
+  me.sll_family = AF_PACKET; me.sll_protocol = htons(ETH_P_ALL); me.sll_ifindex = lan_ifx;
+  int rb = 1 << 20;
+  if (setsockopt(net_fd, SOL_SOCKET, SO_ATTACH_FILTER, &prog, sizeof prog) ||
+      bind(net_fd, (struct sockaddr *)&me, sizeof me)) {
+    fprintf(stderr, "c4pc-host: --net %s: %s\n", spec, strerror(errno));
+    return -1;
+  }
+  setsockopt(net_fd, SOL_SOCKET, SO_RCVBUF, &rb, sizeof rb);
+  { u8 b[1600]; while (recv(net_fd, b, sizeof b, MSG_DONTWAIT) > 0) ; }   /* what came before the filter */
+  net_lan = 1;
+  net_card_mac = lan_mac;
+  net_card_fn = lan_out;
+  net_promisc_fn = lan_promisc;
+  net_card_poll_fn = lan_take;
+  net_card_info_fn = lan_info;
+  dhcp_out_fn = net_lan_from_router;
+  dhcp_changed_fn = net_dhcp_changed;
+  dhcp_log_fn = lan_dhcp_log;
+  return 0;
+}
+/* the card's: what has come in, between the machine's runs */
+static void net_drain(void) {
+  if (net_lan) lan_take();
+  else udp_drain();
+}
+
 /* SIGTERM: the machine's power button, SIGTERM to the program (C4IX shuts
  * down, sched.c); a second, or a program that takes none, ends it here */
 static volatile sig_atomic_t host_terms;
@@ -426,7 +573,7 @@ int main(int argc, char **argv) {
   u32 mb = 32; double maxc = -1, mhz = 20; int cpus = 0, quantum = 0, parallel = 0, stats = 0, inter = 0, nofpu = 0, mmu_on = 0, noaccel = 0, noosaccel = 0, gw = 0, gh = 0, c4m_info = 0;
   const char *shot = 0, *wav = 0;
   int modes = 0;
-  const char *net = 0; int net_id = 1;
+  const char *net = 0, *net_name = "c4ix"; int net_id = 1;
   drive *drives[16]; int nd = 0;
   const char *cds[4]; int ncd = 0;
   const char *disks[8]; int ndisk = 0;
@@ -483,8 +630,9 @@ int main(int argc, char **argv) {
      * RDRAND: WCAPS says weak (sshd on must refuse, test-sshd) */
     else if (!strcmp(f, "--weak-random")) weak_random = 1;
     else if (!strcmp(f, "--vt") && i + 1 < argc) vt_path = argv[++i];   /* the console on a vterm.h screen, written to a file at the end (test-vt) */
-    else if (!strcmp(f, "--net") && i + 1 < argc) net = argv[++i];        /* a network card, its uplink a UDP socket */
+    else if (!strcmp(f, "--net") && i + 1 < argc) net = argv[++i];        /* a network card: udp:..., its uplink a UDP socket; lan:..., bridged onto an Ethernet */
     else if (!strcmp(f, "--net-id") && i + 1 < argc) net_id = atoi(argv[++i]);
+    else if (!strcmp(f, "--net-name") && i + 1 < argc) net_name = argv[++i];   /* --net lan:'s, the name DHCP is asked under */
     else if (!strcmp(f, "--c4m")) c4m_info = 1;          /* INFO as native c4m's: no devices (engine.c machine_info) */
     else if (!strcmp(f, "--fast") || !strcmp(f, "--no-accel") || !strcmp(f, "--no-osaccel")) ;
     else if (!strcmp(f, "--")) { i++; break; }
@@ -524,7 +672,15 @@ int main(int argc, char **argv) {
     m->blk[m->nblk++] = b;
   }
   if (cpus > 0) smp_new(m, cpus, quantum);
-  if (net) {
+  if (net && !strncmp(net, "lan:", 4)) {
+    u32 ip, gw, dns; int bits;
+    if (net_id < 1 || net_id > 253) { fprintf(stderr, "c4pc-host: --net-id %d: not 1-253\n", net_id); return 1; }
+    if (lan_open(net, &ip, &bits, &gw, &dns)) return 1;
+    net_attach(m, net_id, net_name);
+    dhcp_tick(plat_now_ms());          /* its clock, before the lease begins (else a minute gone at once) */
+    if (net_set_mode(net_id, 1, ip, bits, gw, dns, net_name)) { fprintf(stderr, "c4pc-host: --net %s: the LAN refused it\n", net); return 1; }
+    m->dv->wall = 1; m->dv->wall_base = plat_now_ms();
+  } else if (net) {
     if (net_id < 1 || net_id > 253 || udp_open(net)) { fprintf(stderr, "c4pc-host: --net %s: not udp:LPORT:[HOST:]PPORT, or that port is taken\n", net); return 1; }
     char nm[16]; snprintf(nm, sizeof nm, "vm%d", net_id);
     net_attach(m, net_id, nm);
@@ -577,7 +733,7 @@ int main(int argc, char **argv) {
     i64 slice = m->gui || net ? 1000000 : 50000000;
     int r = machine_run(m, left < slice ? left : slice);
     flush_out();
-    udp_drain();
+    net_drain();
     /* -i: a machine that polls its keyboard (C4IX reads /dev/stdin without
      * blocking, and naps when idle) never stops for input, so its keys are
      * taken here, between runs, whatever stopped it */
@@ -603,12 +759,12 @@ int main(int argc, char **argv) {
     /* --net: a nap on the real clock, until its time, or a frame comes; none
      * with a frame already waiting for the card (hv.c's guests' rule) */
     if (net && r == STOP_SLEEP) {
-      udp_drain();
+      net_drain();
       i64 w = m->dv->wall_base + m->dv->nap_until - plat_now_ms();
       if (m->pit_ms && m->pit_next - plat_now_ms() < w) w = m->pit_next - plat_now_ms();
       if (w > 100) w = 100;
       if (w > 0 && !net_waiting(m)) { struct pollfd nf = { net_fd, POLLIN, 0 }; poll(&nf, 1, (int)w); }
-      udp_drain();
+      net_drain();
       continue;
     }
     if (r == STOP_INPUT) {

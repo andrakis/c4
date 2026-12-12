@@ -3423,6 +3423,35 @@ C4PC_CFLAGS := -O2 -g -Wall -Wno-unused-parameter -fwrapv -fno-strict-aliasing -
 C4PC_BARE_CFLAGS := -m32 -march=i486 -fcf-protection=none -ffreestanding -fno-pic -fno-pie -fno-stack-protector -DC4PC_BARE $(C4PC_CFLAGS)
 c4pc-host: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS) host) $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c
 	$(NATIVE_CC) $(C4PC_CFLAGS) -I$(C4PC_SRC) $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS) host) .c4pc/fontdata.c .c4pc/opltables.c -o $@ -lm -pthread
+# c4pc-host for the Raspberry Pi 1 and Zero (ARMv6 with VFP, Raspbian;
+# docs/c4ix-pi.md), cross-built: PI_CC is a gcc for armv6 hard float, the
+# raspberry-pi-cross-compilers project's "Bullseye GCC 10.2.0 for Pi 1/Zero"
+PI_CC ?= $(HOME)/opt/pi-cross/cross-pi-gcc-10.2.0-0/bin/arm-linux-gnueabihf-gcc
+c4pc-host-pi: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS) host) $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c
+	@test -x "$(PI_CC)" || { echo "c4pc-host-pi: no cross compiler $(PI_CC) (PI_CC=...; docs/c4ix-pi.md says where to get one)"; exit 1; }
+	$(PI_CC) $(C4PC_CFLAGS) -I$(C4PC_SRC) $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS) host) .c4pc/fontdata.c .c4pc/opltables.c -o $@ -lm -pthread
+# The Pi's root disk: C4IX's install, run in c4pc-host here, onto a blank
+# sparse 1 GB image, from the 32-bit disk without the games and the
+# desktop (src/c4pc/pi/mkroot.sh)
+.c4pc/pi/root.img: c4pc-host .c4pc/kernel/c4ix32.c4r .c4pc/disk.tar c4pc.iso $(C4PC_SRC)/pi/mkroot.sh $(C4PC_SRC)/pi/trim.py
+	@mkdir -p .c4pc/pi
+	bash $(C4PC_SRC)/pi/mkroot.sh ./c4pc-host .c4pc/kernel/c4ix32.c4r .c4pc/disk.tar c4pc.iso $@
+# What goes onto the Pi: tar -xzf c4ix-pi.tgz there makes ~/c4ix
+# (docs/c4ix-pi.md; c4ix-pi update takes a later one, keeping root.img)
+PI_FILES := $(C4PC_SRC)/pi/c4ix-pi $(C4PC_SRC)/pi/c4ix.service $(C4PC_SRC)/pi/README.txt
+.c4pc/c4ix-pi.tgz: c4pc-host-pi .c4pc/kernel/c4ix32.c4r .c4pc/pi/root.img $(PI_FILES)
+	rm -rf .c4pc/pi/c4ix && mkdir -p .c4pc/pi/c4ix
+	cp c4pc-host-pi .c4pc/kernel/c4ix32.c4r $(PI_FILES) .c4pc/pi/c4ix/
+	ln .c4pc/pi/root.img .c4pc/pi/c4ix/root.img
+	tar -C .c4pc/pi -S -czf $@ c4ix
+	rm -rf .c4pc/pi/c4ix
+pi-root: .c4pc/pi/root.img
+pi-bundle: .c4pc/c4ix-pi.tgz
+# C4IX on a Raspberry Pi (src/c4pc/pi/test-pi.sh): the checks here, and with
+# PI=USER@HOST the bundle there, logins, cc, scp, a restart
+test-pi: c4pc-host c4pc-host-pi .c4pc/c4ix-pi.tgz
+	bash $(C4PC_SRC)/pi/test-pi.sh $(PI)
+.PHONY: pi-root pi-bundle test-pi
 c4pc.elf: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_SRC)/pc/pc.c $(C4PC_SRC)/pc/screen.c $(C4PC_SRC)/pc/sb16.c $(C4PC_SRC)/pc/hda.c $(C4PC_SRC)/pc/es137x.c $(C4PC_SRC)/pc/e1000.c $(C4PC_SRC)/pc/store.c $(C4PC_SRC)/pc/ata.c $(C4PC_SRC)/pc/acpi.c $(C4PC_SRC)/pc/ap.c $(C4PC_SRC)/pc/vmware.c $(C4PC_SRC)/pc/vbox.c $(C4PC_SRC)/pc/hv.c $(C4PC_SRC)/pc/aptramp.S $(C4PC_SRC)/pc/libc.c \
 		$(C4PC_SRC)/pc/boot.S $(C4PC_SRC)/pc/link.ld $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c
 	gcc $(C4PC_BARE_CFLAGS) -nostdlib -no-pie -Wl,-T,$(C4PC_SRC)/pc/link.ld -Wl,--build-id=none \

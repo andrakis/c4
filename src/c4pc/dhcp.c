@@ -37,7 +37,7 @@ struct lease {
 static struct lease ls[NLEASE];
 static volatile int dh_lk;
 static i64 now;
-static void lk(void) { while (__atomic_exchange_n(&dh_lk, 1, __ATOMIC_ACQUIRE)) __builtin_ia32_pause(); }
+static void lk(void) { while (__atomic_exchange_n(&dh_lk, 1, __ATOMIC_ACQUIRE)) cpu_relax(); }
 static void unlk(void) { __atomic_store_n(&dh_lk, 0, __ATOMIC_RELEASE); }
 
 static u32 g16(const u8 *p) { return (u32)p[0] << 8 | p[1]; }

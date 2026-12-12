@@ -24,10 +24,21 @@
 #include "c4pc.h"
 #include "clib.h"
 
+/* a PC's I/O ports: x86 only. c4pc-host on another processor (the Pi's
+ * ARM) has none to probe, and reads --cdrom's image file instead */
+#if defined(__i386__) || defined(__x86_64__)
 static inline void outb(u32 p, u8 v) { __asm__ volatile("outb %0,%w1" : : "a"(v), "Nd"(p)); }
 static inline u8 inb(u32 p) { u8 v; __asm__ volatile("inb %w1,%0" : "=a"(v) : "Nd"(p)); return v; }
 static inline void insw(u32 p, void *b, u32 n) { __asm__ volatile("rep insw" : "+D"(b), "+c"(n) : "d"(p) : "memory"); }
 static inline void outsw(u32 p, const void *b, u32 n) { __asm__ volatile("rep outsw" : "+S"(b), "+c"(n) : "d"(p) : "memory"); }
+#define io_relax() __asm__ volatile("pause")
+#else
+static inline void outb(u32 p, u8 v) { (void)p; (void)v; }
+static inline u8 inb(u32 p) { (void)p; return 0xff; }
+static inline void insw(u32 p, void *b, u32 n) { (void)p; memset(b, 0xff, (size_t)n * 2); }
+static inline void outsw(u32 p, const void *b, u32 n) { (void)p; (void)b; (void)n; }
+#define io_relax() __asm__ volatile("" ::: "memory")
+#endif
 
 #define SECT 2048
 #define MAXRUN 16                       /* sectors a READ(10) asks for at once */
@@ -40,7 +51,11 @@ static inline void outsw(u32 p, const void *b, u32 n) { __asm__ volatile("rep ou
 u32 ide_bm[2];
 u8 *ide_dma_buf;
 u32 *ide_prd;
+#if defined(__i386__) || defined(__x86_64__)
 static inline void outl_(u32 p, u32 v) { __asm__ volatile("outl %0,%w1" : : "a"(v), "Nd"(p)); }
+#else
+static inline void outl_(u32 p, u32 v) { (void)p; (void)v; }
+#endif
 /* the channel whose ports start at IO */
 static int ide_ch(u32 io) { return io == 0x170 ? 1 : 0; }
 /* ready a transfer of N bytes (to 64 KB) by channel CH's bus master,
@@ -54,7 +69,7 @@ void ide_dma_arm(int ch, u32 n, int tomem) {
   outb(bm + 2, (u8)(inb(bm + 2) | 6));                   /* the interrupt and error bits cleared */
   outb(bm, tomem ? 8 : 0);
 }
-static void io_pause_(void) { for (int i = 0; i < 64; i++) __asm__ volatile("pause"); }
+static void io_pause_(void) { for (int i = 0; i < 64; i++) io_relax(); }
 /* start it, once the device has its command, and wait: 0, or -1 */
 int ide_dma_run(int ch, int tomem, i64 ms) {
   u32 bm = ide_bm[ch];
@@ -95,7 +110,7 @@ typedef struct cd {
  * DRQ block at a time (not a word at a time: 1,024 trips a sector, 90 KB
  * a second in QEMU under nested KVM), and the status polled with a pause
  * between, the emulator's thread's time to finish the read (pc/ata.c). */
-static void io_pause(void) { for (int i = 0; i < 64; i++) __asm__ volatile("pause"); }
+static void io_pause(void) { for (int i = 0; i < 64; i++) io_relax(); }
 static int wait_ready(cd *c, i64 ms) {
   i64 t0 = plat_now_ms();
   for (;;) {

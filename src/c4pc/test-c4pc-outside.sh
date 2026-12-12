@@ -113,7 +113,7 @@ set -- e1000 e1000e e1000-82545em
 m=$1; shift
 # ... and through libc's getaddrinfo, its DNS (N5): nettest get connects, or says why not
 pub=(); [ -n "$public" ] && pub=("send:nslookup github.com\\n" "expect:Address:" "sleep:1" \
-  "send:nettest get github.com 80 / > /get2\\n" "sleep:5" "send:crc32 /get2\\n" "expect: /get2" \
+  "send:nettest get github.com 80 / > /get2\\n" "sleep:5" "cmd:crc32 /get2" \
   "send:busybox nslookup github.com\\n" "expect:Name:      github.com" "sleep:1" \
   "send:busybox wget -S --spider http://github.com/\\n" "expect:HTTP/1.1 301" "sleep:2")
 run $m "expect:c4ix-sh" "sleep:2" \
@@ -121,12 +121,12 @@ run $m "expect:c4ix-sh" "sleep:2" \
   "send:ping -c 3 10.0.2.2\\n" "expect:rtt min" \
   "send:nslookup localhost 10.4.0.254\\n" "expect:Address:" "sleep:1" \
   "${pub[@]}" \
-  "send:echo x | nc 10.0.2.2 $RP > /raw0\\n" "sleep:3" "send:crc32 /raw0\\n" "expect: /raw0" \
+  "send:echo x | nc 10.0.2.2 $RP > /raw0\\n" "sleep:3" "cmd:crc32 /raw0" \
   "send:hload -q -n 50 -c 4 http://10.0.2.2:$HP/hello.txt\\n" "expect:(longest request)" "sleep:1" \
-  "send:nettest get 10.0.2.2 $HP /hello.txt > /get0\\n" "sleep:3" "send:crc32 /get0\\n" "expect: /get0" \
+  "send:nettest get 10.0.2.2 $HP /hello.txt > /get0\\n" "sleep:3" "cmd:crc32 /get0" \
   "send:mkdir /etc\\n" "send:echo 10.0.2.2 thehost > /etc/hosts\\n" "sleep:1" \
-  "send:nettest get thehost $HP /hello.txt > /get1\\n" "sleep:3" "send:crc32 /get1\\n" "expect: /get1" \
-  "send:busybox wget -q -O /get3 http://10.0.2.2:$HP/hello.txt\\n" "sleep:3" "send:crc32 /get3\\n" "expect: /get3" \
+  "send:nettest get thehost $HP /hello.txt > /get1\\n" "sleep:3" "cmd:crc32 /get1" \
+  "send:busybox wget -q -O /get3 http://10.0.2.2:$HP/hello.txt\\n" "sleep:3" "cmd:crc32 /get3" \
   "send:mount cdrom\\n" "sleep:1" "send:mkfs hd0\\n" "sleep:2" "send:mkdir /vm\\n" "send:mount hd0 /vm\\n" "sleep:1" \
   "send:vm create b 0 0 c4ix-text\\n" "expect:vm up b starts it" \
   "send:vm up b\\n" "expect:vm1 b: c4ix-sh" "sleep:1" \
@@ -179,7 +179,8 @@ has "b looks up localhost" "vm1 b: Address: 127.0.0.1"
 printed () { python3 - $1 $L <<'EOF'
 import sys
 want = open(sys.argv[1]).read().split("\n")[:-1]
-got = [l[7:] for l in open(sys.argv[2], errors="replace").read().split("\n") if l.startswith("vm1 b: ")]
+# a guest's line is whole, but may follow VM 0's line typed at its prompt
+got = [l[l.index("vm1 b: ") + 7:] for l in open(sys.argv[2], errors="replace").read().split("\n") if "vm1 b: " in l]
 for i in range(len(got)):
     if got[i:i + len(want)] == want: sys.exit(0)
 sys.exit(1)
@@ -208,7 +209,7 @@ for m in "$@"; do
   case $m in e1000e) card="e1000e 8086:10d3";; e1000-82545em) card="e1000 8086:100f";; *) card="e1000 8086:";; esac
   run $m "expect:c4ix-sh" "sleep:2" \
     "send:ping -c 3 10.0.2.2\\n" "expect:rtt min" \
-    "send:echo x | nc 10.0.2.2 $RP > /raw0\\n" "sleep:3" "send:crc32 /raw0\\n" "expect: /raw0" \
+    "send:echo x | nc 10.0.2.2 $RP > /raw0\\n" "sleep:3" "cmd:crc32 /raw0" \
     "send:shutdown\\n" "sleep:15"
   lease $m "$card"
   grep -aqE "panic|c4ix: task [0-9]+ .*(fault|killing)" $L && { bad "$m: a panic or a fault:"; grep -aE "panic|fault|killing" $L | head -5; }

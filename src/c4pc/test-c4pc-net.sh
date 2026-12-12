@@ -63,7 +63,8 @@ QSER_T=60 python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep:
   "send:vm send a hostname box-a\\n" "expect:vm1 a: c4ix@box-a:/$" "send:vm send a hostname\\n" "expect:vm1 a: box-a" \
   "send:vm send a hostname a\\n" "expect:vm1 a: c4ix@a:/$" \
   "send:busybox passwd\\n" "expect:New password:" "send:Pw-c0m1-unseen\\n" "expect:Retype password:" \
-  "send:Pw-c0m1-unseen\\n" "expect:changed" "send:echo seen-again\\n" "expect:seen-again" \
+  "send:Pw-c0m1-unseen\\n" "expect:changed" "expect:c4ix@control:/\$ " \
+  "send:echo seen-again\\n" "expect:seen-again" \
   "send:ifconfig\\n" "expect:RX packets" \
   "send:vm send a ifconfig\\n" "expect:vm1 a:         RX packets" \
   "send:vm send b ifconfig\\n" "expect:vm2 b:         RX packets" \
@@ -143,7 +144,7 @@ own () { grep -qa -- "^$2" $L && ok "$1" || bad "$1 ('$2')"; }
 own "hostname: VM 0 is control" "control$"
 has "passwd at VM 0 over COM1: the password changed" "changed"
 grep -qaF "Pw-c0m1-unseen" $L && bad "passwd: the password was echoed over COM1" || ok "passwd: the password typed over COM1, never shown"
-grep -qa "^echo seen-again" $L && ok "passwd: the echo is back after it" || bad "passwd: the echo is back after it"
+grep -qa '^c4ix@control:/\$ echo seen-again' $L && ok "passwd: the echo is back after it" || bad "passwd: the echo is back after it"
 has "hostname: a's prompt has its machine's name" "vm1 a: c4ix@a:/$"
 has "hostname: ... and b's" "vm2 b: c4ix@b:/$"
 has "hostname: a renamed, in its prompt" "vm1 a: c4ix@box-a:/$"

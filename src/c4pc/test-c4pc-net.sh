@@ -63,7 +63,8 @@ QSER_T=60 python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep:
   "send:vm send a hostname box-a\\n" "expect:vm1 a: c4ix@box-a:/$" "send:vm send a hostname\\n" "expect:vm1 a: box-a" \
   "send:vm send a hostname a\\n" "expect:vm1 a: c4ix@a:/$" \
   "send:busybox passwd\\n" "expect:New password:" "send:Pw-c0m1-unseen\\n" "expect:Retype password:" \
-  "send:Pw-c0m1-unseen\\n" "expect:changed" "send:echo seen-again\\n" "expect:seen-again" \
+  "send:Pw-c0m1-unseen\\n" "expect:changed" "expect:c4ix@control:/\$ " \
+  "send:echo seen-again\\n" "expect:seen-again" \
   "send:ifconfig\\n" "expect:RX packets" \
   "send:vm send a ifconfig\\n" "expect:vm1 a:         RX packets" \
   "send:vm send b ifconfig\\n" "expect:vm2 b:         RX packets" \

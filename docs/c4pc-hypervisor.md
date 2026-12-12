@@ -74,7 +74,10 @@ are the plan.
   clock. Each has its own arena, display (drawn off screen unless
   attached; its screens and Alt+Tab its own, but no modes: it is scaled
   into VM 0's), drives, sound card (heard while attached) and console
-  (the serial line's, a line at a time, "vm1 NAME: ..."); no swap of the
+  (the serial line's, a line at a time, "vm1 NAME: ...": under an idle
+  prompt of VM 0's, which since 2026-12-13 waits with the typed line on
+  it, and whole, in that line once a key is typed, pc.c con_put_); no
+  swap of the
   host's. Their accelerators hold their writes in their processor's
   place (accel.h acc_k), apart from VM 0's CPUs.
 - **Moving a guest** (2026-12-03, `vm place NAME K`, PLACE): a running

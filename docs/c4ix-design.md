@@ -1867,7 +1867,9 @@ flush: `$ ` would sit in the host's buffer and the shell would look hung.
 A scripted console (stdin piped to `cli.js` or `c4pc-host` without `-i`)
 echoes nothing, so output would follow the prompt on its line. A
 hypervisor's guest's console reaches the control machine a line at a
-time (`vm1 NAME: ...`). Ctrl-C
+time (`vm1 NAME: ...`); on a PC c4pc starts that line, and its own
+messages, under VM 0's idle prompt, not after it (once a key is typed
+there, whole in the line being typed, as before). Ctrl-C
 cancels the foreground job and does nothing at an idle prompt;
 `jobs` lists background tasks and `kill [-SIG] %JOB|PID` ends one.
 

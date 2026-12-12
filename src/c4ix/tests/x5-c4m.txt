@@ -67,7 +67,7 @@ test: exit status of a pipeline tail
 cat: cannot open /tmp/nonexistent
 after a failure the shell keeps going
 test: done
-init: shell exited 0 after 332 syscalls
+init: shell exited 0 after 334 syscalls
 sl4b: cache 'task' objsize 1320 perslab 16 slabs 1 allocs 34 frees 34 live 0
 sl4b: cache 'file' objsize 32 perslab 16 slabs 1 allocs 36 frees 36 live 0
 sl4b: cache 'vnode' objsize 320 perslab 8 slabs 5 allocs 39 frees 7 live 32

@@ -469,6 +469,7 @@ The checks, at each word size:
 - `ssh root@… 'echo hi; exit 3'` prints `hi` and ends with status 3;
 - two connections that have not logged in are greeted, and a third is closed at once;
 - `src/c4pc/ssh-pty.py` runs `ssh -tt` on a pty of the host's:
+  - the prompt ends `$ ` with no newline after it, and `echo on-the-line` typed sits on its line;
   - `echo $TERM $HOME $SSH_TTY $SSH_CONNECTION` gives `xterm /root /dev/pts/0 10.4.0.254 PORT 10.4.0.2 22` (`/` before S3);
   - `ls /` lists `bin` and `etc`;
   - `spin 100000` ticks, Ctrl+C is echoed as `^C`, spin ends, and the prompt comes back;

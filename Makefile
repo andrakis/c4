@@ -2841,6 +2841,14 @@ PHONY += FORCE
 GAME_OBJS  :=
 GAME_TESTS :=
 include $(wildcard games/*/c4.mk)
+# THE PORTS (ports/README.md): programs from elsewhere built for C4IX
+# against its libc -- vi (neatvi) -- each an optional submodule at
+# ports/NAME, as a game is: its c4.mk included here, its objects built by
+# c4bb-images and linked by its c4-images.sh, its test skipped where it is
+# not checked out.
+PORT_OBJS  :=
+PORT_TESTS :=
+include $(wildcard ports/*/c4.mk)
 ifdef WINDOWS
 # The BSD games' host builds need POSIX -- termios, pwd.h, sys/wait.h --
 # that MinGW, the only 32-bit gcc on Windows, has not got. There they
@@ -2851,17 +2859,20 @@ BSD_HOST_CC := $(subst -m32 , ,$(BSD_HOST_CC))
 PDC_HOST_CC := $(subst -m32 , ,$(PDC_HOST_CC))
 endif
 GAMES_ALL  :=wolf3d doom tyrian rott quake duke3d sw blood frotz advent puzzles ace sbk pdcurses bsdgames
-c4bb-images: libc-bare-objs grin-objs grin-apps $(GAME_OBJS)
+PORTS_ALL  :=neatvi
+c4bb-images: libc-bare-objs grin-objs grin-apps $(GAME_OBJS) $(PORT_OBJS)
 $(filter-out $(GAME_TESTS),$(GAMES_ALL:%=test-%)):
 	@echo "$@: skipped, games/$(@:test-%=%) is not here (games/README.md)"
-PHONY += $(GAMES_ALL:%=test-%)
+$(filter-out $(PORT_TESTS),$(PORTS_ALL:%=test-%)):
+	@echo "$@: skipped, ports/$(@:test-%=%) is not here (ports/README.md)"
+PHONY += $(GAMES_ALL:%=test-%) $(PORTS_ALL:%=test-%)
 
 # THE FULL SUITE: every test, and every game's (a game that is not here
 # says so and passes). `make suite` runs them packed, as many at once as
 # memory and processors allow, longest first (tools/suite.mjs); its logs
 # and result.txt are in .suite/, and what it learns of each test --
 # time, peak memory, processors -- in .suite-stats.json, for the next run.
-SUITE := test test-c4lc test-c4fc test-srcmap test-c4sc test-c4sc32 test-c4sc-self test-c4sc-lex test-c4sc-image          test-c4bb test-c4bb-climb test-c4rstrip test-oisc4          test-c4ix test-c4ix-smp test-c4ix-c4ke test-c4ix-rebuild test-persist          test-c4dos test-c4dos-heap test-c4dos-c4fc test-c4dos-c4ix32 test-grin test-libc-bare          test-libjs test-libjs-ladder $(GAMES_ALL:%=test-%)
+SUITE := test test-c4lc test-c4fc test-srcmap test-c4sc test-c4sc32 test-c4sc-self test-c4sc-lex test-c4sc-image          test-c4bb test-c4bb-climb test-c4rstrip test-oisc4          test-c4ix test-c4ix-smp test-c4ix-c4ke test-c4ix-rebuild test-persist          test-c4dos test-c4dos-heap test-c4dos-c4fc test-c4dos-c4ix32 test-grin test-libc-bare          test-libjs test-libjs-ladder $(GAMES_ALL:%=test-%) $(PORTS_ALL:%=test-%)
 print-suite:
 	@echo $(SUITE)
 suite:
@@ -3494,7 +3505,7 @@ DB_SRCS := third_party/dropbear/FILES third_party/dropbear/localoptions.h third_
 # ... and OpenSSH's sftp-server's (S7)
 SFTP_SRCS := third_party/openssh/FILES $(shell find third_party/openssh -name "*.[ch]")
 .c4pc/disk64.tar: c4ix.c4r c4sc.c4r c4cc cpp.c4r c4ke.c4r $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) $(C4PC_SRC)/disk64.sh $(C4PC_D64_SRCS) $(DB_SRCS) tools/db-build.sh \
-		$(SFTP_SRCS) tools/sftp-build.sh
+                  $(SFTP_SRCS) tools/sftp-build.sh $(wildcard ports/*/c4-images.sh ports/*/*.[ch])
 	bash $(C4PC_SRC)/disk64.sh
 	tar --format=ustar --sort=name -C .c4pc/disk64 -cf $@ .
 

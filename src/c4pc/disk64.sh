@@ -6,7 +6,7 @@
 # desktop, compiled by lc64 (c4sc-host, c4lc compiled for the host, whose
 # images are 64-bit) and linked by the 64-bit c4rlink, for the 64-bit
 # machine (c4pc-host64w, c4pcw64.elf). Stage one: no games (they stay on
-# the 32-bit system), no MMU, no accelerators; and no /build in the root
+# the 32-bit system; the ports, ports/README.md, are here), no MMU, no accelerators; and no /build in the root
 # archive, so b4ke inside makes everything the first time.
 #
 #   OUT=dir   where the disk is made (default .c4pc/disk64), as a folder;
@@ -114,6 +114,11 @@ DB_LINK=dropbearmulti JOBS=$JOBS G=$G tools/db-build.sh 64 $T/lib/libc.c4s "$OUT
 say "sftp-server"
 JOBS=$JOBS G=$G tools/sftp-build.sh 64 $T/lib/libc.c4s "$OUT/c4ix-sftp-server.c4r" .c4pc/sftp/obj64
 
+# ---- the ports (ports/README.md): each one checked out compiles and links
+# its programs here, at 64 bits (ports/NAME/c4-images.sh c4ix64) ----
+PORTS=$(for p in ports/*/c4-images.sh; do if [ -f "$p" ]; then dirname "$p"; fi; done)
+for p in $PORTS; do . $p/c4-images.sh c4ix64; done
+
 # ---- the toolchain: cc and b4ke (above) run c4sc and c4rlink ----
 # c4sc and cpp as make builds them (cpp: src/c4cc/BUILD.B4K runs it, so
 # b4ke -C /usr needs it on PATH); c4cc, c4rdump and c4rlink by the native
@@ -138,7 +143,8 @@ sed -e 's/^BIN_ALL = .*/BIN_ALL = '"$(echo $C4IX_USER $C4IX_ARC_USER desktop c4m
     -e 's/^TOOLS = .*/TOOLS = c4cc c4rlink c4rdump cpp c4sc/' \
     -e '/c4ix-libctest\.c4r\|c4ix-pictest\.c4r\|c4ix-unixtest\.c4r\|c4ix-forktest\.c4r\|c4ix-regextest\.c4r\|c4ix-nettest\.c4r\|c4ix-pthreadtest\.c4r\|c4ix-randtest\.c4r\|c4ix-ptytest\.c4r\|c4ix-getpasstest\.c4r\|exercises libc/d' \
     src/c4bb/fs/c4ix.vfs.txt > $T/c4ix.vfs.in
-python3 -I src/c4bb/tests/vfs-games.py $T/c4ix.vfs.in "$OUT/c4ix.vfs.txt"
+python3 -I src/c4bb/tests/vfs-games.py $T/c4ix.vfs.in "$OUT/c4ix.vfs.txt" \
+    $(for p in $PORTS; do if ls "$OUT"/c4ix-$(basename $p)*.c4r > /dev/null 2>&1; then echo $p; fi; done)
 cp src/c4ix/art/c4ix.c4p.gz "$OUT/c4ix-splash.c4p.gz"
 cp src/c4ix/include/window.h "$OUT/c4ix-window.h"
 cp src/c4ix/include/c4ix_user.h "$OUT/c4ix_user.h"

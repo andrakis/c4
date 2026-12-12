@@ -85,12 +85,27 @@ void plat_fatal(const char *msg) { fflush(stdout); fprintf(stderr, "%s\n", msg);
 #include "pc/vterm.h"
 static vterm *hvt;
 static const char *vt_path;
+/* --vt-live FILE: the same screen, written again (to FILE.new, then renamed
+ * over FILE) whenever it has changed, at most every 50 ms of the host's time,
+ * for a test to read while the machine runs (test-neatvi) */
+static int vt_live, vt_dirty;
+static i64 vt_last;
 static char vt_said[256]; static int vt_saidn;
 static void hvt_reply(void *ctx, const char *s, int n) {
   for (int k = 0; k < n; k++) {
     kbd_push((machine *)ctx, (u8)s[k]);
     if (vt_saidn < (int)sizeof vt_said - 1) vt_said[vt_saidn++] = s[k];
   }
+}
+static void vt_dump(const char *path);
+static void vt_dump_live(void) {
+  char tmp[512];
+  if (!vt_live || !vt_dirty || plat_now_ms() - vt_last < 50) return;
+  snprintf(tmp, sizeof tmp, "%s.new", vt_path);
+  vt_dump(tmp);
+  rename(tmp, vt_path);
+  vt_dirty = 0;
+  vt_last = plat_now_ms();
 }
 static void vt_dump(const char *path) {
   /* CP437's glyphs vterm.h draws DEC's line drawing with */
@@ -125,7 +140,7 @@ static u8 outbuf[4096]; static u32 outn;
 static void flush_out(void) { if (outn) { fwrite(outbuf, 1, outn, stdout); fflush(stdout); outn = 0; } }
 static void on_byte(machine *m, int b) {
   (void)m;
-  if (hvt) vt_put(hvt, b);
+  if (hvt) { vt_put(hvt, b); vt_dirty = 1; }
   outbuf[outn++] = (u8)b;
   if (outn == sizeof outbuf || b == 10) flush_out();
 }
@@ -326,7 +341,7 @@ static FILE *texts;
 static void text_hook(int x, int y, const char *s, int n) { fprintf(texts, "%d %d %.*s\n", x, y, n, s); }
 
 static void usage(void) {
-  fprintf(stderr, "usage: c4pc-host [-m MB] [-c cycles] [-s] [-d dir] [-w dir] [-i] [-hz MHz] [--no-fpu] [--mmu] [--cpus N [-q N] [--parallel]] [--cdrom FILE.iso] [--disk FILE.img] [--tar FILE.tar] [--no-accel] [--no-osaccel] [--wav FILE] [--gui WxH [--events FILE] [--shot FILE.png] [--texts FILE]] [--c4m] [--net udp:LPORT:[HOST:]PPORT [--net-id N]] [--net lan:IFACE[=A.B.C.D/N[,GW[,DNS]]] [--net-id N] [--net-name NAME]] [--vt FILE] program.c4r [args...]\n");
+  fprintf(stderr, "usage: c4pc-host [-m MB] [-c cycles] [-s] [-d dir] [-w dir] [-i] [-hz MHz] [--no-fpu] [--mmu] [--cpus N [-q N] [--parallel]] [--cdrom FILE.iso] [--disk FILE.img] [--tar FILE.tar] [--no-accel] [--no-osaccel] [--wav FILE] [--gui WxH [--events FILE] [--shot FILE.png] [--texts FILE]] [--c4m] [--net udp:LPORT:[HOST:]PPORT [--net-id N]] [--net lan:IFACE[=A.B.C.D/N[,GW[,DNS]]] [--net-id N] [--net-name NAME]] [--vt FILE | --vt-live FILE] program.c4r [args...]\n");
   exit(1);
 }
 
@@ -629,6 +644,7 @@ int main(int argc, char **argv) {
     /* random numbers from the clocks' bits, as a PC's without RDSEED or
      * RDRAND: WCAPS says weak (sshd on must refuse, test-sshd) */
     else if (!strcmp(f, "--weak-random")) weak_random = 1;
+    else if (!strcmp(f, "--vt-live") && i + 1 < argc) { vt_path = argv[++i]; vt_live = 1; }   /* ... and written as it changes */
     else if (!strcmp(f, "--vt") && i + 1 < argc) vt_path = argv[++i];   /* the console on a vterm.h screen, written to a file at the end (test-vt) */
     else if (!strcmp(f, "--net") && i + 1 < argc) net = argv[++i];        /* a network card: udp:..., its uplink a UDP socket; lan:..., bridged onto an Ethernet */
     else if (!strcmp(f, "--net-id") && i + 1 < argc) net_id = atoi(argv[++i]);
@@ -657,6 +673,7 @@ int main(int argc, char **argv) {
   m->on_byte = on_byte;
   m->no_fpu = nofpu;
   m->c4m_info = c4m_info;
+  m->tty = inter;                       /* -i: keys_in echoes what is typed (INFO's C4I_TTY) */
   if (noaccel) m->accel = 0;
   if (noosaccel) m->osaccel = 0;
   if (mmu_on) mmu_new(m);
@@ -733,6 +750,7 @@ int main(int argc, char **argv) {
     i64 slice = m->gui || net ? 1000000 : 50000000;
     int r = machine_run(m, left < slice ? left : slice);
     flush_out();
+    if (hvt) vt_dump_live();
     net_drain();
     /* -i: a machine that polls its keyboard (C4IX reads /dev/stdin without
      * blocking, and naps when idle) never stops for input, so its keys are

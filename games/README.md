@@ -60,7 +60,8 @@ Its repository's branch `c4` carries, beside the game:
   the registered `wolf3d6`). So `wolf3d` runs from any directory.
   A `#@app CATEGORY|NAME|COMMAND` line in it puts a game in the desktop's
   Go menu: `#@app Games|Super Blit Kart|sbk`, or `#@app Games/BSD Games|Robots|robots`
-  for a menu of its own within Games. A game can have as many as it has
+  for a menu of its own within Games (the ports' programs, ports/README.md,
+  are in Accessories: `#@app Accessories|Text Editor (vi)|vi`). A game can have as many as it has
   things to start. A game that plays the person's own files too (the
   page's Uploads, `/home`) has a folder of its own, its shareware and
   theirs in it: `#@app Games/Doom|Shareware|doom`, `#@app Games/Doom|Your

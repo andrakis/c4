@@ -1290,13 +1290,16 @@ const inPane = all => { const e = ed(); return e ? all.filter(t => frame.indexOf
 check(!!inPane(find('usr')) && !!inPane(find('bin')) && !inPane(find('src')), 'the pane lists the top of the disk, its folders closed', screen());
 clickText('usr', inPane);
 check(until(() => !!inPane(find('src'))), 'a click opens a folder', screen());
-clickText('src', inPane);
-check(until(() => !!inPane(find('c4ix'))), 'and one inside it');
-clickText('c4ix', inPane);
-// The tree is taller than the pane by now (examples, and its files after
-// it, can be below the bottom row), so turns of the wheel bring them up:
-// as many as it takes, as the folders above them come and go (/usr/busybox)
+// The tree is taller than the pane once /usr/src is open (c4ix, examples
+// and its files can be below the bottom row: /usr/ports put c4ix there), so
+// turns of the wheel bring them up: as many as it takes, as the folders
+// above them come and go (/usr/busybox)
 const wheelTo = name => { const e = ed(); for (let i = 0; i < 8 && !until(() => !!inPane(find(name)), 100); i++) ev({ kind: 'wheel', x: e.x + 60, y: e.y + 200, dy: 1 }); };
+clickText('src', inPane);
+until(() => !!inPane(find('c4bb')));
+wheelTo('c4ix');
+check(until(() => !!inPane(find('c4ix'))), 'and one inside it', screen());
+clickText('c4ix', inPane);
 wheelTo('examples');
 clickText('examples', inPane);
 wheelTo('hello.c');

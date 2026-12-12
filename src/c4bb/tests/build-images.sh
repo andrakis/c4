@@ -610,6 +610,14 @@ for g in $GAMES; do . $g/c4-images.sh c4ix; done
 for g in $(sed -n "s|^[[:space:]]*path = games/||p" .gitmodules); do
     [ -f games/$g/c4-images.sh ] || rm -f $DISK/c4ix-$g.c4r $DISK/c4ix-$g-*.c4r
 done
+# The ports (ports/README.md), the same way: each one checked out links its
+# programs for C4IX (ports/NAME/c4-images.sh c4ix), and one that is not here
+# leaves none behind. Only C4IX has them.
+PORTS=$(for p in ports/*/c4-images.sh; do if [ -f "$p" ]; then dirname "$p"; fi; done)
+for p in $PORTS; do . $p/c4-images.sh c4ix; done
+for p in $(sed -n "s|^[[:space:]]*path = ports/||p" .gitmodules); do
+    [ -f ports/$p/c4-images.sh ] || rm -f $DISK/c4ix-$p.c4r $DISK/c4ix-$p-*.c4r
+done
 
 # ... and with no C4IX under them: the bare machine, and C4DOS (c4's bare
 # libc, make libc-bare-objs). The same game objects, but for the C4IX
@@ -691,9 +699,10 @@ fi
 # two systems' vfsload runs would silently overwrite each other's
 # source copies.
 say "C4IX's sources on the disk, and c4m as a C4IX program (c4lc)"
-# with the block of each game that is on the disk (games/NAME/c4ix.vfs.txt)
+# with the block of each game and port that is on the disk (games/NAME/c4ix.vfs.txt,
+# ports/NAME/c4ix.vfs.txt)
 python3 -I src/c4bb/tests/vfs-games.py src/c4bb/fs/c4ix.vfs.txt $DISK/c4ix.vfs.txt \
-    $(for g in $GAMES; do if ls $DISK/c4ix-$(basename $g)*.c4r > /dev/null 2>&1; then echo $g; fi; done)
+    $(for g in $GAMES $PORTS; do if ls $DISK/c4ix-$(basename $g)*.c4r > /dev/null 2>&1; then echo $g; fi; done)
 # the boot logo, for splash (src/c4ix/art/mkc4p.py made it from Kiln's PNG),
 # 4:3 and 16:9; and the C4PC hypervisor's control C4IX's, both (Kiln's JPEGs)
 cp src/c4ix/art/c4ix.c4p.gz $DISK/c4ix-splash.c4p.gz
@@ -987,8 +996,8 @@ say "the games' sources, for the IDE's Code tab"
 # so they are lazy files in c4ix.sizes and index.json and in no
 # manifest.json; index.json gives each a hash, by which the page keeps
 # what it has read (docs/c4ix-desktop.md, part twenty-one).
-rm -rf $DISK/games
-for g in $GAMES; do
+rm -rf $DISK/games $DISK/ports
+for g in $GAMES $PORTS; do
     ls $DISK/c4ix-$(basename $g)*.c4r > /dev/null 2>&1 || continue
     git -C $g ls-files 2> /dev/null | grep -v '^data/\|^\.\|/\.' |
         while read -r f; do
@@ -1023,7 +1032,7 @@ say "the disk's manifest, sizes and index"
 # manifest for the web app's disk loader (recursive: some entries,
 # like src/c4ke/c4ke.c, are real subdirectories on purpose - see the
 # innerbench comment above); not the games' sources, which are lazy only
-(cd $DISK && find . -type f -not -name manifest.json -not -path './games/*' -not -path './third_party/*' | sed 's|^\./||') | \
+(cd $DISK && find . -type f -not -name manifest.json -not -path './games/*' -not -path './ports/*' -not -path './third_party/*' | sed 's|^\./||') | \
     awk 'BEGIN{printf "["} NR>1{printf ","} {printf "\"%s\"", $0} END{print "]"}' > $DISK/manifest.json
 
 # LAZY LOADING (docs/c4ix-desktop.md, part three). c4ix.sizes is a
@@ -1043,9 +1052,10 @@ say "the disk's manifest, sizes and index"
 # disk, after its own files and before the games' sources.
 UNPACKED=$(python3 -I src/c4bb/tests/unpacked.py sizes $DISK)
 (cd $DISK && { find . -type f -not -name manifest.json -not -name c4ix.sizes -not -name index.json -not -name c4ix.sizes.tmp \
-    -not -path './games/*' -not -path './third_party/*' -printf '%s %P\n' | sort -k2
+    -not -path './games/*' -not -path './ports/*' -not -path './third_party/*' -printf '%s %P\n' | sort -k2
     if [ -n "$UNPACKED" ]; then echo "$UNPACKED"; fi
     if [ -d games ]; then find games -type f -printf '%s %p\n' | sort -k2; fi
+    if [ -d ports ]; then find ports -type f -printf '%s %p\n' | sort -k2; fi
     if [ -d third_party ]; then find third_party -type f -printf '%s %p\n' | sort -k2; fi; }) > $OUT/.disk-sizes
 awk -v pfx="$HOSTDIRS" 'BEGIN { n = split(pfx, p, " ") }
     { name = substr($0, index($0, " ") + 1)
@@ -1055,10 +1065,10 @@ mv $DISK/c4ix.sizes.tmp $DISK/c4ix.sizes
 # index.json lists every file, and c4ix.sizes -- a lazy disk serves only
 # what its index names, and without the table vfsload falls back to
 # copying all. The games' sources have their hashes in it.
-python3 -I src/c4bb/tests/lazy-index.py $DISK $OUT/.disk-sizes games/ third_party/
+python3 -I src/c4bb/tests/lazy-index.py $DISK $OUT/.disk-sizes games/ ports/ third_party/
 python3 -I src/c4bb/tests/unpacked.py index $DISK
 # and the manifest again, so the eager loader sees c4ix.sizes too
-(cd $DISK && find . -type f -not -name manifest.json -not -path './games/*' -not -path './third_party/*' | sed 's|^\./||') | \
+(cd $DISK && find . -type f -not -name manifest.json -not -path './games/*' -not -path './ports/*' -not -path './third_party/*' | sed 's|^\./||') | \
     awk 'BEGIN{printf "["} NR>1{printf ","} {printf "\"%s\"", $0} END{print "]"}' > $DISK/manifest.json
 
 # ---- per-system disks -----------------------------------------------

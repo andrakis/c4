@@ -1855,7 +1855,21 @@ names (`/bin:/usr/bin:/usr/games/bin`), then as `c4ix-NAME.c4r` or
 toolchain; `gui` and `desktop` need the libjs display. The
 prompt carries the machine's name and the working directory
 (`c4ix@NAME:/$`, below), `help` lists the builtins, and
-`exit` or end-of-file leaves, which shuts the kernel down. Ctrl-C
+`exit` or end-of-file leaves, which shuts the kernel down. Since
+2026-12-13 the prompt ends `$ ` with what is typed on its line at a
+terminal someone types at: a pty (an ssh login's), and the console where
+the host says so with INFO's C4I_TTY (0x4000000) -- libjs's page,
+`cli.js -i`, c4pc on a PC (its keyboard and COM1) and `c4pc-host -i`,
+the Pi's too. Those hosts echo what is typed and write the machine's
+output out as it comes. Elsewhere the prompt ends with a newline. On
+native c4m the console is the host's stdio, which nothing in C4IX can
+flush: `$ ` would sit in the host's buffer and the shell would look hung.
+A scripted console (stdin piped to `cli.js` or `c4pc-host` without `-i`)
+echoes nothing, so output would follow the prompt on its line. A
+hypervisor's guest's console reaches the control machine a line at a
+time (`vm1 NAME: ...`); on a PC c4pc starts that line, and its own
+messages, under VM 0's idle prompt, not after it (once a key is typed
+there, whole in the line being typed, as before). Ctrl-C
 cancels the foreground job and does nothing at an idle prompt;
 `jobs` lists background tasks and `kill [-SIG] %JOB|PID` ends one.
 

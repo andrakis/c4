@@ -512,7 +512,10 @@ it lacked was somewhere to edit and build in one place.
 - [x] **The prompt is on the input line**: `c4ix-sh -p`, which the
       Terminal passes. The console shell keeps its newline -- on the
       console, output is buffered until one -- but a pipe delivers every
-      write at once, so the window does not need it.
+      write at once, so the window does not need it. (Since 2026-12-13
+      a console someone types at -- INFO's C4I_TTY: the page, cli.js -i,
+      c4pc, c4pc-host -i -- and an ssh login's pty have the prompt on
+      the input line without -p; docs/c4ix-design.md, "The shell".)
 - [x] **Scrollback**: 300 rows in a ring beside the 80x25 screen, with a
       scroll bar, PgUp/PgDn and the wheel. Typing comes back to the
       bottom.
@@ -2132,3 +2135,19 @@ The user's words: "A resizable Terminal so that we can support more than
   could follow the window.
 - Busybox's `vi` and `less`, which would take SIGWINCH, are not built.
 - The console's size (the page's terminal, c4pc's screen).
+
+## Part thirty-two: Accessories, for the ports (2026-12-12)
+
+The editors' plan (E3) put vi on the disk, from ports/neatvi (ports/README.md),
+with a line for the Go menu: `#@app Accessories|Text Editor (vi)|vi`. Go
+listed only Games' lines.
+
+- [x] **Go > Accessories**, above Games, opens a menu of the `Accessories`
+      lines in `/etc/desktop.apps`, as Games does of its own; it is in Go only
+      when something is in it. `Accessories/GROUP` makes a group in it, as in
+      Games (`game_group` takes the menu the group is in).
+- [x] **A program named alone** is looked for in `/usr/games/bin`, where the
+      games' are, then in `/bin`, where the ports' are (`program_there`).
+- [x] A row runs its command in a new Terminal, as a game's does: Text
+      Editor (vi) is a Terminal running `vi`, and its shell when vi ends.
+- [x] test-neatvi (ports/neatvi/c4/tests) starts vi from that row.

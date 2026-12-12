@@ -1,0 +1,168 @@
+shlang: begin
+== lists: && || ! ;
+and1
+or1
+bang
+status 1
+== if, elif, else
+yes
+elif
+big
+if-none 0
+== while, until
+i=0
+i=1
+i=2
+i=0
+== for
+[one]
+[two]
+[three four]
+/tmp/fl/a.c
+/tmp/fl/b.c
+bracket /tmp/fl/a.c
+bracket /tmp/fl/b.c
+not-a /tmp/fl/b.c
+not-a /tmp/fl/c.h
+== break, continue, break 2, continue 2
+a=1
+a=3
+1a
+2a
+== case
+apple starts with a
+banana b or c
+cherry b or c
+x.c is C
+matched-f
+quoted-pattern
+star-from-a-variable
+quoted-variable-is-literal
+== functions
+hello world (2)
+status 3
+fact5 120
+in inner
+out outer
+in fr arg
+uf
+sh: cannot find uf
+== $(...) and backquotes
+[hi there]
+[back quoted]
+nested: deep
+a
+b
+subshell 4
+substitution 5 x
+assignment 0
+assignment 1
+== $((...))
+7 9 3 1 16 1 5 5 16 -2 7
+sh: $((1/0)): division by zero
+status 1
+== ${...}
+dflt dflt2 set []
+assigned assigned
+a/b/c.tar.gz c.tar.gz /a/b/c.tar /a/b/c 13
+== $@, $*, set, shift
+<a>
+<b c>
+<d>
+(a)
+(b)
+(c)
+(d)
+a b c d
+3 3
+b c
+count 0
+== redirections
+one
+two
+one
+two
+to-stderr
+a
+b
+in-function
+== here-documents
+here 5
+  and sub
+literal $x
+tabs gone 5
+first
+second
+== pipelines
+piped
+hello pipe (1)
+n1
+n2
+n3
+x=p y=q r
+i1
+i2
+== subshells
+in sub
+out unset
+/
+== read, IFS
+a=r1 b=r2 c=r3 r4
+line: one
+line: two
+f=[a]
+f=[b]
+f=[]
+f=[c]
+== export, NAME=VALUE cmd
+exported prefix
+after none
+== ~
+/home/t /home/t/x
+== eval, .
+evaled
+dotted arg
+== test
+dir
+file
+same
+empty
+not-less
+absent
+or
+== set -e, -u, -x
+or-is-no-failure
+one
+status 1
+sh: UNDEF: not set
+status 2
++ echo traced
+traced
+sh: NO: missing
+status 2
+== syntax errors
+sh: -c: syntax error: the text ended where fi was wanted
+status 2
+sh: -c: syntax error: fi unexpected
+sh: -c: syntax error: ) unexpected
+sh: -c: syntax error: echo where do was wanted
+== in the background
+group
+subshell
+started
+[job]
+done
+== a prompt waits for the command to end
+c4ix-sh -- 'help' for builtins, 'exit' or end-of-file to leave
+c4ix@c4ix:/$
+>
+>
+>
+inside
+c4ix@c4ix:/$
+>
+>
+doc
+c4ix@c4ix:/$
+
+shlang: end

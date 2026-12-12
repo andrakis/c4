@@ -19,6 +19,9 @@ static struct sl4b_cache *task_cache;
 static int ntasks;
 static int nextid;
 
+// tasks made since boot (/proc/stat's created): the ids are handed out in turn
+int task_created() { return nextid; }
+
 static void namecpy(char *dst, char *src) {
     int i;
     i = 0;

@@ -75,7 +75,8 @@ sh /tmp/pos.sh 'a b' ''
 echo '== an open quote in -c is an error'
 sh -c 'args "a'; args status $?
 echo '== a bad substitution runs nothing'
-args ${X; args status $?
+args ${X
+args status $?
 args ${A B}; args status $?
 echo '== a prompt waits for the quote to close'
 echo 'args "one

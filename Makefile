@@ -3434,6 +3434,35 @@ C4PC_CFLAGS := -O2 -g -Wall -Wno-unused-parameter -fwrapv -fno-strict-aliasing -
 C4PC_BARE_CFLAGS := -m32 -march=i486 -fcf-protection=none -ffreestanding -fno-pic -fno-pie -fno-stack-protector -DC4PC_BARE $(C4PC_CFLAGS)
 c4pc-host: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS) host) $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c
 	$(NATIVE_CC) $(C4PC_CFLAGS) -I$(C4PC_SRC) $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS) host) .c4pc/fontdata.c .c4pc/opltables.c -o $@ -lm -pthread
+# c4pc-host for the Raspberry Pi 1 and Zero (ARMv6 with VFP, Raspbian;
+# docs/c4ix-pi.md), cross-built: PI_CC is a gcc for armv6 hard float, the
+# raspberry-pi-cross-compilers project's "Bullseye GCC 10.2.0 for Pi 1/Zero"
+PI_CC ?= $(HOME)/opt/pi-cross/cross-pi-gcc-10.2.0-0/bin/arm-linux-gnueabihf-gcc
+c4pc-host-pi: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS) host) $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c
+	@test -x "$(PI_CC)" || { echo "c4pc-host-pi: no cross compiler $(PI_CC) (PI_CC=...; docs/c4ix-pi.md says where to get one)"; exit 1; }
+	$(PI_CC) $(C4PC_CFLAGS) -I$(C4PC_SRC) $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS) host) .c4pc/fontdata.c .c4pc/opltables.c -o $@ -lm -pthread
+# The Pi's root disk: C4IX's install, run in c4pc-host here, onto a blank
+# sparse 1 GB image, from the 32-bit disk without the games and the
+# desktop (src/c4pc/pi/mkroot.sh)
+.c4pc/pi/root.img: c4pc-host .c4pc/kernel/c4ix32.c4r .c4pc/disk.tar c4pc.iso $(C4PC_SRC)/pi/mkroot.sh $(C4PC_SRC)/pi/trim.py
+	@mkdir -p .c4pc/pi
+	bash $(C4PC_SRC)/pi/mkroot.sh ./c4pc-host .c4pc/kernel/c4ix32.c4r .c4pc/disk.tar c4pc.iso $@
+# What goes onto the Pi: tar -xzf c4ix-pi.tgz there makes ~/c4ix
+# (docs/c4ix-pi.md; c4ix-pi update takes a later one, keeping root.img)
+PI_FILES := $(C4PC_SRC)/pi/c4ix-pi $(C4PC_SRC)/pi/c4ix.service $(C4PC_SRC)/pi/README.txt
+.c4pc/c4ix-pi.tgz: c4pc-host-pi .c4pc/kernel/c4ix32.c4r .c4pc/pi/root.img $(PI_FILES)
+	rm -rf .c4pc/pi/c4ix && mkdir -p .c4pc/pi/c4ix
+	cp c4pc-host-pi .c4pc/kernel/c4ix32.c4r $(PI_FILES) .c4pc/pi/c4ix/
+	ln .c4pc/pi/root.img .c4pc/pi/c4ix/root.img
+	tar -C .c4pc/pi -S -czf $@ c4ix
+	rm -rf .c4pc/pi/c4ix
+pi-root: .c4pc/pi/root.img
+pi-bundle: .c4pc/c4ix-pi.tgz
+# C4IX on a Raspberry Pi (src/c4pc/pi/test-pi.sh): the checks here, and with
+# PI=USER@HOST the bundle there, logins, cc, scp, a restart
+test-pi: c4pc-host c4pc-host-pi .c4pc/c4ix-pi.tgz
+	bash $(C4PC_SRC)/pi/test-pi.sh $(PI)
+.PHONY: pi-root pi-bundle test-pi
 c4pc.elf: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_SRC)/pc/pc.c $(C4PC_SRC)/pc/screen.c $(C4PC_SRC)/pc/sb16.c $(C4PC_SRC)/pc/hda.c $(C4PC_SRC)/pc/es137x.c $(C4PC_SRC)/pc/e1000.c $(C4PC_SRC)/pc/store.c $(C4PC_SRC)/pc/ata.c $(C4PC_SRC)/pc/acpi.c $(C4PC_SRC)/pc/ap.c $(C4PC_SRC)/pc/vmware.c $(C4PC_SRC)/pc/vbox.c $(C4PC_SRC)/pc/hv.c $(C4PC_SRC)/pc/aptramp.S $(C4PC_SRC)/pc/libc.c \
 		$(C4PC_SRC)/pc/boot.S $(C4PC_SRC)/pc/link.ld $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c
 	gcc $(C4PC_BARE_CFLAGS) -nostdlib -no-pie -Wl,-T,$(C4PC_SRC)/pc/link.ld -Wl,--build-id=none \
@@ -3488,7 +3517,7 @@ C4PC.COM: $(C4PC_SRC)/dos/start.S $(C4PC_SRC)/dos/c4pcload.c $(C4PC_SRC)/dos/com
 # C4IX's programs this tree has that a C4PC_IMAGES built from another may
 # not (mount, umount, df, cp: the CD's), built as build-images.sh builds
 # them, and laid on the boot disk over its own, named in its manifest's BIN_ALL
-C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot install cc nice pin hostcp top vm detach eject ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd
+C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot install cc nice pin hostcp top vm detach eject ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter
 # vmd is vm under another name (its argv[0]: autostart)
 .c4pc/bin/c4ix-vmd.c4r: .c4pc/bin/c4ix-vm.c4r
 	cp $< $@
@@ -3686,6 +3715,13 @@ PHONY += test-ssh
 test-sshd: c4pc-host c4pc-host64w .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-sshd.sh
 PHONY += test-sshd
+# c4exporter, C4IX's metrics for Prometheus (docs/c4ix-metrics.md): off on
+# a fresh image, on and served from /etc/rc, /metrics scraped from this host
+# through QEMU's user network and checked line by line and against the
+# machine's own numbers, at 32 and 64 bits (src/c4pc/exporter-test.py)
+test-c4exporter: c4pc-host c4pc-host64w .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4exporter.sh
+PHONY += test-c4exporter
 # SSH into the hypervisor's machines (docs/c4ix-ssh.md, S4): VM 0 and two
 # guests, one inside (NAT, through vm forward) and one bridged (its own
 # lease), in QEMU with KVM under c4pc.elf and c4pc64.elf; vm ssh NAME
@@ -3963,14 +3999,20 @@ test-c4ix: c4m c4ix.c4r $(C4IX_PROGS) $(C4CC) $(TESTS)/test_ralc.c test-c4ix-sh
 	$(C4M) load-c4r.c -- c4ix.c4r .c4ix_ralc.c4r | grep -q "^test_ralc: ok$$"
 	@rm -f .c4ix_ralc.c4r
 	@echo "test-c4ix: OK"
-# The shell's quoting and expansion (sh.c; docs/c4ix-design.md, "The
-# shell"): a script of cases, each command's words shown by c4ix-args in
-# brackets, held against its pin. Part of test-c4ix.
-test-c4ix-sh: c4m c4ix.c4r c4ix-sh.c4r c4ix-args.c4r c4ix-echo.c4r c4ix-cat.c4r c4ix-mkdir.c4r \
-              $(C4IX_SRC)/tests/shquote.sh $(C4IX_SRC)/tests/shquote.txt
+# The shell (sh.c; docs/c4ix-design.md, "The shell"): shquote.sh its
+# quoting and expansion, each command's words shown by c4ix-args in
+# brackets; shlang.sh the rest of its language -- lists, if, loops, case,
+# functions, $(...), here-documents, subshells. Each held against its pin.
+# Part of test-c4ix.
+test-c4ix-sh: c4m c4ix.c4r c4ix-sh.c4r c4ix-args.c4r c4ix-echo.c4r c4ix-cat.c4r c4ix-mkdir.c4r c4ix-wc.c4r \
+              $(C4IX_SRC)/tests/shquote.sh $(C4IX_SRC)/tests/shquote.txt \
+              $(C4IX_SRC)/tests/shlang.sh $(C4IX_SRC)/tests/shlang.txt
 	$(C4M) load-c4r.c -- c4ix.c4r c4ix-sh.c4r $(C4IX_SRC)/tests/shquote.sh | \
 	  sed -n '/^shquote: begin/,/^shquote: end/p' > .c4ix_sh.out
 	diff -u $(C4IX_SRC)/tests/shquote.txt .c4ix_sh.out
+	$(C4M) load-c4r.c -- c4ix.c4r c4ix-sh.c4r $(C4IX_SRC)/tests/shlang.sh | \
+	  sed -n '/^shlang: begin/,/^shlang: end/p' > .c4ix_sh.out
+	diff -u $(C4IX_SRC)/tests/shlang.txt .c4ix_sh.out
 	@rm -f .c4ix_sh.out
 	@echo "test-c4ix-sh: OK"
 PHONY += test-c4ix-sh

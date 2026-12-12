@@ -94,6 +94,17 @@ static int alive(int pid) {
     return 0;
 }
 
+// task PID still in the task table, a zombie too
+static int listed(int pid) {
+    int info[TASKINFO_WORDS], i;
+    i = 0;
+    while (utaskinfo(i, info)) {
+        if (info[0] == pid) return 1;
+        ++i;
+    }
+    return 0;
+}
+
 // the server's task id, or 0 if none is running
 static int running() {
     char buf[32];
@@ -240,6 +251,12 @@ static int stop() {
     if (alive(pid)) ukill(pid, SIGKILL);
     k = 0;
     while (k < 20 && alive(pid)) { umsleep(50); ++k; }
+    // and gone: killed from here, its descriptors are closed when its
+    // zombie is reaped (sched.c, task_zombify), not as it dies -- until
+    // then port 22 is its, and a server started at once (sshd on, again)
+    // found it taken. The idle task reaps it, as we sleep here
+    k = 0;
+    while (k < 100 && listed(pid)) { umsleep(50); ++k; }
     uunlink(PIDF);
     uprintf("%s: stopped the server (task %d); logins already open go on until they end\n", me, pid);
     return 1;

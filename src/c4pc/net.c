@@ -111,7 +111,7 @@ unsigned long long net_lan_counts[3];  /* frames from the card dropped: no port'
 int (*net_card_poll_fn)(void);
 int (*net_card_info_fn)(char *s, int max);
 
-static void sw_lock(void) { while (__atomic_exchange_n(&sw_lk, 1, __ATOMIC_ACQUIRE)) __builtin_ia32_pause(); }
+static void sw_lock(void) { while (__atomic_exchange_n(&sw_lk, 1, __ATOMIC_ACQUIRE)) cpu_relax(); }
 static void sw_unlock(void) { __atomic_store_n(&sw_lk, 0, __ATOMIC_RELEASE); }
 
 /* a port's MAC and address for its segment: NAT network SEG's */

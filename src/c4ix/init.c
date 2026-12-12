@@ -336,7 +336,7 @@ static int init_demo(int argc, char **av) {
 }
 
 int init_main(int argc, int argv) {
-    struct task *a, *v;
+    struct task *a, *v, *rct;
     struct vnode *rcv;
     char **av;
     char *shargv[16];
@@ -461,7 +461,11 @@ int init_main(int argc, int argv) {
             vav[0] = "c4ix-sh.c4r";
             vav[1] = "/etc/rc";
             vav[2] = 0;
-            if (!task_spawn(vav[0], 2, (int)vav)) kprintf("init: cannot run /etc/rc\n");
+            // and nobody waits for it: a task whose parent is gone, the
+            // reaper frees it when it ends (task.c, task_reap_orphans),
+            // not a zombie of init's for as long as the machine runs
+            if (!(rct = task_spawn(vav[0], 2, (int)vav))) kprintf("init: cannot run /etc/rc\n");
+            else rct->parent = 0 - 1;
         }
         // shut down while the boot went on (the power button): no shell
         if (sched_halting) return 0;

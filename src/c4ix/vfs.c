@@ -115,12 +115,80 @@ static void vfs_ramuse(struct vnode *d, int *c) {
 enum { VFS_MOUNTS = 4 };            // disks mounted at once (vfs_mount)
 static int vfs_mounts_text(char *out, int max);
 static int vfs_puts(char *p, int n, char *s) { while (*s) { p[n] = *s; ++n; ++s; } return n; }
+// /proc/version's image id: the kernel's code, as the host loaded it,
+// folded into 32 bits (FNV-1a over its words), with the word size; made
+// at the first read, since it reads the whole image. The same kernel on
+// the same host gives the same id. 0 where the host does not say where
+// the image is (boot.c).
+static int vfs_imgid;
+static int vfs_imgkb;
+static void vfs_imgsum() {
+    int *w, *e, h;
+    if (vfs_imgkb || !host_has(C4IX_I_C4MJS)) return;
+    w = (int *)*(int *)C4IX_IMG_CODE;
+    e = (int *)*(int *)C4IX_IMG_DATA;
+    if (!w || e <= w) return;
+    vfs_imgkb = (*(int *)C4IX_IMG_END - *(int *)C4IX_IMG_CODE + 1023) / 1024;
+    h = -2128831035;                      // FNV's offset basis, 0x811c9dc5
+    h = (h ^ (int)sizeof(int)) * 16777619 & 0xffffffff;
+    while (w < e) {
+        h = (h ^ (*w & 0xffffffff)) * 16777619 & 0xffffffff;
+        ++w;
+    }
+    vfs_imgid = h;
+}
+static int vfs_hex8(char *p, int v) {
+    int i, d;
+    i = 0;
+    while (i < 8) {
+        d = (v >> (28 - 4 * i)) & 15;
+        p[i] = d < 10 ? '0' + d : 'a' + d - 10;
+        ++i;
+    }
+    return 8;
+}
+
 static void vfs_proc(struct vnode *vn) {
     int ms, n, size, k, r[2], c[12];
     // /proc/kmsg: the kernel log (console.c), as dmesg prints it
     if (vn->name[0] == 'k') {
         if (!vn_grow(vn, KLOG_MAX + 1)) return;
         vn->size = klog_copy(vn->data);
+        return;
+    }
+    // /proc/stat: each CPU's cycles, user, system and idle, and its naps;
+    // context switches; the tasks by state (sched.c, docs/c4ix-metrics.md)
+    if (vn->name[0] == 's') {
+        if (!vn_grow(vn, SCHED_STAT_MAX)) return;
+        vn->size = sched_stat_text(vn->data);
+        return;
+    }
+    // /proc/loadavg: Linux's, the load over 1, 5 and 15 minutes (sched.c)
+    if (vn->name[0] == 'l') {
+        if (!vn_grow(vn, SCHED_LOADAVG_MAX)) return;
+        vn->size = sched_loadavg_text(vn->data);
+        return;
+    }
+    // /proc/diskstats: each disk's reads and writes since boot (blk.c)
+    if (vn->name[0] == 'd' && vn->name[5] == 't') {
+        if (!vn_grow(vn, BLK_STAT_MAX)) return;
+        vn->size = blk_stat_text(vn->data);
+        return;
+    }
+    // /proc/version: what this kernel is, "name value" a line: C4IX, its
+    // release, its word size, and its image's size and id (vfs_imgsum)
+    if (vn->name[0] == 'v') {
+        if (!vn_grow(vn, 160)) return;
+        vfs_imgsum();
+        n = vfs_puts(vn->data, 0, "sysname C4IX\nrelease 1\nbits ");
+        n = n + vfs_dec(vn->data + n, (int)sizeof(int) * 8);
+        n = vfs_puts(vn->data, n, "\nimage ");
+        n = n + vfs_dec(vn->data + n, vfs_imgkb);
+        vn->data[n++] = ' ';
+        n = n + vfs_hex8(vn->data + n, vfs_imgid);
+        vn->data[n++] = '\n';
+        vn->data[n] = 0;
+        vn->size = n;
         return;
     }
     // /proc/meminfo: where memory is, in KB, "name value" a line (free
@@ -338,6 +406,12 @@ void vfs_init() {
     if ((vn = vfs_ramfile("/proc/disks"))) vn->type = VN_PROC;
     // /proc/random: strong, weak or none, the random numbers' source (vfs_proc)
     if ((vn = vfs_ramfile("/proc/random"))) vn->type = VN_PROC;
+    // the numbers c4exporter serves (docs/c4ix-metrics.md): the CPUs'
+    // time, the load, the disks' reads and writes, the kernel (vfs_proc)
+    if ((vn = vfs_ramfile("/proc/stat"))) vn->type = VN_PROC;
+    if ((vn = vfs_ramfile("/proc/loadavg"))) vn->type = VN_PROC;
+    if ((vn = vfs_ramfile("/proc/diskstats"))) vn->type = VN_PROC;
+    if ((vn = vfs_ramfile("/proc/version"))) vn->type = VN_PROC;
     vfs_cache_init();
     // /var/log/kernel: the console, logged (console.c)
     con_logopen();

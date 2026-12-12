@@ -83,22 +83,35 @@ export class UcodePanel {
 // scroll the previous one off, which reads as a picture that will not
 // hold still.
 //
-// So: cells, a cursor, and the sequences a full-screen program
-// actually uses (H/f, J, K, A/B/C/D, and ?25 hide/show). Scrollback is
-// preserved -- lines simply accumulate, and "the screen" is the last
-// `rows` of them, which is what ESC[H homes to. A program that never
-// positions the cursor behaves exactly as it did before.
+// So: cells, a cursor, and the sequences the c4ix terminfo entry names
+// (docs/c4ix-terminal.md) -- cursor moves, erases, colours, a scroll
+// region, lines and characters put in and taken out, the cursor saved,
+// the alternate screen, cursor keys as ESC O A (appCursor, which the key
+// handler reads), DEC's line drawing, autowrap, and the cursor's place
+// reported (onReply). Scrollback is preserved -- lines simply
+// accumulate, and "the screen" is the last `rows` of them, which is what
+// ESC[H homes to. A program that never positions the cursor behaves
+// exactly as it did before. One that sets a scroll region, or takes the
+// alternate screen, gets a screen of exactly `rows` lines first (fill),
+// and what scrolls inside the region does not reach the scrollback.
 //
 // The cursor is drawn where it is, as an underline that blinks while
 // the terminal has the focus (a DOS or Linux console's), and steady
 // when it has not. A program that hides it (ESC[?25l, a full-screen
 // one) hides it here too, until ESC[?25h.
+
+// DEC's line drawing (ESC ( 0), ` to ~, as Unicode
+const ACS = '◆▒␉␌␍␊°±░☼┘┐┌└┼' +
+            '⎺⎻─⎼⎽├┤┴┬│≤≥π≠£·';
+const BLANK = Object.freeze({ ch: ' ', style: '' });
+
 export class Terminal {
   constructor(el, rows = 25, cols = 80) {
     this.el = el;
     this.rows = rows;
     this.cols = cols;
     this.maxLines = 1000;
+    this.onReply = null;        // what the terminal says back (ESC[6n), as typed keys
     if (el) { el.classList.add('c4-term'); cursorStyle(); }
     this.clear();
   }
@@ -112,6 +125,13 @@ export class Terminal {
     this.carry = '';            // an escape sequence split across writes
     this.cursorHidden = false;
     this.wrap = false;           // deferred-wrap armed at the last column
+    this.noWrap = false;         // ESC[?7l: the last column is written over
+    this.appCursor = false;      // ESC[?1h: the cursor keys send ESC O A
+    this.g0 = false;             // ESC ( 0: line drawing
+    this.top = 0;                // the scroll region, screen rows top to bot
+    this.bot = this.rows - 1;
+    this.saved = null;           // ESC 7
+    this.main = null;            // on the alternate screen: the main one's lines and cursor
     this.flushTimer = null;
     if (this.el) this.el.innerHTML = '';
   }
@@ -149,13 +169,17 @@ export class Terminal {
     let i = 0;
     while (i < s.length) {
       if (s[i] === '\x1b') {
-        const m = /^\x1b\[([0-9;?]*)([a-zA-Z])/.exec(s.slice(i));
-        if (m) { this.csi(m[1], m[2]); i += m[0].length; continue; }
+        const rest = s.slice(i);
+        let m = /^\x1b\[([<=>?]?)([0-9;]*)([ -/]*)([@-~])/.exec(rest);
+        if (m) { this.csi(m[1], m[2], m[3], m[4]); i += m[0].length; continue; }
+        if ((m = /^\x1b[()*+#%](.)/s.exec(rest))) { if (rest[1] === '(') this.g0 = m[1] === '0'; i += 2 + 1; continue; }
+        if ((m = /^\x1b[\]_P^][^\x07\x1b]*(\x07|\x1b\\)/.exec(rest))) { i += m[0].length; continue; }   // OSC and its kin: dropped
+        if ((m = /^\x1b([^[\]()*+#%_P^])/.exec(rest))) { this.esc(m[1]); i += 2; continue; }
         // Nothing matched yet. A sequence can be split across writes --
         // bytes arrive one at a time -- so hold a short tail back and
         // retry when more arrives; anything longer than a plausible
         // sequence is malformed and gets skipped.
-        if (s.length - i < 16) { this.carry = s.slice(i); return; }
+        if (s.length - i < (/^\x1b[\]_P^]/.test(rest) ? 512 : 16)) { this.carry = rest; return; }
         i++;
         continue;
       }
@@ -174,30 +198,79 @@ export class Terminal {
     }
   }
 
+  // The screen is the last `rows` lines; everything above is scrollback.
+  // ESC[H homes to the top of that window, so a program drawing exactly
+  // `rows` lines per frame lands on the same rows every time.
+  home() { return Math.max(0, this.lines.length - this.rows); }
+  row() { return this.cy - this.home(); }                  // the cursor's screen row
+  setRow(r) { this.cy = this.home() + Math.max(0, Math.min(this.rows - 1, r)); this.ensure(); }
+  // a whole screen of lines, for what moves rows about on it
+  fill() {
+    const r = this.row();
+    while (this.lines.length < this.rows) this.lines.push([]);
+    this.cy = this.home() + r;
+  }
+  whole() { return this.top === 0 && this.bot === this.rows - 1 && !this.main; }
+
+  // screen rows a to b (inclusive) up by n, blanks in at b; down, blanks in at a
+  scrollUp(a, b, n) {
+    this.fill();
+    n = Math.min(n, b - a + 1);
+    if (n <= 0) return;
+    const h = this.home();
+    this.lines.splice(h + a, n);
+    this.lines.splice(h + b - n + 1, 0, ...Array.from({ length: n }, () => []));
+  }
+  scrollDown(a, b, n) {
+    this.fill();
+    n = Math.min(n, b - a + 1);
+    if (n <= 0) return;
+    const h = this.home();
+    this.lines.splice(h + b - n + 1, n);
+    this.lines.splice(h + a, 0, ...Array.from({ length: n }, () => []));
+  }
+
+  // LF and ESC D: down a line. With the whole screen the region (and not
+  // the alternate one), the screen moves down the lines, the scrollback
+  // growing; otherwise the region scrolls at its foot.
+  index() {
+    this.wrap = false;
+    if (this.whole()) { this.cy++; this.ensure(); return; }
+    this.fill();
+    const r = this.row();
+    if (r === this.bot) this.scrollUp(this.top, this.bot, 1);
+    else if (r < this.rows - 1) this.cy++;
+  }
+  // ESC M: up a line, the region scrolling at its head
+  rindex() {
+    this.wrap = false;
+    this.fill();
+    const r = this.row();
+    if (r === this.top) this.scrollDown(this.top, this.bot, 1);
+    else if (r > 0) this.cy--;
+  }
+
   putc(c) {
     const code = c.charCodeAt(0);
-    if (c === '\n') { this.wrap = false; this.cy++; this.cx = 0; this.ensure(); return; }
+    if (c === '\n' || code === 11 || code === 12) { this.cx = 0; this.index(); return; }   // a tty turns \n into \r\n
     if (c === '\r') { this.wrap = false; this.cx = 0; return; }
     if (code === 8) { this.wrap = false; if (this.cx > 0) this.cx--; return; }
+    if (code === 9) { this.wrap = false; this.cx = Math.min(this.cols - 1, (this.cx + 8) & ~7); return; }
     if (code < 32) return;
+    if (this.g0 && code >= 0x60 && code <= 0x7e) c = ACS[code - 0x60];
     // Deferred wrap, as a real terminal does it: filling the last
     // column does NOT move the cursor, it arms a pending wrap that the
     // NEXT printable character takes. Wrapping eagerly costs a line
     // every time a program writes a full-width row -- which a
     // full-screen program does on every row of every frame.
-    if (this.wrap) { this.wrap = false; this.cy++; this.cx = 0; }
+    if (this.wrap) { this.cx = 0; this.index(); }
     this.ensure();
     const row = this.lines[this.cy];
     while (row.length < this.cx) row.push({ ch: ' ', style: '' });
     row[this.cx] = { ch: c, style: sgrStyle(this.state) };
     this.cx++;
-    if (this.cx >= this.cols) { this.cx = this.cols - 1; this.wrap = true; }
+    if (this.cx >= this.cols) { this.cx = this.cols - 1; this.wrap = !this.noWrap; }
   }
-
-  // The screen is the last `rows` lines; everything above is scrollback.
-  // ESC[H homes to the top of that window, so a program drawing exactly
-  // `rows` lines per frame lands on the same rows every time.
-  home() { return Math.max(0, this.lines.length - this.rows); }
 
   blank(row, from, to) {
     const r = this.lines[row];
@@ -206,30 +279,81 @@ export class Terminal {
     if (to >= r.length) r.length = Math.min(r.length, from);
   }
 
-  csi(param, final) {
+  // ESC 7 / ESC 8 (and CSI s / u): the cursor, its attributes, its character set
+  save() { this.saved = { r: this.row(), cx: this.cx, state: { ...this.state }, g0: this.g0 }; }
+  restore() {
+    const s = this.saved || { r: 0, cx: 0, state: { fg: null, bg: null, bold: false, underline: false, reverse: false }, g0: false };
+    this.setRow(s.r);
+    this.cx = Math.min(s.cx, this.cols - 1);
+    this.state = { ...s.state };
+    this.g0 = s.g0;
+    this.wrap = false;
+  }
+  // to the alternate screen, blank (on), or back to the main one
+  screen(on) {
+    if (!on === !this.main) return;
+    const r = this.row();
+    if (on) {
+      this.main = { lines: this.lines };
+      this.lines = Array.from({ length: this.rows }, () => []);
+    } else {
+      this.lines = this.main.lines;
+      this.main = null;
+    }
+    this.cy = this.home() + Math.min(r, this.rows - 1);
+    this.ensure();
+    this.wrap = false;
+  }
+
+  mode(n, on) {
+    if (n === 1) this.appCursor = on;
+    else if (n === 7) { this.noWrap = !on; this.wrap = false; }
+    else if (n === 25) this.cursorHidden = !on;
+    else if (n === 47 || n === 1047) this.screen(on);
+    else if (n === 1049) { if (on) { this.save(); this.screen(true); } else { this.screen(false); this.restore(); } }
+  }
+
+  esc(c) {
+    if (c === '7') this.save();
+    else if (c === '8') this.restore();
+    else if (c === 'D') this.index();
+    else if (c === 'E') { this.cx = 0; this.index(); }
+    else if (c === 'M') this.rindex();
+    else if (c === 'c') this.clear();          // the screen, modes and scrollback as new
+    // ESC = and ESC > (the keypad's modes) and the rest: nothing here
+  }
+
+  csi(prefix, param, inter, final) {
+    if (inter || (prefix && prefix !== '?')) return;   // ESC[>c and the like: not ours
+    const a = param.split(';').map(n => n === '' ? 0 : +n);
+    if (final === 'h' || final === 'l') {
+      if (prefix === '?') for (const n of a) this.mode(n, final === 'h');
+      return;                                   // ANSI's modes: ignored
+    }
+    if (prefix) return;
     if (final === 'm') {
-      applySgr(this.state, param.length ? param.split(';').map(n => n === '' ? 0 : +n) : [0]);
+      applySgr(this.state, param.length ? a : [0]);
       return;
     }
-    if (final === 'h' || final === 'l') {
-      if (param === '?25') this.cursorHidden = (final === 'l');
-      return;                                   // other modes: ignored
-    }
-    const a = param.replace('?', '').split(';').map(n => n === '' ? 0 : +n);
     const n = a[0] || 1;
     this.wrap = false;                          // any movement cancels a pending wrap
-    const top = this.home();
+    const r = this.row();
     if (final === 'H' || final === 'f') {
-      this.cy = top + Math.max(1, a[0] || 1) - 1;
-      this.cx = Math.max(1, a[1] || 1) - 1;
-      this.ensure();
-    } else if (final === 'A') { this.cy = Math.max(top, this.cy - n); }
-    else if (final === 'B') { this.cy += n; this.ensure(); }
+      this.setRow(Math.max(1, a[0] || 1) - 1);
+      this.cx = Math.min(this.cols - 1, Math.max(1, a[1] || 1) - 1);
+    }
+    // up and down stop at the scroll region's edge, from inside it
+    else if (final === 'A') this.setRow(Math.max(r >= this.top ? this.top : 0, r - n));
+    else if (final === 'B') this.setRow(Math.min(r <= this.bot ? this.bot : this.rows - 1, r + n));
     else if (final === 'C') { this.cx = Math.min(this.cols - 1, this.cx + n); }
     else if (final === 'D') { this.cx = Math.max(0, this.cx - n); }
-    else if (final === 'G') { this.cx = Math.max(0, (a[0] || 1) - 1); }
+    else if (final === 'E') { this.cx = 0; this.setRow(r + n); }
+    else if (final === 'F') { this.cx = 0; this.setRow(r - n); }
+    else if (final === 'G' || final === '`') { this.cx = Math.min(this.cols - 1, Math.max(0, (a[0] || 1) - 1)); }
+    else if (final === 'd') this.setRow(n - 1);
     else if (final === 'J') {
       const mode = a[0] || 0;
+      const top = this.home();
       if (mode === 2 || mode === 3) {
         while (this.lines.length < this.rows) this.lines.push([]);
         const t = this.lines.length - this.rows;
@@ -249,7 +373,43 @@ export class Terminal {
       else if (mode === 1) this.blank(this.cy, 0, this.cx + 1);
       else this.blank(this.cy, 0, this.cols);
     }
+    // lines in and out, inside the scroll region; the cursor to the row's start
+    else if (final === 'L') { if (r >= this.top && r <= this.bot) { this.scrollDown(r, this.bot, n); this.cx = 0; } }
+    else if (final === 'M') { if (r >= this.top && r <= this.bot) { this.scrollUp(r, this.bot, n); this.cx = 0; } }
+    else if (final === 'S') this.scrollUp(this.top, this.bot, n);
+    else if (final === 'T') this.scrollDown(this.top, this.bot, n);
+    // characters in, out and blanked at the cursor
+    else if (final === '@' || final === 'P' || final === 'X') {
+      this.ensure();
+      const row = this.lines[this.cy];
+      const k = Math.min(n, this.cols - this.cx);
+      while (row.length < this.cx) row.push(BLANK);
+      if (final === '@') { row.splice(this.cx, 0, ...Array.from({ length: k }, () => ({ ...BLANK }))); row.length = Math.min(row.length, this.cols); }
+      else if (final === 'P') row.splice(this.cx, k);
+      else this.blank(this.cy, this.cx, this.cx + k < row.length ? this.cx + k : this.cols);
+    }
+    else if (final === 'r') {
+      const t = (a[0] || 1) - 1, b = Math.min(this.rows, a[1] || this.rows) - 1;
+      if (t < b) { this.fill(); this.top = t; this.bot = b; this.setRow(0); this.cx = 0; }
+    }
+    else if (final === 's') this.save();
+    else if (final === 'u') this.restore();
+    else if (final === 'n') {
+      if (a[0] === 6 && this.onReply) this.onReply(`\x1b[${r + 1};${this.cx + 1}R`);
+      else if (a[0] === 5 && this.onReply) this.onReply('\x1b[0n');
+    }
     // anything else: recognised and dropped, as before
+  }
+
+  // The screen as test-vt reads it (src/tests/vt/README.md): its rows,
+  // the cursor, the modes. What it said back is the caller's to add.
+  screenText() {
+    while (this.lines.length < this.rows) this.lines.push([]);
+    const h = this.home(), out = [];
+    for (let r = h; r < h + this.rows; r++) out.push(this.lines[r].map(c => c.ch).join('').replace(/ +$/, ''));
+    out.push(`-- cursor ${this.row() + 1},${this.cx + 1}`);
+    out.push(`-- modes appcur=${+this.appCursor} hidden=${+this.cursorHidden} alt=${+!!this.main} autowrap=${+!this.noWrap}`);
+    return out.join('\n');
   }
 
   // ---- rendering ----

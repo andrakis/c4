@@ -22,8 +22,9 @@
 //           BroadcastChannel CHANNEL: the page's tabs on one hub, this one machine ID;
 //           { relay } one on a relay, the WebSocket RELAY (ws: or wss:), its
 //           address leased by DHCP (net.js relayCard)
-//   key     { key, ctrlKey, altKey, metaKey }     a keydown on the terminal
+//   key     { key, ctrlKey, altKey, metaKey, appCursor }  a keydown on the terminal (appCursor: ESC O A keys)
 //   input   { bytes: Uint8Array }                 typed programmatically
+//   answer  { bytes }                            what the terminal says back (ESC[6n), as keys, unechoed
 //   paste   { text }                              pasted: typed a line at a time, as the guest reads (keys.js Paste)
 //   signal  { sig }                               2 = Ctrl-C
 //   eof     {}                                    Ctrl-D
@@ -536,6 +537,8 @@ const onMessage = e => {
         if (vm) { echo(keyDown(vm, m).echo); wake(); }
         break;
       case 'input': if (vm) { echo(typeBytes(vm, m.bytes)); wake(); } break;
+      // what the terminal says back (ESC[6n: where its cursor is): keys, never echoed
+      case 'answer': if (vm) { for (const b of m.bytes) vm.dev.rxFifo.push(b & 0xff); wake(); } break;
       case 'paste': if (vm && paste.add(m.text)) { feedPaste(); wake(); } break;
       case 'signal': paste.clear(); if (vm) { vm.pendingSignal = m.sig | 0 || 2; wake(); } break;
       case 'eof': if (vm) { vm.dev.rxEof = true; wake(); } break;

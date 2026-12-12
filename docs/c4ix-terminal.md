@@ -1,0 +1,150 @@
+# C4IX's terminals and the `c4ix` terminal type
+
+C4IX draws text programs in three terminal emulators of its own. Since
+2026-12-11 (milestone E0 of the editors plan) all three understand the same
+set of escape sequences, enough for full-screen editors: vi, nano, mc and vim
+through ncurses. The `c4ix` terminfo entry describes exactly that set, and
+`make test-vt` holds the three emulators to it.
+
+## The three emulators
+
+| | where | code |
+|---|---|---|
+| the page's terminal pane | libjs's page, under the machine | `src/c4bb/web/panels.js`, class `Terminal` |
+| the desktop's Terminal | a window of C4IX's desktop (libjs, c4pc) | `src/winkit/textgrid.c`, used by `src/c4ix/user/desktop/term.c` |
+| the c4pc console | the PC's text screen, or its framebuffer; also a text guest's screen, attached or in Machines | `src/c4pc/pc/vterm.h`, used by `pc.c` and `hv.c` |
+
+A real terminal (c4pc-host's or node's own, PuTTY on COM1, an ssh client)
+needs none of this.
+
+## The sequences
+
+`CSI` is `ESC [`. A count left out is 1.
+
+| sequence | what it does |
+|---|---|
+| `CR`, `LF`, `BS`, `HT` | LF returns the carriage too (the emulators do a tty's `\n` → `\r\n` themselves); tabs every 8 columns |
+| `CSI r;c H`, `CSI n A/B/C/D`, `CSI n E/F`, `CSI n G`, `CSI n d` | cursor moves. Up and down stop at the scroll region's edge when they start inside it |
+| `CSI J`, `CSI K` (0, 1, 2) | erases |
+| `CSI ... m` | SGR: bold, reverse, the 16 colours (and 256 and 24-bit in two of them) |
+| `CSI t;b r` | the scroll region (no arguments: the whole screen); the cursor goes home |
+| `ESC D`, `ESC M`, `ESC E` | index, reverse index (each scrolls the region at its edge), next line |
+| `CSI n S`, `CSI n T` | scroll the region up or down |
+| `CSI n L`, `CSI n M` | lines in and out at the cursor's row, inside the region; the cursor to column 1 |
+| `CSI n @`, `CSI n P`, `CSI n X` | characters in, out, and blanked at the cursor |
+| `ESC 7` / `ESC 8`, `CSI s` / `CSI u` | the cursor saved and restored, with its attributes and character set |
+| `CSI ? 1049 h/l` (and `47`, `1047`) | the alternate screen; `1049` saves the cursor first and restores it after |
+| `CSI ? 1 h/l` | the cursor keys, Home and End as `ESC O A` ... instead of `ESC [ A` |
+| `ESC ( 0` / `ESC ( B` | DEC's line drawing for `` ` `` to `~`, and back to ASCII |
+| `CSI ? 7 h/l` | autowrap: off, the last column is written over |
+| `CSI ? 25 h/l` | the cursor shown or hidden |
+| `CSI 6 n`, `CSI 5 n` | the cursor's place (`ESC [ row ; col R`) or "OK" (`ESC [ 0 n`), sent back as if typed |
+| `ESC c` | everything as new |
+
+Wrapping waits: writing the last column arms a wrap that the next printable
+character takes (`xenl`), so a program can write the bottom right cell without
+the screen scrolling. Sequences other than these are read and dropped: `ESC =`
+and `ESC >`, `CSI > c`, OSC strings (`ESC ] ... BEL`).
+
+How each draws the line drawing:
+- **the page:** Unicode's box drawing characters, in the page's font.
+- **the Terminal:** lines, corners, tees and scan lines drawn as rectangles
+  (the desktop's fonts are Latin-1); degree, plus-minus, pound and bullet as
+  their Latin-1 characters; the rest as near ASCII. A copy or a selection
+  shows `+ - |`.
+- **c4pc:** CP437's glyphs, which the VGA font has.
+
+### Where each emulator differs
+
+- **Scrollback.** The page and the Terminal keep one. A line scrolls into it
+  only when the scroll region is the whole screen and the main screen is
+  shown; what scrolls inside a smaller region, or on the alternate screen,
+  is gone. The page's screen is the last 25 of its lines: a program that sets
+  a scroll region or takes the alternate screen first gets 25 of them.
+- **ED 2** (`CSI 2 J`) on the page moves the cursor home as well; the others
+  leave it. The terminfo entry's `clear` homes first anyway.
+- **Erase colour.** The Terminal and c4pc erase in the current background,
+  the page in none. The entry does not claim `bce`, so ncurses never relies on
+  it.
+- **Underline** (`CSI 4 m`) only on the page; the entry has no `smul`.
+
+## Keys
+
+All three send an xterm's keys:
+
+| key | sends |
+|---|---|
+| Up, Down, Right, Left | `ESC [ A` ... `ESC [ D`, or `ESC O A` ... after `CSI ? 1 h` |
+| Home, End | `ESC [ H`, `ESC [ F`, or `ESC O H`, `ESC O F` after `CSI ? 1 h` |
+| Insert, Delete, PgUp, PgDn | `ESC [ 2 ~`, `ESC [ 3 ~`, `ESC [ 5 ~`, `ESC [ 6 ~` |
+| F1–F4 | `ESC O P` ... `ESC O S` |
+| F5–F12 | `ESC [ 15 ~`, `17`, `18`, `19`, `20`, `21`, `23`, `24 ~` |
+| Backspace | DEL (127) |
+| Alt with a key | `ESC` and the key |
+
+The page decides keys in its worker (`libjs/keys.js`), and the page tells it
+whether the pane wants `ESC O` keys. The Terminal decides them in `term.c`,
+which asks the grid. c4pc decides them in `pc.c`'s `kbd_irq` for the PS/2
+keyboard, asking `hv_appcur()` when a text guest has the keys, and in `hv.c`'s
+`text_input` for keys typed in Machines' view.
+
+c4pc's PS/2 keyboard sent only the arrows, Home, End and Delete until E0, and
+Backspace was `^H`. It now sends the whole table. The keypad's `-` and `+` are
+characters again.
+
+## Sizes
+
+- **The page:** 25 by 80, fixed.
+- **The Terminal:** its window's size, through `SYS_WINSZ` (280) on its pipes,
+  with `SIGWINCH` when it changes (docs/c4ix-ssh.md has the details).
+- **The console:** `TIOCGWINSZ` (and `uioctl`, `stty size`) on the console
+  says 25 by 80. That is c4pc's real screen and the page's pane. Under
+  c4pc-host or node's cli, the console is the host's terminal, whose size C4IX
+  cannot see, and 25 by 80 is a default there. `SYS_WINSZ`'s set on the
+  console changes what it says.
+
+## `TERM` and the terminfo entry
+
+C4IX's init starts with `TERM=c4ix` in its environment (`task.c`,
+`task_create`, as `boot.c` makes it), and everything started from the
+console inherits it.
+An ssh login gets its client's `TERM` from Dropbear.
+
+The desktop sets `TERM=c4ix` itself before its first Terminal starts a
+program (`term.c`, `term_type`), so its Terminals say `c4ix` even when the
+desktop was started from an ssh login. It sets its own environment, the
+kernel's copy that `spawn` hands on, with `SYS_ENVIRON`'s set form (`args[0]`
+1, `libc4ix`'s `uenviron_set`): the kernel copies the vector as `execve`
+copies one, maps the copy into the task's space under the MMU
+(`mmu_adopt_env`) and frees the old one. libc's `setenv` changes only libc's
+own copy, which `execv` passes and `spawn` does not.
+
+The entry's source is `src/c4ix/terminfo/c4ix.ti`, written for C4IX from the
+table above. test-vt checks it with the host's `tic -c`. The compiled database
+reaches `/usr/share/terminfo` with the ncurses port (E4), along with `xterm`,
+`xterm-256color`, `vt100`, `linux` and `putty` for ssh logins.
+
+The entry claims 8 colours (`setaf`/`setab` with `CSI 3n m`/`CSI 4n m`).
+The emulators do more, but 8 is what every one of them draws the same way.
+
+**Not yet:** the mouse (`CSI ? 1000 h`, `1006`), insert mode (`CSI 4 h`),
+settable tab stops, underline everywhere, UTF-8.
+
+## test-vt
+
+`make test-vt` (`src/tests/vt/`) feeds one script of escape sequences,
+`script.mjs`, to each emulator:
+- **page:** panels.js's `Terminal`, in node, three bytes per write;
+- **desktop:** `textgrid.c` with stubs for the window kit (`vtgrid.c`), built
+  by c4lc into `.vt/vtgrid.c4r` and run by libjs's `cli.js`, five bytes per
+  feed;
+- **c4pc:** `c4pc-host --vt FILE`, which draws its console's output on a
+  `vterm.h` screen and writes that screen to FILE at the end; `vtgrid.c4r
+  --cat` writes the script to the console.
+
+Each final screen must equal `expect.txt`. test-vt then runs C4IX on
+c4pc-host, when this tree's images are built, where `echo $TERM` must say
+`c4ix` and `stty size` `25 80`; checks libjs's keys with `ESC O` on and off;
+and checks the terminfo entry with `tic -c`. test-desktop checks that a
+Terminal's programs see `TERM=c4ix`.
+`src/tests/vt/README.md` describes the screen format.

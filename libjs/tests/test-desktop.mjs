@@ -418,6 +418,9 @@ check(has(/\^C/) && inputLine() === '' && !has(/libarc\.c4l/), 'Ctrl-C drops a l
   const dc = Math.min(12, Math.floor((SW - 4 - cx) / 8)), dr = Math.min(6, Math.floor((SH - TASK_H - 4 - cy) / 16));
   const said = (r, c) => { key('l', 2, 76); type('stty size\n'); return until(() => termText(`${r} ${c}`).length > 0 && inputLine() === ''); };
   check(said(25, 80), 'stty size: the Terminal is 25 rows of 80 columns', screen());
+  // its programs' terminal type (term.c term_type; docs/c4ix-terminal.md)
+  key('l', 2, 76); type('echo $TERM\n');
+  check(until(() => termText('c4ix').length > 0 && inputLine() === ''), 'what a Terminal runs has TERM=c4ix', screen());
   type('top\n');
   const hint = () => frame.find(t => t.adv === 8 && /h for help, q to quit$/.test(t.s.trimEnd()));
   check(until(() => hint() && endCol(hint()) === 78, 800), 'top fills its 80 columns', screen());

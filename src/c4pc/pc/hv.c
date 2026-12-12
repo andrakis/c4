@@ -105,6 +105,8 @@ void hv_out_quiet(const char *s);       /* pc.c: to the serial line, not c4pc's 
 static void glog(vm *v, const char *s) { while (*s) { v->log[v->logn % sizeof v->log] = *s++; v->logn++; } }
 /* a character onto its text screen, counted (Machines redraws its view when the count moves) */
 static void vput(vm *v, int c) { vt_put(&v->vt, c); v->tseq++; }
+/* what its text screen says back (ESC [ 6 n): typed, to the guest's program */
+static void vt_answer(void *ctx, const char *s, int n) { vm *v = (vm *)ctx; while (v->m && n-- > 0) kbd_push(v->m, (u8)*s++); }
 static void guest_byte(machine *m, int b) {
   vm *v = &vms[vm_of(m)];
   vput(v, b);
@@ -380,6 +382,7 @@ static int start(int id) {
   if (m->smp) for (int k = 0; k < m->smp->n; k++) m->smp->cpu[k]->acc_k = gotp ? procs[k] : v->cpu;
   m->gui = gui_new(m, hv_w, hv_h);
   vt_init(&v->vt, 0);
+  v->vt.reply = vt_answer; v->vt.ctx = v;
   m->dv->hv_rd = hv_rd; m->dv->hv_wr = hv_wr; m->dv->hv_id = id;
   net_attach(m, id, v->name);           /* its network card, on the switch (net.c) */
   v->host[0] = 0;                       /* it has not said what it calls itself */
@@ -436,6 +439,13 @@ int hv_attached_info(const char **name, i64 *at) {
   if (name) *name = vms[attached].name;
   if (at) *at = attached_at;
   return attached;
+}
+/* whether the attached guest's text screen wants the cursor keys as ESC O A
+ * (pc.c kbd_irq): 1 or 0, or -1 when no guest's text screen has the keys */
+static int text_shown(vm *v);
+int hv_appcur(void) {
+  if (!attached || vms[attached].state != S_RUN || !text_shown(&vms[attached])) return -1;
+  return vms[attached].vt.appcur;
 }
 /* under the device lock: the guest's screen is redrawn while it may be
  * drawing on its own processor (pc.c's Ctrl+Alt+Home calls it unlocked) */
@@ -516,10 +526,10 @@ static int text_key(vm *v, int c) {
     return 1;
   }
   kbd_push(g, c);
-  /* echoed, but not an arrow's or Home's escape sequence (ESC [ ... a letter or ~) */
+  /* echoed, but not an arrow's or Home's escape sequence (ESC [ ... a letter or ~, ESC O and a letter) */
   static int esc;
   if (c == 27) esc = 1;
-  else if (esc && ((c >= 64 && c <= 126 && c != 91) || esc > 8)) esc = 0;
+  else if (esc && ((c >= 64 && c <= 126 && c != 91 && !(c == 79 && esc == 1)) || esc > 8)) esc = 0;   /* ESC [ or ESC O, then up to its last */
   else if (esc) esc++;
   else vput(v, c);
   return 1;
@@ -598,18 +608,23 @@ static void keep_frames(void) {
 /* a key typed in Machines' view of a guest at its text screen: as the
  * PC's keyboard gives it one (pc.c kbd_irq), to text_key */
 static void text_input(vm *v, int code, int ch, int mods) {
+  static const char *const fk[12] = { "\033OP", "\033OQ", "\033OR", "\033OS", "\033[15~", "\033[17~",
+                                      "\033[18~", "\033[19~", "\033[20~", "\033[21~", "\033[23~", "\033[24~" };
   const char *seq = 0;
-  int c = ch;
+  int c = ch, app = v->vt.appcur;
   switch (code) {
-    case 38: seq = "\033[A"; break; case 40: seq = "\033[B"; break;
-    case 39: seq = "\033[C"; break; case 37: seq = "\033[D"; break;
-    case 36: seq = "\033[H"; break; case 35: seq = "\033[F"; break;
-    case 46: seq = "\033[3~"; break;
-    case 8: c = 8; break; case 13: c = 10; break; case 9: c = 9; break; case 27: c = 27; break;
+    case 38: seq = app ? "\033OA" : "\033[A"; break; case 40: seq = app ? "\033OB" : "\033[B"; break;
+    case 39: seq = app ? "\033OC" : "\033[C"; break; case 37: seq = app ? "\033OD" : "\033[D"; break;
+    case 36: seq = app ? "\033OH" : "\033[H"; break; case 35: seq = app ? "\033OF" : "\033[F"; break;
+    case 33: seq = "\033[5~"; break; case 34: seq = "\033[6~"; break;
+    case 45: seq = "\033[2~"; break; case 46: seq = "\033[3~"; break;
+    case 8: c = 127; break; case 13: c = 10; break; case 9: c = 9; break; case 27: c = 27; break;
   }
+  if (code >= 112 && code <= 123) seq = fk[code - 112];
   if (seq) { while (*seq) text_key(v, *seq++); return; }
   if (c <= 0 || c > 255) return;
   if ((mods & 2) && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))) c &= 0x1f;
+  if (mods & 4) text_key(v, 27);        /* Alt: an ESC first */
   text_key(v, c);
 }
 /* VM 0's words at ADDR (VIEW's size): N of them */

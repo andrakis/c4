@@ -71,10 +71,54 @@ static FILE *frames_log;
 static void log_frame(gui *g) { (void)g; fprintf(frames_log, "%.0f\n", plat_now_us()); }
 void plat_fatal(const char *msg) { fflush(stdout); fprintf(stderr, "%s\n", msg); exit(70); }
 
+/* --vt FILE: the console's output also drawn on the PC's text screen
+ * (pc/vterm.h), and that screen written to FILE at the end, as test-vt
+ * reads it (src/tests/vt/README): its 25 rows, line drawing as Unicode's
+ * box drawing in UTF-8, then the cursor, the modes and what it said back */
+#include "pc/vterm.h"
+static vterm *hvt;
+static const char *vt_path;
+static char vt_said[256]; static int vt_saidn;
+static void hvt_reply(void *ctx, const char *s, int n) {
+  for (int k = 0; k < n; k++) {
+    kbd_push((machine *)ctx, (u8)s[k]);
+    if (vt_saidn < (int)sizeof vt_said - 1) vt_said[vt_saidn++] = s[k];
+  }
+}
+static void vt_dump(const char *path) {
+  /* CP437's glyphs vterm.h draws DEC's line drawing with */
+  static const struct { u8 c; const char *u; } g[] = {
+    { 0x04, "◆" }, { 0xb1, "▒" }, { 0xf8, "°" }, { 0xf1, "±" }, { 0xb0, "░" },
+    { 0x0f, "☼" }, { 0xd9, "┘" }, { 0xbf, "┐" }, { 0xda, "┌" }, { 0xc0, "└" },
+    { 0xc5, "┼" }, { 0xc4, "─" }, { 0xc3, "├" }, { 0xb4, "┤" }, { 0xc1, "┴" },
+    { 0xc2, "┬" }, { 0xb3, "│" }, { 0xf3, "≤" }, { 0xf2, "≥" }, { 0xe3, "π" },
+    { 0x9c, "£" }, { 0xfa, "·" } };
+  FILE *f = fopen(path, "w");
+  if (!f) { fprintf(stderr, "c4pc-host: cannot write %s\n", path); return; }
+  for (int r = 0; r < VT_ROWS; r++) {
+    int end = VT_COLS;
+    while (end > 0 && (hvt->cells[r * VT_COLS + end - 1] & 0xff) == ' ') end--;
+    for (int c = 0; c < end; c++) {
+      u8 ch = (u8)hvt->cells[r * VT_COLS + c];
+      const char *u = 0;
+      for (size_t k = 0; k < sizeof g / sizeof g[0]; k++) if (g[k].c == ch) u = g[k].u;
+      if (u) fputs(u, f); else if (ch >= 32 && ch < 127) fputc(ch, f); else fputc('?', f);
+    }
+    fputc('\n', f);
+  }
+  fprintf(f, "-- cursor %d,%d\n", hvt->y + 1, hvt->x + 1);
+  fprintf(f, "-- modes appcur=%d hidden=%d alt=%d autowrap=%d\n", hvt->appcur, hvt->hide, hvt->alt, !hvt->nowrap);
+  fputs("-- said ", f);
+  for (int k = 0; k < vt_saidn; k++) if (vt_said[k] == 27) fputs("\\e", f); else fputc(vt_said[k], f);
+  fputc('\n', f);
+  fclose(f);
+}
+
 static u8 outbuf[4096]; static u32 outn;
 static void flush_out(void) { if (outn) { fwrite(outbuf, 1, outn, stdout); fflush(stdout); outn = 0; } }
 static void on_byte(machine *m, int b) {
   (void)m;
+  if (hvt) vt_put(hvt, b);
   outbuf[outn++] = (u8)b;
   if (outn == sizeof outbuf || b == 10) flush_out();
 }
@@ -275,7 +319,7 @@ static FILE *texts;
 static void text_hook(int x, int y, const char *s, int n) { fprintf(texts, "%d %d %.*s\n", x, y, n, s); }
 
 static void usage(void) {
-  fprintf(stderr, "usage: c4pc-host [-m MB] [-c cycles] [-s] [-d dir] [-w dir] [-i] [-hz MHz] [--no-fpu] [--mmu] [--cpus N [-q N] [--parallel]] [--cdrom FILE.iso] [--disk FILE.img] [--tar FILE.tar] [--no-accel] [--no-osaccel] [--wav FILE] [--gui WxH [--events FILE] [--shot FILE.png] [--texts FILE]] [--c4m] [--net udp:LPORT:[HOST:]PPORT [--net-id N]] program.c4r [args...]\n");
+  fprintf(stderr, "usage: c4pc-host [-m MB] [-c cycles] [-s] [-d dir] [-w dir] [-i] [-hz MHz] [--no-fpu] [--mmu] [--cpus N [-q N] [--parallel]] [--cdrom FILE.iso] [--disk FILE.img] [--tar FILE.tar] [--no-accel] [--no-osaccel] [--wav FILE] [--gui WxH [--events FILE] [--shot FILE.png] [--texts FILE]] [--c4m] [--net udp:LPORT:[HOST:]PPORT [--net-id N]] [--vt FILE] program.c4r [args...]\n");
   exit(1);
 }
 
@@ -438,6 +482,7 @@ int main(int argc, char **argv) {
     /* random numbers from the clocks' bits, as a PC's without RDSEED or
      * RDRAND: WCAPS says weak (sshd on must refuse, test-sshd) */
     else if (!strcmp(f, "--weak-random")) weak_random = 1;
+    else if (!strcmp(f, "--vt") && i + 1 < argc) vt_path = argv[++i];   /* the console on a vterm.h screen, written to a file at the end (test-vt) */
     else if (!strcmp(f, "--net") && i + 1 < argc) net = argv[++i];        /* a network card, its uplink a UDP socket */
     else if (!strcmp(f, "--net-id") && i + 1 < argc) net_id = atoi(argv[++i]);
     else if (!strcmp(f, "--c4m")) c4m_info = 1;          /* INFO as native c4m's: no devices (engine.c machine_info) */
@@ -497,6 +542,7 @@ int main(int argc, char **argv) {
     gui_set_modes(m->gui, mw, mh, (int)(sizeof mw / sizeof mw[0]), gw, gh);
   }
   if (wav) m->snd = snd_new(m, 44100, 0);
+  if (vt_path) { hvt = calloc(1, sizeof *hvt); vt_init(hvt, 0); hvt->reply = hvt_reply; hvt->ctx = m; }
   if (!inter && !isatty(0)) {
     int c;
     while ((c = getchar()) != EOF) kbd_push(m, c);
@@ -585,6 +631,7 @@ int main(int argc, char **argv) {
     snd_stats(m->snd, &w, &p);
     if (stats) fprintf(stderr, "c4pc: sound: %u OPL writes, %u samples played\n", w, p);
   }
+  if (hvt) vt_dump(vt_path);
   if (m->gui && shot) { int w, h; u32 *px = gui_front(m->gui, &w, &h); write_png(shot, px, w, h); }
   if (m->gui && stats) { u32 c, p, e, fl; gui_stats(m->gui, &c, &p, &e, &fl); fprintf(stderr, "c4pc: display: %u commands, %u presents, %u flips, %u events\n", c, p, fl, e); }
   if (stats) {

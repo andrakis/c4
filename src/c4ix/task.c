@@ -47,6 +47,14 @@ static void task_append(struct task *t) {
     sched_unlock();
 }
 
+// a task with no parent starts with this environment (task_create)
+static char *task_conenv[2] = { "TERM=c4ix", 0 };
+// set while boot creates init (kernel_main): init's environment is the
+// console's, its terminal type that of C4IX's console emulators
+// (docs/c4ix-terminal.md), which everything started from it inherits
+// (ssh's logins are given their client's). The kernel task has none.
+int task_init_env;
+
 struct task *task_create(char *name, int entry, int argc, int argv) {
     struct task *t;
     struct task *parent;
@@ -69,8 +77,9 @@ struct task *task_create(char *name, int entry, int argc, int argv) {
         t->pgid = parent->pgid;
         // and with its environment, as execve last gave it
         if (parent->env_vec) task_strvec((char **)parent->env_vec, -1, &t->env_vec, &t->env_data);
+        else if (task_init_env) task_strvec(task_conenv, -1, &t->env_vec, &t->env_data);
     }
-    else fd_init_console(t);
+    else fd_init_console(t);   // the first task, idle: the console's
     task_append(t);
     task_state(t, TS_READY);
     sched_wake = 1;
@@ -105,8 +114,11 @@ struct task *task_vchild(struct task *p) {
     t->img_nlibs = p->img_nlibs;
     t->vfparent = p;
     TF_SET(t, TF_VFCHILD);
-    if (p->env_vec) task_strvec((char **)p->env_vec, -1, &t->env_vec, &t->env_data);
-    mmu_adopt(t);                 // its stack and environment
+    // its environment the parent's, borrowed as its memory is until its
+    // execve gives it one (task_unborrow lets it go)
+    t->env_vec = p->env_vec;
+    t->env_data = p->env_data;
+    mmu_adopt(t);                 // its stack
     task_append(t);
     task_state(t, TS_READY);
     sched_wake = 1;
@@ -261,6 +273,9 @@ void task_unborrow(struct task *t) {
     TF_CLR(t, TF_VFCHILD);
     t->img_libs = 0;
     t->img_nlibs = 0;
+    // its environment is the parent's too (task_vchild): not its execve's
+    // or exit's to free
+    if (t->env_vec == p->env_vec) { t->env_vec = 0; t->env_data = 0; }
     if (p->state == TS_VFORK && p->wait_for == t->id) { task_state(p, TS_READY); TF_CLR(p, TF_NOPAGE); sched_wake = 1; }
 }
 

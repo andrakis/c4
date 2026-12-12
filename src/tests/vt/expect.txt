@@ -1,0 +1,28 @@
+vt test: the c4ix set
+above the region
+
+a3
+a4
+s6
+below the region
+
+L1
+I1
+
+L2
+L4
+
+
+b  c   ghij
+
+         X         Y
+main+back
+┌─┬─┐ box
+│ │ │
+└─┴─┘ ├─┼─┤
+                                                                          123459
+                                                                             abc
+d end                                                                          Q
+-- cursor 1,40
+-- modes appcur=1 hidden=1 alt=0 autowrap=1
+-- said \e[25;80R

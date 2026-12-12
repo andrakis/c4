@@ -159,6 +159,7 @@ int ufstat(int fd, int *out, int n)   { return __c4ix_syscall(SYS_FSTAT, fd, (in
 int ulink(char *path, char *np)       { return __c4ix_syscall(SYS_LINK, (int)path, (int)np, 0); }
 int uftruncate(int fd, int len)       { return __c4ix_syscall(SYS_FTRUNCATE, fd, len, 0); }
 char **uenviron()                     { return (char **)__c4ix_syscall(SYS_ENVIRON, 0, 0, 0); }
+int uenviron_set(char **env)          { return __c4ix_syscall(SYS_ENVIRON, 1, (int)env, 0); }
 
 // ---- varargs, private to this image ----
 

@@ -1,0 +1,90 @@
+// test-vt.mjs -- make test-vt: one script of escape sequences (script.mjs)
+// fed to each of C4IX's three terminal emulators, and each final screen
+// held to expect.txt (README.md here):
+//   page      the page's terminal pane: src/c4bb/web/panels.js's Terminal, in node
+//   desktop   the desktop Terminal's grid: src/winkit/textgrid.c, built by
+//             c4lc into .vt/vtgrid.c4r and run on libjs (libjs/cli.js)
+//   c4pc      the c4pc console: src/c4pc/pc/vterm.h, c4pc-host --vt, the
+//             script written to its console by vtgrid.c4r --cat
+// Then C4IX on c4pc-host's console, when the images are built: TERM=c4ix
+// and stty size's 25 80; and the page's keys, with ESC O on and off.
+//
+//   node src/tests/vt/test-vt.mjs        (from c4's root, after make .vt/vtgrid.c4r c4pc-host)
+
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { Terminal } from '../../c4bb/web/panels.js';
+import { requireSlot } from '../../../libjs/hostlock.mjs';
+import { keyDown } from '../../../libjs/keys.js';
+import { script } from './script.mjs';
+
+requireSlot('test-vt');                        // and C4_SLOT_HELD for cli.js
+const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
+const HERE = fileURLToPath(new URL('.', import.meta.url));
+mkdirSync(ROOT + '.vt', { recursive: true });
+writeFileSync(ROOT + '.vt/script.txt', Buffer.from(script, 'latin1'));
+const want = readFileSync(HERE + 'expect.txt', 'utf8');
+const said = s => `-- said ${s.replace(/\x1b/g, '\\e')}\n`;
+
+// three bytes a flush: sequences cut between writes, as a pipe cuts them
+function page() {
+  const t = new Terminal(null, 25, 80);
+  let back = '';
+  t.onReply = s => { back += s; };
+  for (let i = 0; i < script.length; i += 3) {
+    for (const c of script.slice(i, i + 3)) t.write(c.charCodeAt(0));
+    t.flush();
+  }
+  return t.screenText() + '\n' + said(back);
+}
+
+const run = (cmd, args) => {
+  try { return execFileSync(cmd, args, { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000 }).toString('utf8'); }
+  catch (e) { return `(${cmd} failed: ${e.message.split('\n')[0]})\n${e.stdout || ''}${e.stderr || ''}`; }
+};
+function desktop() { return run('node', ['libjs/cli.js', '-d', '.vt', '.vt/vtgrid.c4r', 'script.txt']); }
+function c4pc() {
+  const out = run('./c4pc-host', ['--vt', '.vt/c4pc.txt', '-d', '.vt', '.vt/vtgrid.c4r', '--cat', 'script.txt']);
+  try { return readFileSync(ROOT + '.vt/c4pc.txt', 'utf8'); } catch { return out; }
+}
+
+let fails = 0;
+for (const [name, f] of [['page', page], ['desktop', desktop], ['c4pc', c4pc]]) {
+  const got = f();
+  writeFileSync(ROOT + `.vt/${name}.out`, got);
+  if (got === want) { console.log(`test-vt: ${name} OK`); continue; }
+  fails++;
+  console.log(`test-vt: ${name} FAILED (its screen is in .vt/${name}.out)`);
+  const g = got.split('\n'), w = want.split('\n');
+  for (let i = 0; i < Math.max(g.length, w.length); i++) {
+    if (g[i] !== w[i]) console.log(`  line ${i + 1}\n    want ${JSON.stringify(w[i])}\n    got  ${JSON.stringify(g[i])}`);
+  }
+}
+// C4IX on the console (c4pc-host, this tree's images when they are built):
+// its programs have TERM=c4ix, and stty size (TIOCGWINSZ) says 25 80
+if (!existsSync(ROOT + 'src/c4bb/images/c4ix32.c4r')) console.log('test-vt: console skipped (no src/c4bb/images/c4ix32.c4r: make c4bb-images)');
+else {
+  let out;
+  try {
+    out = execFileSync('./c4pc-host', ['-m', '64', '-d', 'src/c4bb/images/disk', 'src/c4bb/images/c4ix32.c4r'],
+      { cwd: ROOT, input: 'echo $TERM\nstty size\nexit\n', stdio: ['pipe', 'pipe', 'pipe'], timeout: 600000 }).toString('latin1');
+  } catch (e) { out = `(c4pc-host failed: ${e.message.split('\n')[0]})\n${e.stdout || ''}${e.stderr || ''}`; }
+  writeFileSync(ROOT + '.vt/console.out', out);
+  if (/(^|\s)c4ix\r?$/m.test(out) && /(^|\s)25 80\r?$/m.test(out)) console.log('test-vt: console TERM and size OK');
+  else { fails++; console.log(`test-vt: console FAILED: TERM=c4ix and "25 80" not both said (.vt/console.out):\n${out.slice(-600)}`); }
+}
+
+// and the page's keys (libjs/keys.js): the cursor keys as ESC O A once the
+// terminal has been asked for that, as ESC [ A before
+{
+  const m = { dev: { rawKbd: 1, rxFifo: [] } };
+  keyDown(m, { key: 'ArrowUp' });
+  keyDown(m, { key: 'Home', appCursor: true });
+  keyDown(m, { key: 'F5', appCursor: true });
+  const got = String.fromCharCode(...m.dev.rxFifo).replace(/\x1b/g, '\\e');
+  if (got === '\\e[A\\eOH\\e[15~') console.log('test-vt: page keys OK');
+  else { fails++; console.log(`test-vt: page keys FAILED: ${got}`); }
+}
+console.log(fails ? `test-vt: ${fails} FAILED` : 'test-vt: OK');
+process.exit(fails ? 1 : 0);

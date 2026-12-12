@@ -190,6 +190,7 @@ int  ufstat(int fd, int *out, int n);
 int  ulink(char *path, char *newpath);     // a second name for a file
 int  uftruncate(int fd, int len);
 char **uenviron();                         // the environment uexecve gave this task, or 0
+int  uenviron_set(char **env);             // ... a copy of ENV instead, what spawn hands on from now (-1: no memory)
 int *ualloc(int bytes);
 int  getpid();
 

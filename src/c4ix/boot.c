@@ -147,7 +147,10 @@ static int kernel_main(int argc, int argv) {
 
     sched_init(PREEMPT_INTERVAL);
 
-    if (!(t = task_create("init", (int)&init_main, argc, argv))) {
+    task_init_env = 1;
+    t = task_create("init", (int)&init_main, argc, argv);
+    task_init_env = 0;
+    if (!t) {
         kputs("c4ix: panic: cannot create init task\n");
         return 1;
     }

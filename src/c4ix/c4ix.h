@@ -116,6 +116,8 @@ enum {
     SYS_EVWAIT = 230, SYS_DISCARD = 231,
     // POSIX's process and file calls, for Busybox (docs/busybox-port.md §4)
     SYS_VFORK = 232, SYS_EXECVE = 233, SYS_WAITPID = 234, SYS_LSEEK = 235,
+    // SYS_ENVIRON: args[0] 0, the task's environment (the kernel's copy,
+    // which spawn hands on); 1, set to a copy of vector args[1]
     SYS_FSTAT = 236, SYS_LINK = 237, SYS_FTRUNCATE = 238, SYS_ENVIRON = 239,
     // libjs's display, taken and given back (sys.c, "The display")
     SYS_DISPLAY = 240,
@@ -229,7 +231,9 @@ enum {
     // 0: the size on fd args[1], rows << 16 | columns, or -1 for none; 1:
     // set it to args[2] on fd args[1]'s pipe (0, or -1 for no pipe); 2:
     // SIGWINCH to task args[1] and the job it waits on, and that job's
-    // (sched_winch_below): how many there were
+    // (sched_winch_below): how many there were. On the console, 0 and 1
+    // are its size, 25 rows of 80 until set (sys.c sys_conwinsz;
+    // docs/c4ix-terminal.md)
     SYS_WINSZ = 280,
     // terminals and sessions (console.c, "terminals"; docs/c4ix-ssh.md):
     // args[0] a TTY_* operation, args[1] an fd (a pid for the session
@@ -328,6 +332,7 @@ extern int disp_armed;
 // task re-executes the syscall opcode when it wakes -- the arguments
 // are still on its stack, so the call simply happens again.
 extern int sys_restart;
+extern int task_init_env;     // boot is creating init: TERM=c4ix (task.c)
 
 // ---- the VFS (vfs.c) ----
 //
@@ -1401,6 +1406,7 @@ void utfree(struct task *t, int p);
 int  mmu_fork(struct task *p, struct task *c);
 void umem_share(int p);                // a cached library's code: in every space, never freed
 void mmu_adopt(struct task *t);        // what was made for T is T's
+void mmu_adopt_env(struct task *t, int *vec, int *data);   // ... a new environment, as T runs (SYS_ENVIRON)
 int  umem_alloc(struct task *t, int n);
 void umem_free(struct task *t, int p);
 int  umem_size(struct task *t, int p);   // what T's block at P holds, or -1

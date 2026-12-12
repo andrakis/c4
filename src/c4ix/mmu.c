@@ -986,6 +986,15 @@ static void mmu_take(struct task *t, int p, int flags) {
     mmu_give(r, t, flags);
 }
 
+// A new environment for T as it runs (sys.c sys_setenv): the vector and
+// strings task_strvec made, T's now, and known by their user addresses
+void mmu_adopt_env(struct task *t, int *vec, int *data) {
+    if (!mmu_on || !t || t->privs != PRIV_USER) return;
+    mmu_take(t, *vec, PTE_P | PTE_U | PTE_W);
+    mmu_take(t, *data, PTE_P | PTE_U | PTE_W);
+    if (mmu_uoff) { *vec = mmu_uva(*vec); *data = mmu_uva(*data); }
+}
+
 // What the kernel made for T while it was being made, now T's: its stack,
 // its image and its libraries' data, its arguments and environment.
 // Called when T becomes a user task (task_spawn_priv), when a vfork child

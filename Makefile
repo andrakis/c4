@@ -3697,6 +3697,24 @@ PHONY += test-c4pc-ssh6
 test-c4ix-mv: c4pc-host c4bb-images
 	bash $(C4PC_SRC)/test-c4ix-mv.sh
 PHONY += test-c4ix-mv
+
+# test-vt (docs/c4ix-terminal.md): one script of escape sequences
+# (src/tests/vt/script.mjs), every one the c4ix terminfo entry names, fed to
+# each of C4IX's terminal emulators -- the page's (panels.js's Terminal, in
+# node), the desktop Terminal's (textgrid.c, on libjs: vtgrid.c4r is it
+# with stubs for the window kit, built as the desktop's modules are) and the
+# c4pc console's (vterm.h, c4pc-host --vt) -- and each final screen held to
+# src/tests/vt/expect.txt. Then the entry itself, with the host's tic -c.
+VT_DIR := src/tests/vt
+.vt/vtgrid.c4r: $(VT_DIR)/vtgrid.c src/winkit/textgrid.c src/winkit/textgrid.h src/winkit/winkit.h $(C4LC_LISP) | $(LC32_BIN)
+	@mkdir -p .vt
+	$(call lc32,-c 400000) -O -I src/winkit $< $@ > /dev/null
+	rm -f .vt/vtgrid.pp.c
+test-vt: .vt/vtgrid.c4r c4pc-host
+	node $(VT_DIR)/test-vt.mjs
+	@if command -v tic > /dev/null; then tic -c src/c4ix/terminfo/c4ix.ti && echo "test-vt: tic -c c4ix.ti OK"; \
+	else echo "test-vt: no tic here, c4ix.ti not checked"; fi
+PHONY += test-vt
 # a running guest moved between the PC's processors (`vm place`,
 # docs/c4pc-hypervisor.md): VM 0 and two guests in QEMU with KVM
 test-c4pc-place: c4pc.elf c4pc.iso

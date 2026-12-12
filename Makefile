@@ -3951,14 +3951,20 @@ test-c4ix: c4m c4ix.c4r $(C4IX_PROGS) $(C4CC) $(TESTS)/test_ralc.c test-c4ix-sh
 	$(C4M) load-c4r.c -- c4ix.c4r .c4ix_ralc.c4r | grep -q "^test_ralc: ok$$"
 	@rm -f .c4ix_ralc.c4r
 	@echo "test-c4ix: OK"
-# The shell's quoting and expansion (sh.c; docs/c4ix-design.md, "The
-# shell"): a script of cases, each command's words shown by c4ix-args in
-# brackets, held against its pin. Part of test-c4ix.
-test-c4ix-sh: c4m c4ix.c4r c4ix-sh.c4r c4ix-args.c4r c4ix-echo.c4r c4ix-cat.c4r c4ix-mkdir.c4r \
-              $(C4IX_SRC)/tests/shquote.sh $(C4IX_SRC)/tests/shquote.txt
+# The shell (sh.c; docs/c4ix-design.md, "The shell"): shquote.sh its
+# quoting and expansion, each command's words shown by c4ix-args in
+# brackets; shlang.sh the rest of its language -- lists, if, loops, case,
+# functions, $(...), here-documents, subshells. Each held against its pin.
+# Part of test-c4ix.
+test-c4ix-sh: c4m c4ix.c4r c4ix-sh.c4r c4ix-args.c4r c4ix-echo.c4r c4ix-cat.c4r c4ix-mkdir.c4r c4ix-wc.c4r \
+              $(C4IX_SRC)/tests/shquote.sh $(C4IX_SRC)/tests/shquote.txt \
+              $(C4IX_SRC)/tests/shlang.sh $(C4IX_SRC)/tests/shlang.txt
 	$(C4M) load-c4r.c -- c4ix.c4r c4ix-sh.c4r $(C4IX_SRC)/tests/shquote.sh | \
 	  sed -n '/^shquote: begin/,/^shquote: end/p' > .c4ix_sh.out
 	diff -u $(C4IX_SRC)/tests/shquote.txt .c4ix_sh.out
+	$(C4M) load-c4r.c -- c4ix.c4r c4ix-sh.c4r $(C4IX_SRC)/tests/shlang.sh | \
+	  sed -n '/^shlang: begin/,/^shlang: end/p' > .c4ix_sh.out
+	diff -u $(C4IX_SRC)/tests/shlang.txt .c4ix_sh.out
 	@rm -f .c4ix_sh.out
 	@echo "test-c4ix-sh: OK"
 PHONY += test-c4ix-sh

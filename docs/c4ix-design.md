@@ -363,7 +363,8 @@ with nothing shown). On one CPU, a spinner at -3 beside one at 0 gets
       gets its own copy; and the shell's line reader buffers, because
       through the trap gateway a per-character read is a kernel round
       trip (the X2 lesson). Quotes, `$` inside words and variables came
-      on 2026-12-11: §6.1, "The shell: words, quotes and `$`".
+      on 2026-12-11, and the rest of a POSIX shell's language on
+      2026-12-12: §6.1, "The shell: a POSIX shell's language".
       `cd` deliberately reports that the filesystem is flat rather
       than pretending to succeed -- there are no directories yet.
       Pinned by src/c4ix/user/demo.sh, whose output is now identical
@@ -1891,67 +1892,142 @@ libc4ix), and libc's `gethostname`, `sethostname` and `uname`'s
 `nodename`. Busybox's `hostname` applet is not built (it would use the
 same two libc calls), and its hush has no interactive mode, so no `PS1`.
 
-### The shell: words, quotes and `$` (2026-12-11)
+### The shell: a POSIX shell's language (2026-12-11, 2026-12-12)
 
 `sh` (`src/c4ix/user/sh.c`; `help` lists its builtins) reads a command's
 text, splits it into words, and runs it. Since 2026-12-11 it quotes as a
 POSIX shell does, so `ssh host 'cmd "a b"'`, a pasted line and a script
 pass words with spaces and special characters in them as they were
-written. Before, it had no quoting at all: a word was what lay between
-blanks, and `$NAME` worked only as a whole word.
+written. Since 2026-12-12 it has the rest of the POSIX shell's language:
+`&&` and `||`, `if`, `while`, `until`, `for`, `case`, functions, `$(...)`,
+`$((...))`, the forms of `${...}`, here-documents, `>>` and redirections of
+any descriptor, `export`, `read`, `set`, `test`. Before 2026-12-11 it had no
+quoting at all, and before 2026-12-12 none of the rest.
+
+**Words:**
 
 | written | what it is |
 |---|---|
 | `'...'` | everything as written, `\` and `$` included. A `'` cannot be inside: `'it'\''s'` |
-| `"..."` | `$NAME`, `${NAME}`, `$?` and the rest expand. `\` escapes only `$` `"` `\` `` ` `` and a newline; before anything else it is a `\`. One word, even empty: `""` is an empty argument |
+| `"..."` | `$NAME`, `${...}`, `$(...)`, `` `...` `` and `$((...))` expand. `\` escapes only `$` `"` `\` `` ` `` and a newline; before anything else it is a `\`. One word, even empty: `""` is an empty argument |
 | `\x` | outside quotes, `x` as it is (`a\ b` is one word). A `\` that ends a line joins the next line to it |
 | `a"b c"d` | one word: quotes join with whatever touches them |
-| `$NAME`, `${NAME}` | anywhere in a word, as in `pre$NAME.post`: this shell's variable, else the environment's (an SSH login's `HOME`, `TERM` ...), else nothing. A name is letters, digits and `_`, not starting with a digit |
-| `$?` `$#` `$0`..`$9` `${10}` `$$` | the last command's status; how many arguments; the script's (or `-c`'s) name and arguments; the shell's task id |
-| `NAME=VALUE` | alone on a command, one or more: sets this shell's variable NAME. `PATH=` sets where commands are looked for, and `$PATH` says it |
-| `a ; b`, newline, `a & b` | one command after another; `&` runs the one before it in the background |
-| `a \| b`, `< f`, `> f` | a pipeline, and redirections; the file can be quoted (`> "my file"`) |
 | `#` | at a word's start, a comment to the line's end (`x#y` is a word) |
-| `*`, `?` | in a word's last part, the names they match, sorted; when nothing matches, the word as written |
+| `*`, `?`, `[a-z]`, `[!a]` | in a word's last part, the names they match, sorted; when nothing matches, the word as written |
+| `~`, `~/x`, `~USER` | at a word's start (and a `NAME=` value's): `$HOME`; USER's home, from `/etc/passwd` |
 
-**Quoted, nothing is special:** `'a|b'`, `"c;d"`, `e\&f`, `'#'` and
-`"*.c"` are words like any other. A `*` or `?` matches only when typed bare.
+**Expansions:**
 
-**Values:** an unquoted `$NAME` splits at blanks (space, tab, newline)
-into words, and one that is not set gives no word at all; `"$NAME"` is
-always one word, empty if NAME is not set. A value is never a wildcard
-pattern: `G='*.c'; args $G` gives `*.c`, where a POSIX shell would match
-it (as this shell always did with `$NAME`). `$` with no name after it is a
-`$`. `${` with no `}`, or with anything in it but a name, a digit string
-or `?`, `#`, `$`, is a "bad substitution": the command does not run, and
-`$?` is 1.
+| written | what it is |
+|---|---|
+| `$NAME`, `${NAME}` | anywhere in a word, as in `pre$NAME.post`: the variable, else nothing. A name is letters, digits and `_`, not starting with a digit |
+| `$?` `$#` `$0`..`$9` `${10}` `$$` `$!` `$-` | the last command's status; how many arguments; the script's (or `-c`'s, or a function's) name and arguments; the shell's task id; the last background job's; the options set |
+| `$@`, `$*` | the arguments: `"$@"` each one word, as given, none when there are none; `"$*"` one word, joined by `IFS`'s first character; unquoted, both are each argument split |
+| `${NAME:-W}` `${NAME:=W}` `${NAME:?W}` `${NAME:+W}` | W if NAME is unset or empty, else NAME; the same, NAME set to it; W said and the command not run (a script ends); W if NAME is set and not empty. Without the `:`, only "unset" counts |
+| `${#NAME}` | NAME's length |
+| `${NAME#P}` `${NAME##P}` `${NAME%P}` `${NAME%%P}` | NAME less the shortest or longest start, or end, the pattern P matches |
+| `$(...)`, `` `...` `` | what the commands print, less its newlines at the end |
+| `$((...))` | C's integer arithmetic: `+ - * / % << >> < <= > >= == != & ^ \| && \|\| ! ~ ?:`, and `=`, `+=` ... to a variable; a name is its variable's value, 0 when unset |
 
-**A quote still open at a line's end** goes on in the next line, newline
-included: a prompt asks for it with `>`, and a script reads on. Input that
-ends inside a quote runs nothing ("the input ended inside a quote": status
-2, a script's too). In `sh -c` and `sh -e`, an open quote is an error:
-nothing runs, status 2.
+**Values:** an unquoted expansion splits at `IFS` (space, tab and newline
+when `IFS` is unset; white space runs together, each other `IFS`
+character ends a word, so `a::b` with `IFS=:` is `a`, an empty word, `b`),
+and one that gives nothing gives no word at all; in `"..."` it is always
+one word. A value is never a wildcard pattern: `G='*.c'; args $G` gives
+`*.c`, where a POSIX shell would match it. It is a pattern in `case` and
+`${NAME#P}`, unquoted, as POSIX has it. `$` with no name after it is a
+`$`. A `${` with no `}` on its line, or with anything in it but the forms
+above, is a "bad substitution": the command does not run, and `$?` is 1.
 
-**Variables are the shell's own:** a program it starts does not see them,
-since `spawn` passes no environment. So there is no `export`, and
-`NAME=VALUE cmd` looks for a command named `NAME=VALUE`, as before.
+**Commands:**
 
-**Sizes:** a command's text up to 4095 characters, continued lines
-included, and 512 words and operators; 512 words in a command once
-expanded; 32 variables.
+| written | what it is |
+|---|---|
+| `a ; b`, newline, `a & b` | one after another; `&` runs the one before it in the background |
+| `a && b`, `a \|\| b`, `! a` | b if a succeeded, or if it failed; a's status the other way round |
+| `a \| b` | a pipeline; its status is the last command's |
+| `{ a; b; }`, `( a; b )` | a group; in `( )` what it changes of variables, functions, the directory, `$1`... and options is put back after |
+| `if a; then b; elif c; then d; else e; fi` | |
+| `while a; do b; done`, `until a; do b; done` | `break [N]`, `continue [N]` |
+| `for X in A B C; do ...; done` | the words expanded, wildcards and all; without `in`, `"$@"` |
+| `case W in P1\|P2) ...;; (P3) ...;; *) ...;; esac` | the first item a pattern of matches: `*`, `?`, `[...]`; quoted, a pattern's characters are themselves |
+| `NAME() { ...; }` | a function: called by NAME, its arguments `$1`..., `return [N]`, `local NAME[=V]` |
+| `NAME=VALUE` | alone: sets the variable. Before a command: in that command's environment only (and for a builtin or function, while it runs) |
 
-**Not there:** command substitution (`$(...)`; a `` ` `` is a plain
-character), arithmetic (`$((...))`), `${NAME:-WORD}` and the other forms
-of `${...}`, `$@` and `$*`, `~`, here-documents, `>>`, `2>`, `&&` and
-`||`, `if`, `for`, `while`, functions, `export`, `IFS`.
+**Redirections**, after any command, compound ones included, with a
+descriptor number before them or not: `< f`, `> f`, `>| f`, `>> f`
+(appends), `<> f`, `N>&M` (N is a copy of M), `N>&-` (closed), `2>&1`, and
+here-documents: `<<END` takes the lines that follow up to one that is
+`END`, `$` and `` ` `` expanded in them; `<<'END'` (any quote in the word)
+takes them as written; `<<-END` drops the tabs that begin them.
 
-**The test:** `make test-c4ix-sh`, part of `make test-c4ix`, runs
-`src/c4ix/tests/shquote.sh` through C4IX's `sh` on c4m and holds its
-output against `shquote.txt`. Each case's words are printed in brackets
-by `args` (`src/c4ix/user/args.c`, a host-side test program: `[a b][]` is
-`a b` and an empty word). `make test-ssh` checks the same through an SSH
-login: `ssh root@HOST 'echo "a  b" c'` prints `a  b c`, and a quoted
-`sshd add` line arrives whole.
+**Builtins:** `:` `true` `false` `echo` `test` `[` `cd [DIR | -]` `pwd`
+`exit [N]` `jobs` `wait [PID]` `kill [-SIG] %JOB|PID` `rm [-r] [-f]` `mv`
+`break` `continue` `return` `shift [N]` `set [-efux] [--] [ARG...]`
+`unset [-f]` `export [NAME[=V]...]` `read [-r] [NAME...]`
+`local` `.` `eval` `help`. `test` has POSIX's `-e -f -d -s -r -w -x -n -z`,
+`= != < >`, `-eq -ne -lt -le -gt -ge`, `-nt -ot`, `!`, `( )`, `-a -o`.
+`set -e` ends the shell when a command fails that is no condition, `-u`
+when an unset variable is used, `-x` shows each command (on fd 2), `-f`
+turns wildcards off.
+
+**Variables and the environment:** the environment the shell is given
+(execve's: an SSH login's `HOME`, `TERM` ...; `TERM=c4ix` from init) is its
+exported variables, and `export` adds to them. A program the shell starts
+gets the exported variables, and the `NAME=VALUE` words before its name
+(`uenviron_set` before `spawn`). `PATH` is where commands are looked for;
+the shell starts it at `/bin:/usr/bin:/usr/games/bin` whatever it was
+given.
+
+**A command still open at a line's end** -- a quote, an `if` without its
+`fi`, a line ending in `|` or `&&`, a here-document's lines -- goes on in
+the next line: a prompt asks for it with `>`, and a script reads on. Input
+that ends inside a quote runs nothing ("the input ended inside a quote":
+status 2, a script's too); one that ends inside an `if` and the like is a
+syntax error. A syntax error is said before anything of the command runs;
+it ends a script (status 2). In `sh -c` and `sh -e`, the text must be
+whole.
+
+**How it runs without fork:** a program is spawned with the shell's own
+descriptors pointed where it needs them, and put back after (as before).
+Everything else runs in the shell itself: a builtin, a function, a
+compound command, `$(...)` and `( ... )`. `$(...)` and `( ... )` copy the
+shell's variables, functions, `$1`... and directory first and put them
+back after, as a forked subshell would have left them; `$(...)`'s output
+goes to a file in `/tmp`, read back once it is done. In a pipeline, a
+stage that runs in the shell and has a stage after it writes into a file
+in `/tmp` too, which the next stage then reads: a pipe would fill with
+nothing reading it yet. So `f | grep x` works, but such a stage must end
+before the next starts (`while :; do echo y; done | head -1` never ends).
+The last stage of a pipeline runs in the shell itself: `echo a | read x`
+sets `x`, as in ksh, not as in bash. Something in the background (`&`)
+that is not a pipeline of simple commands -- `{ a; b; } &`, `a && b &` --
+runs in a shell of its own, `sh -c` with its text, which has the exported
+variables but not the rest, nor the functions. A builtin or function in a
+background pipeline runs in the foreground, as builtins always did.
+
+**Not there:** `$'...'`, `exec`, `trap`, `alias`, `readonly`, `getopts`,
+`printf`, `command`, `type`, `ulimit`, `umask`, `times`, `fc`, job control
+(`fg`, `bg`, `%`-forms besides `kill`'s), `set -o`, `[[ ]]`,
+`[:alpha:]` classes, `$((x++))`, arrays, `$LINENO`, `PS1`. The shell's own
+messages go to its standard output, not its standard error (`2>` does not
+silence them). A `case` pattern list inside `$(...)` needs its `(` -- `$(case
+x in (a) ...)` -- since `$(` is ended by the first unmatched `)`.
+
+**Sizes:** a command's text up to 65,535 characters, continued lines and
+here-documents included; 1,023 words in the commands being expanded at
+once; what `$(...)` prints and a command's words, 16 KB each; functions 50 deep;
+64 functions; here-documents 32 to a command.
+
+**The tests:** `make test-c4ix-sh`, part of `make test-c4ix`, runs
+`src/c4ix/tests/shquote.sh` and `shlang.sh` through C4IX's `sh` on c4m and
+holds their output against `shquote.txt` and `shlang.txt`. In shquote,
+each case's words are printed in brackets by `args`
+(`src/c4ix/user/args.c`, a host-side test program: `[a b][]` is `a b` and
+an empty word); shlang goes through the language above, a section at a
+time. `make test-ssh` checks the same through an SSH login: `ssh
+root@HOST 'echo "a  b" c'` prints `a  b c`, and a quoted `sshd add` line
+arrives whole.
 
 ## 6.2 The C4KE compatibility layer (2026-08-05)
 

@@ -185,3 +185,5 @@ libjs/images/
 # the OpenRISC sysroot (jor1k-sysroot), linked beside libjs/or1k.js for the page
 libjs/or1k/sysroot
 /.vt/
+# the ports' objects and tests (ports/README.md)
+/.neatvi/

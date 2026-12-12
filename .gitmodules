@@ -77,3 +77,4 @@
 	path = ports/neatvi
 	url = git@github.com:andrakis/c4-neatvi.git
 	branch = c4
+	update = none

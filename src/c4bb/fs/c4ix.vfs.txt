@@ -55,6 +55,9 @@ ARCHIVES = c4ix-root.tgz
 		dropbearkey: ilink(/bin/dropbearmulti)
 		dbclient: ilink(/bin/dropbearmulti)
 		scp: ilink(/bin/dropbearmulti)
+		# the ports' programs, each port's block (ports/NAME/c4ix.vfs.txt,
+		# src/c4bb/tests/vfs-games.py): vi and ex
+		#@ports
 		each($TOOLS):
 			$1: $1.c4r
 		# exercises libc (src/c4ix/libc/tests)
@@ -126,6 +129,8 @@ ARCHIVES = c4ix-root.tgz
 		# IDE's Code tab (tools/bb-build.sh's map names third_party/...):
 		# lazy, as the games' are, not in the root archive
 		third_party/: hostdir(third_party/)
+		# ... and the ports', as the games' below (ports/README.md)
+		ports/: hostdir(ports/)
 		# the games that are on the disk, each its own block, its own
 		# directory (games/NAME/c4ix.vfs.txt, src/c4bb/tests/vfs-games.py);
 		# and each one's sources, at their paths in the repository, so the

@@ -4,14 +4,13 @@
  * aes-ctr with hmac-sha2. No RSA, DSS, ECDSA, DH groups, SHA-1, CBC or GCM. */
 
 /* Things C4IX lacks or the plan leaves out: X11, agent forwarding,
- * security keys (FIDO), PAM, sftp (S7), the ssh config file. zlib and
+ * security keys (FIDO), PAM, the ssh config file. zlib and
  * utmp are configure's (--disable-zlib, --disable-utmp and the rest). */
 #define DROPBEAR_X11FWD 0
 #define DROPBEAR_SVR_AGENTFWD 0
 #define DROPBEAR_CLI_AGENTFWD 0
 #define DROPBEAR_SK_KEYS 0
 #define DROPBEAR_SVR_PAM_AUTH 0
-#define DROPBEAR_SFTPSERVER 0
 #define DROPBEAR_USE_SSH_CONFIG 0
 
 /* S6: scp, and TCP forwarding (plan-ssh.md decision 7). The server takes
@@ -32,6 +31,14 @@
 #define DROPBEAR_SVR_REMOTESTREAMFWD 0
 #define DROPBEAR_SVR_PUBKEY_OPTIONS 1
 #define DROPBEAR_PATH_SSH_PROGRAM "/bin/dbclient"
+
+/* S7: a client's "sftp" subsystem runs OpenSSH's sftp-server
+ * (third_party/openssh, tools/sftp-build.sh), which the images put in
+ * /bin beside dropbearmulti. Dropbear runs it as it runs any command,
+ * through the login's shell, so a forced command (command= in
+ * authorized_keys) takes its place as it would any other's. */
+#define DROPBEAR_SFTPSERVER 1
+#define SFTPSERVER_PATH "/bin/sftp-server"
 
 /* Every login is root: C4IX's kernel has no users (plan-ssh.md section 5,
  * until U). Dropbear then logs in only as the user it runs as, and has no

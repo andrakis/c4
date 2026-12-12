@@ -88,6 +88,12 @@ export const C4I_NET = 0x1000000;
 // The world's clock and random numbers are there (world.js, docs/c4ix-tls.md):
 // the window at 0x5a0
 export const C4I_WORLD = 0x2000000;
+// The console is a terminal someone types at (dev.tty: cli.js -i, the
+// page's): the host echoes each key typed while cooked, and writes the
+// machine's output out as it comes. Not a scripted run (stdin read whole,
+// nothing echoed) nor a hypervisor's guest. C4IX's sh puts its prompt on
+// the input line by it (docs/c4ix-design.md, "The shell"); c4pc's is the same
+export const C4I_TTY = 0x4000000;
 // c4mp's: the processor opcodes and the CPU-local window are there. The
 // count is __c4_cpu_count()'s to say. (c4m.c gives 0x100 to its memory
 // protection guard too, which libjs never runs.)
@@ -511,6 +517,7 @@ export class Machine {
            (this.bus && this.bus.blk ? C4I_BLK : 0) |
            (this.bus && this.bus.net ? C4I_NET : 0) |
            (this.bus && this.bus.world ? C4I_WORLD : 0) |
+           (this.dev && this.dev.tty ? C4I_TTY : 0) |
            (this.bus && this.bus.hv ? this.bus.hv.infoBits : 0) |
            (this.trapHandler ? C4I_TRAPH : 0);
   }

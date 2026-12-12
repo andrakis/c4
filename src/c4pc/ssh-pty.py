@@ -3,6 +3,9 @@
 # S2): OpenSSH's ssh -tt on a pty of this host's, as a person at a terminal
 # would run it. The password comes from SSH_ASKPASS (SSH_ASKPASS_REQUIRE=
 # force), not from these keys. Then, at C4IX's shell on the far pty:
+#   - the prompt, "c4ix@HOST:DIR$ ", with nothing after it: no newline, the
+#     line typed sits on the prompt's line (sh.c's sh_prompt_inline: a pty's
+#     slave is written at once);
 #   - `echo $TERM $HOME $SSH_TTY $SSH_CONNECTION`: the environment Dropbear
 #     gave the shell (TERM from the client, which this sets to xterm; the
 #     pty's /dev/pts/N; QEMU's user network's 10.4.0.254 to 10.4.0.2 22);
@@ -100,12 +103,20 @@ def step(name, good, why=''):
 def send(s):
     os.write(fd, s)
 
-# C4IX's sh: "c4ix@HOST:DIR$" on a line of its own (src/c4ix/user/sh.c)
-PROMPT = rb'c4ix@[^\r\n]*\$\r?\n'
+# C4IX's sh: "c4ix@HOST:DIR$ ", the input on its line (src/c4ix/user/sh.c)
+PROMPT = rb'c4ix@[^\r\n$]*\$ '
 t0 = time.time()
 ok = expect(PROMPT, 240)
 step('a prompt after the login (%.1f s)' % (time.time() - t0), ok, 'no prompt')
 if ok:
+    # nothing after "$ " -- no newline: the shell waits on the prompt's line
+    drain(2)
+    step('the prompt ends "$ ", no newline after it', buf == b'', 'more came after it')
+    # the pty's echo of the line comes straight after "$ " (buf was empty)
+    send(b'echo on-the-line\r')
+    ok = expect(rb'echo on-the-line\r?\non-the-line\r?\n', 60) and before == b''
+    step('... and the line typed sits on it: "$ echo on-the-line"', ok, 'not on the prompt\'s line')
+    expect(PROMPT, 30)
     # the echo of the line itself has the names, not their values
     send(b'echo $TERM $HOME $SSH_TTY $SSH_CONNECTION\r')
     m = expect(rb'xterm /\S* /dev/pts/\d+ 10\.4\.0\.254 \d+ 10\.4\.0\.2 22\r?\n', 60)
@@ -130,7 +141,7 @@ if ok:
     # two lines pasted at once, a quote open across them: the shell asks
     # for the rest (>) and runs them as one command, the newline kept
     send(b'echo "one  two\rthree" four\r')
-    ok = expect(rb'\n>\r?\n', 60) and expect(rb'one  two\r?\nthree four\r?\n', 60)
+    ok = expect(rb'\n> ', 60) and expect(rb'one  two\r?\nthree four\r?\n', 60)
     step('a two-line paste with a quote open across it: > and one command', ok, 'not one  two / three four')
     expect(PROMPT, 30)
     # the terminal's size, and top's screen that size, then resized

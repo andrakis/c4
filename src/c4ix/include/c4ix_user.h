@@ -26,7 +26,7 @@ enum {
     SYS_FSTAT = 236, SYS_LINK = 237, SYS_FTRUNCATE = 238, SYS_ENVIRON = 239,
     SYS_DISPLAY = 240, SYS_AFFINITY = 242, SYS_NICE = 243, SYS_IOPERM = 244, SYS_MAPFROM = 245, SYS_RELAZY = 246,
     SYS_FDGIVE = 247, SYS_LSEEK64 = 256, SYS_FORK = 273, SYS_NOCLDWAIT = 274, SYS_FCHDIR = 275, SYS_CHROOT = 276,
-    SYS_HOSTNAME = 277, SYS_GETRANDOM = 278, SYS_CLOCK = 279, SYS_WINSZ = 280, SYS_TTY = 281
+    SYS_HOSTNAME = 277, SYS_GETRANDOM = 278, SYS_CLOCK = 279, SYS_WINSZ = 280, SYS_TTY = 281, SYS_TASKARGS = 282
 };
 // A terminal's size as ioctl gives it, libc's numbers and struct
 // (sys/ioctl.h has the same, behind the same guard)
@@ -148,6 +148,9 @@ int  uclock(int which, int *out);
 int  uwinsize(int fd);
 int  uwinsize_set(int fd, int rows, int cols);
 int  uwinch(int pid);
+// whether FD is a pty (c4ix.h SYS_TTY): 1 its slave (an ssh login's
+// terminal), 2 its master, 0 neither -- the console, a pipe or a file
+int  uptykind(int fd);
 // ioctl's TIOCGWINSZ, as libc's answers it: a pty's size (an ssh login's,
 // SYS_TTY), else a desktop Terminal's (uwinsize), into ARG, a struct
 // winsize: 0, or -1 for none or another request

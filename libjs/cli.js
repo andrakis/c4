@@ -296,6 +296,7 @@ async function main(argv) {
     parallel: o.parallel, spawn: url => new Worker(url), mmu: o.mmu,
     disks: [...(hvc && hvc.pcdisk ? [hvc.pcdisk] : []), ...(o.disks || []).map(fileDisk)], net, hv: hvc,
     onByte: b => { out.push(b); if (hvc) hvc.conByte(b); if (out.length >= 4096 || b === 10) flush(); },
+    tty: o.interactive,   // -i: a terminal someone types at, echoed below (INFO's C4I_TTY)
   });
   const dev = machine.dev;
 

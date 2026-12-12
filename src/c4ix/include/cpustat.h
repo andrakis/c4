@@ -45,6 +45,8 @@ struct cpustat_task {
     long long kernel;
     int mem;                   // bytes it holds: image, stack, library data, allocations
     int cpu;                   // the CPU running it, -1 if none is
+    int start;                 // the machine's ms when it was made
+    int tgid;                  // a thread's leader's id; its own id otherwise
     char name[CPUSTAT_NAME];
 };
 

@@ -37,6 +37,7 @@ static struct task *task_alloc(char *name) {
     if (!(t = (struct task *)sl4b_alloc(task_cache))) return 0;
     t->id = nextid;
     namecpy(t->name, name);
+    t->born = __time();
     return t;
 }
 
@@ -555,6 +556,7 @@ static void task_destroy(struct task *t) {
     ck_task_free(t);
     t->al_at = 0;
     if (t->exe) { free((char *)t->exe); t->exe = 0; }
+    if (t->cmdline) { free((char *)t->cmdline); t->cmdline = 0; }
     task_drop_image(t);
     if (t->stack) utfree(t, t->stack);
     if (t->env_vec) utfree(t, t->env_vec);
@@ -692,6 +694,29 @@ int task_reap_orphans() {
     }
     sched_unlock();
     return freed;
+}
+
+// T's command line: ARGV's ARGC strings joined by spaces, at most
+// CMDLINE_MAX - 1 bytes, kept for SYS_TASKARGS (btop, ps). ARGV is read
+// here, so the caller makes sure the kernel can (a spawn's copy, or the
+// exec'ing task's own memory in its trap).
+enum { CMDLINE_MAX = 256 };
+void task_set_cmdline(struct task *t, int argc, char **argv) {
+    char *c, *s;
+    int i, n;
+    if (t->cmdline) { free((char *)t->cmdline); t->cmdline = 0; }
+    if (argc <= 0 || !argv) return;
+    if (!(c = (char *)malloc(CMDLINE_MAX))) return;
+    n = 0;
+    i = 0;
+    while (i < argc && n < CMDLINE_MAX - 1) {
+        if (i > 0) c[n++] = ' ';
+        s = argv[i];
+        while (s && *s && n < CMDLINE_MAX - 1) { c[n] = *s; ++n; ++s; }
+        ++i;
+    }
+    c[n] = 0;
+    t->cmdline = (int)c;
 }
 
 struct task *task_get(int id) {

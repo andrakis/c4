@@ -103,18 +103,40 @@ static void con_put_(int c);
 /* the console's flags (com1_only, log_skip, from_vm0) and its screen are
  * one processor's at a time: the device lock, when there is one */
 static void con_put(int c) { if (eng_lock_fn) eng_lock_fn(1); con_put_(c); if (eng_lock_fn) eng_lock_fn(-1); }
+/* where the serial line and the screen are: at a line's start, or not (VM
+ * 0's shell leaves its prompt there, the line typed to come); whether
+ * c4pc's own next byte (the hypervisor's, a guest's line) begins a line;
+ * and whether a key was echoed since VM 0's last byte (a line being typed) */
+static int com1_bol = 1, vga_bol = 1, own_bol = 1, typed;
+static int echoing;                     /* the byte a key's echo: VM 0's line's, as its own output */
 static void con_put_(int c) {
   if (c != '\r' && !log_skip) {
     if (from_vm0) { vm0log[vm0log_n % PCLOG] = (char)c; vm0log_n++; }
     else { pclog[pclog_n % PCLOG] = (char)c; pclog_n++; }
   }
+  /* a line of c4pc's that begins where VM 0 left a line unended (an idle
+   * prompt) goes under it: "vm1 b: ..." never "c4ix@control:/$ vm1 b: ...".
+   * Not once a key is echoed there: the line typed stays whole, a guest's
+   * line in it whole too (c4pc-ssh-test.py takes those out: MIRROR) */
+  if (echoing) typed = 1; else if (from_vm0) typed = 0;
+  if (!from_vm0 && !echoing) {
+    if (own_bol && c != '\n' && !typed) {
+      if (!com1_bol) { com1_put('\r'); com1_put('\n'); com1_bol = 1; }
+      if (!com1_only && !vga_bol) { vga_put('\n'); vga_bol = 1; }
+    }
+    own_bol = c == '\n';
+  }
   if (c == '\n') com1_put('\r');
   com1_put(c);
+  com1_bol = c == '\n';
   if (com1_only) return;
   vga_put(c);
+  vga_bol = c == '\n';
   vga_dirty = 1;
 }
 static void con_puts(const char *s) { if (eng_lock_fn) eng_lock_fn(1); while (*s) con_put(*s++); if (eng_lock_fn) eng_lock_fn(-1); }
+/* the keys typed, echoed: on VM 0's line, after its prompt */
+static void con_echo(const char *s) { if (eng_lock_fn) eng_lock_fn(1); echoing = 1; while (*s) con_put(*s++); echoing = 0; if (eng_lock_fn) eng_lock_fn(-1); }
 static void con_flush(void) { if (vga_dirty) { vga_cursor(); vga_dirty = 0; } }
 static void con_dec(i64 v) { char t[24]; int n = 0; int neg = v < 0; uint64_t u = neg ? (uint64_t)-v : (uint64_t)v;
   do { t[n++] = (char)('0' + u % 10); u /= 10; } while (u); if (neg) con_put('-'); while (n) con_put(t[--n]); }
@@ -1122,6 +1144,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
   machine *m = machine_new(mb_arena << 20, drives, nd, mhz);
   m->on_byte = on_byte;
   pcv.reply = pcv_reply; pcv.ctx = m;   /* the console answers VM 0 (ESC [ 6 n) */
+  m->tty = !have_in;                    /* the keyboard and COM1, echoed (INFO's C4I_TTY); not a scripted stdin */
   m->no_fpu = nofpu;
   if (noaccel) m->accel = 0;
   if (noosaccel) m->osaccel = 0;
@@ -1313,7 +1336,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
       if (c == 3) { if (m->sigh[2]) m->pending_signal = 2; continue; }
       if (m->raw_kbd > 0) { kbd_push(m, c); continue; }
       if (c == 127 || c == 8) {
-        if (m->rx_tail > m->rx_head && m->rx[m->rx_tail - 1] != 10) { m->rx_tail--; con_puts("\b \b"); }
+        if (m->rx_tail > m->rx_head && m->rx[m->rx_tail - 1] != 10) { m->rx_tail--; con_echo("\b \b"); }
         continue;
       }
       kbd_push(m, c);
@@ -1323,7 +1346,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
       if (c == 27) esc = 1;
       else if (esc && ((c >= 64 && c <= 126 && c != 91 && !(c == 79 && esc == 1)) || esc > 8)) esc = 0;
       else if (esc) esc++;
-      else con_put(c);
+      else { char e[2] = { (char)c, 0 }; con_echo(e); }
     }
     /* the power button (acpi.c: its SCI counted it): SIGTERM to the
      * program, which C4IX takes as a shutdown (sched.c); a second press a

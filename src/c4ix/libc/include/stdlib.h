@@ -6,3 +6,5 @@
 double strtod(char *s, char **end);
 float  strtof(char *s, char **end);
 double atof(char *s);
+// the load over 1, 5 and 15 minutes, from /proc/loadavg: how many it gave (at most 3), or -1
+int getloadavg(double *loadavg, int nelem);

@@ -142,6 +142,10 @@ enum { TRAP_ILLOP, TRAP_HARD_IRQ, TRAP_SOFT_IRQ, TRAP_SIGNAL, TRAP_SEGV, TRAP_OP
 #define WORLD_BASE 0x5a0
 #define WORLD_END  0x5c0
 #define C4I_WORLD  0x2000000
+/* the console is a terminal someone types at (m->tty: c4pc-host -i, the
+ * PC's keyboard and COM1): each key typed echoed while cooked, the output
+ * out as it comes. Not a scripted run, nor a hypervisor's guest (libjs/c4m.js) */
+#define C4I_TTY    0x4000000
 enum { WALL_S = 0x5a0, WALL_MS = 0x5a4, WRANDOM = 0x5a8, WCAPS = 0x5ac };
 enum { WC_CLOCK = 1, WC_RANDOM = 2, WC_STRONG = 4 };
 struct machine;
@@ -371,6 +375,8 @@ struct machine {
   int accel, osaccel;
   /* INFO as native c4m's, no devices announced (c4pc-host --c4m) */
   int c4m_info;
+  /* INFO's C4I_TTY: the console is a terminal someone types at (CPU 0's, m->dv) */
+  int tty;
   /* the display, when one is fitted (gui.c): the registers at 0x400-0x47F */
   gui *gui;
   /* the sound card, when one is fitted (snd.c): the registers at 0x480-0x4FF */

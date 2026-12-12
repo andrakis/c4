@@ -766,7 +766,7 @@ static int sys_execve(char *path, char **argv, char **envp) {
     struct c4r_image img;
     struct task *t;
     char *name;
-    int argc, av, ad, ev, ed, ostack, ok, i;
+    int argc, av, ad, ev, ed, ostack, ok, i, uva;
     struct task *l;
 
     t = sched_current();
@@ -783,9 +783,10 @@ static int sys_execve(char *path, char **argv, char **envp) {
         sys_restart = 1;
         return 0;
     }
+    uva = loader_uva;              // (loader.c: a load may be inside another)
     loader_uva = mmu_on;
     ok = c4r_load(path, &img);
-    loader_uva = 0;
+    loader_uva = uva;
     if (!ok) return -1;
     if ((argc = task_strvec(argv, -1, &av, &ad)) < 0) { c4r_unload(&img); return -1; }
     if (task_strvec(envp, -1, &ev, &ed) < 0) {

@@ -102,7 +102,13 @@ static char *sym_next(char *p) { return p + 5 * sizeof(int) + 1 + sym_namelen(p)
 static void mod_data_relocate(struct c4r_mod *m, char *d);
 
 // The image is a user task's: what it points at, it points at where user
-// mode sees it (mmu.c, the user window)
+// mode sees it (mmu.c, the user window). Each setter puts back what it
+// found: a kernel task's load (init's) sleeps on its disk's reads and lets
+// the others run, and a program's spawn then loads a whole image inside
+// it -- init's console shell, linked to its libraries' memory addresses
+// when /etc/rc's shell ran a program meanwhile, died at its first call
+// into libc4ix ("shared library code, not mapped"; a --root boot,
+// docs/c4ix-pi.md)
 int loader_uva;
 static int L(int p) { return loader_uva ? mmu_uva(p) : p; }
 
@@ -786,13 +792,14 @@ struct task *task_spawn_priv(char *path, int argc, int argv, int privs) {
     struct c4r_image img;
     struct task *t;
     char *name;
-    int i;
+    int i, uva;
 
     // /proc/self/exe: the spawner's own image (sys_exe)
     if ((name = sys_exe(path))) path = name;
+    uva = loader_uva;
     loader_uva = mmu_on && privs == PRIV_USER;
     i = c4r_load(path, &img);
-    loader_uva = 0;
+    loader_uva = uva;
     if (!i) return 0;
     // The task is named for the program, not the path it was found by:
     // ps says "spin" whether the shell ran /bin/spin or a host image.

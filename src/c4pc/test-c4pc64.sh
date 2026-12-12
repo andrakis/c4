@@ -125,7 +125,9 @@ grep -h 'display:' $W/gui64.err | sed 's/^/        /'
 # screen's mode, which the desktop takes): its picture whole. With 8-byte
 # words a picture's tile is twice the bytes, and one the ring refused left
 # a grid of dark gaps (wall.c); right of the windows, no column or row of
-# the picture is dark
+# the picture is dark. The shot at 28 s of machine time: at 20 MHz the
+# desktop is drawn by about 26 s (the shell's first spawn costs init 0.8 s
+# since sh.c took the whole language, 2026-12-12; 25 s left no margin)
 wall_gaps () {
 python3 - "$1" << 'PNG'
 import sys, zlib, struct
@@ -145,7 +147,7 @@ rws = sum(1 for y in range(0, h * 4 // 5) if sum(lit(x, y) for x in range(x0, w,
 print(w, h, cols, rws)
 PNG
 }
-printf '25000 shot %s\n25100 quit\n' $W/desktop64-1920.png > $W/gui64w-events.txt
+printf '28000 shot %s\n28100 quit\n' $W/desktop64-1920.png > $W/gui64w-events.txt
 timeout 600 ./c4pc-host64w -s --mmu -m 128 --gui 1920x1080 --modes --events $W/gui64w-events.txt --texts $W/gui64w-texts.txt \
   -d $D $D/c4ix.c4r --desktop > $W/gui64w.out 2> $W/gui64w.err
 r=( $(wall_gaps $W/desktop64-1920.png 2> /dev/null) )

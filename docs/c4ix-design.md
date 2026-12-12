@@ -2017,7 +2017,12 @@ x in (a) ...)` -- since `$(` is ended by the first unmatched `)`.
 **Sizes:** a command's text up to 65,535 characters, continued lines and
 here-documents included; 1,023 words in the commands being expanded at
 once; what `$(...)` prints and a command's words, 16 KB each; functions 50 deep;
-64 functions; here-documents 32 to a command.
+64 functions; here-documents 32 to a command. The image is about three
+times the old shell's (`c4ix-sh.c4r` 272 KB with 32-bit words, 552 KB
+with 64-bit, from 78 KB and 161 KB), and a program is read and
+relocated whole for every task (loader.c caches only -fpic libraries):
+starting a shell costs its parent about 0.8 s more at 20 MHz, 80 ms at
+the page's 200 MHz (init's, in test-c4pc64's desktop at 1920x1080).
 
 **The tests:** `make test-c4ix-sh`, part of `make test-c4ix`, runs
 `src/c4ix/tests/shquote.sh` and `shlang.sh` through C4IX's `sh` on c4m and

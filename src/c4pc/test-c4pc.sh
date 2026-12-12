@@ -453,9 +453,11 @@ fi
 # stop at 1280 there, with a dark strip down the right), then down to
 # 800x600 (1920x1080's picture takes 8-17 s of the machine's time to scale
 # and send, here). Each without a restart. The clicks are where Go, Settings, its dropdown, the
-# list (opening upward) and Apply are at 1024x768 (the texts say if they moved)
+# list (opening upward) and Apply are at 1024x768 (the texts say if they moved;
+# Go's rows are drawn up from the taskbar, so Accessories, below Settings,
+# moved it up a row, 26 pixels)
 echo "  ---   the screen's modes: Settings' screen size, up and down"
-{ echo "30000 click 30 755"; echo "30500 click 80 549"
+{ echo "30000 click 30 755"; echo "30500 click 80 523"
   echo "32000 click 180 432"; echo "32500 click 180 390"; echo "33000 click 288 432"; echo "52000 shot $W/modes-up.png"
   echo "52100 click 180 432"; echo "52600 click 180 320"; echo "53100 click 288 432"; echo "64000 shot $W/modes-odd.png"
   echo "64100 click 180 432"; echo "64600 click 180 212"; echo "65100 click 288 432"; echo "72000 shot $W/modes-down.png"
@@ -503,7 +505,7 @@ rws = sum(1 for y in range(0, h * 4 // 5) if sum(lit(x, y) for x in range(x0, w,
 print(w, h, cols, rws)
 PNG
 }
-{ echo "30000 click 30 755"; echo "30500 click 80 549"; t=32000
+{ echo "30000 click 30 755"; echo "30500 click 80 523"; t=32000
   for y in 390 320 390 266 390; do
     echo "$t click 180 432"; echo "$(( t + 500 )) click 180 $y"; echo "$(( t + 1000 )) click 288 432"; t=$(( t + 20000 ))
   done

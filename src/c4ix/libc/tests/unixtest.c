@@ -26,6 +26,7 @@
 #include <sys/wait.h>
 #include <sys/time.h>
 #include <signal.h>
+#include <poll.h>
 
 int ukill(int pid, int sig);       // libc4ix's, in libc.c4s; kill() is M7d's
 int ucloexec(int fd, int on);      // fcntl(F_SETFD) is M7d's
@@ -445,6 +446,48 @@ int fcheck(int fd) {
     return fstat(fd, &st) == 0;
 }
 
+// A pipe's write end polls POLLERR once its reader is gone, as on Linux;
+// before, while there is one, POLLOUT alone
+static void test_pollerr() {
+    int p[2], a, b;
+    struct pollfd pf;
+    pipe(p);
+    pf.fd = p[1]; pf.events = POLLOUT; pf.revents = 0;
+    a = poll(&pf, 1, 0);
+    b = pf.revents;
+    close(p[0]);
+    pf.revents = 0;
+    pf.events = 0;
+    printf("poll: a pipe's write end %d %s, its reader closed %d %s\n", a, b == POLLOUT ? "POLLOUT" : "?",
+           poll(&pf, 1, 0), pf.revents == POLLERR ? "POLLERR" : "?");
+    close(p[1]);
+}
+
+// A handler ends a poll that was waiting: -1 and EINTR (signal()'s handlers
+// restart a read, but never a poll, as glibc has it). A poll after it waits
+// its own time, not the cut one's.
+static void test_poll_eintr() {
+    int p[2], r, e, r2;
+    struct pollfd pf;
+    struct itimerval it;
+    pipe(p);
+    signal(SIGALRM, on_alarm);
+    alarms = 0;
+    memset((char *)&it, 0, sizeof(struct itimerval));
+    it.it_value.tv_usec = 100000;
+    setitimer(ITIMER_REAL, &it, 0);
+    pf.fd = p[0]; pf.events = POLLIN; pf.revents = 0;
+    errno = 0;
+    r = poll(&pf, 1, 0 - 1);
+    e = errno;
+    r2 = poll(&pf, 1, 50);
+    printf("poll: an alarm while blocked in poll: handler ran %d, poll %d %s, then a 50 ms poll %d\n",
+           alarms, r, e == EINTR ? "EINTR" : "?", r2);
+    signal(SIGALRM, SIG_DFL);
+    close(p[0]);
+    close(p[1]);
+}
+
 int main(int argc, char **argv) {
     int ok;
     if (argc >= 2 && !strcmp(argv[1], "child")) return child_main(argc, argv);
@@ -466,6 +509,8 @@ int main(int argc, char **argv) {
     test_signals();
     test_devnull();
     test_exe();
+    test_pollerr();
+    test_poll_eintr();
     // exec that fails in a task that is no vfork child changes nothing
     ok = execve("/bin/no-such-program", argv, 0);
     printf("execve: missing %d %s, still here\n", ok, errno == ENOENT ? "ENOENT" : "?");

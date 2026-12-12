@@ -90,6 +90,14 @@ int __libc_io_errno(int fd) {
     if (__libc_eintr()) return EINTR;
     return nonblocking(fd) ? EAGAIN : EBADF;
 }
+// A poll a handler cut short (posix.c's sig_tramp): 1, and the kernel's look
+// at it ended -- a poll with no time to wait gives its slot up, which a
+// later poll would otherwise take on, deadline and all (sys.c, sys_poll)
+static int poll_cut(int *p, int n) {
+    if (!__libc_eintr()) return 0;
+    __c4ix_sys(KS_POLL, (int)p, n, 0);
+    return 1;
+}
 static void set_nonblocking(int fd, int on) {
     int f;
     if ((f = __c4ix_sys(KS_FCNTL, fd, 3, 0)) < 0) return;
@@ -97,9 +105,9 @@ static void set_nonblocking(int fd, int on) {
 }
 // FD ready for EV (POLLIN, POLLOUT) within MS: its events, 0 the time passed
 static int wait_fd(int fd, int ev, int ms) {
-    int p[3];
+    int p[3], r;
     p[0] = fd; p[1] = ev; p[2] = 0;
-    if (__c4ix_sys(KS_POLL, (int)p, 1, ms) <= 0) return 0;
+    if ((r = __c4ix_sys(KS_POLL, (int)p, 1, ms)) <= 0) { if (r < 0) poll_cut(p, 1); return 0; }
     return p[2];
 }
 static int own_ip() {
@@ -580,7 +588,7 @@ int poll(struct pollfd *fds, nfds_t n, int ms) {
         p[i * 3 + 1] = (ev & (POLLIN | POLLOUT)) | ((ev & POLLRDNORM) ? POLLIN : 0) | ((ev & POLLWRNORM) ? POLLOUT : 0);
         p[i * 3 + 2] = 0;
     }
-    if ((r = __c4ix_sys(KS_POLL, (int)p, n, ms < 0 ? 0 - 1 : ms)) < 0) return fail(EINVAL);
+    if ((r = __c4ix_sys(KS_POLL, (int)p, n, ms < 0 ? 0 - 1 : ms)) < 0) return fail(poll_cut(p, n) ? EINTR : EINVAL);
     for (i = 0; i < n; i++) {
         ev = fds[i].events;
         rev = fds[i].fd < 0 ? 0 : p[i * 3 + 2];
@@ -606,7 +614,7 @@ int select(int n, fd_set *rd, fd_set *wr, fd_set *ex, struct timeval *tv) {
         if (ex && FD_ISSET(fd, ex) && !ev) ev = POLLIN | POLLOUT;   // only so a bad fd is EBADF
         if (ev) { p[k * 3] = fd; p[k * 3 + 1] = ev; p[k * 3 + 2] = 0; ++k; }
     }
-    if (__c4ix_sys(KS_POLL, (int)p, k, ms) < 0) return fail(EINVAL);
+    if (__c4ix_sys(KS_POLL, (int)p, k, ms) < 0) return fail(poll_cut(p, k) ? EINTR : EINVAL);
     for (i = 0; i < k; i++) if (p[i * 3 + 2] & POLLNVAL) return fail(EBADF);
     got = 0;
     for (i = 0; i < k; i++) {

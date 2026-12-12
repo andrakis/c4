@@ -13,9 +13,15 @@
 # "#@app-if PATH LINE" is such a line only where the disk (OUT's directory)
 # has PATH: a game whose data may not be passed on is listed where its
 # data was there to put on the disk (games/tyrian).
+#
+# A port (ports/NAME, ports/README.md) is named among the games, by its
+# path. Its block goes where #@ports is, in /bin, and its #@app lines join
+# the games'; it has no directory or names under /usr/games.
 import os, sys
 
-src, out, games = sys.argv[1], sys.argv[2], sys.argv[3:]
+src, out, given = sys.argv[1], sys.argv[2], sys.argv[3:]
+ports = [g for g in given if os.path.basename(os.path.dirname(g.rstrip('/'))) == 'ports']
+games = [g for g in given if g not in ports]
 def block(g):
     return open(os.path.join(g, 'c4ix.vfs.txt')).read().rstrip('\n').split('\n')
 disk = os.path.dirname(out)
@@ -26,7 +32,7 @@ def app(l):
         path, _, line = l[len('#@app-if '):].partition(' ')
         return line if os.path.exists(os.path.join(disk, path)) else None
     return None
-apps = [a for g in games for a in map(app, block(g)) if a]
+apps = [a for g in games + ports for a in map(app, block(g)) if a]
 apps_file = os.path.join(disk, 'c4ix-desktop.apps')
 # /etc/shadow: root locked ("*": no password opens it) until passwd sets
 # one; /etc/passwd: root, its password there ("x"), its home /root, where
@@ -61,6 +67,11 @@ for line in open(src).read().split('\n'):
                     sys.exit(f'vfs-games: {owner[p]} and {n} both have a program named {p}')
                 owner[p] = n
                 lines.append(f'{pad}{p}: ilink(/usr/games/{n}/{p}.c4r)')
+    elif mark == '#@ports':
+        for g in ports:
+            for l in block(g):
+                if not l.startswith('#@'):
+                    lines.append(pad + l if l else l)
     elif mark == '#@desktop-apps':
         lines.append(f'{pad}etc/:')
         lines.append(f'{pad}\tpasswd: c4ix-passwd')

@@ -98,9 +98,15 @@ char *strerror(int e) {
 // a C4IX syscall's -1 becomes errno E, and -1
 static int fail(int e) { errno = e; return -1; }
 
+// An empty path names nothing, as POSIX has it (ENOENT): the kernel's
+// walk takes "" for the working directory, and neatvi with no file opened
+// "" and said it had read it
+#define NO_PATH(path) (!(path) || !(path)[0])
+
 int open(char *path, int flags, ...) {
     int fd, st[4];
     struct stat s;
+    if (NO_PATH(path)) return fail(ENOENT);
     if ((flags & O_DIRECTORY) && stat(path, &s) == 0 && !S_ISDIR(s.st_mode)) return fail(ENOTDIR);
     fd = uopen(path, flags & (O_ACCMODE | O_CREAT | O_TRUNC | O_NONBLOCK | O_APPEND | O_EXCL | O_NOCTTY));
     if (fd >= 0) return fd;
@@ -114,7 +120,15 @@ int close(int fd) { return uclose(fd) < 0 ? fail(EBADF) : 0; }
 // is EAGAIN (sys.c's sys_read). net.c knows the descriptor's flags; the
 // bare machine's libc says EBADF (bareu.c)
 int __libc_io_errno(int fd);
-int read(int fd, char *buf, int n) { int r; r = uread(fd, buf, n); return r < 0 ? fail(__libc_io_errno(fd)) : r; }
+// (what the console or a Terminal gives a program with its keys raw goes
+// through c_iflag: posix.c, __libc_tty_in)
+extern int __libc_tty_in(int fd, char *buf, int n);
+int read(int fd, char *buf, int n) {
+    int r;
+    r = uread(fd, buf, n);
+    if (r < 0) return fail(__libc_io_errno(fd));
+    return r > 0 && fd <= 2 ? __libc_tty_in(fd, buf, r) : r;
+}
 // write is libc4ix's, which knows no errno: it calls this for its -1, so a
 // full socket or terminal with O_NONBLOCK is EAGAIN as for read (Dropbear
 // took the errno before it as a broken connection: docs/c4ix-ssh.md, S5)
@@ -217,10 +231,11 @@ char *tmpnam(char *s) {
 int rmdir(char *path) { return uunlink(path) < 0 ? fail(ENOTEMPTY) : 0; }
 int mkdir(char *path, int mode) {
     int st[4];
+    if (NO_PATH(path)) return fail(ENOENT);
     if (ustat(path, st) == 0) return fail(EEXIST);
     return umkdir(path) < 0 ? fail(ENOENT) : 0;
 }
-int chdir(char *path) { return uchdir(path) < 0 ? fail(ENOENT) : 0; }
+int chdir(char *path) { return NO_PATH(path) || uchdir(path) < 0 ? fail(ENOENT) : 0; }
 char *getcwd(char *buf, int n) { if (ugetcwd(buf, n) < 0) { errno = ERANGE; return 0; } return buf; }
 // 0 to 2 are the console's or a Terminal's (what they are is not asked);
 // past them, a pty's slave or master (posix.c's; the bare machine's has none, bareu.c)
@@ -250,7 +265,7 @@ int rename(char *from, char *to) {
 
 int access(char *path, int mode) {
     int st[4];
-    return ustat(path, st) == 0 ? 0 : fail(ENOENT);
+    return !NO_PATH(path) && ustat(path, st) == 0 ? 0 : fail(ENOENT);
 }
 
 // the kernel's record (ST_*) as a struct stat
@@ -271,7 +286,7 @@ static void stat_fill(struct stat *s, int *st) {
 
 int stat(char *path, struct stat *s) {
     int st[ST_WORDS];
-    if (ustat2(path, st, ST_WORDS) < 0) return fail(ENOENT);
+    if (NO_PATH(path) || ustat2(path, st, ST_WORDS) < 0) return fail(ENOENT);
     stat_fill(s, st);
     return 0;
 }
@@ -295,7 +310,7 @@ DIR *opendir(char *path) {
     DIR *d;
     char *nn, *nd;
     int st[4], cap, r;
-    if (ustat(path, st) < 0) { errno = ENOENT; return 0; }
+    if (NO_PATH(path) || ustat(path, st) < 0) { errno = ENOENT; return 0; }
     if (st[0] != 1) { errno = ENOTDIR; return 0; }
     if (!(d = (DIR *)malloc(sizeof(DIR)))) { errno = ENOMEM; return 0; }
     memset((char *)d, 0, sizeof(DIR));

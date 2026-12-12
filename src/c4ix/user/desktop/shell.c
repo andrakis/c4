@@ -458,18 +458,19 @@ static void desktop(int x, int y, int w, int h) {
 
 // ---- the Go menu: a banner down the left, then the tools -----------------------------
 //
-// A row starts something, or opens another menu beside it: Games, and in
-// that a group of games. The tools are listed here. The games list
-// themselves in /etc/desktop.apps (games/README.md).
+// A row starts something, or opens another menu beside it: Accessories or
+// Games, and in that a group of games. The tools are listed here. The games
+// and the ports' programs list themselves in /etc/desktop.apps
+// (games/README.md, ports/README.md).
 
 enum { GO_RUN = 0 - 1, GO_OFF = 0 - 2, GO_CMD = 0 - 3 };
-enum { M_GO, M_GAMES, M_GROUPS, N_MENUS = 32, N_GAMES = 192, APPS_MAX = 8192, GO_ROW = 26, GO_DEPTH = 3 };
+enum { M_GO, M_GAMES, M_ACC, M_GROUPS, N_MENUS = 32, N_GAMES = 192, APPS_MAX = 8192, GO_ROW = 26, GO_DEPTH = 3 };
 struct go_item { char *label; int kind; int opens; char *cmd; int menu; };
 static struct go_item start_items[] = {
     { "Terminal", K_TERM }, { "Files", K_FILES }, { "Text Editor", K_NOTE }, { "IDE", K_EDIT },
     { "Calculator", K_CALC }, { "System Monitor", K_TASKS }, { "Machines", K_VMS }, { "Networks", K_NETS }, { "Settings", K_SETTINGS },
     { "About C4IX", K_ABOUT }, { "-", 0 },
-    { "Games", 0, M_GAMES }, { "Install C4IX...", GO_CMD, 0, "install" }, { "Upgrade C4IX...", GO_CMD, 0, "install -u" },
+    { "Accessories", 0, M_ACC }, { "Games", 0, M_GAMES }, { "Install C4IX...", GO_CMD, 0, "install" }, { "Upgrade C4IX...", GO_CMD, 0, "install -u" },
     { "Run...", GO_RUN }, { "-", 0 },
     { "Restart", GO_CMD, 0, "reboot" }, { "Shut Down", GO_CMD, 0, "shutdown" }, { "Exit Desktop", GO_OFF }
 };
@@ -499,18 +500,29 @@ static char *next_field(char *s) {
     return s + 1;
 }
 
-// A command's program is on the disk: at the path it names, or else by name
-// in /usr/games/bin, where a game's programs are (vfs-games.py)
-static int program_there(char *cmd) {
-    char path[96], *d;
-    int k, st[8];
-    d = path;
-    k = 0;
-    while (cmd[k] && cmd[k] != ' ' && cmd[k] != '/') ++k;
-    if (cmd[k] != '/') { ui_cpy(path, "/usr/games/bin/"); d = path + ui_len(path); }
+// path is DIR and the command's program, its first word
+static void program_path(char *path, char *dir, char *cmd) {
+    char *d;
+    int k;
+    ui_cpy(path, dir);
+    d = path + ui_len(path);
     k = 0;
     while (cmd[k] && cmd[k] != ' ' && k < 80) { d[k] = cmd[k]; ++k; }
     d[k] = 0;
+}
+
+// A command's program is on the disk: at the path it names, or else by name
+// in /usr/games/bin, where a game's programs are (vfs-games.py), or in /bin,
+// where a port's are
+static int program_there(char *cmd) {
+    char path[96];
+    int k, st[8];
+    k = 0;
+    while (cmd[k] && cmd[k] != ' ' && cmd[k] != '/') ++k;
+    if (cmd[k] == '/') { program_path(path, "", cmd); return ustat(path, st) == 0; }
+    program_path(path, "/usr/games/bin/", cmd);
+    if (ustat(path, st) == 0) return 1;
+    program_path(path, "/bin/", cmd);
     return ustat(path, st) == 0;
 }
 
@@ -521,16 +533,16 @@ static void game_add(char *label, int kind, char *cmd, int menu, int opens) {
     it->label = label; it->kind = kind; it->cmd = cmd; it->menu = menu; it->opens = opens;
 }
 
-// the menu of a group of games, new the first time it is named; 0 if there is no room
-static int game_group(char *name) {
+// the menu of a group in menu top, new the first time it is named; 0 if there is no room
+static int game_group(int top, char *name) {
     int k;
     k = 0;
     while (k < n_games) {
-        if (game_items[k].opens && ui_eq(game_items[k].label, name)) return game_items[k].opens;
+        if (game_items[k].opens && game_items[k].menu == top && ui_eq(game_items[k].label, name)) return game_items[k].opens;
         ++k;
     }
     if (n_menus == N_MENUS || n_games == N_GAMES) return 0;
-    game_add(name, 0, 0, M_GAMES, n_menus);
+    game_add(name, 0, 0, top, n_menus);
     ++n_menus;
     return n_menus - 1;
 }
@@ -548,23 +560,24 @@ static int has_word(char *s, char *w) {
 }
 
 // A line of /etc/desktop.apps: CATEGORY|NAME|COMMAND|FLAGS, cut up where it
-// is. CATEGORY is Games, or Games/GROUP for a menu of its own within Games.
-// Any other category is not this menu's. Nor is a line whose program is not
-// on the disk. FLAGS, which may be left out, are words: `window` says the
+// is. CATEGORY is Games or Accessories (the ports' programs: vi), or
+// Games/GROUP for a menu of its own within Games. Any other category is not
+// this menu's. Nor is a line whose program is not on the disk. FLAGS, which may be left out, are words: `window` says the
 // program plays in a window of its own, with no Terminal, from here and from
 // Files (tools.c, run_command). docs/c4-explorer.md's W2 would add `single`
 // to them, and its fields after them.
 static void game_line(char *s) {
     char *name, *cmd, *group, *flags;
-    int menu;
+    int menu, top;
     if (!(name = next_field(s)) || !(cmd = next_field(name))) return;
     if ((flags = next_field(cmd))) next_field(flags);
     if (flags && cmd[0] && has_word(flags, "window")) desk_window_app(cmd);
     group = s;
     while (*group && *group != '/') ++group;
     if (*group) { *group = 0; ++group; }
-    if (!ui_eq(s, "Games") || !name[0] || !cmd[0] || !program_there(cmd)) return;
-    menu = group[0] ? game_group(group) : M_GAMES;
+    top = ui_eq(s, "Games") ? M_GAMES : ui_eq(s, "Accessories") ? M_ACC : 0;
+    if (!top || !name[0] || !cmd[0] || !program_there(cmd)) return;
+    menu = group[0] ? game_group(top, group) : top;
     if (menu && n_games < N_GAMES) game_add(name, GO_CMD, cmd, menu, 0);
 }
 

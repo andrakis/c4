@@ -755,8 +755,9 @@ static void draw_net(struct tasks *t, int ox, int oy, int cw, int ch) {
         c = 0;
         d_text(x, y + 1, C_DARK, F_SANS, s[NS_KIND] == SOCK_TCP ? "tcp" : s[NS_KIND] == SOCK_UDP ? "udp" : "icmp"); x = x + widths[c++];
         // a connection's own end is the card's address, or loopback's when
-        // its peer is on loopback; a listener's and a datagram socket's, any
-        lip = 0;
+        // its peer is on loopback; a listener's and a datagram socket's, the
+        // address it was bound to (127.0.0.1: ssh -R's), or any
+        lip = s[NS_LIP] & NET_ALL;
         if (s[NS_KIND] == SOCK_TCP && s[NS_STATE] != TS_LISTEN && s[NS_STATE] != TS_CLOSED)
             lip = ((s[NS_RIP] >> 24) & 255) == 127 ? 2130706433 : me;
         endpoint(lip, s[NS_PORT], a);

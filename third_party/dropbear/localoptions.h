@@ -14,6 +14,25 @@
 #define DROPBEAR_SFTPSERVER 0
 #define DROPBEAR_USE_SSH_CONFIG 0
 
+/* S6: scp, and TCP forwarding (plan-ssh.md decision 7). The server takes
+ * ssh -L (a login reaches what the machine reaches) and -R. Remote
+ * forwards listen on loopback alone: dropbear runs without -a, so
+ * svr-tcpfwd.c binds them to 127.0.0.1 whatever address the client asks
+ * for, and C4IX's kernel gives a socket bound to 127.0.0.1 no connection
+ * made to the LAN address (net.c tcp_listener). A key with
+ * no-port-forwarding (or restrict) in authorized_keys is refused both.
+ * dbclient forwards too. Unix-socket forwards are off: C4IX has no
+ * AF_UNIX sockets. scp's client runs the client as /bin/dbclient, where
+ * the images put it, not /usr/bin. */
+#define DROPBEAR_SVR_LOCALTCPFWD 1
+#define DROPBEAR_SVR_REMOTETCPFWD 1
+#define DROPBEAR_CLI_LOCALTCPFWD 1
+#define DROPBEAR_CLI_REMOTETCPFWD 1
+#define DROPBEAR_SVR_LOCALSTREAMFWD 0
+#define DROPBEAR_SVR_REMOTESTREAMFWD 0
+#define DROPBEAR_SVR_PUBKEY_OPTIONS 1
+#define DROPBEAR_PATH_SSH_PROGRAM "/bin/dbclient"
+
 /* Every login is root: C4IX's kernel has no users (plan-ssh.md section 5,
  * until U). Dropbear then logs in only as the user it runs as, and has no
  * privileges to drop (DROPBEAR_SVR_DROP_PRIVS follows this; it would want

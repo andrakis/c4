@@ -17,7 +17,7 @@ server. This document tracks that work. The reviewed plan, with its decisions, i
 | **S3** | keys and `sshd on`: each machine its own host key, made when turned on; `/etc/rc`; root's keys in `/root/.ssh`; keys only | done, below |
 | **S4** | reaching the machines: `vm ssh` from VM 0, a guest inside (NAT) and a bridged one, VM 0 itself, dbclient; the first PuTTY try | done, below |
 | **S5** | accelerators: each crypto primitive handed to the host, natively and on the page, the same set as TLS's; a login in under a second | done, below |
-| S6 | scp and forwarding | to do |
+| **S6** | scp and forwarding: scp both ways, C4IX's own scp, `ssh -L` and `-R` (remote forwards on loopback alone), `no-port-forwarding` keys | done, below |
 | S7 | sftp | later |
 | J | job control: `fg`, `bg`, Ctrl+Z, a session keeper | later |
 
@@ -236,8 +236,8 @@ cycle. The bulk figures are for 16 KB. The plan's estimates are given for compar
 **libc, left:**
 - **`u_int`, `u_char`, `u_short`, `u_long`:** bsdgames' c4bsd.h defines its own, so Dropbear's
   localoptions.h has them.
-- **scp's progress meter** (`PROGRESS_METER`) is off. It wanted `tcgetpgrp`, which S1 has since
-  brought, so S6 can turn it on.
+- **scp's progress meter** (`PROGRESS_METER`) was off: it wanted `tcgetpgrp`, which S1 has since
+  brought. S6 turned it on.
 - **`writev`:** `HAVE_WRITEV` is off, so Dropbear writes a packet at a time.
 - **`setresgid`:** not needed with `DROPBEAR_SVR_MULTIUSER 0`.
 
@@ -1079,3 +1079,140 @@ chacha20-poly1305.
   computed S-box's speed.
 - **Ed25519's scalars mod L** stay C: 40 ms of a 32-bit signature, 7 ms at 64.
 - **The post-quantum key exchanges** (sntrup761, ML-KEM-768) stay off, as in S0.
+
+## S6: scp and port forwarding
+
+Files copied to and from a C4IX machine, and TCP carried through its SSH server, both ways. The
+plan's decision 7 holds: forwarding is on, a remote forward opens on the machine's loopback
+alone, and a key can be kept from forwarding with `no-port-forwarding`.
+
+### scp
+
+Dropbear's scp has been in `/bin` since S3 (one more name for `dropbearmulti`). At the server's
+end it is what a client's `scp` asks for: Dropbear runs `sh -c 'scp -t PATH'` (a copy in) or
+`scp -f PATH` (a copy out) on the login's shell, and that needs nothing more of C4IX than its
+shell. S6 checks it and adds:
+- **C4IX's own scp, as a client**, runs the client as `/bin/dbclient`, where the images put it
+  (`DROPBEAR_PATH_SSH_PROGRAM`; upstream's is `/usr/bin/dbclient`, which C4IX has not). From VM 0:
+  `scp FILE root@10.4.0.2:/tmp/` and `scp root@10.4.0.2:/tmp/FILE .`, with VM 0's own key
+  (`sshd client`; `vm ssh NAME on` or `add` gives it to NAME). The first time, `dbclient -y
+  root@10.4.0.2 true` accepts the guest's host key into `/root/.ssh/known_hosts`, since scp cannot
+  ask.
+- **Its progress meter** (`PROGRESS_METER`): a line that counts up, shown when scp's output is the
+  terminal in front (a PuTTY session); nothing in a script or with `-q`.
+- **There is no sftp server** (S7). OpenSSH's `scp` uses SFTP since 9.0: give it `-O` for the scp
+  protocol. PuTTY's `pscp` tries SFTP first and falls back to SCP by itself; `-scp` says so at once.
+  WinSCP and `psftp` want SFTP.
+
+**From your PC with PuTTY's pscp** (in the folder PuTTY is installed in, or with it on `PATH`; Pageant
+running with your key, as for a login):
+
+    pscp -scp -P 22 notes.txt root@192.168.1.57:/root/
+    pscp -scp -P 22 root@192.168.1.57:/root/notes.txt C:\Users\you\Desktop\
+
+(`192.168.1.57`: the machine's address, which `vm net` on VM 0 shows; `-P 2201` and the PC's
+address for a guest inside reached through `vm forward tcp 2201 NAME:22`.) `pscp -scp -r` copies a
+folder. pscp asks to accept the host key the first time, as PuTTY does: it must be `sshd key`'s
+fingerprint.
+
+**From Linux or macOS:** `scp -O FILE root@ADDRESS:/root/`, and `-P PORT` for a forward.
+
+### Port forwarding
+
+Dropbear's TCP forwarding is on at both ends (`localoptions.h` says so now rather than leaving it to
+upstream's defaults); forwarding Unix sockets is off, since C4IX has none.
+
+- **A local forward** (`ssh -L LOCALPORT:HOST:PORT`, PuTTY's "Local"): a connection to your
+  computer's LOCALPORT is made from the machine to HOST:PORT. HOST is as the machine sees it:
+  `127.0.0.1` is the machine itself, and from VM 0, `10.4.0.N` is a guest inside, whose services
+  need no `vm forward` then. S4's jump host is this too.
+- **A remote forward** (`ssh -R PORT:HOST:HOSTPORT`, PuTTY's "Remote"): the machine listens on PORT,
+  and each connection to it is made from your computer to HOST:HOSTPORT. **It listens on the
+  machine's loopback alone,** `127.0.0.1:PORT`, whatever address the client asks for: `sshd on`
+  starts `dropbear` without `-a`, so Dropbear binds it to the loopback, and PuTTY's "Remote ports do
+  the same" changes nothing. So only programs on the machine itself reach it; never another
+  machine on its LAN.
+- **Keys kept from forwarding:** a key's line in `/root/.ssh/authorized_keys` can begin with
+  options, as OpenSSH's do. `no-port-forwarding` refuses that key both kinds of forward, and
+  `restrict` refuses forwards and a terminal; the key still logs in, runs commands and copies with
+  scp. `sshd add` takes the options before the key, the line quoted:
+
+      sshd add 'no-port-forwarding ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... backup@pc'
+
+  It refuses an option this Dropbear does not take (`from=` for one), since Dropbear would then
+  refuse the key; it takes `no-port-forwarding`, `no-agent-forwarding`, `no-X11-forwarding`,
+  `no-pty`, `restrict`, `command="..."`, `permitopen="..."` and `permitlisten="..."`. The same key
+  again with other options takes the old line's place. `vm ssh NAME on` and `add` give a key's
+  options with it (the line in single quotes at NAME's shell); a key whose options have a `'` in
+  them, or would not fit a console line, is left out with a message, never given without them.
+
+**The kernel's part.** C4IX's TCP took a connection for a listening port without looking at the
+address the socket was bound to (`net.c`, `tcp_listener`): a socket bound to `127.0.0.1` answered
+on the LAN address too, so `-R`'s loopback bind meant nothing. A listener bound to an address now
+takes only connections made to that address; bound to any (`0.0.0.0`), as `httpd`, `ftpserver` and
+Dropbear's own port 22 are, it takes them all as before. A UDP socket bound to an address takes
+only datagrams sent to it (and, bound to the machine's own address, its broadcasts too). A
+connection to the LAN address on a loopback-only port is refused (a reset), as on Linux.
+
+`netstat` (and System Monitor's Network tab) shows a listener's bound address now: `ssh -R`'s
+is `127.0.0.1:PORT`, a server's on any address `*:PORT`. The kernel's socket list grew a ninth word
+for it, `NS_LIP`, as `NETCTL` 4; `NETCTL` 3 still gives the eight words for programs built before.
+
+**With PuTTY** (Connection > SSH > Tunnels, before you Open, or in a running session's Change
+Settings):
+
+1. **A guest's web server through VM 0** (`httpd` on b, inside at 10.4.0.2, with no `vm
+   forward`). Session: VM 0's address, port 22. Tunnels: Source port `8080`, Destination
+   `10.4.0.2:80`, Local, Add. Open and log in. Your browser at `http://localhost:8080/` is b's
+   httpd. The same on b itself (PuTTY to b): Destination `127.0.0.1:80`.
+2. **Your PC's service, to the machine.** Tunnels: Source port `9000`, Destination
+   `localhost:8000` (a server on your PC), Remote, Add. On the machine, `nc 127.0.0.1 9000` (or
+   anything that connects to `127.0.0.1:9000`) reaches your PC's port 8000. From any other machine
+   port 9000 is refused.
+
+OpenSSH: `ssh -L 8080:10.4.0.2:80 root@VM0` and `ssh -R 9000:localhost:8000 root@MACHINE`; `-N` for
+a forward with no shell.
+
+**What forwarding gives a login** (plan section 5): a local forward reaches whatever the machine
+reaches -- other guests' services, the router at 10.4.0.254, your LAN -- but every login is root
+already, with `nc` there, so it adds little. A remote forward never publishes a service on the
+LAN. Give a key that should only run a backup or copy files `no-port-forwarding` (or `restrict`).
+
+### utmp, who and last
+
+Not done: optional in the plan, and left. Dropbear's are off (`config.h`'s `DISABLE_UTMP` and the
+rest), C4IX's libc has no `utmp.h`,
+and with every login root a record of logins says little more than Dropbear's log does
+(`/var/log/dropbear`: each login, its key's fingerprint or password, and where from). They belong
+with real users (U).
+
+### The test (`make test-c4pc-ssh6`)
+
+QEMU with KVM under c4pc.elf and c4pc64.elf, S4's PC (`src/c4pc/c4pc-ssh6-test.py`): VM 0, b
+inside (10.4.0.2, through `vm forward tcp 2201 b:22`) with `httpd` serving `/tmp/www`, and c
+bridged at its own lease. Two keys from helios's `ssh-keygen`: the host's, and a limited one put on
+VM 0 as `no-port-forwarding ssh-ed25519 ...` and given to b by `vm ssh b on -s`.
+
+| | the checks |
+|---|---|
+| `sshd add` | `from="..."` refused (Dropbear would refuse the key); `restrict` then `no-port-forwarding`: one line, the second's options; the same again: there already |
+| `vm ssh` | b gets the limited key with its option |
+| scp, helios's | `scp -O` a 1 MB file to b: `crc32` at b is helios's; back: the same bytes |
+| scp, C4IX's | VM 0 → b `/bin/dropbearmulti` (crc32 the same at both), b → VM 0 the 1 MB file (its CRC helios's) |
+| `ssh -L` | to b's own `127.0.0.1:80`: httpd's 1 MB through it, the same bytes; through VM 0 to `10.4.0.2:80`: b's page |
+| `ssh -R` | `-R 0.0.0.0:8080` to c: `netstat` there says `127.0.0.1:8080`; `nc 127.0.0.1 8080` in c reaches helios's listener; `nc LEASE 8080` in c, and helios to c's lease port 8080, get nothing, and the listener sees no connection |
+| the limited key | logs in, runs a command, copies with scp; its `-R` is refused (`ExitOnForwardFailure`), its `-L`'s connection closed with nothing ("administratively prohibited"); the other key's `-R` at b is taken |
+
+### Timing
+
+QEMU with KVM on helios, the 32-bit C4IX in each (S5's accelerators); helios's clock.
+
+| | c4pc.elf | c4pc64.elf |
+|---|---|---|
+| `scp -O` 1 MB helios → b (a key login included) | 0.8 s | 0.7 s |
+| `scp -O` 1 MB b → helios | 0.8 s | 0.8 s |
+| C4IX's scp, VM 0 → b, 858 KB (`/bin/dropbearmulti`) | 1.9 s | 2.3 s |
+| C4IX's scp, b → VM 0, 1 MB | 1.8 s | 1.8 s |
+| 1 MB from b's httpd through `ssh -L` | 2.6 s | 2.6 s |
+
+C4IX's own scp is slower than helios's, since VM 0 does the client's half in bytecode too.

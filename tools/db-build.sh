@@ -15,6 +15,9 @@
 # DB_LINK the programs to link (default all three: the images want
 # dropbearmulti alone).
 #
+# scp's progress meter is on (PROGRESS_METER: progressmeter.c tests it
+# before any include, so it is a flag here, not in localoptions.h).
+#
 # FILES lists the units: "multi" goes into dropbearmulti, "crypto" into
 # all three, "test" (libtomcrypt's self-tests) and "kat" into dbkat,
 # "bench" into dbbench. The crypto units are compiled twice, the second
@@ -56,7 +59,7 @@ if [ ! -f "$O/stamp" ] || [ "$(cat "$O/stamp")" != "$BITS $G $COMP $X" ] || \
         $CC -O $G -conforming -fno-builtin -c $X "$@" \
             -D __c4__ -D LOCALOPTIONS_H_EXISTS -D DROPBEAR_SERVER -D DROPBEAR_CLIENT \
             -D DROPBEAR_MULTI -D DBMULTI_dropbear -D DBMULTI_dbclient -D DBMULTI_dropbearkey \
-            -D DBMULTI_scp \
+            -D DBMULTI_scp -D PROGRESS_METER \
             -I $DB -I $DB/src -I $DB/libtomcrypt/src/headers -I $DB/libtommath -I $INC -I src/c4ix/include -I . \
             "$DB/$p" "$O/$d/$n.c4o" > "$O/$d/$n.log" 2>&1 || touch "$O/$d/$n.bad"
     }

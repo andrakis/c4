@@ -1507,7 +1507,7 @@ static int sys_args_ok(int num, int *args) {
     case SYS_FMAP:     return uaccess(args[2], 3 * sizeof(int), 1);
     case SYS_SENDTO:   return uaccess(args[1], 4 * sizeof(int), 0) && uaccess(((int *)args[1])[0], ((int *)args[1])[1], 0);
     case SYS_RECVFROM: return uaccess(args[1], 5 * sizeof(int), 1) && uaccess(((int *)args[1])[0], ((int *)args[1])[1], 1);
-    case SYS_NETCTL:   return args[0] == 0 || args[0] == 3 ? uaccess(args[1], args[2] * sizeof(int), 1) : (args[0] != 2 || ustrlen((char *)args[1]) >= 0);
+    case SYS_NETCTL:   return args[0] == 0 || args[0] == 3 || args[0] == 4 ? uaccess(args[1], args[2] * sizeof(int), 1) : (args[0] != 2 || ustrlen((char *)args[1]) >= 0);
     case SYS_ACCEPT:   return !args[1] || uaccess(args[1], 2 * sizeof(int), 1);
     case SYS_SOCKINFO: return args[1] > 1 || uaccess(args[2], 2 * sizeof(int), 1);
     case SYS_ALARM:    return !args[2] || uaccess(args[2], 2 * sizeof(int), 1);

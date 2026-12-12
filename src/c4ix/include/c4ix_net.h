@@ -20,10 +20,12 @@ enum {
     NI_UP = 0, NI_MAC = 1, NI_IP = 7, NI_MASK = 8, NI_RX = 9, NI_RXB = 10, NI_TX = 11, NI_TXB = 12,
     NI_DROP = 13, NI_LO = 14, NI_BAD = 15, NI_NOPORT = 16, NI_SOCKS = 17,
     NI_TSEG = 18, NI_TREX = 19, NI_TRST = 20, NI_GW = 21, NI_DNS = 22, NI_MTU = 23, NI_WORDS = 24,
-    // NETCTL 3's words for each socket: kind, TCP state (TS_*), local port,
-    // peer's address and port, bytes (datagrams) in, bytes to go, closing
+    // NETCTL 4's words for each socket: kind, TCP state (TS_*), local port,
+    // peer's address and port, bytes (datagrams) in, bytes to go, closing,
+    // and the address it was bound to (0 any; S6). NETCTL 3 gives the first
+    // 8, for programs built before NS_LIP.
     NS_KIND = 0, NS_STATE = 1, NS_PORT = 2, NS_RIP = 3, NS_RPORT = 4, NS_IN = 5, NS_OUT = 6,
-    NS_ORPHAN = 7, NS_WORDS = 8,
+    NS_ORPHAN = 7, NS_LIP = 8, NS_WORDS = 9,
     TS_CLOSED = 0, TS_LISTEN = 1, TS_SYNSENT = 2, TS_SYNRCVD = 3, TS_EST = 4
 };
 #define NET_ALL 0xffffffff
@@ -59,7 +61,7 @@ static int unetset(int ip, int bits) { return nsys(SYS_NETCTL, 1, ip, bits); }
 // the gateway and the DNS server (0: none)
 static int unetroute(int gw, int dns) { return nsys(SYS_NETCTL, 4, gw, dns); }
 // the sockets, NS_WORDS each, into V (N words): how many
-static int unetsocks(int *v, int n) { return nsys(SYS_NETCTL, 3, (int)v, n); }
+static int unetsocks(int *v, int n) { return nsys(SYS_NETCTL, 4, (int)v, n); }
 
 // TCP (SOCK_TCP): a socket's fd read and written as a pipe's is -- read
 // waits for bytes and says 0 at the connection's end, write waits for room

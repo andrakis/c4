@@ -746,14 +746,28 @@ static int rc_write(char *line) {
     uclose(fd);
     return 0;
 }
-// the changes saved where this machine keeps them (sync), and said so if nowhere
+// the changes saved where this machine keeps them (sync: persist save), and
+// said so if nowhere. A system on its own disk (--root, an install: / in
+// /proc/mounts) has no persist to save with, and needs none: what is
+// written there is kept as it is written (sshd.c's keep)
 static void keep() {
-    char *av[2];
+    char *av[2], buf[512], *p;
     int pid;
     av[0] = "sync";
     av[1] = 0;
     if ((pid = spawn("/bin/sync", 1, av)) >= 0 && uwait(pid) == 0) return;
-    uprintf("%s: NOTE: sync could not save the boot script: it may last only until the machine stops\n", me);
+    if ((pid = uslurp("/proc/mounts", buf, 511)) > 0) {
+        buf[pid] = 0;
+        p = buf;
+        while (*p) {
+            while (*p && *p != ' ' && *p != '\n') ++p;
+            if (ustarts(p, " / ")) { uprintf("%s: kept on this machine's disk, which / is\n", me); return; }
+            while (*p && *p != '\n') ++p;
+            if (*p) ++p;
+        }
+    }
+    uprintf("%s: NOTE: this machine keeps nothing from one boot to the next (no drive for persist, and / is\n", me);
+    uprintf("  not on a disk): the boot script's line lasts until it stops\n");
 }
 
 static int status() {

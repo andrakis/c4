@@ -5,8 +5,9 @@
 #   - c4pc-host-pi is an ARMv6 program, and the bundle holds what c4ix-pi needs;
 #   - c4pc-host --net lan: on an interface that is not there says so and
 #     ends, and a malformed address is refused;
-#   - root.img with an /etc/rc boots: the script runs, and the console's
-#     shell comes up beside it.
+#   - root.img with an /etc/rc boots: the script runs, the console's shell
+#     comes up beside it, and the script's shell, ended, is no zombie;
+#   - sshd on, then on again: the second server listens on port 22 too.
 # With USER@PI (make test-pi PI=daedalus@192.168.1.210), reached by ssh with
 # a key, where ~/c4ix has been set up (c4ix-pi init, with this machine's key
 # in its authorized_keys):
@@ -49,11 +50,24 @@ st=$?
 # load while the disk's reads let the other run (loader.c, loader_uva)
 cp --sparse=always .c4pc/pi/root.img "$W/rc.img"
 printf "echo 'echo rc-ran > /tmp/rcx' > /etc/rc\nshutdown\n" | ./c4pc-host -m 64 --mmu --disk "$W/rc.img" .c4pc/kernel/c4ix32.c4r --root hd0p1 > "$W/rc1.out" 2>&1
-printf 'cat /tmp/rcx\necho shell-up\nshutdown\n' | ./c4pc-host -m 64 --mmu --disk "$W/rc.img" .c4pc/kernel/c4ix32.c4r --root hd0p1 > "$W/rc2.out" 2>&1
+printf 'cat /tmp/rcx\necho shell-up\nps\nshutdown\n' | ./c4pc-host -m 64 --mmu --disk "$W/rc.img" .c4pc/kernel/c4ix32.c4r --root hd0p1 > "$W/rc2.out" 2>&1
 tr -d '\r' < "$W/rc2.out" > "$W/rc2.txt"
 grep -qx rc-ran "$W/rc2.txt" && grep -qx shell-up "$W/rc2.txt" && ! grep -q 'page fault' "$W/rc2.txt" &&
   ok "root.img booted with an /etc/rc: it ran, and the console's shell is up beside it" ||
   bad "root.img with an /etc/rc: $(grep -m2 'page fault\|cannot' "$W/rc2.txt")"
+# and nobody's zombie once it has ended (init.c gives it to the reaper)
+grep -q ' zombie ' "$W/rc2.txt" && bad "/etc/rc's shell left a zombie: $(grep ' zombie ' "$W/rc2.txt")" ||
+  ok "/etc/rc's shell, ended, is no zombie of init's"
+# sshd on twice: the second stops the first server and starts another,
+# which finds port 22 free (sshd.c waits for the first's zombie to go)
+k=$(head -1 ~/.ssh/id_ed25519.pub 2>/dev/null)
+[ -n "$k" ] || k='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBT0Qn5c0fZ1E5tJr1G3y2gm4pTq6bJ8qkW1z9v7v8Xx test'
+printf "mkdir /root/.ssh\necho '%s' > /root/.ssh/authorized_keys\nsshd on -s\nsshd on -s\nnetstat\nshutdown\n" "$k" |
+  ./c4pc-host -m 64 --mmu --disk "$W/rc.img" .c4pc/kernel/c4ix32.c4r --root hd0p1 > "$W/sshd.out" 2>&1
+tr -d '\r' < "$W/sshd.out" > "$W/sshd.txt"
+[ "$(grep -c '^sshd: on: listening on port 22' "$W/sshd.txt")" = 2 ] && grep -q '^tcp .*:22 .*LISTEN' "$W/sshd.txt" &&
+  ok "sshd on, then again: the second server listens on port 22 too" ||
+  bad "sshd on twice: $(grep -m2 'did not start\|Address already' "$W/sshd.txt")"
 rm -f "$W/rc.img"
 
 if [ -n "$PI" ]; then

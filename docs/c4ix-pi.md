@@ -203,11 +203,22 @@ It leaves C4IX running if it was.
 | c4pc-host-pi idle (C4IX at its prompt, sshd waiting) | 4% of the CPU, 13-23 MB resident |
 | the engine, busy | 7-10 M instructions a second (c4pc-host on helios: about 290 M) |
 
-Compiling is the slow part: c4lc is a C4 program, and `<stdio.h>`'s
-declarations are a minute of its time at the Pi's speed. A profile of the
-engine on the Pi (gprof, a `-pg` build): `mmu_run`, the instruction loop,
-71%; `sys`, the less common opcodes, 25% at 31 µs a call, which is where
-to look first for more speed.
+Compiling is the slow part: c4lc is a C4 program, and the `<stdio.h>`
+program's compile is 531 M of its instructions, most of them the header's
+declarations, at 6.5-7 M a second. Where the time goes, measured on the
+Pi with that compile:
+- **The instruction loop** (`mmu_run`): nearly all of it. gprof's 25% for
+  `sys()` (the less common opcodes) was its sampling's: a build that timed
+  each `sys()` call found 4.4 s of the 82, the timing's own cost included.
+  The most of it is `MCMP` (memcmp, c4lc's name lookups): 766,000 calls,
+  3.6 s.
+- **The compiler's flags** do not buy speed: `-O3` 7.05 M a second
+  against `-O2`'s 6.83 (noise), `-O2 -fno-gcse` 6.13, and
+  `-mtune=arm1176jzf-s` 4.76 -- a third slower. The build keeps `-O2` and
+  the toolchain's default tuning.
+
+A faster compile on the Pi is c4lc's to make (a header read once, not at
+every compile), not c4pc-host's.
 
 The root disk: 1 GB, sparse, 150 MB used: 4,212 files (the system without
 the graphical games: 122 MB). The bundle: 34 MB.

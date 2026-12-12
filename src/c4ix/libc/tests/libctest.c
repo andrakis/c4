@@ -23,6 +23,7 @@
 #include <pwd.h>
 #include <shadow.h>
 #include <grp.h>
+#include <sys/statvfs.h>
 
 int by_value(int *a, int *b) { return *a - *b; }
 int by_name(char **a, char **b) { return strcmp(*a, *b); }
@@ -290,6 +291,30 @@ int main(int argc, char **argv) {
     // an offset on another library's global: c4opt folds it into the
     // patch's value, and the loader has to add it
     printf("loader: &optind + 1 is %d on\n", (int)((&optind + 1) - &optind));
+
+    {
+        struct statvfs vs;
+        double la[3];
+        long long big = 17179869184ll;
+        printf("statvfs: / %d getloadavg %d", statvfs("/", &vs), getloadavg(la, 3));
+        printf(" lld %lld %llu %ld %llx %llu\n", -5000000000ll, (unsigned long long)big, (long)-3, big, (unsigned long long)big + 1);   // long is a word: %llx and %llu, the same at 32 and 64 bits
+        {
+            unsigned long long su;
+            long long sn;
+            su = 0; sn = 0;
+            sscanf("17179869184 -5000000000", "%llu %lld", &su, &sn);
+            printf("sscanf: ll %llu %lld\n", su, sn);
+        }
+        {
+            // /proc/net/dev (B2): Linux's form, its first line's start
+            char nd[16];
+            int fd, k;
+            k = 0;
+            if ((fd = open("/proc/net/dev", O_RDONLY)) >= 0) { k = read(fd, nd, 6); close(fd); }
+            nd[k > 0 ? k : 0] = 0;
+            printf("procnetdev: %s\n", nd);
+        }
+    }
 
     // chroot, last: /tmp/jail the root -- a file in it by its new name,
     // /tmp beyond reach, ".." stopping at "/", and getcwd from there

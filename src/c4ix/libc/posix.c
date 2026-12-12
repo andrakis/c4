@@ -1125,3 +1125,48 @@ int uname(struct utsname *u) {
     strcpy(u->machine, "c4");
     return 0;
 }
+
+// ---- statvfs, fstatvfs, getloadavg (B2 of plan-btop.md) ----
+#include <sys/statvfs.h>
+enum { SYS_STATFS_ = 251 };
+int statvfs(char *path, struct statvfs *b) {
+    int fs[8], i;
+    i = 0;
+    while (i < 8) { fs[i] = 0; ++i; }
+    if (__c4ix_sys(SYS_STATFS_, (int)path, (int)fs, 0) < 0) { errno = ENOSYS; return -1; }
+    memset((char *)b, 0, sizeof(struct statvfs));
+    b->f_bsize = fs[0];
+    b->f_frsize = fs[0];
+    b->f_blocks = (unsigned int)fs[1];
+    b->f_bfree = (unsigned int)fs[2];
+    b->f_bavail = (unsigned int)fs[2];
+    b->f_files = (unsigned int)fs[3];
+    b->f_ffree = (unsigned int)fs[4];
+    b->f_favail = (unsigned int)fs[4];
+    b->f_fsid = fs[6];
+    b->f_flag = fs[5] ? ST_RDONLY : 0;
+    b->f_namemax = 255;
+    return 0;
+}
+// an fd has no path to ask with
+int fstatvfs(int fd, struct statvfs *b) { (void)fd; (void)b; errno = ENOSYS; return -1; }
+// /proc/loadavg's three averages
+double strtod(char *s, char **end);
+int getloadavg(double *loadavg, int nelem) {
+    char buf[128];
+    char *p;
+    int fd, n, i;
+    if (nelem < 0) return -1;
+    if ((fd = open("/proc/loadavg", O_RDONLY)) < 0) return -1;
+    n = read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    if (n <= 0) return -1;
+    buf[n] = 0;
+    p = buf;
+    i = 0;
+    while (i < nelem && i < 3) {
+        loadavg[i] = strtod(p, &p);
+        ++i;
+    }
+    return i;
+}

@@ -128,7 +128,10 @@ class PC:
         s.send(f'{line} ; echo @@{s.n}\n')
         m = s.expect(rf'^@@{s.n}$', timeout)
         if not m: return None
-        out = s.buf[start:m.start()].decode('latin-1')
+        # the guests' consoles, which the hypervisor puts on COM1 a whole
+        # line at a time ("vmN NAME: ..."), between any two of VM 0's
+        # bytes: taken out, what is left is VM 0's own, as it wrote it
+        out = MIRROR.sub('', s.buf[start:m.start()].decode('latin-1'))
         echo = f'{line} ; echo @@{s.n}\n'
         i = out.find(echo)
         return out[i + len(echo):] if i >= 0 else out
@@ -143,6 +146,7 @@ class PC:
 
 # a vm ssh's lines from NAME (vm ssh prints "NAME: ..."; the guest's own
 # console, "vmN NAME: ...", is apart)
+MIRROR = re.compile(r'vm\d+ [^\s:]+: [^\n]*\n')
 def says(out, name):
     return '\n'.join(l[len(name) + 2:] for l in (out or '').split('\n') if l.startswith(name + ': '))
 

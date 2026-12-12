@@ -51,7 +51,7 @@ int router_on;
 void (*router_log)(const char *s);
 
 static volatile int rt_lk;
-static void rt_lock(void) { while (__atomic_exchange_n(&rt_lk, 1, __ATOMIC_ACQUIRE)) __builtin_ia32_pause(); }
+static void rt_lock(void) { while (__atomic_exchange_n(&rt_lk, 1, __ATOMIC_ACQUIRE)) cpu_relax(); }
 static void rt_unlock(void) { __atomic_store_n(&rt_lk, 0, __ATOMIC_RELEASE); }
 
 static void (*card_out)(const u8 *f, u32 len);

@@ -16,6 +16,13 @@
 #ifndef C4PC_H
 #define C4PC_H
 
+/* a spin lock's wait: x86's PAUSE; elsewhere (the Pi's ARMv6, which has no
+ * YIELD) a compiler barrier */
+#if defined(__i386__) || defined(__x86_64__)
+#define cpu_relax() __builtin_ia32_pause()
+#else
+#define cpu_relax() __asm__ volatile("" ::: "memory")
+#endif
 #include <stdint.h>
 #include <stddef.h>
 
@@ -454,7 +461,7 @@ struct machine {
  * command, src/c4ix/mmu.c mmu_sop) */
 static inline void swap_lock(machine *m) {
   while (__atomic_exchange_n(&m->dv->swap_lk, 1, __ATOMIC_ACQUIRE))
-    while (__atomic_load_n(&m->dv->swap_lk, __ATOMIC_RELAXED)) __builtin_ia32_pause();
+    while (__atomic_load_n(&m->dv->swap_lk, __ATOMIC_RELAXED)) cpu_relax();
 }
 static inline void swap_unlock(machine *m) { __atomic_store_n(&m->dv->swap_lk, 0, __ATOMIC_RELEASE); }
 

@@ -27,6 +27,16 @@ static int blk_ndisks;
 static int p_start[BLK_DISKS * 4];
 static int p_len[BLK_DISKS * 4];      // 0: no such partition
 static int p_type[BLK_DISKS * 4];
+// each disk's commands since boot, for /proc/diskstats: reads and their
+// sectors, writes and theirs (counted as they are done, or started where
+// they do not wait)
+static int bs_rd[BLK_DISKS], bs_wr[BLK_DISKS];
+static long long bs_rs[BLK_DISKS], bs_ws[BLK_DISKS];
+static void bs_count(int disk, int n, int write) {
+    if (disk < 0 || disk >= BLK_DISKS) return;
+    if (write) { ++bs_wr[disk]; bs_ws[disk] = bs_ws[disk] + n; }
+    else { ++bs_rd[disk]; bs_rs[disk] = bs_rs[disk] + n; }
+}
 
 static int disk_count() {
     int n;
@@ -46,8 +56,9 @@ static int disk_reg(int disk, int reg) {
 }
 // N sectors at LBA of DISK, into BUF (CMD 1) or from it (CMD 2): 0, or -1
 static int disk_io(int disk, int lba, int n, char *buf, int cmd) {
-    int k, r;
+    int k, r, n0;
     r = 0;
+    n0 = n;
     while (n > 0 && !r) {
         k = n;
         if (k > BLK_RUN) k = BLK_RUN;
@@ -62,6 +73,11 @@ static int disk_io(int disk, int lba, int n, char *buf, int cmd) {
         lba = lba + k;
         n = n - k;
         buf = buf + k * 512;
+    }
+    if (!r && (cmd == 1 || cmd == 2)) {
+        klock_take(blk_lk);
+        bs_count(disk, n0, cmd == 2);
+        klock_drop(blk_lk);
     }
     return r ? 0 - 1 : 0;
 }
@@ -251,6 +267,7 @@ int blk_astart(int id, int lba, int n, char *buf, int write, int max) {
             a_owner[k] = me;
             a_busy = a_busy | 1 << k;
             r = k;
+            bs_count(d, n, write);
         }
     }
     klock_drop(blk_lk);
@@ -314,6 +331,48 @@ int blk_user(int id, int lba, int count, char *buf, int write) {
     }
     free(k);
     return r;
+}
+
+// /proc/diskstats (c4ix.h): a disk a line
+static int bs_dec(char *p, long long v) {
+    char d[24];
+    int n, i;
+    n = 0;
+    d[n++] = '0' + (int)(v % 10); v = v / 10;
+    while (v) { d[n++] = '0' + (int)(v % 10); v = v / 10; }
+    i = 0;
+    while (n) p[i++] = d[--n];
+    return i;
+}
+int blk_stat_text(char *p) {
+    int n, d, c, k, rd[BLK_DISKS], wr[BLK_DISKS];
+    long long rs[BLK_DISKS], ws[BLK_DISKS];
+    char nm[8];
+    c = disk_count();
+    klock_take(blk_lk);
+    d = 0;
+    while (d < c) { rd[d] = bs_rd[d]; wr[d] = bs_wr[d]; rs[d] = bs_rs[d]; ws[d] = bs_ws[d]; ++d; }
+    klock_drop(blk_lk);
+    n = 0;
+    d = 0;
+    while (d < c) {
+        blk_name(d, nm);
+        k = 0;
+        while (nm[k]) p[n++] = nm[k++];
+        p[n++] = ' ';
+        n = n + bs_dec(p + n, (long long)rd[d]);
+        p[n++] = ' ';
+        n = n + bs_dec(p + n, rs[d]);
+        p[n++] = ' ';
+        n = n + bs_dec(p + n, (long long)wr[d]);
+        p[n++] = ' ';
+        n = n + bs_dec(p + n, ws[d]);
+        p[n++] = '
+';
+        ++d;
+    }
+    p[n] = 0;
+    return n;
 }
 
 // the boot's account: each disk, and its partitions, a line

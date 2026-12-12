@@ -492,11 +492,56 @@ static int sched_halt_ms;
 enum { SCHED_HALT_GRACE = 3000, SCHED_HALT_SWEEP = 100 };
 static void sched_halt_sweep(struct task *spare, int kill);
 
+// ---- the load average (/proc/loadavg, docs/c4ix-metrics.md) ----
+//
+// Linux's: every 5 s the tasks that could run -- running, or ready and
+// waiting for a CPU, the idle tasks not counted -- are folded into three
+// averages that forget at 1, 5 and 15 minutes' rates. Fixed point, 11
+// bits of fraction, with Linux's constants (1/exp(5s/1min) and so on, in
+// those bits). Intervals the machine slept through (no trap came, so no
+// tick) are folded in when it wakes, with the count it has then.
+enum { LOAD_FSHIFT = 11, LOAD_ONE = 2048, LOAD_EVERY = 5000, LOAD_EXP1 = 1884, LOAD_EXP5 = 2014, LOAD_EXP15 = 2037 };
+static int sched_load[3];
+static int sched_loadms;
+static int sched_ldecay(int load, int e, int n) {
+    long long v;
+    v = (long long)load * e + (long long)n * LOAD_ONE * (LOAD_ONE - e);
+    return (int)(v >> LOAD_FSHIFT);
+}
+// the tasks that could run now
+static int sched_runnable() {
+    struct task *t;
+    int n;
+    n = 0;
+    t = task_head;
+    while (t) {
+        if (!t->cpuidle && (t->state == TS_READY || t->state == TS_RUNNING)) ++n;
+        t = t->next;
+    }
+    return n;
+}
+static void sched_loadcalc(int now) {
+    int n, k;
+    n = sched_runnable();
+    k = 0;
+    while (now - sched_loadms >= LOAD_EVERY && k < 720) {
+        sched_load[0] = sched_ldecay(sched_load[0], LOAD_EXP1, n);
+        sched_load[1] = sched_ldecay(sched_load[1], LOAD_EXP5, n);
+        sched_load[2] = sched_ldecay(sched_load[2], LOAD_EXP15, n);
+        sched_loadms = sched_loadms + LOAD_EVERY;
+        ++k;
+    }
+    // asleep for more than an hour: the averages have forgotten it all
+    if (now - sched_loadms >= LOAD_EVERY) sched_loadms = now;
+}
+
 // Each ms of the machine's clock, by whoever has the lock first
 static void sched_tick(int now) {
     struct task *n, *x;
     int s;
     sched_tickms = now;
+    if (!sched_loadms) sched_loadms = now;
+    else if (now - sched_loadms >= LOAD_EVERY) sched_loadcalc(now);
     SCHED_DUE(now);
     if (sched_alarm_at && now - sched_alarm_at >= 0) sched_alarms(now);
     // a shutdown's stragglers (sched_halt)
@@ -609,6 +654,9 @@ static int acct_napms;
 static long long acct_cbusy[CPU_MAX];
 static long long acct_cidle[CPU_MAX];
 static int acct_cnap[CPU_MAX];
+// ... and of each CPU's busy cycles, the kernel's part: its trap handler's,
+// from a trap's start to its end (/proc/stat's system; the rest is user)
+static long long acct_ckern[CPU_MAX];
 
 // The cycles the busiest CPU has run its tasks since the last asking: how long
 // that was, in the cycles it had. The machine's clock is no measure of them:
@@ -628,9 +676,13 @@ int sched_busiest() {
     return most;
 }
 
-static void acct_cpu(struct task *t, int d) {
+// D cycles run on this CPU since the last trap ended, K of them the trap's
+static void acct_cpu(struct task *t, int d, int k) {
     if (t->cpuidle) acct_cidle[cpu_self->id] = acct_cidle[cpu_self->id] + d;
-    else acct_cbusy[cpu_self->id] = acct_cbusy[cpu_self->id] + d;
+    else {
+        acct_cbusy[cpu_self->id] = acct_cbusy[cpu_self->id] + d;
+        acct_ckern[cpu_self->id] = acct_ckern[cpu_self->id] + k;
+    }
 }
 
 // Under SMP an idle CPU's park or nap ends when it is woken, which is an
@@ -760,6 +812,112 @@ int sched_cpustat(struct cpustat *h, struct cpustat_task *r, int max) {
     // and how many tasks there are, should max have been too few
     h->total = n;
     while (t) { ++h->total; t = t->next; }
+    return n;
+}
+
+// ---- /proc/stat and /proc/loadavg (vfs.c; docs/c4ix-metrics.md) ----
+//
+// /proc/stat, a line each:
+//   cpuN USER SYSTEM IDLE NAP   CPU N's cycles since boot: its tasks' own,
+//                               the kernel's on their behalf, its idle
+//                               task's; and the machine ms it napped or
+//                               parked, when its counter stood still
+//   cpms N                      cycles in a machine ms (0: not measured),
+//                               which makes the cycles seconds
+//   ctxt N                      context switches since boot
+//   tasks N                     tasks in the table, of every state
+//   running N                   ... that could run now (the load's count)
+//   sleeping N, waiting N, blocked N, vfork N, zombie N: the rest by state
+//   created N                   tasks made since boot
+// The cycles of a CPU add up to all it ran, so USER + SYSTEM + IDLE over
+// cpms, and NAP, are its whole time; they only grow.
+static int sched_lld(char *p, long long v) {
+    char d[24];
+    int n, i;
+    if (v < 0) v = 0;
+    n = 0;
+    d[n++] = '0' + (int)(v % 10); v = v / 10;
+    while (v) { d[n++] = '0' + (int)(v % 10); v = v / 10; }
+    i = 0;
+    while (n) p[i++] = d[--n];
+    return i;
+}
+static int sched_kv(char *p, int n, char *name, long long v) {
+    while (*name) p[n++] = *name++;
+    p[n++] = ' ';
+    n = n + sched_lld(p + n, v);
+    p[n++] = '\n';
+    return n;
+}
+int sched_stat_text(char *p) {
+    struct task *t;
+    int n, i, c, st[8];
+    n = 0;
+    c = smp_ncpu > 1 ? smp_ncpu : 1;
+    i = 0;
+    while (i < c) {
+        p[n++] = 'c'; p[n++] = 'p'; p[n++] = 'u';
+        n = n + sched_lld(p + n, (long long)i);
+        p[n++] = ' ';
+        n = n + sched_lld(p + n, acct_cbusy[i] - acct_ckern[i]);
+        p[n++] = ' ';
+        n = n + sched_lld(p + n, acct_ckern[i]);
+        p[n++] = ' ';
+        n = n + sched_lld(p + n, acct_cidle[i]);
+        p[n++] = ' ';
+        n = n + sched_lld(p + n, (long long)acct_napped(i));
+        p[n++] = '\n';
+        ++i;
+    }
+    i = 0;
+    while (i < 8) { st[i] = 0; ++i; }
+    t = task_head;
+    i = 0;
+    while (t) {
+        if (!t->cpuidle && t->state > 0 && t->state < 8) ++st[t->state];
+        ++i;
+        t = t->next;
+    }
+    n = sched_kv(p, n, "cpms", (long long)klog_cpms);
+    n = sched_kv(p, n, "ctxt", (long long)sched_switches);
+    n = sched_kv(p, n, "tasks", (long long)i);
+    n = sched_kv(p, n, "running", (long long)(st[TS_READY] + st[TS_RUNNING]));
+    n = sched_kv(p, n, "sleeping", (long long)st[TS_SLEEPING]);
+    n = sched_kv(p, n, "waiting", (long long)st[TS_WAITING]);
+    n = sched_kv(p, n, "blocked", (long long)st[TS_BLOCKED]);
+    n = sched_kv(p, n, "vfork", (long long)st[TS_VFORK]);
+    n = sched_kv(p, n, "zombie", (long long)st[TS_ZOMBIE]);
+    n = sched_kv(p, n, "created", (long long)task_created());
+    p[n] = 0;
+    return n;
+}
+// /proc/loadavg, as Linux's: the three averages with two decimals, the
+// tasks that could run now over all the tasks, and the last task's id
+static int sched_l2(char *p, int v) {
+    int n;
+    v = (v * 100 + LOAD_ONE / 2) >> LOAD_FSHIFT;
+    n = sched_lld(p, (long long)(v / 100));
+    p[n++] = '.';
+    p[n++] = '0' + v / 10 % 10;
+    p[n++] = '0' + v % 10;
+    return n;
+}
+int sched_loadavg_text(char *p) {
+    struct task *t;
+    int n, k, all;
+    n = 0;
+    k = 0;
+    while (k < 3) { n = n + sched_l2(p + n, sched_load[k]); p[n++] = ' '; ++k; }
+    all = 0;
+    t = task_head;
+    while (t) { if (!t->cpuidle) ++all; t = t->next; }
+    n = n + sched_lld(p + n, (long long)sched_runnable());
+    p[n++] = '/';
+    n = n + sched_lld(p + n, (long long)all);
+    p[n++] = ' ';
+    n = n + sched_lld(p + n, (long long)(task_created() - 1));
+    p[n++] = '\n';
+    p[n] = 0;
     return n;
 }
 
@@ -1290,7 +1448,7 @@ static void sched_trap(int interval, int trap, int param, int mode, int a, int b
             cpu_self->light = 0;
             acct_out = __c4_cycles();
             me->kacc = me->kacc + (acct_out - acct_in);
-            acct_cpu(me, acct_out - d);
+            acct_cpu(me, acct_out - d, acct_out - acct_in);
             if ((me->uacc | me->kacc) & ACCT_FOLD_AT) acct_fold(me);
             mode = C4IX_MODE_PROTECTED;
             interval = (sched_interval && sched_lockdepth == 0) ? sched_interval : 0;
@@ -1560,7 +1718,7 @@ static void sched_trap(int interval, int trap, int param, int mode, int a, int b
     acct_out = __c4_cycles();
     if (me) {
         me->kacc = me->kacc + (acct_out - acct_in) - rc;
-        acct_cpu(me, acct_out - d);
+        acct_cpu(me, acct_out - d, acct_out - acct_in);
         if ((me->uacc | me->kacc) & ACCT_FOLD_AT) acct_fold(me);
     }
 
@@ -2166,9 +2324,21 @@ static void smp_ap() {
         // and with CPU 0 busy its memory stayed taken -- three programs
         // running on four CPUs kept a finished one's 20 MB, and nothing
         // moved up into it (PARALLEL=0 test-c4ix-movable).
+        //
+        // Shutdown (smp_stop) is looked for again once the park word is
+        // clear. Its IPI says nothing a trap acts on: one that landed after
+        // the loop's look above -- between the unlock below and the park,
+        // where a trap sets no park word, or before the word is cleared
+        // here -- was lost, and the CPU parked for good, smp_stop waiting
+        // for it to count itself out (64-bit C4IX on four CPUs taking
+        // turns, at some layouts and quanta: E0's TERM on the kernel task).
+        // So smp_stop sets the park word too, after smp_stopping; the clear
+        // here is an exchange, so the look comes after it, and the CPU
+        // sees one or the other.
         if (sched_nzombies) task_reap_orphans();
         sched_lock();
-        smp_park[k] = 0;
+        __c4_xchg((int)&smp_park[k], 0);
+        if (smp_stopping) { sched_unlock(); break; }
         smp_settle();
         r = sched_ready_here();
         if (!r) SMP_IDLE(k, 1);
@@ -2331,9 +2501,17 @@ static void smp_stop() {
     ++cpu_self->lkop;
     if (cpu_self->bkl_task) { cpu_self->bkl_task = 0; bkl_drop(); }
     --cpu_self->lkop;
-    smp_stopping = 1;
+    // Each CPU's park word is set and woken as well as its IPI sent: an
+    // IPI alone that landed in an idle loop's pass, after its look at
+    // smp_stopping, was lost (smp_ap), and the CPU parked for good.
+    __c4_xchg((int)&smp_stopping, 1);
     k = 1;
-    while (k < smp_ncpu) { __c4_ipi(k); ++k; }
+    while (k < smp_ncpu) {
+        __c4_xchg((int)&smp_park[k], 1);
+        __c4_wake((int)&smp_park[k], 0);
+        __c4_ipi(k);
+        ++k;
+    }
     while ((h = smp_halted) < smp_ncpu - 1) __c4_wait((int)&smp_halted, h);
     ++cpu_self->lkop;
     bkl_take();

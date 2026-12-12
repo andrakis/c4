@@ -1308,7 +1308,7 @@ log was `/log/kernel`. `pin` and `nice` look where the shell does.
 | `/etc` | the desktop's settings, `desktop.cfg`, `ide.cfg` and `notepad.cfg`; `desktop.apps`, the games' lines for Go > Games |
 | `/var/log/kernel` | the console, logged (`console.c`) |
 | `/var/persist` | persist's list of the tree as it booted |
-| `/tmp`, `/proc` | scratch files; `/proc/uptime`, `/proc/kmsg`, `/proc/cache` (files on the host and in RAM), `/proc/meminfo` |
+| `/tmp`, `/proc` | scratch files; `/proc/uptime`, `/proc/kmsg`, `/proc/cache` (files on the host and in RAM), `/proc/meminfo`; `/proc/stat`, `/proc/loadavg`, `/proc/diskstats` and `/proc/version`, c4exporter's (docs/c4ix-metrics.md) |
 
 `/home` is for the person's own files: the page's uploads are listed
 there, in `/home` or in a game's folder (`/home/doom`, `/home/duke3d`,

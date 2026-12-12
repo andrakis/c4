@@ -57,8 +57,10 @@ static void sig_run(int sig) {
 }
 
 // A read a handler without SA_RESTART cut short (sig_tramp): its errno is
-// EINTR, which read takes from __libc_io_errno (net.c), through this.
-enum { SIG_SYS_READ = 201 };         // c4ix.h's SYS_READ
+// EINTR, which read takes from __libc_io_errno (net.c), through this. A
+// poll (or select) a handler cut short, SA_RESTART or not, as POSIX has it:
+// poll and select take it (net.c, poll_cut).
+enum { SIG_SYS_READ = 201, SIG_SYS_POLL = 267 };   // c4ix.h's SYS_READ, SYS_POLL
 static int sig_opcd;                 // OPCD, the opcode a syscall is
 static int sig_eintr;
 int __libc_eintr() { int e; e = sig_eintr; sig_eintr = 0; return e; }
@@ -72,16 +74,19 @@ int __libc_eintr() { int e; e = sig_eintr; sig_eintr = 0; return e; }
 // syscall's number at *SP. That is SA_RESTART. Without it, as sigaction
 // gives a handler unless asked (Busybox's bb_ask_noecho: Ctrl-C at
 // passwd's prompt), the read ends instead: past the OPCD, -1 in A, and
-// EINTR for read to find. Only reads: they are what a person waits in.
+// EINTR for read to find. Only reads, and polls: what a person waits in.
+// A poll ends so whenever a handler ran: neatvi's SIGWINCH handler puts a
+// redraw in its own input, and waits for its poll to end.
 static void sig_tramp(int interval, int type, int sig, int mode, int a, int *bp, int *sp, int *pc) {
-    int restart;
+    int restart, handled;
     if (sig < 1 || sig >= NSIG) return;
     if (SIG_HAS(sig_blocked, sig)) { sig_pend[(sig - 1) >> 5] = sig_pend[(sig - 1) >> 5] | (1 << ((sig - 1) & 31)); return; }
-    restart = (sig_flags[sig] & SA_RESTART) || sig_handler[sig] <= 1;
+    handled = sig_handler[sig] > 1;
+    restart = (sig_flags[sig] & SA_RESTART) || !handled;
     sig_run(sig);
-    if (restart || !pc || !sp) return;
+    if (!handled || !pc || !sp) return;
     if (!sig_opcd) sig_opcd = __opcode("OPCD");
-    if (*pc == sig_opcd && *sp == SIG_SYS_READ) {
+    if (*pc == sig_opcd && (*sp == SIG_SYS_POLL || (!restart && *sp == SIG_SYS_READ))) {
         pc = pc + 1;
         a = 0 - 1;
         sig_eintr = 1;
@@ -535,6 +540,26 @@ int tcgetattr(int fd, struct termios *t) {
     tio_init();
     memcpy((char *)t, (char *)&tio, sizeof(struct termios));
     return 0;
+}
+
+// What the console or a Terminal gave a program that has its keys raw, as
+// c_iflag says: ICRNL (Enter, which comes as CR, as an xterm sends it, is
+// NL), INLCR and IGNCR. Lines (ICANON) come as the terminal made them, with
+// NL; a pty's input is the kernel's. neatvi keeps ICRNL and waits for NL.
+int __libc_tty_in(int fd, char *buf, int n) {
+    int i, k, c;
+    if (!tio_made || (tio.c_lflag & ICANON) || !(tio.c_iflag & (ICRNL | INLCR | IGNCR))) return n;
+    if (fd < 0 || fd > 2 || pty_kind(fd)) return n;
+    k = 0;
+    for (i = 0; i < n; i++) {
+        c = buf[i] & 255;
+        if (c == 13) {
+            if (tio.c_iflag & IGNCR) continue;
+            if (tio.c_iflag & ICRNL) c = 10;
+        } else if (c == 10 && (tio.c_iflag & INLCR)) c = 13;
+        buf[k++] = c;
+    }
+    return k;
 }
 
 // c, n or r, for the c_lflag L

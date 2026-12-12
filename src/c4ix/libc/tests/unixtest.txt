@@ -29,5 +29,7 @@ kill: 0 to me 0, to nobody -1 ESRCH
 readlink: /proc/self/exe 13 /bin/unixtest, /tmp -1 EINVAL
 child: via-exe GREETING=hello
 vfork: exec of /proc/self/exe exited 13
+poll: a pipe's write end 1 POLLOUT, its reader closed 1 POLLERR
+poll: an alarm while blocked in poll: handler ran 1, poll -1 EINTR, then a 50 ms poll 0
 execve: missing -1 ENOENT, still here
 unixtest: done

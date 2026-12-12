@@ -1870,7 +1870,9 @@ int vfs_pollev(struct file *f) {
     if (vn->type == VN_CONSOLE) return (con_poll() ? POLL_IN : 0) | POLL_OUT;
     if (vn->type == VN_PTM || vn->type == VN_PTS) return tty_pollev(f);
     if (vn->type != VN_PIPE) return POLL_IN | POLL_OUT;
-    if ((f->flags & 3) != C4IX_O_RDONLY) return POLL_OUT;
+    // the write end: POLL_ERR too once no reader is left, as Linux has it
+    // (a program feeding a child's stdin learns so that the child has gone)
+    if ((f->flags & 3) != C4IX_O_RDONLY) return vn->readers ? POLL_OUT : POLL_OUT | POLL_ERR;
     r = vn->size > vn->rpos ? POLL_IN : 0;
     if (!vn->writers) r = r | POLL_HUP;
     return r;
@@ -2092,6 +2094,7 @@ static struct file *file_alloc(struct vnode *vn, int flags) {
     // a pipe's readers see end of file once there are none; a cached
     // file is not dropped while there are any
     if ((flags & 3) != C4IX_O_RDONLY) ++vn->writers;
+    if ((flags & 3) != C4IX_O_WRONLY) ++vn->readers;
     sched_unlock();
     return f;
 }
@@ -2113,6 +2116,11 @@ static int file_unref(struct file *f) {
         // ... and in RAM, what its buffer holds past it given back, when
         // this was the last description of it (vn_trim)
         if (!f->vn->writers && f->vn->refs == 1) vn_trim(f->vn);
+    }
+    if ((f->flags & 3) != C4IX_O_WRONLY) {
+        --f->vn->readers;
+        // a pipe's writers polling see POLL_ERR
+        if (!f->vn->readers && f->vn->type == VN_PIPE) sched_pipewake(f->vn);
     }
     vn_release(f->vn);
     sl4b_free(file_cache, (char *)f);

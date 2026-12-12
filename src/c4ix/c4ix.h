@@ -415,6 +415,7 @@ struct vnode {
     int host;                  // HOSTFILE: the host descriptor
     int waiters;               // PIPE: the first task blocked reading it (struct task *: sched_pipewake)
     int writers;               // descriptions still open for write (a PIPE's end of file)
+    int readers;               // ... and for read (with none, a PIPE's write end polls POLL_ERR)
     struct vnode *next;        // sibling in the parent directory
     struct vnode *child;        // VN_DIR: first entry
     struct vnode *parent;       // VN_DIR: enclosing directory

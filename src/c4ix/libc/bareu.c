@@ -84,3 +84,4 @@ void (*__c4ix_write_err)(int fd);
 
 // the bare machine has no ptys (unix.c's isatty asks)
 int __libc_ptykind(int fd) { return 0; }
+int __libc_tty_in(int fd, char *buf, int n) { return n; }

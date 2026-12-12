@@ -65,6 +65,9 @@ import { fitUnpack } from './unpack.js';
 //             HvGuest, fitted before the CPUs so they announce it too
 //   osAccel   ... an operating system's among them (C4IX's src/c4ix/accel.mjs):
 //             on unless false; the guest may turn them (ACC_OS)
+//   tty       the console is a terminal someone types at, whose host echoes
+//             what is typed (cli.js -i, the page's): INFO's C4I_TTY (c4m.js),
+//             set before the CPUs so they announce it too
 export function createMachine(opts = {}) {
   const bytes = (opts.arenaMb || 32) * 1024 * 1024;
   const par = opts.cpus > 1 && opts.parallel && opts.spawn && typeof SharedArrayBuffer !== 'undefined';
@@ -93,6 +96,7 @@ export function createMachine(opts = {}) {
   machine.accel = opts.accel === false ? null : accel;
   setOsAccel(opts.osAccel !== false);
   dev.noFpu = machine.noFpu;
+  dev.tty = !!opts.tty;
   if (opts.mmu !== false) machine.mmu = new Mmu(machine);
   if (par) new ParHost(machine, opts.cpus | 0, opts.spawn);
   else if (opts.cpus) new Smp(machine, opts.cpus | 0, opts.quantum | 0,

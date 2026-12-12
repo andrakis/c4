@@ -512,7 +512,10 @@ it lacked was somewhere to edit and build in one place.
 - [x] **The prompt is on the input line**: `c4ix-sh -p`, which the
       Terminal passes. The console shell keeps its newline -- on the
       console, output is buffered until one -- but a pipe delivers every
-      write at once, so the window does not need it.
+      write at once, so the window does not need it. (Since 2026-12-13
+      a console someone types at -- INFO's C4I_TTY: the page, cli.js -i,
+      c4pc, c4pc-host -i -- and an ssh login's pty have the prompt on
+      the input line without -p; docs/c4ix-design.md, "The shell".)
 - [x] **Scrollback**: 300 rows in a ring beside the 80x25 screen, with a
       scroll bar, PgUp/PgDn and the wheel. Typing comes back to the
       bottom.

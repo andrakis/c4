@@ -93,7 +93,7 @@ static int sh_exiting;     // exit ran: the shell ends
 static int sh_status;      // ... with this status
 static int sh_last;        // the last command's status: $?
 static int interactive;    // reading fd 0 with no script: prompt
-static int inline_prompt;  // -p: the prompt stays on the input line
+static int inline_prompt;  // the prompt stays on the input line (-p, or sh_prompt_inline)
 static int script_fd;
 static int fd0_moved;      // fd 0 is not the shell's input now (a redirection, a pipe)
 
@@ -3839,16 +3839,42 @@ static int sh_unit(char *text, int n, int kind, int final) {
 // With no script the shell reads fd 0, which is a person, so it
 // prints a prompt carrying the working directory.
 //
-// The prompt ends with a NEWLINE rather than sitting on the input
-// line. There is no flush in this system -- the only thing that
-// reliably pushes output out is the newline itself -- so a trailing
-// "$ " would still be sitting in a buffer while the shell waited for
-// a key, and the session would look hung. c4sh does the same.
+// The prompt sits on the input line, "c4ix@NAME:/$ ls", NAME the
+// machine's (hostname), asked for each time, so a new one shows at
+// once -- on a terminal whose writes are seen as soon as they are made,
+// where what is typed is echoed after the prompt (sh_prompt_inline).
+// Elsewhere it ends with a NEWLINE:
+//   - on native c4m, and plain c4 under it, the console is the host's
+//     stdio, which has no flush a program can reach -- the only thing
+//     that pushes its output out is the newline itself -- so a trailing
+//     "$ " would still be sitting in the host's buffer while the shell
+//     waited for a key, and the session would look hung. c4sh does the
+//     same;
+//   - where the console's input is a script (cli.js or c4pc-host with
+//     stdin piped, not -i): nothing echoes it, and the output would
+//     follow the prompt on its line ("c4ix@c4ix:/$ bin");
+//   - on a hypervisor's guest's console, which reaches the control
+//     machine a line at a time ("vm1 NAME: ...", hv.c and hv.js), typed
+//     at with no echo by vm send.
 //
-// The desktop's Terminal reads the shell through a pipe, where
-// every write arrives at once, so it passes -p and the prompt sits on
-// the input line: "c4ix@NAME:/$ ls", NAME the machine's (hostname), asked
-// for each time, so a new one shows at once.
+// The desktop's Terminal reads the shell through a pipe, where every
+// write arrives at once, and echoes what it sends; it passes -p.
+//
+// The terminals that do:
+//   - the console where the host says it is a terminal someone types at,
+//     INFO's C4I_TTY: libjs's page and cli.js -i, c4pc on a PC (the
+//     keyboard and COM1) and c4pc-host -i, the Pi's too. Each echoes
+//     the keys and writes a task's bytes out as they come (c4pc-host and
+//     cli.js flush after every run of the machine);
+//   - a pty's slave (SYS_TTY's TTY_ISTTY): an ssh login, whose server
+//     reads the master the moment the shell writes and whose pty echoes,
+//     on any host and in any guest.
+enum { C4I_TTY = 0x4000000 };
+static int sh_prompt_inline() {
+    if (uptykind(STDOUT) == 1) return 1;
+    return (__c4_info() & C4I_TTY) != 0;
+}
+
 static void sh_prompt() {
     char cwd[128], host[68];
     if (!interactive) return;
@@ -3950,6 +3976,7 @@ int main(int argc, char **argv) {
     // ARGs after it its $1...
     first = 1;
     if (first < argc && !ustrcmp(argv[first], "-p")) { inline_prompt = 1; ++first; }
+    else inline_prompt = sh_prompt_inline();
     i = first;
     while (i + 1 < argc && !ustrcmp(argv[i], "-e")) i = i + 2;
     if (i < argc) {

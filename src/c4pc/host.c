@@ -673,6 +673,7 @@ int main(int argc, char **argv) {
   m->on_byte = on_byte;
   m->no_fpu = nofpu;
   m->c4m_info = c4m_info;
+  m->tty = inter;                       /* -i: keys_in echoes what is typed (INFO's C4I_TTY) */
   if (noaccel) m->accel = 0;
   if (noosaccel) m->osaccel = 0;
   if (mmu_on) mmu_new(m);

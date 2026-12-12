@@ -148,6 +148,9 @@ int  uclock(int which, int *out);
 int  uwinsize(int fd);
 int  uwinsize_set(int fd, int rows, int cols);
 int  uwinch(int pid);
+// whether FD is a pty (c4ix.h SYS_TTY): 1 its slave (an ssh login's
+// terminal), 2 its master, 0 neither -- the console, a pipe or a file
+int  uptykind(int fd);
 // ioctl's TIOCGWINSZ, as libc's answers it: a pty's size (an ssh login's,
 // SYS_TTY), else a desktop Terminal's (uwinsize), into ARG, a struct
 // winsize: 0, or -1 for none or another request

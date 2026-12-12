@@ -102,6 +102,8 @@ int uclock(int which, int *out)        { return __c4ix_syscall(SYS_CLOCK, which,
 int uwinsize(int fd)                   { return __c4ix_syscall(SYS_WINSZ, 0, fd, 0); }
 int uwinsize_set(int fd, int rows, int cols) { return __c4ix_syscall(SYS_WINSZ, 1, fd, (rows << 16) | cols); }
 int uwinch(int pid)                    { return __c4ix_syscall(SYS_WINSZ, 2, pid, 0); }
+// SYS_TTY's TTY_ISTTY (0): 1 a pty's slave, 2 its master, 0 neither
+int uptykind(int fd)                   { int r; r = __c4ix_syscall(SYS_TTY, 0, fd, 0); return r > 0 ? r : 0; }
 // SYS_TTY's TTY_ISTTY (0) and TTY_GETWINSZ (3): a pty's size first, as libc's
 // ioctl asks (posix.c __libc_tty_ioctl, then net.c), else a Terminal's pipes'
 int uioctl(int fd, int req, void *arg) {

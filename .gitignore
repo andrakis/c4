@@ -175,6 +175,7 @@ libjs/images/
 /c4pc.elf
 /c4pc64.elf
 /c4pc-host64w
+/c4pc-host-pi
 /c4pcw64.elf
 /.c4pc/
 /C4PC.COM

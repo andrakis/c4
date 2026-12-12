@@ -1,0 +1,105 @@
+#!/bin/bash
+# test-pi.sh [USER@PI] -- C4IX on a Raspberry Pi (docs/c4ix-pi.md)
+#
+# Here, always (what the gate can check with no Pi):
+#   - c4pc-host-pi is an ARMv6 program, and the bundle holds what c4ix-pi needs;
+#   - c4pc-host --net lan: on an interface that is not there says so and
+#     ends, and a malformed address is refused;
+#   - root.img with an /etc/rc boots: the script runs, and the console's
+#     shell comes up beside it.
+# With USER@PI (make test-pi PI=daedalus@192.168.1.210), reached by ssh with
+# a key, where ~/c4ix has been set up (c4ix-pi init, with this machine's key
+# in its authorized_keys):
+#   - the bundle goes there (c4ix-pi update: root.img kept), and C4IX starts;
+#   - its address, from c4ix-pi status, answers ping;
+#   - ssh root@ADDRESS: a command and its status back, the time a login takes;
+#   - a C program sent over ssh, compiled there with cc and run: its output
+#     and its exit status;
+#   - scp a 200 KB file there and back: the same bytes (crc32 there too);
+#   - c4ix-pi stop and start: the host key is the same afterwards.
+# It leaves C4IX running, as it found it or not.
+set -u
+HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$HERE/../../.." && pwd)
+PI=${1:-}
+W=$ROOT/.c4pc/pi/test
+rm -rf "$W"; mkdir -p "$W"
+pass=0 fail=0
+ok() { echo "  ok: $*"; pass=$((pass + 1)); }
+bad() { echo "  FAIL: $*"; fail=$((fail + 1)); }
+cd "$ROOT"
+
+echo "test-pi: here"
+file c4pc-host-pi | grep -q 'ARM, EABI5' && ok "c4pc-host-pi is an ARM program" || bad "c4pc-host-pi: $(file c4pc-host-pi)"
+if command -v readelf > /dev/null; then
+  readelf -A c4pc-host-pi | grep -q 'Tag_CPU_arch: v6' && ok "for ARMv6 (the Pi 1 and Zero)" || bad "not ARMv6: $(readelf -A c4pc-host-pi | grep CPU_arch)"
+fi
+tar -tzf .c4pc/c4ix-pi.tgz > "$W/list" 2>/dev/null
+miss=
+for f in c4pc-host-pi c4ix32.c4r root.img c4ix-pi c4ix.service README.txt; do grep -qx "c4ix/$f" "$W/list" || miss="$miss $f"; done
+[ -z "$miss" ] && ok "the bundle holds c4ix/: c4pc-host-pi c4ix32.c4r root.img c4ix-pi c4ix.service README.txt" || bad "the bundle lacks:$miss"
+./c4pc-host --net lan:c4nosuch0 .c4pc/kernel/c4ix32.c4r < /dev/null > "$W/nosuch.out" 2>&1
+st=$?
+[ $st != 0 ] && grep -q 'no interface c4nosuch0' "$W/nosuch.out" && ok "--net lan:c4nosuch0: 'no interface', status $st" || bad "--net lan:c4nosuch0: status $st, $(head -c 300 "$W/nosuch.out")"
+./c4pc-host --net lan:lo=10.1.2 .c4pc/kernel/c4ix32.c4r < /dev/null > "$W/badaddr.out" 2>&1
+st=$?
+[ $st != 0 ] && grep -q 'not lan:IFACE=A.B.C.D/N' "$W/badaddr.out" && ok "--net lan:lo=10.1.2 refused, status $st" || bad "--net lan:lo=10.1.2: status $st, $(head -c 300 "$W/badaddr.out")"
+
+# a --root boot runs /etc/rc beside the console's shell (init.c), and both
+# load while the disk's reads let the other run (loader.c, loader_uva)
+cp --sparse=always .c4pc/pi/root.img "$W/rc.img"
+printf "echo 'echo rc-ran > /tmp/rcx' > /etc/rc\nshutdown\n" | ./c4pc-host -m 64 --mmu --disk "$W/rc.img" .c4pc/kernel/c4ix32.c4r --root hd0p1 > "$W/rc1.out" 2>&1
+printf 'cat /tmp/rcx\necho shell-up\nshutdown\n' | ./c4pc-host -m 64 --mmu --disk "$W/rc.img" .c4pc/kernel/c4ix32.c4r --root hd0p1 > "$W/rc2.out" 2>&1
+tr -d '\r' < "$W/rc2.out" > "$W/rc2.txt"
+grep -qx rc-ran "$W/rc2.txt" && grep -qx shell-up "$W/rc2.txt" && ! grep -q 'page fault' "$W/rc2.txt" &&
+  ok "root.img booted with an /etc/rc: it ran, and the console's shell is up beside it" ||
+  bad "root.img with an /etc/rc: $(grep -m2 'page fault\|cannot' "$W/rc2.txt")"
+rm -f "$W/rc.img"
+
+if [ -n "$PI" ]; then
+  echo "test-pi: on $PI"
+  R() { ssh -o BatchMode=yes -o ConnectTimeout=10 "$PI" "$@" 2> /dev/null; }
+  was=0; R '~/c4ix/c4ix-pi status' | grep -q '^running' && was=1
+  scp -q .c4pc/c4ix-pi.tgz "$PI:c4ix-pi.tgz" && R '[ -f ~/c4ix/root.img ] && [ -f ~/c4ix/authorized_keys ]' &&
+    ok "the bundle copied to $PI ($(du -h .c4pc/c4ix-pi.tgz | cut -f1)), ~/c4ix set up" || { bad "no bundle copied, or ~/c4ix not set up (c4ix-pi init)"; echo "test-pi: $pass passed, $fail failed"; exit 1; }
+  R '~/c4ix/c4ix-pi update ~/c4ix-pi.tgz; ~/c4ix/c4ix-pi start' > "$W/start.out"
+  ip=
+  for k in $(seq 90); do
+    ip=$(R '~/c4ix/c4ix-pi status' | sed -n 's/^address \([0-9.]*\).*/\1/p')
+    [ -n "$ip" ] && ping -c 1 -W 1 "$ip" > /dev/null 2>&1 && break
+    ip=; sleep 1
+  done
+  [ -n "$ip" ] && ok "C4IX is on the LAN at $ip (ping)" || { bad "no address answers ping: $(tail -3 "$W/start.out")"; echo "test-pi: $pass passed, $fail failed"; exit 1; }
+  SO=(-o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$W/known_hosts")
+  # sshd: until its port answers (it starts when the boot script runs)
+  for k in $(seq 60); do ssh "${SO[@]}" root@"$ip" true < /dev/null > /dev/null 2>&1 && break; sleep 2; done
+  t0=$(date +%s.%N)
+  ssh "${SO[@]}" root@"$ip" 'echo hi from $(hostname); exit 3' < /dev/null > "$W/a.out" 2> "$W/a.err"
+  st=$? t=$(echo "$(date +%s.%N) - $t0" | bc)
+  [ $st = 3 ] && grep -q '^hi from ' "$W/a.out" && ok "ssh root@$ip 'echo ...; exit 3': $(tr -d '\r' < "$W/a.out"), status 3, in ${t%???????} s" ||
+    bad "ssh root@$ip: status $st, $(head -c 200 "$W/a.out") $(head -c 300 "$W/a.err")"
+  printf '#include <stdio.h>\nint main(int argc, char **argv) {\n  int k, s = 0;\n  for (k = 1; k <= 100; k++) s += k * k;\n  printf("sum of squares %%d\\n", s);\n  return 7;\n}\n' > "$W/sq.c"
+  ssh "${SO[@]}" root@"$ip" 'cat > /tmp/sq.c' < "$W/sq.c" 2> "$W/c.err"
+  t0=$(date +%s.%N)
+  ssh "${SO[@]}" root@"$ip" 'cc -o /tmp/sq.c4r /tmp/sq.c && /tmp/sq.c4r' < /dev/null > "$W/c.out" 2>> "$W/c.err"
+  st=$? t=$(echo "$(date +%s.%N) - $t0" | bc)
+  [ $st = 7 ] && grep -q 'sum of squares 338350' "$W/c.out" && ok "a C program sent over ssh, cc'd there and run: 'sum of squares 338350', status 7, in ${t%???????} s" ||
+    bad "cc and run: status $st, $(head -c 200 "$W/c.out") $(head -c 300 "$W/c.err")"
+  head -c 200000 /dev/urandom > "$W/blob"
+  want=$(python3 -c 'import sys, zlib; print("%08x" % (zlib.crc32(open(sys.argv[1], "rb").read()) & 0xffffffff))' "$W/blob")
+  t0=$(date +%s.%N)
+  scp "${SO[@]}" -O "$W/blob" root@"$ip":/tmp/blob > "$W/scp.err" 2>&1 && scp "${SO[@]}" -O root@"$ip":/tmp/blob "$W/blob.back" >> "$W/scp.err" 2>&1
+  st=$? t=$(echo "$(date +%s.%N) - $t0" | bc)
+  there=$(ssh "${SO[@]}" root@"$ip" 'crc32 /tmp/blob' < /dev/null 2> /dev/null | tr -d '\r' | grep -io '[0-9a-f]\{8\}' | head -1 | tr A-F a-f)
+  cmp -s "$W/blob" "$W/blob.back" && [ "$there" = "$want" ] && ok "scp 200 KB there and back: the same bytes, crc32 $want there too, in ${t%???????} s" ||
+    bad "scp: status $st, crc32 there '$there' (want $want), $(head -c 300 "$W/scp.err")"
+  ssh-keyscan -t ed25519 "$ip" 2> /dev/null | awk '{ print $3 }' > "$W/key1"
+  R '~/c4ix/c4ix-pi stop; ~/c4ix/c4ix-pi start' > "$W/restart.out"
+  for k in $(seq 90); do ssh "${SO[@]}" root@"$ip" true < /dev/null > /dev/null 2>&1 && break; sleep 2; done
+  ssh-keyscan -t ed25519 "$ip" 2> /dev/null | awk '{ print $3 }' > "$W/key2"
+  [ -s "$W/key1" ] && cmp -s "$W/key1" "$W/key2" && ok "c4ix-pi stop and start: back, with the same host key" ||
+    bad "after stop and start: host key '$(cut -c1-20 "$W/key1")' then '$(cut -c1-20 "$W/key2")'; $(tail -2 "$W/restart.out")"
+  [ $was = 0 ] && R '~/c4ix/c4ix-pi stop' > /dev/null
+fi
+echo "test-pi: $pass passed, $fail failed"
+[ $fail = 0 ]

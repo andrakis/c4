@@ -350,6 +350,13 @@ out on the socket (c4pc-host) or paced with the time a frame cut short
 given back (cli.js, as the page's worker does for a key): TCP's timers
 mean the same on both ends.
 
+`c4pc-host --net lan:IFACE` (2026-12-12, docs/c4ix-pi.md) bridges the
+card onto the host's own Ethernet instead: a raw socket (AF_PACKET,
+CAP_NET_RAW) is the switch's PC card, as e1000 is in the bridged mode
+below, and the machine is a station of the LAN with a MAC of its own
+(06:...) and the LAN's DHCP lease. It is how C4IX is on the LAN from a
+Raspberry Pi.
+
 Machines' **Network** tab (Load) shows each machine's card: its address,
 frames in and out, drops, and bytes a second each way over the last minute
 (INFO's `net` and `netip`, from hv.c); Overview's net box the switch's

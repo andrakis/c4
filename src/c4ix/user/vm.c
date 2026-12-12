@@ -1431,6 +1431,7 @@ static char ssh_line[300];     // the line typed
 static char ssh_args[300];     // sshd's words, for ssh_add's lines
 static char ssh_mark[24];      // vmssh-N
 static char ssh_endm[32];      // vmssh-N-end
+static char ssh_out[400];      // a line of the answer as printed, "NAME: ..."
 static char *hexd = "0123456789abcdef";
 
 // guest ID's console as the hypervisor keeps it, its last bytes, into
@@ -1497,16 +1498,23 @@ static int ssh_run(int id, char *name, char *sshd) {
         if (!(b = find_in(glog_buf, ssh_mark)) || b[14] != 10) continue;
         b = b + 15;
         e = find_in(b, ssh_endm);
-        // the answer's whole lines so far, NAME's before each
+        // the answer's whole lines so far, NAME's before each: a line in
+        // one write, since on c4pc the hypervisor puts the guests' console
+        // lines on the same serial line (hv.c, guest_byte), whole, between
+        // any two of this machine's writes
         q = e ? e : b + ustrlen(b);
         p = b + shown;
         while (p < q) {
             k = 0;
             while (p + k < q && p[k] != 10) ++k;
             if (p + k == q && !e) break;
-            uprintf("%s: ", name);
-            write(STDOUT, p, k);
-            uprintf("\n");
+            st = ustpcpy(ssh_out, name) - ssh_out;
+            ssh_out[st++] = ':'; ssh_out[st++] = ' ';
+            step = k < (int)sizeof(ssh_out) - st - 1 ? k : (int)sizeof(ssh_out) - st - 1;
+            memcpy(ssh_out + st, p, step);
+            st = st + step;
+            ssh_out[st++] = 10;
+            write(STDOUT, ssh_out, st);
             p = p + k + (p + k < q);
         }
         shown = p - b;

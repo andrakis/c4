@@ -159,3 +159,39 @@ read from their start, as `/proc/meminfo` is (vfs.c, `vfs_proc`):
   kernel on the same host always gives the same id, so the id tells
   apart the builds that machines run. It is 0 where the host does not say
   where the image is.
+
+## For btop: a task's command line and start, /proc/net/dev, statvfs
+
+btop (ports/btop, B2 of the btop plan) shows each process's command line,
+how long it has run, and its threads, and Linux programs read the network's
+counts from `/proc/net/dev`. The kernel keeps what they need:
+
+- **A task's command line.** When a task is spawned (`ck_argv_copy`) or
+  execs (`sys_execve`), the kernel keeps its arguments joined by spaces, at
+  most 255 bytes (task.c, `task_set_cmdline`). `SYS_TASKARGS` (282) reads
+  one: `(id, buf, len)` copies task ID's line, or its name when it has none
+  (the kernel's tasks, a vfork child before it execs), and gives its length,
+  or -1 for no such task. `SYS_TOP` is now 283.
+- **When a task was made, and its thread group.** `SYS_CPUSTAT`'s records
+  (`struct cpustat_task`, cpustat.h) have two more words: `start`, the
+  machine's ms when the task was made, and `tgid`, a thread's leader's id
+  (its own id for any other task). top, ps and System Monitor read the
+  records through cpustat.h and are rebuilt with it.
+- **`/proc/net/dev`**, in Linux's form: two header lines, `lo` with its
+  packets, and with a card `net0`: bytes, packets, malformed (errs) and
+  dropped in, bytes and packets out; Linux's other columns are 0. The counts
+  are kernel words, printed unsigned, so they wrap at 4 GiB on a 32-bit
+  machine as c4exporter's do (net.c, `net_dev_text`).
+- **libc:** `statvfs` (sys/statvfs.h) gives a disk's counts from
+  `SYS_STATFS`; `/` in memory, which is on no disk, gives -1 and ENOSYS.
+  `fstatvfs` has no path to ask with and does the same. `getloadavg` reads
+  `/proc/loadavg`. printf prints a 64-bit machine's whole word for `%ld`,
+  `%lld`, `%lu`, `%llu`, `%lx` and `%lo` (c4lc's `unsigned int` is 32 bits
+  at both word sizes, which had cut them to their low 32 bits).
+  scanf stores `%lld` and `%llu` whole at 32 bits, and every integer
+  conversion as the 64-bit machine's word at 64 bits; it had kept 32 bits
+  of them too.
+- **`/proc/meminfo` where the host says nothing of its heap.** Its `heap`,
+  `used` and `free` lines come from words libjs gives (`C4IX_I_C4MJS`);
+  plain c4m gives none, and reading them there brought c4m down (`cat
+  /proc/meminfo`). There the file leaves those three lines out (vfs.c, `vfs_proc`).

@@ -335,9 +335,18 @@ static void scan_store(int *dst, int size, unsigned int v) {
     else *dst = v;
 }
 
+// a long long's conversion (ll), and on a 64-bit machine a word's (none or
+// l), stored whole from VV: a 32-bit machine's long long is two words, the
+// low one first
+static void scan_store64(int *dst, int size, long long vv) {
+    if (sizeof(int) == 8) *dst = (int)vv;
+    else { dst[0] = (int)vv; dst[1] = (int)(vv >> 16 >> 16); }
+}
+
 static int scan_core(struct src *r, char *fmt, int *ap) {
     int done, c, skip, width, size, conv, base, neg, digits, d, k, inv, lo, hi;
     unsigned int v;
+    long long vv;
     char *p, *q;
     char set[256];
     char text[80];
@@ -453,6 +462,7 @@ static int scan_core(struct src *r, char *fmt, int *ap) {
         k = 0;
         neg = 0;
         v = 0;
+        vv = 0;
         digits = 0;
         c = src_get(r);
         if ((c == '-' || c == '+') && k < width) { neg = c == '-'; ++k; c = src_get(r); }
@@ -467,14 +477,19 @@ static int scan_core(struct src *r, char *fmt, int *ap) {
         } else if (base == 0) base = 10;
         while (k < width && (d = scan_digit(c, base)) >= 0) {
             v = v * base + d;
+            vv = vv * base + d;
             ++digits;
             ++k;
             c = src_get(r);
         }
         src_unget(r, c);
         if (!digits) return c == EOF && done == 0 ? EOF : done;
-        if (neg) v = -v;
-        if (!skip) { scan_store(va_arg(ap, int *), size == 4 ? 0 : size, v); ++done; }
+        if (neg) { v = -v; vv = 0 - vv; }
+        if (!skip) {
+            if (size == 3 || (sizeof(int) == 8 && (size == 0 || size == 4))) scan_store64(va_arg(ap, int *), size, vv);
+            else scan_store(va_arg(ap, int *), size == 4 ? 0 : size, v);
+            ++done;
+        }
     }
     return done;
 }
@@ -689,6 +704,21 @@ static int fmt_core(struct sink *k, char *fmt, int *ap) {
         c = *fmt++;
         hi = 0;
         if (ll && (c == 'd' || c == 'i' || c == 'u' || c == 'x' || c == 'X' || c == 'o')) hi = va_arg(ap, unsigned int);
+        // a 64-bit machine's word, which every length is there: its two
+        // halves (unsigned int is 32 bits at both word sizes), the
+        // magnitude of a negative %d
+        if (sizeof(int) == 8 && (c == 'd' || c == 'i' || c == 'u' || c == 'x' || c == 'X' || c == 'o')) {
+            v = va_arg(ap, int);
+            n = 0;
+            if ((c == 'd' || c == 'i') && v < 0) { n = 1; v = 0 - v; }
+            hi = (v >> 16 >> 16) & 0xFFFFFFFF;
+            lo = v & 0xFFFFFFFF;
+            if (c == 'd' || c == 'i') fmt_int(k, hi, lo, n, 10, 0, left, zero, plus, space, 0, width, prec);
+            else if (c == 'u') fmt_int(k, hi, lo, 0, 10, 0, left, zero, 0, 0, 0, width, prec);
+            else if (c == 'o') fmt_int(k, hi, lo, 0, 8, 0, left, zero, 0, 0, alt, width, prec);
+            else fmt_int(k, hi, lo, 0, 16, c == 'X', left, zero, 0, 0, alt, width, prec);
+            continue;
+        }
         if (c == 'd' || c == 'i') {
             v = va_arg(ap, int);
             if (ll) {

@@ -239,7 +239,12 @@ enum {
     // args[0] a TTY_* operation, args[1] an fd (a pid for the session
     // ones), args[2] its argument.
     SYS_TTY = 281,
-    SYS_TOP = 282          // one past the last: sched_trap's range check
+    // a task's command line (sys.c, sys_taskargs): task args[0]'s argv
+    // joined by spaces, as it was spawned or exec'd, into args[1], at most
+    // args[2] bytes with the 0; its length, or -1 for no such task. A task
+    // with none (the kernel's, a vfork child) gives its name.
+    SYS_TASKARGS = 282,
+    SYS_TOP = 283          // one past the last: sched_trap's range check
 };
 // SYS_TTY's operations. On an fd: whether it is a pty's slave (1) or
 // master (2), 0 neither; its termios, TW_WORDS words at args[2] (TW_*), read
@@ -892,6 +897,8 @@ struct task {
     int  al_at;                // SYS_ALARM: __time() value of its SIGALRM, 0 none (sched_alarm)
     int  al_every;             // ... and again every so many ms after, 0 once
     int  exe;                  // char *: its image's absolute path, the kernel's (sys_abspath), 0 a vfork child's or a thread's
+    int  cmdline;              // char *: its argv joined by spaces, the kernel's (task_set_cmdline), 0 none (SYS_TASKARGS)
+    int  born;                 // __time() when it was made
     int  argv_vec;             // char ** owned by this task, 0 if not owned
     int  argv_data;            // char *  backing store for the above
     int  ublocks;              // int * : its SYS_SBRK / malloc blocks (task_ualloc), freed with it
@@ -1026,6 +1033,8 @@ struct cpustat_task {
     long long kernel;          // cycles the handler spent on it
     int mem;                   // bytes it holds: image, stack, library data, allocations
     int cpu;                   // the CPU running it, -1 if none is
+    int start;                 // __time() when it was made
+    int tgid;                  // a thread's leader's id; its own id otherwise
     char name[TASK_NAME_MAX];
 };
 
@@ -1061,6 +1070,9 @@ int          task_strvec(char **v, int n, int *pvec, int *pdata);
 void         task_drop_image(struct task *t);   // execve: free its image, libraries and heap
 void         task_unborrow(struct task *t);     // a vfork child is done with its parent's memory
 struct task *task_get(int id);
+enum { NET_DEV_MAX = 640 };
+int net_dev_text(char *p);       // /proc/net/dev (net.c)
+void task_set_cmdline(struct task *t, int argc, char **argv);   // T's command line (cmdline) from ARGV, the kernel's to read
 int sched_affinity(int id, int mask);
 void sched_softpin(struct task *t);
 int sched_nice(int id, int nice);

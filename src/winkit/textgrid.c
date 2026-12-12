@@ -86,6 +86,8 @@ struct tgrid *tg_new(int win) {
     clear(t, 0, t->rows * t->cols);
     t->fg = 7; t->cursor = 1;
     t->bot = t->rows - 1; t->sfg = 7;
+    t->u8n = 0; t->u8got = 0;
+    t->mmode = 0; t->msgr = 0; t->mbtn = 0 - 1; t->mcol = 1; t->mrow = 1;
     return t;
 }
 
@@ -302,15 +304,101 @@ static int tg_acs_ascii(int c) {
     if (c == '`' || c == 'a' || c == 'h') return '#';
     return '+';
 }
+int tg_cell_text(int c) {
+    if (!(c & TG_ACS)) return c & 255;
+    if (c & TG_BRL) return c & 255 ? '.' : ' ';
+    if (c & TG_SYM) {
+        c = c & 255;
+        if (c == TG_S_UP || c == TG_S_UPA) return '^';
+        if (c == TG_S_DOWN || c == TG_S_DOWNA) return 'v';
+        if (c == TG_S_LEFTA || c == TG_S_RETURN) return '<';
+        if (c == TG_S_RIGHTA) return '>';
+        if (c >= TG_S_ARC && c < TG_S_ARC + 4) return '+';
+        if (c >= TG_S_SUP) return '0' + c - TG_S_SUP;
+        if (c >= 17 && c <= 19) return ':';                        // shades
+        return '#';
+    }
+    return tg_acs_ascii(c & 255);
+}
 
-static void putc_(struct tgrid *t, int c) {
-    c = c & 255;
-    if (t->g0 && c >= 96 && c <= 126) c = tg_acs_cell(c);
+// a cell, its character and its kind (TG_ACS and the rest) in C
+static void put_cell(struct tgrid *t, int c) {
     if (t->wrap) newline(t);
     t->cell[t->cy * t->cols + t->cx] = c | attr(t);
     t->rowok[t->cy] = 0;
     ++t->cx;
     if (t->cx >= t->cols) { t->cx = t->cols - 1; t->wrap = !t->nowrap; }
+}
+static void putc_(struct tgrid *t, int c) {
+    c = c & 255;
+    if (t->g0 && c >= 96 && c <= 126) c = tg_acs_cell(c);
+    put_cell(t, c);
+}
+
+// ---- UTF-8 (B6 of plan-btop.md) ----
+// Output is UTF-8. A character past ASCII is the cell nearest it: Latin-1
+// as itself (the font has it), box drawing as DEC's line drawing (heavy
+// and double lines as light), braille, blocks, shades, quadrants, arrows,
+// triangles, rounded corners and superscript digits as drawn cells
+// (TG_BRL, TG_SYM), a few punctuation marks as ASCII, and any other as
+// "?", two for a wide one (wcwidth's East Asian ranges). Bytes that are
+// not UTF-8 are Latin-1, as all bytes were before.
+// U+2552 to U+256C, the double lines' corners, tees and cross
+static char *tg_dbl = "lllkkkmmmjjjtttuuuwwwvvvnnn";
+static int tg_box(int u) {
+    if (u == 0x2500 || u == 0x2501 || u == 0x2550 || u == 0x2504 || u == 0x2505 || u == 0x2508 || u == 0x2509 || u == 0x254c || u == 0x254d) return 'q';
+    if (u == 0x2502 || u == 0x2503 || u == 0x2551 || u == 0x2506 || u == 0x2507 || u == 0x250a || u == 0x250b || u == 0x254e || u == 0x254f) return 'x';
+    if (u >= 0x250c && u <= 0x250f) return 'l';
+    if (u >= 0x2510 && u <= 0x2513) return 'k';
+    if (u >= 0x2514 && u <= 0x2517) return 'm';
+    if (u >= 0x2518 && u <= 0x251b) return 'j';
+    if (u >= 0x251c && u <= 0x2523) return 't';
+    if (u >= 0x2524 && u <= 0x252b) return 'u';
+    if (u >= 0x252c && u <= 0x2533) return 'w';
+    if (u >= 0x2534 && u <= 0x253b) return 'v';
+    if (u >= 0x253c && u <= 0x254b) return 'n';
+    if (u >= 0x2552 && u <= 0x256c) return tg_dbl[u - 0x2552];
+    if (u >= 0x2574 && u <= 0x257f) return (u & 1) ? 'x' : 'q';    // half lines
+    return 0;
+}
+static int tg_symbol(int u) {
+    if (u >= 0x2580 && u <= 0x259f) return u - 0x2580;
+    if (u == 0x25a0 || u == 0x25aa) return TG_S_SQUARE;
+    if (u == 0x25b2 || u == 0x25b4) return TG_S_UP;
+    if (u == 0x25bc || u == 0x25be) return TG_S_DOWN;
+    if (u >= 0x2190 && u <= 0x2193) return TG_S_LEFTA + u - 0x2190;
+    if (u == 0x21b5) return TG_S_RETURN;
+    if (u >= 0x256d && u <= 0x2570) return TG_S_ARC + u - 0x256d;
+    if (u == 0x2070) return TG_S_SUP;
+    if (u >= 0x2074 && u <= 0x2079) return TG_S_SUP + u - 0x2070;
+    return 0 - 1;
+}
+static int tg_wide(int u) {
+    return (u >= 0x1100 && u <= 0x115f) || (u >= 0x2e80 && u <= 0xa4cf && u != 0x303f) ||
+        (u >= 0xac00 && u <= 0xd7a3) || (u >= 0xf900 && u <= 0xfaff) || (u >= 0xfe30 && u <= 0xfe4f) ||
+        (u >= 0xff00 && u <= 0xff60) || (u >= 0xffe0 && u <= 0xffe6) || (u >= 0x1f300 && u <= 0x1f64f) ||
+        (u >= 0x1f900 && u <= 0x1f9ff) || (u >= 0x20000 && u <= 0x3fffd);
+}
+static void tg_putu(struct tgrid *t, int u) {
+    int k;
+    if (u < 256) { putc_(t, u); return; }
+    if (u >= 0x2800 && u <= 0x28ff) { put_cell(t, (u & 255) | TG_ACS | TG_BRL); return; }
+    if ((k = tg_box(u))) { put_cell(t, k | TG_ACS); return; }
+    if ((k = tg_symbol(u)) >= 0) { put_cell(t, k | TG_ACS | TG_SYM); return; }
+    if ((u >= 0x300 && u <= 0x36f) || (u >= 0x200b && u <= 0x200f) || (u >= 0xfe00 && u <= 0xfe0f)) return;   // no width
+    if (u == 0x2022 || u == 0x2219 || u == 0x22c5) { putc_(t, 183); return; }   // bullets: the middle dot
+    if (u == 0x2010 || u == 0x2011 || u == 0x2013 || u == 0x2014 || u == 0x2212) { putc_(t, '-'); return; }
+    if (u == 0x2018 || u == 0x2019) { putc_(t, 39); return; }
+    if (u == 0x201c || u == 0x201d) { putc_(t, 34); return; }
+    putc_(t, '?');
+    if (tg_wide(u)) putc_(t, '?');
+}
+// the bytes of a character cut short: as Latin-1
+static void tg_u8flush(struct tgrid *t) {
+    int k;
+    k = 0;
+    while (k < t->u8got) { putc_(t, t->u8b[k]); ++k; }
+    t->u8n = 0; t->u8got = 0;
 }
 
 // ESC 7 and ESC 8 (CSI s and u): the cursor, its colours and its character set
@@ -334,6 +422,8 @@ static void tg_mode(struct tgrid *t, int n, int on) {
         if (on) { tg_save(t); tg_screen(t, 1); }
         else { tg_screen(t, 0); tg_restore(t); }
     }
+    else if (n == 1000 || n == 1002 || n == 1003) { t->mmode = on ? n : 0; t->mbtn = 0 - 1; }
+    else if (n == 1006) t->msgr = on;
 }
 
 // What the grid says back, through the window's code: ESC [ ROW ; COL R
@@ -472,6 +562,8 @@ static void tg_reset(struct tgrid *t) {
     t->top = 0; t->bot = t->rows - 1;
     t->nowrap = 0; t->appcur = 0; t->g0 = 0; t->cursor = 1;
     t->fg = 7; t->bg = 0; t->bold = 0; t->rev = 0;
+    t->u8n = 0; t->u8got = 0;
+    t->mmode = 0; t->msgr = 0; t->mbtn = 0 - 1;
     clear(t, 0, t->rows * t->cols);
     t->cx = 0; t->cy = 0; t->wrap = 0;
     tg_save(t);
@@ -486,6 +578,23 @@ void tg_feed(struct tgrid *t, char *buf, int n) {
     while (i < n) {
         c = buf[i] & 255;
         ++i;
+        if (t->u8n) {
+            if (c >= 128 && c < 192) {
+                t->u8cp = (t->u8cp << 6) | (c & 63);
+                t->u8b[t->u8got] = c;
+                ++t->u8got;
+                if (t->u8got == t->u8n) {
+                    t->u8n = 0; t->u8got = 0;
+                    // too long a form, or past Unicode: its bytes as Latin-1 would be
+                    // as wrong; "?"
+                    tg_putu(t, t->u8cp > 0x10ffff || (t->u8b[0] == 224 && t->u8cp < 0x800) || (t->u8b[0] == 240 && t->u8cp < 0x10000) ? '?' : t->u8cp);
+                }
+                grid = 1;
+                continue;
+            }
+            tg_u8flush(t);
+            grid = 1;
+        }
         if (t->esc == 1) {
             t->esc = 0;
             if (c == '[') { t->esc = 2; t->np = 0; t->priv = 0; t->param[0] = 0; }
@@ -536,6 +645,11 @@ void tg_feed(struct tgrid *t, char *buf, int n) {
         else if (c == 13) { t->cx = 0; t->wrap = 0; }
         else if (c == 8) { if (t->cx > 0) --t->cx; t->wrap = 0; }
         else if (c == 9) { t->cx = (t->cx + 8) & ~7; if (t->cx >= t->cols) t->cx = t->cols - 1; }
+        else if (c >= 194 && c <= 244) {        // a UTF-8 character's first byte
+            t->u8n = c < 224 ? 2 : c < 240 ? 3 : 4;
+            t->u8got = 1; t->u8b[0] = c;
+            t->u8cp = c & (c < 224 ? 31 : c < 240 ? 15 : 7);
+        }
         else if (c >= 32) putc_(t, c);
     }
     if (grid) wk_invalidate(t->win, 0, 0, 0, 0);
@@ -723,6 +837,68 @@ void tg_mouse(struct tgrid *t, int ev, int x, int y) {
     }
 }
 
+// ---- mouse reports (B6 of plan-btop.md) ----------------------------------------------
+//
+// xterm's: a press as button 0, 1 or 2, a release as 3 (or, in the
+// ESC [ < form, as the button with "m" for "M"), a move with a button held
+// as 32 + it (1002) and with none as 35 (1003 only), the wheel as 64 up and
+// 65 down; with 8 for Alt and 16 for Ctrl added. Columns and rows from 1.
+// The plain form, ESC [ M and three bytes of 32 + each, stops at 223.
+static int tg_dec(char *b, int n, int v) {
+    int d;
+    d = 1;
+    while (d * 10 <= v) d = d * 10;
+    while (d) { b[n] = '0' + v / d % 10; ++n; d = d / 10; }
+    return n;
+}
+int tg_mouse_report(struct tgrid *t, int ev, int x, int y, int b, int mods) {
+    char s[32];
+    int n, code, col, row;
+    if (!t->mmode) return 0;
+    if (!t->reply) return 1;
+    if (ev == E_WHEEL) {
+        if (!y) return 1;
+        code = y < 0 ? 64 : 65;
+        col = t->mcol; row = t->mrow;
+    }
+    else {
+        col = x / CW + 1; row = y / CH + 1;
+        if (col < 1) col = 1;
+        if (col > t->cols) col = t->cols;
+        if (row < 1) row = 1;
+        if (row > t->rows) row = t->rows;
+        if (ev == E_MOVE && col == t->mcol && row == t->mrow) return 1;   // the same cell
+        t->mcol = col; t->mrow = row;
+        if (ev == E_DOWN || ev == E_DBL) { code = b; t->mbtn = b; }
+        else if (ev == E_UP) {
+            if (t->mbtn < 0) return 1;
+            code = t->msgr ? t->mbtn : 3;
+            b = t->mbtn;
+            t->mbtn = 0 - 1;
+        }
+        else if (ev == E_MOVE) {
+            if (t->mmode == 1000 || (t->mmode == 1002 && t->mbtn < 0)) return 1;
+            code = 32 + (t->mbtn >= 0 ? t->mbtn : 3);
+        }
+        else return 1;
+    }
+    code = code | mods;
+    s[0] = 27; s[1] = '[';
+    if (t->msgr) {
+        s[2] = '<'; n = 3;
+        n = tg_dec(s, n, code); s[n] = ';'; ++n;
+        n = tg_dec(s, n, col); s[n] = ';'; ++n;
+        n = tg_dec(s, n, row);
+        s[n] = ev == E_UP ? 'm' : 'M'; ++n;
+    }
+    else {
+        if (col > 223 || row > 223) return 1;
+        s[2] = 'M'; s[3] = 32 + code; s[4] = 32 + col; s[5] = 32 + row; n = 6;
+    }
+    t->reply(t->ctx, s, n);
+    return 1;
+}
+
 // ---- the selection --------------------------------------------------------------------
 //
 // Lines are numbered from the grid's first: line nscr is the grid's top
@@ -808,8 +984,7 @@ int tg_copy(struct tgrid *t, int all) {
         if ((row = row_of(t, l)) && (all || sel_cols(t, l, &a, &b))) {
             start = n;
             while (a <= b) {
-                v = row[a] & 255;
-                if (row[a] & TG_ACS) v = tg_acs_ascii(v);
+                v = tg_cell_text(row[a]);
                 s[n] = v >= 32 && v < 127 ? v : ' ';
                 ++n; ++a;
             }
@@ -854,7 +1029,7 @@ static void row_build(struct tgrid *t, int r) {
         g = (row[c] >> 24) & 1;
         start = c;
         blank = 1;
-        while (c < t->cols && ((row[c] >> 8) & 255) == f && ((row[c] >> 24) & 1) == g) { if ((row[c] & 255) != ' ') blank = 0; ++c; }
+        while (c < t->cols && ((row[c] >> 8) & 255) == f && ((row[c] >> 24) & 1) == g) { if ((row[c] & 255) != ' ' || g) blank = 0; ++c; }
         if (!blank) {
             if (k == RUNMAX) { t->rowk[r] = 0 - 1; t->rowok[r] = 1; return; }
             run[3 * k] = start; run[3 * k + 1] = c - start; run[3 * k + 2] = ((1 + g) << 8) | f;
@@ -911,10 +1086,105 @@ static void tg_acs_glyph(int x, int y, int c, int rgb) {
     if (m & 4) d_rect(mx, y, 1, my - y + 1, rgb);
     if (m & 8) d_rect(mx, my, 1, y + CH - my, rgb);
 }
+// A braille cell: its dots, two across and four down (U+2800's bits: 1,
+// 2, 4 and 64 the left column, 8, 16, 32 and 128 the right)
+static void tg_braille(int x, int y, int d, int rgb) {
+    int w, h, x0, x1, k;
+    w = CW / 4; if (w < 1) w = 1;
+    h = CH / 8; if (h < 1) h = 1;
+    x0 = x + CW / 4 - w / 2; x1 = x + 3 * CW / 4 - w / 2;
+    k = 0;
+    while (k < 3) {
+        if (d & (1 << k)) d_rect(x0, y + (2 * k + 1) * CH / 8 - h / 2, w, h, rgb);
+        if (d & (8 << k)) d_rect(x1, y + (2 * k + 1) * CH / 8 - h / 2, w, h, rgb);
+        ++k;
+    }
+    if (d & 64) d_rect(x0, y + 7 * CH / 8 - h / 2, w, h, rgb);
+    if (d & 128) d_rect(x1, y + 7 * CH / 8 - h / 2, w, h, rgb);
+}
+// The quadrants U+2596 to U+259F, as 'a' + their quarters: 1 upper left,
+// 2 upper right, 4 lower left, 8 lower right
+static char *tg_quads = "eibnjhlcgo";
+static char tg_sup[2];
+// A symbol cell (TG_S_*)
+static void tg_symbol_glyph(int x, int y, int k, int rgb) {
+    int w2, h2, e, i, n, w, mx, my;
+    w2 = CW / 2; h2 = CH / 2;
+    mx = x + CW / 2 - 1; my = y + CH / 2 - 1;
+    if (k == 0) { d_rect(x, y, CW, h2, rgb); return; }                          // upper half
+    if (k >= 1 && k <= 8) { e = CH * k / 8; d_rect(x, y + CH - e, CW, e, rgb); return; }   // lower eighths to full
+    if (k >= 9 && k <= 15) { e = CW * (16 - k) / 8; d_rect(x, y, e, CH, rgb); return; }   // left seven eighths to one
+    if (k == 16) { d_rect(x + w2, y, CW - w2, CH, rgb); return; }               // right half
+    if (k >= 17 && k <= 19) {                  // light, medium, dark shade: 1, 2 or 3 rows in 4
+        i = 0;
+        while (i < CH) { d_rect(x, y + i, CW, k - 16, rgb); i = i + 4; }
+        return;
+    }
+    if (k == 20) { d_rect(x, y, CW, CH / 8, rgb); return; }                     // upper eighth
+    if (k == 21) { d_rect(x + CW - CW / 8, y, CW / 8, CH, rgb); return; }       // right eighth
+    if (k >= 22 && k <= 31) {
+        e = tg_quads[k - 22] - 'a';
+        if (e & 1) d_rect(x, y, w2, h2, rgb);
+        if (e & 2) d_rect(x + w2, y, CW - w2, h2, rgb);
+        if (e & 4) d_rect(x, y + h2, w2, CH - h2, rgb);
+        if (e & 8) d_rect(x + w2, y + h2, CW - w2, CH - h2, rgb);
+        return;
+    }
+    if (k == TG_S_SQUARE) { e = CW - 2; d_rect(x + 1, y + (CH - e) / 2, e, e, rgb); return; }
+    if (k == TG_S_UP || k == TG_S_DOWN) {
+        n = CW / 2; e = CH / 8; if (e < 1) e = 1;
+        i = 0;
+        while (i < n) {
+            w = 2 * (k == TG_S_UP ? i + 1 : n - i);
+            d_rect(x + w2 - w / 2, y + h2 - n * e / 2 + i * e, w, e, rgb);
+            ++i;
+        }
+        return;
+    }
+    if (k == TG_S_UPA || k == TG_S_DOWNA) {
+        d_rect(mx, y + 3, 1, CH - 6, rgb);
+        i = 1;
+        while (i < 4) {
+            d_rect(mx - i, k == TG_S_UPA ? y + 3 + i : y + CH - 4 - i, 2 * i + 1, 1, rgb);
+            ++i;
+        }
+        return;
+    }
+    if (k == TG_S_LEFTA || k == TG_S_RIGHTA || k == TG_S_RETURN) {
+        d_rect(x + 1, my, CW - 2, 1, rgb);
+        if (k == TG_S_RETURN) d_rect(x + CW - 2, y + 3, 1, my - y - 2, rgb);
+        i = 1;
+        while (i < 4) {
+            d_rect(k == TG_S_RIGHTA ? x + CW - 2 - i : x + 1 + i, my - i, 1, 2 * i + 1, rgb);
+            ++i;
+        }
+        return;
+    }
+    if (k >= TG_S_ARC && k < TG_S_ARC + 4) {
+        // a corner with its point cut: down and right, down and left, up
+        // and left, up and right
+        k = k - TG_S_ARC;
+        if (k == 0 || k == 3) d_rect(mx + 1, my, x + CW - mx - 1, 1, rgb);
+        else d_rect(x, my, mx - x, 1, rgb);
+        if (k == 0 || k == 1) d_rect(mx, my + 1, 1, y + CH - my - 1, rgb);
+        else d_rect(mx, y, 1, my - y, rgb);
+        return;
+    }
+    if (k >= TG_S_SUP && k < TG_S_SUP + 10) {     // a superscript: the digit small and high
+        tg_sup[0] = '0' + k - TG_S_SUP; tg_sup[1] = 0;
+        d_textn(x + 1, y, rgb, TG_FONT * 2 / 3, F_MONO, CW, tg_sup, 1);
+    }
+}
 static void tg_acs_cells(int *row, int n, int x, int y, int rgb) {
-    int i;
+    int i, c;
     i = 0;
-    while (i < n) { tg_acs_glyph(x + i * CW, y, row[i] & 255, rgb); ++i; }
+    while (i < n) {
+        c = row[i];
+        if (c & TG_BRL) tg_braille(x + i * CW, y, c & 255, rgb);
+        else if (c & TG_SYM) tg_symbol_glyph(x + i * CW, y, c & 255, rgb);
+        else tg_acs_glyph(x + i * CW, y, c & 255, rgb);
+        ++i;
+    }
 }
 
 // A row from its cells, at screen row r: the grid's own, or one from the
@@ -983,7 +1253,7 @@ void tg_draw(struct tgrid *t, int ox, int oy, int focused) {
             d_rect(ox + k * CW, oy + r * CH, (n - k + 1) * CW, CH, tg_pal[7]);
             g = 0;
             while (k + g <= n) {
-                tmp[g] = run[k + g] & TG_ACS ? tg_acs_ascii(run[k + g] & 255) : run[k + g] & 255;
+                tmp[g] = tg_cell_text(run[k + g]);
                 if (tmp[g] < 32 || tmp[g] > 126) tmp[g] = ' ';
                 ++g;
             }

@@ -787,6 +787,12 @@ void term_mouse(struct win *w, int ev, int x, int y, int cw, int ch) {
     t = T(w);
     if (!t->g) return;
     if (!t->gfx) {
+        // a program that asked for the mouse (ESC [ ? 1000 h and on) has
+        // it over the grid, the wheel too; with Shift held the grid
+        // selects, as xterm's does
+        if (!(wk.mods & M_SHIFT) && !ui_scroll_active() && (ev == E_WHEEL || x < t->g->cols * TG_CW + 4) &&
+            tg_mouse_report(t->g, ev, x - 2, ev == E_WHEEL ? y : y - 2, wm_button & 7,
+                            ((wk.mods & M_ALT) ? 8 : 0) | ((wk.mods & M_CTRL) ? 16 : 0))) return;
         // the grid selects, its scroll bar scrolls
         if (ev == E_WHEEL || ui_scroll_active() || (ev != E_UP && x >= t->g->cols * TG_CW + 4)) { tg_mouse(t->g, ev, x, y); return; }
         tg_select(t->g, ev, x - 2, y - 2, (wk.mods & M_ALT) != 0);

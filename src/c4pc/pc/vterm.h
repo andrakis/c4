@@ -34,6 +34,7 @@ typedef struct vterm {
   /* what the terminal says back (ESC [ 6 n): to the program's keyboard, or 0 for nowhere */
   void (*reply)(void *ctx, const char *s, int n);
   void *ctx;
+  int u8n, u8got, u8cp; uint8_t u8b[4];   /* a UTF-8 character being read (vt_putu) */
 } vterm;
 
 static inline int vt_bot(vterm *v) { return v->bot1 ? v->bot1 - 1 : VT_ROWS - 1; }
@@ -46,6 +47,7 @@ static inline void vt_init(vterm *v, volatile uint16_t *mirror) {
   v->x = v->y = 0; v->attr = 0x0700; v->esc = v->n = v->priv = 0; v->mirror = mirror;
   v->top = 0; v->bot1 = 0; v->wrap = v->nowrap = v->appcur = v->hide = v->g0 = v->alt = 0;
   v->sx = v->sy = v->sg0 = 0; v->sattr = 0x0700;
+  v->u8n = v->u8got = v->u8cp = 0;
   for (int i = 0; i < VT_CELLS; i++) v->cells[i] = v->other[i] = 0x0700 | ' ';
   vt_show(v, 0, VT_CELLS);
 }
@@ -197,8 +199,99 @@ static inline void vt_char(vterm *v, int c) {
   if (v->x < VT_COLS - 1) v->x++;
   else if (!v->nowrap) v->wrap = 1;
 }
+/* UTF-8 (B6 of plan-btop.md): a character past ASCII as CP437's nearest
+ * glyph -- Latin-1's letters and signs that CP437 has; box drawing, single
+ * lines (heavy and rounded ones as light and square) and double; blocks,
+ * shades, quadrants and braille by how much of the cell they fill; the
+ * square, triangles and arrows -- and "?" for the rest, two for a wide
+ * one. Bytes that are not UTF-8 are CP437's own, as all bytes were before. */
+static const uint8_t vt_lat1[96] = {   /* U+00A0 to U+00FF */
+  0xff, 0xad, 0x9b, 0x9c, '?', 0x9d, '|', 0x15, '"', 'c', 0xa6, 0xae, 0xaa, '-', 'r', '-',
+  0xf8, 0xf1, 0xfd, '3', '\'', 0xe6, 0x14, 0xfa, ',', '1', 0xa7, 0xaf, 0xac, 0xab, '?', 0xa8,
+  'A', 'A', 'A', 'A', 0x8e, 0x8f, 0x92, 0x80, 'E', 0x90, 'E', 'E', 'I', 'I', 'I', 'I',
+  'D', 0xa5, 'O', 'O', 'O', 'O', 0x99, 'x', 'O', 'U', 'U', 'U', 0x9a, 'Y', '?', 0xe1,
+  0x85, 0xa0, 0x83, 'a', 0x84, 0x86, 0x91, 0x87, 0x8a, 0x82, 0x88, 0x89, 0x8d, 0xa1, 0x8c, 0x8b,
+  '?', 0xa4, 0x95, 0xa2, 0x93, 'o', 0x94, 0xf6, 'o', 0x97, 0xa3, 0x96, 0x81, 'y', '?', 0x98 };
+static const uint8_t vt_box2[27] = {   /* U+2552 to U+256C: the double lines' corners, tees, cross */
+  0xd5, 0xd6, 0xc9, 0xb8, 0xb7, 0xbb, 0xd4, 0xd3, 0xc8, 0xbe, 0xbd, 0xbc, 0xc6, 0xc7, 0xcc,
+  0xb5, 0xb6, 0xb9, 0xd1, 0xd2, 0xcb, 0xcf, 0xd0, 0xca, 0xd8, 0xd7, 0xce };
+static const uint8_t vt_blocks[32] = {   /* U+2580 to U+259F */
+  0xdf, '_', '_', 0xdc, 0xdc, 0xdc, 0xdb, 0xdb, 0xdb, 0xdb, 0xdb, 0xdd, 0xdd, 0xdd, 0xdd, '|',
+  0xde, 0xb0, 0xb1, 0xb2, 0xdf, 0xde, 0xdc, 0xdc, 0xdf, 0xdb, 0xb1, 0xdb, 0xdb, 0xdf, 0xb1, 0xdb };
+static inline int vt_cp437(int u) {
+  if (u < 0xa0) return u < 0x80 ? u : '?';
+  if (u < 0x100) return vt_lat1[u - 0xa0];
+  if (u == 0x2500 || u == 0x2501 || u == 0x2504 || u == 0x2505 || u == 0x2508 || u == 0x2509 || u == 0x254c || u == 0x254d) return 0xc4;
+  if (u == 0x2502 || u == 0x2503 || u == 0x2506 || u == 0x2507 || u == 0x250a || u == 0x250b || u == 0x254e || u == 0x254f) return 0xb3;
+  if ((u >= 0x250c && u <= 0x250f) || u == 0x256d) return 0xda;
+  if ((u >= 0x2510 && u <= 0x2513) || u == 0x256e) return 0xbf;
+  if ((u >= 0x2514 && u <= 0x2517) || u == 0x2570) return 0xc0;
+  if ((u >= 0x2518 && u <= 0x251b) || u == 0x256f) return 0xd9;
+  if (u >= 0x251c && u <= 0x2523) return 0xc3;
+  if (u >= 0x2524 && u <= 0x252b) return 0xb4;
+  if (u >= 0x252c && u <= 0x2533) return 0xc2;
+  if (u >= 0x2534 && u <= 0x253b) return 0xc1;
+  if (u >= 0x253c && u <= 0x254b) return 0xc5;
+  if (u == 0x2550) return 0xcd;
+  if (u == 0x2551) return 0xba;
+  if (u >= 0x2552 && u <= 0x256c) return vt_box2[u - 0x2552];
+  if (u >= 0x2574 && u <= 0x257f) return u & 1 ? 0xb3 : 0xc4;
+  if (u >= 0x2580 && u <= 0x259f) return vt_blocks[u - 0x2580];
+  if (u >= 0x2800 && u <= 0x28ff) {   /* braille: by its dots */
+    int n = 0; for (int d = u & 0xff; d; d >>= 1) n += d & 1;   /* no libgcc on the bare PC: no popcount */
+    return n == 0 ? ' ' : n <= 2 ? 0xb0 : n <= 5 ? 0xb1 : n <= 7 ? 0xb2 : 0xdb;
+  }
+  if (u == 0x25a0 || u == 0x25aa) return 0xfe;
+  if (u == 0x25b2 || u == 0x25b4) return 0x1e;
+  if (u == 0x25bc || u == 0x25be) return 0x1f;
+  if (u == 0x25ba || u == 0x25b6) return 0x10;
+  if (u == 0x25c4 || u == 0x25c0) return 0x11;
+  if (u == 0x2190) return 0x1b;
+  if (u == 0x2191) return 0x18;
+  if (u == 0x2192) return 0x1a;
+  if (u == 0x2193) return 0x19;
+  if (u == 0x21b5) return 0x11;
+  if (u == 0x2022) return 0x07;
+  if (u == 0x2219 || u == 0x22c5) return 0xfa;
+  if (u == 0x2070) return '0';
+  if (u >= 0x2074 && u <= 0x2079) return '0' + u - 0x2070;
+  if (u == 0x207f) return 0xfc;
+  if (u == 0x2010 || u == 0x2011 || u == 0x2013 || u == 0x2014 || u == 0x2212) return '-';
+  if (u == 0x2018 || u == 0x2019) return '\'';
+  if (u == 0x201c || u == 0x201d) return '"';
+  return '?';
+}
+static inline void vt_char(vterm *v, int c);
+static inline void vt_putu(vterm *v, int u) {
+  if ((u >= 0x300 && u <= 0x36f) || (u >= 0x200b && u <= 0x200f) || (u >= 0xfe00 && u <= 0xfe0f)) return;
+  vt_char(v, vt_cp437(u));
+  if ((u >= 0x1100 && u <= 0x115f) || (u >= 0x2e80 && u <= 0xa4cf && u != 0x303f) ||
+      (u >= 0xac00 && u <= 0xd7a3) || (u >= 0xf900 && u <= 0xfaff) || (u >= 0xfe30 && u <= 0xfe4f) ||
+      (u >= 0xff00 && u <= 0xff60) || (u >= 0xffe0 && u <= 0xffe6) || (u >= 0x1f300 && u <= 0x1f64f) ||
+      (u >= 0x1f900 && u <= 0x1f9ff) || (u >= 0x20000 && u <= 0x3fffd)) vt_char(v, '?');
+}
+/* the bytes of a character cut short: CP437's */
+static inline void vt_u8flush(vterm *v) {
+  for (int k = 0; k < v->u8got; k++) vt_char(v, v->u8b[k]);
+  v->u8n = v->u8got = 0;
+}
+
 /* C written: 1 when it ended an escape sequence (the cursor may have moved) */
 static inline int vt_put(vterm *v, int c) {
+  if (v->u8n) {                        /* only between sequences: see below */
+    int b = c & 0xff;
+    if (b >= 0x80 && b < 0xc0) {
+      v->u8cp = (v->u8cp << 6) | (b & 63);
+      v->u8b[v->u8got++] = (uint8_t)b;
+      if (v->u8got == v->u8n) {
+        int u = v->u8cp, b0 = v->u8b[0];
+        v->u8n = v->u8got = 0;
+        vt_putu(v, u > 0x10ffff || (b0 == 0xe0 && u < 0x800) || (b0 == 0xf0 && u < 0x10000) ? '?' : u);
+      }
+      return 0;
+    }
+    vt_u8flush(v);
+  }
   if (v->esc == 1) {
     v->esc = 0;
     switch (c) {
@@ -232,6 +325,12 @@ static inline int vt_put(vterm *v, int c) {
   else if (c == '\r') { v->x = 0; v->wrap = 0; }
   else if (c == '\b') { if (v->x) v->x--; v->wrap = 0; }
   else if (c == '\t') { v->x = (v->x + 8) & ~7; if (v->x > VT_COLS - 1) v->x = VT_COLS - 1; v->wrap = 0; }
+  else if ((c & 0xff) >= 0xc2 && (c & 0xff) <= 0xf4) {   /* a UTF-8 character's first byte */
+    int b = c & 0xff;
+    v->u8n = b < 0xe0 ? 2 : b < 0xf0 ? 3 : 4;
+    v->u8got = 1; v->u8b[0] = (uint8_t)b;
+    v->u8cp = b & (b < 0xe0 ? 31 : b < 0xf0 ? 15 : 7);
+  }
   else if (c >= 32 || c < 0) vt_char(v, c);
   return 0;
 }

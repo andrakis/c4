@@ -135,6 +135,16 @@ int main(int argc, char **argv) {
     fclose(f);
     f = fopen("/tmp/no/such/file", "r");
     printf("errno: %s fopen %d: %s\n", f ? "opened?" : "null", errno == ENOENT, strerror(errno));
+    // an empty path names nothing: ENOENT, as glibc says
+    {
+        struct stat es;
+        int eo, eo_e, es_r, ea_r, ed_r;
+        errno = 0; eo = open("", O_RDONLY); eo_e = errno == ENOENT;
+        errno = 0; es_r = stat("", &es) == -1 && errno == ENOENT;
+        errno = 0; ea_r = access("", F_OK) == -1 && errno == ENOENT;
+        errno = 0; ed_r = !opendir("") && errno == ENOENT;
+        printf("errno: open \"\" %d %d, stat %d, access %d, opendir %d\n", eo, eo_e, es_r, ea_r, ed_r);
+    }
 
     // getopt
     verbose = 0; n = 0;

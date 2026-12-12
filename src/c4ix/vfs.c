@@ -1955,7 +1955,11 @@ int vfs_pollev(struct file *f) {
     if (vn->type == VN_CONSOLE) return (con_poll() ? POLL_IN : 0) | POLL_OUT;
     if (vn->type == VN_PTM || vn->type == VN_PTS) return tty_pollev(f);
     if (vn->type != VN_PIPE) return POLL_IN | POLL_OUT;
-    if ((f->flags & 3) != C4IX_O_RDONLY) return POLL_OUT;
+    // the write end: POLL_ERR too once no reader is left, as Linux has it
+    // (a program feeding a child's stdin learns so that the child has gone).
+    // Its readers are its descriptions not open for write: only file_alloc
+    // and vn_release count a pipe's refs.
+    if ((f->flags & 3) != C4IX_O_RDONLY) return vn->refs > vn->writers ? POLL_OUT : POLL_OUT | POLL_ERR;
     r = vn->size > vn->rpos ? POLL_IN : 0;
     if (!vn->writers) r = r | POLL_HUP;
     return r;
@@ -2199,6 +2203,9 @@ static int file_unref(struct file *f) {
         // this was the last description of it (vn_trim)
         if (!f->vn->writers && f->vn->refs == 1) vn_trim(f->vn);
     }
+    // a pipe's last reader gone: its writers polling look again, and see
+    // POLL_ERR (sched_netgen: there is no reader for sched_pipewake to wake)
+    else if (f->vn->type == VN_PIPE && f->vn->refs == f->vn->writers + 1) sched_netgen();
     vn_release(f->vn);
     sl4b_free(file_cache, (char *)f);
     sched_unlock();

@@ -1,0 +1,53 @@
+# ports
+
+Programs from elsewhere that C4IX runs as its own, built by c4lc against
+C4IX's libc. Like the games (games/README.md), each lives in a repository of
+its own, a fork of its upstream with c4's port on top as commits on a branch
+`c4`, and is an optional submodule here:
+
+| path | repository | upstream | on C4IX |
+|---|---|---|---|
+| `ports/neatvi` | [andrakis/c4-neatvi](https://github.com/andrakis/c4-neatvi) | [aligrudi/neatvi](https://github.com/aligrudi/neatvi), Ali Gholami Rudi's vi (ISC); it has no release tags, so `c4` starts at its head of 2026-12-04, cdc7612 | `/bin/vi` and `/bin/ex`; Go > Accessories > Text Editor (vi) |
+
+A clone of c4 has none of them (`update = none` in `.gitmodules`). To have
+one:
+
+```
+git submodule update --init --checkout ports/neatvi
+make c4bb-images
+```
+
+The upstream's own files stay as they are, but for small changes the port
+needs, each a commit of its own on `c4` (neatvi: its screen on the
+terminal's alternate screen, so the shell's comes back after `:q`). A gap a
+port finds in c4lc, C4IX's libc or its terminals is fixed here, in c4.
+
+## What a port brings
+
+Its branch `c4` carries, beside the program, what a game's does
+(games/README.md, "What a game brings"):
+
+- `c4.mk`: its rules, which c4's Makefile includes when it is there: its
+  objects (`NAME-objs`, added to `PORT_OBJS`, which `make c4bb-images`
+  builds), the gcc build `NAME-host` and `test-NAME` (added to
+  `PORT_TESTS`). A port that is not here has its test say it was skipped.
+- `c4-images.sh`: its part of `src/c4bb/tests/build-images.sh`, which
+  sources it with `c4ix` after the games, to link its programs against
+  C4IX's libc (`$PB/lib/libc.c4s`) onto the disk as `c4ix-NAME.c4r` or
+  `c4ix-NAME-*.c4r`. Only C4IX has the ports: the bare machine and C4DOS
+  have no terminal for them. c4pc's disk (`.c4pc/disk.tar`) is C4IX's,
+  so they are there too. `src/c4pc/disk64.sh`, the 64-bit system's disk,
+  sources it with `c4ix64`: there it compiles its units again with lc64
+  (`$LC`, or disk64.sh's `par`) and links them against that disk's libc
+  (`$T/lib/libc.c4s`) into `$OUT`.
+- `c4ix.vfs.txt`: its block of C4IX's manifest, which
+  `src/c4bb/tests/vfs-games.py` puts at `#@ports`, in `/bin`, for each port
+  on the disk: `vi: c4ix-neatvi.c4r`. Its `#@app` lines go into
+  `/etc/desktop.apps` with the games': `#@app Accessories|Text Editor
+  (vi)|vi` puts it in the Go menu's Accessories, which is there when
+  something is in it, and runs it in a new Terminal. A program named alone
+  there is looked for in `/usr/games/bin`, then `/bin`.
+- `c4/tests/`: its test.
+
+Its sources, as the games', are on the disk for the IDE's Code tab:
+lazy files under `/usr/ports/NAME`, which the images' source maps name.

@@ -762,6 +762,21 @@ static int sys_setenv(struct task *t, char **envp) {
     return 0;
 }
 
+// SYS_TASKARGS: task ID's command line (task_set_cmdline), or its name if
+// it has none, into BUF, at most LEN bytes with the 0; its length, -1 if no
+// task has ID
+static int sys_taskargs(int id, char *buf, int len) {
+    struct task *t;
+    char *s;
+    int n;
+    if (!(t = task_get(id)) || len <= 0) return 0 - 1;
+    s = t->cmdline ? (char *)t->cmdline : t->name;
+    n = 0;
+    while (s[n] && n < len - 1) { buf[n] = s[n]; ++n; }
+    buf[n] = 0;
+    return n;
+}
+
 static int sys_execve(char *path, char **argv, char **envp) {
     struct c4r_image img;
     struct task *t;
@@ -789,6 +804,7 @@ static int sys_execve(char *path, char **argv, char **envp) {
     loader_uva = uva;
     if (!ok) return -1;
     if ((argc = task_strvec(argv, -1, &av, &ad)) < 0) { c4r_unload(&img); return -1; }
+    task_set_cmdline(t, argc, argv);
     if (task_strvec(envp, -1, &ev, &ed) < 0) {
         if (av) { ufree(av); ufree(ad); }
         c4r_unload(&img);
@@ -1532,6 +1548,7 @@ static int sys_args_ok(int num, int *args) {
     case SYS_READLINK: return ustrlen((char *)args[0]) >= 0 && args[2] > 0 && uaccess(args[1], args[2], 1);
     case SYS_POLL:     return args[1] <= 0 || args[1] > POLL_MAX || uaccess(args[0], args[1] * 3 * sizeof(int), 1);
     case SYS_TTY:      return (args[0] != TTY_GETATTR && args[0] != TTY_SETATTR) || uaccess(args[2], TW_WORDS * sizeof(int), args[0] == TTY_GETATTR);
+    case SYS_TASKARGS: return args[2] > 0 && uaccess(args[1], args[2], 1);
     }
     return 1;
 }
@@ -1596,6 +1613,7 @@ int sys_dispatch(int num, int *args) {
         return ck_kill(args[0], args[1]);
     // terminals and sessions (c4ix.h SYS_TTY)
     case SYS_TTY:      return tty_sys(t, args[0], args[1], args[2]);
+    case SYS_TASKARGS: return sys_taskargs(args[0], (char *)args[1], args[2]);
     case SYS_YIELD:    sched_yield(); return 0;
     // Bytes waiting on fd, without ever blocking: the desktop reads every
     // terminal's pipe from one loop. 0 means empty with a writer still

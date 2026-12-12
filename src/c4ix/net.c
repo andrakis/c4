@@ -1395,6 +1395,56 @@ int net_read(int s, char *buf, int len) {
 // 9th the address the socket was bound to (0 any: netstat shows ssh -R's
 // 127.0.0.1, S6)
 static char rname[40];
+// /proc/net/dev (vfs.c), Linux's form: two header lines, then lo and,
+// with a card, net0: receive bytes, packets, errs, drop, fifo, frame,
+// compressed, multicast; transmit bytes, packets, errs, drop, fifo, colls,
+// carrier, compressed. The length; P has room for NET_DEV_MAX.
+static int net_udec(char *p, int v, int width) {
+    char d[24];
+    unsigned int u;
+    int n, i;
+    u = v & ALL;
+    n = 0;
+    d[n++] = '0' + u % 10; u = u / 10;
+    while (u) { d[n++] = '0' + u % 10; u = u / 10; }
+    i = 0;
+    while (i + n < width) { p[i] = ' '; ++i; }
+    while (n) { --n; p[i++] = d[n]; }
+    return i;
+}
+static int net_dev_line(char *p, char *name, int *c) {
+    int n, k, len;
+    len = 0;
+    while (name[len]) ++len;
+    n = 0;
+    while (n + len < 6) { p[n] = ' '; ++n; }
+    while (*name) { p[n++] = *name; ++name; }
+    p[n++] = ':';
+    k = 0;
+    while (k < 16) { p[n++] = ' '; n = n + net_udec(p + n, c[k], k == 0 || k == 8 ? 8 : 7); ++k; }
+    p[n++] = 10;
+    return n;
+}
+int net_dev_text(char *p) {
+    int n, c[16], k;
+    char *h;
+    h = "Inter-|   Receive                                                |  Transmit\n"
+        " face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n";
+    n = 0;
+    while (h[n]) { p[n] = h[n]; ++n; }
+    k = 0;
+    while (k < 16) { c[k] = 0; ++k; }
+    c[1] = n_lo; c[9] = n_lo;
+    n = n + net_dev_line(p + n, "lo", c);
+    if (net_up) {
+        c[0] = n_rxb; c[1] = n_rx; c[2] = n_bad; c[3] = n_drop;
+        c[8] = n_txb; c[9] = n_tx;
+        n = n + net_dev_line(p + n, "net0", c);
+    }
+    p[n] = 0;
+    return n;
+}
+
 int net_ctl(int op, int a, int b) {
     int *o, v[24], k, n, w;
     char *s;

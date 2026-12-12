@@ -150,6 +150,12 @@ static int vfs_hex8(char *p, int v) {
 
 static void vfs_proc(struct vnode *vn) {
     int ms, n, size, k, r[2], c[12];
+    // /proc/net/dev: the network's counts, Linux's form (net.c)
+    if (vn->name[0] == 'd' && vn->name[1] == 'e' && vn->name[2] == 'v' && !vn->name[3]) {
+        if (!vn_grow(vn, NET_DEV_MAX)) return;
+        vn->size = net_dev_text(vn->data);
+        return;
+    }
     // /proc/kmsg: the kernel log (console.c), as dmesg prints it
     if (vn->name[0] == 'k') {
         if (!vn_grow(vn, KLOG_MAX + 1)) return;
@@ -238,9 +244,12 @@ static void vfs_proc(struct vnode *vn) {
         r[0] = 0; r[1] = 0;
         vfs_ramuse(rootdir, r);
         mmu_counts(c);
-        size = *(int *)C4IX_HEAP_END - *(int *)C4IX_HEAP_BASE;
-        n = vfs_kv(vn->data, 0, "heap ", size / 1024);
+        // the heap, where the host says (libjs); plain c4m leaves the
+        // words unset, and reading them there brought c4m down
+        n = 0;
         if (vfs_heapinfo) {
+            size = *(int *)C4IX_HEAP_END - *(int *)C4IX_HEAP_BASE;
+            n = vfs_kv(vn->data, n, "heap ", size / 1024);
             n = vfs_kv(vn->data, n, "used ", *(int *)C4IX_HEAP_USED / 1024);
             n = vfs_kv(vn->data, n, "free ", (size - *(int *)C4IX_HEAP_USED) / 1024);
         }
@@ -412,6 +421,8 @@ void vfs_init() {
     if ((vn = vfs_ramfile("/proc/loadavg"))) vn->type = VN_PROC;
     if ((vn = vfs_ramfile("/proc/diskstats"))) vn->type = VN_PROC;
     if ((vn = vfs_ramfile("/proc/version"))) vn->type = VN_PROC;
+    vfs_mkdir("/proc/net");                 // vfs_ramfile makes only the leaf
+    if ((vn = vfs_ramfile("/proc/net/dev"))) vn->type = VN_PROC;
     vfs_cache_init();
     // /var/log/kernel: the console, logged (console.c)
     con_logopen();

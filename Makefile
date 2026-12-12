@@ -3476,7 +3476,7 @@ C4PC.COM: $(C4PC_SRC)/dos/start.S $(C4PC_SRC)/dos/c4pcload.c $(C4PC_SRC)/dos/com
 # C4IX's programs this tree has that a C4PC_IMAGES built from another may
 # not (mount, umount, df, cp: the CD's), built as build-images.sh builds
 # them, and laid on the boot disk over its own, named in its manifest's BIN_ALL
-C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot install cc nice pin hostcp top vm detach eject ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd
+C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot install cc nice pin hostcp top vm detach eject ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter
 # vmd is vm under another name (its argv[0]: autostart)
 .c4pc/bin/c4ix-vmd.c4r: .c4pc/bin/c4ix-vm.c4r
 	cp $< $@
@@ -3674,6 +3674,13 @@ PHONY += test-ssh
 test-sshd: c4pc-host c4pc-host64w .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-sshd.sh
 PHONY += test-sshd
+# c4exporter, C4IX's metrics for Prometheus (docs/c4ix-metrics.md): off on
+# a fresh image, on and served from /etc/rc, /metrics scraped from this host
+# through QEMU's user network and checked line by line and against the
+# machine's own numbers, at 32 and 64 bits (src/c4pc/exporter-test.py)
+test-c4exporter: c4pc-host c4pc-host64w .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4exporter.sh
+PHONY += test-c4exporter
 # SSH into the hypervisor's machines (docs/c4ix-ssh.md, S4): VM 0 and two
 # guests, one inside (NAT, through vm forward) and one bridged (its own
 # lease), in QEMU with KVM under c4pc.elf and c4pc64.elf; vm ssh NAME

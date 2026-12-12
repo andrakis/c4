@@ -617,6 +617,10 @@ int  blk_adone(int slot, int wait);
 int  blk_aheld(int t, int wait, int *failed);
 char *blk_name(int dev, char *out);   // hd0, hd0p1
 char *blk_nm(int dev);                // ... in a buffer of its own
+// /proc/diskstats' text into P, BLK_STAT_MAX bytes at most: a disk a line,
+// "hd0 READS SECTORS WRITES SECTORS", the commands each way since boot
+enum { BLK_STAT_MAX = 8 * 100 + 1 };
+int  blk_stat_text(char *p);
 int  blk_parse(char *name);           // hd0, hd0p1: the number, or -1
 void blk_banner();
 // ext2, on one (ext2.c). Inodes by number; names one component
@@ -1283,6 +1287,13 @@ extern int   sched_switches;   // context switches since boot
 long long    task_cycles(struct task *t);  // everything it has run, both kinds
 void         sched_retire(struct task *t); // its cycles to the reaped total
 int          sched_cpustat(struct cpustat *h, struct cpustat_task *r, int max);
+// /proc/stat's and /proc/loadavg's text into P, SCHED_STAT_MAX and
+// SCHED_LOADAVG_MAX bytes at most: their lengths (sched.c,
+// docs/c4ix-metrics.md)
+enum { SCHED_STAT_MAX = CPU_MAX * 100 + 400, SCHED_LOADAVG_MAX = 80 };
+int          sched_stat_text(char *p);
+int          sched_loadavg_text(char *p);
+int          task_created();      // tasks made since boot, the kernel's own among them (task.c)
 
 // ---- .c4r loader (loader.c) ----
 // Constructor and destructor lists are copied out of the image buffer

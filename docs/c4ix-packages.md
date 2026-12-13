@@ -272,6 +272,16 @@ one had are removed.
 Installing never turns a service on: `sshd on` does that, or the
 installer.
 
+**The desktop's Go menu** reads `/etc/desktop.apps` again whenever its
+size or change count has moved since it last read it (shell.c,
+`apps_changed`). It checks each time Go is opened. So a game installed or
+removed from a Terminal shows in, or leaves, Go > Games or Accessories at
+once, with no restart. A command whose program is gone (a package's
+`/usr/games/bin` name or `/bin` name) is left out of the menu anyway.
+test-pkg's desktop part opens Go > Accessories, installs and removes vi
+in a Terminal, and opens it again. It reads the strings c4pc-host's
+display drew (`--texts`).
+
 **A system not on a disk** (the live CD, the libjs page, c4pc-host with
 `-d`) keeps its installs only until it stops. pkg runs `sync` (persist
 save) afterwards, which keeps them where the machine has a drive for

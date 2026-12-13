@@ -20,6 +20,12 @@
 #     wide; q alone ends it (top's ESC _ T r ESC \ turns the pty's
 #     ICANON and ECHO off, console.c's tty_mode: a key at a time), and
 #     `stty size` says 40 120;
+#   - btop (ports/btop), when the disk has it: its first frame on the
+#     alternate screen, in 24-bit colour (ESC [ 38;2;R;G;B m), with braille
+#     graphs, its cpu box's top right corner in column 120; the pty made
+#     30x100, the corner drawn again in column 100; q ends it, the screen
+#     is the shell's again (ESC [ ? 1049 l) and the prompt is back. The
+#     pty goes back to 40x120;
 #   - `spin 100000` (25 minutes of ticks), and Ctrl+C: the prompt comes back
 #     (the shell, the session's leader, is spared; S1);
 #   - `exit 5`: ssh ends, with the status the shell gave.
@@ -51,8 +57,10 @@ def more(t):
         raise EOFError
     log.write(d); log.flush()
     buf += d
+    heard.extend(d)
     return True
 
+heard = bytearray()   # every byte read, for a check over a whole program's run
 before = b''     # what came before the last match
 last = [None]   # the last match itself
 
@@ -168,6 +176,34 @@ if ok:
     send(b'stty size\r')
     step('stty size says 40 120', expect(rb'\n40 120\r?\n', 60), 'not 40 120')
     expect(PROMPT, 30)
+    # btop, where the disk has it (a clone of c4 without ports/btop has not)
+    send(b'ls /bin/btop\r')
+    has_btop = expect(rb'\n/bin/btop\r?\n', 30)
+    expect(PROMPT, 30)
+    if has_btop:
+        CORNER = lambda cols: rb'\x1b\[1;' + str(cols).encode() + rb'f\xe2\x95\xae'   # ESC [ 1 ; COLS f, then a rounded corner
+        mark = len(heard)
+        send(b'btop\r')
+        t1 = time.time()
+        ok = expect(rb'\x1b\[\?1049h', 180) and expect(CORNER(120), 180)
+        step('btop on the pty: its cpu box 120 wide (%.1f s)' % (time.time() - t1), ok, 'no corner in column 120')
+        # its graphs come with the update after its boxes and clock, two seconds on
+        ok = expect(rb'\xe2[\xa0-\xa3][\x80-\xbf]', 60)
+        step('btop: braille graphs (%.1f s)' % (time.time() - t1), ok, 'no braille')
+        winsz(fd, 30, 100)
+        t1 = time.time()
+        ok = expect(CORNER(100), 120)
+        step('resized to 30x100, btop draws its cpu box 100 wide (%.1f s)' % (time.time() - t1), ok, 'no corner in column 100')
+        send(b'q')
+        ok = expect(rb'\x1b\[\?1049l', 60) and expect(PROMPT, 60)
+        step('q ends btop: the shell\'s screen and prompt are back', ok, 'no prompt')
+        run = bytes(heard[mark:])
+        n = len(re.findall(rb'\x1b\[38;2;\d+;\d+;\d+m', run))
+        step('btop drew in 24-bit colour (%d colours set) and never 256 (38;5;)' % n,
+             n > 100 and b'\x1b[38;5;' not in run, 'too few 38;2; or a 38;5;')
+        winsz(fd, 40, 120)
+    else:
+        print('skip btop: /bin/btop is not on the disk (ports/btop)')
     # spin with 100000 ticks of 3 M cycles: 25 minutes at 200 MHz
     send(b'spin 100000\r')
     drain(5)

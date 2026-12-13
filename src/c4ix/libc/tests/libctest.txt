@@ -51,7 +51,7 @@ crypt: des 1 md5 1 sha256 1 sha512 1 bcrypt 1 empty 1 long 1
 users: root 1 uid 0 shadow * group root 0 nobody 1
 fchdir: 1 0 cwd /tmp file 1 1 setlk 0 getlk 0 1 fsync 0
 loader: &optind + 1 is 1 on
-statvfs: / -1 getloadavg 3 lld -5000000000 17179869184 -3 400000000 17179869185
+statvfs: / 0 getloadavg 3 lld -5000000000 17179869184 -3 400000000 17179869185
 sscanf: ll 17179869184 -5000000000
 procnetdev: Inter-
 chroot: 0 cwd /sub in 1 out 1 up / dotdot 1

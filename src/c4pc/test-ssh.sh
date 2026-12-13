@@ -22,6 +22,8 @@
 #   - ssh root@ 'echo hi; exit 3' prints hi and ends with status 3;
 #   - ssh root@ 'echo "a  b" c; ...' prints "a  b c": sh's quotes, and $HOME
 #     inside words and double quotes, not in single ones;
+#   - sftp (S7, the sftp subsystem: /bin/sftp-server at this word size):
+#     a file put, got back the same, and removed;
 #   - two connections that have not logged in are all Dropbear takes
 #     (MAX_UNAUTH_CLIENTS 2): a third is closed with no greeting;
 #   - ssh-pty.py: ssh -tt on a pty, the shell's TERM, HOME, SSH_TTY and
@@ -130,6 +132,18 @@ machine () {
     ok "$bits: ssh root@ 'echo \"a  b\" c' prints a  b c, and \$HOME expands inside words and quotes" ||
     { bad "$bits: quotes: status $st, it printed $(head -c 200 $m/q.out | tr '\n' '|')"; head -3 $m/q.err; }
 
+  # sftp (S7): the sftp subsystem, this disk's /bin/sftp-server; a file
+  # put, got back, and removed, the password asked once
+  C4_TRIES=$m/tries-sftp C4_PW=$PW
+  head -c 200000 /dev/urandom > $m/sftp.bin
+  rm -f $m/sftp.back
+  printf 'put %s /tmp/sftp.bin\nget /tmp/sftp.bin %s\nrm /tmp/sftp.bin\nls /tmp\n' $m/sftp.bin $m/sftp.back |
+    sftp -F /dev/null -P $tcp "${SSHO[@]:4}" -o NumberOfPasswordPrompts=1 root@127.0.0.1 > $m/sftp.out 2> $m/sftp.err
+  st=$?
+  cmp -s $m/sftp.bin $m/sftp.back && [ $st = 0 ] && ! grep -q '^sftp\.bin' $m/sftp.out &&
+    ok "$bits: sftp: 200000 bytes put, got back the same, and removed" ||
+    { bad "$bits: sftp: status $st, $(head -c 300 $m/sftp.err | tr '\n' '|')"; }
+
   # two that have not logged in, then a third
   python3 - $tcp > $m/unauth.out 2>&1 <<'EOF'
 import socket, sys, time
@@ -187,7 +201,7 @@ EOF
   # what Dropbear said on the console
   tr -d '\r' < $m/console.out > $m/console.txt
   n=$(grep -ac "Password auth succeeded for 'root'" $m/console.txt)
-  [ "$n" = 4 ] && ok "$bits: the console has 4 password logins" || bad "$bits: the console has $n password logins, not 4"
+  [ "$n" = 5 ] && ok "$bits: the console has 5 password logins" || bad "$bits: the console has $n password logins, not 5"
   n=$(grep -ac "Bad password attempt for 'root'" $m/console.txt)
   [ "$n" -ge 3 ] && ok "$bits: ... and $n bad password attempts" || bad "$bits: $n bad password attempts on the console"
   grep -aE "Exit \(|Early exit|exit before auth|Max auth" $m/console.txt | head -8 | sed 's/^/        /'

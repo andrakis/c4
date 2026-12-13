@@ -60,6 +60,7 @@ run32 () {
     'echo changed > /mnt/t/usr/games/advent/advent.c4r' \
     'pkg -R /mnt/t verify' 'pkg -R /mnt/t remove advent-32' \
     'pkg -R /mnt/t remove zork' 'pkg -R /mnt/t remove frotz-32' \
+    'pkg -R /mnt/t --repo /mnt/r install zork' \
     'pkg --repo /mnt/r install doom' 'echo ==A' 'pkg list' 'pkg owner /usr/games/doom/doom1.wad' 'pkg owner /usr/games/bin/doom' \
     'pkg remove doom-32' 'echo ==B' 'pkg list' 'pkg remove doom-shareware' 'echo ==C' 'pkg list' 'echo ==D' \
     'cd /' 'umount /mnt/t' 'umount /mnt/r' 'exit' > $W/in32.txt
@@ -92,14 +93,17 @@ run32 () {
   ! sec B C | grep -q "doom-32" && sec B C | grep -q "^i doom-shareware:all" && ! sec C D | grep -q "doom" \
     && ok "... removed one, then the other" || bad "removing doom-32, then doom-shareware"
   echo; for p in bsdgames-32; do python3 -I $HERE/pkgcheck.py has $W/t32.img $(pk $p) || fail=1; done
-  for p in games-text zork frotz-32 advent-32; do
+  grep -q "cannot link" $o && { grep "cannot link" $o | head -3; bad "a link not made"; } || ok "every link made"
+  for p in zork frotz-32; do python3 -I $HERE/pkgcheck.py has $W/t32.img $(pk $p) || fail=1; done
+  for p in games-text advent-32; do
     python3 -I $HERE/pkgcheck.py gone $W/t32.img $(pk $p) > $W/gone.txt
     grep -v "advent/advent.c4r is still there\|: 1 wrong\|OK$" $W/gone.txt | grep -q . && { cat $W/gone.txt; bad "$p: not all gone"; } || ok "$p: its files, links and records gone (a changed file kept)"
   done
   python3 -I $HERE/pkgcheck.py cat $W/t32.img /usr/games/advent/advent.c4r | grep -qx changed && ok "the changed file is still there" || bad "the kept file"
   apps=$(python3 -I $HERE/pkgcheck.py cat $W/t32.img /etc/desktop.apps)
-  echo "$apps" | grep -q "^Games/BSD Games|Go Fish|fish$" && ! echo "$apps" | grep -q "Zork\|Open Adventure" \
-    && ok "/etc/desktop.apps: the BSD games' lines, none of zork's or advent's" || bad "/etc/desktop.apps"
+  echo "$apps" | grep -q "^Games/BSD Games|Go Fish|fish$" && echo "$apps" | grep -q "^Games/Text Adventures|Zork I|zork1$" \
+    && ! echo "$apps" | grep -q "Open Adventure" && [ $(echo "$apps" | grep -c "Zork I|") = 1 ] \
+    && ok "/etc/desktop.apps: the BSD games' lines, zork's once (reinstalled), none of advent's" || bad "/etc/desktop.apps"
   PATH=$PATH:/sbin e2fsck -fn $W/t32.img > $W/fsck32.txt 2>&1 && ok "e2fsck: the target is clean" || bad "e2fsck: $(tail -3 $W/fsck32.txt)"
 }
 

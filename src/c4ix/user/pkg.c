@@ -935,6 +935,59 @@ static int fits(int kb) {
     return k > kb + 64;
 }
 
+// the +LINKS of the package being installed (m_links), NEW OLD each, made:
+// in passes, a link whose OLD is not there yet left for the next; 0, or -1
+// with the first that could not be made said
+static int make_links(char *name) {
+    char *p, w[PATHW], u[PATHW], path[PATHW], path2[PATHW], tmp[PATHW], *done;
+    int n, k, made, left, i;
+    n = 0;
+    p = m_links;
+    while (*p) { ++n; p = next_line(p); }
+    done = malloc(n + 1);
+    memset(done, 0, n + 1);
+    left = n;
+    made = 1;
+    while (left && made) {
+        made = 0;
+        p = m_links;
+        k = 0;
+        while (*p) {
+            if (!done[k] && word(&p, w, PATHW)) {
+                unesc(u, w, PATHW);
+                at(path, u);
+                word(&p, w, PATHW);
+                unesc(u, w, PATHW);
+                at(path2, u);
+                if (exists(path2)) {
+                    ustrcpy(tmp, path);
+                    i = ustrlen(tmp);
+                    while (i > 0 && tmp[i] != '/') --i;
+                    tmp[i] = 0; arc_mkdirs(tmp);
+                    ustpcpy(ustpcpy(tmp, path), ".pkgnew");
+                    uunlink(tmp);
+                    // renamed over NEW: what was there replaced only once the link is made
+                    if (ulink(path2, tmp) == 0 && urename(tmp, path) == 0) { done[k] = 1; --left; made = 1; }
+                    else uunlink(tmp);
+                }
+            }
+            p = next_line(p);
+            ++k;
+        }
+    }
+    if (left) {
+        p = m_links;
+        k = 0;
+        while (*p && done[k]) { p = next_line(p); ++k; }
+        word(&p, w, PATHW);
+        unesc(u, w, PATHW);
+        free(done);
+        return fail(name, "cannot link ", u);
+    }
+    free(done);
+    return 0;
+}
+
 static int install_one(int k) {
     char file[PATHW], name[256], ver[256], arch[16], v[LINEW], path[PATHW], path2[PATHW], *old, *who, *p, w[PATHW], u[PATHW], hex[72];
     int i, kb, r;
@@ -981,24 +1034,10 @@ static int install_one(int k) {
         if (urename(path2, path) < 0) return fail(name, "cannot put in place ", f_path[i]);
         ++i;
     }
-    // links: NEW OLD each
-    p = m_links;
-    while (*p) {
-        if (word(&p, w, PATHW)) {
-            unesc(u, w, PATHW);
-            at(path, u);
-            word(&p, w, PATHW);
-            unesc(u, w, PATHW);
-            at(path2, u);
-            ustrcpy(v, path);
-            i = ustrlen(v);
-            while (i > 0 && v[i] != '/') --i;
-            v[i] = 0; arc_mkdirs(v);
-            uunlink(path);
-            if (ulink(path2, path) < 0) fail(name, "cannot link ", path);
-        }
-        p = next_line(p);
-    }
+    // links, NEW OLD each: in passes, so that one to another of this
+    // package's links is made after it; each as NEW.pkgnew renamed over NEW,
+    // so a link that cannot be made leaves what was there
+    if (make_links(name) < 0) return 0 - 1;
     // what an older version had that this one has not
     old = slurp(db(path, name, "files"), 0);
     if (old) { drop_stale(old); free(old); }
@@ -1020,9 +1059,21 @@ static int install_one(int k) {
 }
 
 static void keep() {
-    char *av[2];
-    if (root[0] || !exists("/bin/sync")) return;
+    char *av[2], buf[512], *p;
     int pid;
+    if (root[0] || !exists("/bin/sync")) return;
+    // a system whose / is on a disk (hdNpM: the Pi's, an installed PC's)
+    // keeps every change as it is made: nothing to save
+    if (uslurp("/proc/mounts", buf, 512) > 0) {
+        p = buf;
+        while (*p) {
+            if (ustarts(p, "hd")) {
+                while (*p && *p != ' ') ++p;
+                if (ustarts(p, " / ")) return;
+            }
+            p = next_line(p);
+        }
+    }
     av[0] = "sync"; av[1] = 0;
     if ((pid = spawn("/bin/sync", 1, av)) >= 0) uwait(pid);
 }

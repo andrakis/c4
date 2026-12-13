@@ -1591,7 +1591,7 @@ C4IX needs c4m's traps and cycle interrupt, so `main` refuses any host whose
    kernel image's segments (libjs's loader says where, `C4IX_IMG_*`), the
    drives, the mailbox, the display, the sound card and the timer. The
    clock's rate (`klog_calibrate`, `console.c`) is the fastest of at least
-   eight 4 ms windows, and more until the two fastest agree (a second at
+   sixteen 1 ms windows, and more until the three fastest agree (a second at
    most): a host thread that takes the CPU away stops the cycles but not
    the clock, so it can only make a window slow. It drives the log's
    stamps and the CPU times `top`, System Monitor and `c4exporter` show.

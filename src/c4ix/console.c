@@ -333,18 +333,21 @@ static void klog_c(int c) {
 // of it, back to back, the fastest kept. While the host takes the CPU
 // away (c4pc's disk and network threads, on a one-core Pi) the cycles
 // stop but the clock goes on, so a window can only come out slow: two
-// boots of one kernel on the Pi measured 134 and 4720 from one window.
-// At least KLOG_CAL_MIN windows, then more until the two fastest agree
-// to 1/32, or KLOG_CAL_GIVE ms of the clock have gone. A host that
-// leaves the CPU alone is done in KLOG_CAL_MIN windows; a busy one
-// costs the boot little more, since the CPU was not running anyway.
-// Gives up (0) if the clock does not move in a hundred million cycles.
-enum { KLOG_CAL_MS = 4, KLOG_CAL_MIN = 8, KLOG_CAL_GIVE = 1000 };
+// boots of one kernel on the Pi measured 134 and 4720 from one 4 ms
+// window. Short windows: on a core shared with two busy programs, some
+// 1 ms windows still fall wholly in c4pc's turn, where hardly a 4 ms one
+// does (helios, 2026-12-14: 225-230 MHz against 87-207). At least
+// KLOG_CAL_MIN windows, then more until the three fastest agree to 1/32,
+// or KLOG_CAL_GIVE ms of the clock have gone. A host that leaves the CPU
+// alone is done in KLOG_CAL_MIN windows; a busy one costs the boot
+// little more, since the CPU was not running anyway. Gives up (0) if the
+// clock does not move in a hundred million cycles.
+enum { KLOG_CAL_MS = 1, KLOG_CAL_MIN = 16, KLOG_CAL_GIVE = 1000 };
 int klog_cal_windows;          // the windows klog_calibrate measured
-int klog_cal_steady;           // ... and whether its two fastest agreed
+int klog_cal_steady;           // ... and whether its three fastest agreed
 
 int klog_calibrate() {
-    int t, t0, now, c0, c1, r, best, second;
+    int t, t0, now, c0, c1, r, best, second, third;
     klog_cal_windows = 0;
     klog_cal_steady = 0;
     c0 = __c4_cycles();
@@ -360,15 +363,17 @@ int klog_calibrate() {
     t0 = now;
     best = 0;
     second = 0;
+    third = 0;
     while (klog_cal_windows < KLOG_CAL_MIN || (!klog_cal_steady && t - t0 < KLOG_CAL_GIVE)) {
         while (now - t < KLOG_CAL_MS && __c4_cycles() - c0 <= 100000000) now = __time();
         if (now - t < KLOG_CAL_MS) break;      // the clock stopped: what was measured stands
         c1 = __c4_cycles();
         r = (c1 - c0) / (now - t);
-        if (r > best) { second = best; best = r; }
-        else if (r > second) second = r;
+        if (r > best) { third = second; second = best; best = r; }
+        else if (r > second) { third = second; second = r; }
+        else if (r > third) third = r;
         ++klog_cal_windows;
-        klog_cal_steady = second > 0 && best - second <= best / 32;
+        klog_cal_steady = third > 0 && best - third <= best / 32;
         c0 = c1;
         t = now;
     }

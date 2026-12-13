@@ -368,6 +368,17 @@ static int rng_hw(u32 *v) {
   }
   return 0;
 }
+/* the processor has long mode (CPUID 80000001h EDX bit 29): C4I_LM */
+int plat_longmode(void) {
+  static int lm = -1;
+  if (lm < 0) {
+    u32 a, b, c, d;
+    lm = 0;
+    cpuid_(0x80000000u, &a, &b, &c, &d);
+    if (a >= 0x80000001u) { cpuid_(0x80000001u, &a, &b, &c, &d); lm = (d >> 29) & 1; }
+  }
+  return lm;
+}
 int plat_random(u32 *v) {
   if (rng_kind < 0) {
     u32 a, b, c, d, k = 0;

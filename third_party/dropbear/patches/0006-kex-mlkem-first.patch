@@ -1,0 +1,26 @@
+The client's key exchange order (docs/c4ix-ssh.md, S8):
+- common-algo.c: mlkem768x25519-sha256 before sntrup761x25519-sha512, as
+  OpenSSH 10 orders them. The client's list decides, so this is dbclient's
+  choice (C4IX to C4IX: vm ssh, scp, ssh -J); a server answers what the
+  client asks. A client makes the KEM's key pair: sntrup761's takes 1.2-2.1
+  G cycles on c4m (6-11 s at 200 MHz), ML-KEM-768's 11-29 M (0.05-0.15 s).
+
+--- a/src/common-algo.c
++++ b/src/common-algo.c
+@@ -305,13 +305,13 @@ volatile int64_t crypto_int64_optblocker = 0;
+ 
+ /* data == NULL for non-kex algorithm identifiers */
+ algo_type sshkex[] = {
++#if DROPBEAR_MLKEM768
++	{"mlkem768x25519-sha256", 0, &kex_mlkem768, 1, NULL},
++#endif
+ #if DROPBEAR_SNTRUP761
+ 	{"sntrup761x25519-sha512", 0, &kex_sntrup761, 1, NULL},
+ 	{"sntrup761x25519-sha512@openssh.com", 0, &kex_sntrup761, 1, NULL},
+ #endif
+-#if DROPBEAR_MLKEM768
+-	{"mlkem768x25519-sha256", 0, &kex_mlkem768, 1, NULL},
+-#endif
+ #if DROPBEAR_CURVE25519
+ 	{"curve25519-sha256", 0, &kex_curve25519, 1, NULL},
+ 	{"curve25519-sha256@libssh.org", 0, &kex_curve25519, 1, NULL},

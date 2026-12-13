@@ -162,6 +162,11 @@ build's, and a 32-bit one's where it is asked for.
 
 ## 5. Modes
 
+(2026-12-13, F3: what is below is now so for modes and owners, each
+inode's mode, uid and gid kept, its uid and gid's high halves too, and
+chown writing them; but nothing is enforced yet, not even the write and
+execute bits: plan-users' U checks them. docs/c4ix-files.md.)
+
 Every vnode gets a mode (the permission bits and the type, as ext2 keeps
 them), a uid and a gid. RAM files get 0644 (0755 a program, 0755 a
 directory), as stat says now; an ext2 file has its inode's. chmod (a

@@ -18,7 +18,7 @@
 # head, ls, mkdir, mv, rm, tail, true, wc and grep. Then the basics plan's
 # (helios ~/gate/plans/plan-basics.md; docs/c4ix-files.md): F1's symbolic
 # links, ln, readlink and realpath; F2's file times, touch (-d, -r, -t)
-# and stat (-c's formats). hush has $(...),
+# and stat (-c's formats); F3's modes and owners, chmod, chown and chgrp. hush has $(...),
 # if, loops, case, echo, export, set, unset and test; no job control, no
 # history, no functions.
 set -eu
@@ -38,7 +38,7 @@ on SH_IS_NONE BUSYBOX FEATURE_INSTALLER NOMMU NO_DEBUG_LIB FEATURE_BUFFERS_USE_M
    LONG_OPTS SHOW_USAGE \
    WGET NC TELNET HTTPD PING NSLOOKUP FTPD TCPSVD UDPSVD FTPGET FTPPUT PASSWD CRYPTPW \
    HUSH CAT CP ECHO FALSE HEAD LS MKDIR MV RM TAIL TRUE WC GREP \
-   LN READLINK REALPATH TOUCH STAT
+   LN READLINK REALPATH TOUCH STAT CHMOD CHOWN CHGRP
 settle
 # allnoconfig leaves every feature off: the ones worth having
 on FEATURE_FANCY_PING NC_SERVER NC_EXTRA \

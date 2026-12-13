@@ -25,6 +25,9 @@ src shell/math.h
 src shell/shell_common.h
 unit applets/applets.c
 unit coreutils/cat.c
+unit coreutils/chgrp.c
+unit coreutils/chmod.c
+unit coreutils/chown.c
 unit coreutils/cp.c
 unit coreutils/echo.c
 unit coreutils/false.c

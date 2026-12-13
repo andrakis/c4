@@ -2,7 +2,7 @@
  * Automatically generated C config: don't edit
  * Busybox version: 1.37.0
  */
-#define AUTOCONF_TIMESTAMP "2026-12-13 04:40:35 UTC"
+#define AUTOCONF_TIMESTAMP "2026-12-13 06:40:33 UTC"
 
 #define CONFIG_HAVE_DOT_CONFIG 1
 #define ENABLE_HAVE_DOT_CONFIG 1
@@ -864,18 +864,30 @@
 #define ENABLE_FEATURE_CATV 0
 #define IF_FEATURE_CATV(...)
 #define IF_NOT_FEATURE_CATV(...) __VA_ARGS__
-#undef CONFIG_CHGRP
-#define ENABLE_CHGRP 0
-#define IF_CHGRP(...)
-#define IF_NOT_CHGRP(...) __VA_ARGS__
-#undef CONFIG_CHMOD
-#define ENABLE_CHMOD 0
-#define IF_CHMOD(...)
-#define IF_NOT_CHMOD(...) __VA_ARGS__
-#undef CONFIG_CHOWN
-#define ENABLE_CHOWN 0
-#define IF_CHOWN(...)
-#define IF_NOT_CHOWN(...) __VA_ARGS__
+#define CONFIG_CHGRP 1
+#define ENABLE_CHGRP 1
+#ifdef MAKE_SUID
+# define IF_CHGRP(...) __VA_ARGS__ "CONFIG_CHGRP"
+#else
+# define IF_CHGRP(...) __VA_ARGS__
+#endif
+#define IF_NOT_CHGRP(...)
+#define CONFIG_CHMOD 1
+#define ENABLE_CHMOD 1
+#ifdef MAKE_SUID
+# define IF_CHMOD(...) __VA_ARGS__ "CONFIG_CHMOD"
+#else
+# define IF_CHMOD(...) __VA_ARGS__
+#endif
+#define IF_NOT_CHMOD(...)
+#define CONFIG_CHOWN 1
+#define ENABLE_CHOWN 1
+#ifdef MAKE_SUID
+# define IF_CHOWN(...) __VA_ARGS__ "CONFIG_CHOWN"
+#else
+# define IF_CHOWN(...) __VA_ARGS__
+#endif
+#define IF_NOT_CHOWN(...)
 #undef CONFIG_FEATURE_CHOWN_LONG_OPTIONS
 #define ENABLE_FEATURE_CHOWN_LONG_OPTIONS 0
 #define IF_FEATURE_CHOWN_LONG_OPTIONS(...)

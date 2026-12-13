@@ -16,6 +16,7 @@ symlink: naming nothing 0, stat -1 ENOENT, lstat 0, a loop -1 ELOOP, over a file
 symlink: O_NOFOLLOW -1 ELOOP, O_EXCL on a link -1 EEXIST, O_CREAT through one made made
 symlink: renamed f, unlinked 0, its file kept target, realpath /tmp/us/dir/in /tmp/us/f
 symlink: readdir abs DT_LNK, dir DT_DIR, f DT_REG
+modes: umask 22, open 600, fchmod 640, fchown 3 4, chown -1 9: 3 9, mkdir 700, umask then 77
 truncate: 4 then 8: y123 0000, by name 2, read-only -1, a pipe -1
 waitpid: still running 0, then any child 1 exited 1 status 3
 waitpid: no children -1 ECHILD, not a child -1

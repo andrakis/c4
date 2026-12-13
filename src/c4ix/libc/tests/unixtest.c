@@ -307,6 +307,29 @@ static void test_symlink() {
     unlink("/tmp/us/dir/in"); unlink("/tmp/us/dir"); unlink("/tmp/us");
 }
 
+// modes and owners (F3, docs/c4ix-files.md), stored and said: the task's
+// umask, taken off a created file's and directory's mode; fchmod; fchown,
+// and chown leaving the owner (-1)
+static void test_modes() {
+    struct stat a;
+    int fd, old, m1, m2, m3, u1, g1, u2, g2;
+    old = umask(63);                     // 077
+    fd = open("/tmp/um", O_RDWR | O_CREAT | O_TRUNC, 438);
+    fstat(fd, &a); m1 = a.st_mode & 4095;
+    fchmod(fd, 416);                     // 0640
+    fstat(fd, &a); m2 = a.st_mode & 4095;
+    fchown(fd, 3, 4);
+    fstat(fd, &a); u1 = a.st_uid; g1 = a.st_gid;
+    close(fd);
+    chown("/tmp/um", -1, 9);
+    stat("/tmp/um", &a); u2 = a.st_uid; g2 = a.st_gid;
+    mkdir("/tmp/umd", 511);
+    stat("/tmp/umd", &a); m3 = a.st_mode & 4095;
+    printf("modes: umask %o, open %o, fchmod %o, fchown %d %d, chown -1 9: %d %d, mkdir %o, umask then %o\n",
+           old, m1, m2, u1, g1, u2, g2, m3, umask(old));
+    unlink("/tmp/um"); unlink("/tmp/umd");
+}
+
 static void test_truncate() {
     struct stat st;
     char b[16];
@@ -574,6 +597,7 @@ int main(int argc, char **argv) {
     test_link();
     test_rename();
     test_symlink();
+    test_modes();
     test_truncate();
     test_waitpid();
     test_vfork();

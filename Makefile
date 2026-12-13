@@ -3758,6 +3758,12 @@ PHONY += test-c4ix-links
 test-c4ix-times: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-times.sh
 PHONY += test-c4ix-times
+# modes and owners, stored and said (test-c4ix-modes.sh, which test-c4pc
+# runs too; docs/c4ix-files.md F3): umask, chmod's twelve bits, chown, on a
+# disk and in the RAM, 32 and 64 bits; debugfs and e2fsck check the disk
+test-c4ix-modes: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-modes.sh
+PHONY += test-c4ix-modes
 
 # test-vt (docs/c4ix-terminal.md): one script of escape sequences
 # (src/tests/vt/script.mjs), every one the c4ix terminfo entry names, fed to

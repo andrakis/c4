@@ -739,7 +739,7 @@ static int put_file(char *path, char *data, int len) {
 }
 
 // one entry: list it, or write it out
-static int entry(char *dest, char *name, int isdir, char *data, int size, int mode, int verbose, int mtime) {
+static int entry(char *dest, char *name, int isdir, char *data, int size, int mode, int verbose, int mtime, int fmode) {
     char path[256];
     int tv[4];
     dest_path(path, dest, name);
@@ -749,7 +749,9 @@ static int entry(char *dest, char *name, int isdir, char *data, int size, int mo
     }
     if (isdir) {
         if (verbose > 1) uprintf("%s/\n", path);
-        return arc_mkdirs(path);
+        if (arc_mkdirs(path) < 0) return 0 - 1;
+        if (fmode > 0 && fmode != 493) uchmod(path, fmode);
+        return 0;
     }
     if (verbose) uprintf("%s\n", path);
     if (put_file(path, data, size) < 0) {
@@ -758,6 +760,8 @@ static int entry(char *dest, char *name, int isdir, char *data, int size, int mo
     }
     // its modification time, where the archive has one (F2)
     if (mtime > 0) { tv[0] = mtime; tv[1] = UT_SET; tv[2] = mtime; tv[3] = UT_SET; uutime(path, tv, 0); }
+    // and its mode, where it has one other than 0644 (F3)
+    if (fmode > 0 && fmode != 420) uchmod(path, fmode);
     return 0;
 }
 
@@ -812,7 +816,7 @@ static int untar_c4(char *buf, int len, char *dest, int mode, int verbose) {
         while (sp < pos) { size = size * 10 + (buf[sp] - '0'); ++sp; }
         ++pos;
         if (pos + size > len) return arc_fail("C4TAR1 entry runs off the end");
-        if (entry(dest, name, 0, buf + pos, size, mode, verbose, 0) < 0) return 0 - 1;
+        if (entry(dest, name, 0, buf + pos, size, mode, verbose, 0, 0) < 0) return 0 - 1;
         ++files;
         pos = pos + size;
     }
@@ -847,10 +851,10 @@ int arc_untar(char *buf, int len, char *dest, int mode, int verbose) {
         pos = pos + TARBLOCK;
         if (pos + size > len) return arc_fail("tar entry runs off the end");
         if (type == '0' || type == 0 || type == '7') {
-            if (entry(dest, name, 0, buf + pos, size, mode, verbose, octal(h + 136, 12)) < 0) return 0 - 1;
+            if (entry(dest, name, 0, buf + pos, size, mode, verbose, octal(h + 136, 12), octal(h + 100, 8) & 4095) < 0) return 0 - 1;
             ++files;
         } else if (type == '5') {
-            if (entry(dest, name, 1, 0, 0, mode, verbose, 0) < 0) return 0 - 1;
+            if (entry(dest, name, 1, 0, 0, mode, verbose, 0, octal(h + 100, 8) & 4095) < 0) return 0 - 1;
         } else if (type == '2') {
             // a symbolic link: its target in the header's linkname
             i = 0;

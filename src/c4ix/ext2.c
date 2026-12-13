@@ -967,9 +967,21 @@ int ext2_stat(struct e2fs *fs, int ino, int *out) {
     char ib[256];
     if (iget(fs, ino, ib) < 0) return 0 - 1;
     out[0] = i_mode(ib); out[1] = C4OFF_WORD(i_fsize(ib)); out[2] = i_links(ib);
-    out[3] = rd16(ib + 2); out[4] = rd16(ib + 24); out[5] = rd32(ib + 16);
+    // uid and gid, their high halves too (Linux's osd2, l_i_uid_high and l_i_gid_high)
+    out[3] = rd16(ib + 2) | (rd16(ib + 120) << 16); out[4] = rd16(ib + 24) | (rd16(ib + 122) << 16);
+    out[5] = rd32(ib + 16);
     out[6] = rd32(ib + 8); out[7] = rd32(ib + 12);
     return 0;
+}
+// inode INO's owner and group set (-1 leaves one), their high halves too;
+// its change time now: chown. 0, or -1
+int ext2_chown(struct e2fs *fs, int ino, int uid, int gid) {
+    char ib[256];
+    if (fs->ro || iget(fs, ino, ib) < 0) return 0 - 1;
+    if (uid != 0 - 1) { wr16(ib + 2, uid); wr16(ib + 120, uid >> 16); }
+    if (gid != 0 - 1) { wr16(ib + 24, gid); wr16(ib + 122, gid >> 16); }
+    wr32(ib + 12, e2_now(fs));
+    return iput(fs, ino, ib);
 }
 // inode INO's access and modification times set (-1 leaves one), its
 // change time now: utime. 0, or -1

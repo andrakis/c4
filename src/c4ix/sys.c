@@ -493,7 +493,10 @@ static int sys_readlink(char *path, char *buf, int len) {
 // there among them -- means that pipe: nobody types at the console for
 // it, and C4KE's shell would wait for ever. So for such a task they name
 // its own stdin, opened again read-only with the caller's O_NONBLOCK.
-int sys_open(char *path, int flags) {
+int sys_open(char *path, int flags) { return sys_open2(path, flags, 0 - 1); }
+// ... with MODE (F3: SYS_OPEN's args[2], the umask off already) for a file
+// O_CREAT makes, or -1 for the mode as it was before modes were kept
+int sys_open2(char *path, int flags, int mode) {
     struct vnode *vn;
     struct task *t;
     struct file *in;
@@ -521,7 +524,7 @@ int sys_open(char *path, int flags) {
         return fd_open_vnode(t, vn, flags);
     }
     if (flags & C4IX_O_CREAT) {
-        if (!(vn = vfs_ramfile(path))) return -1;
+        if (!(vn = mode >= 0 ? vfs_ramfile_mode(path, mode) : vfs_ramfile(path))) return -1;
         return fd_open_vnode(t, vn, flags);
     }
     // a walk that went wrong in the VFS (a loop of symbolic links, a file
@@ -635,6 +638,12 @@ int sys_chdir(char *path) { return vfs_chdir(path); }
 
 int sys_mkdir(char *path) {
     if (!vfs_mkdir(path)) return -1;
+    return 0;
+}
+// ... with MODE (F3: SYS_MKDIR's args[1], with C4IX_MODE_GIVEN), the umask off
+static int sys_mkdir2(char *path, int mode) {
+    if (!(mode & C4IX_MODE_GIVEN)) return sys_mkdir(path);
+    if (!vfs_mkdir_mode(path, mode & 4095 & ~task_umask(sched_current()))) return -1;
     return 0;
 }
 
@@ -1557,8 +1566,9 @@ static int sys_args_ok(int num, int *args) {
                               uvecok((char **)args[2], -1);
     case SYS_EVWAIT:   return !args[1] || uaccess(args[1], 3 * sizeof(int), 0);
     case SYS_MOUNT:    return ustrlen((char *)args[1]) >= 0;
-    case SYS_UMOUNT: case SYS_CHMOD:
-                       return ustrlen((char *)args[0]) >= 0;
+    case SYS_UMOUNT:   return ustrlen((char *)args[0]) >= 0;
+    case SYS_CHMOD:    return args[2] == 1 || ustrlen((char *)args[0]) >= 0;
+    case SYS_CHOWN:    return uaccess((int)(args + 3), sizeof(int), 0) && ((args[3] & 1) || ustrlen((char *)args[0]) >= 0);
     case SYS_MKFS:     return !args[2] || ustrlen((char *)args[2]) >= 0;
     case SYS_BLKIO:    return uaccess(args[2], (((args[0] >> 16) & 255) + 1) * 512, (args[0] & 256) ? 0 : 1);
     case SYS_STATFS:   return ustrlen((char *)args[0]) >= 0 && uaccess(args[1], 7 * sizeof(int), 1);
@@ -1605,14 +1615,19 @@ int sys_dispatch(int num, int *args) {
     case SYS_MKFS:     return ext2_mkfs(args[0], args[1], (char *)args[2]);
     case SYS_STATFS:   return vfs_statfs((char *)args[0], (int *)args[1]);
     case SYS_SYNC:     return vfs_sync();
-    case SYS_CHMOD:    return vfs_chmod((char *)args[0], args[1]);
+    // a path's mode, or an fd's (args[2] 1: fchmod, F3)
+    case SYS_CHMOD:
+        if (args[2] != 1) return vfs_chmod((char *)args[0], args[1]);
+        if (!t || !(f = fd_get(t, args[0]))) return -1;
+        return vfs_chmod_vn(f->vn, args[1]);
     // the machine off (0) or restarted (1), once every task has gone
     // (sched.c, sched_halt): every disk's changes written first
     case SYS_SHUTDOWN: vfs_sync(); return sched_halt(args[0] ? 1 : 0, "shutdown");
     // sectors of a device to (args[0] + 256) or from a buffer: install.c's
     // MBR, boot loader and system partition
     case SYS_BLKIO:    return blk_user(args[0] & 255, args[1], ((args[0] >> 16) & 255) + 1, (char *)args[2], (args[0] & 256) ? 1 : 0);
-    case SYS_OPEN:     return sys_open((char *)args[0], args[1]);
+    // args[2]: a mode for what O_CREAT makes, with C4IX_MODE_GIVEN (F3)
+    case SYS_OPEN:     return sys_open2((char *)args[0], args[1], (args[2] & C4IX_MODE_GIVEN) ? args[2] & 4095 & ~task_umask(t) : 0 - 1);
     case SYS_CLOSE:    return sys_close(args[0]);
     case SYS_DUP:      return sys_dup(args[0]);
     case SYS_DUP2:     return sys_dup2(args[0], args[1]);
@@ -1623,7 +1638,7 @@ int sys_dispatch(int num, int *args) {
         return sched_cpustat((struct cpustat *)args[0], (struct cpustat_task *)args[1], args[2]);
     case SYS_CHDIR:    return sys_chdir((char *)args[0]);
     case SYS_CHROOT:   return vfs_chroot((char *)args[0]);
-    case SYS_MKDIR:    return sys_mkdir((char *)args[0]);
+    case SYS_MKDIR:    return sys_mkdir2((char *)args[0], args[1]);
     case SYS_GETCWD:   return sys_getcwd((char *)args[0], args[1]);
     case SYS_HOSTNAME: return sys_hostname(args[0], (char *)args[1], args[2]);
     // random bytes: at most GETRANDOM_MAX a call, as Linux gives at most
@@ -1771,6 +1786,18 @@ int sys_dispatch(int num, int *args) {
     case SYS_LSTAT:    return vfs_lstat((char *)args[0], (int *)args[1], args[2]);
     case SYS_REALPATH: return args[2] > 0 ? vfs_realpath((char *)args[0], (char *)args[1], args[2]) : -34;
     // a file's times: by path, or by fd (args[2] 1); 2 not following a link
+    // the task's umask (F3): its program's, a thread's too
+    case SYS_UMASK:
+        if (!t) return 18;
+        s = FDT(t);
+        nr = (s->umaskx ^ 18) & 511;
+        if (args[0] >= 0) s->umaskx = (args[0] & 511) ^ 18;
+        return nr;
+    // a file's owner and group: by path, or by fd (args[3] 1); 2 not following a link
+    case SYS_CHOWN:
+        if (!(args[3] & 1)) return vfs_chown(0, (char *)args[0], args[1], args[2], args[3] & 2);
+        if (!t || !(f = fd_get(t, args[0]))) return -9;      // EBADF
+        return vfs_chown(f->vn, 0, args[1], args[2], 0);
     case SYS_UTIME:
         if (!(args[2] & 1)) return vfs_utime(0, (char *)args[0], (int *)args[1], args[2] & 2);
         if (!t || !(f = fd_get(t, args[0]))) return -9;      // EBADF

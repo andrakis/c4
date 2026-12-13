@@ -4,7 +4,8 @@
 //
 // ls [-l] [PATH...]: the files named first, then each directory named,
 // under its name when there are several -- the shell expands ls *.c into
-// the names, as sh does. -l: a line each, its type and mode, names, size,
+// the names, as sh does. -l: a line each, its type and mode, names, its
+// owner and group (their numbers: F3, docs/c4ix-files.md), size,
 // when it last changed (UTC: "Dec 13 14:02", or the year for a date more
 // than six months from now; "-" where it is not known), and for a
 // symbolic link the path it holds (NAME -> TARGET). A symbolic
@@ -48,6 +49,10 @@ static void modestr(int mode, char *s) {
     rwx = "rwxrwxrwx";
     i = 0;
     while (i < 9) { s[1 + i] = (mode & (256 >> i)) ? rwx[i] : '-'; ++i; }
+    // setuid, setgid and sticky, over the execute letters as ls shows them
+    if (mode & 2048) s[3] = (mode & 64) ? 's' : 'S';
+    if (mode & 1024) s[6] = (mode & 8) ? 's' : 'S';
+    if (mode & 512) s[9] = (mode & 1) ? 't' : 'T';
     s[10] = 0;
 }
 
@@ -58,7 +63,7 @@ static void ls_long(char *path, char *name) {
     if (ulstat2(path, st, ST_WORDS) < 0) { uprintf("ls: %s: no such file or directory\n", path); return; }
     modestr(st[ST_MODE], m);
     datestr(st[ST_WTIME], d);
-    uprintf("%s %3d %9d %s %s", m, st[ST_NLINK], st[ST_SIZE], d, name);
+    uprintf("%s %3d %-5d %-5d %9d %s %s", m, st[ST_NLINK], st[ST_UID], st[ST_GID], st[ST_SIZE], d, name);
     if (st[ST_TYPE] == 4 && (n = ureadlink(path, t, 255)) >= 0) { t[n] = 0; uprintf(" -> %s", t); }
     uprintf("\n");
 }

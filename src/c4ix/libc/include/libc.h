@@ -536,13 +536,16 @@ wint_t towctrans(wint_t c, wctrans_t t);
 int wcwidth(wchar_t wc);
 int wcswidth(wchar_t *s, int n);
 
-// ---- files: modes, owners, nodes (posix.c). chmod is the kernel's;
-// there are no owners (everyone is root), so chown changes nothing; umask
-// is kept and nothing yet reads it; mknod and mkfifo are ENOSYS ----
+// ---- files: modes, owners, nodes (posix.c). chmod and fchmod are the
+// kernel's; chown, fchown, lchown and fchownat keep a file's owner and
+// group; umask is the kernel's, taken off what open and mkdir make (F3,
+// docs/c4ix-files.md): stored and said by stat, not yet checked
+// (plan-users). mknod and mkfifo are ENOSYS ----
 int  chmod(char *path, mode_t mode);
 mode_t umask(mode_t mask);
 int  chown(char *path, uid_t uid, gid_t gid);
 int  lchown(char *path, uid_t uid, gid_t gid);
+int  fchownat(int dirfd, char *path, uid_t uid, gid_t gid, int flags);
 int  fchown(int fd, uid_t uid, gid_t gid);
 int  fchmod(int fd, mode_t mode);
 void sync();

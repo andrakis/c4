@@ -243,6 +243,8 @@ bash src/c4pc/test-c4ix-mv.sh || fail=1
 bash src/c4pc/test-c4ix-links.sh || fail=1
 # File times, and the date set (test-c4ix-times.sh): 32 and 64 bits
 bash src/c4pc/test-c4ix-times.sh || fail=1
+# Modes and owners, stored and said (test-c4ix-modes.sh): 32 and 64 bits
+bash src/c4pc/test-c4ix-modes.sh || fail=1
 # Several CPUs (smp.c, par.c). Taking turns (--cpus N): c4mp's own
 # transcripts, and the session with the MMU on 4 CPUs byte for byte libjs's
 # --cpus 4, in its cycles. On threads (--parallel), and on a PC's own

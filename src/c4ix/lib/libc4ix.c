@@ -50,6 +50,11 @@ static int __c4ix_syscall(int num, int a, int b, int c) {
 // ... and for libc's sources, which call the network's syscalls through
 // it (src/c4ix/libc/net.c)
 int __c4ix_sys(int num, int a, int b, int c) { return __c4ix_syscall(num, a, b, c); }
+// ... with a fourth argument, args[3] to sys_dispatch (SYS_CHOWN's flags)
+static int __c4ix_syscall4(int num, int a, int b, int c, int d) {
+    if (!uva_ready) libc4ix_ready();
+    return __c4_opcode(d, c, b, a, num);
+}
 
 // write's -1 as errno: libc's hook where libc is linked (unix.c names it
 // from a constructor), so that a full socket or terminal with O_NONBLOCK says
@@ -165,6 +170,12 @@ int ureadlink(char *path, char *buf, int len) { return __c4ix_syscall(SYS_READLI
 int urealpath(char *path, char *buf, int len) { return __c4ix_syscall(SYS_REALPATH, (int)path, (int)buf, len); }
 int uutime(char *path, int *tv, int flags) { return __c4ix_syscall(SYS_UTIME, (int)path, (int)tv, flags); }
 int uclockset(int *ts)                { return __c4ix_syscall(SYS_CLOCK, 2, (int)ts, 0); }
+int uopen3(char *path, int flags, int mode) { return __c4ix_syscall(SYS_OPEN, (int)path, flags, mode); }
+int umkdir2(char *path, int mode)      { return __c4ix_syscall(SYS_MKDIR, (int)path, mode, 0); }
+int uumask(int mask)                   { return __c4ix_syscall(SYS_UMASK, mask, 0, 0); }
+int uchmod(char *path, int mode)       { return __c4ix_syscall(253, (int)path, mode, 0); }      // SYS_CHMOD
+int ufchmod(int fd, int mode)          { return __c4ix_syscall(253, fd, mode, 1); }
+int uchown(char *path, int uid, int gid, int flags) { return __c4ix_syscall4(SYS_CHOWN, (int)path, uid, gid, flags); }
 
 // ---- the calendar (UTC: C4IX keeps no time zone) ----
 // days to the date and back, H. Hinnant's civil_from_days and

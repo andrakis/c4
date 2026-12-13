@@ -1014,10 +1014,14 @@ int chmod(char *path, mode_t mode) {
     errno = stat(path, &st) < 0 ? ENOENT : EPERM;
     return -1;
 }
+// the task's umask, the kernel's (SYS_UMASK, F3): inherited by what it
+// starts, and taken off the mode of each file and directory it makes
 mode_t umask(mode_t mask) {
-    mode_t old;
-    old = file_umask;
-    file_umask = mask & 511;
+    int old;
+    if ((old = __c4ix_sys(288, mask & 511, 0, 0)) < 0) {
+        old = file_umask;
+        file_umask = mask & 511;
+    }
     return old;
 }
 static int file_there(char *path) {
@@ -1025,12 +1029,31 @@ static int file_there(char *path) {
     if (stat(path, &st) < 0) { errno = ENOENT; return -1; }
     return 0;
 }
-int chown(char *path, uid_t uid, gid_t gid) { return file_there(path); }
-int lchown(char *path, uid_t uid, gid_t gid) { return file_there(path); }
-int fchown(int fd, uid_t uid, gid_t gid) {
-    struct stat st;
-    if (fstat(fd, &st) < 0) { errno = EBADF; return -1; }
+// libc4ix's (F3), for posix.c alone: the bare machine has neither
+int uchown(char *path, int uid, int gid, int flags);
+int ufchmod(int fd, int mode);
+// a file's owner and group (SYS_CHOWN, F3): kept, said by stat, and on a
+// disk in its inode; -1 leaves one as it is. Nothing checks them yet
+// (plan-users' U), so anyone may give a file to anyone
+static int set_owner(char *path, int fd, int uid, int gid, int flags) {
+    int r;
+    r = uchown(path ? path : (char *)fd, uid, gid, path ? flags : 1);
+    if (r < 0) { errno = 0 - r; return -1; }
     return 0;
+}
+int chown(char *path, uid_t uid, gid_t gid) {
+    if (!path || !path[0]) { errno = ENOENT; return -1; }
+    return set_owner(path, 0, (int)uid, (int)gid, 0);
+}
+int lchown(char *path, uid_t uid, gid_t gid) {
+    if (!path || !path[0]) { errno = ENOENT; return -1; }
+    return set_owner(path, 0, (int)uid, (int)gid, 2);
+}
+int fchown(int fd, uid_t uid, gid_t gid) { return set_owner(0, fd, (int)uid, (int)gid, 1); }
+int fchownat(int dirfd, char *path, uid_t uid, gid_t gid, int flags) {
+    if (!path || !path[0]) { errno = ENOENT; return -1; }
+    if (path[0] != '/' && dirfd != AT_FDCWD) { errno = ENOSYS; return -1; }
+    return set_owner(path, 0, (int)uid, (int)gid, flags & AT_SYMLINK_NOFOLLOW ? 2 : 0);
 }
 // the disks' dirty files and blocks written (SYS_SYNC): all of them, for
 // fsync and fdatasync too, whose descriptor is checked
@@ -1042,11 +1065,11 @@ int fsync(int fd) {
     return 0;
 }
 int fdatasync(int fd) { return fsync(fd); }
-// FD's mode: the descriptor checked, the mode left (a file's mode is
-// chmod's, by its path; passwd's new /etc/shadow takes the old one's)
+// FD's mode (SYS_CHMOD by fd, F3)
 int fchmod(int fd, mode_t mode) {
     struct stat st;
     if (fstat(fd, &st) < 0) { errno = EBADF; return -1; }
+    if (ufchmod(fd, mode & 4095) < 0) { errno = EPERM; return -1; }
     return 0;
 }
 int mknod(char *path, mode_t mode, dev_t dev) { errno = ENOSYS; return -1; }

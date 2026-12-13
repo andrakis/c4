@@ -20,11 +20,69 @@ The filesystems involved:
 | symbolic links: `symlink`, `readlink`, `lstat`, `O_NOFOLLOW`, `realpath`, `ln -s` | RAM and disk (below) | F1, done |
 | hard links: `link`, `ln` | RAM (`VN_LINK`) and disk (`ext2_link`); not directories | before F1 |
 | real file times, `utime` and friends, `touch`; the date from the network (`sntp`), `date -s` | RAM and disk (below) | F2, done |
-| modes on create, `umask`, `fchmod`, `chown` stored | planned: create modes are 0644/0755 | F3 |
+| modes on create, `umask`, `fchmod`, `chown`; stored and said | RAM and disk (below) | F3, done |
 | permission checks, users | not here: plan-ssh's U | U |
 | `O_CLOEXEC`, `dup3`, `pipe2`, the `*at` calls, `fstatvfs` on a disk's file | planned | F4 |
 | `/dev/zero`, `/dev/full`, `/dev/tty` everywhere, `/dev/fd/N` | planned; `/dev/tty` and `/dev/stdin` are partly there (sys.c `sys_open`) | F5 |
 | `truncate`, `ftruncate`, `fsync`, `rename`, `getcwd`, `dup2`, sessions | there | — |
+
+## Modes and owners (F3, 2026-12-13)
+
+**What it covers.** Everyone is still root, and nothing checks a mode or
+an owner: plan-users' **U** does that next, on top of this step. F3 keeps
+modes and owners, and says them, so that `ls -l`, sftp, scp and Busybox
+see the truth.
+
+**The kernel.**
+- **umask:** a task's `umask` (`umaskx`, kept XOR 022 so a new task's 0
+  is 022) is inherited by what it starts and by `fork` and `vfork`, and
+  kept across `exec`. `SYS_UMASK` 288 sets it and gives the old one.
+- **Modes on create:** `SYS_OPEN`'s third argument and `SYS_MKDIR`'s
+  second are the mode for what they make, with `C4IX_MODE_GIVEN`
+  (65536). The task's umask is taken off it.
+  - Programs from before pass 0, and get what they got: on a disk, 0644
+    or 0755; in the RAM, the mode stat makes up (0755 for a program).
+- **fchmod:** `SYS_CHMOD` with 1 in its third argument takes an fd. A
+  mode keeps all twelve bits, setuid, setgid and sticky included.
+- **Owners:** a vnode has a `uid` and a `gid`. A new file's are its
+  task's `task_fsuid` and `task_fsgid`, root's until U gives tasks ids
+  of their own (`CRED(t)`). A disk's file has its inode's, all 32 bits
+  (the low halves, and the high ones Linux keeps in `osd2`).
+- **chown:** `SYS_CHOWN` 289 (a path or an fd, uid, gid, flags) sets
+  them, -1 leaving one, with flag 2 not following a link. It takes a
+  fourth argument (libc4ix's `__c4ix_syscall4`). It stamps the change
+  time and counts as a change, so `persist` keeps it.
+- **stat:** `ST_UID` 13 and `ST_GID` 14; `ST_WORDS` is now 15.
+
+**libc.**
+- `open`'s and `creat`'s mode, and `mkdir`'s, are passed on: `mkstemp`
+  makes 0600.
+- `umask` is the kernel's.
+- `fchmod`, `chown`, `fchown`, `lchown` and `fchownat` (with `AT_FDCWD`
+  until F4) are real.
+- `st_uid` and `st_gid` are the file's.
+
+**Tools.**
+- The shell has `umask [MODE]`.
+- `ls -l` shows the owner and group (their numbers) and the setuid,
+  setgid and sticky letters (`s`, `S`, `t`, `T`).
+- `persist` keeps each file's and directory's mode, owner and group in
+  its tar header, and sets them again at boot where they are not the
+  default. That costs nothing for the root archive's 0644 files.
+- `tar` sets the modes its archive has.
+- Busybox gains `chmod`, `chown` and `chgrp`.
+
+**Tests.**
+- **test-c4ix-modes** (`make test-c4ix-modes`; test-c4pc runs it too), at
+  32 and 64 bits, on a disk and in the RAM:
+  - the umask, 022 and 077, on what Busybox's `touch` and `mkdir` make;
+  - the shell's `>` as before;
+  - setuid and sticky;
+  - `chown` with big ids, `chgrp`, and `chown -h` of a link;
+  - a second mount, debugfs and e2fsck.
+- **unixtest:** umask, a created file's and directory's modes, `fchmod`,
+  `fchown`, and `chown` with -1.
+- **test-lazy-root:** `persist` keeps a mode.
 
 ## File times, and the date (F2, 2026-12-13)
 
@@ -237,7 +295,6 @@ and `lstat` is `stat`.
 
 ### Limits
 
-- **Ownership:** `lchown` is still a stub. Owners come with F3.
 - **Hard links:** a hard link to a link, made with `link()`, follows it.
 - **Trailing `/`:** a path ending in `/` after a link at its end does not
   follow the link. Linux's `lstat("link/")` would.

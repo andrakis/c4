@@ -137,6 +137,8 @@ enum {
     // disks (vfs.c, ext2.c; docs/c4ix-ext2.md): mount and unmount an ext2
     // filesystem, make one, its counts, every change written, a mode
     SYS_MOUNT = 248, SYS_UMOUNT = 249, SYS_MKFS = 250, SYS_STATFS = 251, SYS_SYNC = 252,
+    // a file's permission bits (all twelve): args[0] a path, or an fd where
+    // args[2] is 1 (fchmod); args[1] the mode
     SYS_CHMOD = 253,
     // the machine off, or restarted (sched.c, sched_halt; shutdown.c)
     SYS_SHUTDOWN = 254,
@@ -262,7 +264,15 @@ enum {
     // the seconds given, UT_NOW the date now, UT_OMIT left as it is;
     // args[2] 2 a symbolic link at the end not followed. 0, or -errno
     SYS_UTIME = 287,
-    SYS_TOP = 288          // one past the last: sched_trap's range check
+    // modes and owners (F3, docs/c4ix-files.md; stored and said, not yet
+    // enforced: plan-users' U). The task's umask: args[0] the new one (its
+    // low 9 bits), or -1 to leave it; the old one
+    SYS_UMASK = 288,
+    // a file's owner and group: args[0] a path, or an fd where args[3] has
+    // 1; args[1] the uid, args[2] the gid, -1 leaving one as it is; args[3]
+    // 2 a symbolic link at the end not followed. 0, or -errno
+    SYS_CHOWN = 289,
+    SYS_TOP = 290          // one past the last: sched_trap's range check
 };
 // SYS_TTY's operations. On an fd: whether it is a pty's slave (1) or
 // master (2), 0 neither; its termios, TW_WORDS words at args[2] (TW_*), read
@@ -318,8 +328,15 @@ enum {
     // all (its name, mode, times); 0 where none is known (a host's file,
     // or a machine with no date). ST_MTIME is the order of changes still
     ST_WTIME = 10, ST_ATIME = 11, ST_CTIME = 12,
-    ST_WORDS = 13
+    // its owner and group (F3): a disk's inode's, all 32 bits; 0 (root) else
+    ST_UID = 13, ST_GID = 14,
+    ST_WORDS = 15
 };
+// SYS_OPEN's args[2] and SYS_MKDIR's args[1]: a mode for what is made,
+// with this bit to say there is one (the task's umask taken off it); 0, as
+// programs from before F3 pass, makes it as it was (a RAM file's mode made
+// up by stat, a disk's 0644 or 0755)
+enum { C4IX_MODE_GIVEN = 65536 };
 // SYS_UTIME's words: how each time is taken
 enum { UT_SET = 0, UT_NOW = 1, UT_OMIT = 2 };
 // SYS_WAITPID: options, and the two words it writes (exit code, signal)
@@ -344,6 +361,7 @@ int  sys_nap(int ms);                    // ... asleep MS ms, and the syscall ag
 int  sys_write(int fd, char *buf, int len);
 int  sys_read(int fd, char *buf, int len);
 int  sys_open(char *path, int flags);
+int  sys_open2(char *path, int flags, int mode);   // ... MODE for what O_CREAT makes (F3), -1 none
 int  sys_close(int fd);
 int  sys_dup(int fd);
 int  sys_dup2(int oldfd, int newfd);
@@ -499,6 +517,7 @@ struct vnode {
     // its times, seconds since 1970 UTC, 0 unknown (stat's ST_WTIME, ST_ATIME,
     // ST_CTIME): its bytes changed, it was read from the start, it changed at all
     int wsec, asec, csec;
+    int uid, gid;               // its owner and group (F3; chown, a disk's inode's)
 };
 
 struct file {
@@ -533,6 +552,18 @@ int          vfs_realpath(char *path, char *buf, int len);
 // the times of the file PATH names, or VN's (SYS_UTIME: TV's four words).
 // 0, or -errno
 int          vfs_utime(struct vnode *vn, char *path, int *tv, int nofollow);
+// The owner and group a task's new files get (F3): root's for now, until
+// plan-users' U gives tasks their own ids (CRED(t)'s euid and egid then);
+// and its umask (task.c)
+int task_fsuid(struct task *t);
+int task_fsgid(struct task *t);
+int task_umask(struct task *t);
+// F3: a file made with MODE (the umask off already); a directory so; VN's
+// mode (fchmod); the owner and group of VN or PATH (-1 leaves one): 0 or -errno
+struct vnode *vfs_ramfile_mode(char *path, int mode);
+struct vnode *vfs_mkdir_mode(char *path, int mode);
+int          vfs_chmod_vn(struct vnode *vn, int mode);
+int          vfs_chown(struct vnode *vn, char *path, int uid, int gid, int nofollow);
 // PATH moved to NEWPATH on its filesystem, what is there replaced; a NEWPATH
 // with no '/' is a name in PATH's directory. 0, or -errno (EXDEV: another)
 int          vfs_rename(char *path, char *newpath);
@@ -698,6 +729,7 @@ int  ext2_rename(struct e2fs *fs, int olddir, char *oldname, int newdir, char *n
 int  ext2_chmod(struct e2fs *fs, int ino, int mode);
 int  ext2_stat(struct e2fs *fs, int ino, int *out);   // mode, size, links, uid, gid, mtime, atime, ctime
 int  ext2_utime(struct e2fs *fs, int ino, int atime, int mtime);   // -1 leaves one as it is
+int  ext2_chown(struct e2fs *fs, int ino, int uid, int gid);       // ... and so does this
 void ext2_statfs(struct e2fs *fs, int *out);          // block size, blocks, free, inodes, free, read-only
 char *ext2_label(struct e2fs *fs);
 int  ext2_dev(struct e2fs *fs);
@@ -908,6 +940,9 @@ struct task {
                                //   each, so 64 fds cost a task 576 bytes, not 1024
     struct vnode *cwd;         // working directory, inherited on spawn
     struct vnode *root;        // its "/" (chroot), inherited as cwd is; 0: the system's
+    // its umask (SYS_UMASK, F3) XOR 022: 0, a new task's with no parent's,
+    // is 022; inherited as cwd is, kept across exec (task_umask)
+    int  umaskx;
     int  lockdepth;            // preemption-mask depth, saved across switches
     int  parent;               // task id that spawned this one
     // Cycles (sched.c, "accounting"): what the task ran itself, outside

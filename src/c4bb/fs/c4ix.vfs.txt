@@ -28,7 +28,7 @@ TOOLS = c4cc c4rlink c4rdump cpp c4sp c4th c4sc
 # and the rest keep their names in /bin. /bin/busybox-mmu is the
 # same applets built to fork (CONFIG_NOMMU off), which needs the MMU; its
 # names are in /usr/busybox/mmu/bin.
-BUSYBOX = cat cp cryptpw echo false ftpd ftpget ftpput grep head httpd hush ln ls mkdir mv nc nslookup passwd ping readlink realpath rm stat tail tcpsvd telnet touch true udpsvd wc wget
+BUSYBOX = cat chgrp chmod chown cp cryptpw echo false ftpd ftpget ftpput grep head httpd hush ln ls mkdir mv nc nslookup passwd ping readlink realpath rm stat tail tcpsvd telnet touch true udpsvd wc wget
 # Unpacked over / after everything above, by c4ix-persist (which then
 # lays the last session's saved changes over it): in the background
 # at the console's boot (vfsload prints the task; "wait ID" blocks on it),

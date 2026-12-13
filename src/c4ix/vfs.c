@@ -536,6 +536,7 @@ static struct vnode *vfs_walk2(char *path, int create, int mkdir) {
 enum { VFS_MAXLINKS = 40 };
 
 static int vfs_e2_nomake;         // vfs_link's walk: the disk's entry is ext2_link's
+static int vfs_cmode = 0 - 1;     // the next create's mode (F3: vfs_ramfile_mode), -1 none
 // The walk itself. A symbolic link met on the way -- always in the middle,
 // at the end when FOLLOW is set -- is replaced by its target and the walk
 // goes on from there: from the task's "/" for a target that starts with
@@ -578,13 +579,21 @@ static struct vnode *vfs_walk3(char *path, int create, int mkdir, int follow, in
             if (!create || path[i]) break;
             if (!(vn = vn_alloc(mkdir ? VN_DIR : VN_RAMFILE))) { e = VE_NOSPC; break; }
             vfs_namecpy2(vn->name, path + start, len);
+            // its mode: the one asked for (F3), else 0644 or 0755 on a disk
+            // and made up by stat in the RAM; its owner and group, the task's
+            ino = vfs_cmode >= 0 ? vfs_cmode : mkdir ? 493 : 420;
+            if (vfs_cmode >= 0) vn->mode = vfs_cmode | 4096;
+            vn->uid = task_fsuid(sched_current());
+            vn->gid = task_fsgid(sched_current());
             if (dir->e2 && !vfs_e2_nomake) {
                 // on the disk first: refused there (full, read-only), not made
-                if (mkdir) ino = ext2_mkdir(dir->e2, dir->e2ino, vn->name, 493);
-                else ino = ext2_create(dir->e2, dir->e2ino, vn->name, 420);
+                if (mkdir) ino = ext2_mkdir(dir->e2, dir->e2ino, vn->name, ino);
+                else ino = ext2_create(dir->e2, dir->e2ino, vn->name, ino);
                 if (!ino) { sl4b_free(vn_cache, (char *)vn); e = VE_NOSPC; break; }
+                if (vn->uid || vn->gid) ext2_chown(dir->e2, ino, vn->uid, vn->gid);
                 ext2_commit(dir->e2);
-                vn->e2 = dir->e2; vn->e2ino = ino; vn->mode = (mkdir ? 493 : 420) | 4096;
+                vn->e2 = dir->e2; vn->e2ino = ino;
+                vn->mode = (vfs_cmode >= 0 ? vfs_cmode : mkdir ? 493 : 420) | 4096;
             }
             vn->parent = dir;
             vn->next = dir->child;
@@ -896,6 +905,17 @@ struct vnode *vfs_ramfile(char *path) {
     sched_unlock();
     return vn;
 }
+// ... made with MODE's twelve bits (the umask off already: SYS_OPEN's), if
+// it is not there yet (F3)
+struct vnode *vfs_ramfile_mode(char *path, int mode) {
+    struct vnode *vn;
+    sched_lock();
+    vfs_cmode = mode & 4095;
+    vn = vfs_walk(path, 1, 0);
+    vfs_cmode = 0 - 1;
+    sched_unlock();
+    return vn;
+}
 
 // A RAM file whose bytes stay on the host until something needs them.
 // vfsload makes these at boot instead of copying every file in its
@@ -1041,6 +1061,7 @@ static void e2_backed(struct vnode *vn, struct e2fs *fs, int ino) {
     vn->mode = (st[0] & 4095) | 4096;     // its own: even 0000
     // its times, the inode's
     vn->wsec = st[5]; vn->asec = st[6]; vn->csec = st[7];
+    vn->uid = st[3]; vn->gid = st[4];
     if (vn->type == VN_DIR) { vn->e2unlisted = 1; return; }
     // a symbolic link: its target, read now (a fast one's is in its inode)
     if ((st[0] & 61440) == 40960) {
@@ -1347,6 +1368,7 @@ void vn_stat(struct vnode *vn, int *out, int n) {
         st[ST_SIZE_LO] = vn->size; st[ST_SIZE_HI] = 0;
         // made as it is read: now, as Linux's /proc says
         st[ST_WTIME] = vfs_now(); st[ST_ATIME] = st[ST_WTIME]; st[ST_CTIME] = st[ST_WTIME];
+        st[ST_UID] = 0; st[ST_GID] = 0;
         if (n <= 0) n = 4;
         if (n > ST_WORDS) n = ST_WORDS;
         i = 0;
@@ -1365,6 +1387,7 @@ void vn_stat(struct vnode *vn, int *out, int n) {
     st[ST_PROG] = vn_is_program(vn);
     st[ST_MTIME] = vn->mtime;
     st[ST_WTIME] = vn->wsec; st[ST_ATIME] = vn->asec ? vn->asec : vn->wsec; st[ST_CTIME] = vn->csec ? vn->csec : vn->wsec;
+    st[ST_UID] = vn->uid; st[ST_GID] = vn->gid;
     st[ST_INO] = vn->ino;
     st[ST_NLINK] = 1 + vn->nlinks;
     st[ST_MODE] = vn->type == VN_DIR ? 16877 : vn->type == VN_RAMFILE ? (st[ST_PROG] ? 33261 : 33188)
@@ -1850,6 +1873,17 @@ struct vnode *vfs_mkdir(char *path) {
     return vn;
 }
 
+// a directory made with MODE (F3: SYS_MKDIR's, the umask off already)
+struct vnode *vfs_mkdir_mode(char *path, int mode) {
+    struct vnode *vn;
+    sched_lock();
+    vfs_cmode = mode & 4095;
+    vn = vfs_mkdir(path);
+    vfs_cmode = 0 - 1;
+    sched_unlock();
+    return vn;
+}
+
 int vfs_chdir(char *path) {
     struct vnode *vn;
     struct task *t;
@@ -2073,11 +2107,43 @@ int vfs_sync() {
 int vfs_chmod(char *path, int mode) {
     struct vnode *vn;
     sched_lock();
-    if (!(vn = vfs_walk(path, 0, 0)) || vn->type == VN_PROC) { sched_unlock(); return 0 - 1; }
+    if (!(vn = vfs_walk(path, 0, 0))) { sched_unlock(); return 0 - 1; }
+    mode = vfs_chmod_vn(vn, mode);
+    sched_unlock();
+    return mode;
+}
+// ... VN's: fchmod's (F3), as chmod's below. 0, or -1
+int vfs_chmod_vn(struct vnode *vn, int mode) {
+    sched_lock();
+    if (vn->type == VN_PROC || vn->type == VN_SYMLINK) { sched_unlock(); return 0 - 1; }
     if (vn->e2 && ext2_chmod(vn->e2, vn->e2ino, mode) < 0) { ext2_commit(vn->e2); sched_unlock(); return 0 - 1; }
     if (vn->e2) ext2_commit(vn->e2);
     vn->mode = (mode & 4095) | 4096;    // 4096: a mode of its own, even 0000
     vn->csec = vfs_now();
+    sched_unlock();
+    return 0;
+}
+
+// The owner and group of the file PATH names (a symbolic link itself with
+// NOFOLLOW), or of VN: UID and GID, -1 leaving one; its change time now; on
+// a disk, its inode's too. A change in the order of changes, as utime's.
+// Stored and said: nothing checks them yet (plan-users' U). 0, or -errno
+int vfs_chown(struct vnode *vn, char *path, int uid, int gid, int nofollow) {
+    int e;
+    sched_lock();
+    if (!vn && !(vn = vn_res(vfs_walk3(path, 0, 0, nofollow ? 0 : 1, &e)))) { sched_unlock(); return 0 - e; }
+    if (vn->type == VN_PROC) { sched_unlock(); return 0 - VE_PERM; }
+    if (vn->e2 && ext2_chown(vn->e2, vn->e2ino, uid, gid) < 0) {
+        ext2_commit(vn->e2);
+        sched_unlock();
+        return 0 - (ext2_ro(vn->e2) ? VE_ROFS : VE_NOSPC);
+    }
+    if (vn->e2) ext2_commit(vn->e2);
+    if (uid != 0 - 1) vn->uid = uid;
+    if (gid != 0 - 1) vn->gid = gid;
+    vn->csec = vfs_now();
+    vfs_clock = vfs_clock + 1;
+    vn->mtime = vfs_clock;
     sched_unlock();
     return 0;
 }

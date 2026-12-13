@@ -493,7 +493,7 @@ static int span_read(char *tar, int pos, int len, char *buf) {
 // before anything is made.
 static int lazy_tar(char *tar) {
     char name[PATHMAX], path[PATHMAX], dir[PATHMAX], host[PATHMAX], target[101];
-    int st[4], tv[4], mt;
+    int st[4], tv[4], mt, md, ow, gr;
     char *e;
     int pos, size, type, files, i, n, o, slash;
     pos = 0; files = 0; dir[0] = 0;
@@ -516,8 +516,12 @@ static int lazy_tar(char *tar) {
         while (*e && o < PATHMAX - 1) path[o++] = *e++;
         while (o > 1 && path[o - 1] == '/') --o;
         path[o] = 0;
+        md = oct(hdr + 100, 8) & 4095; ow = oct(hdr + 108, 8); gr = oct(hdr + 116, 8);
         if (type == '5') {
             if (arc_mkdirs(path) < 0) { nomem = 1; return 0 - 1; }
+            // its mode, owner and group, where they are not the default (F3)
+            if (md != 493) uchmod(path, md);
+            if (ow || gr) uchown(path, ow, gr, 0);
         } else if (type == '0' || type == 0 || type == '7') {
             // its directory, once for a run of files in it
             slash = o - 1;
@@ -533,6 +537,10 @@ static int lazy_tar(char *tar) {
             // its modification time, where the header has one (the root
             // archive's are 0: its files' times are not known)
             if ((mt = oct(hdr + 136, 12)) > 0) { tv[0] = mt; tv[1] = UT_SET; tv[2] = mt; tv[3] = UT_SET; uutime(path, tv, 0); }
+            // its mode, owner and group, where they are not the default (F3:
+            // the root archive's 0644 files cost nothing here)
+            if (md != 420) uchmod(path, md);
+            if (ow || gr) uchown(path, ow, gr, 0);
             ++files;
         } else if (type == '2') {
             // a symbolic link, its target in the linkname; what was there goes
@@ -742,6 +750,8 @@ static void octal(char *at, int width, int v) {
 // A ustar header for PATH (absolute; stored without its leading slash).
 // 0 if the name will not fit ustar's 100 + 155.
 static int hdr_mtime;     // the next header's mtime (header's caller sets it; 0 none)
+static int hdr_mode = 0 - 1;  // ... its mode's twelve bits (F3), -1 the default; its owner and group
+static int hdr_uid, hdr_gid;
 static int header(char *path, int size, int dir) {
     char *name;
     int n, cut, i, sum;
@@ -757,9 +767,10 @@ static int header(char *path, int size, int dir) {
         memcpy(hdr + 345, name, cut);
         memcpy(hdr, name + cut + 1, n - cut - 1);
     }
-    octal(hdr + 100, 8, dir ? 493 : 420);       // 0755, 0644
-    octal(hdr + 108, 8, 0);
-    octal(hdr + 116, 8, 0);
+    octal(hdr + 100, 8, hdr_mode >= 0 ? hdr_mode : dir ? 493 : 420);   // its own (F3), or 0755, 0644
+    octal(hdr + 108, 8, hdr_uid);
+    octal(hdr + 116, 8, hdr_gid);
+    hdr_mode = 0 - 1; hdr_uid = 0; hdr_gid = 0;
     octal(hdr + 124, 12, dir ? 0 : size);
     octal(hdr + 136, 12, hdr_mtime);
     hdr_mtime = 0;
@@ -810,6 +821,7 @@ static int put_file(int k) {
     if (ustat2(path, st, ST_WORDS) < 0) return 0;
     size = st[1];
     hdr_mtime = st[ST_WTIME];
+    hdr_mode = st[ST_MODE] & 4095; hdr_uid = st[ST_UID]; hdr_gid = st[ST_GID];
     if (!header(path, size, 0)) { ufprintf(STDERR, "persist: %s: name too long to keep\n", path); return 0; }
     if ((fd = uopen(path, O_RD)) < 0) return 0;
     w_put(hdr, BLOCK);
@@ -931,6 +943,8 @@ static int save(int quiet) {
         k = order[i];
         if (wdir[k] == 3) files = files + put_link(k);
         else if (wdir[k]) {
+            // a directory's mode, owner and group (F3)
+            if (ustat2(wpath[k], st, ST_WORDS) == 0) { hdr_mode = st[ST_MODE] & 4095; hdr_uid = st[ST_UID]; hdr_gid = st[ST_GID]; }
             if (header(wpath[k], 0, 1)) { w_put(hdr, BLOCK); ++files; }
         } else files = files + put_file(k);
         ++i;

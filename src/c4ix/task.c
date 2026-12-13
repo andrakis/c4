@@ -76,6 +76,7 @@ struct task *task_create(char *name, int entry, int argc, int argv) {
         fd_clone(t, parent);
         t->cwd = parent->cwd;      // children start where the parent is
         t->root = parent->root;    // and in its jail (chroot)
+        t->umaskx = FDT(parent)->umaskx;   // and with its umask
         t->parent = parent->id;
         t->sid = parent->sid;      // and in its session and group (console.c, "terminals")
         t->pgid = parent->pgid;
@@ -105,6 +106,7 @@ struct task *task_vchild(struct task *p) {
     fd_clone_all(t, p);
     t->cwd = p->cwd;
     t->root = p->root;
+    t->umaskx = FDT(p)->umaskx;
     t->parent = p->id;
     t->sid = p->sid;
     t->pgid = p->pgid;
@@ -197,6 +199,7 @@ struct task *task_fork(struct task *p, int bp) {
     fd_clone_all(t, p);
     t->cwd = p->cwd;
     t->root = p->root;
+    t->umaskx = FDT(p)->umaskx;
     t->parent = p->id;
     t->sid = p->sid;
     t->pgid = p->pgid;
@@ -737,4 +740,15 @@ int task_count() {
 // sched_run() has drained every other task.
 void task_shutdown() {
     while (task_head) task_release(task_head);
+}
+
+// ---- what a task's new files get (F3, docs/c4ix-files.md) ----
+// Their owner and group: root's, while C4IX has one user. plan-users' U
+// gives tasks credentials, and these become CRED(t)'s euid and egid.
+int task_fsuid(struct task *t) { return 0; }
+int task_fsgid(struct task *t) { return 0; }
+// the task's umask, its file table's (a thread's is its program's): 022 at first
+int task_umask(struct task *t) {
+    if (!t) return 18;
+    return (FDT(t)->umaskx ^ 18) & 511;
 }

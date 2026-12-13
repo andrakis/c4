@@ -58,23 +58,56 @@ static void box(int c) {
     putchar('?');
 }
 
+// a symbol cell (TG_S_*) as the Unicode character it came from
+static void sym(int c) {
+    if (c < 32) { u3(226, 150, 128 + c); return; }                 // U+2580 to U+259F
+    if (c == TG_S_SQUARE) { u3(226, 150, 160); return; }
+    if (c == TG_S_UP) { u3(226, 150, 178); return; }
+    if (c == TG_S_DOWN) { u3(226, 150, 188); return; }
+    if (c >= TG_S_LEFTA && c <= TG_S_DOWNA) { u3(226, 134, 144 + c - TG_S_LEFTA); return; }
+    if (c == TG_S_RETURN) { u3(226, 134, 181); return; }
+    if (c >= TG_S_ARC && c < TG_S_ARC + 4) { u3(226, 149, 173 + c - TG_S_ARC); return; }
+    if (c >= TG_S_SUP + 1 && c <= TG_S_SUP + 3) { putchar(194); putchar(c == TG_S_SUP + 1 ? 185 : 176 + c - TG_S_SUP); return; }
+    if (c >= TG_S_SUP && c < TG_S_SUP + 10) { u3(226, 129, 176 + c - TG_S_SUP); return; }
+    putchar('?');
+}
+
 int main(int argc, char **argv) {
     struct tgrid *t;
     char *buf;
-    int fd, n, i, k, r, end, c, *row;
-    k = argc > 2 && argv[1][0] == 45 && argv[1][1] == 45 && argv[1][2] == 99;   // --cat
+    int fd, n, i, k, r, end, c, *row, mouse;
+    // --mouse: after the script, the mouse as a person moves it, and the reports
+    mouse = argc > 2 && argv[1][0] == 45 && argv[1][1] == 45 && argv[1][2] == 109;
+    k = argc > 2 && argv[1][0] == 45 && argv[1][1] == 45 && (argv[1][2] == 99 || mouse);   // --cat
     if (argc < 2 + k) { printf("usage: vtgrid [--cat] SCRIPT\n"); return 2; }
     if ((fd = open(argv[1 + k], 0)) < 0) { printf("vtgrid: cannot open %s\n", argv[1 + k]); return 2; }
     buf = malloc(65536);
     n = read(fd, buf, 65536);
     close(fd);
     // --cat: the script as it is, to the console (c4pc-host --vt draws it on vterm.h)
-    if (k) { i = 0; while (i < n) { putchar(buf[i] & 255); ++i; } return 0; }
+    if (k && !mouse) { i = 0; while (i < n) { putchar(buf[i] & 255); ++i; } return 0; }
     if (!(t = tg_new(1))) { printf("vtgrid: no memory\n"); return 2; }
     t->reply = answer;
     // five bytes a feed: sequences cut between feeds, as a pipe cuts them
     i = 0;
     while (i < n) { k = n - i < 5 ? n - i : 5; tg_feed(t, buf + i, k); i = i + k; }
+    if (mouse) {
+        // the left button down at column 3 of row 2, dragged to column 5 (a
+        // move within the cell first: no report), let go there; then the
+        // wheel down one step, and up with Ctrl held
+        tg_mouse_report(t, E_DOWN, 2 * TG_CW + 1, TG_CH + 1, 0, 0);
+        tg_mouse_report(t, E_MOVE, 2 * TG_CW + 3, TG_CH + 1, 0, 0);
+        tg_mouse_report(t, E_MOVE, 4 * TG_CW, TG_CH + 4, 0, 0);
+        tg_mouse_report(t, E_UP, 4 * TG_CW, TG_CH + 4, 0, 0);
+        tg_mouse_report(t, E_WHEEL, 0, 1, 0, 0);
+        tg_mouse_report(t, E_WHEEL, 0, 0 - 1, 0, 16);
+        said[nsaid] = 0;
+        i = 0;
+        printf("-- mouse ");
+        while (i < nsaid) { if (said[i] == 27) printf("\\e"); else if (said[i] >= 32 && said[i] < 127) putchar(said[i]); else printf("<%d>", said[i] & 255); ++i; }
+        printf("\n");
+        return 0;
+    }
     r = 0;
     while (r < t->rows) {
         row = t->cell + r * t->cols;
@@ -83,7 +116,9 @@ int main(int argc, char **argv) {
         k = 0;
         while (k < end) {
             c = row[k] & 255;
-            if (row[k] & TG_ACS) box(c);
+            if (row[k] & TG_BRL) u3(226, 160 + (c >> 6), 128 + (c & 63));      // U+2800 and the dots
+            else if (row[k] & TG_SYM) sym(c);
+            else if (row[k] & TG_ACS) box(c);
             else if (c >= 32 && c < 127) putchar(c);
             else if (c >= 160) { putchar(192 | (c >> 6)); putchar(128 | (c & 63)); }
             else putchar('?');

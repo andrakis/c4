@@ -62,10 +62,36 @@ struct tgrid {
     // what the grid says back (ESC [ 6 n: where the cursor is), for the
     // window's code to send the program as if typed (0: nowhere)
     void (*reply)(char *ctx, char *s, int n);
+    // a UTF-8 character being read: its bytes so far (u8got of u8n) and
+    // its code so far; 0 u8n between characters
+    int u8n, u8got, u8cp, u8b[4];
+    // the mouse a program asked for (tg_mouse_report): 1000, 1002 or 1003,
+    // 0 none; reported as ESC [ < ... (1006); the button held (-1 none);
+    // the cell it was last over, for the wheel's report
+    int mmode, msgr, mbtn, mcol, mrow;
 };
-// a cell's bit for DEC's line drawing: its character is the DEC one
-// (q a line across, x one down, l a corner ...), drawn as lines
-enum { TG_ACS = 16777216 };
+// A cell's bits for what is drawn rather than written in the font. TG_ACS
+// alone: DEC's line drawing, its character the DEC one (q a line across,
+// x one down, l a corner ...), drawn as lines. TG_ACS with TG_BRL: a
+// braille cell, the low byte its eight dots as U+2800's bits. TG_ACS with
+// TG_SYM: one of the grid's symbols, the low byte which (TG_S_*).
+enum { TG_ACS = 16777216, TG_BRL = 33554432, TG_SYM = 67108864 };
+// the symbols: 0 to 31 U+2580 to U+259F (blocks, shades, quadrants), then
+// a square, triangles up and down, arrows left, up, right and down, a
+// return arrow, the rounded corners (as U+256D to U+2570) and superscript
+// digits (TG_S_SUP + the digit)
+enum { TG_S_SQUARE = 32, TG_S_UP = 33, TG_S_DOWN = 34, TG_S_LEFTA = 35, TG_S_UPA = 36,
+       TG_S_RIGHTA = 37, TG_S_DOWNA = 38, TG_S_RETURN = 39, TG_S_ARC = 40, TG_S_SUP = 44 };
+// a cell as text, as a copy or the selection shows it: ASCII for drawn
+// cells, nearest what they draw
+int  tg_cell_text(int c);
+// The mouse at X, Y inside the grid's edge (E_WHEEL: Y the steps, up
+// below 0), button B (0 left, 1 middle, 2 right) and xterm's modifier bits
+// MODS (8 Alt, 16 Ctrl): sent to the program as xterm reports it, when it
+// asked for the mouse (ESC [ ? 1000 h, 1002 h or 1003 h; 1006 h for the
+// ESC [ < form). 1 when the program has the mouse (sent or not), 0 when
+// the grid keeps it (to select, to scroll).
+int  tg_mouse_report(struct tgrid *g, int ev, int x, int y, int b, int mods);
 
 extern int tg_pal[256];               // xterm's 256 colours
 

@@ -375,14 +375,38 @@ int blk_stat_text(char *p) {
     return n;
 }
 
+// what DISK is, as the machine says (c4pc's BLK_CMD 9: ata.c's "primary
+// master, QEMU HARDDISK"), into OUT (MAX bytes, with its 0): its length,
+// 0 where it says nothing (libjs's disks), -1 where there is no such disk
+static char blk_what[64];             // the machine writes here: the kernel's own memory
+int blk_model(int disk, char *out, int max) {
+    int r, k;
+    if (max < 1) return 0 - 1;
+    out[0] = 0;
+    if (disk < 0 || disk >= disk_count()) return 0 - 1;
+    klock_take(blk_lk);
+    blk_what[0] = 0;
+    *(int *)BLK_SEL = disk;
+    *(int *)BLK_NSECT = 64;
+    *(int *)BLK_ADDR = (int)blk_what;
+    *(int *)BLK_CMD = 9;
+    r = *(int *)BLK_CMD;
+    k = 0;
+    if (r > 0) while (k < max - 1 && k < 63 && blk_what[k]) { out[k] = blk_what[k]; ++k; }
+    out[k] = 0;
+    klock_drop(blk_lk);
+    return k;
+}
+
 // the boot's account: each disk, and its partitions, a line
 void blk_banner() {
-    char nm[8];
+    char nm[8], what[64];
     int d, p, n, id;
     n = disk_count();
     d = 0;
     while (d < n) {
-        klog("blk: %s: %d MB%s\n", blk_name(d, nm), blk_sectors(d) / 2048, (blk_flags(d) & 1) ? ", read-only" : "");
+        if (blk_model(d, what, 64) > 0) klog("blk: %s: %d MB%s, %s\n", blk_name(d, nm), blk_sectors(d) / 2048, (blk_flags(d) & 1) ? ", read-only" : "", what);
+        else klog("blk: %s: %d MB%s\n", blk_name(d, nm), blk_sectors(d) / 2048, (blk_flags(d) & 1) ? ", read-only" : "");
         p = 1;
         while (p <= 4) {
             id = blk_part(d, p);

@@ -205,6 +205,26 @@ static void vfs_proc(struct vnode *vn) {
     // block of frames, how many, the frames in use in them and the blocks
     // less than an eighth in use (mmu_counts), and swap: its slots, the pages out
     // and in since boot, the tasks load control holds, the pages moved in memory
+    // /proc/diskinfo: what each disk is, as the machine says, "hd0 primary
+    // master, QEMU HARDDISK" a line ("hd0" alone where it says nothing):
+    // the installer's list of disks (blk.c, blk_model)
+    if (vn->name[0] == 'd' && vn->name[4] == 'i') {
+        size = blk_count();
+        if (!vn_grow(vn, size * 80 + 1)) return;
+        n = 0; ms = 0;
+        while (ms < size) {
+            blk_name(ms, vn->data + n);
+            while (vn->data[n]) ++n;
+            vn->data[n++] = ' ';
+            k = blk_model(ms, vn->data + n, 72);
+            if (k > 0) n = n + k; else --n;
+            vn->data[n++] = '\n';
+            ++ms;
+        }
+        vn->data[n] = 0;
+        vn->size = n;
+        return;
+    }
     // /proc/disks: the block devices, "hd0 SECTORS rw" a line, and each
     // partition after its disk, "hd0p1 SECTORS rw START TYPE" (blk.c)
     if (vn->name[0] == 'd') {
@@ -306,6 +326,7 @@ static void vfs_proc(struct vnode *vn) {
             if (k & C4IX_I_PROT) n = vfs_puts(vn->data, n, " protected");
             if (k & C4IX_I_SMP) n = vfs_puts(vn->data, n, (k & C4IX_I_PAR) ? " smp threads" : " smp");
             if (k & C4IX_I_MMU) n = vfs_puts(vn->data, n, " mmu");
+            if (k & C4IX_I_LM) n = vfs_puts(vn->data, n, " lm");
             if (k & C4IX_I_BLK) n = vfs_puts(vn->data, n, " disks");
             n = vfs_puts(vn->data, n, "\n\n");
             ++size;
@@ -413,6 +434,8 @@ void vfs_init() {
     if ((vn = vfs_ramfile("/proc/mounts"))) vn->type = VN_PROC;
     // /proc/disks: the block devices (blk.c)
     if ((vn = vfs_ramfile("/proc/disks"))) vn->type = VN_PROC;
+    // /proc/diskinfo: what each disk is (blk.c, blk_model)
+    if ((vn = vfs_ramfile("/proc/diskinfo"))) vn->type = VN_PROC;
     // /proc/random: strong, weak or none, the random numbers' source (vfs_proc)
     if ((vn = vfs_ramfile("/proc/random"))) vn->type = VN_PROC;
     // the numbers c4exporter serves (docs/c4ix-metrics.md): the CPUs'

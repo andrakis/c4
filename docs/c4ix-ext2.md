@@ -115,6 +115,10 @@ the VFS's machinery for those carries over:
   RAM's until then.
 - mkdir, unlink, rmdir, rename and link in a mounted directory are made
   on the disk at once, and in the vnode tree.
+- Times (2026-12-13, docs/c4ix-files.md F2): a disk's file has its
+  inode's mtime, atime and ctime (ext2_stat's last three words), and utime
+  writes them (ext2_utime). ext2 stamped what it changed with the date
+  already (e2_now); now stat says so.
 - Symbolic links (2026-12-13, docs/c4ix-files.md): `symlink` makes an
   ext2 link, fast (its target in the inode, under 60 bytes) or slow (a
   block of its own), file type 7, as Linux makes them (ext2_symlink). A

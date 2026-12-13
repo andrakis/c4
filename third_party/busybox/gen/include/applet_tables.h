@@ -1,7 +1,13 @@
 /* This is a generated file, don't edit */
 
-#define NUM_APPLETS 30
-#define KNOWN_APPNAME_OFFSETS 0
+#define NUM_APPLETS 32
+#define KNOWN_APPNAME_OFFSETS 4
+
+const uint16_t applet_nameofs[] ALIGN2 = {
+45,
+81,
+131,
+};
 
 const char applet_names[] ALIGN1 = ""
 "cat" "\0"
@@ -27,9 +33,11 @@ const char applet_names[] ALIGN1 = ""
 "readlink" "\0"
 "realpath" "\0"
 "rm" "\0"
+"stat" "\0"
 "tail" "\0"
 "tcpsvd" "\0"
 "telnet" "\0"
+"touch" "\0"
 "true" "\0"
 "udpsvd" "\0"
 "wc" "\0"
@@ -59,13 +67,15 @@ const char applet_names[] ALIGN1 = ""
 #define APPLET_NO_readlink 20
 #define APPLET_NO_realpath 21
 #define APPLET_NO_rm 22
-#define APPLET_NO_tail 23
-#define APPLET_NO_tcpsvd 24
-#define APPLET_NO_telnet 25
-#define APPLET_NO_true 26
-#define APPLET_NO_udpsvd 27
-#define APPLET_NO_wc 28
-#define APPLET_NO_wget 29
+#define APPLET_NO_stat 23
+#define APPLET_NO_tail 24
+#define APPLET_NO_tcpsvd 25
+#define APPLET_NO_telnet 26
+#define APPLET_NO_touch 27
+#define APPLET_NO_true 28
+#define APPLET_NO_udpsvd 29
+#define APPLET_NO_wc 30
+#define APPLET_NO_wget 31
 
 #ifndef SKIP_applet_main
 int (*const applet_main[])(int argc, char **argv) = {
@@ -92,9 +102,11 @@ ping_main,
 readlink_main,
 realpath_main,
 rm_main,
+stat_main,
 tail_main,
 tcpudpsvd_main,
 telnet_main,
+touch_main,
 true_main,
 tcpudpsvd_main,
 wc_main,
@@ -114,8 +126,9 @@ const uint8_t applet_install_loc[] ALIGN1 = {
 0x33,
 0x13,
 0x33,
-0x31,
+0x11,
 0x33,
+0x13,
 0x31,
 0x33,
 };

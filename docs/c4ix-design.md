@@ -949,6 +949,11 @@ with nothing shown). On one CPU, a spinner at -3 beside one at 0 gets
     most, then `ELOOP`), on the RAM and on a disk (ext2's own links).
     `SYS_SYMLINK` 284, `SYS_LSTAT` 285, `SYS_REALPATH` 286, and
     `SYS_READLINK` for any link. docs/c4ix-files.md has the rest.
+  - *File times* (2026-12-13, F2): a vnode's `wsec`, `asec` and `csec`,
+    seconds since 1970 (`ST_WTIME`, `ST_ATIME`, `ST_CTIME`), beside
+    `mtime`, which stays the order of changes b4ke and persist need;
+    `SYS_UTIME` 287, and `SYS_CLOCK` 2 to set the date; `sntp` sets it
+    from the network. docs/c4ix-files.md.
   - *`SYS_FTRUNCATE(fd, len)`*, and libc's `truncate` over it; and real
     `O_APPEND` and `O_EXCL` in `sys_open`, where libc used to read a file
     in and write it back to append.

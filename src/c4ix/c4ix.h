@@ -224,7 +224,9 @@ enum {
     SYS_GETRANDOM = 278,
     // the date or the time since the start (sys.c sys_clock): args[0] 0
     // CLOCK_REALTIME, 1 CLOCK_MONOTONIC, into args[1] a word of seconds and
-    // one of nanoseconds; -1 with no date (no world window)
+    // one of nanoseconds; -1 with no date (no world window). args[0] 2
+    // sets the date from args[1]'s two words (clock_settime, date -s, sntp:
+    // docs/c4ix-files.md, F2); 0, or -1
     SYS_CLOCK = 279,
     // A terminal's size, kept on a pipe as a tty keeps it (the desktop's
     // Terminal sets it on its pipes; ioctl TIOCGWINSZ reads it). args[0]
@@ -254,7 +256,13 @@ enum {
     // it names, into args[1], at most args[2] bytes with the 0; its length,
     // or -errno (ENOENT, ELOOP, ENOTDIR, ENAMETOOLONG, ERANGE)
     SYS_REALPATH = 286,
-    SYS_TOP = 287          // one past the last: sched_trap's range check
+    // a file's times (vfs.c vfs_utime; docs/c4ix-files.md, F2): args[0] a
+    // path, or an fd when args[2] has 1; args[1] four words, the access
+    // time and how to take it, then the modification time and how: UT_SET
+    // the seconds given, UT_NOW the date now, UT_OMIT left as it is;
+    // args[2] 2 a symbolic link at the end not followed. 0, or -errno
+    SYS_UTIME = 287,
+    SYS_TOP = 288          // one past the last: sched_trap's range check
 };
 // SYS_TTY's operations. On an fd: whether it is a pty's slave (1) or
 // master (2), 0 neither; its termios, TW_WORDS words at args[2] (TW_*), read
@@ -274,6 +282,7 @@ enum { TW_IFLAG = 0, TW_OFLAG = 1, TW_CFLAG = 2, TW_LFLAG = 3, TW_ISPEED = 4, TW
        TW_CC = 6, TW_WORDS = 38 };
 enum { GETRANDOM_MAX = 4096 };
 int k_wall(int *ms);               // the date: seconds since 1970 UTC, 0 with none (sys.c)
+int k_setwall(int s, int ms);      // ... set to S and MS (SYS_CLOCK 2: clock_settime, sntp)
 int rng_read(char *buf, int len);  // LEN random bytes (sys.c): /dev/urandom, SYS_GETRANDOM
 int rng_source();                  // 2 a cryptographic source, 1 a weak one, 0 none (/proc/random)
 // SYS_POLL's events, Linux's numbers; POLL_MAX entries at most
@@ -304,8 +313,15 @@ enum {
     // the size whole, in two words of 32 bits, low then high: a disk's
     // file past 2 GB (C4IX_LFS); ask for ST_WORDS to have them
     ST_SIZE_LO = 8, ST_SIZE_HI = 9,
-    ST_WORDS = 10
+    // its times, in seconds since 1970 UTC (F2, docs/c4ix-files.md): the
+    // last change to its bytes, the last read, the last change to it at
+    // all (its name, mode, times); 0 where none is known (a host's file,
+    // or a machine with no date). ST_MTIME is the order of changes still
+    ST_WTIME = 10, ST_ATIME = 11, ST_CTIME = 12,
+    ST_WORDS = 13
 };
+// SYS_UTIME's words: how each time is taken
+enum { UT_SET = 0, UT_NOW = 1, UT_OMIT = 2 };
 // SYS_WAITPID: options, and the two words it writes (exit code, signal)
 enum { C4IX_WNOHANG = 1 };
 // taskinfo fills, in order: id, parent, state, privs, nsyscalls,
@@ -480,6 +496,9 @@ struct vnode {
     // own (a disk's, or chmod's); 0: the default, which stat makes up
     int mode;
     int winsz;                  // PIPE: a terminal's size, rows << 16 | columns (SYS_WINSZ); 0 none
+    // its times, seconds since 1970 UTC, 0 unknown (stat's ST_WTIME, ST_ATIME,
+    // ST_CTIME): its bytes changed, it was read from the start, it changed at all
+    int wsec, asec, csec;
 };
 
 struct file {
@@ -511,6 +530,9 @@ int          vfs_symlink(char *target, char *path);
 int          vfs_readlink(char *path, char *buf, int len);
 int          vfs_lstat(char *path, int *out, int n);
 int          vfs_realpath(char *path, char *buf, int len);
+// the times of the file PATH names, or VN's (SYS_UTIME: TV's four words).
+// 0, or -errno
+int          vfs_utime(struct vnode *vn, char *path, int *tv, int nofollow);
 // PATH moved to NEWPATH on its filesystem, what is there replaced; a NEWPATH
 // with no '/' is a name in PATH's directory. 0, or -errno (EXDEV: another)
 int          vfs_rename(char *path, char *newpath);
@@ -674,7 +696,8 @@ int  ext2_link(struct e2fs *fs, int dir, char *name, int ino);
 int  ext2_symlink(struct e2fs *fs, int dir, char *name, char *target, int len);   // its inode, or 0
 int  ext2_rename(struct e2fs *fs, int olddir, char *oldname, int newdir, char *newname);
 int  ext2_chmod(struct e2fs *fs, int ino, int mode);
-int  ext2_stat(struct e2fs *fs, int ino, int *out);   // mode, size, links, uid, gid, mtime
+int  ext2_stat(struct e2fs *fs, int ino, int *out);   // mode, size, links, uid, gid, mtime, atime, ctime
+int  ext2_utime(struct e2fs *fs, int ino, int atime, int mtime);   // -1 leaves one as it is
 void ext2_statfs(struct e2fs *fs, int *out);          // block size, blocks, free, inodes, free, read-only
 char *ext2_label(struct e2fs *fs);
 int  ext2_dev(struct e2fs *fs);

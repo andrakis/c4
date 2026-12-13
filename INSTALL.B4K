@@ -30,6 +30,8 @@ COPY $(OUT)/bin/c4ix-crc32.c4r /bin/crc32
 COPY $(OUT)/bin/c4ix-dmesg.c4r /bin/dmesg
 COPY $(OUT)/bin/c4ix-hostname.c4r /bin/hostname
 COPY $(OUT)/bin/c4ix-ln.c4r /bin/ln
+COPY $(OUT)/bin/c4ix-touch.c4r /bin/touch
+COPY $(OUT)/bin/c4ix-sntp.c4r /bin/sntp
 COPY $(OUT)/bin/c4ix-date.c4r /bin/date
 COPY $(OUT)/bin/c4ix-stty.c4r /bin/stty
 COPY $(OUT)/bin/c4ix-persist.c4r /bin/persist

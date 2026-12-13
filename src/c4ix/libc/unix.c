@@ -286,10 +286,17 @@ static void stat_fill(struct stat *s, int *st) {
     memset((char *)s, 0, sizeof(struct stat));
     s->st_mode = st[ST_MODE];
     s->st_size = st[ST_SIZE];
-    // the kernel keeps the mtime alone, to the second (memset: no nanoseconds)
-    s->st_mtim.tv_sec = st[ST_MTIME];
-    s->st_atim.tv_sec = st[ST_MTIME];
-    s->st_ctim.tv_sec = st[ST_MTIME];
+    // its times, to the second (memset: no nanoseconds). Where the kernel
+    // knows none (a host's file, a machine with no date), the order of
+    // changes stands in, as it did before C4IX kept times: a program that
+    // compares two files' mtimes still finds the newer
+    s->st_mtim.tv_sec = st[ST_WTIME] ? st[ST_WTIME] : st[ST_MTIME];
+    // ... and within a second, the order of changes as its nanoseconds: one
+    // counter for every file, so two writes in one second still compare
+    // as made, as Linux's nanoseconds would
+    if (st[ST_WTIME]) s->st_mtim.tv_nsec = (unsigned)st[ST_MTIME] % 1000000000;
+    s->st_atim.tv_sec = st[ST_ATIME] ? st[ST_ATIME] : s->st_mtim.tv_sec;
+    s->st_ctim.tv_sec = st[ST_CTIME] ? st[ST_CTIME] : s->st_mtim.tv_sec;
     s->st_nlink = st[ST_NLINK];
     s->st_ino = st[ST_INO];
     s->st_dev = st[ST_DEV];

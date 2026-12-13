@@ -19,12 +19,96 @@ The filesystems involved:
 |---|---|---|
 | symbolic links: `symlink`, `readlink`, `lstat`, `O_NOFOLLOW`, `realpath`, `ln -s` | RAM and disk (below) | F1, done |
 | hard links: `link`, `ln` | RAM (`VN_LINK`) and disk (`ext2_link`); not directories | before F1 |
-| real file times, `utime` and friends, `touch` | planned: mtime is still the order of changes | F2 |
+| real file times, `utime` and friends, `touch`; the date from the network (`sntp`), `date -s` | RAM and disk (below) | F2, done |
 | modes on create, `umask`, `fchmod`, `chown` stored | planned: create modes are 0644/0755 | F3 |
 | permission checks, users | not here: plan-ssh's U | U |
 | `O_CLOEXEC`, `dup3`, `pipe2`, the `*at` calls, `fstatvfs` on a disk's file | planned | F4 |
 | `/dev/zero`, `/dev/full`, `/dev/tty` everywhere, `/dev/fd/N` | planned; `/dev/tty` and `/dev/stdin` are partly there (sys.c `sys_open`) | F5 |
 | `truncate`, `ftruncate`, `fsync`, `rename`, `getcwd`, `dup2`, sessions | there | — |
+
+## File times, and the date (F2, 2026-12-13)
+
+**Why the dates were 1970.** A vnode's `mtime` was never a time. It is a
+counter that every create and every write advances: the order of changes.
+`b4ke` uses it to know what is stale, and `persist` uses it to know what
+changed since its last save. libc gave that counter as `st_mtime`, so every
+file read as a few seconds after 1 January 1970. WinSCP, psftp and
+`ls -l` all showed that.
+
+**The kernel.** A vnode now keeps three times as well, in seconds since
+1970 UTC: `wsec`, its bytes changed; `asec`, it was read; `csec`, it changed
+at all. 0 means not known.
+- A create or a write stamps `wsec` and `csec` with the date (`k_wall`). On
+  a machine with no date they stay 0.
+- A read from a file's start stamps `asec`, in the RAM. On a disk, an
+  inode's atime is written only by `utime` (as Linux's `noatime` does),
+  since a write for every read would cost too much here.
+- `chmod` and `utime` stamp `csec`.
+- **Disks:** a disk's file takes its inode's three times when its
+  directory is listed. ext2 already wrote the date into the inodes it
+  changed (`e2_now`).
+- **Host files:** a host's lazy file, and the root archive's files, have
+  no known time (0).
+- `ST_MTIME` keeps its meaning, the order of changes. `stat` gives the
+  times in new words, `ST_WTIME` 10, `ST_ATIME` 11 and `ST_CTIME` 12;
+  `ST_WORDS` is now 13.
+- `SYS_UTIME` 287 (path or fd, `{atime, how, mtime, how}`, flags) sets them.
+  Each one is given, now, or left. It works on a disk's inode too. It
+  counts as a change in the order of changes, so `persist` keeps it.
+- `SYS_CLOCK` with 2 sets the date (`k_setwall`) over what the world
+  window said, or where it says nothing.
+
+**libc.** `st_mtime`, `st_atime` and `st_ctime` are the real times.
+- Where a time is not known, the order of changes stands in, as before.
+  A program comparing two files still finds the newer one.
+- Within a second, `st_mtim.tv_nsec` is the order of changes. It is one
+  counter for every file, so two writes in one second still compare in
+  the order they were made, as Linux's nanoseconds would.
+- `utime`, `utimes`, `lutimes`, `futimes`, `utimensat` and `futimens` set
+  times, with `UTIME_NOW` and `UTIME_OMIT`.
+- `clock_settime`, `settimeofday` and `stime` set the date.
+
+**The date from the network: `sntp`.** It is an SNTP client (RFC 4330):
+one request to UDP port 123, three tries of 2 s, and the answer taken half
+the round trip later than it says.
+- `sntp SERVER` says the server's time and how far this machine's is from
+  it. `sntp -s` sets the date from it.
+- The server comes from `/etc/ntp.conf`'s `server NAME[:PORT]` line, or is
+  `pool.ntp.org`.
+- **At boot:** init runs `sntp -b` on a machine that has a network but no
+  date. Most hosts give one through the world window (TLS0): libjs's page
+  and node, c4pc-host, a PC's RTC, VMware's host time.
+- An `always` line in `/etc/ntp.conf` makes `-b` set the date even where
+  there is one: a PC whose RTC keeps local time, or a VM that drifted.
+  `sntp -s &` in `/etc/rc` does the same.
+- With no network or no answer, the date stays as it was, and files on a
+  machine without one have no time (0), as before.
+
+**Tools.**
+- `touch [-c] [-a|-m] [-d DATE|-r FILE] FILE...` is new. A DATE is
+  `@SECS`, `YYYY-MM-DD` or `YYYY-MM-DD HH:MM[:SS]`, in UTC.
+- `ls -l` shows when a file changed: `Dec 13 14:02`, the year for a date
+  more than six months away, `-` where it is not known.
+- `date -s DATE` sets the date.
+- `persist` keeps each file's time in its tar header and sets it again at
+  boot. `tar`'s extraction sets the times its archive has.
+- Busybox gains `touch` and `stat`. Its `ls -l`, `cp -p` and ftpd's
+  listings see the times through libc. sftp-server's do too (S7), so
+  WinSCP and psftp show the real dates.
+
+**Tests.**
+- **test-c4ix-times** (`make test-c4ix-times`; test-c4pc runs it too),
+  at 32 bits and 64:
+  - a file Linux dated 2001 on a disk reads so;
+  - a file written now has the date now, in its inode too (debugfs);
+  - `touch -d`, `-r`, `@SECS` and `-c`, and Busybox's `touch -d`;
+  - after a new mount, the disk's times are what C4IX set;
+  - `date -s`, then e2fsck.
+- **test-c4pc-outside** (QEMU's network) runs `sntp` against an SNTP
+  server on the host, which answers with a fixed date: `sntp` says it,
+  `sntp -s` sets it, and `sntp -b` with `always` in `/etc/ntp.conf` does
+  too.
+- **test-lazy-root:** `persist` keeps a file's time across a boot.
 
 ## Symbolic links (F1, 2026-12-13)
 
@@ -154,8 +238,6 @@ and `lstat` is `stat`.
 ### Limits
 
 - **Ownership:** `lchown` is still a stub. Owners come with F3.
-- **Times:** a link's time is still the order of changes. Real times come
-  with F2.
 - **Hard links:** a hard link to a link, made with `link()`, follows it.
 - **Trailing `/`:** a path ending in `/` after a link at its end does not
   follow the link. Linux's `lstat("link/")` would.

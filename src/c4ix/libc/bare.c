@@ -579,6 +579,8 @@ int ulink(char *path, char *newpath) { return 0 - 1; }
 int usymlink(char *target, char *path) { return 0 - 1; }       // EPERM
 int ulstat2(char *path, int *out, int n) { return ustat2(path, out, n); }
 int urealpath(char *path, char *buf, int len) { return 0 - 38; }   // ENOSYS
+// no times kept on the bare machine: accepted, and nothing changed
+int uutime(char *path, int *tv, int flags) { return 0; }
 int uftruncate(int fd, int len) { return 0 - 1; }
 int vfork() { return 0 - 1; }
 int ufork() { return 0 - 38; }   // ENOSYS: no MMU

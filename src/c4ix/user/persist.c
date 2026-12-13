@@ -45,6 +45,9 @@
 //
 // /tmp, /proc, /dev, /var/log and /var/persist are never kept.
 //
+// Each file's modification time (ST_WTIME, F2) goes in its tar header's
+// mtime and comes back at boot (uutime), where it is known; 0, not.
+//
 // A symbolic link is kept as itself, the path it holds (a tar's typeflag
 // '2'), never what it names: walk finds it by readdir's kinds, and its
 // stamp is its own (ulstat2). A link whose target is longer than ustar's
@@ -490,7 +493,7 @@ static int span_read(char *tar, int pos, int len, char *buf) {
 // before anything is made.
 static int lazy_tar(char *tar) {
     char name[PATHMAX], path[PATHMAX], dir[PATHMAX], host[PATHMAX], target[101];
-    int st[4];
+    int st[4], tv[4], mt;
     char *e;
     int pos, size, type, files, i, n, o, slash;
     pos = 0; files = 0; dir[0] = 0;
@@ -527,6 +530,9 @@ static int lazy_tar(char *tar) {
             path[slash] = '/';
             span(host, tar, pos, size);
             if (ulazyfile(path, host, size) < 0) { nomem = 1; return 0 - 1; }
+            // its modification time, where the header has one (the root
+            // archive's are 0: its files' times are not known)
+            if ((mt = oct(hdr + 136, 12)) > 0) { tv[0] = mt; tv[1] = UT_SET; tv[2] = mt; tv[3] = UT_SET; uutime(path, tv, 0); }
             ++files;
         } else if (type == '2') {
             // a symbolic link, its target in the linkname; what was there goes
@@ -735,6 +741,7 @@ static void octal(char *at, int width, int v) {
 
 // A ustar header for PATH (absolute; stored without its leading slash).
 // 0 if the name will not fit ustar's 100 + 155.
+static int hdr_mtime;     // the next header's mtime (header's caller sets it; 0 none)
 static int header(char *path, int size, int dir) {
     char *name;
     int n, cut, i, sum;
@@ -754,7 +761,8 @@ static int header(char *path, int size, int dir) {
     octal(hdr + 108, 8, 0);
     octal(hdr + 116, 8, 0);
     octal(hdr + 124, 12, dir ? 0 : size);
-    octal(hdr + 136, 12, 0);
+    octal(hdr + 136, 12, hdr_mtime);
+    hdr_mtime = 0;
     hdr[156] = dir ? '5' : '0';
     memcpy(hdr + 257, "ustar", 6);
     hdr[263] = '0'; hdr[264] = '0';
@@ -797,10 +805,11 @@ static int *ssize;
 // one file's header and bytes, the change K; 0 if it could not be kept
 static int put_file(int k) {
     char *path;
-    int fd, n, got, size, st[4];
+    int fd, n, got, size, st[ST_WORDS];
     path = wpath[k];
-    if (ustat(path, st) < 0) return 0;
+    if (ustat2(path, st, ST_WORDS) < 0) return 0;
     size = st[1];
+    hdr_mtime = st[ST_WTIME];
     if (!header(path, size, 0)) { ufprintf(STDERR, "persist: %s: name too long to keep\n", path); return 0; }
     if ((fd = uopen(path, O_RD)) < 0) return 0;
     w_put(hdr, BLOCK);

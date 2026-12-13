@@ -434,11 +434,11 @@ struct stat {
 int  stat(char *path, struct stat *st);
 int  lstat(char *path, struct stat *st);   // a symbolic link's own record (S_IFLNK)
 int  fstat(int fd, struct stat *st);
-// Setting a file's times (posix.c): C4IX keeps none a program may set, so
-// these say whether the file is there and change nothing, as utimes does.
-// TIMES may be 0, and a tv_nsec may be UTIME_NOW or UTIME_OMIT (Linux's).
+// Setting a file's times (posix.c, the kernel's SYS_UTIME; docs/c4ix-files.md):
+// its access and modification times; its change time is now. TIMES may be
+// 0 (both now), and a tv_nsec may be UTIME_NOW or UTIME_OMIT (Linux's).
 // utimensat's DIRFD is AT_FDCWD, or any when PATH is absolute; FLAGS is 0
-// or AT_SYMLINK_NOFOLLOW (there are no links)
+// or AT_SYMLINK_NOFOLLOW (the link itself)
 #define UTIME_NOW  1073741823     // (1 << 30) - 1
 #define UTIME_OMIT 1073741822     // (1 << 30) - 2
 #define AT_FDCWD (-100)
@@ -760,6 +760,8 @@ typedef int clockid_t;
 enum { CLOCK_REALTIME = 0, CLOCK_MONOTONIC = 1, CLOCK_PROCESS_CPUTIME_ID = 2, CLOCK_THREAD_CPUTIME_ID = 3,
        CLOCK_MONOTONIC_RAW = 4, CLOCK_REALTIME_COARSE = 5, CLOCK_MONOTONIC_COARSE = 6, CLOCK_BOOTTIME = 7 };
 int clock_gettime(clockid_t id, struct timespec *tp);
+int clock_settime(clockid_t id, struct timespec *tp);   // CLOCK_REALTIME: the date set
+int stime(time_t *t);
 int clock_getres(clockid_t id, struct timespec *res);
 // random bytes, the kernel's (sys/random.h; /dev/urandom has the same)
 enum { GRND_NONBLOCK = 1, GRND_RANDOM = 2, GRND_INSECURE = 4 };

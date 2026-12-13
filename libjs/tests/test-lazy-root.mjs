@@ -219,7 +219,7 @@ check(/read from there/.test(t) && crcLines(t, files).join('\n') === wanted(file
   const p1 = machine({ store: pstore });
   // and two symbolic links, kept as links (docs/c4ix-files.md): one to a
   // file, one naming nothing, which must not be taken for a deletion
-  p1.sh(`wait 4\ncat ${src} > /usr/big.bin\necho small > /usr/small.txt\nln -s /usr/small.txt /usr/lnk\nln -s nowhere /usr/dang`);
+  p1.sh(`wait 4\ncat ${src} > /usr/big.bin\necho small > /usr/small.txt\nln -s /usr/small.txt /usr/lnk\nln -s nowhere /usr/dang\ntouch -d @1000000000 /usr/small.txt`);
   const written = used(p1);
   t = p1.sh('persist save\n' + crcs(mine.map(([n]) => n)));
   const saved = used(p1);
@@ -244,9 +244,10 @@ check(/read from there/.test(t) && crcLines(t, files).join('\n') === wanted(file
   const p2 = machine({ store: pstore });
   t = p2.sh('wait 4\n' + crcs(mine.map(([n]) => n)));
   const p2Used = used(p2);
-  const lt = p2.sh('ls -l /usr/lnk /usr/dang\ncat /usr/lnk');
+  const lt = p2.sh('ls -l /usr/lnk /usr/dang /usr/small.txt\ncat /usr/lnk');
   check(/ \/usr\/lnk -> \/usr\/small\.txt$/m.test(lt) && / \/usr\/dang -> nowhere$/m.test(lt) && /^small$/m.test(lt),
     'and its symbolic links, as links: one to a file read through, one naming nothing still there', lt.slice(-400));
+  check(/ Sep  9  2001 \/usr\/small\.txt$/m.test(lt), 'and a file\'s time, kept in its header (touch -d, F2)', lt.slice(-400));
   check(/persist: \d+ files kept from the last session/.test(t) && crcLines(t, mine.map(([n]) => n)).join('\n') === mineLines().join('\n'),
     'the next boot has them, their bytes', t.slice(-600));
   check(p2Used - bareUsed < bytes.length / 2, `read from the snapshot, not untarred into RAM (the heap ${kb(p2Used - bareUsed)} KB more than with nothing saved)`);

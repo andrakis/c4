@@ -649,9 +649,17 @@ static int vfs_clock;
 
 static void vn_unback(struct vnode *vn);
 
+// the date, seconds since 1970 UTC: 0 on a machine with none (sys.c k_wall)
+static int vfs_now() {
+    int ms;
+    return k_wall(&ms);
+}
+
 void vfs_touch(struct vnode *vn) {
     vfs_clock = vfs_clock + 1;
     vn->mtime = vfs_clock;
+    vn->wsec = vfs_now();
+    vn->csec = vn->wsec;
     if (vn->e2 && vn->type == VN_RAMFILE) vn->e2dirty = 1;
     // what it holds now is its own, not the host's
     if (vn->backed) vn_unback(vn);
@@ -915,6 +923,9 @@ int vfs_lazyfile(char *path, char *host, int size) {
     if (vn->hostname) free(vn->hostname);
     vn->hostname = h;
     vfs_touch(vn);
+    // the host's bytes: when they changed is not known here (persist sets
+    // it again, from its tar, where it was kept: vfs_utime)
+    vn->wsec = 0; vn->csec = 0; vn->asec = 0;
     vn_unlazy(vn);
     if (vn->data) { free(vn->data); vn->data = 0; vn->cap = 0; }
     vn->size = size;
@@ -986,6 +997,7 @@ static int vfs_dirent_make(struct vnode *dir, char *pfx, int pl, char *name, int
     vn->next = dir->child;
     dir->child = vn;
     vn->mtime = 0;
+    vn->wsec = 0; vn->csec = 0; vn->asec = 0;   // a host's: not known
     vn->hostname = h;
     if (!isdir) {
         vn->size = size;
@@ -1020,12 +1032,15 @@ static void vfs_dirfill(struct vnode *dir) {
 // to the disk at once. Stamped 0 as a host's files are: older than
 // anything made since the boot.
 static void e2_backed(struct vnode *vn, struct e2fs *fs, int ino) {
-    int st[6];
+    int st[8];
     vn->e2 = fs;
     vn->e2ino = ino;
     vn->mtime = 0;
+    vn->wsec = 0; vn->csec = 0; vn->asec = 0;
     if (ext2_stat(fs, ino, st) < 0) return;
     vn->mode = (st[0] & 4095) | 4096;     // its own: even 0000
+    // its times, the inode's
+    vn->wsec = st[5]; vn->asec = st[6]; vn->csec = st[7];
     if (vn->type == VN_DIR) { vn->e2unlisted = 1; return; }
     // a symbolic link: its target, read now (a fast one's is in its inode)
     if ((st[0] & 61440) == 40960) {
@@ -1330,6 +1345,8 @@ void vn_stat(struct vnode *vn, int *out, int n) {
         st[ST_TYPE] = 2; st[ST_SIZE] = vn->size; st[ST_PROG] = 0; st[ST_MTIME] = vn->mtime;
         st[ST_INO] = vn->ino; st[ST_NLINK] = 1; st[ST_MODE] = 33060; st[ST_DEV] = 1;   // S_IFREG|0444
         st[ST_SIZE_LO] = vn->size; st[ST_SIZE_HI] = 0;
+        // made as it is read: now, as Linux's /proc says
+        st[ST_WTIME] = vfs_now(); st[ST_ATIME] = st[ST_WTIME]; st[ST_CTIME] = st[ST_WTIME];
         if (n <= 0) n = 4;
         if (n > ST_WORDS) n = ST_WORDS;
         i = 0;
@@ -1347,6 +1364,7 @@ void vn_stat(struct vnode *vn, int *out, int n) {
 #endif
     st[ST_PROG] = vn_is_program(vn);
     st[ST_MTIME] = vn->mtime;
+    st[ST_WTIME] = vn->wsec; st[ST_ATIME] = vn->asec ? vn->asec : vn->wsec; st[ST_CTIME] = vn->csec ? vn->csec : vn->wsec;
     st[ST_INO] = vn->ino;
     st[ST_NLINK] = 1 + vn->nlinks;
     st[ST_MODE] = vn->type == VN_DIR ? 16877 : vn->type == VN_RAMFILE ? (st[ST_PROG] ? 33261 : 33188)
@@ -1892,6 +1910,7 @@ int vfs_mount_root(int dev) {
 // in it may be mounted over (the boot disk's empty home/, where there
 // are no uploads).
 int vfs_mount_sub(int dev, char *sub, char *path, int ro) {
+    int st8[8];
     struct vnode *dir;
     struct e2fs *fs;
     int i, ino, st[6];
@@ -1907,7 +1926,7 @@ int vfs_mount_sub(int dev, char *sub, char *path, int ro) {
     ino = 2;
     if (sub && sub[0]) {
         while (*sub == '/') ++sub;
-        if ((ino = ext2_lookup(fs, 2, sub)) <= 0 || ext2_stat(fs, ino, st) < 0 || ((st[0] >> 12) & 15) != 4) {
+        if ((ino = ext2_lookup(fs, 2, sub)) <= 0 || ext2_stat(fs, ino, st8) < 0 || ((st8[0] >> 12) & 15) != 4) {
             klog("ext2: %s has no directory /%s\n", blk_nm(dev), sub);
             ext2_umount(fs);
             sched_unlock();
@@ -2058,6 +2077,35 @@ int vfs_chmod(char *path, int mode) {
     if (vn->e2 && ext2_chmod(vn->e2, vn->e2ino, mode) < 0) { ext2_commit(vn->e2); sched_unlock(); return 0 - 1; }
     if (vn->e2) ext2_commit(vn->e2);
     vn->mode = (mode & 4095) | 4096;    // 4096: a mode of its own, even 0000
+    vn->csec = vfs_now();
+    sched_unlock();
+    return 0;
+}
+
+// The times of the file PATH names (a symbolic link itself with NOFOLLOW),
+// or of VN: TV's four words, the access time and how to take it (UT_SET,
+// UT_NOW, UT_OMIT), then the modification time and how; its change time
+// now. On a disk, its inode's too. A change in the order of changes (its
+// ST_MTIME), so persist keeps it and b4ke sees it. 0, or -errno
+int vfs_utime(struct vnode *vn, char *path, int *tv, int nofollow) {
+    int now, a, m, e;
+    sched_lock();
+    if (!vn && !(vn = vn_res(vfs_walk3(path, 0, 0, nofollow ? 0 : 1, &e)))) { sched_unlock(); return 0 - e; }
+    if (vn->type == VN_PROC || tv[1] < 0 || tv[1] > 2 || tv[3] < 0 || tv[3] > 2) { sched_unlock(); return 0 - VE_INVAL; }
+    now = vfs_now();
+    a = tv[1] == 1 ? now : tv[1] == 2 ? 0 - 1 : tv[0];
+    m = tv[3] == 1 ? now : tv[3] == 2 ? 0 - 1 : tv[2];
+    if (vn->e2 && ext2_utime(vn->e2, vn->e2ino, a, m) < 0) {
+        ext2_commit(vn->e2);
+        sched_unlock();
+        return 0 - (ext2_ro(vn->e2) ? VE_ROFS : VE_NOSPC);
+    }
+    if (vn->e2) ext2_commit(vn->e2);
+    if (a != 0 - 1) vn->asec = a;
+    if (m != 0 - 1) vn->wsec = m;
+    vn->csec = now;
+    vfs_clock = vfs_clock + 1;
+    vn->mtime = vfs_clock;
     sched_unlock();
     return 0;
 }
@@ -2175,6 +2223,9 @@ int vfs_read(struct file *f, char *buf, int len) {
     // RAM file: read from the description's own position. /proc/uptime
     // is one too, made again whenever it is read from the start.
     if (vn->type == VN_PROC && !f->pos) vfs_proc(vn);
+    // a file read from its start was read now (atime; not each read after,
+    // and on a disk not written there unless something else is)
+    if (!f->pos && vn->type == VN_RAMFILE) vn->asec = vfs_now();
     // Still on the host: a small file is read in and kept, while there
     // is room; a big one -- a game's data -- is read where it is, a span
     // at a time, and never takes the RAM
@@ -2252,6 +2303,8 @@ static int e2_write_through(struct vnode *vn, struct file *f, char *buf, int len
     }
     vfs_clock = vfs_clock + 1;
     vn->mtime = vfs_clock;
+    vn->wsec = vfs_now();
+    vn->csec = vn->wsec;
     vn->sig = 0;
     if (!vfs_nocommit) ext2_commit(vn->e2);
     return n;

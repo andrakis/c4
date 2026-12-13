@@ -2,7 +2,7 @@
  * Automatically generated C config: don't edit
  * Busybox version: 1.37.0
  */
-#define AUTOCONF_TIMESTAMP "2026-12-13 03:31:11 UTC"
+#define AUTOCONF_TIMESTAMP "2026-12-13 04:40:05 UTC"
 
 #define CONFIG_HAVE_DOT_CONFIG 1
 #define ENABLE_HAVE_DOT_CONFIG 1
@@ -1328,14 +1328,22 @@
 #define ENABLE_FEATURE_SPLIT_FANCY 0
 #define IF_FEATURE_SPLIT_FANCY(...)
 #define IF_NOT_FEATURE_SPLIT_FANCY(...) __VA_ARGS__
-#undef CONFIG_STAT
-#define ENABLE_STAT 0
-#define IF_STAT(...)
-#define IF_NOT_STAT(...) __VA_ARGS__
-#undef CONFIG_FEATURE_STAT_FORMAT
-#define ENABLE_FEATURE_STAT_FORMAT 0
-#define IF_FEATURE_STAT_FORMAT(...)
-#define IF_NOT_FEATURE_STAT_FORMAT(...) __VA_ARGS__
+#define CONFIG_STAT 1
+#define ENABLE_STAT 1
+#ifdef MAKE_SUID
+# define IF_STAT(...) __VA_ARGS__ "CONFIG_STAT"
+#else
+# define IF_STAT(...) __VA_ARGS__
+#endif
+#define IF_NOT_STAT(...)
+#define CONFIG_FEATURE_STAT_FORMAT 1
+#define ENABLE_FEATURE_STAT_FORMAT 1
+#ifdef MAKE_SUID
+# define IF_FEATURE_STAT_FORMAT(...) __VA_ARGS__ "CONFIG_FEATURE_STAT_FORMAT"
+#else
+# define IF_FEATURE_STAT_FORMAT(...) __VA_ARGS__
+#endif
+#define IF_NOT_FEATURE_STAT_FORMAT(...)
 #undef CONFIG_FEATURE_STAT_FILESYSTEM
 #define ENABLE_FEATURE_STAT_FILESYSTEM 0
 #define IF_FEATURE_STAT_FILESYSTEM(...)
@@ -1408,14 +1416,22 @@
 #define ENABLE_TIMEOUT 0
 #define IF_TIMEOUT(...)
 #define IF_NOT_TIMEOUT(...) __VA_ARGS__
-#undef CONFIG_TOUCH
-#define ENABLE_TOUCH 0
-#define IF_TOUCH(...)
-#define IF_NOT_TOUCH(...) __VA_ARGS__
-#undef CONFIG_FEATURE_TOUCH_SUSV3
-#define ENABLE_FEATURE_TOUCH_SUSV3 0
-#define IF_FEATURE_TOUCH_SUSV3(...)
-#define IF_NOT_FEATURE_TOUCH_SUSV3(...) __VA_ARGS__
+#define CONFIG_TOUCH 1
+#define ENABLE_TOUCH 1
+#ifdef MAKE_SUID
+# define IF_TOUCH(...) __VA_ARGS__ "CONFIG_TOUCH"
+#else
+# define IF_TOUCH(...) __VA_ARGS__
+#endif
+#define IF_NOT_TOUCH(...)
+#define CONFIG_FEATURE_TOUCH_SUSV3 1
+#define ENABLE_FEATURE_TOUCH_SUSV3 1
+#ifdef MAKE_SUID
+# define IF_FEATURE_TOUCH_SUSV3(...) __VA_ARGS__ "CONFIG_FEATURE_TOUCH_SUSV3"
+#else
+# define IF_FEATURE_TOUCH_SUSV3(...) __VA_ARGS__
+#endif
+#define IF_NOT_FEATURE_TOUCH_SUSV3(...)
 #undef CONFIG_TR
 #define ENABLE_TR 0
 #define IF_TR(...)

@@ -37,9 +37,11 @@ unit coreutils/mv.c
 unit coreutils/readlink.c
 unit coreutils/realpath.c
 unit coreutils/rm.c
+unit coreutils/stat.c
 unit coreutils/tail.c
 unit coreutils/test.c
 unit coreutils/test_ptr_hack.c
+unit coreutils/touch.c
 unit coreutils/true.c
 unit coreutils/wc.c
 unit findutils/grep.c

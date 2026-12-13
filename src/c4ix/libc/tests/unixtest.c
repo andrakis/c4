@@ -104,7 +104,7 @@ static void test_lseek() {
 
 static void test_stat() {
     struct stat a, b, d, pr;
-    int fd, m1, p[2];
+    int fd, m1, n1, p[2];
     fd = open("/tmp/ut", O_RDWR);
     fstat(fd, &a);
     stat("/tmp/ut", &b);
@@ -113,11 +113,13 @@ static void test_stat() {
     printf("stat: size %d mode %o nlink %d same file %d, /tmp %o dir %d, program %o\n", a.st_size, a.st_mode, a.st_nlink,
            a.st_ino == b.st_ino && a.st_dev == b.st_dev && a.st_ino != d.st_ino, d.st_mode, S_ISDIR(d.st_mode) != 0, pr.st_mode);
     m1 = a.st_mtime;
+    n1 = a.st_mtim.tv_nsec;
     write(fd, "y", 1);
     fstat(fd, &a);
     pipe(p);
     fstat(p[1], &b);
-    printf("stat: a write moves mtime %d, a pipe is a fifo %d, uid %d gid %d, nothing there %d %s\n", a.st_mtime > m1,
+    printf("stat: a write moves mtime %d, a pipe is a fifo %d, uid %d gid %d, nothing there %d %s\n",
+           a.st_mtime > m1 || (a.st_mtime == m1 && a.st_mtim.tv_nsec > n1),
            S_ISFIFO(b.st_mode) != 0, a.st_uid, a.st_gid, stat("/tmp/none", &b), errno == ENOENT ? "ENOENT" : "?");
     close(p[0]); close(p[1]);
     close(fd);

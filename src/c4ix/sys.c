@@ -1407,6 +1407,20 @@ int k_wall(int *ms) {
     *ms = d % 1000;
     return wall_s0 + d / 1000;
 }
+// The date set: S seconds since 1970 and MS past them, from now on, over
+// what the world window said or where it says nothing (sntp, date -s,
+// clock_settime). 0, or -1 for a date before 1970
+int k_setwall(int s, int ms) {
+    if (s <= 0 || ms < 0 || ms > 999) return 0 - 1;
+    sched_lock();
+    wall_t0 = __time();
+    wall_s0 = s;
+    wall_ms0 = ms;
+    wall_got = 1;
+    sched_unlock();
+    klog("clock: the date set to %d s\n", s);
+    return 0;
+}
 
 static unsigned rng_rotl(unsigned x, int n) {
     x = x & 0xffffffff;
@@ -1498,6 +1512,7 @@ static int sys_clock(int which, int *out) {
         out[1] = ms * 1000000;
         return 0;
     }
+    if (which == 2) return k_setwall(out[0], out[1] / 1000000);
     if (which != 1) return -1;
     t = __time();
     out[0] = t / 1000;
@@ -1559,6 +1574,7 @@ static int sys_args_ok(int num, int *args) {
     case SYS_SYMLINK:  return ustrlen((char *)args[0]) >= 0 && ustrlen((char *)args[1]) >= 0;
     case SYS_LSTAT:    return ustrlen((char *)args[0]) >= 0 && uaccess(args[1], (args[2] ? args[2] : 4) * sizeof(int), 1);
     case SYS_REALPATH: return ustrlen((char *)args[0]) >= 0 && args[2] > 0 && uaccess(args[1], args[2], 1);
+    case SYS_UTIME:    return ((args[2] & 1) || ustrlen((char *)args[0]) >= 0) && uaccess(args[1], 4 * sizeof(int), 0);
     case SYS_POLL:     return args[1] <= 0 || args[1] > POLL_MAX || uaccess(args[0], args[1] * 3 * sizeof(int), 1);
     case SYS_TTY:      return (args[0] != TTY_GETATTR && args[0] != TTY_SETATTR) || uaccess(args[2], TW_WORDS * sizeof(int), args[0] == TTY_GETATTR);
     case SYS_TASKARGS: return args[2] > 0 && uaccess(args[1], args[2], 1);
@@ -1754,6 +1770,11 @@ int sys_dispatch(int num, int *args) {
     case SYS_SYMLINK:  return vfs_symlink((char *)args[0], (char *)args[1]);
     case SYS_LSTAT:    return vfs_lstat((char *)args[0], (int *)args[1], args[2]);
     case SYS_REALPATH: return args[2] > 0 ? vfs_realpath((char *)args[0], (char *)args[1], args[2]) : -34;
+    // a file's times: by path, or by fd (args[2] 1); 2 not following a link
+    case SYS_UTIME:
+        if (!(args[2] & 1)) return vfs_utime(0, (char *)args[0], (int *)args[1], args[2] & 2);
+        if (!t || !(f = fd_get(t, args[0]))) return -9;      // EBADF
+        return vfs_utime(f->vn, 0, (int *)args[1], 0);
     // SIGCHLD ignored, or not (task_zombify): a thread's is its program's
     case SYS_NOCLDWAIT:
         if (!t) return -1;

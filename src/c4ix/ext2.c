@@ -956,7 +956,7 @@ int ext2_chmod(struct e2fs *fs, int ino, int mode) {
     return iput(fs, ino, ib);
 }
 // what stat says of inode INO: out[0] mode, [1] size, [2] links, [3] uid,
-// [4] gid, [5] mtime. 0, or -1
+// [4] gid, [5] mtime, [6] atime, [7] ctime. 0, or -1
 // a file's whole size (i_fsize): -1 if its inode cannot be read
 c4off ext2_size(struct e2fs *fs, int ino) {
     char ib[256];
@@ -968,7 +968,18 @@ int ext2_stat(struct e2fs *fs, int ino, int *out) {
     if (iget(fs, ino, ib) < 0) return 0 - 1;
     out[0] = i_mode(ib); out[1] = C4OFF_WORD(i_fsize(ib)); out[2] = i_links(ib);
     out[3] = rd16(ib + 2); out[4] = rd16(ib + 24); out[5] = rd32(ib + 16);
+    out[6] = rd32(ib + 8); out[7] = rd32(ib + 12);
     return 0;
+}
+// inode INO's access and modification times set (-1 leaves one), its
+// change time now: utime. 0, or -1
+int ext2_utime(struct e2fs *fs, int ino, int atime, int mtime) {
+    char ib[256];
+    if (fs->ro || iget(fs, ino, ib) < 0) return 0 - 1;
+    if (atime != 0 - 1) wr32(ib + 8, atime);
+    if (mtime != 0 - 1) wr32(ib + 16, mtime);
+    wr32(ib + 12, e2_now(fs));
+    return iput(fs, ino, ib);
 }
 // the filesystem's counts: out[0] block size, [1] blocks, [2] free, [3]
 // inodes, [4] free, [5] read-only

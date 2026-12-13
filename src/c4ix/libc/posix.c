@@ -311,7 +311,26 @@ int nanosleep(struct timespec *req, struct timespec *rem) {
 }
 
 // The machine has no clock to set
-int settimeofday(struct timeval *tv, struct timezone *tz) { errno = EPERM; return -1; }
+// the date set (the kernel's SYS_CLOCK 2: date -s, sntp): CLOCK_REALTIME only
+int clock_settime(clockid_t id, struct timespec *tp) {
+    int ts[2];
+    if ((id != CLOCK_REALTIME) || !tp || tp->tv_nsec < 0 || tp->tv_nsec > 999999999) { errno = EINVAL; return -1; }
+    ts[0] = (int)tp->tv_sec; ts[1] = (int)tp->tv_nsec;
+    if (__c4ix_sys(279, 2, (int)ts, 0) < 0) { errno = EINVAL; return -1; }
+    return 0;
+}
+int settimeofday(struct timeval *tv, struct timezone *tz) {
+    struct timespec ts;
+    if (!tv) return 0;
+    ts.tv_sec = tv->tv_sec; ts.tv_nsec = tv->tv_usec * 1000;
+    return clock_settime(CLOCK_REALTIME, &ts);
+}
+int stime(time_t *t) {
+    struct timespec ts;
+    if (!t) { errno = EFAULT; return -1; }
+    ts.tv_sec = *t; ts.tv_nsec = 0;
+    return clock_settime(CLOCK_REALTIME, &ts);
+}
 
 // ---- terminals: pseudo-terminals, and the kernel's termios on them ----
 //
@@ -1032,8 +1051,53 @@ int fchmod(int fd, mode_t mode) {
 }
 int mknod(char *path, mode_t mode, dev_t dev) { errno = ENOSYS; return -1; }
 int mkfifo(char *path, mode_t mode) { errno = ENOSYS; return -1; }
-int utimes(char *path, struct timeval *tv) { return file_there(path); }
-int utime(char *path, struct utimbuf *times) { return file_there(path); }
+// ---- a file's times (the kernel's SYS_UTIME; docs/c4ix-files.md, F2) ----
+//
+// A time each for its access and its modification, given, now (TIMES 0, or
+// UTIME_NOW), or left (UTIME_OMIT); its change time is now.
+static int set_times(char *path, int fd, struct timespec *ts, int flags) {
+    int tv[4], i, r;
+    i = 0;
+    while (i < 2) {
+        if (!ts || ts[i].tv_nsec == UTIME_NOW) { tv[2 * i] = 0; tv[2 * i + 1] = 1; }
+        else if (ts[i].tv_nsec == UTIME_OMIT) { tv[2 * i] = 0; tv[2 * i + 1] = 2; }
+        else { tv[2 * i] = (int)ts[i].tv_sec; tv[2 * i + 1] = 0; }
+        ++i;
+    }
+    if (path) r = uutime(path, tv, flags);
+    else r = uutime((char *)fd, tv, 1);
+    if (r < 0) { errno = 0 - r; return -1; }
+    return 0;
+}
+// timevals as timespecs (microseconds are only ever whole seconds here)
+static struct timespec *tv_ts(struct timeval *tv, struct timespec *ts) {
+    if (!tv) return 0;
+    ts[0].tv_sec = tv[0].tv_sec; ts[0].tv_nsec = 0;
+    ts[1].tv_sec = tv[1].tv_sec; ts[1].tv_nsec = 0;
+    return ts;
+}
+int utimes(char *path, struct timeval *tv) {
+    struct timespec ts[2];
+    if (!path || !path[0]) { errno = ENOENT; return -1; }
+    return set_times(path, 0, tv_ts(tv, ts), 0);
+}
+int lutimes(char *path, struct timeval *tv) {
+    struct timespec ts[2];
+    if (!path || !path[0]) { errno = ENOENT; return -1; }
+    return set_times(path, 0, tv_ts(tv, ts), 2);
+}
+int futimes(int fd, struct timeval *tv) {
+    struct timespec ts[2];
+    return set_times(0, fd, tv_ts(tv, ts), 1);
+}
+int utime(char *path, struct utimbuf *times) {
+    struct timespec ts[2];
+    if (!path || !path[0]) { errno = ENOENT; return -1; }
+    if (!times) return set_times(path, 0, 0, 0);
+    ts[0].tv_sec = times->actime; ts[0].tv_nsec = 0;
+    ts[1].tv_sec = times->modtime; ts[1].tv_nsec = 0;
+    return set_times(path, 0, ts, 0);
+}
 // a time's nanoseconds may be UTIME_NOW or UTIME_OMIT, else 0 to 999999999
 static int times_ok(struct timespec *ts) {
     int i;
@@ -1049,13 +1113,12 @@ int utimensat(int dirfd, char *path, struct timespec *times, int flags) {
     if (!times_ok(times) || (flags & ~AT_SYMLINK_NOFOLLOW)) { errno = EINVAL; return -1; }
     if (!path) { errno = EFAULT; return -1; }
     if (path[0] != '/' && dirfd != AT_FDCWD) { errno = ENOSYS; return -1; }
-    return file_there(path);
+    if (!path[0]) { errno = ENOENT; return -1; }
+    return set_times(path, 0, times, flags & AT_SYMLINK_NOFOLLOW ? 2 : 0);
 }
 int futimens(int fd, struct timespec *times) {
-    struct stat st;
     if (!times_ok(times)) return -1;
-    if (fstat(fd, &st) < 0) { errno = EBADF; return -1; }
-    return 0;
+    return set_times(0, fd, times, 1);
 }
 // sys/file.h's: any lock, at once (C4IX's programs that lock run one at a time)
 int flock(int fd, int op) {

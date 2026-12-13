@@ -1,0 +1,9 @@
+from: games/pdcurses
+package: pdcurses
+arch: ix32
+files: *
+summary: PDCurses' demos: firework, xmas, testcurs, ozdemo, tuidemo
+description: The demonstration programs of PDCurses, the curses the BSD games
+ are built on (which link it in: nothing needs this package).
+licence: Public domain
+publish: yes

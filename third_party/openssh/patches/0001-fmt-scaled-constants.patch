@@ -1,0 +1,23 @@
+--- a/openbsd-compat/fmt_scaled.c
++++ b/openbsd-compat/fmt_scaled.c
+@@ -57,13 +57,15 @@
+ static const unit_type units[] = { NONE, KILO, MEGA, GIGA, TERA, PETA, EXA };
+ static const char scale_chars[] = "BKMGTPE";
+ static const long long scale_factors[] = {
++	/* C4IX: as numbers, since c4lc folds no long long product in a
++	 * static initializer at 32 bits */
+ 	1LL,
+ 	1024LL,
+-	1024LL*1024,
+-	1024LL*1024*1024,
+-	1024LL*1024*1024*1024,
+-	1024LL*1024*1024*1024*1024,
+-	1024LL*1024*1024*1024*1024*1024,
++	1048576LL,			/* 1024^2 */
++	1073741824LL,			/* 1024^3 */
++	1099511627776LL,		/* 1024^4 */
++	1125899906842624LL,		/* 1024^5 */
++	1152921504606846976LL,		/* 1024^6 */
+ };
+ #define	SCALE_LENGTH (sizeof(units)/sizeof(units[0]))
+ 

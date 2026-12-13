@@ -1,0 +1,11 @@
+from: games/bsdgames
+package: bsdgames
+arch: ix32
+files: *
+version: 2.17
+group: games-text
+summary: The BSD games: adventure, atc, backgammon, hack, robots, trek ...
+description: The classic BSD text games, built on PDCurses for C4IX's
+ terminal, with the files they read.
+licence: BSD (see COPYING in bsdgames-source)
+publish: yes

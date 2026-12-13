@@ -1,0 +1,4 @@
+# Super Blit Kart: no package at all, the user's choice (2026-12-13): the
+# licence on its art is not settled. It stays on the live disk as it is.
+from: games/sbk
+omit: yes

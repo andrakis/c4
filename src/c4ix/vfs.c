@@ -400,6 +400,14 @@ void vfs_init() {
     // waiting (Linux's since 5.6), as sys.c's generator is keyed at once
     if ((vn = vfs_ramfile("/dev/urandom"))) vn->type = VN_RANDOM;
     if ((vn = vfs_ramfile("/dev/random"))) vn->type = VN_RANDOM;
+    // /dev/zero and /dev/full; /dev/stdin, /dev/stdout and /dev/stderr, the
+    // task's own fds opened again, and /dev/fd, whose N sys_open knows (F5)
+    if ((vn = vfs_ramfile("/dev/zero"))) vn->type = VN_ZERO;
+    if ((vn = vfs_ramfile("/dev/full"))) vn->type = VN_FULL;
+    if ((vn = vfs_ramfile("/dev/stdin"))) { vn->type = VN_FDREF; vn->host = 0; }
+    if ((vn = vfs_ramfile("/dev/stdout"))) { vn->type = VN_FDREF; vn->host = 1; }
+    if ((vn = vfs_ramfile("/dev/stderr"))) { vn->type = VN_FDREF; vn->host = 2; }
+    vfs_mkdir("/dev/fd");
     // pseudo-terminals (console.c, "terminals"): /dev/ptmx makes a pair,
     // whose slave is /dev/pts/N, made as N is first used
     if ((vn = vfs_ramfile("/dev/ptmx"))) vn->type = VN_PTMX;
@@ -2298,6 +2306,7 @@ int vfs_read(struct file *f, char *buf, int len) {
 
     if (vn->type == VN_NULL) { sched_unlock(); return 0; }
     if (vn->type == VN_RANDOM) { sched_unlock(); return rng_read(buf, len); }
+    if (vn->type == VN_ZERO || vn->type == VN_FULL) { sched_unlock(); memset(buf, 0, len); return len; }
     // RAM file: read from the description's own position. /proc/uptime
     // is one too, made again whenever it is read from the start.
     if (vn->type == VN_PROC && !f->pos) vfs_proc(vn);
@@ -2415,7 +2424,8 @@ int vfs_write(struct file *f, char *buf, int len) {
     if (vn->type == VN_SOCK) { sched_unlock(); return net_write(vn->host, buf, len); }   // TCP's (sys_write waits for room)
     if (vn->type == VN_PTM || vn->type == VN_PTS) { i = tty_write(vn, buf, len); sched_unlock(); return i; }
     if (vn->type == VN_DIR || vn->type == VN_PROC) { sched_unlock(); return -1; }
-    if (vn->type == VN_NULL || vn->type == VN_RANDOM) { sched_unlock(); return len; }
+    if (vn->type == VN_NULL || vn->type == VN_RANDOM || vn->type == VN_ZERO) { sched_unlock(); return len; }
+    if (vn->type == VN_FULL) { sched_unlock(); return -1; }   // no room, ever: libc's ENOSPC
 
     if (vn->type == VN_PIPE) {
         // Compact first: a drained pipe reuses its buffer instead of

@@ -23,8 +23,32 @@ The filesystems involved:
 | modes on create, `umask`, `fchmod`, `chown`; stored and said | RAM and disk (below) | F3, done |
 | permission checks, users | not here: plan-ssh's U | U |
 | `O_CLOEXEC`, `dup3`, `pipe2`, the `*at` calls, `fstatvfs` on a disk's file | there (below) | F4, done |
-| `/dev/zero`, `/dev/full`, `/dev/tty` everywhere, `/dev/fd/N` | planned; `/dev/tty` and `/dev/stdin` are partly there (sys.c `sys_open`) | F5 |
+| `/dev/zero`, `/dev/full`, `/dev/stdin`, `/dev/stdout`, `/dev/stderr`, `/dev/fd/N` | there (below) | F5, done |
 | `truncate`, `ftruncate`, `fsync`, `rename`, `getcwd`, `dup2`, sessions | there | — |
+
+## `/dev` (F5, 2026-12-13)
+
+| | |
+|---|---|
+| `/dev/null` | reads end at once, writes go nowhere (before) |
+| `/dev/zero` (`VN_ZERO`) | reads zeros, takes writes |
+| `/dev/full` (`VN_FULL`) | reads zeros, refuses writes: libc says ENOSPC |
+| `/dev/urandom`, `/dev/random` | the kernel's random bytes (TLS0, before) |
+| `/dev/stdout`, `/dev/stderr` (`VN_FDREF`) | the task's fd 1 or 2 opened again |
+| `/dev/fd/N` | the task's fd N opened again (`sys_open` knows the name; `/dev/fd` itself lists nothing) |
+| `/dev/stdin` | a task's fd 0 where it is a pipe or a Terminal; on the console, the host's, as before (C4KE's programs read their keys there without waiting) |
+| `/dev/tty` | the controlling terminal (a pty's), else the task's fd 0 as `/dev/stdin` is, else the host's (before) |
+| `/dev/ptmx`, `/dev/pts/N` | the pseudo-terminals (S1, before) |
+
+"Opened again" is what Linux's `/dev/fd/N` does: a new description of what
+the fd is open on (a file from its start, or the same pipe, terminal or
+socket), with the access the open asks for. An fd that is not open gives
+EBADF. `/dev/zero`, `/dev/full` and the `/dev/fd` names are never truncated
+by `O_TRUNC`.
+
+Tests: unixtest reads zeros from `/dev/zero` and `/dev/full`, has
+`/dev/full` refuse a write with ENOSPC, writes through `/dev/stdout` and
+`/dev/fd/1` (its lines are in the golden), and finds `/dev/fd/40` not open.
 
 ## Descriptors and the `*at` calls (F4, 2026-12-13)
 

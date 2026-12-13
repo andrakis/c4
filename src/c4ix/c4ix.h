@@ -418,7 +418,12 @@ enum {
     VN_PTMX = 11, VN_PTM = 12, VN_PTS = 13,
     // a symbolic link: data and size its target, a path (vfs_symlink;
     // docs/c4ix-files.md). Walks follow it (vfs_walk3)
-    VN_SYMLINK = 14
+    VN_SYMLINK = 14,
+    // /dev's others (F5, docs/c4ix-files.md): /dev/zero, reads zeros and
+    // takes writes; /dev/full, reads zeros and refuses writes (ENOSPC);
+    // /dev/stdin, /dev/stdout and /dev/stderr, the task's fd host (0, 1, 2)
+    // opened again (sys.c sys_open, which does /dev/fd/N so too)
+    VN_ZERO = 15, VN_FULL = 16, VN_FDREF = 17
 };
 // 64: the root archive carries the repo's own tree, whose longest file
 // name is 26 characters (24 truncated them). Userland buffers that

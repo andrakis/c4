@@ -86,8 +86,14 @@ static int nonblocking(int fd) { int f; f = __c4ix_sys(KS_FCNTL, fd, 3, 0); retu
 // read's -1 as errno (unix.c): a handler cut it short (posix.c's
 // sig_tramp); with O_NONBLOCK, nothing yet
 int __libc_eintr();
+// /dev/full's (F5): a write there says ENOSPC
+static int devfull(int fd) {
+    struct stat a, b;
+    return fstat(fd, &a) == 0 && S_ISCHR(a.st_mode) && stat("/dev/full", &b) == 0 && a.st_ino == b.st_ino;
+}
 int __libc_io_errno(int fd) {
     if (__libc_eintr()) return EINTR;
+    if (devfull(fd)) return ENOSPC;
     return nonblocking(fd) ? EAGAIN : EBADF;
 }
 // A poll a handler cut short (posix.c's sig_tramp): 1, and the kernel's look

@@ -363,6 +363,31 @@ static void test_at() {
     unlink("/tmp/ua/h"); unlink("/tmp/ua/sub/g"); unlink("/tmp/ua/sub"); unlink("/tmp/ua");
 }
 
+// /dev's others (F5): /dev/zero, /dev/full, /dev/stdout and /dev/fd/N
+static void test_dev() {
+    char b[8], *s;
+    int fd, r1, r2, e;
+    fd = open("/dev/zero", O_RDWR);
+    memset(b, 1, 8);
+    r1 = read(fd, b, 8) == 8 && !b[0] && !b[7] && write(fd, "x", 1) == 1;
+    close(fd);
+    fd = open("/dev/full", O_RDWR);
+    memset(b, 1, 8);
+    r2 = write(fd, "x", 1) < 0 && errno == ENOSPC && read(fd, b, 4) == 4 && !b[3];
+    close(fd);
+    fflush(stdout);
+    fd = open("/dev/stdout", O_WRONLY);
+    s = "dev: /dev/stdout writes here\n";
+    write(fd, s, strlen(s));
+    close(fd);
+    fd = open("/dev/fd/1", O_WRONLY);
+    s = "dev: and so does /dev/fd/1\n";
+    write(fd, s, strlen(s));
+    close(fd);
+    e = open("/dev/fd/40", O_RDONLY) < 0;
+    printf("dev: /dev/zero %d, /dev/full ENOSPC %d, /dev/fd/40 not open %d\n", r1, r2, e);
+}
+
 static void test_truncate() {
     struct stat st;
     char b[16];
@@ -644,6 +669,7 @@ int main(int argc, char **argv) {
     test_symlink();
     test_modes();
     test_at();
+    test_dev();
     test_truncate();
     test_waitpid();
     test_vfork();

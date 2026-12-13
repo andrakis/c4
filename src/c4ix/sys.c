@@ -493,7 +493,40 @@ static int sys_readlink(char *path, char *buf, int len) {
 // there among them -- means that pipe: nobody types at the console for
 // it, and C4KE's shell would wait for ever. So for such a task they name
 // its own stdin, opened again read-only with the caller's O_NONBLOCK.
+static int sys_devfd(char *path);
+static int sys_fdreopen(struct task *t, int n, int flags);
+static int sys_hostopen(struct task *t, char *path, int flags);
 int sys_open(char *path, int flags) { return sys_open2(path, flags, 0 - 1); }
+
+// "/dev/fd/N": N, else -1 (F5)
+static int sys_devfd(char *path) {
+    char *p;
+    int n;
+    p = "/dev/fd/";
+    while (*p && *p == *path) { ++p; ++path; }
+    if (*p || *path < '0' || *path > '9') return 0 - 1;
+    n = 0;
+    while (*path >= '0' && *path <= '9' && n < FD_MAX) { n = n * 10 + *path - '0'; ++path; }
+    return *path ? 0 - 1 : n;
+}
+// the task's fd N opened again, as Linux's /dev/fd/N is: a new description
+// of what N is open on (its file at its start, or the same pipe, terminal or
+// socket), the access FLAGS ask for. -1 if N is not open (EBADF)
+static int sys_fdreopen(struct task *t, int n, int flags) {
+    struct file *in;
+    if (!t || !(in = fd_get(t, n))) return -1;
+    return fd_open_vnode(t, in->vn, flags & (3 | C4IX_O_NONBLOCK | C4IX_O_APPEND));
+}
+// PATH on the host, where the VFS has nothing of that name: a host file's fd
+static int sys_hostopen(struct task *t, char *path, int flags) {
+    struct vnode *vn;
+    int h, fd;
+    if (vfs_troot() != vfs_root()) return -1;
+    if ((h = open(path, (flags & 3) | (flags & C4IX_O_NONBLOCK))) < 0) return -1;
+    if (!(vn = vn_hostfile(h))) { close(h); return -1; }
+    if ((fd = fd_open_vnode(t, vn, flags)) < 0) { close(h); return -1; }
+    return fd;
+}
 // ... with MODE (F3: SYS_OPEN's args[2], the umask off already) for a file
 // O_CREAT makes, or -1 for the mode as it was before modes were kept
 int sys_open2(char *path, int flags, int mode) {
@@ -505,6 +538,9 @@ int sys_open2(char *path, int flags, int mode) {
 
     t = sched_current();
     if ((e = sys_exe(path))) path = e;
+    // /dev/fd/N, and /dev/stdout and /dev/stderr (below, VN_FDREF): the
+    // task's fd N opened again, on the same file, terminal or pipe (F5)
+    if ((h = sys_devfd(path)) >= 0) return sys_fdreopen(t, h, flags);
     // a task with a controlling terminal (a pty's, console.c): /dev/tty is it
     if (sys_same(path, "/dev/tty") && (vn = tty_cttyvn(t))) return tty_openslave(t, vn, flags | C4IX_O_NOCTTY);
     if ((sys_same(path, "/dev/stdin") || sys_same(path, "/dev/tty"))
@@ -516,11 +552,15 @@ int sys_open2(char *path, int flags, int mode) {
         if (vfs_lookup2(path)) return -1;        // a symbolic link there too, whatever it names
         if ((h = open(path, 0)) >= 0) { close(h); return -1; }
     }
+    // /dev/stdin on the console: the host's, as it was (C4KE's programs read
+    // their keys there without waiting), not the console's fd again
+    if (sys_same(path, "/dev/stdin")) return sys_hostopen(t, path, flags);
     if ((vn = vfs_lookup(path))) {
+        if (vn->type == VN_FDREF) return sys_fdreopen(t, vn->host, flags);
         if (vn->type == VN_PROC && (flags & 3)) return -1;   // /proc/uptime is read-only
         if (vn->type == VN_PTMX) return tty_openpt(t, flags);
         if (vn->type == VN_PTS) return tty_openslave(t, vn, flags);
-        if ((flags & C4IX_O_TRUNC) && vn->type != VN_NULL && vn->type != VN_RANDOM) vfs_truncate(vn, 0);   // the host bytes are not wanted
+        if ((flags & C4IX_O_TRUNC) && vn->type == VN_RAMFILE) vfs_truncate(vn, 0);   // the host bytes are not wanted
         return fd_open_vnode(t, vn, flags);
     }
     if (flags & C4IX_O_CREAT) {

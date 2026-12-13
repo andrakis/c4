@@ -17,6 +17,8 @@
 #   required     yes: always installed (base)
 #   default      no: not ticked at first (yes otherwise)
 #   depends      the components it needs, ticked with it
+#   hidden       yes: never offered nor installed (its files are the live
+#                disk's alone: sbk, which has no package, the user said)
 #   package      its package's name, where it is not NAME-WORD (the
 #                packages carry the word: quake-32, quake-64; vfs-games.py
 #                writes each disk's)
@@ -30,6 +32,7 @@
 #   game, port   a game's directory (games/NAME) or a port's (ports/NAME):
 #                vfs-games.py makes its paths (/usr/games/NAME/, its names
 #                in /usr/games/bin; a port's /bin names and /usr/ports/NAME/)
+#                (and its sources, /usr/ports/NAME/; a game's are in its directory)
 #                and its "app:" lines (the desktop's Go menu, /etc/desktop.apps),
 #                and leaves it out where the disk has not that game
 
@@ -132,10 +135,10 @@ name: src
 group: development
 summary: Sources (/usr/src)
 description: C4's sources and docs: the compilers, C4IX, c4pc, libjs, the
- docs, Busybox's and the ports'. The IDE's Code tab and source maps show
+ docs and Busybox's (a game's and a port's are its own). The IDE's Code tab and source maps show
  them. About 40 MB.
 depends: devel
-paths: /usr/src/ /usr/libjs/ /usr/docs/ /usr/third_party/ /usr/ports/ /usr/*.c /usr/*.B4K /usr/Makefile /usr/LICENSE /usr/README.md
+paths: /usr/src/ /usr/libjs/ /usr/docs/ /usr/third_party/ /usr/*.c /usr/*.B4K /usr/Makefile /usr/LICENSE /usr/README.md
 
 name: quake
 group: games-3d
@@ -230,3 +233,11 @@ summary: PDCurses demos
 description: The PDCurses library's demonstration programs.
 default: no
 game: pdcurses
+
+name: sbk
+group: games-arcade
+summary: Super Blit Kart
+description: The live disk's alone: not installed (no package: its art's
+ licence is not settled).
+hidden: yes
+game: sbk

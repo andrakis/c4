@@ -1,0 +1,61 @@
+credtest: start
+root: uid 0 0 0 (getuid 0, geteuid 0)
+root: gid 0 0 0 (getgid 0, getegid 0)
+root: 1 groups: 0
+root: ps record: uid 0 euid 0
+setgroups(3, {10, 100, 5}): 0
+getgroups(0, 0): how many: 3
+getgroups(2, buf): too few for 3: -1 EINVAL
+setgroups(33, ...): more than 32: -1 EINVAL
+setgroups(-1, ...): -1 EINVAL
+groups kept: 3: 10 100 5
+setresuid(-2, -1, -1): no such id: -1 EINVAL
+child: uid 1000 1000 1000 (getuid 1000, geteuid 1000)
+child: gid 100 100 100 (getgid 100, getegid 100)
+child: 3 groups: 10 100 5
+child: ps record: uid 1000 euid 1000
+vfork child, setresgid(100...) and setresuid(1000...), exec: exit 0
+parent after: uid 0 0 0 (getuid 0, geteuid 0)
+parent after: gid 0 0 0 (getgid 0, getegid 0)
+parent after: 3 groups: 10 100 5
+parent after: ps record: uid 0 euid 0
+thread: seteuid(500): 0
+thread saw euid 0; its process now has euid 500
+seteuid(0), the saved id: 0
+drop: started as root
+drop: setresuid(1000, 1000, 0), root sets any: 0
+drop: uid 1000 1000 0 (getuid 1000, geteuid 1000)
+drop: gid 0 0 0 (getgid 0, getegid 0)
+drop: 3 groups: 10 100 5
+drop: ps record: uid 1000 euid 1000
+drop: setuid(0), not root: the effective id back to the saved 0: 0
+drop back: uid 1000 0 0 (getuid 1000, geteuid 0)
+drop back: gid 0 0 0 (getgid 0, getegid 0)
+drop back: 3 groups: 10 100 5
+drop back: ps record: uid 1000 euid 0
+drop: seteuid(1000) as root: 0
+drop: setresuid(-1, -1, 1000), the saved id given up: 0
+dropped: uid 1000 1000 1000 (getuid 1000, geteuid 1000)
+dropped: gid 0 0 0 (getgid 0, getegid 0)
+dropped: 3 groups: 10 100 5
+dropped: ps record: uid 1000 euid 1000
+drop: seteuid(0), no id of its own is 0: -1 EPERM
+drop: setuid(0): -1 EPERM
+drop: setresuid(2000, -1, -1): -1 EPERM
+drop: setreuid(2000, -1): -1 EPERM
+drop: setreuid(-1, 1000), its own: 0
+drop: setresgid(7, -1, -1): -1 EPERM
+drop: setegid(0), its own group: 0
+drop: setgroups(1, {0}), root's only: -1 EPERM
+drop: setuid(1000), its own: 0
+spawned: uid 1000 1000 1000 (getuid 1000, geteuid 1000)
+spawned: gid 0 0 0 (getgid 0, getegid 0)
+spawned: 3 groups: 10 100 5
+spawned: ps record: uid 1000 euid 1000
+drop: spawned child's exit: 0
+drop child: exit 0
+root at the end: uid 0 0 0 (getuid 0, geteuid 0)
+root at the end: gid 0 0 0 (getgid 0, getegid 0)
+root at the end: 3 groups: 10 100 5
+root at the end: ps record: uid 0 euid 0
+credtest: done

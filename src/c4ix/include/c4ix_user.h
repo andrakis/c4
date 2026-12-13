@@ -26,8 +26,12 @@ enum {
     SYS_FSTAT = 236, SYS_LINK = 237, SYS_FTRUNCATE = 238, SYS_ENVIRON = 239,
     SYS_DISPLAY = 240, SYS_AFFINITY = 242, SYS_NICE = 243, SYS_IOPERM = 244, SYS_MAPFROM = 245, SYS_RELAZY = 246,
     SYS_FDGIVE = 247, SYS_LSEEK64 = 256, SYS_FORK = 273, SYS_NOCLDWAIT = 274, SYS_FCHDIR = 275, SYS_CHROOT = 276,
-    SYS_HOSTNAME = 277, SYS_GETRANDOM = 278, SYS_CLOCK = 279, SYS_WINSZ = 280, SYS_TTY = 281, SYS_TASKARGS = 282
+    SYS_HOSTNAME = 277, SYS_GETRANDOM = 278, SYS_CLOCK = 279, SYS_WINSZ = 280, SYS_TTY = 281, SYS_TASKARGS = 282,
+    SYS_CRED = 300
 };
+// SYS_CRED's operations (c4ix.h; plan-users.md U1)
+enum { CR_ID = 0, CR_GET = 1, CR_SETRESUID = 2, CR_SETRESGID = 3, CR_GETGROUPS = 4, CR_SETGROUPS = 5,
+       CR_NGROUPS = 32 };
 // A terminal's size as ioctl gives it, libc's numbers and struct
 // (sys/ioctl.h has the same, behind the same guard)
 #ifndef __C4IX_WINSIZE
@@ -58,8 +62,9 @@ enum { UWNOHANG = 1 };
 // how many words sixteen bytes is depends on the machine -- at 9 this
 // was two words short on a 32-bit host and utaskinfo wrote past the
 // caller's array. Past the name, at TI_CPU, the CPU running the task (-1
-// none) and at TI_NCPU the machine's CPUs (docs/c4ix-smp.md S4).
-enum { TASKINFO_WORDS = 24, TI_CPU = 20, TI_NCPU = 21 };
+// none) and at TI_NCPU the machine's CPUs (docs/c4ix-smp.md S4); at TI_UID
+// and TI_EUID its real and effective user (plan-users.md U1).
+enum { TASKINFO_WORDS = 24, TI_CPU = 20, TI_NCPU = 21, TI_UID = 22, TI_EUID = 23 };
 enum { TS_READY = 1, TS_RUNNING = 2, TS_ZOMBIE = 3, TS_WAITING = 4, TS_BLOCKED = 5, TS_SLEEPING = 6, TS_VFORK = 7 };
 enum { STDIN = 0, STDOUT = 1, STDERR = 2 };
 // open() flags; the low two bits match the host's.

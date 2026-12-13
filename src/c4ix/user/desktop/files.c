@@ -62,7 +62,7 @@ struct files {
     char name[MAXE * NAMEW];
     int isdir[MAXE], size[MAXE], prog[MAXE];
     int mtime[MAXE];                   // ST_MTIME: the order things changed in
-    char islink[MAXE];                 // a symbolic link: an arrow on its icon, and deleted as itself
+    char islink[MAXE];                 // 1 a symbolic link: an arrow on its icon, and deleted as itself; 2 a FIFO (F6)
     int nt, tsel, ttop;                // the tree: folders, their depth, the one shown
     char tpath[MAXT * TPW];
     int tdepth[MAXT];
@@ -222,7 +222,7 @@ static int is_linkable(char *p) {
 
 // Read a directory, in the order in use. Slot MAXE - 1 is sort_list's.
 static void load(struct files *f) {
-    int i, r, st[ST_MTIME + 1];
+    int i, r, st[ST_MODE + 1];
     char nm[NAMEW];
     f->n = 0;
     i = 0;
@@ -231,11 +231,11 @@ static void load(struct files *f) {
         if (r < 0) break;
         ui_cpy(ename(f, f->n), nm);
         join(tbuf, f->path, nm);
-        st[ST_TYPE] = 0; st[ST_SIZE] = 0; st[ST_PROG] = 0; st[ST_MTIME] = 0;
-        ustat2(tbuf, st, ST_MTIME + 1);
+        st[ST_TYPE] = 0; st[ST_SIZE] = 0; st[ST_PROG] = 0; st[ST_MTIME] = 0; st[ST_MODE] = 0;
+        ustat2(tbuf, st, ST_MODE + 1);
         // a symbolic link: as what it names, a folder or a file (a file if
         // it names nothing), with an arrow on its icon
-        f->islink[f->n] = r == 2;
+        f->islink[f->n] = r == 2 ? 1 : (r == 0 && (st[ST_MODE] & 61440) == 4096) ? 2 : 0;
         if (r == 2) r = st[ST_TYPE] == 1;
         f->isdir[f->n] = r;
         f->size[f->n] = r ? 0 : st[ST_SIZE];
@@ -586,6 +586,7 @@ static void open_sel(struct win *w) {
     f = F(w);
     if (f->sel < 0 || f->sel >= f->n) return;
     join(tbuf, f->path, ename(f, f->sel));
+    if (f->islink[f->sel] == 2) return;            // a FIFO: opening it would wait for a writer
     if (f->isdir[f->sel]) go(w, tbuf);
     else if (f->prog[f->sel]) run_command(tbuf);
     else if (is_linkable(tbuf)) edit_open(tbuf);
@@ -741,7 +742,7 @@ void files_draw(struct win *w, int ox, int oy, int cw, int ch, int focused) {
     y = oy + TOOL_H + 22;
     while (i < f->n && i < f->top + rows) {
         small_icon(f->isdir[i], f->prog[i], lx + 6, y + 1);
-        if (f->islink[i]) link_badge(lx + 6, y + 1);
+        if (f->islink[i] == 1) link_badge(lx + 6, y + 1);
         sel_bg = f->mark[i];
         if (sel_bg) d_rect(lx + 23, y, ui_len(ename(f, i)) * 6 + 6, ROW_H - 1, f->pane == 0 && focused ? C_SEL : C_FACE);
         d_text(lx + 26, y + 2, sel_bg && f->pane == 0 && focused ? C_WHITE : C_DARK, F_SANS, ename(f, i));
@@ -751,7 +752,7 @@ void files_draw(struct win *w, int ox, int oy, int cw, int ch, int focused) {
             d_text(lx + 2 + widths[0] + widths[1] - ui_len(tbuf) * 6 - 8, y + 2, C_DARK, F_SANS, tbuf);
         }
         d_text(lx + 2 + widths[0] + widths[1] + 6, y + 2, C_DARK, F_SANS,
-               f->islink[i] ? (f->isdir[i] ? "Link to Folder" : "Link") : type_of(ename(f, i), f->isdir[i], f->prog[i]));
+               f->islink[i] == 2 ? "FIFO" : f->islink[i] ? (f->isdir[i] ? "Link to Folder" : "Link") : type_of(ename(f, i), f->isdir[i], f->prog[i]));
         y = y + ROW_H;
         ++i;
     }

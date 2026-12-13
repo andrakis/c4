@@ -461,6 +461,7 @@ int  linkat(int olddirfd, char *oldpath, int newdirfd, char *newpath, int flags)
 int  faccessat(int dirfd, char *path, int mode, int flags);
 int  fchmodat(int dirfd, char *path, mode_t mode, int flags);
 // dup2 and pipe with flags (F4): O_CLOEXEC, and a pipe's O_NONBLOCK
+int  mkfifoat(int dirfd, char *path, mode_t mode);     // F6
 int  dup3(int oldfd, int newfd, int flags);
 int  pipe2(int *fds, int flags);
 int  futimens(int fd, struct timespec *times);

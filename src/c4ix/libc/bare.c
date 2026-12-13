@@ -586,6 +586,7 @@ int uopen3(char *path, int flags, int mode) { return uopen(path, flags); }
 int umkdir2(char *path, int mode) { return umkdir(path); }
 // ... nor modes and owners to change (libarc's tar sets them where it can)
 int uchmod(char *path, int mode) { return 0; }
+int umkfifo(char *path, int mode) { return 0 - 1; }     // no FIFOs (F6)
 int uchown(char *path, int uid, int gid, int flags) { return 0; }
 int uftruncate(int fd, int len) { return 0 - 1; }
 int vfork() { return 0 - 1; }

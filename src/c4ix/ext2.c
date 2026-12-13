@@ -38,7 +38,7 @@ enum {
     E2_RO_SPARSE = 1, E2_RO_LARGE = 2, E2_RO_BTREE = 4, E2_RO_KNOWN = 7,
     E2_COMPAT_JOURNAL = 4,
     E2_INDEX_FL = 0x1000,
-    S_IFMT = 0xF000, S_IFDIR = 0x4000, S_IFREG = 0x8000, S_IFLNK = 0xA000
+    S_IFMT = 0xF000, S_IFDIR = 0x4000, S_IFREG = 0x8000, S_IFLNK = 0xA000, S_IFIFO = 0x1000
 };
 
 struct e2fs {
@@ -269,7 +269,7 @@ static int i_links(char *ib) { return rd16(ib + 26); }
 static int i_ftype(char *ib) {
     int m;
     m = i_mode(ib) & S_IFMT;
-    return m == S_IFDIR ? 2 : m == S_IFLNK ? 7 : 1;
+    return m == S_IFDIR ? 2 : m == S_IFLNK ? 7 : m == S_IFIFO ? 5 : 1;
 }
 
 // ---- allocation ----
@@ -870,6 +870,17 @@ int ext2_mkdir(struct e2fs *fs, int dir, char *name, int mode) {
     return ino;
 }
 static void inode_drop(struct e2fs *fs, int ino);
+// a FIFO NAME made in DIR, with MODE's permission bits (F6): an inode with
+// no blocks, file type 5. Its inode, or 0
+int ext2_mkfifo(struct e2fs *fs, int dir, char *name, int mode) {
+    char ib[256];
+    int ino;
+    if (fs->ro || ext2_lookup(fs, dir, name)) return 0;
+    if (!(ino = ialloc(fs, (dir - 1) / fs->ipg, 0))) return 0;
+    inode_init(fs, ib, S_IFIFO | (mode & 4095), 1);
+    if (iput(fs, ino, ib) < 0 || dir_add(fs, dir, name, ino, 5) < 0) { ifree(fs, ino, 0); return 0; }
+    return ino;
+}
 // a symbolic link NAME made in DIR, to the LEN bytes of TARGET: a fast one
 // under 60 bytes, the target in the block pointers (as Linux makes it),
 // else a block of its own. Its inode, or 0

@@ -388,6 +388,27 @@ static void test_dev() {
     printf("dev: /dev/zero %d, /dev/full ENOSPC %d, /dev/fd/40 not open %d\n", r1, r2, e);
 }
 
+// FIFOs (F6): made; a writer that would not wait has no reader (ENXIO); a
+// reader that does not wait, then a writer, and the bytes through; stat
+static void test_fifo() {
+    struct stat a;
+    char b[8];
+    int r, w, e, n, isf;
+    r = mkfifo("/tmp/uf", 420);
+    w = open("/tmp/uf", O_WRONLY | O_NONBLOCK); e = errno;
+    printf("fifo: made %d, a writer with no reader %d %s", r, w, w < 0 && e == ENXIO ? "ENXIO" : "?");
+    r = open("/tmp/uf", O_RDONLY | O_NONBLOCK);
+    w = open("/tmp/uf", O_WRONLY);
+    write(w, "piped", 5);
+    close(w);
+    memset(b, 0, 8);
+    n = read(r, b, 7);
+    close(r);
+    isf = stat("/tmp/uf", &a) == 0 && S_ISFIFO(a.st_mode);
+    printf(", through it %d %s, a fifo %d\n", n, b, isf);
+    unlink("/tmp/uf");
+}
+
 static void test_truncate() {
     struct stat st;
     char b[16];
@@ -670,6 +691,7 @@ int main(int argc, char **argv) {
     test_modes();
     test_at();
     test_dev();
+    test_fifo();
     test_truncate();
     test_waitpid();
     test_vfork();

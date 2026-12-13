@@ -135,6 +135,8 @@ int open(char *path, int flags, ...) {
     fd = uopen3(path, flags & (O_ACCMODE | O_CREAT | O_TRUNC | O_NONBLOCK | O_APPEND | O_EXCL | O_NOCTTY | O_CLOEXEC), mode);
     if (fd >= 0) return fd;
     if ((flags & O_EXCL) && (flags & O_CREAT) && ulstat2(path, st, 1) == 0) return fail(EEXIST);
+    // a FIFO with no reader, opened to write without waiting (F6)
+    if ((flags & O_NONBLOCK) && (flags & O_ACCMODE) != O_RDONLY && stat(path, &s) == 0 && S_ISFIFO(s.st_mode)) return fail(ENXIO);
     if (ustat(path, st) == 0) return fail(EACCES);
     return fail(path_errno(path));
 }

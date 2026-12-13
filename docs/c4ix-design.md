@@ -964,6 +964,8 @@ with nothing shown). On one CPU, a spinner at -3 beside one at 0 gets
     and `fstatvfs`; `O_CLOEXEC` on open, and `dup3`'s and `pipe2`'s flags.
   - */dev* (2026-12-13, F5): `/dev/zero`, `/dev/full`, `/dev/stdout`,
     `/dev/stderr` and `/dev/fd/N` (a task's fd opened again).
+  - *FIFOs* (2026-12-13, F6): `VN_FIFO`, a name whose opens share a pipe;
+    on a disk an ext2 FIFO; `SYS_MKNOD` 291, `mkfifo`.
   - *`SYS_FTRUNCATE(fd, len)`*, and libc's `truncate` over it; and real
     `O_APPEND` and `O_EXCL` in `sys_open`, where libc used to read a file
     in and write it back to append.

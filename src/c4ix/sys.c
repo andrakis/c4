@@ -557,6 +557,7 @@ int sys_open2(char *path, int flags, int mode) {
     if (sys_same(path, "/dev/stdin")) return sys_hostopen(t, path, flags);
     if ((vn = vfs_lookup(path))) {
         if (vn->type == VN_FDREF) return sys_fdreopen(t, vn->host, flags);
+        if (vn->type == VN_FIFO) return vfs_fifo_open(t, vn, flags);       // F6
         if (vn->type == VN_PROC && (flags & 3)) return -1;   // /proc/uptime is read-only
         if (vn->type == VN_PTMX) return tty_openpt(t, flags);
         if (vn->type == VN_PTS) return tty_openslave(t, vn, flags);
@@ -1588,6 +1589,7 @@ static int sys_args_ok(int num, int *args) {
     case SYS_OPEN:     return ustrlen((char *)args[0]) >= 0;
     case SYS_PIPE:     return uaccess(args[0], 2 * sizeof(int), 1);
     case SYS_FDPATH:   return args[2] > 0 && uaccess(args[1], args[2], 1);
+    case SYS_MKNOD:    return ustrlen((char *)args[0]) >= 0;
     case SYS_TASKINFO: return uaccess(args[1], TASKINFO_WORDS * sizeof(int), 1);
     case SYS_CPUSTAT:  return uaccess(args[0], sizeof(struct cpustat), 1) &&
                               uaccess(args[1], args[2] * sizeof(struct cpustat_task), 1);
@@ -1684,6 +1686,10 @@ int sys_dispatch(int num, int *args) {
         if ((ns = sys_dup2(args[0], args[1])) >= 0 && t && (args[2] & C4IX_O_CLOEXEC)) FDT(t)->fdcloexec[ns] = 1;
         return ns;
     case SYS_PIPE:     return sys_pipe2((int *)args[0], args[1]);
+    // a FIFO made (F6): S_IFIFO alone; the umask off its bits
+    case SYS_MKNOD:
+        if ((args[1] & 61440) != 4096) return -1;          // EPERM
+        return vfs_mkfifo((char *)args[0], args[1] & 4095 & ~task_umask(t));
     // what an fd is open on, as a path (F4: the *at calls, fstatvfs)
     case SYS_FDPATH:
         if (!t || !(f = fd_get(t, args[0]))) return -9;      // EBADF

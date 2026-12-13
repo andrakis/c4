@@ -825,7 +825,7 @@ static int untar_c4(char *buf, int len, char *dest, int mode, int verbose) {
 
 int arc_untar(char *buf, int len, char *dest, int mode, int verbose) {
     int pos, size, files, type, n, i;
-    char name[256], target[101];
+    char name[256], target[256];
     char *h;
 
     arc_error = 0;
@@ -855,6 +855,15 @@ int arc_untar(char *buf, int len, char *dest, int mode, int verbose) {
             ++files;
         } else if (type == '5') {
             if (entry(dest, name, 1, 0, 0, mode, verbose, 0, octal(h + 100, 8) & 4095) < 0) return 0 - 1;
+        } else if (type == '6') {
+            // a FIFO (F6): made, with its mode
+            if (mode == ARC_LIST) uprintf("%s|\n", name);
+            else {
+                dest_path(target, dest, name);
+                uunlink(target);
+                if (umkfifo(target, octal(h + 100, 8) & 4095) < 0) ufprintf(STDERR, "tar: cannot make the FIFO %s\n", target);
+                else if (verbose) uprintf("%s|\n", target);
+            }
         } else if (type == '2') {
             // a symbolic link: its target in the header's linkname
             i = 0;

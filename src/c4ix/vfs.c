@@ -898,6 +898,8 @@ static void vn_release(struct vnode *vn) {
     // What goes is what has no name: a pipe, a socket, a host descriptor, a
     // pty's master (vn_alloc's, parent 0).
     if (vn->parent) return;
+    // a FIFO's pipe: the FIFO opens a new one next time (F6)
+    if (vn->type == VN_PIPE && vn->target) vn->target->target = 0;
     if (vn->data) free(vn->data);
     sl4b_free(vn_cache, (char *)vn);
 }
@@ -1071,6 +1073,8 @@ static void e2_backed(struct vnode *vn, struct e2fs *fs, int ino) {
     vn->wsec = st[5]; vn->asec = st[6]; vn->csec = st[7];
     vn->uid = st[3]; vn->gid = st[4];
     if (vn->type == VN_DIR) { vn->e2unlisted = 1; return; }
+    // a FIFO (F6): a name, with nothing on the disk to read
+    if ((st[0] & 61440) == 4096) { vn->type = VN_FIFO; vn->size = 0; return; }
     // a symbolic link: its target, read now (a fast one's is in its inode)
     if ((st[0] & 61440) == 40960) {
         vn->type = VN_SYMLINK;
@@ -1400,9 +1404,9 @@ void vn_stat(struct vnode *vn, int *out, int n) {
     st[ST_NLINK] = 1 + vn->nlinks;
     st[ST_MODE] = vn->type == VN_DIR ? 16877 : vn->type == VN_RAMFILE ? (st[ST_PROG] ? 33261 : 33188)
                 : vn->type == VN_SYMLINK ? 41471
-                : vn->type == VN_PIPE ? 4534 : 8630;   // S_IFDIR|0755, S_IFREG|0755 or 0644, S_IFLNK|0777, S_IFIFO|0666, S_IFCHR|0666
+                : vn->type == VN_PIPE || vn->type == VN_FIFO ? 4534 : 8630;   // S_IFDIR|0755, S_IFREG|0755 or 0644, S_IFLNK|0777, S_IFIFO|0666, S_IFCHR|0666
     st[ST_DEV] = (vn->type == VN_DIR && vn->hostname) ? 3
-               : (vn->type == VN_RAMFILE || vn->type == VN_DIR || vn->type == VN_SYMLINK) ? 1 : vn->type == VN_HOSTFILE ? 2 : 0;
+               : (vn->type == VN_RAMFILE || vn->type == VN_DIR || vn->type == VN_SYMLINK || vn->type == VN_FIFO) ? 1 : vn->type == VN_HOSTFILE ? 2 : 0;
     if (vn->e2) st[ST_DEV] = 4;
     // a mode of its own (a disk's file's, or chmod's): its bits, with the type's
     if (vn->mode && vn->type != VN_SYMLINK) st[ST_MODE] = (st[ST_MODE] & 61440) | (vn->mode & 4095);
@@ -1419,6 +1423,74 @@ int vfs_stat(char *path, int *out, int n) {
     vn_stat(vn, out, n);
     sched_unlock();
     return 0;
+}
+
+// ---- FIFOs (F6, docs/c4ix-files.md) ----
+//
+// A VN_FIFO is a name. Its opens share one pipe (vfs_pipe's) while any of
+// them is open: made by the first, let go with the last description
+// (vn_release), and the next open makes another, as a FIFO's bytes do not
+// outlast its opens. A reader's open returns at once, and its reads wait
+// until a writer has opened (fifow; vfs_readable), then see the end when
+// the writers have all gone. A writer's open waits for a reader, a nap at a
+// time (sys_nap: the syscall again), or with O_NONBLOCK says ENXIO.
+
+// PATH made a FIFO with MODE's permission bits (the umask off already): on
+// a disk, the disk's first. 0, or -errno
+int vfs_mkfifo(char *path, int mode) {
+    struct vnode *vn, *d;
+    int ino, e;
+    sched_lock();
+    if (vfs_walk3(path, 0, 0, 0, 0)) { sched_unlock(); return 0 - VE_EXIST; }
+    vfs_e2_nomake = 1;
+    vn = vfs_walk3(path, 1, 0, 0, &e);
+    vfs_e2_nomake = 0;
+    if (!vn) { sched_unlock(); return 0 - e; }
+    d = vn->parent;
+    e = 0;
+    if (d == vfs_procdir || d == vfs_devdir) e = VE_PERM;
+    else if (d->e2) {
+        if ((ino = ext2_mkfifo(d->e2, d->e2ino, vn->name, mode))) { vn->e2 = d->e2; vn->e2ino = ino; }
+        else e = ext2_ro(d->e2) ? VE_ROFS : VE_NOSPC;
+        ext2_commit(d->e2);
+    }
+    if (e) {
+        vn_detach(vn);
+        sl4b_free(vn_cache, (char *)vn);
+        sched_unlock();
+        return 0 - e;
+    }
+    vn->type = VN_FIFO;
+    vn->mode = (mode & 4095) | 4096;
+    sched_unlock();
+    return 0;
+}
+
+// FV opened by T with FLAGS: an fd on its pipe; -6 (ENXIO) for a writer
+// with O_NONBLOCK and no reader; or a writer's nap (sys_nap) until one opens
+int vfs_fifo_open(struct task *t, struct vnode *fv, int flags) {
+    struct vnode *p;
+    int fd;
+    sched_lock();
+    if (!(p = fv->target)) {
+        if (!(p = vfs_pipe())) { sched_unlock(); return 0 - 1; }
+        p->target = fv;
+        fv->target = p;
+    }
+    if ((flags & 3) != C4IX_O_RDONLY) {
+        if (p->refs - p->writers <= 0) {
+            // no reader: a pipe no open holds yet goes, and the writer waits
+            if (!p->refs) { fv->target = 0; sl4b_free(vn_cache, (char *)p); }
+            sched_unlock();
+            if (flags & C4IX_O_NONBLOCK) return 0 - 6;
+            return sys_nap(20);
+        }
+        p->fifow = 1;
+        sched_pipewake(p);
+    }
+    fd = fd_open_vnode(t, p, flags & (3 | C4IX_O_NONBLOCK | C4IX_O_APPEND));
+    sched_unlock();
+    return fd;
 }
 
 // ---- symbolic links (docs/c4ix-files.md) ----
@@ -1716,7 +1788,7 @@ char *vfs_fname(int i) {
 static int vn_unlinkable(struct vnode *vn) {
     if (vn == rootdir || !vn->parent) return VE_BUSY;
     if (vn->type == VN_DIR) { vfs_dirfill(vn); if (vn->child) return VE_NOTEMPTY; }
-    if (vn->type != VN_DIR && vn->type != VN_RAMFILE && vn->type != VN_LINK && vn->type != VN_SYMLINK) return VE_PERM;
+    if (vn->type != VN_DIR && vn->type != VN_RAMFILE && vn->type != VN_LINK && vn->type != VN_SYMLINK && vn->type != VN_FIFO) return VE_PERM;
     if (vn->e2 != vn->parent->e2 || (vn->e2 && vn->e2ino == 2)) return VE_BUSY;
     if ((vn->type == VN_DIR || (vn->type == VN_RAMFILE && !vn->nlinks)) && vn->refs > 0) return VE_BUSY;
     return 0;
@@ -1755,6 +1827,10 @@ static void vn_unlink_mem(struct vnode *vn) {
     vn_detach(vn);
     if (vn->type == VN_SYMLINK) {
         if (vn->data) free(vn->data);
+        sl4b_free(vn_cache, (char *)vn);
+    } else if (vn->type == VN_FIFO) {
+        // its pipe, if open, lives on until its last description closes
+        if (vn->target) vn->target->target = 0;
         sl4b_free(vn_cache, (char *)vn);
     } else if (vn->type == VN_RAMFILE) {
         cache_out(vn);
@@ -1824,7 +1900,7 @@ int vfs_rename(char *path, char *newpath) {
     r = 0;
     if (!vn) r = VE_NOENT;
     else if (vn == rootdir || vn == vfs_troot() || !vn->parent || vn == vfs_procdir || vn == vfs_devdir) r = VE_BUSY;
-    else if (vn->type != VN_RAMFILE && vn->type != VN_DIR && vn->type != VN_LINK && vn->type != VN_SYMLINK) r = VE_PERM;
+    else if (vn->type != VN_RAMFILE && vn->type != VN_DIR && vn->type != VN_LINK && vn->type != VN_SYMLINK && vn->type != VN_FIFO) r = VE_PERM;
     else if (slash && vn->type != VN_DIR) r = VE_NOTDIR;
     if (r) { sched_unlock(); return 0 - r; }
     // NEWPATH's directory
@@ -2257,6 +2333,8 @@ int vfs_readable(struct vnode *vn, int pos) {
     if (vn->type == VN_SOCK) return net_readable(vn->host) || (pos && __time() - pos >= 0);
     if (vn->type != VN_PIPE) return 1;
     if (vn->size > vn->rpos) return 1;
+    // a FIFO's pipe that no writer has opened yet: its reader waits (F6)
+    if (vn->target && !vn->fifow) return 0;
     return vn->writers == 0;
 }
 
@@ -2278,7 +2356,7 @@ int vfs_pollev(struct file *f) {
     // and vn_release count a pipe's refs.
     if ((f->flags & 3) != C4IX_O_RDONLY) return vn->refs > vn->writers ? POLL_OUT : POLL_OUT | POLL_ERR;
     r = vn->size > vn->rpos ? POLL_IN : 0;
-    if (!vn->writers) r = r | POLL_HUP;
+    if (!vn->writers && !(vn->target && !vn->fifow)) r = r | POLL_HUP;
     return r;
 }
 

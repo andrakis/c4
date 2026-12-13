@@ -28,7 +28,7 @@ enum {
     SYS_FDGIVE = 247, SYS_LSEEK64 = 256, SYS_FORK = 273, SYS_NOCLDWAIT = 274, SYS_FCHDIR = 275, SYS_CHROOT = 276,
     SYS_HOSTNAME = 277, SYS_GETRANDOM = 278, SYS_CLOCK = 279, SYS_WINSZ = 280, SYS_TTY = 281, SYS_TASKARGS = 282,
     SYS_READLINK = 272, SYS_SYMLINK = 284, SYS_LSTAT = 285, SYS_REALPATH = 286, SYS_UTIME = 287,
-    SYS_UMASK = 288, SYS_CHOWN = 289, SYS_FDPATH = 290
+    SYS_UMASK = 288, SYS_CHOWN = 289, SYS_FDPATH = 290, SYS_MKNOD = 291
 };
 // F3 (docs/c4ix-files.md): uopen3's and umkdir2's MODE carries this, to say
 // there is one (the task's umask is taken off it); uchown's FLAGS: UT_FD,
@@ -231,6 +231,8 @@ int  ufchmod(int fd, int mode);
 int  uchown(char *path, int uid, int gid, int flags);
 // the path of what FD is open on (F4): its length, or -errno
 int  ufdpath(int fd, char *buf, int len);
+// a FIFO made at PATH (F6): MODE its permission bits; 0, or -errno
+int  umkfifo(char *path, int mode);
 // S seconds since 1970 UTC as the calendar's: F[0] year, [1] month (1-12),
 // [2] day, [3] hour, [4] minute, [5] second, [6] weekday (0 Sunday).
 // Unsigned: dates to 2106

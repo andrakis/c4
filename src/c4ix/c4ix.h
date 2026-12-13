@@ -279,7 +279,11 @@ enum {
     // args[2] bytes with the 0: its length, or -errno (EBADF; ENOENT for a
     // pipe, a socket, or a file since removed)
     SYS_FDPATH = 290,
-    SYS_TOP = 291          // one past the last: sched_trap's range check
+    // a FIFO made (F6, mkfifo and mknod): args[0] its path, args[1] its mode,
+    // S_IFIFO (4096) and the permission bits (the umask taken off); any other
+    // kind of node is EPERM (/dev is the kernel's). 0, or -errno
+    SYS_MKNOD = 291,
+    SYS_TOP = 292          // one past the last: sched_trap's range check
 };
 // SYS_TTY's operations. On an fd: whether it is a pty's slave (1) or
 // master (2), 0 neither; its termios, TW_WORDS words at args[2] (TW_*), read
@@ -423,7 +427,11 @@ enum {
     // takes writes; /dev/full, reads zeros and refuses writes (ENOSPC);
     // /dev/stdin, /dev/stdout and /dev/stderr, the task's fd host (0, 1, 2)
     // opened again (sys.c sys_open, which does /dev/fd/N so too)
-    VN_ZERO = 15, VN_FULL = 16, VN_FDREF = 17
+    VN_ZERO = 15, VN_FULL = 16, VN_FDREF = 17,
+    // a named pipe (F6): a name in a directory, on the RAM or a disk; target
+    // the pipe its opens share while any is open (vfs_fifo_open), whose own
+    // target points back
+    VN_FIFO = 18
 };
 // 64: the root archive carries the repo's own tree, whose longest file
 // name is 26 characters (24 truncated them). Userland buffers that
@@ -533,6 +541,7 @@ struct vnode {
     // ST_CTIME): its bytes changed, it was read from the start, it changed at all
     int wsec, asec, csec;
     int uid, gid;               // its owner and group (F3; chown, a disk's inode's)
+    int fifow;                  // a FIFO's pipe: a writer has opened it (its readers wait till then)
 };
 
 struct file {
@@ -577,6 +586,11 @@ int task_umask(struct task *t);
 // F3: a file made with MODE (the umask off already); a directory so; VN's
 // mode (fchmod); the owner and group of VN or PATH (-1 leaves one): 0 or -errno
 struct vnode *vfs_ramfile_mode(char *path, int mode);
+// F6: a FIFO made at PATH with MODE's permission bits (0, or -errno); one
+// opened by task T (an fd, -1, -6 ENXIO, or sys_nap's while a writer waits
+// for a reader)
+int          vfs_mkfifo(char *path, int mode);
+int          vfs_fifo_open(struct task *t, struct vnode *fv, int flags);
 struct vnode *vfs_mkdir_mode(char *path, int mode);
 int          vfs_chmod_vn(struct vnode *vn, int mode);
 int          vfs_chown(struct vnode *vn, char *path, int uid, int gid, int nofollow);
@@ -741,6 +755,7 @@ int  ext2_mkdir(struct e2fs *fs, int dir, char *name, int mode);
 int  ext2_unlink(struct e2fs *fs, int dir, char *name);
 int  ext2_link(struct e2fs *fs, int dir, char *name, int ino);
 int  ext2_symlink(struct e2fs *fs, int dir, char *name, char *target, int len);   // its inode, or 0
+int  ext2_mkfifo(struct e2fs *fs, int dir, char *name, int mode);                   // ... and so a FIFO (F6)
 int  ext2_rename(struct e2fs *fs, int olddir, char *oldname, int newdir, char *newname);
 int  ext2_chmod(struct e2fs *fs, int ino, int mode);
 int  ext2_stat(struct e2fs *fs, int ino, int *out);   // mode, size, links, uid, gid, mtime, atime, ctime

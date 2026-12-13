@@ -297,7 +297,7 @@ static int hhas(char *s) {
 
 // What a walk found: each path, whether it is a directory, its stamp.
 static char **wpath;
-static int *wdir;          // 0 a file, 1 a directory, 2 a host's or a disk's directory, 3 a symbolic link
+static int *wdir;          // 0 a file, 1 a directory, 2 a host's or a disk's directory, 3 a symbolic link, 4 a FIFO
 static int *wtime;
 static int wn;
 static int wcap;
@@ -342,6 +342,8 @@ static void walk(char *dir) {
         // a symbolic link: itself, with its own stamp
         if (kind == 2) { if (ulstat2(path, st, ST_WORDS) == 0) found(path, 3, st[3]); continue; }
         if (ustat2(path, st, ST_WORDS) < 0) continue;
+        // a FIFO (F6): kept as one, never read
+        if (kind == 0 && (st[ST_MODE] & 61440) == 4096) { found(path, 4, st[3]); continue; }
         if (kind == 1 && (st[ST_DEV] == 3 || st[ST_DEV] == 4)) { found(path, 2, st[3]); continue; }   // a host's directory, or a disk's (its own persistence)
         found(path, kind == 1, st[3]);
         if (kind == 1) walk(path);
@@ -542,6 +544,15 @@ static int lazy_tar(char *tar) {
             if (md != 420) uchmod(path, md);
             if (ow || gr) uchown(path, ow, gr, 0);
             ++files;
+        } else if (type == '6') {
+            // a FIFO (F6), made again with its mode
+            slash = o - 1;
+            while (slash > 0 && path[slash] != '/') --slash;
+            path[slash] = 0;
+            if (slash > 0 && arc_mkdirs(path) < 0) { nomem = 1; return 0 - 1; }
+            path[slash] = '/';
+            if (ulstat2(path, st, 1) == 0 && st[0] != 1) uunlink(path);
+            if (umkfifo(path, md) == 0) ++files;
         } else if (type == '2') {
             // a symbolic link, its target in the linkname; what was there goes
             i = 0; while (i < 100 && hdr[157 + i]) { target[i] = hdr[157 + i]; ++i; }
@@ -788,6 +799,16 @@ static int header(char *path, int size, int dir) {
 
 // a ustar header for the symbolic link PATH, holding TARGET; 0 if either
 // will not fit
+// the header's checksum again, after a change to it
+static void fix_sum() {
+    int i, sum;
+    memset(hdr + 148, ' ', 8);
+    sum = 0;
+    i = 0;
+    while (i < BLOCK) { sum = sum + (hdr[i] & 255); ++i; }
+    octal(hdr + 148, 7, sum);
+    hdr[155] = ' ';
+}
 static int link_header(char *path, char *target) {
     int n, i, sum;
     n = ustrlen(target);
@@ -942,6 +963,11 @@ static int save(int quiet) {
     while (i < norder) {
         k = order[i];
         if (wdir[k] == 3) files = files + put_link(k);
+        else if (wdir[k] == 4) {
+            // a FIFO: its header alone, typeflag 6, its mode
+            if (ustat2(wpath[k], st, ST_WORDS) == 0) { hdr_mode = st[ST_MODE] & 4095; hdr_uid = st[ST_UID]; hdr_gid = st[ST_GID]; }
+            if (header(wpath[k], 0, 0)) { hdr[156] = '6'; fix_sum(); w_put(hdr, BLOCK); ++files; }
+        }
         else if (wdir[k]) {
             // a directory's mode, owner and group (F3)
             if (ustat2(wpath[k], st, ST_WORDS) == 0) { hdr_mode = st[ST_MODE] & 4095; hdr_uid = st[ST_UID]; hdr_gid = st[ST_GID]; }

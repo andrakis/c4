@@ -2,7 +2,7 @@
  * Automatically generated C config: don't edit
  * Busybox version: 1.37.0
  */
-#define AUTOCONF_TIMESTAMP "2026-12-13 06:40:33 UTC"
+#define AUTOCONF_TIMESTAMP "2026-12-13 08:28:09 UTC"
 
 #define CONFIG_HAVE_DOT_CONFIG 1
 #define ENABLE_HAVE_DOT_CONFIG 1
@@ -1204,10 +1204,14 @@
 # define IF_MKDIR(...) __VA_ARGS__
 #endif
 #define IF_NOT_MKDIR(...)
-#undef CONFIG_MKFIFO
-#define ENABLE_MKFIFO 0
-#define IF_MKFIFO(...)
-#define IF_NOT_MKFIFO(...) __VA_ARGS__
+#define CONFIG_MKFIFO 1
+#define ENABLE_MKFIFO 1
+#ifdef MAKE_SUID
+# define IF_MKFIFO(...) __VA_ARGS__ "CONFIG_MKFIFO"
+#else
+# define IF_MKFIFO(...) __VA_ARGS__
+#endif
+#define IF_NOT_MKFIFO(...)
 #undef CONFIG_MKNOD
 #define ENABLE_MKNOD 0
 #define IF_MKNOD(...)

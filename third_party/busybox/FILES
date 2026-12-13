@@ -33,9 +33,11 @@ unit coreutils/echo.c
 unit coreutils/false.c
 unit coreutils/head.c
 unit coreutils/libcoreutils/cp_mv_stat.c
+unit coreutils/libcoreutils/getopt_mk_fifo_nod.c
 unit coreutils/ln.c
 unit coreutils/ls.c
 unit coreutils/mkdir.c
+unit coreutils/mkfifo.c
 unit coreutils/mv.c
 unit coreutils/readlink.c
 unit coreutils/realpath.c

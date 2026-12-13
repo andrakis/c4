@@ -1078,8 +1078,24 @@ int fchmod(int fd, mode_t mode) {
     if (ufchmod(fd, mode & 4095) < 0) { errno = EPERM; return -1; }
     return 0;
 }
-int mknod(char *path, mode_t mode, dev_t dev) { errno = ENOSYS; return -1; }
-int mkfifo(char *path, mode_t mode) { errno = ENOSYS; return -1; }
+// a FIFO (F6, the kernel's SYS_MKNOD): mknod makes one, and nothing else
+// (/dev is the kernel's: EPERM); the umask is taken off MODE
+int mkfifo(char *path, mode_t mode) {
+    int r;
+    if (!path || !path[0]) { errno = ENOENT; return -1; }
+    if ((r = __c4ix_sys(291, (int)path, 4096 | (mode & 4095), 0)) < 0) { errno = r == -1 ? EPERM : 0 - r; return -1; }
+    return 0;
+}
+static char *at_path(int dirfd, char *path, char *buf);
+int mkfifoat(int dirfd, char *path, mode_t mode) {
+    char buf[PATH_MAX];
+    if (!(path = at_path(dirfd, path, buf))) return -1;
+    return mkfifo(path, mode);
+}
+int mknod(char *path, mode_t mode, dev_t dev) {
+    if ((mode & S_IFMT) != S_IFIFO) { errno = EPERM; return -1; }
+    return mkfifo(path, mode);
+}
 // ---- a file's times (the kernel's SYS_UTIME; docs/c4ix-files.md, F2) ----
 //
 // A time each for its access and its modification, given, now (TIMES 0, or

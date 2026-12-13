@@ -22,6 +22,7 @@ cloexec: open 1, dup3 1, dup3 of an fd onto itself EINVAL 1, pipe2 non-blocking 
 dev: /dev/stdout writes here
 dev: and so does /dev/fd/1
 dev: /dev/zero 1, /dev/full ENOSPC 1, /dev/fd/40 not open 1
+fifo: made 0, a writer with no reader -1 ENXIO, through it 5 piped, a fifo 1
 truncate: 4 then 8: y123 0000, by name 2, read-only -1, a pipe -1
 waitpid: still running 0, then any child 1 exited 1 status 3
 waitpid: no children -1 ECHILD, not a child -1

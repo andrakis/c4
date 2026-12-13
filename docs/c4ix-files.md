@@ -24,7 +24,50 @@ The filesystems involved:
 | permission checks, users | not here: plan-ssh's U | U |
 | `O_CLOEXEC`, `dup3`, `pipe2`, the `*at` calls, `fstatvfs` on a disk's file | there (below) | F4, done |
 | `/dev/zero`, `/dev/full`, `/dev/stdin`, `/dev/stdout`, `/dev/stderr`, `/dev/fd/N` | there (below) | F5, done |
+| FIFOs: `mkfifo`, `mknod(S_IFIFO)` | RAM and disk (below) | F6, done |
 | `truncate`, `ftruncate`, `fsync`, `rename`, `getcwd`, `dup2`, sessions | there | — |
+
+## FIFOs (F6, 2026-12-13)
+
+**What a FIFO is here.** A FIFO (`VN_FIFO`) is a name. Its opens share
+one pipe while any of them is open:
+- the first open makes the pipe, and the last close lets it go;
+- the next open makes another, since a FIFO's bytes do not outlast its
+  opens.
+
+**Opening one** (`vfs_fifo_open`):
+- A reader's open returns at once. Its reads wait until a writer has
+  opened (`fifow`), then see the end once every writer has gone.
+- A writer's open waits for a reader, a nap at a time.
+- A writer that would not wait (`O_NONBLOCK`) gets ENXIO when there is no
+  reader.
+
+**On a disk** a FIFO is an inode with no blocks and file type 5, as Linux
+makes one. It survives a remount, and e2fsck is happy with it.
+
+**The calls.** `SYS_MKNOD` 291 makes one (S_IFIFO only: `/dev` is the
+kernel's, so any other node is EPERM); the umask comes off its mode.
+libc's `mkfifo`, `mkfifoat` and `mknod(S_IFIFO)` use it.
+
+**Tools.**
+- `mkfifo [-m MODE]` is new. `ls -l` shows `p`.
+- `persist` keeps a FIFO as one (tar typeflag `6`) and never reads it;
+  `tar` makes them.
+- `cp` will not read one: `cp -r` makes another, and plain `cp` says why
+  it won't.
+- The Files app shows a FIFO as "FIFO" and does not open it (that would
+  wait for a writer).
+- Busybox gains `mkfifo`.
+
+**Tests.**
+- **test-c4ix-fifo** (in test-c4pc), at 32 and 64 bits:
+  - a reader started in the background gets the line the shell's `>`
+    writes, in the RAM and on a disk;
+  - Busybox's `mkfifo` and `cat` do the same;
+  - the disk's FIFO is still a FIFO after a new mount (debugfs), `rm`
+    takes one, and e2fsck passes.
+- **unixtest:** ENXIO for a writer that won't wait, and the bytes through
+  once both ends are open.
 
 ## `/dev` (F5, 2026-12-13)
 

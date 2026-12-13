@@ -133,6 +133,33 @@ int main(int argc, char **argv) {
     while (fgets(buf, 64, f)) { buf[strlen(buf) - 1] = 0; printf("r+: %s\n", buf); ++n; }
     printf("r+: %d lines\n", n);
     fclose(f);
+    // runs through stdio.c's file_write (fwrite, fputs) between fputc's:
+    // 8007 bytes, eight buffers' worth, with newlines, fully buffered and
+    // then line-buffered -- the same bytes back both ways
+    {
+        char big[5000];
+        int i, k, sum, got, sums[2], gots[2];
+        i = 0;
+        while (i < 5000) { big[i] = (i % 61 == 60) ? 10 : 'a' + i % 26; ++i; }
+        k = 0;
+        while (k < 2) {
+            f = fopen("/tmp/libctest.txt", "w");
+            if (k) setvbuf(f, 0, _IOLBF, 0);
+            fputc('<', f);
+            fwrite(big, 1, 5000, f);
+            fputs("|mid|", f);
+            fwrite(big, 1, 3000, f);
+            fputc('>', f);
+            fclose(f);
+            f = fopen("/tmp/libctest.txt", "r");
+            sum = 0; got = 0;
+            while ((c = fgetc(f)) != EOF) { sum = (sum * 31 + c) & 16777215; ++got; }
+            fclose(f);
+            sums[k] = sum; gots[k] = got;
+            ++k;
+        }
+        printf("fwrite: %d bytes, sum %d, line-buffered the same %d\n", gots[0], sums[0], gots[1] == gots[0] && sums[1] == sums[0]);
+    }
     f = fopen("/tmp/no/such/file", "r");
     printf("errno: %s fopen %d: %s\n", f ? "opened?" : "null", errno == ENOENT, strerror(errno));
     // an empty path names nothing: ENOENT, as glibc says

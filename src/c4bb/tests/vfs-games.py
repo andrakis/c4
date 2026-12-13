@@ -48,6 +48,17 @@ apps_file = os.path.join(disk, 'c4ix-desktop.apps')
 # docs/c4ix-ssh.md). Busybox's passwd rewrites both lines
 open(os.path.join(disk, 'c4ix-shadow'), 'w').write('root:*:::::::\n')
 open(os.path.join(disk, 'c4ix-passwd'), 'w').write('root:x:0:0:root:/root:/bin/sh\n')
+# /etc/pkg.conf: pkg's repositories (docs/c4ix-packages.md), the install
+# CD's packages, which pkg mounts at /mnt/c4pc when it is not
+open(os.path.join(disk, 'c4ix-pkg.conf'), 'w').write(
+    '# /etc/pkg.conf: where pkg finds packages, a "repo DIR|URL" line each, in order\n'
+    '# (docs/c4ix-packages.md). The install CD\'s, mounted at /mnt/c4pc when it is not:\n'
+    'repo /mnt/c4pc/pkgs\n'
+    '# a repository over HTTP, as: repo http://HOST:PORT\n')
+# /etc/pkg/keys/c4pkg.pub: the key a repository's INDEX.sig is checked with
+# (src/c4ix/pkg-keys, docs/c4ix-packages.md)
+_keys = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'c4ix', 'pkg-keys', 'c4pkg.pub')
+open(os.path.join(disk, 'c4ix-c4pkg.pub'), 'w').write(open(_keys).read())
 if apps:
     open(apps_file, 'w').write(''.join(a + '\n' for a in apps))
 elif os.path.exists(apps_file):
@@ -84,6 +95,10 @@ for line in open(src).read().split('\n'):
         lines.append(f'{pad}etc/:')
         lines.append(f'{pad}\tpasswd: c4ix-passwd')
         lines.append(f'{pad}\tshadow: c4ix-shadow')
+        lines.append(f'{pad}\tpkg.conf: c4ix-pkg.conf')
+        lines.append(f'{pad}\tpkg/:')
+        lines.append(f'{pad}\t\tkeys/:')
+        lines.append(f'{pad}\t\t\tc4pkg.pub: c4ix-c4pkg.pub')
         if apps:
             lines.append(f'{pad}\tdesktop.apps: c4ix-desktop.apps')
     else:
@@ -92,7 +107,7 @@ open(out, 'w').write('\n'.join(lines))
 
 # ---- the installer's components (c4ix.components.txt's own comment) ----
 COMPKEYS = ('name', 'group', 'summary', 'description', 'required', 'default', 'depends',
-            'service', 'paths', 'game', 'port', 'package')
+            'service', 'paths', 'game', 'port', 'package', 'hidden')
 WORD = os.environ.get('C4IX_WORD', '32')
 if WORD not in ('32', '64'):
     sys.exit(f'vfs-games: C4IX_WORD is 32 or 64, not {WORD}')
@@ -138,7 +153,7 @@ def game_paths(g):
     return [f'/usr/games/{top}/'] + [f'/usr/games/bin/{p}' for p in progs]
 def port_paths(g):
     return [f'/bin/{l.split(":")[0].strip()}' for l in block(g)
-            if not l.startswith('#') and re.match(r'^[A-Za-z0-9_.+-]+: ', l)]
+            if not l.startswith('#') and re.match(r'^[A-Za-z0-9_.+-]+: ', l)] + [f'/usr/ports/{os.path.basename(g.rstrip("/"))}/']
 comp_src = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'fs', 'c4ix.components.txt')
 here = {os.path.basename(g.rstrip('/')): g for g in games}
 here_ports = {os.path.basename(g.rstrip('/')): g for g in ports}

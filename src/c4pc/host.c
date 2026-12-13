@@ -226,9 +226,13 @@ u32 plat_wall(u32 *ms) {
   return (u32)ts.tv_sec;
 }
 static int weak_random;   /* --weak-random: as if there were no getrandom */
-/* the host's processor has long mode (C4I_LM): an x86-64 build's does */
+/* Long mode (C4I_LM) as the machine's word says, not the host's
+ * processor: c4pc-host prints the "info" word libjs does, and
+ * c4pc-host64w the one c4pcw64.elf does on a PC, which has long mode
+ * (test-c4pc compares them); only a PC's installer asks whether an x86-64
+ * entry can run. */
 int plat_longmode(void) {
-#if defined(__x86_64__)
+#ifdef C4PC_W64
   return 1;
 #else
   return 0;

@@ -322,6 +322,15 @@ for desc in args.descs:
                     d, f = os.path.split(ipath)
                     if d == base and f.endswith('.c4r'):
                         pk.links['/usr/games/bin/' + f[:-4]] = ipath
+            # a link to another of the package's links is to the file that
+            # one names: /usr/games/bin/zork1 to frotz.c4r, not to zork1.c4r,
+            # which is itself a link made in the same install
+            for ipath in list(pk.links):
+                t, seen_t = pk.links[ipath], set()
+                while t in pk.links and t not in seen_t:
+                    seen_t.add(t)
+                    t = pk.links[t]
+                pk.links[ipath] = t
             if gets_apps:
                 pk.apps = apps
             for ipath, src in pk.files.items():

@@ -142,9 +142,11 @@ for d in argv:
 man = open(os.path.join(DISK32, 'c4ix.vfs.txt')).read()
 disk_bin = {m.group(1): m.group(2) for m in re.finditer(r'^\s*(\S+): ilink\((/usr/games/[^)]+\.c4r)\)\s*$', man, re.M)
             if m.group(2).split('/')[3] not in omitted}
-check(bin32 == disk_bin, f'/usr/games/bin: the packages\' {len(bin32)} names are the manifest\'s {len(disk_bin)}'
-      + ('' if bin32 == disk_bin else f' (only packages: {sorted(set(bin32) - set(disk_bin))[:5]}, only disk: '
-                                     f'{sorted(set(disk_bin) - set(bin32))[:5]})'))
+# (the names; a package's link goes to the file itself, the manifest's may
+# go to another name of it: zork1 to frotz.c4r, not zork1.c4r)
+check(set(bin32) == set(disk_bin), f'/usr/games/bin: the packages\' {len(bin32)} names are the manifest\'s {len(disk_bin)}'
+      + ('' if set(bin32) == set(disk_bin) else f' (only packages: {sorted(set(bin32) - set(disk_bin))[:5]}, only disk: '
+                                               f'{sorted(set(disk_bin) - set(bin32))[:5]})'))
 omit_apps = set()
 for g in omitted:
     for d in ('games', 'ports'):

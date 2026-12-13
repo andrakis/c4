@@ -330,7 +330,7 @@ C4IX_MODS="boot console va host sl4b task sched vfs sys c4ke loader mmu blk ext2
 # hypervisor" system, libjs/hv.js; vmd is vm under another name)
 C4IX_USER="hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui b4ke cc dmesg free mount umount df cp mkfs chmod shutdown reboot install ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter threadtest vm detach"
 # userland that also links libarc (gzip and tar): the root archive's unpacker
-C4IX_ARC_USER="tar gunzip crc32 splash persist"
+C4IX_ARC_USER="tar gunzip crc32 splash persist pkg"
 # c4sp arena, in cells. 8000000 was a guess with no measurement behind
 # it, and at 21 bytes a cell (32-bit: gc.h/cell.h) that is ~168MB --
 # more than c4bb has (32MB default), so nothing built this way could

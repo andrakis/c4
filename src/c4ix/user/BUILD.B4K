@@ -108,6 +108,10 @@ DEPS $(OUT)/user/tar.c4o : src/c4ix/user/tar.c $(U) src/c4ix/include/archive.h
 RUN $(LC) src/c4ix/user/tar.c $(OUT)/user/tar.c4o
 DEPS $(OUT)/bin/c4ix-tar.c4r : $(OUT)/user/tar.c4o $(LIBARC) $(LIBC)
 RUN c4rlink $(OUT)/user/tar.c4o -l $(LIBARC) -l $(LIBC) -o $(OUT)/bin/c4ix-tar.c4r
+DEPS $(OUT)/user/pkg.c4o : src/c4ix/user/pkg.c $(U) src/c4ix/include/archive.h src/c4ix/include/c4ix_accel.h
+RUN $(LC) src/c4ix/user/pkg.c $(OUT)/user/pkg.c4o
+DEPS $(OUT)/bin/c4ix-pkg.c4r : $(OUT)/user/pkg.c4o $(LIBARC) $(LIBC)
+RUN c4rlink $(OUT)/user/pkg.c4o -l $(LIBARC) -l $(LIBC) -o $(OUT)/bin/c4ix-pkg.c4r
 DEPS $(OUT)/user/gunzip.c4o : src/c4ix/user/gunzip.c $(U) src/c4ix/include/archive.h
 RUN $(LC) src/c4ix/user/gunzip.c $(OUT)/user/gunzip.c4o
 DEPS $(OUT)/bin/c4ix-gunzip.c4r : $(OUT)/user/gunzip.c4o $(LIBARC) $(LIBC)

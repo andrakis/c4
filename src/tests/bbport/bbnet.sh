@@ -73,10 +73,13 @@ yes_if() { if "$@" > /dev/null 2>&1; then echo yes; else echo no; fi; }
 # may print into a section, as it ran out of memory in bbftp's 64 MB
 section() { printf '%s\n' "$out" | sed -n "/^$1\$/,/^BB-END\$/p" | grep -v "^$1\$\|^BB-END\$\|^c4ix@\|^\$\|^persist: \|^tar: cannot write /build/" | sort; }
 
-ALL="cat cp cryptpw echo false ftpd ftpget ftpput grep head httpd hush ls mkdir mv nc nslookup passwd ping rm tail tcpsvd telnet true udpsvd wc wget "
-check "busybox --list says the twenty-seven" \
+# the applets: the disk manifest's BUSYBOX line (src/c4bb/fs/c4ix.vfs.txt),
+# which is the configuration's (bb-config.sh), sorted as section() sorts
+ALL="$(sed -n 's/^BUSYBOX = //p' src/c4bb/fs/c4ix.vfs.txt | tr ' ' '\n' | sort | tr '\n' ' ')"
+NALL=$(echo $ALL | wc -w)
+check "busybox --list says the $NALL the manifest has" \
     $( [ "$(section BB-LIST | tr '\n' ' ')" = "$ALL" ] && echo yes || echo no)
-check "$NAMES holds the twenty-seven" \
+check "$NAMES holds the $NALL" \
     $( [ "$(section BB-NAMES | tr '\n' ' ')" = "$ALL" ] && echo yes || echo no)
 crc=$(printf '%s\n' "$out" | sed -n "s|^\([0-9a-f]*\) [0-9]* $F\$|\1 |p" | head -1)
 size=$(printf '%s\n' "$out" | sed -n "s|^[0-9a-f]* \([0-9]*\) $F\$|\1|p" | head -1)

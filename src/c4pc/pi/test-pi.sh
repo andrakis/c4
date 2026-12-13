@@ -8,7 +8,7 @@
 #   - root.img with an /etc/rc boots: the script runs, the console's shell
 #     comes up beside it, and the script's shell, ended, is no zombie;
 #   - sshd on, then on again: the second server listens on port 22 too.
-# With USER@PI (make test-pi PI=daedalus@192.168.1.210), reached by ssh with
+# With USER@PI (make test-pi PI=USER@PI), reached by ssh with
 # a key, where ~/c4ix has been set up (c4ix-pi init, with this machine's key
 # in its authorized_keys):
 #   - the bundle goes there (c4ix-pi update: root.img kept), and C4IX starts;

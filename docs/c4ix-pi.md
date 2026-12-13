@@ -54,7 +54,7 @@ On the build machine (helios), with the cross compiler (below):
 
 ```
 make pi-bundle               # .c4pc/c4ix-pi.tgz: c4pc-host-pi, the kernel, root.img, c4ix-pi
-scp .c4pc/c4ix-pi.tgz daedalus@192.168.1.210:
+scp .c4pc/c4ix-pi.tgz USER@PI:
 ```
 
 On the Pi:
@@ -172,7 +172,7 @@ root.img with an `/etc/rc` to keep it so.
 
 `make test-pi` checks what needs no Pi: c4pc-host-pi is ARMv6, the bundle
 holds its six files, and `--net lan:` refuses an interface that is not
-there and a malformed address. `make test-pi PI=daedalus@192.168.1.210`
+there and a malformed address. `make test-pi PI=USER@PI`
 also, on that Pi (set up as above, with this machine's key among the
 authorized ones):
 - copies the bundle there and `c4ix-pi update`s, then starts C4IX;

@@ -1,5 +1,5 @@
 #!/bin/bash
-# test-pkg.sh [32|64|all] -- pkg, C4IX's packages (docs/c4ix-packages.md),
+# test-pkg.sh [32|64|cd|qemu|all] -- pkg, C4IX's packages (docs/c4ix-packages.md),
 # in C4IX on c4pc-host: the 32-bit system (c4pc-host) and the 64-bit one
 # (c4pc-host64w). make test-pkg.
 #
@@ -37,16 +37,20 @@ rm -rf $W && mkdir -p $W/repo
 cp -al $REPO/INDEX $REPO/ix32 $REPO/ix64 $REPO/all $W/repo/
 python3 -I $HERE/pkgcheck.py extra $REPO $W/repo/extra > /dev/null || { echo "test-pkg: pkgcheck extra failed"; exit 1; }
 cp .c4pc/bin/c4ix-pkg.c4r $W/repo/pkg32.c4r
+# the key the packages' INDEX may be signed with (PKG_SIGN), for /etc/pkg/keys
+cp src/c4ix/pkg-keys/c4pkg.pub $W/repo/c4pkg.pub
 [ -f .c4pc/disk64/c4ix-pkg.c4r ] && cp .c4pc/disk64/c4ix-pkg.c4r $W/repo/pkg64.c4r
 mb=$(( $(du -sm $W/repo | cut -f1) * 5 / 4 + 32 ))
 mke2fs -q -t ext2 -b 4096 -d $W/repo $W/repo.img ${mb}M
 pk () { ls $REPO/*/"$1"_*.pkg | head -1; }
+KEYIN=('mkdir /etc/pkg' 'mkdir /etc/pkg/keys' 'cp /mnt/r/c4pkg.pub /etc/pkg/keys/c4pkg.pub')
+signed=no; [ -f $REPO/INDEX.sig ] && signed=yes
 grepo () { grep -qF -- "$2" $1; }
 
 run32 () {
   echo "  ---   32 bits (c4pc-host, $IMAGES)"
   mke2fs -q -t ext2 -b 1024 $W/t32.img 96M
-  printf '%s\n' 'mount hd0 /mnt/r' 'mount hd1 /mnt/t' 'cp /mnt/r/pkg32.c4r /bin/pkg' \
+  printf '%s\n' 'mount hd0 /mnt/r' 'mount hd1 /mnt/t' 'cp /mnt/r/pkg32.c4r /bin/pkg' "${KEYIN[@]}" \
     'pkg --repo /mnt/r list -a' 'pkg --repo /mnt/r search zork' 'pkg --repo /mnt/r info doom' \
     'pkg -R /mnt/t --repo /mnt/r -n -P install games-text' \
     'pkg -R /mnt/t --repo /mnt/r -P install games-text' \
@@ -68,6 +72,10 @@ run32 () {
   o=$W/out32.txt
   tr -d '\r' < $o > $o.t && mv $o.t $o
   grepo $o "i bsdgames-32:ix32" && grepo $o "i zork:all" && ok "list: what was installed, games-text's members" || bad "list"
+  if [ $signed = yes ]; then
+    grep -q "signature is wrong\|has no INDEX.sig\|a key /etc/pkg/keys has not" $o && bad "the packages' INDEX.sig (PKG_SIGN) against src/c4ix/pkg-keys/c4pkg.pub" \
+      || ok "the packages' INDEX.sig (PKG_SIGN) checks out against /etc/pkg/keys/c4pkg.pub"
+  fi
   grep -qE "^  doom-32:ix32 .*Doom" $o && grep -qE "^  zork:all " $o && ok "list -a: the repository's, doom-32 and zork among them" || bad "list -a"
   grep -qE "zork:all .*Zork I, II and III" $o && ok "search zork" || bad "search zork"
   grep -qx "name: doom-32" $o && grep -qx "installed: no" $o && ok "info doom: doom-32's manifest (doom provided by it)" || bad "info doom"
@@ -111,7 +119,7 @@ run64 () {
   echo "  ---   64 bits (c4pc-host64w, .c4pc/disk64)"
   [ -f $W/repo/pkg64.c4r ] || { bad "no .c4pc/disk64/c4ix-pkg.c4r"; return; }
   mke2fs -q -t ext2 -b 1024 $W/t64.img 32M
-  printf '%s\n' 'mount hd0 /mnt/r' 'mount hd1 /mnt/t' 'cp /mnt/r/pkg64.c4r /bin/pkg' \
+  printf '%s\n' 'mount hd0 /mnt/r' 'mount hd1 /mnt/t' 'cp /mnt/r/pkg64.c4r /bin/pkg' "${KEYIN[@]}" \
     'pkg -R /mnt/t --repo /mnt/r -P install vi btop' 'pkg -R /mnt/t --repo /mnt/r install doom' \
     'pkg -R /mnt/t --repo /mnt/r install doom-shareware' 'pkg -R /mnt/t list' 'pkg -R /mnt/t verify' \
     'cd /' 'umount /mnt/t' 'umount /mnt/r' 'exit' > $W/in64.txt
@@ -125,5 +133,59 @@ run64 () {
   PATH=$PATH:/sbin e2fsck -fn $W/t64.img > $W/fsck64.txt 2>&1 && ok "e2fsck: the target is clean" || bad "e2fsck: $(tail -3 $W/fsck64.txt)"
 }
 
-case $WHICH in 32) run32 ;; 64) run64 ;; *) run32; run64 ;; esac
+# The install CD (c4pc.iso, make c4pc.iso): its /pkgs, the public packages,
+# which pkg finds as /mnt/c4pc/pkgs, mounting the disc itself as install
+# does; games-text from it into a blank target
+runcd () {
+  echo "  ---   the install CD's packages (c4pc.iso's /pkgs, mounted by pkg)"
+  if [ ! -f c4pc.iso ] || [ ! -f .c4pc/iso/pkgs/INDEX ]; then echo "  skip  no c4pc.iso with /pkgs here (make c4pc.iso)"; return; fi
+  mke2fs -q -t ext2 -b 1024 $W/tcd.img 64M
+  printf '%s\n' 'mount hd0 /mnt/r' 'mount hd1 /mnt/t' 'cp /mnt/r/pkg32.c4r /bin/pkg' "${KEYIN[@]}" \
+    'pkg --repo /mnt/c4pc/pkgs list -a' 'pkg -R /mnt/t --repo /mnt/c4pc/pkgs install games-text' 'pkg -R /mnt/t list' \
+    'cd /' 'umount /mnt/t' 'umount /mnt/r' 'exit' > $W/incd.txt
+  timeout 1800 ./c4pc-host --mmu -m 192 -d $IMAGES/disk --cdrom c4pc.iso --disk $W/repo.img --disk $W/tcd.img $IMAGES/c4ix32.c4r < $W/incd.txt > $W/outcd.txt 2>&1
+  o=$W/outcd.txt
+  tr -d '\r' < $o > $o.t && mv $o.t $o
+  grep -qE "^  bsdgames-32:ix32 " $o && grep -qE "^  doom-shareware:all " $o && ok "list -a from the CD: its packages (the disc mounted by pkg)" || bad "list -a from the CD"
+  grep -qE "^i bsdgames-32:ix32 " $o && grep -qE "^i zork:all " $o && ok "games-text installed from the CD" || bad "games-text from the CD"
+  echo; python3 -I $HERE/pkgcheck.py has $W/tcd.img $(pk bsdgames-32) || fail=1
+  PATH=$PATH:/sbin e2fsck -fn $W/tcd.img > $W/fsckcd.txt 2>&1 && ok "e2fsck: the target is clean" || bad "e2fsck: $(tail -3 $W/fsckcd.txt)"
+}
+
+# A c4pc machine: c4pc.elf in QEMU, booted as test-c4pc boots it (the
+# kernel, the boot disk and the commands as stdin, modules of the loader),
+# with c4pc.iso as its CD and a blank disk as hd0. pkg as the boot disk
+# has it (/bin/pkg, /etc/pkg.conf naming the CD's /pkgs): games-text from
+# the CD onto the disk, then doom on the running system, both removed
+runqemu () {
+  echo "  ---   on a c4pc machine (c4pc.elf in QEMU, the CD's packages)"
+  local Q=${QEMU:-$(command -v qemu-system-x86_64 || echo ~/opt/pctools/bin/qemu-system-x86_64)} kvm=
+  for f in c4pc.elf c4pc.iso .c4pc/kernel/c4ix32.c4r .c4pc/disk.tar .c4pc/iso/pkgs/INDEX; do
+    [ -f $f ] || { echo "  skip  no $f here (make c4pc.iso)"; return; }
+  done
+  [ -x "$Q" ] || { echo "  skip  no qemu-system-x86_64"; return; }
+  [ -w /dev/kvm ] && kvm="-accel kvm -cpu host"
+  tar -tf .c4pc/disk.tar | grep -q '^./c4ix-pkg.c4r$' || { bad "the boot disk (.c4pc/disk.tar) has no pkg"; return; }
+  mke2fs -q -t ext2 -b 1024 $W/tq.img 64M
+  printf '%s\n' 'cat /etc/pkg.conf' 'cat 2:.c4pc-drive' 'echo ==L' 'pkg list -a' 'echo ==M' 'mkdir /mnt/t' 'mount hd0 /mnt/t' 'pkg -R /mnt/t -P install games-text' 'pkg -R /mnt/t list' \
+    'pkg -R /mnt/t remove games-text' 'pkg -R /mnt/t remove zork' 'echo ==T' 'pkg -R /mnt/t list' 'echo ==U' 'cd /' 'umount /mnt/t' \
+    'pkg install doom' 'echo ==V' 'pkg list' 'echo ==W' 'pkg remove doom-32' 'pkg remove doom-shareware' 'echo ==X' 'pkg list' 'echo ==Y' 'exit' > $W/inq.txt
+  timeout 1800 "$Q" $kvm -machine vmport=off -m 1536 -display none -no-reboot -serial file:$W/serialq.txt \
+    -device isa-debug-exit,iobase=0xf4,iosize=4 -kernel c4pc.elf -append "-s --mmu -m 256" \
+    -drive file=$W/tq.img,format=raw,if=ide,index=0 -drive file=c4pc.iso,media=cdrom,if=ide,index=2,readonly=on \
+    -initrd ".c4pc/kernel/c4ix32.c4r,.c4pc/disk.tar drive,$W/inq.txt stdin" > $W/qemu.err 2>&1
+  o=$W/outq.txt
+  tr -d '\r' < $W/serialq.txt > $o
+  sec () { awk -v a="==$1" -v b="==$2" '$0==a{on=1;next} $0==b{on=0} on' $o; }
+  grep -qE "^  bsdgames-32:ix32 " $o && ok "pkg list -a: the CD's packages, through the boot disk's /etc/pkg.conf (the disc mounted by pkg)" || bad "list -a on c4pc"
+  grep -qx "@done games-text" $o && grep -qE "^i bsdgames-32:ix32 " $o && ok "games-text from the CD onto the machine's disk" || bad "games-text on c4pc"
+  sec T U | grep -q "^i bsdgames-32:ix32" && ! sec T U | grep -q "zork\|games-text" && ok "games-text and zork removed from it" || bad "removing on c4pc"
+  sec V W | grep -q "^i doom-32:ix32" && sec V W | grep -q "^i doom-shareware:all" && ! sec X Y | grep -q doom \
+    && ok "doom on the running c4pc, and removed" || bad "doom on the running c4pc"
+  echo; python3 -I $HERE/pkgcheck.py has $W/tq.img $(pk bsdgames-32) || fail=1
+  python3 -I $HERE/pkgcheck.py gone $W/tq.img $(pk zork) > $W/goneq.txt && ok "zork gone from the disk" || { cat $W/goneq.txt; bad "zork left on the disk"; }
+  PATH=$PATH:/sbin e2fsck -fn $W/tq.img > $W/fsckq.txt 2>&1 && ok "e2fsck: the machine's disk is clean" || bad "e2fsck: $(tail -3 $W/fsckq.txt)"
+}
+
+case $WHICH in 32) run32 ;; 64) run64 ;; cd) runcd ;; qemu) runqemu ;; *) run32; run64; runcd; runqemu ;; esac
 [ $fail = 0 ] && echo "test-pkg: OK" || { echo "test-pkg: FAILED (logs in $W)"; exit 1; }

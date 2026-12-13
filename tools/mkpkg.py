@@ -34,6 +34,7 @@ ap.add_argument('--public')
 ap.add_argument('--deny-hashes', action='append', default=[])
 ap.add_argument('--deny-names')
 ap.add_argument('--list')
+ap.add_argument('--sign', help='an Ed25519 private key (PEM): INDEX.sig beside each INDEX')
 ap.add_argument('--root', default='.', help='the c4 tree (for games/NAME, ports/NAME and their commits)')
 ap.add_argument('descs', nargs='+')
 args = ap.parse_args()
@@ -439,6 +440,23 @@ def write_pkg(p, outdir):
              f'sha256: {hashlib.sha256(data).hexdigest()}\n'
     return stanza, files, p.links
 
+# INDEX.sig: "ed25519 KEYID SIG", SIG the 64-byte signature of INDEX in hex
+# (R then S), KEYID the first 16 hex digits of the SHA-256 of the public
+# key's 32 bytes; pkg checks it against /etc/pkg/keys (src/c4ix/user/pkg.c)
+def pubkey(key):
+    der = subprocess.run(['openssl', 'pkey', '-in', key, '-pubout', '-outform', 'DER'], capture_output=True, check=True).stdout
+    return der[-32:]
+
+def keyid(pub):
+    return hashlib.sha256(pub).hexdigest()[:16]
+
+def sign(path):
+    raw = subprocess.run(['openssl', 'pkeyutl', '-sign', '-rawin', '-inkey', args.sign, '-in', path],
+                         capture_output=True, check=True).stdout
+    if len(raw) != 64:
+        die(f'openssl gave a {len(raw)}-byte signature for {path}, not Ed25519\'s 64')
+    return f'ed25519 {keyid(pubkey(args.sign))} {raw.hex()}\n'
+
 def write_repo(outdir, sel):
     if os.path.isdir(outdir):
         for a in ('ix32', 'ix64', 'all'):
@@ -455,7 +473,15 @@ def write_repo(outdir, sel):
     with open(os.path.join(outdir, 'INDEX.tmp'), 'w') as f:
         f.write('\n'.join(stanzas))
     os.replace(os.path.join(outdir, 'INDEX.tmp'), os.path.join(outdir, 'INDEX'))
-    print(f'mkpkg: {len(stanzas)} packages in {outdir}')
+    sig = os.path.join(outdir, 'INDEX.sig')
+    if args.sign:
+        line = sign(os.path.join(outdir, 'INDEX'))
+        with open(sig + '.tmp', 'w') as f:
+            f.write(line)
+        os.replace(sig + '.tmp', sig)
+    elif os.path.exists(sig):
+        os.remove(sig)
+    print(f'mkpkg: {len(stanzas)} packages in {outdir}' + (' (INDEX signed)' if args.sign else ''))
 
 write_repo(args.out, pkgs)
 if args.public:

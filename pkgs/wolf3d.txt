@@ -1,0 +1,23 @@
+from: games/wolf3d
+package: wolf3d
+arch: ix32
+files: wolf3d.c4r wolf3d6.c4r
+group: games-3d
+summary: Wolfenstein 3D (Wolf4SDL-based)
+description: Wolfenstein 3D, compiled by c4lc. wolf3d plays Apogee's
+ shareware episode (wolf3d-shareware); wolf3d6 plays your own registered
+ files from /home/wolf3d.
+recommends: wolf3d-shareware
+licence: GPL-2.0
+publish: yes
+
+package: wolf3d-shareware
+arch: all
+files: 1wolf14.zip
+version: 1.4
+summary: Wolfenstein 3D's shareware episode (1wolf14.zip)
+description: Apogee's shareware package, version 1.4, as it was distributed;
+ the game unpacks it the first time it runs.
+recommends: wolf3d
+licence: Apogee shareware: freely distributable unchanged
+publish: yes

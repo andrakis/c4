@@ -1,19 +1,35 @@
-// sys/statvfs.h -- a disk's counts (POSIX), from C4IX's SYS_STATFS: the
-// filesystem a path is on, ext2's block size, blocks and free blocks,
-// inodes and free inodes, and whether it is read-only. / in memory, and
-// anything else not on a disk, has none: statvfs says ENOSYS.
-#ifndef _SYS_STATVFS_H
-#define _SYS_STATVFS_H 1
+// sys/statvfs.h -- a filesystem's size and room (posix.c; btop's B2, S7). A disk's
+// (ext2) are the kernel's (SYS_STATFS, as df prints them); anywhere else
+// is the RAM filesystem, whose room is the kernel heap's (/proc/meminfo,
+// in KB). Counts are of f_frsize-byte blocks, in a word each.
+
+#ifndef __C4IX_SYS_STATVFS_H
+#define __C4IX_SYS_STATVFS_H 1
+#include "../libc.h"
+
 typedef unsigned long fsblkcnt_t;
 typedef unsigned long fsfilcnt_t;
+
 struct statvfs {
-    unsigned long f_bsize, f_frsize;
-    fsblkcnt_t f_blocks, f_bfree, f_bavail;
-    fsfilcnt_t f_files, f_ffree, f_favail;
-    unsigned long f_fsid, f_flag, f_namemax;
+    unsigned long f_bsize;      // the block size
+    unsigned long f_frsize;     // the unit of the counts: the block size
+    fsblkcnt_t f_blocks;        // its size
+    fsblkcnt_t f_bfree;         // free
+    fsblkcnt_t f_bavail;        // free to anyone (the same: no reserve)
+    fsfilcnt_t f_files;         // inodes (a disk's; the RAM's: 0)
+    fsfilcnt_t f_ffree;
+    fsfilcnt_t f_favail;
+    unsigned long f_fsid;       // the disk's device number; 0, the RAM's
+    unsigned long f_flag;       // ST_RDONLY
+    unsigned long f_namemax;    // the longest name
 };
 #define ST_RDONLY 1
 #define ST_NOSUID 2
+
+// 0, or -1 with errno ENOENT (no PATH) or EBADF. fstatvfs knows a
+// directory's filesystem, and a file's not on a disk; a disk's other
+// files give ENOSYS (C4IX's stat does not say which disk).
 int statvfs(char *path, struct statvfs *buf);
 int fstatvfs(int fd, struct statvfs *buf);
+
 #endif

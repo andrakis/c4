@@ -2872,7 +2872,7 @@ PHONY += $(GAMES_ALL:%=test-%) $(PORTS_ALL:%=test-%)
 # memory and processors allow, longest first (tools/suite.mjs); its logs
 # and result.txt are in .suite/, and what it learns of each test --
 # time, peak memory, processors -- in .suite-stats.json, for the next run.
-SUITE := test test-c4lc test-c4fc test-srcmap test-c4sc test-c4sc32 test-c4sc-self test-c4sc-lex test-c4sc-image          test-c4bb test-c4bb-climb test-c4rstrip test-oisc4          test-c4ix test-c4ix-smp test-c4ix-c4ke test-c4ix-rebuild test-persist          test-c4dos test-c4dos-heap test-c4dos-c4fc test-c4dos-c4ix32 test-grin test-libc-bare          test-libjs test-libjs-ladder $(GAMES_ALL:%=test-%) $(PORTS_ALL:%=test-%)
+SUITE := test test-c4lc test-c4fc test-srcmap test-c4sc test-c4sc32 test-c4sc-self test-c4sc-lex test-c4sc-image          test-c4bb test-c4bb-climb test-c4rstrip test-oisc4          test-c4ix test-c4ix-smp test-c4ix-c4ke test-c4ix-rebuild test-persist          test-c4dos test-c4dos-heap test-c4dos-c4fc test-c4dos-c4ix32 test-grin test-libc-bare          test-libjs test-libjs-ladder test-pkgs-build $(GAMES_ALL:%=test-%) $(PORTS_ALL:%=test-%)
 print-suite:
 	@echo $(SUITE)
 suite:
@@ -3463,6 +3463,22 @@ pi-bundle: .c4pc/c4ix-pi.tgz
 test-pi: c4pc-host c4pc-host-pi .c4pc/c4ix-pi.tgz
 	bash $(C4PC_SRC)/pi/test-pi.sh $(PI)
 .PHONY: pi-root pi-bundle test-pi
+# C4IX's packages (docs/c4ix-packages.md, pkgs/README.md): each game's and
+# port's, cut by tools/mkpkg.py from the built disks as pkgs/*.txt say, into
+# .c4pc/pkgs/{ix32,ix64,all} with their INDEX; .c4pc/pkgs-public is the
+# publish: yes ones (the CD's, and any public repository's); .c4pc/pkgs-lists
+# each one's paths. PKG_DENY: lists of the SHA-256 of private files, which no
+# package may hold (on helios ~/.config/c4pkg/private.sha256, hashes only)
+PKG_DENY ?= $(wildcard $(HOME)/.config/c4pkg/private.sha256)
+PKG_ARGS = --disk32 $(C4PC_IMAGES)/disk --disk64 .c4pc/disk64 --out .c4pc/pkgs --public .c4pc/pkgs-public \
+	--list .c4pc/pkgs-lists --deny-names pkgs/deny-names.txt $(PKG_DENY:%=--deny-hashes %) $(sort $(wildcard pkgs/*.txt))
+c4ix-pkgs: $(C4PC_IMAGES_DEP) .c4pc/disk64.tar .c4pc/images.from
+	python3 -I tools/mkpkg.py $(PKG_ARGS)
+# ... made twice to the same bytes, their layout and sums, the public set,
+# the names and menu lines against the disk's own, private files refused
+test-pkgs-build: c4ix-pkgs
+	python3 -I tools/test-mkpkg.py $(PKG_ARGS)
+.PHONY: c4ix-pkgs test-pkgs-build
 c4pc.elf: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_SRC)/pc/pc.c $(C4PC_SRC)/pc/screen.c $(C4PC_SRC)/pc/sb16.c $(C4PC_SRC)/pc/hda.c $(C4PC_SRC)/pc/es137x.c $(C4PC_SRC)/pc/e1000.c $(C4PC_SRC)/pc/store.c $(C4PC_SRC)/pc/ata.c $(C4PC_SRC)/pc/acpi.c $(C4PC_SRC)/pc/ap.c $(C4PC_SRC)/pc/vmware.c $(C4PC_SRC)/pc/vbox.c $(C4PC_SRC)/pc/hv.c $(C4PC_SRC)/pc/aptramp.S $(C4PC_SRC)/pc/libc.c \
 		$(C4PC_SRC)/pc/boot.S $(C4PC_SRC)/pc/link.ld $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c
 	gcc $(C4PC_BARE_CFLAGS) -nostdlib -no-pie -Wl,-T,$(C4PC_SRC)/pc/link.ld -Wl,--build-id=none \
@@ -3502,8 +3518,10 @@ C4PC_D64_SRCS := $(wildcard src/c4ix/*.c src/c4ix/*.h src/c4ix/lib/*.c src/c4ix/
 # Dropbear's sources (docs/c4ix-ssh.md): its server is on both disks
 DB_SRCS := third_party/dropbear/FILES third_party/dropbear/localoptions.h third_party/dropbear/config.h $(wildcard third_party/dropbear/src/*.[ch]) \
 	$(shell find third_party/dropbear/libtomcrypt third_party/dropbear/libtommath -name "*.[ch]")
+# ... and OpenSSH's sftp-server's (S7)
+SFTP_SRCS := third_party/openssh/FILES $(shell find third_party/openssh -name "*.[ch]")
 .c4pc/disk64.tar: c4ix.c4r c4sc.c4r c4cc cpp.c4r c4ke.c4r $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) $(C4PC_SRC)/disk64.sh $(C4PC_D64_SRCS) $(DB_SRCS) tools/db-build.sh \
-                  $(wildcard ports/*/c4-images.sh ports/*/*.[ch])
+                  $(SFTP_SRCS) tools/sftp-build.sh $(wildcard ports/*/c4-images.sh ports/*/*.[ch])
 	bash $(C4PC_SRC)/disk64.sh
 	tar --format=ustar --sort=name -C .c4pc/disk64 -cf $@ .
 
@@ -3581,6 +3599,11 @@ BB_SRCS := third_party/busybox/FILES $(wildcard third_party/busybox/*/*.[ch] thi
 	mkdir -p .c4pc/bin
 	DB_LINK=dropbearmulti tools/db-build.sh 32 .c4pc/lib/libc.c4s .c4pc/bin .c4pc/dropbear/obj32
 	touch $@
+# ... and OpenSSH's sftp-server, Dropbear's sftp subsystem (S7)
+.c4pc/bin/c4ix-sftp-server.c4r: .c4pc/lib/libc.c4s $(SFTP_SRCS) tools/sftp-build.sh | c4sc-host32 c4rlink32
+	mkdir -p .c4pc/bin
+	tools/sftp-build.sh 32 .c4pc/lib/libc.c4s $@ .c4pc/sftp/obj32
+	touch $@
 # C4IX's kernel as this tree has it (its disks: blk.c, ext2.c), built as
 # build-images.sh builds it, for the ISO (test-c4pc holds C4PC_IMAGES's
 # against libjs)
@@ -3592,7 +3615,7 @@ C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu blk
 # The boot disk as one archive, for a loader to hand c4pc as a module
 .c4pc/disk.tar: $(C4PC_IMAGES_DEP) $(patsubst %,.c4pc/bin/c4ix-%.c4r,$(C4PC_IX_NEW)) .c4pc/bin/c4ix-vmd.c4r .c4pc/bin/c4ix-desktop.c4r .c4pc/lib/libc4ix.c4s \
 		.c4pc/lib/libc.c4s .c4pc/bin/c4ix-nettest.c4r .c4pc/bin/c4ix-busybox.c4r .c4pc/bin/c4ix-busybox-mmu.c4r .c4pc/bin/c4ix-dropbearmulti.c4r \
-		$(C4PC_SRC)/pc/disksizes.py .c4pc/images.from
+		.c4pc/bin/c4ix-sftp-server.c4r $(C4PC_SRC)/pc/disksizes.py .c4pc/images.from
 	@# images made where the games are not checked out have none (games/README.md)
 	@[ -d $(C4PC_IMAGES)/disk/games ] || echo "c4pc: $(C4PC_IMAGES) has no games (games/ not checked out?), so neither has this disk:" \
 	  "C4PC_IMAGES=~/git/c4/src/c4bb/images C4PC_IMAGES_DEP= for main's" >&2
@@ -3601,10 +3624,10 @@ C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu blk
 	cp $(patsubst %,.c4pc/bin/c4ix-%.c4r,$(C4PC_IX_NEW)) .c4pc/bin/c4ix-vmd.c4r .c4pc/add/
 	cp .c4pc/lib/libc4ix.c4s .c4pc/add/c4ix-libc4ix.c4s
 	cp .c4pc/lib/libc.c4s .c4pc/add/c4ix-libc.c4s
-	cp .c4pc/bin/c4ix-nettest.c4r .c4pc/bin/c4ix-busybox.c4r .c4pc/bin/c4ix-busybox-mmu.c4r .c4pc/bin/c4ix-dropbearmulti.c4r .c4pc/add/
+	cp .c4pc/bin/c4ix-nettest.c4r .c4pc/bin/c4ix-busybox.c4r .c4pc/bin/c4ix-busybox-mmu.c4r .c4pc/bin/c4ix-dropbearmulti.c4r .c4pc/bin/c4ix-sftp-server.c4r .c4pc/add/
 	cp .c4pc/bin/c4ix-desktop.c4r .c4pc/add/
 	@# nettest named in /bin as libc's other tests are, unless the images' manifest has it
-	awk -v add="$(C4PC_IX_NEW) vmd busybox busybox-mmu dropbearmulti$$(grep -q 'c4ix-nettest\.c4r' $(C4PC_IMAGES)/disk/c4ix.vfs.txt || echo ' nettest')" '/^BIN_ALL = /{n=split(add,w," "); for(i=1;i<=n;i++) if ((" " $$0 " ") !~ (" " w[i] " ")) $$0 = $$0 " " w[i]} {print}' $(C4PC_IMAGES)/disk/c4ix.vfs.txt > .c4pc/add/c4ix.vfs.txt
+	awk -v add="$(C4PC_IX_NEW) vmd busybox busybox-mmu dropbearmulti sftp-server$$(grep -q 'c4ix-nettest\.c4r' $(C4PC_IMAGES)/disk/c4ix.vfs.txt || echo ' nettest')" '/^BIN_ALL = /{n=split(add,w," "); for(i=1;i<=n;i++) if ((" " $$0 " ") !~ (" " w[i] " ")) $$0 = $$0 " " w[i]} {print}' $(C4PC_IMAGES)/disk/c4ix.vfs.txt > .c4pc/add/c4ix.vfs.txt
 	@# and the sizes C4IX's VFS believes until it reads a file: the new ones'
 	python3 $(C4PC_SRC)/pc/disksizes.py $(C4PC_IMAGES)/disk/c4ix.sizes .c4pc/add > .c4pc/add/c4ix.sizes.new
 	mv .c4pc/add/c4ix.sizes.new .c4pc/add/c4ix.sizes
@@ -3703,7 +3726,8 @@ PHONY += test-dropbear
 # c4pc-host and c4pc-host64w, its card's cable joined to QEMU's user network
 # (a hub, no machine) whose hostfwd is the host's way in; OpenSSH's ssh logs
 # in as root with a password (SSH_ASKPASS): a command's output and status, a
-# terminal with Ctrl+C, a wrong password, root locked. Needs ssh, ssh-keygen,
+# terminal with Ctrl+C, a file through sftp (S7), a wrong password, root
+# locked. Needs ssh, sftp, ssh-keygen,
 # openssl, python3 and qemu-system-x86_64 (~/opt/pctools/env.sh on helios)
 test-ssh: c4pc-host c4pc-host64w .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-ssh.sh
@@ -3739,6 +3763,16 @@ PHONY += test-c4pc-ssh
 test-c4pc-ssh6: c4pc.elf c4pc64.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-ssh6.sh
 PHONY += test-c4pc-ssh6
+# sftp (docs/c4ix-ssh.md, S7): OpenSSH's sftp-server as Dropbear's sftp
+# subsystem, in QEMU with KVM under c4pc.elf and c4pc64.elf as
+# test-c4pc-ssh6: OpenSSH's sftp -b on VM 0 and on a guest through vm
+# forward (keys only): ls -l and ls -n (root, 0), mkdir, put, rename, get,
+# a file of a few MB, chmod, df, ln, rm, rmdir, CRCs both ways; ln -s
+# refused; a password taken on VM 0 and refused on the keys-only guest
+# (src/c4pc/c4pc-sftp-test.py). Needs sftp, ssh, ssh-keygen, openssl, python3
+test-c4pc-sftp: c4pc.elf c4pc64.elf c4pc.iso
+	bash $(C4PC_SRC)/test-c4pc-sftp.sh
+PHONY += test-c4pc-sftp
 # mv and SYS_RENAME (test-c4ix-mv.sh, which test-c4pc runs too): on an ext2
 # disk in C4IX on c4pc-host, across its mount and between two disks, with
 # the shell's mv and Busybox's; e2fsck checks the disks

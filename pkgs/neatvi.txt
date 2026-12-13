@@ -1,0 +1,10 @@
+from: ports/neatvi
+package: vi
+arch: ix32 ix64
+files: *
+group: tools
+summary: vi and ex (neatvi)
+description: Ali Gholami Rudi's neatvi as /bin/vi, and /bin/ex, the same
+ program starting in ex's mode.
+licence: ISC
+publish: yes

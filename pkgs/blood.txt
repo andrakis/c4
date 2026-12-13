@@ -1,0 +1,22 @@
+from: games/blood
+package: blood
+arch: ix32
+files: blood.c4r bloodreg.c4r BUILDLIC.TXT
+group: games-3d
+summary: Blood (Blood-RE on chocolate-blood's engine)
+description: nukeykt's Blood-RE, built by c4cxx and c4lc. blood plays
+ Monolith's shareware episode (blood-shareware); bloodreg plays your own
+ registered files from /home/blood.
+recommends: blood-shareware
+licence: Blood-RE's and Build's licences (BUILDLIC.TXT)
+publish: yes
+
+package: blood-shareware
+arch: all
+files: *
+version: 1.11
+summary: Blood's shareware episode, version 1.11
+description: Monolith's shareware episode, every one of its files.
+recommends: blood
+licence: Monolith shareware: freely distributable unchanged
+publish: yes

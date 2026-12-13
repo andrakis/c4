@@ -598,6 +598,10 @@ C4LC32=$C4LC32 G=$G tools/bb-build.sh 32 $PB/lib/libc.c4s $DISK/c4ix-busybox-mmu
 # tools/db-build.sh compiles again only when the tree changed; DB_LINK: the
 # server alone, not its known-answer test and benchmark
 DB_LINK=dropbearmulti C4LC32=$C4LC32 G=$G tools/db-build.sh 32 $PB/lib/libc.c4s $DISK $OUT/build-dropbear
+# OpenSSH's sftp-server (docs/c4ix-ssh.md, S7): /bin/sftp-server, which
+# Dropbear runs for a client's sftp subsystem. tools/sftp-build.sh
+# compiles again only when its tree changed
+C4LC32=$C4LC32 G=$G tools/sftp-build.sh 32 $PB/lib/libc.c4s $DISK/c4ix-sftp-server.c4r $OUT/build-sftp
 
 # The games (games/README.md): each one checked out links itself for C4IX
 # here, from the objects its c4.mk made, against the libc kept from the

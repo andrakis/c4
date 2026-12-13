@@ -1,0 +1,27 @@
+OpenSSH 10.6p2's sftp-server, for C4IX
+======================================
+
+This directory is part of OpenSSH portable 10.6p2 (https://www.openssh.com),
+BSD-licensed (LICENCE), vendored by tools/sftp-vendor.sh. It is not the
+whole tree, only what sftp-server links (FILES):
+- "unit": the units a host build of sftp-server alone linked (configure
+  --without-openssl --without-zlib), its own and the members of libssh.a
+  and libopenbsd-compat.a it pulled in, and six more openbsd-compat units
+  C4IX's libc needs that glibc did not (strlcpy, strlcat, reallocarray,
+  setresuid and setresgid, strptime);
+- "src": the headers they include;
+- "doc": LICENCE.
+No ssh, sshd, sftp client or crypto is here.
+
+This tree's own:
+- config.h: configure's answers on a Linux host less what C4IX's libc has
+  not, each such line left as a "C4IX:" comment;
+- c4ix/: compat.c ("own" in FILES: ppoll, strsignal, explicit_bzero, and
+  the helpers c4ix_sftp.h declares), and include/, empty stand-ins for
+  headers configure would have made;
+- patches/NNNN-*.patch, applied by tools/sftp-vendor.sh in order after the
+  copy, each listed in docs/c4ix-ssh.md (S7).
+
+tools/sftp-build.sh builds /bin/sftp-server with c4lc, at 32 bits for the
+images and 64 for the 64-bit disk. Dropbear runs it for a client's "sftp"
+subsystem (third_party/dropbear/localoptions.h, SFTPSERVER_PATH).

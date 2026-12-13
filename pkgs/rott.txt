@@ -1,0 +1,23 @@
+from: games/rott
+package: rott
+arch: ix32
+files: rott.c4r rottreg.c4r
+group: games-3d
+summary: Rise of the Triad
+description: Rise of the Triad, compiled by c4lc. rott plays Apogee's
+ shareware episode (rott-shareware); rottreg plays your own DARKWAR files
+ from /home/rott.
+recommends: rott-shareware
+licence: GPL-2.0
+publish: yes
+
+package: rott-shareware
+arch: all
+files: *
+version: 1.3
+summary: Rise of the Triad's shareware episode, The HUNT Begins
+description: Apogee's shareware files, version 1.3, out of 1rott13.zip as it
+ ships: HUNTBGIN.WAD/RTL/RTC, REMOTE1.RTS, the demos and VENDOR.DOC.
+recommends: rott
+licence: Apogee shareware: freely distributable unchanged
+publish: yes

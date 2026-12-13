@@ -20,7 +20,7 @@ server. This document tracks that work. The reviewed plan, with its decisions, i
 | **S4** | reaching the machines: `vm ssh` from VM 0, a guest inside (NAT) and a bridged one, VM 0 itself, dbclient; the first PuTTY try | done, below |
 | **S5** | accelerators: each crypto primitive handed to the host, natively and on the page, the same set as TLS's; a login in under a second | done, below |
 | **S6** | scp and forwarding: scp both ways, C4IX's own scp, `ssh -L` and `-R` (remote forwards on loopback alone), `no-port-forwarding` keys | done, below |
-| S7 | sftp | later |
+| **S7** | sftp: OpenSSH's `sftp-server` as Dropbear's `sftp` subsystem, for WinSCP and psftp | done, below |
 | J | job control: `fg`, `bg`, Ctrl+Z, a session keeper | later |
 
 ## S0: the probe
@@ -51,7 +51,7 @@ Dropbear 2026.94, `third_party/dropbear`:
 - **Kept:** curve25519-sha256; ed25519 keys; chacha20-poly1305@openssh.com, aes128-ctr and
   aes256-ctr; hmac-sha2-256 and -512; passwords and keys; local and remote forwarding.
 - **Left out:** RSA, DSS, ECDSA, the DH groups, SHA-1, CBC, GCM, 3DES; X11, agent forwarding,
-  FIDO keys, PAM, sftp (S7), zlib, utmp.
+  FIDO keys, PAM, zlib, utmp. (sftp came in S7, below.)
 - **The post-quantum hybrids are off for now.** sntrup761 builds, but its encapsulation at 32 bits
   differs from gcc's (its keys match), and at 64 bits c4lc's `int32_t` is 64 bits wide, which its
   constant-time code cannot take. ML-KEM-768 does not build yet (the gaps, below).
@@ -1105,9 +1105,9 @@ shell. S6 checks it and adds:
   ask.
 - **Its progress meter** (`PROGRESS_METER`): a line that counts up, shown when scp's output is the
   terminal in front (a PuTTY session); nothing in a script or with `-q`.
-- **There is no sftp server** (S7). OpenSSH's `scp` uses SFTP since 9.0: give it `-O` for the scp
-  protocol. PuTTY's `pscp` tries SFTP first and falls back to SCP by itself; `-scp` says so at once.
-  WinSCP and `psftp` want SFTP.
+- **There was no sftp server** until S7 (below). Before it, OpenSSH's `scp`, which uses SFTP
+  since 9.0, needed `-O` for the scp protocol, and PuTTY's `pscp` fell back to SCP by itself
+  (`-scp` says so at once). Both work either way now.
 
 **From your PC with PuTTY's pscp** (in the folder PuTTY is installed in, or with it on `PATH`; Pageant
 running with your key, as for a login):
@@ -1221,3 +1221,205 @@ QEMU with KVM on helios, the 32-bit C4IX in each (S5's accelerators); helios's c
 | 1 MB from b's httpd through `ssh -L` | 2.6 s | 2.6 s |
 
 C4IX's own scp is slower than helios's, since VM 0 does the client's half in bytecode too.
+
+## S7: sftp
+
+SFTP is what WinSCP, PuTTY's `psftp`, FileZilla and OpenSSH's `sftp` speak, and what OpenSSH's
+`scp` speaks too since 9.0. The server end is OpenSSH's `sftp-server`, a small program apart from
+the rest of OpenSSH, which Dropbear runs when a client asks for the `sftp` subsystem. Since S7,
+C4IX has it as `/bin/sftp-server`, and every machine whose sshd is on (`sshd on`, `vm ssh NAME
+on`) serves SFTP: there is nothing else to turn on.
+
+### The source
+
+OpenSSH portable 10.6p2, `third_party/openssh` (`README.c4` there says what is in it):
+- **Checked:** the tarball from `cdn.openbsd.org`, its SHA-256
+  `9ae44872090cf2f06b3cf9ff147e7f16f309671340763ed2f99248398ae29d5b` (the release notes publish it
+  as `muRIcgkM8vBrPPn/FH5/FvMJZxNAdj7S+ZJIOYrinVs=`), which `tools/sftp-vendor.sh` checks again
+  each time it runs, and its signature by Damien Miller's key
+  (`7168 B983 815A 5EEF 59A4 ADFD 2A3F 414E 7360 60BA`, the mirror's `RELEASE_KEY.asc`).
+- **Taken from it:** what a host build of `sftp-server` alone linked (`configure --without-openssl
+  --without-zlib`, `make sftp-server` with a link map), as Dropbear's vendoring does: its own four
+  units, the 16 members of `libssh.a` and 13 of `libopenbsd-compat.a` it pulled in, five more
+  openbsd-compat units that glibc made unneeded on the host and C4IX's libc does not (`strlcpy`,
+  `strlcat`, `reallocarray`, `setresuid`/`setresgid`, `strptime`), the headers `gcc -MM` finds for
+  them, and `LICENCE`. 38 units and 45 headers, 0.8 MB of the 2.4 MB tarball. No ssh, sshd,
+  client or crypto.
+- **This tree's own:** `config.h` (configure's answers on Linux, less what C4IX's libc has not,
+  each such line left as a `C4IX:` comment), `c4ix/` and `patches/`:
+  - `c4ix/compat.c`: `ppoll` (`poll` under the mask), `strsignal`, `explicit_bzero` (a `memset`,
+    which c4lc never drops), and the helpers of the patches below;
+  - `c4ix/include/`: empty `util.h` and `nlist.h`, which configure makes, and an empty
+    `arpa/nameser.h`.
+
+| patch | why |
+|---|---|
+| `0001-fmt-scaled-constants` | `fmt_scaled`'s table of 1024's powers as numbers: c4lc folds no `long long` product in a static initializer at 32 bits ("initializer must be an integer constant") |
+| `0002-c4ix-positions` | libc's `off_t` is the word, so at 32 bits `lseek(fd, off, ...)` would cut a 64-bit SFTP offset to its low word, and read or write at the wrong place. The reads', writes' and `copy-data`'s seeks go through `c4ix_seek`: the word's `lseek` when it holds the offset, else `SYS_LSEEK64` (docs/c4ix-lfs.md), which a kernel without `C4IX_LFS` refuses past 2 GB. `truncate` to a size a word cannot hold is refused (`EFBIG`) |
+| `0003-c4ix-owner` | a change of owner to anyone but root is refused, Permission denied: libc's `chown` takes any owner and changes nothing, since C4IX keeps none (before U) |
+
+### What C4IX's libc gained
+
+- **`statvfs` and `fstatvfs`** (`sys/statvfs.h`, `posix.c`): a disk's size, free blocks and inodes
+  from the kernel's `SYS_STATFS` (what `df` prints), the RAM filesystem's from `/proc/meminfo` (the
+  kernel heap). `fstatvfs` knows a directory's filesystem and a file's not on a disk; a disk's
+  other files give `ENOSYS`, since C4IX's `stat` does not say which disk.
+- **`readv` and `writev`** (`sys/uio.h`): each buffer in turn, stopping at a short one.
+  (`struct iovec` is there too, guarded as `sys/socket.h`'s is.)
+- **`netinet/in_systm.h`**: BSD's `n_short`, `n_long`, `n_time`.
+
+### The build
+
+`tools/sftp-build.sh BITS LIBC OUT OBJDIR`, after `tools/db-build.sh`: every unit `-O -conforming
+-fno-builtin` by its path in the repository, compiled again only when the tree, libc's headers or
+the compiler changed. 452 KB at 32 bits (466 KB on the images, built `-g`) and 803 KB at 64
+(OpenSSH's own on helios, gcc `-O2`: 586 KB with its debug information).
+
+- **The images:** `/bin/sftp-server` on the 32-bit disk (`build-images.sh`), the 64-bit disk
+  (`disk64.sh`), and c4pc's disk from this tree (the Makefile's `.c4pc/disk.tar`).
+- **Dropbear** (`localoptions.h`): `DROPBEAR_SFTPSERVER 1`, `SFTPSERVER_PATH "/bin/sftp-server"`.
+  It runs it as it runs any command, through the login's shell, so a key's forced command
+  (`command="..."`) takes its place as it would any other's.
+
+### Users, modes and times
+
+C4IX has no users yet (U), so:
+- **Every file is root's:** `ls -l` says `root root` (uid and gid 0), WinSCP's Owner and Group
+  columns `root`. The `users-groups-by-id` extension names uid 0 and gid 0 `root`.
+- **A change of owner** to root (`chown 0`, `chgrp 0`) is taken, and changes nothing; to anyone
+  else it is refused, "Permission denied" (patch 0003).
+- **Permissions** are kept: `chmod 600` (WinSCP's Properties, `sftp`'s `chmod`) shows as
+  `-rw-------` after. C4IX checks none of them (every login is root), as on any Unix for root.
+- **Times are not dates.** What C4IX's `stat` gives as a file's modification time is the
+  filesystem's write counter (`vfs_clock`: every create and write advances it, and b4ke orders
+  its steps by it; docs/c4ix-design.md), on a disk's files too, whose inodes do get the date.
+  So every client shows a date in the first hours of 1 January 1970, and the access and change
+  times are the same number. A program cannot set it either (`utimes`, `futimens` and
+  `utimensat` take the call and change nothing), so a "preserve timestamp" upload (WinSCP's
+  default, `put -p`) succeeds and keeps nothing. WinSCP's synchronising, which compares times,
+  cannot tell old from new here: copy what you mean to copy. Real dates in `stat` are kernel work
+  of their own, left for later.
+- **Sizes past 2 GB** at 32 bits: a file there shows as 2 GB less a byte (libc's `stat` is the
+  word's; docs/c4ix-lfs.md, "Not yet"). Reading one at an offset past 2 GB goes to the kernel whole
+  (patch 0002). RAM files are a word long, so an upload past 2 GB fails there.
+
+### The extensions
+
+What 10.6p2's server offers, and what each does on C4IX. (`sftp -vvv` lists the ten helios's
+10.2p1 client knows; `home-directory` is offered too.)
+
+| extension | on C4IX |
+|---|---|
+| `posix-rename@openssh.com` 1 | works: `rename` by path (since c4ix-rename). Across two disks, or a disk and RAM, it fails (`EXDEV`): C4IX's `mv` copies then, the SFTP server does not |
+| `statvfs@openssh.com` 2 | works: `df` in `sftp`, WinSCP's "Space available" (new in libc) |
+| `fstatvfs@openssh.com` 2 | a directory's, or a file's in RAM; **refused for a disk's file**, "Operation unsupported" |
+| `hardlink@openssh.com` 1 | works (`ln` in `sftp`): a second name in the same directory tree; across disks it fails |
+| `fsync@openssh.com` 1 | works: every disk's dirty blocks written (C4IX's `fsync` is `sync`) |
+| `lsetstat@openssh.com` 1 | as `setstat`: C4IX has no symbolic links to keep from following |
+| `limits@openssh.com` 1 | works: 256 KB packets, 256 KB reads, open handles from `getrlimit` |
+| `expand-path@openssh.com` 1 | works: `~` is `/root` |
+| `copy-data` 1 | works (WinSCP's remote copy, `sftp`'s `cp`): the server copies, nothing crosses the network |
+| `home-directory` 1 | works: `/root` |
+| `users-groups-by-id@openssh.com` 1 | works: 0 is `root`; any other none |
+
+And of SFTP's own requests:
+- **`SYMLINK` is refused**, "Permission denied": C4IX has no symbolic links (libc's `symlink` is
+  `EPERM`). `ln -s` in `sftp`, WinSCP's "Link" with Symbolic ticked, fail.
+- **`READLINK`** finds no link to read ("Bad message", `EINVAL`); clients ask only for links,
+  which C4IX never lists.
+- Everything else (open, read, write, close, `stat`, `lstat`, `fstat`, `setstat`, `fsetstat`,
+  `opendir`, `readdir`, `remove`, `mkdir`, `rmdir`, `realpath`, `rename`) works.
+
+### Using WinSCP and psftp
+
+On your PC, against a C4IX machine whose sshd is on (S4's steps: `sshd on` on VM 0, `vm ssh NAME
+on` for a guest), with the same key or password PuTTY logs in with. A CD built after S7 has
+`/bin/sftp-server`; `ls /bin/sftp-server` on the machine says so.
+
+**WinSCP:**
+1. New Site. **File protocol: SFTP** (not SCP). Host name: the machine's address; port 22 (or the
+   router's address and the `vm forward` port for a guest inside). User name `root`.
+2. A key: Advanced > SSH > Authentication, "Private key file", your `.ppk` (WinSCP uses Pageant by
+   itself when it runs). A password: type it in the Password box, or leave it empty to be asked.
+   A keys-only machine (`-s`) takes no password.
+3. Login. The first time WinSCP shows the server's `ssh-ed25519 255 SHA256:...`: it must be `sshd
+   key`'s (or `vm ssh NAME key`'s). Accept ("Accept" keeps it, as PuTTY does).
+4. The right-hand panel is the machine, starting in `/root`. Drag files both ways; F7 makes a
+   folder, F2 renames, F8 deletes (a folder with what is in it), Properties (F9) changes the
+   permissions.
+
+- **Owner and group** say `root`; changing them to anyone else is refused.
+- **Uploads with "Preserve timestamp"** (Preferences > Transfer, on by default) succeed, but the
+  file keeps its upload time.
+- **WinSCP's own "Calculate checksum"** asks for an extension OpenSSH's server does not have, and
+  says so; `crc32 FILE` in a PuTTY session is C4IX's.
+- **Symbolic links** (New > Link with "Symbolic link" ticked) are refused.
+- **Dates** all read 1 January 1970 (above), and its synchronising cannot compare them.
+- **A shell:** "Open in PuTTY" (Ctrl+P). WinSCP's own Console opens a second session with a
+  shell that answers as Linux's does; it is untried with C4IX's `sh`.
+
+**psftp** (in PuTTY's folder, or on `PATH`; Pageant running for a key):
+
+    psftp -P 22 root@192.168.1.57
+
+The first time it asks to accept the host key, as PuTTY does. Then, at `psftp>`:
+
+    pwd                       (/root)
+    ls                        (the files, root's, dated 1970)
+    put notes.txt             (to /root/notes.txt)
+    get notes.txt copy.txt
+    mkdir docs
+    mv notes.txt docs/notes.txt
+    del docs/notes.txt
+    rmdir docs
+    quit
+
+`psftp -b FILE` runs a file of those; `-be` keeps going after an error. `pscp` (S6) uses SFTP by
+itself now; `-scp` still picks the scp protocol.
+
+**From Linux or macOS:** `sftp root@ADDRESS` (`-P PORT` for a forward), and `scp` without `-O`.
+
+### The test (`make test-c4pc-sftp`)
+
+QEMU with KVM under c4pc.elf and c4pc64.elf, S6's PC (`src/c4pc/c4pc-sftp-test.py`): VM 0, with
+`sshd on` (passwords and keys), and b inside (10.4.0.2, through `vm forward tcp 2201 b:22`) with
+`vm ssh b on -s` (keys only). helios's `ssh-keygen` key on VM 0 (`sshd add`) and so on b; root's
+password, for the test, a `$5$` line in each one's `/etc/shadow`. OpenSSH's `sftp -b` (helios's
+10.2p1), on VM 0 and then on b:
+
+| | the checks |
+|---|---|
+| the start | `pwd` is `/root`; `ls -l /` names the owner and group `root` (`users-groups-by-id`) |
+| a small file | `mkdir /tmp/s7`, `put` 64 KB, `ls -l` (65536 bytes, root's), `rename` (posix-rename), `get`: `crc32` there is helios's, and the same bytes back |
+| a bigger one | `put` 4 MB, its `crc32` there helios's; `get` it back, the same bytes |
+| the rest | `chmod 600`: `ls -l` says `-rw-------`; `df` (statvfs) gives a size; `ln` (hardlink) a second name with the same bytes; `ln -s` refused; `chown 0` and `chgrp 0` taken, `chown 1000` refused |
+| the end | `rmdir` of the directory with files in it refused ("Failure"); `rm` each file, `rmdir`: gone from `ls /tmp` |
+| passwords | `sftp` with root's password alone: VM 0 takes it; b (keys only) refuses, never asking |
+
+The server's extensions as `sftp -vvv` reports them go to `.c4pc/sftp-test/*/extensions.txt`.
+And `make test-ssh` (S2), on c4pc-host and c4pc-host64w, puts a file with `sftp` and gets it back:
+that is the 64-bit C4IX's `sftp-server` (the 64-bit disk's), which the QEMU PC does not run.
+
+### Timing
+
+QEMU with KVM on helios, the 32-bit C4IX in each (S5's accelerators); helios's clock, from a
+run with helios quiet (a first run, beside other sessions' gates, took up to 1.6 times as long).
+
+| | c4pc.elf | c4pc64.elf |
+|---|---|---|
+| `sftp -b` login, `pwd` and `ls -l /` (a key) | 0.4 s on VM 0, 0.3 s on b | 0.3 s, 0.3 s |
+| `put` 4 MB | 1.4 s on VM 0, 1.0 s on b | 1.2 s, 0.8 s |
+| `get` 4 MB | 1.3 s on VM 0, 1.0 s on b | 1.2 s, 0.8 s |
+
+About 3-5 MB/s, faster than S6's `scp -O` (1 MB in 0.7-0.8 s), since `sftp` keeps several
+requests in flight.
+VM 0 is slower than b: its SSH server shares the machine with the hypervisor's control work.
+
+### Files
+
+- `third_party/openssh/`: the vendored tree, `FILES`, `config.h`, `README.c4`, `c4ix/`, `patches/`.
+- `tools/sftp-vendor.sh`, `tools/sftp-build.sh`, `src/c4pc/test-c4pc-sftp.sh` and
+  `c4pc-sftp-test.py` (`make test-c4pc-sftp`); the sftp check in `src/c4pc/test-ssh.sh`.
+- libc: `include/sys/statvfs.h`, `include/sys/uio.h`, `include/netinet/in_systm.h`, `posix.c`.
+- Helios `~/gate/s7/`: the host build's configure and link map (`~/dl/openssh/host`), the scripts
+  and the logs.

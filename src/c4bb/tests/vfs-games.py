@@ -47,6 +47,10 @@ open(os.path.join(disk, 'c4ix-pkg.conf'), 'w').write(
     '# (docs/c4ix-packages.md). The install CD\'s, mounted at /mnt/c4pc when it is not:\n'
     'repo /mnt/c4pc/pkgs\n'
     '# a repository over HTTP, as: repo http://HOST:PORT\n')
+# /etc/pkg/keys/c4pkg.pub: the key a repository's INDEX.sig is checked with
+# (src/c4ix/pkg-keys, docs/c4ix-packages.md)
+_keys = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'c4ix', 'pkg-keys', 'c4pkg.pub')
+open(os.path.join(disk, 'c4ix-c4pkg.pub'), 'w').write(open(_keys).read())
 if apps:
     open(apps_file, 'w').write(''.join(a + '\n' for a in apps))
 elif os.path.exists(apps_file):
@@ -84,6 +88,9 @@ for line in open(src).read().split('\n'):
         lines.append(f'{pad}\tpasswd: c4ix-passwd')
         lines.append(f'{pad}\tshadow: c4ix-shadow')
         lines.append(f'{pad}\tpkg.conf: c4ix-pkg.conf')
+        lines.append(f'{pad}\tpkg/:')
+        lines.append(f'{pad}\t\tkeys/:')
+        lines.append(f'{pad}\t\t\tc4pkg.pub: c4ix-c4pkg.pub')
         if apps:
             lines.append(f'{pad}\tdesktop.apps: c4ix-desktop.apps')
     else:

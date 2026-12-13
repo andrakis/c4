@@ -37,16 +37,20 @@ rm -rf $W && mkdir -p $W/repo
 cp -al $REPO/INDEX $REPO/ix32 $REPO/ix64 $REPO/all $W/repo/
 python3 -I $HERE/pkgcheck.py extra $REPO $W/repo/extra > /dev/null || { echo "test-pkg: pkgcheck extra failed"; exit 1; }
 cp .c4pc/bin/c4ix-pkg.c4r $W/repo/pkg32.c4r
+# the key the packages' INDEX may be signed with (PKG_SIGN), for /etc/pkg/keys
+cp src/c4ix/pkg-keys/c4pkg.pub $W/repo/c4pkg.pub
 [ -f .c4pc/disk64/c4ix-pkg.c4r ] && cp .c4pc/disk64/c4ix-pkg.c4r $W/repo/pkg64.c4r
 mb=$(( $(du -sm $W/repo | cut -f1) * 5 / 4 + 32 ))
 mke2fs -q -t ext2 -b 4096 -d $W/repo $W/repo.img ${mb}M
 pk () { ls $REPO/*/"$1"_*.pkg | head -1; }
+KEYIN=('mkdir /etc/pkg' 'mkdir /etc/pkg/keys' 'cp /mnt/r/c4pkg.pub /etc/pkg/keys/c4pkg.pub')
+signed=no; [ -f $REPO/INDEX.sig ] && signed=yes
 grepo () { grep -qF -- "$2" $1; }
 
 run32 () {
   echo "  ---   32 bits (c4pc-host, $IMAGES)"
   mke2fs -q -t ext2 -b 1024 $W/t32.img 96M
-  printf '%s\n' 'mount hd0 /mnt/r' 'mount hd1 /mnt/t' 'cp /mnt/r/pkg32.c4r /bin/pkg' \
+  printf '%s\n' 'mount hd0 /mnt/r' 'mount hd1 /mnt/t' 'cp /mnt/r/pkg32.c4r /bin/pkg' "${KEYIN[@]}" \
     'pkg --repo /mnt/r list -a' 'pkg --repo /mnt/r search zork' 'pkg --repo /mnt/r info doom' \
     'pkg -R /mnt/t --repo /mnt/r -n -P install games-text' \
     'pkg -R /mnt/t --repo /mnt/r -P install games-text' \
@@ -68,6 +72,10 @@ run32 () {
   o=$W/out32.txt
   tr -d '\r' < $o > $o.t && mv $o.t $o
   grepo $o "i bsdgames-32:ix32" && grepo $o "i zork:all" && ok "list: what was installed, games-text's members" || bad "list"
+  if [ $signed = yes ]; then
+    grep -q "signature is wrong\|has no INDEX.sig\|a key /etc/pkg/keys has not" $o && bad "the packages' INDEX.sig (PKG_SIGN) against src/c4ix/pkg-keys/c4pkg.pub" \
+      || ok "the packages' INDEX.sig (PKG_SIGN) checks out against /etc/pkg/keys/c4pkg.pub"
+  fi
   grep -qE "^  doom-32:ix32 .*Doom" $o && grep -qE "^  zork:all " $o && ok "list -a: the repository's, doom-32 and zork among them" || bad "list -a"
   grep -qE "zork:all .*Zork I, II and III" $o && ok "search zork" || bad "search zork"
   grep -qx "name: doom-32" $o && grep -qx "installed: no" $o && ok "info doom: doom-32's manifest (doom provided by it)" || bad "info doom"
@@ -111,7 +119,7 @@ run64 () {
   echo "  ---   64 bits (c4pc-host64w, .c4pc/disk64)"
   [ -f $W/repo/pkg64.c4r ] || { bad "no .c4pc/disk64/c4ix-pkg.c4r"; return; }
   mke2fs -q -t ext2 -b 1024 $W/t64.img 32M
-  printf '%s\n' 'mount hd0 /mnt/r' 'mount hd1 /mnt/t' 'cp /mnt/r/pkg64.c4r /bin/pkg' \
+  printf '%s\n' 'mount hd0 /mnt/r' 'mount hd1 /mnt/t' 'cp /mnt/r/pkg64.c4r /bin/pkg' "${KEYIN[@]}" \
     'pkg -R /mnt/t --repo /mnt/r -P install vi btop' 'pkg -R /mnt/t --repo /mnt/r install doom' \
     'pkg -R /mnt/t --repo /mnt/r install doom-shareware' 'pkg -R /mnt/t list' 'pkg -R /mnt/t verify' \
     'cd /' 'umount /mnt/t' 'umount /mnt/r' 'exit' > $W/in64.txt
@@ -132,7 +140,7 @@ runcd () {
   echo "  ---   the install CD's packages (c4pc.iso's /pkgs, mounted by pkg)"
   if [ ! -f c4pc.iso ] || [ ! -f .c4pc/iso/pkgs/INDEX ]; then echo "  skip  no c4pc.iso with /pkgs here (make c4pc.iso)"; return; fi
   mke2fs -q -t ext2 -b 1024 $W/tcd.img 64M
-  printf '%s\n' 'mount hd0 /mnt/r' 'mount hd1 /mnt/t' 'cp /mnt/r/pkg32.c4r /bin/pkg' \
+  printf '%s\n' 'mount hd0 /mnt/r' 'mount hd1 /mnt/t' 'cp /mnt/r/pkg32.c4r /bin/pkg' "${KEYIN[@]}" \
     'pkg --repo /mnt/c4pc/pkgs list -a' 'pkg -R /mnt/t --repo /mnt/c4pc/pkgs install games-text' 'pkg -R /mnt/t list' \
     'cd /' 'umount /mnt/t' 'umount /mnt/r' 'exit' > $W/incd.txt
   timeout 1800 ./c4pc-host --mmu -m 192 -d $IMAGES/disk --cdrom c4pc.iso --disk $W/repo.img --disk $W/tcd.img $IMAGES/c4ix32.c4r < $W/incd.txt > $W/outcd.txt 2>&1

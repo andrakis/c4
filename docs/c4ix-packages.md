@@ -300,6 +300,50 @@ does (the CD whose label is C4PC). On a machine booted from the CD,
 `pkg install doom` therefore needs no network, and the installer installs
 its components from there.
 
+**Signatures.** An `INDEX.sig` beside `INDEX` holds one line:
+```
+ed25519 KEYID SIGNATURE
+```
+SIGNATURE is the Ed25519 signature of INDEX's bytes (R then S, 128 hex
+digits). KEYID is the first 16 hex digits of the SHA-256 of the public
+key.
+
+How the key is kept:
+- The build signs with `PKG_SIGN`. On helios that is
+  `~/.config/c4pkg/signing.pem`, mode 600, and never anywhere else.
+- Its public half is `src/c4ix/pkg-keys/c4pkg.pub`, which every disk
+  has as `/etc/pkg/keys/c4pkg.pub`. Another key can sit beside it when
+  this one is replaced.
+
+What pkg checks:
+- It finds the key in ROOT's `/etc/pkg/keys`, else the running system's.
+- It works out h = SHA-512(R || A || INDEX) mod L, using the machine's
+  SHA-512 accelerator and a bit-at-a-time reduction in C, and checks
+  that [S]B - [h]A is R (`cx_ed25519_check`, c4ix_accel.h).
+- Each package's SHA-256 is in INDEX, so a good INDEX vouches for every
+  package. Neither the network nor a mirror needs to be trusted.
+
+What pkg refuses:
+- **An HTTP repository** without a good signature: no INDEX.sig, an
+  INDEX changed after it was signed, or a key /etc/pkg/keys has not.
+- **A directory** (the CD, a disk) whose INDEX.sig does not check out.
+  A directory with no INDEX.sig is taken, with a note, so that a build
+  made where there is no key can still be tried.
+
+A machine without the crypto accelerators cannot check, and says so.
+
+**The public repository** is `http://pkgs.jaithe.dev/` on Lodestar
+(`~/gate/pkg/lodestar-setup.md`).
+- Each publish happens only on the user's word, as a push does:
+  `make pkg-publish DEST=c4pkgs@stargazer.onl:`.
+- That re-runs the licence checks, then sends the signed `publish: yes`
+  set with rsync to an account that can do nothing else (rrsync), in
+  three passes:
+  1. the new packages;
+  2. `INDEX.sig` and `INDEX`;
+  3. a pass that removes what no INDEX names.
+- Plain HTTP for now, with Cloudflare possible in front later.
+
 **The LAN repository.** On helios, `make pkg-repo` works as follows:
 1. Copies `.c4pc/pkgs` to `~/c4pkgs/DATE-COMMIT`.
 2. Points `~/c4pkgs/current` at it in one rename, so a machine reading
@@ -335,3 +379,8 @@ games-text from it into a blank disk.
    arrive, and the records must be the new version's.
 4. Checks that nothing is left in /var/cache/pkg, and that a missing
    repository's 404 is reported.
+
+It signs what it serves with a key of its own, which C4IX fetches into
+/etc/pkg/keys. It also checks that three repositories are refused: one
+unsigned, one whose INDEX was changed after signing, and one signed by a
+key C4IX has not.

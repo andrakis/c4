@@ -931,6 +931,19 @@ void blk_write32(machine *m, u32 a, i32 v) {
   d->blk_result = -1;
   if (!b) return;
   if (v == 3) { blk_take(); d->blk_result = b->flush ? b->flush(b) : 0; blk_drop(); return; }
+  /* 9: what the device is (ata.c: "primary master, QEMU HARDDISK"), at
+   * BLK_ADDR, with a 0 after it, BLK_NSECT bytes at most (64 if more):
+   * its length, "" where it says nothing (/proc/diskinfo, the installer) */
+  if (v == 9) {
+    u32 max = d->blk_nsect > 64 ? 64 : d->blk_nsect, n = 0;
+    char t[64];
+    if (max < 1) return;
+    while (n < max - 1 && n < sizeof b->what && b->what[n]) { t[n] = b->what[n]; n++; }
+    t[n] = 0;
+    if (dma_write(m, d->blk_addr, (const u8 *)t, n + 1) != n + 1) return;
+    d->blk_result = (i32)n;
+    return;
+  }
   if (v & 0x100) { bq_start(m, b, v); return; }
   if (v != 1 && v != 2) return;
   u32 n = d->blk_nsect, lba = d->blk_lba, addr = d->blk_addr;

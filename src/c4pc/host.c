@@ -226,6 +226,14 @@ u32 plat_wall(u32 *ms) {
   return (u32)ts.tv_sec;
 }
 static int weak_random;   /* --weak-random: as if there were no getrandom */
+/* the host's processor has long mode (C4I_LM): an x86-64 build's does */
+int plat_longmode(void) {
+#if defined(__x86_64__)
+  return 1;
+#else
+  return 0;
+#endif
+}
 int plat_random(u32 *v) {
   if (!weak_random && syscall(SYS_getrandom, v, sizeof *v, 0) == (long)sizeof *v) return 2;
   /* no getrandom: the clocks' low bits, mixed (weak) */

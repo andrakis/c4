@@ -2,7 +2,7 @@
 // docs/busybox-port.md 2.2) -- signals with handlers, alarm and
 // setitimer, kill and raise; termios over the console's raw mode;
 // execvp, and the session, identity and file calls C4IX answers simply;
-// realpath, mkstemp and readlink; nanosleep and strftime; syslog, on
+// realpath, mkstemp and readlink; readv and writev; statvfs; nanosleep and strftime; syslog, on
 // standard error; and setjmp, which only stops the program if longjmp is
 // ever called. Users and groups are users.c's.
 
@@ -25,6 +25,8 @@
 #include <pty.h>
 #include <utime.h>
 #include <sys/file.h>
+#include <sys/uio.h>
+#include <sys/statvfs.h>
 
 // c4ix.h's numbers
 enum { KS_TASKINFO = 214, KS_KILL = 219, KS_CHMOD = 253, KS_ALARM = 271, KS_READLINK = 272, KS_SYNC = 252, KS_NOCLDWAIT = 274, KS_FCHDIR = 275, KS_CHROOT = 276 };
@@ -1141,30 +1143,88 @@ int uname(struct utsname *u) {
     return 0;
 }
 
-// ---- statvfs, fstatvfs, getloadavg (B2 of plan-btop.md) ----
-#include <sys/statvfs.h>
-enum { SYS_STATFS_ = 251 };
-int statvfs(char *path, struct statvfs *b) {
-    int fs[8], i;
+// ---- readv, writev (sys/uio.h) ----
+
+static ssize_t iov_move(int fd, struct iovec *iov, int n, int out) {
+    ssize_t total, k;
+    int i;
+    if (n < 0 || n > IOV_MAX) { errno = EINVAL; return -1; }
+    total = 0;
     i = 0;
-    while (i < 8) { fs[i] = 0; ++i; }
-    if (__c4ix_sys(SYS_STATFS_, (int)path, (int)fs, 0) < 0) { errno = ENOSYS; return -1; }
+    while (i < n) {
+        if (iov[i].iov_len) {
+            k = out ? write(fd, (char *)iov[i].iov_base, iov[i].iov_len) : read(fd, (char *)iov[i].iov_base, iov[i].iov_len);
+            if (k < 0) return total ? total : -1;
+            total = total + k;
+            if (k < iov[i].iov_len) return total;
+        }
+        ++i;
+    }
+    return total;
+}
+ssize_t readv(int fd, struct iovec *iov, int n) { return iov_move(fd, iov, n, 0); }
+ssize_t writev(int fd, struct iovec *iov, int n) { return iov_move(fd, iov, n, 1); }
+
+// ---- statvfs, fstatvfs (sys/statvfs.h; btop's B2, S7), getloadavg (B2) ----
+
+enum { KS_STATFS = 251 };
+// the RAM filesystem's: the kernel heap, /proc/meminfo's "heap" and "used" in KB
+static int statvfs_ram(struct statvfs *b) {
+    char mem[1024], *p;
+    int heap, used, n, fd;
     memset((char *)b, 0, sizeof(struct statvfs));
-    b->f_bsize = fs[0];
-    b->f_frsize = fs[0];
-    b->f_blocks = (unsigned int)fs[1];
-    b->f_bfree = (unsigned int)fs[2];
-    b->f_bavail = (unsigned int)fs[2];
-    b->f_files = (unsigned int)fs[3];
-    b->f_ffree = (unsigned int)fs[4];
-    b->f_favail = (unsigned int)fs[4];
-    b->f_fsid = fs[6];
-    b->f_flag = fs[5] ? ST_RDONLY : 0;
+    heap = used = -1;
+    n = 0;
+    if ((fd = open("/proc/meminfo", O_RDONLY)) >= 0) { n = read(fd, mem, 1023); close(fd); }
+    if (n < 0) n = 0;
+    mem[n] = 0;
+    p = mem;
+    while (*p) {
+        if (!strncmp(p, "heap ", 5)) heap = atoi(p + 5);
+        else if (!strncmp(p, "used ", 5)) used = atoi(p + 5);
+        while (*p && *p != 10) ++p;
+        if (*p) ++p;
+    }
+    if (heap < 0) { errno = ENOSYS; return -1; }
+    if (used < 0 || used > heap) used = heap;
+    b->f_bsize = b->f_frsize = 1024;
+    b->f_blocks = heap;
+    b->f_bfree = b->f_bavail = heap - used;
     b->f_namemax = 255;
     return 0;
 }
-// an fd has no path to ask with
-int fstatvfs(int fd, struct statvfs *b) { (void)fd; (void)b; errno = ENOSYS; return -1; }
+int statvfs(char *path, struct statvfs *b) {
+    struct stat st;
+    int fs[8];
+    if (!path || !b) { errno = EFAULT; return -1; }
+    if (stat(path, &st) < 0) { errno = ENOENT; return -1; }
+    if (__c4ix_sys(KS_STATFS, (int)path, (int)fs, 0) < 0) return statvfs_ram(b);
+    memset((char *)b, 0, sizeof(struct statvfs));
+    b->f_bsize = b->f_frsize = fs[0];
+    b->f_blocks = (unsigned int)fs[1];
+    b->f_bfree = b->f_bavail = (unsigned int)fs[2];
+    b->f_files = (unsigned int)fs[3];
+    b->f_ffree = b->f_favail = (unsigned int)fs[4];
+    b->f_flag = fs[5] ? ST_RDONLY : 0;
+    b->f_fsid = fs[6];
+    b->f_namemax = 255;
+    return 0;
+}
+int fstatvfs(int fd, struct statvfs *b) {
+    struct stat st;
+    char path[PATH_MAX];
+    int here, ok;
+    if (fstat(fd, &st) < 0) { errno = EBADF; return -1; }
+    if (st.st_dev != 4) return statvfs_ram(b);      // not a disk's (vfs.c: ST_DEV 4)
+    if (!S_ISDIR(st.st_mode)) { errno = ENOSYS; return -1; }
+    // a directory's name, through the working directory (as fdopendir)
+    if ((here = open(".", O_RDONLY | O_DIRECTORY)) < 0) return -1;
+    ok = fchdir(fd) == 0 && getcwd(path, PATH_MAX) != 0;
+    fchdir(here);
+    close(here);
+    if (!ok) { errno = EBADF; return -1; }
+    return statvfs(path, b);
+}
 // /proc/loadavg's three averages
 double strtod(char *s, char **end);
 int getloadavg(double *loadavg, int nelem) {

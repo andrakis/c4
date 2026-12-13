@@ -117,6 +117,31 @@ Each group is a package too, holding nothing and depending on its members;
 (docs/c4ix-install.md) lists the games one per line: ticking one installs
 the program and its `-shareware` package.
 
+**The system's own packages** come from the installer's components
+(`src/c4bb/fs/c4ix.components.txt`, or a disk's own copy
+`c4ix-components.txt`; docs/c4ix-install.md). Each component without a
+`game:` or `port:` becomes a package:
+- `base-32`, `busybox-32`, `desktop-32`, `hypervisor-32`, `ssh-32`,
+  `ftpd-32`, `httpd-32`, `c4exporter-32`, `devel-32`, `src-32`, and the
+  64-bit ones the 64-bit disk has (no hypervisor there);
+- each depends on `base`, and on what its component depends on;
+- each keeps the component's `service:`.
+
+They are cut from the tree the disk gives C4IX at boot (`tools/c4ixtree.py`:
+its `c4ix.vfs.txt` with `each()`, `ilink()` and `hostdir()`, and its root
+archive `c4ix-root.tgz` unpacked over it):
+- a component takes what its `paths:` name that no game, port or source
+  package has;
+- `base` takes the rest;
+- no package takes `/home`, `/root`, `/etc/desktop.apps` (each package's
+  lines are added and taken out by pkg), sbk's files and Tyrian 2.1's
+  data. They are listed in `.c4pc/pkgs/NOT-PACKAGED.ix32` and `.ix64`.
+
+So the packages together are the whole disk. Installing `base` and then
+the packages chosen makes a system, which is what the installer does
+(`pkg -R /mnt/install --repo /mnt/c4pc/pkgs -P install base desktop doom ...`).
+Its fallback copies the same paths from `.c4pc/pkgs-lists/NAME.list`.
+
 ## How the build makes them
 
 ```
@@ -158,6 +183,8 @@ package's paths.
 - two runs give the same bytes;
 - each package's layout, sizes and SHA-256s, and INDEX's;
 - the public set is exactly the `publish: yes` packages;
+- every path each disk gives C4IX is in one package, or in NOT-PACKAGED
+  and only what may never be packaged;
 - the packages' `/usr/games/bin` names and menu lines are the disk's own
   (`c4ix.vfs.txt`, `c4ix-desktop.apps`);
 - a private file, planted by name and then by SHA-256, stops the build.
@@ -272,6 +299,16 @@ one had are removed.
 Installing never turns a service on: `sshd on` does that, or the
 installer.
 
+**The desktop's Go menu** reads `/etc/desktop.apps` again whenever its
+size or change count has moved since it last read it (shell.c,
+`apps_changed`). It checks each time Go is opened. So a game installed or
+removed from a Terminal shows in, or leaves, Go > Games or Accessories at
+once, with no restart. A command whose program is gone (a package's
+`/usr/games/bin` name or `/bin` name) is left out of the menu anyway.
+test-pkg's desktop part opens Go > Accessories, installs and removes vi
+in a Terminal, and opens it again. It reads the strings c4pc-host's
+display drew (`--texts`).
+
 **A system not on a disk** (the live CD, the libjs page, c4pc-host with
 `-d`) keeps its installs only until it stops. pkg runs `sync` (persist
 save) afterwards, which keeps them where the machine has a drive for
@@ -287,6 +324,62 @@ that.
 @total KB                             -n: all of them
 ```
 `KB_TOTAL` is the whole command's.
+
+**The install CD.** `c4pc.iso` carries the public packages
+(`.c4pc/pkgs-public`, made as its recipe runs) as `/pkgs`, beside the
+live disk, which keeps its games as before. Every disk's `/etc/pkg.conf`
+names it:
+```
+repo /mnt/c4pc/pkgs
+```
+pkg mounts the disc at /mnt/c4pc when it is not there, as `install`
+does (the CD whose label is C4PC). On a machine booted from the CD,
+`pkg install doom` therefore needs no network, and the installer installs
+its components from there.
+
+**Signatures.** An `INDEX.sig` beside `INDEX` holds one line:
+```
+ed25519 KEYID SIGNATURE
+```
+SIGNATURE is the Ed25519 signature of INDEX's bytes (R then S, 128 hex
+digits). KEYID is the first 16 hex digits of the SHA-256 of the public
+key.
+
+How the key is kept:
+- The build signs with `PKG_SIGN`. On helios that is
+  `~/.config/c4pkg/signing.pem`, mode 600, and never anywhere else.
+- Its public half is `src/c4ix/pkg-keys/c4pkg.pub`, which every disk
+  has as `/etc/pkg/keys/c4pkg.pub`. Another key can sit beside it when
+  this one is replaced.
+
+What pkg checks:
+- It finds the key in ROOT's `/etc/pkg/keys`, else the running system's.
+- It works out h = SHA-512(R || A || INDEX) mod L, using the machine's
+  SHA-512 accelerator and a bit-at-a-time reduction in C, and checks
+  that [S]B - [h]A is R (`cx_ed25519_check`, c4ix_accel.h).
+- Each package's SHA-256 is in INDEX, so a good INDEX vouches for every
+  package. Neither the network nor a mirror needs to be trusted.
+
+What pkg refuses:
+- **An HTTP repository** without a good signature: no INDEX.sig, an
+  INDEX changed after it was signed, or a key /etc/pkg/keys has not.
+- **A directory** (the CD, a disk) whose INDEX.sig does not check out.
+  A directory with no INDEX.sig is taken, with a note, so that a build
+  made where there is no key can still be tried.
+
+A machine without the crypto accelerators cannot check, and says so.
+
+**The public repository** is `http://pkgs.jaithe.dev/` on Lodestar
+(`~/gate/pkg/lodestar-setup.md`).
+- Each publish happens only on the user's word, as a push does:
+  `make pkg-publish DEST=c4pkgs@stargazer.onl:`.
+- That re-runs the licence checks, then sends the signed `publish: yes`
+  set with rsync to an account that can do nothing else (rrsync), in
+  three passes:
+  1. the new packages;
+  2. `INDEX.sig` and `INDEX`;
+  3. a pass that removes what no INDEX names.
+- Plain HTTP for now, with Cloudflare possible in front later.
 
 **The LAN repository.** On helios, `make pkg-repo` works as follows:
 1. Copies `.c4pc/pkgs` to `~/c4pkgs/DATE-COMMIT`.
@@ -309,6 +402,10 @@ repo http://192.168.1.202:8790
 3. Reads the target back with debugfs: every file with its bytes, the
    links, the records and the menu file. e2fsck must find it clean.
 
+Where the tree has made `c4pc.iso`, test-pkg also boots with it as the
+CD. It lists its packages, which makes pkg mount it, and installs
+games-text from it into a blank disk.
+
 `make test-pkg-net` (src/c4pc/test-pkg-net.sh) does the same over HTTP:
 1. Serves the packages with python3's http.server, which C4IX on
    c4pc-host reaches through a QEMU user network at 10.4.0.254, as
@@ -319,3 +416,8 @@ repo http://192.168.1.202:8790
    arrive, and the records must be the new version's.
 4. Checks that nothing is left in /var/cache/pkg, and that a missing
    repository's 404 is reported.
+
+It signs what it serves with a key of its own, which C4IX fetches into
+/etc/pkg/keys. It also checks that three repositories are refused: one
+unsigned, one whose INDEX was changed after signing, and one signed by a
+key C4IX has not.

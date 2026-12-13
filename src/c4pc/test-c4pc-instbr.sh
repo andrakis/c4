@@ -71,8 +71,8 @@ head -1 $W/menu1.cfg | grep -qxF 'set default="C4PC hypervisor, the control on t
   && ok "1: the disk's menu starts the bridged hypervisor" || bad "1: the disk's menu starts '$(head -1 $W/menu1.cfg)'"
 grep -qF 'menuentry "x86-64 host: C4PC hypervisor, the control on the LAN (bridged): the machines in /vm"' $W/menu1.cfg \
   && ok "1: ... and has the x86-64 bridged entry" || bad "1: no x86-64 bridged entry"
-grep -qE 'multiboot /boot/c4pc.elf --hv --mmu --control-bridge -- --root hd0p1 ' $W/menu1.cfg \
-  && ok "1: the bridged entry boots the disk's root (--root hd0p1)" || bad "1: the bridged entry's multiboot line"
+grep -qE 'multiboot /boot/c4pc.elf --gui \$c4pc_gui --hv --mmu --control-bridge -- --root UUID=[0-9a-f-]{36} ' $W/menu1.cfg \
+  && ok "1: the bridged entry boots the disk's root (--root UUID=, its ext2's)" || bad "1: the bridged entry's multiboot line"
 
 # ---- 2: the disk alone ----
 boot disk disk "expect:c4ix-sh" "sleep:10" \

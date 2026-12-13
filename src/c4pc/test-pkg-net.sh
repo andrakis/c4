@@ -23,9 +23,28 @@ for t in mke2fs debugfs qemu-system-x86_64 python3; do
 done
 [ -f $REPO/INDEX ] || { echo "test-pkg-net: no $REPO/INDEX (make c4ix-pkgs)"; exit 1; }
 rm -rf $W && mkdir -p $W/www/repo
-cp -al $REPO/INDEX $REPO/ix32 $REPO/ix64 $REPO/all $W/www/repo/
+cp -al $REPO/ix32 $REPO/ix64 $REPO/all $W/www/repo/
+cp $REPO/INDEX $W/www/repo/
 python3 -I $HERE/pkgcheck.py extra $REPO $W/extra > /dev/null || { echo "test-pkg-net: pkgcheck extra failed"; exit 1; }
 mv $W/extra/newer $W/www/newer
+# a key of the test's own signs what it serves (an HTTP repository must be
+# signed: INDEX.sig), its public half in C4IX's /etc/pkg/keys; and the
+# repositories pkg must refuse: unsigned, an INDEX changed after it was
+# signed, and one signed by a key C4IX has not
+openssl genpkey -algorithm ed25519 -out $W/test.pem 2> /dev/null
+openssl genpkey -algorithm ed25519 -out $W/other.pem 2> /dev/null
+keyline () { local pub; pub=$(openssl pkey -in $1 -pubout -outform DER | tail -c 32 | od -An -tx1 | tr -d ' \n')
+  echo "ed25519 $(python3 -I -c 'import hashlib, sys; print(hashlib.sha256(bytes.fromhex(sys.argv[1])).hexdigest()[:16])' $pub) $pub"; }
+sign () { local k=$1 d=$2 kid; kid=$(keyline $k | cut -d' ' -f2); rm -f $d/INDEX.sig
+  echo "ed25519 $kid $(openssl pkeyutl -sign -rawin -inkey $k -in $d/INDEX | od -An -tx1 | tr -d ' \n')" > $d/INDEX.sig; }
+keyline $W/test.pem > $W/www/test.pub
+sign $W/test.pem $W/www/repo
+sign $W/test.pem $W/www/newer
+mkdir -p $W/www/unsigned $W/www/tampered $W/www/wrongkey
+for d in unsigned tampered wrongkey; do cp $W/www/repo/INDEX $W/www/$d/; done
+cp $W/www/repo/INDEX.sig $W/www/tampered/
+sed -i 's/^summary: The text games$/summary: The text games, changed/' $W/www/tampered/INDEX
+sign $W/other.pem $W/www/wrongkey
 cp .c4pc/bin/c4ix-pkg.c4r $W/www/pkg32.c4r
 # three free ports: the web server's, and the cable's two ends
 read http udp < <(python3 -I -c 'import socket
@@ -43,6 +62,8 @@ trap 'kill $web $qemu 2> /dev/null' EXIT
 mke2fs -q -t ext2 -b 1024 $W/t.img 64M
 U=http://10.4.0.254:$http
 printf '%s\n' 'mount hd0 /mnt/t' "busybox wget -q -O /bin/pkg $U/pkg32.c4r" \
+  'mkdir /etc/pkg' 'mkdir /etc/pkg/keys' "busybox wget -q -O /etc/pkg/keys/test.pub $U/test.pub" \
+  "pkg --repo $U/unsigned update" "pkg --repo $U/tampered update" "pkg --repo $U/wrongkey update" \
   "pkg -R /mnt/t --repo $U/repo update" \
   "pkg -R /mnt/t --repo $U/repo -P install games-text" \
   "pkg -R /mnt/t --repo $U/newer upgrade" 'pkg -R /mnt/t list' \
@@ -53,7 +74,10 @@ timeout -k 30 1800 ./c4pc-host --mmu -m 128 --net udp:$udp:$((udp + 1)) --net-id
   < $W/in.txt > $W/out.txt 2>&1
 o=$W/out.txt
 tr -d '\r' < $o > $o.t && mv $o.t $o
-grep -qE "^pkg: [0-9]+ packages in 1 repositories$" $o && ok "update: the INDEX over HTTP" || bad "update"
+grep -qE "^pkg: [1-9][0-9]* packages in 1 repositories$" $o && ok "update: the INDEX over HTTP, its signature good" || bad "update"
+grep -q "unsigned: has no INDEX.sig: an unsigned repository is refused" $o && ok "an unsigned HTTP repository: refused" || bad "the unsigned repository"
+grep -q "tampered: INDEX's signature is wrong" $o && ok "an INDEX changed after signing: refused" || bad "the changed INDEX"
+grep -q "wrongkey: is signed by a key /etc/pkg/keys has not" $o && ok "an INDEX signed by a key C4IX has not: refused" || bad "the other key"
 grep -qx "@done games-text" $o && grep -qE "^@progress [0-9]+ [0-9]+ /usr/games/bsdgames/" $o && ok "games-text over HTTP, with -P" || bad "install over HTTP"
 grep -qE "^pkg: installing advent-32 0-c4\.[0-9]+ " $o && grep -qE "^i advent-32:ix32 0-c4\.[0-9]+" $o && ok "upgrade: advent-32's newer version" || bad "upgrade"
 awk '/^==cache/{exit} {print}' $o | tail -3 | grep -q "\.pkg" && bad "/var/cache/pkg keeps a package" || ok "/var/cache/pkg: nothing kept"

@@ -133,14 +133,39 @@ static int fputc__u(int c, FILE *f) {
 int putc(int c, FILE *f) { return fputc(c, f); }
 int putchar(int c) { return fputc(c, stdout); }
 
+// N bytes at S into F, its lock held. Buffered, a run goes into the
+// buffer at once, as fputc__u would have put it a byte at a time: the
+// first byte of a run through fputc__u itself (the buffer made, what was
+// read ahead given back), and a flush where fputc__u flushes -- the
+// buffer full, or a newline on a line-buffered stream. (A byte at a time
+// through fputc took the lock twice a byte: a fifth of btop's time.)
 static int file_write(FILE *f, char *s, int n) {
-    int i;
+    int i, k, j;
     if ((f->flags & __F_UNBUF) && n > 0) {
         if (write(f->fd, s, n) != n) { f->flags = f->flags | __F_ERR; return EOF; }
         return n;
     }
     i = 0;
-    while (i < n) { if (fputc(s[i], f) == EOF) return EOF; ++i; }
+    while (i < n) {
+        if (!(f->flags & __F_DIRTY) || !f->buf) {
+            if (fputc__u(s[i], f) == EOF) return EOF;
+            ++i;
+            continue;
+        }
+        k = BUFSIZ - f->pos;
+        if (k > n - i) k = n - i;
+        if (f->flags & __F_LINE) {
+            j = 0;
+            while (j < k && s[i + j] != 10) ++j;
+            if (j < k) k = j + 1;
+        }
+        memcpy(f->buf + f->pos, s + i, k);
+        f->pos = f->pos + k;
+        i = i + k;
+        if (f->pos == BUFSIZ || ((f->flags & __F_LINE) && s[i - 1] == 10)) {
+            if (fflush(f) == EOF) return EOF;
+        }
+    }
     return n;
 }
 

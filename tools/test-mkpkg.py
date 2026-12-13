@@ -159,5 +159,39 @@ check(sorted(apps32) == sorted(disk_apps), f'the packages\' {len(apps32)} menu l
       ' (less Tyrian 2.1)' + ('' if sorted(apps32) == sorted(disk_apps) else
       f': only packages {sorted(set(apps32) - set(disk_apps))[:3]}, only disk {sorted(set(disk_apps) - set(apps32))[:3]}'))
 
+# 6. the system's packages (P1b) against the tree each disk gives C4IX
+import importlib.util
+sys.dont_write_bytecode = True   # no __pycache__ beside c4ixtree.py
+spec = importlib.util.spec_from_file_location('c4ixtree', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'c4ixtree.py'))
+c4ixtree = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(c4ixtree)
+NEVER = re.compile(r'^(/home/|/root/|/tmp/|/proc/|/mnt/|/var/lib/pkg/|/etc/desktop\.apps$|/usr/games/sbk/|/usr/games/bin/sbk$|/usr/games/tyrian/data/|/usr/games/sbk$)')
+DISK64 = opt('--disk64')
+for arch, disk in (('ix32', DISK32), ('ix64', DISK64)):
+    if not disk or '--no-system' in argv:
+        continue
+    held = set()
+    for st in idx:
+        if st['arch'] not in (arch, 'all'):
+            continue
+        t = tarfile.open(fileobj=io.BytesIO(gzip.decompress(open(os.path.join(OUT, st['file']), 'rb').read())))
+        rd = lambda n: t.extractfile(n).read().decode()
+        held |= {unesc(l.split()[0]) for l in rd('+FILES').split('\n') if l}
+        held |= {unesc(l.split()[0]) for l in rd('+LINKS').split('\n') if l}
+    np_file = os.path.join(OUT, f'NOT-PACKAGED.{arch}')
+    left = {unesc(l) for l in open(np_file).read().split('\n') if l} if os.path.exists(np_file) else set()
+    tree = set(c4ixtree.tree(disk))
+    miss = sorted(tree - held - left)
+    check(not miss, f'{arch}: every one of the {len(tree)} paths the disk gives C4IX is in a package, or kept out'
+          + (f': not {miss[:5]}' if miss else ''))
+    badleft = sorted(x for x in left if not NEVER.match(x))
+    check(not badleft, f'{arch}: what no package has ({len(left)}) is only the person\'s, sbk\'s, Tyrian 2.1\'s data and /etc/desktop.apps'
+          + (f': not {badleft[:5]}' if badleft else ''))
+    names = {st['name'] for st in idx}
+    w = arch[2:]
+    want_sys = [f'{n}-{w}' for n in ('base', 'busybox', 'desktop', 'ssh', 'devel', 'src')]
+    check(all(n in names for n in want_sys), f'{arch}: the system packages {", ".join(want_sys)}'
+          + ('' if all(n in names for n in want_sys) else f': not {[n for n in want_sys if n not in names]}'))
+
 print(f'test-pkgs-build: {"FAILED " + str(len(fails)) if fails else "OK"}')
 sys.exit(1 if fails else 0)

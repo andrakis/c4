@@ -3470,8 +3470,12 @@ test-pi: c4pc-host c4pc-host-pi .c4pc/c4ix-pi.tgz
 # each one's paths. PKG_DENY: lists of the SHA-256 of private files, which no
 # package may hold (on helios ~/.config/c4pkg/private.sha256, hashes only)
 PKG_DENY ?= $(wildcard $(HOME)/.config/c4pkg/private.sha256)
+# PKG_SIGN: the Ed25519 key INDEX is signed with (INDEX.sig), where it is
+# (helios: ~/.config/c4pkg/signing.pem, mode 600); its public half is
+# src/c4ix/pkg-keys/c4pkg.pub, /etc/pkg/keys on every disk
+PKG_SIGN ?= $(wildcard $(HOME)/.config/c4pkg/signing.pem)
 PKG_ARGS = --disk32 $(C4PC_IMAGES)/disk --disk64 .c4pc/disk64 --out .c4pc/pkgs --public .c4pc/pkgs-public \
-	--list .c4pc/pkgs-lists --deny-names pkgs/deny-names.txt $(PKG_DENY:%=--deny-hashes %) $(sort $(wildcard pkgs/*.txt))
+	--list .c4pc/pkgs-lists --deny-names pkgs/deny-names.txt $(PKG_DENY:%=--deny-hashes %) $(PKG_SIGN:%=--sign %) $(sort $(wildcard pkgs/*.txt))
 c4ix-pkgs: $(C4PC_IMAGES_DEP) .c4pc/disk64.tar .c4pc/images.from
 	python3 -I tools/mkpkg.py $(PKG_ARGS)
 # ... made twice to the same bytes, their layout and sums, the public set,
@@ -3499,7 +3503,22 @@ pkg-repo: c4ix-pkgs
 	ln -sfn $$d $(PKG_REPO)/current.new && mv -T $(PKG_REPO)/current.new $(PKG_REPO)/current && \
 	echo "pkg-repo: $(PKG_REPO)/current is $$d ($$(grep -c '^name: ' $(PKG_REPO)/$$d/INDEX) packages)"
 	@cd $(PKG_REPO) && ls -d 2*Z-* | sort | head -n -3 | xargs -r rm -rf
-.PHONY: c4ix-pkgs test-pkgs-build test-pkg test-pkg-net pkg-repo
+# The public repository (plan-packages.md P3b; Lodestar, http://pkgs.jaithe.dev/,
+# ~/gate/pkg/lodestar-setup.md): the publish: yes packages, INDEX signed,
+# the licence checks made again, sent with rsync to DEST (an rsync-only
+# account: rrsync) -- the new packages first, then INDEX.sig and INDEX, then
+# what no INDEX names taken away -- so that a reader never sees an INDEX
+# naming a package not there yet. Only on the user's word, as a push is.
+PKG_SSH ?= $(HOME)/.ssh/c4pkgs_lodestar
+pkg-publish: c4ix-pkgs
+	@[ -n "$(DEST)" ] || { echo "pkg-publish: DEST=USER@HOST:"; exit 1; }
+	@[ -n "$(PKG_SIGN)" ] && [ -f .c4pc/pkgs-public/INDEX.sig ] || { echo "pkg-publish: the INDEX is not signed (PKG_SIGN)"; exit 1; }
+	python3 -I tools/test-mkpkg.py $(PKG_ARGS) | tail -3
+	rsync -a -e 'ssh -i $(PKG_SSH)' --exclude /INDEX --exclude /INDEX.sig .c4pc/pkgs-public/ $(DEST)
+	rsync -a -e 'ssh -i $(PKG_SSH)' .c4pc/pkgs-public/INDEX.sig .c4pc/pkgs-public/INDEX $(DEST)
+	rsync -a -e 'ssh -i $(PKG_SSH)' --delete .c4pc/pkgs-public/ $(DEST)
+	@echo "pkg-publish: $(DEST) has $$(grep -c '^name: ' .c4pc/pkgs-public/INDEX) packages"
+.PHONY: c4ix-pkgs test-pkgs-build test-pkg test-pkg-net pkg-repo pkg-publish
 c4pc.elf: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_SRC)/pc/pc.c $(C4PC_SRC)/pc/screen.c $(C4PC_SRC)/pc/sb16.c $(C4PC_SRC)/pc/hda.c $(C4PC_SRC)/pc/es137x.c $(C4PC_SRC)/pc/e1000.c $(C4PC_SRC)/pc/store.c $(C4PC_SRC)/pc/ata.c $(C4PC_SRC)/pc/acpi.c $(C4PC_SRC)/pc/ap.c $(C4PC_SRC)/pc/vmware.c $(C4PC_SRC)/pc/vbox.c $(C4PC_SRC)/pc/hv.c $(C4PC_SRC)/pc/aptramp.S $(C4PC_SRC)/pc/libc.c \
 		$(C4PC_SRC)/pc/boot.S $(C4PC_SRC)/pc/link.ld $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c
 	gcc $(C4PC_BARE_CFLAGS) -nostdlib -no-pie -Wl,-T,$(C4PC_SRC)/pc/link.ld -Wl,--build-id=none \
@@ -3656,6 +3675,11 @@ C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu blk
 	cp .c4pc/bin/c4ix-desktop.c4r .c4pc/bin/c4ix-pkg.c4r .c4pc/add/
 	@# nettest named in /bin as libc's other tests are, unless the images' manifest has it
 	awk -v add="$(C4PC_IX_NEW) vmd pkg busybox busybox-mmu dropbearmulti sftp-server$$(grep -q 'c4ix-nettest\.c4r' $(C4PC_IMAGES)/disk/c4ix.vfs.txt || echo ' nettest')" '/^BIN_ALL = /{n=split(add,w," "); for(i=1;i<=n;i++) if ((" " $$0 " ") !~ (" " w[i] " ")) $$0 = $$0 " " w[i]} {print}' $(C4PC_IMAGES)/disk/c4ix.vfs.txt > .c4pc/add/c4ix.vfs.txt
+	@# /etc/pkg.conf (pkg's repositories), where the images' manifest has none
+	grep -q 'pkg.conf: c4ix-pkg.conf' .c4pc/add/c4ix.vfs.txt || { printf '%s\n' '# /etc/pkg.conf: where pkg finds packages (docs/c4ix-packages.md)' 'repo /mnt/c4pc/pkgs' > .c4pc/add/c4ix-pkg.conf; \
+	  cp $(SRCS)/c4ix/pkg-keys/c4pkg.pub .c4pc/add/c4ix-c4pkg.pub; \
+	  awk '{print} /^\t\tshadow: c4ix-shadow$$/{print "\t\tpkg.conf: c4ix-pkg.conf"; print "\t\tpkg/:"; print "\t\t\tkeys/:"; print "\t\t\t\tc4pkg.pub: c4ix-c4pkg.pub"}' \
+	    .c4pc/add/c4ix.vfs.txt > .c4pc/add/c4ix.vfs.txt.new && mv .c4pc/add/c4ix.vfs.txt.new .c4pc/add/c4ix.vfs.txt; }
 	@# and the sizes C4IX's VFS believes until it reads a file: the new ones'
 	python3 $(C4PC_SRC)/pc/disksizes.py $(C4PC_IMAGES)/disk/c4ix.sizes .c4pc/add > .c4pc/add/c4ix.sizes.new
 	mv .c4pc/add/c4ix.sizes.new .c4pc/add/c4ix.sizes
@@ -3688,11 +3712,15 @@ C4PC_DOS ?= $(abspath $(C4PC_IMAGES)/../../../libjs/images/dos)
 # Hyper-V (generation 1) and real PCs with a BIOS. GRUB_MKRESCUE: one
 # with the i386-pc modules (~/opt/pctools/bin/grub-mkrescue-pc on helios).
 GRUB_MKRESCUE ?= $(shell command -v grub-mkrescue-pc || echo grub-mkrescue)
-c4pc.iso: c4pc.elf c4pc64.elf .c4pc/diskz.tar .c4pc/kernel/c4ix32.c4r $(C4PC_IMAGES_DEP) $(C4PC_SRC)/pc/grub.cfg \
+c4pc.iso: c4pc.elf c4pc64.elf .c4pc/diskz.tar .c4pc/kernel/c4ix32.c4r $(C4PC_IMAGES_DEP) $(C4PC_SRC)/pc/grub.cfg tools/mkpkg.py $(wildcard pkgs/*.txt) \
           .c4pc/grub/c4pc-core.img $(C4PC_SRC)/pc/grub-disk.cfg $(C4PC_ISO64) .c4pc/c4dos.tar
 	rm -rf .c4pc/iso && mkdir -p .c4pc/iso/boot/grub .c4pc/iso/boot/images
 	cp c4pc.elf c4pc64.elf .c4pc/kernel/c4ix32.c4r .c4pc/iso/boot/
 	cp .c4pc/diskz.tar .c4pc/iso/boot/disk.tar
+	@# the packages that may be passed on (docs/c4ix-packages.md): /pkgs, which
+	@# /etc/pkg.conf names as /mnt/c4pc/pkgs and the installer installs from
+	$(MAKE) c4ix-pkgs
+	cp -a .c4pc/pkgs-public .c4pc/iso/pkgs
 	@# the 64-bit system (docs/c4pc-64.md): its machine, kernel and disk
 	cp c4pcw64.elf .c4pc/disk64.tar .c4pc/iso/boot/ && cp .c4pc/disk64/c4ix.c4r .c4pc/iso/boot/c4ix64.c4r
 	@# ... and the menu install writes for it where the word is 64 bits (install.c)
@@ -3878,6 +3906,11 @@ PHONY += test-c4pc-nicload
 test-c4pc-instbr: c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-instbr.sh
 PHONY += test-c4pc-instbr
+# the installer's engine (install -a, --probe; plan-installer.md): two
+# disks, the 32-bit and 64-bit systems, an upgrade, its refusals
+test-c4pc-install: c4pc.elf c4pcw64.elf c4pc.iso
+	bash $(C4PC_SRC)/test-c4pc-install.sh
+PHONY += test-c4pc-install
 
 # C4IX (docs/c4ix-design.md): the c4lc-compiled OS. Each module is
 # preprocessed, compiled to a .c4o object with full optimization, and

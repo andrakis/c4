@@ -11,6 +11,7 @@
 //   unixtest child ARGS   what it execs: prints ARGS and $GREETING, exits 10 + argc
 //   unixtest sleep MS     sleeps, then exits 3
 //   unixtest fd N         says whether descriptor N is open
+//   unixtest statvfs PATH statvfs and fstatvfs of PATH, and whether they agree (F4)
 //
 // Busybox's NOMMU code is the model for the vfork cases: the parent
 // flushes stdio first; the child calls only execve, _exit and the plain
@@ -28,6 +29,7 @@
 #include <sys/time.h>
 #include <signal.h>
 #include <poll.h>
+#include <sys/statvfs.h>
 
 int ukill(int pid, int sig);       // libc4ix's, in libc.c4s; kill() is M7d's
 int ucloexec(int fd, int on);      // fcntl(F_SETFD) is M7d's
@@ -330,6 +332,37 @@ static void test_modes() {
     unlink("/tmp/um"); unlink("/tmp/umd");
 }
 
+// the *at calls from a directory's fd, O_CLOEXEC, dup3 and pipe2 (F4,
+// docs/c4ix-files.md)
+static void test_at() {
+    struct stat a;
+    char buf[64];
+    int d, fd, r1, r2, r3, r4, r5, r6, r7, p[2], c;
+    mkdir("/tmp/ua", 493);
+    mkdir("/tmp/ua/sub", 493);
+    d = open("/tmp/ua", O_RDONLY | O_DIRECTORY);
+    fd = openat(d, "f", O_WRONLY | O_CREAT, 420);
+    write(fd, "at", 2);
+    close(fd);
+    r1 = fstatat(d, "f", &a, 0) == 0 && a.st_size == 2;
+    r2 = mkdirat(d, "m", 493) == 0 && stat("/tmp/ua/m", &a) == 0;
+    r3 = renameat(d, "f", d, "sub/g") == 0 && stat("/tmp/ua/sub/g", &a) == 0;
+    r4 = linkat(d, "sub/g", d, "h", 0) == 0 && stat("/tmp/ua/h", &a) == 0 && a.st_nlink == 2;
+    r5 = symlinkat("h", d, "l") == 0 && readlinkat(d, "l", buf, 63) == 1;
+    r6 = faccessat(d, "h", 0, 0) == 0 && fchmodat(d, "h", 384, 0) == 0 && stat("/tmp/ua/h", &a) == 0 && (a.st_mode & 4095) == 384;
+    r7 = unlinkat(d, "m", AT_REMOVEDIR) == 0 && unlinkat(d, "l", 0) == 0 && stat("/tmp/ua/m", &a) < 0;
+    printf("at: openat and fstatat %d, mkdirat %d, renameat %d, linkat %d, symlinkat and readlinkat %d, faccessat and fchmodat %d, unlinkat %d\n",
+           r1, r2, r3, r4, r5, r6, r7);
+    fd = open("/tmp/ua/h", O_RDONLY | O_CLOEXEC);
+    c = (fcntl(fd, F_GETFD) & FD_CLOEXEC) != 0;
+    r1 = dup3(fd, 20, O_CLOEXEC) == 20 && (fcntl(20, F_GETFD) & FD_CLOEXEC);
+    r2 = dup3(fd, fd, 0) < 0 && errno == EINVAL;
+    r3 = pipe2(p, O_NONBLOCK | O_CLOEXEC) == 0 && read(p[0], buf, 1) < 0 && errno == EAGAIN && (fcntl(p[1], F_GETFD) & FD_CLOEXEC);
+    printf("cloexec: open %d, dup3 %d, dup3 of an fd onto itself EINVAL %d, pipe2 non-blocking and cloexec %d\n", c, r1 != 0, r2, r3 != 0);
+    close(fd); close(20); close(p[0]); close(p[1]); close(d);
+    unlink("/tmp/ua/h"); unlink("/tmp/ua/sub/g"); unlink("/tmp/ua/sub"); unlink("/tmp/ua");
+}
+
 static void test_truncate() {
     struct stat st;
     char b[16];
@@ -581,8 +614,20 @@ static void test_poll_eintr() {
     close(p[1]);
 }
 
+// unixtest statvfs PATH (F4): statvfs and fstatvfs of PATH, and whether they agree
+static int statvfs_main(char *path) {
+    struct statvfs sv1, sv2;
+    int fd;
+    fd = open(path, O_RDONLY);
+    if (statvfs(path, &sv1) < 0 || fd < 0 || fstatvfs(fd, &sv2) < 0) { printf("statvfs %s: failed, errno %d\n", path, errno); return 1; }
+    printf("statvfs %s: blocks %d free %d, fstatvfs the same %d\n", path, (int)sv1.f_blocks, (int)sv1.f_bfree,
+           sv1.f_blocks == sv2.f_blocks && sv1.f_bsize == sv2.f_bsize && sv1.f_fsid == sv2.f_fsid);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     int ok;
+    if (argc >= 3 && !strcmp(argv[1], "statvfs")) return statvfs_main(argv[2]);
     if (argc >= 2 && !strcmp(argv[1], "child")) return child_main(argc, argv);
     if (argc >= 3 && !strcmp(argv[1], "sleep")) { usleep(atoi(argv[2]) * 1000); return 3; }
     if (argc >= 3 && !strcmp(argv[1], "fd")) {
@@ -598,6 +643,7 @@ int main(int argc, char **argv) {
     test_rename();
     test_symlink();
     test_modes();
+    test_at();
     test_truncate();
     test_waitpid();
     test_vfork();

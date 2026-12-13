@@ -586,15 +586,19 @@ static int sys_fdgive(struct task *t, int pid, int fd, int to) {
     return to;
 }
 
-int sys_pipe(int *fds) {
+int sys_pipe(int *fds) { return sys_pipe2(fds, 0); }
+// ... with FLAGS (F4: pipe2): C4IX_O_NONBLOCK on both ends, C4IX_O_CLOEXEC
+int sys_pipe2(int *fds, int flags) {
     struct vnode *vn;
     struct task *t;
-    int r, w;
+    int r, w, nb;
 
     t = sched_current();
+    nb = flags & C4IX_O_NONBLOCK;
     if (!(vn = vfs_pipe())) return -1;
-    if ((r = fd_open_vnode(t, vn, C4IX_O_RDONLY)) < 0) return -1;
-    if ((w = fd_open_vnode(t, vn, C4IX_O_WRONLY)) < 0) { fd_close(t, r); return -1; }
+    if ((r = fd_open_vnode(t, vn, C4IX_O_RDONLY | nb)) < 0) return -1;
+    if ((w = fd_open_vnode(t, vn, C4IX_O_WRONLY | nb)) < 0) { fd_close(t, r); return -1; }
+    if (flags & C4IX_O_CLOEXEC) { FDT(t)->fdcloexec[r] = 1; FDT(t)->fdcloexec[w] = 1; }
     fds[0] = r;
     fds[1] = w;
     return 0;
@@ -1543,6 +1547,7 @@ static int sys_args_ok(int num, int *args) {
     case SYS_READ:     return uaccess(args[1], args[2] > SYS_STEP ? SYS_STEP : args[2], 1);
     case SYS_OPEN:     return ustrlen((char *)args[0]) >= 0;
     case SYS_PIPE:     return uaccess(args[0], 2 * sizeof(int), 1);
+    case SYS_FDPATH:   return args[2] > 0 && uaccess(args[1], args[2], 1);
     case SYS_TASKINFO: return uaccess(args[1], TASKINFO_WORDS * sizeof(int), 1);
     case SYS_CPUSTAT:  return uaccess(args[0], sizeof(struct cpustat), 1) &&
                               uaccess(args[1], args[2] * sizeof(struct cpustat_task), 1);
@@ -1627,11 +1632,22 @@ int sys_dispatch(int num, int *args) {
     // MBR, boot loader and system partition
     case SYS_BLKIO:    return blk_user(args[0] & 255, args[1], ((args[0] >> 16) & 255) + 1, (char *)args[2], (args[0] & 256) ? 1 : 0);
     // args[2]: a mode for what O_CREAT makes, with C4IX_MODE_GIVEN (F3)
-    case SYS_OPEN:     return sys_open2((char *)args[0], args[1], (args[2] & C4IX_MODE_GIVEN) ? args[2] & 4095 & ~task_umask(t) : 0 - 1);
+    // ... and C4IX_O_CLOEXEC, the fd made closed at exec (F4)
+    case SYS_OPEN:
+        ns = sys_open2((char *)args[0], args[1] & ~C4IX_O_CLOEXEC, (args[2] & C4IX_MODE_GIVEN) ? args[2] & 4095 & ~task_umask(t) : 0 - 1);
+        if (ns >= 0 && t && (args[1] & C4IX_O_CLOEXEC)) FDT(t)->fdcloexec[ns] = 1;
+        return ns;
     case SYS_CLOSE:    return sys_close(args[0]);
     case SYS_DUP:      return sys_dup(args[0]);
-    case SYS_DUP2:     return sys_dup2(args[0], args[1]);
-    case SYS_PIPE:     return sys_pipe((int *)args[0]);
+    // dup3 and pipe2's flags (F4): C4IX_O_CLOEXEC, and a pipe's C4IX_O_NONBLOCK
+    case SYS_DUP2:
+        if ((ns = sys_dup2(args[0], args[1])) >= 0 && t && (args[2] & C4IX_O_CLOEXEC)) FDT(t)->fdcloexec[ns] = 1;
+        return ns;
+    case SYS_PIPE:     return sys_pipe2((int *)args[0], args[1]);
+    // what an fd is open on, as a path (F4: the *at calls, fstatvfs)
+    case SYS_FDPATH:
+        if (!t || !(f = fd_get(t, args[0]))) return -9;      // EBADF
+        return args[2] > 0 ? vfs_vnpath(f->vn->parent || f->vn == vfs_root() ? f->vn : 0, (char *)args[1], args[2]) : -34;
     case SYS_CYCLES:   return __c4_cycles();
     case SYS_TASKINFO: return sys_taskinfo(args[0], (int *)args[1]);
     case SYS_CPUSTAT:

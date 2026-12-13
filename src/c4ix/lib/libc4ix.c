@@ -176,6 +176,7 @@ int uumask(int mask)                   { return __c4ix_syscall(SYS_UMASK, mask, 
 int uchmod(char *path, int mode)       { return __c4ix_syscall(253, (int)path, mode, 0); }      // SYS_CHMOD
 int ufchmod(int fd, int mode)          { return __c4ix_syscall(253, fd, mode, 1); }
 int uchown(char *path, int uid, int gid, int flags) { return __c4ix_syscall4(SYS_CHOWN, (int)path, uid, gid, flags); }
+int ufdpath(int fd, char *buf, int len) { return __c4ix_syscall(SYS_FDPATH, fd, (int)buf, len); }
 
 // ---- the calendar (UTC: C4IX keeps no time zone) ----
 // days to the date and back, H. Hinnant's civil_from_days and

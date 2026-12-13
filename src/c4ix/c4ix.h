@@ -106,6 +106,8 @@ enum {
     SYS_WRITE = 200, SYS_READ = 201, SYS_OPEN = 202, SYS_CLOSE = 203,
     SYS_EXIT = 204, SYS_YIELD = 205, SYS_SPAWN = 206, SYS_WAIT = 207,
     SYS_SBRK = 208, SYS_GETPID = 209,
+    // SYS_DUP2's args[2] and SYS_PIPE's args[1] (F4: dup3, pipe2):
+    // C4IX_O_CLOEXEC, and for a pipe C4IX_O_NONBLOCK, on what they make
     SYS_DUP = 210, SYS_DUP2 = 211, SYS_PIPE = 212,
     SYS_CYCLES = 213, SYS_TASKINFO = 214,
     SYS_CHDIR = 215, SYS_MKDIR = 216, SYS_GETCWD = 217, SYS_READDIR = 218,
@@ -272,7 +274,12 @@ enum {
     // 1; args[1] the uid, args[2] the gid, -1 leaving one as it is; args[3]
     // 2 a symbolic link at the end not followed. 0, or -errno
     SYS_CHOWN = 289,
-    SYS_TOP = 290          // one past the last: sched_trap's range check
+    // the path from the task's "/" of what fd args[0] is open on (F4: the
+    // *at calls' directory, fstatvfs; vfs_vnpath) into args[1], at most
+    // args[2] bytes with the 0: its length, or -errno (EBADF; ENOENT for a
+    // pipe, a socket, or a file since removed)
+    SYS_FDPATH = 290,
+    SYS_TOP = 291          // one past the last: sched_trap's range check
 };
 // SYS_TTY's operations. On an fd: whether it is a pty's slave (1) or
 // master (2), 0 neither; its termios, TW_WORDS words at args[2] (TW_*), read
@@ -366,6 +373,7 @@ int  sys_close(int fd);
 int  sys_dup(int fd);
 int  sys_dup2(int oldfd, int newfd);
 int  sys_pipe(int *fds);                 // fds[0] read end, fds[1] write end
+int  sys_pipe2(int *fds, int flags);     // ... C4IX_O_NONBLOCK, C4IX_O_CLOEXEC (F4)
 int  sys_taskinfo(int index, int *out);  // 1 if that slot exists
 int  sys_chdir(char *path);
 int  sys_mkdir(char *path);
@@ -430,7 +438,9 @@ enum {
     // libc's values (libc.h), so its open() passes them straight through.
     C4IX_O_APPEND = 4096, C4IX_O_EXCL = 8192,
     // a terminal opened is not made the caller's controlling one (libc's too)
-    C4IX_O_NOCTTY = 16384
+    C4IX_O_NOCTTY = 16384,
+    // the fd made is closed at exec (F4: Linux's number; SYS_CLOEXEC's byte)
+    C4IX_O_CLOEXEC = 524288
 };
 
 // File positions and sizes (docs/c4ix-lfs.md): 64 bits where C4IX_LFS is
@@ -549,6 +559,7 @@ int          vfs_symlink(char *target, char *path);
 int          vfs_readlink(char *path, char *buf, int len);
 int          vfs_lstat(char *path, int *out, int n);
 int          vfs_realpath(char *path, char *buf, int len);
+int          vfs_vnpath(struct vnode *vn, char *buf, int len);   // ... of VN (SYS_FDPATH)
 // the times of the file PATH names, or VN's (SYS_UTIME: TV's four words).
 // 0, or -errno
 int          vfs_utime(struct vnode *vn, char *path, int *tv, int nofollow);

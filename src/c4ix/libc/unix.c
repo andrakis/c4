@@ -132,7 +132,7 @@ int open(char *path, int flags, ...) {
     if ((flags & O_DIRECTORY) && stat(path, &s) == 0 && !S_ISDIR(s.st_mode)) return fail(ENOTDIR);
     // O_NOFOLLOW: a symbolic link at the end is not opened through
     if ((flags & O_NOFOLLOW) && ulstat2(path, st, 1) == 0 && st[0] == 4) return fail(ELOOP);
-    fd = uopen3(path, flags & (O_ACCMODE | O_CREAT | O_TRUNC | O_NONBLOCK | O_APPEND | O_EXCL | O_NOCTTY), mode);
+    fd = uopen3(path, flags & (O_ACCMODE | O_CREAT | O_TRUNC | O_NONBLOCK | O_APPEND | O_EXCL | O_NOCTTY | O_CLOEXEC), mode);
     if (fd >= 0) return fd;
     if ((flags & O_EXCL) && (flags & O_CREAT) && ulstat2(path, st, 1) == 0) return fail(EEXIST);
     if (ustat(path, st) == 0) return fail(EACCES);

@@ -46,6 +46,7 @@ run () {   # run BITS: the session, then the checks
     'ln -s f1 lk' 'busybox chown -h 7:8 lk' 'echo == lchown' 'busybox stat -c "%u %g" lk' 'echo == lfile' 'busybox stat -c "%u %g" f1' \
     'echo x > /tmp/r' 'busybox chown 5:6 /tmp/r' 'busybox chmod 640 /tmp/r' 'echo == ram' 'busybox stat -c "%a %u %g" /tmp/r' \
     'echo == lsown' 'ls -l f1' \
+    'echo == fstatvfs' 'unixtest statvfs /mnt/a/f1' \
     'cd /' 'umount /mnt/a' 'mount hd0 /mnt/a' 'echo == again' 'busybox stat -c "%a %u %g" /mnt/a/f1' \
     'umount /mnt/a' 'exit' > $W/in$bits.txt
   if [ $bits = 32 ]; then
@@ -65,6 +66,9 @@ run () {   # run BITS: the session, then the checks
   [ "$(after $o lchown)" = "7 8" ] && [ "$(after $o lfile)" = "1000 100" ] && ok "$b chown -h: the link's own, its file left" || bad "$b chown -h: $(after $o lchown) / $(after $o lfile)"
   [ "$(after $o ram)" = "640 5 6" ] && ok "$b in the RAM too" || bad "$b in the RAM: $(after $o ram)"
   after $o lsown | grep -qE '^-rwsr-xr-x +1 1000 +100 ' && ok "$b ls -l: the owner and group" || bad "$b ls -l's owner: $(after $o lsown)"
+  if [ $bits = 32 ]; then
+    after $o fstatvfs | grep -qE '^statvfs /mnt/a/f1: blocks 4[0-9][0-9][0-9] free [0-9]+, fstatvfs the same 1$' && ok "$b fstatvfs of a disk's file: the disk's counts, as statvfs's (F4)" || bad "$b fstatvfs: $(after $o fstatvfs)"
+  fi
   [ "$(after $o again)" = "4755 1000 100" ] && ok "$b mounted again: the disk kept them" || bad "$b after a new mount: $(after $o again)"
   dbg "stat /f1" | grep -q "Mode:  04755" && dbg "stat /f1" | grep -qE "User: +1000 +Group: +100" && dbg "stat /f2" | grep -qE "User: +70000 +Group: +70001" &&
     ok "$b debugfs: the inodes' modes and ids, high halves too" || bad "$b debugfs: $(dbg 'stat /f2' | grep -E 'User|Mode')"

@@ -208,7 +208,8 @@ void perror(char *s);
 enum { O_RDONLY = 0, O_WRONLY = 1, O_RDWR = 2, O_ACCMODE = 3,
        O_CREAT = 256, O_TRUNC = 512, O_NONBLOCK = 2048, O_APPEND = 4096, O_EXCL = 8192,
        O_NOCTTY = 16384,        // a terminal opened is not made the caller's own (a pty's)
-       O_DIRECTORY = 65536 };   // libc's alone (open: a directory, or ENOTDIR)
+       O_DIRECTORY = 65536,     // libc's alone (open: a directory, or ENOTDIR)
+       O_CLOEXEC = 524288 };    // the fd closed at exec (Linux's number; F4)
 // the old names for O_NONBLOCK, System V's and BSD's (nano, ncurses)
 #define O_NDELAY O_NONBLOCK
 #define FNDELAY  O_NONBLOCK
@@ -443,6 +444,25 @@ int  fstat(int fd, struct stat *st);
 #define UTIME_OMIT 1073741822     // (1 << 30) - 2
 #define AT_FDCWD (-100)
 #define AT_SYMLINK_NOFOLLOW 256
+// the *at calls' other flags (Linux's): unlinkat a directory, linkat
+// following a link, fstatat of DIRFD itself with "", faccessat's ids
+#define AT_REMOVEDIR 512
+#define AT_EACCESS 512
+#define AT_SYMLINK_FOLLOW 1024
+#define AT_EMPTY_PATH 4096
+// The *at calls (posix.c, F4): PATH from the directory DIRFD is open on
+// (SYS_FDPATH), or as it is when absolute or DIRFD is AT_FDCWD
+int  openat(int dirfd, char *path, int flags, ...);
+int  fstatat(int dirfd, char *path, struct stat *st, int flags);
+int  unlinkat(int dirfd, char *path, int flags);
+int  mkdirat(int dirfd, char *path, mode_t mode);
+int  renameat(int olddirfd, char *oldpath, int newdirfd, char *newpath);
+int  linkat(int olddirfd, char *oldpath, int newdirfd, char *newpath, int flags);
+int  faccessat(int dirfd, char *path, int mode, int flags);
+int  fchmodat(int dirfd, char *path, mode_t mode, int flags);
+// dup2 and pipe with flags (F4): O_CLOEXEC, and a pipe's O_NONBLOCK
+int  dup3(int oldfd, int newfd, int flags);
+int  pipe2(int *fds, int flags);
 int  futimens(int fd, struct timespec *times);
 int  utimensat(int dirfd, char *path, struct timespec *times, int flags);
 

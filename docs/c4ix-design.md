@@ -959,6 +959,9 @@ with nothing shown). On one CPU, a spinner at -3 beside one at 0 gets
     `uid` and `gid` (a disk's inode's, all 32 bits) and `SYS_CHOWN` 289;
     stored and said by stat (`ST_UID`, `ST_GID`), checked by nothing until
     plan-users' U. docs/c4ix-files.md.
+  - *Descriptors and the `*at` calls* (2026-12-13, F4): `SYS_FDPATH` 290,
+    an fd's path, under libc's `openat`, `fstatat`, `unlinkat` and the rest,
+    and `fstatvfs`; `O_CLOEXEC` on open, and `dup3`'s and `pipe2`'s flags.
   - *`SYS_FTRUNCATE(fd, len)`*, and libc's `truncate` over it; and real
     `O_APPEND` and `O_EXCL` in `sys_open`, where libc used to read a file
     in and write it back to append.

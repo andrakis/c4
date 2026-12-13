@@ -1242,7 +1242,8 @@ check(until(() => has(/^ls: \d+ functions?, [\d,]+ words of code, a map of \d+ f
 {
   // the libraries' functions follow its own in the list, and a call into one goes there
   const own = ['ls_dir', 'main'];
-  check(listed().length > 10 && own.every(n => listed().indexOf(n) >= 0 && listed().indexOf(n) < 2), "the libraries' functions are listed after its own", listed().slice(0, 12).join(' '));
+  // (before libc4ix's syscall gate, whatever else ls has of its own)
+  check(listed().length > 10 && own.every(n => listed().indexOf(n) >= 0 && listed().indexOf(n) < listed().indexOf('__c4ix_syscall')), "the libraries' functions are listed after its own", listed().slice(0, 12).join(' '));
   // ls_dir calls into the libraries near its top: PgDn until one is in view
   clickText('ls_dir', all => all.filter(t => t.x < codeHdr().x - 8).pop());
   until(() => has(/^ls_dir \(/));

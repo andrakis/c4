@@ -1490,10 +1490,22 @@ int vfs_readlink(char *path, char *buf, int len) {
 // length, or -errno (ERANGE: BUF is too small). Its names are counted up to
 // the root first, then written from the end back.
 int vfs_realpath(char *path, char *buf, int len) {
-    struct vnode *vn, *p, *top;
-    int k, j, n, e, depth;
+    struct vnode *vn;
+    int e;
     sched_lock();
     if (!(vn = vfs_walk3(path, 0, 0, 1, &e))) { sched_unlock(); return 0 - e; }
+    e = vfs_vnpath(vn, buf, len);
+    sched_unlock();
+    return e;
+}
+// ... of VN, an entry in the tree: its names up to the task's "/" (F4:
+// SYS_FDPATH, what an fd is open on). -ENOENT for one with no name (a pipe,
+// a socket, a file removed), -ERANGE where BUF is too small
+int vfs_vnpath(struct vnode *vn, char *buf, int len) {
+    struct vnode *p, *top;
+    int k, j, n, depth;
+    sched_lock();
+    if (!vn) { sched_unlock(); return 0 - VE_NOENT; }
     top = vfs_troot();
     k = 0; depth = 0;
     p = vn;

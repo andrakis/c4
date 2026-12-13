@@ -805,8 +805,10 @@ int symlink(char *target, char *path) {
     return 0;
 }
 // ... DIRFD's: the working directory's, or any for an absolute PATH
+static char *at_path(int dirfd, char *path, char *buf);
 int symlinkat(char *target, int dirfd, char *path) {
-    if (path && path[0] != '/' && dirfd != AT_FDCWD) { errno = ENOSYS; return -1; }
+    char buf[PATH_MAX];
+    if (!(path = at_path(dirfd, path, buf))) return -1;
     return symlink(target, path);
 }
 
@@ -833,7 +835,8 @@ DIR *fdopendir(int fd) {
 // SYS_READLINK, which says -errno: EINVAL for what is no link); and
 // /proc/self/exe and /proc/N/exe, which read as links to the program
 int readlinkat(int dirfd, char *path, char *buf, int n) {
-    if (path && path[0] != '/' && dirfd != AT_FDCWD) { errno = ENOSYS; return -1; }
+    char pb[PATH_MAX];
+    if (!(path = at_path(dirfd, path, pb))) return -1;
     return readlink(path, buf, n);
 }
 int readlink(char *path, char *buf, int n) {
@@ -1053,8 +1056,9 @@ int lchown(char *path, uid_t uid, gid_t gid) {
 }
 int fchown(int fd, uid_t uid, gid_t gid) { return set_owner(0, fd, (int)uid, (int)gid, 1); }
 int fchownat(int dirfd, char *path, uid_t uid, gid_t gid, int flags) {
+    char pb[PATH_MAX];
     if (!path || !path[0]) { errno = ENOENT; return -1; }
-    if (path[0] != '/' && dirfd != AT_FDCWD) { errno = ENOSYS; return -1; }
+    if (!(path = at_path(dirfd, path, pb))) return -1;
     return set_owner(path, 0, (int)uid, (int)gid, flags & AT_SYMLINK_NOFOLLOW ? 2 : 0);
 }
 // the disks' dirty files and blocks written (SYS_SYNC): all of them, for
@@ -1135,10 +1139,11 @@ static int times_ok(struct timespec *ts) {
     return 1;
 }
 int utimensat(int dirfd, char *path, struct timespec *times, int flags) {
+    char pb[PATH_MAX];
     if (!times_ok(times) || (flags & ~AT_SYMLINK_NOFOLLOW)) { errno = EINVAL; return -1; }
     if (!path) { errno = EFAULT; return -1; }
-    if (path[0] != '/' && dirfd != AT_FDCWD) { errno = ENOSYS; return -1; }
     if (!path[0]) { errno = ENOENT; return -1; }
+    if (!(path = at_path(dirfd, path, pb))) return -1;
     return set_times(path, 0, times, flags & AT_SYMLINK_NOFOLLOW ? 2 : 0);
 }
 int futimens(int fd, struct timespec *times) {
@@ -1296,20 +1301,105 @@ int statvfs(char *path, struct statvfs *b) {
     b->f_namemax = 255;
     return 0;
 }
+int ufdpath(int fd, char *buf, int len);    // libc4ix's (F4): posix.c's alone
 int fstatvfs(int fd, struct statvfs *b) {
     struct stat st;
     char path[PATH_MAX];
-    int here, ok;
     if (fstat(fd, &st) < 0) { errno = EBADF; return -1; }
     if (st.st_dev != 4) return statvfs_ram(b);      // not a disk's (vfs.c: ST_DEV 4)
-    if (!S_ISDIR(st.st_mode)) { errno = ENOSYS; return -1; }
-    // a directory's name, through the working directory (as fdopendir)
-    if ((here = open(".", O_RDONLY | O_DIRECTORY)) < 0) return -1;
-    ok = fchdir(fd) == 0 && getcwd(path, PATH_MAX) != 0;
-    fchdir(here);
-    close(here);
-    if (!ok) { errno = EBADF; return -1; }
+    // a disk's file or directory: the disk its path is on (SYS_FDPATH, F4)
+    if (ufdpath(fd, path, PATH_MAX) < 0) { errno = ENOSYS; return -1; }
     return statvfs(path, b);
+}
+
+// ---- the *at calls (F4, docs/c4ix-files.md) ----
+//
+// PATH as it is when it starts with '/' or DIRFD is AT_FDCWD; else from the
+// directory DIRFD is open on (SYS_FDPATH), into BUF (PATH_MAX). 0 with errno
+// (EBADF, ENOTDIR, ENAMETOOLONG)
+static char *at_path(int dirfd, char *path, char *buf) {
+    struct stat st;
+    int n, k;
+    if (!path) { errno = EFAULT; return 0; }
+    if (path[0] == '/' || dirfd == AT_FDCWD) return path;
+    if (fstat(dirfd, &st) < 0) { errno = EBADF; return 0; }
+    if (!S_ISDIR(st.st_mode)) { errno = ENOTDIR; return 0; }
+    if ((n = ufdpath(dirfd, buf, PATH_MAX)) < 0) { errno = 0 - n; return 0; }
+    k = strlen(path);
+    if (!k) return buf;
+    if (n + 1 + k >= PATH_MAX) { errno = ENAMETOOLONG; return 0; }
+    if (n > 1) buf[n++] = '/';
+    memcpy(buf + n, path, k + 1);
+    return buf;
+}
+int openat(int dirfd, char *path, int flags, ...) {
+    char buf[PATH_MAX];
+    va_list ap;
+    va_list walk;
+    int mode;
+    mode = 0;
+    if (flags & O_CREAT) { va_start(ap, flags); walk = ap; mode = va_arg(walk, int); va_end(ap); }
+    if (!(path = at_path(dirfd, path, buf))) return -1;
+    return open(path, flags, mode);
+}
+int fstatat(int dirfd, char *path, struct stat *st, int flags) {
+    char buf[PATH_MAX];
+    if ((flags & AT_EMPTY_PATH) && path && !path[0]) return fstat(dirfd, st);
+    if (!(path = at_path(dirfd, path, buf))) return -1;
+    return (flags & AT_SYMLINK_NOFOLLOW) ? lstat(path, st) : stat(path, st);
+}
+int unlinkat(int dirfd, char *path, int flags) {
+    char buf[PATH_MAX];
+    struct stat st;
+    if (!(path = at_path(dirfd, path, buf))) return -1;
+    if (lstat(path, &st) < 0) return -1;
+    if (flags & AT_REMOVEDIR) {
+        if (!S_ISDIR(st.st_mode)) { errno = ENOTDIR; return -1; }
+        return rmdir(path);
+    }
+    if (S_ISDIR(st.st_mode)) { errno = EISDIR; return -1; }
+    return unlink(path);
+}
+int mkdirat(int dirfd, char *path, mode_t mode) {
+    char buf[PATH_MAX];
+    if (!(path = at_path(dirfd, path, buf))) return -1;
+    return mkdir(path, mode);
+}
+int renameat(int olddirfd, char *oldpath, int newdirfd, char *newpath) {
+    char b1[PATH_MAX], b2[PATH_MAX];
+    if (!(oldpath = at_path(olddirfd, oldpath, b1)) || !(newpath = at_path(newdirfd, newpath, b2))) return -1;
+    return rename(oldpath, newpath);
+}
+int linkat(int olddirfd, char *oldpath, int newdirfd, char *newpath, int flags) {
+    char b1[PATH_MAX], b2[PATH_MAX];
+    if (!(oldpath = at_path(olddirfd, oldpath, b1)) || !(newpath = at_path(newdirfd, newpath, b2))) return -1;
+    return link(oldpath, newpath);
+}
+int faccessat(int dirfd, char *path, int mode, int flags) {
+    char buf[PATH_MAX];
+    if (!(path = at_path(dirfd, path, buf))) return -1;
+    return access(path, mode);
+}
+int fchmodat(int dirfd, char *path, mode_t mode, int flags) {
+    char buf[PATH_MAX];
+    struct stat st;
+    if (!(path = at_path(dirfd, path, buf))) return -1;
+    // a link's own mode is not kept (Linux's EOPNOTSUPP)
+    if ((flags & AT_SYMLINK_NOFOLLOW) && lstat(path, &st) == 0 && S_ISLNK(st.st_mode)) { errno = EOPNOTSUPP; return -1; }
+    return chmod(path, mode);
+}
+// dup2 with O_CLOEXEC (F4, the kernel's SYS_DUP2 flags); dup3 refuses the same fd twice
+int dup3(int oldfd, int newfd, int flags) {
+    int r;
+    if (oldfd == newfd || (flags & ~O_CLOEXEC)) { errno = EINVAL; return -1; }
+    if ((r = __c4ix_sys(211, oldfd, newfd, flags & O_CLOEXEC)) < 0) { errno = EBADF; return -1; }
+    return r;
+}
+// a pipe with O_CLOEXEC and O_NONBLOCK on both ends (SYS_PIPE's flags)
+int pipe2(int *fds, int flags) {
+    if (flags & ~(O_CLOEXEC | O_NONBLOCK)) { errno = EINVAL; return -1; }
+    if (__c4ix_sys(212, (int)fds, flags, 0) < 0) { errno = EMFILE; return -1; }
+    return 0;
 }
 // /proc/loadavg's three averages
 double strtod(char *s, char **end);

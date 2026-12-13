@@ -22,9 +22,40 @@ The filesystems involved:
 | real file times, `utime` and friends, `touch`; the date from the network (`sntp`), `date -s` | RAM and disk (below) | F2, done |
 | modes on create, `umask`, `fchmod`, `chown`; stored and said | RAM and disk (below) | F3, done |
 | permission checks, users | not here: plan-ssh's U | U |
-| `O_CLOEXEC`, `dup3`, `pipe2`, the `*at` calls, `fstatvfs` on a disk's file | planned | F4 |
+| `O_CLOEXEC`, `dup3`, `pipe2`, the `*at` calls, `fstatvfs` on a disk's file | there (below) | F4, done |
 | `/dev/zero`, `/dev/full`, `/dev/tty` everywhere, `/dev/fd/N` | planned; `/dev/tty` and `/dev/stdin` are partly there (sys.c `sys_open`) | F5 |
 | `truncate`, `ftruncate`, `fsync`, `rename`, `getcwd`, `dup2`, sessions | there | — |
+
+## Descriptors and the `*at` calls (F4, 2026-12-13)
+
+**The kernel.**
+- `SYS_FDPATH` 290 gives the path, from the task's `/`, of what an fd is
+  open on (`vfs_vnpath`, the same names `realpath` walks back through).
+  A pipe or a socket has none (ENOENT).
+- `O_CLOEXEC` (524288, Linux's) on `SYS_OPEN` sets the new fd's
+  close-on-exec byte in the same call.
+- `SYS_DUP2`'s third argument and `SYS_PIPE`'s second are `dup3`'s and
+  `pipe2`'s flags: `O_CLOEXEC`, and for a pipe `O_NONBLOCK` on both ends.
+
+**libc.**
+- **The `*at` calls:** `openat`, `fstatat` (with `AT_SYMLINK_NOFOLLOW`, and
+  `AT_EMPTY_PATH`), `unlinkat` (with `AT_REMOVEDIR`), `mkdirat`,
+  `renameat`, `linkat`, `symlinkat`, `readlinkat`, `faccessat`,
+  `fchmodat`, `fchownat` and `utimensat`. They take a path from the
+  directory `DIRFD` is open on (`SYS_FDPATH`), or as it is when it is
+  absolute or `DIRFD` is `AT_FDCWD`.
+  - Two directory fds (`renameat`, `linkat`) each give their own path.
+  - A directory renamed while open is found at its new name. One removed
+    while open is not found at all (Linux's would still work).
+- `dup3` and `pipe2` are the kernel's flags; `dup3` of an fd onto itself
+  is EINVAL.
+- `fstatvfs` gives any file's disk, not a directory's alone (S7's ENOSYS).
+
+**Tests.**
+- **unixtest:** each `*at` call from a directory's fd, and `O_CLOEXEC`,
+  `dup3` and `pipe2(O_NONBLOCK | O_CLOEXEC)`.
+- **test-c4ix-modes:** `fstatvfs` of a disk's file gives the disk's counts,
+  as `statvfs` does (`unixtest statvfs PATH`).
 
 ## Modes and owners (F3, 2026-12-13)
 

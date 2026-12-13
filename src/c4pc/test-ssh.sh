@@ -31,7 +31,9 @@
 #     Ctrl-keys, a line wider than the terminal), a key line pasted as
 #     sshd add 'LINE' arriving whole, a paste of two lines with a quote open across them, the size
 #     (stty, top, resized under top), btop (ports/btop) in 24-bit colour
-#     with braille and resized under it, Ctrl+C on spin with the prompt back,
+#     with braille and resized under it, raycast built by C4IX's cc (no
+#     -conforming) with its 256-colour SGRs whole, Ctrl+C on spin with the
+#     prompt back,
 #     exit 5;
 #   - a wrong password is refused, three times and no more (MAX_AUTH_TRIES);
 #   - root locked (/etc/shadow-locked copied over /etc/shadow by a login):

@@ -1,0 +1,236 @@
+#!/bin/bash
+# test-pkg.sh [32|64|cd|qemu|desk|all] -- pkg, C4IX's packages (docs/c4ix-packages.md),
+# in C4IX on c4pc-host: the 32-bit system (c4pc-host) and the 64-bit one
+# (c4pc-host64w). make test-pkg.
+#
+# The packages (.c4pc/pkgs, make c4ix-pkgs) and this tree's pkg go on an
+# ext2 disk mke2fs makes (hd0, mounted at /mnt/r), with packages made to be
+# refused (pkgcheck.py extra); a blank ext2 disk is the target (hd1, /mnt/t)
+# that pkg -R fills, as the installer will. Afterwards debugfs reads the
+# target from here: every file a package names with its bytes, its links,
+# its records in /var/lib/pkg; and e2fsck finds the disk clean.
+#
+# 32 bits: list -a, search, info; -n and --progress (@need, @total, @pkg,
+# @progress, @done); games-text into the target with what it depends on;
+# list, files, owner, verify; refused: removing frotz-32 while zork needs
+# frotz, a package claiming frotz-32's file, a repository whose INDEX has
+# another SHA-256, a damaged package; a changed file found by verify and
+# kept by remove; zork and frotz-32 removed, their menu lines with them;
+# doom on the running system itself (/, the RAM): doom-32 and the
+# doom-shareware it recommends, both removed again.
+# 64 bits: vi and btop (vi-64, btop-64), doom refused (there is no
+# doom-64), doom-shareware (arch all) taken.
+set -u
+WHICH=${1:-all}
+IMAGES=${PKG_IMAGES:-${C4PC_IMAGES:-src/c4bb/images}}
+REPO=.c4pc/pkgs
+HERE=$(dirname "$0")
+W=.c4pc/pkgtest
+fail=0
+ok () { echo "  ok    $*"; }
+bad () { echo "  FAIL  $*"; fail=1; }
+if ! command -v mke2fs > /dev/null || ! command -v debugfs > /dev/null; then
+  echo "test-pkg: skipped, no e2fsprogs"; exit 0
+fi
+[ -f $REPO/INDEX ] || { echo "test-pkg: no $REPO/INDEX (make c4ix-pkgs)"; exit 1; }
+rm -rf $W && mkdir -p $W/repo
+for d in INDEX INDEX.sig ix32 ix64 all; do [ -e $REPO/$d ] && cp -al $REPO/$d $W/repo/; done
+python3 -I $HERE/pkgcheck.py extra $REPO $W/repo/extra > /dev/null || { echo "test-pkg: pkgcheck extra failed"; exit 1; }
+cp .c4pc/bin/c4ix-pkg.c4r $W/repo/pkg32.c4r
+# the key the packages' INDEX may be signed with (PKG_SIGN), for /etc/pkg/keys
+cp src/c4ix/pkg-keys/c4pkg.pub $W/repo/c4pkg.pub
+[ -f .c4pc/disk64/c4ix-pkg.c4r ] && cp .c4pc/disk64/c4ix-pkg.c4r $W/repo/pkg64.c4r
+mb=$(( $(du -sm $W/repo | cut -f1) * 5 / 4 + 32 ))
+mke2fs -q -t ext2 -b 4096 -d $W/repo $W/repo.img ${mb}M
+pk () { ls $REPO/*/"$1"_*.pkg | head -1; }
+KEYIN=('mkdir /etc/pkg' 'mkdir /etc/pkg/keys' 'cp /mnt/r/c4pkg.pub /etc/pkg/keys/c4pkg.pub')
+signed=no; [ -f $REPO/INDEX.sig ] && signed=yes
+grepo () { grep -qF -- "$2" $1; }
+
+run32 () {
+  echo "  ---   32 bits (c4pc-host, $IMAGES)"
+  mke2fs -q -t ext2 -b 1024 $W/t32.img 96M
+  printf '%s\n' 'mount hd0 /mnt/r' 'mount hd1 /mnt/t' 'cp /mnt/r/pkg32.c4r /bin/pkg' "${KEYIN[@]}" \
+    'pkg --repo /mnt/r list -a' 'pkg --repo /mnt/r search zork' 'pkg --repo /mnt/r info doom' \
+    'pkg -R /mnt/t --repo /mnt/r -n -P install games-text' \
+    'pkg -R /mnt/t --repo /mnt/r -P install games-text' \
+    'pkg -R /mnt/t list' 'pkg -R /mnt/t files zork' 'pkg -R /mnt/t owner /usr/games/bin/zork1' 'pkg -R /mnt/t verify' \
+    'pkg -R /mnt/t --repo /mnt/r install frotz-32' \
+    'pkg -R /mnt/t remove frotz-32' 'pkg -R /mnt/t remove games-text' 'pkg -R /mnt/t remove frotz-32' \
+    'pkg -R /mnt/t install /mnt/r/extra/conflict.pkg' \
+    'pkg -R /mnt/t --repo /mnt/r/extra/bad install doom-shareware' \
+    'pkg -R /mnt/t remove advent-32' 'pkg -R /mnt/t install /mnt/r/extra/damaged.pkg' \
+    'pkg -R /mnt/t --repo /mnt/r install advent' \
+    'echo changed > /mnt/t/usr/games/advent/advent.c4r' \
+    'pkg -R /mnt/t verify' 'pkg -R /mnt/t remove advent-32' \
+    'pkg -R /mnt/t remove zork' 'pkg -R /mnt/t remove frotz-32' \
+    'pkg -R /mnt/t --repo /mnt/r install zork' \
+    'pkg --repo /mnt/r install doom' 'echo ==A' 'pkg list' 'pkg owner /usr/games/doom/doom1.wad' 'pkg owner /usr/games/bin/doom' \
+    'pkg remove doom-32' 'echo ==B' 'pkg list' 'pkg remove doom-shareware' 'echo ==C' 'pkg list' 'echo ==D' \
+    'cd /' 'umount /mnt/t' 'umount /mnt/r' 'exit' > $W/in32.txt
+  timeout 1800 ./c4pc-host --mmu -m 192 -d $IMAGES/disk --disk $W/repo.img --disk $W/t32.img $IMAGES/c4ix32.c4r < $W/in32.txt > $W/out32.txt 2>&1
+  o=$W/out32.txt
+  tr -d '\r' < $o > $o.t && mv $o.t $o
+  grepo $o "i bsdgames-32:ix32" && grepo $o "i zork:all" && ok "list: what was installed, games-text's members" || bad "list"
+  if [ $signed = yes ]; then
+    grep -q "signature is wrong\|has no INDEX.sig\|a key /etc/pkg/keys has not\|/mnt/r is not signed" $o && bad "the packages' INDEX.sig (PKG_SIGN) against src/c4ix/pkg-keys/c4pkg.pub" \
+      || ok "the packages' INDEX.sig (PKG_SIGN) checks out against /etc/pkg/keys/c4pkg.pub"
+  fi
+  grep -qE "^  doom-32:ix32 .*Doom" $o && grep -qE "^  zork:all " $o && ok "list -a: the repository's, doom-32 and zork among them" || bad "list -a"
+  grep -qE "zork:all .*Zork I, II and III" $o && ok "search zork" || bad "search zork"
+  grep -qx "name: doom-32" $o && grep -qx "installed: no" $o && ok "info doom: doom-32's manifest (doom provided by it)" || bad "info doom"
+  grep -qE "^@need frotz-32 [^ ]+ ix32 [0-9]+$" $o && grep -qE "^@need zork [^ ]+ all [0-9]+$" $o && grep -qE "^@need games-text " $o \
+    && grep -qE "^@total [0-9]+$" $o && ok "-n -P: @need each, frotz-32 before the zork that needs it, and @total" || bad "-n -P"
+  grep -qE "^@pkg bsdgames-32 [0-9]+$" $o && grep -qE "^@progress [0-9]+ [0-9]+ /usr/games/bsdgames/" $o && grep -qx "@done games-text" $o \
+    && ok "-P: @pkg, @progress KB_DONE KB_TOTAL PATH, @done" || bad "-P lines"
+  awk '/^@progress/{d=$2; t=$3} END{exit !(d>0 && d<=t)}' $o && ok "-P: KB_DONE ends at most KB_TOTAL" || bad "-P: KB_DONE against KB_TOTAL"
+  grepo $o "/usr/games/frotz/data/zork1.z3" && grepo $o "/usr/games/bin/zork1" && ok "files zork: its files and its links" || bad "files zork"
+  grep -qx "zork" $o && ok "owner /usr/games/bin/zork1: zork" || bad "owner"
+  grepo $o "pkg: every file is as it was installed" && ok "verify: nothing changed" || bad "verify on a fresh install"
+  grepo $o "pkg: frotz-32 0-" && grepo $o "is installed already" && ok "install of what is there: said so, nothing done" || bad "installing what is installed"
+  grepo $o "frotz-32: games-text depends on it" && ok "remove frotz-32: refused, the group games-text depends on it" || bad "remove what a group needs"
+  grepo $o "frotz-32: zork depends on it" && ok "... and once games-text is gone, refused still: zork depends on frotz" || bad "remove what another needs"
+  grepo $o "/usr/games/frotz/frotz.c4r belongs to frotz-32" && ok "a package claiming frotz-32's file: refused" || bad "the conflicting package"
+  grepo $o "is not the package INDEX names" && ok "a package whose SHA-256 is not INDEX's: refused" || bad "INDEX's SHA-256"
+  grepo $o "the package is damaged" && ok "a damaged package: refused" || bad "the damaged package"
+  grepo $o "/usr/games/advent/advent.c4r has changed" && ok "verify: a changed file found" || bad "verify: the changed file"
+  grepo $o "kept /usr/games/advent/advent.c4r: changed since it was installed" && ok "remove: the changed file kept" || bad "remove: the changed file"
+  sec () { awk -v a="==$1" -v b="==$2" '$0==a{on=1;next} $0==b{on=0} on' $o; }
+  sec A B | grep -q "^i doom-32:ix32" && sec A B | grep -q "^i doom-shareware:all" && sec A B | grep -qx doom-shareware \
+    && sec A B | grep -qx doom-32 && ok "doom on the running system: doom-32 and the doom-shareware it recommends" || bad "doom on the running system"
+  ! sec B C | grep -q "doom-32" && sec B C | grep -q "^i doom-shareware:all" && ! sec C D | grep -q "doom" \
+    && ok "... removed one, then the other" || bad "removing doom-32, then doom-shareware"
+  echo; for p in bsdgames-32; do python3 -I $HERE/pkgcheck.py has $W/t32.img $(pk $p) || fail=1; done
+  grep -q "cannot link" $o && { grep "cannot link" $o | head -3; bad "a link not made"; } || ok "every link made"
+  for p in zork frotz-32; do python3 -I $HERE/pkgcheck.py has $W/t32.img $(pk $p) || fail=1; done
+  for p in games-text advent-32; do
+    python3 -I $HERE/pkgcheck.py gone $W/t32.img $(pk $p) > $W/gone.txt
+    grep -v "advent/advent.c4r is still there\|: 1 wrong\|OK$" $W/gone.txt | grep -q . && { cat $W/gone.txt; bad "$p: not all gone"; } || ok "$p: its files, links and records gone (a changed file kept)"
+  done
+  python3 -I $HERE/pkgcheck.py cat $W/t32.img /usr/games/advent/advent.c4r | grep -qx changed && ok "the changed file is still there" || bad "the kept file"
+  apps=$(python3 -I $HERE/pkgcheck.py cat $W/t32.img /etc/desktop.apps)
+  echo "$apps" | grep -q "^Games/BSD Games|Go Fish|fish$" && echo "$apps" | grep -q "^Games/Text Adventures|Zork I|zork1$" \
+    && ! echo "$apps" | grep -q "Open Adventure" && [ $(echo "$apps" | grep -c "Zork I|") = 1 ] \
+    && ok "/etc/desktop.apps: the BSD games' lines, zork's once (reinstalled), none of advent's" || bad "/etc/desktop.apps"
+  PATH=$PATH:/sbin e2fsck -fn $W/t32.img > $W/fsck32.txt 2>&1 && ok "e2fsck: the target is clean" || bad "e2fsck: $(tail -3 $W/fsck32.txt)"
+}
+
+run64 () {
+  echo "  ---   64 bits (c4pc-host64w, .c4pc/disk64)"
+  [ -f $W/repo/pkg64.c4r ] || { bad "no .c4pc/disk64/c4ix-pkg.c4r"; return; }
+  mke2fs -q -t ext2 -b 1024 $W/t64.img 32M
+  printf '%s\n' 'mount hd0 /mnt/r' 'mount hd1 /mnt/t' 'cp /mnt/r/pkg64.c4r /bin/pkg' "${KEYIN[@]}" \
+    'pkg -R /mnt/t --repo /mnt/r -P install vi btop' 'pkg -R /mnt/t --repo /mnt/r install doom' \
+    'pkg -R /mnt/t --repo /mnt/r install doom-shareware' 'pkg -R /mnt/t list' 'pkg -R /mnt/t verify' \
+    'cd /' 'umount /mnt/t' 'umount /mnt/r' 'exit' > $W/in64.txt
+  timeout 1800 ./c4pc-host64w --mmu -m 192 -d .c4pc/disk64 --disk $W/repo.img --disk $W/t64.img .c4pc/disk64/c4ix.c4r < $W/in64.txt > $W/out64.txt 2>&1
+  o=$W/out64.txt
+  tr -d '\r' < $o > $o.t && mv $o.t $o
+  grep -qx "@done vi-64" $o && grep -qx "@done btop-64" $o && ok "vi and btop: vi-64 and btop-64" || bad "vi and btop at 64 bits"
+  grepo $o "doom: no repository has it" && ok "doom: refused, there is no doom-64" || bad "doom at 64 bits"
+  grepo $o "i doom-shareware:all" && ok "doom-shareware, arch all: installed" || bad "doom-shareware at 64 bits"
+  echo; for p in vi-64 btop-64 doom-shareware; do python3 -I $HERE/pkgcheck.py has $W/t64.img $(pk $p) || fail=1; done
+  PATH=$PATH:/sbin e2fsck -fn $W/t64.img > $W/fsck64.txt 2>&1 && ok "e2fsck: the target is clean" || bad "e2fsck: $(tail -3 $W/fsck64.txt)"
+}
+
+# The install CD (c4pc.iso, make c4pc.iso): its /pkgs, the public packages,
+# which pkg finds as /mnt/c4pc/pkgs, mounting the disc itself as install
+# does; games-text from it into a blank target
+runcd () {
+  echo "  ---   the install CD's packages (c4pc.iso's /pkgs, mounted by pkg)"
+  if [ ! -f c4pc.iso ] || [ ! -f .c4pc/iso/pkgs/INDEX ]; then echo "  skip  no c4pc.iso with /pkgs here (make c4pc.iso)"; return; fi
+  mke2fs -q -t ext2 -b 1024 $W/tcd.img 64M
+  printf '%s\n' 'mount hd0 /mnt/r' 'mount hd1 /mnt/t' 'cp /mnt/r/pkg32.c4r /bin/pkg' "${KEYIN[@]}" \
+    'pkg --repo /mnt/c4pc/pkgs list -a' 'pkg -R /mnt/t --repo /mnt/c4pc/pkgs install games-text' 'pkg -R /mnt/t list' \
+    'cd /' 'umount /mnt/t' 'umount /mnt/r' 'exit' > $W/incd.txt
+  timeout 1800 ./c4pc-host --mmu -m 192 -d $IMAGES/disk --cdrom c4pc.iso --disk $W/repo.img --disk $W/tcd.img $IMAGES/c4ix32.c4r < $W/incd.txt > $W/outcd.txt 2>&1
+  o=$W/outcd.txt
+  tr -d '\r' < $o > $o.t && mv $o.t $o
+  grep -qE "^  bsdgames-32:ix32 " $o && grep -qE "^  doom-shareware:all " $o && ok "list -a from the CD: its packages (the disc mounted by pkg)" || bad "list -a from the CD"
+  grep -qE "^i bsdgames-32:ix32 " $o && grep -qE "^i zork:all " $o && ok "games-text installed from the CD" || bad "games-text from the CD"
+  echo; python3 -I $HERE/pkgcheck.py has $W/tcd.img $(pk bsdgames-32) || fail=1
+  PATH=$PATH:/sbin e2fsck -fn $W/tcd.img > $W/fsckcd.txt 2>&1 && ok "e2fsck: the target is clean" || bad "e2fsck: $(tail -3 $W/fsckcd.txt)"
+}
+
+# A c4pc machine: c4pc.elf in QEMU, booted as test-c4pc boots it (the
+# kernel, the boot disk and the commands as stdin, modules of the loader),
+# with c4pc.iso as its CD and a blank disk as hd0. pkg as the boot disk
+# has it (/bin/pkg, /etc/pkg.conf naming the CD's /pkgs): games-text from
+# the CD onto the disk, then doom on the running system, both removed
+runqemu () {
+  echo "  ---   on a c4pc machine (c4pc.elf in QEMU, the CD's packages)"
+  local Q=${QEMU:-$(command -v qemu-system-x86_64 || echo ~/opt/pctools/bin/qemu-system-x86_64)} kvm=
+  for f in c4pc.elf c4pc.iso .c4pc/kernel/c4ix32.c4r .c4pc/disk.tar .c4pc/iso/pkgs/INDEX; do
+    [ -f $f ] || { echo "  skip  no $f here (make c4pc.iso)"; return; }
+  done
+  [ -x "$Q" ] || { echo "  skip  no qemu-system-x86_64"; return; }
+  [ -w /dev/kvm ] && kvm="-accel kvm -cpu host"
+  tar -tf .c4pc/disk.tar | grep -q '^./c4ix-pkg.c4r$' || { bad "the boot disk (.c4pc/disk.tar) has no pkg"; return; }
+  mke2fs -q -t ext2 -b 1024 $W/tq.img 64M
+  printf '%s\n' 'cat /etc/pkg.conf' 'cat 2:.c4pc-drive' 'echo ==L' 'pkg list -a' 'echo ==M' 'mkdir /mnt/t' 'mount hd0 /mnt/t' 'pkg -R /mnt/t -P install games-text' 'pkg -R /mnt/t list' \
+    'pkg -R /mnt/t remove games-text' 'pkg -R /mnt/t remove zork' 'echo ==T' 'pkg -R /mnt/t list' 'echo ==U' 'cd /' 'umount /mnt/t' \
+    'pkg install doom' 'echo ==V' 'pkg list' 'echo ==W' 'pkg remove doom-32' 'pkg remove doom-shareware' 'echo ==X' 'pkg list' 'echo ==Y' 'exit' > $W/inq.txt
+  timeout 1800 "$Q" $kvm -machine vmport=off -m 1536 -display none -no-reboot -serial file:$W/serialq.txt \
+    -device isa-debug-exit,iobase=0xf4,iosize=4 -kernel c4pc.elf -append "-s --mmu -m 256" \
+    -drive file=$W/tq.img,format=raw,if=ide,index=0 -drive file=c4pc.iso,media=cdrom,if=ide,index=2,readonly=on \
+    -initrd ".c4pc/kernel/c4ix32.c4r,.c4pc/disk.tar drive,$W/inq.txt stdin" > $W/qemu.err 2>&1
+  o=$W/outq.txt
+  tr -d '\r' < $W/serialq.txt > $o
+  sec () { awk -v a="==$1" -v b="==$2" '$0==a{on=1;next} $0==b{on=0} on' $o; }
+  grep -qE "^  bsdgames-32:ix32 " $o && ok "pkg list -a: the CD's packages, through the boot disk's /etc/pkg.conf (the disc mounted by pkg)" || bad "list -a on c4pc"
+  grep -qx "@done games-text" $o && grep -qE "^i bsdgames-32:ix32 " $o && ok "games-text from the CD onto the machine's disk" || bad "games-text on c4pc"
+  sec T U | grep -q "^i bsdgames-32:ix32" && ! sec T U | grep -q "zork\|games-text" && ok "games-text and zork removed from it" || bad "removing on c4pc"
+  sec V W | grep -q "^i doom-32:ix32" && sec V W | grep -q "^i doom-shareware:all" && ! sec X Y | grep -q doom \
+    && ok "doom on the running c4pc, and removed" || bad "doom on the running c4pc"
+  echo; python3 -I $HERE/pkgcheck.py has $W/tq.img $(pk bsdgames-32) || fail=1
+  python3 -I $HERE/pkgcheck.py gone $W/tq.img $(pk zork) > $W/goneq.txt && ok "zork gone from the disk" || { cat $W/goneq.txt; bad "zork left on the disk"; }
+  PATH=$PATH:/sbin e2fsck -fn $W/tq.img > $W/fsckq.txt 2>&1 && ok "e2fsck: the machine's disk is clean" || bad "e2fsck: $(tail -3 $W/fsckq.txt)"
+}
+
+# The desktop (P4): c4pc-host with a display, booted from c4pc's boot disk
+# (.c4pc/disk.tar: this tree's desktop and pkg), the packages on hd0. Go >
+# Accessories opened (vi and btop listed); a Terminal; vi installed and
+# removed there (/bin/vi gone, its line out of /etc/desktop.apps); Go >
+# Accessories opened again, without restarting the desktop: btop, no vi.
+# The strings the display draws (--texts) say what each opening showed.
+rundesk () {
+  echo "  ---   the desktop's Go menu, read again when a package changes it"
+  for f in .c4pc/disk.tar .c4pc/kernel/c4ix32.c4r; do [ -f $f ] || { echo "  skip  no $f (make .c4pc/disk.tar)"; return; }; done
+  tar -tf .c4pc/disk.tar | grep -q '^./c4ix-pkg.c4r$' || { echo "  skip  the boot disk has no pkg"; return; }
+  # (the desktop's 800x600 here) Go at the taskbar's left; Accessories its
+  # 10th row (no hypervisor, no Install or Upgrade here: shell.c's
+  # start_items, GO_ROW 26, the menu 386 high over the 30 of the taskbar);
+  # the Terminal's icon the second (12 + 72 a row); a click is two packets.
+  # Late enough for the boot's root archive (its splash) and a shell's start
+  local ev=$W/desk-events.txt go="move 30 585" acc="move 100 416" away="move 600 150"
+  {
+    echo "8000 mouse"
+    echo "30000 $go"; echo "30100 packet 1 0 1"; echo "30150 packet 0 1 0"
+    echo "31000 $acc"; echo "31100 packet 1 0 1"; echo "31150 packet 0 1 0"
+    echo "32500 shot $W/desk-1.png"
+    echo "33000 $away"; echo "33100 packet 1 0 1"; echo "33150 packet 0 1 0"
+    echo "34000 move 40 115"; echo "34100 packet 1 0 1"; echo "34150 packet 0 1 0"; echo "34250 packet 1 0 1"; echo "34300 packet 0 -1 0"
+    echo "42000 type mount hd0 /mnt/r|"
+    echo "44000 type pkg --repo /mnt/r install vi|"
+    echo "64000 type pkg remove vi-32|"
+    echo "78000 shot $W/desk-term.png"
+    echo "79000 $go"; echo "79100 packet 1 0 1"; echo "79150 packet 0 1 0"
+    echo "80000 $acc"; echo "80100 packet 1 0 1"; echo "80150 packet 0 1 0"
+    echo "81500 shot $W/desk-2.png"
+    echo "82000 quit"
+  } > $ev
+  timeout 900 ./c4pc-host -s --mmu -m 256 --gui 800x600 --events $ev --texts $W/desk-texts.txt \
+    --tar .c4pc/disk.tar --disk $W/repo.img .c4pc/kernel/c4ix32.c4r --desktop > $W/desk.out 2> $W/desk.err
+  local t=$W/desk-texts.txt
+  # each opening of Accessories draws its rows together: the first's and the last's
+  local first last
+  first=$(grep -n " Resource Monitor (btop)$" $t | head -1 | cut -d: -f1)
+  last=$(grep -n " Resource Monitor (btop)$" $t | tail -1 | cut -d: -f1)
+  if [ -z "$first" ] || [ "$first" = "$last" ]; then bad "Go > Accessories was not drawn twice (desk-1.png, desk-2.png)"; return; fi
+  sed -n "$((first > 6 ? first - 6 : 1)),$((first + 6))p" $t | grep -q " Text Editor (vi)$" && ok "Go > Accessories at first: vi and btop" || bad "Go > Accessories at first has no vi"
+  sed -n "$((last - 6)),$((last + 6))p" $t | grep -q " Text Editor (vi)$" && bad "Go > Accessories after pkg remove vi-32 still lists vi" \
+    || ok "Go > Accessories after pkg remove vi-32, the desktop still running: btop, no vi"
+}
+
+case $WHICH in 32) run32 ;; 64) run64 ;; cd) runcd ;; qemu) runqemu ;; desk) rundesk ;; *) run32; run64; runcd; runqemu; rundesk ;; esac
+[ $fail = 0 ] && echo "test-pkg: OK" || { echo "test-pkg: FAILED (logs in $W)"; exit 1; }

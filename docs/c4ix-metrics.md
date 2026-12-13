@@ -59,7 +59,7 @@ Linux has none.
 | Metric | Labels | What |
 |---|---|---|
 | `node_uname_info` | sysname, release, version, machine, nodename, domainname | `C4IX`, `1`, the kernel image's id, `c4m32` or `c4m64`, the hostname |
-| `c4ix_kernel_info` | release, bits, image_kb, image_id, flags | `/proc/version`, and the processors' flags from `/proc/cpuinfo` (`hrt signals float fpu protected smp mmu disks`) |
+| `c4ix_kernel_info` | release, bits, image_kb, image_id, flags | `/proc/version`, and the processors' flags from `/proc/cpuinfo` (`hrt signals float fpu protected smp mmu lm disks`; `lm`: the PC's processor has long mode) |
 | `node_time_seconds` | | the machine's clock (none where it has no date) |
 | `node_boot_time_seconds` | | when it booted: the clock minus the uptime |
 | `c4ix_uptime_seconds` | | seconds since the kernel started |

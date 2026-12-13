@@ -16,50 +16,73 @@ extern int errno;
 
 // ---- printing: the decimal digits of a double --------------------------
 //
-// A big integer in base 10^9 limbs, lowest first, so the digits come
-// straight out. The largest is m * 5^1074 for the smallest subnormal,
-// about 770 digits: 86 limbs.
-static unsigned int fp_dl[100];
+// A big integer in base 10^4 limbs, lowest first, so the digits come
+// straight out, and every step is the machine's own 32-bit arithmetic:
+// a limb (below 10^4) times a multiplier (at most 2^16), plus the carry,
+// is below 2^31. (Base 10^9 needed a 64-bit % and / for every limb of
+// every step, which a 32-bit c4m does in software: that was nearly all
+// of printing a float, and three quarters of btop's time on the Pi.)
+// The largest is m * 5^1074 for the smallest subnormal, about 770
+// digits: 193 limbs.
+static int fp_dl[200];
 static int fp_dn;
 // The digits, most significant first, and how many
 static char fp_dig[800];
 static int fp_nd;
 
-static void fp_dmul(unsigned int m) {
-    unsigned long long x, carry;
-    int i;
+// fp_dl times M, 1 <= M <= 2^16
+static void fp_dmul(int m) {
+    int x, carry, i;
     carry = 0;
     i = 0;
     while (i < fp_dn) {
-        x = (unsigned long long)fp_dl[i] * m + carry;
-        fp_dl[i] = (unsigned int)(x % 1000000000);
-        carry = x / 1000000000;
+        x = fp_dl[i] * m + carry;
+        fp_dl[i] = x % 10000;
+        carry = x / 10000;
         ++i;
     }
     while (carry) {
-        fp_dl[fp_dn] = (unsigned int)(carry % 1000000000);
-        carry = carry / 1000000000;
+        fp_dl[fp_dn] = carry % 10000;
+        carry = carry / 10000;
         ++fp_dn;
+    }
+}
+
+// fp_dl plus V, 0 <= V < 2^16
+static void fp_dadd(int v) {
+    int x, i;
+    i = 0;
+    while (v) {
+        if (i == fp_dn) { fp_dl[i] = 0; ++fp_dn; }
+        x = fp_dl[i] + v;
+        fp_dl[i] = x % 10000;
+        v = x / 10000;
+        ++i;
     }
 }
 
 // The digits of f * 2^e (f > 0): fp_dig and fp_nd, trailing zeros
 // dropped; answers E10, with the value 0.DIGITS * 10^E10
 static int fp_digits(unsigned long long f, int e) {
-    int k, j, i, e10;
-    unsigned int p5, v;
+    int k, j, i, e10, p5, v;
+    unsigned int hi, lo;
     char t[9];
-    fp_dl[0] = (unsigned int)(f % 1000000000);
-    fp_dl[1] = (unsigned int)(f / 1000000000);
-    fp_dn = fp_dl[1] ? 2 : 1;
+    // f in, 16 bits at a time from the top: no 64-bit division
+    hi = (unsigned int)(f >> 32);
+    lo = (unsigned int)f;
+    fp_dn = 0;
+    fp_dadd((int)(hi >> 16));
+    fp_dmul(65536); fp_dadd((int)(hi & 65535));
+    fp_dmul(65536); fp_dadd((int)(lo >> 16));
+    fp_dmul(65536); fp_dadd((int)(lo & 65535));
     if (e >= 0) {
         k = e;
-        while (k >= 29) { fp_dmul(1 << 29); k = k - 29; }
+        while (k >= 16) { fp_dmul(65536); k = k - 16; }
         if (k > 0) fp_dmul(1 << k);
     } else {
         // f / 2^-e is f * 5^-e / 10^-e
         k = 0 - e;
-        while (k >= 13) { fp_dmul(1220703125); k = k - 13; }
+        while (k >= 6) { fp_dmul(15625); k = k - 6; }
         p5 = 1;
         while (k > 0) { p5 = p5 * 5; --k; }
         if (p5 > 1) fp_dmul(p5);
@@ -73,9 +96,9 @@ static int fp_digits(unsigned long long f, int e) {
     --i;
     while (i >= 0) {
         v = fp_dl[i];
-        j = 9;
+        j = 4;
         while (j > 0) { --j; t[j] = '0' + v % 10; v = v / 10; }
-        while (j < 9) { fp_dig[fp_nd] = t[j]; ++fp_nd; ++j; }
+        while (j < 4) { fp_dig[fp_nd] = t[j]; ++fp_nd; ++j; }
         --i;
     }
     e10 = fp_nd;

@@ -117,6 +117,31 @@ Each group is a package too, holding nothing and depending on its members;
 (docs/c4ix-install.md) lists the games one per line: ticking one installs
 the program and its `-shareware` package.
 
+**The system's own packages** come from the installer's components
+(`src/c4bb/fs/c4ix.components.txt`, or a disk's own copy
+`c4ix-components.txt`; docs/c4ix-install.md). Each component without a
+`game:` or `port:` becomes a package:
+- `base-32`, `busybox-32`, `desktop-32`, `hypervisor-32`, `ssh-32`,
+  `ftpd-32`, `httpd-32`, `c4exporter-32`, `devel-32`, `src-32`, and the
+  64-bit ones the 64-bit disk has (no hypervisor there);
+- each depends on `base`, and on what its component depends on;
+- each keeps the component's `service:`.
+
+They are cut from the tree the disk gives C4IX at boot (`tools/c4ixtree.py`:
+its `c4ix.vfs.txt` with `each()`, `ilink()` and `hostdir()`, and its root
+archive `c4ix-root.tgz` unpacked over it):
+- a component takes what its `paths:` name that no game, port or source
+  package has;
+- `base` takes the rest;
+- no package takes `/home`, `/root`, `/etc/desktop.apps` (each package's
+  lines are added and taken out by pkg), sbk's files and Tyrian 2.1's
+  data. They are listed in `.c4pc/pkgs/NOT-PACKAGED.ix32` and `.ix64`.
+
+So the packages together are the whole disk. Installing `base` and then
+the packages chosen makes a system, which is what the installer does
+(`pkg -R /mnt/install --repo /mnt/c4pc/pkgs -P install base desktop doom ...`).
+Its fallback copies the same paths from `.c4pc/pkgs-lists/NAME.list`.
+
 ## How the build makes them
 
 ```
@@ -158,6 +183,8 @@ package's paths.
 - two runs give the same bytes;
 - each package's layout, sizes and SHA-256s, and INDEX's;
 - the public set is exactly the `publish: yes` packages;
+- every path each disk gives C4IX is in one package, or in NOT-PACKAGED
+  and only what may never be packaged;
 - the packages' `/usr/games/bin` names and menu lines are the disk's own
   (`c4ix.vfs.txt`, `c4ix-desktop.apps`);
 - a private file, planted by name and then by SHA-256, stops the build.
@@ -190,3 +217,207 @@ Only what the tree builds, and only what may be passed on.
 - `sbk`'s art has no settled licence, so it is not packaged at all.
 - `publish: no` keeps any other such package to the LAN repository, never
   the CD or a public one.
+
+## The `pkg` command
+
+`/bin/pkg` (src/c4ix/user/pkg.c) installs, removes and lists packages, at
+32 and at 64 bits.
+
+```
+pkg install NAME... | FILE.pkg...   (add) with what each depends on and recommends
+pkg remove NAME...                  (del)
+pkg upgrade [NAME...]               what the repositories have newer
+pkg list [-a]                       installed; -a: the repositories' too ("i" marks installed)
+pkg search WORD                     in names and summaries
+pkg info NAME | FILE.pkg            the manifest
+pkg files NAME                      what it put where
+pkg owner PATH                      whose a file is
+pkg verify [NAME]                   files changed or missing since they were installed
+```
+
+**Options:**
+- `-R ROOT`: act on the system whose `/` is ROOT, a mounted disk. Its
+  records, its `/etc/desktop.apps`, and its files all go under ROOT.
+- `--repo DIR`: use this repository only, not `/etc/pkg.conf`'s. It may
+  be given more than once.
+- `--arch ix32|ix64`: which word size a plain name means. The default is
+  the running system's.
+- `-P` (`--progress`): print only `@` lines, for a program to read.
+- `-n`: say what would be installed, and do nothing.
+- `-f`: remove what others need, and overwrite files that have changed.
+- `--no-recommends`: install only what is depended on.
+
+**Names.** `pkg install doom` installs `doom-32` on the 32-bit system,
+because it provides `doom`. There is no `doom-64`, so the 64-bit system
+says no repository has it. `doom-shareware`, arch `all`, installs on
+either.
+
+**Repositories.** Without `--repo`, pkg reads `/etc/pkg.conf`: one
+`repo DIR` line each, searched in order. For one name, the newest version
+in any of them wins. With `-R`, a target that has no pkg.conf (a blank
+disk) uses the running system's. A repository is a directory holding
+`INDEX`, `ix32/`, `ix64/` and `all/`: `.c4pc/pkgs` as it is, on a disk,
+on the CD, or copied with scp. The same over HTTP is
+`http://HOST[:PORT]/PATH`. Its INDEX is fetched into `/var/lib/pkg/index`,
+and each package into `/var/cache/pkg` (under ROOT), which is deleted once
+it is installed. `pkg update` fetches every INDEX and says how many
+packages there are. pkg speaks plain HTTP/1.0 with its own small client:
+C4IX has no TLS yet, so an https:// repository is out for now.
+
+**Installing** a package:
+1. Checks that the file is the one INDEX names, by its SHA-256.
+2. Reads its four first members.
+3. Refuses if any file it holds belongs to another installed package. A
+   file nobody owns, such as one of a game's files already on the live
+   disk, is taken over.
+4. Refuses if the disk has not the room.
+5. Unpacks every file to `PATH.pkgnew`, checking each one's SHA-256 against
+   `+FILES` as it goes. Only when all are there does it rename them over
+   their paths. A damaged package leaves nothing behind.
+6. Makes its links, and appends its menu lines to `/etc/desktop.apps`.
+7. Writes its records in `/var/lib/pkg`: `NAME.pkg`, `.files`, `.links`
+   and `.apps`, which are its own four members as they were.
+
+Dependencies go in first. What a package recommends goes in after it:
+`zork`, which links to frotz-32's program, comes after the frotz-32 that
+recommends it. Reinstalling the same version is refused unless `-f` is
+given. A newer version takes the place of the old: the files only the old
+one had are removed.
+
+**Removing** a package:
+1. Refuses while an installed package depends on it, or on a name it
+   provides. `zork` depends on `frotz`, which `frotz-32` provides. Groups
+   depend on their members, so remove the group first.
+2. Turns its service off if its +PKG names one (`service: sshd` runs
+   `sshd off`).
+3. Deletes its links and files, then any of their directories left
+   empty. A file whose SHA-256 is no longer the installed one is kept,
+   and pkg says so.
+4. Takes its menu lines out of `/etc/desktop.apps`, each one once.
+5. Deletes its records.
+
+Installing never turns a service on: `sshd on` does that, or the
+installer.
+
+**The desktop's Go menu** reads `/etc/desktop.apps` again whenever its
+size or change count has moved since it last read it (shell.c,
+`apps_changed`). It checks each time Go is opened. So a game installed or
+removed from a Terminal shows in, or leaves, Go > Games or Accessories at
+once, with no restart. A command whose program is gone (a package's
+`/usr/games/bin` name or `/bin` name) is left out of the menu anyway.
+test-pkg's desktop part opens Go > Accessories, installs and removes vi
+in a Terminal, and opens it again. It reads the strings c4pc-host's
+display drew (`--texts`).
+
+**A system not on a disk** (the live CD, the libjs page, c4pc-host with
+`-d`) keeps its installs only until it stops. pkg runs `sync` (persist
+save) afterwards, which keeps them where the machine has a drive for
+that.
+
+**`-P`**, for the installer, prints only these lines:
+```
+@pkg NAME KB                          a package starts (KB 0 when it is being removed)
+@progress KB_DONE KB_TOTAL PATH       a file is in place
+@done NAME
+@error NAME TEXT                      and pkg exits 1
+@need NAME VERSION ARCH KB            -n: each package it would install
+@total KB                             -n: all of them
+```
+`KB_TOTAL` is the whole command's.
+
+**The install CD.** `c4pc.iso` carries the public packages
+(`.c4pc/pkgs-public`, made as its recipe runs) as `/pkgs`, beside the
+live disk, which keeps its games as before. Every disk's `/etc/pkg.conf`
+names it:
+```
+repo /mnt/c4pc/pkgs
+```
+pkg mounts the disc at /mnt/c4pc when it is not there, as `install`
+does (the CD whose label is C4PC). On a machine booted from the CD,
+`pkg install doom` therefore needs no network, and the installer installs
+its components from there.
+
+**Signatures.** An `INDEX.sig` beside `INDEX` holds one line:
+```
+ed25519 KEYID SIGNATURE
+```
+SIGNATURE is the Ed25519 signature of INDEX's bytes (R then S, 128 hex
+digits). KEYID is the first 16 hex digits of the SHA-256 of the public
+key.
+
+How the key is kept:
+- The build signs with `PKG_SIGN`. On helios that is
+  `~/.config/c4pkg/signing.pem`, mode 600, and never anywhere else.
+- Its public half is `src/c4ix/pkg-keys/c4pkg.pub`, which every disk
+  has as `/etc/pkg/keys/c4pkg.pub`. Another key can sit beside it when
+  this one is replaced.
+
+What pkg checks:
+- It finds the key in ROOT's `/etc/pkg/keys`, else the running system's.
+- It works out h = SHA-512(R || A || INDEX) mod L, using the machine's
+  SHA-512 accelerator and a bit-at-a-time reduction in C, and checks
+  that [S]B - [h]A is R (`cx_ed25519_check`, c4ix_accel.h).
+- Each package's SHA-256 is in INDEX, so a good INDEX vouches for every
+  package. Neither the network nor a mirror needs to be trusted.
+
+What pkg refuses:
+- **An HTTP repository** without a good signature: no INDEX.sig, an
+  INDEX changed after it was signed, or a key /etc/pkg/keys has not.
+- **A directory** (the CD, a disk) whose INDEX.sig does not check out.
+  A directory with no INDEX.sig is taken, with a note, so that a build
+  made where there is no key can still be tried.
+
+A machine without the crypto accelerators cannot check, and says so.
+
+**The public repository** is `http://pkgs.jaithe.dev/` on Lodestar
+(`~/gate/pkg/lodestar-setup.md`).
+- Each publish happens only on the user's word, as a push does:
+  `make pkg-publish DEST=c4pkgs@stargazer.onl:`.
+- That re-runs the licence checks, then sends the signed `publish: yes`
+  set with rsync to an account that can do nothing else (rrsync), in
+  three passes:
+  1. the new packages;
+  2. `INDEX.sig` and `INDEX`;
+  3. a pass that removes what no INDEX names.
+- Plain HTTP for now, with Cloudflare possible in front later.
+
+**The LAN repository.** On helios, `make pkg-repo` works as follows:
+1. Copies `.c4pc/pkgs` to `~/c4pkgs/DATE-COMMIT`.
+2. Points `~/c4pkgs/current` at it in one rename, so a machine reading
+   the repository never sees half of one.
+3. Keeps the newest three copies and removes the older ones.
+
+The user unit `c4pkgs-http` (python3's http.server, read-only) serves
+`current` on port 8790. So any C4IX on the LAN has the packages with this
+line in its `/etc/pkg.conf`:
+```
+repo http://192.168.1.202:8790
+```
+
+**The test.** `make test-pkg` (src/c4pc/test-pkg.sh) does three things:
+1. Puts the packages, this tree's pkg and some packages made to be
+   refused (pkgcheck.py) on an ext2 disk.
+2. Boots C4IX on c4pc-host and c4pc-host64w with a blank target disk
+   beside it, and runs the commands above against it.
+3. Reads the target back with debugfs: every file with its bytes, the
+   links, the records and the menu file. e2fsck must find it clean.
+
+Where the tree has made `c4pc.iso`, test-pkg also boots with it as the
+CD. It lists its packages, which makes pkg mount it, and installs
+games-text from it into a blank disk.
+
+`make test-pkg-net` (src/c4pc/test-pkg-net.sh) does the same over HTTP:
+1. Serves the packages with python3's http.server, which C4IX on
+   c4pc-host reaches through a QEMU user network at 10.4.0.254, as
+   test-ssh's machines do.
+2. Fetches pkg itself with Busybox's wget.
+3. Runs `update`, games-text into a blank target, and `upgrade` to a
+   newer advent-32 from a second repository. The new version's file must
+   arrive, and the records must be the new version's.
+4. Checks that nothing is left in /var/cache/pkg, and that a missing
+   repository's 404 is reported.
+
+It signs what it serves with a key of its own, which C4IX fetches into
+/etc/pkg/keys. It also checks that three repositories are refused: one
+unsigned, one whose INDEX was changed after signing, and one signed by a
+key C4IX has not.

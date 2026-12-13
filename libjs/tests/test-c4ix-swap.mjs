@@ -212,7 +212,11 @@ check(new RegExp(`one \\d+: ${BIG} MB in one block intact`).test(t), `one block 
 // (with two CPUs the first holder spins, and the hog wants nine tenths:
 // more than the sleeper can give it)
 HOLD = Math.floor(free / 3); HOG = Math.floor(free * (CPUS > 1 ? 9 : 6) / 10);
-check(free >= 6, `the heap has ${free} MB free`);
+// The heap is what the root archive's RAM files and the kernel leave: it
+// shrinks as programs join the archive (6 MB to 5 with the basics plan's
+// ln, touch, mkfifo and the rest). HOLD and HOG follow it; 4 MB still gives
+// each holder 1 MB and the hog more than one holder's worth.
+check(free >= 4, `the heap has ${free} MB free`);
 
 // two holders, in the background, each until it has its memory
 const h0 = out.length;

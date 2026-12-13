@@ -22,7 +22,8 @@
 #         locked and has no key), makes the key, starts the server; ssh
 #         gets in with the password, and the key it is shown is sshd key's.
 #         A key put in /root/.ssh/authorized_keys: ssh -o BatchMode=yes -i
-#         gets in.
+#         gets in, by mlkem768x25519-sha256 (ssh -v's kex) with no
+#         post-quantum warning (S8).
 #   a'    booted again: the server is up from /etc/rc, with the same key
 #         (sshd key, and ssh's known_hosts from the first boot). sshd off:
 #         nothing on 22, the key still there
@@ -164,11 +165,12 @@ with open(ASKPASS, 'w') as f:
 os.chmod(ASKPASS, 0o755)
 
 # ssh to the machine: by password (askpass) or the client's key (BatchMode);
-# its status, output, error and seconds
-def ssh(how, known, command, pw=PW, strict='yes', tries=None):
+# its status, output, error and seconds. verbose: ssh -v, without
+# LogLevel=ERROR, which would hide OpenSSH's post-quantum warning
+def ssh(how, known, command, pw=PW, strict='yes', tries=None, verbose=False):
     opts = ['-F', '/dev/null', '-p', str(TCP), '-o', 'GlobalKnownHostsFile=/dev/null',
             '-o', f'UserKnownHostsFile={known}', '-o', f'StrictHostKeyChecking={strict}',
-            '-o', 'ConnectTimeout=120', '-o', 'LogLevel=ERROR']
+            '-o', 'ConnectTimeout=120'] + (['-v'] if verbose else ['-o', 'LogLevel=ERROR'])
     env = dict(os.environ)
     env.pop('SSH_AUTH_SOCK', None)
     env.pop('DISPLAY', None)
@@ -274,6 +276,13 @@ def main():
         check(out is not None and PUB.split()[1] in out, 'a key in /root/.ssh/authorized_keys', f'authorized_keys: {out!r}')
         st, o, e, secs = ssh('key', known_a, 'echo key-in; exit 4')
         check(st == 4 and o.strip() == 'key-in', f'ssh -o BatchMode=yes -i key gets in ({secs:.1f} s)', f'ssh: status {st}, {o!r} {e!r}')
+        # the key exchange (S8): OpenSSH's own choice, a post-quantum hybrid
+        st, o, e, secs = ssh('key', known_a, 'echo kex', verbose=True)
+        kx = re.search(r'kex: algorithm: (\S+)', e)
+        kx = kx.group(1) if kx else None
+        check(st == 0 and kx == 'mlkem768x25519-sha256' and 'post-quantum' not in e,
+              f'... by mlkem768x25519-sha256, with no post-quantum warning ({secs:.1f} s)',
+              f'ssh -v: status {st}, kex {kx}, {[l for l in e.splitlines() if "quantum" in l or "kex:" in l][:4]!r}')
         out = m.cmd('sync')
         check(out is not None, 'sync', 'sync never ended')
         out = m.cmd('cat /var/log/dropbear')

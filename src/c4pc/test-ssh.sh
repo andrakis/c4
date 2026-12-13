@@ -20,6 +20,11 @@
 #     /etc/shadow-locked with root locked ("*"), as the images have it.
 # The checks:
 #   - ssh root@ 'echo hi; exit 3' prints hi and ends with status 3;
+#   - the key exchange (S8): ssh -v's own choice is mlkem768x25519-sha256,
+#     with no warning about post-quantum key exchange; sntrup761x25519-sha512
+#     when it is asked for; curve25519-sha256 still taken from a client that
+#     has neither, which OpenSSH 10 warns of (so the warning's absence above
+#     means something). Each login's time, at 200 MHz;
 #   - ssh root@ 'echo "a  b" c; ...' prints "a  b c": sh's quotes, and $HOME
 #     inside words and double quotes, not in single ones;
 #   - two connections that have not logged in are all Dropbear takes
@@ -120,6 +125,40 @@ machine () {
   [ $st = 3 ] && ok "$bits: ... and ends with status 3 (the login and command took $secs s)" || bad "$bits: status $st"
   echo "$bits ${secs}" >> $W/login-times.txt
 
+  # the key exchange (S8): ssh's own order, then each hybrid and the plain
+  # curve asked for alone. Without LogLevel=ERROR (the last of SSHO), which
+  # would hide OpenSSH's post-quantum warning; -v names the kex chosen.
+  local kx want e
+  for kx in default sntrup761x25519-sha512 curve25519-sha256; do
+    C4_TRIES=$m/tries-k$kx C4_PW=$PW
+    want=$kx; [ $kx = default ] && want=mlkem768x25519-sha256
+    e=$m/kex-$kx.err
+    s=$(date +%s.%N)
+    if [ $kx = default ]; then
+      ssh -v "${SSHO[@]:0:${#SSHO[@]}-2}" -o NumberOfPasswordPrompts=1 root@127.0.0.1 'echo kex' < /dev/null > $m/kex.out 2> $e
+    else
+      ssh -v "${SSHO[@]:0:${#SSHO[@]}-2}" -o KexAlgorithms=$kx -o NumberOfPasswordPrompts=1 root@127.0.0.1 'echo kex' < /dev/null > $m/kex.out 2> $e
+    fi
+    st=$?
+    secs=$(awk "BEGIN { printf \"%.1f\", $(date +%s.%N) - $s }")
+    if [ $st != 0 ] || [ "$(tr -d '\r' < $m/kex.out)" != kex ]; then
+      bad "$bits: kex $kx: status $st, $(head -c 100 $m/kex.out)"; grep -a -i 'kex\|error\|disconnect' $e | tail -4; continue
+    fi
+    if ! tr -d '\r' < $e | grep -aq "kex: algorithm: $want\$"; then
+      bad "$bits: kex $kx: $(grep -a 'kex: algorithm:' $e | head -1), not $want"; continue
+    fi
+    if [ $kx = curve25519-sha256 ]; then
+      grep -aq 'not using a post-quantum key exchange' $e &&
+        ok "$bits: curve25519-sha256 asked for alone is still taken, and OpenSSH warns of it ($secs s)" ||
+        bad "$bits: curve25519-sha256: no post-quantum warning from ssh $(ssh -V 2>&1)"
+    elif grep -aq 'post-quantum' $e; then
+      bad "$bits: kex $want: ssh still warns: $(grep -a 'post-quantum' $e | head -1)"
+    else
+      ok "$bits: ssh's $([ $kx = default ] && echo "own choice" || echo "kex asked for") is $want, with no post-quantum warning ($secs s)"
+    fi
+    echo "$bits $want $secs" >> $W/kex-times.txt
+  done
+
   # quotes through ssh host CMD (sh -c): a word with two spaces in it, $
   # inside words and quotes, a quoted $ and ;
   C4_TRIES=$m/tries-q C4_PW=$PW
@@ -213,7 +252,7 @@ nommu () {
     ok "no MMU: dropbear says it needs the MMU, and ends" || { bad "no MMU: $(grep -a -i 'fork\|dropbear' $m/console.txt | head -3)"; }
 }
 
-rm -f $W/login-times.txt
+rm -f $W/login-times.txt $W/kex-times.txt
 for b in ${SSH_BITS:-32 64}; do
   case $b in
   32) machine 32 ./c4pc-host $IMAGES/c4ix32.c4r $IMAGES/disk 7431 7430; nommu ;;
@@ -221,5 +260,6 @@ for b in ${SSH_BITS:-32 64}; do
   esac
 done
 [ -f $W/login-times.txt ] && echo "  login and command (echo hi), seconds: $(tr '\n' ' ' < $W/login-times.txt)"
+[ -f $W/kex-times.txt ] && echo "  login and command by key exchange (bits kex seconds): $(paste -sd ',' $W/kex-times.txt | sed 's/,/, /g')"
 [ -z "${SSH_KEEP:-}" ] && [ $fail = 0 ] && rm -rf $W/m32/disk $W/m64/disk $W/nommu/disk
 [ $fail = 0 ] && echo "test-ssh: OK" || { echo "test-ssh: FAILED (the machines' output: $W)"; exit 1; }

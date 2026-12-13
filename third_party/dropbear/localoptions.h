@@ -46,11 +46,12 @@
 #define DROPBEAR_ECDSA 0
 #define DROPBEAR_ED25519 1
 
-/* Key exchange: curve25519-sha256. The post-quantum hybrids wait
- * (docs/c4ix-ssh.md, the gaps): sntrup761 builds, but its encapsulation
- * differs from gcc's at 32 bits, and at 64 bits c4lc's int32_t is 64 bits
- * wide, which its constant-time code cannot take; ML-KEM-768 (libcrux's)
- * does not build yet. */
+/* Key exchange (S8, docs/c4ix-ssh.md): the post-quantum hybrids
+ * mlkem768x25519-sha256 (OpenSSH 10's first choice) and
+ * sntrup761x25519-sha512, and curve25519-sha256 for clients that have
+ * neither (the client's order decides). Both KEMs need c4lc's -conforming
+ * literals (0x80000000 is unsigned) and, at 64 bits, its exact int32_t
+ * (c4lc-design 14.19). */
 #define DROPBEAR_DH_GROUP1 0
 #define DROPBEAR_DH_GROUP1_CLIENTONLY 0
 #define DROPBEAR_DH_GROUP14_SHA1 0
@@ -58,8 +59,8 @@
 #define DROPBEAR_DH_GROUP16 0
 #define DROPBEAR_ECDH 0
 #define DROPBEAR_CURVE25519 1
-#define DROPBEAR_SNTRUP761 0
-#define DROPBEAR_MLKEM768 0
+#define DROPBEAR_SNTRUP761 1
+#define DROPBEAR_MLKEM768 1
 
 /* Ciphers and MACs */
 #define DROPBEAR_AES128 1

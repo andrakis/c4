@@ -180,6 +180,7 @@
 	(define In (head Args))
 	(define OutName (index Args 1))
 	(set! lex:conforming Conf)
+	(set! lex:cnums Conf)
 	(set! gen:objmode Obj)
 	(set! gen:cisc Cisc)
 	(set! gen:fuse Fuse)

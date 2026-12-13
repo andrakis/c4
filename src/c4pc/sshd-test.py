@@ -31,7 +31,7 @@
 #   b     another machine, root's key put there first: sshd on -s (keys
 #         only) asks for no password, makes a key that is not a's; the key
 #         gets in, a password is refused
-import os, re, socket, subprocess, sys, threading, time
+import os, re, shlex, socket, subprocess, sys, threading, time
 
 BITS, RUN, KERNEL, DISK, OUT = sys.argv[1:6]
 UDP, TCP = int(sys.argv[6]), int(sys.argv[7])
@@ -166,7 +166,9 @@ os.chmod(ASKPASS, 0o755)
 
 # ssh to the machine: by password (askpass) or the client's key (BatchMode);
 # its status, output, error and seconds. verbose: ssh -v, without
-# LogLevel=ERROR, which would hide OpenSSH's post-quantum warning
+# LogLevel=ERROR, which would hide OpenSSH's post-quantum warning, on a
+# terminal (script(1)), where alone OpenSSH warns; its output and error
+# are then one, the terminal's
 def ssh(how, known, command, pw=PW, strict='yes', tries=None, verbose=False):
     opts = ['-F', '/dev/null', '-p', str(TCP), '-o', 'GlobalKnownHostsFile=/dev/null',
             '-o', f'UserKnownHostsFile={known}', '-o', f'StrictHostKeyChecking={strict}',
@@ -183,6 +185,13 @@ def ssh(how, known, command, pw=PW, strict='yes', tries=None, verbose=False):
         env.update(SSH_ASKPASS=ASKPASS, SSH_ASKPASS_REQUIRE='force', C4_PW=pw,
                    C4_TRIES=tries or os.path.join(OUT, 'tries'))
     t = time.time()
+    if verbose:
+        tty = os.path.join(OUT, 'ssh-tty.txt')
+        cmd = shlex.join(['ssh'] + opts + ['root@127.0.0.1', command])
+        r = subprocess.run(['script', '-q', '-e', '-c', cmd, tty], stdin=subprocess.DEVNULL,
+                           capture_output=True, env=env, timeout=600)
+        out = open(tty, 'rb').read().decode('latin-1').replace('\r', '')
+        return r.returncode, out, out, time.time() - t
     r = subprocess.run(['ssh'] + opts + ['root@127.0.0.1', command], stdin=subprocess.DEVNULL,
                        capture_output=True, env=env, timeout=600)
     return r.returncode, r.stdout.decode('latin-1').replace('\r', ''), r.stderr.decode('latin-1'), time.time() - t

@@ -288,6 +288,18 @@ that.
 ```
 `KB_TOTAL` is the whole command's.
 
+**The install CD.** `c4pc.iso` carries the public packages
+(`.c4pc/pkgs-public`, made as its recipe runs) as `/pkgs`, beside the
+live disk, which keeps its games as before. Every disk's `/etc/pkg.conf`
+names it:
+```
+repo /mnt/c4pc/pkgs
+```
+pkg mounts the disc at /mnt/c4pc when it is not there, as `install`
+does (the CD whose label is C4PC). On a machine booted from the CD,
+`pkg install doom` therefore needs no network, and the installer installs
+its components from there.
+
 **The LAN repository.** On helios, `make pkg-repo` works as follows:
 1. Copies `.c4pc/pkgs` to `~/c4pkgs/DATE-COMMIT`.
 2. Points `~/c4pkgs/current` at it in one rename, so a machine reading
@@ -308,6 +320,10 @@ repo http://192.168.1.202:8790
    beside it, and runs the commands above against it.
 3. Reads the target back with debugfs: every file with its bytes, the
    links, the records and the menu file. e2fsck must find it clean.
+
+Where the tree has made `c4pc.iso`, test-pkg also boots with it as the
+CD. It lists its packages, which makes pkg mount it, and installs
+games-text from it into a blank disk.
 
 `make test-pkg-net` (src/c4pc/test-pkg-net.sh) does the same over HTTP:
 1. Serves the packages with python3's http.server, which C4IX on

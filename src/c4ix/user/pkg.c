@@ -423,12 +423,49 @@ static int http_get(char *url, char *out) {
 
 static int is_http(char *r) { return !ustrncmp(r, "http://", 7); }
 
+// c4pc's boot disc at /mnt/c4pc, as install finds it (install.c boot_disc):
+// there already, or the CD whose label is C4PC (N:.c4pc-drive) mounted now
+// (drives 1 to 9 each looked at: the count is a device register, which a
+// task under the MMU may not read, and a drive that is not there has no
+// N:.c4pc-drive)
+static int boot_disc() {
+    char name[24], *av[4], *t, *p;
+    int k, id;
+    if (exists("/mnt/c4pc/boot")) return 1;
+    t = malloc(4096);
+    k = 1;
+    while (k < 10) {
+        name[0] = '0' + k; name[1] = ':'; ustrcpy(name + 2, ".c4pc-drive");
+        if (uslurp(name, t, 4096) >= 0) {
+            p = t;
+            while (*p) {
+                if (!ustrncmp(p, "label C4PC", 10) && (p[10] == 10 || !p[10])) {
+                    name[0] = '0' + k; name[1] = 0;
+                    av[0] = "mount"; av[1] = name; av[2] = "/mnt/c4pc"; av[3] = 0;
+                    free(t);
+                    if ((id = spawn("/bin/mount", 3, av)) < 0 || uwait(id) != 0) return 0;
+                    return exists("/mnt/c4pc/boot");
+                }
+                p = next_line(p);
+            }
+        }
+        ++k;
+    }
+    free(t);
+    return 0;
+}
+
 // repository R's file REL (INDEX, ix32/NAME.pkg) as a path here, into OUT:
 // a directory's own, or fetched (INDEX into /var/lib/pkg/index, a package
 // into /var/cache/pkg, under ROOT): 0, or -1
 static int fetch(int r, char *rel, char *o) {
     char url[PATHW], d[PATHW], n[64], *b;
-    if (!is_http(repos[r])) { upathjoin(o, PATHW, repos[r], rel); return 0; }
+    if (!is_http(repos[r])) {
+        upathjoin(o, PATHW, repos[r], rel);
+        // the CD's packages (/etc/pkg.conf's repo /mnt/c4pc/pkgs): mounted first
+        if (!exists(o) && !ustrncmp(repos[r], "/mnt/c4pc", 9)) boot_disc();
+        return 0;
+    }
     upathjoin(url, PATHW, repos[r], rel);
     if (!ustrcmp(rel, "INDEX")) {
         at(d, "/var/lib/pkg/index");

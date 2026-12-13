@@ -181,6 +181,13 @@ enum {
     // wait while a word holds a value, and wake those waiting on it
     // (sys.c sys_futex, docs/c4ix-threads.md)
     SYS_FUTEX = 268,
+    // F7 (docs/c4ix-files.md): record locks, args[1] F_GETLK 5, F_SETLK 6,
+    // F_SETLKW 7 with args[2] five words {type (F_RDLCK 0, F_WRLCK 1, F_UNLCK
+    // 2), 0, start, length (0: to the end), pid}, the start from the file's
+    // beginning (libc works out SEEK_CUR and SEEK_END); and FL_FLOCK 100,
+    // flock's: args[2] LOCK_SH 1, LOCK_EX 2, LOCK_UN 8, LOCK_NB 4. -errno:
+    // EAGAIN (held), EDEADLK, EBADF, EINVAL. SETLKW and a flock without NB
+    // wait for the lock, a nap at a time (vfs.c, "locks").
     // fcntl's few (sys.c), Linux's numbers: args[1] F_GETFL 3, F_SETFL 4
     // (O_NONBLOCK and O_APPEND, on the description), F_GETFD 1, F_SETFD 2
     // (FD_CLOEXEC 1: SYS_CLOEXEC's byte), F_DUPFD 0 (the lowest free fd
@@ -590,6 +597,11 @@ struct vnode *vfs_ramfile_mode(char *path, int mode);
 // opened by task T (an fd, -1, -6 ENXIO, or sys_nap's while a writer waits
 // for a reader)
 int          vfs_mkfifo(char *path, int mode);
+// F7: a record lock (fcntl's: W five words) or flock's (OP) on F's file;
+// what task T holds on VN let go (its close)
+int          vfs_lock(struct task *t, struct file *f, int cmd, int *w);
+int          vfs_flock(struct task *t, struct file *f, int op);
+void         vfs_unlock_task(struct task *t, struct vnode *vn);
 int          vfs_fifo_open(struct task *t, struct vnode *fv, int flags);
 struct vnode *vfs_mkdir_mode(char *path, int mode);
 int          vfs_chmod_vn(struct vnode *vn, int mode);
@@ -1078,6 +1090,7 @@ struct task {
     // to start with; 0 none, which for the group is its own id
     int  sid;
     int  pgid;
+    int  lkwait;               // the lock owner this task waits for (F7: vfs_lock's EDEADLK), 0 none
 };
 // a task's wait_for while it waits on a futex: no task's id
 enum { FX_WAIT = -1000 };

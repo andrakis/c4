@@ -308,6 +308,9 @@ again with no patch:
   test-c4ix-modes runs all three.
 - **F6, FIFOs:** `MKFIFO`. test-c4ix-fifo makes one with `busybox mkfifo`
   and reads it with `busybox cat`.
+- **F7, file locks:** `FLOCK`. C4IX has `flock` and POSIX's record locks
+  (`fcntl`'s `F_SETLK`, `F_SETLKW`, `F_GETLK`). test-c4ix-locks runs
+  `busybox flock -n` against a lock another program holds.
 
 ## 3. The compiler
 

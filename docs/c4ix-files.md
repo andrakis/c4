@@ -25,7 +25,45 @@ The filesystems involved:
 | `O_CLOEXEC`, `dup3`, `pipe2`, the `*at` calls, `fstatvfs` on a disk's file | there (below) | F4, done |
 | `/dev/zero`, `/dev/full`, `/dev/stdin`, `/dev/stdout`, `/dev/stderr`, `/dev/fd/N` | there (below) | F5, done |
 | FIFOs: `mkfifo`, `mknod(S_IFIFO)` | RAM and disk (below) | F6, done |
+| advisory locks: `fcntl` record locks, `flock`, `lockf` | the kernel's (below) | F7, done |
 | `truncate`, `ftruncate`, `fsync`, `rename`, `getcwd`, `dup2`, sessions | there | — |
+
+## Locks (F7, 2026-12-13)
+
+**What they stop.** Locks are advisory, as Unix's are: a lock stops only
+another lock, never a read or a write.
+
+**Two kinds**, kept apart as on Linux:
+- **fcntl's record locks:** a range of a file each, owned by the process
+  (its file table's task), and let go when it closes any descriptor of
+  the file.
+- **flock's:** the whole file, owned by the open description, and let go
+  when its last descriptor closes.
+
+A read (shared) lock shares with other read locks; a write (exclusive)
+lock shares with nothing.
+
+**The kernel** (vfs.c "locks") keeps one list for the machine: locks are
+rare. `SYS_FCNTL` takes `F_GETLK` 5, `F_SETLK` 6 and `F_SETLKW` 7, with five
+words (type, 0, start, length, pid), and `FL_FLOCK` 100 with flock's op.
+- A lock in the way gives `F_SETLK` EAGAIN, and `flock` with `LOCK_NB`
+  EWOULDBLOCK.
+- `F_SETLKW`, and `flock` without `LOCK_NB`, wait for it, a nap at a time.
+- EDEADLK where the lock's owner is itself waiting for this task.
+- `F_GETLK` gives the first lock in the way, and its owner's pid.
+
+**libc.** `fcntl` works out `SEEK_CUR` and `SEEK_END`. `flock` and `lockf`
+are the kernel's.
+
+**Busybox** gains `flock`.
+
+**Tests.**
+- **unixtest:** a parent's write lock is in a child's way (EAGAIN, and
+  `F_GETLK` names the parent), and not once let go; a flock lock is of
+  another kind.
+- **test-c4ix-locks** (in test-c4pc), at 32 and 64 bits: a Busybox
+  `flock` holder, waiting on a FIFO, keeps `flock -n` and `flock -s -n`
+  out; when it ends, the lock goes with it.
 
 ## FIFOs (F6, 2026-12-13)
 

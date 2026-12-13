@@ -12,6 +12,7 @@
 //   unixtest sleep MS     sleeps, then exits 3
 //   unixtest fd N         says whether descriptor N is open
 //   unixtest statvfs PATH statvfs and fstatvfs of PATH, and whether they agree (F4)
+//   unixtest lockprobe PATH  takes a write lock on PATH, and says what was in the way (F7)
 //
 // Busybox's NOMMU code is the model for the vfork cases: the parent
 // flushes stdio first; the child calls only execve, _exit and the plain
@@ -30,6 +31,7 @@
 #include <signal.h>
 #include <poll.h>
 #include <sys/statvfs.h>
+#include <sys/file.h>
 
 int ukill(int pid, int sig);       // libc4ix's, in libc.c4s; kill() is M7d's
 int ucloexec(int fd, int on);      // fcntl(F_SETFD) is M7d's
@@ -409,6 +411,29 @@ static void test_fifo() {
     unlink("/tmp/uf");
 }
 
+// record locks between two processes (F7): the parent's write lock in a
+// child's way, then not once the parent lets it go
+static void test_locks() {
+    struct flock fl;
+    char *av[4];
+    int fd, pid, st;
+    fd = open("/tmp/ul", O_RDWR | O_CREAT | O_TRUNC, 420);
+    write(fd, "lockme", 6);
+    fl.l_type = F_WRLCK; fl.l_whence = SEEK_SET; fl.l_start = 0; fl.l_len = 0; fl.l_pid = 0;
+    printf("locks: the parent's write lock %d\n", fcntl(fd, F_SETLK, &fl));
+    av[0] = "unixtest"; av[1] = "lockprobe"; av[2] = "/tmp/ul"; av[3] = 0;
+    fflush(stdout);
+    if (!(pid = vfork())) { execve(self, av, env_hello); _exit(127); }
+    waitpid(pid, &st, 0);
+    fl.l_type = F_UNLCK;
+    fcntl(fd, F_SETLK, &fl);
+    fflush(stdout);
+    if (!(pid = vfork())) { execve(self, av, env_hello); _exit(127); }
+    waitpid(pid, &st, 0);
+    close(fd);
+    unlink("/tmp/ul");
+}
+
 static void test_truncate() {
     struct stat st;
     char b[16];
@@ -671,8 +696,26 @@ static int statvfs_main(char *path) {
     return 0;
 }
 
+// unixtest lockprobe PATH (F7): a write lock on all of PATH, F_SETLK; what
+// F_GETLK finds in the way (its parent's); and flock, a lock of another kind
+static int lockprobe(char *path) {
+    struct flock fl;
+    int fd, r, e, held, fr;
+    fd = open(path, O_RDWR);
+    fl.l_type = F_WRLCK; fl.l_whence = SEEK_SET; fl.l_start = 0; fl.l_len = 0; fl.l_pid = 0;
+    r = fcntl(fd, F_SETLK, &fl); e = errno;
+    fl.l_type = F_WRLCK; fl.l_whence = SEEK_SET; fl.l_start = 0; fl.l_len = 0;
+    fcntl(fd, F_GETLK, &fl);
+    held = fl.l_type == F_WRLCK && fl.l_pid == getppid();
+    fr = flock(fd, LOCK_EX | LOCK_NB);
+    if (r < 0) printf("lockprobe: setlk %s, the parent's lock seen %d, flock %d\n", e == EAGAIN ? "EAGAIN" : "?", held, fr);
+    else printf("lockprobe: setlk %d, none in the way %d, flock %d\n", r, fl.l_type == F_UNLCK, fr);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     int ok;
+    if (argc >= 3 && !strcmp(argv[1], "lockprobe")) return lockprobe(argv[2]);
     if (argc >= 3 && !strcmp(argv[1], "statvfs")) return statvfs_main(argv[2]);
     if (argc >= 2 && !strcmp(argv[1], "child")) return child_main(argc, argv);
     if (argc >= 3 && !strcmp(argv[1], "sleep")) { usleep(atoi(argv[2]) * 1000); return 3; }
@@ -692,6 +735,7 @@ int main(int argc, char **argv) {
     test_at();
     test_dev();
     test_fifo();
+    test_locks();
     test_truncate();
     test_waitpid();
     test_vfork();

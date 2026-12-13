@@ -1166,13 +1166,29 @@ int futimens(int fd, struct timespec *times) {
     if (!times_ok(times)) return -1;
     return set_times(0, fd, times, 1);
 }
-// sys/file.h's: any lock, at once (C4IX's programs that lock run one at a time)
+// sys/file.h's (F7): the whole file, shared or exclusive, owned by the open
+// description; LOCK_NB says EWOULDBLOCK where it would wait (the kernel's)
 int flock(int fd, int op) {
-    struct stat st;
-    if (fstat(fd, &st) < 0) { errno = EBADF; return -1; }
-    op = op & ~LOCK_NB;
-    if (op != LOCK_SH && op != LOCK_EX && op != LOCK_UN) { errno = EINVAL; return -1; }
+    int r;
+    r = __c4ix_sys(269, fd, 100, op);
+    if (r < 0) { errno = r == -1 ? EBADF : 0 - r; return -1; }
     return 0;
+}
+// lockf (F7): fcntl's record locks from the current position, LEN bytes
+// (0: to the end); F_TEST asks
+int lockf(int fd, int cmd, off_t len) {
+    struct flock fl;
+    fl.l_whence = SEEK_CUR; fl.l_start = 0; fl.l_len = len; fl.l_pid = 0;
+    if (cmd == F_ULOCK) { fl.l_type = F_UNLCK; return fcntl(fd, F_SETLK, &fl); }
+    if (cmd == F_TEST) {
+        fl.l_type = F_WRLCK;
+        if (fcntl(fd, F_GETLK, &fl) < 0) return -1;
+        if (fl.l_type == F_UNLCK || fl.l_pid == getpid()) return 0;
+        errno = EACCES;
+        return -1;
+    }
+    fl.l_type = F_WRLCK;
+    return fcntl(fd, cmd == F_LOCK ? F_SETLKW : F_SETLK, &fl);
 }
 
 // ---- syslog: a daemon's messages, on its standard error (syslog.h) ----

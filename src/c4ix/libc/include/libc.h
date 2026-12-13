@@ -222,9 +222,13 @@ enum { O_NOFOLLOW = 131072 };
 // FD_CLOEXEC is the fd's own
 enum { F_DUPFD = 0, F_GETFD = 1, F_SETFD = 2, F_GETFL = 3, F_SETFL = 4, F_DUPFD_CLOEXEC = 1030,
        FD_CLOEXEC = 1 };
-// record locks (passwd's /etc/shadow): F_SETLK and F_SETLKW take, F_GETLK
-// finds none -- C4IX's tools that write those files run one at a time
+// record locks (F7, the kernel's): F_SETLK takes one or says EAGAIN,
+// F_SETLKW waits for it (EDEADLK where it never could), F_GETLK finds the
+// first in the way; advisory, a process's, let go at any close of the file
 enum { F_GETLK = 5, F_SETLK = 6, F_SETLKW = 7, F_RDLCK = 0, F_WRLCK = 1, F_UNLCK = 2 };
+// lockf's (F7)
+enum { F_ULOCK = 0, F_LOCK = 1, F_TLOCK = 2, F_TEST = 3 };
+int  lockf(int fd, int cmd, off_t len);
 struct flock { short l_type; short l_whence; int l_start; int l_len; int l_pid; };
 
 int  open(char *path, int flags, ...);

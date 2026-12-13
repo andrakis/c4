@@ -41,7 +41,7 @@ S=$W/$V
 # ("src F"), and its generated ones ("gen F")
 files_of() {
     [ -f "$1/busybox_unstripped.map" ] || { echo "bb-vendor: $1 has no busybox_unstripped.map" >&2; exit 1; }
-    units=$( { grep -o '[a-z_0-9/]*/lib\.a([a-z_0-9-]*\.o)' "$1/busybox_unstripped.map" | sed 's|/lib\.a(|/|; s|\.o)$||'; echo applets/applets; } | sort -u)
+    units=$( { grep -o '[a-z_0-9/-]*/lib\.a([a-z_0-9-]*\.o)' "$1/busybox_unstripped.map" | sed 's|/lib\.a(|/|; s|\.o)$||'; echo applets/applets; } | sort -u)
     {
         for u in $units; do echo "unit $u.c"; done
         echo "gen include/autoconf.h"

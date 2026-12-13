@@ -1425,6 +1425,138 @@ int vfs_stat(char *path, int *out, int n) {
     return 0;
 }
 
+// ---- locks (F7, docs/c4ix-files.md) ----
+//
+// Advisory, as Unix's are: they stop only another lock, never a read or a
+// write. Two kinds, apart as on Linux: fcntl's record locks, a range of a
+// file each, owned by the process (its file table's task) and let go when
+// it closes any descriptor of the file; and flock's, the whole file, owned
+// by the open description and let go when its last descriptor closes. A
+// read lock shares with other read locks; a write lock with nothing. One
+// list for the machine: a lock is rare. A wait (F_SETLKW, flock without
+// LOCK_NB) is a nap and the syscall again; EDEADLK where the owner in the
+// way is itself waiting for this task.
+struct vlock {
+    struct vnode *vn;
+    int owner;             // a process's id (fcntl), or its description (flock)
+    int kind;              // 0 fcntl, 1 flock
+    int wr;                // a write lock
+    c4off start, end;      // fcntl's range, END past its last byte; -1 to the end
+    struct vlock *next;
+};
+static struct vlock *vlocks;
+
+// do [S1, E1) and [S2, E2) meet (-1: to the end)
+static int lk_meet(c4off s1, c4off e1, c4off s2, c4off e2) {
+    return (e1 < 0 || s2 < e1) && (e2 < 0 || s1 < e2);
+}
+// the first lock in the way of OWNER's of KIND, WR, [S, E) on VN; 0 none
+static struct vlock *lk_conflict(struct vnode *vn, int owner, int kind, int wr, c4off s, c4off e) {
+    struct vlock *l;
+    l = vlocks;
+    while (l) {
+        if (l->vn == vn && l->kind == kind && l->owner != owner && (wr || l->wr) && lk_meet(s, e, l->start, l->end)) return l;
+        l = l->next;
+    }
+    return 0;
+}
+// OWNER's KIND locks on VN over [S, E) taken away, what lies outside kept
+// (a lock cut in two where it is taken from its middle)
+static void lk_clear(struct vnode *vn, int owner, int kind, c4off s, c4off e) {
+    struct vlock *l, **pp, *n;
+    pp = &vlocks;
+    while ((l = *pp)) {
+        if (l->vn != vn || l->owner != owner || l->kind != kind || !lk_meet(s, e, l->start, l->end)) { pp = &l->next; continue; }
+        // a piece after E stays
+        if (e >= 0 && (l->end < 0 || l->end > e) && (n = (struct vlock *)vfs_malloc(sizeof(struct vlock)))) {
+            n->vn = vn; n->owner = owner; n->kind = kind; n->wr = l->wr; n->start = e; n->end = l->end;
+            n->next = l->next; l->next = n;
+        }
+        // a piece before S stays
+        if (l->start < s) { l->end = s; pp = &l->next; continue; }
+        *pp = l->next;
+        free((char *)l);
+    }
+}
+static int lk_add(struct vnode *vn, int owner, int kind, int wr, c4off s, c4off e) {
+    struct vlock *l;
+    if (!(l = (struct vlock *)vfs_malloc(sizeof(struct vlock)))) return 0 - 12;
+    l->vn = vn; l->owner = owner; l->kind = kind; l->wr = wr; l->start = s; l->end = e;
+    l->next = vlocks; vlocks = l;
+    return 0;
+}
+// in the way of T: wait (a nap, and the syscall again), or EDEADLK where
+// the lock's owner, a process, is waiting for T itself
+static int lk_wait(struct task *t, struct vlock *in) {
+    struct task *o;
+    if (in->kind == 0 && (o = task_get(in->owner)) && o->lkwait == FDT(t)->id) return 0 - 35;
+    t->lkwait = in->kind == 0 ? in->owner : 0 - 1;
+    return sys_nap(20);
+}
+
+// fcntl's F_GETLK (5), F_SETLK (6), F_SETLKW (7) on F for task T: W {type,
+// 0, start, length, pid}. 0, or -errno
+int vfs_lock(struct task *t, struct file *f, int cmd, int *w) {
+    struct vlock *in;
+    c4off s, e;
+    int owner, r;
+    if (w[0] < 0 || w[0] > 2 || w[2] < 0 || w[3] < 0) return 0 - 22;
+    s = w[2];
+    e = w[3] ? s + w[3] : 0 - 1;
+    owner = FDT(t)->id;
+    sched_lock();
+    if (cmd == 5) {
+        in = w[0] == 2 ? 0 : lk_conflict(f->vn, owner, 0, w[0] == 1, s, e);
+        if (in) { w[0] = in->wr ? 1 : 0; w[2] = (int)in->start; w[3] = in->end < 0 ? 0 : (int)(in->end - in->start); w[4] = in->owner; }
+        else w[0] = 2;
+        sched_unlock();
+        return 0;
+    }
+    if (w[0] == 2) { lk_clear(f->vn, owner, 0, s, e); t->lkwait = 0; sched_unlock(); return 0; }
+    // read locks want a description open to read, write locks one to write (EBADF)
+    if ((w[0] == 1 && (f->flags & 3) == C4IX_O_RDONLY) || (w[0] == 0 && (f->flags & 3) == C4IX_O_WRONLY)) { sched_unlock(); return 0 - 9; }
+    if ((in = lk_conflict(f->vn, owner, 0, w[0] == 1, s, e))) {
+        sched_unlock();
+        if (cmd == 6) return 0 - 11;           // EAGAIN
+        return lk_wait(t, in);
+    }
+    lk_clear(f->vn, owner, 0, s, e);
+    r = lk_add(f->vn, owner, 0, w[0] == 1, s, e);
+    t->lkwait = 0;
+    sched_unlock();
+    return r;
+}
+// flock's OP on F for task T: LOCK_SH 1, LOCK_EX 2, LOCK_UN 8, LOCK_NB 4. 0, or -errno
+int vfs_flock(struct task *t, struct file *f, int op) {
+    struct vlock *in;
+    int how, r;
+    how = op & ~4;
+    if (how != 1 && how != 2 && how != 8) return 0 - 22;
+    sched_lock();
+    lk_clear(f->vn, (int)f, 1, 0, 0 - 1);
+    if (how == 8) { sched_unlock(); return 0; }
+    if ((in = lk_conflict(f->vn, (int)f, 1, how == 2, 0, 0 - 1))) {
+        sched_unlock();
+        if (op & 4) return 0 - 11;
+        return lk_wait(t, in);
+    }
+    r = lk_add(f->vn, (int)f, 1, how == 2, 0, 0 - 1);
+    t->lkwait = 0;
+    sched_unlock();
+    return r;
+}
+// T's record locks on VN let go: a close of any of its descriptors of VN
+void vfs_unlock_task(struct task *t, struct vnode *vn) {
+    if (!vlocks) return;
+    sched_lock();
+    lk_clear(vn, FDT(t)->id, 0, 0, 0 - 1);
+    sched_unlock();
+}
+// a description's flock lock let go, its last descriptor closed
+static void lk_file_gone(struct file *f) {
+    if (vlocks) lk_clear(f->vn, (int)f, 1, 0, 0 - 1);
+}
+
 // ---- FIFOs (F6, docs/c4ix-files.md) ----
 //
 // A VN_FIFO is a name. Its opens share one pipe (vfs_pipe's) while any of
@@ -2590,12 +2722,14 @@ static struct file *file_alloc(struct vnode *vn, int flags) {
 // the description's last reference gone: 0, or -1 when its file, a
 // disk's, could not be written back (the disk full): it stays in RAM,
 // changed, for a sync or umount to try again
+static void lk_file_gone(struct file *f);
 static int file_unref(struct file *f) {
     int r;
     r = 0;
     sched_lock();
     --f->refs;
     if (f->refs > 0) { sched_unlock(); return 0; }
+    lk_file_gone(f);           // its flock lock (F7)
     if ((f->flags & 3) != C4IX_O_RDONLY) {
         --f->vn->writers;
         sched_wake = 1;
@@ -2655,6 +2789,7 @@ int fd_close(struct task *t, int fd) {
     if (!(f = fd_get(t, fd))) { sched_unlock(); return -1; }
     t->fds[fd] = 0;
     t->fdcloexec[fd] = 0;
+    vfs_unlock_task(t, f->vn);   // its record locks on the file (F7: POSIX's any close)
     r = file_unref(f);      // -1: closed, but its disk could not take it
     sched_unlock();
     return r;

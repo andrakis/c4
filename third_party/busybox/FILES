@@ -78,6 +78,7 @@ unit libbb/full_write.c
 unit libbb/get_last_path_component.c
 unit libbb/get_line_from_file.c
 unit libbb/getopt32.c
+unit libbb/get_shell_name.c
 unit libbb/human_readable.c
 unit libbb/inet_cksum.c
 unit libbb/inode_hash.c
@@ -144,3 +145,4 @@ unit networking/wget.c
 unit shell/hush.c
 unit shell/match.c
 unit shell/shell_common.c
+unit util-linux/flock.c

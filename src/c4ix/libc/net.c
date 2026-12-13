@@ -637,6 +637,26 @@ int select(int n, fd_set *rd, fd_set *wr, fd_set *ex, struct timeval *tv) {
 
 // ---- fcntl, ioctl, gettimeofday ----
 
+// fcntl's lock calls over SYS_FCNTL's five words (F7): SEEK_CUR and
+// SEEK_END made a start from the file's beginning
+static int lock_call(int fd, int cmd, struct flock *fl) {
+    int w[5], r, base;
+    struct stat st;
+    if (!fl) return fail(EFAULT);
+    base = 0;
+    if (fl->l_whence == SEEK_CUR) { if ((base = lseek(fd, 0, SEEK_CUR)) < 0) return -1; }
+    else if (fl->l_whence == SEEK_END) { if (fstat(fd, &st) < 0) return -1; base = (int)st.st_size; }
+    else if (fl->l_whence != SEEK_SET) return fail(EINVAL);
+    w[0] = fl->l_type; w[1] = 0; w[2] = base + fl->l_start; w[3] = fl->l_len; w[4] = 0;
+    if (w[3] < 0) { w[2] = w[2] + w[3]; w[3] = 0 - w[3]; }
+    while ((r = __c4ix_sys(KS_FCNTL, fd, cmd, (int)w)) == -4) ;   // EINTR's: again
+    if (r < 0) return fail(r == -1 ? EBADF : 0 - r);
+    if (cmd == F_GETLK) {
+        fl->l_type = w[0];
+        if (w[0] != F_UNLCK) { fl->l_whence = SEEK_SET; fl->l_start = w[2]; fl->l_len = w[3]; fl->l_pid = w[4]; }
+    }
+    return 0;
+}
 int fcntl(int fd, int cmd, ...) {
     va_list ap;
     va_list walk;
@@ -651,12 +671,8 @@ int fcntl(int fd, int cmd, ...) {
         __libc_net_dup(fd, r);
         return r;
     }
-    if (cmd == F_SETLK || cmd == F_SETLKW) return __c4ix_sys(KS_FCNTL, fd, 3, 0) < 0 ? fail(EBADF) : 0;
-    if (cmd == F_GETLK) {
-        if (__c4ix_sys(KS_FCNTL, fd, 3, 0) < 0) return fail(EBADF);
-        ((struct flock *)arg)->l_type = F_UNLCK;
-        return 0;
-    }
+    // record locks (F7): the kernel's, a range from the file's start
+    if (cmd == F_SETLK || cmd == F_SETLKW || cmd == F_GETLK) return lock_call(fd, cmd, (struct flock *)arg);
     if (cmd < F_DUPFD || cmd > F_SETFL) return fail(EINVAL);
     if (cmd == F_DUPFD && (arg < 0 || arg >= NFD)) return fail(EINVAL);
     if ((r = __c4ix_sys(KS_FCNTL, fd, cmd, arg)) < 0)

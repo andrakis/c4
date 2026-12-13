@@ -966,6 +966,8 @@ with nothing shown). On one CPU, a spinner at -3 beside one at 0 gets
     `/dev/stderr` and `/dev/fd/N` (a task's fd opened again).
   - *FIFOs* (2026-12-13, F6): `VN_FIFO`, a name whose opens share a pipe;
     on a disk an ext2 FIFO; `SYS_MKNOD` 291, `mkfifo`.
+  - *Locks* (2026-12-13, F7): fcntl's record locks and flock's, advisory,
+    in one list (vfs.c), through `SYS_FCNTL`; EDEADLK for a two-way wait.
   - *`SYS_FTRUNCATE(fd, len)`*, and libc's `truncate` over it; and real
     `O_APPEND` and `O_EXCL` in `sys_open`, where libc used to read a file
     in and write it back to append.

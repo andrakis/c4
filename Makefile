@@ -3788,6 +3788,11 @@ PHONY += test-c4ix-modes
 test-c4ix-fifo: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-fifo.sh
 PHONY += test-c4ix-fifo
+# locks (test-c4ix-locks.sh, which test-c4pc runs too; docs/c4ix-files.md
+# F7): Busybox's flock, one holder and one in its way, 32 and 64 bits
+test-c4ix-locks: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-locks.sh
+PHONY += test-c4ix-locks
 
 # test-vt (docs/c4ix-terminal.md): one script of escape sequences
 # (src/tests/vt/script.mjs), every one the c4ix terminfo entry names, fed to

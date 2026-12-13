@@ -1878,6 +1878,9 @@ int sys_dispatch(int num, int *args) {
             f->flags = (f->flags & ~(C4IX_O_NONBLOCK | C4IX_O_APPEND)) | (args[2] & (C4IX_O_NONBLOCK | C4IX_O_APPEND));
             return 0;
         }
+        // record locks and flock (F7, vfs.c "locks")
+        if (args[1] >= 5 && args[1] <= 7) return uaccess(args[2], 5 * sizeof(int), 1) ? vfs_lock(t, f, args[1], (int *)args[2]) : -14;
+        if (args[1] == 100) return vfs_flock(t, f, args[2]);
         if (args[1] == 1) return FDT(t)->fdcloexec[args[0]] ? 1 : 0;
         if (args[1] == 2) { FDT(t)->fdcloexec[args[0]] = args[2] & 1; return 0; }
         if (args[1] == 0) {

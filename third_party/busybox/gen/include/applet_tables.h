@@ -1,12 +1,12 @@
 /* This is a generated file, don't edit */
 
-#define NUM_APPLETS 36
+#define NUM_APPLETS 37
 #define KNOWN_APPNAME_OFFSETS 4
 
 const uint16_t applet_nameofs[] ALIGN2 = {
-49,
+50,
 96,
-151,
+154,
 };
 
 const char applet_names[] ALIGN1 = ""
@@ -18,6 +18,7 @@ const char applet_names[] ALIGN1 = ""
 "cryptpw" "\0"
 "echo" "\0"
 "false" "\0"
+"flock" "\0"
 "ftpd" "\0"
 "ftpget" "\0"
 "ftpput" "\0"
@@ -56,34 +57,35 @@ const char applet_names[] ALIGN1 = ""
 #define APPLET_NO_cryptpw 5
 #define APPLET_NO_echo 6
 #define APPLET_NO_false 7
-#define APPLET_NO_ftpd 8
-#define APPLET_NO_ftpget 9
-#define APPLET_NO_ftpput 10
-#define APPLET_NO_grep 11
-#define APPLET_NO_head 12
-#define APPLET_NO_httpd 13
-#define APPLET_NO_hush 14
-#define APPLET_NO_ln 15
-#define APPLET_NO_ls 16
-#define APPLET_NO_mkdir 17
-#define APPLET_NO_mkfifo 18
-#define APPLET_NO_mv 19
-#define APPLET_NO_nc 20
-#define APPLET_NO_nslookup 21
-#define APPLET_NO_passwd 22
-#define APPLET_NO_ping 23
-#define APPLET_NO_readlink 24
-#define APPLET_NO_realpath 25
-#define APPLET_NO_rm 26
-#define APPLET_NO_stat 27
-#define APPLET_NO_tail 28
-#define APPLET_NO_tcpsvd 29
-#define APPLET_NO_telnet 30
-#define APPLET_NO_touch 31
-#define APPLET_NO_true 32
-#define APPLET_NO_udpsvd 33
-#define APPLET_NO_wc 34
-#define APPLET_NO_wget 35
+#define APPLET_NO_flock 8
+#define APPLET_NO_ftpd 9
+#define APPLET_NO_ftpget 10
+#define APPLET_NO_ftpput 11
+#define APPLET_NO_grep 12
+#define APPLET_NO_head 13
+#define APPLET_NO_httpd 14
+#define APPLET_NO_hush 15
+#define APPLET_NO_ln 16
+#define APPLET_NO_ls 17
+#define APPLET_NO_mkdir 18
+#define APPLET_NO_mkfifo 19
+#define APPLET_NO_mv 20
+#define APPLET_NO_nc 21
+#define APPLET_NO_nslookup 22
+#define APPLET_NO_passwd 23
+#define APPLET_NO_ping 24
+#define APPLET_NO_readlink 25
+#define APPLET_NO_realpath 26
+#define APPLET_NO_rm 27
+#define APPLET_NO_stat 28
+#define APPLET_NO_tail 29
+#define APPLET_NO_tcpsvd 30
+#define APPLET_NO_telnet 31
+#define APPLET_NO_touch 32
+#define APPLET_NO_true 33
+#define APPLET_NO_udpsvd 34
+#define APPLET_NO_wc 35
+#define APPLET_NO_wget 36
 
 #ifndef SKIP_applet_main
 int (*const applet_main[])(int argc, char **argv) = {
@@ -95,6 +97,7 @@ cp_main,
 cryptpw_main,
 echo_main,
 false_main,
+flock_main,
 ftpd_main,
 ftpgetput_main,
 ftpgetput_main,
@@ -131,18 +134,19 @@ const uint8_t applet_install_loc[] ALIGN1 = {
 0x11,
 0x31,
 0x11,
-0x34,
-0x13,
 0x43,
-0x11,
-0x11,
-0x13,
 0x33,
-0x13,
-0x33,
+0x31,
+0x14,
 0x11,
+0x31,
+0x31,
 0x33,
+0x31,
 0x13,
 0x31,
 0x33,
+0x11,
+0x33,
+0x03,
 };

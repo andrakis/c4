@@ -62,6 +62,7 @@ struct files {
     char name[MAXE * NAMEW];
     int isdir[MAXE], size[MAXE], prog[MAXE];
     int mtime[MAXE];                   // ST_MTIME: the order things changed in
+    char islink[MAXE];                 // a symbolic link: an arrow on its icon, and deleted as itself
     int nt, tsel, ttop;                // the tree: folders, their depth, the one shown
     char tpath[MAXT * TPW];
     int tdepth[MAXT];
@@ -141,6 +142,7 @@ static void e_move(struct files *f, int dst, int src) {
     ui_cpy(ename(f, dst), ename(f, src));
     f->isdir[dst] = f->isdir[src]; f->size[dst] = f->size[src];
     f->prog[dst] = f->prog[src]; f->mtime[dst] = f->mtime[src];
+    f->islink[dst] = f->islink[src];
 }
 
 // Sort the list: an insertion sort of the entries' numbers, then each
@@ -225,13 +227,17 @@ static void load(struct files *f) {
     f->n = 0;
     i = 0;
     while (f->n < MAXE - 1) {
-        r = ureaddir(f->path, i, nm);
+        r = ureaddir(f->path, i | UREADDIR_KINDS, nm);
         if (r < 0) break;
         ui_cpy(ename(f, f->n), nm);
-        f->isdir[f->n] = r;
         join(tbuf, f->path, nm);
-        st[ST_SIZE] = 0; st[ST_PROG] = 0; st[ST_MTIME] = 0;
+        st[ST_TYPE] = 0; st[ST_SIZE] = 0; st[ST_PROG] = 0; st[ST_MTIME] = 0;
         ustat2(tbuf, st, ST_MTIME + 1);
+        // a symbolic link: as what it names, a folder or a file (a file if
+        // it names nothing), with an arrow on its icon
+        f->islink[f->n] = r == 2;
+        if (r == 2) r = st[ST_TYPE] == 1;
+        f->isdir[f->n] = r;
         f->size[f->n] = r ? 0 : st[ST_SIZE];
         f->mtime[f->n] = st[ST_MTIME];
         f->prog[f->n] = !r && !is_linkable(nm) && (st[ST_PROG] || ui_ends(nm, ".c4r"));
@@ -620,6 +626,16 @@ static void small_icon(int dir, int prog, int x, int y) {
     }
 }
 
+// the arrow on a symbolic link's icon, at its bottom left
+static void link_badge(int x, int y) {
+    d_rect(x, y + 7, 7, 7, C_WHITE);
+    d_recto(x, y + 7, 7, 7, C_DARK);
+    d_rect(x + 2, y + 11, 1, 1, C_DARK);
+    d_rect(x + 3, y + 10, 1, 1, C_DARK);
+    d_rect(x + 3, y + 9, 2, 1, C_DARK);
+    d_rect(x + 4, y + 10, 1, 1, C_DARK);
+}
+
 static int widths[3];
 static char *labels[3];
 // the columns, left to right, and the order a click on each sorts by
@@ -725,6 +741,7 @@ void files_draw(struct win *w, int ox, int oy, int cw, int ch, int focused) {
     y = oy + TOOL_H + 22;
     while (i < f->n && i < f->top + rows) {
         small_icon(f->isdir[i], f->prog[i], lx + 6, y + 1);
+        if (f->islink[i]) link_badge(lx + 6, y + 1);
         sel_bg = f->mark[i];
         if (sel_bg) d_rect(lx + 23, y, ui_len(ename(f, i)) * 6 + 6, ROW_H - 1, f->pane == 0 && focused ? C_SEL : C_FACE);
         d_text(lx + 26, y + 2, sel_bg && f->pane == 0 && focused ? C_WHITE : C_DARK, F_SANS, ename(f, i));
@@ -733,7 +750,8 @@ void files_draw(struct win *w, int ox, int oy, int cw, int ch, int focused) {
             ui_cat(tbuf, " KB");
             d_text(lx + 2 + widths[0] + widths[1] - ui_len(tbuf) * 6 - 8, y + 2, C_DARK, F_SANS, tbuf);
         }
-        d_text(lx + 2 + widths[0] + widths[1] + 6, y + 2, C_DARK, F_SANS, type_of(ename(f, i), f->isdir[i], f->prog[i]));
+        d_text(lx + 2 + widths[0] + widths[1] + 6, y + 2, C_DARK, F_SANS,
+               f->islink[i] ? (f->isdir[i] ? "Link to Folder" : "Link") : type_of(ename(f, i), f->isdir[i], f->prog[i]));
         y = y + ROW_H;
         ++i;
     }
@@ -987,7 +1005,7 @@ void files_command(struct win *w, int menu, int item) {
             n = nmarked(f);
             dirs = 0;
             i = 0;
-            while (i < f->n) { if (f->mark[i] && f->isdir[i]) ++dirs; ++i; }
+            while (i < f->n) { if (f->mark[i] && f->isdir[i] && !f->islink[i]) ++dirs; ++i; }
             if (n > 1) {
                 ui_cpy(tbuf, "Delete these ");
                 ui_num(tbuf + ui_len(tbuf), n);
@@ -1000,8 +1018,8 @@ void files_command(struct win *w, int menu, int item) {
                 ui_cat(tbuf, ename(f, i));
                 // a folder with something in it goes with all of it: say so
                 join(path, f->path, ename(f, i));
-                ui_cat(tbuf, f->isdir[i] && ureaddir(path, 0, name) >= 0 ? "' and all in it?" : "'?");
-                msgbox(w, f->isdir[i] ? "Delete Folder" : "Delete File", tbuf, 1, A_DELETE);
+                ui_cat(tbuf, f->isdir[i] && !f->islink[i] && ureaddir(path, 0, name) >= 0 ? "' and all in it?" : "'?");
+                msgbox(w, f->islink[i] ? "Delete Link" : f->isdir[i] ? "Delete Folder" : "Delete File", tbuf, 1, A_DELETE);
             }
         }
         else if (item == 3 && f->n) inputbox(w, "Rename", "New name:", ename(f, f->sel), A_RENAME);
@@ -1041,7 +1059,8 @@ void files_answer(struct win *w, int action, int yes) {
         while (i < f->n) {
             if (f->mark[i]) {
                 join(path, f->path, ename(f, i));
-                if (f->isdir[i]) bad = bad + del_tree(path);
+                // a link goes itself, never what it names
+                if (f->isdir[i] && !f->islink[i]) bad = bad + del_tree(path);
                 else if (uunlink(path) < 0) ++bad;
             }
             ++i;

@@ -19,7 +19,8 @@ names (`/bin`, `/usr/bin`, `/usr/games/bin`), and then as
 | file | what |
 |---|---|
 | `sh.c` | `c4ix-sh`, the shell: a POSIX shell's language (docs/c4ix-design.md §6.1) -- quotes, `$` expansions, `$(...)`, `$((...))`, pipelines, `&&` `||`, `if` `while` `until` `for` `case`, functions, redirections of any descriptor and here-documents, `&` jobs (a background job's input has ended, so a `--window` program run that way gets its own window), wildcards (`*`, `?`, `[...]`) in a word's last component, builtins `: true false echo test [ cd pwd exit jobs wait kill rm mv break continue return shift set unset export read local . eval help` (`wait PID` waits for any task), and `PATH`, where a bare name is looked for. No fork: it points its own descriptors where a program needs them, spawns, and restores them; builtins, functions, `( )` and `$(...)` run in the shell itself. The prompt is `c4ix@NAME:/dir$`, NAME the machine's (`hostname`). `-p` puts it on the input line (the Terminal passes it); `-e CMD` runs a line first, as if typed |
-| `ls.c`, `cat.c`, `echo.c`, `wc.c`, `mkdir.c` | the usual; `cat` reads fd 0 when given no file, and `wc` reads only fd 0 |
+| `ls.c`, `cat.c`, `echo.c`, `wc.c`, `mkdir.c` | the usual; `cat` reads fd 0 when given no file, and `wc` reads only fd 0; `ls` marks a directory `/` and a symbolic link `@`, and `ls -l` gives the mode, links, size and `NAME -> TARGET` |
+| `ln.c` | `ln [-s] [-f] [-n] TARGET... NAME\|DIR`: hard links, and with `-s` symbolic ones (docs/c4ix-files.md) |
 | `ps.c` | task table, one fixed-shape record per syscall |
 | `top.c` | Linux top's screen and keys over the task table, the Terminal's size (or `LINES`/`COLUMNS`), redrawn when it is resized: P M T N sort, V a tree, 1 each CPU, k kill, r renice, d delay, h help, q quit; `-b` prints plain screens, `-d SECS`, `-n N` |
 | `spin.c` | burns cycles with progress output, for Ctrl-C and preemption; takes a tick count (default 20) |
@@ -40,7 +41,7 @@ names (`/bin`, `/usr/bin`, `/usr/games/bin`), and then as
 | `mount.c` | a disk's ext2 under a directory (`mount hd0 /mnt/disk`, the kernel's ext2.c), or a host drive's files, read from the drive as they are wanted: `mount cdrom` puts a CD at /mnt/cdrom (c4pc: docs/c4pc.md); `mount` alone lists the mounts and the drives |
 | `umount.c` | a mount let go, and a CD's tray opened; busy while a file there is open |
 | `df.c` | how full each place is: memory (/) and each drive that says (the boot disk, the store, a CD); `-h` in MB |
-| `cp.c` | copy files, `-r` directories too |
+| `cp.c` | copy files, `-r` directories too; `-P` (and `-r`, `-a`) copies a symbolic link as a link |
 | `mkfs.c` | an empty ext2 filesystem on a disk (`mkfs hd0`), the kernel's ext2.c making it |
 | `chmod.c` | a file's permission bits, in octal; on a disk, in its inode |
 | `shutdown.c` | the machine off (`-r`: restarted): every program ended, every disk written and unmounted clean (SYS_SHUTDOWN) |

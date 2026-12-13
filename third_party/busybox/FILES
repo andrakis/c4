@@ -30,9 +30,12 @@ unit coreutils/echo.c
 unit coreutils/false.c
 unit coreutils/head.c
 unit coreutils/libcoreutils/cp_mv_stat.c
+unit coreutils/ln.c
 unit coreutils/ls.c
 unit coreutils/mkdir.c
 unit coreutils/mv.c
+unit coreutils/readlink.c
+unit coreutils/realpath.c
 unit coreutils/rm.c
 unit coreutils/tail.c
 unit coreutils/test.c
@@ -71,6 +74,7 @@ unit libbb/getopt32.c
 unit libbb/human_readable.c
 unit libbb/inet_cksum.c
 unit libbb/inode_hash.c
+unit libbb/isdirectory.c
 unit libbb/last_char_is.c
 unit libbb/llist.c
 unit libbb/make_directory.c

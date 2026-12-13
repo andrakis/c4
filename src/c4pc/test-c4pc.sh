@@ -239,6 +239,8 @@ fi
 # Moving files (test-c4ix-mv.sh): mv and SYS_RENAME on a disk and across a
 # mount, with this tree's own kernel and shell
 bash src/c4pc/test-c4ix-mv.sh || fail=1
+# Symbolic links (test-c4ix-links.sh): on a disk and in the RAM, 32 and 64 bits
+bash src/c4pc/test-c4ix-links.sh || fail=1
 # Several CPUs (smp.c, par.c). Taking turns (--cpus N): c4mp's own
 # transcripts, and the session with the MMU on 4 CPUs byte for byte libjs's
 # --cpus 4, in its cycles. On threads (--parallel), and on a PC's own

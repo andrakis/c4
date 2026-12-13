@@ -3,6 +3,11 @@
 //   cp SRC DST          a file to DST, or into DST if it is a directory
 //   cp SRC... DIR       each into DIR
 //   cp -r SRC... DST    a directory and everything in it too
+//   cp -P SRC... DST    a symbolic link copied as a link, not what it names
+//
+// With -r, symbolic links are copied as links too (GNU's cp -R does the
+// same): a link to a directory is not gone into, and a link to itself
+// cannot make the copy go round for ever.
 //
 // A copy is a RAM file like any other (persist keeps it at the next
 // save), or on a mounted disk's file system written to the disk; copied
@@ -15,7 +20,7 @@
 enum { BUF = 32768, NAME_MAX = 64, PATHW = 256 };
 
 static char buf[BUF];
-static int rec;
+static int rec, nofollow;
 
 static int isdir(char *p) {
     int st[4];
@@ -58,6 +63,22 @@ static int copy_file(char *src, char *dst) {
     return bad;
 }
 static int copy(char *src, char *dst);
+// is P a symbolic link
+static int islink(char *p) {
+    int st[4];
+    return ulstat2(p, st, 1) == 0 && st[0] == 4;
+}
+// the link SRC made again at DST, holding the same path; what DST was goes
+static int copy_link(char *src, char *dst) {
+    char t[PATHW];
+    int n, st[4];
+    if ((n = ureadlink(src, t, PATHW - 1)) < 0) { ufprintf(STDERR, "cp: cannot read the link %s\n", src); return 1; }
+    t[n] = 0;
+    // a file or a link there goes; a directory stays, and the link fails
+    if (ulstat2(dst, st, 1) == 0 && st[0] != 1) uunlink(dst);
+    if (usymlink(t, dst) < 0) { ufprintf(STDERR, "cp: cannot make the link %s\n", dst); return 1; }
+    return 0;
+}
 static int copy_dir(char *src, char *dst) {
     char name[NAME_MAX], s[PATHW], d[PATHW];
     int i, bad;
@@ -73,6 +94,7 @@ static int copy_dir(char *src, char *dst) {
     return bad;
 }
 static int copy(char *src, char *dst) {
+    if ((rec || nofollow) && islink(src)) return copy_link(src, dst);
     if (isdir(src)) return copy_dir(src, dst);
     return copy_file(src, dst);
 }
@@ -82,13 +104,15 @@ int main(int argc, char **argv) {
     char *dst;
     int a, k, bad, todir;
     a = 1;
-    rec = 0;
+    rec = 0; nofollow = 0;
     while (a < argc && argv[a][0] == '-' && argv[a][1]) {
         if (!ustrcmp(argv[a], "-r") || !ustrcmp(argv[a], "-R")) rec = 1;
-        else { ufprintf(STDERR, "usage: cp [-r] SRC... DST\n"); return 1; }
+        else if (!ustrcmp(argv[a], "-P")) nofollow = 1;
+        else if (!ustrcmp(argv[a], "-rP") || !ustrcmp(argv[a], "-Pr") || !ustrcmp(argv[a], "-a")) { rec = 1; nofollow = 1; }
+        else { ufprintf(STDERR, "usage: cp [-r] [-P] SRC... DST\n"); return 1; }
         ++a;
     }
-    if (argc - a < 2) { ufprintf(STDERR, "usage: cp [-r] SRC... DST\n"); return 1; }
+    if (argc - a < 2) { ufprintf(STDERR, "usage: cp [-r] [-P] SRC... DST\n"); return 1; }
     dst = argv[argc - 1];
     todir = isdir(dst);
     if (argc - a > 2 && !todir) { ufprintf(STDERR, "cp: %s is not a directory\n", dst); return 1; }

@@ -944,6 +944,11 @@ with nothing shown). On one CPU, a spinner at -3 beside one at 0 gets
     its first link's place, under that name, so open descriptors never
     notice. Only files: a directory with two parents would give `..` two
     meanings. `persist` keeps each name as a file of its own.
+  - *Symbolic links* (2026-12-13, plan-basics F1): `VN_SYMLINK`, whose
+    bytes are its target, and a walk that follows them (vfs_walk3: 40 at
+    most, then `ELOOP`), on the RAM and on a disk (ext2's own links).
+    `SYS_SYMLINK` 284, `SYS_LSTAT` 285, `SYS_REALPATH` 286, and
+    `SYS_READLINK` for any link. docs/c4ix-files.md has the rest.
   - *`SYS_FTRUNCATE(fd, len)`*, and libc's `truncate` over it; and real
     `O_APPEND` and `O_EXCL` in `sys_open`, where libc used to read a file
     in and write it back to append.

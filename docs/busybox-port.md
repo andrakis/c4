@@ -286,6 +286,15 @@ at 32 bits. What the step took:
   has included it.
 - **Patches 0005-0007** (§6).
 
+### 2.5 Links (2026-12-13)
+
+C4IX has symbolic links now (docs/c4ix-files.md, plan-basics F1), and
+`bb-config.sh` adds `LN`, `READLINK` (with `FEATURE_READLINK_FOLLOW`, `-f`)
+and `REALPATH`, in both builds. They brought in four units, ln.c,
+readlink.c, realpath.c and libbb's isdirectory.c, and no patch.
+test-c4ix-links runs `busybox ln -s`, `readlink`, `realpath` and `ls -l`
+on a disk.
+
 ## 3. The compiler
 
 Priorities:
@@ -421,7 +430,7 @@ done; docs/c4ix-design.md §6 has the design:
 | **signals** | `SYS_KILL` cancels a task; there are no handlers | `signal`/`sigaction`/`sigprocmask` as libc stubs that record handlers and never deliver. With job control and interactive hush off, nothing waits on a signal. P1 |
 | **termios, `ioctl(TIOCGWINSZ)`** | none | stubs: `ENOTTY` and an 80×25 terminal. P2 with line editing off |
 | `chmod`, `fchmod`, `chown`, `umask`, `utime` | none | succeed and do nothing (the VFS has no owners or modes), except `utime`, which can set the vnode's mtime. P1 (`cp -p`) |
-| `readlink`, `symlink`, `lstat` | none | `lstat` is `stat`; `readlink` fails with `EINVAL`; `symlink` fails with `EPERM`. P1 |
+| `readlink`, `symlink`, `lstat` | none | `lstat` is `stat`; `readlink` fails with `EINVAL`; `symlink` fails with `EPERM`. P1. (2026-12-13: real symbolic links, docs/c4ix-files.md) |
 | `ftruncate`, `rmdir` | `O_TRUNC`; `rmdir` is `unlink` | **DONE**: `SYS_FTRUNCATE(fd, len)`, and libc's `truncate` over it. `unlink` already refused a non-empty directory. P1 |
 | 64 fds per task (`FD_MAX`; 16 until 2026-10-29) | | Enough for the first install; hush keeps a few saved fds per redirection. |
 

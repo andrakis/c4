@@ -29,6 +29,15 @@ int  ulseek(int fd, int off, int whence);
 int  ustat2(char *path, int *out, int n);
 int  ufstat(int fd, int *out, int n);
 int  ulink(char *path, char *newpath);
+// symbolic links (the kernel's SYS_SYMLINK, SYS_LSTAT, SYS_REALPATH; bare.c
+// says there are none): 0 or -errno; ustat2's words of a link itself; the
+// path of what PATH names, its length or -errno
+int  usymlink(char *target, char *path);
+int  ulstat2(char *path, int *out, int n);
+int  urealpath(char *path, char *buf, int len);
+// ureaddir's INDEX with this set: 2 for a symbolic link, not 0 (an older
+// kernel, and bare.c, take it off and say 0)
+enum { RD_KINDS = 0x40000000 };
 int  uftruncate(int fd, int len);
 char **uenviron();
 int  uavail(int fd);

@@ -15,7 +15,9 @@
 # and ftpget and ftpput), udpsvd, the passwords' two (passwd, and cryptpw,
 # also mkpasswd: ftpd's logins check /etc/shadow's hash with libc's crypt)
 # and the fourteen of section 1 -- hush, cat, cp, echo, false,
-# head, ls, mkdir, mv, rm, tail, true, wc and grep. hush has $(...),
+# head, ls, mkdir, mv, rm, tail, true, wc and grep. Then the basics plan's
+# (helios ~/gate/plans/plan-basics.md; docs/c4ix-files.md): F1's symbolic
+# links, ln, readlink and realpath. hush has $(...),
 # if, loops, case, echo, export, set, unset and test; no job control, no
 # history, no functions.
 set -eu
@@ -34,7 +36,8 @@ off SH_IS_ASH SH_IS_HUSH SHELL_ASH
 on SH_IS_NONE BUSYBOX FEATURE_INSTALLER NOMMU NO_DEBUG_LIB FEATURE_BUFFERS_USE_MALLOC \
    LONG_OPTS SHOW_USAGE \
    WGET NC TELNET HTTPD PING NSLOOKUP FTPD TCPSVD UDPSVD FTPGET FTPPUT PASSWD CRYPTPW \
-   HUSH CAT CP ECHO FALSE HEAD LS MKDIR MV RM TAIL TRUE WC GREP
+   HUSH CAT CP ECHO FALSE HEAD LS MKDIR MV RM TAIL TRUE WC GREP \
+   LN READLINK REALPATH
 settle
 # allnoconfig leaves every feature off: the ones worth having
 on FEATURE_FANCY_PING NC_SERVER NC_EXTRA \
@@ -45,7 +48,7 @@ on FEATURE_FANCY_PING NC_SERVER NC_EXTRA \
    HUSH_TICK HUSH_IF HUSH_LOOPS HUSH_CASE HUSH_ECHO HUSH_EXPORT HUSH_SET HUSH_UNSET HUSH_TEST \
    FEATURE_FANCY_ECHO FEATURE_FANCY_HEAD FEATURE_FANCY_TAIL \
    FEATURE_LS_FILETYPES FEATURE_LS_FOLLOWLINKS FEATURE_LS_RECURSIVE FEATURE_LS_SORTFILES FEATURE_LS_TIMESTAMPS \
-   FEATURE_LS_USERNAME
+   FEATURE_LS_USERNAME FEATURE_READLINK_FOLLOW
 settle
 # what is left out: https, httpd's auth, Busybox's own crypt and its own
 # passwd and group files (libc's are used), CGI, proxy, gzip, IPv6, the big

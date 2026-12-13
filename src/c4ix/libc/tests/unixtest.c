@@ -1,6 +1,7 @@
 // unixtest -- the kernel's POSIX calls, through libc (M7c,
 // docs/busybox-port.md §4): lseek; fstat and stat; O_APPEND and O_EXCL;
-// link, rename and truncate; waitpid; and vfork with execve and an environment;
+// link, rename and truncate; symbolic links; waitpid; and vfork with execve
+// and an environment;
 // then signals with handlers, alarm and setitimer, /dev/null, and
 // /proc/self/exe (M7, Busybox's network applets).
 // Its output is compared with unixtest.txt (libjs/tests/test-libjs.sh),
@@ -235,6 +236,73 @@ static void test_rename() {
     unlink("/tmp/ur/full/z"); rmdir("/tmp/ur/full");
     unlink("/tmp/ur/sub/d/in"); rmdir("/tmp/ur/sub/d"); rmdir("/tmp/ur/sub");
     rmdir("/tmp/ur/e"); rmdir("/tmp/ur");
+}
+
+// symbolic links (docs/c4ix-files.md): made and read; followed, relative
+// and absolute, to a directory, through a chain; lstat sees the link, stat
+// what it names; one naming nothing, and a loop (ELOOP); O_NOFOLLOW and
+// O_EXCL; O_CREAT through a link makes what it names; rename and unlink
+// take the link, not its file; realpath, whose ".." is the real parent's;
+// readdir's d_type. On a disk: test-c4ix-links.
+static void test_symlink() {
+    struct stat a, b;
+    char buf[64], cwd[64];
+    char *rp1, *rp2;
+    DIR *d;
+    struct dirent *e;
+    int r, r2, n, e1, e2, fd, ta, td, tf;
+    mkdir("/tmp/us", 493);
+    mkdir("/tmp/us/dir", 493);
+    put("/tmp/us/f", "target");
+    r = symlink("f", "/tmp/us/rel");
+    n = readlink("/tmp/us/rel", buf, 63);
+    buf[n > 0 ? n : 0] = 0;
+    printf("symlink: made %d, readlink %d %s, through it %s", r, n, buf, slurp("/tmp/us/rel"));
+    lstat("/tmp/us/rel", &a);
+    stat("/tmp/us/rel", &b);
+    printf(", lstat a link %d size %d, stat a file %d\n", S_ISLNK(a.st_mode), (int)a.st_size, S_ISREG(b.st_mode));
+    symlink("/tmp/us/dir", "/tmp/us/abs");
+    put("/tmp/us/abs/in", "inside");
+    symlink("abs/in", "/tmp/us/chain");
+    chdir("/tmp/us/abs");
+    getcwd(cwd, 63);
+    chdir("/");
+    printf("symlink: to a directory, a file made through it %s, a chain %s, cd through it %s\n",
+           slurp("/tmp/us/dir/in"), slurp("/tmp/us/chain"), cwd);
+    r = symlink("nothing", "/tmp/us/dang");
+    r2 = stat("/tmp/us/dang", &a); e1 = errno;
+    printf("symlink: naming nothing %d, stat %d %s, lstat %d", r, r2, e1 == ENOENT ? "ENOENT" : "?", lstat("/tmp/us/dang", &a));
+    symlink("loop2", "/tmp/us/loop1");
+    symlink("loop1", "/tmp/us/loop2");
+    r = open("/tmp/us/loop1", O_RDONLY); e1 = errno;
+    r2 = symlink("x", "/tmp/us/f"); e2 = errno;
+    printf(", a loop %d %s, over a file %d %s\n", r, e1 == ELOOP ? "ELOOP" : "?", r2, e2 == EEXIST ? "EEXIST" : "?");
+    r = open("/tmp/us/rel", O_RDONLY | O_NOFOLLOW); e1 = errno;
+    r2 = open("/tmp/us/dang", O_WRONLY | O_CREAT | O_EXCL, 420); e2 = errno;
+    if ((fd = open("/tmp/us/dang", O_WRONLY | O_CREAT, 420)) >= 0) { write(fd, "made", 4); close(fd); }
+    printf("symlink: O_NOFOLLOW %d %s, O_EXCL on a link %d %s, O_CREAT through one made %s\n",
+           r, e1 == ELOOP ? "ELOOP" : "?", r2, e2 == EEXIST ? "EEXIST" : "?", slurp("/tmp/us/nothing"));
+    rename("/tmp/us/rel", "/tmp/us/rel2");
+    n = readlink("/tmp/us/rel2", buf, 63);
+    buf[n > 0 ? n : 0] = 0;
+    r = unlink("/tmp/us/rel2");
+    rp1 = realpath("/tmp/us/chain", 0);
+    rp2 = realpath("/tmp/us/abs/../f", 0);
+    printf("symlink: renamed %s, unlinked %d, its file kept %s, realpath %s %s\n",
+           buf, r, slurp("/tmp/us/f"), rp1 ? rp1 : "(none)", rp2 ? rp2 : "(none)");
+    ta = td = tf = 0 - 1;
+    if ((d = opendir("/tmp/us"))) {
+        while ((e = readdir(d))) {
+            if (!strcmp(e->d_name, "abs")) ta = e->d_type;
+            if (!strcmp(e->d_name, "dir")) td = e->d_type;
+            if (!strcmp(e->d_name, "f")) tf = e->d_type;
+        }
+        closedir(d);
+    }
+    printf("symlink: readdir abs %s, dir %s, f %s\n", ta == DT_LNK ? "DT_LNK" : "?", td == DT_DIR ? "DT_DIR" : "?", tf == DT_REG ? "DT_REG" : "?");
+    unlink("/tmp/us/abs"); unlink("/tmp/us/chain"); unlink("/tmp/us/dang"); unlink("/tmp/us/nothing");
+    unlink("/tmp/us/loop1"); unlink("/tmp/us/loop2"); unlink("/tmp/us/f");
+    unlink("/tmp/us/dir/in"); unlink("/tmp/us/dir"); unlink("/tmp/us");
 }
 
 static void test_truncate() {
@@ -503,6 +571,7 @@ int main(int argc, char **argv) {
     test_append();
     test_link();
     test_rename();
+    test_symlink();
     test_truncate();
     test_waitpid();
     test_vfork();

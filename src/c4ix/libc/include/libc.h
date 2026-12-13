@@ -213,7 +213,8 @@ enum { O_RDONLY = 0, O_WRONLY = 1, O_RDWR = 2, O_ACCMODE = 3,
 #define O_NDELAY O_NONBLOCK
 #define FNDELAY  O_NONBLOCK
 enum { STDIN_FILENO = 0, STDOUT_FILENO = 1, STDERR_FILENO = 2 };
-// Linux's number; C4IX has no links to follow, so it changes nothing
+// Linux's number: a symbolic link at the end of the path is not opened
+// through (ELOOP), libc's check
 enum { O_NOFOLLOW = 131072 };
 // fcntl's (net.c, over SYS_FCNTL): Linux's numbers. F_GETFL and F_SETFL
 // are O_NONBLOCK and O_APPEND, on what the fd and its dups share;
@@ -289,9 +290,14 @@ char *ptsname(int fd);
 int  ptsname_r(int fd, char *buf, int n);
 int  chroot(char *path);    // EPERM
 int  fchdir(int fd);        // the kernel's: into the directory FD is open on
-int  symlink(char *target, char *path);    // EPERM: there are no links
-// /proc/self/exe and /proc/N/exe, which name the task's program; else EINVAL
+// symbolic links (docs/c4ix-files.md): one made; a link's target, no 0
+// after (EINVAL: not a link; /proc/self/exe and /proc/N/exe read as links
+// to the task's program). The *at forms take AT_FDCWD, or any DIRFD with
+// an absolute PATH
+int  symlink(char *target, char *path);
+int  symlinkat(char *target, int dirfd, char *path);
 int  readlink(char *path, char *buf, int n);
+int  readlinkat(int dirfd, char *path, char *buf, int n);
 int  pause();
 unsigned int alarm(unsigned int s);
 char *ttyname(int fd);
@@ -426,7 +432,7 @@ struct stat {
 #define S_ISBLK(m)  (((m) & S_IFMT) == S_IFBLK)
 #define S_ISSOCK(m) (((m) & S_IFMT) == S_IFSOCK)
 int  stat(char *path, struct stat *st);
-int  lstat(char *path, struct stat *st);   // stat: there are no symbolic links
+int  lstat(char *path, struct stat *st);   // a symbolic link's own record (S_IFLNK)
 int  fstat(int fd, struct stat *st);
 // Setting a file's times (posix.c): C4IX keeps none a program may set, so
 // these say whether the file is there and change nothing, as utimes does.
@@ -689,7 +695,7 @@ int getopt_long(int argc, char **argv, char *opts, struct option *lo, int *idx);
 // ---- dirent ----
 struct dirent {
     char d_name[64];
-    int d_type;         // DT_DIR or DT_REG
+    int d_type;         // DT_DIR, DT_LNK or DT_REG
     ino_t d_ino;        // POSIX's serial number: no inode numbers reach libc, so the
                         // entry's place in the directory from 1, never 0 (last, so
                         // programs built before it read the others where they were)

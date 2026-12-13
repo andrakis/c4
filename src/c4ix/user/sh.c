@@ -986,7 +986,8 @@ static int sh_glob(char *word, char *mask, char **argv, int k, int max) {
 // rm [-r] [-f] PATH...: -r takes a directory and everything in it, files
 // first and then the directories as they empty; -f says nothing of what
 // it could not remove. Without -r an empty directory still goes, as the
-// kernel's unlink allows.
+// kernel's unlink allows. A symbolic link goes itself, never what it
+// names: rm -r of a link to a directory leaves the directory.
 
 // DIR's contents, then DIR. How many could not be removed.
 static int sh_rmtree(char *dir, int quiet) {
@@ -1031,7 +1032,7 @@ static int sh_rm(char **argv, int argc) {
     }
     if (k == argc && !quiet) { uprintf("usage: rm [-r] [-f] PATH...\n"); return 1; }
     while (k < argc) {
-        if (rec && ustat(argv[k], st) == 0 && st[0] == 1) { if (sh_rmtree(argv[k], quiet)) bad = 1; }
+        if (rec && ulstat2(argv[k], st, 1) == 0 && st[0] == 1) { if (sh_rmtree(argv[k], quiet)) bad = 1; }
         else if (uunlink(argv[k]) < 0) {
             if (!quiet) {
                 if (ustat(argv[k], st) == 0 && st[0] == 1) uprintf("rm: %s is a directory with things in it: rm -r\n", argv[k]);
@@ -2446,6 +2447,8 @@ static int t_unary(char *op, char *a) {
     if (c == 'n') return *a != 0;
     if (c == 'z') return *a == 0;
     if (c == 't') return uwinsize(sh_atoi(a)) >= 0;
+    // -L -h: a symbolic link, whatever it names (nothing too)
+    if (c == 'L' || c == 'h') return ulstat2(a, st, 1) == 0 && st[0] == 4;
     if (ustat(a, st) < 0) return 0;
     if (c == 'e' || c == 'r' || c == 'w') return 1;
     if (c == 'f') return st[0] == 2;
@@ -2453,7 +2456,7 @@ static int t_unary(char *op, char *a) {
     if (c == 's') return st[0] != 2 || st[1] > 0;
     if (c == 'x') return st[0] == 1 || st[2];
     if (c == 'c' || c == 'b' || c == 'p' || c == 'S') return st[0] == 3;
-    return 0;    // -L -h: no symbolic links here
+    return 0;
 }
 
 static int t_binary(char *a, char *op, char *b) {

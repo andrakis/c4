@@ -775,7 +775,19 @@ int fchdir(int fd) {
     if (__c4ix_sys(KS_FCHDIR, fd, 0, 0) < 0) { errno = EBADF; return -1; }
     return 0;
 }
-int symlink(char *target, char *path) { errno = EPERM; return -1; }
+// PATH made a symbolic link to TARGET, a path that need not be there (the
+// kernel's SYS_SYMLINK): EEXIST, ENOENT, ENOTDIR, ENOSPC, EROFS ...
+int symlink(char *target, char *path) {
+    int r;
+    if (!target || !path || !path[0] || !target[0]) { errno = ENOENT; return -1; }
+    if ((r = usymlink(target, path)) < 0) { errno = 0 - r; return -1; }
+    return 0;
+}
+// ... DIRFD's: the working directory's, or any for an absolute PATH
+int symlinkat(char *target, int dirfd, char *path) {
+    if (path && path[0] != '/' && dirfd != AT_FDCWD) { errno = ENOSYS; return -1; }
+    return symlink(target, path);
+}
 
 // The directory FD is open on, as a DIR that has FD from now on (dirent.h,
 // unix.c). Its name is the kernel's, through the working directory
@@ -796,55 +808,33 @@ DIR *fdopendir(int fd) {
     return d;
 }
 
-// /proc/self/exe and /proc/N/exe are the only links (the kernel's
-// SYS_READLINK); anything else that is there is no link
+// a symbolic link's target, N bytes at most and no 0 after (the kernel's
+// SYS_READLINK, which says -errno: EINVAL for what is no link); and
+// /proc/self/exe and /proc/N/exe, which read as links to the program
+int readlinkat(int dirfd, char *path, char *buf, int n) {
+    if (path && path[0] != '/' && dirfd != AT_FDCWD) { errno = ENOSYS; return -1; }
+    return readlink(path, buf, n);
+}
 int readlink(char *path, char *buf, int n) {
-    struct stat st;
     int k;
+    if (!path || !path[0]) { errno = ENOENT; return -1; }
+    if (n <= 0) { errno = EINVAL; return -1; }
     if ((k = __c4ix_sys(KS_READLINK, (int)path, (int)buf, n)) >= 0) return k;
-    errno = stat(path, &st) < 0 ? ENOENT : EINVAL;
+    errno = k < -1 ? 0 - k : ENOENT;
     return -1;
 }
 
-// PATH from the root, without . and .., and there; there are no links to
-// follow. OUT, or a new PATH_MAX block.
+// PATH from the root, every symbolic link followed and every . and ..
+// gone, as the kernel walks it (SYS_REALPATH): ENOENT, ENOTDIR, ELOOP,
+// ENAMETOOLONG. OUT, or a new block just big enough.
 char *realpath(char *path, char *out) {
-    char all[PATH_MAX * 2];
     char res[PATH_MAX];
-    struct stat st;
-    char *p, *e;
-    int n, k;
+    int k;
     if (!path) { errno = EINVAL; return 0; }
-    if (stat(path, &st) < 0) { errno = ENOENT; return 0; }
-    all[0] = 0;
-    if (path[0] != '/' && !getcwd(all, PATH_MAX)) return 0;
-    if (strlen(all) + strlen(path) + 2 > PATH_MAX * 2) { errno = ENAMETOOLONG; return 0; }
-    strcat(all, "/");
-    strcat(all, path);
-    k = 0;
-    p = all;
-    while (*p) {
-        while (*p == '/') ++p;
-        if (!*p) break;
-        e = strchrnul(p, '/');
-        n = e - p;
-        if (n == 1 && p[0] == '.') { p = e; continue; }
-        if (n == 2 && p[0] == '.' && p[1] == '.') {
-            while (k > 0 && res[k - 1] != '/') --k;
-            if (k > 0) --k;
-            p = e;
-            continue;
-        }
-        if (k + n + 2 > PATH_MAX) { errno = ENAMETOOLONG; return 0; }
-        res[k] = '/';
-        memcpy(res + k + 1, p, n);
-        k = k + n + 1;
-        p = e;
-    }
-    if (!k) { res[0] = '/'; k = 1; }
-    res[k] = 0;
-    if (!out && !(out = malloc(PATH_MAX))) { errno = ENOMEM; return 0; }
-    strcpy(out, res);
+    if (!path[0]) { errno = ENOENT; return 0; }
+    if ((k = urealpath(path, res, PATH_MAX)) < 0) { errno = k == 0 - ERANGE ? ENAMETOOLONG : 0 - k; return 0; }
+    if (!out && !(out = malloc(k + 1))) { errno = ENOMEM; return 0; }
+    memcpy(out, res, k + 1);
     return out;
 }
 

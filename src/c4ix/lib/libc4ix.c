@@ -159,6 +159,10 @@ int ulseek64(int fd, int *pos, int whence) { return __c4ix_syscall(SYS_LSEEK64, 
 int ustat2(char *path, int *out, int n) { return __c4ix_syscall(SYS_STAT, (int)path, (int)out, n); }
 int ufstat(int fd, int *out, int n)   { return __c4ix_syscall(SYS_FSTAT, fd, (int)out, n); }
 int ulink(char *path, char *np)       { return __c4ix_syscall(SYS_LINK, (int)path, (int)np, 0); }
+int usymlink(char *target, char *path) { return __c4ix_syscall(SYS_SYMLINK, (int)target, (int)path, 0); }
+int ulstat2(char *path, int *out, int n) { return __c4ix_syscall(SYS_LSTAT, (int)path, (int)out, n); }
+int ureadlink(char *path, char *buf, int len) { return __c4ix_syscall(SYS_READLINK, (int)path, (int)buf, len); }
+int urealpath(char *path, char *buf, int len) { return __c4ix_syscall(SYS_REALPATH, (int)path, (int)buf, len); }
 int uftruncate(int fd, int len)       { return __c4ix_syscall(SYS_FTRUNCATE, fd, len, 0); }
 char **uenviron()                     { return (char **)__c4ix_syscall(SYS_ENVIRON, 0, 0, 0); }
 int uenviron_set(char **env)          { return __c4ix_syscall(SYS_ENVIRON, 1, (int)env, 0); }

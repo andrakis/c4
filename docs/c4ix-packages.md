@@ -230,7 +230,12 @@ either.
 in any of them wins. With `-R`, a target that has no pkg.conf (a blank
 disk) uses the running system's. A repository is a directory holding
 `INDEX`, `ix32/`, `ix64/` and `all/`: `.c4pc/pkgs` as it is, on a disk,
-on the CD, or copied with scp. HTTP repositories come in step P3.
+on the CD, or copied with scp. The same over HTTP is
+`http://HOST[:PORT]/PATH`. Its INDEX is fetched into `/var/lib/pkg/index`,
+and each package into `/var/cache/pkg` (under ROOT), which is deleted once
+it is installed. `pkg update` fetches every INDEX and says how many
+packages there are. pkg speaks plain HTTP/1.0 with its own small client:
+C4IX has no TLS yet, so an https:// repository is out for now.
 
 **Installing** a package:
 1. Checks that the file is the one INDEX names, by its SHA-256.
@@ -283,6 +288,19 @@ that.
 ```
 `KB_TOTAL` is the whole command's.
 
+**The LAN repository.** On helios, `make pkg-repo` works as follows:
+1. Copies `.c4pc/pkgs` to `~/c4pkgs/DATE-COMMIT`.
+2. Points `~/c4pkgs/current` at it in one rename, so a machine reading
+   the repository never sees half of one.
+3. Keeps the newest three copies and removes the older ones.
+
+The user unit `c4pkgs-http` (python3's http.server, read-only) serves
+`current` on port 8790. So any C4IX on the LAN has the packages with this
+line in its `/etc/pkg.conf`:
+```
+repo http://192.168.1.202:8790
+```
+
 **The test.** `make test-pkg` (src/c4pc/test-pkg.sh) does three things:
 1. Puts the packages, this tree's pkg and some packages made to be
    refused (pkgcheck.py) on an ext2 disk.
@@ -290,3 +308,14 @@ that.
    beside it, and runs the commands above against it.
 3. Reads the target back with debugfs: every file with its bytes, the
    links, the records and the menu file. e2fsck must find it clean.
+
+`make test-pkg-net` (src/c4pc/test-pkg-net.sh) does the same over HTTP:
+1. Serves the packages with python3's http.server, which C4IX on
+   c4pc-host reaches through a QEMU user network at 10.4.0.254, as
+   test-ssh's machines do.
+2. Fetches pkg itself with Busybox's wget.
+3. Runs `update`, games-text into a blank target, and `upgrade` to a
+   newer advent-32 from a second repository. The new version's file must
+   arrive, and the records must be the new version's.
+4. Checks that nothing is left in /var/cache/pkg, and that a missing
+   repository's 404 is reported.

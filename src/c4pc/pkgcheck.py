@@ -4,7 +4,9 @@
 #                                  OUT/conflict.pkg (a file frotz-32 owns),
 #                                  OUT/damaged.pkg (advent-32, a payload byte
 #                                  changed), OUT/bad/ (a repository whose INDEX
-#                                  gives doom-shareware the wrong SHA-256)
+#                                  gives doom-shareware the wrong SHA-256),
+#                                  OUT/newer/ (advent-32 a version on, with
+#                                  NEWS.txt more, for upgrade)
 #   pkgcheck.py has IMG PKG        every file PKG's +FILES names is in the ext2
 #                                  image IMG with those bytes; its links too;
 #                                  its records in /var/lib/pkg are its members
@@ -77,7 +79,31 @@ if cmd == 'extra':
         if st.startswith('name: doom-shareware\n'):
             st = re.sub(r'^sha256: .*$', 'sha256: ' + '0' * 64, st, flags=re.M)
             open(os.path.join(bad, 'INDEX'), 'w').write(st.rstrip('\n') + '\n')
-    print('pkgcheck: conflict.pkg, damaged.pkg and bad/ in', out)
+    # newer/: advent-32 one commit on, with a file more (NEWS.txt), for upgrade
+    newer = os.path.join(out, 'newer')
+    shutil.rmtree(newer, ignore_errors=True)
+    os.makedirs(os.path.join(newer, 'ix32'))
+    t, ms = members(find(repo, 'advent-32'))
+    man = t.extractfile(ms['+PKG']).read().decode()
+    ver = re.search(r'^version: (\S+)$', man, re.M).group(1)
+    nver = re.sub(r'(\d+)$', lambda m: str(int(m.group(1)) + 1), ver)
+    news = b'Open Adventure: a newer package, for pkg upgrade\n'
+    files = t.extractfile(ms['+FILES']).read().decode() + \
+        f'/usr/games/advent/NEWS.txt {len(news)} {hashlib.sha256(news).hexdigest()}\n'
+    size = sum(int(l.split()[1]) for l in files.split('\n') if l)
+    man = re.sub(r'^version: .*$', 'version: ' + nver, man, flags=re.M)
+    man = re.sub(r'^size: .*$', f'size: {size}', man, flags=re.M)
+    mems = [('+PKG', man.encode()), ('+FILES', files.encode())]
+    for m in t.getmembers():
+        if m.name not in ('+PKG', '+FILES'):
+            mems.append((m.name, t.extractfile(m).read()))
+    mems.append(('usr/games/advent/NEWS.txt', news))
+    fn = f'advent-32_{nver}_ix32.pkg'
+    pack(os.path.join(newer, 'ix32', fn), mems)
+    data = open(os.path.join(newer, 'ix32', fn), 'rb').read()
+    open(os.path.join(newer, 'INDEX'), 'w').write(man + f'kb: {(size + 1023) // 1024}\nfile: ix32/{fn}\n'
+                                                   f'sha256: {hashlib.sha256(data).hexdigest()}\n')
+    print('pkgcheck: conflict.pkg, damaged.pkg, bad/ and newer/ in', out)
 elif cmd in ('has', 'gone'):
     img, pkg = sys.argv[2], sys.argv[3]
     t, ms = members(pkg)

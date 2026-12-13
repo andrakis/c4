@@ -3483,7 +3483,23 @@ test-pkgs-build: c4ix-pkgs
 # must be, removed; at 32 bits and at 64
 test-pkg: c4ix-pkgs c4pc-host c4pc-host64w .c4pc/bin/c4ix-pkg.c4r .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-pkg.sh all
-.PHONY: c4ix-pkgs test-pkgs-build test-pkg
+# ... and from an HTTP repository (src/c4pc/test-pkg-net.sh): update, install
+# and upgrade over a QEMU user network from python3's http.server here
+test-pkg-net: c4ix-pkgs c4pc-host .c4pc/bin/c4ix-pkg.c4r
+	bash $(C4PC_SRC)/test-pkg-net.sh
+# The LAN repository (docs/c4ix-packages.md): .c4pc/pkgs copied whole to
+# PKG_REPO/NEW, then PKG_REPO/current turned to it in one rename, so that
+# its server (helios: the user unit c4pkgs-http, port 8790) never serves half
+# of one; the two before it are kept, older ones removed
+PKG_REPO ?= $(HOME)/c4pkgs
+pkg-repo: c4ix-pkgs
+	@mkdir -p $(PKG_REPO)
+	d=$$(date -u +%Y%m%dT%H%M%SZ)-$$(git rev-parse --short HEAD); \
+	cp -a .c4pc/pkgs $(PKG_REPO)/$$d.part && mv $(PKG_REPO)/$$d.part $(PKG_REPO)/$$d && \
+	ln -sfn $$d $(PKG_REPO)/current.new && mv -T $(PKG_REPO)/current.new $(PKG_REPO)/current && \
+	echo "pkg-repo: $(PKG_REPO)/current is $$d ($$(grep -c '^name: ' $(PKG_REPO)/$$d/INDEX) packages)"
+	@cd $(PKG_REPO) && ls -d 2*Z-* | sort | head -n -3 | xargs -r rm -rf
+.PHONY: c4ix-pkgs test-pkgs-build test-pkg test-pkg-net pkg-repo
 c4pc.elf: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_SRC)/pc/pc.c $(C4PC_SRC)/pc/screen.c $(C4PC_SRC)/pc/sb16.c $(C4PC_SRC)/pc/hda.c $(C4PC_SRC)/pc/es137x.c $(C4PC_SRC)/pc/e1000.c $(C4PC_SRC)/pc/store.c $(C4PC_SRC)/pc/ata.c $(C4PC_SRC)/pc/acpi.c $(C4PC_SRC)/pc/ap.c $(C4PC_SRC)/pc/vmware.c $(C4PC_SRC)/pc/vbox.c $(C4PC_SRC)/pc/hv.c $(C4PC_SRC)/pc/aptramp.S $(C4PC_SRC)/pc/libc.c \
 		$(C4PC_SRC)/pc/boot.S $(C4PC_SRC)/pc/link.ld $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c
 	gcc $(C4PC_BARE_CFLAGS) -nostdlib -no-pie -Wl,-T,$(C4PC_SRC)/pc/link.ld -Wl,--build-id=none \

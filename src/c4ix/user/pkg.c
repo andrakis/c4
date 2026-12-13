@@ -7,6 +7,7 @@
 //                           while an installed package depends on it (-f anyway)
 //   pkg upgrade [NAME...]   every installed package (or those) the repositories
 //                           have newer
+//   pkg update              every repository's INDEX fetched: how many packages
 //   pkg list [-a]           installed; -a: everything in the repositories
 //   pkg search WORD         the repositories' names and summaries
 //   pkg info NAME|FILE.pkg  its manifest
@@ -16,8 +17,10 @@
 //
 //   -R ROOT       act on the system whose / is ROOT (a mounted disk the
 //                 installer is filling): its records, its /etc/desktop.apps
-//   --repo DIR    that repository only, not /etc/pkg.conf's (more than one may
-//                 be given): a directory with INDEX, ix32/, ix64/ and all/
+//   --repo DIR|URL  that repository only, not /etc/pkg.conf's (more than one
+//                 may be given): a directory with INDEX, ix32/, ix64/ and all/,
+//                 or the same over HTTP (http://HOST[:PORT]/PATH), fetched
+//                 into /var/lib/pkg/index and /var/cache/pkg under ROOT
 //   --arch A      ix32 or ix64 for NAME without :ARCH (the running system's
 //                 word size otherwise)
 //   -P, --progress  only @ lines on stdout, for a program to read:
@@ -47,6 +50,7 @@
 #include "c4ix_user.h"
 #include "archive.h"
 #include "c4ix_accel.h"
+#include "c4ix_net.h"
 
 enum { PATHW = 512, LINEW = 1024, MAXREPO = 8, MAXPKG = 256, MAXIDX = 1024, CHUNK = 65536, SYS_STATFS = 251 };
 
@@ -345,6 +349,102 @@ static void read_conf() {
     }
 }
 
+// ---------------------------------------------------------------- HTTP
+
+enum { HTTP_WAIT = 30000 };
+
+// URL (http://HOST[:PORT]/PATH) into the file OUT: 0, or -1 and said why
+static int http_get(char *url, char *out) {
+    char host[256], req[PATHW + 300], *p, *q, *buf, tmp[PATHW];
+    int port, ip, fd, n, k, got, fo, code, head, pl[3];
+    if (ustrncmp(url, "http://", 7)) return fail(url, "is not an http:// address", 0);
+    p = url + 7;
+    k = 0;
+    while (*p && *p != '/' && *p != ':' && k < 255) host[k++] = *p++;
+    host[k] = 0;
+    port = 80;
+    if (*p == ':') { ++p; port = uatoi(p); while (*p >= '0' && *p <= '9') ++p; }
+    if (!*p) p = "/";
+    if (!(ip = uresolve(host))) return fail(host, "unknown host", 0);
+    if ((fd = usocket(SOCK_TCP)) < 0) return fail(host, "no network", 0);
+    if (uconnect(fd, ip, port) < 0) { uclose(fd); return fail(url, "cannot connect", 0); }
+    // GET PATH HTTP/1.0, Host:, Connection: close -- each line ends CR LF
+    q = ustpcpy(req, "GET ");
+    q = ustpcpy(q, p);
+    q = ustpcpy(q, " HTTP/1.0"); *q++ = 13; *q++ = 10;
+    q = ustpcpy(q, "Host: "); q = ustpcpy(q, host); *q++ = 13; *q++ = 10;
+    q = ustpcpy(q, "User-Agent: c4ix-pkg"); *q++ = 13; *q++ = 10;
+    q = ustpcpy(q, "Connection: close"); *q++ = 13; *q++ = 10; *q++ = 13; *q++ = 10;
+    if (write(fd, req, q - req) != q - req) { uclose(fd); return fail(url, "the connection broke", 0); }
+    ustpcpy(ustpcpy(tmp, out), ".part");
+    if ((fo = uopen(tmp, O_WR | O_CREATE | O_TRUNCATE)) < 0) { uclose(fd); return fail(tmp, "cannot be written", 0); }
+    buf = malloc(CHUNK + 1);
+    head = 1; got = 0; code = 0;
+    while (1) {
+        // nothing for HTTP_WAIT ms: the server is gone
+        pl[0] = fd; pl[1] = 1; pl[2] = 0;
+        if (upoll(pl, 1, HTTP_WAIT) <= 0) { code = -1; break; }
+        n = uread(fd, buf + got, CHUNK - got);
+        if (n <= 0) break;
+        got = got + n;
+        if (head) {
+            // the header ends at a blank line (CR LF CR LF)
+            k = 0;
+            while (k + 3 < got && !(buf[k] == 13 && buf[k + 1] == 10 && buf[k + 2] == 13 && buf[k + 3] == 10)) ++k;
+            if (k + 3 >= got) { if (got >= CHUNK) { code = -2; break; } continue; }
+            buf[k] = 0;
+            p = buf;
+            while (*p && *p != ' ') ++p;
+            code = uatoi(p);
+            head = 0;
+            k = k + 4;
+            if (code != 200) break;
+            if (got > k && write(fo, buf + k, got - k) != got - k) { code = -3; break; }
+            got = 0;
+            continue;
+        }
+        if (write(fo, buf, got) != got) { code = -3; break; }
+        got = 0;
+    }
+    uclose(fd);
+    uclose(fo);
+    free(buf);
+    if (code != 200) {
+        uunlink(tmp);
+        if (code == -1) return fail(url, "no answer", 0);
+        if (code < 0) return fail(url, "could not be read", 0);
+        uitoa(code, host);
+        return fail(url, "the server says ", host);
+    }
+    uunlink(out);
+    if (urename(tmp, out) < 0) { uunlink(tmp); return fail(out, "cannot be written", 0); }
+    return 0;
+}
+
+static int is_http(char *r) { return !ustrncmp(r, "http://", 7); }
+
+// repository R's file REL (INDEX, ix32/NAME.pkg) as a path here, into OUT:
+// a directory's own, or fetched (INDEX into /var/lib/pkg/index, a package
+// into /var/cache/pkg, under ROOT): 0, or -1
+static int fetch(int r, char *rel, char *o) {
+    char url[PATHW], d[PATHW], n[64], *b;
+    if (!is_http(repos[r])) { upathjoin(o, PATHW, repos[r], rel); return 0; }
+    upathjoin(url, PATHW, repos[r], rel);
+    if (!ustrcmp(rel, "INDEX")) {
+        at(d, "/var/lib/pkg/index");
+        arc_mkdirs(d);
+        uitoa(r, n);
+        ustpcpy(ustpcpy(ustpcpy(o, d), "/INDEX."), n);
+    } else {
+        at(d, "/var/cache/pkg");
+        arc_mkdirs(d);
+        b = rel + ustrlen(rel);
+        while (b > rel && b[-1] != '/') --b;
+        upathjoin(o, PATHW, d, b);
+    }
+    return http_get(url, o);
+}
+
 static void read_index() {
     char path[PATHW], *b, *p, *s;
     int r;
@@ -352,8 +452,11 @@ static void read_index() {
     if (nidx) return;
     r = 0;
     while (r < nrepo) {
-        upathjoin(path, PATHW, repos[r], "INDEX");
-        if (!(b = slurp(path, 0))) { if (!progress) ufprintf(STDERR, "%s: no INDEX in %s\n", me, repos[r]); ++r; continue; }
+        if (fetch(r, "INDEX", path) < 0 || !(b = slurp(path, 0))) {
+            if (!progress) ufprintf(STDERR, "%s: no INDEX from %s\n", me, repos[r]);
+            ++r;
+            continue;
+        }
         p = b;
         while (*p && nidx < MAXIDX) {
             s = p;
@@ -722,7 +825,7 @@ static char *plan_path(int k, char *o) {
     i = 0;
     while (i < nidx && idx_st[i] != plan_st[k]) ++i;
     field(plan_st[k], "file", f, PATHW);
-    upathjoin(o, PATHW, repos[idx_repo[i]], f);
+    if (fetch(idx_repo[i], f, o) < 0) return 0;
     return o;
 }
 
@@ -835,8 +938,8 @@ static int fits(int kb) {
 static int install_one(int k) {
     char file[PATHW], name[256], ver[256], arch[16], v[LINEW], path[PATHW], path2[PATHW], *old, *who, *p, w[PATHW], u[PATHW], hex[72];
     int i, kb, r;
-    plan_path(k, file);
     field(plan_st[k], "name", name, 256);
+    if (!plan_path(k, file)) return fail(name, "could not be fetched", 0);
     field(plan_st[k], "version", ver, 256);
     field(plan_st[k], "arch", arch, 16);
     kb = kb_of(plan_st[k]);
@@ -909,6 +1012,9 @@ static int install_one(int k) {
     put_file(db(path, name, "links"), m_links, ustrlen(m_links));
     put_file(db(path, name, "apps"), m_apps, ustrlen(m_apps));
     put_file(db(path, name, "pkg"), m_pkg, ustrlen(m_pkg));
+    // a package fetched over HTTP is not kept
+    at(path, "/var/cache/pkg/");
+    if (!plan_file[k] && !ustrncmp(file, path, ustrlen(path))) uunlink(file);
     if (progress) uprintf("@done %s\n", name);
     return 0;
 }
@@ -1236,6 +1342,11 @@ int main(int argc, char **argv) {
         return r;
     }
     if (!ustrcmp(cmd, "upgrade")) return upgrade(argc, argv, i);
+    if (!ustrcmp(cmd, "update")) {
+        read_index();
+        if (!progress) uprintf("%s: %d packages in %d repositories\n", me, nidx, nrepo);
+        return nrepo && nidx ? 0 : 1;
+    }
     if (!ustrcmp(cmd, "list")) return list(i < argc && !ustrcmp(argv[i], "-a"));
     if (!ustrcmp(cmd, "search") && i < argc) return search(argv[i]);
     if (!ustrcmp(cmd, "info") && i < argc) return info(argv[i]) < 0;

@@ -228,7 +228,7 @@ cycle. The bulk figures are for 16 KB. The plan's estimates are given for compar
 - `basename` and `dirname` (`libgen.h`, string.c);
 - `getpass`: S0 wrote one, and c4pc-intr's (posix.c) came in the merge, so that one stays;
 - `clock_t` in `<time.h>`;
-- `O_NOFOLLOW` (C4IX has no links to follow);
+- `O_NOFOLLOW` (then a no-op; since the basics plan's F1 it refuses a link, `ELOOP`);
 - `IOV_MAX` and `IPPORT_RESERVED`;
 - BSD's `timerisset`, `timerclear`, `timercmp`, `timeradd` and `timersub`;
 - `AF_*` and `PF_*` visible to `#ifdef`, as macros of themselves;
@@ -1321,7 +1321,7 @@ What 10.6p2's server offers, and what each does on C4IX. (`sftp -vvv` lists the 
 | `fstatvfs@openssh.com` 2 | a directory's, or a file's in RAM; **refused for a disk's file**, "Operation unsupported" |
 | `hardlink@openssh.com` 1 | works (`ln` in `sftp`): a second name in the same directory tree; across disks it fails |
 | `fsync@openssh.com` 1 | works: every disk's dirty blocks written (C4IX's `fsync` is `sync`) |
-| `lsetstat@openssh.com` 1 | as `setstat`: C4IX has no symbolic links to keep from following |
+| `lsetstat@openssh.com` 1 | as `setstat`: C4IX's links have no modes of their own, so a link's is its target's |
 | `limits@openssh.com` 1 | works: 256 KB packets, 256 KB reads, open handles from `getrlimit` |
 | `expand-path@openssh.com` 1 | works: `~` is `/root` |
 | `copy-data` 1 | works (WinSCP's remote copy, `sftp`'s `cp`): the server copies, nothing crosses the network |
@@ -1329,10 +1329,11 @@ What 10.6p2's server offers, and what each does on C4IX. (`sftp -vvv` lists the 
 | `users-groups-by-id@openssh.com` 1 | works: 0 is `root`; any other none |
 
 And of SFTP's own requests:
-- **`SYMLINK` is refused**, "Permission denied": C4IX has no symbolic links (libc's `symlink` is
-  `EPERM`). `ln -s` in `sftp`, WinSCP's "Link" with Symbolic ticked, fail.
-- **`READLINK`** finds no link to read ("Bad message", `EINVAL`); clients ask only for links,
-  which C4IX never lists.
+- **`SYMLINK`** makes a symbolic link (see [c4ix-files.md](c4ix-files.md)): `ln -s` in `sftp`,
+  WinSCP's "Link" with Symbolic ticked. OpenSSH's client sends the two paths the other way
+  round from the draft; its server takes them the same way, so `ln -s TARGET NAME` does what
+  it says.
+- **`READLINK`** gives a link's target, so `ls -l` in WinSCP shows where a link points.
 - Everything else (open, read, write, close, `stat`, `lstat`, `fstat`, `setstat`, `fsetstat`,
   `opendir`, `readdir`, `remove`, `mkdir`, `rmdir`, `realpath`, `rename`) works.
 

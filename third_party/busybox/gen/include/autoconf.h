@@ -2,7 +2,7 @@
  * Automatically generated C config: don't edit
  * Busybox version: 1.37.0
  */
-#define AUTOCONF_TIMESTAMP "2026-12-13 19:00:25 UTC"
+#define AUTOCONF_TIMESTAMP "2026-12-13 23:06:05 UTC"
 
 #define CONFIG_HAVE_DOT_CONFIG 1
 #define ENABLE_HAVE_DOT_CONFIG 1
@@ -4368,18 +4368,30 @@
 #define ENABLE_NMETER 0
 #define IF_NMETER(...)
 #define IF_NOT_NMETER(...) __VA_ARGS__
-#undef CONFIG_PGREP
-#define ENABLE_PGREP 0
-#define IF_PGREP(...)
-#define IF_NOT_PGREP(...) __VA_ARGS__
-#undef CONFIG_PKILL
-#define ENABLE_PKILL 0
-#define IF_PKILL(...)
-#define IF_NOT_PKILL(...) __VA_ARGS__
-#undef CONFIG_PIDOF
-#define ENABLE_PIDOF 0
-#define IF_PIDOF(...)
-#define IF_NOT_PIDOF(...) __VA_ARGS__
+#define CONFIG_PGREP 1
+#define ENABLE_PGREP 1
+#ifdef MAKE_SUID
+# define IF_PGREP(...) __VA_ARGS__ "CONFIG_PGREP"
+#else
+# define IF_PGREP(...) __VA_ARGS__
+#endif
+#define IF_NOT_PGREP(...)
+#define CONFIG_PKILL 1
+#define ENABLE_PKILL 1
+#ifdef MAKE_SUID
+# define IF_PKILL(...) __VA_ARGS__ "CONFIG_PKILL"
+#else
+# define IF_PKILL(...) __VA_ARGS__
+#endif
+#define IF_NOT_PKILL(...)
+#define CONFIG_PIDOF 1
+#define ENABLE_PIDOF 1
+#ifdef MAKE_SUID
+# define IF_PIDOF(...) __VA_ARGS__ "CONFIG_PIDOF"
+#else
+# define IF_PIDOF(...) __VA_ARGS__
+#endif
+#define IF_NOT_PIDOF(...)
 #undef CONFIG_FEATURE_PIDOF_SINGLE
 #define ENABLE_FEATURE_PIDOF_SINGLE 0
 #define IF_FEATURE_PIDOF_SINGLE(...)
@@ -4400,14 +4412,22 @@
 #define ENABLE_FEATURE_POWERTOP_INTERACTIVE 0
 #define IF_FEATURE_POWERTOP_INTERACTIVE(...)
 #define IF_NOT_FEATURE_POWERTOP_INTERACTIVE(...) __VA_ARGS__
-#undef CONFIG_PS
-#define ENABLE_PS 0
-#define IF_PS(...)
-#define IF_NOT_PS(...) __VA_ARGS__
-#undef CONFIG_FEATURE_PS_WIDE
-#define ENABLE_FEATURE_PS_WIDE 0
-#define IF_FEATURE_PS_WIDE(...)
-#define IF_NOT_FEATURE_PS_WIDE(...) __VA_ARGS__
+#define CONFIG_PS 1
+#define ENABLE_PS 1
+#ifdef MAKE_SUID
+# define IF_PS(...) __VA_ARGS__ "CONFIG_PS"
+#else
+# define IF_PS(...) __VA_ARGS__
+#endif
+#define IF_NOT_PS(...)
+#define CONFIG_FEATURE_PS_WIDE 1
+#define ENABLE_FEATURE_PS_WIDE 1
+#ifdef MAKE_SUID
+# define IF_FEATURE_PS_WIDE(...) __VA_ARGS__ "CONFIG_FEATURE_PS_WIDE"
+#else
+# define IF_FEATURE_PS_WIDE(...) __VA_ARGS__
+#endif
+#define IF_NOT_FEATURE_PS_WIDE(...)
 #undef CONFIG_FEATURE_PS_LONG
 #define ENABLE_FEATURE_PS_LONG 0
 #define IF_FEATURE_PS_LONG(...)

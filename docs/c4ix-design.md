@@ -968,6 +968,9 @@ with nothing shown). On one CPU, a spinner at -3 beside one at 0 gets
     on a disk an ext2 FIFO; `SYS_MKNOD` 291, `mkfifo`.
   - *Locks* (2026-12-13, F7): fcntl's record locks and flock's, advisory,
     in one list (vfs.c), through `SYS_FCNTL`; EDEADLK for a two-way wait.
+  - */proc/N* (2026-12-13, F8): a directory a process, made as /proc is
+    looked in, with stat, status and cmdline in Linux's forms and exe, cwd
+    and fd/ links; /proc/self. Busybox's ps, pidof, pgrep and pkill read it.
   - *`SYS_FTRUNCATE(fd, len)`*, and libc's `truncate` over it; and real
     `O_APPEND` and `O_EXCL` in `sys_open`, where libc used to read a file
     in and write it back to append.

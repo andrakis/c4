@@ -311,6 +311,10 @@ again with no patch:
 - **F7, file locks:** `FLOCK`. C4IX has `flock` and POSIX's record locks
   (`fcntl`'s `F_SETLK`, `F_SETLKW`, `F_GETLK`). test-c4ix-locks runs
   `busybox flock -n` against a lock another program holds.
+- **F8, /proc/N:** `PS` (with `FEATURE_PS_WIDE`: `-w`, and its heading, which Busybox
+  prints only with one of ps's options on), `PIDOF`, `PGREP` and `PKILL`, which read each
+  task's `/proc/N/stat`, `status`, `cmdline` and `exe`. C4IX's own `ps`
+  keeps `/bin/ps`; Busybox's is `busybox ps`. test-c4ix-procpid runs all four.
 
 ## 3. The compiler
 

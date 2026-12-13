@@ -434,6 +434,26 @@ static void test_locks() {
     unlink("/tmp/ul");
 }
 
+// /proc/N (F8): /proc/self is the caller; its stat's pid, its cmdline,
+// its exe, and fd/0 a link
+static void test_procpid() {
+    char b[256], me[16];
+    int n, fd, self, statpid, cmd, exe, fd0;
+    sprintf(me, "%d", getpid());
+    n = readlink("/proc/self", b, 255);
+    b[n > 0 ? n : 0] = 0;
+    self = !strcmp(b, me);
+    statpid = 0;
+    if ((fd = open("/proc/self/stat", O_RDONLY)) >= 0) { n = read(fd, b, 255); b[n > 0 ? n : 0] = 0; close(fd); statpid = atoi(b) == getpid() && strstr(b, "(") != 0; }
+    cmd = 0;
+    if ((fd = open("/proc/self/cmdline", O_RDONLY)) >= 0) { n = read(fd, b, 255); close(fd); cmd = n > 8 && !strcmp(b, "unixtest"); }
+    n = readlink("/proc/self/exe", b, 255);
+    b[n > 0 ? n : 0] = 0;
+    exe = strstr(b, "unixtest") != 0;
+    fd0 = readlink("/proc/self/fd/0", b, 255) > 0;
+    printf("proc: /proc/self is me %d, its stat's pid %d, its cmdline %d, its exe %d, fd/0 a link %d\n", self, statpid, cmd, exe, fd0);
+}
+
 static void test_truncate() {
     struct stat st;
     char b[16];
@@ -736,6 +756,7 @@ int main(int argc, char **argv) {
     test_dev();
     test_fifo();
     test_locks();
+    test_procpid();
     test_truncate();
     test_waitpid();
     test_vfork();

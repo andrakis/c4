@@ -26,7 +26,47 @@ The filesystems involved:
 | `/dev/zero`, `/dev/full`, `/dev/stdin`, `/dev/stdout`, `/dev/stderr`, `/dev/fd/N` | there (below) | F5, done |
 | FIFOs: `mkfifo`, `mknod(S_IFIFO)` | RAM and disk (below) | F6, done |
 | advisory locks: `fcntl` record locks, `flock`, `lockf` | the kernel's (below) | F7, done |
+| `/proc/N` (`stat`, `status`, `cmdline`, `exe`, `cwd`, `fd/`), `/proc/self` | made as they are looked at (below) | F8, done |
 | `truncate`, `ftruncate`, `fsync`, `rename`, `getcwd`, `dup2`, sessions | there | — |
+
+## /proc/N (F8, 2026-12-13)
+
+**What there is.** `/proc` has a directory for each process, `/proc/N`
+(not for each thread: a thread is its leader's), and `/proc/self`, a link
+to the caller's.
+
+**How they are made** (vfs.c "/proc/N"):
+- Looking in `/proc` makes the new processes' directories, and lets go of
+  those of processes that have ended once nothing is in them.
+- `/proc/N/fd` gets an entry for each open fd as it is looked in; a closed
+  fd's entry is not listed.
+- A link's target is made each time it is followed or read.
+
+**Each `/proc/N` holds:**
+
+| | |
+|---|---|
+| `stat` | Linux's line: pid, (name), state (R, S, D for a vfork parent, Z), parent, group, session, ..., user and system time in ticks of 1/100 s (from cycles, at the measured pace), nice, threads, start time, memory and pages, then 0s |
+| `status` | `Name`, `State`, `Tgid`, `Pid`, `PPid`, `Uid` and `Gid` (0 until plan-users), `VmSize`, `VmRSS`, `Threads` |
+| `cmdline` | its argv, a 0 after each (the kernel keeps them joined by spaces, so an argument with a space in it reads as two) |
+| `exe` | a link to its program |
+| `cwd` | a link to its working directory |
+| `fd/N` | a link for each fd open: a named file's path, else `pipe:[INO]`, `socket:[INO]`, `/dev/console` |
+
+C4IX's own `ps` and `top` still use `SYS_TASKINFO` and `SYS_CPUSTAT`.
+
+**Busybox** gains `ps`, `pidof`, `pgrep` and `pkill`, which read `/proc`
+as on Linux.
+
+**Tests.**
+- **unixtest:** `/proc/self` is the caller; its `stat`'s pid, its
+  `cmdline` and `exe`; `fd/0` is a link.
+- **test-c4ix-procpid** (in test-c4pc), at 32 and 64 bits:
+  - `ls /proc` lists the processes;
+  - Busybox's `ps` shows the shell;
+  - a background `spin` is found by `pgrep` and `pidof` and ended by
+    `pkill`;
+  - `/proc/self/fd` lists the standard three.
 
 ## Locks (F7, 2026-12-13)
 

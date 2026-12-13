@@ -157,6 +157,8 @@ static int vfs_hex8(char *p, int v) {
 
 static void vfs_proc(struct vnode *vn) {
     int ms, n, size, k, r[2], c[12];
+    // a process's own (F8): /proc/N/stat, status, cmdline
+    if (vn->procx >= PX_STAT && vn->procx <= PX_CMDLINE) { proc_pid_text(vn); return; }
     // /proc/net/dev: the network's counts, Linux's form (net.c)
     if (vn->name[0] == 'd' && vn->name[1] == 'e' && vn->name[2] == 'v' && !vn->name[3]) {
         if (!vn_grow(vn, NET_DEV_MAX)) return;
@@ -499,6 +501,26 @@ struct vnode *vfs_cwd() {
 
 static void vfs_dirfill(struct vnode *dir);
 
+// NAME (LEN bytes) among DIR's entries as they are, not filled first
+static struct vnode *vfs_child_plain(struct vnode *dir, char *name, int len) {
+    struct vnode *vn;
+    int i;
+    vn = dir->child;
+    while (vn) {
+        i = 0;
+        while (i < len) {
+            if (vn->name[i] != name[i]) { i = -1; break; }
+            ++i;
+        }
+        if (i == len) { if (!vn->name[len]) return vn; }
+        vn = vn->next;
+    }
+    return 0;
+}
+static void proc_fill(struct vnode *dir);
+static int proc_live(struct vnode *vn);
+static void proc_link_fill(struct vnode *vn);
+static void proc_pid_text(struct vnode *vn);
 static struct vnode *vfs_child(struct vnode *dir, char *name, int len) {
     struct vnode *vn;
     int i;
@@ -610,6 +632,8 @@ static struct vnode *vfs_walk3(char *path, int create, int mkdir, int follow, in
             break;
         }
         if (vn->type == VN_SYMLINK && (path[i] || follow)) {
+            // /proc's links (F8) say what they name now
+            if (vn->procx) proc_link_fill(vn);
             // the link's target, then what was left after it
             if (++links > VFS_MAXLINKS) { e = VE_LOOP; break; }
             tl = vn->size;
@@ -1044,6 +1068,7 @@ static void e2_dirlist(struct vnode *dir);
 
 // (lookups take no lock, and this changes the tree)
 static void vfs_dirfill(struct vnode *dir) {
+    if (dir && (dir == vfs_procdir || dir->procx == PX_FDDIR)) { proc_fill(dir); return; }
     if (!dir || dir->type != VN_DIR || (!dir->hostname && !dir->e2unlisted)) return;
     sched_lock();
     if (dir->e2unlisted) e2_dirlist(dir);
@@ -1557,6 +1582,272 @@ static void lk_file_gone(struct file *f) {
     if (vlocks) lk_clear(f->vn, (int)f, 1, 0, 0 - 1);
 }
 
+// ---- /proc/N (F8, docs/c4ix-files.md) ----
+//
+// A directory for each process (not each thread: a thread is its leader's),
+// /proc/N, made when /proc is looked in (proc_fill) and let go once its
+// process has ended and nothing is in it; /proc/self, a link to the
+// caller's. Each holds stat, status and cmdline, made as they are read in
+// Linux's forms (proc_pid_text), as Busybox's ps and top read them; exe and
+// cwd, links to its program and its working directory; and fd/, a link for
+// each fd it has open, made as fd/ is looked in. A link's target is made
+// each time it is followed (proc_link_fill).
+
+static struct vnode *proc_mk(struct vnode *dir, char *name, int type, int px, int pid) {
+    struct vnode *vn;
+    if (!(vn = vn_alloc(type))) return 0;
+    vfs_namecpy(vn->name, name);
+    vn->procx = px;
+    vn->host = pid;
+    vn->parent = dir;
+    vn->next = dir->child;
+    dir->child = vn;
+    return vn;
+}
+// the process ID's task (a leader), or 0: ended, or a thread
+static struct task *proc_task(int id) {
+    struct task *t;
+    if (!(t = task_get(id)) || t->state == TS_ZOMBIE || (t->tflags & TF_THREAD)) return 0;
+    return t;
+}
+// is VN, one of /proc's, still something: its process there, its fd open
+static int proc_live(struct vnode *vn) {
+    struct task *t;
+    if (vn->procx == PX_SELF) return 1;
+    if (!(t = proc_task(vn->host))) return 0;
+    if (vn->procx == PX_FD) return fd_get(t, vn->rpos) != 0;
+    return 1;
+}
+static void proc_dec(char *s, int v) {
+    char t[16];
+    int n, i;
+    n = 0;
+    if (v == 0) t[n++] = '0';
+    while (v > 0) { t[n++] = '0' + v % 10; v = v / 10; }
+    i = 0;
+    while (n > 0) s[i++] = t[--n];
+    s[i] = 0;
+}
+// a subtree let go: what it holds first
+static void proc_free(struct vnode *vn) {
+    struct vnode *c, *nx;
+    c = vn->child;
+    while (c) { nx = c->next; proc_free(c); c = nx; }
+    if (vn->data) free(vn->data);
+    sl4b_free(vn_cache, (char *)vn);
+}
+// is anything in VN's subtree open, or a task's working directory
+static int proc_busy(struct vnode *vn) {
+    struct vnode *c;
+    struct task *t;
+    if (vn->refs > 0) return 1;
+    t = task_head;
+    while (t) { if (t->cwd == vn) return 1; t = t->next; }
+    c = vn->child;
+    while (c) { if (proc_busy(c)) return 1; c = c->next; }
+    return 0;
+}
+// a /proc directory's numbered entries (the processes', or the fds')
+// first, ascending, as Linux lists them, then the rest as they were:
+// proc_mk puts each new one first
+static int proc_key(struct vnode *vn) { return vn->procx == PX_FD ? vn->rpos : vn->host; }
+static void proc_order(struct vnode *dir) {
+    struct vnode *nums, *rest, **rt, *vn, *nx, **pp;
+    nums = 0; rest = 0; rt = &rest;
+    vn = dir->child;
+    while (vn) {
+        nx = vn->next;
+        if (vn->procx == PX_PIDDIR || vn->procx == PX_FD) {
+            pp = &nums;
+            while (*pp && proc_key(*pp) < proc_key(vn)) pp = &(*pp)->next;
+            vn->next = *pp; *pp = vn;
+        } else { vn->next = 0; *rt = vn; rt = &vn->next; }
+        vn = nx;
+    }
+    pp = &nums;
+    while (*pp) pp = &(*pp)->next;
+    *pp = rest;
+    dir->child = nums;
+}
+// /proc looked in: the ended processes' directories let go, the new ones'
+// made; /proc/N/fd: an entry for each fd open that has none
+static void proc_fill(struct vnode *dir) {
+    struct vnode *vn, **pp, *d;
+    struct task *t, *o;
+    char nm[16];
+    int fd;
+    sched_lock();
+    if (dir->procx == PX_FDDIR) {
+        if ((o = proc_task(dir->host))) {
+            fd = 0;
+            while (fd < FD_MAX) {
+                if (fd_get(o, fd)) {
+                    proc_dec(nm, fd);
+                    vn = dir->child;
+                    while (vn && !(vn->procx == PX_FD && vn->rpos == fd)) vn = vn->next;
+                    if (!vn && (vn = proc_mk(dir, nm, VN_SYMLINK, PX_FD, dir->host))) vn->rpos = fd;
+                }
+                ++fd;
+            }
+            proc_order(dir);
+        }
+        sched_unlock();
+        return;
+    }
+    // the ended ones' let go, where nothing is in them
+    pp = &dir->child;
+    while ((vn = *pp)) {
+        if (vn->procx == PX_PIDDIR && !proc_task(vn->host) && !proc_busy(vn)) { *pp = vn->next; proc_free(vn); continue; }
+        pp = &vn->next;
+    }
+    if (!vfs_child_plain(dir, "self", 4)) proc_mk(dir, "self", VN_SYMLINK, PX_SELF, 0);
+    // a directory for each process that has none
+    t = task_head;
+    while (t) {
+        if (t->state != TS_ZOMBIE && !(t->tflags & TF_THREAD)) {
+            vn = dir->child;
+            while (vn && !(vn->procx == PX_PIDDIR && vn->host == t->id)) vn = vn->next;
+            if (!vn) {
+                proc_dec(nm, t->id);
+                if ((d = proc_mk(dir, nm, VN_DIR, PX_PIDDIR, t->id))) {
+                    proc_mk(d, "stat", VN_PROC, PX_STAT, t->id);
+                    proc_mk(d, "status", VN_PROC, PX_STATUS, t->id);
+                    proc_mk(d, "cmdline", VN_PROC, PX_CMDLINE, t->id);
+                    proc_mk(d, "exe", VN_SYMLINK, PX_EXE, t->id);
+                    proc_mk(d, "cwd", VN_SYMLINK, PX_CWD, t->id);
+                    proc_mk(d, "fd", VN_DIR, PX_FDDIR, t->id);
+                }
+            }
+        }
+        t = t->next;
+    }
+    proc_order(dir);
+    sched_unlock();
+}
+// a /proc link's target, now: into its data (size 0: it names nothing now)
+static void proc_link_fill(struct vnode *vn) {
+    struct task *t;
+    struct file *f;
+    char buf[PATH_MAX], tmp[24];
+    char *e;
+    int n;
+    n = 0;
+    buf[0] = 0;
+    if (vn->procx == PX_SELF) {
+        if ((t = sched_current())) { proc_dec(buf, FDT(t)->id); n = 0; while (buf[n]) ++n; }
+    } else if ((t = proc_task(vn->host))) {
+        if (vn->procx == PX_EXE) {
+            proc_dec(tmp, vn->host);
+            vfs_namecpy(buf, "/proc/");
+            n = 6; e = tmp; while (*e) buf[n++] = *e++;
+            e = "/exe"; while (*e) buf[n++] = *e++;
+            buf[n] = 0;
+            e = sys_exe(buf);
+            n = 0;
+            if (e) while (e[n] && n < PATH_MAX - 1) { buf[n] = e[n]; ++n; }
+        } else if (vn->procx == PX_CWD) {
+            n = vfs_vnpath(t->cwd ? t->cwd : rootdir, buf, PATH_MAX);
+        } else if (vn->procx == PX_FD && (f = fd_get(t, vn->rpos))) {
+            // a named file's path; else what Linux says of a pipe, socket, terminal
+            if ((n = vfs_vnpath(f->vn->parent || f->vn == rootdir ? f->vn : 0, buf, PATH_MAX)) < 0) {
+                e = f->vn->type == VN_PIPE ? "pipe:[" : f->vn->type == VN_SOCK ? "socket:[" : "anon_inode:[";
+                if (f->vn->type == VN_CONSOLE) e = "/dev/console";
+                n = 0; while (*e) buf[n++] = *e++;
+                if (f->vn->type != VN_CONSOLE) { proc_dec(tmp, f->vn->ino); e = tmp; while (*e) buf[n++] = *e++; buf[n++] = ']'; }
+                buf[n] = 0;
+            }
+        }
+    }
+    if (n < 0) n = 0;
+    if (vn->cap < n + 1) {
+        if (vn->data) free(vn->data);
+        vn->cap = 0;
+        if (!(vn->data = vfs_malloc(PATH_MAX))) { vn->size = 0; return; }
+        vn->cap = PATH_MAX;
+    }
+    memcpy(vn->data, buf, n);
+    vn->size = n;
+}
+// one character of Linux's state letters for T: R running or ready, S
+// asleep (a pipe, the clock, a child), D a vfork parent, Z ended
+static int proc_state(struct task *t) {
+    if (t->state == TS_RUNNING || t->state == TS_READY) return 'R';
+    if (t->state == TS_ZOMBIE) return 'Z';
+    if (t->state == TS_VFORK) return 'D';
+    return 'S';
+}
+// the text of /proc/N/stat, status or cmdline, in Linux's forms
+// as vfs_puts, with each ~ a tab: c4lc, without -conforming, makes \t
+// a backspace (8), which Linux's status lines must not have
+static int proc_putt(char *p, int n, char *s) { while (*s) { p[n] = *s == '~' ? 9 : *s; ++n; ++s; } return n; }
+static void proc_pid_text(struct vnode *vn) {
+    struct task *t, *u;
+    char *d, *s;
+    long long cyc;
+    int n, ticks_u, ticks_k, threads, mem, cpms, k;
+    vn->size = 0;
+    if (!(t = proc_task(vn->host)) || !vn_grow(vn, 1024)) return;
+    d = vn->data;
+    cpms = klog_cpms > 0 ? klog_cpms : 0;
+    // clock ticks (100 a second) from cycles, where the machine knows its pace
+    cyc = t->ucycles + t->uacc;
+    ticks_u = cpms ? (int)(cyc / ((long long)cpms * 10)) : 0;
+    cyc = t->kcycles + t->kacc;
+    ticks_k = cpms ? (int)(cyc / ((long long)cpms * 10)) : 0;
+    threads = 1;
+    u = task_head;
+    while (u) { if ((u->tflags & TF_THREAD) && u->vfparent == t) ++threads; u = u->next; }
+    mem = task_mem(t);
+    n = 0;
+    if (vn->procx == PX_CMDLINE) {
+        // its argv, a 0 after each (the kernel keeps it joined by spaces)
+        s = t->cmdline ? (char *)t->cmdline : t->name;
+        while (s[n] && n < 1022) { d[n] = s[n] == ' ' ? 0 : s[n]; ++n; }
+        d[n++] = 0;
+        vn->size = n;
+        return;
+    }
+    if (vn->procx == PX_STATUS) {
+        n = proc_putt(d, n, "Name:~"); n = vfs_puts(d, n, t->name);
+        n = proc_putt(d, n, "\nState:~"); d[n++] = proc_state(t);
+        n = proc_putt(d, n, "\nTgid:~"); n = n + vfs_dec(d + n, t->id);
+        n = proc_putt(d, n, "\nPid:~"); n = n + vfs_dec(d + n, t->id);
+        n = proc_putt(d, n, "\nPPid:~"); n = n + vfs_dec(d + n, t->parent > 0 ? t->parent : 0);
+        n = proc_putt(d, n, "\nUid:~0~0~0~0\nGid:~0~0~0~0\nVmSize:~");
+        n = n + vfs_dec(d + n, mem / 1024);
+        n = proc_putt(d, n, " kB\nVmRSS:~"); n = n + vfs_dec(d + n, mem / 1024);
+        n = proc_putt(d, n, " kB\nThreads:~"); n = n + vfs_dec(d + n, threads);
+        d[n++] = 10;
+        vn->size = n;
+        return;
+    }
+    // stat: pid (comm) state ppid pgrp session tty tpgid flags minflt cminflt
+    // majflt cmajflt utime stime cutime cstime priority nice threads
+    // itrealvalue starttime vsize rss, then the rest 0
+    n = n + vfs_dec(d + n, t->id);
+    n = vfs_puts(d, n, " (");
+    n = vfs_puts(d, n, t->name);
+    n = vfs_puts(d, n, ") ");
+    d[n++] = proc_state(t);
+    d[n++] = ' '; n = n + vfs_dec(d + n, t->parent > 0 ? t->parent : 0);
+    d[n++] = ' '; n = n + vfs_dec(d + n, t->pgid);
+    d[n++] = ' '; n = n + vfs_dec(d + n, t->sid);
+    n = vfs_puts(d, n, " 0 0 0 0 0 0 0 ");
+    n = n + vfs_dec(d + n, ticks_u);
+    d[n++] = ' '; n = n + vfs_dec(d + n, ticks_k);
+    n = vfs_puts(d, n, " 0 0 20 ");
+    if (t->nice < 0) { d[n++] = '-'; n = n + vfs_dec(d + n, 0 - t->nice); } else n = n + vfs_dec(d + n, t->nice);
+    d[n++] = ' '; n = n + vfs_dec(d + n, threads);
+    n = vfs_puts(d, n, " 0 ");
+    n = n + vfs_dec(d + n, (t->born - vfs_boot_ms) / 10 > 0 ? (t->born - vfs_boot_ms) / 10 : 0);
+    d[n++] = ' '; n = n + vfs_dec(d + n, mem);
+    d[n++] = ' '; n = n + vfs_dec(d + n, (mem + 4095) / 4096);
+    k = 0;
+    while (k < 20) { n = vfs_puts(d, n, " 0"); ++k; }
+    d[n++] = 10;
+    vn->size = n;
+}
+
 // ---- FIFOs (F6, docs/c4ix-files.md) ----
 //
 // A VN_FIFO is a name. Its opens share one pipe (vfs_pipe's) while any of
@@ -1691,6 +1982,8 @@ int vfs_readlink(char *path, char *buf, int len) {
     sched_lock();
     if (!(vn = vfs_walk3(path, 0, 0, 0, &e))) { sched_unlock(); return 0 - e; }
     if (vn->type != VN_SYMLINK) { sched_unlock(); return 0 - VE_INVAL; }
+    if (vn->procx) proc_link_fill(vn);
+    if (vn->size <= 0) { sched_unlock(); return 0 - VE_NOENT; }
     n = vn->size < len ? vn->size : len;
     memcpy(buf, vn->data, n);
     sched_unlock();
@@ -2415,6 +2708,8 @@ int vfs_direntry(struct vnode *dir, int index, char *name, int *isdir) {
     vn = dir->child;
     i = 0;
     while (vn) {
+        // /proc's: a process gone, an fd closed (F8), not listed
+        if (vn->procx && !proc_live(vn)) { vn = vn->next; continue; }
         if (i == index) {
             vfs_namecpy(name, vn->name);
             *isdir = vn->type == VN_SYMLINK ? 2 : vfs_isdir(vn_res(vn));

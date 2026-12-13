@@ -1,12 +1,12 @@
 /* This is a generated file, don't edit */
 
-#define NUM_APPLETS 37
+#define NUM_APPLETS 41
 #define KNOWN_APPNAME_OFFSETS 4
 
 const uint16_t applet_nameofs[] ALIGN2 = {
-50,
-96,
-154,
+55,
+109,
+166,
 };
 
 const char applet_names[] ALIGN1 = ""
@@ -34,7 +34,11 @@ const char applet_names[] ALIGN1 = ""
 "nc" "\0"
 "nslookup" "\0"
 "passwd" "\0"
+"pgrep" "\0"
+"pidof" "\0"
 "ping" "\0"
+"pkill" "\0"
+"ps" "\0"
 "readlink" "\0"
 "realpath" "\0"
 "rm" "\0"
@@ -73,19 +77,23 @@ const char applet_names[] ALIGN1 = ""
 #define APPLET_NO_nc 21
 #define APPLET_NO_nslookup 22
 #define APPLET_NO_passwd 23
-#define APPLET_NO_ping 24
-#define APPLET_NO_readlink 25
-#define APPLET_NO_realpath 26
-#define APPLET_NO_rm 27
-#define APPLET_NO_stat 28
-#define APPLET_NO_tail 29
-#define APPLET_NO_tcpsvd 30
-#define APPLET_NO_telnet 31
-#define APPLET_NO_touch 32
-#define APPLET_NO_true 33
-#define APPLET_NO_udpsvd 34
-#define APPLET_NO_wc 35
-#define APPLET_NO_wget 36
+#define APPLET_NO_pgrep 24
+#define APPLET_NO_pidof 25
+#define APPLET_NO_ping 26
+#define APPLET_NO_pkill 27
+#define APPLET_NO_ps 28
+#define APPLET_NO_readlink 29
+#define APPLET_NO_realpath 30
+#define APPLET_NO_rm 31
+#define APPLET_NO_stat 32
+#define APPLET_NO_tail 33
+#define APPLET_NO_tcpsvd 34
+#define APPLET_NO_telnet 35
+#define APPLET_NO_touch 36
+#define APPLET_NO_true 37
+#define APPLET_NO_udpsvd 38
+#define APPLET_NO_wc 39
+#define APPLET_NO_wget 40
 
 #ifndef SKIP_applet_main
 int (*const applet_main[])(int argc, char **argv) = {
@@ -113,7 +121,11 @@ mv_main,
 nc_main,
 nslookup_main,
 passwd_main,
+pgrep_main,
+pidof_main,
 ping_main,
+pgrep_main,
+ps_main,
 readlink_main,
 realpath_main,
 rm_main,
@@ -142,6 +154,8 @@ const uint8_t applet_install_loc[] ALIGN1 = {
 0x31,
 0x31,
 0x33,
+0x13,
+0x31,
 0x31,
 0x13,
 0x31,

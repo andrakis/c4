@@ -26,6 +26,7 @@ fifo: made 0, a writer with no reader -1 ENXIO, through it 5 piped, a fifo 1
 locks: the parent's write lock 0
 lockprobe: setlk EAGAIN, the parent's lock seen 1, flock 0
 lockprobe: setlk 0, none in the way 1, flock 0
+proc: /proc/self is me 1, its stat's pid 1, its cmdline 1, its exe 1, fd/0 a link 1
 truncate: 4 then 8: y123 0000, by name 2, read-only -1, a pipe -1
 waitpid: still running 0, then any child 1 exited 1 status 3
 waitpid: no children -1 ECHILD, not a child -1

@@ -74,10 +74,12 @@ unit libbb/executable.c
 unit libbb/fclose_nonstdin.c
 unit libbb/fflush_stdout_and_exit.c
 unit libbb/fgets_str.c
+unit libbb/find_pid_by_name.c
 unit libbb/full_write.c
 unit libbb/get_last_path_component.c
 unit libbb/get_line_from_file.c
 unit libbb/getopt32.c
+unit libbb/getopt_allopts.c
 unit libbb/get_shell_name.c
 unit libbb/human_readable.c
 unit libbb/inet_cksum.c
@@ -114,6 +116,7 @@ unit libbb/str_tolower.c
 unit libbb/time.c
 unit libbb/udp_io.c
 unit libbb/update_passwd.c
+unit libbb/u_signal_names.c
 unit libbb/uuencode.c
 unit libbb/verror_msg.c
 unit libbb/vfork_daemon_rexec.c
@@ -142,6 +145,9 @@ unit networking/tcpudp.c
 unit networking/tcpudp_perhost.c
 unit networking/telnet.c
 unit networking/wget.c
+unit procps/pgrep.c
+unit procps/pidof.c
+unit procps/ps.c
 unit shell/hush.c
 unit shell/match.c
 unit shell/shell_common.c

@@ -3793,6 +3793,11 @@ PHONY += test-c4ix-fifo
 test-c4ix-locks: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-locks.sh
 PHONY += test-c4ix-locks
+# /proc/N (test-c4ix-procpid.sh, which test-c4pc runs too; docs/c4ix-files.md
+# F8): ls /proc, /proc/self, Busybox's ps, pgrep, pidof and pkill, 32 and 64 bits
+test-c4ix-procpid: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-procpid.sh
+PHONY += test-c4ix-procpid
 
 # test-vt (docs/c4ix-terminal.md): one script of escape sequences
 # (src/tests/vt/script.mjs), every one the c4ix terminfo entry names, fed to

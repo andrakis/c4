@@ -380,6 +380,8 @@ int  sys_write(int fd, char *buf, int len);
 int  sys_read(int fd, char *buf, int len);
 int  sys_open(char *path, int flags);
 int  sys_open2(char *path, int flags, int mode);   // ... MODE for what O_CREAT makes (F3), -1 none
+char *sys_exe(char *path);               // /proc/self/exe, /proc/N/exe: the image's path, else 0
+int  task_mem(struct task *t);           // the bytes it holds (sched.c)
 int  sys_close(int fd);
 int  sys_dup(int fd);
 int  sys_dup2(int oldfd, int newfd);
@@ -549,7 +551,12 @@ struct vnode {
     int wsec, asec, csec;
     int uid, gid;               // its owner and group (F3; chown, a disk's inode's)
     int fifow;                  // a FIFO's pipe: a writer has opened it (its readers wait till then)
+    // /proc's per-process entries (F8, vfs.c "/proc/N"): what it is (PX_*),
+    // with host the process's id (and rpos an fd/N's N); 0 anything else
+    int procx;
 };
+enum { PX_PIDDIR = 1, PX_FDDIR = 2, PX_STAT = 3, PX_STATUS = 4, PX_CMDLINE = 5,
+       PX_EXE = 6, PX_CWD = 7, PX_FD = 8, PX_SELF = 9 };
 
 struct file {
     struct vnode *vn;

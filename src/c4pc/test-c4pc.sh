@@ -249,6 +249,8 @@ bash src/c4pc/test-c4ix-modes.sh || fail=1
 bash src/c4pc/test-c4ix-fifo.sh || fail=1
 # Locks (test-c4ix-locks.sh): 32 and 64 bits
 bash src/c4pc/test-c4ix-locks.sh || fail=1
+# /proc/N (test-c4ix-procpid.sh): 32 and 64 bits
+bash src/c4pc/test-c4ix-procpid.sh || fail=1
 # Several CPUs (smp.c, par.c). Taking turns (--cpus N): c4mp's own
 # transcripts, and the session with the MMU on 4 CPUs byte for byte libjs's
 # --cpus 4, in its cycles. On threads (--parallel), and on a PC's own

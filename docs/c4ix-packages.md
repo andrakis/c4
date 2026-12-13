@@ -190,3 +190,132 @@ Only what the tree builds, and only what may be passed on.
 - `sbk`'s art has no settled licence, so it is not packaged at all.
 - `publish: no` keeps any other such package to the LAN repository, never
   the CD or a public one.
+
+## The `pkg` command
+
+`/bin/pkg` (src/c4ix/user/pkg.c) installs, removes and lists packages, at
+32 and at 64 bits.
+
+```
+pkg install NAME... | FILE.pkg...   (add) with what each depends on and recommends
+pkg remove NAME...                  (del)
+pkg upgrade [NAME...]               what the repositories have newer
+pkg list [-a]                       installed; -a: the repositories' too ("i" marks installed)
+pkg search WORD                     in names and summaries
+pkg info NAME | FILE.pkg            the manifest
+pkg files NAME                      what it put where
+pkg owner PATH                      whose a file is
+pkg verify [NAME]                   files changed or missing since they were installed
+```
+
+**Options:**
+- `-R ROOT`: act on the system whose `/` is ROOT, a mounted disk. Its
+  records, its `/etc/desktop.apps`, and its files all go under ROOT.
+- `--repo DIR`: use this repository only, not `/etc/pkg.conf`'s. It may
+  be given more than once.
+- `--arch ix32|ix64`: which word size a plain name means. The default is
+  the running system's.
+- `-P` (`--progress`): print only `@` lines, for a program to read.
+- `-n`: say what would be installed, and do nothing.
+- `-f`: remove what others need, and overwrite files that have changed.
+- `--no-recommends`: install only what is depended on.
+
+**Names.** `pkg install doom` installs `doom-32` on the 32-bit system,
+because it provides `doom`. There is no `doom-64`, so the 64-bit system
+says no repository has it. `doom-shareware`, arch `all`, installs on
+either.
+
+**Repositories.** Without `--repo`, pkg reads `/etc/pkg.conf`: one
+`repo DIR` line each, searched in order. For one name, the newest version
+in any of them wins. With `-R`, a target that has no pkg.conf (a blank
+disk) uses the running system's. A repository is a directory holding
+`INDEX`, `ix32/`, `ix64/` and `all/`: `.c4pc/pkgs` as it is, on a disk,
+on the CD, or copied with scp. The same over HTTP is
+`http://HOST[:PORT]/PATH`. Its INDEX is fetched into `/var/lib/pkg/index`,
+and each package into `/var/cache/pkg` (under ROOT), which is deleted once
+it is installed. `pkg update` fetches every INDEX and says how many
+packages there are. pkg speaks plain HTTP/1.0 with its own small client:
+C4IX has no TLS yet, so an https:// repository is out for now.
+
+**Installing** a package:
+1. Checks that the file is the one INDEX names, by its SHA-256.
+2. Reads its four first members.
+3. Refuses if any file it holds belongs to another installed package. A
+   file nobody owns, such as one of a game's files already on the live
+   disk, is taken over.
+4. Refuses if the disk has not the room.
+5. Unpacks every file to `PATH.pkgnew`, checking each one's SHA-256 against
+   `+FILES` as it goes. Only when all are there does it rename them over
+   their paths. A damaged package leaves nothing behind.
+6. Makes its links, and appends its menu lines to `/etc/desktop.apps`.
+7. Writes its records in `/var/lib/pkg`: `NAME.pkg`, `.files`, `.links`
+   and `.apps`, which are its own four members as they were.
+
+Dependencies go in first. What a package recommends goes in after it:
+`zork`, which links to frotz-32's program, comes after the frotz-32 that
+recommends it. Reinstalling the same version is refused unless `-f` is
+given. A newer version takes the place of the old: the files only the old
+one had are removed.
+
+**Removing** a package:
+1. Refuses while an installed package depends on it, or on a name it
+   provides. `zork` depends on `frotz`, which `frotz-32` provides. Groups
+   depend on their members, so remove the group first.
+2. Turns its service off if its +PKG names one (`service: sshd` runs
+   `sshd off`).
+3. Deletes its links and files, then any of their directories left
+   empty. A file whose SHA-256 is no longer the installed one is kept,
+   and pkg says so.
+4. Takes its menu lines out of `/etc/desktop.apps`, each one once.
+5. Deletes its records.
+
+Installing never turns a service on: `sshd on` does that, or the
+installer.
+
+**A system not on a disk** (the live CD, the libjs page, c4pc-host with
+`-d`) keeps its installs only until it stops. pkg runs `sync` (persist
+save) afterwards, which keeps them where the machine has a drive for
+that.
+
+**`-P`**, for the installer, prints only these lines:
+```
+@pkg NAME KB                          a package starts (KB 0 when it is being removed)
+@progress KB_DONE KB_TOTAL PATH       a file is in place
+@done NAME
+@error NAME TEXT                      and pkg exits 1
+@need NAME VERSION ARCH KB            -n: each package it would install
+@total KB                             -n: all of them
+```
+`KB_TOTAL` is the whole command's.
+
+**The LAN repository.** On helios, `make pkg-repo` works as follows:
+1. Copies `.c4pc/pkgs` to `~/c4pkgs/DATE-COMMIT`.
+2. Points `~/c4pkgs/current` at it in one rename, so a machine reading
+   the repository never sees half of one.
+3. Keeps the newest three copies and removes the older ones.
+
+The user unit `c4pkgs-http` (python3's http.server, read-only) serves
+`current` on port 8790. So any C4IX on the LAN has the packages with this
+line in its `/etc/pkg.conf`:
+```
+repo http://192.168.1.202:8790
+```
+
+**The test.** `make test-pkg` (src/c4pc/test-pkg.sh) does three things:
+1. Puts the packages, this tree's pkg and some packages made to be
+   refused (pkgcheck.py) on an ext2 disk.
+2. Boots C4IX on c4pc-host and c4pc-host64w with a blank target disk
+   beside it, and runs the commands above against it.
+3. Reads the target back with debugfs: every file with its bytes, the
+   links, the records and the menu file. e2fsck must find it clean.
+
+`make test-pkg-net` (src/c4pc/test-pkg-net.sh) does the same over HTTP:
+1. Serves the packages with python3's http.server, which C4IX on
+   c4pc-host reaches through a QEMU user network at 10.4.0.254, as
+   test-ssh's machines do.
+2. Fetches pkg itself with Busybox's wget.
+3. Runs `update`, games-text into a blank target, and `upgrade` to a
+   newer advent-32 from a second repository. The new version's file must
+   arrive, and the records must be the new version's.
+4. Checks that nothing is left in /var/cache/pkg, and that a missing
+   repository's 404 is reported.

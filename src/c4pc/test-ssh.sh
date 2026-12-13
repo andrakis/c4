@@ -34,10 +34,13 @@
 #   - two connections that have not logged in are all Dropbear takes
 #     (MAX_UNAUTH_CLIENTS 2): a third is closed with no greeting;
 #   - ssh-pty.py: ssh -tt on a pty, the shell's TERM, HOME, SSH_TTY and
-#     SSH_CONNECTION, ls, a key line pasted as sshd add 'LINE' arriving
-#     whole, a paste of two lines with a quote open across them, the size
+#     SSH_CONNECTION, ls, the shell's line editor (arrows, history,
+#     Ctrl-keys, a line wider than the terminal), a key line pasted as
+#     sshd add 'LINE' arriving whole, a paste of two lines with a quote open across them, the size
 #     (stty, top, resized under top), btop (ports/btop) in 24-bit colour
-#     with braille and resized under it, Ctrl+C on spin with the prompt back,
+#     with braille and resized under it, raycast built by C4IX's cc (no
+#     -conforming) with its 256-colour SGRs whole, Ctrl+C on spin with the
+#     prompt back,
 #     exit 5;
 #   - a wrong password is refused, three times and no more (MAX_AUTH_TRIES);
 #   - root locked (/etc/shadow-locked copied over /etc/shadow by a login):

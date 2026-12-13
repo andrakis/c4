@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+# pkgcheck.py -- test-pkg.sh's helper (docs/c4ix-packages.md):
+#   pkgcheck.py extra REPO OUT     crafted packages for what pkg must refuse:
+#                                  OUT/conflict.pkg (a file frotz-32 owns),
+#                                  OUT/damaged.pkg (advent-32, a payload byte
+#                                  changed), OUT/bad/ (a repository whose INDEX
+#                                  gives doom-shareware the wrong SHA-256),
+#                                  OUT/newer/ (advent-32 a version on, with
+#                                  NEWS.txt more, for upgrade)
+#   pkgcheck.py has IMG PKG        every file PKG's +FILES names is in the ext2
+#                                  image IMG with those bytes; its links too;
+#                                  its records in /var/lib/pkg are its members
+#   pkgcheck.py gone IMG PKG       none of them is there, nor its records
+#   pkgcheck.py cat IMG PATH       PATH's bytes in IMG, on stdout
+import gzip, hashlib, io, os, re, shutil, subprocess, sys, tarfile, tempfile
+
+def members(pkg):
+    t = tarfile.open(fileobj=io.BytesIO(gzip.decompress(open(pkg, 'rb').read())))
+    return t, {m.name: m for m in t.getmembers()}
+
+def unesc(w):
+    return re.sub(r'\\(\\|[0-7]{3})', lambda m: '\\' if m.group(1) == '\\' else chr(int(m.group(1), 8)), w)
+
+def dump(img, path):
+    with tempfile.NamedTemporaryFile(delete=False) as f:
+        tmp = f.name
+    os.unlink(tmp)
+    subprocess.run(['debugfs', '-R', f'dump "{path}" {tmp}', img], capture_output=True)
+    if not os.path.exists(tmp):
+        return None
+    b = open(tmp, 'rb').read()
+    os.unlink(tmp)
+    return b
+
+def exists(img, path):
+    r = subprocess.run(['debugfs', '-R', f'stat "{path}"', img], capture_output=True, text=True)
+    return 'Inode:' in r.stdout
+
+def pack(out, mems):
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode='w', format=tarfile.USTAR_FORMAT) as t:
+        for name, data in mems:
+            ti = tarfile.TarInfo(name)
+            ti.size = len(data)
+            t.addfile(ti, io.BytesIO(data))
+    open(out, 'wb').write(gzip.compress(raw.getvalue(), mtime=0))
+
+def find(repo, name):
+    for a in ('ix32', 'ix64', 'all'):
+        d = os.path.join(repo, a)
+        for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+            if f.startswith(name + '_'):
+                return os.path.join(d, f)
+    sys.exit(f'pkgcheck: no {name} in {repo}')
+
+cmd = sys.argv[1]
+if cmd == 'extra':
+    repo, out = sys.argv[2], sys.argv[3]
+    os.makedirs(out, exist_ok=True)
+    data = b'not frotz\n'
+    pack(os.path.join(out, 'conflict.pkg'), [
+        ('+PKG', b'name: conflict\nversion: 1\narch: all\nsize: 10\nsummary: claims frotz-32\'s program\n'),
+        ('+FILES', f'/usr/games/frotz/frotz.c4r {len(data)} {hashlib.sha256(data).hexdigest()}\n'.encode()),
+        ('+LINKS', b''), ('+APPS', b''), ('usr/games/frotz/frotz.c4r', data)])
+    t, ms = members(find(repo, 'advent-32'))
+    mems = []
+    for m in t.getmembers():
+        b = t.extractfile(m).read()
+        if not m.name.startswith('+'):
+            b = bytearray(b); b[len(b) // 2] ^= 0x55; b = bytes(b)
+        mems.append((m.name, b))
+    pack(os.path.join(out, 'damaged.pkg'), mems)
+    bad = os.path.join(out, 'bad')
+    shutil.rmtree(bad, ignore_errors=True)
+    os.makedirs(os.path.join(bad, 'all'))
+    src = find(repo, 'doom-shareware')
+    shutil.copy(src, os.path.join(bad, 'all'))
+    for st in open(os.path.join(repo, 'INDEX')).read().split('\n\n'):
+        if st.startswith('name: doom-shareware\n'):
+            st = re.sub(r'^sha256: .*$', 'sha256: ' + '0' * 64, st, flags=re.M)
+            open(os.path.join(bad, 'INDEX'), 'w').write(st.rstrip('\n') + '\n')
+    # newer/: advent-32 one commit on, with a file more (NEWS.txt), for upgrade
+    newer = os.path.join(out, 'newer')
+    shutil.rmtree(newer, ignore_errors=True)
+    os.makedirs(os.path.join(newer, 'ix32'))
+    t, ms = members(find(repo, 'advent-32'))
+    man = t.extractfile(ms['+PKG']).read().decode()
+    ver = re.search(r'^version: (\S+)$', man, re.M).group(1)
+    nver = re.sub(r'(\d+)$', lambda m: str(int(m.group(1)) + 1), ver)
+    news = b'Open Adventure: a newer package, for pkg upgrade\n'
+    files = t.extractfile(ms['+FILES']).read().decode() + \
+        f'/usr/games/advent/NEWS.txt {len(news)} {hashlib.sha256(news).hexdigest()}\n'
+    size = sum(int(l.split()[1]) for l in files.split('\n') if l)
+    man = re.sub(r'^version: .*$', 'version: ' + nver, man, flags=re.M)
+    man = re.sub(r'^size: .*$', f'size: {size}', man, flags=re.M)
+    mems = [('+PKG', man.encode()), ('+FILES', files.encode())]
+    for m in t.getmembers():
+        if m.name not in ('+PKG', '+FILES'):
+            mems.append((m.name, t.extractfile(m).read()))
+    mems.append(('usr/games/advent/NEWS.txt', news))
+    fn = f'advent-32_{nver}_ix32.pkg'
+    pack(os.path.join(newer, 'ix32', fn), mems)
+    data = open(os.path.join(newer, 'ix32', fn), 'rb').read()
+    open(os.path.join(newer, 'INDEX'), 'w').write(man + f'kb: {(size + 1023) // 1024}\nfile: ix32/{fn}\n'
+                                                   f'sha256: {hashlib.sha256(data).hexdigest()}\n')
+    print('pkgcheck: conflict.pkg, damaged.pkg, bad/ and newer/ in', out)
+elif cmd in ('has', 'gone'):
+    img, pkg = sys.argv[2], sys.argv[3]
+    t, ms = members(pkg)
+    name = re.search(r'^name: (\S+)$', t.extractfile(ms['+PKG']).read().decode(), re.M).group(1)
+    files = [l.split() for l in t.extractfile(ms['+FILES']).read().decode().split('\n') if l]
+    links = [l.split() for l in t.extractfile(ms['+LINKS']).read().decode().split('\n') if l]
+    bad = 0
+    for path, size, sha in files:
+        p = unesc(path)
+        b = dump(img, p) if cmd == 'has' else None
+        if cmd == 'has' and (b is None or hashlib.sha256(b).hexdigest() != sha):
+            print(f'  {name}: {p} is not there with its bytes'); bad += 1
+        if cmd == 'gone' and exists(img, p):
+            print(f'  {name}: {p} is still there'); bad += 1
+    for new, old in links:
+        if (cmd == 'has') != exists(img, unesc(new)):
+            print(f'  {name}: link {unesc(new)} {"missing" if cmd == "has" else "still there"}'); bad += 1
+    for ext, mem in (('files', '+FILES'), ('links', '+LINKS'), ('apps', '+APPS'), ('pkg', '+PKG')):
+        rec = dump(img, f'/var/lib/pkg/{name}.{ext}')
+        if cmd == 'has' and rec != t.extractfile(ms[mem]).read():
+            print(f'  {name}: /var/lib/pkg/{name}.{ext} is not its {mem}'); bad += 1
+        if cmd == 'gone' and rec is not None:
+            print(f'  {name}: /var/lib/pkg/{name}.{ext} is still there'); bad += 1
+    print(f'pkgcheck: {name}: {len(files)} files, {len(links)} links: {"OK" if not bad else str(bad) + " wrong"}')
+    sys.exit(1 if bad else 0)
+elif cmd == 'cat':
+    b = dump(sys.argv[2], sys.argv[3])
+    sys.stdout.buffer.write(b if b is not None else b'')
+    sys.exit(0 if b is not None else 1)

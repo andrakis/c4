@@ -10,9 +10,14 @@
 // background blocks. No floating point anywhere: soft float exists
 // (include/c4_float.h) and is far too slow to move a camera with.
 //
-// Built by c4lc with -conforming, so escape sequences are real: this
-// is the first program in the tree that can write "\033[" instead of
-// poking 27 in as an integer the way src/tests/mandel.c has to.
+// ESC is written as the integer 27 (put_csi, and printf's %c), never as
+// "\033" in a string. The images build this with c4lc -conforming, where
+// "\033" would be ESC -- but C4IX ships the source as
+// /usr/src/tests/raycast.c, and C4IX's cc compiles WITHOUT -conforming
+// unless asked. c4lc's default escapes are c4cc's: "\0" is a NUL and
+// "33" two digits after it, so every "\033[48;5;" was an empty string to
+// put_str, and the terminal got only each colour's "NNNm" as text
+// (the Pi's C4IX, 2026-12-13). Every SGR now goes through put_csi.
 //
 // THE 32-BIT RULE. c4bb is a 32-bit machine and native c4m is 64-bit,
 // and this same source runs on both. No intermediate expression may
@@ -505,6 +510,9 @@ char *put_num (char *p, int v) {
 
 char *put_str (char *p, char *s) { while (*s) *p++ = *s++; return p; }
 
+// ESC [ then S: a control sequence, its ESC put as 27 (the note at the top)
+char *put_csi (char *p, char *s) { *p++ = 27; *p++ = '['; return put_str(p, s); }
+
 // Every row opens with its own SGR and closes with a reset. That is
 // not tidiness: an embedding terminal may render a sliding window of the last N lines
 // (the last 22 lines turned to HTML), so its SGR parser starts fresh at the
@@ -522,7 +530,7 @@ void frame_build () {
   // scroll anything. A terminal that drops CSI (an embedded teletype)
   // just sees the rows and a separator, exactly as it did before.
   p = frame;
-  p = put_str(p, "\033[H");
+  p = put_csi(p, "H");
   for (row = 0; row < vh; ++row) {
     cur = 0 - 2;                        // impossible: forces an SGR at col 0
     // Ceiling and floor are constant across a row, so a row with no
@@ -538,12 +546,12 @@ void frame_build () {
     // filling such a row costs one instruction instead of vw stores --
     // and in an open corridor that is most of the screen.
     if (!band && (row < min_top || row >= max_bot)) {
-      p = put_str(p, "\033[48;5;");
+      p = put_csi(p, "48;5;");
       p = put_num(p, bgrow);
       *p++ = 'm';
       memset(p, ' ', vw);
       p = p + vw;
-      p = put_str(p, "\033[0m");
+      p = put_csi(p, "0m");
       if (row < vh - 1) *p++ = '\n';
       continue;
     }
@@ -560,19 +568,19 @@ void frame_build () {
       }
       if (bg != cur) {
         cur = bg;
-        if (cur < 0) p = put_str(p, "\033[49m");
+        if (cur < 0) p = put_csi(p, "49m");
         else {
-          p = put_str(p, "\033[48;5;");
+          p = put_csi(p, "48;5;");
           p = put_num(p, cur);
           *p++ = 'm';
         }
       }
       *p++ = ch;
     }
-    p = put_str(p, "\033[0m");
+    p = put_csi(p, "0m");
     if (row < vh - 1) *p++ = '\n';
   }
-  p = put_str(p, "\033[H");
+  p = put_csi(p, "H");
   *p = 0;
 }
 
@@ -911,7 +919,7 @@ int main (int argc, char **argv) {
 
   // Clear once, and hide the cursor: with the frame repainting in place
   // a visible cursor would flicker across the picture on every row.
-  if (!gfx) printf("\033[2J\033[?25l");
+  if (!gfx) printf("%c[2J%c[?25l", 27, 27);
 
   fps_t0 = plat_time(); fps_c0 = plat_cyc(); fps_n = 0;
 #ifdef RC_GUI
@@ -992,6 +1000,6 @@ int main (int argc, char **argv) {
     return 0;
   }
 #endif
-  printf("\033[?25h\033[0m\n");
+  printf("%c[?25h%c[0m\n", 27, 27);
   return 0;
 }

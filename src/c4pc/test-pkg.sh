@@ -1,5 +1,5 @@
 #!/bin/bash
-# test-pkg.sh [32|64|cd|qemu|all] -- pkg, C4IX's packages (docs/c4ix-packages.md),
+# test-pkg.sh [32|64|cd|qemu|desk|all] -- pkg, C4IX's packages (docs/c4ix-packages.md),
 # in C4IX on c4pc-host: the 32-bit system (c4pc-host) and the 64-bit one
 # (c4pc-host64w). make test-pkg.
 #
@@ -34,7 +34,7 @@ if ! command -v mke2fs > /dev/null || ! command -v debugfs > /dev/null; then
 fi
 [ -f $REPO/INDEX ] || { echo "test-pkg: no $REPO/INDEX (make c4ix-pkgs)"; exit 1; }
 rm -rf $W && mkdir -p $W/repo
-cp -al $REPO/INDEX $REPO/ix32 $REPO/ix64 $REPO/all $W/repo/
+for d in INDEX INDEX.sig ix32 ix64 all; do [ -e $REPO/$d ] && cp -al $REPO/$d $W/repo/; done
 python3 -I $HERE/pkgcheck.py extra $REPO $W/repo/extra > /dev/null || { echo "test-pkg: pkgcheck extra failed"; exit 1; }
 cp .c4pc/bin/c4ix-pkg.c4r $W/repo/pkg32.c4r
 # the key the packages' INDEX may be signed with (PKG_SIGN), for /etc/pkg/keys
@@ -73,7 +73,7 @@ run32 () {
   tr -d '\r' < $o > $o.t && mv $o.t $o
   grepo $o "i bsdgames-32:ix32" && grepo $o "i zork:all" && ok "list: what was installed, games-text's members" || bad "list"
   if [ $signed = yes ]; then
-    grep -q "signature is wrong\|has no INDEX.sig\|a key /etc/pkg/keys has not" $o && bad "the packages' INDEX.sig (PKG_SIGN) against src/c4ix/pkg-keys/c4pkg.pub" \
+    grep -q "signature is wrong\|has no INDEX.sig\|a key /etc/pkg/keys has not\|/mnt/r is not signed" $o && bad "the packages' INDEX.sig (PKG_SIGN) against src/c4ix/pkg-keys/c4pkg.pub" \
       || ok "the packages' INDEX.sig (PKG_SIGN) checks out against /etc/pkg/keys/c4pkg.pub"
   fi
   grep -qE "^  doom-32:ix32 .*Doom" $o && grep -qE "^  zork:all " $o && ok "list -a: the repository's, doom-32 and zork among them" || bad "list -a"
@@ -187,5 +187,50 @@ runqemu () {
   PATH=$PATH:/sbin e2fsck -fn $W/tq.img > $W/fsckq.txt 2>&1 && ok "e2fsck: the machine's disk is clean" || bad "e2fsck: $(tail -3 $W/fsckq.txt)"
 }
 
-case $WHICH in 32) run32 ;; 64) run64 ;; cd) runcd ;; qemu) runqemu ;; *) run32; run64; runcd; runqemu ;; esac
+# The desktop (P4): c4pc-host with a display, booted from c4pc's boot disk
+# (.c4pc/disk.tar: this tree's desktop and pkg), the packages on hd0. Go >
+# Accessories opened (vi and btop listed); a Terminal; vi installed and
+# removed there (/bin/vi gone, its line out of /etc/desktop.apps); Go >
+# Accessories opened again, without restarting the desktop: btop, no vi.
+# The strings the display draws (--texts) say what each opening showed.
+rundesk () {
+  echo "  ---   the desktop's Go menu, read again when a package changes it"
+  for f in .c4pc/disk.tar .c4pc/kernel/c4ix32.c4r; do [ -f $f ] || { echo "  skip  no $f (make .c4pc/disk.tar)"; return; }; done
+  tar -tf .c4pc/disk.tar | grep -q '^./c4ix-pkg.c4r$' || { echo "  skip  the boot disk has no pkg"; return; }
+  # (the desktop's 800x600 here) Go at the taskbar's left; Accessories its
+  # 10th row (no hypervisor, no Install or Upgrade here: shell.c's
+  # start_items, GO_ROW 26, the menu 386 high over the 30 of the taskbar);
+  # the Terminal's icon the second (12 + 72 a row); a click is two packets.
+  # Late enough for the boot's root archive (its splash) and a shell's start
+  local ev=$W/desk-events.txt go="move 30 585" acc="move 100 416" away="move 600 150"
+  {
+    echo "8000 mouse"
+    echo "30000 $go"; echo "30100 packet 1 0 1"; echo "30150 packet 0 1 0"
+    echo "31000 $acc"; echo "31100 packet 1 0 1"; echo "31150 packet 0 1 0"
+    echo "32500 shot $W/desk-1.png"
+    echo "33000 $away"; echo "33100 packet 1 0 1"; echo "33150 packet 0 1 0"
+    echo "34000 move 40 115"; echo "34100 packet 1 0 1"; echo "34150 packet 0 1 0"; echo "34250 packet 1 0 1"; echo "34300 packet 0 -1 0"
+    echo "42000 type mount hd0 /mnt/r|"
+    echo "44000 type pkg --repo /mnt/r install vi|"
+    echo "64000 type pkg remove vi-32|"
+    echo "78000 shot $W/desk-term.png"
+    echo "79000 $go"; echo "79100 packet 1 0 1"; echo "79150 packet 0 1 0"
+    echo "80000 $acc"; echo "80100 packet 1 0 1"; echo "80150 packet 0 1 0"
+    echo "81500 shot $W/desk-2.png"
+    echo "82000 quit"
+  } > $ev
+  timeout 900 ./c4pc-host -s --mmu -m 256 --gui 800x600 --events $ev --texts $W/desk-texts.txt \
+    --tar .c4pc/disk.tar --disk $W/repo.img .c4pc/kernel/c4ix32.c4r --desktop > $W/desk.out 2> $W/desk.err
+  local t=$W/desk-texts.txt
+  # each opening of Accessories draws its rows together: the first's and the last's
+  local first last
+  first=$(grep -n " Resource Monitor (btop)$" $t | head -1 | cut -d: -f1)
+  last=$(grep -n " Resource Monitor (btop)$" $t | tail -1 | cut -d: -f1)
+  if [ -z "$first" ] || [ "$first" = "$last" ]; then bad "Go > Accessories was not drawn twice (desk-1.png, desk-2.png)"; return; fi
+  sed -n "$((first > 6 ? first - 6 : 1)),$((first + 6))p" $t | grep -q " Text Editor (vi)$" && ok "Go > Accessories at first: vi and btop" || bad "Go > Accessories at first has no vi"
+  sed -n "$((last - 6)),$((last + 6))p" $t | grep -q " Text Editor (vi)$" && bad "Go > Accessories after pkg remove vi-32 still lists vi" \
+    || ok "Go > Accessories after pkg remove vi-32, the desktop still running: btop, no vi"
+}
+
+case $WHICH in 32) run32 ;; 64) run64 ;; cd) runcd ;; qemu) runqemu ;; desk) rundesk ;; *) run32; run64; runcd; runqemu; rundesk ;; esac
 [ $fail = 0 ] && echo "test-pkg: OK" || { echo "test-pkg: FAILED (logs in $W)"; exit 1; }

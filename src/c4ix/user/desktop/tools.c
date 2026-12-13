@@ -193,6 +193,12 @@ static int prog_name(char *cmd, char *out) {
 }
 
 void desk_window_app(char *cmd) {
+    char name[WNAME];
+    int i;
+    // once each: the Go menu is read again when a package changes it
+    if (!prog_name(cmd, name)) return;
+    i = 0;
+    while (i < n_windowed) { if (ui_eq(windowed + i * WNAME, name)) return; ++i; }
     if (n_windowed < N_WINDOWED && prog_name(cmd, windowed + n_windowed * WNAME)) ++n_windowed;
 }
 

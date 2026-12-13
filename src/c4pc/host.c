@@ -97,6 +97,18 @@ static void hvt_reply(void *ctx, const char *s, int n) {
     if (vt_saidn < (int)sizeof vt_said - 1) vt_said[vt_saidn++] = s[k];
   }
 }
+/* the rest of CP437 as Unicode (UTF-8 drawn as CP437, B6 of plan-btop.md) */
+static void vt_cp437_put(u8 ch, FILE *f) {
+  static const char *lo = " ☺☻♥♦♣♠•◘○◙♂♀♪♫☼►◄↕‼¶§▬↨↑↓→←∟↔▲▼";
+  static const char *hi = "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u00a0";
+  const char *s = ch < 32 ? lo : ch >= 128 ? hi : 0;
+  int n = ch < 32 ? ch : ch - 128;
+  if (!s) { fputc('?', f); return; }
+  while (n > 0 && *s) { s++; while ((*s & 0xc0) == 0x80) s++; n--; }   /* the nth character */
+  if (!*s) { fputc('?', f); return; }
+  do fputc(*s++, f); while ((*s & 0xc0) == 0x80);
+}
+
 static void vt_dump(const char *path);
 static void vt_dump_live(void) {
   char tmp[512];
@@ -124,7 +136,7 @@ static void vt_dump(const char *path) {
       u8 ch = (u8)hvt->cells[r * VT_COLS + c];
       const char *u = 0;
       for (size_t k = 0; k < sizeof g / sizeof g[0]; k++) if (g[k].c == ch) u = g[k].u;
-      if (u) fputs(u, f); else if (ch >= 32 && ch < 127) fputc(ch, f); else fputc('?', f);
+      if (u) fputs(u, f); else if (ch >= 32 && ch < 127) fputc(ch, f); else vt_cp437_put(ch, f);
     }
     fputc('\n', f);
   }

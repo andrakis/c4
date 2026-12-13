@@ -123,6 +123,9 @@ export class Terminal {
     this.state = { fg: null, bg: null, bold: false, underline: false, reverse: false };
     this.pending = '';
     this.carry = '';            // an escape sequence split across writes
+    this.u8 = [];               // a UTF-8 character's bytes so far ...
+    this.u8n = 0;               // ... of how many (0: between characters)
+    this.u8cp = 0;
     this.cursorHidden = false;
     this.wrap = false;           // deferred-wrap armed at the last column
     this.noWrap = false;         // ESC[?7l: the last column is written over
@@ -169,6 +172,7 @@ export class Terminal {
     let i = 0;
     while (i < s.length) {
       if (s[i] === '\x1b') {
+        if (this.u8n) this.u8flush();   // a character cut short: its bytes as Latin-1
         const rest = s.slice(i);
         let m = /^\x1b\[([<=>?]?)([0-9;]*)([ -/]*)([@-~])/.exec(rest);
         if (m) { this.csi(m[1], m[2], m[3], m[4]); i += m[0].length; continue; }
@@ -250,7 +254,50 @@ export class Terminal {
     else if (r > 0) this.cy--;
   }
 
+  // Output is UTF-8 (B6 of plan-btop.md): each character in a cell, a
+  // wide one (wcwidth's East Asian ranges) in two, the second empty; one
+  // with no width dropped. Bytes that are not UTF-8 are Latin-1, as all
+  // bytes were before.
   putc(c) {
+    const code = c.charCodeAt(0);
+    if (this.u8n) {
+      if (code >= 0x80 && code < 0xc0) {
+        this.u8cp = this.u8cp * 64 + (code & 63);
+        this.u8.push(code);
+        if (this.u8.length === this.u8n) {
+          const u = this.u8cp, b0 = this.u8[0];
+          this.u8n = 0; this.u8 = [];
+          // too long a form, or past Unicode: "?"
+          this.putu(u > 0x10ffff || (b0 === 0xe0 && u < 0x800) || (b0 === 0xf0 && u < 0x10000) ? 0x3f : u);
+        }
+        return;
+      }
+      this.u8flush();
+    }
+    if (code >= 0xc2 && code <= 0xf4) {
+      this.u8n = code < 0xe0 ? 2 : code < 0xf0 ? 3 : 4;
+      this.u8 = [code];
+      this.u8cp = code & (code < 0xe0 ? 31 : code < 0xf0 ? 15 : 7);
+      return;
+    }
+    this.put1(c);
+  }
+  u8flush() {
+    const b = this.u8;
+    this.u8n = 0; this.u8 = [];
+    for (const x of b) this.put1(String.fromCharCode(x));
+  }
+  putu(u) {
+    if ((u >= 0x300 && u <= 0x36f) || (u >= 0x200b && u <= 0x200f) || (u >= 0xfe00 && u <= 0xfe0f)) return;
+    this.put1(String.fromCodePoint(u));
+    if ((u >= 0x1100 && u <= 0x115f) || (u >= 0x2e80 && u <= 0xa4cf && u !== 0x303f) ||
+        (u >= 0xac00 && u <= 0xd7a3) || (u >= 0xf900 && u <= 0xfaff) || (u >= 0xfe30 && u <= 0xfe4f) ||
+        (u >= 0xff00 && u <= 0xff60) || (u >= 0xffe0 && u <= 0xffe6) || (u >= 0x1f300 && u <= 0x1f64f) ||
+        (u >= 0x1f900 && u <= 0x1f9ff) || (u >= 0x20000 && u <= 0x3fffd)) this.put1('');
+  }
+
+  // one character, a byte's or a decoded one ('': a wide one's second cell)
+  put1(c) {
     const code = c.charCodeAt(0);
     if (c === '\n' || code === 11 || code === 12) { this.cx = 0; this.index(); return; }   // a tty turns \n into \r\n
     if (c === '\r') { this.wrap = false; this.cx = 0; return; }

@@ -1,0 +1,21 @@
+from: games/duke3d
+package: duke3d
+arch: ix32
+files: duke3d.c4r LICENSE.TXT BUILDLIC.TXT
+group: games-3d
+summary: Duke Nukem 3D (Chocolate Duke3D)
+description: Chocolate Duke3D, compiled by c4lc. Plays 3D Realms' shareware
+ episode (duke3d-shareware) or your own DUKE3D.GRP from /home/duke3d.
+recommends: duke3d-shareware
+licence: GPL-2.0 (game); Build engine licence (BUILDLIC.TXT)
+publish: yes
+
+package: duke3d-shareware
+arch: all
+files: DUKE3DSW.GRP DUKE.RTS
+version: 1.3d
+summary: Duke Nukem 3D's shareware episode (DUKE3DSW.GRP)
+description: 3D Realms' shareware episode, version 1.3D, L.A. Meltdown.
+recommends: duke3d
+licence: 3D Realms shareware: freely distributable unchanged
+publish: yes

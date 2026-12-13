@@ -1,0 +1,10 @@
+from: games/advent
+package: advent
+arch: ix32
+files: *
+group: games-text
+summary: Open Adventure, Crowther and Woods' Colossal Cave Adventure
+description: Eric S. Raymond's Open Adventure: the 1977 game, its dungeon
+ compiled in.
+licence: BSD-2-Clause
+publish: yes

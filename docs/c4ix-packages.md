@@ -117,6 +117,31 @@ Each group is a package too, holding nothing and depending on its members;
 (docs/c4ix-install.md) lists the games one per line: ticking one installs
 the program and its `-shareware` package.
 
+**The system's own packages** come from the installer's components
+(`src/c4bb/fs/c4ix.components.txt`, or a disk's own copy
+`c4ix-components.txt`; docs/c4ix-install.md). Each component without a
+`game:` or `port:` becomes a package:
+- `base-32`, `busybox-32`, `desktop-32`, `hypervisor-32`, `ssh-32`,
+  `ftpd-32`, `httpd-32`, `c4exporter-32`, `devel-32`, `src-32`, and the
+  64-bit ones the 64-bit disk has (no hypervisor there);
+- each depends on `base`, and on what its component depends on;
+- each keeps the component's `service:`.
+
+They are cut from the tree the disk gives C4IX at boot (`tools/c4ixtree.py`:
+its `c4ix.vfs.txt` with `each()`, `ilink()` and `hostdir()`, and its root
+archive `c4ix-root.tgz` unpacked over it):
+- a component takes what its `paths:` name that no game, port or source
+  package has;
+- `base` takes the rest;
+- no package takes `/home`, `/root`, `/etc/desktop.apps` (each package's
+  lines are added and taken out by pkg), sbk's files and Tyrian 2.1's
+  data. They are listed in `.c4pc/pkgs/NOT-PACKAGED.ix32` and `.ix64`.
+
+So the packages together are the whole disk. Installing `base` and then
+the packages chosen makes a system, which is what the installer does
+(`pkg -R /mnt/install --repo /mnt/c4pc/pkgs -P install base desktop doom ...`).
+Its fallback copies the same paths from `.c4pc/pkgs-lists/NAME.list`.
+
 ## How the build makes them
 
 ```
@@ -158,6 +183,8 @@ package's paths.
 - two runs give the same bytes;
 - each package's layout, sizes and SHA-256s, and INDEX's;
 - the public set is exactly the `publish: yes` packages;
+- every path each disk gives C4IX is in one package, or in NOT-PACKAGED
+  and only what may never be packaged;
 - the packages' `/usr/games/bin` names and menu lines are the disk's own
   (`c4ix.vfs.txt`, `c4ix-desktop.apps`);
 - a private file, planted by name and then by SHA-256, stops the build.

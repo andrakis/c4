@@ -36,6 +36,7 @@ ap.add_argument('--deny-names')
 ap.add_argument('--list')
 ap.add_argument('--sign', help='an Ed25519 private key (PEM): INDEX.sig beside each INDEX')
 ap.add_argument('--root', default='.', help='the c4 tree (for games/NAME, ports/NAME and their commits)')
+ap.add_argument('--no-system', action='store_true', help='no system packages (base, busybox, desktop ...)')
 ap.add_argument('descs', nargs='+')
 args = ap.parse_args()
 
@@ -141,12 +142,29 @@ for f in args.deny_hashes:
         if w and re.fullmatch(r'[0-9a-f]{64}', w[0]):
             deny_hashes.add(w[0])
 
+# a package's file is a disk's (a path) or a member of its root archive
+# (c4ix-root.tgz: ('tar', ARCHIVE, MEMBER), the system's packages)
+_tars = {}
+def src_bytes(src):
+    if isinstance(src, tuple):
+        if src[1] not in _tars:
+            with tarfile.open(src[1]) as tf:
+                _tars[src[1]] = {m.name: tf.extractfile(m).read() for m in tf.getmembers() if m.isfile()}
+        return _tars[src[1]][src[2]]
+    return open(src, 'rb').read()
+
+def src_sha(src):
+    return hashlib.sha256(src_bytes(src)).hexdigest() if isinstance(src, tuple) else sha256_file(src)
+
+def src_size(src):
+    return len(src_bytes(src)) if isinstance(src, tuple) else os.path.getsize(src)
+
 def check_private(src, inpath):
     base = os.path.basename(inpath).lower()
     for pat in deny_names:
         if fnmatch.fnmatchcase(base, pat):
             die(f'{inpath} ({src}) is a name deny-names.txt lists ({pat}): private data is never packaged')
-    if deny_hashes and sha256_file(src) in deny_hashes:
+    if deny_hashes and src_sha(src) in deny_hashes:
         die(f'{inpath} ({src}) is a private file (its SHA-256 is in --deny-hashes): never packaged')
 
 # ---- a package: its files (inpath -> disk file), links, apps, manifest ----
@@ -188,6 +206,14 @@ def resolve(disk, kind, what, inpath, out):
             die(f'{src} is outside the disk {disk}: a package holds only what the build made')
     return None
 
+# what no package may take, the system's neither: an omitted block's (sbk),
+# a skipped entry's (Tyrian 2.1's data), the person's own (/home, /root),
+# and what pkg itself keeps (/etc/desktop.apps: its lines are each
+# package's; /var/lib/pkg); a path or a directory (ending in /)
+never = {'/home/', '/root/', '/tmp/', '/proc/', '/mnt/', '/var/lib/pkg/', '/etc/desktop.apps'}
+def is_never(path):
+    return any(path == n or (n.endswith('/') and path.startswith(n)) for n in never)
+
 pkgs = []           # every Pkg, each arch its own
 owner = {}          # (arch, /path) -> package name, across everything
 apps_paths = set()  # disk-relative paths some package holds, for #@app-if
@@ -200,10 +226,16 @@ for desc in args.descs:
     sts = read_desc(desc)
     if not sts or 'from' not in sts[0]:
         die(f'{desc}: its first stanza must say from: games/NAME or ports/NAME')
-    # omit: yes -- a block with no packages at all (sbk, the user's choice)
-    if sts[0].get('omit') == 'yes':
-        continue
     frm = sts[0]['from'].rstrip('/')
+    # omit: yes -- a block with no packages at all (sbk, the user's choice):
+    # its directory and its programs' names in /usr/games/bin nobody's
+    if sts[0].get('omit') == 'yes':
+        ob, _ = read_block(os.path.join(args.root, frm, 'c4ix.vfs.txt'))
+        if frm.startswith('games/'):
+            never.update('/usr/games/' + e[0].split('/')[0] + '/' for e in ob)
+            never.update('/usr/games/bin/' + os.path.basename(e[0])[:-4] for e in ob if e[0].endswith('.c4r'))
+        never.add('/usr/' + frm + '/')
+        continue
     repo = os.path.join(args.root, frm)
     kind_top = frm.split('/')[0]
     dname = os.path.basename(frm)
@@ -230,6 +262,7 @@ for desc in args.descs:
         if not hits:
             die(f'{desc}: skip: {p} names no entry of {frm}/c4ix.vfs.txt')
         taken.update(e[0] for e in hits)
+        never.update(base + '/' + e[0] for e in hits)
     any_apps = any(st.get('apps') == 'yes' for st in sts)
     stanza_entries = []
     for i, st in enumerate(sts):
@@ -352,10 +385,95 @@ for desc in args.descs:
                     owner[k2] = pk.name
             pkgs.append(pk)
 
-# ---- the groups: packages that only depend ----
-groups_txt = [d for d in args.descs if os.path.basename(d) == 'groups.txt']
 c4count = git_count(args.root)
 c4time = git_time(args.root)
+
+# ---- the system's own packages (P1b): base, busybox, desktop, hypervisor,
+# ssh, ftpd, httpd, c4exporter, devel, src -- the installer's components
+# (src/c4bb/fs/c4ix.components.txt; a disk's own copy, c4ix-components.txt,
+# where it has one) that name paths, not a game or a port. Each takes, from
+# the tree the disk gives C4IX (tools/c4ixtree.py: its manifest, and its
+# root archive over it), what its paths say that no game's, port's or
+# source package has; base takes the rest. NAME-32 and NAME-64.
+def _load(path, name):
+    import importlib.util
+    sys.dont_write_bytecode = True   # no __pycache__ beside c4ixtree.py
+    spec = importlib.util.spec_from_file_location(name, path)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+def comp_match(pat, path):
+    if pat.endswith('/'):
+        return path.startswith(pat)
+    d, _, b = pat.rpartition('/')
+    pd, _, pb = path.rpartition('/')
+    if '*' in b:
+        return pd == d and fnmatch.fnmatchcase(pb, b)
+    return path == pat
+
+not_packaged = {}
+if not args.no_system:
+    c4ixtree = _load(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'c4ixtree.py'), 'c4ixtree')
+    for arch, disk in DISKS.items():
+        cfile = os.path.join(disk, 'c4ix-components.txt')
+        if not os.path.isfile(cfile):
+            cfile = os.path.join(args.root, 'src', 'c4bb', 'fs', 'c4ix.components.txt')
+        if not os.path.isfile(cfile):
+            print(f'mkpkg: no components list for {arch}: no system packages')
+            continue
+        comps = [st for st in read_desc(cfile) if 'name' in st and 'game' not in st and 'port' not in st]
+        if not any(st['name'] == 'base' for st in comps):
+            die(f'{cfile}: no base component')
+        bypkg = {}
+        for st in comps:
+            ps = {'package': st['name'], 'group': st.get('group', 'system'), 'summary': st.get('summary', st['name']),
+                  'description': st.get('description', ''), 'depends': st.get('depends', ''),
+                  'service': st.get('service', ''), 'licence': 'GPL-2.0 (C4: see /usr/LICENSE)', 'publish': 'yes'}
+            if st['name'] != 'base':
+                ps['depends'] = (ps['depends'] + ' base').strip()
+            bypkg[st['name']] = Pkg(ps, arch, f'1-c4.{c4count}', c4time)
+        held = {pth for (a, pth) in owner if a == arch}
+        tree = c4ixtree.tree(disk)
+        left = []
+        for path in sorted(tree):
+            kind, src = tree[path]
+            if path in held:
+                continue
+            if is_never(path):
+                left.append(path)
+                continue
+            who = 'base'
+            for st in comps:
+                if st['name'] != 'base' and any(comp_match(pat, path) for pat in st.get('paths', '').split()):
+                    who = st['name']
+                    break
+            pk = bypkg[who]
+            if kind == 'link':
+                pk.links[path] = src
+            elif kind == 'tar':
+                pk.files[path] = ('tar',) + tuple(src)
+            else:
+                if not os.path.isfile(src):
+                    die(f'{path}: {src} is not on the disk')
+                pk.files[path] = src
+        not_packaged[arch] = left
+        for pk in bypkg.values():
+            for ipath in list(pk.links):
+                t, seen_t = pk.links[ipath], set()
+                while t in pk.links and t not in seen_t:
+                    seen_t.add(t)
+                    t = pk.links[t]
+                pk.links[ipath] = t
+            for ipath, src in pk.files.items():
+                check_private(src, ipath)
+            for ipath in list(pk.files) + list(pk.links):
+                owner[(arch, ipath)] = pk.name
+            if pk.files or pk.links or pk.st['package'] == 'base':
+                pkgs.append(pk)
+
+# ---- the groups: packages that only depend ----
+groups_txt = [d for d in args.descs if os.path.basename(d) == 'groups.txt']
 for g in groups_txt:
     for st in read_desc(g):
         st.setdefault('licence', 'none (a group)')
@@ -410,8 +528,8 @@ def tarinfo(name, size, mtime, mode):
 
 def write_pkg(p, outdir):
     files = sorted(p.files)
-    sums = {f: sha256_file(p.files[f]) for f in files}
-    sizes = {f: os.path.getsize(p.files[f]) for f in files}
+    sums = {f: src_sha(p.files[f]) for f in files}
+    sizes = {f: src_size(p.files[f]) for f in files}
     total = sum(sizes.values())
     man = manifest(p, total).encode()
     flist = ''.join(f'{esc(f)} {sizes[f]} {sums[f]}\n' for f in files).encode()
@@ -426,8 +544,11 @@ def write_pkg(p, outdir):
             t.addfile(tarinfo(nm, len(data), p.mtime, 0o644), io.BytesIO(data))
         for f in files:
             mode = 0o755 if f.endswith('.c4r') else 0o644
-            with open(p.files[f], 'rb') as fh:
-                t.addfile(tarinfo(f.lstrip('/'), sizes[f], p.mtime, mode), fh)
+            if isinstance(p.files[f], tuple):
+                t.addfile(tarinfo(f.lstrip('/'), sizes[f], p.mtime, mode), io.BytesIO(src_bytes(p.files[f])))
+            else:
+                with open(p.files[f], 'rb') as fh:
+                    t.addfile(tarinfo(f.lstrip('/'), sizes[f], p.mtime, mode), fh)
     gz = io.BytesIO()
     with gzip.GzipFile(filename='', fileobj=gz, mode='wb', compresslevel=9, mtime=0) as z:
         z.write(raw.getvalue())
@@ -484,5 +605,8 @@ def write_repo(outdir, sel):
     print(f'mkpkg: {len(stanzas)} packages in {outdir}' + (' (INDEX signed)' if args.sign else ''))
 
 write_repo(args.out, pkgs)
+for arch, left in not_packaged.items():
+    with open(os.path.join(args.out, f'NOT-PACKAGED.{arch}'), 'w') as f:
+        f.write(''.join(esc(x) + '\n' for x in left))
 if args.public:
     write_repo(args.public, [p for p in pkgs if p.st.get('publish', 'yes') == 'yes'])

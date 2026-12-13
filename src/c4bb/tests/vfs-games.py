@@ -92,7 +92,7 @@ open(out, 'w').write('\n'.join(lines))
 
 # ---- the installer's components (c4ix.components.txt's own comment) ----
 COMPKEYS = ('name', 'group', 'summary', 'description', 'required', 'default', 'depends',
-            'service', 'paths', 'game', 'port', 'package')
+            'service', 'paths', 'game', 'port', 'package', 'hidden')
 WORD = os.environ.get('C4IX_WORD', '32')
 if WORD not in ('32', '64'):
     sys.exit(f'vfs-games: C4IX_WORD is 32 or 64, not {WORD}')
@@ -138,7 +138,7 @@ def game_paths(g):
     return [f'/usr/games/{top}/'] + [f'/usr/games/bin/{p}' for p in progs]
 def port_paths(g):
     return [f'/bin/{l.split(":")[0].strip()}' for l in block(g)
-            if not l.startswith('#') and re.match(r'^[A-Za-z0-9_.+-]+: ', l)]
+            if not l.startswith('#') and re.match(r'^[A-Za-z0-9_.+-]+: ', l)] + [f'/usr/ports/{os.path.basename(g.rstrip("/"))}/']
 comp_src = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'fs', 'c4ix.components.txt')
 here = {os.path.basename(g.rstrip('/')): g for g in games}
 here_ports = {os.path.basename(g.rstrip('/')): g for g in ports}

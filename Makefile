@@ -3871,6 +3871,11 @@ PHONY += test-c4pc-nicload
 test-c4pc-instbr: c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-instbr.sh
 PHONY += test-c4pc-instbr
+# the installer's engine (install -a, --probe; plan-installer.md): two
+# disks, the 32-bit and 64-bit systems, an upgrade, its refusals
+test-c4pc-install: c4pc.elf c4pcw64.elf c4pc.iso
+	bash $(C4PC_SRC)/test-c4pc-install.sh
+PHONY += test-c4pc-install
 
 # C4IX (docs/c4ix-design.md): the c4lc-compiled OS. Each module is
 # preprocessed, compiled to a .c4o object with full optimization, and

@@ -278,6 +278,177 @@ static int sha_file(char *path, char *hex) {
     return all;
 }
 
+// ---------------------------------------------------------------- signatures
+//
+// A repository's INDEX.sig: "ed25519 KEYID SIG" (SIG 128 hex digits, R then
+// S), the signature of INDEX's bytes by the key whose public half is in
+// /etc/pkg/keys (under ROOT, else the running system's) as a line
+// "ed25519 KEYID PUB" (64 hex digits) in a file NAME.pub. Checked as RFC
+// 8032 says: S below L, h = SHA-512(R || A || INDEX) mod L, and [S]B - [h]A
+// is R -- the point arithmetic by the machine's accelerator
+// (cx_ed25519_check, c4ix_accel.h), SHA-512 by its cx_sha512. A machine
+// without them cannot check, and says so (--insecure: directories only).
+
+static char s5_st[64];            // SHA-512's eight 64-bit words, low byte first
+static char s5_buf[128];
+static int s5_n, s5_len;
+
+static char S5_IV[64] = {
+    0x08, 0xc9, 0xbc, 0xf3, 0x67, 0xe6, 0x09, 0x6a, 0x3b, 0xa7, 0xca, 0x84, 0x85, 0xae, 0x67, 0xbb,
+    0x2b, 0xf8, 0x94, 0xfe, 0x72, 0xf3, 0x6e, 0x3c, 0xf1, 0x36, 0x1d, 0x5f, 0x3a, 0xf5, 0x4f, 0xa5,
+    0xd1, 0x82, 0xe6, 0xad, 0x7f, 0x52, 0x0e, 0x51, 0x1f, 0x6c, 0x3e, 0x2b, 0x8c, 0x68, 0x05, 0x9b,
+    0x6b, 0xbd, 0x41, 0xfb, 0xab, 0xd9, 0x83, 0x1f, 0x79, 0x21, 0x7e, 0x13, 0x19, 0xcd, 0xe0, 0x5b };
+
+static void s5_init() { memcpy(s5_st, S5_IV, 64); s5_n = s5_len = 0; }
+
+static void s5_add(int b, char *p, int n) {
+    int k;
+    s5_len = s5_len + n;
+    if (s5_n) {
+        k = 128 - s5_n;
+        if (k > n) k = n;
+        memcpy(s5_buf + s5_n, p, k);
+        s5_n = s5_n + k; p = p + k; n = n - k;
+        if (s5_n < 128) return;
+        cx_sha512(b, s5_st, s5_buf, 1);
+        s5_n = 0;
+    }
+    k = n / 128;
+    if (k) cx_sha512(b, s5_st, p, k);
+    p = p + k * 128; n = n - k * 128;
+    if (n) { memcpy(s5_buf, p, n); s5_n = n; }
+}
+
+// the digest, 64 bytes, into OUT
+static void s5_end(int b, char *out) {
+    char pad[256];
+    int k, v, i;
+    memset(pad, 0, 256);
+    pad[0] = 128;
+    k = s5_n < 112 ? 128 - s5_n : 256 - s5_n;
+    // the length in bits, 128 of them big-endian: a file under 2 GB fills the last 5 bytes
+    v = s5_len;
+    pad[k - 1] = (v << 3) & 255; pad[k - 2] = (v >> 5) & 255; pad[k - 3] = (v >> 13) & 255;
+    pad[k - 4] = (v >> 21) & 255; pad[k - 5] = (v >> 29) & 7;
+    v = s5_len;
+    s5_add(b, pad, k);
+    s5_len = v;
+    // each word big-endian in the digest, low byte first in the state
+    i = 0;
+    while (i < 8) { k = 0; while (k < 8) { out[8 * i + k] = s5_st[8 * i + 7 - k]; ++k; } ++i; }
+}
+
+// L, the group's order, little-endian
+static char ED_L[32] = {
+    0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10 };
+
+// the 64 bytes H (little-endian) mod L into OUT (32 bytes): a bit at a
+// time from the top, r = 2r + bit, less L when it is L or more; in 16-bit
+// limbs, nothing signed, the same at either word size
+static void mod_l(char *h, char *o) {
+    int r[17], l[17], i, k, c, t, ge;
+    k = 0;
+    while (k < 16) { l[k] = (ED_L[2 * k] & 255) | ((ED_L[2 * k + 1] & 255) << 8); r[k] = 0; ++k; }
+    l[16] = 0; r[16] = 0;
+    i = 511;
+    while (i >= 0) {
+        c = (h[i >> 3] >> (i & 7)) & 1;
+        k = 0;
+        while (k < 17) { t = (r[k] << 1) | c; c = (t >> 16) & 1; r[k] = t & 65535; ++k; }
+        // r >= L?
+        ge = 1;
+        k = 16;
+        while (k >= 0) { if (r[k] != l[k]) { ge = r[k] > l[k]; break; } --k; }
+        if (ge) {
+            c = 0;
+            k = 0;
+            while (k < 17) { t = r[k] - l[k] - c; c = t < 0; r[k] = t & 65535; ++k; }
+        }
+        --i;
+    }
+    k = 0;
+    while (k < 16) { o[2 * k] = r[k] & 255; o[2 * k + 1] = (r[k] >> 8) & 255; ++k; }
+}
+
+static int hexval(int c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return 0 - 1;
+}
+
+// N bytes from 2N hex digits at S into O: 0, or -1
+static int unhex(char *s, char *o, int n) {
+    int k, a, b;
+    k = 0;
+    while (k < n) {
+        if ((a = hexval(s[2 * k])) < 0 || (b = hexval(s[2 * k + 1])) < 0) return 0 - 1;
+        o[k] = a * 16 + b;
+        ++k;
+    }
+    return 0;
+}
+
+// the public key KEYID names, from /etc/pkg/keys/*.pub, into A (32 bytes): 0, or -1
+static int find_key(char *keyid, char *a) {
+    char dir[PATHW], n[256], path[PATHW], *b, *p, w[160];
+    int k, pass;
+    pass = 0;
+    while (pass < 2) {
+        if (pass == 0) at(dir, "/etc/pkg/keys"); else ustrcpy(dir, "/etc/pkg/keys");
+        k = 0;
+        while (ureaddir(dir, k, n) >= 0) {
+            upathjoin(path, PATHW, dir, n);
+            if ((b = slurp(path, 0))) {
+                p = b;
+                while (*p) {
+                    if (word(&p, w, 160) && !ustrcmp(w, "ed25519") && word(&p, w, 160) && !ustrcmp(w, keyid)
+                        && word(&p, w, 160) == 64 && unhex(w, a, 32) == 0) { free(b); return 0; }
+                    p = next_line(p);
+                }
+                free(b);
+            }
+            ++k;
+        }
+        if (!root[0]) break;
+        ++pass;
+    }
+    return 0 - 1;
+}
+
+// INDEX at PATH against SIGPATH: 1 good, 0 bad (said why)
+static int sig_good(char *path, char *sigpath, char *repo) {
+    char *s, *p, w[160], keyid[80], sig[64], a[32], h[64], hr[32], out[32], *buf;
+    int b, fd, n, k;
+    if (!(s = slurp(sigpath, 0))) { fail(repo, "has no INDEX.sig: an unsigned repository is refused", 0); return 0; }
+    p = s;
+    if (!word(&p, w, 160) || ustrcmp(w, "ed25519") || !word(&p, keyid, 80) || word(&p, w, 160) != 128 || unhex(w, sig, 64) < 0) {
+        fail(repo, "INDEX.sig is not \"ed25519 KEYID SIGNATURE\"", 0); return 0;
+    }
+    if (find_key(keyid, a) < 0) { fail(repo, "is signed by a key /etc/pkg/keys has not: ", keyid); return 0; }
+    if (!(b = cx_find())) { fail(repo, "cannot be checked: this machine has no crypto accelerators (cx_ed25519_check)", 0); return 0; }
+    // S below L
+    k = 31;
+    while (k >= 0 && (sig[32 + k] & 255) == (ED_L[k] & 255)) --k;
+    if (k < 0 || (sig[32 + k] & 255) > (ED_L[k] & 255)) { fail(repo, "INDEX.sig is not a valid signature", 0); return 0; }
+    s5_init();
+    s5_add(b, sig, 32);
+    s5_add(b, a, 32);
+    if ((fd = uopen(path, O_RD)) < 0) return 0;
+    buf = malloc(CHUNK);
+    while ((n = uread(fd, buf, CHUNK)) > 0) s5_add(b, buf, n);
+    uclose(fd);
+    free(buf);
+    s5_end(b, h);
+    mod_l(h, hr);
+    if (cx_ed25519_check(b, out, sig + 32, hr, a) < 0 || memcmp(out, sig, 32)) {
+        fail(repo, "INDEX's signature is wrong: the INDEX was changed, or not signed by that key", 0);
+        return 0;
+    }
+    return 1;
+}
+
 // ---------------------------------------------------------------- manifests
 
 // KEY's value in a +PKG or INDEX stanza S into V (VN at most): its
@@ -423,18 +594,56 @@ static int http_get(char *url, char *out) {
 
 static int is_http(char *r) { return !ustrncmp(r, "http://", 7); }
 
+// c4pc's boot disc at /mnt/c4pc, as install finds it (install.c boot_disc):
+// there already, or the CD whose label is C4PC (N:.c4pc-drive) mounted now
+// (drives 1 to 9 each looked at: the count is a device register, which a
+// task under the MMU may not read, and a drive that is not there has no
+// N:.c4pc-drive)
+static int boot_disc() {
+    char name[24], *av[4], *t, *p;
+    int k, id;
+    if (exists("/mnt/c4pc/boot")) return 1;
+    t = malloc(4096);
+    k = 1;
+    while (k < 10) {
+        name[0] = '0' + k; name[1] = ':'; ustrcpy(name + 2, ".c4pc-drive");
+        if (uslurp(name, t, 4096) >= 0) {
+            p = t;
+            while (*p) {
+                if (!ustrncmp(p, "label C4PC", 10) && (p[10] == 10 || !p[10])) {
+                    name[0] = '0' + k; name[1] = 0;
+                    av[0] = "mount"; av[1] = name; av[2] = "/mnt/c4pc"; av[3] = 0;
+                    free(t);
+                    if ((id = spawn("/bin/mount", 3, av)) < 0 || uwait(id) != 0) return 0;
+                    return exists("/mnt/c4pc/boot");
+                }
+                p = next_line(p);
+            }
+        }
+        ++k;
+    }
+    free(t);
+    return 0;
+}
+
 // repository R's file REL (INDEX, ix32/NAME.pkg) as a path here, into OUT:
 // a directory's own, or fetched (INDEX into /var/lib/pkg/index, a package
 // into /var/cache/pkg, under ROOT): 0, or -1
 static int fetch(int r, char *rel, char *o) {
     char url[PATHW], d[PATHW], n[64], *b;
-    if (!is_http(repos[r])) { upathjoin(o, PATHW, repos[r], rel); return 0; }
+    if (!is_http(repos[r])) {
+        upathjoin(o, PATHW, repos[r], rel);
+        // the CD's packages (/etc/pkg.conf's repo /mnt/c4pc/pkgs): mounted first
+        if (!exists(o) && !ustrncmp(repos[r], "/mnt/c4pc", 9)) boot_disc();
+        return 0;
+    }
     upathjoin(url, PATHW, repos[r], rel);
-    if (!ustrcmp(rel, "INDEX")) {
+    if (!ustrncmp(rel, "INDEX", 5)) {
+        // INDEX and INDEX.sig, repository R's: /var/lib/pkg/index/INDEX.R(.sig)
         at(d, "/var/lib/pkg/index");
         arc_mkdirs(d);
         uitoa(r, n);
-        ustpcpy(ustpcpy(ustpcpy(o, d), "/INDEX."), n);
+        ustpcpy(ustpcpy(ustpcpy(ustpcpy(o, d), "/INDEX."), n), rel + 5);
     } else {
         at(d, "/var/cache/pkg");
         arc_mkdirs(d);
@@ -446,8 +655,8 @@ static int fetch(int r, char *rel, char *o) {
 }
 
 static void read_index() {
-    char path[PATHW], *b, *p, *s;
-    int r;
+    char path[PATHW], sig[PATHW], *b, *p, *s;
+    int r, k;
     read_conf();
     if (nidx) return;
     r = 0;
@@ -457,6 +666,17 @@ static void read_index() {
             ++r;
             continue;
         }
+        // its signature (INDEX.sig): an HTTP repository's must be there and
+        // good; a directory's (the CD, a disk) is checked where it has one
+        upathjoin(sig, PATHW, repos[r], "INDEX.sig");
+        k = 1;
+        if (is_http(repos[r])) {
+            if (fetch(r, "INDEX.sig", sig) < 0) k = fail(repos[r], "has no INDEX.sig: an unsigned repository is refused", 0) + 1;   // fail says -1: refused
+            else k = sig_good(path, sig, repos[r]);
+        } else if (exists(sig)) k = sig_good(path, sig, repos[r]);
+        if (!k) { free(b); ++r; continue; }
+        if (!is_http(repos[r]) && !exists(sig) && !progress)
+            ufprintf(STDERR, "%s: %s is not signed (no INDEX.sig): taken as it is, being a directory here\n", me, repos[r]);
         p = b;
         while (*p && nidx < MAXIDX) {
             s = p;

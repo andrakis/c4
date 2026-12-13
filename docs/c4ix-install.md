@@ -47,6 +47,54 @@ smaller size, or none, where the system would not fit beside it.
 The disk must hold the system's files (230 MB now) and an eighth more for
 ext2's own blocks, and 16 MB more: a VM's default disk is far bigger.
 
+## Choosing what goes on the disk
+
+(2026-12-14, plan-installer.md I1) `install` with no answers installs
+everything, as it always did. `install -a ANSWERS` installs what a file
+of answers says and asks nothing: the text and desktop installers ask
+the questions, write the file, and run it. Each line is `key=value`:
+
+| key | what |
+|---|---|
+| `mode` | `install` (a blank disk), `reinstall` (erases one with a system on it), `upgrade` (install -u) |
+| `disk` | `hd0`, `hd1`...; `disk_sectors=` and `disk_model=`, as `--probe` said them, must still be so, or nothing is written |
+| `swap` | 0, 256 or 512: the swap partition's MB |
+| `components` | names from `/usr/share/install/components.txt`, or `all`; `base` and what each depends on come too |
+| `services` | `sshd`, `c4exporter`, `ftpserver`, `httpd`: started at boot, from `/etc/rc` |
+| `versions` | ids from `/usr/share/install/versions.txt`: the disk's GRUB menu's entries, in that order |
+| `default` | the id GRUB starts after `timeout=` seconds |
+| `screen` | the desktop entries' size, `1024x768` if none |
+| `hostname` | `/etc/hostname` |
+| `eject` | 1: the CD comes out at the end |
+
+A file is copied only when the component it belongs to was chosen: each
+component's `paths:` are directories (`/usr/games/doom/`), patterns
+(`/bin/*test`) or files, and a path no component names is `base`'s. The
+Go menu's lines (`/etc/desktop.apps`) of components left out are left out
+too. `sshd` on makes the server's host key on the disk at install, so the
+first boot has it.
+
+`install --probe` says what there is, a line each, for the installers to
+draw: the system's word, whether the processor has long mode, whether
+this is the hypervisor's control or a guest, the CD, then each disk
+(`@disk hd1 4194304 rw,parts=0 none QEMU HARDDISK`: its sectors, flags,
+the system on it -- `none`, `c4ix32`, `c4ix64` or `other` -- and its
+model, from `/proc/diskinfo`), each component's size, and each version,
+0 where it needs long mode the processor has not. `install -a ANSWERS
+--dry-run` checks the answers and says what it would do (`@plan ...`),
+writing nothing; `--progress` makes the install's own output lines a
+front end reads: `@step`, `@comp`, `@progress KB_DONE KB_ALL FILES PATH`,
+`@warn`, `@done` or `@error`.
+
+Only the chosen disk is written: every write install makes goes through
+one function, which refuses any other disk.
+
+After an install, the disk's `/etc/install.conf` has what was chosen (as
+answers again, with the date and the system's version): an upgrade reads
+it. `/var/lib/pkg` has a record for each component installed, its files
+and sizes, in the package system's own form (docs/c4ix-packages.md), so
+`pkg` knows them.
+
 ## Upgrading
 
 A disk install brought up to a newer CD's system, keeping what is yours:
@@ -57,8 +105,13 @@ files: asks first)", or at a C4IX prompt booted from it:
 
 Nothing is erased: no partitioning, no mkfs, the swap partition as it
 was. Every file of the running system is written over the disk's of the
-same path, but those in `/home`: a file there is kept as it is, and only
-the ones the disk does not have are added. Nothing on the disk is
+same path, but what is yours: `/home`'s, `/root`'s, `/etc/rc`,
+`/etc/hostname`, `/etc/passwd`, `/etc/shadow` and the SSH host key
+(`/etc/dropbear`) are kept as they are, and only the ones the disk does
+not have are added. The components are the disk's (its
+`/etc/install.conf`; every one, on a disk installed before there was a
+choice), and an upgrade with answers adds the ones they name: nothing
+left out before comes back unasked. Nothing on the disk is
 deleted, so whatever the system does not ship stays as it was -- the
 games' settings and saved games (in `/home`: `/home/duke3d/duke3d.cfg`),
 the desktop's settings (`/etc/desktop.cfg`, `notepad.cfg`, `ide.cfg`,
@@ -99,13 +152,15 @@ root archive's sources, headers and libraries, unpacked), `/etc`, `/var`,
 `/home` and the rest. Programs get mode 0755. A file the boot drive left
 on the host is read from there as it is copied.
 
-`/boot` holds what GRUB loads: the files the ISO's menu for a disk
-names, `/boot/grub/disk.cfg` (`src/c4pc/pc/grub-disk.cfg`) for the 32-bit
-system, `disk64.cfg` for the 64-bit one -- every `/boot/NAME` that a
-`multiboot` or `module` line names is copied -- and that menu as
-`/boot/grub/grub.cfg`, its `@ROOT@` the partition's name. There is no
-boot drive to load: each entry is c4pc and the kernel, and C4IX's
-`--root hd0p1`.
+`/boot` holds what GRUB loads: the disk's menu, `/boot/grub/grub.cfg`,
+made from `versions.txt` -- the versions chosen, or every one the
+system's word installs -- and each `/boot/NAME` its `multiboot` and
+`module` lines name. There is no boot drive to load: each entry is c4pc
+and the kernel, and C4IX's `--root UUID=...`, partition 1's ext2's uuid.
+`set default` starts the version chosen; with the hypervisor's, as
+before (below), or the one the disk's old menu started on an upgrade.
+Where an entry shows the desktop, the menu has a "Screen size" submenu,
+and those entries start at the size it sets (`$c4pc_gui`).
 
 ## Booted with --root
 
@@ -122,6 +177,12 @@ There is no vfsload: no manifest, no root archive. A program asked for by
 its name on the boot drive -- `c4ix-sh.c4r`, which init and the desktop's
 terminal start, `c4sc.c4r` -- is `/bin`'s (loader.c, `loader_alias`:
 `/bin/sh`, `/bin/c4sc`). Libraries are `/lib`'s, as always.
+
+`--root UUID=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx` (or `LABEL=NAME`) is
+the first partition, in the disks' order, of type 83h whose ext2 has that
+uuid (or label): the disk boots whichever number it has, hd1 with another
+disk before it, or hd0 alone. mkfs gives each ext2 a uuid from the
+kernel's random numbers.
 
 Memory: booted so, a 64 MB machine has 6% of its memory in use at the
 prompt, where booted from the CD the system's files stay on the boot
@@ -208,9 +269,6 @@ docs/c4pc-hypervisor.md has the rest.
 
 ## Not yet
 
-- The 64-bit system's install: install already picks `disk64.cfg` on a
-  64-bit word; the menu and the 64-bit c4pc come with that system.
-- Updating an installed disk from a newer ISO without erasing it.
 - SATA (AHCI) disks: C4IX sees IDE ones (pc/ata.c). A VM's disk must be
   on an IDE controller (VMware's default for some guest types is SCSI).
 - A disk bigger than 2 TB (the MBR's limit), or a UEFI PC.

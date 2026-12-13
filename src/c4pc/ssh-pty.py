@@ -34,6 +34,9 @@
 #     30x100, the corner drawn again in column 100; q ends it, the screen
 #     is the shell's again (ESC [ ? 1049 l) and the prompt is back. The
 #     pty goes back to 40x120;
+#   - raycast (/usr/src/tests/raycast.c) built by C4IX's cc with cc's
+#     defaults (no -conforming), and three frames of it on the pty: its
+#     256-colour SGRs (ESC [ 48;5;N m) arrive whole, none as a bare "Nm";
 #   - `spin 100000` (25 minutes of ticks), and Ctrl+C: the prompt comes back
 #     (the shell, the session's leader, is spared; S1);
 #   - `exit 5`: ssh ends, with the status the shell gave.
@@ -305,6 +308,28 @@ if ok:
         winsz(fd, 40, 120)
     else:
         print('skip btop: /bin/btop is not on the disk (ports/btop)')
+    # raycast from its source on the disk, built by C4IX's own cc with
+    # cc's defaults (no -conforming), as someone logged in would build it;
+    # then three frames on this pty. Every 256-colour SGR comes whole:
+    # ESC [ 48;5;N m, never a bare "Nm" left of one as text (2026-12-13:
+    # c4lc's default "\033" is a NUL then "33", and raycast put none of
+    # its escapes, only each colour's number)
+    send(b'cc -o /tmp/rc.c4r /usr/src/tests/raycast.c\r')
+    t1 = time.time()
+    ok = expect(PROMPT, 600)
+    step('cc builds /usr/src/tests/raycast.c, no -conforming (%.1f s)' % (time.time() - t1),
+         ok and not re.search(rb'rror|refused|not compile', before), 'no prompt, or an error')
+    mark = len(heard)
+    send(b'/tmp/rc.c4r 21x21 -s 7 -d -n 3 -g 80x22\r')
+    t1 = time.time()
+    ok = expect(rb'\x1b\[\?25h\x1b\[0m', 180) and expect(PROMPT, 60)
+    run = bytes(heard[mark:])
+    sgr = len(re.findall(rb'\x1b\[48;5;\d{1,3}m', run))
+    bare = re.findall(rb'(?<![\x1b\[;\d])\d{1,3}m', run)
+    step('raycast on the pty: %d 256-colour SGRs whole (ESC [ 48;5;N m), %d bare "Nm" (%.1f s)'
+         % (sgr, len(bare), time.time() - t1),
+         ok and sgr >= 300 and not bare and b'\x1b[2J' in run and b'\x1b[H' in run,
+         'its end never came, too few whole, or a bare one: %r' % bare[:5])
     # spin with 100000 ticks of 3 M cycles: 25 minutes at 200 MHz
     send(b'spin 100000\r')
     drain(5)

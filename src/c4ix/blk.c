@@ -423,8 +423,64 @@ char *blk_nm(int id) {
     return blk_name(id, nm);
 }
 // a device by its name, hdD or hdDpP: its number, or -1
+// a hex digit's value, -1 if C is none
+static int bp_hex(int c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return 0 - 1;
+}
+// the partition whose ext2 is S's: "UUID=" and its 32 hex digits (dashes
+// anywhere), or "LABEL=" and its name (16 bytes at most): the first, in the
+// disks' order, of type 0x83; -1 if none. An installed disk's menu names
+// its root so (install.c), and boots whichever number the disk has
+static char bp_sb[512];                // the kernel's own: the machine reads into it
+static int blk_find_fs(char *s) {
+    char want[16];
+    int byuuid, n, i, k, d, p, id, hi, lo, c;
+    byuuid = s[0] == 'U';
+    s = s + (byuuid ? 5 : 6);
+    if (byuuid) {
+        k = 0;
+        while (*s && k < 16) {
+            if (*s == '-') { ++s; continue; }
+            hi = bp_hex(s[0]); lo = s[1] ? bp_hex(s[1]) : 0 - 1;
+            if (hi < 0 || lo < 0) return 0 - 1;
+            want[k++] = hi * 16 + lo;
+            s = s + 2;
+        }
+        if (k != 16 || *s) return 0 - 1;
+    } else {
+        k = 0;
+        while (s[k] && k < 16) { want[k] = s[k]; ++k; }
+        if (s[k] || !k) return 0 - 1;
+        while (k < 16) want[k++] = 0;
+    }
+    n = disk_count();
+    d = 0;
+    while (d < n) {
+        p = 1;
+        while (p <= 4) {
+            id = blk_part(d, p);
+            ++p;
+            if (!blk_valid(id) || blk_type(id) != 0x83) continue;
+            if (blk_read(id, 2, 1, bp_sb) < 0) continue;
+            if ((bp_sb[56] & 255) != 0x53 || (bp_sb[57] & 255) != 0xEF) continue;
+            c = byuuid ? 104 : 120;
+            i = 0;
+            while (i < 16 && (bp_sb[c + i] & 255) == (want[i] & 255)) ++i;
+            if (i == 16) return id;
+        }
+        ++d;
+    }
+    return 0 - 1;
+}
+
 int blk_parse(char *s) {
     int d, p;
+    if ((s[0] == 'U' && s[1] == 'U' && s[2] == 'I' && s[3] == 'D' && s[4] == '=') ||
+        (s[0] == 'L' && s[1] == 'A' && s[2] == 'B' && s[3] == 'E' && s[4] == 'L' && s[5] == '='))
+        return blk_find_fs(s);
     if (s[0] != 'h' || s[1] != 'd' || s[2] < '0' || s[2] > '7') return 0 - 1;
     d = s[2] - '0';
     if (!s[3]) return d;

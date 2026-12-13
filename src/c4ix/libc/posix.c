@@ -1175,7 +1175,7 @@ static ssize_t iov_move(int fd, struct iovec *iov, int n, int out) {
 ssize_t readv(int fd, struct iovec *iov, int n) { return iov_move(fd, iov, n, 0); }
 ssize_t writev(int fd, struct iovec *iov, int n) { return iov_move(fd, iov, n, 1); }
 
-// ---- statvfs, fstatvfs (sys/statvfs.h) ----
+// ---- statvfs, fstatvfs (sys/statvfs.h; btop's B2, S7), getloadavg (B2) ----
 
 enum { KS_STATFS = 251 };
 // the RAM filesystem's: the kernel heap, /proc/meminfo's "heap" and "used" in KB
@@ -1211,10 +1211,10 @@ int statvfs(char *path, struct statvfs *b) {
     if (__c4ix_sys(KS_STATFS, (int)path, (int)fs, 0) < 0) return statvfs_ram(b);
     memset((char *)b, 0, sizeof(struct statvfs));
     b->f_bsize = b->f_frsize = fs[0];
-    b->f_blocks = fs[1];
-    b->f_bfree = b->f_bavail = fs[2];
-    b->f_files = fs[3];
-    b->f_ffree = b->f_favail = fs[4];
+    b->f_blocks = (unsigned int)fs[1];
+    b->f_bfree = b->f_bavail = (unsigned int)fs[2];
+    b->f_files = (unsigned int)fs[3];
+    b->f_ffree = b->f_favail = (unsigned int)fs[4];
     b->f_flag = fs[5] ? ST_RDONLY : 0;
     b->f_fsid = fs[6];
     b->f_namemax = 255;
@@ -1234,4 +1234,24 @@ int fstatvfs(int fd, struct statvfs *b) {
     close(here);
     if (!ok) { errno = EBADF; return -1; }
     return statvfs(path, b);
+}
+// /proc/loadavg's three averages
+double strtod(char *s, char **end);
+int getloadavg(double *loadavg, int nelem) {
+    char buf[128];
+    char *p;
+    int fd, n, i;
+    if (nelem < 0) return -1;
+    if ((fd = open("/proc/loadavg", O_RDONLY)) < 0) return -1;
+    n = read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    if (n <= 0) return -1;
+    buf[n] = 0;
+    p = buf;
+    i = 0;
+    while (i < nelem && i < 3) {
+        loadavg[i] = strtod(p, &p);
+        ++i;
+    }
+    return i;
 }

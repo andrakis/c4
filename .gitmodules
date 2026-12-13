@@ -78,3 +78,8 @@
 	url = git@github.com:andrakis/c4-neatvi.git
 	branch = c4
 	update = none
+[submodule "btop"]
+	path = ports/btop
+	url = git@github.com:andrakis/c4-btop.git
+	branch = c4
+	update = none

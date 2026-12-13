@@ -188,3 +188,4 @@ libjs/or1k/sysroot
 /.vt/
 # the ports' objects and tests (ports/README.md)
 /.neatvi/
+/.btop/

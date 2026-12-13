@@ -364,6 +364,7 @@ int ck_argv_copy(struct task *t, int argc, char **argv) {
     vec[argc] = 0;
     t->argv_vec = (int)vec;
     t->argv_data = (int)blob;
+    task_set_cmdline(t, argc, argv);
     mmu_adopt(t);
     return 1;
 }

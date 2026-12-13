@@ -777,6 +777,8 @@ int sched_cpustat(struct cpustat *h, struct cpustat_task *r, int max) {
         p->kernel = t->kcycles + t->kacc;
         p->mem = task_mem(t);
         p->cpu = task_cpu(t);
+        p->start = t->born;
+        p->tgid = ((t->tflags & TF_THREAD) && t->vfparent) ? ((struct task *)t->vfparent)->id : t->id;
         i = 0;
         while (i < TASK_NAME_MAX) { p->name[i] = t->name[i]; ++i; }
         ++n;

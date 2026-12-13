@@ -39,6 +39,8 @@ needs none of this.
 | `CSI ? 7 h/l` | autowrap: off, the last column is written over |
 | `CSI ? 25 h/l` | the cursor shown or hidden |
 | `CSI 6 n`, `CSI 5 n` | the cursor's place (`ESC [ row ; col R`) or "OK" (`ESC [ 0 n`), sent back as if typed |
+| `CSI ? 1000 h/l`, `1002`, `1003` | the mouse to the program: its buttons and wheel; and moves with a button held (`1002`); and every move (`1003`). The Terminal only (below) |
+| `CSI ? 1006 h/l` | the mouse reported as `CSI < b ; col ; row M` (`m` on release) rather than `CSI M` and three bytes |
 | `ESC c` | everything as new |
 
 Wrapping waits: writing the last column arms a wrap that the next printable
@@ -53,6 +55,41 @@ How each draws the line drawing:
   their Latin-1 characters; the rest as near ASCII. A copy or a selection
   shows `+ - |`.
 - **c4pc:** CP437's glyphs, which the VGA font has.
+
+## Characters
+
+Output is UTF-8 in all three. A byte sequence that is not UTF-8 (a lone
+byte past 127, a character cut short by an escape sequence) is read a byte
+at a time as before: Latin-1 on the page and in the Terminal, CP437 on
+c4pc. A character cut between two writes is put together.
+
+- **the page:** every character, in the page's font; a wide one (CJK,
+  emoji: wcwidth's East Asian ranges) takes two cells.
+- **the Terminal:** Latin-1 in its font. Drawn rather than written, as the
+  line drawing is: box drawing (heavy and double lines as light ones), the
+  rounded corners, braille (its 2 by 4 dots), the block elements
+  (`U+2580` to `U+259F`: halves, eighths, shades, quadrants), `■ ▲ ▼`, the
+  arrows `← ↑ → ↓ ↵` and superscript digits. A few punctuation marks (dashes,
+  curly quotes, bullets) as their ASCII or Latin-1 kin; anything else as
+  `?`, two for a wide one. A copy shows drawn cells as ASCII: `. # : ^ v < >`.
+- **c4pc:** CP437's nearest glyph: box drawing as its single and double
+  lines, blocks and shades as `▀▄█▌▐░▒▓`, braille as a shade by how many of
+  its dots are set, Latin-1 where CP437 has it, `■ ▲ ▼ ← ↑ → ↓`; `?` for
+  the rest. Enough for btop's tty mode (`btop -t`).
+
+That covers what btop draws (andrakis/c4-btop). The entry says nothing
+of UTF-8: a program decides it from the locale (C4IX's is unset; btop
+assumes UTF-8 there).
+
+## The mouse
+
+The Terminal reports the mouse to a program that asks for it (`CSI ? 1000
+h` and the rest, above), as xterm does: a press as button 0, 1 or 2 (left,
+middle, right) and its release as 3 (`1006`: as the button, with `m`); a
+move as 32 plus the button held (35 with none, `1003` only), once a cell;
+the wheel as 64 up and 65 down; with 8 added for Alt and 16 for Ctrl. With
+Shift held, the mouse selects text as it does when nothing asked for it.
+The page and c4pc read the sequences and drop them.
 
 ### Where each emulator differs
 
@@ -127,8 +164,8 @@ reaches `/usr/share/terminfo` with the ncurses port (E4), along with `xterm`,
 The entry claims 8 colours (`setaf`/`setab` with `CSI 3n m`/`CSI 4n m`).
 The emulators do more, but 8 is what every one of them draws the same way.
 
-**Not yet:** the mouse (`CSI ? 1000 h`, `1006`), insert mode (`CSI 4 h`),
-settable tab stops, underline everywhere, UTF-8.
+**Not yet:** the mouse on the page and c4pc, insert mode (`CSI 4 h`),
+settable tab stops, underline everywhere.
 
 ## test-vt
 
@@ -142,7 +179,12 @@ settable tab stops, underline everywhere, UTF-8.
   `vterm.h` screen and writes that screen to FILE at the end; `vtgrid.c4r
   --cat` writes the script to the console.
 
-Each final screen must equal `expect.txt`. test-vt then runs C4IX on
+Each final screen must equal `expect.txt`. A second script, `utf8.mjs`
+(UTF-8 as btop writes it), goes to each too: the page's and the desktop's
+screens must equal `expect-utf8.txt`, c4pc's `expect-utf8-c4pc.txt`. Then
+the desktop grid's mouse reports (`vtgrid.c4r --mouse`): a press, a drag,
+a release and the wheel in both forms, and none once the program says
+`CSI ? 1002 l`. test-vt then runs C4IX on
 c4pc-host, when this tree's images are built, where `echo $TERM` must say
 `c4ix` and `stty size` `25 80`; checks libjs's keys with `ESC O` on and off;
 and checks the terminfo entry with `tic -c`. test-desktop checks that a

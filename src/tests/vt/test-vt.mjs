@@ -18,17 +18,23 @@ import { Terminal } from '../../c4bb/web/panels.js';
 import { requireSlot } from '../../../libjs/hostlock.mjs';
 import { keyDown } from '../../../libjs/keys.js';
 import { script } from './script.mjs';
+import { script as utf8 } from './utf8.mjs';
 
 requireSlot('test-vt');                        // and C4_SLOT_HELD for cli.js
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 mkdirSync(ROOT + '.vt', { recursive: true });
 writeFileSync(ROOT + '.vt/script.txt', Buffer.from(script, 'latin1'));
+writeFileSync(ROOT + '.vt/utf8.txt', Buffer.from(utf8, 'latin1'));
 const want = readFileSync(HERE + 'expect.txt', 'utf8');
+// UTF-8 (utf8.mjs): the page and the desktop keep every character, the
+// c4pc console shows CP437's
+const wantU8 = readFileSync(HERE + 'expect-utf8.txt', 'utf8');
+const wantU8c = readFileSync(HERE + 'expect-utf8-c4pc.txt', 'utf8');
 const said = s => `-- said ${s.replace(/\x1b/g, '\\e')}\n`;
 
 // three bytes a flush: sequences cut between writes, as a pipe cuts them
-function page() {
+function page(script) {
   const t = new Terminal(null, 25, 80);
   let back = '';
   t.onReply = s => { back += s; };
@@ -43,24 +49,39 @@ const run = (cmd, args) => {
   try { return execFileSync(cmd, args, { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000 }).toString('utf8'); }
   catch (e) { return `(${cmd} failed: ${e.message.split('\n')[0]})\n${e.stdout || ''}${e.stderr || ''}`; }
 };
-function desktop() { return run('node', ['libjs/cli.js', '-d', '.vt', '.vt/vtgrid.c4r', 'script.txt']); }
-function c4pc() {
-  const out = run('./c4pc-host', ['--vt', '.vt/c4pc.txt', '-d', '.vt', '.vt/vtgrid.c4r', '--cat', 'script.txt']);
+function desktop(script, file) { return run('node', ['libjs/cli.js', '-d', '.vt', '.vt/vtgrid.c4r', file]); }
+function c4pc(script, file) {
+  const out = run('./c4pc-host', ['--vt', '.vt/c4pc.txt', '-d', '.vt', '.vt/vtgrid.c4r', '--cat', file]);
   try { return readFileSync(ROOT + '.vt/c4pc.txt', 'utf8'); } catch { return out; }
 }
 
 let fails = 0;
+for (const [kind, sc, file] of [['', script, 'script.txt'], ['utf8-', utf8, 'utf8.txt']])
 for (const [name, f] of [['page', page], ['desktop', desktop], ['c4pc', c4pc]]) {
-  const got = f();
-  writeFileSync(ROOT + `.vt/${name}.out`, got);
-  if (got === want) { console.log(`test-vt: ${name} OK`); continue; }
+  const got = f(sc, file);
+  const want_ = !kind ? want : name === 'c4pc' ? wantU8c : wantU8;
+  writeFileSync(ROOT + `.vt/${kind}${name}.out`, got);
+  if (got === want_) { console.log(`test-vt: ${kind}${name} OK`); continue; }
   fails++;
-  console.log(`test-vt: ${name} FAILED (its screen is in .vt/${name}.out)`);
-  const g = got.split('\n'), w = want.split('\n');
+  console.log(`test-vt: ${kind}${name} FAILED (its screen is in .vt/${kind}${name}.out)`);
+  const g = got.split('\n'), w = want_.split('\n');
   for (let i = 0; i < Math.max(g.length, w.length); i++) {
     if (g[i] !== w[i]) console.log(`  line ${i + 1}\n    want ${JSON.stringify(w[i])}\n    got  ${JSON.stringify(g[i])}`);
   }
 }
+// the desktop grid's mouse reports (B6 of plan-btop.md): a press, a drag
+// (1002: moves with a button held), a release and the wheel, in the
+// ESC [ < form (1006, as btop asks) and xterm's plain one (1000: no moves)
+for (const [modes, want_] of [
+  ['\x1b[?1002h\x1b[?1006h', '-- mouse \\e[<0;3;2M\\e[<32;5;2M\\e[<0;5;2m\\e[<65;5;2M\\e[<80;5;2M'],
+  ['\x1b[?1000h', '-- mouse \\e[M #"\\e[M#%"\\e[Ma%"\\e[Mp%"'],
+  ['\x1b[?1002h\x1b[?1002l', '-- mouse']]) {
+  writeFileSync(ROOT + '.vt/mouse.txt', modes);
+  const got = run('node', ['libjs/cli.js', '-d', '.vt', '.vt/vtgrid.c4r', '--mouse', 'mouse.txt']).trimEnd();
+  if (got === want_) console.log(`test-vt: desktop mouse ${JSON.stringify(modes)} OK`);
+  else { fails++; console.log(`test-vt: desktop mouse ${JSON.stringify(modes)} FAILED\n  want ${JSON.stringify(want_)}\n  got  ${JSON.stringify(got)}`); }
+}
+
 // C4IX on the console (c4pc-host, this tree's images when they are built):
 // its programs have TERM=c4ix, and stty size (TIOCGWINSZ) says 25 80
 if (!existsSync(ROOT + 'src/c4bb/images/c4ix32.c4r')) console.log('test-vt: console skipped (no src/c4bb/images/c4ix32.c4r: make c4bb-images)');

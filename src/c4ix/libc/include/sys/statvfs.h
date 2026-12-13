@@ -1,4 +1,4 @@
-// sys/statvfs.h -- a filesystem's size and room (posix.c). A disk's
+// sys/statvfs.h -- a filesystem's size and room (posix.c; btop's B2, S7). A disk's
 // (ext2) are the kernel's (SYS_STATFS, as df prints them); anywhere else
 // is the RAM filesystem, whose room is the kernel heap's (/proc/meminfo,
 // in KB). Counts are of f_frsize-byte blocks, in a word each.

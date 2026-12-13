@@ -1313,7 +1313,7 @@ log was `/log/kernel`. `pin` and `nice` look where the shell does.
 | `/etc` | the desktop's settings, `desktop.cfg`, `ide.cfg` and `notepad.cfg`; `desktop.apps`, the games' lines for Go > Games |
 | `/var/log/kernel` | the console, logged (`console.c`) |
 | `/var/persist` | persist's list of the tree as it booted |
-| `/tmp`, `/proc` | scratch files; `/proc/uptime`, `/proc/kmsg`, `/proc/cache` (files on the host and in RAM), `/proc/meminfo`; `/proc/stat`, `/proc/loadavg`, `/proc/diskstats` and `/proc/version`, c4exporter's (docs/c4ix-metrics.md) |
+| `/tmp`, `/proc` | scratch files; `/proc/uptime`, `/proc/kmsg`, `/proc/cache` (files on the host and in RAM), `/proc/meminfo`; `/proc/stat`, `/proc/loadavg`, `/proc/diskstats` and `/proc/version`, c4exporter's (docs/c4ix-metrics.md); `/proc/disks` and `/proc/diskinfo`, the disks and what each is (docs/c4ix-install.md) |
 
 `/home` is for the person's own files: the page's uploads are listed
 there, in `/home` or in a game's folder (`/home/doom`, `/home/duke3d`,
@@ -1865,8 +1865,9 @@ prompt carries the machine's name and the working directory
 terminal someone types at: a pty (an ssh login's), and the console where
 the host says so with INFO's C4I_TTY (0x4000000) -- libjs's page,
 `cli.js -i`, c4pc on a PC (its keyboard and COM1) and `c4pc-host -i`,
-the Pi's too. Those hosts echo what is typed and write the machine's
-output out as it comes. Elsewhere the prompt ends with a newline. On
+the Pi's too, where fd 0 and fd 1 are that console itself (not, on such
+a host, an `ssh -T` login's pipes). Those hosts echo what is typed and
+write the machine's output out as it comes. Elsewhere the prompt ends with a newline. On
 native c4m the console is the host's stdio, which nothing in C4IX can
 flush: `$ ` would sit in the host's buffer and the shell would look hung.
 A scripted console (stdin piped to `cli.js` or `c4pc-host` without `-i`)
@@ -1877,6 +1878,20 @@ messages, under VM 0's idle prompt, not after it (once a key is typed
 there, whole in the line being typed, as before). Ctrl-C
 cancels the foreground job and does nothing at an idle prompt;
 `jobs` lists background tasks and `kill [-SIG] %JOB|PID` ends one.
+
+At an ssh login (fd 0 and 1 a pty's slave) the shell edits the line
+itself, as readline would (since 2026-12-13; sh.c's `ed_*`): Left/Right
+and Ctrl-B/F, Ctrl-Left/Right and Alt-B/F by words, Home/End and
+Ctrl-A/E, Backspace, Delete and Ctrl-D in the line (Ctrl-D on an empty
+line is the end of input), Ctrl-U, Ctrl-K and Ctrl-W, Ctrl-L to clear
+the screen, and Up/Down (Ctrl-P/N) through the last 100 lines entered,
+with the line being typed kept. Ctrl-C there drops the line, echoed as
+`^C`, and a new prompt comes. A line wider than the terminal wraps and
+is edited across its rows. The pty is raw only while a line is read;
+its termios goes back before the line runs, so programs get the pty as
+before, and a line typed while one runs is echoed by the pty and run
+next. The desktop's Terminal edits its lines itself (`term.c`), and a
+console still has the host's line, Backspace alone.
 
 ### The hostname (2026-12-07)
 

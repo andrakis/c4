@@ -593,6 +593,8 @@ void  hostname_changed(); // ... asked again if it is the hypervisor's (net.c: v
 // The block devices: libjs/blk.js and c4pc's, the window at 0x540 (blk.c)
 enum { C4IX_I_BLK = 0x200000 };
 // ---- the network (net.c, docs/c4pc-network.md): c4pc's c4net card ----
+// the PC's processor has long mode (c4pc's C4I_LM): /proc/cpuinfo's "lm"
+enum { C4IX_I_LM = 0x8000000 };
 enum { C4IX_I_NET = 0x1000000, NET_AGAIN = -3, NET_TIMEDOUT = -2, NET_REFUSED = -4, NET_INPROGRESS = -5, NET_RESET = -6 };
 extern int net_up;
 extern int net_ms;
@@ -649,6 +651,7 @@ enum { BLK_STAT_MAX = 8 * 100 + 1 };
 int  blk_stat_text(char *p);
 int  blk_parse(char *name);           // hd0, hd0p1: the number, or -1
 void blk_banner();
+int  blk_model(int disk, char *out, int max);   // what DISK is (c4pc's BLK_CMD 9): its length, -1 none
 // ext2, on one (ext2.c). Inodes by number; names one component
 struct e2fs;
 struct e2fs *ext2_mount(int dev, int ro);

@@ -1,0 +1,11 @@
+[Unit]
+Description=c4pkgs: C4IX's package repository over plain http, read-only, port 8790 (~/c4pkgs/current; make pkg-repo in ~/git/c4-pc; docs/c4ix-packages.md)
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 -I -m http.server 8790 --bind 0.0.0.0 --directory /home/code/c4pkgs/current
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

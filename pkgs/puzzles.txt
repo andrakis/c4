@@ -1,0 +1,10 @@
+from: games/puzzles
+package: puzzles
+arch: ix32
+files: *
+group: games-cards-puzzles
+summary: Simon Tatham's Portable Puzzle Collection
+description: Some 40 one-player logic puzzles (Net, Mines, Solo, Loopy ...),
+ each in a window of its own (Go > Games > Puzzles).
+licence: MIT
+publish: yes

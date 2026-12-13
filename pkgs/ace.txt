@@ -1,0 +1,10 @@
+from: games/ace
+package: ace
+arch: ix32
+files: *
+group: games-cards-puzzles
+summary: The Ace of Penguins: solitaire, FreeCell, Spider, Taipei and more
+description: DJ Delorie's card and puzzle games, each in a window of its own
+ (Go > Games > Cards and Puzzles).
+licence: GPL-2.0
+publish: yes

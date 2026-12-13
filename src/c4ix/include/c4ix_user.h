@@ -154,6 +154,13 @@ int  uwinch(int pid);
 // whether FD is a pty (c4ix.h SYS_TTY): 1 its slave (an ssh login's
 // terminal), 2 its master, 0 neither -- the console, a pipe or a file
 int  uptykind(int fd);
+// a pty's termios (c4ix.h SYS_TTY's TTY_GETATTR, SET 0; TTY_SETATTR, SET 1),
+// UTW_WORDS words at W, libc's struct termios a word each (UTW_*, Linux's
+// bits): 0, or -1 where FD is no pty
+enum { UTW_IFLAG = 0, UTW_OFLAG = 1, UTW_CFLAG = 2, UTW_LFLAG = 3, UTW_CC = 6, UTW_WORDS = 38 };
+int  uptyattr(int fd, int set, int *w);
+// a pty's size (TTY_GETWINSZ): rows << 16 | columns, 0 if never set; -1 no pty
+int  uptysize(int fd);
 // ioctl's TIOCGWINSZ, as libc's answers it: a pty's size (an ssh login's,
 // SYS_TTY), else a desktop Terminal's (uwinsize), into ARG, a struct
 // winsize: 0, or -1 for none or another request

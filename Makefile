@@ -2872,7 +2872,7 @@ PHONY += $(GAMES_ALL:%=test-%) $(PORTS_ALL:%=test-%)
 # memory and processors allow, longest first (tools/suite.mjs); its logs
 # and result.txt are in .suite/, and what it learns of each test --
 # time, peak memory, processors -- in .suite-stats.json, for the next run.
-SUITE := test test-c4lc test-c4fc test-srcmap test-c4sc test-c4sc32 test-c4sc-self test-c4sc-lex test-c4sc-image          test-c4bb test-c4bb-climb test-c4rstrip test-oisc4          test-c4ix test-c4ix-smp test-c4ix-c4ke test-c4ix-rebuild test-persist          test-c4dos test-c4dos-heap test-c4dos-c4fc test-c4dos-c4ix32 test-grin test-libc-bare          test-libjs test-libjs-ladder $(GAMES_ALL:%=test-%) $(PORTS_ALL:%=test-%)
+SUITE := test test-c4lc test-c4fc test-srcmap test-c4sc test-c4sc32 test-c4sc-self test-c4sc-lex test-c4sc-image          test-c4bb test-c4bb-climb test-c4rstrip test-oisc4          test-c4ix test-c4ix-smp test-c4ix-c4ke test-c4ix-rebuild test-persist          test-c4dos test-c4dos-heap test-c4dos-c4fc test-c4dos-c4ix32 test-grin test-libc-bare          test-libjs test-libjs-ladder test-pkgs-build test-pkg $(GAMES_ALL:%=test-%) $(PORTS_ALL:%=test-%)
 print-suite:
 	@echo $(SUITE)
 suite:
@@ -3463,6 +3463,43 @@ pi-bundle: .c4pc/c4ix-pi.tgz
 test-pi: c4pc-host c4pc-host-pi .c4pc/c4ix-pi.tgz
 	bash $(C4PC_SRC)/pi/test-pi.sh $(PI)
 .PHONY: pi-root pi-bundle test-pi
+# C4IX's packages (docs/c4ix-packages.md, pkgs/README.md): each game's and
+# port's, cut by tools/mkpkg.py from the built disks as pkgs/*.txt say, into
+# .c4pc/pkgs/{ix32,ix64,all} with their INDEX; .c4pc/pkgs-public is the
+# publish: yes ones (the CD's, and any public repository's); .c4pc/pkgs-lists
+# each one's paths. PKG_DENY: lists of the SHA-256 of private files, which no
+# package may hold (on helios ~/.config/c4pkg/private.sha256, hashes only)
+PKG_DENY ?= $(wildcard $(HOME)/.config/c4pkg/private.sha256)
+PKG_ARGS = --disk32 $(C4PC_IMAGES)/disk --disk64 .c4pc/disk64 --out .c4pc/pkgs --public .c4pc/pkgs-public \
+	--list .c4pc/pkgs-lists --deny-names pkgs/deny-names.txt $(PKG_DENY:%=--deny-hashes %) $(sort $(wildcard pkgs/*.txt))
+c4ix-pkgs: $(C4PC_IMAGES_DEP) .c4pc/disk64.tar .c4pc/images.from
+	python3 -I tools/mkpkg.py $(PKG_ARGS)
+# ... made twice to the same bytes, their layout and sums, the public set,
+# the names and menu lines against the disk's own, private files refused
+test-pkgs-build: c4ix-pkgs
+	python3 -I tools/test-mkpkg.py $(PKG_ARGS)
+# pkg in C4IX (src/c4pc/test-pkg.sh): the packages on a disk, installed
+# into another with -R and onto the running system, refused where they
+# must be, removed; at 32 bits and at 64
+test-pkg: c4ix-pkgs c4pc-host c4pc-host64w .c4pc/bin/c4ix-pkg.c4r .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-pkg.sh all
+# ... and from an HTTP repository (src/c4pc/test-pkg-net.sh): update, install
+# and upgrade over a QEMU user network from python3's http.server here
+test-pkg-net: c4ix-pkgs c4pc-host .c4pc/bin/c4ix-pkg.c4r
+	bash $(C4PC_SRC)/test-pkg-net.sh
+# The LAN repository (docs/c4ix-packages.md): .c4pc/pkgs copied whole to
+# PKG_REPO/NEW, then PKG_REPO/current turned to it in one rename, so that
+# its server (helios: the user unit c4pkgs-http, port 8790) never serves half
+# of one; the two before it are kept, older ones removed
+PKG_REPO ?= $(HOME)/c4pkgs
+pkg-repo: c4ix-pkgs
+	@mkdir -p $(PKG_REPO)
+	d=$$(date -u +%Y%m%dT%H%M%SZ)-$$(git rev-parse --short HEAD); \
+	cp -a .c4pc/pkgs $(PKG_REPO)/$$d.part && mv $(PKG_REPO)/$$d.part $(PKG_REPO)/$$d && \
+	ln -sfn $$d $(PKG_REPO)/current.new && mv -T $(PKG_REPO)/current.new $(PKG_REPO)/current && \
+	echo "pkg-repo: $(PKG_REPO)/current is $$d ($$(grep -c '^name: ' $(PKG_REPO)/$$d/INDEX) packages)"
+	@cd $(PKG_REPO) && ls -d 2*Z-* | sort | head -n -3 | xargs -r rm -rf
+.PHONY: c4ix-pkgs test-pkgs-build test-pkg test-pkg-net pkg-repo
 c4pc.elf: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_SRC)/pc/pc.c $(C4PC_SRC)/pc/screen.c $(C4PC_SRC)/pc/sb16.c $(C4PC_SRC)/pc/hda.c $(C4PC_SRC)/pc/es137x.c $(C4PC_SRC)/pc/e1000.c $(C4PC_SRC)/pc/store.c $(C4PC_SRC)/pc/ata.c $(C4PC_SRC)/pc/acpi.c $(C4PC_SRC)/pc/ap.c $(C4PC_SRC)/pc/vmware.c $(C4PC_SRC)/pc/vbox.c $(C4PC_SRC)/pc/hv.c $(C4PC_SRC)/pc/aptramp.S $(C4PC_SRC)/pc/libc.c \
 		$(C4PC_SRC)/pc/boot.S $(C4PC_SRC)/pc/link.ld $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c
 	gcc $(C4PC_BARE_CFLAGS) -nostdlib -no-pie -Wl,-T,$(C4PC_SRC)/pc/link.ld -Wl,--build-id=none \
@@ -3498,7 +3535,8 @@ C4PC_ISO64 := c4pcw64.elf .c4pc/disk64.tar $(C4PC_SRC)/pc/grub-disk64.cfg
 # The 64-bit system's disk: C4IX, its libraries, programs, desktop and
 # toolchain compiled by lc64 (disk64.sh, build-images.sh's counterpart)
 C4PC_D64_SRCS := $(wildcard src/c4ix/*.c src/c4ix/*.h src/c4ix/lib/*.c src/c4ix/include/* src/c4ix/user/*.c \
-	src/c4ix/user/desktop/* src/c4ix/libc/*.c src/c4ix/libc/musl/* src/c4ix/libc/include/*.h src/winkit/* libjs/guest/*) src/c4bb/fs/c4ix.vfs.txt
+	src/c4ix/user/desktop/* src/c4ix/libc/*.c src/c4ix/libc/musl/* src/c4ix/libc/include/*.h src/winkit/* libjs/guest/*) src/c4bb/fs/c4ix.vfs.txt \
+	src/c4bb/fs/c4ix.components.txt src/c4bb/tests/vfs-games.py src/c4pc/pc/versions.txt
 # Dropbear's sources (docs/c4ix-ssh.md): its server is on both disks
 DB_SRCS := third_party/dropbear/FILES third_party/dropbear/localoptions.h third_party/dropbear/config.h $(wildcard third_party/dropbear/src/*.[ch]) \
 	$(shell find third_party/dropbear/libtomcrypt third_party/dropbear/libtommath -name "*.[ch]")
@@ -3523,6 +3561,12 @@ C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot install cc nice pin
 # vmd is vm under another name (its argv[0]: autostart)
 .c4pc/bin/c4ix-vmd.c4r: .c4pc/bin/c4ix-vm.c4r
 	cp $< $@
+# pkg (docs/c4ix-packages.md) reads packages with libarc, the images'
+.c4pc/bin/c4ix-pkg.c4r: $(SRCS)/c4ix/user/pkg.c $(SRCS)/c4ix/include/archive.h $(SRCS)/c4ix/include/c4ix_accel.h .c4pc/lib/libc4ix.c4s $(C4PC_IMAGES_DEP) .c4pc/images.from
+	mkdir -p .c4pc/bin
+	./c4sc-host32 -c 400000 compile -O -c -D C4IX_SHARED -I $(SRCS)/c4ix/include $< .c4pc/u_pkg.c4o > /dev/null
+	./c4rlink32 .c4pc/u_pkg.c4o -l $(C4PC_IMAGES)/build/lib/libarc.c4s -l .c4pc/lib/libc4ix.c4s -o $@ > /dev/null
+	rm -f .c4pc/u_pkg.c4o
 .c4pc/bin/c4ix-%.c4r: $(SRCS)/c4ix/user/%.c .c4pc/lib/libc4ix.c4s $(C4PC_IMAGES_DEP) .c4pc/images.from
 	mkdir -p .c4pc/bin
 	./c4sc-host32 -c 400000 compile -O -c -D C4IX_SHARED -I $(SRCS)/c4ix/include $< .c4pc/u_$*.c4o > /dev/null
@@ -3597,7 +3641,7 @@ C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu blk
 	for m in $(C4PC_IX_MODS); do ./c4sc-host32 -c 400000 compile -O -c -I $(SRCS)/c4ix $(SRCS)/c4ix/$$m.c .c4pc/kernel/$$m.c4o > /dev/null || exit 1; done
 	./c4rlink32 $(patsubst %,.c4pc/kernel/%.c4o,$(C4PC_IX_MODS)) -o $@ > /dev/null
 # The boot disk as one archive, for a loader to hand c4pc as a module
-.c4pc/disk.tar: $(C4PC_IMAGES_DEP) $(patsubst %,.c4pc/bin/c4ix-%.c4r,$(C4PC_IX_NEW)) .c4pc/bin/c4ix-vmd.c4r .c4pc/bin/c4ix-desktop.c4r .c4pc/lib/libc4ix.c4s \
+.c4pc/disk.tar: $(C4PC_IMAGES_DEP) $(patsubst %,.c4pc/bin/c4ix-%.c4r,$(C4PC_IX_NEW)) .c4pc/bin/c4ix-vmd.c4r .c4pc/bin/c4ix-desktop.c4r .c4pc/bin/c4ix-pkg.c4r .c4pc/lib/libc4ix.c4s \
 		.c4pc/lib/libc.c4s .c4pc/bin/c4ix-nettest.c4r .c4pc/bin/c4ix-busybox.c4r .c4pc/bin/c4ix-busybox-mmu.c4r .c4pc/bin/c4ix-dropbearmulti.c4r \
 		.c4pc/bin/c4ix-sftp-server.c4r $(C4PC_SRC)/pc/disksizes.py .c4pc/images.from
 	@# images made where the games are not checked out have none (games/README.md)
@@ -3609,9 +3653,9 @@ C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu blk
 	cp .c4pc/lib/libc4ix.c4s .c4pc/add/c4ix-libc4ix.c4s
 	cp .c4pc/lib/libc.c4s .c4pc/add/c4ix-libc.c4s
 	cp .c4pc/bin/c4ix-nettest.c4r .c4pc/bin/c4ix-busybox.c4r .c4pc/bin/c4ix-busybox-mmu.c4r .c4pc/bin/c4ix-dropbearmulti.c4r .c4pc/bin/c4ix-sftp-server.c4r .c4pc/add/
-	cp .c4pc/bin/c4ix-desktop.c4r .c4pc/add/
+	cp .c4pc/bin/c4ix-desktop.c4r .c4pc/bin/c4ix-pkg.c4r .c4pc/add/
 	@# nettest named in /bin as libc's other tests are, unless the images' manifest has it
-	awk -v add="$(C4PC_IX_NEW) vmd busybox busybox-mmu dropbearmulti sftp-server$$(grep -q 'c4ix-nettest\.c4r' $(C4PC_IMAGES)/disk/c4ix.vfs.txt || echo ' nettest')" '/^BIN_ALL = /{n=split(add,w," "); for(i=1;i<=n;i++) if ((" " $$0 " ") !~ (" " w[i] " ")) $$0 = $$0 " " w[i]} {print}' $(C4PC_IMAGES)/disk/c4ix.vfs.txt > .c4pc/add/c4ix.vfs.txt
+	awk -v add="$(C4PC_IX_NEW) vmd pkg busybox busybox-mmu dropbearmulti sftp-server$$(grep -q 'c4ix-nettest\.c4r' $(C4PC_IMAGES)/disk/c4ix.vfs.txt || echo ' nettest')" '/^BIN_ALL = /{n=split(add,w," "); for(i=1;i<=n;i++) if ((" " $$0 " ") !~ (" " w[i] " ")) $$0 = $$0 " " w[i]} {print}' $(C4PC_IMAGES)/disk/c4ix.vfs.txt > .c4pc/add/c4ix.vfs.txt
 	@# and the sizes C4IX's VFS believes until it reads a file: the new ones'
 	python3 $(C4PC_SRC)/pc/disksizes.py $(C4PC_IMAGES)/disk/c4ix.sizes .c4pc/add > .c4pc/add/c4ix.sizes.new
 	mv .c4pc/add/c4ix.sizes.new .c4pc/add/c4ix.sizes
@@ -3656,6 +3700,9 @@ c4pc.iso: c4pc.elf c4pc64.elf .c4pc/diskz.tar .c4pc/kernel/c4ix32.c4r $(C4PC_IMA
 	cp $(C4PC_SRC)/pc/grub.cfg .c4pc/iso/boot/grub/
 	cp .c4pc/grub/c4pc-boot.img .c4pc/grub/c4pc-core.img .c4pc/iso/boot/grub/
 	cp $(C4PC_SRC)/pc/grub-disk.cfg .c4pc/iso/boot/grub/disk.cfg
+	@# the installer's versions (versions.txt, on each system's disk) make the
+	@# entries the disks' menus above have: checked, so that they stay one
+	python3 $(C4PC_SRC)/pc/versions.py check $(C4PC_SRC)/pc/versions.txt $(C4PC_SRC)/pc/grub-disk.cfg $(C4PC_SRC)/pc/grub-disk64.cfg
 	@# the hypervisor's systems (vm images): C4KE, and C4DOS with its disk
 	cp $(C4PC_IMAGES)/c4ke32.c4r $(C4PC_DOS)/c4dos32.c4r .c4pc/c4dos.tar .c4pc/iso/boot/images/
 	$(GRUB_MKRESCUE) -o $@ .c4pc/iso -volid C4PC

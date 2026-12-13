@@ -1,0 +1,232 @@
+# c4ix.components.txt -- what the installer offers to install
+# (src/c4ix/user/install.c, ~/gate/plans/plan-installer.md 2.4): SOURCE.
+# src/c4bb/tests/vfs-games.py writes each disk's own copy,
+# c4ix-components.txt, with the games and ports that disk has and what
+# they put where; it is /usr/share/install/components.txt.
+#
+# The names are the package system's (plan-packages.md): when packages
+# come, each of these is one, and the installer installs it as one.
+#
+# One stanza a component, a blank line between, "key: value" lines; a line
+# starting with a space carries the one before it on.
+#   name         the component's (and its package's) name
+#   group        system, desktop, services, tools, development, games-3d,
+#                games-arcade, games-cards-puzzles or games-text
+#   summary      the installer's line for it
+#   description  what it is, for the installer's description pane
+#   required     yes: always installed (base)
+#   default      no: not ticked at first (yes otherwise)
+#   depends      the components it needs, ticked with it
+#   package      its package's name, where it is not NAME-WORD (the
+#                packages carry the word: quake-32, quake-64; vfs-games.py
+#                writes each disk's)
+#   service      a server that can be on at boot: the program whose
+#                "on" line /etc/rc gets (the installer asks)
+#   paths        what is its, in the system's tree: a path, a directory
+#                (ending in /: all under it), or a name with * in its last
+#                part (/bin/*test). base is everything no other names.
+#                A /bin name a disk has not is left out of its copy, and a
+#                component with nothing left, but base, too
+#   game, port   a game's directory (games/NAME) or a port's (ports/NAME):
+#                vfs-games.py makes its paths (/usr/games/NAME/, its names
+#                in /usr/games/bin; a port's /bin names and /usr/ports/NAME/)
+#                and its "app:" lines (the desktop's Go menu, /etc/desktop.apps),
+#                and leaves it out where the disk has not that game
+
+name: base
+group: system
+required: yes
+summary: The system
+description: C4IX's kernel, shell, libraries and commands, /etc, /home and
+ your files: what every install has. Everything the other components do
+ not name is the system's.
+paths:
+
+name: busybox
+group: system
+summary: Busybox applets
+description: Busybox's tools beside C4IX's own: grep, head, tail, mv, rm,
+ wget, telnet, passwd and the rest (in /usr/busybox/bin), and the FTP
+ server the FTP component runs.
+paths: /bin/busybox /bin/busybox-mmu /usr/busybox/
+
+name: desktop
+group: desktop
+summary: Desktop
+description: The graphical desktop: windows, the taskbar and Go menu,
+ Terminal, Files, the Text Editor and IDE, System Monitor, Calculator and
+ Settings, and the boot logo.
+paths: /bin/desktop /bin/gui /bin/splash /usr/share/splash/
+
+name: hypervisor
+group: desktop
+summary: Hypervisor tools (Machines)
+description: vm and vmd, which make and run the C4PC hypervisor's
+ machines, and the desktop's Machines. The hypervisor's boot entries need
+ them; the systems machines are made of are copied into /vm/images.
+depends: desktop
+paths: /bin/vm /bin/vmd
+
+name: ssh
+group: services
+summary: SSH server (Dropbear)
+description: Logins over SSH, scp and an SSH client (dbclient), by
+ Dropbear. Each machine makes its own host key the first time it is on.
+ sshd turns it on and off at boot.
+service: sshd
+paths: /bin/dropbearmulti /bin/dropbear /bin/dropbearkey /bin/dbclient /bin/scp /bin/sshd
+
+name: ftpd
+group: services
+summary: FTP server
+description: Files to and from this machine over FTP (WinSCP, FileZilla,
+ curl): Busybox's ftpd, root's logins, /home served. ftpserver starts and
+ stops it.
+depends: busybox
+service: ftpserver
+default: no
+paths: /bin/ftpserver
+
+name: httpd
+group: services
+summary: Web server (httpd)
+description: A small web server: a directory's files over HTTP, GET and
+ HEAD.
+service: httpd
+default: no
+paths: /bin/httpd
+
+name: c4exporter
+group: services
+summary: Metrics exporter (c4exporter)
+description: This machine's numbers for Prometheus, on port 9110: the
+ processors' time, the load, memory, the disks' and the network's traffic.
+ c4exporter turns it on and off at boot.
+service: c4exporter
+default: no
+paths: /bin/c4exporter
+
+name: vi
+group: tools
+summary: vi (neatvi)
+description: The vi editor (neatvi), and ex: in a terminal, or from the
+ desktop's Go menu.
+port: neatvi
+
+name: btop
+group: tools
+summary: btop
+description: A resource monitor: the processors, memory, disks, network
+ and processes, with graphs, in a terminal.
+port: btop
+
+name: devel
+group: development
+summary: Compilers, headers and libraries
+description: The C compilers (c4cc, cc, c4sc), the linker and tools
+ (c4rlink, c4rdump, cpp), c4sp, c4th, c4m and C4KE's kernel, with the
+ headers and libraries to build C4IX's programs on C4IX, and libc's tests.
+paths: /bin/c4cc /bin/c4rlink /bin/c4rdump /bin/cpp /bin/c4sp /bin/c4th /bin/c4sc /bin/cc /bin/c4m /bin/*test /usr/include/ /usr/lib/ /usr/c4ke.c4r
+
+name: src
+group: development
+summary: Sources (/usr/src)
+description: C4's sources and docs: the compilers, C4IX, c4pc, libjs, the
+ docs, Busybox's and the ports'. The IDE's Code tab and source maps show
+ them. About 40 MB.
+depends: devel
+paths: /usr/src/ /usr/libjs/ /usr/docs/ /usr/third_party/ /usr/ports/ /usr/*.c /usr/*.B4K /usr/Makefile /usr/LICENSE /usr/README.md
+
+name: quake
+group: games-3d
+summary: Quake (shareware)
+description: id Software's 1996 shooter, its shareware episode, with
+ sound: in a window or full screen. Your registered pak1.pak in /home/quake
+ plays the whole game.
+game: quake
+
+name: doom
+group: games-3d
+summary: Doom (shareware)
+description: id Software's Doom, its shareware episode. Your own IWADs
+ (doom.wad, doom2.wad, tnt.wad, plutonia.wad) in /home/doom play too.
+game: doom
+
+name: wolf3d
+group: games-3d
+summary: Wolfenstein 3-D (shareware)
+description: id Software's Wolfenstein 3-D, its shareware episode, with the
+ automap.
+game: wolf3d
+
+name: duke3d
+group: games-3d
+summary: Duke Nukem 3D (shareware)
+description: 3D Realms' Duke Nukem 3D, its shareware episode, with music.
+game: duke3d
+
+name: blood
+group: games-3d
+summary: Blood (shareware)
+description: Monolith's Blood, its shareware episode.
+game: blood
+
+name: sw
+group: games-3d
+summary: Shadow Warrior (shareware)
+description: 3D Realms' Shadow Warrior, its shareware episode.
+game: sw
+
+name: rott
+group: games-3d
+summary: Rise of the Triad (shareware)
+description: Apogee's Rise of the Triad, its shareware episode.
+game: rott
+
+name: tyrian
+group: games-arcade
+summary: Tyrian (needs your own data)
+description: The vertical shooter. Its data is not on this disc: put
+ Tyrian 2.1's files in /home/tyrian to play.
+default: no
+game: tyrian
+
+name: ace
+group: games-cards-puzzles
+summary: Ace of Penguins (card games)
+description: Solitaire and more: Canfield, FreeCell, Golf, Mastermind,
+ Merlin, Minesweeper, Pegged, Spider, Taipei and Thornq.
+game: ace
+
+name: puzzles
+group: games-cards-puzzles
+summary: Simon Tatham's Puzzles
+description: Simon Tatham's portable puzzle collection: Net, Pearl, Bridges,
+ Mines and dozens more.
+game: puzzles
+
+name: bsdgames
+group: games-text
+summary: BSD games
+description: The classic BSD games, in a terminal: Adventure, Hack, Star
+ Trek, Robots, Tetris, Backgammon, Monopoly, Sail and more.
+game: bsdgames
+
+name: advent
+group: games-text
+summary: Colossal Cave Adventure
+description: Crowther and Woods' original text adventure.
+game: advent
+
+name: frotz
+group: games-text
+summary: Frotz (interactive fiction)
+description: An interpreter for Infocom-style story files (.z3 to .z8).
+game: frotz
+
+name: pdcurses
+group: games-text
+summary: PDCurses demos
+description: The PDCurses library's demonstration programs.
+default: no
+game: pdcurses

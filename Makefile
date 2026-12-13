@@ -3554,7 +3554,8 @@ C4PC_ISO64 := c4pcw64.elf .c4pc/disk64.tar $(C4PC_SRC)/pc/grub-disk64.cfg
 # The 64-bit system's disk: C4IX, its libraries, programs, desktop and
 # toolchain compiled by lc64 (disk64.sh, build-images.sh's counterpart)
 C4PC_D64_SRCS := $(wildcard src/c4ix/*.c src/c4ix/*.h src/c4ix/lib/*.c src/c4ix/include/* src/c4ix/user/*.c \
-	src/c4ix/user/desktop/* src/c4ix/libc/*.c src/c4ix/libc/musl/* src/c4ix/libc/include/*.h src/winkit/* libjs/guest/*) src/c4bb/fs/c4ix.vfs.txt
+	src/c4ix/user/desktop/* src/c4ix/libc/*.c src/c4ix/libc/musl/* src/c4ix/libc/include/*.h src/winkit/* libjs/guest/*) src/c4bb/fs/c4ix.vfs.txt \
+	src/c4bb/fs/c4ix.components.txt src/c4bb/tests/vfs-games.py src/c4pc/pc/versions.txt
 # Dropbear's sources (docs/c4ix-ssh.md): its server is on both disks
 DB_SRCS := third_party/dropbear/FILES third_party/dropbear/localoptions.h third_party/dropbear/config.h $(wildcard third_party/dropbear/src/*.[ch]) \
 	$(shell find third_party/dropbear/libtomcrypt third_party/dropbear/libtommath -name "*.[ch]")
@@ -3727,6 +3728,9 @@ c4pc.iso: c4pc.elf c4pc64.elf .c4pc/diskz.tar .c4pc/kernel/c4ix32.c4r $(C4PC_IMA
 	cp $(C4PC_SRC)/pc/grub.cfg .c4pc/iso/boot/grub/
 	cp .c4pc/grub/c4pc-boot.img .c4pc/grub/c4pc-core.img .c4pc/iso/boot/grub/
 	cp $(C4PC_SRC)/pc/grub-disk.cfg .c4pc/iso/boot/grub/disk.cfg
+	@# the installer's versions (versions.txt, on each system's disk) make the
+	@# entries the disks' menus above have: checked, so that they stay one
+	python3 $(C4PC_SRC)/pc/versions.py check $(C4PC_SRC)/pc/versions.txt $(C4PC_SRC)/pc/grub-disk.cfg $(C4PC_SRC)/pc/grub-disk64.cfg
 	@# the hypervisor's systems (vm images): C4KE, and C4DOS with its disk
 	cp $(C4PC_IMAGES)/c4ke32.c4r $(C4PC_DOS)/c4dos32.c4r .c4pc/c4dos.tar .c4pc/iso/boot/images/
 	$(GRUB_MKRESCUE) -o $@ .c4pc/iso -volid C4PC

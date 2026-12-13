@@ -156,6 +156,35 @@ reaches past its last. `cat /proc/disks` lists them ("hd0p1 SECTORS rw
 START TYPE"); `mount`, `mkfs`, `umount` and `df` take the names. A disk and
 a partition of it are not mounted, or made, at once.
 
+`cat /proc/diskinfo` says what each disk is, as c4pc found it: "hd0
+primary master, QEMU HARDDISK" a line (the IDE channel and position, and
+the model the disk gives), or "hd1 a file of VM 0's: NAME" in a
+hypervisor's guest, and the name alone where the machine says nothing
+(libjs's disks). The boot's `blk:` lines in dmesg say it too. It is
+c4pc's BLK_CMD 9 (dev.c): the selected device's description, at
+BLK_ADDR.
+
+## The installer's lists
+
+Each system's disk has the installer's two lists in `/usr/share/install`
+(~/gate/plans/plan-installer.md):
+
+- `components.txt`: what can be installed, one stanza a component (name,
+  group, summary, description, what it depends on, the server it is, and
+  the paths that are its; `app:` lines for the desktop's Go menu). It is
+  made for each disk by `src/c4bb/tests/vfs-games.py` from
+  `src/c4bb/fs/c4ix.components.txt`: the games and ports that disk has,
+  each with the paths its block puts there.
+- `versions.txt`: the ways an installed system boots, the entries a
+  disk's GRUB menu can have, from `src/c4pc/pc/versions.txt`. Their titles
+  are the ones disks were installed with before (`grub-disk.cfg`,
+  `grub-disk64.cfg`), and `src/c4pc/pc/versions.py check`, run as the ISO
+  is made, holds the two to the same entries.
+
+`/proc/cpuinfo`'s flags have `lm` where the PC's processor has long mode
+(c4pc's C4I_LM): it can run the x86-64 entries, c4pc64 and the 64-bit
+system.
+
 SYS_BLKIO (255) reads or writes up to 256 sectors of a device from a
 task's buffer, through the kernel's own; a disk's sector 0 written reads
 its partitions again. install.c is its user.

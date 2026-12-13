@@ -703,6 +703,8 @@ say "C4IX's sources on the disk, and c4m as a C4IX program (c4lc)"
 # ports/NAME/c4ix.vfs.txt)
 python3 -I src/c4bb/tests/vfs-games.py src/c4bb/fs/c4ix.vfs.txt $DISK/c4ix.vfs.txt \
     $(for g in $GAMES $PORTS; do if ls $DISK/c4ix-$(basename $g)*.c4r > /dev/null 2>&1; then echo $g; fi; done)
+# the installer's GRUB entries (/usr/share/install/versions.txt: plan-installer.md)
+cp src/c4pc/pc/versions.txt $DISK/c4ix-versions.txt
 # the boot logo, for splash (src/c4ix/art/mkc4p.py made it from Kiln's PNG),
 # 4:3 and 16:9; and the C4PC hypervisor's control C4IX's, both (Kiln's JPEGs)
 cp src/c4ix/art/c4ix.c4p.gz $DISK/c4ix-splash.c4p.gz

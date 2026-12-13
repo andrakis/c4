@@ -17,7 +17,15 @@
 # A port (ports/NAME, ports/README.md) is named among the games, by its
 # path. Its block goes where #@ports is, in /bin, and its #@app lines join
 # the games'; it has no directory or names under /usr/games.
-import os, sys
+#
+# And what the installer offers (plan-installer.md 2.4): c4ix-components.txt
+# beside OUT, /usr/share/install/components.txt, from
+# src/c4bb/fs/c4ix.components.txt: its stanzas for this disk, each game's
+# and port's with the paths it puts there and its Go menu lines, those of
+# games and ports not here left out, and /bin names this disk has not;
+# and each one's package, NAME-WORD (the packages carry the word: doom-32,
+# doom-64), WORD C4IX_WORD's (32 if not set; disk64.sh says 64).
+import os, re, sys
 
 src, out, given = sys.argv[1], sys.argv[2], sys.argv[3:]
 ports = [g for g in given if os.path.basename(os.path.dirname(g.rstrip('/'))) == 'ports']
@@ -96,3 +104,108 @@ for line in open(src).read().split('\n'):
     else:
         lines.append(line)
 open(out, 'w').write('\n'.join(lines))
+
+# ---- the installer's components (c4ix.components.txt's own comment) ----
+COMPKEYS = ('name', 'group', 'summary', 'description', 'required', 'default', 'depends',
+            'service', 'paths', 'game', 'port', 'package')
+WORD = os.environ.get('C4IX_WORD', '32')
+if WORD not in ('32', '64'):
+    sys.exit(f'vfs-games: C4IX_WORD is 32 or 64, not {WORD}')
+GROUPS = ('system', 'desktop', 'services', 'tools', 'development', 'games-3d',
+          'games-arcade', 'games-cards-puzzles', 'games-text')
+def comp_stanzas(path):
+    res, cur, last = [], [], None
+    for n, l in enumerate(open(path).read().split('\n'), 1):
+        if l.startswith('#'):
+            continue
+        if not l.strip():
+            if cur:
+                res.append(cur)
+            cur, last = [], None
+            continue
+        if l.startswith(' '):
+            if not cur:
+                sys.exit(f'{path}:{n}: a carried-on line with nothing before it')
+            cur[-1][1] += ' ' + l.strip()
+            continue
+        k, sep, v = l.partition(':')
+        if not sep or k not in COMPKEYS:
+            sys.exit(f'{path}:{n}: no such key: {l}')
+        cur.append([k, v.strip()])
+    if cur:
+        res.append(cur)
+    return res
+def bin_names():
+    names = set()
+    for l in lines:
+        m = re.match(r'^(BIN_ALL|TOOLS) = (.*)', l)
+        if m:
+            names.update(m.group(2).split())
+        m = re.match(r'^\s+([A-Za-z0-9_.+-]+): ', l)
+        if m:
+            names.add(m.group(1))
+    return names
+def game_paths(g):
+    n = os.path.basename(g.rstrip('/'))
+    top = next((l.split('/')[0] for l in block(g) if not l.startswith('#') and re.match(r'^[A-Za-z0-9_.+-]+/', l)), n)
+    progs = [l.strip().split(':')[0][:-4] for l in block(g)
+             if not l.startswith('#') and l.strip().split(':')[0].endswith('.c4r')] or [n]
+    return [f'/usr/games/{top}/'] + [f'/usr/games/bin/{p}' for p in progs]
+def port_paths(g):
+    return [f'/bin/{l.split(":")[0].strip()}' for l in block(g)
+            if not l.startswith('#') and re.match(r'^[A-Za-z0-9_.+-]+: ', l)]
+comp_src = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'fs', 'c4ix.components.txt')
+here = {os.path.basename(g.rstrip('/')): g for g in games}
+here_ports = {os.path.basename(g.rstrip('/')): g for g in ports}
+have = bin_names()
+seen, named, outs = set(), set(), []
+for st in comp_stanzas(comp_src):
+    d = dict(st)
+    name = d.get('name')
+    if not name or not d.get('group') or not d.get('summary'):
+        sys.exit(f'vfs-games: a component in {comp_src} without name, group or summary: {st}')
+    if name in seen:
+        sys.exit(f'vfs-games: two components named {name}')
+    if d['group'] not in GROUPS:
+        sys.exit(f'vfs-games: {name}: no such group {d["group"]}')
+    seen.add(name)
+    apps_of = []
+    if 'game' in d:
+        named.add(d['game'])
+        if d['game'] not in here:
+            continue
+        paths = game_paths(here[d['game']])
+        apps_of = [a for a in map(app, block(here[d['game']])) if a]
+    elif 'port' in d:
+        named.add(d['port'])
+        if d['port'] not in here_ports:
+            continue
+        paths = port_paths(here_ports[d['port']])
+        apps_of = [a for a in map(app, block(here_ports[d['port']])) if a]
+    else:
+        paths = [p for p in d.get('paths', '').split()
+                 if not (p.startswith('/bin/') and '*' not in p and p[5:] not in have)]
+        if not paths and name != 'base':
+            continue
+    o = []
+    for k, v in st:
+        if k in ('game', 'port', 'paths', 'package'):
+            continue
+        o.append(f'{k}: {v}')
+    o.append(f'package: {d.get("package", name + "-" + WORD)}')
+    o.append('paths: ' + ' '.join(paths))
+    o += [f'app: {a}' for a in apps_of]
+    outs.append('\n'.join(o))
+# a game or port on this disk that c4ix.components.txt does not name: offered
+# under its own name, so that nothing is quietly left out of what can be chosen
+for n, g in sorted(here.items()):
+    if n not in named:
+        outs.append('\n'.join([f'name: {n}', 'group: games-arcade', f'summary: {n}', 'default: no',
+                               f'package: {n}-{WORD}', 'paths: ' + ' '.join(game_paths(g))] + [f'app: {a}' for a in map(app, block(g)) if a]))
+for n, g in sorted(here_ports.items()):
+    if n not in named:
+        outs.append('\n'.join([f'name: {n}', 'group: tools', f'summary: {n}',
+                               f'package: {n}-{WORD}', 'paths: ' + ' '.join(port_paths(g))] + [f'app: {a}' for a in map(app, block(g)) if a]))
+open(os.path.join(disk, 'c4ix-components.txt'), 'w').write(
+    '# what the installer offers here (src/c4bb/fs/c4ix.components.txt, made by\n'
+    '# src/c4bb/tests/vfs-games.py for this disk)\n\n' + '\n\n'.join(outs) + '\n')

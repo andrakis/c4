@@ -125,6 +125,13 @@ ARCHIVES = c4ix-root.tgz
 				c4ix-wide.c4p.gz: c4ix-splash-wide.c4p.gz
 				hv.c4p.gz: c4ix-splash-hv.c4p.gz
 				hv-wide.c4p.gz: c4ix-splash-hv-wide.c4p.gz
+			# the installer's lists (src/c4ix/user/install.c, plan-installer.md):
+			# what it offers to install, this disk's (src/c4bb/tests/vfs-games.py,
+			# from src/c4bb/fs/c4ix.components.txt), and the GRUB menu's entries
+			# (src/c4pc/pc/versions.txt)
+			install/:
+				components.txt: c4ix-components.txt
+				versions.txt: c4ix-versions.txt
 		# Busybox's sources, at their paths in the repository, for the
 		# IDE's Code tab (tools/bb-build.sh's map names third_party/...):
 		# lazy, as the games' are, not in the root archive

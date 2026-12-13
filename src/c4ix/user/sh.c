@@ -24,6 +24,8 @@
 //                   local . eval help
 //   sh -c 'CMD'     CMD alone, its status the shell's: how an SSH server
 //                   runs `ssh host CMD` (docs/c4ix-ssh.md, S2)
+//   at an ssh login the line is edited here: arrows, Home/End, Ctrl-keys,
+//                   Up/Down through the lines entered (ed_*)
 //
 // There is no fork here. A program is run by pointing the SHELL's own
 // descriptors wherever it needs them, spawning (the child inherits the
@@ -3865,22 +3867,40 @@ static int sh_unit(char *text, int n, int kind, int final) {
 //     INFO's C4I_TTY: libjs's page and cli.js -i, c4pc on a PC (the
 //     keyboard and COM1) and c4pc-host -i, the Pi's too. Each echoes
 //     the keys and writes a task's bytes out as they come (c4pc-host and
-//     cli.js flush after every run of the machine);
+//     cli.js flush after every run of the machine). Only where fd 0 and
+//     fd 1 are the console itself (its vnode, number 1, vfs.c): on such
+//     a host `ssh -T` gives the shell Dropbear's pipes, which echo
+//     nothing;
 //   - a pty's slave (SYS_TTY's TTY_ISTTY): an ssh login, whose server
 //     reads the master the moment the shell writes and whose pty echoes,
 //     on any host and in any guest.
 enum { C4I_TTY = 0x4000000 };
+static int sh_is_console(int fd) {
+    int st[ST_WORDS];
+    return ufstat(fd, st, ST_WORDS) >= 0 && st[ST_TYPE] == 3 && st[ST_INO] == 1;
+}
 static int sh_prompt_inline() {
     if (uptykind(STDOUT) == 1) return 1;
-    return (__c4_info() & C4I_TTY) != 0;
+    // (native c4m has no C4I_TTY: no syscall more there, x5-c4m.txt)
+    if (!(__c4_info() & C4I_TTY)) return 0;
+    return sh_is_console(STDIN) && sh_is_console(STDOUT);
 }
+
+// the prompt last shown on the input line, which the line editor draws
+// again (ed_*, below)
+static char pr_text[256];
 
 static void sh_prompt() {
     char cwd[128], host[68];
+    char *p;
     if (!interactive) return;
     if (ugethostname(host, 68) < 0) ustrcpy(host, "c4ix");
-    if (ugetcwd(cwd, 128) > 0) uprintf(inline_prompt ? "c4ix@%s:%s$ " : "c4ix@%s:%s$\n", host, cwd);
-    else uprintf(inline_prompt ? "c4ix@%s$ " : "c4ix@%s$\n", host);
+    p = ustpcpy(pr_text, "c4ix@");
+    p = ustpcpy(p, host);
+    if (ugetcwd(cwd, 128) > 0) { p = ustpcpy(p, ":"); p = ustpcpy(p, cwd); }
+    // "$ " on the input line, "$" and a newline elsewhere
+    ustpcpy(p, inline_prompt ? "$ " : "$");
+    uprintf(inline_prompt ? "%s" : "%s\n", pr_text);
 }
 
 // Ctrl-C at an interactive shell does nothing to it, as a shell ignores
@@ -3900,6 +3920,363 @@ static void sh_text(char *text, char *what) {
     u_what = 0;
 }
 
+// ---- the line editor: an ssh login's keys ----
+//
+// Where fd 0 and fd 1 are a pty's slave (an ssh login, uptykind), the
+// shell edits the line itself, as readline would: the pty's own lines
+// (console.c's ICANON) take Backspace and Ctrl-U and nothing more, and
+// show an arrow key as ^[[D. While a line is read the pty is raw -- no
+// ICANON, ECHO, ISIG or IEXTEN, a byte a read -- and the shell echoes;
+// the termios it found goes back before the line is run, so a program
+// gets the pty as it was (and a program that left it raw, ended, has it
+// put right). The keys:
+//   Left Right, Ctrl-B Ctrl-F    a character back or on
+//   Ctrl-Left Ctrl-Right, Alt-B Alt-F   a word
+//   Home End, Ctrl-A Ctrl-E      the line's start or end
+//   Up Down, Ctrl-P Ctrl-N       the lines entered before (ED_HIST of
+//                                them): the line being typed is kept
+//                                while they are looked at
+//   Backspace, Delete, Ctrl-D    the character before the cursor, at it;
+//                                Ctrl-D on an empty line is the end of
+//                                input, as the pty's VEOF
+//   Ctrl-U Ctrl-K Ctrl-W         to the start, to the end, the word before
+//   Ctrl-L                       the screen cleared, the line drawn at its top
+//   Ctrl-C                       the line dropped (^C), and a new prompt
+//   Enter                        the line, which goes on the history
+// Keys come as an xterm sends them, CSI (ESC [) or SS3 (ESC O) and a
+// final; a lone ESC waits for the key after it. A line wider than the
+// terminal wraps: the cursor is moved by rows and columns from where it
+// is (ed_goto), the columns the pty's size says (80 when never set). A
+// character is a cell, a UTF-8 character's continuation bytes none.
+// Typing at the line's end only echoes what is typed, as the pty did.
+enum { ED_MAX = 4096, ED_HIST = 100, ED_OUT = 512,
+       ED_ICANON = 2, ED_ECHO = 8, ED_ISIG = 1, ED_IEXTEN = 32768, ED_VTIME = 5, ED_VMIN = 6,
+       ED_ESC = 27, ED_CR = 13, ED_DEL = 127 };
+static int ed_on;               // lines are edited here
+static int ed_cook[UTW_WORDS];  // the pty's termios, as the shell found it
+static int ed_rw[UTW_WORDS];    // ... raw, while a line is read
+static char *ed_b;              // the line: ed_n bytes, the cursor before ed_b[ed_p]
+static int ed_n, ed_p;
+static char *ed_keep;           // the line being typed, while the history is shown
+static int ed_nkeep;
+static char *ed_h[ED_HIST];     // the lines entered, oldest first
+static int ed_nh, ed_hi;        // how many; the one shown (ed_nh: the line typed)
+static int ed_cols;
+static int ed_plen;             // the prompt's cells
+static int ed_cur;              // the terminal's cursor: cells from the prompt's start
+static int ed_edge;             // ... at the right margin, its wrap not yet made
+static char ed_o[ED_OUT];       // what is to be written
+static int ed_no;
+static char ed_kb[4];
+
+static void ed_init() {
+    // (native c4m's prompt has its newline: no syscall more there, x5-c4m.txt)
+    if (!inline_prompt || uptykind(STDIN) != 1 || uptykind(STDOUT) != 1) return;
+    if (uptyattr(STDIN, 0, ed_cook) < 0 || !(ed_cook[UTW_LFLAG] & ED_ICANON)) return;
+    if (!(ed_b = (char *)ualloc(ED_MAX)) || !(ed_keep = (char *)ualloc(ED_MAX))) return;
+    ed_on = 1;
+}
+
+static void ed_flush() {
+    if (ed_no) write(STDOUT, ed_o, ed_no);
+    ed_no = 0;
+}
+static void ed_put(int c) {
+    if (ed_no == ED_OUT) ed_flush();
+    ed_o[ed_no] = c;
+    ++ed_no;
+}
+static void ed_puts(char *s) { while (*s) { ed_put(*s); ++s; } }
+// ESC [ N F, N left out when 1
+static void ed_csi(int n, int f) {
+    char d[12];
+    ed_put(ED_ESC); ed_put('[');
+    if (n != 1) ed_puts(uitoa(n, d));
+    ed_put(f);
+}
+
+// the cells of S's bytes FROM to TO
+static int ed_cells(char *s, int from, int to) {
+    int n;
+    n = 0;
+    while (from < to) { if ((s[from] & 192) != 128) ++n; ++from; }
+    return n;
+}
+static int ed_at(int i) { return ed_plen + ed_cells(ed_b, 0, i); }
+
+// the cursor to cell TO, by rows and then columns from where it is
+static void ed_goto(int to) {
+    int r0, c0, r1, c1;
+    if (to == ed_cur) return;
+    if (ed_edge) { r0 = (ed_cur - 1) / ed_cols; c0 = ed_cols - 1; }
+    else { r0 = ed_cur / ed_cols; c0 = ed_cur % ed_cols; }
+    r1 = to / ed_cols;
+    c1 = to % ed_cols;
+    if (r1 < r0) ed_csi(r0 - r1, 'A');
+    if (r1 > r0) ed_csi(r1 - r0, 'B');
+    // a column, or the margin's wrap undone (CR does)
+    if (c1 != c0 || ed_edge) { ed_put(ED_CR); if (c1) ed_csi(c1, 'C'); }
+    ed_cur = to;
+    ed_edge = 0;
+}
+
+// the line's bytes I to J written where the cursor is (at I's cell)
+static void ed_text(int i, int j) {
+    int c, moved;
+    moved = 0;
+    while (i < j) {
+        c = ed_b[i] & 255;
+        ed_put(c);
+        if ((c & 192) != 128) { ++ed_cur; moved = 1; }
+        ++i;
+    }
+    if (moved) ed_edge = ed_cur % ed_cols == 0;
+}
+
+// the line drawn again from byte I on, the rest of the screen cleared
+// after it, and the cursor put back at ed_p
+static void ed_redraw(int i) {
+    int to;
+    to = ed_at(i);
+    // at the margin, ESC [ J would take the character there
+    if (to == ed_cur && ed_edge) { ed_put(ED_CR); ed_put(10); ed_edge = 0; }
+    else ed_goto(to);
+    ed_put(ED_ESC); ed_put('['); ed_put('J');
+    ed_text(i, ed_n);
+    ed_goto(ed_at(ed_p));
+}
+
+static void ed_size() {
+    int s;
+    s = uptysize(STDIN);
+    ed_cols = s > 0 ? s & 65535 : 0;
+    if (ed_cols < 2) ed_cols = 80;
+}
+
+// the whole line: the prompt drawn again at the screen's top (Ctrl-L)
+static void ed_redraw_all() {
+    ed_size();
+    ed_put(ED_ESC); ed_put('['); ed_put('H');
+    ed_put(ED_ESC); ed_put('['); ed_put('2'); ed_put('J');
+    ed_puts(pr_text);
+    ed_cur = ed_plen;
+    ed_edge = ed_plen > 0 && ed_plen % ed_cols == 0;
+    ed_text(0, ed_n);
+    ed_goto(ed_at(ed_p));
+}
+
+// bytes I to J out of the line, the cursor at I
+static void ed_cut(int i, int j) {
+    int k;
+    k = i;
+    while (j < ed_n) { ed_b[k] = ed_b[j]; ++k; ++j; }
+    ed_n = k;
+    ed_p = i;
+}
+
+// the character before byte I, and after it: where each starts
+static int ed_back(int i) {
+    if (i > 0) --i;
+    while (i > 0 && (ed_b[i] & 192) == 128) --i;
+    return i;
+}
+static int ed_fwd(int i) {
+    if (i < ed_n) ++i;
+    while (i < ed_n && (ed_b[i] & 192) == 128) ++i;
+    return i;
+}
+static int ed_wordback(int i) {
+    while (i > 0 && ed_b[i - 1] == ' ') --i;
+    while (i > 0 && ed_b[i - 1] != ' ') --i;
+    return i;
+}
+static int ed_wordfwd(int i) {
+    while (i < ed_n && ed_b[i] == ' ') ++i;
+    while (i < ed_n && ed_b[i] != ' ') ++i;
+    return i;
+}
+
+static void ed_move(int p) { ed_p = p; ed_goto(ed_at(p)); }
+
+static void ed_insert(int c) {
+    int k;
+    if (ed_n >= ED_MAX - 1) return;
+    k = ed_n;
+    while (k > ed_p) { ed_b[k] = ed_b[k - 1]; --k; }
+    ed_b[ed_p] = c;
+    ++ed_n;
+    ++ed_p;
+    if (ed_p == ed_n) ed_text(ed_p - 1, ed_p);
+    else ed_redraw(ed_p - 1);
+}
+
+static void ed_backspace() {
+    int i;
+    if (!ed_p) return;
+    i = ed_back(ed_p);
+    // at the line's end, the cell before on the cursor's row: as the pty echoed it
+    if (ed_p == ed_n && !ed_edge && ed_cur % ed_cols) {
+        ed_cut(i, ed_p);
+        ed_put(8); ed_put(' '); ed_put(8);
+        --ed_cur;
+        return;
+    }
+    ed_cut(i, ed_p);
+    ed_redraw(ed_p);
+}
+
+// the line shown made S, N bytes, the cursor at its end
+static void ed_show(char *s, int n) {
+    int k;
+    k = 0;
+    while (k < n) { ed_b[k] = s[k]; ++k; }
+    ed_n = n;
+    ed_p = n;
+    ed_redraw(0);
+}
+
+// D -1 an older line, 1 a newer one
+static void ed_hist(int d) {
+    int k;
+    k = ed_hi + d;
+    if (k < 0 || k > ed_nh) return;
+    if (ed_hi == ed_nh) {
+        ed_nkeep = 0;
+        while (ed_nkeep < ed_n) { ed_keep[ed_nkeep] = ed_b[ed_nkeep]; ++ed_nkeep; }
+    }
+    ed_hi = k;
+    if (k == ed_nh) ed_show(ed_keep, ed_nkeep);
+    else ed_show(ed_h[k], ustrlen(ed_h[k]));
+}
+
+// the line entered onto the history: not an empty one, nor the last again
+static void ed_remember() {
+    char *h;
+    int k;
+    if (!ed_n) return;
+    ed_b[ed_n] = 0;
+    if (ed_nh && !ustrcmp(ed_h[ed_nh - 1], ed_b)) return;
+    if (!(h = (char *)ualloc(ed_n + 1))) return;
+    ustrcpy(h, ed_b);
+    if (ed_nh == ED_HIST) {
+        free(ed_h[0]);
+        k = 1;
+        while (k < ED_HIST) { ed_h[k - 1] = ed_h[k]; ++k; }
+        --ed_nh;
+    }
+    ed_h[ed_nh] = h;
+    ++ed_nh;
+}
+
+// a key's byte: the shell's buffer first (bi_read's rd_getc may have
+// left some there), then the pty, one byte a read, so that what is typed
+// after Enter stays the pty's, for the program the line runs
+static int ed_key() {
+    if (rdpos < rdlen) { ++rdpos; return rdbuf[rdpos - 1] & 255; }
+    if (uread(STDIN, ed_kb, 1) != 1) return 0 - 1;
+    return ed_kb[0] & 255;
+}
+
+// ESC's key: CSI or SS3 and its final, or Alt and a key. 1 done, -1 the end of input
+static int ed_esc() {
+    int c, n1, n2, which;
+    if ((c = ed_key()) < 0) return 0 - 1;
+    if (c == 'b') { ed_move(ed_wordback(ed_p)); return 1; }
+    if (c == 'f') { ed_move(ed_wordfwd(ed_p)); return 1; }
+    if (c != '[' && c != 'O') return 1;
+    n1 = 0;
+    n2 = 0;
+    which = 1;
+    while (1) {
+        if ((c = ed_key()) < 0) return 0 - 1;
+        if (c >= '0' && c <= '9') {
+            if (which == 1) n1 = n1 * 10 + c - '0';
+            else n2 = n2 * 10 + c - '0';
+        }
+        else if (c == ';') which = 2;
+        else break;
+    }
+    if (c == 'A') ed_hist(0 - 1);
+    else if (c == 'B') ed_hist(1);
+    else if (c == 'C') ed_move(n2 >= 3 ? ed_wordfwd(ed_p) : ed_fwd(ed_p));
+    else if (c == 'D') ed_move(n2 >= 3 ? ed_wordback(ed_p) : ed_back(ed_p));
+    else if (c == 'H') ed_move(0);
+    else if (c == 'F') ed_move(ed_n);
+    else if (c == '~') {
+        if (n1 == 1 || n1 == 7) ed_move(0);
+        else if (n1 == 4 || n1 == 8) ed_move(ed_n);
+        else if (n1 == 3 && ed_p < ed_n) { ed_cut(ed_p, ed_fwd(ed_p)); ed_redraw(ed_p); }
+    }
+    return 1;
+}
+
+// A line of the pty's onto rb at LEN, as sh_getline: the new length, -1
+// at the end of input with nothing typed, -3 for Ctrl-C
+static int ed_line(int len) {
+    int c, r, k;
+    if (uptyattr(STDIN, 0, ed_rw) == 0 && (ed_rw[UTW_LFLAG] & ED_ICANON)) {
+        k = 0;
+        while (k < UTW_WORDS) { ed_cook[k] = ed_rw[k]; ++k; }
+    }
+    k = 0;
+    while (k < UTW_WORDS) { ed_rw[k] = ed_cook[k]; ++k; }
+    ed_rw[UTW_LFLAG] = ed_rw[UTW_LFLAG] & ~(ED_ICANON | ED_ECHO | ED_ISIG | ED_IEXTEN);
+    ed_rw[UTW_CC + ED_VMIN] = 1;
+    ed_rw[UTW_CC + ED_VTIME] = 0;
+    uptyattr(STDIN, 1, ed_rw);
+    ed_size();
+    ed_n = 0;
+    ed_p = 0;
+    ed_hi = ed_nh;
+    ed_plen = ed_cells(pr_text, 0, ustrlen(pr_text));
+    ed_cur = ed_plen;
+    ed_edge = ed_plen > 0 && ed_plen % ed_cols == 0;
+    r = 0 - 4;
+    while (r == 0 - 4) {
+        c = ed_key();
+        if (c < 0) r = ed_n ? 0 : 0 - 1;
+        else if (c == 10 || c == ED_CR) {
+            ed_goto(ed_at(ed_n));
+            ed_put(10);
+            ed_remember();
+            r = 0;
+        }
+        else if (c == 3) {
+            ed_goto(ed_at(ed_n));
+            ed_put('^'); ed_put('C'); ed_put(10);
+            r = 0 - 3;
+        }
+        else if (c == 4) {
+            if (!ed_n) r = 0 - 1;
+            else if (ed_p < ed_n) { ed_cut(ed_p, ed_fwd(ed_p)); ed_redraw(ed_p); }
+        }
+        else if (c == ED_DEL || c == 8) ed_backspace();
+        else if (c == ED_ESC) { if (ed_esc() < 0) r = ed_n ? 0 : 0 - 1; }
+        else if (c == 1) ed_move(0);
+        else if (c == 5) ed_move(ed_n);
+        else if (c == 2) ed_move(ed_back(ed_p));
+        else if (c == 6) ed_move(ed_fwd(ed_p));
+        else if (c == 16) ed_hist(0 - 1);
+        else if (c == 14) ed_hist(1);
+        else if (c == 21) { if (ed_p) { ed_cut(0, ed_p); ed_redraw(0); } }
+        else if (c == 11) { if (ed_p < ed_n) { ed_n = ed_p; ed_redraw(ed_p); } }
+        else if (c == 23) { k = ed_wordback(ed_p); if (k < ed_p) { ed_cut(k, ed_p); ed_redraw(ed_p); } }
+        else if (c == 12) ed_redraw_all();
+        else if (c >= 32) ed_insert(c);
+        ed_flush();
+    }
+    uptyattr(STDIN, 1, ed_cook);
+    if (r < 0) return r;
+    k = 0;
+    while (k < ed_n) {
+        if (!sh_toolong && rb_room(len + 2) == 0) { rb[len] = ed_b[k]; ++len; }
+        else sh_toolong = 1;
+        ++k;
+    }
+    rb[len] = 0;
+    return len;
+}
+
 // The commands of fd 0 or the script, each run as soon as it is whole:
 // a line, and the lines after it while a quote, an if, a here-document
 // ... is open ("> " at a prompt).
@@ -3911,7 +4288,10 @@ static void sh_loop() {
         eof = 0;
         sh_toolong = 0;
         while (1) {
-            if ((r = sh_getline(n)) < 0) { eof = 1; break; }
+            r = ed_on ? ed_line(n) : sh_getline(n);
+            // Ctrl-C at the editor: the lines so far dropped, a new prompt
+            if (r == 0 - 3) { r = 0 - 2; break; }
+            if (r < 0) { eof = 1; break; }
             // ESC E: an event the desktop's Terminal sent a program drawing in
             // it (window.h) that ended before reading it. Not a command, and
             // whatever it carries is no quote.
@@ -3924,7 +4304,7 @@ static void sh_loop() {
             sh_synerr = 0;
             st = sh_unit(rb, n, U_PROG, 0);
             if (st != SH_MORE) { n = 0; break; }
-            if (interactive) uprintf(inline_prompt ? "> " : ">\n");
+            if (interactive) { ustrcpy(pr_text, "> "); uprintf(inline_prompt ? "%s" : ">\n", pr_text); }
         }
         if (r == 0 - 2) continue;
         if (sh_toolong) {
@@ -3994,6 +4374,7 @@ int main(int argc, char **argv) {
         sh_npos = argc - i - 1;
     }
     if (interactive) {
+        ed_init();
         __c4_signal(2, (int *)&sh_on_int);
         uprintf("c4ix-sh -- 'help' for builtins, 'exit' or end-of-file to leave\n");
     }

@@ -1,0 +1,23 @@
+from: games/frotz
+package: frotz
+arch: ix32
+files: frotz.c4r
+group: games-text
+summary: Frotz, the Z-machine interpreter (dumb frotz)
+description: Frotz for Infocom's and other Z-machine story files: frotz
+ FILE.z3. zork brings Zork I, II and III.
+recommends: zork
+licence: GPL-2.0
+publish: yes
+
+package: zork
+arch: all
+files: zork1.c4r zork2.c4r zork3.c4r data/
+apps: yes
+depends: frotz
+group: games-text
+summary: Zork I, II and III, for Frotz
+description: Infocom's Zork trilogy, from historicalsource, MIT since 2025.
+ zork1, zork2 and zork3 play them.
+licence: MIT (the Zork trademark is not covered)
+publish: yes

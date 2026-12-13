@@ -2872,7 +2872,7 @@ PHONY += $(GAMES_ALL:%=test-%) $(PORTS_ALL:%=test-%)
 # memory and processors allow, longest first (tools/suite.mjs); its logs
 # and result.txt are in .suite/, and what it learns of each test --
 # time, peak memory, processors -- in .suite-stats.json, for the next run.
-SUITE := test test-c4lc test-c4fc test-srcmap test-c4sc test-c4sc32 test-c4sc-self test-c4sc-lex test-c4sc-image          test-c4bb test-c4bb-climb test-c4rstrip test-oisc4          test-c4ix test-c4ix-smp test-c4ix-c4ke test-c4ix-rebuild test-persist          test-c4dos test-c4dos-heap test-c4dos-c4fc test-c4dos-c4ix32 test-grin test-libc-bare          test-libjs test-libjs-ladder $(GAMES_ALL:%=test-%) $(PORTS_ALL:%=test-%)
+SUITE := test test-c4lc test-c4fc test-srcmap test-c4sc test-c4sc32 test-c4sc-self test-c4sc-lex test-c4sc-image          test-c4bb test-c4bb-climb test-c4rstrip test-oisc4          test-c4ix test-c4ix-smp test-c4ix-c4ke test-c4ix-rebuild test-persist          test-c4dos test-c4dos-heap test-c4dos-c4fc test-c4dos-c4ix32 test-grin test-libc-bare          test-libjs test-libjs-ladder test-pkgs-build $(GAMES_ALL:%=test-%) $(PORTS_ALL:%=test-%)
 print-suite:
 	@echo $(SUITE)
 suite:
@@ -3463,6 +3463,22 @@ pi-bundle: .c4pc/c4ix-pi.tgz
 test-pi: c4pc-host c4pc-host-pi .c4pc/c4ix-pi.tgz
 	bash $(C4PC_SRC)/pi/test-pi.sh $(PI)
 .PHONY: pi-root pi-bundle test-pi
+# C4IX's packages (docs/c4ix-packages.md, pkgs/README.md): each game's and
+# port's, cut by tools/mkpkg.py from the built disks as pkgs/*.txt say, into
+# .c4pc/pkgs/{ix32,ix64,all} with their INDEX; .c4pc/pkgs-public is the
+# publish: yes ones (the CD's, and any public repository's); .c4pc/pkgs-lists
+# each one's paths. PKG_DENY: lists of the SHA-256 of private files, which no
+# package may hold (on helios ~/.config/c4pkg/private.sha256, hashes only)
+PKG_DENY ?= $(wildcard $(HOME)/.config/c4pkg/private.sha256)
+PKG_ARGS = --disk32 $(C4PC_IMAGES)/disk --disk64 .c4pc/disk64 --out .c4pc/pkgs --public .c4pc/pkgs-public \
+	--list .c4pc/pkgs-lists --deny-names pkgs/deny-names.txt $(PKG_DENY:%=--deny-hashes %) $(sort $(wildcard pkgs/*.txt))
+c4ix-pkgs: $(C4PC_IMAGES_DEP) .c4pc/disk64.tar .c4pc/images.from
+	python3 -I tools/mkpkg.py $(PKG_ARGS)
+# ... made twice to the same bytes, their layout and sums, the public set,
+# the names and menu lines against the disk's own, private files refused
+test-pkgs-build: c4ix-pkgs
+	python3 -I tools/test-mkpkg.py $(PKG_ARGS)
+.PHONY: c4ix-pkgs test-pkgs-build
 c4pc.elf: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_SRC)/pc/pc.c $(C4PC_SRC)/pc/screen.c $(C4PC_SRC)/pc/sb16.c $(C4PC_SRC)/pc/hda.c $(C4PC_SRC)/pc/es137x.c $(C4PC_SRC)/pc/e1000.c $(C4PC_SRC)/pc/store.c $(C4PC_SRC)/pc/ata.c $(C4PC_SRC)/pc/acpi.c $(C4PC_SRC)/pc/ap.c $(C4PC_SRC)/pc/vmware.c $(C4PC_SRC)/pc/vbox.c $(C4PC_SRC)/pc/hv.c $(C4PC_SRC)/pc/aptramp.S $(C4PC_SRC)/pc/libc.c \
 		$(C4PC_SRC)/pc/boot.S $(C4PC_SRC)/pc/link.ld $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c
 	gcc $(C4PC_BARE_CFLAGS) -nostdlib -no-pie -Wl,-T,$(C4PC_SRC)/pc/link.ld -Wl,--build-id=none \

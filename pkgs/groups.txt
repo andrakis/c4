@@ -1,0 +1,24 @@
+package: games-3d
+summary: The 3D games and their shareware episodes
+depends: quake doom wolf3d duke3d blood sw rott
+recommends: quake-shareware doom-shareware wolf3d-shareware duke3d-shareware blood-shareware sw-shareware rott-shareware
+
+package: games-arcade
+summary: The arcade games
+depends: tyrian
+
+package: games-cards-puzzles
+summary: The card and puzzle games
+depends: ace puzzles
+
+package: games-text
+summary: The text games
+depends: bsdgames advent frotz zork
+
+package: games
+summary: Every game
+depends: games-3d games-arcade games-cards-puzzles games-text
+
+package: tools
+summary: vi and btop
+depends: vi btop

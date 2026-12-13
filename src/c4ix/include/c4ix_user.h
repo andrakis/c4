@@ -28,8 +28,12 @@ enum {
     SYS_FDGIVE = 247, SYS_LSEEK64 = 256, SYS_FORK = 273, SYS_NOCLDWAIT = 274, SYS_FCHDIR = 275, SYS_CHROOT = 276,
     SYS_HOSTNAME = 277, SYS_GETRANDOM = 278, SYS_CLOCK = 279, SYS_WINSZ = 280, SYS_TTY = 281, SYS_TASKARGS = 282,
     SYS_READLINK = 272, SYS_SYMLINK = 284, SYS_LSTAT = 285, SYS_REALPATH = 286, SYS_UTIME = 287,
-    SYS_UMASK = 288, SYS_CHOWN = 289, SYS_FDPATH = 290, SYS_MKNOD = 291
+    SYS_UMASK = 288, SYS_CHOWN = 289, SYS_FDPATH = 290, SYS_MKNOD = 291,
+    SYS_CRED = 300
 };
+// SYS_CRED's operations (c4ix.h; plan-users.md U1)
+enum { CR_ID = 0, CR_GET = 1, CR_SETRESUID = 2, CR_SETRESGID = 3, CR_GETGROUPS = 4, CR_SETGROUPS = 5,
+       CR_NGROUPS = 32 };
 // F3 (docs/c4ix-files.md): uopen3's and umkdir2's MODE carries this, to say
 // there is one (the task's umask is taken off it); uchown's FLAGS: UT_FD,
 // UT_NOFOLLOW, as uutime's
@@ -73,8 +77,9 @@ enum { UWNOHANG = 1 };
 // how many words sixteen bytes is depends on the machine -- at 9 this
 // was two words short on a 32-bit host and utaskinfo wrote past the
 // caller's array. Past the name, at TI_CPU, the CPU running the task (-1
-// none) and at TI_NCPU the machine's CPUs (docs/c4ix-smp.md S4).
-enum { TASKINFO_WORDS = 24, TI_CPU = 20, TI_NCPU = 21 };
+// none) and at TI_NCPU the machine's CPUs (docs/c4ix-smp.md S4); at TI_UID
+// and TI_EUID its real and effective user (plan-users.md U1).
+enum { TASKINFO_WORDS = 24, TI_CPU = 20, TI_NCPU = 21, TI_UID = 22, TI_EUID = 23 };
 enum { TS_READY = 1, TS_RUNNING = 2, TS_ZOMBIE = 3, TS_WAITING = 4, TS_BLOCKED = 5, TS_SLEEPING = 6, TS_VFORK = 7 };
 enum { STDIN = 0, STDOUT = 1, STDERR = 2 };
 // open() flags; the low two bits match the host's.
@@ -166,6 +171,13 @@ int  uwinch(int pid);
 // whether FD is a pty (c4ix.h SYS_TTY): 1 its slave (an ssh login's
 // terminal), 2 its master, 0 neither -- the console, a pipe or a file
 int  uptykind(int fd);
+// a pty's termios (c4ix.h SYS_TTY's TTY_GETATTR, SET 0; TTY_SETATTR, SET 1),
+// UTW_WORDS words at W, libc's struct termios a word each (UTW_*, Linux's
+// bits): 0, or -1 where FD is no pty
+enum { UTW_IFLAG = 0, UTW_OFLAG = 1, UTW_CFLAG = 2, UTW_LFLAG = 3, UTW_CC = 6, UTW_WORDS = 38 };
+int  uptyattr(int fd, int set, int *w);
+// a pty's size (TTY_GETWINSZ): rows << 16 | columns, 0 if never set; -1 no pty
+int  uptysize(int fd);
 // ioctl's TIOCGWINSZ, as libc's answers it: a pty's size (an ssh login's,
 // SYS_TTY), else a desktop Terminal's (uwinsize), into ARG, a struct
 // winsize: 0, or -1 for none or another request

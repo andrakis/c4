@@ -290,8 +290,20 @@ enum {
     // S_IFIFO (4096) and the permission bits (the umask taken off); any other
     // kind of node is EPERM (/dev is the kernel's). 0, or -errno
     SYS_MKNOD = 291,
-    SYS_TOP = 292          // one past the last: sched_trap's range check
+    // who the task is (sys.c sys_cred, plan-users.md U1): args[0] a CR_*
+    // operation. CR_ID: id args[1] (0 real, 1 effective, 2 saved user id,
+    // 3-5 the same of the group); CR_GET: the six into args[1]; CR_SETRESUID,
+    // CR_SETRESGID: the three at args[1] (-1 keeps one), root's for any
+    // value, anyone else's for one of its own three; CR_GETGROUPS: its
+    // supplementary groups into args[1], args[2] of room (0: only how many);
+    // CR_SETGROUPS: args[2] of them from args[1], root only. -1 refused
+    // (EPERM), -22 a bad argument (EINVAL). U starts at 300, leaving room for
+    // plan-basics' calls (284-291)
+    SYS_CRED = 300,
+    SYS_TOP = 301          // one past the last: sched_trap's range check
 };
+enum { CR_ID = 0, CR_GET = 1, CR_SETRESUID = 2, CR_SETRESGID = 3, CR_GETGROUPS = 4, CR_SETGROUPS = 5,
+       CR_NGROUPS = 32 };
 // SYS_TTY's operations. On an fd: whether it is a pty's slave (1) or
 // master (2), 0 neither; its termios, TW_WORDS words at args[2] (TW_*), read
 // or set; its size, rows << 16 | columns, read or set (SIGWINCH to its
@@ -367,8 +379,9 @@ enum { C4IX_WNOHANG = 1 };
 // was two words short on a 32-bit host and utaskinfo wrote past the
 // caller's array.
 // Past the name, at TI_CPU, the CPU running the task (-1 none), and at
-// TI_NCPU how many the machine has (docs/c4ix-smp.md S4).
-enum { TASKINFO_WORDS = 24, TI_CPU = 20, TI_NCPU = 21 };
+// TI_NCPU how many the machine has (docs/c4ix-smp.md S4). At TI_UID and
+// TI_EUID its real and effective user (plan-users.md U1).
+enum { TASKINFO_WORDS = 24, TI_CPU = 20, TI_NCPU = 21, TI_UID = 22, TI_EUID = 23 };
 enum { FD_STDIN = 0, FD_STDOUT = 1, FD_STDERR = 2, FD_MAX = 64 };
 
 int  sys_dispatch(int num, int *args);   // args[0]=first, args[1]=second...
@@ -591,9 +604,8 @@ int          vfs_vnpath(struct vnode *vn, char *buf, int len);   // ... of VN (S
 // the times of the file PATH names, or VN's (SYS_UTIME: TV's four words).
 // 0, or -errno
 int          vfs_utime(struct vnode *vn, char *path, int *tv, int nofollow);
-// The owner and group a task's new files get (F3): root's for now, until
-// plan-users' U gives tasks their own ids (CRED(t)'s euid and egid then);
-// and its umask (task.c)
+// The owner and group a task's new files get (F3): its effective ids,
+// CRED(t)'s euid and egid (plan-users' U1); and its umask (task.c)
 int task_fsuid(struct task *t);
 int task_fsgid(struct task *t);
 int task_umask(struct task *t);
@@ -695,6 +707,8 @@ void  hostname_changed(); // ... asked again if it is the hypervisor's (net.c: v
 // The block devices: libjs/blk.js and c4pc's, the window at 0x540 (blk.c)
 enum { C4IX_I_BLK = 0x200000 };
 // ---- the network (net.c, docs/c4pc-network.md): c4pc's c4net card ----
+// the PC's processor has long mode (c4pc's C4I_LM): /proc/cpuinfo's "lm"
+enum { C4IX_I_LM = 0x8000000 };
 enum { C4IX_I_NET = 0x1000000, NET_AGAIN = -3, NET_TIMEDOUT = -2, NET_REFUSED = -4, NET_INPROGRESS = -5, NET_RESET = -6 };
 extern int net_up;
 extern int net_ms;
@@ -751,6 +765,7 @@ enum { BLK_STAT_MAX = 8 * 100 + 1 };
 int  blk_stat_text(char *p);
 int  blk_parse(char *name);           // hd0, hd0p1: the number, or -1
 void blk_banner();
+int  blk_model(int disk, char *out, int max);   // what DISK is (c4pc's BLK_CMD 9): its length, -1 none
 // ext2, on one (ext2.c). Inodes by number; names one component
 struct e2fs;
 struct e2fs *ext2_mount(int dev, int ro);
@@ -1098,6 +1113,15 @@ struct task {
     int  sid;
     int  pgid;
     int  lkwait;               // the lock owner this task waits for (F7: vfs_lock's EDEADLK), 0 none
+    // Who it is (sys.c sys_cred, plan-users.md U1): its real, effective and
+    // saved user and group ids, and its supplementary groups. 0, root, with
+    // root's group, for every task the kernel makes; a child's are its
+    // parent's (task_credcopy), and exec keeps them. A thread's are its
+    // leader's (CRED), as POSIX has one set of ids a process.
+    int  ruid, euid, suid;
+    int  rgid, egid, sgid;
+    int  ngroups;
+    int  groups[CR_NGROUPS];
 };
 // a task's wait_for while it waits on a futex: no task's id
 enum { FX_WAIT = -1000 };
@@ -1127,6 +1151,8 @@ enum {
 #define TF_PUT(t, b, on) ((on) ? TF_SET(t, b) : TF_CLR(t, b))
 // whose descriptors and cwd a task uses: a thread its leader's (task_thread)
 #define FDT(t) (((t)->tflags & TF_THREAD) ? (struct task *)(t)->vfparent : (t))
+// ... and whose ids (plan-users.md U1): the same
+#define CRED(t) (((t)->tflags & TF_THREAD) ? (struct task *)(t)->vfparent : (t))
 // ... ck_sigpend has gone to 0: no signal left, unless it is dying of one
 #define TF_UNSIG(t) ((t)->killsig || (t)->ck_sigpend ? 0 : TF_CLR(t, TF_SIG))
 // May its pages go out? (mmu.c, with the region's own flag)
@@ -1186,6 +1212,7 @@ struct task *task_vchild(struct task *p);
 // the memory.
 struct task *task_fork(struct task *p, int bp);
 struct task *task_thread(struct task *p, int start, int arg);
+void         task_credcopy(struct task *t, struct task *p);   // T's ids and groups P's (plan-users.md U1)
 void         task_unlink(struct task *t);
 void         task_release(struct task *t);
 void         task_reap();      // free tasks released while they ran

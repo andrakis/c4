@@ -1590,7 +1590,10 @@ int ext2_mkfs(int dev, int bsize, char *label) {
     wr32(sb + 64, t); wr32(sb + 76, 1);
     wr32(sb + 84, 11); wr16(sb + 88, 128);
     wr32(sb + 96, E2_INCOMPAT_FILETYPE); wr32(sb + 100, E2_RO_SPARSE | E2_RO_LARGE);
-    i = 0; while (i < 16) { sb[104 + i] = (t >> (i & 3) * 8) ^ (i * 37 + dev * 101); ++i; }   // the uuid
+    // the uuid: the kernel's random numbers (sys.c), so that two disks made
+    // in one second differ (an installed disk's root is found by it:
+    // blk.c's blk_parse); the clock's, as before, where they give none
+    if (rng_read(sb + 104, 16) != 16) { i = 0; while (i < 16) { sb[104 + i] = (t >> (i & 3) * 8) ^ (i * 37 + dev * 101); ++i; } }
     sb[104 + 6] = (sb[104 + 6] & 15) | 64; sb[104 + 8] = (sb[104 + 8] & 63) | 128;
     if (label) { i = 0; while (i < 16 && label[i]) { sb[120 + i] = label[i]; ++i; } }
     // the root and lost+found: inode 2 and 11, a block each

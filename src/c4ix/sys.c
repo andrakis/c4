@@ -676,6 +676,8 @@ int sys_taskinfo(int index, int *out) {
     while (i < TASK_NAME_MAX) { dst[i] = t->name[i]; ++i; }
     out[TI_CPU] = task_cpu(t);
     out[TI_NCPU] = smp_ncpu > 1 ? smp_ncpu : 1;
+    out[TI_UID] = CRED(t)->ruid;
+    out[TI_EUID] = CRED(t)->euid;
     return 1;
 }
 
@@ -1574,6 +1576,84 @@ static int sys_clock(int which, int *out) {
     return 0;
 }
 
+// SYS_CRED (c4ix.h; plan-users.md U1): who task T is. The ids are its
+// process's: a thread's are its leader's (CRED), so a thread's setuid is its
+// whole process's, as POSIX has it. Root, here, is an effective user id of
+// 0, as Linux's CAP_SETUID and CAP_SETGID go with it. -1 refused (EPERM),
+// -22 a bad argument (EINVAL). Nothing else in the kernel looks at them yet:
+// U2 and U3 check files and calls against them.
+static int cred_one(int id, int r, int e, int s) { return id == r || id == e || id == s; }
+static int sys_cred(struct task *t, int op, int a, int b) {
+    struct task *c;
+    int *w;
+    int k, r, e, s;
+    if (!t) return 0 - 1;
+    c = CRED(t);
+    w = (int *)a;
+    if (op == CR_ID) {
+        if (a == 0) return c->ruid;
+        if (a == 1) return c->euid;
+        if (a == 2) return c->suid;
+        if (a == 3) return c->rgid;
+        if (a == 4) return c->egid;
+        if (a == 5) return c->sgid;
+        return 0 - 22;
+    }
+    if (op == CR_GET) {
+        w[0] = c->ruid; w[1] = c->euid; w[2] = c->suid;
+        w[3] = c->rgid; w[4] = c->egid; w[5] = c->sgid;
+        return 0;
+    }
+    if (op == CR_SETRESUID || op == CR_SETRESGID) {
+        if (op == CR_SETRESUID) { r = c->ruid; e = c->euid; s = c->suid; }
+        else { r = c->rgid; e = c->egid; s = c->sgid; }
+        k = 0;
+        while (k < 3) {
+            if (w[k] < 0 - 1) return 0 - 22;
+            if (w[k] != 0 - 1 && c->euid != 0 && !cred_one(w[k], r, e, s)) return 0 - 1;
+            ++k;
+        }
+        if (w[0] != 0 - 1) r = w[0];
+        if (w[1] != 0 - 1) e = w[1];
+        if (w[2] != 0 - 1) s = w[2];
+        sched_lock();
+        if (op == CR_SETRESUID) { c->ruid = r; c->euid = e; c->suid = s; }
+        else { c->rgid = r; c->egid = e; c->sgid = s; }
+        sched_unlock();
+        return 0;
+    }
+    if (op == CR_GETGROUPS) {
+        if (b <= 0) return c->ngroups;
+        if (b < c->ngroups) return 0 - 22;
+        k = 0;
+        while (k < c->ngroups) { w[k] = c->groups[k]; ++k; }
+        return c->ngroups;
+    }
+    if (op == CR_SETGROUPS) {
+        if (c->euid != 0) return 0 - 1;
+        if (b < 0 || b > CR_NGROUPS) return 0 - 22;
+        k = 0;
+        while (k < b) { if (w[k] < 0) return 0 - 22; ++k; }
+        sched_lock();
+        k = 0;
+        while (k < b) { c->groups[k] = w[k]; ++k; }
+        c->ngroups = b;
+        sched_unlock();
+        return 0;
+    }
+    return 0 - 22;
+}
+// ... and the memory its operations read or write, under the MMU
+static int cred_args_ok(int *args) {
+    int n;
+    if (args[0] == CR_GET) return uaccess(args[1], 6 * sizeof(int), 1);
+    if (args[0] == CR_SETRESUID || args[0] == CR_SETRESGID) return uaccess(args[1], 3 * sizeof(int), 0);
+    n = args[2] > CR_NGROUPS ? CR_NGROUPS : args[2];
+    if (args[0] == CR_GETGROUPS) return n <= 0 || uaccess(args[1], n * sizeof(int), 1);
+    if (args[0] == CR_SETGROUPS) return n <= 0 || uaccess(args[1], n * sizeof(int), 0);
+    return 1;
+}
+
 static int sys_args_ok(int num, int *args) {
     int k;
     if (!mmu_on) return 1;
@@ -1635,6 +1715,7 @@ static int sys_args_ok(int num, int *args) {
     case SYS_POLL:     return args[1] <= 0 || args[1] > POLL_MAX || uaccess(args[0], args[1] * 3 * sizeof(int), 1);
     case SYS_TTY:      return (args[0] != TTY_GETATTR && args[0] != TTY_SETATTR) || uaccess(args[2], TW_WORDS * sizeof(int), args[0] == TTY_GETATTR);
     case SYS_TASKARGS: return args[2] > 0 && uaccess(args[1], args[2], 1);
+    case SYS_CRED:     return cred_args_ok(args);
     }
     return 1;
 }
@@ -1720,6 +1801,7 @@ int sys_dispatch(int num, int *args) {
     // terminals and sessions (c4ix.h SYS_TTY)
     case SYS_TTY:      return tty_sys(t, args[0], args[1], args[2]);
     case SYS_TASKARGS: return sys_taskargs(args[0], (char *)args[1], args[2]);
+    case SYS_CRED:     return sys_cred(t, args[0], args[1], args[2]);
     case SYS_YIELD:    sched_yield(); return 0;
     // Bytes waiting on fd, without ever blocking: the desktop reads every
     // terminal's pipe from one loop. 0 means empty with a writer still

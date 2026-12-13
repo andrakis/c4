@@ -136,15 +136,26 @@ else
 fi
 
 # nice: on one CPU a favoured program (nice -3: a turn of four slices)
-# gets several times the cycles of a plain one beside it
+# gets several times the cycles of a plain one beside it: more than three
+# times, in most of the ps snapshots that show both (three at least). Each
+# snapshot's two rows must be whole: ps writes a row in pieces, and a spin's
+# tick on the same console can split one. Not the last snapshot alone: the
+# spins tick on a timer, and while both are finishing the plain one catches
+# up (4.2 times in five snapshots, 2.85 in the sixth, at c4pc-u1)
 if [ "$N" -eq 1 ]; then
     out=$(printf "wait $U\nspin 300 &\nnice -n -3 spin 300 &\nps\nps\nps\nps\nps\nps\nexit\n" | c4ix 2500000000)
-    cyc() { echo "$out" | grep -E "^ +$1 +[0-9]+ .* spin$" | tail -1 |
-            awk '{v=$(NF-1); m=1; if (v ~ /k$/) m=1e3; if (v ~ /M$/) m=1e6; if (v ~ /G$/) m=1e9; sub(/[kMG]$/,"",v); printf "%d", v*m}'; }
-    a=$(cyc 6); b=$(cyc 9)
-    if [ -n "$a" ] && [ -n "$b" ] && [ "$b" -gt $((a * 3)) ]; then
+    shares=$(echo "$out" | awk '
+        function cyc(v,  m) { m = 1; if (v ~ /k$/) m = 1e3; if (v ~ /M$/) m = 1e6; if (v ~ /G$/) m = 1e9; sub(/[kMG]$/, "", v); return v * m }
+        function snap() { if (x != "" && y != "") { n++; if (cyc(y) > 3 * cyc(x)) good++; all = all " " x "/" y } x = ""; y = "" }
+        /^  ID  PPID/ { snap(); next }
+        NF == 8 && $1 == 6 && $8 == "spin" { x = $7 }
+        NF == 8 && $1 == 9 && $8 == "spin" { y = $7 }
+        END { snap(); print n + 0, good + 0, all }')
+    n=${shares%% *}; rest=${shares#* }; good=${rest%% *}
+    if [ "$n" -ge 3 ] && [ $((good * 2)) -gt "$n" ]; then
         ok "nice: a favoured program gets more of the CPU"
-    else bad "nice: a favoured program gets more of the CPU"; echo "$out" | grep -E 'spin|nice' | tail -4; fi
+    else bad "nice: a favoured program gets more of the CPU"
+         echo "  $good of $n snapshots over 3 times (plain/favoured:${rest#* })"; fi
 fi
 
 # pin: a program put on the last CPU runs there, and pin says what it can.

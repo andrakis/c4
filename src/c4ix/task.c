@@ -38,7 +38,19 @@ static struct task *task_alloc(char *name) {
     t->id = nextid;
     namecpy(t->name, name);
     t->born = __time();
+    t->ngroups = 1;            // root, in root's group (groups[0]): what a parent's then replace
     return t;
+}
+
+// T's ids and groups P's (plan-users.md U1): a spawned task's, a vfork or
+// fork child's and a thread's, as P's process has them (CRED)
+void task_credcopy(struct task *t, struct task *p) {
+    int k;
+    t->ruid = p->ruid; t->euid = p->euid; t->suid = p->suid;
+    t->rgid = p->rgid; t->egid = p->egid; t->sgid = p->sgid;
+    t->ngroups = p->ngroups;
+    k = 0;
+    while (k < CR_NGROUPS) { t->groups[k] = p->groups[k]; ++k; }
 }
 
 static void task_append(struct task *t) {
@@ -80,6 +92,7 @@ struct task *task_create(char *name, int entry, int argc, int argv) {
         t->parent = parent->id;
         t->sid = parent->sid;      // and in its session and group (console.c, "terminals")
         t->pgid = parent->pgid;
+        task_credcopy(t, CRED(parent));   // and as the same user
         // and with its environment, as execve last gave it
         if (parent->env_vec) task_strvec((char **)parent->env_vec, -1, &t->env_vec, &t->env_data);
         else if (task_init_env) task_strvec(task_conenv, -1, &t->env_vec, &t->env_data);
@@ -110,6 +123,7 @@ struct task *task_vchild(struct task *p) {
     t->parent = p->id;
     t->sid = p->sid;
     t->pgid = p->pgid;
+    task_credcopy(t, CRED(p));     // its own copy: its setuid before execve is its alone
     t->privs = p->privs;
     TF_PUT(t, TF_USER, t->privs == PRIV_USER);
     t->cpumask = (p->tflags & TF_PINSOFT) ? 0 : p->cpumask;
@@ -203,6 +217,7 @@ struct task *task_fork(struct task *p, int bp) {
     t->parent = p->id;
     t->sid = p->sid;
     t->pgid = p->pgid;
+    task_credcopy(t, CRED(p));
     t->cpumask = (p->tflags & TF_PINSOFT) ? 0 : p->cpumask;
     TF_PUT(t, TF_PINNED, t->cpumask);
     sched_setnice(t, p->nice);
@@ -238,6 +253,7 @@ struct task *task_thread(struct task *p, int start, int arg) {
     t->parent = l->id;
     t->sid = l->sid;
     t->pgid = l->pgid;
+    task_credcopy(t, l);          // a copy for show: its ids are its leader's (CRED)
     t->privs = l->privs;
     TF_PUT(t, TF_USER, t->privs == PRIV_USER);
     t->cpumask = (p->tflags & TF_PINSOFT) ? 0 : p->cpumask;
@@ -743,10 +759,10 @@ void task_shutdown() {
 }
 
 // ---- what a task's new files get (F3, docs/c4ix-files.md) ----
-// Their owner and group: root's, while C4IX has one user. plan-users' U
-// gives tasks credentials, and these become CRED(t)'s euid and egid.
-int task_fsuid(struct task *t) { return 0; }
-int task_fsgid(struct task *t) { return 0; }
+// Their owner and group: the task's effective ids (plan-users' U1, CRED:
+// a thread's are its program's)
+int task_fsuid(struct task *t) { return t ? CRED(t)->euid : 0; }
+int task_fsgid(struct task *t) { return t ? CRED(t)->egid : 0; }
 // the task's umask, its file table's (a thread's is its program's): 022 at first
 int task_umask(struct task *t) {
     if (!t) return 18;

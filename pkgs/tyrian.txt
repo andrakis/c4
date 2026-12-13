@@ -1,0 +1,12 @@
+from: games/tyrian
+package: tyrian
+arch: ix32
+files: tyrian.c4r
+skip: data/
+group: games-arcade
+summary: OpenTyrian, needs your own Tyrian 2.1 data
+description: OpenTyrian, compiled by c4lc: the game only. Tyrian 2.1's data
+ is not packaged; put your own copy in /home/tyrian (Go > Games > Tyrian >
+ Your files, or tyrian --home).
+licence: GPL-2.0
+publish: yes

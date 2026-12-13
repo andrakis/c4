@@ -10,6 +10,14 @@
 #     gave the shell (TERM from the client, which this sets to xterm; the
 #     pty's /dev/pts/N; QEMU's user network's 10.4.0.254 to 10.4.0.2 22);
 #   - `ls /`, whose listing has bin and etc;
+#   - sh's line editor (sh.c's ed_*): Left Left and a letter put it inside
+#     the line; Up runs the line before again, Up Up the one before that,
+#     Down comes back; Ctrl-A, Home, Delete and End, an SS3 Left (ESC O D),
+#     Ctrl-W and Ctrl-U; Ctrl-C drops a line unrun; a line wider than the
+#     terminal edited at its start, and what the terminal shows of it
+#     (screen(), a small xterm) is the prompt and the line; a line typed
+#     while a command runs is run after it; cat after it has the pty's
+#     lines back: what is typed echoed, Ctrl-D its end (ICANON, ECHO);
 #   - quotes: `sshd add 'LINE'` pasted, LINE ($C4_KEYLINE) with two spaces
 #     and a # in its comment, and authorized_keys has it whole; two lines
 #     pasted with a quote open across them: a > prompt, then one command;
@@ -26,6 +34,9 @@
 #     30x100, the corner drawn again in column 100; q ends it, the screen
 #     is the shell's again (ESC [ ? 1049 l) and the prompt is back. The
 #     pty goes back to 40x120;
+#   - raycast (/usr/src/tests/raycast.c) built by C4IX's cc with cc's
+#     defaults (no -conforming), and three frames of it on the pty: its
+#     256-colour SGRs (ESC [ 48;5;N m) arrive whole, none as a bare "Nm";
 #   - `spin 100000` (25 minutes of ticks), and Ctrl+C: the prompt comes back
 #     (the shell, the session's leader, is spared; S1);
 #   - `exit 5`: ssh ends, with the status the shell gave.
@@ -61,6 +72,48 @@ def more(t):
     return True
 
 heard = bytearray()   # every byte read, for a check over a whole program's run
+
+def screen(data, cols):
+    """the rows an xterm COLS wide shows after DATA, from its top left:
+    text with autowrap (the wrap made at the next character), CR, LF, BS,
+    and CSI A B C D H J K"""
+    rows = {}
+    r = c = 0
+    pend = False
+    i = 0
+    while i < len(data):
+        m = re.match(rb'\x1b\[([0-9;]*)([A-Za-z])', data[i:])
+        if m:
+            n = int(m.group(1) or b'0')
+            f = m.group(2)
+            k = max(n, 1)
+            if f == b'A': r = max(0, r - k)
+            elif f == b'B': r += k
+            elif f == b'C': c = min(cols - 1, c + k)
+            elif f == b'D': c = max(0, c - k)
+            elif f == b'H': r = c = 0
+            elif f == b'K':
+                rows[r] = rows.get(r, {}); [rows[r].pop(x, None) for x in range(c, cols)]
+            elif f == b'J':
+                if n == 2: rows = {}
+                else:
+                    rows[r] = rows.get(r, {}); [rows[r].pop(x, None) for x in range(c, cols)]
+                    for y in [y for y in rows if y > r]: del rows[y]
+            pend = False
+            i += m.end()
+            continue
+        b = data[i]
+        if b == 13: c = 0; pend = False
+        elif b == 10: r += 1; pend = False
+        elif b == 8: c = max(0, c - 1); pend = False
+        elif b >= 32:
+            if pend: r += 1; c = 0; pend = False
+            rows.setdefault(r, {})[c] = chr(b)
+            if c == cols - 1: pend = True
+            else: c += 1
+        i += 1
+    top = max(rows) if rows else 0
+    return [''.join(rows.get(y, {}).get(x, ' ') for x in range(cols)).rstrip() for y in range(top + 1)]
 before = b''     # what came before the last match
 last = [None]   # the last match itself
 
@@ -135,6 +188,57 @@ if ok:
     ok = expect(PROMPT, 60)
     names = re.findall(rb'^(\w+)/?\r?$', before, re.M)
     step('ls / lists bin and etc', ok and b'bin' in names and b'etc' in names, 'no listing')
+    # sh's line editor: keys as an xterm sends them
+    LEFT, RIGHT, UP, DOWN = b'\x1b[D', b'\x1b[C', b'\x1b[A', b'\x1b[B'
+    def runs(keys, out, name):
+        send(keys)
+        step(name, expect(rb'\n' + out + rb'\r?\n', 60), 'not ' + out.decode())
+        expect(PROMPT, 30)
+    runs(b'echo abc' + LEFT + LEFT + b'X\r', b'aXbc', 'Left, Left and X: "echo aXbc" runs')
+    runs(UP + b'\r', b'aXbc', 'Up and Enter: the line before runs again')
+    runs(b'echo two\r', b'two', 'echo two')
+    runs(UP + UP + b'\r', b'aXbc', 'Up, Up: the line before that')
+    runs(UP + UP + UP + DOWN + b'\r', b'two', 'Up three times (past the oldest), Down: the newer one')
+    runs(b'cho home\x01e\r', b'home', 'Ctrl-A and a letter at the start')
+    runs(b'xecho del\x1b[H\x1b[3~\x1b[Fete\r', b'delete', 'Home, Delete, End')
+    runs(b'echo ab\x1bODZ\r', b'aZb', 'an SS3 Left (ESC O D)')
+    runs(b'echo junk\x17kept\r', b'kept', 'Ctrl-W takes the word before')
+    runs(b'rubbish\x15echo clean\r', b'clean', 'Ctrl-U takes the line')
+    send(b'echo never\x03')
+    ok = expect(rb'echo never\^C\r?\n', 60) and expect(PROMPT, 30)
+    send(b'echo after\r')
+    ok = ok and expect(rb'\nafter\r?\n', 60) and b'\nnever' not in before
+    step('Ctrl-C drops the line unrun, and a new prompt', ok, 'not ^C and a prompt')
+    # a line wider than the 100 columns, and an S put in at its sixth character
+    expect(PROMPT, 30)
+    shown = last[0].group(0)
+    mark = len(heard)
+    line = b'echo ' + b'w' * 110 + b' end'
+    send(line + b'\x01' + RIGHT * 5 + b'S')
+    drain(3)
+    want = (shown + line[:5] + b'S' + line[5:]).decode()
+    rows = screen(shown + bytes(heard[mark:]), 100)
+    ok = len(rows) == 2 and rows[0] + rows[1] == want and len(rows[0]) == 100
+    step('a line wider than the terminal, edited at its start: the screen shows it whole', ok,
+         'the screen: ' + repr(rows))
+    send(b'\r')
+    step('... and runs', expect(rb'\nSw{110} end\r?\n', 60), 'not Sw..w end')
+    # typed while a command runs: the pty's lines echo it, and the shell runs it next
+    expect(PROMPT, 30)
+    send(b'spin 100\r')
+    time.sleep(0.3)
+    send(b'echo ahead\r')
+    step('a line typed while spin runs, run after it', expect(rb'\nahead\r?\n', 120), 'not ahead')
+    expect(PROMPT, 30)
+    # cat has the pty as it was: its lines echoed (ECHO), and Ctrl-D its end (ICANON's VEOF)
+    send(b'cat\r')
+    time.sleep(1)
+    send(b'typed\r')
+    ok = expect(rb'\ntyped\r?\ntyped\r?\n', 60)
+    send(b'\x04')
+    ok = ok and expect(PROMPT, 60)
+    step('cat after it: its line echoed by the pty, Ctrl-D ends it (ICANON, ECHO back)', ok,
+         'no echo, or Ctrl-D did not end cat')
     # sh's quotes (docs/c4ix-design.md 6.1). A key's line pasted -- one
     # write -- between sshd add ' and ': its two spaces and # arrive.
     key = os.environ.get('C4_KEYLINE', '').encode()
@@ -204,6 +308,28 @@ if ok:
         winsz(fd, 40, 120)
     else:
         print('skip btop: /bin/btop is not on the disk (ports/btop)')
+    # raycast from its source on the disk, built by C4IX's own cc with
+    # cc's defaults (no -conforming), as someone logged in would build it;
+    # then three frames on this pty. Every 256-colour SGR comes whole:
+    # ESC [ 48;5;N m, never a bare "Nm" left of one as text (2026-12-13:
+    # c4lc's default "\033" is a NUL then "33", and raycast put none of
+    # its escapes, only each colour's number)
+    send(b'cc -o /tmp/rc.c4r /usr/src/tests/raycast.c\r')
+    t1 = time.time()
+    ok = expect(PROMPT, 600)
+    step('cc builds /usr/src/tests/raycast.c, no -conforming (%.1f s)' % (time.time() - t1),
+         ok and not re.search(rb'rror|refused|not compile', before), 'no prompt, or an error')
+    mark = len(heard)
+    send(b'/tmp/rc.c4r 21x21 -s 7 -d -n 3 -g 80x22\r')
+    t1 = time.time()
+    ok = expect(rb'\x1b\[\?25h\x1b\[0m', 180) and expect(PROMPT, 60)
+    run = bytes(heard[mark:])
+    sgr = len(re.findall(rb'\x1b\[48;5;\d{1,3}m', run))
+    bare = re.findall(rb'(?<![\x1b\[;\d])\d{1,3}m', run)
+    step('raycast on the pty: %d 256-colour SGRs whole (ESC [ 48;5;N m), %d bare "Nm" (%.1f s)'
+         % (sgr, len(bare), time.time() - t1),
+         ok and sgr >= 300 and not bare and b'\x1b[2J' in run and b'\x1b[H' in run,
+         'its end never came, too few whole, or a bare one: %r' % bare[:5])
     # spin with 100000 ticks of 3 M cycles: 25 minutes at 200 MHz
     send(b'spin 100000\r')
     drain(5)

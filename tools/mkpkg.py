@@ -1,0 +1,453 @@
+#!/usr/bin/env python3
+# mkpkg.py -- C4IX's packages, cut from the built disks (docs/c4ix-packages.md,
+# pkgs/README.md):
+#
+#   mkpkg.py --disk32 DIR [--disk64 DIR] --out DIR [--public DIR]
+#            [--deny-hashes FILE]... [--list DIR] pkgs/*.txt
+#
+# Each pkgs/NAME.txt names a game's or port's c4ix.vfs.txt block (the one
+# src/c4bb/tests/vfs-games.py splices into the disk's manifest) and says which
+# of its entries go in which package. mkpkg resolves those entries against the
+# flat disk build-images.sh made (--disk32) and disk64.sh's (--disk64), and
+# writes into --out, for each package and arch, NAME_VERSION_ARCH.pkg: a
+# gzipped ustar whose members are
+#   +PKG    the manifest, key: value
+#   +FILES  /PATH SIZE SHA256, one line a file
+#   +LINKS  /NEWPATH /PATH, one line a hard link
+#   +APPS   its /etc/desktop.apps lines
+# then the files at their paths in C4IX's tree, without the leading /. Then
+# INDEX: each package's +PKG, its file, its SHA-256 and installed KB. The
+# same tree gives the same bytes: fixed owners, modes and times, gzip's time 0.
+#
+# --public: the same for the packages that say publish: yes, and only those.
+# A file whose name deny-names.txt lists, or whose SHA-256 a --deny-hashes
+# file lists, stops the build: private game data is never packaged
+# (plan-packages.md, section 7). --list: NAME.list, each package's paths, for
+# the installer.
+import argparse, fnmatch, gzip, hashlib, io, os, re, shutil, subprocess, sys, tarfile
+
+ap = argparse.ArgumentParser()
+ap.add_argument('--disk32', required=True)
+ap.add_argument('--disk64')
+ap.add_argument('--out', required=True)
+ap.add_argument('--public')
+ap.add_argument('--deny-hashes', action='append', default=[])
+ap.add_argument('--deny-names')
+ap.add_argument('--list')
+ap.add_argument('--root', default='.', help='the c4 tree (for games/NAME, ports/NAME and their commits)')
+ap.add_argument('descs', nargs='+')
+args = ap.parse_args()
+
+def die(msg):
+    sys.exit('mkpkg: ' + msg)
+
+DISKS = {'ix32': os.path.realpath(args.disk32)}
+if args.disk64:
+    DISKS['ix64'] = os.path.realpath(args.disk64)
+
+# ---- the descriptions ----
+def read_desc(path):
+    stanzas, cur, last = [], {}, None
+    for n, line in enumerate(open(path).read().split('\n'), 1):
+        if line.startswith('#'):
+            continue
+        if not line.strip():
+            if cur:
+                stanzas.append(cur)
+            cur, last = {}, None
+            continue
+        if line[0] == ' ':
+            if not last:
+                die(f'{path}:{n}: a continuation with no key before it')
+            cur[last] += '\n' + line
+            continue
+        k, sep, v = line.partition(':')
+        if not sep:
+            die(f'{path}:{n}: not key: value')
+        last = k.strip()
+        cur[last] = v.strip()
+    if cur:
+        stanzas.append(cur)
+    return stanzas
+
+# ---- a c4ix.vfs.txt block: (path inside the block, kind, what) ----
+# kinds: 'file' (a file on the disk, by its flat name), 'ilink' (an absolute
+# path in C4IX's tree), 'hostdir' (a folder of the disk, all of it)
+def read_block(path):
+    entries, apps, stack = [], [], []
+    for n, raw in enumerate(open(path).read().split('\n'), 1):
+        s = raw.strip()
+        if s.startswith('#@app '):
+            apps.append((None, s[len('#@app '):]))
+            continue
+        if s.startswith('#@app-if '):
+            p, _, line = s[len('#@app-if '):].partition(' ')
+            apps.append((p, line))
+            continue
+        if not s or s.startswith('#'):
+            continue
+        depth = len(raw) - len(raw.lstrip('\t'))
+        del stack[depth:]
+        if len(stack) != depth:
+            die(f'{path}:{n}: indented past its directory')
+        m = re.match(r'([^:\s]+?)(/)?(?::\s*(.*))?$', s)
+        if not m:
+            die(f'{path}:{n}: cannot read "{s}"')
+        name, isdir, val = m.group(1), m.group(2), (m.group(3) or '').strip()
+        rel = '/'.join(stack + [name])
+        if isdir:
+            hd = re.match(r'hostdir\((.*)\)$', val)
+            if hd:
+                entries.append((rel + '/', 'hostdir', hd.group(1).rstrip('/')))
+            elif val:
+                die(f'{path}:{n}: a directory that is "{val}"')
+            stack.append(name)
+            continue
+        il = re.match(r'ilink\((.*)\)$', val)
+        if il:
+            entries.append((rel, 'ilink', il.group(1)))
+        elif '(' in val or '$' in val:
+            die(f'{path}:{n}: "{val}" is not something a block may hold')
+        else:
+            entries.append((rel, 'file', val or name))
+    return entries, apps
+
+def git_count(repo):
+    try:
+        return int(subprocess.run(['git', '-C', repo, 'rev-list', '--count', 'HEAD'], capture_output=True,
+                                  check=True, text=True).stdout.strip())
+    except Exception:
+        die(f'{repo}: not a git checkout (its commits give the version)')
+
+def git_time(repo):
+    return int(subprocess.run(['git', '-C', repo, 'log', '-1', '--format=%ct'], capture_output=True,
+                              check=True, text=True).stdout.strip())
+
+def sha256_file(p):
+    h = hashlib.sha256()
+    with open(p, 'rb') as f:
+        for b in iter(lambda: f.read(1 << 20), b''):
+            h.update(b)
+    return h.hexdigest()
+
+deny_names = []
+if args.deny_names:
+    deny_names = [l.strip().lower() for l in open(args.deny_names) if l.strip() and not l.startswith('#')]
+deny_hashes = set()
+for f in args.deny_hashes:
+    for l in open(f):
+        w = l.split()
+        if w and re.fullmatch(r'[0-9a-f]{64}', w[0]):
+            deny_hashes.add(w[0])
+
+def check_private(src, inpath):
+    base = os.path.basename(inpath).lower()
+    for pat in deny_names:
+        if fnmatch.fnmatchcase(base, pat):
+            die(f'{inpath} ({src}) is a name deny-names.txt lists ({pat}): private data is never packaged')
+    if deny_hashes and sha256_file(src) in deny_hashes:
+        die(f'{inpath} ({src}) is a private file (its SHA-256 is in --deny-hashes): never packaged')
+
+# ---- a package: its files (inpath -> disk file), links, apps, manifest ----
+class Pkg:
+    def __init__(self, st, arch, version, mtime):
+        self.st, self.arch, self.version, self.mtime = dict(st), arch, version, mtime
+        # a program's package is named for its word size, NAME-32 or NAME-64
+        # (the user's choice, 2026-12-13), and provides NAME, which data,
+        # groups and the command line may name instead; data (arch all) is NAME
+        self.name = st['package']
+        if arch != 'all':
+            self.name = st['package'] + '-' + arch[2:]
+            self.st['provides'] = (st.get('provides', '') + ' ' + st['package']).strip()
+        self.files = {}     # /path -> source file
+        self.links = {}     # /newpath -> /path
+        self.apps = []
+
+def resolve(disk, kind, what, inpath, out):
+    """the files one entry brings, as (inpath, source file) into out"""
+    if kind == 'file':
+        src = os.path.join(disk, what)
+        if not os.path.isfile(src):
+            return f'{what} is not on the disk ({disk})'
+        out.append((inpath, src))
+    elif kind == 'hostdir':
+        top = os.path.join(disk, what)
+        if not os.path.isdir(top):
+            return f'{what}/ is not on the disk ({disk})'
+        for d, dirs, fs in os.walk(top):
+            dirs.sort()
+            for f in sorted(fs):
+                if f == '.c4ix-dir':      # the lazy listing vfsload reads; a disk has the files
+                    continue
+                src = os.path.join(d, f)
+                out.append((inpath.rstrip('/') + '/' + os.path.relpath(src, top), src))
+    for _, src in out:
+        r = os.path.realpath(src)
+        if not r.startswith(disk + os.sep):
+            die(f'{src} is outside the disk {disk}: a package holds only what the build made')
+    return None
+
+pkgs = []           # every Pkg, each arch its own
+owner = {}          # (arch, /path) -> package name, across everything
+apps_paths = set()  # disk-relative paths some package holds, for #@app-if
+
+for desc in args.descs:
+    if os.path.basename(desc) in ('groups.txt',):
+        continue
+    if not desc.endswith('.txt') or os.path.basename(desc) == 'deny-names.txt':
+        continue
+    sts = read_desc(desc)
+    if not sts or 'from' not in sts[0]:
+        die(f'{desc}: its first stanza must say from: games/NAME or ports/NAME')
+    # omit: yes -- a block with no packages at all (sbk, the user's choice)
+    if sts[0].get('omit') == 'yes':
+        continue
+    frm = sts[0]['from'].rstrip('/')
+    repo = os.path.join(args.root, frm)
+    kind_top = frm.split('/')[0]
+    dname = os.path.basename(frm)
+    entries, apps = read_block(os.path.join(repo, 'c4ix.vfs.txt'))
+    if kind_top == 'games':
+        # a game's block is its directory under /usr/games
+        tops = {e[0].split('/')[0] for e in entries}
+        if len(tops) != 1:
+            die(f'{frm}/c4ix.vfs.txt: a game block is one directory, not {sorted(tops)}')
+        gdir = tops.pop()
+        base = '/usr/games/' + gdir
+        inner = [(e[0][len(gdir) + 1:], e[1], e[2]) for e in entries]
+    elif kind_top == 'ports':
+        gdir = None
+        base = '/bin'
+        inner = entries
+    else:
+        die(f'{desc}: from: {frm} is neither games/ nor ports/')
+    count, mtime = git_count(repo), git_time(repo)
+    skip = sts[0].get('skip', '').split()
+    taken = set()
+    for p in skip:
+        hits = [e for e in inner if fnmatch.fnmatchcase(e[0], p)]
+        if not hits:
+            die(f'{desc}: skip: {p} names no entry of {frm}/c4ix.vfs.txt')
+        taken.update(e[0] for e in hits)
+    any_apps = any(st.get('apps') == 'yes' for st in sts)
+    stanza_entries = []
+    for i, st in enumerate(sts):
+        if 'package' not in st:
+            die(f'{desc}: a stanza with no package:')
+        pats = st.get('files', '').split()
+        if not pats:
+            die(f'{desc}: {st["package"]} takes no files:')
+        mine = []
+        for p in pats:
+            hits = [e for e in inner if e[0] not in taken and (fnmatch.fnmatchcase(e[0], p) or p == '*')]
+            if not hits:
+                die(f'{desc}: {st["package"]}: files: {p} names no entry of {frm}/c4ix.vfs.txt not already taken')
+            for e in hits:
+                taken.add(e[0])
+                mine.append(e)
+        gets_apps = st.get('apps') == 'yes' if any_apps else i == 0
+        stanza_entries.append((st, mine, gets_apps))
+    left = [e[0] for e in inner if e[0] not in taken]
+    if left:
+        die(f'{desc}: no package takes {left} ({frm}/c4ix.vfs.txt): name them in files: or skip:')
+    # the repository's own files, in /usr/games/NAME or /usr/ports/NAME
+    # (the disk's games/NAME and ports/NAME: hostdir in the manifest)
+    if sts[0].get('source', 'yes') != 'no':
+        src_st = {'package': sts[0]['package'] + '-source', 'arch': 'all',
+                  'summary': f'The sources of {sts[0]["package"]} ({frm}), as the IDE shows them',
+                  'description': f' {frm} as it was built, at /usr/{frm}.',
+                  'licence': sts[0].get('licence', ''), 'publish': sts[0].get('publish', 'yes'),
+                  'group': 'sources'}
+        stanza_entries.append((src_st, [('', 'hostdir', frm)], False))
+    # what the block puts in the directory: the block's entry is what C4IX
+    # shows there, not the repository's file of the same name (games/blood's
+    # BUILDLIC.TXT), so the sources leave those out
+    block_paths = set()
+    for rel, kind, what in inner:
+        ip = base + '/' + rel
+        if kind == 'hostdir':
+            got = []
+            if not resolve(DISKS['ix32'], kind, what, ip, got):
+                block_paths.update(g[0] for g in got)
+        else:
+            block_paths.add(ip)
+    for st, mine, gets_apps in stanza_entries:
+        archs = st.get('arch', 'ix32').split()
+        for arch in archs:
+            if arch not in ('ix32', 'ix64', 'all'):
+                die(f'{desc}: {st["package"]}: arch {arch}')
+            if arch == 'ix64' and 'ix64' not in DISKS:
+                continue
+            disk = DISKS['ix32' if arch == 'all' else arch]
+            up = st.get('version', sts[0].get('version', '0'))
+            pk = Pkg(st, arch, f'{up}-c4.{count}', mtime)
+            is_src = st['package'].endswith('-source') and mine and mine[0][0] == ''
+            for rel, kind, what in mine:
+                if is_src:
+                    ip = '/usr/' + frm
+                else:
+                    ip = base + '/' + rel
+                if kind == 'ilink':
+                    pk.links[ip] = what
+                    continue
+                got = []
+                err = resolve(disk, kind, what, ip, got)
+                if err:
+                    die(f'{desc}: {st["package"]} ({arch}): {err}')
+                for inpath, src in got:
+                    if is_src and inpath in block_paths:
+                        continue
+                    pk.files[inpath] = src
+            # one disk file twice in a block (zork1.c4r: c4ix-frotz.c4r) is a
+            # link to the first: in this package, or one it depends on
+            seen = {}
+            for q in pkgs:
+                if q.arch in (arch, 'all') or arch == 'all':
+                    for ipath, src in q.files.items():
+                        seen.setdefault(os.path.realpath(src), (q.name, ipath))
+            for ipath in sorted(pk.files):
+                r = os.path.realpath(pk.files[ipath])
+                if r in seen and seen[r][1] != ipath and r.endswith('.c4r'):
+                    pk.links[ipath] = seen[r][1]
+                    del pk.files[ipath]
+                else:
+                    seen.setdefault(r, (pk.name, ipath))
+            if arch == 'all':
+                bad = [p for p in pk.files if p.endswith('.c4r')]
+                if bad:
+                    die(f'{desc}: {pk.name} is arch all but holds programs {bad}: give it an arch')
+            # its programs' names in /usr/games/bin (vfs-games.py's #@game-names)
+            if gdir and not is_src:
+                for ipath in list(pk.files) + list(pk.links):
+                    d, f = os.path.split(ipath)
+                    if d == base and f.endswith('.c4r'):
+                        pk.links['/usr/games/bin/' + f[:-4]] = ipath
+            if gets_apps:
+                pk.apps = apps
+            for ipath, src in pk.files.items():
+                check_private(src, ipath)
+                key = (arch, ipath)
+                for a in ((arch,) if arch != 'all' else ('ix32', 'ix64')):
+                    k2 = (a, ipath)
+                    if k2 in owner and owner[k2] != pk.name:
+                        die(f'{ipath} is in both {owner[k2]} and {pk.name}')
+                    owner[k2] = pk.name
+                if os.path.realpath(src).startswith(DISKS['ix32'] + os.sep):
+                    apps_paths.add(os.path.relpath(os.path.realpath(src), DISKS['ix32']))
+            for ipath in pk.links:
+                for a in ((arch,) if arch != 'all' else ('ix32', 'ix64')):
+                    k2 = (a, ipath)
+                    if k2 in owner and owner[k2] != pk.name:
+                        die(f'{ipath} is in both {owner[k2]} and {pk.name}')
+                    owner[k2] = pk.name
+            pkgs.append(pk)
+
+# ---- the groups: packages that only depend ----
+groups_txt = [d for d in args.descs if os.path.basename(d) == 'groups.txt']
+c4count = git_count(args.root)
+c4time = git_time(args.root)
+for g in groups_txt:
+    for st in read_desc(g):
+        st.setdefault('licence', 'none (a group)')
+        st.setdefault('publish', 'yes')
+        st.setdefault('group', 'groups')
+        pk = Pkg(st, 'all', f'1-c4.{c4count}', c4time)
+        pkgs.append(pk)
+
+names = {p.name for p in pkgs} | {w for p in pkgs for w in p.st.get('provides', '').split()}
+for p in pkgs:
+    for k in ('depends', 'recommends'):
+        for d in p.st.get(k, '').split():
+            if d not in names:
+                die(f'{p.name}: {k}: {d} is no package, nor provided by one')
+
+# #@app-if PATH LINE: a menu line only where some package holds PATH
+def apps_of(p):
+    return [line for cond, line in p.apps if cond is None or cond in apps_paths]
+
+# ---- writing them ----
+KEYS = ['name', 'version', 'arch', 'group', 'summary', 'description', 'depends', 'recommends', 'provides',
+        'size', 'licence', 'publish']
+
+def manifest(p, size):
+    st = dict(p.st)
+    st['name'] = p.name
+    st['version'] = p.version
+    st['arch'] = p.arch
+    st['size'] = str(size)
+    lines = []
+    for k in KEYS:
+        v = st.get(k, '')
+        if v == '' and k not in ('name', 'version', 'arch', 'size', 'publish'):
+            continue
+        if k == 'description':
+            v = '\n'.join(' ' + l.strip() if i else l.strip() for i, l in enumerate(v.split('\n')) if l.strip())
+        lines.append(f'{k}: {v}')
+    return '\n'.join(lines) + '\n'
+
+# a path in +FILES, +LINKS and NAME.list: fields are split at spaces, so a
+# backslash, space, tab or newline in one is written as /etc/fstab does: \\,
+# \040, \011, \012 (games/sw's Xcode files have spaces)
+def esc(path):
+    return path.replace('\\', '\\\\').replace(' ', '\\040').replace('\t', '\\011').replace('\n', '\\012')
+
+def tarinfo(name, size, mtime, mode):
+    ti = tarfile.TarInfo(name)
+    ti.size, ti.mtime, ti.mode = size, mtime, mode
+    ti.uid = ti.gid = 0
+    ti.uname = ti.gname = 'root'
+    return ti
+
+def write_pkg(p, outdir):
+    files = sorted(p.files)
+    sums = {f: sha256_file(p.files[f]) for f in files}
+    sizes = {f: os.path.getsize(p.files[f]) for f in files}
+    total = sum(sizes.values())
+    man = manifest(p, total).encode()
+    flist = ''.join(f'{esc(f)} {sizes[f]} {sums[f]}\n' for f in files).encode()
+    links = ''.join(f'{esc(n)} {esc(t)}\n' for n, t in sorted(p.links.items())).encode()
+    appl = ''.join(a + '\n' for a in apps_of(p)).encode()
+    fn = f'{p.name}_{p.version}_{p.arch}.pkg'
+    sub = os.path.join(outdir, p.arch)
+    os.makedirs(sub, exist_ok=True)
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode='w', format=tarfile.USTAR_FORMAT) as t:
+        for nm, data in (('+PKG', man), ('+FILES', flist), ('+LINKS', links), ('+APPS', appl)):
+            t.addfile(tarinfo(nm, len(data), p.mtime, 0o644), io.BytesIO(data))
+        for f in files:
+            mode = 0o755 if f.endswith('.c4r') else 0o644
+            with open(p.files[f], 'rb') as fh:
+                t.addfile(tarinfo(f.lstrip('/'), sizes[f], p.mtime, mode), fh)
+    gz = io.BytesIO()
+    with gzip.GzipFile(filename='', fileobj=gz, mode='wb', compresslevel=9, mtime=0) as z:
+        z.write(raw.getvalue())
+    data = gz.getvalue()
+    tmp = os.path.join(sub, fn + '.tmp')
+    with open(tmp, 'wb') as f:
+        f.write(data)
+    os.replace(tmp, os.path.join(sub, fn))
+    stanza = man.decode() + f'kb: {(total + 1023) // 1024}\nfile: {p.arch}/{fn}\n' \
+             f'sha256: {hashlib.sha256(data).hexdigest()}\n'
+    return stanza, files, p.links
+
+def write_repo(outdir, sel):
+    if os.path.isdir(outdir):
+        for a in ('ix32', 'ix64', 'all'):
+            shutil.rmtree(os.path.join(outdir, a), ignore_errors=True)
+    os.makedirs(outdir, exist_ok=True)
+    stanzas = []
+    for p in sorted(sel, key=lambda p: (p.name, p.arch)):
+        st, files, links = write_pkg(p, outdir)
+        stanzas.append(st)
+        if args.list and outdir == args.out:
+            os.makedirs(args.list, exist_ok=True)
+            with open(os.path.join(args.list, f'{p.name}.list'), 'w') as f:
+                f.write(''.join(esc(x) + '\n' for x in sorted(list(files) + list(links))))
+    with open(os.path.join(outdir, 'INDEX.tmp'), 'w') as f:
+        f.write('\n'.join(stanzas))
+    os.replace(os.path.join(outdir, 'INDEX.tmp'), os.path.join(outdir, 'INDEX'))
+    print(f'mkpkg: {len(stanzas)} packages in {outdir}')
+
+write_repo(args.out, pkgs)
+if args.public:
+    write_repo(args.public, [p for p in pkgs if p.st.get('publish', 'yes') == 'yes'])

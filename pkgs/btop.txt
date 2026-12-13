@@ -1,0 +1,11 @@
+from: ports/btop
+package: btop
+arch: ix32 ix64
+files: *
+version: 1.4.8
+group: tools
+summary: btop, the resource monitor, translated to C
+description: aristocratos' btop 1.4.8, translated from C++ to C for C4IX:
+ processors, memory, disks, network and processes, in 24-bit colour.
+licence: Apache-2.0
+publish: yes

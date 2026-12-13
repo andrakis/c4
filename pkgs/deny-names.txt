@@ -1,0 +1,17 @@
+# Files that are never in any package, whatever pkgs/ says: registered or
+# private game data (plan-packages.md section 7). Case is ignored; * and ?
+# match as in a shell. mkpkg also refuses any file whose SHA-256 is in
+# --deny-hashes (on helios: ~/.config/c4pkg/private.sha256, hashes only).
+DARKWAR.*
+DUKE3D.GRP
+pak1.pak
+doom.wad
+doom2.wad
+tnt.wad
+plutonia.wad
+tyrian*.lvl
+tyrian.hdt
+tyrian*.shp
+*.tyr
+SW.GRP
+tyrian21.zip

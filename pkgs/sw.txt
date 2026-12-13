@@ -1,0 +1,21 @@
+from: games/sw
+package: sw
+arch: ix32
+files: sw.c4r LICENSE.TXT BUILDLIC.TXT
+group: games-3d
+summary: Shadow Warrior (JFShadowWarrior)
+description: JFShadowWarrior, compiled by c4lc. Plays 3D Realms' shareware
+ episode (sw-shareware) or your own SW.GRP from /home/sw.
+recommends: sw-shareware
+licence: GPL-2.0 (game); Build engine licence (BUILDLIC.TXT)
+publish: yes
+
+package: sw-shareware
+arch: all
+files: SWSW.GRP sw.rts
+version: 1.2
+summary: Shadow Warrior's shareware episode (SWSW.GRP)
+description: 3D Realms' shareware episode, version 1.2.
+recommends: sw
+licence: 3D Realms shareware: freely distributable unchanged
+publish: yes

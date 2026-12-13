@@ -1589,7 +1589,12 @@ C4IX needs c4m's traps and cycle interrupt, so `main` refuses any host whose
 3. `boot_report` writes what the machine has into the kernel log: the
    capability bits, the clock calibrated in cycles per millisecond, the
    kernel image's segments (libjs's loader says where, `C4IX_IMG_*`), the
-   drives, the mailbox, the display, the sound card and the timer.
+   drives, the mailbox, the display, the sound card and the timer. The
+   clock's rate (`klog_calibrate`, `console.c`) is the fastest of at least
+   eight 4 ms windows, and more until the two fastest agree (a second at
+   most): a host thread that takes the CPU away stops the cycles but not
+   the clock, so it can only make a window slow. It drives the log's
+   stamps and the CPU times `top`, System Monitor and `c4exporter` show.
 4. `kmem_init` takes the kernel arena (`sl4b.c`), one block for everything
    the kernel keeps for as long as it runs: slabs, the kernel task's and
    the idle tasks' stacks, the shared libraries' books. It comes first so

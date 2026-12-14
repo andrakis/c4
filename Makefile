@@ -1177,7 +1177,7 @@ C4SC_LEX_SWEEP := c4.c c4m.c c4l.c load-c4r.c $(SRCS)/c4th/c4th.c \
                   $(SRCS)/c4cc/asm-c4r.c $(SRCS)/c4dos/c4dos.c \
                   $(SRCS)/c4ix/vfs.c $(SRCS)/c4ix/sched.c \
                   $(SRCS)/c4or1k/cpu.c $(TESTS)/mandel.c $(TESTS)/tests.c \
-                  $(SRCS)/c4cc/c4cc.c
+                  $(SRCS)/c4cc/c4cc.c $(TESTS)/c4lc_octhex.c
 test-c4sc-lex: c4sc-host c4sp
 	./c4sc-host tokens $(TESTS)/c4lc_lex_sample.c > .c4sc_lex.txt
 	head -n -1 $(SRCS)/c4sp/tests/expected/c4lc-tokens.txt | cmp - .c4sc_lex.txt
@@ -1884,7 +1884,7 @@ C4FC_SPIKE := src/tests/hello.c src/c4fc/tests/spike1.c src/c4fc/tests/spike2.c 
 C4FC_LEX_SWEEP := c4.c c4m.c c4l.c load-c4r.c src/c4th/c4th.c \
                   src/c4cc/asm-c4r.c src/c4dos/c4dos.c src/c4ix/vfs.c \
                   src/c4ix/sched.c src/c4or1k/cpu.c src/tests/mandel.c \
-                  src/tests/tests.c
+                  src/tests/tests.c src/tests/c4lc_octhex.c
 
 # F3, the preprocessor sweep: <source>:<-I directory>. The twelve C4IX
 # modules are the bar the design named; the rest are there because a
@@ -4326,7 +4326,7 @@ test-c4lc-opassign: $(LC32_BIN) c4rlink32 libc-bare-objs
 PHONY += test-c4lc-opassign
 
 test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.c4r \
-           $(LC32_BIN) c4m32 c4rlink32 $(C4RDUMP) c4mp $(FW_C4R)
+           $(LC32_BIN) $(LC64_BIN) c4m32 c4rlink32 $(C4RDUMP) c4mp $(FW_C4R)
 	./c4sp src/c4sp/lisp/c4lc-tokens.lisp src/tests/c4lc_lex_sample.c | cmp - src/c4sp/tests/expected/c4lc-tokens.txt
 	./c4m load-c4r.c -- c4sp.c4r src/c4sp/lisp/c4lc-tokens.lisp src/tests/c4lc_lex_sample.c | cmp - src/c4sp/tests/expected/c4lc-tokens.txt
 	./c4sp src/c4sp/lisp/c4lc-tokens.lisp -count src/c4cc/c4cc.c | grep -q "^tokens [0-9]"
@@ -4442,8 +4442,9 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	# L10: -conforming escapes. The token golden is the tight check --
 	# it pins the lexer directly instead of a program's output. Then
 	# the runtime oracle, and then the SAME source WITHOUT the flag,
-	# which must still print the c4cc quirks: an opt-in flag that is
-	# always on is not opt-in, and nothing else would catch that.
+	# which must still print the c4cc quirks (\t 8, \r 10, \a a): an
+	# opt-in flag that is always on is not opt-in, and nothing else would
+	# catch that. Its octal and hex are C's in both (c4lc-design 14.20).
 	./c4sp src/c4sp/lisp/c4lc-tokens.lisp -conforming $(TESTS)/c4lc_lex_sample.c \
 		| cmp - src/c4sp/tests/expected/c4lc-tokens-conforming.txt
 	./c4sp src/c4sp/lisp/c4lc.lisp -conforming $(TESTS)/c4lc_esc.c .c4lc_b.c4r > /dev/null
@@ -4452,6 +4453,21 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-esc.txt
 	./c4sp src/c4sp/lisp/c4lc.lisp -O $(TESTS)/c4lc_esc.c .c4lc_b.c4r > /dev/null
 	./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-esc-quirks.txt
+	# Octal and hex escapes with and without -conforming (c4lc-design
+	# 14.20): C4IX's cc never passes the flag, and "\033[" was a NUL and
+	# then "33" there (raycast's colours). One to three octal digits, \0
+	# before a digit, \x in either case, run on or stopped, in strings,
+	# characters and an initializer. gcc's answers, the same at 32 and 64
+	# bits, from c4lc interpreted, compiled (c4sc-host) and at 32 bits
+	@for fl in "" "-O" "-conforming" "-O -conforming"; do \
+	   ./c4sp src/c4sp/lisp/c4lc.lisp $$fl $(TESTS)/c4lc_octhex.c .c4lc_b.c4r > /dev/null || exit 1; \
+	   ./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-octhex.txt || exit 1; \
+	   $(call lc64,) $$fl $(TESTS)/c4lc_octhex.c .c4lc_b.c4r > /dev/null || exit 1; \
+	   ./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-octhex.txt || exit 1; \
+	   $(call lc32,) $$fl $(TESTS)/c4lc_octhex.c .c4lc_b.c4r > /dev/null || exit 1; \
+	   ./c4m32 load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-octhex.txt || exit 1; \
+	   echo "  octal and hex escapes ok, gcc's answers at 32 and 64 bits: c4lc $$fl"; \
+	 done
 	# L8: object mode. -c leaves undefined prototypes as SYMBOL-typed
 	# patches with extern symbol entries for c4rlink. c4lc objects link
 	# with c4cc objects in either direction; an L7 struct program built

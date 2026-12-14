@@ -753,6 +753,8 @@ extern int klog_verbose;
 extern int klog_boot;
 extern int klog_cpms;          // cycles in a machine millisecond, once klog_calibrate has measured
 int klog_calibrate();
+extern int klog_cal_windows;   // the windows it measured, the fastest kept
+extern int klog_cal_steady;    // ... and whether its three fastest agreed
 int klog_copy(char *dst);      // the log into DST, KLOG_MAX bytes at least; its length
 enum { KLOG_MAX = 65536 };
 int con_is_booting();          // init has not started the shell yet

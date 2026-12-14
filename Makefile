@@ -3484,8 +3484,11 @@ test-pkgs-build: c4ix-pkgs
 	python3 -I tools/test-mkpkg.py $(PKG_ARGS)
 # pkg in C4IX (src/c4pc/test-pkg.sh): the packages on a disk, installed
 # into another with -R and onto the running system, refused where they
-# must be, removed; at 32 bits and at 64
-test-pkg: c4ix-pkgs c4pc-host c4pc-host64w .c4pc/bin/c4ix-pkg.c4r .c4pc/disk64.tar
+# must be, removed; at 32 bits and at 64. The CD part and the QEMU part
+# install from c4pc.iso's /pkgs, which pkgcheck holds to .c4pc/pkgs, and
+# the desktop part and the QEMU part boot .c4pc/disk.tar and the 32-bit
+# kernel, so all three are made first
+test-pkg: c4ix-pkgs c4pc-host c4pc-host64w .c4pc/bin/c4ix-pkg.c4r .c4pc/disk.tar .c4pc/kernel/c4ix32.c4r .c4pc/disk64.tar c4pc.iso
 	bash $(C4PC_SRC)/test-pkg.sh all
 # ... and from an HTTP repository (src/c4pc/test-pkg-net.sh): update, install
 # and upgrade over a QEMU user network from python3's http.server here

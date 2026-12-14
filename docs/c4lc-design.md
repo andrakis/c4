@@ -1107,7 +1107,11 @@ long` (960), the codes the parser makes only when `sys:wordsize` is 4.
 - **Not done:** `printf`'s `%lld` on a 32-bit host (a long long argument
   is pushed as two words, which the runtimes do not read yet); a long
   long constant expression (array sizes, `case`); a long long returned
-  through a function pointer. c4fc on a 32-bit host refuses `long long`
+  through a function pointer not declared to return one. A pointer declared
+  so has a signature type of its own (`p:newfnty`), as one returning a
+  double has, so the call passes the result's temporary as a direct call
+  does (2026-12-13: BearSSL's hash classes, docs/c4ix-tls.md). c4fc on a
+  32-bit host refuses `long long`
   instead of giving it 32 bits; its parity with c4lc is held at 64 bits,
   where long long is the word in both.
 - **Test:** `src/tests/c4lc_ll.c`, golden `c4lc-ll.txt` from gcc (the same

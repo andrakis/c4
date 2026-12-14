@@ -2171,7 +2171,9 @@ int main (int argc, char **argv) {
 	// Set defaults
 	spec = argv[0];
 	outfile = "a.c4r";
-	c4r_alloc = 256; // should be enough for everyone
+	// one entry for each file the command line can name (BearSSL is 294
+	// units, linked as members: tools/br-build.sh); 256 at least
+	c4r_alloc = argc > 256 ? argc : 256;
 	c4r_pos = 0;
 	cl_debug = cl_verbose = cl_libmode = cl_strip = cl_nomap = 0;
 	cl_gc = 1;

@@ -3534,14 +3534,16 @@ pkg-repo: c4ix-pkgs
 # account: rrsync) -- the new packages first, then INDEX.sig and INDEX, then
 # what no INDEX names taken away -- so that a reader never sees an INDEX
 # naming a package not there yet. Only on the user's word, as a push is.
+# only that key is offered (IdentitiesOnly): another the agent or ssh_config
+# offers first, such as the git mirror's, could log in to something else
 PKG_SSH ?= $(HOME)/.ssh/c4pkgs_lodestar
 pkg-publish: c4ix-pkgs
 	@[ -n "$(DEST)" ] || { echo "pkg-publish: DEST=USER@HOST:"; exit 1; }
 	@[ -n "$(PKG_SIGN)" ] && [ -f .c4pc/pkgs-public/INDEX.sig ] || { echo "pkg-publish: the INDEX is not signed (PKG_SIGN)"; exit 1; }
 	python3 -I tools/test-mkpkg.py $(PKG_ARGS) | tail -3
-	rsync -a -e 'ssh -i $(PKG_SSH)' --exclude /INDEX --exclude /INDEX.sig .c4pc/pkgs-public/ $(DEST)
-	rsync -a -e 'ssh -i $(PKG_SSH)' .c4pc/pkgs-public/INDEX.sig .c4pc/pkgs-public/INDEX $(DEST)
-	rsync -a -e 'ssh -i $(PKG_SSH)' --delete .c4pc/pkgs-public/ $(DEST)
+	rsync -a -e 'ssh -i $(PKG_SSH) -o IdentitiesOnly=yes' --exclude /INDEX --exclude /INDEX.sig .c4pc/pkgs-public/ $(DEST)
+	rsync -a -e 'ssh -i $(PKG_SSH) -o IdentitiesOnly=yes' .c4pc/pkgs-public/INDEX.sig .c4pc/pkgs-public/INDEX $(DEST)
+	rsync -a -e 'ssh -i $(PKG_SSH) -o IdentitiesOnly=yes' --delete .c4pc/pkgs-public/ $(DEST)
 	@echo "pkg-publish: $(DEST) has $$(grep -c '^name: ' .c4pc/pkgs-public/INDEX) packages"
 .PHONY: c4ix-pkgs test-pkgs-build test-pkg test-pkg-net pkg-repo pkg-publish
 c4pc.elf: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_SRC)/pc/pc.c $(C4PC_SRC)/pc/screen.c $(C4PC_SRC)/pc/sb16.c $(C4PC_SRC)/pc/hda.c $(C4PC_SRC)/pc/es137x.c $(C4PC_SRC)/pc/e1000.c $(C4PC_SRC)/pc/store.c $(C4PC_SRC)/pc/ata.c $(C4PC_SRC)/pc/acpi.c $(C4PC_SRC)/pc/ap.c $(C4PC_SRC)/pc/vmware.c $(C4PC_SRC)/pc/vbox.c $(C4PC_SRC)/pc/hv.c $(C4PC_SRC)/pc/aptramp.S $(C4PC_SRC)/pc/libc.c \

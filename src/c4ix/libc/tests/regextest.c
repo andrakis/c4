@@ -473,10 +473,12 @@ int main(int argc, char **argv) {
     k = chown("/tmp/regextest/m", 0, 0);
     n = lchown("/tmp/regextest/none", 0, 0);
     printf("files: chown %d, lchown missing %d", k, n);
+    // mknod of a FIFO (010666): C4IX has them (plan-basics F6)
     k = mknod("/tmp/regextest/f", 4534, 0);
-    e = errno;
+    e = stat("/tmp/regextest/f", &st) == 0 && S_ISFIFO(st.st_mode);
+    unlink("/tmp/regextest/f");
     n = utimes("/tmp/regextest/m", 0);
-    printf(", mknod %d %s, utimes %d\n", k, e == ENOSYS ? "ENOSYS" : "?", n);
+    printf(", mknod %d %s, utimes %d\n", k, e ? "fifo" : "?", n);
     pw = getpwnam("root");
     k = pw != 0;
     n = pw ? pw->pw_uid : -1;
@@ -484,10 +486,11 @@ int main(int argc, char **argv) {
     printf("files: getpwnam root %d uid %d, getpwuid 0 %s", k, n, pw ? pw->pw_name : "-");
     printf(", getpwnam nobody %d\n", getpwnam("nobody") != 0);
 
-    // the editors' (E2): a file's times, which C4IX keeps to the second
-    // and lets no program set, and C4IX's own limits and widths
+    // the editors' (E2): a file's times (C4IX's own since plan-basics F2,
+    // their nanoseconds within a second), and C4IX's own limits and widths
     stat("/tmp/regextest/m", &st);
-    printf("files: st_mtim %d %d, atim %d, ctim %d", st.st_mtim.tv_sec == st.st_mtime, (int)st.st_mtim.tv_nsec,
+    printf("files: st_mtim %d %d, atim %d, ctim %d", st.st_mtim.tv_sec == st.st_mtime,
+           st.st_mtim.tv_nsec >= 0 && st.st_mtim.tv_nsec < 1000000000,
            st.st_atim.tv_sec == st.st_atime, st.st_ctim.tv_sec == st.st_ctime);
     k = utime("/tmp/regextest/m", 0);
     n = utime("/tmp/regextest/none", 0);

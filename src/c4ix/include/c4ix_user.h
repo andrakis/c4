@@ -27,12 +27,21 @@ enum {
     SYS_DISPLAY = 240, SYS_AFFINITY = 242, SYS_NICE = 243, SYS_IOPERM = 244, SYS_MAPFROM = 245, SYS_RELAZY = 246,
     SYS_FDGIVE = 247, SYS_LSEEK64 = 256, SYS_FORK = 273, SYS_NOCLDWAIT = 274, SYS_FCHDIR = 275, SYS_CHROOT = 276,
     SYS_HOSTNAME = 277, SYS_GETRANDOM = 278, SYS_CLOCK = 279, SYS_WINSZ = 280, SYS_TTY = 281, SYS_TASKARGS = 282,
-    SYS_READLINK = 272, SYS_SYMLINK = 284, SYS_LSTAT = 285, SYS_REALPATH = 286,
+    SYS_READLINK = 272, SYS_SYMLINK = 284, SYS_LSTAT = 285, SYS_REALPATH = 286, SYS_UTIME = 287,
+    SYS_UMASK = 288, SYS_CHOWN = 289, SYS_FDPATH = 290, SYS_MKNOD = 291,
     SYS_CRED = 300
 };
 // SYS_CRED's operations (c4ix.h; plan-users.md U1)
 enum { CR_ID = 0, CR_GET = 1, CR_SETRESUID = 2, CR_SETRESGID = 3, CR_GETGROUPS = 4, CR_SETGROUPS = 5,
        CR_NGROUPS = 32 };
+// F3 (docs/c4ix-files.md): uopen3's and umkdir2's MODE carries this, to say
+// there is one (the task's umask is taken off it); uchown's FLAGS: UT_FD,
+// UT_NOFOLLOW, as uutime's
+enum { UMODE_GIVEN = 65536 };
+// uutime's words, for each of the two times (access, then modification):
+// the seconds given, the date now, or left as it is; FLAGS 1 PATH is an fd
+// ((char *)fd), 2 a symbolic link at the end not followed
+enum { UT_SET = 0, UT_NOW = 1, UT_OMIT = 2, UT_FD = 1, UT_NOFOLLOW = 2 };
 // A terminal's size as ioctl gives it, libc's numbers and struct
 // (sys/ioctl.h has the same, behind the same guard)
 #ifndef __C4IX_WINSIZE
@@ -55,8 +64,11 @@ void udisplay_give();
 // ST_SIZE_LO and ST_SIZE_HI: the size whole, 32 bits each, for a disk's
 // file past 2 GB (a kernel built with C4IX_LFS: docs/c4ix-lfs.md); ask
 // for ST_WORDS to have them
+// ST_WTIME, ST_ATIME, ST_CTIME: its times, seconds since 1970 UTC, 0 where
+// not known (docs/c4ix-files.md); ST_MTIME is the order of changes
 enum { ST_TYPE = 0, ST_SIZE = 1, ST_PROG = 2, ST_MTIME = 3, ST_INO = 4,
-       ST_NLINK = 5, ST_MODE = 6, ST_DEV = 7, ST_SIZE_LO = 8, ST_SIZE_HI = 9, ST_WORDS = 10 };
+       ST_NLINK = 5, ST_MODE = 6, ST_DEV = 7, ST_SIZE_LO = 8, ST_SIZE_HI = 9,
+       ST_WTIME = 10, ST_ATIME = 11, ST_CTIME = 12, ST_UID = 13, ST_GID = 14, ST_WORDS = 15 };
 enum { UWNOHANG = 1 };
 // taskinfo record, in order: id, parent, state, privs, nsyscalls,
 // ntraps, cycles, then a 16-byte name
@@ -216,6 +228,30 @@ enum { UREADDIR_KINDS = 0x40000000 };
 int  ulstat2(char *path, int *out, int n);
 int  ureadlink(char *path, char *buf, int len);
 int  urealpath(char *path, char *buf, int len);
+// a file's times: TV {atime, how, mtime, how} (UT_*); 0, or -errno
+int  uutime(char *path, int *tv, int flags);
+// the date set: TS {seconds since 1970, nanoseconds}; 0, or -1
+int  uclockset(int *ts);
+// modes and owners (F3): open, a file O_CREAT makes having MODE (with
+// UMODE_GIVEN); mkdir so; the task's umask (-1 asks it alone), the old one;
+// a file's mode by fd; its owner and group (-1 leaves one), by path or fd
+int  uopen3(char *path, int flags, int mode);
+int  umkdir2(char *path, int mode);
+int  uumask(int mask);
+int  uchmod(char *path, int mode);
+int  ufchmod(int fd, int mode);
+int  uchown(char *path, int uid, int gid, int flags);
+// the path of what FD is open on (F4): its length, or -errno
+int  ufdpath(int fd, char *buf, int len);
+// a FIFO made at PATH (F6): MODE its permission bits; 0, or -errno
+int  umkfifo(char *path, int mode);
+// S seconds since 1970 UTC as the calendar's: F[0] year, [1] month (1-12),
+// [2] day, [3] hour, [4] minute, [5] second, [6] weekday (0 Sunday).
+// Unsigned: dates to 2106
+void ucivil(int s, int *f);
+// a date as text to its seconds since 1970 UTC: "@SECS", "YYYY-MM-DD",
+// "YYYY-MM-DD HH:MM", "YYYY-MM-DD HH:MM:SS" (or a T between); -1 if not one
+int  uparsedate(char *s);
 int  uftruncate(int fd, int len);
 char **uenviron();                         // the environment uexecve gave this task, or 0
 int  uenviron_set(char **env);             // ... a copy of ENV instead, what spawn hands on from now (-1: no memory)

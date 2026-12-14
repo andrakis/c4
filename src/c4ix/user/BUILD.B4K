@@ -236,6 +236,18 @@ DEPS $(OUT)/user/ln.c4o : src/c4ix/user/ln.c $(U)
 RUN $(LC) src/c4ix/user/ln.c $(OUT)/user/ln.c4o
 DEPS $(OUT)/bin/c4ix-ln.c4r : $(OUT)/user/ln.c4o $(LIBC)
 RUN c4rlink $(OUT)/user/ln.c4o -l $(LIBC) -o $(OUT)/bin/c4ix-ln.c4r
+DEPS $(OUT)/user/touch.c4o : src/c4ix/user/touch.c $(U)
+RUN $(LC) src/c4ix/user/touch.c $(OUT)/user/touch.c4o
+DEPS $(OUT)/bin/c4ix-touch.c4r : $(OUT)/user/touch.c4o $(LIBC)
+RUN c4rlink $(OUT)/user/touch.c4o -l $(LIBC) -o $(OUT)/bin/c4ix-touch.c4r
+DEPS $(OUT)/user/mkfifo.c4o : src/c4ix/user/mkfifo.c $(U)
+RUN $(LC) src/c4ix/user/mkfifo.c $(OUT)/user/mkfifo.c4o
+DEPS $(OUT)/bin/c4ix-mkfifo.c4r : $(OUT)/user/mkfifo.c4o $(LIBC)
+RUN c4rlink $(OUT)/user/mkfifo.c4o -l $(LIBC) -o $(OUT)/bin/c4ix-mkfifo.c4r
+DEPS $(OUT)/user/sntp.c4o : src/c4ix/user/sntp.c $(U) src/c4ix/include/c4ix_net.h
+RUN $(LC) src/c4ix/user/sntp.c $(OUT)/user/sntp.c4o
+DEPS $(OUT)/bin/c4ix-sntp.c4r : $(OUT)/user/sntp.c4o $(LIBC)
+RUN c4rlink $(OUT)/user/sntp.c4o -l $(LIBC) -o $(OUT)/bin/c4ix-sntp.c4r
 DEPS $(OUT)/user/date.c4o : src/c4ix/user/date.c $(U)
 RUN $(LC) src/c4ix/user/date.c $(OUT)/user/date.c4o
 DEPS $(OUT)/bin/c4ix-date.c4r : $(OUT)/user/date.c4o $(LIBC)

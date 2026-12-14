@@ -3589,7 +3589,8 @@ DB_SRCS := third_party/dropbear/FILES third_party/dropbear/localoptions.h third_
 # ... and OpenSSH's sftp-server's (S7)
 SFTP_SRCS := third_party/openssh/FILES $(shell find third_party/openssh -name "*.[ch]")
 .c4pc/disk64.tar: c4ix.c4r c4sc.c4r c4cc cpp.c4r c4ke.c4r $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) $(C4PC_SRC)/disk64.sh $(C4PC_D64_SRCS) $(DB_SRCS) tools/db-build.sh \
-                  $(SFTP_SRCS) tools/sftp-build.sh $(wildcard ports/*/c4-images.sh ports/*/*.[ch])
+                  $(SFTP_SRCS) tools/sftp-build.sh $(wildcard ports/*/c4-images.sh ports/*/*.[ch]) \
+                  third_party/busybox/FILES $(wildcard third_party/busybox/*/*.[ch] third_party/busybox/*/*/*.[ch])
 	bash $(C4PC_SRC)/disk64.sh
 	tar --format=ustar --sort=name -C .c4pc/disk64 -cf $@ .
 
@@ -3603,7 +3604,7 @@ C4PC.COM: $(C4PC_SRC)/dos/start.S $(C4PC_SRC)/dos/c4pcload.c $(C4PC_SRC)/dos/com
 # C4IX's programs this tree has that a C4PC_IMAGES built from another may
 # not (mount, umount, df, cp: the CD's), built as build-images.sh builds
 # them, and laid on the boot disk over its own, named in its manifest's BIN_ALL
-C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot install cc nice pin hostcp top vm detach eject ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter ln ls
+C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot install cc nice pin hostcp top vm detach eject ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter ln ls touch sntp mkfifo
 # vmd is vm under another name (its argv[0]: autostart)
 .c4pc/bin/c4ix-vmd.c4r: .c4pc/bin/c4ix-vm.c4r
 	cp $< $@
@@ -3872,6 +3873,33 @@ PHONY += test-c4ix-mv
 test-c4ix-links: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-links.sh
 PHONY += test-c4ix-links
+# file times and the date set (test-c4ix-times.sh, which test-c4pc runs too;
+# docs/c4ix-files.md F2): a Linux-dated disk, touch, ls -l, date -s, 32 and
+# 64 bits; debugfs and e2fsck check the disk. SNTP is test-c4pc-outside's
+test-c4ix-times: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-times.sh
+PHONY += test-c4ix-times
+# modes and owners, stored and said (test-c4ix-modes.sh, which test-c4pc
+# runs too; docs/c4ix-files.md F3): umask, chmod's twelve bits, chown, on a
+# disk and in the RAM, 32 and 64 bits; debugfs and e2fsck check the disk
+test-c4ix-modes: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-modes.sh
+PHONY += test-c4ix-modes
+# FIFOs (test-c4ix-fifo.sh, which test-c4pc runs too; docs/c4ix-files.md F6):
+# a reader and a writer through one, on a disk and in the RAM, 32 and 64 bits
+test-c4ix-fifo: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-fifo.sh
+PHONY += test-c4ix-fifo
+# locks (test-c4ix-locks.sh, which test-c4pc runs too; docs/c4ix-files.md
+# F7): Busybox's flock, one holder and one in its way, 32 and 64 bits
+test-c4ix-locks: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-locks.sh
+PHONY += test-c4ix-locks
+# /proc/N (test-c4ix-procpid.sh, which test-c4pc runs too; docs/c4ix-files.md
+# F8): ls /proc, /proc/self, Busybox's ps, pgrep, pidof and pkill, 32 and 64 bits
+test-c4ix-procpid: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-procpid.sh
+PHONY += test-c4ix-procpid
 
 # test-vt (docs/c4ix-terminal.md): one script of escape sequences
 # (src/tests/vt/script.mjs), every one the c4ix terminfo entry names, fed to
@@ -4098,7 +4126,7 @@ C4IX_PROGS := c4ix-hello.c4r c4ix-uhello.c4r c4ix-echo.c4r c4ix-wc.c4r \
               c4ix-spin.c4r c4ix-pin.c4r c4ix-nice.c4r c4ix-fmt.c4r c4ix-gui.c4r c4ix-desktop.c4r \
               c4ix-b4ke.c4r c4ix-cc.c4r c4ix-dmesg.c4r c4ix-free.c4r c4ix-mount.c4r c4ix-umount.c4r \
               c4ix-df.c4r c4ix-cp.c4r c4ix-mkfs.c4r c4ix-chmod.c4r \
-              c4ix-shutdown.c4r c4ix-reboot.c4r c4ix-install.c4r c4ix-hostname.c4r c4ix-stty.c4r c4ix-ln.c4r $(C4IX_ARC_PROGS)
+              c4ix-shutdown.c4r c4ix-reboot.c4r c4ix-install.c4r c4ix-hostname.c4r c4ix-stty.c4r c4ix-ln.c4r c4ix-touch.c4r c4ix-sntp.c4r c4ix-mkfifo.c4r $(C4IX_ARC_PROGS)
 # test-c4pc64.sh's (c4pc64-test-deps, above): the programs, and the
 # library ls loads beside them
 c4pc64-progs: $(C4IX_PROGS) libc4ix.c4s

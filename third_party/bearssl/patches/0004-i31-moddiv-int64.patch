@@ -1,0 +1,25 @@
+C4IX: at 64 bits c4lc's int64_t is its word-sized int, and against a
+uint32_t that int gives a uint32_t (docs/c4lc-design.md 14.2, a
+documented deviation), where C gives int64_t. moddiv's sign fix-up
+multiplied pa, pb, qa and qb by a uint32_t, so a negative one came back
+as its low 32 bits, zero-extended: every RSA i31 key at 64 bits was
+wrong, and br_rsa_i31_compute_pubexp gave 0. The casts give C's
+answer under both compilers.
+
+--- a/src/int/i31_moddiv.c
++++ b/src/int/i31_moddiv.c
+@@ -465,10 +465,10 @@
+ 		 * Replace a and b with new values a' and b'.
+ 		 */
+ 		r = co_reduce(a, b, len, pa, pb, qa, qb);
+-		pa -= pa * ((r & 1) << 1);
+-		pb -= pb * ((r & 1) << 1);
+-		qa -= qa * (r & 2);
+-		qb -= qb * (r & 2);
++		pa -= pa * (int64_t)((r & 1) << 1);
++		pb -= pb * (int64_t)((r & 1) << 1);
++		qa -= qa * (int64_t)(r & 2);
++		qb -= qb * (int64_t)(r & 2);
+ 		co_reduce_mod(u, v, len, pa, pb, qa, qb, m + 1, m0i);
+ 	}
+ 

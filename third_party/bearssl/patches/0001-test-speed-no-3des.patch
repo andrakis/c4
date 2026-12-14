@@ -1,0 +1,20 @@
+c4lc has no preprocessing numbers: STU(3des_tab_cbcenc) reaches ## as
+the number 3 and a name, and test_speed's table no longer compiles.
+C4IX's TLS offers no DES, so 3DES's four timings are left out.
+
+--- a/test/test_speed.c	2026-12-13 06:28:30.806759778 +0000
++++ b/test/test_speed.c	2026-12-13 06:28:30.808759836 +0000
+@@ -1634,13 +1634,9 @@
+ 
+ 	STU(des_tab_cbcenc),
+ 	STU(des_tab_cbcdec),
+-	STU(3des_tab_cbcenc),
+-	STU(3des_tab_cbcdec),
+ 
+ 	STU(des_ct_cbcenc),
+ 	STU(des_ct_cbcdec),
+-	STU(3des_ct_cbcenc),
+-	STU(3des_ct_cbcdec),
+ 
+ 	STU(chacha20_ct),
+ 	STU(chacha20_sse2),

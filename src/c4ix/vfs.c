@@ -821,6 +821,15 @@ char *vfs_malloc(int n) {
 // filled, and doubling asked for one block twice the file's size. A
 // second 44 MB file, or a cp of one, stopped at 32 MB ("no room") with
 // two thirds of the memory free (2026-12-09, duke3d.grp over FTP).
+//
+// A file's first buffer is just what its first write asks for (64 bytes
+// at least): a file written whole in one write, as an archive's are
+// (archive.c arc_untar), is its size and no more, and one written a
+// piece at a time doubles from there. Doubled from 64 bytes, the root
+// archive's 1,920 files, 29,997 KB, held 38,374 KB, and vn_trim at their
+// close gives back only 64 KB or more: 8 MB of test-c4ix-swap's 48 MB
+// machine was slack, and on two CPUs the heap's biggest block came within
+// 50 KB of c4sc's 1,445 KB of code (cc "out of memory loading /bin/c4sc").
 enum { VN_STEP = 1048576, VN_ROUND = 65535 };
 static int vn_grow(struct vnode *vn, int need) {
     char *nd;
@@ -829,7 +838,8 @@ static int vn_grow(struct vnode *vn, int need) {
     if (vn->cap >= need) return 1;
     if (vn->backed) vn_unback(vn);
     cap = vn->cap ? vn->cap : 64;
-    if (need <= VN_STEP) { while (cap < need) cap = cap * 2; }
+    if (!vn->cap) { if (cap < need) cap = need; }
+    else if (need <= VN_STEP) { while (cap < need) cap = cap * 2; }
     else if (need < 1073741824) cap = (need + need / 4 + VN_ROUND) & ~VN_ROUND;
     else cap = need;
     nd = vfs_malloc(cap);
@@ -846,7 +856,8 @@ static int vn_grow(struct vnode *vn, int need) {
 // A RAM file's buffer given back down to its bytes and a page past them,
 // once its last writer has closed it and nobody else has it open
 // (file_unref). A buffer grows by doubling (vn_grow), so a file written
-// whole could hold nearly twice its size for as long as it was there: the
+// a piece at a time could hold nearly twice its size for as long as it
+// was there (one written whole in one write is its size already): the
 // tree unpacked into RAM held 38 MB for 27 MB of files, and the kernel's
 // own image in /build, past 1 MB since its terminals (docs/c4ix-ssh.md,
 // S1), a buffer of 2 MB -- the 2 MB test-c4ix-swap's machine went short

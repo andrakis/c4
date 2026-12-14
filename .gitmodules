@@ -85,5 +85,6 @@
 	update = none
 [submodule "ncurses"]
 	path = ports/ncurses
-	url = /home/code/git/ports/c4-ncurses
+	url = git@github.com:andrakis/c4-ncurses.git
 	branch = c4
+	update = none

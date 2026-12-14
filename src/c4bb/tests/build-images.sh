@@ -621,7 +621,7 @@ done
 PORTS=$(for p in ports/*/c4-images.sh; do if [ -f "$p" ]; then dirname "$p"; fi; done)
 for p in $PORTS; do . $p/c4-images.sh c4ix; done
 for p in $(sed -n "s|^[[:space:]]*path = ports/||p" .gitmodules); do
-    [ -f ports/$p/c4-images.sh ] || rm -f $DISK/c4ix-$p.c4r $DISK/c4ix-$p-*.c4r
+    [ -f ports/$p/c4-images.sh ] || rm -f $DISK/c4ix-$p.c4r $DISK/c4ix-$p-*
 done
 
 # ... and with no C4IX under them: the bare machine, and C4DOS (c4's bare

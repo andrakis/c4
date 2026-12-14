@@ -13,7 +13,8 @@
 # Busybox's mv (/bin/busybox, through libc's rename()) the same way: into a
 # directory, in place, over a file, from the RAM, disk to disk, onto the
 # RAM, and a directory into itself refused. Then e2fsck finds nothing
-# wrong with either disk (".." entries, link counts), and debugfs finds
+# wrong with either disk (".." entries, link counts, and the blocks of
+# extended attributes that names which went had: freed), and debugfs finds
 # each name where it went with its bytes.
 #
 # The kernel and shell are this tree's (MV_IMAGES, default src/c4bb/images):
@@ -38,6 +39,15 @@ echo zed > $W/src/dd/deep/z.txt; echo bbin > $W/src/bbd/in/x.txt
 echo hello > $W/src2/hello.txt; echo bbx > $W/src2/bbx.txt; echo bbq > $W/src2/bbd2/in/q.txt
 mke2fs -q -t ext2 -b 1024 -d $W/src $W/disk.img 4M
 mke2fs -q -t ext2 -b 1024 -d $W/src2 $W/disk2.img 2M
+# blocks of extended attributes, as mke2fs -d gives every file on a share
+# with ACLs (talos runs this in helios's tree over NFS: system.nfs4_acl):
+# on names that go (replaced, moved off the disk: freed with them) and on
+# f1.txt, which only moves (kept)
+head -c 200 /dev/zero | tr '\0' x > $W/ea.val
+for f in /f1.txt /f3.txt /old.txt /oldb.txt /xb.txt /dd /dd/deep/z.txt /bbd; do debugfs -w -R "ea_set -f $W/ea.val $f user.c4test" $W/disk.img > /dev/null 2>&1; done
+for f in /hello.txt /bbx.txt; do debugfs -w -R "ea_set -f $W/ea.val $f user.c4test" $W/disk2.img > /dev/null 2>&1; done
+eas=$(for f in /f3.txt /old.txt /oldb.txt /xb.txt /dd /dd/deep/z.txt /bbd; do debugfs -R "stat $f" $W/disk.img 2> /dev/null | sed -n 's/^File ACL: \([1-9][0-9]*\).*/\1/p'; done)
+eas2=$(for f in /hello.txt /bbx.txt; do debugfs -R "stat $f" $W/disk2.img 2> /dev/null | sed -n 's/^File ACL: \([1-9][0-9]*\).*/\1/p'; done)
 # (cat /tmp/... after each move off the disk: what is there, or an error)
 printf '%s\n' 'mount hd0 /mnt/a' 'cd /mnt/a' \
   'mv f1.txt sub' 'mv f2.txt sub/' 'mv f3.txt sub/g3.txt' 'mv sub/g3.txt sub/h3.txt' \
@@ -89,6 +99,14 @@ has /sub/bbt.txt bbt && ! grep -qxF bbt $o && ok "busybox mv: a file from the RA
 has2 /bbd/in/x.txt bbin && gone /bbd && ok "busybox mv: a directory from one disk onto another, copied whole and gone" || bad "busybox mv of a directory disk to disk"
 grep -qxF bbx $o && gone2 /bbx.txt && ok "busybox mv: a file off a disk onto the RAM" || bad "busybox mv off a disk onto the RAM"
 grep -qF "mv: can't rename '/mnt/b/bbd2'" $o && has2 /bbd2/in/q.txt bbq && ok "busybox mv: a directory into itself refused, and left" || bad "busybox mv of a directory into itself"
+# (one left behind is a block e2fsck finds marked but no inode's; one
+# freed may already be a later file's, so they are not looked at here)
+if [ "$(echo $eas $eas2 | wc -w)" = 9 ]; then
+  ok "9 names that go had blocks of extended attributes (e2fsck below: each freed)"
+  dbg "ea_get /sub/f1.txt user.c4test" | grep -q xxxx && ok "a file moved on the disk keeps its extended attributes" || bad "the moved file's extended attributes"
+else
+  echo "  skip  extended attributes (debugfs has no ea_set: $(echo $eas $eas2 | wc -w) of 9 made)"
+fi
 e2fsck -fn $W/disk.img > $W/fsck.txt 2>&1 && ok "e2fsck finds nothing wrong with the disk" || { bad "e2fsck on the disk"; tail -8 $W/fsck.txt; }
 e2fsck -fn $W/disk2.img > $W/fsck2.txt 2>&1 && ok "e2fsck finds nothing wrong with the second disk" || { bad "e2fsck on the second disk"; tail -8 $W/fsck2.txt; }
 [ $fail = 0 ] || { echo "  (C4IX's session: $o)"; exit 1; }

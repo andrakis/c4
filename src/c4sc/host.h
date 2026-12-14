@@ -58,6 +58,7 @@ int *sc_call_named (char *name, int *args) {
 // follows and agrees, and in the object one c4lc -c turns each into an
 // extern symbol for c4rlink.
 extern int *L_lex_58conforming;
+extern int *L_lex_58cnums;               // -conforming literals: C's types (c4lc-design 14.19)
 extern int *L_lex_58pp;
 extern int *L_lex_58locs;               // tokens keep their files, and the files are listed (always, E1)
 extern int *L_lex_58srcmap;             // -g: the files' sizes and CRCs too

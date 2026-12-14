@@ -20,6 +20,13 @@
 #     /etc/shadow-locked with root locked ("*"), as the images have it.
 # The checks:
 #   - ssh root@ 'echo hi; exit 3' prints hi and ends with status 3;
+#   - the key exchange (S8): ssh -v's own choice is mlkem768x25519-sha256,
+#     with no warning about post-quantum key exchange; sntrup761x25519-sha512
+#     when it is asked for; curve25519-sha256 still taken from a client that
+#     asks for nothing else. Each login's time, at 200 MHz. (Ubuntu's
+#     OpenSSH 10.2p1 prints no such warning even against a server with no
+#     post-quantum kex; upstream's 10.2p1 does, and not here: checked by
+#     hand, docs/c4ix-ssh.md S8.)
 #   - ssh root@ 'echo "a  b" c; ...' prints "a  b c": sh's quotes, and $HOME
 #     inside words and double quotes, not in single ones;
 #   - sftp (S7, the sftp subsystem: /bin/sftp-server at this word size):
@@ -27,10 +34,13 @@
 #   - two connections that have not logged in are all Dropbear takes
 #     (MAX_UNAUTH_CLIENTS 2): a third is closed with no greeting;
 #   - ssh-pty.py: ssh -tt on a pty, the shell's TERM, HOME, SSH_TTY and
-#     SSH_CONNECTION, ls, a key line pasted as sshd add 'LINE' arriving
-#     whole, a paste of two lines with a quote open across them, the size
+#     SSH_CONNECTION, ls, the shell's line editor (arrows, history,
+#     Ctrl-keys, a line wider than the terminal), a key line pasted as
+#     sshd add 'LINE' arriving whole, a paste of two lines with a quote open across them, the size
 #     (stty, top, resized under top), btop (ports/btop) in 24-bit colour
-#     with braille and resized under it, Ctrl+C on spin with the prompt back,
+#     with braille and resized under it, raycast built by C4IX's cc (no
+#     -conforming) with its 256-colour SGRs whole, Ctrl+C on spin with the
+#     prompt back,
 #     exit 5;
 #   - a wrong password is refused, three times and no more (MAX_AUTH_TRIES);
 #   - root locked (/etc/shadow-locked copied over /etc/shadow by a login):
@@ -122,6 +132,37 @@ machine () {
   [ $st = 3 ] && ok "$bits: ... and ends with status 3 (the login and command took $secs s)" || bad "$bits: status $st"
   echo "$bits ${secs}" >> $W/login-times.txt
 
+  # the key exchange (S8): ssh's own order, then each hybrid and the plain
+  # curve asked for alone. Without LogLevel=ERROR (the last of SSHO), which
+  # would hide OpenSSH's post-quantum warning; -v names the kex chosen. On
+  # a terminal, as script(1) gives it one, as a user's would be.
+  local kx want e ko cmd
+  for kx in default sntrup761x25519-sha512 curve25519-sha256; do
+    C4_TRIES=$m/tries-k$kx C4_PW=$PW
+    want=$kx; [ $kx = default ] && want=mlkem768x25519-sha256
+    ko=(); [ $kx = default ] || ko=(-o KexAlgorithms=$kx)
+    e=$m/kex-$kx.txt
+    cmd=$(printf '%q ' ssh -v "${SSHO[@]:0:${#SSHO[@]}-2}" "${ko[@]}" -o NumberOfPasswordPrompts=1 root@127.0.0.1 'echo kex-ran')
+    s=$(date +%s.%N)
+    script -q -e -c "$cmd" $e < /dev/null > /dev/null 2>&1
+    st=$?
+    secs=$(awk "BEGIN { printf \"%.1f\", $(date +%s.%N) - $s }")
+    if [ $st != 0 ] || ! grep -aq '^kex-ran' $e; then
+      bad "$bits: kex $kx: status $st"; grep -a -i 'kex: \|error\|disconnect' $e | tail -4; continue
+    fi
+    if ! tr -d '\r' < $e | grep -aq "kex: algorithm: $want\$"; then
+      bad "$bits: kex $kx: $(grep -a 'kex: algorithm:' $e | head -1), not $want"; continue
+    fi
+    if [ $kx = curve25519-sha256 ]; then
+      ok "$bits: curve25519-sha256 asked for alone is still taken ($secs s)"
+    elif grep -aq 'post-quantum' $e; then
+      bad "$bits: kex $want: ssh still warns: $(grep -a 'post-quantum' $e | head -1)"
+    else
+      ok "$bits: ssh's $([ $kx = default ] && echo "own choice" || echo "kex asked for") is $want, with no post-quantum warning ($secs s)"
+    fi
+    echo "$bits $want $secs" >> $W/kex-times.txt
+  done
+
   # quotes through ssh host CMD (sh -c): a word with two spaces in it, $
   # inside words and quotes, a quoted $ and ;
   C4_TRIES=$m/tries-q C4_PW=$PW
@@ -201,7 +242,7 @@ EOF
   # what Dropbear said on the console
   tr -d '\r' < $m/console.out > $m/console.txt
   n=$(grep -ac "Password auth succeeded for 'root'" $m/console.txt)
-  [ "$n" = 5 ] && ok "$bits: the console has 5 password logins" || bad "$bits: the console has $n password logins, not 5"
+  [ "$n" = 8 ] && ok "$bits: the console has 8 password logins" || bad "$bits: the console has $n password logins, not 8"
   n=$(grep -ac "Bad password attempt for 'root'" $m/console.txt)
   [ "$n" -ge 3 ] && ok "$bits: ... and $n bad password attempts" || bad "$bits: $n bad password attempts on the console"
   grep -aE "Exit \(|Early exit|exit before auth|Max auth" $m/console.txt | head -8 | sed 's/^/        /'
@@ -227,7 +268,7 @@ nommu () {
     ok "no MMU: dropbear says it needs the MMU, and ends" || { bad "no MMU: $(grep -a -i 'fork\|dropbear' $m/console.txt | head -3)"; }
 }
 
-rm -f $W/login-times.txt
+rm -f $W/login-times.txt $W/kex-times.txt
 for b in ${SSH_BITS:-32 64}; do
   case $b in
   32) machine 32 ./c4pc-host $IMAGES/c4ix32.c4r $IMAGES/disk 7431 7430; nommu ;;
@@ -235,5 +276,6 @@ for b in ${SSH_BITS:-32 64}; do
   esac
 done
 [ -f $W/login-times.txt ] && echo "  login and command (echo hi), seconds: $(tr '\n' ' ' < $W/login-times.txt)"
+[ -f $W/kex-times.txt ] && echo "  login and command by key exchange (bits kex seconds): $(paste -sd ',' $W/kex-times.txt | sed 's/,/, /g')"
 [ -z "${SSH_KEEP:-}" ] && [ $fail = 0 ] && rm -rf $W/m32/disk $W/m64/disk $W/nommu/disk
 [ $fail = 0 ] && echo "test-ssh: OK" || { echo "test-ssh: FAILED (the machines' output: $W)"; exit 1; }

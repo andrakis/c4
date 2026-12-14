@@ -2368,7 +2368,22 @@ c4tui-demo32.c4r: $(LC32_BIN) $(C4LC_LISP) src/c4tui/c4tui.c src/c4tui/demo.c
 	$(call lc32,-R) -O -conforming -P -I src/c4tui \
 		src/c4tui/demo.c $@ > /dev/null
 
-test-c4tui: $(C4M) c4tui-demo.c4r c4tui-demo32.c4r
+# The widgets an installer's screens are made of (check list, marks, a
+# choice, a progress bar, wrapped text), and the same program on C4IX:
+# -D TUI_C4IX has c4tui.c take its terminal from c4tui-ix.c (the console's
+# raw keys, a pty's termios, one write a frame)
+c4tui-widgets.c4r: $(LC64_BIN) $(C4LC_LISP) src/c4tui/c4tui.c src/c4tui/widgets.c
+	$(call lc64,) -O -conforming -P -I src/c4tui \
+		src/c4tui/widgets.c $@ > /dev/null
+c4tui-widgets32.c4r: $(LC32_BIN) $(C4LC_LISP) src/c4tui/c4tui.c src/c4tui/widgets.c
+	$(call lc32,-R) -O -conforming -P -I src/c4tui \
+		src/c4tui/widgets.c $@ > /dev/null
+c4ix-tuiwidgets.c4r: $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) libc4ix.c4l src/c4tui/c4tui.c src/c4tui/c4tui-ix.c src/c4tui/widgets.c
+	$(call lc64,) -O -c -D TUI_C4IX -I $(C4IX_SRC)/include -I src/c4tui src/c4tui/widgets.c .c4ix_u_tuiwidgets.c4o > /dev/null
+	$(C4RLINK) .c4ix_u_tuiwidgets.c4o libc4ix.c4l -o $@
+	rm -f .c4ix_u_tuiwidgets.pp.c .c4ix_u_tuiwidgets.c4o
+
+test-c4tui: $(C4M) c4tui-demo.c4r c4tui-demo32.c4r c4tui-widgets.c4r c4tui-widgets32.c4r c4ix.c4r c4ix-tuiwidgets.c4r
 	printf '\033OQ\r\033' > .c4tui_keys
 	$(C4M) load-c4r.c -- c4tui-demo.c4r < .c4tui_keys | cmp - src/c4tui/tests/expected/demo.txt
 	# The same program on the breadboard, byte for byte -- the library
@@ -2376,6 +2391,13 @@ test-c4tui: $(C4M) c4tui-demo.c4r c4tui-demo32.c4r
 	node src/c4bb/sim/cli.js c4tui-demo32.c4r < .c4tui_keys | cmp - src/c4tui/tests/expected/demo.txt
 	# and the flush really is incremental
 	$(C4M) load-c4r.c -- c4tui-demo.c4r < .c4tui_keys | awk 'NR==2 { exit !(length($$0) < 600) }'
+	@# the widgets: ticks, groups folded and opened, marks, a choice, a bar
+	printf '\033[B \033[B \033[B\033[B \033[B\033[B \033[B\033[C\033[B \033[A\033[A\033[A\033[A\033[A \t\033[C\tV\033[BD\033[B P\033' > .c4tui_keys
+	$(C4M) load-c4r.c -- c4tui-widgets.c4r < .c4tui_keys | cmp - src/c4tui/tests/expected/widgets.txt
+	node src/c4bb/sim/cli.js c4tui-widgets32.c4r < .c4tui_keys | cmp - src/c4tui/tests/expected/widgets.txt
+	@# ... and on C4IX, the keys given (-k: a test has no tty to type at)
+	$(C4M) load-c4r.c -- c4ix.c4r c4ix-tuiwidgets.c4r -k '^[B ^[B ^[B^[B ^[B^[B ^[B^[C^[B ^[A^[A^[A^[A^[A ~^[C~V^[BD^[B P^' < /dev/null | \
+	  sed -n '/^c4tui widgets: begin/,/^c4tui widgets: end/p' | cmp - src/c4tui/tests/expected/widgets-ix.txt
 	rm -f .c4tui_keys
 	@echo "test-c4tui: OK"
 
@@ -2872,7 +2894,7 @@ PHONY += $(GAMES_ALL:%=test-%) $(PORTS_ALL:%=test-%)
 # memory and processors allow, longest first (tools/suite.mjs); its logs
 # and result.txt are in .suite/, and what it learns of each test --
 # time, peak memory, processors -- in .suite-stats.json, for the next run.
-SUITE := test test-c4lc test-c4fc test-srcmap test-c4sc test-c4sc32 test-c4sc-self test-c4sc-lex test-c4sc-image          test-c4bb test-c4bb-climb test-c4rstrip test-oisc4          test-c4ix test-c4ix-smp test-c4ix-c4ke test-c4ix-rebuild test-persist          test-c4dos test-c4dos-heap test-c4dos-c4fc test-c4dos-c4ix32 test-grin test-libc-bare          test-libjs test-libjs-ladder test-pkgs-build $(GAMES_ALL:%=test-%) $(PORTS_ALL:%=test-%)
+SUITE := test test-c4lc test-c4fc test-srcmap test-c4sc test-c4sc32 test-c4sc-self test-c4sc-lex test-c4sc-image          test-c4bb test-c4bb-climb test-c4rstrip test-oisc4          test-c4ix test-c4ix-smp test-c4ix-c4ke test-c4ix-rebuild test-persist          test-c4dos test-c4dos-heap test-c4dos-c4fc test-c4dos-c4ix32 test-grin test-libc-bare          test-libjs test-libjs-ladder test-pkgs-build test-pkg $(GAMES_ALL:%=test-%) $(PORTS_ALL:%=test-%)
 print-suite:
 	@echo $(SUITE)
 suite:
@@ -3470,15 +3492,58 @@ test-pi: c4pc-host c4pc-host-pi .c4pc/c4ix-pi.tgz
 # each one's paths. PKG_DENY: lists of the SHA-256 of private files, which no
 # package may hold (on helios ~/.config/c4pkg/private.sha256, hashes only)
 PKG_DENY ?= $(wildcard $(HOME)/.config/c4pkg/private.sha256)
+# PKG_SIGN: the Ed25519 key INDEX is signed with (INDEX.sig), where it is
+# (helios: ~/.config/c4pkg/signing.pem, mode 600); its public half is
+# src/c4ix/pkg-keys/c4pkg.pub, /etc/pkg/keys on every disk
+PKG_SIGN ?= $(wildcard $(HOME)/.config/c4pkg/signing.pem)
 PKG_ARGS = --disk32 $(C4PC_IMAGES)/disk --disk64 .c4pc/disk64 --out .c4pc/pkgs --public .c4pc/pkgs-public \
-	--list .c4pc/pkgs-lists --deny-names pkgs/deny-names.txt $(PKG_DENY:%=--deny-hashes %) $(sort $(wildcard pkgs/*.txt))
+	--list .c4pc/pkgs-lists --deny-names pkgs/deny-names.txt $(PKG_DENY:%=--deny-hashes %) $(PKG_SIGN:%=--sign %) $(sort $(wildcard pkgs/*.txt))
 c4ix-pkgs: $(C4PC_IMAGES_DEP) .c4pc/disk64.tar .c4pc/images.from
 	python3 -I tools/mkpkg.py $(PKG_ARGS)
 # ... made twice to the same bytes, their layout and sums, the public set,
 # the names and menu lines against the disk's own, private files refused
 test-pkgs-build: c4ix-pkgs
 	python3 -I tools/test-mkpkg.py $(PKG_ARGS)
-.PHONY: c4ix-pkgs test-pkgs-build
+# pkg in C4IX (src/c4pc/test-pkg.sh): the packages on a disk, installed
+# into another with -R and onto the running system, refused where they
+# must be, removed; at 32 bits and at 64. The CD part and the QEMU part
+# install from c4pc.iso's /pkgs, which pkgcheck holds to .c4pc/pkgs, and
+# the desktop part and the QEMU part boot .c4pc/disk.tar and the 32-bit
+# kernel, so all three are made first
+test-pkg: c4ix-pkgs c4pc-host c4pc-host64w .c4pc/bin/c4ix-pkg.c4r .c4pc/disk.tar .c4pc/kernel/c4ix32.c4r .c4pc/disk64.tar c4pc.iso
+	bash $(C4PC_SRC)/test-pkg.sh all
+# ... and from an HTTP repository (src/c4pc/test-pkg-net.sh): update, install
+# and upgrade over a QEMU user network from python3's http.server here
+test-pkg-net: c4ix-pkgs c4pc-host .c4pc/bin/c4ix-pkg.c4r
+	bash $(C4PC_SRC)/test-pkg-net.sh
+# The LAN repository (docs/c4ix-packages.md): .c4pc/pkgs copied whole to
+# PKG_REPO/NEW, then PKG_REPO/current turned to it in one rename, so that
+# its server (helios: the user unit c4pkgs-http, port 8790) never serves half
+# of one; the two before it are kept, older ones removed
+PKG_REPO ?= $(HOME)/c4pkgs
+pkg-repo: c4ix-pkgs
+	@mkdir -p $(PKG_REPO)
+	d=$$(date -u +%Y%m%dT%H%M%SZ)-$$(git rev-parse --short HEAD); \
+	cp -a .c4pc/pkgs $(PKG_REPO)/$$d.part && mv $(PKG_REPO)/$$d.part $(PKG_REPO)/$$d && \
+	ln -sfn $$d $(PKG_REPO)/current.new && mv -T $(PKG_REPO)/current.new $(PKG_REPO)/current && \
+	echo "pkg-repo: $(PKG_REPO)/current is $$d ($$(grep -c '^name: ' $(PKG_REPO)/$$d/INDEX) packages)"
+	@cd $(PKG_REPO) && ls -d 2*Z-* | sort | head -n -3 | xargs -r rm -rf
+# The public repository (plan-packages.md P3b; Lodestar, http://pkgs.jaithe.dev/,
+# ~/gate/pkg/lodestar-setup.md): the publish: yes packages, INDEX signed,
+# the licence checks made again, sent with rsync to DEST (an rsync-only
+# account: rrsync) -- the new packages first, then INDEX.sig and INDEX, then
+# what no INDEX names taken away -- so that a reader never sees an INDEX
+# naming a package not there yet. Only on the user's word, as a push is.
+PKG_SSH ?= $(HOME)/.ssh/c4pkgs_lodestar
+pkg-publish: c4ix-pkgs
+	@[ -n "$(DEST)" ] || { echo "pkg-publish: DEST=USER@HOST:"; exit 1; }
+	@[ -n "$(PKG_SIGN)" ] && [ -f .c4pc/pkgs-public/INDEX.sig ] || { echo "pkg-publish: the INDEX is not signed (PKG_SIGN)"; exit 1; }
+	python3 -I tools/test-mkpkg.py $(PKG_ARGS) | tail -3
+	rsync -a -e 'ssh -i $(PKG_SSH)' --exclude /INDEX --exclude /INDEX.sig .c4pc/pkgs-public/ $(DEST)
+	rsync -a -e 'ssh -i $(PKG_SSH)' .c4pc/pkgs-public/INDEX.sig .c4pc/pkgs-public/INDEX $(DEST)
+	rsync -a -e 'ssh -i $(PKG_SSH)' --delete .c4pc/pkgs-public/ $(DEST)
+	@echo "pkg-publish: $(DEST) has $$(grep -c '^name: ' .c4pc/pkgs-public/INDEX) packages"
+.PHONY: c4ix-pkgs test-pkgs-build test-pkg test-pkg-net pkg-repo pkg-publish
 c4pc.elf: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_SRC)/pc/pc.c $(C4PC_SRC)/pc/screen.c $(C4PC_SRC)/pc/sb16.c $(C4PC_SRC)/pc/hda.c $(C4PC_SRC)/pc/es137x.c $(C4PC_SRC)/pc/e1000.c $(C4PC_SRC)/pc/store.c $(C4PC_SRC)/pc/ata.c $(C4PC_SRC)/pc/acpi.c $(C4PC_SRC)/pc/ap.c $(C4PC_SRC)/pc/vmware.c $(C4PC_SRC)/pc/vbox.c $(C4PC_SRC)/pc/hv.c $(C4PC_SRC)/pc/aptramp.S $(C4PC_SRC)/pc/libc.c \
 		$(C4PC_SRC)/pc/boot.S $(C4PC_SRC)/pc/link.ld $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c
 	gcc $(C4PC_BARE_CFLAGS) -nostdlib -no-pie -Wl,-T,$(C4PC_SRC)/pc/link.ld -Wl,--build-id=none \
@@ -3514,7 +3579,8 @@ C4PC_ISO64 := c4pcw64.elf .c4pc/disk64.tar $(C4PC_SRC)/pc/grub-disk64.cfg
 # The 64-bit system's disk: C4IX, its libraries, programs, desktop and
 # toolchain compiled by lc64 (disk64.sh, build-images.sh's counterpart)
 C4PC_D64_SRCS := $(wildcard src/c4ix/*.c src/c4ix/*.h src/c4ix/lib/*.c src/c4ix/include/* src/c4ix/user/*.c \
-	src/c4ix/user/desktop/* src/c4ix/libc/*.c src/c4ix/libc/musl/* src/c4ix/libc/include/*.h src/winkit/* libjs/guest/*) src/c4bb/fs/c4ix.vfs.txt
+	src/c4ix/user/desktop/* src/c4ix/libc/*.c src/c4ix/libc/musl/* src/c4ix/libc/include/*.h src/winkit/* libjs/guest/*) src/c4bb/fs/c4ix.vfs.txt \
+	src/c4bb/fs/c4ix.components.txt src/c4bb/tests/vfs-games.py src/c4pc/pc/versions.txt
 # Dropbear's sources (docs/c4ix-ssh.md): its server is on both disks
 DB_SRCS := third_party/dropbear/FILES third_party/dropbear/localoptions.h third_party/dropbear/config.h $(wildcard third_party/dropbear/src/*.[ch]) \
 	$(shell find third_party/dropbear/libtomcrypt third_party/dropbear/libtommath -name "*.[ch]")
@@ -3535,10 +3601,16 @@ C4PC.COM: $(C4PC_SRC)/dos/start.S $(C4PC_SRC)/dos/c4pcload.c $(C4PC_SRC)/dos/com
 # C4IX's programs this tree has that a C4PC_IMAGES built from another may
 # not (mount, umount, df, cp: the CD's), built as build-images.sh builds
 # them, and laid on the boot disk over its own, named in its manifest's BIN_ALL
-C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot install cc nice pin hostcp top vm detach eject ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter
+C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot install cc nice pin hostcp top vm detach eject ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter ln ls
 # vmd is vm under another name (its argv[0]: autostart)
 .c4pc/bin/c4ix-vmd.c4r: .c4pc/bin/c4ix-vm.c4r
 	cp $< $@
+# pkg (docs/c4ix-packages.md) reads packages with libarc, the images'
+.c4pc/bin/c4ix-pkg.c4r: $(SRCS)/c4ix/user/pkg.c $(SRCS)/c4ix/include/archive.h $(SRCS)/c4ix/include/c4ix_accel.h .c4pc/lib/libc4ix.c4s $(C4PC_IMAGES_DEP) .c4pc/images.from
+	mkdir -p .c4pc/bin
+	./c4sc-host32 -c 400000 compile -O -c -D C4IX_SHARED -I $(SRCS)/c4ix/include $< .c4pc/u_pkg.c4o > /dev/null
+	./c4rlink32 .c4pc/u_pkg.c4o -l $(C4PC_IMAGES)/build/lib/libarc.c4s -l .c4pc/lib/libc4ix.c4s -o $@ > /dev/null
+	rm -f .c4pc/u_pkg.c4o
 .c4pc/bin/c4ix-%.c4r: $(SRCS)/c4ix/user/%.c .c4pc/lib/libc4ix.c4s $(C4PC_IMAGES_DEP) .c4pc/images.from
 	mkdir -p .c4pc/bin
 	./c4sc-host32 -c 400000 compile -O -c -D C4IX_SHARED -I $(SRCS)/c4ix/include $< .c4pc/u_$*.c4o > /dev/null
@@ -3613,7 +3685,7 @@ C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu blk
 	for m in $(C4PC_IX_MODS); do ./c4sc-host32 -c 400000 compile -O -c -I $(SRCS)/c4ix $(SRCS)/c4ix/$$m.c .c4pc/kernel/$$m.c4o > /dev/null || exit 1; done
 	./c4rlink32 $(patsubst %,.c4pc/kernel/%.c4o,$(C4PC_IX_MODS)) -o $@ > /dev/null
 # The boot disk as one archive, for a loader to hand c4pc as a module
-.c4pc/disk.tar: $(C4PC_IMAGES_DEP) $(patsubst %,.c4pc/bin/c4ix-%.c4r,$(C4PC_IX_NEW)) .c4pc/bin/c4ix-vmd.c4r .c4pc/bin/c4ix-desktop.c4r .c4pc/lib/libc4ix.c4s \
+.c4pc/disk.tar: $(C4PC_IMAGES_DEP) $(patsubst %,.c4pc/bin/c4ix-%.c4r,$(C4PC_IX_NEW)) .c4pc/bin/c4ix-vmd.c4r .c4pc/bin/c4ix-desktop.c4r .c4pc/bin/c4ix-pkg.c4r .c4pc/lib/libc4ix.c4s \
 		.c4pc/lib/libc.c4s .c4pc/bin/c4ix-nettest.c4r .c4pc/bin/c4ix-busybox.c4r .c4pc/bin/c4ix-busybox-mmu.c4r .c4pc/bin/c4ix-dropbearmulti.c4r \
 		.c4pc/bin/c4ix-sftp-server.c4r $(C4PC_SRC)/pc/disksizes.py .c4pc/images.from
 	@# images made where the games are not checked out have none (games/README.md)
@@ -3625,9 +3697,14 @@ C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu blk
 	cp .c4pc/lib/libc4ix.c4s .c4pc/add/c4ix-libc4ix.c4s
 	cp .c4pc/lib/libc.c4s .c4pc/add/c4ix-libc.c4s
 	cp .c4pc/bin/c4ix-nettest.c4r .c4pc/bin/c4ix-busybox.c4r .c4pc/bin/c4ix-busybox-mmu.c4r .c4pc/bin/c4ix-dropbearmulti.c4r .c4pc/bin/c4ix-sftp-server.c4r .c4pc/add/
-	cp .c4pc/bin/c4ix-desktop.c4r .c4pc/add/
+	cp .c4pc/bin/c4ix-desktop.c4r .c4pc/bin/c4ix-pkg.c4r .c4pc/add/
 	@# nettest named in /bin as libc's other tests are, unless the images' manifest has it
-	awk -v add="$(C4PC_IX_NEW) vmd busybox busybox-mmu dropbearmulti sftp-server$$(grep -q 'c4ix-nettest\.c4r' $(C4PC_IMAGES)/disk/c4ix.vfs.txt || echo ' nettest')" '/^BIN_ALL = /{n=split(add,w," "); for(i=1;i<=n;i++) if ((" " $$0 " ") !~ (" " w[i] " ")) $$0 = $$0 " " w[i]} {print}' $(C4PC_IMAGES)/disk/c4ix.vfs.txt > .c4pc/add/c4ix.vfs.txt
+	awk -v add="$(C4PC_IX_NEW) vmd pkg busybox busybox-mmu dropbearmulti sftp-server$$(grep -q 'c4ix-nettest\.c4r' $(C4PC_IMAGES)/disk/c4ix.vfs.txt || echo ' nettest')" '/^BIN_ALL = /{n=split(add,w," "); for(i=1;i<=n;i++) if ((" " $$0 " ") !~ (" " w[i] " ")) $$0 = $$0 " " w[i]} {print}' $(C4PC_IMAGES)/disk/c4ix.vfs.txt > .c4pc/add/c4ix.vfs.txt
+	@# /etc/pkg.conf (pkg's repositories), where the images' manifest has none
+	grep -q 'pkg.conf: c4ix-pkg.conf' .c4pc/add/c4ix.vfs.txt || { printf '%s\n' '# /etc/pkg.conf: where pkg finds packages (docs/c4ix-packages.md)' 'repo /mnt/c4pc/pkgs' > .c4pc/add/c4ix-pkg.conf; \
+	  cp $(SRCS)/c4ix/pkg-keys/c4pkg.pub .c4pc/add/c4ix-c4pkg.pub; \
+	  awk '{print} /^\t\tshadow: c4ix-shadow$$/{print "\t\tpkg.conf: c4ix-pkg.conf"; print "\t\tpkg/:"; print "\t\t\tkeys/:"; print "\t\t\t\tc4pkg.pub: c4ix-c4pkg.pub"}' \
+	    .c4pc/add/c4ix.vfs.txt > .c4pc/add/c4ix.vfs.txt.new && mv .c4pc/add/c4ix.vfs.txt.new .c4pc/add/c4ix.vfs.txt; }
 	@# and the sizes C4IX's VFS believes until it reads a file: the new ones'
 	python3 $(C4PC_SRC)/pc/disksizes.py $(C4PC_IMAGES)/disk/c4ix.sizes .c4pc/add > .c4pc/add/c4ix.sizes.new
 	mv .c4pc/add/c4ix.sizes.new .c4pc/add/c4ix.sizes
@@ -3660,11 +3737,15 @@ C4PC_DOS ?= $(abspath $(C4PC_IMAGES)/../../../libjs/images/dos)
 # Hyper-V (generation 1) and real PCs with a BIOS. GRUB_MKRESCUE: one
 # with the i386-pc modules (~/opt/pctools/bin/grub-mkrescue-pc on helios).
 GRUB_MKRESCUE ?= $(shell command -v grub-mkrescue-pc || echo grub-mkrescue)
-c4pc.iso: c4pc.elf c4pc64.elf .c4pc/diskz.tar .c4pc/kernel/c4ix32.c4r $(C4PC_IMAGES_DEP) $(C4PC_SRC)/pc/grub.cfg \
+c4pc.iso: c4pc.elf c4pc64.elf .c4pc/diskz.tar .c4pc/kernel/c4ix32.c4r $(C4PC_IMAGES_DEP) $(C4PC_SRC)/pc/grub.cfg tools/mkpkg.py $(wildcard pkgs/*.txt) \
           .c4pc/grub/c4pc-core.img $(C4PC_SRC)/pc/grub-disk.cfg $(C4PC_ISO64) .c4pc/c4dos.tar
 	rm -rf .c4pc/iso && mkdir -p .c4pc/iso/boot/grub .c4pc/iso/boot/images
 	cp c4pc.elf c4pc64.elf .c4pc/kernel/c4ix32.c4r .c4pc/iso/boot/
 	cp .c4pc/diskz.tar .c4pc/iso/boot/disk.tar
+	@# the packages that may be passed on (docs/c4ix-packages.md): /pkgs, which
+	@# /etc/pkg.conf names as /mnt/c4pc/pkgs and the installer installs from
+	$(MAKE) c4ix-pkgs
+	cp -a .c4pc/pkgs-public .c4pc/iso/pkgs
 	@# the 64-bit system (docs/c4pc-64.md): its machine, kernel and disk
 	cp c4pcw64.elf .c4pc/disk64.tar .c4pc/iso/boot/ && cp .c4pc/disk64/c4ix.c4r .c4pc/iso/boot/c4ix64.c4r
 	@# ... and the menu install writes for it where the word is 64 bits (install.c)
@@ -3672,6 +3753,9 @@ c4pc.iso: c4pc.elf c4pc64.elf .c4pc/diskz.tar .c4pc/kernel/c4ix32.c4r $(C4PC_IMA
 	cp $(C4PC_SRC)/pc/grub.cfg .c4pc/iso/boot/grub/
 	cp .c4pc/grub/c4pc-boot.img .c4pc/grub/c4pc-core.img .c4pc/iso/boot/grub/
 	cp $(C4PC_SRC)/pc/grub-disk.cfg .c4pc/iso/boot/grub/disk.cfg
+	@# the installer's versions (versions.txt, on each system's disk) make the
+	@# entries the disks' menus above have: checked, so that they stay one
+	python3 $(C4PC_SRC)/pc/versions.py check $(C4PC_SRC)/pc/versions.txt $(C4PC_SRC)/pc/grub-disk.cfg $(C4PC_SRC)/pc/grub-disk64.cfg
 	@# the hypervisor's systems (vm images): C4KE, and C4DOS with its disk
 	cp $(C4PC_IMAGES)/c4ke32.c4r $(C4PC_DOS)/c4dos32.c4r .c4pc/c4dos.tar .c4pc/iso/boot/images/
 	$(GRUB_MKRESCUE) -o $@ .c4pc/iso -volid C4PC
@@ -3779,6 +3863,13 @@ PHONY += test-c4pc-sftp
 test-c4ix-mv: c4pc-host c4bb-images
 	bash $(C4PC_SRC)/test-c4ix-mv.sh
 PHONY += test-c4ix-mv
+# symbolic links (test-c4ix-links.sh, which test-c4pc runs too;
+# docs/c4ix-files.md): on an ext2 disk with Linux's own links and in the RAM,
+# at 32 bits and 64; ln, ls -l, cp, rm, Busybox's ln/readlink/realpath;
+# debugfs and e2fsck check the disk
+test-c4ix-links: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-links.sh
+PHONY += test-c4ix-links
 
 # test-vt (docs/c4ix-terminal.md): one script of escape sequences
 # (src/tests/vt/script.mjs), every one the c4ix terminfo entry names, fed to
@@ -3840,6 +3931,11 @@ PHONY += test-c4pc-nicload
 test-c4pc-instbr: c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-instbr.sh
 PHONY += test-c4pc-instbr
+# the installer's engine (install -a, --probe; plan-installer.md): two
+# disks, the 32-bit and 64-bit systems, an upgrade, its refusals
+test-c4pc-install: c4pc.elf c4pcw64.elf c4pc.iso
+	bash $(C4PC_SRC)/test-c4pc-install.sh
+PHONY += test-c4pc-install
 
 # C4IX (docs/c4ix-design.md): the c4lc-compiled OS. Each module is
 # preprocessed, compiled to a .c4o object with full optimization, and
@@ -4000,7 +4096,7 @@ C4IX_PROGS := c4ix-hello.c4r c4ix-uhello.c4r c4ix-echo.c4r c4ix-wc.c4r \
               c4ix-spin.c4r c4ix-pin.c4r c4ix-nice.c4r c4ix-fmt.c4r c4ix-gui.c4r c4ix-desktop.c4r \
               c4ix-b4ke.c4r c4ix-cc.c4r c4ix-dmesg.c4r c4ix-free.c4r c4ix-mount.c4r c4ix-umount.c4r \
               c4ix-df.c4r c4ix-cp.c4r c4ix-mkfs.c4r c4ix-chmod.c4r \
-              c4ix-shutdown.c4r c4ix-reboot.c4r c4ix-install.c4r c4ix-hostname.c4r c4ix-stty.c4r $(C4IX_ARC_PROGS)
+              c4ix-shutdown.c4r c4ix-reboot.c4r c4ix-install.c4r c4ix-hostname.c4r c4ix-stty.c4r c4ix-ln.c4r $(C4IX_ARC_PROGS)
 # test-c4pc64.sh's (c4pc64-test-deps, above): the programs, and the
 # library ls loads beside them
 c4pc64-progs: $(C4IX_PROGS) libc4ix.c4s
@@ -4221,7 +4317,7 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	for f in src/tests/*.c; do \
 		case $$f in \
 		*/genfloat.c|*/test_illins.c) continue;; \
-		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c) continue;; \
+		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c|*/c4lc_i32.c|*/c4lc_cnum.c) continue;; \
 		*/oldtest_vararg*.c|*/oldvararg3.c|*/test_vprintf.c|*/vararg*.c) \
 			$(PREPROC) $$f > .c4lc_pp.c 2>/dev/null; \
 			./c4sp src/c4sp/lisp/c4lc-ast.lisp -check .c4lc_pp.c | grep -q "^parse ok" || exit 1;; \
@@ -4625,6 +4721,20 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	   rm -f .c4lc_la.c4o .c4lc_lb.c4o; \
 	   echo "  unsigned char, short enums, anonymous members and C's linkage ok: c4lc $$fl"; \
 	 done
+	# int32_t exactly 32 bits at 64 too (c4lc-design 14.19): __c4_int32
+	# wraps, is sign-extended when loaded (a uint32's bits read through an
+	# int32 pointer) and cuts what is converted to it, as sntrup761's
+	# constant-time helpers want (c4lc_i32.c); and -conforming's literals,
+	# C's types for them (c4lc_cnum.c: 0x80000000 is unsigned, and past 32
+	# bits a long long at 32 bits). gcc -fwrapv's answers, the same at both
+	# sizes, plain, -O and -minline
+	@for t in i32 cnum; do for fl in "" "-O" "-minline"; do \
+	   ./c4sp src/c4sp/lisp/c4lc.lisp $$fl -P -conforming $(TESTS)/c4lc_$$t.c .c4lc_b.c4r > /dev/null || exit 1; \
+	   ./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-$$t.txt || exit 1; \
+	   $(call lc32,) $$fl -P -conforming $(TESTS)/c4lc_$$t.c .c4lc_b.c4r > /dev/null || exit 1; \
+	   ./c4m32 load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-$$t.txt || exit 1; \
+	   echo "  $$t ok, gcc's answers at 32 and 64 bits: c4lc $$fl"; \
+	 done; done
 	# what the Puzzles needed (games/puzzles): _Bool, a function pointer that
 	# returns a float or a double, a variable named like a typedef, a tag
 	# defined again in a function, a whole struct in a local initializer

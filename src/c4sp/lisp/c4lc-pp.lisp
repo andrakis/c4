@@ -991,6 +991,9 @@
 (define pp:builtins (lambda ()
 	(begin
 		(pp:predefine "__c4_inttypes__=1")
+		;; __c4_int32, the exact 32-bit signed type (c4lc-design 14.19),
+		;; which C4IX's stdint.h makes int32_t; c4fc has none
+		(pp:predefine "__c4_int32__=1")
 		(pp:predefine (if (= (sys:wordsize) 8) "__c4_word__=8" "__c4_word__=4")))))
 
 ;; -D NAME or -D NAME=VALUE; "!NAME" is -U NAME: the drivers keep -D and

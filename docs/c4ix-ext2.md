@@ -115,6 +115,12 @@ the VFS's machinery for those carries over:
   RAM's until then.
 - mkdir, unlink, rmdir, rename and link in a mounted directory are made
   on the disk at once, and in the vnode tree.
+- Symbolic links (2026-12-13, docs/c4ix-files.md): `symlink` makes an
+  ext2 link, fast (its target in the inode, under 60 bytes) or slow (a
+  block of its own), file type 7, as Linux makes them (ext2_symlink). A
+  directory's links are read in whole when it is listed, and the walk
+  follows them. link and rename give an entry its inode's own file type
+  (they gave a link a file's 1, which e2fsck calls wrong).
 - rename (`SYS_RENAME`, vfs_rename) moves an entry anywhere on its own
   disk -- ext2_rename moves a directory's `..` and the link counts -- and
   replaces a file, or an empty directory, at the new path. To another

@@ -146,6 +146,10 @@ enum { TRAP_ILLOP, TRAP_HARD_IRQ, TRAP_SOFT_IRQ, TRAP_SIGNAL, TRAP_SEGV, TRAP_OP
  * PC's keyboard and COM1): each key typed echoed while cooked, the output
  * out as it comes. Not a scripted run, nor a hypervisor's guest (libjs/c4m.js) */
 #define C4I_TTY    0x4000000
+/* the PC's processor has long mode (CPUID 80000001h EDX bit 29): it can
+ * run c4pc64 and c4pcw64, the x86-64 entries (plat_longmode). The
+ * installer offers those entries only where it is set (install.c) */
+#define C4I_LM     0x8000000
 enum { WALL_S = 0x5a0, WALL_MS = 0x5a4, WRANDOM = 0x5a8, WCAPS = 0x5ac };
 enum { WC_CLOCK = 1, WC_RANDOM = 2, WC_STRONG = 4 };
 struct machine;
@@ -646,6 +650,7 @@ i64 plat_now_ms(void);                 /* a real millisecond clock */
 double plat_now_us(void);              /* ... and in microseconds, for the sound card */
 i32 plat_clock_secs(void);             /* the local time of day, in seconds since midnight */
 u32 plat_wall(u32 *ms);                /* the date: seconds since 1970 UTC (0: none), *ms past it */
+int plat_longmode(void);               /* 1: the CPU has long mode (C4I_LM) */
 int plat_random(u32 *v);               /* 32 random bits: 2 from a cryptographic source, 1 weak */
 
 /* ---- the display (gui.c) ---- */

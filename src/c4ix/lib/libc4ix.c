@@ -104,6 +104,10 @@ int uwinsize_set(int fd, int rows, int cols) { return __c4ix_syscall(SYS_WINSZ, 
 int uwinch(int pid)                    { return __c4ix_syscall(SYS_WINSZ, 2, pid, 0); }
 // SYS_TTY's TTY_ISTTY (0): 1 a pty's slave, 2 its master, 0 neither
 int uptykind(int fd)                   { int r; r = __c4ix_syscall(SYS_TTY, 0, fd, 0); return r > 0 ? r : 0; }
+// SYS_TTY's TTY_GETATTR (1) and TTY_SETATTR (2): a pty's termios, UTW_WORDS words
+int uptyattr(int fd, int set, int *w)  { return __c4ix_syscall(SYS_TTY, set ? 2 : 1, fd, (int)w); }
+// SYS_TTY's TTY_GETWINSZ (3): a pty's size, rows << 16 | columns (0 never set), -1 no pty
+int uptysize(int fd)                   { return __c4ix_syscall(SYS_TTY, 3, fd, 0); }
 // SYS_TTY's TTY_ISTTY (0) and TTY_GETWINSZ (3): a pty's size first, as libc's
 // ioctl asks (posix.c __libc_tty_ioctl, then net.c), else a Terminal's pipes'
 int uioctl(int fd, int req, void *arg) {
@@ -159,6 +163,10 @@ int ulseek64(int fd, int *pos, int whence) { return __c4ix_syscall(SYS_LSEEK64, 
 int ustat2(char *path, int *out, int n) { return __c4ix_syscall(SYS_STAT, (int)path, (int)out, n); }
 int ufstat(int fd, int *out, int n)   { return __c4ix_syscall(SYS_FSTAT, fd, (int)out, n); }
 int ulink(char *path, char *np)       { return __c4ix_syscall(SYS_LINK, (int)path, (int)np, 0); }
+int usymlink(char *target, char *path) { return __c4ix_syscall(SYS_SYMLINK, (int)target, (int)path, 0); }
+int ulstat2(char *path, int *out, int n) { return __c4ix_syscall(SYS_LSTAT, (int)path, (int)out, n); }
+int ureadlink(char *path, char *buf, int len) { return __c4ix_syscall(SYS_READLINK, (int)path, (int)buf, len); }
+int urealpath(char *path, char *buf, int len) { return __c4ix_syscall(SYS_REALPATH, (int)path, (int)buf, len); }
 int uftruncate(int fd, int len)       { return __c4ix_syscall(SYS_FTRUNCATE, fd, len, 0); }
 char **uenviron()                     { return (char **)__c4ix_syscall(SYS_ENVIRON, 0, 0, 0); }
 int uenviron_set(char **env)          { return __c4ix_syscall(SYS_ENVIRON, 1, (int)env, 0); }

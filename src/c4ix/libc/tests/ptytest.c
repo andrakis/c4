@@ -200,7 +200,19 @@ static void test_raw() {
     // VMIN 0, VTIME 0: what there is, none
     t.c_cc[VMIN] = 0;
     tcsetattr(s, TCSANOW, &t);
-    printf(", VMIN 0 VTIME 0 reads %d\n", read(s, b, 64));
+    printf(", VMIN 0 VTIME 0 reads %d", read(s, b, 64));
+    // ... and poll waits for a byte, as Linux's does: VMIN 0 VTIME 0 is how
+    // btop reads keys without a read waiting, and it waits in poll instead
+    t0 = ms();
+    a = ready(s, 300);
+    t1 = ms();
+    printf(", polled %d after 0.3 s %d,", a, t1 - t0 >= 250 && t1 - t0 < 5000);
+    type("k");
+    a = ready(s, 0);
+    r = read(s, b, 64);
+    printf(" a key %d", a);
+    show(" then", b, r);
+    printf("\n");
     // VMIN 0, VTIME 2: none, after a fifth of a second
     t.c_cc[VTIME] = 2;
     tcsetattr(s, TCSANOW, &t);

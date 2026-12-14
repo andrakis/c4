@@ -53,6 +53,16 @@ volatile int32_t crypto_int32_optblocker = 0;
 volatile int64_t crypto_int64_optblocker = 0;
 #endif
 
+/* compat.c's, which this program does not link: libcrux's ML-KEM reads
+ * its little-endian words through them (glibc has them in endian.h, C4IX's
+ * libc not). c4m is little-endian at both word sizes. */
+#if DROPBEAR_MLKEM768 && !(defined(HAVE_HTOLE64) || defined(HAVE_DECL_HTOLE64))
+uint64_t htole64(uint64_t inp) { return inp; }
+uint64_t le64toh(uint64_t inp) { return inp; }
+uint32_t htole32(uint32_t inp) { return inp; }
+uint32_t le32toh(uint32_t inp) { return inp; }
+#endif
+
 /* dbutil.c's, which this program does not link */
 int constant_time_memcmp(const void *a, const void *b, size_t n) {
 	const char *xa = a, *xb = b;

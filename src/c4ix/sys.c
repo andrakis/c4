@@ -470,11 +470,12 @@ char *sys_exe(char *path) {
     return t ? (char *)t->exe : 0;
 }
 
-// readlink: only sys_exe's paths are links. The bytes put, no 0 after.
+// readlink: a symbolic link's target (vfs_readlink), else sys_exe's paths,
+// which read as links. The bytes put, no 0 after; or -errno
 static int sys_readlink(char *path, char *buf, int len) {
     char *e;
     int n;
-    if (!(e = sys_exe(path))) return -1;
+    if (!(e = sys_exe(path))) return vfs_readlink(path, buf, len);
     n = 0;
     while (e[n] && n < len) { buf[n] = e[n]; ++n; }
     return n;
@@ -509,7 +510,7 @@ int sys_open(char *path, int flags) {
     // O_CREAT with O_EXCL: only a file made now. One trap, so nothing can
     // make it between the look and the create.
     if ((flags & C4IX_O_EXCL) && (flags & C4IX_O_CREAT)) {
-        if (vfs_lookup(path)) return -1;
+        if (vfs_lookup2(path)) return -1;        // a symbolic link there too, whatever it names
         if ((h = open(path, 0)) >= 0) { close(h); return -1; }
     }
     if ((vn = vfs_lookup(path))) {
@@ -523,6 +524,9 @@ int sys_open(char *path, int flags) {
         if (!(vn = vfs_ramfile(path))) return -1;
         return fd_open_vnode(t, vn, flags);
     }
+    // a walk that went wrong in the VFS (a loop of symbolic links, a file
+    // where a directory should be) is not a host file's name
+    if (vfs_lookup_err(path) != 2) return -1;   // ENOENT
     // Mask to the flags the host may see, but O_NONBLOCK must survive:
     // dropping it silently turns a caller's non-blocking descriptor
     // into a blocking one, and vfs_read on a VN_HOSTFILE goes straight
@@ -624,6 +628,8 @@ int sys_taskinfo(int index, int *out) {
     while (i < TASK_NAME_MAX) { dst[i] = t->name[i]; ++i; }
     out[TI_CPU] = task_cpu(t);
     out[TI_NCPU] = smp_ncpu > 1 ? smp_ncpu : 1;
+    out[TI_UID] = CRED(t)->ruid;
+    out[TI_EUID] = CRED(t)->euid;
     return 1;
 }
 
@@ -667,11 +673,17 @@ int sys_getcwd(char *buf, int len) {
 
 // One directory entry per call: returns 1 for a directory, 0 for a
 // file, -1 past the end -- so userland never sees a kernel pointer.
+// INDEX with RD_KINDS set: 2 for a symbolic link too (libc's opendir, for
+// d_type); without, a link is a 0, as programs from before links expect.
+enum { RD_KINDS = 0x40000000 };
 int sys_readdir(char *path, int index, char *name) {
     struct vnode *dir;
-    int isdir;
+    int isdir, kinds;
+    kinds = index & RD_KINDS;
+    index = index & ~RD_KINDS;
     if (!(dir = vfs_lookup(path))) return -1;
     if (!vfs_direntry(dir, index, name, &isdir)) return -1;
+    if (isdir == 2 && !kinds) isdir = 0;
     return isdir;
 }
 
@@ -1495,6 +1507,84 @@ static int sys_clock(int which, int *out) {
     return 0;
 }
 
+// SYS_CRED (c4ix.h; plan-users.md U1): who task T is. The ids are its
+// process's: a thread's are its leader's (CRED), so a thread's setuid is its
+// whole process's, as POSIX has it. Root, here, is an effective user id of
+// 0, as Linux's CAP_SETUID and CAP_SETGID go with it. -1 refused (EPERM),
+// -22 a bad argument (EINVAL). Nothing else in the kernel looks at them yet:
+// U2 and U3 check files and calls against them.
+static int cred_one(int id, int r, int e, int s) { return id == r || id == e || id == s; }
+static int sys_cred(struct task *t, int op, int a, int b) {
+    struct task *c;
+    int *w;
+    int k, r, e, s;
+    if (!t) return 0 - 1;
+    c = CRED(t);
+    w = (int *)a;
+    if (op == CR_ID) {
+        if (a == 0) return c->ruid;
+        if (a == 1) return c->euid;
+        if (a == 2) return c->suid;
+        if (a == 3) return c->rgid;
+        if (a == 4) return c->egid;
+        if (a == 5) return c->sgid;
+        return 0 - 22;
+    }
+    if (op == CR_GET) {
+        w[0] = c->ruid; w[1] = c->euid; w[2] = c->suid;
+        w[3] = c->rgid; w[4] = c->egid; w[5] = c->sgid;
+        return 0;
+    }
+    if (op == CR_SETRESUID || op == CR_SETRESGID) {
+        if (op == CR_SETRESUID) { r = c->ruid; e = c->euid; s = c->suid; }
+        else { r = c->rgid; e = c->egid; s = c->sgid; }
+        k = 0;
+        while (k < 3) {
+            if (w[k] < 0 - 1) return 0 - 22;
+            if (w[k] != 0 - 1 && c->euid != 0 && !cred_one(w[k], r, e, s)) return 0 - 1;
+            ++k;
+        }
+        if (w[0] != 0 - 1) r = w[0];
+        if (w[1] != 0 - 1) e = w[1];
+        if (w[2] != 0 - 1) s = w[2];
+        sched_lock();
+        if (op == CR_SETRESUID) { c->ruid = r; c->euid = e; c->suid = s; }
+        else { c->rgid = r; c->egid = e; c->sgid = s; }
+        sched_unlock();
+        return 0;
+    }
+    if (op == CR_GETGROUPS) {
+        if (b <= 0) return c->ngroups;
+        if (b < c->ngroups) return 0 - 22;
+        k = 0;
+        while (k < c->ngroups) { w[k] = c->groups[k]; ++k; }
+        return c->ngroups;
+    }
+    if (op == CR_SETGROUPS) {
+        if (c->euid != 0) return 0 - 1;
+        if (b < 0 || b > CR_NGROUPS) return 0 - 22;
+        k = 0;
+        while (k < b) { if (w[k] < 0) return 0 - 22; ++k; }
+        sched_lock();
+        k = 0;
+        while (k < b) { c->groups[k] = w[k]; ++k; }
+        c->ngroups = b;
+        sched_unlock();
+        return 0;
+    }
+    return 0 - 22;
+}
+// ... and the memory its operations read or write, under the MMU
+static int cred_args_ok(int *args) {
+    int n;
+    if (args[0] == CR_GET) return uaccess(args[1], 6 * sizeof(int), 1);
+    if (args[0] == CR_SETRESUID || args[0] == CR_SETRESGID) return uaccess(args[1], 3 * sizeof(int), 0);
+    n = args[2] > CR_NGROUPS ? CR_NGROUPS : args[2];
+    if (args[0] == CR_GETGROUPS) return n <= 0 || uaccess(args[1], n * sizeof(int), 1);
+    if (args[0] == CR_SETGROUPS) return n <= 0 || uaccess(args[1], n * sizeof(int), 0);
+    return 1;
+}
+
 static int sys_args_ok(int num, int *args) {
     int k;
     if (!mmu_on) return 1;
@@ -1546,9 +1636,13 @@ static int sys_args_ok(int num, int *args) {
     case SYS_SOCKINFO: return args[1] > 1 || uaccess(args[2], 2 * sizeof(int), 1);
     case SYS_ALARM:    return !args[2] || uaccess(args[2], 2 * sizeof(int), 1);
     case SYS_READLINK: return ustrlen((char *)args[0]) >= 0 && args[2] > 0 && uaccess(args[1], args[2], 1);
+    case SYS_SYMLINK:  return ustrlen((char *)args[0]) >= 0 && ustrlen((char *)args[1]) >= 0;
+    case SYS_LSTAT:    return ustrlen((char *)args[0]) >= 0 && uaccess(args[1], (args[2] ? args[2] : 4) * sizeof(int), 1);
+    case SYS_REALPATH: return ustrlen((char *)args[0]) >= 0 && args[2] > 0 && uaccess(args[1], args[2], 1);
     case SYS_POLL:     return args[1] <= 0 || args[1] > POLL_MAX || uaccess(args[0], args[1] * 3 * sizeof(int), 1);
     case SYS_TTY:      return (args[0] != TTY_GETATTR && args[0] != TTY_SETATTR) || uaccess(args[2], TW_WORDS * sizeof(int), args[0] == TTY_GETATTR);
     case SYS_TASKARGS: return args[2] > 0 && uaccess(args[1], args[2], 1);
+    case SYS_CRED:     return cred_args_ok(args);
     }
     return 1;
 }
@@ -1614,6 +1708,7 @@ int sys_dispatch(int num, int *args) {
     // terminals and sessions (c4ix.h SYS_TTY)
     case SYS_TTY:      return tty_sys(t, args[0], args[1], args[2]);
     case SYS_TASKARGS: return sys_taskargs(args[0], (char *)args[1], args[2]);
+    case SYS_CRED:     return sys_cred(t, args[0], args[1], args[2]);
     case SYS_YIELD:    sched_yield(); return 0;
     // Bytes waiting on fd, without ever blocking: the desktop reads every
     // terminal's pipe from one loop. 0 means empty with a writer still
@@ -1736,6 +1831,11 @@ int sys_dispatch(int num, int *args) {
         if (!t) return -1;
         return sched_alarm((t->tflags & TF_THREAD) ? (struct task *)t->vfparent : t, args[0], args[1], (int *)args[2]);
     case SYS_READLINK: return sys_readlink((char *)args[0], (char *)args[1], args[2]);
+    // symbolic links (vfs.c): one made, a link's own record (lstat), the
+    // path of what a path names
+    case SYS_SYMLINK:  return vfs_symlink((char *)args[0], (char *)args[1]);
+    case SYS_LSTAT:    return vfs_lstat((char *)args[0], (int *)args[1], args[2]);
+    case SYS_REALPATH: return args[2] > 0 ? vfs_realpath((char *)args[0], (char *)args[1], args[2]) : -34;
     // SIGCHLD ignored, or not (task_zombify): a thread's is its program's
     case SYS_NOCLDWAIT:
         if (!t) return -1;

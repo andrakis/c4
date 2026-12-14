@@ -191,9 +191,9 @@ enum {
     // the task args[0] ms from now (0: none, -1: only asked), again every
     // args[1] ms; {ms left, every} it was before into args[2], if given
     SYS_ALARM = 271,
-    // readlink: /proc/self/exe and /proc/N/exe say their image's path
-    // (sys.c sys_exe) into args[1], at most args[2] bytes; nothing else
-    // is a link
+    // readlink: a symbolic link's target (vfs_readlink), or for
+    // /proc/self/exe and /proc/N/exe their image's path (sys.c sys_exe),
+    // into args[1], at most args[2] bytes, no 0 after; how many, or -1
     SYS_READLINK = 272,
     // fork: a copy of the caller, memory and all, at the same addresses
     // (sched.c sched_fork, mmu.c mmu_fork), which returns from the
@@ -244,8 +244,30 @@ enum {
     // args[2] bytes with the 0; its length, or -1 for no such task. A task
     // with none (the kernel's, a vfork child) gives its name.
     SYS_TASKARGS = 282,
-    SYS_TOP = 283          // one past the last: sched_trap's range check
+    // (283 is free.) Symbolic links (vfs.c; docs/c4ix-files.md): args[1], a path, made a
+    // link to the text args[0]; 0, or -errno (EEXIST, ENOENT, ENOSPC ...)
+    SYS_SYMLINK = 284,
+    // SYS_STAT's record of the entry args[0] names, a link itself and not
+    // what it names (lstat): the same words, ST_TYPE 4 for a link
+    SYS_LSTAT = 285,
+    // args[0] with every link, "." and ".." gone: the path from "/" of what
+    // it names, into args[1], at most args[2] bytes with the 0; its length,
+    // or -errno (ENOENT, ELOOP, ENOTDIR, ENAMETOOLONG, ERANGE)
+    SYS_REALPATH = 286,
+    // who the task is (sys.c sys_cred, plan-users.md U1): args[0] a CR_*
+    // operation. CR_ID: id args[1] (0 real, 1 effective, 2 saved user id,
+    // 3-5 the same of the group); CR_GET: the six into args[1]; CR_SETRESUID,
+    // CR_SETRESGID: the three at args[1] (-1 keeps one), root's for any
+    // value, anyone else's for one of its own three; CR_GETGROUPS: its
+    // supplementary groups into args[1], args[2] of room (0: only how many);
+    // CR_SETGROUPS: args[2] of them from args[1], root only. -1 refused
+    // (EPERM), -22 a bad argument (EINVAL). U starts at 300, leaving room for
+    // plan-basics' calls (284-291)
+    SYS_CRED = 300,
+    SYS_TOP = 301          // one past the last: sched_trap's range check
 };
+enum { CR_ID = 0, CR_GET = 1, CR_SETRESUID = 2, CR_SETRESGID = 3, CR_GETGROUPS = 4, CR_SETGROUPS = 5,
+       CR_NGROUPS = 32 };
 // SYS_TTY's operations. On an fd: whether it is a pty's slave (1) or
 // master (2), 0 neither; its termios, TW_WORDS words at args[2] (TW_*), read
 // or set; its size, rows << 16 | columns, read or set (SIGWINCH to its
@@ -283,7 +305,7 @@ enum { DISP_TAKE = 0, DISP_STATE = 1, DISP_YIELD = 2, DISP_GIVE = 3, DISP_PIN = 
 // asks for: SYS_STAT's callers from before M7c ask for none, which is
 // the first four.
 enum {
-    ST_TYPE = 0,           // 1 directory, 2 RAM file, 3 anything else
+    ST_TYPE = 0,           // 1 directory, 2 RAM file, 3 anything else, 4 a symbolic link (SYS_LSTAT's alone)
     ST_SIZE = 1, ST_PROG = 2, ST_MTIME = 3,
     ST_INO = 4,            // the vnode's number: two names of one file share it
     ST_NLINK = 5,          // its names (SYS_LINK)
@@ -306,8 +328,9 @@ enum { C4IX_WNOHANG = 1 };
 // was two words short on a 32-bit host and utaskinfo wrote past the
 // caller's array.
 // Past the name, at TI_CPU, the CPU running the task (-1 none), and at
-// TI_NCPU how many the machine has (docs/c4ix-smp.md S4).
-enum { TASKINFO_WORDS = 24, TI_CPU = 20, TI_NCPU = 21 };
+// TI_NCPU how many the machine has (docs/c4ix-smp.md S4). At TI_UID and
+// TI_EUID its real and effective user (plan-users.md U1).
+enum { TASKINFO_WORDS = 24, TI_CPU = 20, TI_NCPU = 21, TI_UID = 22, TI_EUID = 23 };
 enum { FD_STDIN = 0, FD_STDOUT = 1, FD_STDERR = 2, FD_MAX = 64 };
 
 int  sys_dispatch(int num, int *args);   // args[0]=first, args[1]=second...
@@ -363,7 +386,10 @@ enum {
     // pseudo-terminals (console.c, "terminals"): /dev/ptmx, which makes a
     // pair when opened; a pair's master, which has no name; and its slave,
     // /dev/pts/N. host is the pair's N.
-    VN_PTMX = 11, VN_PTM = 12, VN_PTS = 13
+    VN_PTMX = 11, VN_PTM = 12, VN_PTS = 13,
+    // a symbolic link: data and size its target, a path (vfs_symlink;
+    // docs/c4ix-files.md). Walks follow it (vfs_walk3)
+    VN_SYMLINK = 14
 };
 // 64: the root archive carries the repo's own tree, whose longest file
 // name is 26 characters (24 truncated them). Userland buffers that
@@ -482,6 +508,8 @@ void         vfs_init();
 // ".." mean anything and what a flat namespace could never support.
 #define VN_END(vn) (((vn)->lazy && (vn)->e2) ? (vn)->e2size : (c4off)(vn)->size)
 struct vnode *vfs_lookup(char *path);
+struct vnode *vfs_lookup2(char *path);   // ... a symbolic link at the end not followed
+int          vfs_lookup_err(char *path); // why PATH names nothing (ENOENT, ELOOP, ENOTDIR ...); 0 if it does
 struct vnode *vfs_ramfile(char *path);   // find or create the file
 struct vnode *vfs_mkdir(char *path);
 int          vfs_stat(char *path, int *out, int n);   // the first N ST_* words; -1 if no such path
@@ -490,6 +518,12 @@ void         vfs_touch(struct vnode *vn);        // it changed: give it the next
 int          vfs_link(char *path, char *newpath);   // a second name for a RAM file
 int          vfs_truncate(struct vnode *vn, int len);  // a RAM file cut, or grown with zeros, to LEN
 int          vfs_unlink(char *path);
+// symbolic links: PATH made a link to TARGET; the target of the link PATH
+// names; lstat; the path from "/" of what PATH names. -errno when they fail
+int          vfs_symlink(char *target, char *path);
+int          vfs_readlink(char *path, char *buf, int len);
+int          vfs_lstat(char *path, int *out, int n);
+int          vfs_realpath(char *path, char *buf, int len);
 // PATH moved to NEWPATH on its filesystem, what is there replaced; a NEWPATH
 // with no '/' is a name in PATH's directory. 0, or -errno (EXDEV: another)
 int          vfs_rename(char *path, char *newpath);
@@ -572,6 +606,8 @@ void  hostname_changed(); // ... asked again if it is the hypervisor's (net.c: v
 // The block devices: libjs/blk.js and c4pc's, the window at 0x540 (blk.c)
 enum { C4IX_I_BLK = 0x200000 };
 // ---- the network (net.c, docs/c4pc-network.md): c4pc's c4net card ----
+// the PC's processor has long mode (c4pc's C4I_LM): /proc/cpuinfo's "lm"
+enum { C4IX_I_LM = 0x8000000 };
 enum { C4IX_I_NET = 0x1000000, NET_AGAIN = -3, NET_TIMEDOUT = -2, NET_REFUSED = -4, NET_INPROGRESS = -5, NET_RESET = -6 };
 extern int net_up;
 extern int net_ms;
@@ -628,6 +664,7 @@ enum { BLK_STAT_MAX = 8 * 100 + 1 };
 int  blk_stat_text(char *p);
 int  blk_parse(char *name);           // hd0, hd0p1: the number, or -1
 void blk_banner();
+int  blk_model(int disk, char *out, int max);   // what DISK is (c4pc's BLK_CMD 9): its length, -1 none
 // ext2, on one (ext2.c). Inodes by number; names one component
 struct e2fs;
 struct e2fs *ext2_mount(int dev, int ro);
@@ -650,6 +687,7 @@ int  ext2_create(struct e2fs *fs, int dir, char *name, int mode);
 int  ext2_mkdir(struct e2fs *fs, int dir, char *name, int mode);
 int  ext2_unlink(struct e2fs *fs, int dir, char *name);
 int  ext2_link(struct e2fs *fs, int dir, char *name, int ino);
+int  ext2_symlink(struct e2fs *fs, int dir, char *name, char *target, int len);   // its inode, or 0
 int  ext2_rename(struct e2fs *fs, int olddir, char *oldname, int newdir, char *newname);
 int  ext2_chmod(struct e2fs *fs, int ino, int mode);
 int  ext2_stat(struct e2fs *fs, int ino, int *out);   // mode, size, links, uid, gid, mtime
@@ -969,6 +1007,15 @@ struct task {
     // to start with; 0 none, which for the group is its own id
     int  sid;
     int  pgid;
+    // Who it is (sys.c sys_cred, plan-users.md U1): its real, effective and
+    // saved user and group ids, and its supplementary groups. 0, root, with
+    // root's group, for every task the kernel makes; a child's are its
+    // parent's (task_credcopy), and exec keeps them. A thread's are its
+    // leader's (CRED), as POSIX has one set of ids a process.
+    int  ruid, euid, suid;
+    int  rgid, egid, sgid;
+    int  ngroups;
+    int  groups[CR_NGROUPS];
 };
 // a task's wait_for while it waits on a futex: no task's id
 enum { FX_WAIT = -1000 };
@@ -998,6 +1045,8 @@ enum {
 #define TF_PUT(t, b, on) ((on) ? TF_SET(t, b) : TF_CLR(t, b))
 // whose descriptors and cwd a task uses: a thread its leader's (task_thread)
 #define FDT(t) (((t)->tflags & TF_THREAD) ? (struct task *)(t)->vfparent : (t))
+// ... and whose ids (plan-users.md U1): the same
+#define CRED(t) (((t)->tflags & TF_THREAD) ? (struct task *)(t)->vfparent : (t))
 // ... ck_sigpend has gone to 0: no signal left, unless it is dying of one
 #define TF_UNSIG(t) ((t)->killsig || (t)->ck_sigpend ? 0 : TF_CLR(t, TF_SIG))
 // May its pages go out? (mmu.c, with the region's own flag)
@@ -1057,6 +1106,7 @@ struct task *task_vchild(struct task *p);
 // the memory.
 struct task *task_fork(struct task *p, int bp);
 struct task *task_thread(struct task *p, int start, int arg);
+void         task_credcopy(struct task *t, struct task *p);   // T's ids and groups P's (plan-users.md U1)
 void         task_unlink(struct task *t);
 void         task_release(struct task *t);
 void         task_reap();      // free tasks released while they ran

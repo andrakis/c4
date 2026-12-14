@@ -5,7 +5,7 @@
 // double and triple indirect blocks, linear directories (an htree's
 // index is dropped where a directory changes, as Linux does on a kernel
 // without it: its blocks are still a linear directory), fast and slow
-// symlinks read as files. No journal (ext3), no extents (ext4): a disk
+// symlinks (read, and made: ext2_symlink). No journal (ext3), no extents (ext4): a disk
 // with an incompatible feature is refused; with a read-only-compatible
 // one this does not know, it mounts read-only.
 //
@@ -264,6 +264,13 @@ static c4off i_fsize(char *ib) {
 #endif
 }
 static int i_links(char *ib) { return rd16(ib + 26); }
+// the file type a directory entry gives inode IB (filetype's: 1 a file,
+// 2 a directory, 7 a symbolic link), as e2fsck checks it
+static int i_ftype(char *ib) {
+    int m;
+    m = i_mode(ib) & S_IFMT;
+    return m == S_IFDIR ? 2 : m == S_IFLNK ? 7 : 1;
+}
 
 // ---- allocation ----
 
@@ -862,6 +869,31 @@ int ext2_mkdir(struct e2fs *fs, int dir, char *name, int mode) {
     links_add(fs, dir, 1);
     return ino;
 }
+static void inode_drop(struct e2fs *fs, int ino);
+// a symbolic link NAME made in DIR, to the LEN bytes of TARGET: a fast one
+// under 60 bytes, the target in the block pointers (as Linux makes it),
+// else a block of its own. Its inode, or 0
+int ext2_symlink(struct e2fs *fs, int dir, char *name, char *target, int len) {
+    char ib[256];
+    char *p;
+    int ino, b;
+    if (fs->ro || len < 1 || len >= fs->bsize || ext2_lookup(fs, dir, name)) return 0;
+    if (!(ino = ialloc(fs, (dir - 1) / fs->ipg, 0))) return 0;
+    inode_init(fs, ib, S_IFLNK | 511, 1);
+    wr32(ib + 4, len);
+    if (len < 60) memcpy(ib + 40, target, len);
+    else {
+        if (!(b = bmap(fs, ino, ib, 0, 1)) || !(p = bzero_get(fs, b))) {
+            if (b) bfree(fs, b);
+            ifree(fs, ino, 0);
+            return 0;
+        }
+        memcpy(p, target, len);
+        bput(fs, b);
+    }
+    if (iput(fs, ino, ib) < 0 || dir_add(fs, dir, name, ino, 7) < 0) { inode_drop(fs, ino); return 0; }
+    return ino;
+}
 // an inode whose last link went: its blocks and itself freed
 static void inode_drop(struct e2fs *fs, int ino) {
     char ib[256];
@@ -890,8 +922,9 @@ int ext2_unlink(struct e2fs *fs, int dir, char *name) {
 }
 // a second name NAME in DIR for inode INO (not a directory). 0, or -1
 int ext2_link(struct e2fs *fs, int dir, char *name, int ino) {
-    if (fs->ro || ext2_lookup(fs, dir, name)) return 0 - 1;
-    if (dir_add(fs, dir, name, ino, 1) < 0) return 0 - 1;
+    char ib[256];
+    if (fs->ro || ext2_lookup(fs, dir, name) || iget(fs, ino, ib) < 0) return 0 - 1;
+    if (dir_add(fs, dir, name, ino, i_ftype(ib)) < 0) return 0 - 1;
     return links_add(fs, ino, 1);
 }
 // OLDNAME in OLDDIR named NEWNAME in NEWDIR; one there already (a file,
@@ -905,7 +938,7 @@ int ext2_rename(struct e2fs *fs, int olddir, char *oldname, int newdir, char *ne
         if (t == ino) return 0;
         if (ext2_unlink(fs, newdir, newname) < 0) return 0 - 1;
     }
-    if (dir_add(fs, newdir, newname, ino, isdir ? 2 : 1) < 0) return 0 - 1;
+    if (dir_add(fs, newdir, newname, ino, i_ftype(ib)) < 0) return 0 - 1;
     dir_remove(fs, olddir, oldname);
     if (isdir && olddir != newdir) {
         set_dotdot(fs, ino, newdir);
@@ -1523,7 +1556,10 @@ int ext2_mkfs(int dev, int bsize, char *label) {
     wr32(sb + 64, t); wr32(sb + 76, 1);
     wr32(sb + 84, 11); wr16(sb + 88, 128);
     wr32(sb + 96, E2_INCOMPAT_FILETYPE); wr32(sb + 100, E2_RO_SPARSE | E2_RO_LARGE);
-    i = 0; while (i < 16) { sb[104 + i] = (t >> (i & 3) * 8) ^ (i * 37 + dev * 101); ++i; }   // the uuid
+    // the uuid: the kernel's random numbers (sys.c), so that two disks made
+    // in one second differ (an installed disk's root is found by it:
+    // blk.c's blk_parse); the clock's, as before, where they give none
+    if (rng_read(sb + 104, 16) != 16) { i = 0; while (i < 16) { sb[104 + i] = (t >> (i & 3) * 8) ^ (i * 37 + dev * 101); ++i; } }
     sb[104 + 6] = (sb[104 + 6] & 15) | 64; sb[104 + 8] = (sb[104 + 8] & 63) | 128;
     if (label) { i = 0; while (i < 16 && label[i]) { sb[120 + i] = label[i]; ++i; } }
     // the root and lost+found: inode 2 and 11, a block each

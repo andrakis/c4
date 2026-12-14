@@ -758,6 +758,33 @@ static int entry(char *dest, char *name, int isdir, char *data, int size, int mo
     return 0;
 }
 
+// a symbolic link entry (typeflag '2'): listed, or made at its path,
+// holding TARGET; what was there (a file, a link) goes first
+static int link_entry(char *dest, char *name, char *target, int mode, int verbose) {
+    char path[256], dir[256];
+    int slash, i, st[4];
+    dest_path(path, dest, name);
+    if (mode == ARC_LIST) {
+        uprintf("%s -> %s\n", name, target);
+        return 0;
+    }
+    if (verbose) uprintf("%s -> %s\n", path, target);
+    slash = 0 - 1;
+    i = 0;
+    while (path[i]) { if (path[i] == '/') slash = i; ++i; }
+    if (slash > 0) {
+        memcpy(dir, path, slash);
+        dir[slash] = 0;
+        arc_mkdirs(dir);
+    }
+    if (ulstat2(path, st, 1) == 0 && st[0] != 1) uunlink(path);
+    if (usymlink(target, path) < 0) {
+        ufprintf(STDERR, "tar: cannot make the link %s\n", path);
+        return 0 - 1;
+    }
+    return 0;
+}
+
 static int is_c4tar(char *buf, int len) {
     return len >= 7 && buf[0] == 'C' && buf[1] == '4' && buf[2] == 'T' && buf[3] == 'A' &&
            buf[4] == 'R' && buf[5] == '1' && buf[6] == 10;
@@ -791,7 +818,7 @@ static int untar_c4(char *buf, int len, char *dest, int mode, int verbose) {
 
 int arc_untar(char *buf, int len, char *dest, int mode, int verbose) {
     int pos, size, files, type, n, i;
-    char name[256];
+    char name[256], target[101];
     char *h;
 
     arc_error = 0;
@@ -821,8 +848,15 @@ int arc_untar(char *buf, int len, char *dest, int mode, int verbose) {
             ++files;
         } else if (type == '5') {
             if (entry(dest, name, 1, 0, 0, mode, verbose) < 0) return 0 - 1;
+        } else if (type == '2') {
+            // a symbolic link: its target in the header's linkname
+            i = 0;
+            while (i < 100 && h[157 + i]) { target[i] = h[157 + i]; ++i; }
+            target[i] = 0;
+            if (link_entry(dest, name, target, mode, verbose) < 0) return 0 - 1;
+            ++files;
         }
-        // links, devices and pax headers have nothing C4IX can hold
+        // hard links, devices and pax headers have nothing C4IX can hold
         pos = pos + ((size + TARBLOCK - 1) / TARBLOCK) * TARBLOCK;
     }
     return files;

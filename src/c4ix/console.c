@@ -446,10 +446,19 @@ void con_booted() { con_booting = 0; klog_boot = 0; }
 // ECHO: Busybox's passwd asking for a password). The keys are raw at the
 // host as for top, and con_ld makes them into lines (above); ESC _ T c
 // ESC \, or the task dying, gives the echo back.
+//
+// A line editor's keys: ESC _ T e ESC \ (sh.c's ed_line, at the console's
+// prompt). Raw as for top, but a Ctrl-C typed at it, which the host makes
+// the machine's interrupt whatever is open, comes back as a key (3) for
+// the line it is editing (con_intr_key, from sched_interrupt): the shell
+// waiting there has no job in front of it to stop. SYS_TTY's TTY_CONRAW
+// says whether the host gave the raw keys at all -- where it did not, the
+// shell reads the host's lines as before.
 enum { CON_RUN = 256 };
 static char con_run[CON_RUN + 1];
 static int  con_nrun;
 static int  con_rawown;         // the task that asked for it
+static int  con_keyc;           // ... with ESC _ T e: its Ctrl-C is a key
 static int  con_tst, con_tmode; // how much of ESC _ T mode ESC \ has come
 
 static void con_flush() {
@@ -468,11 +477,21 @@ static void con_raw(int on) {
     int h;
     if (on && !con_rawfd && (h = open("/dev/tty", CON_O_RDONLY | CON_O_NONBLOCK)) >= 0) con_rawfd = h + 1;
     if (!on && con_rawfd) { close(con_rawfd - 1); con_rawfd = 0; }
-    if (!on) ld_set(&con_ld, 0);
+    if (!on) { ld_set(&con_ld, 0); con_keyc = 0; }
     if (on && (t = sched_current())) con_rawown = t->id;
 }
 
 void con_task_gone(int id) { if (con_rawfd && id == con_rawown) con_raw(0); }
+
+// The console's Ctrl-C, while task ID waits at it with ESC _ T e's keys:
+// a 3 after what is read and not yet taken, which con_poll then has for
+// the reader. 1 if so; 0 and it is the interrupt it always was.
+int con_intr_key(int id) {
+    if (!con_keyc || !con_rawfd || id != con_rawown) return 0;
+    if (con_pos >= con_len) { con_pos = 0; con_len = 0; }
+    if (con_len < CON_BUF) { con_buf[con_len] = 3; ++con_len; }
+    return 1;
+}
 
 // One byte of a task's, through the ESC _ T mode ESC \ reader: what turns
 // out not to be one goes out as it came.
@@ -484,7 +503,11 @@ static void con_tbyte(int c) {
     if (con_tst == 4 && c == 27) { con_tst = 5; return; }
     if (con_tst == 5 && c == '\\') {
         con_tst = 0;
-        if (con_tmode == 'r' || con_tmode == 'n') { con_raw(1); ld_set(&con_ld, con_tmode == 'n' && con_rawfd); }
+        if (con_tmode == 'r' || con_tmode == 'n' || con_tmode == 'e') {
+            con_raw(1);
+            ld_set(&con_ld, con_tmode == 'n' && con_rawfd);
+            con_keyc = con_tmode == 'e' && con_rawfd;
+        }
         if (con_tmode == 'c') con_raw(0);
         return;
     }
@@ -1383,6 +1406,7 @@ int tty_sys(struct task *t, int op, int a, int b) {
     if (!(f = fd_get(t, a))) return -1;
     p = tty_of(f->vn);
     if (op == TTY_ISTTY) return !p ? 0 : (f->vn == p->s ? 1 : 2);
+    if (op == TTY_CONRAW) return f->vn->type == VN_CONSOLE ? con_rawfd != 0 : -1;
     if (!p) return -1;
     switch (op) {
     case TTY_GETATTR:

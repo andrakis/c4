@@ -589,13 +589,15 @@ static void on_term(int s) { (void)s; host_terms++; }
 /* -i: what is waiting on stdin, into the keyboard as a terminal would give
  * it (echoed, Backspace taken back, Enter as LF), unless a program has the
  * raw keyboard open; Ctrl-C the program's SIGINT, as on a PC (pc/pc.c),
- * and Ctrl-D the end of input */
+ * and Ctrl-D the end of input -- but a key like any other while the
+ * keyboard is raw: the shell's line editor (sh.c's ed_line) takes it as
+ * the end of input on an empty line and a Delete on any other */
 static void keys_in(machine *m) {
   u8 b[256]; ssize_t n = read(0, b, sizeof b);
   if (n <= 0) m->rx_eof = 1;
   for (ssize_t k = 0; k < n; k++) {
     int c = b[k];
-    if (c == 4) { m->rx_eof = 1; continue; }
+    if (c == 4 && m->raw_kbd <= 0) { m->rx_eof = 1; continue; }
     if (c == 3) { if (m->sigh[2]) m->pending_signal = 2; continue; }
     if (m->raw_kbd > 0) { kbd_push(m, c); continue; }
     if (c == 127 || c == 8) {
@@ -748,8 +750,12 @@ int main(int argc, char **argv) {
   struct termios saved;
   int raw = inter && isatty(0);
   if (raw) {
+    /* ISIG too: Ctrl-C is a byte for keys_in, the machine's SIGINT. With
+     * it left on, the terminal sent this program SIGINT and it ended,
+     * C4IX and all -- the Pi's console, Ctrl-C at its prompt (until
+     * 2026-12-14); Ctrl-Z stopped it. IEXTEN: Ctrl-V is a byte too */
     struct termios t; tcgetattr(0, &saved); t = saved;
-    t.c_lflag &= ~(ICANON | ECHO); tcsetattr(0, TCSANOW, &t);
+    t.c_lflag &= ~(ICANON | ECHO | ISIG | IEXTEN); tcsetattr(0, TCSANOW, &t);
   }
   if (machine_boot(m, img, len, argc - i, argv + i)) { flush_out(); return 1; }
   /* on threads: one for each CPU but 0, each waiting for a CPUS */

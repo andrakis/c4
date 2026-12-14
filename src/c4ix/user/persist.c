@@ -953,7 +953,7 @@ static void survey() {
 }
 
 static int save(int quiet) {
-    int i, k, files, at, kb, st[4];
+    int i, k, files, at, kb, st[ST_WORDS];
     char *list, *to;
     char host[PATHMAX];
     files = 0;

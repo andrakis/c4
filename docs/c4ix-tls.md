@@ -152,7 +152,7 @@ They confirm `pick()`'s choices: at 32 bits the i31 versions were slower than i1
 ct. H2's accelerators go where the handshake spends: the RSA public operation,
 ECDSA verification, X25519 and the hashes.
 
-**Size:** `c4ix-fetch.c4r`, BearSSL and libtls in it, is 682,505 bytes at 32 bits and 1,232,711 at
+**Size:** `c4ix-fetch.c4r`, BearSSL and libtls in it, is 683,044 bytes at 32 bits and 1,233,630 at
 64.
 
 ## The accelerators (H2)

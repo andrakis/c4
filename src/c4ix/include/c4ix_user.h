@@ -27,6 +27,7 @@ enum {
     SYS_DISPLAY = 240, SYS_AFFINITY = 242, SYS_NICE = 243, SYS_IOPERM = 244, SYS_MAPFROM = 245, SYS_RELAZY = 246,
     SYS_FDGIVE = 247, SYS_LSEEK64 = 256, SYS_FORK = 273, SYS_NOCLDWAIT = 274, SYS_FCHDIR = 275, SYS_CHROOT = 276,
     SYS_HOSTNAME = 277, SYS_GETRANDOM = 278, SYS_CLOCK = 279, SYS_WINSZ = 280, SYS_TTY = 281, SYS_TASKARGS = 282,
+    SYS_READLINK = 272, SYS_SYMLINK = 284, SYS_LSTAT = 285, SYS_REALPATH = 286,
     SYS_CRED = 300
 };
 // SYS_CRED's operations (c4ix.h; plan-users.md U1)
@@ -48,7 +49,9 @@ int  udisplay(int op, int flags);
 int  udisplay_take(int flags);
 void udisplay_give();
 #endif
-// What ustat2 and ufstat fill, a word each (the kernel's ST_* record)
+// What ustat2 and ufstat fill, a word each (the kernel's ST_* record).
+// ST_TYPE: 1 a directory, 2 a file, 3 anything else, 4 a symbolic link
+// (ulstat2's alone: the others follow links)
 // ST_SIZE_LO and ST_SIZE_HI: the size whole, 32 bits each, for a disk's
 // file past 2 GB (a kernel built with C4IX_LFS: docs/c4ix-lfs.md); ask
 // for ST_WORDS to have them
@@ -203,6 +206,16 @@ int  ulseek64(int fd, int *pos, int whence);
 int  ustat2(char *path, int *out, int n);  // the first n words of ST_*
 int  ufstat(int fd, int *out, int n);
 int  ulink(char *path, char *newpath);     // a second name for a file
+// symbolic links (docs/c4ix-files.md): PATH made a link to TARGET (0, or
+// -errno); the ST_* words of PATH itself, a link not followed; a link's
+// target, LEN bytes at most and no 0 after (how many, or -1); the path
+// from "/" of what PATH names, links followed (its length, or -errno)
+int  usymlink(char *target, char *path);
+// ureaddir's INDEX with this set: a symbolic link is a 2, not a 0
+enum { UREADDIR_KINDS = 0x40000000 };
+int  ulstat2(char *path, int *out, int n);
+int  ureadlink(char *path, char *buf, int len);
+int  urealpath(char *path, char *buf, int len);
 int  uftruncate(int fd, int len);
 char **uenviron();                         // the environment uexecve gave this task, or 0
 int  uenviron_set(char **env);             // ... a copy of ENV instead, what spawn hands on from now (-1: no memory)

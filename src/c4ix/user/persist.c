@@ -45,6 +45,13 @@
 //
 // /tmp, /proc, /dev, /var/log and /var/persist are never kept.
 //
+// A symbolic link is kept as itself, the path it holds (a tar's typeflag
+// '2'), never what it names: walk finds it by readdir's kinds, and its
+// stamp is its own (ulstat2). A link whose target is longer than ustar's
+// 100 bytes of linkname is not kept, and says so. An older persist reads
+// past such entries, so a drive saved by this one still boots there,
+// without its links.
+//
 // The unpacked system, kept. Inflating the root archive is seconds of
 // interpreted work at every boot, and the archive is megabytes to fetch.
 // So where there is a drive, the tar it inflates to is kept there too,
@@ -287,7 +294,7 @@ static int hhas(char *s) {
 
 // What a walk found: each path, whether it is a directory, its stamp.
 static char **wpath;
-static int *wdir;
+static int *wdir;          // 0 a file, 1 a directory, 2 a host's or a disk's directory, 3 a symbolic link
 static int *wtime;
 static int wn;
 static int wcap;
@@ -323,12 +330,14 @@ static void walk(char *dir) {
     int i, kind, len, st[ST_WORDS];
     path = (char *)malloc(PATHMAX);
     i = 0;
-    while ((kind = ureaddir(dir[0] ? dir : "/", i, name)) >= 0) {
+    while ((kind = ureaddir(dir[0] ? dir : "/", i | UREADDIR_KINDS, name)) >= 0) {
         ++i;
         len = ustrlen(dir) + 1 + ustrlen(name);
         if (len >= PATHMAX) continue;
         ustrcpy(ustrcpy(ustrcpy(path, dir) - 1, "/") - 1, name);
         if (excluded(path)) continue;
+        // a symbolic link: itself, with its own stamp
+        if (kind == 2) { if (ulstat2(path, st, ST_WORDS) == 0) found(path, 3, st[3]); continue; }
         if (ustat2(path, st, ST_WORDS) < 0) continue;
         if (kind == 1 && (st[ST_DEV] == 3 || st[ST_DEV] == 4)) { found(path, 2, st[3]); continue; }   // a host's directory, or a disk's (its own persistence)
         found(path, kind == 1, st[3]);
@@ -480,7 +489,8 @@ static int span_read(char *tar, int pos, int len, char *buf) {
 // whether memory ran out). A tar this does not read (not ustar) is -1
 // before anything is made.
 static int lazy_tar(char *tar) {
-    char name[PATHMAX], path[PATHMAX], dir[PATHMAX], host[PATHMAX];
+    char name[PATHMAX], path[PATHMAX], dir[PATHMAX], host[PATHMAX], target[101];
+    int st[4];
     char *e;
     int pos, size, type, files, i, n, o, slash;
     pos = 0; files = 0; dir[0] = 0;
@@ -518,8 +528,19 @@ static int lazy_tar(char *tar) {
             span(host, tar, pos, size);
             if (ulazyfile(path, host, size) < 0) { nomem = 1; return 0 - 1; }
             ++files;
+        } else if (type == '2') {
+            // a symbolic link, its target in the linkname; what was there goes
+            i = 0; while (i < 100 && hdr[157 + i]) { target[i] = hdr[157 + i]; ++i; }
+            target[i] = 0;
+            slash = o - 1;
+            while (slash > 0 && path[slash] != '/') --slash;
+            path[slash] = 0;
+            if (slash > 0 && arc_mkdirs(path) < 0) { nomem = 1; return 0 - 1; }
+            path[slash] = '/';
+            if (ulstat2(path, st, 1) == 0 && st[0] != 1) uunlink(path);
+            if (target[0] && usymlink(target, path) == 0) ++files;
         }
-        // links, devices and pax headers have nothing C4IX can hold
+        // hard links, devices and pax headers have nothing C4IX can hold
         pos = pos + (size + BLOCK - 1) / BLOCK * BLOCK;
     }
     return files;
@@ -746,6 +767,24 @@ static int header(char *path, int size, int dir) {
     return 1;
 }
 
+// a ustar header for the symbolic link PATH, holding TARGET; 0 if either
+// will not fit
+static int link_header(char *path, char *target) {
+    int n, i, sum;
+    n = ustrlen(target);
+    if (n < 1 || n > 100 || !header(path, 0, 0)) return 0;
+    octal(hdr + 100, 8, 511);                   // 0777
+    hdr[156] = '2';
+    memcpy(hdr + 157, target, n);
+    memset(hdr + 148, ' ', 8);
+    sum = 0;
+    i = 0;
+    while (i < BLOCK) { sum = sum + (hdr[i] & 255); ++i; }
+    octal(hdr + 148, 7, sum);
+    hdr[155] = ' ';
+    return 1;
+}
+
 static void pad(int size) {
     int r;
     r = size % BLOCK;
@@ -781,6 +820,17 @@ static int put_file(int k) {
     return 1;
 }
 
+// the symbolic link that is change K, its header alone; 0 if it could not be kept
+static int put_link(int k) {
+    char t[PATHMAX];
+    int n;
+    if ((n = ureadlink(wpath[k], t, PATHMAX - 1)) < 0) return 0;
+    t[n] = 0;
+    if (!link_header(wpath[k], t)) { ufprintf(STDERR, "persist: %s: its name or its target is too long to keep\n", wpath[k]); return 0; }
+    w_put(hdr, BLOCK);
+    return 1;
+}
+
 static int *order;       // indices of the changes, in the order they were made
 static int norder;
 static int nwhite;
@@ -805,6 +855,9 @@ static int in_hostdir(char *path) {
     return 0;
 }
 
+// is change K a directory (a link is not, whatever it names)
+static int is_dir(int k) { return wdir[k] == 1 || wdir[k] == 2; }
+
 static int changed(int i) {
     // the host's, made since: a change only if stamped after the epoch
     if (!hhas(wpath[i])) return !in_hostdir(wpath[i]) || wtime[i] > epoch;
@@ -812,10 +865,11 @@ static int changed(int i) {
 }
 
 // A base path that is gone: a deletion. A host directory's "DIR/" line
-// is not a path of its own (write_base).
+// is not a path of its own (write_base). A symbolic link that names
+// nothing is still there.
 static int gone(char *p) {
     int st[4];
-    return p && !excluded(p) && p[ustrlen(p) - 1] != '/' && ustat(p, st) < 0;
+    return p && !excluded(p) && p[ustrlen(p) - 1] != '/' && ulstat2(p, st, 1) < 0;
 }
 
 // What a save would write: the changes in order, the deletions, and SIG
@@ -837,9 +891,9 @@ static void survey() {
     i = 1;
     while (i < norder) {
         k = order[i];
-        t = wdir[k] ? 0 - 1 : wtime[k];
+        t = is_dir(k) ? 0 - 1 : wtime[k];
         j = i - 1;
-        while (j >= 0 && (wdir[order[j]] ? 0 - 1 : wtime[order[j]]) > t) { order[j + 1] = order[j]; --j; }
+        while (j >= 0 && (is_dir(order[j]) ? 0 - 1 : wtime[order[j]]) > t) { order[j + 1] = order[j]; --j; }
         order[j + 1] = k;
         ++i;
     }
@@ -866,7 +920,8 @@ static int save(int quiet) {
     i = 0;
     while (i < norder) {
         k = order[i];
-        if (wdir[k]) {
+        if (wdir[k] == 3) files = files + put_link(k);
+        else if (wdir[k]) {
             if (header(wpath[k], 0, 1)) { w_put(hdr, BLOCK); ++files; }
         } else files = files + put_file(k);
         ++i;
@@ -900,7 +955,7 @@ static int save(int quiet) {
     i = 0;
     while (i < norder) {
         k = order[i];
-        if (!wdir[k] && soff[k] >= 0) {
+        if (wdir[k] == 0 && soff[k] >= 0) {
             span(host, to, soff[k], ssize[k]);
             urelazy(wpath[k], host, wtime[k]);
         }

@@ -2,7 +2,7 @@
  * Automatically generated C config: don't edit
  * Busybox version: 1.37.0
  */
-#define AUTOCONF_TIMESTAMP "2026-12-09 04:31:51 UTC"
+#define AUTOCONF_TIMESTAMP "2026-12-13 03:31:40 UTC"
 
 #define CONFIG_HAVE_DOT_CONFIG 1
 #define ENABLE_HAVE_DOT_CONFIG 1
@@ -1080,10 +1080,14 @@
 #define ENABLE_LINK 0
 #define IF_LINK(...)
 #define IF_NOT_LINK(...) __VA_ARGS__
-#undef CONFIG_LN
-#define ENABLE_LN 0
-#define IF_LN(...)
-#define IF_NOT_LN(...) __VA_ARGS__
+#define CONFIG_LN 1
+#define ENABLE_LN 1
+#ifdef MAKE_SUID
+# define IF_LN(...) __VA_ARGS__ "CONFIG_LN"
+#else
+# define IF_LN(...) __VA_ARGS__
+#endif
+#define IF_NOT_LN(...)
 #undef CONFIG_LOGNAME
 #define ENABLE_LOGNAME 0
 #define IF_LOGNAME(...)
@@ -1244,18 +1248,30 @@
 #define ENABLE_PWD 0
 #define IF_PWD(...)
 #define IF_NOT_PWD(...) __VA_ARGS__
-#undef CONFIG_READLINK
-#define ENABLE_READLINK 0
-#define IF_READLINK(...)
-#define IF_NOT_READLINK(...) __VA_ARGS__
-#undef CONFIG_FEATURE_READLINK_FOLLOW
-#define ENABLE_FEATURE_READLINK_FOLLOW 0
-#define IF_FEATURE_READLINK_FOLLOW(...)
-#define IF_NOT_FEATURE_READLINK_FOLLOW(...) __VA_ARGS__
-#undef CONFIG_REALPATH
-#define ENABLE_REALPATH 0
-#define IF_REALPATH(...)
-#define IF_NOT_REALPATH(...) __VA_ARGS__
+#define CONFIG_READLINK 1
+#define ENABLE_READLINK 1
+#ifdef MAKE_SUID
+# define IF_READLINK(...) __VA_ARGS__ "CONFIG_READLINK"
+#else
+# define IF_READLINK(...) __VA_ARGS__
+#endif
+#define IF_NOT_READLINK(...)
+#define CONFIG_FEATURE_READLINK_FOLLOW 1
+#define ENABLE_FEATURE_READLINK_FOLLOW 1
+#ifdef MAKE_SUID
+# define IF_FEATURE_READLINK_FOLLOW(...) __VA_ARGS__ "CONFIG_FEATURE_READLINK_FOLLOW"
+#else
+# define IF_FEATURE_READLINK_FOLLOW(...) __VA_ARGS__
+#endif
+#define IF_NOT_FEATURE_READLINK_FOLLOW(...)
+#define CONFIG_REALPATH 1
+#define ENABLE_REALPATH 1
+#ifdef MAKE_SUID
+# define IF_REALPATH(...) __VA_ARGS__ "CONFIG_REALPATH"
+#else
+# define IF_REALPATH(...) __VA_ARGS__
+#endif
+#define IF_NOT_REALPATH(...)
 #define CONFIG_RM 1
 #define ENABLE_RM 1
 #ifdef MAKE_SUID

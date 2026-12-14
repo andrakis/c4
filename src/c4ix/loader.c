@@ -45,6 +45,10 @@ enum { C4R_BUF_MAX = 16777216,    // a 16 MB image limit: Duke Nukem 3D is over 
 // image at all. Complaints about those are noise, not diagnosis.
 int loader_quiet;
 int loader_err;
+// the program c4r_load read first, the one asked for (U2): its mode bits,
+// owner and group for setuid at exec, -1 for a host file
+int loader_xmode, loader_xuid, loader_xgid;
+static int loader_xmain;
 
 // One image, read and relocated, with its file still at hand (from the
 // 'D' marker on: the code is read where it goes): the symbol patches and the symbol table are read out of it in place.
@@ -181,21 +185,39 @@ static int mod_read(char *path, struct c4r_mod *m) {
     int entry, codelen, datalen, patchlen, symlen, conslen, deslen, memsz;
     int i, ptype, paddr, pvalu;
     struct vnode *vn;
+    int isprog, werr;
 
     memset((char *)m, 0, sizeof(struct c4r_mod));
     buf = 0;
     fd = -1;
+    isprog = loader_xmain;
+    loader_xmain = 0;
     // A RAM file by this path wins over the host. The comment below once
     // said the two could not name the same file, but a host is free to
     // answer a path it does not have -- c4bb's disk tries the bare file
     // name when the full path misses -- so "/tmp/hello.c4r", compiled a
     // moment ago, ran the disk's own hello.c4r instead.
     vn = vfs_lookup(path);
+    werr = vfs_walkerr();
     if (vn && vn->type != VN_RAMFILE) vn = 0;
     // / on a disk: the boot drive's name for a program is /bin's
     if (!vn && vfs_rootdev >= 0 && loader_alias(path, alias)) {
         vn = vfs_lookup(alias);
         if (vn && vn->type != VN_RAMFILE) vn = 0;
+    }
+    // The program itself (not a library): the task may run it, an x bit
+    // for it (U2: vfs_may; root, any x bit, or a C4R program), and a
+    // directory on the way it could not search is EACCES too, not a host
+    // file's name. Its mode, owner and group for setuid (task_execids): a
+    // disk mounted nosuid's have no setuid or setgid; a host's are none.
+    if (isprog) {
+        loader_xmode = 0 - 1; loader_xuid = 0; loader_xgid = 0;
+        if ((!vn && werr == 13) || (vn && !vfs_may(vn, ACC_X))) { loader_err = SPAWN_ACCES; return 0; }
+        if (vn) {
+            loader_xmode = vn->e2 && vfs_nosuid(vn->e2) ? vn_perm(vn) & 1023 : vn_perm(vn);
+            loader_xuid = vn->uid;
+            loader_xgid = vn->gid;
+        }
     }
     if (!vn && (fd = open(path, 0)) >= 0) {
         // The host says nothing of a file's size, so it is read twice:
@@ -645,7 +667,8 @@ int c4r_load(char *path, struct c4r_image *img) {
     if (!(mods = (struct c4r_mod *)malloc((LIB_MAX + 1) * sizeof(struct c4r_mod))))
         return loader_nomem(path, (LIB_MAX + 1) * sizeof(struct c4r_mod));
     memset((char *)mods, 0, (LIB_MAX + 1) * sizeof(struct c4r_mod));
-    if (!mod_read(path, mods)) { free(mods); return 0; }
+    loader_xmain = 1;
+    if (!mod_read(path, mods)) { loader_xmain = 0; free(mods); return 0; }
     (mods + 0)->path = path;
     n = load_libraries(path, mods);
     if (n == 0 || !link_modules(path, mods, n)) {
@@ -792,7 +815,7 @@ struct task *task_spawn_priv(char *path, int argc, int argv, int privs) {
     struct c4r_image img;
     struct task *t;
     char *name;
-    int i, uva;
+    int i, uva, xm, xu, xg;
 
     // /proc/self/exe: the spawner's own image (sys_exe)
     if ((name = sys_exe(path))) path = name;
@@ -801,6 +824,7 @@ struct task *task_spawn_priv(char *path, int argc, int argv, int privs) {
     i = c4r_load(path, &img);
     loader_uva = uva;
     if (!i) return 0;
+    xm = loader_xmode; xu = loader_xuid; xg = loader_xgid;
     // The task is named for the program, not the path it was found by:
     // ps says "spin" whether the shell ran /bin/spin or a host image.
     name = path;
@@ -830,6 +854,7 @@ struct task *task_spawn_priv(char *path, int argc, int argv, int privs) {
     t->img_bytes = img.bytes;
     t->exe = (int)sys_abspath(path);   // for /proc/self/exe (sys_exe)
     t->privs = privs;
+    task_execids(t, xm, xu, xg);       // a setuid program's owner (U2)
     TF_PUT(t, TF_USER, privs == PRIV_USER);
     // Under the MMU: argv in its own memory (init's is the kernel's), what
     // was loaded for it mapped for it, and a page to start in

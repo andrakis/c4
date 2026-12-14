@@ -94,7 +94,7 @@ for line in open(src).read().split('\n'):
     elif mark == '#@desktop-apps':
         lines.append(f'{pad}etc/:')
         lines.append(f'{pad}\tpasswd: c4ix-passwd')
-        lines.append(f'{pad}\tshadow: c4ix-shadow')
+        lines.append(f'{pad}\tshadow: c4ix-shadow mode(0600)')
         lines.append(f'{pad}\tpkg.conf: c4ix-pkg.conf')
         lines.append(f'{pad}\tpkg/:')
         lines.append(f'{pad}\t\tkeys/:')

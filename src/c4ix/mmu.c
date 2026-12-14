@@ -693,6 +693,8 @@ int mmu_mapfrom(struct task *t, int va, int n) {
         // a small block's page is its chunk's, which is what is lent
         if ((r = mmu_rgn(va)) && r->kind == UR_SLAB) r = mmu_chunkof(r);
         if (!r || !r->owner || r->owner == t || !mmu_ancestor(t, r->owner) || !r->dir || r->alias) return -1;
+        // a setuid program's memory (not dumpable, U2): root's to see alone
+        if ((CRED(r->owner)->tflags & TF_NODUMP) && CRED(t)->euid) return -1;
         if (r->swapped && !mmu_bringall(r)) return -1;
         if (r->peer[0] != d && r->peer[1] != d) {
             k = r->peer[0] ? 1 : 0;

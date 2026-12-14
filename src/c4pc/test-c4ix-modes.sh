@@ -38,8 +38,8 @@ run () {   # run BITS: the session, then the checks
     'umask 077' 'busybox touch f2' 'busybox mkdir d2' 'echo == f2' 'busybox stat -c %a f2' 'echo == d2' 'busybox stat -c %a d2' \
     'echo == umask2' 'umask' 'umask 022' \
     'echo y > f3' 'echo == f3' 'ls -l f3' \
-    'busybox chmod 4755 f1' 'echo == suid' 'ls -l f1' \
     'busybox chown 1000:100 f1' 'echo == own' 'busybox stat -c "%u %g" f1' \
+    'busybox chmod 4755 f1' 'echo == suid' 'ls -l f1' \
     'busybox chown 70000:70001 f2' 'echo == big' 'busybox stat -c "%u %g" f2' \
     'busybox chgrp 42 f3' 'echo == chgrp' 'busybox stat -c "%u %g" f3' \
     'busybox chmod 1777 d1' 'echo == sticky' 'busybox stat -c %A d1' \

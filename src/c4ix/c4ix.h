@@ -300,8 +300,15 @@ enum {
     // (EPERM), -22 a bad argument (EINVAL). U starts at 300, leaving room for
     // plan-basics' calls (284-291)
     SYS_CRED = 300,
-    SYS_TOP = 301          // one past the last: sched_trap's range check
+    // may the task get at a file (vfs.c vfs_access, plan-users.md U2):
+    // args[0] a path, args[1] what it wants, ACC_R, ACC_W, ACC_X or-ed (0:
+    // only that it is there), args[2] ACC_EFFECTIVE to ask as the effective
+    // ids, not the real ones (access's, which a setuid program asks with).
+    // 0, or -errno (EACCES, ENOENT ...)
+    SYS_ACCESS = 301,
+    SYS_TOP = 302          // one past the last: sched_trap's range check
 };
+enum { ACC_X = 1, ACC_W = 2, ACC_R = 4, ACC_EFFECTIVE = 512 };
 enum { CR_ID = 0, CR_GET = 1, CR_SETRESUID = 2, CR_SETRESGID = 3, CR_GETGROUPS = 4, CR_SETGROUPS = 5,
        CR_NGROUPS = 32 };
 // SYS_TTY's operations. On an fd: whether it is a pty's slave (1) or
@@ -625,6 +632,24 @@ int          vfs_fifo_open(struct task *t, struct vnode *fv, int flags);
 struct vnode *vfs_mkdir_mode(char *path, int mode);
 int          vfs_chmod_vn(struct vnode *vn, int mode);
 int          vfs_chown(struct vnode *vn, char *path, int uid, int gid, int nofollow);
+// Permissions (plan-users.md U2, docs/c4ix-users.md): VN's twelve mode
+// bits as stat says them; may the running task have WANT of VN (ACC_R,
+// ACC_W, ACC_X), as its effective ids; may it change VN's times or mode
+// (its owner, or root); PATH's access(2) with the real ids (ACC_EFFECTIVE
+// in WANT: the effective), 0 or -errno; why the last walk failed (a VE_*,
+// 13 EACCES where a directory could not be searched or written)
+int          vn_perm(struct vnode *vn);
+int          vfs_may(struct vnode *vn, int want);
+extern int   vfs_kernel;   // set: the walk is the kernel's own, as root's
+int          vfs_owns(struct vnode *vn);
+int          vfs_access(char *path, int want);
+int          vfs_walkerr();
+// a disk mounted with nosuid (SYS_MOUNT's args[2] 2): its setuid and setgid
+// bits do nothing at exec. 1 for FS's
+int          vfs_nosuid(struct e2fs *fs);
+// PATH's entry may be opened with FLAGS (SYS_OPEN's) by the running task: 0,
+// or -13 (EACCES)
+int          vfs_open_ok(struct vnode *vn, int flags);
 // PATH moved to NEWPATH on its filesystem, what is there replaced; a NEWPATH
 // with no '/' is a name in PATH's directory. 0, or -errno (EXDEV: another)
 int          vfs_rename(char *path, char *newpath);
@@ -1146,7 +1171,8 @@ enum {
     TF_PINSOFT = 256,          // ... CPU 0 by default, not asked for: its children do not inherit it
     TF_PARKED = 512,           // a game Alt+Tab put in the background: not run (sys.c, "The display")
     TF_THREAD = 1024,          // a thread: vfparent is its group's leader, whose memory and descriptors it uses
-    TF_NOCLDWAIT = 2048        // SIGCHLD ignored (SYS_NOCLDWAIT): its children leave no zombies
+    TF_NOCLDWAIT = 2048,       // SIGCHLD ignored (SYS_NOCLDWAIT): its children leave no zombies
+    TF_NODUMP = 4096           // a setuid or setgid program's, until it execs again: no SYS_MAPFROM into it but root's
 };
 #define TF_SET(t, b) ((t)->tflags = (t)->tflags | (b))
 #define TF_CLR(t, b) ((t)->tflags = (t)->tflags & ~(b))
@@ -1215,6 +1241,9 @@ struct task *task_vchild(struct task *p);
 struct task *task_fork(struct task *p, int bp);
 struct task *task_thread(struct task *p, int start, int arg);
 void         task_credcopy(struct task *t, struct task *p);   // T's ids and groups P's (plan-users.md U1)
+// setuid and setgid at exec (plan-users.md U2): the program's mode bits
+// (-1 none), owner and group
+void         task_execids(struct task *t, int m, int u, int g);
 void         task_unlink(struct task *t);
 void         task_release(struct task *t);
 void         task_reap();      // free tasks released while they ran
@@ -1325,7 +1354,13 @@ enum { CK_PRIV_NONE = 0, CK_PRIV_USER = 1, CK_PRIV_KERNEL = 2 };
 
 extern int loader_quiet;   // suppress "not an image" while probing paths
 extern int loader_err;     // why c4r_load last failed, SYS_SPAWN's answer:
-enum { SPAWN_NOENT = -1, SPAWN_NOMEM = -2, SPAWN_BAD = -3 };   // as include/c4ix_user.h
+// ... and SPAWN_ACCES, it is there and the task may not run it (no x bit
+// for it, plan-users.md U2)
+enum { SPAWN_NOENT = -1, SPAWN_NOMEM = -2, SPAWN_BAD = -3, SPAWN_ACCES = -4 };   // as include/c4ix_user.h
+// what the last program c4r_load read is, for setuid and setgid at exec
+// (U2): its mode bits (-1: a host file, which has none that count), owner
+// and group
+extern int loader_xmode, loader_xuid, loader_xgid;
 
 int  ck_dispatch(int num, int *args);
 void ck_task_free(struct task *t);   // release compat state on reap

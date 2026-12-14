@@ -2368,7 +2368,22 @@ c4tui-demo32.c4r: $(LC32_BIN) $(C4LC_LISP) src/c4tui/c4tui.c src/c4tui/demo.c
 	$(call lc32,-R) -O -conforming -P -I src/c4tui \
 		src/c4tui/demo.c $@ > /dev/null
 
-test-c4tui: $(C4M) c4tui-demo.c4r c4tui-demo32.c4r
+# The widgets an installer's screens are made of (check list, marks, a
+# choice, a progress bar, wrapped text), and the same program on C4IX:
+# -D TUI_C4IX has c4tui.c take its terminal from c4tui-ix.c (the console's
+# raw keys, a pty's termios, one write a frame)
+c4tui-widgets.c4r: $(LC64_BIN) $(C4LC_LISP) src/c4tui/c4tui.c src/c4tui/widgets.c
+	$(call lc64,) -O -conforming -P -I src/c4tui \
+		src/c4tui/widgets.c $@ > /dev/null
+c4tui-widgets32.c4r: $(LC32_BIN) $(C4LC_LISP) src/c4tui/c4tui.c src/c4tui/widgets.c
+	$(call lc32,-R) -O -conforming -P -I src/c4tui \
+		src/c4tui/widgets.c $@ > /dev/null
+c4ix-tuiwidgets.c4r: $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) libc4ix.c4l src/c4tui/c4tui.c src/c4tui/c4tui-ix.c src/c4tui/widgets.c
+	$(call lc64,) -O -c -D TUI_C4IX -I $(C4IX_SRC)/include -I src/c4tui src/c4tui/widgets.c .c4ix_u_tuiwidgets.c4o > /dev/null
+	$(C4RLINK) .c4ix_u_tuiwidgets.c4o libc4ix.c4l -o $@
+	rm -f .c4ix_u_tuiwidgets.pp.c .c4ix_u_tuiwidgets.c4o
+
+test-c4tui: $(C4M) c4tui-demo.c4r c4tui-demo32.c4r c4tui-widgets.c4r c4tui-widgets32.c4r c4ix.c4r c4ix-tuiwidgets.c4r
 	printf '\033OQ\r\033' > .c4tui_keys
 	$(C4M) load-c4r.c -- c4tui-demo.c4r < .c4tui_keys | cmp - src/c4tui/tests/expected/demo.txt
 	# The same program on the breadboard, byte for byte -- the library
@@ -2376,6 +2391,13 @@ test-c4tui: $(C4M) c4tui-demo.c4r c4tui-demo32.c4r
 	node src/c4bb/sim/cli.js c4tui-demo32.c4r < .c4tui_keys | cmp - src/c4tui/tests/expected/demo.txt
 	# and the flush really is incremental
 	$(C4M) load-c4r.c -- c4tui-demo.c4r < .c4tui_keys | awk 'NR==2 { exit !(length($$0) < 600) }'
+	@# the widgets: ticks, groups folded and opened, marks, a choice, a bar
+	printf '\033[B \033[B \033[B\033[B \033[B\033[B \033[B\033[C\033[B \033[A\033[A\033[A\033[A\033[A \t\033[C\tV\033[BD\033[B P\033' > .c4tui_keys
+	$(C4M) load-c4r.c -- c4tui-widgets.c4r < .c4tui_keys | cmp - src/c4tui/tests/expected/widgets.txt
+	node src/c4bb/sim/cli.js c4tui-widgets32.c4r < .c4tui_keys | cmp - src/c4tui/tests/expected/widgets.txt
+	@# ... and on C4IX, the keys given (-k: a test has no tty to type at)
+	$(C4M) load-c4r.c -- c4ix.c4r c4ix-tuiwidgets.c4r -k '^[B ^[B ^[B^[B ^[B^[B ^[B^[C^[B ^[A^[A^[A^[A^[A ~^[C~V^[BD^[B P^' < /dev/null | \
+	  sed -n '/^c4tui widgets: begin/,/^c4tui widgets: end/p' | cmp - src/c4tui/tests/expected/widgets-ix.txt
 	rm -f .c4tui_keys
 	@echo "test-c4tui: OK"
 
@@ -3484,8 +3506,11 @@ test-pkgs-build: c4ix-pkgs
 	python3 -I tools/test-mkpkg.py $(PKG_ARGS)
 # pkg in C4IX (src/c4pc/test-pkg.sh): the packages on a disk, installed
 # into another with -R and onto the running system, refused where they
-# must be, removed; at 32 bits and at 64
-test-pkg: c4ix-pkgs c4pc-host c4pc-host64w .c4pc/bin/c4ix-pkg.c4r .c4pc/disk64.tar
+# must be, removed; at 32 bits and at 64. The CD part and the QEMU part
+# install from c4pc.iso's /pkgs, which pkgcheck holds to .c4pc/pkgs, and
+# the desktop part and the QEMU part boot .c4pc/disk.tar and the 32-bit
+# kernel, so all three are made first
+test-pkg: c4ix-pkgs c4pc-host c4pc-host64w .c4pc/bin/c4ix-pkg.c4r .c4pc/disk.tar .c4pc/kernel/c4ix32.c4r .c4pc/disk64.tar c4pc.iso
 	bash $(C4PC_SRC)/test-pkg.sh all
 # ... and from an HTTP repository (src/c4pc/test-pkg-net.sh): update, install
 # and upgrade over a QEMU user network from python3's http.server here
@@ -4320,7 +4345,7 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	for f in src/tests/*.c; do \
 		case $$f in \
 		*/genfloat.c|*/test_illins.c) continue;; \
-		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c) continue;; \
+		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c|*/c4lc_i32.c|*/c4lc_cnum.c) continue;; \
 		*/oldtest_vararg*.c|*/oldvararg3.c|*/test_vprintf.c|*/vararg*.c) \
 			$(PREPROC) $$f > .c4lc_pp.c 2>/dev/null; \
 			./c4sp src/c4sp/lisp/c4lc-ast.lisp -check .c4lc_pp.c | grep -q "^parse ok" || exit 1;; \
@@ -4724,6 +4749,20 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	   rm -f .c4lc_la.c4o .c4lc_lb.c4o; \
 	   echo "  unsigned char, short enums, anonymous members and C's linkage ok: c4lc $$fl"; \
 	 done
+	# int32_t exactly 32 bits at 64 too (c4lc-design 14.19): __c4_int32
+	# wraps, is sign-extended when loaded (a uint32's bits read through an
+	# int32 pointer) and cuts what is converted to it, as sntrup761's
+	# constant-time helpers want (c4lc_i32.c); and -conforming's literals,
+	# C's types for them (c4lc_cnum.c: 0x80000000 is unsigned, and past 32
+	# bits a long long at 32 bits). gcc -fwrapv's answers, the same at both
+	# sizes, plain, -O and -minline
+	@for t in i32 cnum; do for fl in "" "-O" "-minline"; do \
+	   ./c4sp src/c4sp/lisp/c4lc.lisp $$fl -P -conforming $(TESTS)/c4lc_$$t.c .c4lc_b.c4r > /dev/null || exit 1; \
+	   ./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-$$t.txt || exit 1; \
+	   $(call lc32,) $$fl -P -conforming $(TESTS)/c4lc_$$t.c .c4lc_b.c4r > /dev/null || exit 1; \
+	   ./c4m32 load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-$$t.txt || exit 1; \
+	   echo "  $$t ok, gcc's answers at 32 and 64 bits: c4lc $$fl"; \
+	 done; done
 	# what the Puzzles needed (games/puzzles): _Bool, a function pointer that
 	# returns a float or a double, a variable named like a typedef, a tag
 	# defined again in a function, a whole struct in a local initializer

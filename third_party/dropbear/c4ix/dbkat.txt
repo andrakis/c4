@@ -37,3 +37,24 @@ sha256 chacha20-poly1305 packet 7 8f258725af7bfbe4d8339925f9d0d8c6
 kat chacha20-poly1305 length ok
 kat chacha20-poly1305 open ok
 kat chacha20-poly1305 refuses a changed packet ok
+kat sntrup761 keypair ok
+sha256 sntrup761 public key 92f17f013d92a00e6c01b425b4a5aa35
+sha256 sntrup761 secret key dd2aa487d158f74b534d2ae4d71e02b5
+kat sntrup761 enc ok
+sha256 sntrup761 ciphertext de3a0e897e507f32c58bc07f8b148394
+sha256 sntrup761 shared secret e450d51e9be35d3d0a0d29c4b55af060
+kat sntrup761 dec ok
+kat sntrup761 the same secret both ends ok
+kat sntrup761 dec of a changed ciphertext ok
+kat sntrup761 ... gives another secret ok
+sha256 sntrup761 the changed ciphertext's secret bc34caf716eca7fbc85ce650d3852593
+kat mlkem768 keypair ok
+sha256 mlkem768 public key 7b4293bcb2bc87b7cfd94d465fb320b9
+kat mlkem768 enc ok
+sha256 mlkem768 ciphertext d48ebc64369468fe9248359fe149a129
+sha256 mlkem768 shared secret d3f633a5c8ea5415703ab49dedaaa874
+kat mlkem768 dec ok
+kat mlkem768 the same secret both ends ok
+kat mlkem768 dec of a changed ciphertext ok
+kat mlkem768 ... gives another secret ok
+sha256 mlkem768 the changed ciphertext's secret 25a9a94a8bfad1ce015333e1757a98db

@@ -1092,6 +1092,20 @@ int tty_room(struct vnode *vn) {
     return tq_avail(p->s) < TTY_QMAX;
 }
 
+// poll's POLL_IN on the slave, as Linux's n_tty_poll answers it: a line
+// when ICANON; else VMIN bytes when VTIME is 0 and VMIN is not, otherwise
+// one byte. Not tty_readable's "a read would not wait": with VMIN and
+// VTIME 0 a read never waits, but a program that asks for keys that way
+// (btop, as upstream does) waits for them in poll, and spun when poll
+// said a key was there at once.
+static int tty_pollin(struct tty *p) {
+    int vmin, vtime;
+    if (p->tw[TW_LFLAG] & T_ICANON) return p->nlines > 0;
+    vmin = p->tw[TW_CC + V_MIN] & 255;
+    vtime = p->tw[TW_CC + V_TIME] & 255;
+    return tq_avail(p->s) >= (!vtime && vmin ? vmin : 1);
+}
+
 int tty_pollev(struct file *f) {
     struct tty *p;
     struct vnode *vn;
@@ -1106,7 +1120,7 @@ int tty_pollev(struct file *f) {
         return r;
     }
     if (p->hup) return POLL_IN | POLL_HUP;
-    if (tty_readable(vn, 0)) r = POLL_IN;
+    if (tty_pollin(p)) r = POLL_IN;
     if (tty_room(vn)) r = r | POLL_OUT;
     return r;
 }

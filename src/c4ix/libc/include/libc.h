@@ -260,19 +260,26 @@ void _exit(int code);
 int  link(char *path, char *newpath);
 int  truncate(char *path, int len);
 int  ftruncate(int fd, int len);
-// posix.c's: C4IX has no users -- everyone is root. Sessions and process
-// groups are the kernel's (setsid, setpgid, tcsetpgrp), for its ptys
+// posix.c's: the task's user and group ids are the kernel's (SYS_CRED,
+// plan-users.md U1), and so are sessions and process groups (setsid,
+// setpgid, tcsetpgrp), for its ptys
 int  getppid();
 int  getuid();
 int  getpagesize();
 int  geteuid();
 int  getgid();
 int  getegid();
-int  setuid(int id);       // 0 only, else EPERM; and the next three
+int  setuid(int id);       // POSIX's: root sets all three ids, anyone else the effective one
 int  seteuid(int id);
 int  setgid(int id);
 int  setegid(int id);
-int  setgroups(int n, int *list);
+int  setreuid(int r, int e);
+int  setregid(int r, int e);
+int  setresuid(int r, int e, int s);   // -1 keeps one
+int  setresgid(int r, int e, int s);
+int  getresuid(int *r, int *e, int *s);
+int  getresgid(int *r, int *e, int *s);
+int  setgroups(int n, int *list);      // root's
 int  initgroups(char *user, int group);
 int  setsid();
 int  getsid(int pid);
@@ -544,7 +551,7 @@ int  fsync(int fd);
 int  fdatasync(int fd);
 int  mknod(char *path, mode_t mode, dev_t dev);
 int  mkfifo(char *path, mode_t mode);
-// the groups: root's alone, 0
+// the supplementary groups (SYS_CRED): how many with N 0
 int  getgroups(int n, gid_t *list);
 
 // ---- stdlib ----

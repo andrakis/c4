@@ -1,7 +1,9 @@
 // stdint.h -- the fixed-width types, as c4lc has them (docs/c4lc-design.md
-// 14.1). unsigned int is 32 bits at both word sizes; int is the word, so
-// at 64 bits int32_t is 64 bits wide: c4lc has no signed 32-bit type
-// there. long long is 64 bits at both. intptr_t is the word.
+// 14.1). unsigned int is 32 bits at both word sizes; int is the word, and
+// int32_t is c4lc's __c4_int32 (14.19): int at 32 bits, and at 64 a word
+// kept sign-extended to 32 bits, wrapping as gcc's does. c4fc has no such
+// type (it does not predefine __c4_int32__), so for it int32_t is int, 64
+// bits wide at 64. long long is 64 bits at both. intptr_t is the word.
 
 #ifndef __C4IX_STDINT_H
 #define __C4IX_STDINT_H 1
@@ -10,7 +12,11 @@ typedef signed char int8_t;
 typedef unsigned char uint8_t;
 typedef short int16_t;
 typedef unsigned short uint16_t;
+#ifdef __c4_int32__
+typedef __c4_int32 int32_t;
+#else
 typedef int int32_t;
+#endif
 typedef unsigned int uint32_t;
 typedef long long int64_t;
 typedef unsigned long long uint64_t;
@@ -18,7 +24,11 @@ typedef signed char int_least8_t;
 typedef unsigned char uint_least8_t;
 typedef short int_least16_t;
 typedef unsigned short uint_least16_t;
+#ifdef __c4_int32__
+typedef __c4_int32 int_least32_t;
+#else
 typedef int int_least32_t;
+#endif
 typedef unsigned int uint_least32_t;
 typedef long long int_least64_t;
 typedef unsigned long long uint_least64_t;

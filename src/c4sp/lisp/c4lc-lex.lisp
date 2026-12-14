@@ -176,6 +176,36 @@
 		(lex:wide (+ i 2) e 16 0 0 0 0)
 	(lex:wide (+ i 1) e 8 0 0 0 0))))))
 
+;; -conforming literals (C11 6.4.4.1, c4lc-design 14.3): a literal is
+;; given the first of C's types that holds its value, int being 32 bits
+;; wide as gcc's is, where c4's own rule keeps a hex literal a signed int
+;; however large -- so 0x80000000 is unsigned here, and sntrup761's
+;; 0x80000000 / m is 467759, not a negative quotient. On a 32-bit host:
+;; a hex or octal literal from 2^31 to 2^32-1 is unsigned (unsigned long
+;; with an l); a decimal one is a long long; and any literal past 32 bits
+;; is a long long, unsigned when its top bit is set or it says u, with or
+;; without an l. On a 64-bit host, where int and long are the word: a hex
+;; or octal literal without a suffix from 2^31 to 2^32-1 is unsigned (32
+;; bits there too), and one past 2^63 unsigned long. Off by default, so a
+;; source lexes as it always did; the helpers c4lc writes itself
+;; (p:llsrc, p:fpsrc) are lexed without it (c4lc-parse's p:withll).
+(define lex:cnums false)
+(define lex:ctok (lambda (wide dec line)
+	(if (= (sys:wordsize) 4)
+		(if wide (list (if (= lex:sfx 0) 'NumLL 'NumULL) (list lex:wlo lex:whi) line)
+		(if (!= lex:whi 0)
+			(list (if (if (!= lex:sfx 0) true (< lex:whi 0)) 'NumULL 'NumLL) (list lex:wlo lex:whi) line)
+		(if (if (< lex:wlo 0) (= lex:sfx 0) false)
+			(if dec (list 'NumLL (list lex:wlo 0) line)
+			(list (if (= lex:nl 0) 'NumU 'NumUL) lex:wlo line))
+		(list (if (= lex:sfx 0) 'Num (if (= lex:sfx 1) 'NumU 'NumUL)) lex:val line))))
+	(if (if (= lex:sfx 0) (not dec) false)
+		(if (< lex:val 0) (list 'NumUL lex:val line)
+		(if (if (= lex:nl 0) (if (> lex:val 2147483647) (<= lex:val lex:M32) false) false)
+			(list 'NumU lex:val line)
+		(list 'Num lex:val line)))
+	(list (if (= lex:sfx 0) 'Num (if (= lex:sfx 1) 'NumU 'NumUL)) lex:val line)))))
+
 ;; ---- scanners: each returns the index after the consumed text ----
 
 ;; to end of line, leaving the newline for the main loop's counter
@@ -885,12 +915,14 @@
 			(begin
 				(define e0 (lex:number i c))
 				(define e (lex:suffix e0 0 0))
+				(define wide (lex:wide? i c e0))
 				(next lex:go e line
 					(lex:emit
-						(if (lex:wide? i c e0)
+						(if lex:cnums (lex:ctok wide (!= c 48) line)
+						(if wide
 							(list (if (= lex:sfx 0) 'NumLL 'NumULL) (list lex:wlo lex:whi) line)
 						(list (if (= lex:sfx 0) 'Num (if (= lex:sfx 1) 'NumU 'NumUL))
-							lex:val line)) (lex:text i e) acc)))
+							lex:val line))) (lex:text i e) acc)))
 		(if (= c 47)
 			(if (= (lex:peek j) 47)
 				(begin (set! lex:white true) (next lex:go (lex:skipline (+ j 1)) line acc))

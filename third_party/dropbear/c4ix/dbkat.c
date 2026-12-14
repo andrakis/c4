@@ -13,7 +13,9 @@
  *   chacha20-poly1305@openssh.com: a sealed packet's bytes, opened again,
  *     and a forged one refused
  *   sntrup761 (and ML-KEM-768 where built): keys, a ciphertext and the
- *     shared secret, from a fixed random stream; decapsulation agrees
+ *     shared secret, from a fixed random stream; decapsulation agrees, and
+ *     a ciphertext with one bit changed decapsulates to another secret
+ *     (each KEM's implicit rejection, its constant-time compare and select)
  *
  * Prints "kat NAME ok" or "kat NAME FAIL ...", then "dbkat: N of M
  * failed"; the status is the number failed. dbkat -k FILE writes RFC 8032
@@ -117,6 +119,16 @@ void genrandom(unsigned char *buf, unsigned int len) {
 volatile int16_t crypto_int16_optblocker = 0;
 volatile int32_t crypto_int32_optblocker = 0;
 volatile int64_t crypto_int64_optblocker = 0;
+#endif
+
+/* compat.c's, which this program does not link: libcrux's ML-KEM reads
+ * its little-endian words through them (glibc has them in endian.h, C4IX's
+ * libc not). c4m is little-endian at both word sizes. */
+#if DROPBEAR_MLKEM768 && !(defined(HAVE_HTOLE64) || defined(HAVE_DECL_HTOLE64))
+uint64_t htole64(uint64_t inp) { return inp; }
+uint64_t le64toh(uint64_t inp) { return inp; }
+uint32_t htole32(uint32_t inp) { return inp; }
+uint32_t le32toh(uint32_t inp) { return inp; }
 #endif
 
 /* dbutil.c's, which this program does not link */
@@ -308,6 +320,10 @@ static void kems(void) {
 	digest("sntrup761 shared secret", k1, 32);
 	result("sntrup761 dec", crypto_kem_sntrup761_dec(k2, c, sk) == 0);
 	result("sntrup761 the same secret both ends", memcmp(k1, k2, 32) == 0);
+	c[5] ^= 1;
+	result("sntrup761 dec of a changed ciphertext", crypto_kem_sntrup761_dec(k2, c, sk) == 0);
+	result("sntrup761 ... gives another secret", memcmp(k1, k2, 32) != 0);
+	digest("sntrup761 the changed ciphertext's secret", k2, 32);
 #endif
 #if DROPBEAR_MLKEM768
 	rcount = 2000;
@@ -315,8 +331,13 @@ static void kems(void) {
 	digest("mlkem768 public key", pk, 1184);
 	result("mlkem768 enc", crypto_kem_mlkem768_enc(c, k1, pk) == 0);
 	digest("mlkem768 ciphertext", c, 1088);
+	digest("mlkem768 shared secret", k1, 32);
 	result("mlkem768 dec", crypto_kem_mlkem768_dec(k2, c, sk) == 0);
 	result("mlkem768 the same secret both ends", memcmp(k1, k2, 32) == 0);
+	c[5] ^= 1;
+	result("mlkem768 dec of a changed ciphertext", crypto_kem_mlkem768_dec(k2, c, sk) == 0);
+	result("mlkem768 ... gives another secret", memcmp(k1, k2, 32) != 0);
+	digest("mlkem768 the changed ciphertext's secret", k2, 32);
 #endif
 }
 

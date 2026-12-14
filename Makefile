@@ -3506,8 +3506,11 @@ test-pkgs-build: c4ix-pkgs
 	python3 -I tools/test-mkpkg.py $(PKG_ARGS)
 # pkg in C4IX (src/c4pc/test-pkg.sh): the packages on a disk, installed
 # into another with -R and onto the running system, refused where they
-# must be, removed; at 32 bits and at 64
-test-pkg: c4ix-pkgs c4pc-host c4pc-host64w .c4pc/bin/c4ix-pkg.c4r .c4pc/disk64.tar
+# must be, removed; at 32 bits and at 64. The CD part and the QEMU part
+# install from c4pc.iso's /pkgs, which pkgcheck holds to .c4pc/pkgs, and
+# the desktop part and the QEMU part boot .c4pc/disk.tar and the 32-bit
+# kernel, so all three are made first
+test-pkg: c4ix-pkgs c4pc-host c4pc-host64w .c4pc/bin/c4ix-pkg.c4r .c4pc/disk.tar .c4pc/kernel/c4ix32.c4r .c4pc/disk64.tar c4pc.iso
 	bash $(C4PC_SRC)/test-pkg.sh all
 # ... and from an HTTP repository (src/c4pc/test-pkg-net.sh): update, install
 # and upgrade over a QEMU user network from python3's http.server here
@@ -4307,7 +4310,7 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	for f in src/tests/*.c; do \
 		case $$f in \
 		*/genfloat.c|*/test_illins.c) continue;; \
-		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c) continue;; \
+		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c|*/c4lc_i32.c|*/c4lc_cnum.c) continue;; \
 		*/oldtest_vararg*.c|*/oldvararg3.c|*/test_vprintf.c|*/vararg*.c) \
 			$(PREPROC) $$f > .c4lc_pp.c 2>/dev/null; \
 			./c4sp src/c4sp/lisp/c4lc-ast.lisp -check .c4lc_pp.c | grep -q "^parse ok" || exit 1;; \
@@ -4711,6 +4714,20 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	   rm -f .c4lc_la.c4o .c4lc_lb.c4o; \
 	   echo "  unsigned char, short enums, anonymous members and C's linkage ok: c4lc $$fl"; \
 	 done
+	# int32_t exactly 32 bits at 64 too (c4lc-design 14.19): __c4_int32
+	# wraps, is sign-extended when loaded (a uint32's bits read through an
+	# int32 pointer) and cuts what is converted to it, as sntrup761's
+	# constant-time helpers want (c4lc_i32.c); and -conforming's literals,
+	# C's types for them (c4lc_cnum.c: 0x80000000 is unsigned, and past 32
+	# bits a long long at 32 bits). gcc -fwrapv's answers, the same at both
+	# sizes, plain, -O and -minline
+	@for t in i32 cnum; do for fl in "" "-O" "-minline"; do \
+	   ./c4sp src/c4sp/lisp/c4lc.lisp $$fl -P -conforming $(TESTS)/c4lc_$$t.c .c4lc_b.c4r > /dev/null || exit 1; \
+	   ./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-$$t.txt || exit 1; \
+	   $(call lc32,) $$fl -P -conforming $(TESTS)/c4lc_$$t.c .c4lc_b.c4r > /dev/null || exit 1; \
+	   ./c4m32 load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-$$t.txt || exit 1; \
+	   echo "  $$t ok, gcc's answers at 32 and 64 bits: c4lc $$fl"; \
+	 done; done
 	# what the Puzzles needed (games/puzzles): _Bool, a function pointer that
 	# returns a float or a double, a variable named like a typedef, a tag
 	# defined again in a function, a whole struct in a local initializer

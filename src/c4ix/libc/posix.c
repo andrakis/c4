@@ -16,6 +16,7 @@
 #include <sys/prctl.h>
 #include <net/if.h>
 #include <pwd.h>
+#include <grp.h>
 #include <syslog.h>
 #include <sys/resource.h>
 #include <sys/times.h>
@@ -653,7 +654,7 @@ int execvp(char *file, char **argv) {
 
 // Sessions and process groups are the kernel's (SYS_TTY, console.c's
 // "terminals"): a task's are its parent's until setsid or setpgid, and
-// one that never had one is its own group. C4IX has no users: everyone is root
+// one that never had one is its own group.
 int setsid() {
     int r;
     if ((r = __c4ix_sys(KS_TTY, KT_SETSID, 0, 0)) < 0) { errno = EPERM; return -1; }
@@ -675,10 +676,14 @@ int getpgid(int pid) {
     if ((r = __c4ix_sys(KS_TTY, KT_PGID, pid, 0)) < 0) { errno = ESRCH; return -1; }
     return r;
 }
-int getuid() { return 0; }
-int geteuid() { return 0; }
-int getgid() { return 0; }
-int getegid() { return 0; }
+// Who the task is: the kernel's ids (SYS_CRED, plan-users.md U1), a
+// child's its parent's. Root is an effective user id of 0.
+enum { KS_CRED = 300, KC_ID = 0, KC_GET = 1, KC_SETRESUID = 2, KC_SETRESGID = 3, KC_GETGROUPS = 4,
+       KC_SETGROUPS = 5, KC_NGROUPS = 32 };
+int getuid() { return __c4ix_sys(KS_CRED, KC_ID, 0, 0); }
+int geteuid() { return __c4ix_sys(KS_CRED, KC_ID, 1, 0); }
+int getgid() { return __c4ix_sys(KS_CRED, KC_ID, 3, 0); }
+int getegid() { return __c4ix_sys(KS_CRED, KC_ID, 4, 0); }
 // the MMU's page (c4ix.h MMU_PAGE), for what sizes buffers by it (Busybox's
 // libbb, on an arch it knows no fixed page size for)
 int getpagesize() { return 4096; }
@@ -748,17 +753,86 @@ long fpathconf(int fd, int name) {
     if (fstat(fd, &st) < 0) { errno = EBADF; return -1; }
     return path_limit(name);
 }
-static int only_root(int id) {
-    if (id == 0) return 0;
-    errno = EPERM;
+// The ids changed (SYS_CRED): the kernel allows root (effective id 0) any,
+// and anyone else only ids it already has as real, effective or saved
+static int cred_fail(int r) {
+    errno = r == 0 - 22 ? EINVAL : EPERM;
     return -1;
 }
-int setuid(int id) { return only_root(id); }
-int seteuid(int id) { return only_root(id); }
-int setgid(int id) { return only_root(id); }
-int setegid(int id) { return only_root(id); }
-int setgroups(int n, int *list) { return 0; }
-int initgroups(char *user, int group) { return 0; }
+static int cred_set(int op, int r, int e, int s) {
+    int w[3];
+    int k;
+    w[0] = r; w[1] = e; w[2] = s;
+    if ((k = __c4ix_sys(KS_CRED, op, (int)w, 0)) < 0) return cred_fail(k);
+    return 0;
+}
+static void cred_get(int *w) { __c4ix_sys(KS_CRED, KC_GET, (int)w, 0); }
+int setresuid(uid_t r, uid_t e, uid_t s) { return cred_set(KC_SETRESUID, r, e, s); }
+int setresgid(gid_t r, gid_t e, gid_t s) { return cred_set(KC_SETRESGID, r, e, s); }
+int getresuid(uid_t *r, uid_t *e, uid_t *s) {
+    int w[6];
+    cred_get(w);
+    *r = w[0]; *e = w[1]; *s = w[2];
+    return 0;
+}
+int getresgid(gid_t *r, gid_t *e, gid_t *s) {
+    int w[6];
+    cred_get(w);
+    *r = w[3]; *e = w[4]; *s = w[5];
+    return 0;
+}
+// POSIX's setuid: root sets all three; anyone else the effective id, to its
+// real or saved one. setgid the same, root being the effective user id 0
+static int set_id(int op, int id) {
+    int w[6];
+    if (id < 0) { errno = EINVAL; return -1; }
+    cred_get(w);
+    if (w[1] == 0) return cred_set(op, id, id, id);
+    return cred_set(op, 0 - 1, id, 0 - 1);
+}
+int setuid(uid_t id) { return set_id(KC_SETRESUID, id); }
+int setgid(gid_t id) { return set_id(KC_SETRESGID, id); }
+int seteuid(uid_t id) {
+    if (id < 0) { errno = EINVAL; return -1; }
+    return cred_set(KC_SETRESUID, 0 - 1, id, 0 - 1);
+}
+int setegid(gid_t id) {
+    if (id < 0) { errno = EINVAL; return -1; }
+    return cred_set(KC_SETRESGID, 0 - 1, id, 0 - 1);
+}
+// setreuid and setregid as Linux has them: anyone may set the real id to its
+// real or effective one, and the effective to its real, effective or saved;
+// a real id set, or an effective one other than the old real, is saved too
+static int set_re(int op, int base, int r, int e) {
+    int w[6];
+    int s;
+    cred_get(w);
+    if (w[1] != 0) {
+        if (r != 0 - 1 && r != w[base] && r != w[base + 1]) { errno = EPERM; return -1; }
+        if (e != 0 - 1 && e != w[base] && e != w[base + 1] && e != w[base + 2]) { errno = EPERM; return -1; }
+    }
+    s = 0 - 1;
+    if (r != 0 - 1 || (e != 0 - 1 && e != w[base])) s = e != 0 - 1 ? e : w[base + 1];
+    return cred_set(op, r, e, s);
+}
+int setreuid(uid_t r, uid_t e) { return set_re(KC_SETRESUID, 0, r, e); }
+int setregid(gid_t r, gid_t e) { return set_re(KC_SETRESGID, 3, r, e); }
+// the supplementary groups: root's to set
+int setgroups(int n, int *list) {
+    int k;
+    if (n < 0) { errno = EINVAL; return -1; }
+    if ((k = __c4ix_sys(KS_CRED, KC_SETGROUPS, (int)list, n)) < 0) return cred_fail(k);
+    return 0;
+}
+// USER's groups from /etc/group, GROUP first (getgrouplist), the first
+// KC_NGROUPS of them if there are more
+int initgroups(char *user, int group) {
+    gid_t g[KC_NGROUPS];
+    int n;
+    n = KC_NGROUPS;
+    if (getgrouplist(user, group, g, &n) < 0 || n > KC_NGROUPS) n = KC_NGROUPS;
+    return setgroups(n, g);
+}
 
 // PATH the task's "/" (SYS_CHROOT): for it and what it starts. Its working
 // directory stays where it was, as chroot(2) leaves it
@@ -1115,8 +1189,10 @@ void syslog(int pri, char *fmt, ...) {
 
 // ---- groups, limits, times ----
 int getgroups(int n, gid_t *list) {
-    if (n > 0) list[0] = 0;
-    return 1;
+    int k;
+    if (n < 0) { errno = EINVAL; return -1; }
+    if ((k = __c4ix_sys(KS_CRED, KC_GETGROUPS, (int)list, n)) < 0) { errno = EINVAL; return -1; }
+    return k;
 }
 int getrlimit(int resource, struct rlimit *r) {
     r->rlim_cur = RLIM_INFINITY;

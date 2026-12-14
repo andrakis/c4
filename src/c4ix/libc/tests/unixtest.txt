@@ -1,6 +1,6 @@
 lseek: set 3 read 34 end 8 read 89 cur 10 past 14 size 15 gap 0000X
 lseek: before the start -1 EINVAL, a pipe -1 ESPIPE
-stat: size 15 mode 100644 nlink 1 same file 1, /tmp 40755 dir 1, program 100755
+stat: size 15 mode 100644 nlink 1 same file 1, /tmp 41777 dir 1, program 100755
 stat: a write moves mtime 1, a pipe is a fifo 1, uid 0 gid 0, nothing there -1 ENOENT
 append: abcd12
 excl: existing -1 EEXIST, new 1, again -1 EEXIST

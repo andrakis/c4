@@ -314,10 +314,13 @@ enum { CR_ID = 0, CR_GET = 1, CR_SETRESUID = 2, CR_SETRESGID = 3, CR_GETGROUPS =
 // foreground group, read or set (tcsetpgrp); its session; its input
 // (TCIFLUSH 0), output (1) or both (2) dropped. Sessions: setsid; setpgid
 // (args[1] the task, 0 the caller; args[2] the group, 0 its own id); a
-// task's group and session (args[1], 0 the caller)
+// task's group and session (args[1], 0 the caller). The console's keys
+// (args[1] an fd on it): 1 raw at the host, which ESC _ T r, n or e ESC \
+// asked for, 0 its lines; -1 not the console
 enum { TTY_ISTTY = 0, TTY_GETATTR = 1, TTY_SETATTR = 2, TTY_GETWINSZ = 3, TTY_SETWINSZ = 4,
        TTY_PTN = 5, TTY_LOCK = 6, TTY_SCTTY = 7, TTY_NOTTY = 8, TTY_GETPGRP = 9, TTY_SETPGRP = 10,
-       TTY_GETSID = 11, TTY_FLUSH = 12, TTY_SETSID = 13, TTY_SETPGID = 14, TTY_PGID = 15, TTY_SID = 16 };
+       TTY_GETSID = 11, TTY_FLUSH = 12, TTY_SETSID = 13, TTY_SETPGID = 14, TTY_PGID = 15, TTY_SID = 16,
+       TTY_CONRAW = 17 };
 // termios as SYS_TTY passes it, a word each: libc's struct termios, its
 // c_cc[32] last
 enum { TW_IFLAG = 0, TW_OFLAG = 1, TW_CFLAG = 2, TW_LFLAG = 3, TW_ISPEED = 4, TW_OSPEED = 5,
@@ -830,6 +833,7 @@ void con_logopen();        // /var/log/kernel exists now: the console is logged 
 void con_booted();         // boot is over: tasks' console output is no longer logged
 void con_write_task(char *buf, int len);  // a task's bytes to the console
 void con_task_gone(int id);   // task id has died: the raw keys it asked for go back
+int  con_intr_key(int id);    // a Ctrl-C as a key, for task id's line editor (ESC _ T e); 1 if it took it
 // Pseudo-terminals (console.c, "terminals"; docs/c4ix-ssh.md)
 int  tty_openpt(struct task *t, int flags);              // /dev/ptmx: a pair, the master's fd
 int  tty_openslave(struct task *t, struct vnode *vn, int flags);   // /dev/pts/N

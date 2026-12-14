@@ -1,0 +1,245 @@
+test_crypto.c's vectors are more than c4lc's 256 KB data segment holds
+in one unit. TC_PART (1, 2 or 3, made by tcsplit.py) keeps a third of
+the tests and their vectors; tools/br-build.sh compiles it three times.
+
+--- a/test/test_crypto.c	2026-12-13 06:28:30.814760010 +0000
++++ b/test/test_crypto.c	2026-12-13 06:28:30.865472574 +0000
+@@ -1,4 +1,11 @@
+ /*
++ * C4IX: built in three parts (-D TC_PART=1, 2 or 3), each under
++ * c4lc's 256 KB data segment (patches/0002-test-crypto-parts.patch).
++ */
++#ifndef TC_PART
++#define TC_PART 1
++#endif
++/*
+  * Copyright (c) 2016 Thomas Pornin <pornin@bolet.org>
+  *
+  * Permission is hereby granted, free of charge, to any person obtaining 
+@@ -149,6 +156,7 @@
+ 		check_equals("KAT " #Name " 5", res, ref, HASH_SIZE(cname)); \
+ 	} while (0)
+ 
++#if TC_PART == 1
+ TEST_HASH(MD5, md5)
+ TEST_HASH(SHA-1, sha1)
+ TEST_HASH(SHA-224, sha224)
+@@ -1742,6 +1750,8 @@
+ /*
+  * AES known-answer tests. Order: key, plaintext, ciphertext.
+  */
++#endif
++#if TC_PART == 2
+ static const char *const KAT_AES[] = {
+ 	/*
+ 	 * From FIPS-197.
+@@ -5215,6 +5225,8 @@
+ /*
+  * A 1024-bit RSA key, generated with OpenSSL.
+  */
++#endif
++#if TC_PART == 3
+ static const unsigned char RSA_N[] = {
+ 	0xBF, 0xB4, 0xA6, 0x2E, 0x87, 0x3F, 0x9C, 0x8D,
+ 	0xA0, 0xC4, 0x2E, 0x7B, 0x59, 0x36, 0x0F, 0xB0,
+@@ -9336,6 +9348,7 @@
+ 	fflush(stdout);
+ }
+ 
++#endif
+ static int
+ eq_name(const char *s1, const char *s2)
+ {
+@@ -9381,68 +9394,192 @@
+ 	void (*fn)(void);
+ 	const char *name;
+ } tfns[] = {
++#if TC_PART == 1
+ 	STU(MD5),
++#endif
++#if TC_PART == 1
+ 	STU(SHA1),
++#endif
++#if TC_PART == 1
+ 	STU(SHA224),
++#endif
++#if TC_PART == 1
+ 	STU(SHA256),
++#endif
++#if TC_PART == 1
+ 	STU(SHA384),
++#endif
++#if TC_PART == 1
+ 	STU(SHA512),
++#endif
++#if TC_PART == 1
+ 	STU(MD5_SHA1),
++#endif
++#if TC_PART == 1
+ 	STU(multihash),
++#endif
++#if TC_PART == 1
+ 	STU(HMAC),
++#endif
++#if TC_PART == 1
+ 	STU(HKDF),
++#endif
++#if TC_PART == 1
+ 	STU(SHAKE),
++#endif
++#if TC_PART == 1
+ 	STU(HMAC_DRBG),
++#endif
++#if TC_PART == 1
+ 	STU(AESCTR_DRBG),
++#endif
++#if TC_PART == 1
+ 	STU(PRF),
++#endif
++#if TC_PART == 2
+ 	STU(AES_big),
++#endif
++#if TC_PART == 2
+ 	STU(AES_small),
++#endif
++#if TC_PART == 2
+ 	STU(AES_ct),
++#endif
++#if TC_PART == 2
+ 	STU(AES_ct64),
++#endif
++#if TC_PART == 2
+ 	STU(AES_pwr8),
++#endif
++#if TC_PART == 2
+ 	STU(AES_x86ni),
++#endif
++#if TC_PART == 2
+ 	STU(AES_CTRCBC_big),
++#endif
++#if TC_PART == 2
+ 	STU(AES_CTRCBC_small),
++#endif
++#if TC_PART == 2
+ 	STU(AES_CTRCBC_ct),
++#endif
++#if TC_PART == 2
+ 	STU(AES_CTRCBC_ct64),
++#endif
++#if TC_PART == 2
+ 	STU(AES_CTRCBC_x86ni),
++#endif
++#if TC_PART == 2
+ 	STU(AES_CTRCBC_pwr8),
++#endif
++#if TC_PART == 2
+ 	STU(DES_tab),
++#endif
++#if TC_PART == 2
+ 	STU(DES_ct),
++#endif
++#if TC_PART == 2
+ 	STU(ChaCha20_ct),
++#endif
++#if TC_PART == 2
+ 	STU(ChaCha20_sse2),
++#endif
++#if TC_PART == 2
+ 	STU(Poly1305_ctmul),
++#endif
++#if TC_PART == 2
+ 	STU(Poly1305_ctmul32),
++#endif
++#if TC_PART == 2
+ 	STU(Poly1305_ctmulq),
++#endif
++#if TC_PART == 2
+ 	STU(Poly1305_i15),
++#endif
++#if TC_PART == 3
+ 	STU(RSA_i15),
++#endif
++#if TC_PART == 3
+ 	STU(RSA_i31),
++#endif
++#if TC_PART == 3
+ 	STU(RSA_i32),
++#endif
++#if TC_PART == 3
+ 	STU(RSA_i62),
++#endif
++#if TC_PART == 3
+ 	STU(GHASH_ctmul),
++#endif
++#if TC_PART == 3
+ 	STU(GHASH_ctmul32),
++#endif
++#if TC_PART == 3
+ 	STU(GHASH_ctmul64),
++#endif
++#if TC_PART == 3
+ 	STU(GHASH_pclmul),
++#endif
++#if TC_PART == 3
+ 	STU(GHASH_pwr8),
++#endif
++#if TC_PART == 3
+ 	STU(CCM),
++#endif
++#if TC_PART == 3
+ 	STU(EAX),
++#endif
++#if TC_PART == 3
+ 	STU(GCM),
++#endif
++#if TC_PART == 3
+ 	STU(EC_prime_i15),
++#endif
++#if TC_PART == 3
+ 	STU(EC_prime_i31),
++#endif
++#if TC_PART == 3
+ 	STU(EC_p256_m15),
++#endif
++#if TC_PART == 3
+ 	STU(EC_p256_m31),
++#endif
++#if TC_PART == 3
+ 	STU(EC_p256_m62),
++#endif
++#if TC_PART == 3
+ 	STU(EC_p256_m64),
++#endif
++#if TC_PART == 3
+ 	STU(EC_c25519_i15),
++#endif
++#if TC_PART == 3
+ 	STU(EC_c25519_i31),
++#endif
++#if TC_PART == 3
+ 	STU(EC_c25519_m15),
++#endif
++#if TC_PART == 3
+ 	STU(EC_c25519_m31),
++#endif
++#if TC_PART == 3
+ 	STU(EC_c25519_m62),
++#endif
++#if TC_PART == 3
+ 	STU(EC_c25519_m64),
++#endif
++#if TC_PART == 3
+ 	STU(ECDSA_i15),
++#endif
++#if TC_PART == 3
+ 	STU(ECDSA_i31),
++#endif
++#if TC_PART == 3
+ 	STU(modpow_i31),
++#endif
++#if TC_PART == 3
+ 	STU(modpow_i62),
++#endif
+ 	{ 0, 0 }
+ };
+ 

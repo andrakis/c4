@@ -7,7 +7,9 @@
 #     ends, and a malformed address is refused;
 #   - root.img with an /etc/rc boots: the script runs, the console's shell
 #     comes up beside it, and the script's shell, ended, is no zombie;
-#   - sshd on, then on again: the second server listens on port 22 too.
+#   - sshd on, then on again: the second server listens on port 22 too;
+#   - the console's shell edits its line where the host's terminal is one
+#     (c4pc-host -i on a pty, con-edit.py): arrows, Up, Ctrl-C, Tab.
 # With USER@PI (make test-pi PI=USER@PI), reached by ssh with
 # a key, where ~/c4ix has been set up (c4ix-pi init, with this machine's key
 # in its authorized_keys):
@@ -69,6 +71,15 @@ tr -d '\r' < "$W/sshd.out" > "$W/sshd.txt"
   ok "sshd on, then again: the second server listens on port 22 too" ||
   bad "sshd on twice: $(grep -m2 'did not start\|Address already' "$W/sshd.txt")"
 rm -f "$W/rc.img"
+# the console's line editor, typed at as the Pi's terminal is (c4pc-host -i
+# on a pty): sh asks for the raw keys (ESC _ T e) while it reads a line
+cp --sparse=always .c4pc/pi/root.img "$W/ed.img"
+python3 "$HERE/con-edit.py" ./c4pc-host -i -hz 200 -m 64 --mmu --disk "$W/ed.img" .c4pc/kernel/c4ix32.c4r --root hd0p1 < /dev/null > "$W/ed.out" 2>&1
+while IFS= read -r l; do
+  case "$l" in "ok "*) ok "console: ${l#ok }";; "FAIL "*) bad "console: ${l#FAIL }";; esac
+done < "$W/ed.out"
+grep -q '^ok ' "$W/ed.out" || bad "console: con-edit.py said nothing: $(tail -c 300 "$W/ed.out")"
+rm -f "$W/ed.img"
 
 if [ -n "$PI" ]; then
   echo "test-pi: on $PI"

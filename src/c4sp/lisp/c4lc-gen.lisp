@@ -1871,10 +1871,12 @@
 			(g:fplit g:DOUBLE (head d) hi 0))))))
 
 ;; a name's type as a value: a function's is c4's quirk, its return type
-;; -- except that a function returning a float is still an address
+;; -- except that a function returning a float, a long long or a struct is
+;; still an address: as one of those the value would be read through it,
+;; and `fp = f` would store f's first code word (docs/c4ix-tls.md)
 (define g:vartype (lambda (s)
 	(if (if (= (g:second s) 'fun) true (= (g:second s) 'ext))
-		(if (g:fp? (g:third s)) g:INT (g:third s))
+		(if (if (g:fp? (g:third s)) true (g:sret? (g:third s))) g:INT (g:third s))
 	(g:third s))))
 ;; does this unit use floats at all? Set when the parser has spliced the
 ;; helpers in (g:prepass sees __c4f_add); a unit without them never asks

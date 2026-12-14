@@ -1,0 +1,31 @@
+C4IX: BearSSL's RSA keygen test makes keys 0 to TC_KEYGEN_LAST,
+default 2 (three of 1024-1026 bits), not all 43 up to 2048 bits,
+which took 90 minutes at 32 bits. -D TC_KEYGEN_LAST=42 for all.
+
+--- a/test/test_crypto.c
++++ b/test/test_crypto.c
+@@ -6771,6 +6771,15 @@
+ 	fflush(stdout);
+ }
+ 
++/*
++ * C4IX: keys 0 to TC_KEYGEN_LAST, three of 1024 to 1026 bits unless the
++ * build says otherwise (-D TC_KEYGEN_LAST=42: all of them, seven of
++ * 2048 bits among them, which take 90 minutes at 32 bits).
++ */
++#ifndef TC_KEYGEN_LAST
++#define TC_KEYGEN_LAST 2
++#endif
++
+ static void
+ test_RSA_keygen(const char *name, br_rsa_keygen kg, br_rsa_compute_modulus cm,
+ 	br_rsa_compute_pubexp ce, br_rsa_compute_privexp cd,
+@@ -6784,7 +6793,7 @@
+ 
+ 	br_hmac_drbg_init(&rng, &br_sha256_vtable, "seed for RSA keygen", 19);
+ 
+-	for (i = 0; i <= 42; i ++) {
++	for (i = 0; i <= TC_KEYGEN_LAST; i ++) {
+ 		unsigned size;
+ 		uint32_t pubexp, z;
+ 		br_rsa_private_key sk;

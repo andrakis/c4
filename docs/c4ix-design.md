@@ -665,7 +665,12 @@ with nothing shown). On one CPU, a spinner at -3 beside one at 0 gets
     each task gets only a copy of the data. c4lc's `-fpic` reaches every
     datum as `IMM off; PSH; IMM __c4_dbase; LI; ADD`. `__c4_dbase` is a
     word the loader gives the library, and the scheduler points it at
-    the incoming task's data at every switch (`loader_switch`).
+    the incoming task's data at every switch (`loader_switch`). The cache
+    knows a library by its file -- its vnode's number, change and size
+    (since 2026-12-14, `shlib_find`): one copied over is read again for
+    the next task, which takes the old one's `__c4_dbase` slot, while the
+    tasks running the old code keep it. Before, a new library took a
+    reboot.
   - *Measured* on libc (18,088 code words, 1,236 bytes of data): per
     task, libc costs 1.2 KB instead of about 73 KB.
     - A first `libctest` run costs 3.42M cycles, against 3.35M with a
@@ -1914,8 +1919,20 @@ with the line being typed kept. Ctrl-C there drops the line, echoed as
 is edited across its rows. The pty is raw only while a line is read;
 its termios goes back before the line runs, so programs get the pty as
 before, and a line typed while one runs is echoed by the pty and run
-next. The desktop's Terminal edits its lines itself (`term.c`), and a
-console still has the host's line, Backspace alone.
+next. Tab completes the word before the cursor (since 2026-12-14): in a
+command's place a builtin or a file in PATH's directories, elsewhere a
+file in the word's directory. One match is put in whole, with a space
+after a file and `/` after a directory; several, as much as they share,
+and a second Tab lists them under the line. Since 2026-12-14 the console
+of a C4I_TTY host is edited the same way: while a line is read the shell
+asks for the host's raw keys with `ESC _ T e ESC \` (top's `ESC _ T r
+ESC \`, but a Ctrl-C typed at the idle prompt, which the host makes the
+machine's interrupt, comes back to the shell as a key: console.c's
+`con_intr_key`), and gives them back with `ESC _ T c ESC \` before the
+line runs. SYS_TTY's `TTY_CONRAW` says whether the host gave them; a
+host that did not, or a kernel from before, has its own line read as
+before, Backspace alone. The desktop's Terminal edits its lines itself
+(`term.c`).
 
 ### The hostname (2026-12-07)
 

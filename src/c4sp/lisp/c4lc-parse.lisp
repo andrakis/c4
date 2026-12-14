@@ -146,6 +146,17 @@
 ;; makes of its arguments and of what comes back (c4lc-gen's g:fnret). Any
 ;; other function pointer stays an int.
 (define p:FN0 1025216)
+;; int32_t on a 64-bit target (c4lc-design 14.19): a signed integer of
+;; exactly 32 bits, kept in a word sign-extended -- every load extends
+;; its low 32 bits and every result that could leave the range is cut
+;; back, as uint's is masked. Just below the float band, the last code a
+;; struct could have had (struct 15999), so that everything from here up
+;; is "past the structs" (p:svalue?, c4lc-gen's g:fpband?). It is spelt
+;; __c4_int32 (a typedef the parser starts with, as _Bool is); on a
+;; 32-bit target that is int, already 32 bits, and this code is never
+;; made. c4fc has no such type: its stdint.h keeps int (c4lc predefines
+;; __c4_int32__).
+(define p:I32 1024960)
 (define p:fnsigs nil)
 (define p:nfnsigs 0)
 (define p:newfnty (lambda (rt pts)
@@ -168,14 +179,22 @@
 ;; in that order; everything narrower promotes to int. "Word-unsigned"
 ;; is ulong, and uint on a 32-bit host where the two are the same word.
 (define p:promote (lambda (t)
-	(if (= t p:UINT) p:UINT (if (= t p:ULONG) p:ULONG p:INT))))
+	(if (= t p:UINT) p:UINT (if (= t p:ULONG) p:ULONG (if (= t p:I32) p:I32 p:INT)))))
+;; int32 meets int32, or a type narrower than it (which C promotes to its
+;; 32-bit int), in int32; against int, the word, it is int (gcc's long)
+(define p:narrow? (lambda (t)
+	(if (= t p:CHAR) true (if (= t p:UCHAR) true (if (= t p:SCHAR) true
+	(if (= t p:SHORT) true (if (= t p:USHORT) true (= t p:BOOL))))))))
 (define p:uac (lambda (a b)
 	(begin
 		(define pa (p:promote a))
 		(define pb (p:promote b))
 		(if (if (= pa p:ULONG) true (= pb p:ULONG)) p:ULONG
 		(if (if (= pa p:UINT) true (= pb p:UINT)) p:UINT
-		p:INT)))))
+		(if (if (= pa p:I32) (if (= pb p:I32) true (p:narrow? b))
+				(if (= pb p:I32) (p:narrow? a) false))
+			p:I32
+		p:INT))))))
 
 ;; a value converted to an integer type, the way the generated code
 ;; converts it
@@ -188,7 +207,8 @@
 	(if (= t p:SHORT) (p:sext v 16)
 	(if (= t p:USHORT) (bit:and v 65535)
 	(if (= t p:UINT) (bit:and v p:M32)
-	v))))))))
+	(if (= t p:I32) (p:sext v 32)
+	v)))))))))
 
 ;; unsigned order and division on a whole word
 (define p:ult (lambda (a b) (< (bit:xor a p:MIN) (bit:xor b p:MIN))))
@@ -214,9 +234,15 @@
 			(if (= op 'gt) true (if (= op 'le) true (= op 'ge)))))))
 		(set! p:ft (if cmp p:INT r))
 		(if (= r p:INT) (p:sarith op a b)
+		;; int32: the word's arithmetic, cut back to 32 bits (a compare's
+		;; 0 or 1 is unchanged by it)
+		(if (= r p:I32)
+			(begin
+				(define v (p:sarith op a b))
+				(if (= v 'nofold) v (p:sext v 32)))
 		(if (if (= r p:UINT) (= p:WORD 8) false)
 			(p:narith op (bit:and a p:M32) (if shift b (bit:and b p:M32)))
-		(p:uarith op a b))))))
+		(p:uarith op a b)))))))
 (define p:sarith (lambda (op a b)
 	(if (= op 'add) (+ a b)
 	(if (= op 'sub) (- a b)
@@ -460,7 +486,7 @@
 	(if (= ty p:CHAR) true (if (= ty p:INT) true
 	(if (= ty p:UCHAR) true (if (= ty p:SCHAR) true (if (= ty p:SHORT) true
 	(if (= ty p:USHORT) true (if (= ty p:UINT) true (if (= ty p:ULONG) true
-	(= ty p:BOOL)))))))))))
+	(if (= ty p:I32) true (= ty p:BOOL))))))))))))
 (define p:bfuns? (lambda (ty)
 	;; plain char is UCHAR itself under -funsigned-char (p:specdone)
 	(if (= ty p:UCHAR) true (if (= ty p:USHORT) true (if (= ty p:UINT) true
@@ -469,7 +495,7 @@
 ;; value is 32 bits on a 64-bit target too)
 (define p:bfmax (lambda (ty)
 	(if (= ty p:BOOL) 1
-	(if (if (= ty p:UINT) (= p:WORD 8) false) 32
+	(if (if (if (= ty p:UINT) true (= ty p:I32)) (= p:WORD 8) false) 32
 	(* 8 (p:ctysize ty))))))
 ;; the record of a named field, unit at uo, bits from bo
 (define p:bfrec (lambda (m uo bo)
@@ -2427,7 +2453,7 @@
 (define p:svalue? (lambda (ty)
 	(if (< ty p:STRUCT0) false
 	(if (p:rowty? ty) false
-	(if (>= ty p:FLOAT) false
+	(if (>= ty p:I32) false
 	(= 0 (- (- ty p:STRUCT0)
 		(* p:SSTEP (/ (- ty p:STRUCT0) p:SSTEP)))))))))
 
@@ -2722,9 +2748,10 @@
 ;; an integer value type (not a pointer, not a struct)
 (define p:intty? (lambda (t)
 	(if (< t 2) true
+	(if (= t p:I32) true
 	(if (< t 512) false
 	(if (>= t p:STRUCT0) false
-	(= 0 (- (- t 512) (* 64 (/ (- t 512) 64)))))))))
+	(= 0 (- (- t 512) (* 64 (/ (- t 512) 64))))))))))
 
 ;; the "while (tk != ';' && tk != '}')" declarator loop. A function
 ;; DEFINITION ends the line by itself: in c4cc its closing '}' is what
@@ -3466,9 +3493,12 @@ static int *__c4ll_neg(int *d, int *a) {
 	(if (p:saysfp? tokens)
 		(begin
 			(define pp lex:pp)
+			(define cn lex:cnums)
 			(set! lex:pp false)
+			(set! lex:cnums false)
 			(define hs (lex:string-at p:fpsrc (p:helperbase "<c4lc softfp>")))
 			(set! lex:pp pp)
+			(set! lex:cnums cn)
 			(+ (p:droplast tokens (list)) hs))
 	tokens)))
 
@@ -4182,9 +4212,12 @@ static int __c4fp_hw() {
 	(if (if (= p:WORD 4) (p:saysll? tokens) false)
 		(begin
 			(define pp lex:pp)
+			(define cn lex:cnums)
 			(set! lex:pp false)
+			(set! lex:cnums false)
 			(define hs (lex:string-at p:llsrc (p:helperbase "<c4lc long long>")))
 			(set! lex:pp pp)
+			(set! lex:cnums cn)
 			(+ (p:droplast tokens (list)) hs))
 	tokens)))
 ;; the tokens without their Eof
@@ -4211,7 +4244,8 @@ static int __c4fp_hw() {
 		(set! p:nstructs 0)
 		(set! p:fnsigs (list))
 		(set! p:nfnsigs 0)
-		(set! p:typedefs (list (list "_Bool" p:BOOL 0)))
+		(set! p:typedefs (list (list "_Bool" p:BOOL 0)
+			(list "__c4_int32" (if (= p:WORD 8) p:I32 p:INT) 0)))
 		(set! p:pending (list))
 		(p:cons 'program (p:top (list))))))
 

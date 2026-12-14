@@ -74,6 +74,15 @@
 (define g:FLOAT 1025024)
 (define g:BOOL 1025152)
 (define g:FN0 1025216)
+;; int32_t on a 64-bit target (c4lc-parse's p:I32, c4lc-design 14.19):
+;; a word holding a signed 32-bit value, sign-extended. Loads extend the
+;; low 32 bits (so a uint32_t's bits read through an int32_t * are
+;; negative when the top one is set, as sntrup761's sort reads them); a
+;; conversion to it from anything wider extends; and a result that can
+;; leave the range -- + - * << / unary -, ++ and -- -- is extended again.
+;; & | ^ ~ >> and the compares need nothing: sign-extended in, sign-
+;; extended out.
+(define g:I32 1024960)
 (define g:DOUBLE 1025088)
 ;; -funsigned-char (gen:uchar): the parser gives plain char unsigned
 ;; char's type, and a string literal is an unsigned char * here, so that
@@ -450,14 +459,19 @@
 (define g:fnty? (lambda (t) (if (>= t g:FN0) (= 0 (g:plevel t)) false)))
 (define g:arith? (lambda (t)
 	(if (< t g:STRUCT0) (= 0 (g:plevel t))
-	(if (= t g:BOOL) true (g:fnty? t)))))
+	(if (= t g:BOOL) true (if (= t g:I32) true (g:fnty? t))))))
 (define g:bytety? (lambda (t)
 	(if (= t g:CHAR) true (if (= t g:UCHAR) true (if (= t g:SCHAR) true (= t g:BOOL))))))
 (define g:halfty? (lambda (t) (if (= t g:SHORT) true (= t g:USHORT))))
 ;; the usual arithmetic conversions: everything narrower than a word
 ;; promotes to int, and int < uint < ulong
 (define g:promote (lambda (t)
-	(if (= t g:UINT) g:UINT (if (= t g:ULONG) g:ULONG (if (g:ll? t) t (if (= t g:FLOAT) t g:INT))))))
+	(if (= t g:UINT) g:UINT (if (= t g:ULONG) g:ULONG (if (g:ll? t) t (if (= t g:FLOAT) t
+	(if (= t g:I32) g:I32 g:INT)))))))
+;; the types narrower than int32, which meet it in int32 (C promotes
+;; them to its 32-bit int); int, the word, takes it to int (c4lc-parse's
+;; p:uac, the same rule)
+(define g:narrow? (lambda (t) (if (g:bytety? t) true (g:halfty? t))))
 (define g:uns? (lambda (t) (if (= t g:UINT) true (if (= t g:ULONG) true (= t g:ULL)))))
 (define g:uac (lambda (a b)
 	(begin
@@ -467,7 +481,10 @@
 		(if (if (= pa g:LL) true (= pb g:LL)) g:LL
 		(if (if (= pa g:ULONG) true (= pb g:ULONG)) g:ULONG
 		(if (if (= pa g:UINT) true (= pb g:UINT)) g:UINT
-		g:INT)))))))
+		(if (if (= pa g:I32) (if (= pb g:I32) true (g:narrow? b))
+				(if (= pb g:I32) (g:narrow? a) false))
+			g:I32
+		g:INT))))))))
 ;; two arithmetic operands of which at least one is unsigned: the only
 ;; case that generates anything different from what c4 always has
 (define g:unsbin? (lambda (a b)
@@ -525,7 +542,9 @@
 				(if (if (= f g:UCHAR) true (if (= f g:USHORT) true (= f g:UINT))) nil
 					(g:mask! g:M32))
 			nil)
-		nil))))))
+		(if (= t g:I32)
+			(if (if (= f g:I32) true (g:narrow? f)) nil (g:sext! 32))
+		nil)))))))
 	nil)))
 ;; ... and the conversion an assignment, a ++ or a return makes. char
 ;; keeps c4's own rule -- the value of `c = 300` is 300, SC drops the
@@ -552,8 +571,9 @@
 	(if (= ty g:SHORT) (g:emit '(LH))
 	(if (= ty g:USHORT) (g:emit '(LHU))
 	(if (if (if (= ty g:UINT) true (= ty g:FLOAT)) g:W64 false) (begin (g:emit '(LI)) (g:mask! g:M32))
+	(if (= ty g:I32) (begin (g:emit '(LI)) (g:sext! 32))
 	(if (g:ll? ty) nil
-	(g:emit '(LI))))))))))
+	(g:emit '(LI)))))))))))
 ;; SC leaves in A the byte it stored as a signed char (c4's own rule, right for
 ;; char), so the value of an assignment to an unsigned char, or of its ++ or --,
 ;; has to be cut back to 0..255: (uc = 255) == 255. g:effect says when nobody wants
@@ -1401,7 +1421,7 @@
 ;; that says float or double, and which g:fpexpr reaches through
 ;; ordinary calls. Literals arrive as bits (the lexer rounds them).
 (define g:fp? (lambda (t) (if (= t g:FLOAT) true (= t g:DOUBLE))))
-(define g:fpband? (lambda (t) (>= t g:FLOAT)))
+(define g:fpband? (lambda (t) (>= t g:I32)))
 (define g:fpbin? (lambda (a b) (if (g:fp? a) true (g:fp? b))))
 ;; the usual arithmetic conversions, with a float in them
 (define g:fpuac (lambda (a b) (if (if (= a g:DOUBLE) true (= b g:DOUBLE)) g:DOUBLE g:FLOAT)))
@@ -1909,7 +1929,8 @@
 		(if (= h 'member) (g:third (g:member (g:typeof (g:second e)) (g:third e)))
 		(if (= h 'arrow) (g:third (g:member (- (g:typeof (g:second e)) g:PTR) (g:third e)))
 		g:INT)))))))))
-(define g:unres (lambda (t) (if (g:fp? t) t (if (g:uns? (g:promote t)) (g:promote t) (if (g:ll? t) t g:INT)))))
+(define g:unres (lambda (t) (if (g:fp? t) t (if (g:uns? (g:promote t)) (g:promote t) (if (g:ll? t) t
+	(if (= t g:I32) t g:INT))))))
 (define g:typeof (lambda (e)
 	(if (= (head e) 'opassign) (g:lvtype (g:second e))
 	(if (= (head e) 'bftemp) (index e 3)
@@ -1969,15 +1990,34 @@
 			(if (g:isptr lt)
 				(if (= h 'add) lt
 				(if (if (> (g:elemsize lt) 1) (= lt rt) false) g:INT lt))
-			(if (g:unsbin? lt rt) (g:uac lt rt) (g:sumty lt)))
+			(if (g:unsbin? lt rt) (g:uac lt rt) (if (g:i32bin? h lt rt e) g:I32 (g:sumty lt))))
 		(if (if (= h 'shl) true (= h 'shr))
 			(if (g:arith? lt) (g:unres lt) g:INT)
+		(if (g:i32bin? h lt rt e) g:I32
 		(if (if (g:unsbin? lt rt)
 				(not (if (= h 'eq) true (if (= h 'ne) true (if (= h 'lt) true
 					(if (= h 'gt) true (if (= h 'le) true (= h 'ge)))))))
 				false)
 			(g:uac lt rt)
-		g:INT)))))))
+		g:INT))))))))
+;; an int32 operation (not a shift, which is the left operand's: g:unres).
+;; A literal that fits in 32 bits counts as gcc's 32-bit int against an
+;; int32, so x + 1 wraps as it does there, and sntrup761's q * (...)
+;; with q a macro's 4591 is int32 arithmetic, not the word's.
+(define g:lit32? (lambda (x)
+	(if (= (head x) 'num)
+		(if (= (index x 2) nil)
+			(if (>= (g:second x) -2147483648) (<= (g:second x) 2147483647) false)
+		false)
+	false)))
+(define g:i32bin? (lambda (h lt rt e)
+	(if (g:arith? lt) (if (g:arith? rt)
+		(if (if (= (g:uac lt rt) g:I32) true
+			(if (= lt g:I32) (if (= rt g:INT) (g:lit32? (g:third e)) false)
+			(if (= rt g:I32) (if (= lt g:INT) (g:lit32? (g:second e)) false) false)))
+			(not (if (= h 'eq) true (if (= h 'ne) true (if (= h 'lt) true
+				(if (= h 'gt) true (if (= h 'le) true (= h 'ge)))))))
+		false) false) false)))
 (define g:condtype (lambda (e)
 	(begin
 		(define tt (g:typeof (g:third e)))
@@ -2069,6 +2109,7 @@
 		(if stl (g:stl! (g:second e)) (g:store! t))
 		(if (if post false (if used (= t g:UCHAR) false)) (g:mask! 255) nil)
 		(if (if post false (if used (if (= t g:UINT) g:W64 false) false)) (g:mask! g:M32) nil)
+		(if (if post false (if used (= t g:I32) false)) (g:sext! 32) nil)
 		(set! g:ty t))))
 
 ;; x++ / x-- (post): as pre, then undo the adjustment in the result
@@ -2150,7 +2191,22 @@
 				(if (g:arith? t) (g:uns? (g:promote t)) false)
 				(g:unsbin? t rt0))
 			(g:ubinary e opname t rt0)
-			(g:binary/2 e opname t)))))
+		(if (if (if (= opname 'SHL) true (= opname 'SHR))
+				(if (g:arith? t) (= (g:promote t) g:I32) false)
+				(g:i32bin? (g:opnode opname) t rt0 e))
+			(begin
+				(g:binary/2 e opname t)
+				(if (if (= opname 'ADD) true (if (= opname 'SUB) true (if (= opname 'MUL) true
+						(if (= opname 'SHL) true (= opname 'DIV)))))
+					(g:sext! 32) nil)
+				(set! g:ty g:I32))
+			(g:binary/2 e opname t))))))
+;; the tree's operator for an opcode of g:binops
+(define g:opnode (lambda (op) (g:opnode/2 op g:binops)))
+(define g:opnode/2 (lambda (op l)
+	(if (empty? l) 'none
+	(if (= (g:second (head l)) op) (head (head l))
+	(next g:opnode/2 op (tail l))))))
 
 ;; uint on a 64-bit host ("narrow"): operands in [0, 2^32), so the
 ;; signed opcodes are right once the non-uint side of a compare or a
@@ -2876,7 +2932,8 @@
 				(g:expr (g:second e))
 				(g:emit '(MUL))
 				(set! g:ty (g:unres g:ty))
-				(if (if (= g:ty g:UINT) g:W64 false) (g:mask! g:M32) nil))
+				(if (if (= g:ty g:UINT) g:W64 false) (g:mask! g:M32) nil)
+				(if (= g:ty g:I32) (g:sext! 32) nil))
 		(if (= h 'preinc) (g:preincdec e 'ADD)
 		(if (= h 'predec) (g:preincdec e 'SUB)
 		(if (= h 'postinc) (g:postincdec e 'ADD 'SUB)

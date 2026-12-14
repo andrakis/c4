@@ -255,6 +255,7 @@ int sc_compile (int argc, char **argv) {
 	sc_init_opt();
 
 	L_lex_58conforming = conf ? cell_true : cell_false;
+	L_lex_58cnums = conf ? cell_true : cell_false;
 	L_gen_58objmode = obj ? cell_true : cell_false;
 	L_gen_58cisc = cisc ? cell_true : cell_false;
 	L_gen_58fuse = fuse ? cell_true : cell_false;

@@ -47,7 +47,9 @@ C4IX's shared libc (2026-10-19); source maps with `-g` (§15,
 from a template (§14.14, 2026-11-11); globals defined more than once
 (§13.1, 2026-11-13); `LH LHU SH LSR LCU` in place of the 16-bit
 helpers (docs/c4-16bit.md, 2026-11-13); and bit-fields, by gcc's layout
-and by `-mms-bitfields` (§14.15, 2026-11-27). Since 2026-11-17 the host's
+and by `-mms-bitfields` (§14.15, 2026-11-27); an exact `int32_t` at 64
+bits and C's types for `-conforming` literals (§14.19, 2026-12-13, for
+Dropbear's post-quantum key exchanges). Since 2026-11-17 the host's
 builds run c4lc compiled by c4sc (`c4sc-host`, `c4sc-host32`;
 docs/c4sc-design.md), and an error ends that compiler with exit 1
 (2026-11-18). `test-c4lc` still runs the Lisp.
@@ -795,6 +797,7 @@ is in [c4fc-design.md](c4fc-design.md), "Integer types").
 | `unsigned short` | 704 | 2 | 0..65535 |
 | `unsigned`, `unsigned int` | 768 | word | 0..2^32-1 **at both word sizes** |
 | `unsigned long` (and `unsigned long long` on a 64-bit target) | 832 | word | the word, unsigned |
+| `__c4_int32` (`int32_t`) on a 64-bit target (14.19) | 1024960 | word | -2^31..2^31-1, kept sign-extended; `int` on a 32-bit target |
 | `long long` on a 32-bit target (M8, 14.7) | 896 | 8 | signed 64-bit |
 | `unsigned long long` on a 32-bit target | 960 | 8 | 0..2^64-1 |
 | `struct` k | 1024 + 64k | layout | — |
@@ -900,7 +903,8 @@ a `u` makes it `unsigned long`; `l` alone changes nothing. The AST node
 is `(num V TYPE)` — the third field only for an unsigned literal. A hex
 literal WITHOUT a suffix stays a signed `int` however large (C would
 make `0xFFFFFFFF` unsigned on a 32-bit `int`): doing that would change
-the meaning of existing c4 code, so write the `u`.
+the meaning of existing c4 code, so write the `u`. Under `-conforming`
+a literal has C's type instead, with int counted as 32 bits (14.19).
 
 `p:tfold` (c4lc-parse.lisp) is c4's arithmetic on typed constants, used
 by the parser's constant expressions (array sizes, case labels, enum
@@ -1766,6 +1770,89 @@ Tests: `c4lc_edgaps.c` (C1-C7, and the three above) against gcc's golden at both
 header two deep, the file, the generator, the preprocessor, gcc -E's
 markers) in test-c4lc, and `c4lc-where.sh fc` (C10) in test-c4fc, which
 also holds c4fc's preprocessor to c4lc's on `c4lc_edgaps.c`.
+
+### 14.19 What the post-quantum key exchanges needed (S8, 2026-12-13)
+
+Dropbear's sntrup761 and ML-KEM-768 (docs/c4ix-ssh.md, S8) were held to
+gcc's answers piece by piece (helios `~/gate/sshpq/kat/`: `pqt.c` runs
+sntrup761.c's own functions on fixed inputs, `mlkt.c` libcrux's KEM on a
+fixed random stream, each digested at every step). ML-KEM-768 needed
+nothing: libcrux's header compiles and agrees with gcc at both sizes. Its
+"undefined identifier" in S0 was gone after the M7b and E1 fixes. sntrup761
+found two things, one at each size.
+
+- **C's types for literals, under `-conforming`.** sntrup761's
+  `uint32_divmod_uint14` divides `0x80000000 / m`. C makes that literal
+  an `unsigned int`; c4's rule (14.3) keeps a hex literal a signed int
+  however large, so at 32 bits it was -2^31 and every quotient was wrong
+  (key generation never divides, which is why the keys matched gcc's and
+  the encapsulation did not). `-conforming` now gives a literal the first
+  of C's types that holds its value, int being 32 bits as gcc's is
+  (`lex:ctok`, `lex:cnums`). On a 32-bit target: hex or octal from 2^31 to
+  2^32-1 is `unsigned` (`unsigned long` with an `l`), decimal there is a
+  `long long`, and anything past 32 bits is a `long long`, unsigned when
+  its top bit is set or it says `u`, `l` or no `l`. On a 64-bit target,
+  where int and long are the word: hex or octal from 2^31 to 2^32-1 with
+  no suffix is `unsigned` (32 bits there too), and past 2^63 `unsigned
+  long`. Without `-conforming` nothing changes; the helpers c4lc splices
+  in itself (`p:llsrc`, `p:fpsrc`) are lexed without it. c4fc's
+  `-conforming` is still the escapes only, since c4fc is never given a
+  `-conforming` source (its sweeps go through `gcc -E`).
+- **An exact `int32_t` at 64 bits.** At 64 bits `int` is the word, and so
+  was `int32_t`, so nothing wrapped at 32 bits. sntrup761's constant-time
+  helpers depend on it: `crypto_int32_smaller_mask` computes `x - y` and
+  reads the sign of the 32-bit result, `crypto_int32_minmax` passes a
+  64-bit difference to an `int32` parameter to cut it, and
+  `crypto_sort_uint32` flips each `uint32`'s top bit and sorts the words
+  through an `int32 *`, as signed. c4lc now has `__c4_int32`, a signed
+  type of exactly 32 bits: a typedef the parser starts with (as `_Bool`),
+  `int` on a 32-bit target and, on a 64-bit one, a code of its own,
+  `p:I32` / `g:I32` (1024960, the last a struct could have had, just
+  below the float band, so everything from there up is "past the
+  structs"). It is kept as `unsigned` is (14.1), in a word, but
+  sign-extended instead of masked:
+  - every load extends the low 32 bits (`LI`, then `SHL 32`, `SHR 32`), so
+    a `uint32_t`'s bits read through an `int32_t *` are negative when the
+    top one is set;
+  - a conversion to it from anything wider extends: a cast, an assignment,
+    a return, and so an argument, since a parameter's slot is loaded as
+    its type;
+  - a result that can leave the range is extended again: `+ - * << /`,
+    unary `-` (`-(-2^31)` is -2^31), and the value of `++x` and `--x`.
+    `& | ^ ~ >>` and the compares need nothing;
+  - the usual arithmetic conversions give it a rank of its own: int32
+    with int32, or with anything narrower (`char`, `short` and their
+    unsigned kinds, `_Bool`, which C promotes to its 32-bit int), is
+    int32; with `int`, the word (gcc's `long`), it is `int`; with
+    `unsigned` it is `unsigned`, as in C. A literal that fits in 32 bits
+    counts as gcc's 32-bit int against it (`g:lit32?`), so `x + 1` wraps
+    as gcc's does, and sntrup761's `q * (...)` (`q` a macro's 4591) is
+    int32 arithmetic. A constant expression the parser folds (`p:tfold`)
+    has only types, not literals: `K + 1` there, `K` a `static const
+    int32_t`, is the word's, which differs only where C's would overflow;
+  - constants fold the same way otherwise (`p:tfold`, `p:convval`), and
+    `-minline` keeps the conversion of a spliced argument (`t:convty?`);
+  - `sizeof` is the word, as `unsigned`'s is, and a struct lays it out as
+    a word. A bit-field may have it (up to 32 bits).
+
+  c4lc predefines `__c4_int32__`, and C4IX's `stdint.h` makes `int32_t`
+  `__c4_int32` when it is defined. c4fc has no such type and keeps `int`.
+
+Not changed: c4's `int` at 64 bits is gcc's `long` too, and against
+`unsigned` it gives `unsigned` (14.2's documented deviation), so `(long
+long)x ^ u` with `u` a `uint32_t` is cut to 32 bits where gcc keeps 64.
+Neither KEM writes it.
+
+Tests (test-c4lc): `c4lc_i32.c` (wraparound, `++`/`--`, compound
+assignment, globals, members and pointers; conversions from wider values,
+arguments and returns; a `uint32_t` array read through an `int32_t *`;
+narrow and unsigned operands; sntrup761's `smaller_mask` and `minmax`; a
+folded constant) and `c4lc_cnum.c` (the literals), against gcc
+-fwrapv's goldens (`c4lc-i32.txt`, `c4lc-cnum.txt`, the same at both
+sizes), plain, `-O` and `-minline`, on c4m and c4m32. And Dropbear's dbkat
+(test-dropbear), whose sntrup761 and ML-KEM-768 keys, ciphertexts and
+secrets, and a changed ciphertext's rejection, are gcc's at 32 and 64
+bits.
 
 ## 15. Source maps: `-g` (track S, S0-S2, 2026-10-24)
 

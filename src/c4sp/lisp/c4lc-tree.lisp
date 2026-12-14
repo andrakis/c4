@@ -588,8 +588,10 @@
 (define t:convty? (lambda (ty)
 	(if (= ty 512) true (if (= ty 576) true (if (= ty 640) true
 	(if (= ty 704) true (if (= ty 768) true (if (= ty 1025152) true
+	;; int32 at 64 bits (c4lc-parse's p:I32): a wider argument is cut
+	(if (= ty 1024960) true
 	;; a long long parameter (M8): an int argument must be widened
-	(if (= ty 896) true (if (= ty 960) true (t:fpty? ty)))))))))))
+	(if (= ty 896) true (if (= ty 960) true (t:fpty? ty))))))))))))
 (define t:cwrap (lambda (ty x) (if (t:convty? ty) (list 'cast ty x) x)))
 (define t:rty 1)    ;; the return type of the body being spliced (T4)
 
@@ -1182,14 +1184,14 @@
 	(if (t:svty? (t:second d)) true
 	(= 128 (bit:and (index d 5) 128))))))
 (define t:svty? (lambda (ty)
-	(if (>= ty 1024) (if (< ty 1025024) (= 0 (- (- ty 1024) (* 64 (/ (- ty 1024) 64)))) false) false)))
+	(if (>= ty 1024) (if (< ty 1024960) (= 0 (- (- ty 1024) (* 64 (/ (- ty 1024) 64)))) false) false)))
 ;; a struct passed by value (M9): the callee changes a copy, and a splice
 ;; would hand it the caller's own struct to change
 (define t:sparams? (lambda (ps)
 	(if (empty? ps) false
 	(begin
 		(define ty (head (head ps)))
-		(if (if (>= ty 1024) (if (< ty 1025024) (= 0 (- (- ty 1024) (* 64 (/ (- ty 1024) 64)))) false) false)
+		(if (if (>= ty 1024) (if (< ty 1024960) (= 0 (- (- ty 1024) (* 64 (/ (- ty 1024) 64)))) false) false)
 			true
 		(next t:sparams? (tail ps)))))))
 

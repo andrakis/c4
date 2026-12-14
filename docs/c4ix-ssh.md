@@ -5,8 +5,9 @@ server. This document tracks that work. The reviewed plan, with its decisions, i
 `~/gate/plans/plan-ssh.md` (2026-12-09). In short:
 - **The server:** Dropbear, built by c4lc as a C4IX program, beside Busybox and never replacing
   C4IX's own tools.
-- **The algorithms:** curve25519 key exchange, ed25519 host keys, chacha20-poly1305 and aes-ctr
-  with hmac-sha2. Nothing older.
+- **The algorithms:** post-quantum hybrid key exchange (ML-KEM-768 or sntrup761, each with X25519;
+  S8), curve25519 for clients without them, ed25519 host keys, chacha20-poly1305 and aes-ctr with
+  hmac-sha2. Nothing older.
 - **Every login is root:** C4IX's kernel keeps user ids since U1 ([c4ix-users.md](c4ix-users.md)) but
   checks nothing with them yet, and Dropbear logs in as root only until U6. Treat an SSH login like
   root on a router.
@@ -21,6 +22,7 @@ server. This document tracks that work. The reviewed plan, with its decisions, i
 | **S5** | accelerators: each crypto primitive handed to the host, natively and on the page, the same set as TLS's; a login in under a second | done, below |
 | **S6** | scp and forwarding: scp both ways, C4IX's own scp, `ssh -L` and `-R` (remote forwards on loopback alone), `no-port-forwarding` keys | done, below |
 | **S7** | sftp: OpenSSH's `sftp-server` as Dropbear's `sftp` subsystem, for WinSCP and psftp | done, below |
+| **S8** | post-quantum key exchange: mlkem768x25519-sha256 and sntrup761x25519-sha512 on, after two c4lc fixes; OpenSSH 10 connects without its warning | done, below |
 | J | job control: `fg`, `bg`, Ctrl+Z, a session keeper | later |
 
 ## S0: the probe
@@ -52,9 +54,7 @@ Dropbear 2026.94, `third_party/dropbear`:
   aes256-ctr; hmac-sha2-256 and -512; passwords and keys; local and remote forwarding.
 - **Left out:** RSA, DSS, ECDSA, the DH groups, SHA-1, CBC, GCM, 3DES; X11, agent forwarding,
   FIDO keys, PAM, zlib, utmp. (sftp came in S7, below.)
-- **The post-quantum hybrids are off for now.** sntrup761 builds, but its encapsulation at 32 bits
-  differs from gcc's (its keys match), and at 64 bits c4lc's `int32_t` is 64 bits wide, which its
-  constant-time code cannot take. ML-KEM-768 does not build yet (the gaps, below).
+- **The post-quantum hybrids** were off here; S8 turned them on, after fixing c4lc (S8, below).
 - **`DROPBEAR_SVR_MULTIUSER 0`:** every login is root, so Dropbear logs in only as the user it runs
   as, and has no privileges to drop.
 - **2 unauthenticated clients, 3 tries:** a 2 s password check makes a cheap denial of service.
@@ -208,15 +208,14 @@ cycle. The bulk figures are for 16 KB. The plan's estimates are given for compar
   (`g:strbraced`). This is why libtomcrypt's `hmac_test` failed while HMAC itself passed RFC 4231.
   Its case is in c4lc_m12lc.
 
+**c4lc, fixed in S8 (below):**
+- **No signed 32-bit type at 64 bits:** `int32_t` was the word. It is `__c4_int32` now, exact
+  (c4lc-design 14.19).
+- **sntrup761's encapsulation at 32 bits** differed from gcc's: `0x80000000` was a signed int.
+  Under `-conforming` literals have C's types now. It was not the `long long` arithmetic.
+- **ML-KEM-768 (libcrux)** builds and agrees with gcc; it needed nothing more.
+
 **c4lc, not fixed:**
-- **No signed 32-bit type at 64 bits:** `int32_t` is the word. sntrup761's constant-time helpers
-  need wrap-around at 32 bits. This is a design change (c4lc-design 14.1).
-- **sntrup761's encapsulation at 32 bits** differs from gcc's, while its key generation matches.
-  The miscompile is not found yet; its `long long` arithmetic is the suspect. It needs a follow-up,
-  since other code may meet it.
-- **ML-KEM-768 (libcrux)** gets past the compound literals and then stops at "undefined
-  identifier" for a `static inline` function used inside a macro's compound literal. Not
-  followed further.
 - **Variable-length arrays** (P2, busybox-port.md): patched (0001).
 - **Errors name a line but not its file:** "line 103: bad parameter declaration" was `dbutil.h`'s.
 - **The builtin printf of a bare program** takes at most a few arguments ("Too many arguments to
@@ -1089,7 +1088,8 @@ chacha20-poly1305.
 - **A faster constant-time AES:** a bitsliced one (as BearSSL's `aes_ct`) would be many times the
   computed S-box's speed.
 - **Ed25519's scalars mod L** stay C: 40 ms of a 32-bit signature, 7 ms at 64.
-- **The post-quantum key exchanges** (sntrup761, ML-KEM-768) stay off, as in S0.
+- **The post-quantum key exchanges** (sntrup761, ML-KEM-768) stayed off then; S8 turned them on,
+  with no accelerator of their own (S8's timing).
 
 ## S6: scp and port forwarding
 
@@ -1429,3 +1429,136 @@ VM 0 is slower than b: its SSH server shares the machine with the hypervisor's c
 - libc: `include/sys/statvfs.h`, `include/sys/uio.h`, `include/netinet/in_systm.h`, `posix.c`.
 - Helios `~/gate/s7/`: the host build's configure and link map (`~/dl/openssh/host`), the scripts
   and the logs.
+
+## S8: post-quantum key exchange
+
+OpenSSH 10 warns when a connection's key exchange is not post-quantum ("This session may be
+vulnerable to 'store now, decrypt later' attacks"). Dropbear has both of OpenSSH's hybrids,
+mlkem768x25519-sha256 (OpenSSH 10's first choice) and sntrup761x25519-sha512, and S0 left them
+off because c4lc built them wrong. They are on now, and OpenSSH connects to C4IX without the
+warning, at 32 and 64 bits.
+
+### What stopped them
+
+Each KEM was held to gcc's answers on fixed inputs (helios `~/gate/sshpq/kat/`): `pqt.c` runs
+sntrup761.c's own functions (its cryptoint helpers, `uint32_divmod_uint14`, Encode and Decode,
+encryption, rounding), `mlkt.c` libcrux's ML-KEM-768 on a fixed random stream, each digested at
+every step, by gcc -m32 and -m64 and by c4lc on c4m and c4m32.
+
+- **sntrup761 at 32 bits:** `uint32_divmod_uint14` divides `0x80000000 / m`. C makes that literal
+  an `unsigned int`; c4's rule kept a hex literal a signed int, -2^31 here, so every quotient was
+  wrong. Key generation never divides, which is why S0 saw the keys match and the encapsulation
+  differ. Fixed in c4lc: under `-conforming`, which Dropbear is built with, a literal has C's
+  type (c4lc-design 14.19).
+- **sntrup761 at 64 bits:** `int32_t` was the 64-bit word, so nothing wrapped at 32 bits. The
+  constant-time helpers need it: `crypto_int32_smaller_mask` reads the sign of a 32-bit `x - y`,
+  `crypto_int32_minmax` hands a 64-bit difference to an `int32` parameter to cut it, and
+  `crypto_sort_uint32` flips each word's top bit and sorts the words through an `int32 *`, as
+  signed. Fixed in c4lc: `__c4_int32`, an exact signed 32-bit type, is `int32_t` in C4IX's
+  `stdint.h` (c4lc-design 14.19). Only programs built on C4IX's own headers see it; the games
+  bring their own `stdint.h`, where `int32_t` is still `int`.
+- **ML-KEM-768** needed nothing: libcrux's header now compiles (S0's "undefined identifier" went
+  with M7b and E1's fixes), and agrees with gcc at both sizes. (A harness of its own needs `-P`:
+  c4lc preprocesses only with `-P`, `-I` or `-D`, and without them skips `#include`.)
+
+Nothing in the KEMs was patched for this. `localoptions.h` turns on `DROPBEAR_SNTRUP761` and
+`DROPBEAR_MLKEM768`. The client's order picks the kex: OpenSSH 10 asks for mlkem768x25519-sha256
+first, PuTTY 0.83 and WinSCP for sntrup761x25519-sha512, and curve25519-sha256 stays for clients
+with neither. Dropbear's own list had sntrup761 first, which is what dbclient asks for; patch
+0006 puts ML-KEM-768 first, as OpenSSH does, because the client makes the key pair and
+sntrup761's takes 6-11 s at 200 MHz (the timing, below).
+
+### Constant time
+
+The fixes are in the compiler, so the KEMs run their own constant-time C: no branch on a secret
+was added, and every comparison and select is still the cryptoint masks. `__c4_int32` costs a
+sign extension (two shifts) after each load and each `+ - * <<`, the same on every input. c4m
+runs constant-time C as constant-time bytecode (plan section 5). No accelerator was added for
+the KEMs: see the timing below.
+
+### Tests
+
+- **dbkat** (test-dropbear): both KEMs' public key, ciphertext and shared secret digests are
+  gcc's (sntrup761's secret key too), the two ends agree, and a ciphertext with one bit changed
+  decapsulates to another secret, also gcc's: each KEM's implicit rejection, its
+  constant-time compare and select. At 32 and 64 bits, with the accelerators on and off.
+  `dbkat.txt` comes from gcc's build of the same program (helios `~/gate/sshpq/hb`).
+- **test-ssh:** at each word size, `ssh -v` with OpenSSH's own order, on a terminal
+  (`script`), must negotiate mlkem768x25519-sha256 and print no post-quantum warning; `-o
+  KexAlgorithms=sntrup761x25519-sha512` must get that; and `-o KexAlgorithms=curve25519-sha256`
+  must still log in. Each login is timed. Helios's OpenSSH 10.2p1 is Ubuntu's, which prints no
+  such warning even against a server with no post-quantum kex, so there the warning check cannot
+  fail; the kex check is what holds. Upstream's warns, and was tried by hand (below).
+- **test-sshd:** the key login after `sshd on` must be by mlkem768x25519-sha256, with no warning.
+- **test-c4lc:** `c4lc_i32.c` and `c4lc_cnum.c`, the compiler's two fixes, against gcc.
+
+### Clients
+
+Tried by hand from Icarus, against machines on helios (c4pc-host and c4pc-host64w, reached
+through an ssh forward), with key logins:
+
+| client | the old system (c4pc before S8) | 32-bit | 64-bit |
+|---|---|---|---|
+| OpenSSH 10.2p1 (Git for Windows, upstream's) | curve25519-sha256, and the warning | mlkem768x25519-sha256, no warning | mlkem768x25519-sha256, no warning |
+| the same with `-o KexAlgorithms=curve25519-sha256` | | curve25519-sha256, no warning | |
+| PuTTY 0.83 (plink) | | sntrup761 hybrid ("NTRU Prime / Curve25519") | sntrup761 hybrid |
+| WinSCP 6.7.1 (sftp) | | sntrup761 hybrid, `ls /` | sntrup761 hybrid, `ls /` |
+
+OpenSSH warns only when the server offers nothing post-quantum: a client that leaves the hybrids
+out itself gets no warning.
+
+### Timing
+
+**A key login and `echo hi` by each kex** (`~/gate/sshpq/kexlogin.sh`: helios's OpenSSH, its clock,
+two logins each; helios was busy with other gates, load 4-5). c4pc-host runs the machine as fast as
+the host can: `-hz` sets the clock it keeps time by, not its speed, so a run at `-hz 20` took what
+one at 200 did. What a slower machine pays is in the cycles below.
+
+| | 32-bit | 32-bit, accelerators off | 64-bit | 64-bit, accelerators off |
+|---|---|---|---|---|
+| mlkem768x25519-sha256 | 0.42-0.45 s | 33.4-34.1 s | 0.25-0.26 s | 3.1-3.3 s |
+| sntrup761x25519-sha512 | 0.52-0.53 s | 33.8 s | 0.42-0.46 s | 3.4 s |
+| curve25519-sha256 | 0.21-0.24 s | 31.3 s | 0.24-0.25 s | 3.0 s |
+
+With the accelerators the hybrids add 0.2-0.3 s to a login at 32 bits and up to 0.2 s at 64.
+Without them X25519 and Ed25519 in C make the login 31 s at 32 bits, and the hybrids add 2-3 s.
+`make test-ssh` times the same three by password: 0.7, 0.8 and 0.5 s at 32 bits, 0.5, 0.7 and
+0.4 s at 64.
+
+**Each KEM operation** (`dbbench -k` in C4IX, machine cycles, so the same at any clock; at
+200 MHz a million cycles is 5 ms, at 20 MHz 50 ms). Off is `--no-osaccel`, which only changes the
+hashing here: neither KEM has an accelerator.
+
+| | 32-bit | 32-bit, accelerators off | 64-bit | 64-bit, accelerators off |
+|---|---|---|---|---|
+| ML-KEM-768 key pair | 29 M | 29 M | 11 M | 11 M |
+| ML-KEM-768 encapsulate | 31 M | 31 M | 12 M | 12 M |
+| ML-KEM-768 decapsulate | 33 M | 33 M | 14 M | 14 M |
+| sntrup761 key pair | 1,211 M | 1,143 M | 1,484 M | 2,146 M |
+| sntrup761 encapsulate | 64 M | 104 M | 58 M | 93 M |
+| sntrup761 decapsulate | 120 M | 129 M | 136 M | 136 M |
+| X25519, for scale | 972 | 1,522 M | 795 | 159 M |
+
+A server encapsulates once a login: ML-KEM-768 adds 0.16 s at 200 MHz at 32 bits and 0.06 s at
+64 (1.6 s and 0.6 s at 20 MHz), sntrup761 0.32 s and 0.29 s (3.2 s and 2.9 s). A client makes the
+key pair and decapsulates: ML-KEM-768 0.3 s at 32 bits, sntrup761 6.6 s, which is why Dropbear's
+own client now asks for ML-KEM first (patch 0006; Dropbear listed sntrup761 first). The sntrup761
+key pairs differ between runs by how many tries its key generation takes.
+
+**No accelerator for the KEMs, for now.** Once X25519 and Ed25519 are the host's, ML-KEM-768's
+encapsulation is a server's largest crypto cost at 32 bits (Ed25519's signature is 8 M cycles),
+but 31 M cycles is 0.16 s at 200 MHz. What it spends is
+SHAKE-128 and SHA3 (Keccak-f[1600]) and the NTT, in C. If a 20 MHz machine's 1.6 s matters, a
+`CX_KECCAK` operation, the permutation on the host, would take most of it, and Keccak has no
+secret-dependent branch or table, so it would stay constant-time as the other `CX_*` are.
+
+### Files
+
+- `third_party/dropbear/localoptions.h` (the KEMs on), `patches/0006-kex-mlkem-first.patch`,
+  `c4ix/dbkat.c` and `dbkat.txt`, `c4ix/dbbench.c`.
+- `src/c4pc/test-ssh.sh` and `sshd-test.py`: the kex checks.
+- c4lc: `c4lc-lex.lisp` (`lex:ctok`), `c4lc-parse.lisp`, `c4lc-gen.lisp` and `c4lc-tree.lisp`
+  (`__c4_int32`), `src/c4sc/body.h`; `src/c4ix/libc/include/stdint.h`; `src/tests/c4lc_i32.c`,
+  `c4lc_cnum.c`.
+- Helios `~/gate/sshpq/`: the known-answer harnesses (`kat/`), the gcc build (`hb/`, `host/`),
+  the timings (`kexlogin.sh`, `runs/`) and the logs.

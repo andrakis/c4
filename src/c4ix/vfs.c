@@ -719,6 +719,29 @@ static int vfs_now() {
     return k_wall(&ms);
 }
 
+// The image's date (SYS_CLOCK 3, docs/c4ix-files.md): seconds since 1970
+// when what the system's files hold last changed. vfsload gives it at boot,
+// from the root archive's NAME.date (build-images.sh, disk64.sh). stat
+// gives it as the times of a file that has none of its own (wsec 0: a
+// host's lazy file, one written on a machine with no date), which read as
+// 1970 before. 0 none: stat says 0, and libc the order of changes, as
+// before. Set once (the first call that is taken wins), by root only, and
+// never later than a day past the date where the machine has one.
+int vfs_imgdate;
+static int vfs_imgset;
+int vfs_setimgdate(int euid, int s) {
+    int now, r;
+    if (euid != 0 || s < 0) return 0 - 1;
+    now = vfs_now();
+    if (now && s > now + 86400) return 0 - 1;
+    r = 0 - 1;
+    sched_lock();
+    if (!vfs_imgset) { vfs_imgset = 1; vfs_imgdate = s; r = 0; }
+    sched_unlock();
+    if (!r) klog("vfs: the image's date is %d s\n", s);
+    return r;
+}
+
 void vfs_touch(struct vnode *vn) {
     vfs_clock = vfs_clock + 1;
     vn->mtime = vfs_clock;
@@ -1429,7 +1452,7 @@ static int vn_is_program(struct vnode *vn) {
 // programs are 0755, files 0644, the console and pipes 0666.
 void vn_stat(struct vnode *vn, int *out, int n) {
     int st[ST_WORDS];
-    int i;
+    int i, w;
     c4off sz;
     if (vn->type == VN_PROC) {
         // a file to anything that asks, read-only, as long as it is now
@@ -1457,7 +1480,9 @@ void vn_stat(struct vnode *vn, int *out, int n) {
 #endif
     st[ST_PROG] = vn_is_program(vn);
     st[ST_MTIME] = vn->mtime;
-    st[ST_WTIME] = vn->wsec; st[ST_ATIME] = vn->asec ? vn->asec : vn->wsec; st[ST_CTIME] = vn->csec ? vn->csec : vn->wsec;
+    // its times; where it has none of its own, the image's (vfs_imgdate)
+    w = vn->wsec ? vn->wsec : vfs_imgdate;
+    st[ST_WTIME] = w; st[ST_ATIME] = vn->asec ? vn->asec : w; st[ST_CTIME] = vn->csec ? vn->csec : w;
     st[ST_UID] = vn->uid; st[ST_GID] = vn->gid;
     st[ST_INO] = vn->ino;
     st[ST_NLINK] = 1 + vn->nlinks;

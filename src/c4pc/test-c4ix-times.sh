@@ -11,7 +11,8 @@
 # touch makes a file that is not there, not with -c; ls -l prints the year
 # for an old date, the time for a new one; after a new mount the disk's
 # times are what C4IX set; date -s sets the date. e2fsck finds nothing
-# wrong.
+# wrong. /bin/sh, one of the system's lazy files (no time of its own), has
+# the image's date: its disk's c4ix-root.tgz.date (SYS_CLOCK 3).
 #
 # The kernel and tools are this tree's (TIMES_IMAGES, default
 # src/c4bb/images; .c4pc/disk64 at 64 bits), not test-c4pc's IMAGES.
@@ -39,7 +40,8 @@ run () {   # run BITS: the session, then the checks
   touch -d @$OLD $W/src$bits/old.txt
   mke2fs -q -t ext2 -b 1024 -d $W/src$bits $img 4M
   local hostnow=$(date +%s)
-  printf '%s\n' 'mount hd0 /mnt/a' \
+  printf '%s\n' 'echo == lssys' 'ls -l /bin/sh' 'echo == statsys' 'busybox stat -c %Y /bin/sh' \
+    'mount hd0 /mnt/a' \
     'echo == lsold' 'ls -l /mnt/a/old.txt' 'echo == statold' 'busybox stat -c %Y /mnt/a/old.txt' \
     'echo == now' 'date +%s' \
     'echo new > /mnt/a/new.txt' 'echo == statnew' 'busybox stat -c %Y /mnt/a/new.txt' \
@@ -61,6 +63,16 @@ run () {   # run BITS: the session, then the checks
   dbg () { TZ=UTC debugfs -R "$1" $img 2> /dev/null; }
   b="($bits-bit)"
   now=$(after $o now)
+  # the image's date, as the disk booted has it
+  if [ $bits = 32 ]; then idf=$IMAGES/disk/c4ix-root.tgz.date; else idf=$D64/c4ix-root.tgz.date; fi
+  idate=$(head -1 $idf 2> /dev/null)
+  if [ -z "$idate" ] || [ "$idate" = 0 ]; then echo "  skip  $b the system's files' date (no $idf)"
+  else
+    iday=$(date -u -d @$idate +'%b %e')
+    after $o lssys | grep -qF " $iday " && ! after $o lssys | grep -q ' 1970 ' &&
+      { grep -q "applet not found\|busybox: not found" $o || [ "$(after $o statsys)" = $idate ]; } &&
+      ok "$b /bin/sh (lazy) has the image's date ($iday, $idate)" || bad "$b /bin/sh's date: $(after $o lssys) / $(after $o statsys), not $iday ($idate)"
+  fi
   after $o lsold | grep -qE ' Feb  3  2001 /mnt/a/old\.txt$' && [ "$(after $o statold)" = $OLD ] && ok "$b a file Linux dated 2001: ls -l and stat say so" || bad "$b a Linux-dated file: $(after $o lsold) / $(after $o statold)"
   near "$now" "$hostnow" 120 && near "$(after $o statnew)" "$now" 5 && ok "$b a file written now has the date now ($now)" || bad "$b a new file's time: $(after $o statnew), the date $now, the host's $hostnow"
   after $o lsnew | grep -qE ' [A-Z][a-z][a-z] [ 0-9][0-9] [0-9][0-9]:[0-9][0-9] /mnt/a/new\.txt$' && ok "$b ls -l: a new file's time of day" || bad "$b ls -l of a new file: $(after $o lsnew)"

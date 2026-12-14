@@ -948,8 +948,9 @@ fi
 # At its end, /build: what `b4ke -C /usr` makes, already made
 # (PB above), so a build inside C4IX -- the IDE's, or b4ke's -- starts
 # with everything up to date and remakes only what was edited. Order is
-# what makes that true: a file's mtime is the RAM filesystem's clock
-# when it was written (vfs.c), and the archive is written in order, so
+# what makes that true: a file's mtime (ST_MTIME, the order of changes;
+# its date is the image's, below) is the RAM filesystem's clock when it
+# was written (vfs.c), and the archive is written in order, so
 # these come after every source, objects before the libraries made from
 # them, and libraries before what links them. (In the same archive, not
 # a second one: vfsload unpacks each archive in its own task, at once.)
@@ -986,8 +987,14 @@ BUILT=$(cd $ROOT && {
     find build/bin -type f | sort
     echo build/c4ix.c4r
 })
-tar --format=ustar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+# The image's date (image-date.sh): when what this archive holds last
+# changed. Its files carry it (tar's mtimes, which persist's unpack sets),
+# and vfsload gives c4ix-root.tgz.date to the kernel (SYS_CLOCK 3), which
+# dates the system's lazy files by it: they have no time of their own.
+IMAGE_DATE=$(bash src/c4bb/tests/image-date.sh)
+tar --format=ustar --sort=name --mtime=@$IMAGE_DATE --owner=0 --group=0 --numeric-owner \
     -C $ROOT -cf - usr --no-recursion $BUILT | gzip -9n > $DISK/c4ix-root.tgz
+echo $IMAGE_DATE > $DISK/c4ix-root.tgz.date
 # Its id, which C4IX's persist keeps with its unpacked copy on drive 1:
 # a boot whose archive has the same id unpacks that copy, not this
 # (src/c4ix/user/persist.c)

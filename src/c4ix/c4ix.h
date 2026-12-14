@@ -237,7 +237,9 @@ enum {
     // CLOCK_REALTIME, 1 CLOCK_MONOTONIC, into args[1] a word of seconds and
     // one of nanoseconds; -1 with no date (no world window). args[0] 2
     // sets the date from args[1]'s two words (clock_settime, date -s, sntp:
-    // docs/c4ix-files.md, F2); 0, or -1
+    // docs/c4ix-files.md, F2); 0, or -1. args[0] 3 sets the image's date
+    // to args[1]'s first word (vfs.c vfs_setimgdate; vfsload at boot): once,
+    // by root, at most a day past the date; 0, or -1
     SYS_CLOCK = 279,
     // A terminal's size, kept on a pipe as a tty keeps it (the desktop's
     // Terminal sets it on its pipes; ioctl TIOCGWINSZ reads it). args[0]
@@ -863,6 +865,8 @@ int klog_copy(char *dst);      // the log into DST, KLOG_MAX bytes at least; its
 enum { KLOG_MAX = 65536 };
 int con_is_booting();          // init has not started the shell yet
 extern int vfs_nlazy, vfs_lazybytes;   // what the boot left on the host (SYS_LAZYFILE)
+extern int vfs_imgdate;                // the image's date: stat's for a file with no time of its own
+int vfs_setimgdate(int euid, int s);   // ... set (SYS_CLOCK 3): once, by root; 0, or -1
 void boot_report();            // the machine, into the kernel log (boot.c)
 void boot_done();              // the boot is over: how long it took (boot.c)
 extern int boot_lastid;        // the last task the boot made: its tasks' exits are logged

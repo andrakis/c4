@@ -281,8 +281,9 @@ at all. 0 means not known.
 - **Disks:** a disk's file takes its inode's three times when its
   directory is listed. ext2 already wrote the date into the inodes it
   changed (`e2_now`).
-- **Host files:** a host's lazy file, and the root archive's files, have
-  no known time (0).
+- **Host files:** a host's lazy file has no known time of its own (0). The
+  root archive's files carry the image's date (below) in their headers,
+  which the unpack sets.
 - `ST_MTIME` keeps its meaning, the order of changes. `stat` gives the
   times in new words, `ST_WTIME` 10, `ST_ATIME` 11 and `ST_CTIME` 12;
   `ST_WORDS` is now 13.
@@ -291,6 +292,35 @@ at all. 0 means not known.
   counts as a change in the order of changes, so `persist` keeps it.
 - `SYS_CLOCK` with 2 sets the date (`k_setwall`) over what the world
   window said, or where it says nothing.
+- **The image's date** (`SYS_CLOCK` with 3, 2026-12-14). Every system file
+  that vfsload leaves on the host (`/bin`, `/etc`, `/usr/games`) is lazy, so
+  it has no time of its own. Until this was added, each one listed as 1970.
+  - **The date** is when the root archive's contents last changed.
+    `src/c4bb/tests/image-date.sh` reads `$SOURCE_DATE_EPOCH` if it is set;
+    otherwise it takes the time of the last commit that touched the
+    archive's sources; outside git it gives 0.
+  - It is not HEAD's commit time. That would change the archive's bytes at
+    every commit, and with them its id (`c4ix-root.tgz.id`), which `persist`
+    compares with the copy it keeps on drive 1.
+  - **The builds** (build-images.sh, disk64.sh) set it as the root
+    archive's tar mtimes, and write it beside the archive as
+    `c4ix-root.tgz.date`.
+  - **At boot,** vfsload reads that file before it makes any lazy file, and
+    gives the date to the kernel with `uclock(3, {date, 0})`.
+  - **stat** gives the date as all three times (`ST_WTIME`, `ST_ATIME`,
+    `ST_CTIME`) of any file whose `wsec` is 0: a host's lazy file, or a
+    file written on a machine with no date. `ST_MTIME`, the order of
+    changes, is unchanged, so b4ke and persist are not affected.
+  - **The rules** (vfs.c `vfs_setimgdate`):
+    - It is set once: the first call that is accepted wins, and later
+      calls fail.
+    - Only root (effective uid 0) may set it.
+    - It must be between 0 and a day past the date. A machine with no
+      date has nothing to measure "a day past" by, so there any date of
+      0 or more is taken.
+    - A refused call returns -1.
+  - **An older image** has no `.date` file. Nothing is set, and files with
+    no time of their own read as before.
 
 **libc.** `st_mtime`, `st_atime` and `st_ctime` are the real times.
 - Where a time is not known, the order of changes stands in, as before.
@@ -315,8 +345,10 @@ the round trip later than it says.
 - An `always` line in `/etc/ntp.conf` makes `-b` set the date even where
   there is one: a PC whose RTC keeps local time, or a VM that drifted.
   `sntp -s &` in `/etc/rc` does the same.
-- With no network or no answer, the date stays as it was, and files on a
-  machine without one have no time (0), as before.
+- With no network or no answer, the date stays as it was. Files written on
+  a machine without a date have no time of their own (0), so stat gives
+  them the image's date. libc's nanoseconds, the order of changes, still
+  put them after the system's files.
 
 **Tools.**
 - `touch [-c] [-a|-m] [-d DATE|-r FILE] FILE...` is new. A DATE is
@@ -328,7 +360,8 @@ the round trip later than it says.
   boot. `tar`'s extraction sets the times its archive has.
 - Busybox gains `touch` and `stat`. Its `ls -l`, `cp -p` and ftpd's
   listings see the times through libc. sftp-server's do too (S7), so
-  WinSCP and psftp show the real dates.
+  WinSCP and psftp show the real dates. A `put -p` (SETSTAT) keeps the
+  file's time through `utimes`.
 
 **Tests.**
 - **test-c4ix-times** (`make test-c4ix-times`; test-c4pc runs it too),
@@ -337,7 +370,14 @@ the round trip later than it says.
   - a file written now has the date now, in its inode too (debugfs);
   - `touch -d`, `-r`, `@SECS` and `-c`, and Busybox's `touch -d`;
   - after a new mount, the disk's times are what C4IX set;
-  - `date -s`, then e2fsck.
+  - `date -s`, then e2fsck;
+  - `/bin/sh`, one of the system's lazy files, has the image's date
+    (`c4ix-root.tgz.date` on the disk it boots).
+- **test-c4pc-sftp**, on VM 0 and on b, at c4pc.elf and c4pc64.elf:
+  - a file put now lists as today's;
+  - `put -p` of a file dated 2001 lists as `Feb  3  2001`;
+  - `ls -l /bin/sh` shows the date in `c4ix-root.tgz.date` on the booted
+    disk, not 1970.
 - **test-c4pc-outside** (QEMU's network) runs `sntp` against an SNTP
   server on the host, which answers with a fixed date: `sntp` says it,
   `sntp -s` sets it, and `sntp -b` with `always` in `/etc/ntp.conf` does

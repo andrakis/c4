@@ -160,7 +160,8 @@ int  ureload_hostname();
 int  ugetrandom(char *buf, int len);
 // the date (WHICH 0: seconds since 1970 UTC) or the time since the start
 // (1), into OUT[0] seconds and OUT[1] nanoseconds: 0, or -1 with no date
-// on this machine (c4ix.h SYS_CLOCK)
+// on this machine (c4ix.h SYS_CLOCK). WHICH 3 sets the image's date from
+// OUT[0] instead (vfsload): once, by root
 int  uclock(int which, int *out);
 // A terminal's size (c4ix.h SYS_WINSZ): on fd FD, rows << 16 | columns, or
 // -1 where FD is no terminal of the desktop's (a program takes its own

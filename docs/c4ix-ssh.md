@@ -1301,15 +1301,16 @@ C4IX has no users yet (U), so:
   else it is refused, "Permission denied" (patch 0003).
 - **Permissions** are kept: `chmod 600` (WinSCP's Properties, `sftp`'s `chmod`) shows as
   `-rw-------` after. C4IX checks none of them (every login is root), as on any Unix for root.
-- **Times are not dates.** What C4IX's `stat` gives as a file's modification time is the
-  filesystem's write counter (`vfs_clock`: every create and write advances it, and b4ke orders
-  its steps by it; docs/c4ix-design.md), on a disk's files too, whose inodes do get the date.
-  So every client shows a date in the first hours of 1 January 1970, and the access and change
-  times are the same number. A program cannot set it either (`utimes`, `futimens` and
-  `utimensat` take the call and change nothing), so a "preserve timestamp" upload (WinSCP's
-  default, `put -p`) succeeds and keeps nothing. WinSCP's synchronising, which compares times,
-  cannot tell old from new here: copy what you mean to copy. Real dates in `stat` are kernel work
-  of their own, left for later.
+- **Times are dates** (basics F2, and the image's date; docs/c4ix-files.md).
+  - Files written in C4IX have the date they were written. A disk's files have their inodes'
+    times.
+  - The system's own files (`/bin`, `/etc`, `/usr`) have the image's date: when the root
+    archive's contents last changed.
+  - A "preserve timestamp" upload (WinSCP's default, `put -p`) keeps the file's time
+    (SETSTAT, `utimes`).
+  - So WinSCP's synchronising can compare times.
+  - The write counter that b4ke orders its steps by is still there, beside the times (stat's
+    `ST_MTIME`). It never reaches a client.
 - **Sizes past 2 GB** at 32 bits: a file there shows as 2 GB less a byte (libc's `stat` is the
   word's; docs/c4ix-lfs.md, "Not yet"). Reading one at an offset past 2 GB goes to the kernel whole
   (patch 0002). RAM files are a word long, so an upload past 2 GB fails there.
@@ -1361,12 +1362,13 @@ on` for a guest), with the same key or password PuTTY logs in with. A CD built a
    permissions.
 
 - **Owner and group** say `root`; changing them to anyone else is refused.
-- **Uploads with "Preserve timestamp"** (Preferences > Transfer, on by default) succeed, but the
-  file keeps its upload time.
+- **Uploads with "Preserve timestamp"** (Preferences > Transfer, on by default) keep the file's
+  time.
 - **WinSCP's own "Calculate checksum"** asks for an extension OpenSSH's server does not have, and
   says so; `crc32 FILE` in a PuTTY session is C4IX's.
 - **Symbolic links** (New > Link with "Symbolic link" ticked) are refused.
-- **Dates** all read 1 January 1970 (above), and its synchronising cannot compare them.
+- **Dates** are real (above), so its synchronising can compare them. The
+  machine needs a date for that (the world window, or `sntp`).
 - **A shell:** "Open in PuTTY" (Ctrl+P). WinSCP's own Console opens a second session with a
   shell that answers as Linux's does; it is untried with C4IX's `sh`.
 
@@ -1377,7 +1379,7 @@ on` for a guest), with the same key or password PuTTY logs in with. A CD built a
 The first time it asks to accept the host key, as PuTTY does. Then, at `psftp>`:
 
     pwd                       (/root)
-    ls                        (the files, root's, dated 1970)
+    ls                        (the files, root's, with their dates)
     put notes.txt             (to /root/notes.txt)
     get notes.txt copy.txt
     mkdir docs

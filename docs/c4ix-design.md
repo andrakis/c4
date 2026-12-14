@@ -958,7 +958,9 @@ with nothing shown). On one CPU, a spinner at -3 beside one at 0 gets
     seconds since 1970 (`ST_WTIME`, `ST_ATIME`, `ST_CTIME`), beside
     `mtime`, which stays the order of changes b4ke and persist need;
     `SYS_UTIME` 287, and `SYS_CLOCK` 2 to set the date; `sntp` sets it
-    from the network. docs/c4ix-files.md.
+    from the network. docs/c4ix-files.md. `SYS_CLOCK` 3 (2026-12-14)
+    gives the image's date, which stat reports for a file with no time
+    of its own, such as the system's lazy files.
   - *Modes and owners* (2026-12-13, F3): a task's umask (`SYS_UMASK` 288),
     a mode for what `SYS_OPEN` and `SYS_MKDIR` make, `fchmod`, a vnode's
     `uid` and `gid` (a disk's inode's, all 32 bits) and `SYS_CHOWN` 289;

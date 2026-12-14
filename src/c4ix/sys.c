@@ -1560,7 +1560,7 @@ int rng_read(char *buf, int len) {
 // SYS_CLOCK: WHICH 0 the date (CLOCK_REALTIME), 1 the time since the
 // machine started (CLOCK_MONOTONIC), into OUT[0] seconds and OUT[1]
 // nanoseconds: 0, or -1 with no date
-static int sys_clock(int which, int *out) {
+static int sys_clock(struct task *tk, int which, int *out) {
     int s, ms, t;
     if (which == 0) {
         if (!(s = k_wall(&ms))) return -1;
@@ -1569,6 +1569,8 @@ static int sys_clock(int which, int *out) {
         return 0;
     }
     if (which == 2) return k_setwall(out[0], out[1] / 1000000);
+    // the image's date (vfsload): stat's for files with no time of their own
+    if (which == 3) return vfs_setimgdate(tk ? CRED(tk)->euid : 0, out[0]);
     if (which != 1) return -1;
     t = __time();
     out[0] = t / 1000;
@@ -1787,7 +1789,7 @@ int sys_dispatch(int num, int *args) {
     // random bytes: at most GETRANDOM_MAX a call, as Linux gives at most
     // 32 MB; libc's getrandom asks again for the rest
     case SYS_GETRANDOM: return args[1] < 0 ? -1 : rng_read((char *)args[0], args[1] > GETRANDOM_MAX ? GETRANDOM_MAX : args[1]);
-    case SYS_CLOCK:    return sys_clock(args[0], (int *)args[1]);
+    case SYS_CLOCK:    return sys_clock(t, args[0], (int *)args[1]);
     case SYS_READDIR:  return sys_readdir((char *)args[0], args[1], (char *)args[2]);
     // Signals are the compat layer's machinery, but they are useful to
     // C4IX's own shell too: `jobs` could list a background task and

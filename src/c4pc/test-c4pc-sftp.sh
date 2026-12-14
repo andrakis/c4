@@ -13,6 +13,9 @@
 #   - chmod, df (statvfs@openssh.com), ln (hardlink@openssh.com); ln -s
 #     refused
 #   - root's password over sftp: taken on VM 0, refused on b (keys only)
+#   - dates: a file put now lists as today's, put -p keeps a 2001 date
+#     (SETSTAT: utimes), and /bin/sh has the image's (its disk's
+#     c4ix-root.tgz.date, SYS_CLOCK 3), not 1970
 # Needs c4pc.elf, c4pc64.elf, c4pc.iso, .c4pc/kernel/c4ix32.c4r and
 # .c4pc/disk.tar (make c4pc.iso), QEMU with KVM (~/opt/pctools), OpenSSH's
 # sftp, ssh and ssh-keygen, openssl and python3.
@@ -38,6 +41,9 @@ ssh-keygen -q -t ed25519 -N '' -C c4ix-test-sftp -f $W/client || { echo "test-c4
 # root's password for the test, and its /etc/shadow line ($5$: SHA-256 crypt)
 head -c 12 /dev/urandom | base64 | tr -d '/+=' | cut -c1-12 > $W/password
 printf 'root:%s:::::::\n' "$(openssl passwd -5 "$(cat $W/password)")" > $W/shadow
+# the image's date, as the disk the PCs boot has it (not this tree's
+# HEAD: a gate may run older or seeded images); empty for an image without
+export SFTP_IMGDATE=$(tar -xOf .c4pc/disk.tar ./c4ix-root.tgz.date 2> /dev/null | head -1)
 P=${PORT:-$((31000 + $$ % 1000 * 2))}
 for e in ${SFTP_ELFS:-c4pc.elf c4pc64.elf}; do
   python3 src/c4pc/c4pc-sftp-test.py $e $W/${e%.elf} $P || fail=1

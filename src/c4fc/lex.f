@@ -264,6 +264,8 @@ VARIABLE T-SU   0 T-SU !
 
 \ c4cc's escape table, quirks preserved: \n->10 \t->8 \r->10 \0->0,
 \ anything else escaped is itself. -conforming decodes what C says.
+\ \xHH and \NNN (\0 among them) are C's in both modes (c4lc-design
+\ 14.20), as c4lc-lex.lisp's lex:escape2.
 : ESC1 ( c -- b ) {: c -- b :}
    c 110 = IF 10 EXIT THEN
    c 116 = IF  8 EXIT THEN
@@ -273,6 +275,8 @@ VARIABLE T-SU   0 T-SU !
 : ESC-OCT ( -- v )                      \ C stops an octal escape at three
    0 0 BEGIN DUP 3 < CH OCT? AND WHILE SWAP 8 * CH 48 - + SWAP 1+ 1 POS +! REPEAT DROP ;
 : ESCAPE ( -- b )                       \ POS is just past the backslash
+   CH 120 = CH 88 = OR IF 1 POS +! SCAN-HEX EXIT THEN
+   CH OCT? IF ESC-OCT EXIT THEN
    CONFORMING @ 0= IF CH ESC1 1 POS +! EXIT THEN
    CH 110 = IF 1 POS +! 10 EXIT THEN
    CH 116 = IF 1 POS +!  9 EXIT THEN
@@ -281,8 +285,6 @@ VARIABLE T-SU   0 T-SU !
    CH  98 = IF 1 POS +!  8 EXIT THEN
    CH 102 = IF 1 POS +! 12 EXIT THEN
    CH 118 = IF 1 POS +! 11 EXIT THEN
-   CH 120 = CH 88 = OR IF 1 POS +! SCAN-HEX EXIT THEN
-   CH OCT? IF ESC-OCT EXIT THEN
    CH 1 POS +! ;
 
 \ index of the closing quote, backslash consuming the next byte

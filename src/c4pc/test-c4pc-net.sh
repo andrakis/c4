@@ -78,7 +78,7 @@ QSER_T=60 python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep:
   "send:echo hello over tcp | nc b 7100\\n" "expect:vm2 b: hello over tcp" "sleep:1" \
   "send:nc b 7999\\n" "expect:connection refused" \
   "send:vm send b nc -l -e cat 7102\\n" "expect:vm2 b: nc: listening on TCP port 7102" \
-  "send:nc b 7102 < /bin/sh > /got\\n" "send:crc32 /bin/sh /got\\n" \
+  "send:nc b 7102 < /bin/sh > /got\\n" "send:crc32 /bin/sh /got; echo crc-''done\\n" "expect:crc-done" \
   "send:vm send b echo after-bulk\\n" "expect:vm2 b: after-bulk" \
   "send:vm send b nc -l -e sh 2323\\n" "expect:vm2 b: nc: listening on TCP port 2323" \
   "send:echo ifconfig | nc b 2323\\n" "expect:inet 10.4.0.3" "sleep:2" \
@@ -163,6 +163,8 @@ has "TCP: VM 0 to b through a pipe" "vm2 b: hello over tcp"
 has "TCP: b took the connection from VM 0" "vm2 b: nc: connection from 10.4.0.1"
 own "TCP: nobody on b's port 7999, refused" "nc: b port 7999: connection refused"
 # crc32's "CRC SIZE NAME" lines for /bin/sh and the copy that went to b and back
+# (crc-done, its quotes keeping its echo from matching, waited for before
+# the next line is typed: its echo would land inside crc32's lines)
 c1=$(grep -aE "^[0-9a-f]{8} [0-9]+ /bin/sh$" $L | tail -1 | cut -d' ' -f1,2)
 c2=$(grep -aE "^[0-9a-f]{8} [0-9]+ /got$" $L | tail -1 | cut -d' ' -f1,2)
 [ -n "$c1" ] && [ "$c1" = "$c2" ] && ok "TCP: /bin/sh to b and back, the same (crc32 and size $c1)" || bad "TCP: the copy to b and back differs ('$c1' and '$c2')"

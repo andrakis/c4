@@ -93,8 +93,21 @@ static int copy_dir(char *src, char *dst) {
     }
     return bad;
 }
+// is P a FIFO (F6)
+static int isfifo(char *p) {
+    int st[ST_WORDS];
+    return ustat2(p, st, ST_WORDS) == 0 && (st[ST_MODE] & 61440) == 4096;
+}
 static int copy(char *src, char *dst) {
+    int st[ST_WORDS];
     if ((rec || nofollow) && islink(src)) return copy_link(src, dst);
+    // a FIFO: reading it would wait for a writer. Under -r it is made again
+    if (isfifo(src)) {
+        if (!rec) { ufprintf(STDERR, "cp: %s is a FIFO: cp -r makes one\n", src); return 1; }
+        ustat2(src, st, ST_WORDS);
+        if (umkfifo(dst, st[ST_MODE] & 4095) < 0) { ufprintf(STDERR, "cp: cannot make the FIFO %s\n", dst); return 1; }
+        return 0;
+    }
     if (isdir(src)) return copy_dir(src, dst);
     return copy_file(src, dst);
 }

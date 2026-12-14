@@ -42,7 +42,7 @@ enum {
     E2_RO_SPARSE = 1, E2_RO_LARGE = 2, E2_RO_BTREE = 4, E2_RO_KNOWN = 7,
     E2_COMPAT_JOURNAL = 4,
     E2_INDEX_FL = 0x1000,
-    S_IFMT = 0xF000, S_IFDIR = 0x4000, S_IFREG = 0x8000, S_IFLNK = 0xA000
+    S_IFMT = 0xF000, S_IFDIR = 0x4000, S_IFREG = 0x8000, S_IFLNK = 0xA000, S_IFIFO = 0x1000
 };
 
 struct e2fs {
@@ -273,7 +273,7 @@ static int i_links(char *ib) { return rd16(ib + 26); }
 static int i_ftype(char *ib) {
     int m;
     m = i_mode(ib) & S_IFMT;
-    return m == S_IFDIR ? 2 : m == S_IFLNK ? 7 : 1;
+    return m == S_IFDIR ? 2 : m == S_IFLNK ? 7 : m == S_IFIFO ? 5 : 1;
 }
 // the inode's block of extended attributes (i_file_acl), 0 for none
 static int i_eablk(char *ib) { return rd32(ib + 104); }
@@ -881,6 +881,17 @@ int ext2_mkdir(struct e2fs *fs, int dir, char *name, int mode) {
     return ino;
 }
 static void inode_drop(struct e2fs *fs, int ino);
+// a FIFO NAME made in DIR, with MODE's permission bits (F6): an inode with
+// no blocks, file type 5. Its inode, or 0
+int ext2_mkfifo(struct e2fs *fs, int dir, char *name, int mode) {
+    char ib[256];
+    int ino;
+    if (fs->ro || ext2_lookup(fs, dir, name)) return 0;
+    if (!(ino = ialloc(fs, (dir - 1) / fs->ipg, 0))) return 0;
+    inode_init(fs, ib, S_IFIFO | (mode & 4095), 1);
+    if (iput(fs, ino, ib) < 0 || dir_add(fs, dir, name, ino, 5) < 0) { ifree(fs, ino, 0); return 0; }
+    return ino;
+}
 // a symbolic link NAME made in DIR, to the LEN bytes of TARGET: a fast one
 // under 60 bytes, the target in the block pointers (as Linux makes it),
 // else a block of its own. Its inode, or 0
@@ -983,7 +994,7 @@ int ext2_chmod(struct e2fs *fs, int ino, int mode) {
     return iput(fs, ino, ib);
 }
 // what stat says of inode INO: out[0] mode, [1] size, [2] links, [3] uid,
-// [4] gid, [5] mtime. 0, or -1
+// [4] gid, [5] mtime, [6] atime, [7] ctime. 0, or -1
 // a file's whole size (i_fsize): -1 if its inode cannot be read
 c4off ext2_size(struct e2fs *fs, int ino) {
     char ib[256];
@@ -994,8 +1005,31 @@ int ext2_stat(struct e2fs *fs, int ino, int *out) {
     char ib[256];
     if (iget(fs, ino, ib) < 0) return 0 - 1;
     out[0] = i_mode(ib); out[1] = C4OFF_WORD(i_fsize(ib)); out[2] = i_links(ib);
-    out[3] = rd16(ib + 2); out[4] = rd16(ib + 24); out[5] = rd32(ib + 16);
+    // uid and gid, their high halves too (Linux's osd2, l_i_uid_high and l_i_gid_high)
+    out[3] = rd16(ib + 2) | (rd16(ib + 120) << 16); out[4] = rd16(ib + 24) | (rd16(ib + 122) << 16);
+    out[5] = rd32(ib + 16);
+    out[6] = rd32(ib + 8); out[7] = rd32(ib + 12);
     return 0;
+}
+// inode INO's owner and group set (-1 leaves one), their high halves too;
+// its change time now: chown. 0, or -1
+int ext2_chown(struct e2fs *fs, int ino, int uid, int gid) {
+    char ib[256];
+    if (fs->ro || iget(fs, ino, ib) < 0) return 0 - 1;
+    if (uid != 0 - 1) { wr16(ib + 2, uid); wr16(ib + 120, uid >> 16); }
+    if (gid != 0 - 1) { wr16(ib + 24, gid); wr16(ib + 122, gid >> 16); }
+    wr32(ib + 12, e2_now(fs));
+    return iput(fs, ino, ib);
+}
+// inode INO's access and modification times set (-1 leaves one), its
+// change time now: utime. 0, or -1
+int ext2_utime(struct e2fs *fs, int ino, int atime, int mtime) {
+    char ib[256];
+    if (fs->ro || iget(fs, ino, ib) < 0) return 0 - 1;
+    if (atime != 0 - 1) wr32(ib + 8, atime);
+    if (mtime != 0 - 1) wr32(ib + 16, mtime);
+    wr32(ib + 12, e2_now(fs));
+    return iput(fs, ino, ib);
 }
 // the filesystem's counts: out[0] block size, [1] blocks, [2] free, [3]
 // inodes, [4] free, [5] read-only

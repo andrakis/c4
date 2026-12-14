@@ -20,6 +20,10 @@
 #     reaches the host through NAT, and a forward to it is made; lab made
 #     host-only while b runs: the host no longer reached, its gateway
 #     still, no forward into it, and `vm network` says so
+#   - the date from the network (sntp, docs/c4ix-files.md F2): an SNTP
+#     server on the host that answers 2030-01-01; sntp says it, sntp -s sets
+#     it, and sntp -b, with /etc/ntp.conf's server and "always", sets it
+#     again after date -s moved it
 #   - the e1000e (82574L) and e1000-82545em cards: the lease, ping and the
 #     file, VM 0 alone
 # Needs c4pc.elf, c4pc.iso, .c4pc/kernel/c4ix32.c4r and .c4pc/disk.tar
@@ -42,7 +46,7 @@ for f in c4pc.elf c4pc.iso .c4pc/kernel/c4ix32.c4r .c4pc/disk.tar; do
 done
 if [ ! -x "$Q" ] || [ ! -w /dev/kvm ]; then echo "  skip  the outside network in QEMU (no qemu-system-x86_64 with KVM)"; exit 0; fi
 command -v curl > /dev/null || { echo "  skip  the outside network (no curl)"; exit 0; }
-HP=${PORT:-$((18000 + $$ % 2000))}; RP=$((HP + 1)); FP=$((HP + 2))
+HP=${PORT:-$((18000 + $$ % 2000))}; RP=$((HP + 1)); FP=$((HP + 2)); NP=$((HP + 3))
 # the files: hello.txt over HTTP, raw.txt as it is (a connection gets it,
 # then the server's FIN, then the server waits for the other's)
 head -c 3000 /dev/urandom | base64 > $W/www/hello.txt
@@ -67,7 +71,21 @@ while True:
     c, _ = s.accept(); threading.Thread(target=one, args=(c,), daemon=True).start()
 EOF
 rp=$!
-trap 'kill $hp $rp 2> /dev/null' EXIT
+# an SNTP server (RFC 4330): every request answered 2030-01-01 00:00:00 UTC,
+# a server's mode and stratum 1, the request's transmit time as its originate
+python3 - $NP > $W/ntp.log 2>&1 <<'EOF' &
+import socket, struct, sys
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.bind(("127.0.0.1", int(sys.argv[1])))
+T = 1893456000 + 2208988800
+while True:
+    d, a = s.recvfrom(512)
+    if len(d) < 48: continue
+    r = bytes([0x24, 1, 4, 0xec]) + bytes(20) + d[40:48] + struct.pack(">II", T, 0) + struct.pack(">II", T, 0)
+    s.sendto(r, a)
+EOF
+np=$!
+trap 'kill $hp $rp $np 2> /dev/null' EXIT
 public=; getent hosts github.com > /dev/null 2>&1 && public=1
 
 # one run: MODEL, then the steps; $L its serial log
@@ -126,6 +144,10 @@ run $m "expect:c4ix-sh" "sleep:2" \
   "send:nettest get 10.0.2.2 $HP /hello.txt > /get0\\n" "sleep:3" "cmd:crc32 /get0" \
   "send:mkdir /etc\\n" "send:echo 10.0.2.2 thehost > /etc/hosts\\n" "sleep:1" \
   "send:nettest get thehost $HP /hello.txt > /get1\\n" "sleep:3" "cmd:crc32 /get1" \
+  "send:sntp 10.0.2.2:$NP\\n" "expect:sntp: 2030-01-01" "sleep:1" \
+  "send:sntp -s 10.0.2.2:$NP\\n" "expect:sntp: the date set from" "send:date +%s\\n" "sleep:1" \
+  "send:echo server 10.0.2.2:$NP > /etc/ntp.conf\\n" "send:echo always >> /etc/ntp.conf\\n" \
+  "send:date -s @1000000000\\n" "sleep:1" "send:sntp -b\\n" "sleep:4" "send:date +%s\\n" "sleep:1" \
   "send:busybox wget -q -O /get3 http://10.0.2.2:$HP/hello.txt\\n" "sleep:3" "cmd:crc32 /get3" \
   "send:mount cdrom\\n" "sleep:1" "send:mkfs hd0\\n" "sleep:2" "send:mkdir /vm\\n" "send:mount hd0 /vm\\n" "sleep:1" \
   "send:vm create b 0 0 c4ix-text\\n" "expect:vm up b starts it" \
@@ -172,6 +194,9 @@ for g in 0 1 3; do
   [ -n "$c" ] && [ "$c" = "$hellocrc" ] && ok "$m: VM 0's $how: the host's file (crc32 and size $c)" \
     || bad "$m: VM 0's $how ('$c', the host's '$hellocrc')"
 done
+own "$m: VM 0's sntp: the host's SNTP server's date" "sntp: 2030-01-01 00:00:0"
+n=$(grep -acE "^18934560[0-9][0-9]$" $L); [ "$n" -ge 2 ] && ok "$m: sntp -s sets the date, and sntp -b with /etc/ntp.conf's always sets it again ($n dates)" \
+  || bad "$m: sntp -s and -b: $(grep -aE "^1[0-9]{9}$" $L | tr '\n' ' ')"
 has "b given the router" "vm1 b: net0: gateway and DNS 10.4.0.254 (the switch's router)"
 has "b pings the host through NAT: 3 replies" "vm1 b: 3 packets transmitted, 3 received, 0% packet loss"
 has "b looks up localhost" "vm1 b: Address: 127.0.0.1"

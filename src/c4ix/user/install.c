@@ -47,6 +47,8 @@
 // when installed onto), parts=N; SYSTEM none, c4ix32, c4ix64 or other (a
 // partition table install did not make); MODEL the rest of the line. Then
 // @comp NAME KB FILES and @version ID OK (0: needs long mode, not here).
+// After a C4IX disk's @disk line, its /etc/install.conf, where it has one:
+// "@had NAME KEY=VALUE" a line (setup offers an upgrade with them).
 //
 // install -u (docs/c4ix-install.md, "Upgrading"): no partitioning, no
 // mkfs. Every file of the running system is written over the disk's of
@@ -757,9 +759,19 @@ static int copy_tree(char *from, char *to, int top) {
     }
     return 0;
 }
+// is task ID a shell (c4ix-sh): persist -d, the desktop boot's daemon
+// (init's "persist -d 60 &"), is; the boot's unpacking never is
+static int shell_task(int id) {
+    int info[TASKINFO_WORDS];
+    int i;
+    i = 0;
+    while (utaskinfo(i, info)) { if (info[0] == id) return !ustrncmp((char *)(info + 8), "c4ix-sh", 7); ++i; }
+    return 0;
+}
 // the root archive (c4ix-root.tgz: the sources, the libraries) is still
 // being unpacked, in the background, when a console's boot is done:
-// wait for it, or the disk would get half the tree
+// wait for it, or the disk would get half the tree (a persist the shell
+// started is the daemon, which runs on: not waited for)
 static void wait_unpack() {
     int info[TASKINFO_WORDS];
     int i, busy, s;
@@ -768,7 +780,7 @@ static void wait_unpack() {
         busy = 0;
         i = 0;
         while (utaskinfo(i, info)) {
-            if (info[2] != TS_ZOMBIE && !ustrncmp((char *)(info + 8), "c4ix-persist", 12)) busy = 1;
+            if (info[2] != TS_ZOMBIE && !ustrncmp((char *)(info + 8), "c4ix-persist", 12) && !shell_task(info[1])) busy = 1;
             ++i;
         }
         if (!busy) return;
@@ -1274,10 +1286,23 @@ static int up_main(char *disk, int d, int yes, int guest, int hvdef) {
     return put_system(disk, d, p1start, dev1, guest);
 }
 
+// a disk's /etc/install.conf, which probe read into text: a line each
+static void had_lines(char *nm) {
+    char *p, *q;
+    int c;
+    p = text;
+    while (*p) {
+        q = p; while (*q && *q != 10) ++q;
+        c = *q; *q = 0;
+        if (*p && *p != '#') uprintf("@had %s %s\n", nm, p);
+        *q = c;
+        p = *q ? q + 1 : q;
+    }
+}
 // --probe: the disks, the system, the components and versions (above)
 static int probe() {
     char nm[8], model[64], sys[16], fl[64], t[16];
-    int k, n, ro, sectors, parts, t1, d, st, size;
+    int k, n, ro, sectors, parts, t1, d, st, size, hadn;
     n = ndisks();
     uprintf("@word %d\n@lm %d\n@hv %d\n@guest %d\n@cd %d\n", word, (__c4_info() & C4I_LM) != 0,
         (__c4_info() & C4I_HV) != 0, (__c4_info() & C4I_HVG) != 0, boot_disc());
@@ -1291,6 +1316,7 @@ static int probe() {
             if (disk_busy(nm)) ustrcat(fl, ",busy");
             ustrcat(fl, ",parts="); ustrcat(fl, uitoa(parts, t));
             ustrcpy(sys, parts ? "other" : "none");
+            hadn = 0;
             if (t1 == 0x83 && !disk_busy(nm)) {
                 umkdir("/mnt"); umkdir("/mnt/probe");
                 if (ksys(SYS_MOUNT, 8 + d * 4, (int)"/mnt/probe", 1) >= 0) {
@@ -1300,17 +1326,22 @@ static int probe() {
                             buf[k] = 0; st = 0;
                             while (buf[st]) { if (!ustrncmp(buf + st, "c4pcw64", 7)) { ustrcpy(sys, "c4ix64"); break; } ++st; }
                         }
+                        if ((k = uslurp("/mnt/probe/etc/install.conf", text, 16383)) > 0) { text[k] = 0; hadn = k; }
                     }
                     ksys(SYS_UMOUNT, (int)"/mnt/probe", 0, 0);
                 }
             }
             uprintf("@disk %s %d %s %s %s\n", nm, sectors, fl, sys, model);
+            if (hadn) had_lines(nm);
         }
         ++d;
     }
     // persist's store: no block device until it is given up, then the next
     if ((k = store_mb()) > 0) { nm[0] = 'h'; nm[1] = 'd'; nm[2] = '0' + n; nm[3] = 0; uprintf("@disk %s %d rw,store,parts=0 none persist's store (drive 1)\n", nm, k * 2048); }
-    // the components' sizes, and the versions this PC can start
+    // the components' sizes, and the versions this PC can start: once the
+    // boot has unpacked the system's files (the CD's Install entry starts
+    // setup at once), an @step line saying it waits
+    k = progress; progress = 1; wait_unpack(); progress = k;
     k = 0; while (k < ncomp) { c_sel[k] = 1; ++k; }
     size_tree("/", 1);
     k = 0; while (k < ncomp) { if (!is_yes(c_hidden[k])) uprintf("@comp %s %d %d\n", c_name[k], c_kb[k], c_files[k]); ++k; }

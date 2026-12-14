@@ -2,7 +2,7 @@
  * Automatically generated C config: don't edit
  * Busybox version: 1.37.0
  */
-#define AUTOCONF_TIMESTAMP "2026-12-13 03:31:11 UTC"
+#define AUTOCONF_TIMESTAMP "2026-12-13 23:06:05 UTC"
 
 #define CONFIG_HAVE_DOT_CONFIG 1
 #define ENABLE_HAVE_DOT_CONFIG 1
@@ -868,18 +868,30 @@
 #define ENABLE_FEATURE_CATV 0
 #define IF_FEATURE_CATV(...)
 #define IF_NOT_FEATURE_CATV(...) __VA_ARGS__
-#undef CONFIG_CHGRP
-#define ENABLE_CHGRP 0
-#define IF_CHGRP(...)
-#define IF_NOT_CHGRP(...) __VA_ARGS__
-#undef CONFIG_CHMOD
-#define ENABLE_CHMOD 0
-#define IF_CHMOD(...)
-#define IF_NOT_CHMOD(...) __VA_ARGS__
-#undef CONFIG_CHOWN
-#define ENABLE_CHOWN 0
-#define IF_CHOWN(...)
-#define IF_NOT_CHOWN(...) __VA_ARGS__
+#define CONFIG_CHGRP 1
+#define ENABLE_CHGRP 1
+#ifdef MAKE_SUID
+# define IF_CHGRP(...) __VA_ARGS__ "CONFIG_CHGRP"
+#else
+# define IF_CHGRP(...) __VA_ARGS__
+#endif
+#define IF_NOT_CHGRP(...)
+#define CONFIG_CHMOD 1
+#define ENABLE_CHMOD 1
+#ifdef MAKE_SUID
+# define IF_CHMOD(...) __VA_ARGS__ "CONFIG_CHMOD"
+#else
+# define IF_CHMOD(...) __VA_ARGS__
+#endif
+#define IF_NOT_CHMOD(...)
+#define CONFIG_CHOWN 1
+#define ENABLE_CHOWN 1
+#ifdef MAKE_SUID
+# define IF_CHOWN(...) __VA_ARGS__ "CONFIG_CHOWN"
+#else
+# define IF_CHOWN(...) __VA_ARGS__
+#endif
+#define IF_NOT_CHOWN(...)
 #undef CONFIG_FEATURE_CHOWN_LONG_OPTIONS
 #define ENABLE_FEATURE_CHOWN_LONG_OPTIONS 0
 #define IF_FEATURE_CHOWN_LONG_OPTIONS(...)
@@ -1196,10 +1208,14 @@
 # define IF_MKDIR(...) __VA_ARGS__
 #endif
 #define IF_NOT_MKDIR(...)
-#undef CONFIG_MKFIFO
-#define ENABLE_MKFIFO 0
-#define IF_MKFIFO(...)
-#define IF_NOT_MKFIFO(...) __VA_ARGS__
+#define CONFIG_MKFIFO 1
+#define ENABLE_MKFIFO 1
+#ifdef MAKE_SUID
+# define IF_MKFIFO(...) __VA_ARGS__ "CONFIG_MKFIFO"
+#else
+# define IF_MKFIFO(...) __VA_ARGS__
+#endif
+#define IF_NOT_MKFIFO(...)
 #undef CONFIG_MKNOD
 #define ENABLE_MKNOD 0
 #define IF_MKNOD(...)
@@ -1328,14 +1344,22 @@
 #define ENABLE_FEATURE_SPLIT_FANCY 0
 #define IF_FEATURE_SPLIT_FANCY(...)
 #define IF_NOT_FEATURE_SPLIT_FANCY(...) __VA_ARGS__
-#undef CONFIG_STAT
-#define ENABLE_STAT 0
-#define IF_STAT(...)
-#define IF_NOT_STAT(...) __VA_ARGS__
-#undef CONFIG_FEATURE_STAT_FORMAT
-#define ENABLE_FEATURE_STAT_FORMAT 0
-#define IF_FEATURE_STAT_FORMAT(...)
-#define IF_NOT_FEATURE_STAT_FORMAT(...) __VA_ARGS__
+#define CONFIG_STAT 1
+#define ENABLE_STAT 1
+#ifdef MAKE_SUID
+# define IF_STAT(...) __VA_ARGS__ "CONFIG_STAT"
+#else
+# define IF_STAT(...) __VA_ARGS__
+#endif
+#define IF_NOT_STAT(...)
+#define CONFIG_FEATURE_STAT_FORMAT 1
+#define ENABLE_FEATURE_STAT_FORMAT 1
+#ifdef MAKE_SUID
+# define IF_FEATURE_STAT_FORMAT(...) __VA_ARGS__ "CONFIG_FEATURE_STAT_FORMAT"
+#else
+# define IF_FEATURE_STAT_FORMAT(...) __VA_ARGS__
+#endif
+#define IF_NOT_FEATURE_STAT_FORMAT(...)
 #undef CONFIG_FEATURE_STAT_FILESYSTEM
 #define ENABLE_FEATURE_STAT_FILESYSTEM 0
 #define IF_FEATURE_STAT_FILESYSTEM(...)
@@ -1408,14 +1432,22 @@
 #define ENABLE_TIMEOUT 0
 #define IF_TIMEOUT(...)
 #define IF_NOT_TIMEOUT(...) __VA_ARGS__
-#undef CONFIG_TOUCH
-#define ENABLE_TOUCH 0
-#define IF_TOUCH(...)
-#define IF_NOT_TOUCH(...) __VA_ARGS__
-#undef CONFIG_FEATURE_TOUCH_SUSV3
-#define ENABLE_FEATURE_TOUCH_SUSV3 0
-#define IF_FEATURE_TOUCH_SUSV3(...)
-#define IF_NOT_FEATURE_TOUCH_SUSV3(...) __VA_ARGS__
+#define CONFIG_TOUCH 1
+#define ENABLE_TOUCH 1
+#ifdef MAKE_SUID
+# define IF_TOUCH(...) __VA_ARGS__ "CONFIG_TOUCH"
+#else
+# define IF_TOUCH(...) __VA_ARGS__
+#endif
+#define IF_NOT_TOUCH(...)
+#define CONFIG_FEATURE_TOUCH_SUSV3 1
+#define ENABLE_FEATURE_TOUCH_SUSV3 1
+#ifdef MAKE_SUID
+# define IF_FEATURE_TOUCH_SUSV3(...) __VA_ARGS__ "CONFIG_FEATURE_TOUCH_SUSV3"
+#else
+# define IF_FEATURE_TOUCH_SUSV3(...) __VA_ARGS__
+#endif
+#define IF_NOT_FEATURE_TOUCH_SUSV3(...)
 #undef CONFIG_TR
 #define ENABLE_TR 0
 #define IF_TR(...)
@@ -2508,10 +2540,14 @@
 #define ENABLE_FINDFS 0
 #define IF_FINDFS(...)
 #define IF_NOT_FINDFS(...) __VA_ARGS__
-#undef CONFIG_FLOCK
-#define ENABLE_FLOCK 0
-#define IF_FLOCK(...)
-#define IF_NOT_FLOCK(...) __VA_ARGS__
+#define CONFIG_FLOCK 1
+#define ENABLE_FLOCK 1
+#ifdef MAKE_SUID
+# define IF_FLOCK(...) __VA_ARGS__ "CONFIG_FLOCK"
+#else
+# define IF_FLOCK(...) __VA_ARGS__
+#endif
+#define IF_NOT_FLOCK(...)
 #undef CONFIG_FDFLUSH
 #define ENABLE_FDFLUSH 0
 #define IF_FDFLUSH(...)
@@ -4332,18 +4368,30 @@
 #define ENABLE_NMETER 0
 #define IF_NMETER(...)
 #define IF_NOT_NMETER(...) __VA_ARGS__
-#undef CONFIG_PGREP
-#define ENABLE_PGREP 0
-#define IF_PGREP(...)
-#define IF_NOT_PGREP(...) __VA_ARGS__
-#undef CONFIG_PKILL
-#define ENABLE_PKILL 0
-#define IF_PKILL(...)
-#define IF_NOT_PKILL(...) __VA_ARGS__
-#undef CONFIG_PIDOF
-#define ENABLE_PIDOF 0
-#define IF_PIDOF(...)
-#define IF_NOT_PIDOF(...) __VA_ARGS__
+#define CONFIG_PGREP 1
+#define ENABLE_PGREP 1
+#ifdef MAKE_SUID
+# define IF_PGREP(...) __VA_ARGS__ "CONFIG_PGREP"
+#else
+# define IF_PGREP(...) __VA_ARGS__
+#endif
+#define IF_NOT_PGREP(...)
+#define CONFIG_PKILL 1
+#define ENABLE_PKILL 1
+#ifdef MAKE_SUID
+# define IF_PKILL(...) __VA_ARGS__ "CONFIG_PKILL"
+#else
+# define IF_PKILL(...) __VA_ARGS__
+#endif
+#define IF_NOT_PKILL(...)
+#define CONFIG_PIDOF 1
+#define ENABLE_PIDOF 1
+#ifdef MAKE_SUID
+# define IF_PIDOF(...) __VA_ARGS__ "CONFIG_PIDOF"
+#else
+# define IF_PIDOF(...) __VA_ARGS__
+#endif
+#define IF_NOT_PIDOF(...)
 #undef CONFIG_FEATURE_PIDOF_SINGLE
 #define ENABLE_FEATURE_PIDOF_SINGLE 0
 #define IF_FEATURE_PIDOF_SINGLE(...)
@@ -4364,14 +4412,22 @@
 #define ENABLE_FEATURE_POWERTOP_INTERACTIVE 0
 #define IF_FEATURE_POWERTOP_INTERACTIVE(...)
 #define IF_NOT_FEATURE_POWERTOP_INTERACTIVE(...) __VA_ARGS__
-#undef CONFIG_PS
-#define ENABLE_PS 0
-#define IF_PS(...)
-#define IF_NOT_PS(...) __VA_ARGS__
-#undef CONFIG_FEATURE_PS_WIDE
-#define ENABLE_FEATURE_PS_WIDE 0
-#define IF_FEATURE_PS_WIDE(...)
-#define IF_NOT_FEATURE_PS_WIDE(...) __VA_ARGS__
+#define CONFIG_PS 1
+#define ENABLE_PS 1
+#ifdef MAKE_SUID
+# define IF_PS(...) __VA_ARGS__ "CONFIG_PS"
+#else
+# define IF_PS(...) __VA_ARGS__
+#endif
+#define IF_NOT_PS(...)
+#define CONFIG_FEATURE_PS_WIDE 1
+#define ENABLE_FEATURE_PS_WIDE 1
+#ifdef MAKE_SUID
+# define IF_FEATURE_PS_WIDE(...) __VA_ARGS__ "CONFIG_FEATURE_PS_WIDE"
+#else
+# define IF_FEATURE_PS_WIDE(...) __VA_ARGS__
+#endif
+#define IF_NOT_FEATURE_PS_WIDE(...)
 #undef CONFIG_FEATURE_PS_LONG
 #define ENABLE_FEATURE_PS_LONG 0
 #define IF_FEATURE_PS_LONG(...)

@@ -114,15 +114,29 @@ static int path_errno(char *path) {
 }
 
 int open(char *path, int flags, ...) {
-    int fd, st[4];
+    int fd, st[4], mode;
     struct stat s;
+    va_list ap;
+    va_list walk;
+    // O_CREAT's mode, the third argument: the kernel takes the umask off
+    // it (F3), and a file it makes has it
+    mode = 0;
+    if (flags & O_CREAT) {
+        va_start(ap, flags);
+        walk = ap;
+        mode = va_arg(walk, int);
+        va_end(ap);
+        mode = (mode & 4095) | UMODE_GIVEN;
+    }
     if (NO_PATH(path)) return fail(ENOENT);
     if ((flags & O_DIRECTORY) && stat(path, &s) == 0 && !S_ISDIR(s.st_mode)) return fail(ENOTDIR);
     // O_NOFOLLOW: a symbolic link at the end is not opened through
     if ((flags & O_NOFOLLOW) && ulstat2(path, st, 1) == 0 && st[0] == 4) return fail(ELOOP);
-    fd = uopen(path, flags & (O_ACCMODE | O_CREAT | O_TRUNC | O_NONBLOCK | O_APPEND | O_EXCL | O_NOCTTY));
+    fd = uopen3(path, flags & (O_ACCMODE | O_CREAT | O_TRUNC | O_NONBLOCK | O_APPEND | O_EXCL | O_NOCTTY | O_CLOEXEC), mode);
     if (fd >= 0) return fd;
     if ((flags & O_EXCL) && (flags & O_CREAT) && ulstat2(path, st, 1) == 0) return fail(EEXIST);
+    // a FIFO with no reader, opened to write without waiting (F6)
+    if ((flags & O_NONBLOCK) && (flags & O_ACCMODE) != O_RDONLY && stat(path, &s) == 0 && S_ISFIFO(s.st_mode)) return fail(ENXIO);
     if (ustat(path, st) == 0) return fail(EACCES);
     return fail(path_errno(path));
 }
@@ -246,7 +260,7 @@ int mkdir(char *path, int mode) {
     int st[4];
     if (NO_PATH(path)) return fail(ENOENT);
     if (ustat(path, st) == 0) return fail(EEXIST);
-    return umkdir(path) < 0 ? fail(ENOENT) : 0;
+    return umkdir2(path, (mode & 4095) | UMODE_GIVEN) < 0 ? fail(ENOENT) : 0;
 }
 int chdir(char *path) { return NO_PATH(path) || uchdir(path) < 0 ? fail(ENOENT) : 0; }
 char *getcwd(char *buf, int n) { if (ugetcwd(buf, n) < 0) { errno = ERANGE; return 0; } return buf; }
@@ -286,11 +300,20 @@ static void stat_fill(struct stat *s, int *st) {
     memset((char *)s, 0, sizeof(struct stat));
     s->st_mode = st[ST_MODE];
     s->st_size = st[ST_SIZE];
-    // the kernel keeps the mtime alone, to the second (memset: no nanoseconds)
-    s->st_mtim.tv_sec = st[ST_MTIME];
-    s->st_atim.tv_sec = st[ST_MTIME];
-    s->st_ctim.tv_sec = st[ST_MTIME];
+    // its times, to the second (memset: no nanoseconds). Where the kernel
+    // knows none (a host's file, a machine with no date), the order of
+    // changes stands in, as it did before C4IX kept times: a program that
+    // compares two files' mtimes still finds the newer
+    s->st_mtim.tv_sec = st[ST_WTIME] ? st[ST_WTIME] : st[ST_MTIME];
+    // ... and within a second, the order of changes as its nanoseconds: one
+    // counter for every file, so two writes in one second still compare
+    // as made, as Linux's nanoseconds would
+    if (st[ST_WTIME]) s->st_mtim.tv_nsec = (unsigned)st[ST_MTIME] % 1000000000;
+    s->st_atim.tv_sec = st[ST_ATIME] ? st[ST_ATIME] : s->st_mtim.tv_sec;
+    s->st_ctim.tv_sec = st[ST_CTIME] ? st[ST_CTIME] : s->st_mtim.tv_sec;
     s->st_nlink = st[ST_NLINK];
+    s->st_uid = st[ST_UID];
+    s->st_gid = st[ST_GID];
     s->st_ino = st[ST_INO];
     s->st_dev = st[ST_DEV];
     s->st_blksize = 512;

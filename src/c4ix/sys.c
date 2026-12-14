@@ -493,7 +493,43 @@ static int sys_readlink(char *path, char *buf, int len) {
 // there among them -- means that pipe: nobody types at the console for
 // it, and C4KE's shell would wait for ever. So for such a task they name
 // its own stdin, opened again read-only with the caller's O_NONBLOCK.
-int sys_open(char *path, int flags) {
+static int sys_devfd(char *path);
+static int sys_fdreopen(struct task *t, int n, int flags);
+static int sys_hostopen(struct task *t, char *path, int flags);
+int sys_open(char *path, int flags) { return sys_open2(path, flags, 0 - 1); }
+
+// "/dev/fd/N": N, else -1 (F5)
+static int sys_devfd(char *path) {
+    char *p;
+    int n;
+    p = "/dev/fd/";
+    while (*p && *p == *path) { ++p; ++path; }
+    if (*p || *path < '0' || *path > '9') return 0 - 1;
+    n = 0;
+    while (*path >= '0' && *path <= '9' && n < FD_MAX) { n = n * 10 + *path - '0'; ++path; }
+    return *path ? 0 - 1 : n;
+}
+// the task's fd N opened again, as Linux's /dev/fd/N is: a new description
+// of what N is open on (its file at its start, or the same pipe, terminal or
+// socket), the access FLAGS ask for. -1 if N is not open (EBADF)
+static int sys_fdreopen(struct task *t, int n, int flags) {
+    struct file *in;
+    if (!t || !(in = fd_get(t, n))) return -1;
+    return fd_open_vnode(t, in->vn, flags & (3 | C4IX_O_NONBLOCK | C4IX_O_APPEND));
+}
+// PATH on the host, where the VFS has nothing of that name: a host file's fd
+static int sys_hostopen(struct task *t, char *path, int flags) {
+    struct vnode *vn;
+    int h, fd;
+    if (vfs_troot() != vfs_root()) return -1;
+    if ((h = open(path, (flags & 3) | (flags & C4IX_O_NONBLOCK))) < 0) return -1;
+    if (!(vn = vn_hostfile(h))) { close(h); return -1; }
+    if ((fd = fd_open_vnode(t, vn, flags)) < 0) { close(h); return -1; }
+    return fd;
+}
+// ... with MODE (F3: SYS_OPEN's args[2], the umask off already) for a file
+// O_CREAT makes, or -1 for the mode as it was before modes were kept
+int sys_open2(char *path, int flags, int mode) {
     struct vnode *vn;
     struct task *t;
     struct file *in;
@@ -502,6 +538,9 @@ int sys_open(char *path, int flags) {
 
     t = sched_current();
     if ((e = sys_exe(path))) path = e;
+    // /dev/fd/N, and /dev/stdout and /dev/stderr (below, VN_FDREF): the
+    // task's fd N opened again, on the same file, terminal or pipe (F5)
+    if ((h = sys_devfd(path)) >= 0) return sys_fdreopen(t, h, flags);
     // a task with a controlling terminal (a pty's, console.c): /dev/tty is it
     if (sys_same(path, "/dev/tty") && (vn = tty_cttyvn(t))) return tty_openslave(t, vn, flags | C4IX_O_NOCTTY);
     if ((sys_same(path, "/dev/stdin") || sys_same(path, "/dev/tty"))
@@ -513,15 +552,20 @@ int sys_open(char *path, int flags) {
         if (vfs_lookup2(path)) return -1;        // a symbolic link there too, whatever it names
         if ((h = open(path, 0)) >= 0) { close(h); return -1; }
     }
+    // /dev/stdin on the console: the host's, as it was (C4KE's programs read
+    // their keys there without waiting), not the console's fd again
+    if (sys_same(path, "/dev/stdin")) return sys_hostopen(t, path, flags);
     if ((vn = vfs_lookup(path))) {
+        if (vn->type == VN_FDREF) return sys_fdreopen(t, vn->host, flags);
+        if (vn->type == VN_FIFO) return vfs_fifo_open(t, vn, flags);       // F6
         if (vn->type == VN_PROC && (flags & 3)) return -1;   // /proc/uptime is read-only
         if (vn->type == VN_PTMX) return tty_openpt(t, flags);
         if (vn->type == VN_PTS) return tty_openslave(t, vn, flags);
-        if ((flags & C4IX_O_TRUNC) && vn->type != VN_NULL && vn->type != VN_RANDOM) vfs_truncate(vn, 0);   // the host bytes are not wanted
+        if ((flags & C4IX_O_TRUNC) && vn->type == VN_RAMFILE) vfs_truncate(vn, 0);   // the host bytes are not wanted
         return fd_open_vnode(t, vn, flags);
     }
     if (flags & C4IX_O_CREAT) {
-        if (!(vn = vfs_ramfile(path))) return -1;
+        if (!(vn = mode >= 0 ? vfs_ramfile_mode(path, mode) : vfs_ramfile(path))) return -1;
         return fd_open_vnode(t, vn, flags);
     }
     // a walk that went wrong in the VFS (a loop of symbolic links, a file
@@ -583,15 +627,19 @@ static int sys_fdgive(struct task *t, int pid, int fd, int to) {
     return to;
 }
 
-int sys_pipe(int *fds) {
+int sys_pipe(int *fds) { return sys_pipe2(fds, 0); }
+// ... with FLAGS (F4: pipe2): C4IX_O_NONBLOCK on both ends, C4IX_O_CLOEXEC
+int sys_pipe2(int *fds, int flags) {
     struct vnode *vn;
     struct task *t;
-    int r, w;
+    int r, w, nb;
 
     t = sched_current();
+    nb = flags & C4IX_O_NONBLOCK;
     if (!(vn = vfs_pipe())) return -1;
-    if ((r = fd_open_vnode(t, vn, C4IX_O_RDONLY)) < 0) return -1;
-    if ((w = fd_open_vnode(t, vn, C4IX_O_WRONLY)) < 0) { fd_close(t, r); return -1; }
+    if ((r = fd_open_vnode(t, vn, C4IX_O_RDONLY | nb)) < 0) return -1;
+    if ((w = fd_open_vnode(t, vn, C4IX_O_WRONLY | nb)) < 0) { fd_close(t, r); return -1; }
+    if (flags & C4IX_O_CLOEXEC) { FDT(t)->fdcloexec[r] = 1; FDT(t)->fdcloexec[w] = 1; }
     fds[0] = r;
     fds[1] = w;
     return 0;
@@ -637,6 +685,12 @@ int sys_chdir(char *path) { return vfs_chdir(path); }
 
 int sys_mkdir(char *path) {
     if (!vfs_mkdir(path)) return -1;
+    return 0;
+}
+// ... with MODE (F3: SYS_MKDIR's args[1], with C4IX_MODE_GIVEN), the umask off
+static int sys_mkdir2(char *path, int mode) {
+    if (!(mode & C4IX_MODE_GIVEN)) return sys_mkdir(path);
+    if (!vfs_mkdir_mode(path, mode & 4095 & ~task_umask(sched_current()))) return -1;
     return 0;
 }
 
@@ -1409,6 +1463,20 @@ int k_wall(int *ms) {
     *ms = d % 1000;
     return wall_s0 + d / 1000;
 }
+// The date set: S seconds since 1970 and MS past them, from now on, over
+// what the world window said or where it says nothing (sntp, date -s,
+// clock_settime). 0, or -1 for a date before 1970
+int k_setwall(int s, int ms) {
+    if (s <= 0 || ms < 0 || ms > 999) return 0 - 1;
+    sched_lock();
+    wall_t0 = __time();
+    wall_s0 = s;
+    wall_ms0 = ms;
+    wall_got = 1;
+    sched_unlock();
+    klog("clock: the date set to %d s\n", s);
+    return 0;
+}
 
 static unsigned rng_rotl(unsigned x, int n) {
     x = x & 0xffffffff;
@@ -1500,6 +1568,7 @@ static int sys_clock(int which, int *out) {
         out[1] = ms * 1000000;
         return 0;
     }
+    if (which == 2) return k_setwall(out[0], out[1] / 1000000);
     if (which != 1) return -1;
     t = __time();
     out[0] = t / 1000;
@@ -1599,6 +1668,8 @@ static int sys_args_ok(int num, int *args) {
     case SYS_READ:     return uaccess(args[1], args[2] > SYS_STEP ? SYS_STEP : args[2], 1);
     case SYS_OPEN:     return ustrlen((char *)args[0]) >= 0;
     case SYS_PIPE:     return uaccess(args[0], 2 * sizeof(int), 1);
+    case SYS_FDPATH:   return args[2] > 0 && uaccess(args[1], args[2], 1);
+    case SYS_MKNOD:    return ustrlen((char *)args[0]) >= 0;
     case SYS_TASKINFO: return uaccess(args[1], TASKINFO_WORDS * sizeof(int), 1);
     case SYS_CPUSTAT:  return uaccess(args[0], sizeof(struct cpustat), 1) &&
                               uaccess(args[1], args[2] * sizeof(struct cpustat_task), 1);
@@ -1622,8 +1693,9 @@ static int sys_args_ok(int num, int *args) {
                               uvecok((char **)args[2], -1);
     case SYS_EVWAIT:   return !args[1] || uaccess(args[1], 3 * sizeof(int), 0);
     case SYS_MOUNT:    return ustrlen((char *)args[1]) >= 0;
-    case SYS_UMOUNT: case SYS_CHMOD:
-                       return ustrlen((char *)args[0]) >= 0;
+    case SYS_UMOUNT:   return ustrlen((char *)args[0]) >= 0;
+    case SYS_CHMOD:    return args[2] == 1 || ustrlen((char *)args[0]) >= 0;
+    case SYS_CHOWN:    return uaccess((int)(args + 3), sizeof(int), 0) && ((args[3] & 1) || ustrlen((char *)args[0]) >= 0);
     case SYS_MKFS:     return !args[2] || ustrlen((char *)args[2]) >= 0;
     case SYS_BLKIO:    return uaccess(args[2], (((args[0] >> 16) & 255) + 1) * 512, (args[0] & 256) ? 0 : 1);
     case SYS_STATFS:   return ustrlen((char *)args[0]) >= 0 && uaccess(args[1], 7 * sizeof(int), 1);
@@ -1639,6 +1711,7 @@ static int sys_args_ok(int num, int *args) {
     case SYS_SYMLINK:  return ustrlen((char *)args[0]) >= 0 && ustrlen((char *)args[1]) >= 0;
     case SYS_LSTAT:    return ustrlen((char *)args[0]) >= 0 && uaccess(args[1], (args[2] ? args[2] : 4) * sizeof(int), 1);
     case SYS_REALPATH: return ustrlen((char *)args[0]) >= 0 && args[2] > 0 && uaccess(args[1], args[2], 1);
+    case SYS_UTIME:    return ((args[2] & 1) || ustrlen((char *)args[0]) >= 0) && uaccess(args[1], 4 * sizeof(int), 0);
     case SYS_POLL:     return args[1] <= 0 || args[1] > POLL_MAX || uaccess(args[0], args[1] * 3 * sizeof(int), 1);
     case SYS_TTY:      return (args[0] != TTY_GETATTR && args[0] != TTY_SETATTR) || uaccess(args[2], TW_WORDS * sizeof(int), args[0] == TTY_GETATTR);
     case SYS_TASKARGS: return args[2] > 0 && uaccess(args[1], args[2], 1);
@@ -1670,25 +1743,45 @@ int sys_dispatch(int num, int *args) {
     case SYS_MKFS:     return ext2_mkfs(args[0], args[1], (char *)args[2]);
     case SYS_STATFS:   return vfs_statfs((char *)args[0], (int *)args[1]);
     case SYS_SYNC:     return vfs_sync();
-    case SYS_CHMOD:    return vfs_chmod((char *)args[0], args[1]);
+    // a path's mode, or an fd's (args[2] 1: fchmod, F3)
+    case SYS_CHMOD:
+        if (args[2] != 1) return vfs_chmod((char *)args[0], args[1]);
+        if (!t || !(f = fd_get(t, args[0]))) return -1;
+        return vfs_chmod_vn(f->vn, args[1]);
     // the machine off (0) or restarted (1), once every task has gone
     // (sched.c, sched_halt): every disk's changes written first
     case SYS_SHUTDOWN: vfs_sync(); return sched_halt(args[0] ? 1 : 0, "shutdown");
     // sectors of a device to (args[0] + 256) or from a buffer: install.c's
     // MBR, boot loader and system partition
     case SYS_BLKIO:    return blk_user(args[0] & 255, args[1], ((args[0] >> 16) & 255) + 1, (char *)args[2], (args[0] & 256) ? 1 : 0);
-    case SYS_OPEN:     return sys_open((char *)args[0], args[1]);
+    // args[2]: a mode for what O_CREAT makes, with C4IX_MODE_GIVEN (F3)
+    // ... and C4IX_O_CLOEXEC, the fd made closed at exec (F4)
+    case SYS_OPEN:
+        ns = sys_open2((char *)args[0], args[1] & ~C4IX_O_CLOEXEC, (args[2] & C4IX_MODE_GIVEN) ? args[2] & 4095 & ~task_umask(t) : 0 - 1);
+        if (ns >= 0 && t && (args[1] & C4IX_O_CLOEXEC)) FDT(t)->fdcloexec[ns] = 1;
+        return ns;
     case SYS_CLOSE:    return sys_close(args[0]);
     case SYS_DUP:      return sys_dup(args[0]);
-    case SYS_DUP2:     return sys_dup2(args[0], args[1]);
-    case SYS_PIPE:     return sys_pipe((int *)args[0]);
+    // dup3 and pipe2's flags (F4): C4IX_O_CLOEXEC, and a pipe's C4IX_O_NONBLOCK
+    case SYS_DUP2:
+        if ((ns = sys_dup2(args[0], args[1])) >= 0 && t && (args[2] & C4IX_O_CLOEXEC)) FDT(t)->fdcloexec[ns] = 1;
+        return ns;
+    case SYS_PIPE:     return sys_pipe2((int *)args[0], args[1]);
+    // a FIFO made (F6): S_IFIFO alone; the umask off its bits
+    case SYS_MKNOD:
+        if ((args[1] & 61440) != 4096) return -1;          // EPERM
+        return vfs_mkfifo((char *)args[0], args[1] & 4095 & ~task_umask(t));
+    // what an fd is open on, as a path (F4: the *at calls, fstatvfs)
+    case SYS_FDPATH:
+        if (!t || !(f = fd_get(t, args[0]))) return -9;      // EBADF
+        return args[2] > 0 ? vfs_vnpath(f->vn->parent || f->vn == vfs_root() ? f->vn : 0, (char *)args[1], args[2]) : -34;
     case SYS_CYCLES:   return __c4_cycles();
     case SYS_TASKINFO: return sys_taskinfo(args[0], (int *)args[1]);
     case SYS_CPUSTAT:
         return sched_cpustat((struct cpustat *)args[0], (struct cpustat_task *)args[1], args[2]);
     case SYS_CHDIR:    return sys_chdir((char *)args[0]);
     case SYS_CHROOT:   return vfs_chroot((char *)args[0]);
-    case SYS_MKDIR:    return sys_mkdir((char *)args[0]);
+    case SYS_MKDIR:    return sys_mkdir2((char *)args[0], args[1]);
     case SYS_GETCWD:   return sys_getcwd((char *)args[0], args[1]);
     case SYS_HOSTNAME: return sys_hostname(args[0], (char *)args[1], args[2]);
     // random bytes: at most GETRANDOM_MAX a call, as Linux gives at most
@@ -1836,6 +1929,23 @@ int sys_dispatch(int num, int *args) {
     case SYS_SYMLINK:  return vfs_symlink((char *)args[0], (char *)args[1]);
     case SYS_LSTAT:    return vfs_lstat((char *)args[0], (int *)args[1], args[2]);
     case SYS_REALPATH: return args[2] > 0 ? vfs_realpath((char *)args[0], (char *)args[1], args[2]) : -34;
+    // a file's times: by path, or by fd (args[2] 1); 2 not following a link
+    // the task's umask (F3): its program's, a thread's too
+    case SYS_UMASK:
+        if (!t) return 18;
+        s = FDT(t);
+        nr = (s->umaskx ^ 18) & 511;
+        if (args[0] >= 0) s->umaskx = (args[0] & 511) ^ 18;
+        return nr;
+    // a file's owner and group: by path, or by fd (args[3] 1); 2 not following a link
+    case SYS_CHOWN:
+        if (!(args[3] & 1)) return vfs_chown(0, (char *)args[0], args[1], args[2], args[3] & 2);
+        if (!t || !(f = fd_get(t, args[0]))) return -9;      // EBADF
+        return vfs_chown(f->vn, 0, args[1], args[2], 0);
+    case SYS_UTIME:
+        if (!(args[2] & 1)) return vfs_utime(0, (char *)args[0], (int *)args[1], args[2] & 2);
+        if (!t || !(f = fd_get(t, args[0]))) return -9;      // EBADF
+        return vfs_utime(f->vn, 0, (int *)args[1], 0);
     // SIGCHLD ignored, or not (task_zombify): a thread's is its program's
     case SYS_NOCLDWAIT:
         if (!t) return -1;
@@ -1850,6 +1960,9 @@ int sys_dispatch(int num, int *args) {
             f->flags = (f->flags & ~(C4IX_O_NONBLOCK | C4IX_O_APPEND)) | (args[2] & (C4IX_O_NONBLOCK | C4IX_O_APPEND));
             return 0;
         }
+        // record locks and flock (F7, vfs.c "locks")
+        if (args[1] >= 5 && args[1] <= 7) return uaccess(args[2], 5 * sizeof(int), 1) ? vfs_lock(t, f, args[1], (int *)args[2]) : -14;
+        if (args[1] == 100) return vfs_flock(t, f, args[2]);
         if (args[1] == 1) return FDT(t)->fdcloexec[args[0]] ? 1 : 0;
         if (args[1] == 2) { FDT(t)->fdcloexec[args[0]] = args[2] & 1; return 0; }
         if (args[1] == 0) {

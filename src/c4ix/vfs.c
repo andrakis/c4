@@ -157,6 +157,8 @@ static int vfs_hex8(char *p, int v) {
 
 static void vfs_proc(struct vnode *vn) {
     int ms, n, size, k, r[2], c[12];
+    // a process's own (F8): /proc/N/stat, status, cmdline
+    if (vn->procx >= PX_STAT && vn->procx <= PX_CMDLINE) { proc_pid_text(vn); return; }
     // /proc/net/dev: the network's counts, Linux's form (net.c)
     if (vn->name[0] == 'd' && vn->name[1] == 'e' && vn->name[2] == 'v' && !vn->name[3]) {
         if (!vn_grow(vn, NET_DEV_MAX)) return;
@@ -421,6 +423,14 @@ void vfs_init() {
     // waiting (Linux's since 5.6), as sys.c's generator is keyed at once
     if ((vn = vfs_ramfile("/dev/urandom"))) vn->type = VN_RANDOM;
     if ((vn = vfs_ramfile("/dev/random"))) vn->type = VN_RANDOM;
+    // /dev/zero and /dev/full; /dev/stdin, /dev/stdout and /dev/stderr, the
+    // task's own fds opened again, and /dev/fd, whose N sys_open knows (F5)
+    if ((vn = vfs_ramfile("/dev/zero"))) vn->type = VN_ZERO;
+    if ((vn = vfs_ramfile("/dev/full"))) vn->type = VN_FULL;
+    if ((vn = vfs_ramfile("/dev/stdin"))) { vn->type = VN_FDREF; vn->host = 0; }
+    if ((vn = vfs_ramfile("/dev/stdout"))) { vn->type = VN_FDREF; vn->host = 1; }
+    if ((vn = vfs_ramfile("/dev/stderr"))) { vn->type = VN_FDREF; vn->host = 2; }
+    vfs_mkdir("/dev/fd");
     // pseudo-terminals (console.c, "terminals"): /dev/ptmx makes a pair,
     // whose slave is /dev/pts/N, made as N is first used
     if ((vn = vfs_ramfile("/dev/ptmx"))) vn->type = VN_PTMX;
@@ -514,6 +524,26 @@ struct vnode *vfs_cwd() {
 
 static void vfs_dirfill(struct vnode *dir);
 
+// NAME (LEN bytes) among DIR's entries as they are, not filled first
+static struct vnode *vfs_child_plain(struct vnode *dir, char *name, int len) {
+    struct vnode *vn;
+    int i;
+    vn = dir->child;
+    while (vn) {
+        i = 0;
+        while (i < len) {
+            if (vn->name[i] != name[i]) { i = -1; break; }
+            ++i;
+        }
+        if (i == len) { if (!vn->name[len]) return vn; }
+        vn = vn->next;
+    }
+    return 0;
+}
+static void proc_fill(struct vnode *dir);
+static int proc_live(struct vnode *vn);
+static void proc_link_fill(struct vnode *vn);
+static void proc_pid_text(struct vnode *vn);
 static struct vnode *vfs_child(struct vnode *dir, char *name, int len) {
     struct vnode *vn;
     int i;
@@ -559,6 +589,7 @@ static struct vnode *vfs_walk2(char *path, int create, int mkdir) {
 enum { VFS_MAXLINKS = 40 };
 
 static int vfs_e2_nomake;         // vfs_link's walk: the disk's entry is ext2_link's
+static int vfs_cmode = 0 - 1;     // the next create's mode (F3: vfs_ramfile_mode), -1 none
 // The walk itself. A symbolic link met on the way -- always in the middle,
 // at the end when FOLLOW is set -- is replaced by its target and the walk
 // goes on from there: from the task's "/" for a target that starts with
@@ -601,13 +632,21 @@ static struct vnode *vfs_walk3(char *path, int create, int mkdir, int follow, in
             if (!create || path[i]) break;
             if (!(vn = vn_alloc(mkdir ? VN_DIR : VN_RAMFILE))) { e = VE_NOSPC; break; }
             vfs_namecpy2(vn->name, path + start, len);
+            // its mode: the one asked for (F3), else 0644 or 0755 on a disk
+            // and made up by stat in the RAM; its owner and group, the task's
+            ino = vfs_cmode >= 0 ? vfs_cmode : mkdir ? 493 : 420;
+            if (vfs_cmode >= 0) vn->mode = vfs_cmode | 4096;
+            vn->uid = task_fsuid(sched_current());
+            vn->gid = task_fsgid(sched_current());
             if (dir->e2 && !vfs_e2_nomake) {
                 // on the disk first: refused there (full, read-only), not made
-                if (mkdir) ino = ext2_mkdir(dir->e2, dir->e2ino, vn->name, 493);
-                else ino = ext2_create(dir->e2, dir->e2ino, vn->name, 420);
+                if (mkdir) ino = ext2_mkdir(dir->e2, dir->e2ino, vn->name, ino);
+                else ino = ext2_create(dir->e2, dir->e2ino, vn->name, ino);
                 if (!ino) { sl4b_free(vn_cache, (char *)vn); e = VE_NOSPC; break; }
+                if (vn->uid || vn->gid) ext2_chown(dir->e2, ino, vn->uid, vn->gid);
                 ext2_commit(dir->e2);
-                vn->e2 = dir->e2; vn->e2ino = ino; vn->mode = (mkdir ? 493 : 420) | 4096;
+                vn->e2 = dir->e2; vn->e2ino = ino;
+                vn->mode = (vfs_cmode >= 0 ? vfs_cmode : mkdir ? 493 : 420) | 4096;
             }
             vn->parent = dir;
             vn->next = dir->child;
@@ -616,6 +655,8 @@ static struct vnode *vfs_walk3(char *path, int create, int mkdir, int follow, in
             break;
         }
         if (vn->type == VN_SYMLINK && (path[i] || follow)) {
+            // /proc's links (F8) say what they name now
+            if (vn->procx) proc_link_fill(vn);
             // the link's target, then what was left after it
             if (++links > VFS_MAXLINKS) { e = VE_LOOP; break; }
             tl = vn->size;
@@ -672,9 +713,17 @@ static int vfs_clock;
 
 static void vn_unback(struct vnode *vn);
 
+// the date, seconds since 1970 UTC: 0 on a machine with none (sys.c k_wall)
+static int vfs_now() {
+    int ms;
+    return k_wall(&ms);
+}
+
 void vfs_touch(struct vnode *vn) {
     vfs_clock = vfs_clock + 1;
     vn->mtime = vfs_clock;
+    vn->wsec = vfs_now();
+    vn->csec = vn->wsec;
     if (vn->e2 && vn->type == VN_RAMFILE) vn->e2dirty = 1;
     // what it holds now is its own, not the host's
     if (vn->backed) vn_unback(vn);
@@ -907,6 +956,8 @@ static void vn_release(struct vnode *vn) {
     // What goes is what has no name: a pipe, a socket, a host descriptor, a
     // pty's master (vn_alloc's, parent 0).
     if (vn->parent) return;
+    // a FIFO's pipe: the FIFO opens a new one next time (F6)
+    if (vn->type == VN_PIPE && vn->target) vn->target->target = 0;
     if (vn->data) free(vn->data);
     sl4b_free(vn_cache, (char *)vn);
 }
@@ -919,6 +970,17 @@ struct vnode *vfs_ramfile(char *path) {
     struct vnode *vn;
     sched_lock();
     vn = vfs_walk(path, 1, 0);
+    sched_unlock();
+    return vn;
+}
+// ... made with MODE's twelve bits (the umask off already: SYS_OPEN's), if
+// it is not there yet (F3)
+struct vnode *vfs_ramfile_mode(char *path, int mode) {
+    struct vnode *vn;
+    sched_lock();
+    vfs_cmode = mode & 4095;
+    vn = vfs_walk(path, 1, 0);
+    vfs_cmode = 0 - 1;
     sched_unlock();
     return vn;
 }
@@ -949,6 +1011,9 @@ int vfs_lazyfile(char *path, char *host, int size) {
     if (vn->hostname) free(vn->hostname);
     vn->hostname = h;
     vfs_touch(vn);
+    // the host's bytes: when they changed is not known here (persist sets
+    // it again, from its tar, where it was kept: vfs_utime)
+    vn->wsec = 0; vn->csec = 0; vn->asec = 0;
     vn_unlazy(vn);
     if (vn->data) { free(vn->data); vn->data = 0; vn->cap = 0; }
     vn->size = size;
@@ -1020,6 +1085,7 @@ static int vfs_dirent_make(struct vnode *dir, char *pfx, int pl, char *name, int
     vn->next = dir->child;
     dir->child = vn;
     vn->mtime = 0;
+    vn->wsec = 0; vn->csec = 0; vn->asec = 0;   // a host's: not known
     vn->hostname = h;
     if (!isdir) {
         vn->size = size;
@@ -1036,6 +1102,7 @@ static void e2_dirlist(struct vnode *dir);
 
 // (lookups take no lock, and this changes the tree)
 static void vfs_dirfill(struct vnode *dir) {
+    if (dir && (dir == vfs_procdir || dir->procx == PX_FDDIR)) { proc_fill(dir); return; }
     if (!dir || dir->type != VN_DIR || (!dir->hostname && !dir->e2unlisted)) return;
     sched_lock();
     if (dir->e2unlisted) e2_dirlist(dir);
@@ -1054,13 +1121,19 @@ static void vfs_dirfill(struct vnode *dir) {
 // to the disk at once. Stamped 0 as a host's files are: older than
 // anything made since the boot.
 static void e2_backed(struct vnode *vn, struct e2fs *fs, int ino) {
-    int st[6];
+    int st[8];
     vn->e2 = fs;
     vn->e2ino = ino;
     vn->mtime = 0;
+    vn->wsec = 0; vn->csec = 0; vn->asec = 0;
     if (ext2_stat(fs, ino, st) < 0) return;
     vn->mode = (st[0] & 4095) | 4096;     // its own: even 0000
+    // its times, the inode's
+    vn->wsec = st[5]; vn->asec = st[6]; vn->csec = st[7];
+    vn->uid = st[3]; vn->gid = st[4];
     if (vn->type == VN_DIR) { vn->e2unlisted = 1; return; }
+    // a FIFO (F6): a name, with nothing on the disk to read
+    if ((st[0] & 61440) == 4096) { vn->type = VN_FIFO; vn->size = 0; return; }
     // a symbolic link: its target, read now (a fast one's is in its inode)
     if ((st[0] & 61440) == 40960) {
         vn->type = VN_SYMLINK;
@@ -1364,6 +1437,9 @@ void vn_stat(struct vnode *vn, int *out, int n) {
         st[ST_TYPE] = 2; st[ST_SIZE] = vn->size; st[ST_PROG] = 0; st[ST_MTIME] = vn->mtime;
         st[ST_INO] = vn->ino; st[ST_NLINK] = 1; st[ST_MODE] = 33060; st[ST_DEV] = 1;   // S_IFREG|0444
         st[ST_SIZE_LO] = vn->size; st[ST_SIZE_HI] = 0;
+        // made as it is read: now, as Linux's /proc says
+        st[ST_WTIME] = vfs_now(); st[ST_ATIME] = st[ST_WTIME]; st[ST_CTIME] = st[ST_WTIME];
+        st[ST_UID] = 0; st[ST_GID] = 0;
         if (n <= 0) n = 4;
         if (n > ST_WORDS) n = ST_WORDS;
         i = 0;
@@ -1381,13 +1457,15 @@ void vn_stat(struct vnode *vn, int *out, int n) {
 #endif
     st[ST_PROG] = vn_is_program(vn);
     st[ST_MTIME] = vn->mtime;
+    st[ST_WTIME] = vn->wsec; st[ST_ATIME] = vn->asec ? vn->asec : vn->wsec; st[ST_CTIME] = vn->csec ? vn->csec : vn->wsec;
+    st[ST_UID] = vn->uid; st[ST_GID] = vn->gid;
     st[ST_INO] = vn->ino;
     st[ST_NLINK] = 1 + vn->nlinks;
     st[ST_MODE] = vn->type == VN_DIR ? 16877 : vn->type == VN_RAMFILE ? (st[ST_PROG] ? 33261 : 33188)
                 : vn->type == VN_SYMLINK ? 41471
-                : vn->type == VN_PIPE ? 4534 : 8630;   // S_IFDIR|0755, S_IFREG|0755 or 0644, S_IFLNK|0777, S_IFIFO|0666, S_IFCHR|0666
+                : vn->type == VN_PIPE || vn->type == VN_FIFO ? 4534 : 8630;   // S_IFDIR|0755, S_IFREG|0755 or 0644, S_IFLNK|0777, S_IFIFO|0666, S_IFCHR|0666
     st[ST_DEV] = (vn->type == VN_DIR && vn->hostname) ? 3
-               : (vn->type == VN_RAMFILE || vn->type == VN_DIR || vn->type == VN_SYMLINK) ? 1 : vn->type == VN_HOSTFILE ? 2 : 0;
+               : (vn->type == VN_RAMFILE || vn->type == VN_DIR || vn->type == VN_SYMLINK || vn->type == VN_FIFO) ? 1 : vn->type == VN_HOSTFILE ? 2 : 0;
     if (vn->e2) st[ST_DEV] = 4;
     // a mode of its own (a disk's file's, or chmod's): its bits, with the type's
     if (vn->mode && vn->type != VN_SYMLINK) st[ST_MODE] = (st[ST_MODE] & 61440) | (vn->mode & 4095);
@@ -1404,6 +1482,472 @@ int vfs_stat(char *path, int *out, int n) {
     vn_stat(vn, out, n);
     sched_unlock();
     return 0;
+}
+
+// ---- locks (F7, docs/c4ix-files.md) ----
+//
+// Advisory, as Unix's are: they stop only another lock, never a read or a
+// write. Two kinds, apart as on Linux: fcntl's record locks, a range of a
+// file each, owned by the process (its file table's task) and let go when
+// it closes any descriptor of the file; and flock's, the whole file, owned
+// by the open description and let go when its last descriptor closes. A
+// read lock shares with other read locks; a write lock with nothing. One
+// list for the machine: a lock is rare. A wait (F_SETLKW, flock without
+// LOCK_NB) is a nap and the syscall again; EDEADLK where the owner in the
+// way is itself waiting for this task.
+struct vlock {
+    struct vnode *vn;
+    int owner;             // a process's id (fcntl), or its description (flock)
+    int kind;              // 0 fcntl, 1 flock
+    int wr;                // a write lock
+    c4off start, end;      // fcntl's range, END past its last byte; -1 to the end
+    struct vlock *next;
+};
+static struct vlock *vlocks;
+
+// do [S1, E1) and [S2, E2) meet (-1: to the end)
+static int lk_meet(c4off s1, c4off e1, c4off s2, c4off e2) {
+    return (e1 < 0 || s2 < e1) && (e2 < 0 || s1 < e2);
+}
+// the first lock in the way of OWNER's of KIND, WR, [S, E) on VN; 0 none
+static struct vlock *lk_conflict(struct vnode *vn, int owner, int kind, int wr, c4off s, c4off e) {
+    struct vlock *l;
+    l = vlocks;
+    while (l) {
+        if (l->vn == vn && l->kind == kind && l->owner != owner && (wr || l->wr) && lk_meet(s, e, l->start, l->end)) return l;
+        l = l->next;
+    }
+    return 0;
+}
+// OWNER's KIND locks on VN over [S, E) taken away, what lies outside kept
+// (a lock cut in two where it is taken from its middle)
+static void lk_clear(struct vnode *vn, int owner, int kind, c4off s, c4off e) {
+    struct vlock *l, **pp, *n;
+    pp = &vlocks;
+    while ((l = *pp)) {
+        if (l->vn != vn || l->owner != owner || l->kind != kind || !lk_meet(s, e, l->start, l->end)) { pp = &l->next; continue; }
+        // a piece after E stays
+        if (e >= 0 && (l->end < 0 || l->end > e) && (n = (struct vlock *)vfs_malloc(sizeof(struct vlock)))) {
+            n->vn = vn; n->owner = owner; n->kind = kind; n->wr = l->wr; n->start = e; n->end = l->end;
+            n->next = l->next; l->next = n;
+        }
+        // a piece before S stays
+        if (l->start < s) { l->end = s; pp = &l->next; continue; }
+        *pp = l->next;
+        free((char *)l);
+    }
+}
+static int lk_add(struct vnode *vn, int owner, int kind, int wr, c4off s, c4off e) {
+    struct vlock *l;
+    if (!(l = (struct vlock *)vfs_malloc(sizeof(struct vlock)))) return 0 - 12;
+    l->vn = vn; l->owner = owner; l->kind = kind; l->wr = wr; l->start = s; l->end = e;
+    l->next = vlocks; vlocks = l;
+    return 0;
+}
+// in the way of T: wait (a nap, and the syscall again), or EDEADLK where
+// the lock's owner, a process, is waiting for T itself
+static int lk_wait(struct task *t, struct vlock *in) {
+    struct task *o;
+    if (in->kind == 0 && (o = task_get(in->owner)) && o->lkwait == FDT(t)->id) return 0 - 35;
+    t->lkwait = in->kind == 0 ? in->owner : 0 - 1;
+    return sys_nap(20);
+}
+
+// fcntl's F_GETLK (5), F_SETLK (6), F_SETLKW (7) on F for task T: W {type,
+// 0, start, length, pid}. 0, or -errno
+int vfs_lock(struct task *t, struct file *f, int cmd, int *w) {
+    struct vlock *in;
+    c4off s, e;
+    int owner, r;
+    if (w[0] < 0 || w[0] > 2 || w[2] < 0 || w[3] < 0) return 0 - 22;
+    s = w[2];
+    e = w[3] ? s + w[3] : 0 - 1;
+    owner = FDT(t)->id;
+    sched_lock();
+    if (cmd == 5) {
+        in = w[0] == 2 ? 0 : lk_conflict(f->vn, owner, 0, w[0] == 1, s, e);
+        if (in) { w[0] = in->wr ? 1 : 0; w[2] = (int)in->start; w[3] = in->end < 0 ? 0 : (int)(in->end - in->start); w[4] = in->owner; }
+        else w[0] = 2;
+        sched_unlock();
+        return 0;
+    }
+    if (w[0] == 2) { lk_clear(f->vn, owner, 0, s, e); t->lkwait = 0; sched_unlock(); return 0; }
+    // read locks want a description open to read, write locks one to write (EBADF)
+    if ((w[0] == 1 && (f->flags & 3) == C4IX_O_RDONLY) || (w[0] == 0 && (f->flags & 3) == C4IX_O_WRONLY)) { sched_unlock(); return 0 - 9; }
+    if ((in = lk_conflict(f->vn, owner, 0, w[0] == 1, s, e))) {
+        sched_unlock();
+        if (cmd == 6) return 0 - 11;           // EAGAIN
+        return lk_wait(t, in);
+    }
+    lk_clear(f->vn, owner, 0, s, e);
+    r = lk_add(f->vn, owner, 0, w[0] == 1, s, e);
+    t->lkwait = 0;
+    sched_unlock();
+    return r;
+}
+// flock's OP on F for task T: LOCK_SH 1, LOCK_EX 2, LOCK_UN 8, LOCK_NB 4. 0, or -errno
+int vfs_flock(struct task *t, struct file *f, int op) {
+    struct vlock *in;
+    int how, r;
+    how = op & ~4;
+    if (how != 1 && how != 2 && how != 8) return 0 - 22;
+    sched_lock();
+    lk_clear(f->vn, (int)f, 1, 0, 0 - 1);
+    if (how == 8) { sched_unlock(); return 0; }
+    if ((in = lk_conflict(f->vn, (int)f, 1, how == 2, 0, 0 - 1))) {
+        sched_unlock();
+        if (op & 4) return 0 - 11;
+        return lk_wait(t, in);
+    }
+    r = lk_add(f->vn, (int)f, 1, how == 2, 0, 0 - 1);
+    t->lkwait = 0;
+    sched_unlock();
+    return r;
+}
+// T's record locks on VN let go: a close of any of its descriptors of VN
+void vfs_unlock_task(struct task *t, struct vnode *vn) {
+    if (!vlocks) return;
+    sched_lock();
+    lk_clear(vn, FDT(t)->id, 0, 0, 0 - 1);
+    sched_unlock();
+}
+// a description's flock lock let go, its last descriptor closed
+static void lk_file_gone(struct file *f) {
+    if (vlocks) lk_clear(f->vn, (int)f, 1, 0, 0 - 1);
+}
+
+// ---- /proc/N (F8, docs/c4ix-files.md) ----
+//
+// A directory for each process (not each thread: a thread is its leader's),
+// /proc/N, made when /proc is looked in (proc_fill) and let go once its
+// process has ended and nothing is in it; /proc/self, a link to the
+// caller's. Each holds stat, status and cmdline, made as they are read in
+// Linux's forms (proc_pid_text), as Busybox's ps and top read them; exe and
+// cwd, links to its program and its working directory; and fd/, a link for
+// each fd it has open, made as fd/ is looked in. A link's target is made
+// each time it is followed (proc_link_fill).
+
+static struct vnode *proc_mk(struct vnode *dir, char *name, int type, int px, int pid) {
+    struct vnode *vn;
+    if (!(vn = vn_alloc(type))) return 0;
+    vfs_namecpy(vn->name, name);
+    vn->procx = px;
+    vn->host = pid;
+    vn->parent = dir;
+    vn->next = dir->child;
+    dir->child = vn;
+    return vn;
+}
+// the process ID's task (a leader), or 0: ended, or a thread
+static struct task *proc_task(int id) {
+    struct task *t;
+    if (!(t = task_get(id)) || t->state == TS_ZOMBIE || (t->tflags & TF_THREAD)) return 0;
+    return t;
+}
+// is VN, one of /proc's, still something: its process there, its fd open
+static int proc_live(struct vnode *vn) {
+    struct task *t;
+    if (vn->procx == PX_SELF) return 1;
+    if (!(t = proc_task(vn->host))) return 0;
+    if (vn->procx == PX_FD) return fd_get(t, vn->rpos) != 0;
+    return 1;
+}
+static void proc_dec(char *s, int v) {
+    char t[16];
+    int n, i;
+    n = 0;
+    if (v == 0) t[n++] = '0';
+    while (v > 0) { t[n++] = '0' + v % 10; v = v / 10; }
+    i = 0;
+    while (n > 0) s[i++] = t[--n];
+    s[i] = 0;
+}
+// a subtree let go: what it holds first
+static void proc_free(struct vnode *vn) {
+    struct vnode *c, *nx;
+    c = vn->child;
+    while (c) { nx = c->next; proc_free(c); c = nx; }
+    if (vn->data) free(vn->data);
+    sl4b_free(vn_cache, (char *)vn);
+}
+// is anything in VN's subtree open, or a task's working directory
+static int proc_busy(struct vnode *vn) {
+    struct vnode *c;
+    struct task *t;
+    if (vn->refs > 0) return 1;
+    t = task_head;
+    while (t) { if (t->cwd == vn) return 1; t = t->next; }
+    c = vn->child;
+    while (c) { if (proc_busy(c)) return 1; c = c->next; }
+    return 0;
+}
+// a /proc directory's numbered entries (the processes', or the fds')
+// first, ascending, as Linux lists them, then the rest as they were:
+// proc_mk puts each new one first
+static int proc_key(struct vnode *vn) { return vn->procx == PX_FD ? vn->rpos : vn->host; }
+static void proc_order(struct vnode *dir) {
+    struct vnode *nums, *rest, **rt, *vn, *nx, **pp;
+    nums = 0; rest = 0; rt = &rest;
+    vn = dir->child;
+    while (vn) {
+        nx = vn->next;
+        if (vn->procx == PX_PIDDIR || vn->procx == PX_FD) {
+            pp = &nums;
+            while (*pp && proc_key(*pp) < proc_key(vn)) pp = &(*pp)->next;
+            vn->next = *pp; *pp = vn;
+        } else { vn->next = 0; *rt = vn; rt = &vn->next; }
+        vn = nx;
+    }
+    pp = &nums;
+    while (*pp) pp = &(*pp)->next;
+    *pp = rest;
+    dir->child = nums;
+}
+// /proc looked in: the ended processes' directories let go, the new ones'
+// made; /proc/N/fd: an entry for each fd open that has none
+static void proc_fill(struct vnode *dir) {
+    struct vnode *vn, **pp, *d;
+    struct task *t, *o;
+    char nm[16];
+    int fd;
+    sched_lock();
+    if (dir->procx == PX_FDDIR) {
+        if ((o = proc_task(dir->host))) {
+            fd = 0;
+            while (fd < FD_MAX) {
+                if (fd_get(o, fd)) {
+                    proc_dec(nm, fd);
+                    vn = dir->child;
+                    while (vn && !(vn->procx == PX_FD && vn->rpos == fd)) vn = vn->next;
+                    if (!vn && (vn = proc_mk(dir, nm, VN_SYMLINK, PX_FD, dir->host))) vn->rpos = fd;
+                }
+                ++fd;
+            }
+            proc_order(dir);
+        }
+        sched_unlock();
+        return;
+    }
+    // the ended ones' let go, where nothing is in them
+    pp = &dir->child;
+    while ((vn = *pp)) {
+        if (vn->procx == PX_PIDDIR && !proc_task(vn->host) && !proc_busy(vn)) { *pp = vn->next; proc_free(vn); continue; }
+        pp = &vn->next;
+    }
+    if (!vfs_child_plain(dir, "self", 4)) proc_mk(dir, "self", VN_SYMLINK, PX_SELF, 0);
+    // a directory for each process that has none
+    t = task_head;
+    while (t) {
+        if (t->state != TS_ZOMBIE && !(t->tflags & TF_THREAD)) {
+            vn = dir->child;
+            while (vn && !(vn->procx == PX_PIDDIR && vn->host == t->id)) vn = vn->next;
+            if (!vn) {
+                proc_dec(nm, t->id);
+                if ((d = proc_mk(dir, nm, VN_DIR, PX_PIDDIR, t->id))) {
+                    proc_mk(d, "stat", VN_PROC, PX_STAT, t->id);
+                    proc_mk(d, "status", VN_PROC, PX_STATUS, t->id);
+                    proc_mk(d, "cmdline", VN_PROC, PX_CMDLINE, t->id);
+                    proc_mk(d, "exe", VN_SYMLINK, PX_EXE, t->id);
+                    proc_mk(d, "cwd", VN_SYMLINK, PX_CWD, t->id);
+                    proc_mk(d, "fd", VN_DIR, PX_FDDIR, t->id);
+                }
+            }
+        }
+        t = t->next;
+    }
+    proc_order(dir);
+    sched_unlock();
+}
+// a /proc link's target, now: into its data (size 0: it names nothing now)
+static void proc_link_fill(struct vnode *vn) {
+    struct task *t;
+    struct file *f;
+    char buf[PATH_MAX], tmp[24];
+    char *e;
+    int n;
+    n = 0;
+    buf[0] = 0;
+    if (vn->procx == PX_SELF) {
+        if ((t = sched_current())) { proc_dec(buf, FDT(t)->id); n = 0; while (buf[n]) ++n; }
+    } else if ((t = proc_task(vn->host))) {
+        if (vn->procx == PX_EXE) {
+            proc_dec(tmp, vn->host);
+            vfs_namecpy(buf, "/proc/");
+            n = 6; e = tmp; while (*e) buf[n++] = *e++;
+            e = "/exe"; while (*e) buf[n++] = *e++;
+            buf[n] = 0;
+            e = sys_exe(buf);
+            n = 0;
+            if (e) while (e[n] && n < PATH_MAX - 1) { buf[n] = e[n]; ++n; }
+        } else if (vn->procx == PX_CWD) {
+            n = vfs_vnpath(t->cwd ? t->cwd : rootdir, buf, PATH_MAX);
+        } else if (vn->procx == PX_FD && (f = fd_get(t, vn->rpos))) {
+            // a named file's path; else what Linux says of a pipe, socket, terminal
+            if ((n = vfs_vnpath(f->vn->parent || f->vn == rootdir ? f->vn : 0, buf, PATH_MAX)) < 0) {
+                e = f->vn->type == VN_PIPE ? "pipe:[" : f->vn->type == VN_SOCK ? "socket:[" : "anon_inode:[";
+                if (f->vn->type == VN_CONSOLE) e = "/dev/console";
+                n = 0; while (*e) buf[n++] = *e++;
+                if (f->vn->type != VN_CONSOLE) { proc_dec(tmp, f->vn->ino); e = tmp; while (*e) buf[n++] = *e++; buf[n++] = ']'; }
+                buf[n] = 0;
+            }
+        }
+    }
+    if (n < 0) n = 0;
+    if (vn->cap < n + 1) {
+        if (vn->data) free(vn->data);
+        vn->cap = 0;
+        if (!(vn->data = vfs_malloc(PATH_MAX))) { vn->size = 0; return; }
+        vn->cap = PATH_MAX;
+    }
+    memcpy(vn->data, buf, n);
+    vn->size = n;
+}
+// one character of Linux's state letters for T: R running or ready, S
+// asleep (a pipe, the clock, a child), D a vfork parent, Z ended
+static int proc_state(struct task *t) {
+    if (t->state == TS_RUNNING || t->state == TS_READY) return 'R';
+    if (t->state == TS_ZOMBIE) return 'Z';
+    if (t->state == TS_VFORK) return 'D';
+    return 'S';
+}
+// the text of /proc/N/stat, status or cmdline, in Linux's forms
+// as vfs_puts, with each ~ a tab: c4lc, without -conforming, makes \t
+// a backspace (8), which Linux's status lines must not have
+static int proc_putt(char *p, int n, char *s) { while (*s) { p[n] = *s == '~' ? 9 : *s; ++n; ++s; } return n; }
+static void proc_pid_text(struct vnode *vn) {
+    struct task *t, *u;
+    char *d, *s;
+    long long cyc;
+    int n, ticks_u, ticks_k, threads, mem, cpms, k;
+    vn->size = 0;
+    if (!(t = proc_task(vn->host)) || !vn_grow(vn, 1024)) return;
+    d = vn->data;
+    cpms = klog_cpms > 0 ? klog_cpms : 0;
+    // clock ticks (100 a second) from cycles, where the machine knows its pace
+    cyc = t->ucycles + t->uacc;
+    ticks_u = cpms ? (int)(cyc / ((long long)cpms * 10)) : 0;
+    cyc = t->kcycles + t->kacc;
+    ticks_k = cpms ? (int)(cyc / ((long long)cpms * 10)) : 0;
+    threads = 1;
+    u = task_head;
+    while (u) { if ((u->tflags & TF_THREAD) && u->vfparent == t) ++threads; u = u->next; }
+    mem = task_mem(t);
+    n = 0;
+    if (vn->procx == PX_CMDLINE) {
+        // its argv, a 0 after each (the kernel keeps it joined by spaces)
+        s = t->cmdline ? (char *)t->cmdline : t->name;
+        while (s[n] && n < 1022) { d[n] = s[n] == ' ' ? 0 : s[n]; ++n; }
+        d[n++] = 0;
+        vn->size = n;
+        return;
+    }
+    if (vn->procx == PX_STATUS) {
+        n = proc_putt(d, n, "Name:~"); n = vfs_puts(d, n, t->name);
+        n = proc_putt(d, n, "\nState:~"); d[n++] = proc_state(t);
+        n = proc_putt(d, n, "\nTgid:~"); n = n + vfs_dec(d + n, t->id);
+        n = proc_putt(d, n, "\nPid:~"); n = n + vfs_dec(d + n, t->id);
+        n = proc_putt(d, n, "\nPPid:~"); n = n + vfs_dec(d + n, t->parent > 0 ? t->parent : 0);
+        n = proc_putt(d, n, "\nUid:~0~0~0~0\nGid:~0~0~0~0\nVmSize:~");
+        n = n + vfs_dec(d + n, mem / 1024);
+        n = proc_putt(d, n, " kB\nVmRSS:~"); n = n + vfs_dec(d + n, mem / 1024);
+        n = proc_putt(d, n, " kB\nThreads:~"); n = n + vfs_dec(d + n, threads);
+        d[n++] = 10;
+        vn->size = n;
+        return;
+    }
+    // stat: pid (comm) state ppid pgrp session tty tpgid flags minflt cminflt
+    // majflt cmajflt utime stime cutime cstime priority nice threads
+    // itrealvalue starttime vsize rss, then the rest 0
+    n = n + vfs_dec(d + n, t->id);
+    n = vfs_puts(d, n, " (");
+    n = vfs_puts(d, n, t->name);
+    n = vfs_puts(d, n, ") ");
+    d[n++] = proc_state(t);
+    d[n++] = ' '; n = n + vfs_dec(d + n, t->parent > 0 ? t->parent : 0);
+    d[n++] = ' '; n = n + vfs_dec(d + n, t->pgid);
+    d[n++] = ' '; n = n + vfs_dec(d + n, t->sid);
+    n = vfs_puts(d, n, " 0 0 0 0 0 0 0 ");
+    n = n + vfs_dec(d + n, ticks_u);
+    d[n++] = ' '; n = n + vfs_dec(d + n, ticks_k);
+    n = vfs_puts(d, n, " 0 0 20 ");
+    if (t->nice < 0) { d[n++] = '-'; n = n + vfs_dec(d + n, 0 - t->nice); } else n = n + vfs_dec(d + n, t->nice);
+    d[n++] = ' '; n = n + vfs_dec(d + n, threads);
+    n = vfs_puts(d, n, " 0 ");
+    n = n + vfs_dec(d + n, (t->born - vfs_boot_ms) / 10 > 0 ? (t->born - vfs_boot_ms) / 10 : 0);
+    d[n++] = ' '; n = n + vfs_dec(d + n, mem);
+    d[n++] = ' '; n = n + vfs_dec(d + n, (mem + 4095) / 4096);
+    k = 0;
+    while (k < 20) { n = vfs_puts(d, n, " 0"); ++k; }
+    d[n++] = 10;
+    vn->size = n;
+}
+
+// ---- FIFOs (F6, docs/c4ix-files.md) ----
+//
+// A VN_FIFO is a name. Its opens share one pipe (vfs_pipe's) while any of
+// them is open: made by the first, let go with the last description
+// (vn_release), and the next open makes another, as a FIFO's bytes do not
+// outlast its opens. A reader's open returns at once, and its reads wait
+// until a writer has opened (fifow; vfs_readable), then see the end when
+// the writers have all gone. A writer's open waits for a reader, a nap at a
+// time (sys_nap: the syscall again), or with O_NONBLOCK says ENXIO.
+
+// PATH made a FIFO with MODE's permission bits (the umask off already): on
+// a disk, the disk's first. 0, or -errno
+int vfs_mkfifo(char *path, int mode) {
+    struct vnode *vn, *d;
+    int ino, e;
+    sched_lock();
+    if (vfs_walk3(path, 0, 0, 0, 0)) { sched_unlock(); return 0 - VE_EXIST; }
+    vfs_e2_nomake = 1;
+    vn = vfs_walk3(path, 1, 0, 0, &e);
+    vfs_e2_nomake = 0;
+    if (!vn) { sched_unlock(); return 0 - e; }
+    d = vn->parent;
+    e = 0;
+    if (d == vfs_procdir || d == vfs_devdir) e = VE_PERM;
+    else if (d->e2) {
+        if ((ino = ext2_mkfifo(d->e2, d->e2ino, vn->name, mode))) { vn->e2 = d->e2; vn->e2ino = ino; }
+        else e = ext2_ro(d->e2) ? VE_ROFS : VE_NOSPC;
+        ext2_commit(d->e2);
+    }
+    if (e) {
+        vn_detach(vn);
+        sl4b_free(vn_cache, (char *)vn);
+        sched_unlock();
+        return 0 - e;
+    }
+    vn->type = VN_FIFO;
+    vn->mode = (mode & 4095) | 4096;
+    sched_unlock();
+    return 0;
+}
+
+// FV opened by T with FLAGS: an fd on its pipe; -6 (ENXIO) for a writer
+// with O_NONBLOCK and no reader; or a writer's nap (sys_nap) until one opens
+int vfs_fifo_open(struct task *t, struct vnode *fv, int flags) {
+    struct vnode *p;
+    int fd;
+    sched_lock();
+    if (!(p = fv->target)) {
+        if (!(p = vfs_pipe())) { sched_unlock(); return 0 - 1; }
+        p->target = fv;
+        fv->target = p;
+    }
+    if ((flags & 3) != C4IX_O_RDONLY) {
+        if (p->refs - p->writers <= 0) {
+            // no reader: a pipe no open holds yet goes, and the writer waits
+            if (!p->refs) { fv->target = 0; sl4b_free(vn_cache, (char *)p); }
+            sched_unlock();
+            if (flags & C4IX_O_NONBLOCK) return 0 - 6;
+            return sys_nap(20);
+        }
+        p->fifow = 1;
+        sched_pipewake(p);
+    }
+    fd = fd_open_vnode(t, p, flags & (3 | C4IX_O_NONBLOCK | C4IX_O_APPEND));
+    sched_unlock();
+    return fd;
 }
 
 // ---- symbolic links (docs/c4ix-files.md) ----
@@ -1472,6 +2016,8 @@ int vfs_readlink(char *path, char *buf, int len) {
     sched_lock();
     if (!(vn = vfs_walk3(path, 0, 0, 0, &e))) { sched_unlock(); return 0 - e; }
     if (vn->type != VN_SYMLINK) { sched_unlock(); return 0 - VE_INVAL; }
+    if (vn->procx) proc_link_fill(vn);
+    if (vn->size <= 0) { sched_unlock(); return 0 - VE_NOENT; }
     n = vn->size < len ? vn->size : len;
     memcpy(buf, vn->data, n);
     sched_unlock();
@@ -1483,10 +2029,22 @@ int vfs_readlink(char *path, char *buf, int len) {
 // length, or -errno (ERANGE: BUF is too small). Its names are counted up to
 // the root first, then written from the end back.
 int vfs_realpath(char *path, char *buf, int len) {
-    struct vnode *vn, *p, *top;
-    int k, j, n, e, depth;
+    struct vnode *vn;
+    int e;
     sched_lock();
     if (!(vn = vfs_walk3(path, 0, 0, 1, &e))) { sched_unlock(); return 0 - e; }
+    e = vfs_vnpath(vn, buf, len);
+    sched_unlock();
+    return e;
+}
+// ... of VN, an entry in the tree: its names up to the task's "/" (F4:
+// SYS_FDPATH, what an fd is open on). -ENOENT for one with no name (a pipe,
+// a socket, a file removed), -ERANGE where BUF is too small
+int vfs_vnpath(struct vnode *vn, char *buf, int len) {
+    struct vnode *p, *top;
+    int k, j, n, depth;
+    sched_lock();
+    if (!vn) { sched_unlock(); return 0 - VE_NOENT; }
     top = vfs_troot();
     k = 0; depth = 0;
     p = vn;
@@ -1689,7 +2247,7 @@ char *vfs_fname(int i) {
 static int vn_unlinkable(struct vnode *vn) {
     if (vn == rootdir || !vn->parent) return VE_BUSY;
     if (vn->type == VN_DIR) { vfs_dirfill(vn); if (vn->child) return VE_NOTEMPTY; }
-    if (vn->type != VN_DIR && vn->type != VN_RAMFILE && vn->type != VN_LINK && vn->type != VN_SYMLINK) return VE_PERM;
+    if (vn->type != VN_DIR && vn->type != VN_RAMFILE && vn->type != VN_LINK && vn->type != VN_SYMLINK && vn->type != VN_FIFO) return VE_PERM;
     if (vn->e2 != vn->parent->e2 || (vn->e2 && vn->e2ino == 2)) return VE_BUSY;
     if ((vn->type == VN_DIR || (vn->type == VN_RAMFILE && !vn->nlinks)) && vn->refs > 0) return VE_BUSY;
     return 0;
@@ -1728,6 +2286,10 @@ static void vn_unlink_mem(struct vnode *vn) {
     vn_detach(vn);
     if (vn->type == VN_SYMLINK) {
         if (vn->data) free(vn->data);
+        sl4b_free(vn_cache, (char *)vn);
+    } else if (vn->type == VN_FIFO) {
+        // its pipe, if open, lives on until its last description closes
+        if (vn->target) vn->target->target = 0;
         sl4b_free(vn_cache, (char *)vn);
     } else if (vn->type == VN_RAMFILE) {
         cache_out(vn);
@@ -1797,7 +2359,7 @@ int vfs_rename(char *path, char *newpath) {
     r = 0;
     if (!vn) r = VE_NOENT;
     else if (vn == rootdir || vn == vfs_troot() || !vn->parent || vn == vfs_procdir || vn == vfs_devdir) r = VE_BUSY;
-    else if (vn->type != VN_RAMFILE && vn->type != VN_DIR && vn->type != VN_LINK && vn->type != VN_SYMLINK) r = VE_PERM;
+    else if (vn->type != VN_RAMFILE && vn->type != VN_DIR && vn->type != VN_LINK && vn->type != VN_SYMLINK && vn->type != VN_FIFO) r = VE_PERM;
     else if (slash && vn->type != VN_DIR) r = VE_NOTDIR;
     if (r) { sched_unlock(); return 0 - r; }
     // NEWPATH's directory
@@ -1866,6 +2428,17 @@ struct vnode *vfs_mkdir(char *path) {
     return vn;
 }
 
+// a directory made with MODE (F3: SYS_MKDIR's, the umask off already)
+struct vnode *vfs_mkdir_mode(char *path, int mode) {
+    struct vnode *vn;
+    sched_lock();
+    vfs_cmode = mode & 4095;
+    vn = vfs_mkdir(path);
+    vfs_cmode = 0 - 1;
+    sched_unlock();
+    return vn;
+}
+
 int vfs_chdir(char *path) {
     struct vnode *vn;
     struct task *t;
@@ -1926,6 +2499,7 @@ int vfs_mount_root(int dev) {
 // in it may be mounted over (the boot disk's empty home/, where there
 // are no uploads).
 int vfs_mount_sub(int dev, char *sub, char *path, int ro) {
+    int st8[8];
     struct vnode *dir;
     struct e2fs *fs;
     int i, ino, st[6];
@@ -1941,7 +2515,7 @@ int vfs_mount_sub(int dev, char *sub, char *path, int ro) {
     ino = 2;
     if (sub && sub[0]) {
         while (*sub == '/') ++sub;
-        if ((ino = ext2_lookup(fs, 2, sub)) <= 0 || ext2_stat(fs, ino, st) < 0 || ((st[0] >> 12) & 15) != 4) {
+        if ((ino = ext2_lookup(fs, 2, sub)) <= 0 || ext2_stat(fs, ino, st8) < 0 || ((st8[0] >> 12) & 15) != 4) {
             klog("ext2: %s has no directory /%s\n", blk_nm(dev), sub);
             ext2_umount(fs);
             sched_unlock();
@@ -2088,10 +2662,71 @@ int vfs_sync() {
 int vfs_chmod(char *path, int mode) {
     struct vnode *vn;
     sched_lock();
-    if (!(vn = vfs_walk(path, 0, 0)) || vn->type == VN_PROC) { sched_unlock(); return 0 - 1; }
+    if (!(vn = vfs_walk(path, 0, 0))) { sched_unlock(); return 0 - 1; }
+    mode = vfs_chmod_vn(vn, mode);
+    sched_unlock();
+    return mode;
+}
+// ... VN's: fchmod's (F3), as chmod's below. 0, or -1
+int vfs_chmod_vn(struct vnode *vn, int mode) {
+    sched_lock();
+    if (vn->type == VN_PROC || vn->type == VN_SYMLINK) { sched_unlock(); return 0 - 1; }
     if (vn->e2 && ext2_chmod(vn->e2, vn->e2ino, mode) < 0) { ext2_commit(vn->e2); sched_unlock(); return 0 - 1; }
     if (vn->e2) ext2_commit(vn->e2);
     vn->mode = (mode & 4095) | 4096;    // 4096: a mode of its own, even 0000
+    vn->csec = vfs_now();
+    sched_unlock();
+    return 0;
+}
+
+// The owner and group of the file PATH names (a symbolic link itself with
+// NOFOLLOW), or of VN: UID and GID, -1 leaving one; its change time now; on
+// a disk, its inode's too. A change in the order of changes, as utime's.
+// Stored and said: nothing checks them yet (plan-users' U). 0, or -errno
+int vfs_chown(struct vnode *vn, char *path, int uid, int gid, int nofollow) {
+    int e;
+    sched_lock();
+    if (!vn && !(vn = vn_res(vfs_walk3(path, 0, 0, nofollow ? 0 : 1, &e)))) { sched_unlock(); return 0 - e; }
+    if (vn->type == VN_PROC) { sched_unlock(); return 0 - VE_PERM; }
+    if (vn->e2 && ext2_chown(vn->e2, vn->e2ino, uid, gid) < 0) {
+        ext2_commit(vn->e2);
+        sched_unlock();
+        return 0 - (ext2_ro(vn->e2) ? VE_ROFS : VE_NOSPC);
+    }
+    if (vn->e2) ext2_commit(vn->e2);
+    if (uid != 0 - 1) vn->uid = uid;
+    if (gid != 0 - 1) vn->gid = gid;
+    vn->csec = vfs_now();
+    vfs_clock = vfs_clock + 1;
+    vn->mtime = vfs_clock;
+    sched_unlock();
+    return 0;
+}
+
+// The times of the file PATH names (a symbolic link itself with NOFOLLOW),
+// or of VN: TV's four words, the access time and how to take it (UT_SET,
+// UT_NOW, UT_OMIT), then the modification time and how; its change time
+// now. On a disk, its inode's too. A change in the order of changes (its
+// ST_MTIME), so persist keeps it and b4ke sees it. 0, or -errno
+int vfs_utime(struct vnode *vn, char *path, int *tv, int nofollow) {
+    int now, a, m, e;
+    sched_lock();
+    if (!vn && !(vn = vn_res(vfs_walk3(path, 0, 0, nofollow ? 0 : 1, &e)))) { sched_unlock(); return 0 - e; }
+    if (vn->type == VN_PROC || tv[1] < 0 || tv[1] > 2 || tv[3] < 0 || tv[3] > 2) { sched_unlock(); return 0 - VE_INVAL; }
+    now = vfs_now();
+    a = tv[1] == 1 ? now : tv[1] == 2 ? 0 - 1 : tv[0];
+    m = tv[3] == 1 ? now : tv[3] == 2 ? 0 - 1 : tv[2];
+    if (vn->e2 && ext2_utime(vn->e2, vn->e2ino, a, m) < 0) {
+        ext2_commit(vn->e2);
+        sched_unlock();
+        return 0 - (ext2_ro(vn->e2) ? VE_ROFS : VE_NOSPC);
+    }
+    if (vn->e2) ext2_commit(vn->e2);
+    if (a != 0 - 1) vn->asec = a;
+    if (m != 0 - 1) vn->wsec = m;
+    vn->csec = now;
+    vfs_clock = vfs_clock + 1;
+    vn->mtime = vfs_clock;
     sched_unlock();
     return 0;
 }
@@ -2107,6 +2742,8 @@ int vfs_direntry(struct vnode *dir, int index, char *name, int *isdir) {
     vn = dir->child;
     i = 0;
     while (vn) {
+        // /proc's: a process gone, an fd closed (F8), not listed
+        if (vn->procx && !proc_live(vn)) { vn = vn->next; continue; }
         if (i == index) {
             vfs_namecpy(name, vn->name);
             *isdir = vn->type == VN_SYMLINK ? 2 : vfs_isdir(vn_res(vn));
@@ -2157,6 +2794,8 @@ int vfs_readable(struct vnode *vn, int pos) {
     if (vn->type == VN_SOCK) return net_readable(vn->host) || (pos && __time() - pos >= 0);
     if (vn->type != VN_PIPE) return 1;
     if (vn->size > vn->rpos) return 1;
+    // a FIFO's pipe that no writer has opened yet: its reader waits (F6)
+    if (vn->target && !vn->fifow) return 0;
     return vn->writers == 0;
 }
 
@@ -2178,7 +2817,7 @@ int vfs_pollev(struct file *f) {
     // and vn_release count a pipe's refs.
     if ((f->flags & 3) != C4IX_O_RDONLY) return vn->refs > vn->writers ? POLL_OUT : POLL_OUT | POLL_ERR;
     r = vn->size > vn->rpos ? POLL_IN : 0;
-    if (!vn->writers) r = r | POLL_HUP;
+    if (!vn->writers && !(vn->target && !vn->fifow)) r = r | POLL_HUP;
     return r;
 }
 
@@ -2206,9 +2845,13 @@ int vfs_read(struct file *f, char *buf, int len) {
 
     if (vn->type == VN_NULL) { sched_unlock(); return 0; }
     if (vn->type == VN_RANDOM) { sched_unlock(); return rng_read(buf, len); }
+    if (vn->type == VN_ZERO || vn->type == VN_FULL) { sched_unlock(); memset(buf, 0, len); return len; }
     // RAM file: read from the description's own position. /proc/uptime
     // is one too, made again whenever it is read from the start.
     if (vn->type == VN_PROC && !f->pos) vfs_proc(vn);
+    // a file read from its start was read now (atime; not each read after,
+    // and on a disk not written there unless something else is)
+    if (!f->pos && vn->type == VN_RAMFILE) vn->asec = vfs_now();
     // Still on the host: a small file is read in and kept, while there
     // is room; a big one -- a game's data -- is read where it is, a span
     // at a time, and never takes the RAM
@@ -2286,6 +2929,8 @@ static int e2_write_through(struct vnode *vn, struct file *f, char *buf, int len
     }
     vfs_clock = vfs_clock + 1;
     vn->mtime = vfs_clock;
+    vn->wsec = vfs_now();
+    vn->csec = vn->wsec;
     vn->sig = 0;
     if (!vfs_nocommit) ext2_commit(vn->e2);
     return n;
@@ -2318,7 +2963,8 @@ int vfs_write(struct file *f, char *buf, int len) {
     if (vn->type == VN_SOCK) { sched_unlock(); return net_write(vn->host, buf, len); }   // TCP's (sys_write waits for room)
     if (vn->type == VN_PTM || vn->type == VN_PTS) { i = tty_write(vn, buf, len); sched_unlock(); return i; }
     if (vn->type == VN_DIR || vn->type == VN_PROC) { sched_unlock(); return -1; }
-    if (vn->type == VN_NULL || vn->type == VN_RANDOM) { sched_unlock(); return len; }
+    if (vn->type == VN_NULL || vn->type == VN_RANDOM || vn->type == VN_ZERO) { sched_unlock(); return len; }
+    if (vn->type == VN_FULL) { sched_unlock(); return -1; }   // no room, ever: libc's ENOSPC
 
     if (vn->type == VN_PIPE) {
         // Compact first: a drained pipe reuses its buffer instead of
@@ -2405,12 +3051,14 @@ static struct file *file_alloc(struct vnode *vn, int flags) {
 // the description's last reference gone: 0, or -1 when its file, a
 // disk's, could not be written back (the disk full): it stays in RAM,
 // changed, for a sync or umount to try again
+static void lk_file_gone(struct file *f);
 static int file_unref(struct file *f) {
     int r;
     r = 0;
     sched_lock();
     --f->refs;
     if (f->refs > 0) { sched_unlock(); return 0; }
+    lk_file_gone(f);           // its flock lock (F7)
     if ((f->flags & 3) != C4IX_O_RDONLY) {
         --f->vn->writers;
         sched_wake = 1;
@@ -2470,6 +3118,7 @@ int fd_close(struct task *t, int fd) {
     if (!(f = fd_get(t, fd))) { sched_unlock(); return -1; }
     t->fds[fd] = 0;
     t->fdcloexec[fd] = 0;
+    vfs_unlock_task(t, f->vn);   // its record locks on the file (F7: POSIX's any close)
     r = file_unref(f);      // -1: closed, but its disk could not take it
     sched_unlock();
     return r;

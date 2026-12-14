@@ -296,6 +296,27 @@ readlink.c, realpath.c and libbb's isdirectory.c, and no patch.
 test-c4ix-links runs `busybox ln -s`, `readlink`, `realpath` and `ls -l`
 on a disk.
 
+### 2.6 Times, modes and FIFOs (2026-12-13)
+
+The basics plan's next steps add applets as C4IX gains what they need,
+again with no patch:
+- **F2, file times:** `TOUCH` (with `-d`, `-r` and `-t`) and `STAT` (with
+  `-c`'s formats). C4IX keeps a file's modify, access and change times, and
+  libc's `utimensat` family sets them. test-c4ix-times runs `busybox touch`
+  and `busybox stat -c`.
+- **F3, modes and owners:** `CHMOD`, `CHOWN` and `CHGRP`. C4IX stores and
+  reports modes and owners; it does not yet check them (plan U).
+  test-c4ix-modes runs all three.
+- **F6, FIFOs:** `MKFIFO`. test-c4ix-fifo makes one with `busybox mkfifo`
+  and reads it with `busybox cat`.
+- **F7, file locks:** `FLOCK`. C4IX has `flock` and POSIX's record locks
+  (`fcntl`'s `F_SETLK`, `F_SETLKW`, `F_GETLK`). test-c4ix-locks runs
+  `busybox flock -n` against a lock another program holds.
+- **F8, /proc/N:** `PS` (with `FEATURE_PS_WIDE`: `-w`, and its heading, which Busybox
+  prints only with one of ps's options on), `PIDOF`, `PGREP` and `PKILL`, which read each
+  task's `/proc/N/stat`, `status`, `cmdline` and `exe`. C4IX's own `ps`
+  keeps `/bin/ps`; Busybox's is `busybox ps`. test-c4ix-procpid runs all four.
+
 ## 3. The compiler
 
 Priorities:
@@ -430,7 +451,7 @@ done; docs/c4ix-design.md §6 has the design:
 | **links** | none | **DONE**: `SYS_LINK`, a second name for the same vnode, so `busybox --install` can make `/bin/ls`. §5 |
 | **signals** | `SYS_KILL` cancels a task; there are no handlers | `signal`/`sigaction`/`sigprocmask` as libc stubs that record handlers and never deliver. With job control and interactive hush off, nothing waits on a signal. P1 |
 | **termios, `ioctl(TIOCGWINSZ)`** | none | stubs: `ENOTTY` and an 80×25 terminal. P2 with line editing off |
-| `chmod`, `fchmod`, `chown`, `umask`, `utime` | none | succeed and do nothing (the VFS has no owners or modes), except `utime`, which can set the vnode's mtime. P1 (`cp -p`) |
+| `chmod`, `fchmod`, `chown`, `umask`, `utime` | none | succeed and do nothing (the VFS has no owners or modes), except `utime`, which can set the vnode's mtime. P1 (`cp -p`). (2026-12-13: stored and reported, §2.6) |
 | `readlink`, `symlink`, `lstat` | none | `lstat` is `stat`; `readlink` fails with `EINVAL`; `symlink` fails with `EPERM`. P1. (2026-12-13: real symbolic links, docs/c4ix-files.md) |
 | `ftruncate`, `rmdir` | `O_TRUNC`; `rmdir` is `unlink` | **DONE**: `SYS_FTRUNCATE(fd, len)`, and libc's `truncate` over it. `unlink` already refused a non-empty directory. P1 |
 | 64 fds per task (`FD_MAX`; 16 until 2026-10-29) | | Enough for the first install; hush keeps a few saved fds per redirection. |

@@ -17,7 +17,10 @@
 # and the fourteen of section 1 -- hush, cat, cp, echo, false,
 # head, ls, mkdir, mv, rm, tail, true, wc and grep. Then the basics plan's
 # (helios ~/gate/plans/plan-basics.md; docs/c4ix-files.md): F1's symbolic
-# links, ln, readlink and realpath. hush has $(...),
+# links, ln, readlink and realpath; F2's file times, touch (-d, -r, -t)
+# and stat (-c's formats); F3's modes and owners, chmod, chown and chgrp;
+# F6's FIFOs, mkfifo; F7's locks, flock; F8's /proc/N, ps, pidof, pgrep
+# and pkill. hush has $(...),
 # if, loops, case, echo, export, set, unset and test; no job control, no
 # history, no functions.
 set -eu
@@ -37,10 +40,10 @@ on SH_IS_NONE BUSYBOX FEATURE_INSTALLER NOMMU NO_DEBUG_LIB FEATURE_BUFFERS_USE_M
    LONG_OPTS SHOW_USAGE \
    WGET NC TELNET HTTPD PING NSLOOKUP FTPD TCPSVD UDPSVD FTPGET FTPPUT PASSWD CRYPTPW \
    HUSH CAT CP ECHO FALSE HEAD LS MKDIR MV RM TAIL TRUE WC GREP \
-   LN READLINK REALPATH
+   LN READLINK REALPATH TOUCH STAT CHMOD CHOWN CHGRP MKFIFO FLOCK PS PIDOF PGREP PKILL
 settle
 # allnoconfig leaves every feature off: the ones worth having
-on FEATURE_FANCY_PING NC_SERVER NC_EXTRA \
+on FEATURE_FANCY_PING NC_SERVER NC_EXTRA FEATURE_PS_WIDE \
    FEATURE_TELNET_TTYPE FEATURE_TELNET_WIDTH \
    FEATURE_WGET_LONG_OPTIONS FEATURE_WGET_STATUSBAR FEATURE_WGET_TIMEOUT FEATURE_WGET_AUTHENTICATION \
    FEATURE_HTTPD_RANGES FEATURE_HTTPD_ETAG FEATURE_HTTPD_LAST_MODIFIED FEATURE_HTTPD_DATE \
@@ -48,7 +51,7 @@ on FEATURE_FANCY_PING NC_SERVER NC_EXTRA \
    HUSH_TICK HUSH_IF HUSH_LOOPS HUSH_CASE HUSH_ECHO HUSH_EXPORT HUSH_SET HUSH_UNSET HUSH_TEST \
    FEATURE_FANCY_ECHO FEATURE_FANCY_HEAD FEATURE_FANCY_TAIL \
    FEATURE_LS_FILETYPES FEATURE_LS_FOLLOWLINKS FEATURE_LS_RECURSIVE FEATURE_LS_SORTFILES FEATURE_LS_TIMESTAMPS \
-   FEATURE_LS_USERNAME FEATURE_READLINK_FOLLOW
+   FEATURE_LS_USERNAME FEATURE_READLINK_FOLLOW FEATURE_TOUCH_SUSV3 FEATURE_STAT_FORMAT
 settle
 # what is left out: https, httpd's auth, Busybox's own crypt and its own
 # passwd and group files (libc's are used), CGI, proxy, gzip, IPv6, the big

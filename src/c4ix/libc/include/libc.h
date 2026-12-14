@@ -208,7 +208,8 @@ void perror(char *s);
 enum { O_RDONLY = 0, O_WRONLY = 1, O_RDWR = 2, O_ACCMODE = 3,
        O_CREAT = 256, O_TRUNC = 512, O_NONBLOCK = 2048, O_APPEND = 4096, O_EXCL = 8192,
        O_NOCTTY = 16384,        // a terminal opened is not made the caller's own (a pty's)
-       O_DIRECTORY = 65536 };   // libc's alone (open: a directory, or ENOTDIR)
+       O_DIRECTORY = 65536,     // libc's alone (open: a directory, or ENOTDIR)
+       O_CLOEXEC = 524288 };    // the fd closed at exec (Linux's number; F4)
 // the old names for O_NONBLOCK, System V's and BSD's (nano, ncurses)
 #define O_NDELAY O_NONBLOCK
 #define FNDELAY  O_NONBLOCK
@@ -221,9 +222,13 @@ enum { O_NOFOLLOW = 131072 };
 // FD_CLOEXEC is the fd's own
 enum { F_DUPFD = 0, F_GETFD = 1, F_SETFD = 2, F_GETFL = 3, F_SETFL = 4, F_DUPFD_CLOEXEC = 1030,
        FD_CLOEXEC = 1 };
-// record locks (passwd's /etc/shadow): F_SETLK and F_SETLKW take, F_GETLK
-// finds none -- C4IX's tools that write those files run one at a time
+// record locks (F7, the kernel's): F_SETLK takes one or says EAGAIN,
+// F_SETLKW waits for it (EDEADLK where it never could), F_GETLK finds the
+// first in the way; advisory, a process's, let go at any close of the file
 enum { F_GETLK = 5, F_SETLK = 6, F_SETLKW = 7, F_RDLCK = 0, F_WRLCK = 1, F_UNLCK = 2 };
+// lockf's (F7)
+enum { F_ULOCK = 0, F_LOCK = 1, F_TLOCK = 2, F_TEST = 3 };
+int  lockf(int fd, int cmd, off_t len);
 struct flock { short l_type; short l_whence; int l_start; int l_len; int l_pid; };
 
 int  open(char *path, int flags, ...);
@@ -441,15 +446,35 @@ struct stat {
 int  stat(char *path, struct stat *st);
 int  lstat(char *path, struct stat *st);   // a symbolic link's own record (S_IFLNK)
 int  fstat(int fd, struct stat *st);
-// Setting a file's times (posix.c): C4IX keeps none a program may set, so
-// these say whether the file is there and change nothing, as utimes does.
-// TIMES may be 0, and a tv_nsec may be UTIME_NOW or UTIME_OMIT (Linux's).
+// Setting a file's times (posix.c, the kernel's SYS_UTIME; docs/c4ix-files.md):
+// its access and modification times; its change time is now. TIMES may be
+// 0 (both now), and a tv_nsec may be UTIME_NOW or UTIME_OMIT (Linux's).
 // utimensat's DIRFD is AT_FDCWD, or any when PATH is absolute; FLAGS is 0
-// or AT_SYMLINK_NOFOLLOW (there are no links)
+// or AT_SYMLINK_NOFOLLOW (the link itself)
 #define UTIME_NOW  1073741823     // (1 << 30) - 1
 #define UTIME_OMIT 1073741822     // (1 << 30) - 2
 #define AT_FDCWD (-100)
 #define AT_SYMLINK_NOFOLLOW 256
+// the *at calls' other flags (Linux's): unlinkat a directory, linkat
+// following a link, fstatat of DIRFD itself with "", faccessat's ids
+#define AT_REMOVEDIR 512
+#define AT_EACCESS 512
+#define AT_SYMLINK_FOLLOW 1024
+#define AT_EMPTY_PATH 4096
+// The *at calls (posix.c, F4): PATH from the directory DIRFD is open on
+// (SYS_FDPATH), or as it is when absolute or DIRFD is AT_FDCWD
+int  openat(int dirfd, char *path, int flags, ...);
+int  fstatat(int dirfd, char *path, struct stat *st, int flags);
+int  unlinkat(int dirfd, char *path, int flags);
+int  mkdirat(int dirfd, char *path, mode_t mode);
+int  renameat(int olddirfd, char *oldpath, int newdirfd, char *newpath);
+int  linkat(int olddirfd, char *oldpath, int newdirfd, char *newpath, int flags);
+int  faccessat(int dirfd, char *path, int mode, int flags);
+int  fchmodat(int dirfd, char *path, mode_t mode, int flags);
+// dup2 and pipe with flags (F4): O_CLOEXEC, and a pipe's O_NONBLOCK
+int  mkfifoat(int dirfd, char *path, mode_t mode);     // F6
+int  dup3(int oldfd, int newfd, int flags);
+int  pipe2(int *fds, int flags);
 int  futimens(int fd, struct timespec *times);
 int  utimensat(int dirfd, char *path, struct timespec *times, int flags);
 
@@ -543,13 +568,16 @@ wint_t towctrans(wint_t c, wctrans_t t);
 int wcwidth(wchar_t wc);
 int wcswidth(wchar_t *s, int n);
 
-// ---- files: modes, owners, nodes (posix.c). chmod is the kernel's;
-// there are no owners (everyone is root), so chown changes nothing; umask
-// is kept and nothing yet reads it; mknod and mkfifo are ENOSYS ----
+// ---- files: modes, owners, nodes (posix.c). chmod and fchmod are the
+// kernel's; chown, fchown, lchown and fchownat keep a file's owner and
+// group; umask is the kernel's, taken off what open and mkdir make (F3,
+// docs/c4ix-files.md): stored and said by stat, not yet checked
+// (plan-users). mknod and mkfifo are ENOSYS ----
 int  chmod(char *path, mode_t mode);
 mode_t umask(mode_t mask);
 int  chown(char *path, uid_t uid, gid_t gid);
 int  lchown(char *path, uid_t uid, gid_t gid);
+int  fchownat(int dirfd, char *path, uid_t uid, gid_t gid, int flags);
 int  fchown(int fd, uid_t uid, gid_t gid);
 int  fchmod(int fd, mode_t mode);
 void sync();
@@ -767,6 +795,8 @@ typedef int clockid_t;
 enum { CLOCK_REALTIME = 0, CLOCK_MONOTONIC = 1, CLOCK_PROCESS_CPUTIME_ID = 2, CLOCK_THREAD_CPUTIME_ID = 3,
        CLOCK_MONOTONIC_RAW = 4, CLOCK_REALTIME_COARSE = 5, CLOCK_MONOTONIC_COARSE = 6, CLOCK_BOOTTIME = 7 };
 int clock_gettime(clockid_t id, struct timespec *tp);
+int clock_settime(clockid_t id, struct timespec *tp);   // CLOCK_REALTIME: the date set
+int stime(time_t *t);
 int clock_getres(clockid_t id, struct timespec *res);
 // random bytes, the kernel's (sys/random.h; /dev/urandom has the same)
 enum { GRND_NONBLOCK = 1, GRND_RANDOM = 2, GRND_INSECURE = 4 };

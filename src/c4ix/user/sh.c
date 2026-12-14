@@ -2805,7 +2805,7 @@ static int bi_help() {
     uprintf("  'as written'  \"$X expands\"  \\x  $X ${X} ${X:-W} ${X#P} ${#X} $(cmd) $((1+2)) ~\n");
     uprintf("  $? $# $@ $* $0..$9 $$ $!   NAME=VALUE   NAME=VALUE cmd   wildcards * ? [a-z]\n");
     uprintf("builtins: : true false echo test [ cd pwd exit jobs wait kill rm mv break continue\n");
-    uprintf("  return shift set unset export read local . eval help\n");
+    uprintf("  return shift set unset export read local . eval umask help\n");
     uprintf("  kill [-SIG] %%JOB | PID   default signal 15 (TERM)\n");
     uprintf("  wait [PID]                every job, or task PID\n");
     uprintf("  rm [-r] [-f] PATH...      -r: a directory and all in it\n");
@@ -2832,10 +2832,31 @@ static int bi_cd(char **argv, int argc) {
     return 0;
 }
 
+// umask [MODE]: the shell's umask, which what it starts inherits and the
+// kernel takes off the mode of what they make (F3, docs/c4ix-files.md):
+// said in octal, or set from an octal MODE
+static int bi_umask(char **argv, int argc) {
+    int m, i;
+    if (argc < 2) {
+        m = uumask(0 - 1);
+        uprintf("%c%c%c%c\n", '0', '0' + ((m >> 6) & 7), '0' + ((m >> 3) & 7), '0' + (m & 7));
+        return 0;
+    }
+    m = 0;
+    i = 0;
+    while (argv[1][i]) {
+        if (argv[1][i] < '0' || argv[1][i] > '7' || i > 3) { uprintf("umask: %s: an octal mode, as 022\n", argv[1]); return 1; }
+        m = m * 8 + argv[1][i] - '0';
+        ++i;
+    }
+    uumask(m & 511);
+    return 0;
+}
+
 // the builtin NAME is, or -1
 enum { B_COLON = 1, B_TRUE, B_FALSE, B_ECHO, B_TEST, B_EXIT, B_JOBS, B_WAIT, B_KILL, B_HELP,
        B_CD, B_PWD, B_RM, B_MV, B_BREAK, B_CONT, B_RETURN, B_SHIFT, B_SET, B_UNSET, B_EXPORT,
-       B_READ, B_LOCAL, B_DOT, B_EVAL };
+       B_READ, B_LOCAL, B_DOT, B_EVAL, B_UMASK };
 static int bi_find(char *n) {
     if (!ustrcmp(n, ":")) return B_COLON;
     if (!ustrcmp(n, "true")) return B_TRUE;
@@ -2862,6 +2883,7 @@ static int bi_find(char *n) {
     if (!ustrcmp(n, "local")) return B_LOCAL;
     if (!ustrcmp(n, ".")) return B_DOT;
     if (!ustrcmp(n, "eval")) return B_EVAL;
+    if (!ustrcmp(n, "umask")) return B_UMASK;
     return 0 - 1;
 }
 
@@ -2916,6 +2938,7 @@ static int bi_run(int b, char **argv, int argc) {
     if (b == B_READ) return bi_read(argv, argc);
     if (b == B_LOCAL) return bi_local(argv, argc);
     if (b == B_DOT) return bi_dot(argv, argc);
+    if (b == B_UMASK) return bi_umask(argv, argc);
     return bi_eval(argv, argc);
 }
 

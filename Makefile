@@ -2368,7 +2368,22 @@ c4tui-demo32.c4r: $(LC32_BIN) $(C4LC_LISP) src/c4tui/c4tui.c src/c4tui/demo.c
 	$(call lc32,-R) -O -conforming -P -I src/c4tui \
 		src/c4tui/demo.c $@ > /dev/null
 
-test-c4tui: $(C4M) c4tui-demo.c4r c4tui-demo32.c4r
+# The widgets an installer's screens are made of (check list, marks, a
+# choice, a progress bar, wrapped text), and the same program on C4IX:
+# -D TUI_C4IX has c4tui.c take its terminal from c4tui-ix.c (the console's
+# raw keys, a pty's termios, one write a frame)
+c4tui-widgets.c4r: $(LC64_BIN) $(C4LC_LISP) src/c4tui/c4tui.c src/c4tui/widgets.c
+	$(call lc64,) -O -conforming -P -I src/c4tui \
+		src/c4tui/widgets.c $@ > /dev/null
+c4tui-widgets32.c4r: $(LC32_BIN) $(C4LC_LISP) src/c4tui/c4tui.c src/c4tui/widgets.c
+	$(call lc32,-R) -O -conforming -P -I src/c4tui \
+		src/c4tui/widgets.c $@ > /dev/null
+c4ix-tuiwidgets.c4r: $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) libc4ix.c4l src/c4tui/c4tui.c src/c4tui/c4tui-ix.c src/c4tui/widgets.c
+	$(call lc64,) -O -c -D TUI_C4IX -I $(C4IX_SRC)/include -I src/c4tui src/c4tui/widgets.c .c4ix_u_tuiwidgets.c4o > /dev/null
+	$(C4RLINK) .c4ix_u_tuiwidgets.c4o libc4ix.c4l -o $@
+	rm -f .c4ix_u_tuiwidgets.pp.c .c4ix_u_tuiwidgets.c4o
+
+test-c4tui: $(C4M) c4tui-demo.c4r c4tui-demo32.c4r c4tui-widgets.c4r c4tui-widgets32.c4r c4ix.c4r c4ix-tuiwidgets.c4r
 	printf '\033OQ\r\033' > .c4tui_keys
 	$(C4M) load-c4r.c -- c4tui-demo.c4r < .c4tui_keys | cmp - src/c4tui/tests/expected/demo.txt
 	# The same program on the breadboard, byte for byte -- the library
@@ -2376,6 +2391,13 @@ test-c4tui: $(C4M) c4tui-demo.c4r c4tui-demo32.c4r
 	node src/c4bb/sim/cli.js c4tui-demo32.c4r < .c4tui_keys | cmp - src/c4tui/tests/expected/demo.txt
 	# and the flush really is incremental
 	$(C4M) load-c4r.c -- c4tui-demo.c4r < .c4tui_keys | awk 'NR==2 { exit !(length($$0) < 600) }'
+	@# the widgets: ticks, groups folded and opened, marks, a choice, a bar
+	printf '\033[B \033[B \033[B\033[B \033[B\033[B \033[B\033[C\033[B \033[A\033[A\033[A\033[A\033[A \t\033[C\tV\033[BD\033[B P\033' > .c4tui_keys
+	$(C4M) load-c4r.c -- c4tui-widgets.c4r < .c4tui_keys | cmp - src/c4tui/tests/expected/widgets.txt
+	node src/c4bb/sim/cli.js c4tui-widgets32.c4r < .c4tui_keys | cmp - src/c4tui/tests/expected/widgets.txt
+	@# ... and on C4IX, the keys given (-k: a test has no tty to type at)
+	$(C4M) load-c4r.c -- c4ix.c4r c4ix-tuiwidgets.c4r -k '^[B ^[B ^[B^[B ^[B^[B ^[B^[C^[B ^[A^[A^[A^[A^[A ~^[C~V^[BD^[B P^' < /dev/null | \
+	  sed -n '/^c4tui widgets: begin/,/^c4tui widgets: end/p' | cmp - src/c4tui/tests/expected/widgets-ix.txt
 	rm -f .c4tui_keys
 	@echo "test-c4tui: OK"
 

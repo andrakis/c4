@@ -254,8 +254,20 @@ enum {
     // it names, into args[1], at most args[2] bytes with the 0; its length,
     // or -errno (ENOENT, ELOOP, ENOTDIR, ENAMETOOLONG, ERANGE)
     SYS_REALPATH = 286,
-    SYS_TOP = 287          // one past the last: sched_trap's range check
+    // who the task is (sys.c sys_cred, plan-users.md U1): args[0] a CR_*
+    // operation. CR_ID: id args[1] (0 real, 1 effective, 2 saved user id,
+    // 3-5 the same of the group); CR_GET: the six into args[1]; CR_SETRESUID,
+    // CR_SETRESGID: the three at args[1] (-1 keeps one), root's for any
+    // value, anyone else's for one of its own three; CR_GETGROUPS: its
+    // supplementary groups into args[1], args[2] of room (0: only how many);
+    // CR_SETGROUPS: args[2] of them from args[1], root only. -1 refused
+    // (EPERM), -22 a bad argument (EINVAL). U starts at 300, leaving room for
+    // plan-basics' calls (284-291)
+    SYS_CRED = 300,
+    SYS_TOP = 301          // one past the last: sched_trap's range check
 };
+enum { CR_ID = 0, CR_GET = 1, CR_SETRESUID = 2, CR_SETRESGID = 3, CR_GETGROUPS = 4, CR_SETGROUPS = 5,
+       CR_NGROUPS = 32 };
 // SYS_TTY's operations. On an fd: whether it is a pty's slave (1) or
 // master (2), 0 neither; its termios, TW_WORDS words at args[2] (TW_*), read
 // or set; its size, rows << 16 | columns, read or set (SIGWINCH to its
@@ -316,8 +328,9 @@ enum { C4IX_WNOHANG = 1 };
 // was two words short on a 32-bit host and utaskinfo wrote past the
 // caller's array.
 // Past the name, at TI_CPU, the CPU running the task (-1 none), and at
-// TI_NCPU how many the machine has (docs/c4ix-smp.md S4).
-enum { TASKINFO_WORDS = 24, TI_CPU = 20, TI_NCPU = 21 };
+// TI_NCPU how many the machine has (docs/c4ix-smp.md S4). At TI_UID and
+// TI_EUID its real and effective user (plan-users.md U1).
+enum { TASKINFO_WORDS = 24, TI_CPU = 20, TI_NCPU = 21, TI_UID = 22, TI_EUID = 23 };
 enum { FD_STDIN = 0, FD_STDOUT = 1, FD_STDERR = 2, FD_MAX = 64 };
 
 int  sys_dispatch(int num, int *args);   // args[0]=first, args[1]=second...
@@ -992,6 +1005,15 @@ struct task {
     // to start with; 0 none, which for the group is its own id
     int  sid;
     int  pgid;
+    // Who it is (sys.c sys_cred, plan-users.md U1): its real, effective and
+    // saved user and group ids, and its supplementary groups. 0, root, with
+    // root's group, for every task the kernel makes; a child's are its
+    // parent's (task_credcopy), and exec keeps them. A thread's are its
+    // leader's (CRED), as POSIX has one set of ids a process.
+    int  ruid, euid, suid;
+    int  rgid, egid, sgid;
+    int  ngroups;
+    int  groups[CR_NGROUPS];
 };
 // a task's wait_for while it waits on a futex: no task's id
 enum { FX_WAIT = -1000 };
@@ -1021,6 +1043,8 @@ enum {
 #define TF_PUT(t, b, on) ((on) ? TF_SET(t, b) : TF_CLR(t, b))
 // whose descriptors and cwd a task uses: a thread its leader's (task_thread)
 #define FDT(t) (((t)->tflags & TF_THREAD) ? (struct task *)(t)->vfparent : (t))
+// ... and whose ids (plan-users.md U1): the same
+#define CRED(t) (((t)->tflags & TF_THREAD) ? (struct task *)(t)->vfparent : (t))
 // ... ck_sigpend has gone to 0: no signal left, unless it is dying of one
 #define TF_UNSIG(t) ((t)->killsig || (t)->ck_sigpend ? 0 : TF_CLR(t, TF_SIG))
 // May its pages go out? (mmu.c, with the region's own flag)
@@ -1080,6 +1104,7 @@ struct task *task_vchild(struct task *p);
 // the memory.
 struct task *task_fork(struct task *p, int bp);
 struct task *task_thread(struct task *p, int start, int arg);
+void         task_credcopy(struct task *t, struct task *p);   // T's ids and groups P's (plan-users.md U1)
 void         task_unlink(struct task *t);
 void         task_release(struct task *t);
 void         task_reap();      // free tasks released while they ran

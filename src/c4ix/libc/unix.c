@@ -103,15 +103,28 @@ static int fail(int e) { errno = e; return -1; }
 // "" and said it had read it
 #define NO_PATH(path) (!(path) || !(path)[0])
 
+// why PATH names nothing, as the kernel's walk says it (urealpath's
+// -errno: ENOENT, ENOTDIR, ELOOP, ENAMETOOLONG); ENOENT where it cannot
+static int path_errno(char *path) {
+    char b[2];
+    int r;
+    if (NO_PATH(path)) return ENOENT;
+    r = urealpath(path, b, 2);
+    return r < 0 && r != 0 - ERANGE && r != 0 - ENOSYS ? 0 - r : ENOENT;
+}
+
 int open(char *path, int flags, ...) {
     int fd, st[4];
     struct stat s;
     if (NO_PATH(path)) return fail(ENOENT);
     if ((flags & O_DIRECTORY) && stat(path, &s) == 0 && !S_ISDIR(s.st_mode)) return fail(ENOTDIR);
+    // O_NOFOLLOW: a symbolic link at the end is not opened through
+    if ((flags & O_NOFOLLOW) && ulstat2(path, st, 1) == 0 && st[0] == 4) return fail(ELOOP);
     fd = uopen(path, flags & (O_ACCMODE | O_CREAT | O_TRUNC | O_NONBLOCK | O_APPEND | O_EXCL | O_NOCTTY));
     if (fd >= 0) return fd;
-    if (ustat(path, st) == 0) return fail((flags & O_EXCL) && (flags & O_CREAT) ? EEXIST : EACCES);
-    return fail(ENOENT);
+    if ((flags & O_EXCL) && (flags & O_CREAT) && ulstat2(path, st, 1) == 0) return fail(EEXIST);
+    if (ustat(path, st) == 0) return fail(EACCES);
+    return fail(path_errno(path));
 }
 
 int creat(char *path, int mode) { return open(path, O_WRONLY | O_CREAT | O_TRUNC, mode); }
@@ -286,12 +299,18 @@ static void stat_fill(struct stat *s, int *st) {
 
 int stat(char *path, struct stat *s) {
     int st[ST_WORDS];
-    if (NO_PATH(path) || ustat2(path, st, ST_WORDS) < 0) return fail(ENOENT);
+    if (NO_PATH(path) || ustat2(path, st, ST_WORDS) < 0) return fail(path_errno(path));
     stat_fill(s, st);
     return 0;
 }
 
-int lstat(char *path, struct stat *s) { return stat(path, s); }
+// a symbolic link's own record, not what it names (S_IFLNK, its target's length)
+int lstat(char *path, struct stat *s) {
+    int st[ST_WORDS];
+    if (NO_PATH(path) || ulstat2(path, st, ST_WORDS) < 0) return fail(path_errno(path));
+    stat_fill(s, st);
+    return 0;
+}
 
 int fstat(int fd, struct stat *s) {
     int st[ST_WORDS];
@@ -336,9 +355,9 @@ DIR *opendir(char *path) {
             d->names = nn;
             d->dirs = nd;
         }
-        if ((r = ureaddir(d->path, d->n, d->names + d->n * 64)) < 0) break;
+        if ((r = ureaddir(d->path, d->n | RD_KINDS, d->names + d->n * 64)) < 0) break;
         d->names[d->n * 64 + 63] = 0;
-        d->dirs[d->n] = r != 0;
+        d->dirs[d->n] = r;             // 1 a directory, 2 a symbolic link, 0 a file
         ++d->n;
     }
     return d;
@@ -347,7 +366,7 @@ DIR *opendir(char *path) {
 struct dirent *readdir(DIR *d) {
     if (d->index >= d->n) return 0;
     strcpy(d->ent->d_name, d->names + d->index * 64);
-    d->ent->d_type = d->dirs[d->index] ? DT_DIR : DT_REG;
+    d->ent->d_type = d->dirs[d->index] == 1 ? DT_DIR : d->dirs[d->index] == 2 ? DT_LNK : DT_REG;
     d->ent->d_ino = d->index + 1;
     ++d->index;
     return d->ent;

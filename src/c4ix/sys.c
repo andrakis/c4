@@ -470,11 +470,12 @@ char *sys_exe(char *path) {
     return t ? (char *)t->exe : 0;
 }
 
-// readlink: only sys_exe's paths are links. The bytes put, no 0 after.
+// readlink: a symbolic link's target (vfs_readlink), else sys_exe's paths,
+// which read as links. The bytes put, no 0 after; or -errno
 static int sys_readlink(char *path, char *buf, int len) {
     char *e;
     int n;
-    if (!(e = sys_exe(path))) return -1;
+    if (!(e = sys_exe(path))) return vfs_readlink(path, buf, len);
     n = 0;
     while (e[n] && n < len) { buf[n] = e[n]; ++n; }
     return n;
@@ -509,7 +510,7 @@ int sys_open(char *path, int flags) {
     // O_CREAT with O_EXCL: only a file made now. One trap, so nothing can
     // make it between the look and the create.
     if ((flags & C4IX_O_EXCL) && (flags & C4IX_O_CREAT)) {
-        if (vfs_lookup(path)) return -1;
+        if (vfs_lookup2(path)) return -1;        // a symbolic link there too, whatever it names
         if ((h = open(path, 0)) >= 0) { close(h); return -1; }
     }
     if ((vn = vfs_lookup(path))) {
@@ -523,6 +524,9 @@ int sys_open(char *path, int flags) {
         if (!(vn = vfs_ramfile(path))) return -1;
         return fd_open_vnode(t, vn, flags);
     }
+    // a walk that went wrong in the VFS (a loop of symbolic links, a file
+    // where a directory should be) is not a host file's name
+    if (vfs_lookup_err(path) != 2) return -1;   // ENOENT
     // Mask to the flags the host may see, but O_NONBLOCK must survive:
     // dropping it silently turns a caller's non-blocking descriptor
     // into a blocking one, and vfs_read on a VN_HOSTFILE goes straight
@@ -669,11 +673,17 @@ int sys_getcwd(char *buf, int len) {
 
 // One directory entry per call: returns 1 for a directory, 0 for a
 // file, -1 past the end -- so userland never sees a kernel pointer.
+// INDEX with RD_KINDS set: 2 for a symbolic link too (libc's opendir, for
+// d_type); without, a link is a 0, as programs from before links expect.
+enum { RD_KINDS = 0x40000000 };
 int sys_readdir(char *path, int index, char *name) {
     struct vnode *dir;
-    int isdir;
+    int isdir, kinds;
+    kinds = index & RD_KINDS;
+    index = index & ~RD_KINDS;
     if (!(dir = vfs_lookup(path))) return -1;
     if (!vfs_direntry(dir, index, name, &isdir)) return -1;
+    if (isdir == 2 && !kinds) isdir = 0;
     return isdir;
 }
 
@@ -1626,6 +1636,9 @@ static int sys_args_ok(int num, int *args) {
     case SYS_SOCKINFO: return args[1] > 1 || uaccess(args[2], 2 * sizeof(int), 1);
     case SYS_ALARM:    return !args[2] || uaccess(args[2], 2 * sizeof(int), 1);
     case SYS_READLINK: return ustrlen((char *)args[0]) >= 0 && args[2] > 0 && uaccess(args[1], args[2], 1);
+    case SYS_SYMLINK:  return ustrlen((char *)args[0]) >= 0 && ustrlen((char *)args[1]) >= 0;
+    case SYS_LSTAT:    return ustrlen((char *)args[0]) >= 0 && uaccess(args[1], (args[2] ? args[2] : 4) * sizeof(int), 1);
+    case SYS_REALPATH: return ustrlen((char *)args[0]) >= 0 && args[2] > 0 && uaccess(args[1], args[2], 1);
     case SYS_POLL:     return args[1] <= 0 || args[1] > POLL_MAX || uaccess(args[0], args[1] * 3 * sizeof(int), 1);
     case SYS_TTY:      return (args[0] != TTY_GETATTR && args[0] != TTY_SETATTR) || uaccess(args[2], TW_WORDS * sizeof(int), args[0] == TTY_GETATTR);
     case SYS_TASKARGS: return args[2] > 0 && uaccess(args[1], args[2], 1);
@@ -1818,6 +1831,11 @@ int sys_dispatch(int num, int *args) {
         if (!t) return -1;
         return sched_alarm((t->tflags & TF_THREAD) ? (struct task *)t->vfparent : t, args[0], args[1], (int *)args[2]);
     case SYS_READLINK: return sys_readlink((char *)args[0], (char *)args[1], args[2]);
+    // symbolic links (vfs.c): one made, a link's own record (lstat), the
+    // path of what a path names
+    case SYS_SYMLINK:  return vfs_symlink((char *)args[0], (char *)args[1]);
+    case SYS_LSTAT:    return vfs_lstat((char *)args[0], (int *)args[1], args[2]);
+    case SYS_REALPATH: return args[2] > 0 ? vfs_realpath((char *)args[0], (char *)args[1], args[2]) : -34;
     // SIGCHLD ignored, or not (task_zombify): a thread's is its program's
     case SYS_NOCLDWAIT:
         if (!t) return -1;

@@ -26,7 +26,8 @@
 #   - chmod 600 shows in ls -l; chown 0 is taken and chown 1000 refused;
 #     df (statvfs@openssh.com) gives a size;
 #     ln (hardlink@openssh.com) makes a second name with the same bytes;
-#     ln -s (symlink) is refused, as C4IX has no links of that kind
+#     ln -s (symlink) makes a symbolic link: ls -l over ssh shows it,
+#     and crc32 reads moved.bin's bytes through it
 #   - rm, rmdir; the directory is gone; rmdir of one not empty is refused
 #   - a password over sftp: refused on b (keys only), taken on VM 0
 #   - the server's extensions as sftp -vvv reports them (written to OUT)
@@ -294,8 +295,12 @@ def machine(who, port, known, home):
     check(crc_line(so, f'{d}/hard.bin') == (crc_of(small), len(small)),
           f'{who}: ln (hardlink@openssh.com): hard.bin has moved.bin\'s bytes', f'{who}: hard link: {rc2} {so!r} {se!r}')
     rc, out, err, t = sftp(port, known, [f'cd {d}', 'ln -s moved.bin soft.bin'], tag=f'{w}-symlink')
-    check(rc != 0 and re.search(r'[Pp]ermission denied|[Ff]ailure|not supported', err) is not None,
-          f'{who}: ln -s is refused ({err.strip().splitlines()[-1] if err.strip() else ""})', f'{who}: ln -s: {rc} {out!r} {err!r}')
+    rc2, so, se = ssh(port, known, f'ls -l {d}/soft.bin')
+    check(rc == 0 and re.search(r'^l.*soft\.bin -> moved\.bin\s*$', so, re.M) is not None,
+          f'{who}: ln -s (symlink): soft.bin -> moved.bin', f'{who}: ln -s: {rc} {out!r} {err!r} {so!r} {se!r}')
+    rc2, so, se = ssh(port, known, f'crc32 {d}/soft.bin')
+    check(crc_line(so, f'{d}/soft.bin') == (crc_of(small), len(small)),
+          f'{who}: ... and moved.bin\'s bytes read through it', f'{who}: through the link: {rc2} {so!r} {se!r}')
 
     # owners: root's is kept, any other refused (C4IX has no users before U)
     rc, out, err, t = sftp(port, known, [f'cd {d}', 'chown 0 moved.bin', 'chgrp 0 moved.bin', 'chown 1000 moved.bin'], tag=f'{w}-chown')
@@ -304,7 +309,7 @@ def machine(who, port, known, home):
           f'{who}: chown: {rc} {out[-300:]!r} {err[-300:]!r}')
 
     # rm, rmdir
-    rc, out, err, t = sftp(port, known, [f'cd {d}', f'-rmdir {d}', 'rm moved.bin', 'rm hard.bin', 'rm big.bin', 'cd /tmp',
+    rc, out, err, t = sftp(port, known, [f'cd {d}', f'-rmdir {d}', 'rm soft.bin', 'rm moved.bin', 'rm hard.bin', 'rm big.bin', 'cd /tmp',
                                          f'rmdir {d}', 'ls /tmp'], tag=f'{w}-rm')
     check(rc == 0 and re.search(r'rmdir "?/tmp/s7"?: Failure', err) is not None, f'{who}: rmdir of a directory not empty is refused (Failure)',
           f'{who}: rmdir not empty: {rc} {err[-300:]!r}')

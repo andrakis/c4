@@ -191,9 +191,9 @@ enum {
     // the task args[0] ms from now (0: none, -1: only asked), again every
     // args[1] ms; {ms left, every} it was before into args[2], if given
     SYS_ALARM = 271,
-    // readlink: /proc/self/exe and /proc/N/exe say their image's path
-    // (sys.c sys_exe) into args[1], at most args[2] bytes; nothing else
-    // is a link
+    // readlink: a symbolic link's target (vfs_readlink), or for
+    // /proc/self/exe and /proc/N/exe their image's path (sys.c sys_exe),
+    // into args[1], at most args[2] bytes, no 0 after; how many, or -1
     SYS_READLINK = 272,
     // fork: a copy of the caller, memory and all, at the same addresses
     // (sched.c sched_fork, mmu.c mmu_fork), which returns from the
@@ -244,6 +244,16 @@ enum {
     // args[2] bytes with the 0; its length, or -1 for no such task. A task
     // with none (the kernel's, a vfork child) gives its name.
     SYS_TASKARGS = 282,
+    // (283 is free.) Symbolic links (vfs.c; docs/c4ix-files.md): args[1], a path, made a
+    // link to the text args[0]; 0, or -errno (EEXIST, ENOENT, ENOSPC ...)
+    SYS_SYMLINK = 284,
+    // SYS_STAT's record of the entry args[0] names, a link itself and not
+    // what it names (lstat): the same words, ST_TYPE 4 for a link
+    SYS_LSTAT = 285,
+    // args[0] with every link, "." and ".." gone: the path from "/" of what
+    // it names, into args[1], at most args[2] bytes with the 0; its length,
+    // or -errno (ENOENT, ELOOP, ENOTDIR, ENAMETOOLONG, ERANGE)
+    SYS_REALPATH = 286,
     // who the task is (sys.c sys_cred, plan-users.md U1): args[0] a CR_*
     // operation. CR_ID: id args[1] (0 real, 1 effective, 2 saved user id,
     // 3-5 the same of the group); CR_GET: the six into args[1]; CR_SETRESUID,
@@ -295,7 +305,7 @@ enum { DISP_TAKE = 0, DISP_STATE = 1, DISP_YIELD = 2, DISP_GIVE = 3, DISP_PIN = 
 // asks for: SYS_STAT's callers from before M7c ask for none, which is
 // the first four.
 enum {
-    ST_TYPE = 0,           // 1 directory, 2 RAM file, 3 anything else
+    ST_TYPE = 0,           // 1 directory, 2 RAM file, 3 anything else, 4 a symbolic link (SYS_LSTAT's alone)
     ST_SIZE = 1, ST_PROG = 2, ST_MTIME = 3,
     ST_INO = 4,            // the vnode's number: two names of one file share it
     ST_NLINK = 5,          // its names (SYS_LINK)
@@ -376,7 +386,10 @@ enum {
     // pseudo-terminals (console.c, "terminals"): /dev/ptmx, which makes a
     // pair when opened; a pair's master, which has no name; and its slave,
     // /dev/pts/N. host is the pair's N.
-    VN_PTMX = 11, VN_PTM = 12, VN_PTS = 13
+    VN_PTMX = 11, VN_PTM = 12, VN_PTS = 13,
+    // a symbolic link: data and size its target, a path (vfs_symlink;
+    // docs/c4ix-files.md). Walks follow it (vfs_walk3)
+    VN_SYMLINK = 14
 };
 // 64: the root archive carries the repo's own tree, whose longest file
 // name is 26 characters (24 truncated them). Userland buffers that
@@ -495,6 +508,8 @@ void         vfs_init();
 // ".." mean anything and what a flat namespace could never support.
 #define VN_END(vn) (((vn)->lazy && (vn)->e2) ? (vn)->e2size : (c4off)(vn)->size)
 struct vnode *vfs_lookup(char *path);
+struct vnode *vfs_lookup2(char *path);   // ... a symbolic link at the end not followed
+int          vfs_lookup_err(char *path); // why PATH names nothing (ENOENT, ELOOP, ENOTDIR ...); 0 if it does
 struct vnode *vfs_ramfile(char *path);   // find or create the file
 struct vnode *vfs_mkdir(char *path);
 int          vfs_stat(char *path, int *out, int n);   // the first N ST_* words; -1 if no such path
@@ -503,6 +518,12 @@ void         vfs_touch(struct vnode *vn);        // it changed: give it the next
 int          vfs_link(char *path, char *newpath);   // a second name for a RAM file
 int          vfs_truncate(struct vnode *vn, int len);  // a RAM file cut, or grown with zeros, to LEN
 int          vfs_unlink(char *path);
+// symbolic links: PATH made a link to TARGET; the target of the link PATH
+// names; lstat; the path from "/" of what PATH names. -errno when they fail
+int          vfs_symlink(char *target, char *path);
+int          vfs_readlink(char *path, char *buf, int len);
+int          vfs_lstat(char *path, int *out, int n);
+int          vfs_realpath(char *path, char *buf, int len);
 // PATH moved to NEWPATH on its filesystem, what is there replaced; a NEWPATH
 // with no '/' is a name in PATH's directory. 0, or -errno (EXDEV: another)
 int          vfs_rename(char *path, char *newpath);
@@ -666,6 +687,7 @@ int  ext2_create(struct e2fs *fs, int dir, char *name, int mode);
 int  ext2_mkdir(struct e2fs *fs, int dir, char *name, int mode);
 int  ext2_unlink(struct e2fs *fs, int dir, char *name);
 int  ext2_link(struct e2fs *fs, int dir, char *name, int ino);
+int  ext2_symlink(struct e2fs *fs, int dir, char *name, char *target, int len);   // its inode, or 0
 int  ext2_rename(struct e2fs *fs, int olddir, char *oldname, int newdir, char *newname);
 int  ext2_chmod(struct e2fs *fs, int ino, int mode);
 int  ext2_stat(struct e2fs *fs, int ino, int *out);   // mode, size, links, uid, gid, mtime

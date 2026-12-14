@@ -63,6 +63,13 @@ static int vfs_nameeq(char *a, char *b) {
 }
 
 static int vn_grow(struct vnode *vn, int need);
+static void vn_detach(struct vnode *vn);
+
+// The errnos the VFS says, negated (libc.h's numbers, which are Linux's):
+// a rename's, a walk's (vfs_walk3), a symbolic link's
+enum { VE_PERM = 1, VE_NOENT = 2, VE_EXIST = 17, VE_BUSY = 16, VE_XDEV = 18, VE_NOTDIR = 20, VE_ISDIR = 21,
+       VE_INVAL = 22, VE_NOSPC = 28, VE_ROFS = 30, VE_RANGE = 34, VE_NAMETOOLONG = 36, VE_NOTEMPTY = 39,
+       VE_LOOP = 40 };
 
 // ---- /proc/uptime ----
 //
@@ -533,29 +540,45 @@ static struct vnode *vn_res(struct vnode *vn) {
     return vn;
 }
 
-static struct vnode *vfs_walk2(char *path, int create, int mkdir);
+static struct vnode *vfs_walk3(char *path, int create, int mkdir, int follow, int *err);
 
 // Walk PATH. When CREATE is set the final component is made as a
 // file (or as a directory when MKDIR is set); intermediate
-// components must already exist either way. A link at the end is
-// followed to its file; vfs_walk2 is the walk that stops at the entry.
+// components must already exist either way. A hard link at the end is
+// followed to its file, and a symbolic link anywhere to what it names.
+// vfs_walk2 is the walk that stops at the entry: a symbolic link at the
+// end is not followed (lstat, readlink, unlink, rename).
 static struct vnode *vfs_walk(char *path, int create, int mkdir) {
-    return vn_res(vfs_walk2(path, create, mkdir));
+    return vn_res(vfs_walk3(path, create, mkdir, 1, 0));
+}
+static struct vnode *vfs_walk2(char *path, int create, int mkdir) {
+    return vfs_walk3(path, create, mkdir, 0, 0);
 }
 
-static int vfs_e2_nomake;         // vfs_link's walk: the disk's entry is ext2_link's
-static struct vnode *vfs_walk2(char *path, int create, int mkdir) {
-    struct vnode *dir;
-    struct vnode *vn;
-    int i, start, len, ino;
+// Symbolic links one walk follows at most: Linux's limit (ELOOP past it)
+enum { VFS_MAXLINKS = 40 };
 
-    struct vnode *top;
+static int vfs_e2_nomake;         // vfs_link's walk: the disk's entry is ext2_link's
+// The walk itself. A symbolic link met on the way -- always in the middle,
+// at the end when FOLLOW is set -- is replaced by its target and the walk
+// goes on from there: from the task's "/" for a target that starts with
+// '/', else from the link's own directory. The rest of the path, after the
+// link, is kept behind the target in a buffer of two halves the walk takes
+// turns writing, made the first time a link is met. *ERR, if not 0, gets
+// a VE_* when the walk fails: ENOENT, ENOTDIR, ELOOP, ENAMETOOLONG.
+static struct vnode *vfs_walk3(char *path, int create, int mkdir, int follow, int *err) {
+    struct vnode *dir, *vn, *top, *r;
+    char *buf, *nb;
+    int i, start, len, ino, links, tl, rl, e, k;
+
     top = vfs_troot();
     dir = (path[0] == '/') ? top : vfs_cwd();
     i = 0;
     if (path[0] == '/') ++i;
+    buf = 0; links = 0; r = 0; e = VE_NOENT;
 
-    while (path[i]) {
+    while (1) {
+        if (!path[i]) { r = dir; break; }         // "/" or "." etc.
         start = i;
         while (path[i]) { if (path[i] == '/') break; ++i; }
         len = i - start;
@@ -569,31 +592,65 @@ static struct vnode *vfs_walk2(char *path, int create, int mkdir) {
                 if (path[start + 1] == '.') { if (dir != top && dir->parent) dir = dir->parent; continue; }
             }
         }
+        // a name in something that is not a directory names nothing
+        if (!vfs_isdir(dir)) { e = VE_NOTDIR; break; }
 
         vn = vfs_child(dir, path + start, len);
         if (!vn) {
             // only the LAST component may be created
-            if (!create) return 0;
-            if (path[i]) return 0;
-            if (!(vn = vn_alloc(mkdir ? VN_DIR : VN_RAMFILE))) return 0;
+            if (!create || path[i]) break;
+            if (!(vn = vn_alloc(mkdir ? VN_DIR : VN_RAMFILE))) { e = VE_NOSPC; break; }
             vfs_namecpy2(vn->name, path + start, len);
             if (dir->e2 && !vfs_e2_nomake) {
                 // on the disk first: refused there (full, read-only), not made
                 if (mkdir) ino = ext2_mkdir(dir->e2, dir->e2ino, vn->name, 493);
                 else ino = ext2_create(dir->e2, dir->e2ino, vn->name, 420);
-                if (!ino) { sl4b_free(vn_cache, (char *)vn); return 0; }
+                if (!ino) { sl4b_free(vn_cache, (char *)vn); e = VE_NOSPC; break; }
                 ext2_commit(dir->e2);
                 vn->e2 = dir->e2; vn->e2ino = ino; vn->mode = (mkdir ? 493 : 420) | 4096;
             }
             vn->parent = dir;
             vn->next = dir->child;
             dir->child = vn;
-            return vn;
+            r = vn;
+            break;
         }
-        if (!path[i]) return vn;                  // last component
+        if (vn->type == VN_SYMLINK && (path[i] || follow)) {
+            // the link's target, then what was left after it
+            if (++links > VFS_MAXLINKS) { e = VE_LOOP; break; }
+            tl = vn->size;
+            if (tl <= 0 || !vn->data) break;      // an empty target names nothing
+            rl = 0;
+            while (path[i + rl]) ++rl;
+            if (tl + 1 + rl >= PATH_MAX) { e = VE_NAMETOOLONG; break; }
+            if (!buf && !(buf = vfs_malloc(2 * PATH_MAX))) { e = VE_NOSPC; break; }
+            nb = path == buf ? buf + PATH_MAX : buf;
+            memcpy(nb, vn->data, tl);
+            k = tl;
+            if (rl) { nb[k] = '/'; memcpy(nb + k + 1, path + i, rl); k = k + 1 + rl; }
+            nb[k] = 0;
+            path = nb;
+            i = 0;
+            if (path[0] == '/') { dir = top; ++i; }
+            continue;
+        }
+        if (!path[i]) { r = vn; break; }          // last component
         dir = vn;                                 // descend
     }
-    return dir;                                   // "/" or "." etc.
+    if (buf) free(buf);
+    if (!r && err) *err = e;
+    return r;
+}
+
+// PATH's entry, a symbolic link at its end not followed (O_EXCL's look)
+struct vnode *vfs_lookup2(char *path) {
+    return vfs_walk3(path, 0, 0, 0, 0);
+}
+// why PATH names nothing: VE_NOENT, VE_LOOP ...; 0 if it names something
+int vfs_lookup_err(char *path) {
+    int e;
+    if (vfs_walk3(path, 0, 0, 1, &e)) return 0;
+    return e;
 }
 
 static struct vnode *vn_alloc(int type) {
@@ -993,6 +1050,16 @@ static void e2_backed(struct vnode *vn, struct e2fs *fs, int ino) {
     if (ext2_stat(fs, ino, st) < 0) return;
     vn->mode = (st[0] & 4095) | 4096;     // its own: even 0000
     if (vn->type == VN_DIR) { vn->e2unlisted = 1; return; }
+    // a symbolic link: its target, read now (a fast one's is in its inode)
+    if ((st[0] & 61440) == 40960) {
+        vn->type = VN_SYMLINK;
+        vn->mode = 0;
+        if (st[1] > 0 && st[1] < PATH_MAX && (vn->data = vfs_malloc(st[1]))) {
+            if (ext2_read(fs, ino, vn->data, 0, st[1]) == st[1]) { vn->size = st[1]; vn->cap = st[1]; }
+            else { free(vn->data); vn->data = 0; }
+        }
+        return;
+    }
     // its whole size, and what a word holds of it (2 GB less a byte, on a
     // 32-bit build): a bigger one is read where it is, a range at a time
     vn->e2size = ext2_size(fs, ino);
@@ -1292,10 +1359,10 @@ void vn_stat(struct vnode *vn, int *out, int n) {
         while (i < n) { out[i] = st[i]; ++i; }
         return;
     }
-    st[ST_TYPE] = vn->type == VN_DIR ? 1 : (vn->type == VN_RAMFILE ? 2 : 3);
-    st[ST_SIZE] = vn->type == VN_RAMFILE ? vn->size : 0;
+    st[ST_TYPE] = vn->type == VN_DIR ? 1 : vn->type == VN_RAMFILE ? 2 : vn->type == VN_SYMLINK ? 4 : 3;
+    st[ST_SIZE] = vn->type == VN_RAMFILE || vn->type == VN_SYMLINK ? vn->size : 0;
     // the size whole, two words of 32 bits: a disk's file past 2 GB
-    sz = vn->type == VN_RAMFILE ? VN_END(vn) : 0;
+    sz = vn->type == VN_RAMFILE ? VN_END(vn) : vn->type == VN_SYMLINK ? (c4off)vn->size : 0;
 #ifdef C4IX_LFS
     st[ST_SIZE_LO] = (int)(sz & 0xFFFFFFFFll); st[ST_SIZE_HI] = (int)(sz >> 32);
 #else
@@ -1306,12 +1373,13 @@ void vn_stat(struct vnode *vn, int *out, int n) {
     st[ST_INO] = vn->ino;
     st[ST_NLINK] = 1 + vn->nlinks;
     st[ST_MODE] = vn->type == VN_DIR ? 16877 : vn->type == VN_RAMFILE ? (st[ST_PROG] ? 33261 : 33188)
-                : vn->type == VN_PIPE ? 4534 : 8630;   // S_IFDIR|0755, S_IFREG|0755 or 0644, S_IFIFO|0666, S_IFCHR|0666
+                : vn->type == VN_SYMLINK ? 41471
+                : vn->type == VN_PIPE ? 4534 : 8630;   // S_IFDIR|0755, S_IFREG|0755 or 0644, S_IFLNK|0777, S_IFIFO|0666, S_IFCHR|0666
     st[ST_DEV] = (vn->type == VN_DIR && vn->hostname) ? 3
-               : (vn->type == VN_RAMFILE || vn->type == VN_DIR) ? 1 : vn->type == VN_HOSTFILE ? 2 : 0;
+               : (vn->type == VN_RAMFILE || vn->type == VN_DIR || vn->type == VN_SYMLINK) ? 1 : vn->type == VN_HOSTFILE ? 2 : 0;
     if (vn->e2) st[ST_DEV] = 4;
     // a mode of its own (a disk's file's, or chmod's): its bits, with the type's
-    if (vn->mode) st[ST_MODE] = (st[ST_MODE] & 61440) | (vn->mode & 4095);
+    if (vn->mode && vn->type != VN_SYMLINK) st[ST_MODE] = (st[ST_MODE] & 61440) | (vn->mode & 4095);
     if (n <= 0) n = 4;
     if (n > ST_WORDS) n = ST_WORDS;
     i = 0;
@@ -1325,6 +1393,120 @@ int vfs_stat(char *path, int *out, int n) {
     vn_stat(vn, out, n);
     sched_unlock();
     return 0;
+}
+
+// ---- symbolic links (docs/c4ix-files.md) ----
+//
+// A VN_SYMLINK holds its target, a path, as a RAM file holds its bytes
+// (data, size). The walk follows it (vfs_walk3). On a disk it is the
+// disk's too, a fast or slow ext2 symlink (ext2_symlink), and a disk's
+// links are read in whole when their directory is listed (e2_backed).
+
+// PATH's entry itself, a link not followed: lstat's record
+int vfs_lstat(char *path, int *out, int n) {
+    struct vnode *vn;
+    sched_lock();
+    if (!(vn = vn_res(vfs_walk3(path, 0, 0, 0, 0)))) { sched_unlock(); return -1; }
+    vn_stat(vn, out, n);
+    sched_unlock();
+    return 0;
+}
+
+// PATH, which must not be there, made a symbolic link to TARGET: on a disk,
+// the disk's first. 0, or -errno
+int vfs_symlink(char *target, char *path) {
+    struct vnode *vn, *d;
+    int tl, ino, e;
+    tl = 0;
+    while (target[tl]) ++tl;
+    if (!tl) return 0 - VE_NOENT;
+    if (tl >= PATH_MAX) return 0 - VE_NAMETOOLONG;
+    sched_lock();
+    if (vfs_walk3(path, 0, 0, 0, 0)) { sched_unlock(); return 0 - VE_EXIST; }
+    vfs_e2_nomake = 1;
+    vn = vfs_walk3(path, 1, 0, 0, &e);
+    vfs_e2_nomake = 0;
+    if (!vn) { sched_unlock(); return 0 - e; }
+    d = vn->parent;
+    e = 0;
+    if (d == vfs_procdir || d == vfs_devdir) e = VE_PERM;
+    else if (!(vn->data = vfs_malloc(tl))) e = VE_NOSPC;
+    else {
+        memcpy(vn->data, target, tl);
+        vn->size = tl;
+        vn->cap = tl;
+        if (d->e2) {
+            if ((ino = ext2_symlink(d->e2, d->e2ino, vn->name, target, tl))) { vn->e2 = d->e2; vn->e2ino = ino; }
+            else e = ext2_ro(d->e2) ? VE_ROFS : VE_NOSPC;
+            ext2_commit(d->e2);
+        }
+    }
+    if (e) {
+        vn_detach(vn);
+        if (vn->data) free(vn->data);
+        sl4b_free(vn_cache, (char *)vn);
+        sched_unlock();
+        return 0 - e;
+    }
+    vn->type = VN_SYMLINK;
+    sched_unlock();
+    return 0;
+}
+
+// the target of the link PATH names, LEN bytes at most, no 0 after: how
+// many, or -errno (EINVAL: not a link)
+int vfs_readlink(char *path, char *buf, int len) {
+    struct vnode *vn;
+    int n, e;
+    sched_lock();
+    if (!(vn = vfs_walk3(path, 0, 0, 0, &e))) { sched_unlock(); return 0 - e; }
+    if (vn->type != VN_SYMLINK) { sched_unlock(); return 0 - VE_INVAL; }
+    n = vn->size < len ? vn->size : len;
+    memcpy(buf, vn->data, n);
+    sched_unlock();
+    return n;
+}
+
+// The path from the task's "/" of what PATH names, every link followed and
+// every "." and ".." gone (realpath), into BUF, LEN bytes with the 0: its
+// length, or -errno (ERANGE: BUF is too small). Its names are counted up to
+// the root first, then written from the end back.
+int vfs_realpath(char *path, char *buf, int len) {
+    struct vnode *vn, *p, *top;
+    int k, j, n, e, depth;
+    sched_lock();
+    if (!(vn = vfs_walk3(path, 0, 0, 1, &e))) { sched_unlock(); return 0 - e; }
+    top = vfs_troot();
+    k = 0; depth = 0;
+    p = vn;
+    while (p != rootdir && p != top) {
+        if (!p->parent || p->parent == p || ++depth > PATH_MAX) { sched_unlock(); return 0 - VE_NOENT; }
+        n = 0;
+        while (p->name[n]) ++n;
+        k = k + 1 + n;
+        p = p->parent;
+    }
+    if (!k) {
+        if (len < 2) { sched_unlock(); return 0 - VE_RANGE; }
+        buf[0] = '/'; buf[1] = 0;
+        sched_unlock();
+        return 1;
+    }
+    if (k + 1 > len) { sched_unlock(); return 0 - VE_RANGE; }
+    buf[k] = 0;
+    j = k;
+    p = vn;
+    while (p != rootdir && p != top) {
+        n = 0;
+        while (p->name[n]) ++n;
+        j = j - n;
+        memcpy(buf + j, p->name, n);
+        --j;
+        buf[j] = '/';
+        p = p->parent;
+    }
+    sched_unlock();
+    return k;
 }
 
 // ---- links and truncation ----
@@ -1488,10 +1670,6 @@ char *vfs_fname(int i) {
 // takes that link's name; open descriptors, which point at the vnode,
 // never notice.
 
-// The errnos a rename says, negated (libc.h's numbers, which are Linux's)
-enum { VE_PERM = 1, VE_NOENT = 2, VE_BUSY = 16, VE_XDEV = 18, VE_NOTDIR = 20, VE_ISDIR = 21,
-       VE_INVAL = 22, VE_NOSPC = 28, VE_ROFS = 30, VE_NAMETOOLONG = 36, VE_NOTEMPTY = 39 };
-
 // May VN's entry go (an unlink, or a rename over it): 0, or an errno. A
 // directory must be empty and not open, a file's last name not open. A
 // disk's mount point is unmounted, not removed, and a RAM entry in a
@@ -1500,7 +1678,7 @@ enum { VE_PERM = 1, VE_NOENT = 2, VE_BUSY = 16, VE_XDEV = 18, VE_NOTDIR = 20, VE
 static int vn_unlinkable(struct vnode *vn) {
     if (vn == rootdir || !vn->parent) return VE_BUSY;
     if (vn->type == VN_DIR) { vfs_dirfill(vn); if (vn->child) return VE_NOTEMPTY; }
-    if (vn->type != VN_DIR && vn->type != VN_RAMFILE && vn->type != VN_LINK) return VE_PERM;
+    if (vn->type != VN_DIR && vn->type != VN_RAMFILE && vn->type != VN_LINK && vn->type != VN_SYMLINK) return VE_PERM;
     if (vn->e2 != vn->parent->e2 || (vn->e2 && vn->e2ino == 2)) return VE_BUSY;
     if ((vn->type == VN_DIR || (vn->type == VN_RAMFILE && !vn->nlinks)) && vn->refs > 0) return VE_BUSY;
     return 0;
@@ -1537,7 +1715,10 @@ static void vn_unlink_mem(struct vnode *vn) {
         return;
     }
     vn_detach(vn);
-    if (vn->type == VN_RAMFILE) {
+    if (vn->type == VN_SYMLINK) {
+        if (vn->data) free(vn->data);
+        sl4b_free(vn_cache, (char *)vn);
+    } else if (vn->type == VN_RAMFILE) {
         cache_out(vn);
         vn_unlazy(vn);
         if (vn->data) free(vn->data);
@@ -1605,7 +1786,7 @@ int vfs_rename(char *path, char *newpath) {
     r = 0;
     if (!vn) r = VE_NOENT;
     else if (vn == rootdir || vn == vfs_troot() || !vn->parent || vn == vfs_procdir || vn == vfs_devdir) r = VE_BUSY;
-    else if (vn->type != VN_RAMFILE && vn->type != VN_DIR && vn->type != VN_LINK) r = VE_PERM;
+    else if (vn->type != VN_RAMFILE && vn->type != VN_DIR && vn->type != VN_LINK && vn->type != VN_SYMLINK) r = VE_PERM;
     else if (slash && vn->type != VN_DIR) r = VE_NOTDIR;
     if (r) { sched_unlock(); return 0 - r; }
     // NEWPATH's directory
@@ -1668,7 +1849,7 @@ int vfs_rename(char *path, char *newpath) {
 struct vnode *vfs_mkdir(char *path) {
     struct vnode *vn;
     sched_lock();
-    if ((vn = vfs_walk(path, 0, 0))) { sched_unlock(); return 0; }  // exists
+    if ((vn = vfs_walk2(path, 0, 0))) { sched_unlock(); return 0; }  // exists (a link too, followed or not)
     vn = vfs_walk(path, 1, 1);
     sched_unlock();
     return vn;
@@ -1789,6 +1970,7 @@ static void e2_forget(struct vnode *dir) {
         nx = vn->next;
         if (vn->type == VN_DIR) e2_forget(vn);
         if (vn->type == VN_RAMFILE) { cache_out(vn); vn_unlazy(vn); if (vn->data) free(vn->data); }
+        if (vn->type == VN_SYMLINK && vn->data) free(vn->data);
         if (vn->hostname) free(vn->hostname);
         sl4b_free(vn_cache, (char *)vn);
         vn = nx;
@@ -1903,7 +2085,8 @@ int vfs_chmod(char *path, int mode) {
     return 0;
 }
 
-// Entry INDEX of DIR. Returns 1 if there was one, 0 past the end.
+// Entry INDEX of DIR. Returns 1 if there was one, 0 past the end. *ISDIR:
+// 1 a directory, 2 a symbolic link (whatever it names), else 0
 int vfs_direntry(struct vnode *dir, int index, char *name, int *isdir) {
     struct vnode *vn;
     int i;
@@ -1915,7 +2098,7 @@ int vfs_direntry(struct vnode *dir, int index, char *name, int *isdir) {
     while (vn) {
         if (i == index) {
             vfs_namecpy(name, vn->name);
-            *isdir = vfs_isdir(vn_res(vn));
+            *isdir = vn->type == VN_SYMLINK ? 2 : vfs_isdir(vn_res(vn));
             sched_unlock();
             return 1;
         }

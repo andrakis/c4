@@ -7,7 +7,11 @@
 // without it: its blocks are still a linear directory), fast and slow
 // symlinks (read, and made: ext2_symlink). No journal (ext3), no extents (ext4): a disk
 // with an incompatible feature is refused; with a read-only-compatible
-// one this does not know, it mounts read-only.
+// one this does not know, it mounts read-only. Extended attributes in a
+// block of their own (i_file_acl: Linux's, and what mke2fs -d copies from
+// the files it is given, an NFS share's system.nfs4_acl among them) are
+// kept as they are, not read; when their inode goes, the block goes too,
+// or its count of the inodes sharing it drops (ea_drop).
 //
 // Every change goes to the disk by the end of the operation that made it
 // (ext2_commit, which the VFS calls after each): a file's own blocks
@@ -271,6 +275,13 @@ static int i_ftype(char *ib) {
     m = i_mode(ib) & S_IFMT;
     return m == S_IFDIR ? 2 : m == S_IFLNK ? 7 : 1;
 }
+// the inode's block of extended attributes (i_file_acl), 0 for none
+static int i_eablk(char *ib) { return rd32(ib + 104); }
+// a fast symlink, its target in the block pointers: no blocks but its
+// attribute block, if it has one (Linux's ext2_inode_is_fast_symlink)
+static int fast_link(struct e2fs *fs, char *ib) {
+    return (i_mode(ib) & S_IFMT) == S_IFLNK && rd32(ib + 28) == (i_eablk(ib) ? fs->spb : 0);
+}
 
 // ---- allocation ----
 
@@ -480,7 +491,7 @@ static int ext2_read_via(struct e2fs *fs, int ino, char *ib, char *buf, c4off po
     c4off size;
     int done, lbn, off, n, b, run, b0;
     size = i_fsize(ib);
-    if ((i_mode(ib) & S_IFMT) == S_IFLNK && size < 60 && !rd32(ib + 28)) {
+    if (fast_link(fs, ib) && size < 60) {
         // a fast symlink: its target is in the block pointers
         if (pos >= size) return 0;
         if (len > size - pos) len = (int)(size - pos);
@@ -894,13 +905,29 @@ int ext2_symlink(struct e2fs *fs, int dir, char *name, char *target, int len) {
     if (iput(fs, ino, ib) < 0 || dir_add(fs, dir, name, ino, 7) < 0) { inode_drop(fs, ino); return 0; }
     return ino;
 }
-// an inode whose last link went: its blocks and itself freed
+// inode IB's attribute block let go, as the inode goes: freed, or where
+// other inodes share it (the same attributes), its count of them one less
+// (Linux's ext2_xattr_delete_inode). A block that is not one (no magic
+// 0xEA020000) is left alone: it may be another file's
+static void ea_drop(struct e2fs *fs, char *ib) {
+    char *p;
+    int b, refs;
+    if (!(b = i_eablk(ib)) || b < fs->first_data || b >= fs->blocks) return;
+    if (!(p = bget(fs, b)) || rd16(p) != 0 || rd16(p + 2) != 0xEA02) return;
+    refs = rd32(p + 4);
+    if (refs > 1) { wr32(p + 4, refs - 1); bput(fs, b); }
+    else bfree(fs, b);
+    wr32(ib + 104, 0);
+    wr32(ib + 28, rd32(ib + 28) - fs->spb);
+}
+// an inode whose last link went: its blocks, its attributes' and itself freed
 static void inode_drop(struct e2fs *fs, int ino) {
     char ib[256];
     int isdir;
     if (iget(fs, ino, ib) < 0) return;
     isdir = (i_mode(ib) & S_IFMT) == S_IFDIR;
-    if (!((i_mode(ib) & S_IFMT) == S_IFLNK && i_size(ib) < 60 && !rd32(ib + 28))) trunc_blocks(fs, ib, 0);
+    if (!(fast_link(fs, ib) && i_size(ib) < 60)) trunc_blocks(fs, ib, 0);
+    ea_drop(fs, ib);
     wr16(ib + 26, 0);
     wr32(ib + 20, e2_now(fs));                  // dtime
     iput(fs, ino, ib);
@@ -984,7 +1011,7 @@ int ext2_room(struct e2fs *fs, int ino, int bytes) {
     n = (bytes + fs->bsize - 1) / fs->bsize;
     need = n;
     if (n > E2_NDIR) need = need + 2 * (n / (fs->bsize / 4)) + 3;
-    have = rd32(ib + 28) / fs->spb;
+    have = rd32(ib + 28) / fs->spb - (i_eablk(ib) ? 1 : 0);
     return need - have <= rd32(fs->sb + 12);
 }
 void ext2_statfs(struct e2fs *fs, int *out) {
@@ -1199,7 +1226,9 @@ static void e2_check(struct e2fs *fs) {
         used = mode && i_links(ib) > 0 && !rd32(ib + 20);
         if (ino < fs->first_ino && ino != E2_ROOT) { ck_st[ino] = 3; if (ino != 7) used = 0; }
         else if (used) ck_st[ino] = (mode & S_IFMT) == S_IFDIR ? 2 : 1;
-        if (used && !((mode & S_IFMT) == S_IFLNK && !rd32(ib + 28))) {
+        // its attribute block: marked once, however many inodes share it
+        if (used && (b = i_eablk(ib)) && ck_valid(fs, b)) ck_bm[b >> 3] = ck_bm[b >> 3] | (1 << (b & 7));
+        if (used && !fast_link(fs, ib)) {
             ck_quiet = ino == 7;                 // resize_inode's blocks are the groups' kept ones
             on = 0; k = 0;
             while (k < 15) {

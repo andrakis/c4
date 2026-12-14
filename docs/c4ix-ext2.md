@@ -63,6 +63,17 @@ directories still are), symlinks fast and slow. No journal (that is
 ext3), no extents (ext4). Features C4IX does not know make it refuse
 the disk, or mount it read-only where they are read-only compatible.
 
+Extended attributes in a block of their own (an inode's `i_file_acl`)
+are kept, not read. Linux makes them, and `mke2fs -d` copies each
+file's own: on an NFS share, every file has a `system.nfs4_acl`. When
+the inode goes (unlink, rmdir, a rename over it), its attribute block
+is freed, or its count of the inodes that share it drops (ea_drop, as
+Linux's ext2_xattr_delete_inode). The check at mount marks the block
+used, and a fast symlink is one with no blocks but that one. Before
+2026-12-14 the block was left marked used when its inode went: e2fsck
+found "block bitmap differences" on every test-c4pc that Argus sent to
+talos, which runs it in helios's tree over NFS.
+
 - Read: the superblock and group descriptors at mount, an inode, its
   blocks, a directory's entries, a lookup.
 - Write: blocks and inodes allocated from the bitmaps (near the parent's

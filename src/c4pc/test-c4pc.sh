@@ -233,6 +233,12 @@ if [ -f $IMAGES/disk/c4ix-mkfs.c4r ] && command -v mke2fs > /dev/null && command
   rm -rf $W/e2 && mkdir -p $W/e2/src/docs
   head -c 1500000 /dev/urandom > $W/e2/src/docs/big.bin; echo hi > $W/e2/src/hi.txt
   mke2fs -q -t ext2 -b 4096 -d $W/e2/src $W/e2/disk.img 16M
+  # hi.txt (removed below) and docs/ given a block of extended attributes,
+  # as mke2fs -d gives every file on a share with ACLs (talos runs this in
+  # helios's tree over NFS: system.nfs4_acl)
+  head -c 200 /dev/zero | tr '\0' x > $W/e2/ea.val
+  for f in /hi.txt /docs; do debugfs -w -R "ea_set -f $W/e2/ea.val $f user.c4test" $W/e2/disk.img > /dev/null 2>&1; done
+  ea=$(debugfs -R "stat /hi.txt" $W/e2/disk.img 2> /dev/null | sed -n 's/^File ACL: \([0-9]*\).*/\1/p')
   truncate -s 24M $W/e2/new.img
   want=$(python3 -I -c "import zlib,sys; d=open(sys.argv[1],'rb').read(); print('%08x' % zlib.crc32(d))" $W/e2/src/docs/big.bin)
   printf 'mount hd0 /mnt/a\ncrc32 /mnt/a/docs/big.bin\nmkdir /mnt/a/made\ncp /mnt/a/docs/big.bin /mnt/a/made/copy.bin\nrm /mnt/a/hi.txt\nchmod 600 /mnt/a/made/copy.bin\numount /mnt/a\nmkfs hd1\nmount hd1 /mnt/b\nmkdir /mnt/b/home\necho made > /mnt/b/home/n.txt\nexit\n' > $W/e2/in.txt
@@ -241,7 +247,13 @@ if [ -f $IMAGES/disk/c4ix-mkfs.c4r ] && command -v mke2fs > /dev/null && command
   debugfs -R "dump /made/copy.bin $W/e2/copy.bin" $W/e2/disk.img 2> /dev/null
   cmp -s $W/e2/copy.bin $W/e2/src/docs/big.bin && ok "a file written to it, byte for byte (debugfs)" || bad "the file written to it"
   debugfs -R "stat /made/copy.bin" $W/e2/disk.img 2> /dev/null | grep -q "Mode:  0600" && ok "chmod kept in its inode" || bad "chmod"
-  e2fsck -fn $W/e2/disk.img > $W/e2/fsck1.txt 2>&1 && ok "e2fsck finds nothing wrong with it" || { bad "e2fsck on the written disk"; tail -4 $W/e2/fsck1.txt; }
+  e2fsck -fn $W/e2/disk.img > $W/e2/fsck1.txt 2>&1 && ok "e2fsck finds nothing wrong with it" || { bad "e2fsck on the written disk"; tail -8 $W/e2/fsck1.txt; }
+  if [ -n "$ea" ] && [ "$ea" != 0 ]; then
+    debugfs -R "testb $ea" $W/e2/disk.img 2> /dev/null | grep -q "not in use" && ok "rm: the file's block of extended attributes freed with it (block $ea)" || bad "rm left the file's block of extended attributes ($ea) in use"
+    debugfs -R "ea_get /docs user.c4test" $W/e2/disk.img 2> /dev/null | grep -q xxxx && ok "a directory written in keeps its extended attributes" || bad "the directory's extended attributes"
+  else
+    echo "  skip  extended attributes (debugfs has no ea_set)"
+  fi
   e2fsck -fn $W/e2/new.img > $W/e2/fsck2.txt 2>&1 && debugfs -R "cat /home/n.txt" $W/e2/new.img 2> /dev/null | grep -qx made &&
     ok "a disk mkfs made, written and left mounted at shutdown: clean, its file there" || { bad "the disk mkfs made"; tail -4 $W/e2/fsck2.txt; }
 else

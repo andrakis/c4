@@ -5,7 +5,7 @@
 # Run by test-c4pc.sh, or alone (make test-c4ix-links).
 #
 # The disk comes with Linux's own links: a fast one (its target in the
-# inode), a slow one (a block of its own), one to a directory, an absolute
+# inode; with a block of extended attributes, and removed at the end), a slow one (a block of its own), one to a directory, an absolute
 # one. C4IX reads through each, and ls -l shows them. Then C4IX makes its
 # own on the disk: fast and slow, to a directory (a file made through it),
 # a hard link, one naming nothing, a loop (refused with ELOOP, not hung);
@@ -45,6 +45,11 @@ run () {   # run BITS: the session, then the checks
   ln -s sub $W/src$bits/lndir
   ln -s /mnt/a/abs.txt $W/src$bits/lnabs
   mke2fs -q -t ext2 -b 1024 -d $W/src$bits $img 4M
+  # Linux's fast link given a block of extended attributes (as mke2fs -d
+  # copies a file's): its blocks are then that one, and it is still a fast
+  # link. Read through, then removed (rm lnfast below)
+  head -c 200 /dev/zero | tr '\0' x > $W/ea.val
+  debugfs -w -R "ea_set -f $W/ea.val /lnfast user.c4test" $img > /dev/null 2>&1
   printf '%s\n' 'mount hd0 /mnt/a' 'cd /mnt/a' \
     'echo == fast' 'cat lnfast' 'echo == slow' 'cat lnslow' 'echo == dir' 'cat lndir/d2.txt' \
     'echo == abs' 'cat lnabs' 'echo == ls' 'ls -l lnfast' \
@@ -57,7 +62,7 @@ run () {   # run BITS: the session, then the checks
     'mkdir cpsrc' 'ln -s ../file.txt cpsrc/up' 'cp -r cpsrc cpdst' 'echo == cp' 'cat cpdst/up' \
     'busybox ln -s file.txt bblink' 'echo == bbreadlink' 'busybox readlink bblink' \
     'echo == bbrealpath' 'busybox realpath mkdir/made.txt' 'echo == bbls' 'busybox ls -l bblink' \
-    'cd /tmp' 'ln -s /mnt/a/file.txt tl' 'echo == ram' 'cat tl' 'echo == ramls' 'ls -l tl' \
+    'rm lnfast' 'cd /tmp' 'ln -s /mnt/a/file.txt tl' 'echo == ram' 'cat tl' 'echo == ramls' 'ls -l tl' \
     'cd /' 'umount /mnt/a' 'mount hd0 /mnt/a' \
     'echo == again-fast' 'cat /mnt/a/mkfast2' 'echo == again-slow' 'cat /mnt/a/mkslow' \
     'echo == again-dir' 'cat /mnt/a/mkdir/made.txt' 'umount /mnt/a' 'exit' > $W/in$bits.txt
@@ -74,6 +79,7 @@ run () {   # run BITS: the session, then the checks
   [ "$(after $o dir)" = "dir here" ] && [ "$(after $o abs)" = "abs here" ] && ok "$b ... a link to a directory, and an absolute one" || bad "$b a link to a directory, an absolute one"
   after $o ls | grep -qE '^lrwxrwxrwx .* lnfast -> file\.txt$' && ok "$b ls -l: l, and NAME -> TARGET" || bad "$b ls -l of a link: $(after $o ls)"
   grep -qx testL-yes $o && grep -qx testL-no $o && grep -qx testh-none $o && ok "$b the shell's test -L and -h" || bad "$b test -L"
+  ! islink /lnfast && [ "$(dbg 'cat /file.txt')" = "file here" ] && ok "$b rm of Linux's fast link with a block of extended attributes: gone, its target kept" || bad "$b rm of a fast link with extended attributes"
   islink /mkfast2 && fast /mkfast2 file.txt && ok "$b ln -s: a fast link on the disk (debugfs), moved by mv" || bad "$b a fast link made, and moved"
   islink /mkslow && [ "$(dbg 'cat /mkslow')" = "$LONG" ] && ! dbg "stat /mkslow" | grep -q "Fast link" && ok "$b ... a slow one, its 72-byte target in a block" || bad "$b a slow link made"
   islink /mkdir && [ "$(dbg 'cat /sub/made.txt')" = through ] && ok "$b ... one to a directory, a file made through it" || bad "$b a file made through a link to a directory"

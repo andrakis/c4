@@ -1177,7 +1177,7 @@ C4SC_LEX_SWEEP := c4.c c4m.c c4l.c load-c4r.c $(SRCS)/c4th/c4th.c \
                   $(SRCS)/c4cc/asm-c4r.c $(SRCS)/c4dos/c4dos.c \
                   $(SRCS)/c4ix/vfs.c $(SRCS)/c4ix/sched.c \
                   $(SRCS)/c4or1k/cpu.c $(TESTS)/mandel.c $(TESTS)/tests.c \
-                  $(SRCS)/c4cc/c4cc.c
+                  $(SRCS)/c4cc/c4cc.c $(TESTS)/c4lc_octhex.c
 test-c4sc-lex: c4sc-host c4sp
 	./c4sc-host tokens $(TESTS)/c4lc_lex_sample.c > .c4sc_lex.txt
 	head -n -1 $(SRCS)/c4sp/tests/expected/c4lc-tokens.txt | cmp - .c4sc_lex.txt
@@ -1884,7 +1884,7 @@ C4FC_SPIKE := src/tests/hello.c src/c4fc/tests/spike1.c src/c4fc/tests/spike2.c 
 C4FC_LEX_SWEEP := c4.c c4m.c c4l.c load-c4r.c src/c4th/c4th.c \
                   src/c4cc/asm-c4r.c src/c4dos/c4dos.c src/c4ix/vfs.c \
                   src/c4ix/sched.c src/c4or1k/cpu.c src/tests/mandel.c \
-                  src/tests/tests.c
+                  src/tests/tests.c src/tests/c4lc_octhex.c
 
 # F3, the preprocessor sweep: <source>:<-I directory>. The twelve C4IX
 # modules are the bar the design named; the rest are there because a
@@ -2368,7 +2368,22 @@ c4tui-demo32.c4r: $(LC32_BIN) $(C4LC_LISP) src/c4tui/c4tui.c src/c4tui/demo.c
 	$(call lc32,-R) -O -conforming -P -I src/c4tui \
 		src/c4tui/demo.c $@ > /dev/null
 
-test-c4tui: $(C4M) c4tui-demo.c4r c4tui-demo32.c4r
+# The widgets an installer's screens are made of (check list, marks, a
+# choice, a progress bar, wrapped text), and the same program on C4IX:
+# -D TUI_C4IX has c4tui.c take its terminal from c4tui-ix.c (the console's
+# raw keys, a pty's termios, one write a frame)
+c4tui-widgets.c4r: $(LC64_BIN) $(C4LC_LISP) src/c4tui/c4tui.c src/c4tui/widgets.c
+	$(call lc64,) -O -conforming -P -I src/c4tui \
+		src/c4tui/widgets.c $@ > /dev/null
+c4tui-widgets32.c4r: $(LC32_BIN) $(C4LC_LISP) src/c4tui/c4tui.c src/c4tui/widgets.c
+	$(call lc32,-R) -O -conforming -P -I src/c4tui \
+		src/c4tui/widgets.c $@ > /dev/null
+c4ix-tuiwidgets.c4r: $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) libc4ix.c4l src/c4tui/c4tui.c src/c4tui/c4tui-ix.c src/c4tui/widgets.c
+	$(call lc64,) -O -c -D TUI_C4IX -I $(C4IX_SRC)/include -I src/c4tui src/c4tui/widgets.c .c4ix_u_tuiwidgets.c4o > /dev/null
+	$(C4RLINK) .c4ix_u_tuiwidgets.c4o libc4ix.c4l -o $@
+	rm -f .c4ix_u_tuiwidgets.pp.c .c4ix_u_tuiwidgets.c4o
+
+test-c4tui: $(C4M) c4tui-demo.c4r c4tui-demo32.c4r c4tui-widgets.c4r c4tui-widgets32.c4r c4ix.c4r c4ix-tuiwidgets.c4r
 	printf '\033OQ\r\033' > .c4tui_keys
 	$(C4M) load-c4r.c -- c4tui-demo.c4r < .c4tui_keys | cmp - src/c4tui/tests/expected/demo.txt
 	# The same program on the breadboard, byte for byte -- the library
@@ -2376,6 +2391,13 @@ test-c4tui: $(C4M) c4tui-demo.c4r c4tui-demo32.c4r
 	node src/c4bb/sim/cli.js c4tui-demo32.c4r < .c4tui_keys | cmp - src/c4tui/tests/expected/demo.txt
 	# and the flush really is incremental
 	$(C4M) load-c4r.c -- c4tui-demo.c4r < .c4tui_keys | awk 'NR==2 { exit !(length($$0) < 600) }'
+	@# the widgets: ticks, groups folded and opened, marks, a choice, a bar
+	printf '\033[B \033[B \033[B\033[B \033[B\033[B \033[B\033[C\033[B \033[A\033[A\033[A\033[A\033[A \t\033[C\tV\033[BD\033[B P\033' > .c4tui_keys
+	$(C4M) load-c4r.c -- c4tui-widgets.c4r < .c4tui_keys | cmp - src/c4tui/tests/expected/widgets.txt
+	node src/c4bb/sim/cli.js c4tui-widgets32.c4r < .c4tui_keys | cmp - src/c4tui/tests/expected/widgets.txt
+	@# ... and on C4IX, the keys given (-k: a test has no tty to type at)
+	$(C4M) load-c4r.c -- c4ix.c4r c4ix-tuiwidgets.c4r -k '^[B ^[B ^[B^[B ^[B^[B ^[B^[C^[B ^[A^[A^[A^[A^[A ~^[C~V^[BD^[B P^' < /dev/null | \
+	  sed -n '/^c4tui widgets: begin/,/^c4tui widgets: end/p' | cmp - src/c4tui/tests/expected/widgets-ix.txt
 	rm -f .c4tui_keys
 	@echo "test-c4tui: OK"
 
@@ -3512,14 +3534,16 @@ pkg-repo: c4ix-pkgs
 # account: rrsync) -- the new packages first, then INDEX.sig and INDEX, then
 # what no INDEX names taken away -- so that a reader never sees an INDEX
 # naming a package not there yet. Only on the user's word, as a push is.
+# only that key is offered (IdentitiesOnly): another the agent or ssh_config
+# offers first, such as the git mirror's, could log in to something else
 PKG_SSH ?= $(HOME)/.ssh/c4pkgs_lodestar
 pkg-publish: c4ix-pkgs
 	@[ -n "$(DEST)" ] || { echo "pkg-publish: DEST=USER@HOST:"; exit 1; }
 	@[ -n "$(PKG_SIGN)" ] && [ -f .c4pc/pkgs-public/INDEX.sig ] || { echo "pkg-publish: the INDEX is not signed (PKG_SIGN)"; exit 1; }
 	python3 -I tools/test-mkpkg.py $(PKG_ARGS) | tail -3
-	rsync -a -e 'ssh -i $(PKG_SSH)' --exclude /INDEX --exclude /INDEX.sig .c4pc/pkgs-public/ $(DEST)
-	rsync -a -e 'ssh -i $(PKG_SSH)' .c4pc/pkgs-public/INDEX.sig .c4pc/pkgs-public/INDEX $(DEST)
-	rsync -a -e 'ssh -i $(PKG_SSH)' --delete .c4pc/pkgs-public/ $(DEST)
+	rsync -a -e 'ssh -i $(PKG_SSH) -o IdentitiesOnly=yes' --exclude /INDEX --exclude /INDEX.sig .c4pc/pkgs-public/ $(DEST)
+	rsync -a -e 'ssh -i $(PKG_SSH) -o IdentitiesOnly=yes' .c4pc/pkgs-public/INDEX.sig .c4pc/pkgs-public/INDEX $(DEST)
+	rsync -a -e 'ssh -i $(PKG_SSH) -o IdentitiesOnly=yes' --delete .c4pc/pkgs-public/ $(DEST)
 	@echo "pkg-publish: $(DEST) has $$(grep -c '^name: ' .c4pc/pkgs-public/INDEX) packages"
 .PHONY: c4ix-pkgs test-pkgs-build test-pkg test-pkg-net pkg-repo pkg-publish
 c4pc.elf: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_SRC)/pc/pc.c $(C4PC_SRC)/pc/screen.c $(C4PC_SRC)/pc/sb16.c $(C4PC_SRC)/pc/hda.c $(C4PC_SRC)/pc/es137x.c $(C4PC_SRC)/pc/e1000.c $(C4PC_SRC)/pc/store.c $(C4PC_SRC)/pc/ata.c $(C4PC_SRC)/pc/acpi.c $(C4PC_SRC)/pc/ap.c $(C4PC_SRC)/pc/vmware.c $(C4PC_SRC)/pc/vbox.c $(C4PC_SRC)/pc/hv.c $(C4PC_SRC)/pc/aptramp.S $(C4PC_SRC)/pc/libc.c \
@@ -3565,7 +3589,8 @@ DB_SRCS := third_party/dropbear/FILES third_party/dropbear/localoptions.h third_
 # ... and OpenSSH's sftp-server's (S7)
 SFTP_SRCS := third_party/openssh/FILES $(shell find third_party/openssh -name "*.[ch]")
 .c4pc/disk64.tar: c4ix.c4r c4sc.c4r c4cc cpp.c4r c4ke.c4r $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) $(C4PC_SRC)/disk64.sh $(C4PC_D64_SRCS) $(DB_SRCS) tools/db-build.sh \
-                  $(SFTP_SRCS) tools/sftp-build.sh $(wildcard ports/*/c4-images.sh ports/*/*.[ch])
+                  $(SFTP_SRCS) tools/sftp-build.sh $(wildcard ports/*/c4-images.sh ports/*/*.[ch]) \
+                  third_party/busybox/FILES $(wildcard third_party/busybox/*/*.[ch] third_party/busybox/*/*/*.[ch])
 	bash $(C4PC_SRC)/disk64.sh
 	tar --format=ustar --sort=name -C .c4pc/disk64 -cf $@ .
 
@@ -3579,7 +3604,7 @@ C4PC.COM: $(C4PC_SRC)/dos/start.S $(C4PC_SRC)/dos/c4pcload.c $(C4PC_SRC)/dos/com
 # C4IX's programs this tree has that a C4PC_IMAGES built from another may
 # not (mount, umount, df, cp: the CD's), built as build-images.sh builds
 # them, and laid on the boot disk over its own, named in its manifest's BIN_ALL
-C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot install cc nice pin hostcp top vm detach eject ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter
+C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot install cc nice pin hostcp top vm detach eject ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter ln ls touch sntp mkfifo
 # vmd is vm under another name (its argv[0]: autostart)
 .c4pc/bin/c4ix-vmd.c4r: .c4pc/bin/c4ix-vm.c4r
 	cp $< $@
@@ -3841,6 +3866,40 @@ PHONY += test-c4pc-sftp
 test-c4ix-mv: c4pc-host c4bb-images
 	bash $(C4PC_SRC)/test-c4ix-mv.sh
 PHONY += test-c4ix-mv
+# symbolic links (test-c4ix-links.sh, which test-c4pc runs too;
+# docs/c4ix-files.md): on an ext2 disk with Linux's own links and in the RAM,
+# at 32 bits and 64; ln, ls -l, cp, rm, Busybox's ln/readlink/realpath;
+# debugfs and e2fsck check the disk
+test-c4ix-links: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-links.sh
+PHONY += test-c4ix-links
+# file times and the date set (test-c4ix-times.sh, which test-c4pc runs too;
+# docs/c4ix-files.md F2): a Linux-dated disk, touch, ls -l, date -s, 32 and
+# 64 bits; debugfs and e2fsck check the disk. SNTP is test-c4pc-outside's
+test-c4ix-times: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-times.sh
+PHONY += test-c4ix-times
+# modes and owners, stored and said (test-c4ix-modes.sh, which test-c4pc
+# runs too; docs/c4ix-files.md F3): umask, chmod's twelve bits, chown, on a
+# disk and in the RAM, 32 and 64 bits; debugfs and e2fsck check the disk
+test-c4ix-modes: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-modes.sh
+PHONY += test-c4ix-modes
+# FIFOs (test-c4ix-fifo.sh, which test-c4pc runs too; docs/c4ix-files.md F6):
+# a reader and a writer through one, on a disk and in the RAM, 32 and 64 bits
+test-c4ix-fifo: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-fifo.sh
+PHONY += test-c4ix-fifo
+# locks (test-c4ix-locks.sh, which test-c4pc runs too; docs/c4ix-files.md
+# F7): Busybox's flock, one holder and one in its way, 32 and 64 bits
+test-c4ix-locks: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-locks.sh
+PHONY += test-c4ix-locks
+# /proc/N (test-c4ix-procpid.sh, which test-c4pc runs too; docs/c4ix-files.md
+# F8): ls /proc, /proc/self, Busybox's ps, pgrep, pidof and pkill, 32 and 64 bits
+test-c4ix-procpid: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-procpid.sh
+PHONY += test-c4ix-procpid
 
 # test-vt (docs/c4ix-terminal.md): one script of escape sequences
 # (src/tests/vt/script.mjs), every one the c4ix terminfo entry names, fed to
@@ -4067,7 +4126,7 @@ C4IX_PROGS := c4ix-hello.c4r c4ix-uhello.c4r c4ix-echo.c4r c4ix-wc.c4r \
               c4ix-spin.c4r c4ix-pin.c4r c4ix-nice.c4r c4ix-fmt.c4r c4ix-gui.c4r c4ix-desktop.c4r \
               c4ix-b4ke.c4r c4ix-cc.c4r c4ix-dmesg.c4r c4ix-free.c4r c4ix-mount.c4r c4ix-umount.c4r \
               c4ix-df.c4r c4ix-cp.c4r c4ix-mkfs.c4r c4ix-chmod.c4r \
-              c4ix-shutdown.c4r c4ix-reboot.c4r c4ix-install.c4r c4ix-hostname.c4r c4ix-stty.c4r $(C4IX_ARC_PROGS)
+              c4ix-shutdown.c4r c4ix-reboot.c4r c4ix-install.c4r c4ix-hostname.c4r c4ix-stty.c4r c4ix-ln.c4r c4ix-touch.c4r c4ix-sntp.c4r c4ix-mkfifo.c4r $(C4IX_ARC_PROGS)
 # test-c4pc64.sh's (c4pc64-test-deps, above): the programs, and the
 # library ls loads beside them
 c4pc64-progs: $(C4IX_PROGS) libc4ix.c4s
@@ -4267,7 +4326,7 @@ test-c4lc-opassign: $(LC32_BIN) c4rlink32 libc-bare-objs
 PHONY += test-c4lc-opassign
 
 test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.c4r \
-           $(LC32_BIN) c4m32 c4rlink32 $(C4RDUMP) c4mp $(FW_C4R)
+           $(LC32_BIN) $(LC64_BIN) c4m32 c4rlink32 $(C4RDUMP) c4mp $(FW_C4R)
 	./c4sp src/c4sp/lisp/c4lc-tokens.lisp src/tests/c4lc_lex_sample.c | cmp - src/c4sp/tests/expected/c4lc-tokens.txt
 	./c4m load-c4r.c -- c4sp.c4r src/c4sp/lisp/c4lc-tokens.lisp src/tests/c4lc_lex_sample.c | cmp - src/c4sp/tests/expected/c4lc-tokens.txt
 	./c4sp src/c4sp/lisp/c4lc-tokens.lisp -count src/c4cc/c4cc.c | grep -q "^tokens [0-9]"
@@ -4383,8 +4442,9 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	# L10: -conforming escapes. The token golden is the tight check --
 	# it pins the lexer directly instead of a program's output. Then
 	# the runtime oracle, and then the SAME source WITHOUT the flag,
-	# which must still print the c4cc quirks: an opt-in flag that is
-	# always on is not opt-in, and nothing else would catch that.
+	# which must still print the c4cc quirks (\t 8, \r 10, \a a): an
+	# opt-in flag that is always on is not opt-in, and nothing else would
+	# catch that. Its octal and hex are C's in both (c4lc-design 14.20).
 	./c4sp src/c4sp/lisp/c4lc-tokens.lisp -conforming $(TESTS)/c4lc_lex_sample.c \
 		| cmp - src/c4sp/tests/expected/c4lc-tokens-conforming.txt
 	./c4sp src/c4sp/lisp/c4lc.lisp -conforming $(TESTS)/c4lc_esc.c .c4lc_b.c4r > /dev/null
@@ -4393,6 +4453,21 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-esc.txt
 	./c4sp src/c4sp/lisp/c4lc.lisp -O $(TESTS)/c4lc_esc.c .c4lc_b.c4r > /dev/null
 	./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-esc-quirks.txt
+	# Octal and hex escapes with and without -conforming (c4lc-design
+	# 14.20): C4IX's cc never passes the flag, and "\033[" was a NUL and
+	# then "33" there (raycast's colours). One to three octal digits, \0
+	# before a digit, \x in either case, run on or stopped, in strings,
+	# characters and an initializer. gcc's answers, the same at 32 and 64
+	# bits, from c4lc interpreted, compiled (c4sc-host) and at 32 bits
+	@for fl in "" "-O" "-conforming" "-O -conforming"; do \
+	   ./c4sp src/c4sp/lisp/c4lc.lisp $$fl $(TESTS)/c4lc_octhex.c .c4lc_b.c4r > /dev/null || exit 1; \
+	   ./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-octhex.txt || exit 1; \
+	   $(call lc64,) $$fl $(TESTS)/c4lc_octhex.c .c4lc_b.c4r > /dev/null || exit 1; \
+	   ./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-octhex.txt || exit 1; \
+	   $(call lc32,) $$fl $(TESTS)/c4lc_octhex.c .c4lc_b.c4r > /dev/null || exit 1; \
+	   ./c4m32 load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-octhex.txt || exit 1; \
+	   echo "  octal and hex escapes ok, gcc's answers at 32 and 64 bits: c4lc $$fl"; \
+	 done
 	# L8: object mode. -c leaves undefined prototypes as SYMBOL-typed
 	# patches with extern symbol entries for c4rlink. c4lc objects link
 	# with c4cc objects in either direction; an L7 struct program built

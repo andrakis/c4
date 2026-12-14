@@ -1,22 +1,85 @@
 // C4IX userland: ls. Asks the kernel for one directory entry at a
 // time, since the directory tree is kernel memory. Directories are
-// marked with a trailing '/'.
+// marked with a trailing '/', symbolic links with '@'.
 //
-// ls [PATH...]: the files named first, then each directory named, under
-// its name when there are several -- the shell expands ls *.c into the
-// names, as sh does.
+// ls [-l] [PATH...]: the files named first, then each directory named,
+// under its name when there are several -- the shell expands ls *.c into
+// the names, as sh does. -l: a line each, its type and mode, names, its
+// owner and group (their numbers: F3, docs/c4ix-files.md), size,
+// when it last changed (UTC: "Dec 13 14:02", or the year for a date more
+// than six months from now; "-" where it is not known), and for a
+// symbolic link the path it holds (NAME -> TARGET). A symbolic
+// link named on the line is listed as the directory or file it names, as
+// ls does, unless -l: then it is the link.
 
 #include "c4ix_user.h"
 
+static int longf;
+static int now;              // the date, for -l's: 0 with none
+static char *mons[12] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+
+// V's two digits at O, the first PAD where V < 10: past them
+static char *two(char *o, int v, int pad) {
+    o[0] = v < 10 ? pad : '0' + v / 10;
+    o[1] = '0' + v % 10;
+    return o + 2;
+}
+// ls -l's date of S into OUT (13 bytes): "Dec 13 14:02", "Dec 13  2025"
+static void datestr(int s, char *out) {
+    int f[7], d;
+    char *o;
+    if (!s) { ustrcpy(out, "           -"); return; }
+    ucivil(s, f);
+    d = now - s;
+    o = ustrcpy(out, mons[f[1] - 1]) - 1;
+    *o++ = ' ';
+    o = two(o, f[2], ' ');
+    *o++ = ' ';
+    if (now && d < 15724800 && d > 0 - 15724800) { o = two(o, f[3], '0'); *o++ = ':'; o = two(o, f[4], '0'); }
+    else { *o++ = ' '; o = two(o, f[0] / 100, '0'); o = two(o, f[0] % 100, '0'); }
+    *o = 0;
+}
+
+// MODE's ten letters, ls -l's: the type, then rwx three times
+static void modestr(int mode, char *s) {
+    int t, i;
+    char *rwx;
+    t = mode & 61440;
+    s[0] = t == 16384 ? 'd' : t == 40960 ? 'l' : t == 4096 ? 'p' : t == 8192 ? 'c' : t == 24576 ? 'b' : '-';
+    rwx = "rwxrwxrwx";
+    i = 0;
+    while (i < 9) { s[1 + i] = (mode & (256 >> i)) ? rwx[i] : '-'; ++i; }
+    // setuid, setgid and sticky, over the execute letters as ls shows them
+    if (mode & 2048) s[3] = (mode & 64) ? 's' : 'S';
+    if (mode & 1024) s[6] = (mode & 8) ? 's' : 'S';
+    if (mode & 512) s[9] = (mode & 1) ? 't' : 'T';
+    s[10] = 0;
+}
+
+// a line of ls -l for PATH, shown as NAME
+static void ls_long(char *path, char *name) {
+    char m[12], t[256], d[24];
+    int st[ST_WORDS], n;
+    if (ulstat2(path, st, ST_WORDS) < 0) { uprintf("ls: %s: no such file or directory\n", path); return; }
+    modestr(st[ST_MODE], m);
+    datestr(st[ST_WTIME], d);
+    uprintf("%s %3d %-5d %-5d %9d %s %s", m, st[ST_NLINK], st[ST_UID], st[ST_GID], st[ST_SIZE], d, name);
+    if (st[ST_TYPE] == 4 && (n = ureadlink(path, t, 255)) >= 0) { t[n] = 0; uprintf(" -> %s", t); }
+    uprintf("\n");
+}
+
 static void ls_dir(char *path, char *shown) {
     char name[64];             // VN_NAME_MAX
-    char cwd[128];
+    char cwd[128], full[256];
     int i, kind, n;
 
     n = 0;
     i = 0;
-    while ((kind = ureaddir(path, i, name)) >= 0) {
-        uprintf("%s%s\n", name, kind ? "/" : "");
+    while ((kind = ureaddir(path, i | UREADDIR_KINDS, name)) >= 0) {
+        if (longf) {
+            if (upathjoin(full, 256, path, name) < 0) uprintf("%s\n", name);
+            else ls_long(full, name);
+        } else uprintf("%s%s\n", name, kind == 1 ? "/" : kind == 2 ? "@" : "");
         ++n;
         ++i;
     }
@@ -27,20 +90,39 @@ static void ls_dir(char *path, char *shown) {
     }
 }
 
-int main(int argc, char **argv) {
-    int k, st[4], many;
+// a directory ls lists inside, not as a line of its own (with -l, a link
+// to one is a line)
+static int listed_inside(char *p) {
+    int st[4];
+    if (longf && ulstat2(p, st, 1) == 0 && st[0] == 4) return 0;
+    return ustat(p, st) == 0 && st[0] == 1;
+}
 
-    if (argc < 2) { ls_dir(".", 0); return 0; }
-    k = 1;
+int main(int argc, char **argv) {
+    int k, st[4], many, a, ts[2];
+
+    a = 1;
+    longf = 0;
+    now = uclock(0, ts) < 0 ? 0 : ts[0];
+    while (a < argc && argv[a][0] == '-' && argv[a][1]) {
+        if (!ustrcmp(argv[a], "-l")) longf = 1;
+        else { ufprintf(STDERR, "usage: ls [-l] [PATH...]\n"); return 1; }
+        ++a;
+    }
+    if (argc - a < 1) { ls_dir(".", 0); return 0; }
+    k = a;
     while (k < argc) {
-        if (ustat(argv[k], st) < 0) uprintf("ls: %s: no such file or directory\n", argv[k]);
-        else if (st[0] != 1) uprintf("%s\n", argv[k]);
+        if (ulstat2(argv[k], st, 1) < 0) uprintf("ls: %s: no such file or directory\n", argv[k]);
+        else if (!listed_inside(argv[k])) {
+            if (longf) ls_long(argv[k], argv[k]);
+            else uprintf("%s\n", argv[k]);
+        }
         ++k;
     }
-    many = argc > 2;
-    k = 1;
+    many = argc - a > 1;
+    k = a;
     while (k < argc) {
-        if (ustat(argv[k], st) == 0 && st[0] == 1) {
+        if (listed_inside(argv[k])) {
             if (many) uprintf("%s:\n", argv[k]);
             ls_dir(argv[k], argv[k]);
         }

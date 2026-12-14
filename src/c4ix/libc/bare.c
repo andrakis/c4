@@ -490,6 +490,7 @@ int ustat2(char *path, int *out, int n) {
 int ureaddir(char *path, int index, char *name) {
     int fd, n, at, k, len, dir, i;
     char *b;
+    index = index & 0x3FFFFFFF;          // sys.h RD_KINDS off: no links here, a 1 or a 0 as before
     if ((fd = uopen(dir_list(path), 0)) < 0) return 0 - 1;
     b = fd_buf[fd];
     n = fd_len[fd];
@@ -574,6 +575,19 @@ int upipe(int *fds) { return 0 - 1; }
 int uexecve(char *path, char **argv, char **envp) { return 0 - 1; }
 int uwaitpid(int pid, int *st, int opts) { return 0 - 1; }
 int ulink(char *path, char *newpath) { return 0 - 1; }
+// no symbolic links on the bare machine: a path's record is its own
+int usymlink(char *target, char *path) { return 0 - 1; }       // EPERM
+int ulstat2(char *path, int *out, int n) { return ustat2(path, out, n); }
+int urealpath(char *path, char *buf, int len) { return 0 - 38; }   // ENOSYS
+// no times kept on the bare machine: accepted, and nothing changed
+int uutime(char *path, int *tv, int flags) { return 0; }
+// no modes kept on the bare machine (F3): open and mkdir as they are
+int uopen3(char *path, int flags, int mode) { return uopen(path, flags); }
+int umkdir2(char *path, int mode) { return umkdir(path); }
+// ... nor modes and owners to change (libarc's tar sets them where it can)
+int uchmod(char *path, int mode) { return 0; }
+int umkfifo(char *path, int mode) { return 0 - 1; }     // no FIFOs (F6)
+int uchown(char *path, int uid, int gid, int flags) { return 0; }
 int uftruncate(int fd, int len) { return 0 - 1; }
 int vfork() { return 0 - 1; }
 int ufork() { return 0 - 38; }   // ENOSYS: no MMU

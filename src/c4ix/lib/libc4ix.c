@@ -50,6 +50,11 @@ static int __c4ix_syscall(int num, int a, int b, int c) {
 // ... and for libc's sources, which call the network's syscalls through
 // it (src/c4ix/libc/net.c)
 int __c4ix_sys(int num, int a, int b, int c) { return __c4ix_syscall(num, a, b, c); }
+// ... with a fourth argument, args[3] to sys_dispatch (SYS_CHOWN's flags)
+static int __c4ix_syscall4(int num, int a, int b, int c, int d) {
+    if (!uva_ready) libc4ix_ready();
+    return __c4_opcode(d, c, b, a, num);
+}
 
 // write's -1 as errno: libc's hook where libc is linked (unix.c names it
 // from a constructor), so that a full socket or terminal with O_NONBLOCK says
@@ -163,6 +168,78 @@ int ulseek64(int fd, int *pos, int whence) { return __c4ix_syscall(SYS_LSEEK64, 
 int ustat2(char *path, int *out, int n) { return __c4ix_syscall(SYS_STAT, (int)path, (int)out, n); }
 int ufstat(int fd, int *out, int n)   { return __c4ix_syscall(SYS_FSTAT, fd, (int)out, n); }
 int ulink(char *path, char *np)       { return __c4ix_syscall(SYS_LINK, (int)path, (int)np, 0); }
+int usymlink(char *target, char *path) { return __c4ix_syscall(SYS_SYMLINK, (int)target, (int)path, 0); }
+int ulstat2(char *path, int *out, int n) { return __c4ix_syscall(SYS_LSTAT, (int)path, (int)out, n); }
+int ureadlink(char *path, char *buf, int len) { return __c4ix_syscall(SYS_READLINK, (int)path, (int)buf, len); }
+int urealpath(char *path, char *buf, int len) { return __c4ix_syscall(SYS_REALPATH, (int)path, (int)buf, len); }
+int uutime(char *path, int *tv, int flags) { return __c4ix_syscall(SYS_UTIME, (int)path, (int)tv, flags); }
+int uclockset(int *ts)                { return __c4ix_syscall(SYS_CLOCK, 2, (int)ts, 0); }
+int uopen3(char *path, int flags, int mode) { return __c4ix_syscall(SYS_OPEN, (int)path, flags, mode); }
+int umkdir2(char *path, int mode)      { return __c4ix_syscall(SYS_MKDIR, (int)path, mode, 0); }
+int uumask(int mask)                   { return __c4ix_syscall(SYS_UMASK, mask, 0, 0); }
+int uchmod(char *path, int mode)       { return __c4ix_syscall(253, (int)path, mode, 0); }      // SYS_CHMOD
+int ufchmod(int fd, int mode)          { return __c4ix_syscall(253, fd, mode, 1); }
+int uchown(char *path, int uid, int gid, int flags) { return __c4ix_syscall4(SYS_CHOWN, (int)path, uid, gid, flags); }
+int ufdpath(int fd, char *buf, int len) { return __c4ix_syscall(SYS_FDPATH, fd, (int)buf, len); }
+int umkfifo(char *path, int mode)      { return __c4ix_syscall(SYS_MKNOD, (int)path, 4096 | (mode & 4095), 0); }
+
+// ---- the calendar (UTC: C4IX keeps no time zone) ----
+// days to the date and back, H. Hinnant's civil_from_days and
+// days_from_civil, in unsigned seconds (to 2106)
+void ucivil(int s, int *f) {
+    int d, sec, z, era, doe, yoe, y, doy, mp;
+    d = (int)((unsigned)s / 86400);
+    sec = (int)((unsigned)s % 86400);
+    z = d + 719468;
+    era = z / 146097;
+    doe = z - era * 146097;
+    yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    y = yoe + era * 400;
+    doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    mp = (5 * doy + 2) / 153;
+    f[2] = doy - (153 * mp + 2) / 5 + 1;
+    f[1] = mp < 10 ? mp + 3 : mp - 9;
+    f[0] = f[1] <= 2 ? y + 1 : y;
+    f[3] = sec / 3600; f[4] = sec / 60 % 60; f[5] = sec % 60;
+    f[6] = (d + 4) % 7;
+}
+static int udays(int y, int m, int d) {
+    int era, yoe, doy, doe;
+    if (m <= 2) --y;
+    era = y / 400;
+    yoe = y - era * 400;
+    doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + d - 1;
+    doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + doe - 719468;
+}
+// N digits of S into *V: the text after them, or 0
+static char *udate_num(char *s, int n, int *v) {
+    *v = 0;
+    while (n > 0) {
+        if (*s < '0' || *s > '9') return 0;
+        *v = *v * 10 + *s - '0';
+        ++s; --n;
+    }
+    return s;
+}
+int uparsedate(char *s) {
+    int y, mo, d, h, mi, se, v;
+    if (*s == '@') {
+        ++s; v = 0;
+        if (!*s) return 0 - 1;
+        while (*s >= '0' && *s <= '9') { v = v * 10 + *s - '0'; ++s; }
+        return *s ? 0 - 1 : v;
+    }
+    h = 0; mi = 0; se = 0;
+    if (!(s = udate_num(s, 4, &y)) || *s++ != '-' || !(s = udate_num(s, 2, &mo)) || *s++ != '-' || !(s = udate_num(s, 2, &d))) return 0 - 1;
+    if (*s == ' ' || *s == 'T') {
+        ++s;
+        if (!(s = udate_num(s, 2, &h)) || *s++ != ':' || !(s = udate_num(s, 2, &mi))) return 0 - 1;
+        if (*s == ':') { ++s; if (!(s = udate_num(s, 2, &se))) return 0 - 1; }
+    }
+    if (*s || y < 1970 || mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || se > 60) return 0 - 1;
+    return udays(y, mo, d) * 86400 + h * 3600 + mi * 60 + se;
+}
 int uftruncate(int fd, int len)       { return __c4ix_syscall(SYS_FTRUNCATE, fd, len, 0); }
 char **uenviron()                     { return (char **)__c4ix_syscall(SYS_ENVIRON, 0, 0, 0); }
 int uenviron_set(char **env)          { return __c4ix_syscall(SYS_ENVIRON, 1, (int)env, 0); }

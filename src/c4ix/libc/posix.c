@@ -314,7 +314,26 @@ int nanosleep(struct timespec *req, struct timespec *rem) {
 }
 
 // The machine has no clock to set
-int settimeofday(struct timeval *tv, struct timezone *tz) { errno = EPERM; return -1; }
+// the date set (the kernel's SYS_CLOCK 2: date -s, sntp): CLOCK_REALTIME only
+int clock_settime(clockid_t id, struct timespec *tp) {
+    int ts[2];
+    if ((id != CLOCK_REALTIME) || !tp || tp->tv_nsec < 0 || tp->tv_nsec > 999999999) { errno = EINVAL; return -1; }
+    ts[0] = (int)tp->tv_sec; ts[1] = (int)tp->tv_nsec;
+    if (__c4ix_sys(279, 2, (int)ts, 0) < 0) { errno = EINVAL; return -1; }
+    return 0;
+}
+int settimeofday(struct timeval *tv, struct timezone *tz) {
+    struct timespec ts;
+    if (!tv) return 0;
+    ts.tv_sec = tv->tv_sec; ts.tv_nsec = tv->tv_usec * 1000;
+    return clock_settime(CLOCK_REALTIME, &ts);
+}
+int stime(time_t *t) {
+    struct timespec ts;
+    if (!t) { errno = EFAULT; return -1; }
+    ts.tv_sec = *t; ts.tv_nsec = 0;
+    return clock_settime(CLOCK_REALTIME, &ts);
+}
 
 // ---- terminals: pseudo-terminals, and the kernel's termios on them ----
 //
@@ -851,7 +870,21 @@ int fchdir(int fd) {
     if (__c4ix_sys(KS_FCHDIR, fd, 0, 0) < 0) { errno = EBADF; return -1; }
     return 0;
 }
-int symlink(char *target, char *path) { errno = EPERM; return -1; }
+// PATH made a symbolic link to TARGET, a path that need not be there (the
+// kernel's SYS_SYMLINK): EEXIST, ENOENT, ENOTDIR, ENOSPC, EROFS ...
+int symlink(char *target, char *path) {
+    int r;
+    if (!target || !path || !path[0] || !target[0]) { errno = ENOENT; return -1; }
+    if ((r = usymlink(target, path)) < 0) { errno = 0 - r; return -1; }
+    return 0;
+}
+// ... DIRFD's: the working directory's, or any for an absolute PATH
+static char *at_path(int dirfd, char *path, char *buf);
+int symlinkat(char *target, int dirfd, char *path) {
+    char buf[PATH_MAX];
+    if (!(path = at_path(dirfd, path, buf))) return -1;
+    return symlink(target, path);
+}
 
 // The directory FD is open on, as a DIR that has FD from now on (dirent.h,
 // unix.c). Its name is the kernel's, through the working directory
@@ -872,55 +905,34 @@ DIR *fdopendir(int fd) {
     return d;
 }
 
-// /proc/self/exe and /proc/N/exe are the only links (the kernel's
-// SYS_READLINK); anything else that is there is no link
+// a symbolic link's target, N bytes at most and no 0 after (the kernel's
+// SYS_READLINK, which says -errno: EINVAL for what is no link); and
+// /proc/self/exe and /proc/N/exe, which read as links to the program
+int readlinkat(int dirfd, char *path, char *buf, int n) {
+    char pb[PATH_MAX];
+    if (!(path = at_path(dirfd, path, pb))) return -1;
+    return readlink(path, buf, n);
+}
 int readlink(char *path, char *buf, int n) {
-    struct stat st;
     int k;
+    if (!path || !path[0]) { errno = ENOENT; return -1; }
+    if (n <= 0) { errno = EINVAL; return -1; }
     if ((k = __c4ix_sys(KS_READLINK, (int)path, (int)buf, n)) >= 0) return k;
-    errno = stat(path, &st) < 0 ? ENOENT : EINVAL;
+    errno = k < -1 ? 0 - k : ENOENT;
     return -1;
 }
 
-// PATH from the root, without . and .., and there; there are no links to
-// follow. OUT, or a new PATH_MAX block.
+// PATH from the root, every symbolic link followed and every . and ..
+// gone, as the kernel walks it (SYS_REALPATH): ENOENT, ENOTDIR, ELOOP,
+// ENAMETOOLONG. OUT, or a new block just big enough.
 char *realpath(char *path, char *out) {
-    char all[PATH_MAX * 2];
     char res[PATH_MAX];
-    struct stat st;
-    char *p, *e;
-    int n, k;
+    int k;
     if (!path) { errno = EINVAL; return 0; }
-    if (stat(path, &st) < 0) { errno = ENOENT; return 0; }
-    all[0] = 0;
-    if (path[0] != '/' && !getcwd(all, PATH_MAX)) return 0;
-    if (strlen(all) + strlen(path) + 2 > PATH_MAX * 2) { errno = ENAMETOOLONG; return 0; }
-    strcat(all, "/");
-    strcat(all, path);
-    k = 0;
-    p = all;
-    while (*p) {
-        while (*p == '/') ++p;
-        if (!*p) break;
-        e = strchrnul(p, '/');
-        n = e - p;
-        if (n == 1 && p[0] == '.') { p = e; continue; }
-        if (n == 2 && p[0] == '.' && p[1] == '.') {
-            while (k > 0 && res[k - 1] != '/') --k;
-            if (k > 0) --k;
-            p = e;
-            continue;
-        }
-        if (k + n + 2 > PATH_MAX) { errno = ENAMETOOLONG; return 0; }
-        res[k] = '/';
-        memcpy(res + k + 1, p, n);
-        k = k + n + 1;
-        p = e;
-    }
-    if (!k) { res[0] = '/'; k = 1; }
-    res[k] = 0;
-    if (!out && !(out = malloc(PATH_MAX))) { errno = ENOMEM; return 0; }
-    strcpy(out, res);
+    if (!path[0]) { errno = ENOENT; return 0; }
+    if ((k = urealpath(path, res, PATH_MAX)) < 0) { errno = k == 0 - ERANGE ? ENAMETOOLONG : 0 - k; return 0; }
+    if (!out && !(out = malloc(k + 1))) { errno = ENOMEM; return 0; }
+    memcpy(out, res, k + 1);
     return out;
 }
 
@@ -1081,10 +1093,14 @@ int chmod(char *path, mode_t mode) {
     errno = stat(path, &st) < 0 ? ENOENT : EPERM;
     return -1;
 }
+// the task's umask, the kernel's (SYS_UMASK, F3): inherited by what it
+// starts, and taken off the mode of each file and directory it makes
 mode_t umask(mode_t mask) {
-    mode_t old;
-    old = file_umask;
-    file_umask = mask & 511;
+    int old;
+    if ((old = __c4ix_sys(288, mask & 511, 0, 0)) < 0) {
+        old = file_umask;
+        file_umask = mask & 511;
+    }
     return old;
 }
 static int file_there(char *path) {
@@ -1092,12 +1108,32 @@ static int file_there(char *path) {
     if (stat(path, &st) < 0) { errno = ENOENT; return -1; }
     return 0;
 }
-int chown(char *path, uid_t uid, gid_t gid) { return file_there(path); }
-int lchown(char *path, uid_t uid, gid_t gid) { return file_there(path); }
-int fchown(int fd, uid_t uid, gid_t gid) {
-    struct stat st;
-    if (fstat(fd, &st) < 0) { errno = EBADF; return -1; }
+// libc4ix's (F3), for posix.c alone: the bare machine has neither
+int uchown(char *path, int uid, int gid, int flags);
+int ufchmod(int fd, int mode);
+// a file's owner and group (SYS_CHOWN, F3): kept, said by stat, and on a
+// disk in its inode; -1 leaves one as it is. Nothing checks them yet
+// (plan-users' U), so anyone may give a file to anyone
+static int set_owner(char *path, int fd, int uid, int gid, int flags) {
+    int r;
+    r = uchown(path ? path : (char *)fd, uid, gid, path ? flags : 1);
+    if (r < 0) { errno = 0 - r; return -1; }
     return 0;
+}
+int chown(char *path, uid_t uid, gid_t gid) {
+    if (!path || !path[0]) { errno = ENOENT; return -1; }
+    return set_owner(path, 0, (int)uid, (int)gid, 0);
+}
+int lchown(char *path, uid_t uid, gid_t gid) {
+    if (!path || !path[0]) { errno = ENOENT; return -1; }
+    return set_owner(path, 0, (int)uid, (int)gid, 2);
+}
+int fchown(int fd, uid_t uid, gid_t gid) { return set_owner(0, fd, (int)uid, (int)gid, 1); }
+int fchownat(int dirfd, char *path, uid_t uid, gid_t gid, int flags) {
+    char pb[PATH_MAX];
+    if (!path || !path[0]) { errno = ENOENT; return -1; }
+    if (!(path = at_path(dirfd, path, pb))) return -1;
+    return set_owner(path, 0, (int)uid, (int)gid, flags & AT_SYMLINK_NOFOLLOW ? 2 : 0);
 }
 // the disks' dirty files and blocks written (SYS_SYNC): all of them, for
 // fsync and fdatasync too, whose descriptor is checked
@@ -1109,17 +1145,78 @@ int fsync(int fd) {
     return 0;
 }
 int fdatasync(int fd) { return fsync(fd); }
-// FD's mode: the descriptor checked, the mode left (a file's mode is
-// chmod's, by its path; passwd's new /etc/shadow takes the old one's)
+// FD's mode (SYS_CHMOD by fd, F3)
 int fchmod(int fd, mode_t mode) {
     struct stat st;
     if (fstat(fd, &st) < 0) { errno = EBADF; return -1; }
+    if (ufchmod(fd, mode & 4095) < 0) { errno = EPERM; return -1; }
     return 0;
 }
-int mknod(char *path, mode_t mode, dev_t dev) { errno = ENOSYS; return -1; }
-int mkfifo(char *path, mode_t mode) { errno = ENOSYS; return -1; }
-int utimes(char *path, struct timeval *tv) { return file_there(path); }
-int utime(char *path, struct utimbuf *times) { return file_there(path); }
+// a FIFO (F6, the kernel's SYS_MKNOD): mknod makes one, and nothing else
+// (/dev is the kernel's: EPERM); the umask is taken off MODE
+int mkfifo(char *path, mode_t mode) {
+    int r;
+    if (!path || !path[0]) { errno = ENOENT; return -1; }
+    if ((r = __c4ix_sys(291, (int)path, 4096 | (mode & 4095), 0)) < 0) { errno = r == -1 ? EPERM : 0 - r; return -1; }
+    return 0;
+}
+static char *at_path(int dirfd, char *path, char *buf);
+int mkfifoat(int dirfd, char *path, mode_t mode) {
+    char buf[PATH_MAX];
+    if (!(path = at_path(dirfd, path, buf))) return -1;
+    return mkfifo(path, mode);
+}
+int mknod(char *path, mode_t mode, dev_t dev) {
+    if ((mode & S_IFMT) != S_IFIFO) { errno = EPERM; return -1; }
+    return mkfifo(path, mode);
+}
+// ---- a file's times (the kernel's SYS_UTIME; docs/c4ix-files.md, F2) ----
+//
+// A time each for its access and its modification, given, now (TIMES 0, or
+// UTIME_NOW), or left (UTIME_OMIT); its change time is now.
+static int set_times(char *path, int fd, struct timespec *ts, int flags) {
+    int tv[4], i, r;
+    i = 0;
+    while (i < 2) {
+        if (!ts || ts[i].tv_nsec == UTIME_NOW) { tv[2 * i] = 0; tv[2 * i + 1] = 1; }
+        else if (ts[i].tv_nsec == UTIME_OMIT) { tv[2 * i] = 0; tv[2 * i + 1] = 2; }
+        else { tv[2 * i] = (int)ts[i].tv_sec; tv[2 * i + 1] = 0; }
+        ++i;
+    }
+    if (path) r = uutime(path, tv, flags);
+    else r = uutime((char *)fd, tv, 1);
+    if (r < 0) { errno = 0 - r; return -1; }
+    return 0;
+}
+// timevals as timespecs (microseconds are only ever whole seconds here)
+static struct timespec *tv_ts(struct timeval *tv, struct timespec *ts) {
+    if (!tv) return 0;
+    ts[0].tv_sec = tv[0].tv_sec; ts[0].tv_nsec = 0;
+    ts[1].tv_sec = tv[1].tv_sec; ts[1].tv_nsec = 0;
+    return ts;
+}
+int utimes(char *path, struct timeval *tv) {
+    struct timespec ts[2];
+    if (!path || !path[0]) { errno = ENOENT; return -1; }
+    return set_times(path, 0, tv_ts(tv, ts), 0);
+}
+int lutimes(char *path, struct timeval *tv) {
+    struct timespec ts[2];
+    if (!path || !path[0]) { errno = ENOENT; return -1; }
+    return set_times(path, 0, tv_ts(tv, ts), 2);
+}
+int futimes(int fd, struct timeval *tv) {
+    struct timespec ts[2];
+    return set_times(0, fd, tv_ts(tv, ts), 1);
+}
+int utime(char *path, struct utimbuf *times) {
+    struct timespec ts[2];
+    if (!path || !path[0]) { errno = ENOENT; return -1; }
+    if (!times) return set_times(path, 0, 0, 0);
+    ts[0].tv_sec = times->actime; ts[0].tv_nsec = 0;
+    ts[1].tv_sec = times->modtime; ts[1].tv_nsec = 0;
+    return set_times(path, 0, ts, 0);
+}
 // a time's nanoseconds may be UTIME_NOW or UTIME_OMIT, else 0 to 999999999
 static int times_ok(struct timespec *ts) {
     int i;
@@ -1132,24 +1229,40 @@ static int times_ok(struct timespec *ts) {
     return 1;
 }
 int utimensat(int dirfd, char *path, struct timespec *times, int flags) {
+    char pb[PATH_MAX];
     if (!times_ok(times) || (flags & ~AT_SYMLINK_NOFOLLOW)) { errno = EINVAL; return -1; }
     if (!path) { errno = EFAULT; return -1; }
-    if (path[0] != '/' && dirfd != AT_FDCWD) { errno = ENOSYS; return -1; }
-    return file_there(path);
+    if (!path[0]) { errno = ENOENT; return -1; }
+    if (!(path = at_path(dirfd, path, pb))) return -1;
+    return set_times(path, 0, times, flags & AT_SYMLINK_NOFOLLOW ? 2 : 0);
 }
 int futimens(int fd, struct timespec *times) {
-    struct stat st;
     if (!times_ok(times)) return -1;
-    if (fstat(fd, &st) < 0) { errno = EBADF; return -1; }
+    return set_times(0, fd, times, 1);
+}
+// sys/file.h's (F7): the whole file, shared or exclusive, owned by the open
+// description; LOCK_NB says EWOULDBLOCK where it would wait (the kernel's)
+int flock(int fd, int op) {
+    int r;
+    r = __c4ix_sys(269, fd, 100, op);
+    if (r < 0) { errno = r == -1 ? EBADF : 0 - r; return -1; }
     return 0;
 }
-// sys/file.h's: any lock, at once (C4IX's programs that lock run one at a time)
-int flock(int fd, int op) {
-    struct stat st;
-    if (fstat(fd, &st) < 0) { errno = EBADF; return -1; }
-    op = op & ~LOCK_NB;
-    if (op != LOCK_SH && op != LOCK_EX && op != LOCK_UN) { errno = EINVAL; return -1; }
-    return 0;
+// lockf (F7): fcntl's record locks from the current position, LEN bytes
+// (0: to the end); F_TEST asks
+int lockf(int fd, int cmd, off_t len) {
+    struct flock fl;
+    fl.l_whence = SEEK_CUR; fl.l_start = 0; fl.l_len = len; fl.l_pid = 0;
+    if (cmd == F_ULOCK) { fl.l_type = F_UNLCK; return fcntl(fd, F_SETLK, &fl); }
+    if (cmd == F_TEST) {
+        fl.l_type = F_WRLCK;
+        if (fcntl(fd, F_GETLK, &fl) < 0) return -1;
+        if (fl.l_type == F_UNLCK || fl.l_pid == getpid()) return 0;
+        errno = EACCES;
+        return -1;
+    }
+    fl.l_type = F_WRLCK;
+    return fcntl(fd, cmd == F_LOCK ? F_SETLKW : F_SETLK, &fl);
 }
 
 // ---- syslog: a daemon's messages, on its standard error (syslog.h) ----
@@ -1296,20 +1409,105 @@ int statvfs(char *path, struct statvfs *b) {
     b->f_namemax = 255;
     return 0;
 }
+int ufdpath(int fd, char *buf, int len);    // libc4ix's (F4): posix.c's alone
 int fstatvfs(int fd, struct statvfs *b) {
     struct stat st;
     char path[PATH_MAX];
-    int here, ok;
     if (fstat(fd, &st) < 0) { errno = EBADF; return -1; }
     if (st.st_dev != 4) return statvfs_ram(b);      // not a disk's (vfs.c: ST_DEV 4)
-    if (!S_ISDIR(st.st_mode)) { errno = ENOSYS; return -1; }
-    // a directory's name, through the working directory (as fdopendir)
-    if ((here = open(".", O_RDONLY | O_DIRECTORY)) < 0) return -1;
-    ok = fchdir(fd) == 0 && getcwd(path, PATH_MAX) != 0;
-    fchdir(here);
-    close(here);
-    if (!ok) { errno = EBADF; return -1; }
+    // a disk's file or directory: the disk its path is on (SYS_FDPATH, F4)
+    if (ufdpath(fd, path, PATH_MAX) < 0) { errno = ENOSYS; return -1; }
     return statvfs(path, b);
+}
+
+// ---- the *at calls (F4, docs/c4ix-files.md) ----
+//
+// PATH as it is when it starts with '/' or DIRFD is AT_FDCWD; else from the
+// directory DIRFD is open on (SYS_FDPATH), into BUF (PATH_MAX). 0 with errno
+// (EBADF, ENOTDIR, ENAMETOOLONG)
+static char *at_path(int dirfd, char *path, char *buf) {
+    struct stat st;
+    int n, k;
+    if (!path) { errno = EFAULT; return 0; }
+    if (path[0] == '/' || dirfd == AT_FDCWD) return path;
+    if (fstat(dirfd, &st) < 0) { errno = EBADF; return 0; }
+    if (!S_ISDIR(st.st_mode)) { errno = ENOTDIR; return 0; }
+    if ((n = ufdpath(dirfd, buf, PATH_MAX)) < 0) { errno = 0 - n; return 0; }
+    k = strlen(path);
+    if (!k) return buf;
+    if (n + 1 + k >= PATH_MAX) { errno = ENAMETOOLONG; return 0; }
+    if (n > 1) buf[n++] = '/';
+    memcpy(buf + n, path, k + 1);
+    return buf;
+}
+int openat(int dirfd, char *path, int flags, ...) {
+    char buf[PATH_MAX];
+    va_list ap;
+    va_list walk;
+    int mode;
+    mode = 0;
+    if (flags & O_CREAT) { va_start(ap, flags); walk = ap; mode = va_arg(walk, int); va_end(ap); }
+    if (!(path = at_path(dirfd, path, buf))) return -1;
+    return open(path, flags, mode);
+}
+int fstatat(int dirfd, char *path, struct stat *st, int flags) {
+    char buf[PATH_MAX];
+    if ((flags & AT_EMPTY_PATH) && path && !path[0]) return fstat(dirfd, st);
+    if (!(path = at_path(dirfd, path, buf))) return -1;
+    return (flags & AT_SYMLINK_NOFOLLOW) ? lstat(path, st) : stat(path, st);
+}
+int unlinkat(int dirfd, char *path, int flags) {
+    char buf[PATH_MAX];
+    struct stat st;
+    if (!(path = at_path(dirfd, path, buf))) return -1;
+    if (lstat(path, &st) < 0) return -1;
+    if (flags & AT_REMOVEDIR) {
+        if (!S_ISDIR(st.st_mode)) { errno = ENOTDIR; return -1; }
+        return rmdir(path);
+    }
+    if (S_ISDIR(st.st_mode)) { errno = EISDIR; return -1; }
+    return unlink(path);
+}
+int mkdirat(int dirfd, char *path, mode_t mode) {
+    char buf[PATH_MAX];
+    if (!(path = at_path(dirfd, path, buf))) return -1;
+    return mkdir(path, mode);
+}
+int renameat(int olddirfd, char *oldpath, int newdirfd, char *newpath) {
+    char b1[PATH_MAX], b2[PATH_MAX];
+    if (!(oldpath = at_path(olddirfd, oldpath, b1)) || !(newpath = at_path(newdirfd, newpath, b2))) return -1;
+    return rename(oldpath, newpath);
+}
+int linkat(int olddirfd, char *oldpath, int newdirfd, char *newpath, int flags) {
+    char b1[PATH_MAX], b2[PATH_MAX];
+    if (!(oldpath = at_path(olddirfd, oldpath, b1)) || !(newpath = at_path(newdirfd, newpath, b2))) return -1;
+    return link(oldpath, newpath);
+}
+int faccessat(int dirfd, char *path, int mode, int flags) {
+    char buf[PATH_MAX];
+    if (!(path = at_path(dirfd, path, buf))) return -1;
+    return access(path, mode);
+}
+int fchmodat(int dirfd, char *path, mode_t mode, int flags) {
+    char buf[PATH_MAX];
+    struct stat st;
+    if (!(path = at_path(dirfd, path, buf))) return -1;
+    // a link's own mode is not kept (Linux's EOPNOTSUPP)
+    if ((flags & AT_SYMLINK_NOFOLLOW) && lstat(path, &st) == 0 && S_ISLNK(st.st_mode)) { errno = EOPNOTSUPP; return -1; }
+    return chmod(path, mode);
+}
+// dup2 with O_CLOEXEC (F4, the kernel's SYS_DUP2 flags); dup3 refuses the same fd twice
+int dup3(int oldfd, int newfd, int flags) {
+    int r;
+    if (oldfd == newfd || (flags & ~O_CLOEXEC)) { errno = EINVAL; return -1; }
+    if ((r = __c4ix_sys(211, oldfd, newfd, flags & O_CLOEXEC)) < 0) { errno = EBADF; return -1; }
+    return r;
+}
+// a pipe with O_CLOEXEC and O_NONBLOCK on both ends (SYS_PIPE's flags)
+int pipe2(int *fds, int flags) {
+    if (flags & ~(O_CLOEXEC | O_NONBLOCK)) { errno = EINVAL; return -1; }
+    if (__c4ix_sys(212, (int)fds, flags, 0) < 0) { errno = EMFILE; return -1; }
+    return 0;
 }
 // /proc/loadavg's three averages
 double strtod(char *s, char **end);

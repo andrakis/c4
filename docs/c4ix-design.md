@@ -944,6 +944,33 @@ with nothing shown). On one CPU, a spinner at -3 beside one at 0 gets
     its first link's place, under that name, so open descriptors never
     notice. Only files: a directory with two parents would give `..` two
     meanings. `persist` keeps each name as a file of its own.
+  - *Symbolic links* (2026-12-13, plan-basics F1): `VN_SYMLINK`, whose
+    bytes are its target, and a walk that follows them (vfs_walk3: 40 at
+    most, then `ELOOP`), on the RAM and on a disk (ext2's own links).
+    `SYS_SYMLINK` 284, `SYS_LSTAT` 285, `SYS_REALPATH` 286, and
+    `SYS_READLINK` for any link. docs/c4ix-files.md has the rest.
+  - *File times* (2026-12-13, F2): a vnode's `wsec`, `asec` and `csec`,
+    seconds since 1970 (`ST_WTIME`, `ST_ATIME`, `ST_CTIME`), beside
+    `mtime`, which stays the order of changes b4ke and persist need;
+    `SYS_UTIME` 287, and `SYS_CLOCK` 2 to set the date; `sntp` sets it
+    from the network. docs/c4ix-files.md.
+  - *Modes and owners* (2026-12-13, F3): a task's umask (`SYS_UMASK` 288),
+    a mode for what `SYS_OPEN` and `SYS_MKDIR` make, `fchmod`, a vnode's
+    `uid` and `gid` (a disk's inode's, all 32 bits) and `SYS_CHOWN` 289;
+    stored and said by stat (`ST_UID`, `ST_GID`), checked by nothing until
+    plan-users' U. docs/c4ix-files.md.
+  - *Descriptors and the `*at` calls* (2026-12-13, F4): `SYS_FDPATH` 290,
+    an fd's path, under libc's `openat`, `fstatat`, `unlinkat` and the rest,
+    and `fstatvfs`; `O_CLOEXEC` on open, and `dup3`'s and `pipe2`'s flags.
+  - */dev* (2026-12-13, F5): `/dev/zero`, `/dev/full`, `/dev/stdout`,
+    `/dev/stderr` and `/dev/fd/N` (a task's fd opened again).
+  - *FIFOs* (2026-12-13, F6): `VN_FIFO`, a name whose opens share a pipe;
+    on a disk an ext2 FIFO; `SYS_MKNOD` 291, `mkfifo`.
+  - *Locks* (2026-12-13, F7): fcntl's record locks and flock's, advisory,
+    in one list (vfs.c), through `SYS_FCNTL`; EDEADLK for a two-way wait.
+  - */proc/N* (2026-12-13, F8): a directory a process, made as /proc is
+    looked in, with stat, status and cmdline in Linux's forms and exe, cwd
+    and fd/ links; /proc/self. Busybox's ps, pidof, pgrep and pkill read it.
   - *`SYS_FTRUNCATE(fd, len)`*, and libc's `truncate` over it; and real
     `O_APPEND` and `O_EXCL` in `sys_open`, where libc used to read a file
     in and write it back to append.

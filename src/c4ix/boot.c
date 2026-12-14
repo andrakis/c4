@@ -77,7 +77,8 @@ void boot_report() {
     // the clock: how many cycles a millisecond of it is
     if (klog_calibrate()) {
         boot_frac(mhz, klog_cpms, 1000);
-        klog("cpu: clock calibrated: %d cycles a millisecond, %s MHz\n", klog_cpms, mhz);
+        klog("cpu: clock calibrated: %d cycles a millisecond, %s MHz, the fastest of %d windows%s\n",
+            klog_cpms, mhz, klog_cal_windows, klog_cal_steady ? "" : " (no three agreed: the host kept taking the CPU)");
     } else klog("cpu: clock not calibrated: the machine's time did not move\n");
     if (!host_has(C4IX_I_C4MJS)) {
         klog("kernel: the host says nothing of where it loaded the image\n");

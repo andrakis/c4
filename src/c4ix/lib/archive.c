@@ -739,8 +739,9 @@ static int put_file(char *path, char *data, int len) {
 }
 
 // one entry: list it, or write it out
-static int entry(char *dest, char *name, int isdir, char *data, int size, int mode, int verbose) {
+static int entry(char *dest, char *name, int isdir, char *data, int size, int mode, int verbose, int mtime, int fmode) {
     char path[256];
+    int tv[4];
     dest_path(path, dest, name);
     if (mode == ARC_LIST) {
         uprintf("%s%s %d\n", name, isdir ? "/" : "", size);
@@ -748,11 +749,44 @@ static int entry(char *dest, char *name, int isdir, char *data, int size, int mo
     }
     if (isdir) {
         if (verbose > 1) uprintf("%s/\n", path);
-        return arc_mkdirs(path);
+        if (arc_mkdirs(path) < 0) return 0 - 1;
+        if (fmode > 0 && fmode != 493) uchmod(path, fmode);
+        return 0;
     }
     if (verbose) uprintf("%s\n", path);
     if (put_file(path, data, size) < 0) {
         ufprintf(STDERR, "tar: cannot write %s\n", path);
+        return 0 - 1;
+    }
+    // its modification time, where the archive has one (F2)
+    if (mtime > 0) { tv[0] = mtime; tv[1] = UT_SET; tv[2] = mtime; tv[3] = UT_SET; uutime(path, tv, 0); }
+    // and its mode, where it has one other than 0644 (F3)
+    if (fmode > 0 && fmode != 420) uchmod(path, fmode);
+    return 0;
+}
+
+// a symbolic link entry (typeflag '2'): listed, or made at its path,
+// holding TARGET; what was there (a file, a link) goes first
+static int link_entry(char *dest, char *name, char *target, int mode, int verbose) {
+    char path[256], dir[256];
+    int slash, i, st[4];
+    dest_path(path, dest, name);
+    if (mode == ARC_LIST) {
+        uprintf("%s -> %s\n", name, target);
+        return 0;
+    }
+    if (verbose) uprintf("%s -> %s\n", path, target);
+    slash = 0 - 1;
+    i = 0;
+    while (path[i]) { if (path[i] == '/') slash = i; ++i; }
+    if (slash > 0) {
+        memcpy(dir, path, slash);
+        dir[slash] = 0;
+        arc_mkdirs(dir);
+    }
+    if (ulstat2(path, st, 1) == 0 && st[0] != 1) uunlink(path);
+    if (usymlink(target, path) < 0) {
+        ufprintf(STDERR, "tar: cannot make the link %s\n", path);
         return 0 - 1;
     }
     return 0;
@@ -782,7 +816,7 @@ static int untar_c4(char *buf, int len, char *dest, int mode, int verbose) {
         while (sp < pos) { size = size * 10 + (buf[sp] - '0'); ++sp; }
         ++pos;
         if (pos + size > len) return arc_fail("C4TAR1 entry runs off the end");
-        if (entry(dest, name, 0, buf + pos, size, mode, verbose) < 0) return 0 - 1;
+        if (entry(dest, name, 0, buf + pos, size, mode, verbose, 0, 0) < 0) return 0 - 1;
         ++files;
         pos = pos + size;
     }
@@ -791,7 +825,7 @@ static int untar_c4(char *buf, int len, char *dest, int mode, int verbose) {
 
 int arc_untar(char *buf, int len, char *dest, int mode, int verbose) {
     int pos, size, files, type, n, i;
-    char name[256];
+    char name[256], target[256];
     char *h;
 
     arc_error = 0;
@@ -817,12 +851,28 @@ int arc_untar(char *buf, int len, char *dest, int mode, int verbose) {
         pos = pos + TARBLOCK;
         if (pos + size > len) return arc_fail("tar entry runs off the end");
         if (type == '0' || type == 0 || type == '7') {
-            if (entry(dest, name, 0, buf + pos, size, mode, verbose) < 0) return 0 - 1;
+            if (entry(dest, name, 0, buf + pos, size, mode, verbose, octal(h + 136, 12), octal(h + 100, 8) & 4095) < 0) return 0 - 1;
             ++files;
         } else if (type == '5') {
-            if (entry(dest, name, 1, 0, 0, mode, verbose) < 0) return 0 - 1;
+            if (entry(dest, name, 1, 0, 0, mode, verbose, 0, octal(h + 100, 8) & 4095) < 0) return 0 - 1;
+        } else if (type == '6') {
+            // a FIFO (F6): made, with its mode
+            if (mode == ARC_LIST) uprintf("%s|\n", name);
+            else {
+                dest_path(target, dest, name);
+                uunlink(target);
+                if (umkfifo(target, octal(h + 100, 8) & 4095) < 0) ufprintf(STDERR, "tar: cannot make the FIFO %s\n", target);
+                else if (verbose) uprintf("%s|\n", target);
+            }
+        } else if (type == '2') {
+            // a symbolic link: its target in the header's linkname
+            i = 0;
+            while (i < 100 && h[157 + i]) { target[i] = h[157 + i]; ++i; }
+            target[i] = 0;
+            if (link_entry(dest, name, target, mode, verbose) < 0) return 0 - 1;
+            ++files;
         }
-        // links, devices and pax headers have nothing C4IX can hold
+        // hard links, devices and pax headers have nothing C4IX can hold
         pos = pos + ((size + TARBLOCK - 1) / TARBLOCK) * TARBLOCK;
     }
     return files;

@@ -1,0 +1,23 @@
+procps/ps.c sizes the line it prints for each task's command line as a
+variable-length array, char buf[terminal_width - len + 1]; c4lc has no
+VLAs, so under __c4__ it is allocated and freed (plan-basics F8).
+
+--- a/procps/ps.c
++++ b/procps/ps.c
+@@ -793,9 +793,16 @@
+ 		{
+ 			int sz = terminal_width - len;
+ 			if (sz >= 0) {
++#ifdef __c4__
++				char *buf = xmalloc(sz + 1); /* c4lc: no VLA */
++#else
+ 				char buf[sz + 1];
++#endif
+ 				read_cmdline(buf, sz, p->pid, p->comm);
+ 				puts(buf);
++#ifdef __c4__
++				free(buf);
++#endif
+ 			}
+ 		}
+ 	}

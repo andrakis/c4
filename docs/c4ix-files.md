@@ -1,0 +1,476 @@
+# C4IX's Unix file features
+
+This page lists what C4IX has of a Unix system's file calls, and how each
+one works. The plan behind it is helios `~/gate/plans/plan-basics.md`,
+written 2026-12-13. The user approved steps F1–F5 of it. F6–F8 (FIFOs,
+locks, `/proc/N`) and real users (plan-ssh's U, `plan-users.md`) are not
+built yet.
+
+The filesystems involved:
+- **RAM**: `/`, `/tmp`, and the unpacked root archive (vfs.c).
+- **disk**: ext2, a mounted disk or the system's own (ext2.c,
+  docs/c4ix-ext2.md).
+- **host**: lazy host files and directories (libjs's drive, `cli.js -w`, c4m).
+- **`/proc` and `/dev`**: vnodes the kernel makes.
+
+## What there is
+
+| feature | state | step |
+|---|---|---|
+| symbolic links: `symlink`, `readlink`, `lstat`, `O_NOFOLLOW`, `realpath`, `ln -s` | RAM and disk (below) | F1, done |
+| hard links: `link`, `ln` | RAM (`VN_LINK`) and disk (`ext2_link`); not directories | before F1 |
+| real file times, `utime` and friends, `touch`; the date from the network (`sntp`), `date -s` | RAM and disk (below) | F2, done |
+| modes on create, `umask`, `fchmod`, `chown`; stored and said | RAM and disk (below) | F3, done |
+| permission checks, users | not here: plan-ssh's U | U |
+| `O_CLOEXEC`, `dup3`, `pipe2`, the `*at` calls, `fstatvfs` on a disk's file | there (below) | F4, done |
+| `/dev/zero`, `/dev/full`, `/dev/stdin`, `/dev/stdout`, `/dev/stderr`, `/dev/fd/N` | there (below) | F5, done |
+| FIFOs: `mkfifo`, `mknod(S_IFIFO)` | RAM and disk (below) | F6, done |
+| advisory locks: `fcntl` record locks, `flock`, `lockf` | the kernel's (below) | F7, done |
+| `/proc/N` (`stat`, `status`, `cmdline`, `exe`, `cwd`, `fd/`), `/proc/self` | made as they are looked at (below) | F8, done |
+| `truncate`, `ftruncate`, `fsync`, `rename`, `getcwd`, `dup2`, sessions | there | — |
+
+## /proc/N (F8, 2026-12-13)
+
+**What there is.** `/proc` has a directory for each process, `/proc/N`
+(not for each thread: a thread is its leader's), and `/proc/self`, a link
+to the caller's.
+
+**How they are made** (vfs.c "/proc/N"):
+- Looking in `/proc` makes the new processes' directories, and lets go of
+  those of processes that have ended once nothing is in them.
+- `/proc/N/fd` gets an entry for each open fd as it is looked in; a closed
+  fd's entry is not listed.
+- A link's target is made each time it is followed or read.
+
+**Each `/proc/N` holds:**
+
+| | |
+|---|---|
+| `stat` | Linux's line: pid, (name), state (R, S, D for a vfork parent, Z), parent, group, session, ..., user and system time in ticks of 1/100 s (from cycles, at the measured pace), nice, threads, start time, memory and pages, then 0s |
+| `status` | `Name`, `State`, `Tgid`, `Pid`, `PPid`, `Uid` and `Gid` (0 until plan-users), `VmSize`, `VmRSS`, `Threads` |
+| `cmdline` | its argv, a 0 after each (the kernel keeps them joined by spaces, so an argument with a space in it reads as two) |
+| `exe` | a link to its program |
+| `cwd` | a link to its working directory |
+| `fd/N` | a link for each fd open: a named file's path, else `pipe:[INO]`, `socket:[INO]`, `/dev/console` |
+
+C4IX's own `ps` and `top` still use `SYS_TASKINFO` and `SYS_CPUSTAT`.
+
+**Busybox** gains `ps`, `pidof`, `pgrep` and `pkill`, which read `/proc`
+as on Linux.
+
+**Tests.**
+- **unixtest:** `/proc/self` is the caller; its `stat`'s pid, its
+  `cmdline` and `exe`; `fd/0` is a link.
+- **test-c4ix-procpid** (in test-c4pc), at 32 and 64 bits:
+  - `ls /proc` lists the processes;
+  - Busybox's `ps` shows the shell;
+  - a background `spin` is found by `pgrep` and `pidof` and ended by
+    `pkill`;
+  - `/proc/self/fd` lists the standard three.
+
+## Locks (F7, 2026-12-13)
+
+**What they stop.** Locks are advisory, as Unix's are: a lock stops only
+another lock, never a read or a write.
+
+**Two kinds**, kept apart as on Linux:
+- **fcntl's record locks:** a range of a file each, owned by the process
+  (its file table's task), and let go when it closes any descriptor of
+  the file.
+- **flock's:** the whole file, owned by the open description, and let go
+  when its last descriptor closes.
+
+A read (shared) lock shares with other read locks; a write (exclusive)
+lock shares with nothing.
+
+**The kernel** (vfs.c "locks") keeps one list for the machine: locks are
+rare. `SYS_FCNTL` takes `F_GETLK` 5, `F_SETLK` 6 and `F_SETLKW` 7, with five
+words (type, 0, start, length, pid), and `FL_FLOCK` 100 with flock's op.
+- A lock in the way gives `F_SETLK` EAGAIN, and `flock` with `LOCK_NB`
+  EWOULDBLOCK.
+- `F_SETLKW`, and `flock` without `LOCK_NB`, wait for it, a nap at a time.
+- EDEADLK where the lock's owner is itself waiting for this task.
+- `F_GETLK` gives the first lock in the way, and its owner's pid.
+
+**libc.** `fcntl` works out `SEEK_CUR` and `SEEK_END`. `flock` and `lockf`
+are the kernel's.
+
+**Busybox** gains `flock`.
+
+**Tests.**
+- **unixtest:** a parent's write lock is in a child's way (EAGAIN, and
+  `F_GETLK` names the parent), and not once let go; a flock lock is of
+  another kind.
+- **test-c4ix-locks** (in test-c4pc), at 32 and 64 bits: a Busybox
+  `flock` holder, waiting on a FIFO, keeps `flock -n` and `flock -s -n`
+  out; when it ends, the lock goes with it.
+
+## FIFOs (F6, 2026-12-13)
+
+**What a FIFO is here.** A FIFO (`VN_FIFO`) is a name. Its opens share
+one pipe while any of them is open:
+- the first open makes the pipe, and the last close lets it go;
+- the next open makes another, since a FIFO's bytes do not outlast its
+  opens.
+
+**Opening one** (`vfs_fifo_open`):
+- A reader's open returns at once. Its reads wait until a writer has
+  opened (`fifow`), then see the end once every writer has gone.
+- A writer's open waits for a reader, a nap at a time.
+- A writer that would not wait (`O_NONBLOCK`) gets ENXIO when there is no
+  reader.
+
+**On a disk** a FIFO is an inode with no blocks and file type 5, as Linux
+makes one. It survives a remount, and e2fsck is happy with it.
+
+**The calls.** `SYS_MKNOD` 291 makes one (S_IFIFO only: `/dev` is the
+kernel's, so any other node is EPERM); the umask comes off its mode.
+libc's `mkfifo`, `mkfifoat` and `mknod(S_IFIFO)` use it.
+
+**Tools.**
+- `mkfifo [-m MODE]` is new. `ls -l` shows `p`.
+- `persist` keeps a FIFO as one (tar typeflag `6`) and never reads it;
+  `tar` makes them.
+- `cp` will not read one: `cp -r` makes another, and plain `cp` says why
+  it won't.
+- The Files app shows a FIFO as "FIFO" and does not open it (that would
+  wait for a writer).
+- Busybox gains `mkfifo`.
+
+**Tests.**
+- **test-c4ix-fifo** (in test-c4pc), at 32 and 64 bits:
+  - a reader started in the background gets the line the shell's `>`
+    writes, in the RAM and on a disk;
+  - Busybox's `mkfifo` and `cat` do the same;
+  - the disk's FIFO is still a FIFO after a new mount (debugfs), `rm`
+    takes one, and e2fsck passes.
+- **unixtest:** ENXIO for a writer that won't wait, and the bytes through
+  once both ends are open.
+
+## `/dev` (F5, 2026-12-13)
+
+| | |
+|---|---|
+| `/dev/null` | reads end at once, writes go nowhere (before) |
+| `/dev/zero` (`VN_ZERO`) | reads zeros, takes writes |
+| `/dev/full` (`VN_FULL`) | reads zeros, refuses writes: libc says ENOSPC |
+| `/dev/urandom`, `/dev/random` | the kernel's random bytes (TLS0, before) |
+| `/dev/stdout`, `/dev/stderr` (`VN_FDREF`) | the task's fd 1 or 2 opened again |
+| `/dev/fd/N` | the task's fd N opened again (`sys_open` knows the name; `/dev/fd` itself lists nothing) |
+| `/dev/stdin` | a task's fd 0 where it is a pipe or a Terminal; on the console, the host's, as before (C4KE's programs read their keys there without waiting) |
+| `/dev/tty` | the controlling terminal (a pty's), else the task's fd 0 as `/dev/stdin` is, else the host's (before) |
+| `/dev/ptmx`, `/dev/pts/N` | the pseudo-terminals (S1, before) |
+
+"Opened again" is what Linux's `/dev/fd/N` does: a new description of what
+the fd is open on (a file from its start, or the same pipe, terminal or
+socket), with the access the open asks for. An fd that is not open gives
+EBADF. `/dev/zero`, `/dev/full` and the `/dev/fd` names are never truncated
+by `O_TRUNC`.
+
+Tests: unixtest reads zeros from `/dev/zero` and `/dev/full`, has
+`/dev/full` refuse a write with ENOSPC, writes through `/dev/stdout` and
+`/dev/fd/1` (its lines are in the golden), and finds `/dev/fd/40` not open.
+
+## Descriptors and the `*at` calls (F4, 2026-12-13)
+
+**The kernel.**
+- `SYS_FDPATH` 290 gives the path, from the task's `/`, of what an fd is
+  open on (`vfs_vnpath`, the same names `realpath` walks back through).
+  A pipe or a socket has none (ENOENT).
+- `O_CLOEXEC` (524288, Linux's) on `SYS_OPEN` sets the new fd's
+  close-on-exec byte in the same call.
+- `SYS_DUP2`'s third argument and `SYS_PIPE`'s second are `dup3`'s and
+  `pipe2`'s flags: `O_CLOEXEC`, and for a pipe `O_NONBLOCK` on both ends.
+
+**libc.**
+- **The `*at` calls:** `openat`, `fstatat` (with `AT_SYMLINK_NOFOLLOW`, and
+  `AT_EMPTY_PATH`), `unlinkat` (with `AT_REMOVEDIR`), `mkdirat`,
+  `renameat`, `linkat`, `symlinkat`, `readlinkat`, `faccessat`,
+  `fchmodat`, `fchownat` and `utimensat`. They take a path from the
+  directory `DIRFD` is open on (`SYS_FDPATH`), or as it is when it is
+  absolute or `DIRFD` is `AT_FDCWD`.
+  - Two directory fds (`renameat`, `linkat`) each give their own path.
+  - A directory renamed while open is found at its new name. One removed
+    while open is not found at all (Linux's would still work).
+- `dup3` and `pipe2` are the kernel's flags; `dup3` of an fd onto itself
+  is EINVAL.
+- `fstatvfs` gives any file's disk, not a directory's alone (S7's ENOSYS).
+
+**Tests.**
+- **unixtest:** each `*at` call from a directory's fd, and `O_CLOEXEC`,
+  `dup3` and `pipe2(O_NONBLOCK | O_CLOEXEC)`.
+- **test-c4ix-modes:** `fstatvfs` of a disk's file gives the disk's counts,
+  as `statvfs` does (`unixtest statvfs PATH`).
+
+## Modes and owners (F3, 2026-12-13)
+
+**What it covers.** Everyone is still root, and nothing checks a mode or
+an owner: plan-users' **U** does that next, on top of this step. F3 keeps
+modes and owners, and says them, so that `ls -l`, sftp, scp and Busybox
+see the truth.
+
+**The kernel.**
+- **umask:** a task's `umask` (`umaskx`, kept XOR 022 so a new task's 0
+  is 022) is inherited by what it starts and by `fork` and `vfork`, and
+  kept across `exec`. `SYS_UMASK` 288 sets it and gives the old one.
+- **Modes on create:** `SYS_OPEN`'s third argument and `SYS_MKDIR`'s
+  second are the mode for what they make, with `C4IX_MODE_GIVEN`
+  (65536). The task's umask is taken off it.
+  - Programs from before pass 0, and get what they got: on a disk, 0644
+    or 0755; in the RAM, the mode stat makes up (0755 for a program).
+- **fchmod:** `SYS_CHMOD` with 1 in its third argument takes an fd. A
+  mode keeps all twelve bits, setuid, setgid and sticky included.
+- **Owners:** a vnode has a `uid` and a `gid`. A new file's are its
+  task's `task_fsuid` and `task_fsgid`, root's until U gives tasks ids
+  of their own (`CRED(t)`). A disk's file has its inode's, all 32 bits
+  (the low halves, and the high ones Linux keeps in `osd2`).
+- **chown:** `SYS_CHOWN` 289 (a path or an fd, uid, gid, flags) sets
+  them, -1 leaving one, with flag 2 not following a link. It takes a
+  fourth argument (libc4ix's `__c4ix_syscall4`). It stamps the change
+  time and counts as a change, so `persist` keeps it.
+- **stat:** `ST_UID` 13 and `ST_GID` 14; `ST_WORDS` is now 15.
+
+**libc.**
+- `open`'s and `creat`'s mode, and `mkdir`'s, are passed on: `mkstemp`
+  makes 0600.
+- `umask` is the kernel's.
+- `fchmod`, `chown`, `fchown`, `lchown` and `fchownat` (with `AT_FDCWD`
+  until F4) are real.
+- `st_uid` and `st_gid` are the file's.
+
+**Tools.**
+- The shell has `umask [MODE]`.
+- `ls -l` shows the owner and group (their numbers) and the setuid,
+  setgid and sticky letters (`s`, `S`, `t`, `T`).
+- `persist` keeps each file's and directory's mode, owner and group in
+  its tar header, and sets them again at boot where they are not the
+  default. That costs nothing for the root archive's 0644 files.
+- `tar` sets the modes its archive has.
+- Busybox gains `chmod`, `chown` and `chgrp`.
+
+**Tests.**
+- **test-c4ix-modes** (`make test-c4ix-modes`; test-c4pc runs it too), at
+  32 and 64 bits, on a disk and in the RAM:
+  - the umask, 022 and 077, on what Busybox's `touch` and `mkdir` make;
+  - the shell's `>` as before;
+  - setuid and sticky;
+  - `chown` with big ids, `chgrp`, and `chown -h` of a link;
+  - a second mount, debugfs and e2fsck.
+- **unixtest:** umask, a created file's and directory's modes, `fchmod`,
+  `fchown`, and `chown` with -1.
+- **test-lazy-root:** `persist` keeps a mode.
+
+## File times, and the date (F2, 2026-12-13)
+
+**Why the dates were 1970.** A vnode's `mtime` was never a time. It is a
+counter that every create and every write advances: the order of changes.
+`b4ke` uses it to know what is stale, and `persist` uses it to know what
+changed since its last save. libc gave that counter as `st_mtime`, so every
+file read as a few seconds after 1 January 1970. WinSCP, psftp and
+`ls -l` all showed that.
+
+**The kernel.** A vnode now keeps three times as well, in seconds since
+1970 UTC: `wsec`, its bytes changed; `asec`, it was read; `csec`, it changed
+at all. 0 means not known.
+- A create or a write stamps `wsec` and `csec` with the date (`k_wall`). On
+  a machine with no date they stay 0.
+- A read from a file's start stamps `asec`, in the RAM. On a disk, an
+  inode's atime is written only by `utime` (as Linux's `noatime` does),
+  since a write for every read would cost too much here.
+- `chmod` and `utime` stamp `csec`.
+- **Disks:** a disk's file takes its inode's three times when its
+  directory is listed. ext2 already wrote the date into the inodes it
+  changed (`e2_now`).
+- **Host files:** a host's lazy file, and the root archive's files, have
+  no known time (0).
+- `ST_MTIME` keeps its meaning, the order of changes. `stat` gives the
+  times in new words, `ST_WTIME` 10, `ST_ATIME` 11 and `ST_CTIME` 12;
+  `ST_WORDS` is now 13.
+- `SYS_UTIME` 287 (path or fd, `{atime, how, mtime, how}`, flags) sets them.
+  Each one is given, now, or left. It works on a disk's inode too. It
+  counts as a change in the order of changes, so `persist` keeps it.
+- `SYS_CLOCK` with 2 sets the date (`k_setwall`) over what the world
+  window said, or where it says nothing.
+
+**libc.** `st_mtime`, `st_atime` and `st_ctime` are the real times.
+- Where a time is not known, the order of changes stands in, as before.
+  A program comparing two files still finds the newer one.
+- Within a second, `st_mtim.tv_nsec` is the order of changes. It is one
+  counter for every file, so two writes in one second still compare in
+  the order they were made, as Linux's nanoseconds would.
+- `utime`, `utimes`, `lutimes`, `futimes`, `utimensat` and `futimens` set
+  times, with `UTIME_NOW` and `UTIME_OMIT`.
+- `clock_settime`, `settimeofday` and `stime` set the date.
+
+**The date from the network: `sntp`.** It is an SNTP client (RFC 4330):
+one request to UDP port 123, three tries of 2 s, and the answer taken half
+the round trip later than it says.
+- `sntp SERVER` says the server's time and how far this machine's is from
+  it. `sntp -s` sets the date from it.
+- The server comes from `/etc/ntp.conf`'s `server NAME[:PORT]` line, or is
+  `pool.ntp.org`.
+- **At boot:** init runs `sntp -b` on a machine that has a network but no
+  date. Most hosts give one through the world window (TLS0): libjs's page
+  and node, c4pc-host, a PC's RTC, VMware's host time.
+- An `always` line in `/etc/ntp.conf` makes `-b` set the date even where
+  there is one: a PC whose RTC keeps local time, or a VM that drifted.
+  `sntp -s &` in `/etc/rc` does the same.
+- With no network or no answer, the date stays as it was, and files on a
+  machine without one have no time (0), as before.
+
+**Tools.**
+- `touch [-c] [-a|-m] [-d DATE|-r FILE] FILE...` is new. A DATE is
+  `@SECS`, `YYYY-MM-DD` or `YYYY-MM-DD HH:MM[:SS]`, in UTC.
+- `ls -l` shows when a file changed: `Dec 13 14:02`, the year for a date
+  more than six months away, `-` where it is not known.
+- `date -s DATE` sets the date.
+- `persist` keeps each file's time in its tar header and sets it again at
+  boot. `tar`'s extraction sets the times its archive has.
+- Busybox gains `touch` and `stat`. Its `ls -l`, `cp -p` and ftpd's
+  listings see the times through libc. sftp-server's do too (S7), so
+  WinSCP and psftp show the real dates.
+
+**Tests.**
+- **test-c4ix-times** (`make test-c4ix-times`; test-c4pc runs it too),
+  at 32 bits and 64:
+  - a file Linux dated 2001 on a disk reads so;
+  - a file written now has the date now, in its inode too (debugfs);
+  - `touch -d`, `-r`, `@SECS` and `-c`, and Busybox's `touch -d`;
+  - after a new mount, the disk's times are what C4IX set;
+  - `date -s`, then e2fsck.
+- **test-c4pc-outside** (QEMU's network) runs `sntp` against an SNTP
+  server on the host, which answers with a fixed date: `sntp` says it,
+  `sntp -s` sets it, and `sntp -b` with `always` in `/etc/ntp.conf` does
+  too.
+- **test-lazy-root:** `persist` keeps a file's time across a boot.
+
+## Symbolic links (F1, 2026-12-13)
+
+### The kernel
+
+**The vnode.** A link is a `VN_SYMLINK` vnode. It keeps its target, a
+path, in `data` and `size`, the way a RAM file keeps its bytes. Nothing
+checks the target when the link is made: it may name nothing, or not yet.
+
+**The walk** (vfs.c `vfs_walk3`). The walk goes a component at a time, as
+before. When it meets a link it puts the link's target in its place and
+goes on from there:
+- a target that starts with `/` from the task's root (its chroot's);
+- any other target from the link's own directory.
+
+The rest of the path, after the link, is kept behind the target in a
+buffer of two halves, which the walk takes turns writing. The buffer is
+made the first time a walk meets a link, so a walk with no links costs
+nothing more.
+- **Limit:** 40 links in one walk, as Linux allows. Past that the walk
+  fails with `ELOOP`.
+- **Length:** a path longer than `PATH_MAX` (256) after a target is put
+  in fails with `ENAMETOOLONG`.
+- **Not a directory:** a name looked up in a file now fails with
+  `ENOTDIR`. Before, a create there made an entry under the file.
+
+**`..` is physical.** Once a link is followed, the walk is in the real
+directory, and `..` is that directory's parent. `cd` through a link and
+`getcwd` gives the real path, as `pwd -P` does on Linux.
+
+**Which calls follow a link at the end of a path:**
+- They follow it: `open` (and `O_CREAT` through a link that names nothing
+  makes what it names), `stat`, `chdir`, `chroot`, `exec`, `link`'s
+  target, `chmod`, `mount`.
+- They take the link itself: `lstat`, `readlink`, `unlink`, `rename` (at
+  both ends), `symlink`'s own name, and `mkdir`'s look for what is there.
+  `O_CREAT|O_EXCL` fails with `EEXIST` when any link is there.
+
+**Where links can be:**
+- **RAM:** anywhere a file can be, but not in `/proc` or `/dev`.
+- **Disk:** an ext2 symbolic link, as Linux makes one (ext2.c
+  `ext2_symlink`). A target under 60 bytes is a *fast* link, kept in the
+  inode's block pointers; a longer one is a *slow* link, with a block of
+  its own. The directory entry's file type is 7.
+  - When a directory is listed, a disk's links are read in whole
+    (`e2_backed`). The targets are short, and Linux-made links read the
+    same way.
+  - `link` and `rename` now give an entry its inode's real file type. They
+    gave 1 (a file) to anything that was not a directory, which e2fsck
+    would have called wrong for a link.
+- **Host directories:** links the host has are followed by the host, as
+  before. A link made in a host directory is a RAM entry there, like a
+  file made there.
+
+**The syscalls** (c4ix.h). The numbers are kept free for the plan; 283 is
+free.
+
+| | |
+|---|---|
+| `SYS_SYMLINK` 284 (target, path) | 0, or -errno: `EEXIST`, `ENOENT`, `ENOTDIR`, `ELOOP`, `ENOSPC`, `EROFS`, `EPERM` (in `/proc` or `/dev`) |
+| `SYS_LSTAT` 285 (path, out, n) | `SYS_STAT`'s words for the link itself: `ST_TYPE` 4, `ST_MODE` `S_IFLNK\|0777`, `ST_SIZE` the target's length |
+| `SYS_REALPATH` 286 (path, buf, len) | the path from `/` of what PATH names, every link followed: its length, or -errno |
+| `SYS_READLINK` 272 | now reads any link, then `/proc/self/exe` and `/proc/N/exe` as before; it returns -errno (`EINVAL` for what is not a link) |
+| `SYS_READDIR` 218 | an index with `RD_KINDS` (0x40000000) set gives 2 for a link. Without it a link is a 0, as programs from before links expect (`ls` used to print any non-zero as a directory) |
+
+### libc
+
+`symlink`, `symlinkat` and `readlinkat` (`AT_FDCWD`, or an absolute path,
+until F4), `readlink`, and `lstat` are the kernel's.
+- `realpath` is `SYS_REALPATH`. It was text only, with no links to follow.
+- `O_NOFOLLOW` gives `ELOOP` when there is a link at the end.
+- `readdir`'s `d_type` is `DT_LNK` for a link.
+- `stat`, `lstat` and `open` take their errno from the walk (`ELOOP`,
+  `ENOTDIR`, `ENAMETOOLONG`) rather than always saying `ENOENT`.
+
+The bare machine's libc (bare.c) has no links: `symlink` gives `EPERM`,
+and `lstat` is `stat`.
+
+### Tools
+
+- **`ln [-s] [-f] [-n] TARGET... NAME|DIR`** (new): makes hard links and
+  symbolic ones.
+- **`ls`**: `-l` (new) shows the type and mode letters, the link count, the
+  size, and `NAME -> TARGET` for a link. Plain `ls` marks a link with `@`.
+- **`cp -P`** copies a link as a link. `cp -r` does too, as GNU's `cp -R`
+  does, so a link to a directory is never gone into and a loop cannot make
+  the copy run for ever. `-a` is `-rP`.
+- **The shell's `rm -r`** removes a link itself and leaves the directory it
+  names. Inside a tree, links were already removed as files.
+- **`tar`** (libarc's `arc_untar`) makes the links in an archive (typeflag
+  `2`).
+- **`persist`** keeps a link as a link (a ustar typeflag `2` entry, the
+  target in its linkname), with its own stamp, and makes it again at boot.
+  - A link whose target is over 100 bytes is not kept, and persist says so.
+  - An older persist skips such entries, so a drive saved now still boots
+    on an older system, without its links.
+  - A link that names nothing is not taken for a deleted file.
+- **The Files app** shows a link with an arrow on its icon, and the type
+  "Link" or "Link to Folder". A link to a folder opens like a folder.
+  Delete removes the link itself, never the folder it names.
+- **Busybox** has `ln`, `readlink` (with `-f`) and `realpath` too, in
+  `/usr/busybox/bin`. Its `ls -l`, `cp`, `mv` and `rm` see links through
+  libc.
+
+### Tests
+
+- **unixtest** (`src/c4ix/libc/tests/unixtest.txt`), which test-libjs and
+  test-c4ix-smp compare line by line, checks these in the RAM:
+  - made and read;
+  - followed, relative and absolute, to a directory, through a chain;
+  - `lstat` against `stat`;
+  - a link that names nothing, and a loop;
+  - `O_NOFOLLOW`, `O_EXCL`, and `O_CREAT` through a link;
+  - `rename` and `unlink` of a link;
+  - `realpath`, and readdir's `d_type`.
+- **test-c4ix-links** (`make test-c4ix-links`; test-c4pc runs it too) runs
+  at 32 bits (`c4pc-host`) and at 64 (`c4pc-host64w`). It uses a disk
+  that mke2fs made with Linux's own fast, slow, directory and absolute
+  links, and checks:
+  - C4IX's fast and slow links, a file made through a link, a hard link,
+    a link that names nothing, and a loop;
+  - `ln -f`, `mv`, `rm -r` and `cp -r`;
+  - Busybox's `ln`, `readlink`, `realpath` and `ls -l`;
+  - a link in the RAM to the disk;
+  - a second mount, then debugfs and `e2fsck -fn`.
+
+### Limits
+
+- **Hard links:** a hard link to a link, made with `link()`, follows it.
+- **Trailing `/`:** a path ending in `/` after a link at its end does not
+  follow the link. Linux's `lstat("link/")` would.

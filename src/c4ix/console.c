@@ -328,20 +328,57 @@ static void klog_c(int c) {
     if (c == '\n') klog_mid = 0;
 }
 
-// The rate the stamps need, and the cpu line's MHz: the cycles between
-// two ticks of the machine's millisecond clock, over four of them. Gives
-// up (0) if the clock does not move in a hundred million cycles.
+// The rate the stamps need, and the cpu line's MHz: the cycles in a
+// millisecond of the machine's clock, from windows of KLOG_CAL_MS ticks
+// of it, back to back, the fastest kept. While the host takes the CPU
+// away (c4pc's disk and network threads, on a one-core Pi) the cycles
+// stop but the clock goes on, so a window can only come out slow: two
+// boots of one kernel on the Pi measured 134 and 4720 from one 4 ms
+// window. Short windows: on a core shared with two busy programs, some
+// 1 ms windows still fall wholly in c4pc's turn, where hardly a 4 ms one
+// does (helios, 2026-12-14: 225-230 MHz against 87-207). At least
+// KLOG_CAL_MIN windows, then more until the three fastest agree to 1/32,
+// or KLOG_CAL_GIVE ms of the clock have gone. A host that leaves the CPU
+// alone is done in KLOG_CAL_MIN windows; a busy one costs the boot
+// little more, since the CPU was not running anyway. Gives up (0) if the
+// clock does not move in a hundred million cycles.
+enum { KLOG_CAL_MS = 1, KLOG_CAL_MIN = 16, KLOG_CAL_GIVE = 1000 };
+int klog_cal_windows;          // the windows klog_calibrate measured
+int klog_cal_steady;           // ... and whether its three fastest agreed
+
 int klog_calibrate() {
-    int t, c0, c1, start;
-    start = __c4_cycles();
-    t = __time();
-    while (__time() == t) if (__c4_cycles() - start > 100000000) return 0;
+    int t, t0, now, c0, c1, r, best, second, third;
+    klog_cal_windows = 0;
+    klog_cal_steady = 0;
     c0 = __c4_cycles();
     t = __time();
-    while (__time() - t < 4) if (__c4_cycles() - start > 100000000) return 0;
-    c1 = __c4_cycles();
-    klog_cpms = (c1 - c0) / 4;
-    return klog_cpms;
+    now = t;
+    while (now == t && __c4_cycles() - c0 <= 100000000) now = __time();
+    if (now == t) return 0;
+    // a window starts just after a tick, and ends just after the tick
+    // KLOG_CAL_MS on, or later if the host held the CPU over it: divided
+    // by the ticks it really took, a late end only makes it slower
+    c0 = __c4_cycles();
+    t = now;
+    t0 = now;
+    best = 0;
+    second = 0;
+    third = 0;
+    while (klog_cal_windows < KLOG_CAL_MIN || (!klog_cal_steady && t - t0 < KLOG_CAL_GIVE)) {
+        while (now - t < KLOG_CAL_MS && __c4_cycles() - c0 <= 100000000) now = __time();
+        if (now - t < KLOG_CAL_MS) break;      // the clock stopped: what was measured stands
+        c1 = __c4_cycles();
+        r = (c1 - c0) / (now - t);
+        if (r > best) { third = second; second = best; best = r; }
+        else if (r > second) { third = second; second = r; }
+        else if (r > third) third = r;
+        ++klog_cal_windows;
+        klog_cal_steady = third > 0 && best - third <= best / 32;
+        c0 = c1;
+        t = now;
+    }
+    klog_cpms = best;
+    return best;
 }
 
 // The log as it stands, oldest line first, into DST (KLOG_BYTES at least);
@@ -1092,6 +1129,20 @@ int tty_room(struct vnode *vn) {
     return tq_avail(p->s) < TTY_QMAX;
 }
 
+// poll's POLL_IN on the slave, as Linux's n_tty_poll answers it: a line
+// when ICANON; else VMIN bytes when VTIME is 0 and VMIN is not, otherwise
+// one byte. Not tty_readable's "a read would not wait": with VMIN and
+// VTIME 0 a read never waits, but a program that asks for keys that way
+// (btop, as upstream does) waits for them in poll, and spun when poll
+// said a key was there at once.
+static int tty_pollin(struct tty *p) {
+    int vmin, vtime;
+    if (p->tw[TW_LFLAG] & T_ICANON) return p->nlines > 0;
+    vmin = p->tw[TW_CC + V_MIN] & 255;
+    vtime = p->tw[TW_CC + V_TIME] & 255;
+    return tq_avail(p->s) >= (!vtime && vmin ? vmin : 1);
+}
+
 int tty_pollev(struct file *f) {
     struct tty *p;
     struct vnode *vn;
@@ -1106,7 +1157,7 @@ int tty_pollev(struct file *f) {
         return r;
     }
     if (p->hup) return POLL_IN | POLL_HUP;
-    if (tty_readable(vn, 0)) r = POLL_IN;
+    if (tty_pollin(p)) r = POLL_IN;
     if (tty_room(vn)) r = r | POLL_OUT;
     return r;
 }

@@ -9,7 +9,7 @@ lines: half a line readable 0, then [part\n] and [l2\n]
 eof: at the start 0, mid-line [ab] echo [ab]
 output [one\r\ntwo\r\n]
 raw: ICANON 0 ECHO 0 ISIG 0 OPOST 0, read [q^?^C\r], echoed 0
-raw: VMIN 3, readable after two 0, after three [123], VMIN 0 VTIME 0 reads 0
+raw: VMIN 3, readable after two 0, after three [123], VMIN 0 VTIME 0 reads 0, polled 0 after 0.3 s 1, a key 1 then [k]
 raw: VTIME 2 reads 0 after 0.2 s 1, or [z]
 raw: cooked again, ICANON 1 ECHO 1
 full: the master's writes stop 1 KB on 1, errno EAGAIN 1

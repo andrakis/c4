@@ -106,6 +106,8 @@ enum {
     SYS_WRITE = 200, SYS_READ = 201, SYS_OPEN = 202, SYS_CLOSE = 203,
     SYS_EXIT = 204, SYS_YIELD = 205, SYS_SPAWN = 206, SYS_WAIT = 207,
     SYS_SBRK = 208, SYS_GETPID = 209,
+    // SYS_DUP2's args[2] and SYS_PIPE's args[1] (F4: dup3, pipe2):
+    // C4IX_O_CLOEXEC, and for a pipe C4IX_O_NONBLOCK, on what they make
     SYS_DUP = 210, SYS_DUP2 = 211, SYS_PIPE = 212,
     SYS_CYCLES = 213, SYS_TASKINFO = 214,
     SYS_CHDIR = 215, SYS_MKDIR = 216, SYS_GETCWD = 217, SYS_READDIR = 218,
@@ -137,6 +139,8 @@ enum {
     // disks (vfs.c, ext2.c; docs/c4ix-ext2.md): mount and unmount an ext2
     // filesystem, make one, its counts, every change written, a mode
     SYS_MOUNT = 248, SYS_UMOUNT = 249, SYS_MKFS = 250, SYS_STATFS = 251, SYS_SYNC = 252,
+    // a file's permission bits (all twelve): args[0] a path, or an fd where
+    // args[2] is 1 (fchmod); args[1] the mode
     SYS_CHMOD = 253,
     // the machine off, or restarted (sched.c, sched_halt; shutdown.c)
     SYS_SHUTDOWN = 254,
@@ -177,6 +181,13 @@ enum {
     // wait while a word holds a value, and wake those waiting on it
     // (sys.c sys_futex, docs/c4ix-threads.md)
     SYS_FUTEX = 268,
+    // F7 (docs/c4ix-files.md): record locks, args[1] F_GETLK 5, F_SETLK 6,
+    // F_SETLKW 7 with args[2] five words {type (F_RDLCK 0, F_WRLCK 1, F_UNLCK
+    // 2), 0, start, length (0: to the end), pid}, the start from the file's
+    // beginning (libc works out SEEK_CUR and SEEK_END); and FL_FLOCK 100,
+    // flock's: args[2] LOCK_SH 1, LOCK_EX 2, LOCK_UN 8, LOCK_NB 4. -errno:
+    // EAGAIN (held), EDEADLK, EBADF, EINVAL. SETLKW and a flock without NB
+    // wait for the lock, a nap at a time (vfs.c, "locks").
     // fcntl's few (sys.c), Linux's numbers: args[1] F_GETFL 3, F_SETFL 4
     // (O_NONBLOCK and O_APPEND, on the description), F_GETFD 1, F_SETFD 2
     // (FD_CLOEXEC 1: SYS_CLOEXEC's byte), F_DUPFD 0 (the lowest free fd
@@ -191,9 +202,9 @@ enum {
     // the task args[0] ms from now (0: none, -1: only asked), again every
     // args[1] ms; {ms left, every} it was before into args[2], if given
     SYS_ALARM = 271,
-    // readlink: /proc/self/exe and /proc/N/exe say their image's path
-    // (sys.c sys_exe) into args[1], at most args[2] bytes; nothing else
-    // is a link
+    // readlink: a symbolic link's target (vfs_readlink), or for
+    // /proc/self/exe and /proc/N/exe their image's path (sys.c sys_exe),
+    // into args[1], at most args[2] bytes, no 0 after; how many, or -1
     SYS_READLINK = 272,
     // fork: a copy of the caller, memory and all, at the same addresses
     // (sched.c sched_fork, mmu.c mmu_fork), which returns from the
@@ -224,7 +235,9 @@ enum {
     SYS_GETRANDOM = 278,
     // the date or the time since the start (sys.c sys_clock): args[0] 0
     // CLOCK_REALTIME, 1 CLOCK_MONOTONIC, into args[1] a word of seconds and
-    // one of nanoseconds; -1 with no date (no world window)
+    // one of nanoseconds; -1 with no date (no world window). args[0] 2
+    // sets the date from args[1]'s two words (clock_settime, date -s, sntp:
+    // docs/c4ix-files.md, F2); 0, or -1
     SYS_CLOCK = 279,
     // A terminal's size, kept on a pipe as a tty keeps it (the desktop's
     // Terminal sets it on its pipes; ioctl TIOCGWINSZ reads it). args[0]
@@ -244,6 +257,39 @@ enum {
     // args[2] bytes with the 0; its length, or -1 for no such task. A task
     // with none (the kernel's, a vfork child) gives its name.
     SYS_TASKARGS = 282,
+    // (283 is free.) Symbolic links (vfs.c; docs/c4ix-files.md): args[1], a path, made a
+    // link to the text args[0]; 0, or -errno (EEXIST, ENOENT, ENOSPC ...)
+    SYS_SYMLINK = 284,
+    // SYS_STAT's record of the entry args[0] names, a link itself and not
+    // what it names (lstat): the same words, ST_TYPE 4 for a link
+    SYS_LSTAT = 285,
+    // args[0] with every link, "." and ".." gone: the path from "/" of what
+    // it names, into args[1], at most args[2] bytes with the 0; its length,
+    // or -errno (ENOENT, ELOOP, ENOTDIR, ENAMETOOLONG, ERANGE)
+    SYS_REALPATH = 286,
+    // a file's times (vfs.c vfs_utime; docs/c4ix-files.md, F2): args[0] a
+    // path, or an fd when args[2] has 1; args[1] four words, the access
+    // time and how to take it, then the modification time and how: UT_SET
+    // the seconds given, UT_NOW the date now, UT_OMIT left as it is;
+    // args[2] 2 a symbolic link at the end not followed. 0, or -errno
+    SYS_UTIME = 287,
+    // modes and owners (F3, docs/c4ix-files.md; stored and said, not yet
+    // enforced: plan-users' U). The task's umask: args[0] the new one (its
+    // low 9 bits), or -1 to leave it; the old one
+    SYS_UMASK = 288,
+    // a file's owner and group: args[0] a path, or an fd where args[3] has
+    // 1; args[1] the uid, args[2] the gid, -1 leaving one as it is; args[3]
+    // 2 a symbolic link at the end not followed. 0, or -errno
+    SYS_CHOWN = 289,
+    // the path from the task's "/" of what fd args[0] is open on (F4: the
+    // *at calls' directory, fstatvfs; vfs_vnpath) into args[1], at most
+    // args[2] bytes with the 0: its length, or -errno (EBADF; ENOENT for a
+    // pipe, a socket, or a file since removed)
+    SYS_FDPATH = 290,
+    // a FIFO made (F6, mkfifo and mknod): args[0] its path, args[1] its mode,
+    // S_IFIFO (4096) and the permission bits (the umask taken off); any other
+    // kind of node is EPERM (/dev is the kernel's). 0, or -errno
+    SYS_MKNOD = 291,
     // who the task is (sys.c sys_cred, plan-users.md U1): args[0] a CR_*
     // operation. CR_ID: id args[1] (0 real, 1 effective, 2 saved user id,
     // 3-5 the same of the group); CR_GET: the six into args[1]; CR_SETRESUID,
@@ -276,6 +322,7 @@ enum { TW_IFLAG = 0, TW_OFLAG = 1, TW_CFLAG = 2, TW_LFLAG = 3, TW_ISPEED = 4, TW
        TW_CC = 6, TW_WORDS = 38 };
 enum { GETRANDOM_MAX = 4096 };
 int k_wall(int *ms);               // the date: seconds since 1970 UTC, 0 with none (sys.c)
+int k_setwall(int s, int ms);      // ... set to S and MS (SYS_CLOCK 2: clock_settime, sntp)
 int rng_read(char *buf, int len);  // LEN random bytes (sys.c): /dev/urandom, SYS_GETRANDOM
 int rng_source();                  // 2 a cryptographic source, 1 a weak one, 0 none (/proc/random)
 // SYS_POLL's events, Linux's numbers; POLL_MAX entries at most
@@ -295,7 +342,7 @@ enum { DISP_TAKE = 0, DISP_STATE = 1, DISP_YIELD = 2, DISP_GIVE = 3, DISP_PIN = 
 // asks for: SYS_STAT's callers from before M7c ask for none, which is
 // the first four.
 enum {
-    ST_TYPE = 0,           // 1 directory, 2 RAM file, 3 anything else
+    ST_TYPE = 0,           // 1 directory, 2 RAM file, 3 anything else, 4 a symbolic link (SYS_LSTAT's alone)
     ST_SIZE = 1, ST_PROG = 2, ST_MTIME = 3,
     ST_INO = 4,            // the vnode's number: two names of one file share it
     ST_NLINK = 5,          // its names (SYS_LINK)
@@ -306,8 +353,22 @@ enum {
     // the size whole, in two words of 32 bits, low then high: a disk's
     // file past 2 GB (C4IX_LFS); ask for ST_WORDS to have them
     ST_SIZE_LO = 8, ST_SIZE_HI = 9,
-    ST_WORDS = 10
+    // its times, in seconds since 1970 UTC (F2, docs/c4ix-files.md): the
+    // last change to its bytes, the last read, the last change to it at
+    // all (its name, mode, times); 0 where none is known (a host's file,
+    // or a machine with no date). ST_MTIME is the order of changes still
+    ST_WTIME = 10, ST_ATIME = 11, ST_CTIME = 12,
+    // its owner and group (F3): a disk's inode's, all 32 bits; 0 (root) else
+    ST_UID = 13, ST_GID = 14,
+    ST_WORDS = 15
 };
+// SYS_OPEN's args[2] and SYS_MKDIR's args[1]: a mode for what is made,
+// with this bit to say there is one (the task's umask taken off it); 0, as
+// programs from before F3 pass, makes it as it was (a RAM file's mode made
+// up by stat, a disk's 0644 or 0755)
+enum { C4IX_MODE_GIVEN = 65536 };
+// SYS_UTIME's words: how each time is taken
+enum { UT_SET = 0, UT_NOW = 1, UT_OMIT = 2 };
 // SYS_WAITPID: options, and the two words it writes (exit code, signal)
 enum { C4IX_WNOHANG = 1 };
 // taskinfo fills, in order: id, parent, state, privs, nsyscalls,
@@ -331,10 +392,14 @@ int  sys_nap(int ms);                    // ... asleep MS ms, and the syscall ag
 int  sys_write(int fd, char *buf, int len);
 int  sys_read(int fd, char *buf, int len);
 int  sys_open(char *path, int flags);
+int  sys_open2(char *path, int flags, int mode);   // ... MODE for what O_CREAT makes (F3), -1 none
+char *sys_exe(char *path);               // /proc/self/exe, /proc/N/exe: the image's path, else 0
+int  task_mem(struct task *t);           // the bytes it holds (sched.c)
 int  sys_close(int fd);
 int  sys_dup(int fd);
 int  sys_dup2(int oldfd, int newfd);
 int  sys_pipe(int *fds);                 // fds[0] read end, fds[1] write end
+int  sys_pipe2(int *fds, int flags);     // ... C4IX_O_NONBLOCK, C4IX_O_CLOEXEC (F4)
 int  sys_taskinfo(int index, int *out);  // 1 if that slot exists
 int  sys_chdir(char *path);
 int  sys_mkdir(char *path);
@@ -376,7 +441,19 @@ enum {
     // pseudo-terminals (console.c, "terminals"): /dev/ptmx, which makes a
     // pair when opened; a pair's master, which has no name; and its slave,
     // /dev/pts/N. host is the pair's N.
-    VN_PTMX = 11, VN_PTM = 12, VN_PTS = 13
+    VN_PTMX = 11, VN_PTM = 12, VN_PTS = 13,
+    // a symbolic link: data and size its target, a path (vfs_symlink;
+    // docs/c4ix-files.md). Walks follow it (vfs_walk3)
+    VN_SYMLINK = 14,
+    // /dev's others (F5, docs/c4ix-files.md): /dev/zero, reads zeros and
+    // takes writes; /dev/full, reads zeros and refuses writes (ENOSPC);
+    // /dev/stdin, /dev/stdout and /dev/stderr, the task's fd host (0, 1, 2)
+    // opened again (sys.c sys_open, which does /dev/fd/N so too)
+    VN_ZERO = 15, VN_FULL = 16, VN_FDREF = 17,
+    // a named pipe (F6): a name in a directory, on the RAM or a disk; target
+    // the pipe its opens share while any is open (vfs_fifo_open), whose own
+    // target points back
+    VN_FIFO = 18
 };
 // 64: the root archive carries the repo's own tree, whose longest file
 // name is 26 characters (24 truncated them). Userland buffers that
@@ -396,7 +473,9 @@ enum {
     // libc's values (libc.h), so its open() passes them straight through.
     C4IX_O_APPEND = 4096, C4IX_O_EXCL = 8192,
     // a terminal opened is not made the caller's controlling one (libc's too)
-    C4IX_O_NOCTTY = 16384
+    C4IX_O_NOCTTY = 16384,
+    // the fd made is closed at exec (F4: Linux's number; SYS_CLOEXEC's byte)
+    C4IX_O_CLOEXEC = 524288
 };
 
 // File positions and sizes (docs/c4ix-lfs.md): 64 bits where C4IX_LFS is
@@ -480,7 +559,17 @@ struct vnode {
     // own (a disk's, or chmod's); 0: the default, which stat makes up
     int mode;
     int winsz;                  // PIPE: a terminal's size, rows << 16 | columns (SYS_WINSZ); 0 none
+    // its times, seconds since 1970 UTC, 0 unknown (stat's ST_WTIME, ST_ATIME,
+    // ST_CTIME): its bytes changed, it was read from the start, it changed at all
+    int wsec, asec, csec;
+    int uid, gid;               // its owner and group (F3; chown, a disk's inode's)
+    int fifow;                  // a FIFO's pipe: a writer has opened it (its readers wait till then)
+    // /proc's per-process entries (F8, vfs.c "/proc/N"): what it is (PX_*),
+    // with host the process's id (and rpos an fd/N's N); 0 anything else
+    int procx;
 };
+enum { PX_PIDDIR = 1, PX_FDDIR = 2, PX_STAT = 3, PX_STATUS = 4, PX_CMDLINE = 5,
+       PX_EXE = 6, PX_CWD = 7, PX_FD = 8, PX_SELF = 9 };
 
 struct file {
     struct vnode *vn;
@@ -495,6 +584,8 @@ void         vfs_init();
 // ".." mean anything and what a flat namespace could never support.
 #define VN_END(vn) (((vn)->lazy && (vn)->e2) ? (vn)->e2size : (c4off)(vn)->size)
 struct vnode *vfs_lookup(char *path);
+struct vnode *vfs_lookup2(char *path);   // ... a symbolic link at the end not followed
+int          vfs_lookup_err(char *path); // why PATH names nothing (ENOENT, ELOOP, ENOTDIR ...); 0 if it does
 struct vnode *vfs_ramfile(char *path);   // find or create the file
 struct vnode *vfs_mkdir(char *path);
 int          vfs_stat(char *path, int *out, int n);   // the first N ST_* words; -1 if no such path
@@ -503,6 +594,37 @@ void         vfs_touch(struct vnode *vn);        // it changed: give it the next
 int          vfs_link(char *path, char *newpath);   // a second name for a RAM file
 int          vfs_truncate(struct vnode *vn, int len);  // a RAM file cut, or grown with zeros, to LEN
 int          vfs_unlink(char *path);
+// symbolic links: PATH made a link to TARGET; the target of the link PATH
+// names; lstat; the path from "/" of what PATH names. -errno when they fail
+int          vfs_symlink(char *target, char *path);
+int          vfs_readlink(char *path, char *buf, int len);
+int          vfs_lstat(char *path, int *out, int n);
+int          vfs_realpath(char *path, char *buf, int len);
+int          vfs_vnpath(struct vnode *vn, char *buf, int len);   // ... of VN (SYS_FDPATH)
+// the times of the file PATH names, or VN's (SYS_UTIME: TV's four words).
+// 0, or -errno
+int          vfs_utime(struct vnode *vn, char *path, int *tv, int nofollow);
+// The owner and group a task's new files get (F3): its effective ids,
+// CRED(t)'s euid and egid (plan-users' U1); and its umask (task.c)
+int task_fsuid(struct task *t);
+int task_fsgid(struct task *t);
+int task_umask(struct task *t);
+// F3: a file made with MODE (the umask off already); a directory so; VN's
+// mode (fchmod); the owner and group of VN or PATH (-1 leaves one): 0 or -errno
+struct vnode *vfs_ramfile_mode(char *path, int mode);
+// F6: a FIFO made at PATH with MODE's permission bits (0, or -errno); one
+// opened by task T (an fd, -1, -6 ENXIO, or sys_nap's while a writer waits
+// for a reader)
+int          vfs_mkfifo(char *path, int mode);
+// F7: a record lock (fcntl's: W five words) or flock's (OP) on F's file;
+// what task T holds on VN let go (its close)
+int          vfs_lock(struct task *t, struct file *f, int cmd, int *w);
+int          vfs_flock(struct task *t, struct file *f, int op);
+void         vfs_unlock_task(struct task *t, struct vnode *vn);
+int          vfs_fifo_open(struct task *t, struct vnode *fv, int flags);
+struct vnode *vfs_mkdir_mode(char *path, int mode);
+int          vfs_chmod_vn(struct vnode *vn, int mode);
+int          vfs_chown(struct vnode *vn, char *path, int uid, int gid, int nofollow);
 // PATH moved to NEWPATH on its filesystem, what is there replaced; a NEWPATH
 // with no '/' is a name in PATH's directory. 0, or -errno (EXDEV: another)
 int          vfs_rename(char *path, char *newpath);
@@ -666,9 +788,13 @@ int  ext2_create(struct e2fs *fs, int dir, char *name, int mode);
 int  ext2_mkdir(struct e2fs *fs, int dir, char *name, int mode);
 int  ext2_unlink(struct e2fs *fs, int dir, char *name);
 int  ext2_link(struct e2fs *fs, int dir, char *name, int ino);
+int  ext2_symlink(struct e2fs *fs, int dir, char *name, char *target, int len);   // its inode, or 0
+int  ext2_mkfifo(struct e2fs *fs, int dir, char *name, int mode);                   // ... and so a FIFO (F6)
 int  ext2_rename(struct e2fs *fs, int olddir, char *oldname, int newdir, char *newname);
 int  ext2_chmod(struct e2fs *fs, int ino, int mode);
-int  ext2_stat(struct e2fs *fs, int ino, int *out);   // mode, size, links, uid, gid, mtime
+int  ext2_stat(struct e2fs *fs, int ino, int *out);   // mode, size, links, uid, gid, mtime, atime, ctime
+int  ext2_utime(struct e2fs *fs, int ino, int atime, int mtime);   // -1 leaves one as it is
+int  ext2_chown(struct e2fs *fs, int ino, int uid, int gid);       // ... and so does this
 void ext2_statfs(struct e2fs *fs, int *out);          // block size, blocks, free, inodes, free, read-only
 char *ext2_label(struct e2fs *fs);
 int  ext2_dev(struct e2fs *fs);
@@ -731,6 +857,8 @@ extern int klog_verbose;
 extern int klog_boot;
 extern int klog_cpms;          // cycles in a machine millisecond, once klog_calibrate has measured
 int klog_calibrate();
+extern int klog_cal_windows;   // the windows it measured, the fastest kept
+extern int klog_cal_steady;    // ... and whether its three fastest agreed
 int klog_copy(char *dst);      // the log into DST, KLOG_MAX bytes at least; its length
 enum { KLOG_MAX = 65536 };
 int con_is_booting();          // init has not started the shell yet
@@ -879,6 +1007,9 @@ struct task {
                                //   each, so 64 fds cost a task 576 bytes, not 1024
     struct vnode *cwd;         // working directory, inherited on spawn
     struct vnode *root;        // its "/" (chroot), inherited as cwd is; 0: the system's
+    // its umask (SYS_UMASK, F3) XOR 022: 0, a new task's with no parent's,
+    // is 022; inherited as cwd is, kept across exec (task_umask)
+    int  umaskx;
     int  lockdepth;            // preemption-mask depth, saved across switches
     int  parent;               // task id that spawned this one
     // Cycles (sched.c, "accounting"): what the task ran itself, outside
@@ -983,6 +1114,7 @@ struct task {
     // to start with; 0 none, which for the group is its own id
     int  sid;
     int  pgid;
+    int  lkwait;               // the lock owner this task waits for (F7: vfs_lock's EDEADLK), 0 none
     // Who it is (sys.c sys_cred, plan-users.md U1): its real, effective and
     // saved user and group ids, and its supplementary groups. 0, root, with
     // root's group, for every task the kernel makes; a child's are its

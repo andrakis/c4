@@ -13,7 +13,10 @@ Building here never runs Kconfig.
 The configuration is src/tests/bbport/bb-config.sh's. Its applets:
 - the network's six: wget, nc, telnet, httpd, ping, nslookup;
 - the fourteen of docs/busybox-port.md section 1: hush, cat, cp, echo,
-  false, head, ls, mkdir, mv, rm, tail, true, wc, grep.
+  false, head, ls, mkdir, mv, rm, tail, true, wc, grep;
+- the basics plan's (docs/c4ix-files.md): ln, readlink and realpath,
+  for symbolic links (F1); touch and stat, for file times (F2); chmod,
+  chown and chgrp, for modes and owners (F3).
 It is built twice:
 - /bin/busybox is NOMMU: vfork, and re-exec through /proc/self/exe.
 - /bin/busybox-mmu (MMU=1, CONFIG_NOMMU off) forks, as C4IX's MMU allows.

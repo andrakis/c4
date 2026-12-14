@@ -751,7 +751,7 @@ void sched_retire(struct task *t) {
 // between the first record and the last.
 // The bytes a task holds: its image, its stack, and what it allocated
 // (its ublocks, each with its header, task.c)
-static int task_mem(struct task *t) {
+int task_mem(struct task *t) {
     int b;
     if (mmu_on) return task_umem(t);   // its pages, all of them
     b = t->img_bytes;

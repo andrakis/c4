@@ -91,8 +91,8 @@ killpg: -1 -1 EINVAL; sysconf 4096 100 200809 1, 9999 -1 EINVAL; pathconf missin
 scandir: 3: a b10 b9, by version 3: a b9 b10, missing -1; dirfd a directory 1, fdopendir 1 1, of a file 0 ENOTDIR
 constants: /tmp 1 1, B1800 1, below B38400 1; flock 0 0 -1 EINVAL, closed -1 EBADF
 files: chmod 0 mode 600, missing -1 ENOENT; umask 22 then 77
-files: chown 0, lchown missing -1, mknod -1 ENOSYS, utimes 0
+files: chown 0, lchown missing -1, mknod 0 fifo, utimes 0
 files: getpwnam root 1 uid 0, getpwuid 0 root, getpwnam nobody 0
-files: st_mtim 1 0, atim 1, ctim 1; utime 0, missing -1 ENOENT, utimensat 0, bad -1 EINVAL, futimens 0, closed -1 EBADF
+files: st_mtim 1 1, atim 1, ctim 1; utime 0, missing -1 ENOENT, utimensat 0, bad -1 EINVAL, futimens 0, closed -1 EBADF
 c4ix: getlogin e2user, NAME_MAX 63, sysconf open 64, pathconf name 63; wcwidth 2 0 -1 2 1
 regextest: done

@@ -475,10 +475,15 @@ The checks, at each word size:
   - `ls /` lists `bin` and `etc`;
   - the shell's line editor (since 2026-12-13): Left Left and a letter edit inside the line, Up
     and Up Up run earlier lines again and Down comes back, Ctrl-A, Home, Delete, End, an SS3
-    Left (`ESC O D`), Ctrl-W and Ctrl-U do their work, Ctrl-C drops a line unrun, a line
+    Left (`ESC O D`), Ctrl-W and Ctrl-U do their work, Tab completes `ech` to `echo `,
+    `/et` to `/etc/` and two files' shared start, a second Tab listing them (since
+    2026-12-14), Ctrl-C drops a line unrun, a line
     wider than the 100 columns edited at its start shows whole on the screen (`screen()`, a
     small xterm in the script), a line typed while `spin 100` runs is run after it, and
     `cat` after it has the pty's own lines back (its line echoed, Ctrl-D its end);
+  - a library copied over is loaded again (since 2026-12-14, loader.c's `shlib_find`): junk
+    over `/lib/libc.c4s` and busybox does not run, the library back and it does, copied
+    over again while cached and it still does;
   - `spin 100000` ticks, Ctrl+C is echoed as `^C`, spin ends, and the prompt comes back;
   - `exit 5`: ssh ends with status 5;
 - a wrong password is refused, asked for three times and no more;

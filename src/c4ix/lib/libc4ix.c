@@ -113,6 +113,8 @@ int uptykind(int fd)                   { int r; r = __c4ix_syscall(SYS_TTY, 0, f
 int uptyattr(int fd, int set, int *w)  { return __c4ix_syscall(SYS_TTY, set ? 2 : 1, fd, (int)w); }
 // SYS_TTY's TTY_GETWINSZ (3): a pty's size, rows << 16 | columns (0 never set), -1 no pty
 int uptysize(int fd)                   { return __c4ix_syscall(SYS_TTY, 3, fd, 0); }
+// SYS_TTY's TTY_CONRAW (17): the console's keys raw at the host (1) or its lines (0), -1 not the console
+int uconraw(int fd)                    { return __c4ix_syscall(SYS_TTY, 17, fd, 0); }
 // SYS_TTY's TTY_ISTTY (0) and TTY_GETWINSZ (3): a pty's size first, as libc's
 // ioctl asks (posix.c __libc_tty_ioctl, then net.c), else a Terminal's pipes'
 int uioctl(int fd, int req, void *arg) {

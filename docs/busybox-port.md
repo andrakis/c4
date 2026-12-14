@@ -115,8 +115,9 @@ bash src/tests/bbport/run.sh goto vla   # some of them
 
 c4lc runs as `-O -conforming -P -I src/c4ix/libc/include`:
 - `-P` is the preprocessor, which a Busybox build cannot do without.
-- `-conforming` turns on the `\x` and octal escapes. Without it, `'\x41'` is
-  49, not 65.
+- `-conforming` gives C's `\t`, `\r`, `\a` and the rest of the one-letter
+  escapes. (It also turned on the `\x` and octal escapes until 2026-12-14,
+  when they became C's without it too; before that `'\x41'` was 49, not 65.)
 
 **52 passed when this was written, 90 after M7b's first twelve steps,
 and 97 after its P1 items (2026-10-20).** Every probe that still fails is

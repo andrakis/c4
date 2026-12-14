@@ -513,6 +513,20 @@ for mmu in "$LIBJS:with the MMU" "node libjs/cli.js:without the MMU"; do
        echo "$out" | sed -n '/^pair: master/,/ptytest: done/p' | diff - src/c4ix/libc/tests/ptytest.txt | head -12; fi
 done
 
+# Who a task is (plan-users.md U1): its real, effective and saved user and
+# group ids and its groups, the kernel's; what root and a non-root user may
+# set; a child's ids its parent's, across vfork, exec and spawn; a thread's
+# seteuid its process's; ps's record. credtest.txt, line by line, with the
+# MMU and without
+for mmu in "$LIBJS:with the MMU" "node libjs/cli.js:without the MMU"; do
+  out=$(printf 'wait 4\ncredtest\nexit\n' | \
+        timeout 600 ${mmu%%:*} -m 64 -c 4000000000 -d $IMAGES/disk $IMAGES/c4ix32.c4r 2>/dev/null)
+  if echo "$out" | sed -n '/^credtest: start/,/^credtest: done/p' | cmp -s - src/c4ix/libc/tests/credtest.txt; then
+      ok "credtest ${mmu#*:}: user and group ids, set*id's rules, inherited by children and shared by threads"
+  else bad "credtest ${mmu#*:}: user and group ids, set*id's rules, inherited by children and shared by threads"
+       echo "$out" | sed -n '/^credtest: start/,/^credtest: done/p' | diff - src/c4ix/libc/tests/credtest.txt | head -12; fi
+done
+
 # Busybox's network applets (docs/busybox-port.md), over loopback: what
 # src/tests/bbport/bbnet.sh checks, with the MMU and without -- httpd
 # re-execs itself for each connection from a vfork child, which runs in

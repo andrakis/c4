@@ -1,0 +1,183 @@
+# versions.txt -- the ways an installed C4IX boots: the entries the
+# installer can put in a disk's GRUB menu (src/c4ix/user/install.c,
+# ~/gate/plans/plan-installer.md 2.5). On each system's disk as
+# /usr/share/install/versions.txt (build-images.sh, disk64.sh).
+#
+# One stanza a version, a blank line between, "key: value" lines; a line
+# starting with a space carries the one before it on (description).
+#   id           the installer's name for it (answers files' versions=)
+#   title        its GRUB menu entry. The disks installed before the
+#                installer had these titles (grub-disk.cfg, grub-disk64.cfg:
+#                pc/versions.py checks them), and an upgrade keeps a disk's
+#                default by its title, so they stay as they are
+#   word         the system it boots: 32 or 64 (the installer offers a
+#                system's own)
+#   machine      the multiboot image: c4pc.elf (any PC), c4pc64.elf (the
+#                32-bit system on an x86-64 host), c4pcw64.elf (the 64-bit
+#                system)
+#   longmode     yes: needs a CPU with long mode (/proc/cpuinfo's "lm")
+#   screen       yes: the desktop's, at the menu's screen size (GRUB's
+#                c4pc_gui: gfxpayload and --gui); no: the VGA text screen
+#   args         the machine's arguments; @ROOT@ is the root partition
+#   module       the kernel GRUB loads with it
+#   offer        install (in the installer's list), advanced (behind
+#                "more"), or no
+#   hv           yes: the hypervisor's control (install from the
+#                hypervisor ticks these, as it made them first before)
+#   bridged      yes: its control is on the LAN
+#   summary      the installer's line for it
+#   description  what it is, for the installer's description pane
+
+id: desktop
+title: C4IX desktop, every processor (with games)
+word: 32
+machine: c4pc.elf
+longmode: no
+screen: yes
+args: --mmu --cpus all -- --root @ROOT@ --desktop --no-top
+module: c4ix32.c4r
+offer: install
+summary: Desktop, every processor
+description: The graphical desktop on every processor, with the MMU, at the
+ menu's screen size: the usual way to use C4IX. Runs on any PC.
+
+id: desktop-x64
+title: x86-64 host: C4IX desktop, every processor (with games)
+word: 32
+machine: c4pc64.elf
+longmode: yes
+screen: yes
+args: --mmu --cpus all -- --root @ROOT@ --desktop --no-top
+module: c4ix32.c4r
+offer: install
+summary: Desktop on the x86-64 host (faster)
+description: The same system and desktop, run by the 64-bit host machine
+ (c4pc64): faster where the CPU has long mode (any x86-64 PC or VM). It
+ does not start on a 32-bit-only CPU.
+
+id: text
+title: C4IX on c4pc, text (MMU)
+word: 32
+machine: c4pc.elf
+longmode: no
+screen: no
+args: --mmu -- --root @ROOT@
+module: c4ix32.c4r
+offer: install
+summary: Text console
+description: The text console alone (the VGA screen and COM1), one
+ processor, with the MMU. Light: for a server, or a slow machine.
+
+id: text-nommu
+title: C4IX on c4pc, text (no MMU)
+word: 32
+machine: c4pc.elf
+longmode: no
+screen: no
+args: --no-mmu -- --root @ROOT@
+module: c4ix32.c4r
+offer: install
+summary: Text console, no MMU
+description: The text console without the MMU: the tasks share one
+ address space, so no fork and no swap. For finding a fault, and for old
+ machines.
+
+id: text-stats
+title: C4IX on c4pc, text (MMU, statistics at the end)
+word: 32
+machine: c4pc.elf
+longmode: no
+screen: no
+args: --mmu -s -- --root @ROOT@
+module: c4ix32.c4r
+offer: advanced
+summary: Text console, statistics at shutdown
+description: The text console, and the machine's statistics (instructions,
+ cycles, memory) printed when it shuts down: for measuring.
+
+id: hv
+title: C4PC hypervisor: the machines in /vm (vm, vmd)
+word: 32
+machine: c4pc.elf
+longmode: no
+screen: yes
+args: --hv --mmu -- --root @ROOT@ --desktop --no-top -e vmd
+module: c4ix32.c4r
+offer: install
+hv: yes
+summary: Hypervisor (machines in /vm)
+description: The C4PC hypervisor: this C4IX is its control machine (VM 0),
+ with the desktop and Machines, and the machines in /vm start with it
+ (vmd). They reach the network through the control (NAT).
+
+id: hv-x64
+title: x86-64 host: C4PC hypervisor: the machines in /vm (vm, vmd)
+word: 32
+machine: c4pc64.elf
+longmode: yes
+screen: yes
+args: --hv --mmu -- --root @ROOT@ --desktop --no-top -e vmd
+module: c4ix32.c4r
+offer: install
+hv: yes
+summary: Hypervisor on the x86-64 host
+description: The hypervisor, run by the 64-bit host machine: faster, and
+ it needs a CPU with long mode.
+
+id: hv-bridged
+title: C4PC hypervisor, the control on the LAN (bridged): the machines in /vm
+word: 32
+machine: c4pc.elf
+longmode: no
+screen: yes
+args: --hv --mmu --control-bridge -- --root @ROOT@ --desktop --no-top -e vmd
+module: c4ix32.c4r
+offer: install
+hv: yes
+bridged: yes
+summary: Hypervisor, the control on the LAN (bridged)
+description: The hypervisor with its control machine on the PC's own LAN,
+ its own address from the LAN's DHCP. In VirtualBox the adapter needs
+ Promiscuous Mode "Allow All".
+
+id: hv-bridged-x64
+title: x86-64 host: C4PC hypervisor, the control on the LAN (bridged): the machines in /vm
+word: 32
+machine: c4pc64.elf
+longmode: yes
+screen: yes
+args: --hv --mmu --control-bridge -- --root @ROOT@ --desktop --no-top -e vmd
+module: c4ix32.c4r
+offer: install
+hv: yes
+bridged: yes
+summary: Hypervisor, bridged, on the x86-64 host
+description: The bridged hypervisor, run by the 64-bit host machine:
+ faster, and it needs a CPU with long mode.
+
+id: desktop64
+title: C4IX 64-bit desktop, every processor (no games yet)
+word: 64
+machine: c4pcw64.elf
+longmode: yes
+screen: yes
+args: --mmu --cpus all -- --root @ROOT@ --desktop --no-top
+module: c4ix64.c4r
+offer: install
+summary: 64-bit desktop, every processor
+description: The 64-bit C4IX (its kernel, libraries and programs compiled
+ 64-bit) with the desktop, on every processor. No games yet. Needs a CPU
+ with long mode.
+
+id: text64
+title: C4IX 64-bit, text (MMU)
+word: 64
+machine: c4pcw64.elf
+longmode: yes
+screen: no
+args: --mmu -- --root @ROOT@
+module: c4ix64.c4r
+offer: install
+summary: 64-bit text console
+description: The 64-bit C4IX on the text console, with the MMU. Needs a
+ CPU with long mode.

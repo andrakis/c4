@@ -1,0 +1,63 @@
+--- a/sftp-server.c
++++ b/sftp-server.c
+@@ -48,6 +48,7 @@
+ 
+ #include "sftp.h"
+ #include "sftp-common.h"
++#include "c4ix/c4ix_sftp.h"
+ 
+ char *sftp_realpath(const char *, char *); /* sftp-realpath.c */
+ 
+@@ -815,7 +816,7 @@
+ 			fatal_f("realloc failed");
+ 		buflen = len;
+ 	}
+-	if (lseek(fd, off, SEEK_SET) == -1) {
++	if (c4ix_seek(fd, off) == -1) {
+ 		status = errno_to_portable(errno);
+ 		error_f("seek \"%.100s\": %s", handle_to_name(handle),
+ 		    strerror(errno));
+@@ -863,7 +864,7 @@
+ 		status = SSH2_FX_FAILURE;
+ 	else {
+ 		if (!(handle_to_flags(handle) & O_APPEND) &&
+-		    lseek(fd, off, SEEK_SET) == -1) {
++		    c4ix_seek(fd, off) == -1) {
+ 			status = errno_to_portable(errno);
+ 			error_f("seek \"%.100s\": %s", handle_to_name(handle),
+ 			    strerror(errno));
+@@ -990,7 +991,7 @@
+ 	if (a.flags & SSH2_FILEXFER_ATTR_SIZE) {
+ 		logit("set \"%s\" size %llu",
+ 		    name, (unsigned long long)a.size);
+-		r = truncate(name, a.size);
++		r = c4ix_truncate(name, a.size);
+ 		if (r == -1)
+ 			status = errno_to_portable(errno);
+ 	}
+@@ -1043,7 +1044,7 @@
+ 		if (a.flags & SSH2_FILEXFER_ATTR_SIZE) {
+ 			logit("set \"%s\" size %llu",
+ 			    name, (unsigned long long)a.size);
+-			r = ftruncate(fd, a.size);
++			r = c4ix_ftruncate(fd, a.size);
+ 			if (r == -1)
+ 				status = errno_to_portable(errno);
+ 		}
+@@ -1663,14 +1664,14 @@
+ 		goto out;
+ 	}
+ 
+-	if (lseek(read_fd, read_off, SEEK_SET) < 0) {
++	if (c4ix_seek(read_fd, read_off) < 0) {
+ 		status = errno_to_portable(errno);
+ 		error_f("read_seek failed");
+ 		goto out;
+ 	}
+ 
+ 	if ((handle_to_flags(write_handle) & O_APPEND) == 0 &&
+-	    lseek(write_fd, write_off, SEEK_SET) < 0) {
++	    c4ix_seek(write_fd, write_off) < 0) {
+ 		status = errno_to_portable(errno);
+ 		error_f("write_seek failed");
+ 		goto out;

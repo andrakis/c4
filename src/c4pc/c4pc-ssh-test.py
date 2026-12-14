@@ -125,16 +125,29 @@ class PC:
     def cmd(s, line, timeout=300):
         s.n += 1
         start = s.pos
-        s.send(f'{line} ; echo @@{s.n}\n')
-        m = s.expect(rf'^@@{s.n}$', timeout)
-        if not m: return None
-        # the guests' consoles, which the hypervisor puts on COM1 a whole
-        # line at a time ("vmN NAME: ..."), between any two of VM 0's
-        # bytes: taken out, what is left is VM 0's own, as it wrote it
-        out = MIRROR.sub('', s.buf[start:m.start()].decode('latin-1'))
-        echo = f'{line} ; echo @@{s.n}\n'
-        i = out.find(echo)
-        return out[i + len(echo):] if i >= 0 else out
+        # the marker typed quoted: its echo (@@'N') is never the answer
+        # (@@N), even when a guest's line ends just before the echo's tail
+        # and that tail begins a line of its own
+        echo = f"{line} ; echo @@'{s.n}'\n"
+        s.send(echo)
+        done = re.compile(rf'^@@{s.n}$', re.M)
+        end = time.time() + timeout
+        while time.time() < end:
+            # the guests' consoles, which the hypervisor puts on COM1 a
+            # whole line at a time ("vmN NAME: ..."), between any two of
+            # VM 0's bytes: taken out, what is left is VM 0's own, as it
+            # wrote it; the answer is what follows the typed line
+            with s.lock: raw = bytes(s.buf[start:])
+            out = MIRROR.sub('', raw.decode('latin-1'))
+            i = out.find(echo)
+            m = done.search(out, i + len(echo) if i >= 0 else 0)
+            if m:
+                k = [x for x in re.finditer(rb'@@%d(?!\d)' % s.n, raw)][-1]
+                s.pos = start + k.end()
+                return out[i + len(echo):m.start()] if i >= 0 else out[:m.start()]
+            if s.q.poll() is not None: return None
+            time.sleep(0.2)
+        return None
 
     def off(s):
         try: s.send('shutdown\n')

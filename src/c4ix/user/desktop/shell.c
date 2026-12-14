@@ -591,13 +591,33 @@ static int game_before(struct go_item *a, struct go_item *b) {
     return (*p & 255) < (*q & 255);
 }
 
+// /etc/desktop.apps as games_load read it: its buffer (the rows' labels and
+// commands are in it), and its size and change count then (ustat), so that
+// Go reads it again when a package (pkg, docs/c4ix-packages.md) changed it
+static char *apps_buf;
+static int apps_size = -1, apps_mtime = -1;
+
+static int apps_changed() {
+    int st[8];
+    if (ustat("/etc/desktop.apps", st) < 0) { st[1] = -1; st[3] = -1; }
+    return st[1] != apps_size || st[3] != apps_mtime;
+}
+
 static void games_load() {
     struct go_item t;
     char *buf, *s, *e;
-    int fd, n, k, j;
+    int fd, n, k, j, st[8];
     n_menus = M_GROUPS;
+    n_games = 0;
+    k = 0;
+    while (k < N_MENUS) { menu_first[k] = 0; menu_n[k] = 0; ++k; }
+    if (apps_buf) { wk_free(apps_buf); apps_buf = 0; }
+    if (ustat("/etc/desktop.apps", st) < 0) { st[1] = -1; st[3] = -1; }
+    apps_size = st[1];
+    apps_mtime = st[3];
     if ((fd = uopen("/etc/desktop.apps", O_RD)) < 0) return;
     if (!(buf = wk_alloc(APPS_MAX))) { uclose(fd); return; }
+    apps_buf = buf;
     n = uread(fd, buf, APPS_MAX - 1);
     uclose(fd);
     s = buf;
@@ -628,8 +648,20 @@ static void games_load() {
 // and Networks only on c4pc's hypervisor. A row moves whole: its command came with it
 // (the 64-bit desktop, with no games, had Shut Down rebooting and Restart
 // doing nothing, 2026-11-24)
+// Go's rows as the desktop began, before start_games took out those whose
+// menu is empty: put back each time it is read again
+static struct go_item start_all[sizeof(start_items) / sizeof(start_items[0])];
+static int n_start_all = -1;
+
 static void start_games() {
     int k, n;
+    if (n_start_all < 0) {
+        n_start_all = n_start;
+        memcpy((char *)start_all, (char *)start_items, n_start * sizeof(struct go_item));
+    } else {
+        n_start = n_start_all;
+        memcpy((char *)start_items, (char *)start_all, n_start * sizeof(struct go_item));
+    }
     games_load();
     k = 0;
     n = 0;
@@ -659,6 +691,8 @@ static int start_height() {
 
 static void go_start() {
     struct go_panel *p;
+    // a package installed or removed since: its rows in, or out
+    if (apps_changed()) start_games();
     p = &go_open[0];
     p->menu = M_GO; p->hot = 0 - 1;
     p->x = 2; p->w = START_W; p->h = start_height();

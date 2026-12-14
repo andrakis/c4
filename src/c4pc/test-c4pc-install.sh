@@ -1,0 +1,151 @@
+#!/bin/bash
+# test-c4pc-install.sh -- the installer's engine on two disks (make
+# test-c4pc-install; ~/gate/plans/plan-installer.md, docs/c4ix-install.md).
+# One PC in QEMU with KVM, driven over COM1 (qser.py), the disks read back
+# with debugfs:
+#   hd0  1 GB, a partition table that is not C4IX's: never written
+#   hd1  2 GB, blank: the one installed onto
+#   1. the CD's 32-bit system: install --probe names both disks; answers
+#      that name hd1 wrongly (its size, its model) are refused; a dry run
+#      plans; then install -a installs some components, two versions, the
+#      SSH server on at boot, a hostname
+#   2. hd1 booted ALONE (its number hd0 now: the root found by its uuid):
+#      the text entry its menu starts, the hostname, the components; a file
+#      of the person's in /home and root's password are kept by ...
+#   3. ... the 32-bit CD's install -u -y hd1: the upgrade keeps them, the
+#      menu's default, and adds nothing left out before
+#   4. the CD's 64-bit system installs onto hd1 (reinstall: erased) its
+#      text entry; booted alone it is the 64-bit system
+# hd0's bytes are the same at the end as at the start.
+# Needs c4pc.elf, c4pcw64.elf, c4pc.iso, .c4pc/kernel/c4ix32.c4r,
+# .c4pc/disk.tar, .c4pc/disk64/c4ix.c4r and .c4pc/disk64.tar (make
+# c4pc.iso), QEMU with KVM (~/opt/pctools), python3 and debugfs.
+set -u
+cd "$(dirname "$0")/../.."
+[ -f ~/opt/pctools/env.sh ] && . ~/opt/pctools/env.sh
+Q=${QEMU:-$(command -v qemu-system-x86_64 || echo ~/opt/pctools/bin/qemu-system-x86_64)}
+W=.c4pc/install; mkdir -p $W
+fail=0
+ok () { echo "  ok    $*"; }
+bad () { echo "  FAIL  $*"; fail=1; }
+for f in c4pc.elf c4pcw64.elf c4pc.iso .c4pc/kernel/c4ix32.c4r .c4pc/disk.tar .c4pc/disk64/c4ix.c4r .c4pc/disk64.tar; do
+  [ -f $f ] || { echo "test-c4pc-install: $f is not built (make c4pc.iso)"; exit 1; }
+done
+if [ ! -x "$Q" ] || [ ! -w /dev/kvm ]; then echo "  skip  the installer in QEMU (no qemu-system-x86_64 with KVM)"; exit 0; fi
+command -v debugfs > /dev/null || { echo "  skip  the installer (no debugfs to read the disk)"; exit 0; }
+A=$W/hd0.img; B=$W/hd1.img
+rm -f $A $B; truncate -s 1G $A; truncate -s 2G $B
+# hd0: a table with a FAT32 partition and a Linux one, and bytes in them
+python3 - "$A" <<'EOF'
+import struct, sys
+f = open(sys.argv[1], 'r+b')
+mbr = bytearray(512)
+mbr[440:444] = b'\x12\x34\x56\x78'
+mbr[446:462] = bytes([0, 0, 0, 0, 0x0b, 0, 0, 0]) + struct.pack('<II', 2048, 409600)
+mbr[462:478] = bytes([0, 0, 0, 0, 0x83, 0, 0, 0]) + struct.pack('<II', 411648, 409600)
+mbr[510:512] = b'\x55\xaa'
+f.write(mbr)
+for lba in (2048, 2050, 411648, 411650):
+    f.seek(lba * 512); f.write(b'not C4IX\'s: never to be written ' * 16)
+EOF
+sum0=$(md5sum < $A)
+
+# one boot: NAME, how (cd32, cd64: the CD's system with both disks; disk:
+# hd1 alone, as the PC's first), then qser's steps; the log $W/NAME.lf
+boot () {
+  local n=$1 how=$2; shift 2
+  local k=()
+  case $how in
+    cd32) k=(-drive file=$A,format=raw,if=ide,index=0 -drive file=$B,format=raw,if=ide,index=1
+             -drive file=c4pc.iso,media=cdrom,if=ide,index=2,readonly=on -kernel c4pc.elf
+             -append "--mmu --no-store -- --no-top" -initrd ".c4pc/kernel/c4ix32.c4r,.c4pc/disk.tar drive") ;;
+    cd64) k=(-drive file=$A,format=raw,if=ide,index=0 -drive file=$B,format=raw,if=ide,index=1
+             -drive file=c4pc.iso,media=cdrom,if=ide,index=2,readonly=on -kernel c4pcw64.elf
+             -append "--mmu --no-store -- --no-top" -initrd ".c4pc/disk64/c4ix.c4r,.c4pc/disk64.tar drive") ;;
+    disk) k=(-drive file=$B,format=raw,if=ide,index=0 -boot c) ;;
+  esac
+  rm -f $W/$n.sock $W/$n.txt
+  timeout 1500 "$Q" -accel kvm -cpu host -smp 2 -m 1536 -machine pc,vmport=off -display none -no-reboot \
+    -nic user,model=e1000 -serial unix:$W/$n.sock,server=on,wait=off "${k[@]}" 2> $W/$n-qemu.err &
+  local q=$!
+  QSER_T=${QSER_T:-600} python3 src/c4pc/qser.py $W/$n.sock $W/$n.txt "$@" > $W/$n-qser.out
+  echo $? > $W/$n.st
+  kill $q 2> /dev/null; wait $q 2> /dev/null
+  tr -d '\r' < $W/$n.txt > $W/$n.lf
+}
+# hd1's partition 1 (its start from the MBR), read with debugfs
+p1 () { python3 -c 'import sys,struct; b=open(sys.argv[1],"rb").read(512); print(struct.unpack("<I", b[446+8:446+12])[0])' $B; }
+dfs () { debugfs -R "$1" "$B?offset=$(( $(p1) * 512 ))" 2> /dev/null; }
+has () { dfs "stat $1" | grep -q "^Inode:"; }
+# an answers file typed at the prompt, a line an echo
+answers () {
+  local f=$1; shift
+  local s=("send:rm -f $f\\n" "sleep:1")
+  for l in "$@"; do s+=("send:echo $l >> $f\\n" "sleep:1"); done
+  printf '%s\n' "${s[@]}"
+}
+
+# ---- 1: the 32-bit CD: probe, refusals, a dry run, the install ----
+mapfile -t ANS < <(answers /tmp/a "mode=install" "disk=hd1" "components=desktop ssh vi doom" "services=sshd" \
+  "versions=text desktop" "default=text" "hostname=instone" "swap=256")
+mapfile -t BAD1 < <(answers /tmp/b1 "mode=install" "disk=hd1" "disk_sectors=1234")
+mapfile -t BAD2 < <(answers /tmp/b2 "mode=install" "disk=hd1" "disk_model=primary slave, NOT THIS ONE")
+boot i32 cd32 "expect:c4ix-sh" "sleep:2" "send:mount cdrom\\n" "sleep:2" \
+  "send:install --probe\\n" "expect:@version" "sleep:2" \
+  "${BAD1[@]}" "send:install -a /tmp/b1\\n" "expect:its size differs" "sleep:1" \
+  "${BAD2[@]}" "send:install -a /tmp/b2\\n" "expect:its model differs" "sleep:1" \
+  "${ANS[@]}" "send:install -a /tmp/a --dry-run\\n" "expect:@plan install hd1" "sleep:1" \
+  "send:install -a /tmp/a --progress\\n" "expect:@done" "sleep:2" \
+  "send:shutdown\\n" "sleep:15"
+[ "$(cat $W/i32.st)" = 0 ] && ok "1: the 32-bit install ran to its end" || bad "1: a step's answer never came ($(tail -2 $W/i32-qser.out))"
+grep -aqE "^@disk hd0 2097152 rw,parts=2 other primary master, QEMU HARDDISK" $W/i32.lf && ok "1: --probe: hd0, its partitions not C4IX's" || bad "1: --probe's hd0: '$(grep -a '^@disk hd0' $W/i32.lf | head -1)'"
+grep -aqE "^@disk hd1 4194304 rw,parts=0 none primary slave, QEMU HARDDISK" $W/i32.lf && ok "1: --probe: hd1, blank" || bad "1: --probe's hd1: '$(grep -a '^@disk hd1' $W/i32.lf | head -1)'"
+grep -aqE "^@comp quake [0-9]+ [0-9]+" $W/i32.lf && ok "1: --probe: the components' sizes" || bad "1: --probe has no @comp quake"
+grep -aqE "^@progress [0-9]+ [0-9]+ [0-9]+ /" $W/i32.lf && ok "1: --progress: the copy's progress" || bad "1: no @progress lines"
+grep -aq "^@error" $W/i32.lf && bad "1: an @error: '$(grep -a '^@error' $W/i32.lf | tail -1)'"
+[ "$(md5sum < $A)" = "$sum0" ] && ok "1: hd0 is as it was, byte for byte" || bad "1: hd0 was written to"
+has /bin/sh && has /usr/games/doom/doom.c4r && has /bin/vi && has /bin/dropbear && ok "1: hd1 has the system, Doom, vi and Dropbear" || bad "1: hd1 lacks one of /bin/sh, Doom, vi, Dropbear"
+has /usr/games/quake || has /usr/src || has /bin/c4exporter && bad "1: hd1 has what was left out (Quake, the sources or c4exporter)" || ok "1: hd1 has not Quake, the sources, c4exporter"
+dfs "cat /boot/grub/grub.cfg" > $W/menu1.cfg
+head -1 $W/menu1.cfg | grep -qxF 'set default="C4IX on c4pc, text (MMU)"' && ok "1: the menu starts the text entry" || bad "1: the menu starts '$(head -1 $W/menu1.cfg)'"
+[ "$(grep -c '^menuentry ' $W/menu1.cfg)" = 2 ] && ok "1: two entries, the versions chosen" || bad "1: $(grep -c '^menuentry ' $W/menu1.cfg) entries"
+grep -qE 'multiboot /boot/c4pc.elf --mmu -- --root UUID=[0-9a-f]{8}-[0-9a-f]{4}-' $W/menu1.cfg && ok "1: the root by its uuid" || bad "1: the text entry's multiboot line: '$(grep -a multiboot $W/menu1.cfg | head -1)'"
+dfs "cat /etc/rc" | grep -qx 'dropbear -p 22' && has /etc/dropbear/dropbear_ed25519_host_key && ok "1: SSH on at boot, its host key made" || bad "1: /etc/rc or the host key"
+dfs "cat /etc/hostname" | grep -qx instone && ok "1: the hostname" || bad "1: /etc/hostname"
+dfs "cat /etc/install.conf" | grep -qx 'versions=text desktop' && ok "1: /etc/install.conf" || bad "1: /etc/install.conf: '$(dfs 'cat /etc/install.conf' | grep versions)'"
+dfs "cat /var/lib/pkg/doom-32.files" | grep -q '^/usr/games/doom/doom.c4r [0-9]* -$' && dfs "cat /var/lib/pkg/doom-32.pkg" | grep -qx 'name: doom-32' \
+  && ok "1: the package records (doom-32)" || bad "1: /var/lib/pkg/doom-32.*"
+dfs "cat /etc/desktop.apps" | grep -q 'Games/Quake' && bad "1: the Go menu still has Quake" || ok "1: the Go menu has not Quake"
+
+# ---- 2: hd1 alone, the first disk now ----
+boot d32 disk "expect:c4ix-sh" "sleep:5" \
+  "send:cat /etc/hostname\\n" "expect:instone" "sleep:1" \
+  "send:cat /proc/mounts\\n" "expect:hd0p1 / ext2" "sleep:1" \
+  "send:echo mine > /home/mine.txt\\n" "sleep:1" "send:sync\\n" "sleep:3" \
+  "send:shutdown\\n" "sleep:15"
+[ "$(cat $W/d32.st)" = 0 ] && ok "2: hd1, booted alone as hd0, is its root (found by its uuid), with its hostname" || bad "2: a step's answer never came ($(tail -2 $W/d32-qser.out))"
+
+# ---- 3: the upgrade keeps what is the person's ----
+boot u32 cd32 "expect:c4ix-sh" "sleep:2" "send:mount cdrom\\n" "sleep:2" \
+  "send:install -u -y hd1\\n" "expect:install: upgraded" "sleep:2" \
+  "send:shutdown\\n" "sleep:15"
+[ "$(cat $W/u32.st)" = 0 ] && ok "3: install -u -y hd1 ran to its end" || bad "3: install -u stopped ($(tail -2 $W/u32-qser.out))"
+dfs "cat /home/mine.txt" | grep -qx mine && ok "3: /home's file kept" || bad "3: /home/mine.txt is gone"
+dfs "cat /etc/hostname" | grep -qx instone && ok "3: /etc/hostname kept" || bad "3: /etc/hostname: '$(dfs 'cat /etc/hostname')'"
+dfs "cat /boot/grub/grub.cfg" | head -1 | grep -qxF 'set default="C4IX on c4pc, text (MMU)"' && ok "3: the menu's default kept" || bad "3: the upgraded menu starts '$(dfs 'cat /boot/grub/grub.cfg' | head -1)'"
+has /usr/games/quake && bad "3: the upgrade added Quake, left out before" || ok "3: nothing left out before was added"
+[ "$(md5sum < $A)" = "$sum0" ] && ok "3: hd0 is as it was" || bad "3: hd0 was written to"
+
+# ---- 4: the 64-bit system over it ----
+mapfile -t ANS64 < <(answers /tmp/a "mode=reinstall" "disk=hd1" "components=all" "versions=text64" "swap=0")
+boot i64 cd64 "expect:c4ix-sh" "sleep:2" "send:mount cdrom\\n" "sleep:2" \
+  "${ANS64[@]}" "send:install -a /tmp/a --progress\\n" "expect:@done" "sleep:2" \
+  "send:shutdown\\n" "sleep:15"
+[ "$(cat $W/i64.st)" = 0 ] && ok "4: the 64-bit install ran to its end" || bad "4: a step's answer never came ($(tail -2 $W/i64-qser.out))"
+boot d64 disk "expect:c4ix-sh" "sleep:5" "send:cat /proc/cpuinfo\\n" "expect:word size" "sleep:1" "send:shutdown\\n" "sleep:15"
+grep -aqE "word size[^:]*: 64" $W/d64.lf && ok "4: hd1 boots the 64-bit system" || bad "4: '$(grep -a 'word size' $W/d64.lf | head -1)'"
+has /home/mine.txt && bad "4: the reinstall kept /home (it erases)" || ok "4: the reinstall erased what was there"
+[ "$(md5sum < $A)" = "$sum0" ] && ok "4: hd0 is as it was" || bad "4: hd0 was written to"
+
+rm -f $A $B
+[ $fail = 0 ] && echo "test-c4pc-install: passed" || { echo "test-c4pc-install: FAILED (logs in $W)"; exit 1; }

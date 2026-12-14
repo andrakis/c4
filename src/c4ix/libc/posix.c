@@ -2,7 +2,7 @@
 // docs/busybox-port.md 2.2) -- signals with handlers, alarm and
 // setitimer, kill and raise; termios over the console's raw mode;
 // execvp, and the session, identity and file calls C4IX answers simply;
-// realpath, mkstemp and readlink; nanosleep and strftime; syslog, on
+// realpath, mkstemp and readlink; readv and writev; statvfs; nanosleep and strftime; syslog, on
 // standard error; and setjmp, which only stops the program if longjmp is
 // ever called. Users and groups are users.c's.
 
@@ -16,6 +16,7 @@
 #include <sys/prctl.h>
 #include <net/if.h>
 #include <pwd.h>
+#include <grp.h>
 #include <syslog.h>
 #include <sys/resource.h>
 #include <sys/times.h>
@@ -25,6 +26,8 @@
 #include <pty.h>
 #include <utime.h>
 #include <sys/file.h>
+#include <sys/uio.h>
+#include <sys/statvfs.h>
 
 // c4ix.h's numbers
 enum { KS_TASKINFO = 214, KS_KILL = 219, KS_CHMOD = 253, KS_ALARM = 271, KS_READLINK = 272, KS_SYNC = 252, KS_NOCLDWAIT = 274, KS_FCHDIR = 275, KS_CHROOT = 276 };
@@ -651,7 +654,7 @@ int execvp(char *file, char **argv) {
 
 // Sessions and process groups are the kernel's (SYS_TTY, console.c's
 // "terminals"): a task's are its parent's until setsid or setpgid, and
-// one that never had one is its own group. C4IX has no users: everyone is root
+// one that never had one is its own group.
 int setsid() {
     int r;
     if ((r = __c4ix_sys(KS_TTY, KT_SETSID, 0, 0)) < 0) { errno = EPERM; return -1; }
@@ -673,10 +676,14 @@ int getpgid(int pid) {
     if ((r = __c4ix_sys(KS_TTY, KT_PGID, pid, 0)) < 0) { errno = ESRCH; return -1; }
     return r;
 }
-int getuid() { return 0; }
-int geteuid() { return 0; }
-int getgid() { return 0; }
-int getegid() { return 0; }
+// Who the task is: the kernel's ids (SYS_CRED, plan-users.md U1), a
+// child's its parent's. Root is an effective user id of 0.
+enum { KS_CRED = 300, KC_ID = 0, KC_GET = 1, KC_SETRESUID = 2, KC_SETRESGID = 3, KC_GETGROUPS = 4,
+       KC_SETGROUPS = 5, KC_NGROUPS = 32 };
+int getuid() { return __c4ix_sys(KS_CRED, KC_ID, 0, 0); }
+int geteuid() { return __c4ix_sys(KS_CRED, KC_ID, 1, 0); }
+int getgid() { return __c4ix_sys(KS_CRED, KC_ID, 3, 0); }
+int getegid() { return __c4ix_sys(KS_CRED, KC_ID, 4, 0); }
 // the MMU's page (c4ix.h MMU_PAGE), for what sizes buffers by it (Busybox's
 // libbb, on an arch it knows no fixed page size for)
 int getpagesize() { return 4096; }
@@ -746,17 +753,86 @@ long fpathconf(int fd, int name) {
     if (fstat(fd, &st) < 0) { errno = EBADF; return -1; }
     return path_limit(name);
 }
-static int only_root(int id) {
-    if (id == 0) return 0;
-    errno = EPERM;
+// The ids changed (SYS_CRED): the kernel allows root (effective id 0) any,
+// and anyone else only ids it already has as real, effective or saved
+static int cred_fail(int r) {
+    errno = r == 0 - 22 ? EINVAL : EPERM;
     return -1;
 }
-int setuid(int id) { return only_root(id); }
-int seteuid(int id) { return only_root(id); }
-int setgid(int id) { return only_root(id); }
-int setegid(int id) { return only_root(id); }
-int setgroups(int n, int *list) { return 0; }
-int initgroups(char *user, int group) { return 0; }
+static int cred_set(int op, int r, int e, int s) {
+    int w[3];
+    int k;
+    w[0] = r; w[1] = e; w[2] = s;
+    if ((k = __c4ix_sys(KS_CRED, op, (int)w, 0)) < 0) return cred_fail(k);
+    return 0;
+}
+static void cred_get(int *w) { __c4ix_sys(KS_CRED, KC_GET, (int)w, 0); }
+int setresuid(uid_t r, uid_t e, uid_t s) { return cred_set(KC_SETRESUID, r, e, s); }
+int setresgid(gid_t r, gid_t e, gid_t s) { return cred_set(KC_SETRESGID, r, e, s); }
+int getresuid(uid_t *r, uid_t *e, uid_t *s) {
+    int w[6];
+    cred_get(w);
+    *r = w[0]; *e = w[1]; *s = w[2];
+    return 0;
+}
+int getresgid(gid_t *r, gid_t *e, gid_t *s) {
+    int w[6];
+    cred_get(w);
+    *r = w[3]; *e = w[4]; *s = w[5];
+    return 0;
+}
+// POSIX's setuid: root sets all three; anyone else the effective id, to its
+// real or saved one. setgid the same, root being the effective user id 0
+static int set_id(int op, int id) {
+    int w[6];
+    if (id < 0) { errno = EINVAL; return -1; }
+    cred_get(w);
+    if (w[1] == 0) return cred_set(op, id, id, id);
+    return cred_set(op, 0 - 1, id, 0 - 1);
+}
+int setuid(uid_t id) { return set_id(KC_SETRESUID, id); }
+int setgid(gid_t id) { return set_id(KC_SETRESGID, id); }
+int seteuid(uid_t id) {
+    if (id < 0) { errno = EINVAL; return -1; }
+    return cred_set(KC_SETRESUID, 0 - 1, id, 0 - 1);
+}
+int setegid(gid_t id) {
+    if (id < 0) { errno = EINVAL; return -1; }
+    return cred_set(KC_SETRESGID, 0 - 1, id, 0 - 1);
+}
+// setreuid and setregid as Linux has them: anyone may set the real id to its
+// real or effective one, and the effective to its real, effective or saved;
+// a real id set, or an effective one other than the old real, is saved too
+static int set_re(int op, int base, int r, int e) {
+    int w[6];
+    int s;
+    cred_get(w);
+    if (w[1] != 0) {
+        if (r != 0 - 1 && r != w[base] && r != w[base + 1]) { errno = EPERM; return -1; }
+        if (e != 0 - 1 && e != w[base] && e != w[base + 1] && e != w[base + 2]) { errno = EPERM; return -1; }
+    }
+    s = 0 - 1;
+    if (r != 0 - 1 || (e != 0 - 1 && e != w[base])) s = e != 0 - 1 ? e : w[base + 1];
+    return cred_set(op, r, e, s);
+}
+int setreuid(uid_t r, uid_t e) { return set_re(KC_SETRESUID, 0, r, e); }
+int setregid(gid_t r, gid_t e) { return set_re(KC_SETRESGID, 3, r, e); }
+// the supplementary groups: root's to set
+int setgroups(int n, int *list) {
+    int k;
+    if (n < 0) { errno = EINVAL; return -1; }
+    if ((k = __c4ix_sys(KS_CRED, KC_SETGROUPS, (int)list, n)) < 0) return cred_fail(k);
+    return 0;
+}
+// USER's groups from /etc/group, GROUP first (getgrouplist), the first
+// KC_NGROUPS of them if there are more
+int initgroups(char *user, int group) {
+    gid_t g[KC_NGROUPS];
+    int n;
+    n = KC_NGROUPS;
+    if (getgrouplist(user, group, g, &n) < 0 || n > KC_NGROUPS) n = KC_NGROUPS;
+    return setgroups(n, g);
+}
 
 // PATH the task's "/" (SYS_CHROOT): for it and what it starts. Its working
 // directory stays where it was, as chroot(2) leaves it
@@ -1113,8 +1189,10 @@ void syslog(int pri, char *fmt, ...) {
 
 // ---- groups, limits, times ----
 int getgroups(int n, gid_t *list) {
-    if (n > 0) list[0] = 0;
-    return 1;
+    int k;
+    if (n < 0) { errno = EINVAL; return -1; }
+    if ((k = __c4ix_sys(KS_CRED, KC_GETGROUPS, (int)list, n)) < 0) { errno = EINVAL; return -1; }
+    return k;
 }
 int getrlimit(int resource, struct rlimit *r) {
     r->rlim_cur = RLIM_INFINITY;
@@ -1151,30 +1229,88 @@ int uname(struct utsname *u) {
     return 0;
 }
 
-// ---- statvfs, fstatvfs, getloadavg (B2 of plan-btop.md) ----
-#include <sys/statvfs.h>
-enum { SYS_STATFS_ = 251 };
-int statvfs(char *path, struct statvfs *b) {
-    int fs[8], i;
+// ---- readv, writev (sys/uio.h) ----
+
+static ssize_t iov_move(int fd, struct iovec *iov, int n, int out) {
+    ssize_t total, k;
+    int i;
+    if (n < 0 || n > IOV_MAX) { errno = EINVAL; return -1; }
+    total = 0;
     i = 0;
-    while (i < 8) { fs[i] = 0; ++i; }
-    if (__c4ix_sys(SYS_STATFS_, (int)path, (int)fs, 0) < 0) { errno = ENOSYS; return -1; }
+    while (i < n) {
+        if (iov[i].iov_len) {
+            k = out ? write(fd, (char *)iov[i].iov_base, iov[i].iov_len) : read(fd, (char *)iov[i].iov_base, iov[i].iov_len);
+            if (k < 0) return total ? total : -1;
+            total = total + k;
+            if (k < iov[i].iov_len) return total;
+        }
+        ++i;
+    }
+    return total;
+}
+ssize_t readv(int fd, struct iovec *iov, int n) { return iov_move(fd, iov, n, 0); }
+ssize_t writev(int fd, struct iovec *iov, int n) { return iov_move(fd, iov, n, 1); }
+
+// ---- statvfs, fstatvfs (sys/statvfs.h; btop's B2, S7), getloadavg (B2) ----
+
+enum { KS_STATFS = 251 };
+// the RAM filesystem's: the kernel heap, /proc/meminfo's "heap" and "used" in KB
+static int statvfs_ram(struct statvfs *b) {
+    char mem[1024], *p;
+    int heap, used, n, fd;
     memset((char *)b, 0, sizeof(struct statvfs));
-    b->f_bsize = fs[0];
-    b->f_frsize = fs[0];
-    b->f_blocks = (unsigned int)fs[1];
-    b->f_bfree = (unsigned int)fs[2];
-    b->f_bavail = (unsigned int)fs[2];
-    b->f_files = (unsigned int)fs[3];
-    b->f_ffree = (unsigned int)fs[4];
-    b->f_favail = (unsigned int)fs[4];
-    b->f_fsid = fs[6];
-    b->f_flag = fs[5] ? ST_RDONLY : 0;
+    heap = used = -1;
+    n = 0;
+    if ((fd = open("/proc/meminfo", O_RDONLY)) >= 0) { n = read(fd, mem, 1023); close(fd); }
+    if (n < 0) n = 0;
+    mem[n] = 0;
+    p = mem;
+    while (*p) {
+        if (!strncmp(p, "heap ", 5)) heap = atoi(p + 5);
+        else if (!strncmp(p, "used ", 5)) used = atoi(p + 5);
+        while (*p && *p != 10) ++p;
+        if (*p) ++p;
+    }
+    if (heap < 0) { errno = ENOSYS; return -1; }
+    if (used < 0 || used > heap) used = heap;
+    b->f_bsize = b->f_frsize = 1024;
+    b->f_blocks = heap;
+    b->f_bfree = b->f_bavail = heap - used;
     b->f_namemax = 255;
     return 0;
 }
-// an fd has no path to ask with
-int fstatvfs(int fd, struct statvfs *b) { (void)fd; (void)b; errno = ENOSYS; return -1; }
+int statvfs(char *path, struct statvfs *b) {
+    struct stat st;
+    int fs[8];
+    if (!path || !b) { errno = EFAULT; return -1; }
+    if (stat(path, &st) < 0) { errno = ENOENT; return -1; }
+    if (__c4ix_sys(KS_STATFS, (int)path, (int)fs, 0) < 0) return statvfs_ram(b);
+    memset((char *)b, 0, sizeof(struct statvfs));
+    b->f_bsize = b->f_frsize = fs[0];
+    b->f_blocks = (unsigned int)fs[1];
+    b->f_bfree = b->f_bavail = (unsigned int)fs[2];
+    b->f_files = (unsigned int)fs[3];
+    b->f_ffree = b->f_favail = (unsigned int)fs[4];
+    b->f_flag = fs[5] ? ST_RDONLY : 0;
+    b->f_fsid = fs[6];
+    b->f_namemax = 255;
+    return 0;
+}
+int fstatvfs(int fd, struct statvfs *b) {
+    struct stat st;
+    char path[PATH_MAX];
+    int here, ok;
+    if (fstat(fd, &st) < 0) { errno = EBADF; return -1; }
+    if (st.st_dev != 4) return statvfs_ram(b);      // not a disk's (vfs.c: ST_DEV 4)
+    if (!S_ISDIR(st.st_mode)) { errno = ENOSYS; return -1; }
+    // a directory's name, through the working directory (as fdopendir)
+    if ((here = open(".", O_RDONLY | O_DIRECTORY)) < 0) return -1;
+    ok = fchdir(fd) == 0 && getcwd(path, PATH_MAX) != 0;
+    fchdir(here);
+    close(here);
+    if (!ok) { errno = EBADF; return -1; }
+    return statvfs(path, b);
+}
 // /proc/loadavg's three averages
 double strtod(char *s, char **end);
 int getloadavg(double *loadavg, int nelem) {

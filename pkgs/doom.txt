@@ -1,0 +1,22 @@
+from: games/doom
+package: doom
+arch: ix32
+files: doom.c4r
+group: games-3d
+summary: Doom, id Software's 1993 shooter (doomgeneric)
+description: doomgeneric's Doom, compiled by c4lc, with sound. Plays id's
+ shareware episode (doom-shareware) or your own IWAD from /home/doom
+ (Go > Games > Doom > Your files).
+recommends: doom-shareware
+licence: GPL-2.0
+publish: yes
+
+package: doom-shareware
+arch: all
+files: doom1.wad
+version: 1.9
+summary: Doom's shareware episode, Knee-Deep in the Dead (doom1.wad)
+description: id Software's shareware WAD, version 1.9, as it was distributed.
+recommends: doom
+licence: id Software shareware: freely distributable unchanged
+publish: yes

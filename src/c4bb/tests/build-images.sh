@@ -330,7 +330,7 @@ C4IX_MODS="boot console va host sl4b task sched vfs sys c4ke loader mmu blk ext2
 # hypervisor" system, libjs/hv.js; vmd is vm under another name)
 C4IX_USER="hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui b4ke cc dmesg free mount umount df cp mkfs chmod shutdown reboot install ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter threadtest vm detach"
 # userland that also links libarc (gzip and tar): the root archive's unpacker
-C4IX_ARC_USER="tar gunzip crc32 splash persist"
+C4IX_ARC_USER="tar gunzip crc32 splash persist pkg"
 # c4sp arena, in cells. 8000000 was a guess with no measurement behind
 # it, and at 21 bytes a cell (32-bit: gc.h/cell.h) that is ~168MB --
 # more than c4bb has (32MB default), so nothing built this way could
@@ -455,7 +455,7 @@ if [ ! -f $OUT/c4ix32.c4r ] || [ ! -f $PB/c4ix.c4r ] || \
     keep .c4bb_ix_libc_u.c4o libc/libc4ix.c4o
     keep .c4bb_lib/libc.c4s lib/libc.c4s
     cp .c4bb_lib/libc.c4s $DISK/c4ix-libc.c4s
-    say "libc's tests: libctest, pictest, unixtest, forktest, regextest, pthreadtest, nettest, randtest, ptytest, getpasstest"
+    say "libc's tests: libctest, pictest, unixtest, forktest, regextest, pthreadtest, nettest, randtest, ptytest, credtest, getpasstest"
     # libctest exercises it (libjs/tests/test-libjs.sh compares its output)
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/libctest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-libctest.c4r > /dev/null
@@ -501,6 +501,11 @@ if [ ! -f $OUT/c4ix32.c4r ] || [ ! -f $PB/c4ix.c4r ] || \
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-ptytest.c4r > /dev/null
     keep .c4bb_ix_u.c4o libc/ptytest.c4o
     keep $DISK/c4ix-ptytest.c4r bin/c4ix-ptytest.c4r
+    # credtest: who a task is, its user and group ids (plan-users.md U1)
+    lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/credtest.c .c4bb_ix_u.c4o > /dev/null
+    ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-credtest.c4r > /dev/null
+    keep .c4bb_ix_u.c4o libc/credtest.c4o
+    keep $DISK/c4ix-credtest.c4r bin/c4ix-credtest.c4r
     # getpasstest: getpass, typed unseen, and cut short by Ctrl-C (libjs/tests/test-c4ix-noecho.mjs)
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/getpasstest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-getpasstest.c4r > /dev/null
@@ -593,6 +598,10 @@ C4LC32=$C4LC32 G=$G tools/bb-build.sh 32 $PB/lib/libc.c4s $DISK/c4ix-busybox-mmu
 # tools/db-build.sh compiles again only when the tree changed; DB_LINK: the
 # server alone, not its known-answer test and benchmark
 DB_LINK=dropbearmulti C4LC32=$C4LC32 G=$G tools/db-build.sh 32 $PB/lib/libc.c4s $DISK $OUT/build-dropbear
+# OpenSSH's sftp-server (docs/c4ix-ssh.md, S7): /bin/sftp-server, which
+# Dropbear runs for a client's sftp subsystem. tools/sftp-build.sh
+# compiles again only when its tree changed
+C4LC32=$C4LC32 G=$G tools/sftp-build.sh 32 $PB/lib/libc.c4s $DISK/c4ix-sftp-server.c4r $OUT/build-sftp
 
 # The games (games/README.md): each one checked out links itself for C4IX
 # here, from the objects its c4.mk made, against the libc kept from the
@@ -699,6 +708,8 @@ say "C4IX's sources on the disk, and c4m as a C4IX program (c4lc)"
 # ports/NAME/c4ix.vfs.txt)
 python3 -I src/c4bb/tests/vfs-games.py src/c4bb/fs/c4ix.vfs.txt $DISK/c4ix.vfs.txt \
     $(for g in $GAMES $PORTS; do if ls $DISK/c4ix-$(basename $g)*.c4r > /dev/null 2>&1; then echo $g; fi; done)
+# the installer's GRUB entries (/usr/share/install/versions.txt: plan-installer.md)
+cp src/c4pc/pc/versions.txt $DISK/c4ix-versions.txt
 # the boot logo, for splash (src/c4ix/art/mkc4p.py made it from Kiln's PNG),
 # 4:3 and 16:9; and the C4PC hypervisor's control C4IX's, both (Kiln's JPEGs)
 cp src/c4ix/art/c4ix.c4p.gz $DISK/c4ix-splash.c4p.gz

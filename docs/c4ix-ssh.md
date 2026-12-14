@@ -5,9 +5,12 @@ server. This document tracks that work. The reviewed plan, with its decisions, i
 `~/gate/plans/plan-ssh.md` (2026-12-09). In short:
 - **The server:** Dropbear, built by c4lc as a C4IX program, beside Busybox and never replacing
   C4IX's own tools.
-- **The algorithms:** curve25519 key exchange, ed25519 host keys, chacha20-poly1305 and aes-ctr
-  with hmac-sha2. Nothing older.
-- **Every login is root:** C4IX's kernel has no users. Treat an SSH login like root on a router.
+- **The algorithms:** post-quantum hybrid key exchange (ML-KEM-768 or sntrup761, each with X25519;
+  S8), curve25519 for clients without them, ed25519 host keys, chacha20-poly1305 and aes-ctr with
+  hmac-sha2. Nothing older.
+- **Every login is root:** C4IX's kernel keeps user ids since U1 ([c4ix-users.md](c4ix-users.md)) but
+  checks nothing with them yet, and Dropbear logs in as root only until U6. Treat an SSH login like
+  root on a router.
 
 | step | what | state |
 |---|---|---|
@@ -18,7 +21,8 @@ server. This document tracks that work. The reviewed plan, with its decisions, i
 | **S4** | reaching the machines: `vm ssh` from VM 0, a guest inside (NAT) and a bridged one, VM 0 itself, dbclient; the first PuTTY try | done, below |
 | **S5** | accelerators: each crypto primitive handed to the host, natively and on the page, the same set as TLS's; a login in under a second | done, below |
 | **S6** | scp and forwarding: scp both ways, C4IX's own scp, `ssh -L` and `-R` (remote forwards on loopback alone), `no-port-forwarding` keys | done, below |
-| S7 | sftp | later |
+| **S7** | sftp: OpenSSH's `sftp-server` as Dropbear's `sftp` subsystem, for WinSCP and psftp | done, below |
+| **S8** | post-quantum key exchange: mlkem768x25519-sha256 and sntrup761x25519-sha512 on, after two c4lc fixes; OpenSSH 10 connects without its warning | done, below |
 | J | job control: `fg`, `bg`, Ctrl+Z, a session keeper | later |
 
 ## S0: the probe
@@ -49,10 +53,8 @@ Dropbear 2026.94, `third_party/dropbear`:
 - **Kept:** curve25519-sha256; ed25519 keys; chacha20-poly1305@openssh.com, aes128-ctr and
   aes256-ctr; hmac-sha2-256 and -512; passwords and keys; local and remote forwarding.
 - **Left out:** RSA, DSS, ECDSA, the DH groups, SHA-1, CBC, GCM, 3DES; X11, agent forwarding,
-  FIDO keys, PAM, sftp (S7), zlib, utmp.
-- **The post-quantum hybrids are off for now.** sntrup761 builds, but its encapsulation at 32 bits
-  differs from gcc's (its keys match), and at 64 bits c4lc's `int32_t` is 64 bits wide, which its
-  constant-time code cannot take. ML-KEM-768 does not build yet (the gaps, below).
+  FIDO keys, PAM, zlib, utmp. (sftp came in S7, below.)
+- **The post-quantum hybrids** were off here; S8 turned them on, after fixing c4lc (S8, below).
 - **`DROPBEAR_SVR_MULTIUSER 0`:** every login is root, so Dropbear logs in only as the user it runs
   as, and has no privileges to drop.
 - **2 unauthenticated clients, 3 tries:** a 2 s password check makes a cheap denial of service.
@@ -206,15 +208,14 @@ cycle. The bulk figures are for 16 KB. The plan's estimates are given for compar
   (`g:strbraced`). This is why libtomcrypt's `hmac_test` failed while HMAC itself passed RFC 4231.
   Its case is in c4lc_m12lc.
 
+**c4lc, fixed in S8 (below):**
+- **No signed 32-bit type at 64 bits:** `int32_t` was the word. It is `__c4_int32` now, exact
+  (c4lc-design 14.19).
+- **sntrup761's encapsulation at 32 bits** differed from gcc's: `0x80000000` was a signed int.
+  Under `-conforming` literals have C's types now. It was not the `long long` arithmetic.
+- **ML-KEM-768 (libcrux)** builds and agrees with gcc; it needed nothing more.
+
 **c4lc, not fixed:**
-- **No signed 32-bit type at 64 bits:** `int32_t` is the word. sntrup761's constant-time helpers
-  need wrap-around at 32 bits. This is a design change (c4lc-design 14.1).
-- **sntrup761's encapsulation at 32 bits** differs from gcc's, while its key generation matches.
-  The miscompile is not found yet; its `long long` arithmetic is the suspect. It needs a follow-up,
-  since other code may meet it.
-- **ML-KEM-768 (libcrux)** gets past the compound literals and then stops at "undefined
-  identifier" for a `static inline` function used inside a macro's compound literal. Not
-  followed further.
 - **Variable-length arrays** (P2, busybox-port.md): patched (0001).
 - **Errors name a line but not its file:** "line 103: bad parameter declaration" was `dbutil.h`'s.
 - **The builtin printf of a bare program** takes at most a few arguments ("Too many arguments to
@@ -472,6 +473,12 @@ The checks, at each word size:
   - the prompt ends `$ ` with no newline after it, and `echo on-the-line` typed sits on its line;
   - `echo $TERM $HOME $SSH_TTY $SSH_CONNECTION` gives `xterm /root /dev/pts/0 10.4.0.254 PORT 10.4.0.2 22` (`/` before S3);
   - `ls /` lists `bin` and `etc`;
+  - the shell's line editor (since 2026-12-13): Left Left and a letter edit inside the line, Up
+    and Up Up run earlier lines again and Down comes back, Ctrl-A, Home, Delete, End, an SS3
+    Left (`ESC O D`), Ctrl-W and Ctrl-U do their work, Ctrl-C drops a line unrun, a line
+    wider than the 100 columns edited at its start shows whole on the screen (`screen()`, a
+    small xterm in the script), a line typed while `spin 100` runs is run after it, and
+    `cat` after it has the pty's own lines back (its line echoed, Ctrl-D its end);
   - `spin 100000` ticks, Ctrl+C is echoed as `^C`, spin ends, and the prompt comes back;
   - `exit 5`: ssh ends with status 5;
 - a wrong password is refused, asked for three times and no more;
@@ -1081,7 +1088,8 @@ chacha20-poly1305.
 - **A faster constant-time AES:** a bitsliced one (as BearSSL's `aes_ct`) would be many times the
   computed S-box's speed.
 - **Ed25519's scalars mod L** stay C: 40 ms of a 32-bit signature, 7 ms at 64.
-- **The post-quantum key exchanges** (sntrup761, ML-KEM-768) stay off, as in S0.
+- **The post-quantum key exchanges** (sntrup761, ML-KEM-768) stayed off then; S8 turned them on,
+  with no accelerator of their own (S8's timing).
 
 ## S6: scp and port forwarding
 
@@ -1103,9 +1111,9 @@ shell. S6 checks it and adds:
   ask.
 - **Its progress meter** (`PROGRESS_METER`): a line that counts up, shown when scp's output is the
   terminal in front (a PuTTY session); nothing in a script or with `-q`.
-- **There is no sftp server** (S7). OpenSSH's `scp` uses SFTP since 9.0: give it `-O` for the scp
-  protocol. PuTTY's `pscp` tries SFTP first and falls back to SCP by itself; `-scp` says so at once.
-  WinSCP and `psftp` want SFTP.
+- **There was no sftp server** until S7 (below). Before it, OpenSSH's `scp`, which uses SFTP
+  since 9.0, needed `-O` for the scp protocol, and PuTTY's `pscp` fell back to SCP by itself
+  (`-scp` says so at once). Both work either way now.
 
 **From your PC with PuTTY's pscp** (in the folder PuTTY is installed in, or with it on `PATH`; Pageant
 running with your key, as for a login):
@@ -1219,3 +1227,338 @@ QEMU with KVM on helios, the 32-bit C4IX in each (S5's accelerators); helios's c
 | 1 MB from b's httpd through `ssh -L` | 2.6 s | 2.6 s |
 
 C4IX's own scp is slower than helios's, since VM 0 does the client's half in bytecode too.
+
+## S7: sftp
+
+SFTP is what WinSCP, PuTTY's `psftp`, FileZilla and OpenSSH's `sftp` speak, and what OpenSSH's
+`scp` speaks too since 9.0. The server end is OpenSSH's `sftp-server`, a small program apart from
+the rest of OpenSSH, which Dropbear runs when a client asks for the `sftp` subsystem. Since S7,
+C4IX has it as `/bin/sftp-server`, and every machine whose sshd is on (`sshd on`, `vm ssh NAME
+on`) serves SFTP: there is nothing else to turn on.
+
+### The source
+
+OpenSSH portable 10.6p2, `third_party/openssh` (`README.c4` there says what is in it):
+- **Checked:** the tarball from `cdn.openbsd.org`, its SHA-256
+  `9ae44872090cf2f06b3cf9ff147e7f16f309671340763ed2f99248398ae29d5b` (the release notes publish it
+  as `muRIcgkM8vBrPPn/FH5/FvMJZxNAdj7S+ZJIOYrinVs=`), which `tools/sftp-vendor.sh` checks again
+  each time it runs, and its signature by Damien Miller's key
+  (`7168 B983 815A 5EEF 59A4 ADFD 2A3F 414E 7360 60BA`, the mirror's `RELEASE_KEY.asc`).
+- **Taken from it:** what a host build of `sftp-server` alone linked (`configure --without-openssl
+  --without-zlib`, `make sftp-server` with a link map), as Dropbear's vendoring does: its own four
+  units, the 16 members of `libssh.a` and 13 of `libopenbsd-compat.a` it pulled in, five more
+  openbsd-compat units that glibc made unneeded on the host and C4IX's libc does not (`strlcpy`,
+  `strlcat`, `reallocarray`, `setresuid`/`setresgid`, `strptime`), the headers `gcc -MM` finds for
+  them, and `LICENCE`. 38 units and 45 headers, 0.8 MB of the 2.4 MB tarball. No ssh, sshd,
+  client or crypto.
+- **This tree's own:** `config.h` (configure's answers on Linux, less what C4IX's libc has not,
+  each such line left as a `C4IX:` comment), `c4ix/` and `patches/`:
+  - `c4ix/compat.c`: `ppoll` (`poll` under the mask), `strsignal`, `explicit_bzero` (a `memset`,
+    which c4lc never drops), and the helpers of the patches below;
+  - `c4ix/include/`: empty `util.h` and `nlist.h`, which configure makes, and an empty
+    `arpa/nameser.h`.
+
+| patch | why |
+|---|---|
+| `0001-fmt-scaled-constants` | `fmt_scaled`'s table of 1024's powers as numbers: c4lc folds no `long long` product in a static initializer at 32 bits ("initializer must be an integer constant") |
+| `0002-c4ix-positions` | libc's `off_t` is the word, so at 32 bits `lseek(fd, off, ...)` would cut a 64-bit SFTP offset to its low word, and read or write at the wrong place. The reads', writes' and `copy-data`'s seeks go through `c4ix_seek`: the word's `lseek` when it holds the offset, else `SYS_LSEEK64` (docs/c4ix-lfs.md), which a kernel without `C4IX_LFS` refuses past 2 GB. `truncate` to a size a word cannot hold is refused (`EFBIG`) |
+| `0003-c4ix-owner` | a change of owner to anyone but root is refused, Permission denied: libc's `chown` takes any owner and changes nothing, since C4IX keeps none (before U) |
+
+### What C4IX's libc gained
+
+- **`statvfs` and `fstatvfs`** (`sys/statvfs.h`, `posix.c`): a disk's size, free blocks and inodes
+  from the kernel's `SYS_STATFS` (what `df` prints), the RAM filesystem's from `/proc/meminfo` (the
+  kernel heap). `fstatvfs` knows a directory's filesystem and a file's not on a disk; a disk's
+  other files give `ENOSYS`, since C4IX's `stat` does not say which disk.
+- **`readv` and `writev`** (`sys/uio.h`): each buffer in turn, stopping at a short one.
+  (`struct iovec` is there too, guarded as `sys/socket.h`'s is.)
+- **`netinet/in_systm.h`**: BSD's `n_short`, `n_long`, `n_time`.
+
+### The build
+
+`tools/sftp-build.sh BITS LIBC OUT OBJDIR`, after `tools/db-build.sh`: every unit `-O -conforming
+-fno-builtin` by its path in the repository, compiled again only when the tree, libc's headers or
+the compiler changed. 452 KB at 32 bits (466 KB on the images, built `-g`) and 803 KB at 64
+(OpenSSH's own on helios, gcc `-O2`: 586 KB with its debug information).
+
+- **The images:** `/bin/sftp-server` on the 32-bit disk (`build-images.sh`), the 64-bit disk
+  (`disk64.sh`), and c4pc's disk from this tree (the Makefile's `.c4pc/disk.tar`).
+- **Dropbear** (`localoptions.h`): `DROPBEAR_SFTPSERVER 1`, `SFTPSERVER_PATH "/bin/sftp-server"`.
+  It runs it as it runs any command, through the login's shell, so a key's forced command
+  (`command="..."`) takes its place as it would any other's.
+
+### Users, modes and times
+
+C4IX has no users yet (U), so:
+- **Every file is root's:** `ls -l` says `root root` (uid and gid 0), WinSCP's Owner and Group
+  columns `root`. The `users-groups-by-id` extension names uid 0 and gid 0 `root`.
+- **A change of owner** to root (`chown 0`, `chgrp 0`) is taken, and changes nothing; to anyone
+  else it is refused, "Permission denied" (patch 0003).
+- **Permissions** are kept: `chmod 600` (WinSCP's Properties, `sftp`'s `chmod`) shows as
+  `-rw-------` after. C4IX checks none of them (every login is root), as on any Unix for root.
+- **Times are not dates.** What C4IX's `stat` gives as a file's modification time is the
+  filesystem's write counter (`vfs_clock`: every create and write advances it, and b4ke orders
+  its steps by it; docs/c4ix-design.md), on a disk's files too, whose inodes do get the date.
+  So every client shows a date in the first hours of 1 January 1970, and the access and change
+  times are the same number. A program cannot set it either (`utimes`, `futimens` and
+  `utimensat` take the call and change nothing), so a "preserve timestamp" upload (WinSCP's
+  default, `put -p`) succeeds and keeps nothing. WinSCP's synchronising, which compares times,
+  cannot tell old from new here: copy what you mean to copy. Real dates in `stat` are kernel work
+  of their own, left for later.
+- **Sizes past 2 GB** at 32 bits: a file there shows as 2 GB less a byte (libc's `stat` is the
+  word's; docs/c4ix-lfs.md, "Not yet"). Reading one at an offset past 2 GB goes to the kernel whole
+  (patch 0002). RAM files are a word long, so an upload past 2 GB fails there.
+
+### The extensions
+
+What 10.6p2's server offers, and what each does on C4IX. (`sftp -vvv` lists the ten helios's
+10.2p1 client knows; `home-directory` is offered too.)
+
+| extension | on C4IX |
+|---|---|
+| `posix-rename@openssh.com` 1 | works: `rename` by path (since c4ix-rename). Across two disks, or a disk and RAM, it fails (`EXDEV`): C4IX's `mv` copies then, the SFTP server does not |
+| `statvfs@openssh.com` 2 | works: `df` in `sftp`, WinSCP's "Space available" (new in libc) |
+| `fstatvfs@openssh.com` 2 | a directory's, or a file's in RAM; **refused for a disk's file**, "Operation unsupported" |
+| `hardlink@openssh.com` 1 | works (`ln` in `sftp`): a second name in the same directory tree; across disks it fails |
+| `fsync@openssh.com` 1 | works: every disk's dirty blocks written (C4IX's `fsync` is `sync`) |
+| `lsetstat@openssh.com` 1 | as `setstat`: C4IX has no symbolic links to keep from following |
+| `limits@openssh.com` 1 | works: 256 KB packets, 256 KB reads, open handles from `getrlimit` |
+| `expand-path@openssh.com` 1 | works: `~` is `/root` |
+| `copy-data` 1 | works (WinSCP's remote copy, `sftp`'s `cp`): the server copies, nothing crosses the network |
+| `home-directory` 1 | works: `/root` |
+| `users-groups-by-id@openssh.com` 1 | works: 0 is `root`; any other none |
+
+And of SFTP's own requests:
+- **`SYMLINK` is refused**, "Permission denied": C4IX has no symbolic links (libc's `symlink` is
+  `EPERM`). `ln -s` in `sftp`, WinSCP's "Link" with Symbolic ticked, fail.
+- **`READLINK`** finds no link to read ("Bad message", `EINVAL`); clients ask only for links,
+  which C4IX never lists.
+- Everything else (open, read, write, close, `stat`, `lstat`, `fstat`, `setstat`, `fsetstat`,
+  `opendir`, `readdir`, `remove`, `mkdir`, `rmdir`, `realpath`, `rename`) works.
+
+### Using WinSCP and psftp
+
+On your PC, against a C4IX machine whose sshd is on (S4's steps: `sshd on` on VM 0, `vm ssh NAME
+on` for a guest), with the same key or password PuTTY logs in with. A CD built after S7 has
+`/bin/sftp-server`; `ls /bin/sftp-server` on the machine says so.
+
+**WinSCP:**
+1. New Site. **File protocol: SFTP** (not SCP). Host name: the machine's address; port 22 (or the
+   router's address and the `vm forward` port for a guest inside). User name `root`.
+2. A key: Advanced > SSH > Authentication, "Private key file", your `.ppk` (WinSCP uses Pageant by
+   itself when it runs). A password: type it in the Password box, or leave it empty to be asked.
+   A keys-only machine (`-s`) takes no password.
+3. Login. The first time WinSCP shows the server's `ssh-ed25519 255 SHA256:...`: it must be `sshd
+   key`'s (or `vm ssh NAME key`'s). Accept ("Accept" keeps it, as PuTTY does).
+4. The right-hand panel is the machine, starting in `/root`. Drag files both ways; F7 makes a
+   folder, F2 renames, F8 deletes (a folder with what is in it), Properties (F9) changes the
+   permissions.
+
+- **Owner and group** say `root`; changing them to anyone else is refused.
+- **Uploads with "Preserve timestamp"** (Preferences > Transfer, on by default) succeed, but the
+  file keeps its upload time.
+- **WinSCP's own "Calculate checksum"** asks for an extension OpenSSH's server does not have, and
+  says so; `crc32 FILE` in a PuTTY session is C4IX's.
+- **Symbolic links** (New > Link with "Symbolic link" ticked) are refused.
+- **Dates** all read 1 January 1970 (above), and its synchronising cannot compare them.
+- **A shell:** "Open in PuTTY" (Ctrl+P). WinSCP's own Console opens a second session with a
+  shell that answers as Linux's does; it is untried with C4IX's `sh`.
+
+**psftp** (in PuTTY's folder, or on `PATH`; Pageant running for a key):
+
+    psftp -P 22 root@192.168.1.57
+
+The first time it asks to accept the host key, as PuTTY does. Then, at `psftp>`:
+
+    pwd                       (/root)
+    ls                        (the files, root's, dated 1970)
+    put notes.txt             (to /root/notes.txt)
+    get notes.txt copy.txt
+    mkdir docs
+    mv notes.txt docs/notes.txt
+    del docs/notes.txt
+    rmdir docs
+    quit
+
+`psftp -b FILE` runs a file of those; `-be` keeps going after an error. `pscp` (S6) uses SFTP by
+itself now; `-scp` still picks the scp protocol.
+
+**From Linux or macOS:** `sftp root@ADDRESS` (`-P PORT` for a forward), and `scp` without `-O`.
+
+### The test (`make test-c4pc-sftp`)
+
+QEMU with KVM under c4pc.elf and c4pc64.elf, S6's PC (`src/c4pc/c4pc-sftp-test.py`): VM 0, with
+`sshd on` (passwords and keys), and b inside (10.4.0.2, through `vm forward tcp 2201 b:22`) with
+`vm ssh b on -s` (keys only). helios's `ssh-keygen` key on VM 0 (`sshd add`) and so on b; root's
+password, for the test, a `$5$` line in each one's `/etc/shadow`. OpenSSH's `sftp -b` (helios's
+10.2p1), on VM 0 and then on b:
+
+| | the checks |
+|---|---|
+| the start | `pwd` is `/root`; `ls -l /` names the owner and group `root` (`users-groups-by-id`) |
+| a small file | `mkdir /tmp/s7`, `put` 64 KB, `ls -l` (65536 bytes, root's), `rename` (posix-rename), `get`: `crc32` there is helios's, and the same bytes back |
+| a bigger one | `put` 4 MB, its `crc32` there helios's; `get` it back, the same bytes |
+| the rest | `chmod 600`: `ls -l` says `-rw-------`; `df` (statvfs) gives a size; `ln` (hardlink) a second name with the same bytes; `ln -s` refused; `chown 0` and `chgrp 0` taken, `chown 1000` refused |
+| the end | `rmdir` of the directory with files in it refused ("Failure"); `rm` each file, `rmdir`: gone from `ls /tmp` |
+| passwords | `sftp` with root's password alone: VM 0 takes it; b (keys only) refuses, never asking |
+
+The server's extensions as `sftp -vvv` reports them go to `.c4pc/sftp-test/*/extensions.txt`.
+And `make test-ssh` (S2), on c4pc-host and c4pc-host64w, puts a file with `sftp` and gets it back:
+that is the 64-bit C4IX's `sftp-server` (the 64-bit disk's), which the QEMU PC does not run.
+
+### Timing
+
+QEMU with KVM on helios, the 32-bit C4IX in each (S5's accelerators); helios's clock, from a
+run with helios quiet (a first run, beside other sessions' gates, took up to 1.6 times as long).
+
+| | c4pc.elf | c4pc64.elf |
+|---|---|---|
+| `sftp -b` login, `pwd` and `ls -l /` (a key) | 0.4 s on VM 0, 0.3 s on b | 0.3 s, 0.3 s |
+| `put` 4 MB | 1.4 s on VM 0, 1.0 s on b | 1.2 s, 0.8 s |
+| `get` 4 MB | 1.3 s on VM 0, 1.0 s on b | 1.2 s, 0.8 s |
+
+About 3-5 MB/s, faster than S6's `scp -O` (1 MB in 0.7-0.8 s), since `sftp` keeps several
+requests in flight.
+VM 0 is slower than b: its SSH server shares the machine with the hypervisor's control work.
+
+### Files
+
+- `third_party/openssh/`: the vendored tree, `FILES`, `config.h`, `README.c4`, `c4ix/`, `patches/`.
+- `tools/sftp-vendor.sh`, `tools/sftp-build.sh`, `src/c4pc/test-c4pc-sftp.sh` and
+  `c4pc-sftp-test.py` (`make test-c4pc-sftp`); the sftp check in `src/c4pc/test-ssh.sh`.
+- libc: `include/sys/statvfs.h`, `include/sys/uio.h`, `include/netinet/in_systm.h`, `posix.c`.
+- Helios `~/gate/s7/`: the host build's configure and link map (`~/dl/openssh/host`), the scripts
+  and the logs.
+
+## S8: post-quantum key exchange
+
+OpenSSH 10 warns when a connection's key exchange is not post-quantum ("This session may be
+vulnerable to 'store now, decrypt later' attacks"). Dropbear has both of OpenSSH's hybrids,
+mlkem768x25519-sha256 (OpenSSH 10's first choice) and sntrup761x25519-sha512, and S0 left them
+off because c4lc built them wrong. They are on now, and OpenSSH connects to C4IX without the
+warning, at 32 and 64 bits.
+
+### What stopped them
+
+Each KEM was held to gcc's answers on fixed inputs (helios `~/gate/sshpq/kat/`): `pqt.c` runs
+sntrup761.c's own functions (its cryptoint helpers, `uint32_divmod_uint14`, Encode and Decode,
+encryption, rounding), `mlkt.c` libcrux's ML-KEM-768 on a fixed random stream, each digested at
+every step, by gcc -m32 and -m64 and by c4lc on c4m and c4m32.
+
+- **sntrup761 at 32 bits:** `uint32_divmod_uint14` divides `0x80000000 / m`. C makes that literal
+  an `unsigned int`; c4's rule kept a hex literal a signed int, -2^31 here, so every quotient was
+  wrong. Key generation never divides, which is why S0 saw the keys match and the encapsulation
+  differ. Fixed in c4lc: under `-conforming`, which Dropbear is built with, a literal has C's
+  type (c4lc-design 14.19).
+- **sntrup761 at 64 bits:** `int32_t` was the 64-bit word, so nothing wrapped at 32 bits. The
+  constant-time helpers need it: `crypto_int32_smaller_mask` reads the sign of a 32-bit `x - y`,
+  `crypto_int32_minmax` hands a 64-bit difference to an `int32` parameter to cut it, and
+  `crypto_sort_uint32` flips each word's top bit and sorts the words through an `int32 *`, as
+  signed. Fixed in c4lc: `__c4_int32`, an exact signed 32-bit type, is `int32_t` in C4IX's
+  `stdint.h` (c4lc-design 14.19). Only programs built on C4IX's own headers see it; the games
+  bring their own `stdint.h`, where `int32_t` is still `int`.
+- **ML-KEM-768** needed nothing: libcrux's header now compiles (S0's "undefined identifier" went
+  with M7b and E1's fixes), and agrees with gcc at both sizes. (A harness of its own needs `-P`:
+  c4lc preprocesses only with `-P`, `-I` or `-D`, and without them skips `#include`.)
+
+Nothing in the KEMs was patched for this. `localoptions.h` turns on `DROPBEAR_SNTRUP761` and
+`DROPBEAR_MLKEM768`. The client's order picks the kex: OpenSSH 10 asks for mlkem768x25519-sha256
+first, PuTTY 0.83 and WinSCP for sntrup761x25519-sha512, and curve25519-sha256 stays for clients
+with neither. Dropbear's own list had sntrup761 first, which is what dbclient asks for; patch
+0006 puts ML-KEM-768 first, as OpenSSH does, because the client makes the key pair and
+sntrup761's takes 6-11 s at 200 MHz (the timing, below).
+
+### Constant time
+
+The fixes are in the compiler, so the KEMs run their own constant-time C: no branch on a secret
+was added, and every comparison and select is still the cryptoint masks. `__c4_int32` costs a
+sign extension (two shifts) after each load and each `+ - * <<`, the same on every input. c4m
+runs constant-time C as constant-time bytecode (plan section 5). No accelerator was added for
+the KEMs: see the timing below.
+
+### Tests
+
+- **dbkat** (test-dropbear): both KEMs' public key, ciphertext and shared secret digests are
+  gcc's (sntrup761's secret key too), the two ends agree, and a ciphertext with one bit changed
+  decapsulates to another secret, also gcc's: each KEM's implicit rejection, its
+  constant-time compare and select. At 32 and 64 bits, with the accelerators on and off.
+  `dbkat.txt` comes from gcc's build of the same program (helios `~/gate/sshpq/hb`).
+- **test-ssh:** at each word size, `ssh -v` with OpenSSH's own order, on a terminal
+  (`script`), must negotiate mlkem768x25519-sha256 and print no post-quantum warning; `-o
+  KexAlgorithms=sntrup761x25519-sha512` must get that; and `-o KexAlgorithms=curve25519-sha256`
+  must still log in. Each login is timed. Helios's OpenSSH 10.2p1 is Ubuntu's, which prints no
+  such warning even against a server with no post-quantum kex, so there the warning check cannot
+  fail; the kex check is what holds. Upstream's warns, and was tried by hand (below).
+- **test-sshd:** the key login after `sshd on` must be by mlkem768x25519-sha256, with no warning.
+- **test-c4lc:** `c4lc_i32.c` and `c4lc_cnum.c`, the compiler's two fixes, against gcc.
+
+### Clients
+
+Tried by hand from Icarus, against machines on helios (c4pc-host and c4pc-host64w, reached
+through an ssh forward), with key logins:
+
+| client | the old system (c4pc before S8) | 32-bit | 64-bit |
+|---|---|---|---|
+| OpenSSH 10.2p1 (Git for Windows, upstream's) | curve25519-sha256, and the warning | mlkem768x25519-sha256, no warning | mlkem768x25519-sha256, no warning |
+| the same with `-o KexAlgorithms=curve25519-sha256` | | curve25519-sha256, no warning | |
+| PuTTY 0.83 (plink) | | sntrup761 hybrid ("NTRU Prime / Curve25519") | sntrup761 hybrid |
+| WinSCP 6.7.1 (sftp) | | sntrup761 hybrid, `ls /` | sntrup761 hybrid, `ls /` |
+
+OpenSSH warns only when the server offers nothing post-quantum: a client that leaves the hybrids
+out itself gets no warning.
+
+### Timing
+
+**A key login and `echo hi` by each kex** (`~/gate/sshpq/kexlogin.sh`: helios's OpenSSH, its clock,
+two logins each; helios was busy with other gates, load 4-5). c4pc-host runs the machine as fast as
+the host can: `-hz` sets the clock it keeps time by, not its speed, so a run at `-hz 20` took what
+one at 200 did. What a slower machine pays is in the cycles below.
+
+| | 32-bit | 32-bit, accelerators off | 64-bit | 64-bit, accelerators off |
+|---|---|---|---|---|
+| mlkem768x25519-sha256 | 0.42-0.45 s | 33.4-34.1 s | 0.25-0.26 s | 3.1-3.3 s |
+| sntrup761x25519-sha512 | 0.52-0.53 s | 33.8 s | 0.42-0.46 s | 3.4 s |
+| curve25519-sha256 | 0.21-0.24 s | 31.3 s | 0.24-0.25 s | 3.0 s |
+
+With the accelerators the hybrids add 0.2-0.3 s to a login at 32 bits and up to 0.2 s at 64.
+Without them X25519 and Ed25519 in C make the login 31 s at 32 bits, and the hybrids add 2-3 s.
+`make test-ssh` times the same three by password: 0.7, 0.8 and 0.5 s at 32 bits, 0.5, 0.7 and
+0.4 s at 64.
+
+**Each KEM operation** (`dbbench -k` in C4IX, machine cycles, so the same at any clock; at
+200 MHz a million cycles is 5 ms, at 20 MHz 50 ms). Off is `--no-osaccel`, which only changes the
+hashing here: neither KEM has an accelerator.
+
+| | 32-bit | 32-bit, accelerators off | 64-bit | 64-bit, accelerators off |
+|---|---|---|---|---|
+| ML-KEM-768 key pair | 29 M | 29 M | 11 M | 11 M |
+| ML-KEM-768 encapsulate | 31 M | 31 M | 12 M | 12 M |
+| ML-KEM-768 decapsulate | 33 M | 33 M | 14 M | 14 M |
+| sntrup761 key pair | 1,211 M | 1,143 M | 1,484 M | 2,146 M |
+| sntrup761 encapsulate | 64 M | 104 M | 58 M | 93 M |
+| sntrup761 decapsulate | 120 M | 129 M | 136 M | 136 M |
+| X25519, for scale | 972 | 1,522 M | 795 | 159 M |
+
+A server encapsulates once a login: ML-KEM-768 adds 0.16 s at 200 MHz at 32 bits and 0.06 s at
+64 (1.6 s and 0.6 s at 20 MHz), sntrup761 0.32 s and 0.29 s (3.2 s and 2.9 s). A client makes the
+key pair and decapsulates: ML-KEM-768 0.3 s at 32 bits, sntrup761 6.6 s, which is why Dropbear's
+own client now asks for ML-KEM first (patch 0006; Dropbear listed sntrup761 first). The sntrup761
+key pairs differ between runs by how many tries its key generation takes.
+
+**No accelerator for the KEMs, for now.** Once X25519 and Ed25519 are the host's, ML-KEM-768's
+encapsulation is a server's largest crypto cost at 32 bits (Ed25519's signature is 8 M cycles),
+but 31 M cycles is 0.16 s at 200 MHz. What it spends is
+SHAKE-128 and SHA3 (Keccak-f[1600]) and the NTT, in C. If a 20 MHz machine's 1.6 s matters, a
+`CX_KECCAK` operation, the permutation on the host, would take most of it, and Keccak has no
+secret-dependent branch or table, so it would stay constant-time as the other `CX_*` are.
+
+### Files
+
+- `third_party/dropbear/localoptions.h` (the KEMs on), `patches/0006-kex-mlkem-first.patch`,
+  `c4ix/dbkat.c` and `dbkat.txt`, `c4ix/dbbench.c`.
+- `src/c4pc/test-ssh.sh` and `sshd-test.py`: the kex checks.
+- c4lc: `c4lc-lex.lisp` (`lex:ctok`), `c4lc-parse.lisp`, `c4lc-gen.lisp` and `c4lc-tree.lisp`
+  (`__c4_int32`), `src/c4sc/body.h`; `src/c4ix/libc/include/stdint.h`; `src/tests/c4lc_i32.c`,
+  `c4lc_cnum.c`.
+- Helios `~/gate/sshpq/`: the known-answer harnesses (`kat/`), the gcc build (`hb/`, `host/`),
+  the timings (`kexlogin.sh`, `runs/`) and the logs.

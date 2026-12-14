@@ -4,14 +4,13 @@
  * aes-ctr with hmac-sha2. No RSA, DSS, ECDSA, DH groups, SHA-1, CBC or GCM. */
 
 /* Things C4IX lacks or the plan leaves out: X11, agent forwarding,
- * security keys (FIDO), PAM, sftp (S7), the ssh config file. zlib and
+ * security keys (FIDO), PAM, the ssh config file. zlib and
  * utmp are configure's (--disable-zlib, --disable-utmp and the rest). */
 #define DROPBEAR_X11FWD 0
 #define DROPBEAR_SVR_AGENTFWD 0
 #define DROPBEAR_CLI_AGENTFWD 0
 #define DROPBEAR_SK_KEYS 0
 #define DROPBEAR_SVR_PAM_AUTH 0
-#define DROPBEAR_SFTPSERVER 0
 #define DROPBEAR_USE_SSH_CONFIG 0
 
 /* S6: scp, and TCP forwarding (plan-ssh.md decision 7). The server takes
@@ -33,6 +32,14 @@
 #define DROPBEAR_SVR_PUBKEY_OPTIONS 1
 #define DROPBEAR_PATH_SSH_PROGRAM "/bin/dbclient"
 
+/* S7: a client's "sftp" subsystem runs OpenSSH's sftp-server
+ * (third_party/openssh, tools/sftp-build.sh), which the images put in
+ * /bin beside dropbearmulti. Dropbear runs it as it runs any command,
+ * through the login's shell, so a forced command (command= in
+ * authorized_keys) takes its place as it would any other's. */
+#define DROPBEAR_SFTPSERVER 1
+#define SFTPSERVER_PATH "/bin/sftp-server"
+
 /* Every login is root: C4IX's kernel has no users (plan-ssh.md section 5,
  * until U). Dropbear then logs in only as the user it runs as, and has no
  * privileges to drop (DROPBEAR_SVR_DROP_PRIVS follows this; it would want
@@ -46,11 +53,12 @@
 #define DROPBEAR_ECDSA 0
 #define DROPBEAR_ED25519 1
 
-/* Key exchange: curve25519-sha256. The post-quantum hybrids wait
- * (docs/c4ix-ssh.md, the gaps): sntrup761 builds, but its encapsulation
- * differs from gcc's at 32 bits, and at 64 bits c4lc's int32_t is 64 bits
- * wide, which its constant-time code cannot take; ML-KEM-768 (libcrux's)
- * does not build yet. */
+/* Key exchange (S8, docs/c4ix-ssh.md): the post-quantum hybrids
+ * mlkem768x25519-sha256 (OpenSSH 10's first choice) and
+ * sntrup761x25519-sha512, and curve25519-sha256 for clients that have
+ * neither (the client's order decides). Both KEMs need c4lc's -conforming
+ * literals (0x80000000 is unsigned) and, at 64 bits, its exact int32_t
+ * (c4lc-design 14.19). */
 #define DROPBEAR_DH_GROUP1 0
 #define DROPBEAR_DH_GROUP1_CLIENTONLY 0
 #define DROPBEAR_DH_GROUP14_SHA1 0
@@ -58,8 +66,8 @@
 #define DROPBEAR_DH_GROUP16 0
 #define DROPBEAR_ECDH 0
 #define DROPBEAR_CURVE25519 1
-#define DROPBEAR_SNTRUP761 0
-#define DROPBEAR_MLKEM768 0
+#define DROPBEAR_SNTRUP761 1
+#define DROPBEAR_MLKEM768 1
 
 /* Ciphers and MACs */
 #define DROPBEAR_AES128 1

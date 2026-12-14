@@ -1,0 +1,1628 @@
+// C4IX userland: pkg -- packages installed, removed and listed
+// (docs/c4ix-packages.md).
+//
+//   pkg install NAME[:ARCH]... | FILE.pkg...   (add) with what each depends on
+//                           and recommends; -n: what it would install, nothing done
+//   pkg remove NAME...      (del) its files, links and menu lines; refused
+//                           while an installed package depends on it (-f anyway)
+//   pkg upgrade [NAME...]   every installed package (or those) the repositories
+//                           have newer
+//   pkg update              every repository's INDEX fetched: how many packages
+//   pkg list [-a]           installed; -a: everything in the repositories
+//   pkg search WORD         the repositories' names and summaries
+//   pkg info NAME|FILE.pkg  its manifest
+//   pkg files NAME          what it put where
+//   pkg owner PATH          which package a file came from
+//   pkg verify [NAME]       files changed or missing since they were installed
+//
+//   -R ROOT       act on the system whose / is ROOT (a mounted disk the
+//                 installer is filling): its records, its /etc/desktop.apps
+//   --repo DIR|URL  that repository only, not /etc/pkg.conf's (more than one
+//                 may be given): a directory with INDEX, ix32/, ix64/ and all/,
+//                 or the same over HTTP (http://HOST[:PORT]/PATH), fetched
+//                 into /var/lib/pkg/index and /var/cache/pkg under ROOT
+//   --arch A      ix32 or ix64 for NAME without :ARCH (the running system's
+//                 word size otherwise)
+//   -P, --progress  only @ lines on stdout, for a program to read:
+//                 @pkg NAME KB, @progress KB_DONE KB_TOTAL PATH, @done NAME,
+//                 @error NAME TEXT; with -n @need NAME VERSION ARCH KB, @total KB
+//   -f            remove what others depend on; overwrite changed files
+//   --no-recommends   only what is depended on
+//
+// A package (NAME_VERSION_ARCH.pkg) is a gzipped ustar: +PKG, +FILES,
+// +LINKS and +APPS, then its files at their paths. Installing reads it
+// twice: the first four members, to check that nothing another package
+// owns would be overwritten and that it fits; then every file into
+// PATH.pkgnew, its SHA-256 checked against +FILES as it goes, and only
+// when all are there, each renamed over PATH. A failure leaves the old
+// files and takes the .pkgnew ones away. The records are in
+// /var/lib/pkg: NAME.pkg, NAME.files, NAME.links, NAME.apps -- the
+// package's own four members, as it had them. A path there writes a
+// backslash, space, tab or newline as \\, \040, \011, \012.
+//
+// Installing never turns a service on (sshd on does, or the installer);
+// removing a package whose +PKG names one (service: sshd) runs NAME off
+// first, so the boot script never names a program that is gone.
+//
+// A system whose / is not on a disk keeps nothing from one boot to the
+// next unless persist does (sync): pkg runs it, as sshd does.
+
+#include "c4ix_user.h"
+#include "archive.h"
+#include "c4ix_accel.h"
+#include "c4ix_net.h"
+
+enum { PATHW = 512, LINEW = 1024, MAXREPO = 8, MAXPKG = 256, MAXIDX = 1024, CHUNK = 65536, SYS_STATFS = 251 };
+
+static char *me = "pkg";
+static char root[PATHW];          // -R, "" for this system
+static char *repos[MAXREPO];      // --repo, else /etc/pkg.conf's
+static int nrepo;
+static int progress, dry, force, norec;
+static char want_arch[8];         // ix32 or ix64
+
+// ---------------------------------------------------------------- small things
+
+static int M32;                   // 0xffffffff at either word size
+
+static void out(char *s) { write(STDOUT, s, ustrlen(s)); }
+static void err(char *s) { write(STDERR, s, ustrlen(s)); }
+
+static int fail(char *name, char *what, char *more) {
+    if (progress) { uprintf("@error %s %s%s\n", name ? name : "-", what, more ? more : ""); }
+    else { ufprintf(STDERR, "%s: %s%s%s%s\n", me, name ? name : "", name ? ": " : "", what, more ? more : ""); }
+    return 0 - 1;
+}
+
+// ROOT then PATH (absolute) into OUT, which must not be PATH
+static char *at(char *o, char *path) {
+    char *p;
+    p = ustpcpy(o, root);
+    ustpcpy(p, path);
+    return o;
+}
+
+static int exists(char *path) {
+    int st[4];
+    return ustat(path, st) >= 0;
+}
+
+static char *dup(char *s) {
+    char *d;
+    d = malloc(ustrlen(s) + 1);
+    ustrcpy(d, s);
+    return d;
+}
+
+// the whole of PATH, 0 after it, in memory: 0 if it cannot be read
+static char *slurp(char *path, int *plen) {
+    char *b, *c;
+    int n;
+    if (!(b = arc_readfile(path, &n))) return 0;
+    c = malloc(n + 1);
+    memcpy(c, b, n);
+    c[n] = 0;
+    free(b);
+    if (plen) *plen = n;
+    return c;
+}
+
+static int put_file(char *path, char *data, int len) {
+    int fd;
+    char tmp[PATHW];
+    ustpcpy(ustpcpy(tmp, path), ".pkgtmp");
+    if ((fd = uopen(tmp, O_WR | O_CREATE | O_TRUNCATE)) < 0) return 0 - 1;
+    if (len && write(fd, data, len) != len) { uclose(fd); uunlink(tmp); return 0 - 1; }
+    uclose(fd);
+    if (urename(tmp, path) < 0) { uunlink(tmp); return 0 - 1; }
+    return 0;
+}
+
+// a path as +FILES writes it, back as it is: \\ \040 \011 \012
+static void unesc(char *o, char *s, int n) {
+    int k;
+    k = 0;
+    while (k < n && *s) {
+        if (*s == 92 && s[1] == 92) { *o++ = 92; s = s + 2; }
+        else if (*s == 92 && s[1] >= '0' && s[1] <= '7' && s[2] >= '0' && s[3] >= '0') {
+            *o++ = (s[1] - '0') * 64 + (s[2] - '0') * 8 + (s[3] - '0');
+            s = s + 4;
+        }
+        else *o++ = *s++;
+        ++k;
+    }
+    *o = 0;
+}
+
+// the next word of *P (spaces and tabs between), into W (WN at most): its length, 0 at the line's end
+static int word(char **pp, char *w, int wn) {
+    char *p;
+    int n;
+    p = *pp;
+    while (*p == ' ' || *p == 9) ++p;
+    n = 0;
+    while (*p && *p != ' ' && *p != 9 && *p != 10) { if (n < wn - 1) w[n++] = *p; ++p; }
+    w[n] = 0;
+    *pp = p;
+    return n;
+}
+
+static char *next_line(char *p) {
+    while (*p && *p != 10) ++p;
+    return *p ? p + 1 : p;
+}
+
+// ---------------------------------------------------------------- SHA-256
+
+static int K256[64] = {
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2 };
+
+static int sh_st[8];
+static char sh_buf[64];
+static int sh_n, sh_len;          // bytes in sh_buf; bytes in all (a file under 2 GB)
+
+static int shr(int x, int n) { return ((x & M32) >> n) & ((1 << (32 - n)) - 1); }
+static int ror(int x, int n) { return (shr(x, n) | (x << (32 - n))) & M32; }
+
+static void sh_c(char *p, int nblk) {
+    int w[64], a, b, c, d, e, f, g, h, i, t1, t2;
+    while (nblk-- > 0) {
+        i = 0;
+        while (i < 16) {
+            w[i] = (((p[4 * i] & 255) << 24) | ((p[4 * i + 1] & 255) << 16) | ((p[4 * i + 2] & 255) << 8) | (p[4 * i + 3] & 255)) & M32;
+            ++i;
+        }
+        while (i < 64) {
+            t1 = ror(w[i - 15], 7) ^ ror(w[i - 15], 18) ^ shr(w[i - 15], 3);
+            t2 = ror(w[i - 2], 17) ^ ror(w[i - 2], 19) ^ shr(w[i - 2], 10);
+            w[i] = (w[i - 16] + t1 + w[i - 7] + t2) & M32;
+            ++i;
+        }
+        a = sh_st[0]; b = sh_st[1]; c = sh_st[2]; d = sh_st[3];
+        e = sh_st[4]; f = sh_st[5]; g = sh_st[6]; h = sh_st[7];
+        i = 0;
+        while (i < 64) {
+            t1 = (h + (ror(e, 6) ^ ror(e, 11) ^ ror(e, 25)) + ((e & f) ^ ((~e) & g & M32)) + (K256[i] & M32) + w[i]) & M32;
+            t2 = ((ror(a, 2) ^ ror(a, 13) ^ ror(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) & M32;
+            h = g; g = f; f = e; e = (d + t1) & M32;
+            d = c; c = b; b = a; a = (t1 + t2) & M32;
+            ++i;
+        }
+        sh_st[0] = (sh_st[0] + a) & M32; sh_st[1] = (sh_st[1] + b) & M32;
+        sh_st[2] = (sh_st[2] + c) & M32; sh_st[3] = (sh_st[3] + d) & M32;
+        sh_st[4] = (sh_st[4] + e) & M32; sh_st[5] = (sh_st[5] + f) & M32;
+        sh_st[6] = (sh_st[6] + g) & M32; sh_st[7] = (sh_st[7] + h) & M32;
+        p = p + 64;
+    }
+}
+
+// N 64-byte blocks at P: the host's loop where the machine has one
+static void sh_blocks(char *p, int n) {
+    int b;
+    if (n <= 0) return;
+    if ((b = cx_find())) { cx_sha256(b, sh_st, p, n); return; }
+    sh_c(p, n);
+}
+
+static void sh_init() {
+    sh_st[0] = 0x6a09e667 & M32; sh_st[1] = 0xbb67ae85 & M32; sh_st[2] = 0x3c6ef372 & M32; sh_st[3] = 0xa54ff53a & M32;
+    sh_st[4] = 0x510e527f & M32; sh_st[5] = 0x9b05688c & M32; sh_st[6] = 0x1f83d9ab & M32; sh_st[7] = 0x5be0cd19 & M32;
+    sh_n = sh_len = 0;
+}
+
+static void sh_add(char *p, int n) {
+    int k;
+    sh_len = sh_len + n;
+    if (sh_n) {
+        k = 64 - sh_n;
+        if (k > n) k = n;
+        memcpy(sh_buf + sh_n, p, k);
+        sh_n = sh_n + k; p = p + k; n = n - k;
+        if (sh_n < 64) return;
+        sh_blocks(sh_buf, 1);
+        sh_n = 0;
+    }
+    k = n / 64;
+    sh_blocks(p, k);
+    p = p + k * 64; n = n - k * 64;
+    if (n) { memcpy(sh_buf, p, n); sh_n = n; }
+}
+
+// the digest as 64 hex digits into HEX
+static void sh_end(char *hex) {
+    char pad[72];
+    int hi, lo, k, v;
+    char *dg;
+    hi = (sh_len >> 29) & 7;
+    lo = (sh_len << 3) & M32;
+    memset(pad, 0, 72);
+    pad[0] = 128;
+    k = sh_n < 56 ? 56 - sh_n : 120 - sh_n;
+    pad[k] = (hi >> 24) & 255; pad[k + 1] = (hi >> 16) & 255; pad[k + 2] = (hi >> 8) & 255; pad[k + 3] = hi & 255;
+    pad[k + 4] = (lo >> 24) & 255; pad[k + 5] = (lo >> 16) & 255; pad[k + 6] = (lo >> 8) & 255; pad[k + 7] = lo & 255;
+    v = sh_len;
+    sh_add(pad, k + 8);
+    sh_len = v;
+    dg = "0123456789abcdef";
+    k = 0;
+    while (k < 8) {
+        v = sh_st[k];
+        hex[8 * k] = dg[(v >> 28) & 15]; hex[8 * k + 1] = dg[(v >> 24) & 15];
+        hex[8 * k + 2] = dg[(v >> 20) & 15]; hex[8 * k + 3] = dg[(v >> 16) & 15];
+        hex[8 * k + 4] = dg[(v >> 12) & 15]; hex[8 * k + 5] = dg[(v >> 8) & 15];
+        hex[8 * k + 6] = dg[(v >> 4) & 15]; hex[8 * k + 7] = dg[v & 15];
+        ++k;
+    }
+    hex[64] = 0;
+}
+
+// a file's SHA-256 into HEX: its size, or -1
+static int sha_file(char *path, char *hex) {
+    char *buf;
+    int fd, n, all;
+    if ((fd = uopen(path, O_RD)) < 0) return 0 - 1;
+    buf = malloc(CHUNK);
+    sh_init();
+    all = 0;
+    while ((n = uread(fd, buf, CHUNK)) > 0) { sh_add(buf, n); all = all + n; }
+    uclose(fd);
+    free(buf);
+    sh_end(hex);
+    return all;
+}
+
+// ---------------------------------------------------------------- signatures
+//
+// A repository's INDEX.sig: "ed25519 KEYID SIG" (SIG 128 hex digits, R then
+// S), the signature of INDEX's bytes by the key whose public half is in
+// /etc/pkg/keys (under ROOT, else the running system's) as a line
+// "ed25519 KEYID PUB" (64 hex digits) in a file NAME.pub. Checked as RFC
+// 8032 says: S below L, h = SHA-512(R || A || INDEX) mod L, and [S]B - [h]A
+// is R -- the point arithmetic by the machine's accelerator
+// (cx_ed25519_check, c4ix_accel.h), SHA-512 by its cx_sha512. A machine
+// without them cannot check, and says so (--insecure: directories only).
+
+static char s5_st[64];            // SHA-512's eight 64-bit words, low byte first
+static char s5_buf[128];
+static int s5_n, s5_len;
+
+static char S5_IV[64] = {
+    0x08, 0xc9, 0xbc, 0xf3, 0x67, 0xe6, 0x09, 0x6a, 0x3b, 0xa7, 0xca, 0x84, 0x85, 0xae, 0x67, 0xbb,
+    0x2b, 0xf8, 0x94, 0xfe, 0x72, 0xf3, 0x6e, 0x3c, 0xf1, 0x36, 0x1d, 0x5f, 0x3a, 0xf5, 0x4f, 0xa5,
+    0xd1, 0x82, 0xe6, 0xad, 0x7f, 0x52, 0x0e, 0x51, 0x1f, 0x6c, 0x3e, 0x2b, 0x8c, 0x68, 0x05, 0x9b,
+    0x6b, 0xbd, 0x41, 0xfb, 0xab, 0xd9, 0x83, 0x1f, 0x79, 0x21, 0x7e, 0x13, 0x19, 0xcd, 0xe0, 0x5b };
+
+static void s5_init() { memcpy(s5_st, S5_IV, 64); s5_n = s5_len = 0; }
+
+static void s5_add(int b, char *p, int n) {
+    int k;
+    s5_len = s5_len + n;
+    if (s5_n) {
+        k = 128 - s5_n;
+        if (k > n) k = n;
+        memcpy(s5_buf + s5_n, p, k);
+        s5_n = s5_n + k; p = p + k; n = n - k;
+        if (s5_n < 128) return;
+        cx_sha512(b, s5_st, s5_buf, 1);
+        s5_n = 0;
+    }
+    k = n / 128;
+    if (k) cx_sha512(b, s5_st, p, k);
+    p = p + k * 128; n = n - k * 128;
+    if (n) { memcpy(s5_buf, p, n); s5_n = n; }
+}
+
+// the digest, 64 bytes, into OUT
+static void s5_end(int b, char *out) {
+    char pad[256];
+    int k, v, i;
+    memset(pad, 0, 256);
+    pad[0] = 128;
+    k = s5_n < 112 ? 128 - s5_n : 256 - s5_n;
+    // the length in bits, 128 of them big-endian: a file under 2 GB fills the last 5 bytes
+    v = s5_len;
+    pad[k - 1] = (v << 3) & 255; pad[k - 2] = (v >> 5) & 255; pad[k - 3] = (v >> 13) & 255;
+    pad[k - 4] = (v >> 21) & 255; pad[k - 5] = (v >> 29) & 7;
+    v = s5_len;
+    s5_add(b, pad, k);
+    s5_len = v;
+    // each word big-endian in the digest, low byte first in the state
+    i = 0;
+    while (i < 8) { k = 0; while (k < 8) { out[8 * i + k] = s5_st[8 * i + 7 - k]; ++k; } ++i; }
+}
+
+// L, the group's order, little-endian
+static char ED_L[32] = {
+    0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10 };
+
+// the 64 bytes H (little-endian) mod L into OUT (32 bytes): a bit at a
+// time from the top, r = 2r + bit, less L when it is L or more; in 16-bit
+// limbs, nothing signed, the same at either word size
+static void mod_l(char *h, char *o) {
+    int r[17], l[17], i, k, c, t, ge;
+    k = 0;
+    while (k < 16) { l[k] = (ED_L[2 * k] & 255) | ((ED_L[2 * k + 1] & 255) << 8); r[k] = 0; ++k; }
+    l[16] = 0; r[16] = 0;
+    i = 511;
+    while (i >= 0) {
+        c = (h[i >> 3] >> (i & 7)) & 1;
+        k = 0;
+        while (k < 17) { t = (r[k] << 1) | c; c = (t >> 16) & 1; r[k] = t & 65535; ++k; }
+        // r >= L?
+        ge = 1;
+        k = 16;
+        while (k >= 0) { if (r[k] != l[k]) { ge = r[k] > l[k]; break; } --k; }
+        if (ge) {
+            c = 0;
+            k = 0;
+            while (k < 17) { t = r[k] - l[k] - c; c = t < 0; r[k] = t & 65535; ++k; }
+        }
+        --i;
+    }
+    k = 0;
+    while (k < 16) { o[2 * k] = r[k] & 255; o[2 * k + 1] = (r[k] >> 8) & 255; ++k; }
+}
+
+static int hexval(int c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return 0 - 1;
+}
+
+// N bytes from 2N hex digits at S into O: 0, or -1
+static int unhex(char *s, char *o, int n) {
+    int k, a, b;
+    k = 0;
+    while (k < n) {
+        if ((a = hexval(s[2 * k])) < 0 || (b = hexval(s[2 * k + 1])) < 0) return 0 - 1;
+        o[k] = a * 16 + b;
+        ++k;
+    }
+    return 0;
+}
+
+// the public key KEYID names, from /etc/pkg/keys/*.pub, into A (32 bytes): 0, or -1
+static int find_key(char *keyid, char *a) {
+    char dir[PATHW], n[256], path[PATHW], *b, *p, w[160];
+    int k, pass;
+    pass = 0;
+    while (pass < 2) {
+        if (pass == 0) at(dir, "/etc/pkg/keys"); else ustrcpy(dir, "/etc/pkg/keys");
+        k = 0;
+        while (ureaddir(dir, k, n) >= 0) {
+            upathjoin(path, PATHW, dir, n);
+            if ((b = slurp(path, 0))) {
+                p = b;
+                while (*p) {
+                    if (word(&p, w, 160) && !ustrcmp(w, "ed25519") && word(&p, w, 160) && !ustrcmp(w, keyid)
+                        && word(&p, w, 160) == 64 && unhex(w, a, 32) == 0) { free(b); return 0; }
+                    p = next_line(p);
+                }
+                free(b);
+            }
+            ++k;
+        }
+        if (!root[0]) break;
+        ++pass;
+    }
+    return 0 - 1;
+}
+
+// INDEX at PATH against SIGPATH: 1 good, 0 bad (said why)
+static int sig_good(char *path, char *sigpath, char *repo) {
+    char *s, *p, w[160], keyid[80], sig[64], a[32], h[64], hr[32], out[32], *buf;
+    int b, fd, n, k;
+    if (!(s = slurp(sigpath, 0))) { fail(repo, "has no INDEX.sig: an unsigned repository is refused", 0); return 0; }
+    p = s;
+    if (!word(&p, w, 160) || ustrcmp(w, "ed25519") || !word(&p, keyid, 80) || word(&p, w, 160) != 128 || unhex(w, sig, 64) < 0) {
+        fail(repo, "INDEX.sig is not \"ed25519 KEYID SIGNATURE\"", 0); return 0;
+    }
+    if (find_key(keyid, a) < 0) { fail(repo, "is signed by a key /etc/pkg/keys has not: ", keyid); return 0; }
+    if (!(b = cx_find())) { fail(repo, "cannot be checked: this machine has no crypto accelerators (cx_ed25519_check)", 0); return 0; }
+    // S below L
+    k = 31;
+    while (k >= 0 && (sig[32 + k] & 255) == (ED_L[k] & 255)) --k;
+    if (k < 0 || (sig[32 + k] & 255) > (ED_L[k] & 255)) { fail(repo, "INDEX.sig is not a valid signature", 0); return 0; }
+    s5_init();
+    s5_add(b, sig, 32);
+    s5_add(b, a, 32);
+    if ((fd = uopen(path, O_RD)) < 0) return 0;
+    buf = malloc(CHUNK);
+    while ((n = uread(fd, buf, CHUNK)) > 0) s5_add(b, buf, n);
+    uclose(fd);
+    free(buf);
+    s5_end(b, h);
+    mod_l(h, hr);
+    if (cx_ed25519_check(b, out, sig + 32, hr, a) < 0 || memcmp(out, sig, 32)) {
+        fail(repo, "INDEX's signature is wrong: the INDEX was changed, or not signed by that key", 0);
+        return 0;
+    }
+    return 1;
+}
+
+// ---------------------------------------------------------------- manifests
+
+// KEY's value in a +PKG or INDEX stanza S into V (VN at most): its
+// continuation lines joined by newlines. 1 if the key is there
+static int field(char *s, char *key, char *v, int vn) {
+    char *p;
+    int kn, n;
+    kn = ustrlen(key);
+    v[0] = 0;
+    p = s;
+    while (*p) {
+        if (!ustrncmp(p, key, kn) && p[kn] == ':') {
+            p = p + kn + 1;
+            if (*p == ' ') ++p;
+            n = 0;
+            while (1) {
+                while (*p && *p != 10) { if (n < vn - 1) v[n++] = *p; ++p; }
+                if (*p == 10 && p[1] == ' ') { if (n < vn - 1) v[n++] = 10; p = p + 2; continue; }
+                break;
+            }
+            v[n] = 0;
+            return 1;
+        }
+        p = next_line(p);
+    }
+    return 0;
+}
+
+// is WORD one of the space-separated words of LIST
+static int in_list(char *list, char *w) {
+    char x[128], *p;
+    p = list;
+    while (word(&p, x, 128)) if (!ustrcmp(x, w)) return 1;
+    return 0;
+}
+
+// versions, part by part, numbers as numbers: <0, 0, >0
+static int vercmp(char *a, char *b) {
+    int x, y;
+    while (*a || *b) {
+        if (*a >= '0' && *a <= '9' && *b >= '0' && *b <= '9') {
+            x = 0; while (*a >= '0' && *a <= '9') x = x * 10 + *a++ - '0';
+            y = 0; while (*b >= '0' && *b <= '9') y = y * 10 + *b++ - '0';
+            if (x != y) return x - y;
+        } else {
+            if (*a != *b) return (*a & 255) - (*b & 255);
+            ++a; ++b;
+        }
+    }
+    return 0;
+}
+
+// ---------------------------------------------------------------- repositories
+
+static char *idx_st[MAXIDX];      // every stanza of every repository's INDEX
+static int idx_repo[MAXIDX];
+static int nidx;
+
+static void read_conf() {
+    char path[PATHW], *b, *p, w[PATHW];
+    if (nrepo) return;
+    // a target with none of its own (a blank disk) has the running system's
+    at(path, "/etc/pkg.conf");
+    if (!(b = slurp(path, 0)) && !(b = slurp("/etc/pkg.conf", 0))) return;
+    p = b;
+    while (*p) {
+        if (word(&p, w, PATHW) && !ustrcmp(w, "repo") && word(&p, w, PATHW) && nrepo < MAXREPO) repos[nrepo++] = dup(w);
+        p = next_line(p);
+    }
+}
+
+// ---------------------------------------------------------------- HTTP
+
+enum { HTTP_WAIT = 30000 };
+
+// URL (http://HOST[:PORT]/PATH) into the file OUT: 0, or -1 and said why
+static int http_get(char *url, char *out) {
+    char host[256], req[PATHW + 300], *p, *q, *buf, tmp[PATHW];
+    int port, ip, fd, n, k, got, fo, code, head, pl[3];
+    if (ustrncmp(url, "http://", 7)) return fail(url, "is not an http:// address", 0);
+    p = url + 7;
+    k = 0;
+    while (*p && *p != '/' && *p != ':' && k < 255) host[k++] = *p++;
+    host[k] = 0;
+    port = 80;
+    if (*p == ':') { ++p; port = uatoi(p); while (*p >= '0' && *p <= '9') ++p; }
+    if (!*p) p = "/";
+    if (!(ip = uresolve(host))) return fail(host, "unknown host", 0);
+    if ((fd = usocket(SOCK_TCP)) < 0) return fail(host, "no network", 0);
+    if (uconnect(fd, ip, port) < 0) { uclose(fd); return fail(url, "cannot connect", 0); }
+    // GET PATH HTTP/1.0, Host:, Connection: close -- each line ends CR LF
+    q = ustpcpy(req, "GET ");
+    q = ustpcpy(q, p);
+    q = ustpcpy(q, " HTTP/1.0"); *q++ = 13; *q++ = 10;
+    q = ustpcpy(q, "Host: "); q = ustpcpy(q, host); *q++ = 13; *q++ = 10;
+    q = ustpcpy(q, "User-Agent: c4ix-pkg"); *q++ = 13; *q++ = 10;
+    q = ustpcpy(q, "Connection: close"); *q++ = 13; *q++ = 10; *q++ = 13; *q++ = 10;
+    if (write(fd, req, q - req) != q - req) { uclose(fd); return fail(url, "the connection broke", 0); }
+    ustpcpy(ustpcpy(tmp, out), ".part");
+    if ((fo = uopen(tmp, O_WR | O_CREATE | O_TRUNCATE)) < 0) { uclose(fd); return fail(tmp, "cannot be written", 0); }
+    buf = malloc(CHUNK + 1);
+    head = 1; got = 0; code = 0;
+    while (1) {
+        // nothing for HTTP_WAIT ms: the server is gone
+        pl[0] = fd; pl[1] = 1; pl[2] = 0;
+        if (upoll(pl, 1, HTTP_WAIT) <= 0) { code = -1; break; }
+        n = uread(fd, buf + got, CHUNK - got);
+        if (n <= 0) break;
+        got = got + n;
+        if (head) {
+            // the header ends at a blank line (CR LF CR LF)
+            k = 0;
+            while (k + 3 < got && !(buf[k] == 13 && buf[k + 1] == 10 && buf[k + 2] == 13 && buf[k + 3] == 10)) ++k;
+            if (k + 3 >= got) { if (got >= CHUNK) { code = -2; break; } continue; }
+            buf[k] = 0;
+            p = buf;
+            while (*p && *p != ' ') ++p;
+            code = uatoi(p);
+            head = 0;
+            k = k + 4;
+            if (code != 200) break;
+            if (got > k && write(fo, buf + k, got - k) != got - k) { code = -3; break; }
+            got = 0;
+            continue;
+        }
+        if (write(fo, buf, got) != got) { code = -3; break; }
+        got = 0;
+    }
+    uclose(fd);
+    uclose(fo);
+    free(buf);
+    if (code != 200) {
+        uunlink(tmp);
+        if (code == -1) return fail(url, "no answer", 0);
+        if (code < 0) return fail(url, "could not be read", 0);
+        uitoa(code, host);
+        return fail(url, "the server says ", host);
+    }
+    uunlink(out);
+    if (urename(tmp, out) < 0) { uunlink(tmp); return fail(out, "cannot be written", 0); }
+    return 0;
+}
+
+static int is_http(char *r) { return !ustrncmp(r, "http://", 7); }
+
+// c4pc's boot disc at /mnt/c4pc, as install finds it (install.c boot_disc):
+// there already, or the CD whose label is C4PC (N:.c4pc-drive) mounted now
+// (drives 1 to 9 each looked at: the count is a device register, which a
+// task under the MMU may not read, and a drive that is not there has no
+// N:.c4pc-drive)
+static int boot_disc() {
+    char name[24], *av[4], *t, *p;
+    int k, id;
+    if (exists("/mnt/c4pc/boot")) return 1;
+    t = malloc(4096);
+    k = 1;
+    while (k < 10) {
+        name[0] = '0' + k; name[1] = ':'; ustrcpy(name + 2, ".c4pc-drive");
+        if (uslurp(name, t, 4096) >= 0) {
+            p = t;
+            while (*p) {
+                if (!ustrncmp(p, "label C4PC", 10) && (p[10] == 10 || !p[10])) {
+                    name[0] = '0' + k; name[1] = 0;
+                    av[0] = "mount"; av[1] = name; av[2] = "/mnt/c4pc"; av[3] = 0;
+                    free(t);
+                    if ((id = spawn("/bin/mount", 3, av)) < 0 || uwait(id) != 0) return 0;
+                    return exists("/mnt/c4pc/boot");
+                }
+                p = next_line(p);
+            }
+        }
+        ++k;
+    }
+    free(t);
+    return 0;
+}
+
+// repository R's file REL (INDEX, ix32/NAME.pkg) as a path here, into OUT:
+// a directory's own, or fetched (INDEX into /var/lib/pkg/index, a package
+// into /var/cache/pkg, under ROOT): 0, or -1
+static int fetch(int r, char *rel, char *o) {
+    char url[PATHW], d[PATHW], n[64], *b;
+    if (!is_http(repos[r])) {
+        upathjoin(o, PATHW, repos[r], rel);
+        // the CD's packages (/etc/pkg.conf's repo /mnt/c4pc/pkgs): mounted first
+        if (!exists(o) && !ustrncmp(repos[r], "/mnt/c4pc", 9)) boot_disc();
+        return 0;
+    }
+    upathjoin(url, PATHW, repos[r], rel);
+    if (!ustrncmp(rel, "INDEX", 5)) {
+        // INDEX and INDEX.sig, repository R's: /var/lib/pkg/index/INDEX.R(.sig)
+        at(d, "/var/lib/pkg/index");
+        arc_mkdirs(d);
+        uitoa(r, n);
+        ustpcpy(ustpcpy(ustpcpy(ustpcpy(o, d), "/INDEX."), n), rel + 5);
+    } else {
+        at(d, "/var/cache/pkg");
+        arc_mkdirs(d);
+        b = rel + ustrlen(rel);
+        while (b > rel && b[-1] != '/') --b;
+        upathjoin(o, PATHW, d, b);
+    }
+    return http_get(url, o);
+}
+
+static void read_index() {
+    char path[PATHW], sig[PATHW], *b, *p, *s;
+    int r, k;
+    read_conf();
+    if (nidx) return;
+    r = 0;
+    while (r < nrepo) {
+        if (fetch(r, "INDEX", path) < 0 || !(b = slurp(path, 0))) {
+            if (!progress) ufprintf(STDERR, "%s: no INDEX from %s\n", me, repos[r]);
+            ++r;
+            continue;
+        }
+        // its signature (INDEX.sig): an HTTP repository's must be there and
+        // good; a directory's (the CD, a disk) is checked where it has one
+        upathjoin(sig, PATHW, repos[r], "INDEX.sig");
+        k = 1;
+        if (is_http(repos[r])) {
+            if (fetch(r, "INDEX.sig", sig) < 0) k = fail(repos[r], "has no INDEX.sig: an unsigned repository is refused", 0) + 1;   // fail says -1: refused
+            else k = sig_good(path, sig, repos[r]);
+        } else if (exists(sig)) k = sig_good(path, sig, repos[r]);
+        if (!k) { free(b); ++r; continue; }
+        if (!is_http(repos[r]) && !exists(sig) && !progress)
+            ufprintf(STDERR, "%s: %s is not signed (no INDEX.sig): taken as it is, being a directory here\n", me, repos[r]);
+        p = b;
+        while (*p && nidx < MAXIDX) {
+            s = p;
+            // a stanza ends at a blank line
+            while (*p && !(*p == 10 && p[1] == 10)) ++p;
+            if (*p) { p[1] = 0; p = p + 2; }
+            if (*s) { idx_st[nidx] = s; idx_repo[nidx] = r; ++nidx; }
+        }
+        ++r;
+    }
+}
+
+// the newest stanza named NAME, or else of a package at ARCH (or all) that
+// provides NAME (doom: doom-32 on the 32-bit system): its index, or -1
+static int find(char *name, char *arch) {
+    char v[256], best_v[256], a[16];
+    int k, best;
+    read_index();
+    best = 0 - 1;
+    k = 0;
+    while (k < nidx) {
+        field(idx_st[k], "name", v, 256);
+        field(idx_st[k], "arch", a, 16);
+        // a name is one package (doom-32, vi-64, doom-shareware), whatever its arch
+        if (!ustrcmp(v, name)) {
+            field(idx_st[k], "version", v, 256);
+            if (best < 0 || vercmp(v, best_v) > 0) { best = k; ustrcpy(best_v, v); }
+        }
+        ++k;
+    }
+    if (best >= 0) return best;
+    k = 0;
+    while (k < nidx) {
+        field(idx_st[k], "provides", v, 256);
+        field(idx_st[k], "arch", a, 16);
+        if (in_list(v, name) && (!ustrcmp(a, arch) || !ustrcmp(a, "all"))) return k;
+        ++k;
+    }
+    return 0 - 1;
+}
+
+// ---------------------------------------------------------------- what is installed
+
+static char *db(char *o, char *name, char *ext) {
+    char p[PATHW];
+    ustpcpy(ustpcpy(ustpcpy(ustpcpy(p, "/var/lib/pkg/"), name), "."), ext);
+    return at(o, p);
+}
+
+// the installed package NAME's +PKG, or 0
+static char *installed(char *name) {
+    char path[PATHW];
+    return slurp(db(path, name, "pkg"), 0);
+}
+
+// every installed package's name, into NAMES: how many
+static int installed_all(char **names) {
+    char dir[PATHW], n[256];
+    int k, r, len;
+    at(dir, "/var/lib/pkg");
+    k = r = 0;
+    while (r < MAXPKG && ureaddir(dir, k, n) >= 0) {
+        len = ustrlen(n);
+        if (len > 4 && !ustrcmp(n + len - 4, ".pkg")) { n[len - 4] = 0; names[r++] = dup(n); }
+        ++k;
+    }
+    return r;
+}
+
+// is NAME installed, or something that provides it
+static int have(char *name) {
+    char *names[MAXPKG], *s, v[256];
+    int n, k;
+    if ((s = installed(name))) { free(s); return 1; }
+    n = installed_all(names);
+    k = 0;
+    while (k < n) {
+        if ((s = installed(names[k]))) {
+            field(s, "provides", v, 256);
+            free(s);
+            if (in_list(v, name)) return 1;
+        }
+        ++k;
+    }
+    return 0;
+}
+
+// ---------------------------------------------------------------- reading a package
+
+// a tar stream, fed a piece at a time by arc_gunzip_file
+static char th[512];
+static int th_n, t_left, t_pad, t_meta_done, t_stop, t_bad;
+static char t_name[PATHW];
+static int t_size;
+// the first four members, kept
+static char *m_pkg, *m_files, *m_links, *m_apps;
+static char *m_cur; static int m_cur_n;
+// extracting: on (pass two), the file being written
+static int x_on, x_fd, x_size;
+static char x_path[PATHW];
+static int kb_done, kb_total, bytes_done;   // KB_DONE is BYTES_DONE's whole KB: never past KB_TOTAL, each package's KB rounded up
+static char *x_name;
+
+// +FILES as a table: path -> size and SHA-256, hashed for lookups
+static char **f_path; static int *f_size; static char **f_sha; static int *f_seen;
+static int f_n, f_cap;
+static int *f_hash; static int f_hcap;
+
+static int hash(char *s) {
+    int h;
+    h = 5381;
+    while (*s) h = ((h << 5) + h + (*s++ & 255)) & 0x7fffffff;
+    return h;
+}
+
+static int f_find(char *path) {
+    int h;
+    if (!f_hcap) return 0 - 1;
+    h = hash(path) & (f_hcap - 1);
+    while (f_hash[h] >= 0) {
+        if (!ustrcmp(f_path[f_hash[h]], path)) return f_hash[h];
+        h = (h + 1) & (f_hcap - 1);
+    }
+    return 0 - 1;
+}
+
+static void files_table(char *text) {
+    char *p, w[PATHW], u[PATHW];
+    int n, k, h;
+    n = 0;
+    p = text;
+    while (*p) { ++n; p = next_line(p); }
+    f_n = 0;
+    f_path = (char **)malloc((n + 1) * sizeof(char *));
+    f_sha = (char **)malloc((n + 1) * sizeof(char *));
+    f_size = (int *)malloc((n + 1) * sizeof(int));
+    f_seen = (int *)malloc((n + 1) * sizeof(int));
+    f_hcap = 16;
+    while (f_hcap < 2 * n + 2) f_hcap = f_hcap * 2;
+    f_hash = (int *)malloc(f_hcap * sizeof(int));
+    k = 0;
+    while (k < f_hcap) f_hash[k++] = 0 - 1;
+    p = text;
+    while (*p) {
+        if (word(&p, w, PATHW)) {
+            unesc(u, w, PATHW);
+            f_path[f_n] = dup(u);
+            word(&p, w, PATHW); f_size[f_n] = uatoi(w);
+            word(&p, w, PATHW); f_sha[f_n] = dup(w);
+            f_seen[f_n] = 0;
+            h = hash(u) & (f_hcap - 1);
+            while (f_hash[h] >= 0) h = (h + 1) & (f_hcap - 1);
+            f_hash[h] = f_n;
+            ++f_n;
+        }
+        p = next_line(p);
+    }
+}
+
+static int octal(char *p, int n) {
+    int v;
+    v = 0;
+    while (n-- > 0 && *p == ' ') ++p;
+    while (n-- >= 0 && *p >= '0' && *p <= '7') v = v * 8 + *p++ - '0';
+    return v;
+}
+
+static int member_start() {
+    char *p;
+    int k;
+    if (th[345]) {
+        p = ustpcpy(t_name, "");
+        k = 0; while (k < 155 && th[345 + k]) *p++ = th[345 + k++];
+        *p++ = '/';
+    } else p = t_name;
+    k = 0; while (k < 100 && th[k]) *p++ = th[k++];
+    *p = 0;
+    t_size = octal(th + 124, 12);
+    t_left = t_size;
+    t_pad = (512 - (t_size & 511)) & 511;
+    if (t_name[0] == '+') {
+        if (t_meta_done) { t_bad = 1; return 0 - 1; }
+        m_cur = malloc(t_size + 1);
+        m_cur_n = 0;
+        m_cur[t_size] = 0;
+        if (!ustrcmp(t_name, "+PKG")) m_pkg = m_cur;
+        else if (!ustrcmp(t_name, "+FILES")) m_files = m_cur;
+        else if (!ustrcmp(t_name, "+LINKS")) m_links = m_cur;
+        else if (!ustrcmp(t_name, "+APPS")) m_apps = m_cur;
+        return 0;
+    }
+    if (th[156] == '5') { m_cur = 0; return 0; }   // a directory: made as files need them
+    t_meta_done = 1;
+    m_cur = 0;
+    if (!x_on) { t_stop = 1; return 0 - 1; }       // pass one ends at the first file
+    // pass two: PATH.pkgnew under ROOT, if +FILES names it
+    p = x_path;
+    *p++ = '/';
+    ustrcpy(p, t_name);
+    if ((k = f_find(x_path)) < 0 || f_size[k] != t_size) { t_bad = 2; return 0 - 1; }
+    f_seen[k] = 1;
+    ustrcat(at(x_path, f_path[k]), ".pkgnew");
+    // its directory, made
+    p = x_path + ustrlen(x_path);
+    while (p > x_path && *p != '/') --p;
+    *p = 0; arc_mkdirs(x_path); *p = '/';
+    if ((x_fd = uopen(x_path, O_WR | O_CREATE | O_TRUNCATE)) < 0) { t_bad = 3; return 0 - 1; }
+    x_size = k;
+    sh_init();
+    return 0;
+}
+
+static int member_end() {
+    char hex[72];
+    if (m_cur) { m_cur = 0; return 0; }
+    if (x_fd < 0) return 0;
+    uclose(x_fd);
+    x_fd = 0 - 1;
+    sh_end(hex);
+    if (ustrcmp(hex, f_sha[x_size]) && ustrcmp(f_sha[x_size], "-")) { t_bad = 4; return 0 - 1; }
+    bytes_done = bytes_done + f_size[x_size];
+    kb_done = bytes_done / 1024;
+    if (progress) uprintf("@progress %d %d %s\n", kb_done, kb_total, f_path[x_size]);
+    return 0;
+}
+
+// arc_gunzip_file's PUT: LEN bytes of the tar, in order
+static int tar_put(char *buf, int len) {
+    int n, k;
+    k = 0;
+    while (k < len) {
+        if (t_left > 0) {
+            n = len - k;
+            if (n > t_left) n = t_left;
+            if (m_cur) { memcpy(m_cur + m_cur_n, buf + k, n); m_cur_n = m_cur_n + n; }
+            else if (x_fd >= 0) {
+                if (write(x_fd, buf + k, n) != n) { t_bad = 5; return 0 - 1; }
+                sh_add(buf + k, n);
+            }
+            t_left = t_left - n; k = k + n;
+            if (!t_left && member_end() < 0) return 0 - 1;
+            continue;
+        }
+        if (t_pad > 0) {
+            n = len - k;
+            if (n > t_pad) n = t_pad;
+            t_pad = t_pad - n; k = k + n;
+            continue;
+        }
+        n = 512 - th_n;
+        if (n > len - k) n = len - k;
+        memcpy(th + th_n, buf + k, n);
+        th_n = th_n + n; k = k + n;
+        if (th_n < 512) continue;
+        th_n = 0;
+        if (!th[0]) continue;                        // the end's zero blocks
+        if (member_start() < 0) return 0 - 1;
+        if (!t_left && member_end() < 0) return 0 - 1;
+    }
+    return len;
+}
+
+static void read_reset() {
+    th_n = t_left = t_pad = t_meta_done = t_stop = t_bad = 0;
+    m_cur = 0;
+    x_fd = 0 - 1;
+}
+
+// pass one: the package FILE's four members into m_*: 0, or -1
+static int read_meta(char *file) {
+    m_pkg = m_files = m_links = m_apps = 0;
+    x_on = 0;
+    read_reset();
+    arc_gunzip_file(file, (int)&tar_put);
+    if (t_bad || !m_pkg || !m_files || !m_links || !m_apps) return 0 - 1;
+    return 0;
+}
+
+// ---------------------------------------------------------------- installing
+
+static char *plan_st[MAXPKG];     // what this run installs: INDEX stanzas, or a file's +PKG
+static char *plan_file[MAXPKG];   // ... and its .pkg
+static int nplan;
+
+// stanzas being planned now, their depends and recommends not done yet:
+// frotz-32 recommends zork, which depends on frotz, which frotz-32 provides
+static char *visit_st[MAXPKG];
+static int nvisit;
+
+// is NAME (or a package that provides it) in the plan, or being planned
+static int planned(char *name) {
+    char v[256];
+    int k;
+    k = 0;
+    while (k < nplan) {
+        field(plan_st[k], "name", v, 256); if (!ustrcmp(v, name)) return 1;
+        field(plan_st[k], "provides", v, 256); if (in_list(v, name)) return 1;
+        ++k;
+    }
+    k = 0;
+    while (k < nvisit) {
+        field(visit_st[k], "name", v, 256); if (!ustrcmp(v, name)) return 1;
+        field(visit_st[k], "provides", v, 256); if (in_list(v, name)) return 1;
+        ++k;
+    }
+    return 0;
+}
+
+static int add_plan(char *st, char *file, int top);
+
+// NAME's depends and recommends into the plan first, then NAME
+static int want(char *name, int top, int optional) {
+    char arch[16];
+    int k;
+    ustrcpy(arch, want_arch);
+    k = 0;
+    while (name[k] && name[k] != ':') ++k;
+    if (name[k] == ':') { ustrcpy(arch, name + k + 1); name[k] = 0; }
+    if (planned(name)) return 0;
+    if (!top && have(name)) return 0;
+    if ((k = find(name, arch)) < 0) {
+        if (optional) return 0;
+        return fail(name, "no repository has it", 0);
+    }
+    return add_plan(idx_st[k], 0, top);
+}
+
+static int add_plan(char *st, char *file, int top) {
+    char name[256], deps[LINEW], w[256], v[256], *p, *inst;
+    field(st, "name", name, 256);
+    if (planned(name)) return 0;
+    if (top && (inst = installed(name))) {
+        field(inst, "version", v, 256);
+        field(st, "version", w, 256);
+        free(inst);
+        if (!vercmp(v, w) && !force) {
+            if (!progress) uprintf("%s: %s %s is installed already\n", me, name, v);
+            return 0;
+        }
+    }
+    if (nvisit >= MAXPKG) return fail(name, "too many packages at once", 0);
+    visit_st[nvisit++] = st;
+    field(st, "depends", deps, LINEW);
+    p = deps;
+    while (word(&p, w, 256)) if (want(w, 0, 0) < 0) { --nvisit; return 0 - 1; }
+    --nvisit;
+    if (nplan >= MAXPKG) return fail(name, "too many packages at once", 0);
+    plan_st[nplan] = st;
+    plan_file[nplan] = file;
+    ++nplan;
+    // what it recommends after it: zork (which links to frotz-32's
+    // program) after the frotz-32 that recommends it
+    if (!norec) {
+        field(st, "recommends", deps, LINEW);
+        p = deps;
+        while (word(&p, w, 256)) want(w, 0, 1);
+    }
+    return 0;
+}
+
+// the .pkg file of plan entry K, as a path here
+static char *plan_path(int k, char *o) {
+    char f[PATHW];
+    int i;
+    if (plan_file[k]) { ustrcpy(o, plan_file[k]); return o; }
+    i = 0;
+    while (i < nidx && idx_st[i] != plan_st[k]) ++i;
+    field(plan_st[k], "file", f, PATHW);
+    if (fetch(idx_repo[i], f, o) < 0) return 0;
+    return o;
+}
+
+static int kb_of(char *st) {
+    char v[32];
+    if (field(st, "kb", v, 32)) return uatoi(v);
+    field(st, "size", v, 32);
+    return (uatoi(v) + 1023) / 1024;
+}
+
+// /etc/desktop.apps with DROP's lines taken out (each once) and ADD's put
+// on its end: the menu a package's install or removal leaves
+static int apps_update(char *drop, char *add) {
+    char path[PATHW], *b, *o, *e, *p, *q, **dl;
+    int n, nd, k, len, found;
+    at(path, "/etc/desktop.apps");
+    if (!(b = slurp(path, &n))) { b = dup(""); n = 0; }
+    // DROP's lines, each taken out once
+    nd = 0;
+    if (drop) { p = drop; while (*p) { ++nd; p = next_line(p); } }
+    dl = (char **)malloc((nd + 1) * sizeof(char *));
+    nd = 0;
+    if (drop) {
+        p = drop;
+        while (*p) {
+            q = next_line(p);
+            len = q - p;
+            if (len && p[len - 1] == 10) --len;
+            if (len) { dl[nd] = malloc(len + 1); memcpy(dl[nd], p, len); dl[nd][len] = 0; ++nd; }
+            p = q;
+        }
+    }
+    o = malloc(n + (add ? ustrlen(add) : 0) + 2);
+    e = o;
+    p = b;
+    while (*p) {
+        q = next_line(p);
+        len = q - p;
+        if (len && p[len - 1] == 10) --len;
+        found = 0;
+        k = 0;
+        while (k < nd && !found) {
+            if (dl[k] && ustrlen(dl[k]) == len && !ustrncmp(dl[k], p, len)) { dl[k] = 0; found = 1; }
+            ++k;
+        }
+        if (!found) { memcpy(e, p, len); e = e + len; *e++ = 10; }
+        p = q;
+    }
+    if (add) e = ustpcpy(e, add);
+    *e = 0;
+    if (!(e - o) && !exists(path)) return 0;
+    at(path, "/etc");
+    arc_mkdirs(path);
+    at(path, "/etc/desktop.apps");
+    return put_file(path, o, e - o);
+}
+
+// the paths of the installed package NAME's .files (and .links), and whose they are
+static int owned_by_other(char *self, char **who) {
+    char *names[MAXPKG], path[PATHW], *b, *p, w[PATHW], u[PATHW];
+    int n, k, j;
+    n = installed_all(names);
+    k = 0;
+    while (k < n) {
+        if (ustrcmp(names[k], self)) {
+            j = 0;
+            while (j < 2) {
+                if ((b = slurp(db(path, names[k], j ? "links" : "files"), 0))) {
+                    p = b;
+                    while (*p) {
+                        if (word(&p, w, PATHW)) {
+                            unesc(u, w, PATHW);
+                            if (f_find(u) >= 0) { *who = names[k]; return f_find(u); }
+                        }
+                        p = next_line(p);
+                    }
+                    free(b);
+                }
+                ++j;
+            }
+        }
+        ++k;
+    }
+    return 0 - 1;
+}
+
+// the files of the old record OLD (an installed package's .files text) that NEW's table lacks, removed
+static void drop_stale(char *old) {
+    char *p, w[PATHW], u[PATHW], path[PATHW];
+    p = old;
+    while (*p) {
+        if (word(&p, w, PATHW)) {
+            unesc(u, w, PATHW);
+            if (f_find(u) < 0) uunlink(at(path, u));
+        }
+        p = next_line(p);
+    }
+}
+
+static int fits(int kb) {
+    int fs[8], k;
+    char path[PATHW];
+    at(path, "/");
+    if (!root[0]) ustrcpy(path, "/");
+    if (__c4_opcode(0, (int)fs, (int)path, SYS_STATFS) < 0 || fs[0] <= 0) return 1;   // a RAM root: no limit to tell
+    k = fs[0] >= 1024 ? fs[2] * (fs[0] / 1024) : fs[2] / (1024 / fs[0]);
+    return k > kb + 64;
+}
+
+// the +LINKS of the package being installed (m_links), NEW OLD each, made:
+// in passes, a link whose OLD is not there yet left for the next; 0, or -1
+// with the first that could not be made said
+static int make_links(char *name) {
+    char *p, w[PATHW], u[PATHW], path[PATHW], path2[PATHW], tmp[PATHW], *done;
+    int n, k, made, left, i;
+    n = 0;
+    p = m_links;
+    while (*p) { ++n; p = next_line(p); }
+    done = malloc(n + 1);
+    memset(done, 0, n + 1);
+    left = n;
+    made = 1;
+    while (left && made) {
+        made = 0;
+        p = m_links;
+        k = 0;
+        while (*p) {
+            if (!done[k] && word(&p, w, PATHW)) {
+                unesc(u, w, PATHW);
+                at(path, u);
+                word(&p, w, PATHW);
+                unesc(u, w, PATHW);
+                at(path2, u);
+                if (exists(path2)) {
+                    ustrcpy(tmp, path);
+                    i = ustrlen(tmp);
+                    while (i > 0 && tmp[i] != '/') --i;
+                    tmp[i] = 0; arc_mkdirs(tmp);
+                    ustpcpy(ustpcpy(tmp, path), ".pkgnew");
+                    uunlink(tmp);
+                    // renamed over NEW: what was there replaced only once the link is made
+                    if (ulink(path2, tmp) == 0 && urename(tmp, path) == 0) { done[k] = 1; --left; made = 1; }
+                    else uunlink(tmp);
+                }
+            }
+            p = next_line(p);
+            ++k;
+        }
+    }
+    if (left) {
+        p = m_links;
+        k = 0;
+        while (*p && done[k]) { p = next_line(p); ++k; }
+        word(&p, w, PATHW);
+        unesc(u, w, PATHW);
+        free(done);
+        return fail(name, "cannot link ", u);
+    }
+    free(done);
+    return 0;
+}
+
+static int install_one(int k) {
+    char file[PATHW], name[256], ver[256], arch[16], v[LINEW], path[PATHW], path2[PATHW], *old, *who, *p, w[PATHW], u[PATHW], hex[72];
+    int i, kb, r;
+    field(plan_st[k], "name", name, 256);
+    if (!plan_path(k, file)) return fail(name, "could not be fetched", 0);
+    field(plan_st[k], "version", ver, 256);
+    field(plan_st[k], "arch", arch, 16);
+    kb = kb_of(plan_st[k]);
+    // the file is the one INDEX names
+    if (!plan_file[k] && field(plan_st[k], "sha256", v, LINEW)) {
+        if (sha_file(file, hex) < 0) return fail(name, "cannot read ", file);
+        if (ustrcmp(hex, v)) return fail(name, "is not the package INDEX names (its SHA-256 differs): ", file);
+    }
+    if (read_meta(file) < 0) return fail(name, "is not a package: ", file);
+    files_table(m_files);
+    // nothing another package owns is overwritten
+    if ((i = owned_by_other(name, &who)) >= 0 && !force) {
+        ustpcpy(ustpcpy(v, f_path[i]), " belongs to ");
+        ustrcat(v, who);
+        return fail(name, v, " (-f to take it)");
+    }
+    if (!fits(kb)) return fail(name, "does not fit on the disk", 0);
+    if (progress) uprintf("@pkg %s %d\n", name, kb);
+    else uprintf("%s: installing %s %s (%s, %d KB)%s%s\n", me, name, ver, arch, kb, root[0] ? " into " : "", root);
+    // pass two: every file into PATH.pkgnew
+    x_on = 1;
+    read_reset();
+    arc_gunzip_file(file, (int)&tar_put);
+    r = t_bad;
+    i = 0;
+    while (!r && i < f_n) { if (!f_seen[i]) r = 6; ++i; }
+    if (r) {
+        i = 0;
+        while (i < f_n) { ustrcat(at(path, f_path[i]), ".pkgnew"); uunlink(path); ++i; }
+        if (r == 4) return fail(name, "a file's SHA-256 is not what +FILES says: the package is damaged", 0);
+        return fail(name, "could not be unpacked", r == 3 ? ": cannot write under the root" : 0);
+    }
+    // ... and only then over PATH
+    i = 0;
+    while (i < f_n) {
+        at(path, f_path[i]);
+        ustpcpy(ustpcpy(path2, path), ".pkgnew");
+        uunlink(path);
+        if (urename(path2, path) < 0) return fail(name, "cannot put in place ", f_path[i]);
+        ++i;
+    }
+    // links, NEW OLD each: in passes, so that one to another of this
+    // package's links is made after it; each as NEW.pkgnew renamed over NEW,
+    // so a link that cannot be made leaves what was there
+    if (make_links(name) < 0) return 0 - 1;
+    // what an older version had that this one has not
+    old = slurp(db(path, name, "files"), 0);
+    if (old) { drop_stale(old); free(old); }
+    // its menu lines: an older version's out, these in
+    old = slurp(db(path, name, "apps"), 0);
+    if (old || m_apps[0]) apps_update(old, m_apps);
+    // the records
+    at(path, "/var/lib/pkg");
+    arc_mkdirs(path);
+    put_file(db(path, name, "files"), m_files, ustrlen(m_files));
+    put_file(db(path, name, "links"), m_links, ustrlen(m_links));
+    put_file(db(path, name, "apps"), m_apps, ustrlen(m_apps));
+    put_file(db(path, name, "pkg"), m_pkg, ustrlen(m_pkg));
+    // a package fetched over HTTP is not kept
+    at(path, "/var/cache/pkg/");
+    if (!plan_file[k] && !ustrncmp(file, path, ustrlen(path))) uunlink(file);
+    if (progress) uprintf("@done %s\n", name);
+    return 0;
+}
+
+static void keep() {
+    char *av[2], buf[512], *p;
+    int pid;
+    if (root[0] || !exists("/bin/sync")) return;
+    // a system whose / is on a disk (hdNpM: the Pi's, an installed PC's)
+    // keeps every change as it is made: nothing to save
+    if (uslurp("/proc/mounts", buf, 512) > 0) {
+        p = buf;
+        while (*p) {
+            if (ustarts(p, "hd")) {
+                while (*p && *p != ' ') ++p;
+                if (ustarts(p, " / ")) return;
+            }
+            p = next_line(p);
+        }
+    }
+    av[0] = "sync"; av[1] = 0;
+    if ((pid = spawn("/bin/sync", 1, av)) >= 0) uwait(pid);
+}
+
+static int install(int argc, char **argv, int i) {
+    char *st, name[256], ver[256], arch[16];
+    int k, n, total;
+    nplan = 0;
+    while (i < argc) {
+        n = ustrlen(argv[i]);
+        if (n > 4 && !ustrcmp(argv[i] + n - 4, ".pkg")) {
+            if (read_meta(argv[i]) < 0) return fail(argv[i], "is not a package", 0);
+            st = m_pkg;
+            if (add_plan(st, dup(argv[i]), 1) < 0) return 1;
+        } else if (want(argv[i], 1, 0) < 0) return 1;
+        ++i;
+    }
+    total = 0;
+    k = 0;
+    while (k < nplan) { total = total + kb_of(plan_st[k]); ++k; }
+    if (dry) {
+        k = 0;
+        while (k < nplan) {
+            field(plan_st[k], "name", name, 256);
+            field(plan_st[k], "version", ver, 256);
+            field(plan_st[k], "arch", arch, 16);
+            if (progress) uprintf("@need %s %s %s %d\n", name, ver, arch, kb_of(plan_st[k]));
+            else uprintf("%s %s (%s) %d KB\n", name, ver, arch, kb_of(plan_st[k]));
+            ++k;
+        }
+        if (progress) uprintf("@total %d\n", total); else uprintf("%d KB in all\n", total);
+        return 0;
+    }
+    kb_total = total;
+    kb_done = bytes_done = 0;
+    k = 0;
+    while (k < nplan) { if (install_one(k) < 0) return 1; ++k; }
+    keep();
+    return 0;
+}
+
+// ---------------------------------------------------------------- removing
+
+static int remove_one(char *name) {
+    char *names[MAXPKG], *s, *p, v[LINEW], path[PATHW], w[PATHW], u[PATHW], hex[72], *av[3], *q;
+    int n, k, kept, sz;
+    if (!(s = installed(name))) return fail(name, "is not installed", 0);
+    // nothing installed depends on it: on its name, or on one it provides
+    // (zork depends on frotz, which frotz-32 provides)
+    field(s, "provides", u, PATHW);
+    n = installed_all(names);
+    k = 0;
+    while (k < n && !force) {
+        if (ustrcmp(names[k], name) && (p = installed(names[k]))) {
+            field(p, "depends", v, LINEW);
+            sz = in_list(v, name);
+            if (!sz) { q = u; while (word(&q, w, PATHW)) if (in_list(v, w)) sz = 1; }
+            if (sz) { ustpcpy(ustpcpy(w, names[k]), " depends on it"); return fail(name, w, " (-f to remove it anyway)"); }
+        }
+        ++k;
+    }
+    // its service off first
+    if (field(s, "service", v, LINEW) && v[0] && !root[0]) {
+        ustpcpy(ustpcpy(path, "/bin/"), v);
+        av[0] = v; av[1] = "off"; av[2] = 0;
+        if (exists(path) && (k = spawn(path, 2, av)) >= 0) uwait(k);
+    }
+    if (progress) uprintf("@pkg %s 0\n", name); else uprintf("%s: removing %s\n", me, name);
+    kept = 0;
+    // links, then files; a file changed since it was installed is kept
+    k = 0;
+    while (k < 2) {
+        if ((p = slurp(db(path, name, k ? "files" : "links"), 0))) {
+            while (*p) {
+                if (word(&p, w, PATHW)) {
+                    unesc(u, w, PATHW);
+                    at(path, u);
+                    if (k) {
+                        word(&p, w, PATHW); sz = uatoi(w);
+                        word(&p, w, PATHW);
+                        if (!force && ustrcmp(w, "-") && sha_file(path, hex) >= 0 && ustrcmp(hex, w)) {
+                            if (!progress) uprintf("%s: kept %s: changed since it was installed\n", me, u);
+                            ++kept;
+                            p = next_line(p);
+                            continue;
+                        }
+                    }
+                    uunlink(path);
+                    // its directories, as far up as they are empty
+                    n = ustrlen(path);
+                    while (n > ustrlen(root) + 1) {
+                        while (n > 0 && path[n] != '/') --n;
+                        path[n] = 0;
+                        if (n <= ustrlen(root) + 1 || uunlink(path) < 0) break;
+                    }
+                }
+                p = next_line(p);
+            }
+        }
+        ++k;
+    }
+    if ((p = slurp(db(path, name, "apps"), 0)) && p[0]) apps_update(p, 0);
+    uunlink(db(path, name, "files"));
+    uunlink(db(path, name, "links"));
+    uunlink(db(path, name, "apps"));
+    uunlink(db(path, name, "pkg"));
+    if (progress) uprintf("@done %s\n", name);
+    return 0;
+}
+
+// ---------------------------------------------------------------- listing
+
+static void show_line(char *st, int inst) {
+    char n[256], v[256], a[16], s[LINEW];
+    field(st, "name", n, 256);
+    field(st, "version", v, 256);
+    field(st, "arch", a, 16);
+    field(st, "summary", s, LINEW);
+    uprintf("%s%s:%s %s  %s\n", inst ? "i " : "  ", n, a, v, s);
+}
+
+static int list(int all) {
+    char *names[MAXPKG], *s, n[256];
+    int k, c;
+    if (!all) {
+        c = installed_all(names);
+        k = 0;
+        while (k < c) { if ((s = installed(names[k]))) show_line(s, 1); ++k; }
+        return 0;
+    }
+    read_index();
+    k = 0;
+    while (k < nidx) {
+        field(idx_st[k], "name", n, 256);
+        s = installed(n);
+        show_line(idx_st[k], s != 0);
+        ++k;
+    }
+    return 0;
+}
+
+static int lower_has(char *s, char *w) {
+    int n, k;
+    n = ustrlen(w);
+    while (*s) {
+        k = 0;
+        while (k < n && s[k] && utolower(s[k]) == utolower(w[k])) ++k;
+        if (k == n) return 1;
+        ++s;
+    }
+    return 0;
+}
+
+static int search(char *w) {
+    char n[256], s[LINEW], *i;
+    int k;
+    read_index();
+    k = 0;
+    while (k < nidx) {
+        field(idx_st[k], "name", n, 256);
+        field(idx_st[k], "summary", s, LINEW);
+        if (lower_has(n, w) || lower_has(s, w)) { i = installed(n); show_line(idx_st[k], i != 0); }
+        ++k;
+    }
+    return 0;
+}
+
+static int info(char *name) {
+    char *s;
+    int k, n;
+    n = ustrlen(name);
+    if (n > 4 && !ustrcmp(name + n - 4, ".pkg")) {
+        if (read_meta(name) < 0) return fail(name, "is not a package", 0);
+        out(m_pkg);
+        return 0;
+    }
+    if ((s = installed(name))) { out(s); uprintf("installed: yes\n"); return 0; }
+    if ((k = find(name, want_arch)) < 0) return fail(name, "is neither installed nor in a repository", 0);
+    out(idx_st[k]);
+    uprintf("installed: no\n");
+    return 0;
+}
+
+static int files(char *name) {
+    char path[PATHW], *s, *p, w[PATHW], u[PATHW];
+    int k;
+    if (!(s = installed(name))) return fail(name, "is not installed", 0);
+    k = 0;
+    while (k < 2) {
+        if ((s = slurp(db(path, name, k ? "links" : "files"), 0))) {
+            p = s;
+            while (*p) { if (word(&p, w, PATHW)) { unesc(u, w, PATHW); uprintf("%s\n", u); } p = next_line(p); }
+        }
+        ++k;
+    }
+    return 0;
+}
+
+static int owner(char *want_path) {
+    char *names[MAXPKG], path[PATHW], *s, *p, w[PATHW], u[PATHW];
+    int n, k, j;
+    n = installed_all(names);
+    k = 0;
+    while (k < n) {
+        j = 0;
+        while (j < 2) {
+            if ((s = slurp(db(path, names[k], j ? "links" : "files"), 0))) {
+                p = s;
+                while (*p) {
+                    if (word(&p, w, PATHW)) { unesc(u, w, PATHW); if (!ustrcmp(u, want_path)) { uprintf("%s\n", names[k]); return 0; } }
+                    p = next_line(p);
+                }
+            }
+            ++j;
+        }
+        ++k;
+    }
+    return fail(want_path, "belongs to no package", 0);
+}
+
+static int verify(char *only) {
+    char *names[MAXPKG], path[PATHW], *s, *p, w[PATHW], u[PATHW], hex[72];
+    int n, k, sz, bad, got, st[4];
+    n = installed_all(names);
+    bad = 0;
+    k = 0;
+    while (k < n) {
+        if ((!only || !ustrcmp(only, names[k])) && (s = slurp(db(path, names[k], "files"), 0))) {
+            p = s;
+            while (*p) {
+                if (word(&p, w, PATHW)) {
+                    unesc(u, w, PATHW);
+                    word(&p, w, PATHW); sz = uatoi(w);
+                    word(&p, w, PATHW);
+                    got = ustrcmp(w, "-") ? sha_file(at(path, u), hex) : -2;
+                    if (got == -2) { got = ustat(at(path, u), st) >= 0 ? st[1] : 0 - 1; ustrcpy(hex, "-"); }
+                    if (got < 0) { uprintf("%s: %s is missing\n", names[k], u); ++bad; }
+                    else if (got != sz || ustrcmp(hex, w)) { uprintf("%s: %s has changed\n", names[k], u); ++bad; }
+                }
+                p = next_line(p);
+            }
+        }
+        ++k;
+    }
+    if (!bad && !progress) uprintf("%s: every file is as it was installed\n", me);
+    return bad ? 1 : 0;
+}
+
+static int upgrade(int argc, char **argv, int i) {
+    char *names[MAXPKG], *s, v[256], w[256], a[16];
+    int n, k, j;
+    nplan = 0;
+    n = installed_all(names);
+    k = 0;
+    while (k < n) {
+        j = i;
+        while (j < argc && ustrcmp(argv[j], names[k])) ++j;
+        if ((i == argc || j < argc) && (s = installed(names[k]))) {
+            field(s, "version", v, 256);
+            field(s, "arch", a, 16);
+            if ((j = find(names[k], a)) >= 0) {
+                field(idx_st[j], "version", w, 256);
+                if (vercmp(w, v) > 0) add_plan(idx_st[j], 0, 0);
+            }
+        }
+        ++k;
+    }
+    if (!nplan) { if (!progress) uprintf("%s: nothing to upgrade\n", me); return 0; }
+    kb_total = 0; kb_done = bytes_done = 0;
+    k = 0;
+    while (k < nplan) { kb_total = kb_total + kb_of(plan_st[k]); ++k; }
+    k = 0;
+    while (k < nplan) { if (install_one(k) < 0) return 1; ++k; }
+    keep();
+    return 0;
+}
+
+static int usage() {
+    err("usage: pkg [-R ROOT] [--repo DIR]... [--arch ix32|ix64] [-P] [-n] [-f] [--no-recommends] COMMAND ...\n"
+        "  install|add NAME[:ARCH]|FILE.pkg...   remove|del NAME...   upgrade [NAME...]\n"
+        "  list [-a]   search WORD   info NAME|FILE.pkg   files NAME   owner PATH   verify [NAME]\n");
+    return 2;
+}
+
+int main(int argc, char **argv) {
+    char *cmd;
+    int i, r;
+    M32 = (1 << 16);
+    M32 = (M32 * M32) - 1;
+    if (sizeof(int) == 4) M32 = 0 - 1;
+    ustrcpy(want_arch, sizeof(int) == 8 ? "ix64" : "ix32");
+    root[0] = 0;
+    i = 1;
+    while (i < argc && argv[i][0] == '-') {
+        if (!ustrcmp(argv[i], "-R") && i + 1 < argc) {
+            ustrcpy(root, argv[++i]);
+            r = ustrlen(root);
+            while (r > 0 && root[r - 1] == '/') root[--r] = 0;
+        }
+        else if (!ustrcmp(argv[i], "--repo") && i + 1 < argc && nrepo < MAXREPO) repos[nrepo++] = argv[++i];
+        else if (!ustrcmp(argv[i], "--arch") && i + 1 < argc) ustrcpy(want_arch, argv[++i]);
+        else if (!ustrcmp(argv[i], "-P") || !ustrcmp(argv[i], "--progress")) progress = 1;
+        else if (!ustrcmp(argv[i], "-n")) dry = 1;
+        else if (!ustrcmp(argv[i], "-f")) force = 1;
+        else if (!ustrcmp(argv[i], "--no-recommends")) norec = 1;
+        else return usage();
+        ++i;
+    }
+    if (i >= argc) return usage();
+    cmd = argv[i++];
+    if (!ustrcmp(cmd, "install") || !ustrcmp(cmd, "add")) return i < argc ? install(argc, argv, i) : usage();
+    if (!ustrcmp(cmd, "remove") || !ustrcmp(cmd, "del")) {
+        r = 0;
+        if (i >= argc) return usage();
+        while (i < argc) { if (remove_one(argv[i]) < 0) r = 1; ++i; }
+        keep();
+        return r;
+    }
+    if (!ustrcmp(cmd, "upgrade")) return upgrade(argc, argv, i);
+    if (!ustrcmp(cmd, "update")) {
+        read_index();
+        if (!progress) uprintf("%s: %d packages in %d repositories\n", me, nidx, nrepo);
+        return nrepo && nidx ? 0 : 1;
+    }
+    if (!ustrcmp(cmd, "list")) return list(i < argc && !ustrcmp(argv[i], "-a"));
+    if (!ustrcmp(cmd, "search") && i < argc) return search(argv[i]);
+    if (!ustrcmp(cmd, "info") && i < argc) return info(argv[i]) < 0;
+    if (!ustrcmp(cmd, "files") && i < argc) return files(argv[i]) < 0;
+    if (!ustrcmp(cmd, "owner") && i < argc) return owner(argv[i]) < 0;
+    if (!ustrcmp(cmd, "verify")) return verify(i < argc ? argv[i] : 0);
+    return usage();
+}

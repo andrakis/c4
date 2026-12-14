@@ -1,0 +1,4 @@
+# c4pkg.pub: the public half of the key that signs the C4 package repositories' INDEX
+# (docs/c4ix-packages.md, "Signatures"). /etc/pkg/keys on every C4IX disk. Its
+# private half is on the build host only (~/.config/c4pkg/signing.pem), never here.
+ed25519 98a10626aa8268d2 24878d615ecf1d47f583defc84bd4dd2a15354c485b8e2ef76a72633fe4410c8

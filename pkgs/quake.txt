@@ -1,0 +1,21 @@
+from: games/quake
+package: quake
+arch: ix32
+files: quake.c4r
+group: games-3d
+summary: Quake, id Software's 1996 shooter
+description: Quake, compiled by c4lc. Plays id's shareware episode
+ (quake-shareware) or your own pak0.pak and pak1.pak from /home/quake.
+recommends: quake-shareware
+licence: GPL-2.0
+publish: yes
+
+package: quake-shareware
+arch: all
+files: pak0.pak
+version: 1.06
+summary: Quake's shareware episode (pak0.pak)
+description: id Software's shareware pak, version 1.06, Dimension of the Doomed.
+recommends: quake
+licence: id Software shareware: freely distributable unchanged
+publish: yes

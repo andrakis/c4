@@ -129,6 +129,17 @@ if [ -f $IMAGES/disk/c4ix-ptytest.c4r ]; then
     else bad "c4pc-host $f: ptytest"; tr -d '\r' < $W/host-pty$f.out | sed -n '/^pair: master/,/ptytest: done/p' | diff - src/c4ix/libc/tests/ptytest.txt | head -8; fi
   done
 else echo "  skip  ptytest (no c4ix-ptytest.c4r in $IMAGES/disk)"; fi
+# Who a task is (plan-users.md U1): credtest (credtest.txt, line by line) on
+# c4pc-host, with the MMU and without, as test-libjs runs it
+if [ -f $IMAGES/disk/c4ix-credtest.c4r ]; then
+  echo "  ---   user and group ids"
+  printf 'wait 4\ncredtest\nexit\n' > $W/cred-in.txt
+  for f in --mmu --no-mmu; do
+    timeout 900 ./c4pc-host -s $f --no-accel --no-osaccel -m 64 -c $CYC -d $IMAGES/disk $W/c4ix32.c4r < $W/cred-in.txt > $W/host-cred$f.out 2>&1
+    if tr -d '\r' < $W/host-cred$f.out | sed -n '/^credtest: start/,/^credtest: done/p' | cmp -s - src/c4ix/libc/tests/credtest.txt; then ok "c4pc-host $f: credtest"
+    else bad "c4pc-host $f: credtest"; tr -d '\r' < $W/host-cred$f.out | sed -n '/^credtest: start/,/^credtest: done/p' | diff - src/c4ix/libc/tests/credtest.txt | head -8; fi
+  done
+else echo "  skip  credtest (no c4ix-credtest.c4r in $IMAGES/disk)"; fi
 # The display (gui.c): the desktop booted on c4pc-host with a display
 # fitted (C4IX --desktop, as the web page boots it), the Calculator's icon
 # double-clicked, and the strings it then draws looked for. "mouse" waits

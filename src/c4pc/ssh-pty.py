@@ -13,7 +13,9 @@
 #   - sh's line editor (sh.c's ed_*): Left Left and a letter put it inside
 #     the line; Up runs the line before again, Up Up the one before that,
 #     Down comes back; Ctrl-A, Home, Delete and End, an SS3 Left (ESC O D),
-#     Ctrl-W and Ctrl-U; Ctrl-C drops a line unrun; a line wider than the
+#     Ctrl-W and Ctrl-U; Tab completes a builtin, a directory and two
+#     files' shared start, and a second Tab lists the two; Ctrl-C drops a
+#     line unrun; a line wider than the
 #     terminal edited at its start, and what the terminal shows of it
 #     (screen(), a small xterm) is the prompt and the line; a line typed
 #     while a command runs is run after it; cat after it has the pty's
@@ -39,6 +41,9 @@
 #     256-colour SGRs (ESC [ 48;5;N m) arrive whole, none as a bare "Nm";
 #   - a line of C typed into cat, with octal and hex escapes, built by cc
 #     the same way: it prints C's values ("\033" is 27, '\x1b' 27);
+#   - a shared library copied over is loaded again (loader.c's shlib_find):
+#     junk over /lib/libc.c4s and busybox does not run; the library back,
+#     it does; copied over again while cached, it still does;
 #   - `spin 100000` (25 minutes of ticks), and Ctrl+C: the prompt comes back
 #     (the shell, the session's leader, is spared; S1);
 #   - `exit 5`: ssh ends, with the status the shell gave.
@@ -206,6 +211,20 @@ if ok:
     runs(b'echo ab\x1bODZ\r', b'aZb', 'an SS3 Left (ESC O D)')
     runs(b'echo junk\x17kept\r', b'kept', 'Ctrl-W takes the word before')
     runs(b'rubbish\x15echo clean\r', b'clean', 'Ctrl-U takes the line')
+    # Tab (ed_complete): a builtin's name, a directory's; two files'
+    # shared start, then a second Tab lists both and draws the line again
+    runs(b'ech\ttabbed\r', b'tabbed', 'Tab completes a builtin: "ech" to "echo "')
+    runs(b'echo /et\t\r', b'/etc/', 'Tab completes a directory: "/et" to "/etc/"')
+    send(b'echo x > /tmp/tab-alpha1\r')
+    expect(PROMPT, 30)
+    send(b'echo x > /tmp/tab-alpha2\r')
+    expect(PROMPT, 30)
+    send(b'echo /tmp/tab-a\t')
+    ok = expect(rb'tab-alpha', 30)
+    send(b'\t')
+    ok = ok and expect(rb'\ntab-alpha1 +tab-alpha2\r*\n', 30) and expect(PROMPT + rb'echo /tmp/tab-alpha', 30)
+    step('Tab: "tab-a" to the "tab-alpha" two files share; Tab again lists them, and the line', ok, 'no list')
+    runs(b'1\r', b'/tmp/tab-alpha1', '... and the line goes on: /tmp/tab-alpha1')
     send(b'echo never\x03')
     ok = expect(rb'echo never\^C\r?\n', 60) and expect(PROMPT, 30)
     send(b'echo after\r')
@@ -351,6 +370,33 @@ if ok:
     step('cc, no -conforming: octal and hex escapes are C\'s, "%s" (%.1f s)' % (got, time.time() - t1),
          ok and got == 'esc 27 27 50 65 71', 'wanted "esc 27 27 50 65 71"')
     expect(PROMPT, 30)
+    # A shared library copied over is read again by the next program
+    # (loader.c's shlib_find): until 2026-12-14 the code cached at its
+    # first load went on being given out until a reboot, and on c4pi a
+    # new /bin/sh, needing the new libc4ix's uptyattr, could not load.
+    # Busybox loads /lib/libc.c4s: junk there, it does not run; the file
+    # back, it does; copied over again while cached, it still does
+    def bb(name, want):
+        send(b'busybox echo libc-here\r')
+        ok = expect(PROMPT, 60)
+        step(name, ok and (re.search(rb'^libc-here\r?$', before, re.M) is not None) == want,
+             'busybox ran' if not want else 'busybox did not run')
+    send(b'busybox echo libc-here\r')
+    ok = expect(PROMPT, 60)
+    if ok and re.search(rb'^libc-here\r?$', before, re.M):
+        send(b'cp /lib/libc.c4s /tmp/libc.keep\r')
+        expect(PROMPT, 60)
+        send(b'echo junk > /lib/libc.c4s\r')
+        expect(PROMPT, 30)
+        bb('junk copied over /lib/libc.c4s: busybox does not load the cached one', False)
+        send(b'cp /tmp/libc.keep /lib/libc.c4s\r')
+        expect(PROMPT, 60)
+        bb('... the library back: busybox runs', True)
+        send(b'cp /tmp/libc.keep /lib/libc.c4s\r')
+        expect(PROMPT, 60)
+        bb('... copied over again while cached: busybox runs on the new copy', True)
+    else:
+        print('skip the library check: no busybox on the disk')
     # spin with 100000 ticks of 3 M cycles: 25 minutes at 200 MHz
     send(b'spin 100000\r')
     drain(5)

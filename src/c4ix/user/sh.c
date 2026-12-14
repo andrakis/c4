@@ -24,8 +24,9 @@
 //                   local . eval help
 //   sh -c 'CMD'     CMD alone, its status the shell's: how an SSH server
 //                   runs `ssh host CMD` (docs/c4ix-ssh.md, S2)
-//   at an ssh login the line is edited here: arrows, Home/End, Ctrl-keys,
-//                   Up/Down through the lines entered (ed_*)
+//   at an ssh login, and at the console where its host gives raw keys,
+//                   the line is edited here: arrows, Home/End, Ctrl-keys,
+//                   Up/Down through the lines entered, Tab (ed_*)
 //
 // There is no fork here. A program is run by pointing the SHELL's own
 // descriptors wherever it needs them, spawning (the child inherits the
@@ -3947,7 +3948,7 @@ static void sh_text(char *text, char *what) {
     u_what = 0;
 }
 
-// ---- the line editor: an ssh login's keys ----
+// ---- the line editor: an ssh login's keys, and the console's ----
 //
 // Where fd 0 and fd 1 are a pty's slave (an ssh login, uptykind), the
 // shell edits the line itself, as readline would: the pty's own lines
@@ -3956,7 +3957,13 @@ static void sh_text(char *text, char *what) {
 // ICANON, ECHO, ISIG or IEXTEN, a byte a read -- and the shell echoes;
 // the termios it found goes back before the line is run, so a program
 // gets the pty as it was (and a program that left it raw, ended, has it
-// put right). The keys:
+// put right). The console of a C4I_TTY host the same (the Pi's, the
+// page's, c4pc-host -i's): there the host edits a line, with Backspace
+// and nothing more, unless a program asks for its raw keys, as top does
+// -- ESC _ T e ESC \ while the line is read, whose Ctrl-C the kernel
+// gives the shell as a key (console.c), and ESC _ T c ESC \ after. A
+// host that gives no raw keys (SYS_TTY's TTY_CONRAW says) has its own
+// line read as before. The keys:
 //   Left Right, Ctrl-B Ctrl-F    a character back or on
 //   Ctrl-Left Ctrl-Right, Alt-B Alt-F   a word
 //   Home End, Ctrl-A Ctrl-E      the line's start or end
@@ -3969,6 +3976,8 @@ static void sh_text(char *text, char *what) {
 //   Ctrl-U Ctrl-K Ctrl-W         to the start, to the end, the word before
 //   Ctrl-L                       the screen cleared, the line drawn at its top
 //   Ctrl-C                       the line dropped (^C), and a new prompt
+//   Tab                          the word completed: a command or a file
+//                                (ed_complete)
 //   Enter                        the line, which goes on the history
 // Keys come as an xterm sends them, CSI (ESC [) or SS3 (ESC O) and a
 // final; a lone ESC waits for the key after it. A line wider than the
@@ -3978,7 +3987,7 @@ static void sh_text(char *text, char *what) {
 // Typing at the line's end only echoes what is typed, as the pty did.
 enum { ED_MAX = 4096, ED_HIST = 100, ED_OUT = 512,
        ED_ICANON = 2, ED_ECHO = 8, ED_ISIG = 1, ED_IEXTEN = 32768, ED_VTIME = 5, ED_VMIN = 6,
-       ED_ESC = 27, ED_CR = 13, ED_DEL = 127 };
+       ED_ESC = 27, ED_CR = 13, ED_DEL = 127, CM_POOL = 16384, CM_MAX = 512 };
 static int ed_on;               // lines are edited here
 static int ed_cook[UTW_WORDS];  // the pty's termios, as the shell found it
 static int ed_rw[UTW_WORDS];    // ... raw, while a line is read
@@ -3996,14 +4005,6 @@ static char ed_o[ED_OUT];       // what is to be written
 static int ed_no;
 static char ed_kb[4];
 
-static void ed_init() {
-    // (native c4m's prompt has its newline: no syscall more there, x5-c4m.txt)
-    if (!inline_prompt || uptykind(STDIN) != 1 || uptykind(STDOUT) != 1) return;
-    if (uptyattr(STDIN, 0, ed_cook) < 0 || !(ed_cook[UTW_LFLAG] & ED_ICANON)) return;
-    if (!(ed_b = (char *)ualloc(ED_MAX)) || !(ed_keep = (char *)ualloc(ED_MAX))) return;
-    ed_on = 1;
-}
-
 static void ed_flush() {
     if (ed_no) write(STDOUT, ed_o, ed_no);
     ed_no = 0;
@@ -4013,6 +4014,50 @@ static void ed_put(int c) {
     ed_o[ed_no] = c;
     ++ed_no;
 }
+
+static int ed_con;              // the console's keys, not a pty's (ESC _ T e)
+static char *cm_pool;           // Tab's names (ed_complete)
+
+static void ed_init() {
+    // (native c4m's prompt has its newline: no syscall more there, x5-c4m.txt)
+    if (!inline_prompt) return;
+    if (uptykind(STDIN) == 1 && uptykind(STDOUT) == 1) {
+        if (uptyattr(STDIN, 0, ed_cook) < 0 || !(ed_cook[UTW_LFLAG] & ED_ICANON)) return;
+    }
+    // the console (inline_prompt: fd 0 and fd 1 are it, on a C4I_TTY host),
+    // where the kernel says how its keys are (-1: a kernel from before)
+    else if (uconraw(STDIN) == 0) ed_con = 1;
+    else return;
+    if (!(ed_b = (char *)ualloc(ED_MAX)) || !(ed_keep = (char *)ualloc(ED_MAX))) return;
+    cm_pool = (char *)ualloc(CM_POOL);
+    ed_on = 1;
+}
+
+// The keys raw while a line is read (ON 1) and back as they were (0). A
+// pty: its termios. The console: ESC _ T e ESC \ and ESC _ T c ESC \,
+// which the kernel takes out of what is written (console.c) -- 0 if the
+// host gave no raw keys, and the line is then the host's to edit.
+static int ed_raw(int on) {
+    int k;
+    if (ed_con) {
+        ed_put(ED_ESC); ed_put('_'); ed_put('T'); ed_put(on ? 'e' : 'c'); ed_put(ED_ESC); ed_put(92);
+        ed_flush();
+        return !on || uconraw(STDIN) == 1;
+    }
+    if (!on) { uptyattr(STDIN, 1, ed_cook); return 1; }
+    if (uptyattr(STDIN, 0, ed_rw) == 0 && (ed_rw[UTW_LFLAG] & ED_ICANON)) {
+        k = 0;
+        while (k < UTW_WORDS) { ed_cook[k] = ed_rw[k]; ++k; }
+    }
+    k = 0;
+    while (k < UTW_WORDS) { ed_rw[k] = ed_cook[k]; ++k; }
+    ed_rw[UTW_LFLAG] = ed_rw[UTW_LFLAG] & ~(ED_ICANON | ED_ECHO | ED_ISIG | ED_IEXTEN);
+    ed_rw[UTW_CC + ED_VMIN] = 1;
+    ed_rw[UTW_CC + ED_VTIME] = 0;
+    uptyattr(STDIN, 1, ed_rw);
+    return 1;
+}
+
 static void ed_puts(char *s) { while (*s) { ed_put(*s); ++s; } }
 // ESC [ N F, N left out when 1
 static void ed_csi(int n, int f) {
@@ -4073,10 +4118,10 @@ static void ed_redraw(int i) {
     ed_goto(ed_at(ed_p));
 }
 
+// the terminal's columns: a pty's size, or the console's (SYS_WINSZ)
 static void ed_size() {
-    int s;
-    s = uptysize(STDIN);
-    ed_cols = s > 0 ? s & 65535 : 0;
+    struct winsize w;
+    ed_cols = uioctl(STDIN, TIOCGWINSZ, &w) == 0 ? w.ws_col : 0;
     if (ed_cols < 2) ed_cols = 80;
 }
 
@@ -4195,6 +4240,206 @@ static void ed_remember() {
     ++ed_nh;
 }
 
+// ---- Tab: the word before the cursor completed ----
+//
+// The word starts after the last space, ; | & ( ) < or > before the
+// cursor that no backslash quotes. In a command's place -- only spaces
+// back to the line's start or one of ; | & ( -- and with no / in it, it
+// is a command: the builtins and the files in PATH's directories.
+// Anywhere else, or with a /, it is a file: the names in its directory
+// (the working one where it names none), those starting with a dot only
+// when it does. One name: the rest of it, then a space, or the / of a
+// directory. More: as much as they all share; with nothing to add, they
+// are listed under the line, in columns down, and the prompt and the line
+// are drawn again below them. None: a bell. A space or one of the
+// shell's own characters in a name goes in after a backslash.
+static int cm_n, cm_np;
+static int cm_off[CM_MAX];
+static char *cm_bi = "break cd continue echo eval exit export false help jobs kill local mv pwd read return rm set shift test true umask unset wait";
+
+static int cm_sep(int c) {
+    return c == ' ' || c == ';' || c == '|' || c == '&' || c == '(' || c == ')' || c == '<' || c == '>';
+}
+static int cm_special(int c) {
+    return cm_sep(c) || c == 9 || c == 34 || c == 39 || c == 92 || c == '$' || c == '*' || c == '?' || c == '`' || c == '#' || c == '[';
+}
+
+// whether S starts with P's N bytes
+static int cm_starts(char *s, char *p, int n) {
+    int k;
+    k = 0;
+    while (k < n) { if (s[k] != p[k]) return 0; ++k; }
+    return 1;
+}
+
+// S's N bytes a name that matched, / after a DIR's; each name once
+static void cm_add(char *s, int n, int dir) {
+    int k, at;
+    if (cm_n == CM_MAX || cm_np + n + 2 > CM_POOL) return;
+    at = cm_np;
+    k = 0;
+    while (k < n) { cm_pool[at + k] = s[k]; ++k; }
+    if (dir) { cm_pool[at + k] = '/'; ++k; }
+    cm_pool[at + k] = 0;
+    k = 0;
+    while (k < cm_n) { if (!ustrcmp(cm_pool + cm_off[k], cm_pool + at)) return; ++k; }
+    cm_off[cm_n] = at;
+    ++cm_n;
+    cm_np = at + ustrlen(cm_pool + at) + 1;
+}
+
+// DIR's names that start with P's N bytes: files only for a command (CMD)
+static void cm_dir(char *dir, char *p, int n, int cmd) {
+    char nm[NAME_MAX];
+    int i, r;
+    i = 0;
+    while ((r = ureaddir(dir, i, nm)) >= 0) {
+        ++i;
+        if (nm[0] == '.' && (n == 0 || p[0] != '.')) continue;
+        if (!ustrcmp(nm, ".") || !ustrcmp(nm, "..")) continue;
+        if (cmd && r == 1) continue;
+        if (cm_starts(nm, p, n)) cm_add(nm, ustrlen(nm), r == 1);
+    }
+}
+
+// the matches listed under the line, sorted, in columns down; then the
+// prompt and the line again
+static void cm_list() {
+    int k, j, n, width, cols, rows, r, c;
+    char *a;
+    k = 1;
+    while (k < cm_n) {
+        j = k;
+        while (j > 0 && ustrcmp(cm_pool + cm_off[j - 1], cm_pool + cm_off[j]) > 0) {
+            n = cm_off[j]; cm_off[j] = cm_off[j - 1]; cm_off[j - 1] = n;
+            --j;
+        }
+        ++k;
+    }
+    width = 0;
+    k = 0;
+    while (k < cm_n) { n = ustrlen(cm_pool + cm_off[k]); if (n > width) width = n; ++k; }
+    width = width + 2;
+    cols = ed_cols / width;
+    if (cols < 1) cols = 1;
+    rows = (cm_n + cols - 1) / cols;
+    ed_goto(ed_at(ed_n));
+    ed_put(ED_CR); ed_put(10);
+    r = 0;
+    while (r < rows) {
+        c = 0;
+        while (c < cols) {
+            k = c * rows + r;
+            if (k < cm_n) {
+                a = cm_pool + cm_off[k];
+                ed_puts(a);
+                // to the next column, if a name is there
+                if (k + rows < cm_n) { n = ustrlen(a); while (n < width) { ed_put(' '); ++n; } }
+            }
+            ++c;
+        }
+        ed_put(ED_CR); ed_put(10);
+        ++r;
+    }
+    ed_puts(pr_text);
+    ed_cur = ed_plen;
+    ed_edge = ed_plen > 0 && ed_plen % ed_cols == 0;
+    ed_text(0, ed_n);
+    ed_goto(ed_at(ed_p));
+}
+
+static void ed_complete() {
+    char w[PATHW], dir[PATHW];
+    int ws, i, n, k, cmd, sl, wl, pl, l, c;
+    char *p, *d, *a;
+    if (!cm_pool) return;
+    // the word: after the last separator before the cursor, a backslash's
+    // character taken as it is
+    ws = 0;
+    i = 0;
+    while (i < ed_p) {
+        if (ed_b[i] == 92 && i + 1 < ed_p) { i = i + 2; continue; }
+        if (cm_sep(ed_b[i])) ws = i + 1;
+        ++i;
+    }
+    k = ws;
+    while (k > 0 && ed_b[k - 1] == ' ') --k;
+    cmd = k == 0 || ed_b[k - 1] == ';' || ed_b[k - 1] == '|' || ed_b[k - 1] == '&' || ed_b[k - 1] == '(';
+    wl = 0;
+    sl = 0 - 1;
+    i = ws;
+    while (i < ed_p && wl < PATHW - 1) {
+        if (ed_b[i] == 92 && i + 1 < ed_p) ++i;
+        if (ed_b[i] == '/') sl = wl;
+        w[wl] = ed_b[i];
+        ++wl;
+        ++i;
+    }
+    w[wl] = 0;
+    cm_n = 0;
+    cm_np = 0;
+    if (sl >= 0) {
+        // DIR/PREFIX, "/" for /PREFIX
+        k = 0;
+        while (k < sl) { dir[k] = w[k]; ++k; }
+        if (sl == 0) { dir[0] = '/'; k = 1; }
+        dir[k] = 0;
+        p = w + sl + 1;
+        pl = wl - sl - 1;
+        cm_dir(dir, p, pl, 0);
+    } else if (cmd) {
+        p = w;
+        pl = wl;
+        a = cm_bi;
+        while (*a) {
+            n = 0;
+            while (a[n] && a[n] != ' ') ++n;
+            if (n >= pl && cm_starts(a, p, pl)) cm_add(a, n, 0);
+            a = a + n;
+            if (*a == ' ') ++a;
+        }
+        if (!(d = v_get("PATH", 4))) d = sh_pathdef;
+        while (*d) {
+            n = 0;
+            while (d[n] && d[n] != ':') ++n;
+            if (n && n < PATHW) {
+                k = 0;
+                while (k < n) { dir[k] = d[k]; ++k; }
+                dir[n] = 0;
+                cm_dir(dir, p, pl, 1);
+            }
+            d = d + n;
+            if (*d == ':') ++d;
+        }
+    } else {
+        p = w;
+        pl = wl;
+        if (ugetcwd(dir, PATHW) <= 0) ustrcpy(dir, ".");
+        cm_dir(dir, p, pl, 0);
+    }
+    if (!cm_n) { ed_put(7); return; }
+    // as much as every name shares, past what is typed
+    a = cm_pool + cm_off[0];
+    l = ustrlen(a);
+    k = 1;
+    while (k < cm_n) {
+        d = cm_pool + cm_off[k];
+        i = pl;
+        while (i < l && d[i] == a[i]) ++i;
+        l = i;
+        ++k;
+    }
+    if (l == pl && cm_n > 1) { cm_list(); return; }
+    i = pl;
+    while (i < l) {
+        c = a[i] & 255;
+        if (cm_special(c)) ed_insert(92);
+        ed_insert(c);
+        ++i;
+    }
+    if (cm_n == 1 && (l == 0 || a[l - 1] != '/')) ed_insert(' ');
+}
+
 // a key's byte: the shell's buffer first (bi_read's rd_getc may have
 // left some there), then the pty, one byte a read, so that what is typed
 // after Enter stays the pty's, for the program the line runs
@@ -4241,16 +4486,8 @@ static int ed_esc() {
 // at the end of input with nothing typed, -3 for Ctrl-C
 static int ed_line(int len) {
     int c, r, k;
-    if (uptyattr(STDIN, 0, ed_rw) == 0 && (ed_rw[UTW_LFLAG] & ED_ICANON)) {
-        k = 0;
-        while (k < UTW_WORDS) { ed_cook[k] = ed_rw[k]; ++k; }
-    }
-    k = 0;
-    while (k < UTW_WORDS) { ed_rw[k] = ed_cook[k]; ++k; }
-    ed_rw[UTW_LFLAG] = ed_rw[UTW_LFLAG] & ~(ED_ICANON | ED_ECHO | ED_ISIG | ED_IEXTEN);
-    ed_rw[UTW_CC + ED_VMIN] = 1;
-    ed_rw[UTW_CC + ED_VTIME] = 0;
-    uptyattr(STDIN, 1, ed_rw);
+    // (no raw keys from the console's host: its line, as before)
+    if (!ed_raw(1)) { ed_raw(0); return sh_getline(len); }
     ed_size();
     ed_n = 0;
     ed_p = 0;
@@ -4289,10 +4526,11 @@ static int ed_line(int len) {
         else if (c == 11) { if (ed_p < ed_n) { ed_n = ed_p; ed_redraw(ed_p); } }
         else if (c == 23) { k = ed_wordback(ed_p); if (k < ed_p) { ed_cut(k, ed_p); ed_redraw(ed_p); } }
         else if (c == 12) ed_redraw_all();
+        else if (c == 9) ed_complete();
         else if (c >= 32) ed_insert(c);
         ed_flush();
     }
-    uptyattr(STDIN, 1, ed_cook);
+    ed_raw(0);
     if (r < 0) return r;
     k = 0;
     while (k < ed_n) {

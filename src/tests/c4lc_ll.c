@@ -32,6 +32,34 @@ int low(long long v) { return (int)(unsigned)v; }
 
 enum { LL_SIGS = (int)(0 + (1LL << 1) + (1LL << 15) + (1LL << 26)), LL_U = (int)(0xFFFFFFFFULL >> 4) };
 
+// a long long returned through a function pointer: a variable's, and a
+// struct member's reached through a pointer to a pointer (BearSSL's hash
+// classes' state(), docs/c4ix-tls.md), the result kept and dropped
+struct llcls {
+    int size;
+    unsigned long long (*state)(const struct llcls *const *c, int *d);
+    long long (*twice)(long long v);
+};
+struct llctx { const struct llcls *vtable; int v; unsigned long long n; };
+unsigned long long llstate(const struct llcls *const *c, int *d) {
+    const struct llctx *x = (const struct llctx *)c;
+    *d = x->v;
+    return x->n;
+}
+long long lltwice(long long v) { return v * 2; }
+struct llcls llc = { 0, llstate, lltwice };
+// a call through a pointer converts its arguments to the parameters' types:
+// a long long to an int parameter is one word, an int to a long long two
+struct llargs {
+    void (*upd)(int *c, unsigned int len);
+    void (*set)(int *c, unsigned long long n, int after);
+};
+void llupd(int *c, unsigned int len) { printf("fp-narrow %d %u\n", *c, len); }
+void llset(int *c, unsigned long long n, int after) {
+    printf("fp-widen %d ", *c); pull(n); printf(" %d\n", after);
+}
+struct llargs lla = { llupd, llset };
+
 int main(void) {
     long long a, b, x, y, *p;
     unsigned long long u;
@@ -133,6 +161,39 @@ int main(void) {
         unsigned v;
         v = x / 4;
         printf("init-narrow %u %d %u\n", w, s, v);
+    }
+    // through function pointers
+    {
+        struct llctx cx;
+        const struct llcls **p;
+        long long (*tw)(long long);
+        int d;
+        cx.vtable = &llc;
+        cx.v = 77;
+        cx.n = 0x123456789ULL;
+        p = &cx.vtable;
+        d = 0;
+        say("fp-state", (long long)(*p)->state((const struct llcls *const *)p, &d));
+        printf("fp-d %d\n", d);
+        d = 0;
+        (*p)->state((const struct llcls *const *)p, &d);
+        printf("fp-dropped %d\n", d);
+        tw = lltwice;
+        say("fp-twice", tw(-3000000000LL));
+        say("fp-member", cx.vtable->twice(5000000000LL));
+    }
+    {
+        const struct llargs *a = &lla;
+        void (*u)(int *, unsigned int) = llupd;
+        unsigned long long count = 1000;
+        int c = 42;
+        int small = -5;
+        a->upd(&c, count & (unsigned long long)127);
+        u(&c, count);
+        (*u)(&c, 0x100000003ULL);
+        a->set(&c, count & ~(unsigned long long)127, 1);
+        a->set(&c, small, 2);
+        a->set(&c, 7u, 3);
     }
     return 0;
 }

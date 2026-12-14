@@ -182,6 +182,10 @@ enum { UTW_IFLAG = 0, UTW_OFLAG = 1, UTW_CFLAG = 2, UTW_LFLAG = 3, UTW_CC = 6, U
 int  uptyattr(int fd, int set, int *w);
 // a pty's size (TTY_GETWINSZ): rows << 16 | columns, 0 if never set; -1 no pty
 int  uptysize(int fd);
+// the console's keys (TTY_CONRAW), FD on it: 1 raw at the host (ESC _ T r,
+// n or e ESC \ asked and the host gave them), 0 its lines; -1 not the
+// console, or a kernel from before 2026-12-14
+int  uconraw(int fd);
 // ioctl's TIOCGWINSZ, as libc's answers it: a pty's size (an ssh login's,
 // SYS_TTY), else a desktop Terminal's (uwinsize), into ARG, a struct
 // winsize: 0, or -1 for none or another request

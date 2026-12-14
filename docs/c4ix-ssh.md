@@ -8,7 +8,9 @@ server. This document tracks that work. The reviewed plan, with its decisions, i
 - **The algorithms:** post-quantum hybrid key exchange (ML-KEM-768 or sntrup761, each with X25519;
   S8), curve25519 for clients without them, ed25519 host keys, chacha20-poly1305 and aes-ctr with
   hmac-sha2. Nothing older.
-- **Every login is root:** C4IX's kernel has no users. Treat an SSH login like root on a router.
+- **Every login is root:** C4IX's kernel keeps user ids since U1 ([c4ix-users.md](c4ix-users.md)) but
+  checks nothing with them yet, and Dropbear logs in as root only until U6. Treat an SSH login like
+  root on a router.
 
 | step | what | state |
 |---|---|---|

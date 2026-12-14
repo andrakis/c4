@@ -52,3 +52,14 @@ pct 74
 enum 67141634 268435455
 size 8
 init-narrow 2469135802 -10 2469135802
+fp-state 4886718345
+fp-d 77
+fp-dropped 77
+fp-twice -6000000000
+fp-member 10000000000
+fp-narrow 42 104
+fp-narrow 42 1000
+fp-narrow 42 3
+fp-widen 42 896 1
+fp-widen 42 18446744073709551611 2
+fp-widen 42 7 3

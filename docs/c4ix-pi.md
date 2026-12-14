@@ -102,6 +102,12 @@ enabled.
 `c4ix-pi run` starts it again); `shutdown` inside C4IX stops it. A crash
 of c4pc-host-pi starts it again after 5 s.
 
+At the console the shell edits its line as at an ssh login (arrows, Up
+and Down, Tab; docs/c4ix-design.md). Ctrl-C there is C4IX's: it drops
+the line typed, or stops the program in front. Until 2026-12-14 the
+terminal turned it into a SIGINT for c4pc-host-pi itself, which ended
+C4IX (and the unit started it again).
+
 `c4ix-pi.conf` (shell lines, beside it) may set:
 
 | | default | |
@@ -123,6 +129,37 @@ IFACE` and ends; without the capability, `no raw socket ... it needs
 CAP_NET_RAW`. A card whose receive offload (GRO) merges frames beyond
 1514 bytes has them dropped and said once; `ethtool -K IFACE gro off`
 cures it (the Pi's smsc95xx has not needed it).
+
+## A new program or library inside it
+
+`c4ix-pi update` replaces what is outside `root.img`. Programs and
+libraries are files inside it, and go in over ssh while C4IX runs. A new
+shell, for one, needs the libc4ix built with it, so the three go
+together -- from the 32-bit build, `src/c4bb/images/disk/c4ix-sh.c4r` and
+`src/c4bb/images/build/lib/libc4ix.c4s` and `libc4ix.c4l`:
+
+```
+scp -O c4ix-sh.c4r root@ADDRESS:/bin/sh.new
+scp -O libc4ix.c4s root@ADDRESS:/lib/libc4ix.c4s
+scp -O libc4ix.c4l root@ADDRESS:/usr/lib/libc4ix.c4l
+ssh root@ADDRESS 'chmod 755 /bin/sh.new /lib/libc4ix.c4s; mv /bin/sh.new /bin/sh'
+```
+
+(`-O`: scp's own protocol, which needs nothing more of C4IX than a
+shell; plain `scp` asks for sftp, which C4IX has since S7.) The shell
+goes in under another name and is renamed over `/bin/sh` last, so no login
+starts a half-copied one; `crc32 FILE` inside C4IX says what arrived.
+
+A kernel from 2026-12-14 on reads a shared library copied over again for
+the next program that needs it (loader.c's `shlib_find`); programs already
+running keep the code they loaded. An older one gives every program the
+code it loaded first until C4IX restarts: a new `/bin/sh` that needs a
+function only the new libc4ix has then does not load (the console says
+`loader: /bin/sh needs 'uptyattr', which none of its libraries has`, and
+each ssh login ends at once, Dropbear's `Child failed`). `c4ix-pi stop;
+c4ix-pi start`, or `reboot` at its console, cures that -- the files are
+right, and no rollback is needed. A new kernel comes with `c4ix-pi
+update`, and takes the restart anyway.
 
 ## The cross compiler
 
@@ -172,7 +209,9 @@ root.img with an `/etc/rc` to keep it so.
 
 `make test-pi` checks what needs no Pi: c4pc-host-pi is ARMv6, the bundle
 holds its six files, and `--net lan:` refuses an interface that is not
-there and a malformed address. `make test-pi PI=USER@PI`
+there and a malformed address; and `root.img` booted by c4pc-host -i on a
+pty, as the Pi's terminal is, has a console shell that edits its line
+(`con-edit.py`: Left and a letter, Up, Ctrl-C, Tab). `make test-pi PI=USER@PI`
 also, on that Pi (set up as above, with this machine's key among the
 authorized ones):
 - copies the bundle there and `c4ix-pi update`s, then starts C4IX;

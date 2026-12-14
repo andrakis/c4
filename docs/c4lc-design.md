@@ -1116,14 +1116,33 @@ long` (960), the codes the parser makes only when `sys:wordsize` is 4.
 - **Not done:** `printf`'s `%lld` on a 32-bit host (a long long argument
   is pushed as two words, which the runtimes do not read yet); a long
   long constant expression (array sizes, `case`); a long long returned
-  through a function pointer. c4fc on a 32-bit host refuses `long long`
+  through a function pointer not declared to return one. A pointer declared
+  so has a signature type of its own (`p:newfnty`), as one returning a
+  double has, so the call passes the result's temporary as a direct call
+  does (2026-12-13: BearSSL's hash classes, docs/c4ix-tls.md). c4fc on a
+  32-bit host refuses `long long`
   instead of giving it 32 bits; its parity with c4lc is held at 64 bits,
   where long long is the word in both.
+- **Through function pointers** (2026-12-14, BearSSL's X.509 code and
+  hash classes, docs/c4ix-tls.md). Two more, both at 32 bits only:
+  - A function returning a float, a long long or a struct, used as a
+    value (`fp = f`, `fp == f`), is its address (`g:vartype`). It was
+    the function's first code word, so `fp = f` then `fp(x)` jumped to
+    address 6.
+  - A function pointer with parameters keeps their types, as one with a
+    float among them always did (`p:fnptrdecl/2`, `p:someparams?`). So a
+    call through it converts each argument as a direct call does. A long
+    long passed to an int parameter is one word, and an int passed to a
+    long long parameter is two. Before, both went as written, and every
+    argument after them was a word off. BearSSL's `br_multihash_out`
+    calls `hc->update(..., ctx->count & 127)` that way. At 64 bits
+    every parameter is a word, so nothing changes there.
 - **Test:** `src/tests/c4lc_ll.c`, golden `c4lc-ll.txt` from gcc (the same
   at 32 and 64 bits): literals and globals, every operator, unsigned
   division and compares, shifts by constants and variables, widening and
   narrowing, `++`/`--` and compound assignment, arguments and results,
-  recursion (20!), struct members, arrays, pointers, conditions. In
+  recursion (20!), struct members, arrays, pointers, conditions, and
+  calls through function pointers in both directions. In
   test-c4lc at both sizes, plain, `-O` and `-minline`, and in
   `C4FC_GEN_SWEEP` and `C4SC_BACK_DIFF`.
 
@@ -1846,7 +1865,12 @@ found two things, one at each size.
 Not changed: c4's `int` at 64 bits is gcc's `long` too, and against
 `unsigned` it gives `unsigned` (14.2's documented deviation), so `(long
 long)x ^ u` with `u` a `uint32_t` is cut to 32 bits where gcc keeps 64.
-Neither KEM writes it.
+Neither KEM writes it. BearSSL's `i31_moddiv.c` does (`qa -= qa * (r &
+2)`, `qa` an `int64_t`, `r` a `uint32_t`: a negative `qa` came back as its
+low 32 bits), and every RSA i31 key at 64 bits was wrong until its patch
+0004 (`third_party/bearssl/patches`, docs/c4ix-tls.md) cast the factor.
+A real fix would give `long long` at 64 bits a code of its own that wins
+against `unsigned`, as `__c4_int32` has one.
 
 Tests (test-c4lc): `c4lc_i32.c` (wraparound, `++`/`--`, compound
 assignment, globals, members and pointers; conversions from wider values,

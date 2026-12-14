@@ -1,29 +1,164 @@
-# TLS for C4IX: the plan, and TLS0
+# TLS for C4IX: HTTPS, and the date and random numbers under it
 
-C4IX is getting a web browser: NetSurf, chosen by the user on 2026-12-07. The web is https, so
-TLS is required. This document tracks the TLS work, which serves the browser, Busybox's wget and
-any later tool alike.
+C4IX fetches over https: `/bin/fetch` from the command line, and `pkg` from https repositories.
+Certificates are always checked. This document tracks that work. The same TLS will serve the
+browser later (NetSurf, chosen by the user on 2026-12-07).
 
-The plan comes from the browser study of 2026-12-07 (Part B). In short:
-- **The library:** mbedTLS 3.6 LTS, built by c4lc as a C4IX library.
-- **Accelerators:** C4IX's own module (`os/c4ix`: `src/c4ix/accel.mjs` on the page,
-  `src/c4pc/accel.c` native) takes over the crypto's inner loops.
-- **Certificates:** Mozilla's roots on the disk.
+**The pieces:**
+- **The library: BearSSL**, a TLS 1.2 client with X.509 checks, vendored in `third_party/bearssl`
+  (its `README.c4`) and compiled by c4lc.
+- **The API: OpenBSD's libtls**, the part a client needs (`<tls.h>`, `src/c4ix/tls/tls.c`).
+  Programs never see BearSSL, so another library could go under it later.
+- **The client: `<fetch.h>`** (`src/c4ix/tls/fetch.c`), HTTP/1.1 over http or https, which
+  `/bin/fetch` and `pkg` share.
+- **Certificates:** Mozilla's roots on the disk, at `/etc/ssl/certs`.
+- **Accelerators:** C4IX's own module (`src/c4ix/accel.mjs` on the page, `src/c4pc/cxcrypt.c`
+  native) takes over the crypto's inner loops.
+
+**The plan:** `~/gate/plans/plan-https.md` on helios, approved by the user on 2026-12-13
+("For Hosting, make it https the default. HTTP on the internet is not really recommended
+anymore. Approve the rest as recommended."). It replaced the browser study's mbedTLS 3.6. That
+library's LTS ends in March 2027, and its successor, 4.x, moved its crypto behind PSA. BearSSL is
+half the code, and its 32-bit arithmetic needs no 64-bit products, which c4lc builds slowly at 32
+bits.
 
 | step | what | state |
 |---|---|---|
-| **TLS0** | the date and random numbers: a world window on libjs and c4pc, the kernel's generator, `/dev/urandom`, `getrandom`, `clock_gettime`, `time()` as the date, `date` | this document |
-| TLS1 | probe: Busybox's own TLS in wget (no certificate checks), mbedTLS's `benchmark` under C4IX | to do |
-| TLS2 | mbedTLS 3.6's client as a C4IX library | to do |
-| TLS3 | certificates: the roots and an index at image build, names, dates; badssl.com | to do |
-| TLS4 | symmetric accelerators: SHA-256/512, AES, GHASH, ChaCha20, Poly1305 | the operations for SHA-256, SHA-512, AES encryption, ChaCha20 and Poly1305 exist (SSH's S5, below); left: GHASH, and mbedTLS's callers |
-| TLS5 | public-key accelerators: X25519, P-256/P-384, modexp | X25519's operation exists (S5, below); left: P-256/P-384, modexp, and the callers |
-| TLS6 | into the browser's fetcher; resumption, keep-alive | to do |
+| **TLS0** | the date and random numbers: a world window on libjs and c4pc, the kernel's generator, `/dev/urandom`, `getrandom`, `clock_gettime`, `time()` as the date, `date` | merged (ca931fc), below |
+| **H0** | the probe: BearSSL vendored and compiled by c4lc at 32 and 64 bits; its known-answer tests, X.509 suite and timings under C4IX; a first fetch over https | below |
+| H1 | libtls, the CA store in `/etc/ssl/certs`, `/bin/fetch`, `make test-tls` | to do |
+| H2 | accelerators: BearSSL wired to the existing ops; GHASH, RSA's public operation and ECDSA verification added | to do |
+| H3 | `pkg` over https | to do |
+| H3b | the repository on Lodestar over https | to do |
+| later | Busybox `wget https://` (needs `socketpair`); the browser's fetcher; TLS 1.3 under the same API, if ever needed | |
 
-## The accelerators (TLS4 and TLS5)
+## H0: BearSSL under C4IX
 
-SSH's S5 (`docs/c4ix-ssh.md`, 2026-12-11) made the crypto operations TLS4 and TLS5 were to make, as
-primitives, so that Dropbear and mbedTLS call the same numbers. They are C4IX's own accelerators, in
+**What was vendored.** BearSSL's git master at 7bea48e5 (2026-04-06), 39 fixes past its 0.6
+release, was cloned on helios on 2026-12-13 and read before it was built. `tools/br-vendor.sh`
+copies `inc/`, `src/` and three test programs into `third_party/bearssl`, applies its patches and
+writes `FILES`. Its `samples/` (private keys), `tools/`, the T0 compiler and the Makefiles stay
+out.
+
+**What c4lc made of it.** All 294 units of the library compile at 32 and at 64 bits. One of them
+needed a patch to run right (0004); the other patches are to the test programs. All four are in
+`third_party/bearssl/patches`:
+- **0001:** c4lc has no preprocessing numbers. In `STU(3des_tab_cbcenc)`, `##` gets the number
+  3 and a name, so test_speed's table didn't compile. The patch leaves 3DES's timings out; C4IX
+  offers no DES.
+- **0002:** test_crypto.c's vectors overflow c4lc's 256 KB data segment (`g:DMAX`) in one unit.
+  `-D TC_PART=1`, `2` or `3` keeps a third of the tests each, so it builds as three programs,
+  brtc1-brtc3.
+- **0003:** test_crypto's RSA keygen test makes three keys of 1024 to 1026 bits, not 43 up to
+  2048 bits, which took 90 minutes at 32 bits. `-D TC_KEYGEN_LAST=42` makes all of them.
+- **0004:** `i31_moddiv.c` multiplies by `int64_t` where it multiplied an `int64_t` by a `uint32_t`.
+  At 64 bits c4lc's `int64_t` is its word-sized `int`, and against a `uint32_t` that gives a
+  `uint32_t` (`docs/c4lc-design.md` 14.2, a documented deviation), where C gives `int64_t`. A
+  negative factor came back as its low 32 bits, so every RSA key made with i31 at 64 bits was wrong.
+  No other unit mixes the two: BearSSL's other `int64_t` uses are with `int64_t` or through
+  `uint64_t`, and `int` against `uint32_t` is `uint32_t` in C too.
+
+**The build:** `tools/br-build.sh BITS LIBC OUTDIR OBJDIR`, as `tools/db-build.sh` builds Dropbear.
+- BearSSL's units are linked as library members (`c4rlink --start-lib`), so a program gets only
+  the units it reaches.
+- It builds `c4ix-fetch.c4r`, BearSSL's tests `c4ix-brtc1..3.c4r` and `c4ix-brx509.c4r`, and its
+  timings, `c4ix-brspeed.c4r`.
+
+**Which implementations.** BearSSL has several of each primitive. libtls picks them by word size
+(`pick()` in `tls.c`):
+- **At 32 bits,** the 15-bit integer and curve code (`i15`, `m15`), constant-time AES (`ct`) and
+  the 32-bit GHASH and Poly1305 (`ctmul32`). None of these multiplies into 64 bits.
+- **At 64 bits,** the 31-bit code (`i31`, `m31`), `ct64`, `ctmul64` and `ctmul`.
+
+The timings below are what the choice rests on.
+
+### What c4lc needed
+
+BearSSL found four things in c4lc, all from code that runs at one size only. Each has a test in
+`src/tests/c4lc_ll.c` or S8's `c4lc_i32.c`, against gcc's answers.
+- **A `long long` returned through a function pointer** (32 bits) was cut to a word. `p:fnptrdecl`
+  now keeps the return type (`docs/c4lc-design.md` 14.7).
+- **A function returning a `long long`, used as a value** (32 bits), read its code as data:
+  `g:vartype` now gives its address.
+- **Arguments through a function pointer** (32 bits) were pushed as the caller had them. A `long
+  long` went as two words to an `int` parameter, and an `int` as one word to a `long long` one.
+  BearSSL's `br_multihash_out` makes such calls, and X.509 crashed on them. A pointer with any
+  parameters now records its signature, so `g:pushargs` converts each argument as a direct call
+  does.
+- **`(int32_t)` of a `uint32_t`** (64 bits) gave a positive number where the T0 interpreter of the
+  X.509 engine needs a negative one. S8's exact `int32_t` (14.19), merged into this branch from
+  c4pc, fixed it.
+
+One more is a c4lc deviation, so BearSSL is patched (0004) instead: at 64 bits an `int64_t` times a
+`uint32_t` is a `uint32_t` in c4lc.
+
+### Results
+
+Under c4pc-host and c4pc-host64w (`-s --mmu -hz 200 -m 64`), as `~/gate/https/h0k.sh` and
+`h0run.sh` on helios ran them (2026-12-14). They will be `make test-tls` in H1.
+
+**BearSSL's own tests:**
+- **X.509** (`brx509`, its 52 chains and the name extraction): all pass, at 32 and 64 bits.
+- **At 64 bits,** the known-answer tests that pass:
+  - the hashes, HMAC, HKDF, SHAKE, the two DRBGs and TLS's PRF;
+  - every AES (big, small, ct, ct64) with CBC and CTR, ChaCha20, Poly1305 (ctmul, ctmul32, i15),
+    the three GHASHes, CCM, EAX and GCM;
+  - RSA with i31: the private and public operations, PKCS#1 signatures, OAEP, PSS and key
+    generation (this last one with patch 0004);
+  - the curves: P-256, P-384 and P-521 with i31, P-256 with m31, Curve25519 with m31, the key
+    generation of each, and ECDSA with i31 (raw and ASN.1 signatures);
+  - Poly1305 `ctmulq` and the x86 and POWER8 versions are not built (no such instructions).
+- **At 32 bits,** the tests that pass:
+  - MD5, SHA-1 and SHA-224 to SHA-512, MultiHash;
+  - AES ct with CBC and CTR, ChaCha20 ct, Poly1305 ctmul32, GHASH ctmul32, CCM, EAX and GCM;
+  - the curves: P-256, P-384 and P-521 with i15, P-256 with m15, Curve25519 with m15, and the
+    key generation of each.
+  - **Not finished** within the 28-minute cap: HMAC (it had reached SHA-384), ECDSA i15, and so
+    HKDF, SHAKE, the DRBGs, the PRF and RSA i15, which come after them. Every primitive under them
+    passed its own test at 32 bits, and each passes at 64. H1 decides which of them `make
+    test-tls` runs at 32 bits, within the time a gate can spend.
+
+**Fetching over https** (`h0run.sh`, a local `openssl s_server` behind C4IX's NAT, test CA):
+
+| case | 32 bits | 64 bits |
+|---|---|---|
+| RSA-2048 server, ECDHE-RSA-CHACHA20-POLY1305 (TLS 1.2) | 2.9 s, 509M cycles | 1.4 s, 258M cycles |
+| P-256 server certificate under a P-384 intermediate, ECDHE-ECDSA-CHACHA20-POLY1305 | 2.7G cycles (13.5 s at 200 MHz) | 1.25G cycles |
+| 1 MB over the RSA server; its CRC matches | 4.6 s | 3.6 s |
+| two URLs in one run: the second resumes the session | 0.07 s for the second | 0.12 s |
+| the server's name isn't the certificate's | refused, `wrong-host`, status 3 | the same |
+| no CA file | `can't read CA certificates`, status 1 | the same |
+
+Bulk data costs about 450M cycles a megabyte at 32 bits. The time goes into the handshake's public
+key operations: an ECDSA certificate chain costs five times an RSA one at 32 bits. So H3's `pkg`
+will offer RSA suites first, which Lodestar answers with Let's Encrypt's RSA chain.
+
+**BearSSL's timings** (`brspeed`, a 28-minute cap at each size; MB/s, or operations a second):
+
+| | 32 bits | 64 bits |
+|---|---|---|
+| SHA-256 / SHA-512 | 0.50 / 0.08 MB/s | 0.33 / 0.74 |
+| ChaCha20 ct / Poly1305 | 0.79 / 0.72 (ctmul32) | 0.51 / 3.04 (ctmul) |
+| AES ct / ct64 | 0.19 / 0.04 | — / 0.33 |
+| GHASH | 0.39 (ctmul32) | 1.09 (ctmul64) |
+| X25519 (m15 / m31) | 6.78 a second | 13.80 |
+| P-256 (m15 / m31) | 2.22 (3.33 with a fixed point) | 3.80 (6.00) |
+| ECDSA P-256 sign / verify (i15 / i31) | 0.87 / 0.48 | 1.69 / 0.93 |
+| ECDSA P-384 sign / verify | 0.31 / 0.17 | 0.71 / 0.39 |
+| RSA-2048 private / public (i15 / i31) | 0.15 / 2.40 | 0.45 / 7.46 |
+| RSA-1024 key generation | 0.03 | 0.09 |
+
+They confirm `pick()`'s choices: at 32 bits the i31 versions were slower than i15, and ct64 than
+ct. H2's accelerators go where the handshake spends: the RSA public operation,
+ECDSA verification, X25519 and the hashes.
+
+**Size:** `c4ix-fetch.c4r`, BearSSL and libtls in it, is 682,505 bytes at 32 bits and 1,232,711 at
+64.
+
+## The accelerators (H2)
+
+SSH's S5 (`docs/c4ix-ssh.md`, 2026-12-11) made most of the crypto operations TLS needs, as
+primitives, so that Dropbear and BearSSL call the same numbers. They are C4IX's own accelerators, in
 the `c4ix` module after libarc's two: `src/c4ix/include/c4ix_accel.h` documents each one's arguments,
 `src/c4ix/accel.mjs` has them on the page and `src/c4pc/cxcrypt.c` natively. Each is constant time,
 gives the same bytes as the C it stands in for, and is asked for with `cx_find()` before each piece of
@@ -37,24 +172,31 @@ work; where it is 0 the program runs its own C.
 | 5 | `cx_poly1305` | Poly1305's blocks, poly1305-donna's 26-bit limbs | exists |
 | 6 | `cx_aes` | AES encryption of n blocks with FIPS-197's round keys: CTR and GCM's keystream | exists |
 | 7 | `cx_x25519` | X25519 (RFC 7748) | exists |
-| | | GHASH, GCM's multiplication in GF(2^128) | TLS4 |
-| | | P-256 and P-384's scalar multiplications | TLS5 |
-| | | modexp, for RSA's signatures | TLS5 |
+| 10 | `cx_aes_ctr` | AES-CTR over n blocks, GCM's keystream | exists |
+| 11 | `CX_GHASH` | GCM's multiplication in GF(2^128), over n blocks | H2 |
+| 12 | `CX_RSA_PUB` | x^e mod n, public values only (signature checks) | H2 |
+| 13 | `CX_ECDSA_VRFY` | an ECDSA signature on P-256 or P-384, public values only | H2 |
 
-**What TLS4 and TLS5 add** is mostly callers. mbedTLS 3.6's own hooks fit them, for example:
-- `MBEDTLS_SHA256_PROCESS_ALT` and `MBEDTLS_SHA512_PROCESS_ALT` (`mbedtls_internal_sha256_process`
-  and `_sha512_process`): one block to `cx_sha256` or `cx_sha512`, its state as it is.
-- `MBEDTLS_AES_ENCRYPT_ALT` (`mbedtls_internal_aes_encrypt`): mbedTLS keeps its round keys as
-  little-endian words, so its caller gives `cx_aes` them as FIPS-197's (each word's bytes turned
-  round), once a key. AES decryption has no operation: CTR and GCM need none, and TLS 1.2's CBC
-  suites are not wanted.
-- `MBEDTLS_CHACHA20_ALT` and `MBEDTLS_POLY1305_ALT`: contexts of their own around `cx_chacha20`
-  and `cx_poly1305`, the C kept for the part blocks.
-- X25519: an ECDH for Curve25519 that calls `cx_x25519` (an ECP or PSA driver hook).
+**What H2 adds** is mostly callers. BearSSL picks each implementation through a function pointer
+or a vtable, so an accelerated one is one more of those:
+- **SHA-256 and SHA-512:** `br_sha2small_round` and `br_sha2big_round` hand a block to
+  `cx_sha256` or `cx_sha512`. This is a one-line patch, as musl's crypt has.
+- **AES-CTR:** a `br_block_ctr_class` "c4ix" over `cx_aes_ctr`, for GCM.
+- **ChaCha20 and Poly1305:** `br_ssl_engine_set_chacha20` and `br_ssl_engine_set_poly1305` take
+  functions that call `cx_chacha20` and `cx_poly1305`, and keep the C for the partial blocks.
+- **X25519:** a `br_ec_impl` "c4ix" sends Curve25519 to `cx_x25519`, and P-256 and P-384 to
+  BearSSL's own code.
+- **The checks:** `br_ssl_engine_set_rsavrfy`, `br_ssl_engine_set_ecdsa` and the X.509 engine's
+  `set_rsa` / `set_ecdsa` take functions over `CX_RSA_PUB` and `CX_ECDSA_VRFY`. Those two see
+  only public data, so the page may use BigInt for them.
 
-The rules they keep: constant time on the page too (int32 arithmetic only, no BigInt near a secret,
-no branch or table look-up on one), every operation probes what it touches before it writes, and
-each is tested against the C (`dbkat -x`) and against published vectors.
+**What stays in C:**
+- **P-256 key exchange.** It is used only when a server lacks X25519, and it handles a secret.
+- **AES decryption.** CTR and GCM need none, and the CBC suites are off.
+
+The rules the ops keep: constant time on the page too (int32 arithmetic only, no BigInt near a
+secret, no branch or table look-up on one), every operation probes what it touches before it
+writes, and each is tested against the C (`dbkat -x`) and against published vectors.
 
 ## TLS0: the date and random numbers
 

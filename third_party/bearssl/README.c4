@@ -37,13 +37,16 @@ programs.
 
 patches/NNNN-*.patch are applied by tools/br-vendor.sh in order, after the
 copy. Each says at its top what it changes and why. All touch only test
-programs; the library is as BearSSL has it:
+programs but 0004, which fixes the library for c4lc at 64 bits:
 - 0001: test_speed without 3DES's timings (c4lc has no preprocessing
   numbers).
 - 0002: test_crypto in three parts (c4lc's 256 KB data segment).
 - 0003: test_crypto's RSA keygen test makes three 1024-bit keys, not 43
   up to 2048 bits, which took 90 minutes at 32 bits
   (-D TC_KEYGEN_LAST=42 for all of them).
+- 0004: i31_moddiv.c multiplies by int64_t where it multiplied int64_t
+  by uint32_t. At 64 bits c4lc gives that product a uint32_t
+  (docs/c4lc-design.md 14.2), so every RSA i31 key came out wrong.
 
 To vendor again from a newer commit: check it out in SRC, change the commit
 above, and run

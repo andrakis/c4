@@ -189,3 +189,4 @@ libjs/or1k/sysroot
 # the ports' objects and tests (ports/README.md)
 /.neatvi/
 /.btop/
+/.ncurses/

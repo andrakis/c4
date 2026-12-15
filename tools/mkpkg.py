@@ -74,11 +74,17 @@ def read_desc(path):
 
 # ---- a c4ix.vfs.txt block: (path inside the block, kind, what) ----
 # kinds: 'file' (a file on the disk, by its flat name), 'ilink' (an absolute
-# path in C4IX's tree), 'hostdir' (a folder of the disk, all of it)
+# path in C4IX's tree), 'hostdir' (a folder of the disk, all of it). A port's
+# lines after "#@in DIR" (vfs-games.py) are at DIR: their paths are whole,
+# /DIR/..., where the others are inside the block's own place.
 def read_block(path):
-    entries, apps, stack = [], [], []
+    entries, apps, stack, where = [], [], [], ''
     for n, raw in enumerate(open(path).read().split('\n'), 1):
         s = raw.strip()
+        if s.startswith('#@in '):
+            where = s[len('#@in '):].strip().rstrip('/')
+            del stack[:]
+            continue
         if s.startswith('#@app '):
             apps.append((None, s[len('#@app '):]))
             continue
@@ -96,7 +102,7 @@ def read_block(path):
         if not m:
             die(f'{path}:{n}: cannot read "{s}"')
         name, isdir, val = m.group(1), m.group(2), (m.group(3) or '').strip()
-        rel = '/'.join(stack + [name])
+        rel = '/'.join(([where] if where else []) + stack + [name])
         if isdir:
             hd = re.match(r'hostdir\((.*)\)$', val)
             if hd:
@@ -113,6 +119,10 @@ def read_block(path):
         else:
             entries.append((rel, 'file', val or name))
     return entries, apps
+
+def at(base, rel):
+    # where an entry is in C4IX's tree: a whole path (#@in), or in base
+    return rel if rel.startswith('/') else base + '/' + rel
 
 def git_count(repo):
     try:
@@ -262,7 +272,7 @@ for desc in args.descs:
         if not hits:
             die(f'{desc}: skip: {p} names no entry of {frm}/c4ix.vfs.txt')
         taken.update(e[0] for e in hits)
-        never.update(base + '/' + e[0] for e in hits)
+        never.update(at(base, e[0]) for e in hits)
     any_apps = any(st.get('apps') == 'yes' for st in sts)
     stanza_entries = []
     for i, st in enumerate(sts):
@@ -298,7 +308,7 @@ for desc in args.descs:
     # BUILDLIC.TXT), so the sources leave those out
     block_paths = set()
     for rel, kind, what in inner:
-        ip = base + '/' + rel
+        ip = at(base, rel)
         if kind == 'hostdir':
             got = []
             if not resolve(DISKS['ix32'], kind, what, ip, got):
@@ -320,7 +330,7 @@ for desc in args.descs:
                 if is_src:
                     ip = '/usr/' + frm
                 else:
-                    ip = base + '/' + rel
+                    ip = at(base, rel)
                 if kind == 'ilink':
                     pk.links[ip] = what
                     continue

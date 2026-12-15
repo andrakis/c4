@@ -54,6 +54,10 @@ int main(int argc, char **argv) {
     printf("printf: [%p] [%12p] [%-8p|] [%012p] [%.6p] [%p]\n", (char *)0xabcd0000, (char *)0x1234, (char *)0x1234, (char *)0x1234, (char *)0x1234, (char *)0);
     n = snprintf(buf, 8, "%s-%d", "overflowing", 123);
     printf("snprintf: \"%s\" wanted %d\n", buf, n);
+    // called by its name in parentheses, as ncurses's tests write sprintf:
+    // the extra arguments bundled as a call by name's are (c4lc 14.21)
+    n = (snprintf)(buf, sizeof buf, "%s-%d", "paren", 7);
+    printf("snprintf: (snprintf) \"%s\" %d\n", buf, n);
 
     // floating point: printf's conversions, strtod, math.h
     printf("float: [%f] [%.2f] [%10.3f] [%-8.1f|] [%+.0f] [%08.2f]\n", 3.14159265358979, 2.675, -1.5, 0.25, 2.5, -3.14159);

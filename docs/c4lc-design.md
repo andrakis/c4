@@ -1916,6 +1916,28 @@ bits and from `c4sc-host32`; the same file joins the lexer sweeps of
 test-c4sc-lex and test-c4fc, so all three lexers agree on it.
 `expected/c4lc-esc-quirks.txt` now shows the octal and hex decoded.
 
+### 14.21 A function called by its name in parentheses (E4, 2026-12-14)
+
+ncurses's test programs write `sprintf` as `_nc_SPRINTF`, which
+`test.priv.h` defines as `NCURSES_VOID (sprintf)`: the call is
+`(void) (sprintf) (temp, "%.*s%d", 8, key, mod)`. c4lc took `(sprintf)` as
+any expression and called it as M7b calls through one (`calle`, JMPA),
+with its arguments as written. A variadic called by name has its extra
+arguments bundled through `__c4cc_make_va` into its last slot; called this
+way they were not, and sprintf read 8 as the key's address
+(demo_terminfo -x: a page fault at address 1).
+
+Now a name in parentheses followed by `(` is the call by name
+(`p:climb`): `(f)(x)` is `f(x)`, for a function and for a variable that
+holds a pointer to one, as C says. A call through any other expression is
+as it was: c4lc keeps no signature for a pointer to a function without
+float or double, so a variadic called through a pointer still gets its
+arguments unbundled (`int (*fp)(char *, const char *, ...) = sprintf;
+fp(...)`); nothing in the tree does that.
+
+Tests: libctest's `(snprintf)` line (test-libjs holds its output to
+`libctest.txt`), and test-ncurses's demo_terminfo `-x`.
+
 ## 15. Source maps: `-g` (track S, S0-S2, 2026-10-24)
 
 docs/c4-explorer.md §2 is the design. This section records what c4lc does.

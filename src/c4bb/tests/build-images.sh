@@ -607,6 +607,10 @@ DB_LINK=dropbearmulti C4LC32=$C4LC32 G=$G tools/db-build.sh 32 $PB/lib/libc.c4s 
 # Dropbear runs for a client's sftp subsystem. tools/sftp-build.sh
 # compiles again only when its tree changed
 C4LC32=$C4LC32 G=$G tools/sftp-build.sh 32 $PB/lib/libc.c4s $DISK/c4ix-sftp-server.c4r $OUT/build-sftp
+# fetch (docs/c4ix-tls.md): /bin/fetch, http and https over libtls and
+# BearSSL. The roots it trusts go in /etc/ssl/certs (vfs-games.py).
+# BR_LINK: fetch alone, not BearSSL's tests
+BR_LINK=fetch C4LC32=$C4LC32 tools/br-build.sh 32 $PB/lib/libc.c4s $DISK $OUT/build-bearssl
 
 # The games (games/README.md): each one checked out links itself for C4IX
 # here, from the objects its c4.mk made, against the libc kept from the

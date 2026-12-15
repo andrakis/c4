@@ -113,6 +113,10 @@ DB_LINK=dropbearmulti JOBS=$JOBS G=$G tools/db-build.sh 64 $T/lib/libc.c4s "$OUT
 # ... and OpenSSH's sftp-server, Dropbear's sftp subsystem (S7)
 say "sftp-server"
 JOBS=$JOBS G=$G tools/sftp-build.sh 64 $T/lib/libc.c4s "$OUT/c4ix-sftp-server.c4r" .c4pc/sftp/obj64
+# ... and fetch (docs/c4ix-tls.md), over libtls and BearSSL, its objects
+# shared with test-tls's
+say "fetch"
+BR_LINK=fetch JOBS=$JOBS tools/br-build.sh 64 $T/lib/libc.c4s "$OUT" .c4pc/bearssl/obj64
 
 # ---- the ports (ports/README.md): each one checked out compiles and links
 # its programs here, at 64 bits (ports/NAME/c4-images.sh c4ix64) ----
@@ -139,7 +143,7 @@ cp c4ke.c4r "$OUT/c4ke.c4r"
 
 # ---- the manifest: the 32-bit disk's, less what this disk has not ----
 say "the manifest (c4ix.vfs.txt)"
-sed -e 's/^BIN_ALL = .*/BIN_ALL = '"$(echo $C4IX_USER $C4IX_ARC_USER desktop c4m busybox busybox-mmu dropbearmulti sftp-server | tr -s ' ')"'/' \
+sed -e 's/^BIN_ALL = .*/BIN_ALL = '"$(echo $C4IX_USER $C4IX_ARC_USER desktop c4m busybox busybox-mmu dropbearmulti sftp-server fetch | tr -s ' ')"'/' \
     -e 's/^TOOLS = .*/TOOLS = c4cc c4rlink c4rdump cpp c4sc/' \
     -e '/c4ix-libctest\.c4r\|c4ix-pictest\.c4r\|c4ix-unixtest\.c4r\|c4ix-forktest\.c4r\|c4ix-regextest\.c4r\|c4ix-nettest\.c4r\|c4ix-pthreadtest\.c4r\|c4ix-randtest\.c4r\|c4ix-ptytest\.c4r\|c4ix-credtest\.c4r\|c4ix-permtest\.c4r\|c4ix-getpasstest\.c4r\|exercises libc/d' \
     src/c4bb/fs/c4ix.vfs.txt > $T/c4ix.vfs.in

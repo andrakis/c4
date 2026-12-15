@@ -46,7 +46,7 @@ for f in c4pc.elf c4pc.iso .c4pc/kernel/c4ix32.c4r .c4pc/disk.tar; do
 done
 if [ ! -x "$Q" ] || [ ! -w /dev/kvm ]; then echo "  skip  the outside network in QEMU (no qemu-system-x86_64 with KVM)"; exit 0; fi
 command -v curl > /dev/null || { echo "  skip  the outside network (no curl)"; exit 0; }
-HP=${PORT:-$((18000 + $$ % 2000))}; RP=$((HP + 1)); FP=$((HP + 2)); NP=$((HP + 3))
+HP=${PORT:-$((18000 + $$ % 2000))}; RP=$((HP + 1)); FP=$((HP + 2)); NP=$((HP + 3)); TP=$((HP + 4))
 # the files: hello.txt over HTTP, raw.txt as it is (a connection gets it,
 # then the server's FIN, then the server waits for the other's)
 head -c 3000 /dev/urandom | base64 > $W/www/hello.txt
@@ -85,7 +85,15 @@ while True:
     s.sendto(r, a)
 EOF
 np=$!
-trap 'kill $hp $rp $np 2> /dev/null' EXIT
+# an https server for tls.test, under a CA made for the run (tls-test-ca.sh),
+# whose root the machine gets over http (docs/c4ix-tls.md)
+tp=
+if bash src/c4pc/tls-test-ca.sh $W/ca > /dev/null; then
+  cp $W/ca/ca-rsa.pem $W/www/
+  python3 src/c4pc/tls-test-server.py $TP $W/www $W/ca/rsa.crt $W/ca/rsa.key > $W/https.log 2>&1 &
+  tp=$!
+fi
+trap 'kill $hp $rp $np $tp 2> /dev/null; rm -rf $W/ca' EXIT
 public=; getent hosts github.com > /dev/null 2>&1 && public=1
 
 # one run: MODEL, then the steps; $L its serial log
@@ -144,6 +152,8 @@ run $m "expect:c4ix-sh" "sleep:2" \
   "send:nettest get 10.0.2.2 $HP /hello.txt > /get0\\n" "sleep:3" "cmd:crc32 /get0" \
   "send:mkdir /etc\\n" "send:echo 10.0.2.2 thehost > /etc/hosts\\n" "sleep:1" \
   "send:nettest get thehost $HP /hello.txt > /get1\\n" "sleep:3" "cmd:crc32 /get1" \
+  "cmd:echo 10.0.2.2 tls.test >> /etc/hosts" "cmd:fetch -q -o /etc/ssl/certs/local/test.pem http://10.0.2.2:$HP/ca-rsa.pem" \
+  "cmd:fetch -v -o /get5 https://tls.test:$TP/hello.txt" "cmd:crc32 /get5" "cmd:fetch https://thehost:$TP/hello.txt" \
   "send:sntp 10.0.2.2:$NP\\n" "expect:sntp: 2030-01-01" "sleep:1" \
   "send:sntp -s 10.0.2.2:$NP\\n" "expect:sntp: the date set from" "send:date +%s\\n" "sleep:1" \
   "send:echo server 10.0.2.2:$NP > /etc/ntp.conf\\n" "send:echo always >> /etc/ntp.conf\\n" \
@@ -188,12 +198,13 @@ if [ -n "$public" ]; then
 else echo "  skip  a public name (the host cannot look up github.com)"; fi
 own "$m: VM 0's hload: 50 requests" "Complete requests:      50"
 own "$m: VM 0's hload: none failed" "Failed requests:        0"
-for g in 0 1 3; do
+for g in 0 1 3 5; do
   c=$(grep -aE "^[0-9a-f]{8} [0-9]+ /get$g$" $L | tail -1 | cut -d' ' -f1,2)
-  case $g in 0) how="nettest get by address" ;; 1) how="nettest get by /etc/hosts' name" ;; 3) how="busybox wget" ;; esac
+  case $g in 0) how="nettest get by address" ;; 1) how="nettest get by /etc/hosts' name" ;; 3) how="busybox wget" ;; 5) how="fetch over https" ;; esac
   [ -n "$c" ] && [ "$c" = "$hellocrc" ] && ok "$m: VM 0's $how: the host's file (crc32 and size $c)" \
     || bad "$m: VM 0's $how ('$c', the host's '$hellocrc')"
 done
+has "$m: VM 0's fetch refuses a name the certificate has not" "certificate refused: wrong-host"
 own "$m: VM 0's sntp: the host's SNTP server's date" "sntp: 2030-01-01 00:00:0"
 n=$(grep -acE "^18934560[0-9][0-9]$" $L); [ "$n" -ge 2 ] && ok "$m: sntp -s sets the date, and sntp -b with /etc/ntp.conf's always sets it again ($n dates)" \
   || bad "$m: sntp -s and -b: $(grep -aE "^1[0-9]{9}$" $L | tr '\n' ' ')"

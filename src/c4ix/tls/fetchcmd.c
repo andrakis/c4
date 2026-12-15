@@ -16,6 +16,7 @@
 // Exit status: 0 every URL fetched; 1 a network error; 2 an HTTP error
 // (a status other than 2xx, or too many redirects); 3 a certificate
 // refused; 4 a usage error. With several URLs, the worst of them.
+// fetch --help says all this.
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -32,6 +33,28 @@ static int quiet, verbose;
 static void usage(void) {
     fprintf(stderr, "usage: fetch [-o FILE | -O] [-q] [-v] [-T] [-k] [--ca FILE] [-H 'Name: value'] [-r N] [-t S] URL...\n");
     exit(FETCH_USAGE);
+}
+
+static void help(void) {
+    printf("fetch -- download over http or https\n\n"
+           "usage: fetch [options] URL...\n\n"
+           "  -o FILE    write to FILE (- for the terminal, as one URL alone does)\n"
+           "  -O         write each URL to its last path part\n"
+           "  -q         no progress or summary lines\n"
+           "  -v         say the TLS version, cipher and certificate\n"
+           "  -H LINE    send one more header, as 'Name: value'\n"
+           "  -r N       follow at most N redirects (5)\n"
+           "  -t S       wait at most S seconds to connect or read (60)\n"
+           "  --ca FILE  trust only the roots in FILE\n"
+           "  -T         don't check certificates' dates\n"
+           "  -k         don't check certificates at all (insecure)\n\n");
+    printf("An https server's certificate must lead to a root in\n"
+           "/etc/ssl/certs/ca-certificates.crt or /etc/ssl/certs/local/*.pem, name the\n"
+           "host and be in date. A machine with no date refuses: set it with sntp -s,\n"
+           "or use -T.\n\n"
+           "Exit status: 0 all fetched, 1 a network error, 2 an HTTP error,\n"
+           "3 a certificate refused, 4 a usage error.\n");
+    exit(0);
 }
 
 static long now_ms(void) {
@@ -66,7 +89,7 @@ static int get(const char *url, const char *outname, struct fetch_opts *o) {
         int k = fetch_failure();
         fprintf(stderr, "fetch: %s\n", err);
         if (k == FETCH_CERT && fetch_refusal() && strcmp(fetch_refusal(), "no-date") == 0)
-            fprintf(stderr, "fetch: set the date (ntp), or use -T to skip the date checks\n");
+            fprintf(stderr, "fetch: set the date (sntp -s), or use -T to skip the date checks\n");
         return k ? k : FETCH_NET;
     }
     if (verbose && fetch_tls_info(f)) fprintf(stderr, "fetch: %s\n", fetch_tls_info(f));
@@ -124,6 +147,7 @@ int main(int argc, char **argv) {
     for (i = 1; i < argc && argv[i][0] == '-' && argv[i][1]; i++) {
         char *a = argv[i];
         if (strcmp(a, "--") == 0) { i++; break; }
+        if (strcmp(a, "--help") == 0) help();
         if (strcmp(a, "-o") == 0 && i + 1 < argc) out = argv[++i];
         else if (strcmp(a, "-O") == 0) autoname = 1;
         else if (strcmp(a, "-q") == 0) quiet = 1;

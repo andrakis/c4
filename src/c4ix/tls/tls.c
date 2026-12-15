@@ -4,11 +4,19 @@
 //
 // One struct tls is one connection. Its BearSSL client context, X.509
 // engine and 33 KB of record buffers live inside it: BearSSL itself never
-// allocates. A struct tls_config holds the trust anchors, read from the
-// PEM files once, when the first connection is configured with it.
+// allocates. A struct tls_config holds the roots, read from the PEM files
+// once, when the first connection is configured with it.
+//
+// The roots are 112 certificates, and BearSSL's PEM and X.509 decoders,
+// interpreters both, took over a thousand million cycles to make trust
+// anchors of them all. So the files are split here, by a plain base64 loop,
+// and a root is decoded, and becomes a trust anchor, only when a
+// certificate the server sent names it (want_roots).
 //
 // The X.509 engine is BearSSL's "minimal" one, wrapped (struct xw) so that
 //   - the leaf certificate's SHA-256 is kept (tls_peer_cert_hash);
+//   - each certificate is held until it is whole, its issuer's root found,
+//     and then given to the engine;
 //   - the insecure options can skip the chain, the name or the dates;
 //   - a refusal says which check failed (tls_cert_refusal): the dates
 //     are checked here, through the engine's time callback.
@@ -34,14 +42,25 @@
 // days from 0000-01-01 (proleptic Gregorian) to 1970-01-01, as BearSSL counts
 #define UNIX_EPOCH_DAYS 719528
 
-enum { ERRLEN = 160, NSESSION = 4, NAMELEN = 256 };
+enum { ERRLEN = 160, NSESSION = 4, NAMELEN = 256,
+       MAXCERT = 65536 };           // a longer certificate is refused
+
+// a growable byte string
+struct bytes { unsigned char *p; size_t n, cap; };
+// part of one
+struct span { const unsigned char *p; size_t n; };
+// a root certificate in a config's der, and its subject's name there
+struct root { size_t off, len, dn, dnlen; int used; };
 
 struct tls_config {
     char *ca_file;                  // 0: the bundle and local/
     unsigned char *ca_mem;
     size_t ca_len;
     int noverifycert, noverifyname, noverifytime;
-    br_x509_trust_anchor *ta;       // read at the first tls_configure
+    struct bytes der;               // the roots, read at the first tls_configure
+    struct root *roots;
+    size_t nroots;
+    br_x509_trust_anchor *ta;       // those some certificate has named
     size_t nta;
     int loaded;
     char err[ERRLEN];
@@ -53,6 +72,9 @@ struct xw {
     const br_x509_class *vtable;
     br_x509_minimal_context mini;
     br_x509_decoder_context dec;    // the leaf's key, when the chain isn't checked
+    struct tls_config *cfg;         // whose roots
+    struct bytes cert;              // the certificate arriving
+    int toolong;                    // ... more than MAXCERT, or than there is memory for
     br_sha256_context sha;
     unsigned char hash[32];
     int ncert, hashed;
@@ -108,6 +130,11 @@ static void free_anchors(struct tls_config *c) {
         } else free(a->pkey.key.ec.q);
     }
     free(c->ta);
+    free(c->roots);
+    free(c->der.p);
+    memset(&c->der, 0, sizeof c->der);
+    c->roots = 0;
+    c->nroots = 0;
     c->ta = 0;
     c->nta = 0;
     c->loaded = 0;
@@ -156,19 +183,22 @@ void tls_config_verify(struct tls_config *c) { c->noverifycert = c->noverifyname
 
 // ------------------------------------------------------- trust anchors
 
-// a growable byte string
-struct bytes { unsigned char *p; size_t n, cap; };
-
-static int bytes_add(struct bytes *b, const void *src, size_t len) {
+// room for LEN more
+static int bytes_room(struct bytes *b, size_t len) {
     if (b->n + len > b->cap) {
         size_t cap = b->cap ? b->cap * 2 : 1024;
         unsigned char *q;
-        while (cap < b->n + len) cap *= 2;
+        if (cap < b->n + len) cap = b->n + len;
         q = realloc(b->p, cap);
         if (!q) return -1;
         b->p = q;
         b->cap = cap;
     }
+    return 0;
+}
+
+static int bytes_add(struct bytes *b, const void *src, size_t len) {
+    if (bytes_room(b, len) < 0) return -1;
     memcpy(b->p + b->n, src, len);
     b->n += len;
     return 0;
@@ -219,61 +249,169 @@ static int add_anchor(struct tls_config *c, const unsigned char *der, size_t len
     return 1;
 }
 
-// every CERTIFICATE in a PEM buffer: how many were taken, or -1
-static int add_pem(struct tls_config *c, const unsigned char *buf, size_t len) {
-    br_pem_decoder_context pc;
-    struct bytes der;
-    int inobj = 0, n = 0;
+// ---- names in DER, enough of it to find a certificate's issuer and subject
 
-    memset(&der, 0, sizeof der);
-    br_pem_decoder_init(&pc);
-    while (len > 0) {
-        size_t k = br_pem_decoder_push(&pc, buf, len);
-        buf += k;
-        len -= k;
-        switch (br_pem_decoder_event(&pc)) {
-        case BR_PEM_BEGIN_OBJ:
-            inobj = strcmp(br_pem_decoder_name(&pc), "CERTIFICATE") == 0 ||
-                    strcmp(br_pem_decoder_name(&pc), "X509 CERTIFICATE") == 0 ||
-                    strcmp(br_pem_decoder_name(&pc), "TRUSTED CERTIFICATE") == 0;
-            der.n = 0;
-            br_pem_decoder_setdest(&pc, inobj ? bytes_dest : 0, inobj ? &der : 0);
-            break;
-        case BR_PEM_END_OBJ:
-            if (inobj) {
-                int r = add_anchor(c, der.p, der.n);
-                if (r < 0) { free(der.p); return -1; }
-                n += r;
-            }
-            inobj = 0;
-            break;
-        case BR_PEM_ERROR:
-            free(der.p);
-            return -1;
-        }
+// the element at P, before END: its tag, its value's start and the byte
+// after it; -1 if it is not all there
+static int der_elem(const unsigned char *p, const unsigned char *end, const unsigned char **val, const unsigned char **next) {
+    int tag;
+    size_t n, k;
+    if (end - p < 2) return -1;
+    tag = p[0];
+    n = p[1];
+    p += 2;
+    if (n & 0x80) {
+        k = n & 0x7f;
+        if (k < 1 || k > 3 || (size_t)(end - p) < k) return -1;
+        for (n = 0; k; k--) n = n << 8 | *p++;
     }
-    free(der.p);
-    return n;
+    if ((size_t)(end - p) < n) return -1;
+    *val = p;
+    *next = p + n;
+    return tag;
+}
+
+// a certificate's issuer and subject, each a whole Name element: 0, or -1
+static int cert_names(const unsigned char *der, size_t len, struct span *issuer, struct span *subject) {
+    const unsigned char *p = der, *end = der + len, *v, *next;
+    int i;
+    if (der_elem(p, end, &v, &next) != 0x30) return -1;         // Certificate
+    p = v; end = next;
+    if (der_elem(p, end, &v, &next) != 0x30) return -1;         // TBSCertificate
+    p = v; end = next;
+    if (der_elem(p, end, &v, &next) == 0xa0) p = next;          // version
+    // serialNumber, signature, issuer, validity, subject
+    for (i = 0; i < 5; i++) {
+        if (der_elem(p, end, &v, &next) < 0) return -1;
+        if (i == 2) { issuer->p = p; issuer->n = next - p; }
+        if (i == 4) { subject->p = p; subject->n = next - p; }
+        p = next;
+    }
+    return 0;
+}
+
+// the roots whose subject is NAME, each made a trust anchor the first time
+static void want_roots(struct tls_config *c, struct span *name) {
+    size_t i;
+    for (i = 0; i < c->nroots; i++) {
+        struct root *r = &c->roots[i];
+        if (r->used || r->dnlen != name->n || memcmp(c->der.p + r->dn, name->p, name->n) != 0) continue;
+        r->used = 1;
+        add_anchor(c, c->der.p + r->off, r->len);
+    }
+}
+
+// ---- PEM
+
+// base64's digits: 0 to 63; what may stand between them, 64; '=', 65;
+// '-', the next line of dashes, 66; anything else, 67
+static unsigned char b64[256];
+static void b64_init(void) {
+    int i;
+    const char *d = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    if (b64['A'] == 0 && b64['B'] == 1) return;
+    memset(b64, 67, sizeof b64);
+    for (i = 0; i < 64; i++) b64[(unsigned char)d[i]] = i;
+    b64['\n'] = b64['\r'] = b64[' '] = b64['\t'] = 64;
+    b64['='] = 65;
+    b64['-'] = 66;
+}
+
+static int starts(const unsigned char *p, const unsigned char *end, const char *t) {
+    size_t n = strlen(t);
+    return (size_t)(end - p) >= n && memcmp(p, t, n) == 0;
+}
+
+// every certificate in a PEM buffer, into c->der and c->roots: how many, or
+// -1 for PEM that is broken (or no memory). Other lines are passed over
+static int add_pem(struct tls_config *c, const unsigned char *buf, size_t len) {
+    const unsigned char *p = buf, *end = buf + len;
+    int count = 0;
+
+    b64_init();
+    if (bytes_room(&c->der, len / 4 * 3 + 3) < 0) return -1;
+    while (p < end) {
+        if (starts(p, end, "-----BEGIN CERTIFICATE-----") || starts(p, end, "-----BEGIN X509 CERTIFICATE-----") ||
+            starts(p, end, "-----BEGIN TRUSTED CERTIFICATE-----")) {
+            unsigned char *q = c->der.p + c->der.n, *q0 = q;
+            const unsigned char *v, *next;
+            struct span issuer, subject;
+            struct root *r;
+            unsigned acc = 0;
+            int nc = 0;
+            while (p < end && *p != '\n') p++;
+            for (;;) {
+                int d;
+                // four digits together, most of the time
+                if (nc == 0 && end - p >= 4) {
+                    int d0 = b64[p[0]], d1 = b64[p[1]], d2 = b64[p[2]], d3 = b64[p[3]];
+                    if ((d0 | d1 | d2 | d3) < 64) {
+                        q[0] = d0 << 2 | d1 >> 4;
+                        q[1] = d1 << 4 | d2 >> 2;
+                        q[2] = d2 << 6 | d3;
+                        q += 3;
+                        p += 4;
+                        continue;
+                    }
+                }
+                if (p >= end) return -1;
+                d = b64[*p];
+                if (d == 66) break;
+                p++;
+                if (d == 64 || d == 65) continue;
+                if (d == 67) return -1;
+                acc = acc << 6 | d;
+                if (++nc == 4) {
+                    q[0] = acc >> 16; q[1] = acc >> 8; q[2] = acc;
+                    q += 3;
+                    nc = 0;
+                    acc = 0;
+                }
+            }
+            if (nc == 1) return -1;
+            if (nc == 2) *q++ = acc >> 4;
+            if (nc == 3) { *q++ = acc >> 10; *q++ = acc >> 2; }
+            if (!starts(p, end, "-----END ")) return -1;
+            // kept, if it is a certificate with names
+            if (der_elem(q0, q, &v, &next) == 0x30 && cert_names(q0, next - q0, &issuer, &subject) == 0) {
+                if (c->nroots % 128 == 0) {
+                    r = realloc(c->roots, (c->nroots + 128) * sizeof *r);
+                    if (!r) return -1;
+                    c->roots = r;
+                }
+                r = &c->roots[c->nroots++];
+                r->off = q0 - c->der.p;
+                r->len = next - q0;
+                r->dn = subject.p - c->der.p;
+                r->dnlen = subject.n;
+                r->used = 0;
+                c->der.n += r->len;
+                count++;
+            }
+        }
+        while (p < end && *p != '\n') p++;
+        p++;
+    }
+    return count;
 }
 
 static int add_pem_file(struct tls_config *c, const char *path) {
     struct bytes b;
-    unsigned char chunk[4096];
     int fd = open(path, O_RDONLY), r;
-    ssize_t k;
+    ssize_t k = 0;
 
     if (fd < 0) return -1;
     memset(&b, 0, sizeof b);
-    while ((k = read(fd, chunk, sizeof chunk)) > 0)
-        if (bytes_add(&b, chunk, k) < 0) { close(fd); free(b.p); return -1; }
+    while (bytes_room(&b, 16384) == 0 && (k = read(fd, b.p + b.n, b.cap - b.n)) > 0) b.n += k;
     close(fd);
+    if (b.n == b.cap || k < 0) { free(b.p); return -1; }
     r = add_pem(c, b.p, b.n);
     free(b.p);
     return r;
 }
 
 static int load_anchors(struct tls_config *c) {
-    if (c->loaded) return 0;
+    if (c->loaded || c->noverifycert) return 0;
     if (c->ca_mem) {
         if (add_pem(c, c->ca_mem, c->ca_len) < 0) { seterr(c->err, "bad PEM in the CA certificates given", 0); return -1; }
     } else if (c->ca_file) {
@@ -307,6 +445,7 @@ static void xw_start_chain(const br_x509_class **ctx, const char *server_name) {
     x->ncert = 0;
     x->hashed = 0;
     x->why = 0;
+    x->cert.n = 0;
     x->mini.vtable->start_chain(MINI(x), x->noname ? 0 : server_name);
 }
 
@@ -316,6 +455,8 @@ static void xw_start_cert(const br_x509_class **ctx, uint32_t length) {
         br_sha256_init(&x->sha);
         if (x->nocert) br_x509_decoder_init(&x->dec, 0, 0);
     }
+    x->cert.n = 0;
+    x->toolong = 0;
     x->mini.vtable->start_cert(MINI(x), length);
 }
 
@@ -325,7 +466,8 @@ static void xw_append(const br_x509_class **ctx, const unsigned char *buf, size_
         br_sha256_update(&x->sha, buf, len);
         if (x->nocert) br_x509_decoder_push(&x->dec, buf, len);
     }
-    x->mini.vtable->append(MINI(x), buf, len);
+    if (x->nocert || x->toolong) return;
+    if (x->cert.n + len > MAXCERT || bytes_add(&x->cert, buf, len) < 0) x->toolong = 1;
 }
 
 static void xw_end_cert(const br_x509_class **ctx) {
@@ -335,12 +477,27 @@ static void xw_end_cert(const br_x509_class **ctx) {
         x->hashed = 1;
     }
     x->ncert++;
+    // whole now: its issuer's root, if there is one (or its own, when the
+    // server's certificate is itself trusted), among the engine's anchors.
+    // One too long is never given, so the engine says it is truncated
+    if (!x->nocert && !x->toolong) {
+        struct span issuer, subject;
+        if (cert_names(x->cert.p, x->cert.n, &issuer, &subject) == 0) {
+            want_roots(x->cfg, &issuer);
+            want_roots(x->cfg, &subject);
+        }
+        x->mini.trust_anchors = x->cfg->ta;
+        x->mini.trust_anchors_num = x->cfg->nta;
+        x->mini.vtable->append(MINI(x), x->cert.p, x->cert.n);
+    }
     x->mini.vtable->end_cert(MINI(x));
 }
 
 static unsigned xw_end_chain(const br_x509_class **ctx) {
     struct xw *x = XW(ctx);
     unsigned r = x->mini.vtable->end_chain(MINI(x));
+    free(x->cert.p);
+    memset(&x->cert, 0, sizeof x->cert);
     return x->nocert ? 0 : r;
 }
 
@@ -438,6 +595,7 @@ int tls_configure(struct tls *t, struct tls_config *c) {
 void tls_reset(struct tls *t) {
     struct tls_config *c = t->cfg;
     if (t->own_fd && t->fd >= 0) close(t->fd);
+    free(t->x.cert.p);
     memset(t, 0, sizeof *t);
     t->fd = -1;
     t->cfg = c;
@@ -446,6 +604,7 @@ void tls_reset(struct tls *t) {
 void tls_free(struct tls *t) {
     if (!t) return;
     if (t->own_fd && t->fd >= 0) close(t->fd);
+    free(t->x.cert.p);
     config_release(t->cfg);
     free(t);
 }
@@ -495,6 +654,7 @@ int tls_connect_socket(struct tls *t, int fd, const char *servername) {
     br_ssl_engine_set_suites(&t->cc.eng, suites, sizeof suites / sizeof suites[0]);
     br_x509_minimal_init(&t->x.mini, &br_sha256_vtable, c->ta, c->nta);
     t->x.vtable = &xw_vtable;
+    t->x.cfg = c;
     t->x.nocert = c->noverifycert;
     t->x.noname = c->noverifyname;
     t->x.notime = c->noverifytime;

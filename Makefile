@@ -3588,8 +3588,13 @@ DB_SRCS := third_party/dropbear/FILES third_party/dropbear/localoptions.h third_
 	$(shell find third_party/dropbear/libtomcrypt third_party/dropbear/libtommath -name "*.[ch]")
 # ... and OpenSSH's sftp-server's (S7)
 SFTP_SRCS := third_party/openssh/FILES $(shell find third_party/openssh -name "*.[ch]")
+# ... and fetch, with the TLS under it (docs/c4ix-tls.md): BearSSL, libtls,
+# and the roots they trust
+CA_ROOTS := third_party/ca-certificates/ca-certificates.crt
+BR_SRCS := third_party/bearssl/FILES $(shell find third_party/bearssl/src third_party/bearssl/inc -name "*.[ch]") \
+	$(wildcard $(SRCS)/c4ix/tls/*.c) tools/br-build.sh
 .c4pc/disk64.tar: c4ix.c4r c4sc.c4r c4cc cpp.c4r c4ke.c4r $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) $(C4PC_SRC)/disk64.sh $(C4PC_D64_SRCS) $(DB_SRCS) tools/db-build.sh \
-                  $(SFTP_SRCS) tools/sftp-build.sh $(wildcard ports/*/c4-images.sh ports/*/*.[ch]) \
+                  $(SFTP_SRCS) tools/sftp-build.sh $(BR_SRCS) $(CA_ROOTS) $(wildcard ports/*/c4-images.sh ports/*/*.[ch]) \
                   third_party/busybox/FILES $(wildcard third_party/busybox/*/*.[ch] third_party/busybox/*/*/*.[ch])
 	bash $(C4PC_SRC)/disk64.sh
 	tar --format=ustar --sort=name -C .c4pc/disk64 -cf $@ .
@@ -3681,6 +3686,11 @@ BB_SRCS := third_party/busybox/FILES $(wildcard third_party/busybox/*/*.[ch] thi
 	mkdir -p .c4pc/bin
 	tools/sftp-build.sh 32 .c4pc/lib/libc.c4s $@ .c4pc/sftp/obj32
 	touch $@
+# ... and fetch (docs/c4ix-tls.md), its objects shared with test-tls's
+.c4pc/bin/c4ix-fetch.c4r: .c4pc/lib/libc.c4s $(BR_SRCS) | c4sc-host32 c4rlink32
+	mkdir -p .c4pc/bin
+	BR_LINK=fetch tools/br-build.sh 32 .c4pc/lib/libc.c4s .c4pc/bin .c4pc/bearssl/obj32
+	touch $@
 # C4IX's kernel as this tree has it (its disks: blk.c, ext2.c), built as
 # build-images.sh builds it, for the ISO (test-c4pc holds C4PC_IMAGES's
 # against libjs)
@@ -3692,27 +3702,35 @@ C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu blk
 # The boot disk as one archive, for a loader to hand c4pc as a module
 .c4pc/disk.tar: $(C4PC_IMAGES_DEP) $(patsubst %,.c4pc/bin/c4ix-%.c4r,$(C4PC_IX_NEW)) .c4pc/bin/c4ix-vmd.c4r .c4pc/bin/c4ix-desktop.c4r .c4pc/bin/c4ix-pkg.c4r .c4pc/lib/libc4ix.c4s \
 		.c4pc/lib/libc.c4s .c4pc/bin/c4ix-nettest.c4r .c4pc/bin/c4ix-busybox.c4r .c4pc/bin/c4ix-busybox-mmu.c4r .c4pc/bin/c4ix-dropbearmulti.c4r \
-		.c4pc/bin/c4ix-sftp-server.c4r $(C4PC_SRC)/pc/disksizes.py .c4pc/images.from
+		.c4pc/bin/c4ix-sftp-server.c4r .c4pc/bin/c4ix-fetch.c4r $(CA_ROOTS) $(C4PC_SRC)/pc/disksizes.py .c4pc/images.from
 	@# images made where the games are not checked out have none (games/README.md)
 	@[ -d $(C4PC_IMAGES)/disk/games ] || echo "c4pc: $(C4PC_IMAGES) has no games (games/ not checked out?), so neither has this disk:" \
 	  "C4PC_IMAGES=~/git/c4/src/c4bb/images C4PC_IMAGES_DEP= for main's" >&2
 	rm -rf .c4pc/add && mkdir -p .c4pc/add
-	tar --format=ustar -C $(C4PC_IMAGES)/disk -cf $@ .
 	cp $(patsubst %,.c4pc/bin/c4ix-%.c4r,$(C4PC_IX_NEW)) .c4pc/bin/c4ix-vmd.c4r .c4pc/add/
 	cp .c4pc/lib/libc4ix.c4s .c4pc/add/c4ix-libc4ix.c4s
 	cp .c4pc/lib/libc.c4s .c4pc/add/c4ix-libc.c4s
-	cp .c4pc/bin/c4ix-nettest.c4r .c4pc/bin/c4ix-busybox.c4r .c4pc/bin/c4ix-busybox-mmu.c4r .c4pc/bin/c4ix-dropbearmulti.c4r .c4pc/bin/c4ix-sftp-server.c4r .c4pc/add/
+	cp .c4pc/bin/c4ix-nettest.c4r .c4pc/bin/c4ix-busybox.c4r .c4pc/bin/c4ix-busybox-mmu.c4r .c4pc/bin/c4ix-dropbearmulti.c4r .c4pc/bin/c4ix-sftp-server.c4r .c4pc/bin/c4ix-fetch.c4r .c4pc/add/
+	cp $(CA_ROOTS) .c4pc/add/c4ix-ca-certificates.crt
 	cp .c4pc/bin/c4ix-desktop.c4r .c4pc/bin/c4ix-pkg.c4r .c4pc/add/
 	@# nettest named in /bin as libc's other tests are, unless the images' manifest has it
-	awk -v add="$(C4PC_IX_NEW) vmd pkg busybox busybox-mmu dropbearmulti sftp-server$$(grep -q 'c4ix-nettest\.c4r' $(C4PC_IMAGES)/disk/c4ix.vfs.txt || echo ' nettest')" '/^BIN_ALL = /{n=split(add,w," "); for(i=1;i<=n;i++) if ((" " $$0 " ") !~ (" " w[i] " ")) $$0 = $$0 " " w[i]} {print}' $(C4PC_IMAGES)/disk/c4ix.vfs.txt > .c4pc/add/c4ix.vfs.txt
+	awk -v add="$(C4PC_IX_NEW) vmd pkg busybox busybox-mmu dropbearmulti sftp-server fetch$$(grep -q 'c4ix-nettest\.c4r' $(C4PC_IMAGES)/disk/c4ix.vfs.txt || echo ' nettest')" '/^BIN_ALL = /{n=split(add,w," "); for(i=1;i<=n;i++) if ((" " $$0 " ") !~ (" " w[i] " ")) $$0 = $$0 " " w[i]} {print}' $(C4PC_IMAGES)/disk/c4ix.vfs.txt > .c4pc/add/c4ix.vfs.txt
 	@# /etc/pkg.conf (pkg's repositories), where the images' manifest has none
 	grep -q 'pkg.conf: c4ix-pkg.conf' .c4pc/add/c4ix.vfs.txt || { printf '%s\n' '# /etc/pkg.conf: where pkg finds packages (docs/c4ix-packages.md)' 'repo /mnt/c4pc/pkgs' > .c4pc/add/c4ix-pkg.conf; \
 	  cp $(SRCS)/c4ix/pkg-keys/c4pkg.pub .c4pc/add/c4ix-c4pkg.pub; \
 	  awk '{print} /^\t\tshadow: c4ix-shadow( mode\(0600\))?$$/{print "\t\tpkg.conf: c4ix-pkg.conf"; print "\t\tpkg/:"; print "\t\t\tkeys/:"; print "\t\t\t\tc4pkg.pub: c4ix-c4pkg.pub"}' \
 	    .c4pc/add/c4ix.vfs.txt > .c4pc/add/c4ix.vfs.txt.new && mv .c4pc/add/c4ix.vfs.txt.new .c4pc/add/c4ix.vfs.txt; }
+	@# /etc/ssl/certs, the roots fetch trusts, the same
+	grep -q 'ca-certificates.crt: c4ix-ca-certificates.crt' .c4pc/add/c4ix.vfs.txt || { \
+	  awk '{print} /^\t\tshadow: c4ix-shadow( mode\(0600\))?$$/{print "\t\tssl/:"; print "\t\t\tcerts/:"; print "\t\t\t\tca-certificates.crt: c4ix-ca-certificates.crt"; print "\t\t\t\tlocal/:"}' \
+	    .c4pc/add/c4ix.vfs.txt > .c4pc/add/c4ix.vfs.txt.new && mv .c4pc/add/c4ix.vfs.txt.new .c4pc/add/c4ix.vfs.txt; }
 	@# and the sizes C4IX's VFS believes until it reads a file: the new ones'
 	python3 $(C4PC_SRC)/pc/disksizes.py $(C4PC_IMAGES)/disk/c4ix.sizes .c4pc/add > .c4pc/add/c4ix.sizes.new
 	mv .c4pc/add/c4ix.sizes.new .c4pc/add/c4ix.sizes
+	@# the images' files, but those .c4pc/add has: each once, since a PC that
+	@# boots this holds all of it in memory, and swaps in what is left over
+	cd .c4pc/add && find . -type f > ../add.lst
+	tar --format=ustar -C $(C4PC_IMAGES)/disk --anchored --no-wildcards -X .c4pc/add.lst -cf $@ .
 	tar --format=ustar -C .c4pc/add -rf $@ .
 # ... and with its files compressed, for the ISO and the DOS package
 # (pc/packdisk.py: each gzipped alone as NAME.c4pcz, a third the size,
@@ -3811,6 +3829,23 @@ PHONY += test-c4pc-net
 test-dropbear: c4pc-host c4pc-host64w .c4pc/disk64.tar c4sc-host32 c4sc-host c4rlink32 c4rlink
 	bash $(C4PC_SRC)/test-dropbear.sh
 PHONY += test-dropbear
+# HTTPS (docs/c4ix-tls.md, H1): /bin/fetch against web servers on this host,
+# their certificates under a test CA made for the run, on c4pc-host and
+# c4pc-host64w; what it must refuse, and BearSSL's quicker known answers
+# (TLS_KAT=all: every one libtls uses, hours at 32 bits). Needs openssl,
+# python3, nc and qemu-system-x86_64 (~/opt/pctools/env.sh on helios)
+test-tls: c4pc-host c4pc-host64w .c4pc/disk64.tar $(C4PC_IMAGES_DEP) c4sc-host32 c4sc-host c4rlink32 c4rlink
+	IMAGES=$(C4PC_IMAGES) bash $(C4PC_SRC)/test-tls.sh
+PHONY += test-tls
+# ... and from real servers, by hand: never in the gate
+test-tls-internet: c4pc-host c4pc-host64w .c4pc/disk64.tar $(C4PC_IMAGES_DEP)
+	IMAGES=$(C4PC_IMAGES) bash $(C4PC_SRC)/test-tls-internet.sh
+PHONY += test-tls-internet
+# The roots C4IX's TLS trusts, copied in from this host's ca-certificates
+# package (third_party/ca-certificates/README.c4): by hand, a commit of its own
+ca-refresh:
+	bash tools/ca-refresh.sh
+PHONY += ca-refresh
 # Password logins over SSH (docs/c4ix-ssh.md, S2): dropbear -F -E in C4IX on
 # c4pc-host and c4pc-host64w, its card's cable joined to QEMU's user network
 # (a hub, no machine) whose hostfwd is the host's way in; OpenSSH's ssh logs

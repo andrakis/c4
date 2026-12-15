@@ -59,7 +59,7 @@ static int urecvfrom(int fd, char *buf, int len, int *ip, int *port, int deadlin
 static int unetinfo(int *v) { return nsys(SYS_NETCTL, 0, (int)v, NI_WORDS); }
 static int unetset(int ip, int bits) { return nsys(SYS_NETCTL, 1, ip, bits); }
 // the gateway and the DNS server (0: none)
-static int unetroute(int gw, int dns) { return nsys(SYS_NETCTL, 4, gw, dns); }
+static int unetroute(int gw, int dns) { return nsys(SYS_NETCTL, 5, gw, dns); }
 // the sockets, NS_WORDS each, into V (N words): how many
 static int unetsocks(int *v, int n) { return nsys(SYS_NETCTL, 4, (int)v, n); }
 

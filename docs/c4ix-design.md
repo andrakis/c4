@@ -1538,6 +1538,37 @@ afterwards. With 50 in 32 MB some inner kernels are refused at start ("out of me
 starting /bin/c4m"), so 42 to 48 of the 50 report; the kernel before the queue did the
 same. `mmu=0` in 64 MB: `-Tln 20` 47 to 49 s, `rqlost` 0.
 
+### When the kernel task dies (2026-12-16)
+
+The kernel task (task 1) sleeps in `sched_run` from boot until the idle
+task ends, which it does when no program is left; then it unmounts the
+disks and returns from `main`. Nothing else can shut the machine down.
+
+On 2026-12-13 a test's machine printed `task 1 hit illegal opcode 0` after
+its session had ended, and then used a whole processor for 3 hours,
+SIGTERM (the power button) notwithstanding. `sched_retire` cleared
+`idle_task` as the idle task was freed, so that `sched_pick` would not fall
+back on it; but since each CPU has an idle task of its own `sched_pick`
+falls back on `cpu_self->idle`, which nothing cleared. With the kernel task
+a zombie and no other left, the trap switched to the freed record. So:
+
+- `sched_retire` clears `cpu_self->idle` too: `sched_pick` then finds
+  nothing, and `last task exited with nothing to switch to` can be said;
+- the kernel task's end is a panic of its own (`task_zombify`): `panic: the
+  kernel task has died`, and the machine halts with status -1. The disks are
+  not written: memory that killed the kernel is not to be trusted to them;
+- an illegal opcode in a kernel task says its pc, registers and the top of
+  its stack;
+- the kernel's tasks take no signals (`ck_kill`): `kill 1`, from any
+  program, ended the kernel task.
+
+`test-c4ix-kdeath` (in test-c4pc), at 32 and 64 bits: `wildk` writes over the
+kernel task's saved pc, which it can without the MMU. The machine halts at
+the last program's end, and on one SIGTERM; before, both spun. Why task 1
+met opcode 0 that day is not known: LEA is opcode 0, so no instruction
+raises that trap, and it was a trap frame, or the stack under a `_TRP`, of
+zeros.
+
 ### Where the kernel's time goes (2026-11-13)
 
 Three loads under libjs with the MMU, 4 CPUs, 32 MB, on c4ix_and_toppings 564cf1a,

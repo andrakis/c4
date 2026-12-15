@@ -741,7 +741,12 @@ long long task_cycles(struct task *t) {
 void sched_retire(struct task *t) {
     if (t->state == TS_ZOMBIE) --sched_nzombies;
     else if (t != kernel_task && !t->cpuidle) --sched_nlive;
-    if (t == idle_task) idle_task = 0;   // shutdown: sched_pick must not fall back on it
+    // shutdown: sched_pick must not fall back on it, its memory freed. It
+    // did, once each CPU had its own (cpu_self->idle): with the kernel task
+    // dead too, the trap switched to the freed record and the machine spun
+    // there, its power button without effect (test-c4ix-kdeath)
+    if (t == idle_task) idle_task = 0;
+    if (t == cpu_self->idle) cpu_self->idle = 0;
     acct_fold(t);
     acct_gone_user = acct_gone_user + t->ucycles;
     acct_gone_kernel = acct_gone_kernel + t->kcycles;
@@ -1185,6 +1190,15 @@ void task_zombify(struct task *t, int code) {
     struct task *w;
     int was, ppid;
     if (t->state == TS_ZOMBIE) return;
+    // The kernel task waits for the last program's end, to shut the machine
+    // down (sched_run): without it nothing would, and the machine would run
+    // on with nothing in it, or spin. It ends only by a fault of its own,
+    // which has been said; the disks are left as they are, as a panic leaves
+    // them -- what is in memory is not to be trusted to them.
+    if (t == kernel_task) {
+        kputs("c4ix: panic: the kernel task has died\n");
+        exit(-1);
+    }
     was = t->state;
     ppid = (t->tflags & TF_THREAD) ? 0 : t->parent;
     // Said in the kernel log (dmesg): every task the boot made, and after
@@ -1278,6 +1292,14 @@ static struct task *sched_pick(struct task *t) {
     if ((t->state == TS_RUNNING || t->state == TS_READY || sched_unblocked(t)) &&
         (t == idle || t->cpuidle || sched_mine(t))) return t;
     return idle ? idle : t;
+}
+
+// Where a kernel task was as it hit an illegal opcode: PC is the next word's
+static void sched_kwhere(int pc, int sp, int bp, int a) {
+    int k;
+    kprintf("c4ix: in the kernel, before pc 0x%08x: sp 0x%08x, bp 0x%08x, a 0x%08x; on the stack:", pc, sp, bp, a);
+    for (k = 0; k < 8; ++k) kprintf(" 0x%08x", ((int *)sp)[k]);
+    kprintf("\n");
 }
 
 // ---- the c4m backend: switching inside a trap handler ----
@@ -1554,6 +1576,8 @@ static void sched_trap(int interval, int trap, int param, int mode, int a, int b
             else
                 kprintf("c4ix: task %d hit illegal opcode %d\n",
                     sched_cur ? sched_cur->id : -1, param);
+            // the kernel's own: where, as there is nothing to run again
+            if (sched_cur && sched_cur->privs == PRIV_KERNEL) sched_kwhere(returnpc, sp, bp, a);
             task_exit(-1);
         }
     } else if (trap == C4IX_TRAP_OPV) {

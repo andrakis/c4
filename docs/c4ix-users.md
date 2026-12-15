@@ -6,15 +6,19 @@ C4IX is gaining real users in steps (the plan is helios `~/gate/plans/plan-users
 |---|---|---|
 | **U1** | each task's user and group ids, kept by the kernel and inherited | **this page** |
 | **U2** | file permissions checked: open, exec, unlink, rename, sticky `/tmp`, setuid programs | **this page** (on plan-basics' F3: modes and owners stored) |
-| U3 | root-only calls (mount, raw disks, device registers, shutdown ...), signals by owner, the seat | planned |
+| **U3** | root-only calls (mount, raw disks, device registers, shutdown ...), signals by owner, `/proc/N`, the seat | **this page** |
 | U4 | `/etc/group`, `id`, `su`, `passwd`, `login`, `adduser` | planned |
 | U5 | doas | planned |
 | U6 | non-root SSH logins | planned |
 | U7 | console logins (`login on`) | planned |
 
-**Files are checked (U2); the rest is not yet (U3):** a task that is not root may read, write,
-run and change only the files its ids allow, but it can still mount disks, reach the device
-registers, shut the machine down and signal anyone's tasks until U3.
+**Files are checked (U2), and calls (U3):** a task that is not root may read, write, run and
+change only the files its ids allow, may not touch the machine itself (disks, devices, shutdown,
+the network's settings), and reaches only its own user's tasks. What is missing is a way to
+become a user: logins, `su` and doas come with U4 to U7.
+
+**Without the MMU none of this protects anything:** every task can write all memory, the
+kernel's too. The calls refuse the same there, but that is bookkeeping.
 
 ## The ids (U1)
 
@@ -145,8 +149,6 @@ for `EPERM`); `SYS_CHMOD` -13. libc's `open`, `link`, `unlink`, `rmdir`, `mkdir`
   session's modes over them.
 
 **Not yet:**
-- U3: the root-only calls (mount, raw disks, device registers, shutdown, `SYS_LAZYFILE`), signals
-  by owner, a not-dumpable task's `/proc/N` and signals from its starter, and the seat.
 - A program made on a disk by a tool that gives no mode (cc's output, `cp`) is 0644 there (F3):
   root runs it, anyone else needs a `chmod +x` first. In the RAM such a file has no mode of its
   own and is 0755.
@@ -160,3 +162,70 @@ and as bob (1001), each trying every row of the table above, then root again. In
 MMU and without, and on an ext2 disk mounted `-o suid` (then mounted again, debugfs and e2fsck);
 a disk mounted nosuid; and `/tmp`, `/root` and `/etc/shadow`'s modes. 32 bits: libc's tests are
 not on the 64-bit disk.
+
+## Calls, tasks and the seat (U3)
+
+**Root's calls.** `sys_refused` (`sys.c`) is asked once, at the top of `sys_dispatch`, and only
+for a task whose effective user is not 0: root's path costs one compare.
+
+| call | anyone but root |
+|---|---|
+| `SYS_MOUNT`, `SYS_UMOUNT`, `SYS_MKFS`, `SYS_BLKIO`, `SYS_FMAP` | -1 |
+| `SYS_SHUTDOWN`, `SYS_IOPERM`, `SYS_LAZYFILE`, `SYS_RELAZY` | -1 |
+| `SYS_HOSTNAME` to set (1) or take again (2); `SYS_CLOCK` to set (2, 3) | -1; asking is anyone's |
+| `SYS_NETCTL` 1 (the address) and 5 (the gateway and DNS) | -1 |
+| `SYS_NICE` | a nice as high or higher, for a task of the same user; else -101 (`UNICE_PERM`) |
+| `SYS_AFFINITY` | a task of the same user; else -2 |
+| `SYS_BIND` to a TCP or UDP port below 1024 | -13 (`EACCES`). A ping socket is anyone's |
+| `SYS_CHROOT` | -1 (U2) |
+| opening a host drive's file by its name, `1:NAME` or `B:NAME` | -13, but for drive 0 (the boot disk) and `N:.c4pc-drive` (what a drive is) |
+
+- Drive 1 is why the last one is there: `persist` saves changed files on it, `/etc/shadow` among
+  them, and a host file has no mode of its own. A drive that root mounts is read through its
+  mount, as before.
+- `SYS_SYNC`, `SYS_STATFS`, `SYS_TASKINFO`, `SYS_TASKARGS` and `SYS_CPUSTAT` are anyone's.
+- **The gateway** was `SYS_NETCTL` 4, which the sockets' listing had taken too, so
+  `ifconfig gw` set nothing. It is 5 now.
+
+**Other tasks** (`task.c`):
+- **Signals** (`task_maysig`): the sender's real or effective user is the target's real or saved
+  one, or it is root; `SIGCONT` also within a session. This is Linux's rule, so whoever runs a
+  setuid program can still stop it. It holds for `SYS_KILL` (a group too: those of it that may
+  be signalled, `EPERM` if none), `SYS_INTR`, `SYS_WINSZ` 2 and C4KE's kill.
+  - `SYS_KILL` says why: -3 `ESRCH`, -1 `EPERM`, -22 `EINVAL`. Signal 0 only asks.
+  - The kernel's own signals (a terminal's keys, `SIGCHLD`, `SIGALRM`, shutdown) are not checked.
+- **A terminal's foreground group** (`tcsetpgrp`), and the group a task joins (`setpgid`), must
+  have a task of the caller's session in it, as POSIX has it. Otherwise a user's Ctrl-C could be
+  aimed at root's tasks.
+- **Looking into a task** (`task_mayinto`): `SYS_MAPFROM` and `SYS_FDGIVE` reach a task the caller
+  started, as before, and now only one of the same user that is not a setuid program. An fd
+  given to `su` could take the place of the `/etc/shadow` it has open.
+
+**`/proc/N`** (`proc_own`, `vfs.c`) belongs to N's real user:
+- `stat`, `status` and `cmdline` are anyone's to read. `status` gives the real ids now (it said 0).
+- `fd/` (0500) and the links `exe`, `cwd` and `fd/M` are that user's and root's.
+- **A setuid program's** (not dumpable, U2) is root's, and closed: 0500, its files 0400. `ps` still
+  lists it, as `SYS_TASKINFO` is anyone's.
+
+**The devices' registers** (`mmu_iopm`, `mmu.c`) follow a task's ids as they are now, with the MMU:
+- the disks, the network card and the hypervisor: a task of root's that asked (`SYS_IOPERM`). One
+  that asked and then became another user has them no more;
+- the display and the sound card: root, and **the seat's user** (`seat_uid`), by real id;
+- the CPU-local window: everyone.
+
+A task that touches a register it may not have is ended, as by any bad pointer.
+
+**The seat** is whoever sits at the machine. It is root's from boot; root gives it with `SYS_CRED`'s
+`CR_SEAT` 6 (a user id, or -1 to ask), which U7's console login will do. `SYS_DISPLAY`'s take
+follows it too. An SSH user gets neither the screen nor its keys.
+
+**The tools** say it plainly: `mount`, `umount`, `mkfs`, `shutdown`, `reboot`, `install`, `vm`,
+`persist`, `hostname NAME`, `date -s`, `sntp`, `ifconfig` to set, `sshd on`, `eject`, `detach` and
+`hostcp` answer "only root may ..." (libc4ix's `uroot`). For a user, `df` and `mount` list the RAM and
+the mounted disks, but not the host's drives, whose registers are root's.
+
+**The test.** `make test-c4ix-priv` (test-c4pc runs it too) runs `privtest` against `privtest.txt`
+with the MMU and without: alice tries each call, on root's task, bob's, her own and a setuid one
+she started; then root does the same, and it works. With the MMU it also checks mapped memory,
+the registers after a `setuid`, and the seat. Then a disk's raw sectors, and the tools. 32 bits,
+as `permtest`.

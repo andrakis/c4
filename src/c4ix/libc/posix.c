@@ -231,31 +231,15 @@ int sigsuspend(sigset_t *mask) {
     return -1;
 }
 
-// Whether task PID is there, by the task list (the kernel's kill would
-// signal it)
-static int task_there(int pid) {
-    int out[64];
-    int i;
-    i = 0;
-    while (__c4ix_sys(KS_TASKINFO, i, (int)out, 0) > 0) {
-        if (out[0] == pid && out[2] != 3) return 1;     // TS_ZOMBIE is 3
-        ++i;
-    }
-    return 0;
-}
-
 int killpg(int pg, int sig) {
     if (pg < 0) { errno = EINVAL; return -1; }
     return kill(-pg, sig);
 }
 int kill(int pid, int sig) {
-    // a group's (pid 0 or below) is the kernel's to say, as the signal is
-    if (sig == 0 && pid > 0) {
-        if (task_there(pid)) return 0;
-        errno = ESRCH;
-        return -1;
-    }
-    if (sig < 0 || sig >= NSIG || __c4ix_sys(KS_KILL, pid, sig, 0) < 0) { errno = sig < 0 || sig >= NSIG ? EINVAL : ESRCH; return -1; }
+    int r;
+    if (sig < 0 || sig >= NSIG) { errno = EINVAL; return -1; }
+    // the kernel's errno: ESRCH, or EPERM for a task not ours (plan-users' U3)
+    if ((r = __c4ix_sys(KS_KILL, pid, sig, 0)) < 0) { errno = 0 - r; return -1; }
     return 0;
 }
 int raise(int sig) { return kill(getpid(), sig); }
@@ -319,7 +303,7 @@ int clock_settime(clockid_t id, struct timespec *tp) {
     int ts[2];
     if ((id != CLOCK_REALTIME) || !tp || tp->tv_nsec < 0 || tp->tv_nsec > 999999999) { errno = EINVAL; return -1; }
     ts[0] = (int)tp->tv_sec; ts[1] = (int)tp->tv_nsec;
-    if (__c4ix_sys(279, 2, (int)ts, 0) < 0) { errno = EINVAL; return -1; }
+    if (__c4ix_sys(279, 2, (int)ts, 0) < 0) { errno = geteuid() ? EPERM : EINVAL; return -1; }   // root's (U3)
     return 0;
 }
 int settimeofday(struct timeval *tv, struct timezone *tz) {

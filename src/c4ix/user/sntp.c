@@ -129,6 +129,7 @@ int main(int argc, char **argv) {
     ms = ms % 1000;
     if (set) {
         ts[0] = s; ts[1] = ms * 1000000;
+        if (!quiet && !uroot("sntp", "set the date")) return 1;
         if (uclockset(ts) < 0) { if (!quiet) ufprintf(STDERR, "sntp: the date could not be set\n"); return 1; }
         if (!quiet) { say_date("sntp: the date set from ", s); uprintf(" (%s, %s)\n", name, uipstr(ip, ipt)); }
         return 0;

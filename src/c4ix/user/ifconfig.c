@@ -29,12 +29,13 @@ int main(int argc, char **argv) {
         if (argc == 5) {
             if (ustrcmp(argv[3], "dns") || (ustrcmp(argv[4], "0.0.0.0") && !(dns = uparseip(argv[4], 0)))) { ufprintf(STDERR, "usage: ifconfig gw A.B.C.D [dns A.B.C.D]\n"); return 2; }
         } else if (unetinfo(v) >= NI_WORDS) dns = v[NI_DNS];
-        unetroute(gw, dns);
-        return 0;
+        if (!uroot("ifconfig", "set the gateway")) return 1;
+        return unetroute(gw, dns) < 0;
     }
     if (argc == 3 && !ustrcmp(argv[1], "net0")) {
         if (!(ip = uparseip(argv[2], &bits))) { ufprintf(STDERR, "ifconfig: %s: not an address\n", argv[2]); return 2; }
         if (bits < 0) bits = 24;
+        if (!uroot("ifconfig", "set the address")) return 1;
         if (unetset(ip, bits) < 0) { ufprintf(STDERR, "ifconfig: /%d: not a mask C4IX takes (8 to 30)\n", bits); return 1; }
         return 0;
     }

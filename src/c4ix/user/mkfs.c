@@ -40,6 +40,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     if (bsize && bsize != 1024 && bsize != 2048 && bsize != 4096) { ufprintf(STDERR, "mkfs: blocks of 1024, 2048 or 4096 bytes\n"); return 1; }
+    if (!uroot("mkfs", "make a filesystem on a disk")) return 1;
     uprintf("mkfs: making an ext2 filesystem on %s: what is on it now is gone\n", dev);
     if (ksys(SYS_MKFS, d, bsize, (int)label) < 0) {
         ufprintf(STDERR, "mkfs: %s could not be made one (dmesg says why)\n", dev);

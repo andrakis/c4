@@ -32,7 +32,7 @@ enum {
     SYS_CRED = 300, SYS_ACCESS = 301
 };
 // SYS_CRED's operations (c4ix.h; plan-users.md U1)
-enum { CR_ID = 0, CR_GET = 1, CR_SETRESUID = 2, CR_SETRESGID = 3, CR_GETGROUPS = 4, CR_SETGROUPS = 5,
+enum { CR_ID = 0, CR_GET = 1, CR_SETRESUID = 2, CR_SETRESGID = 3, CR_GETGROUPS = 4, CR_SETGROUPS = 5, CR_SEAT = 6,
        CR_NGROUPS = 32 };
 // SYS_ACCESS's wants (plan-users.md U2): or-ed; ACC_EFFECTIVE asks as the
 // effective ids (eaccess), not the real (access)
@@ -125,17 +125,24 @@ int  ucycles();                  // VM cycles executed since boot
 int  utaskinfo(int index, int *out);   // 1 if that task slot exists
 int  ucpustat(int *hdr, int *recs, int max);  // cpustat.h: one snapshot of every task
 // the CPUs task ID (0: this one) may run on, bit k for CPU k, 0 for any;
-// MASK < 0 only asks. The mask it had, or -1 for no such task.
+// MASK < 0 only asks. The mask it had, or -1 for no such task, -2 for one
+// not the caller's to pin (another user's: U3).
 int  uaffinity(int id, int mask);
 // task ID's (0: this one) priority, -10 the most favoured to 10, 0 for
 // most; NICE outside that only asks. Its nice before, or UNICE_NONE for
-// no such task. Wolf3D, Doom and Tyrian ask for -5.
-enum { UNICE_ASK = 99, UNICE_NONE = -100 };
+// no such task, UNICE_PERM for one that is another user's, or a NICE below
+// what it has, which is root's to give (U3). Wolf3D, Doom and Tyrian ask for -5.
+enum { UNICE_ASK = 99, UNICE_NONE = -100, UNICE_PERM = -101 };
 int  unice(int id, int nice);
 // c4bb's device registers (UIOPERM_DEV), which under the MMU a task does
-// not have unless it asks: persist does, to write drive 1. 0, or -1.
+// not have unless it asks: persist does, to write drive 1. 0, or -1: they
+// are root's (plan-users.md U3), and a task without them that touches one is ended.
 enum { UIOPERM_DEV = 2 };
 int  uioperm(int bits);
+// the effective user id; and is it root's: if not, "ME: only root may WHAT"
+// is said and it is 0
+int  ugeteuid();
+int  uroot(char *me, char *what);
 // N bytes at ADDR, a program's this task started (or one they started),
 // readable here too, at the same address: under the MMU each task's memory
 // is its own, and the desktop draws a window's framebuffer from the

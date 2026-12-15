@@ -631,7 +631,22 @@ void mmu_switch(struct task *t) {
     // shootdown, at the one moment it matters, before the space runs
     else if (mmu_gen && mmu_seen[cpu_self->id] != mmu_gen) *(int *)MMU_FLUSH = 1;
     if (mmu_gen) mmu_seen[cpu_self->id] = mmu_gen;
-    d = MMU_IOPM_USER | (mmu_root(t)->iopm & IOPM_DEV);
+    mmu_iopm(t);
+}
+// Page 0's windows for user task T, by its ids as they are now (U3): the
+// CPU-local one for anybody; the display and the sound card for root and
+// the seat's user; the devices' (disks, network card, hypervisor) for a
+// task of root's that asked (SYS_IOPERM) -- so a program that asked as root
+// and then became somebody else has them no more. Again wherever a running
+// task's ids change (SYS_CRED, exec).
+void mmu_iopm(struct task *t) {
+    struct task *c;
+    int d;
+    if (!mmu_on || !t || t->privs != PRIV_USER) return;
+    c = CRED(t);
+    d = IOPM_LOCAL;
+    if (!c->euid) d = MMU_IOPM_USER | (mmu_root(t)->iopm & IOPM_DEV);
+    else if (c->ruid == seat_uid) d = MMU_IOPM_USER;
     if (*(int *)MMU_IOPM != d) *(int *)MMU_IOPM = d;
 }
 
@@ -693,8 +708,8 @@ int mmu_mapfrom(struct task *t, int va, int n) {
         // a small block's page is its chunk's, which is what is lent
         if ((r = mmu_rgn(va)) && r->kind == UR_SLAB) r = mmu_chunkof(r);
         if (!r || !r->owner || r->owner == t || !mmu_ancestor(t, r->owner) || !r->dir || r->alias) return -1;
-        // a setuid program's memory (not dumpable, U2): root's to see alone
-        if ((CRED(r->owner)->tflags & TF_NODUMP) && CRED(t)->euid) return -1;
+        // another user's, or a setuid program's (not dumpable, U2): root's to see alone
+        if (!task_mayinto(t, r->owner)) return -1;
         if (r->swapped && !mmu_bringall(r)) return -1;
         if (r->peer[0] != d && r->peer[1] != d) {
             k = r->peer[0] ? 1 : 0;

@@ -697,7 +697,10 @@ int ck_dispatch(int num, int *args) {
         return 0;
 
     case CK_USER_SIGNAL:         return ck_signal(t, args[0], args[1]);
-    case CK_USER_KILL:           return ck_kill(args[0], args[1]);
+    // (SYS_KILL's rule, U3: -1 for a task not the caller's, as for none)
+    case CK_USER_KILL:
+        if ((s = task_get(args[0])) && !task_maysig(t, s, args[1])) return -1;
+        return ck_kill(args[0], args[1]);
 
     case CK_USER_START_C4R:      return ck_start_c4r(t, args);
 

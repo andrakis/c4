@@ -607,6 +607,7 @@ static int client() {
 int main(int argc, char **argv) {
     int k, s, n;
     if (argc == 1 || (argc == 2 && !ustrcmp(argv[1], "status"))) return status();
+    if (!uroot("sshd", "turn SSH logins on or off")) return 1;
     if (!ustrcmp(argv[1], "on")) {
         s = 0; n = 0;
         k = 2;

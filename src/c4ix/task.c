@@ -54,6 +54,33 @@ void task_credcopy(struct task *t, struct task *p) {
     TF_PUT(t, TF_NODUMP, p->tflags & TF_NODUMP);   // a setuid program's children too (U2)
 }
 
+// ---- what one task may do to another (plan-users.md U3) ----
+//
+// Root, and the kernel (no task, or a kernel task), anything. The ids are
+// their processes': a thread's are its leader's.
+int seat_uid;       // whose the display and the sound card are (SYS_CRED CR_SEAT): root's at boot
+int task_isroot(struct task *t) { return !t || t->privs == PRIV_KERNEL || !CRED(t)->euid; }
+// S a signal to T, Linux's rule: S's real or effective user is T's real or
+// saved one -- so whoever ran a setuid program may still stop it -- or, for
+// SIGCONT (18), they are of one session. Renicing and pinning T ask this too.
+int task_maysig(struct task *s, struct task *t, int sig) {
+    struct task *c, *d;
+    if (task_isroot(s)) return 1;
+    if (t->privs == PRIV_KERNEL) return 0;
+    c = CRED(s); d = CRED(t);
+    if (c->euid == d->ruid || c->euid == d->suid || c->ruid == d->ruid || c->ruid == d->suid) return 1;
+    return sig == 18 && s->sid && s->sid == t->sid;
+}
+// S into T: its memory mapped (SYS_MAPFROM), its descriptors changed
+// (SYS_FDGIVE). Only the same user's, and never a setuid program's (not
+// dumpable): su's holds a password, and an fd it has open on /etc/shadow
+// could be changed for another under it.
+int task_mayinto(struct task *s, struct task *t) {
+    if (task_isroot(s)) return 1;
+    return t->privs != PRIV_KERNEL && CRED(s)->euid == CRED(t)->euid && CRED(s)->euid == CRED(t)->ruid
+        && !(CRED(t)->tflags & TF_NODUMP);
+}
+
 // A program loaded for T to run (exec, spawn): its file's mode bits M (-1,
 // a host's file: none), owner U and group G (loader.c, loader_xmode). U2:
 // setuid (04000) makes T's effective user id U, setgid with the group's x

@@ -1204,7 +1204,7 @@ static int sh_kill(char **argv, int argc) {
             if (n < 1 || n > njobs) { uprintf("kill: no such job: %s\n", argv[i]); bad = 1; ++i; continue; }
             pid = job_pid[n - 1];
         } else pid = sh_atoi(argv[i]);
-        if (ukill(pid, sig) < 0) { uprintf("kill: no such task: %s\n", argv[i]); bad = 1; }
+        if ((n = ukill(pid, sig)) < 0) { uprintf(n == 0 - 1 ? "kill: not yours to signal: %s\n" : "kill: no such task: %s\n", argv[i]); bad = 1; }
         ++i;
     }
     return bad;

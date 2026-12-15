@@ -1325,6 +1325,7 @@ static int probe() {
 int main(int argc, char **argv) {
     char *disk, *p, *ans, dev1[8], model[64];
     int k, yes, d, sectors, ro, p1, n, coresz, i, store, swmb, guest, hvdef, probing, sw;
+    if (!uroot("install", "install C4IX on a disk")) return 1;
     if (__c4_info() & C4I_MMU) uioperm(UIOPERM_DEV);
     word = sizeof(int) * 8;
     yes = 0; disk = "hd0"; swmb = 0 - 1; ans = 0; probing = 0;

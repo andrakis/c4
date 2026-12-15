@@ -20,6 +20,7 @@ int main(int argc, char **argv) {
     if (argc == 3 && !ustrcmp(argv[1], "-s")) {
         if ((s = uparsedate(argv[2])) < 0) { ufprintf(STDERR, "date: %s: not a date (@SECS, YYYY-MM-DD, YYYY-MM-DD HH:MM[:SS])\n", argv[2]); return 1; }
         ts[0] = s; ts[1] = 0;
+        if (!uroot("date", "set the date")) return 1;
         if (uclockset(ts) < 0) { ufprintf(STDERR, "date: the date could not be set\n"); return 1; }
         argc = 1;
     }

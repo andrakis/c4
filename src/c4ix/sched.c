@@ -1843,6 +1843,7 @@ int sched_intr_below(struct task *root) {
         ++guard;
     }
     if (t == root || t->state == TS_ZOMBIE || t->privs != PRIV_USER) return 0;
+    if (!task_maysig(sched_current(), t, CK_SIGINT)) return -1;       // not the caller's (U3)
     if (ck_has_handler(t, CK_SIGINT)) { ck_kill(t->id, CK_SIGINT); return 1; }
     t->killsig = CK_SIGINT;
     TF_SET(t, TF_SIG);
@@ -1859,7 +1860,7 @@ int sched_winch_below(struct task *root) {
     n = 0;
     t = root;
     while (t && n < 32) {
-        if (t->state != TS_ZOMBIE && t->privs == PRIV_USER) ck_kill(t->id, CK_SIGWINCH);
+        if (t->state != TS_ZOMBIE && t->privs == PRIV_USER && task_maysig(sched_current(), t, CK_SIGWINCH)) ck_kill(t->id, CK_SIGWINCH);
         ++n;
         t = sched_waitee(t);
     }

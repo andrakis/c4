@@ -474,8 +474,14 @@ char *sys_exe(char *path) {
 // which read as links. The bytes put, no 0 after; or -errno
 static int sys_readlink(char *path, char *buf, int len) {
     char *e;
-    int n;
+    int n, id;
     if (!(e = sys_exe(path))) return vfs_readlink(path, buf, len);
+    // another user's program is his to know (U3: EACCES)
+    if (path[6] >= '0' && path[6] <= '9') {
+        n = 6; id = 0;
+        while (path[n] >= '0' && path[n] <= '9') { id = id * 10 + path[n] - '0'; ++n; }
+        if (!vfs_procok(task_get(id))) return -13;
+    }
     n = 0;
     while (e[n] && n < len) { buf[n] = e[n]; ++n; }
     return n;
@@ -518,10 +524,23 @@ static int sys_fdreopen(struct task *t, int n, int flags) {
     return fd_open_vnode(t, in->vn, flags & (3 | C4IX_O_NONBLOCK | C4IX_O_APPEND));
 }
 // PATH on the host, where the VFS has nothing of that name: a host file's fd
+// Host drives but the boot disk, "1:NAME" or "B:NAME", are root's to open
+// (U3): drive 1 has what persist saved, /etc/shadow in it, and the others a
+// PC's discs and shared folders, which mount gives to everyone or does not.
+// What each is, N:.c4pc-drive, anyone may ask.
+static int sys_drivename(char *path) {
+    int n;
+    char *e;
+    if (!path[0] || path[1] != ':' || path[0] == '0' || path[0] == 'a' || path[0] == 'A') return 0;
+    n = 2; e = ".c4pc-drive";
+    while (*e && path[n] == *e) { ++n; ++e; }
+    return *e || path[n];
+}
 static int sys_hostopen(struct task *t, char *path, int flags) {
     struct vnode *vn;
     int h, fd;
     if (vfs_troot() != vfs_root()) return -1;
+    if (!task_isroot(t) && sys_drivename(path)) return -13;
     if ((h = open(path, (flags & 3) | (flags & C4IX_O_NONBLOCK))) < 0) return -1;
     if (!(vn = vn_hostfile(h))) { close(h); return -1; }
     if ((fd = fd_open_vnode(t, vn, flags)) < 0) { close(h); return -1; }
@@ -576,7 +595,7 @@ int sys_open2(char *path, int flags, int mode) {
     // host file's name
     if ((h = vfs_lookup_err(path)) != 2) return h == 13 ? -13 : -1;   // ENOENT
     // the host's files are root's, 0644 (U2): nobody else writes them
-    if ((flags & 3) != C4IX_O_RDONLY && t && CRED(t)->euid) return -13;
+    if (!task_isroot(t) && ((flags & 3) != C4IX_O_RDONLY || sys_drivename(path))) return -13;
     // Mask to the flags the host may see, but O_NONBLOCK must survive:
     // dropping it silently turns a caller's non-blocking descriptor
     // into a blocking one, and vfs_read on a VN_HOSTFILE goes straight
@@ -627,7 +646,7 @@ static int sys_fdgive(struct task *t, int pid, int fd, int to) {
     if (!t || !(c = task_get(pid)) || c == t || c->state == TS_ZOMBIE || c->privs != PRIV_USER) return -1;
     p = c; n = 0;
     while (p && p != t && n < 64) { p = p->parent ? task_get(p->parent) : 0; ++n; }
-    if (p != t) return -1;
+    if (p != t || !task_mayinto(t, c)) return -1;         // (U3: not into a setuid program)
     if (fd_give(t, fd, c, to) < 0) return -1;
     if (c->state == TS_BLOCKED) { task_state(c, TS_READY); sched_wake = 1; }
     return to;
@@ -916,6 +935,7 @@ static int sys_execve(char *path, char **argv, char **envp) {
 
     // setuid and setgid (U2): the ids the program's file gives
     task_execids(t, xm, xu, xg);
+    mmu_iopm(t);
     task_drop_image(t);
     ck_exec_reset(t);
     if (t->argv_vec) utfree(t, t->argv_vec);
@@ -1207,6 +1227,8 @@ static int sys_display(struct task *t, int op, int flags) {
     me = t->id;
     if (op == DISP_PIN) { sched_softpin(t); return 0; }
     if (op == DISP_TAKE) {
+        // root's, and the seat's user's (U3)
+        if (!task_isroot(t) && CRED(t)->ruid != seat_uid) return -1;
         sched_softpin(t);
         if (!disp_holder || disp_holder == me) {
             if (!disp_holder) disp_hscr = disp_shown;
@@ -1594,8 +1616,8 @@ static int sys_clock(struct task *tk, int which, int *out) {
 // process's: a thread's are its leader's (CRED), so a thread's setuid is its
 // whole process's, as POSIX has it. Root, here, is an effective user id of
 // 0, as Linux's CAP_SETUID and CAP_SETGID go with it. -1 refused (EPERM),
-// -22 a bad argument (EINVAL). Nothing else in the kernel looks at them yet:
-// U2 and U3 check files and calls against them.
+// -22 a bad argument (EINVAL). Files are checked against them in vfs.c (U2),
+// calls in sys_refused (U3).
 static int cred_one(int id, int r, int e, int s) { return id == r || id == e || id == s; }
 static int sys_cred(struct task *t, int op, int a, int b) {
     struct task *c;
@@ -1634,6 +1656,13 @@ static int sys_cred(struct task *t, int op, int a, int b) {
         if (op == CR_SETRESUID) { c->ruid = r; c->euid = e; c->suid = s; }
         else { c->rgid = r; c->egid = e; c->sgid = s; }
         sched_unlock();
+        mmu_iopm(t);            // root no more: nor are the devices its (U3)
+        return 0;
+    }
+    if (op == CR_SEAT) {
+        if (a < 0) return seat_uid;
+        if (c->euid != 0) return 0 - 1;
+        seat_uid = a;
         return 0;
     }
     if (op == CR_GETGROUPS) {
@@ -1735,6 +1764,33 @@ static int sys_args_ok(int num, int *args) {
     return 1;
 }
 
+// The calls that are root's, and what others may do with the ones that are
+// not (plan-users.md U3, docs/c4ix-users.md): 0, go on, or what a task that
+// is not root gets instead. -1 is EPERM to libc. Here and not in each call,
+// as the kernel makes some of them itself, and root need not ask at all.
+//   SYS_SYNC, SYS_STATFS, ps's calls and asking (the host's name, the date,
+// the addresses, a nice, a mask) are anyone's.
+static int sys_refused(struct task *t, int num, int *args) {
+    struct task *x;
+    switch (num) {
+    case SYS_MOUNT: case SYS_UMOUNT: case SYS_MKFS: case SYS_BLKIO: case SYS_FMAP:     // disks
+    case SYS_SHUTDOWN: case SYS_IOPERM:                                                // the machine
+    case SYS_LAZYFILE: case SYS_RELAZY:                                                // the host's files
+        return 0 - 1;
+    case SYS_HOSTNAME: return args[0] ? 0 - 1 : 0;
+    case SYS_CLOCK:    return args[0] >= 2 ? 0 - 1 : 0;
+    case SYS_NETCTL:   return args[0] == 1 || args[0] == 5 ? 0 - 1 : 0;
+    // a nice higher than it has, for a task of his own (unice's UNICE_PERM)
+    case SYS_NICE:
+        if (args[1] < 0 - 10 || args[1] > 10 || !(x = args[0] ? task_get(args[0]) : t)) return 0;
+        return !task_maysig(t, x, 0) || args[1] < x->nice ? 0 - 101 : 0;
+    case SYS_AFFINITY:
+        if (args[1] < 0 || !(x = args[0] ? task_get(args[0]) : t)) return 0;
+        return task_maysig(t, x, 0) ? 0 : 0 - 2;
+    }
+    return 0;
+}
+
 int sys_dispatch(int num, int *args) {
     struct task *t, *s;
     struct file *f;
@@ -1746,6 +1802,7 @@ int sys_dispatch(int num, int *args) {
 
     if ((t = sched_current())) ++t->nsyscalls;
     if (!sys_args_ok(num, args)) return -1;
+    if (t && CRED(t)->euid && t->privs == PRIV_USER && (nr = sys_refused(t, num, args))) return nr;
 
     switch (num) {
     case SYS_WRITE:    return sys_steps(t, args, 1);
@@ -1811,8 +1868,13 @@ int sys_dispatch(int num, int *args) {
     // ... and a process group's, -args[0] (console.c, "terminals"); 0 the caller's
     case SYS_KILL:
         if (args[0] < 0) return tty_killpg(0 - args[0], args[1]);
-        if (args[0] == 0) return t && t->pgid ? tty_killpg(t->pgid, args[1]) : -1;
-        return ck_kill(args[0], args[1]);
+        if (args[0] == 0) return t && t->pgid ? tty_killpg(t->pgid, args[1]) : -3;
+        // 0, -3 (ESRCH), -22, or -1 (EPERM): not the caller's (U3). Signal 0
+        // only asks
+        if (args[1] < 0 || args[1] >= CK_SIG_MAX) return -22;
+        if (!(s = task_get(args[0])) || s->state == TS_ZOMBIE) return -3;
+        if (!task_maysig(t, s, args[1])) return -1;
+        return args[1] ? ck_kill(args[0], args[1]) : 0;
     // terminals and sessions (c4ix.h SYS_TTY)
     case SYS_TTY:      return tty_sys(t, args[0], args[1], args[2]);
     case SYS_TASKARGS: return sys_taskargs(args[0], (char *)args[1], args[2]);

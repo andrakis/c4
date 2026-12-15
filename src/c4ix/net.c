@@ -1149,6 +1149,8 @@ static int bind_locked(int s, int port) {
 int net_bind(int s, int port, int ip) {
     int r;
     if (s < 0 || s >= NSOCK || !s_kind[s] || port < 0 || port > 65535) return 0 - 1;
+    // the ports below 1024 are root's (U3: EACCES); a ping's ident is no port
+    if (port && port < 1024 && s_kind[s] != K_ICMP && !task_isroot(sched_current())) return 0 - 13;
     klock_take(net_lk);
     r = bind_locked(s, port);
     if (r >= 0) s_lip[s] = ip & ALL;
@@ -1499,8 +1501,9 @@ int net_ctl(int op, int a, int b) {
         net_unlock();
         return 0;
     }
-    if (op == 4) {
-        // the gateway A and DNS server B (ifconfig gw, dns)
+    if (op == 5) {
+        // the gateway A and DNS server B (ifconfig gw, dns). It was 4, which
+        // the sockets' listing took (S6), and set nothing until U3
         klock_take(net_lk);
         my_gw = a & ALL;
         my_dns = b & ALL;

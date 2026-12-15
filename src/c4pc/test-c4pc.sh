@@ -276,6 +276,13 @@ bash src/c4pc/test-c4ix-fifo.sh || fail=1
 bash src/c4pc/test-c4ix-locks.sh || fail=1
 # /proc/N (test-c4ix-procpid.sh): 32 and 64 bits
 bash src/c4pc/test-c4ix-procpid.sh || fail=1
+# HTTPS (test-tls.sh, docs/c4ix-tls.md): fetch, what it takes and refuses,
+# 32 and 64 bits
+echo "  ---   https (test-tls.sh)"
+if command -v openssl > /dev/null && command -v nc > /dev/null && command -v qemu-system-x86_64 > /dev/null &&
+   [ -f $IMAGES/disk/c4ix-fetch.c4r ] && [ -f .c4pc/disk64/c4ix-fetch.c4r ] && [ -x ./c4pc-host64w ]; then
+  IMAGES=$IMAGES bash src/c4pc/test-tls.sh || fail=1
+else echo "  skip  fetch over https (no openssl, nc or QEMU, or images from before it)"; fi
 # Several CPUs (smp.c, par.c). Taking turns (--cpus N): c4mp's own
 # transcripts, and the session with the MMU on 4 CPUs byte for byte libjs's
 # --cpus 4, in its cycles. On threads (--parallel), and on a PC's own

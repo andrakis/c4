@@ -15,7 +15,7 @@
 # c4sc-host and c4rlink, as tools/db-build.sh does. LIBC is libc.c4s,
 # OBJDIR where the objects are kept. JOBS compiles at once (default 3);
 # BR_CFLAGS more flags for every unit; BR_LINK the programs to link
-# (default all).
+# (default all); G=-g source maps (the disks').
 #
 # BearSSL's units are linked as library members (--start-lib): a program
 # gets only the units it reaches.
@@ -27,6 +27,7 @@ set -eu
 BITS=$1 LIBC=$2 OUT=$3 O=$4
 JOBS=${JOBS:-3}
 X=${BR_CFLAGS-}
+G=${G-}
 BR=third_party/bearssl
 TLS=src/c4ix/tls
 INC=src/c4ix/libc/include
@@ -43,7 +44,7 @@ oname() { echo "$O/$(echo $1 | tr / _ | sed 's/\.c$//')${2-}.c4o"; }
 C4UNITS="$TLS/tls.c $TLS/fetch.c $TLS/fetchcmd.c"
 mkdir -p "$O" "$OUT"
 
-if [ ! -f "$O/stamp" ] || [ "$(cat "$O/stamp")" != "$BITS $COMP $X" ] || \
+if [ ! -f "$O/stamp" ] || [ "$(cat "$O/stamp")" != "$BITS $G $COMP $X" ] || \
    [ -n "$(find $BR $TLS $INC $COMP src/c4sp/lisp/c4lc*.lisp -newer "$O/stamp" -type f -print -quit)" ]; then
     echo "br-build: compiling at $BITS bits"
     rm -f "$O"/*.c4o "$O"/*.log "$O"/*.bad "$O/stamp"
@@ -51,7 +52,7 @@ if [ ! -f "$O/stamp" ] || [ "$(cat "$O/stamp")" != "$BITS $COMP $X" ] || \
         local p=$1 n
         n=$(oname $p $2)
         shift 2
-        $CC -O -conforming -fno-builtin -c $X "$@" -D __c4__ \
+        $CC -O $G -conforming -fno-builtin -c $X "$@" -D __c4__ \
             -I $BR/inc -I $BR/src -I $INC -I src/c4ix/include -I . \
             "$p" "$n" > "${n%.c4o}.log" 2>&1 || touch "${n%.c4o}.bad"
     }
@@ -69,7 +70,7 @@ if [ ! -f "$O/stamp" ] || [ "$(cat "$O/stamp")" != "$BITS $COMP $X" ] || \
         done
         exit 1
     fi
-    echo "$BITS $COMP $X" > "$O/stamp"
+    echo "$BITS $G $COMP $X" > "$O/stamp"
 fi
 libobjs() { local p; for p in $(list lib); do oname $BR/$p ""; done; }
 link() {    # link NAME OBJS...: the objects, BearSSL as members

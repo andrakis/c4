@@ -72,6 +72,12 @@ open(os.path.join(disk, 'c4ix-pkg.conf'), 'w').write(
 # (src/c4ix/pkg-keys, docs/c4ix-packages.md)
 _keys = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'c4ix', 'pkg-keys', 'c4pkg.pub')
 open(os.path.join(disk, 'c4ix-c4pkg.pub'), 'w').write(open(_keys).read())
+# /etc/ssl/certs: the roots TLS trusts (docs/c4ix-tls.md), Mozilla's, from
+# third_party/ca-certificates, for everyone to read; local/ for the
+# machine's own CAs
+_roots = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..',
+                      'third_party', 'ca-certificates', 'ca-certificates.crt')
+open(os.path.join(disk, 'c4ix-ca-certificates.crt'), 'wb').write(open(_roots, 'rb').read())
 if apps:
     open(apps_file, 'w').write(''.join(a + '\n' for a in apps))
 elif os.path.exists(apps_file):
@@ -115,6 +121,10 @@ for line in open(src).read().split('\n'):
         lines.append(f'{pad}\tpkg/:')
         lines.append(f'{pad}\t\tkeys/:')
         lines.append(f'{pad}\t\t\tc4pkg.pub: c4ix-c4pkg.pub')
+        lines.append(f'{pad}\tssl/:')
+        lines.append(f'{pad}\t\tcerts/:')
+        lines.append(f'{pad}\t\t\tca-certificates.crt: c4ix-ca-certificates.crt')
+        lines.append(f'{pad}\t\t\tlocal/:')
         if apps:
             lines.append(f'{pad}\tdesktop.apps: c4ix-desktop.apps')
     else:

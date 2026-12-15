@@ -1393,7 +1393,7 @@ static int probe() {
     // the components' sizes, and the versions this PC can start: once the
     // boot has unpacked the system's files (the CD's Install entry starts
     // setup at once), an @step line saying it waits
-    k = progress; progress = 1; wait_unpack(); progress = k;
+    k = progress; progress = 1; wait_unpack(); step("size", "adding up what each part takes"); progress = k;
     k = 0; while (k < ncomp) { c_sel[k] = 1; ++k; }
     size_tree("/", 1);
     k = 0; while (k < ncomp) { if (!is_yes(c_hidden[k])) uprintf("@comp %s %d %d\n", c_name[k], c_kb[k], c_files[k]); ++k; }

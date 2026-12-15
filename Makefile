@@ -3705,7 +3705,6 @@ C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu blk
 	@[ -d $(C4PC_IMAGES)/disk/games ] || echo "c4pc: $(C4PC_IMAGES) has no games (games/ not checked out?), so neither has this disk:" \
 	  "C4PC_IMAGES=~/git/c4/src/c4bb/images C4PC_IMAGES_DEP= for main's" >&2
 	rm -rf .c4pc/add && mkdir -p .c4pc/add
-	tar --format=ustar -C $(C4PC_IMAGES)/disk -cf $@ .
 	cp $(patsubst %,.c4pc/bin/c4ix-%.c4r,$(C4PC_IX_NEW)) .c4pc/bin/c4ix-vmd.c4r .c4pc/add/
 	cp .c4pc/lib/libc4ix.c4s .c4pc/add/c4ix-libc4ix.c4s
 	cp .c4pc/lib/libc.c4s .c4pc/add/c4ix-libc.c4s
@@ -3726,6 +3725,10 @@ C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu blk
 	@# and the sizes C4IX's VFS believes until it reads a file: the new ones'
 	python3 $(C4PC_SRC)/pc/disksizes.py $(C4PC_IMAGES)/disk/c4ix.sizes .c4pc/add > .c4pc/add/c4ix.sizes.new
 	mv .c4pc/add/c4ix.sizes.new .c4pc/add/c4ix.sizes
+	@# the images' files, but those .c4pc/add has: each once, since a PC that
+	@# boots this holds all of it in memory, and swaps in what is left over
+	cd .c4pc/add && find . -type f > ../add.lst
+	tar --format=ustar -C $(C4PC_IMAGES)/disk --anchored --no-wildcards -X .c4pc/add.lst -cf $@ .
 	tar --format=ustar -C .c4pc/add -rf $@ .
 # ... and with its files compressed, for the ISO and the DOS package
 # (pc/packdisk.py: each gzipped alone as NAME.c4pcz, a third the size,

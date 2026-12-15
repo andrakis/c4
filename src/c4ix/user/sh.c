@@ -3228,6 +3228,7 @@ static int sh_external(int s, int e, int mine, int bg, char **argv, int n) {
     if (pid < 0) {
         if (err == SPAWN_NOMEM) uprintf("sh: out of memory starting %s\n", argv[0]);
         else if (err == SPAWN_NOENT) uprintf("sh: cannot find %s\n", argv[0]);
+        else if (err == SPAWN_ACCES) uprintf("sh: %s: permission denied\n", argv[0]);
         else { uprintf("sh: cannot load %s\n", argv[0]); sh_why(argv[0]); }
         free(spawned);
         return err == SPAWN_NOENT ? 127 : 126;

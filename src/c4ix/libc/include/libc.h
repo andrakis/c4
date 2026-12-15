@@ -253,13 +253,15 @@ int  getpid();
 int  isatty(int fd);
 // posix.c's: a password read with the echo off, after PROMPT on stderr; 0 at end of input
 char *getpass(char *prompt);
-// the modes access takes; C4IX answers whether the file is there,
-// whatever is asked
+// the modes access takes, asked of the kernel as the real ids (plan-users.md
+// U2); eaccess and euidaccess ask as the effective ones
 #define F_OK 0
 #define X_OK 1
 #define W_OK 2
 #define R_OK 4
 int  access(char *path, int mode);
+int  eaccess(char *path, int mode);
+int  euidaccess(char *path, int mode);
 unsigned int sleep(unsigned int s);
 int  usleep(int us);
 void _exit(int code);

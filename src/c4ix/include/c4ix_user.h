@@ -29,11 +29,14 @@ enum {
     SYS_HOSTNAME = 277, SYS_GETRANDOM = 278, SYS_CLOCK = 279, SYS_WINSZ = 280, SYS_TTY = 281, SYS_TASKARGS = 282,
     SYS_READLINK = 272, SYS_SYMLINK = 284, SYS_LSTAT = 285, SYS_REALPATH = 286, SYS_UTIME = 287,
     SYS_UMASK = 288, SYS_CHOWN = 289, SYS_FDPATH = 290, SYS_MKNOD = 291,
-    SYS_CRED = 300
+    SYS_CRED = 300, SYS_ACCESS = 301
 };
 // SYS_CRED's operations (c4ix.h; plan-users.md U1)
 enum { CR_ID = 0, CR_GET = 1, CR_SETRESUID = 2, CR_SETRESGID = 3, CR_GETGROUPS = 4, CR_SETGROUPS = 5,
        CR_NGROUPS = 32 };
+// SYS_ACCESS's wants (plan-users.md U2): or-ed; ACC_EFFECTIVE asks as the
+// effective ids (eaccess), not the real (access)
+enum { ACC_X = 1, ACC_W = 2, ACC_R = 4, ACC_EFFECTIVE = 512 };
 // F3 (docs/c4ix-files.md): uopen3's and umkdir2's MODE carries this, to say
 // there is one (the task's umask is taken off it); uchown's FLAGS: UT_FD,
 // UT_NOFOLLOW, as uutime's
@@ -111,8 +114,9 @@ int  uyield();
 int  spawn(char *path, int argc, char **argv);
 // spawn's failures: PATH is not there, there was not the memory to load
 // or start it, or it is there and will not load (the kernel's log says
-// why: not a .c4r, a library it needs missing, ...). The same in c4ix.h.
-enum { SPAWN_NOENT = -1, SPAWN_NOMEM = -2, SPAWN_BAD = -3 };
+// why: not a .c4r, a library it needs missing, ...), or it is there and
+// the caller may not run it (plan-users.md U2). The same in c4ix.h.
+enum { SPAWN_NOENT = -1, SPAWN_NOMEM = -2, SPAWN_BAD = -3, SPAWN_ACCES = -4 };
 int  uwait(int id);
 int  udup(int fd);
 int  udup2(int oldfd, int newfd);
@@ -242,6 +246,10 @@ int  uclockset(int *ts);
 // a file's mode by fd; its owner and group (-1 leaves one), by path or fd
 int  uopen3(char *path, int flags, int mode);
 int  umkdir2(char *path, int mode);
+// may the task have MODE of PATH (ACC_R, ACC_W, ACC_X; 0 that it is there)
+// as its real ids, or its effective ones with ACC_EFFECTIVE (SYS_ACCESS,
+// plan-users.md U2): 0, or -errno
+int  ufaccess(char *path, int mode);
 int  uumask(int mask);
 int  uchmod(char *path, int mode);
 int  ufchmod(int fd, int mode);

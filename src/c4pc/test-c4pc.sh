@@ -268,6 +268,8 @@ bash src/c4pc/test-c4ix-links.sh || fail=1
 bash src/c4pc/test-c4ix-times.sh || fail=1
 # Modes and owners, stored and said (test-c4ix-modes.sh): 32 and 64 bits
 bash src/c4pc/test-c4ix-modes.sh || fail=1
+# File permissions, as root and two users (test-c4ix-perm.sh, plan-users.md U2)
+bash src/c4pc/test-c4ix-perm.sh || fail=1
 # FIFOs (test-c4ix-fifo.sh): 32 and 64 bits
 bash src/c4pc/test-c4ix-fifo.sh || fail=1
 # Locks (test-c4ix-locks.sh): 32 and 64 bits

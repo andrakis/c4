@@ -5,11 +5,15 @@
 //                         cdrom (the default), the first CD drive with a
 //                         disc in it, c4pc's own boot disc last; DIR
 //                         /mnt/cdrom by default
-//   mount [-r] hdN [DIR]  disk N's ext2 filesystem at DIR (/mnt/hdN by
-//                         default), or partition P's: hdNpP
-//                         default), read-only with -r: the kernel's own
-//                         (ext2.c), every change written to the disk as it
-//                         is made, nothing for persist to keep
+//   mount [-r] [-o OPTS] hdN [DIR]
+//                         disk N's ext2 filesystem at DIR (/mnt/hdN by
+//                         default), or partition P's: hdNpP, read-only
+//                         with -r: the kernel's own (ext2.c), every change
+//                         written to the disk as it is made, nothing for
+//                         persist to keep. nosuid unless -o suid (plan-
+//                         users.md U2): a disk made elsewhere can hold a
+//                         setuid-root program. OPTS: ro, rw, suid, nosuid,
+//                         commas between
 //
 // A mount is a host directory (vfs.c vfs_lazydir), as the games' are:
 // nothing of it is made until something looks in it, and then the
@@ -39,6 +43,23 @@ static char tab[BUF * 2];
 static char proc[BUF];
 
 static int ksys(int num, int a, int b, int c) { return __c4_opcode(c, b, a, num); }
+// -o's OPTS into *RO (1 read-only) and *NS (2 nosuid): 0, or -1 for one not known
+static int opts(char *o, int *ro, int *ns) {
+    char w[16];
+    int n;
+    while (*o) {
+        n = 0;
+        while (*o && *o != ',') { if (n < 15) { w[n] = *o; ++n; } ++o; }
+        w[n] = 0;
+        if (*o) ++o;
+        if (!ustrcmp(w, "ro")) *ro = 1;
+        else if (!ustrcmp(w, "rw")) *ro = 0;
+        else if (!ustrcmp(w, "suid")) *ns = 0;
+        else if (!ustrcmp(w, "nosuid")) *ns = 2;
+        else if (n) { ufprintf(STDERR, "mount: -o %s: ro, rw, suid and nosuid are what there is\n", w); return 0 - 1; }
+    }
+    return 0;
+}
 // /proc/NAME into proc
 static void proc_read(char *name) {
     int fd, got, r;
@@ -234,24 +255,29 @@ static int pick_cdrom(int n) {
 int main(int argc, char **argv) {
     char *dir, *what;
     char host[8], kind[32], label[64], size[16], line[PATHW + 96];
-    int n, k, fd, ro, st[4];
+    int n, k, fd, ro, ns, st[4];
     // the drives' registers: under the MMU a task has them only when it asks
     if (__c4_info() & C4I_MMU) uioperm(UIOPERM_DEV);
     if (argc < 2) return list();
     // a disk: the kernel's ext2
-    k = 1; ro = 0;
-    if (!ustrcmp(argv[k], "-r")) { ro = 1; ++k; }
+    k = 1; ro = 0; ns = 2;
+    while (k < argc && argv[k][0] == '-') {
+        if (!ustrcmp(argv[k], "-r")) ro = 1;
+        else if (!ustrcmp(argv[k], "-o") && k + 1 < argc) { ++k; if (opts(argv[k], &ro, &ns) < 0) return 1; }
+        else break;
+        ++k;
+    }
     if (k < argc && argv[k][0] == 'h' && argv[k][1] == 'd') {
         if ((n = disk_id(argv[k])) < 0) { ufprintf(STDERR, "mount: %s: a disk is hd0 to hd7, a partition hd0p1 to hd7p4 (cat /proc/disks)\n", argv[k]); return 1; }
         if (k + 1 < argc) dir = argv[k + 1];
         else { ustrcpy(line, "/mnt/"); ustrcpy(line + 5, argv[k]); dir = line; }
         if (dir[0] != '/') { ufprintf(STDERR, "mount: %s: the directory must be a whole path, from /\n", dir); return 1; }
         mkdirs(dir);
-        if (ksys(SYS_MOUNT, n, (int)dir, ro) < 0) {
+        if (ksys(SYS_MOUNT, n, (int)dir, ro | ns) < 0) {
             ufprintf(STDERR, "mount: %s on %s: not an ext2 filesystem, mounted already, or %s is not an empty directory (dmesg says which; mkfs %s makes one)\n", argv[k], dir, dir, argv[k]);
             return 1;
         }
-        uprintf("mount: %s on %s%s\n", argv[k], dir, ro ? ", read-only" : "");
+        uprintf("mount: %s on %s%s%s\n", argv[k], dir, ro ? ", read-only" : "", ns ? ", nosuid" : "");
         return 0;
     }
     if (!(__c4_info() & C4I_C4MJS)) { ufprintf(STDERR, "mount: this host has no drives to mount\n"); return 1; }

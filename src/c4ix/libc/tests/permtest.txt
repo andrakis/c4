@@ -1,0 +1,149 @@
+permtest: start
+root: made the files
+root: suid's mode: 4755 0 0
+root: d-1777's mode: 1777 0 0
+alice: start
+alice: open f-own for reading: ok
+alice: open f-own for writing: ok
+alice: open f-grp for reading: ok
+alice: open f-grp for writing: ok
+alice: open f-oth for reading: ok
+alice: open f-oth for writing: EACCES
+alice: open f-oth with O_TRUNC: EACCES
+alice: open f-none for reading: EACCES
+alice: open ownerfirst (0070, alice's) for reading: EACCES
+alice: stat d-x/in (no x on d-x): EACCES
+alice: open d-x/in: EACCES
+alice: chdir d-x: EACCES
+alice: opendir d-nor (0711): EACCES
+alice: stat d-nor/in: ok
+alice: create d-755/new: EACCES
+alice: mkdir d-755/sub: EACCES
+alice: create d-775/alice: ok
+alice: create d-1777/alice: ok
+alice: create d-1777/gone: ok
+alice: unlink her own d-1777/gone: ok
+alice: rename d-775/alice to d-755/alice: EACCES
+alice: link f-oth (read-only to us) to d-1777/l-oth: EPERM
+alice: link f-grp to d-1777/l-grp: ok
+alice: chmod f-own 0600: ok
+alice: chmod f-oth 0666: EPERM
+alice: chmod f-dg 02640: ok
+alice: f-dg after (setgid kept only by its group's members): 0640 1000 1001
+alice: chown f-own to 1001: EPERM
+alice: chgrp f-own 50: ok
+alice: chgrp f-own 1001: EPERM
+alice: f-own after: 0600 1000 50
+alice: utime f-grp now: ok
+alice: utime f-grp to a time: EPERM
+alice: utime f-oth now: EACCES
+alice: access f-oth R_OK: ok
+alice: access f-oth W_OK: EACCES
+alice: access f-none R_OK: EACCES
+alice: access prog-755 X_OK: ok
+alice: access prog-644 X_OK: EACCES
+alice: access d-x/in F_OK: EACCES
+alice: run prog-644: EACCES
+prog-755: uid 1000 1000 1000
+prog-755: gid 1000 1000 1000
+prog-755: access (the real ids) R_OK: EACCES
+prog-755: open (the effective) for reading: EACCES
+alice: run prog-755: ok
+suid: uid 1000 0 0
+suid: gid 1000 1000 1000
+suid: access (the real ids) R_OK: EACCES
+suid: open (the effective) for reading: ok
+alice: run suid (04755 root): ok
+sgid: uid 1000 1000 1000
+sgid: gid 1000 50 50
+sgid: access (the real ids) R_OK: ok
+sgid: open (the effective) for reading: ok
+alice: run sgid (02755 group 50): ok
+alice: mkdir d-sg/sub: ok
+alice: create d-sg/f: ok
+alice: d-sg/sub: 2755 1000 50
+alice: d-sg/f: 0644 1000 50
+alice: chroot d-755: EPERM
+root: alice's turn: 0
+bob: start
+bob: open f-own for reading: EACCES
+bob: open f-own for writing: EACCES
+bob: open f-grp for reading: EACCES
+bob: open f-grp for writing: EACCES
+bob: open f-oth for reading: ok
+bob: open f-oth for writing: EACCES
+bob: open f-oth with O_TRUNC: EACCES
+bob: open f-none for reading: EACCES
+bob: open ownerfirst (0070, alice's) for reading: EACCES
+bob: stat d-x/in (no x on d-x): EACCES
+bob: open d-x/in: EACCES
+bob: chdir d-x: EACCES
+bob: opendir d-nor (0711): EACCES
+bob: stat d-nor/in: ok
+bob: create d-755/new: EACCES
+bob: mkdir d-755/sub: EACCES
+bob: create d-775/bob: EACCES
+bob: create d-1777/bob: ok
+bob: unlink alice's d-1777/alice: EPERM
+bob: rename alice's d-1777/alice: EPERM
+bob: rename over alice's d-1777/alice: EPERM
+bob: unlink root's f-oth (d 0755): EACCES
+bob: link f-oth (read-only to us) to d-1777/l-oth: EPERM
+bob: link f-grp to d-1777/l-grp: EPERM
+bob: chmod f-own 0600: EPERM
+bob: chmod f-oth 0666: EPERM
+bob: chmod f-dg 02640: EPERM
+bob: f-dg after (setgid kept only by its group's members): 0640 1000 1001
+bob: chown f-own to 1001: EPERM
+bob: chgrp f-own 50: EPERM
+bob: chgrp f-own 1001: EPERM
+bob: f-own after: 0600 1000 50
+bob: utime f-grp now: EACCES
+bob: utime f-grp to a time: EPERM
+bob: utime f-oth now: EACCES
+bob: access f-oth R_OK: ok
+bob: access f-oth W_OK: EACCES
+bob: access f-none R_OK: EACCES
+bob: access prog-755 X_OK: ok
+bob: access prog-644 X_OK: EACCES
+bob: access d-x/in F_OK: EACCES
+bob: run prog-644: EACCES
+prog-755: uid 1001 1001 1001
+prog-755: gid 1001 1001 1001
+prog-755: access (the real ids) R_OK: EACCES
+prog-755: open (the effective) for reading: EACCES
+bob: run prog-755: ok
+suid: uid 1001 0 0
+suid: gid 1001 1001 1001
+suid: access (the real ids) R_OK: EACCES
+suid: open (the effective) for reading: ok
+bob: run suid (04755 root): ok
+sgid: uid 1001 1001 1001
+sgid: gid 1001 50 50
+sgid: access (the real ids) R_OK: EACCES
+sgid: open (the effective) for reading: ok
+bob: run sgid (02755 group 50): ok
+bob: write wsuid: ok
+bob: wsuid after: 0757 0 0
+bob: chroot d-755: EPERM
+root: bob's turn: 0
+root: open f-none for reading: ok
+root: open f-none for writing: ok
+root: stat d-x/in: ok
+root: opendir d-nor: ok
+root: access f-none X_OK (no x bit): EACCES
+root: access prog-644 X_OK (a program): ok
+root-644: uid 0 0 0
+root-644: gid 0 0 0
+root-644: access (the real ids) R_OK: ok
+root-644: open (the effective) for reading: ok
+root: run prog-644: ok
+root: unlink bob's d-1777/bob: ok
+root: unlink alice's d-1777/alice: ok
+root: write rsuid: ok
+root: rsuid after root's write: 4755 0 0
+root: chown rsuid 0:0: ok
+root: rsuid after chown: 0755 0 0
+root: f-own: 0600 1000 50
+root: f-grp: 0460 0 50
+permtest: done

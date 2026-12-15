@@ -72,7 +72,8 @@ build () {
   [ $b = 32 ] && { cc="./c4sc-host32 -c 400000"; ln=./c4rlink32; }
   $cc compile -O -conforming -fno-builtin -c -I src/c4ix/libc/include $HERE/tls-asuser.c $W/asuser$b.c4o > $W/asuser$b.log 2>&1 &&
     $ln $W/asuser$b.c4o -l $libc -o $W/out$b/c4ix-asuser.c4r >> $W/asuser$b.log 2>&1 || return 1
-  [ -z "$P" ] || BR_LINK=$P tools/br-build.sh $b $libc $W/out$b .c4pc/bearssl/obj$b > $W/build$b.log 2>&1
+  # the objects are the disks' (.c4pc/bin's 32-bit fetch, disk64.sh's with -g)
+  [ -z "$P" ] || BR_LINK=$P G=$([ $b = 64 ] && echo "${IMG_G--g}") tools/br-build.sh $b $libc $W/out$b .c4pc/bearssl/obj$b > $W/build$b.log 2>&1
 }
 build 32 $IMAGES/build/lib/libc.c4s && ok "32 bits: $(ls $W/out32 | tr '\n' ' ')" || { bad "the 32-bit build"; tail -5 $W/asuser32.log $W/build32.log; }
 build 64 .c4pc/d64/lib/libc.c4s && ok "64 bits: $(ls $W/out64 | tr '\n' ' ')" || { bad "the 64-bit build"; tail -5 $W/asuser64.log $W/build64.log; }

@@ -116,7 +116,7 @@ JOBS=$JOBS G=$G tools/sftp-build.sh 64 $T/lib/libc.c4s "$OUT/c4ix-sftp-server.c4
 # ... and fetch (docs/c4ix-tls.md), over libtls and BearSSL, its objects
 # shared with test-tls's
 say "fetch"
-BR_LINK=fetch JOBS=$JOBS tools/br-build.sh 64 $T/lib/libc.c4s "$OUT" .c4pc/bearssl/obj64
+BR_LINK=fetch JOBS=$JOBS G=$G tools/br-build.sh 64 $T/lib/libc.c4s "$OUT" .c4pc/bearssl/obj64
 
 # ---- the ports (ports/README.md): each one checked out compiles and links
 # its programs here, at 64 bits (ports/NAME/c4-images.sh c4ix64) ----

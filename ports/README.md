@@ -8,12 +8,14 @@ its own, a fork of its upstream with c4's port on top as commits on a branch
 | path | repository | upstream | on C4IX |
 |---|---|---|---|
 | `ports/btop` | [andrakis/c4-btop](https://github.com/andrakis/c4-btop) | [aristocratos/btop](https://github.com/aristocratos/btop) v1.4.8, Jakob P. Liljenberg's resource monitor (Apache-2.0). btop is C++20, which c4lc does not compile: `c4` holds it translated to C by hand, file for file (`c4/src`, `c4/README.md`), its frames held byte for byte to upstream's own C++ (`c4/tests`), and a collector for C4IX | `/bin/btop`; Go > Accessories > Resource Monitor (btop) |
+| `ports/ncurses` | [andrakis/c4-ncurses](https://github.com/andrakis/c4-ncurses) | [ThomasDickey/ncurses-snapshots](https://github.com/ThomasDickey/ncurses-snapshots) v6_6_20261205, Thomas E. Dickey's ncurses (MIT-X11), its maintainer's own repository: narrow characters only (no ncursesw), configured once on the host (`c4/README.md`) | no program: `/usr/share/terminfo` (C4IX's `c4ix` and the common terminals'), and `libncurses.c4l` for the ports that link with it; ncurses's test programs in `/usr/lib/ncurses/test` |
 | `ports/neatvi` | [andrakis/c4-neatvi](https://github.com/andrakis/c4-neatvi) | [aligrudi/neatvi](https://github.com/aligrudi/neatvi), Ali Gholami Rudi's vi (ISC); it has no release tags, so `c4` starts at its head of 2026-12-04, cdc7612 | `/bin/vi` and `/bin/ex`; Go > Accessories > Text Editor (vi) |
 
 A clone of c4 has none of them (`update = none` in `.gitmodules`). To have
 one:
 
 ```
+git submodule update --init --checkout ports/ncurses
 git submodule update --init --checkout ports/neatvi
 git submodule update --init --checkout ports/btop
 make c4bb-images
@@ -36,7 +38,8 @@ Its branch `c4` carries, beside the program, what a game's does
 - `c4-images.sh`: its part of `src/c4bb/tests/build-images.sh`, which
   sources it with `c4ix` after the games, to link its programs against
   C4IX's libc (`$PB/lib/libc.c4s`) onto the disk as `c4ix-NAME.c4r` or
-  `c4ix-NAME-*.c4r`. Only C4IX has the ports: the bare machine and C4DOS
+  `c4ix-NAME-*.c4r`, and its other files as `c4ix-NAME-*`. A library
+  for other ports is kept beside libc (`$PB/lib/libncurses.c4l`). Only C4IX has the ports: the bare machine and C4DOS
   have no terminal for them. c4pc's disk (`.c4pc/disk.tar`) is C4IX's,
   so they are there too. `src/c4pc/disk64.sh`, the 64-bit system's disk,
   sources it with `c4ix64`: there it compiles its units again with lc64
@@ -44,7 +47,9 @@ Its branch `c4` carries, beside the program, what a game's does
   (`$T/lib/libc.c4s`) into `$OUT`.
 - `c4ix.vfs.txt`: its block of C4IX's manifest, which
   `src/c4bb/tests/vfs-games.py` puts at `#@ports`, in `/bin`, for each port
-  on the disk: `vi: c4ix-neatvi.c4r`. Its `#@app` lines go into
+  on the disk: `vi: c4ix-neatvi.c4r`. A line `#@in DIR` starts lines that
+  go elsewhere, where C4IX's manifest has `#@ports-in DIR` (`/usr/share`,
+  `/usr/lib`): ncurses's `terminfo/` goes in `/usr/share`. Its `#@app` lines go into
   `/etc/desktop.apps` with the games': `#@app Accessories|Text Editor
   (vi)|vi` puts it in the Go menu's Accessories, which is there when
   something is in it, and runs it in a new Terminal. A program named alone
@@ -53,3 +58,6 @@ Its branch `c4` carries, beside the program, what a game's does
 
 Its sources, as the games', are on the disk for the IDE's Code tab:
 lazy files under `/usr/ports/NAME`, which the images' source maps name.
+A `c4/disk-sources.txt` names the ones to bring (a path a line, a directory
+for all in it), where the repository holds much that C4IX never compiles:
+c4pc keeps the whole disk in the PC's memory.

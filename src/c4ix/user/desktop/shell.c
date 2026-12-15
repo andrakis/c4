@@ -470,7 +470,7 @@ static struct go_item start_items[] = {
     { "Terminal", K_TERM }, { "Files", K_FILES }, { "Text Editor", K_NOTE }, { "IDE", K_EDIT },
     { "Calculator", K_CALC }, { "System Monitor", K_TASKS }, { "Machines", K_VMS }, { "Networks", K_NETS }, { "Settings", K_SETTINGS },
     { "About C4IX", K_ABOUT }, { "-", 0 },
-    { "Accessories", 0, M_ACC }, { "Games", 0, M_GAMES }, { "Install C4IX...", GO_CMD, 0, "install" }, { "Upgrade C4IX...", GO_CMD, 0, "install -u" },
+    { "Accessories", 0, M_ACC }, { "Games", 0, M_GAMES }, { "Install C4IX...", GO_CMD, 0, "setup" }, { "Upgrade C4IX...", GO_CMD, 0, "setup -u" },
     { "Run...", GO_RUN }, { "-", 0 },
     { "Restart", GO_CMD, 0, "reboot" }, { "Shut Down", GO_CMD, 0, "shutdown" }, { "Exit Desktop", GO_OFF }
 };
@@ -1200,7 +1200,7 @@ static void mouse_desk(int ev, int x, int y, int b) {
     while (i < n_icons) { if (ui_hit(x, y, 14, 12 + i * 72, 56, 64)) k = i; ++i; }
     if (k >= 0 && k == icon_k && t - icon_t < 500) {
         if (icon_kinds[k] == 0) files_open("/");
-        else if (icon_kinds[k] == K_INSTALL) run_command("install");   // in a Terminal: it asks first
+        else if (icon_kinds[k] == K_INSTALL) run_command("setup");     // the text installer, in a Terminal
         else launch(icon_kinds[k]);
         icon_k = 0 - 1;
     } else { icon_k = k; icon_t = t; }
@@ -1325,8 +1325,8 @@ int main(int argc, char **argv) {
     if (__c4_info() & C4I_HV_BIT) ++n_icons;
     else { icon_labels[N_ICONS - 2] = icon_labels[N_ICONS - 1]; icon_kinds[N_ICONS - 2] = icon_kinds[N_ICONS - 1]; }
     if (installable()) ++n_icons;
-    else go_drop("install");
-    if (!upgradable()) go_drop("install -u");
+    else go_drop("setup");
+    if (!upgradable()) go_drop("setup -u");
     start_games();
     // the kit's Notepad, as this desktop has always called it
     notepad_name = "Text Editor";

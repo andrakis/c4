@@ -1548,12 +1548,18 @@
 		;; a call through any expression (M7b): ops[i](x), s->fn(x),
 		;; (*fp)(x). A name followed by '(' never gets here: p:idexpr
 		;; made it a call. (*fp)(x) calls fp, as C says -- which the
-		;; generator sees to, knowing whether fp is a pointer to one (M13)
+		;; generator sees to, knowing whether fp is a pointer to one (M13).
+		;; A name in parentheses, (f)(x), is the call f(x) is (E4): through
+		;; an expression a variadic's extra arguments went as a fixed
+		;; one's, not bundled, and (sprintf)(buf, "%d", n) read n as the
+		;; format (ncurses's test.priv.h: _nc_SPRINTF is (sprintf))
 		(if (= k 'Lparen)
 			(begin
 				(p:advance)
 				(define tgt lhs)
-				(next p:climb (p:cons 'calle (p:cons tgt (p:args (list)))) lev))
+				(if (= (head tgt) 'var)
+					(next p:climb (p:cons 'call (p:cons (head (tail tgt)) (p:args (list)))) lev)
+				(next p:climb (p:cons 'calle (p:cons tgt (p:args (list)))) lev)))
 		(if (= k 'Inc)
 			(begin (p:advance) (next p:climb (list 'postinc lhs) lev))
 		(if (= k 'Dec)

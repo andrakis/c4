@@ -1,20 +1,25 @@
 # Installing C4IX onto a PC's disk
 
-c4pc's ISO boots C4IX from the CD. `install` puts it on the PC's first
-IDE disk, so that the PC (a VM: VMware, QEMU, VirtualBox; or a real one
-with a BIOS) boots it from there with no CD. The whole system is then on
-the disk: `/` is the disk's ext2, nothing is unpacked into memory at
-boot, and every change is kept.
+c4pc's ISO boots C4IX from the CD. `setup`, the text installer, puts it
+on one of the PC's IDE disks, so that the PC (a VM: VMware, QEMU,
+VirtualBox; or a real one with a BIOS) boots it from there with no CD.
+The whole system is then on the disk: `/` is the disk's ext2, nothing is
+unpacked into memory at boot, and every change is kept. `install` is the
+engine under it, and the command line's installer.
 
-**It erases the disk.** `install` says so, with the disk's size, and goes
-on only when `yes` is typed.
+**It erases the disk.** setup says so and goes on only once the disk's
+name is typed; `install` says so, with the disk's size, and goes on only
+when `yes` is typed.
 
 ## Doing it
 
-Boot the ISO and pick "Install C4IX onto the IDE disk (erases it: asks
-first)", or at any C4IX prompt booted from the ISO:
+Boot the ISO and pick "Install C4IX (choose the disk, what to install,
+how it boots)": that is `setup`, below. Or at any C4IX prompt booted from
+the ISO:
 
-    install          # hd0; install hd1 for the second disk; -y asks nothing
+    setup            # the text installer: the disk, what, how; then it asks
+    install          # the command line's: hd0, all of it; install hd1 for the
+                     # second disk; -y asks nothing
 
 It installs the system that is running: the one the ISO's menu started.
 It waits for the boot to finish unpacking the root archive, then writes
@@ -46,6 +51,59 @@ smaller size, or none, where the system would not fit beside it.
 
 The disk must hold the system's files (230 MB now) and an eighth more for
 ext2's own blocks, and 16 MB more: a VM's default disk is far bigger.
+
+## The text installer: setup
+
+`setup` asks, on c4tui's screens (src/c4tui: the console, COM1, a
+desktop Terminal or an ssh login), and `install` does it:
+
+1. **Welcome**: this CD's system and this PC (its processors, long mode).
+2. **The disk**: every IDE disk, its size, model and what is on it now
+   (empty, other partitions, C4IX 32- or 64-bit and when it was
+   installed, persist's store). A disk with this system's C4IX on it
+   offers Upgrade (your files kept, nothing erased) or Reinstall; one
+   mounted or read-only is dimmed, and its line says why.
+3. **What to install**: the components (below) under their headings,
+   each with its size and a description, and each server's "on at boot".
+   Space ticks, a group's box ticks all of it, `+` and `-` tick and
+   untick everything, a letter goes to the next line starting with it.
+   What a component needs is ticked with it, and what needs one unticked
+   is unticked with it. The sources follow the desktop's tick (on with a
+   desktop, off for a text or server install) until ticked by hand.
+4. **How it boots**: the GRUB menu's entries (the versions), `D` the one
+   it starts, the desktop's screen size and how long the menu waits. An
+   entry the PC cannot start (an x86-64 host's on a 32-bit CPU), or one
+   needing a component not ticked (the desktop's, the hypervisor's), is
+   dimmed. A hypervisor guest has no GRUB, and no such screen.
+5. **Ready?**: all of it again, checked by `install --dry-run` (whether
+   it fits, and the partitions it makes), with the hostname, the swap
+   partition and whether to eject the CD afterwards. Install goes ahead
+   only once the disk's name is typed.
+6. **Installing**: the steps, a progress bar, the file being copied, the
+   rate and the time left, and any file left out.
+7. **Done**: the CD ejected (or "take the CD out"), the entry the disk's
+   menu starts, and Reboot now.
+
+Esc goes back a screen; on the first it quits, nothing written. F1 says
+a screen's keys, and its bottom line says them too.
+
+Underneath, setup runs `install --probe` (the disks, the components'
+sizes and the versions), writes its answers to `/tmp/setup.answers` and
+runs `install -a /tmp/setup.answers --progress`, drawing what it prints
+(below): the screens never touch a disk themselves. The answers end up in
+the disk's `/etc/install.conf`.
+
+    setup -u         # the CD's Upgrade entry: the disk with C4IX on it chosen
+    setup -n         # a dry run: all the screens, then install plans it
+    setup -o FILE    # the answers there instead
+    setup -k KEYS    # the keys as if typed (^ ESC, | Enter, ~ Tab): tests
+
+On an upgrade the components already on the disk are dimmed and marked
+"installed": they are kept and brought up to date, and the ones ticked
+besides are added. Nothing is taken off a disk until packages do it.
+
+The 64-bit system has its own: the CD's "Install C4IX 64-bit" entry runs
+its setup, which offers its own versions (`desktop64`, `text64`).
 
 ## Choosing what goes on the disk
 
@@ -98,9 +156,11 @@ and sizes, in the package system's own form (docs/c4ix-packages.md), so
 ## Upgrading
 
 A disk install brought up to a newer CD's system, keeping what is yours:
-boot the new ISO and pick "Upgrade C4IX on the IDE disk (keeps your
-files: asks first)", or at a C4IX prompt booted from it:
+boot the new ISO and pick "Upgrade C4IX on a disk (keeps your files)",
+which is `setup -u` (the disk with C4IX on it chosen, Upgrade its
+choice), or at a C4IX prompt booted from it:
 
+    setup -u
     install -u       # hd0; install -u hd1; -y asks nothing
 
 Nothing is erased: no partitioning, no mkfs, the swap partition as it
@@ -108,7 +168,9 @@ was. Every file of the running system is written over the disk's of the
 same path, but what is yours: `/home`'s, `/root`'s, `/etc/rc`,
 `/etc/hostname`, `/etc/passwd`, `/etc/shadow` and the SSH host key
 (`/etc/dropbear`) are kept as they are, and only the ones the disk does
-not have are added. The components are the disk's (its
+not have are added. A disk installed before C4IX kept modes has `/root` and
+`/etc/shadow` open to everyone: they get the system's modes, as does
+anything kept whose mode is still the default. The components are the disk's (its
 `/etc/install.conf`; every one, on a disk installed before there was a
 choice), and an upgrade with answers adds the ones they name: nothing
 left out before comes back unasked. Nothing on the disk is
@@ -149,8 +211,11 @@ on the disk is the system's files as they are.
 install copies `/` as it is, every directory but `/proc` (the kernel's),
 `/tmp` and `/mnt` (made empty on the disk): `/bin`, `/lib`, `/usr` (the
 root archive's sources, headers and libraries, unpacked), `/etc`, `/var`,
-`/home` and the rest. Programs get mode 0755. A file the boot drive left
-on the host is read from there as it is copied.
+`/home` and the rest. Each file and directory has the mode, owner, group
+and time it has in the running system: `/etc/shadow` 0600, `/root` 0700,
+programs 0755 (docs/c4ix-users.md); `/tmp` is 01777. A symbolic link is
+copied as a link and a FIFO as a FIFO. A file the boot drive left on the
+host is read from there as it is copied.
 
 `/boot` holds what GRUB loads: the disk's menu, `/boot/grub/grub.cfg`,
 made from `versions.txt` -- the versions chosen, or every one the

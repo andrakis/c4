@@ -123,6 +123,15 @@ description: A resource monitor: the processors, memory, disks, network
  and processes, with graphs, in a terminal.
 port: btop
 
+name: ncurses
+group: system
+summary: Terminal descriptions (terminfo)
+description: The terminfo database, /usr/share/terminfo: how to drive C4IX's
+ own terminals, xterm, the Linux console, PuTTY, screen, tmux and the VTs,
+ which programs built on ncurses read for TERM (an ssh login brings its
+ own); and a few of ncurses's test programs.
+port: ncurses
+
 name: devel
 group: development
 summary: Compilers, headers and libraries

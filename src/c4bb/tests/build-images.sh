@@ -328,7 +328,7 @@ cp src/c4ke/include/service.h $DISK/
 C4IX_MODS="boot console va host sl4b task sched vfs sys c4ke loader mmu blk ext2 net init"
 # (vm and detach: the hypervisor's, which the page has too: its "C4PC
 # hypervisor" system, libjs/hv.js; vmd is vm under another name)
-C4IX_USER="hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui b4ke cc dmesg free mount umount df cp mkfs chmod shutdown reboot install ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter threadtest vm detach ln touch sntp mkfifo"
+C4IX_USER="hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui b4ke cc dmesg free mount umount df cp mkfs chmod shutdown reboot install setup ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter threadtest vm detach ln touch sntp mkfifo"
 # userland that also links libarc (gzip and tar): the root archive's unpacker
 C4IX_ARC_USER="tar gunzip crc32 splash persist pkg"
 # c4sp arena, in cells. 8000000 was a guess with no measurement behind
@@ -630,7 +630,7 @@ done
 PORTS=$(for p in ports/*/c4-images.sh; do if [ -f "$p" ]; then dirname "$p"; fi; done)
 for p in $PORTS; do . $p/c4-images.sh c4ix; done
 for p in $(sed -n "s|^[[:space:]]*path = ports/||p" .gitmodules); do
-    [ -f ports/$p/c4-images.sh ] || rm -f $DISK/c4ix-$p.c4r $DISK/c4ix-$p-*.c4r
+    [ -f ports/$p/c4-images.sh ] || rm -f $DISK/c4ix-$p.c4r $DISK/c4ix-$p-*
 done
 
 # ... and with no C4IX under them: the bare machine, and C4DOS (c4's bare
@@ -1019,10 +1019,15 @@ say "the games' sources, for the IDE's Code tab"
 # so they are lazy files in c4ix.sizes and index.json and in no
 # manifest.json; index.json gives each a hash, by which the page keeps
 # what it has read (docs/c4ix-desktop.md, part twenty-one).
+# One with a c4/disk-sources.txt brings only the paths that names: c4pc loads
+# the whole disk into the PC's memory, and ncurses's documentation, configure
+# and Ada95 were 19 MB of it, which left C4IX 32 MB of a 512 MB PC for 64.
 rm -rf $DISK/games $DISK/ports
 for g in $GAMES $PORTS; do
     ls $DISK/c4ix-$(basename $g)*.c4r > /dev/null 2>&1 || continue
-    git -C $g ls-files 2> /dev/null | grep -v '^data/\|^\.\|/\.' |
+    only=
+    [ ! -f $g/c4/disk-sources.txt ] || only=$(grep -v '^#' $g/c4/disk-sources.txt)
+    git -C $g ls-files -- $only 2> /dev/null | grep -v '^data/\|^\.\|/\.' |
         while read -r f; do
             [ -f "$g/$f" ] && grep -Iq . "$g/$f" 2>/dev/null || continue
             mkdir -p "$DISK/$g/$(dirname "$f")"

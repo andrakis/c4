@@ -1,0 +1,13 @@
+from: ports/ncurses
+package: ncurses
+arch: ix32 ix64
+files: *
+version: 6.6.20261205
+group: system
+summary: The terminfo database, and ncurses's tests
+description: Thomas E. Dickey's ncurses: /usr/share/terminfo, how to drive
+ C4IX's own terminals (c4ix), xterm, the Linux console, PuTTY, screen, tmux
+ and the VTs, which programs built on ncurses read for TERM; and a few of
+ ncurses's own test programs, in /usr/lib/ncurses/test.
+licence: MIT-X11
+publish: yes

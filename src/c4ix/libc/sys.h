@@ -47,8 +47,22 @@ int  uclock(int which, int *out);        // 0 the date, 1 since the start: secon
 // libc4ix has no u* function for (c4ix.h's numbers)
 int  __c4ix_sys(int num, int a, int b, int c);
 // the kernel's stat record (c4ix_user.h's ST_*)
+// (ST_WTIME, ST_ATIME, ST_CTIME: its times, docs/c4ix-files.md F2;
+// ST_MTIME the order of changes)
 enum { ST_TYPE = 0, ST_SIZE = 1, ST_PROG = 2, ST_MTIME = 3, ST_INO = 4,
-       ST_NLINK = 5, ST_MODE = 6, ST_DEV = 7, ST_WORDS = 8 };
+       ST_NLINK = 5, ST_MODE = 6, ST_DEV = 7, ST_WTIME = 10, ST_ATIME = 11, ST_CTIME = 12,
+       ST_UID = 13, ST_GID = 14, ST_WORDS = 15 };
+// F3: open and mkdir with a MODE (with UMODE_GIVEN: the kernel takes the
+// task's umask off it); bare.c's ignore it
+enum { UMODE_GIVEN = 65536 };
+int  uopen3(char *path, int flags, int mode);
+int  umkdir2(char *path, int mode);
+// access(2) (SYS_ACCESS, plan-users.md U2): MODE's R 4, W 2, X 1, and 512
+// for the effective ids; 0, or -errno. bare.c's: is it there
+int  ufaccess(char *path, int mode);
+// a file's times (SYS_UTIME): TV {atime, how, mtime, how}, how 0 given,
+// 1 now, 2 left; FLAGS 1 PATH is an fd, 2 not following a link. 0, or -errno
+int  uutime(char *path, int *tv, int flags);
 char **__libc_envp();   // stdlib.c: the environment as execve passes it
 
 // the VM's opcodes, from opcodes.c (compiled without -fno-builtin)

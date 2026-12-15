@@ -1,0 +1,54 @@
+BearSSL, for C4IX
+=================
+
+This directory is part of BearSSL (https://www.bearssl.org), MIT
+(LICENSE.txt), vendored by tools/br-vendor.sh from git master at
+
+    7bea48e5e850ab4cafbe68d3765cdaba13a86d6f (2026-04-06)
+
+That is 39 commits after the 0.6 release (2018), among them fixes to
+P-256's carry propagation, private-key decoding and incoming record
+lengths. It was cloned on helios from https://www.bearssl.org/git/BearSSL
+on 2026-12-13 (the user's OK, plan-https.md section 12) and read before it
+was built.
+
+It is C4IX's TLS library (docs/c4ix-tls.md): a TLS 1.2 client with X.509
+certificate checks, under libtls's API (src/c4ix/tls/tls.c), which
+/bin/fetch and pkg use.
+
+What is here:
+- inc/ and src/: the whole library, all of which c4lc compiles at 32 and
+  64 bits. A program links only the units it reaches (tools/br-build.sh
+  links them as library members).
+- test/test_crypto.c: the known-answer tests, built as three programs
+  (brtc1-3).
+- test/test_x509.c and test/x509/: the X.509 suite (brx509).
+- test/test_speed.c: the timings (brspeed).
+
+Left out:
+- samples/, which holds sample private keys;
+- tools/ (brssl), because fetch does its client's job;
+- T0Comp.exe, the T0 compiler (the C it generated is in src/);
+- the Makefiles;
+- test_math.c, which needs GMP.
+
+FILES lists the units: "lib" for the library, "test" for the test
+programs.
+
+patches/NNNN-*.patch are applied by tools/br-vendor.sh in order, after the
+copy. Each says at its top what it changes and why. All touch only test
+programs but 0004, which fixes the library for c4lc at 64 bits:
+- 0001: test_speed without 3DES's timings (c4lc has no preprocessing
+  numbers).
+- 0002: test_crypto in three parts (c4lc's 256 KB data segment).
+- 0003: test_crypto's RSA keygen test makes three 1024-bit keys, not 43
+  up to 2048 bits, which took 90 minutes at 32 bits
+  (-D TC_KEYGEN_LAST=42 for all of them).
+- 0004: i31_moddiv.c multiplies by int64_t where it multiplied int64_t
+  by uint32_t. At 64 bits c4lc gives that product a uint32_t
+  (docs/c4lc-design.md 14.2), so every RSA i31 key came out wrong.
+
+To vendor again from a newer commit: check it out in SRC, change the commit
+above, and run
+
+    tools/br-vendor.sh SRC

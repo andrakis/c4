@@ -147,7 +147,9 @@ rws = sum(1 for y in range(0, h * 4 // 5) if sum(lit(x, y) for x in range(x0, w,
 print(w, h, cols, rws)
 PNG
 }
-printf '28000 shot %s\n28100 quit\n' $W/desktop64-1920.png > $W/gui64w-events.txt
+# (at 34 s: c4pc's picture was whole at 28.0 s exactly, 2026-12-15, and a
+# boot a quarter second longer -- plan-users' U2's checks -- missed it)
+printf '34000 shot %s\n34100 quit\n' $W/desktop64-1920.png > $W/gui64w-events.txt
 timeout 600 ./c4pc-host64w -s --mmu -m 128 --gui 1920x1080 --modes --events $W/gui64w-events.txt --texts $W/gui64w-texts.txt \
   -d $D $D/c4ix.c4r --desktop > $W/gui64w.out 2> $W/gui64w.err
 r=( $(wall_gaps $W/desktop64-1920.png 2> /dev/null) )
@@ -225,6 +227,11 @@ if command -v mke2fs > /dev/null && command -v debugfs > /dev/null; then
   rm -rf $W/e264 && mkdir -p $W/e264/src/docs
   head -c 1500000 /dev/urandom > $W/e264/src/docs/big.bin; echo hi > $W/e264/src/hi.txt
   mke2fs -q -t ext2 -b 4096 -d $W/e264/src $W/e264/disk.img 16M
+  # hi.txt (removed below) and docs/ given a block of extended attributes,
+  # as mke2fs -d gives every file on a share with ACLs (test-c4pc.sh's too)
+  head -c 200 /dev/zero | tr '\0' x > $W/e264/ea.val
+  for f in /hi.txt /docs; do debugfs -w -R "ea_set -f $W/e264/ea.val $f user.c4test" $W/e264/disk.img > /dev/null 2>&1; done
+  ea=$(debugfs -R "stat /hi.txt" $W/e264/disk.img 2> /dev/null | sed -n 's/^File ACL: \([0-9]*\).*/\1/p')
   truncate -s 24M $W/e264/new.img
   want=$(python3 -I -c "import zlib,sys; d=open(sys.argv[1],'rb').read(); print('%08x' % zlib.crc32(d))" $W/e264/src/docs/big.bin)
   printf 'mount hd0 /mnt/a\ncrc32 /mnt/a/docs/big.bin\nmkdir /mnt/a/made\ncp /mnt/a/docs/big.bin /mnt/a/made/copy.bin\nrm /mnt/a/hi.txt\nchmod 600 /mnt/a/made/copy.bin\numount /mnt/a\nmkfs hd1\nmount hd1 /mnt/b\nmkdir /mnt/b/home\necho made > /mnt/b/home/n.txt\nexit\n' > $W/e264/in.txt
@@ -233,7 +240,12 @@ if command -v mke2fs > /dev/null && command -v debugfs > /dev/null; then
   debugfs -R "dump /made/copy.bin $W/e264/copy.bin" $W/e264/disk.img 2> /dev/null
   cmp -s $W/e264/copy.bin $W/e264/src/docs/big.bin && ok "a file written to it, byte for byte (debugfs)" || bad "the file written to it"
   debugfs -R "stat /made/copy.bin" $W/e264/disk.img 2> /dev/null | grep -q "Mode:  0600" && ok "chmod kept in its inode" || bad "chmod"
-  e2fsck -fn $W/e264/disk.img > $W/e264/fsck1.txt 2>&1 && ok "e2fsck finds nothing wrong with it" || { bad "e2fsck on the written disk"; tail -4 $W/e264/fsck1.txt; }
+  e2fsck -fn $W/e264/disk.img > $W/e264/fsck1.txt 2>&1 && ok "e2fsck finds nothing wrong with it" || { bad "e2fsck on the written disk"; tail -8 $W/e264/fsck1.txt; }
+  if [ -n "$ea" ] && [ "$ea" != 0 ]; then
+    debugfs -R "testb $ea" $W/e264/disk.img 2> /dev/null | grep -q "not in use" && ok "rm: the file's block of extended attributes freed with it (block $ea)" || bad "rm left the file's block of extended attributes ($ea) in use"
+  else
+    echo "  skip  extended attributes (debugfs has no ea_set)"
+  fi
   e2fsck -fn $W/e264/new.img > $W/e264/fsck2.txt 2>&1 && debugfs -R "cat /home/n.txt" $W/e264/new.img 2> /dev/null | grep -qx made &&
     ok "a disk mkfs made, written and left mounted at shutdown: clean, its file there" || { bad "the disk mkfs made"; tail -4 $W/e264/fsck2.txt; }
 else

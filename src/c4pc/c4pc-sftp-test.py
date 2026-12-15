@@ -31,6 +31,10 @@
 #   - rm, rmdir; the directory is gone; rmdir of one not empty is refused
 #   - a password over sftp: refused on b (keys only), taken on VM 0
 #   - the server's extensions as sftp -vvv reports them (written to OUT)
+#   - dates: small.bin, put now, lists as today's (the host's UTC day); put -p
+#     of a host file dated 2001-02-03 12:34:56 lists as Feb  3  2001 (SETSTAT,
+#     utimes); /bin/sh, a lazy file of the system's, lists as the image's
+#     date (SFTP_IMGDATE, its disk's c4ix-root.tgz.date), not 1970
 import os, re, socket, subprocess, sys, threading, time, zlib
 
 ELF, OUT, PORT = sys.argv[1], sys.argv[2], int(sys.argv[3])
@@ -46,6 +50,8 @@ def publine(f, comment):
 PUB = publine(CKEY, 'c4ix-test-sftp')
 Q = os.environ.get('QEMU') or 'qemu-system-x86_64'
 BIG = int(os.environ.get('SFTP_BIG_MB', '4')) << 20
+IMGDATE = int(os.environ.get('SFTP_IMGDATE') or 0)
+OLD = 981203696        # 2001-02-03 12:34:56 UTC
 fail = 0
 times = {}
 
@@ -226,6 +232,14 @@ def sftp_pw(port, known, lines, tag='pw'):
     return r.returncode, r.stdout.decode('latin-1'), r.stderr.decode('latin-1'), n
 
 def crc_of(data): return '%08x' % (zlib.crc32(data) & 0xffffffff)
+# ls -l's date as sftp-server writes it (OpenSSH's ls_file: %b %e, then the
+# time, or the year past six months), C4IX's zone being UTC: its month and
+# day, the part that is the same either way
+def day_of(secs): return time.strftime('%b %e', time.gmtime(secs))
+def line_of(out, name):
+    for l in out.split('\n'):
+        if re.match(r'^[-dl][rwxsStT-]{9}', l) and l.rstrip().endswith(name): return l.rstrip()
+    return ''
 def crc_line(out, path):
     m = re.search(rf'^([0-9a-f]{{8}}) (\d+) {re.escape(path)}$', out or '', re.M)
     return (m.group(1), int(m.group(2))) if m else None
@@ -256,8 +270,13 @@ def machine(who, port, known, home):
           f'{who}: ls -l / names the owner and group root ({len(longs)} lines; users-groups-by-id)', f'{who}: ls -l /: {longs[:6]!r}')
 
     # a small file: mkdir, put, rename, get
+    t0 = time.time()
     rc, out, err, t = sftp(port, known, [f'-rm {d}/*', f'-rmdir {d}', f'mkdir {d}', f'cd {d}', f'put {sf} small.bin',
                                          'ls -l', 'rename small.bin moved.bin', 'ls', f'get moved.bin {sb}'], tag=f'{w}-small')
+    l = line_of(out, 'small.bin')
+    days = {day_of(t0), day_of(time.time())}
+    check(any(f' {x} ' in l for x in days) and ' 1970 ' not in l, f'{who}: ls -l dates small.bin today ({" ".join(l.split()[5:8])})',
+          f'{who}: small.bin\'s date: {l!r}, not {days}')
     check(rc == 0, f'{who}: mkdir, put 64 KB, rename, get ({t:.1f} s)', f'{who}: small file: {rc} {out[-400:]!r} {err[-400:]!r}')
     check(re.search(r'^-\S+\s+(\?|\d+)\s+root\s+root\s+65536\s.*small\.bin$', out, re.M) is not None,
           f'{who}: ls -l shows small.bin, 65536 bytes, root\'s', f'{who}: ls -l: {out[-400:]!r}')
@@ -281,6 +300,23 @@ def machine(who, port, known, home):
     got = rd(bb)
     check(rc == 0 and got == big, f'{who}: get {BIG >> 20} MB: the same bytes ({t:.1f} s, {BIG / t / 1024:.0f} KB/s)',
           f'{who}: big get: {rc} {len(got)} bytes, CRC {crc_of(got)}; {err[-300:]!r}')
+
+    # dates: put -p keeps the host file's (SETSTAT, utimes); the system's
+    # files have the image's
+    of = os.path.join(OUT, f'{w}-old.bin')
+    open(of, 'wb').write(b'old\n')
+    os.utime(of, (OLD, OLD))
+    rc, out, err, t = sftp(port, known, [f'cd {d}', f'put -p {of} old.bin', 'ls -l old.bin', 'ls -l /bin/sh'], tag=f'{w}-dates')
+    l = line_of(out, 'old.bin')
+    check(rc == 0 and re.search(r'\sFeb  3  2001\s', l) is not None, f'{who}: put -p keeps a 2001 date (ls -l: {" ".join(l.split()[5:8])})',
+          f'{who}: put -p: {rc} {l!r} {err[-300:]!r}')
+    l = line_of(out, '/bin/sh')
+    if not IMGDATE:
+        print(f'  skip  {NAME}: {who}: /bin/sh\'s date (the disk has no c4ix-root.tgz.date)', flush=True)
+    else:
+        check(f' {day_of(IMGDATE)} ' in l and ' 1970 ' not in l,
+              f'{who}: ls -l /bin/sh has the image\'s date ({" ".join(l.split()[5:8])})',
+              f'{who}: /bin/sh: {l!r}, not the image\'s {day_of(IMGDATE)} ({IMGDATE})')
 
     # modes, df, links
     rc, out, err, t = sftp(port, known, [f'cd {d}', 'chmod 600 moved.bin', 'ls -l moved.bin', 'df -h .', 'df .',
@@ -309,7 +345,7 @@ def machine(who, port, known, home):
           f'{who}: chown: {rc} {out[-300:]!r} {err[-300:]!r}')
 
     # rm, rmdir
-    rc, out, err, t = sftp(port, known, [f'cd {d}', f'-rmdir {d}', 'rm soft.bin', 'rm moved.bin', 'rm hard.bin', 'rm big.bin', 'cd /tmp',
+    rc, out, err, t = sftp(port, known, [f'cd {d}', f'-rmdir {d}', 'rm soft.bin', 'rm moved.bin', 'rm hard.bin', 'rm old.bin', 'rm big.bin', 'cd /tmp',
                                          f'rmdir {d}', 'ls /tmp'], tag=f'{w}-rm')
     check(rc == 0 and re.search(r'rmdir "?/tmp/s7"?: Failure', err) is not None, f'{who}: rmdir of a directory not empty is refused (Failure)',
           f'{who}: rmdir not empty: {rc} {err[-300:]!r}')

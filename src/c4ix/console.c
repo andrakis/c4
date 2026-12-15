@@ -328,20 +328,57 @@ static void klog_c(int c) {
     if (c == '\n') klog_mid = 0;
 }
 
-// The rate the stamps need, and the cpu line's MHz: the cycles between
-// two ticks of the machine's millisecond clock, over four of them. Gives
-// up (0) if the clock does not move in a hundred million cycles.
+// The rate the stamps need, and the cpu line's MHz: the cycles in a
+// millisecond of the machine's clock, from windows of KLOG_CAL_MS ticks
+// of it, back to back, the fastest kept. While the host takes the CPU
+// away (c4pc's disk and network threads, on a one-core Pi) the cycles
+// stop but the clock goes on, so a window can only come out slow: two
+// boots of one kernel on the Pi measured 134 and 4720 from one 4 ms
+// window. Short windows: on a core shared with two busy programs, some
+// 1 ms windows still fall wholly in c4pc's turn, where hardly a 4 ms one
+// does (helios, 2026-12-14: 225-230 MHz against 87-207). At least
+// KLOG_CAL_MIN windows, then more until the three fastest agree to 1/32,
+// or KLOG_CAL_GIVE ms of the clock have gone. A host that leaves the CPU
+// alone is done in KLOG_CAL_MIN windows; a busy one costs the boot
+// little more, since the CPU was not running anyway. Gives up (0) if the
+// clock does not move in a hundred million cycles.
+enum { KLOG_CAL_MS = 1, KLOG_CAL_MIN = 16, KLOG_CAL_GIVE = 1000 };
+int klog_cal_windows;          // the windows klog_calibrate measured
+int klog_cal_steady;           // ... and whether its three fastest agreed
+
 int klog_calibrate() {
-    int t, c0, c1, start;
-    start = __c4_cycles();
-    t = __time();
-    while (__time() == t) if (__c4_cycles() - start > 100000000) return 0;
+    int t, t0, now, c0, c1, r, best, second, third;
+    klog_cal_windows = 0;
+    klog_cal_steady = 0;
     c0 = __c4_cycles();
     t = __time();
-    while (__time() - t < 4) if (__c4_cycles() - start > 100000000) return 0;
-    c1 = __c4_cycles();
-    klog_cpms = (c1 - c0) / 4;
-    return klog_cpms;
+    now = t;
+    while (now == t && __c4_cycles() - c0 <= 100000000) now = __time();
+    if (now == t) return 0;
+    // a window starts just after a tick, and ends just after the tick
+    // KLOG_CAL_MS on, or later if the host held the CPU over it: divided
+    // by the ticks it really took, a late end only makes it slower
+    c0 = __c4_cycles();
+    t = now;
+    t0 = now;
+    best = 0;
+    second = 0;
+    third = 0;
+    while (klog_cal_windows < KLOG_CAL_MIN || (!klog_cal_steady && t - t0 < KLOG_CAL_GIVE)) {
+        while (now - t < KLOG_CAL_MS && __c4_cycles() - c0 <= 100000000) now = __time();
+        if (now - t < KLOG_CAL_MS) break;      // the clock stopped: what was measured stands
+        c1 = __c4_cycles();
+        r = (c1 - c0) / (now - t);
+        if (r > best) { third = second; second = best; best = r; }
+        else if (r > second) { third = second; second = r; }
+        else if (r > third) third = r;
+        ++klog_cal_windows;
+        klog_cal_steady = third > 0 && best - third <= best / 32;
+        c0 = c1;
+        t = now;
+    }
+    klog_cpms = best;
+    return best;
 }
 
 // The log as it stands, oldest line first, into DST (KLOG_BYTES at least);
@@ -409,10 +446,19 @@ void con_booted() { con_booting = 0; klog_boot = 0; }
 // ECHO: Busybox's passwd asking for a password). The keys are raw at the
 // host as for top, and con_ld makes them into lines (above); ESC _ T c
 // ESC \, or the task dying, gives the echo back.
+//
+// A line editor's keys: ESC _ T e ESC \ (sh.c's ed_line, at the console's
+// prompt). Raw as for top, but a Ctrl-C typed at it, which the host makes
+// the machine's interrupt whatever is open, comes back as a key (3) for
+// the line it is editing (con_intr_key, from sched_interrupt): the shell
+// waiting there has no job in front of it to stop. SYS_TTY's TTY_CONRAW
+// says whether the host gave the raw keys at all -- where it did not, the
+// shell reads the host's lines as before.
 enum { CON_RUN = 256 };
 static char con_run[CON_RUN + 1];
 static int  con_nrun;
 static int  con_rawown;         // the task that asked for it
+static int  con_keyc;           // ... with ESC _ T e: its Ctrl-C is a key
 static int  con_tst, con_tmode; // how much of ESC _ T mode ESC \ has come
 
 static void con_flush() {
@@ -431,11 +477,21 @@ static void con_raw(int on) {
     int h;
     if (on && !con_rawfd && (h = open("/dev/tty", CON_O_RDONLY | CON_O_NONBLOCK)) >= 0) con_rawfd = h + 1;
     if (!on && con_rawfd) { close(con_rawfd - 1); con_rawfd = 0; }
-    if (!on) ld_set(&con_ld, 0);
+    if (!on) { ld_set(&con_ld, 0); con_keyc = 0; }
     if (on && (t = sched_current())) con_rawown = t->id;
 }
 
 void con_task_gone(int id) { if (con_rawfd && id == con_rawown) con_raw(0); }
+
+// The console's Ctrl-C, while task ID waits at it with ESC _ T e's keys:
+// a 3 after what is read and not yet taken, which con_poll then has for
+// the reader. 1 if so; 0 and it is the interrupt it always was.
+int con_intr_key(int id) {
+    if (!con_keyc || !con_rawfd || id != con_rawown) return 0;
+    if (con_pos >= con_len) { con_pos = 0; con_len = 0; }
+    if (con_len < CON_BUF) { con_buf[con_len] = 3; ++con_len; }
+    return 1;
+}
 
 // One byte of a task's, through the ESC _ T mode ESC \ reader: what turns
 // out not to be one goes out as it came.
@@ -447,7 +503,11 @@ static void con_tbyte(int c) {
     if (con_tst == 4 && c == 27) { con_tst = 5; return; }
     if (con_tst == 5 && c == '\\') {
         con_tst = 0;
-        if (con_tmode == 'r' || con_tmode == 'n') { con_raw(1); ld_set(&con_ld, con_tmode == 'n' && con_rawfd); }
+        if (con_tmode == 'r' || con_tmode == 'n' || con_tmode == 'e') {
+            con_raw(1);
+            ld_set(&con_ld, con_tmode == 'n' && con_rawfd);
+            con_keyc = con_tmode == 'e' && con_rawfd;
+        }
         if (con_tmode == 'c') con_raw(0);
         return;
     }
@@ -1190,11 +1250,14 @@ int tty_openpt(struct task *t, int flags) {
     if (n >= 10) { path[k] = '0' + n / 10; ++k; }
     path[k] = '0' + n % 10;
     path[k + 1] = 0;
+    // (the kernel's, whoever opened /dev/ptmx: /dev/pts is root's, 0755)
+    vfs_kernel = 1;
     if (!(s = vfs_lookup(path))) {
-        if (!(s = vfs_ramfile(path))) { sched_unlock(); return -1; }
+        if (!(s = vfs_ramfile(path))) { vfs_kernel = 0; sched_unlock(); return -1; }
         s->type = VN_PTS;
         s->host = n;
     }
+    vfs_kernel = 0;
     if (s->type != VN_PTS || s->refs > 0 || !(p = (struct tty *)malloc(sizeof(struct tty)))) { sched_unlock(); return -1; }
     if (!(m = vfs_pipe())) { free((char *)p); sched_unlock(); return -1; }
     memset((char *)p, 0, sizeof(struct tty));
@@ -1346,6 +1409,7 @@ int tty_sys(struct task *t, int op, int a, int b) {
     if (!(f = fd_get(t, a))) return -1;
     p = tty_of(f->vn);
     if (op == TTY_ISTTY) return !p ? 0 : (f->vn == p->s ? 1 : 2);
+    if (op == TTY_CONRAW) return f->vn->type == VN_CONSOLE ? con_rawfd != 0 : -1;
     if (!p) return -1;
     switch (op) {
     case TTY_GETATTR:

@@ -51,6 +51,26 @@ void task_credcopy(struct task *t, struct task *p) {
     t->ngroups = p->ngroups;
     k = 0;
     while (k < CR_NGROUPS) { t->groups[k] = p->groups[k]; ++k; }
+    TF_PUT(t, TF_NODUMP, p->tflags & TF_NODUMP);   // a setuid program's children too (U2)
+}
+
+// A program loaded for T to run (exec, spawn): its file's mode bits M (-1,
+// a host's file: none), owner U and group G (loader.c, loader_xmode). U2:
+// setuid (04000) makes T's effective user id U, setgid with the group's x
+// (02010) its effective group id G; then the saved ids are the effective
+// ones, as Linux's exec leaves them. A program that changed ids so is not
+// dumpable (TF_NODUMP: no SYS_MAPFROM into it but root's) until it, or a
+// task it starts, execs one that did not.
+void task_execids(struct task *t, int m, int u, int g) {
+    struct task *c;
+    int s;
+    c = CRED(t);
+    s = 0;
+    if (m > 0 && (m & 2048) && u != c->euid) { c->euid = u; s = 1; }
+    if (m > 0 && (m & 1024) && (m & 8) && g != c->egid) { c->egid = g; s = 1; }
+    c->suid = c->euid;
+    c->sgid = c->egid;
+    TF_PUT(c, TF_NODUMP, s && (c->euid != c->ruid || c->egid != c->rgid));
 }
 
 static void task_append(struct task *t) {
@@ -88,6 +108,7 @@ struct task *task_create(char *name, int entry, int argc, int argv) {
         fd_clone(t, parent);
         t->cwd = parent->cwd;      // children start where the parent is
         t->root = parent->root;    // and in its jail (chroot)
+        t->umaskx = FDT(parent)->umaskx;   // and with its umask
         t->parent = parent->id;
         t->sid = parent->sid;      // and in its session and group (console.c, "terminals")
         t->pgid = parent->pgid;
@@ -118,6 +139,7 @@ struct task *task_vchild(struct task *p) {
     fd_clone_all(t, p);
     t->cwd = p->cwd;
     t->root = p->root;
+    t->umaskx = FDT(p)->umaskx;
     t->parent = p->id;
     t->sid = p->sid;
     t->pgid = p->pgid;
@@ -211,6 +233,7 @@ struct task *task_fork(struct task *p, int bp) {
     fd_clone_all(t, p);
     t->cwd = p->cwd;
     t->root = p->root;
+    t->umaskx = FDT(p)->umaskx;
     t->parent = p->id;
     t->sid = p->sid;
     t->pgid = p->pgid;
@@ -753,4 +776,15 @@ int task_count() {
 // sched_run() has drained every other task.
 void task_shutdown() {
     while (task_head) task_release(task_head);
+}
+
+// ---- what a task's new files get (F3, docs/c4ix-files.md) ----
+// Their owner and group: the task's effective ids (plan-users' U1, CRED:
+// a thread's are its program's)
+int task_fsuid(struct task *t) { return t ? CRED(t)->euid : 0; }
+int task_fsgid(struct task *t) { return t ? CRED(t)->egid : 0; }
+// the task's umask, its file table's (a thread's is its program's): 022 at first
+int task_umask(struct task *t) {
+    if (!t) return 18;
+    return (FDT(t)->umaskx ^ 18) & 511;
 }

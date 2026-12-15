@@ -167,10 +167,11 @@ Dec Brak`. Punctuation kinds: `Not Tilde Semi Colon Comma Lparen Rparen
 Lbrace Rbrace Rbrak Dot` (c4cc returns these as raw chars; c4lc names
 them).
 
-Escape decoding mirrors c4cc exactly, quirks included: `\n`→10,
-`\t`→8 (sic — c4cc maps tab to 8, not 9), `\r`→10 (sic), `\0`→0, any
-other escaped char is itself — **unless `-conforming` is given**, which
-swaps in the real C table (L10, §5.1). `#` skips to end of line. `//`
+Escape decoding mirrors c4cc's one-letter escapes, quirks included:
+`\n`→10, `\t`→8 (sic — c4cc maps tab to 8, not 9), `\r`→10 (sic), any
+other escaped letter is itself — **unless `-conforming` is given**, which
+swaps in the real C table (L10, §5.1). Octal (`\0`–`\377`) and hex
+(`\xHH`) escapes are C's in both modes (§14.20). `#` skips to end of line. `//`
 and `/* */` comments.
 
 ### 5.1 Deliberate divergences from c4cc (all c4cc bugs)
@@ -179,6 +180,10 @@ and `/* */` comments.
   loses count).
 - An empty char literal `''` is Num 0 (c4cc leaves stale ival).
 - A multi-char literal `'ab'` is the last char, as c4cc.
+- Octal and hex escapes are C's, with or without `-conforming` (§14.20).
+  c4cc reads `"\033["` as a NUL and then `33[`, and `'\x41'` as 49 (`'1'`,
+  the last char of `x41`). No source in the differential battery holds
+  one.
 
 - A second definition of a function in one unit, static or not, is an
   error, "redefinition of function NAME" (c4fc's says the same). c4cc
@@ -188,23 +193,23 @@ and `/* */` comments.
   definition is still fine, and so is a function another unit defines
   again (c4rlink's "duplicate definition", §13.1).
 
-Those four are unconditional. One divergence is **opt-in**, because
+Those five are unconditional. One divergence is **opt-in**, because
 turning it on by default would break the differential battery's
 premise (the same source, both compilers, byte-identical output):
 
-- `-conforming` decodes escapes the way C defines them rather than the
-  way c4cc does: `\t`→9, `\r`→13, `\a\b\f\v`→7/8/12/11, and `\xHH`
-  and `\NNN` decode at all (octal capped at three digits, hex
-  unbounded, both as C specifies). `\0` is unchanged — it is octal in
-  both tables. Without the flag the lexer behaves exactly as it always
-  did, which is what `expected/c4lc-tokens.txt` and
-  `expected/c4lc-esc-quirks.txt` pin.
+- `-conforming` decodes the one-letter escapes the way C defines them
+  rather than the way c4cc does: `\t`→9, `\r`→13, `\a\b\f\v`→7/8/12/11.
+  Without the flag they lex as c4cc's, which is what
+  `expected/c4lc-tokens.txt` and `expected/c4lc-esc-quirks.txt` pin.
+  (`\xHH` and `\NNN`, octal capped at three digits and hex unbounded as
+  C specifies, were `-conforming` only until 2026-12-14; see §14.20.)
 
-  The flag exists because emitting an ANSI escape is otherwise
-  impossible: `"\033[2J"` decodes to a NUL byte followed by `33[2J`,
-  so every program that wants one has to poke 27 in as an integer
-  (see src/tests/mandel.c, and the `enum { TAB = 9, CR = 13 };`
-  workarounds in src/c4ke/bin/vfsload.c and src/c4dos/cpp.c).
+  The flag was added because emitting an ANSI escape was otherwise
+  impossible: `"\033[2J"` decoded to a NUL byte followed by `33[2J`,
+  so every program that wanted one poked 27 in as an integer (see
+  src/tests/mandel.c). Programs that want a tab or a CR without the
+  flag still write 9 and 13: the `enum { TAB = 9, CR = 13 };` in
+  src/c4ke/bin/vfsload.c and src/c4dos/cpp.c, and C4IX's httpd.
 
 ## 6. AST (L1) — implemented
 
@@ -1111,14 +1116,33 @@ long` (960), the codes the parser makes only when `sys:wordsize` is 4.
 - **Not done:** `printf`'s `%lld` on a 32-bit host (a long long argument
   is pushed as two words, which the runtimes do not read yet); a long
   long constant expression (array sizes, `case`); a long long returned
-  through a function pointer. c4fc on a 32-bit host refuses `long long`
+  through a function pointer not declared to return one. A pointer declared
+  so has a signature type of its own (`p:newfnty`), as one returning a
+  double has, so the call passes the result's temporary as a direct call
+  does (2026-12-13: BearSSL's hash classes, docs/c4ix-tls.md). c4fc on a
+  32-bit host refuses `long long`
   instead of giving it 32 bits; its parity with c4lc is held at 64 bits,
   where long long is the word in both.
+- **Through function pointers** (2026-12-14, BearSSL's X.509 code and
+  hash classes, docs/c4ix-tls.md). Two more, both at 32 bits only:
+  - A function returning a float, a long long or a struct, used as a
+    value (`fp = f`, `fp == f`), is its address (`g:vartype`). It was
+    the function's first code word, so `fp = f` then `fp(x)` jumped to
+    address 6.
+  - A function pointer with parameters keeps their types, as one with a
+    float among them always did (`p:fnptrdecl/2`, `p:someparams?`). So a
+    call through it converts each argument as a direct call does. A long
+    long passed to an int parameter is one word, and an int passed to a
+    long long parameter is two. Before, both went as written, and every
+    argument after them was a word off. BearSSL's `br_multihash_out`
+    calls `hc->update(..., ctx->count & 127)` that way. At 64 bits
+    every parameter is a word, so nothing changes there.
 - **Test:** `src/tests/c4lc_ll.c`, golden `c4lc-ll.txt` from gcc (the same
   at 32 and 64 bits): literals and globals, every operator, unsigned
   division and compares, shifts by constants and variables, widening and
   narrowing, `++`/`--` and compound assignment, arguments and results,
-  recursion (20!), struct members, arrays, pointers, conditions. In
+  recursion (20!), struct members, arrays, pointers, conditions, and
+  calls through function pointers in both directions. In
   test-c4lc at both sizes, plain, `-O` and `-minline`, and in
   `C4FC_GEN_SWEEP` and `C4SC_BACK_DIFF`.
 
@@ -1357,8 +1381,8 @@ written there.
   type's bits. OpenTyrian's `JE_gammaCorrect_func` is the first of those,
   and its palettes faded to white. A global's initializer was already
   right: it is folded (`p:fvalinit`).
-- **Lexer quirks.** c4cc's escapes (section 5, L10) are kept unless `-conforming`
-  is given. OpenTyrian is built with it, because a `switch` on `'\n'`
+- **Lexer quirks.** c4cc's one-letter escapes (section 5, L10) are kept unless
+  `-conforming` is given. OpenTyrian is built with it, because a `switch` on `'\n'`
   and `10` was a duplicate case.
 - Tests: `c4lc_m12lc.c`. It covers the `for` forms, struct values in
   every position above, recursion, compound literals (one in a loop, made
@@ -1841,7 +1865,12 @@ found two things, one at each size.
 Not changed: c4's `int` at 64 bits is gcc's `long` too, and against
 `unsigned` it gives `unsigned` (14.2's documented deviation), so `(long
 long)x ^ u` with `u` a `uint32_t` is cut to 32 bits where gcc keeps 64.
-Neither KEM writes it.
+Neither KEM writes it. BearSSL's `i31_moddiv.c` does (`qa -= qa * (r &
+2)`, `qa` an `int64_t`, `r` a `uint32_t`: a negative `qa` came back as its
+low 32 bits), and every RSA i31 key at 64 bits was wrong until its patch
+0004 (`third_party/bearssl/patches`, docs/c4ix-tls.md) cast the factor.
+A real fix would give `long long` at 64 bits a code of its own that wins
+against `unsigned`, as `__c4_int32` has one.
 
 Tests (test-c4lc): `c4lc_i32.c` (wraparound, `++`/`--`, compound
 assignment, globals, members and pointers; conversions from wider values,
@@ -1853,6 +1882,39 @@ sizes), plain, `-O` and `-minline`, on c4m and c4m32. And Dropbear's dbkat
 (test-dropbear), whose sntrup761 and ML-KEM-768 keys, ciphertexts and
 secrets, and a changed ciphertext's rejection, are gcc's at 32 and 64
 bits.
+
+### 14.20 Octal and hex escapes without `-conforming` (2026-12-14)
+
+C4IX's `cc` never passes `-conforming`, and without it `\xHH` and `\NNN`
+did not decode: `"\033[48;5;"` was a NUL byte and then `33[48;5;`, and
+`'\x1b'` was `'b'`. Nothing said so. raycast's colours were the case that
+showed it: built on C4IX itself, every SGR was an empty string and only
+`145m 102m ...` reached the terminal (c4pc 16702fff wrote ESC as 27 in
+raycast.c instead). musl's regex `\e` (`regcomp.c`'s `"\033"`, built into
+libc without the flag) and Wolfenstein 3D's line-input cursor (`"\x80"`,
+id_us.c) had the same bug unnoticed.
+
+Now both decode as C's in both modes: octal is one to three digits
+(`"\0012"` is 1 and then `'2'`; `"\08"` is a NUL and then `'8'`), hex runs
+to the first byte that is not a hex digit, and `\X` is taken as `\x`, as
+`-conforming` always did. Only the one-letter escapes (`\t`→8, `\r`→10,
+`\a`→`a` ...) keep c4cc's table without the flag, so the differential
+battery's premise holds for them; no battery source has an octal or hex
+escape (and `\0` alone is 0 either way). c4fc's lexer (lex.f `ESCAPE`)
+changed in step.
+
+Nothing depended on the old meaning. Every octal or hex escape outside
+comments in the tree's C (src, games, ports, libjs/guest) is in a source
+built with `-conforming` (the games' and ports' main compiles, Busybox,
+Dropbear, libc's crypt), built by gcc (src/c4pc/pc), or one of the two
+bugs above; c4lc's and c4fc's own tests pinned the old reading
+(`c4lc-esc-quirks.txt`) and nothing else did.
+
+Tests: `c4lc_octhex.c` (test-c4lc), gcc's answers with and without
+`-conforming`, plain and `-O`, from c4lc interpreted and compiled at 64
+bits and from `c4sc-host32`; the same file joins the lexer sweeps of
+test-c4sc-lex and test-c4fc, so all three lexers agree on it.
+`expected/c4lc-esc-quirks.txt` now shows the octal and hex decoded.
 
 ## 15. Source maps: `-g` (track S, S0-S2, 2026-10-24)
 

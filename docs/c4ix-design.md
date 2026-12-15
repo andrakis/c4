@@ -665,7 +665,12 @@ with nothing shown). On one CPU, a spinner at -3 beside one at 0 gets
     each task gets only a copy of the data. c4lc's `-fpic` reaches every
     datum as `IMM off; PSH; IMM __c4_dbase; LI; ADD`. `__c4_dbase` is a
     word the loader gives the library, and the scheduler points it at
-    the incoming task's data at every switch (`loader_switch`).
+    the incoming task's data at every switch (`loader_switch`). The cache
+    knows a library by its file -- its vnode's number, change and size
+    (since 2026-12-14, `shlib_find`): one copied over is read again for
+    the next task, which takes the old one's `__c4_dbase` slot, while the
+    tasks running the old code keep it. Before, a new library took a
+    reboot.
   - *Measured* on libc (18,088 code words, 1,236 bytes of data): per
     task, libc costs 1.2 KB instead of about 73 KB.
     - A first `libctest` run costs 3.42M cycles, against 3.35M with a
@@ -949,6 +954,30 @@ with nothing shown). On one CPU, a spinner at -3 beside one at 0 gets
     most, then `ELOOP`), on the RAM and on a disk (ext2's own links).
     `SYS_SYMLINK` 284, `SYS_LSTAT` 285, `SYS_REALPATH` 286, and
     `SYS_READLINK` for any link. docs/c4ix-files.md has the rest.
+  - *File times* (2026-12-13, F2): a vnode's `wsec`, `asec` and `csec`,
+    seconds since 1970 (`ST_WTIME`, `ST_ATIME`, `ST_CTIME`), beside
+    `mtime`, which stays the order of changes b4ke and persist need;
+    `SYS_UTIME` 287, and `SYS_CLOCK` 2 to set the date; `sntp` sets it
+    from the network. docs/c4ix-files.md. `SYS_CLOCK` 3 (2026-12-14)
+    gives the image's date, which stat reports for a file with no time
+    of its own, such as the system's lazy files.
+  - *Modes and owners* (2026-12-13, F3): a task's umask (`SYS_UMASK` 288),
+    a mode for what `SYS_OPEN` and `SYS_MKDIR` make, `fchmod`, a vnode's
+    `uid` and `gid` (a disk's inode's, all 32 bits) and `SYS_CHOWN` 289;
+    stored and said by stat (`ST_UID`, `ST_GID`), checked by nothing until
+    plan-users' U. docs/c4ix-files.md.
+  - *Descriptors and the `*at` calls* (2026-12-13, F4): `SYS_FDPATH` 290,
+    an fd's path, under libc's `openat`, `fstatat`, `unlinkat` and the rest,
+    and `fstatvfs`; `O_CLOEXEC` on open, and `dup3`'s and `pipe2`'s flags.
+  - */dev* (2026-12-13, F5): `/dev/zero`, `/dev/full`, `/dev/stdout`,
+    `/dev/stderr` and `/dev/fd/N` (a task's fd opened again).
+  - *FIFOs* (2026-12-13, F6): `VN_FIFO`, a name whose opens share a pipe;
+    on a disk an ext2 FIFO; `SYS_MKNOD` 291, `mkfifo`.
+  - *Locks* (2026-12-13, F7): fcntl's record locks and flock's, advisory,
+    in one list (vfs.c), through `SYS_FCNTL`; EDEADLK for a two-way wait.
+  - */proc/N* (2026-12-13, F8): a directory a process, made as /proc is
+    looked in, with stat, status and cmdline in Linux's forms and exe, cwd
+    and fd/ links; /proc/self. Busybox's ps, pidof, pgrep and pkill read it.
   - *`SYS_FTRUNCATE(fd, len)`*, and libc's `truncate` over it; and real
     `O_APPEND` and `O_EXCL` in `sys_open`, where libc used to read a file
     in and write it back to append.
@@ -1890,8 +1919,20 @@ with the line being typed kept. Ctrl-C there drops the line, echoed as
 is edited across its rows. The pty is raw only while a line is read;
 its termios goes back before the line runs, so programs get the pty as
 before, and a line typed while one runs is echoed by the pty and run
-next. The desktop's Terminal edits its lines itself (`term.c`), and a
-console still has the host's line, Backspace alone.
+next. Tab completes the word before the cursor (since 2026-12-14): in a
+command's place a builtin or a file in PATH's directories, elsewhere a
+file in the word's directory. One match is put in whole, with a space
+after a file and `/` after a directory; several, as much as they share,
+and a second Tab lists them under the line. Since 2026-12-14 the console
+of a C4I_TTY host is edited the same way: while a line is read the shell
+asks for the host's raw keys with `ESC _ T e ESC \` (top's `ESC _ T r
+ESC \`, but a Ctrl-C typed at the idle prompt, which the host makes the
+machine's interrupt, comes back to the shell as a key: console.c's
+`con_intr_key`), and gives them back with `ESC _ T c ESC \` before the
+line runs. SYS_TTY's `TTY_CONRAW` says whether the host gave them; a
+host that did not, or a kernel from before, has its own line read as
+before, Backspace alone. The desktop's Terminal edits its lines itself
+(`term.c`).
 
 ### The hostname (2026-12-07)
 

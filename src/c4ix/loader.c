@@ -27,7 +27,9 @@
 // (loader_switch). The first task to load such a library leaves its
 // relocated code in a cache, with the file as the template every later
 // task's data copy is made from, so the second task loads a library
-// without reading or relocating its code. A library built without
+// without reading or relocating its code -- while the file is the one
+// it was read from: a library copied over since is read again for the
+// next task (shlib_find), and no reboot is needed. A library built without
 // -fpic is loaded whole, code and all, for every task. Library
 // constructors run before the program's, deepest library first.
 //
@@ -45,6 +47,10 @@ enum { C4R_BUF_MAX = 16777216,    // a 16 MB image limit: Duke Nukem 3D is over 
 // image at all. Complaints about those are noise, not diagnosis.
 int loader_quiet;
 int loader_err;
+// the program c4r_load read first, the one asked for (U2): its mode bits,
+// owner and group for setuid at exec, -1 for a host file
+int loader_xmode, loader_xuid, loader_xgid;
+static int loader_xmain;
 
 // One image, read and relocated, with its file still at hand (from the
 // 'D' marker on: the code is read where it goes): the symbol patches and the symbol table are read out of it in place.
@@ -65,6 +71,7 @@ struct c4r_mod {
     int shared;                   // its code is the cache's: neither relink nor free it
     int *slot;                    // pic: the word that holds the task's data base
     int buflen;                   // bytes in buf: the file after its code
+    int fino, fmtime, fsize;      // a library: the file it was read from (mod_fileid)
 };
 
 // -fpic libraries, loaded once: the first task's mod, kept, by path
@@ -181,21 +188,40 @@ static int mod_read(char *path, struct c4r_mod *m) {
     int entry, codelen, datalen, patchlen, symlen, conslen, deslen, memsz;
     int i, ptype, paddr, pvalu;
     struct vnode *vn;
+    int isprog, werr;
 
     memset((char *)m, 0, sizeof(struct c4r_mod));
     buf = 0;
     fd = -1;
+    isprog = loader_xmain;
+    loader_xmain = 0;
     // A RAM file by this path wins over the host. The comment below once
     // said the two could not name the same file, but a host is free to
     // answer a path it does not have -- c4bb's disk tries the bare file
     // name when the full path misses -- so "/tmp/hello.c4r", compiled a
     // moment ago, ran the disk's own hello.c4r instead.
     vn = vfs_lookup(path);
+    werr = vfs_walkerr();
     if (vn && vn->type != VN_RAMFILE) vn = 0;
     // / on a disk: the boot drive's name for a program is /bin's
     if (!vn && vfs_rootdev >= 0 && loader_alias(path, alias)) {
         vn = vfs_lookup(alias);
         if (vn && vn->type != VN_RAMFILE) vn = 0;
+    }
+    // The program itself (not a library): the task may run it, an x bit
+    // for it (U2: vfs_may; root, any x bit, or a C4R program), and a
+    // directory on the way it could not search is EACCES too, not a host
+    // file's name. Its mode, owner and group for setuid (task_execids): a
+    // disk mounted nosuid's have no setuid or setgid; a host's are none.
+    if (isprog) {
+        loader_xmode = 0 - 1; loader_xuid = 0; loader_xgid = 0;
+        if ((!vn && werr == 13) || (vn && !vfs_may(vn, ACC_X))) { loader_err = SPAWN_ACCES; return 0; }
+        if (vn) {
+            // (no mode of its own: no setuid, and its bytes left unread)
+            loader_xmode = !vn->mode ? 0 : vn->e2 && vfs_nosuid(vn->e2) ? vn_perm(vn) & 1023 : vn_perm(vn);
+            loader_xuid = vn->uid;
+            loader_xgid = vn->gid;
+        }
     }
     if (!vn && (fd = open(path, 0)) >= 0) {
         // The host says nothing of a file's size, so it is read twice:
@@ -443,20 +469,71 @@ static int str_eq(char *a, char *b) {
     return *a == *b;
 }
 
-// Load every library the modules need, breadth first, each once.
-// Returns the module count, or 0 having said why.
-// the cached -fpic library with this run-time path, or 0
-static struct shlib *shlib_find(char *path) {
-    struct shlib *s;
-    s = shlibs;
-    while (s) { if (str_eq(s->path, path)) return s; s = s->next; }
+// The file PATH names now, as a cached library is known by, into ID: its
+// vnode's number (one per file, never reused), its place in the order of
+// changes (vfs_touch) and its size. A path no RAM file answers -- a
+// host's file -- is -1: taken as it is, as before.
+static void mod_fileid(char *path, int *id) {
+    struct vnode *vn;
+    vn = vfs_lookup(path);
+    if (vn && vn->type == VN_RAMFILE) { id[0] = vn->ino; id[1] = vn->mtime; id[2] = vn->size; }
+    else { id[0] = -1; id[1] = 0; id[2] = 0; }
+}
+
+// The cached -fpic library with this run-time path and file ID, or 0.
+// One whose file has changed since it was read (a new libc4ix copied
+// over /lib's, by scp or cp) is taken out of the cache and handed back
+// in STALE: the next task reads the file again, and the tasks already
+// running it run on in its code, which stays where it is -- nothing
+// counts them, so it is never freed. Before, a new library took a
+// reboot: the old code went on being given to every program, and a new
+// /bin/sh that needs a function only the new library has did not load
+// ("needs 'uptyattr', which none of its libraries has").
+// A library taken out of the cache stays on shold, until a file loads
+// by its path again and takes its slot (below): a slot is a word of the
+// CPU-local window under SMP, 40 in all, and junk copied over a library
+// and then the library put back would otherwise cost one each time.
+static struct shlib *shold;
+
+static struct shlib *shlib_take(struct shlib **list, char *path) {
+    struct shlib *s, *prev;
+    prev = 0;
+    s = *list;
+    while (s) {
+        if (str_eq(s->path, path)) {
+            if (prev) prev->next = s->next;
+            else *list = s->next;
+            s->next = 0;
+            return s;
+        }
+        prev = s;
+        s = s->next;
+    }
     return 0;
 }
 
+static struct shlib *shlib_find(char *path, int *id, struct shlib **stale) {
+    struct shlib *s;
+    s = shlibs;
+    while (s && !str_eq(s->path, path)) s = s->next;
+    if (s && s->mod->fino == id[0] && s->mod->fmtime == id[1] && s->mod->fsize == id[2]) return s;
+    if (s) {
+        s = shlib_take(&shlibs, path);
+        s->next = shold;
+        shold = s;
+    }
+    // the newest one taken out by this path, for its slot
+    *stale = shlib_take(&shold, path);
+    return 0;
+}
+
+// Load every library the modules need, breadth first, each once.
+// Returns the module count, or 0 having said why.
 static int load_libraries(char *path, struct c4r_mod *mods) {
     int n, k, i, j, have;
+    int id[3];
     char *p, *lib;
-    struct shlib *sh;
+    struct shlib *sh, *stale;
     n = 1;
     k = 0;
     while (k < n) {
@@ -479,7 +556,9 @@ static int load_libraries(char *path, struct c4r_mod *mods) {
                     j = 0;
                     while (lib[j]) ++j;
                     while (j > 0 && lib[j - 1] != '/') --j;
-                    if ((sh = shlib_find(lib))) {
+                    mod_fileid(lib, id);
+                    stale = 0;
+                    if ((sh = shlib_find(lib, id, &stale))) {
                         // shared code already loaded: only the data is new
                         memcpy((char *)(mods + n), (char *)sh->mod, sizeof(struct c4r_mod));
                         (mods + n)->shared = 1;
@@ -487,8 +566,21 @@ static int load_libraries(char *path, struct c4r_mod *mods) {
                         have = 1;
                     } else {
                         loader_quiet = loader_quiet + 1;
-                        have = mod_read(lib, mods + n) || (loader_err != SPAWN_NOMEM && mod_read(lib + j, mods + n));
+                        have = mod_read(lib, mods + n);
+                        if (have) { (mods + n)->fino = id[0]; (mods + n)->fmtime = id[1]; (mods + n)->fsize = id[2]; }
+                        else if (loader_err != SPAWN_NOMEM && mod_read(lib + j, mods + n)) {
+                            (mods + n)->fino = -1;        // the host's, by its bare name
+                            have = 1;
+                        }
                         loader_quiet = loader_quiet - 1;
+                        // a new file where a cached one was: its slot -- the
+                        // word the scheduler points at each task's copy of the
+                        // data -- is the old one's, which the tasks still
+                        // running the old code have set as theirs at every
+                        // switch too, as tasks sharing one library do. Not
+                        // loaded, or not -fpic: the old one waits on for the next
+                        if (have && stale && (mods + n)->pic) (mods + n)->slot = stale->mod->slot;
+                        else if (stale) { stale->next = shold; shold = stale; }
                     }
                     if (!have) {
                         // (out of memory for it: said already)
@@ -645,7 +737,8 @@ int c4r_load(char *path, struct c4r_image *img) {
     if (!(mods = (struct c4r_mod *)malloc((LIB_MAX + 1) * sizeof(struct c4r_mod))))
         return loader_nomem(path, (LIB_MAX + 1) * sizeof(struct c4r_mod));
     memset((char *)mods, 0, (LIB_MAX + 1) * sizeof(struct c4r_mod));
-    if (!mod_read(path, mods)) { free(mods); return 0; }
+    loader_xmain = 1;
+    if (!mod_read(path, mods)) { loader_xmain = 0; free(mods); return 0; }
     (mods + 0)->path = path;
     n = load_libraries(path, mods);
     if (n == 0 || !link_modules(path, mods, n)) {
@@ -792,7 +885,7 @@ struct task *task_spawn_priv(char *path, int argc, int argv, int privs) {
     struct c4r_image img;
     struct task *t;
     char *name;
-    int i, uva;
+    int i, uva, xm, xu, xg;
 
     // /proc/self/exe: the spawner's own image (sys_exe)
     if ((name = sys_exe(path))) path = name;
@@ -801,6 +894,7 @@ struct task *task_spawn_priv(char *path, int argc, int argv, int privs) {
     i = c4r_load(path, &img);
     loader_uva = uva;
     if (!i) return 0;
+    xm = loader_xmode; xu = loader_xuid; xg = loader_xgid;
     // The task is named for the program, not the path it was found by:
     // ps says "spin" whether the shell ran /bin/spin or a host image.
     name = path;
@@ -830,6 +924,7 @@ struct task *task_spawn_priv(char *path, int argc, int argv, int privs) {
     t->img_bytes = img.bytes;
     t->exe = (int)sys_abspath(path);   // for /proc/self/exe (sys_exe)
     t->privs = privs;
+    task_execids(t, xm, xu, xg);       // a setuid program's owner (U2)
     TF_PUT(t, TF_USER, privs == PRIV_USER);
     // Under the MMU: argv in its own memory (init's is the kernel's), what
     // was loaded for it mapped for it, and a page to start in

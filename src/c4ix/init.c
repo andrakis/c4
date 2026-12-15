@@ -343,7 +343,7 @@ int init_main(int argc, int argv) {
     char *vav[3];
     char *cmds[4];
     char *home, *root;
-    int i, desktop, notop, shargc, ncmd, k, vrc, hd;
+    int i, desktop, notop, shargc, ncmd, k, vrc, hd, ntpms;
 
     av = (char **)argv;
     i = 1;
@@ -466,6 +466,15 @@ int init_main(int argc, int argv) {
             // not a zombie of init's for as long as the machine runs
             if (!(rct = task_spawn(vav[0], 2, (int)vav))) kprintf("init: cannot run /etc/rc\n");
             else rct->parent = 0 - 1;
+        }
+        // the date from the network (sntp -b; docs/c4ix-files.md, F2) on a
+        // machine with a network and no date of its own, in the background
+        // and waited for by nobody; sntp asks /etc/ntp.conf's server
+        if (net_up && !k_wall(&ntpms) && !sched_halting && (rcv = vfs_lookup("/bin/sntp")) && rcv->type != VN_DIR) {
+            vav[0] = "/bin/sntp";
+            vav[1] = "-b";
+            vav[2] = 0;
+            if ((rct = task_spawn(vav[0], 2, (int)vav))) rct->parent = 0 - 1;
         }
         // shut down while the boot went on (the power button): no shell
         if (sched_halting) return 0;

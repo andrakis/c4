@@ -140,11 +140,13 @@
 ;; _Bool, past them in the band: a byte, and whatever is stored in one
 ;; becomes 0 or 1 (c4lc-gen's g:convert!/2)
 (define p:BOOL 1025152)
-;; a pointer to a function with a float or double in its signature: a word
-;; as every function pointer is, but a type of its own, past them, 64 apart:
-;; its entry in p:fnsigs is (TYPE RETURN PARAMS), for what a call through it
-;; makes of its arguments and of what comes back (c4lc-gen's g:fnret). Any
-;; other function pointer stays an int.
+;; a pointer to a function with a float or double in its signature, or on a
+;; 32-bit target one returning a long long or taking any parameter (a long
+;; long is two words there): a word as every function pointer is, but a
+;; type of its own, past them, 64 apart: its entry in p:fnsigs is
+;; (TYPE RETURN PARAMS), for what a call through it makes of its arguments
+;; and of what comes back (c4lc-gen's g:fnret). Any other function pointer
+;; stays an int.
 (define p:FN0 1025216)
 ;; int32_t on a 64-bit target (c4lc-design 14.19): a signed integer of
 ;; exactly 32 bits, kept in a word sign-extended -- every load extends
@@ -1831,8 +1833,12 @@
 		;; says so (p:newfnty), the call reads the bits as one, or passes the
 		;; pointer a double on a 32-bit target returns through, and converts
 		;; its arguments as a prototype's would. So `0.0` for a float, two
-		;; words where one is wanted, does not move the rest.
-		(define rt (if (if (= p:lastty p:FLOAT) true (= p:lastty p:DOUBLE)) p:lastty p:INT))
+		;; words where one is wanted, does not move the rest. A long long
+		;; that comes back (two words, at 32 bits only: at 64 the parser
+		;; never makes p:LL) does as a double does, through the caller's
+		;; temporary -- BearSSL's hash classes' state() (docs/c4ix-tls.md)
+		(define rt (if (if (= p:lastty p:FLOAT) true (if (= p:lastty p:DOUBLE) true
+			(if (= p:lastty p:LL) true (= p:lastty p:ULL)))) p:lastty p:INT))
 		(p:advance)
 		(p:advance)
 		(define stars (p:fnstars 0))
@@ -1859,9 +1865,16 @@
 (define p:fnptrdecl/2 (lambda (n size stars rt)
 	(begin
 		(if (= (p:kind) 'Lparen) nil (p:die "parameter list of a function pointer expected"))
-		(define hasfp (p:fpparams? p:toks 0))
-		;; only then parsed: a struct first named in a list is not given an
-		;; id here, nor in c4fc, which takes no floats
+		;; parsed when a float or a double is in the list, and on a 32-bit
+		;; target whenever there is a parameter at all: there a long long is
+		;; two words, and a call through the pointer pushed `f(ll)` as two
+		;; where an int parameter takes one, and `f(1)` as one where a long
+		;; long takes two -- BearSSL's hash classes' update() and set_state(),
+		;; called by br_multihash_out (docs/c4ix-tls.md). A struct first
+		;; named in a parsed list is given an id here; c4fc, which takes no
+		;; floats or long longs, skips the list
+		(define hasfp (if (p:fpparams? p:toks 0) true
+			(if (= p:WORD 4) (p:someparams? p:toks) false)))
 		(define pts
 			(if hasfp
 				(begin
@@ -1872,6 +1885,13 @@
 		(set! p:fnty (+ stars
 			(if (if hasfp true (not (= rt p:INT))) (p:newfnty rt pts) p:INT)))
 		(list n size))))
+;; a parameter in the list at this '(': not `()` and not `(void)`
+(define p:someparams? (lambda (toks)
+	(begin
+		(define k (head (head (tail toks))))
+		(if (= k 'Rparen) false
+		(if (= k 'Void) (not (= (head (head (tail (tail toks)))) 'Rparen))
+		true)))))
 ;; a float or a double in the parameter list at this '('
 (define p:fpparams? (lambda (toks d)
 	(begin

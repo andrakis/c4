@@ -11,6 +11,8 @@
 //   unixtest child ARGS   what it execs: prints ARGS and $GREETING, exits 10 + argc
 //   unixtest sleep MS     sleeps, then exits 3
 //   unixtest fd N         says whether descriptor N is open
+//   unixtest statvfs PATH statvfs and fstatvfs of PATH, and whether they agree (F4)
+//   unixtest lockprobe PATH  takes a write lock on PATH, and says what was in the way (F7)
 //
 // Busybox's NOMMU code is the model for the vfork cases: the parent
 // flushes stdio first; the child calls only execve, _exit and the plain
@@ -28,6 +30,8 @@
 #include <sys/time.h>
 #include <signal.h>
 #include <poll.h>
+#include <sys/statvfs.h>
+#include <sys/file.h>
 
 int ukill(int pid, int sig);       // libc4ix's, in libc.c4s; kill() is M7d's
 int ucloexec(int fd, int on);      // fcntl(F_SETFD) is M7d's
@@ -104,7 +108,7 @@ static void test_lseek() {
 
 static void test_stat() {
     struct stat a, b, d, pr;
-    int fd, m1, p[2];
+    int fd, m1, n1, p[2];
     fd = open("/tmp/ut", O_RDWR);
     fstat(fd, &a);
     stat("/tmp/ut", &b);
@@ -113,11 +117,13 @@ static void test_stat() {
     printf("stat: size %d mode %o nlink %d same file %d, /tmp %o dir %d, program %o\n", a.st_size, a.st_mode, a.st_nlink,
            a.st_ino == b.st_ino && a.st_dev == b.st_dev && a.st_ino != d.st_ino, d.st_mode, S_ISDIR(d.st_mode) != 0, pr.st_mode);
     m1 = a.st_mtime;
+    n1 = a.st_mtim.tv_nsec;
     write(fd, "y", 1);
     fstat(fd, &a);
     pipe(p);
     fstat(p[1], &b);
-    printf("stat: a write moves mtime %d, a pipe is a fifo %d, uid %d gid %d, nothing there %d %s\n", a.st_mtime > m1,
+    printf("stat: a write moves mtime %d, a pipe is a fifo %d, uid %d gid %d, nothing there %d %s\n",
+           a.st_mtime > m1 || (a.st_mtime == m1 && a.st_mtim.tv_nsec > n1),
            S_ISFIFO(b.st_mode) != 0, a.st_uid, a.st_gid, stat("/tmp/none", &b), errno == ENOENT ? "ENOENT" : "?");
     close(p[0]); close(p[1]);
     close(fd);
@@ -303,6 +309,149 @@ static void test_symlink() {
     unlink("/tmp/us/abs"); unlink("/tmp/us/chain"); unlink("/tmp/us/dang"); unlink("/tmp/us/nothing");
     unlink("/tmp/us/loop1"); unlink("/tmp/us/loop2"); unlink("/tmp/us/f");
     unlink("/tmp/us/dir/in"); unlink("/tmp/us/dir"); unlink("/tmp/us");
+}
+
+// modes and owners (F3, docs/c4ix-files.md), stored and said: the task's
+// umask, taken off a created file's and directory's mode; fchmod; fchown,
+// and chown leaving the owner (-1)
+static void test_modes() {
+    struct stat a;
+    int fd, old, m1, m2, m3, u1, g1, u2, g2;
+    old = umask(63);                     // 077
+    fd = open("/tmp/um", O_RDWR | O_CREAT | O_TRUNC, 438);
+    fstat(fd, &a); m1 = a.st_mode & 4095;
+    fchmod(fd, 416);                     // 0640
+    fstat(fd, &a); m2 = a.st_mode & 4095;
+    fchown(fd, 3, 4);
+    fstat(fd, &a); u1 = a.st_uid; g1 = a.st_gid;
+    close(fd);
+    chown("/tmp/um", -1, 9);
+    stat("/tmp/um", &a); u2 = a.st_uid; g2 = a.st_gid;
+    mkdir("/tmp/umd", 511);
+    stat("/tmp/umd", &a); m3 = a.st_mode & 4095;
+    printf("modes: umask %o, open %o, fchmod %o, fchown %d %d, chown -1 9: %d %d, mkdir %o, umask then %o\n",
+           old, m1, m2, u1, g1, u2, g2, m3, umask(old));
+    unlink("/tmp/um"); unlink("/tmp/umd");
+}
+
+// the *at calls from a directory's fd, O_CLOEXEC, dup3 and pipe2 (F4,
+// docs/c4ix-files.md)
+static void test_at() {
+    struct stat a;
+    char buf[64];
+    int d, fd, r1, r2, r3, r4, r5, r6, r7, p[2], c;
+    mkdir("/tmp/ua", 493);
+    mkdir("/tmp/ua/sub", 493);
+    d = open("/tmp/ua", O_RDONLY | O_DIRECTORY);
+    fd = openat(d, "f", O_WRONLY | O_CREAT, 420);
+    write(fd, "at", 2);
+    close(fd);
+    r1 = fstatat(d, "f", &a, 0) == 0 && a.st_size == 2;
+    r2 = mkdirat(d, "m", 493) == 0 && stat("/tmp/ua/m", &a) == 0;
+    r3 = renameat(d, "f", d, "sub/g") == 0 && stat("/tmp/ua/sub/g", &a) == 0;
+    r4 = linkat(d, "sub/g", d, "h", 0) == 0 && stat("/tmp/ua/h", &a) == 0 && a.st_nlink == 2;
+    r5 = symlinkat("h", d, "l") == 0 && readlinkat(d, "l", buf, 63) == 1;
+    r6 = faccessat(d, "h", 0, 0) == 0 && fchmodat(d, "h", 384, 0) == 0 && stat("/tmp/ua/h", &a) == 0 && (a.st_mode & 4095) == 384;
+    r7 = unlinkat(d, "m", AT_REMOVEDIR) == 0 && unlinkat(d, "l", 0) == 0 && stat("/tmp/ua/m", &a) < 0;
+    printf("at: openat and fstatat %d, mkdirat %d, renameat %d, linkat %d, symlinkat and readlinkat %d, faccessat and fchmodat %d, unlinkat %d\n",
+           r1, r2, r3, r4, r5, r6, r7);
+    fd = open("/tmp/ua/h", O_RDONLY | O_CLOEXEC);
+    c = (fcntl(fd, F_GETFD) & FD_CLOEXEC) != 0;
+    r1 = dup3(fd, 20, O_CLOEXEC) == 20 && (fcntl(20, F_GETFD) & FD_CLOEXEC);
+    r2 = dup3(fd, fd, 0) < 0 && errno == EINVAL;
+    r3 = pipe2(p, O_NONBLOCK | O_CLOEXEC) == 0 && read(p[0], buf, 1) < 0 && errno == EAGAIN && (fcntl(p[1], F_GETFD) & FD_CLOEXEC);
+    printf("cloexec: open %d, dup3 %d, dup3 of an fd onto itself EINVAL %d, pipe2 non-blocking and cloexec %d\n", c, r1 != 0, r2, r3 != 0);
+    close(fd); close(20); close(p[0]); close(p[1]); close(d);
+    unlink("/tmp/ua/h"); unlink("/tmp/ua/sub/g"); unlink("/tmp/ua/sub"); unlink("/tmp/ua");
+}
+
+// /dev's others (F5): /dev/zero, /dev/full, /dev/stdout and /dev/fd/N
+static void test_dev() {
+    char b[8], *s;
+    int fd, r1, r2, e;
+    fd = open("/dev/zero", O_RDWR);
+    memset(b, 1, 8);
+    r1 = read(fd, b, 8) == 8 && !b[0] && !b[7] && write(fd, "x", 1) == 1;
+    close(fd);
+    fd = open("/dev/full", O_RDWR);
+    memset(b, 1, 8);
+    r2 = write(fd, "x", 1) < 0 && errno == ENOSPC && read(fd, b, 4) == 4 && !b[3];
+    close(fd);
+    fflush(stdout);
+    fd = open("/dev/stdout", O_WRONLY);
+    s = "dev: /dev/stdout writes here\n";
+    write(fd, s, strlen(s));
+    close(fd);
+    fd = open("/dev/fd/1", O_WRONLY);
+    s = "dev: and so does /dev/fd/1\n";
+    write(fd, s, strlen(s));
+    close(fd);
+    e = open("/dev/fd/40", O_RDONLY) < 0;
+    printf("dev: /dev/zero %d, /dev/full ENOSPC %d, /dev/fd/40 not open %d\n", r1, r2, e);
+}
+
+// FIFOs (F6): made; a writer that would not wait has no reader (ENXIO); a
+// reader that does not wait, then a writer, and the bytes through; stat
+static void test_fifo() {
+    struct stat a;
+    char b[8];
+    int r, w, e, n, isf;
+    r = mkfifo("/tmp/uf", 420);
+    w = open("/tmp/uf", O_WRONLY | O_NONBLOCK); e = errno;
+    printf("fifo: made %d, a writer with no reader %d %s", r, w, w < 0 && e == ENXIO ? "ENXIO" : "?");
+    r = open("/tmp/uf", O_RDONLY | O_NONBLOCK);
+    w = open("/tmp/uf", O_WRONLY);
+    write(w, "piped", 5);
+    close(w);
+    memset(b, 0, 8);
+    n = read(r, b, 7);
+    close(r);
+    isf = stat("/tmp/uf", &a) == 0 && S_ISFIFO(a.st_mode);
+    printf(", through it %d %s, a fifo %d\n", n, b, isf);
+    unlink("/tmp/uf");
+}
+
+// record locks between two processes (F7): the parent's write lock in a
+// child's way, then not once the parent lets it go
+static void test_locks() {
+    struct flock fl;
+    char *av[4];
+    int fd, pid, st;
+    fd = open("/tmp/ul", O_RDWR | O_CREAT | O_TRUNC, 420);
+    write(fd, "lockme", 6);
+    fl.l_type = F_WRLCK; fl.l_whence = SEEK_SET; fl.l_start = 0; fl.l_len = 0; fl.l_pid = 0;
+    printf("locks: the parent's write lock %d\n", fcntl(fd, F_SETLK, &fl));
+    av[0] = "unixtest"; av[1] = "lockprobe"; av[2] = "/tmp/ul"; av[3] = 0;
+    fflush(stdout);
+    if (!(pid = vfork())) { execve(self, av, env_hello); _exit(127); }
+    waitpid(pid, &st, 0);
+    fl.l_type = F_UNLCK;
+    fcntl(fd, F_SETLK, &fl);
+    fflush(stdout);
+    if (!(pid = vfork())) { execve(self, av, env_hello); _exit(127); }
+    waitpid(pid, &st, 0);
+    close(fd);
+    unlink("/tmp/ul");
+}
+
+// /proc/N (F8): /proc/self is the caller; its stat's pid, its cmdline,
+// its exe, and fd/0 a link
+static void test_procpid() {
+    char b[256], me[16];
+    int n, fd, self, statpid, cmd, exe, fd0;
+    sprintf(me, "%d", getpid());
+    n = readlink("/proc/self", b, 255);
+    b[n > 0 ? n : 0] = 0;
+    self = !strcmp(b, me);
+    statpid = 0;
+    if ((fd = open("/proc/self/stat", O_RDONLY)) >= 0) { n = read(fd, b, 255); b[n > 0 ? n : 0] = 0; close(fd); statpid = atoi(b) == getpid() && strstr(b, "(") != 0; }
+    cmd = 0;
+    if ((fd = open("/proc/self/cmdline", O_RDONLY)) >= 0) { n = read(fd, b, 255); close(fd); cmd = n > 8 && !strcmp(b, "unixtest"); }
+    n = readlink("/proc/self/exe", b, 255);
+    b[n > 0 ? n : 0] = 0;
+    exe = strstr(b, "unixtest") != 0;
+    fd0 = readlink("/proc/self/fd/0", b, 255) > 0;
+    printf("proc: /proc/self is me %d, its stat's pid %d, its cmdline %d, its exe %d, fd/0 a link %d\n", self, statpid, cmd, exe, fd0);
 }
 
 static void test_truncate() {
@@ -556,8 +705,38 @@ static void test_poll_eintr() {
     close(p[1]);
 }
 
+// unixtest statvfs PATH (F4): statvfs and fstatvfs of PATH, and whether they agree
+static int statvfs_main(char *path) {
+    struct statvfs sv1, sv2;
+    int fd;
+    fd = open(path, O_RDONLY);
+    if (statvfs(path, &sv1) < 0 || fd < 0 || fstatvfs(fd, &sv2) < 0) { printf("statvfs %s: failed, errno %d\n", path, errno); return 1; }
+    printf("statvfs %s: blocks %d free %d, fstatvfs the same %d\n", path, (int)sv1.f_blocks, (int)sv1.f_bfree,
+           sv1.f_blocks == sv2.f_blocks && sv1.f_bsize == sv2.f_bsize && sv1.f_fsid == sv2.f_fsid);
+    return 0;
+}
+
+// unixtest lockprobe PATH (F7): a write lock on all of PATH, F_SETLK; what
+// F_GETLK finds in the way (its parent's); and flock, a lock of another kind
+static int lockprobe(char *path) {
+    struct flock fl;
+    int fd, r, e, held, fr;
+    fd = open(path, O_RDWR);
+    fl.l_type = F_WRLCK; fl.l_whence = SEEK_SET; fl.l_start = 0; fl.l_len = 0; fl.l_pid = 0;
+    r = fcntl(fd, F_SETLK, &fl); e = errno;
+    fl.l_type = F_WRLCK; fl.l_whence = SEEK_SET; fl.l_start = 0; fl.l_len = 0;
+    fcntl(fd, F_GETLK, &fl);
+    held = fl.l_type == F_WRLCK && fl.l_pid == getppid();
+    fr = flock(fd, LOCK_EX | LOCK_NB);
+    if (r < 0) printf("lockprobe: setlk %s, the parent's lock seen %d, flock %d\n", e == EAGAIN ? "EAGAIN" : "?", held, fr);
+    else printf("lockprobe: setlk %d, none in the way %d, flock %d\n", r, fl.l_type == F_UNLCK, fr);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     int ok;
+    if (argc >= 3 && !strcmp(argv[1], "lockprobe")) return lockprobe(argv[2]);
+    if (argc >= 3 && !strcmp(argv[1], "statvfs")) return statvfs_main(argv[2]);
     if (argc >= 2 && !strcmp(argv[1], "child")) return child_main(argc, argv);
     if (argc >= 3 && !strcmp(argv[1], "sleep")) { usleep(atoi(argv[2]) * 1000); return 3; }
     if (argc >= 3 && !strcmp(argv[1], "fd")) {
@@ -572,6 +751,12 @@ int main(int argc, char **argv) {
     test_link();
     test_rename();
     test_symlink();
+    test_modes();
+    test_at();
+    test_dev();
+    test_fifo();
+    test_locks();
+    test_procpid();
     test_truncate();
     test_waitpid();
     test_vfork();

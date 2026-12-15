@@ -106,6 +106,8 @@ enum {
     SYS_WRITE = 200, SYS_READ = 201, SYS_OPEN = 202, SYS_CLOSE = 203,
     SYS_EXIT = 204, SYS_YIELD = 205, SYS_SPAWN = 206, SYS_WAIT = 207,
     SYS_SBRK = 208, SYS_GETPID = 209,
+    // SYS_DUP2's args[2] and SYS_PIPE's args[1] (F4: dup3, pipe2):
+    // C4IX_O_CLOEXEC, and for a pipe C4IX_O_NONBLOCK, on what they make
     SYS_DUP = 210, SYS_DUP2 = 211, SYS_PIPE = 212,
     SYS_CYCLES = 213, SYS_TASKINFO = 214,
     SYS_CHDIR = 215, SYS_MKDIR = 216, SYS_GETCWD = 217, SYS_READDIR = 218,
@@ -137,6 +139,8 @@ enum {
     // disks (vfs.c, ext2.c; docs/c4ix-ext2.md): mount and unmount an ext2
     // filesystem, make one, its counts, every change written, a mode
     SYS_MOUNT = 248, SYS_UMOUNT = 249, SYS_MKFS = 250, SYS_STATFS = 251, SYS_SYNC = 252,
+    // a file's permission bits (all twelve): args[0] a path, or an fd where
+    // args[2] is 1 (fchmod); args[1] the mode
     SYS_CHMOD = 253,
     // the machine off, or restarted (sched.c, sched_halt; shutdown.c)
     SYS_SHUTDOWN = 254,
@@ -177,6 +181,13 @@ enum {
     // wait while a word holds a value, and wake those waiting on it
     // (sys.c sys_futex, docs/c4ix-threads.md)
     SYS_FUTEX = 268,
+    // F7 (docs/c4ix-files.md): record locks, args[1] F_GETLK 5, F_SETLK 6,
+    // F_SETLKW 7 with args[2] five words {type (F_RDLCK 0, F_WRLCK 1, F_UNLCK
+    // 2), 0, start, length (0: to the end), pid}, the start from the file's
+    // beginning (libc works out SEEK_CUR and SEEK_END); and FL_FLOCK 100,
+    // flock's: args[2] LOCK_SH 1, LOCK_EX 2, LOCK_UN 8, LOCK_NB 4. -errno:
+    // EAGAIN (held), EDEADLK, EBADF, EINVAL. SETLKW and a flock without NB
+    // wait for the lock, a nap at a time (vfs.c, "locks").
     // fcntl's few (sys.c), Linux's numbers: args[1] F_GETFL 3, F_SETFL 4
     // (O_NONBLOCK and O_APPEND, on the description), F_GETFD 1, F_SETFD 2
     // (FD_CLOEXEC 1: SYS_CLOEXEC's byte), F_DUPFD 0 (the lowest free fd
@@ -224,7 +235,11 @@ enum {
     SYS_GETRANDOM = 278,
     // the date or the time since the start (sys.c sys_clock): args[0] 0
     // CLOCK_REALTIME, 1 CLOCK_MONOTONIC, into args[1] a word of seconds and
-    // one of nanoseconds; -1 with no date (no world window)
+    // one of nanoseconds; -1 with no date (no world window). args[0] 2
+    // sets the date from args[1]'s two words (clock_settime, date -s, sntp:
+    // docs/c4ix-files.md, F2); 0, or -1. args[0] 3 sets the image's date
+    // to args[1]'s first word (vfs.c vfs_setimgdate; vfsload at boot): once,
+    // by root, at most a day past the date; 0, or -1
     SYS_CLOCK = 279,
     // A terminal's size, kept on a pipe as a tty keeps it (the desktop's
     // Terminal sets it on its pipes; ioctl TIOCGWINSZ reads it). args[0]
@@ -254,6 +269,29 @@ enum {
     // it names, into args[1], at most args[2] bytes with the 0; its length,
     // or -errno (ENOENT, ELOOP, ENOTDIR, ENAMETOOLONG, ERANGE)
     SYS_REALPATH = 286,
+    // a file's times (vfs.c vfs_utime; docs/c4ix-files.md, F2): args[0] a
+    // path, or an fd when args[2] has 1; args[1] four words, the access
+    // time and how to take it, then the modification time and how: UT_SET
+    // the seconds given, UT_NOW the date now, UT_OMIT left as it is;
+    // args[2] 2 a symbolic link at the end not followed. 0, or -errno
+    SYS_UTIME = 287,
+    // modes and owners (F3, docs/c4ix-files.md; stored and said, not yet
+    // enforced: plan-users' U). The task's umask: args[0] the new one (its
+    // low 9 bits), or -1 to leave it; the old one
+    SYS_UMASK = 288,
+    // a file's owner and group: args[0] a path, or an fd where args[3] has
+    // 1; args[1] the uid, args[2] the gid, -1 leaving one as it is; args[3]
+    // 2 a symbolic link at the end not followed. 0, or -errno
+    SYS_CHOWN = 289,
+    // the path from the task's "/" of what fd args[0] is open on (F4: the
+    // *at calls' directory, fstatvfs; vfs_vnpath) into args[1], at most
+    // args[2] bytes with the 0: its length, or -errno (EBADF; ENOENT for a
+    // pipe, a socket, or a file since removed)
+    SYS_FDPATH = 290,
+    // a FIFO made (F6, mkfifo and mknod): args[0] its path, args[1] its mode,
+    // S_IFIFO (4096) and the permission bits (the umask taken off); any other
+    // kind of node is EPERM (/dev is the kernel's). 0, or -errno
+    SYS_MKNOD = 291,
     // who the task is (sys.c sys_cred, plan-users.md U1): args[0] a CR_*
     // operation. CR_ID: id args[1] (0 real, 1 effective, 2 saved user id,
     // 3-5 the same of the group); CR_GET: the six into args[1]; CR_SETRESUID,
@@ -264,8 +302,15 @@ enum {
     // (EPERM), -22 a bad argument (EINVAL). U starts at 300, leaving room for
     // plan-basics' calls (284-291)
     SYS_CRED = 300,
-    SYS_TOP = 301          // one past the last: sched_trap's range check
+    // may the task get at a file (vfs.c vfs_access, plan-users.md U2):
+    // args[0] a path, args[1] what it wants, ACC_R, ACC_W, ACC_X or-ed (0:
+    // only that it is there), args[2] ACC_EFFECTIVE to ask as the effective
+    // ids, not the real ones (access's, which a setuid program asks with).
+    // 0, or -errno (EACCES, ENOENT ...)
+    SYS_ACCESS = 301,
+    SYS_TOP = 302          // one past the last: sched_trap's range check
 };
+enum { ACC_X = 1, ACC_W = 2, ACC_R = 4, ACC_EFFECTIVE = 512 };
 enum { CR_ID = 0, CR_GET = 1, CR_SETRESUID = 2, CR_SETRESGID = 3, CR_GETGROUPS = 4, CR_SETGROUPS = 5,
        CR_NGROUPS = 32 };
 // SYS_TTY's operations. On an fd: whether it is a pty's slave (1) or
@@ -276,16 +321,20 @@ enum { CR_ID = 0, CR_GET = 1, CR_SETRESUID = 2, CR_SETRESGID = 3, CR_GETGROUPS =
 // foreground group, read or set (tcsetpgrp); its session; its input
 // (TCIFLUSH 0), output (1) or both (2) dropped. Sessions: setsid; setpgid
 // (args[1] the task, 0 the caller; args[2] the group, 0 its own id); a
-// task's group and session (args[1], 0 the caller)
+// task's group and session (args[1], 0 the caller). The console's keys
+// (args[1] an fd on it): 1 raw at the host, which ESC _ T r, n or e ESC \
+// asked for, 0 its lines; -1 not the console
 enum { TTY_ISTTY = 0, TTY_GETATTR = 1, TTY_SETATTR = 2, TTY_GETWINSZ = 3, TTY_SETWINSZ = 4,
        TTY_PTN = 5, TTY_LOCK = 6, TTY_SCTTY = 7, TTY_NOTTY = 8, TTY_GETPGRP = 9, TTY_SETPGRP = 10,
-       TTY_GETSID = 11, TTY_FLUSH = 12, TTY_SETSID = 13, TTY_SETPGID = 14, TTY_PGID = 15, TTY_SID = 16 };
+       TTY_GETSID = 11, TTY_FLUSH = 12, TTY_SETSID = 13, TTY_SETPGID = 14, TTY_PGID = 15, TTY_SID = 16,
+       TTY_CONRAW = 17 };
 // termios as SYS_TTY passes it, a word each: libc's struct termios, its
 // c_cc[32] last
 enum { TW_IFLAG = 0, TW_OFLAG = 1, TW_CFLAG = 2, TW_LFLAG = 3, TW_ISPEED = 4, TW_OSPEED = 5,
        TW_CC = 6, TW_WORDS = 38 };
 enum { GETRANDOM_MAX = 4096 };
 int k_wall(int *ms);               // the date: seconds since 1970 UTC, 0 with none (sys.c)
+int k_setwall(int s, int ms);      // ... set to S and MS (SYS_CLOCK 2: clock_settime, sntp)
 int rng_read(char *buf, int len);  // LEN random bytes (sys.c): /dev/urandom, SYS_GETRANDOM
 int rng_source();                  // 2 a cryptographic source, 1 a weak one, 0 none (/proc/random)
 // SYS_POLL's events, Linux's numbers; POLL_MAX entries at most
@@ -316,8 +365,22 @@ enum {
     // the size whole, in two words of 32 bits, low then high: a disk's
     // file past 2 GB (C4IX_LFS); ask for ST_WORDS to have them
     ST_SIZE_LO = 8, ST_SIZE_HI = 9,
-    ST_WORDS = 10
+    // its times, in seconds since 1970 UTC (F2, docs/c4ix-files.md): the
+    // last change to its bytes, the last read, the last change to it at
+    // all (its name, mode, times); 0 where none is known (a host's file,
+    // or a machine with no date). ST_MTIME is the order of changes still
+    ST_WTIME = 10, ST_ATIME = 11, ST_CTIME = 12,
+    // its owner and group (F3): a disk's inode's, all 32 bits; 0 (root) else
+    ST_UID = 13, ST_GID = 14,
+    ST_WORDS = 15
 };
+// SYS_OPEN's args[2] and SYS_MKDIR's args[1]: a mode for what is made,
+// with this bit to say there is one (the task's umask taken off it); 0, as
+// programs from before F3 pass, makes it as it was (a RAM file's mode made
+// up by stat, a disk's 0644 or 0755)
+enum { C4IX_MODE_GIVEN = 65536 };
+// SYS_UTIME's words: how each time is taken
+enum { UT_SET = 0, UT_NOW = 1, UT_OMIT = 2 };
 // SYS_WAITPID: options, and the two words it writes (exit code, signal)
 enum { C4IX_WNOHANG = 1 };
 // taskinfo fills, in order: id, parent, state, privs, nsyscalls,
@@ -341,10 +404,14 @@ int  sys_nap(int ms);                    // ... asleep MS ms, and the syscall ag
 int  sys_write(int fd, char *buf, int len);
 int  sys_read(int fd, char *buf, int len);
 int  sys_open(char *path, int flags);
+int  sys_open2(char *path, int flags, int mode);   // ... MODE for what O_CREAT makes (F3), -1 none
+char *sys_exe(char *path);               // /proc/self/exe, /proc/N/exe: the image's path, else 0
+int  task_mem(struct task *t);           // the bytes it holds (sched.c)
 int  sys_close(int fd);
 int  sys_dup(int fd);
 int  sys_dup2(int oldfd, int newfd);
 int  sys_pipe(int *fds);                 // fds[0] read end, fds[1] write end
+int  sys_pipe2(int *fds, int flags);     // ... C4IX_O_NONBLOCK, C4IX_O_CLOEXEC (F4)
 int  sys_taskinfo(int index, int *out);  // 1 if that slot exists
 int  sys_chdir(char *path);
 int  sys_mkdir(char *path);
@@ -389,7 +456,16 @@ enum {
     VN_PTMX = 11, VN_PTM = 12, VN_PTS = 13,
     // a symbolic link: data and size its target, a path (vfs_symlink;
     // docs/c4ix-files.md). Walks follow it (vfs_walk3)
-    VN_SYMLINK = 14
+    VN_SYMLINK = 14,
+    // /dev's others (F5, docs/c4ix-files.md): /dev/zero, reads zeros and
+    // takes writes; /dev/full, reads zeros and refuses writes (ENOSPC);
+    // /dev/stdin, /dev/stdout and /dev/stderr, the task's fd host (0, 1, 2)
+    // opened again (sys.c sys_open, which does /dev/fd/N so too)
+    VN_ZERO = 15, VN_FULL = 16, VN_FDREF = 17,
+    // a named pipe (F6): a name in a directory, on the RAM or a disk; target
+    // the pipe its opens share while any is open (vfs_fifo_open), whose own
+    // target points back
+    VN_FIFO = 18
 };
 // 64: the root archive carries the repo's own tree, whose longest file
 // name is 26 characters (24 truncated them). Userland buffers that
@@ -409,7 +485,9 @@ enum {
     // libc's values (libc.h), so its open() passes them straight through.
     C4IX_O_APPEND = 4096, C4IX_O_EXCL = 8192,
     // a terminal opened is not made the caller's controlling one (libc's too)
-    C4IX_O_NOCTTY = 16384
+    C4IX_O_NOCTTY = 16384,
+    // the fd made is closed at exec (F4: Linux's number; SYS_CLOEXEC's byte)
+    C4IX_O_CLOEXEC = 524288
 };
 
 // File positions and sizes (docs/c4ix-lfs.md): 64 bits where C4IX_LFS is
@@ -493,7 +571,17 @@ struct vnode {
     // own (a disk's, or chmod's); 0: the default, which stat makes up
     int mode;
     int winsz;                  // PIPE: a terminal's size, rows << 16 | columns (SYS_WINSZ); 0 none
+    // its times, seconds since 1970 UTC, 0 unknown (stat's ST_WTIME, ST_ATIME,
+    // ST_CTIME): its bytes changed, it was read from the start, it changed at all
+    int wsec, asec, csec;
+    int uid, gid;               // its owner and group (F3; chown, a disk's inode's)
+    int fifow;                  // a FIFO's pipe: a writer has opened it (its readers wait till then)
+    // /proc's per-process entries (F8, vfs.c "/proc/N"): what it is (PX_*),
+    // with host the process's id (and rpos an fd/N's N); 0 anything else
+    int procx;
 };
+enum { PX_PIDDIR = 1, PX_FDDIR = 2, PX_STAT = 3, PX_STATUS = 4, PX_CMDLINE = 5,
+       PX_EXE = 6, PX_CWD = 7, PX_FD = 8, PX_SELF = 9 };
 
 struct file {
     struct vnode *vn;
@@ -524,6 +612,49 @@ int          vfs_symlink(char *target, char *path);
 int          vfs_readlink(char *path, char *buf, int len);
 int          vfs_lstat(char *path, int *out, int n);
 int          vfs_realpath(char *path, char *buf, int len);
+int          vfs_vnpath(struct vnode *vn, char *buf, int len);   // ... of VN (SYS_FDPATH)
+// the times of the file PATH names, or VN's (SYS_UTIME: TV's four words).
+// 0, or -errno
+int          vfs_utime(struct vnode *vn, char *path, int *tv, int nofollow);
+// The owner and group a task's new files get (F3): its effective ids,
+// CRED(t)'s euid and egid (plan-users' U1); and its umask (task.c)
+int task_fsuid(struct task *t);
+int task_fsgid(struct task *t);
+int task_umask(struct task *t);
+// F3: a file made with MODE (the umask off already); a directory so; VN's
+// mode (fchmod); the owner and group of VN or PATH (-1 leaves one): 0 or -errno
+struct vnode *vfs_ramfile_mode(char *path, int mode);
+// F6: a FIFO made at PATH with MODE's permission bits (0, or -errno); one
+// opened by task T (an fd, -1, -6 ENXIO, or sys_nap's while a writer waits
+// for a reader)
+int          vfs_mkfifo(char *path, int mode);
+// F7: a record lock (fcntl's: W five words) or flock's (OP) on F's file;
+// what task T holds on VN let go (its close)
+int          vfs_lock(struct task *t, struct file *f, int cmd, int *w);
+int          vfs_flock(struct task *t, struct file *f, int op);
+void         vfs_unlock_task(struct task *t, struct vnode *vn);
+int          vfs_fifo_open(struct task *t, struct vnode *fv, int flags);
+struct vnode *vfs_mkdir_mode(char *path, int mode);
+int          vfs_chmod_vn(struct vnode *vn, int mode);
+int          vfs_chown(struct vnode *vn, char *path, int uid, int gid, int nofollow);
+// Permissions (plan-users.md U2, docs/c4ix-users.md): VN's twelve mode
+// bits as stat says them; may the running task have WANT of VN (ACC_R,
+// ACC_W, ACC_X), as its effective ids; may it change VN's times or mode
+// (its owner, or root); PATH's access(2) with the real ids (ACC_EFFECTIVE
+// in WANT: the effective), 0 or -errno; why the last walk failed (a VE_*,
+// 13 EACCES where a directory could not be searched or written)
+int          vn_perm(struct vnode *vn);
+int          vfs_may(struct vnode *vn, int want);
+extern int   vfs_kernel;   // set: the walk is the kernel's own, as root's
+int          vfs_owns(struct vnode *vn);
+int          vfs_access(char *path, int want);
+int          vfs_walkerr();
+// a disk mounted with nosuid (SYS_MOUNT's args[2] 2): its setuid and setgid
+// bits do nothing at exec. 1 for FS's
+int          vfs_nosuid(struct e2fs *fs);
+// PATH's entry may be opened with FLAGS (SYS_OPEN's) by the running task: 0,
+// or -13 (EACCES)
+int          vfs_open_ok(struct vnode *vn, int flags);
 // PATH moved to NEWPATH on its filesystem, what is there replaced; a NEWPATH
 // with no '/' is a name in PATH's directory. 0, or -errno (EXDEV: another)
 int          vfs_rename(char *path, char *newpath);
@@ -688,9 +819,12 @@ int  ext2_mkdir(struct e2fs *fs, int dir, char *name, int mode);
 int  ext2_unlink(struct e2fs *fs, int dir, char *name);
 int  ext2_link(struct e2fs *fs, int dir, char *name, int ino);
 int  ext2_symlink(struct e2fs *fs, int dir, char *name, char *target, int len);   // its inode, or 0
+int  ext2_mkfifo(struct e2fs *fs, int dir, char *name, int mode);                   // ... and so a FIFO (F6)
 int  ext2_rename(struct e2fs *fs, int olddir, char *oldname, int newdir, char *newname);
 int  ext2_chmod(struct e2fs *fs, int ino, int mode);
-int  ext2_stat(struct e2fs *fs, int ino, int *out);   // mode, size, links, uid, gid, mtime
+int  ext2_stat(struct e2fs *fs, int ino, int *out);   // mode, size, links, uid, gid, mtime, atime, ctime
+int  ext2_utime(struct e2fs *fs, int ino, int atime, int mtime);   // -1 leaves one as it is
+int  ext2_chown(struct e2fs *fs, int ino, int uid, int gid);       // ... and so does this
 void ext2_statfs(struct e2fs *fs, int *out);          // block size, blocks, free, inodes, free, read-only
 char *ext2_label(struct e2fs *fs);
 int  ext2_dev(struct e2fs *fs);
@@ -724,6 +858,7 @@ void con_logopen();        // /var/log/kernel exists now: the console is logged 
 void con_booted();         // boot is over: tasks' console output is no longer logged
 void con_write_task(char *buf, int len);  // a task's bytes to the console
 void con_task_gone(int id);   // task id has died: the raw keys it asked for go back
+int  con_intr_key(int id);    // a Ctrl-C as a key, for task id's line editor (ESC _ T e); 1 if it took it
 // Pseudo-terminals (console.c, "terminals"; docs/c4ix-ssh.md)
 int  tty_openpt(struct task *t, int flags);              // /dev/ptmx: a pair, the master's fd
 int  tty_openslave(struct task *t, struct vnode *vn, int flags);   // /dev/pts/N
@@ -753,10 +888,14 @@ extern int klog_verbose;
 extern int klog_boot;
 extern int klog_cpms;          // cycles in a machine millisecond, once klog_calibrate has measured
 int klog_calibrate();
+extern int klog_cal_windows;   // the windows it measured, the fastest kept
+extern int klog_cal_steady;    // ... and whether its three fastest agreed
 int klog_copy(char *dst);      // the log into DST, KLOG_MAX bytes at least; its length
 enum { KLOG_MAX = 65536 };
 int con_is_booting();          // init has not started the shell yet
 extern int vfs_nlazy, vfs_lazybytes;   // what the boot left on the host (SYS_LAZYFILE)
+extern int vfs_imgdate;                // the image's date: stat's for a file with no time of its own
+int vfs_setimgdate(int euid, int s);   // ... set (SYS_CLOCK 3): once, by root; 0, or -1
 void boot_report();            // the machine, into the kernel log (boot.c)
 void boot_done();              // the boot is over: how long it took (boot.c)
 extern int boot_lastid;        // the last task the boot made: its tasks' exits are logged
@@ -901,6 +1040,9 @@ struct task {
                                //   each, so 64 fds cost a task 576 bytes, not 1024
     struct vnode *cwd;         // working directory, inherited on spawn
     struct vnode *root;        // its "/" (chroot), inherited as cwd is; 0: the system's
+    // its umask (SYS_UMASK, F3) XOR 022: 0, a new task's with no parent's,
+    // is 022; inherited as cwd is, kept across exec (task_umask)
+    int  umaskx;
     int  lockdepth;            // preemption-mask depth, saved across switches
     int  parent;               // task id that spawned this one
     // Cycles (sched.c, "accounting"): what the task ran itself, outside
@@ -1005,6 +1147,7 @@ struct task {
     // to start with; 0 none, which for the group is its own id
     int  sid;
     int  pgid;
+    int  lkwait;               // the lock owner this task waits for (F7: vfs_lock's EDEADLK), 0 none
     // Who it is (sys.c sys_cred, plan-users.md U1): its real, effective and
     // saved user and group ids, and its supplementary groups. 0, root, with
     // root's group, for every task the kernel makes; a child's are its
@@ -1036,7 +1179,8 @@ enum {
     TF_PINSOFT = 256,          // ... CPU 0 by default, not asked for: its children do not inherit it
     TF_PARKED = 512,           // a game Alt+Tab put in the background: not run (sys.c, "The display")
     TF_THREAD = 1024,          // a thread: vfparent is its group's leader, whose memory and descriptors it uses
-    TF_NOCLDWAIT = 2048        // SIGCHLD ignored (SYS_NOCLDWAIT): its children leave no zombies
+    TF_NOCLDWAIT = 2048,       // SIGCHLD ignored (SYS_NOCLDWAIT): its children leave no zombies
+    TF_NODUMP = 4096           // a setuid or setgid program's, until it execs again: no SYS_MAPFROM into it but root's
 };
 #define TF_SET(t, b) ((t)->tflags = (t)->tflags | (b))
 #define TF_CLR(t, b) ((t)->tflags = (t)->tflags & ~(b))
@@ -1105,6 +1249,9 @@ struct task *task_vchild(struct task *p);
 struct task *task_fork(struct task *p, int bp);
 struct task *task_thread(struct task *p, int start, int arg);
 void         task_credcopy(struct task *t, struct task *p);   // T's ids and groups P's (plan-users.md U1)
+// setuid and setgid at exec (plan-users.md U2): the program's mode bits
+// (-1 none), owner and group
+void         task_execids(struct task *t, int m, int u, int g);
 void         task_unlink(struct task *t);
 void         task_release(struct task *t);
 void         task_reap();      // free tasks released while they ran
@@ -1215,7 +1362,13 @@ enum { CK_PRIV_NONE = 0, CK_PRIV_USER = 1, CK_PRIV_KERNEL = 2 };
 
 extern int loader_quiet;   // suppress "not an image" while probing paths
 extern int loader_err;     // why c4r_load last failed, SYS_SPAWN's answer:
-enum { SPAWN_NOENT = -1, SPAWN_NOMEM = -2, SPAWN_BAD = -3 };   // as include/c4ix_user.h
+// ... and SPAWN_ACCES, it is there and the task may not run it (no x bit
+// for it, plan-users.md U2)
+enum { SPAWN_NOENT = -1, SPAWN_NOMEM = -2, SPAWN_BAD = -3, SPAWN_ACCES = -4 };   // as include/c4ix_user.h
+// what the last program c4r_load read is, for setuid and setgid at exec
+// (U2): its mode bits (-1: a host file, which has none that count), owner
+// and group
+extern int loader_xmode, loader_xuid, loader_xgid;
 
 int  ck_dispatch(int num, int *args);
 void ck_task_free(struct task *t);   // release compat state on reap

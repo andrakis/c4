@@ -114,15 +114,31 @@ static int path_errno(char *path) {
 }
 
 int open(char *path, int flags, ...) {
-    int fd, st[4];
+    int fd, st[4], mode;
     struct stat s;
+    va_list ap;
+    va_list walk;
+    // O_CREAT's mode, the third argument: the kernel takes the umask off
+    // it (F3), and a file it makes has it
+    mode = 0;
+    if (flags & O_CREAT) {
+        va_start(ap, flags);
+        walk = ap;
+        mode = va_arg(walk, int);
+        va_end(ap);
+        mode = (mode & 4095) | UMODE_GIVEN;
+    }
     if (NO_PATH(path)) return fail(ENOENT);
     if ((flags & O_DIRECTORY) && stat(path, &s) == 0 && !S_ISDIR(s.st_mode)) return fail(ENOTDIR);
     // O_NOFOLLOW: a symbolic link at the end is not opened through
     if ((flags & O_NOFOLLOW) && ulstat2(path, st, 1) == 0 && st[0] == 4) return fail(ELOOP);
-    fd = uopen(path, flags & (O_ACCMODE | O_CREAT | O_TRUNC | O_NONBLOCK | O_APPEND | O_EXCL | O_NOCTTY));
+    fd = uopen3(path, flags & (O_ACCMODE | O_CREAT | O_TRUNC | O_NONBLOCK | O_APPEND | O_EXCL | O_NOCTTY | O_CLOEXEC), mode);
     if (fd >= 0) return fd;
+    // the kernel's own errno: EACCES (plan-users.md U2), ENXIO
+    if (fd < -1) return fail(0 - fd);
     if ((flags & O_EXCL) && (flags & O_CREAT) && ulstat2(path, st, 1) == 0) return fail(EEXIST);
+    // a FIFO with no reader, opened to write without waiting (F6)
+    if ((flags & O_NONBLOCK) && (flags & O_ACCMODE) != O_RDONLY && stat(path, &s) == 0 && S_ISFIFO(s.st_mode)) return fail(ENXIO);
     if (ustat(path, st) == 0) return fail(EACCES);
     return fail(path_errno(path));
 }
@@ -157,12 +173,12 @@ int lseek(int fd, int off, int whence) {
     return fail(st[ST_TYPE] == 2 ? EINVAL : ESPIPE);
 }
 
+// the kernel says why (ENOENT, EEXIST, EACCES, EXDEV ...); its -1 is EPERM:
+// not a file, or not the caller's to link (U2's protected hard links)
 int link(char *path, char *newpath) {
-    int st[4];
-    if (ulink(path, newpath) == 0) return 0;
-    if (ustat(path, st) < 0) return fail(ENOENT);
-    if (st[0] == 1) return fail(EPERM);
-    return fail(ustat(newpath, st) == 0 ? EEXIST : ENOENT);
+    int r;
+    if ((r = ulink(path, newpath)) == 0) return 0;
+    return fail(r < -1 ? 0 - r : EPERM);
 }
 
 int ftruncate(int fd, int len) {
@@ -181,9 +197,10 @@ int truncate(char *path, int len) {
 // ---- processes ----
 
 int execve(char *path, char **argv, char **envp) {
-    int st[4];
-    uexecve(path, argv, envp);
-    // it returns only when it failed
+    int st[4], r;
+    r = uexecve(path, argv, envp);
+    // it returns only when it failed: EACCES, no x bit for the caller (U2)
+    if (r < -1) return fail(0 - r);
     return fail(ustat(path, st) == 0 ? ENOEXEC : ENOENT);
 }
 
@@ -224,7 +241,17 @@ int dup2(int fd, int to) {
     return r;
 }
 int pipe(int *fds) { return upipe(fds) < 0 ? fail(EMFILE) : 0; }
-int unlink(char *path) { return uunlink(path) < 0 ? fail(ENOENT) : 0; }
+// the kernel's errno (ENOENT, EACCES, EBUSY ...); its -1 is EPERM (U2: a
+// sticky directory's entry of someone else's) where the entry is there
+static int unlink_err(char *path, int r) {
+    int st[4];
+    if (r < -1) return fail(0 - r);
+    return fail(ulstat2(path, st, 1) == 0 ? EPERM : ENOENT);
+}
+int unlink(char *path) {
+    int r;
+    return (r = uunlink(path)) < 0 ? unlink_err(path, r) : 0;
+}
 int remove(char *path) { return unlink(path); }
 // tmpnam(s): a name no file has yet, in the current directory as DOS
 // compilers gave one, so that renaming the file into place is a rename and
@@ -241,14 +268,23 @@ char *tmpnam(char *s) {
     }
     return 0;
 }
-int rmdir(char *path) { return uunlink(path) < 0 ? fail(ENOTEMPTY) : 0; }
+int rmdir(char *path) {
+    int r;
+    return (r = uunlink(path)) < 0 ? unlink_err(path, r) : 0;
+}
 int mkdir(char *path, int mode) {
-    int st[4];
+    int st[4], r;
     if (NO_PATH(path)) return fail(ENOENT);
     if (ustat(path, st) == 0) return fail(EEXIST);
-    return umkdir(path) < 0 ? fail(ENOENT) : 0;
+    if ((r = umkdir2(path, (mode & 4095) | UMODE_GIVEN)) >= 0) return 0;
+    return fail(r < -1 ? 0 - r : path_errno(path) == EACCES ? EACCES : ENOENT);
 }
-int chdir(char *path) { return NO_PATH(path) || uchdir(path) < 0 ? fail(ENOENT) : 0; }
+int chdir(char *path) {
+    int r;
+    if (NO_PATH(path)) return fail(ENOENT);
+    if ((r = uchdir(path)) >= 0) return 0;
+    return fail(r < -1 ? 0 - r : ENOENT);
+}
 char *getcwd(char *buf, int n) { if (ugetcwd(buf, n) < 0) { errno = ERANGE; return 0; } return buf; }
 // 0 to 2 are the console's or a Terminal's (what they are is not asked);
 // past them, a pty's slave or master (posix.c's; the bare machine's has none, bareu.c)
@@ -276,9 +312,13 @@ int rename(char *from, char *to) {
     return r < 0 ? fail(0 - r) : 0;
 }
 
+// the kernel's answer (SYS_ACCESS, plan-users.md U2): the real ids, every
+// directory on the way searched; X_OK a file of root's needs an x bit
 int access(char *path, int mode) {
-    int st[4];
-    return !NO_PATH(path) && ustat(path, st) == 0 ? 0 : fail(ENOENT);
+    int r;
+    if (NO_PATH(path)) return fail(ENOENT);
+    if ((r = ufaccess(path, mode & 7)) >= 0) return 0;
+    return fail(r < -1 ? 0 - r : ENOENT);
 }
 
 // the kernel's record (ST_*) as a struct stat
@@ -286,11 +326,20 @@ static void stat_fill(struct stat *s, int *st) {
     memset((char *)s, 0, sizeof(struct stat));
     s->st_mode = st[ST_MODE];
     s->st_size = st[ST_SIZE];
-    // the kernel keeps the mtime alone, to the second (memset: no nanoseconds)
-    s->st_mtim.tv_sec = st[ST_MTIME];
-    s->st_atim.tv_sec = st[ST_MTIME];
-    s->st_ctim.tv_sec = st[ST_MTIME];
+    // its times, to the second (memset: no nanoseconds). Where the kernel
+    // knows none (a host's file, a machine with no date), the order of
+    // changes stands in, as it did before C4IX kept times: a program that
+    // compares two files' mtimes still finds the newer
+    s->st_mtim.tv_sec = st[ST_WTIME] ? st[ST_WTIME] : st[ST_MTIME];
+    // ... and within a second, the order of changes as its nanoseconds: one
+    // counter for every file, so two writes in one second still compare
+    // as made, as Linux's nanoseconds would
+    if (st[ST_WTIME]) s->st_mtim.tv_nsec = (unsigned)st[ST_MTIME] % 1000000000;
+    s->st_atim.tv_sec = st[ST_ATIME] ? st[ST_ATIME] : s->st_mtim.tv_sec;
+    s->st_ctim.tv_sec = st[ST_CTIME] ? st[ST_CTIME] : s->st_mtim.tv_sec;
     s->st_nlink = st[ST_NLINK];
+    s->st_uid = st[ST_UID];
+    s->st_gid = st[ST_GID];
     s->st_ino = st[ST_INO];
     s->st_dev = st[ST_DEV];
     s->st_blksize = 512;
@@ -329,7 +378,7 @@ DIR *opendir(char *path) {
     DIR *d;
     char *nn, *nd;
     int st[4], cap, r;
-    if (NO_PATH(path) || ustat(path, st) < 0) { errno = ENOENT; return 0; }
+    if (NO_PATH(path) || ustat(path, st) < 0) { errno = path_errno(path); return 0; }
     if (st[0] != 1) { errno = ENOTDIR; return 0; }
     if (!(d = (DIR *)malloc(sizeof(DIR)))) { errno = ENOMEM; return 0; }
     memset((char *)d, 0, sizeof(DIR));
@@ -355,7 +404,11 @@ DIR *opendir(char *path) {
             d->names = nn;
             d->dirs = nd;
         }
-        if ((r = ureaddir(d->path, d->n | RD_KINDS, d->names + d->n * 64)) < 0) break;
+        if ((r = ureaddir(d->path, d->n | RD_KINDS, d->names + d->n * 64)) < 0) {
+            // its names not the caller's to read (U2: no r on it): EACCES
+            if (r < -1 && !d->n) { closedir(d); errno = 0 - r; return 0; }
+            break;
+        }
         d->names[d->n * 64 + 63] = 0;
         d->dirs[d->n] = r;             // 1 a directory, 2 a symbolic link, 0 a file
         ++d->n;

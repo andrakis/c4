@@ -730,6 +730,8 @@ int ck_dispatch(int num, int *args) {
         return vfs_put((char *)args[0], (char *)args[1], args[2]);
     case CK_VFS_GET:
         if (ustrlen((char *)args[0]) < 0 || (args[1] && !uaccess(args[1], sizeof(int), 1))) return 0;
+        // the task's to read (U2), as open's
+        if ((held = vfs_lookup((char *)args[0])) && !vfs_may(held, ACC_R)) return 0;
         // in place, the program keeps the bytes; a copy needs them only while it is made
         if (!mmu_on) return (int)vfs_getdata((char *)args[0], (int *)args[1], 0);
         if (!(p = vfs_getdata((char *)args[0], &code, &held))) return 0;

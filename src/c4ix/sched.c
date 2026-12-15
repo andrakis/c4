@@ -751,7 +751,7 @@ void sched_retire(struct task *t) {
 // between the first record and the last.
 // The bytes a task holds: its image, its stack, and what it allocated
 // (its ublocks, each with its header, task.c)
-static int task_mem(struct task *t) {
+int task_mem(struct task *t) {
     int b;
     if (mmu_on) return task_umem(t);   // its pages, all of them
     b = t->img_bytes;
@@ -1873,6 +1873,9 @@ static void sched_interrupt() {
     struct task *t;
 
     t = sched_foreground();
+    // a shell editing its line with the console's keys (ESC _ T e,
+    // console.c): the Ctrl-C is the line's, which it drops
+    if (sched_reading_console(t) && con_intr_key(t->id)) return;
     if (sched_reading_console(t) && t == sched_session()) t = 0;
     // No foreground job: fall back to the running task, which covers a
     // program with nothing above it at all.

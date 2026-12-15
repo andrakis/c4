@@ -63,6 +63,17 @@ directories still are), symlinks fast and slow. No journal (that is
 ext3), no extents (ext4). Features C4IX does not know make it refuse
 the disk, or mount it read-only where they are read-only compatible.
 
+Extended attributes in a block of their own (an inode's `i_file_acl`)
+are kept, not read. Linux makes them, and `mke2fs -d` copies each
+file's own: on an NFS share, every file has a `system.nfs4_acl`. When
+the inode goes (unlink, rmdir, a rename over it), its attribute block
+is freed, or its count of the inodes that share it drops (ea_drop, as
+Linux's ext2_xattr_delete_inode). The check at mount marks the block
+used, and a fast symlink is one with no blocks but that one. Before
+2026-12-14 the block was left marked used when its inode went: e2fsck
+found "block bitmap differences" on every test-c4pc that Argus sent to
+talos, which runs it in helios's tree over NFS.
+
 - Read: the superblock and group descriptors at mount, an inode, its
   blocks, a directory's entries, a lookup.
 - Write: blocks and inodes allocated from the bitmaps (near the parent's
@@ -115,6 +126,10 @@ the VFS's machinery for those carries over:
   RAM's until then.
 - mkdir, unlink, rmdir, rename and link in a mounted directory are made
   on the disk at once, and in the vnode tree.
+- Times (2026-12-13, docs/c4ix-files.md F2): a disk's file has its
+  inode's mtime, atime and ctime (ext2_stat's last three words), and utime
+  writes them (ext2_utime). ext2 stamped what it changed with the date
+  already (e2_now); now stat says so.
 - Symbolic links (2026-12-13, docs/c4ix-files.md): `symlink` makes an
   ext2 link, fast (its target in the inode, under 60 bytes) or slow (a
   block of its own), file type 7, as Linux makes them (ext2_symlink). A
@@ -157,6 +172,11 @@ a kernel built with C4IX_LFS has (docs/c4ix-lfs.md): the native 64-bit
 build's, and a 32-bit one's where it is asked for.
 
 ## 5. Modes
+
+(2026-12-13, F3: what is below is now so for modes and owners, each
+inode's mode, uid and gid kept, its uid and gid's high halves too, and
+chown writing them; but nothing is enforced yet, not even the write and
+execute bits: plan-users' U checks them. docs/c4ix-files.md.)
 
 Every vnode gets a mode (the permission bits and the type, as ext2 keeps
 them), a uid and a gid. RAM files get 0644 (0755 a program, 0755 a

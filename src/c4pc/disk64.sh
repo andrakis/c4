@@ -176,7 +176,13 @@ cp $T/libarc.c4l $ROOT/usr/lib/libarc.c4l
 cp src/c4ix/include/*.h src/c4ix/include/*.c libjs/guest/gui.h libjs/guest/gui.c libjs/guest/snd.h libjs/guest/snd.c $ROOT/usr/include/
 mkdir -p $ROOT/usr/include/libc
 cp -r src/c4ix/libc/include/. $ROOT/usr/include/libc/
-tar --format=ustar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C $ROOT -cf - usr | gzip -9n > "$OUT/c4ix-root.tgz"
+# The image's date (image-date.sh): when what this archive holds last
+# changed. Its files carry it (tar's mtimes, which persist's unpack sets),
+# and vfsload gives c4ix-root.tgz.date to the kernel (SYS_CLOCK 3), which
+# dates the system's lazy files by it: they have no time of their own.
+IMAGE_DATE=$(bash src/c4bb/tests/image-date.sh)
+tar --format=ustar --sort=name --mtime=@$IMAGE_DATE --owner=0 --group=0 --numeric-owner -C $ROOT -cf - usr | gzip -9n > "$OUT/c4ix-root.tgz"
+echo $IMAGE_DATE > "$OUT/c4ix-root.tgz.date"
 sha256sum "$OUT/c4ix-root.tgz" | cut -c1-16 > "$OUT/c4ix-root.tgz.id"
 rm -rf $ROOT
 

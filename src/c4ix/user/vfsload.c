@@ -862,6 +862,36 @@ void unpack_archives() {
     uprintf("vfsload: %s unpacked\n", name);
 }
 
+// The image's date (SYS_CLOCK 3, docs/c4ix-files.md): the first archive's
+// NAME.date, one line of seconds since 1970 (build-images.sh), given to the
+// kernel before any lazy file is made. stat then dates the system's files,
+// which have no time of their own, by it and not 1970. No such file (an
+// older image) or 0: nothing, as before.
+void image_date() {
+    int v, fd, n, i, d[2];
+    char *name, *path;
+    char buf[24];
+    v = var_lookup("ARCHIVES");
+    if (!v) return;
+    --v;
+    if (g_var_wordcount[v] < 1) return;
+    name = g_var_words[v * MAX_WORDS];
+    n = ustrlen(name);
+    path = (char *)ualloc(n + 6);
+    if (!path) return;
+    memcpy(path, name, n);
+    memcpy(path + n, ".date", 6);
+    fd = uopen(path, O_RD);
+    free(path);
+    if (fd < 0) return;
+    n = uread(fd, buf, 23);
+    uclose(fd);
+    d[0] = 0; d[1] = 0;
+    i = 0;
+    while (i < n && buf[i] >= '0' && buf[i] <= '9') { d[0] = d[0] * 10 + (buf[i] - '0'); ++i; }
+    if (d[0] > 0 && uclock(3, d) < 0) uprintf("vfsload: the image's date (%d) was refused\n", d[0]);
+}
+
 int main(int argc, char **argv) {
     char *manifest, *manifestName;
     int len, ok;
@@ -885,6 +915,7 @@ int main(int argc, char **argv) {
     load_sizes();
     split_lines(manifest);
     extract_vars();
+    image_date();
 
     g_cursor = 0;
     parse_block(-1, "");

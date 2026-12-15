@@ -147,7 +147,9 @@ rws = sum(1 for y in range(0, h * 4 // 5) if sum(lit(x, y) for x in range(x0, w,
 print(w, h, cols, rws)
 PNG
 }
-printf '28000 shot %s\n28100 quit\n' $W/desktop64-1920.png > $W/gui64w-events.txt
+# (at 34 s: c4pc's picture was whole at 28.0 s exactly, 2026-12-15, and a
+# boot a quarter second longer -- plan-users' U2's checks -- missed it)
+printf '34000 shot %s\n34100 quit\n' $W/desktop64-1920.png > $W/gui64w-events.txt
 timeout 600 ./c4pc-host64w -s --mmu -m 128 --gui 1920x1080 --modes --events $W/gui64w-events.txt --texts $W/gui64w-texts.txt \
   -d $D $D/c4ix.c4r --desktop > $W/gui64w.out 2> $W/gui64w.err
 r=( $(wall_gaps $W/desktop64-1920.png 2> /dev/null) )

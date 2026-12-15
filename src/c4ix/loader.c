@@ -217,7 +217,8 @@ static int mod_read(char *path, struct c4r_mod *m) {
         loader_xmode = 0 - 1; loader_xuid = 0; loader_xgid = 0;
         if ((!vn && werr == 13) || (vn && !vfs_may(vn, ACC_X))) { loader_err = SPAWN_ACCES; return 0; }
         if (vn) {
-            loader_xmode = vn->e2 && vfs_nosuid(vn->e2) ? vn_perm(vn) & 1023 : vn_perm(vn);
+            // (no mode of its own: no setuid, and its bytes left unread)
+            loader_xmode = !vn->mode ? 0 : vn->e2 && vfs_nosuid(vn->e2) ? vn_perm(vn) & 1023 : vn_perm(vn);
             loader_xuid = vn->uid;
             loader_xgid = vn->gid;
         }

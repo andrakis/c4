@@ -619,11 +619,14 @@ static int cred_may(struct task *c, struct vnode *vn, int want) {
     int m;
     want = want & 7;
     if (vn->type == VN_LINK && vn->target) vn = vn->target;
-    m = vn_perm(vn);
+    // root's first, and its mode only for x: a RAM file's made-up mode
+    // looks at its bytes (vn_is_program), a read of the host's for each of
+    // the root archive's files opened
     if (!cred_uid(c)) {
-        if (!(want & ACC_X) || vn->type == VN_DIR) return 1;
-        return (m & 73) || !vn->mode || vn_is_program(vn);      // 0111
+        if (!(want & ACC_X) || vn->type == VN_DIR || !vn->mode) return 1;
+        return (vn_perm(vn) & 73) || vn_is_program(vn);         // 0111
     }
+    m = vn_perm(vn);
     if (cred_uid(c) == vn->uid) m = m >> 6;
     else if (cred_ingroup(c, vn->gid)) m = m >> 3;
     return (m & want) == want;
@@ -2248,7 +2251,7 @@ int vfs_link(char *path, char *newpath) {
     if (vn->type != VN_RAMFILE) { sched_unlock(); return 0 - VE_PERM; }
     if (vfs_walk2(newpath, 0, 0)) { sched_unlock(); return 0 - VE_EXIST; }
     c = vfs_cred();
-    m = vn_perm(vn);
+    m = cred_uid(c) ? vn_perm(vn) : 0;
     if (cred_uid(c) && cred_uid(c) != vn->uid &&
         ((m & 2048) || (m & 1032) == 1032 || !cred_may(c, vn, ACC_R | ACC_W))) { sched_unlock(); return 0 - VE_PERM; }
     vfs_e2_nomake = 1;
@@ -2893,7 +2896,7 @@ int vfs_chown(struct vnode *vn, char *path, int uid, int gid, int nofollow) {
     if ((u = cred_uid(c)) &&
         ((uid != 0 - 1 && (u != vn->uid || uid != vn->uid)) ||
          (gid != 0 - 1 && (u != vn->uid || (gid != vn->gid && !cred_ingroup(c, gid)))))) { sched_unlock(); return 0 - VE_PERM; }
-    if ((uid != 0 - 1 || gid != 0 - 1) && (vn_perm(vn) & 3072)) vn_killsuid(vn);
+    if ((uid != 0 - 1 || gid != 0 - 1) && (vn->mode & 3072)) vn_killsuid(vn);
     if (vn->e2 && ext2_chown(vn->e2, vn->e2ino, uid, gid) < 0) {
         ext2_commit(vn->e2);
         sched_unlock();

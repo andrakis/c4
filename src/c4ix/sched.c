@@ -1251,9 +1251,14 @@ void task_zombify(struct task *t, int code) {
         if (w->state == TS_WAITING && w->wait_for == t->id && !w->wait_posix) {
             // into wait_result for a kernel caller in task_wait, and into
             // sv_a for a user task parked mid-syscall: the switch restores
-            // sv_a into the accumulator, where SYS_WAIT's result belongs
+            // sv_a into the accumulator, where SYS_WAIT's result belongs.
+            // Never a kernel task's: the cycle interrupt can have switched
+            // it out between any two instructions of task_wait's loop, with
+            // its accumulator in use. CODE there turned sched_yield's
+            // __c4_trap(2, 0) into (0, 0), "task 1 hit illegal opcode 0",
+            // or was loaded through, a segfault of native c4m.
             w->wait_result = code;
-            w->sv_a = code;
+            if (w->privs != PRIV_KERNEL) w->sv_a = code;
             task_state(w, TS_READY);
             sched_wake = 1;
             w->woke = 1;
@@ -2095,15 +2100,21 @@ int task_wait(struct task *t) {
     struct task *me;
     int code;
 
+    // The look at T and the start of the wait are one step, the cycle
+    // interrupt masked: T exiting between the two woke nobody, and the
+    // wait never ended (init's, so the machine never shut down: 2026-12-15)
+    sched_lock();
     if (t->state == TS_ZOMBIE) {
         code = t->exitcode;
         task_release(t);
+        sched_unlock();
         return code;
     }
     me = sched_cur;
     me->wait_for = t->id;
     me->wait_posix = 0;
     task_state(me, TS_WAITING);
+    sched_unlock();
     while (me->state == TS_WAITING) sched_yield();
     return me->wait_result;
 }

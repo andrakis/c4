@@ -1564,10 +1564,32 @@ a zombie and no other left, the trap switched to the freed record. So:
 
 `test-c4ix-kdeath` (in test-c4pc), at 32 and 64 bits: `wildk` writes over the
 kernel task's saved pc, which it can without the MMU. The machine halts at
-the last program's end, and on one SIGTERM; before, both spun. Why task 1
-met opcode 0 that day is not known: LEA is opcode 0, so no instruction
-raises that trap, and it was a trap frame, or the stack under a `_TRP`, of
-zeros.
+the last program's end, and on one SIGTERM; before, both spun.
+
+**Why task 1 met opcode 0: `task_wait`.** It is a kernel task's wait, run
+outside the trap handler, where the cycle interrupt can land between any two
+instructions. Two faults came of that:
+
+- *The accumulator.* As T ends, `task_zombify` put its exit code into the
+  waiter's saved accumulator, which is right for a user task parked in
+  SYS_WAIT. A kernel task interrupted in `task_wait`'s loop went on with its
+  accumulator replaced. In `sched_yield`, between the 2 of
+  `__c4_trap(2, 0)` and its push, that made a trap of type 0 (an illegal
+  opcode), parameter 0: LEA's number, which no instruction raises. For the
+  kernel task the interrupt has to land on that one instruction at boot, and
+  it shows only when the idle task ends. At other instructions it was an
+  address: native c4m's segfault, 10 in 5,500 runs of test-c4ix's session.
+  A kernel task gets the code in `wait_result` alone now.
+- *The wait that never ended.* It looked at T's state, then marked itself
+  waiting. T ending between the two woke nobody: init waited for ever, and
+  since `sched_halt` ends programs, not init, the power button could not
+  shut the machine down (53 in the same 5,500 runs; a test held a build slot
+  for two hours). The look and the mark are under `sched_lock` now.
+
+Both were found by making a copy of the machine at each cycle in question
+and an interrupt there: before, 1 of the 901 cycles after the kernel task's
+wait began gave the opcode 0 and the spin, and 73 of 91 at init's pipeline
+hung.
 
 ### Where the kernel's time goes (2026-11-13)
 

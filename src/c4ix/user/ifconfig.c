@@ -30,7 +30,8 @@ int main(int argc, char **argv) {
             if (ustrcmp(argv[3], "dns") || (ustrcmp(argv[4], "0.0.0.0") && !(dns = uparseip(argv[4], 0)))) { ufprintf(STDERR, "usage: ifconfig gw A.B.C.D [dns A.B.C.D]\n"); return 2; }
         } else if (unetinfo(v) >= NI_WORDS) dns = v[NI_DNS];
         if (!uroot("ifconfig", "set the gateway")) return 1;
-        return unetroute(gw, dns) < 0;
+        if (unetroute(gw, dns) < 0) { ufprintf(STDERR, "ifconfig: the gateway could not be set\n"); return 1; }
+        return 0;
     }
     if (argc == 3 && !ustrcmp(argv[1], "net0")) {
         if (!(ip = uparseip(argv[2], &bits))) { ufprintf(STDERR, "ifconfig: %s: not an address\n", argv[2]); return 2; }

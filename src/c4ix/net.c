@@ -1395,7 +1395,7 @@ int net_read(int s, char *buf, int len) {
 // bytes (datagrams) waiting in, bytes waiting to go, the kernel's
 // (closed, finishing) -- and how many; 4 the same, 9 words each, the
 // 9th the address the socket was bound to (0 any: netstat shows ssh -R's
-// 127.0.0.1, S6)
+// 127.0.0.1, S6); 5 the gateway A and the DNS server B, 0 none
 static char rname[40];
 // /proc/net/dev (vfs.c), Linux's form: two header lines, then lo and,
 // with a card, net0: receive bytes, packets, errs, drop, fifo, frame,
@@ -1502,8 +1502,9 @@ int net_ctl(int op, int a, int b) {
         return 0;
     }
     if (op == 5) {
-        // the gateway A and DNS server B (ifconfig gw, dns). It was 4, which
-        // the sockets' listing took (S6), and set nothing until U3
+        // the gateway A and DNS server B (ifconfig gw, dns; root's, sys.c
+        // sys_refused); 4 until the sockets' nine words took that number
+        // (S6), and it was never reached
         klock_take(net_lk);
         my_gw = a & ALL;
         my_dns = b & ALL;

@@ -26,7 +26,7 @@ bits.
 |---|---|---|
 | **TLS0** | the date and random numbers: a world window on libjs and c4pc, the kernel's generator, `/dev/urandom`, `getrandom`, `clock_gettime`, `time()` as the date, `date` | merged (ca931fc), below |
 | **H0** | the probe: BearSSL vendored and compiled by c4lc at 32 and 64 bits; its known-answer tests, X.509 suite and timings under C4IX; a first fetch over https | below |
-| H1 | libtls, the CA store in `/etc/ssl/certs`, `/bin/fetch`, `make test-tls` | to do |
+| **H1** | libtls, the CA store in `/etc/ssl/certs`, `/bin/fetch` on both disks, `make test-tls` | below |
 | H2 | accelerators: BearSSL wired to the existing ops; GHASH, RSA's public operation and ECDSA verification added | to do |
 | H3 | `pkg` over https | to do |
 | H3b | the repository on Lodestar over https | to do |
@@ -154,6 +154,103 @@ ECDSA verification, X25519 and the hashes.
 
 **Size:** `c4ix-fetch.c4r`, BearSSL and libtls in it, is 683,044 bytes at 32 bits and 1,233,630 at
 64.
+
+## H1: `fetch`, and the roots it trusts
+
+`/bin/fetch` is on the 32-bit and 64-bit disks, the ISO and the page. `fetch --help` says what it
+takes:
+
+```
+fetch https://example.com/            to the terminal
+fetch -o FILE URL                     to FILE; -O names it after the URL
+fetch -v URL                          and says the TLS version, cipher and certificate
+```
+
+- **HTTP:** 1.1, with `Content-Length` and chunked bodies. Redirects are followed to any host, 5
+  at most (`-r N`).
+- **TLS:** 1.2 only. X25519, P-256 or P-384 key exchange, with ChaCha20-Poly1305 or AES-GCM.
+- **Exit status:** 0 fetched, 1 a network error, 2 an HTTP error, 3 a certificate refused, 4 a
+  usage error.
+
+### What a server's certificate must pass
+
+| check | refused as |
+|---|---|
+| its chain leads to a root this machine trusts | `unknown-issuer` (a certificate that is its own issuer too) |
+| every signature in the chain is right | `bad-signature`, or `unknown-issuer` for one straight under a root |
+| it names the host asked for (a wildcard covers one label) | `wrong-host` |
+| every certificate in the chain is in date | `expired`, `not-yet-valid` |
+
+`fetch -k` skips them all, and says so each time.
+
+**With no date** nothing can be in date, so `fetch` refuses. A date earlier than the roots' own
+(2026-11-30, `TLS_DATE_FLOOR`) counts as none, since a PC with a dead battery says 1980 or 2000. Set
+the date with `sntp -s`, or use `fetch -T`, which skips the dates alone.
+
+**With no source of random numbers** (`/proc/random` says `none`) it refuses too, and no option
+changes that. A `weak` source is used, with a warning.
+
+**Not checked:** whether a certificate was revoked (no OCSP, no CRLs).
+
+### The roots
+
+- **`/etc/ssl/certs/ca-certificates.crt`** is Mozilla's set, 112 roots, from
+  `third_party/ca-certificates` (its `README.c4`). It is root's and 0644: any user's `fetch` reads
+  it.
+- **Your own CA** goes in `/etc/ssl/certs/local/`, as a PEM file whose name ends in `.pem`. It is
+  trusted beside the others; on a machine that runs from memory, `sync` keeps it.
+- **`fetch --ca FILE`** trusts only FILE's.
+- **`make ca-refresh`** copies in a newer set from the build host's `ca-certificates` package, and
+  writes `VERSION`. `TLS_DATE_FLOOR` in `src/c4ix/tls/tls.c` changes with it, and test-tls fails
+  until it does.
+
+**How they are read.** BearSSL's PEM and X.509 decoders are interpreters. Turning all 112 roots
+into trust anchors took them more than a thousand million cycles, 5.5 s at 200 MHz, for every
+`fetch`. So libtls reads the bundle itself:
+- A plain base64 loop splits it into certificates, and a few lines of DER find each one's subject.
+- Each certificate a server sends is held until it is whole. A root that has the same name as its
+  issuer is then decoded by BearSSL, and becomes a trust anchor.
+- BearSSL checks the signature against that anchor as it always did. The name only says which root
+  to decode; it is no proof of anything.
+- A certificate longer than 64 KB is refused.
+
+The new code reads what a server sends before anything is checked. It was built by gcc with the
+address and undefined-behaviour sanitizers, and given 4,000 broken pieces of the bundle and 200,000
+broken certificates. On the real bundle it finds the same 112 names BearSSL does.
+
+| a small file over https, whole `fetch` | 32 bits | 64 bits |
+|---|---|---|
+| all 112 roots decoded | 7.8-9.2 s | 8.5-9.5 s |
+| the one root decoded | 1.8 s | 0.9 s |
+
+An ECDSA chain under a P-384 root costs 13 s at 32 bits and 6.5 s at 64, all of it public-key
+arithmetic, which H2 takes on. These are at 200 MHz.
+
+From real servers (2026-12-15, 200 MHz):
+
+| | 32 bits | 64 bits |
+|---|---|---|
+| `https://pkgs.jaithe.dev/INDEX`, 28 KB; its ECDSA chain ends at a P-384 root | 20.4 s | 11.0 s |
+| a file from GitHub, through a redirect: two handshakes | 13.6 s | 6.4 s |
+
+The repository's server has an RSA certificate too, and gives it to a client that asks for RSA
+first. H3 has `pkg` do so.
+
+### Tests
+
+- **`make test-tls`** (`src/c4pc/test-tls.sh`), in test-c4pc too, at 32 and 64 bits: the disks'
+  `fetch` against servers on the build host, whose certificates are under a CA made for the run and
+  thrown away. It fetches over RSA and ECDSA chains, as root and as another user, with
+  ChaCha20-Poly1305 and AES-GCM, and checks every refusal above by its reason. It also runs
+  BearSSL's quicker known answers and its X.509 suite. `TLS_KAT=all` runs every known answer libtls
+  depends on, which takes hours at 32 bits.
+- **test-c4pc-outside** fetches over https on the bare PC, through the e1000 driver and the NAT.
+- **`make test-tls-internet`**, by hand: the package repository at `https://pkgs.jaithe.dev`, a
+  file from GitHub, and badssl.com's bad certificates. What it fetches is compared with the build
+  host's `curl`.
+
+For the tests, c4pc-host takes `--date S` (the date at the start, seconds since 1970; 0 for a
+machine with none) and `--no-random`.
 
 ## The accelerators (H2)
 

@@ -50,6 +50,7 @@ enum { UT_SET = 0, UT_NOW = 1, UT_OMIT = 2, UT_FD = 1, UT_NOFOLLOW = 2 };
 #ifndef __C4IX_WINSIZE
 #define __C4IX_WINSIZE 1
 enum { TIOCGWINSZ = 21523 };
+#define TIOCGWINSZ TIOCGWINSZ
 struct winsize { unsigned short ws_row; unsigned short ws_col; unsigned short ws_xpixel; unsigned short ws_ypixel; };
 #endif
 // libjs's display, taken from the desktop and given back (include/display.h)

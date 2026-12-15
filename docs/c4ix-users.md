@@ -184,8 +184,6 @@ for a task whose effective user is not 0: root's path costs one compare.
   them, and a host file has no mode of its own. A drive that root mounts is read through its
   mount, as before.
 - `SYS_SYNC`, `SYS_STATFS`, `SYS_TASKINFO`, `SYS_TASKARGS` and `SYS_CPUSTAT` are anyone's.
-- **The gateway** was `SYS_NETCTL` 4, which the sockets' listing had taken too, so
-  `ifconfig gw` set nothing. It is 5 now.
 
 **Other tasks** (`task.c`):
 - **Signals** (`task_maysig`): the sender's real or effective user is the target's real or saved

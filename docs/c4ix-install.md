@@ -29,9 +29,10 @@ when it is done. Then take the CD out (or put the disk first in the VM's
 boot order) and `reboot`. The disk's own menu is the ISO's, from the
 disk.
 
-The desktop has an Install C4IX icon, and its Go menu an "Install
-C4IX..." item, when it was booted from the ISO and / is not on a disk
-already; either runs `install` in a terminal.
+The desktop has an Install C4IX icon, and its Go menu "Install C4IX..."
+and "Upgrade C4IX..." items, when it was booted from the ISO and / is not
+on a disk already; they open the graphical installer (below). The ISO's
+"Install C4IX, graphical" entry starts the desktop with it open.
 
 A disk persist keeps its store on (c4pc's drive 1: a blank disk the ISO
 booted with, or one `--store` made) is no block device, so there is no
@@ -104,6 +105,44 @@ besides are added. Nothing is taken off a disk until packages do it.
 
 The 64-bit system has its own: the CD's "Install C4IX 64-bit" entry runs
 its setup, which offers its own versions (`desktop64`, `text64`).
+
+## The graphical installer: Install C4IX
+
+The desktop's installer (`src/c4ix/user/desktop/installer.c`) asks the
+same, in one window: its steps down the left (Welcome, Disk, Components,
+Boot menu, Confirm, Install, Done) and Back, Next and Cancel at its foot.
+
+- **Disk**: the disks in columns (disk, size, model, what is on it now),
+  the one chosen described below them; Upgrade and Reinstall radios for a
+  disk with C4IX on it (`U`, `R`).
+- **Components**: the same list as setup's, with check boxes: a group's
+  box ticks all of it (a square in it: some are ticked), the size on the
+  right, the description below, and the total against the disk.
+- **Boot menu**: a box for each version in the menu and a dot for the one
+  it starts (`D`), with drop-downs for the screen size and the wait.
+- **Confirm**: the summary, checked by `install --dry-run`; the hostname,
+  the swap partition, ejecting the CD, and "I understand everything on
+  hdN will be erased", which must be ticked before Install is offered:
+  the window's way of typing the disk's name.
+- **Install**: the steps ticking off, a progress bar (winkit's
+  `ui_progress`), the file being copied, the rate and time left, and any
+  file left out. Cancel is off while it copies, and Go's Shut Down and
+  Restart ask it to wait: stopped part-way, the disk boots nothing.
+- **Done**: the CD ejected, the entry the disk's menu starts, and
+  Restart now.
+
+Enter is Next and Esc is Back; Up and Down move in a list, Space ticks,
+Tab moves between a page's parts, Left and Right change a choice. The
+copying is `install -a /tmp/installer.answers --progress`, a child of the
+desktop read through a pipe as it goes: the desktop and its other
+windows go on meanwhile.
+
+    desktop --install          # the desktop with Install C4IX open (the CD's entry)
+    desktop --install -u       # ... Upgrade C4IX
+    desktop --install -n       # ... a dry run: Plan it in place of Install
+    desktop --install -k KEYS  # the keys typed as each page waits (| Enter,
+                               # ~ Tab, ^ Esc, < > { } the arrows, # Backspace),
+                               # and the desktop ends when it closes: tests
 
 ## Choosing what goes on the disk
 

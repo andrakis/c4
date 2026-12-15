@@ -8,7 +8,7 @@
 #   1. the CD's 32-bit system: install --probe names both disks; answers
 #      that name hd1 wrongly (its size, its model) are refused; a dry run
 #      plans; then install -a installs some components, two versions, the
-#      SSH server on at boot, a hostname; modes, a link and a FIFO as they
+#      SSH server on at boot, a hostname, the CD ejected; modes, a link and a FIFO as they
 #      are in the running system
 #   2. hd1 booted ALONE (its number hd0 now: the root found by its uuid):
 #      the text entry its menu starts, the hostname, the components; a file
@@ -22,6 +22,10 @@
 #      64-bit C4IX: Reinstall), nothing but SSH (on at boot), vi and Doom,
 #      the text entry alone, the menu waiting 3 s, a hostname, hd1 typed
 #   6. setup -u: Upgrade hd1, its hostname and menu kept
+#   7. the desktop's installer (desktop --install, the display fitted), its
+#      keys typed as each page waits (-k): a dry run, then hd1 reinstalled
+#      with the desktop and Doom alone, the desktop entry first, the menu
+#      waiting 3 s, a hostname, "I understand" ticked
 # hd0's bytes are the same at the end as at the start.
 # Needs c4pc.elf, c4pcw64.elf, c4pc.iso, .c4pc/kernel/c4ix32.c4r,
 # .c4pc/disk.tar, .c4pc/disk64/c4ix.c4r and .c4pc/disk64.tar (make
@@ -68,6 +72,9 @@ boot () {
     cd64) k=(-drive file=$A,format=raw,if=ide,index=0 -drive file=$B,format=raw,if=ide,index=1
              -drive file=c4pc.iso,media=cdrom,if=ide,index=2,readonly=on -kernel c4pcw64.elf
              -append "--mmu --no-store -- --no-top" -initrd ".c4pc/disk64/c4ix.c4r,.c4pc/disk64.tar drive") ;;
+    cd32g) k=(-drive file=$A,format=raw,if=ide,index=0 -drive file=$B,format=raw,if=ide,index=1
+             -drive file=c4pc.iso,media=cdrom,if=ide,index=2,readonly=on -kernel c4pc.elf
+             -append "--gui 1024x768 --mmu --no-store -- --no-top" -initrd ".c4pc/kernel/c4ix32.c4r,.c4pc/disk.tar drive") ;;
     disk) k=(-drive file=$B,format=raw,if=ide,index=0 -boot c) ;;
   esac
   rm -f $W/$n.sock $W/$n.txt
@@ -93,7 +100,7 @@ answers () {
 
 # ---- 1: the 32-bit CD: probe, refusals, a dry run, the install ----
 mapfile -t ANS < <(answers /tmp/a "mode=install" "disk=hd1" "components=desktop ssh vi doom" "services=sshd" \
-  "versions=text desktop" "default=text" "hostname=instone" "swap=256")
+  "versions=text desktop" "default=text" "hostname=instone" "swap=256" "eject=1")
 mapfile -t BAD1 < <(answers /tmp/b1 "mode=install" "disk=hd1" "disk_sectors=1234")
 mapfile -t BAD2 < <(answers /tmp/b2 "mode=install" "disk=hd1" "disk_model=primary slave, NOT THIS ONE")
 boot i32 cd32 "expect:c4ix-sh" "sleep:2" "send:mount cdrom\\n" "sleep:2" \
@@ -110,6 +117,8 @@ grep -aqE "^@disk hd0 2097152 rw,parts=2 other primary master, QEMU HARDDISK" $W
 grep -aqE "^@disk hd1 4194304 rw,parts=0 none primary slave, QEMU HARDDISK" $W/i32.lf && ok "1: --probe: hd1, blank" || bad "1: --probe's hd1: '$(grep -a '^@disk hd1' $W/i32.lf | head -1)'"
 grep -aqE "^@comp quake [0-9]+ [0-9]+" $W/i32.lf && ok "1: --probe: the components' sizes" || bad "1: --probe has no @comp quake"
 grep -aqE "^@progress [0-9]+ [0-9]+ [0-9]+ /" $W/i32.lf && ok "1: --progress: the copy's progress" || bad "1: no @progress lines"
+grep -aqx "@eject ok" $W/i32.lf && has /bin/eject && has /bin/mkfifo && ok "1: the CD ejected at the end; hd1 has /bin's last names (eject, mkfifo)" \
+  || bad "1: the eject: '$(grep -a '^@eject' $W/i32.lf)', or /bin/eject or mkfifo is not on hd1"
 grep -aq "^@error" $W/i32.lf && bad "1: an @error: '$(grep -a '^@error' $W/i32.lf | tail -1)'"
 [ "$(md5sum < $A)" = "$sum0" ] && ok "1: hd0 is as it was, byte for byte" || bad "1: hd0 was written to"
 has /bin/sh && has /usr/games/doom/doom.c4r && has /bin/vi && has /bin/dropbear && ok "1: hd1 has the system, Doom, vi and Dropbear" || bad "1: hd1 lacks one of /bin/sh, Doom, vi, Dropbear"
@@ -202,6 +211,30 @@ head -1 $W/menu6.cfg | grep -qxF 'set default="C4IX on c4pc, text (MMU)"' && gre
 dfs "cat /etc/install.conf" | grep -qx 'mode=upgrade' && ok "6: /etc/install.conf says upgrade" || bad "6: /etc/install.conf"
 has /usr/games/quake && bad "6: the upgrade added Quake" || ok "6: nothing added that was not ticked"
 [ "$(md5sum < $A)" = "$sum0" ] && ok "6: hd0 is as it was" || bad "6: hd0 was written to"
+
+# ---- 7: the desktop's installer, its keys typed (desktop --install -k) ----
+# The pages' keys: Welcome; Down to hd1, R(einstall); - none, Desktop (its
+# second D: the first is its group's), Sources unticked by hand (three Ss),
+# Up to the compilers unticked, D to Doom; the boot menu as it is but the
+# wait, 3 s (Tab Tab Left); the hostname over the CD's; then the dry run's
+# Plan it, or Tab to "I understand" ticked and Install; Esc closes it
+# and, as -k asks, the desktop
+K7='|}r|-dd sss{ d |~~<|############deskone'
+boot g7 cd32g "expect:c4ix-sh" "sleep:2" "send:mount cdrom\\n" "sleep:2" \
+  "send:desktop --install -n -k '$K7|^'\\n" "expect:installer: planned on hd1" "expect:desktop: shut down" "sleep:2" \
+  "send:cat /tmp/installer.answers\\n" "sleep:2" \
+  "send:desktop --install -k '$K7~~~ |^'\\n" "expect:installer: C4IX installed on hd1" "expect:desktop: shut down" "sleep:2" \
+  "send:shutdown\\n" "sleep:15"
+[ "$(cat $W/g7.st)" = 0 ] && ok "7: the desktop's installer ran to its end, a dry run and an install" || bad "7: the desktop's installer did not finish ($(tail -2 $W/g7-qser.out))"
+grep -aqx "mode=reinstall" $W/g7.lf && grep -aqx "components=base desktop doom" $W/g7.lf && grep -aqx "default=desktop" $W/g7.lf && grep -aqx "timeout=3" $W/g7.lf \
+  && ok "7: the dry run's answers: a reinstall, the desktop and Doom, the desktop first, 3 s" || bad "7: the answers: '$(grep -a '^mode=\|^components=\|^default=\|^timeout=' $W/g7.lf | tr '\n' ' ')'"
+[ "$(md5sum < $A)" = "$sum0" ] && ok "7: hd0 is as it was" || bad "7: hd0 was written to"
+has /bin/desktop && has /usr/games/doom/doom.c4r && ok "7: hd1 has the desktop and Doom" || bad "7: hd1 lacks the desktop or Doom"
+has /bin/vi || has /bin/dropbear || has /usr/src || has /usr/games/quake && bad "7: hd1 has what was left out (vi, Dropbear, the sources, Quake)" || ok "7: hd1 has not vi, Dropbear, the sources, Quake"
+dfs "cat /etc/install.conf" > $W/conf7.txt
+grep -qx "components=base desktop doom" $W/conf7.txt && grep -qx "default=desktop" $W/conf7.txt && grep -qx "timeout=3" $W/conf7.txt \
+  && ok "7: /etc/install.conf: the desktop and Doom, the desktop first, 3 s" || bad "7: /etc/install.conf: '$(tr '\n' ' ' < $W/conf7.txt)'"
+dfs "cat /etc/hostname" | grep -qx deskone && ok "7: the hostname typed" || bad "7: /etc/hostname: '$(dfs 'cat /etc/hostname')'"
 
 rm -f $A $B
 [ $fail = 0 ] && echo "test-c4pc-install: passed" || { echo "test-c4pc-install: FAILED (logs in $W)"; exit 1; }

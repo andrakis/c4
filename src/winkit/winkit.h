@@ -120,7 +120,8 @@ enum { ICON_TERM = 1, ICON_INFO = 2, ICON_FILES = 3, ICON_TASKS = 4, ICON_NOTE =
        ICON_CALC = 6, ICON_MSG = 7, ICON_INPUT = 8, ICON_EDIT = 9, ICON_SETTINGS = 10,
        ICON_CLOCK = 11, ICON_FILEBOX = 12,            // (the dialogs are drawn with none)
        ICON_VMS = 13,                                 // Machines (c4pc's hypervisor)
-       ICON_NETS = 14 };                              // Networks (its networks)
+       ICON_NETS = 14,                                // Networks (its networks)
+       ICON_INSTALL = 15 };                           // Install C4IX (the desktop's installer)
 
 // ---- classes ----------------------------------------------------------------
 //
@@ -308,6 +309,8 @@ int  ui_tab_hit(int px, int py, int x, int y, char **labels, int n);
 void ui_group(int x, int y, int w, int h, char *label);
 void ui_radio(int x, int y, char *label, int on);
 void ui_header(int x, int y, int *widths, char **labels, int n);
+// a progress bar: a sunken box filled DONE / ALL of the way; the percent returned
+int  ui_progress(int x, int y, int w, int h, int done, int all);
 char *ui_num(char *buf, int v);                // decimal
 char *ui_num_commas(char *buf, int v);         // 1,234,567
 int  ui_len(char *s);

@@ -258,6 +258,13 @@ void d_icon(int kind, int x, int y) {
         gui_rect(x + 2, y + 6, 1, 4, 0x404040); gui_rect(x + 8, y + 6, 1, 4, 0x404040); gui_rect(x + 14, y + 6, 1, 4, 0x404040);
         gui_rect(x, y + 1, 5, 5, 0x4e9be0); gui_rect(x + 6, y + 1, 5, 5, 0x5cc05c); gui_rect(x + 12, y + 1, 4, 5, 0xe0904e);
         gui_rect(x + 6, y + 12, 5, 4, 0x384048);
+    } else if (kind == ICON_INSTALL) {
+        // a disk, and an arrow down onto it (the desktop's Install C4IX icon, small)
+        gui_rect(x, y + 10, 16, 6, 0xc0c0c0); gui_recto(x, y + 10, 16, 6, 0x404040);
+        gui_rect(x + 12, y + 12, 2, 2, 0x00a000);
+        gui_rect(x + 6, y, 4, 5, 0x2050c0);
+        gui_rect(x + 3, y + 5, 10, 1, 0x2050c0); gui_rect(x + 4, y + 6, 8, 1, 0x2050c0);
+        gui_rect(x + 5, y + 7, 6, 1, 0x2050c0); gui_rect(x + 6, y + 8, 4, 1, 0x2050c0);
     } else if (kind == ICON_CLOCK) {
         gui_disc(x + 8, y + 8, 7, 0x000000); gui_disc(x + 8, y + 8, 6, 0xffffff);
         gui_line(x + 8, y + 8, x + 8, y + 4, 0x000000); gui_line(x + 8, y + 8, x + 11, y + 8, 0x000000);

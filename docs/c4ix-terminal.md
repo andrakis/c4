@@ -158,8 +158,13 @@ own copy, which `execv` passes and `spawn` does not.
 
 The entry's source is `src/c4ix/terminfo/c4ix.ti`, written for C4IX from the
 table above. test-vt checks it with the host's `tic -c`. The compiled database
-reaches `/usr/share/terminfo` with the ncurses port (E4), along with `xterm`,
-`xterm-256color`, `vt100`, `linux` and `putty` for ssh logins.
+is `/usr/share/terminfo`, from the ncurses port (`ports/ncurses`,
+`make ncurses-terminfo`: the build host's `tic`): `c4ix`, and for ssh logins
+`ansi`, `dumb`, `linux`, `putty`, `putty-256color`, `screen`,
+`screen-256color`, `tmux`, `tmux-256color`, `vt100`, `vt102`, `vt220`,
+`xterm`, `xterm-256color` and `xterm-color`, from that ncurses's
+`misc/terminfo.src`. Without the port the disk has none. test-ncurses reads
+every entry there with ncurses's `demo_terminfo`.
 
 The entry claims 8 colours (`setaf`/`setab` with `CSI 3n m`/`CSI 4n m`).
 The emulators do more, but 8 is what every one of them draws the same way.

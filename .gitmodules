@@ -83,3 +83,8 @@
 	url = git@github.com:andrakis/c4-btop.git
 	branch = c4
 	update = none
+[submodule "ncurses"]
+	path = ports/ncurses
+	url = git@github.com:andrakis/c4-ncurses.git
+	branch = c4
+	update = none

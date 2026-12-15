@@ -16,7 +16,10 @@
 #
 # A port (ports/NAME, ports/README.md) is named among the games, by its
 # path. Its block goes where #@ports is, in /bin, and its #@app lines join
-# the games'; it has no directory or names under /usr/games.
+# the games'; it has no directory or names under /usr/games. A line
+# "#@in DIR" in its block starts lines that go elsewhere: where the manifest
+# has "#@ports-in DIR" (ncurses's terminfo: #@in /usr/share). A DIR the
+# manifest has no mark for stops the build.
 #
 # And what the installer offers (plan-installer.md 2.4): c4ix-components.txt
 # beside OUT, /usr/share/install/components.txt, from
@@ -32,6 +35,16 @@ ports = [g for g in given if os.path.basename(os.path.dirname(g.rstrip('/'))) ==
 games = [g for g in given if g not in ports]
 def block(g):
     return open(os.path.join(g, 'c4ix.vfs.txt')).read().rstrip('\n').split('\n')
+def sections(g):
+    # a port's block by where its lines go: '/bin' first, then each #@in DIR's
+    secs, cur = {'/bin': []}, '/bin'
+    for l in block(g):
+        if l.startswith('#@in '):
+            cur = l[len('#@in '):].strip().rstrip('/')
+            secs.setdefault(cur, [])
+            continue
+        secs[cur].append(l)
+    return secs
 disk = os.path.dirname(out)
 def app(l):
     if l.startswith('#@app '):
@@ -70,6 +83,7 @@ if apps:
 elif os.path.exists(apps_file):
     os.remove(apps_file)
 lines = []
+placed = set()
 for line in open(src).read().split('\n'):
     mark = line.strip()
     pad = line[:len(line) - len(line.lstrip())]
@@ -92,9 +106,11 @@ for line in open(src).read().split('\n'):
                     sys.exit(f'vfs-games: {owner[p]} and {n} both have a program named {p}')
                 owner[p] = n
                 lines.append(f'{pad}{p}: ilink(/usr/games/{n}/{p}.c4r)')
-    elif mark == '#@ports':
+    elif mark == '#@ports' or mark.startswith('#@ports-in '):
+        where = '/bin' if mark == '#@ports' else mark[len('#@ports-in '):].strip().rstrip('/')
+        placed.add(where)
         for g in ports:
-            for l in block(g):
+            for l in sections(g).get(where, []):
                 if not l.startswith('#@'):
                     lines.append(pad + l if l else l)
     elif mark == '#@desktop-apps':
@@ -113,6 +129,10 @@ for line in open(src).read().split('\n'):
             lines.append(f'{pad}\tdesktop.apps: c4ix-desktop.apps')
     else:
         lines.append(line)
+for g in ports:
+    for where, ls in sections(g).items():
+        if where not in placed and any(l and not l.startswith('#') for l in ls):
+            sys.exit(f'vfs-games: {g}/c4ix.vfs.txt has lines for {where}, which {src} has no #@ports-in for')
 open(out, 'w').write('\n'.join(lines))
 
 # ---- the installer's components (c4ix.components.txt's own comment) ----
@@ -162,8 +182,15 @@ def game_paths(g):
              if not l.startswith('#') and l.strip().split(':')[0].endswith('.c4r')] or [n]
     return [f'/usr/games/{top}/'] + [f'/usr/games/bin/{p}' for p in progs]
 def port_paths(g):
-    return [f'/bin/{l.split(":")[0].strip()}' for l in block(g)
-            if not l.startswith('#') and re.match(r'^[A-Za-z0-9_.+-]+: ', l)] + [f'/usr/ports/{os.path.basename(g.rstrip("/"))}/']
+    # its /bin names, each other section's top entries (a directory's with its
+    # /: all under it), and its sources
+    paths = []
+    for where, ls in sections(g).items():
+        for l in ls:
+            m = re.match(r'^([A-Za-z0-9_.+-]+)(/?):', l)
+            if not l.startswith('#') and m and (where != '/bin' or not m.group(2)):
+                paths.append(f'{where}/{m.group(1)}{m.group(2)}')
+    return paths + [f'/usr/ports/{os.path.basename(g.rstrip("/"))}/']
 comp_src = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'fs', 'c4ix.components.txt')
 here = {os.path.basename(g.rstrip('/')): g for g in games}
 here_ports = {os.path.basename(g.rstrip('/')): g for g in ports}

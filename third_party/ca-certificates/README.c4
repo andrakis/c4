@@ -1,0 +1,23 @@
+The roots C4IX's TLS trusts
+===========================
+
+ca-certificates.crt is Mozilla's set of root certificates, as PEM. It
+comes from Debian and Ubuntu's ca-certificates package, which takes it
+from Mozilla's NSS and leaves out the roots Mozilla distrusts.
+
+It is copied from helios' /etc/ssl/certs/ca-certificates.crt by
+tools/ca-refresh.sh (make ca-refresh), and committed on its own, so the
+images never depend on the build host. VERSION says which package it
+came from, its date, how many roots, and the file's SHA-256.
+
+The images put it at /etc/ssl/certs/ca-certificates.crt
+(src/c4bb/tests/vfs-games.py), where libtls reads it
+(docs/c4ix-tls.md). /etc/ssl/certs/local/*.pem are trusted too, for your
+own CAs.
+
+These are public certificates: no private key is involved. The data is
+under the MPL 2.0, as NSS's certdata.txt is.
+
+VERSION's date is libtls's floor (TLS_DATE_FLOOR in src/c4ix/tls/tls.c):
+a clock reading earlier than it counts as no date. Change the two
+together; test-tls checks that they agree.

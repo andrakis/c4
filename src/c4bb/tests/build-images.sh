@@ -1015,10 +1015,15 @@ say "the games' sources, for the IDE's Code tab"
 # so they are lazy files in c4ix.sizes and index.json and in no
 # manifest.json; index.json gives each a hash, by which the page keeps
 # what it has read (docs/c4ix-desktop.md, part twenty-one).
+# One with a c4/disk-sources.txt brings only the paths that names: c4pc loads
+# the whole disk into the PC's memory, and ncurses's documentation, configure
+# and Ada95 were 19 MB of it, which left C4IX 32 MB of a 512 MB PC for 64.
 rm -rf $DISK/games $DISK/ports
 for g in $GAMES $PORTS; do
     ls $DISK/c4ix-$(basename $g)*.c4r > /dev/null 2>&1 || continue
-    git -C $g ls-files 2> /dev/null | grep -v '^data/\|^\.\|/\.' |
+    only=
+    [ ! -f $g/c4/disk-sources.txt ] || only=$(grep -v '^#' $g/c4/disk-sources.txt)
+    git -C $g ls-files -- $only 2> /dev/null | grep -v '^data/\|^\.\|/\.' |
         while read -r f; do
             [ -f "$g/$f" ] && grep -Iq . "$g/$f" 2>/dev/null || continue
             mkdir -p "$DISK/$g/$(dirname "$f")"

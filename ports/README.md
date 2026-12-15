@@ -58,3 +58,6 @@ Its branch `c4` carries, beside the program, what a game's does
 
 Its sources, as the games', are on the disk for the IDE's Code tab:
 lazy files under `/usr/ports/NAME`, which the images' source maps name.
+A `c4/disk-sources.txt` names the ones to bring (a path a line, a directory
+for all in it), where the repository holds much that C4IX never compiles:
+c4pc keeps the whole disk in the PC's memory.

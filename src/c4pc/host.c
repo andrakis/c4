@@ -219,13 +219,17 @@ i32 plat_clock_secs(void) {
   return tm.tm_hour * 3600 + tm.tm_min * 60 + tm.tm_sec;
 }
 /* the date, and random numbers: the host's own (WORLD_BASE, dev.c) */
+static long long date_given = -1;   /* --date S: 0 none, else S at the start (test-tls) */
+static time_t date_start;
 u32 plat_wall(u32 *ms) {
   struct timespec ts;
-  if (clock_gettime(CLOCK_REALTIME, &ts) || ts.tv_sec <= 0) { *ms = 0; return 0; }
+  if (date_given == 0 || clock_gettime(CLOCK_REALTIME, &ts) || ts.tv_sec <= 0) { *ms = 0; return 0; }
+  if (date_given > 0) ts.tv_sec = (time_t)date_given + (ts.tv_sec - date_start);
   *ms = (u32)(ts.tv_nsec / 1000000);
   return (u32)ts.tv_sec;
 }
 static int weak_random;   /* --weak-random: as if there were no getrandom */
+static int no_random;     /* --no-random: no source at all (WCAPS says none) */
 /* Long mode (C4I_LM) as the machine's word says, not the host's
  * processor: c4pc-host prints the "info" word libjs does, and
  * c4pc-host64w the one c4pcw64.elf does on a PC, which has long mode
@@ -239,6 +243,7 @@ int plat_longmode(void) {
 #endif
 }
 int plat_random(u32 *v) {
+  if (no_random) { *v = 0; return 0; }
   if (!weak_random && syscall(SYS_getrandom, v, sizeof *v, 0) == (long)sizeof *v) return 2;
   /* no getrandom: the clocks' low bits, mixed (weak) */
   static u32 x = 0x9e3779b9u;
@@ -670,6 +675,10 @@ int main(int argc, char **argv) {
     /* random numbers from the clocks' bits, as a PC's without RDSEED or
      * RDRAND: WCAPS says weak (sshd on must refuse, test-sshd) */
     else if (!strcmp(f, "--weak-random")) weak_random = 1;
+    /* ... or none at all; and the date: S seconds since 1970 at the start
+     * (0: no date). For test-tls's certificate dates (docs/c4ix-tls.md) */
+    else if (!strcmp(f, "--no-random")) no_random = 1;
+    else if (!strcmp(f, "--date") && i + 1 < argc) { date_given = atoll(argv[++i]); date_start = time(0); }
     else if (!strcmp(f, "--vt-live") && i + 1 < argc) { vt_path = argv[++i]; vt_live = 1; }   /* ... and written as it changes */
     else if (!strcmp(f, "--vt") && i + 1 < argc) vt_path = argv[++i];   /* the console on a vterm.h screen, written to a file at the end (test-vt) */
     else if (!strcmp(f, "--net") && i + 1 < argc) net = argv[++i];        /* a network card: udp:..., its uplink a UDP socket; lan:..., bridged onto an Ethernet */

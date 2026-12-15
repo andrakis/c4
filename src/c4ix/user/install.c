@@ -61,6 +61,12 @@
 // partition table, its swap partition and the disk's signature are as they
 // were. The menu keeps the disk's default.
 //
+// Each file, and each directory, has the mode, owner, group and time it has
+// in the running system (like): /etc/shadow 0600, /root 0700. A symbolic
+// link is made again, holding the same path, and a FIFO too. On an upgrade
+// what is kept or was there keeps its own mode too, but a default one
+// (0644, 0755: a disk from before modes were kept) becomes the system's.
+//
 // On c4pc's hypervisor (docs/c4pc-hypervisor.md), from its control C4IX
 // (VM 0): the disk's menu starts the hypervisor's entry by default, and
 // the systems vm create makes machines of are copied onto it too
@@ -640,10 +646,10 @@ static void legacy_versions(int hvdef) {
     }
 }
 
-// FROM to TO, a file, its bytes as they are; a program's mode 0755. 0, or
-// -1. (A big one goes to the disk as it is written, past the first MB,
-// not into RAM: vfs.c, e2_spill.)
-static int copy_one(char *from, char *to, int prog) {
+// FROM to TO, a file, its bytes as they are. 0, or -1. (A big one goes to
+// the disk as it is written, past the first MB, not into RAM: vfs.c,
+// e2_spill.)
+static int copy_one(char *from, char *to) {
     int in, out, r, total;
     if ((in = uopen(from, O_RD)) < 0) { ufprintf(STDERR, "install: %s cannot be read\n", from); return 0 - 1; }
     if ((out = uopen(to, O_WR + O_CREATE + O_TRUNCATE)) < 0) { uclose(in); ufprintf(STDERR, "install: %s cannot be made\n", to); return 0 - 1; }
@@ -655,7 +661,6 @@ static int copy_one(char *from, char *to, int prog) {
     uclose(in);
     if (r < 0) { uclose(out); ufprintf(STDERR, "install: %s could not be read to its end\n", from); return 0 - 1; }
     if (uclose(out) < 0) { ufprintf(STDERR, "install: %s could not be written to the disk\n", to); return 0 - 1; }
-    if (prog) ksys(SYS_CHMOD, (int)to, 493, 0);          // 0755
     kb_done = kb_done + (total + 1023) / 1024;
     return 0;
 }
@@ -716,14 +721,39 @@ static void said(char *path) {
         uprintf("install:   %d of %d MB\n", kb_done / 1024, kb_all / 1024);
     }
 }
+// B has A's mode, owner, group and time, as ST (A's, ST_WORDS) says: all
+// of them where install wrote B (OURS), else only the mode, and only where
+// B's is the default, 0755 a directory's, 0644 a file's. The owner first:
+// giving a file away takes its setuid bit off.
+static void like(char *b, int *st, int ours) {
+    int o[ST_WORDS], tv[4], m, dir;
+    if (ustat2(b, o, ST_WORDS) < 0) return;
+    dir = st[ST_TYPE] == 1;
+    m = st[ST_MODE] & 4095;
+    if (!ours && (o[ST_MODE] & 4095) != (dir ? 493 : 420)) return;
+    if (ours && (o[ST_UID] != st[ST_UID] || o[ST_GID] != st[ST_GID])) uchown(b, st[ST_UID], st[ST_GID], 0);
+    if ((o[ST_MODE] & 4095) != m || (ours && (m & 3072))) uchmod(b, m);
+    if (ours && st[ST_WTIME] > 0) {
+        tv[0] = st[ST_WTIME]; tv[1] = UT_SET; tv[2] = st[ST_WTIME]; tv[3] = UT_SET;
+        uutime(b, tv, 0);
+    }
+}
+// the symbolic link A made again at B, holding the same path. 0, or -1
+static int copy_link(char *a, char *b) {
+    int n, o[4];
+    if ((n = ureadlink(a, line, PATHW - 1)) < 0) return 0 - 1;
+    line[n] = 0;
+    if (ulstat2(b, o, 1) == 0 && o[0] != 1) uunlink(b);
+    return usymlink(line, b);
+}
 // everything under FROM made again under TO (made already), but the
 // components not chosen; and on an upgrade, a file of the person's (kept)
 // the disk has already left as it is
 static int copy_tree(char *from, char *to, int top) {
     char name[NAMEW], a[PATHW], b[PATHW];
-    int i, k, c, st[4];
+    int i, k, c, made, st[ST_WORDS], ot[4];
     i = 0;
-    while ((k = ureaddir(from, i, name)) >= 0) {
+    while ((k = ureaddir(from, i | UREADDIR_KINDS, name)) >= 0) {     // 2 a symbolic link
         ++i;
         if (top && skip_top(name)) continue;
         if (ustrlen(from) + ustrlen(name) + 2 >= PATHW || ustrlen(to) + ustrlen(name) + 2 >= PATHW) {
@@ -736,7 +766,8 @@ static int copy_tree(char *from, char *to, int top) {
         if (c >= 0 && !c_sel[c]) continue;
         if (c >= 0 && c != cur_comp && c != cbase && progress) { cur_comp = c; uprintf("@comp %s %d\n", c_name[c], c_kb[c]); }
         if (k == 1) {
-            if (umkdir(b) < 0 && !is_dir(b)) {
+            made = umkdir(b) >= 0;
+            if (!made && !is_dir(b)) {
                 ustrcpy(line, b); ustrcat(line, upgrade ? " cannot be made (a file of that name is in the way): left out" : " cannot be made");
                 warn(line);
                 if (!upgrade) return 0 - 1;
@@ -744,15 +775,35 @@ static int copy_tree(char *from, char *to, int top) {
             }
             ++n_dirs;
             if (copy_tree(a, b, 0) < 0) return 0 - 1;
+            if (ustat2(a, st, ST_WORDS) >= 0) like(b, st, made);
             if (top && !progress) uprintf("install:   /%s%s\n", name, upgrade && kept(a) ? " (yours left as they were)" : "");
         } else {
-            if (kept(a) && ustat(b, st) >= 0) { ++n_kept; continue; }
-            if (ustat(a, st) < 0) { ++n_bad; continue; }
-            if (copy_one(a, b, st[2]) < 0) {
+            ot[0] = 0;
+            if (ulstat2(b, ot, 1) < 0) ot[0] = 0;              // what is there: 0 nothing, 4 a link
+            if (kept(a) && ot[0]) {
+                ++n_kept;
+                if (k != 2 && ot[0] != 4 && ustat2(a, st, ST_WORDS) >= 0) like(b, st, 0);
+                continue;
+            }
+            if (k == 2) {
+                if (copy_link(a, b) < 0) { ustrcpy(line, a); ustrcat(line, ": the link could not be made: left out"); warn(line); }
+                else ++n_files;
+                continue;
+            }
+            if (ustat2(a, st, ST_WORDS) < 0) { ++n_bad; continue; }
+            if (ot[0] == 4) uunlink(b);                        // not what it points at
+            if ((st[ST_MODE] & 61440) == 4096) {
+                // a FIFO: reading it would wait for a writer
+                if (ot[0]) uunlink(b);
+                if (umkfifo(b, st[ST_MODE] & 4095) == 0) { like(b, st, 1); ++n_files; } else ++n_bad;
+                continue;
+            }
+            if (copy_one(a, b) < 0) {
                 if (kb_done + 1024 > kb_all && !upgrade) return 0 - 1;
                 ustrcpy(line, a); ustrcat(line, " could not be copied: left out"); warn(line);
                 continue;
             }
+            like(b, st, 1);
             ++n_files;
             said(a);
         }
@@ -810,7 +861,7 @@ static int boot_file(char *name) {
     join(to, "/mnt/install/boot", name);
     join(from, src, "boot");
     join(from, from, name);
-    if (copy_one(from, to, 0) < 0) return 0 - 1;
+    if (copy_one(from, to) < 0) return 0 - 1;
     if (!progress) uprintf("install:   /boot/%s\n", name);
     return 0;
 }
@@ -1110,6 +1161,7 @@ static int put_system(char *disk, int d, int p1, char *dev1, int guest) {
     step("copy", buf);
     if (copy_tree("/", "/mnt/install", 1) < 0) return fail("stopped while copying: the disk is not a system that boots; install again");
     umkdir("/mnt/install/tmp");
+    uchmod("/mnt/install/tmp", 1023);                    // 01777: everyone's, sticky
     umkdir("/mnt/install/mnt");
     umkdir("/mnt/install/boot");
     umkdir("/mnt/install/boot/grub");

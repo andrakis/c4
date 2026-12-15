@@ -168,7 +168,9 @@ was. Every file of the running system is written over the disk's of the
 same path, but what is yours: `/home`'s, `/root`'s, `/etc/rc`,
 `/etc/hostname`, `/etc/passwd`, `/etc/shadow` and the SSH host key
 (`/etc/dropbear`) are kept as they are, and only the ones the disk does
-not have are added. The components are the disk's (its
+not have are added. A disk installed before C4IX kept modes has `/root` and
+`/etc/shadow` open to everyone: they get the system's modes, as does
+anything kept whose mode is still the default. The components are the disk's (its
 `/etc/install.conf`; every one, on a disk installed before there was a
 choice), and an upgrade with answers adds the ones they name: nothing
 left out before comes back unasked. Nothing on the disk is
@@ -209,8 +211,11 @@ on the disk is the system's files as they are.
 install copies `/` as it is, every directory but `/proc` (the kernel's),
 `/tmp` and `/mnt` (made empty on the disk): `/bin`, `/lib`, `/usr` (the
 root archive's sources, headers and libraries, unpacked), `/etc`, `/var`,
-`/home` and the rest. Programs get mode 0755. A file the boot drive left
-on the host is read from there as it is copied.
+`/home` and the rest. Each file and directory has the mode, owner, group
+and time it has in the running system: `/etc/shadow` 0600, `/root` 0700,
+programs 0755 (docs/c4ix-users.md); `/tmp` is 01777. A symbolic link is
+copied as a link and a FIFO as a FIFO. A file the boot drive left on the
+host is read from there as it is copied.
 
 `/boot` holds what GRUB loads: the disk's menu, `/boot/grub/grub.cfg`,
 made from `versions.txt` -- the versions chosen, or every one the

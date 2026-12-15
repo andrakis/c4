@@ -14,7 +14,10 @@
 // after every real file has loaded, read the target back through the
 // VFS (now populated) and write a second copy under the alias name.
 // C4IX only: a directory line can say hostdir(PREFIX), and holds every
-// host file the sizes table lists under that prefix (load_hostdirs).
+// host file the sizes table lists under that prefix (load_hostdirs). Any
+// line's value may end in mode(NNNN), octal: the file's or directory's
+// mode once it is made (set_modes; plan-users.md U2: /root 0700,
+// /etc/shadow 0600).
 //
 // Run once at boot by init.c before the shell starts.
 
@@ -431,8 +434,39 @@ char *g_hostdir_path[MAX_HOSTDIRS];
 char *g_hostdir_prefix[MAX_HOSTDIRS];
 int g_nhostdirs;
 
+// mode(NNNN) at the end of a line's value (" mode(0600)", or alone): taken
+// off, and kept for PATH, which set_modes makes it once the entries are
+// there -- before persist lays the last session's modes over them
+enum { MAX_MODES = 16 };
+char *g_mode_path[MAX_MODES];
+int g_mode_val[MAX_MODES];
+int g_nmodes;
+char *take_mode(char *path, char *val) {
+    int n, k, m, i;
+    n = ustrlen(val);
+    if (n < 7 || val[n - 1] != ')') return val;
+    k = n - 2;
+    while (k > 0 && val[k] >= '0' && val[k] <= '7') --k;
+    if (k < 4 || k == n - 2 || val[k] != '(' || memcmp(val + k - 4, "mode", 4)) return val;
+    if (k > 4 && val[k - 5] != ' ') return val;
+    m = 0;
+    i = k + 1;
+    while (i < n - 1) { m = m * 8 + val[i] - '0'; ++i; }
+    if (g_nmodes < MAX_MODES) { g_mode_path[g_nmodes] = path; g_mode_val[g_nmodes] = m & 4095; ++g_nmodes; }
+    else uprintf("vfsload: too many mode()s, %s left as it is\n", path);
+    return trim(str_dup_n(val, k - 4));
+}
+void set_modes() {
+    int i;
+    i = 0;
+    while (i < g_nmodes) {
+        if (uchmod(g_mode_path[i], g_mode_val[i]) < 0) uprintf("vfsload: %s: cannot set its mode\n", g_mode_path[i]);
+        ++i;
+    }
+}
+
 void process_line(char *pathPrefix) {
-    char *line, *rawKey, *rawVal, *key, *value;
+    char *line, *rawKey, *rawVal, *key, *value, *fpath;
     int indent, c;
 
     indent = g_line_indent[g_cursor];
@@ -451,6 +485,7 @@ void process_line(char *pathPrefix) {
         char *path;
         ++g_cursor;
         path = str_cat(pathPrefix, key);
+        rawVal = take_mode(path, rawVal);
         // root always exists; every other directory is created right
         // as it's encountered, so its parent is always already there
         if (ustrcmp(path, "/")) umkdir(path);
@@ -464,8 +499,10 @@ void process_line(char *pathPrefix) {
     }
 
     ++g_cursor;
+    fpath = str_cat(pathPrefix, key);
+    rawVal = take_mode(fpath, rawVal);
     value = *rawVal ? substitute(rawVal) : key;
-    emit_value(str_cat(pathPrefix, key), value);
+    emit_value(fpath, value);
 }
 
 void parse_block(int parentIndent, char *pathPrefix) {
@@ -825,6 +862,36 @@ void unpack_archives() {
     uprintf("vfsload: %s unpacked\n", name);
 }
 
+// The image's date (SYS_CLOCK 3, docs/c4ix-files.md): the first archive's
+// NAME.date, one line of seconds since 1970 (build-images.sh), given to the
+// kernel before any lazy file is made. stat then dates the system's files,
+// which have no time of their own, by it and not 1970. No such file (an
+// older image) or 0: nothing, as before.
+void image_date() {
+    int v, fd, n, i, d[2];
+    char *name, *path;
+    char buf[24];
+    v = var_lookup("ARCHIVES");
+    if (!v) return;
+    --v;
+    if (g_var_wordcount[v] < 1) return;
+    name = g_var_words[v * MAX_WORDS];
+    n = ustrlen(name);
+    path = (char *)ualloc(n + 6);
+    if (!path) return;
+    memcpy(path, name, n);
+    memcpy(path + n, ".date", 6);
+    fd = uopen(path, O_RD);
+    free(path);
+    if (fd < 0) return;
+    n = uread(fd, buf, 23);
+    uclose(fd);
+    d[0] = 0; d[1] = 0;
+    i = 0;
+    while (i < n && buf[i] >= '0' && buf[i] <= '9') { d[0] = d[0] * 10 + (buf[i] - '0'); ++i; }
+    if (d[0] > 0 && uclock(3, d) < 0) uprintf("vfsload: the image's date (%d) was refused\n", d[0]);
+}
+
 int main(int argc, char **argv) {
     char *manifest, *manifestName;
     int len, ok;
@@ -848,6 +915,7 @@ int main(int argc, char **argv) {
     load_sizes();
     split_lines(manifest);
     extract_vars();
+    image_date();
 
     g_cursor = 0;
     parse_block(-1, "");
@@ -856,6 +924,7 @@ int main(int argc, char **argv) {
     uprintf("vfsload: %d/%d entries loaded from %s\n", ok, g_nentries, manifestName);
     if (g_nomem) return 3;
     if (g_nhostdirs) uprintf("vfsload: %d hostdir() directories left on the host until first looked in\n", load_hostdirs());
+    set_modes();
     unpack_archives();
     return g_nomem ? 3 : g_damaged ? 4 : 0;
 }

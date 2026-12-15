@@ -1250,11 +1250,14 @@ int tty_openpt(struct task *t, int flags) {
     if (n >= 10) { path[k] = '0' + n / 10; ++k; }
     path[k] = '0' + n % 10;
     path[k + 1] = 0;
+    // (the kernel's, whoever opened /dev/ptmx: /dev/pts is root's, 0755)
+    vfs_kernel = 1;
     if (!(s = vfs_lookup(path))) {
-        if (!(s = vfs_ramfile(path))) { sched_unlock(); return -1; }
+        if (!(s = vfs_ramfile(path))) { vfs_kernel = 0; sched_unlock(); return -1; }
         s->type = VN_PTS;
         s->host = n;
     }
+    vfs_kernel = 0;
     if (s->type != VN_PTS || s->refs > 0 || !(p = (struct tty *)malloc(sizeof(struct tty)))) { sched_unlock(); return -1; }
     if (!(m = vfs_pipe())) { free((char *)p); sched_unlock(); return -1; }
     memset((char *)p, 0, sizeof(struct tty));

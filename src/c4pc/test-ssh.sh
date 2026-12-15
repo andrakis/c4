@@ -89,7 +89,7 @@ mkdrive () {
   rm -f $d/c4ix.sizes
   python3 $HERE/pc/disksizes.py "$(realpath $1)/c4ix.sizes" $a > $d/c4ix.sizes
   rm -f $d/c4ix.vfs.txt
-  sed 's/^\(\t*\)shadow: c4ix-shadow$/&\n\1shadow-locked: c4ix-shadow-locked\n\1dropbear\/:\n\1\tdropbear_ed25519_host_key: c4ix-sshkey/' \
+  sed 's/^\(\t*\)shadow: c4ix-shadow\( mode(0600)\)\{0,1\}$/&\n\1shadow-locked: c4ix-shadow-locked mode(0600)\n\1dropbear\/:\n\1\tdropbear_ed25519_host_key: c4ix-sshkey/' \
     "$(realpath $1)/c4ix.vfs.txt" > $d/c4ix.vfs.txt
   grep -q 'dropbear_ed25519_host_key' $d/c4ix.vfs.txt || bad "$d's manifest has no host key"
   grep -q 'dropbear: ilink(/bin/dropbearmulti)' $d/c4ix.vfs.txt || bad "$1 has no /bin/dropbear (an image from before S3?)"

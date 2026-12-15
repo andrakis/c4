@@ -584,6 +584,8 @@ int uutime(char *path, int *tv, int flags) { return 0; }
 // no modes kept on the bare machine (F3): open and mkdir as they are
 int uopen3(char *path, int flags, int mode) { return uopen(path, flags); }
 int umkdir2(char *path, int mode) { return umkdir(path); }
+// ... nor owners, so access asks only whether it is there
+int ufaccess(char *path, int mode) { int st[4]; return ustat2(path, st, 4) == 0 ? 0 : 0 - 2; }
 // ... nor modes and owners to change (libarc's tar sets them where it can)
 int uchmod(char *path, int mode) { return 0; }
 int umkfifo(char *path, int mode) { return 0 - 1; }     // no FIFOs (F6)

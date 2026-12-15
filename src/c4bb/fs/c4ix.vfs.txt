@@ -71,17 +71,20 @@ ARCHIVES = c4ix-root.tgz
 		randtest: c4ix-randtest.c4r
 		ptytest: c4ix-ptytest.c4r
 		credtest: c4ix-credtest.c4r
+		permtest: c4ix-permtest.c4r
 		getpasstest: c4ix-getpasstest.c4r
 	# the person's own files: the web page's Uploads, each on drive 0 as
 	# home/NAME too and listed in c4ix.sizes (libjs/uploads.js). Empty
 	# where there are none, and on a disk with no c4ix.sizes.
 	home/: hostdir(home/)
 	# root's home (/etc/passwd): its .ssh/authorized_keys are the keys an
-	# SSH login takes (docs/c4ix-ssh.md); kept as any change is (persist)
-	root/:
+	# SSH login takes (docs/c4ix-ssh.md); kept as any change is (persist).
+	# Root's alone (0700, plan-users.md U2)
+	root/: mode(0700)
 	# /etc: passwd and shadow, root's password locked until Busybox's
 	# passwd sets one (ftpd's logins check it; libc's users.c reads them,
-	# root's empty home there $HOME or /); and what the
+	# root's empty home there $HOME or /); shadow root's alone to read
+	# (0600, plan-users.md U2); and what the
 	# desktop's Go menu lists besides its own tools, a line from each game
 	# on the disk that has one (src/c4bb/tests/vfs-games.py)
 	#@desktop-apps

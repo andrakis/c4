@@ -854,12 +854,12 @@ int initgroups(char *user, int group) {
 }
 
 // PATH the task's "/" (SYS_CHROOT): for it and what it starts. Its working
-// directory stays where it was, as chroot(2) leaves it
+// directory stays where it was, as chroot(2) leaves it. Root's (EPERM)
 int chroot(char *path) {
     struct stat st;
     if (stat(path, &st) < 0) { errno = ENOENT; return -1; }
     if (!S_ISDIR(st.st_mode)) { errno = ENOTDIR; return -1; }
-    if (__c4ix_sys(KS_CHROOT, (int)path, 0, 0) < 0) { errno = EACCES; return -1; }
+    if (__c4ix_sys(KS_CHROOT, (int)path, 0, 0) < 0) { errno = EPERM; return -1; }
     return 0;
 }
 // the directory open as FD the working one (SYS_FCHDIR)
@@ -867,7 +867,7 @@ int fchdir(int fd) {
     struct stat s;
     if (fstat(fd, &s) < 0) { errno = EBADF; return -1; }
     if (!S_ISDIR(s.st_mode)) { errno = ENOTDIR; return -1; }
-    if (__c4ix_sys(KS_FCHDIR, fd, 0, 0) < 0) { errno = EBADF; return -1; }
+    if (__c4ix_sys(KS_FCHDIR, fd, 0, 0) < 0) { errno = EACCES; return -1; }   // no x for the caller (U2)
     return 0;
 }
 // PATH made a symbolic link to TARGET, a path that need not be there (the
@@ -1089,8 +1089,10 @@ static mode_t file_umask = 18;       // 022
 
 int chmod(char *path, mode_t mode) {
     struct stat st;
-    if (__c4ix_sys(KS_CHMOD, (int)path, mode & 4095, 0) >= 0) return 0;
-    errno = stat(path, &st) < 0 ? ENOENT : EPERM;
+    int r;
+    if ((r = __c4ix_sys(KS_CHMOD, (int)path, mode & 4095, 0)) >= 0) return 0;
+    // EACCES: a directory on the way not searchable; EPERM: not its owner
+    errno = r < -1 ? 0 - r : stat(path, &st) < 0 ? ENOENT : EPERM;
     return -1;
 }
 // the task's umask, the kernel's (SYS_UMASK, F3): inherited by what it
@@ -1483,11 +1485,20 @@ int linkat(int olddirfd, char *oldpath, int newdirfd, char *newpath, int flags) 
     if (!(oldpath = at_path(olddirfd, oldpath, b1)) || !(newpath = at_path(newdirfd, newpath, b2))) return -1;
     return link(oldpath, newpath);
 }
+// ... as the effective ids with AT_EACCESS (plan-users.md U2), which
+// eaccess and euidaccess are
 int faccessat(int dirfd, char *path, int mode, int flags) {
     char buf[PATH_MAX];
+    int r;
     if (!(path = at_path(dirfd, path, buf))) return -1;
-    return access(path, mode);
+    if (!(flags & AT_EACCESS)) return access(path, mode);
+    if (!path[0]) { errno = ENOENT; return -1; }
+    if ((r = ufaccess(path, (mode & 7) | AT_EACCESS)) >= 0) return 0;
+    errno = r < -1 ? 0 - r : ENOENT;
+    return -1;
 }
+int eaccess(char *path, int mode) { return faccessat(AT_FDCWD, path, mode, AT_EACCESS); }
+int euidaccess(char *path, int mode) { return eaccess(path, mode); }
 int fchmodat(int dirfd, char *path, mode_t mode, int flags) {
     char buf[PATH_MAX];
     struct stat st;

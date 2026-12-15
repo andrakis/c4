@@ -178,6 +178,7 @@ int uutime(char *path, int *tv, int flags) { return __c4ix_syscall(SYS_UTIME, (i
 int uclockset(int *ts)                { return __c4ix_syscall(SYS_CLOCK, 2, (int)ts, 0); }
 int uopen3(char *path, int flags, int mode) { return __c4ix_syscall(SYS_OPEN, (int)path, flags, mode); }
 int umkdir2(char *path, int mode)      { return __c4ix_syscall(SYS_MKDIR, (int)path, mode, 0); }
+int ufaccess(char *path, int mode)     { return __c4ix_syscall(SYS_ACCESS, (int)path, mode & 7, mode & ACC_EFFECTIVE); }
 int uumask(int mask)                   { return __c4ix_syscall(SYS_UMASK, mask, 0, 0); }
 int uchmod(char *path, int mode)       { return __c4ix_syscall(253, (int)path, mode, 0); }      // SYS_CHMOD
 int ufchmod(int fd, int mode)          { return __c4ix_syscall(253, fd, mode, 1); }

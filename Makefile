@@ -3706,7 +3706,7 @@ C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu blk
 	@# /etc/pkg.conf (pkg's repositories), where the images' manifest has none
 	grep -q 'pkg.conf: c4ix-pkg.conf' .c4pc/add/c4ix.vfs.txt || { printf '%s\n' '# /etc/pkg.conf: where pkg finds packages (docs/c4ix-packages.md)' 'repo /mnt/c4pc/pkgs' > .c4pc/add/c4ix-pkg.conf; \
 	  cp $(SRCS)/c4ix/pkg-keys/c4pkg.pub .c4pc/add/c4ix-c4pkg.pub; \
-	  awk '{print} /^\t\tshadow: c4ix-shadow$$/{print "\t\tpkg.conf: c4ix-pkg.conf"; print "\t\tpkg/:"; print "\t\t\tkeys/:"; print "\t\t\t\tc4pkg.pub: c4ix-c4pkg.pub"}' \
+	  awk '{print} /^\t\tshadow: c4ix-shadow( mode\(0600\))?$$/{print "\t\tpkg.conf: c4ix-pkg.conf"; print "\t\tpkg/:"; print "\t\t\tkeys/:"; print "\t\t\t\tc4pkg.pub: c4ix-c4pkg.pub"}' \
 	    .c4pc/add/c4ix.vfs.txt > .c4pc/add/c4ix.vfs.txt.new && mv .c4pc/add/c4ix.vfs.txt.new .c4pc/add/c4ix.vfs.txt; }
 	@# and the sizes C4IX's VFS believes until it reads a file: the new ones'
 	python3 $(C4PC_SRC)/pc/disksizes.py $(C4PC_IMAGES)/disk/c4ix.sizes .c4pc/add > .c4pc/add/c4ix.sizes.new
@@ -3885,6 +3885,12 @@ PHONY += test-c4ix-times
 test-c4ix-modes: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-modes.sh
 PHONY += test-c4ix-modes
+# file permissions (test-c4ix-perm.sh, which test-c4pc runs too; plan-users.md
+# U2, docs/c4ix-users.md): permtest as root, alice and bob, in the RAM with
+# the MMU and without and on a disk; nosuid; /tmp, /root, /etc/shadow
+test-c4ix-perm: c4pc-host c4bb-images
+	bash $(C4PC_SRC)/test-c4ix-perm.sh
+PHONY += test-c4ix-perm
 # FIFOs (test-c4ix-fifo.sh, which test-c4pc runs too; docs/c4ix-files.md F6):
 # a reader and a writer through one, on a disk and in the RAM, 32 and 64 bits
 test-c4ix-fifo: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar

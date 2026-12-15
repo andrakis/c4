@@ -51,6 +51,26 @@ void task_credcopy(struct task *t, struct task *p) {
     t->ngroups = p->ngroups;
     k = 0;
     while (k < CR_NGROUPS) { t->groups[k] = p->groups[k]; ++k; }
+    TF_PUT(t, TF_NODUMP, p->tflags & TF_NODUMP);   // a setuid program's children too (U2)
+}
+
+// A program loaded for T to run (exec, spawn): its file's mode bits M (-1,
+// a host's file: none), owner U and group G (loader.c, loader_xmode). U2:
+// setuid (04000) makes T's effective user id U, setgid with the group's x
+// (02010) its effective group id G; then the saved ids are the effective
+// ones, as Linux's exec leaves them. A program that changed ids so is not
+// dumpable (TF_NODUMP: no SYS_MAPFROM into it but root's) until it, or a
+// task it starts, execs one that did not.
+void task_execids(struct task *t, int m, int u, int g) {
+    struct task *c;
+    int s;
+    c = CRED(t);
+    s = 0;
+    if (m > 0 && (m & 2048) && u != c->euid) { c->euid = u; s = 1; }
+    if (m > 0 && (m & 1024) && (m & 8) && g != c->egid) { c->egid = g; s = 1; }
+    c->suid = c->euid;
+    c->sgid = c->egid;
+    TF_PUT(c, TF_NODUMP, s && (c->euid != c->ruid || c->egid != c->rgid));
 }
 
 static void task_append(struct task *t) {

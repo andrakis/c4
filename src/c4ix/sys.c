@@ -557,6 +557,8 @@ int sys_open2(char *path, int flags, int mode) {
     if (sys_same(path, "/dev/stdin")) return sys_hostopen(t, path, flags);
     if ((vn = vfs_lookup(path))) {
         if (vn->type == VN_FDREF) return sys_fdreopen(t, vn->host, flags);
+        // the task may read or write it (U2): EACCES
+        if ((h = vfs_open_ok(vn, flags)) < 0) return h;
         if (vn->type == VN_FIFO) return vfs_fifo_open(t, vn, flags);       // F6
         if (vn->type == VN_PROC && (flags & 3)) return -1;   // /proc/uptime is read-only
         if (vn->type == VN_PTMX) return tty_openpt(t, flags);
@@ -565,12 +567,16 @@ int sys_open2(char *path, int flags, int mode) {
         return fd_open_vnode(t, vn, flags);
     }
     if (flags & C4IX_O_CREAT) {
-        if (!(vn = mode >= 0 ? vfs_ramfile_mode(path, mode) : vfs_ramfile(path))) return -1;
+        // not made: -13 where the directory may not be written or searched (U2)
+        if (!(vn = mode >= 0 ? vfs_ramfile_mode(path, mode) : vfs_ramfile(path))) return vfs_walkerr() == 13 ? -13 : -1;
         return fd_open_vnode(t, vn, flags);
     }
     // a walk that went wrong in the VFS (a loop of symbolic links, a file
-    // where a directory should be) is not a host file's name
-    if (vfs_lookup_err(path) != 2) return -1;   // ENOENT
+    // where a directory should be, one that may not be searched) is not a
+    // host file's name
+    if ((h = vfs_lookup_err(path)) != 2) return h == 13 ? -13 : -1;   // ENOENT
+    // the host's files are root's, 0644 (U2): nobody else writes them
+    if ((flags & 3) != C4IX_O_RDONLY && t && CRED(t)->euid) return -13;
     // Mask to the flags the host may see, but O_NONBLOCK must survive:
     // dropping it silently turns a caller's non-blocking descriptor
     // into a blocking one, and vfs_read on a VN_HOSTFILE goes straight
@@ -684,13 +690,13 @@ int sys_taskinfo(int index, int *out) {
 int sys_chdir(char *path) { return vfs_chdir(path); }
 
 int sys_mkdir(char *path) {
-    if (!vfs_mkdir(path)) return -1;
+    if (!vfs_mkdir(path)) return vfs_walkerr() == 13 ? -13 : -1;
     return 0;
 }
 // ... with MODE (F3: SYS_MKDIR's args[1], with C4IX_MODE_GIVEN), the umask off
 static int sys_mkdir2(char *path, int mode) {
     if (!(mode & C4IX_MODE_GIVEN)) return sys_mkdir(path);
-    if (!vfs_mkdir_mode(path, mode & 4095 & ~task_umask(sched_current()))) return -1;
+    if (!vfs_mkdir_mode(path, mode & 4095 & ~task_umask(sched_current()))) return vfs_walkerr() == 13 ? -13 : -1;
     return 0;
 }
 
@@ -735,7 +741,9 @@ int sys_readdir(char *path, int index, char *name) {
     int isdir, kinds;
     kinds = index & RD_KINDS;
     index = index & ~RD_KINDS;
-    if (!(dir = vfs_lookup(path))) return -1;
+    if (!(dir = vfs_lookup(path))) return vfs_walkerr() == 13 ? -13 : -1;
+    // its names are the task's to read (U2): r on the directory
+    if (vfs_isdir(dir) && !vfs_may(dir, ACC_R)) return -13;
     if (!vfs_direntry(dir, index, name, &isdir)) return -1;
     if (isdir == 2 && !kinds) isdir = 0;
     return isdir;
@@ -847,7 +855,7 @@ static int sys_execve(char *path, char **argv, char **envp) {
     struct c4r_image img;
     struct task *t;
     char *name;
-    int argc, av, ad, ev, ed, ostack, ok, i, uva;
+    int argc, av, ad, ev, ed, ostack, ok, i, uva, xm, xu, xg;
     struct task *l;
 
     t = sched_current();
@@ -868,7 +876,9 @@ static int sys_execve(char *path, char **argv, char **envp) {
     loader_uva = mmu_on;
     ok = c4r_load(path, &img);
     loader_uva = uva;
-    if (!ok) return -1;
+    // not the caller's to run (U2): EACCES
+    if (!ok) return loader_err == SPAWN_ACCES ? -13 : -1;
+    xm = loader_xmode; xu = loader_xuid; xg = loader_xgid;
     if ((argc = task_strvec(argv, -1, &av, &ad)) < 0) { c4r_unload(&img); return -1; }
     task_set_cmdline(t, argc, argv);
     if (task_strvec(envp, -1, &ev, &ed) < 0) {
@@ -904,6 +914,8 @@ static int sys_execve(char *path, char **argv, char **envp) {
         t->exe = (int)name;
     }
 
+    // setuid and setgid (U2): the ids the program's file gives
+    task_execids(t, xm, xu, xg);
     task_drop_image(t);
     ck_exec_reset(t);
     if (t->argv_vec) utfree(t, t->argv_vec);
@@ -1560,7 +1572,7 @@ int rng_read(char *buf, int len) {
 // SYS_CLOCK: WHICH 0 the date (CLOCK_REALTIME), 1 the time since the
 // machine started (CLOCK_MONOTONIC), into OUT[0] seconds and OUT[1]
 // nanoseconds: 0, or -1 with no date
-static int sys_clock(int which, int *out) {
+static int sys_clock(struct task *tk, int which, int *out) {
     int s, ms, t;
     if (which == 0) {
         if (!(s = k_wall(&ms))) return -1;
@@ -1569,6 +1581,8 @@ static int sys_clock(int which, int *out) {
         return 0;
     }
     if (which == 2) return k_setwall(out[0], out[1] / 1000000);
+    // the image's date (vfsload): stat's for files with no time of their own
+    if (which == 3) return vfs_setimgdate(tk ? CRED(tk)->euid : 0, out[0]);
     if (which != 1) return -1;
     t = __time();
     out[0] = t / 1000;
@@ -1716,6 +1730,7 @@ static int sys_args_ok(int num, int *args) {
     case SYS_TTY:      return (args[0] != TTY_GETATTR && args[0] != TTY_SETATTR) || uaccess(args[2], TW_WORDS * sizeof(int), args[0] == TTY_GETATTR);
     case SYS_TASKARGS: return args[2] > 0 && uaccess(args[1], args[2], 1);
     case SYS_CRED:     return cred_args_ok(args);
+    case SYS_ACCESS:   return ustrlen((char *)args[0]) >= 0;
     }
     return 1;
 }
@@ -1787,7 +1802,7 @@ int sys_dispatch(int num, int *args) {
     // random bytes: at most GETRANDOM_MAX a call, as Linux gives at most
     // 32 MB; libc's getrandom asks again for the rest
     case SYS_GETRANDOM: return args[1] < 0 ? -1 : rng_read((char *)args[0], args[1] > GETRANDOM_MAX ? GETRANDOM_MAX : args[1]);
-    case SYS_CLOCK:    return sys_clock(args[0], (int *)args[1]);
+    case SYS_CLOCK:    return sys_clock(t, args[0], (int *)args[1]);
     case SYS_READDIR:  return sys_readdir((char *)args[0], args[1], (char *)args[2]);
     // Signals are the compat layer's machinery, but they are useful to
     // C4IX's own shell too: `jobs` could list a background task and
@@ -1802,6 +1817,9 @@ int sys_dispatch(int num, int *args) {
     case SYS_TTY:      return tty_sys(t, args[0], args[1], args[2]);
     case SYS_TASKARGS: return sys_taskargs(args[0], (char *)args[1], args[2]);
     case SYS_CRED:     return sys_cred(t, args[0], args[1], args[2]);
+    // may the task get at a file, as access(2) asks (U2, vfs_access):
+    // args[2] ACC_EFFECTIVE for the effective ids
+    case SYS_ACCESS:   return vfs_access((char *)args[0], (args[1] & 7) | (args[2] & ACC_EFFECTIVE));
     case SYS_YIELD:    sched_yield(); return 0;
     // Bytes waiting on fd, without ever blocking: the desktop reads every
     // terminal's pipe from one loop. 0 means empty with a writer still
@@ -1974,6 +1992,7 @@ int sys_dispatch(int num, int *args) {
     // the working directory: the directory open as fd args[0] (c4ix.h SYS_FCHDIR)
     case SYS_FCHDIR:
         if (!t || !(f = fd_get(t, args[0])) || !vfs_isdir(f->vn)) return -1;
+        if (!vfs_may(f->vn, ACC_X)) return -13;        // U2: EACCES
         FDT(t)->cwd = f->vn;
         return 0;
     // where a disk's file keeps a block (c4ix.h SYS_FMAP)

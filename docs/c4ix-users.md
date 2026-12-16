@@ -262,7 +262,19 @@ as `permtest`.
 
 **A setuid file on the disk and in packages.** The manifest gives it `mode(4755)`. `mkpkg` puts
 that mode in the package, `pkg` sets it, and `test-mkpkg` holds every package to having no other.
-A system upgraded to this base by an older `pkg` has it 0755: `pkg repair` makes it setuid.
+
+**Upgrading a system from before U4.** The `pkg` it has (the published 1-c4.1665 too) does not keep
+setuid, so after the first upgrade `su` and `passwd` work for root alone until the new `pkg` has
+mended them. As root:
+
+```
+pkg update
+pkg upgrade
+pkg repair        # the new base's pkg: /bin/busybox-suid becomes 04755
+ls -l /bin/su     # -rwsr-xr-x root
+```
+
+Once is enough: the new `pkg` keeps the bit from then on.
 
 **Names.** `ls -l` shows owners and groups by name, or a number no name is for
 (`include/c4ix_pw.h`). `ps` and `top` name each task's user once somebody but root runs something.

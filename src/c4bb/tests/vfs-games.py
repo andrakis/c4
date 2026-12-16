@@ -174,7 +174,7 @@ def comp_stanzas(path):
 def bin_names():
     names = set()
     for l in lines:
-        m = re.match(r'^(BIN_ALL|TOOLS) = (.*)', l)
+        m = re.match(r'^(BIN_ALL|TOOLS|USERS) = (.*)', l)
         if m:
             names.update(m.group(2).split())
         m = re.match(r'^\s+([A-Za-z0-9_.+-]+): ', l)

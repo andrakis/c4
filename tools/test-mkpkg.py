@@ -176,6 +176,7 @@ for arch, disk in (('ix32', DISK32), ('ix64', DISK64)):
     if not disk or '--no-system' in argv:
         continue
     held = set()
+    pfiles, plinks, pdeps = {}, {}, {}
     for st in idx:
         if st['arch'] not in (arch, 'all'):
             continue
@@ -183,6 +184,21 @@ for arch, disk in (('ix32', DISK32), ('ix64', DISK64)):
         rd = lambda n: t.extractfile(n).read().decode()
         held |= {unesc(l.split()[0]) for l in rd('+FILES').split('\n') if l}
         held |= {unesc(l.split()[0]) for l in rd('+LINKS').split('\n') if l}
+        pfiles[st['name']] = {unesc(l.split()[0]) for l in rd('+FILES').split('\n') if l}
+        plinks[st['name']] = [tuple(unesc(x) for x in l.split()[:2]) for l in rd('+LINKS').split('\n') if l]
+        pdeps[st['name']] = [d.split(':')[0] for d in st.get('depends', '').split()]
+    # what a link names is in its package, or in one that package needs: pkg
+    # cannot make it otherwise, and stops (/bin/adduser was base's, 2026-12-16,
+    # and /bin/busybox not)
+    badlink = []
+    for n in plinks:
+        has, todo, seen = set(), [n], set()
+        while todo:
+            d = todo.pop()
+            if d not in seen:
+                seen.add(d); has |= pfiles.get(d, set()); todo += pdeps.get(d, []) + [x + '-' + arch[2:] for x in pdeps.get(d, [])]
+        badlink += [f'{n}: {a} -> {b}' for a, b in plinks[n] if b not in has]
+    check(not badlink, f'{arch}: what every link names is in its package or one it needs' + (f': not {badlink[:5]}' if badlink else ''))
     np_file = os.path.join(OUT, f'NOT-PACKAGED.{arch}')
     left = {unesc(l) for l in open(np_file).read().split('\n') if l} if os.path.exists(np_file) else set()
     tree = set(c4ixtree.tree(disk))

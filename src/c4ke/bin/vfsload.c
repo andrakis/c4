@@ -50,9 +50,8 @@
 int vlen (char *s) { char *t; t = s; while (*t) ++t; return t - s; }
 int vstrcmp (char *a, char *b) { while (*a && *a == *b) { ++a; ++b; } return *a - *b; }
 
-// c4lc/c4cc share a lexer quirk where '\t' and '\r' char literals
-// come out as 8 and 10 (not 9 and 13) - use numeric constants for
-// the real bytes instead of fighting it.
+// Numbers, not '\t' and '\r': c4lc and c4cc read those as 8 and 10 until
+// 2026-12-17.
 enum { TAB = 9, CR = 13 };
 
 enum {

@@ -1177,13 +1177,13 @@ C4SC_LEX_SWEEP := c4.c c4m.c c4l.c load-c4r.c $(SRCS)/c4th/c4th.c \
                   $(SRCS)/c4cc/asm-c4r.c $(SRCS)/c4dos/c4dos.c \
                   $(SRCS)/c4ix/vfs.c $(SRCS)/c4ix/sched.c \
                   $(SRCS)/c4or1k/cpu.c $(TESTS)/mandel.c $(TESTS)/tests.c \
-                  $(SRCS)/c4cc/c4cc.c $(TESTS)/c4lc_octhex.c
+                  $(SRCS)/c4cc/c4cc.c $(TESTS)/c4lc_octhex.c $(TESTS)/c4lc_esc.c
 test-c4sc-lex: c4sc-host c4sp
 	./c4sc-host tokens $(TESTS)/c4lc_lex_sample.c > .c4sc_lex.txt
 	head -n -1 $(SRCS)/c4sp/tests/expected/c4lc-tokens.txt | cmp - .c4sc_lex.txt
 	./c4sc-host tokens -conforming $(TESTS)/c4lc_lex_sample.c > .c4sc_lex.txt
 	head -n -1 $(SRCS)/c4sp/tests/expected/c4lc-tokens-conforming.txt | cmp - .c4sc_lex.txt
-	./c4sc-host tokens -count $(SRCS)/c4cc/c4cc.c | grep -q "^tokens 15198$$"
+	./c4sc-host tokens -count $(SRCS)/c4cc/c4cc.c | grep -q "^tokens 15392$$"
 	@fail=0; for f in $(C4SC_LEX_SWEEP); do \
 	   ./c4sp -R -c 33554432 $(SRCS)/c4sp/lisp/c4lc-tokens.lisp $$f > .c4sc_i.txt 2>&1; \
 	   head -n -1 .c4sc_i.txt > .c4sc_i2.txt; \
@@ -1399,7 +1399,7 @@ c4sc.c4r: $(LC64_BIN) $(C4LC_LISP) $(C4RLINK) $(C4SC_GEN) src/c4sc/c4sc-main.c \
 test-c4sc-image: c4sc.c4r c4sc-host $(C4M) c4sp
 	@# the image runs, and computes what the interpreter computes
 	$(C4M) load-c4r.c -- c4sc.c4r -c 4000000 tokens -count $(SRCS)/c4cc/c4cc.c \
-	  | grep -q "^tokens 15198$$"
+	  | grep -q "^tokens 15392$$"
 	@echo "  hosted lex: tokens 15125"
 	@# a real compile, hosted: the image it produces has to be the size
 	@# the native build produces. Bare c4m has no write syscall -- the
@@ -1884,7 +1884,7 @@ C4FC_SPIKE := src/tests/hello.c src/c4fc/tests/spike1.c src/c4fc/tests/spike2.c 
 C4FC_LEX_SWEEP := c4.c c4m.c c4l.c load-c4r.c src/c4th/c4th.c \
                   src/c4cc/asm-c4r.c src/c4dos/c4dos.c src/c4ix/vfs.c \
                   src/c4ix/sched.c src/c4or1k/cpu.c src/tests/mandel.c \
-                  src/tests/tests.c src/tests/c4lc_octhex.c
+                  src/tests/tests.c src/tests/c4lc_octhex.c src/tests/c4lc_esc.c
 
 # F3, the preprocessor sweep: <source>:<-I directory>. The twelve C4IX
 # modules are the bar the design named; the rest are there because a
@@ -1927,7 +1927,7 @@ test-c4fc: c4th c4th.c4r $(C4M) c4sp c4mp c4 c4l.c $(C4RDUMP)
 	head -n -1 src/c4sp/tests/expected/c4lc-tokens.txt | cmp - .c4fc_lex.txt
 	./c4th $(C4FC_LIB) -e ': GO 4194304 ARENA-INIT 1 CONFORMING ! S" src/tests/c4lc_lex_sample.c" LEX-FILE DUMP-TOKENS ; GO' > .c4fc_lex.txt
 	head -n -1 src/c4sp/tests/expected/c4lc-tokens-conforming.txt | cmp - .c4fc_lex.txt
-	./c4th $(C4FC_LIB) -e ': GO 33554432 ARENA-INIT S" src/c4cc/c4cc.c" LEX-FILE COUNT-TOKENS ; GO' | grep -q "^tokens 15198$$"
+	./c4th $(C4FC_LIB) -e ': GO 33554432 ARENA-INIT S" src/c4cc/c4cc.c" LEX-FILE COUNT-TOKENS ; GO' | grep -q "^tokens 15392$$"
 	@for f in $(C4FC_LEX_SWEEP); do \
 	   ./c4sp src/c4sp/lisp/c4lc-tokens.lisp $$f > .c4fc_a.txt 2>&1; \
 	   ./c4th $(C4FC_LIB) -e ": GO 67108864 ARENA-INIT S\" $$f\" LEX-FILE DUMP-TOKENS ; GO" > .c4fc_b.txt 2>&1; \
@@ -4507,35 +4507,29 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-enum.txt
 	./c4sp src/c4sp/lisp/c4lc.lisp -O $(TESTS)/c4lc_enum.c .c4lc_b.c4r > /dev/null
 	./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-enum.txt
-	# L10: -conforming escapes. The token golden is the tight check --
-	# it pins the lexer directly instead of a program's output. Then
-	# the runtime oracle, and then the SAME source WITHOUT the flag,
-	# which must still print the c4cc quirks (\t 8, \r 10, \a a): an
-	# opt-in flag that is always on is not opt-in, and nothing else would
-	# catch that. Its octal and hex are C's in both (c4lc-design 14.20).
+	# L10: -conforming's tokens: 'ab' and a backslash-newline in a string
 	./c4sp src/c4sp/lisp/c4lc-tokens.lisp -conforming $(TESTS)/c4lc_lex_sample.c \
 		| cmp - src/c4sp/tests/expected/c4lc-tokens-conforming.txt
-	./c4sp src/c4sp/lisp/c4lc.lisp -conforming $(TESTS)/c4lc_esc.c .c4lc_b.c4r > /dev/null
-	./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-esc.txt
-	./c4sp src/c4sp/lisp/c4lc.lisp -O -conforming $(TESTS)/c4lc_esc.c .c4lc_b.c4r > /dev/null
-	./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-esc.txt
-	./c4sp src/c4sp/lisp/c4lc.lisp -O $(TESTS)/c4lc_esc.c .c4lc_b.c4r > /dev/null
-	./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-esc-quirks.txt
-	# Octal and hex escapes with and without -conforming (c4lc-design
-	# 14.20): C4IX's cc never passes the flag, and "\033[" was a NUL and
-	# then "33" there (raycast's colours). One to three octal digits, \0
+	# C's escapes, with and without -conforming (c4lc-design 14.20):
+	# C4IX's cc never passes the flag. c4lc_esc.c: the one-letter escapes
+	# (\t was 8 and \r 10), and c4lc_octhex.c: one to three octal digits, \0
 	# before a digit, \x in either case, run on or stopped, in strings,
 	# characters and an initializer. gcc's answers, the same at 32 and 64
-	# bits, from c4lc interpreted, compiled (c4sc-host) and at 32 bits
-	@for fl in "" "-O" "-conforming" "-O -conforming"; do \
-	   ./c4sp src/c4sp/lisp/c4lc.lisp $$fl $(TESTS)/c4lc_octhex.c .c4lc_b.c4r > /dev/null || exit 1; \
-	   ./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-octhex.txt || exit 1; \
-	   $(call lc64,) $$fl $(TESTS)/c4lc_octhex.c .c4lc_b.c4r > /dev/null || exit 1; \
-	   ./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-octhex.txt || exit 1; \
-	   $(call lc32,) $$fl $(TESTS)/c4lc_octhex.c .c4lc_b.c4r > /dev/null || exit 1; \
-	   ./c4m32 load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-octhex.txt || exit 1; \
-	   echo "  octal and hex escapes ok, gcc's answers at 32 and 64 bits: c4lc $$fl"; \
-	 done
+	# bits, from c4cc, and from c4lc interpreted, compiled (c4sc-host) and
+	# at 32 bits
+	@for t in esc octhex; do \
+	   $(C4CC) -o .c4lc_b.c4r $(TESTS)/c4lc_$$t.c > /dev/null 2>&1 || exit 1; \
+	   ./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-$$t.txt || exit 1; \
+	   echo "  $$t: C's escapes ok, gcc's answers: c4cc"; \
+	 for fl in "" "-O" "-conforming" "-O -conforming"; do \
+	   ./c4sp src/c4sp/lisp/c4lc.lisp $$fl $(TESTS)/c4lc_$$t.c .c4lc_b.c4r > /dev/null || exit 1; \
+	   ./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-$$t.txt || exit 1; \
+	   $(call lc64,) $$fl $(TESTS)/c4lc_$$t.c .c4lc_b.c4r > /dev/null || exit 1; \
+	   ./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-$$t.txt || exit 1; \
+	   $(call lc32,) $$fl $(TESTS)/c4lc_$$t.c .c4lc_b.c4r > /dev/null || exit 1; \
+	   ./c4m32 load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-$$t.txt || exit 1; \
+	   echo "  $$t: C's escapes ok, gcc's answers at 32 and 64 bits: c4lc $$fl"; \
+	 done; done
 	# L8: object mode. -c leaves undefined prototypes as SYMBOL-typed
 	# patches with extern symbol entries for c4rlink. c4lc objects link
 	# with c4cc objects in either direction; an L7 struct program built

@@ -351,13 +351,14 @@ if ok:
          % (sgr, len(bare), time.time() - t1),
          ok and sgr >= 300 and not bare and b'\x1b[2J' in run and b'\x1b[H' in run,
          'its end never came, too few whole, or a bare one: %r' % bare[:5])
-    # C's octal and hex escapes in cc's default mode (c4lc-design 14.20):
+    # C's escapes in cc's default mode (c4lc-design 14.20; '\t' was 8 and
+    # "\r" 10 until 2026-12-17):
     # until 2026-12-14 "\033[0m"[0] was 0 here (a NUL, then "33"), '\x1b'
     # was 'b', "\0012"[1] '0' and '\101' '1': "0 98 48 49 120". The
     # source goes in through cat, which leaves its backslashes alone
     send(b'cat > /tmp/esc.c\r')
     time.sleep(1)
-    send(rb"""int main() { printf("esc %d %d %d %d %d\n", "\033[0m"[0], '\x1b', "\0012"[1], '\101', "\x41G"[1]); return 0; }""" + b'\r')
+    send(rb"""int main() { printf("esc %d %d %d %d %d %d %d\n", "\033[0m"[0], '\x1b', "\0012"[1], '\101', "\x41G"[1], '\t', "\r"[0]); return 0; }""" + b'\r')
     time.sleep(1)
     send(b'\x04')
     ok = expect(PROMPT, 60)
@@ -365,10 +366,10 @@ if ok:
     t1 = time.time()
     ok = ok and expect(PROMPT, 300) and not re.search(rb'rror|refused|not compile', before)
     send(b'/tmp/esc.c4r\r')
-    ok = ok and expect(rb'esc (\d+) (\d+) (\d+) (\d+) (\d+)', 60)
+    ok = ok and expect(rb'esc (\d+) (\d+) (\d+) (\d+) (\d+) (\d+) (\d+)', 60)
     got = last[0].group(0).decode() if ok else ''
-    step('cc, no -conforming: octal and hex escapes are C\'s, "%s" (%.1f s)' % (got, time.time() - t1),
-         ok and got == 'esc 27 27 50 65 71', 'wanted "esc 27 27 50 65 71"')
+    step('cc, no -conforming: the escapes are C\'s, "%s" (%.1f s)' % (got, time.time() - t1),
+         ok and got == 'esc 27 27 50 65 71 9 13', 'wanted "esc 27 27 50 65 71 9 13"')
     expect(PROMPT, 30)
     # A shared library copied over is read again by the next program
     # (loader.c's shlib_find): until 2026-12-14 the code cached at its

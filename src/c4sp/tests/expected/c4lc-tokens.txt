@@ -29,8 +29,7 @@ world 8)
 (Mul 0 10)
 (Id quirks 10)
 (Assign 0 10)
-(Str tabhere
-cr
+(Str tab	herecr
 (Semi 0 10)
 (Char 0 11)
 (Mul 0 11)

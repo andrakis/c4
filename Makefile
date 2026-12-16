@@ -3685,6 +3685,11 @@ BB_SRCS := third_party/busybox/FILES $(wildcard third_party/busybox/*/*.[ch] thi
 	mkdir -p .c4pc/bin
 	tools/bb-build.sh 32 .c4pc/lib/libc.c4s $@ .c4pc/bb32-mmu mmu
 	touch $@
+# ... and busybox-suid, su and passwd alone (docs/c4ix-users.md, U4)
+.c4pc/bin/c4ix-busybox-suid.c4r: .c4pc/lib/libc.c4s $(BB_SRCS) tools/bb-build.sh | c4sc-host32 c4rlink32
+	mkdir -p .c4pc/bin
+	tools/bb-build.sh 32 .c4pc/lib/libc.c4s $@ .c4pc/bb32-suid suid
+	touch $@
 # ... and Dropbear's dropbearmulti (docs/c4ix-ssh.md), its objects shared
 # with test-dropbear's (DB_SRCS: above, at the 64-bit disk)
 .c4pc/bin/c4ix-dropbearmulti.c4r: .c4pc/lib/libc.c4s $(DB_SRCS) tools/db-build.sh | c4sc-host32 c4rlink32
@@ -3711,7 +3716,7 @@ C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu blk
 	./c4rlink32 $(patsubst %,.c4pc/kernel/%.c4o,$(C4PC_IX_MODS)) -o $@ > /dev/null
 # The boot disk as one archive, for a loader to hand c4pc as a module
 .c4pc/disk.tar: $(C4PC_IMAGES_DEP) $(patsubst %,.c4pc/bin/c4ix-%.c4r,$(C4PC_IX_NEW)) .c4pc/bin/c4ix-vmd.c4r .c4pc/bin/c4ix-desktop.c4r .c4pc/bin/c4ix-pkg.c4r .c4pc/lib/libc4ix.c4s \
-		.c4pc/lib/libc.c4s .c4pc/bin/c4ix-nettest.c4r .c4pc/bin/c4ix-busybox.c4r .c4pc/bin/c4ix-busybox-mmu.c4r .c4pc/bin/c4ix-dropbearmulti.c4r \
+		.c4pc/lib/libc.c4s .c4pc/bin/c4ix-nettest.c4r .c4pc/bin/c4ix-busybox.c4r .c4pc/bin/c4ix-busybox-mmu.c4r .c4pc/bin/c4ix-busybox-suid.c4r .c4pc/bin/c4ix-dropbearmulti.c4r \
 		.c4pc/bin/c4ix-sftp-server.c4r .c4pc/bin/c4ix-fetch.c4r $(CA_ROOTS) $(C4PC_SRC)/pc/disksizes.py .c4pc/images.from
 	@# images made where the games are not checked out have none (games/README.md)
 	@[ -d $(C4PC_IMAGES)/disk/games ] || echo "c4pc: $(C4PC_IMAGES) has no games (games/ not checked out?), so neither has this disk:" \
@@ -3720,7 +3725,7 @@ C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu blk
 	cp $(patsubst %,.c4pc/bin/c4ix-%.c4r,$(C4PC_IX_NEW)) .c4pc/bin/c4ix-vmd.c4r .c4pc/add/
 	cp .c4pc/lib/libc4ix.c4s .c4pc/add/c4ix-libc4ix.c4s
 	cp .c4pc/lib/libc.c4s .c4pc/add/c4ix-libc.c4s
-	cp .c4pc/bin/c4ix-nettest.c4r .c4pc/bin/c4ix-busybox.c4r .c4pc/bin/c4ix-busybox-mmu.c4r .c4pc/bin/c4ix-dropbearmulti.c4r .c4pc/bin/c4ix-sftp-server.c4r .c4pc/bin/c4ix-fetch.c4r .c4pc/add/
+	cp .c4pc/bin/c4ix-nettest.c4r .c4pc/bin/c4ix-busybox.c4r .c4pc/bin/c4ix-busybox-mmu.c4r .c4pc/bin/c4ix-busybox-suid.c4r .c4pc/bin/c4ix-dropbearmulti.c4r .c4pc/bin/c4ix-sftp-server.c4r .c4pc/bin/c4ix-fetch.c4r .c4pc/add/
 	cp $(CA_ROOTS) .c4pc/add/c4ix-ca-certificates.crt
 	cp .c4pc/bin/c4ix-desktop.c4r .c4pc/bin/c4ix-pkg.c4r .c4pc/add/
 	@# nettest named in /bin as libc's other tests are, unless the images' manifest has it
@@ -3950,6 +3955,12 @@ PHONY += test-c4ix-perm
 test-c4ix-priv: c4pc-host c4bb-images
 	bash $(C4PC_SRC)/test-c4ix-priv.sh
 PHONY += test-c4ix-priv
+# users: adduser, su, passwd, login and the rest (test-c4ix-users.sh, which
+# test-c4pc runs too; plan-users.md U4, docs/c4ix-users.md), typed at C4IX
+# at 32 and 64 bits, and without the MMU
+test-c4ix-users: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-users.sh
+PHONY += test-c4ix-users
 # FIFOs (test-c4ix-fifo.sh, which test-c4pc runs too; docs/c4ix-files.md F6):
 # a reader and a writer through one, on a disk and in the RAM, 32 and 64 bits
 test-c4ix-fifo: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
@@ -4228,12 +4239,15 @@ C4IX_MASK := sed -E -e 's/[0-9]+ cycles/N cycles/g' -e 's/info 0x[0-9a-f]+/info 
 # "C4IX under plain c4" means c4 -> c4m -> C4IX, which is what
 # test-c4ix-c4 below runs. In that chain C4IX sees a c4m host and
 # behaves identically, so it compares against the same pin.
-test-c4ix: c4m c4ix.c4r $(C4IX_PROGS) $(C4CC) $(TESTS)/test_ralc.c test-c4ix-sh
+test-c4ix: c4m c4ix.c4r $(C4IX_PROGS) $(C4CC) $(TESTS)/test_ralc.c $(TESTS)/test_ixputs.c test-c4ix-sh
 	$(C4M) load-c4r.c -- c4ix.c4r $(C4IX_ARGS) | $(C4IX_MASK) | cmp - $(C4IX_SRC)/tests/x5-c4m.txt
 	@# a C4KE program's realloc, which traps to the kernel (sys.c)
 	$(C4CC) -o .c4ix_ralc.c4r $(U0) $(TESTS)/test_ralc.c
 	$(C4M) load-c4r.c -- c4ix.c4r .c4ix_ralc.c4r | grep -q "^test_ralc: ok$$"
-	@rm -f .c4ix_ralc.c4r
+	@# and its puts: each string, the empty one too, with its newline
+	$(C4CC) -o .c4ix_puts.c4r $(TESTS)/test_ixputs.c
+	$(C4M) load-c4r.c -- c4ix.c4r .c4ix_puts.c4r | sed -n '/^one$$/,/^end /p' | cmp - $(C4IX_SRC)/tests/puts.txt
+	@rm -f .c4ix_ralc.c4r .c4ix_puts.c4r
 	@echo "test-c4ix: OK"
 # The shell (sh.c; docs/c4ix-design.md, "The shell"): shquote.sh its
 # quoting and expansion, each command's words shown by c4ix-args in

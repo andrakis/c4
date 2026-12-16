@@ -143,6 +143,7 @@ dfs "cat /usr/lib/pkg/records/doom-32.files" | grep -q '^/usr/games/doom/doom.c4
 mode () { dfs "stat $1" | sed -n 's/.*Mode: *\([0-7]*\) .*/\1/p' | head -1; }
 modes="$(mode /root) $(mode /etc/shadow) $(mode /tmp) $(mode /etc/six.txt) $(mode /bin/sh) $(mode /etc/passwd)"
 [ "$modes" = "0700 0600 01777 0640 0755 0644" ] && ok "1: the files' modes (/root, /etc/shadow, /tmp, a file's own, a program's)" || bad "1: /root, /etc/shadow, /tmp, six.txt, /bin/sh, /etc/passwd are $modes"
+[ "$(mode /bin/su) $(mode /bin/passwd)" = "04755 04755" ] && ok "1: su and passwd are setuid on the disk" || bad "1: /bin/su, /bin/passwd are $(mode /bin/su) $(mode /bin/passwd)"
 dfs "stat /etc/alias" | grep -q "Type: symlink" && dfs "stat /etc/alias" | grep -q 'Fast link dest: "hostname"' && dfs "stat /etc/pipe" | grep -q "Type: FIFO" \
   && ok "1: a symbolic link is a link, a FIFO a FIFO" || bad "1: /etc/alias '$(dfs 'stat /etc/alias' | head -1)', /etc/pipe '$(dfs 'stat /etc/pipe' | head -1)'"
 dfs "cat /etc/desktop.apps" | grep -q 'Games/Quake' && bad "1: the Go menu still has Quake" || ok "1: the Go menu has not Quake"
@@ -217,6 +218,7 @@ grep -qx 'set timeout=3' $W/menu5.cfg && ok "5: the menu waits 3 s" || bad "5: t
 dfs "cat /etc/hostname" | grep -qx setupone && ok "5: the hostname typed" || bad "5: /etc/hostname: '$(dfs 'cat /etc/hostname')'"
 modes="$(mode /root) $(mode /etc/shadow) $(mode /tmp) $(mode /bin/sh) $(mode /etc/passwd)"
 [ "$modes" = "0700 0600 01777 0755 0644" ] && ok "5: the modes, from the packages (/root, /etc/shadow, /tmp, a program)" || bad "5: /root, /etc/shadow, /tmp, /bin/sh, /etc/passwd are $modes"
+[ "$(mode /bin/su) $(mode /bin/passwd)" = "04755 04755" ] && ok "5: su and passwd are setuid, from the packages" || bad "5: /bin/su, /bin/passwd are $(mode /bin/su) $(mode /bin/passwd)"
 has /usr/lib/pkg/records/doom-shareware.pkg && has /usr/games/doom/doom1.wad && ! has /usr/lib/pkg/records/quake-32.pkg && ok "5: Doom's data came with it; no record of what was left out" || bad "5: doom-shareware, doom1.wad or a quake-32 record"
 dfs "cat /etc/rc" | grep -qx 'dropbear -p 22' && ok "5: SSH on at boot" || bad "5: /etc/rc has not SSH"
 

@@ -362,7 +362,8 @@ static int on(int keysonly, int never_ask) {
         uprintf("%s: root has no password and no key, so no one could log in: give root a password\n", me);
         uprintf("  (or put a public key in %s and sshd on again)\n", AUTH);
         av[0] = "passwd"; av[1] = "root"; av[2] = 0;
-        rc = run("/usr/busybox/bin/passwd", 2, av);
+        // (/bin/passwd: the base system's, busybox-suid's, U4)
+        rc = run("/bin/passwd", 2, av);
         if (rc != 0 || root_password() != 0) {
             ufprintf(STDERR, "%s: root still has no password, so the server stays off\n", me);
             return 1;

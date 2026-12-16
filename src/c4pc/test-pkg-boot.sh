@@ -130,6 +130,7 @@ for w in ${1:-32 64}; do
   sec d$w O P | grep -q "^ann:x:1000" && ok "$w: the account added is there" || bad "$w: /etc/passwd lost ann"
   grep -aqiE "page fault|permission denied|cannot start" $W/c$w.lf $W/d$w.lf && bad "$w: $(grep -aiE -m1 'page fault|permission denied|cannot start' $W/c$w.lf $W/d$w.lf)"
   python3 -I src/c4pc/pkgcheck.py has "$D?offset=$off" $(ls $W/www/r2-$w/ix$w/base-${w}_*.pkg) > $W/has$w.txt
+  debugfs -R "stat /bin/su" "$D?offset=$off" 2> /dev/null | grep -q "Mode:  04755" && ok "$w: pkg repair made su setuid again (the package had it 0644)" || bad "$w: /bin/su: $(debugfs -R 'stat /bin/su' "$D?offset=$off" 2> /dev/null | grep -o 'Mode: *[0-7]*')"
   # (but /etc/passwd, the account in it)
   grep -v "/etc/passwd is not there with its bytes" $W/has$w.txt | grep -q "^  " && { bad "$w: the disk against the package:"; grep "^  " $W/has$w.txt | head -8; } || ok "$w: every file of the new base on the disk, every program 0755 ($(grep -o '[0-9]* files' $W/has$w.txt))"
   dd if=$D of=$W/p.img bs=1M skip=$((off / 1048576)) status=none; e2fsck -fn $W/p.img > $W/fsck$w.txt 2>&1 && ok "$w: e2fsck: the disk is clean" || bad "$w: e2fsck: $(tail -2 $W/fsck$w.txt | head -1)"

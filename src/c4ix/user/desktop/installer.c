@@ -268,6 +268,7 @@ static int up_mode() { return ch_mode == M_UPGRADE; }
 // (what the disk has can be taken off it only with the CD's packages)
 static int fixed(int c) { return is_yes(c_required[c]) || (up_mode() && c_had[c] && !p_pkgs); }
 static int going(int c) { return up_mode() && c_shown[c] && c_had[c] && !c_on[c]; }
+static int ngoing() { int c, n; n = 0; c = 0; while (c < ncomp) { if (going(c)) ++n; ++c; } return n; }
 static int kb_chosen() { int c, kb; kb = 0; c = 0; while (c < ncomp) { if (c_shown[c] && c_on[c]) kb = kb + c_kb[c]; ++c; } return kb; }
 // does group heading row R hold component C
 static int under(int r, int c) {
@@ -829,7 +830,7 @@ static char *row_desc(int r) {
 static void page_comps(int x, int y, int w, int h) {
     int lh, nr, i, r, ry, c, fg, st, kb, ix;
     char *o;
-    d_text(x, y, C_DARK, F_BOLD, up_mode() ? "What to install (what the disk has is kept, and updated)" : "What to install");
+    d_text(x, y, C_DARK, F_BOLD, up_mode() ? (p_pkgs ? "What the disk has is updated; untick something to take it off" : "What to install (what the disk has is kept, and updated)") : "What to install");
     lh = h - 22 - 98;
     nr = list_rows(lh);
     d_rect(x, y + 22, w, lh, C_WHITE);
@@ -945,7 +946,7 @@ static void page_confirm(int x, int y, int w, int h, int foc) {
     d_text(lx, ry, C_DARK, F_SANS, msg); ry = ry + 18;
     d_text(x, ry, C_DARK, F_BOLD, "Action:");
     o = msg;
-    if (!erase()) { o = ustpcpy(o, "upgrade the C4IX on "); o = ustpcpy(o, dn(ch_disk)); o = ustpcpy(o, ": nothing erased"); }
+    if (!erase()) { o = ustpcpy(o, "upgrade the C4IX on "); o = ustpcpy(o, dn(ch_disk)); o = ustpcpy(o, ngoing() ? ": your files kept" : ": nothing erased"); }
     else { o = ustpcpy(o, "ERASE "); o = ustpcpy(o, dn(ch_disk)); o = ustpcpy(o, " and install (it now has: "); o = now_on(o, ch_disk); o = ustpcpy(o, ")"); }
     *o = 0;
     d_text(lx, ry, erase() ? C_RED : C_DARK, erase() ? F_BOLD : F_SANS, msg); ry = ry + 18;
@@ -1004,7 +1005,7 @@ static void page_confirm(int x, int y, int w, int h, int foc) {
         ry = ry + 22;
         if (understood) wrap(x, ry, w, 2, "Pressing Install erases the disk: its partitions and their files.", C_RED);
         else wrap(x, ry, w, 2, "Tick this (Space) to install: everything on the disk now goes, its partitions and their files.", C_RED);
-    } else if (!erase()) wrap(x, ry, w, 2, "Nothing is erased: your files are kept.", C_DARK);
+    } else if (!erase()) wrap(x, ry, w, 2, ngoing() ? "Your own files are kept. What is listed as removed is taken off the disk." : "Nothing is erased: your files are kept.", C_DARK);
 }
 static void page_install(int x, int y, int w, int h) {
     int i, ry, pct, s, rate, k;
@@ -1059,6 +1060,7 @@ static void page_done(int x, int y, int w, int h) {
         o = ustpcpy(o, ": "); o = num(o, files); o = ustpcpy(o, " files, "); o = kbs(o, done_kb); o = ustpcpy(o, ", in ");
         if (s >= 60) { o = num(o, s / 60); o = ustpcpy(o, " min "); }
         o = num(o, s % 60); o = ustpcpy(o, " s.");
+        if (up_mode() && !files) o = ustpcpy(o, " Its components were this CD's already: the kernel and the boot menu were written again.");
         if (n_warn) { o = ustpcpy(o, " "); o = num(o, n_warn); o = ustpcpy(o, n_warn == 1 ? " file was left out (the Install page named it)." : " files were left out (the Install page named them)."); }
     }
     *o = 0;

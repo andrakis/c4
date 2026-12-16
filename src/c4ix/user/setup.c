@@ -578,6 +578,7 @@ static void row_set(int r, char *label, int level, int state, int flags, char *r
 // an upgrade: is component C on the disk, and to be taken off it
 static int had_it(int c) { return ch_mode == M_UPGRADE && (!d_conf[ch_disk] || has_word(d_comps + ch_disk * 1024, c_name[c])); }
 static int going(int c) { return c_row[c] >= 0 && had_it(c) && !on(c); }
+static int ngoing() { int c, n; n = 0; c = 0; while (c < ncomp) { if (going(c)) ++n; ++c; } return n; }
 static void build_comps() {
     int g, c, r, any, games, sub, st, up;
     char *had;
@@ -981,7 +982,7 @@ static int screen_summary() {
         at(17, y, msg, A_WIN); ++y;
         at(3, y, "Action:", A_HEAD);
         o = msg;
-        if (!erase) { o = ustpcpy(o, "upgrade the C4IX on "); o = ustpcpy(o, dn(ch_disk)); o = ustpcpy(o, ": nothing erased"); }
+        if (!erase) { o = ustpcpy(o, "upgrade the C4IX on "); o = ustpcpy(o, dn(ch_disk)); o = ustpcpy(o, ngoing() ? ": your files kept" : ": nothing erased"); }
         else { o = ustpcpy(o, "ERASE "); o = ustpcpy(o, dn(ch_disk)); o = ustpcpy(o, " and install (it now has: "); o = now_on(o, ch_disk); o = ustpcpy(o, ")"); }
         *o = 0; msg[60] = 0;
         at(17, y, msg, erase ? A_WARN : A_WIN); ++y;
@@ -1042,7 +1043,7 @@ static int screen_summary() {
             tui_textf(ox + SX + 62, oy + SY + y, typed, focus == 3 ? A_SEL : A_STAT, 6);
             if (focus == 3) tui_cursor(ox + SX + 62 + ustrlen(typed), oy + SY + y);
             y = y + 2;
-        } else { at(3, y, "Nothing is erased: your files are kept. Enter on Upgrade goes ahead.", A_WIN); y = y + 2; }
+        } else { at(3, y, ngoing() ? "Your own files are kept. Enter on Upgrade goes ahead." : "Nothing is erased: your files are kept. Enter on Upgrade goes ahead.", A_WIN); y = y + 2; }
         ok = plan_ok && (!erase || !ustrcmp(typed, dn(ch_disk)));
         buttons(SH - 3, names, 2, focus == 4 ? bsel : 0 - 1, ok ? 0 : 1);
         if (focus != 0 && focus != 3) tui_nocursor();
@@ -1234,6 +1235,7 @@ static int screen_done() {
             o = ustpcpy(o, ": "); o = num(o, files); o = ustpcpy(o, " files, "); o = kbs(o, done_kb); o = ustpcpy(o, ", in ");
             if (s >= 60) { o = num(o, s / 60); o = ustpcpy(o, " min "); }
             o = num(o, s % 60); o = ustpcpy(o, " s.");
+            if (ch_mode == M_UPGRADE && !files) o = ustpcpy(o, " Its components were this CD's already: the kernel and the boot menu were written again.");
             if (n_warn) { o = ustpcpy(o, " "); o = num(o, n_warn); o = ustpcpy(o, n_warn == 1 ? " warning: the file left out is named in the shell after this." : " warnings: the files left out are named in the shell after this."); }
         }
         *o = 0;

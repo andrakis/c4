@@ -630,6 +630,7 @@ unsigned long long strtoull(char *s, char **end, int base);
 long long atoll(char *s);
 char *realpath(char *path, char *out);
 int   mkstemp(char *tmpl);
+char *mkdtemp(char *tmpl);                  // a directory, mode 0700
 int   mkstemps(char *tmpl, int suffixlen);   // its XXXXXX before SUFFIXLEN bytes
 int   mallopt(int param, int value);       // accepted, and nothing done
 

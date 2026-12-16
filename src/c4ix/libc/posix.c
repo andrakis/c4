@@ -978,7 +978,7 @@ char *realpath(char *path, char *out) {
 // TMPL's XXXXXX (before SUFFIXLEN bytes) made a name nobody has, and that
 // file made and opened
 static int tmp_seq;
-int mkstemps(char *tmpl, int suffixlen) {
+static int mkxtemp(char *tmpl, int suffixlen, int dir) {
     char *x, *digits;
     unsigned int v;
     int n, i, tries, fd;
@@ -992,13 +992,16 @@ int mkstemps(char *tmpl, int suffixlen) {
         v = getpid() * 7919 + tmp_seq * 104729 + time(0);
         i = 0;
         while (i < 6) { x[i] = digits[v % 36]; v = v / 36; ++i; }
-        if ((fd = open(tmpl, O_RDWR | O_CREAT | O_EXCL, 384)) >= 0) return fd;
+        if (dir) { if (!mkdir(tmpl, 448)) return 0; }                        // 0700
+        else if ((fd = open(tmpl, O_RDWR | O_CREAT | O_EXCL, 384)) >= 0) return fd;
         ++tries;
     }
     errno = EEXIST;
     return -1;
 }
-int mkstemp(char *tmpl) { return mkstemps(tmpl, 0); }
+int mkstemps(char *tmpl, int suffixlen) { return mkxtemp(tmpl, suffixlen, 0); }
+int mkstemp(char *tmpl) { return mkxtemp(tmpl, 0, 0); }
+char *mkdtemp(char *tmpl) { return mkxtemp(tmpl, 0, 1) < 0 ? 0 : tmpl; }
 
 // ---- memory and the rest, which C4IX does without ----
 

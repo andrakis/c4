@@ -85,6 +85,7 @@ startend ERE "x*" on "abc" 1-1: 1-1, -1--1, -1--1
 strverscmp: -1 -1 -1 0 1 -1
 memmem: 5 2 0 0; isascii 1 1 0 0
 mkstemps: 1 23 .txt named, short -1 EINVAL
+mkdtemp: 1 named, nowhere 0
 getdelim: 3 4 1 6 -1; fseeko 3 c, from the end 12 s
 tzset: UTC 0 0; timegm 1796974200 wday 5 yday 344, 1804121700: 2027-3-4 0:55 wday 4 yday 62, -2678400: 1969-12-1
 killpg: -1 -1 EINVAL; sysconf 4096 100 200809 1, 9999 -1 EINVAL; pathconf missing -1 ENOENT

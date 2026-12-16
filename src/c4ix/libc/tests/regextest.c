@@ -260,6 +260,11 @@ static void editors() {
     strcpy(tmpl, "/tmp/edtest/tXXXXX.txt");
     fd = mkstemps(tmpl, 4);
     printf(", short %d %s\n", fd, errno == EINVAL ? "EINVAL" : "?");
+    strcpy(tmpl, "/tmp/edtest/dXXXXXX");
+    k = mkdtemp(tmpl) == tmpl && !rmdir(tmpl);
+    printf("mkdtemp: %d %s", k, strstr(tmpl, "XXXXXX") ? "X's" : "named");
+    strcpy(tmpl, "/tmp/edtest/none/dXXXXXX");
+    printf(", nowhere %d\n", mkdtemp(tmpl) != 0);
 
     f = fopen("/tmp/edtest/delim", "w");
     fputs("ab:cde::f\nlast", f);

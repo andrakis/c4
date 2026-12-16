@@ -641,7 +641,7 @@ net0: gateway and DNS 10.4.0.254 (the switch's router)
         gateway 10.4.0.254  dns 10.4.0.254
 ```
 
-`ifconfig gw A [dns B]` sets them by hand (NETCTL op 5; 0.0.0.0 none).
+`ifconfig gw A [dns B]` sets them by hand (NETCTL op 5, root's; 0.0.0.0 none).
 NETCTL op 0's words grow to 24: `NI_GW`, `NI_DNS`, `NI_MTU`.
 
 **Names**: `uresolve` (c4ix_net.h) tries a dotted address, `localhost`, the

@@ -26,6 +26,7 @@ int main(int argc, char **argv) {
         else { ufprintf(STDERR, "usage: shutdown [-r]   (-r: restart the machine instead)\n"); return 1; }
         ++k;
     }
+    if (!uroot("shutdown", "stop the machine")) return 1;
     if (ksys(SYS_SHUTDOWN, how, 0, 0) < 0) { ufprintf(STDERR, "shutdown: already shutting down\n"); return 1; }
     return 0;
 }

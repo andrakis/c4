@@ -22,6 +22,7 @@ int main(int argc, char **argv) {
         ufprintf(STDERR, "usage: hostname [NAME]\n");
         return 1;
     }
+    if (!uroot("hostname", "set the machine's name")) return 1;
     if (usethostname(argv[1], ustrlen(argv[1])) < 0) {
         ufprintf(STDERR, "hostname: %s: a name is 1 to 64 characters, with no blank\n", argv[1]);
         return 1;

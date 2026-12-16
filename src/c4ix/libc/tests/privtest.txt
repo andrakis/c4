@@ -1,0 +1,112 @@
+privtest: start
+alice: mount: -1
+alice: umount: -1
+alice: mkfs: -1
+alice: fmap: -1
+alice: shutdown: -1
+alice: ioperm: -1
+alice: lazyfile: -1
+alice: relazy: -1
+alice: sethostname: EPERM
+alice: clock_settime: EPERM
+alice: the address set: -1
+alice: the gateway set: -1
+alice: the seat taken: -1
+alice: -- root's task
+alice: kill 0: EPERM
+alice: nice asked: 0
+alice: pinned: -2
+alice: given an fd: 0
+alice: open /proc/N/stat: ok
+alice: opendir /proc/N: ok
+alice: opendir /proc/N/fd: EACCES
+alice: readlink /proc/N/exe: EACCES
+alice: readlink /proc/N/cwd: EACCES
+alice: readlink /proc/N/fd/1: EACCES
+alice: kill SIGTERM: EPERM
+alice: -- bob's task
+alice: kill 0: EPERM
+alice: nice asked: 0
+alice: pinned: -2
+alice: given an fd: 0
+alice: open /proc/N/stat: ok
+alice: opendir /proc/N: ok
+alice: opendir /proc/N/fd: EACCES
+alice: readlink /proc/N/exe: EACCES
+alice: readlink /proc/N/cwd: EACCES
+alice: readlink /proc/N/fd/1: EACCES
+alice: kill SIGTERM: EPERM
+alice: Ctrl-C for root's wait: -1
+alice: killpg root's: EPERM
+alice: kill of no task: ESRCH
+alice: root's reniced: -101
+alice: its status says Uid: 1000 1000 1000 1000
+alice: her own at nice 5: 0
+alice: ... back at 0: -101
+alice: herself at -5: -101
+alice: -- her own task
+alice: kill 0: ok
+alice: nice asked: 5
+alice: pinned: 0
+alice: given an fd: 1
+alice: open /proc/N/stat: ok
+alice: opendir /proc/N: ok
+alice: opendir /proc/N/fd: ok
+alice: readlink /proc/N/exe: ok
+alice: readlink /proc/N/cwd: ok
+alice: readlink /proc/N/fd/1: ok
+alice: kill SIGTERM: ok
+alice: her own ended by: 15
+alice: -- her setuid root task
+alice: kill 0: ok
+alice: nice asked: 0
+alice: pinned: 0
+alice: given an fd: 0
+alice: open /proc/N/stat: EACCES
+alice: opendir /proc/N: EACCES
+alice: opendir /proc/N/fd: EACCES
+alice: readlink /proc/N/exe: EACCES
+alice: readlink /proc/N/cwd: EACCES
+alice: readlink /proc/N/fd/1: EACCES
+alice: kill SIGTERM: ok
+alice: the setuid one ended by: 15
+alice: bind port 80: EACCES
+alice: bind port 8080: ok
+alice: a ping socket: ok
+alice: open 1:c4ix-persist.tar: -13
+alice: open b:c4ix-persist.tar: -13
+alice: open 1:.c4pc-drive refused: 0
+alice: the display taken: -1
+alice: setsid: ok
+alice: the terminal hers: ok
+alice: tcsetpgrp to root's group: EPERM
+alice: tcsetpgrp to her own: ok
+root: alice's turn: 0
+root: root's task still there: ok
+root: bob's task still there: ok
+root: whose the seat is: 0
+alice: the display taken, the seat hers: 1
+root: ioperm: 0
+root: lazyfile: 0
+root: sethostname: ok
+root: the gateway set: 0
+root: ... and said back: 1
+root: bind port 80: ok
+root: itself at -5: 0
+root: ... and back: -5
+root: open 1:c4ix-persist.tar refused: 0
+root: -- bob's task
+root: kill 0: ok
+root: nice asked: 0
+root: pinned: 0
+root: given an fd: 1
+root: open /proc/N/stat: ok
+root: opendir /proc/N: ok
+root: opendir /proc/N/fd: ok
+root: readlink /proc/N/exe: ok
+root: readlink /proc/N/cwd: ok
+root: readlink /proc/N/fd/1: ok
+root: kill SIGTERM: ok
+root: bob's ended by: 15
+root: Ctrl-C for its own wait: 1
+privtest: done

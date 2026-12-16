@@ -79,6 +79,7 @@ int main(int argc, char **argv) {
     char d[PATHW], kind[32];
     char *want, *p, *line, *keep_from;
     int fd, got, r, a, keep, k, found, i, dl, bad, nlines;
+    if (!uroot("umount", "unmount a disk or a drive")) return 1;
     keep = 0;
     a = 1;
     if (argc > a && !ustrcmp(argv[a], "-k")) { keep = 1; ++a; }

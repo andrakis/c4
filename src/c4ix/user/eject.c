@@ -49,6 +49,7 @@ static int mounted(int k) {
 int main(int argc, char **argv) {
     char d[4], *av[3];
     int k, n, id;
+    if (!uroot("eject", "eject a disc")) return 1;
     if (__c4_info() & C4I_MMU) uioperm(UIOPERM_DEV);
     n = *(int *)DISK_COUNT;
     k = 0 - 1;

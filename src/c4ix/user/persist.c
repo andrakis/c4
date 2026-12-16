@@ -1154,6 +1154,7 @@ int main(int argc, char **argv) {
     hdr = (char *)malloc(BLOCK);
     chunk = (char *)malloc(CHUNK);
     // the drive's registers: under the MMU only for a task that asks
+    if (!uroot("persist", "save the changes")) return 1;
     if (__c4_info() & C4I_MMU) uioperm(UIOPERM_DEV);
     me = argv[0];
     i = 0;

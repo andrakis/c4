@@ -173,11 +173,12 @@ int socket(int domain, int type, int proto) {
 // The kernel binds a port (an ICMP socket's ident); the address may be any,
 // loopback or this machine's own
 int bind(int fd, struct sockaddr *sa, socklen_t len) {
-    int ip, port, w[2];
+    int ip, port, w[2], r;
     if (kind_of(fd) < 0 || get_in(sa, len, &ip, &port) < 0) return 0 - 1;
     if (ip && ((ip >> 24) & 255) != 127 && ip != own_ip()) return fail(EADDRNOTAVAIL);
     if (__c4ix_sys(KS_SOCKINFO, fd, 0, (int)w) >= 0 && w[1]) return fail(EINVAL);   // bound already
-    if (__c4ix_sys(KS_BIND, fd, port, ip) < 0) return fail(port ? EADDRINUSE : EAGAIN);
+    // a port below 1024 is root's: EACCES (plan-users' U3)
+    if ((r = __c4ix_sys(KS_BIND, fd, port, ip)) < 0) return fail(r < -1 ? 0 - r : port ? EADDRINUSE : EAGAIN);
     return 0;
 }
 

@@ -135,7 +135,8 @@ int main(int argc, char **argv) {
         if (k > 0) row(name, fs[1] * k, (fs[1] - fs[2]) * k, fs[2] * k, at);
         else row(name, fs[1] / (1024 / fs[0]), (fs[1] - fs[2]) / (1024 / fs[0]), fs[2] / (1024 / fs[0]), at);
     }
-    if (!(__c4_info() & C4I_C4MJS)) return 0;
+    // the host's drives: their registers are root's (plan-users.md U3)
+    if (!(__c4_info() & C4I_C4MJS) || ugeteuid()) return 0;
     uslurp("/tmp/mounts", tab, BUF * 2);
     n = *(int *)DISK_COUNT;
     k = 0;

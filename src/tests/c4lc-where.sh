@@ -28,6 +28,8 @@ lc)
     want "$c, the file" "c4lc: $W:7: initializer" "$@" -P -D BADMAIN $W .where.c4r
     want "$c, the generator" "undefined identifier: nosuch (in function main, $W:9)" "$@" -P -D BADGEN $W .where.c4r
     want "$c, the preprocessor" "c4lc: preprocessor: $T/c4lc_where2.h:9: #error stop here" "$@" -P -D BADPP $W .where.c4r
+    want "$c, no number" "c4lc: preprocessor: $W:19: not a number: 3des_tab" "$@" -P -D BADNUM $W .where.c4r
+    want "$c, no number in #if" "c4lc: preprocessor: $W:22: #if: not a number: 3des" "$@" -P -D BADNUMIF $W .where.c4r
     gcc -E -D BAD $W > .where.i || fail "gcc -E"
     want "$c, after gcc -E" "c4lc: $T/c4lc_where2.h:6: initializer" "$@" .where.i .where.c4r
   done
@@ -37,6 +39,8 @@ fc)
   FC="src/c4th/forth/core.f src/c4th/forth/ext.f src/c4th/forth/locals.f src/c4th/forth/dos.f src/c4fc/dsl.f src/c4fc/lex.f src/c4fc/pp.f src/c4fc/ast.f src/c4fc/types.f src/c4fc/emit.f src/c4fc/tree.f src/c4fc/inline.f src/c4fc/gen.f src/c4fc/parse.f src/c4fc/opt.f src/c4fc/c4fc.f"
   for d in BAD:"c4fc: $T/c4lc_where2.h:6: a constant was expected" \
            BADMEM:"c4fc: no such member: y at $W:14" \
+           BADNUM:"c4fc: not a number: 3des_tab at $W:19" \
+           BADNUMIF:"c4fc: #if: not a number: 3des at $W:22" \
            BADPP:"c4fc: #error at $T/c4lc_where2.h:9"; do
     want "c4fc, ${d%%:*}" "${d#*:}" sh -c "./c4th $FC -e ': GO C4FC-INIT -P S\" ${d%%:*}=1\" -D S\" $W\" C4FC ; GO' > .where.out 2>&1; cat .where.out; ! grep -aq c4fc: .where.out"
   done

@@ -38,8 +38,8 @@ programs.
 patches/NNNN-*.patch are applied by tools/br-vendor.sh in order, after the
 copy. Each says at its top what it changes and why. All touch only test
 programs but 0004, which fixes the library for c4lc at 64 bits:
-- 0001: test_speed without 3DES's timings (c4lc has no preprocessing
-  numbers).
+- (0001, test_speed without 3DES's timings, is gone: c4lc has
+  preprocessing numbers since 2026-12-17.)
 - 0002: test_crypto in three parts (c4lc's 256 KB data segment).
 - 0003: test_crypto's RSA keygen test makes three 1024-bit keys, not 43
   up to 2048 bits, which took 90 minutes at 32 bits

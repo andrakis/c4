@@ -69,7 +69,7 @@ static void vn_detach(struct vnode *vn);
 // a rename's, a walk's (vfs_walk3), a symbolic link's
 enum { VE_PERM = 1, VE_NOENT = 2, VE_EXIST = 17, VE_BUSY = 16, VE_XDEV = 18, VE_NOTDIR = 20, VE_ISDIR = 21,
        VE_INVAL = 22, VE_NOSPC = 28, VE_ROFS = 30, VE_RANGE = 34, VE_NAMETOOLONG = 36, VE_NOTEMPTY = 39,
-       VE_LOOP = 40, VE_ACCES = 13 };
+       VE_LOOP = 40, VE_ACCES = 13, VE_NOMEM = 12 };
 
 // ---- /proc/uptime ----
 //
@@ -122,6 +122,9 @@ static void vfs_ramuse(struct vnode *d, int *c) {
 enum { VFS_MOUNTS = 4 };            // disks mounted at once (vfs_mount)
 static int vfs_mounts_text(char *out, int max);
 static int vfs_puts(char *p, int n, char *s) { while (*s) { p[n] = *s; ++n; ++s; } return n; }
+// ... with each ~ a tab: c4lc, without -conforming, makes \t a backspace
+// (8), which /proc's lines in Linux's forms must not have
+static int proc_putt(char *p, int n, char *s) { while (*s) { p[n] = *s == '~' ? 9 : *s; ++n; ++s; } return n; }
 // /proc/version's image id: the kernel's code, as the host loaded it,
 // folded into 32 bits (FNV-1a over its words), with the word size; made
 // at the first read, since it reads the whole image. The same kernel on
@@ -317,17 +320,17 @@ static void vfs_proc(struct vnode *vn) {
         if (!vn_grow(vn, (smp_ncpu > 0 ? smp_ncpu : 1) * 320 + 64)) return;
         n = 0; size = 0;
         while (size < (smp_ncpu > 0 ? smp_ncpu : 1)) {
-            n = vfs_puts(vn->data, n, "processor\t: ");
+            n = proc_putt(vn->data, n, "processor~: ");
             n = n + vfs_dec(vn->data + n, size);
-            n = vfs_puts(vn->data, n, "\nmodel name\t: c4m");
+            n = proc_putt(vn->data, n, "\nmodel name~: c4m");
             if (k & C4IX_I_C4MJS) n = vfs_puts(vn->data, n, " (libjs)");
             n = vfs_puts(vn->data, n, ", ");
             n = n + vfs_dec(vn->data + n, (int)sizeof(int) * 8);
-            n = vfs_puts(vn->data, n, "-bit words\nword size\t: ");
+            n = proc_putt(vn->data, n, "-bit words\nword size~: ");
             n = n + vfs_dec(vn->data + n, (int)sizeof(int) * 8);
-            n = vfs_puts(vn->data, n, "\nprocessors\t: ");
+            n = proc_putt(vn->data, n, "\nprocessors~: ");
             n = n + vfs_dec(vn->data + n, smp_ncpu > 0 ? smp_ncpu : 1);
-            n = vfs_puts(vn->data, n, "\nflags\t\t:");
+            n = proc_putt(vn->data, n, "\nflags~~:");
             if (k & C4IX_I_HRT) n = vfs_puts(vn->data, n, " hrt");
             if (k & C4IX_I_SIG) n = vfs_puts(vn->data, n, " signals");
             if (k & C4IX_I_FLT) n = vfs_puts(vn->data, n, " float");
@@ -952,9 +955,15 @@ static void vn_unback(struct vnode *vn) {
     vn->backed = 0;
 }
 
-// its bytes freed: lazy again
+// its bytes freed: lazy again. A disk's file is then as long as e2size
+// says (VN_END), which nothing kept while it was the RAM's: size was. Left
+// at what it was when the disk was listed, 0 for a file made since, every
+// file written and then dropped read as empty (a program: "not a .c4r",
+// the Raspberry Pi's after a big package, 2026-12-16), or as short as it
+// had been, and an append to it (e2_write_through) wrote over its start
 static void vn_drop(struct vnode *vn) {
     cache_out(vn);
+    if (vn->e2) vn->e2size = vn->size;
     free(vn->data);
     vn->data = 0;
     vn->cap = 0;
@@ -1499,7 +1508,9 @@ static int vfs_span_read(struct vnode *vn, char *buf, int pos, int len) {
 // ordinary RAM file from now on, and a cached one (above) while it does
 // not change. A host file that has gone leaves it empty. With no memory
 // for it, even once the cache has given up what it can, it stays lazy,
-// and 0.
+// and 0; so does a disk's file that the disk could not read whole, which
+// taken as what did come, or as empty, the next write would have put on
+// the disk in place of the rest.
 int vfs_fill(struct vnode *vn) {
     int fd, n, size, got;
     char *nd;
@@ -1509,10 +1520,10 @@ int vfs_fill(struct vnode *vn) {
     if (!(nd = vfs_malloc(size + 1))) return 0;
     if (vn->e2) {
         got = ext2_read(vn->e2, vn->e2ino, nd, 0, size);
-        if (got < 0) got = 0;
+        if (got != size) { free(nd); return 0; }
         nd[got] = 0;
         vn_unlazy(vn);
-        vn->data = nd; vn->cap = size + 1; vn->size = got;
+        vn->data = nd; vn->cap = size + 1;
         if (vn->backed) cache_in(vn);
         return 1;
     }
@@ -1536,17 +1547,23 @@ int vfs_fill(struct vnode *vn) {
 
 // LEN bytes of a RAM file from POS, into BUF: from RAM, or from the host
 // where it is still there and the host reads spans. Fewer at the end;
-// -1 when they cannot be had.
+// -1 when they cannot be had, and vfs_preaderr() why: ENOMEM or EIO.
+static int vfs_prerr;
+int vfs_preaderr() { return vfs_prerr; }
 int vfs_pread(struct vnode *vn, char *buf, c4off pos, int len) {
     int n;
     if (pos < 0 || len < 0) return -1;
     sched_lock();
+    vfs_prerr = 5;
     // a disk's file (ext2) to its whole size, past 2 GB with C4IX_LFS
     if (pos >= VN_END(vn)) { sched_unlock(); return 0; }
     n = len;
     if (VN_END(vn) - pos < n) n = (int)(VN_END(vn) - pos);
     if (n <= 0) { sched_unlock(); return 0; }
-    if (vn->lazy && vn->e2) n = ext2_read(vn->e2, vn->e2ino, buf, pos, n);
+    if (vn->lazy && vn->e2) {
+        n = ext2_read(vn->e2, vn->e2ino, buf, pos, n);
+        if (n < 0) { if (n == 0 - VE_NOMEM) vfs_prerr = VE_NOMEM; n = 0 - 1; }
+    }
     else if (vn->lazy && vfs_spans) n = vfs_span_read(vn, buf, (int)pos, n);
     else if (vn->lazy && !vfs_fill(vn)) n = -1;
     else {
@@ -2011,9 +2028,6 @@ static int proc_state(struct task *t) {
     return 'S';
 }
 // the text of /proc/N/stat, status or cmdline, in Linux's forms
-// as vfs_puts, with each ~ a tab: c4lc, without -conforming, makes \t
-// a backspace (8), which Linux's status lines must not have
-static int proc_putt(char *p, int n, char *s) { while (*s) { p[n] = *s == '~' ? 9 : *s; ++n; ++s; } return n; }
 static void proc_pid_text(struct vnode *vn) {
     struct task *t, *u;
     char *d, *s;
@@ -3302,7 +3316,7 @@ void vfs_dump(char *name) {
     struct vnode *vn;
     int i;
     if (!(vn = vfs_lookup(name))) { kprintf("(no such ram file: %s)\n", name); return; }
-    if (vn->lazy) vfs_fill(vn);
+    if (vn->lazy && !vfs_fill(vn)) { kprintf("(cannot read: %s)\n", name); return; }
     i = 0;
     while (i < vn->size) { kputc(vn->data[i]); ++i; }
 }

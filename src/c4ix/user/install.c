@@ -976,16 +976,22 @@ static int pkg_need() {
 static int pkg_run(char *cmd, char *repo) {
     char *in, *bad;
     char *av[NPKGS + 10], *p, t[PATHW];
-    int n, k, c, id, p2[2], s1, got, len, i, total;
+    int n, k, c, id, p2[2], s1, got, len, i, total, off;
     in = pkg_in; bad = pkg_bad;
     n = 0;
     av[n++] = "pkg"; av[n++] = "-R"; av[n++] = "/mnt/install"; av[n++] = "--repo"; av[n++] = repo; av[n++] = "-P";
-    if (!ustrcmp(cmd, "remove")) av[n++] = "-f";
+    off = !ustrcmp(cmd, "remove");
     av[n++] = cmd;
     i = n;
-    // the components' own order first (base, what others need), then the data
-    c = 0; while (c < ncomp) { if (c_package[c][0] && (k = pkg_of(c_package[c])) >= 0 && i_mark[k] && n < NPKGS + 9) av[n++] = i_name[k]; ++c; }
-    k = 0; while (k < ni) { if (i_mark[k] && comp_pkg(i_name[k]) < 0 && n < NPKGS + 9) av[n++] = i_name[k]; ++k; }
+    // the components in their own order (base, what others need), then their
+    // data; taken off the other way round, so that nothing left needs one
+    if (off) {
+        k = 0; while (k < ni) { if (i_mark[k] && comp_pkg(i_name[k]) < 0 && n < NPKGS + 9) av[n++] = i_name[k]; ++k; }
+        c = ncomp - 1; while (c >= 0) { if (c_package[c][0] && (k = pkg_of(c_package[c])) >= 0 && i_mark[k] && n < NPKGS + 9) av[n++] = i_name[k]; --c; }
+    } else {
+        c = 0; while (c < ncomp) { if (c_package[c][0] && (k = pkg_of(c_package[c])) >= 0 && i_mark[k] && n < NPKGS + 9) av[n++] = i_name[k]; ++c; }
+        k = 0; while (k < ni) { if (i_mark[k] && comp_pkg(i_name[k]) < 0 && n < NPKGS + 9) av[n++] = i_name[k]; ++k; }
+    }
     if (n == i) return 0;
     av[n] = 0;
     if (upipe(p2) < 0) return fail("no pipe to read pkg's progress through");
@@ -1024,6 +1030,8 @@ static int pkg_run(char *cmd, char *repo) {
     uclose(p2[0]);
     if (uwait(id) != 0 || bad[0]) {
         ustrcpy(buf, "pkg "); ustrcat(buf, cmd); ustrcat(buf, ": "); ustrcat(buf, bad[0] ? bad : "it stopped");
+        // the system is whole without it: what could not be taken off is said
+        if (off) { warn(buf); return 0; }
         return fail(buf);
     }
     return 0;

@@ -282,7 +282,70 @@ Dependencies go in first. What a package recommends goes in after it:
 `zork`, which links to frotz-32's program, comes after the frotz-32 that
 recommends it. Reinstalling the same version is refused unless `-f` is
 given. A newer version takes the place of the old: the files only the old
-one had are removed.
+one had are removed, where they are still as they were installed.
+
+**What is yours** stays through an install or an upgrade:
+- **A file under `/etc`** that you changed since its package was
+  installed, or that was there before it, is kept. `/etc/passwd` with an
+  account added is one.
+
+  | you changed it | the package's is new too | what happens |
+  |---|---|---|
+  | no | either | the package's takes its place |
+  | yes | no | yours is kept |
+  | yes | yes | yours is kept, and the package's is put beside it as `PATH.pkgnew`, for you to compare |
+
+  pkg says which files it kept. `-f` replaces them with the package's.
+- **A file the new version no longer has** goes only if it is as it was
+  installed, and never from `/etc`, `/home` or `/root`.
+- **`/etc/shadow`** is in no package: the passwords are the machine's.
+- **A disk that `install` filled by copying** a running system has records
+  of install's own (`installed-by: install` in `NAME.pkg`), which list
+  everything that was on the disk, your files too. Installing a package
+  over such a record removes nothing for being in it, and the record is
+  the package's afterwards. It holds sizes alone, so it cannot say whether
+  you changed a file under `/etc`: every one that differs from the
+  package's is kept, the package's beside it as `PATH.pkgnew`. `pkg remove` refuses such a record: install
+  the package first, then remove it.
+
+`make test-pkg-keep` (src/c4pc/test-pkg-keep.sh) checks all of this.
+
+**Upgrading from a pkg older than 2026-12-16.** That pkg kept none of the
+above. Upgrading `base`, it would put the first `/etc/passwd` back (the
+accounts added are lost) and delete `/etc/shadow`; on a disk filled by
+copying it would also delete what install's records list, `/home` and
+`/vm` among it. The program doing the upgrade is the old one, so a fix in
+the new pkg is too late for that step. Two things make it safe:
+- The system's packages (base, busybox, desktop, ssh and the rest of the
+  installer's components) depend on `pkg-new-first`, a name no package
+  has. The new pkg takes it as there. The old one stops at it, with
+  `pkg-new-first: no repository has it`, and changes nothing of theirs.
+- `pkg-new-32` and `pkg-new-64` hold the new pkg as `/usr/lib/pkg/pkg`, a
+  path nothing else has, so the old pkg installs it safely.
+
+The steps, with a repository made from 2026-12-16 on:
+```
+cp /etc/passwd /etc/passwd.mine        a copy, to be sure
+cp /etc/shadow /etc/shadow.mine
+pkg install pkg-new                    the old pkg, adding /usr/lib/pkg/pkg
+/usr/lib/pkg/pkg upgrade               the new one does the upgrade
+pkg remove pkg-new-32                  /bin/pkg is the new one now (-64 on a 64-bit system)
+```
+**Never** let the old pkg upgrade or install `base` from a repository made
+before that date: those packages have no guard.
+
+**The kernel is not in the packages** (it is in the disk's `/boot`, or
+beside c4pc). Programs and libraries newer than the kernel can fail to
+start: those made since 2026-12-13 need one with `SYS_CRED`
+(docs/c4ix-users.md), and an older kernel ends them. So upgrade `base`
+with pkg only where the kernel is as new as the packages:
+- a PC's disk: boot the new CD and upgrade with its installer, which
+  brings the kernel, GRUB and the system together and keeps your files
+  (docs/c4ix-install.md). It needs no step of the above;
+- the Raspberry Pi: put the new c4pc and kernel there first
+  (docs/c4ix-pi.md).
+Games and other packages that are not the system's are not held back by
+this.
 
 **Removing** a package:
 1. Refuses while an installed package depends on it, or on a name it
@@ -292,23 +355,15 @@ one had are removed.
    `sshd off`).
 3. Deletes its links and files, then any of their directories left
    empty. A file whose SHA-256 is no longer the installed one is kept,
-   and pkg says so.
+   and pkg says so. (A record install wrote by copying is refused: see
+   "What is yours".)
 4. Takes its menu lines out of `/etc/desktop.apps`, each one once.
 5. Deletes its records.
 
 Installing never turns a service on: `sshd on` does that, or the
 installer.
 
-**Files under /etc:** one changed since its package was installed (the
-accounts in `/etc/passwd`) is kept as it is when a newer version, or the
-same one, is installed over it, and pkg says so. `-f` replaces it.
-
 **Modes:** a program's mode is made 0755.
-
-**A disk install filled by copying** has records of install's own
-(`installed-by: install` in NAME.pkg), which list whatever was on the disk,
-a person's files too. Installing a package over such a record replaces the
-record and deletes nothing for being in the old one.
 
 **The desktop's Go menu** reads `/etc/desktop.apps` again whenever its
 size or change count has moved since it last read it (shell.c,

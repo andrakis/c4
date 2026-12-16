@@ -190,13 +190,26 @@ for arch, disk in (('ix32', DISK32), ('ix64', DISK64)):
     # what a link names is in its package, or in one that package needs: pkg
     # cannot make it otherwise, and stops (/bin/adduser was base's, 2026-12-16,
     # and /bin/busybox not)
+    # An arch: all package that needs one this arch has not got (zork at 64
+    # bits: there is no frotz-64) is passed over: pkg refuses it before any link.
     badlink = []
     for n in plinks:
-        has, todo, seen = set(), [n], set()
+        has, todo, seen, unmet = set(), [n], set(), []
         while todo:
             d = todo.pop()
-            if d not in seen:
-                seen.add(d); has |= pfiles.get(d, set()); todo += pdeps.get(d, []) + [x + '-' + arch[2:] for x in pdeps.get(d, [])]
+            if d in seen:
+                continue
+            seen.add(d); has |= pfiles[d]
+            for x in pdeps[d]:
+                if x == 'pkg-new-second':   # pkg.c's is_guard: for an older pkg to stop at
+                    continue
+                got = [y for y in (x, x + '-' + arch[2:]) if y in pfiles]
+                todo += got
+                if not got:
+                    unmet.append(x)
+        if unmet and not n.endswith('-' + arch[2:]):
+            continue
+        badlink += [f'{n}: needs {x}, which no package is' for x in unmet]
         badlink += [f'{n}: {a} -> {b}' for a, b in plinks[n] if b not in has]
     check(not badlink, f'{arch}: what every link names is in its package or one it needs' + (f': not {badlink[:5]}' if badlink else ''))
     np_file = os.path.join(OUT, f'NOT-PACKAGED.{arch}')

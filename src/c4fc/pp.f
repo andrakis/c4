@@ -428,6 +428,9 @@ DEFER E-EXPR
 : E-PRIMARY ( -- v ) {: | k t v -- v :}
    E-KIND TO k
    k NUMK? IF E-TOK E-NUM EXIT THEN
+   k PpNum = IF
+      E-TOK TO t
+      ." c4fc: #if: not a number: " t t.val @ t t.len @ TYPE .AT CR ABORT THEN
    k Lparen = IF 1 EPOS +! E-EXPR TO v  Rparen E-EAT  v EXIT THEN
    k Id = IF
       E-TOK TO t
@@ -962,10 +965,14 @@ DIRECTIVE  error   D-ERROR
 
 \ Keywords, at last. Every word came out of the lexer as an Id because
 \ that is the order C puts the phases in; now that no more expansion can
-\ happen, the ones that name a keyword become one.
+\ happen, the ones that name a keyword become one. A PpNum still here was
+\ never pasted into anything that is a token of C's.
 : RECLASSIFY ( -- ) {: | t k -- :}
    TOKS V# 0 ?DO
       I TOKS V@ TO t
+      t t.kind @ PpNum = IF
+         t WHERE-T !
+         ." c4fc: not a number: " t t.val @ t t.len @ TYPE .AT CR ABORT THEN
       t t.kind @ Id = IF
          t t.val @ t t.len @ KW-FIND TO k
          k 0< 0= IF k t t.kind !  0 t t.val !  0 t t.len ! THEN

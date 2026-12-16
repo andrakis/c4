@@ -1116,7 +1116,11 @@ piece. With 170 MB of 260 free, a second 44 MB file, or a `cp` of one
 into RAM, stopped at 32 MB: `cp` said "no room after 32768 KB", ftpd
 answered 451, and each left a 32 MB file behind. `vn_grow` (vfs.c) now
 doubles only up to 1 MB, then grows to a quarter more than asked, or
-exactly what was asked when that is not there.
+exactly what was asked when that is not there. From 2026-12-14 the third
+44 MB file stopped at 41 MB all the same, with 88 MB free: each new buffer
+was just above the last, and the holes they left were 37.5 MB at most. A
+big file's old and new buffers are now at the free memory's two ends, and
+the file ends at its bottom (`vn_far`, `vn_trim`).
 
 `make test-c4pc-ftp` (`src/c4pc/test-c4pc-ftp.sh`) checks it: c4pc in
 QEMU, VM 0 bridged onto QEMU's user network (`--control-bridge`), and

@@ -71,6 +71,9 @@ KIND: Void
 \ M9: what a #pragma pack line leaves for the parser, its t.val the
 \ packing in force (pp.f's D-PRAGMA). Appended, like the others.
 KIND: Pack
+\ a preprocessing number that is no number (3des_tab), t.val/t.len its
+\ spelling: ## and # take it whole, and pp.f refuses one left over.
+KIND: PpNum
 
 \ -- the keyword table --------------------------------------------------
 \   KEYWORD <text> <kind>       one row per C keyword
@@ -326,7 +329,21 @@ VARIABLE T-SU   0 T-SU !
    WHILE REPEAT
    u 0= IF Num EXIT THEN
    l 0= IF NumU ELSE NumUL THEN ;
-: T-NUM {: | s -- :}  POS @ TO s  SCAN-NUMBER SCAN-SUFFIX  s SPELLED  SWAP 0 TOK, ;
+\ Preprocessing numbers (C 6.4.8, c4lc-design 14.22): in PPMODE a digit
+\ takes every letter, digit, _ and . after it, and a sign after e E p P,
+\ into one token. Only a spelling that goes on past the number becomes a
+\ PpNum (so 0xe+1 stays 0xe + 1); c4lc-lex.lisp's lex:ppnum is the same,
+\ but that it reads a float, which c4fc has none of: 1.5 is a PpNum here.
+: PPNC? ( c -- f )  DUP ID? SWAP 46 = OR ;
+: PPEXP? ( c -- f ) {: c -- f :}  c 101 = c 69 = OR c 112 = OR c 80 = OR ;
+: T-PPNUM {: s -- :}                      \ S: where it starts; POS in it
+   BEGIN CH PPNC?  CH 43 = CH 45 = OR  POS @ 1- PEEK PPEXP? AND  OR
+   WHILE 1 POS +! REPEAT
+   s SPELLED  PpNum SRC @ s + POS @ s - TOK, ;
+: T-NUM {: | s -- :}
+   POS @ TO s  SCAN-NUMBER SCAN-SUFFIX
+   PPMODE @ 0<> CH PPNC? AND IF 2DROP s T-PPNUM EXIT THEN
+   s SPELLED  SWAP 0 TOK, ;
 \ every kind that carries a number in t.val
 : NUMK? ( k -- f )  DUP Num = OVER NumU = OR SWAP NumUL = OR ;
 
@@ -405,6 +422,7 @@ VARIABLE T-SU   0 T-SU !
    c 76 = POS @ 1+ PEEK 39 = AND IF T-WCHAR EXIT THEN
    c ID1? IF T-IDENT EXIT THEN
    c DIG? IF T-NUM   EXIT THEN
+   c 46 = PPMODE @ 0<> AND POS @ 1+ PEEK DIG? AND IF POS @ T-PPNUM EXIT THEN
    c 47  = IF T-SLASH EXIT THEN
    c 34  = IF T-STR  EXIT THEN
    c 39  = IF T-CHAR EXIT THEN

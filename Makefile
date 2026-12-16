@@ -1990,6 +1990,8 @@ test-c4fc: c4th c4th.c4r $(C4M) c4sp c4mp c4 c4l.c $(C4RDUMP)
 	# backslash-newline (C4: glib's gmacros.h): one logical line in both
 	./c4sp src/c4sp/lisp/c4lc-ppdump.lisp $(TESTS)/c4lc_edgaps.c | head -n -1 > .c4fc_ea.txt
 	./c4th $(C4FC_LIB) src/c4fc/pp.f -e ': GO 67108864 ARENA-INIT PP-RESET S" $(TESTS)/c4lc_edgaps.c" PP-FILE DUMP-PPTOKENS ; GO' | cmp - .c4fc_ea.txt
+	./c4sp src/c4sp/lisp/c4lc-ppdump.lisp $(TESTS)/c4lc_ppnum.c | head -n -1 > .c4fc_ea.txt
+	./c4th $(C4FC_LIB) src/c4fc/pp.f -e ': GO 67108864 ARENA-INIT PP-RESET S" $(TESTS)/c4lc_ppnum.c" PP-FILE DUMP-PPTOKENS ; GO' | cmp - .c4fc_ea.txt
 	rm -f .c4fc_ea.txt
 	# ... and with CR LF line ends, where a backslash before one
 	# continues the line as before a LF (c4lc's test-c4lc does the same)
@@ -3953,6 +3955,12 @@ PHONY += test-c4ix-priv
 test-c4ix-fifo: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-fifo.sh
 PHONY += test-c4ix-fifo
+# a disk's files made or changed since the boot, once the cache has dropped
+# their bytes (test-c4ix-dropped.sh, which test-c4pc runs too): read, run,
+# copied and added to, 32 and 64 bits; debugfs and e2fsck check the disk
+test-c4ix-dropped: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-dropped.sh
+PHONY += test-c4ix-dropped
 # the kernel task's death (test-c4ix-kdeath.sh, which test-c4pc runs too;
 # docs/c4ix-design.md): the machine halts, on one SIGTERM too, 32 and 64 bits
 test-c4ix-kdeath: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar c4sc-host c4sc-host32
@@ -4415,7 +4423,7 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	for f in src/tests/*.c; do \
 		case $$f in \
 		*/genfloat.c|*/test_illins.c) continue;; \
-		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c|*/c4lc_i32.c|*/c4lc_cnum.c) continue;; \
+		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c|*/c4lc_i32.c|*/c4lc_cnum.c|*/c4lc_ppnum.c) continue;; \
 		*/oldtest_vararg*.c|*/oldvararg3.c|*/test_vprintf.c|*/vararg*.c) \
 			$(PREPROC) $$f > .c4lc_pp.c 2>/dev/null; \
 			./c4sp src/c4sp/lisp/c4lc-ast.lisp -check .c4lc_pp.c | grep -q "^parse ok" || exit 1;; \
@@ -4604,6 +4612,14 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	   echo "  edgaps ok, gcc's answers at 32 and 64 bits: c4lc $$fl"; \
 	 done
 	sh src/tests/c4lc-where.sh lc
+	# preprocessing numbers (c4lc-design 14.22): 3des_tab is one token to
+	# ## and #, and no macro's name is looked for inside it. gcc's answers,
+	# by the Lisp at 64 bits and lc32 at 32
+	./c4sp src/c4sp/lisp/c4lc.lisp -P $(TESTS)/c4lc_ppnum.c .c4lc_b.c4r > /dev/null
+	./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-ppnum.txt
+	$(call lc32,) -P $(TESTS)/c4lc_ppnum.c .c4lc_b.c4r > /dev/null
+	./c4m32 load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-ppnum.txt
+	@echo "  ppnum ok, gcc's answers at 32 and 64 bits"
 	# L9: c4lc's own preprocessor. First the feature battery against
 	# committed gcc-verified output (includes, object- and
 	# function-like macros, line continuation, nesting, #ifdef/#ifndef

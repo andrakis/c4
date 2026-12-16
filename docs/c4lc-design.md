@@ -1928,6 +1928,41 @@ fp(...)`); nothing in the tree does that.
 Tests: libctest's `(snprintf)` line (test-libjs holds its output to
 `libctest.txt`), and test-ncurses's demo_terminfo `-x`.
 
+### 14.22 Preprocessing numbers (2026-12-17)
+
+BearSSL's `test_speed.c` names its tests `STU(3des_tab_cbcenc)`, with `STU(x)`
+`{ test_speed_ ## x, #x }`. c4lc read the argument as the number 3 and the
+name `des_tab_cbcenc`, so `##` pasted the 3 alone. C's preprocessor has no
+numbers, only *preprocessing numbers* (6.4.8): a digit, or `.` and a digit,
+then every letter, digit, `_` and `.`, and a sign after `e E p P`, all one
+token whether or not it is a number.
+
+In preprocessor mode the lexer now goes on to that end when a letter, digit,
+`_` or `.` touches a number it has read, and makes the whole spelling a
+`PpNum` (`lex:ppnum`). So `##` and `#` take it whole, and a macro's name
+inside it (`des` in `3des`) is not looked for. A real number keeps its own
+kind and value: no token changes but in such a spelling. One left after
+preprocessing is an error that says where, as in gcc, and so is one in an
+`#if`:
+
+    c4lc: preprocessor: FILE:19: not a number: 3des_tab
+
+(it was two tokens, and whatever the parser made of them; `08` was the two
+numbers 0 and 8). One difference from C is kept: `0xe+1` is a single
+preprocessing number by C's rule, and gcc's error; here it is still
+`0xe + 1`.
+
+c4fc does the same (lex.f `T-PPNUM`, pp.f `RECLASSIFY`). It has no floats, so
+`1.5` is a `PpNum` there, which `#` spells right and the compiler refuses.
+
+BearSSL's patch 0001, which left 3DES's timings out for this, is gone. It was
+the only source c4lc builds here with such a spelling (a scan of the tree's
+9,924 C files), so nothing else compiles differently.
+
+Tests: `c4lc_ppnum.c` against gcc's golden at both sizes (test-c4lc), its
+tokens from c4fc's preprocessor the same as c4lc's (test-c4fc), and the two
+errors' places in both (`c4lc-where.sh`).
+
 ## 15. Source maps: `-g` (track S, S0-S2, 2026-10-24)
 
 docs/c4-explorer.md §2 is the design. This section records what c4lc does.

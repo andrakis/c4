@@ -1634,9 +1634,13 @@ static const struct {
 
 	STU(des_tab_cbcenc),
 	STU(des_tab_cbcdec),
+	STU(3des_tab_cbcenc),
+	STU(3des_tab_cbcdec),
 
 	STU(des_ct_cbcenc),
 	STU(des_ct_cbcdec),
+	STU(3des_ct_cbcenc),
+	STU(3des_ct_cbcdec),
 
 	STU(chacha20_ct),
 	STU(chacha20_sse2),

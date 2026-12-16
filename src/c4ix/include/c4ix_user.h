@@ -324,6 +324,7 @@ void umutex_lock(int *m);
 int  umutex_trylock(int *m);                    // 0 taken, -1 held
 void umutex_unlock(int *m);
 void ucond_wait(int *c, int *m);
+int  ucond_timedwait(int *c, int *m, int ms);    // at most MS milliseconds: 0 signalled, -1
 void ucond_signal(int *c);
 void ucond_broadcast(int *c);
 void uonce(int *once, int fn);

@@ -360,7 +360,7 @@ void task_state(struct task *t, int s) {
     if (s == TS_READY) {
         if (!t->cpuidle) rq_add(t);
     } else if (s == TS_SLEEPING) {
-        if (t->ev_wait) Q_PUSH(pl_head, t, Q_POLL);
+        if (t->ev_wait & ~EV_FUTEX) Q_PUSH(pl_head, t, Q_POLL);
         else sl_add(t);
         // CPU 0's idle loop naps to the soonest deadline it knew of, and
         // the other CPUs park with none: one sooner, set on another CPU,
@@ -1010,7 +1010,7 @@ void sched_new_slice() {
 static int sched_evpoll(struct task *t);
 static int sched_unblocked(struct task *n) {
     if (n->state == TS_SLEEPING) {
-        if (__time() - n->ck_wake < 0 && !(n->ev_wait && sched_evpoll(n))) return 0;
+        if (__time() - n->ck_wake < 0 && !((n->ev_wait & ~EV_FUTEX) && sched_evpoll(n))) return 0;
         sched_wakeup(n);
         return 1;
     }

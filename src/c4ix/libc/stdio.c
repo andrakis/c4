@@ -602,6 +602,27 @@ FILE *fopen(char *path, char *mode) {
     return f;
 }
 
+// F's descriptor on PATH's file instead, so that stdout's is still 1 (PATH 0:
+// the same file, another mode); closed, and 0, when PATH does not open
+FILE *freopen(char *path, char *mode, FILE *f) {
+    int o, fd, ff;
+    if ((o = mode_flags(mode, &ff)) < 0) return 0;
+    fflush(f);
+    if (path) {
+        if ((fd = open(path, o, 438)) < 0) { o = errno; fclose(f); errno = o; return 0; }
+        if (fd != f->fd) {
+            o = dup2(fd, f->fd);
+            close(fd);
+            if (o < 0) return 0;
+        }
+    }
+    f->flags = ff | (f->flags & (__F_OWNBUF | __F_LINE | __F_UNBUF));
+    f->pos = 0;
+    f->len = 0;
+    f->ungot = -1;
+    return f;
+}
+
 FILE *fdopen(int fd, char *mode) {
     int ff;
     if (mode_flags(mode, &ff) < 0) return 0;
@@ -697,13 +718,58 @@ static void fmt_fp(struct sink *k, unsigned int hi, unsigned int lo, int conv, i
     if (left) sink_pad(k, ' ', width - n);
 }
 
-static int fmt_core(struct sink *k, char *fmt, int *ap) {
-    int left, zero, plus, space, alt, width, prec, c, v, n, ll;
-    unsigned int hi, lo;
+// POSIX's %N$s, the Nth argument: where it is needs the size of those before
+// it, a double or a long long being two words on a 32-bit machine, and each
+// one's conversion in FMT says it.
+// a position at S, "12$": the number, and how many characters; 0, none
+static int pos_at(char *s, int *len) {
+    int n, i;
+    n = 0;
+    i = 0;
+    while (s[i] >= '0' && s[i] <= '9') { n = n * 10 + (s[i] - '0'); ++i; }
+    if (!i || s[i] != '$') return 0;
+    *len = i + 1;
+    return n;
+}
+static int *pos_arg(char *fmt, int *ap, int want) {
     char *s;
+    int i, len, ll, w;
+    if (sizeof(int) == 8) return ap + want - 1;
+    i = 1;
+    while (i < want) {
+        w = 1;
+        s = fmt;
+        while (*s) {
+            if (*s++ != '%') continue;
+            if (*s == '%') { ++s; continue; }
+            if (pos_at(s, &len) != i) continue;
+            s = s + len;
+            ll = 0;
+            while (*s && !isalpha(*s)) ++s;
+            while (*s == 'h' || *s == 'l' || *s == 'z' || *s == 'j' || *s == 't' || *s == 'L' || *s == 'q') {
+                if (*s == 'q' || (*s == 'l' && s[1] == 'l')) ll = 1;
+                ++s;
+            }
+            if (ll || strchr("feEgGF", *s)) w = 2;
+            break;
+        }
+        ap = ap + w;
+        ++i;
+    }
+    return ap;
+}
+
+static int fmt_core(struct sink *k, char *fmt, int *ap) {
+    int left, zero, plus, space, alt, width, prec, c, v, n, ll, pos;
+    unsigned int hi, lo;
+    char *s, *fmt0;
+    int *ap0;
+    fmt0 = fmt;
+    ap0 = ap;
     while ((c = *fmt++)) {
         if (c != '%') { sink_put(k, c); continue; }
         left = 0; zero = 0; plus = 0; space = 0; alt = 0; width = 0; prec = -1;
+        if ((pos = *fmt > '0' && *fmt <= '9' ? pos_at(fmt, &n) : 0)) fmt = fmt + n;
         while (1) {
             c = *fmt;
             if (c == '-') left = 1;
@@ -714,12 +780,21 @@ static int fmt_core(struct sink *k, char *fmt, int *ap) {
             else break;
             ++fmt;
         }
-        if (*fmt == '*') { width = va_arg(ap, int); ++fmt; if (width < 0) { left = 1; width = -width; } }
+        if (*fmt == '*') {
+            ++fmt;
+            if (pos && (v = pos_at(fmt, &n))) { width = *pos_arg(fmt0, ap0, v); fmt = fmt + n; }
+            else width = va_arg(ap, int);
+            if (width < 0) { left = 1; width = -width; } }
         else while (*fmt >= '0' && *fmt <= '9') { width = width * 10 + (*fmt - '0'); ++fmt; }
         if (*fmt == '.') {
             ++fmt;
             prec = 0;
-            if (*fmt == '*') { prec = va_arg(ap, int); ++fmt; if (prec < 0) prec = -1; }
+            if (*fmt == '*') {
+                ++fmt;
+                if (pos && (v = pos_at(fmt, &n))) { prec = *pos_arg(fmt0, ap0, v); fmt = fmt + n; }
+                else prec = va_arg(ap, int);
+                if (prec < 0) prec = -1;
+            }
             else while (*fmt >= '0' && *fmt <= '9') { prec = prec * 10 + (*fmt - '0'); ++fmt; }
         }
         // every length is one word on this machine, but a long long (ll,
@@ -731,6 +806,7 @@ static int fmt_core(struct sink *k, char *fmt, int *ap) {
             ++fmt;
         }
         c = *fmt++;
+        if (pos) ap = pos_arg(fmt0, ap0, pos);
         hi = 0;
         if (ll && (c == 'd' || c == 'i' || c == 'u' || c == 'x' || c == 'X' || c == 'o')) hi = va_arg(ap, unsigned int);
         // a 64-bit machine's word, which every length is there: its two

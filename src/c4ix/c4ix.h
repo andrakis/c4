@@ -1163,6 +1163,8 @@ struct task {
 };
 // a task's wait_for while it waits on a futex: no task's id
 enum { FX_WAIT = -1000 };
+// ... and its ev_wait while that wait has a limit (asleep on the clock's queue, not the poll one)
+enum { EV_FUTEX = 8 };
 // the TLS slot (loader.c): the running task's tls, a word user mode reads
 int loader_tls_slot();
 

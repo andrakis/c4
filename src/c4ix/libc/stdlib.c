@@ -17,9 +17,34 @@ char *malloc(int n) {
     return (char *)(p + 1);
 }
 
+// An aligned block (posix_memalign) is inside one of malloc's: the word
+// before it is how far back that one is, below 0 as no size is
 void free(char *p) {
-    if (p) __libc_free((char *)((int *)p - 1));
+    int *w;
+    if (!p) return;
+    w = (int *)p - 1;
+    if (*w < 0) w = (int *)(p + *w) - 1;
+    __libc_free((char *)w);
 }
+
+int posix_memalign(void **out, size_t align, size_t n) {
+    char *p, *q;
+    if (align < (int)sizeof(int) || (align & (align - 1))) return EINVAL;
+    if (n < 0 || n > INT_MAX - align - 64 || !(p = malloc(n + align + 2 * sizeof(int)))) return ENOMEM;
+    // past p, for the two words before it: n, and the way back to p
+    q = (char *)(((int)p + 2 * sizeof(int) + align - 1) & ~(align - 1));
+    ((int *)q)[-2] = n;
+    ((int *)q)[-1] = p - q;
+    *out = q;
+    return 0;
+}
+void *memalign(size_t align, size_t n) {
+    void *p;
+    int r;
+    if ((r = posix_memalign(&p, align < (int)sizeof(int) ? sizeof(int) : align, n))) { errno = r; return 0; }
+    return p;
+}
+void *aligned_alloc(size_t align, size_t n) { return memalign(align, n); }
 
 char *calloc(int n, int size) {
     char *p;
@@ -34,6 +59,7 @@ char *realloc(char *p, int n) {
     if (!p) return malloc(n);
     if (n == 0) { free(p); return 0; }
     old = ((int *)p)[-1];
+    if (old < 0) old = ((int *)p)[-2];
     if (n <= old) return p;
     if (!(q = malloc(n))) return 0;
     memcpy(q, p, old);
@@ -87,65 +113,84 @@ static int digit_of(int c) {
     return 99;
 }
 
-// the value of S in BASE (0: by its prefix), its sign in *NEG; *END past it
-static unsigned int parse_num(char *s, char **end, int base, int *neg) {
-    unsigned int v;
+// the value of S in BASE (0: by its prefix), its sign in *NEG and whether it
+// is more than an unsigned long holds in *BIG; *END past it
+static unsigned long parse_num(char *s, char **end, int base, int *neg, int *big) {
+    unsigned long v, most;
     int d, any;
     char *p;
     p = s;
     while (isspace(*p)) ++p;
     *neg = 0;
+    *big = 0;
     if (*p == '-') { *neg = 1; ++p; } else if (*p == '+') ++p;
     if ((base == 0 || base == 16) && p[0] == '0' && (p[1] == 'x' || p[1] == 'X') && digit_of(p[2]) < 16) { p = p + 2; base = 16; }
     else if (base == 0 && p[0] == '0') base = 8;
     else if (base == 0) base = 10;
     v = 0; any = 0;
-    while ((d = digit_of(*p)) < base) { v = v * base + d; ++p; any = 1; }
+    most = ULONG_MAX / 36;              // up to here no digit overflows, in any base
+    while ((d = digit_of(*p)) < base) {
+        if (v > most && (v > ULONG_MAX / base || v * base > ULONG_MAX - d)) *big = 1;
+        v = v * base + d;
+        ++p;
+        any = 1;
+    }
     if (end) *end = any ? p : s;
     return v;
 }
 
 int strtol(char *s, char **end, int base) {
-    unsigned int v;
-    int neg;
-    v = parse_num(s, end, base, &neg);
+    unsigned long v;
+    int neg, big;
+    v = parse_num(s, end, base, &neg, &big);
+    if (big || v > (unsigned long)LONG_MAX + neg) { errno = ERANGE; return neg ? LONG_MIN : LONG_MAX; }
     return neg ? -(int)v : (int)v;
 }
 
-unsigned int strtoul(char *s, char **end, int base) {
-    unsigned int v;
-    int neg;
-    v = parse_num(s, end, base, &neg);
+unsigned long strtoul(char *s, char **end, int base) {
+    unsigned long v;
+    int neg, big;
+    v = parse_num(s, end, base, &neg, &big);
+    if (big) { errno = ERANGE; return ULONG_MAX; }
     return neg ? -v : v;
 }
 
 // long long's: 64 bits, at 32 bits as at 64
-static unsigned long long parse_ll(char *s, char **end, int base, int *neg) {
+static unsigned long long parse_ll(char *s, char **end, int base, int *neg, int *big) {
     unsigned long long v;
     int d, any;
     char *p;
     p = s;
     while (isspace(*p)) ++p;
     *neg = 0;
+    *big = 0;
     if (*p == '-') { *neg = 1; ++p; } else if (*p == '+') ++p;
     if ((base == 0 || base == 16) && p[0] == '0' && (p[1] == 'x' || p[1] == 'X') && digit_of(p[2]) < 16) { p = p + 2; base = 16; }
     else if (base == 0 && p[0] == '0') base = 8;
     else if (base == 0) base = 10;
     v = 0; any = 0;
-    while ((d = digit_of(*p)) < base) { v = v * base + d; ++p; any = 1; }
+    while ((d = digit_of(*p)) < base) {
+        // (a digit of base 36 can overflow from 2^58 up)
+        if ((unsigned int)(v >> 58) && (v > ULLONG_MAX / base || v * base > ULLONG_MAX - d)) *big = 1;
+        v = v * base + d;
+        ++p;
+        any = 1;
+    }
     if (end) *end = any ? p : s;
     return v;
 }
 long long strtoll(char *s, char **end, int base) {
     unsigned long long v;
-    int neg;
-    v = parse_ll(s, end, base, &neg);
+    int neg, big;
+    v = parse_ll(s, end, base, &neg, &big);
+    if (big || v > (unsigned long long)LLONG_MAX + neg) { errno = ERANGE; return neg ? LLONG_MIN : LLONG_MAX; }
     return neg ? -(long long)v : (long long)v;
 }
 unsigned long long strtoull(char *s, char **end, int base) {
     unsigned long long v;
-    int neg;
-    v = parse_ll(s, end, base, &neg);
+    int neg, big;
+    v = parse_ll(s, end, base, &neg, &big);
+    if (big) { errno = ERANGE; return ULLONG_MAX; }
     return neg ? -v : v;
 }
 long long atoll(char *s) { return strtoll(s, 0, 10); }

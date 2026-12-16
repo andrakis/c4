@@ -30,7 +30,7 @@
 #include <sys/statvfs.h>
 
 // c4ix.h's numbers
-enum { KS_TASKINFO = 214, KS_KILL = 219, KS_CHMOD = 253, KS_ALARM = 271, KS_READLINK = 272, KS_SYNC = 252, KS_NOCLDWAIT = 274, KS_FCHDIR = 275, KS_CHROOT = 276 };
+enum { KS_YIELD = 205, KS_TASKINFO = 214, KS_KILL = 219, KS_CHMOD = 253, KS_ALARM = 271, KS_READLINK = 272, KS_SYNC = 252, KS_NOCLDWAIT = 274, KS_FCHDIR = 275, KS_CHROOT = 276 };
 
 int __libc_sigh(int sig, int h);     // opcodes.c: the kernel's handler for SIG
 
@@ -690,6 +690,7 @@ int getegid() { return __c4ix_sys(KS_CRED, KC_ID, 4, 0); }
 // the MMU's page (c4ix.h MMU_PAGE), for what sizes buffers by it (Busybox's
 // libbb, on an arch it knows no fixed page size for)
 int getpagesize() { return 4096; }
+int sched_yield() { __c4ix_sys(KS_YIELD, 0, 0, 0); return 0; }       // sched.h
 
 // the login's name: $LOGNAME (login and sshd set it), else the user's
 // own (users.c: root's, as everyone is)
@@ -921,9 +922,9 @@ char *realpath(char *path, char *out) {
 }
 
 // TMPL's XXXXXX (before SUFFIXLEN bytes) made a name nobody has, and that
-// file made and opened
+// file made and opened, with FLAGS too; or that directory made (DIR)
 static int tmp_seq;
-int mkstemps(char *tmpl, int suffixlen) {
+static int tmp_make(char *tmpl, int suffixlen, int flags, int dir) {
     char *x, *digits;
     unsigned int v;
     int n, i, tries, fd;
@@ -937,13 +938,92 @@ int mkstemps(char *tmpl, int suffixlen) {
         v = getpid() * 7919 + tmp_seq * 104729 + time(0);
         i = 0;
         while (i < 6) { x[i] = digits[v % 36]; v = v / 36; ++i; }
-        if ((fd = open(tmpl, O_RDWR | O_CREAT | O_EXCL, 384)) >= 0) return fd;
+        if (dir) fd = mkdir(tmpl, 448);
+        else fd = open(tmpl, O_RDWR | O_CREAT | O_EXCL | flags, 384);
+        if (fd >= 0) return fd;
         ++tries;
     }
     errno = EEXIST;
     return -1;
 }
-int mkstemp(char *tmpl) { return mkstemps(tmpl, 0); }
+int mkstemps(char *tmpl, int suffixlen) { return tmp_make(tmpl, suffixlen, 0, 0); }
+int mkstemp(char *tmpl) { return tmp_make(tmpl, 0, 0, 0); }
+int mkostemp(char *tmpl, int flags) { return tmp_make(tmpl, 0, flags & (O_APPEND | O_CLOEXEC | O_NONBLOCK), 0); }
+char *mkdtemp(char *tmpl) { return tmp_make(tmpl, 0, 0, 1) < 0 ? 0 : tmpl; }
+
+// popen: CMD's shell, by vfork (so without the MMU too), and its end of the
+// pipe its stdin or stdout. Ours is closed at exec, so that a later one's
+// child does not hold it open: pclose's wait would never end. One a FILE, in
+// a list
+struct pfile { struct pfile *next; FILE *f; int pid; };
+static struct pfile *pfiles;
+FILE *popen(char *cmd, char *mode) {
+    struct pfile *p;
+    char *av[4];
+    int fds[2], w;
+    if (!cmd || (mode[0] != 'r' && mode[0] != 'w')) { errno = EINVAL; return 0; }
+    w = mode[0] == 'w';
+    if (!(p = (struct pfile *)malloc(sizeof *p))) return 0;
+    if (pipe(fds) < 0) { free((char *)p); return 0; }
+    if (!(p->f = fdopen(fds[w], w ? "w" : "r"))) { close(fds[0]); close(fds[1]); free((char *)p); return 0; }
+    fcntl(fds[w], F_SETFD, FD_CLOEXEC);
+    av[0] = "sh"; av[1] = "-c"; av[2] = cmd; av[3] = 0;
+    fflush(0);
+    if (!(p->pid = vfork())) {
+        if (fds[!w] != !w) { dup2(fds[!w], !w); close(fds[!w]); }
+        else fcntl(!w, F_SETFD, 0);
+        execv("/bin/sh", av);
+        _exit(127);
+    }
+    close(fds[!w]);
+    if (p->pid < 0) { w = errno; fclose(p->f); free((char *)p); errno = w; return 0; }
+    p->next = pfiles;
+    pfiles = p;
+    return p->f;
+}
+int pclose(FILE *f) {
+    struct pfile **q, *p;
+    int st, r;
+    q = &pfiles;
+    while (*q && (*q)->f != f) q = &(*q)->next;
+    if (!(p = *q)) { errno = ECHILD; return -1; }
+    *q = p->next;
+    fclose(f);
+    while ((r = waitpid(p->pid, &st, 0)) < 0 && errno == EINTR) { }
+    free((char *)p);
+    return r < 0 ? -1 : st;
+}
+
+// a signal's name, glibc's words
+char *strsignal(int sig) {
+    static char other[32];
+    switch (sig) {
+    case SIGHUP: return "Hangup";
+    case SIGINT: return "Interrupt";
+    case SIGQUIT: return "Quit";
+    case SIGILL: return "Illegal instruction";
+    case SIGTRAP: return "Trace/breakpoint trap";
+    case SIGABRT: return "Aborted";
+    case SIGBUS: return "Bus error";
+    case SIGFPE: return "Floating point exception";
+    case SIGKILL: return "Killed";
+    case SIGUSR1: return "User defined signal 1";
+    case SIGSEGV: return "Segmentation fault";
+    case SIGUSR2: return "User defined signal 2";
+    case SIGPIPE: return "Broken pipe";
+    case SIGALRM: return "Alarm clock";
+    case SIGTERM: return "Terminated";
+    case SIGCHLD: return "Child exited";
+    case SIGCONT: return "Continued";
+    case SIGSTOP: return "Stopped (signal)";
+    case SIGTSTP: return "Stopped";
+    case SIGTTIN: return "Stopped (tty input)";
+    case SIGTTOU: return "Stopped (tty output)";
+    case SIGWINCH: return "Window changed";
+    }
+    sprintf(other, "Unknown signal %d", sig);
+    return other;
+}
 
 // ---- memory and the rest, which C4IX does without ----
 
@@ -1010,6 +1090,23 @@ static char *sf_months = "January,February,March,April,May,June,July,August,Sept
 // The C locale's: %a %A %b %B %c %C %d %D %e %F %h %H %I %j %k %l %m %M
 // %n %p %r %R %s %S %t %T %u %w %y %Y %z %Z %%. C4IX keeps no time zone:
 // %z is +0000 and %Z UTC.
+// ISO 8601's week, in *WEEK, and the year it is in: week 1 has the year's
+// first Thursday, and Monday is a week's first day
+static int iso_leap(int y) { return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0; }
+static int iso_week(struct tm *tm, int *week) {
+    int y, d, w;
+    y = tm->tm_year + 1900;
+    d = tm->tm_yday;
+    w = (d - (tm->tm_wday + 6) % 7 + 10) / 7;
+    if (w == 0) {                       // the last week of the year before
+        --y;
+        d = d + 365 + iso_leap(y);
+        w = (d - (tm->tm_wday + 6) % 7 + 10) / 7;
+    } else if (w == 53 && d - (tm->tm_wday + 6) % 7 + 3 >= 365 + iso_leap(y)) { ++y; w = 1; }
+    *week = w;
+    return y;
+}
+
 int strftime(char *s, int max, char *fmt, struct tm *tm) {
     char t[64];
     int n, h;
@@ -1018,6 +1115,8 @@ int strftime(char *s, int max, char *fmt, struct tm *tm) {
         if (*fmt != '%') { if (n < max) s[n] = *fmt; ++n; ++fmt; continue; }
         ++fmt;
         t[0] = 0;
+        // another calendar's or digits (%Ey, %OB): C's locale has none
+        if ((*fmt == 'E' || *fmt == 'O') && fmt[1]) ++fmt;
         switch (*fmt) {
         case 'a': nth_word(sf_days, tm->tm_wday, t, 3); break;
         case 'A': nth_word(sf_days, tm->tm_wday, t, 0); break;
@@ -1029,6 +1128,9 @@ int strftime(char *s, int max, char *fmt, struct tm *tm) {
         case 'D': strftime(t, 64, "%m/%d/%y", tm); break;
         case 'e': sprintf(t, "%2d", tm->tm_mday); break;
         case 'F': strftime(t, 64, "%Y-%m-%d", tm); break;
+        case 'G': sprintf(t, "%d", iso_week(tm, &h)); break;
+        case 'g': sprintf(t, "%02d", iso_week(tm, &h) % 100); break;
+        case 'V': iso_week(tm, &h); sprintf(t, "%02d", h); break;
         case 'H': sprintf(t, "%02d", tm->tm_hour); break;
         case 'I': h = tm->tm_hour % 12; sprintf(t, "%02d", h ? h : 12); break;
         case 'j': sprintf(t, "%03d", tm->tm_yday + 1); break;
@@ -1038,6 +1140,7 @@ int strftime(char *s, int max, char *fmt, struct tm *tm) {
         case 'M': sprintf(t, "%02d", tm->tm_min); break;
         case 'n': strcpy(t, "\n"); break;
         case 'p': strcpy(t, tm->tm_hour < 12 ? "AM" : "PM"); break;
+        case 'P': strcpy(t, tm->tm_hour < 12 ? "am" : "pm"); break;
         case 'r': strftime(t, 64, "%I:%M:%S %p", tm); break;
         case 'R': strftime(t, 64, "%H:%M", tm); break;
         case 's': sprintf(t, "%d", mktime(tm)); break;
@@ -1045,10 +1148,14 @@ int strftime(char *s, int max, char *fmt, struct tm *tm) {
         case 't': t[0] = 9; t[1] = 0; break;
         case 'T': strftime(t, 64, "%H:%M:%S", tm); break;
         case 'u': sprintf(t, "%d", tm->tm_wday ? tm->tm_wday : 7); break;
+        case 'U': sprintf(t, "%02d", (tm->tm_yday + 7 - tm->tm_wday) / 7); break;
         case 'w': sprintf(t, "%d", tm->tm_wday); break;
+        case 'W': sprintf(t, "%02d", (tm->tm_yday + 7 - (tm->tm_wday + 6) % 7) / 7); break;
+        case 'x': strftime(t, 64, "%m/%d/%y", tm); break;
+        case 'X': strftime(t, 64, "%H:%M:%S", tm); break;
         case 'y': sprintf(t, "%02d", (tm->tm_year + 1900) % 100); break;
         case 'Y': sprintf(t, "%d", tm->tm_year + 1900); break;
-        case 'z': strcpy(t, "+0000"); break;
+        case 'z': if (tm->tm_isdst >= 0) strcpy(t, "+0000"); break;     // (not known, below 0: glibc's is "" too)
         case 'Z': strcpy(t, "UTC"); break;
         case '%': strcpy(t, "%"); break;
         case 0: --fmt; break;

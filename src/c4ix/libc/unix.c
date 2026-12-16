@@ -94,6 +94,14 @@ char *strerror(int e) {
     if (e >= 0 && e < 120 && err_text[e]) return err_text[e];
     return "Unknown error";
 }
+int strerror_r(int e, char *buf, size_t n) {
+    char *s;
+    s = strerror(e);
+    if (n < 1) return ERANGE;
+    if (strlen(s) >= n) { memcpy(buf, s, n - 1); buf[n - 1] = 0; return ERANGE; }
+    strcpy(buf, s);
+    return 0;
+}
 
 // a C4IX syscall's -1 becomes errno E, and -1
 static int fail(int e) { errno = e; return -1; }

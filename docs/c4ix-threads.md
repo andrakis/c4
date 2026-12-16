@@ -90,6 +90,10 @@ keyed by `TF_VFCHILD`, which a thread does not have.
 **`SYS_FUTEX` (268)**
 - `1 ADDR VAL` waits while the word at ADDR holds VAL. It returns 0 once
   woken, or 1 if the word already held something else.
+- `3 + 16 * MS ADDR VAL` is `1 ADDR VAL` for at most MS milliseconds. The
+  waiter is asleep on the clock (`TS_SLEEPING`), with `EV_FUTEX` in
+  `ev_wait`, so that a wake finds it and no other sleeper. It returns 0
+  however it ended: the caller looks at its word, then at its clock.
 - `2 ADDR N` wakes N of the tasks waiting on ADDR, or all of them if N is
   below 1. It returns how many it woke.
 - The test and the wait happen together under the lock, so a wake that
@@ -149,13 +153,34 @@ int  uthread_self();
 - `ucond_wait`, `ucond_signal` and `ucond_broadcast` use a word that
   counts the signals. A waiter sleeps on the value it read before it let
   the mutex go.
+- `ucond_timedwait(c, m, ms)` is `ucond_wait` for at most MS milliseconds:
+  0 if the condition was signalled, else -1.
 - `uonce(&once, fn)` runs `fn` once, for whoever asks first; the rest
   wait for it.
+- A program that has made no thread takes and frees a mutex with a plain
+  store: it has nothing to be atomic against, and on one CPU an atomic is a
+  trap into the kernel. glib locks and counts references all the time,
+  threads or not.
 
 **`pthread.h`** (`src/c4ix/libc/include`) gives the POSIX names over
-these: `pthread_create`, `join`, `exit`, `self`, `equal`, and the mutex,
-cond and once calls. Each object is an int, and attributes are taken but
-not kept. Not there yet: cancellation, keys, rwlocks and timed waits.
+these: `pthread_create`, `join`, `detach`, `exit`, `self`, `equal`, and the
+mutex, cond, once, rwlock and key calls. For glib (E6 of the editors' plan):
+- A mutex is an int, 0 to begin with. A **recursive** one's int is the
+  address of a block (the lock, its owner, how deep), which is never 0, 1
+  or 2, so a program built before there were any is as it was.
+- A condition's int counts its signals by 2. Its low bit is the clock its
+  **timed waits** go by, `CLOCK_REALTIME` or `CLOCK_MONOTONIC`.
+- **Keys** (`pthread_key_create`, 128 of them): each thread makes its table
+  at its first `pthread_setspecific`. `uthread_exit` gives what it holds to
+  the keys' destructors, through a pointer the first `pthread_key_create`
+  sets, so a program without keys does not carry them.
+- A **reader-writer lock** is a mutex, a condition and two counts. Readers go
+  in whenever no one writes, as glibc's do by default.
+- **Attributes** are an int each: a thread's stack size and whether it is
+  detached, a mutex's type, a condition's clock.
+
+Not there: cancellation, and what only a scheduler could keep (priorities,
+affinity through pthread).
 
 **What libc keeps per thread.** Each thread has a block that its TLS word
 points at, holding:
@@ -217,6 +242,8 @@ checks that:
 
 `pthreadtest` (`src/c4ix/libc/tests/pthreadtest.c`, built against libc,
 with `pthreadtest.txt`) checks that:
+- (E6) keys and their destructors, a recursive mutex, a reader-writer lock,
+  a stack size, timed waits that end at their time and at a signal;
 - pthread.h's names work: a mutex, a condition (as a barrier), once and
   join;
 - `errno` is each thread's own, the first thread's included;

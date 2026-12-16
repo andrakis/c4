@@ -1,0 +1,98 @@
+UTF-8>ISO-8859-1 100: 0 left 0: 6e 61 ef 76 65 20 63 61 66 e9
+ISO-8859-1>UTF-8 100: 0 left 0: 6e 61 c3 af 76 65 20 63 61 66 c3 a9
+latin1>utf8 5: E2BIG left 1: c3 a9 c3 a9
+UTF-8>ASCII 100: EILSEQ left 3: 61
+UTF-8>ASCII//TRANSLIT 100: 1 left 0: 61 3f 62
+UTF-8>UTF-8 100: EINVAL left 1: 61 62
+UTF-8>UTF-8 100: EILSEQ left 2: 61 62
+UTF-8>UTF-8 100: EILSEQ left 2:
+UTF-8>UTF-8 100: EILSEQ left 3:
+UTF-8>UTF-8 100: 0 left 0: f4 8f bf bf
+UTF-8>UTF-16LE 100: 0 left 0: 61 00 ac 20 3d d8 00 de
+UTF-8>UTF-16BE 100: 0 left 0: 00 61 20 ac d8 3d de 00
+UTF-8>UTF-16 100: 0 left 0: ff fe 61 00 ac 20
+UTF-8>UTF-32 100: 0 left 0: ff fe 00 00 61 00 00 00 ac 20 00 00
+UTF-8>UCS-4LE 100: 0 left 0: 61 00 00 00 ac 20 00 00
+UTF-8>UCS-4BE 100: 0 left 0: 00 00 00 61 00 00 20 ac
+UTF-16>UTF-8 100: 0 left 0: 61 e2 82 ac
+UTF-16>UTF-8 100: 0 left 0: 61 e2 82 ac
+UTF-16LE>UTF-8 100: 0 left 0: f0 9f 98 80
+UTF-16LE>UTF-8 100: EINVAL left 2:
+UTF-16LE>UTF-8 100: EILSEQ left 2:
+KOI8-R>UTF-8 100: 0 left 0: d0 9c d1 86
+UTF-8>CP1251 100: 0 left 0: ec f6
+UTF-8>no-such-encoding 0: no such: EINVAL
+ISO-8859-1: 41d18ec0, 0 with no character, 0 not back
+ISO-8859-2: c3fde0ad, 0 with no character, 0 not back
+ISO-8859-5: b55dea62, 0 with no character, 0 not back
+ISO-8859-7: 1ae2e57b, 3 with no character, 0 not back
+ISO-8859-9: d6bc009d, 0 with no character, 0 not back
+ISO-8859-15: b2c02d81, 0 with no character, 0 not back
+ISO-8859-16: 7025ba3f, 0 with no character, 0 not back
+CP437: c8e7986c, 0 with no character, 0 not back
+CP850: a3d9a3de, 0 with no character, 0 not back
+CP866: ac5f5bcb, 0 with no character, 0 not back
+CP1250: acea1590, 5 with no character, 0 not back
+CP1251: c8632984, 1 with no character, 0 not back
+CP1252: 1d49262b, 5 with no character, 0 not back
+KOI8-R: 69d1fa82, 0 with no character, 0 not back
+KOI8-U: 00af94b4, 0 with no character, 0 not back
+popen r: one two
+pclose: exited 1 with 3
+popen w: first
+pclose: 0
+popen w: second
+pclose: 0
+popen mode: 1 EINVAL
+posix_memalign: 1 1
+aligned_alloc: 1
+mkdtemp: 1 1 700
+mkdtemp: 1 EINVAL
+1 Hangup
+2 Interrupt
+3 Quit
+4 Illegal instruction
+5 Trace/breakpoint trap
+6 Aborted
+7 Bus error
+8 Floating point exception
+9 Killed
+10 User defined signal 1
+11 Segmentation fault
+12 User defined signal 2
+13 Broken pipe
+14 Alarm clock
+15 Terminated
+28 Window changed
+99 Unknown signal 99
+ 1.345600 7 -76532.456000 text 5000000000 8 0.250000, again 1.345600
+ 1 -1 x 1234567890123
+hello world
+wide 2.25 6000000000 2.2
+[    42] [42    ] [abc] %
+12/31/08 00:00:00 am Wed 52 52 01 2009 09 December 08
+01/01/09 00:00:00 am Thu 00 00 01 2009 09 January 09
+01/02/09 00:00:00 am Fri 00 00 01 2009 09 January 09
+01/03/09 00:00:00 am Sat 00 00 01 2009 09 January 09
+01/04/09 00:00:00 am Sun 01 00 01 2009 09 January 09
+01/05/09 00:00:00 am Mon 01 01 02 2009 09 January 09
+01/06/09 00:00:00 am Tue 01 01 02 2009 09 January 09
+01/07/09 00:00:00 am Wed 01 01 02 2009 09 January 09
+01/03/13 00:00:00 am Thu 00 00 01 2013 13 January 13
+07/05/13 00:00:00 am Fri 26 26 27 2013 13 July 13
+01/04/14 00:00:00 am Sat 00 00 01 2014 14 January 14
+07/06/14 00:00:00 am Sun 27 26 27 2014 14 July 14
+01/05/15 00:00:00 am Mon 01 01 02 2015 15 January 15
+07/07/15 00:00:00 am Tue 27 27 28 2015 15 July 15
+01/06/16 00:00:00 am Wed 01 01 01 2016 16 January 16
+07/07/16 00:00:00 am Thu 27 27 27 2016 16 July 16
+0x7fffffffffffffffffff/0: max 1 22, 1 1, 9223372036854775807 1, 18446744073709551615 1
+-99999999999999999999999/10: min 1 24, 1 1, -9223372036854775808 1, 18446744073709551615 1
+18446744073709551615/10: max 1 20, 1 1, 9223372036854775807 1, 18446744073709551615 0
+9223372036854775807/10: max 1 19, 1 1, 9223372036854775807 0, 9223372036854775807 0
+-9223372036854775808/10: min 1 20, 1 1, -9223372036854775808 0, 9223372036854775808 0
+77/8: 63 0 2, 0 0, 63 0, 63 0
+zz/36: 1295 0 2, 0 0, 1295 0, 1295 0
+-12abc/10: -12 0 3, 0 0, -12 0, 18446744073709551604 0
+freopen: 1 1 one
+iconvtest: done

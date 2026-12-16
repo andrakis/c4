@@ -769,7 +769,8 @@ int ufprintf(int fd, char *fmt, ...) {
 // The program's first thread has none (its word is 0): it keeps the
 // globals, and a program that never makes a thread never reads the slot.
 enum { SYS_THREAD = 241, SYS_FUTEX = 268,
-       TB_VA = 0, TB_VP = 1, TB_FN = 2, TB_ARG = 3, TB_ERRNO = 4, TB_N = 5 };
+       TB_VA = 0, TB_VP = 1, TB_FN = 2, TB_ARG = 3, TB_ERRNO = 4, TB_KEYS = 5,
+       TB_WIDE = 6, TB_N = 8 };
 
 // this thread's block, or 0 for the first thread's (the globals)
 static int *uthr_tb() { return uthr_slot ? (int *)*uthr_slot : 0; }
@@ -802,6 +803,7 @@ int uthread_create(int fn, int arg, int stack) {
     if (!(tb[TB_VA] = (int)malloc(UVA_STACK * sizeof(int)))) { free((char *)tb); return 0 - 1; }
     tb[TB_VP] = 0;
     tb[TB_ERRNO] = 0;
+    tb[TB_KEYS] = 0;
     tb[TB_FN] = fn;
     tb[TB_ARG] = arg;
     if (stack > 0) ustack(stack);
@@ -811,10 +813,15 @@ int uthread_create(int fn, int arg, int stack) {
     return id;
 }
 
+// this thread's keys' destructors (pthread_key_create sets it; 0: no keys)
+static int ukey_end;
+
 // this thread done, V its join's; the first thread's is its program's exit
 void uthread_exit(int v) {
     int *tb;
+    void (*f)(int);
     if (!(tb = uthr_tb())) { uexit(v); return; }
+    if (tb[TB_KEYS] && ukey_end) { f = (void (*)(int))ukey_end; f((int)tb); }
     uthr_free(tb);
     __c4ix_syscall(SYS_THREAD, 2, v, 0);
 }
@@ -829,6 +836,19 @@ int uthread_join(int id, int *ret) {
 
 int uthread_self() { return __c4ix_syscall(SYS_THREAD, 3, 0, 0); }
 
+// libc.h's va_arg of a type of two words: *AP's next two, low word first,
+// in this thread's own pair, which va_arg reads before it can be asked again
+static int wide_pair[2];
+int *__c4ix_va_wide(int **ap) {
+    int *p, *tb;
+    tb = uthr_tb();
+    p = tb ? tb + TB_WIDE : wide_pair;
+    p[0] = (*ap)[1];
+    p[1] = (*ap)[0];
+    *ap = *ap + 2;
+    return p;
+}
+
 // for libc (unix.c, stdio.c): this thread's block (0: the first thread),
 // and whether the program has made a thread yet
 int *__c4ix_tb() { return uthr_tb(); }
@@ -836,9 +856,12 @@ int __c4ix_threads() { return uthr_slot != 0; }
 
 // A mutex is a word: 0 free, 1 held, 2 held with some waiting (Drepper's
 // "Futexes are tricky", mutex 2). Its waits are the kernel's (SYS_FUTEX):
-// an uncontended lock and unlock are one atomic each, no syscall.
+// an uncontended lock and unlock are one atomic each, no syscall. A program
+// that has made no thread has nothing to be atomic against, and on one CPU
+// an atomic is a trap (docs/c4ix-threads.md): it is the plain store then.
 void umutex_lock(int *m) {
     int c;
+    if (!uthr_slot && !*m) { *m = 1; return; }
     if ((c = __c4_cas((int)m, 0, 1)) == 0) return;
     if (c != 2) c = __c4_xchg((int)m, 2);
     while (c != 0) {
@@ -846,8 +869,12 @@ void umutex_lock(int *m) {
         c = __c4_xchg((int)m, 2);
     }
 }
-int umutex_trylock(int *m) { return __c4_cas((int)m, 0, 1) == 0 ? 0 : 0 - 1; }
+int umutex_trylock(int *m) {
+    if (!uthr_slot) { if (*m) return 0 - 1; *m = 1; return 0; }
+    return __c4_cas((int)m, 0, 1) == 0 ? 0 : 0 - 1;
+}
 void umutex_unlock(int *m) {
+    if (!uthr_slot) { *m = 0; return; }
     if (__c4_fadd((int)m, 0 - 1) != 1) {
         *m = 0;
         __c4ix_syscall(SYS_FUTEX, 2, (int)m, 1);
@@ -864,12 +891,23 @@ void ucond_wait(int *c, int *m) {
     __c4ix_syscall(SYS_FUTEX, 1, (int)c, s);
     umutex_lock(m);
 }
+// ... for at most MS milliseconds: 0 if the word changed, else -1
+int ucond_timedwait(int *c, int *m, int ms) {
+    int s;
+    s = *c;
+    if (ms > 134217727) ms = 134217727;         // 37 hours: the caller looks again
+    umutex_unlock(m);
+    if (ms > 0) __c4ix_syscall(SYS_FUTEX, 3 + ms * 16, (int)c, s);
+    umutex_lock(m);
+    return *c != s ? 0 : 0 - 1;
+}
 void ucond_signal(int *c)    { __c4_fadd((int)c, 1); __c4ix_syscall(SYS_FUTEX, 2, (int)c, 1); }
 void ucond_broadcast(int *c) { __c4_fadd((int)c, 1); __c4ix_syscall(SYS_FUTEX, 2, (int)c, 0); }
 
 // FN run once, by the first to ask; the rest wait for it to have run
 void uonce(int *o, int fn) {
     int (*f)();
+    if (*o == 2) return;
     if (__c4_cas((int)o, 0, 1) == 0) {
         f = (int (*)())fn;
         f();
@@ -881,27 +919,232 @@ void uonce(int *o, int fn) {
 }
 
 // The POSIX names (libc/include/pthread.h), for ports: a pthread_t, a
-// mutex, a condition and a once are each a word; attributes are not kept.
+// mutex, a condition and a once are each a word. An attribute is a word too:
+// a thread's is its stack's bytes, with 1 for a detached one (a thread no one
+// joins is reaped anyway); a mutex's its type; a condition's its clock.
 int pthread_create(int *t, int attr, int fn, int arg) {
     int id;
-    if ((id = uthread_create(fn, arg, 0)) < 0) return 11;      // EAGAIN
+    if ((id = uthread_create(fn, arg, attr ? *(int *)attr & ~7 : 0)) < 0) return 11;      // EAGAIN
     *t = id;
     return 0;
 }
+int pthread_detach(int t)                      { return 0; }
+int pthread_attr_init(int *a)                  { *a = 0; return 0; }
+int pthread_attr_destroy(int *a)               { return 0; }
+int pthread_attr_setstacksize(int *a, int n) {
+    if (n < 16384 || n > 16777216) return 22;            // EINVAL
+    *a = (*a & 7) | ((n + 7) & ~7);
+    return 0;
+}
+int pthread_attr_getstacksize(int *a, int *n)  { *n = *a & ~7; return 0; }
+int pthread_attr_setdetachstate(int *a, int s) { *a = (*a & ~7) | (s != 0); return 0; }
+int pthread_attr_getdetachstate(int *a, int *s) { *s = *a & 1; return 0; }
 int pthread_join(int t, int *ret)              { return uthread_join(t, ret); }
 void pthread_exit(int v)                       { uthread_exit(v); }
 int pthread_self()                             { return uthread_self(); }
 int pthread_equal(int a, int b)                { return a == b; }
-int pthread_mutex_init(int *m, int attr)       { *m = 0; return 0; }
-int pthread_mutex_destroy(int *m)              { return 0; }
-int pthread_mutex_lock(int *m)                 { umutex_lock(m); return 0; }
-int pthread_mutex_trylock(int *m)              { return umutex_trylock(m) ? 16 : 0; }   // EBUSY
-int pthread_mutex_unlock(int *m)               { umutex_unlock(m); return 0; }
-int pthread_cond_init(int *c, int attr)        { *c = 0; return 0; }
+int pthread_mutexattr_init(int *a)             { *a = 0; return 0; }
+int pthread_mutexattr_destroy(int *a)          { return 0; }
+int pthread_mutexattr_settype(int *a, int k)   { if (k < 0 || k > 2) return 22; *a = k; return 0; }
+int pthread_mutexattr_gettype(int *a, int *k)  { *k = *a; return 0; }
+
+// A recursive mutex's word is the address of a block: the lock proper, whose
+// it is (the thread's block, 1 for the first thread's), and how deep. An
+// address is never 0, 1 or 2, a plain mutex's values.
+enum { RM_LK = 0, RM_OWN = 1, RM_DEEP = 2, RM_N = 3 };
+#define PM_REC(m) (*(m) & ~3)
+static int uthr_me() { int *tb; tb = uthr_tb(); return tb ? (int)tb : 1; }
+
+int pthread_mutex_init(int *m, int attr) {
+    int *b;
+    *m = 0;
+    if (!attr || *(int *)attr != 1) return 0;
+    if (!(b = (int *)malloc(RM_N * sizeof(int)))) return 12;   // ENOMEM
+    b[RM_LK] = 0; b[RM_OWN] = 0; b[RM_DEEP] = 0;
+    *m = (int)b;
+    return 0;
+}
+int pthread_mutex_destroy(int *m) {
+    if (PM_REC(m)) free((char *)*m);
+    *m = 0;
+    return 0;
+}
+int pthread_mutex_lock(int *m) {
+    int *b, me;
+    if (!PM_REC(m)) { umutex_lock(m); return 0; }
+    b = (int *)*m;
+    me = uthr_me();
+    if (b[RM_OWN] == me) { ++b[RM_DEEP]; return 0; }
+    umutex_lock(b);
+    b[RM_OWN] = me;
+    b[RM_DEEP] = 1;
+    return 0;
+}
+int pthread_mutex_trylock(int *m) {
+    int *b, me;
+    if (!PM_REC(m)) return umutex_trylock(m) ? 16 : 0;         // EBUSY
+    b = (int *)*m;
+    me = uthr_me();
+    if (b[RM_OWN] == me) { ++b[RM_DEEP]; return 0; }
+    if (umutex_trylock(b)) return 16;
+    b[RM_OWN] = me;
+    b[RM_DEEP] = 1;
+    return 0;
+}
+int pthread_mutex_unlock(int *m) {
+    int *b;
+    if (!PM_REC(m)) { umutex_unlock(m); return 0; }
+    b = (int *)*m;
+    if (b[RM_OWN] != uthr_me()) return 1;                      // EPERM
+    if (--b[RM_DEEP] == 0) { b[RM_OWN] = 0; umutex_unlock(b); }
+    return 0;
+}
+
+// A condition's word counts its signals by 2; its low bit is the clock its
+// timed waits go by, 1 the monotonic one.
+int pthread_condattr_init(int *a)              { *a = 0; return 0; }
+int pthread_condattr_destroy(int *a)           { return 0; }
+int pthread_condattr_setclock(int *a, int id)  { if (id != 0 && id != 1) return 22; *a = id; return 0; }
+int pthread_condattr_getclock(int *a, int *id) { *id = *a; return 0; }
+int pthread_cond_init(int *c, int attr)        { *c = attr && *(int *)attr == 1; return 0; }
 int pthread_cond_destroy(int *c)               { return 0; }
-int pthread_cond_wait(int *c, int *m)          { ucond_wait(c, m); return 0; }
-int pthread_cond_signal(int *c)                { ucond_signal(c); return 0; }
-int pthread_cond_broadcast(int *c)             { ucond_broadcast(c); return 0; }
+// a wait, of MS milliseconds at most (-1: no limit), with the mutex let go
+// whole, however deep: 0 if the word changed
+static int pc_wait(int *c, int *m, int ms) {
+    int *b, own, deep, r;
+    if (!PM_REC(m)) b = 0;
+    else {
+        b = (int *)*m;
+        own = b[RM_OWN]; deep = b[RM_DEEP];
+        b[RM_OWN] = 0;
+        m = b;
+    }
+    r = 0;
+    if (ms < 0) ucond_wait(c, m);
+    else r = ucond_timedwait(c, m, ms);
+    if (b) { b[RM_OWN] = own; b[RM_DEEP] = deep; }
+    return r;
+}
+int pthread_cond_wait(int *c, int *m)          { pc_wait(c, m, 0 - 1); return 0; }
+int pthread_cond_timedwait(int *c, int *m, int *when) {
+    int now[2], ms;
+    if (when[1] < 0 || when[1] >= 1000000000) return 22;       // EINVAL
+    if ((*c & 1) || uclock(0, now) < 0) uclock(1, now);
+    ms = when[0] - now[0];
+    if (ms > 130000) ms = 130000;                              // woken for nothing then: POSIX lets it be
+    ms = ms < -1 ? 0 : ms * 1000 + (when[1] - now[1] + 999999) / 1000000;
+    if (ms <= 0) return 110;                                   // ETIMEDOUT
+    if (pc_wait(c, m, ms) == 0) return 0;
+    if ((*c & 1) || uclock(0, now) < 0) uclock(1, now);
+    return now[0] > when[0] || (now[0] == when[0] && now[1] >= when[1]) ? 110 : 0;
+}
+int pthread_cond_signal(int *c)                { __c4_fadd((int)c, 2); __c4ix_syscall(SYS_FUTEX, 2, (int)c, 1); return 0; }
+int pthread_cond_broadcast(int *c)             { __c4_fadd((int)c, 2); __c4ix_syscall(SYS_FUTEX, 2, (int)c, 0); return 0; }
+
+// A reader-writer lock: {mutex, condition, readers, writing}. Readers go in
+// whenever no one writes, so one may take it again (glibc's default too).
+enum { RW_M = 0, RW_C = 1, RW_R = 2, RW_W = 3 };
+int pthread_rwlock_init(int *l, int attr)      { l[RW_M] = 0; l[RW_C] = 0; l[RW_R] = 0; l[RW_W] = 0; return 0; }
+int pthread_rwlock_destroy(int *l)             { return 0; }
+static int rw_take(int *l, int w, int wait) {
+    int r;
+    r = 0;
+    umutex_lock(l + RW_M);
+    while (l[RW_W] || (w && l[RW_R])) {
+        if (!wait) { r = 16; break; }                          // EBUSY
+        ucond_wait(l + RW_C, l + RW_M);
+    }
+    if (!r) { if (w) l[RW_W] = 1; else ++l[RW_R]; }
+    umutex_unlock(l + RW_M);
+    return r;
+}
+int pthread_rwlock_rdlock(int *l)              { return rw_take(l, 0, 1); }
+int pthread_rwlock_tryrdlock(int *l)           { return rw_take(l, 0, 0); }
+int pthread_rwlock_wrlock(int *l)              { return rw_take(l, 1, 1); }
+int pthread_rwlock_trywrlock(int *l)           { return rw_take(l, 1, 0); }
+int pthread_rwlock_unlock(int *l) {
+    umutex_lock(l + RW_M);
+    if (l[RW_W]) l[RW_W] = 0;
+    else if (l[RW_R]) --l[RW_R];
+    umutex_unlock(l + RW_M);
+    if (!l[RW_R] && uthr_slot) ucond_broadcast(l + RW_C);
+    return 0;
+}
+
+// Keys: each thread's words by key, in a table it makes at its first
+// pthread_setspecific (the first thread's is ukey_first). A key is its place
+// in the table plus 1, never 0, which glib's GPrivate means "none yet" by.
+enum { UKEYS = 128 };
+static int *ukey_dtor;          // each key's destructor; 1, no destructor; 0, a free place
+static int *ukey_first;
+static int ukey_lk;
+
+static int *ukey_tab(int make) {
+    int *tb, *k;
+    tb = uthr_tb();
+    k = tb ? (int *)tb[TB_KEYS] : ukey_first;
+    if (k || !make || !(k = (int *)malloc(UKEYS * sizeof(int)))) return k;
+    memset(k, 0, UKEYS * sizeof(int));
+    if (tb) tb[TB_KEYS] = (int)k; else ukey_first = k;
+    return k;
+}
+// thread TB's end (uthread_exit): its values to their destructors, again
+// while one sets another, four times at most; then its table
+static void ukey_ending(int tb) {
+    int *k, i, n, v, round;
+    void (*f)(int);
+    k = (int *)((int *)tb)[TB_KEYS];
+    round = 0;
+    n = 1;
+    while (n && round < 4) {
+        n = 0;
+        i = 0;
+        while (i < UKEYS) {
+            if ((v = k[i])) {
+                k[i] = 0;
+                if (ukey_dtor[i] > 1 || ukey_dtor[i] < 0) { f = (void (*)(int))ukey_dtor[i]; f(v); n = 1; }
+            }
+            ++i;
+        }
+        ++round;
+    }
+    free((char *)k);
+}
+int pthread_key_create(int *key, int dtor) {
+    int i, *d;
+    umutex_lock(&ukey_lk);
+    if (!ukey_dtor && (d = (int *)malloc(UKEYS * sizeof(int)))) { memset(d, 0, UKEYS * sizeof(int)); ukey_dtor = d; }
+    i = 0;
+    while (ukey_dtor && i < UKEYS && ukey_dtor[i]) ++i;
+    if (ukey_dtor && i < UKEYS) ukey_dtor[i] = dtor ? dtor : 1;
+    else i = 0 - 1;
+    ukey_end = (int)ukey_ending;
+    umutex_unlock(&ukey_lk);
+    if (i < 0) return ukey_dtor ? 11 : 12;                     // EAGAIN, ENOMEM
+    *key = i + 1;
+    return 0;
+}
+// (a value another thread has under it stays there, as POSIX lets it, until
+// the key's place is another's: that one is given 0 only in this thread)
+int pthread_key_delete(int key) {
+    int *k;
+    if (key < 1 || key > UKEYS || !ukey_dtor || !ukey_dtor[key - 1]) return 22;
+    if ((k = ukey_tab(0))) k[key - 1] = 0;
+    ukey_dtor[key - 1] = 0;
+    return 0;
+}
+int pthread_getspecific(int key) {
+    int *k;
+    if (key < 1 || key > UKEYS || !(k = ukey_tab(0))) return 0;
+    return k[key - 1];
+}
+int pthread_setspecific(int key, int v) {
+    int *k;
+    if (key < 1 || key > UKEYS || !ukey_dtor || !ukey_dtor[key - 1]) return 22;
+    if (!(k = ukey_tab(v != 0))) return v ? 12 : 0;
+    k[key - 1] = v;
+    return 0;
+}
 int pthread_once(int *o, int fn)               { uonce(o, fn); return 0; }
 
 // ---- startup ----

@@ -70,6 +70,8 @@ int ufprintf(int fd, char *fmt, ...) {
 // is errno itself and its FILEs are never locked (unix.c, stdio.c)
 int *__c4ix_tb() { return 0; }
 int __c4ix_threads() { return 0; }
+static int wide_pair[2];
+int *__c4ix_va_wide(int **ap) { wide_pair[0] = (*ap)[1]; wide_pair[1] = (*ap)[0]; *ap = *ap + 2; return wide_pair; }
 void umutex_lock(int *m) { }
 void umutex_unlock(int *m) { }
 

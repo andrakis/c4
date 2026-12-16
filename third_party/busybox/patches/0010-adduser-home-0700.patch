@@ -1,0 +1,31 @@
+adduser makes a home 02755, for anyone to read, and takes over a directory
+that is there already (adduser -h /tmp bob gives him /tmp). Here a home is
+its user's alone, 0700 (plan-users' decision 9), and one that is there is left.
+
+--- a/loginutils/adduser.c
++++ b/loginutils/adduser.c
+@@ -280,7 +280,7 @@
+ 		/* set the owner and group so it is owned by the new user,
+ 		 * then fix up the permissions to 2755. Can't do it before
+ 		 * since chown will clear the setgid bit */
+-		int mkdir_err = mkdir(pw.pw_dir, 0755);
++		int mkdir_err = mkdir(pw.pw_dir, 0700);
+ 		if (mkdir_err == 0) {
+ 			/* New home. Copy /etc/skel to it */
+ 			const char *args[] = {
+@@ -297,9 +297,13 @@
+ 			logmode = LOGMODE_STDIO;
+ 			chown_main(4, (char**)args);
+ 		}
+-		if ((mkdir_err != 0 && errno != EEXIST)
++		if (mkdir_err != 0 && errno == EEXIST) {
++			/* somebody's, or the system's: not this user's to have */
++			bb_error_msg("%s is there already: left as it is", pw.pw_dir);
++		} else
++		if (mkdir_err != 0
+ 		 || chown(pw.pw_dir, pw.pw_uid, pw.pw_gid) != 0
+-		 || chmod(pw.pw_dir, 02755) != 0 /* set setgid bit on homedir */
++		 || chmod(pw.pw_dir, 0700) != 0
+ 		) {
+ 			bb_simple_perror_msg(pw.pw_dir);
+ 		}

@@ -380,7 +380,10 @@ the packages say so too. Until 2026-12-16 both left programs in `/bin` 0644:
 no user could run one, nor root one just read from a disk, so a system whose
 `base` came from a package stopped at its next boot with no `/bin/sh` to run.
 The first install or upgrade by a newer pkg puts right every program already
-there, and `pkg repair` does it whenever asked.
+there, and `pkg repair` does it whenever asked. A setuid program is 04755: only
+`base` has one, `/bin/busybox-suid` (`su` and `passwd`, [c4ix-users.md](c4ix-users.md)).
+A pkg from before U4 installs it 0755, so that `su` works for root alone; after such
+an upgrade, `pkg repair` (or the next install or upgrade) puts that right too.
 
 **Versions:** a program's is `UPSTREAM-c4.N.M`: N the commits of its own
 repository, M those of this one, whose compiler and libraries it is built

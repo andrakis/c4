@@ -2,7 +2,7 @@
 # tools/bb-vendor.sh -- Busybox 1.37.0, vendored into third_party/busybox
 # (docs/busybox-port.md 6)
 #
-#   tools/bb-vendor.sh TARBALL [BUILD [BUILD_MMU]]
+#   tools/bb-vendor.sh TARBALL [BUILD [BUILD_MMU [BUILD_SUID]]]
 #
 # TARBALL is busybox-1.37.0.tar.bz2, which must match its sha256. What is
 # taken from it is what the host builds used (src/tests/bbport/
@@ -17,6 +17,9 @@
 #   unit F     a unit both builds link     nommu F  BUILD's alone
 #   mmu F      BUILD_MMU's alone           src F    a header (or included .c)
 #   gen F      BUILD's generated header    genmmu F BUILD_MMU's
+# and BUILD_SUID, busybox-suid's (su and passwd, plan-users' U4): its units
+# are "suid F", all of them, beside whatever else they are, and its
+# generated headers "gensuid F", into gen-suid/.
 # Without BUILD, that list is used again, and the generated headers and
 # .configs already there are kept (BUILD_MMU needs BUILD).
 #
@@ -28,9 +31,10 @@ V=busybox-1.37.0
 T=$1
 B=$2
 BM=$3
+BS=$4
 R=$(cd "$(dirname "$0")/.." && pwd)
 D=$R/third_party/busybox
-if [ ! -f "$T" ]; then echo "usage: tools/bb-vendor.sh $V.tar.bz2 [BUILD [BUILD_MMU]]"; exit 1; fi
+if [ ! -f "$T" ]; then echo "usage: tools/bb-vendor.sh $V.tar.bz2 [BUILD [BUILD_MMU [BUILD_SUID]]]"; exit 1; fi
 if ! echo "$SHA  $T" | sha256sum -c --quiet - > /dev/null 2>&1; then echo "bb-vendor: $T is not $V's tarball"; exit 1; fi
 W=$(mktemp -d "${TMPDIR:-$HOME}/bb-vendor.XXXXXX")
 trap 'rm -rf "$W"' EXIT
@@ -77,6 +81,16 @@ if [ -n "$B" ]; then
     awk '$1 != "src" { u[$2] = 1 } { l[NR] = $0; k[NR] = $1; f[NR] = $2 }
          END { for (i = 1; i <= NR; ++i) if (k[i] != "src" || !u[f[i]]) print l[i] }' "$W/FILES" > "$W/FILES.1"
     mv "$W/FILES.1" "$W/FILES"
+    if [ -n "$BS" ]; then
+        files_of "$BS" > "$W/s.txt"
+        {
+            cat "$W/FILES"
+            sed -n 's/^unit /suid /p; s/^gen /gensuid /p' "$W/s.txt"
+            awk 'NR == FNR { h[$2] = 1; next } $1 == "src" && !h[$2]' "$W/FILES" "$W/s.txt"
+        } | sort -u > "$W/FILES.1"
+        mv "$W/FILES.1" "$W/FILES"
+    else grep '^\(suid\|gensuid\) ' "$D/FILES" >> "$W/FILES" || true
+    fi
 else
     cp "$D/FILES" "$W/FILES"
 fi
@@ -87,6 +101,7 @@ while read kind f; do
     case $kind in
     gen)    t=gen/$f;     from=${B:+$B/$f};  [ -n "$B" ] || from=$D/gen/$f ;;
     genmmu) t=gen-mmu/$f; from=${BM:+$BM/$f}; [ -n "$BM" ] || from=$D/gen-mmu/$f ;;
+    gensuid) t=gen-suid/$f; from=${BS:+$BS/$f}; [ -n "$BS" ] || from=$D/gen-suid/$f ;;
     *)      t=$f;         from=$S/$f ;;
     esac
     mkdir -p "$N/$(dirname "$t")"
@@ -99,6 +114,10 @@ if [ -n "$B" ]; then cp "$B/.config" "$N/gen/.config"; else cp "$D/gen/.config" 
 if grep -q '^genmmu ' "$W/FILES"; then
     mkdir -p "$N/gen-mmu"
     if [ -n "$BM" ]; then cp "$BM/.config" "$N/gen-mmu/.config"; else cp "$D/gen-mmu/.config" "$N/gen-mmu/.config"; fi
+fi
+if grep -q '^gensuid ' "$W/FILES"; then
+    mkdir -p "$N/gen-suid"
+    if [ -n "$BS" ]; then cp "$BS/.config" "$N/gen-suid/.config"; else cp "$D/gen-suid/.config" "$N/gen-suid/.config"; fi
 fi
 [ -f "$D/README.c4" ] && cp "$D/README.c4" "$N/README.c4"
 if [ -d "$D/patches" ]; then

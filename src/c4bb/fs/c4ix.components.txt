@@ -51,7 +51,7 @@ summary: Busybox applets
 description: Busybox's tools beside C4IX's own: grep, head, tail, mv, rm,
  wget, telnet, passwd and the rest (in /usr/busybox/bin), and the FTP
  server the FTP component runs.
-paths: /bin/busybox /bin/busybox-mmu /usr/busybox/
+paths: /bin/busybox /bin/busybox-mmu /usr/busybox/ /bin/addgroup /bin/adduser /bin/chpasswd /bin/delgroup /bin/deluser /bin/false /bin/groups /bin/id /bin/login /bin/true /bin/whoami
 
 name: desktop
 group: desktop

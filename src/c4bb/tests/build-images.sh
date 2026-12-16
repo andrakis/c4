@@ -599,6 +599,8 @@ fi
 # tools/bb-build.sh compiles them again only when they changed, and links
 # them against the libc kept above
 C4LC32=$C4LC32 G=$G tools/bb-build.sh 32 $PB/lib/libc.c4s $DISK/c4ix-busybox.c4r $OUT/build-busybox
+# ... and /bin/busybox-suid, su and passwd alone, the setuid one (U4)
+C4LC32=$C4LC32 G=$G tools/bb-build.sh 32 $PB/lib/libc.c4s $DISK/c4ix-busybox-suid.c4r $OUT/build-busybox-suid suid
 # ... and /bin/busybox-mmu, the same applets with CONFIG_NOMMU off: they
 # fork (C4IX's MMU) where busybox re-executes itself. Names in
 # /usr/busybox/mmu/bin.

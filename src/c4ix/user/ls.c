@@ -5,7 +5,7 @@
 // ls [-l] [PATH...]: the files named first, then each directory named,
 // under its name when there are several -- the shell expands ls *.c into
 // the names, as sh does. -l: a line each, its type and mode, names, its
-// owner and group (their numbers: F3, docs/c4ix-files.md), size,
+// owner and group (their names, or a number no name is for: c4ix_pw.h), size,
 // when it last changed (UTC: "Dec 13 14:02", or the year for a date more
 // than six months from now; "-" where it is not known), and for a
 // symbolic link the path it holds (NAME -> TARGET). A symbolic
@@ -13,6 +13,7 @@
 // ls does, unless -l: then it is the link.
 
 #include "c4ix_user.h"
+#include "c4ix_pw.h"
 
 static int longf;
 static int now;              // the date, for -l's: 0 with none
@@ -63,7 +64,8 @@ static void ls_long(char *path, char *name) {
     if (ulstat2(path, st, ST_WORDS) < 0) { uprintf("ls: %s: no such file or directory\n", path); return; }
     modestr(st[ST_MODE], m);
     datestr(st[ST_WTIME], d);
-    uprintf("%s %3d %-5d %-5d %9d %s %s", m, st[ST_NLINK], st[ST_UID], st[ST_GID], st[ST_SIZE], d, name);
+    uprintf("%s %3d %-5s ", m, st[ST_NLINK], pw_nameof(st[ST_UID], 0));
+    uprintf("%-5s %9d %s %s", pw_nameof(st[ST_GID], 1), st[ST_SIZE], d, name);
     if (st[ST_TYPE] == 4 && (n = ureadlink(path, t, 255)) >= 0) { t[n] = 0; uprintf(" -> %s", t); }
     uprintf("\n");
 }

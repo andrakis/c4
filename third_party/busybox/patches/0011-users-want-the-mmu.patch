@@ -1,0 +1,30 @@
+Without the MMU a C4IX task can write all memory, the kernel's too, so a
+user is no protection: su and login to anyone but root refuse there, saying
+why (plan-users' decision 7). ftpd's logins too, which end here as well.
+
+--- a/libbb/change_identity.c
++++ b/libbb/change_identity.c
+@@ -34,6 +34,10 @@
+ {
+ 	int res;
+ 
++#ifdef __c4__
++	if (pw->pw_uid != 0 && !(__c4_info() & 0x80000)) /* C4I_MMU */
++		bb_error_msg_and_die("%s: this machine has no MMU, so one user's memory is every user's: only root logs in here", pw->pw_name);
++#endif
+ 	res = initgroups(pw->pw_name, pw->pw_gid);
+ 	endgrent(); /* helps to close a fd used internally by libc */
+ 
+--- a/coreutils/id.c
++++ b/coreutils/id.c
+@@ -236,6 +236,10 @@
+ 		}
+ 		if (ENABLE_FEATURE_CLEAN_UP)
+ 			free(groups);
++#ifdef __c4__
++		if (!opt && !(__c4_info() & 0x80000)) /* C4I_MMU */
++			printf(" (no memory protection)");
++#endif
+ #if ENABLE_SELINUX
+ 		if (is_selinux_enabled()) {
+ 			if (getcon(&scontext) == 0)

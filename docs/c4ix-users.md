@@ -219,7 +219,8 @@ follows it too. An SSH user gets neither the screen nor its keys.
 
 **The tools** say it plainly: `mount`, `umount`, `mkfs`, `shutdown`, `reboot`, `install`, `vm`,
 `persist`, `hostname NAME`, `date -s`, `sntp`, `ifconfig` to set, `sshd on`, `eject`, `detach` and
-`hostcp` answer "only root may ..." (libc4ix's `uroot`). For a user, `df` and `mount` list the RAM and
+`hostcp` answer "only root may ..." (libc4ix's `uroot`), and so do `setup` and `pkg`'s install,
+remove, upgrade and update. The desktop says that the screen is another user's. For a user, `df` and `mount` list the RAM and
 the mounted disks, but not the host's drives, whose registers are root's.
 
 **The test.** `make test-c4ix-priv` (test-c4pc runs it too) runs `privtest` against `privtest.txt`

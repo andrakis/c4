@@ -142,7 +142,7 @@ static int wrap(int x, int y, int w, int maxl, char *s, int rgb) {
 }
 
 // ---- what install --probe says ----
-static int p_word, p_lm, p_hv, p_guest, p_cd, probed;
+static int p_word, p_lm, p_hv, p_guest, p_cd, p_pkgs, probed;
 static int nd;
 static char d_name[MAXD * 8], d_sys[MAXD * 16], d_model[MAXD * 72], d_date[MAXD * 16];
 static int d_sect[MAXD], d_ro[MAXD], d_busy[MAXD], d_store[MAXD], d_parts[MAXD], d_conf[MAXD];
@@ -265,7 +265,10 @@ static struct ui_drop dsize, dwait, dswap;
 static char row_right[MAXC * 12];
 
 static int up_mode() { return ch_mode == M_UPGRADE; }
-static int fixed(int c) { return is_yes(c_required[c]) || (up_mode() && c_had[c]); }
+// (what the disk has can be taken off it only with the CD's packages)
+static int fixed(int c) { return is_yes(c_required[c]) || (up_mode() && c_had[c] && !p_pkgs); }
+static int going(int c) { return up_mode() && c_shown[c] && c_had[c] && !c_on[c]; }
+static int ngoing() { int c, n; n = 0; c = 0; while (c < ncomp) { if (going(c)) ++n; ++c; } return n; }
 static int kb_chosen() { int c, kb; kb = 0; c = 0; while (c < ncomp) { if (c_shown[c] && c_on[c]) kb = kb + c_kb[c]; ++c; } return kb; }
 // does group heading row R hold component C
 static int under(int r, int c) {
@@ -466,6 +469,11 @@ static int write_answers() {
     o = ustpcpy(o, "\ncomponents=");
     first = 1;
     c = 0; while (c < ncomp) { if (c_shown[c] && c_on[c]) { if (!first) { *o = ' '; ++o; } o = ustpcpy(o, c_name[c]); first = 0; } ++c; }
+    if (up_mode()) {
+        o = ustpcpy(o, "\nremove=");
+        first = 1;
+        c = 0; while (c < ncomp) { if (going(c)) { if (!first) { *o = ' '; ++o; } o = ustpcpy(o, c_name[c]); first = 0; } ++c; }
+    }
     o = ustpcpy(o, "\nservices=");
     first = 1;
     c = 0; while (c < ncomp) { if (c_svc[c] && c_on[c]) { if (!first) { *o = ' '; ++o; } o = ustpcpy(o, c_service[c]); first = 0; } ++c; }
@@ -511,6 +519,7 @@ static void probe_line(char *pl) {
     else if (!ustrncmp(pl, "@hv ", 4)) p_hv = uatoi(pl + 4);
     else if (!ustrncmp(pl, "@guest ", 7)) p_guest = uatoi(pl + 7);
     else if (!ustrncmp(pl, "@cd ", 4)) p_cd = uatoi(pl + 4);
+    else if (!ustrncmp(pl, "@pkgs ", 6)) p_pkgs = uatoi(pl + 6);
     else if (!ustrncmp(pl, "@step ", 6)) cpy(wait_note, after(pl, 2), LN);
     else if (!ustrncmp(pl, "@disk ", 6) && nd < MAXD) {
         // @disk NAME SECTORS FLAGS SYSTEM MODEL...
@@ -821,7 +830,7 @@ static char *row_desc(int r) {
 static void page_comps(int x, int y, int w, int h) {
     int lh, nr, i, r, ry, c, fg, st, kb, ix;
     char *o;
-    d_text(x, y, C_DARK, F_BOLD, up_mode() ? "What to install (what the disk has is kept, and updated)" : "What to install");
+    d_text(x, y, C_DARK, F_BOLD, up_mode() ? (p_pkgs ? "What the disk has is updated; untick something to take it off" : "What to install (what the disk has is kept, and updated)") : "What to install");
     lh = h - 22 - 98;
     nr = list_rows(lh);
     d_rect(x, y + 22, w, lh, C_WHITE);
@@ -846,7 +855,7 @@ static void page_comps(int x, int y, int w, int h) {
             d_text(ix + 18, ry + 3, fg, F_SANS, rlabel[r]);
             if (rkind[r] == RK_COMP) {
                 o = row_right + c * 12;
-                if (up_mode() && c_had[c]) ustpcpy(o, "installed"); else { *kbs(o, c_kb[c]) = 0; }
+                if (up_mode() && c_had[c]) ustpcpy(o, c_on[c] ? "installed" : "removed"); else { *kbs(o, c_kb[c]) = 0; }
                 d_text(x + w - 26 - ui_len(o) * CHW, ry + 3, fg, F_SANS, o);
             }
         }
@@ -937,7 +946,7 @@ static void page_confirm(int x, int y, int w, int h, int foc) {
     d_text(lx, ry, C_DARK, F_SANS, msg); ry = ry + 18;
     d_text(x, ry, C_DARK, F_BOLD, "Action:");
     o = msg;
-    if (!erase()) { o = ustpcpy(o, "upgrade the C4IX on "); o = ustpcpy(o, dn(ch_disk)); o = ustpcpy(o, ": nothing erased"); }
+    if (!erase()) { o = ustpcpy(o, "upgrade the C4IX on "); o = ustpcpy(o, dn(ch_disk)); o = ustpcpy(o, ngoing() ? ": your files kept" : ": nothing erased"); }
     else { o = ustpcpy(o, "ERASE "); o = ustpcpy(o, dn(ch_disk)); o = ustpcpy(o, " and install (it now has: "); o = now_on(o, ch_disk); o = ustpcpy(o, ")"); }
     *o = 0;
     d_text(lx, ry, erase() ? C_RED : C_DARK, erase() ? F_BOLD : F_SANS, msg); ry = ry + 18;
@@ -961,6 +970,12 @@ static void page_confirm(int x, int y, int w, int h, int foc) {
     d_text(x, ry, C_DARK, F_BOLD, "Components:");
     o = list_of(msg, 0, 200); o = ustpcpy(o, ": "); o = kbs(o, kb_chosen()); *o = 0;
     ry = ry + LINE * wrap(lx, ry, w - 110, 3, msg, C_DARK) + 3;
+    n = 0; r = 0; o = msg;
+    while (r < ncomp) {
+        if (going(r)) { if (n) o = ustpcpy(o, ", "); if (n < 8) o = ustpcpy(o, c_summary[r]); else if (n == 8) o = ustpcpy(o, "and more"); ++n; }
+        ++r;
+    }
+    if (n) { d_text(x, ry, C_RED, F_BOLD, "Removed:"); ry = ry + LINE * wrap(lx, ry, w - 110, 2, msg, C_RED) + 3; }
     d_text(x, ry, C_DARK, F_BOLD, "On at boot:");
     list_of(msg, 1, 200);
     d_text(lx, ry, C_DARK, F_SANS, msg); ry = ry + 18;
@@ -990,7 +1005,7 @@ static void page_confirm(int x, int y, int w, int h, int foc) {
         ry = ry + 22;
         if (understood) wrap(x, ry, w, 2, "Pressing Install erases the disk: its partitions and their files.", C_RED);
         else wrap(x, ry, w, 2, "Tick this (Space) to install: everything on the disk now goes, its partitions and their files.", C_RED);
-    } else if (!erase()) wrap(x, ry, w, 2, "Nothing is erased: your files are kept.", C_DARK);
+    } else if (!erase()) wrap(x, ry, w, 2, ngoing() ? "Your own files are kept. What is listed as removed is taken off the disk." : "Nothing is erased: your files are kept.", C_DARK);
 }
 static void page_install(int x, int y, int w, int h) {
     int i, ry, pct, s, rate, k;
@@ -1045,6 +1060,7 @@ static void page_done(int x, int y, int w, int h) {
         o = ustpcpy(o, ": "); o = num(o, files); o = ustpcpy(o, " files, "); o = kbs(o, done_kb); o = ustpcpy(o, ", in ");
         if (s >= 60) { o = num(o, s / 60); o = ustpcpy(o, " min "); }
         o = num(o, s % 60); o = ustpcpy(o, " s.");
+        if (up_mode() && !files) o = ustpcpy(o, " Its components were this CD's already: the kernel and the boot menu were written again.");
         if (n_warn) { o = ustpcpy(o, " "); o = num(o, n_warn); o = ustpcpy(o, n_warn == 1 ? " file was left out (the Install page named it)." : " files were left out (the Install page named them)."); }
     }
     *o = 0;
@@ -1435,7 +1451,7 @@ int installer_start(int up, int dry_run, char *keys) {
     gname[8] = "games-text"; gtitle[8] = "Text";
     // what there was before, from the start
     ch_disk = 0 - 1; built_c = 0 - 1; built_v = 0 - 1; ch_swap = 0 - 1; ch_host[0] = 0; ch_eject = 1;
-    p_word = 0; p_lm = 0; p_hv = 0; p_guest = 0; p_cd = 0; probed = 0; perr[0] = 0; nd = 0;
+    p_word = 0; p_lm = 0; p_hv = 0; p_guest = 0; p_cd = 0; p_pkgs = 0; probed = 0; perr[0] = 0; nd = 0;
     page = PG_PROBE; job = J_NONE; failed = 0; msg[0] = 0;
     lists_ok = load_lists();
     if (!lists_ok) { page = PG_WELCOME; out("no lists: ", "/usr/share/install"); }

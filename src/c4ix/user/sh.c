@@ -46,6 +46,7 @@
 //
 
 #include "c4ix_user.h"
+#include "c4ix_pw.h"
 
 enum { RDBUF = 512, GLOB_POOL = 32768, NAME_MAX = 64, PATHW = 256, JOB_MAX = 8 };
 // SRC_MAX: one command's text, continued lines and here-documents and all.
@@ -648,6 +649,29 @@ static void v_import() {
     // where commands are looked for is the shell's own, as it always was
     sh_setvar("PATH", 4, sh_pathdef);
     sh_vfl[v_find("PATH", 4)] = V_EXPORT;
+    env_dirty = 1;
+}
+
+// a login shell (its name starts with '-': su -, login, an SSH server):
+// USER, LOGNAME and HOME are its user's, from /etc/passwd, where whoever
+// started it did not say
+static void v_login() {
+    char *u, *f, *t;
+    int k;
+    u = pw_nameof(ugeteuid(), 0);
+    if (v_find("USER", 4) < 0) { sh_setvar("USER", 4, u); sh_vfl[v_find("USER", 4)] = V_EXPORT; }
+    if (v_find("LOGNAME", 7) < 0) { sh_setvar("LOGNAME", 7, u); sh_vfl[v_find("LOGNAME", 7)] = V_EXPORT; }
+    if (v_find("HOME", 4) < 0) {
+        // NAME:PASSWORD:UID:GID:GECOS:HOME:SHELL, the text c4ix_pw.h read
+        k = ustrlen(u);
+        f = pw_text;
+        while (*f && (ustrncmp(f, u, k) || f[k] != ':')) { while (*f && *f != 10) ++f; if (*f) ++f; }
+        k = 0;
+        while (*f && *f != 10 && k < 5) { if (*f == ':') ++k; ++f; }
+        t = f;
+        while (*t && *t != ':' && *t != 10) ++t;
+        if (t > f) { k = *t; *t = 0; sh_setvar("HOME", 4, f); *t = k; sh_vfl[v_find("HOME", 4)] = V_EXPORT; }
+    }
     env_dirty = 1;
 }
 
@@ -3918,12 +3942,17 @@ static int sh_prompt_inline() {
 // again (ed_*, below)
 static char pr_text[256];
 
+static int sh_euid = 0 - 1;   // whose shell this is
 static void sh_prompt() {
     char cwd[128], host[68];
     char *p;
     if (!interactive) return;
     if (ugethostname(host, 68) < 0) ustrcpy(host, "c4ix");
-    p = ustpcpy(pr_text, "c4ix@");
+    // its user's name, where that is not root (plan-users.md U4). (Not
+    // asked on native c4m, which has no users: x5-c4m.txt counts the calls)
+    if (sh_euid < 0) sh_euid = __c4_info() & C4I_TTY ? ugeteuid() : 0;
+    p = ustpcpy(pr_text, sh_euid ? pw_nameof(sh_euid, 0) : "c4ix");
+    p = ustpcpy(p, "@");
     p = ustpcpy(p, host);
     if (ugetcwd(cwd, 128) > 0) { p = ustpcpy(p, ":"); p = ustpcpy(p, cwd); }
     // "$ " on the input line, "$" and a newline elsewhere
@@ -4602,6 +4631,7 @@ int main(int argc, char **argv) {
     ifs_def[0] = ' '; ifs_def[1] = C_TAB; ifs_def[2] = C_NL; ifs_def[3] = 0;
     if (rb_room(256) < 0) { uprintf("sh: out of memory\n"); return 1; }
     v_import();
+    if (argv[0][0] == '-') v_login();
     // -c CMD [NAME [ARG...]]: CMD's commands and nothing more, as sh -c
     // does, NAME its $0 and the ARGs $1...; the status is the last one's,
     // or exit's. An SSH server runs `ssh host CMD` so, with argv[0] the

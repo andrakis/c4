@@ -56,10 +56,11 @@ if ! command -v mke2fs > /dev/null || ! command -v debugfs > /dev/null; then
 else
   img=$W/disk.img
   mkdir -p $W/src && echo old > $W/src/old.txt
+  cp $IMAGES/disk/c4ix-uhello.c4r $W/src/prog && echo not a program > $W/src/notprog && chmod 644 $W/src/prog $W/src/notprog
   mke2fs -q -t ext2 -b 1024 -d $W/src $img 8M
   printf '%s\n' 'wait 4' 'mount -o suid hd0 /mnt/a' 'permtest /mnt/a/pt' 'umount /mnt/a' \
     'echo == mount' 'mount hd0 /mnt/a' 'echo == again' 'busybox stat -c "%a %u %g" /mnt/a/pt/suid /mnt/a/pt/d-sg/sub /mnt/a/pt/f-own' \
-    'permtest nosuid /mnt/a/ns' 'umount /mnt/a' 'exit' > $W/disk-in.txt
+    'permtest nosuid /mnt/a/ns' 'echo == prog' '/mnt/a/prog' 'echo == notprog' '/mnt/a/notprog' 'umount /mnt/a' 'exit' > $W/disk-in.txt
   timeout 900 ./c4pc-host -s --mmu --no-accel --no-osaccel -m 64 -c 8000000000 -d $IMAGES/disk --disk $img $IMAGES/c4ix32.c4r < $W/disk-in.txt > $W/disk.out 2>&1
   same $W/disk.out "permtest on a disk (mount -o suid)"
   tr -d '\r' < $W/disk.out > $W/disk.txt
@@ -67,6 +68,9 @@ else
   [ "$(awk '/^== again/{p=1;next} p && !/^c4ix@/ && n<3 {print;n++}' $W/disk.txt | tr '\n' '/')" = "4755 0 0/2755 1000 50/600 1000 50/" ] &&
     ok "mounted again: the disk kept the modes, owners and groups" || bad "after a new mount: $(awk '/^== again/{p=1;next} p && !/^c4ix@/ && n<3 {print;n++}' $W/disk.txt | tr '\n' '/')"
   grep -q '^nosuid: uid 1000 1000 1000$' $W/disk.txt && ok "nosuid: a setuid program there runs as whoever ran it" || bad "nosuid: $(grep '^nosuid: uid' $W/disk.txt)"
+  # a C4R program 0644, not read since the mount: root runs it as in the RAM
+  [ -n "$(after $W/disk.txt prog)" ] && ! after $W/disk.txt prog | grep -qi "denied\|not found\|cannot\|==" && after $W/disk.txt notprog | grep -qi "denied" &&
+    ok "root runs a C4R program on the disk with no x bit, and no other file" || bad "0644 on the disk: the program '$(after $W/disk.txt prog)', the other file '$(after $W/disk.txt notprog)'"
   dbg () { debugfs -R "$1" $img 2> /dev/null; }
   dbg "stat /pt/suid" | grep -q "Mode:  04755" && dbg "stat /pt/d-sg/sub" | grep -q "Mode:  02755" &&
     dbg "stat /pt/d-sg/sub" | grep -qE "User: +1000 +Group: +50" && dbg "stat /pt/d-1777" | grep -q "Mode:  01777" &&

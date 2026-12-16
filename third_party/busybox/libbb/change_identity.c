@@ -34,6 +34,10 @@ void FAST_FUNC change_identity(const struct passwd *pw)
 {
 	int res;
 
+#ifdef __c4__
+	if (pw->pw_uid != 0 && !(__c4_info() & 0x80000)) /* C4I_MMU */
+		bb_error_msg_and_die("%s: this machine has no MMU, so one user's memory is every user's: only root logs in here", pw->pw_name);
+#endif
 	res = initgroups(pw->pw_name, pw->pw_gid);
 	endgrent(); /* helps to close a fd used internally by libc */
 

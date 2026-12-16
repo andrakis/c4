@@ -7,8 +7,8 @@
 #
 # Written for C4IX. Each capability below is one the emulators were made to
 # carry out; a capability left out is one they do not have (no insert mode,
-# no underline on two of them, no tab stops but every eighth column, no
-# mouse yet). Check it with `tic -c c4ix.ti`; ncurses's port compiles it
+# no tab stops but every eighth column, no mouse yet). Underlined, c4pc's
+# console shows blanks only. Check it with `tic -c c4ix.ti`; ncurses's port compiles it
 # into /usr/share/terminfo.
 #
 # The keys are an xterm's: the cursor keys and Home and End as ESC O A ...
@@ -42,7 +42,7 @@ c4ix|C4IX console and Terminal,
 	smkx=\E[?1h, rmkx=\E[?1l,
 	smam=\E[?7h, rmam=\E[?7l,
 # attributes and colours
-	bold=\E[1m, rev=\E[7m, smso=\E[7m, rmso=\E[27m, sgr0=\E[0m,
+	bold=\E[1m, smul=\E[4m, rmul=\E[24m, rev=\E[7m, smso=\E[7m, rmso=\E[27m, sgr0=\E[0m,
 	setaf=\E[3%p1%dm, setab=\E[4%p1%dm, op=\E[39;49m,
 # DEC's line drawing
 	smacs=\E(0, rmacs=\E(B,

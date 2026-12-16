@@ -28,6 +28,9 @@ export const parts = [
   // the alternate screen: written on, then left; the main screen and its
   // cursor (after "main") come back
   ['alt', at(19, 1) + 'main' + `${C}?1049h` + `${C}H` + 'ALTERNATE' + at(10, 10) + 'more alt' + `${C}?1049l` + '+back'],
+  // underlined blanks, as vim shows a tab with SpaceHi: red, then yellow; and
+  // plain again
+  ['underline', at(17, 1) + `${C}31;4m` + '   ' + `${C}33m` + ' ' + `${C}24m` + ' .' + `${C}4m${C}0m` + ' '],
   // DEC's line drawing, and back to ASCII for " box"
   ['acs', at(20, 1) + `${E}(0lqwqk${E}(B box` + at(21, 1) + `${E}(0x x x${E}(B` +
           at(22, 1) + `${E}(0mqvqj${E}(B` + at(22, 7) + `${E}(0tqnqu${E}(B`],

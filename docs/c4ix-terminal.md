@@ -26,7 +26,7 @@ needs none of this.
 | `CR`, `LF`, `BS`, `HT` | LF returns the carriage too (the emulators do a tty's `\n` → `\r\n` themselves); tabs every 8 columns |
 | `CSI r;c H`, `CSI n A/B/C/D`, `CSI n E/F`, `CSI n G`, `CSI n d` | cursor moves. Up and down stop at the scroll region's edge when they start inside it |
 | `CSI J`, `CSI K` (0, 1, 2) | erases |
-| `CSI ... m` | SGR: bold, reverse, the 16 colours (and 256 and 24-bit in two of them) |
+| `CSI ... m` | SGR: bold, underline, reverse, the 16 colours (and 256 and 24-bit in two of them) |
 | `CSI t;b r` | the scroll region (no arguments: the whole screen); the cursor goes home |
 | `ESC D`, `ESC M`, `ESC E` | index, reverse index (each scrolls the region at its edge), next line |
 | `CSI n S`, `CSI n T` | scroll the region up or down |
@@ -103,7 +103,10 @@ The page and c4pc read the sequences and drop them.
 - **Erase colour.** The Terminal and c4pc erase in the current background,
   the page in none. The entry does not claim `bce`, so ncurses never relies on
   it.
-- **Underline** (`CSI 4 m`) only on the page; the entry has no `smul`.
+- **Underline** (`CSI 4 m`): the page and the Terminal underline every
+  character, c4pc's console only blanks (its cells are the VGA's 16 bits: an
+  underlined blank is a character of its own, drawn as a line, and as an
+  underscore on the VGA's text screen). vim's SpaceHi shows tabs so.
 
 ## Keys
 
@@ -180,7 +183,7 @@ The entry claims 8 colours (`setaf`/`setab` with `CSI 3n m`/`CSI 4n m`).
 The emulators do more, but 8 is what every one of them draws the same way.
 
 **Not yet:** the mouse on the page and c4pc, insert mode (`CSI 4 h`),
-settable tab stops, underline everywhere.
+settable tab stops, characters underlined on c4pc.
 
 ## test-vt
 

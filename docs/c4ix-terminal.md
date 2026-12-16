@@ -118,12 +118,22 @@ All three send an xterm's keys:
 | F5–F12 | `ESC [ 15 ~`, `17`, `18`, `19`, `20`, `21`, `23`, `24 ~` |
 | Backspace | DEL (127) |
 | Alt with a key | `ESC` and the key |
+| Ctrl with a letter, or with `[` `\` `]` `^` `_` | its control code; as on an xterm, Ctrl-/ is `_`'s and Ctrl-6 `^`'s |
 
 The page decides keys in its worker (`libjs/keys.js`), and the page tells it
 whether the pane wants `ESC O` keys. The Terminal decides them in `term.c`,
 which asks the grid. c4pc decides them in `pc.c`'s `kbd_irq` for the PS/2
 keyboard, asking `hv_appcur()` when a text guest has the keys, and in `hv.c`'s
 `text_input` for keys typed in Machines' view.
+
+**Ctrl-C** is the machine's interrupt, unless the program at the terminal has
+turned signals off: termios without `ISIG` as well as without `ICANON`, which is
+how nano, vi and anything that calls ncurses's `raw()` run. Then it is a 3 like
+any other key (nano cancels a question with it). libc's `tcsetattr` says so to
+the console or the Terminal with `ESC _ T k ESC \` after the `ESC _ T r ESC \`
+of raw keys. Until E5 it was always an interrupt there: the desktop's Terminal
+went back to editing lines with nano still running in it. Over ssh it is the
+pty's `ISIG`, as anywhere.
 
 c4pc's PS/2 keyboard sent only the arrows, Home, End and Delete until E0, and
 Backspace was `^H`. It now sends the whole table. The keypad's `-` and `+` are

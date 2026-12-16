@@ -350,6 +350,7 @@ int  killpg(int pg, int sig);       // kill(-PG): PG's every task
 #define _PC_MAX_INPUT         2
 #define _PC_NAME_MAX          3      // NAME_MAX
 #define _PC_PATH_MAX          4      // PATH_MAX
+#define _PC_PIPE_BUF          5      // 4096: a write up to this goes into a pipe in one piece
 #define _PC_CHOWN_RESTRICTED  6      // 1
 #define _PC_NO_TRUNC          7      // 1: a longer name is refused, not cut
 #define _PC_VDISABLE          8      // 0, which turns a c_cc character off
@@ -370,6 +371,9 @@ int  fork();
 int  execve(char *path, char **argv, char **envp);
 int  execv(char *path, char **argv);      // with this task's environment
 int  execvp(char *file, char **argv);     // FILE along $PATH
+int  execl(char *path, char *arg0, ...);  // ... and the arguments listed, up to a 0
+int  execlp(char *file, char *arg0, ...);
+int  execle(char *path, char *arg0, ...); // the environment after the 0
 int  waitpid(int pid, int *status, int options);
 int  wait(int *status);
 enum { WNOHANG = 1, WUNTRACED = 2 };
@@ -711,6 +715,8 @@ int asprintf(char **out, char *fmt, ...);
 #define ferror_unlocked(f)      ferror(f)
 #define clearerr_unlocked(f)    clearerr(f)
 #define fileno_unlocked(f)      fileno(f)
+#define flockfile(f)            ((void)(f))
+#define funlockfile(f)          ((void)(f))
 #endif
 
 // ---- getopt ----

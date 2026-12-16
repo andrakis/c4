@@ -15,3 +15,10 @@ int main(void) {
 #endif
     return where_ok;
 }
+#ifdef BADNUM
+int bad_num = 3des_tab;
+#endif
+#ifdef BADNUMIF
+#if 1 + 3des
+#endif
+#endif

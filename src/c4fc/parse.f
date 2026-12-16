@@ -126,9 +126,12 @@ VARIABLE CTY   1 CTY !
 \ a literal's type: what a U suffix makes of it
 : LIT-TYPE ( v kind -- t ) {: v k -- t :}
    k NumUL = IF t_ulong EXIT THEN
+   k NumL = IF t_long EXIT THEN
    k NumU = IF
       W64? IF v 0< v M32 > OR IF t_ulong EXIT THEN THEN
       t_uint EXIT THEN
+   \ one that no 32 bits hold is a long too (c4lc-parse's p:longnum?)
+   W64? IF v 0< v M32 > OR IF t_long EXIT THEN THEN
    t_int ;
 
 \ sizeof in a constant: of a type, or (M9) SIZEOF-NODE of what EXPR
@@ -377,7 +380,7 @@ VARIABLE BF-UO                  \ MSVC's open unit: its offset, its size (0: non
 VARIABLE BF-US     0 BF-US !
 VARIABLE BF-UB     0 BF-UB !
 : BF-TYPE? ( t -- f )
-   DUP t_char = OVER t_int = OR OVER t_uchar = OR OVER t_schar = OR
+   DUP t_char = OVER t_int = OR OVER t_long = OR OVER t_uchar = OR OVER t_schar = OR
    OVER t_short = OR OVER t_ushort = OR OVER t_uint = OR SWAP t_ulong = OR ;
 : BF-UNS? ( t -- f )  DUP t_uchar = OVER t_ushort = OR OVER t_uint = OR SWAP t_ulong = OR ;
 \ the widest a field may be: its type's bits (uint's value is 32 bits on a
@@ -563,7 +566,7 @@ VARIABLE #ETAGS   0 #ETAGS !
    \ says so rather than give a long long 32 bits.
    lg 1 > 1 CELLS 4 = AND IF
       ." c4fc: " TOK@ .WHERE ." : long long on a 32-bit target needs c4lc" CR ABORT THEN
-   lg IF un IF t_ulong ELSE t_int THEN EXIT THEN
+   lg IF un IF t_ulong ELSE t_wlong THEN EXIT THEN
    un IF t_uint EXIT THEN
    sg it OR q OR IF t_int EXIT THEN
    ." c4fc: " TOK@ .WHERE ." : a type was expected" CR ABORT ;
@@ -637,7 +640,7 @@ CREATE SLBUF 8192 ALLOT
    nd CT T-SIZE ;
 
 : PRIMARY ( -- node ) {: | s a u v k nd ct -- n :}
-   TK Num = IF TV TNEXT t_int NUM-OF EXIT THEN
+   TK Num = IF TV Num OVER SWAP LIT-TYPE TNEXT NUM-OF EXIT THEN
    TK NUMK? IF
       TV TK LIT-TYPE TO ct
       TV  ct t_uint = IF M32 AND THEN  ct NUM-OF  TNEXT EXIT THEN
@@ -762,7 +765,7 @@ CREATE SLBUF 8192 ALLOT
    TK Not   = IF TNEXT 13 EXPR n_not   N1 EXIT THEN
    TK Tilde = IF TNEXT 13 EXPR n_bnot  N1 EXIT THEN
    TK Sub   = IF TNEXT
-                 TK Num = IF TV NEGATE TNEXT t_int NUM-OF EXIT THEN
+                 TK Num = TK NumL = OR IF TV TK LIT-TYPE TV NEGATE SWAP TNEXT NUM-OF EXIT THEN
                  13 EXPR n_neg N1 EXIT THEN
    TK Add   = IF TNEXT 13 EXPR EXIT THEN            \ unary plus is nothing
    TK Mul   = IF TNEXT 13 EXPR n_deref N1 EXIT THEN

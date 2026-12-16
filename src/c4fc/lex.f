@@ -74,6 +74,8 @@ KIND: Pack
 \ a preprocessing number that is no number (3des_tab), t.val/t.len its
 \ spelling: ## and # take it whole, and pp.f refuses one left over.
 KIND: PpNum
+\ 10L and 10LL on a 64-bit host: a long, not an int (c4lc-design 14.23)
+KIND: NumL
 
 \ -- the keyword table --------------------------------------------------
 \   KEYWORD <text> <kind>       one row per C keyword
@@ -329,14 +331,15 @@ VARIABLE T-SU   0 T-SU !
    DROP  Id a u TOK, ;
 
 \ u/U makes a literal unsigned and l/L (any number of them) widens it;
-\ only the unsigned part changes the token: NumU, or NumUL with an l.
+\ the unsigned part makes NumU, or NumUL with an l; an l alone makes NumL
+\ where a long is wider than C's int (c4lc's lex:numk).
 : SCAN-SUFFIX ( -- kind ) {: | u l -- k :}
    0 TO u  0 TO l
    BEGIN
       CH 117 = CH 85 = OR IF 1 TO u 1 POS +! 1 ELSE
       CH 108 = CH 76 = OR IF l 1+ TO l 1 POS +! 1 ELSE 0 THEN THEN
    WHILE REPEAT
-   u 0= IF Num EXIT THEN
+   u 0= IF l 0<> 1 CELLS 8 = AND IF NumL ELSE Num THEN EXIT THEN
    l 0= IF NumU ELSE NumUL THEN ;
 \ Preprocessing numbers (C 6.4.8, c4lc-design 14.22): in PPMODE a digit
 \ takes every letter, digit, _ and . after it, and a sign after e E p P,
@@ -354,7 +357,7 @@ VARIABLE T-SU   0 T-SU !
    PPMODE @ 0<> CH PPNC? AND IF 2DROP s T-PPNUM EXIT THEN
    s SPELLED  SWAP 0 TOK, ;
 \ every kind that carries a number in t.val
-: NUMK? ( k -- f )  DUP Num = OVER NumU = OR SWAP NumUL = OR ;
+: NUMK? ( k -- f )  DUP Num = OVER NumU = OR OVER NumL = OR SWAP NumUL = OR ;
 
 : T-STR {: | s end dst n -- :}
    POS @ TO s  1 POS +!

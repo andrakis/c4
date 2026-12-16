@@ -465,10 +465,10 @@ br_i31_moddiv(uint32_t *x, const uint32_t *y, const uint32_t *m, uint32_t m0i,
 		 * Replace a and b with new values a' and b'.
 		 */
 		r = co_reduce(a, b, len, pa, pb, qa, qb);
-		pa -= pa * (int64_t)((r & 1) << 1);
-		pb -= pb * (int64_t)((r & 1) << 1);
-		qa -= qa * (int64_t)(r & 2);
-		qb -= qb * (int64_t)(r & 2);
+		pa -= pa * ((r & 1) << 1);
+		pb -= pb * ((r & 1) << 1);
+		qa -= qa * (r & 2);
+		qb -= qb * (r & 2);
 		co_reduce_mod(u, v, len, pa, pb, qa, qb, m + 1, m0i);
 	}
 

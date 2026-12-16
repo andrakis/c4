@@ -190,6 +190,7 @@ class Pkg:
             self.st['provides'] = (st.get('provides', '') + ' ' + st['package']).strip()
         self.files = {}     # /path -> source file
         self.links = {}     # /newpath -> /path
+        self.modes = {}     # /path -> a mode of its own (a setuid program's)
         self.apps = []
 
 def resolve(disk, kind, what, inpath, out):
@@ -455,6 +456,7 @@ if not args.no_system:
             bypkg[st['name']] = Pkg(ps, arch, f'1-c4.{c4count}', c4time)
         held = {pth for (a, pth) in owner if a == arch}
         tree = c4ixtree.tree(disk)
+        tmodes = c4ixtree.modes(disk)
         left = []
         for path in sorted(tree):
             kind, src = tree[path]
@@ -477,6 +479,10 @@ if not args.no_system:
                 if not os.path.isfile(src):
                     die(f'{path}: {src} is not on the disk')
                 pk.files[path] = src
+                # a setuid program's mode goes with it (busybox-suid, U4); any
+                # other's is the two there always were
+                if tmodes.get(path, 0) & 0o6000:
+                    pk.modes[path] = tmodes[path]
         not_packaged[arch] = left
         if tree.get('/bin/pkg', ('', ''))[0] not in ('', 'link', 'tar'):
             pn = Pkg({'package': 'pkg-new', 'group': 'system', 'summary': 'A newer pkg, to upgrade the system with',
@@ -572,7 +578,7 @@ def write_pkg(p, outdir):
         for nm, data in (('+PKG', man), ('+FILES', flist), ('+LINKS', links), ('+APPS', appl)):
             t.addfile(tarinfo(nm, len(data), p.mtime, 0o644), io.BytesIO(data))
         for f in files:
-            mode = 0o755 if f.endswith('.c4r') else 0o644
+            mode = p.modes.get(f) or (0o755 if f.endswith('.c4r') else 0o644)
             if isinstance(p.files[f], tuple):
                 t.addfile(tarinfo(f.lstrip('/'), sizes[f], p.mtime, mode), io.BytesIO(src_bytes(p.files[f])))
             else:

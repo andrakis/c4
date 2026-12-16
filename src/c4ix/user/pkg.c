@@ -795,6 +795,7 @@ static char *m_pkg, *m_files, *m_links, *m_apps;
 static char *m_cur; static int m_cur_n;
 // extracting: on (pass two), the file being written
 static int x_on, x_fd, x_size;
+static int x_suid;                  // the file's setuid and setgid bits (its tar header's)
 static char x_path[PATHW];
 static int kb_done, kb_total, bytes_done;   // KB_DONE is BYTES_DONE's whole KB: never past KB_TOTAL, each package's KB rounded up
 static char *x_name;
@@ -904,6 +905,7 @@ static int member_start() {
     *p = 0; arc_mkdirs(x_path); *p = '/';
     if ((x_fd = uopen(x_path, O_WR | O_CREATE | O_TRUNCATE)) < 0) { t_bad = 3; return 0 - 1; }
     x_size = k;
+    x_suid = octal(th + 100, 8) & 3072;
     sh_init();
     return 0;
 }
@@ -916,6 +918,9 @@ static int member_end() {
     x_fd = 0 - 1;
     sh_end(hex);
     if (ustrcmp(hex, f_sha[x_size]) && ustrcmp(f_sha[x_size], "-")) { t_bad = 4; return 0 - 1; }
+    // a setuid program is that here too (busybox-suid, docs/c4ix-users.md):
+    // 4755, root's as all it writes is. (uchmod by its number: see the top)
+    if (x_suid) __c4_opcode(0, 493 | x_suid, (int)x_path, 253);
     bytes_done = bytes_done + f_size[x_size];
     kb_done = bytes_done / 1024;
     if (progress) uprintf("@progress %d %d %s\n", kb_done, kb_total, f_path[x_size]);

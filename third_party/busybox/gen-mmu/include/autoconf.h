@@ -2,7 +2,7 @@
  * Automatically generated C config: don't edit
  * Busybox version: 1.37.0
  */
-#define AUTOCONF_TIMESTAMP "2026-12-13 23:06:37 UTC"
+#define AUTOCONF_TIMESTAMP "2026-12-16 07:27:10 UTC"
 
 #define CONFIG_HAVE_DOT_CONFIG 1
 #define ENABLE_HAVE_DOT_CONFIG 1
@@ -1072,14 +1072,22 @@
 #define ENABLE_HOSTID 0
 #define IF_HOSTID(...)
 #define IF_NOT_HOSTID(...) __VA_ARGS__
-#undef CONFIG_ID
-#define ENABLE_ID 0
-#define IF_ID(...)
-#define IF_NOT_ID(...) __VA_ARGS__
-#undef CONFIG_GROUPS
-#define ENABLE_GROUPS 0
-#define IF_GROUPS(...)
-#define IF_NOT_GROUPS(...) __VA_ARGS__
+#define CONFIG_ID 1
+#define ENABLE_ID 1
+#ifdef MAKE_SUID
+# define IF_ID(...) __VA_ARGS__ "CONFIG_ID"
+#else
+# define IF_ID(...) __VA_ARGS__
+#endif
+#define IF_NOT_ID(...)
+#define CONFIG_GROUPS 1
+#define ENABLE_GROUPS 1
+#ifdef MAKE_SUID
+# define IF_GROUPS(...) __VA_ARGS__ "CONFIG_GROUPS"
+#else
+# define IF_GROUPS(...) __VA_ARGS__
+#endif
+#define IF_NOT_GROUPS(...)
 #undef CONFIG_INSTALL
 #define ENABLE_INSTALL 0
 #define IF_INSTALL(...)
@@ -1544,10 +1552,14 @@
 #define ENABLE_USERS 0
 #define IF_USERS(...)
 #define IF_NOT_USERS(...) __VA_ARGS__
-#undef CONFIG_WHOAMI
-#define ENABLE_WHOAMI 0
-#define IF_WHOAMI(...)
-#define IF_NOT_WHOAMI(...) __VA_ARGS__
+#define CONFIG_WHOAMI 1
+#define ENABLE_WHOAMI 1
+#ifdef MAKE_SUID
+# define IF_WHOAMI(...) __VA_ARGS__ "CONFIG_WHOAMI"
+#else
+# define IF_WHOAMI(...) __VA_ARGS__
+#endif
+#define IF_NOT_WHOAMI(...)
 #undef CONFIG_YES
 #define ENABLE_YES 0
 #define IF_YES(...)
@@ -2156,23 +2168,39 @@
 #define ENABLE_REMOVE_SHELL 0
 #define IF_REMOVE_SHELL(...)
 #define IF_NOT_REMOVE_SHELL(...) __VA_ARGS__
-#undef CONFIG_ADDGROUP
-#define ENABLE_ADDGROUP 0
-#define IF_ADDGROUP(...)
-#define IF_NOT_ADDGROUP(...) __VA_ARGS__
-#undef CONFIG_FEATURE_ADDUSER_TO_GROUP
-#define ENABLE_FEATURE_ADDUSER_TO_GROUP 0
-#define IF_FEATURE_ADDUSER_TO_GROUP(...)
-#define IF_NOT_FEATURE_ADDUSER_TO_GROUP(...) __VA_ARGS__
-#undef CONFIG_ADDUSER
-#define ENABLE_ADDUSER 0
-#define IF_ADDUSER(...)
-#define IF_NOT_ADDUSER(...) __VA_ARGS__
-#undef CONFIG_FEATURE_CHECK_NAMES
-#define ENABLE_FEATURE_CHECK_NAMES 0
-#define IF_FEATURE_CHECK_NAMES(...)
-#define IF_NOT_FEATURE_CHECK_NAMES(...) __VA_ARGS__
-#define CONFIG_LAST_ID 0
+#define CONFIG_ADDGROUP 1
+#define ENABLE_ADDGROUP 1
+#ifdef MAKE_SUID
+# define IF_ADDGROUP(...) __VA_ARGS__ "CONFIG_ADDGROUP"
+#else
+# define IF_ADDGROUP(...) __VA_ARGS__
+#endif
+#define IF_NOT_ADDGROUP(...)
+#define CONFIG_FEATURE_ADDUSER_TO_GROUP 1
+#define ENABLE_FEATURE_ADDUSER_TO_GROUP 1
+#ifdef MAKE_SUID
+# define IF_FEATURE_ADDUSER_TO_GROUP(...) __VA_ARGS__ "CONFIG_FEATURE_ADDUSER_TO_GROUP"
+#else
+# define IF_FEATURE_ADDUSER_TO_GROUP(...) __VA_ARGS__
+#endif
+#define IF_NOT_FEATURE_ADDUSER_TO_GROUP(...)
+#define CONFIG_ADDUSER 1
+#define ENABLE_ADDUSER 1
+#ifdef MAKE_SUID
+# define IF_ADDUSER(...) __VA_ARGS__ "CONFIG_ADDUSER"
+#else
+# define IF_ADDUSER(...) __VA_ARGS__
+#endif
+#define IF_NOT_ADDUSER(...)
+#define CONFIG_FEATURE_CHECK_NAMES 1
+#define ENABLE_FEATURE_CHECK_NAMES 1
+#ifdef MAKE_SUID
+# define IF_FEATURE_CHECK_NAMES(...) __VA_ARGS__ "CONFIG_FEATURE_CHECK_NAMES"
+#else
+# define IF_FEATURE_CHECK_NAMES(...) __VA_ARGS__
+#endif
+#define IF_NOT_FEATURE_CHECK_NAMES(...)
+#define CONFIG_LAST_ID 60000
 #define ENABLE_LAST_ID 1
 #ifdef MAKE_SUID
 # define IF_LAST_ID(...) __VA_ARGS__ "CONFIG_LAST_ID"
@@ -2180,7 +2208,7 @@
 # define IF_LAST_ID(...) __VA_ARGS__
 #endif
 #define IF_NOT_LAST_ID(...)
-#define CONFIG_FIRST_SYSTEM_ID 0
+#define CONFIG_FIRST_SYSTEM_ID 100
 #define ENABLE_FIRST_SYSTEM_ID 1
 #ifdef MAKE_SUID
 # define IF_FIRST_SYSTEM_ID(...) __VA_ARGS__ "CONFIG_FIRST_SYSTEM_ID"
@@ -2188,7 +2216,7 @@
 # define IF_FIRST_SYSTEM_ID(...) __VA_ARGS__
 #endif
 #define IF_NOT_FIRST_SYSTEM_ID(...)
-#define CONFIG_LAST_SYSTEM_ID 0
+#define CONFIG_LAST_SYSTEM_ID 999
 #define ENABLE_LAST_SYSTEM_ID 1
 #ifdef MAKE_SUID
 # define IF_LAST_SYSTEM_ID(...) __VA_ARGS__ "CONFIG_LAST_SYSTEM_ID"
@@ -2196,10 +2224,14 @@
 # define IF_LAST_SYSTEM_ID(...) __VA_ARGS__
 #endif
 #define IF_NOT_LAST_SYSTEM_ID(...)
-#undef CONFIG_CHPASSWD
-#define ENABLE_CHPASSWD 0
-#define IF_CHPASSWD(...)
-#define IF_NOT_CHPASSWD(...) __VA_ARGS__
+#define CONFIG_CHPASSWD 1
+#define ENABLE_CHPASSWD 1
+#ifdef MAKE_SUID
+# define IF_CHPASSWD(...) __VA_ARGS__ "CONFIG_CHPASSWD"
+#else
+# define IF_CHPASSWD(...) __VA_ARGS__
+#endif
+#define IF_NOT_CHPASSWD(...)
 #define CONFIG_FEATURE_DEFAULT_PASSWD_ALGO "sha256"
 #define ENABLE_FEATURE_DEFAULT_PASSWD_ALGO 1
 #ifdef MAKE_SUID
@@ -2220,26 +2252,42 @@
 #define ENABLE_MKPASSWD 0
 #define IF_MKPASSWD(...)
 #define IF_NOT_MKPASSWD(...) __VA_ARGS__
-#undef CONFIG_DELUSER
-#define ENABLE_DELUSER 0
-#define IF_DELUSER(...)
-#define IF_NOT_DELUSER(...) __VA_ARGS__
-#undef CONFIG_DELGROUP
-#define ENABLE_DELGROUP 0
-#define IF_DELGROUP(...)
-#define IF_NOT_DELGROUP(...) __VA_ARGS__
-#undef CONFIG_FEATURE_DEL_USER_FROM_GROUP
-#define ENABLE_FEATURE_DEL_USER_FROM_GROUP 0
-#define IF_FEATURE_DEL_USER_FROM_GROUP(...)
-#define IF_NOT_FEATURE_DEL_USER_FROM_GROUP(...) __VA_ARGS__
+#define CONFIG_DELUSER 1
+#define ENABLE_DELUSER 1
+#ifdef MAKE_SUID
+# define IF_DELUSER(...) __VA_ARGS__ "CONFIG_DELUSER"
+#else
+# define IF_DELUSER(...) __VA_ARGS__
+#endif
+#define IF_NOT_DELUSER(...)
+#define CONFIG_DELGROUP 1
+#define ENABLE_DELGROUP 1
+#ifdef MAKE_SUID
+# define IF_DELGROUP(...) __VA_ARGS__ "CONFIG_DELGROUP"
+#else
+# define IF_DELGROUP(...) __VA_ARGS__
+#endif
+#define IF_NOT_DELGROUP(...)
+#define CONFIG_FEATURE_DEL_USER_FROM_GROUP 1
+#define ENABLE_FEATURE_DEL_USER_FROM_GROUP 1
+#ifdef MAKE_SUID
+# define IF_FEATURE_DEL_USER_FROM_GROUP(...) __VA_ARGS__ "CONFIG_FEATURE_DEL_USER_FROM_GROUP"
+#else
+# define IF_FEATURE_DEL_USER_FROM_GROUP(...) __VA_ARGS__
+#endif
+#define IF_NOT_FEATURE_DEL_USER_FROM_GROUP(...)
 #undef CONFIG_GETTY
 #define ENABLE_GETTY 0
 #define IF_GETTY(...)
 #define IF_NOT_GETTY(...) __VA_ARGS__
-#undef CONFIG_LOGIN
-#define ENABLE_LOGIN 0
-#define IF_LOGIN(...)
-#define IF_NOT_LOGIN(...) __VA_ARGS__
+#define CONFIG_LOGIN 1
+#define ENABLE_LOGIN 1
+#ifdef MAKE_SUID
+# define IF_LOGIN(...) __VA_ARGS__ "CONFIG_LOGIN"
+#else
+# define IF_LOGIN(...) __VA_ARGS__
+#endif
+#define IF_NOT_LOGIN(...)
 #undef CONFIG_LOGIN_SESSION_AS_CHILD
 #define ENABLE_LOGIN_SESSION_AS_CHILD 0
 #define IF_LOGIN_SESSION_AS_CHILD(...)
@@ -2248,10 +2296,14 @@
 #define ENABLE_LOGIN_SCRIPTS 0
 #define IF_LOGIN_SCRIPTS(...)
 #define IF_NOT_LOGIN_SCRIPTS(...) __VA_ARGS__
-#undef CONFIG_FEATURE_NOLOGIN
-#define ENABLE_FEATURE_NOLOGIN 0
-#define IF_FEATURE_NOLOGIN(...)
-#define IF_NOT_FEATURE_NOLOGIN(...) __VA_ARGS__
+#define CONFIG_FEATURE_NOLOGIN 1
+#define ENABLE_FEATURE_NOLOGIN 1
+#ifdef MAKE_SUID
+# define IF_FEATURE_NOLOGIN(...) __VA_ARGS__ "CONFIG_FEATURE_NOLOGIN"
+#else
+# define IF_FEATURE_NOLOGIN(...) __VA_ARGS__
+#endif
+#define IF_NOT_FEATURE_NOLOGIN(...)
 #undef CONFIG_FEATURE_SECURETTY
 #define ENABLE_FEATURE_SECURETTY 0
 #define IF_FEATURE_SECURETTY(...)

@@ -10,6 +10,10 @@
 # forks where the other re-executes itself (fork under C4IX's MMU,
 # docs/c4ix-mmu.md).
 #
+# SUID=1 makes the third (default BUILD_DIR ~/bb-suid): busybox-suid, su and
+# passwd and nothing else, with CONFIG_FEATURE_SUID: the one Busybox that is
+# setuid root, so as little of it as there can be.
+#
 # The applets: the network's six (wget, nc, telnet, httpd, ping,
 # nslookup), FTP's four (ftpd, which tcpsvd starts for each connection,
 # and ftpget and ftpput), udpsvd, the passwords' two (passwd, and cryptpw,
@@ -20,12 +24,13 @@
 # links, ln, readlink and realpath; F2's file times, touch (-d, -r, -t)
 # and stat (-c's formats); F3's modes and owners, chmod, chown and chgrp;
 # F6's FIFOs, mkfifo; F7's locks, flock; F8's /proc/N, ps, pidof, pgrep
-# and pkill. hush has $(...),
+# and pkill. Then plan-users' U4 (docs/c4ix-users.md): id, whoami, groups,
+# login, adduser, deluser, addgroup, delgroup and chpasswd. hush has $(...),
 # if, loops, case, echo, export, set, unset and test; no job control, no
 # history, no functions.
 set -eu
 S=${1:-$HOME/bbfetch/src/busybox-1.37.0}
-if [ "${MMU:-}" = 1 ]; then B=${2:-$HOME/bb-mmu}; else B=${2:-$HOME/bb-nommu}; fi
+if [ "${SUID:-}" = 1 ]; then B=${2:-$HOME/bb-suid}; elif [ "${MMU:-}" = 1 ]; then B=${2:-$HOME/bb-mmu}; else B=${2:-$HOME/bb-nommu}; fi
 mkdir -p $B
 make -C $S O=$B allnoconfig > $B/config.log 2>&1
 cd $B
@@ -33,14 +38,37 @@ on()  { for o in "$@"; do grep -q "^CONFIG_$o=" .config || sed -i "s/^# CONFIG_$
 off() { for o in "$@"; do sed -i "s/^CONFIG_$o=y$/# CONFIG_$o is not set/" .config; done; }
 settle() { yes "" | make oldconfig >> config.log 2>&1 || true; }
 
+# passwd's new hashes: SHA-256 ($5$), whose 32-bit arithmetic C4IX does at
+# its word. SHA-512's 64-bit is done in software on 32-bit C4IX: a hash
+# was about 2,400 M cycles against SHA-256's 400 M (cryptpw, measured
+# 2026-12-06), some 20 s a login against 3 s at VirtualBox's c4pc pace
+algo() { sed -i 's/^CONFIG_FEATURE_DEFAULT_PASSWD_ALGO=.*/CONFIG_FEATURE_DEFAULT_PASSWD_ALGO="sha256"/' .config; settle; }
+
 # allnoconfig picks hush for sh's name: none, so /bin/sh stays C4IX's,
 # and hush is named hush
 off SH_IS_ASH SH_IS_HUSH SHELL_ASH
+if [ "${SUID:-}" = 1 ]; then
+  # FEATURE_SUID_CONFIG (/etc/busybox.conf) off: what is setuid is not a
+  # file's to say. su's log (syslog) off: there is no daemon to take it
+  on SH_IS_NONE BUSYBOX NOMMU NO_DEBUG_LIB FEATURE_BUFFERS_USE_MALLOC LONG_OPTS SHOW_USAGE FEATURE_SUID SU PASSWD
+  settle
+  on FEATURE_SHADOWPASSWDS
+  settle
+  off USE_BB_CRYPT USE_BB_CRYPT_SHA USE_BB_PWD_GRP USE_BB_SHADOW FEATURE_PASSWD_WEAK_CHECK FEATURE_SUID_CONFIG \
+      FEATURE_SU_SYSLOG FEATURE_SU_CHECKS_SHELLS FEATURE_SU_BLANK_PW_NEEDS_SECURE_TTY FEATURE_SYSLOG FEATURE_PIDFILE \
+      FEATURE_VERBOSE_USAGE FEATURE_COMPRESS_USAGE FEATURE_IPV6 FEATURE_UNIX_LOCAL FEATURE_INSTALLER FEATURE_UTMP
+  settle
+  algo
+  grep "=y" .config > config.on
+  echo "config: $(wc -l < config.on) options on (suid)"
+  exit 0
+fi
 on SH_IS_NONE BUSYBOX FEATURE_INSTALLER NOMMU NO_DEBUG_LIB FEATURE_BUFFERS_USE_MALLOC \
    LONG_OPTS SHOW_USAGE \
    WGET NC TELNET HTTPD PING NSLOOKUP FTPD TCPSVD UDPSVD FTPGET FTPPUT PASSWD CRYPTPW \
    HUSH CAT CP ECHO FALSE HEAD LS MKDIR MV RM TAIL TRUE WC GREP \
-   LN READLINK REALPATH TOUCH STAT CHMOD CHOWN CHGRP MKFIFO FLOCK PS PIDOF PGREP PKILL
+   LN READLINK REALPATH TOUCH STAT CHMOD CHOWN CHGRP MKFIFO FLOCK PS PIDOF PGREP PKILL \
+   ID WHOAMI GROUPS LOGIN ADDUSER DELUSER ADDGROUP DELGROUP CHPASSWD
 settle
 # allnoconfig leaves every feature off: the ones worth having
 on FEATURE_FANCY_PING NC_SERVER NC_EXTRA FEATURE_PS_WIDE \
@@ -51,7 +79,8 @@ on FEATURE_FANCY_PING NC_SERVER NC_EXTRA FEATURE_PS_WIDE \
    HUSH_TICK HUSH_IF HUSH_LOOPS HUSH_CASE HUSH_ECHO HUSH_EXPORT HUSH_SET HUSH_UNSET HUSH_TEST \
    FEATURE_FANCY_ECHO FEATURE_FANCY_HEAD FEATURE_FANCY_TAIL \
    FEATURE_LS_FILETYPES FEATURE_LS_FOLLOWLINKS FEATURE_LS_RECURSIVE FEATURE_LS_SORTFILES FEATURE_LS_TIMESTAMPS \
-   FEATURE_LS_USERNAME FEATURE_READLINK_FOLLOW FEATURE_TOUCH_SUSV3 FEATURE_STAT_FORMAT
+   FEATURE_LS_USERNAME FEATURE_READLINK_FOLLOW FEATURE_TOUCH_SUSV3 FEATURE_STAT_FORMAT \
+   FEATURE_ADDUSER_TO_GROUP FEATURE_DEL_USER_FROM_GROUP FEATURE_CHECK_NAMES FEATURE_NOLOGIN
 settle
 # what is left out: https, httpd's auth, Busybox's own crypt and its own
 # passwd and group files (libc's are used), CGI, proxy, gzip, IPv6, the big
@@ -64,7 +93,7 @@ off FEATURE_WGET_HTTPS FEATURE_WGET_OPENSSL \
     FEATURE_HTTPD_CONFIG_WITH_SCRIPT_INTERPR FEATURE_HTTPD_SET_REMOTE_PORT_TO_ENV \
     FEATURE_HTTPD_PROXY FEATURE_HTTPD_GZIP FEATURE_HTTPD_SETUID FEATURE_HTTPD_ACL_IP \
     USE_BB_CRYPT USE_BB_CRYPT_SHA USE_BB_PWD_GRP USE_BB_SHADOW FEATURE_FTPGETPUT_LONG_OPTIONS \
-    FEATURE_PASSWD_WEAK_CHECK \
+    FEATURE_PASSWD_WEAK_CHECK LOGIN_SCRIPTS LOGIN_SESSION_AS_CHILD FEATURE_SECURETTY FEATURE_UTMP \
     FEATURE_NSLOOKUP_BIG FEATURE_NSLOOKUP_LONG_OPTIONS \
     PING6 FEATURE_IPV6 FEATURE_UNIX_LOCAL NC_110_COMPAT FEATURE_VERBOSE_USAGE \
     FEATURE_COMPRESS_USAGE FEATURE_SUID FEATURE_SYSLOG FEATURE_PIDFILE \
@@ -77,11 +106,11 @@ off FEATURE_WGET_HTTPS FEATURE_WGET_OPENSSL \
     FEATURE_CP_LONG_OPTIONS FEATURE_CP_REFLINK FEATURE_MKDIR_LONG_OPTIONS FEATURE_WC_LARGE \
     FEATURE_GREP_CONTEXT FEATURE_SKIP_ROOTFS FEATURE_PRESERVE_HARDLINKS
 settle
-# passwd's new hashes: SHA-256 ($5$), whose 32-bit arithmetic C4IX does at
-# its word. SHA-512's 64-bit is done in software on 32-bit C4IX: a hash
-# was about 2,400 M cycles against SHA-256's 400 M (cryptpw, measured
-# 2026-12-06), some 20 s a login against 3 s at VirtualBox's c4pc pace
-sed -i 's/^CONFIG_FEATURE_DEFAULT_PASSWD_ALGO=.*/CONFIG_FEATURE_DEFAULT_PASSWD_ALGO="sha256"/' .config
+algo
+# adduser's numbers, Linux's: the system's own from 100, people from 1000
+# (allnoconfig has 0 for each, and the first user was 1)
+sed -i 's/^CONFIG_LAST_ID=.*/CONFIG_LAST_ID=60000/; s/^CONFIG_FIRST_SYSTEM_ID=.*/CONFIG_FIRST_SYSTEM_ID=100/
+  s/^CONFIG_LAST_SYSTEM_ID=.*/CONFIG_LAST_SYSTEM_ID=999/' .config
 settle
 if [ "${MMU:-}" = 1 ]; then off NOMMU; settle; fi
 grep "=y" .config > config.on

@@ -135,6 +135,7 @@ dfs "cat /var/lib/pkg/doom-32.files" | grep -q '^/usr/games/doom/doom.c4r [0-9]*
 mode () { dfs "stat $1" | sed -n 's/.*Mode: *\([0-7]*\) .*/\1/p' | head -1; }
 modes="$(mode /root) $(mode /etc/shadow) $(mode /tmp) $(mode /etc/six.txt) $(mode /bin/sh) $(mode /etc/passwd)"
 [ "$modes" = "0700 0600 01777 0640 0755 0644" ] && ok "1: the files' modes (/root, /etc/shadow, /tmp, a file's own, a program's)" || bad "1: /root, /etc/shadow, /tmp, six.txt, /bin/sh, /etc/passwd are $modes"
+[ "$(mode /bin/su) $(mode /bin/busybox)" = "04755 0755" ] && ok "1: su is setuid on the disk, busybox is not" || bad "1: /bin/su, /bin/busybox are $(mode /bin/su) $(mode /bin/busybox)"
 dfs "stat /etc/alias" | grep -q "Type: symlink" && dfs "stat /etc/alias" | grep -q 'Fast link dest: "hostname"' && dfs "stat /etc/pipe" | grep -q "Type: FIFO" \
   && ok "1: a symbolic link is a link, a FIFO a FIFO" || bad "1: /etc/alias '$(dfs 'stat /etc/alias' | head -1)', /etc/pipe '$(dfs 'stat /etc/pipe' | head -1)'"
 dfs "cat /etc/desktop.apps" | grep -q 'Games/Quake' && bad "1: the Go menu still has Quake" || ok "1: the Go menu has not Quake"

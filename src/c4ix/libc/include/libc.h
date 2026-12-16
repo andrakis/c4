@@ -370,6 +370,8 @@ int  fork();
 int  execve(char *path, char **argv, char **envp);
 int  execv(char *path, char **argv);      // with this task's environment
 int  execvp(char *file, char **argv);     // FILE along $PATH
+int  execl(char *path, char *arg, ...);   // the arguments themselves, then a 0
+int  execlp(char *file, char *arg, ...);
 int  waitpid(int pid, int *status, int options);
 int  wait(int *status);
 enum { WNOHANG = 1, WUNTRACED = 2 };

@@ -7,12 +7,15 @@
 #                                  gives doom-shareware the wrong SHA-256),
 #                                  OUT/newer/ (advent-32 a version on, with
 #                                  NEWS.txt more, for upgrade)
+#   pkgcheck.py bump REPO OUT NAME PATH TEXT   a repository OUT with NAME's
+#                                  package alone, a version on, PATH holding
+#                                  TEXT added to it (test-pkg-boot.sh)
 #   pkgcheck.py system OUT         two versions of a small base-32, for
 #                                  test-pkg-keep.sh: OUT/v1/, OUT/v2/ and
 #                                  OUT/v2x/ (v2 without the guard, as before it)
 #   pkgcheck.py has IMG PKG        every file PKG's +FILES names is in the ext2
 #                                  image IMG with those bytes; its links too;
-#                                  its records in /var/lib/pkg are its members
+#                                  its records in /usr/lib/pkg/records are its members
 #   pkgcheck.py gone IMG PKG       none of them is there, nor its records
 #   pkgcheck.py cat IMG PATH       PATH's bytes in IMG, on stdout
 import gzip, hashlib, io, os, re, shutil, subprocess, sys, tarfile, tempfile
@@ -38,6 +41,11 @@ def dump(img, path):
 def exists(img, path):
     r = subprocess.run(['debugfs', '-R', f'stat "{path}"', img], capture_output=True, text=True)
     return 'Inode:' in r.stdout
+
+def mode(img, path):
+    r = subprocess.run(['debugfs', '-R', f'stat "{path}"', img], capture_output=True, text=True)
+    m = re.search(r'Mode:\s+([0-7]+)', r.stdout)
+    return int(m.group(1), 8) if m else 0
 
 def pack(out, mems):
     raw = io.BytesIO()
@@ -107,13 +115,36 @@ if cmd == 'extra':
     open(os.path.join(newer, 'INDEX'), 'w').write(man + f'kb: {(size + 1023) // 1024}\nfile: ix32/{fn}\n'
                                                    f'sha256: {hashlib.sha256(data).hexdigest()}\n')
     print('pkgcheck: conflict.pkg, damaged.pkg, bad/ and newer/ in', out)
+elif cmd == 'bump':
+    repo, out, name, path, text = sys.argv[2:7]
+    src = find(repo, name)
+    arch = os.path.basename(os.path.dirname(src))
+    os.makedirs(os.path.join(out, arch), exist_ok=True)
+    t, ms = members(src)
+    get = lambda m: t.extractfile(ms[m]).read()
+    text = text.encode() + b'\n'
+    man = get('+PKG').decode()
+    ver = re.search(r'^version: (\S+)$', man, re.M).group(1)
+    nver = re.sub(r'(\d+)$', lambda m: str(int(m.group(1)) + 1), ver)
+    files = get('+FILES').decode() + f'{path} {len(text)} {hashlib.sha256(text).hexdigest()}\n'
+    size = sum(int(l.split()[1]) for l in files.split('\n') if l)
+    man = re.sub(r'^size: .*$', f'size: {size}', re.sub(r'^version: .*$', 'version: ' + nver, man, flags=re.M), flags=re.M)
+    # (every file 0644, as packages were until 2026-12-16: pkg sets the modes)
+    mems = [('+PKG', man.encode()), ('+FILES', files.encode())] + \
+        [(m.name, t.extractfile(m).read()) for m in t.getmembers() if m.name not in ('+PKG', '+FILES')] + [(path.lstrip('/'), text)]
+    fn = f'{name}_{nver}_{arch}.pkg'
+    pack(os.path.join(out, arch, fn), mems)
+    same = ''.join(l for l in man.splitlines(True) if not l.startswith('version: ')).encode() + files.encode() + get('+LINKS') + get('+APPS')
+    open(os.path.join(out, 'INDEX'), 'w').write(man + f'kb: {(size + 1023) // 1024}\ncontent: {hashlib.sha256(same).hexdigest()}\nfile: {arch}/{fn}\n'
+        f'sha256: {hashlib.sha256(open(os.path.join(out, arch, fn), "rb").read()).hexdigest()}\n')
+    print(nver)
 elif cmd == 'system':
     out = sys.argv[2]
     root = b'root:x:0:0:root:/root:/bin/sh\n'
     v1 = {'/etc/passwd': root, '/etc/shadow': b'root:*:::::::\n', '/etc/issue': b'one\n', '/etc/motd': b'one\n',
           '/bin/tool': b'tool one\n', '/usr/share/t/gone.txt': b'one\n', '/usr/share/t/mine.txt': b'one\n'}
     v2 = {'/etc/passwd': root, '/etc/group': b'root:x:0:\n', '/etc/issue': b'two\n', '/etc/motd': b'two\n', '/bin/tool': b'tool two\n'}
-    for d, ver, files, dep in (('v1', '1', v1, ''), ('v2', '2', v2, 'depends: pkg-new-first\n'), ('v2x', '2', v2, '')):
+    for d, ver, files, dep in (('v1', '1', v1, ''), ('v2', '2', v2, 'depends: pkg-new-second\n'), ('v2x', '2', v2, '')):
         os.makedirs(os.path.join(out, d, 'ix32'), exist_ok=True)
         size = sum(len(b) for b in files.values())
         man = f'name: base-32\nversion: {ver}\narch: ix32\nsummary: a small base\n{dep}provides: base\nsize: {size}\n'
@@ -134,6 +165,8 @@ elif cmd in ('has', 'gone'):
     for path, size, sha in files:
         p = unesc(path)
         b = dump(img, p) if cmd == 'has' else None
+        if b is not None and b[:3] == b'C4R' and mode(img, p) & 0o111 != 0o111:
+            print(f'  {name}: {p} is a program and {mode(img, p):04o}'); bad += 1
         if cmd == 'has' and (b is None or hashlib.sha256(b).hexdigest() != sha):
             print(f'  {name}: {p} is not there with its bytes'); bad += 1
         if cmd == 'gone' and exists(img, p):
@@ -142,11 +175,11 @@ elif cmd in ('has', 'gone'):
         if (cmd == 'has') != exists(img, unesc(new)):
             print(f'  {name}: link {unesc(new)} {"missing" if cmd == "has" else "still there"}'); bad += 1
     for ext, mem in (('files', '+FILES'), ('links', '+LINKS'), ('apps', '+APPS'), ('pkg', '+PKG')):
-        rec = dump(img, f'/var/lib/pkg/{name}.{ext}')
+        rec = dump(img, f'/usr/lib/pkg/records/{name}.{ext}')
         if cmd == 'has' and rec != t.extractfile(ms[mem]).read():
-            print(f'  {name}: /var/lib/pkg/{name}.{ext} is not its {mem}'); bad += 1
+            print(f'  {name}: /usr/lib/pkg/records/{name}.{ext} is not its {mem}'); bad += 1
         if cmd == 'gone' and rec is not None:
-            print(f'  {name}: /var/lib/pkg/{name}.{ext} is still there'); bad += 1
+            print(f'  {name}: /usr/lib/pkg/records/{name}.{ext} is still there'); bad += 1
     print(f'pkgcheck: {name}: {len(files)} files, {len(links)} links: {"OK" if not bad else str(bad) + " wrong"}')
     sys.exit(1 if bad else 0)
 elif cmd == 'cat':

@@ -79,7 +79,7 @@ grep -q "unsigned: has no INDEX.sig: an unsigned repository is refused" $o && ok
 grep -q "tampered: INDEX's signature is wrong" $o && ok "an INDEX changed after signing: refused" || bad "the changed INDEX"
 grep -q "wrongkey: is signed by a key /etc/pkg/keys has not" $o && ok "an INDEX signed by a key C4IX has not: refused" || bad "the other key"
 grep -qx "@done games-text" $o && grep -qE "^@progress [0-9]+ [0-9]+ /usr/games/bsdgames/" $o && ok "games-text over HTTP, with -P" || bad "install over HTTP"
-grep -qE "^pkg: installing advent-32 0-c4\.[0-9]+ " $o && grep -qE "^i advent-32:ix32 0-c4\.[0-9]+" $o && ok "upgrade: advent-32's newer version" || bad "upgrade"
+grep -qE "^pkg: installing advent-32 0-c4\.[0-9.]+ " $o && grep -qE "^i advent-32:ix32 0-c4\.[0-9.]+" $o && ok "upgrade: advent-32's newer version" || bad "upgrade"
 awk '/^==cache/{exit} {print}' $o | tail -3 | grep -q "\.pkg" && bad "/var/cache/pkg keeps a package" || ok "/var/cache/pkg: nothing kept"
 grep -q "nothere/INDEX: the server says 404" $o && ok "a repository that is not there: 404 said" || bad "the missing repository"
 grep -q "GET /repo/INDEX" $W/http.log && grep -q "GET /repo/ix32/bsdgames-32_" $W/http.log && ok "the server saw the INDEX and the packages asked for" || bad "the server's log"

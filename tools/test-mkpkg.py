@@ -170,7 +170,7 @@ sys.dont_write_bytecode = True   # no __pycache__ beside c4ixtree.py
 spec = importlib.util.spec_from_file_location('c4ixtree', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'c4ixtree.py'))
 c4ixtree = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(c4ixtree)
-NEVER = re.compile(r'^(/home/|/root/|/tmp/|/proc/|/mnt/|/var/lib/pkg/|/etc/desktop\.apps$|/usr/games/sbk/|/usr/games/bin/sbk$|/usr/games/tyrian/data/|/usr/games/sbk$)')
+NEVER = re.compile(r'^(/home/|/root/|/tmp/|/proc/|/mnt/|/var/lib/pkg/|/etc/desktop\.apps$|/etc/shadow$|/usr/games/sbk/|/usr/games/bin/sbk$|/usr/games/tyrian/data/|/usr/games/sbk$)')
 DISK64 = opt('--disk64')
 for arch, disk in (('ix32', DISK32), ('ix64', DISK64)):
     if not disk or '--no-system' in argv:
@@ -190,7 +190,7 @@ for arch, disk in (('ix32', DISK32), ('ix64', DISK64)):
     check(not miss, f'{arch}: every one of the {len(tree)} paths the disk gives C4IX is in a package, or kept out'
           + (f': not {miss[:5]}' if miss else ''))
     badleft = sorted(x for x in left if not NEVER.match(x))
-    check(not badleft, f'{arch}: what no package has ({len(left)}) is only the person\'s, sbk\'s, Tyrian 2.1\'s data and /etc/desktop.apps'
+    check(not badleft, f'{arch}: what no package has ({len(left)}) is only the person\'s, sbk\'s, Tyrian 2.1\'s data, /etc/shadow and /etc/desktop.apps'
           + (f': not {badleft[:5]}' if badleft else ''))
     names = {st['name'] for st in idx}
     w = arch[2:]

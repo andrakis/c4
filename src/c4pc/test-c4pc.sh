@@ -325,6 +325,8 @@ smp_checks () {
 }
 host_par () { local n=$1; shift; timeout 120 ./c4pc-host --cpus $n --parallel "$@"; }
 smp_checks "--parallel" host_par
+# a disk command after the registers it goes by, whichever processor made it
+bash src/c4pc/test-par-posted.sh || fail=1
 if [ -n "${NO_QEMU:-}" ] || [ ! -x "$Q" ]; then
   echo "  skip  c4pc.elf on 4 processors (no qemu-system-i386)"
 else

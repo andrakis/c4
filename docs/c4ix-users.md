@@ -90,7 +90,8 @@ test-libjs and test-c4pc, with the MMU and without. Each line says what it check
 exec and the calls that change a file. `want` is `ACC_R` 4, `ACC_W` 2 and `ACC_X` 1, or-ed.
 - **Root** (effective uid 0) may read and write anything and search any directory. It may run
   a file with any x bit, or any C4R program whatever its bits (C4IX's tools make their output
-  with no mode, or with fopen's 0666, and nothing gives it x afterwards, as Linux's linkers do),
+  with no mode, or with fopen's 0666, and nothing gives it x afterwards, as Linux's linkers do;
+  Linux refuses root a file with no x bit at all), in the RAM or on a disk,
   or any file with no mode of its own, as before modes were kept (Busybox's shell runs a script
   itself when exec says it is no program).
 - **Anyone else** is the file's owner, else in its group (effective or supplementary), else
@@ -219,7 +220,8 @@ follows it too. An SSH user gets neither the screen nor its keys.
 
 **The tools** say it plainly: `mount`, `umount`, `mkfs`, `shutdown`, `reboot`, `install`, `vm`,
 `persist`, `hostname NAME`, `date -s`, `sntp`, `ifconfig` to set, `sshd on`, `eject`, `detach` and
-`hostcp` answer "only root may ..." (libc4ix's `uroot`). For a user, `df` and `mount` list the RAM and
+`hostcp` answer "only root may ..." (libc4ix's `uroot`), and so do `setup` and `pkg`'s install,
+remove, upgrade and update. The desktop says that the screen is another user's. For a user, `df` and `mount` list the RAM and
 the mounted disks, but not the host's drives, whose registers are root's.
 
 **The test.** `make test-c4ix-priv` (test-c4pc runs it too) runs `privtest` against `privtest.txt`
@@ -260,6 +262,7 @@ as `permtest`.
 
 **A setuid file on the disk and in packages.** The manifest gives it `mode(4755)`. `mkpkg` puts
 that mode in the package, `pkg` sets it, and `test-mkpkg` holds every package to having no other.
+A system upgraded to this base by an older `pkg` has it 0755: `pkg repair` makes it setuid.
 
 **Names.** `ls -l` shows owners and groups by name, or a number no name is for
 (`include/c4ix_pw.h`). `ps` and `top` name each task's user once somebody but root runs something.

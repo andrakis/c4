@@ -846,7 +846,6 @@ struct fchunk {
 };
 
 static int mmu_poolbytes;      // the heap's bytes in blocks of single frames (mmu_fnew)
-static int mmu_mhigh(int n);
 static int mmu_still();
 static void mmu_unstill();
 static int mmu_rerun(struct urgn *r, int raw);
@@ -2614,7 +2613,7 @@ static int mmu_reclaim(int n, int keep, int high) {
 // kernel's, whose memory cannot move. Taken from the bottom, these were below
 // whatever the kernel took while they lived: a slab it needed for the fortieth
 // program went above them all, 23 MB up, and stayed there when they had gone.
-static int mmu_mhigh(int n) {
+int mmu_mhigh(int n) {
     int raw;
     if (mmu_swapok) mmu_sop(SWAP_HIGH, 1, 0);
     raw = (int)malloc(n);

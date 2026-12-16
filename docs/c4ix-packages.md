@@ -299,6 +299,17 @@ one had are removed.
 Installing never turns a service on: `sshd on` does that, or the
 installer.
 
+**Files under /etc:** one changed since its package was installed (the
+accounts in `/etc/passwd`) is kept as it is when a newer version, or the
+same one, is installed over it, and pkg says so. `-f` replaces it.
+
+**Modes:** a program's mode is made 0755.
+
+**A disk install filled by copying** has records of install's own
+(`installed-by: install` in NAME.pkg), which list whatever was on the disk,
+a person's files too. Installing a package over such a record replaces the
+record and deletes nothing for being in the old one.
+
 **The desktop's Go menu** reads `/etc/desktop.apps` again whenever its
 size or change count has moved since it last read it (shell.c,
 `apps_changed`). It checks each time Go is opened. So a game installed or

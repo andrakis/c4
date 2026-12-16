@@ -41,7 +41,7 @@
 //   @warn TEXT                something left out, the install going on
 //   @done KB FILES DISK       finished
 //   @error TEXT               stopped: the disk is as TEXT says
-// --probe prints @word, @lm, @hv, @guest, @cd, then a line a disk:
+// --probe prints @pkgs (1: the components come from the CD's packages), @word, @lm, @hv, @guest, @cd, then a line a disk:
 //   @disk NAME SECTORS FLAGS SYSTEM MODEL...
 // FLAGS a comma list of rw/ro, busy (mounted), store (persist's, given up
 // when installed onto), parts=N; SYSTEM none, c4ix32, c4ix64 or other (a
@@ -60,6 +60,15 @@
 // machines in /vm. GRUB's two images and /boot are the new ones; the
 // partition table, its swap partition and the disk's signature are as they
 // were. The menu keeps the disk's default.
+//
+// The components are the CD's packages (/pkgs, its INDEX signed:
+// docs/c4ix-packages.md) where the boot disc has one for each: pkg -R puts
+// them on the disk, and then what the running system has and no package
+// does, the person's files among it, is copied over them. Without them (a
+// hypervisor's guest has no CD; --copy, or source=copy in the answers)
+// every file is copied from the running system, as before there were
+// packages. remove=LIST in an upgrade's answers takes components off the
+// disk, with the packages only.
 //
 // Each file, and each directory, has the mode, owner, group and time it has
 // in the running system (like): /etc/shadow 0600, /root 0700. A symbolic
@@ -435,6 +444,13 @@ static int owner(char *path) {
     return cbase;
 }
 // is PATH left out: a component's that is not chosen
+// the person's own: not an upgrade's to replace, and over the packages'
+// on an install
+static int mine(char *path) {
+    return pat_is("/home/", 6, path) || pat_is("/root/", 6, path) || !ustrcmp(path, "/etc/rc") ||
+        !ustrcmp(path, "/etc/hostname") || !ustrcmp(path, "/etc/passwd") || !ustrcmp(path, "/etc/shadow") ||
+        pat_is("/etc/dropbear/", 14, path);
+}
 static int left_out(char *path) {
     int c;
     c = owner(path);
@@ -442,12 +458,12 @@ static int left_out(char *path) {
 }
 // an upgrade's: is PATH the person's, kept where the disk has it already
 static int kept(char *path) {
-    return upgrade && (pat_is("/home/", 6, path) || pat_is("/root/", 6, path) || !ustrcmp(path, "/etc/rc") ||
-        !ustrcmp(path, "/etc/hostname") || !ustrcmp(path, "/etc/passwd") || !ustrcmp(path, "/etc/shadow") ||
-        pat_is("/etc/dropbear/", 14, path));
+    return upgrade && mine(path);
 }
 
 // ---- the answers ----
+static char a_remove[1024];
+static int a_copy, c_rm[MAXC];           // source=copy, --copy; the components an upgrade takes off
 static int a_mode, a_swap = 0 - 1, a_sectors = 0 - 1, a_timeout = 5, a_eject;
 static char a_disk[8], a_model[64], a_screen[16], a_hostname[64], a_default[32];
 static char a_comps[1024], a_svcs[256], a_vers[512];
@@ -490,6 +506,8 @@ static int read_answers(char *path) {
             else if (!ustrncmp(p, "timeout=", 8)) a_timeout = uatoi(p + 8);
             else if (!ustrncmp(p, "hostname=", 9)) val(p + 9, a_hostname, 64);
             else if (!ustrncmp(p, "eject=", 6)) a_eject = uatoi(p + 6);
+            else if (!ustrncmp(p, "remove=", 7)) val(p + 7, a_remove, 1024);
+            else if (!ustrncmp(p, "source=", 7)) { val(p + 7, v, 32); a_copy = !ustrcmp(v, "copy"); }
         }
         while (*p && *p != 10) ++p;
         if (*p) ++p;
@@ -764,6 +782,7 @@ static int copy_tree(char *from, char *to, int top) {
         join(b, to, name);
         c = owner(a);
         if (c >= 0 && !c_sel[c]) continue;
+        if (overlay && c >= 0 && c != cbase) continue;         // the packages' altogether
         if (c >= 0 && c != cur_comp && c != cbase && progress) { cur_comp = c; uprintf("@comp %s %d\n", c_name[c], c_kb[c]); }
         if (k == 1) {
             made = umkdir(b) >= 0;
@@ -782,6 +801,12 @@ static int copy_tree(char *from, char *to, int top) {
             if (ulstat2(b, ot, 1) < 0) ot[0] = 0;              // what is there: 0 nothing, 4 a link
             if (kept(a) && ot[0]) {
                 ++n_kept;
+                if (k != 2 && ot[0] != 4 && ustat2(a, st, ST_WORDS) >= 0) like(b, st, 0);
+                continue;
+            }
+            // the packages' is there: the running system's only where it is the
+            // person's, and (a file with no mode of its own in them) its mode
+            if (overlay && ot[0] && !mine(a)) {
                 if (k != 2 && ot[0] != 4 && ustat2(a, st, ST_WORDS) >= 0) like(b, st, 0);
                 continue;
             }
@@ -810,6 +835,236 @@ static int copy_tree(char *from, char *to, int top) {
     }
     return 0;
 }
+// ---- the CD's packages (/pkgs on the boot disc) ----
+enum { MAXI = 200, NPKGS = 120 };
+static int bypkg;                      // the components come from them
+static int overlay;                    // copy_tree: only what they have not, and the person's
+static char *ixt;                      // INDEX, cut into words in place
+static int ni, i_kb[MAXI], i_mark[MAXI];
+static char *i_name[MAXI], *i_dep[MAXI], *i_rec[MAXI];
+static char pkg_in[1024], pkg_bad[256];        // pkg's lines as they come, and its first @error
+static int write_file(char *path, char *s, int n);
+static char *svc_line(char *s);
+static int pkg_of(char *nm) {
+    int k;
+    k = 0; while (k < ni) { if (!ustrcmp(i_name[k], nm)) return k; ++k; }
+    return 0 - 1;
+}
+// the component package NM is, or -1
+static int comp_pkg(char *nm) {
+    int c;
+    c = 0; while (c < ncomp) { if (c_package[c][0] && !ustrcmp(c_package[c], nm)) return c; ++c; }
+    return 0 - 1;
+}
+// INDEX's stanzas for this word (and every word's): how many
+static int load_index() {
+    char path[PATHW], *p, *ln, *v, arch[8];
+    int size, n;
+    ni = 0;
+    join(path, src, "pkgs/INDEX");
+    if (!is_file(path, &size) || size <= 0 || !(ixt = malloc(size + 1))) return 0;
+    if ((n = uslurp(path, ixt, size)) <= 0) return 0;
+    ixt[n] = 0;
+    ustrcpy(arch, word == 64 ? "ix64" : "ix32");
+    p = ixt;
+    while (*p) {
+        ln = p;
+        while (*p && *p != 10) ++p;
+        if (*p) { *p = 0; ++p; }
+        v = ln; while (*v && *v != ':') ++v;
+        if (ln[0] == ' ' || !*v) continue;
+        *v = 0; ++v; while (*v == ' ') ++v;
+        if (!ustrcmp(ln, "name")) {
+            if (ni >= MAXI) return ni;
+            i_name[ni] = v; i_dep[ni] = ""; i_rec[ni] = ""; i_kb[ni] = 0;
+            ++ni;
+        } else if (!ni) continue;
+        else if (!ustrcmp(ln, "arch") && ustrcmp(v, arch) && ustrcmp(v, "all")) i_name[ni - 1] = "";   // the other word's
+        else if (!ustrcmp(ln, "depends")) i_dep[ni - 1] = v;
+        else if (!ustrcmp(ln, "recommends")) i_rec[ni - 1] = v;
+        else if (!ustrcmp(ln, "kb")) i_kb[ni - 1] = uatoi(v);
+    }
+    return ni;
+}
+// package K and what comes with it that is no component of its own (a
+// game's data) marked
+static void mark_pkg(int k) {
+    char *p, nm[NAMEW];
+    int pass, n, j;
+    if (k < 0 || i_mark[k]) return;
+    i_mark[k] = 1;
+    pass = 0;
+    while (pass < 2) {
+        p = pass ? i_rec[k] : i_dep[k];
+        while (*p) {
+            while (*p == ' ' || *p == ',') ++p;
+            n = 0; while (p[n] && p[n] != ' ' && p[n] != ',' && n < NAMEW - 1) { nm[n] = p[n]; ++n; }
+            nm[n] = 0;
+            if (!n) { if (*p) ++p; continue; }
+            p = p + n;
+            if ((j = pkg_of(nm)) >= 0 && comp_pkg(nm) < 0) mark_pkg(j);
+        }
+        ++pass;
+    }
+}
+static void mark_comp(int c) { if (c_package[c][0]) mark_pkg(pkg_of(c_package[c])); }
+static void mark_none() { int k; k = 0; while (k < ni) { i_mark[k] = 0; ++k; } }
+// do the boot disc's packages have every component? Then bypkg, and each
+// one's size from them
+static void use_packages() {
+    int c, k;
+    bypkg = 0;
+    if (a_copy || !load_index()) return;
+    c = 0;
+    while (c < ncomp) { if (!is_yes(c_hidden[c]) && (!c_package[c][0] || pkg_of(c_package[c]) < 0)) return; ++c; }
+    c = 0;
+    while (c < ncomp) {
+        c_kb[c] = 0; c_files[c] = 0;
+        if (!is_yes(c_hidden[c])) {
+            mark_none(); mark_comp(c);
+            k = 0; while (k < ni) { if (i_mark[k]) c_kb[c] = c_kb[c] + i_kb[k]; ++k; }
+        }
+        ++c;
+    }
+    bypkg = 1;
+}
+// the KB of NAME's files by the disk's record of it, 0 if it has none
+static int rec_kb(char *name) {
+    char path[PATHW], *p;
+    int n, kb;
+    join(path, "/mnt/install/var/lib/pkg", name); ustrcat(path, ".files");
+    if ((n = uslurp(path, buf, BUFSZ - 1)) <= 0) return 0;
+    buf[n] = 0;
+    kb = 0;
+    p = buf;
+    while (*p) {
+        while (*p && *p != ' ' && *p != 10) ++p;
+        if (*p == ' ') kb = kb + (uatoi(p + 1) + 1023) / 1024;
+        while (*p && *p != 10) ++p;
+        if (*p) ++p;
+    }
+    return kb;
+}
+// was NAME put on the disk by copying (its record is install's own), by pkg
+// (2), or not at all (0)
+static int rec_kind(char *name) {
+    char path[PATHW], *p;
+    int n;
+    join(path, "/mnt/install/var/lib/pkg", name); ustrcat(path, ".pkg");
+    if ((n = uslurp(path, text, 16383)) <= 0) return 0;
+    text[n] = 0;
+    p = text;
+    while (*p) { if (line_is(p, "installed-by: install")) return 1; while (*p && *p != 10) ++p; if (*p) ++p; }
+    return 2;
+}
+// -u with the packages: the KB more the disk needs, what is there taken
+// off, and the room the biggest takes while it is replaced
+static int pkg_need() {
+    int c, k, need, most;
+    mark_none();
+    c = 0; while (c < ncomp) { if (c_sel[c]) mark_comp(c); ++c; }
+    need = 0; most = 0;
+    k = 0;
+    while (k < ni) {
+        if (i_mark[k]) { need = need + i_kb[k] - rec_kb(i_name[k]); if (i_kb[k] > most) most = i_kb[k]; }
+        ++k;
+    }
+    return (need > 0 ? need : 0) + most;
+}
+// pkg CMD (install, remove) on the disk with the packages marked, its @
+// lines read through a pipe and said as install's own. 0, or 1
+static int pkg_run(char *cmd, char *repo) {
+    char *in, *bad;
+    char *av[NPKGS + 10], *p, t[PATHW];
+    int n, k, c, id, p2[2], s1, got, len, i, total;
+    in = pkg_in; bad = pkg_bad;
+    n = 0;
+    av[n++] = "pkg"; av[n++] = "-R"; av[n++] = "/mnt/install"; av[n++] = "--repo"; av[n++] = repo; av[n++] = "-P";
+    if (!ustrcmp(cmd, "remove")) av[n++] = "-f";
+    av[n++] = cmd;
+    i = n;
+    // the components' own order first (base, what others need), then the data
+    c = 0; while (c < ncomp) { if (c_package[c][0] && (k = pkg_of(c_package[c])) >= 0 && i_mark[k] && n < NPKGS + 9) av[n++] = i_name[k]; ++c; }
+    k = 0; while (k < ni) { if (i_mark[k] && comp_pkg(i_name[k]) < 0 && n < NPKGS + 9) av[n++] = i_name[k]; ++k; }
+    if (n == i) return 0;
+    av[n] = 0;
+    if (upipe(p2) < 0) return fail("no pipe to read pkg's progress through");
+    ucloexec(p2[0], 1);
+    s1 = udup(1); ucloexec(s1, 1);
+    udup2(p2[1], 1); uclose(p2[1]);
+    id = spawn("/bin/pkg", n, av);
+    udup2(s1, 1); uclose(s1);
+    if (id < 0) { uclose(p2[0]); return fail("/bin/pkg could not be started"); }
+    bad[0] = 0; total = 0;
+    len = 0;
+    while ((got = uread(p2[0], in + len, 1023 - len)) > 0) {
+        len = len + got;
+        while (1) {
+            i = 0; while (i < len && in[i] != 10) ++i;
+            if (i == len && len < 1023) break;
+            in[i] = 0;
+            if (!ustrncmp(in, "@pkg ", 5)) {
+                p = in + 5; k = 0; while (p[k] && p[k] != ' ' && k < PATHW - 1) { t[k] = p[k]; ++k; }
+                t[k] = 0;
+                if (!progress) uprintf("install:   %s%s\n", ustrcmp(cmd, "remove") ? "" : "removing ", t);
+                else if ((c = comp_pkg(t)) >= 0 && ustrcmp(cmd, "remove")) { cur_comp = c; uprintf("@comp %s %d\n", c_name[c], c_kb[c]); }
+            } else if (!ustrncmp(in, "@progress ", 10)) {
+                p = in + 10; kb_done = uatoi(p);
+                while (*p && *p != ' ') ++p; if (*p) ++p;
+                if (!total) { total = uatoi(p); kb_all = total + 8192; }
+                while (*p && *p != ' ') ++p; if (*p) ++p;
+                ++n_files;
+                said(p);
+            } else if (!ustrncmp(in, "@error ", 7) && !bad[0]) { k = 0; while (in[7 + k] && k < 200) { bad[k] = in[7 + k]; ++k; } bad[k] = 0; }
+            if (i < len) ++i;
+            k = 0; while (i + k < len) { in[k] = in[i + k]; ++k; }
+            len = k;
+        }
+    }
+    uclose(p2[0]);
+    if (uwait(id) != 0 || bad[0]) {
+        ustrcpy(buf, "pkg "); ustrcat(buf, cmd); ustrcat(buf, ": "); ustrcat(buf, bad[0] ? bad : "it stopped");
+        return fail(buf);
+    }
+    return 0;
+}
+// /etc/rc's lines for the services of what is taken off
+static void rc_removed() {
+    char *o, *p, *q, *l;
+    int n, c, drop;
+    if ((n = uslurp("/mnt/install/etc/rc", text, 16383)) <= 0) return;
+    text[n] = 0;
+    o = buf; p = text;
+    while (*p) {
+        q = p; while (*q && *q != 10) ++q;
+        drop = 0;
+        c = 0; while (c < ncomp) { if (c_rm[c] && c_service[c][0] && (l = svc_line(c_service[c])) && line_is(p, l)) drop = 1; ++c; }
+        if (!drop) { memcpy(o, p, q - p); o = o + (q - p); *o = 10; ++o; }
+        p = *q ? q + 1 : q;
+    }
+    write_file("/mnt/install/etc/rc", buf, o - buf);
+}
+// the components onto the disk from the packages, and those an upgrade
+// takes off: one that was copied there is installed first, so that its
+// record is the package's and only the package's files go. 0, or 1
+static int put_packages() {
+    char repo[PATHW];
+    int c, k, any;
+    join(repo, src, "pkgs");
+    any = 0;
+    mark_none();
+    c = 0; while (c < ncomp) { if (c_rm[c]) { any = 1; if (rec_kind(c_package[c]) == 1) mark_comp(c); } ++c; }
+    c = 0; while (c < ncomp) { if (c_sel[c]) mark_comp(c); ++c; }
+    if (pkg_run("install", repo)) return 1;
+    if (!any) return 0;
+    mark_none();
+    c = 0; while (c < ncomp) { if (c_rm[c]) mark_comp(c); ++c; }
+    k = 0; while (k < ni) { if (i_mark[k] && !rec_kind(i_name[k])) i_mark[k] = 0; ++k; }
+    if (pkg_run("remove", repo)) return 1;
+    rc_removed();
+    return 0;
+}
+
 // is task ID a shell (c4ix-sh): persist -d, the desktop boot's daemon
 // (init's "persist -d 60 &"), is; the boot's unpacking never is
 static int shell_task(int id) {
@@ -1155,10 +1410,18 @@ static int write_records() {
 static int put_system(char *disk, int d, int p1, char *dev1, int guest) {
     char *av[4], t[16];
     int k, hv;
-    ustrcpy(buf, "the system, "); ustrcat(buf, uitoa(kb_all / 1024, t)); ustrcat(buf, " MB in ");
-    ustrcat(buf, uitoa(files_all, t)); ustrcat(buf, " files, onto "); ustrcat(buf, dev1);
+    ustrcpy(buf, "the system, "); ustrcat(buf, uitoa(kb_all / 1024, t)); ustrcat(buf, " MB ");
+    if (bypkg) ustrcat(buf, "in packages");
+    else { ustrcat(buf, "in "); ustrcat(buf, uitoa(files_all, t)); ustrcat(buf, " files"); }
+    ustrcat(buf, ", onto "); ustrcat(buf, dev1);
     if (upgrade) ustrcat(buf, ", over what is there");
     step("copy", buf);
+    if (bypkg) {
+        if (put_packages()) return 1;
+        // the root archive's files may be unpacking still
+        wait_unpack();
+        overlay = 1;
+    }
     if (copy_tree("/", "/mnt/install", 1) < 0) return fail("stopped while copying: the disk is not a system that boots; install again");
     umkdir("/mnt/install/tmp");
     uchmod("/mnt/install/tmp", 1023);                    // 01777: everyone's, sticky
@@ -1194,7 +1457,7 @@ static int put_system(char *disk, int d, int p1, char *dev1, int guest) {
     if (write_apps() < 0) warn("/etc/desktop.apps could not be written");
     if (a_hostname[0]) { k = ustrlen(a_hostname); a_hostname[k] = 10; write_file("/mnt/install/etc/hostname", a_hostname, k + 1); a_hostname[k] = 0; }
     if (write_conf(disk) < 0) warn("/etc/install.conf could not be written");
-    write_records();
+    if (!bypkg) write_records();
     step("finish", "writing everything out");
     ksys(SYS_SYNC, 0, 0, 0);
     if (ksys(SYS_UMOUNT, (int)"/mnt/install", 0, 0) < 0) warn("/mnt/install could not be unmounted: it is written, but shut down before you boot from it");
@@ -1296,9 +1559,22 @@ static int up_main(char *disk, int d, int yes, int guest, int hvdef) {
     if (!comps[0]) ustrcpy(comps, "all");
     if (answered && a_comps[0] && ustrcmp(comps, "all") && ustrlen(comps) + ustrlen(a_comps) + 2 < 1024) { ustrcat(comps, " "); ustrcat(comps, a_comps); }
     if (choose(comps)) { ksys(SYS_UMOUNT, (int)"/mnt/install", 0, 0); return 1; }
+    // less what the answers take off, unless something left needs it
+    if (a_remove[0] && !bypkg) warn("components are taken off a disk only with the CD's packages: none were");
+    if (a_remove[0] && bypkg) {
+        comps[0] = 0;
+        k = 0;
+        while (k < ncomp) {
+            if (c_sel[k] && !is_yes(c_required[k]) && has_word(a_remove, c_name[k], ustrlen(c_name[k]))) c_rm[k] = 1;
+            else if (c_sel[k]) { if (comps[0]) ustrcat(comps, " "); ustrcat(comps, c_name[k]); }
+            ++k;
+        }
+        choose(comps);
+        k = 0; while (k < ncomp) { if (c_sel[k]) c_rm[k] = 0; ++k; }
+    }
     if (!answered || !a_vers[0]) legacy_versions(hvdef);
     size_chosen();
-    need = size_need("/", "/mnt/install", 1) + 8192;
+    need = (bypkg ? pkg_need() : size_need("/", "/mnt/install", 1)) + 8192;
     freekb = 0 - 1;
     if (ksys(SYS_STATFS, (int)"/mnt/install", (int)fs, 0) >= 0 && fs[0] > 0)
         freekb = fs[0] >= 1024 ? fs[2] * (fs[0] / 1024) : fs[2] / (1024 / fs[0]);
@@ -1311,7 +1587,7 @@ static int up_main(char *disk, int d, int yes, int guest, int hvdef) {
         uprintf("\n");
         uprintf("  install -u: C4IX (%d-bit) on %s brought up to this system.\n", word, dev1);
         uprintf("\n");
-        uprintf("  Nothing is erased. Its system files (%d, %d MB) are replaced by this\n", files_all, kb_all / 1024);
+        uprintf("  Nothing is erased. Its system files (%d MB) are replaced by this\n", kb_all / 1024);
         uprintf("  system's; your files are kept as they are (/home, /root, /etc/rc, the\n");
         uprintf("  passwords), and so is everything the system does not ship: the games'\n");
         uprintf("  settings and saved games, the desktop's settings, your machines in /vm.\n");
@@ -1390,12 +1666,17 @@ static int probe() {
     }
     // persist's store: no block device until it is given up, then the next
     if ((k = store_mb()) > 0) { nm[0] = 'h'; nm[1] = 'd'; nm[2] = '0' + n; nm[3] = 0; uprintf("@disk %s %d rw,store,parts=0 none persist's store (drive 1)\n", nm, k * 2048); }
-    // the components' sizes, and the versions this PC can start: once the
-    // boot has unpacked the system's files (the CD's Install entry starts
-    // setup at once), an @step line saying it waits
-    k = progress; progress = 1; wait_unpack(); step("size", "adding up what each part takes"); progress = k;
-    k = 0; while (k < ncomp) { c_sel[k] = 1; ++k; }
-    size_tree("/", 1);
+    // the components' sizes, and the versions this PC can start. Without
+    // the packages to say them: once the boot has unpacked the system's
+    // files (the CD's Install entry starts setup at once), an @step line
+    // saying it waits
+    if (!(__c4_info() & C4I_HVG) && boot_disc()) use_packages();
+    uprintf("@pkgs %d\n", bypkg);
+    if (!bypkg) {
+        k = progress; progress = 1; wait_unpack(); step("size", "adding up what each part takes"); progress = k;
+        k = 0; while (k < ncomp) { c_sel[k] = 1; ++k; }
+        size_tree("/", 1);
+    }
     k = 0; while (k < ncomp) { if (!is_yes(c_hidden[k])) uprintf("@comp %s %d %d\n", c_name[k], c_kb[k], c_files[k]); ++k; }
     k = 0;
     while (k < nver) {
@@ -1424,6 +1705,7 @@ int main(int argc, char **argv) {
         else if (!ustrcmp(argv[k], "--progress")) progress = 1;
         else if (!ustrcmp(argv[k], "--dry-run")) dry = 1;
         else if (!ustrcmp(argv[k], "--probe")) probing = 1;
+        else if (!ustrcmp(argv[k], "--copy")) a_copy = 1;
         else if (argv[k][0] == 'h' && argv[k][1] == 'd' && argv[k][2] >= '0' && argv[k][2] <= '7' && !argv[k][3]) disk = argv[k];
         else {
             ufprintf(STDERR, "usage: install [-y] [-h] [-s 0|256|512] [hdN]   (hd0 by default: cat /proc/diskinfo; -h the hypervisor first; -s the swap partition's MB)\n"
@@ -1476,9 +1758,12 @@ int main(int argc, char **argv) {
     }
     if (guest) { hvdef = 0; swmb = 0; }       // the hypervisor boots it: no GRUB, no CD; no swap of the PC's
     else if (!boot_disc()) return fail("c4pc's boot disc (the CD it booted from) is not in a drive: boot from it to install");
-    wait_unpack();
-    k = 0; while (k < ncomp) { c_kb[k] = 0; c_files[k] = 0; ++k; }
-    size_tree("/", 1);
+    if (!guest) use_packages();
+    if (!bypkg) {
+        wait_unpack();
+        k = 0; while (k < ncomp) { c_kb[k] = 0; c_files[k] = 0; ++k; }
+        size_tree("/", 1);
+    }
     size_chosen();
     if (upgrade) return up_main(disk, d, yes, guest, hvdef);
     // a swap partition after the system's (c4pc keeps the pages C4IX's
@@ -1511,7 +1796,7 @@ int main(int argc, char **argv) {
         uprintf("\n");
         if (guest) uprintf("  It becomes one ext2 partition, %d MB, holding\n", p1 / 2048);
         else uprintf("  It becomes GRUB to boot from and one ext2 partition, %d MB, holding\n", p1 / 2048);
-        uprintf("  the system (%d files, %d MB) and your files", files_all, kb_all / 1024);
+        uprintf("  the system (%d MB) and your files", kb_all / 1024);
         if (swmb) uprintf(",\n  and a swap partition of %d MB.\n", swmb); else uprintf(", and no swap.\n");
         uprintf("\n");
         if (hvdef) {

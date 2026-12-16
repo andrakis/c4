@@ -44,6 +44,13 @@
 // removing a package whose +PKG names one (service: sshd) runs NAME off
 // first, so the boot script never names a program that is gone.
 //
+// A file under /etc changed since it was installed (the accounts in
+// /etc/passwd) is kept as it is when a newer version, or the same one, is
+// installed over it; -f replaces it. A program's mode is made 0755.
+// Records install wrote by copying a system (installed-by: install, before
+// it used packages) list what was on the disk, a person's files among them:
+// nothing is removed for being in them and not in the new package.
+//
 // A system whose / is not on a disk keeps nothing from one boot to the
 // next unless persist does (sync): pkg runs it, as sshd does.
 
@@ -1208,9 +1215,30 @@ static int make_links(char *name) {
     return 0;
 }
 
+// is PATH, U in the record OLD (NAME.files as it was), as it was installed:
+// its SHA-256 the record's, or its size where that has "-". 0 if OLD has not U
+static int as_installed(char *old, char *u, char *path) {
+    char w[PATHW], x[PATHW], hex[72], *p;
+    int sz, st[4];
+    p = old;
+    while (p && *p) {
+        if (word(&p, w, PATHW)) {
+            unesc(x, w, PATHW);
+            if (!ustrcmp(x, u)) {
+                word(&p, w, PATHW); sz = uatoi(w);
+                word(&p, w, PATHW);
+                if (!ustrcmp(w, "-")) return ustat(path, st) >= 0 && st[1] == sz;
+                return sha_file(path, hex) == sz && !ustrcmp(hex, w);
+            }
+        }
+        p = next_line(p);
+    }
+    return 0;
+}
+
 static int install_one(int k) {
     char file[PATHW], name[256], ver[256], arch[16], v[LINEW], path[PATHW], path2[PATHW], *old, *who, *p, w[PATHW], u[PATHW], hex[72];
-    int i, kb, r;
+    int i, kb, r, copied, st[4];
     field(plan_st[k], "name", name, 256);
     if (!plan_path(k, file)) return fail(name, "could not be fetched", 0);
     field(plan_st[k], "version", ver, 256);
@@ -1245,11 +1273,21 @@ static int install_one(int k) {
         if (r == 4) return fail(name, "a file's SHA-256 is not what +FILES says: the package is damaged", 0);
         return fail(name, "could not be unpacked", r == 3 ? ": cannot write under the root" : 0);
     }
-    // ... and only then over PATH
+    // ... and only then over PATH, but a file of /etc changed since
+    copied = (p = installed(name)) && field(p, "installed-by", v, LINEW);
+    old = slurp(db(path, name, "files"), 0);
     i = 0;
     while (i < f_n) {
         at(path, f_path[i]);
         ustpcpy(ustpcpy(path2, path), ".pkgnew");
+        if (!force && ustarts(f_path[i], "/etc/") && exists(path) && !as_installed(old, f_path[i], path) &&
+            sha_file(path, hex) >= 0 && ustrcmp(hex, f_sha[i])) {
+            if (!progress) uprintf("%s: kept %s: changed since it was installed\n", me, f_path[i]);
+            uunlink(path2);
+            ++i;
+            continue;
+        }
+        if (ustat(path2, st) >= 0 && st[2]) uchmod(path2, 493);       // a program: 0755
         uunlink(path);
         if (urename(path2, path) < 0) return fail(name, "cannot put in place ", f_path[i]);
         ++i;
@@ -1259,8 +1297,7 @@ static int install_one(int k) {
     // so a link that cannot be made leaves what was there
     if (make_links(name) < 0) return 0 - 1;
     // what an older version had that this one has not
-    old = slurp(db(path, name, "files"), 0);
-    if (old) { drop_stale(old); free(old); }
+    if (old) { if (!copied) drop_stale(old); free(old); }
     // its menu lines: an older version's out, these in
     old = slurp(db(path, name, "apps"), 0);
     if (old || m_apps[0]) apps_update(old, m_apps);

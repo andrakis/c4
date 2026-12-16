@@ -142,7 +142,7 @@ static int wrap(int x, int y, int w, int maxl, char *s, int rgb) {
 }
 
 // ---- what install --probe says ----
-static int p_word, p_lm, p_hv, p_guest, p_cd, probed;
+static int p_word, p_lm, p_hv, p_guest, p_cd, p_pkgs, probed;
 static int nd;
 static char d_name[MAXD * 8], d_sys[MAXD * 16], d_model[MAXD * 72], d_date[MAXD * 16];
 static int d_sect[MAXD], d_ro[MAXD], d_busy[MAXD], d_store[MAXD], d_parts[MAXD], d_conf[MAXD];
@@ -265,7 +265,9 @@ static struct ui_drop dsize, dwait, dswap;
 static char row_right[MAXC * 12];
 
 static int up_mode() { return ch_mode == M_UPGRADE; }
-static int fixed(int c) { return is_yes(c_required[c]) || (up_mode() && c_had[c]); }
+// (what the disk has can be taken off it only with the CD's packages)
+static int fixed(int c) { return is_yes(c_required[c]) || (up_mode() && c_had[c] && !p_pkgs); }
+static int going(int c) { return up_mode() && c_shown[c] && c_had[c] && !c_on[c]; }
 static int kb_chosen() { int c, kb; kb = 0; c = 0; while (c < ncomp) { if (c_shown[c] && c_on[c]) kb = kb + c_kb[c]; ++c; } return kb; }
 // does group heading row R hold component C
 static int under(int r, int c) {
@@ -466,6 +468,11 @@ static int write_answers() {
     o = ustpcpy(o, "\ncomponents=");
     first = 1;
     c = 0; while (c < ncomp) { if (c_shown[c] && c_on[c]) { if (!first) { *o = ' '; ++o; } o = ustpcpy(o, c_name[c]); first = 0; } ++c; }
+    if (up_mode()) {
+        o = ustpcpy(o, "\nremove=");
+        first = 1;
+        c = 0; while (c < ncomp) { if (going(c)) { if (!first) { *o = ' '; ++o; } o = ustpcpy(o, c_name[c]); first = 0; } ++c; }
+    }
     o = ustpcpy(o, "\nservices=");
     first = 1;
     c = 0; while (c < ncomp) { if (c_svc[c] && c_on[c]) { if (!first) { *o = ' '; ++o; } o = ustpcpy(o, c_service[c]); first = 0; } ++c; }
@@ -511,6 +518,7 @@ static void probe_line(char *pl) {
     else if (!ustrncmp(pl, "@hv ", 4)) p_hv = uatoi(pl + 4);
     else if (!ustrncmp(pl, "@guest ", 7)) p_guest = uatoi(pl + 7);
     else if (!ustrncmp(pl, "@cd ", 4)) p_cd = uatoi(pl + 4);
+    else if (!ustrncmp(pl, "@pkgs ", 6)) p_pkgs = uatoi(pl + 6);
     else if (!ustrncmp(pl, "@step ", 6)) cpy(wait_note, after(pl, 2), LN);
     else if (!ustrncmp(pl, "@disk ", 6) && nd < MAXD) {
         // @disk NAME SECTORS FLAGS SYSTEM MODEL...
@@ -846,7 +854,7 @@ static void page_comps(int x, int y, int w, int h) {
             d_text(ix + 18, ry + 3, fg, F_SANS, rlabel[r]);
             if (rkind[r] == RK_COMP) {
                 o = row_right + c * 12;
-                if (up_mode() && c_had[c]) ustpcpy(o, "installed"); else { *kbs(o, c_kb[c]) = 0; }
+                if (up_mode() && c_had[c]) ustpcpy(o, c_on[c] ? "installed" : "removed"); else { *kbs(o, c_kb[c]) = 0; }
                 d_text(x + w - 26 - ui_len(o) * CHW, ry + 3, fg, F_SANS, o);
             }
         }
@@ -961,6 +969,12 @@ static void page_confirm(int x, int y, int w, int h, int foc) {
     d_text(x, ry, C_DARK, F_BOLD, "Components:");
     o = list_of(msg, 0, 200); o = ustpcpy(o, ": "); o = kbs(o, kb_chosen()); *o = 0;
     ry = ry + LINE * wrap(lx, ry, w - 110, 3, msg, C_DARK) + 3;
+    n = 0; r = 0; o = msg;
+    while (r < ncomp) {
+        if (going(r)) { if (n) o = ustpcpy(o, ", "); if (n < 8) o = ustpcpy(o, c_summary[r]); else if (n == 8) o = ustpcpy(o, "and more"); ++n; }
+        ++r;
+    }
+    if (n) { d_text(x, ry, C_RED, F_BOLD, "Removed:"); ry = ry + LINE * wrap(lx, ry, w - 110, 2, msg, C_RED) + 3; }
     d_text(x, ry, C_DARK, F_BOLD, "On at boot:");
     list_of(msg, 1, 200);
     d_text(lx, ry, C_DARK, F_SANS, msg); ry = ry + 18;
@@ -1435,7 +1449,7 @@ int installer_start(int up, int dry_run, char *keys) {
     gname[8] = "games-text"; gtitle[8] = "Text";
     // what there was before, from the start
     ch_disk = 0 - 1; built_c = 0 - 1; built_v = 0 - 1; ch_swap = 0 - 1; ch_host[0] = 0; ch_eject = 1;
-    p_word = 0; p_lm = 0; p_hv = 0; p_guest = 0; p_cd = 0; probed = 0; perr[0] = 0; nd = 0;
+    p_word = 0; p_lm = 0; p_hv = 0; p_guest = 0; p_cd = 0; p_pkgs = 0; probed = 0; perr[0] = 0; nd = 0;
     page = PG_PROBE; job = J_NONE; failed = 0; msg[0] = 0;
     lists_ok = load_lists();
     if (!lists_ok) { page = PG_WELCOME; out("no lists: ", "/usr/share/install"); }

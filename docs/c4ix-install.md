@@ -212,7 +212,13 @@ not have are added. A disk installed before C4IX kept modes has `/root` and
 anything kept whose mode is still the default. The components are the disk's (its
 `/etc/install.conf`; every one, on a disk installed before there was a
 choice), and an upgrade with answers adds the ones they name: nothing
-left out before comes back unasked. Nothing on the disk is
+left out before comes back unasked. In setup and Install C4IX, what the
+disk has is ticked, and unticking it takes it off the disk (`remove=` in
+the answers): its package's files, its data's, its line in `/etc/rc`, and
+nothing of yours. That needs the CD's packages. A disk whose system was
+copied there, not installed from packages, gets the packages' records, and
+no file goes for being in the old ones. A file under `/etc` that was
+changed (an account added to `/etc/passwd`) is kept. Nothing else on the disk is
 deleted, so whatever the system does not ship stays as it was -- the
 games' settings and saved games (in `/home`: `/home/duke3d/duke3d.cfg`),
 the desktop's settings (`/etc/desktop.cfg`, `notepad.cfg`, `ide.cfg`,
@@ -247,7 +253,22 @@ The ISO's boot disk is compressed (docs/c4pc.md, "The boot disk,
 compressed"): c4pc inflates each file as install reads it, so what lands
 on the disk is the system's files as they are.
 
-install copies `/` as it is, every directory but `/proc` (the kernel's),
+**From the CD's packages.** The components are the CD's packages
+(`/pkgs`, docs/c4ix-packages.md), where the CD has one for each: install
+runs `pkg -R` on the new disk, which checks the index's signature and
+every file's SHA-256, and leaves `pkg`'s own records. A game's shareware
+data is a package of its own and comes with the game. Then install copies
+what the running system has and no package does, and the person's files
+(`/home`, `/root`, the accounts, `/etc/rc`, the hostname) over the
+packages'. The sizes the installers show are the index's, so they need not
+wait for the boot to finish unpacking.
+
+A hypervisor's guest has no CD, and `install --copy` (or `source=copy` in
+the answers) asks for none of this: then every file is copied from the
+running system, as follows, and the records are install's own
+(`installed-by: install`).
+
+Copying, install takes `/` as it is, every directory but `/proc` (the kernel's),
 `/tmp` and `/mnt` (made empty on the disk): `/bin`, `/lib`, `/usr` (the
 root archive's sources, headers and libraries, unpacked), `/etc`, `/var`,
 `/home` and the rest. Each file and directory has the mode, owner, group

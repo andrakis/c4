@@ -135,7 +135,7 @@ static int has_word(char *list, char *w) {
 static int is_yes(char *s) { return s && s[0] == 'y'; }
 
 // ---- what install --probe says ----
-static int p_word, p_lm, p_hv, p_guest, p_cd, probed;
+static int p_word, p_lm, p_hv, p_guest, p_cd, p_pkgs, probed;
 static int nd;
 static char d_name[MAXD * 8], d_sys[MAXD * 16], d_model[MAXD * 72], d_date[MAXD * 16];
 static int d_sect[MAXD], d_ro[MAXD], d_busy[MAXD], d_store[MAXD], d_parts[MAXD], d_conf[MAXD];
@@ -342,6 +342,7 @@ static int probe() {
         else if (!ustrncmp(plines, "@hv ", 4)) p_hv = uatoi(plines + 4);
         else if (!ustrncmp(plines, "@guest ", 7)) p_guest = uatoi(plines + 7);
         else if (!ustrncmp(plines, "@cd ", 4)) p_cd = uatoi(plines + 4);
+        else if (!ustrncmp(plines, "@pkgs ", 6)) p_pkgs = uatoi(plines + 6);
         // the boot still unpacking the system's files: probe waits for them
         else if (!ustrncmp(plines, "@step ", 6)) { at(4, 5, after(plines, 2), A_WIN); tui_flush(); }
         else if (!ustrncmp(plines, "@disk ", 6) && nd < MAXD) {
@@ -574,6 +575,9 @@ static void row_set(int r, char *label, int level, int state, int flags, char *r
     row_comp[r] = 0 - 1; row_svc[r] = 0 - 1; row_desc[r] = desc;
 }
 // the rows: headings, the components under them, a server's "on at boot"
+// an upgrade: is component C on the disk, and to be taken off it
+static int had_it(int c) { return ch_mode == M_UPGRADE && (!d_conf[ch_disk] || has_word(d_comps + ch_disk * 1024, c_name[c])); }
+static int going(int c) { return c_row[c] >= 0 && had_it(c) && !on(c); }
 static void build_comps() {
     int g, c, r, any, games, sub, st, up;
     char *had;
@@ -604,8 +608,9 @@ static void build_comps() {
                     row_set(r, c_summary[c], sub ? 2 : 1, st, 0, c_size + c * 12, c_desc[c]);
                     row_comp[r] = c; c_row[c] = r;
                     if (is_yes(c_required[c])) dim(cl_c, r, 1);
-                    // on an upgrade what the disk has stays: it is updated
-                    if (up && st) { dim(cl_c, r, 1); tui_cl_put(cl_c, TUI_CL_RIGHT, r, (int)"installed"); }
+                    // on an upgrade what the disk has is updated; it can be
+                    // unticked, and taken off, with the CD's packages
+                    if (up && st) { if (!p_pkgs) dim(cl_c, r, 1); tui_cl_put(cl_c, TUI_CL_RIGHT, r, (int)"installed"); }
                     ++r;
                     if (c_service[c][0] && !up && r < MAXROW) {
                         row_set(r, "on at boot", sub ? 3 : 2, 0, 0, 0, "Started at every boot, by /etc/rc. Without it the server is there but off: its own command turns it on (sshd on, c4exporter on, ftpserver, httpd).");
@@ -692,7 +697,7 @@ static int screen_comps() {
         *o = 0;
         sx = SW - 3 - ustrlen(tmp);
         at(sx, SH - 1, tmp, A_HEAD);
-        if (ch_mode == M_UPGRADE) at(2, SH - 1, " installed: kept and updated ", A_HEAD);
+        if (ch_mode == M_UPGRADE) at(2, SH - 1, p_pkgs ? " installed: updated; unticked: removed " : " installed: kept and updated ", A_HEAD);
         tui_flush();
         k = tui_key();
         if (k == TUI_ESC) return GO_BACK;
@@ -879,6 +884,11 @@ static int write_answers(int fsize) {
     o = ustpcpy(o, "\ncomponents=");
     first = 1;
     c = 0; while (c < ncomp) { if (on(c)) { if (!first) { *o = ' '; ++o; } o = ustpcpy(o, c_name[c]); first = 0; } ++c; }
+    if (ch_mode == M_UPGRADE) {
+        o = ustpcpy(o, "\nremove=");
+        first = 1;
+        c = 0; while (c < ncomp) { if (going(c)) { if (!first) { *o = ' '; ++o; } o = ustpcpy(o, c_name[c]); first = 0; } ++c; }
+    }
     o = ustpcpy(o, "\nservices=");
     first = 1;
     c = 0; while (c < ncomp) { if (svc_on(c) && on(c)) { if (!first) { *o = ' '; ++o; } o = ustpcpy(o, c_service[c]); first = 0; } ++c; }
@@ -994,6 +1004,10 @@ static int screen_summary() {
         at(17, y, msg, A_WIN); ++y;
         at(3, y, "Components:", A_HEAD); o = list_of(msg, 0, 300); o = ustpcpy(o, ": "); o = kbs(o, kb_chosen()); *o = 0;
         wrap(17, y, 58, 3, msg, A_WIN); y = y + 3;
+        o = msg; n = 0; r = 0;
+        while (r < ncomp) { if (going(r)) { if (n) o = ustpcpy(o, ", "); if (n < 5) o = ustpcpy(o, c_summary[r]); else if (n == 5) o = ustpcpy(o, "and more"); ++n; } ++r; }
+        *o = 0;
+        if (n) { at(3, y, "Removed:", A_WARN); wrap(17, y, 58, 2, msg, A_WARN); y = y + 2; }
         at(3, y, "On at boot:", A_HEAD); list_of(msg, 1, 200); wrap(17, y, 58, 1, msg, A_WIN); ++y;
         if (!p_guest) {
             at(3, y, "GRUB menu:", A_HEAD);

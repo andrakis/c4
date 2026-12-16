@@ -8,7 +8,7 @@
 # memory another program fills: its pages go out, and the children run. One
 # whose memory is in pieces between files in /tmp: fork fails, ENOMEM, with
 # nothing leaked and the parent going on; and there Busybox's hush, which
-# forks for a ( ), says so and the machine goes on. Until 2026-12-17 the
+# forks for a ( ), runs it or says it cannot, and goes on. Until 2026-12-17 the
 # children were made in both, their code a frame a page, and were killed at
 # the first instruction across a page's end.
 #
@@ -56,8 +56,10 @@ run () {
     done < <(part $o $p)
     [ $n = $([ $p = evict ] && echo 3 || echo 7) ] || bad "$bits bits: forkrun $p passed $n checks: $(part $o $p | tail -2 | tr '\n' '|')"
   done
-  part $o hush | grep -qi "fork" && ! part $o hush | grep -q "killed" && ok "$bits bits: hush there: $(part $o hush | grep -i fork | head -1)" ||
-    bad "$bits bits: hush there: $(part $o hush | head -3 | tr '\n' '|')"
+  # (whether there is a run for hush's code depends on what else has just ended)
+  l=$(part $o hush | grep -x "sub\|hush: fork: .*")
+  [ -n "$l" ] && part $o hush | grep -qx "hush goes on" && ! part $o hush | grep -q "killed" && ok "$bits bits: hush there: $l, and it goes on" ||
+    bad "$bits bits: hush there: $(part $o hush | head -4 | tr '\n' '|')"
   part $o sh | grep -qx "sh goes on" && ok "$bits bits: the shell goes on" || bad "$bits bits: the shell: $(part $o sh | head -3 | tr '\n' '|')"
   [ "$(part $o after | tr '\n' '|')" = "sub|hush goes on|" ] && ok "$bits bits: the files gone, hush's ( ) runs" || bad "$bits bits: hush afterwards: $(part $o after | head -3 | tr '\n' '|')"
   grep -a "page fault" $o | head -2

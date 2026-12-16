@@ -288,8 +288,9 @@ one had are removed, where they are still as they were installed.
 
 **What is yours** stays through an install or an upgrade:
 - **The records** are in `/usr/lib/pkg/records`. Until 2026-12-16 they were
-  in `/var/lib/pkg`, which C4IX hides at every boot: it makes `/var` in the
-  RAM, in front of the disk's, so an installed system forgot its packages.
+  in `/var/lib/pkg`, which C4IX hid at every boot: until 2026-12-17 it made
+  all of `/var` in the RAM, in front of the disk's, so an installed system
+  forgot its packages.
   pkg moves them, from there or from `/etc/pkg/records`, the first time
   root runs it. (A disk installed before then and booted from itself cannot
   see its old ones: a new CD's installer can, and moves them.)

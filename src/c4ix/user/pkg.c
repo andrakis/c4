@@ -62,7 +62,7 @@
 // or upgrade (a file .modes beside the records says it was), and whenever
 // asked: pkg repair.
 //
-// The records were in /var/lib/pkg until then. C4IX makes /var in the RAM
+// The records were in /var/lib/pkg until then. C4IX made /var in the RAM
 // at every boot, before the disk is /, and it hides the disk's: an
 // installed system forgot its packages when it was restarted. They are
 // moved from there, and from /etc/pkg/records (where the Pi kept them), the

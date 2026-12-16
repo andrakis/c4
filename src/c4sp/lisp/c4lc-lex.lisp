@@ -865,6 +865,29 @@
 	(if lex:ff (list 'FNumF (lex:fpbits32 lex:fds lex:fe10) line)
 	(list 'FNumD (lex:fpbits64 lex:fds lex:fe10) line))))
 
+;; Preprocessing numbers (C 6.4.8, c4lc-design 14.22), in preprocessor
+;; mode. A digit (or . and a digit) takes every letter, digit, _ and .
+;; after it, and a sign after e E p P, into ONE token, number or not:
+;; 3des_tab is one, so ## pastes it whole and no macro is looked for in
+;; it. Only a spelling that goes on past the number the scanners read
+;; becomes a PpNum, its value that spelling; every real number keeps its
+;; own kind and value. 0xe+1 is such a spelling by C's rule, and an error
+;; in gcc; here it stays 0xe + 1, as it always was. c4fc's T-NUM is the
+;; same.
+;; the end of the token that starts at I, its number ending at E
+(define lex:ppnum (lambda (i e)
+	(if (if lex:pp (lex:ppnumc? (lex:peek e)) false) (lex:ppend (+ i 1)) e)))
+(define lex:ppnumc? (lambda (c) (if (= c 46) true (lex:ident? c))))
+(define lex:ppexp? (lambda (c)
+	(if (if (= c 101) true (= c 69)) true (if (= c 112) true (= c 80)))))
+(define lex:ppend (lambda (k)
+	(begin
+		(define c (lex:peek k))
+		(if (lex:ppnumc? c) (next lex:ppend (+ k 1))
+		(if (if (if (= c 43) true (= c 45)) (lex:ppexp? (lex:peek (- k 1))) false)
+			(next lex:ppend (+ k 1))
+		k)))))
+
 ;; ---- main loop ----
 
 (define lex:go (lambda (i line acc)
@@ -946,19 +969,24 @@
 		(if (lex:fpstart? i c)
 			(begin
 				(define fend (lex:fpscan i))
-				(next lex:go fend line (lex:emit (lex:fptoken line) (lex:text i fend) acc)))
+				(define fpe (lex:ppnum i fend))
+				(next lex:go fpe line (lex:emit
+					(if (> fpe fend) (list 'PpNum (lex:text i fpe) line) (lex:fptoken line))
+					(lex:text i fpe) acc)))
 		(if (lex:digit? c)
 			(begin
 				(define e0 (lex:number i c))
 				(define e (lex:suffix e0 0 0))
 				(define wide (lex:wide? i c e0))
-				(next lex:go e line
+				(define pe (lex:ppnum i e))
+				(next lex:go pe line
 					(lex:emit
+						(if (> pe e) (list 'PpNum (lex:text i pe) line)
 						(if lex:cnums (lex:ctok wide (!= c 48) line)
 						(if wide
 							(list (if (= lex:sfx 0) 'NumLL 'NumULL) (list lex:wlo lex:whi) line)
 						(list (if (= lex:sfx 0) 'Num (if (= lex:sfx 1) 'NumU 'NumUL))
-							lex:val line))) (lex:text i e) acc)))
+							lex:val line)))) (lex:text i pe) acc)))
 		(if (= c 47)
 			(if (= (lex:peek j) 47)
 				(begin (set! lex:white true) (next lex:go (lex:skipline (+ j 1)) line acc))

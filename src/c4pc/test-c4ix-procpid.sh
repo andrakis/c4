@@ -6,7 +6,8 @@
 # ls /proc lists the processes by number; /proc/self is the caller (Busybox's
 # readlink); Busybox's ps shows the shell; a spin started in the background
 # is found by pgrep and pidof, and pkill ends it; /proc/self/fd lists 0, 1
-# and 2; /proc/N/status names the shell.
+# and 2; /proc/N/status names the shell. /proc/cpuinfo's and status's lines
+# have tabs after their names, as Linux's do, and no backspace (c4lc's \t).
 set -u
 IMAGES=${PROC_IMAGES:-src/c4bb/images}
 D64=.c4pc/disk64
@@ -21,7 +22,7 @@ run () {
   printf '%s\n' 'echo == ls' 'ls /proc' 'echo == self' 'busybox readlink /proc/self' 'echo == ps' 'busybox ps' \
     'spin 100000 > /dev/null &' 'echo == pgrep' 'busybox pgrep spin' 'echo == pidof' 'busybox pidof spin' \
     'busybox pkill spin' 'wait' 'echo == after' 'busybox pgrep spin || echo no-spin-left' \
-    'echo == fd' 'ls /proc/self/fd' 'echo == status' 'busybox grep Name /proc/self/status' 'echo == end' 'exit' > $W/in$bits.txt
+    'echo == fd' 'ls /proc/self/fd' 'echo == status' 'busybox grep Name /proc/self/status' 'echo == cpuinfo' 'cat /proc/cpuinfo' 'echo == end' 'exit' > $W/in$bits.txt
   if [ $bits = 32 ]; then
     timeout 600 ./c4pc-host --mmu -m 64 -d $IMAGES/disk $IMAGES/c4ix32.c4r < $W/in$bits.txt > $o 2>&1
   else
@@ -34,7 +35,11 @@ run () {
   pg=$(section $o pgrep pidof | grep -E '^[0-9]+$' | head -1); pd=$(section $o pidof after | grep -E '^[0-9]+' | head -1)
   [ -n "$pg" ] && [ "$pg" = "$pd" ] && grep -qx no-spin-left $o && ok "$b pgrep and pidof find spin ($pg), pkill ends it" || bad "$b pgrep $pg, pidof $pd, after: $(section $o after fd | tr '\n' ' ')"
   [ "$(section $o fd status | tr '\n' ' ')" = "0@ 1@ 2@ " ] && ok "$b /proc/self/fd: 0, 1 and 2, links" || bad "$b /proc/self/fd: $(section $o fd status | tr '\n' ' ')"
-  section $o status end | grep -qE '^Name:[[:space:]]+(c4ix-)?(grep|busybox)' && ok "$b /proc/self/status: its name" || bad "$b status: $(section $o status end)"
+  section $o status cpuinfo | grep -qE '^Name:[[:space:]]+(c4ix-)?(grep|busybox)' && ok "$b /proc/self/status: its name" || bad "$b status: $(section $o status cpuinfo)"
+  section $o status cpuinfo | grep -q $'^Name:\t[^\t]' && section $o cpuinfo end | grep -qx $'processor\t: 0' \
+    && section $o cpuinfo end | grep -q $'^model name\t: c4m' && section $o cpuinfo end | grep -q $'^flags\t\t:' \
+    && ! section $o status end | grep -q $'\b' && ok "$b cpuinfo and status: tabs after the names, no backspace" \
+    || bad "$b cpuinfo: $(section $o cpuinfo end | head -5 | cat -A | tr '\n' '|')"
 }
 
 rm -rf $W && mkdir -p $W

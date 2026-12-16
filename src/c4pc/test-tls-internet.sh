@@ -17,7 +17,8 @@ HUB=https://github.com/andrakis/c4/raw/master/README.md
 fail=0
 ok () { echo "  ok    $*"; }
 bad () { echo "  FAIL  $*"; fail=1; }
-for t in curl python3 qemu-system-x86_64; do
+. $HERE/ports.sh
+for t in curl python3 qemu-system-x86_64 ss; do
   command -v $t > /dev/null || { echo "test-tls-internet: no $t (QEMU: . ~/opt/pctools/env.sh)"; exit 1; }
 done
 rm -rf $W; mkdir -p $W
@@ -37,21 +38,33 @@ expect () {    # expect RUN NAME STATUS TEXT
   [ "$st" = "$3" ] && part $1 $2 | grep -qF -- "$4" && ok "$1: $2: status $3, '$4'" ||
     bad "$1: $2: status '$st', not $3 with '$4': $(part $1 $2 | tail -3 | tr '\n' ' ')"
 }
-UDP=$((20000 + RANDOM % 20000))
+cable () {     # cable UDP: the QEMU with no machine, its end of the cable UDP + 1
+  exec qemu-system-x86_64 -M none -nodefaults -display none \
+    -netdev user,id=u,net=10.4.0.0/24,host=10.4.0.254,dns=10.4.0.3,dhcpstart=10.4.0.100 \
+    -netdev dgram,id=c,local.type=inet,local.host=127.0.0.1,local.port=$(($1 + 1)),remote.type=inet,remote.host=127.0.0.1,remote.port=$1 \
+    -netdev hubport,id=h0,hubid=0,netdev=u -netdev hubport,id=h1,hubid=0,netdev=c > $W/qemu$bits.log 2>&1
+}
 for bits in ${TLS_BITS:-32 64}; do
   if [ $bits = 32 ]; then run=./c4pc-host k=$IMAGES/c4ix32.c4r base=$IMAGES/disk
   else run=./c4pc-host64w k=.c4pc/disk64/c4ix.c4r base=.c4pc/disk64; fi
-  r=m$bits
+  r=m$bits; : > $W/$r.raw
   echo "  ---   C4IX at $bits bits"
-  qemu-system-x86_64 -M none -nodefaults -display none \
-    -netdev user,id=u,net=10.4.0.0/24,host=10.4.0.254,dns=10.4.0.3,dhcpstart=10.4.0.100 \
-    -netdev dgram,id=c,local.type=inet,local.host=127.0.0.1,local.port=$((UDP + 1)),remote.type=inet,remote.host=127.0.0.1,remote.port=$UDP \
-    -netdev hubport,id=h0,hubid=0,netdev=u -netdev hubport,id=h1,hubid=0,netdev=c > $W/qemu$bits.log 2>&1 &
-  q=$!
-  timeout -k 30 900 $run -s --mmu -hz 200 -m 64 --net udp:$UDP:$((UDP + 1)) --net-id 1 -d $base $k < $W/in.txt > $W/$r.raw 2> $W/$r.err
-  st=$?
-  kill $q 2> /dev/null; wait $q 2> /dev/null
-  UDP=$((UDP + 10))
+  # the cable's two UDP ports: again on two others where another test got one
+  # of them first (ports.sh)
+  for try in $(seq $PORT_TRIES); do
+    st=1
+    udp=$(free_ports udp 2) || break
+    cable $udp & q=$!
+    if has_port udp $((udp + 1)) $q; then
+      timeout -k 30 900 $run -s --mmu -hz 200 -m 64 --net udp:$udp:$((udp + 1)) --net-id 1 -d $base $k < $W/in.txt > $W/$r.raw 2> $W/$r.err
+      st=$?
+    else
+      echo "QEMU did not get port $((udp + 1)), or that port is taken: $(head -1 $W/qemu$bits.log)" > $W/$r.err
+    fi
+    kill $q 2> /dev/null; wait $q 2> /dev/null
+    [ $st = 0 ] || ! grep -q "or that port is taken" $W/$r.err || continue
+    break
+  done
   tr -d '\r' < $W/$r.raw > $W/$r.out
   [ $st = 0 ] && ok "$r: the session ends with status 0" || bad "$r: status $st"
   expect $r index 0 "$(crc $W/index)"

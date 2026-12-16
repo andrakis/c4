@@ -652,6 +652,7 @@ int          vfs_owns(struct vnode *vn);
 int          vfs_access(char *path, int want);
 int          vfs_procok(struct task *t);   // may the task see /proc/N's links of T (exe, cwd, fd/N: U3)
 int          vfs_walkerr();
+int          vfs_preaderr();   // why the last vfs_pread was -1: 12 no memory, 5 the disk or the host
 // a disk mounted with nosuid (SYS_MOUNT's args[2] 2): its setuid and setgid
 // bits do nothing at exec. 1 for FS's
 int          vfs_nosuid(struct e2fs *fs);
@@ -1674,6 +1675,7 @@ void mmu_letgo(struct task *t);        // ... T run again
 // run of N bytes when the heap has none (a program's image as the loader
 // reads it, a file's bytes)
 char *mmu_kalloc(int n);
+int mmu_mhigh(int n);
 // ... and N bytes the kernel keeps for good, which cannot move: as low as can
 // be had, programs' pages moved or put out from below if that lowers it
 char *mmu_klow(int n);

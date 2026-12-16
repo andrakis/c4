@@ -41,11 +41,9 @@ writes `FILES`. Its `samples/` (private keys), `tools/`, the T0 compiler and the
 out.
 
 **What c4lc made of it.** All 294 units of the library compile at 32 and at 64 bits. One of them
-needed a patch to run right (0004); the other patches are to the test programs. All four are in
-`third_party/bearssl/patches`:
-- **0001:** c4lc has no preprocessing numbers. In `STU(3des_tab_cbcenc)`, `##` gets the number
-  3 and a name, so test_speed's table didn't compile. The patch leaves 3DES's timings out; C4IX
-  offers no DES.
+needed a patch to run right (0004); the other patches are to the test programs. All three are in
+`third_party/bearssl/patches` (0001, which left 3DES's timings out of test_speed, went when c4lc got
+preprocessing numbers, `docs/c4lc-design.md` 14.22):
 - **0002:** test_crypto.c's vectors overflow c4lc's 256 KB data segment (`g:DMAX`) in one unit.
   `-D TC_PART=1`, `2` or `3` keeps a third of the tests each, so it builds as three programs,
   brtc1-brtc3.

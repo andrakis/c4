@@ -3933,6 +3933,11 @@ PHONY += test-c4ix-perm
 test-c4ix-fifo: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-fifo.sh
 PHONY += test-c4ix-fifo
+# the kernel task's death (test-c4ix-kdeath.sh, which test-c4pc runs too;
+# docs/c4ix-design.md): the machine halts, on one SIGTERM too, 32 and 64 bits
+test-c4ix-kdeath: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar c4sc-host c4sc-host32
+	bash $(C4PC_SRC)/test-c4ix-kdeath.sh
+PHONY += test-c4ix-kdeath
 # locks (test-c4ix-locks.sh, which test-c4pc runs too; docs/c4ix-files.md
 # F7): Busybox's flock, one holder and one in its way, 32 and 64 bits
 test-c4ix-locks: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar

@@ -30,10 +30,12 @@ printf 'ping -c 3 vm2\necho GET /bin/ HTTP/1.0 | nc vm2 80\necho a line over the
 pair () {
   local t=$1 ra=$3 rb=$4
   echo "  ---   $2"
-  timeout 60 $rb --net udp:7402:7401 --net-id 2 -m 64 -d $W/disk $K < $W/b.in > $W/$t-b.out 2> $W/$t-b.err &
+  # (-k: SIGTERM is C4IX's power button. A machine that does not shut down on
+  # it would hold these ports, and every other tree's run of this, for ever)
+  timeout -k 10 60 $rb --net udp:7402:7401 --net-id 2 -m 64 -d $W/disk $K < $W/b.in > $W/$t-b.out 2> $W/$t-b.err &
   local pb=$!
   sleep 4
-  timeout 50 $ra --net udp:7401:7402 --net-id 1 -m 64 -d $W/disk $K < $W/a.in > $W/$t-a.out 2> $W/$t-a.err
+  timeout -k 10 50 $ra --net udp:7401:7402 --net-id 1 -m 64 -d $W/disk $K < $W/a.in > $W/$t-a.out 2> $W/$t-a.err
   local sa=$?
   wait $pb; local sb=$?
   tr -d '\r' < $W/$t-a.out > $W/$t-a.lf; tr -d '\r' < $W/$t-b.out > $W/$t-b.lf

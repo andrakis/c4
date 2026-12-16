@@ -741,7 +741,12 @@ long long task_cycles(struct task *t) {
 void sched_retire(struct task *t) {
     if (t->state == TS_ZOMBIE) --sched_nzombies;
     else if (t != kernel_task && !t->cpuidle) --sched_nlive;
-    if (t == idle_task) idle_task = 0;   // shutdown: sched_pick must not fall back on it
+    // shutdown: sched_pick must not fall back on it, its memory freed. It
+    // did, once each CPU had its own (cpu_self->idle): with the kernel task
+    // dead too, the trap switched to the freed record and the machine spun
+    // there, its power button without effect (test-c4ix-kdeath)
+    if (t == idle_task) idle_task = 0;
+    if (t == cpu_self->idle) cpu_self->idle = 0;
     acct_fold(t);
     acct_gone_user = acct_gone_user + t->ucycles;
     acct_gone_kernel = acct_gone_kernel + t->kcycles;
@@ -1185,6 +1190,15 @@ void task_zombify(struct task *t, int code) {
     struct task *w;
     int was, ppid;
     if (t->state == TS_ZOMBIE) return;
+    // The kernel task waits for the last program's end, to shut the machine
+    // down (sched_run): without it nothing would, and the machine would run
+    // on with nothing in it, or spin. It ends only by a fault of its own,
+    // which has been said; the disks are left as they are, as a panic leaves
+    // them -- what is in memory is not to be trusted to them.
+    if (t == kernel_task) {
+        kputs("c4ix: panic: the kernel task has died\n");
+        exit(-1);
+    }
     was = t->state;
     ppid = (t->tflags & TF_THREAD) ? 0 : t->parent;
     // Said in the kernel log (dmesg): every task the boot made, and after
@@ -1237,9 +1251,14 @@ void task_zombify(struct task *t, int code) {
         if (w->state == TS_WAITING && w->wait_for == t->id && !w->wait_posix) {
             // into wait_result for a kernel caller in task_wait, and into
             // sv_a for a user task parked mid-syscall: the switch restores
-            // sv_a into the accumulator, where SYS_WAIT's result belongs
+            // sv_a into the accumulator, where SYS_WAIT's result belongs.
+            // Never a kernel task's: the cycle interrupt can have switched
+            // it out between any two instructions of task_wait's loop, with
+            // its accumulator in use. CODE there turned sched_yield's
+            // __c4_trap(2, 0) into (0, 0), "task 1 hit illegal opcode 0",
+            // or was loaded through, a segfault of native c4m.
             w->wait_result = code;
-            w->sv_a = code;
+            if (w->privs != PRIV_KERNEL) w->sv_a = code;
             task_state(w, TS_READY);
             sched_wake = 1;
             w->woke = 1;
@@ -1278,6 +1297,14 @@ static struct task *sched_pick(struct task *t) {
     if ((t->state == TS_RUNNING || t->state == TS_READY || sched_unblocked(t)) &&
         (t == idle || t->cpuidle || sched_mine(t))) return t;
     return idle ? idle : t;
+}
+
+// Where a kernel task was as it hit an illegal opcode: PC is the next word's
+static void sched_kwhere(int pc, int sp, int bp, int a) {
+    int k;
+    kprintf("c4ix: in the kernel, before pc 0x%08x: sp 0x%08x, bp 0x%08x, a 0x%08x; on the stack:", pc, sp, bp, a);
+    for (k = 0; k < 8; ++k) kprintf(" 0x%08x", ((int *)sp)[k]);
+    kprintf("\n");
 }
 
 // ---- the c4m backend: switching inside a trap handler ----
@@ -1554,6 +1581,8 @@ static void sched_trap(int interval, int trap, int param, int mode, int a, int b
             else
                 kprintf("c4ix: task %d hit illegal opcode %d\n",
                     sched_cur ? sched_cur->id : -1, param);
+            // the kernel's own: where, as there is nothing to run again
+            if (sched_cur && sched_cur->privs == PRIV_KERNEL) sched_kwhere(returnpc, sp, bp, a);
             task_exit(-1);
         }
     } else if (trap == C4IX_TRAP_OPV) {
@@ -2071,15 +2100,21 @@ int task_wait(struct task *t) {
     struct task *me;
     int code;
 
+    // The look at T and the start of the wait are one step, the cycle
+    // interrupt masked: T exiting between the two woke nobody, and the
+    // wait never ended (init's, so the machine never shut down: 2026-12-15)
+    sched_lock();
     if (t->state == TS_ZOMBIE) {
         code = t->exitcode;
         task_release(t);
+        sched_unlock();
         return code;
     }
     me = sched_cur;
     me->wait_for = t->id;
     me->wait_posix = 0;
     task_state(me, TS_WAITING);
+    sched_unlock();
     while (me->state == TS_WAITING) sched_yield();
     return me->wait_result;
 }

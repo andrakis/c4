@@ -1914,14 +1914,17 @@ static void sched_interrupt() {
         kputs("\nc4ix: interrupt (nothing running to cancel)\n");
         return;
     }
+    // Whoever typed it sees ^C, as at an ssh login; which task it was is
+    // for dmesg (until 2026-12-17 the console said it too)
+    con_intr_echo();
     // A C4KE program that installed a SIGINT handler gets to shut
     // itself down; that is the whole point of installing one.
     if (ck_has_handler(t, CK_SIGINT)) {
-        kprintf("\nc4ix: interrupt: SIGINT to task %d '%s'\n", t->id, t->name);
+        klog("c4ix: interrupt: SIGINT to task %d '%s'\n", t->id, t->name);
         ck_kill(t->id, CK_SIGINT);
         return;
     }
-    kprintf("\nc4ix: interrupt: cancelling task %d '%s'\n", t->id, t->name);
+    klog("c4ix: interrupt: cancelling task %d '%s'\n", t->id, t->name);
     t->killsig = CK_SIGINT;
     TF_SET(t, TF_SIG);
     task_zombify(t, C4IX_EXIT_INTERRUPTED);

@@ -1961,7 +1961,10 @@ hypervisor's guest's console reaches the control machine a line at a
 time (`vm1 NAME: ...`); on a PC c4pc starts that line, and its own
 messages, under VM 0's idle prompt, not after it (once a key is typed
 there, whole in the line being typed, as before). Ctrl-C
-cancels the foreground job and does nothing at an idle prompt;
+cancels the foreground job and does nothing at an idle prompt; the
+console shows it as `^C`, as an ssh login does, and `dmesg` says which
+task it was (`c4ix: interrupt: cancelling task 19 'cat'`; until
+2026-12-17 the console said that too);
 `jobs` lists background tasks and `kill [-SIG] %JOB|PID` ends one.
 
 At an ssh login (fd 0 and 1 a pty's slave) the shell edits the line

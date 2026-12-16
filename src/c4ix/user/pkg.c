@@ -44,6 +44,24 @@
 // removing a package whose +PKG names one (service: sshd) runs NAME off
 // first, so the boot script never names a program that is gone.
 //
+// A person's files stay (docs/c4ix-packages.md, "What is yours"):
+// - a file under /etc changed since it was installed, or there before its
+//   package was, is kept when the package is installed over it. Where the
+//   package's is new as well, that is put beside it, PATH.pkgnew.
+//   /etc/passwd with an account added is one. -f replaces it.
+// - what an older version had and the new one has not goes only as it was
+//   installed, and never from /etc, /home or /root.
+// - records install wrote when it copied a system onto a disk
+//   (installed-by: install) list all that was there, a person's files too:
+//   nothing goes for being in one, and remove refuses it without -f.
+// A pkg from before 2026-12-16 does none of this: it would put the first
+// /etc/passwd back and delete /etc/shadow. So the system's packages depend
+// on GUARD, which no repository has and this pkg takes as there: that one
+// refuses them. The package pkg-new brings this one to such a system, as
+// /usr/lib/pkg/pkg, where it runs on that system's libraries: so this file
+// calls nothing that libc4ix or libarc got after 2026-12-14 (uchmod,
+// uutime ...), or the loader would not start it there.
+//
 // A system whose / is not on a disk keeps nothing from one boot to the
 // next unless persist does (sync): pkg runs it, as sshd does.
 
@@ -55,6 +73,7 @@
 enum { PATHW = 512, LINEW = 1024, MAXREPO = 8, MAXPKG = 256, MAXIDX = 1024, CHUNK = 65536, SYS_STATFS = 251 };
 
 static char *me = "pkg";
+static char *guard = "pkg-new-first";      // what the system's packages depend on (above)
 static char root[PATHW];          // -R, "" for this system
 static char *repos[MAXREPO];      // --repo, else /etc/pkg.conf's
 static int nrepo;
@@ -995,6 +1014,7 @@ static int want(char *name, int top, int optional) {
     k = 0;
     while (name[k] && name[k] != ':') ++k;
     if (name[k] == ':') { ustrcpy(arch, name + k + 1); name[k] = 0; }
+    if (!ustrcmp(name, guard)) return 0;
     if (planned(name)) return 0;
     if (!top && have(name)) return 0;
     if ((k = find(name, arch)) < 0) {
@@ -1133,16 +1153,69 @@ static int owned_by_other(char *self, char **who) {
 }
 
 // the files of the old record OLD (an installed package's .files text) that NEW's table lacks, removed
+// (a record's line, its size SZ and SHA SHA): is PATH as it was installed?
+// Without a SHA-256 ("-") by its size
+static int as_was(char *path, int sz, char *sha) {
+    char hex[72];
+    int st[4];
+    if (!ustrcmp(sha, "-")) return ustat(path, st) >= 0 && st[1] == sz;
+    return sha_file(path, hex) == sz && !ustrcmp(hex, sha);
+}
+// U's line in the record OLD (a NAME.files, or 0): its size in SZ and its
+// SHA in SHA. 0 if it has none
+static int in_record(char *old, char *u, int *sz, char *sha) {
+    char w[PATHW], x[PATHW], *p;
+    p = old;
+    while (p && *p) {
+        if (word(&p, w, PATHW)) {
+            unesc(x, w, PATHW);
+            if (!ustrcmp(x, u)) {
+                word(&p, w, PATHW); *sz = uatoi(w);
+                word(&p, w, PATHW); w[71] = 0; ustrcpy(sha, w);
+                return 1;
+            }
+        }
+        p = next_line(p);
+    }
+    return 0;
+}
+// is U a link the package being installed makes (m_links)
+static int new_link(char *u) {
+    char w[PATHW], x[PATHW], *p;
+    p = m_links;
+    while (p && *p) {
+        if (word(&p, w, PATHW)) { unesc(x, w, PATHW); if (!ustrcmp(x, u)) return 1; }
+        p = next_line(p);
+    }
+    return 0;
+}
+// the files of OLD, the record of the version before, that this one has
+// not: gone, where they are as they were installed
 static void drop_stale(char *old) {
-    char *p, w[PATHW], u[PATHW], path[PATHW];
+    char *p, w[PATHW], u[PATHW], path[PATHW], sha[72];
+    int sz;
     p = old;
     while (*p) {
         if (word(&p, w, PATHW)) {
             unesc(u, w, PATHW);
-            if (f_find(u) < 0) uunlink(at(path, u));
+            word(&p, w, PATHW); sz = uatoi(w);
+            word(&p, w, PATHW); w[71] = 0; ustrcpy(sha, w);
+            if (f_find(u) < 0 && !new_link(u) && !ustarts(u, "/etc/") && !ustarts(u, "/home/") && !ustarts(u, "/root/") && exists(at(path, u))) {
+                if (as_was(path, sz, sha)) uunlink(path);
+                else if (!progress) uprintf("%s: kept %s: changed since it was installed, and no longer the package's\n", me, u);
+            }
         }
         p = next_line(p);
     }
+}
+// were NAME's files put here by install, copying (its record is install's)
+static int by_copy(char *name) {
+    char v[LINEW], *s;
+    int r;
+    if (!(s = installed(name))) return 0;
+    r = field(s, "installed-by", v, LINEW) && v[0];
+    free(s);
+    return r;
 }
 
 static int fits(int kb) {
@@ -1208,9 +1281,30 @@ static int make_links(char *name) {
     return 0;
 }
 
+// PATH, U under /etc, is a person's (changed since OLD's record of it, or
+// not in it) and is not what the package has, NEW's bytes, SHA: kept. NEW
+// stays beside it as PATH.pkgnew where the package's has changed too
+static int keep_etc(char *old, char *u, char *path, char *new, char *sha) {
+    char hex[72], was[72];
+    int sz, had;
+    if (force || !ustarts(u, "/etc/") || !exists(path)) return 0;
+    had = in_record(old, u, &sz, was);
+    // a line with no SHA-256 is install's copying's: the file as it was on
+    // the disk then, a person's changes in it. So it says nothing, but for
+    // pkg's own and the certificates, which nobody edits in place
+    if (had && !ustrcmp(was, "-") && !ustarts(u, "/etc/pkg") && !ustarts(u, "/etc/ssl/")) had = 0;
+    if (had && as_was(path, sz, was)) return 0;
+    if (sha_file(path, hex) >= 0 && !ustrcmp(hex, sha)) return 0;
+    if (had && !ustrcmp(was, sha)) {
+        uunlink(new);
+        if (!progress) uprintf("%s: kept %s: changed since it was installed\n", me, u);
+    } else if (!progress) uprintf("%s: kept %s: changed here; the package's own is %s.pkgnew\n", me, u, u);
+    return 1;
+}
+
 static int install_one(int k) {
     char file[PATHW], name[256], ver[256], arch[16], v[LINEW], path[PATHW], path2[PATHW], *old, *who, *p, w[PATHW], u[PATHW], hex[72];
-    int i, kb, r;
+    int i, kb, r, copied;
     field(plan_st[k], "name", name, 256);
     if (!plan_path(k, file)) return fail(name, "could not be fetched", 0);
     field(plan_st[k], "version", ver, 256);
@@ -1245,11 +1339,14 @@ static int install_one(int k) {
         if (r == 4) return fail(name, "a file's SHA-256 is not what +FILES says: the package is damaged", 0);
         return fail(name, "could not be unpacked", r == 3 ? ": cannot write under the root" : 0);
     }
-    // ... and only then over PATH
+    // ... and only then over PATH, but a person's under /etc
+    copied = by_copy(name);
+    old = slurp(db(path, name, "files"), 0);
     i = 0;
     while (i < f_n) {
         at(path, f_path[i]);
         ustpcpy(ustpcpy(path2, path), ".pkgnew");
+        if (keep_etc(old, f_path[i], path, path2, f_sha[i])) { ++i; continue; }
         uunlink(path);
         if (urename(path2, path) < 0) return fail(name, "cannot put in place ", f_path[i]);
         ++i;
@@ -1259,8 +1356,7 @@ static int install_one(int k) {
     // so a link that cannot be made leaves what was there
     if (make_links(name) < 0) return 0 - 1;
     // what an older version had that this one has not
-    old = slurp(db(path, name, "files"), 0);
-    if (old) { drop_stale(old); free(old); }
+    if (old) { if (!copied) drop_stale(old); free(old); }
     // its menu lines: an older version's out, these in
     old = slurp(db(path, name, "apps"), 0);
     if (old || m_apps[0]) apps_update(old, m_apps);
@@ -1341,6 +1437,8 @@ static int remove_one(char *name) {
     char *names[MAXPKG], *s, *p, v[LINEW], path[PATHW], w[PATHW], u[PATHW], hex[72], *av[3], *q;
     int n, k, kept, sz;
     if (!(s = installed(name))) return fail(name, "is not installed", 0);
+    if (!force && by_copy(name))
+        return fail(name, "was copied here by install, whose list of its files can have yours in it: pkg install it first, then remove it", " (-f removes every file listed)");
     // nothing installed depends on it: on its name, or on one it provides
     // (zork depends on frotz, which frotz-32 provides)
     field(s, "provides", u, PATHW);

@@ -180,7 +180,8 @@ static void load_dir(drive *d, const char *dir, const char *rel) {
   while ((e = readdir(dp))) {
     if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
     char p[4096], key[4096];
-    snprintf(p, sizeof p, "%s/%s", base, e->d_name);
+    /* a path too long for the system (PATH_MAX) is left out, as stat would */
+    if (snprintf(p, sizeof p, "%s/%s", base, e->d_name) >= (int)sizeof p) continue;
     snprintf(key, sizeof key, "%s%s%s", rel, rel[0] ? "/" : "", e->d_name);
     struct stat st;
     if (stat(p, &st)) continue;

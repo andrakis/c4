@@ -3514,6 +3514,10 @@ test-pkg: c4ix-pkgs c4pc-host c4pc-host64w .c4pc/bin/c4ix-pkg.c4r .c4pc/disk.tar
 	bash $(C4PC_SRC)/test-pkg.sh all
 # ... and from an HTTP repository (src/c4pc/test-pkg-net.sh): update, install
 # and upgrade over a QEMU user network from python3's http.server here
+# ... an upgrade of the system's base keeps what is a person's, by this pkg
+# and, refused, by the one before the guard (src/c4pc/test-pkg-keep.sh)
+test-pkg-keep: c4ix-pkgs c4pc-host .c4pc/bin/c4ix-pkg.c4r
+	bash $(C4PC_SRC)/test-pkg-keep.sh
 test-pkg-net: c4ix-pkgs c4pc-host .c4pc/bin/c4ix-pkg.c4r
 	bash $(C4PC_SRC)/test-pkg-net.sh
 # The LAN repository (docs/c4ix-packages.md): .c4pc/pkgs copied whole to
@@ -3545,7 +3549,7 @@ pkg-publish: c4ix-pkgs
 	rsync -a -e 'ssh -i $(PKG_SSH) -o IdentitiesOnly=yes' .c4pc/pkgs-public/INDEX.sig .c4pc/pkgs-public/INDEX $(DEST)
 	rsync -a -e 'ssh -i $(PKG_SSH) -o IdentitiesOnly=yes' --delete .c4pc/pkgs-public/ $(DEST)
 	@echo "pkg-publish: $(DEST) has $$(grep -c '^name: ' .c4pc/pkgs-public/INDEX) packages"
-.PHONY: c4ix-pkgs test-pkgs-build test-pkg test-pkg-net pkg-repo pkg-publish
+.PHONY: c4ix-pkgs test-pkgs-build test-pkg test-pkg-keep test-pkg-net pkg-repo pkg-publish
 c4pc.elf: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_SRC)/pc/pc.c $(C4PC_SRC)/pc/screen.c $(C4PC_SRC)/pc/sb16.c $(C4PC_SRC)/pc/hda.c $(C4PC_SRC)/pc/es137x.c $(C4PC_SRC)/pc/e1000.c $(C4PC_SRC)/pc/store.c $(C4PC_SRC)/pc/ata.c $(C4PC_SRC)/pc/acpi.c $(C4PC_SRC)/pc/ap.c $(C4PC_SRC)/pc/vmware.c $(C4PC_SRC)/pc/vbox.c $(C4PC_SRC)/pc/hv.c $(C4PC_SRC)/pc/aptramp.S $(C4PC_SRC)/pc/libc.c \
 		$(C4PC_SRC)/pc/boot.S $(C4PC_SRC)/pc/link.ld $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c
 	gcc $(C4PC_BARE_CFLAGS) -nostdlib -no-pie -Wl,-T,$(C4PC_SRC)/pc/link.ld -Wl,--build-id=none \

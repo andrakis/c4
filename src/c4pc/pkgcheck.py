@@ -7,6 +7,9 @@
 #                                  gives doom-shareware the wrong SHA-256),
 #                                  OUT/newer/ (advent-32 a version on, with
 #                                  NEWS.txt more, for upgrade)
+#   pkgcheck.py system OUT         two versions of a small base-32, for
+#                                  test-pkg-keep.sh: OUT/v1/, OUT/v2/ and
+#                                  OUT/v2x/ (v2 without the guard, as before it)
 #   pkgcheck.py has IMG PKG        every file PKG's +FILES names is in the ext2
 #                                  image IMG with those bytes; its links too;
 #                                  its records in /var/lib/pkg are its members
@@ -104,6 +107,23 @@ if cmd == 'extra':
     open(os.path.join(newer, 'INDEX'), 'w').write(man + f'kb: {(size + 1023) // 1024}\nfile: ix32/{fn}\n'
                                                    f'sha256: {hashlib.sha256(data).hexdigest()}\n')
     print('pkgcheck: conflict.pkg, damaged.pkg, bad/ and newer/ in', out)
+elif cmd == 'system':
+    out = sys.argv[2]
+    root = b'root:x:0:0:root:/root:/bin/sh\n'
+    v1 = {'/etc/passwd': root, '/etc/shadow': b'root:*:::::::\n', '/etc/issue': b'one\n', '/etc/motd': b'one\n',
+          '/bin/tool': b'tool one\n', '/usr/share/t/gone.txt': b'one\n', '/usr/share/t/mine.txt': b'one\n'}
+    v2 = {'/etc/passwd': root, '/etc/group': b'root:x:0:\n', '/etc/issue': b'two\n', '/etc/motd': b'two\n', '/bin/tool': b'tool two\n'}
+    for d, ver, files, dep in (('v1', '1', v1, ''), ('v2', '2', v2, 'depends: pkg-new-first\n'), ('v2x', '2', v2, '')):
+        os.makedirs(os.path.join(out, d, 'ix32'), exist_ok=True)
+        size = sum(len(b) for b in files.values())
+        man = f'name: base-32\nversion: {ver}\narch: ix32\nsummary: a small base\n{dep}provides: base\nsize: {size}\n'
+        lst = ''.join(f'{p} {len(b)} {hashlib.sha256(b).hexdigest()}\n' for p, b in files.items())
+        fn = os.path.join(out, d, 'ix32', f'base-32_{ver}_ix32.pkg')
+        pack(fn, [('+PKG', man.encode()), ('+FILES', lst.encode()), ('+LINKS', b''), ('+APPS', b'')] +
+                 [(p.lstrip('/'), b) for p, b in files.items()])
+        open(os.path.join(out, d, 'INDEX'), 'w').write(man + f'kb: 1\nfile: ix32/base-32_{ver}_ix32.pkg\n'
+            f'sha256: {hashlib.sha256(open(fn, "rb").read()).hexdigest()}\n')
+    print('pkgcheck: v1/, v2/ and v2x/ in', out)
 elif cmd in ('has', 'gone'):
     img, pkg = sys.argv[2], sys.argv[3]
     t, ms = members(pkg)

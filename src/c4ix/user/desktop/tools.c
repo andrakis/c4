@@ -24,6 +24,7 @@ struct tool {
     void (*fast)(struct win *w);              // its timer 2's (Machines: a machine's screen, live)
     void (*drawn)(struct win *w);             // a frame with it in was shown
     void (*close)(struct win *w);             // going: let go of what it holds
+    int  (*ask)(struct win *w);               // asked to close (its close box): 0 refuses
     int  (*pointer)(struct win *w, int x, int y, int cw, int ch);
     int  pointer_shape;
 };
@@ -44,6 +45,9 @@ static struct tool tools[N_KINDS] = {
                      .fast = machines_fast, .pointer = machines_pointer },
     [K_NETS]     = { .draw = netmgr_draw, .mouse = netmgr_mouse, .key = netmgr_key,
                      .answer = netmgr_answer, .second = netmgr_tick },
+    [K_INST]     = { .draw = installer_draw, .mouse = installer_mouse, .key = installer_key,
+                     .answer = installer_answer, .tick = installer_tick, .fast = installer_fast,
+                     .ask = installer_ask_close, .close = installer_close },
     [K_ABOUT]    = { .draw = about_draw }
 };
 static struct wk_class classes[N_KINDS];
@@ -89,6 +93,7 @@ static void a_timer(int i, int id) {
 }
 static void a_drawn(int i) { struct win *w; if ((w = win_get(i))) tool(w)->drawn(w); }
 static void a_destroy(int i) { struct win *w; if ((w = win_get(i))) tool(w)->close(w); }
+static int a_ask(int i) { struct win *w; return (w = win_get(i)) ? tool(w)->ask(w) : 1; }
 static int a_pointer(int i, int x, int y) {
     struct win *w;
     int cw, ch;
@@ -116,6 +121,7 @@ static void init() {
         if (t->second || t->fast) c->timer = a_timer;
         if (t->drawn) c->drawn = a_drawn;
         if (t->close) c->destroy = a_destroy;
+        if (t->ask) c->close = a_ask;
         if (t->pointer) c->pointer = a_pointer;
         ++k;
     }
@@ -260,4 +266,5 @@ void launch(int kind) {
     else if (kind == K_ABOUT) about_open();
     else if (kind == K_VMS) machines_open();
     else if (kind == K_NETS) netmgr_open();
+    else if (kind == K_INST) installer_open(0);
 }

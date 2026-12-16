@@ -407,7 +407,12 @@ static int screen_welcome() {
     sel = 0;
     // this CD's system, and this PC
     tmp[0] = 0;
-    if ((n = uslurp("/proc/version", tmp, LN - 1)) > 0) { tmp[n] = 0; k = 0; while (tmp[k] && tmp[k] != 10) ++k; tmp[k] = 0; }
+    if ((n = uslurp("/proc/version", line, LN - 1)) > 0) {
+        line[n] = 0; p = line;
+        while (*p && ustrncmp(p, "release ", 8)) { while (*p && *p != 10) ++p; if (*p) ++p; }
+        k = 0; while (p[k] && p[k] != 10) { tmp[k] = p[k]; ++k; }
+        tmp[k] = 0;
+    }
     ncpu = 1;
     if ((n = uslurp("/proc/cpuinfo", line, LN - 1)) > 0) {
         line[n] = 0; p = line;

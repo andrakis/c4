@@ -389,6 +389,20 @@ void ui_header(int x, int y, int *widths, char **labels, int n) {
     }
 }
 
+// A progress bar: a sunken field filled DONE / ALL of the way in the
+// scheme's title colour (64-bit sums: an install's KB times the width).
+int ui_progress(int x, int y, int w, int h, int done, int all) {
+    int fw, pct;
+    d_rect(x, y, w, h, C_WHITE);
+    d_bevel(x, y, w, h, B_SUNKEN);
+    if (all <= 0 || done <= 0) return 0;
+    if (done > all) done = all;
+    pct = (int)((long long)done * 100 / all);
+    fw = (int)((long long)(w - 4) * done / all);
+    if (fw > 0) d_rect(x + 2, y + 2, fw, h - 4, C_TITLE);
+    return pct;
+}
+
 // A check box: a sunken white square, ticked when ON, its label beside it.
 void ui_check(int x, int y, char *label, int on) {
     int k;

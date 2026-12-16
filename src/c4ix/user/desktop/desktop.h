@@ -18,6 +18,7 @@
 //   explore.c   the IDE's Code tab: the code a C file compiles to, or a
 //               compiled file's, with its source
 //   wall.c      the desktop's picture
+//   installer.c Install C4IX: the graphical installer, a wizard over install
 //
 // Only the kit and shell.c touch the display. Everything else draws
 // through the kit's d_* functions, which draw from the window's corner
@@ -31,7 +32,8 @@ enum { TASK_H = 30, SIGINT = 2, SIGTERM = 15 };
 
 // window kinds (the kit's icons have the same numbers)
 enum { K_TERM = 1, K_ABOUT = 2, K_FILES = 3, K_TASKS = 4, K_NOTE = 5, K_CALC = 6,
-       K_MSG = 7, K_INPUT = 8, K_EDIT = 9, K_SETTINGS = 10, K_CLOCK = 11, K_VMS = 13, K_NETS = 14, N_KINDS = 15 };
+       K_MSG = 7, K_INPUT = 8, K_EDIT = 9, K_SETTINGS = 10, K_CLOCK = 11, K_VMS = 13, K_NETS = 14,
+       K_INST = 15, N_KINDS = 16 };
 // __c4_info's bit for c4pc's hypervisor (Machines; docs/c4pc-hypervisor.md)
 enum { C4I_HV_BIT = 0x400000 };       // the hypervisor's control C4IX (a guest's is 0x800000: c4pc's C4I_HVG)
 
@@ -59,6 +61,7 @@ void run_command(char *cmd);          // a new Terminal running cmd, or a window
 void desk_window_app(char *cmd);      // cmd's program is a game that plays in a window of its own
 int  desk_which(char *cmd, char *path);   // the path of cmd's program, as the shell finds it; 0 none
 void launch(int kind);                // a new window of that kind (the Go menu, the icons)
+void desk_quit();                     // the desktop ends, as Go > Exit Desktop (shell.c)
 struct wk_class *kind_class(int kind);
 
 // ---- the tools: each window kind's hooks (tools.c calls these) ----
@@ -116,6 +119,19 @@ void netmgr_mouse(struct win *w, int ev, int x, int y, int cw, int ch);
 void netmgr_key(struct win *w, int code, int ch, int mods);
 void netmgr_tick(struct win *w);
 void netmgr_answer(struct win *w, int action, int yes);
+
+// ---- installer.c: Install C4IX, the graphical installer (install runs it) ----
+int  installer_open(int up);              // up: an upgrade first (Go's Upgrade C4IX...)
+int  installer_start(int up, int dry, char *keys);   // desktop --install [-u] [-n] [-k KEYS]
+int  installer_before_power(char *cmd);   // Shut Down / Restart while it installs: 1 if it took it
+void installer_draw(struct win *w, int ox, int oy, int cw, int ch, int focused);
+void installer_mouse(struct win *w, int ev, int x, int y, int cw, int ch);
+void installer_key(struct win *w, int code, int ch, int mods);
+void installer_tick(struct win *w);
+void installer_fast(struct win *w);
+void installer_answer(struct win *w, int action, int yes);
+int  installer_ask_close(struct win *w);
+void installer_close(struct win *w);
 
 int  note_open(char *path);       // the kit's Notepad, as the Text Editor
 

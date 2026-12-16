@@ -1938,6 +1938,34 @@ fp(...)`); nothing in the tree does that.
 Tests: libctest's `(snprintf)` line (test-libjs holds its output to
 `libctest.txt`), and test-ncurses's demo_terminfo `-x`.
 
+### 14.22 What glib needed (E6, 2026-12-17)
+
+- **`constructor` and `destructor` are names** outside an `__attribute__`:
+  glib's `gthread.h` has `GPrivate* (*private_new) (GDestroyNotify
+  destructor);`. They were keywords everywhere. `p:untag`, which drops the
+  attributes c4 has no use for, gives the two their names back unless they
+  stand just after an `__attribute__((`.
+- **`sizeof (T[N])` in a constant**, of any number of dimensions: gvariant.c's
+  `G_STATIC_ASSERT (sizeof (GVariantBuilder) == sizeof (guintptr[16]));`.
+  In an expression it was there already (14.18).
+- **`sizeof` of `i++`, `--p` and the like in a constant**: `g_clear_pointer
+  (i++, g_free)` asserts `sizeof *(i++) == sizeof (gpointer)`.
+- **A long long constant expression in a static initializer** keeps its 64
+  bits on a 32-bit target: `{ (0x7137449123ef65cdULL), 1ULL << 40 }`. Only a
+  literal by itself did. In parentheses, as glib's `G_GUINT64_CONSTANT` writes
+  every one, it lost its high word without a word said, and glib's SHA-384 and
+  SHA-512 were wrong. One that initializes an `int` is its low word.
+- **A variadic with a `double` or a `long long` before its `...`**, called
+  through its prototype: the fixed parameters were counted, not their words
+  (`g:pwords` read a prototype's types as (type, name) pairs), and at 32 bits
+  the arguments after them were gathered one word out. The same count is
+  behind "argument count mismatch" warnings that were not so.
+  `src/tests/c4lc_vwide_a.c` and `_b.c`.
+- **Universal character names** in strings, `\uXXXX` and `\UXXXXXXXX`, under
+  `-conforming`: the character's UTF-8, as gcc writes it.
+
+`src/tests/c4lc_edgaps.c` has each, its golden gcc's.
+
 ## 15. Source maps: `-g` (track S, S0-S2, 2026-10-24)
 
 docs/c4-explorer.md §2 is the design. This section records what c4lc does.

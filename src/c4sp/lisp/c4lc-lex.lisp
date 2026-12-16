@@ -573,6 +573,30 @@
 	(if (>= i n) v
 	(next lex:charfold buf (+ i 1) n (+ (* v 256) (string:byte buf i))))))
 
+;; \uXXXX and \UXXXXXXXX in a string (C99's universal character names,
+;; -conforming): the character in UTF-8, as gcc writes it. The N hex digits
+;; from i, or -1 where one is missing
+(define lex:ucn (lambda (i n v)
+	(if (= n 0) v
+	(begin
+		(define d (lex:hexval (lex:peek i)))
+		(if (< d 0) -1
+		(next lex:ucn (+ i 1) (- n 1) (+ (* v 16) d)))))))
+;; character v in UTF-8 into buf at n: the length after
+(define lex:utf8 (lambda (v buf n)
+	(if (< v 128) (begin (string:byte! buf n v) (+ n 1))
+	(if (< v 2048)
+		(begin (string:byte! buf n (+ 192 (/ v 64)))
+			(string:byte! buf (+ n 1) (+ 128 (bit:and v 63))) (+ n 2))
+	(if (< v 65536)
+		(begin (string:byte! buf n (+ 224 (/ v 4096)))
+			(string:byte! buf (+ n 1) (+ 128 (bit:and (/ v 64) 63)))
+			(string:byte! buf (+ n 2) (+ 128 (bit:and v 63))) (+ n 3))
+	(begin (string:byte! buf n (+ 240 (/ v 262144)))
+		(string:byte! buf (+ n 1) (+ 128 (bit:and (/ v 4096) 63)))
+		(string:byte! buf (+ n 2) (+ 128 (bit:and (/ v 64) 63)))
+		(string:byte! buf (+ n 3) (+ 128 (bit:and v 63))) (+ n 4)))))))
+
 ;; decode [i,end) into buf; returns the decoded length
 (define lex:strdecode (lambda (i end buf n)
 	(if (>= i end) n
@@ -584,9 +608,15 @@
 			(if (if lex:conforming (= (lex:peek (+ i 1)) 10) false)
 				(next lex:strdecode (+ i 2) end buf n)
 			(begin
+				(define ud (if lex:conforming
+					(if (= (lex:peek (+ i 1)) 117) 4 (if (= (lex:peek (+ i 1)) 85) 8 0)) 0))
+				(define uv (if (> ud 0) (lex:ucn (+ i 2) ud 0) -1))
+				(if (>= uv 0)
+					(next lex:strdecode (+ (+ i 2) ud) end buf (lex:utf8 uv buf n))
+				(begin
 				(define j (lex:escape2 (+ i 1)))
 				(string:byte! buf n lex:val)
-				(next lex:strdecode j end buf (+ n 1))))
+				(next lex:strdecode j end buf (+ n 1))))))
 		(begin
 			(string:byte! buf n c)
 			(next lex:strdecode (+ i 1) end buf (+ n 1))))))))

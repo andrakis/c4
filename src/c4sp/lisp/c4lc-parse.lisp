@@ -879,6 +879,15 @@
 	(if (if (= ty 640) true (= ty 704)) 2
 	(if (if (= ty 896) true (if (= ty 960) true (= ty p:DOUBLE))) 8
 	p:WORD)))))))))
+;; ... an array type's, `sizeof (guintptr[16])` (glib's gvariant.c): V by each [N]
+(define p:constdims (lambda (v what)
+	(if (= (p:kind) 'Brak)
+		(begin
+			(p:advance)
+			(define n (p:constw what))
+			(p:expect 'Rbrak "] in sizeof")
+			(next p:constdims (* v n) what))
+	v)))
 (define p:constsizeof (lambda (what)
 	(begin
 		(p:advance)
@@ -887,7 +896,7 @@
 				(begin
 					(p:advance)
 					(define bt (p:basetype p:INT))
-					(define tv (p:ctysize (p:stars bt p:bq)))
+					(define tv (p:constdims (p:ctysize (p:stars bt p:bq)) what))
 					(p:expect 'Rparen ") after sizeof")
 					tv)
 			(p:csizeofx (p:expr 21) what)))
@@ -941,12 +950,13 @@
 		(if (if (= h 'index) true (= h 'deref)) (- (p:ctyof (p:second e) what) p:PTR)
 		(if (if (= h 'member) true (= h 'arrow)) (p:third (p:membrec e what))
 		(if (= h 'cast) (p:second e)
+		(if (p:member?/atom h '(postinc postdec preinc predec)) (p:ctyof (p:second e) what)
 		(if (= h 'str) p:PTR
 		;; &X (E1): a pointer to X's type -- not to an array, whose type
 		;; here is its element's pointer
 		(if (if (= h 'addr) (not (p:carray? (p:second e) what)) false)
 			(+ (p:ctyof (p:second e) what) p:PTR)
-		(p:die (+ what ": sizeof of this expression is not a constant here")))))))))))
+		(p:die (+ what ": sizeof of this expression is not a constant here"))))))))))))
 ;; an array that expression e names (a variable or a member)
 (define p:carray? (lambda (e what)
 	(begin
@@ -2024,11 +2034,25 @@
 ;; to be a function -- the address in an applet or builtin table -- or a
 ;; global, an array's address; `&F` is (fnaddr F), either too. The
 ;; layout by type is c4lc-gen's g:globalaggr.
+;; A constant expression's value. A long long one that a word cannot hold is
+;; (llnum LO HI T), as the literal alone is: glib's G_GUINT64_CONSTANT writes
+;; each in parentheses, (0x7137449123ef65cdULL), and its high word was lost
+;; (SHA-512's table of constants, E6).
+(define p:initconst (lambda ()
+	(begin
+		(define v (p:constw "initializer"))
+		(if (not (p:wide? v)) (list 'num v)
+		(begin
+			(define t (if (= (w64:iu v) 1) p:ULL p:LL))
+			(define lo (p:wlow v))
+			(define hi (bit:or (w64:l2 v) (bit:shl (w64:l3 v) 16)))
+			(if (= hi (if (< lo 0) -1 0)) (list 'num (p:narrow v))
+			(list 'llnum lo hi t)))))))
 (define p:init (lambda ()
 	(begin
 		(define k (p:kind))
 		(if (= k 'Lbrace) (p:braceinit)
-		(if (p:lltok? k) (p:llnumtok)
+		(if (if (p:lltok? k) (p:ilend? (head (head (tail p:toks)))) false) (p:llnumtok)
 		(if (if p:inlocal (p:exprleaf?) false) (list 'expr (p:expr 1))
 		(if (if p:inlocal false (p:foldleaf?)) (p:foldinit)
 		(if (p:fptok? k) (p:fplit false)
@@ -2050,7 +2074,7 @@
 				(define fn (p:srename (p:value)))
 				(p:advance)
 				(list 'name fn))
-		(list 'num (p:const "initializer"))))))))))))))
+		(p:initconst)))))))))))))
 ;; A local's brace list (M7b): as a global's, but a leaf that is no
 ;; constant is (expr E), which c4lc-gen's g:localaggr stores when the
 ;; declaration runs. A leaf is an expression when it starts with &, or
@@ -2914,12 +2938,22 @@
 			(if (p:implicitint? t (tail toks))
 				(next p:untag (tail toks) (p:cons (+ (list 'Int 0) (tail (tail t))) acc))
 			(next p:untag (tail toks) acc))
+		;; constructor and destructor are keywords in an attribute alone: a
+		;; parameter's name, as glib's gthread.h has one, is a name
+		(if (if (= (head t) 'Constructor) true (= (head t) 'Destructor))
+			(next p:untag (tail toks) (p:cons (if (p:inattr? acc) t
+				(+ (list 'Id (if (= (head t) 'Constructor) "constructor" "destructor")) (tail (tail t)))) acc))
 		(if (= (head t) 'Attribute)
 			(begin
 				(define g (p:attrgroup (tail toks) 0 false))
 				(if (p:second g) (next p:untag (tail toks) (p:cons t acc))
 				(next p:untag (head g) acc)))
-		(next p:untag (tail toks) (p:cons t acc))))))))
+		(next p:untag (tail toks) (p:cons t acc)))))))))
+;; the tokens before this one, the last first, are an __attribute__'s ((
+(define p:inattr? (lambda (acc)
+	(if (empty? acc) false
+	(if (= (head (head acc)) 'Lparen) (next p:inattr? (tail acc))
+	(= (head (head acc)) 'Attribute)))))
 ;; `register NAME` and then = , ; [ or ): NAME's type is int
 (define p:implicitint? (lambda (t rest)
 	(if (= (p:second t) "register")

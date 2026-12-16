@@ -1852,10 +1852,12 @@
 		(if (if (= h 'llnum) (= (index it 3) ty) false) it
 		(if (if (= h 'num) (not (g:fp? (g:nz (index it 2)))) false)
 			(g:fpint (g:second it) ty)
+		(if (if (= h 'llnum) (not (= (index it 3) g:DOUBLE)) false)
+			(g:die "a long long constant is too wide for a float or double initializer here")
 		;; a float constant initializing a double, or a double a float
 		(if (if (= h 'num) (g:fp? (g:nz (index it 2))) (= h 'llnum))
 			(p:fvalinit (p:litrat it) ty)
-		(g:die "a float or double object needs a constant initializer"))))))))
+		(g:die "a float or double object needs a constant initializer")))))))))
 ;; integer v as a literal of float type ty, rounded as the lexer rounds
 (define g:fpint (lambda (v ty)
 	(begin
@@ -3526,7 +3528,7 @@
 				(begin
 					(set! g:syms (g:cons
 						(list (g:third d) 'ext (g:second d) g:nexterns
-							(+ (g:pwords (index d 3) 0) (if (index d 4) 1 0))
+							(+ (g:twords (index d 3) 0) (if (index d 4) 1 0))
 							(index d 4)
 							nil (g:nz (index d 6)) (index d 3) (index d 7))
 						g:syms))
@@ -3538,7 +3540,7 @@
 				(define l (g:newlabel))
 				(set! g:syms (g:cons
 					(list (g:third d) 'fun (g:second d) l
-						(+ (g:pwords (index d 3) 0) (if (index d 4) 1 0))
+						(+ (g:twords (index d 3) 0) (if (index d 4) 1 0))
 						(index d 4)
 						16    ;; ATTR_EXTERN, as c4cc marks prototypes
 						(g:nz (index d 6)) (index d 3) (index d 7))
@@ -3709,7 +3711,7 @@
 	(begin
 		;; one __c4lc_init sets (dynz, p:dyninits) is a zero, as `T x = 0;`
 		(define init (if (if (= init0 nil) false (= (head init0) 'dynz)) (list 'num 0)
-			(g:fpinit init0 ty)))
+			(if (= init0 nil) nil (g:llinit (g:fpinit init0 ty) ty))))
 		(define at
 			;; no initializer -> BSS (one word); otherwise placed in data
 			(if (= init nil) (g:tballoc (if (g:ll? ty) 8 g:WORD) (g:tattrs gattrs))
@@ -3940,9 +3942,15 @@
 (define g:iscalar (lambda (ty off it)
 	(if (= g:imode 'local) (g:lstore ty off it)
 	(g:iscalar/g ty off it))))
+;; a long long constant initializing an integer of one word or less is its
+;; low word
+(define g:llinit (lambda (it ty)
+	(if (= (head it) 'llnum)
+		(if (if (= (index it 3) g:DOUBLE) true (g:ll? ty)) it (list 'num (g:second it)))
+	it)))
 (define g:iscalar/g (lambda (ty off it0)
 	(begin
-		(define it (g:fpinit it0 ty))
+		(define it (g:llinit (g:fpinit it0 ty) ty))
 		(define h (head it))
 		(if (= h 'llnum)
 			(if (= g:imode 'put)
@@ -4291,6 +4299,13 @@
 (define g:pwords (lambda (ps n)
 	(if (empty? ps) n
 	(next g:pwords (tail ps) (+ n (g:pw (head (head ps))))))))
+;; ... a prototype's, whose parameters are their types alone (c4lc-parse's
+;; p:ptypes): read as pairs, a double or a long long was one word, and a
+;; variadic declared in a header with one before its ... was called with its
+;; arguments one word out (glib's g_test_maximized_result, E6)
+(define g:twords (lambda (ts n)
+	(if (empty? ts) n
+	(next g:twords (tail ts) (+ n (g:pw (head ts)))))))
 
 ;; local slots, c4cc's exact scheme: i += words consumed, the symbol's
 ;; Val is i AFTER the add, so LEA (loc - Val) is the LOWEST slot and

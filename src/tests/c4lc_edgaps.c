@@ -196,6 +196,36 @@ int llcase(int x) {
     return 0;
 }
 
+// ---- constructor and destructor are names outside an attribute (glib's
+// gthread.h), and an array type's sizeof is a constant (its gvariant.c) ----
+struct keyfns { int (*private_new)(int destructor); int constructor; };
+static int ctors;
+static void __attribute__((constructor)) count_ctor(void) { ++ctors; }
+static int named(int constructor, int destructor) {
+    struct keyfns k;
+    k.constructor = constructor * 10;
+    return k.constructor + destructor;
+}
+_Static_assert(sizeof(char[7]) == 7 && sizeof(int[2][3]) == 6 * sizeof(int), "an array type's size");
+static char sized[sizeof(short[5])];
+// a long long constant expression in a static initializer, all of its 64 bits
+// at 32 bits too (glib's G_GUINT64_CONSTANT: SHA-512's table)
+static const unsigned long long lltab[4] = { (0x7137449123ef65cdULL), 1ULL << 40, (0xffffffffULL), 3 };
+static unsigned long long llone = (0x123456789abcdef0ULL);
+static long long llneg = -(5LL << 33);
+static struct { int a; long long b; int c; } llmem = { 5, (0x7fffffff00000001LL), 9 };
+static int llinit(void) {
+    return lltab[0] >> 32 == 0x71374491 && (unsigned) lltab[0] == 0x23ef65cdU && lltab[1] >> 32 == 256
+        && lltab[2] >> 32 == 0 && (unsigned) lltab[2] == 0xffffffffU && lltab[3] == 3
+        && llone >> 32 == 0x12345678 && (unsigned) llone == 0x9abcdef0U && llneg == -42949672960LL
+        && llmem.a == 5 && llmem.b >> 32 == 0x7fffffff && (unsigned) llmem.b == 1 && llmem.c == 9;
+}
+static int stepped(short **pp) {
+    short **qq = pp;
+    { _Static_assert(sizeof *(pp++) == sizeof(void *) && sizeof **(--qq) == 2, "the size of what a step gives"); }
+    return pp == qq;
+}
+
 int main(void) {
     int i, ok;
     struct gdir gd;
@@ -212,6 +242,9 @@ int main(void) {
     check(E_HI == 0x1234567 && E_LOW == 5, 34);
     check(sizeof(wide_arr) == 3 * sizeof(int), 35);
     check(llcase(4) == 1 && llcase(7) == 2, 36);
+    check(named(4, 2) == 42 && ctors == 1, 37);
+    check(sizeof(sized) == 10 && stepped(0), 38);
+    check(llinit(), 39);
     printf("edgaps: %d checks, %d wrong\n", checks, fails);
     return 0;
 }

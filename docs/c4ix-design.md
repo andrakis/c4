@@ -680,7 +680,10 @@ with nothing shown). On one CPU, a spinner at -3 beside one at 0 gets
     - Resolving `__c4_dbase` by id once per module, not by name per
       patch, is what keeps the first load level.
   - *Restriction:* a `-fpic` library may use other shared code's
-    functions, not its globals; the loader refuses otherwise.
+    functions, not its globals; the loader refuses otherwise. What libc
+    has as globals it also gives by function: `errno` always, and `stdin`,
+    `stdout` and `stderr` to a library compiled `-D __C4IX_SHLIB`
+    (`libc.h`), as `/lib/libncurses.c4s` is (`ports/ncurses`).
   - *Pins:* `pictest` runs two tasks at once, which must keep their own
     `errno`, environment and stdout. With the switch disabled, task A
     reads B's `TAG` by its third iteration.

@@ -189,11 +189,13 @@ VARIABLE VUNUSED   0 VUNUSED !
    n >op @ oADD = n >op @ oSUB = OR IF
       lt T-PTR? IF
          n >op @ oADD = IF lt EXIT THEN
-         lt T-STEP 1 > n >rhs @ CT lt = AND IF t_int EXIT THEN  lt EXIT THEN
+         lt T-STEP 1 > n >rhs @ CT lt = AND IF t_wlong EXIT THEN  lt EXIT THEN
+      lt n >rhs @ CT T-LONGBIN? IF t_long EXIT THEN
       lt n >rhs @ CT T-UNSBIN? IF lt n >rhs @ CT T-UAC EXIT THEN
       lt T-SUMTY EXIT THEN
    n >op @ oSHL = n >op @ oSHR = OR IF lt T-ARITH? IF lt T-UNRES ELSE t_int THEN EXIT THEN
    n >op @ CMPOP? IF t_int EXIT THEN
+   lt n >rhs @ CT T-LONGBIN? IF t_long EXIT THEN
    lt n >rhs @ CT T-UNSBIN? IF lt n >rhs @ CT T-UAC ELSE t_int THEN ;M
 :M CT n_call >fn @ y.ct @ ;M
 :M CT n_icall DROP t_int ;M
@@ -323,7 +325,7 @@ DEFER BF-ASGN ( lhs rhs -- )
 \ says nothing reads. Never a parameter (a slot above bp, the caller's: C4KE's
 \ trap handlers return a value by storing to theirs).
 : DS-TY? ( t -- f )
-   DUP 896 < IF DROP -1 EXIT THEN  DUP 1024 < IF DROP 0 EXIT THEN  1024 - 63 AND 0<> ;
+   DUP 960 < IF DROP -1 EXIT THEN  DUP 1024 < IF DROP 0 EXIT THEN  1024 - 63 AND 0<> ;
 : DS-SYM? ( y -- f ) {: y -- f :}
    DS-ON @ 0= IF 0 EXIT THEN
    y y.class @ c_loc <> IF 0 EXIT THEN
@@ -1100,7 +1102,9 @@ VARIABLE UFN   0 UFN !
    m2 >RES ;M
 :M CT n_lor  DROP t_int ;M
 :M CT n_land DROP t_int ;M
-:M CT n_cond {: n -- t :}  n CONDU? IF n CONDT ELSE n >else @ CT THEN ;M
+:M CT n_cond {: n -- t :}
+   n >body @ CT n >else @ CT T-LONGBIN? IF t_long EXIT THEN
+   n CONDU? IF n CONDT ELSE n >else @ CT THEN ;M
 :M CQ n_lor  DROP 0 ;M
 :M CQ n_land DROP 0 ;M
 :M CQ n_cond {: n -- q :}  n >body @ CQ  n >else @ CQ  OR ;M

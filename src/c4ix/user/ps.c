@@ -10,6 +10,7 @@
 // the columns are what they always were.
 
 #include "c4ix_user.h"
+#include "c4ix_pw.h"
 
 static char *ps_state(int st) {
     if (st == TS_READY) return "ready";
@@ -22,36 +23,9 @@ static char *ps_state(int st) {
     return "?";
 }
 
-// UID's name in /etc/passwd, read once (NAME:PASSWORD:UID:...), or 0
-static char pw_text[4096];
-static int pw_read;
-static char pw_name[16];
-static char *user_name(int uid) {
-    char *p, *q;
-    int k;
-    if (!pw_read) { pw_read = 1; uslurp("/etc/passwd", pw_text, sizeof pw_text); }
-    p = pw_text;
-    while (*p) {
-        q = p;
-        k = 0;
-        while (*q && *q != 10 && k < 2) { if (*q == ':') ++k; ++q; }
-        if (k == 2 && *q >= '0' && *q <= '9' && uatoi(q) == uid) {
-            k = 0;
-            while (p[k] && p[k] != ':' && k < 15) { pw_name[k] = p[k]; ++k; }
-            pw_name[k] = 0;
-            return pw_name;
-        }
-        while (*p && *p != 10) ++p;
-        if (*p) ++p;
-    }
-    return 0;
-}
-
 int main(int argc, char **argv) {
     int info[TASKINFO_WORDS];
     int i, total, total_hi, stable, smp, users;
-    char *un;
-    char numbuf[16];
 
     // -s omits the counters. They are exact and useful, but they
     // shift with every change to the kernel, so a test that pins
@@ -94,10 +68,7 @@ int main(int argc, char **argv) {
         upadstr(ps_state(info[2]), 8);
         if (smp) { if (info[TI_CPU] >= 0) upadnum(info[TI_CPU], 4); else upadhdr("-", 4); }
         upadstr(info[3] ? "user" : "kernel", 8);
-        if (users) {
-            if (!(un = user_name(info[TI_EUID]))) un = uitoa(info[TI_EUID], numbuf);
-            upadstr(un, 9);
-        }
+        if (users) upadstr(pw_nameof(info[TI_EUID], 0), 9);
         if (!stable) {
             upadnum(info[4], 8);
             upadnum(info[5], 9);

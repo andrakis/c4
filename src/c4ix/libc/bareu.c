@@ -77,6 +77,7 @@ void umutex_unlock(int *m) { }
 void __libc_net_dup(int from, int to) { }
 // ... and no O_NONBLOCK: read's -1 is EBADF (unix.c)
 int __libc_io_errno(int fd) { return EBADF; }
+int __libc_wr_errno(int fd) { return EBADF; }
 // libc4ix's write hook, which unix.c names: bare.c's write has none to call
 void (*__c4ix_write_err)(int fd);
 

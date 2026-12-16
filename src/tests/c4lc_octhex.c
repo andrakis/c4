@@ -1,10 +1,8 @@
-// c4lc: octal and hex escapes, with and without -conforming
+// C's octal and hex escapes, with and without -conforming
 // (c4lc-design 14.20). C4IX's cc never passes -conforming, and until
 // 2026-12-14 c4lc read "\033[" there as a NUL byte and then "33", and
 // "\x1b" as the letters x, 1, b: raycast's colours over ssh, and musl's
-// regex \e. Everything here means the same in both modes, so the output
-// is gcc's either way, at 32 and 64 bits. \t \r \a \b \f \v and 'ab'
-// still differ without the flag, and are c4lc_esc.c's business.
+// regex \e. The output is gcc's either way, at 32 and 64 bits.
 
 char arr[] = "\101\x42\103";
 

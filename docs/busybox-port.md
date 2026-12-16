@@ -115,9 +115,8 @@ bash src/tests/bbport/run.sh goto vla   # some of them
 
 c4lc runs as `-O -conforming -P -I src/c4ix/libc/include`:
 - `-P` is the preprocessor, which a Busybox build cannot do without.
-- `-conforming` gives C's `\t`, `\r`, `\a` and the rest of the one-letter
-  escapes. (It also turned on the `\x` and octal escapes until 2026-12-14,
-  when they became C's without it too; before that `'\x41'` was 49, not 65.)
+- `-conforming` gives literals C's types. (It also chose C's escapes until
+  2026-12-17, when they became C's without it too.)
 
 **52 passed when this was written, 90 after M7b's first twelve steps,
 and 97 after its P1 items (2026-10-20).** Every probe that still fails is
@@ -317,6 +316,14 @@ again with no patch:
   task's `/proc/N/stat`, `status`, `cmdline` and `exe`. C4IX's own `ps`
   keeps `/bin/ps`; Busybox's is `busybox ps`. test-c4ix-procpid runs all four.
 
+### 2.7 Users (2026-12-16)
+
+plan-users' U4 (docs/c4ix-users.md) adds `ID`, `WHOAMI`, `GROUPS`, `LOGIN`, `ADDUSER`, `DELUSER`,
+`ADDGROUP`, `DELGROUP` and `CHPASSWD`, and a **third build, `busybox-suid`** (`SUID=1
+bb-config.sh`; `suid` to `bb-build.sh`; `suid` and `gensuid` in `FILES`): `SU` and `PASSWD` alone
+with `FEATURE_SUID`, the one program in C4IX that is setuid root. Patches 0010 and 0011 (section
+6). test-c4ix-users runs them all.
+
 ## 3. The compiler
 
 Priorities:
@@ -410,7 +417,7 @@ Already right (52 probes):
   and `?:` operators;
 - string concatenation, `void *` arithmetic, pointer-to-pointer, arrays of
   structs and their pointer arithmetic;
-- character escapes under `-conforming`.
+- character escapes.
 
 A function value is already a word that any `int` can hold and call
 (`int f; f = twice; f(21)` works). So function-pointer declarators are
@@ -668,12 +675,17 @@ Not needed after all: `memrchr`, `strverscmp`, `strsignal`, and
 | `0006-environ-macro` | `libbb.h` declares `environ` only where it is no macro. libc's was one, `(*__c4ix_environ())`, until the editors' E2 (2026-12-11) made it a variable, which the loader hands programs as it does `stdin`: the guard is harmless since |
 | `0007-hush-nofork-if` | hush's NOFORK branch under `#if`, not `if`: its condition is a constant 0, and c4lc and c4fc fold no constant condition in a function that has labels, so `run_nofork_applet`, not built, was called |
 | `0008-procps-fn-param` | `libbb/procps.c`'s `get_cached` takes a parameter of function type, `char* x2x_utoa(uid_t id)`, which C adjusts to a pointer; c4lc and c4fc take only the pointer declarator, `(*x2x_utoa)(uid_t id)`. The unit came with `FEATURE_LS_USERNAME` (2026-12-09, section 10) |
+| `0009-ps-no-vla` | `procps/ps.c`'s variable-length line, allocated (plan-basics F8) |
+| `0010-adduser-home-0700` | a home is 0700, not 02755, and a directory that is there already is left alone (plan-users' U4) |
+| `0011-users-want-the-mmu` | without the MMU, `su` and `login` to anyone but root refuse, and `id` says "(no memory protection)" (U4) |
+| `0012-login-no-elvis` | `login.c`: GNU C's `?:`, and a call of `run_login_script`, not built, under a constant condition |
+| `0013-utoa-any-word` | `utoa` picks its first power of ten by `UINT_MAX`, which libc gives as 32 bits where `unsigned` is 64: it was never set there, and `adduser` made a group 563 for user 1000 |
 
 **As built (2026-12-05):** `tools/bb-build.sh BITS LIBC OUT OBJDIR
-[CONFIG]` is the host build. CONFIG is `nommu` (the default) or `mmu`;
-each has its generated headers, in `gen/` and `gen-mmu/` (out of
+[CONFIG]` is the host build. CONFIG is `nommu` (the default), `mmu` or `suid`;
+each has its generated headers, in `gen/`, `gen-mmu/` and `gen-suid/` (out of
 `include/`, since `platform.h` includes `autoconf.h` beside itself), and
-`FILES` says which units are whose (`unit`, `nommu`, `mmu`). It compiles
+`FILES` says which units are whose (`unit`, `nommu`, `mmu`, `suid`). It compiles
 every unit with c4lc (`-O -conforming -fno-builtin -funsigned-char -D
 __c4__`, at 32 bits by c4sc-host32 or 64 by c4sc-host), each through a
 wrapper that includes `autoconf.h` first, and links them against a

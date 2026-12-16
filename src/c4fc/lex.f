@@ -309,6 +309,12 @@ VARIABLE T-SU   0 T-SU !
 
 \ -- the token makers ---------------------------------------------------
 
+\ Is what comes before POSITION, on its line, a '#'? Then the word after
+\ it is a directive's name (c4lc's lex:afterhash?)
+: AFTER-HASH? {: p -- f :}
+   BEGIN p 0< IF 0 ELSE SRC @ p + C@ DUP 32 = SWAP 9 = OR THEN WHILE p 1- TO p REPEAT
+   p 0< IF 0 ELSE SRC @ p + C@ 35 = THEN ;
+
 : T-IDENT {: | s a u -- :}
    POS @ TO s
    BEGIN CH ID? WHILE 1 POS +! REPEAT
@@ -318,7 +324,7 @@ VARIABLE T-SU   0 T-SU !
    \ why `#define int long` is legal and why `#ifndef int` asks about a
    \ macro rather than about a type. pp.f classifies them at the end.
    PPMODE @ IF
-      a u S" include" BYTES2= IF 1 WANT-HDR ! THEN   \ arm the <...> scan
+      a u S" include" BYTES2= IF s 1- AFTER-HASH? WANT-HDR ! THEN   \ arm the <...> scan
       CH 40 = IF 1 T-ADJ ! THEN                      \ '(' TOUCHES the name
       Id a u TOK, EXIT
    THEN

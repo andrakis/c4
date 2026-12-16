@@ -196,6 +196,13 @@ int llcase(int x) {
     return 0;
 }
 
+// a variable named include, and a < after it on its line (vim's textobject.c):
+// no #include's <header>
+int named_include(int include, int count) {
+    if (!include && count < 2) ++count;
+    return include && count < 9 ? count : count > 5 ? 0 - count : 1;
+}
+
 int main(void) {
     int i, ok;
     struct gdir gd;
@@ -212,6 +219,7 @@ int main(void) {
     check(E_HI == 0x1234567 && E_LOW == 5, 34);
     check(sizeof(wide_arr) == 3 * sizeof(int), 35);
     check(llcase(4) == 1 && llcase(7) == 2, 36);
+    check(named_include(1, 4) == 4 && named_include(0, 7) == -7 && named_include(0, 1) == 1, 37);
     printf("edgaps: %d checks, %d wrong\n", checks, fails);
     return 0;
 }

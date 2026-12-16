@@ -220,7 +220,9 @@ def resolve(disk, kind, what, inpath, out):
 # a skipped entry's (Tyrian 2.1's data), the person's own (/home, /root),
 # and what pkg itself keeps (/etc/desktop.apps: its lines are each
 # package's; /var/lib/pkg); a path or a directory (ending in /)
-never = {'/home/', '/root/', '/tmp/', '/proc/', '/mnt/', '/var/lib/pkg/', '/etc/desktop.apps'}
+# (/etc/shadow: the passwords are the machine's, never a package's. Until
+# 2026-12-16 base had it by accident, root locked)
+never = {'/home/', '/root/', '/tmp/', '/proc/', '/mnt/', '/var/lib/pkg/', '/etc/desktop.apps', '/etc/shadow'}
 def is_never(path):
     return any(path == n or (n.endswith('/') and path.startswith(n)) for n in never)
 
@@ -422,6 +424,13 @@ def comp_match(pat, path):
         return pd == d and fnmatch.fnmatchcase(pb, b)
     return path == pat
 
+# What each of them depends on, GUARD, is a name no package has: pkg has it
+# built in since 2026-12-16 (src/c4ix/user/pkg.c), and the pkg before that,
+# which would put the first /etc/passwd back and delete /etc/shadow when it
+# upgraded base, refuses them. pkg-new-32 and -64 are how such a system gets
+# the new pkg: /usr/lib/pkg/pkg, a path of its own, so that the old one puts
+# it there with nothing of base's touched.
+GUARD = 'pkg-new-first'
 not_packaged = {}
 if not args.no_system:
     c4ixtree = _load(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'c4ixtree.py'), 'c4ixtree')
@@ -442,6 +451,7 @@ if not args.no_system:
                   'service': st.get('service', ''), 'licence': 'GPL-2.0 (C4: see /usr/LICENSE)', 'publish': 'yes'}
             if st['name'] != 'base':
                 ps['depends'] = (ps['depends'] + ' base').strip()
+            ps['depends'] = (GUARD + ' ' + ps['depends']).strip()
             bypkg[st['name']] = Pkg(ps, arch, f'1-c4.{c4count}', c4time)
         held = {pth for (a, pth) in owner if a == arch}
         tree = c4ixtree.tree(disk)
@@ -468,6 +478,15 @@ if not args.no_system:
                     die(f'{path}: {src} is not on the disk')
                 pk.files[path] = src
         not_packaged[arch] = left
+        if tree.get('/bin/pkg', ('', ''))[0] not in ('', 'link', 'tar'):
+            pn = Pkg({'package': 'pkg-new', 'group': 'system', 'summary': 'A newer pkg, to upgrade the system with',
+                      'description': 'pkg as /usr/lib/pkg/pkg, for a system whose own is from before 2026-12-16: that one'
+                                     ' puts the accounts back and deletes /etc/shadow when it upgrades base, so it is'
+                                     ' refused the system\'s packages (pkg-new-first). Install this, then run'
+                                     ' /usr/lib/pkg/pkg upgrade; base brings the new /bin/pkg, and this can be removed.',
+                      'licence': 'GPL-2.0 (C4: see /usr/LICENSE)', 'publish': 'yes'}, arch, f'1-c4.{c4count}', c4time)
+            pn.files['/usr/lib/pkg/pkg'] = tree['/bin/pkg'][1]
+            pkgs.append(pn)
         for pk in bypkg.values():
             for ipath in list(pk.links):
                 t, seen_t = pk.links[ipath], set()
@@ -492,7 +511,7 @@ for g in groups_txt:
         pk = Pkg(st, 'all', f'1-c4.{c4count}', c4time)
         pkgs.append(pk)
 
-names = {p.name for p in pkgs} | {w for p in pkgs for w in p.st.get('provides', '').split()}
+names = {GUARD} | {p.name for p in pkgs} | {w for p in pkgs for w in p.st.get('provides', '').split()}
 for p in pkgs:
     for k in ('depends', 'recommends'):
         for d in p.st.get(k, '').split():

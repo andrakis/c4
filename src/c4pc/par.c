@@ -123,18 +123,19 @@ static void ask_counted(machine *m, void (*fn)(machine *, void *), void *arg) {
 static volatile u32 asked_what[1024];
 static void asked(u32 what) { __atomic_add_fetch(&asked_what[what < 1024 ? what : 1023], 1, __ATOMIC_RELAXED); }
 
-/* CPU k's posted writes, in the order it made them */
+/* CPU k's posted writes, in the order it made them: on CPU 0's machine,
+ * whose device fields they all are. Not on CPU k's own with serving set, as
+ * a request is: k does not wait for these, and a register it wrote while
+ * the flag was up went straight to the device, past those still queued */
 static void apply_posted(par *p, int k) {
   pcpu *c = &p->c[k];
   u32 h = c->pq_head, t = LD(c->pq_tail);
   if (h == t) return;
-  machine *mk = p->s->cpu[k];
-  mk->serving = 1;
+  machine *m0 = p->s->cpu[0];
   for (; h != t; h++) {
     u32 a = c->pq_addr[h & (PQLEN - 1)]; i32 v = c->pq_val[h & (PQLEN - 1)];
-    if (a & 0x10000) eng_bus_wr8(mk, a & 0xffff, v); else eng_bus_wr32(mk, a, v);
+    if (a & 0x10000) eng_bus_wr8(m0, a & 0xffff, v); else eng_bus_wr32(m0, a, v);
   }
-  mk->serving = 0;
   ST(c->pq_head, h);
   kick(p, k);                           /* a CPU waiting for room */
 }
@@ -160,15 +161,20 @@ static void flush_posted(par *p, machine *m) {
 }
 
 /* every request waiting, answered on the asker's machine, after what it
- * posted before it */
+ * posted before it: so the request is looked for first, and the queue read
+ * after. The other way round, what a CPU posted between the two was left
+ * for later, and a disk command ran with the one before's sector, count or
+ * address: 1 install in 3 had a file's blocks in the wrong place, or lost
+ * its partition table (2026-12-16, test-par-posted) */
 static void service(par *p) {
   smp *s = p->s;
   p->seen_door = LD(p->door);
   ST(s->time_ms, time_ms(p));
   for (int k = 1; k < s->n; k++) {
     pcpu *c = &p->c[k];
+    int asking = LD(c->req) == R_ASK;
     apply_posted(p, k);
-    if (LD(c->req) != R_ASK) continue;
+    if (!asking) continue;
     machine *mk = s->cpu[k];
     mk->serving = 1;
     c->fn(mk, c->arg);

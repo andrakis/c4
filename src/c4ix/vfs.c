@@ -122,6 +122,9 @@ static void vfs_ramuse(struct vnode *d, int *c) {
 enum { VFS_MOUNTS = 4 };            // disks mounted at once (vfs_mount)
 static int vfs_mounts_text(char *out, int max);
 static int vfs_puts(char *p, int n, char *s) { while (*s) { p[n] = *s; ++n; ++s; } return n; }
+// ... with each ~ a tab: c4lc, without -conforming, makes \t a backspace
+// (8), which /proc's lines in Linux's forms must not have
+static int proc_putt(char *p, int n, char *s) { while (*s) { p[n] = *s == '~' ? 9 : *s; ++n; ++s; } return n; }
 // /proc/version's image id: the kernel's code, as the host loaded it,
 // folded into 32 bits (FNV-1a over its words), with the word size; made
 // at the first read, since it reads the whole image. The same kernel on
@@ -317,17 +320,17 @@ static void vfs_proc(struct vnode *vn) {
         if (!vn_grow(vn, (smp_ncpu > 0 ? smp_ncpu : 1) * 320 + 64)) return;
         n = 0; size = 0;
         while (size < (smp_ncpu > 0 ? smp_ncpu : 1)) {
-            n = vfs_puts(vn->data, n, "processor\t: ");
+            n = proc_putt(vn->data, n, "processor~: ");
             n = n + vfs_dec(vn->data + n, size);
-            n = vfs_puts(vn->data, n, "\nmodel name\t: c4m");
+            n = proc_putt(vn->data, n, "\nmodel name~: c4m");
             if (k & C4IX_I_C4MJS) n = vfs_puts(vn->data, n, " (libjs)");
             n = vfs_puts(vn->data, n, ", ");
             n = n + vfs_dec(vn->data + n, (int)sizeof(int) * 8);
-            n = vfs_puts(vn->data, n, "-bit words\nword size\t: ");
+            n = proc_putt(vn->data, n, "-bit words\nword size~: ");
             n = n + vfs_dec(vn->data + n, (int)sizeof(int) * 8);
-            n = vfs_puts(vn->data, n, "\nprocessors\t: ");
+            n = proc_putt(vn->data, n, "\nprocessors~: ");
             n = n + vfs_dec(vn->data + n, smp_ncpu > 0 ? smp_ncpu : 1);
-            n = vfs_puts(vn->data, n, "\nflags\t\t:");
+            n = proc_putt(vn->data, n, "\nflags~~:");
             if (k & C4IX_I_HRT) n = vfs_puts(vn->data, n, " hrt");
             if (k & C4IX_I_SIG) n = vfs_puts(vn->data, n, " signals");
             if (k & C4IX_I_FLT) n = vfs_puts(vn->data, n, " float");
@@ -2004,9 +2007,6 @@ static int proc_state(struct task *t) {
     return 'S';
 }
 // the text of /proc/N/stat, status or cmdline, in Linux's forms
-// as vfs_puts, with each ~ a tab: c4lc, without -conforming, makes \t
-// a backspace (8), which Linux's status lines must not have
-static int proc_putt(char *p, int n, char *s) { while (*s) { p[n] = *s == '~' ? 9 : *s; ++n; ++s; } return n; }
 static void proc_pid_text(struct vnode *vn) {
     struct task *t, *u;
     char *d, *s;

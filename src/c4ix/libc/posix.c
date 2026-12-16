@@ -531,10 +531,11 @@ int __libc_tty_ioctl(int fd, int req, int *arg) {
 // (A pty's termios is the kernel's, above: these ask there first.)
 //
 // The console has three modes: lines, edited and echoed (c); lines,
-// edited and not echoed (n: a password); and raw keys, not echoed (r). A
+// edited and not echoed (n: a password); and raw keys, not echoed (r), with
+// Ctrl-C a key like any other and not an interrupt (k: ISIG off). A
 // program asks for one by writing ESC _ T mode ESC \ to it (console.c,
 // and the desktop's Terminal), as top does. ICANON and ECHO say which:
-// without ICANON, r; with it and without ECHO, n. The terminal keeps its
+// without ICANON, r, or k without ISIG too; with it and without ECHO, n. The terminal keeps its
 // mode, and gives it back to c when the program that asked ends. The rest
 // of what tcsetattr is given is kept, so tcgetattr says it back, and does
 // nothing.
@@ -587,15 +588,15 @@ int __libc_tty_in(int fd, char *buf, int n) {
     return k;
 }
 
-// c, n or r, for the c_lflag L
+// c, n, r or k, for the c_lflag L
 static int tio_mode(tcflag_t l) {
-    if (!(l & ICANON)) return 'r';
+    if (!(l & ICANON)) return (l & ISIG) ? 'r' : 'k';
     return (l & ECHO) ? 'c' : 'n';
 }
 
 int tcsetattr(int fd, int how, struct termios *t) {
-    char b[6];
-    int was;
+    char b[12];
+    int was, n;
     if (pty_kind(fd)) return pty_setattr(fd, how, t);
     if (!isatty(fd)) { errno = ENOTTY; return -1; }
     tio_init();
@@ -603,7 +604,14 @@ int tcsetattr(int fd, int how, struct termios *t) {
     memcpy((char *)&tio, (char *)t, sizeof(struct termios));
     if (was != tio_mode(tio.c_lflag)) {
         b[0] = 27; b[1] = '_'; b[2] = 'T'; b[3] = tio_mode(tio.c_lflag); b[4] = 27; b[5] = 92;
-        write(fd ? fd : 1, b, 6);       // the console reads its modes from what is written to it
+        n = 6;
+        if (b[3] == 'k') {
+            // r first: a kernel or Terminal from before k gives its raw keys, and passes k over
+            memcpy(b + 6, b, 6);
+            b[3] = 'r';
+            n = 12;
+        }
+        write(fd ? fd : 1, b, n);       // the console reads its modes from what is written to it
     }
     return 0;
 }
@@ -671,6 +679,52 @@ int execvp(char *file, char **argv) {
         p = e + 1;
     }
     errno = ENOENT;
+    return -1;
+}
+
+// The arguments as a list, up to a 0 (nano, mc): made an argv here, on the
+// stack, since a vfork child's memory is its parent's. execle's environment
+// comes after the 0.
+enum { EXECL_MAX = 256 };
+static int execl_argv(char **argv, char *arg0, int **ap) {
+    int n;
+    argv[0] = arg0;
+    n = 0;
+    while (argv[n]) {
+        ++n;
+        if (n == EXECL_MAX) { errno = E2BIG; return -1; }
+        argv[n] = va_arg(*ap, char *);
+    }
+    return n;
+}
+int execl(char *path, char *arg0, ...) {
+    va_list ap;
+    va_list walk;
+    char *argv[EXECL_MAX];
+    va_start(ap, arg0);
+    walk = ap;
+    if (execl_argv(argv, arg0, &walk) >= 0) execv(path, argv);
+    va_end(ap);
+    return -1;
+}
+int execlp(char *file, char *arg0, ...) {
+    va_list ap;
+    va_list walk;
+    char *argv[EXECL_MAX];
+    va_start(ap, arg0);
+    walk = ap;
+    if (execl_argv(argv, arg0, &walk) >= 0) execvp(file, argv);
+    va_end(ap);
+    return -1;
+}
+int execle(char *path, char *arg0, ...) {
+    va_list ap;
+    va_list walk;
+    char *argv[EXECL_MAX];
+    va_start(ap, arg0);
+    walk = ap;
+    if (execl_argv(argv, arg0, &walk) >= 0) execve(path, argv, va_arg(walk, char **));
+    va_end(ap);
     return -1;
 }
 
@@ -759,6 +813,7 @@ static long path_limit(int name) {
     case _PC_MAX_INPUT: return 255;
     case _PC_NAME_MAX: return NAME_MAX;
     case _PC_PATH_MAX: return PATH_MAX;
+    case _PC_PIPE_BUF: return 4096;
     case _PC_CHOWN_RESTRICTED: return 1;
     case _PC_NO_TRUNC: return 1;
     case _PC_VDISABLE: return 0;

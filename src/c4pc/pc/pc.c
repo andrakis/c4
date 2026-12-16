@@ -552,7 +552,9 @@ static void kbd_irq(void) {
     if (!c) return;
     if (k_caps && c >= 'a' && c <= 'z') c -= 32;
     else if (k_caps && c >= 'A' && c <= 'Z' && k_shift) c += 32;
-    if (k_ctrl && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))) c &= 0x1f;
+    if (k_ctrl && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= '_'))) c &= 0x1f;   /* [ \ ] ^ _ with the letters */
+    else if (k_ctrl && c == '/') c = 0x1f;   /* as an xterm: / is _'s, 6 is ^'s */
+    else if (k_ctrl && c == '6') c = 0x1e;
     if (k_alt) inq_push(27);              /* Alt: an ESC first, as an xterm's meta key does */
     inq_push(c);
     return;

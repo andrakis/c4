@@ -657,6 +657,22 @@ static void test_exe() {
     printf("vfork: exec of /proc/self/exe exited %d\n", WEXITSTATUS(st));
 }
 
+// the exec calls that take a list: each child is this program, as "sleep 0"
+// (it exits 3) or as "child" (which says its environment)
+static void test_execl() {
+    int pid, st, a, b;
+    fflush(stdout);
+    if (!(pid = vfork())) { execl(self, "unixtest", "sleep", "0", (char *)0); _exit(127); }
+    waitpid(pid, &st, 0);
+    a = WEXITSTATUS(st);
+    if (!(pid = vfork())) { execlp("unixtest", "unixtest", "sleep", "0", (char *)0); _exit(127); }
+    waitpid(pid, &st, 0);
+    b = WEXITSTATUS(st);
+    if (!(pid = vfork())) { execle(self, "unixtest", "child", "via-execle", (char *)0, env_hello); _exit(127); }
+    waitpid(pid, &st, 0);
+    printf("execl: exited %d, execlp along PATH %d, execle %d\n", a, b, WEXITSTATUS(st));
+}
+
 // is descriptor FD open?
 int fcheck(int fd) {
     struct stat st;
@@ -763,6 +779,7 @@ int main(int argc, char **argv) {
     test_signals();
     test_devnull();
     test_exe();
+    test_execl();
     test_pollerr();
     test_poll_eintr();
     // exec that fails in a task that is no vfork child changes nothing

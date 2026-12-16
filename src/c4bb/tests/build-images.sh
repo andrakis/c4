@@ -644,7 +644,7 @@ done
 # The ports (ports/README.md), the same way: each one checked out links its
 # programs for C4IX (ports/NAME/c4-images.sh c4ix), and one that is not here
 # leaves none behind. Only C4IX has them.
-PORTS=$(for p in ports/*/c4-images.sh; do if [ -f "$p" ]; then dirname "$p"; fi; done)
+PORTS=$(sh tools/ports.sh)
 for p in $PORTS; do . $p/c4-images.sh c4ix; done
 for p in $(sed -n "s|^[[:space:]]*path = ports/||p" .gitmodules); do
     [ -f ports/$p/c4-images.sh ] || rm -f $DISK/c4ix-$p.c4r $DISK/c4ix-$p-*
@@ -1104,7 +1104,8 @@ UNPACKED=$(python3 -I src/c4bb/tests/unpacked.py sizes $DISK)
     if [ -d third_party ]; then find third_party -type f -printf '%s %p\n' | sort -k2; fi; }) > $OUT/.disk-sizes
 awk -v pfx="$HOSTDIRS" 'BEGIN { n = split(pfx, p, " ") }
     { name = substr($0, index($0, " ") + 1)
-      for (i = 1; i <= n; i++) if (index(name, p[i]) == 1 && name != p[i] ".c4ix-dir") next; print }' \
+      for (i = 1; i <= n; i++) if (name == p[i] ".c4ix-dir") { print; next }   # one PREFIX in another too: ports/nano/syntax/
+      for (i = 1; i <= n; i++) if (index(name, p[i]) == 1) next; print }' \
     $OUT/.disk-sizes > $DISK/c4ix.sizes.tmp
 mv $DISK/c4ix.sizes.tmp $DISK/c4ix.sizes
 # index.json lists every file, and c4ix.sizes -- a lazy disk serves only

@@ -2151,3 +2151,5 @@ listed only Games' lines.
 - [x] A row runs its command in a new Terminal, as a game's does: Text
       Editor (vi) is a Terminal running `vi`, and its shell when vi ends.
 - [x] test-neatvi (ports/neatvi/c4/tests) starts vi from that row.
+- [x] nano (E5, ports/nano) has the row after it, Text Editor (nano), and
+      test-nano starts it from there.

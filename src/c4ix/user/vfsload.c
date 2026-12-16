@@ -26,7 +26,7 @@
 enum {
     MAX_LINES   = 4000,
     MAX_VARS    = 32,
-    MAX_WORDS   = 64,
+    MAX_WORDS   = 256,  // BIN_ALL: 67 with setup and fetch (64 dropped the last, eject)
     MAX_ENTRIES = 600,  // c4ix.vfs.txt with every game: 313 (Blood brought 27; 300 dropped others)
     MAX_SUBST   = 8,
     READ_CAP    = 262144,
@@ -251,7 +251,7 @@ void add_word(int v, char *word) {
     if (g_var_wordcount[v] < MAX_WORDS) {
         g_var_words[v * MAX_WORDS + g_var_wordcount[v]] = word;
         ++g_var_wordcount[v];
-    }
+    } else uprintf("vfsload: %s has over %d words: %s left out\n", g_var_name[v], MAX_WORDS, word);
 }
 
 void split_words_into(char *s, char *name) {

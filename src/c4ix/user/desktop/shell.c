@@ -19,6 +19,7 @@ enum { START_W = 200, N_ICONS = 8, K_INSTALL = 0 - 9, T_HV = 9 };
 // too, without the card's functions
 enum { SND_MASTER = 0x4bc, SND_MUTE = 256, C4I_SND = 0x8000 };
 static int running;
+void desk_quit() { running = 0; }
 static int vol_open, vol_drag;
 static int icon_t, icon_k;
 static int cpu_shown, cpu_n;
@@ -851,8 +852,12 @@ static void start_pick(struct go_item *it) {
     else if (it->kind == GO_RUN) inputbox(0, "Run", "Program to run:", "", A_RUN);
     else if (it->kind == GO_OFF) running = 0;
     else if (it->kind == GO_CMD) {
-        // with the hypervisor's machines running, they shut down first (machines.c)
-        if ((ui_eq(it->cmd, "shutdown") || ui_eq(it->cmd, "reboot")) && machines_before_power(it->cmd)) return;
+        // with the hypervisor's machines running, they shut down first (machines.c);
+        // while C4IX is being installed, it is asked to wait (installer.c)
+        if ((ui_eq(it->cmd, "shutdown") || ui_eq(it->cmd, "reboot")) && (installer_before_power(it->cmd) || machines_before_power(it->cmd))) return;
+        // Install C4IX... and Upgrade C4IX...: the graphical installer's window
+        // (setup, the text one, is the same choices in a Terminal)
+        if (ui_eq(it->cmd, "setup") || ui_eq(it->cmd, "setup -u")) { installer_open(it->cmd[5] != 0); return; }
         run_command(it->cmd);
     }
 }
@@ -1200,7 +1205,7 @@ static void mouse_desk(int ev, int x, int y, int b) {
     while (i < n_icons) { if (ui_hit(x, y, 14, 12 + i * 72, 56, 64)) k = i; ++i; }
     if (k >= 0 && k == icon_k && t - icon_t < 500) {
         if (icon_kinds[k] == 0) files_open("/");
-        else if (icon_kinds[k] == K_INSTALL) run_command("setup");     // the text installer, in a Terminal
+        else if (icon_kinds[k] == K_INSTALL) installer_open(0);       // the graphical installer (installer.c)
         else launch(icon_kinds[k]);
         icon_k = 0 - 1;
     } else { icon_k = k; icon_t = t; }
@@ -1290,6 +1295,23 @@ void desk_unlock() { gui_cursor(GUI_PTR_ARROW); wk_repoint(); }
 int main(int argc, char **argv) {
     int *region, k, busy, secs, clock_min, last_tick, last_draw, input, start_ms, second_draw;
     int last_input, last_frame, aside, ev[4];
+    int inst, inst_up, inst_dry;
+    char *inst_keys;
+
+    // desktop --install [-u] [-n] [-k KEYS]: the graphical installer open at
+    // once, in place of a Terminal (the CD's "Install C4IX (graphical)"
+    // entry); -u an upgrade, -n a dry run, -k keys typed into it and the
+    // desktop ended when it closes (test-c4pc-install)
+    inst = 0; inst_up = 0; inst_dry = 0; inst_keys = 0;
+    k = 1;
+    while (k < argc) {
+        if (ui_eq(argv[k], "--install")) inst = 1;
+        else if (ui_eq(argv[k], "-u")) inst_up = 1;
+        else if (ui_eq(argv[k], "-n")) inst_dry = 1;
+        else if (ui_eq(argv[k], "-k") && k + 1 < argc) { ++k; inst_keys = argv[k]; }
+        else { printf("usage: desktop [--install [-u] [-n] [-k KEYS]]\n"); return 1; }
+        ++k;
+    }
 
     if (!gui_present()) { printf("desktop: not fitted\n"); return 0; }
     // Run in the background (init --desktop has the console's shell run
@@ -1343,7 +1365,8 @@ int main(int argc, char **argv) {
     icon_k = 0 - 1;
     printf("desktop: running on the display. Go > Exit Desktop to come back here.\n");
 
-    term_open(0);
+    if (inst) installer_start(inst_up, inst_dry, inst_keys);
+    else term_open(0);
     // the hypervisor's control C4IX: its System Monitor and Machines, at once
     if (__c4_info() & C4I_HV_BIT) { launch(K_TASKS); machines_open(); }
     running = 1; wk_redraw_all();

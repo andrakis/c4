@@ -46,8 +46,15 @@
 #   - a wrong password is refused, three times and no more (MAX_AUTH_TRIES);
 #   - root locked (/etc/shadow-locked copied over /etc/shadow by a login):
 #     the right password is refused;
+#   - clients that go without logging in (ssh-leave.py): reset or closed
+#     before the greeting, after it, after KEXINIT, inside a packet, and in
+#     the key exchange. Dropbear's session for each ends at once, rather than
+#     running flat out until the login time limit. On a machine of its own,
+#     the client's TCP at the other end of its cable: QEMU's user network
+#     would not pass a reset on;
 #   - without the MMU (32-bit), dropbear says it needs it, and ends.
 #   SSH_BITS="32 64"   which machines (default both)
+#   SSH_ONLY=leave     only the clients that go without logging in
 #   SSH_KEEP=1         leave the machines' output in .c4pc/ssh
 set -u
 IMAGES=${IMAGES:-src/c4bb/images}
@@ -256,6 +263,31 @@ EOF
   wait $guest $qemu 2> /dev/null
 }
 
+# clients that go without logging in: BITS RUN KERNEL DISK UDP. Four spins
+# keep the machine busy, so that a reset comes while the session has yet to
+# write its greeting
+leavers () {
+  local bits=$1 run=$2 k=$3 base=$4 udp=$5
+  local m=$W/leave$bits guest n l
+  mkdir -p $m
+  echo "  ---   C4IX on $run ($bits-bit), clients that go without logging in"
+  mkdrive $base $m/disk
+  printf 'spin 100000 > /dev/null &\nspin 100000 > /dev/null &\nspin 100000 > /dev/null &\nspin 100000 > /dev/null &\ndropbear -F -E -p 22\nexit\n' > $m/in.txt
+  timeout -k 30 900 $run -s --mmu -hz 200 -m 64 --net udp:$udp:$((udp + 1)) --net-id 1 -d $m/disk $k < $m/in.txt > $m/console.out 2> $m/console.err &
+  guest=$!
+  n=0
+  while [ $n -lt 300 ] && kill -0 $guest 2> /dev/null && ! grep -qa "Not backgrounding" $m/console.out; do sleep 1; n=$((n + 1)); done
+  if grep -qa "Not backgrounding" $m/console.out; then
+    timeout 300 python3 $HERE/ssh-leave.py $m/console.out 10.4.0.2 10.4.0.50 $((udp + 1)) $udp > $m/leave.out 2>&1 ||
+      grep -q '^FAIL' $m/leave.out || echo "FAIL ssh-leave.py: $(tail -1 $m/leave.out)" >> $m/leave.out
+    while read -r l; do case $l in ok*) ok "$bits: ${l#ok }" ;; FAIL*) bad "$bits: ${l#FAIL }" ;; esac; done < $m/leave.out
+  else bad "$bits: dropbear never said it listens"; tail -5 $m/console.out; fi
+  kill $guest 2> /dev/null
+  n=0; while [ $n -lt 20 ] && kill -0 $guest 2> /dev/null; do sleep 1; n=$((n + 1)); done
+  kill -9 $guest 2> /dev/null
+  wait $guest 2> /dev/null
+}
+
 # without the MMU there is no fork, so no server: it says so as it starts
 nommu () {
   local m=$W/nommu
@@ -272,11 +304,13 @@ nommu () {
 rm -f $W/login-times.txt $W/kex-times.txt
 for b in ${SSH_BITS:-32 64}; do
   case $b in
-  32) machine 32 ./c4pc-host $IMAGES/c4ix32.c4r $IMAGES/disk 7431 7430; nommu ;;
-  64) machine 64 ./c4pc-host64w .c4pc/disk64/c4ix.c4r .c4pc/disk64 7441 7440 ;;
+  32) [ "${SSH_ONLY:-}" = leave ] || { machine 32 ./c4pc-host $IMAGES/c4ix32.c4r $IMAGES/disk 7431 7430; nommu; }
+      leavers 32 ./c4pc-host $IMAGES/c4ix32.c4r $IMAGES/disk 7433 ;;
+  64) [ "${SSH_ONLY:-}" = leave ] || machine 64 ./c4pc-host64w .c4pc/disk64/c4ix.c4r .c4pc/disk64 7441 7440
+      leavers 64 ./c4pc-host64w .c4pc/disk64/c4ix.c4r .c4pc/disk64 7443 ;;
   esac
 done
 [ -f $W/login-times.txt ] && echo "  login and command (echo hi), seconds: $(tr '\n' ' ' < $W/login-times.txt)"
 [ -f $W/kex-times.txt ] && echo "  login and command by key exchange (bits kex seconds): $(paste -sd ',' $W/kex-times.txt | sed 's/,/, /g')"
-[ -z "${SSH_KEEP:-}" ] && [ $fail = 0 ] && rm -rf $W/m32/disk $W/m64/disk $W/nommu/disk
+[ -z "${SSH_KEEP:-}" ] && [ $fail = 0 ] && rm -rf $W/m32/disk $W/m64/disk $W/leave32/disk $W/leave64/disk $W/nommu/disk
 [ $fail = 0 ] && echo "test-ssh: OK" || { echo "test-ssh: FAILED (the machines' output: $W)"; exit 1; }

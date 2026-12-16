@@ -65,6 +65,9 @@ waited 80 ms or more: 1
 SO_RCVTIMEO read back: 0 s 100000 us
 SO_KEEPALIVE: 0
 an option there is not: -1 ENOPROTOOPT
+write to the peer: 1
+poll, the peer gone: 1, POLLERR 1
+write once reset: -1 ECONNRESET
 FIONBIO 1: 0
 connect to nobody, not waiting: -1 EINPROGRESS
 poll: 1, POLLERR 1, the -1 entry 0

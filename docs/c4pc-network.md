@@ -771,6 +771,7 @@ processors, the last in parallel). It covers:
 - TCP to a child that echoes, and bind's and connect's errors;
 - a connect that does not wait, with poll and `SO_ERROR`, made and refused;
 - select, `SO_RCVTIMEO`, `FIONREAD`;
+- a write to a connection its peer has reset: `ECONNRESET`, not `EAGAIN`;
 - UDP, connected and not, cut datagrams;
 - ICMP echo both ways;
 - fcntl and `FD_CLOEXEC` across an exec;

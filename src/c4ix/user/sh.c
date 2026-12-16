@@ -3933,7 +3933,7 @@ static void sh_promptcmd() {
     ustrcpy(own, c);
     last = sh_last;
     sh_text(own, "PROMPT_COMMAND");
-    ufree(own);
+    free(own);
     sh_last = last;
     sh_synerr = 0;
 }

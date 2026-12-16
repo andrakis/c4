@@ -87,10 +87,12 @@ enum { TASKINFO_WORDS = 24, TI_CPU = 20, TI_NCPU = 21, TI_UID = 22, TI_EUID = 23
 enum { TS_READY = 1, TS_RUNNING = 2, TS_ZOMBIE = 3, TS_WAITING = 4, TS_BLOCKED = 5, TS_SLEEPING = 6, TS_VFORK = 7 };
 enum { STDIN = 0, STDOUT = 1, STDERR = 2 };
 // open() flags; the low two bits match the host's.
+// (O_RDWR a macro, as libc.h has it: a program may include both)
 enum {
-    O_RD = 0, O_WR = 1, O_RDWR = 2,
+    O_RD = 0, O_WR = 1,
     O_CREATE = 256, O_TRUNCATE = 512
 };
+#define O_RDWR 2
 
 // varargs, libc4ix's own copy (the kernel's lives in its own image)
 #define va_list int *

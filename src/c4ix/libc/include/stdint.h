@@ -60,7 +60,27 @@ typedef unsigned long long uintmax_t;
 #define INTMAX_MIN INT64_MIN
 #define INTMAX_MAX INT64_MAX
 #define UINTMAX_MAX UINT64_MAX
-#define SIZE_MAX INT_MAX
+// size_t is an int, or for a unit that asked the word unsigned (libc.h)
+#if defined(__C4IX_UNSIGNED_SIZE_T) && __C4IX_UNSIGNED_SIZE_T == 2
+#if defined(__c4_word__) && __c4_word__ == 8
+#define SIZE_MAX 0xffffffffffffffffUL
+#else
+#define SIZE_MAX 4294967295UL
+#endif
+#else
+#define SIZE_MAX INT32_MAX
+#endif
+#if defined(__c4_word__) && __c4_word__ == 8
+#define PTRDIFF_MAX 0x7fffffffffffffffL
+#define INTPTR_MAX 0x7fffffffffffffffL
+#define UINTPTR_MAX 0xffffffffffffffffUL
+#else
+#define PTRDIFF_MAX INT32_MAX
+#define INTPTR_MAX INT32_MAX
+#define UINTPTR_MAX 4294967295UL
+#endif
+#define PTRDIFF_MIN (-PTRDIFF_MAX - 1)
+#define INTPTR_MIN (-INTPTR_MAX - 1)
 #define INT8_C(v) (v)
 #define INT16_C(v) (v)
 #define INT32_C(v) (v)

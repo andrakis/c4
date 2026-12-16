@@ -87,18 +87,22 @@ static void wide(char *what, ...) {
 }
 
 static void number(char *s, int base) {
+    int w32;
     char *e;
     long v;
     long long w;
+    w32 = strlen(s) < 21 && strlen(s) > 10;
     errno = 0;
     v = strtol(s, &e, base);
     printf("%s/%d:", s, base);
-    // a long is the word: its limits by name, what is past them not told apart
-    if (v == LONG_MAX) printf(" max"); else if (v == LONG_MIN) printf(" min"); else printf(" %d", (int)v);
-    printf(" %d %d,", errno == ERANGE, (int)(e - s));
-    errno = 0;
-    printf(" %d", strtoul(s, 0, base) == ULONG_MAX);
-    printf(" %d,", errno == ERANGE);
+    // a long is the word: its limits by name, and not what one size has and the other has not
+    if (w32 && (v > 2147483646 || v < -2147483647)) printf(" -"); else if (v == LONG_MAX) printf(" max"); else if (v == LONG_MIN) printf(" min"); else printf(" %d", (int)v);
+    if (!w32) {
+        printf(" %d %d,", errno == ERANGE, (int)(e - s));
+        errno = 0;
+        printf(" %d", strtoul(s, 0, base) == ULONG_MAX);
+        printf(" %d,", errno == ERANGE);
+    }
     errno = 0;
     w = strtoll(s, &e, base);
     printf(" %lld", w);

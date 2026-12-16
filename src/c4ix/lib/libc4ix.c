@@ -891,15 +891,35 @@ void ucond_wait(int *c, int *m) {
     __c4ix_syscall(SYS_FUTEX, 1, (int)c, s);
     umutex_lock(m);
 }
-// ... for at most MS milliseconds: 0 if the word changed, else -1
-int ucond_timedwait(int *c, int *m, int ms) {
-    int s;
+// ... until WHEN, seconds and nanoseconds by uclock's clock WHICH (1, the time
+// since the boot; 0, the date, where there is one): 0 if the word changed, else
+// -1. The kernel's milliseconds and the clock's nanoseconds do not turn over
+// together, so a wait that ends a little before WHEN goes back for the rest.
+static int cond_until(int *c, int *m, int which, int *when) {
+    int now[2], s, ms;
     s = *c;
-    if (ms > 134217727) ms = 134217727;         // 37 hours: the caller looks again
     umutex_unlock(m);
-    if (ms > 0) __c4ix_syscall(SYS_FUTEX, 3 + ms * 16, (int)c, s);
+    while (*c == s) {
+        if (which || uclock(0, now) < 0) uclock(1, now);
+        ms = when[0] - now[0];
+        if (ms > 130000) ms = 130000;       // (37 hours is the kernel's most)
+        ms = ms < -1 ? 0 : ms * 1000 + (when[1] - now[1] + 999999) / 1000000;
+        if (ms <= 0) break;
+        __c4ix_syscall(SYS_FUTEX, 3 + ms * 16, (int)c, s);
+    }
     umutex_lock(m);
     return *c != s ? 0 : 0 - 1;
+}
+// ... and for at most MS milliseconds
+int ucond_timedwait(int *c, int *m, int ms) {
+    int when[2];
+    uclock(1, when);
+    if (ms > 0) {
+        when[0] = when[0] + ms / 1000;
+        when[1] = when[1] + ms % 1000 * 1000000;
+        if (when[1] >= 1000000000) { when[1] = when[1] - 1000000000; ++when[0]; }
+    }
+    return cond_until(c, m, 1, when);
 }
 void ucond_signal(int *c)    { __c4_fadd((int)c, 1); __c4ix_syscall(SYS_FUTEX, 2, (int)c, 1); }
 void ucond_broadcast(int *c) { __c4_fadd((int)c, 1); __c4ix_syscall(SYS_FUTEX, 2, (int)c, 0); }
@@ -1008,9 +1028,9 @@ int pthread_condattr_setclock(int *a, int id)  { if (id != 0 && id != 1) return 
 int pthread_condattr_getclock(int *a, int *id) { *id = *a; return 0; }
 int pthread_cond_init(int *c, int attr)        { *c = attr && *(int *)attr == 1; return 0; }
 int pthread_cond_destroy(int *c)               { return 0; }
-// a wait, of MS milliseconds at most (-1: no limit), with the mutex let go
-// whole, however deep: 0 if the word changed
-static int pc_wait(int *c, int *m, int ms) {
+// a wait, until WHEN (0: no limit), with the mutex let go whole, however deep:
+// 0 if the word changed
+static int pc_wait(int *c, int *m, int *when) {
     int *b, own, deep, r;
     if (!PM_REC(m)) b = 0;
     else {
@@ -1020,23 +1040,15 @@ static int pc_wait(int *c, int *m, int ms) {
         m = b;
     }
     r = 0;
-    if (ms < 0) ucond_wait(c, m);
-    else r = ucond_timedwait(c, m, ms);
+    if (!when) ucond_wait(c, m);
+    else r = cond_until(c, m, *c & 1, when);
     if (b) { b[RM_OWN] = own; b[RM_DEEP] = deep; }
     return r;
 }
-int pthread_cond_wait(int *c, int *m)          { pc_wait(c, m, 0 - 1); return 0; }
+int pthread_cond_wait(int *c, int *m)          { pc_wait(c, m, 0); return 0; }
 int pthread_cond_timedwait(int *c, int *m, int *when) {
-    int now[2], ms;
     if (when[1] < 0 || when[1] >= 1000000000) return 22;       // EINVAL
-    if ((*c & 1) || uclock(0, now) < 0) uclock(1, now);
-    ms = when[0] - now[0];
-    if (ms > 130000) ms = 130000;                              // woken for nothing then: POSIX lets it be
-    ms = ms < -1 ? 0 : ms * 1000 + (when[1] - now[1] + 999999) / 1000000;
-    if (ms <= 0) return 110;                                   // ETIMEDOUT
-    if (pc_wait(c, m, ms) == 0) return 0;
-    if ((*c & 1) || uclock(0, now) < 0) uclock(1, now);
-    return now[0] > when[0] || (now[0] == when[0] && now[1] >= when[1]) ? 110 : 0;
+    return pc_wait(c, m, when) ? 110 : 0;                      // ETIMEDOUT
 }
 int pthread_cond_signal(int *c)                { __c4_fadd((int)c, 2); __c4ix_syscall(SYS_FUTEX, 2, (int)c, 1); return 0; }
 int pthread_cond_broadcast(int *c)             { __c4_fadd((int)c, 2); __c4ix_syscall(SYS_FUTEX, 2, (int)c, 0); return 0; }

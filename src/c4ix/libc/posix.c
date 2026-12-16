@@ -28,6 +28,7 @@
 #include <sys/file.h>
 #include <sys/uio.h>
 #include <sys/statvfs.h>
+#include "mntent.h"
 
 // c4ix.h's numbers
 enum { KS_YIELD = 205, KS_TASKINFO = 214, KS_KILL = 219, KS_CHMOD = 253, KS_ALARM = 271, KS_READLINK = 272, KS_SYNC = 252, KS_NOCLDWAIT = 274, KS_FCHDIR = 275, KS_CHROOT = 276 };
@@ -1123,7 +1124,7 @@ int strftime(char *s, int max, char *fmt, struct tm *tm) {
         case 'b': case 'h': nth_word(sf_months, tm->tm_mon, t, 3); break;
         case 'B': nth_word(sf_months, tm->tm_mon, t, 0); break;
         case 'c': strftime(t, 64, "%a %b %e %H:%M:%S %Y", tm); break;
-        case 'C': sprintf(t, "%02d", (tm->tm_year + 1900) / 100); break;
+        case 'C': sprintf(t, "%d", (tm->tm_year + 1900) / 100); break;       // (as glibc: no zero before year 1000's)
         case 'd': sprintf(t, "%02d", tm->tm_mday); break;
         case 'D': strftime(t, 64, "%m/%d/%y", tm); break;
         case 'e': sprintf(t, "%2d", tm->tm_mday); break;
@@ -1156,7 +1157,7 @@ int strftime(char *s, int max, char *fmt, struct tm *tm) {
         case 'y': sprintf(t, "%02d", (tm->tm_year + 1900) % 100); break;
         case 'Y': sprintf(t, "%d", tm->tm_year + 1900); break;
         case 'z': if (tm->tm_isdst >= 0) strcpy(t, "+0000"); break;     // (not known, below 0: glibc's is "" too)
-        case 'Z': strcpy(t, "UTC"); break;
+        case 'Z': if (tm->tm_isdst >= 0) strcpy(t, "UTC"); break;
         case '%': strcpy(t, "%"); break;
         case 0: --fmt; break;
         default: t[0] = '%'; t[1] = *fmt; t[2] = 0; break;
@@ -1502,6 +1503,57 @@ int statvfs(char *path, struct statvfs *b) {
     b->f_namemax = 255;
     return 0;
 }
+
+// ---- the mounted filesystems (mntent.h) ----
+// The root's line first, made up, when /proc/mounts has none: the RAM's
+static int mnt_root;                // how far: 0, / to be looked for; 1, done
+static int mnt_hasroot(FILE *f) {
+    char line[PATH_MAX + 64], *p;
+    int got;
+    got = 0;
+    while (!got && fgets(line, sizeof line, f)) got = (p = strchr(line, ' ')) && p[1] == '/' && p[2] == ' ';
+    rewind(f);
+    return got;
+}
+FILE *setmntent(char *file, char *mode) {
+    mnt_root = strcmp(file, MOUNTED) != 0;
+    return fopen(file, mode);
+}
+int endmntent(FILE *f) { if (f) fclose(f); return 1; }
+struct mntent *getmntent(FILE *f) {
+    static struct mntent m;
+    static char line[PATH_MAX + 64];
+    char *save;
+    if (!mnt_root) {
+        mnt_root = 1;
+        if (!mnt_hasroot(f)) {
+            m.mnt_fsname = "ram"; m.mnt_dir = "/"; m.mnt_type = "ramfs"; m.mnt_opts = "rw";
+            m.mnt_freq = 0; m.mnt_passno = 0;
+            return &m;
+        }
+    }
+    while (fgets(line, sizeof line, f)) {
+        if (!(m.mnt_fsname = strtok_r(line, " \t\n", &save)) || m.mnt_fsname[0] == '#') continue;
+        if (!(m.mnt_dir = strtok_r(0, " \t\n", &save))) continue;
+        if (!(m.mnt_type = strtok_r(0, " \t\n", &save))) m.mnt_type = "";
+        if (!(m.mnt_opts = strtok_r(0, " \t\n", &save))) m.mnt_opts = "";
+        m.mnt_freq = 0; m.mnt_passno = 0;
+        return &m;
+    }
+    return 0;
+}
+char *hasmntopt(struct mntent *m, char *opt) {
+    char *p;
+    int n;
+    n = strlen(opt);
+    p = m->mnt_opts;
+    while ((p = strstr(p, opt))) {
+        if ((p == m->mnt_opts || p[-1] == ',') && (!p[n] || p[n] == ',' || p[n] == '=')) return p;
+        p = p + n;
+    }
+    return 0;
+}
+
 int ufdpath(int fd, char *buf, int len);    // libc4ix's (F4): posix.c's alone
 int fstatvfs(int fd, struct statvfs *b) {
     struct stat st;

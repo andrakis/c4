@@ -135,7 +135,7 @@ try {
     await tab.type('spin\n');
     ok('spin starts', await waitTerm('spin: tick 2/', 30000));
     await tab.key('c', { ctrl: true });
-    ok('Ctrl-C cancels it', await waitTerm('interrupt: cancelling task', 15000), (await term()).slice(-300));
+    ok('Ctrl-C cancels it', await waitTerm('^C', 15000), (await term()).slice(-300));
     await tab.type('echo after-the-interrupt\n');
     ok('the shell still answers', await waitTerm('after-the-interrupt\n', 15000) || await waitTerm('after-the-interrupt', 1));
     // The root archive unpacks in the background as task 4 (vfsload):

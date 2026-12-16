@@ -929,8 +929,8 @@ which `--no-osaccel` makes slow too; the timings wait for it.)
 
 ### The operations
 
-One set for SSH now and TLS later (`docs/c4ix-tls.md`, TLS4 and TLS5): each is a primitive, not a
-protocol, so libtomcrypt, curve25519.c, the libc's `crypt` and later mbedTLS call the same numbers.
+One set for SSH and TLS (`docs/c4ix-tls.md`, H2): each is a primitive, not a protocol, so
+libtomcrypt, curve25519.c, the libc's `crypt` and libtls's BearSSL call the same numbers.
 They are in the `c4ix` module after libarc's two. `src/c4ix/include/c4ix_accel.h` documents each
 one's arguments; `src/c4ix/accel.mjs` has them on the page, `src/c4pc/cxcrypt.c` natively (listed in
 `accel.c`).

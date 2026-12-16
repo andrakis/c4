@@ -102,7 +102,7 @@ CHCRC=$(crc $W/chunked.ref)
 
 # the servers: NAME GUESTPORT, each on a free port here
 B=$((20000 + RANDOM % 20000))
-SERVERS="rsa:443 ec:8443 wild:8444 expired:8445 future:8446 untrusted:8447 selfsigned:8448 badsig:8449 http:80 tls11:8450 cbc:8451 gcm:8452"
+SERVERS="rsa:443 ec:8443 wild:8444 expired:8445 future:8446 untrusted:8447 selfsigned:8448 badsig:8449 http:80 tls11:8450 cbc:8451 gcm:8452 hello:8453"
 pids=
 FWD=
 n=0
@@ -116,6 +116,8 @@ for s in $SERVERS; do
              -tls1_2 -cipher ECDHE-RSA-AES128-SHA256 -WWW) > $W/srv-$name.log 2>&1 & ;;
     gcm) (cd $W/www && exec openssl s_server -quiet -accept 127.0.0.1:$hp -cert ../ca/rsa.crt -key ../ca/rsa.key \
              -tls1_2 -cipher ECDHE-RSA-AES128-GCM-SHA256 -groups P-256 -WWW) > $W/srv-$name.log 2>&1 & ;;
+    hello) (cd $W/www && exec openssl s_server -accept 127.0.0.1:$hp -cert ../ca/rsa.crt -key ../ca/rsa.key \
+             -tls1_2 -WWW -trace) > $W/srv-$name.log 2>&1 < /dev/null & ;;
     *) python3 $HERE/tls-test-server.py $hp $W/www $W/ca/$name.crt $W/ca/$name.key > $W/srv-$name.log 2>&1 & ;;
   esac
   pids="$pids $!"
@@ -213,6 +215,7 @@ script () {    # script BITS: what the machine runs
   c http "$F http://tls.test/hello.txt"
   c resumed "cd /tmp; fetch -v -O $U/hello.txt $U/hello.txt; cd /"
   c gcm "$F -o /tmp/g $U:8452/big.bin; crc32 /tmp/g"
+  c hello "$F $U:8453/hello.txt"
   c expired "$F $U:8445/hello.txt"
   c future "$F $U:8446/hello.txt"
   c wronghost "$F https://other.test/hello.txt"
@@ -281,6 +284,7 @@ check () {     # check BITS
   expect $r resumed 0 " resumed"
   expect $r gcm 0 "ECDHE-RSA-AES128-GCM-SHA256"
   expect $r gcm 0 "$BIGCRC 1048576"
+  expect $r hello 0 "hello from the test server"
   expect $r tlskat 0 "tlskat: 0 of "
   expect $r expired 3 "certificate refused: expired"
   expect $r future 3 "certificate refused: not-yet-valid"
@@ -317,6 +321,11 @@ for bits in ${TLS_BITS:-32 64}; do
 done
 wait $mp
 for bits in ${TLS_BITS:-32 64}; do check $bits; done
+# what fetch offers, as openssl's server read it
+offers () { sed -n "/extension_type=$1/,/extension_type/p" $W/srv-hello.log | sed -n 's/^ *\([a-z][a-z0-9_]*\) .*(.*)$/\1/p' | awk '!s[$0]++' | tr '\n' ' '; }
+groups=$(offers supported_groups) sigs=$(offers signature_algorithms)
+case $groups in "ecdh_x25519 "*) ok "fetch offers X25519 first ($groups)" ;; *) bad "the curves fetch offers: '$groups'" ;; esac
+case $sigs in *sha1*|*md5*|"") bad "the signatures fetch takes: '$sigs'" ;; *) ok "fetch takes no SHA-1 or MD5 signature ($sigs)" ;; esac
 
 case " ${TLS_BITS:-32 64} " in *" 32 "*)
   echo "  ---   C4IX on libjs, as the page has it (32-bit)"

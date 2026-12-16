@@ -544,15 +544,15 @@ static void pick(struct tls *t) {
     br_ssl_engine_context *e = &t->cc.eng;
     br_x509_minimal_context *m = &t->x.mini;
     static const br_hash_class *hashes[] = {
-        &br_md5_vtable, &br_sha1_vtable, &br_sha224_vtable,
-        &br_sha256_vtable, &br_sha384_vtable, &br_sha512_vtable
+        &br_sha224_vtable, &br_sha256_vtable, &br_sha384_vtable, &br_sha512_vtable
     };
     int id;
 
-    for (id = br_md5_ID; id <= br_sha512_ID; id++) {
-        br_ssl_engine_set_hash(e, id, hashes[id - 1]);
-        // MD5 and SHA-1 signatures are not accepted on certificates
-        if (id >= br_sha224_ID) br_x509_minimal_set_hash(m, id, hashes[id - 1]);
+    // not MD5 nor SHA-1: a signature made with either is refused, on a
+    // certificate and on the server's key exchange (RFC 9155)
+    for (id = br_sha224_ID; id <= br_sha512_ID; id++) {
+        br_ssl_engine_set_hash(e, id, hashes[id - br_sha224_ID]);
+        br_x509_minimal_set_hash(m, id, hashes[id - br_sha224_ID]);
     }
     br_ssl_engine_set_prf_sha256(e, &br_tls12_sha256_prf);
     br_ssl_engine_set_prf_sha384(e, &br_tls12_sha384_prf);
@@ -568,6 +568,41 @@ static void pick(struct tls *t) {
     br_ssl_client_set_rsapub(&t->cc, &TLSA_C_RSA_PUBLIC);
     br_x509_minimal_set_rsa(m, br_ssl_engine_get_rsavrfy(e));
     br_x509_minimal_set_ecdsa(m, br_ssl_engine_get_ec(e), br_ssl_engine_get_ecdsa(e));
+}
+
+// X25519 first among the curves of the ClientHello, which waits in the
+// engine to be sent: many servers take the client's first, and P-256's key
+// exchange is slow and not accelerated. BearSSL 7bea48e5 means to say it
+// first, but the C its T0 compiler made is older than that, and says it last.
+// The handshake's hash begins with these bytes, so it begins again.
+static void x25519_first(br_ssl_engine_context *e) {
+    size_t len, n, i;
+    unsigned char *b = br_ssl_engine_sendrec_buf(e, &len), *p, *end;
+
+    // a record's header, the message's, the version and random: 43 bytes;
+    // then the session, the suites, the compressions, and the extensions
+    if (!b || len < 5 + 4 + 2 + 32 + 1 || b[0] != 22 || b[5] != 1) return;
+    end = b + len;
+    p = b + 43;
+    p += 1 + p[0];
+    if (end - p < 2) return;
+    p += 2 + (p[0] << 8 | p[1]);
+    if (end - p < 1) return;
+    p += 1 + p[0];
+    for (p += 2; end - p >= 6; p += 4 + n) {
+        n = p[2] << 8 | p[3];
+        if ((size_t)(end - p) < 4 + n) return;
+        if (p[0] != 0 || p[1] != 10) continue;  // supported_groups
+        for (i = 6; i + 2 <= 4 + n; i += 2) {
+            if (p[i] != 0 || p[i + 1] != BR_EC_curve25519) continue;
+            memmove(p + 8, p + 6, i - 6);
+            p[6] = 0;
+            p[7] = BR_EC_curve25519;
+            br_multihash_init(&e->mhash);
+            br_multihash_update(&e->mhash, b + 5, len - 5);
+            return;
+        }
+    }
 }
 
 struct tls *tls_client(void) {
@@ -678,6 +713,7 @@ int tls_connect_socket(struct tls *t, int fd, const char *servername) {
         seterr(t->err, "tls: can't start the handshake", 0);
         return -1;
     }
+    x25519_first(&t->cc.eng);
     t->state = 1;
     return 0;
 }

@@ -473,7 +473,8 @@ static void trunc_blocks(struct e2fs *fs, char *ib, int from) {
 // ---- reading and writing a file's bytes ----
 
 static int ext2_read_via(struct e2fs *fs, int ino, char *ib, char *buf, c4off pos, int len, char *blk);
-// LEN bytes of inode INO from POS into BUF; the count, or -1. BUF may be a
+// LEN bytes of inode INO from POS into BUF; the count, -1 where the disk
+// refused, or -12 (ENOMEM) with no memory to read it through. BUF may be a
 // user task's (a read, under the MMU: its address is not memory's), so the
 // disk is read into the kernel's own buffer, a run of up to 16 blocks at a
 // time, and copied from there
@@ -482,7 +483,7 @@ int ext2_read(struct e2fs *fs, int ino, char *buf, c4off pos, int len) {
     char *blk;
     int k;
     if (iget(fs, ino, ib) < 0) return 0 - 1;
-    if (!(blk = vfs_malloc(E2_RUN_BYTES))) return 0 - 1;
+    if (!(blk = vfs_malloc(E2_RUN_BYTES))) return 0 - 12;
     k = ext2_read_via(fs, ino, ib, buf, pos, len, blk);
     free(blk);
     return k;

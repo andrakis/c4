@@ -3953,6 +3953,12 @@ PHONY += test-c4ix-priv
 test-c4ix-fifo: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-fifo.sh
 PHONY += test-c4ix-fifo
+# a disk's files made or changed since the boot, once the cache has dropped
+# their bytes (test-c4ix-dropped.sh, which test-c4pc runs too): read, run,
+# copied and added to, 32 and 64 bits; debugfs and e2fsck check the disk
+test-c4ix-dropped: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-dropped.sh
+PHONY += test-c4ix-dropped
 # the kernel task's death (test-c4ix-kdeath.sh, which test-c4pc runs too;
 # docs/c4ix-design.md): the machine halts, on one SIGTERM too, 32 and 64 bits
 test-c4ix-kdeath: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar c4sc-host c4sc-host32

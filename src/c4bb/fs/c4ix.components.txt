@@ -116,6 +116,15 @@ description: The vi editor (neatvi), and ex: in a terminal, or from the
  desktop's Go menu.
 port: neatvi
 
+name: nano
+group: tools
+summary: GNU nano
+description: The nano editor, and rnano: in a terminal, or from the
+ desktop's Go menu. Its keys are along the bottom of its screen; it colours
+ C, shell, makefiles and some forty other languages (/usr/share/nano).
+port: nano
+depends: ncurses
+
 name: btop
 group: tools
 summary: btop

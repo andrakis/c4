@@ -120,7 +120,7 @@ BR_LINK=fetch JOBS=$JOBS G=$G tools/br-build.sh 64 $T/lib/libc.c4s "$OUT" .c4pc/
 
 # ---- the ports (ports/README.md): each one checked out compiles and links
 # its programs here, at 64 bits (ports/NAME/c4-images.sh c4ix64) ----
-PORTS=$(for p in ports/*/c4-images.sh; do if [ -f "$p" ]; then dirname "$p"; fi; done)
+PORTS=$(sh tools/ports.sh)
 for p in $PORTS; do . $p/c4-images.sh c4ix64; done
 
 # ---- the toolchain: cc and b4ke (above) run c4sc and c4rlink ----
@@ -198,5 +198,6 @@ python3 -I src/c4bb/tests/host-dirs.py "$OUT" $HOSTDIRS > /dev/null
 (cd "$OUT" && find . -type f -not -name c4ix.sizes -printf '%s %P\n' | sort -k2) > $T/sizes
 awk -v pfx="$HOSTDIRS" 'BEGIN { n = split(pfx, p, " ") }
     { name = substr($0, index($0, " ") + 1)
-      for (i = 1; i <= n; i++) if (index(name, p[i]) == 1 && name != p[i] ".c4ix-dir") next; print }' $T/sizes > "$OUT/c4ix.sizes"
+      for (i = 1; i <= n; i++) if (name == p[i] ".c4ix-dir") { print; next }   # one PREFIX in another too: ports/nano/syntax/
+      for (i = 1; i <= n; i++) if (index(name, p[i]) == 1) next; print }' $T/sizes > "$OUT/c4ix.sizes"
 say "done: $(ls "$OUT" | wc -l) files, $(du -sk "$OUT" | cut -f1) KB in $OUT"

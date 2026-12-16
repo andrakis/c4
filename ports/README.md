@@ -8,6 +8,7 @@ its own, a fork of its upstream with c4's port on top as commits on a branch
 | path | repository | upstream | on C4IX |
 |---|---|---|---|
 | `ports/btop` | [andrakis/c4-btop](https://github.com/andrakis/c4-btop) | [aristocratos/btop](https://github.com/aristocratos/btop) v1.4.8, Jakob P. Liljenberg's resource monitor (Apache-2.0). btop is C++20, which c4lc does not compile: `c4` holds it translated to C by hand, file for file (`c4/src`, `c4/README.md`), its frames held byte for byte to upstream's own C++ (`c4/tests`), and a collector for C4IX | `/bin/btop`; Go > Accessories > Resource Monitor (btop) |
+| `ports/nano` | [andrakis/c4-nano](https://github.com/andrakis/c4-nano) | GNU nano 9.3 (GPL-3.0-or-later), from [madnight/nano](https://github.com/madnight/nano), a mirror on GitHub of nano's own repository on savannah.gnu.org; its `config.h` by hand (`c4/include`), without translations or UTF-8; linked with `ports/ncurses`, which it needs | `/bin/nano` and `/bin/rnano`, `/etc/nanorc`, its syntax colouring in `/usr/share/nano`; Go > Accessories > Text Editor (nano) |
 | `ports/ncurses` | [andrakis/c4-ncurses](https://github.com/andrakis/c4-ncurses) | [ThomasDickey/ncurses-snapshots](https://github.com/ThomasDickey/ncurses-snapshots) v6_6_20261205, Thomas E. Dickey's ncurses (MIT-X11), its maintainer's own repository: narrow characters only (no ncursesw), configured once on the host (`c4/README.md`) | no program: `/usr/share/terminfo` (C4IX's `c4ix` and the common terminals'), and `libncurses.c4l` for the ports that link with it; ncurses's test programs in `/usr/lib/ncurses/test` |
 | `ports/neatvi` | [andrakis/c4-neatvi](https://github.com/andrakis/c4-neatvi) | [aligrudi/neatvi](https://github.com/aligrudi/neatvi), Ali Gholami Rudi's vi (ISC); it has no release tags, so `c4` starts at its head of 2026-12-04, cdc7612 | `/bin/vi` and `/bin/ex`; Go > Accessories > Text Editor (vi) |
 
@@ -17,6 +18,7 @@ one:
 ```
 git submodule update --init --checkout ports/ncurses
 git submodule update --init --checkout ports/neatvi
+git submodule update --init --checkout ports/nano
 git submodule update --init --checkout ports/btop
 make c4bb-images
 ```
@@ -49,11 +51,15 @@ Its branch `c4` carries, beside the program, what a game's does
   `src/c4bb/tests/vfs-games.py` puts at `#@ports`, in `/bin`, for each port
   on the disk: `vi: c4ix-neatvi.c4r`. A line `#@in DIR` starts lines that
   go elsewhere, where C4IX's manifest has `#@ports-in DIR` (`/usr/share`,
-  `/usr/lib`): ncurses's `terminfo/` goes in `/usr/share`. Its `#@app` lines go into
+  `/usr/lib`), or in `/etc`: ncurses's `terminfo/` goes in `/usr/share`,
+  nano's `nanorc` in `/etc`. Its `#@app` lines go into
   `/etc/desktop.apps` with the games': `#@app Accessories|Text Editor
   (vi)|vi` puts it in the Go menu's Accessories, which is there when
   something is in it, and runs it in a new Terminal. A program named alone
   there is looked for in `/usr/games/bin`, then `/bin`.
+- `c4/needs.txt`, if it links with another port's library: that port's
+  name, a name a line (nano's: ncurses). `tools/ports.sh` lists the ports
+  with each after what it needs, the order both disks are built in.
 - `c4/tests/`: its test.
 
 Its sources, as the games', are on the disk for the IDE's Code tab:

@@ -33,6 +33,10 @@
 FILE *stdin;
 FILE *stdout;
 FILE *stderr;
+// for a -fpic library (libc.h, __C4IX_SHLIB)
+FILE **__c4ix_stdin() { return &stdin; }
+FILE **__c4ix_stdout() { return &stdout; }
+FILE **__c4ix_stderr() { return &stderr; }
 
 static FILE *file_new(int fd, int flags) {
     FILE *f;

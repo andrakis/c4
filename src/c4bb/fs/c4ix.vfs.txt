@@ -105,6 +105,8 @@ ARCHIVES = c4ix-root.tgz
 		libc.c4s: c4ix-libc.c4s
 		libarc.c4s: c4ix-libarc.c4s
 		libgui.c4s: c4ix-libgui.c4s
+		# the ports' (#@in /lib): libncurses
+		#@ports-in /lib
 	# /usr is the repo itself, unpacked from the archive below: its src/
 	# at /usr/src (the programs' sources, src/c4ix/examples, c4th's
 	# Forth), its include/ at /usr/include. These two headers are here

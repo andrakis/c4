@@ -647,6 +647,17 @@ enum { __F_READ = 1, __F_WRITE = 2, __F_EOF = 4, __F_ERR = 8, __F_LINE = 16, __F
 extern FILE *stdin;
 extern FILE *stdout;
 extern FILE *stderr;
+// ... and where they are, for a shared library built -fpic, which may use
+// another library's functions but not its globals (loader.c): compiled with
+// -D __C4IX_SHLIB it says stdin and means libc's, through these (libncurses)
+FILE **__c4ix_stdin();
+FILE **__c4ix_stdout();
+FILE **__c4ix_stderr();
+#ifdef __C4IX_SHLIB
+#define stdin (*__c4ix_stdin())
+#define stdout (*__c4ix_stdout())
+#define stderr (*__c4ix_stderr())
+#endif
 
 FILE *fopen(char *path, char *mode);
 FILE *fdopen(int fd, char *mode);

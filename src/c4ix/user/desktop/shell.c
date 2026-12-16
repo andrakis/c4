@@ -1324,7 +1324,11 @@ int main(int argc, char **argv) {
     if (uavail(STDIN) < 0) udup2(STDOUT, STDIN);
     // the display, from the kernel, giving way to a game that asks for it
     // (include/display.h, and "aside" below)
-    if (!udisplay_take(DISP_YIELDS)) { printf("desktop: a program has the display\n"); return 1; }
+    if (!udisplay_take(DISP_YIELDS)) {
+        // the screen is the seat's user's and root's (plan-users.md U3)
+        printf(ugeteuid() ? "desktop: the screen is another user's\n" : "desktop: a program has the display\n");
+        return 1;
+    }
     theme_init();
     sizes_init();                      // the screen's modes, where it has them
     ring = ring_size();

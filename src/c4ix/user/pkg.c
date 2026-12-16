@@ -1678,6 +1678,19 @@ static int upgrade(int argc, char **argv, int i) {
     return 0;
 }
 
+// is this task root (plan-users.md U3: only root may mount the CD, and
+// the system's files are root's). libc4ix's uroot is newer than the
+// libraries this may run on (the top), so by the task's own record, whose
+// TI_EUID an older kernel leaves 0
+static int am_root() {
+    int info[TASKINFO_WORDS], me, i;
+    i = 0; while (i < TASKINFO_WORDS) info[i++] = 0;
+    me = getpid();
+    i = 0;
+    while (utaskinfo(i, info)) { if (info[0] == me) return !info[TI_EUID]; ++i; }
+    return 1;
+}
+
 static int usage() {
     err("usage: pkg [-R ROOT] [--repo DIR]... [--arch ix32|ix64] [-P] [-n] [-f] [--no-recommends] COMMAND ...\n"
         "  install|add NAME[:ARCH]|FILE.pkg...   remove|del NAME...   upgrade [NAME...]\n"
@@ -1711,6 +1724,12 @@ int main(int argc, char **argv) {
     }
     if (i >= argc) return usage();
     cmd = argv[i++];
+    if (!root[0] && !am_root() && (!ustrcmp(cmd, "install") || !ustrcmp(cmd, "add") || !ustrcmp(cmd, "remove") ||
+        !ustrcmp(cmd, "del") || !ustrcmp(cmd, "upgrade") || !ustrcmp(cmd, "update"))) {
+        if (progress) uprintf("@error - only root may change the packages\n");
+        else err("pkg: only root may change the packages\n");
+        return 1;
+    }
     if (!ustrcmp(cmd, "install") || !ustrcmp(cmd, "add")) return i < argc ? install(argc, argv, i) : usage();
     if (!ustrcmp(cmd, "remove") || !ustrcmp(cmd, "del")) {
         r = 0;

@@ -113,6 +113,8 @@ boot i32 cd32 "expect:c4ix-sh" "sleep:2" "send:mount cdrom\\n" "sleep:2" \
   "${BAD2[@]}" "send:install -a /tmp/b2\\n" "expect:its model differs" "sleep:1" \
   "send:echo m > /etc/six.txt\\n" "sleep:1" "send:chmod 640 /etc/six.txt\\n" "sleep:1" \
   "send:ln -s hostname /etc/alias\\n" "sleep:1" "send:mkfifo /etc/pipe\\n" "sleep:1" \
+  "send:privtest as setup\\n" "sleep:2" "send:privtest as install --probe\\n" "sleep:2" "send:privtest as eject\\n" "sleep:2" \
+  "send:privtest as hostcp /a /b\\n" "sleep:2" "send:privtest as pkg install doom\\n" "sleep:2" "send:privtest as pkg list\\n" "sleep:2" \
   "${ANS[@]}" "send:install -a /tmp/a --dry-run\\n" "expect:@plan install hd1" "sleep:1" \
   "send:install -a /tmp/a --progress\\n" "expect:@done" "sleep:2" \
   "send:shutdown\\n" "sleep:15"
@@ -124,6 +126,8 @@ grep -aqE "^@progress [0-9]+ [0-9]+ [0-9]+ /" $W/i32.lf && ok "1: --progress: th
 grep -aqx "@eject ok" $W/i32.lf && has /bin/eject && has /bin/mkfifo && ok "1: the CD ejected at the end; hd1 has /bin's last names (eject, mkfifo)" \
   || bad "1: the eject: '$(grep -a '^@eject' $W/i32.lf)', or /bin/eject or mkfifo is not on hd1"
 grep -aq "^@error" $W/i32.lf && bad "1: an @error: '$(grep -a '^@error' $W/i32.lf | tail -1)'"
+n=0; for t in setup install eject hostcp pkg; do grep -aq "^$t: only root may " $W/i32.lf && n=$((n + 1)) || echo "        $t did not say so"; done
+[ $n = 5 ] && ! grep -aqiE 'page fault|killed by' $W/i32.lf && ok "1: setup, install, eject, hostcp and pkg tell a user that only root may" || bad "1: $n of 5 tools told a user only root may, or one faulted"
 [ "$(md5sum < $A)" = "$sum0" ] && ok "1: hd0 is as it was, byte for byte" || bad "1: hd0 was written to"
 has /bin/sh && has /usr/games/doom/doom.c4r && has /bin/vi && has /bin/dropbear && ok "1: hd1 has the system, Doom, vi and Dropbear" || bad "1: hd1 lacks one of /bin/sh, Doom, vi, Dropbear"
 has /usr/games/quake || has /usr/src || has /bin/c4exporter && bad "1: hd1 has what was left out (Quake, the sources or c4exporter)" || ok "1: hd1 has not Quake, the sources, c4exporter"
@@ -242,7 +246,7 @@ has /usr/games/quake && bad "6: the upgrade added Quake" || ok "6: nothing added
 # Plan it, or Tab to "I understand" ticked and Install; Esc closes it
 # and, as -k asks, the desktop
 K7='|}r|-dd sss{ d |~~<|############deskone'
-boot g7 cd32g "expect:c4ix-sh" "sleep:2" "send:mount cdrom\\n" "sleep:2" \
+boot g7 cd32g "expect:c4ix-sh" "sleep:2" "send:privtest as desktop --install\\n" "expect:screen is another user" "sleep:2" "send:mount cdrom\\n" "sleep:2" \
   "send:desktop --install -n -k '$K7|^'\\n" "expect:installer: planned on hd1" "expect:desktop: shut down" "sleep:2" \
   "send:cat /tmp/installer.answers\\n" "sleep:2" \
   "send:desktop --install -k '$K7~~~ |^'\\n" "expect:installer: C4IX installed on hd1" "expect:desktop: shut down" "sleep:2" \

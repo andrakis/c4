@@ -32,7 +32,7 @@ needs none of this.
 | `CSI n S`, `CSI n T` | scroll the region up or down |
 | `CSI n L`, `CSI n M` | lines in and out at the cursor's row, inside the region; the cursor to column 1 |
 | `CSI n @`, `CSI n P`, `CSI n X` | characters in, out, and blanked at the cursor |
-| `ESC 7` / `ESC 8`, `CSI s` / `CSI u` | the cursor saved and restored, with its attributes and character set |
+| `ESC 7` / `ESC 8`, `CSI s` / `CSI u` | the cursor saved and restored, with its attributes and character set; the main screen's and the alternate one's apart |
 | `CSI ? 1049 h/l` (and `47`, `1047`) | the alternate screen; `1049` saves the cursor first and restores it after |
 | `CSI ? 1 h/l` | the cursor keys, Home and End as `ESC O A` ... instead of `ESC [ A` |
 | `ESC ( 0` / `ESC ( B` | DEC's line drawing for `` ` `` to `~`, and back to ASCII |

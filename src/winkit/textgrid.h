@@ -57,7 +57,7 @@ struct tgrid {
     // and the alternate screen (ESC [ ? 1049 h), with the other screen's
     // cells kept in other (0 until it is first wanted)
     int top, bot, nowrap, appcur, g0;
-    int sx, sy, sfg, sbg, sbold, srev, sg0;
+    int sx[2], sy[2], sfg[2], sbg[2], sbold[2], srev[2], sg0[2];    // the cursor saved (ESC 7), each screen's own
     int alt, *other;
     // what the grid says back (ESC [ 6 n: where the cursor is), for the
     // window's code to send the program as if typed (0: nowhere)

@@ -28,7 +28,7 @@ typedef struct vterm {
   int appcur;                          /* ESC [ ? 1 h: the cursor keys send ESC O A (the keyboard asks) */
   int hide;                            /* ESC [ ? 25 l */
   int g0;                              /* ESC ( 0: line drawing */
-  int sx, sy, sg0; uint16_t sattr;     /* ESC 7 / ESC [ s: the cursor saved */
+  int sx[2], sy[2], sg0[2]; uint16_t sattr[2];  /* ESC 7 / ESC [ s: the cursor saved, each screen's own */
   int alt;                             /* on the alternate screen (ESC [ ? 1049 h) ... */
   uint16_t other[VT_CELLS];            /* ... and the screen it is not on */
   /* what the terminal says back (ESC [ 6 n): to the program's keyboard, or 0 for nowhere */
@@ -46,7 +46,7 @@ static inline void vt_clear(vterm *v, int from, int to) { uint16_t b = vt_blank(
 static inline void vt_init(vterm *v, volatile uint16_t *mirror) {
   v->x = v->y = 0; v->attr = 0x0700; v->esc = v->n = v->priv = 0; v->mirror = mirror;
   v->top = 0; v->bot1 = 0; v->wrap = v->nowrap = v->appcur = v->hide = v->g0 = v->alt = 0;
-  v->sx = v->sy = v->sg0 = 0; v->sattr = 0x0700;
+  for (int i = 0; i < 2; i++) { v->sx[i] = v->sy[i] = v->sg0[i] = 0; v->sattr[i] = 0x0700; }
   v->u8n = v->u8got = v->u8cp = 0;
   for (int i = 0; i < VT_CELLS; i++) v->cells[i] = v->other[i] = 0x0700 | ' ';
   vt_show(v, 0, VT_CELLS);
@@ -80,9 +80,10 @@ static inline void vt_rindex(vterm *v) {
   else if (v->y > 0) v->y--;
 }
 static inline void vt_reply(vterm *v, const char *s) { int n = 0; while (s[n]) n++; if (v->reply) v->reply(v->ctx, s, n); }
-static inline void vt_save(vterm *v) { v->sx = v->x; v->sy = v->y; v->sattr = v->attr; v->sg0 = v->g0; }
+static inline void vt_save(vterm *v) { int a = v->alt; v->sx[a] = v->x; v->sy[a] = v->y; v->sattr[a] = v->attr; v->sg0[a] = v->g0; }
 static inline void vt_restore(vterm *v) {
-  v->x = v->sx; v->y = v->sy; v->attr = v->sattr; v->g0 = v->sg0; v->wrap = 0;
+  int a = v->alt;
+  v->x = v->sx[a]; v->y = v->sy[a]; v->attr = v->sattr[a]; v->g0 = v->sg0[a]; v->wrap = 0;
 }
 /* to the alternate screen (on 1) or back (0) */
 static inline void vt_screen(vterm *v, int on) {

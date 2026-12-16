@@ -25,9 +25,9 @@ export const parts = [
   ['chars', at(16, 1) + 'abcdefghij' + at(16, 3) + `${C}2@` + at(16, 1) + `${C}P` + at(16, 5) + `${C}3X`],
   // ESC 7 / ESC 8, and CSI s / CSI u, bring the cursor back
   ['save', at(18, 10) + `${E}7` + at(1, 1) + `${E}8` + 'X' + at(18, 20) + `${C}s` + at(5, 5) + `${C}u` + 'Y'],
-  // the alternate screen: written on, then left; the main screen and its
-  // cursor (after "main") come back
-  ['alt', at(19, 1) + 'main' + `${C}?1049h` + `${C}H` + 'ALTERNATE' + at(10, 10) + 'more alt' + `${C}?1049l` + '+back'],
+  // the alternate screen: written on, a cursor saved there (its own: ESC 7),
+  // then left; the main screen and its cursor (after "main") come back
+  ['alt', at(19, 1) + 'main' + `${C}?1049h` + `${C}H` + 'ALTERNATE' + at(10, 10) + `${E}7` + 'more alt' + `${C}?1049l` + '+back'],
   // DEC's line drawing, and back to ASCII for " box"
   ['acs', at(20, 1) + `${E}(0lqwqk${E}(B box` + at(21, 1) + `${E}(0x x x${E}(B` +
           at(22, 1) + `${E}(0mqvqj${E}(B` + at(22, 7) + `${E}(0tqnqu${E}(B`],

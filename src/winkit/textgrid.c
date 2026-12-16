@@ -85,7 +85,7 @@ struct tgrid *tg_new(int win) {
     t->win = win;
     clear(t, 0, t->rows * t->cols);
     t->fg = 7; t->cursor = 1;
-    t->bot = t->rows - 1; t->sfg = 7;
+    t->bot = t->rows - 1; t->sfg[0] = 7; t->sfg[1] = 7;
     t->u8n = 0; t->u8got = 0;
     t->mmode = 0; t->msgr = 0; t->mbtn = 0 - 1; t->mcol = 1; t->mrow = 1;
     return t;
@@ -401,12 +401,18 @@ static void tg_u8flush(struct tgrid *t) {
     t->u8n = 0; t->u8got = 0;
 }
 
-// ESC 7 and ESC 8 (CSI s and u): the cursor, its colours and its character set
+// ESC 7 and ESC 8 (CSI s and u): the cursor, its colours and its character
+// set, each screen's own, as xterm has them: ncurses saves one on the
+// alternate screen, and ESC [ ? 1049 l brings back the main one's
 static void tg_save(struct tgrid *t) {
-    t->sx = t->cx; t->sy = t->cy; t->sfg = t->fg; t->sbg = t->bg; t->sbold = t->bold; t->srev = t->rev; t->sg0 = t->g0;
+    int a;
+    a = t->alt != 0;
+    t->sx[a] = t->cx; t->sy[a] = t->cy; t->sfg[a] = t->fg; t->sbg[a] = t->bg; t->sbold[a] = t->bold; t->srev[a] = t->rev; t->sg0[a] = t->g0;
 }
 static void tg_restore(struct tgrid *t) {
-    t->cx = t->sx; t->cy = t->sy; t->fg = t->sfg; t->bg = t->sbg; t->bold = t->sbold; t->rev = t->srev; t->g0 = t->sg0;
+    int a;
+    a = t->alt != 0;
+    t->cx = t->sx[a]; t->cy = t->sy[a]; t->fg = t->sfg[a]; t->bg = t->sbg[a]; t->bold = t->sbold[a]; t->rev = t->srev[a]; t->g0 = t->sg0[a];
     t->wrap = 0;
     if (t->cx >= t->cols) t->cx = t->cols - 1;
     if (t->cy >= t->rows) t->cy = t->rows - 1;

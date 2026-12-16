@@ -70,7 +70,7 @@ static void com1_put(int c) {
 /* the text screen, kept here (pcv: vterm.h) and shown on the VGA's while
  * it is in text mode; on a framebuffer, screen.c draws it (screen_console) */
 #include "vterm.h"
-static vterm pcv = { .attr = 0x0700, .sattr = 0x0700, .mirror = (volatile uint16_t *)0xB8000 };
+static vterm pcv = { .attr = 0x0700, .sattr = { 0x0700, 0x0700 }, .mirror = (volatile uint16_t *)0xB8000 };
 /* what it says back (ESC [ 6 n): typed, to VM 0's program */
 static void pcv_reply(void *ctx, const char *s, int n) { while (n-- > 0) kbd_push((machine *)ctx, (u8)*s++); }
 static void vga_cursor(void) {

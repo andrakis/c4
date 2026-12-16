@@ -1045,6 +1045,25 @@ char *vfs_malloc(int n) {
 // machine was slack, and on two CPUs the heap's biggest block came within
 // 50 KB of c4sc's 1,445 KB of code (cc "out of memory loading /bin/c4sc").
 enum { VN_STEP = 1048576, VN_ROUND = 65535 };
+
+// A buffer of CAP bytes for what is in OLD, as far from it as the heap has
+// room: where OLD is a big one, the new one goes below it, or else to the
+// heap's top (mmu_mhigh). The heap gives the lowest place that fits, and a
+// file grown through buffers each just above the last left its old one's hole
+// below and the rest of the free memory above, neither enough for the next: a
+// third 44 MB file stopped at 41 MB, needing 51.5 in one piece, with 88 MB
+// free in pieces of 37.5 and less (test-c4pc-ftp's winscp.bin, 451). Below
+// and above in turn, the two buffers are at the free memory's two ends, and
+// it takes no more than the two of them.
+static char *vn_far(char *old, int cap) {
+    char *nd;
+    nd = vfs_malloc(cap);
+    if (!nd || !old || cap <= VN_STEP || nd < old) return nd;
+    free(nd);
+    if ((nd = (char *)mmu_mhigh(cap))) return nd;
+    return vfs_malloc(cap);
+}
+
 static int vn_grow(struct vnode *vn, int need) {
     char *nd;
     int cap;
@@ -1056,8 +1075,8 @@ static int vn_grow(struct vnode *vn, int need) {
     else if (need <= VN_STEP) { while (cap < need) cap = cap * 2; }
     else if (need < 1073741824) cap = (need + need / 4 + VN_ROUND) & ~VN_ROUND;
     else cap = need;
-    nd = vfs_malloc(cap);
-    if (!nd && need > VN_STEP && cap > need) { cap = need; nd = vfs_malloc(cap); }
+    nd = vn_far(vn->data, cap);
+    if (!nd && need > VN_STEP && cap > need) { cap = need; nd = vn_far(vn->data, cap); }
     if (!nd) return 0;
     memset(nd, 0, cap);
     if (vn->size) memcpy(nd, vn->data, vn->size);
@@ -1082,17 +1101,25 @@ static int vn_grow(struct vnode *vn, int need) {
 // in place (held: vfs_getdata), nor without the MMU, where C4KE's
 // VFS_GET hands a program the bytes in place for good, with no mark on the
 // file that says so.
+//
+// A big one ends at the heap's bottom, with the kernel's other long-lived
+// blocks: where its last buffer was there, by way of the top (vn_far), so
+// that what it gives back is one piece with the rest of the free memory.
 enum { VN_TRIM_MIN = 65536 };
 static void vn_trim(struct vnode *vn) {
-    char *nd;
+    char *nd, *lo;
     int cap;
     if (!mmu_on || vn->type != VN_RAMFILE || vn->lazy || vn->e2 || vn->backed || vn->held || !vn->data) return;
     cap = (vn->size / 4096 + 1) * 4096;
     if (vn->cap - cap < VN_TRIM_MIN) return;
-    if (!(nd = vfs_malloc(cap))) return;
+    if (!(nd = vn_far(vn->data, cap))) return;
     memcpy(nd, vn->data, vn->size);
     memset(nd + vn->size, 0, cap - vn->size);
     free(vn->data);
+    if (cap > VN_STEP && nd > vn->data && (lo = vfs_malloc(cap))) {
+        if (lo < nd) { memcpy(lo, nd, cap); free(nd); nd = lo; }
+        else free(lo);
+    }
     vn->data = nd;
     vn->cap = cap;
 }

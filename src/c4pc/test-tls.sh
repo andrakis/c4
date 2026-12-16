@@ -52,7 +52,8 @@ KAT=${TLS_KAT:-quick}
 fail=0
 ok () { echo "  ok    $*"; }
 bad () { echo "  FAIL  $*"; fail=1; }
-for t in openssl python3 node qemu-system-x86_64 nc; do
+. $HERE/ports.sh
+for t in openssl python3 node qemu-system-x86_64 nc ss; do
   command -v $t > /dev/null || { echo "test-tls: no $t (QEMU: . ~/opt/pctools/env.sh)"; exit 1; }
 done
 for d in $IMAGES/disk .c4pc/disk64; do
@@ -100,14 +101,12 @@ BIGCRC=$(crc $W/www/big.bin)
 python3 -c 'import sys; open(sys.argv[1], "wb").write(bytes(97 + i % 26 for i in range(25000)))' $W/chunked.ref
 CHCRC=$(crc $W/chunked.ref)
 
-# the servers: NAME GUESTPORT, each on a free port here
-B=$((20000 + RANDOM % 20000))
+# the servers: NAME GUESTPORT, each on a port of its own here (ports.sh)
 SERVERS="rsa:443 ec:8443 wild:8444 expired:8445 future:8446 untrusted:8447 selfsigned:8448 badsig:8449 http:80 tls11:8450 cbc:8451 gcm:8452 hello:8453"
 pids=
 FWD=
-n=0
-for s in $SERVERS; do
-  name=${s%:*} gp=${s#*:} hp=$((B + n)); n=$((n + 1))
+serve () {     # serve NAME PORT: the server started, its process in $!
+  local name=$1 hp=$2
   case $name in
     http) python3 $HERE/tls-test-server.py $hp $W/www > $W/srv-$name.log 2>&1 & ;;
     tls11) (cd $W/www && exec openssl s_server -quiet -accept 127.0.0.1:$hp -cert ../ca/rsa.crt -key ../ca/rsa.key \
@@ -120,11 +119,19 @@ for s in $SERVERS; do
              -tls1_2 -WWW -trace) > $W/srv-$name.log 2>&1 < /dev/null & ;;
     *) python3 $HERE/tls-test-server.py $hp $W/www $W/ca/$name.crt $W/ca/$name.key > $W/srv-$name.log 2>&1 & ;;
   esac
-  pids="$pids $!"
+}
+for s in $SERVERS; do
+  name=${s%:*} gp=${s#*:} p=
+  for try in $(seq $PORT_TRIES); do
+    hp=$(free_ports tcp 1) || break
+    serve $name $hp; p=$!
+    has_port tcp $hp $p && break
+    kill $p 2> /dev/null; wait $p 2> /dev/null; p=
+  done
+  [ -n "$p" ] || { bad "the server $name did not start: $(head -3 $W/srv-$name.log)"; continue; }
+  pids="$pids $p"
   FWD="$FWD,guestfwd=tcp:10.4.0.10:$gp-cmd:nc -N 127.0.0.1 $hp"
 done
-sleep 2
-for p in $pids; do kill -0 $p 2> /dev/null || bad "a server ended at its start: $(cat $W/srv-*.log | head -3)"; done
 
 # a drive: the disk linked, with our programs, the X.509 suite's data, and a
 # manifest with /etc/hosts and the test's roots (tls-manifest.py)
@@ -144,20 +151,35 @@ mkdrive () {    # mkdrive BASE DIR OUT
     hosts=c4ix-tls-hosts ssl/certs/local/test-ca.pem=c4ix-tls-testca.pem || bad "the manifest"
 }
 
-# run NAME RUN KERNEL DRIVE UDP IN [FLAGS...]: one boot, its console in $W/NAME.out
+# run NAME RUN KERNEL DRIVE IN [FLAGS...]: one boot, its console in $W/NAME.out.
+# Its cable is two UDP ports, C4IX's and the next, QEMU's; booted again on two
+# others where another test got one of them first
 run () {
-  local name=$1 run=$2 k=$3 d=$4 udp=$5 in=$6 q st
-  shift 6
-  qemu-system-x86_64 -M none -nodefaults -display none \
-    -netdev "user,id=u,net=10.4.0.0/24,host=10.4.0.254,dhcpstart=10.4.0.100,restrict=on$FWD" \
-    -netdev dgram,id=c,local.type=inet,local.host=127.0.0.1,local.port=$((udp + 1)),remote.type=inet,remote.host=127.0.0.1,remote.port=$udp \
-    -netdev hubport,id=h0,hubid=0,netdev=u -netdev hubport,id=h1,hubid=0,netdev=c > $W/qemu-$name.log 2>&1 &
-  q=$!
-  timeout -k 30 ${TLS_TIMEOUT:-1700} $run -s --mmu -hz 200 -m 64 --net udp:$udp:$((udp + 1)) --net-id 1 "$@" -d $d $k < $in > $W/$name.raw 2> $W/$name.err
-  st=$?
-  kill $q 2> /dev/null; wait $q 2> /dev/null
+  local name=$1 run=$2 k=$3 d=$4 in=$5 q st udp try
+  shift 5; : > $W/$name.raw
+  for try in $(seq $PORT_TRIES); do
+    udp=$(free_ports udp 2) || { st=1; break; }
+    cable $name $udp & q=$!
+    st=1
+    if has_port udp $((udp + 1)) $q; then
+      timeout -k 30 ${TLS_TIMEOUT:-1700} $run -s --mmu -hz 200 -m 64 --net udp:$udp:$((udp + 1)) --net-id 1 "$@" -d $d $k < $in > $W/$name.raw 2> $W/$name.err
+      st=$?
+    else
+      echo "QEMU did not get port $((udp + 1)), or that port is taken: $(head -1 $W/qemu-$name.log)" > $W/$name.err
+    fi
+    kill $q 2> /dev/null; wait $q 2> /dev/null
+    [ $st = 0 ] || ! grep -q "or that port is taken" $W/$name.err || continue
+    break
+  done
   tr -d '\r' < $W/$name.raw > $W/$name.out
   return $st
+}
+cable () {     # cable NAME UDP: the QEMU with no machine, in this process
+  local name=$1 udp=$2
+  exec qemu-system-x86_64 -M none -nodefaults -display none \
+    -netdev "user,id=u,net=10.4.0.0/24,host=10.4.0.254,dhcpstart=10.4.0.100,restrict=on$FWD" \
+    -netdev dgram,id=c,local.type=inet,local.host=127.0.0.1,local.port=$((udp + 1)),remote.type=inet,remote.host=127.0.0.1,remote.port=$udp \
+    -netdev hubport,id=h0,hubid=0,netdev=u -netdev hubport,id=h1,hubid=0,netdev=c > $W/qemu-$name.log 2>&1
 }
 
 # a check's lines: what the guest printed between "@@ NAME" and "@@ NAME end STATUS"
@@ -246,17 +268,17 @@ offscript () {
   echo exit
 }
 
-machine () {   # machine BITS RUN KERNEL DISK UDP: the run; its checks are check's
+machine () {   # machine BITS RUN KERNEL DISK: the run; its checks are check's
   local bits=$1 r=m$1 s=$(date +%s) xp=
   mkdrive $4 $W/disk$bits $W/out$bits
   if [ $KAT = all ] || [ $KAT$1 = quick64 ]; then
     { echo "cd /"; c brx509 "c4ix-brx509.c4r"; echo exit; } > $W/inx$bits.txt
-    run x$bits $2 $3 $W/disk$bits $(($5 + 4)) $W/inx$bits.txt & xp=$!
+    run x$bits $2 $3 $W/disk$bits $W/inx$bits.txt & xp=$!
   fi
   offscript > $W/inoff$bits.txt
-  run off$bits $2 $3 $W/disk$bits $(($5 + 6)) $W/inoff$bits.txt --no-osaccel & xp="$xp $!"
+  run off$bits $2 $3 $W/disk$bits $W/inoff$bits.txt --no-osaccel & xp="$xp $!"
   script $bits > $W/in$bits.txt
-  run $r $2 $3 $W/disk$bits $5 $W/in$bits.txt
+  run $r $2 $3 $W/disk$bits $W/in$bits.txt
   echo "$? $(( $(date +%s) - s ))" > $W/$r.status
   secs $r
   [ -z "$xp" ] || wait $xp
@@ -315,8 +337,8 @@ check () {     # check BITS
 # the machines, side by side; the date's and random numbers' after them
 echo "  ---   the machines"
 for bits in ${TLS_BITS:-32 64}; do
-  if [ $bits = 32 ]; then machine 32 ./c4pc-host $IMAGES/c4ix32.c4r $IMAGES/disk $((B + 100)) &
-  else machine 64 ./c4pc-host64w .c4pc/disk64/c4ix.c4r .c4pc/disk64 $((B + 110)) & fi
+  if [ $bits = 32 ]; then machine 32 ./c4pc-host $IMAGES/c4ix32.c4r $IMAGES/disk &
+  else machine 64 ./c4pc-host64w .c4pc/disk64/c4ix.c4r .c4pc/disk64 & fi
   mp="${mp-} $!"
 done
 wait $mp
@@ -339,9 +361,9 @@ case " ${TLS_BITS:-32 64} " in *" 32 "*)
     c nodateT "$F -T $U/hello.txt"
     echo exit; } > $W/in-date.txt
   { echo "cd /"; c norandom "$F $U/hello.txt"; echo exit; } > $W/in-rand.txt
-  run nodate ./c4pc-host $IMAGES/c4ix32.c4r $W/disk32 $((B + 120)) $W/in-date.txt --date 0 & mp=$!
-  run floor ./c4pc-host $IMAGES/c4ix32.c4r $W/disk32 $((B + 130)) $W/in-date.txt --date 1000000000 & mp="$mp $!"
-  run norandom ./c4pc-host $IMAGES/c4ix32.c4r $W/disk32 $((B + 140)) $W/in-rand.txt --no-random & mp="$mp $!"
+  run nodate ./c4pc-host $IMAGES/c4ix32.c4r $W/disk32 $W/in-date.txt --date 0 & mp=$!
+  run floor ./c4pc-host $IMAGES/c4ix32.c4r $W/disk32 $W/in-date.txt --date 1000000000 & mp="$mp $!"
+  run norandom ./c4pc-host $IMAGES/c4ix32.c4r $W/disk32 $W/in-rand.txt --no-random & mp="$mp $!"
   wait $mp
   expect nodate nodate 3 "no date on this machine"
   expect nodate nodateT 0 "hello from the test server"

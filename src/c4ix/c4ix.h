@@ -1673,6 +1673,7 @@ void mmu_letgo(struct task *t);        // ... T run again
 // run of N bytes when the heap has none (a program's image as the loader
 // reads it, a file's bytes)
 char *mmu_kalloc(int n);
+int mmu_mhigh(int n);
 // ... and N bytes the kernel keeps for good, which cannot move: as low as can
 // be had, programs' pages moved or put out from below if that lowers it
 char *mmu_klow(int n);

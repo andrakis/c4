@@ -1,20 +1,96 @@
 // libc: stdlib.h. libc.h has the interface.
 //
-// malloc is the VM's allocator (the MALC opcode, which C4IX services for
-// a protected task), with one word in front of each block holding its
-// size: that is all realloc needs to copy, since the VM's own realloc
-// opcode is not one a protected task may use.
+// malloc takes memory from the VM's allocator (the MALC opcode, which C4IX
+// services for a protected task: a trap into the kernel) a chunk at a time,
+// and gives small blocks out of it here; a large one is the VM's own block.
+// One word in front of each block holds its size, which is all realloc and
+// free need. (The VM's own realloc opcode is not one a protected task may use.)
 
 #include "sys.h"
 #include "libc.h"
 
+// Small blocks (2026-12-17). A program that asks for thousands, as glib's do,
+// spent half its start-up in the kernel, a trap for each (docs/c4ix-design.md).
+// A block is its size word and its bytes, in multiples of 8 together: one of
+// each size to 128, then four sizes to each doubling, to MAL_SMALL. A free one
+// waits in its size's list, its first word the next; a new one is cut from the
+// end of the last chunk. Chunks grow from 4 KB to 32 as the program asks, and
+// are not given back before it ends. The bytes are on 8-byte boundaries.
+// With threads (docs/c4ix-threads.md) a lock goes round each call.
+enum { MAL_SMALL = 1024, MAL_LISTS = 29 };
+static int *mal_free[MAL_LISTS];
+static char *mal_at, *mal_end;      // what is left of the last chunk
+static int mal_chunk;               // the last one's size
+static int mal_lk;
+int __c4ix_threads();
+void umutex_lock(int *m);
+void umutex_unlock(int *m);
+
+// the list of blocks of T bytes, their size word among them, and *T as they are
+static int mal_list(int *t) {
+    int n, k, step;
+    n = *t;
+    if (n <= 128) { *t = (n + 7) & ~7; return *t >> 3; }
+    k = 17;
+    step = 32;
+    while (n > step * 8) { step = step * 2; k = k + 4; }
+    n = (n + step - 1) / step;      // 5 to 8 of them
+    *t = n * step;
+    return k + n - 5;
+}
+
+static int *mal_new(int t) {
+    int *w;
+    if (mal_end - mal_at < t) {
+        if (mal_chunk < 32768) mal_chunk = mal_chunk ? mal_chunk * 2 : 4096;
+        // 16 short of the pages it would fill, for what the allocator keeps by it
+        if (!(mal_at = __libc_malloc(mal_chunk - 16))) {
+            mal_end = 0;
+            mal_chunk = 0;
+            return 0;
+        }
+        mal_end = mal_at + mal_chunk - 16;
+        // a block's bytes, after its size word, on 8
+        while (((int)mal_at + sizeof(int)) & 7) ++mal_at;
+        if (mal_end - mal_at < t) return 0;
+    }
+    w = (int *)mal_at;
+    mal_at = mal_at + t;
+    return w;
+}
+
 char *malloc(int n) {
-    int *p;
+    int *p, k, t, mt;
     if (n < 0) { errno = ENOMEM; return 0; }
-    p = (int *)__libc_malloc(n + sizeof(int));
+    t = n + sizeof(int);
+    if (t > MAL_SMALL) {
+        p = (int *)__libc_malloc(t);
+        if (!p) { errno = ENOMEM; return 0; }
+        p[0] = n;
+        return (char *)(p + 1);
+    }
+    if (t < 2 * sizeof(int)) t = 2 * sizeof(int);      // room for a free one's link
+    k = mal_list(&t);
+    if ((mt = __c4ix_threads())) umutex_lock(&mal_lk);
+    if ((p = mal_free[k])) mal_free[k] = (int *)p[1];
+    else p = mal_new(t);
+    if (mt) umutex_unlock(&mal_lk);
     if (!p) { errno = ENOMEM; return 0; }
     p[0] = n;
     return (char *)(p + 1);
+}
+
+// W, a block at its size word, given back
+static void mal_give(int *w) {
+    int t, k, mt;
+    t = w[0] + sizeof(int);
+    if (t > MAL_SMALL) { __libc_free((char *)w); return; }
+    if (t < 2 * sizeof(int)) t = 2 * sizeof(int);
+    k = mal_list(&t);
+    if ((mt = __c4ix_threads())) umutex_lock(&mal_lk);
+    w[1] = (int)mal_free[k];
+    mal_free[k] = w;
+    if (mt) umutex_unlock(&mal_lk);
 }
 
 // An aligned block (posix_memalign) is inside one of malloc's: the word
@@ -24,7 +100,7 @@ void free(char *p) {
     if (!p) return;
     w = (int *)p - 1;
     if (*w < 0) w = (int *)(p + *w) - 1;
-    __libc_free((char *)w);
+    mal_give(w);
 }
 
 int posix_memalign(void **out, size_t align, size_t n) {
@@ -55,12 +131,24 @@ char *calloc(int n, int size) {
 
 char *realloc(char *p, int n) {
     char *q;
-    int old;
+    int old, t, u;
     if (!p) return malloc(n);
     if (n == 0) { free(p); return 0; }
     old = ((int *)p)[-1];
     if (old < 0) old = ((int *)p)[-2];
     if (n <= old) return p;
+    // a small block's size is its list's: there may be room where it is
+    if (((int *)p)[-1] >= 0 && n + sizeof(int) <= MAL_SMALL) {
+        t = old + sizeof(int);
+        if (t < 2 * sizeof(int)) t = 2 * sizeof(int);
+        mal_list(&t);
+        if (n + sizeof(int) <= t) {
+            // (the size word may grow only within its list)
+            u = n + sizeof(int);
+            mal_list(&u);
+            if (u == t) { ((int *)p)[-1] = n; return p; }
+        }
+    }
     if (!(q = malloc(n))) return 0;
     memcpy(q, p, old);
     free(p);

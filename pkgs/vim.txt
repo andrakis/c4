@@ -1,0 +1,15 @@
+from: ports/vim
+package: vim
+arch: ix32 ix64
+files: *
+version: 9.2.1514
+group: tools
+depends: ncurses
+summary: Vi IMproved, the programmer's text editor
+description: Vim as /bin/vim, with the normal features: syntax colouring,
+ the netrw directory browser, quickfix, vimscript, jobs and channels. Its
+ runtime files (/usr/share/vim) are a choice of vim's: some fifty languages,
+ the user's manual and the main reference pages. C4IX's own: F5 builds and F6
+ runs a file by its type, and SpaceHi underlines tabs. /bin/vi stays neatvi.
+licence: Vim
+publish: yes

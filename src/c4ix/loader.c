@@ -617,10 +617,34 @@ static int mod_symid(struct c4r_mod *m, char *name) {
     return -1;
 }
 
+// M's symbols by their ids, and beside each the address it was resolved to,
+// 0 until then: 2 * nsym words, the caller's to free; 0 without the memory for
+// it. A program names a library's function once for each call, and looking for
+// the symbol and then the export at every one was most of a large program's
+// start (vim: 12,600 symbols, 1,650 M instructions).
+static int *mod_index(struct c4r_mod *m) {
+    char *p;
+    int *t;
+    int i, id;
+    i = m->nsym * 2 * sizeof(int);
+    if (!m->nsym || !(t = (int *)malloc(i))) return 0;
+    memset((char *)t, 0, i);
+    p = m->syms;
+    i = 0;
+    while (i < m->nsym) {
+        id = loader_word(p);
+        if (id >= 0 && id < m->nsym && !t[id]) t[id] = (int)p;
+        p = sym_next(p);
+        ++i;
+    }
+    return t;
+}
+
 // Resolve every module's symbol patches against what the libraries
 // export. Returns 1, or 0 having named what was missing.
 static int link_modules(char *path, struct c4r_mod *mods, int n) {
     struct c4r_mod *m;
+    int *idx;
     char *p, *s;
     char name[128];
     int k, i, j, ptype, paddr, pvalu, addr, bad, len, dbid;
@@ -645,6 +669,7 @@ static int link_modules(char *path, struct c4r_mod *mods, int n) {
         // __c4_dbase is most of a -fpic library's symbol references (one
         // per function that touches data): find its id once, not per patch
         dbid = m->pic ? mod_symid(m, "__c4_dbase") : -1;
+        idx = mod_index(m);
         p = m->patches;
         i = 0;
         while (i < m->npatch) {
@@ -652,8 +677,10 @@ static int link_modules(char *path, struct c4r_mod *mods, int n) {
             p = p + 3 * sizeof(int);
             ++i;
             if (ptype < 0) continue;
+            if (idx && ptype < m->nsym && idx[m->nsym + ptype]) { m->code[paddr] = idx[m->nsym + ptype] + pvalu; continue; }
             if (ptype == dbid) { m->code[paddr] = L((int)m->slot + pvalu); continue; }
-            if (!(s = mod_symbol(m, ptype))) {
+            s = idx && ptype < m->nsym ? (char *)idx[ptype] : 0;
+            if (!s && !(s = mod_symbol(m, ptype))) {
                 kprintf("c4ix: loader: %s: a patch names symbol %d, which is not in its table\n", k > 1 ? m->path : path, ptype);
                 bad = 1;
                 continue;
@@ -688,7 +715,9 @@ static int link_modules(char *path, struct c4r_mod *mods, int n) {
             }
             // &g + k, folded by c4opt: the patch's value is the k
             m->code[paddr] = addr + pvalu;
+            if (idx && ptype < m->nsym) idx[m->nsym + ptype] = addr;
         }
+        if (idx) free((char *)idx);
     }
     return !bad;
 }

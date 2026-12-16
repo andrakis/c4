@@ -14,13 +14,17 @@ The configuration is src/tests/bbport/bb-config.sh's. Its applets:
 - the network's six: wget, nc, telnet, httpd, ping, nslookup;
 - the fourteen of docs/busybox-port.md section 1: hush, cat, cp, echo,
   false, head, ls, mkdir, mv, rm, tail, true, wc, grep;
+- plan-users' U4 (docs/c4ix-users.md): id, whoami, groups, login, adduser,
+  deluser, addgroup, delgroup and chpasswd;
 - the basics plan's (docs/c4ix-files.md): ln, readlink and realpath,
   for symbolic links (F1); touch and stat, for file times (F2); chmod,
   chown and chgrp, for modes and owners (F3).
-It is built twice:
+It is built three times:
 - /bin/busybox is NOMMU: vfork, and re-exec through /proc/self/exe.
 - /bin/busybox-mmu (MMU=1, CONFIG_NOMMU off) forks, as C4IX's MMU allows.
-tools/bb-build.sh's last argument picks one (nommu, mmu), and with it
+- /bin/busybox-suid holds su and passwd alone, with CONFIG_FEATURE_SUID:
+  the one that is setuid root.
+tools/bb-build.sh's last argument picks one (nommu, mmu, suid), and with it
 the generated headers on the include path. Their names are in
 /usr/busybox/bin and /usr/busybox/mmu/bin, off PATH: C4IX's own tools
 keep theirs. docs/busybox-port.md says how it was measured and what C4IX
@@ -37,7 +41,9 @@ To vendor again (a new release, or a changed configuration):
     make -C BUILD_DIR                          # host gcc
     MMU=1 bash src/tests/bbport/bb-config.sh SRC_DIR BUILD_MMU
     make -C BUILD_MMU
-    tools/bb-vendor.sh busybox-1.37.0.tar.bz2 BUILD_DIR BUILD_MMU
+    SUID=1 bash src/tests/bbport/bb-config.sh SRC_DIR BUILD_SUID
+    make -C BUILD_SUID
+    tools/bb-vendor.sh busybox-1.37.0.tar.bz2 BUILD_DIR BUILD_MMU BUILD_SUID
 
 Without BUILD_DIR, tools/bb-vendor.sh takes FILES and the generated
 headers already here, and only copies and patches again.

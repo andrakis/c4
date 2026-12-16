@@ -6,8 +6,9 @@
 #
 # CONFIG is nommu (the default: vfork, and re-exec through
 # /proc/self/exe) or mmu (busybox-mmu: fork, which C4IX has under its
-# MMU). Each has its generated headers (gen/, gen-mmu/) and its units in
-# FILES ("unit" both, "nommu" or "mmu" one).
+# MMU), or suid (busybox-suid: su and passwd alone, the setuid one, as
+# nommu). Each has its generated headers (gen/, gen-mmu/, gen-suid/) and
+# its units in FILES ("unit" the first two, "nommu" or "mmu" one, "suid").
 #
 # BITS 32 compiles with c4sc-host32 (or c4lc under c4sp32, C4LC32=interp,
 # as build-images.sh's lc32) and links with c4rlink32; BITS 64 with
@@ -28,7 +29,8 @@ INC=src/c4ix/libc/include
 case $CONFIG in
 nommu) GEN=$BB/gen/include ;;
 mmu)   GEN=$BB/gen-mmu/include ;;
-*) echo "bb-build: CONFIG is nommu or mmu"; exit 1 ;;
+suid)  GEN=$BB/gen-suid/include ;;
+*) echo "bb-build: CONFIG is nommu, mmu or suid"; exit 1 ;;
 esac
 case $BITS in
 32) if [ "${C4LC32:-compiled}" = interp ]; then CC="./c4sp32 -c 400000 src/c4sp/lisp/c4lc.lisp"; COMP=c4sp32
@@ -37,7 +39,8 @@ case $BITS in
 64) CC="./c4sc-host compile"; COMP=c4sc-host; LINK=./c4rlink ;;
 *) echo "bb-build: BITS is 32 or 64"; exit 1 ;;
 esac
-units=$(sed -n 's/^\(unit\|'$CONFIG'\) \(.*\)\.c$/\2/p' $BB/FILES)
+if [ $CONFIG = suid ]; then units=$(sed -n 's/^suid \(.*\)\.c$/\1/p' $BB/FILES)
+else units=$(sed -n 's/^\(unit\|'$CONFIG'\) \(.*\)\.c$/\2/p' $BB/FILES); fi
 mkdir -p "$O" "$(dirname "$OUT")"
 
 if [ ! -f "$O/stamp" ] || [ "$(cat "$O/stamp")" != "$BITS $G $COMP $CONFIG" ] || \

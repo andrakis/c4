@@ -632,11 +632,13 @@ char *ttyname(int fd) {
 
 // ---- processes ----
 
-// FILE along $PATH, as the shell finds it
+// FILE along $PATH, as the shell finds it: EACCES, not ENOENT, where one
+// was there that is not ours to run
 int execvp(char *file, char **argv) {
     char path[PATH_MAX];
     char *p, *e;
-    int n;
+    int n, no;
+    no = ENOENT;
     if (strchr(file, '/')) return execv(file, argv);
     if (!(p = getenv("PATH"))) p = "/bin:/usr/bin";
     while (1) {
@@ -647,12 +649,41 @@ int execvp(char *file, char **argv) {
             if (n) { path[n] = '/'; ++n; }
             strcpy(path + n, file);
             execv(path, argv);       // back only if it failed
+            if (errno == EACCES) no = EACCES;
         }
         if (!*e) break;
         p = e + 1;
     }
-    errno = ENOENT;
+    errno = no;
     return -1;
+}
+// the arguments one by one, the last 0: 62 of them at most
+static char **exec_list(char *arg, va_list ap, char **v) {
+    int n;
+    n = 0;
+    while (arg && n < 63) { v[n] = arg; ++n; arg = va_arg(ap, char *); }
+    v[n] = 0;
+    return v;
+}
+int execl(char *path, char *arg, ...) {
+    char *v[64];
+    va_list ap;
+    va_list walk;
+    va_start(ap, arg);
+    walk = ap;
+    exec_list(arg, walk, v);
+    va_end(ap);
+    return execv(path, v);
+}
+int execlp(char *file, char *arg, ...) {
+    char *v[64];
+    va_list ap;
+    va_list walk;
+    va_start(ap, arg);
+    walk = ap;
+    exec_list(arg, walk, v);
+    va_end(ap);
+    return execvp(file, v);
 }
 
 // Sessions and process groups are the kernel's (SYS_TTY, console.c's

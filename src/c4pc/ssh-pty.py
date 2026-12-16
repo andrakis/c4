@@ -347,10 +347,12 @@ if ok:
     run = bytes(heard[mark:])
     sgr = len(re.findall(rb'\x1b\[48;5;\d{1,3}m', run))
     bare = re.findall(rb'(?<![\x1b\[;\d])\d{1,3}m', run)
+    ends = len(re.findall(rb'\x1b\[H\r\n', run))   # each frame's end: home, and puts' newline
     step('raycast on the pty: %d 256-colour SGRs whole (ESC [ 48;5;N m), %d bare "Nm" (%.1f s)'
          % (sgr, len(bare), time.time() - t1),
          ok and sgr >= 300 and not bare and b'\x1b[2J' in run and b'\x1b[H' in run,
          'its end never came, too few whole, or a bare one: %r' % bare[:5])
+    step('... and a newline after each of its 3 frames, from puts', ends == 3, '%d' % ends)
     # C's escapes in cc's default mode (c4lc-design 14.20; '\t' was 8 and
     # "\r" 10 until 2026-12-17):
     # until 2026-12-14 "\033[0m"[0] was 0 here (a NUL, then "33"), '\x1b'

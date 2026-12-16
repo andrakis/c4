@@ -780,6 +780,9 @@ static int copy_tree(char *from, char *to, int top) {
         }
         join(a, from, name);
         join(b, to, name);
+        // the running system's own: its packages' records, its log and what
+        // persist keeps
+        if (!ustrcmp(a, "/usr/lib/pkg/records") || !ustrcmp(a, "/var/lib/pkg") || !ustrcmp(a, "/var/log") || !ustrcmp(a, "/var/persist") || !ustrcmp(a, "/var/cache")) continue;
         c = owner(a);
         if (c >= 0 && !c_sel[c]) continue;
         if (overlay && c >= 0 && c != cbase) continue;         // the packages' altogether
@@ -928,11 +931,19 @@ static void use_packages() {
     }
     bypkg = 1;
 }
+// NAME.EXT of the disk's package records, into O: their place, or where a
+// disk of before 2026-12-16 has them
+static char *rec_path(char *o, char *name, char *ext) {
+    int size;
+    join(o, "/mnt/install/usr/lib/pkg/records", name); ustrcat(o, ext);
+    if (!is_file(o, &size)) { join(o, "/mnt/install/var/lib/pkg", name); ustrcat(o, ext); }
+    return o;
+}
 // the KB of NAME's files by the disk's record of it, 0 if it has none
 static int rec_kb(char *name) {
     char path[PATHW], *p;
     int n, kb;
-    join(path, "/mnt/install/var/lib/pkg", name); ustrcat(path, ".files");
+    rec_path(path, name, ".files");
     if ((n = uslurp(path, buf, BUFSZ - 1)) <= 0) return 0;
     buf[n] = 0;
     kb = 0;
@@ -950,7 +961,7 @@ static int rec_kb(char *name) {
 static int rec_kind(char *name) {
     char path[PATHW], *p;
     int n;
-    join(path, "/mnt/install/var/lib/pkg", name); ustrcat(path, ".pkg");
+    rec_path(path, name, ".pkg");
     if ((n = uslurp(path, text, 16383)) <= 0) return 0;
     text[n] = 0;
     p = text;
@@ -1341,7 +1352,7 @@ static int write_conf(char *disk) {
     *o = 10; ++o;
     return write_file("/mnt/install/etc/install.conf", buf, o - buf);
 }
-// ---- the package records (/var/lib/pkg: the package system's,
+// ---- the package records (/usr/lib/pkg/records: the package system's,
 // plan-packages.md): NAME.files a line a file, "PATH SIZE -", the path
 // escaped as /etc/fstab's are; NAME.pkg the component's stanza ----
 static char *rec;                      // "C PATH SIZE\n" a file, C its component's byte
@@ -1356,7 +1367,7 @@ static void rec_tree(char *dir, int top) {
         if (ustrlen(dir) + ustrlen(name) + 2 >= PATHW) continue;
         join(sub, dir, name);
         rel = sub + 12;                                    // past /mnt/install
-        if (!ustrcmp(rel, "/var/lib/pkg")) continue;
+        if (!ustrcmp(rel, "/var/lib/pkg") || !ustrcmp(rel, "/usr/lib/pkg/records")) continue;
         if (k == 1) { rec_tree(sub, 0); continue; }
         if (ustat(sub, st) < 0 || (c = owner(rel)) < 0) continue;
         if (recn + ustrlen(rel) * 4 + 32 >= RECMAX) continue;
@@ -1381,11 +1392,12 @@ static int write_records() {
     recn = 0;
     rec_tree("/mnt/install", 1);
     rec[recn] = 0;
-    umkdir("/mnt/install/var"); umkdir("/mnt/install/var/lib"); umkdir("/mnt/install/var/lib/pkg");
+    umkdir("/mnt/install/usr"); umkdir("/mnt/install/usr/lib"); umkdir("/mnt/install/usr/lib/pkg"); umkdir("/mnt/install/usr/lib/pkg/records");
+    write_file("/mnt/install/usr/lib/pkg/records/.moved", "1\n", 2);      // pkg looks nowhere else
     c = 0;
     while (c < ncomp) {
         if (c_sel[c] && c_package[c][0]) {
-            join(path, "/mnt/install/var/lib/pkg", c_package[c]);
+            join(path, "/mnt/install/usr/lib/pkg/records", c_package[c]);
             ustrcat(path, ".files");
             if ((fd = uopen(path, O_WR + O_CREATE + O_TRUNCATE)) >= 0) {
                 p = rec;
@@ -1396,7 +1408,7 @@ static int write_records() {
                 }
                 uclose(fd);
             }
-            join(path, "/mnt/install/var/lib/pkg", c_package[c]);
+            join(path, "/mnt/install/usr/lib/pkg/records", c_package[c]);
             ustrcat(path, ".pkg");
             o = buf;
             o = ustpcpy(o, "name: "); o = ustpcpy(o, c_package[c]);

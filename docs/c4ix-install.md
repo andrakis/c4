@@ -188,7 +188,7 @@ one function, which refuses any other disk.
 
 After an install, the disk's `/etc/install.conf` has what was chosen (as
 answers again, with the date and the system's version): an upgrade reads
-it. `/var/lib/pkg` has a record for each component installed, its files
+it. `/usr/lib/pkg/records` has a record for each component installed, its files
 and sizes, in the package system's own form (docs/c4ix-packages.md), so
 `pkg` knows them.
 

@@ -232,6 +232,7 @@ pkg search WORD                     in names and summaries
 pkg info NAME | FILE.pkg            the manifest
 pkg files NAME                      what it put where
 pkg owner PATH                      whose a file is
+pkg repair                          every program made 0755 (below, "Modes")
 pkg verify [NAME]                   files changed or missing since they were installed
 ```
 
@@ -244,7 +245,8 @@ pkg verify [NAME]                   files changed or missing since they were ins
   the running system's.
 - `-P` (`--progress`): print only `@` lines, for a program to read.
 - `-n`: say what would be installed, and do nothing.
-- `-f`: remove what others need, and overwrite files that have changed.
+- `-f`: remove what others need, install the same version again, and take
+  files another package has. What you changed under `/etc` stays.
 - `--no-recommends`: install only what is depended on.
 
 **Names.** `pkg install doom` installs `doom-32` on the 32-bit system,
@@ -275,7 +277,7 @@ C4IX has no TLS yet, so an https:// repository is out for now.
    `+FILES` as it goes. Only when all are there does it rename them over
    their paths. A damaged package leaves nothing behind.
 6. Makes its links, and appends its menu lines to `/etc/desktop.apps`.
-7. Writes its records in `/var/lib/pkg`: `NAME.pkg`, `.files`, `.links`
+7. Writes its records in `/usr/lib/pkg/records`: `NAME.pkg`, `.files`, `.links`
    and `.apps`, which are its own four members as they were.
 
 Dependencies go in first. What a package recommends goes in after it:
@@ -285,6 +287,12 @@ given. A newer version takes the place of the old: the files only the old
 one had are removed, where they are still as they were installed.
 
 **What is yours** stays through an install or an upgrade:
+- **The records** are in `/usr/lib/pkg/records`. Until 2026-12-16 they were
+  in `/var/lib/pkg`, which C4IX hides at every boot: it makes `/var` in the
+  RAM, in front of the disk's, so an installed system forgot its packages.
+  pkg moves them, from there or from `/etc/pkg/records`, the first time
+  root runs it. (A disk installed before then and booted from itself cannot
+  see its old ones: a new CD's installer can, and moves them.)
 - **A file under `/etc`** that you changed since its package was
   installed, or that was there before it, is kept. `/etc/passwd` with an
   account added is one.
@@ -295,7 +303,7 @@ one had are removed, where they are still as they were installed.
   | yes | no | yours is kept |
   | yes | yes | yours is kept, and the package's is put beside it as `PATH.pkgnew`, for you to compare |
 
-  pkg says which files it kept. `-f` replaces them with the package's.
+  pkg says which files it kept. `-f` keeps them too.
 - **A file the new version no longer has** goes only if it is as it was
   installed, and never from `/etc`, `/home` or `/root`.
 - **`/etc/shadow`** is in no package: the passwords are the machine's.
@@ -317,9 +325,12 @@ copying it would also delete what install's records list, `/home` and
 `/vm` among it. The program doing the upgrade is the old one, so a fix in
 the new pkg is too late for that step. Two things make it safe:
 - The system's packages (base, busybox, desktop, ssh and the rest of the
-  installer's components) depend on `pkg-new-first`, a name no package
+  installer's components) depend on `pkg-new-second`, a name no package
   has. The new pkg takes it as there. The old one stops at it, with
-  `pkg-new-first: no repository has it`, and changes nothing of theirs.
+  `pkg-new-second: no repository has it`, and changes nothing of theirs.
+  (The packages of 2026-12-16 from c4pc 0b4a16c9 to 751a330a depend on
+  `pkg-new-first`, which the pkg among them has: that one keeps your files
+  but leaves programs 0644, and is refused now too.)
 - `pkg-new-32` and `pkg-new-64` hold the new pkg as `/usr/lib/pkg/pkg`, a
   path nothing else has, so the old pkg installs it safely.
 
@@ -328,6 +339,7 @@ The steps, with a repository made from 2026-12-16 on:
 cp /etc/passwd /etc/passwd.mine        a copy, to be sure
 cp /etc/shadow /etc/shadow.mine
 pkg install pkg-new                    the old pkg, adding /usr/lib/pkg/pkg
+chmod 755 /usr/lib/pkg/pkg             which that pkg leaves 0644
 /usr/lib/pkg/pkg upgrade               the new one does the upgrade
 pkg remove pkg-new-32                  /bin/pkg is the new one now (-64 on a 64-bit system)
 ```
@@ -363,7 +375,19 @@ this.
 Installing never turns a service on: `sshd on` does that, or the
 installer.
 
-**Modes:** a program's mode is made 0755.
+**Modes:** pkg makes a program 0755, known by its first bytes (a C4R), and
+the packages say so too. Until 2026-12-16 both left programs in `/bin` 0644:
+no user could run one, nor root one just read from a disk, so a system whose
+`base` came from a package stopped at its next boot with no `/bin/sh` to run.
+The first install or upgrade by a newer pkg puts right every program already
+there, and `pkg repair` does it whenever asked.
+
+**Versions:** a program's is `UPSTREAM-c4.N.M`: N the commits of its own
+repository, M those of this one, whose compiler and libraries it is built
+with (the system's packages: `1-c4.M`). Every build from a later commit is
+therefore newer. INDEX's `content:` is the SHA-256 of what is in a package
+but its version, and `pkg upgrade` passes over one whose content is what is
+installed already.
 
 **The desktop's Go menu** reads `/etc/desktop.apps` again whenever its
 size or change count has moved since it last read it (shell.c,

@@ -222,10 +222,12 @@ def resolve(disk, kind, what, inpath, out):
 # package's; /var/lib/pkg); a path or a directory (ending in /)
 # (/etc/shadow: the passwords are the machine's, never a package's. Until
 # 2026-12-16 base had it by accident, root locked)
-never = {'/home/', '/root/', '/tmp/', '/proc/', '/mnt/', '/var/lib/pkg/', '/etc/desktop.apps', '/etc/shadow'}
+never = {'/home/', '/root/', '/tmp/', '/proc/', '/mnt/', '/var/lib/pkg/', '/usr/lib/pkg/records/', '/etc/desktop.apps', '/etc/shadow'}
 def is_never(path):
     return any(path == n or (n.endswith('/') and path.startswith(n)) for n in never)
 
+c4count = git_count(args.root)
+c4time = git_time(args.root)
 pkgs = []           # every Pkg, each arch its own
 owner = {}          # (arch, /path) -> package name, across everything
 apps_paths = set()  # disk-relative paths some package holds, for #@app-if
@@ -326,7 +328,10 @@ for desc in args.descs:
                 continue
             disk = DISKS['ix32' if arch == 'all' else arch]
             up = st.get('version', sts[0].get('version', '0'))
-            pk = Pkg(st, arch, f'{up}-c4.{count}', mtime)
+            # a program is compiled by this tree's compiler against its
+            # libraries, so its version rises with this tree's commits too;
+            # pkg upgrade passes over one whose content: has not changed
+            pk = Pkg(st, arch, f'{up}-c4.{count}' + (f'.{c4count}' if arch != 'all' else ''), mtime)
             is_src = st['package'].endswith('-source') and mine and mine[0][0] == ''
             for rel, kind, what in mine:
                 if is_src:
@@ -397,9 +402,6 @@ for desc in args.descs:
                     owner[k2] = pk.name
             pkgs.append(pk)
 
-c4count = git_count(args.root)
-c4time = git_time(args.root)
-
 # ---- the system's own packages (P1b): base, busybox, desktop, hypervisor,
 # ssh, ftpd, httpd, c4exporter, devel, src -- the installer's components
 # (src/c4bb/fs/c4ix.components.txt; a disk's own copy, c4ix-components.txt,
@@ -430,7 +432,10 @@ def comp_match(pat, path):
 # upgraded base, refuses them. pkg-new-32 and -64 are how such a system gets
 # the new pkg: /usr/lib/pkg/pkg, a path of its own, so that the old one puts
 # it there with nothing of base's touched.
-GUARD = 'pkg-new-first'
+# (pkg-new-second since the pkg of 2026-12-16 that had the first built in
+# and left every program 0644, so that a system whose base it upgraded found
+# no /bin/sh to run at its next boot)
+GUARD = 'pkg-new-second'
 not_packaged = {}
 if not args.no_system:
     c4ixtree = _load(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'c4ixtree.py'), 'c4ixtree')
@@ -482,7 +487,7 @@ if not args.no_system:
             pn = Pkg({'package': 'pkg-new', 'group': 'system', 'summary': 'A newer pkg, to upgrade the system with',
                       'description': 'pkg as /usr/lib/pkg/pkg, for a system whose own is from before 2026-12-16: that one'
                                      ' puts the accounts back and deletes /etc/shadow when it upgrades base, so it is'
-                                     ' refused the system\'s packages (pkg-new-first). Install this, then run'
+                                     ' refused the system\'s packages (pkg-new-second). Install this, then run'
                                      ' /usr/lib/pkg/pkg upgrade; base brings the new /bin/pkg, and this can be removed.',
                       'licence': 'GPL-2.0 (C4: see /usr/LICENSE)', 'publish': 'yes'}, arch, f'1-c4.{c4count}', c4time)
             pn.files['/usr/lib/pkg/pkg'] = tree['/bin/pkg'][1]
@@ -555,6 +560,11 @@ def tarinfo(name, size, mtime, mode):
     ti.uname = ti.gname = 'root'
     return ti
 
+def is_program(src):
+    """a C4R program or a script, by its first bytes, whatever its name"""
+    head = src_bytes(src)[:3] if isinstance(src, tuple) else open(src, 'rb').read(3)
+    return head == b'C4R' or head[:2] == b'#!'
+
 def write_pkg(p, outdir):
     files = sorted(p.files)
     sums = {f: src_sha(p.files[f]) for f in files}
@@ -572,7 +582,7 @@ def write_pkg(p, outdir):
         for nm, data in (('+PKG', man), ('+FILES', flist), ('+LINKS', links), ('+APPS', appl)):
             t.addfile(tarinfo(nm, len(data), p.mtime, 0o644), io.BytesIO(data))
         for f in files:
-            mode = 0o755 if f.endswith('.c4r') else 0o644
+            mode = 0o755 if is_program(p.files[f]) else 0o644
             if isinstance(p.files[f], tuple):
                 t.addfile(tarinfo(f.lstrip('/'), sizes[f], p.mtime, mode), io.BytesIO(src_bytes(p.files[f])))
             else:
@@ -586,7 +596,8 @@ def write_pkg(p, outdir):
     with open(tmp, 'wb') as f:
         f.write(data)
     os.replace(tmp, os.path.join(sub, fn))
-    stanza = man.decode() + f'kb: {(total + 1023) // 1024}\nfile: {p.arch}/{fn}\n' \
+    same = b''.join(l for l in man.splitlines(True) if not l.startswith(b'version: ')) + flist + links + appl
+    stanza = man.decode() + f'kb: {(total + 1023) // 1024}\ncontent: {hashlib.sha256(same).hexdigest()}\nfile: {p.arch}/{fn}\n' \
              f'sha256: {hashlib.sha256(data).hexdigest()}\n'
     return stanza, files, p.links
 

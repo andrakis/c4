@@ -138,8 +138,8 @@ grep -qE 'multiboot /boot/c4pc.elf --mmu -- --root UUID=[0-9a-f]{8}-[0-9a-f]{4}-
 dfs "cat /etc/rc" | grep -qx 'dropbear -p 22' && has /etc/dropbear/dropbear_ed25519_host_key && ok "1: SSH on at boot, its host key made" || bad "1: /etc/rc or the host key"
 dfs "cat /etc/hostname" | grep -qx instone && ok "1: the hostname" || bad "1: /etc/hostname"
 dfs "cat /etc/install.conf" | grep -qx 'versions=text desktop' && ok "1: /etc/install.conf" || bad "1: /etc/install.conf: '$(dfs 'cat /etc/install.conf' | grep versions)'"
-dfs "cat /var/lib/pkg/doom-32.files" | grep -q '^/usr/games/doom/doom.c4r [0-9]* -$' && dfs "cat /var/lib/pkg/doom-32.pkg" | grep -qx 'name: doom-32' \
-  && ok "1: the package records (doom-32)" || bad "1: /var/lib/pkg/doom-32.*"
+dfs "cat /usr/lib/pkg/records/doom-32.files" | grep -q '^/usr/games/doom/doom.c4r [0-9]* -$' && dfs "cat /usr/lib/pkg/records/doom-32.pkg" | grep -qx 'name: doom-32' \
+  && ok "1: the package records (doom-32)" || bad "1: /usr/lib/pkg/records/doom-32.*"
 mode () { dfs "stat $1" | sed -n 's/.*Mode: *\([0-7]*\) .*/\1/p' | head -1; }
 modes="$(mode /root) $(mode /etc/shadow) $(mode /tmp) $(mode /etc/six.txt) $(mode /bin/sh) $(mode /etc/passwd)"
 [ "$modes" = "0700 0600 01777 0640 0755 0644" ] && ok "1: the files' modes (/root, /etc/shadow, /tmp, a file's own, a program's)" || bad "1: /root, /etc/shadow, /tmp, six.txt, /bin/sh, /etc/passwd are $modes"
@@ -153,7 +153,7 @@ boot d32 disk "expect:c4ix-sh" "sleep:5" \
   "send:cat /proc/mounts\\n" "expect:hd0p1 / ext2" "sleep:1" \
   "send:echo ann:x:1000:1000::/home/ann:/bin/sh >> /etc/passwd\\n" "sleep:1" \
   "send:echo wad > /usr/games/doom/mine.wad\\n" "sleep:1" "send:mkdir /vm\\n" "sleep:1" "send:echo m > /vm/mine\\n" "sleep:1" \
-  "send:echo /vm/mine 2 - >> /var/lib/pkg/base-32.files\\n" "sleep:1" "send:echo /usr/games/doom/mine.wad 4 - >> /var/lib/pkg/doom-32.files\\n" "sleep:1" \
+  "send:echo /vm/mine 2 - >> /usr/lib/pkg/records/base-32.files\\n" "sleep:1" "send:echo /usr/games/doom/mine.wad 4 - >> /usr/lib/pkg/records/doom-32.files\\n" "sleep:1" \
   "send:echo mine > /home/mine.txt\\n" "sleep:1" "send:chmod 600 /home/mine.txt\\n" "sleep:1" \
   "send:chmod 644 /etc/shadow\\n" "sleep:1" "send:chmod 755 /root\\n" "sleep:1" "send:sync\\n" "sleep:3" \
   "send:shutdown\\n" "sleep:15"
@@ -172,8 +172,8 @@ dfs "cat /boot/grub/grub.cfg" | head -1 | grep -qxF 'set default="C4IX on c4pc, 
 dfs "cat /etc/passwd" | grep -q '^ann:x:1000' && dfs "cat /etc/passwd" | grep -q '^root:' && has /etc/shadow && has /etc/dropbear/dropbear_ed25519_host_key \
   && ok "3: the account added kept, /etc/shadow and the host key there" || bad "3: /etc/passwd: '$(dfs 'cat /etc/passwd' | tr '\n' ' ')', or /etc/shadow or the host key is gone"
 has /usr/games/doom/mine.wad && has /vm/mine && ok "3: a person's files among the system's kept, though the old records list them (as an upgrade by copying left them)" || bad "3: /usr/games/doom/mine.wad or /vm/mine is gone"
-dfs "cat /var/lib/pkg/doom-32.files" | grep -qE '^/usr/games/doom/doom.c4r [0-9]+ [0-9a-f]{64}$' && has /var/lib/pkg/doom-shareware.pkg && has /usr/games/doom/doom1.wad &&
-  ! dfs "cat /var/lib/pkg/base-32.pkg" | grep -q installed-by && ok "3: the packages' own records now (base-32, doom-32, doom-shareware)" || bad "3: /var/lib/pkg: doom-32, doom-shareware or base-32 is not from the packages"
+dfs "cat /usr/lib/pkg/records/doom-32.files" | grep -qE '^/usr/games/doom/doom.c4r [0-9]+ [0-9a-f]{64}$' && has /usr/lib/pkg/records/doom-shareware.pkg && has /usr/games/doom/doom1.wad &&
+  ! dfs "cat /usr/lib/pkg/records/base-32.pkg" | grep -q installed-by && ok "3: the packages' own records now (base-32, doom-32, doom-shareware)" || bad "3: /usr/lib/pkg/records: doom-32, doom-shareware or base-32 is not from the packages"
 [ "$(mode /bin/sh) $(mode /usr/games/doom/doom.c4r)" = "0755 0755" ] && ok "3: the packages' programs are 0755" || bad "3: /bin/sh, doom.c4r are $(mode /bin/sh) $(mode /usr/games/doom/doom.c4r)"
 has /usr/games/quake && bad "3: the upgrade added Quake, left out before" || ok "3: nothing left out before was added"
 [ "$(md5sum < $A)" = "$sum0" ] && ok "3: hd0 is as it was" || bad "3: hd0 was written to"
@@ -186,7 +186,7 @@ boot i64 cd64 "expect:c4ix-sh" "sleep:2" "send:mount cdrom\\n" "sleep:2" \
 [ "$(cat $W/i64.st)" = 0 ] && ok "4: the 64-bit install ran to its end" || bad "4: a step's answer never came ($(tail -2 $W/i64-qser.out))"
 boot d64 disk "expect:c4ix-sh" "sleep:5" "send:cat /proc/cpuinfo\\n" "expect:word size" "sleep:1" "send:shutdown\\n" "sleep:15"
 grep -aqE "word size[^:]*: 64" $W/d64.lf && ok "4: hd1 boots the 64-bit system" || bad "4: '$(grep -a 'word size' $W/d64.lf | head -1)'"
-dfs "cat /var/lib/pkg/base-64.files" | grep -qE '^/bin/sh [0-9]+ [0-9a-f]{64}$' && ok "4: from the 64-bit packages" || bad "4: /var/lib/pkg/base-64.files is not a package's"
+dfs "cat /usr/lib/pkg/records/base-64.files" | grep -qE '^/bin/sh [0-9]+ [0-9a-f]{64}$' && ok "4: from the 64-bit packages" || bad "4: /usr/lib/pkg/records/base-64.files is not a package's"
 has /home/mine.txt && bad "4: the reinstall kept /home (it erases)" || ok "4: the reinstall erased what was there"
 [ "$(md5sum < $A)" = "$sum0" ] && ok "4: hd0 is as it was" || bad "4: hd0 was written to"
 
@@ -217,7 +217,7 @@ grep -qx 'set timeout=3' $W/menu5.cfg && ok "5: the menu waits 3 s" || bad "5: t
 dfs "cat /etc/hostname" | grep -qx setupone && ok "5: the hostname typed" || bad "5: /etc/hostname: '$(dfs 'cat /etc/hostname')'"
 modes="$(mode /root) $(mode /etc/shadow) $(mode /tmp) $(mode /bin/sh) $(mode /etc/passwd)"
 [ "$modes" = "0700 0600 01777 0755 0644" ] && ok "5: the modes, from the packages (/root, /etc/shadow, /tmp, a program)" || bad "5: /root, /etc/shadow, /tmp, /bin/sh, /etc/passwd are $modes"
-has /var/lib/pkg/doom-shareware.pkg && has /usr/games/doom/doom1.wad && ! has /var/lib/pkg/quake-32.pkg && ok "5: Doom's data came with it; no record of what was left out" || bad "5: doom-shareware, doom1.wad or a quake-32 record"
+has /usr/lib/pkg/records/doom-shareware.pkg && has /usr/games/doom/doom1.wad && ! has /usr/lib/pkg/records/quake-32.pkg && ok "5: Doom's data came with it; no record of what was left out" || bad "5: doom-shareware, doom1.wad or a quake-32 record"
 dfs "cat /etc/rc" | grep -qx 'dropbear -p 22' && ok "5: SSH on at boot" || bad "5: /etc/rc has not SSH"
 
 # ---- 6: setup -u: the Upgrade, every screen as it comes ----
@@ -232,7 +232,7 @@ dfs "cat /boot/grub/grub.cfg" > $W/menu6.cfg
 head -1 $W/menu6.cfg | grep -qxF 'set default="C4IX on c4pc, text (MMU)"' && grep -qx 'set timeout=3' $W/menu6.cfg && ok "6: the menu's default and wait kept" || bad "6: the menu: '$(head -2 $W/menu6.cfg | tr '\n' ' ')'"
 dfs "cat /etc/install.conf" | grep -qx 'mode=upgrade' && ok "6: /etc/install.conf says upgrade" || bad "6: /etc/install.conf"
 grep -aqx "remove=ssh doom" $W/u6.lf && ok "6: setup's answers take SSH and Doom off" || bad "6: setup's remove: '$(grep -a '^remove=' $W/u6.lf | tail -1)'"
-has /usr/games/doom/doom.c4r || has /usr/games/doom/doom1.wad || has /bin/dropbear || has /var/lib/pkg/doom-32.pkg || has /var/lib/pkg/doom-shareware.pkg && bad "6: Doom or Dropbear is on hd1 still" || ok "6: Doom, its data and Dropbear are off hd1"
+has /usr/games/doom/doom.c4r || has /usr/games/doom/doom1.wad || has /bin/dropbear || has /usr/lib/pkg/records/doom-32.pkg || has /usr/lib/pkg/records/doom-shareware.pkg && bad "6: Doom or Dropbear is on hd1 still" || ok "6: Doom, its data and Dropbear are off hd1"
 has /bin/vi && has /bin/sh && ok "6: what stayed ticked stayed (vi)" || bad "6: /bin/vi or /bin/sh is gone"
 dfs "cat /etc/rc" | grep -q dropbear && bad "6: /etc/rc starts the SSH server that is gone" || ok "6: /etc/rc no longer starts it"
 has /usr/games/quake && bad "6: the upgrade added Quake" || ok "6: nothing added that was not ticked"
@@ -255,7 +255,7 @@ boot g7 cd32g "expect:c4ix-sh" "sleep:2" "send:privtest as desktop --install\\n"
 grep -aqx "mode=reinstall" $W/g7.lf && grep -aqx "components=base desktop doom" $W/g7.lf && grep -aqx "default=desktop" $W/g7.lf && grep -aqx "timeout=3" $W/g7.lf \
   && ok "7: the dry run's answers: a reinstall, the desktop and Doom, the desktop first, 3 s" || bad "7: the answers: '$(grep -a '^mode=\|^components=\|^default=\|^timeout=' $W/g7.lf | tr '\n' ' ')'"
 [ "$(md5sum < $A)" = "$sum0" ] && ok "7: hd0 is as it was" || bad "7: hd0 was written to"
-has /bin/desktop && has /usr/games/doom/doom.c4r && has /var/lib/pkg/desktop-32.pkg && ok "7: hd1 has the desktop and Doom" || bad "7: hd1 lacks the desktop or Doom"
+has /bin/desktop && has /usr/games/doom/doom.c4r && has /usr/lib/pkg/records/desktop-32.pkg && ok "7: hd1 has the desktop and Doom" || bad "7: hd1 lacks the desktop or Doom"
 has /bin/vi || has /bin/dropbear || has /usr/src || has /usr/games/quake && bad "7: hd1 has what was left out (vi, Dropbear, the sources, Quake)" || ok "7: hd1 has not vi, Dropbear, the sources, Quake"
 dfs "cat /etc/install.conf" > $W/conf7.txt
 grep -qx "components=base desktop doom" $W/conf7.txt && grep -qx "default=desktop" $W/conf7.txt && grep -qx "timeout=3" $W/conf7.txt \

@@ -399,9 +399,9 @@ before writing another kernel-adjacent program: c4cc's grammar
 requires every local declared at the top of its function - no
 block-scoped `{ int x; ... }` mid-body - which `c4lc` doesn't share
 (`vfsload.c` needs it and is built with c4lc; `ls.c`/`cat.c` stay
-c4cc-compatible); and both compilers share a lexer quirk where `'\t'`
-and `'\r'` character literals come out as 8 and 10, not 9 and 13 (use
-numeric constants instead of fighting it). Separately, `c4lc`'s own
+c4cc-compatible); and both compilers read `'\t'` and `'\r'` as 8 and 10
+until 2026-12-17 (c4lc-design 14.20), so the older sources write 9 and
+13. Separately, `c4lc`'s own
 preprocessor used to hang on `u0.h` (at 64 bits too). Its `e()` macro
 names itself, which looped until c4lc's preprocessor learned blue paint
 and bare names (0628331, 2026-10-19). vfsload's build still preprocesses

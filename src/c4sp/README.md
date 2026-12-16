@@ -56,7 +56,7 @@ Arguments after the file are read as Lisp values and bound to `argv`.
 | `-c` | compile one unit to an object (`.c4o`); undefined prototypes become symbols for `c4rlink` |
 | `-P` | run c4lc's own preprocessor instead of expecting `gcc -E` output |
 | `-I dir`, `-D name` | include path and predefined macro; either implies `-P` |
-| `-conforming` | real C escape sequences (`\t`, `\xHH`, `\NNN`) instead of c4cc's table |
+| `-conforming` | C's types for literals, gcc's value for `'ab'`, and a backslash-newline in a string dropped (the escapes are C's without it) |
 | `-mcisc` | emit c4mp's fused array-element opcodes (`LXI`/`SXI`); the image runs only under c4mp |
 | `-mfuse` | run c4opt's fuse pass ([fused-opcodes.md](../../docs/fused-opcodes.md)); the image does not run on plain c4. Implies `-O` |
 | `-mfpu` | a float's operations as the FPU opcode (89) where they stand, not helper calls; the image needs an FPU ([c4-float.md](../../docs/c4-float.md)) |

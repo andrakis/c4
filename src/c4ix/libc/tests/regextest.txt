@@ -95,4 +95,5 @@ files: chown 0, lchown missing -1, mknod 0 fifo, utimes 0
 files: getpwnam root 1 uid 0, getpwuid 0 root, getpwnam nobody 0
 files: st_mtim 1 1, atim 1, ctim 1; utime 0, missing -1 ENOENT, utimensat 0, bad -1 EINVAL, futimens 0, closed -1 EBADF
 c4ix: getlogin e2user, NAME_MAX 63, sysconf open 64, pathconf name 63; wcwidth 2 0 -1 2 1
+c4ix: regex \t\r\n\f\a\e: compiled 0, matched 0, bytes 9 13 10 12 7 27 0, letters 1
 regextest: done

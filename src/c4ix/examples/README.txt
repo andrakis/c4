@@ -39,8 +39,8 @@ many times faster than c4sp running c4lc's Lisp:
   /tmp/hello2.c4r
 
 -O optimises, -I and -D go to the preprocessor (/usr/include is always
-searched), and -conforming reads escapes such as "\033" the way C
-does. -l c4ix links in C4IX's own calls, the ones c4ix_user.h declares,
+searched), and -conforming gives literals C's types (0x80000000 is
+unsigned). -l c4ix links in C4IX's own calls, the ones c4ix_user.h declares,
 so the userland's programs build the same way:
 
   cc -O -l c4ix -o /tmp/echo.c4r /usr/src/c4ix/user/echo.c

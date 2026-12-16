@@ -2,7 +2,7 @@
 ;;
 ;;   c4sp c4lc-tokens.lisp file.c          one (KIND VALUE LINE) per line
 ;;   c4sp c4lc-tokens.lisp -count file.c   token count only (benchmarks)
-;;   c4sp c4lc-tokens.lisp -conforming f.c  decode escapes as C defines
+;;   c4sp c4lc-tokens.lisp -conforming f.c  lex as -conforming does
 ;;                                          them rather than as c4cc does
 (begin
 	(load "c4lc-lex.lisp")

@@ -7,9 +7,7 @@
 // and glibc print too (gcc -m32 -D_GNU_SOURCE): the cases keep to what
 // POSIX says (no messages, which differ, and no bytes past ASCII, which
 // glibc's C locale refuses) -- but for "a{1", which musl calls REG_BADBR
-// (10) and glibc REG_EBRACE (9), as POSIX lets either. (Built without
-// -conforming, as libc's tests are, c4lc reads "\t" and "\011" otherwise:
-// the tab is put in at run time.)
+// (10) and glibc REG_EBRACE (9), as POSIX lets either.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -515,6 +513,16 @@ int main(int argc, char **argv) {
     printf("c4ix: getlogin %s, NAME_MAX %d, sysconf open %ld, pathconf name %ld", getlogin(), NAME_MAX,
            sysconf(_SC_OPEN_MAX), pathconf("/tmp", _PC_NAME_MAX));
     printf("; wcwidth %d %d %d %d %d\n", wcwidth(0x4e00), wcwidth(0x301), wcwidth(0xfffe), wcwidth(0x1f600), wcwidth(0x100));
+    // musl's macros for control characters, libc's own table of which was
+    // built wrong while c4lc read \r as 10 and \f as 'f'
+    {
+        regex_t r;
+        k = regcomp(&r, "^\\t\\r\\n\\f\\a\\e$", REG_EXTENDED);
+        printf("c4ix: regex \\t\\r\\n\\f\\a\\e: compiled %d, matched %d", k, regexec(&r, "\t\r\n\f\a\033", 0, 0, 0));
+        printf(", bytes 9 13 10 12 7 27 %d, letters %d\n", regexec(&r, "\x09\x0d\x0a\x0c\x07\x1b", 0, 0, 0),
+               regexec(&r, "\t\n\nfa\033", 0, 0, 0));
+        regfree(&r);
+    }
     printf("regextest: done\n");
     return 0;
 }

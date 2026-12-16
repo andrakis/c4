@@ -227,7 +227,7 @@ the named file. Options are words run before it, inside a definition
 | `-mcisc` | c4mp's `LXI`/`SXI` (F11) |
 | `-mfuse` | the fused opcodes (F11); implies optimization |
 | `-minline` | inline small functions; implies optimization |
-| `1 CONFORMING !` | real C escape sequences, as c4lc's `-conforming` |
+| `1 CONFORMING !` | gcc's value for `'ab'`, and a backslash-newline in a string dropped, as c4lc's `-conforming` (the escapes are C's without it) |
 | `-fno-builtin` | the library names (`open`, `read`, `printf`, `malloc` and the rest) are ordinary identifiers, so a C library can define them, as c4lc's `-fno-builtin` |
 
 ## Integer types (M4, 2026-10)

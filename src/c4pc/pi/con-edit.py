@@ -6,7 +6,8 @@
 #   - Ctrl-C drops the line typed ("^C"), the kernel giving it to the shell
 #     as a key, and the line after it runs;
 #   - Tab completes a builtin's name and a directory's;
-#   - cat still has the host's own line, and Ctrl-C stops it;
+#   - cat still has the host's own line, and Ctrl-C stops it, showing ^C
+#     and no more: the task it was is in dmesg;
 #   - shutdown.
 # Prints "ok NAME" or "FAIL NAME: WHY" for each; exit 1 if any failed.
 import os, pty, re, select, sys, time
@@ -82,7 +83,11 @@ if ok:
     m = expect(rb'typed\r?\n', 30) and expect(rb'typed\r?\n', 30)
     step('cat: the host echoes the line and cat writes it', m, 'not twice')
     send(b'\x03')
-    step('Ctrl-C stops cat: the prompt is back', expect(PROMPT, 30), 'no prompt')
+    m = expect(PROMPT, 30)
+    step('Ctrl-C stops cat: ^C alone, and the prompt is back', m and before == b'^C\r\n', 'before it came %r' % before)
+    send(b'dmesg\r')
+    step('... and dmesg says which task it was', expect(rb"interrupt: cancelling task \d+ 'cat'", 60), 'no such line')
+    expect(PROMPT, 60)
     send(b'shutdown\r')
     end = time.time() + 120
     while time.time() < end:

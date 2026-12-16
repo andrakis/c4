@@ -24,7 +24,7 @@
 	(define Inline false)      ;; -minline: T3, docs/inline-small-functions.md
 	(define InlRep false)      ;; -minline-why: T3's reasoning, per function
 	(define Pp false)          ;; -P: preprocess internally (L9)
-	(define Conf false)        ;; -conforming: real C escapes (L10)
+	(define Conf false)        ;; -conforming: C's literals (L10, 14.19)
 	(define NoBuiltin false)   ;; -fno-builtin: the library table is plain names
 	(define Pic false)         ;; -fpic: data through a per-task base (shared libraries)
 	(define Lines false)       ;; -g: a source map (docs/c4-explorer.md, track S); -g0 none
@@ -90,12 +90,11 @@
 		;; -P runs c4lc's own preprocessor instead of expecting a
 		;; source that gcc -E has already been through. -I adds an
 		;; include directory, -D predefines a macro.
-		;; -conforming: decode escape sequences the way C defines them
-		;; instead of reproducing c4cc's table (\t->8, \r->10, no
-		;; \xHH or \NNN). Off by default for the same reason -mcisc
-		;; is: the c4cc differential battery compiles the SAME source
-		;; with both compilers, and the L0 lexer golden pins the quirks
-		;; deliberately. A program opts in, and then "\033[2J" works.
+		;; -conforming: C's types for literals (14.19), gcc's value for
+		;; 'ab', and a backslash-newline in a string is nothing. Off by
+		;; default for the same reason -mcisc is: the c4cc differential
+		;; battery compiles the SAME source with both compilers. The
+		;; escapes are C's with or without it (14.20).
 		(if (= (+ "" (head Args)) "-conforming")
 			(begin (set! Conf true) (set! Args (tail Args)) (next flags))
 		;; -fno-builtin: open, read, printf, malloc and the rest of

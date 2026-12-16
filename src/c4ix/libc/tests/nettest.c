@@ -371,7 +371,17 @@ static void nonblocking() {
     n = sizeof(int);
     said("SO_KEEPALIVE", getsockopt(c, SOL_SOCKET, SO_KEEPALIVE, &v, &n));
     said("an option there is not", setsockopt(c, SOL_SOCKET, 99, &v, sizeof(int)));
+
+    // its peer gone with a byte not read, so the connection reset: a write
+    // that does not wait says so, not EAGAIN (a server would try for ever)
+    said("write to the peer", write(s, "u", 1));
+    p[0].fd = c; p[0].events = POLLIN; p[0].revents = 0;
+    poll(p, 1, 5000);
     close(c);
+    p[0].fd = s; p[0].events = POLLIN; p[0].revents = 0;
+    r = poll(p, 1, 5000);
+    printf("poll, the peer gone: %d, POLLERR %d\n", r, (p[0].revents & POLLERR) != 0);
+    said("write once reset", write(s, "v", 1));
     close(s);
 
     // refused, not waiting: poll's POLLERR, then SO_ERROR once

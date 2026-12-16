@@ -1,10 +1,7 @@
-// c4lc L10: escape sequences under -conforming. Without the flag the
-// c4cc quirk table applies to the one-letter escapes (\t->8, \r->10,
-// \a->'a'), and this program prints different numbers on purpose -
-// test-c4lc pins BOTH, because an opt-in flag that is always on is not
-// opt-in. \xHH and \NNN decode in both modes (c4lc-design 14.20), as
-// c4lc_octhex.c checks.
-// gcc is the oracle for the conforming half.
+// C's escape sequences, in c4cc, c4lc and c4fc, with and without
+// -conforming (c4lc-design 14.20); gcc is the oracle. Until 2026-12-17
+// \t was 8 and \r 10 without the flag, in all three, and \a \b \f \v were
+// the letters.
 
 int main () {
   char *ansi;

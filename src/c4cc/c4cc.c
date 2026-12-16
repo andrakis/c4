@@ -669,10 +669,29 @@ void next()
       pp = data;
       while (*p != 0 && *p != tk) {
         if ((ival = *p++) == '\\') {
+          // C's escapes. Written as numbers: this compiles itself, and an
+          // older c4cc read \t as 8 and \r as 10
           if ((ival = *p++) == 'n') ival = '\n';
-          else if (ival == 't') ival = 8;
-          else if (ival == 'r') ival = 10;
-          else if (ival == '0') ival = 0;
+          else if (ival == 't') ival = 9;
+          else if (ival == 'r') ival = 13;
+          else if (ival == 'a') ival = 7;
+          else if (ival == 'b') ival = 8;
+          else if (ival == 'f') ival = 12;
+          else if (ival == 'v') ival = 11;
+          else if (ival >= '0' && ival <= '7') { // one to three octal digits
+            ival = ival - '0';
+            if (*p >= '0' && *p <= '7') {
+              ival = ival * 8 + *p++ - '0';
+              if (*p >= '0' && *p <= '7') ival = (ival * 8 + *p++ - '0') & 255;
+            }
+          }
+          else if (ival == 'x' || ival == 'X') {
+            ival = 0;
+            while ((*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'f') || (*p >= 'A' && *p <= 'F')) {
+              ival = (ival * 16 + (*p & 15) + (*p >= 'A' ? 9 : 0)) & 255;
+              ++p;
+            }
+          }
         }
         if (tk == '"') { *data++ = ival; }
       }

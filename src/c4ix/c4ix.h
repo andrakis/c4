@@ -298,7 +298,9 @@ enum {
     // CR_SETRESGID: the three at args[1] (-1 keeps one), root's for any
     // value, anyone else's for one of its own three; CR_GETGROUPS: its
     // supplementary groups into args[1], args[2] of room (0: only how many);
-    // CR_SETGROUPS: args[2] of them from args[1], root only. -1 refused
+    // CR_SETGROUPS: args[2] of them from args[1], root only; CR_SEAT: whose
+    // the seat is (U3: the display, the sound card), args[1] the user it is
+    // given to, root only, or -1 to ask. -1 refused
     // (EPERM), -22 a bad argument (EINVAL). U starts at 300, leaving room for
     // plan-basics' calls (284-291)
     SYS_CRED = 300,
@@ -311,7 +313,7 @@ enum {
     SYS_TOP = 302          // one past the last: sched_trap's range check
 };
 enum { ACC_X = 1, ACC_W = 2, ACC_R = 4, ACC_EFFECTIVE = 512 };
-enum { CR_ID = 0, CR_GET = 1, CR_SETRESUID = 2, CR_SETRESGID = 3, CR_GETGROUPS = 4, CR_SETGROUPS = 5,
+enum { CR_ID = 0, CR_GET = 1, CR_SETRESUID = 2, CR_SETRESGID = 3, CR_GETGROUPS = 4, CR_SETGROUPS = 5, CR_SEAT = 6,
        CR_NGROUPS = 32 };
 // SYS_TTY's operations. On an fd: whether it is a pty's slave (1) or
 // master (2), 0 neither; its termios, TW_WORDS words at args[2] (TW_*), read
@@ -648,6 +650,7 @@ int          vfs_may(struct vnode *vn, int want);
 extern int   vfs_kernel;   // set: the walk is the kernel's own, as root's
 int          vfs_owns(struct vnode *vn);
 int          vfs_access(char *path, int want);
+int          vfs_procok(struct task *t);   // may the task see /proc/N's links of T (exe, cwd, fd/N: U3)
 int          vfs_walkerr();
 // a disk mounted with nosuid (SYS_MOUNT's args[2] 2): its setuid and setgid
 // bits do nothing at exec. 1 for FS's
@@ -1252,6 +1255,14 @@ void         task_credcopy(struct task *t, struct task *p);   // T's ids and gro
 // setuid and setgid at exec (plan-users.md U2): the program's mode bits
 // (-1 none), owner and group
 void         task_execids(struct task *t, int m, int u, int g);
+// what one task may do to another (plan-users.md U3; task.c): is T root (the
+// kernel's own too); may S send SIG to T (kill's rule; 0: only look); may S
+// see into T (its memory, its descriptors); the seat's user, whose programs
+// have the display and the sound card beside root's
+int          task_isroot(struct task *t);
+int          task_maysig(struct task *s, struct task *t, int sig);
+int          task_mayinto(struct task *s, struct task *t);
+extern int   seat_uid;
 void         task_unlink(struct task *t);
 void         task_release(struct task *t);
 void         task_reap();      // free tasks released while they ran
@@ -1610,6 +1621,7 @@ enum { IOPM_ROM = 1, IOPM_DEV = 2, IOPM_GUI = 4, IOPM_SND = 8, IOPM_LOCAL = 16, 
 enum { MMU_IOPM_USER = 4 | 8 | 16 };
 int  umalloc_stack(int n);             // umalloc, and a guard page below it
 int  mmu_ioperm(struct task *t, int bits);   // SYS_IOPERM
+void mmu_iopm(struct task *t);         // page 0 as T's ids have it now, on this CPU (U3)
 int  mmu_mapfrom(struct task *t, int va, int n);   // SYS_MAPFROM
 // A user task's memory. Without the MMU these are malloc and free.
 // umalloc: whole pages, the kernel's until mmu_adopt gives them to the

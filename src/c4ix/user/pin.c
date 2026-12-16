@@ -109,7 +109,8 @@ int main(int argc, char **argv) {
         if (argv[2][old] || pid <= 0) return usage();
         mask = argc == 4 ? cpus(argv[3]) : 0 - 1;
         if (argc == 4 && mask < 0) return usage();
-        if ((old = uaffinity(pid, mask)) < 0) { uprintf("pin: no task %d of a program's\n", pid); return 1; }
+        if ((old = uaffinity(pid, mask)) == 0 - 2) { uprintf("pin: task %d is another user's\n", pid); return 1; }
+        if (old < 0) { uprintf("pin: no task %d of a program's\n", pid); return 1; }
         show(pid, argc == 4 ? mask : old);
         return 0;
     }

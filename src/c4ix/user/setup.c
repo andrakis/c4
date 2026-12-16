@@ -1275,6 +1275,7 @@ int main(int argc, char **argv) {
         else { ufprintf(STDERR, "usage: setup [-u] [-n] [-k KEYS] [-o ANSWERS]   (the text installer: docs/c4ix-install.md)\n"); return 1; }
         ++k;
     }
+    if (!uroot("setup", "install C4IX on a disk")) return 1;
     if (!load_lists()) { ufprintf(STDERR, "setup: /usr/share/install has not this system's lists (components.txt, versions.txt)\n"); return 1; }
     sizes[0] = "800 x 600"; sizes[1] = "1024 x 768"; sizes[2] = "1280 x 720"; sizes[3] = "1280 x 800";
     sizes[4] = "1280 x 1024"; sizes[5] = "1366 x 768"; sizes[6] = "1440 x 900"; sizes[7] = "1600 x 900";

@@ -147,6 +147,13 @@ int ustack(int bytes)                 { return __c4ix_syscall(SYS_STACK, bytes, 
 
 int uaffinity(int id, int mask)       { return __c4ix_syscall(SYS_AFFINITY, id, mask, 0); }
 int unice(int id, int nice)           { return __c4ix_syscall(SYS_NICE, id, nice, 0); }
+int ugeteuid()                        { return __c4ix_syscall(SYS_CRED, CR_ID, 1, 0); }
+// is this task root: if not, "ME: only root may WHAT" said, and 0 (plan-users.md U3)
+int uroot(char *me, char *what) {
+    if (!ugeteuid()) return 1;
+    ufprintf(STDERR, "%s: only root may %s\n", me, what);
+    return 0;
+}
 int uioperm(int bits)                 { return __c4ix_syscall(SYS_IOPERM, bits, 0, 0); }
 int umapfrom(int addr, int n)         { return __c4ix_syscall(SYS_MAPFROM, addr, n, 0); }
 int ufdgive(int pid, int fd, int to)  { return __c4ix_syscall(SYS_FDGIVE, pid, fd, to); }

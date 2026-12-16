@@ -517,8 +517,8 @@ int gethostname(char *name, size_t len) {
     return 0;
 }
 
-// 1 to 64 printed characters, no blank; EINVAL for any other
+// 1 to 64 printed characters, no blank; EINVAL for any other. Root's (EPERM)
 int sethostname(char *name, size_t len) {
-    if (len < 1 || len > 64 || __c4ix_sys(KS_HOSTNAME, 1, (int)name, (int)len) < 0) { errno = EINVAL; return 0 - 1; }
+    if (len < 1 || len > 64 || __c4ix_sys(KS_HOSTNAME, 1, (int)name, (int)len) < 0) { errno = geteuid() ? EPERM : EINVAL; return 0 - 1; }
     return 0;
 }

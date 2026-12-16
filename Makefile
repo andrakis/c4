@@ -3932,6 +3932,12 @@ PHONY += test-c4ix-modes
 test-c4ix-perm: c4pc-host c4bb-images
 	bash $(C4PC_SRC)/test-c4ix-perm.sh
 PHONY += test-c4ix-perm
+# root's calls, and other users' tasks (test-c4ix-priv.sh, which test-c4pc
+# runs too; plan-users.md U3, docs/c4ix-users.md): privtest with the MMU and
+# without, the devices' registers, the seat, a disk and the tools
+test-c4ix-priv: c4pc-host c4bb-images
+	bash $(C4PC_SRC)/test-c4ix-priv.sh
+PHONY += test-c4ix-priv
 # FIFOs (test-c4ix-fifo.sh, which test-c4pc runs too; docs/c4ix-files.md F6):
 # a reader and a writer through one, on a disk and in the RAM, 32 and 64 bits
 test-c4ix-fifo: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar

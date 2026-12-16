@@ -195,7 +195,8 @@ static int list() {
             uprintf("\n");
         }
     }
-    if (!(__c4_info() & C4I_C4MJS)) return 0;
+    // (the drives' registers are root's: plan-users.md U3)
+    if (!(__c4_info() & C4I_C4MJS) || ugeteuid()) return 0;
     n = *(int *)DISK_COUNT;
     any = 0;
     k = 0;
@@ -259,6 +260,7 @@ int main(int argc, char **argv) {
     // the drives' registers: under the MMU a task has them only when it asks
     if (__c4_info() & C4I_MMU) uioperm(UIOPERM_DEV);
     if (argc < 2) return list();
+    if (!uroot("mount", "mount a disk or a drive")) return 1;
     // a disk: the kernel's ext2
     k = 1; ro = 0; ns = 2;
     while (k < argc && argv[k][0] == '-') {

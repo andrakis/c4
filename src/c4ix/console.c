@@ -888,27 +888,48 @@ static void tty_flushin(struct tty *p) {
 
 // The tasks of group G, each a signal (0: only counted): SPARE leaves a
 // session leader with no handler for it out (the shell, above). How many had it.
-static int tty_siggroup(int g, int sig, int spare) {
+// FROM, kill(2)'s caller, reaches only the ones it may signal (U3), and gets
+// -1 where there were some and it may signal none; 0, the terminal's own keys.
+static int tty_siggroup2(int g, int sig, int spare, struct task *from) {
     struct task *t;
-    int n;
+    int n, no;
     if (g <= 0) return 0;
-    n = 0;
+    n = 0; no = 0;
     t = task_head;
     while (t) {
         if (t->state != TS_ZOMBIE && t->privs == PRIV_USER && !(t->tflags & TF_THREAD) && TTY_PG(t) == g
             && !(spare && t->sid == t->id && !ck_has_handler(t, sig))) {
-            if (sig) ck_kill(t->id, sig);
-            ++n;
+            if (from && !task_maysig(from, t, sig)) no = 1;
+            else {
+                if (sig) ck_kill(t->id, sig);
+                ++n;
+            }
         }
         t = t->next;
     }
-    return n;
+    return n ? n : 0 - no;
 }
+static int tty_siggroup(int g, int sig, int spare) { return tty_siggroup2(g, sig, spare, 0); }
 
-// kill(-G, SIG): -1 if there is no such group (SIG 0: only that)
+// kill(-G, SIG) by the running task: 0, -3 (ESRCH) if there is no such group
+// (SIG 0: only that), -1 (EPERM) if none of it is the task's to signal, -22
 int tty_killpg(int g, int sig) {
-    if (g <= 0 || sig < 0 || sig >= CK_SIG_MAX) return -1;
-    return tty_siggroup(g, sig, 0) ? 0 : -1;
+    int n;
+    if (g <= 0 || sig < 0 || sig >= CK_SIG_MAX) return 0 - 22;
+    n = tty_siggroup2(g, sig, 0, sched_current());
+    return n > 0 ? 0 : n ? 0 - 1 : 0 - 3;
+}
+// does group G have a task of T's session in it. Anyone but root may only
+// join such a group, or put it in front of his terminal, as POSIX has it
+// (U3): with any other, his ^C would be a signal to somebody else's tasks
+static int tty_groupof(struct task *t, int g) {
+    struct task *c;
+    c = task_head;
+    while (c) {
+        if (c->privs == PRIV_USER && c->sid == t->sid && TTY_PG(c) == g) return 1;
+        c = c->next;
+    }
+    return 0;
 }
 
 // VINTR, VQUIT, VSUSP: the line and what was typed ahead dropped (not
@@ -1397,6 +1418,7 @@ int tty_sys(struct task *t, int op, int a, int b) {
         c = a ? task_get(a) : t;
         if (!c || c->state == TS_ZOMBIE || (c != t && c->parent != t->id)) return -1;
         if (c->sid == c->id || c->sid != t->sid) return -1;
+        if (b && b != c->id && !task_isroot(t) && !tty_groupof(t, b)) return -1;
         c->pgid = b ? b : c->id;
         return 0;
     }
@@ -1463,6 +1485,7 @@ int tty_sys(struct task *t, int op, int a, int b) {
         return p->pgrp;
     case TTY_SETPGRP:
         if (!t->sid || p->sid != t->sid || b <= 0) return -1;
+        if (!task_isroot(t) && !tty_groupof(t, b)) return -1;
         p->pgrp = b;
         return 0;
     case TTY_GETSID:   return p->sid ? p->sid : -1;

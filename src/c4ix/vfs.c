@@ -544,6 +544,7 @@ static struct vnode *vfs_child_plain(struct vnode *dir, char *name, int len) {
 static void proc_fill(struct vnode *dir);
 static int proc_live(struct vnode *vn);
 static void proc_link_fill(struct vnode *vn);
+static int proc_linkok(struct task *c, struct vnode *vn);
 static void proc_pid_text(struct vnode *vn);
 static struct vnode *vfs_child(struct vnode *dir, char *name, int len) {
     struct vnode *vn;
@@ -615,10 +616,12 @@ int vn_perm(struct vnode *vn) {
     if (vn->type == VN_PROC) return 292;                         // 0444
     return 438;                                                  // 0666: pipes, terminals
 }
+static void proc_own(struct vnode *vn);
 static int cred_may(struct task *c, struct vnode *vn, int want) {
     int m;
     want = want & 7;
     if (vn->type == VN_LINK && vn->target) vn = vn->target;
+    if (vn->procx) proc_own(vn);
     // root's first, and its mode only for x: a RAM file's made-up mode
     // looks at its bytes (vn_is_program), a read of the host's for each of
     // the root archive's files opened
@@ -781,8 +784,11 @@ static struct vnode *vfs_walk3(char *path, int create, int mkdir, int follow, in
             break;
         }
         if (vn->type == VN_SYMLINK && (path[i] || follow)) {
-            // /proc's links (F8) say what they name now
-            if (vn->procx) proc_link_fill(vn);
+            // /proc's links (F8) say what they name now, to whoever may know (U3)
+            if (vn->procx) {
+                if (chk && !proc_linkok(c, vn)) { e = VE_ACCES; break; }
+                proc_link_fill(vn);
+            }
             // the link's target, then what was left after it
             if (++links > VFS_MAXLINKS) { e = VE_LOOP; break; }
             tl = vn->size;
@@ -1581,15 +1587,16 @@ void vn_stat(struct vnode *vn, int *out, int n) {
     int st[ST_WORDS];
     int i, w;
     c4off sz;
+    if (vn->procx) proc_own(vn);
     if (vn->type == VN_PROC) {
         // a file to anything that asks, read-only, as long as it is now
         vfs_proc(vn);
         st[ST_TYPE] = 2; st[ST_SIZE] = vn->size; st[ST_PROG] = 0; st[ST_MTIME] = vn->mtime;
-        st[ST_INO] = vn->ino; st[ST_NLINK] = 1; st[ST_MODE] = 33060; st[ST_DEV] = 1;   // S_IFREG|0444
+        st[ST_INO] = vn->ino; st[ST_NLINK] = 1; st[ST_MODE] = 32768 | vn_perm(vn); st[ST_DEV] = 1;   // S_IFREG|0444, or /proc/N's own
         st[ST_SIZE_LO] = vn->size; st[ST_SIZE_HI] = 0;
         // made as it is read: now, as Linux's /proc says
         st[ST_WTIME] = vfs_now(); st[ST_ATIME] = st[ST_WTIME]; st[ST_CTIME] = st[ST_WTIME];
-        st[ST_UID] = 0; st[ST_GID] = 0;
+        st[ST_UID] = vn->uid; st[ST_GID] = vn->gid;
         if (n <= 0) n = 4;
         if (n > ST_WORDS) n = ST_WORDS;
         i = 0;
@@ -1778,6 +1785,40 @@ static void lk_file_gone(struct file *f) {
 // cwd, links to its program and its working directory; and fd/, a link for
 // each fd it has open, made as fd/ is looked in. A link's target is made
 // each time it is followed (proc_link_fill).
+
+//
+// Whose they are (plan-users.md U3): N's user's, 0555 and 0444, and what its
+// links name -- its program, its directory, what its fds are open on -- is
+// that user's to see alone (fd/ is 0500), as on Linux. A process that is
+// more than its user -- a setuid program's, or one with two user ids -- is
+// root's, and a setuid one's whole directory closed (0500, 0400): nobody
+// looks into su. Set as they are looked at, as ids change (proc_own).
+static struct task *proc_task(int id);
+static void proc_own(struct vnode *vn) {
+    struct task *t;
+    int px, shut;
+    px = vn->procx;
+    if (px < PX_PIDDIR || px > PX_FD || !(t = proc_task(vn->host))) return;
+    shut = (t->tflags & TF_NODUMP) != 0;
+    vn->uid = shut || t->ruid != t->euid ? 0 : t->ruid;
+    vn->gid = shut || t->ruid != t->euid ? 0 : t->rgid;
+    if (px == PX_FDDIR) vn->mode = 320 | 4096;                               // 0500
+    else if (px == PX_PIDDIR) vn->mode = (shut ? 320 : 365) | 4096;          // 0500, 0555
+    else if (px <= PX_CMDLINE) vn->mode = (shut ? 256 : 292) | 4096;         // 0400, 0444
+}
+// may C (0: the kernel) know what VN, one of /proc's links, names
+static int proc_linkok(struct task *c, struct vnode *vn) {
+    if (!cred_uid(c) || vn->procx == PX_SELF) return 1;
+    proc_own(vn);
+    return cred_uid(c) == vn->uid;
+}
+// ... of T's, which the running task asks of by /proc/N/exe (sys.c sys_exe)
+int vfs_procok(struct task *t) {
+    struct task *c;
+    c = vfs_cred();
+    t = CRED(t);
+    return !cred_uid(c) || (!(t->tflags & TF_NODUMP) && t->ruid == t->euid && t->ruid == cred_uid(c));
+}
 
 static struct vnode *proc_mk(struct vnode *dir, char *name, int type, int px, int pid) {
     struct vnode *vn;
@@ -1999,7 +2040,16 @@ static void proc_pid_text(struct vnode *vn) {
         n = proc_putt(d, n, "\nTgid:~"); n = n + vfs_dec(d + n, t->id);
         n = proc_putt(d, n, "\nPid:~"); n = n + vfs_dec(d + n, t->id);
         n = proc_putt(d, n, "\nPPid:~"); n = n + vfs_dec(d + n, t->parent > 0 ? t->parent : 0);
-        n = proc_putt(d, n, "\nUid:~0~0~0~0\nGid:~0~0~0~0\nVmSize:~");
+        // real, effective, saved, and the one files are checked with
+        n = proc_putt(d, n, "\nUid:~"); n = n + vfs_dec(d + n, t->ruid);
+        n = proc_putt(d, n, "~"); n = n + vfs_dec(d + n, t->euid);
+        n = proc_putt(d, n, "~"); n = n + vfs_dec(d + n, t->suid);
+        n = proc_putt(d, n, "~"); n = n + vfs_dec(d + n, t->euid);
+        n = proc_putt(d, n, "\nGid:~"); n = n + vfs_dec(d + n, t->rgid);
+        n = proc_putt(d, n, "~"); n = n + vfs_dec(d + n, t->egid);
+        n = proc_putt(d, n, "~"); n = n + vfs_dec(d + n, t->sgid);
+        n = proc_putt(d, n, "~"); n = n + vfs_dec(d + n, t->egid);
+        n = proc_putt(d, n, "\nVmSize:~");
         n = n + vfs_dec(d + n, mem / 1024);
         n = proc_putt(d, n, " kB\nVmRSS:~"); n = n + vfs_dec(d + n, mem / 1024);
         n = proc_putt(d, n, " kB\nThreads:~"); n = n + vfs_dec(d + n, threads);
@@ -2168,7 +2218,10 @@ int vfs_readlink(char *path, char *buf, int len) {
     sched_lock();
     if (!(vn = vfs_walk3(path, 0, 0, 0, &e))) { sched_unlock(); return 0 - e; }
     if (vn->type != VN_SYMLINK) { sched_unlock(); return 0 - VE_INVAL; }
-    if (vn->procx) proc_link_fill(vn);
+    if (vn->procx) {
+        if (!proc_linkok(vfs_cred(), vn)) { sched_unlock(); return 0 - VE_ACCES; }
+        proc_link_fill(vn);
+    }
     if (vn->size <= 0) { sched_unlock(); return 0 - VE_NOENT; }
     n = vn->size < len ? vn->size : len;
     memcpy(buf, vn->data, n);

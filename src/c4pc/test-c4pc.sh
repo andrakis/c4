@@ -270,6 +270,8 @@ bash src/c4pc/test-c4ix-times.sh || fail=1
 bash src/c4pc/test-c4ix-modes.sh || fail=1
 # File permissions, as root and two users (test-c4ix-perm.sh, plan-users.md U2)
 bash src/c4pc/test-c4ix-perm.sh || fail=1
+# Root's calls, and other users' tasks (test-c4ix-priv.sh, plan-users.md U3)
+bash src/c4pc/test-c4ix-priv.sh || fail=1
 # FIFOs (test-c4ix-fifo.sh): 32 and 64 bits
 bash src/c4pc/test-c4ix-fifo.sh || fail=1
 # The kernel task's death ends the machine (test-c4ix-kdeath.sh): 32 and 64 bits

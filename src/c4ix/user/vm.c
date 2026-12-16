@@ -1673,6 +1673,7 @@ static int ssh_cmd(int argc, char **argv) {
 int main(int argc, char **argv) {
     char *img, *tar, *cmd, *p;
     int ilen, tlen, id, k, n, sectors, *t;
+    if (!uroot("vm", "run the hypervisor's machines")) return 1;
     if (__c4_info() & C4I_MMU) uioperm(UIOPERM_DEV);
     if (argc > 1 && !ustrcmp(argv[1], "mkdisk")) return argc == 4 ? mkdisk(argv[2], uatoi(argv[3])) : usage();
     if (argc == 2 && !ustrcmp(argv[1], "pcdisk")) return pcdisk();

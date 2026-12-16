@@ -81,6 +81,7 @@ int main(int argc, char **argv) {
     char name[32], *p;
     int drv, a, bad, n;
     if ((drv = vmw_drive()) < 0) { ufprintf(STDERR, "hostcp: no VMware drive (this is not VMware, or c4pc ran with --no-vmware)\n"); return 1; }
+    if (!uroot("hostcp", "copy the host's files")) return 1;
     if (__c4_info() & C4I_MMU) uioperm(UIOPERM_DEV);
     if (argc < 2) {
         name[0] = '0' + drv; name[1] = ':'; ustrcpy(name + 2, "hgfs/.c4ix-dir");

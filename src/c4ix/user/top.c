@@ -623,7 +623,7 @@ static void answered(struct cpusample *b) {
     }
     if (ask == 'R' && n) {
         if (v < 0 - 10 || v > 10) ustrcpy(msg, "nice is -10 to 10");
-        else if (unice(askpid, v) == UNICE_NONE) ustrcpy(msg, "that task cannot be reniced");
+        else if (unice(askpid, v) <= UNICE_NONE) ustrcpy(msg, "that task cannot be reniced");
     }
     if (ask == 'd' && n) {
         // seconds, to a tenth

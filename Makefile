@@ -3518,6 +3518,10 @@ test-pkg: c4ix-pkgs c4pc-host c4pc-host64w .c4pc/bin/c4ix-pkg.c4r .c4pc/disk.tar
 # and, refused, by the one before the guard (src/c4pc/test-pkg-keep.sh)
 test-pkg-keep: c4ix-pkgs c4pc-host .c4pc/bin/c4ix-pkg.c4r
 	bash $(C4PC_SRC)/test-pkg-keep.sh
+# ... an installed disk booted, its base upgraded by pkg over HTTP, booted
+# again, at 32 bits and at 64 (src/c4pc/test-pkg-boot.sh)
+test-pkg-boot: c4ix-pkgs c4pc-host c4pc-host64w c4pc.elf c4pcw64.elf c4pc.iso .c4pc/kernel/c4ix32.c4r .c4pc/disk.tar .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-pkg-boot.sh
 test-pkg-net: c4ix-pkgs c4pc-host .c4pc/bin/c4ix-pkg.c4r
 	bash $(C4PC_SRC)/test-pkg-net.sh
 # The LAN repository (docs/c4ix-packages.md): .c4pc/pkgs copied whole to
@@ -3549,7 +3553,7 @@ pkg-publish: c4ix-pkgs
 	rsync -a -e 'ssh -i $(PKG_SSH) -o IdentitiesOnly=yes' .c4pc/pkgs-public/INDEX.sig .c4pc/pkgs-public/INDEX $(DEST)
 	rsync -a -e 'ssh -i $(PKG_SSH) -o IdentitiesOnly=yes' --delete .c4pc/pkgs-public/ $(DEST)
 	@echo "pkg-publish: $(DEST) has $$(grep -c '^name: ' .c4pc/pkgs-public/INDEX) packages"
-.PHONY: c4ix-pkgs test-pkgs-build test-pkg test-pkg-keep test-pkg-net pkg-repo pkg-publish
+.PHONY: c4ix-pkgs test-pkgs-build test-pkg test-pkg-keep test-pkg-boot test-pkg-net pkg-repo pkg-publish
 c4pc.elf: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_SRC)/pc/pc.c $(C4PC_SRC)/pc/screen.c $(C4PC_SRC)/pc/sb16.c $(C4PC_SRC)/pc/hda.c $(C4PC_SRC)/pc/es137x.c $(C4PC_SRC)/pc/e1000.c $(C4PC_SRC)/pc/store.c $(C4PC_SRC)/pc/ata.c $(C4PC_SRC)/pc/acpi.c $(C4PC_SRC)/pc/ap.c $(C4PC_SRC)/pc/vmware.c $(C4PC_SRC)/pc/vbox.c $(C4PC_SRC)/pc/hv.c $(C4PC_SRC)/pc/aptramp.S $(C4PC_SRC)/pc/libc.c \
 		$(C4PC_SRC)/pc/boot.S $(C4PC_SRC)/pc/link.ld $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c
 	gcc $(C4PC_BARE_CFLAGS) -nostdlib -no-pie -Wl,-T,$(C4PC_SRC)/pc/link.ld -Wl,--build-id=none \
@@ -3821,6 +3825,12 @@ PHONY += c4pc-dos
 test-c4pc: c4pc-host c4pc.elf .c4pc/disk.tar .c4pc/kernel/c4ix32.c4r $(C4PC_IMAGES_DEP) $(if $(NO_W64),,c4pc64-test-deps)
 	IMAGES=$(C4PC_IMAGES) C4IX_PROGS="$(C4IX_PROGS)" bash $(C4PC_SRC)/test-c4pc.sh
 PHONY += test-c4pc
+# a processor's posted device writes applied before the request after them
+# (par.c service): a disk command that ran without them wrote a file's
+# blocks to the wrong place (part of test-c4pc; seconds)
+test-par-posted: c4pc-host c4sc-host32
+	bash $(C4PC_SRC)/test-par-posted.sh
+PHONY += test-par-posted
 # the network between the hypervisor's machines (docs/c4pc-network.md):
 # VM 0 and two guests in QEMU with KVM, ping and UDP between them
 test-c4pc-net: c4pc.elf c4pc.iso

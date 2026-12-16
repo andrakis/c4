@@ -11,8 +11,9 @@
 #      changed; upgraded
 #   B  the same, its record as install writes one when it copies a system:
 #      everything on the disk, /home and a machine in /vm too; upgraded
-#   C  the pkg from before the guard (built from OLDREV's source), which is
-#      refused version 2, then installs pkg-new from the real packages,
+#   C  the pkg from before the guard (built from OLDREV's source), and the
+#      one with the first guard alone (MIDREV's), which are refused version
+#      2, then installs pkg-new from the real packages,
 #      whose /usr/lib/pkg/pkg does the upgrade
 #   D  that old pkg with version 2 as it would be without the guard: what
 #      it does to /etc/passwd and /etc/shadow, so that C's checks are seen
@@ -20,7 +21,8 @@
 set -u
 IMAGES=${PKG_IMAGES:-${C4PC_IMAGES:-src/c4bb/images}}
 REPO=.c4pc/pkgs
-OLDREV=${OLDREV:-e2462e13}
+OLDREV=${OLDREV:-e2462e13}      # the pkg before any guard
+MIDREV=${MIDREV:-0b4a16c9}      # the one with the first, which left programs 0644
 HERE=$(dirname "$0")
 W=.c4pc/pkgkeep
 fail=0
@@ -38,8 +40,11 @@ cp $REPO/ix32/pkg-new-32_*.pkg $W/r/real/ix32/ 2> /dev/null || bad "there is no 
 old=yes
 if git cat-file -e $OLDREV:src/c4ix/user/pkg.c 2> /dev/null; then
   git show $OLDREV:src/c4ix/user/pkg.c > $W/oldpkg.c
-  ./c4sc-host32 -c 400000 compile -O -c -D C4IX_SHARED -I src/c4ix/include $W/oldpkg.c $W/oldpkg.c4o > /dev/null &&
-    ./c4rlink32 $W/oldpkg.c4o -l $IMAGES/build/lib/libarc.c4s -l .c4pc/lib/libc4ix.c4s -o $W/r/old.c4r > /dev/null || { bad "the old pkg ($OLDREV) did not build"; old=no; }
+  git show $MIDREV:src/c4ix/user/pkg.c > $W/midpkg.c
+  for p in old mid; do
+    ./c4sc-host32 -c 400000 compile -O -c -D C4IX_SHARED -I src/c4ix/include $W/${p}pkg.c $W/${p}pkg.c4o > /dev/null &&
+      ./c4rlink32 $W/${p}pkg.c4o -l $IMAGES/build/lib/libarc.c4s -l .c4pc/lib/libc4ix.c4s -o $W/r/$p.c4r > /dev/null || { bad "the $p pkg did not build"; old=no; }
+  done
 else echo "  skip  the old pkg: no commit $OLDREV here"; old=no; fi
 mke2fs -q -t ext2 -b 1024 -d $W/r $W/repo.img 16M
 for d in a b c d; do mke2fs -q -t ext2 -b 1024 $W/$d.img 8M; done
@@ -51,18 +56,27 @@ mine () {
 }
 {
   printf '%s\n' 'mount hd0 /mnt/r' 'cp /mnt/r/pkg.c4r /bin/pkg'
+  [ $old = yes ] && printf '%s\n' 'cp /mnt/r/old.c4r /tmp/old' 'cp /mnt/r/mid.c4r /tmp/mid'
   i=1
   for d in a b c d; do
-    printf '%s\n' "mount hd$i /mnt/$d" "pkg -R /mnt/$d --repo /mnt/r/v1 install base-32"; mine /mnt/$d; i=$((i + 1))
+    # C's and D's version 1 as their own pkg puts it there, records in /var
+    p=pkg; case $d in c|d) [ $old = yes ] && p=/tmp/old ;; esac
+    printf '%s\n' "mount hd$i /mnt/$d" "$p -R /mnt/$d --repo /mnt/r/v1 install base-32"; mine /mnt/$d; i=$((i + 1))
   done
-  # B's record, as install's copying wrote it
+  # A's records where the Pi kept them, until pkg moved them itself
+  R=/mnt/a/usr/lib/pkg/records
+  printf '%s\n' 'mkdir /mnt/a/etc/pkg' 'mkdir /mnt/a/etc/pkg/records' "cp $R/base-32.pkg $R/base-32.files $R/base-32.links $R/base-32.apps /mnt/a/etc/pkg/records" \
+    'rm -r /mnt/a/usr/lib/pkg'
+  # B's record, as install's copying wrote it, where it did
+  printf '%s\n' 'rm -r /mnt/b/usr/lib/pkg' 'mkdir /mnt/b/var' 'mkdir /mnt/b/var/lib' 'mkdir /mnt/b/var/lib/pkg'
   P=/mnt/b/var/lib/pkg/base-32
   printf '%s\n' "echo name: base-32 > $P.pkg" "echo version: 0 >> $P.pkg" "echo arch: ix32 >> $P.pkg" "echo installed-by: install >> $P.pkg" \
     "echo /etc/passwd 71 - > $P.files" "echo /etc/shadow 17 - >> $P.files" "echo /etc/group 12 - >> $P.files" "echo /etc/issue 5 - >> $P.files" \
     "echo /etc/motd 4 - >> $P.files" "echo /bin/tool 9 - >> $P.files" "echo /home/ann/x 3 - >> $P.files" "echo /vm/m1.img 5 - >> $P.files" \
     "echo /usr/share/t/gone.txt 4 - >> $P.files"
   printf '%s\n' 'echo ==A' 'pkg -R /mnt/a --repo /mnt/r/v2 upgrade' 'echo ==B' 'pkg -R /mnt/b remove base-32' 'pkg -R /mnt/b --repo /mnt/r/v2 upgrade'
-  [ $old = yes ] && printf '%s\n' 'echo ==C' 'cp /mnt/r/old.c4r /tmp/old' '/tmp/old -R /mnt/c --repo /mnt/r/v2 upgrade' '/tmp/old -R /mnt/c --repo /mnt/r/v2 install base-32' \
+  [ $old = yes ] && printf '%s\n' 'echo ==C' '/tmp/old -R /mnt/c --repo /mnt/r/v2 upgrade' '/tmp/old -R /mnt/c --repo /mnt/r/v2 install base-32' \
+    'echo ==CM' '/tmp/mid -R /mnt/c --repo /mnt/r/v2 upgrade' \
     'echo ==C1' 'cat /mnt/c/etc/passwd' 'cat /mnt/c/etc/shadow' 'cat /mnt/c/bin/tool' 'echo ==C2' \
     '/tmp/old -R /mnt/c --repo /mnt/r/real install pkg-new' '/mnt/c/usr/lib/pkg/pkg -R /mnt/c --repo /mnt/r/v2 upgrade' \
     'echo ==D' '/tmp/old -R /mnt/d --repo /mnt/r/v2x upgrade'
@@ -87,7 +101,8 @@ kept () {
   local motd=two new=; [ $1 = b ] && motd=one new=two
   [ "$(dcat $1 /etc/motd)" = $motd ] && [ "$(dcat $1 /etc/motd.pkgnew)" = "$new" ] && [ "$(dcat $1 /bin/tool)" = "tool two" ] && ok "$2: what nobody changed is the new version's${new:+ (/etc/motd beside the old: the record cannot say)}" ||
     bad "$2: /etc/motd '$(dcat $1 /etc/motd)', .pkgnew '$(dcat $1 /etc/motd.pkgnew)', /bin/tool '$(dcat $1 /bin/tool)'"
-  dcat $1 /var/lib/pkg/base-32.pkg | grep -qx 'version: 2' && ok "$2: its record is version 2's" || bad "$2: the record"
+  dcat $1 /usr/lib/pkg/records/base-32.pkg | grep -qx 'version: 2' && ! has $1 /var/lib/pkg/base-32.pkg && ! has $1 /etc/pkg/records/base-32.pkg &&
+    ok "$2: its record is version 2's, in /usr/lib/pkg/records and nowhere else" || bad "$2: the record"
 }
 echo "  ---   A: this pkg"
 kept a A
@@ -99,7 +114,8 @@ sec B C | grep -qF "was copied here by install" && ok "B: remove refuses such a 
 has b /usr/share/t/gone.txt && ok "B: nothing went for being in install's record" || bad "B: a file in install's record went"
 if [ $old = yes ]; then
   echo "  ---   C: the pkg from before ($OLDREV), refused; pkg-new"
-  sec C C1 | grep -qF "pkg-new-first: no repository has it" && ok "C: the old pkg refuses the new base, naming pkg-new-first" || bad "C: the old pkg said '$(sec C C1 | tail -3 | tr '\n' ' ')'"
+  sec C CM | grep -qF "pkg-new-second: no repository has it" && ok "C: the old pkg refuses the new base, naming pkg-new-second" || bad "C: the old pkg said '$(sec C CM | tail -3 | tr '\n' ' ')'"
+  sec CM C1 | grep -qF "pkg-new-second: no repository has it" && ok "C: so does the pkg with the first guard alone ($MIDREV)" || bad "C: that pkg said '$(sec CM C1 | tail -3 | tr '\n' ' ')'"
   sec C1 C2 | grep -qx "ann:x:1000:1000::/home/ann:/bin/sh" && sec C1 C2 | grep -qx "root:HASH:::::::" && sec C1 C2 | grep -qx "tool one" && ok "C: ... and left everything as it was" || bad "C: the old pkg changed something"
   kept c "C (by pkg-new's)"
   echo "  ---   D: the old pkg without the guard"
@@ -107,8 +123,8 @@ if [ $old = yes ]; then
 fi
 # the real packages: each of the system's has the guard, none has /etc/shadow
 echo "  ---   the packages made here"
-n=$(awk 'BEGIN{RS=""} /\nlicence: GPL-2.0 \(C4:/ && !/^name: pkg-new-/ && !/\ndepends: [^\n]*pkg-new-first/ {print $2}' $REPO/INDEX)
-[ -z "$n" ] && awk 'BEGIN{RS=""} /^name: base-32\n/' $REPO/INDEX | grep -q '^depends: pkg-new-first' && ok "every package of the system's depends on pkg-new-first" || bad "without pkg-new-first: $n"
+n=$(awk 'BEGIN{RS=""} /\nlicence: GPL-2.0 \(C4:/ && !/^name: pkg-new-/ && !/\ndepends: [^\n]*pkg-new-second/ {print $2}' $REPO/INDEX)
+[ -z "$n" ] && awk 'BEGIN{RS=""} /^name: base-32\n/' $REPO/INDEX | grep -q '^depends: pkg-new-second' && ok "every package of the system's depends on pkg-new-second" || bad "without pkg-new-second: $n"
 for p in $REPO/ix*/base-*.pkg; do tar -xzOf $p +FILES | grep -q '^/etc/shadow ' && bad "$p has /etc/shadow"; done; ok "base has no /etc/shadow"
 for d in a b c d; do e2fsck -fn $W/$d.img > $W/fsck-$d.txt 2>&1 || bad "e2fsck $d: $(tail -2 $W/fsck-$d.txt | head -1)"; done
 [ $fail = 0 ] && echo "test-pkg-keep: OK" || { echo "test-pkg-keep: FAILED (logs in $W)"; exit 1; }

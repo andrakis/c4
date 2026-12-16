@@ -488,6 +488,9 @@ int ck_kill(int pid, int sig) {
     if (sig < 1 || sig >= CK_SIG_MAX) return -1;
     if (!(t = task_get(pid))) return -1;
     if (t->state == TS_ZOMBIE) return -1;
+    // The kernel's own tasks take no signals, whoever sends them: `kill 1`
+    // ended the kernel task, and then nothing shut the machine down
+    if (t->privs == PRIV_KERNEL) return -1;
 
     s = ck_sigtab(t, 0);
     if (!s || !s[sig * 3 + 2]) {

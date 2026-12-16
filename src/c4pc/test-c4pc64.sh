@@ -41,8 +41,8 @@ cp c4ix.c4r $PROGS libc4ix.c4s $X/
 cp src/c4ix/user/test.sh $X/src/c4ix/user/
 ARGS="--demo c4ix-hello.c4r c4ix-uhello.c4r c4ix-echo.c4r c4ix-wc.c4r c4ix-sh.c4r src/c4ix/user/test.sh"
 MASK () { sed -E -e 's/[0-9]+ cycles/N cycles/g' -e 's/info 0x[0-9a-f]+/info 0xHH/'; }
-timeout 120 ./c4m load-c4r.c -- c4ix.c4r $ARGS < /dev/null 2>&1 | MASK > $X/native.txt
-timeout 120 ./c4pc-host64w --c4m -m 64 -d $X $X/c4ix.c4r $ARGS < /dev/null 2>&1 | MASK > $X/w64.txt
+timeout -k 10 120 ./c4m load-c4r.c -- c4ix.c4r $ARGS < /dev/null 2>&1 | MASK > $X/native.txt
+timeout -k 10 120 ./c4pc-host64w --c4m -m 64 -d $X $X/c4ix.c4r $ARGS < /dev/null 2>&1 | MASK > $X/w64.txt
 if grep -qF "shutdown complete" $X/native.txt && cmp -s $X/native.txt $X/w64.txt; then
   ok "test-c4ix's session (C4IX's demonstrations): native c4m's, byte for byte ($(wc -l < $X/native.txt) lines, cycles masked)"
 else bad "test-c4ix's session differs from native c4m's:"; diff $X/native.txt $X/w64.txt | head -10; fi
@@ -51,9 +51,9 @@ else bad "test-c4ix's session differs from native c4m's:"; diff $X/native.txt $X
 for t in cycles factorial hello multifun mandel test_args test_basic test_continue test_exit test_float test_for \
          test_malloc test-order test_printloop tests test_vprintf test-ptrs test_static; do
   [ -f src/tests/$t.c4r ] || { echo "  skip  $t (no src/tests/$t.c4r)"; continue; }
-  a=$(timeout 60 ./c4m load-c4r.c -- src/tests/$t.c4r a1 a2 < /dev/null 2>&1; echo "status $?")
+  a=$(timeout -k 10 60 ./c4m load-c4r.c -- src/tests/$t.c4r a1 a2 < /dev/null 2>&1; echo "status $?")
   a=$(echo "$a" | grep -v '^Trap type TRAP_ILLOP start\|^c4m: missed a trap' | sed 's/rendered in [0-9]*ms/rendered in Nms/')
-  b=$(timeout 60 ./c4pc-host64w --c4m src/tests/$t.c4r a1 a2 < /dev/null 2>&1; echo "status $?")
+  b=$(timeout -k 10 60 ./c4pc-host64w --c4m src/tests/$t.c4r a1 a2 < /dev/null 2>&1; echo "status $?")
   b=$(echo "$b" | sed 's/rendered in [0-9]*ms/rendered in Nms/')
   [ "$a" = "$b" ] && ok "$t: native c4m's output and status" || { bad "$t differs from native c4m's"; diff <(echo "$a") <(echo "$b") | head -6; }
 done
@@ -67,7 +67,7 @@ printf 'c4ix-ps.c4r\nexit\n' > $W/in64.txt
 session64 () {
   local t=$1 acc=$2 st cl cq
   echo "  ---   the session on the 64-bit disk${acc:+, $acc}"
-  timeout 600 ./c4pc-host64w -s $acc -m 64 -c $CYC -d $D $D/c4ix.c4r < $W/in64.txt > $W/h64$t.out 2> $W/h64$t.err
+  timeout -k 10 600 ./c4pc-host64w -s $acc -m 64 -c $CYC -d $D $D/c4ix.c4r < $W/in64.txt > $W/h64$t.out 2> $W/h64$t.err
   st=$?
   [ $st = 0 ] && ok "c4pc-host64w: the session ends with status 0" || bad "c4pc-host64w: status $st"
   for want in "C4IX booting" "unpacking c4ix-root.tgz" "c4ix-sh" "c4ix-ps.c4r" "tasks," "shutdown complete"; do
@@ -112,7 +112,7 @@ cat > $W/gui64-events.txt <<EV
 19000 shot $W/desktop64.png
 19100 quit
 EV
-timeout 600 ./c4pc-host64w -s --mmu -m 128 --gui 1024x768 --events $W/gui64-events.txt --texts $W/gui64-texts.txt \
+timeout -k 10 600 ./c4pc-host64w -s --mmu -m 128 --gui 1024x768 --events $W/gui64-events.txt --texts $W/gui64-texts.txt \
   -d $D $D/c4ix.c4r --desktop > $W/gui64.out 2> $W/gui64.err
 st=$?
 [ $st = 0 ] && ok "c4pc-host64w with a display: quits at the script's end" || bad "c4pc-host64w with a display: status $st"
@@ -150,7 +150,7 @@ PNG
 # (at 34 s: c4pc's picture was whole at 28.0 s exactly, 2026-12-15, and a
 # boot a quarter second longer -- plan-users' U2's checks -- missed it)
 printf '34000 shot %s\n34100 quit\n' $W/desktop64-1920.png > $W/gui64w-events.txt
-timeout 600 ./c4pc-host64w -s --mmu -m 128 --gui 1920x1080 --modes --events $W/gui64w-events.txt --texts $W/gui64w-texts.txt \
+timeout -k 10 600 ./c4pc-host64w -s --mmu -m 128 --gui 1920x1080 --modes --events $W/gui64w-events.txt --texts $W/gui64w-texts.txt \
   -d $D $D/c4ix.c4r --desktop > $W/gui64w.out 2> $W/gui64w.err
 r=( $(wall_gaps $W/desktop64-1920.png 2> /dev/null) )
 [ "${r[0]:-0}" = 1920 ] && [ "${r[1]:-0}" = 1080 ] && [ "${r[2]:-1}" = 0 ] && [ "${r[3]:-1}" = 0 ] &&
@@ -178,12 +178,12 @@ smp_checks64 () {
   out=$("$@" 4 $W/spinmp64.c4r 2>&1)
   echo "$out" | grep -q "spinmp: 4 cpus each summed 70000000" && ok "$t: four CPUs work at once" || bad "$t: four CPUs at once"
 }
-turns64 () { local n=$1; shift; timeout 120 ./c4pc-host64w --cpus $n "$@"; }
-par64 () { local n=$1; shift; timeout 120 ./c4pc-host64w --cpus $n --parallel "$@"; }
+turns64 () { local n=$1; shift; timeout -k 10 120 ./c4pc-host64w --cpus $n "$@"; }
+par64 () { local n=$1; shift; timeout -k 10 120 ./c4pc-host64w --cpus $n --parallel "$@"; }
 smp_checks64 "--cpus (taking turns)" turns64
 smp_checks64 "--parallel" par64
 for how in "" "--parallel"; do
-  timeout 600 ./c4pc-host64w -s --mmu --cpus 4 $how -m 64 -c $CYC -d $D $D/c4ix.c4r < $W/in64.txt > $W/h64smp.out 2> $W/h64smp.err
+  timeout -k 10 600 ./c4pc-host64w -s --mmu --cpus 4 $how -m 64 -c $CYC -d $D $D/c4ix.c4r < $W/in64.txt > $W/h64smp.out 2> $W/h64smp.err
   st=$?
   if [ $st = 0 ] && grep -qxF "c4ix: 4 processors" $W/h64smp.out && grep -qF "shutdown complete, 0 tasks remain" $W/h64smp.out &&
      ! grep -qE "cache .task. .*live [1-9]|panic|illegal" $W/h64smp.out; then
@@ -213,7 +213,7 @@ if [ -n "$XORRISO" ]; then
   "$XORRISO" -as mkisofs -R -J -V TESTDISC -o $W/cd64/test.iso $W/cd64/src > /dev/null 2>&1
   want=$(python3 -I -c "import zlib,sys; d=open(sys.argv[1],'rb').read(); print('%08x %d' % (zlib.crc32(d), len(d)))" $W/cd64/src/sub/deeper/deep.bin)
   printf 'mount cdrom\nls /mnt/cdrom\ncat /mnt/cdrom/README.TXT\nmkdir /home/t\ncp -r /mnt/cdrom/sub /home/t/sub\ncrc32 /mnt/cdrom/sub/deeper/deep.bin /home/t/sub/deeper/deep.bin\ndf\numount\nmount\nexit\n' > $W/cd64/in.txt
-  timeout 300 ./c4pc-host64w -m 64 -d $D --cdrom $W/cd64/test.iso $D/c4ix.c4r < $W/cd64/in.txt > $W/cd64/out.txt 2>&1
+  timeout -k 10 300 ./c4pc-host64w -m 64 -d $D --cdrom $W/cd64/test.iso $D/c4ix.c4r < $W/cd64/in.txt > $W/cd64/out.txt 2>&1
   out=$(cat $W/cd64/out.txt)
   echo "$out" | grep -qF "mount: drive 2 (cdrom 'TESTDISC'" && ok "mount cdrom mounts the disc at /mnt/cdrom" || bad "mount cdrom"
   echo "$out" | grep -qxF "Long File Name.txt" && echo "$out" | grep -qxF "hello from the second CD" && ok "its names (Rock Ridge's) and its files" || bad "the disc's names and files"
@@ -235,7 +235,7 @@ if command -v mke2fs > /dev/null && command -v debugfs > /dev/null; then
   truncate -s 24M $W/e264/new.img
   want=$(python3 -I -c "import zlib,sys; d=open(sys.argv[1],'rb').read(); print('%08x' % zlib.crc32(d))" $W/e264/src/docs/big.bin)
   printf 'mount hd0 /mnt/a\ncrc32 /mnt/a/docs/big.bin\nmkdir /mnt/a/made\ncp /mnt/a/docs/big.bin /mnt/a/made/copy.bin\nrm /mnt/a/hi.txt\nchmod 600 /mnt/a/made/copy.bin\numount /mnt/a\nmkfs hd1\nmount hd1 /mnt/b\nmkdir /mnt/b/home\necho made > /mnt/b/home/n.txt\nexit\n' > $W/e264/in.txt
-  timeout 600 ./c4pc-host64w -m 64 -d $D --disk $W/e264/disk.img --disk $W/e264/new.img $D/c4ix.c4r < $W/e264/in.txt > $W/e264/out.txt 2>&1
+  timeout -k 10 600 ./c4pc-host64w -m 64 -d $D --disk $W/e264/disk.img --disk $W/e264/new.img $D/c4ix.c4r < $W/e264/in.txt > $W/e264/out.txt 2>&1
   grep -qE "^$want 1500000 /mnt/a/docs/big.bin" $W/e264/out.txt && ok "a Linux-made disk mounted and read" || bad "a Linux-made disk mounted and read"
   debugfs -R "dump /made/copy.bin $W/e264/copy.bin" $W/e264/disk.img 2> /dev/null
   cmp -s $W/e264/copy.bin $W/e264/src/docs/big.bin && ok "a file written to it, byte for byte (debugfs)" || bad "the file written to it"

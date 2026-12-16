@@ -8,7 +8,7 @@
 # refused (pkgcheck.py extra); a blank ext2 disk is the target (hd1, /mnt/t)
 # that pkg -R fills, as the installer will. Afterwards debugfs reads the
 # target from here: every file a package names with its bytes, its links,
-# its records in /var/lib/pkg; and e2fsck finds the disk clean.
+# its records in /usr/lib/pkg/records; and e2fsck finds the disk clean.
 #
 # 32 bits: list -a, search, info; -n and --progress (@need, @total, @pkg,
 # @progress, @done); games-text into the target with what it depends on;

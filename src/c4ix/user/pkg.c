@@ -13,6 +13,7 @@
 //   pkg info NAME|FILE.pkg  its manifest
 //   pkg files NAME          what it put where
 //   pkg owner PATH          which package a file came from
+//   pkg repair              every program 0755, /bin's and the packages'
 //   pkg verify [NAME]       files changed or missing since they were installed
 //
 //   -R ROOT       act on the system whose / is ROOT (a mounted disk the
@@ -36,7 +37,7 @@
 // PATH.pkgnew, its SHA-256 checked against +FILES as it goes, and only
 // when all are there, each renamed over PATH. A failure leaves the old
 // files and takes the .pkgnew ones away. The records are in
-// /var/lib/pkg: NAME.pkg, NAME.files, NAME.links, NAME.apps -- the
+// /usr/lib/pkg/records: NAME.pkg, NAME.files, NAME.links, NAME.apps -- the
 // package's own four members, as it had them. A path there writes a
 // backslash, space, tab or newline as \\, \040, \011, \012.
 //
@@ -48,15 +49,29 @@
 // - a file under /etc changed since it was installed, or there before its
 //   package was, is kept when the package is installed over it. Where the
 //   package's is new as well, that is put beside it, PATH.pkgnew.
-//   /etc/passwd with an account added is one. -f replaces it.
+//   /etc/passwd with an account added is one. -f keeps it too.
 // - what an older version had and the new one has not goes only as it was
 //   installed, and never from /etc, /home or /root.
 // - records install wrote when it copied a system onto a disk
 //   (installed-by: install) list all that was there, a person's files too:
 //   nothing goes for being in one, and remove refuses it without -f.
+// A program's mode is made 0755, whatever the package's says: until
+// 2026-12-16 pkg left it 0644, which no user may run, nor root one read
+// from a disk, so that a system whose base came so found no /bin/sh at its
+// next boot. What was installed so is put right once, at the next install
+// or upgrade (a file .modes beside the records says it was), and whenever
+// asked: pkg repair.
+//
+// The records were in /var/lib/pkg until then. C4IX makes /var in the RAM
+// at every boot, before the disk is /, and it hides the disk's: an
+// installed system forgot its packages when it was restarted. They are
+// moved from there, and from /etc/pkg/records (where the Pi kept them), the
+// first time root runs pkg (find_records); a file .moved there says so.
+//
 // A pkg from before 2026-12-16 does none of this: it would put the first
 // /etc/passwd back and delete /etc/shadow. So the system's packages depend
-// on GUARD, which no repository has and this pkg takes as there: that one
+// on pkg-new-second (pkg-new-first before the modes above were right),
+// which no repository has and this pkg takes as there: that one
 // refuses them. The package pkg-new brings this one to such a system, as
 // /usr/lib/pkg/pkg, where it runs on that system's libraries: so this file
 // calls nothing that libc4ix or libarc got after 2026-12-14 (uchmod,
@@ -73,7 +88,9 @@
 enum { PATHW = 512, LINEW = 1024, MAXREPO = 8, MAXPKG = 256, MAXIDX = 1024, CHUNK = 65536, SYS_STATFS = 251 };
 
 static char *me = "pkg";
-static char *guard = "pkg-new-first";      // what the system's packages depend on (above)
+// what the system's packages depend on, the first and the later (above)
+static int is_guard(char *n) { return !ustrcmp(n, "pkg-new-first") || !ustrcmp(n, "pkg-new-second"); }
+static char *recdir = "/usr/lib/pkg/records";  // the records, under ROOT (find_records)
 static char root[PATHW];          // -R, "" for this system
 static char *repos[MAXREPO];      // --repo, else /etc/pkg.conf's
 static int nrepo;
@@ -741,7 +758,7 @@ static int find(char *name, char *arch) {
 
 static char *db(char *o, char *name, char *ext) {
     char p[PATHW];
-    ustpcpy(ustpcpy(ustpcpy(ustpcpy(p, "/var/lib/pkg/"), name), "."), ext);
+    ustpcpy(ustpcpy(ustpcpy(ustpcpy(ustpcpy(p, recdir), "/"), name), "."), ext);
     return at(o, p);
 }
 
@@ -755,7 +772,7 @@ static char *installed(char *name) {
 static int installed_all(char **names) {
     char dir[PATHW], n[256];
     int k, r, len;
-    at(dir, "/var/lib/pkg");
+    at(dir, recdir);
     k = r = 0;
     while (r < MAXPKG && ureaddir(dir, k, n) >= 0) {
         len = ustrlen(n);
@@ -863,6 +880,9 @@ static int octal(char *p, int n) {
     return v;
 }
 
+static char x_head[4];                // the file's first bytes: is it a program
+static int x_hn;
+
 static int member_start() {
     char *p;
     int k;
@@ -904,6 +924,7 @@ static int member_start() {
     *p = 0; arc_mkdirs(x_path); *p = '/';
     if ((x_fd = uopen(x_path, O_WR | O_CREATE | O_TRUNCATE)) < 0) { t_bad = 3; return 0 - 1; }
     x_size = k;
+    x_hn = 0;
     sh_init();
     return 0;
 }
@@ -916,6 +937,8 @@ static int member_end() {
     x_fd = 0 - 1;
     sh_end(hex);
     if (ustrcmp(hex, f_sha[x_size]) && ustrcmp(f_sha[x_size], "-")) { t_bad = 4; return 0 - 1; }
+    // a program's mode, 0755 (uchmod by its number: see the top)
+    if (x_hn == 4 && x_head[0] == 'C' && x_head[1] == '4' && x_head[2] == 'R') __c4_opcode(0, 493, (int)x_path, 253);
     bytes_done = bytes_done + f_size[x_size];
     kb_done = bytes_done / 1024;
     if (progress) uprintf("@progress %d %d %s\n", kb_done, kb_total, f_path[x_size]);
@@ -924,7 +947,7 @@ static int member_end() {
 
 // arc_gunzip_file's PUT: LEN bytes of the tar, in order
 static int tar_put(char *buf, int len) {
-    int n, k;
+    int n, k, i;
     k = 0;
     while (k < len) {
         if (t_left > 0) {
@@ -932,6 +955,7 @@ static int tar_put(char *buf, int len) {
             if (n > t_left) n = t_left;
             if (m_cur) { memcpy(m_cur + m_cur_n, buf + k, n); m_cur_n = m_cur_n + n; }
             else if (x_fd >= 0) {
+                for (i = 0; x_hn < 4 && i < n; ++i) x_head[x_hn++] = buf[k + i];
                 if (write(x_fd, buf + k, n) != n) { t_bad = 5; return 0 - 1; }
                 sh_add(buf + k, n);
             }
@@ -1014,7 +1038,7 @@ static int want(char *name, int top, int optional) {
     k = 0;
     while (name[k] && name[k] != ':') ++k;
     if (name[k] == ':') { ustrcpy(arch, name + k + 1); name[k] = 0; }
-    if (!ustrcmp(name, guard)) return 0;
+    if (is_guard(name)) return 0;
     if (planned(name)) return 0;
     if (!top && have(name)) return 0;
     if ((k = find(name, arch)) < 0) {
@@ -1287,7 +1311,7 @@ static int make_links(char *name) {
 static int keep_etc(char *old, char *u, char *path, char *new, char *sha) {
     char hex[72], was[72];
     int sz, had;
-    if (force || !ustarts(u, "/etc/") || !exists(path)) return 0;
+    if (!ustarts(u, "/etc/") || !exists(path)) return 0;
     had = in_record(old, u, &sz, was);
     // a line with no SHA-256 is install's copying's: the file as it was on
     // the disk then, a person's changes in it. So it says nothing, but for
@@ -1300,6 +1324,121 @@ static int keep_etc(char *old, char *u, char *path, char *new, char *sha) {
         if (!progress) uprintf("%s: kept %s: changed since it was installed\n", me, u);
     } else if (!progress) uprintf("%s: kept %s: changed here; the package's own is %s.pkgnew\n", me, u, u);
     return 1;
+}
+
+// ---------------------------------------------------------------- the records' place
+
+static char *rec_ext[] = { ".pkg", ".files", ".links", ".apps", 0 };
+// DIR (under ROOT) with NAME after it, into O
+static char *in_dir(char *o, char *dir, char *name) { char p[PATHW]; upathjoin(p, PATHW, dir, name); return at(o, p); }
+static int is_rec(char *n) {
+    int k, l, e;
+    l = ustrlen(n);
+    k = 0;
+    while (rec_ext[k]) { e = ustrlen(rec_ext[k]); if (l > e && !ustrcmp(n + l - e, rec_ext[k])) return 1; ++k; }
+    return 0;
+}
+// the records' directory made, with .moved: the old places are not looked
+// in again
+static int new_records() {
+    char path[PATHW];
+    recdir = "/usr/lib/pkg/records";
+    arc_mkdirs(at(path, recdir));
+    if (!exists(in_dir(path, recdir, ".moved"))) return put_file(path, "1\n", 2);
+    return 0;
+}
+// has DIR, under ROOT, a record in it
+static int has_records(char *dir) {
+    char path[PATHW], n[256];
+    int k;
+    at(path, dir);
+    k = 0;
+    while (ureaddir(path, k, n) >= 0) { if (is_rec(n)) return 1; ++k; }
+    return 0;
+}
+// where the records are: in their place, or where an older pkg had them.
+// MAY: moved from there, every one written before any is taken away
+static void find_records(int may) {
+    char *olds[3], path[PATHW], to[PATHW], n[256], *b, *c;
+    int i, k, len, l2, bad, moved;
+    olds[0] = "/var/lib/pkg"; olds[1] = "/etc/pkg/records"; olds[2] = 0;
+    if (exists(in_dir(path, recdir, ".moved"))) return;
+    i = 0; while (olds[i] && !has_records(olds[i])) ++i;
+    if (!olds[i]) return;                        // none anywhere: a new system
+    if (!may) { recdir = olds[i]; return; }
+    arc_mkdirs(at(path, "/usr/lib/pkg/records"));
+    bad = 0; moved = 0;
+    // the first place's first: of two records of a name, /var's is the later
+    k = i;
+    while (olds[k]) {
+        l2 = 0;
+        while (ureaddir(at(path, olds[k]), l2, n) >= 0) {
+            ++l2;
+            if (!is_rec(n) || exists(in_dir(to, "/usr/lib/pkg/records", n))) continue;
+            if (!(b = slurp(in_dir(path, olds[k], n), &len))) { bad = 1; continue; }
+            if (put_file(to, b, len) < 0) bad = 1;
+            else if (!(c = slurp(to, 0)) || ustrcmp(b, c)) bad = 1;
+            else { ++moved; free(c); }
+            free(b);
+        }
+        ++k;
+    }
+    if (bad || new_records() < 0) {
+        // not all of them could be written: read where they are
+        recdir = olds[i];
+        if (!progress) ufprintf(STDERR, "%s: the records could not be moved from %s to /usr/lib/pkg/records\n", me, olds[i]);
+        return;
+    }
+    k = i;
+    while (olds[k]) {
+        l2 = 0;
+        while (ureaddir(at(path, olds[k]), l2, n) >= 0) { if (is_rec(n) && uunlink(in_dir(to, olds[k], n)) >= 0) l2 = 0; else ++l2; }
+        ++k;
+    }
+    if (!progress) uprintf("%s: the records are in /usr/lib/pkg/records now, moved from %s\n", me, olds[i]);
+}
+
+// ---------------------------------------------------------------- modes
+
+// PATH made 0755 if it is a program and no one may run it: 1 if it was not
+static int fix_mode(char *path) {
+    int st[ST_WORDS], fd, n;
+    char h[4];
+    if (ulstat2(path, st, ST_WORDS) < 0 || st[ST_TYPE] != 2 || (st[ST_MODE] & 73)) return 0;
+    if ((fd = uopen(path, O_RD)) < 0) return 0;
+    n = uread(fd, h, 3);
+    uclose(fd);
+    if (n != 3 || h[0] != 'C' || h[1] != '4' || h[2] != 'R') return 0;
+    return __c4_opcode(0, 493, (int)path, 253) >= 0;
+}
+// the programs of every package installed, and /bin's whatever the records
+// say: how many were not to be run
+static int fix_modes() {
+    char *names[MAXPKG], path[PATHW], *s, *p, w[PATHW], u[PATHW], n[256];
+    int c, k, i;
+    c = 0;
+    k = 0; while (ureaddir(at(path, "/bin"), k, n) >= 0) { c = c + fix_mode(in_dir(path, "/bin", n)); ++k; }
+    c = c + fix_mode(at(path, "/usr/lib/pkg/pkg"));
+    i = installed_all(names);
+    k = 0;
+    while (k < i) {
+        if ((s = slurp(db(path, names[k], "files"), 0))) {
+            p = s;
+            while (*p) { if (word(&p, w, PATHW)) { unesc(u, w, PATHW); c = c + fix_mode(at(path, u)); } p = next_line(p); }
+            free(s);
+        }
+        ++k;
+    }
+    return c;
+}
+// once on a system, before it is added to
+static void fix_once() {
+    char path[PATHW];
+    int c;
+    if (exists(in_dir(path, recdir, ".modes"))) return;
+    c = fix_modes();
+    if (c && !progress) uprintf("%s: %d programs made 0755 (an older pkg left them so that they could not be run)\n", me, c);
+    if (new_records() >= 0) put_file(in_dir(path, recdir, ".modes"), "1\n", 2);
 }
 
 static int install_one(int k) {
@@ -1361,8 +1500,7 @@ static int install_one(int k) {
     old = slurp(db(path, name, "apps"), 0);
     if (old || m_apps[0]) apps_update(old, m_apps);
     // the records
-    at(path, "/var/lib/pkg");
-    arc_mkdirs(path);
+    new_records();
     put_file(db(path, name, "files"), m_files, ustrlen(m_files));
     put_file(db(path, name, "links"), m_links, ustrlen(m_links));
     put_file(db(path, name, "apps"), m_apps, ustrlen(m_apps));
@@ -1423,6 +1561,7 @@ static int install(int argc, char **argv, int i) {
         if (progress) uprintf("@total %d\n", total); else uprintf("%d KB in all\n", total);
         return 0;
     }
+    fix_once();
     kb_total = total;
     kb_done = bytes_done = 0;
     k = 0;
@@ -1640,6 +1779,27 @@ static int verify(char *only) {
     return bad ? 1 : 0;
 }
 
+// is what NAME installed what the package of the stanza ST is, but for its
+// version (content:, tools/mkpkg.py): the SHA-256 of its +PKG without the
+// version line, +FILES, +LINKS and +APPS, as the records have them
+static int same_content(char *name, char *st) {
+    char want[72], hex[72], path[PATHW], *b, *p, *q;
+    int k;
+    if (!field(st, "content", want, 72) || !want[0]) return 0;
+    sh_init();
+    if (!(b = slurp(db(path, name, "pkg"), 0))) return 0;
+    p = b;
+    while (*p) { q = next_line(p); if (!ustarts(p, "version: ")) sh_add(p, q - p); p = q; }
+    free(b);
+    k = 1;
+    while (k < 4) {
+        if ((b = slurp(db(path, name, rec_ext[k] + 1), 0))) { sh_add(b, ustrlen(b)); free(b); }
+        ++k;
+    }
+    sh_end(hex);
+    return !ustrcmp(hex, want);
+}
+
 static int upgrade(int argc, char **argv, int i) {
     char *names[MAXPKG], *s, v[256], w[256], a[16];
     int n, k, j;
@@ -1654,12 +1814,22 @@ static int upgrade(int argc, char **argv, int i) {
             field(s, "arch", a, 16);
             if ((j = find(names[k], a)) >= 0) {
                 field(idx_st[j], "version", w, 256);
-                if (vercmp(w, v) > 0) add_plan(idx_st[j], 0, 0);
+                if (vercmp(w, v) > 0 && !same_content(names[k], idx_st[j])) add_plan(idx_st[j], 0, 0);
             }
         }
         ++k;
     }
-    if (!nplan) { if (!progress) uprintf("%s: nothing to upgrade\n", me); return 0; }
+    if (!nplan) { if (!dry) fix_once(); if (!progress) uprintf("%s: nothing to upgrade\n", me); return 0; }
+    if (dry) {
+        k = 0;
+        while (k < nplan) {
+            field(plan_st[k], "name", v, 256); field(plan_st[k], "version", w, 256); field(plan_st[k], "arch", a, 16);
+            if (progress) uprintf("@need %s %s %s %d\n", v, w, a, kb_of(plan_st[k])); else uprintf("%s %s (%s) %d KB\n", v, w, a, kb_of(plan_st[k]));
+            ++k;
+        }
+        return 0;
+    }
+    fix_once();
     kb_total = 0; kb_done = bytes_done = 0;
     k = 0;
     while (k < nplan) { kb_total = kb_total + kb_of(plan_st[k]); ++k; }
@@ -1669,9 +1839,22 @@ static int upgrade(int argc, char **argv, int i) {
     return 0;
 }
 
+// is this task root (plan-users.md U3: only root may mount the CD, and
+// the system's files are root's). libc4ix's uroot is newer than the
+// libraries this may run on (the top), so by the task's own record, whose
+// TI_EUID an older kernel leaves 0
+static int am_root() {
+    int info[TASKINFO_WORDS], me, i;
+    i = 0; while (i < TASKINFO_WORDS) info[i++] = 0;
+    me = getpid();
+    i = 0;
+    while (utaskinfo(i, info)) { if (info[0] == me) return !info[TI_EUID]; ++i; }
+    return 1;
+}
+
 static int usage() {
     err("usage: pkg [-R ROOT] [--repo DIR]... [--arch ix32|ix64] [-P] [-n] [-f] [--no-recommends] COMMAND ...\n"
-        "  install|add NAME[:ARCH]|FILE.pkg...   remove|del NAME...   upgrade [NAME...]\n"
+        "  install|add NAME[:ARCH]|FILE.pkg...   remove|del NAME...   upgrade [NAME...]   repair\n"
         "  list [-a]   search WORD   info NAME|FILE.pkg   files NAME   owner PATH   verify [NAME]\n");
     return 2;
 }
@@ -1702,6 +1885,20 @@ int main(int argc, char **argv) {
     }
     if (i >= argc) return usage();
     cmd = argv[i++];
+    r = root[0] || am_root();
+    if (!r && (!ustrcmp(cmd, "install") || !ustrcmp(cmd, "add") || !ustrcmp(cmd, "remove") ||
+        !ustrcmp(cmd, "del") || !ustrcmp(cmd, "upgrade") || !ustrcmp(cmd, "update") || !ustrcmp(cmd, "repair"))) {
+        if (progress) uprintf("@error - only root may change the packages\n");
+        else err("pkg: only root may change the packages\n");
+        return 1;
+    }
+    find_records(r && !dry);
+    if (!ustrcmp(cmd, "repair")) {
+        r = fix_modes();
+        if (!progress) uprintf("%s: %d programs made 0755\n", me, r);
+        keep();
+        return 0;
+    }
     if (!ustrcmp(cmd, "install") || !ustrcmp(cmd, "add")) return i < argc ? install(argc, argv, i) : usage();
     if (!ustrcmp(cmd, "remove") || !ustrcmp(cmd, "del")) {
         r = 0;

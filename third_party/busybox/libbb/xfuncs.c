@@ -66,6 +66,9 @@ char* FAST_FUNC utoa_to_buf(unsigned n, char *buf, unsigned buflen)
 	if (buflen) {
 		out = 0;
 
+#ifdef __c4__
+		for (i = 1; n / i > 9; i *= 10) continue;
+#else
 		BUILD_BUG_ON(sizeof(n) != 4 && sizeof(n) != 8);
 		if (sizeof(n) == 4)
 		// 2^32-1 = 4294967295
@@ -75,6 +78,7 @@ char* FAST_FUNC utoa_to_buf(unsigned n, char *buf, unsigned buflen)
 		if (sizeof(n) == 8)
 		// 2^64-1 = 18446744073709551615
 			i = 10000000000000000000;
+#endif
 #endif
 		for (; i; i /= 10) {
 			res = n / i;

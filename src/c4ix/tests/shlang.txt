@@ -150,8 +150,7 @@ sh: -c: syntax error: echo where do was wanted
 group
 subshell
 started
-[job]
-done
+done after [job]
 == a prompt waits for the command to end
 c4ix-sh -- 'help' for builtins, 'exit' or end-of-file to leave
 c4ix@c4ix:/$

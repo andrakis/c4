@@ -406,6 +406,7 @@
 	(begin
 		(define k (pp:epeek))
 		(if (pp:numk? k) (pp:enum (pp:enext))
+		(if (= k 'PpNum) (pp:die (+ "#if: not a number: " (pp:val (pp:enext))))
 		(if (= k 'Lparen)
 			(begin
 				(pp:enext)
@@ -417,7 +418,7 @@
 				(define t (pp:enext))
 				;; any surviving identifier is an undefined macro: 0
 				(if (= (pp:val t) "defined") (pp:edefined) w64:izero))
-		w64:izero))))))
+		w64:izero)))))))
 
 (define pp:eunary (lambda ()
 	(begin
@@ -1033,10 +1034,13 @@
 ;; program can #define one (stddef.h does `long`, factorial.c `int`).
 ;; Whatever survives expansion becomes the keyword here, after the last
 ;; macro has had its chance.
+;; A PpNum still here was never pasted into anything that is a token of C's
 (define pp:kwfix (lambda (toks acc)
 	(if (empty? toks) (pp:reverse acc)
 	(begin
 		(define t (head toks))
+		(if (= (pp:kind t) 'PpNum)
+			(begin (set! pp:at (pp:line t)) (pp:die (+ "not a number: " (pp:val t)))) nil)
 		(define kw (if (= (pp:kind t) 'Id)
 			(if (lex:kwlook lex:keywords (pp:val t)) (lex:kwlook lex:keywords (pp:val t))
 				(lex:kwlook lex:keywords2 (pp:val t)))

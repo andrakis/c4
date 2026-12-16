@@ -124,6 +124,14 @@ the VFS's machinery for those carries over:
   disk when the last writer closes it, and at sync: the inode's blocks
   rewritten, grown or cut to the new size. A big file being written is
   RAM's until then.
+- A file's length is `size` while it is in RAM and `e2size` while it is
+  only on the disk (VN_END). When memory is short and the cache lets a
+  file go, vn_drop copies one to the other. Until 2026-12-16 it did not:
+  a file made or changed since the boot then had the length it had when
+  the disk was listed, 0 for a new one. It read as empty or cut short,
+  and `>>` wrote over its start on the disk. A file that the disk cannot
+  read stays on the disk, and the read fails; it used to become an empty
+  file in RAM. `make test-c4ix-dropped` holds both (in test-c4pc too).
 - mkdir, unlink, rmdir, rename and link in a mounted directory are made
   on the disk at once, and in the vnode tree.
 - Times (2026-12-13, docs/c4ix-files.md F2): a disk's file has its

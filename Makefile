@@ -1990,6 +1990,8 @@ test-c4fc: c4th c4th.c4r $(C4M) c4sp c4mp c4 c4l.c $(C4RDUMP)
 	# backslash-newline (C4: glib's gmacros.h): one logical line in both
 	./c4sp src/c4sp/lisp/c4lc-ppdump.lisp $(TESTS)/c4lc_edgaps.c | head -n -1 > .c4fc_ea.txt
 	./c4th $(C4FC_LIB) src/c4fc/pp.f -e ': GO 67108864 ARENA-INIT PP-RESET S" $(TESTS)/c4lc_edgaps.c" PP-FILE DUMP-PPTOKENS ; GO' | cmp - .c4fc_ea.txt
+	./c4sp src/c4sp/lisp/c4lc-ppdump.lisp $(TESTS)/c4lc_ppnum.c | head -n -1 > .c4fc_ea.txt
+	./c4th $(C4FC_LIB) src/c4fc/pp.f -e ': GO 67108864 ARENA-INIT PP-RESET S" $(TESTS)/c4lc_ppnum.c" PP-FILE DUMP-PPTOKENS ; GO' | cmp - .c4fc_ea.txt
 	rm -f .c4fc_ea.txt
 	# ... and with CR LF line ends, where a backslash before one
 	# continues the line as before a LF (c4lc's test-c4lc does the same)
@@ -3683,6 +3685,11 @@ BB_SRCS := third_party/busybox/FILES $(wildcard third_party/busybox/*/*.[ch] thi
 	mkdir -p .c4pc/bin
 	tools/bb-build.sh 32 .c4pc/lib/libc.c4s $@ .c4pc/bb32-mmu mmu
 	touch $@
+# ... and busybox-suid, su and passwd alone (docs/c4ix-users.md, U4)
+.c4pc/bin/c4ix-busybox-suid.c4r: .c4pc/lib/libc.c4s $(BB_SRCS) tools/bb-build.sh | c4sc-host32 c4rlink32
+	mkdir -p .c4pc/bin
+	tools/bb-build.sh 32 .c4pc/lib/libc.c4s $@ .c4pc/bb32-suid suid
+	touch $@
 # ... and Dropbear's dropbearmulti (docs/c4ix-ssh.md), its objects shared
 # with test-dropbear's (DB_SRCS: above, at the 64-bit disk)
 .c4pc/bin/c4ix-dropbearmulti.c4r: .c4pc/lib/libc.c4s $(DB_SRCS) tools/db-build.sh | c4sc-host32 c4rlink32
@@ -3709,7 +3716,7 @@ C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu blk
 	./c4rlink32 $(patsubst %,.c4pc/kernel/%.c4o,$(C4PC_IX_MODS)) -o $@ > /dev/null
 # The boot disk as one archive, for a loader to hand c4pc as a module
 .c4pc/disk.tar: $(C4PC_IMAGES_DEP) $(patsubst %,.c4pc/bin/c4ix-%.c4r,$(C4PC_IX_NEW)) .c4pc/bin/c4ix-vmd.c4r .c4pc/bin/c4ix-desktop.c4r .c4pc/bin/c4ix-pkg.c4r .c4pc/lib/libc4ix.c4s \
-		.c4pc/lib/libc.c4s .c4pc/bin/c4ix-nettest.c4r .c4pc/bin/c4ix-busybox.c4r .c4pc/bin/c4ix-busybox-mmu.c4r .c4pc/bin/c4ix-dropbearmulti.c4r \
+		.c4pc/lib/libc.c4s .c4pc/bin/c4ix-nettest.c4r .c4pc/bin/c4ix-busybox.c4r .c4pc/bin/c4ix-busybox-mmu.c4r .c4pc/bin/c4ix-busybox-suid.c4r .c4pc/bin/c4ix-dropbearmulti.c4r \
 		.c4pc/bin/c4ix-sftp-server.c4r .c4pc/bin/c4ix-fetch.c4r $(CA_ROOTS) $(C4PC_SRC)/pc/disksizes.py .c4pc/images.from
 	@# images made where the games are not checked out have none (games/README.md)
 	@[ -d $(C4PC_IMAGES)/disk/games ] || echo "c4pc: $(C4PC_IMAGES) has no games (games/ not checked out?), so neither has this disk:" \
@@ -3718,7 +3725,7 @@ C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu blk
 	cp $(patsubst %,.c4pc/bin/c4ix-%.c4r,$(C4PC_IX_NEW)) .c4pc/bin/c4ix-vmd.c4r .c4pc/add/
 	cp .c4pc/lib/libc4ix.c4s .c4pc/add/c4ix-libc4ix.c4s
 	cp .c4pc/lib/libc.c4s .c4pc/add/c4ix-libc.c4s
-	cp .c4pc/bin/c4ix-nettest.c4r .c4pc/bin/c4ix-busybox.c4r .c4pc/bin/c4ix-busybox-mmu.c4r .c4pc/bin/c4ix-dropbearmulti.c4r .c4pc/bin/c4ix-sftp-server.c4r .c4pc/bin/c4ix-fetch.c4r .c4pc/add/
+	cp .c4pc/bin/c4ix-nettest.c4r .c4pc/bin/c4ix-busybox.c4r .c4pc/bin/c4ix-busybox-mmu.c4r .c4pc/bin/c4ix-busybox-suid.c4r .c4pc/bin/c4ix-dropbearmulti.c4r .c4pc/bin/c4ix-sftp-server.c4r .c4pc/bin/c4ix-fetch.c4r .c4pc/add/
 	cp $(CA_ROOTS) .c4pc/add/c4ix-ca-certificates.crt
 	cp .c4pc/bin/c4ix-desktop.c4r .c4pc/bin/c4ix-pkg.c4r .c4pc/add/
 	@# nettest named in /bin as libc's other tests are, unless the images' manifest has it
@@ -3948,11 +3955,23 @@ PHONY += test-c4ix-perm
 test-c4ix-priv: c4pc-host c4bb-images
 	bash $(C4PC_SRC)/test-c4ix-priv.sh
 PHONY += test-c4ix-priv
+# users: adduser, su, passwd, login and the rest (test-c4ix-users.sh, which
+# test-c4pc runs too; plan-users.md U4, docs/c4ix-users.md), typed at C4IX
+# at 32 and 64 bits, and without the MMU
+test-c4ix-users: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-users.sh
+PHONY += test-c4ix-users
 # FIFOs (test-c4ix-fifo.sh, which test-c4pc runs too; docs/c4ix-files.md F6):
 # a reader and a writer through one, on a disk and in the RAM, 32 and 64 bits
 test-c4ix-fifo: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-fifo.sh
 PHONY += test-c4ix-fifo
+# a disk's files made or changed since the boot, once the cache has dropped
+# their bytes (test-c4ix-dropped.sh, which test-c4pc runs too): read, run,
+# copied and added to, 32 and 64 bits; debugfs and e2fsck check the disk
+test-c4ix-dropped: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-dropped.sh
+PHONY += test-c4ix-dropped
 # the kernel task's death (test-c4ix-kdeath.sh, which test-c4pc runs too;
 # docs/c4ix-design.md): the machine halts, on one SIGTERM too, 32 and 64 bits
 test-c4ix-kdeath: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar c4sc-host c4sc-host32
@@ -4415,7 +4434,7 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	for f in src/tests/*.c; do \
 		case $$f in \
 		*/genfloat.c|*/test_illins.c) continue;; \
-		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c|*/c4lc_i32.c|*/c4lc_cnum.c) continue;; \
+		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c|*/c4lc_i32.c|*/c4lc_cnum.c|*/c4lc_ppnum.c) continue;; \
 		*/oldtest_vararg*.c|*/oldvararg3.c|*/test_vprintf.c|*/vararg*.c) \
 			$(PREPROC) $$f > .c4lc_pp.c 2>/dev/null; \
 			./c4sp src/c4sp/lisp/c4lc-ast.lisp -check .c4lc_pp.c | grep -q "^parse ok" || exit 1;; \
@@ -4610,6 +4629,14 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	   echo "  edgaps ok, gcc's answers at 32 and 64 bits: c4lc $$fl"; \
 	 done
 	sh src/tests/c4lc-where.sh lc
+	# preprocessing numbers (c4lc-design 14.22): 3des_tab is one token to
+	# ## and #, and no macro's name is looked for inside it. gcc's answers,
+	# by the Lisp at 64 bits and lc32 at 32
+	./c4sp src/c4sp/lisp/c4lc.lisp -P $(TESTS)/c4lc_ppnum.c .c4lc_b.c4r > /dev/null
+	./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-ppnum.txt
+	$(call lc32,) -P $(TESTS)/c4lc_ppnum.c .c4lc_b.c4r > /dev/null
+	./c4m32 load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-ppnum.txt
+	@echo "  ppnum ok, gcc's answers at 32 and 64 bits"
 	# L9: c4lc's own preprocessor. First the feature battery against
 	# committed gcc-verified output (includes, object- and
 	# function-like macros, line continuation, nesting, #ifdef/#ifndef

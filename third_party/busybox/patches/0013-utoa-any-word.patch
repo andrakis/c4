@@ -1,0 +1,24 @@
+utoa_to_buf takes its first power of ten by UINT_MAX and sizeof(unsigned).
+C4's unsigned is a word, 64 bits at 64, where libc's UINT_MAX is still 32
+bits': i was never set, and 1000 came out as 563 (adduser's group, U4).
+
+--- a/libbb/xfuncs.c
++++ b/libbb/xfuncs.c
+@@ -66,6 +66,9 @@
+ 	if (buflen) {
+ 		out = 0;
+ 
++#ifdef __c4__
++		for (i = 1; n / i > 9; i *= 10) continue;
++#else
+ 		BUILD_BUG_ON(sizeof(n) != 4 && sizeof(n) != 8);
+ 		if (sizeof(n) == 4)
+ 		// 2^32-1 = 4294967295
+@@ -76,6 +79,7 @@
+ 		// 2^64-1 = 18446744073709551615
+ 			i = 10000000000000000000;
+ #endif
++#endif
+ 		for (; i; i /= 10) {
+ 			res = n / i;
+ 			n = n % i;

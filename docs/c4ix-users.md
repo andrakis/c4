@@ -7,15 +7,15 @@ C4IX is gaining real users in steps (the plan is helios `~/gate/plans/plan-users
 | **U1** | each task's user and group ids, kept by the kernel and inherited | **this page** |
 | **U2** | file permissions checked: open, exec, unlink, rename, sticky `/tmp`, setuid programs | **this page** (on plan-basics' F3: modes and owners stored) |
 | **U3** | root-only calls (mount, raw disks, device registers, shutdown ...), signals by owner, `/proc/N`, the seat | **this page** |
-| U4 | `/etc/group`, `id`, `su`, `passwd`, `login`, `adduser` | planned |
+| **U4** | `/etc/group`, `id`, `su`, `passwd`, `login`, `adduser`, and names where there were numbers | **this page** |
 | U5 | doas | planned |
 | U6 | non-root SSH logins | planned |
 | U7 | console logins (`login on`) | planned |
 
 **Files are checked (U2), and calls (U3):** a task that is not root may read, write, run and
 change only the files its ids allow, may not touch the machine itself (disks, devices, shutdown,
-the network's settings), and reaches only its own user's tasks. What is missing is a way to
-become a user: logins, `su` and doas come with U4 to U7.
+the network's settings), and reaches only its own user's tasks. **Users can be made, and become
+themselves, at the shell (U4).** SSH and the console still log in only root, until U6 and U7.
 
 **Without the MMU none of this protects anything:** every task can write all memory, the
 kernel's too. The calls refuse the same there, but that is bookkeeping.
@@ -71,7 +71,7 @@ A program built with this libc needs a kernel that has `SYS_CRED`: an older kern
 
 `ps` shows a **USER** column (the effective user's name from `/etc/passwd`, else its number) once
 some task is not root. While every task is root, its columns are the ones it always had, so the
-tests that compare `ps -s` see no change. `top` and btop get a user column with U4.
+tests that compare `ps -s` see no change. `top` does the same (U4).
 
 ## The test
 
@@ -90,7 +90,8 @@ test-libjs and test-c4pc, with the MMU and without. Each line says what it check
 exec and the calls that change a file. `want` is `ACC_R` 4, `ACC_W` 2 and `ACC_X` 1, or-ed.
 - **Root** (effective uid 0) may read and write anything and search any directory. It may run
   a file with any x bit, or any C4R program whatever its bits (C4IX's tools make their output
-  with no mode, or with fopen's 0666, and nothing gives it x afterwards, as Linux's linkers do),
+  with no mode, or with fopen's 0666, and nothing gives it x afterwards, as Linux's linkers do;
+  Linux refuses root a file with no x bit at all), in the RAM or on a disk,
   or any file with no mode of its own, as before modes were kept (Busybox's shell runs a script
   itself when exec says it is no program).
 - **Anyone else** is the file's owner, else in its group (effective or supplementary), else
@@ -228,3 +229,69 @@ with the MMU and without: alice tries each call, on root's task, bob's, her own 
 she started; then root does the same, and it works. With the MMU it also checks mapped memory,
 the registers after a `setuid`, and the seat. Then a disk's raw sectors, and the tools. 32 bits,
 as `permtest`.
+
+## Users and their tools (U4)
+
+**To make a user:**
+
+    adduser alice          # asks for a password; -D: none yet, so no login
+    adduser alice users    # ... and in a group that is there
+    su alice               # root asks nobody's password
+    passwd                 # as alice: her own, by the old one
+    deluser alice          # her home stays
+
+**The files**, as Linux has them:
+- `/etc/passwd` has `root` and `nobody` (65534). People start at 1000, each with a group of the
+  same number and name.
+- `/etc/group`: `root` 0, `adm` 4, `tty` 5, `wheel` 10 (root is in it: doas's group, U5), `users`
+  100, `nogroup` 65534.
+- `/etc/shadow` is 0600 root's, hashes `$5$`. `persist` keeps what changes in all three.
+
+**The tools are Busybox's:**
+- `adduser`, `deluser`, `addgroup`, `delgroup`, `chpasswd`, `id`, `whoami`, `groups` and `login` are in
+  `/bin/busybox`, with their names in `/bin` (C4IX has none of its own) and `/usr/busybox/bin`.
+- **`su` and `passwd` are `/bin/busybox-suid`**, a second Busybox that holds those two and nothing
+  else. It is 4755 root's, and the only setuid program there is. It is part of the base system, so a
+  machine installed without Busybox has them too (`sshd on` asks for a password by it). `busybox
+  passwd` is still there, and is root's to use.
+- Two patches (`third_party/busybox/patches`):
+  - 0010: `adduser` makes a home 0700, not 02755, and leaves a directory that is there already
+    alone (upstream's `adduser -h /tmp bob` gives him `/tmp`).
+  - 0011: without the MMU, `su` and `login` refuse any user but root and say why, and `id` adds
+    "(no memory protection)". An FTP login is refused the same way.
+
+**A setuid file on the disk and in packages.** The manifest gives it `mode(4755)`. `mkpkg` puts
+that mode in the package, `pkg` sets it, and `test-mkpkg` holds every package to having no other.
+
+**Upgrading a system from before U4.** The `pkg` it has (the published 1-c4.1665 too) does not keep
+setuid, so after the first upgrade `su` and `passwd` work for root alone until the new `pkg` has
+mended them. As root:
+
+```
+pkg update
+pkg upgrade
+pkg repair        # the new base's pkg: /bin/busybox-suid becomes 04755
+ls -l /bin/su     # -rwsr-xr-x root
+```
+
+Once is enough: the new `pkg` keeps the bit from then on.
+
+**Names.** `ls -l` shows owners and groups by name, or a number no name is for
+(`include/c4ix_pw.h`). `ps` and `top` name each task's user once somebody but root runs something.
+
+**The shell:**
+- Its prompt names its user where that is not root: `alice@control:/home/alice$`. Root's is
+  `c4ix@...$` as it was.
+- A login shell (its name starts with `-`: `su -`, `login`, an SSH server) sets `USER`, `LOGNAME` and
+  `HOME` from `/etc/passwd` where whoever started it did not.
+
+**FTP.** Busybox's `ftpd` becomes the user who logs in, so a user with a password can log in to a
+server root started, and reaches what is hers.
+
+**Not yet:** SSH logins for anyone but root (U6), and a login at the console (U7). `login` is there and
+works from root's shell (`login -f bob`).
+
+**The test.** `make test-c4ix-users` (test-c4pc runs it too) types at C4IX as a person would, at 32
+bits, at 64, and without the MMU, the three at once: users made, `su` by root's word and by
+password, a wrong one refused, what is root's and another user's refused, `passwd`, `login -f`,
+and the user taken off again. Then a package with a setuid file, installed by `pkg`.

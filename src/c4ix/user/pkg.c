@@ -13,7 +13,8 @@
 //   pkg info NAME|FILE.pkg  its manifest
 //   pkg files NAME          what it put where
 //   pkg owner PATH          which package a file came from
-//   pkg repair              every program 0755, /bin's and the packages'
+//   pkg repair              every program 0755, /bin's and the packages', and
+//                           busybox-suid (su, passwd) setuid
 //   pkg verify [NAME]       files changed or missing since they were installed
 //
 //   -R ROOT       act on the system whose / is ROOT (a mounted disk the
@@ -812,6 +813,7 @@ static char *m_pkg, *m_files, *m_links, *m_apps;
 static char *m_cur; static int m_cur_n;
 // extracting: on (pass two), the file being written
 static int x_on, x_fd, x_size;
+static int x_suid;                  // the file's setuid and setgid bits (its tar header's)
 static char x_path[PATHW];
 static int kb_done, kb_total, bytes_done;   // KB_DONE is BYTES_DONE's whole KB: never past KB_TOTAL, each package's KB rounded up
 static char *x_name;
@@ -924,6 +926,7 @@ static int member_start() {
     *p = 0; arc_mkdirs(x_path); *p = '/';
     if ((x_fd = uopen(x_path, O_WR | O_CREATE | O_TRUNCATE)) < 0) { t_bad = 3; return 0 - 1; }
     x_size = k;
+    x_suid = octal(th + 100, 8) & 3072;
     x_hn = 0;
     sh_init();
     return 0;
@@ -937,8 +940,11 @@ static int member_end() {
     x_fd = 0 - 1;
     sh_end(hex);
     if (ustrcmp(hex, f_sha[x_size]) && ustrcmp(f_sha[x_size], "-")) { t_bad = 4; return 0 - 1; }
-    // a program's mode, 0755 (uchmod by its number: see the top)
-    if (x_hn == 4 && x_head[0] == 'C' && x_head[1] == '4' && x_head[2] == 'R') __c4_opcode(0, 493, (int)x_path, 253);
+    // a program's mode, 0755, with the setuid and setgid bits the package
+    // gives it (busybox-suid's 04755, docs/c4ix-users.md; root's, as all pkg
+    // writes is). A file that is no program gets neither. (uchmod by its
+    // number: see the top)
+    if (x_hn == 4 && x_head[0] == 'C' && x_head[1] == '4' && x_head[2] == 'R') __c4_opcode(0, 493 | x_suid, (int)x_path, 253);
     bytes_done = bytes_done + f_size[x_size];
     kb_done = bytes_done / 1024;
     if (progress) uprintf("@progress %d %d %s\n", kb_done, kb_total, f_path[x_size]);
@@ -1411,6 +1417,18 @@ static int fix_mode(char *path) {
     if (n != 3 || h[0] != 'C' || h[1] != '4' || h[2] != 'R') return 0;
     return __c4_opcode(0, 493, (int)path, 253) >= 0;
 }
+// PATH, root's setuid program, made 04755 if it is not setuid: a pkg from
+// before it kept the bit (U4) installed it 0755, and no user's su worked
+static int fix_suid(char *path) {
+    int st[ST_WORDS], fd, n;
+    char h[4];
+    if (ulstat2(path, st, ST_WORDS) < 0 || st[ST_TYPE] != 2 || st[ST_UID] || (st[ST_MODE] & 2048)) return 0;
+    if ((fd = uopen(path, O_RD)) < 0) return 0;
+    n = uread(fd, h, 3);
+    uclose(fd);
+    if (n != 3 || h[0] != 'C' || h[1] != '4' || h[2] != 'R') return 0;
+    return __c4_opcode(0, 2541, (int)path, 253) >= 0;
+}
 // the programs of every package installed, and /bin's whatever the records
 // say: how many were not to be run
 static int fix_modes() {
@@ -1419,6 +1437,7 @@ static int fix_modes() {
     c = 0;
     k = 0; while (ureaddir(at(path, "/bin"), k, n) >= 0) { c = c + fix_mode(in_dir(path, "/bin", n)); ++k; }
     c = c + fix_mode(at(path, "/usr/lib/pkg/pkg"));
+    c = c + fix_suid(at(path, "/bin/busybox-suid"));
     i = installed_all(names);
     k = 0;
     while (k < i) {
@@ -1435,10 +1454,10 @@ static int fix_modes() {
 static void fix_once() {
     char path[PATHW];
     int c;
-    if (exists(in_dir(path, recdir, ".modes"))) return;
+    if (exists(in_dir(path, recdir, ".modes2"))) return;
     c = fix_modes();
     if (c && !progress) uprintf("%s: %d programs made 0755 (an older pkg left them so that they could not be run)\n", me, c);
-    if (new_records() >= 0) put_file(in_dir(path, recdir, ".modes"), "1\n", 2);
+    if (new_records() >= 0) put_file(in_dir(path, recdir, ".modes2"), "1\n", 2);
 }
 
 static int install_one(int k) {

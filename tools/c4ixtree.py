@@ -5,6 +5,8 @@
 # persist does. For tools/mkpkg.py, which cuts the system's own packages
 # from it, and its test, which holds the games' packages to it.
 #
+#   modes(DISK) -> {'/PATH': MODE}, the files a line gives mode(NNNN), as
+#   vfsload's take_mode reads it
 #   tree(DISK) -> {'/PATH': ('file', SOURCE) | ('link', '/PATH') |
 #                  ('tar', (ARCHIVE, MEMBER))}
 #
@@ -48,7 +50,14 @@ def _expand(lines):
                     out.append(b[1:].replace('$1', w))
     return out
 
-def tree(disk):
+_MODE = re.compile(r'(?:^|\s+)mode\(([0-7]+)\)$')
+
+def modes(disk):
+    out = {}
+    tree(disk, out)
+    return out
+
+def tree(disk, modes=None):
     lines = open(os.path.join(disk, 'c4ix.vfs.txt')).read().split('\n')
     v = _vars(lines)
     lines = _expand(lines)
@@ -68,6 +77,11 @@ def tree(disk):
             raise ValueError(f'c4ix.vfs.txt:{n}: cannot read "{s}"')
         name, isdir, val = m.group(1), m.group(2), (m.group(3) or '').strip()
         path = '/' + '/'.join(stack + [name])
+        mm = _MODE.search(val)
+        if mm:
+            val = val[:mm.start()].strip()
+            if modes is not None and not isdir:
+                modes[path] = int(mm.group(1), 8)
         if isdir:
             hd = re.match(r'hostdir\((.*)\)$', val)
             if hd:

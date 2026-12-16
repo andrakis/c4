@@ -25,6 +25,7 @@
 // row, so it never scrolls, and what follows top starts a line of its own.
 
 #include "c4ix_user.h"
+#include "c4ix_pw.h"
 #include "cpustat.h"
 
 enum { ROWS_MAX = 200, COLS_MAX = 250, KEYBUF = 64, ANSWER = 16 };
@@ -35,6 +36,8 @@ enum { T_SIGINT = 2, T_SIGKILL = 9, T_SIGTERM = 15 };
 static struct cpusample samples[2];
 static int pct[CPU_MAXT];
 static int busy[CPU_MAXT];       // thousands of cycles in the interval
+static int euids[CPU_MAXT];      // each task's user, where some is not root's (users)
+static int users;
 static int nices[CPU_MAXT];      // UNICE_NONE: the kernel's or an idle task
 static int list[CPU_MAXT];       // the records, in the order shown
 static int depth[CPU_MAXT];      // ... and, as a tree, how deep each is
@@ -384,6 +387,22 @@ static void t_order(struct cpusample *b) {
 // What the screen shows of samples A and B
 static void t_compute(struct cpusample *a, struct cpusample *b) {
     int k, n;
+    int info[TASKINFO_WORDS], i;
+    // whose each task is, asked once some is not root's: cpustat does not say
+    users = 0;
+    k = 0;
+    while (k < CPU_MAXT) euids[k++] = 0;
+    i = 0;
+    info[TI_EUID] = 0;
+    while (utaskinfo(i, info)) {
+        if (info[TI_EUID]) {
+            k = 0;
+            while (k < b->h.ntasks && b->t[k].id != info[0]) ++k;
+            if (k < b->h.ntasks) { euids[k] = info[TI_EUID]; users = 1; }
+        }
+        info[TI_EUID] = 0;
+        ++i;
+    }
     usage = cpu_shares(a, b, pct, &sy);
     n = b->h.ntasks;
     us = 0; id = 0;
@@ -516,7 +535,8 @@ static void d_help() {
     ln_begin(); ln_s("  Up, Down, PgUp, PgDn, Home, End  scroll"); ln_end();
     ln_begin(); ln_end();
     ln_begin(); ln_s("S, the state: R running or ready, S sleeping, W waiting for a child,"); ln_end();
-    ln_begin(); ln_s("D blocked, Z a zombie. USER is the task's privilege, kernel or user;"); ln_end();
+    ln_begin(); ln_s("D blocked, Z a zombie. USER is the task's privilege, kernel or user, and"); ln_end();
+    ln_begin(); ln_s("once somebody but root runs something, whose each program is;"); ln_end();
     ln_begin(); ln_s("RES the KiB it holds; sy in %Cpu(s) is the kernel's work for them all."); ln_end();
     ln_begin(); ln_end();
     ln_begin(); ln_s("Any key goes back."); ln_end();
@@ -542,7 +562,7 @@ static void d_row(struct cpusample *b, int k, int d, int smp) {
     ln_begin();
     if (r->state == TS_RUNNING) ln_esc("1m");
     ln_num(r->id, 5); ln_num(r->parent, 5);
-    ln_pad(r->privs ? "user" : "kernel", 7, 0);
+    ln_pad(!r->privs ? "kernel" : users ? pw_nameof(euids[k], 0) : "user", 7, 0);
     if (nices[k] == UNICE_NONE) ln_pad("-", 3, 1); else ln_num(nices[k], 3);
     ln_c(t_state(r->state)); ln_c(' ');
     if (smp && r->cpu >= 0) ln_num(r->cpu, 2);

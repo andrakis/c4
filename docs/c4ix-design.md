@@ -2110,6 +2110,12 @@ gets the exported variables, and the `NAME=VALUE` words before its name
 the shell starts it at `/bin:/usr/bin:/usr/games/bin` whatever it was
 given.
 
+**`PROMPT_COMMAND`** (2026-12-17), when it is set, is run before each prompt,
+as bash does, and `$?` is afterwards what it was. Midnight Commander's
+subshell uses it: the shell says where it is on one descriptor and waits on
+another to be let go on (C4IX has no stopped processes, which is how mc does
+it elsewhere).
+
 **A command still open at a line's end** -- a quote, an `if` without its
 `fi`, a line ending in `|` or `&&`, a here-document's lines -- goes on in
 the next line: a prompt asks for it with `>`, and a script reads on. Input

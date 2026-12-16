@@ -22,6 +22,7 @@
 //   builtins        : true false echo test [ cd pwd exit jobs wait kill rm
 //                   mv break continue return shift set unset export read
 //                   local . eval help
+//   $PROMPT_COMMAND run before each prompt, as bash does
 //   sh -c 'CMD'     CMD alone, its status the shell's: how an SSH server
 //                   runs `ssh host CMD` (docs/c4ix-ssh.md, S2)
 //   at an ssh login, and at the console where its host gives raw keys,
@@ -3918,10 +3919,31 @@ static int sh_prompt_inline() {
 // again (ed_*, below)
 static char pr_text[256];
 
+// $PROMPT_COMMAND, if it is set, is run before each prompt, as bash does it,
+// and $? is as it was after. Midnight Commander's subshell is the one that
+// asks (ports/mc): it has the shell say where it is and wait to be let go on.
+static void sh_text(char *text, char *what);
+static void sh_promptcmd() {
+    char *c, *own;
+    int last;
+    c = v_get("PROMPT_COMMAND", 14);
+    if (!c || !*c) return;
+    // a copy: it may set PROMPT_COMMAND
+    if (!(own = (char *)ualloc(ustrlen(c) + 1))) return;
+    ustrcpy(own, c);
+    last = sh_last;
+    sh_text(own, "PROMPT_COMMAND");
+    ufree(own);
+    sh_last = last;
+    sh_synerr = 0;
+}
+
 static void sh_prompt() {
     char cwd[128], host[68];
     char *p;
     if (!interactive) return;
+    sh_promptcmd();
+    if (sh_exiting) return;
     if (ugethostname(host, 68) < 0) ustrcpy(host, "c4ix");
     p = ustpcpy(pr_text, "c4ix@");
     p = ustpcpy(p, host);

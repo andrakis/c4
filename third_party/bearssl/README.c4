@@ -36,8 +36,8 @@ FILES lists the units: "lib" for the library, "test" for the test
 programs.
 
 patches/NNNN-*.patch are applied by tools/br-vendor.sh in order, after the
-copy. Each says at its top what it changes and why. All touch only test
-programs but 0004, which fixes the library for c4lc at 64 bits:
+copy. Each says at its top what it changes and why. 0004 and 0005 touch the
+library, the others its test programs:
 - 0001: test_speed without 3DES's timings (c4lc has no preprocessing
   numbers).
 - 0002: test_crypto in three parts (c4lc's 256 KB data segment).
@@ -47,6 +47,7 @@ programs but 0004, which fixes the library for c4lc at 64 bits:
 - 0004: i31_moddiv.c multiplies by int64_t where it multiplied int64_t
   by uint32_t. At 64 bits c4lc gives that product a uint32_t
   (docs/c4lc-design.md 14.2), so every RSA i31 key came out wrong.
+- 0005: SHA-2's blocks by C4IX's accelerators (docs/c4ix-tls.md, H2).
 
 To vendor again from a newer commit: check it out in SRC, change the commit
 above, and run

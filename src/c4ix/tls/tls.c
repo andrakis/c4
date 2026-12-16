@@ -33,6 +33,7 @@
 #include <sys/socket.h>
 #include "bearssl.h"
 #include "tls.h"
+#include "tlsaccel.h"
 
 // The machine's date must be at least this, or it counts as none: the CA
 // bundle's date (third_party/ca-certificates/VERSION, 2026-11-30 00:00 UTC),
@@ -535,9 +536,10 @@ static const uint16_t suites[] = {
     BR_TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
 };
 
-// BearSSL's implementations for this word size: at 32 bits the 15-bit
-// integer and curve code (no 64-bit products, which c4lc makes from 16-bit
-// limbs), at 64 bits the 31-bit code (one product an instruction)
+// The primitives: C4IX's accelerators where the machine has them, else
+// BearSSL's C for this word size (tlsaccel.c, TLSA_C_*): at 32 bits the
+// 15-bit integer and curve code (no 64-bit products, which c4lc makes from
+// 16-bit limbs), at 64 bits the 31-bit code (one product an instruction)
 static void pick(struct tls *t) {
     br_ssl_engine_context *e = &t->cc.eng;
     br_x509_minimal_context *m = &t->x.mini;
@@ -556,24 +558,14 @@ static void pick(struct tls *t) {
     br_ssl_engine_set_prf_sha384(e, &br_tls12_sha384_prf);
     br_ssl_engine_set_gcm(e, &br_sslrec_in_gcm_vtable, &br_sslrec_out_gcm_vtable);
     br_ssl_engine_set_chapol(e, &br_sslrec_in_chapol_vtable, &br_sslrec_out_chapol_vtable);
-    br_ssl_engine_set_chacha20(e, &br_chacha20_ct_run);
-    if (sizeof(void *) == 4) {
-        br_ssl_engine_set_ec(e, &br_ec_all_m15);
-        br_ssl_engine_set_rsavrfy(e, &br_rsa_i15_pkcs1_vrfy);
-        br_ssl_engine_set_ecdsa(e, &br_ecdsa_i15_vrfy_asn1);
-        br_ssl_client_set_rsapub(&t->cc, &br_rsa_i15_public);
-        br_ssl_engine_set_aes_ctr(e, &br_aes_ct_ctr_vtable);
-        br_ssl_engine_set_ghash(e, &br_ghash_ctmul32);
-        br_ssl_engine_set_poly1305(e, &br_poly1305_ctmul32_run);
-    } else {
-        br_ssl_engine_set_ec(e, &br_ec_all_m31);
-        br_ssl_engine_set_rsavrfy(e, &br_rsa_i31_pkcs1_vrfy);
-        br_ssl_engine_set_ecdsa(e, &br_ecdsa_i31_vrfy_asn1);
-        br_ssl_client_set_rsapub(&t->cc, &br_rsa_i31_public);
-        br_ssl_engine_set_aes_ctr(e, &br_aes_ct64_ctr_vtable);
-        br_ssl_engine_set_ghash(e, &br_ghash_ctmul64);
-        br_ssl_engine_set_poly1305(e, &br_poly1305_ctmul_run);
-    }
+    br_ssl_engine_set_chacha20(e, &tlsa_chacha20);
+    br_ssl_engine_set_poly1305(e, &tlsa_poly1305);
+    br_ssl_engine_set_aes_ctr(e, &tlsa_aes_ctr_vtable);
+    br_ssl_engine_set_ghash(e, &tlsa_ghash);
+    br_ssl_engine_set_ec(e, &tlsa_ec);
+    br_ssl_engine_set_rsavrfy(e, &tlsa_rsa_vrfy);
+    br_ssl_engine_set_ecdsa(e, &tlsa_ecdsa_vrfy);
+    br_ssl_client_set_rsapub(&t->cc, &TLSA_C_RSA_PUBLIC);
     br_x509_minimal_set_rsa(m, br_ssl_engine_get_rsavrfy(e));
     br_x509_minimal_set_ecdsa(m, br_ssl_engine_get_ec(e), br_ssl_engine_get_ecdsa(e));
 }

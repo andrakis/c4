@@ -23,6 +23,13 @@
  */
 
 #include "inner.h"
+/* C4IX: the blocks by its accelerator, where the machine has it */
+#ifdef __c4__
+#include "c4ix_accel.h"
+#else
+#define cx_find()   0
+#define cx_sha256(b, st, buf, n)   ((void)0)
+#endif
 
 #define CH(X, Y, Z)    ((((Y) ^ (Z)) & (X)) ^ (Z))
 #define MAJ(X, Y, Z)   (((Y) & (Z)) | (((Y) | (Z)) & (X)))
@@ -78,10 +85,15 @@ br_sha2small_round(const unsigned char *buf, uint32_t *val)
 		H = T1 + T2; \
 	} while (0)
 
-	int i;
+	int i, cx;
 	uint32_t a, b, c, d, e, f, g, h;
 	uint32_t w[64];
 
+	cx = cx_find();
+	if (cx) {
+		cx_sha256(cx, (int)val, (int)buf, 1);
+		return;
+	}
 	br_range_dec32be(w, 16, buf);
 	for (i = 16; i < 64; i ++) {
 		w[i] = SSG2_1(w[i - 2]) + w[i - 7]
@@ -211,6 +223,18 @@ sha2small_update(br_sha224_context *cc, const void *data, size_t len)
 	while (len > 0) {
 		size_t clen;
 
+		if (ptr == 0 && len >= 64) {
+			int cx = cx_find();
+
+			if (cx) {
+				clen = len & ~(size_t)63;
+				cx_sha256(cx, (int)cc->val, (int)buf,
+					(int)(clen / 64));
+				buf += clen;
+				len -= clen;
+				continue;
+			}
+		}
 		clen = 64 - ptr;
 		if (clen > len) {
 			clen = len;

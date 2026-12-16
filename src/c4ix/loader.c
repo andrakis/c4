@@ -72,6 +72,7 @@ struct c4r_mod {
     int *slot;                    // pic: the word that holds the task's data base
     int buflen;                   // bytes in buf: the file after its code
     int fino, fmtime, fsize;      // a library: the file it was read from (mod_fileid)
+    int *xh; int xhmask;          // a library's exports by name (mod_hash), or 0
 };
 
 // -fpic libraries, loaded once: the first task's mod, kept, by path
@@ -134,6 +135,7 @@ static int mod_has(struct c4r_mod *m, char *name) {
 }
 
 static void mod_free(struct c4r_mod *m) {
+    if (m->xh && !m->shared) { free((char *)m->xh); m->xh = 0; }
     if (m->shared) { if (m->data) ufree((int)m->data); m->data = 0; m->code = 0; m->buf = 0; return; }
     if (m->code) ufree((int)m->code);
     if (m->data) ufree((int)m->data);
@@ -180,13 +182,13 @@ static int loader_alias(char *path, char *out) {
 }
 
 static int mod_read(char *path, struct c4r_mod *m) {
+    int *w, *we, cb, db;
     char *buf, *p, *data;
     char hdr[80];
     char alias[72];
     int *code;
     int fd, n, total, hlen, rest;
     int entry, codelen, datalen, patchlen, symlen, conslen, deslen, memsz;
-    int i, ptype, paddr, pvalu;
     struct vnode *vn;
     int isprog, werr;
 
@@ -391,14 +393,16 @@ static int mod_read(char *path, struct c4r_mod *m) {
 
     // relocate the code; under -fpic a code word that points into the
     // data holds the OFFSET, since __c4_dbase supplies the base
-    p = m->patches;
-    i = 0;
-    while (i < patchlen) {
-        ptype = loader_word(p); paddr = loader_word(p + sizeof(int)); pvalu = loader_word(p + 2 * sizeof(int));
-        p = p + 3 * sizeof(int);
-        if (ptype == -1) code[paddr] = L((int)(code + pvalu));
-        else if (ptype == -2) code[paddr] = m->pic ? pvalu : L((int)(data + pvalu));
-        ++i;
+    // (a patch is three words: what, where, and the value; a segment is one
+    // region, so one L serves all that point into it)
+    w = (int *)m->patches;
+    we = w + 3 * patchlen;
+    cb = L((int)code);
+    db = m->pic ? 0 : L((int)data);
+    while (w < we) {
+        if (*w == -1) code[w[1]] = cb + w[2] * sizeof(int);
+        else if (*w == -2) code[w[1]] = db + w[2];
+        w = w + 3;
     }
     mod_data_relocate(m, data);
     return 1;
@@ -406,16 +410,15 @@ static int mod_read(char *path, struct c4r_mod *m) {
 
 // The data-resident patches, applied to a copy D of M's data.
 static void mod_data_relocate(struct c4r_mod *m, char *d) {
-    char *p;
-    int i, ptype, paddr, pvalu;
-    p = m->patches;
-    i = 0;
-    while (i < m->npatch) {
-        ptype = loader_word(p); paddr = loader_word(p + sizeof(int)); pvalu = loader_word(p + 2 * sizeof(int));
-        p = p + 3 * sizeof(int);
-        if (ptype == -3) *(int *)(d + paddr) = L((int)(m->code + pvalu));
-        else if (ptype == -4) *(int *)(d + paddr) = L((int)(d + pvalu));
-        ++i;
+    int *w, *we, cb, db;
+    w = (int *)m->patches;
+    we = w + 3 * m->npatch;
+    cb = L((int)m->code);
+    db = L((int)d);
+    while (w < we) {
+        if (*w == -3) *(int *)(d + w[1]) = cb + w[2] * sizeof(int);
+        else if (*w == -4) *(int *)(d + w[1]) = db + w[2];
+        w = w + 3;
     }
 }
 
@@ -444,11 +447,65 @@ static char *mod_symbol(struct c4r_mod *m, int id) {
     return 0;
 }
 
+// A library's exports, a table by name: each place a symbol record's offset
+// in its syms and 1 more, or 0; the next place where two names want one. A
+// program of Midnight Commander's size asks thousands of times, and scanned
+// the library's every symbol for each (a billion instructions to start it).
+// A cached library keeps its table (offsets: mod_trim moves the records).
+// With no memory for one, mod_export scans as before.
+static int sym_exported(char *p) {
+    int c;
+    c = sym_class(p);
+    return !(sym_attrs(p) & (SATTR_STATIC | SATTR_EXTERN)) && (c == SCLASS_FUN || c == SCLASS_GLO);
+}
+static int name_hash(char *p, int len) {
+    int h;
+    h = len;
+    while (len > 0) { h = h * 31 + *p; ++p; --len; }
+    return h ^ (h >> 11);
+}
+static void mod_hash(struct c4r_mod *m) {
+    char *p;
+    int i, n, size, h;
+    n = 0;
+    p = m->syms;
+    i = 0;
+    while (i < m->nsym) { if (sym_exported(p)) ++n; p = sym_next(p); ++i; }
+    size = 64;
+    while (size < n + n / 2) size = size * 2;
+    if (!(m->xh = (int *)(mmu_on ? malloc(size * sizeof(int)) : umem_block(size * sizeof(int))))) return;
+    memset((char *)m->xh, 0, size * sizeof(int));
+    m->xhmask = size - 1;
+    p = m->syms;
+    i = 0;
+    while (i < m->nsym) {
+        if (sym_exported(p)) {
+            h = name_hash(sym_name(p), sym_namelen(p)) & m->xhmask;
+            while (m->xh[h]) h = (h + 1) & m->xhmask;
+            m->xh[h] = p - m->syms + 1;
+        }
+        p = sym_next(p);
+        ++i;
+    }
+}
+
 // What M exports by NAME: the address of a non-static function or
 // global it defines, or 0.
 static int mod_export(struct c4r_mod *m, char *name, int len) {
     char *p;
     int i, c;
+    if (m->xh) {
+        i = name_hash(name, len) & m->xhmask;
+        while (m->xh[i]) {
+            p = m->syms + m->xh[i] - 1;
+            if (sym_namelen(p) == len && !memcmp(sym_name(p), name, len)) {
+                if (sym_class(p) == SCLASS_FUN) return L((int)(m->code + sym_value(p)));
+                return L((int)(m->data + sym_value(p)));
+            }
+            i = (i + 1) & m->xhmask;
+        }
+        return 0;
+    }
     p = m->syms;
     i = 0;
     while (i < m->nsym) {
@@ -624,7 +681,10 @@ static int link_modules(char *path, struct c4r_mod *mods, int n) {
     char *p, *s;
     char name[128];
     int k, i, j, ptype, paddr, pvalu, addr, bad, len, dbid;
+    int *ix, *w, *we;
     bad = 0;
+    k = 1;
+    while (k < n) { if (!(mods + k)->xh && !(mods + k)->shared) mod_hash(mods + k); ++k; }
     k = 0;
     while (k < n) {
         m = mods + k;
@@ -645,15 +705,33 @@ static int link_modules(char *path, struct c4r_mod *mods, int n) {
         // __c4_dbase is most of a -fpic library's symbol references (one
         // per function that touches data): find its id once, not per patch
         dbid = m->pic ? mod_symid(m, "__c4_dbase") : -1;
-        p = m->patches;
-        i = 0;
-        while (i < m->npatch) {
-            ptype = loader_word(p); paddr = loader_word(p + sizeof(int)); pvalu = loader_word(p + 2 * sizeof(int));
-            p = p + 3 * sizeof(int);
-            ++i;
-            if (ptype < 0) continue;
+        // M's symbols by id, each its record's offset and 1 more, and then
+        // the address it was found to have, for the next patch that names it
+        // (0: not yet). An id out of the table's reach is looked for
+        ix = m->nsym ? (int *)malloc(2 * m->nsym * sizeof(int)) : 0;
+        if (ix) {
+            memset((char *)ix, 0, 2 * m->nsym * sizeof(int));
+            p = m->syms;
+            i = 0;
+            while (i < m->nsym) {
+                j = loader_word(p);
+                if (j >= 0 && j < m->nsym && !ix[2 * j]) ix[2 * j] = p - m->syms + 1;
+                p = sym_next(p);
+                ++i;
+            }
+        }
+        w = (int *)m->patches;
+        we = w + 3 * m->npatch;
+        while (w < we) {
+            if (*w < 0) { w = w + 3; continue; }
+            ptype = w[0]; paddr = w[1]; pvalu = w[2];
+            w = w + 3;
             if (ptype == dbid) { m->code[paddr] = L((int)m->slot + pvalu); continue; }
-            if (!(s = mod_symbol(m, ptype))) {
+            if (ix && ptype < m->nsym && ix[2 * ptype]) {
+                if (ix[2 * ptype + 1]) { m->code[paddr] = ix[2 * ptype + 1] + pvalu; continue; }
+                s = m->syms + ix[2 * ptype] - 1;
+            } else s = mod_symbol(m, ptype);
+            if (!s) {
                 kprintf("c4ix: loader: %s: a patch names symbol %d, which is not in its table\n", k > 1 ? m->path : path, ptype);
                 bad = 1;
                 continue;
@@ -688,7 +766,9 @@ static int link_modules(char *path, struct c4r_mod *mods, int n) {
             }
             // &g + k, folded by c4opt: the patch's value is the k
             m->code[paddr] = addr + pvalu;
+            if (ix && ptype < m->nsym) ix[2 * ptype + 1] = addr;
         }
+        if (ix) free((char *)ix);
     }
     return !bad;
 }
@@ -837,7 +917,10 @@ int c4r_load(char *path, struct c4r_image *img) {
         ++k;
     }
     k = 0;
-    while (k < n) { if (!(mods + k)->shared) free((mods + k)->buf); ++k; }
+    while (k < n) {
+        if (!(mods + k)->shared) { free((mods + k)->buf); if ((mods + k)->xh) free((char *)(mods + k)->xh); }
+        ++k;
+    }
     free(mods);
     return 1;
 }

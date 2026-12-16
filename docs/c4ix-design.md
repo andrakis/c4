@@ -679,6 +679,29 @@ with nothing shown). On one CPU, a spinner at -3 beside one at 0 gets
       instructions per data reference.
     - Resolving `__c4_dbase` by id once per module, not by name per
       patch, is what keeps the first load level.
+  - *Large programs* (2026-12-17). Midnight Commander (734K words of code,
+    98,800 patches, 7,300 symbols) took 1,016M cycles to load: for each
+    patch that names a symbol, the program's table was scanned for its id and
+    then each library's for its name. The loader now makes a table of the
+    program's symbols by id, where a symbol's address is kept once found, and
+    each library has its exports in a hash by name, which a cached library
+    keeps (`mod_hash`). With no memory for either it scans as before. The
+    loops over the patches read them as words, with the segment's address
+    worked out once. The same load takes 24M cycles, and C4IX's own start to
+    its first command 46M, from 116M.
+  - *malloc* (2026-12-17). Every `malloc` was a trap into the kernel, and
+    programs like glib's ask for thousands of small blocks. libc now takes
+    chunks from the kernel (4 KB, doubling to 32) and gives blocks of up to
+    1,020 bytes out of them, each size with a list of free ones
+    (`libc/stdlib.c`); a larger block is the kernel's own as before. A
+    program's chunks go back to the kernel when it ends.
+  - *Directories* (2026-12-17). A search of a directory (`vfs_child`) and a
+    listing of it (`vfs_direntry`) started at the first entry each time, so
+    to list 1,000 files and ask for each was half a million steps. Each now
+    goes on from where the last one in that directory ended, and comes round;
+    an entry taken out ends that. A disk's directory, read in the first time,
+    is no longer searched for each name it adds. mc opens 1,000 files in 52M
+    cycles, from 190M.
   - *Restriction:* a `-fpic` library may use other shared code's
     functions, not its globals; the loader refuses otherwise. What libc
     has as globals it also gives by function: `errno` always, and `stdin`,

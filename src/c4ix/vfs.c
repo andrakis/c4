@@ -546,20 +546,41 @@ static int proc_live(struct vnode *vn);
 static void proc_link_fill(struct vnode *vn);
 static int proc_linkok(struct task *c, struct vnode *vn);
 static void proc_pid_text(struct vnode *vn);
+// A program that lists a directory asks for its files in the same order, and
+// a search of its entries from the first, each time, is the square of them:
+// half of what it cost mc to open 1,000. So a search of some length leaves
+// where it ended, and the next one in that directory starts there and comes
+// round to the first. The same for an entry by number (vfs_direntry), which
+// is good while the first entry is the one it was (new ones go in front).
+// An entry taken out ends both (vn_detach, e2_forget); /proc's have neither.
+enum { VFS_HINT_MIN = 16 };
+static struct vnode *hint_dir, *hint_vn;                    // vfs_child's
+static struct vnode *list_dir, *list_first, *list_vn;       // vfs_direntry's
+static int list_at;
 static struct vnode *vfs_child(struct vnode *dir, char *name, int len) {
-    struct vnode *vn;
-    int i;
+    struct vnode *vn, *from;
+    int i, n;
     if (!vfs_isdir(dir)) return 0;
     vfs_dirfill(dir);
-    vn = dir->child;
+    from = dir == hint_dir ? hint_vn : 0;
+    vn = from ? from : dir->child;
+    n = 0;
     while (vn) {
-        i = 0;
-        while (i < len) {
-            if (vn->name[i] != name[i]) { i = -1; break; }
-            ++i;
+        if (vn->name[0] == name[0]) {
+            i = 0;
+            while (i < len) {
+                if (vn->name[i] != name[i]) { i = -1; break; }
+                ++i;
+            }
+            if (i == len) {
+                if (!vn->name[len]) {
+                    if ((from || n > VFS_HINT_MIN) && !vn->procx) { hint_dir = dir; hint_vn = vn; }
+                    return vn;
+                }
+            }
         }
-        if (i == len) { if (!vn->name[len]) return vn; }
-        vn = vn->next;
+        ++n;
+        if (!(vn = vn->next) && from) { vn = dir->child; from = 0; n = VFS_HINT_MIN; }
     }
     return 0;
 }
@@ -1312,13 +1333,14 @@ static void e2_backed(struct vnode *vn, struct e2fs *fs, int ino) {
 static void e2_dirlist(struct vnode *dir) {
     char name[VN_NAME_MAX];
     struct vnode *vn;
-    int pos, ino, isdir, n;
+    int pos, ino, isdir, n, had;
     dir->e2unlisted = 0;
+    had = dir->child != 0;          // (the disk has each name once)
     pos = 0;
     while (ext2_dir_next(dir->e2, dir->e2ino, &pos, name, &ino, &isdir)) {
         if (vfs_nameeq(name, ".") || vfs_nameeq(name, "..")) continue;
         n = 0; while (name[n]) ++n;
-        if (vfs_child(dir, name, n)) continue;
+        if (had && vfs_child(dir, name, n)) continue;
         if (!(vn = vn_alloc(isdir ? VN_DIR : VN_RAMFILE))) return;
         vfs_namecpy(vn->name, name);
         vn->parent = dir;
@@ -2353,6 +2375,7 @@ int vfs_truncate(struct vnode *vn, int len) {
 // Take VN out of its directory's list
 static void vn_detach(struct vnode *vn) {
     struct vnode *p, *q;
+    hint_dir = list_dir = 0;
     p = vn->parent;
     if (p->child == vn) p->child = vn->next;
     else {
@@ -2794,6 +2817,7 @@ static int e2_busy(struct vnode *dir) {
 // DIR's entries let go (their files written back already)
 static void e2_forget(struct vnode *dir) {
     struct vnode *vn, *nx;
+    hint_dir = list_dir = 0;
     vn = dir->child;
     while (vn) {
         nx = vn->next;
@@ -3009,12 +3033,14 @@ int vfs_direntry(struct vnode *dir, int index, char *name, int *isdir) {
     vfs_dirfill(dir);
     vn = dir->child;
     i = 0;
+    if (dir == list_dir && vn == list_first && index >= list_at) { vn = list_vn; i = list_at; }
     while (vn) {
         // /proc's: a process gone, an fd closed (F8), not listed
         if (vn->procx && !proc_live(vn)) { vn = vn->next; continue; }
         if (i == index) {
             vfs_namecpy(name, vn->name);
             *isdir = vn->type == VN_SYMLINK ? 2 : vfs_isdir(vn_res(vn));
+            if (!vn->procx) { list_dir = dir; list_first = dir->child; list_vn = vn; list_at = i; }
             sched_unlock();
             return 1;
         }

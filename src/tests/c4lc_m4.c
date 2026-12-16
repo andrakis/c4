@@ -8,8 +8,8 @@
 //   - int stays inside 32 bits (c4's int is a word; gcc's is 32 bits)
 //   - unsigned int is 32 bits on both, at both sizes
 //   - long and unsigned long are a word on both (gcc is ILP32 / LP64)
-//   - nothing mixes long with unsigned int, where LP64 gcc converts to long
-//     and c4 -- whose long IS int -- converts to unsigned int
+//   - nothing mixes long with unsigned int, whose answers differ between the
+//     two sizes: c4lc_long.c does, with a golden for each
 //   - no sizeof of int, unsigned or long, or of a struct of them: c4 gives
 //     every one of them a word
 //

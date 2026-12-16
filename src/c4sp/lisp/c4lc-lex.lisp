@@ -189,6 +189,10 @@
 ;; source lexes as it always did; the helpers c4lc writes itself
 ;; (p:llsrc, p:fpsrc) are lexed without it (c4lc-parse's p:withll).
 (define lex:cnums false)
+;; 10L and 10LL on a 64-bit target: a long, which against a uint32 is not
+;; what an int is (c4lc-design 14.23). At 32 bits 10L is the word, as 10 is
+(define lex:numk (lambda ()
+	(if (if (> lex:nl 0) (= (sys:wordsize) 8) false) 'NumL 'Num)))
 (define lex:ctok (lambda (wide dec line)
 	(if (= (sys:wordsize) 4)
 		(if wide (list (if (= lex:sfx 0) 'NumLL 'NumULL) (list lex:wlo lex:whi) line)
@@ -202,8 +206,10 @@
 		(if (< lex:val 0) (list 'NumUL lex:val line)
 		(if (if (= lex:nl 0) (if (> lex:val 2147483647) (<= lex:val lex:M32) false) false)
 			(list 'NumU lex:val line)
-		(list 'Num lex:val line)))
-	(list (if (= lex:sfx 0) 'Num (if (= lex:sfx 1) 'NumU 'NumUL)) lex:val line)))))
+		(list (lex:numk) lex:val line)))
+	;; a decimal literal is never unsigned: past 2^31-1 it is a long
+	(if (if (= lex:sfx 0) (> lex:val 2147483647) false) (list 'NumL lex:val line)
+	(list (if (= lex:sfx 0) (lex:numk) (if (= lex:sfx 1) 'NumU 'NumUL)) lex:val line))))))
 
 ;; ---- scanners: each returns the index after the consumed text ----
 
@@ -942,7 +948,7 @@
 						(if lex:cnums (lex:ctok wide (!= c 48) line)
 						(if wide
 							(list (if (= lex:sfx 0) 'NumLL 'NumULL) (list lex:wlo lex:whi) line)
-						(list (if (= lex:sfx 0) 'Num (if (= lex:sfx 1) 'NumU 'NumUL))
+						(list (if (= lex:sfx 0) (lex:numk) (if (= lex:sfx 1) 'NumU 'NumUL))
 							lex:val line)))) (lex:text i pe) acc)))
 		(if (= c 47)
 			(if (= (lex:peek j) 47)

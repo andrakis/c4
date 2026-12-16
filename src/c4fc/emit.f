@@ -436,7 +436,7 @@ VARIABLE FTY                             \ the type TFOLD's result has
 : TFOLD ( a at b bt op -- v ok ) {: a at b bt o | r v ok -- v ok :}
    o oSHL = o oSHR = OR IF at T-PROMOTE ELSE at bt T-UAC THEN TO r
    o CMPOP? IF t_int ELSE r THEN FTY !
-   r t_int = IF a b o FOLD1 EXIT THEN
+   r t_int = r t_long = OR IF a b o FOLD1 EXIT THEN
    r t_uint = W64? AND IF
       a M32 AND TO a
       o oSHL = o oSHR = OR 0= IF b M32 AND TO b THEN
@@ -593,7 +593,7 @@ CREATE WSCR 1 CELLS ALLOT
    SN @ 0 ?DO
       I SYM[] TO y
       I FW                               \ id
-      y y.type @ FW   y y.class @ FW   y y.agg @ FW
+      y y.type @ T-REC FW   y y.class @ FW   y y.agg @ FW
       y y.nlen @ OUT-C
       y y.nlen @ 0 ?DO y y.name @ I + C@ OUT-C LOOP
       y y.val @ FW

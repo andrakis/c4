@@ -784,7 +784,7 @@ is in [c4fc-design.md](c4fc-design.md), "Integer types").
 | type | code (+2 per `*`) | `sizeof` | value range |
 |---|---|---|---|
 | `char`, `void` | 0 | 1 | signed 8-bit (`LC` sign-extends; `CHAR_MIN` is -128) |
-| `int`, `signed`, `long` (and `long long` on a 64-bit target) | 1 | word | the word, signed |
+| `int`, `signed`, and `long` on a 32-bit target | 1 | word | the word, signed |
 | `unsigned char` | 512 | 1 | 0..255 |
 | `signed char` | 576 | 1 | -128..127, same representation as `char` |
 | `short` | 640 | 2 | -32768..32767 |
@@ -792,7 +792,8 @@ is in [c4fc-design.md](c4fc-design.md), "Integer types").
 | `unsigned`, `unsigned int` | 768 | word | 0..2^32-1 **at both word sizes** |
 | `unsigned long` (and `unsigned long long` on a 64-bit target) | 832 | word | the word, unsigned |
 | `__c4_int32` (`int32_t`) on a 64-bit target (14.19) | 1024960 | word | -2^31..2^31-1, kept sign-extended; `int` on a 32-bit target |
-| `long long` on a 32-bit target (M8, 14.7) | 896 | 8 | signed 64-bit |
+| `long` and `long long` on a 64-bit target (14.23) | 896 | word | the word, signed: an `int`'s code, but a `long` against an `unsigned` |
+| `long long` on a 32-bit target (M8, 14.7) | 896 | 8 | signed 64-bit, in two words |
 | `unsigned long long` on a 32-bit target | 960 | 8 | 0..2^64-1 |
 | `struct` k | 1024 + 64k | layout | — |
 
@@ -839,8 +840,9 @@ included (`char + 1` is a `char`; `?:` has its else-arm's type).
   operand is unsigned the code is what it always was. Because c4's
   `int` is a word and `unsigned` is 32 bits, the 32-bit C rule is
   applied at both sizes: `-1 < 1u` is false, `u == -1` is true — what
-  gcc says for `int`. For `long` against `unsigned` LP64 gcc says long;
-  c4, whose `long` IS `int`, says unsigned (a documented deviation).
+  gcc says for `int`. `long` against `unsigned` is a `long` at 64 bits, as
+  LP64 gcc says (14.23; until 2026-12-17 it was unsigned, c4's `long`
+  having been its `int`).
 - **Ordering** of a whole unsigned word (`unsigned long`, and
   `unsigned` on a 32-bit host): both operands `XOR` the sign bit, then
   the signed compare. `==` and `!=` need nothing.
@@ -1851,15 +1853,8 @@ found two things, one at each size.
   c4lc predefines `__c4_int32__`, and C4IX's `stdint.h` makes `int32_t`
   `__c4_int32` when it is defined. c4fc has no such type and keeps `int`.
 
-Not changed: c4's `int` at 64 bits is gcc's `long` too, and against
-`unsigned` it gives `unsigned` (14.2's documented deviation), so `(long
-long)x ^ u` with `u` a `uint32_t` is cut to 32 bits where gcc keeps 64.
-Neither KEM writes it. BearSSL's `i31_moddiv.c` does (`qa -= qa * (r &
-2)`, `qa` an `int64_t`, `r` a `uint32_t`: a negative `qa` came back as its
-low 32 bits), and every RSA i31 key at 64 bits was wrong until its patch
-0004 (`third_party/bearssl/patches`, docs/c4ix-tls.md) cast the factor.
-A real fix would give `long long` at 64 bits a code of its own that wins
-against `unsigned`, as `__c4_int32` has one.
+Not changed here, but since (14.23): c4's `long` at 64 bits was its `int`,
+so against `unsigned` it gave `unsigned`. Neither KEM writes that.
 
 Tests (test-c4lc): `c4lc_i32.c` (wraparound, `++`/`--`, compound
 assignment, globals, members and pointers; conversions from wider values,
@@ -1962,6 +1957,58 @@ the only source c4lc builds here with such a spelling (a scan of the tree's
 Tests: `c4lc_ppnum.c` against gcc's golden at both sizes (test-c4lc), its
 tokens from c4fc's preprocessor the same as c4lc's (test-c4fc), and the two
 errors' places in both (`c4lc-where.sh`).
+
+### 14.23 `long` against `unsigned` at 64 bits (2026-12-17)
+
+At 64 bits c4's `int` is the word, and so `long` and `long long` were
+`int`. Nothing could tell them apart but C's usual arithmetic conversions:
+an `int` and an `unsigned int` meet in `unsigned int`, and a 64-bit `long`
+and an `unsigned int` in `long`. c4lc gave both the first answer, so
+`-5L * 2u` was 4294967286. It said so here and in M4's test, and then
+BearSSL's `i31_moddiv.c` did it for real: `qa -= qa * (r & 2)`, `qa` an
+`int64_t` and `r` a `uint32_t`, cut a negative product to its low 32 bits,
+and every RSA key made with i31 at 64 bits was wrong. BearSSL was patched
+(0004); the patch is gone now.
+
+`long` and `long long` on a 64-bit target are a type of their own, 896:
+`p:LL` / `g:LL`, the code `long long` has in two words at 32 bits, which no
+64-bit compile ever used. It is one word, loaded, stored, converted and
+computed with as an `int` is; `g:ll?`, the two-word kind, is never true at
+64 bits. What differs is the conversions:
+
+- **The ranks** are `int < unsigned < long < unsigned long`. Two operands
+  that meet in a `long` (`g:longbin?`) take the plain signed operations: an
+  `unsigned`'s value is in [0, 2^32) already, so it IS the `long` C makes
+  of it, and nothing is masked. `?:`, `~`, unary `-` and `<<` `>>` keep a
+  `long`, and a pointer difference is one (C's `ptrdiff_t`).
+- **An `int` is still C's `int`** here: `(int)l * u` is unsigned, and
+  `i * u` too.
+- **Literals:** one with an `L` is a `long` (a `NumL` token), and so is one
+  that 32 bits cannot hold. Without `-conforming` an unsuffixed literal from
+  2^31 to 2^32-1 stays an `int`, as 14.3 has hex ones; with it a decimal one
+  is a `long` and a hex one `unsigned`, as C says.
+- **Symbol records** write a `long` as `int`'s code, as they always have
+  (`g:recty`), so nothing that reads a `.c4r` sees a difference.
+
+c4fc has the same type (`t_long`, types.f) and writes the same images.
+
+Still c4's own: `sizeof` is an `int`, so `sizeof x * u` is unsigned, where
+C's `size_t` keeps 64 bits; and a call through a function pointer gives an
+`int` whatever the pointer returns, so `(*f)() * u` is unsigned
+too. Cast the one or the other.
+
+What it changed: the 32- and 64-bit disks and the CD were built with every
+unit compiled by the compiler before and after and compared. All 3,410 at 32
+bits are the same bytes, and all but three of the 1,266 at 64, which only lose
+masks: libc's `tremem.c` (an alignment, the same value), Dropbear's
+`svr-auth.c` (a failed login's delay, positive either way) and OpenSSH's
+`fmt_scaled.c`, whose `scan_scaled` had cut a number of 2^32 or more to its
+low 32 bits (nothing here calls it).
+
+Tests: `c4lc_long.c`, gcc -m32's and -m64's goldens (50 of its lines were
+wrong at 64 bits), in test-c4lc plain, `-O` and `-minline`, and in
+`C4FC_GEN_SWEEP`; BearSSL's own RSA tests with `i31_moddiv.c` as upstream
+has it.
 
 ## 15. Source maps: `-g` (track S, S0-S2, 2026-10-24)
 

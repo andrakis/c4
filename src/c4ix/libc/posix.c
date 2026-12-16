@@ -27,6 +27,7 @@
 #include <utime.h>
 #include <sys/file.h>
 #include <sys/uio.h>
+#include <sys/select.h>
 #include <sys/statvfs.h>
 #include "mntent.h"
 
@@ -230,6 +231,23 @@ int sigsuspend(sigset_t *mask) {
     sigprocmask(SIG_SETMASK, &old, 0);
     errno = EINTR;
     return -1;
+}
+
+// A signal that MASK lets in, waiting since it was blocked, has its handler run
+// as the mask is set: that is the interruption (EINTR), and nothing is waited for
+int pselect(int n, fd_set *rd, fd_set *wr, fd_set *ex, struct timespec *ts, sigset_t *mask) {
+    struct timeval tv;
+    sigset_t old;
+    int r, e;
+    if (ts) { tv.tv_sec = ts->tv_sec; tv.tv_usec = (ts->tv_nsec + 999) / 1000; }
+    if (!mask) return select(n, rd, wr, ex, ts ? &tv : 0);
+    __libc_eintr();
+    sigprocmask(SIG_SETMASK, mask, &old);
+    if (__libc_eintr()) { r = -1; e = EINTR; }
+    else { r = select(n, rd, wr, ex, ts ? &tv : 0); e = errno; }
+    sigprocmask(SIG_SETMASK, &old, 0);
+    if (r < 0) errno = e;
+    return r;
 }
 
 int killpg(int pg, int sig) {

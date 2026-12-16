@@ -1,0 +1,16 @@
+1 des3
+2 3des_tab_cbcenc
+3 3des_tab_cbcdec
+4 128_big
+5 0x2g
+6 1e5x
+3des|1_tab|0x2|1e5
+1.2.3|3 des|0x1F.a_b|.5f_x
+1e+5x|1E-3_y|0x1p+2z
+1+2|1 +2|7-x
+3des|1_2|1.2.3
+123 7 11 22
+12 31 15 1024
+12 127 3
+3 2 30 8
+if ok

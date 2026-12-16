@@ -160,6 +160,16 @@ static int mod_in(int fd, struct vnode *vn, int off, char *dst, int n) {
     return got == n;
 }
 
+// mod_in did not: PATH's bytes could not be had, and why. 0.
+static int mod_unread(int fd, struct vnode *vn, char *path) {
+    if (fd >= 0) close(fd);
+    if (vn && vfs_preaderr() == 12) {
+        loader_err = SPAWN_NOMEM;
+        kprintf("c4ix: loader: out of memory reading %s\n", path);
+    } else kprintf("c4ix: loader: cannot read %s: the %s did not give its bytes\n", path, vn && vn->e2 ? "disk" : "host");
+    return 0;
+}
+
 // Read and relocate one image. Returns 1 and fills M; its buf stays
 // allocated until the caller has linked it.
 // a program asked for by its name on the boot drive (c4ix-sh.c4r,
@@ -281,11 +291,12 @@ static int mod_read(char *path, struct c4r_mod *m) {
     // in one piece of the heap, and a 32 MB b4ke -B -j 3 ran out of
     // memory one run in three (docs/c4ix-design.md).
     hlen = 13 + 8 * sizeof(int);   // signature, version, wordbits, padding; 7 lengths; 'C'
-    if (total < hlen || !mod_in(fd, vn, 0, hdr, hlen)) {
+    if (total < hlen) {
         if (fd >= 0) close(fd);
         if (!loader_quiet) kprintf("c4ix: loader: %s is not a .c4r\n", path);
         return 0;
     }
+    if (!mod_in(fd, vn, 0, hdr, hlen)) return mod_unread(fd, vn, path);
     p = hdr;
     if (!(p[0] == 'C' && p[1] == '4' && p[2] == 'R')) {
         if (fd >= 0) close(fd);
@@ -326,10 +337,8 @@ static int mod_read(char *path, struct c4r_mod *m) {
         return loader_nomem(path, codelen * sizeof(int));
     }
     if (!mod_in(fd, vn, hlen, (char *)code, codelen * sizeof(int))) {
-        if (fd >= 0) close(fd);
         ufree((int)code);
-        kprintf("c4ix: loader: cannot read %s\n", path);
-        return 0;
+        return mod_unread(fd, vn, path);
     }
     // the rest, into a buffer of its size
     if (!(buf = vfs_malloc(rest + 16))) {
@@ -338,11 +347,9 @@ static int mod_read(char *path, struct c4r_mod *m) {
         return loader_nomem(path, rest);
     }
     if (!mod_in(fd, vn, hlen + codelen * sizeof(int), buf, rest)) {
-        if (fd >= 0) close(fd);
         ufree((int)code);
         free(buf);
-        kprintf("c4ix: loader: cannot read %s\n", path);
-        return 0;
+        return mod_unread(fd, vn, path);
     }
     if (fd >= 0) close(fd);
     total = rest;

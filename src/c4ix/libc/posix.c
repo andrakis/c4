@@ -923,12 +923,12 @@ DIR *fdopendir(int fd) {
 // a symbolic link's target, N bytes at most and no 0 after (the kernel's
 // SYS_READLINK, which says -errno: EINVAL for what is no link); and
 // /proc/self/exe and /proc/N/exe, which read as links to the program
-int readlinkat(int dirfd, char *path, char *buf, int n) {
+ssize_t readlinkat(int dirfd, char *path, char *buf, int n) {
     char pb[PATH_MAX];
     if (!(path = at_path(dirfd, path, pb))) return -1;
     return readlink(path, buf, n);
 }
-int readlink(char *path, char *buf, int n) {
+ssize_t readlink(char *path, char *buf, int n) {
     int k;
     if (!path || !path[0]) { errno = ENOENT; return -1; }
     if (n <= 0) { errno = EINVAL; return -1; }

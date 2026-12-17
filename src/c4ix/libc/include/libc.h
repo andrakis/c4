@@ -28,7 +28,11 @@
 //
 // Two departures a C programmer will notice. A function pointer is an
 // int here -- c4lc calls any variable -- so qsort and atexit take one.
-// And sizes are int: size_t and ssize_t are int, as every word is.
+// And size_t is int, as every word is. The types that are a signed long on
+// LP64 Unix (ssize_t, off_t, time_t ...) are long here too: the same word,
+// but at 64 bits an int less an unsigned int is unsigned, in 32 bits, and a
+// long less one is a long (docs/c4lc-design.md 14.23). tail seeks to
+// `current - off * 65536`, and lost its place while off_t was int.
 //
 
 #ifndef __C4IX_LIBC_H
@@ -88,21 +92,21 @@ typedef int size_t;
 #else
 typedef unsigned int size_t;   // musl's units (musl/README): their -1 is "no limit"
 #endif
-typedef int ptrdiff_t;
-typedef int ssize_t;
-typedef int off_t;
+typedef long ptrdiff_t;
+typedef long ssize_t;
+typedef long off_t;
 typedef int pid_t;
 typedef int mode_t;
-typedef int time_t;
+typedef long time_t;
 typedef int uid_t;
 typedef int gid_t;
 typedef int dev_t;
 typedef int ino_t;
 typedef int nlink_t;
-typedef int blksize_t;
-typedef int blkcnt_t;
+typedef long blksize_t;
+typedef long blkcnt_t;
 typedef int id_t;
-typedef int suseconds_t;
+typedef long suseconds_t;
 typedef unsigned int useconds_t;
 
 // ---- errno ----
@@ -229,15 +233,15 @@ enum { F_GETLK = 5, F_SETLK = 6, F_SETLKW = 7, F_RDLCK = 0, F_WRLCK = 1, F_UNLCK
 // lockf's (F7)
 enum { F_ULOCK = 0, F_LOCK = 1, F_TLOCK = 2, F_TEST = 3 };
 int  lockf(int fd, int cmd, off_t len);
-struct flock { short l_type; short l_whence; int l_start; int l_len; int l_pid; };
+struct flock { short l_type; short l_whence; off_t l_start; off_t l_len; int l_pid; };
 
 int  open(char *path, int flags, ...);
 int  fcntl(int fd, int cmd, ...);
 int  creat(char *path, int mode);
 int  close(int fd);
-int  read(int fd, char *buf, int n);
-int  write(int fd, char *buf, int n);     // libc4ix's
-int  lseek(int fd, int off, int whence);
+ssize_t read(int fd, char *buf, int n);
+ssize_t write(int fd, char *buf, int n);     // libc4ix's
+off_t lseek(int fd, off_t off, int whence);
 int  dup(int fd);
 int  dup2(int fd, int to);
 int  pipe(int *fds);
@@ -266,8 +270,8 @@ unsigned int sleep(unsigned int s);
 int  usleep(int us);
 void _exit(int code);
 int  link(char *path, char *newpath);
-int  truncate(char *path, int len);
-int  ftruncate(int fd, int len);
+int  truncate(char *path, off_t len);
+int  ftruncate(int fd, off_t len);
 // posix.c's: the task's user and group ids are the kernel's (SYS_CRED,
 // plan-users.md U1), and so are sessions and process groups (setsid,
 // setpgid, tcsetpgrp), for its ptys
@@ -310,8 +314,8 @@ int  fchdir(int fd);        // the kernel's: into the directory FD is open on
 // an absolute PATH
 int  symlink(char *target, char *path);
 int  symlinkat(char *target, int dirfd, char *path);
-int  readlink(char *path, char *buf, int n);
-int  readlinkat(int dirfd, char *path, char *buf, int n);
+ssize_t readlink(char *path, char *buf, int n);
+ssize_t readlinkat(int dirfd, char *path, char *buf, int n);
 int  pause();
 unsigned int alarm(unsigned int s);
 char *ttyname(int fd);
@@ -394,7 +398,7 @@ struct timespec { time_t tv_sec; long tv_nsec; };
 // must be built again.)
 struct stat {
     int st_mode;
-    int st_size;
+    off_t st_size;
     struct timespec st_mtim;
     int st_nlink;
     int st_ino;         // the same for two names of one file (link)
@@ -404,8 +408,8 @@ struct stat {
     int st_rdev;
     struct timespec st_atim;
     struct timespec st_ctim;
-    int st_blksize;
-    int st_blocks;      // 512-byte blocks
+    blksize_t st_blksize;
+    blkcnt_t st_blocks;      // 512-byte blocks
 };
 #define st_atime st_atim.tv_sec
 #define st_mtime st_mtim.tv_sec

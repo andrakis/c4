@@ -300,7 +300,7 @@ timeout_handler(int sig UNUSED_PARAM)
 	off_t pos;
 	int sv_errno = errno;
 
-	if ((int)(monotonic_sec() - G.end_time) >= 0)
+	if ((int32_t)(monotonic_sec() - G.end_time) >= 0)
 		goto timed_out;
 
 	if (!G.local_file_fd)

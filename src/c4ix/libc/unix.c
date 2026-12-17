@@ -152,7 +152,7 @@ int __libc_io_errno(int fd);
 // (what the console or a Terminal gives a program with its keys raw goes
 // through c_iflag: posix.c, __libc_tty_in)
 extern int __libc_tty_in(int fd, char *buf, int n);
-int read(int fd, char *buf, int n) {
+ssize_t read(int fd, char *buf, int n) {
     int r;
     r = uread(fd, buf, n);
     if (r < 0) return fail(__libc_io_errno(fd));
@@ -168,7 +168,7 @@ static void write_err(int fd) { errno = __libc_wr_errno(fd); }
 void __attribute__((constructor)) __unix_write_err() { __c4ix_write_err = write_err; }
 
 // A RAM file seeks; anything else is a pipe, the console or a host file
-int lseek(int fd, int off, int whence) {
+off_t lseek(int fd, off_t off, int whence) {
     int r, st[ST_WORDS];
     if ((r = ulseek(fd, off, whence)) >= 0) return r;
     if (ufstat(fd, st, ST_WORDS) < 0) return fail(EBADF);
@@ -183,12 +183,12 @@ int link(char *path, char *newpath) {
     return fail(r < -1 ? 0 - r : EPERM);
 }
 
-int ftruncate(int fd, int len) {
+int ftruncate(int fd, off_t len) {
     if (len < 0) return fail(EINVAL);
     return uftruncate(fd, len) < 0 ? fail(EINVAL) : 0;
 }
 
-int truncate(char *path, int len) {
+int truncate(char *path, off_t len) {
     int fd, r;
     if ((fd = open(path, O_WRONLY)) < 0) return -1;
     r = ftruncate(fd, len);

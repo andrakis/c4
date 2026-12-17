@@ -28,7 +28,11 @@ TOOLS = c4cc c4rlink c4rdump cpp c4sp c4th c4sc
 # and the rest keep their names in /bin. /bin/busybox-mmu is the
 # same applets built to fork (CONFIG_NOMMU off), which needs the MMU; its
 # names are in /usr/busybox/mmu/bin.
-BUSYBOX = cat chgrp chmod chown cp cryptpw echo false flock ftpd ftpget ftpput grep head httpd hush ln ls mkdir mkfifo mv nc nslookup passwd pgrep pidof ping pkill ps readlink realpath rm stat tail tcpsvd telnet touch true udpsvd wc wget
+# busybox-suid (4755, root's) is a Busybox of su and passwd alone, the one
+# setuid program (docs/c4ix-users.md, U4): its names are in /bin, and in
+# /usr/busybox/bin. USERS' names are in /bin too: C4IX has none of its own.
+USERS = addgroup adduser chpasswd delgroup deluser false groups id login true whoami
+BUSYBOX = addgroup adduser cat chgrp chmod chown chpasswd cp cryptpw delgroup deluser echo false flock ftpd ftpget ftpput grep groups head httpd hush id ln login ls mkdir mkfifo mv nc nslookup pgrep pidof ping pkill ps readlink realpath rm stat tail tcpsvd telnet touch true udpsvd wc wget whoami
 # Unpacked over / after everything above, by c4ix-persist (which then
 # lays the last session's saved changes over it): in the background
 # at the console's boot (vfsload prints the task; "wait ID" blocks on it),
@@ -47,6 +51,12 @@ ARCHIVES = c4ix-root.tgz
 		# sync is persist save (src/c4ix/user/persist.c), and download is
 		# persist download: a file or folder handed to the web page
 		sync: ilink(/bin/persist)
+		# users: the tools that make and name them, and the setuid two
+		busybox-suid: c4ix-busybox-suid.c4r mode(4755)
+		su: ilink(/bin/busybox-suid) mode(4755)
+		passwd: ilink(/bin/busybox-suid) mode(4755)
+		each($USERS):
+			$1: ilink(/bin/busybox)
 		download: ilink(/bin/persist)
 		# Dropbear's programs, each dropbearmulti under its own name
 		# (docs/c4ix-ssh.md): the SSH server, which sshd turns on and off,
@@ -119,6 +129,8 @@ ARCHIVES = c4ix-root.tgz
 			bin/:
 				each($BUSYBOX):
 					$1: ilink(/bin/busybox)
+				su: ilink(/bin/busybox-suid) mode(4755)
+				passwd: ilink(/bin/busybox-suid) mode(4755)
 			mmu/:
 				bin/:
 					each($BUSYBOX):

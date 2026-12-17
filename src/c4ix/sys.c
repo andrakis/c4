@@ -2436,6 +2436,20 @@ static int sys_vprintf(int fd, char *fmt, int *argv, int argc) {
     return pf_out;
 }
 
+// puts as c4m runs it: the string, then a newline. Until 2026-12-17 the
+// newline was missing here, and only here. Where the string has to wait for
+// room the opcode runs again, so the newline must never be what waits: the
+// string would go out twice. vfs_write does not wait. The one newline it can
+// lose is to a TCP connection whose send ring the string filled exactly.
+static int sys_puts(char *s, int len) {
+    struct file *f;
+    int r;
+    r = sys_write(FD_STDOUT, s, len);
+    if (sys_restart || r != len) return r;
+    if (!(f = fd_get(sched_current(), FD_STDOUT))) return -1;
+    return vfs_write(f, "\n", 1) == 1 ? len + 1 : -1;
+}
+
 // A protected task executed a host syscall opcode. Service it on the
 // kernel's terms and leave the result in the trapped accumulator.
 // Anything unrecognized kills the task rather than silently letting
@@ -2454,7 +2468,7 @@ void sys_pmviolation(int op, int *sp, int *returnpc, int *a) {
         return;
     case C4IX_OP_PUTS:
         if ((i = ustrlen((char *)sp[0])) < 0) { *a = -1; return; }
-        *a = sys_write(FD_STDOUT, (char *)sp[0], i);
+        *a = sys_puts((char *)sp[0], i);
         return;
     case C4IX_OP_PRTF:
         // returnpc points at the ADJ that follows PRTF; its operand

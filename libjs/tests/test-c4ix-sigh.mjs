@@ -65,6 +65,6 @@ type('spin 1000');
 until(() => vm.dev.simMs() > 0 && text(n0).length > 8, 400);
 for (let i = 0; i < 20; i++) vm.run(2e6);
 ctrlC();
-check(until(() => prompt(n0), 4000) && /cancelling task \d+/.test(text(n0)),
+check(until(() => prompt(n0), 4000) && /\^C\r?\n/.test(text(n0)) && !text(n0).includes('interrupt:'),
   'and the kernel\'s own handler is still the machine\'s: Ctrl-C cancels spin', text(n0));
 process.exit(fail);

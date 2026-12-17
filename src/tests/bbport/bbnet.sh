@@ -74,13 +74,16 @@ yes_if() { if "$@" > /dev/null 2>&1; then echo yes; else echo no; fi; }
 section() { printf '%s\n' "$out" | sed -n "/^$1\$/,/^BB-END\$/p" | grep -v "^$1\$\|^BB-END\$\|^c4ix@\|^\$\|^persist: \|^tar: cannot write /build/" | sort; }
 
 # the applets: the disk manifest's BUSYBOX line (src/c4bb/fs/c4ix.vfs.txt),
-# which is the configuration's (bb-config.sh), sorted as section() sorts
-ALL="$(sed -n 's/^BUSYBOX = //p' src/c4bb/fs/c4ix.vfs.txt | tr ' ' '\n' | sort | tr '\n' ' ')"
-NALL=$(echo $ALL | wc -w)
-check "busybox --list says the $NALL the manifest has" \
+# which is the configuration's (bb-config.sh), sorted as section() sorts --
+# but for passwd, which each Busybox has and whose name is busybox-suid's,
+# as su's is (docs/c4ix-users.md, U4): /usr/busybox/bin has those two
+names() { echo "$(sed -n 's/^BUSYBOX = //p' src/c4bb/fs/c4ix.vfs.txt) $*" | tr ' ' '\n' | grep . | sort | tr '\n' ' '; }
+ALL="$(names passwd)"
+HELD="$(if [ -n "$FORK" ]; then names; else names passwd su; fi)"
+check "busybox --list says the $(echo $ALL | wc -w) the manifest has" \
     $( [ "$(section BB-LIST | tr '\n' ' ')" = "$ALL" ] && echo yes || echo no)
-check "$NAMES holds the $NALL" \
-    $( [ "$(section BB-NAMES | tr '\n' ' ')" = "$ALL" ] && echo yes || echo no)
+check "$NAMES holds its $(echo $HELD | wc -w)" \
+    $( [ "$(section BB-NAMES | tr '\n' ' ')" = "$HELD" ] && echo yes || echo no)
 crc=$(printf '%s\n' "$out" | sed -n "s|^\([0-9a-f]*\) [0-9]* $F\$|\1 |p" | head -1)
 size=$(printf '%s\n' "$out" | sed -n "s|^[0-9a-f]* \([0-9]*\) $F\$|\1|p" | head -1)
 same() { printf '%s\n' "$out" | grep -qx "${crc}$size $1"; }

@@ -127,6 +127,22 @@ static int peer_of(int fd, int *ip, int *port) {
     *ip = w[0] & ALL32; *port = w[1];
     return 0;
 }
+// write's -1 as errno (unix.c): as read's, but a TCP connection that can
+// send no more is not "not yet". Dropbear writes to one that does not wait,
+// and tries again for ever at EAGAIN: a client gone before its key exchange
+// kept a session running flat out until the login time limit
+int __libc_wr_errno(int fd) {
+    int e, st, ip, port;
+    e = __libc_io_errno(fd);
+    if ((e != EAGAIN && e != EBADF) || __c4ix_sys(KS_SOCKINFO, fd, 2, 0) != KK_TCP) return e;
+    st = __c4ix_sys(KS_SOCKINFO, fd, 3, 0);
+    if (st == KN_RESET) return ECONNRESET;
+    if (st == KN_TIMEDOUT) return ETIMEDOUT;
+    if (st == KN_INPROGRESS) return e;
+    // over both ways, never made, or our side shut
+    if ((fd < NFD && (o_bits[fd] & OB_SHUTWR)) || peer_of(fd, &ip, &port) < 0) return EPIPE;
+    return e;
+}
 
 // ---- addresses ----
 

@@ -498,6 +498,18 @@ int con_intr_key(int id, int reading) {
     return 1;
 }
 
+// The console's Ctrl-C at a job, shown as an ssh login's pty shows it: ^C,
+// and a new line for what comes next. Only the new line while a program
+// has the raw keys (top) or the echo off (passwd), as from a pty without
+// ECHO, and on native c4m, whose own terminal has echoed the ^C already
+// (libjs and c4pc, C4IX_I_C4MJS, take the key and echo nothing for it).
+// The console's alone: what was interrupted is in the kernel log.
+void con_intr_echo() {
+    if (!con_rawfd && host_has(C4IX_I_C4MJS)) { con_emit('^'); con_emit('C'); }
+    con_emit('\n');
+    con_flush();
+}
+
 // One byte of a task's, through the ESC _ T mode ESC \ reader: what turns
 // out not to be one goes out as it came.
 static void con_tbyte(int c) {

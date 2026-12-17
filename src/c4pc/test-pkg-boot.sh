@@ -14,7 +14,13 @@
 #      own files are all 0644 in the package; an account added stays
 #   4. the PC booted from the disk again: a shell; the records, the new
 #      version; an ordinary user runs programs
-#   5. on c4pc-host: a second repository's vi is seen as newer
+#   5. on c4pc-host: a second repository's vi is seen as newer; and asked
+#      five times more, the machine started again each time, seconds apart,
+#      behind the same router: its ports and sequence numbers are not the
+#      last boot's, whose connections the router still has
+# /var (docs/c4ix-install.md): what is put there is the disk's at the next
+# boot, the page install wrote for httpd too (at 32 bits; at 64 the disk has
+# no /var until C4IX makes it), and /var/log is not.
 # and the disk read back with debugfs: every file of the new base with its
 # bytes, every program 0755.
 set -u
@@ -92,7 +98,8 @@ for w in ${1:-32 64}; do
   v3=$(python3 -I src/c4pc/pkgcheck.py bump $REPO $W/www/r3-$w vi-$w /usr/share/pkgvi.txt "a newer vi") || bad "$w: the newer vi"
   sign $W/www/r2-$w; sign $W/www/r3-$w
   t=text; [ $w = 64 ] && t=text64
-  s=(); for l in mode=install disk=hd0 "components=busybox vi" versions=$t swap=0; do s+=("cmd:echo $l >> /tmp/a"); done
+  comps="busybox vi"; svc=; [ $w = 32 ] && { comps="busybox vi httpd"; svc=httpd; }
+  s=(); for l in mode=install disk=hd0 "components=$comps" "services=$svc" versions=$t swap=0; do s+=("cmd:echo $l >> /tmp/a"); done
   boot a$w cd "expect:c4ix-sh" "sleep:2" "cmd:mount cdrom" "${s[@]}" "send:install -a /tmp/a --progress\\n" "expect:@done" "sleep:2" "${END[@]}"
   off=$(python3 -c 'import sys,struct; b=open(sys.argv[1],"rb").read(512); print(struct.unpack("<I", b[454:458])[0] * 512)' $D)
   # the disk's first boot: the records; then the bad state
@@ -100,7 +107,8 @@ for w in ${1:-32 64}; do
   [ $w = 32 ] && state+=("cmd:mkdir /etc/pkg/records" "cmd:cp /usr/lib/pkg/records/*.* /etc/pkg/records" "cmd:rm -r /usr/lib/pkg/records" \
     "cmd:echo mkdir /var/lib >> /etc/rc" "cmd:echo ln -s /etc/pkg/records /var/lib/pkg >> /etc/rc")
   boot b$w disk "expect:c4ix-sh" "sleep:8" "cmd:echo ==L" "cmd:pkg list" "cmd:echo ==M" \
-    "cmd:echo ann:x:1000:1000::/home/ann:/bin/sh >> /etc/passwd" "${state[@]}" "${END[@]}"
+    "cmd:echo ann:x:1000:1000::/home/ann:/bin/sh >> /etc/passwd" \
+    "cmd:mkdir /var/www" "cmd:echo kept here > /var/www/kept.txt" "cmd:echo this boot > /var/log/mine" "${state[@]}" "${END[@]}"
   sec b$w L M | grep -q "^i base-$w:ix$w " && sec b$w L M | grep -q "^i vi-$w:ix$w " && ok "$w: booted from its disk, pkg has its records" || bad "$w: pkg list after the first boot: '$(sec b$w L M | grep "^i" | tr '\n' ' ')'"
   put $W/www/test.pub /etc/pkg/keys/test.pub; put $W/www/asuser$w.c4r /bin/asuser
   hosted c$w 'echo ==U' "pkg --repo $U/r2-$w upgrade" 'echo ==V' 'pkg repair' 'chmod 755 /bin/asuser'
@@ -108,14 +116,21 @@ for w in ${1:-32 64}; do
   [ $w = 32 ] && { sec c$w U V | grep -q "^pkg: the records are in /usr/lib/pkg/records now, moved from /var/lib/pkg" && ok "$w: the records moved, from where the Pi had them" || bad "$w: the records were not moved"
                    sec c$w U V | grep -qE "^pkg: [0-9]+ programs made 0755" && ok "$w: programs left 0644 put right" || bad "$w: the 0644 programs"; }
   boot d$w disk "expect:c4ix-sh" "sleep:8" "cmd:echo ==L" "cmd:pkg list" "cmd:echo ==A" "cmd:asuser 1000 ls /usr/share" "cmd:asuser 1000 cat /usr/share/pkgboot.txt" \
-    "cmd:echo ==N" "cmd:echo ==O" "cmd:cat /etc/passwd" "cmd:echo ==P" "${END[@]}"
+    "cmd:echo ==N" "cmd:echo ==O" "cmd:cat /etc/passwd" "cmd:echo ==P" \
+    "cmd:cat /var/www/kept.txt" "cmd:cat /var/www/index.html" "cmd:ls /var/log" "cmd:grep -c ext2 /var/log/kernel" "cmd:echo ==Q" "${END[@]}"
   hosted e$w 'echo ==N' "pkg --repo $U/r3-$w -n upgrade" 'echo ==O'
   grep -q "c4ix-sh -- " $W/d$w.lf && sec d$w L A | grep -qF "i base-$w:ix$w $v2 " && sec d$w L A | grep -q "^i vi-$w:ix$w " && ok "$w: booted again: a shell, and the records with the new base" || bad "$w: after the upgrade: '$(sec d$w L A | tail -3 | tr '\n' ' ')'"
   sec d$w A N | grep -q "asuser: uid 1000 euid 1000" && sec d$w A N | grep -qx "pkgboot.txt" && sec d$w A N | grep -qx "a newer base" && ok "$w: an ordinary user runs programs" || bad "$w: a user's ls and cat: '$(sec d$w A N | tail -4 | tr '\n' ' ')'"
   sec e$w N O | grep -qF "vi-$w $v3 " && ok "$w: a later upgrade sees vi $v3" || bad "$w: pkg -n upgrade: '$(sec e$w N O | tail -3 | tr '\n' ' ')'"
+  n=0; for i in 1 2 3 4 5; do hosted p$w-$i 'echo ==N' "pkg --repo $U/r3-$w -n upgrade" 'echo ==O'; sec p$w-$i N O | grep -qF "vi-$w $v3 " && n=$((n + 1)); done
+  [ $n = 5 ] && ok "$w: started again five times in a row, the server answers each time" || bad "$w: the server answered $n of 5 boots in a row: '$(cat $W/p$w-*.lf | grep -m1 "^pkg: http")'"
+  sec d$w P Q | grep -qx "kept here" && ok "$w: a file put in /var/www is there at the next boot" || bad "$w: /var/www: '$(sec d$w P Q | head -4 | tr '\n' ' ')'"
+  [ $w = 32 ] && { sec d$w P Q | grep -q "httpd serves /var/www" && ok "$w: so is the page install wrote for httpd" || bad "$w: install's /var/www/index.html is not seen"; }
+  sec d$w P Q | grep -qx "kernel" && ! sec d$w P Q | grep -qx "mine" && ok "$w: /var/log is this boot's: the kernel's log, not the last boot's files" || bad "$w: /var/log: '$(sec d$w P Q | tr '\n' ' ')'"
   sec d$w O P | grep -q "^ann:x:1000" && ok "$w: the account added is there" || bad "$w: /etc/passwd lost ann"
   grep -aqiE "page fault|permission denied|cannot start" $W/c$w.lf $W/d$w.lf && bad "$w: $(grep -aiE -m1 'page fault|permission denied|cannot start' $W/c$w.lf $W/d$w.lf)"
   python3 -I src/c4pc/pkgcheck.py has "$D?offset=$off" $(ls $W/www/r2-$w/ix$w/base-${w}_*.pkg) > $W/has$w.txt
+  debugfs -R "stat /bin/su" "$D?offset=$off" 2> /dev/null | grep -q "Mode:  04755" && ok "$w: pkg repair made su setuid again (the package had it 0644)" || bad "$w: /bin/su: $(debugfs -R 'stat /bin/su' "$D?offset=$off" 2> /dev/null | grep -o 'Mode: *[0-7]*')"
   # (but /etc/passwd, the account in it)
   grep -v "/etc/passwd is not there with its bytes" $W/has$w.txt | grep -q "^  " && { bad "$w: the disk against the package:"; grep "^  " $W/has$w.txt | head -8; } || ok "$w: every file of the new base on the disk, every program 0755 ($(grep -o '[0-9]* files' $W/has$w.txt))"
   dd if=$D of=$W/p.img bs=1M skip=$((off / 1048576)) status=none; e2fsck -fn $W/p.img > $W/fsck$w.txt 2>&1 && ok "$w: e2fsck: the disk is clean" || bad "$w: e2fsck: $(tail -2 $W/fsck$w.txt | head -1)"

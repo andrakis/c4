@@ -22,7 +22,8 @@
 ;;
 ;; M4 (docs/c4lc-design.md, "Integer types"): a band of scalar types
 ;; at 512 + 64k, k = uchar schar short ushort uint ulong, with the same
-;; +2 per pointer level. long is int; unsigned long is ulong.
+;; +2 per pointer level. long is int at 32 bits and p:LL at 64 (14.23);
+;; unsigned long is ulong.
 ;;
 ;; Qualifiers ride BESIDE the type, never in it: a mask with two bits
 ;; per pointer level (bit 2k const, bit 2k+1 volatile, level 0 the
@@ -128,8 +129,10 @@
 (define p:USHORT 704)
 (define p:UINT 768)
 (define p:ULONG 832)
-;; long long on a 32-bit target (M8): two words; on a 64-bit target it is
-;; the word, int and unsigned long as before
+;; long long on a 32-bit target (M8): two words. On a 64-bit target p:LL
+;; is long and long long, one word as int is but a type of its own
+;; (c4lc-design 14.23), for what C makes of it against an unsigned int: a
+;; long, where an int becomes unsigned. unsigned long long is p:ULONG there
 (define p:LL 896)
 (define p:ULL 960)
 ;; float and double (docs/c4-float.md): a band of their own past any
@@ -181,7 +184,8 @@
 ;; in that order; everything narrower promotes to int. "Word-unsigned"
 ;; is ulong, and uint on a 32-bit host where the two are the same word.
 (define p:promote (lambda (t)
-	(if (= t p:UINT) p:UINT (if (= t p:ULONG) p:ULONG (if (= t p:I32) p:I32 p:INT)))))
+	(if (= t p:UINT) p:UINT (if (= t p:ULONG) p:ULONG (if (= t p:I32) p:I32
+	(if (= t p:LL) p:LL p:INT))))))
 ;; int32 meets int32, or a type narrower than it (which C promotes to its
 ;; 32-bit int), in int32; against int, the word, it is int (gcc's long)
 (define p:narrow? (lambda (t)
@@ -192,11 +196,12 @@
 		(define pa (p:promote a))
 		(define pb (p:promote b))
 		(if (if (= pa p:ULONG) true (= pb p:ULONG)) p:ULONG
+		(if (if (= pa p:LL) true (= pb p:LL)) p:LL
 		(if (if (= pa p:UINT) true (= pb p:UINT)) p:UINT
 		(if (if (= pa p:I32) (if (= pb p:I32) true (p:narrow? b))
 				(if (= pb p:I32) (p:narrow? a) false))
 			p:I32
-		p:INT))))))
+		p:INT)))))))
 
 ;; a value converted to an integer type, the way the generated code
 ;; converts it
@@ -235,7 +240,7 @@
 		(define cmp (if (= op 'eq) true (if (= op 'ne) true (if (= op 'lt) true
 			(if (= op 'gt) true (if (= op 'le) true (= op 'ge)))))))
 		(set! p:ft (if cmp p:INT r))
-		(if (= r p:INT) (p:sarith op a b)
+		(if (if (= r p:INT) true (= r p:LL)) (p:sarith op a b)
 		;; int32: the word's arithmetic, cut back to 32 bits (a compare's
 		;; 0 or 1 is unchanged by it)
 		(if (= r p:I32)
@@ -485,7 +490,7 @@
 (define p:bfend nil)      ;; gcc's: the bit after the last member, while they are bit-fields
 ;; an integer type a bit-field may have (not long long, float, a pointer)
 (define p:bitty? (lambda (ty)
-	(if (= ty p:CHAR) true (if (= ty p:INT) true
+	(if (= ty p:CHAR) true (if (if (= ty p:INT) true (if (= ty p:LL) (= p:WORD 8) false)) true
 	(if (= ty p:UCHAR) true (if (= ty p:SCHAR) true (if (= ty p:SHORT) true
 	(if (= ty p:USHORT) true (if (= ty p:UINT) true (if (= ty p:ULONG) true
 	(if (= ty p:I32) true (= ty p:BOOL))))))))))))
@@ -752,8 +757,8 @@
 			(if (> ch 0) (if (= un 1) p:UCHAR (if (= sg 1) p:SCHAR (if (= ch 2) p:UCHAR p:CHAR)))
 			(if (= sh 1) (if (= un 1) p:USHORT p:SHORT)
 			(if (> lg 1)
-				(if (= p:WORD 4) (if (= un 1) p:ULL p:LL) (if (= un 1) p:ULONG p:INT))
-			(if (> lg 0) (if (= un 1) p:ULONG p:INT)
+				(if (= p:WORD 4) (if (= un 1) p:ULL p:LL) (if (= un 1) p:ULONG p:LL))
+			(if (> lg 0) (if (= un 1) p:ULONG (if (= p:WORD 8) p:LL p:INT))
 			(if (= un 1) p:UINT
 			(if (= sg 1) p:INT
 			(if (= it 1) p:INT
@@ -861,10 +866,17 @@
 			(if (= k 'NumUL) p:ULONG
 			(if (= k 'NumU)
 				(if (= p:WORD 8) (if (if (< v 0) true (> v p:M32)) p:ULONG p:UINT) p:UINT)
-			p:INT)))
+			(if (p:longnum? k v) p:LL p:INT))))
 		v)))
 (define p:numtok? (lambda (k)
-	(if (= k 'Num) true (if (= k 'NumU) true (= k 'NumUL)))))
+	(if (= k 'Num) true (if (= k 'NumU) true (if (= k 'NumUL) true (= k 'NumL))))))
+;; a literal that is a long at 64 bits: it says L, or no 32 bits hold it.
+;; (One without a suffix from 2^31 to 2^32-1 stays an int: 14.3's rule for
+;; hex, and which base it was in is gone; -conforming's lexer settles it.)
+(define p:longnum? (lambda (k v)
+	(if (= k 'NumL) true
+	(if (= k 'Num) (if (= p:WORD 8) (if (< v 0) true (> v p:M32)) false) false))))
+(define p:numnode (lambda (k v n) (if (p:longnum? k v) (list 'num n p:LL) (list 'num n))))
 
 ;; sizeof inside a constant expression (M7b): of a type, of a string
 ;; literal, and (M9) of an expression over globals -- sizeof(table) /
@@ -1171,7 +1183,8 @@
 				(w64:iwith (if (= ty p:ULL) 1 0) (p:widen v vt)))
 		(begin
 		(define v2 (if (p:wide? v) (p:wlow v) v))
-		(set! p:ct (if (p:intty? ty) (if (= ty p:ULL) p:ULONG (if (= ty p:LL) p:INT ty)) p:INT))
+		;; (p:LL here is the 64-bit target's long: the other went above)
+		(set! p:ct (if (p:intty? ty) ty p:INT))
 		(if (p:intty? ty) (p:convval v2 ty) v2))))))
 
 ;; one binary step: l (of type lt) op the next operand
@@ -1476,7 +1489,7 @@
 (define p:primary (lambda ()
 	(begin
 		(define k (p:kind))
-		(if (= k 'Num) (begin (define n (p:value)) (p:advance) (list 'num n))
+		(if (= k 'Num) (begin (define n (p:value)) (p:advance) (p:numnode k n n))
 		(if (p:lltok? k) (p:llnumtok)
 		(if (p:fptok? k) (p:fplit false)
 		(if (p:numtok? k)
@@ -1509,11 +1522,12 @@
 (define p:negexpr (lambda ()
 	(begin
 		(p:advance)
-		(if (= (p:kind) 'Num)
+		(if (if (= (p:kind) 'Num) true (= (p:kind) 'NumL))
 			(begin
 				(define n (p:value))
+				(define nk (p:kind))
 				(p:advance)
-				(list 'num (- 0 n)))
+				(p:numnode nk n (- 0 n)))
 		(if (p:fptok? (p:kind)) (p:fplit true)
 		(list 'neg (p:expr 21)))))))
 
@@ -1850,11 +1864,13 @@
 		;; pointer a double on a 32-bit target returns through, and converts
 		;; its arguments as a prototype's would. So `0.0` for a float, two
 		;; words where one is wanted, does not move the rest. A long long
-		;; that comes back (two words, at 32 bits only: at 64 the parser
-		;; never makes p:LL) does as a double does, through the caller's
-		;; temporary -- BearSSL's hash classes' state() (docs/c4ix-tls.md)
+		;; that comes back (two words, at 32 bits only: at 64 it is a word,
+		;; and such a call gives an int) does as a double does, through the
+		;; caller's temporary -- BearSSL's hash classes' state()
+		;; (docs/c4ix-tls.md)
 		(define rt (if (if (= p:lastty p:FLOAT) true (if (= p:lastty p:DOUBLE) true
-			(if (= p:lastty p:LL) true (= p:lastty p:ULL)))) p:lastty p:INT))
+			(if (= p:WORD 4) (if (= p:lastty p:LL) true (= p:lastty p:ULL)) false)))
+			p:lastty p:INT))
 		(p:advance)
 		(p:advance)
 		(define stars (p:fnstars 0))

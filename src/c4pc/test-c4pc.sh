@@ -272,11 +272,15 @@ bash src/c4pc/test-c4ix-modes.sh || fail=1
 bash src/c4pc/test-c4ix-perm.sh || fail=1
 # Root's calls, and other users' tasks (test-c4ix-priv.sh, plan-users.md U3)
 bash src/c4pc/test-c4ix-priv.sh || fail=1
+# Users: adduser, su, passwd, login (test-c4ix-users.sh, plan-users.md U4)
+bash src/c4pc/test-c4ix-users.sh || fail=1
 # FIFOs (test-c4ix-fifo.sh): 32 and 64 bits
 bash src/c4pc/test-c4ix-fifo.sh || fail=1
 # A disk's files, changed and then dropped from the cache
 # (test-c4ix-dropped.sh): 32 and 64 bits
 bash src/c4pc/test-c4ix-dropped.sh || fail=1
+# fork with no run of memory for the code (test-c4ix-forkrun.sh): 32 and 64 bits
+bash src/c4pc/test-c4ix-forkrun.sh || fail=1
 # The kernel task's death ends the machine (test-c4ix-kdeath.sh): 32 and 64 bits
 bash src/c4pc/test-c4ix-kdeath.sh || fail=1
 # Locks (test-c4ix-locks.sh): 32 and 64 bits

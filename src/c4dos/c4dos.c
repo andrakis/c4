@@ -39,7 +39,7 @@
 //
 // Dialect: strict c4 (no switch/break/continue/for, no structs, no
 // local arrays, locals at top, single-word globals, literal enums,
-// definition before use). '\t'/'\r' written as 9/13 (lexer quirk).
+// definition before use). '\t'/'\r' written as 9/13 (c4 has only \n).
 
 // Build (every variant goes through our own cpp first - a compiler that
 // skips '#' lines would compile BOTH clock branches in), then c4lc -O.

@@ -641,6 +641,13 @@ int vn_perm(struct vnode *vn) {
     return 438;                                                  // 0666: pipes, terminals
 }
 static void proc_own(struct vnode *vn);
+// a C4R program on a disk, not read in yet, by its first bytes there:
+// vn_is_program, which a listing asks of every file, does not read the disk
+static int vn_is_e2prog(struct vnode *vn) {
+    char s[4];
+    if (vn->type != VN_RAMFILE || !vn->lazy || !vn->e2 || vn->size < 13) return 0;
+    return ext2_read(vn->e2, vn->e2ino, s, 0, 3) == 3 && s[0] == 'C' && s[1] == '4' && s[2] == 'R';
+}
 static int cred_may(struct task *c, struct vnode *vn, int want) {
     int m;
     want = want & 7;
@@ -651,7 +658,7 @@ static int cred_may(struct task *c, struct vnode *vn, int want) {
     // the root archive's files opened
     if (!cred_uid(c)) {
         if (!(want & ACC_X) || vn->type == VN_DIR || !vn->mode) return 1;
-        return (vn_perm(vn) & 73) || vn_is_program(vn);         // 0111
+        return (vn_perm(vn) & 73) || vn_is_program(vn) || vn_is_e2prog(vn);   // 0111
     }
     m = vn_perm(vn);
     if (cred_uid(c) == vn->uid) m = m >> 6;
@@ -2781,6 +2788,23 @@ int vfs_nosuid(struct e2fs *fs) {
 // first looked in. What the RAM has there already -- /proc, /tmp -- stays
 // in front, a disk's entry of the same name unseen; anything made at the
 // top otherwise is the disk's. Unmounted only at shutdown. 0, or -1
+//
+// /var is the disk's too, made there if it has none (a disk that cannot be
+// written without one: the RAM's, as /tmp): /var/www, /var/lib. But /var/log
+// in it stays the RAM's, with the console's log from before the disk was
+// there: this boot's logs, which nothing trims. The whole of /var was the
+// RAM's until 2026-12-17, and what was put there gone at the next boot.
+static void root_var(struct e2fs *fs) {
+    int st[8], ino;
+    struct vnode *var;
+    if (!(var = vfs_child_plain(rootdir, "var", 3)) || var->type != VN_DIR || var->e2) return;
+    if ((ino = ext2_lookup(fs, 2, "var")) <= 0) {
+        if (ext2_ro(fs) || (ino = ext2_mkdir(fs, 2, "var", 493)) <= 0) return;
+        ext2_commit(fs);
+    }
+    if (ext2_stat(fs, ino, st) < 0 || ((st[0] >> 12) & 15) != 4) return;
+    e2_backed(var, fs, ino);
+}
 int vfs_rootdev = 0 - 1;
 int vfs_mount_root(int dev) {
     struct e2fs *fs;
@@ -2795,6 +2819,7 @@ int vfs_mount_root(int dev) {
     vfs_mpt[i] = rootdir;
     vfs_mfs[i] = fs;
     vfs_rootdev = dev;
+    root_var(fs);
     klog("ext2: %s mounted on /%s\n", blk_nm(dev), ext2_ro(fs) ? ", read-only" : "");
     sched_unlock();
     return 0;

@@ -381,8 +381,8 @@
 			(next pp:inum/2 s (+ i 1) base
 				(bit:and x0 65535) (bit:and x1 65535) (bit:and x2 65535) (bit:and x3 65535)))))))
 (define pp:numk? (lambda (k)
-	(if (= k 'Num) true (if (= k 'NumU) true (if (= k 'NumUL) true
-		(if (= k 'NumLL) true (= k 'NumULL)))))))
+	(if (= k 'Num) true (if (= k 'NumL) true (if (= k 'NumU) true (if (= k 'NumUL) true
+		(if (= k 'NumLL) true (= k 'NumULL))))))))
 ;; a number token: read again from its spelling; a character constant
 ;; (spelled with its quotes) is its value, an int
 (define pp:enum (lambda (t)

@@ -103,6 +103,11 @@ for s in idx:
         if not m or m.size != int(size) or m.uid or m.gid or \
            hashlib.sha256(t.extractfile(m).read()).hexdigest() != sha:
             ok = False
+    # setuid: busybox-suid, 4755, and nothing else in any package (U4)
+    suid = {n: m.mode for n, m in pay.items() if m.mode & 0o6000}
+    want = {'bin/busybox-suid': 0o4755} if s['name'].startswith('base-') else {}
+    if suid != want:
+        check(False, f'{s["file"]}: setuid in it: {suid}, not {want}')
     if not ok:
         check(False, f'{s["file"]}: its payload is what +FILES says')
     kb = (sum(int(f[1]) for f in files) + 1023) // 1024
@@ -165,12 +170,13 @@ sys.dont_write_bytecode = True   # no __pycache__ beside c4ixtree.py
 spec = importlib.util.spec_from_file_location('c4ixtree', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'c4ixtree.py'))
 c4ixtree = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(c4ixtree)
-NEVER = re.compile(r'^(/home/|/root/|/tmp/|/proc/|/mnt/|/var/lib/pkg/|/etc/desktop\.apps$|/usr/games/sbk/|/usr/games/bin/sbk$|/usr/games/tyrian/data/|/usr/games/sbk$)')
+NEVER = re.compile(r'^(/home/|/root/|/tmp/|/proc/|/mnt/|/var/lib/pkg/|/etc/desktop\.apps$|/etc/shadow$|/usr/games/sbk/|/usr/games/bin/sbk$|/usr/games/tyrian/data/|/usr/games/sbk$)')
 DISK64 = opt('--disk64')
 for arch, disk in (('ix32', DISK32), ('ix64', DISK64)):
     if not disk or '--no-system' in argv:
         continue
     held = set()
+    pfiles, plinks, pdeps = {}, {}, {}
     for st in idx:
         if st['arch'] not in (arch, 'all'):
             continue
@@ -178,6 +184,34 @@ for arch, disk in (('ix32', DISK32), ('ix64', DISK64)):
         rd = lambda n: t.extractfile(n).read().decode()
         held |= {unesc(l.split()[0]) for l in rd('+FILES').split('\n') if l}
         held |= {unesc(l.split()[0]) for l in rd('+LINKS').split('\n') if l}
+        pfiles[st['name']] = {unesc(l.split()[0]) for l in rd('+FILES').split('\n') if l}
+        plinks[st['name']] = [tuple(unesc(x) for x in l.split()[:2]) for l in rd('+LINKS').split('\n') if l]
+        pdeps[st['name']] = [d.split(':')[0] for d in st.get('depends', '').split()]
+    # what a link names is in its package, or in one that package needs: pkg
+    # cannot make it otherwise, and stops (/bin/adduser was base's, 2026-12-16,
+    # and /bin/busybox not)
+    # An arch: all package that needs one this arch has not got (zork at 64
+    # bits: there is no frotz-64) is passed over: pkg refuses it before any link.
+    badlink = []
+    for n in plinks:
+        has, todo, seen, unmet = set(), [n], set(), []
+        while todo:
+            d = todo.pop()
+            if d in seen:
+                continue
+            seen.add(d); has |= pfiles[d]
+            for x in pdeps[d]:
+                if x == 'pkg-new-second':   # pkg.c's is_guard: for an older pkg to stop at
+                    continue
+                got = [y for y in (x, x + '-' + arch[2:]) if y in pfiles]
+                todo += got
+                if not got:
+                    unmet.append(x)
+        if unmet and not n.endswith('-' + arch[2:]):
+            continue
+        badlink += [f'{n}: needs {x}, which no package is' for x in unmet]
+        badlink += [f'{n}: {a} -> {b}' for a, b in plinks[n] if b not in has]
+    check(not badlink, f'{arch}: what every link names is in its package or one it needs' + (f': not {badlink[:5]}' if badlink else ''))
     np_file = os.path.join(OUT, f'NOT-PACKAGED.{arch}')
     left = {unesc(l) for l in open(np_file).read().split('\n') if l} if os.path.exists(np_file) else set()
     tree = set(c4ixtree.tree(disk))
@@ -185,7 +219,7 @@ for arch, disk in (('ix32', DISK32), ('ix64', DISK64)):
     check(not miss, f'{arch}: every one of the {len(tree)} paths the disk gives C4IX is in a package, or kept out'
           + (f': not {miss[:5]}' if miss else ''))
     badleft = sorted(x for x in left if not NEVER.match(x))
-    check(not badleft, f'{arch}: what no package has ({len(left)}) is only the person\'s, sbk\'s, Tyrian 2.1\'s data and /etc/desktop.apps'
+    check(not badleft, f'{arch}: what no package has ({len(left)}) is only the person\'s, sbk\'s, Tyrian 2.1\'s data, /etc/shadow and /etc/desktop.apps'
           + (f': not {badleft[:5]}' if badleft else ''))
     names = {st['name'] for st in idx}
     w = arch[2:]

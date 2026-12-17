@@ -288,8 +288,9 @@ one had are removed, where they are still as they were installed.
 
 **What is yours** stays through an install or an upgrade:
 - **The records** are in `/usr/lib/pkg/records`. Until 2026-12-16 they were
-  in `/var/lib/pkg`, which C4IX hides at every boot: it makes `/var` in the
-  RAM, in front of the disk's, so an installed system forgot its packages.
+  in `/var/lib/pkg`, which C4IX hid at every boot: until 2026-12-17 it made
+  all of `/var` in the RAM, in front of the disk's, so an installed system
+  forgot its packages.
   pkg moves them, from there or from `/etc/pkg/records`, the first time
   root runs it. (A disk installed before then and booted from itself cannot
   see its old ones: a new CD's installer can, and moves them.)
@@ -380,7 +381,10 @@ the packages say so too. Until 2026-12-16 both left programs in `/bin` 0644:
 no user could run one, nor root one just read from a disk, so a system whose
 `base` came from a package stopped at its next boot with no `/bin/sh` to run.
 The first install or upgrade by a newer pkg puts right every program already
-there, and `pkg repair` does it whenever asked.
+there, and `pkg repair` does it whenever asked. A setuid program is 04755: only
+`base` has one, `/bin/busybox-suid` (`su` and `passwd`, [c4ix-users.md](c4ix-users.md)).
+A pkg from before U4 installs it 0755, so that `su` works for root alone; after such
+an upgrade, `pkg repair` (or the next install or upgrade) puts that right too.
 
 **Versions:** a program's is `UPSTREAM-c4.N.M`: N the commits of its own
 repository, M those of this one, whose compiler and libraries it is built

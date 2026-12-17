@@ -184,7 +184,10 @@ sh -c 'for x in 1 2; echo $x; done'
 echo '== in the background'
 { { echo group > /tmp/bg1; } & wait; } > /dev/null; cat /tmp/bg1
 { (echo subshell > /tmp/bg2) & wait; } > /dev/null; cat /tmp/bg2
-{ args job & wait; } > /tmp/bg3; while read l; do case "$l" in "[1] started "*" args") echo started;; "[1] args done (1)") echo done;; *) echo "$l";; esac; done < /tmp/bg3
+# The job runs as soon as it is there, so what it prints may come before
+# the shell's line about starting it, as in any shell. What holds: that
+# line before the one about its end, and the job's own before that too.
+{ args job & wait; } > /tmp/bg3; j=; while read l; do case "$l" in "[1] started "*" args") echo started;; "[job]") j=$l;; "[1] args done (1)") echo "done after $j";; *) echo "$l";; esac; done < /tmp/bg3
 echo '== a prompt waits for the command to end'
 echo 'if true
 then

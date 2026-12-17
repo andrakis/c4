@@ -3,8 +3,7 @@
 (global 2 msg nil 0 (str hello
 world))
 (global 2 empty nil 0 (str ))
-(global 2 quirks nil 0 (str tabhere
-cr
+(global 2 quirks nil 0 (str tab	herecr
 (global 2 joined nil 0 (str one
 
 two))

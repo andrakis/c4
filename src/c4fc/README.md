@@ -58,7 +58,7 @@ file and writes the image to stdout. Options are words executed before it:
 | `-mcisc` | c4mp's fused array opcodes; the image runs only under c4mp |
 | `-mfuse` | fused opcodes; not runnable on plain c4. Implies optimization |
 | `-minline` | inline small functions. Implies optimization |
-| `1 CONFORMING !` | real C escape sequences, as c4lc's `-conforming` |
+| `1 CONFORMING !` | gcc's value for `'ab'`, and a backslash-newline in a string dropped, as c4lc's `-conforming` (the escapes are C's without it) |
 | `-fno-builtin` | `open`, `read`, `printf`, `malloc` and the rest of the library names are ordinary identifiers, so a C library can define them (c4lc's `-fno-builtin`) |
 | `-mms-bitfields` | bit-fields laid out by MSVC's rule, as c4lc's `-mms-bitfields` |
 | `-funsigned-char` | plain `char` is `unsigned char`, and a string literal an `unsigned char *` (c4lc's) |

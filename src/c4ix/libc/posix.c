@@ -659,11 +659,13 @@ char *ttyname(int fd) {
 
 // ---- processes ----
 
-// FILE along $PATH, as the shell finds it
+// FILE along $PATH, as the shell finds it: EACCES, not ENOENT, where one
+// was there that is not ours to run
 int execvp(char *file, char **argv) {
     char path[PATH_MAX];
     char *p, *e;
-    int n;
+    int n, no;
+    no = ENOENT;
     if (strchr(file, '/')) return execv(file, argv);
     if (!(p = getenv("PATH"))) p = "/bin:/usr/bin";
     while (1) {
@@ -674,11 +676,12 @@ int execvp(char *file, char **argv) {
             if (n) { path[n] = '/'; ++n; }
             strcpy(path + n, file);
             execv(path, argv);       // back only if it failed
+            if (errno == EACCES) no = EACCES;
         }
         if (!*e) break;
         p = e + 1;
     }
-    errno = ENOENT;
+    errno = no;
     return -1;
 }
 

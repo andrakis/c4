@@ -4,11 +4,9 @@
 ;; tokens ending with (Eof 0 LINE). KIND is an atom (design 5); VALUE is
 ;; 0 except Num (integer), Id (name string), Str (decoded bytes).
 ;;
-;; Mirrors c4cc's next() byte for byte, quirky escape table included
-;; (\t -> 8, \r -> 10). Deliberate divergences are listed in design
-;; 5.1: block comments count their newlines, '' is Num 0, and octal and
-;; hex escapes are C's (\033 is ESC, \x41 is 'A') with or without
-;; -conforming.
+;; Mirrors c4cc's next() byte for byte, C's escapes included.
+;; Deliberate divergences are listed in design 5.1: block comments count
+;; their newlines, '' is Num 0.
 ;;
 ;; Falsiness is Lisp-style (false, nil/() and integer 0); predicates
 ;; here still return real booleans. Token VALUES can be a falsy 0 --
@@ -64,12 +62,11 @@
 ;; the source from I up to (not including) E
 (define lex:text (lambda (i e) (string:substr lex:src i (- e i))))
 
-;; Conforming escapes (L10). Off by default, so \t \r \a \b \f \v lex
-;; as c4cc's do and the c4cc differential battery keeps its premise.
-;; On (-conforming), they mean what C says they mean: \t is 9 not 8, \r
-;; is 13 not 10, \a \b \f \v decode. \xHH and \NNN are C's either way
-;; (c4lc-design 14.20): without the flag "\033[2J" was once a NUL and
-;; then "33[2J", silently, and C4IX's cc never passes the flag.
+;; Conforming strings (L10). Off by default. On (-conforming), 'ab' has
+;; gcc's value instead of its last byte, and a backslash-newline in a
+;; string is nothing at all instead of a newline. Until 2026-12-17 it also
+;; chose the escapes: without it \t was 8 and \r 10, as c4cc had them.
+;; They are C's either way now, in c4cc too (c4lc-design 14.20).
 (define lex:conforming false)
 
 ;; ---- character classes (booleans only; see dialect warning) ----
@@ -192,6 +189,10 @@
 ;; source lexes as it always did; the helpers c4lc writes itself
 ;; (p:llsrc, p:fpsrc) are lexed without it (c4lc-parse's p:withll).
 (define lex:cnums false)
+;; 10L and 10LL on a 64-bit target: a long, which against a uint32 is not
+;; what an int is (c4lc-design 14.23). At 32 bits 10L is the word, as 10 is
+(define lex:numk (lambda ()
+	(if (if (> lex:nl 0) (= (sys:wordsize) 8) false) 'NumL 'Num)))
 (define lex:ctok (lambda (wide dec line)
 	(if (= (sys:wordsize) 4)
 		(if wide (list (if (= lex:sfx 0) 'NumLL 'NumULL) (list lex:wlo lex:whi) line)
@@ -205,8 +206,10 @@
 		(if (< lex:val 0) (list 'NumUL lex:val line)
 		(if (if (= lex:nl 0) (if (> lex:val 2147483647) (<= lex:val lex:M32) false) false)
 			(list 'NumU lex:val line)
-		(list 'Num lex:val line)))
-	(list (if (= lex:sfx 0) 'Num (if (= lex:sfx 1) 'NumU 'NumUL)) lex:val line)))))
+		(list (lex:numk) lex:val line)))
+	;; a decimal literal is never unsigned: past 2^31-1 it is a long
+	(if (if (= lex:sfx 0) (> lex:val 2147483647) false) (list 'NumL lex:val line)
+	(list (if (= lex:sfx 0) (lex:numk) (if (= lex:sfx 1) 'NumU 'NumUL)) lex:val line))))))
 
 ;; ---- scanners: each returns the index after the consumed text ----
 
@@ -516,16 +519,6 @@
 		(if (= c 92) (next lex:strend (+ i 2) q)
 		(next lex:strend (+ i 1) q)))))))
 
-;; c4cc's escape table, quirks preserved: \n->10 \t->8 \r->10 \0->0,
-;; anything else escaped is itself. lex:escape2 has taken \x and the
-;; octal digits (\0 too) before it gets here.
-(define lex:escape (lambda (c)
-	(if (= c 110) 10
-	(if (= c 116) 8
-	(if (= c 114) 10
-	(if (= c 48) 0
-	c))))))
-
 ;; C limits an octal escape to three digits -- "\0012" is \001 then
 ;; '2' -- unlike lex:octal, which is a number scanner and runs to the
 ;; first non-digit. A hex escape really is unbounded in C, so \xHH
@@ -542,24 +535,24 @@
 ;; lex:val mailbox -- the same contract as lex:hex/lex:octal, because
 ;; \xHH and \NNN are literally those scanners. The old fixed-width
 ;; (+ i 2) in lex:strdecode is what made multi-byte escapes impossible.
-;; \xHH and \NNN (\0 among them) come first: they are C's with or
-;; without -conforming (c4lc-design 14.20). Only the one-letter escapes
-;; keep c4cc's table without the flag.
+;; C's table, with or without -conforming (c4lc-design 14.20), as c4cc's
+;; and c4fc's; anything else escaped is itself.
 (define lex:escape2 (lambda (i)
 	(begin
 		(define c (lex:peek i))
 		(if (if (= c 120) true (= c 88)) (lex:hex (+ i 1) 0)
 		(if (lex:octdigit? c) (lex:escoctal i 0 0)
-		(if lex:conforming
-			(if (= c 110) (begin (set! lex:val 10) (+ i 1))
-			(if (= c 116) (begin (set! lex:val  9) (+ i 1))
-			(if (= c 114) (begin (set! lex:val 13) (+ i 1))
-			(if (= c  97) (begin (set! lex:val  7) (+ i 1))
-			(if (= c  98) (begin (set! lex:val  8) (+ i 1))
-			(if (= c 102) (begin (set! lex:val 12) (+ i 1))
-			(if (= c 118) (begin (set! lex:val 11) (+ i 1))
-			(begin (set! lex:val c) (+ i 1)))))))))
-		(begin (set! lex:val (lex:escape c)) (+ i 1))))))))
+		(begin
+			(set! lex:val
+				(if (= c 110) 10
+				(if (= c 116)  9
+				(if (= c 114) 13
+				(if (= c  97)  7
+				(if (= c  98)  8
+				(if (= c 102) 12
+				(if (= c 118) 11
+				c))))))))
+			(+ i 1)))))))
 
 ;; a character constant's value from its N decoded bytes in buf: its last
 ;; byte, 0 to 255, as c4cc's; or -conforming, for 'ab' and longer, gcc's:
@@ -604,7 +597,7 @@
 		(define c (string:byte lex:src i))
 		(if (= c 92)
 			;; -conforming: a backslash-newline in a string is nothing at all
-			;; (C's phase 2). c4cc's escape table keeps the newline.
+			;; (C's phase 2). c4cc keeps the newline.
 			(if (if lex:conforming (= (lex:peek (+ i 1)) 10) false)
 				(next lex:strdecode (+ i 2) end buf n)
 			(begin
@@ -985,7 +978,7 @@
 						(if lex:cnums (lex:ctok wide (!= c 48) line)
 						(if wide
 							(list (if (= lex:sfx 0) 'NumLL 'NumULL) (list lex:wlo lex:whi) line)
-						(list (if (= lex:sfx 0) 'Num (if (= lex:sfx 1) 'NumU 'NumUL))
+						(list (if (= lex:sfx 0) (lex:numk) (if (= lex:sfx 1) 'NumU 'NumUL))
 							lex:val line)))) (lex:text i pe) acc)))
 		(if (= c 47)
 			(if (= (lex:peek j) 47)

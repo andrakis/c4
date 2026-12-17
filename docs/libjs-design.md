@@ -585,7 +585,8 @@ processors: c4mp's instruction set (`src/c4mp/README.md`), simulated
       `c4ix-ps.c4r` runs, vfsload loaded 44/44 (2026-09-23)
 - [x] `bb_pit` (both passes) and `bb_mbox` behave as they do on c4bb
 - [x] Interactive `cli.js -i` through a real pty (2026-09-23): C4IX `ps`,
-      `spin` cancelled by Ctrl-C ("interrupt: cancelling task"), `top`, a
+      `spin` cancelled by Ctrl-C ("interrupt: cancelling task", in `dmesg`
+      alone since 2026-12-17: the console shows `^C`), `top`, a
       command afterwards, `exit` with a clean shutdown; C4KE `ps`,
       `hello.c4r`, `\q` to "clean shutdown"
 

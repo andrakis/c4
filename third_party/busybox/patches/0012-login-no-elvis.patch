@@ -1,0 +1,30 @@
+login.c takes LOGIN_TIMEOUT with GNU C's a ?: b, which c4lc has not; and
+run_login_script, not built, is called under a constant condition, which c4lc
+folds away in no function that has labels (as 0007, hush's).
+
+--- a/loginutils/login.c
++++ b/loginutils/login.c
+@@ -350,7 +350,11 @@
+ 
+ 	INIT_G();
+ 
++#ifdef __c4__
++	G.timeout = xatoi_positive(getenv("LOGIN_TIMEOUT") ? getenv("LOGIN_TIMEOUT") : "60");
++#else
+ 	G.timeout = xatoi_positive(getenv("LOGIN_TIMEOUT") ? : "60");
++#endif
+ 
+ 	/* More of suid paranoia if called by non-root: */
+ 	/* Clear dangerous stuff, set PATH */
+@@ -559,8 +563,10 @@
+ 	fchmod(0, 0600);
+ 
+ 	/* We trust environment only if we run by root */
+-	if (ENABLE_LOGIN_SCRIPTS && run_by_root)
++#if ENABLE_LOGIN_SCRIPTS
++	if (run_by_root)
+ 		run_login_script(pw, full_tty);
++#endif
+ 
+ 	change_identity(pw);
+ 	setup_environment(pw->pw_shell,

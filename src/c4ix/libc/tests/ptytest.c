@@ -15,7 +15,7 @@
 //   ptytest wait             reads its terminal until it ends
 //
 // Control characters are written ~X, Ctrl-X (~? DEL, ~[ ESC, ~M CR), and
-// made bytes here (keys): c4lc without -conforming makes a CR escape a newline.
+// made bytes here (keys).
 
 #include <stdio.h>
 #include <stdlib.h>

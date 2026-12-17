@@ -490,7 +490,32 @@ The checks, at each word size:
 - a login copies `/etc/shadow-locked` over `/etc/shadow`, and then root's right password is
   refused;
 - the console has Dropbear's log of the three logins and the bad passwords;
+- clients that go without logging in (since 2026-12-17, `src/c4pc/ssh-leave.py`, alone with
+  `SSH_ONLY=leave`): 20 reset and 20 closed before the greeting, then one each closed after the
+  greeting, reset in its own greeting, closed after KEXINIT, closed inside a packet, and reset in
+  the key exchange. Dropbear's session for each must end within 10 s. They have a machine of their
+  own, with the script's own small TCP at the other end of its cable: QEMU's user network gives
+  the machine a FIN whatever its client did. Four `spin`s keep the machine busy, so that a reset
+  comes while the session has yet to write its greeting;
 - at 32 bits, booted without the MMU: `dropbear` says it needs the MMU, and ends.
+
+### A client that goes without logging in (fixed 2026-12-17)
+
+A connection to port 22 closed at once (a port scan, a monitor's probe, `exec 3<> /dev/tcp/HOST/22`)
+left its session `ready` and making system calls as fast as it could, 55-90% of a Raspberry Pi 1,
+until Dropbear's login limit (`AUTH_TIMEOUT`, 5 minutes) ended it.
+
+The client's kernel answers the greeting with a reset, since nobody is there to take it. If that
+comes before the session has written its KEXINIT too, its next `write` fails. The kernel's -1 was
+right, and so was `select`, which gave the socket as ready because it was over. But libc's `errno`
+for a `write` that fails was `EAGAIN` on any descriptor with `O_NONBLOCK` (S5's hook, below), and
+Dropbear takes that as "try again": it does not read while it has packets to write, so it never
+saw the end either. A slow machine is the likeliest to be caught between its two writes.
+
+`write` now asks the kernel about a TCP connection (`__libc_wr_errno`, `src/c4ix/libc/net.c`): one
+reset is `ECONNRESET`, one timed out `ETIMEDOUT`, one over or shut for writing `EPIPE`, and only one
+still open `EAGAIN`. Dropbear is unchanged, and logs "Error writing: Connection reset by peer". A
+blocking socket says the same, where it said `EBADF`. `nettest` checks the reset.
 
 ### Left for later
 
@@ -1077,7 +1102,9 @@ chacha20-poly1305.
   accelerators it sends fast enough to fill a connection's send ring, and an scp from a libjs
   machine ended with "Error writing: No such file or directory" (a stale `ENOENT`). A big paste into
   a pty could do the same. Now libc4ix's `write` calls a hook for its -1, which libc names from a
-  constructor: `EAGAIN` with `O_NONBLOCK`, `EINTR` when a handler cut it short. A program of libc4ix
+  constructor: `EAGAIN` with `O_NONBLOCK`, `EINTR` when a handler cut it short (and since 2026-12-17
+  `ECONNRESET` or `EPIPE` for a connection that is over: S2's "A client that goes without logging
+  in"). A program of libc4ix
   alone, and the bare libc (`bareu.c`), are unchanged. `ptytest` fills a terminal to check it.
 - **The 64-bit disk** (`.c4pc/disk64.tar`) follows libtomcrypt's, libtommath's and musl's files too.
 - **Found, then fixed in c4lc (2026-12-11):** at 64 bits, `++` of an `unsigned int` at 2^32 - 1

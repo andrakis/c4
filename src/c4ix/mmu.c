@@ -396,7 +396,7 @@ struct urgn {
 //
 // Nor any page of a fork's copies (mmu_fork, PTE_ALIAS): the kernel's map has one
 // of them, and the others' frames are where only their own spaces say.
-#define MMU_RCAN(r) ((r)->canout = (r)->kind == UR_BLOCK && (r)->heap && !(r)->shared && !(r)->guard && !(r)->code && (r)->dir && (r)->owner && !(r)->alias, (r)->canmove = ((r)->kind == UR_BLOCK || (r)->kind == UR_CHUNK) && !(r)->shared && (r)->dir && (r)->owner && !(r)->alias)
+#define MMU_RCAN(r) ((r)->canout = (r)->kind == UR_BLOCK && (r)->heap && !(r)->shared && !(r)->guard && !(r)->code && (!((r)->flags & PTE_X) || (r)->npages == 1) && (r)->dir && (r)->owner && !(r)->alias, (r)->canmove = ((r)->kind == UR_BLOCK || (r)->kind == UR_CHUNK) && !(r)->shared && (r)->dir && (r)->owner && !(r)->alias)
 // The map that says where R's pages are: the kernel's, or a copy's own space's
 #define MMU_KD(r) ((r)->kd ? (r)->kd : mmu_kdir)
 #define mmu_canout(r) ((r) && (r)->canout && TF_PAGEOK((r)->owner))
@@ -3061,15 +3061,22 @@ static void mmu_copyfree(int *d, int va, int np, int base) {
 static struct urgn *mmu_copy(struct urgn *r, struct task *c, int *d) {
     struct urgn *n;
     int *e, *u, *s;
-    int k, va, raw, base, f, fl, ok, guard;
+    int k, va, raw, base, f, fl, ok, guard, whole;
     if (!(n = (struct urgn *)sl4b_alloc(mmu_rcache))) return 0;
     // one run, if the heap has it as it is (no file's cached bytes dropped,
-    // nothing put out for it: mmu_raw's way)
+    // nothing put out for it: mmu_raw's way); else a frame a page. But code and
+    // stacks are one run or nothing (MMU_WHOLE): room is made for it, and with
+    // none to be made the fork fails. In frames from here and there, the child
+    // was killed at the first opcode that was the last word of its page
+    // (MMU_FK_SPLIT: test-ssh's first login, 2026-12-17).
     base = 0;
-    if ((raw = mmu_mhigh(r->npages * MMU_PAGE + MMU_PAGE - 1))) {
+    whole = MMU_WHOLE(r) && r->npages > 1;
+    if (!(raw = mmu_mhigh(r->npages * MMU_PAGE + MMU_PAGE - 1)) && whole) raw = mmu_raw(r->npages);
+    if (raw) {
         base = (raw + MMU_PAGE - 1) & ~(MMU_PAGE - 1);
         if (!mmu_cnew(raw, base, r->npages, 1)) { free((char *)raw); raw = 0; base = 0; }
     }
+    if (!raw && whole) { sl4b_free(mmu_rcache, (char *)n); return 0; }
     memcpy((char *)n, (char *)r, sizeof(struct urgn));
     n->raw = raw;
     n->base = base;
@@ -3182,7 +3189,7 @@ static struct urgn *mmu_copyat(struct task *c, int va, int slab) {
 int mmu_fork(struct task *p, struct task *c) {
     struct urgn *r, *n, *x, **tail, **st;
     int *d, *pd, *tb, *e;
-    int k, i, hi, va, nopage, ok;
+    int k, i, hi, va, nopage, ok, whole;
     if (!mmu_on || !mmu_uoff) return 0;
     p = mmu_root(p);
     if (!(d = mmu_dir_out(c)) || d == mmu_dir || !(pd = (int *)p->mmdir)) return 0;
@@ -3206,11 +3213,15 @@ int mmu_fork(struct task *p, struct task *c) {
     nopage = p->tflags & TF_NOPAGE;
     TF_SET(p, TF_NOPAGE);
     ok = 1;
-    // the regions, then the slabs cut from their chunks, in P's order
+    // the regions, then the slabs cut from their chunks, in P's order; but
+    // first those that must be one run (mmu_copy), while there is one: the
+    // rest takes frames from anywhere, and could take them from it
     tail = (struct urgn **)&c->urgns;
+    whole = 1;
     r = (struct urgn *)p->urgns;
-    while (ok && r) {
-        if (r->kind != UR_SLAB && !r->shared) {
+    while (ok && (r || whole)) {
+        if (!r) { whole = 0; r = (struct urgn *)p->urgns; continue; }
+        if (r->kind != UR_SLAB && !r->shared && (MMU_WHOLE(r) && r->npages > 1) == whole) {
             if (!(n = mmu_copy(r, c, d))) ok = 0;
             else {
                 klock_take(mmu_ulock);

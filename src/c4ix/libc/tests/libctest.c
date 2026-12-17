@@ -45,6 +45,8 @@ int main(int argc, char **argv) {
     struct tm tm;
     time_t t;
     sigset_t ss;
+    unsigned back;
+    off_t pos;
 
     // printf: flags, widths, precisions, bases
     printf("printf: [%d] [%5d] [%-5d|] [%05d] [%+d] [% d]\n", 42, 42, 42, 42, 42, 42);
@@ -203,6 +205,11 @@ int main(int argc, char **argv) {
     read(fd, buf, 5);
     buf[5] = 0;
     fstat(fd, &sb);
+    // an unsigned int taken from an off_t can leave it below 0, whatever the
+    // word (Busybox's tail -n, at 64 bits)
+    pos = sb.st_size;
+    back = 15;
+    pos -= back * 65536;
     printf("unix: lseek %d %s fstat %d %o nlink %d", n, buf, sb.st_size, sb.st_mode, sb.st_nlink);
     ftruncate(fd, 5);
     fstat(fd, &sb);
@@ -215,7 +222,7 @@ int main(int argc, char **argv) {
     stat("/tmp/libctest.v", &sb);
     printf(" %d", sb.st_nlink);
     unlink("/tmp/libctest.v");
-    printf(" excl %d\n", open("/tmp", O_WRONLY | O_CREAT | O_EXCL, 420) < 0 && errno == EEXIST);
+    printf(" excl %d back %d\n", open("/tmp", O_WRONLY | O_CREAT | O_EXCL, 420) < 0 && errno == EEXIST, pos < 0);
     fflush(stdout);
     if (!(pid = vfork())) _exit(7);
     printf("unix: vfork child %d waitpid status %d", pid > 0, waitpid(pid, &n, 0) == pid ? WEXITSTATUS(n) : -1);

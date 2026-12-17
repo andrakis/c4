@@ -38,7 +38,7 @@ errno: null fopen 1: No such file or directory
 errno: open "" -1 1, stat 1, access 1, opendir 1
 getopt: verbose 1 n 3 rest one two
 dirent: libctest.txt found
-unix: lseek 6 world fstat 11 100644 nlink 1 ftruncate 5 link nlink 2 1 excl 1
+unix: lseek 6 world fstat 11 100644 nlink 1 ftruncate 5 link nlink 2 1 excl 1 back 1
 unix: vfork child 1 waitpid status 7 again -1
 string: strchrnul 3 1 stpcpy 3 mempcpy 2 xyc strcasestr Length: 5
 string: strsep [a] [b] [] [c]

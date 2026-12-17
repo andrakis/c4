@@ -269,7 +269,7 @@ int tail_main(int argc, char **argv)
 				if (seen < count) {
 					/* We need to skip a few more bytes/lines */
 					if (COUNT_BYTES) {
-						nwrite -= (count - seen);
+						nwrite -= (int32_t)(count - seen);
 						seen += nread;
 					} else {
 						char *s = buf;

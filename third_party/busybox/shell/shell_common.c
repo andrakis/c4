@@ -198,7 +198,7 @@ shell_builtin_read(struct builtin_read_params *params)
 
 		timeout = -1;
 		if (params->opt_t) {
-			timeout = end_ms - (unsigned)monotonic_ms();
+			timeout = (int32_t)(end_ms - (unsigned)monotonic_ms());
 			/* ^^^^^^^^^^^^^ all values are unsigned,
 			 * wrapping math is used here, good even if
 			 * 32-bit unix time wrapped (year 2038+).

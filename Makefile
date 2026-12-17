@@ -3479,7 +3479,7 @@ c4pc-host: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS) host) $(C4PC_HDRS) .c4pc/fo
 # accelerator's operation gives up sooner, so that a long one is not taken
 # for one that never ends
 C4PC_FUZZ_CC = $(NATIVE_CC) -O1 -g -fno-omit-frame-pointer -Wall -Wno-unused-parameter -Wno-unused-function -fwrapv -fno-strict-aliasing \
-	-fno-math-errno -fsanitize=address,undefined -fno-sanitize=alignment,shift,float-cast-overflow -fno-sanitize-recover=undefined -DACC_LEFT=262144
+	-fno-math-errno -fsanitize=address,undefined -fno-sanitize=alignment,shift,float-cast-overflow -fno-sanitize-recover=undefined -DACC_LEFT=32768
 C4PC_FUZZ_SRCS := $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS) fuzz)
 .c4pc/fuzz32: $(C4PC_FUZZ_SRCS) $(C4PC_SRC)/host.c $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c
 	$(C4PC_FUZZ_CC) -I$(C4PC_SRC) $(C4PC_FUZZ_SRCS) .c4pc/fontdata.c .c4pc/opltables.c -o $@ -lm -pthread
@@ -4087,6 +4087,16 @@ test-vt: .vt/vtgrid.c4r c4pc-host
 	@if command -v tic > /dev/null; then tic -c src/c4ix/terminfo/c4ix.ti && echo "test-vt: tic -c c4ix.ti OK"; \
 	else echo "test-vt: no tic here, c4ix.ti not checked"; fi
 PHONY += test-vt
+# what a guest of the hypervisor's is told is on its disk is on the PC's, its
+# sync and the PC's power-off (pc/hv.c xblk_flush), by what QEMU's disk is sent
+test-c4pc-flush: c4pc.elf c4pc.iso
+	bash $(C4PC_SRC)/test-c4pc-flush.sh
+PHONY += test-c4pc-flush
+# a disk written by many programs at once, on four processors and one, in a
+# machine short of memory (test-c4ix-diskload.sh): every file what was written
+test-c4ix-diskload: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-diskload.sh
+PHONY += test-c4ix-diskload
 # a running guest moved between the PC's processors (`vm place`,
 # docs/c4pc-hypervisor.md): VM 0 and two guests in QEMU with KVM
 test-c4pc-place: c4pc.elf c4pc.iso

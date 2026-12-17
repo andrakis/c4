@@ -244,6 +244,10 @@ static i32 m_ld8(machine *m, word x) {
   if (m->smp && x >= LOCAL_BASE && x < LOCAL_END) return (int8_t)((u8 *)m->local)[x - LOCAL_BASE];
   return bus_rd8s(m, (uword)x);
 }
+/* MSET, MCMP and MCPY in kernel mode go a byte at a time where they leave the
+ * arena, and a count is the program's: 2^31 of them held the host for seconds,
+ * and 2^63, on the 64-bit machine, for good. Twice the arena is past any end */
+static word block_n(machine *m, word n) { word most = 2 * (word)m->size; return most > 0 && n > most ? most : n; }
 static void m_st8(machine *m, word x, word v) {
   if (C4PC_HAS_MMU && m->vm) { mmu_st8(m->mmu, x, v); return; }
   if (C4PC_HAS_MMU && m->uwin && (uword)x >= m->uwin) { kst8(m, (uword)x, (i32)v); return; }
@@ -716,7 +720,7 @@ static int sys_ops(machine *m, word op, word sp) {
     case OP_MSET: {
       if (m->vm) return mmu_block(m->mmu, op);
       if (m->uwin && kwin(m, op)) return kblock(m, op);
-      word d = m_ldw(m, sp + 2 * WB), v = m_ldw(m, sp + WB), n = m_ldw(m, sp);
+      word d = m_ldw(m, sp + 2 * WB), v = m_ldw(m, sp + WB), n = block_n(m, m_ldw(m, sp));
       if (n > 0) {
         if (in_guard(m, d, n)) return guard_range(m, OP_MSET, d, n, 1);
         if (d >= 0x1000) { if ((uword)d < m->size) memset(m->u8 + d, (int)(v & 0xff), (uword)n <= m->size - (uword)d ? (size_t)n : m->size - (size_t)d); }
@@ -728,7 +732,7 @@ static int sys_ops(machine *m, word op, word sp) {
     case OP_MCMP: {
       if (m->vm) return mmu_block(m->mmu, op);
       if (m->uwin && kwin(m, op)) return kblock(m, op);
-      word p = m_ldw(m, sp + 2 * WB), q = m_ldw(m, sp + WB), n = m_ldw(m, sp);
+      word p = m_ldw(m, sp + 2 * WB), q = m_ldw(m, sp + WB), n = block_n(m, m_ldw(m, sp));
       if (n > 0 && in_guard(m, p, n)) return guard_range(m, OP_MCMP, p, n, 0);
       if (n > 0 && in_guard(m, q, n)) return guard_range(m, OP_MCMP, q, n, 0);
       word r = 0;
@@ -743,7 +747,7 @@ static int sys_ops(machine *m, word op, word sp) {
     case OP_MCPY: {
       if (m->vm) return mmu_block(m->mmu, op);
       if (m->uwin && kwin(m, op)) return kblock(m, op);
-      word d = m_ldw(m, sp + 2 * WB), s = m_ldw(m, sp + WB), n = m_ldw(m, sp);
+      word d = m_ldw(m, sp + 2 * WB), s = m_ldw(m, sp + WB), n = block_n(m, m_ldw(m, sp));
       if (n > 0) {
         if (in_guard(m, s, n)) return guard_range(m, OP_MCPY, s, n, 0);
         if (in_guard(m, d, n)) return guard_range(m, OP_MCPY, d, n, 1);

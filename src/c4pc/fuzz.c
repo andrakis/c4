@@ -1,5 +1,6 @@
 /* fuzz.c -- c4pc's engine and devices under a sanitizer, given what no
- * guest of ours would give them (make test-c4pc-fuzz; docs/c4pc-host.md).
+ * guest of ours would give them (make test-c4pc-fuzz; docs/c4pc.md, "What a guest can
+ * do to its host").
  *
  *   c4pc-fuzz MODE SEED COUNT [FILE...]
  *

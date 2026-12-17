@@ -34,7 +34,8 @@ typedef struct { machine *m; u32 vp; u32 base; word hi; i32 left; } rw_t;
  * and its counts are the program's numbers: so each reader and writer has
  * ACC_LEFT loads or stores in it, some seconds' and far past any real
  * use's, and then the operation is over where it stands, its result 0
- * (accel.c accel_op) */
+ * (accel.c accel_op). A loop that may go round without a load or a store, by
+ * counts the program gave, says ACC_SPEND itself */
 #ifndef ACC_LEFT                       /* (the fuzzer's are fewer) */
 #define ACC_LEFT (1 << 28)
 #endif

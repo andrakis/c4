@@ -1,7 +1,7 @@
 #!/bin/bash
 # test-c4ix-diskload.sh -- a disk's files, written by several programs at
 # once on several processors in a machine short of memory, are what was
-# written (make test-c4ix-diskload; run by test-c4pc.sh). What three fixes
+# written (make test-c4ix-diskload). What three fixes
 # of December 2026 were about, together, as none of their own tests has them:
 #   - a disk command taking the sector, count or address of another CPU's
 #     (par.c, 1f10c1a6; test-par-posted looks at the registers alone)

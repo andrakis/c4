@@ -21,7 +21,10 @@ static inline i32 get(sink_t *o, i32 a) {
   if (o->held && hold_get(&acc_holds[o->m->acc_k], a, &v)) return v;
   return rd32(&o->r32, a);
 }
-static inline void put(sink_t *o, i32 a, i32 v) { if (o->held) hold_set(&acc_holds[o->m->acc_k], a, v); else wr32(&o->w32, a, v); }
+static inline void put(sink_t *o, i32 a, i32 v) {
+  if (o->held) { ACC_SPEND(&o->w32); hold_set(&acc_holds[o->m->acc_k], a, v); }   /* the same word again and again holds no more */
+  else wr32(&o->w32, a, v);
+}
 static void done(sink_t *o) {
   if (!o->held) return;
   hold_probe(o->m, &acc_holds[o->m->acc_k], 4);
@@ -199,6 +202,7 @@ static i32 any(machine *m) {
       v += (tile >> 4) * 8;
       i32 count = 0;
       do {
+        ACC_SPEND(&rt);
         wx += dx; wy += dy; c--; count++;
       } while (c && (wx >> 16) == wcx && (wy >> 16) == wcy);
       i32 p = rd32(&rp, pal + 4 * rd8(&rh, sheet + u + v * 128));
@@ -208,6 +212,7 @@ static i32 any(machine *m) {
       continue;
     }
     do {
+      ACC_SPEND(&rt);
       wx += dx; wy += dy; d += 4; c--;
     } while (c && (wx >> 19) == (wcx >> 3) && (wy >> 19) == (wcy >> 3));
   } while (c);
@@ -269,6 +274,7 @@ static i32 stretchw(machine *m) {
   i32 *vis = acc_scratch(3, 4 * nruns + 4);
   i32 last = -1; u32 nvis = 0;
   do {
+    ACC_SPEND(&rs);
     i32 srcY = sy + (y >> 16);
     if (srcY != last) {
       last = srcY;
@@ -285,6 +291,7 @@ static i32 stretchw(machine *m) {
       }
     }
     for (u32 k = 0; k < nvis; k++) {
+      ACC_SPEND(&rs);
       i32 p = vis[4 * k], at = d + 4 * vis[4 * k + 2], n = vis[4 * k + 3];
       if (vis[4 * k + 1]) penspan(&out, p, at, n, 255);
       else {
@@ -316,6 +323,7 @@ static i32 text(machine *m) {
     i32 g = data + IMUL(c, size);
     for (i32 x = 0; x < cw; x++) {
       i32 xx = cx + x;
+      ACC_SPEND(&rw);
       if (xx < clx || (i64)xx >= (i64)clx + clw) { g += hb; continue; }
       for (i32 y = 0; y < ch; y += 8) {
         i32 bit = rd8(&rg, g); g++;

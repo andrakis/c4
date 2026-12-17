@@ -8,7 +8,7 @@
 #                                  OUT/newer/ (advent-32 a version on, with
 #                                  NEWS.txt more, for upgrade)
 #   pkgcheck.py bump REPO OUT NAME PATH TEXT   a repository OUT with NAME's
-#                                  package alone, a version on, PATH holding
+#                                  package, a version on, added to it, PATH holding
 #                                  TEXT added to it (test-pkg-boot.sh)
 #   pkgcheck.py kernel REPO OUT BITS N FROM TO   kernel-BITS from REPO, N versions on, with
 #                                  FROM's bytes in its C4IX kernel made TO's (as many), added to
@@ -141,7 +141,9 @@ elif cmd == 'bump':
     fn = f'{name}_{nver}_{arch}.pkg'
     pack(os.path.join(out, arch, fn), mems)
     same = ''.join(l for l in man.splitlines(True) if not l.startswith('version: ')).encode() + files.encode() + get('+LINKS') + get('+APPS')
-    open(os.path.join(out, 'INDEX'), 'w').write(man + f'kb: {(size + 1023) // 1024}\ncontent: {hashlib.sha256(same).hexdigest()}\nfile: {arch}/{fn}\n'
+    idx = os.path.join(out, 'INDEX')
+    was = open(idx).read().rstrip('\n') + '\n\n' if os.path.exists(idx) else ''
+    open(idx, 'w').write(was + man + f'kb: {(size + 1023) // 1024}\ncontent: {hashlib.sha256(same).hexdigest()}\nfile: {arch}/{fn}\n'
         f'sha256: {hashlib.sha256(open(os.path.join(out, arch, fn), "rb").read()).hexdigest()}\n')
     print(nver)
 elif cmd == 'kernel':

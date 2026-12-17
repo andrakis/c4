@@ -502,6 +502,14 @@ if not args.no_system:
                 if tmodes.get(path, 0) & 0o6000:
                     pk.modes[path] = tmodes[path]
         not_packaged[arch] = left
+        # a link to a file of base's goes with it, in base (busybox's su and
+        # passwd name base's busybox-suid, U4). Both are upgraded, and a pkg
+        # from before 2026-12-17 takes them in any order: busybox first, it
+        # found no file to link to, and stopped with the system half new
+        for pk in bypkg.values():
+            if pk is not bypkg['base']:
+                for ipath in [l for l, t in pk.links.items() if t in bypkg['base'].files or t in bypkg['base'].links]:
+                    bypkg['base'].links[ipath] = pk.links.pop(ipath)
         if tree.get('/bin/pkg', ('', ''))[0] not in ('', 'link', 'tar'):
             pn = Pkg({'package': 'pkg-new', 'group': 'system', 'summary': 'A newer pkg, to upgrade the system with',
                       'description': 'pkg as /usr/lib/pkg/pkg, for a system whose own is from before 2026-12-16: that one'

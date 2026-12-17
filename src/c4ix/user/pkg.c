@@ -2112,25 +2112,51 @@ static int same_content(char *name, char *st) {
     return !ustrcmp(hex, want);
 }
 
-static int upgrade(int argc, char **argv, int i) {
-    char *names[MAXPKG], *s, v[256], w[256], a[16];
-    int n, k, j;
-    nplan = 0;
+// the installed package that is NAME, or provides it: into O, or 0
+static int installed_as(char *name, char *o) {
+    char *names[MAXPKG], *s, v[256];
+    int n, k;
+    if ((s = installed(name))) { free(s); ustrcpy(o, name); return 1; }
     n = installed_all(names);
     k = 0;
     while (k < n) {
-        j = i;
-        while (j < argc && ustrcmp(argv[j], names[k])) ++j;
-        if ((i == argc || j < argc) && (s = installed(names[k]))) {
-            field(s, "version", v, 256);
-            field(s, "arch", a, 16);
-            if ((j = find(names[k], a)) >= 0) {
-                field(idx_st[j], "version", w, 256);
-                if (vercmp(w, v) > 0 && !same_content(names[k], idx_st[j])) add_plan(idx_st[j], 0, 0);
-            }
+        if ((s = installed(names[k]))) {
+            field(s, "provides", v, 256);
+            free(s);
+            if (in_list(v, name)) { ustrcpy(o, names[k]); return 1; }
         }
         ++k;
     }
+    return 0;
+}
+// NAME, installed, into the plan where a repository has it newer (and it is
+// one of the ONLY named, if any are), what it depends on before it: a
+// package's links can be to files only the newer one of those has
+static void up_add(char *name, int nonly, char **only, int deep) {
+    char *s, *p, v[256], w[256], a[16], deps[LINEW];
+    int j;
+    j = 0;
+    while (j < nonly && ustrcmp(only[j], name)) ++j;
+    if ((nonly && j == nonly) || deep > 8 || planned(name) || !(s = installed(name))) return;
+    field(s, "version", v, 256);
+    field(s, "arch", a, 16);
+    free(s);
+    if ((j = find(name, a)) < 0) return;
+    field(idx_st[j], "version", w, 256);
+    if (vercmp(w, v) <= 0 || same_content(name, idx_st[j])) return;
+    field(idx_st[j], "depends", deps, LINEW);
+    p = deps;
+    while (word(&p, w, 256)) if (!is_guard(w) && installed_as(w, v)) up_add(v, nonly, only, deep + 1);
+    add_plan(idx_st[j], 0, 0);
+}
+
+static int upgrade(int argc, char **argv, int i) {
+    char *names[MAXPKG], v[256], w[256], a[16];
+    int n, k;
+    nplan = 0;
+    n = installed_all(names);
+    k = 0;
+    while (k < n) { up_add(names[k], argc - i, argv + i, 0); ++k; }
     if (!nplan) { if (!dry) fix_once(); if (!progress) uprintf("%s: nothing to upgrade\n", me); return 0; }
     if (dry) {
         k = 0;

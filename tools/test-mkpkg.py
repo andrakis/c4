@@ -212,6 +212,12 @@ for arch, disk in (('ix32', DISK32), ('ix64', DISK64)):
         badlink += [f'{n}: needs {x}, which no package is' for x in unmet]
         badlink += [f'{n}: {a} -> {b}' for a, b in plinks[n] if b not in has]
     check(not badlink, f'{arch}: what every link names is in its package or one it needs' + (f': not {badlink[:5]}' if badlink else ''))
+    # ... and of the system's own packages, none in base: an older pkg can
+    # upgrade them before it (mkpkg.py)
+    sysn = [st['name'] for st in idx if st['arch'] == arch and st.get('group') == 'system' or st['name'] == 'base-' + arch[2:]]
+    inb = [f'{n}: {a} -> {b}' for n in sysn if n != 'base-' + arch[2:] for a, b in plinks[n]
+           if b in pfiles['base-' + arch[2:]] or b in {x for x, _ in plinks['base-' + arch[2:]]}]
+    check(not inb, f'{arch}: no link of another system package is to a file of base\'s' + (f': not {inb[:5]}' if inb else ''))
     np_file = os.path.join(OUT, f'NOT-PACKAGED.{arch}')
     left = {unesc(l) for l in open(np_file).read().split('\n') if l} if os.path.exists(np_file) else set()
     tree = set(c4ixtree.tree(disk))

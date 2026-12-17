@@ -67,6 +67,7 @@ for w in ${1:-32 64}; do
   D=$W/hd$w.img; R=$W/repo$w.img; K=/boot/c4ix$w.c4r; t=text; [ $w = 64 ] && t=text64
   truncate -s 1G $D
   rm -rf $W/r; mkdir $W/r
+  python3 -I src/c4pc/pkgcheck.py bump $REPO $W/r/r2 busybox-$w /usr/share/pkgbb.txt "a newer busybox" > /dev/null || bad "$w: the newer busybox"
   b2=$(python3 -I src/c4pc/pkgcheck.py bump $REPO $W/r/r2 base-$w /usr/share/pkgkern.txt "a newer base") || bad "$w: the newer base"
   k2=$(python3 -I src/c4pc/pkgcheck.py kernel $REPO $W/r/r2 $w 1 'release 1\n' 'release 2\n') || bad "$w: kernel 2"
   k3=$(python3 -I src/c4pc/pkgcheck.py kernel $REPO $W/r/r3 $w 2 'release 1\n' 'release 3\n') || bad "$w: kernel 3"
@@ -107,6 +108,7 @@ open(sys.argv[2], "wb").write(b)' $W/k1 $W/k0 || bad "$w: the older kernel"
     "cmd:pkg --repo /tmp/r/r2 upgrade" "cmd:echo ==W" "cmd:sh" "cmd:exit" "cmd:echo ==L" "cmd:pkg list" "cmd:pkg verify" "cmd:echo ==M" "${END[@]}"
   sec c$w V U | grep -qx "release 3" && sec c$w V U | grep -q "^calls [1-9]" && ok "$w: started again: the new kernel" || bad "$w: after the restart: $(sec c$w V U | tr '\n' ' ')"
   sec c$w U W | grep -q "^pkg: installing base-$w $b2 " && ! sec c$w U W | grep -qi "restart" && ok "$w: the base goes in now, and nothing is asked" || bad "$w: the second upgrade: $(sec c$w U W | tail -5 | tr '\n' ' ')"
+  sec c$w U W | grep -o "^pkg: installing [a-z]*" | tr '\n' ' ' | grep -q "installing base .*installing busybox" && ok "$w: the base before busybox, which needs it" || bad "$w: the order: $(sec c$w U W | grep '^pkg: inst' | tr '\n' ' ')"
   ! sec c$w W L | grep -q "new kernel" && ok "$w: no login speaks of a restart" || bad "$w: a login still speaks of a restart"
   sec c$w L M | grep -qF "i kernel-$w:ix$w $k3 " && sec c$w L M | grep -q "every file is as it was installed" && ok "$w: pkg list and verify agree" || bad "$w: pkg: $(sec c$w L M | tail -4 | tr '\n' ' ')"
   # GRUB's keys, over COM1: Ctrl-E the last entry, Enter into it, Enter its first

@@ -40,8 +40,19 @@
  896 CONSTANT t_long
 : (WLONG) ( -- t )  1 CELLS 8 = IF t_long ELSE t_int THEN ;
 (WLONG) CONSTANT t_wlong
-\ a type as a .c4r symbol records it: int's code, as ever (g:recty)
-: T-REC ( t -- t' )  DUP t_long < 0= OVER 960 < AND IF t_long - t_int + THEN ;
+\ what sizeof is (c4lc's g:SIZE, c4lc-design 14.25): on a 64-bit host a
+\ signed word that is an unsigned long when it meets an unsigned int, on a
+\ 32-bit one an int
+: (SIZE) ( -- t )  1 CELLS 8 = IF 960 ELSE t_int THEN ;
+(SIZE) CONSTANT t_size
+\ a pointer to a function that returns anything but an int, a char or void
+\ (c4lc-parse's p:FN0): a word, but a type of its own, whose return type
+\ is in FN-RETS. Two of the same return type are the same type. One that
+\ returns a struct is an int here.
+1025216 CONSTANT T-FN0
+256 CONSTANT FN-MAX
+CREATE FN-RETS FN-MAX CELLS ALLOT
+VARIABLE #FNS   0 #FNS !
 \ -funsigned-char (c4lc's p:uchar and gen:uchar): plain char is t_uchar,
 \ and a string literal an unsigned char *. -fshort-enums (p:shortenums):
 \ an enum is the smallest type that holds its constants, and its tag
@@ -85,12 +96,29 @@ VARIABLE #MEMS   0 #MEMS !
    T-BAND0 - T-STRIDE / T-STRIDE * T-BAND0 + ;
 : T-STARS ( t -- n )  DUP T-BASE - 2 / ;
 : T-PTR?  ( t -- f )  T-STARS 0> ;
+\ a type as a .c4r symbol records it: int's code, as ever (g:recty)
+: T-REC ( t -- t' )
+   DUP t_long < 0= OVER 960 < AND IF t_long - t_int + THEN
+   DUP T-FN0 < 0= IF T-STARS 2 * t_int + THEN ;
+: T-FN? ( t -- f )  DUP T-FN0 < 0= SWAP T-STARS 0= AND ;
+\ struct-band values: a struct, a union or a row
+: T-AGG? ( t -- f )  DUP T-STRUCT0 < 0= OVER T-FN0 < AND SWAP T-STARS 0= AND ;
+\ what a call through a pointer of type t gives
+: FN-RET ( t -- rt )  DUP T-FN? IF T-FN0 - T-STRIDE / CELLS FN-RETS + @ ELSE DROP t_int THEN ;
 : T-INDEX ( t -- k )  T-BASE T-STRUCT0 - T-STRIDE / ;
 : T-ROW? ( t -- f )
-   DUP T-STRUCT0 >= OVER T-STARS 0= AND IF T-INDEX CELLS ST-ROWN + @ 0<> ELSE DROP 0 THEN ;
+   DUP T-AGG? IF T-INDEX CELLS ST-ROWN + @ 0<> ELSE DROP 0 THEN ;
 \ a struct or union value; a row is not one
 : T-STRUCT? ( t -- f )
-   DUP T-STRUCT0 >= OVER T-STARS 0= AND IF T-ROW? 0= ELSE DROP 0 THEN ;
+   DUP T-AGG? IF T-ROW? 0= ELSE DROP 0 THEN ;
+\ the type of a pointer to a function returning rt
+: FN-TYPE ( rt -- t ) {: rt -- t :}
+   rt t_int = rt t_char = OR rt T-AGG? OR IF t_int EXIT THEN
+   #FNS @ 0 ?DO
+      I CELLS FN-RETS + @ rt = IF I T-STRIDE * T-FN0 + UNLOOP EXIT THEN
+   LOOP
+   #FNS @ FN-MAX < 0= IF ." c4fc: too many kinds of function pointer" .AT CR ABORT THEN
+   rt #FNS @ CELLS FN-RETS + !  #FNS @ T-STRIDE * T-FN0 +  1 #FNS +! ;
 : ROW-ELEM  ( t -- t' )  T-INDEX CELLS ST-ROWE + @ ;
 : ROW-COUNT ( t -- n )   T-INDEX CELLS ST-ROWN + @ ;
 \ a row used as a value is the address of its first element
@@ -98,7 +126,7 @@ VARIABLE #MEMS   0 #MEMS !
 : T-DEREF ( t -- t' ) 2 - ;
 : T-ADDR  ( t -- t' ) 2 + ;
 \ an integer VALUE type: no star, no struct
-: T-ARITH? ( t -- f ) DUP T-STRUCT0 < SWAP T-STARS 0= AND ;
+: T-ARITH? ( t -- f ) DUP T-AGG? 0= SWAP T-STARS 0= AND ;
 : T-BYTE? ( t -- f )  DUP t_char = OVER t_uchar = OR SWAP t_schar = OR ;
 : T-HALF? ( t -- f )  DUP t_short = SWAP t_ushort = OR ;
 
@@ -106,7 +134,7 @@ VARIABLE #MEMS   0 #MEMS !
    DUP T-PTR? IF DROP 1 CELLS EXIT THEN
    DUP T-BYTE? IF DROP 1 EXIT THEN
    DUP T-HALF? IF DROP 2 EXIT THEN
-   DUP T-STRUCT0 < IF DROP 1 CELLS EXIT THEN
+   DUP T-AGG? 0= IF DROP 1 CELLS EXIT THEN
    T-INDEX CELLS ST-SIZE + @ ;
 \ What a pointer of this type steps by. One means "emit no multiply at
 \ all", which is not an optimisation but what c4lc does -- char * walks
@@ -117,30 +145,36 @@ VARIABLE #MEMS   0 #MEMS !
 \ promotes to int, and int < uint < long (at 64 bits) < ulong.
 : T-PROMOTE ( t -- t' )
    DUP t_uint = IF EXIT THEN  DUP t_ulong = IF EXIT THEN
-   DUP t_long = IF EXIT THEN  DROP t_int ;
+   DUP t_long = IF EXIT THEN  DUP t_size = IF EXIT THEN  DROP t_int ;
 : T-UNS? ( t -- f )   DUP t_uint = SWAP t_ulong = OR ;
 : T-UAC ( a b -- t ) {: a b | pa pb -- t :}
    a T-PROMOTE TO pa   b T-PROMOTE TO pb
    pa t_ulong = pb t_ulong = OR IF t_ulong EXIT THEN
+   1 CELLS 8 = IF pa t_size = pb t_size = OR IF
+      \ a size: C's size_t against an unsigned int
+      pa t_uint = pb t_uint = OR IF t_ulong ELSE t_size THEN EXIT THEN THEN
    pa t_long  = pb t_long  = OR IF t_long  EXIT THEN
    pa t_uint  = pb t_uint  = OR IF t_uint  EXIT THEN
    t_int ;
-\ two operands that meet in a long: the word's own arithmetic, an unsigned
-\ int among them being the long it already is (c4lc's g:longbin?)
+\ two operands that meet in a long, an unsigned int among them being the
+\ long it already is, or in a size: the word's own arithmetic, the type
+\ T-UAC's (c4lc's g:longbin?)
 : T-LONGBIN? ( a b -- f ) {: a b -- f :}
-   a T-ARITH? b T-ARITH? AND 0= IF 0 EXIT THEN  a b T-UAC t_long = ;
+   1 CELLS 8 <> IF 0 EXIT THEN
+   a T-ARITH? b T-ARITH? AND 0= IF 0 EXIT THEN
+   a b T-UAC DUP t_long = SWAP t_size = OR ;
 \ two arithmetic operands, at least one of them unsigned: the only case
 \ that generates anything other than what c4 always has
 : T-UNSBIN? ( a b -- f ) {: a b -- f :}
    a T-ARITH? b T-ARITH? AND 0= IF 0 EXIT THEN
-   a b T-UAC t_long = IF 0 EXIT THEN
+   a b T-LONGBIN? IF 0 EXIT THEN
    a T-PROMOTE T-UNS? b T-PROMOTE T-UNS? OR ;
 \ ~x and -x: unsigned stays unsigned, long long; everything else is int
 : T-UNRES ( t -- t' )  T-PROMOTE ;
 \ c4 gives a + b and a - b the LEFT operand's type (char + 1 is a char);
 \ a band type promotes instead, as c4lc's g:sumty
 : T-SUMTY ( t -- t' )
-   DUP t_long = IF EXIT THEN
+   DUP t_long = OVER t_size = OR IF EXIT THEN
    DUP T-BAND0 >= OVER T-ARITH? AND IF DROP t_int THEN ;
 \ the narrow integers and uint: what an inlined call has to cast to
 : T-CONV? ( t -- f )

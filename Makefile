@@ -1911,7 +1911,7 @@ C4FC_GEN_SWEEP := hello puts reverse test_basic test_continue \
                   test_gcscan vararg2 test_vprintf c4_jailbreak \
                   c4lc_m4 c4lc_m4q c4lc_m4v c4lc_m4std c4lc_m7 c4lc_ll \
                   c4lc_m7fwd c4lc_m9 c4lc_m10 c4lc_linit c4lc_h16 c4lc_u8 \
-                  c4lc_u32 c4lc_long
+                  c4lc_u32 c4lc_long c4lc_size
 
 test-c4fc: c4th c4th.c4r $(C4M) c4sp c4mp c4 c4l.c $(C4RDUMP)
 	# -D, -U and -I spaced and joined (-DNAME, -UNAME, -IDIR) in c4lc and
@@ -3422,7 +3422,7 @@ test-c4mp: c4m c4mp c4mp.c4r c4mp-smp0.c4r c4mp-smp1.c4r c4mp-deadlock.c4r $(TES
 # flags, so that it can be held against libjs; c4pc.elf is a multiboot
 # kernel for QEMU, Bochs, GRUB, or the DOS loader (C4PC.COM, for DOSBox).
 C4PC_SRC  := src/c4pc
-C4PC_MODS := engine mmu smp par accel cxcrypt dev cdrom gui font heap fmt fpu drive util inflate snd opl net nat dhcp \
+C4PC_MODS := engine mmu smp par accel cxcrypt cxpub dev cdrom gui font heap fmt fpu drive util inflate snd opl net nat dhcp \
 	games/blood games/doom games/duke3d games/quake games/rott games/sbk games/sw games/tyrian games/wolf3d
 C4PC_HDRS := $(C4PC_SRC)/c4pc.h $(C4PC_SRC)/clib.h $(C4PC_SRC)/font.h $(C4PC_SRC)/accel.h $(C4PC_SRC)/snd.h $(C4PC_SRC)/pc/vterm.h
 # The display's faces (font.c), as tables mkfont.py makes from the system's
@@ -3602,7 +3602,7 @@ SFTP_SRCS := third_party/openssh/FILES $(shell find third_party/openssh -name "*
 # and the roots they trust
 CA_ROOTS := third_party/ca-certificates/ca-certificates.crt
 BR_SRCS := third_party/bearssl/FILES $(shell find third_party/bearssl/src third_party/bearssl/inc -name "*.[ch]") \
-	$(wildcard $(SRCS)/c4ix/tls/*.c) tools/br-build.sh
+	$(wildcard $(SRCS)/c4ix/tls/*.[ch]) $(SRCS)/c4ix/include/c4ix_accel.h tools/br-build.sh
 .c4pc/disk64.tar: c4ix.c4r c4sc.c4r c4cc cpp.c4r c4ke.c4r $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) $(C4PC_SRC)/disk64.sh $(C4PC_D64_SRCS) $(DB_SRCS) tools/db-build.sh \
                   $(SFTP_SRCS) tools/sftp-build.sh $(BR_SRCS) $(CA_ROOTS) $(wildcard ports/*/c4-images.sh ports/*/*.[ch]) \
                   third_party/busybox/FILES $(wildcard third_party/busybox/*/*.[ch] third_party/busybox/*/*/*.[ch])
@@ -3839,7 +3839,9 @@ test-par-posted: c4pc-host c4sc-host32
 	bash $(C4PC_SRC)/test-par-posted.sh
 PHONY += test-par-posted
 # the network between the hypervisor's machines (docs/c4pc-network.md):
-# VM 0 and two guests in QEMU with KVM, ping and UDP between them
+# VM 0 and two guests in QEMU with KVM, ping and UDP between them. Without
+# KVM, this test and the others that start machines in QEMU skip and pass, or
+# fail where C4_NO_SKIP=1 is set (src/c4pc/skip.sh)
 test-c4pc-net: c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-net.sh
 PHONY += test-c4pc-net
@@ -3853,8 +3855,9 @@ PHONY += test-dropbear
 # HTTPS (docs/c4ix-tls.md, H1): /bin/fetch against web servers on this host,
 # their certificates under a test CA made for the run, on c4pc-host and
 # c4pc-host64w; what it must refuse, and BearSSL's quicker known answers
-# (TLS_KAT=all: every one libtls uses, hours at 32 bits). Needs openssl,
-# python3, nc and qemu-system-x86_64 (~/opt/pctools/env.sh on helios)
+# (TLS_KAT=all: every one libtls uses, hours at 32 bits); libtls's
+# accelerators against BearSSL's C (tlskat). Needs openssl, python3, node,
+# nc and qemu-system-x86_64 (~/opt/pctools/env.sh on helios)
 test-tls: c4pc-host c4pc-host64w .c4pc/disk64.tar $(C4PC_IMAGES_DEP) c4sc-host32 c4sc-host c4rlink32 c4rlink
 	IMAGES=$(C4PC_IMAGES) bash $(C4PC_SRC)/test-tls.sh
 PHONY += test-tls
@@ -3937,6 +3940,12 @@ PHONY += test-c4ix-links
 test-c4ix-times: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-times.sh
 PHONY += test-c4ix-times
+# Busybox's tail (test-c4ix-tail.sh, which test-c4pc runs too): -n, -N, -c,
+# +N, of a file and of a pipe, against the host's tail; ftpd's -t during a
+# transfer, and ping's -w; 32 and 64 bits
+test-c4ix-tail: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-tail.sh
+PHONY += test-c4ix-tail
 # modes and owners, stored and said (test-c4ix-modes.sh, which test-c4pc
 # runs too; docs/c4ix-files.md F3): umask, chmod's twelve bits, chown, on a
 # disk and in the RAM, 32 and 64 bits; debugfs and e2fsck check the disk
@@ -4442,7 +4451,7 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	for f in src/tests/*.c; do \
 		case $$f in \
 		*/genfloat.c|*/test_illins.c) continue;; \
-		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c|*/c4lc_i32.c|*/c4lc_cnum.c|*/c4lc_ppnum.c|*/c4lc_vwide_?.c) continue;; \
+		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c|*/c4lc_i32.c|*/c4lc_cnum.c|*/c4lc_vwide_?.c|*/c4lc_ppnum.c) continue;; \
 		*/oldtest_vararg*.c|*/oldvararg3.c|*/test_vprintf.c|*/vararg*.c) \
 			$(PREPROC) $$f > .c4lc_pp.c 2>/dev/null; \
 			./c4sp src/c4sp/lisp/c4lc-ast.lisp -check .c4lc_pp.c | grep -q "^parse ok" || exit 1;; \
@@ -4641,6 +4650,16 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	   ./c4m32 load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-long-32.txt || exit 1; \
 	   echo "  long ok, gcc's answers at 32 and 64 bits: c4lc $$fl"; \
 	 done
+	# what sizeof is and what a call through a function pointer gives
+	# (c4lc-design 14.25): c4lc_size.c in c4fc's subset, c4lc_fnret.c
+	# the function typedefs, floats, structs and long longs beside it
+	@for t in size fnret; do for fl in "" "-O" "-minline"; do \
+	   ./c4sp src/c4sp/lisp/c4lc.lisp $$fl $(TESTS)/c4lc_$$t.c .c4lc_b.c4r > /dev/null || exit 1; \
+	   ./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-$$t-64.txt || exit 1; \
+	   $(call lc32,) $$fl $(TESTS)/c4lc_$$t.c .c4lc_b.c4r > /dev/null || exit 1; \
+	   ./c4m32 load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-$$t-32.txt || exit 1; \
+	   echo "  $$t ok, gcc's answers at 32 and 64 bits: c4lc $$fl"; \
+	 done; done
 	# preprocessing numbers (c4lc-design 14.22): 3des_tab is one token to
 	# ## and #, and no macro's name is looked for inside it. gcc's answers,
 	# by the Lisp at 64 bits and lc32 at 32

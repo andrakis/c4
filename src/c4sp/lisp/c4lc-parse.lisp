@@ -133,8 +133,13 @@
 ;; is long and long long, one word as int is but a type of its own
 ;; (c4lc-design 14.23), for what C makes of it against an unsigned int: a
 ;; long, where an int becomes unsigned. unsigned long long is p:ULONG there
+;; 960 is unsigned long long on a 32-bit target, and on a 64-bit one the
+;; type of a sizeof (14.25), p:SIZE: the word, signed as an int is, but an
+;; unsigned long when it meets an unsigned int. On a 32-bit target a size
+;; is an int; on a 64-bit one no type is p:ULL
 (define p:LL 896)
-(define p:ULL 960)
+(define p:ULL (if (= (sys:wordsize) 4) 960 -1))
+(define p:SIZE (if (= (sys:wordsize) 4) 1 960))
 ;; float and double (docs/c4-float.md): a band of their own past any
 ;; struct id the parser hands out (struct k is 1024 + 64k), with the
 ;; same +2 per pointer level; c4lc-gen's g:FLOAT says what they are
@@ -143,12 +148,13 @@
 ;; _Bool, past them in the band: a byte, and whatever is stored in one
 ;; becomes 0 or 1 (c4lc-gen's g:convert!/2)
 (define p:BOOL 1025152)
-;; a pointer to a function with a float or double in its signature, or on a
-;; 32-bit target one returning a long long or taking any parameter (a long
-;; long is two words there): a word as every function pointer is, but a
-;; type of its own, past them, 64 apart: its entry in p:fnsigs is
-;; (TYPE RETURN PARAMS), for what a call through it makes of its arguments
-;; and of what comes back (c4lc-gen's g:fnret). Any other function pointer
+;; a pointer to a function that returns anything but an int, a char or void
+;; (14.25), or with a float or double among its parameters, or on a 32-bit
+;; target any parameter (a long long is two words there): a word as every
+;; function pointer is, but a type of its own, past them, 64 apart: its
+;; entry in p:fnsigs is (TYPE RETURN PARAMS), for what a call through it
+;; makes of its arguments and of what comes back (c4lc-gen's g:tgtret).
+;; Two of the same signature are the same type. Any other function pointer
 ;; stays an int.
 (define p:FN0 1025216)
 ;; int32_t on a 64-bit target (c4lc-design 14.19): a signed integer of
@@ -166,10 +172,24 @@
 (define p:nfnsigs 0)
 (define p:newfnty (lambda (rt pts)
 	(begin
-		(define ty (+ p:FN0 (* 64 p:nfnsigs)))
-		(set! p:nfnsigs (+ p:nfnsigs 1))
-		(set! p:fnsigs (p:cons (list ty rt pts) p:fnsigs))
-		ty)))
+		(define old (p:fnfind rt pts p:fnsigs))
+		(if old old
+		(begin
+			(define ty (+ p:FN0 (* 64 p:nfnsigs)))
+			(set! p:nfnsigs (+ p:nfnsigs 1))
+			(set! p:fnsigs (p:cons (list ty rt pts) p:fnsigs))
+			ty)))))
+(define p:fnfind (lambda (rt pts l)
+	(if (empty? l) false
+	(begin
+		(define s (head l))
+		(if (if (= (p:second s) rt) (p:samepts? (p:third s) pts) false) (head s)
+		(next p:fnfind rt pts (tail l)))))))
+;; nil (a list not read) or the same types in the same order
+(define p:samepts? (lambda (a b)
+	(if (if (= a nil) true (= b nil)) (if (= a nil) (= b nil) false)
+	(if (if (empty? a) true (empty? b)) (if (empty? a) (empty? b) false)
+	(if (= (head a) (head b)) (next p:samepts? (tail a) (tail b)) false)))))
 (define p:SIGN32 (bit:shl 1 31))
 (define p:WORD (sys:wordsize))
 (define p:BITS (* 8 p:WORD))
@@ -185,7 +205,7 @@
 ;; is ulong, and uint on a 32-bit host where the two are the same word.
 (define p:promote (lambda (t)
 	(if (= t p:UINT) p:UINT (if (= t p:ULONG) p:ULONG (if (= t p:I32) p:I32
-	(if (= t p:LL) p:LL p:INT))))))
+	(if (= t p:LL) p:LL (if (= t p:SIZE) p:SIZE p:INT)))))))
 ;; int32 meets int32, or a type narrower than it (which C promotes to its
 ;; 32-bit int), in int32; against int, the word, it is int (gcc's long)
 (define p:narrow? (lambda (t)
@@ -196,12 +216,15 @@
 		(define pa (p:promote a))
 		(define pb (p:promote b))
 		(if (if (= pa p:ULONG) true (= pb p:ULONG)) p:ULONG
+		;; a size (64 bits): C's size_t against an unsigned int
+		(if (if (= p:WORD 8) (if (= pa p:SIZE) true (= pb p:SIZE)) false)
+			(if (if (= pa p:UINT) true (= pb p:UINT)) p:ULONG p:SIZE)
 		(if (if (= pa p:LL) true (= pb p:LL)) p:LL
 		(if (if (= pa p:UINT) true (= pb p:UINT)) p:UINT
 		(if (if (= pa p:I32) (if (= pb p:I32) true (p:narrow? b))
 				(if (= pb p:I32) (p:narrow? a) false))
 			p:I32
-		p:INT)))))))
+		p:INT))))))))
 
 ;; a value converted to an integer type, the way the generated code
 ;; converts it
@@ -240,7 +263,7 @@
 		(define cmp (if (= op 'eq) true (if (= op 'ne) true (if (= op 'lt) true
 			(if (= op 'gt) true (if (= op 'le) true (= op 'ge)))))))
 		(set! p:ft (if cmp p:INT r))
-		(if (if (= r p:INT) true (= r p:LL)) (p:sarith op a b)
+		(if (if (= r p:INT) true (if (= r p:LL) true (= r p:SIZE))) (p:sarith op a b)
 		;; int32: the word's arithmetic, cut back to 32 bits (a compare's
 		;; 0 or 1 is unchanged by it)
 		(if (= r p:I32)
@@ -313,7 +336,7 @@
 ;; one, `ANIMATOR DoBunnyMove, NullBunny;`, declares functions: the
 ;; parameter list is put back after each name, and the declarator reads
 ;; a prototype as it would have. `ANIMATOR *p` is a pointer to such a
-;; function: a word, as every function pointer is here (p:fnty).
+;; function, of the type `T (*p)(params)` has (p:fntdty).
 (define p:fntds nil)
 (define p:fnbase false)    ;; the declaration's base is one: its TOKENS
 ;; ... kept for the whole declaration, from where it starts: each of its
@@ -795,8 +818,23 @@
 (define p:stars (lambda (ty q)
 	(if (if p:fnbase (= (p:kind) 'Mul) false)
 		;; `F *p`, F a function typedef: a function pointer, a word
-		(begin (p:advance) (set! p:fnstarred true) (p:stars/2 p:INT (bit:shl q 2)))
+		(begin
+			(p:advance)
+			(define ft (p:fntdty ty))
+			;; after it: its parameters have stars of their own
+			(set! p:fnstarred true)
+			(p:stars/2 ft (bit:shl q 2)))
 	(begin (set! p:fnstarred false) (p:stars/2 ty q)))))
+;; ... its type, from F's parameter list, p:fnbase, read over again
+(define p:fntdty (lambda (rt)
+	(begin
+		(define toks p:toks)
+		(define fb p:fnbase)
+		(set! p:toks (+ fb (list (list 'Eof 0 0))))
+		(define ft (p:fnsig (p:fnrty rt)))
+		(set! p:toks toks)
+		(set! p:fnbase fb)
+		ft)))
 (define p:stars/2 (lambda (ty q)
 	(if (= (p:kind) 'Mul) (begin (p:advance) (next p:stars/2 (+ ty p:PTR) (bit:shl q 2)))
 	(if (= (p:kind) 'Const) (begin (p:advance) (next p:stars/2 ty (bit:or q 1)))
@@ -912,7 +950,7 @@
 					(p:expect 'Rparen ") after sizeof")
 					tv)
 			(p:csizeofx (p:expr 21) what)))
-		(set! p:ct p:INT)
+		(set! p:ct p:SIZE)
 		v)))
 ;; the globals so far, for sizeof in a constant: ((NAME TYPE SIZE) ...),
 ;; TYPE as declared (an array's is its element's plus a pointer level)
@@ -1858,19 +1896,16 @@
 ;; NAME false when there is none and SIZE nil when it is no array
 (define p:fnptrdecl (lambda ()
 	(begin
-		;; a call through the pointer has no type but the word's, unless a
-		;; float or double comes back or goes in: then the pointer's own type
-		;; says so (p:newfnty), the call reads the bits as one, or passes the
-		;; pointer a double on a 32-bit target returns through, and converts
-		;; its arguments as a prototype's would. So `0.0` for a float, two
-		;; words where one is wanted, does not move the rest. A long long
-		;; that comes back (two words, at 32 bits only: at 64 it is a word,
-		;; and such a call gives an int) does as a double does, through the
-		;; caller's temporary -- BearSSL's hash classes' state()
-		;; (docs/c4ix-tls.md)
-		(define rt (if (if (= p:lastty p:FLOAT) true (if (= p:lastty p:DOUBLE) true
-			(if (= p:WORD 4) (if (= p:lastty p:LL) true (= p:lastty p:ULL)) false)))
-			p:lastty p:INT))
+		;; the pointer's own type says what a call through it gives, and what
+		;; goes in (p:newfnty): an unsigned, a long, a pointer. A float or a
+		;; double among either is read as one, or comes back through the
+		;; pointer a double on a 32-bit target returns through, and the
+		;; arguments are converted as a prototype's would be. So `0.0` for a
+		;; float, two words where one is wanted, does not move the rest. A
+		;; long long that comes back (two words, at 32 bits) does as a double
+		;; does, through the caller's temporary -- BearSSL's hash classes'
+		;; state() (docs/c4ix-tls.md)
+		(define rt (p:fnrty p:lastty))
 		(p:advance)
 		(p:advance)
 		(define stars (p:fnstars 0))
@@ -1897,6 +1932,18 @@
 (define p:fnptrdecl/2 (lambda (n size stars rt)
 	(begin
 		(if (= (p:kind) 'Lparen) nil (p:die "parameter list of a function pointer expected"))
+		(define ft (p:fnsig rt))
+		(set! p:inner nil)
+		(set! p:fnty (+ stars ft))
+		(list n size))))
+;; what a call through a pointer to a function returning T is typed as: T,
+;; but a word for an int, and for a char (and void), as a call has always
+;; given; a struct comes back through the caller's pointer (g:callexpr)
+(define p:fnrty (lambda (t) (if (= t p:CHAR) p:INT t)))
+;; the type of a pointer to a function returning RT, its parameter list at
+;; this '(', which is consumed
+(define p:fnsig (lambda (rt)
+	(begin
 		;; parsed when a float or a double is in the list, and on a 32-bit
 		;; target whenever there is a parameter at all: there a long long is
 		;; two words, and a call through the pointer pushed `f(ll)` as two
@@ -1913,10 +1960,7 @@
 					(p:advance)
 					(p:ptypes (head (p:params (list))) (list)))
 			(begin (p:skipparens 0) nil)))
-		(set! p:inner nil)
-		(set! p:fnty (+ stars
-			(if (if hasfp true (not (= rt p:INT))) (p:newfnty rt pts) p:INT)))
-		(list n size))))
+		(if (if hasfp true (not (= rt p:INT))) (p:newfnty rt pts) p:INT))))
 ;; a parameter in the list at this '(': not `()` and not `(void)`
 (define p:someparams? (lambda (toks)
 	(begin
@@ -2062,7 +2106,9 @@
 			(define t (if (= (w64:iu v) 1) p:ULL p:LL))
 			(define lo (p:wlow v))
 			(define hi (bit:or (w64:l2 v) (bit:shl (w64:l3 v) 16)))
-			(if (= hi (if (< lo 0) -1 0)) (list 'num (p:narrow v))
+			;; one a word holds is a plain number -- but not an unsigned one whose
+			;; bits are a negative word's, which a double must see whole
+			(if (if (= hi 0) (>= lo 0) (if (= t p:LL) (if (= hi -1) (< lo 0) false) false)) (list 'num (p:narrow v))
 			(list 'llnum lo hi t)))))))
 (define p:init (lambda ()
 	(begin
@@ -3241,9 +3287,9 @@ static int *__c4ll_neg(int *d, int *a) {
 			(list 'int (if (p:cftrue? (p:cfold (p:second e))) (if (p:cftrue? (p:cfold (p:third e))) 1 0) 0) p:INT)
 		(if (= h 'lor)
 			(list 'int (if (p:cftrue? (p:cfold (p:second e))) 1 (if (p:cftrue? (p:cfold (p:third e))) 1 0)) p:INT)
-		(if (= h 'sizeof) (list 'int (p:ctysize (p:second e)) p:INT)
-		(if (= h 'sizeofa) (list 'int (p:csizeofx (list 'var (p:second e)) "initializer") p:INT)
-		(if (= h 'sizeofe) (list 'int (p:csizeofx (p:second e) "initializer") p:INT)
+		(if (= h 'sizeof) (list 'int (p:ctysize (p:second e)) p:SIZE)
+		(if (= h 'sizeofa) (list 'int (p:csizeofx (list 'var (p:second e)) "initializer") p:SIZE)
+		(if (= h 'sizeofe) (list 'int (p:csizeofx (p:second e) "initializer") p:SIZE)
 		(if (p:assoc/atom h p:cfops) (p:cfbin h (p:cfold (p:second e)) (p:cfold (p:third e)))
 		(p:cfdie)))))))))))))))))))))
 (define p:cfops '((add) (sub) (mul) (div) (mod) (shl) (shr) (band) (bor) (bxor)

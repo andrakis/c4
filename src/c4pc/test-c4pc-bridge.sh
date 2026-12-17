@@ -40,7 +40,8 @@ bad () { echo "  FAIL  $*"; fail=1; }
 for f in c4pc.elf c4pc.iso .c4pc/kernel/c4ix32.c4r .c4pc/disk.tar; do
   [ -f $f ] || { echo "test-c4pc-bridge: $f is not built (make c4pc.iso)"; exit 1; }
 done
-if [ ! -x "$Q" ] || [ ! -w /dev/kvm ]; then echo "  skip  bridged machines in QEMU (no qemu-system-x86_64 with KVM)"; exit 0; fi
+. src/c4pc/skip.sh
+if [ ! -x "$Q" ] || [ ! -w /dev/kvm ]; then skip_all "bridged machines in QEMU (no qemu-system-x86_64 with KVM)"; fi
 LANP=${PORT:-$((21000 + $$ % 2000))}
 
 # one PC: NAME, its card's MAC, the router's outside address, then the

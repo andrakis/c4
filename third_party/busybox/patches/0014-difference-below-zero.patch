@@ -1,0 +1,81 @@
+The difference of two unsigned ints, made an int to see it go below zero.
+C's int is 32 bits, so the wrapped difference is the negative number. C4's
+int is a word: at 64 bits it held 4 billion less a little instead.
+- tail -c +N, a read shorter than what is left to skip: tail wrote 4 billion
+  bytes ("write error");
+- ftpd's alarm, every -t seconds: the session's end (-T, an hour) always
+  looked past, so a transfer still going at the first alarm was cut off;
+- ping -w N: its deadline always looked past, so it stopped at once;
+- the progress bar, its start moved on by a stall to after now: an ETA from
+  4 billion seconds;
+- echo -e's \xHH: a character just before 'a' taken for a digit;
+- the shells' read -t: a deadline just gone by was 49 days away (no shell
+  here has the read builtin yet).
+An int32_t is 32 bits at both sizes.
+
+--- a/coreutils/tail.c
++++ b/coreutils/tail.c
+@@ -269,7 +269,7 @@
+ 				if (seen < count) {
+ 					/* We need to skip a few more bytes/lines */
+ 					if (COUNT_BYTES) {
+-						nwrite -= (count - seen);
++						nwrite -= (int32_t)(count - seen);
+ 						seen += nread;
+ 					} else {
+ 						char *s = buf;
+--- a/libbb/process_escape_sequence.c
++++ b/libbb/process_escape_sequence.c
+@@ -46,7 +46,7 @@
+ 			 * however, some chars like '@' would map to 9 < base.
+ 			 * Do not allow that, map invalid chars to N > base:
+ 			 */
+-			if ((int)d >= 0)
++			if ((int32_t)d >= 0)
+ 				d += 10;
+ 		}
+ #endif
+--- a/libbb/progress.c
++++ b/libbb/progress.c
+@@ -181,7 +181,7 @@
+ 
+ 	if (since_last_update >= STALLTIME) {
+ 		fprintf(stderr, "  - stalled -");
+-	} else if (!totalsize || !transferred || (int)elapsed < 0) {
++	} else if (!totalsize || !transferred || (int32_t)elapsed < 0) {
+ 		fprintf(stderr, " --:--:-- ETA");
+ 	} else {
+ 		unsigned eta, secs, hours;
+--- a/networking/ftpd.c
++++ b/networking/ftpd.c
+@@ -300,7 +300,7 @@
+ 	off_t pos;
+ 	int sv_errno = errno;
+ 
+-	if ((int)(monotonic_sec() - G.end_time) >= 0)
++	if ((int32_t)(monotonic_sec() - G.end_time) >= 0)
+ 		goto timed_out;
+ 
+ 	if (!G.local_file_fd)
+--- a/networking/ping.c
++++ b/networking/ping.c
+@@ -515,7 +515,7 @@
+ 
+ 	if (G.deadline_us) {
+ 		unsigned n = G.cur_us - G.deadline_us;
+-		if ((int)n >= 0)
++		if ((int32_t)n >= 0)
+ 			print_stats_and_exit(0);
+ 	}
+ 
+--- a/shell/shell_common.c
++++ b/shell/shell_common.c
+@@ -198,7 +198,7 @@
+ 
+ 		timeout = -1;
+ 		if (params->opt_t) {
+-			timeout = end_ms - (unsigned)monotonic_ms();
++			timeout = (int32_t)(end_ms - (unsigned)monotonic_ms());
+ 			/* ^^^^^^^^^^^^^ all values are unsigned,
+ 			 * wrapping math is used here, good even if
+ 			 * 32-bit unix time wrapped (year 2038+).

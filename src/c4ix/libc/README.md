@@ -127,3 +127,8 @@ for `ftell`).
 - `size_t` is `int`. A unit that needs it unsigned, as C has it, is compiled
   `-D __C4IX_UNSIGNED_SIZE_T=2`: `unsigned long`, the same width, so the
   library's functions are the same to it (glib, PCRE2, mc).
+- `size_t` is `int`. `ssize_t`, `off_t`, `time_t`, `ptrdiff_t`, `blksize_t`,
+  `blkcnt_t` and `suseconds_t` are `long`, as on Linux (`int` until
+  2026-12-17): the same word, but at 64 bits an `int` against an `unsigned`
+  is unsigned, 32 bits of it, where a `long` is not (docs/c4lc-design.md
+  14.23). Busybox's `tail -n` lost its place in a file by it.

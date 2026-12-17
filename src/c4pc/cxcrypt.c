@@ -1,14 +1,14 @@
 /* cxcrypt.c -- C4IX's crypto accelerators, natively: the CX_* operations
- * 2 to 10 of src/c4ix/include/c4ix_accel.h, which src/c4ix/accel.mjs has
+ * 2 to 11 of src/c4ix/include/c4ix_accel.h, which src/c4ix/accel.mjs has
  * on the page. accel.c lists them in its table for the "c4ix" module.
  *
  * Each is a primitive, not a protocol: a SHA-256 or SHA-512 compression,
- * ChaCha20's blocks, Poly1305's blocks, an AES block, X25519, and Ed25519's
- * point work. Dropbear calls them through its patches (third_party/dropbear,
- * 0005-c4ix-accel), the libc's crypt for $5$ and $6$ passwords, and later
- * mbedTLS (docs/c4ix-tls.md, TLS4 and TLS5). The program keeps its own C for
- * every machine without them, and the bytes are the same either way
- * (dbkat, make test-dropbear).
+ * ChaCha20's blocks, Poly1305's blocks, an AES block, GHASH, X25519, and
+ * Ed25519's point work. Dropbear calls them through its patches
+ * (third_party/dropbear, 0005-c4ix-accel), the libc's crypt for $5$ and $6$
+ * passwords, and libtls (docs/c4ix-tls.md, H2). The program keeps its own C
+ * for every machine without them, and the bytes are the same either way
+ * (dbkat, make test-dropbear; tlskat, make test-tls).
  *
  * Constant time, as the page's must be: nothing branches on a secret or
  * looks a table up with one. The field arithmetic is TweetNaCl's, as
@@ -513,5 +513,34 @@ word cx_ed25519_check(machine *m) {
   padd(p, q);
   ppack(o, p);
   wrbytes(&w, a[0], o, 32);
+  return 0;
+}
+
+/* ---- CX_GHASH (y, h, data, len): GCM's GHASH (NIST SP 800-38D 6.4) over
+ * data, the last block filled out with zeros, into y by h, 16 bytes each.
+ * A bit of y at a time, every bit the same work: h is secret ---- */
+word cx_ghash(machine *m) {
+  word a[4]; acc_args(m, 4, a);
+  word yp = a[0], hp = a[1], dp = a[2], len = a[3];
+  if (len <= 0) return 0;
+  acc_probe(m, hp, 16, 0); acc_probe(m, dp, len, 0); acc_probe(m, yp, 16, 1);
+  RW(rh); RW(rd); RW(w);
+  u8 yb[16], hb[16]; u64 h0 = 0, h1 = 0;
+  rdbytes(&rh, yp, yb, 16); rdbytes(&rh, hp, hb, 16);
+  for (int i = 0; i < 8; i++) { h0 = h0 << 8 | hb[i]; h1 = h1 << 8 | hb[8 + i]; }
+  for (word at = 0; at < len; at += 16) {
+    int n = len - at < 16 ? (int)(len - at) : 16;
+    for (int i = 0; i < n; i++) yb[i] ^= (u8)rd8(&rd, AT(dp, at + i));
+    u64 z0 = 0, z1 = 0, v0 = h0, v1 = h1;
+    for (int i = 0; i < 128; i++) {
+      u64 k = 0 - (u64)(yb[i >> 3] >> (7 - (i & 7)) & 1), c = 0 - (v1 & 1);
+      z0 ^= v0 & k; z1 ^= v1 & k;
+      v1 = v1 >> 1 | v0 << 63;
+      v0 = v0 >> 1 ^ (c & 0xe100000000000000ULL);
+    }
+    for (int i = 7; i >= 0; i--) { yb[i] = (u8)z0; z0 >>= 8; yb[8 + i] = (u8)z1; z1 >>= 8; }
+  }
+  wrbytes(&w, yp, yb, 16);
+  wipe(yb, 16); wipe(hb, 16); wipe(&h0, 8); wipe(&h1, 8);
   return 0;
 }

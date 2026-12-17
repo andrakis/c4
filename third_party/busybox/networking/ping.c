@@ -515,7 +515,7 @@ static void sendping_tail(void (*sp)(int), int size_pkt)
 
 	if (G.deadline_us) {
 		unsigned n = G.cur_us - G.deadline_us;
-		if ((int)n >= 0)
+		if ((int32_t)n >= 0)
 			print_stats_and_exit(0);
 	}
 

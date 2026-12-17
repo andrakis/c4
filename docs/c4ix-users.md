@@ -164,6 +164,27 @@ MMU and without, and on an ext2 disk mounted `-o suid` (then mounted again, debu
 a disk mounted nosuid; and `/tmp`, `/root` and `/etc/shadow`'s modes. 32 bits: libc's tests are
 not on the 64-bit disk.
 
+## Descriptors
+
+**A descriptor does what it was opened for**, whoever holds it, root too: `read` wants one opened
+`O_RDONLY` or `O_RDWR`, `write` one opened `O_WRONLY` or `O_RDWR`, and anything else is `EBADF`.
+Files, pipes, FIFOs, terminals, sockets and devices alike. `vfs_fmay` (`vfs.c`) says so, in
+`vfs_read`, `vfs_aread` and `vfs_write`, which every read and write ends in. The kernel's answer is
+the -1 of a descriptor not open, and libc finds out that it is `EBADF` and not `EAGAIN`.
+
+**Opened again** (`/dev/fd/N`, `/dev/stdin`, `/dev/stdout`, `/dev/stderr`; `sys_fdreopen`):
+- a file, by its mode and the caller as they are now, whatever N was opened for, as on Linux. So
+  somebody handed a descriptor on a file that is not theirs can use it and not open it again.
+- a pipe, a terminal, a socket or the console, for no more than N was opened for: the end of a pipe
+  that is read is not to be written. (Linux goes by a mode there too, and allows it.) A FIFO's and a
+  terminal's own modes are asked as well.
+- `/proc/N/fd/M` is a link to the file's path, so it is opened as the path is.
+
+**The console's** 0, 1 and 2 are each for both, as a terminal's are on any Unix.
+
+**The test.** `make test-c4ix-fd` (test-c4pc runs it too) runs `fdtest` against `fdtest.txt`, at 32
+bits and at 64, with the MMU and without, in the RAM and on a disk.
+
 ## Calls, tasks and the seat (U3)
 
 **Root's calls.** `sys_refused` (`sys.c`) is asked once, at the top of `sys_dispatch`, and only

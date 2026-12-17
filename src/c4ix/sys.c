@@ -203,7 +203,7 @@ int sys_write(int fd, char *buf, int len) {
     struct task *t;
     int r;
     t = sched_current();
-    if (!(f = fd_get(t, fd))) return -1;
+    if (!(f = fd_get(t, fd)) || !vfs_fmay(f, 1)) return -1;
     // a terminal's reader that has TTY_QMAX unread: the writer waits, a ms at a time
     while ((f->vn->type == VN_PTM || f->vn->type == VN_PTS) && !tty_room(f->vn)) {
         if (f->flags & C4IX_O_NONBLOCK) return -1;
@@ -229,7 +229,7 @@ int sys_read(int fd, char *buf, int len) {
     struct task *t;
 
     t = sched_current();
-    if (!(f = fd_get(t, fd))) return -1;
+    if (!(f = fd_get(t, fd)) || !vfs_fmay(f, 0)) return -1;
     if (f->vn->type == VN_PTM || f->vn->type == VN_PTS) return tty_sysread(t, fd, buf, len);
     while (!vfs_readable(f->vn, f->pos)) {
         // non-blocking: nothing yet is -1 (EAGAIN), and the caller polls
@@ -517,10 +517,25 @@ static int sys_devfd(char *path) {
 }
 // the task's fd N opened again, as Linux's /dev/fd/N is: a new description
 // of what N is open on (its file at its start, or the same pipe, terminal or
-// socket), the access FLAGS ask for. -1 if N is not open (EBADF)
+// socket), the access FLAGS ask for. -1 if N is not open (EBADF); -13 where
+// that is more than it may have (EACCES): of a file, what its mode gives the
+// caller now, whatever N was opened for; of a pipe, a terminal, a socket,
+// the console or a host file, no more than N has, and of a FIFO or a
+// terminal, which have modes as well, what that gives too.
 static int sys_fdreopen(struct task *t, int n, int flags) {
     struct file *in;
+    struct vnode *vn;
+    int r;
     if (!t || !(in = fd_get(t, n))) return -1;
+    vn = in->vn;
+    if (vn->type == VN_PIPE || vn->type == VN_PTM || vn->type == VN_PTS || vn->type == VN_SOCK ||
+        vn->type == VN_CONSOLE || vn->type == VN_HOSTFILE) {
+        if ((flags & 3) != C4IX_O_WRONLY && !vfs_fmay(in, 0)) return 0 - 13;
+        if ((flags & 3) != C4IX_O_RDONLY && !vfs_fmay(in, 1)) return 0 - 13;
+        // the FIFO the pipe is of, if it is one's
+        vn = vn->type == VN_PIPE ? vn->target : vn->type == VN_PTS ? vn : 0;
+    }
+    if (vn && (r = vfs_open_ok(vn, flags & 3)) < 0) return r;
     return fd_open_vnode(t, in->vn, flags & (3 | C4IX_O_NONBLOCK | C4IX_O_APPEND));
 }
 // PATH on the host, where the VFS has nothing of that name: a host file's fd
@@ -564,7 +579,7 @@ int sys_open2(char *path, int flags, int mode) {
     if (sys_same(path, "/dev/tty") && (vn = tty_cttyvn(t))) return tty_openslave(t, vn, flags | C4IX_O_NOCTTY);
     if ((sys_same(path, "/dev/stdin") || sys_same(path, "/dev/tty"))
         && (in = fd_get(t, FD_STDIN)) && in->vn->type != VN_CONSOLE)
-        return fd_open_vnode(t, in->vn, C4IX_O_RDONLY | (flags & C4IX_O_NONBLOCK));
+        return sys_fdreopen(t, FD_STDIN, C4IX_O_RDONLY | (flags & C4IX_O_NONBLOCK));
     // O_CREAT with O_EXCL: only a file made now. One trap, so nothing can
     // make it between the look and the create.
     if ((flags & C4IX_O_EXCL) && (flags & C4IX_O_CREAT)) {
@@ -1904,6 +1919,8 @@ int sys_dispatch(int num, int *args) {
     // once it is interrupted. The bytes dropped, or -1 for no pipe.
     case SYS_DISCARD:
         if (!t || !(f = fd_get(t, args[0])) || f->vn->type != VN_PIPE) return -1;
+        // a FIFO's are for whoever may read it
+        if (f->vn->target && !vfs_fmay(f, 0)) return -1;
         sched_lock();
         num = f->vn->size - f->vn->rpos;
         f->vn->size = 0; f->vn->rpos = 0;
@@ -1954,6 +1971,7 @@ int sys_dispatch(int num, int *args) {
     case SYS_BIND: case SYS_SENDTO: case SYS_RECVFROM:
         if (!t || !(f = fd_get(t, args[0])) || f->vn->type != VN_SOCK) return -1;
         if (num == SYS_BIND) return net_bind(f->vn->host, args[1], args[2]);
+        if (!vfs_fmay(f, num == SYS_SENDTO)) return -1;
         if (num == SYS_SENDTO) return net_sendto(f->vn->host, (int *)args[1]);
         // a datagram, or a wait for one (as a pipe's reader waits) until the deadline
         w = (int *)args[1];

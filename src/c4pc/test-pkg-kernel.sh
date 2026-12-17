@@ -1,0 +1,115 @@
+#!/bin/bash
+# test-pkg-kernel.sh [32|64] -- a new kernel by pkg (make test-pkg-kernel,
+# docs/c4ix-packages.md, "The kernel"), at 32 bits and at 64. A PC in QEMU
+# with KVM, its disk installed from the CD, driven over COM1 (qser.py); the
+# repositories are folders of a second disk. /proc/version's release tells
+# the kernels apart: the disk starts with 0, which does not say its system
+# calls either (a kernel from before 2026-12-17), and 2 and 3 are newer ones.
+#   1. pkg upgrade: the kernel alone, for the new base waits for it; asked
+#      for a restart, "no" leaves the machine as it is. A login says so; the
+#      same command again says to restart first
+#   2. a newer kernel still, before the restart: "y" restarts the machine,
+#      and what is kept is the kernel that ran, not the one never started
+#   3. the disk again: kernel 3. pkg upgrade now brings the base, and asks
+#      nothing. No login says anything
+#   4. GRUB's last entry: the kernel before, with the new system
+#   5. on c4pc-host, its input a file and no one at a terminal: pkg says that
+#      a restart is wanted and asks nothing, and the next command runs
+# grub.cfg is one GRUB can read (grub-script-check), and e2fsck finds
+# nothing wrong.
+set -u
+cd "$(dirname "$0")/../.." || exit 1
+[ -f ~/opt/pctools/env.sh ] && . ~/opt/pctools/env.sh
+Q=${QEMU:-$(command -v qemu-system-x86_64 || echo ~/opt/pctools/bin/qemu-system-x86_64)}
+REPO=.c4pc/pkgs
+W=.c4pc/pkgkern
+rm -rf "${W:?}"; mkdir -p $W
+fail=0
+ok () { echo "  ok    $*"; }
+bad () { echo "  FAIL  $*"; fail=1; }
+PATH=$PATH:/sbin
+if [ ! -x "$Q" ] || [ ! -w /dev/kvm ]; then echo "  skip  no qemu-system-x86_64 with KVM"; echo "test-pkg-kernel: OK"; exit 0; fi
+command -v debugfs > /dev/null || { echo "test-pkg-kernel: skipped, no debugfs"; exit 0; }
+boot () {   # NAME HOW (cd, disk) STEPS...
+  local n=$1 how=$2; shift 2
+  local k=(-drive file=$D,format=raw,if=ide,index=0 -drive file=$R,format=raw,if=ide,index=1)
+  case $how$w in
+    cd32) k+=(-drive file=c4pc.iso,media=cdrom,if=ide,index=2,readonly=on -kernel c4pc.elf -append "--mmu --no-store -- --no-top" -initrd ".c4pc/kernel/c4ix32.c4r,.c4pc/disk.tar drive") ;;
+    cd64) k+=(-drive file=c4pc.iso,media=cdrom,if=ide,index=2,readonly=on -kernel c4pcw64.elf -append "--mmu --no-store -- --no-top" -initrd ".c4pc/disk64/c4ix.c4r,.c4pc/disk64.tar drive") ;;
+    *) k+=(-boot c) ;;
+  esac
+  timeout 900 "$Q" -accel kvm -cpu host -smp 2 -m 1024 -machine pc,vmport=off -display none -no-reboot \
+    -nic none -serial unix:$W/$n.sock,server=on,wait=off "${k[@]}" 2> $W/$n-qemu.err &
+  local q=$!
+  QSER_T=${QSER_T:-240} python3 src/c4pc/qser.py $W/$n.sock $W/$n.txt "$@" > $W/$n-qser.out; echo $? > $W/$n.st
+  # (restarted by itself: with -no-reboot QEMU has ended)
+  up=1; kill -0 $q 2> /dev/null || up=0
+  kill $q 2> /dev/null; wait $q 2> /dev/null
+  tr -d '\r' < $W/$n.txt > $W/$n.lf
+  [ "$(cat $W/$n.st)" = 0 ] || bad "$w: boot $n: a step's answer never came ($(tail -1 $W/$n-qser.out))"
+}
+sec () { awk -v a="==$2" -v b="==$3" '$0==a{on=1;next} $0==b{on=0} on' $W/$1.lf; }
+disk () { debugfs -R "$1" "$D?offset=$off" 2> /dev/null; }
+END=("send:shutdown\\n" "sleep:12")
+for w in ${1:-32 64}; do
+  echo "  ---   $w bits"
+  D=$W/hd$w.img; R=$W/repo$w.img; K=/boot/c4ix$w.c4r; t=text; [ $w = 64 ] && t=text64
+  truncate -s 1G $D
+  rm -rf $W/r; mkdir $W/r
+  b2=$(python3 -I src/c4pc/pkgcheck.py bump $REPO $W/r/r2 base-$w /usr/share/pkgkern.txt "a newer base") || bad "$w: the newer base"
+  k2=$(python3 -I src/c4pc/pkgcheck.py kernel $REPO $W/r/r2 $w 1 'release 1\n' 'release 2\n') || bad "$w: kernel 2"
+  k3=$(python3 -I src/c4pc/pkgcheck.py kernel $REPO $W/r/r3 $w 2 'release 1\n' 'release 3\n') || bad "$w: kernel 3"
+  k4=$(python3 -I src/c4pc/pkgcheck.py kernel $REPO $W/r/r4 $w 3 'release 1\n' 'release 4\n') || bad "$w: kernel 4"
+  mke2fs -q -t ext2 -b 4096 -d $W/r $R 160M
+  s=(); for l in mode=install disk=hd0 "components=busybox" versions=$t swap=0; do s+=("cmd:echo $l >> /tmp/a"); done
+  boot a$w cd "expect:c4ix-sh" "sleep:2" "cmd:mount cdrom" "${s[@]}" "send:install -a /tmp/a --progress\\n" "expect:@done" "sleep:2" "${END[@]}"
+  off=$(python3 -c 'import sys,struct; b=open(sys.argv[1],"rb").read(512); print(struct.unpack("<I", b[454:458])[0] * 512)' $D)
+  disk "ls -l /usr/lib/pkg/records" | grep -q "kernel-$w.pkg" && ok "$w: the CD's install put kernel-$w on, with base" || bad "$w: no record of kernel-$w after the install"
+  # the disk's kernel an older one
+  disk "dump $K $W/k1"
+  python3 -I -c 'import sys
+b = open(sys.argv[1], "rb").read()
+for x, y in ((b"release 1\n", b"release 0\n"), (b"\ncalls ", b"\ncallz ")):
+    assert b.count(x) == 1, x
+    b = b.replace(x, y)
+open(sys.argv[2], "wb").write(b)' $W/k1 $W/k0 || bad "$w: the older kernel"
+  printf 'rm %s\nwrite %s %s\n' $K $W/k0 $K > $W/dbg; debugfs -w -f $W/dbg "$D?offset=$off" > $W/put.log 2>&1
+  boot b$w disk "expect:c4ix-sh" "sleep:8" "cmd:echo ==V" "cmd:cat /proc/version" "cmd:mount hd1 /mnt/r" "cmd:echo ==U" \
+    "send:pkg --repo /mnt/r/r2 upgrade\\n" "expect:[y/N]" "cmd:n" "cmd:echo ==W" "cmd:cat /proc/version" "cmd:ls /boot" "cmd:echo ==S" \
+    "cmd:sh" "cmd:exit" "cmd:echo ==A" "cmd:pkg --repo /mnt/r/r2 upgrade" "cmd:echo ==T" \
+    "send:pkg --repo /mnt/r/r3 upgrade\\n" "expect:[y/N]" "send:y\\n" "expect:restarting the machine" "sleep:8"
+  sec b$w V U | grep -qx "release 0" || bad "$w: the older kernel is not the one that booted: $(sec b$w V U | tr '\n' ' ')"
+  sec b$w U W | grep -q "^pkg: the new kernel first: base-$w needs it" && sec b$w U W | grep -q "^pkg: installing kernel-$w $k2 " && ! sec b$w U W | grep -q "installing base-" &&
+    ok "$w: pkg upgrade puts in kernel $k2 and leaves the base until it runs" || bad "$w: the first upgrade: $(sec b$w U W | tail -8 | tr '\n' ' ')"
+  sec b$w U W | grep -q "Not restarted" && sec b$w W S | grep -qx "release 0" && ok "$w: asked for a restart; \"n\" leaves it running" || bad "$w: after \"n\": $(sec b$w U S | tail -8 | tr '\n' ' ')"
+  sec b$w W S | grep -qx "c4ix$w.c4r.old" && ok "$w: the old kernel is kept in /boot" || bad "$w: /boot: $(sec b$w W S | tr '\n' ' ')"
+  sec b$w S A | grep -q "^A new kernel is installed" && ok "$w: a login says that a restart is wanted" || bad "$w: the login says nothing"
+  sec b$w A T | grep -q "which is installed and not running yet: reboot first" && ok "$w: the same command before it: restart first" || bad "$w: again: $(sec b$w A T | tail -3 | tr '\n' ' ')"
+  [ $up = 0 ] && ok "$w: \"y\" restarts the machine" || bad "$w: the machine did not restart"
+  disk "dump $K.old $W/kept"; cmp -s $W/kept $W/k0 && ok "$w: what is kept is the kernel that ran, not the one never started" || bad "$w: $K.old is not the kernel that ran"
+  disk "dump /boot/grub/grub.cfg $W/grub$w.cfg"
+  if command -v grub-script-check > /dev/null; then grub-script-check $W/grub$w.cfg 2> $W/gsc && ok "$w: GRUB can read its menu" || bad "$w: grub.cfg: $(head -2 $W/gsc)"; fi
+  [ "$(grep -c '^submenu "The kernel before' $W/grub$w.cfg)" = 1 ] && [ "$(grep -c "module $K.old " $W/grub$w.cfg)" = "$(grep -c "^  module $K " $W/grub$w.cfg)" ] &&
+    ok "$w: the menu has the old kernel once, with every entry" || bad "$w: grub.cfg: $(grep -n 'submenu\|module' $W/grub$w.cfg | tr '\n' ' ')"
+  boot c$w disk "expect:c4ix-sh" "sleep:8" "cmd:echo ==V" "cmd:cat /proc/version" "cmd:mount hd1 /mnt/r" "cmd:echo ==U" \
+    "cmd:pkg --repo /mnt/r/r2 upgrade" "cmd:echo ==W" "cmd:sh" "cmd:exit" "cmd:echo ==L" "cmd:pkg list" "cmd:pkg verify" "cmd:echo ==M" "${END[@]}"
+  sec c$w V U | grep -qx "release 3" && sec c$w V U | grep -q "^calls [1-9]" && ok "$w: started again: the new kernel" || bad "$w: after the restart: $(sec c$w V U | tr '\n' ' ')"
+  sec c$w U W | grep -q "^pkg: installing base-$w $b2 " && ! sec c$w U W | grep -qi "restart" && ok "$w: the base goes in now, and nothing is asked" || bad "$w: the second upgrade: $(sec c$w U W | tail -5 | tr '\n' ' ')"
+  ! sec c$w W L | grep -q "new kernel" && ok "$w: no login speaks of a restart" || bad "$w: a login still speaks of a restart"
+  sec c$w L M | grep -qF "i kernel-$w:ix$w $k3 " && sec c$w L M | grep -q "every file is as it was installed" && ok "$w: pkg list and verify agree" || bad "$w: pkg: $(sec c$w L M | tail -4 | tr '\n' ' ')"
+  # GRUB's keys, over COM1: Ctrl-E the last entry, Enter into it, Enter its first
+  boot d$w disk "expect:highlighted" "send:$(printf '\005')" "sleep:1" "send:\\r" "sleep:2" "send:\\r" "expect:c4ix-sh" "sleep:8" "cmd:echo ==V" "cmd:cat /proc/version" "cmd:ls /usr/share/pkgkern.txt" "cmd:echo ==U" "${END[@]}"
+  sec d$w V U | grep -qx "release 0" && sec d$w V U | grep -q "pkgkern.txt" && ok "$w: GRUB's last entry runs the kernel before" || bad "$w: the old entry: $(sec d$w V U | tr '\n' ' ')"
+  m=./c4pc-host; [ $w = 64 ] && m=./c4pc-host64w
+  disk "dump $K $W/kr"
+  printf '%s\n' 'mount hd1 /mnt/r' 'echo ==U' 'pkg --repo /mnt/r/r4 upgrade' 'echo next ran' 'echo ==V' shutdown |
+    timeout -k 10 300 $m --mmu -m 256 --disk $D --disk $R $W/kr --root hd0p1 --no-top 2>&1 | tr -d '\r' > $W/e$w.lf
+  sec e$w U V | grep -q "^pkg: installing kernel-$w $k4 " && sec e$w U V | grep -q "Restart it when it suits you" && ! sec e$w U V | grep -q "y/N" && sec e$w U V | grep -qx "next ran" &&
+    ok "$w: no one at a terminal: said, not asked" || bad "$w: with no terminal: $(sec e$w U V | tail -6 | tr '\n' ' ')"
+  disk "dump $K.old $W/kept"; cmp -s $W/kept $W/kr && ok "$w: and the kernel kept is the one before that" || bad "$w: $K.old after the third"
+  disk "dump /boot/grub/grub.cfg $W/grub$w.cfg"; [ "$(grep -c '^submenu "The kernel before' $W/grub$w.cfg)" = 1 ] && ok "$w: still once in the menu" || bad "$w: $(grep -c '^submenu "The kernel before' $W/grub$w.cfg) times in the menu"
+  grep -aqiE "page fault|permission denied|cannot start" $W/[bcde]$w.lf && bad "$w: $(grep -aiE -m1 'page fault|permission denied|cannot start' $W/[bcde]$w.lf)"
+  dd if=$D of=$W/p.img bs=1M skip=$((off / 1048576)) status=none conv=sparse; e2fsck -fn $W/p.img > $W/fsck$w.txt 2>&1 && ok "$w: e2fsck: the disk is clean" || bad "$w: e2fsck: $(tail -2 $W/fsck$w.txt | head -1)"
+  truncate -s 0 $D $R $W/p.img
+done
+[ $fail = 0 ] && echo "test-pkg-kernel: OK" || { echo "test-pkg-kernel: FAILED (logs in $W)"; exit 1; }

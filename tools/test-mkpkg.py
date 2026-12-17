@@ -223,6 +223,15 @@ for arch, disk in (('ix32', DISK32), ('ix64', DISK64)):
           + (f': not {badleft[:5]}' if badleft else ''))
     names = {st['name'] for st in idx}
     w = arch[2:]
+    # the kernel: /boot's files, what asks for a restart, and base needing it
+    kn = [st for st in idx if st['name'] == 'kernel-' + w]
+    want_boot = {'/boot/' + (b.partition('=')[2] or os.path.basename(b)) for k, b in zip(argv, argv[1:]) if k == '--boot' + w}
+    check(len(kn) == 1 and want_boot and pfiles['kernel-' + w] == want_boot and kn[0].get('restart') == 'kernel',
+          f'{arch}: kernel-{w} holds {", ".join(sorted(want_boot))}' + ('' if kn else ': there is none'))
+    check('kernel-' + w in pdeps.get('base-' + w, []), f'{arch}: base-{w} depends on it')
+    calls = {st['name']: st.get('calls') for st in idx if st['arch'] == arch}
+    check(calls.get('base-' + w, '').isdigit() and not calls.get('pkg-new-' + w) and not calls.get('kernel-' + w),
+          f'{arch}: base-{w} says what system calls it knows ({calls.get("base-" + w)}); kernel-{w} and pkg-new-{w} go in on any kernel')
     want_sys = [f'{n}-{w}' for n in ('base', 'busybox', 'desktop', 'ssh', 'devel', 'src')]
     check(all(n in names for n in want_sys), f'{arch}: the system packages {", ".join(want_sys)}'
           + ('' if all(n in names for n in want_sys) else f': not {[n for n in want_sys if n not in names]}'))

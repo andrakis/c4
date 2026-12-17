@@ -27,8 +27,10 @@
 //                 word size otherwise)
 //   -P, --progress  only @ lines on stdout, for a program to read:
 //                 @pkg NAME KB, @progress KB_DONE KB_TOTAL PATH, @done NAME,
-//                 @error NAME TEXT; with -n @need NAME VERSION ARCH KB, @total KB
-//   -f            remove what others depend on; overwrite changed files
+//                 @error NAME TEXT; with -n @need NAME VERSION ARCH KB, @total KB;
+//                 @restart last, where a new kernel waits for one
+//   -f            remove what others depend on; overwrite changed files; do
+//                 not wait for a newer kernel
 //   --no-recommends   only what is depended on
 //
 // A package (NAME_VERSION_ARCH.pkg) is a gzipped ustar: +PKG, +FILES,
@@ -1460,9 +1462,240 @@ static void fix_once() {
     if (new_records() >= 0) put_file(in_dir(path, recdir, ".modes2"), "1\n", 2);
 }
 
+// ---------------------------------------------------------------- the kernel
+//
+// kernel-32 and kernel-64 (+PKG: restart: kernel) hold what GRUB loads from
+// an installed disk's /boot: c4pc and C4IX's kernel. The running kernel has
+// no use for them until the machine is restarted, which is a person's to
+// do: pkg asks at a terminal, says so anywhere else, and never restarts it
+// itself. The files before them stay, as NAME.old: hard links, made only
+// while /boot's kernel is the one running (no NOTE), so that a second
+// upgrade before the restart does not lose the one that is known to work.
+// GRUB's menu gets them as a submenu, its entries over again with the .old
+// names (menu_old). Each new file is renamed over the old one in one step:
+// /boot is never without a kernel.
+//
+// NOTE is in the RAM's /var/log: gone at the next boot, as the reason is.
+// The shell shows it at every login until then (sh.c).
+//
+// A machine whose kernel comes from elsewhere (a guest of the hypervisor:
+// its control's) has no boot menu on its disk: the files are put there, and
+// nothing is asked. /boot/loader says that something other than GRUB reads
+// them there (the Raspberry Pi's c4ix-pi).
+static char *NOTE = "/var/log/restart-needed";
+static char *OLD_ON = "# pkg: the kernel before the last upgrade";
+static char *OLD_OFF = "# pkg: end of it";
+static int kern_new;              // a new kernel put in /boot by this run
+static int kern_menu;             // ... and the old one in GRUB's menu
+static int nheld;                 // what waits for it (hold_back)
+
+static int is_kernel(char *st) { char v[16]; return field(st, "restart", v, 16) && !ustrcmp(v, "kernel"); }
+static int from_boot() { return !root[0] && (exists("/boot/grub/grub.cfg") || exists("/boot/loader")); }
+
+// before the files of the kernel package just unpacked go over /boot's: is
+// any of them new? Then those there are kept as NAME.old
+static int kern_keep() {
+    char old[PATHW], hex[72];
+    int i, had, diff;
+    had = diff = 0;
+    i = 0;
+    while (i < f_n) {
+        if (exists(f_path[i])) {
+            ++had;
+            if (sha_file(f_path[i], hex) < 0 || ustrcmp(hex, f_sha[i])) diff = 1;
+        }
+        ++i;
+    }
+    if (had && !diff) return 0;
+    if (!exists(NOTE)) {
+        i = 0;
+        while (i < f_n) {
+            if (exists(f_path[i])) {
+                ustpcpy(ustpcpy(old, f_path[i]), ".old");
+                uunlink(old);
+                if (ulink(f_path[i], old) < 0 && !progress) uprintf("%s: %s could not be kept as %s\n", me, f_path[i], old);
+            }
+            ++i;
+        }
+    }
+    put_file(NOTE, "a new kernel is in /boot\n", 25);
+    return 1;
+}
+
+// grub.cfg's entry from P up to E, over again into O with the kernel before:
+// each /boot/NAME of a multiboot or module line as NAME.old. The end of it,
+// or 0 if one of them was not kept
+static char *old_entry(char *o, char *p, char *e) {
+    char f[PATHW], *q, *l;
+    int n;
+    while (p < e) {
+        q = next_line(p);
+        l = p;
+        while (*l == ' ') ++l;
+        o = ustpcpy(o, "  ");
+        if (ustarts(l, "multiboot /boot/") || ustarts(l, "module /boot/")) {
+            while (*l != ' ') ++l;
+            ++l;
+            n = 0;
+            while (l[n] && l[n] != ' ' && l[n] != 10 && n < PATHW - 8) { f[n] = l[n]; ++n; }
+            ustrcpy(f + n, ".old");
+            if (!exists(f)) return 0;
+            memcpy(o, p, l + n - p); o = o + (l + n - p);
+            o = ustpcpy(o, ".old");
+            p = l + n;
+        }
+        memcpy(o, p, q - p); o = o + (q - p);
+        p = q;
+    }
+    *o = 0;
+    return o;
+}
+
+// GRUB's menu with the kernel before at its end, in the place of the last
+// upgrade's: 1 if it is there
+static int menu_old() {
+    char *b, *o, *e, *t, *p, *q, *z, *cfg;
+    int n, k, skip;
+    cfg = "/boot/grub/grub.cfg";
+    // (the Pi's disk has the menu install wrote, which nothing there reads)
+    if (exists("/boot/loader") || !(b = slurp(cfg, &n))) return 0;
+    k = 0;
+    p = b; while (*p) { ++k; p = next_line(p); }
+    o = malloc(2 * n + 8 * k + 512);
+    e = o;
+    skip = 0;
+    p = b;
+    while (*p) {
+        q = next_line(p);
+        if (ustarts(p, OLD_ON)) skip = 1;
+        if (!skip) { memcpy(e, p, q - p); e = e + (q - p); }
+        if (ustarts(p, OLD_OFF)) skip = 0;
+        p = q;
+    }
+    if (e > o && e[0 - 1] != 10) *e++ = 10;
+    *e = 0;
+    z = e;
+    // (of the menu without it, O up to Z: what is added goes after Z)
+    e = ustpcpy(e, OLD_ON);
+    e = ustpcpy(e, "\nsubmenu \"The kernel before the last upgrade\" {\n");
+    k = 0;
+    p = o;
+    while (p < z) {
+        q = next_line(p);
+        if (ustarts(p, "menuentry ")) {
+            t = q;
+            while (t < z && *t != '}') t = next_line(t);
+            if (t < z) t = next_line(t);
+            if ((q = old_entry(e, p, t))) { e = q; ++k; } else *e = 0;
+            q = t;
+        }
+        p = q;
+    }
+    e = ustpcpy(ustpcpy(ustpcpy(e, "}\n"), OLD_OFF), "\n");
+    if (k) { if (put_file(cfg, o, e - o) < 0) k = 0; }
+    free(o); free(b);
+    return k > 0;
+}
+
+// is someone at a terminal: fd 0 and fd 1 both a pty's, the console of a
+// host where one types, or a desktop Terminal's (sh.c, sh_prompt_inline)
+static int someone() {
+    int st[ST_WORDS], fd, pty, con, win;
+    pty = con = win = 1;
+    fd = 0;
+    while (fd < 2) {
+        if (__c4_opcode(0, fd, 0, 281) != 1) pty = 0;                        // SYS_TTY, TTY_ISTTY
+        if (!(__c4_info() & 0x4000000) || ufstat(fd, st, ST_WORDS) < 0 || st[ST_TYPE] != 3 || st[ST_INO] != 1) con = 0;   // C4I_TTY
+        if (__c4_opcode(0, fd, 0, 280) <= 0) win = 0;                        // SYS_WINSZ
+        ++fd;
+    }
+    return pty || con || win;
+}
+
+// the last thing this run says, where it put a new kernel in place. ASK: the
+// rest went well
+static void restart_ask(int ask) {
+    char ln[32], *av[2], *p;
+    int n, pid;
+    if (!kern_new) return;
+    if (progress) { uprintf("@restart\n"); return; }
+    uprintf("\n%s: a new kernel is installed. The old one runs until this machine is restarted.\n", me);
+    if (kern_menu) uprintf("  The old one is still in the boot menu, under its last entry.\n");
+    if (nheld) uprintf("  %d more packages need the new kernel: after the restart, run the same %s command again.\n", nheld, me);
+    if (!ask || !someone()) { uprintf("  Restart it when it suits you: reboot\n"); return; }
+    uprintf("  Restarting ends every program, login and virtual machine on it.\n  Restart now? [y/N] ");
+    n = uread(STDIN, ln, 31);
+    if (n < 0) n = 0;
+    ln[n] = 0;
+    p = ln;
+    while (*p == ' ') ++p;
+    if (*p != 'y' && *p != 'Y') { uprintf("  Not restarted. When it suits you: reboot\n"); return; }
+    av[0] = "reboot"; av[1] = 0;
+    if ((pid = spawn("/bin/reboot", 1, av)) < 0) { uprintf("  /bin/reboot could not be started\n"); return; }
+    uwait(pid);
+}
+
+// the running kernel's system calls (/proc/version, "calls N"), 0 where it
+// does not say: one from before 2026-12-17
+static int kernel_calls() {
+    char b[256], *p;
+    int n;
+    if ((n = uslurp("/proc/version", b, 255)) <= 0) return 0;
+    b[n] = 0;
+    p = b;
+    while (*p) { if (ustarts(p, "calls ")) return uatoi(p + 6); p = next_line(p); }
+    return 0;
+}
+
+// The system's packages say how many system calls their libraries know
+// (+PKG, calls:). Where that is more than the running kernel has, their
+// programs could not all run until the restart -- reboot among them. So the
+// plan is then the kernel alone, and the rest is for after it. 0, or -1
+// where there is no kernel to put in first
+static int hold_back() {
+    char v[32], name[256];
+    char *st, *f;
+    int k, j, need, n;
+    // a kernel goes in before all else: what comes after it may be made for it
+    k = 0;
+    while (k < nplan) {
+        if (is_kernel(plan_st[k])) {
+            st = plan_st[k]; f = plan_file[k];
+            j = k;
+            while (j > 0) { plan_st[j] = plan_st[j - 1]; plan_file[j] = plan_file[j - 1]; --j; }
+            plan_st[0] = st; plan_file[0] = f;
+        }
+        ++k;
+    }
+    nheld = 0;
+    if (root[0] || force) return 0;
+    need = 0;
+    name[0] = 0;
+    k = 0;
+    while (k < nplan) {
+        if (field(plan_st[k], "calls", v, 32) && (n = uatoi(v)) > need) { need = n; field(plan_st[k], "name", name, 256); }
+        ++k;
+    }
+    if (!need || need <= kernel_calls()) return 0;
+    k = j = 0;
+    while (k < nplan) {
+        if (is_kernel(plan_st[k])) { plan_st[j] = plan_st[k]; plan_file[j] = plan_file[k]; ++j; }
+        ++k;
+    }
+    if (!j) {
+        if (exists(NOTE)) return fail(name, "needs the new kernel, which is installed and not running yet: reboot first", 0);
+        if (from_boot()) return fail(name, "needs a newer kernel than the one running: pkg upgrade brings it", " (-f to go on anyway)");
+        return fail(name, "needs a newer kernel than the one running, and this machine's does not come from its disk", " (-f to go on anyway)");
+    }
+    nheld = nplan - j;
+    nplan = j;
+    if (!progress && nheld) uprintf("%s: the new kernel first: %s needs it\n", me, name);
+    return 0;
+}
+
 static int install_one(int k) {
     char file[PATHW], name[256], ver[256], arch[16], v[LINEW], path[PATHW], path2[PATHW], *old, *who, *p, w[PATHW], u[PATHW], hex[72];
-    int i, kb, r, copied;
+    int i, kb, r, copied, kern;
     field(plan_st[k], "name", name, 256);
     if (!plan_path(k, file)) return fail(name, "could not be fetched", 0);
     field(plan_st[k], "version", ver, 256);
@@ -1500,15 +1733,19 @@ static int install_one(int k) {
     // ... and only then over PATH, but a person's under /etc
     copied = by_copy(name);
     old = slurp(db(path, name, "files"), 0);
+    // (a kernel the machine boots from: what it has now is kept beside it)
+    kern = is_kernel(m_pkg);
+    if (kern && from_boot() && kern_keep()) kern_new = 1;
     i = 0;
     while (i < f_n) {
         at(path, f_path[i]);
         ustpcpy(ustpcpy(path2, path), ".pkgnew");
         if (keep_etc(old, f_path[i], path, path2, f_sha[i])) { ++i; continue; }
-        uunlink(path);
+        if (!kern) uunlink(path);
         if (urename(path2, path) < 0) return fail(name, "cannot put in place ", f_path[i]);
         ++i;
     }
+    if (kern_new && kern) kern_menu = menu_old();
     // links, NEW OLD each: in passes, so that one to another of this
     // package's links is made after it; each as NEW.pkgnew renamed over NEW,
     // so a link that cannot be made leaves what was there
@@ -1580,6 +1817,7 @@ static int install(int argc, char **argv, int i) {
         if (progress) uprintf("@total %d\n", total); else uprintf("%d KB in all\n", total);
         return 0;
     }
+    if (hold_back() < 0) return 1;
     fix_once();
     kb_total = total;
     kb_done = bytes_done = 0;
@@ -1848,6 +2086,7 @@ static int upgrade(int argc, char **argv, int i) {
         }
         return 0;
     }
+    if (hold_back() < 0) return 1;
     fix_once();
     kb_total = 0; kb_done = bytes_done = 0;
     k = 0;
@@ -1918,7 +2157,12 @@ int main(int argc, char **argv) {
         keep();
         return 0;
     }
-    if (!ustrcmp(cmd, "install") || !ustrcmp(cmd, "add")) return i < argc ? install(argc, argv, i) : usage();
+    if (!ustrcmp(cmd, "install") || !ustrcmp(cmd, "add")) {
+        if (i >= argc) return usage();
+        r = install(argc, argv, i);
+        restart_ask(!r);
+        return r;
+    }
     if (!ustrcmp(cmd, "remove") || !ustrcmp(cmd, "del")) {
         r = 0;
         if (i >= argc) return usage();
@@ -1926,7 +2170,7 @@ int main(int argc, char **argv) {
         keep();
         return r;
     }
-    if (!ustrcmp(cmd, "upgrade")) return upgrade(argc, argv, i);
+    if (!ustrcmp(cmd, "upgrade")) { r = upgrade(argc, argv, i); restart_ask(!r); return r; }
     if (!ustrcmp(cmd, "update")) {
         read_index();
         if (!progress) uprintf("%s: %d packages in %d repositories\n", me, nidx, nrepo);

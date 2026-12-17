@@ -97,6 +97,7 @@ enabled.
 | `c4ix-pi init` | the first boot (above) |
 | `c4ix-pi setup` | the raw socket and the unit (above) |
 | `c4ix-pi update FILE.tgz` | a new bundle: c4pc-host-pi, the kernel and the scripts; `root.img` and `authorized_keys` kept |
+| `c4ix-pi old` | the kernel before this one again (`c4ix32.c4r.old`), from the next start on |
 
 `reboot` inside C4IX restarts it (c4pc-host ends with status 82, and
 `c4ix-pi run` starts it again); `shutdown` inside C4IX stops it. A crash
@@ -129,6 +130,29 @@ IFACE` and ends; without the capability, `no raw socket ... it needs
 CAP_NET_RAW`. A card whose receive offload (GRO) merges frames beyond
 1514 bytes has them dropped and said once; `ethtool -K IFACE gro off`
 cures it (the Pi's smsc95xx has not needed it).
+
+## A new kernel from inside it
+
+`pkg upgrade` puts a new kernel into C4IX's own `/boot` (the package
+`kernel-32`; docs/c4ix-packages.md, "The kernel") and asks for a restart.
+`reboot` inside C4IX is enough: before each start `c4ix-pi` looks into
+`root.img` with `debugfs` (Raspbian's e2fsprogs), and a kernel there that it
+has not taken yet becomes `c4ix32.c4r`. The one before it stays as
+`c4ix32.c4r.old`, and `c4ix.log` has a line about it. A kernel in `/boot`
+that no package put there is left alone: the install that made `root.img`
+wrote the one of its day there.
+
+If the new one does not come up, on the Pi:
+```
+./c4ix-pi stop; ./c4ix-pi old; ./c4ix-pi start
+```
+The kernel gone back from is not taken out of `/boot` again: the next newer
+one is. A kernel that came with `c4ix-pi update` stays until pkg brings
+another.
+
+pkg asks for the restart only where `/boot/loader` is, which `c4ix-pi init`
+makes. A system set up before 2026-12-17 needs the new `c4ix-pi` script and,
+once, `echo c4ix-pi > /boot/loader`.
 
 ## A new program or library inside it
 

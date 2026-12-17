@@ -13,6 +13,11 @@
 #                     and install c4ix.service, enabled: it starts at boot
 #   c4ix-pi update BUNDLE.tgz   a new c4pc-host-pi, kernel and scripts;
 #                     root.img is kept
+#   c4ix-pi old       the kernel before this one again (c4ix32.c4r.old), from
+#                     the next start on; once more: this one again
+#
+# A kernel that pkg upgrade put in C4IX's own /boot (the package kernel-32)
+# is the one it starts next: every start looks there first.
 #
 # Settings, in ./c4ix-pi.conf if it is there (shell lines):
 #   IFACE=eth0         the Ethernet to bridge onto (default: the default route's)
@@ -33,6 +38,29 @@ running() { [ -f "$PIDF" ] && kill -0 "$(cat "$PIDF")" 2>/dev/null; }
 unit() { [ -f /etc/systemd/system/c4ix.service ]; }
 need() { [ -f "$D/$1" ] || { echo "c4ix-pi: no $D/$1"; exit 1; }; }
 
+# the kernel in C4IX's own /boot, where pkg has put one there that was not
+# taken yet: c4ix32.c4r, the one before it c4ix32.c4r.old. (Read with
+# debugfs, C4IX stopped. .disk-kernel: the SHA-256 of the last one taken, so
+# that a newer one from c4ix-pi update is not undone. One that no package put
+# there is not taken: install wrote the kernel of its day to /boot when
+# root.img was made, and nothing has kept it up to date.)
+disk_kernel() {
+  local n=$D/c4ix32.c4r.disk s PATH=$PATH:/sbin:/usr/sbin
+  command -v debugfs > /dev/null || return 0
+  rm -f "$n"
+  debugfs -R "cat /usr/lib/pkg/records/kernel-32.files" "$D/root.img?offset=1048576" 2> /dev/null | grep -q '^/boot/c4ix32.c4r ' || return 0
+  debugfs -R "dump /boot/c4ix32.c4r $n" "$D/root.img?offset=1048576" > /dev/null 2>&1
+  if [ ! -s "$n" ] || [ "$(head -c 3 "$n")" != C4R ]; then rm -f "$n"; return 0; fi
+  s=$(sha256sum < "$n")
+  if [ "$s" = "$(cat "$D/.disk-kernel" 2>/dev/null)" ] || cmp -s "$n" "$D/c4ix32.c4r"; then rm -f "$n"
+  else
+    chmod 644 "$n"
+    cp -p "$D/c4ix32.c4r" "$D/c4ix32.c4r.old" && mv "$n" "$D/c4ix32.c4r" || return 0
+    echo "$(date '+%F %T') a new kernel, from its /boot (the one before: c4ix-pi old)" >> "$LOG"
+  fi
+  echo "$s" > "$D/.disk-kernel"
+}
+
 case "${1:-}" in
 run)
   # (tmux's) the machine, again after a reboot (C4IX's exit 82) or a crash;
@@ -40,6 +68,7 @@ run)
   need c4pc-host-pi; need c4ix32.c4r; need root.img
   [ -n "$IFACE" ] || { echo "c4ix-pi: no IFACE (c4ix-pi.conf)"; exit 1; }
   while :; do
+    disk_kernel
     echo "$(date '+%F %T') start: --net lan:$IFACE${ADDR:+=$ADDR} as $NAME, $MEM MB" >> "$LOG"
     bash -c 'echo $$ > "$0"; exec "$@"' "$PIDF" "$D/c4pc-host-pi" -i -m "$MEM" --mmu \
       --net "lan:$IFACE${ADDR:+=$ADDR}" --net-id "$NETID" --net-name "$NAME" \
@@ -92,6 +121,7 @@ init)
   {
     echo "echo $NAME > /etc/hostname"
     echo "mkdir /root/.ssh"
+    echo "echo c4ix-pi > /boot/loader"      # pkg: a new kernel in /boot is used here (pkg.c)
     r='>'
     tr -d '\r' < "$D/authorized_keys" | grep '^ssh-ed25519 ' | while IFS= read -r k; do
       echo "echo '$k' $r /root/.ssh/authorized_keys"; r='>>'
@@ -117,6 +147,16 @@ setup)
   sed -e "s|@USER@|$u|g" -e "s|@DIR@|$D|g" "$D/c4ix.service" | sudo tee /etc/systemd/system/c4ix.service > /dev/null || exit 1
   sudo systemctl daemon-reload && sudo systemctl enable c4ix && echo "c4ix-pi: c4ix.service installed and enabled: C4IX starts at boot ('c4ix-pi start' starts it now)"
   ;;
+old)
+  need c4ix32.c4r.old
+  mv "$D/c4ix32.c4r" "$D/c4ix32.c4r.new" && mv "$D/c4ix32.c4r.old" "$D/c4ix32.c4r" && mv "$D/c4ix32.c4r.new" "$D/c4ix32.c4r.old" || exit 1
+  echo "c4ix-pi: the kernel before is c4ix32.c4r again$(running && echo ": it runs after c4ix-pi stop, c4ix-pi start")"
+  ;;
+kernel)
+  # (what run does before each start, alone: test-pi.sh)
+  running && { echo "c4ix-pi: stop it first"; exit 1; }
+  disk_kernel
+  ;;
 update)
   b=${2:-}
   [ -f "$b" ] || { echo "usage: c4ix-pi update BUNDLE.tgz"; exit 1; }
@@ -129,7 +169,7 @@ update)
   [ $was = 1 ] && "$0" start
   ;;
 *)
-  sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'
   exit 1
   ;;
 esac

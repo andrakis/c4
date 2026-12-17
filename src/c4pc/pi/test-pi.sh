@@ -48,6 +48,26 @@ st=$?
 st=$?
 [ $st != 0 ] && grep -q 'not lan:IFACE=A.B.C.D/N' "$W/badaddr.out" && ok "--net lan:lo=10.1.2 refused, status $st" || bad "--net lan:lo=10.1.2: status $st, $(head -c 300 "$W/badaddr.out")"
 
+# a kernel pkg put in C4IX's /boot (kernel-32) is the one started next, once;
+# the one before it is kept, and c4ix-pi old goes back to it
+if command -v debugfs > /dev/null || [ -x /sbin/debugfs ]; then
+  K=$W/k; mkdir -p "$K"; cp src/c4pc/pi/c4ix-pi "$K/"; cp .c4pc/kernel/c4ix32.c4r "$K/c4ix32.c4r"; cp --sparse=always .c4pc/pi/root.img "$K/root.img"
+  python3 -I -c 'import sys; b = open(sys.argv[1], "rb").read(); assert b.count(b"release 1\n") == 1; open(sys.argv[2], "wb").write(b.replace(b"release 1\n", b"release 2\n"))' "$K/c4ix32.c4r" "$K/two"
+  dbg() { PATH=$PATH:/sbin debugfs -w -f /dev/stdin "$K/root.img?offset=1048576" >> "$K/dbg" 2>&1; }
+  dbg <<< "rm /usr/lib/pkg/records/kernel-32.files
+rm /boot/c4ix32.c4r
+write $K/two /boot/c4ix32.c4r"
+  bash "$K/c4ix-pi" kernel; cmp -s .c4pc/kernel/c4ix32.c4r "$K/c4ix32.c4r" && ok "a kernel in C4IX's /boot that no package put there is left alone" || bad "a kernel of no package was taken"
+  echo "/boot/c4ix32.c4r 1 2" > "$K/rec"
+  dbg <<< "mkdir /usr/lib/pkg
+mkdir /usr/lib/pkg/records
+write $K/rec /usr/lib/pkg/records/kernel-32.files"
+  bash "$K/c4ix-pi" kernel; cmp -s "$K/two" "$K/c4ix32.c4r" && cmp -s .c4pc/kernel/c4ix32.c4r "$K/c4ix32.c4r.old" && ok "a new kernel in C4IX's /boot is taken, the one before kept" || bad "the kernel in /boot was not taken: $(ls -l "$K" | tr '\n' ';')"
+  echo 'cat /proc/version' | ./c4pc-host -m 64 --mmu --disk "$K/root.img" "$K/c4ix32.c4r" --root hd0p1 2>&1 | tr -d '\r' | grep -qx 'release 2' && ok "and it runs" || bad "it does not run"
+  bash "$K/c4ix-pi" old > /dev/null; bash "$K/c4ix-pi" kernel; cmp -s .c4pc/kernel/c4ix32.c4r "$K/c4ix32.c4r" && ok "c4ix-pi old: the one before again, and it stays" || bad "c4ix-pi old did not keep the old kernel"
+  rm -rf "$K"
+fi
+
 # a --root boot runs /etc/rc beside the console's shell (init.c), and both
 # load while the disk's reads let the other run (loader.c, loader_uva)
 cp --sparse=always .c4pc/pi/root.img "$W/rc.img"

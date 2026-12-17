@@ -10,6 +10,9 @@
 #   pkgcheck.py bump REPO OUT NAME PATH TEXT   a repository OUT with NAME's
 #                                  package alone, a version on, PATH holding
 #                                  TEXT added to it (test-pkg-boot.sh)
+#   pkgcheck.py kernel REPO OUT BITS N FROM TO   kernel-BITS from REPO, N versions on, with
+#                                  FROM's bytes in its C4IX kernel made TO's (as many), added to
+#                                  the repository OUT (test-pkg-kernel.sh)
 #   pkgcheck.py system OUT         two versions of a small base-32, for
 #                                  test-pkg-keep.sh: OUT/v1/, OUT/v2/ and
 #                                  OUT/v2x/ (v2 without the guard, as before it)
@@ -137,6 +140,29 @@ elif cmd == 'bump':
     same = ''.join(l for l in man.splitlines(True) if not l.startswith('version: ')).encode() + files.encode() + get('+LINKS') + get('+APPS')
     open(os.path.join(out, 'INDEX'), 'w').write(man + f'kb: {(size + 1023) // 1024}\ncontent: {hashlib.sha256(same).hexdigest()}\nfile: {arch}/{fn}\n'
         f'sha256: {hashlib.sha256(open(os.path.join(out, arch, fn), "rb").read()).hexdigest()}\n')
+    print(nver)
+elif cmd == 'kernel':
+    repo, out, bits, on = sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5])
+    frm, to = (a.encode().decode('unicode_escape').encode() for a in sys.argv[6:8])
+    arch, src = 'ix' + bits, find(repo, 'kernel-' + bits)
+    os.makedirs(os.path.join(out, arch), exist_ok=True)
+    t, ms = members(src)
+    man = t.extractfile(ms['+PKG']).read().decode()
+    nver = re.sub(r'(\d+)$', lambda m: str(int(m.group(1)) + on), re.search(r'^version: (\S+)$', man, re.M).group(1))
+    man = re.sub(r'^version: .*$', 'version: ' + nver, man, flags=re.M)
+    pay = {m.name: t.extractfile(m).read() for m in t.getmembers() if not m.name.startswith('+')}
+    k = f'boot/c4ix{bits}.c4r'
+    if len(frm) != len(to) or pay[k].count(frm) != 1:
+        sys.exit(f'pkgcheck: {k}: {frm} is there {pay[k].count(frm)} times')
+    pay[k] = pay[k].replace(frm, to)
+    files = ''.join(f'/{n} {len(b)} {hashlib.sha256(b).hexdigest()}\n' for n, b in sorted(pay.items()))
+    fn = f'kernel-{bits}_{nver}_{arch}.pkg'
+    pack(os.path.join(out, arch, fn), [('+PKG', man.encode()), ('+FILES', files.encode()), ('+LINKS', b''), ('+APPS', b'')] + sorted(pay.items()))
+    same = ''.join(l for l in man.splitlines(True) if not l.startswith('version: ')) + files
+    idx = os.path.join(out, 'INDEX')
+    old = open(idx).read().rstrip('\n') + '\n\n' if os.path.exists(idx) else ''
+    open(idx, 'w').write(old + man + f'kb: {(sum(map(len, pay.values())) + 1023) // 1024}\ncontent: {hashlib.sha256(same.encode()).hexdigest()}\n'
+        f'file: {arch}/{fn}\nsha256: {hashlib.sha256(open(os.path.join(out, arch, fn), "rb").read()).hexdigest()}\n')
     print(nver)
 elif cmd == 'system':
     out = sys.argv[2]

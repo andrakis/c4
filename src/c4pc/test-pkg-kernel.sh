@@ -52,7 +52,7 @@ boot () {   # NAME HOW (cd, disk) STEPS...
   local q=$!
   QSER_T=${QSER_T:-240} python3 src/c4pc/qser.py $W/$n.sock $W/$n.txt "$@" > $W/$n-qser.out; echo $? > $W/$n.st
   # (restarted by itself: with -no-reboot QEMU has ended)
-  up=1; case "$(ps -o stat= -p $q 2> /dev/null)" in ''|Z*) up=0 ;; esac
+  up=1; for i in 1 2 3 4 5 6; do case "$(ps -o stat= -p $q 2> /dev/null)" in ''|Z*) up=0; break ;; esac; sleep 0.5; done
   kill $q 2> /dev/null; wait $q 2> /dev/null
   tr -d '\r' < $W/$n.txt > $W/$n.lf
   [ "$(cat $W/$n.st)" = 0 ] || bad "$w: boot $n: a step's answer never came ($(tail -1 $W/$n-qser.out))"
@@ -141,6 +141,7 @@ open(sys.argv[2], "wb").write(b)' $W/k1 $W/k0 || bad "$w: the older kernel"
   dd if=$D0 of=$P/part bs=1M skip=$((off / 1048576)) conv=sparse status=none
   e2fsck -fy $P/part > $P/small.txt 2>&1; resize2fs -M $P/part >> $P/small.txt 2>&1
   head -c $off $D0 > $P/full.img; cat $P/part >> $P/full.img; rm -f $P/part
+  truncate -s 1G $P/full.img           # (as long as its partition table says: a hole)
   left=$(freekb "$P/full.img?offset=$off")
   case $left in ''|*[!0-9]*) bad "$w: the small disk's free room is not a number: '$left'"; left=0 ;; esac
   if [ $left -gt 65536 ]; then bad "$w: the small disk has $left KB free still"

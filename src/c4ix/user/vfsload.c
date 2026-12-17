@@ -429,7 +429,7 @@ void handle_each(char *keyExpr, char *valuePattern, int indent, char *pathPrefix
 // -- and OpenTyrian's newsh#.shp and shapes).dat could not be written in
 // it anyway. The games' sources are hundreds of files in directories of
 // their own, which only the image build lists (/usr/games: games/: hostdir(games/)).
-enum { MAX_HOSTDIRS = 8 };
+enum { MAX_HOSTDIRS = 32 };   // (10 with vim and mc; 8 dropped the last two, unsaid)
 char *g_hostdir_path[MAX_HOSTDIRS];
 char *g_hostdir_prefix[MAX_HOSTDIRS];
 int g_nhostdirs;
@@ -489,7 +489,8 @@ void process_line(char *pathPrefix) {
         // root always exists; every other directory is created right
         // as it's encountered, so its parent is always already there
         if (ustrcmp(path, "/")) umkdir(path);
-        if (starts_with(rawVal, "hostdir(") && ends_with(rawVal, ")") && g_nhostdirs < MAX_HOSTDIRS) {
+        if (starts_with(rawVal, "hostdir(") && ends_with(rawVal, ")")) {
+            if (g_nhostdirs >= MAX_HOSTDIRS) { uprintf("vfsload: too many hostdir()s, %s left empty\n", path); parse_block(indent, path); return; }
             g_hostdir_path[g_nhostdirs] = path;
             g_hostdir_prefix[g_nhostdirs] = str_dup_n(rawVal + 8, ustrlen(rawVal) - 9);
             ++g_nhostdirs;

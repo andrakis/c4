@@ -25,7 +25,7 @@ int *__c4cc_make_va(int count) {
     }
     st = uva_stack;
     vp = uva_vptr;
-    sp = (int)&count;
+    sp = (int)(&count + count);
     top = st[UVA_TOP];
     while (top && st[top - 1] <= sp) { vp = top - 1; top = st[top]; }
     if (vp < 0 || vp + count + 3 > UVA_STACK) { vp = 0; top = 0; }

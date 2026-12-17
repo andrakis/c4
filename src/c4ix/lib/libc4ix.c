@@ -260,7 +260,11 @@ int uenviron_set(char **env)          { return __c4ix_syscall(SYS_ENVIRON, 1, (i
 // and the newest list's place, from 1, 0 none
 enum { UVA_STACK = 1024, UVA_WIDE = 1024, UVA_TOP = 1026, UVA_WORDS = 1027 };
 // A list is dead once its function has returned: when a later one is made from
-// as far up the stack as it was, or further (&count says where). So making one
+// as far up the stack as it was, or further. Where is &count + count, the slot
+// its function's last argument takes: the function and all it calls are below
+// it. (&count itself is too low: the arguments gathered here are popped before
+// the call, so a function of many and with few locals makes its own calls
+// from above that, and lost its list to the first of them.) So making one
 // first drops those, and va_end does nothing. It took back as many words as the
 // count before AP says, which is right only for a list that nothing was read
 // from: after va_arg that word is an argument, for a va_copy the list is still
@@ -282,7 +286,7 @@ int *__c4cc_make_va(int count) {
     tb = uthr_tb();
     st = tb ? (int *)tb[0] : uva_stack;
     vp = tb ? tb[1] : uva_vptr;
-    sp = (int)&count;
+    sp = (int)(&count + count);
     top = st[UVA_TOP];
     while (top && st[top - 1] <= sp) { vp = top - 1; top = st[top]; }
     if (vp < 0 || vp + count + 3 > UVA_STACK) { vp = 0; top = 0; }

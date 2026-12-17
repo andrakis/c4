@@ -129,6 +129,17 @@ int main(int argc, char **argv) {
     }
     printf("-- cursor %d,%d\n", t->cy + 1, t->cx + 1);
     printf("-- modes appcur=%d hidden=%d alt=%d autowrap=%d\n", t->appcur, !t->cursor, t->alt, !t->nowrap);
+    // blanks underlined: the row, the first and last column, the colour (SGR's 30s)
+    i = 0;
+    while (i < t->rows * t->cols) {
+        c = t->cell[i];
+        k = i;
+        if ((c & TG_UL) && (c & 255) == ' ') {
+            while ((k + 1) % t->cols && t->cell[k + 1] == c) ++k;
+            printf("-- underlined %d,%d-%d 3%d\n", i / t->cols + 1, i % t->cols + 1, k % t->cols + 1, (c >> 8) & 7);
+        }
+        i = k + 1;
+    }
     printf("-- said ");
     i = 0;
     while (i < nsaid) { if (said[i] == 27) printf("\\e"); else putchar(said[i]); ++i; }

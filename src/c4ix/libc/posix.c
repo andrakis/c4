@@ -222,6 +222,7 @@ int pause() {
     errno = EINTR;
     return -1;
 }
+int sigpending(sigset_t *set) { set->__bits[0] = sig_pend[0]; set->__bits[1] = sig_pend[1]; return 0; }
 int sigsuspend(sigset_t *mask) {
     sigset_t old;
     int n;

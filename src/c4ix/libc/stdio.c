@@ -219,17 +219,28 @@ static int ungetc__u(int c, FILE *f) {
 }
 
 static char *fgets__u(char *s, int n, FILE *f) {
-    int i, c;
+    char *q, *end, *p, *pe;
+    int c;
     if (n <= 0) return 0;
-    i = 0;
-    while (i < n - 1) {
+    q = s;
+    end = s + n - 1;
+    while (q < end) {
         c = fgetc(f);
         if (c == EOF) break;
-        s[i++] = c;
+        *q++ = c;
         if (c == 10) break;
+        // then the line as far as the buffer has it, without a call for each byte
+        if (f->pos < f->len) {
+            p = f->buf + f->pos;
+            pe = f->len - f->pos < end - q ? f->buf + f->len : p + (end - q);
+            c = 0;
+            while (p < pe && c != 10) c = *q++ = *p++;
+            f->pos = p - f->buf;
+            if (c == 10) break;
+        }
     }
-    s[i] = 0;
-    return i ? s : 0;
+    *q = 0;
+    return q > s ? s : 0;
 }
 
 // a line of any length into *LINE (grown as needed), to DELIM and with

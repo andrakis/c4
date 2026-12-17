@@ -9,40 +9,47 @@
 // ---- varargs: libc4ix's, as c4lc's variadic calls expect them ----
 //
 // c4lc gathers a variadic call's arguments with __c4cc_make_va, on a stack
-// of its own, and va_end gives them back (__c4ix_uva_adj). A stack per
+// of its own, where libc4ix.c says how long a list lives. A stack per
 // program: on the bare machine and under C4DOS there is one task.
-enum { UVA_STACK = 1024 };
-// A variadic function that never calls va_end -- Rise of the Triad's
-// SoftError is one, its body compiled out -- leaves its arguments on the
-// stack, and the stack grew past its end into whatever the heap put after
-// it (the game's zone). So a list that would not fit starts again at the
-// bottom: one left behind is overwritten, never written past.
+enum { UVA_STACK = 1024, UVA_TOP = 1024, UVA_WORDS = 1025 };
 static int *uva_stack;
 static int  uva_vptr;
-static int *uva_m_ptr;
-static int *uva_m_arg;
-static int  uva_m_n;
 
 int *__c4cc_make_va(int count) {
+    int *st, *m, *arg, vp, sp, top;
     // &count is a fixed frame slot, so the call below cannot disturb
     // the argument walk that follows it.
-    if (!uva_stack) uva_stack = (int *)malloc(sizeof(int) * UVA_STACK);
-    uva_m_n   = count;
-    uva_m_arg = &count + count;
-    if (uva_vptr < 0 || uva_vptr + count + 1 > UVA_STACK) uva_vptr = 0;
-    uva_m_ptr = &uva_stack[uva_vptr];
-
-    uva_stack[uva_vptr] = count; ++uva_vptr;
-    while (uva_m_n--) {
-        uva_stack[uva_vptr] = *uva_m_arg; ++uva_vptr;
-        --uva_m_arg;
+    if (!uva_stack) {
+        uva_stack = (int *)malloc(sizeof(int) * UVA_WORDS);
+        uva_stack[UVA_TOP] = 0;
     }
-    return uva_m_ptr;
+    st = uva_stack;
+    vp = uva_vptr;
+    sp = (int)&count;
+    top = st[UVA_TOP];
+    while (top && st[top - 1] <= sp) { vp = top - 1; top = st[top]; }
+    if (vp < 0 || vp + count + 3 > UVA_STACK) { vp = 0; top = 0; }
+    st[vp] = sp;
+    st[vp + 1] = top;
+    m = &st[vp + 2];
+    st[UVA_TOP] = vp + 1;
+    uva_vptr = vp + 3 + count;
+    arg = &count + count;
+    m[0] = count;
+    vp = 1;
+    while (vp <= count) { m[vp] = *arg; ++vp; --arg; }
+    return m;
 }
 
-void __c4ix_uva_adj(int n) {
-    uva_vptr = uva_vptr - n;
-    if (uva_vptr < 0) uva_vptr = 0;
+// libc.h's va_arg for a long long at 32 bits: libc4ix.c's
+int *__c4ix_vawide(int **ap) {
+    static int d[2];
+    int *p;
+    p = *ap;
+    *ap = p + 2;
+    d[0] = p[1];
+    d[1] = p[0];
+    return d;
 }
 
 // ---- what archive.c asks of libc4ix ----
@@ -70,8 +77,6 @@ int ufprintf(int fd, char *fmt, ...) {
 // is errno itself and its FILEs are never locked (unix.c, stdio.c)
 int *__c4ix_tb() { return 0; }
 int __c4ix_threads() { return 0; }
-static int wide_pair[2];
-int *__c4ix_va_wide(int **ap) { wide_pair[0] = (*ap)[1]; wide_pair[1] = (*ap)[0]; *ap = *ap + 2; return wide_pair; }
 void umutex_lock(int *m) { }
 void umutex_unlock(int *m) { }
 

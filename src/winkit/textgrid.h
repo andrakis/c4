@@ -15,7 +15,7 @@ enum { TG_W = TG_COLS * TG_CW + 4, TG_H = TG_ROWS * TG_CH + 4 };
 struct tgrid {
     int win;                          // the window it is drawn in
     int cols, rows;                   // its size now
-    int cx, cy, wrap, fg, bg, bold, rev, cursor;
+    int cx, cy, wrap, fg, bg, bold, rev, ul, cursor;
     int esc, np, param[8], priv;
     int alen;
     char abuf[TG_APC + 4];            // an ESC _ ... ESC \ command being read
@@ -24,7 +24,7 @@ struct tgrid {
     int *cell;                        // rows * cols: ch | fg << 8 | bg << 16, xterm-256 indices
     // The row cache (row_build): each row's background rectangles and
     // runs of text, as [first column, columns, kind << 8 | colour] with
-    // kind 0 a rectangle and 1 text. rowok[r] is 0 until it is built, and
+    // kind 0 a rectangle, 1 text, 2 line drawing and 3 an underline. rowok[r] is 0 until it is built, and
     // again whenever a cell of the row changes; rowk[r] is its run count,
     // or -1 for a row with more than TG_RUNMAX, drawn from the cells.
     // All four are one block, cell's (grid_alloc).
@@ -57,7 +57,7 @@ struct tgrid {
     // and the alternate screen (ESC [ ? 1049 h), with the other screen's
     // cells kept in other (0 until it is first wanted)
     int top, bot, nowrap, appcur, g0;
-    int sx[2], sy[2], sfg[2], sbg[2], sbold[2], srev[2], sg0[2];    // the cursor saved (ESC 7), each screen's own
+    int sx[2], sy[2], sfg[2], sbg[2], sbold[2], srev[2], sul[2], sg0[2];    // the cursor saved (ESC 7), each screen's own
     int alt, *other;
     // what the grid says back (ESC [ 6 n: where the cursor is), for the
     // window's code to send the program as if typed (0: nowhere)
@@ -76,6 +76,8 @@ struct tgrid {
 // braille cell, the low byte its eight dots as U+2800's bits. TG_ACS with
 // TG_SYM: one of the grid's symbols, the low byte which (TG_S_*).
 enum { TG_ACS = 16777216, TG_BRL = 33554432, TG_SYM = 67108864 };
+// ... and TG_UL: underlined, in its own colour, a blank too (ESC [ 4 m)
+enum { TG_UL = 134217728 };
 // the symbols: 0 to 31 U+2580 to U+259F (blocks, shades, quadrants), then
 // a square, triangles up and down, arrows left, up, right and down, a
 // return arrow, the rounded corners (as U+256D to U+2570) and superscript

@@ -256,55 +256,65 @@ int uenviron_set(char **env)          { return __c4ix_syscall(SYS_ENVIRON, 1, (i
 
 // ---- varargs, private to this image ----
 
-enum { UVA_STACK = 1024 };
-// A variadic function that never calls va_end -- Rise of the Triad's
-// SoftError is one, its body compiled out -- leaves its arguments on the
-// stack, and the stack grew past its end into whatever the heap put after
-// it (the game's zone). So a list that would not fit starts again at the
-// bottom: one left behind is overwritten, never written past.
+// the stack's words, and past them va_arg's two for a wide one (__c4ix_vawide)
+// and the newest list's place, from 1, 0 none
+enum { UVA_STACK = 1024, UVA_WIDE = 1024, UVA_TOP = 1026, UVA_WORDS = 1027 };
+// A list is dead once its function has returned: when a later one is made from
+// as far up the stack as it was, or further (&count says where). So making one
+// first drops those, and va_end does nothing. It took back as many words as the
+// count before AP says, which is right only for a list that nothing was read
+// from: after va_arg that word is an argument, for a va_copy the list is still
+// in use, and a list left without va_end (Rise of the Triad's SoftError, its
+// body compiled out; a longjmp) was never dropped. One that would not fit
+// starts again at the bottom, over the oldest, never past the end.
+// On the stack: where it was made, the list before it, then what va_start
+// reads, the count and the arguments.
 static int *uva_stack;
 static int  uva_vptr;
-static int *uva_m_ptr;
-static int *uva_m_arg;
-static int  uva_m_n;
 
 static int *uthr_tb();
 int *__c4cc_make_va(int count) {
-    int *tb, *st, *m, *arg, n, vp;
+    int *tb, *st, *m, *arg, vp, sp, top;
     // &count is a fixed frame slot, so the call below cannot disturb
     // the argument walk that follows it.
     if (!uva_ready) libc4ix_ready();
     // a thread's own: its block's stack and place in it (threads, below)
-    if ((tb = uthr_tb())) {
-        st = (int *)tb[0];
-        vp = tb[1];
-        n = count;
-        arg = &count + count;
-        if (vp < 0 || vp + count + 1 > UVA_STACK) vp = 0;
-        m = &st[vp];
-        st[vp] = count; ++vp;
-        while (n--) { st[vp] = *arg; ++vp; --arg; }
-        tb[1] = vp;
-        return m;
-    }
-    uva_m_n   = count;
-    uva_m_arg = &count + count;
-    if (uva_vptr < 0 || uva_vptr + count + 1 > UVA_STACK) uva_vptr = 0;
-    uva_m_ptr = &uva_stack[uva_vptr];
-
-    uva_stack[uva_vptr] = count; ++uva_vptr;
-    while (uva_m_n--) {
-        uva_stack[uva_vptr] = *uva_m_arg; ++uva_vptr;
-        --uva_m_arg;
-    }
-    return uva_m_ptr;
+    tb = uthr_tb();
+    st = tb ? (int *)tb[0] : uva_stack;
+    vp = tb ? tb[1] : uva_vptr;
+    sp = (int)&count;
+    top = st[UVA_TOP];
+    while (top && st[top - 1] <= sp) { vp = top - 1; top = st[top]; }
+    if (vp < 0 || vp + count + 3 > UVA_STACK) { vp = 0; top = 0; }
+    st[vp] = sp;
+    st[vp + 1] = top;
+    m = &st[vp + 2];
+    st[UVA_TOP] = vp + 1;
+    vp = vp + 3 + count;
+    if (tb) tb[1] = vp; else uva_vptr = vp;
+    arg = &count + count;
+    m[0] = count;
+    vp = 1;
+    while (vp <= count) { m[vp] = *arg; ++vp; --arg; }
+    return m;
 }
 
-void __c4ix_uva_adj(int n) {
-    int *tb;
-    if ((tb = uthr_tb())) { tb[1] = tb[1] - n; if (tb[1] < 0) tb[1] = 0; return; }
-    uva_vptr = uva_vptr - n;
-    if (uva_vptr < 0) uva_vptr = 0;
+// c4ix_user.h's va_end, and older programs' libc.h's: nothing to do (above)
+void __c4ix_uva_adj(int n) { }
+
+// libc.h's va_arg for a type of two words, a long long at 32 bits: past it in
+// *AP, and where it is with its low word first. That is a copy, in two words
+// past the stack's end, the thread's own as the stack is: good until the
+// next one, and va_arg reads it at once.
+int *__c4ix_vawide(int **ap) {
+    int *tb, *d, *p;
+    if (!uva_ready) libc4ix_ready();
+    d = ((tb = uthr_tb()) ? (int *)tb[0] : uva_stack) + UVA_WIDE;
+    p = *ap;
+    *ap = p + 2;
+    d[0] = p[1];
+    d[1] = p[0];
+    return d;
 }
 
 // ---- stdio over write() ----
@@ -770,7 +780,7 @@ int ufprintf(int fd, char *fmt, ...) {
 // globals, and a program that never makes a thread never reads the slot.
 enum { SYS_THREAD = 241, SYS_FUTEX = 268,
        TB_VA = 0, TB_VP = 1, TB_FN = 2, TB_ARG = 3, TB_ERRNO = 4, TB_KEYS = 5,
-       TB_WIDE = 6, TB_N = 8 };
+       TB_N = 6 };
 
 // this thread's block, or 0 for the first thread's (the globals)
 static int *uthr_tb() { return uthr_slot ? (int *)*uthr_slot : 0; }
@@ -800,7 +810,8 @@ int uthread_create(int fn, int arg, int stack) {
     if (!uthr_slot) uthr_slot = (int *)__c4ix_syscall(SYS_THREAD, 6, 0, 0);
     if (!uthr_slot) return 0 - 1;
     if (!(tb = (int *)malloc(TB_N * sizeof(int)))) return 0 - 1;
-    if (!(tb[TB_VA] = (int)malloc(UVA_STACK * sizeof(int)))) { free((char *)tb); return 0 - 1; }
+    if (!(tb[TB_VA] = (int)malloc(UVA_WORDS * sizeof(int)))) { free((char *)tb); return 0 - 1; }
+    ((int *)tb[TB_VA])[UVA_TOP] = 0;
     tb[TB_VP] = 0;
     tb[TB_ERRNO] = 0;
     tb[TB_KEYS] = 0;
@@ -835,19 +846,6 @@ int uthread_join(int id, int *ret) {
 }
 
 int uthread_self() { return __c4ix_syscall(SYS_THREAD, 3, 0, 0); }
-
-// libc.h's va_arg of a type of two words: *AP's next two, low word first,
-// in this thread's own pair, which va_arg reads before it can be asked again
-static int wide_pair[2];
-int *__c4ix_va_wide(int **ap) {
-    int *p, *tb;
-    tb = uthr_tb();
-    p = tb ? tb + TB_WIDE : wide_pair;
-    p[0] = (*ap)[1];
-    p[1] = (*ap)[0];
-    *ap = *ap + 2;
-    return p;
-}
 
 // for libc (unix.c, stdio.c): this thread's block (0: the first thread),
 // and whether the program has made a thread yet
@@ -1177,8 +1175,8 @@ int pthread_once(int *o, int fn)               { uonce(o, fn); return 0; }
 static void libc4ix_ready() {
     if (uva_ready) return;
     uva_ready = 1;
-    uva_stack = malloc(sizeof(int) * UVA_STACK);
-    memset(uva_stack, 0, sizeof(int) * UVA_STACK);
+    uva_stack = malloc(sizeof(int) * UVA_WORDS);
+    memset(uva_stack, 0, sizeof(int) * UVA_WORDS);
     uva_vptr = 0;
 }
 

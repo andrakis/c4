@@ -225,6 +225,12 @@ static int stepped(short **pp) {
     { _Static_assert(sizeof *(pp++) == sizeof(void *) && sizeof **(--qq) == 2, "the size of what a step gives"); }
     return pp == qq;
 }
+// a variable named include, and a < after it on its line (vim's textobject.c):
+// no #include's <header>
+int named_include(int include, int count) {
+    if (!include && count < 2) ++count;
+    return include && count < 9 ? count : count > 5 ? 0 - count : 1;
+}
 
 int main(void) {
     int i, ok;
@@ -245,6 +251,7 @@ int main(void) {
     check(named(4, 2) == 42 && ctors == 1, 37);
     check(sizeof(sized) == 10 && stepped(0), 38);
     check(llinit(), 39);
+    check(named_include(1, 4) == 4 && named_include(0, 7) == -7 && named_include(0, 1) == 1, 40);
     printf("edgaps: %d checks, %d wrong\n", checks, fails);
     return 0;
 }

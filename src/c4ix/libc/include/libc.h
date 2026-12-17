@@ -67,6 +67,7 @@
 #define LONG_MIN (-2147483647 - 1)
 #define ULONG_MAX 4294967295U
 #endif
+#define SSIZE_MAX LONG_MAX
 // long long is 64 bits at both word sizes, and so is #if's arithmetic
 // (intmax_t), whatever the word
 #define LLONG_MAX 0x7fffffffffffffffLL
@@ -892,16 +893,14 @@ int getentropy(void *buf, size_t len);
 // ---- varargs, as libc4ix does them (c4ix_user.h) ----
 #ifndef va_start
 #define va_list int *
-// A double or a long long is two words on a 32-bit machine, the high one
-// first here (the arguments are gathered last to first): __c4ix_va_wide
-// takes both and gives them in memory's order
-#define va_arg(AP, TYPE)   (*(TYPE *) (sizeof(TYPE) > sizeof(int) ? __c4ix_va_wide(&AP) : (AP = AP + 1, AP - 1)))
-int *__c4ix_va_wide(int **ap);
+// a long long or a double on a 32-bit machine is two words of the list, the
+// high one first
+#define va_arg(AP, TYPE)   (*((TYPE *) (sizeof(TYPE) == 2 * sizeof(int) ? __c4ix_vawide(&(AP)) : (AP = AP + 1, AP - 1))))
 #define va_start(AP, LAST) (AP = *((int **)&LAST - 1), va_arg(AP, int))   // (LAST may be a double)
-#define va_end(AP)         (AP = AP - 1, __c4ix_uva_adj(1 + va_arg(AP, int)))
+#define va_end(AP)         ((void)0)   // its list goes with the call it was made for (libc4ix.c)
 #define va_copy(D, S)      (D = S)
 int *__c4cc_make_va(int count);
-void __c4ix_uva_adj(int n);
+int *__c4ix_vawide(int **ap);
 #endif
 
 #define assert(e) ((e) ? 0 : __assert_fail(#e, "", 0))

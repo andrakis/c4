@@ -565,7 +565,8 @@ static void con_row(const u16 *cells, int r, int cur) {
     u32 fg = VGA16[(v >> 8) & 15], bg = VGA16[(v >> 12) & 15];
     u32 *cell = strip + c * tw;
     for (int y = 0; y < th; y++) for (int x = 0; x < tw; x++) cell[y * W + x] = bg;
-    const glyph *gl = (v & 255) > 32 ? font_glyph(0, tsize16, v & 255) : 0;
+    if ((v & 255) == 0xff) for (int x = 0; x < tw; x++) cell[(th - 1 - th / 12) * W + x] = fg;   /* vterm.h's VT_UL: a blank underlined */
+    const glyph *gl = (v & 255) > 32 && (v & 255) != 0xff ? font_glyph(0, tsize16, v & 255) : 0;
     if (gl) for (int j = 0; j < gl->h; j++) {
       int y = tbase + gl->y0 + j;
       if (y < 0 || y >= th) continue;
@@ -631,7 +632,8 @@ void screen_text_pixels(const u16 *cells, int cur, u32 *out) {
     u32 fg = VGA16[(v >> 8) & 15], bg = VGA16[(v >> 12) & 15];
     u32 *cell = out + (i / 80) * H * 640 + (i % 80) * W;
     for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) cell[y * 640 + x] = bg;
-    const glyph *gl = (v & 255) > 32 ? font_glyph(0, size16, v & 255) : 0;
+    if ((v & 255) == 0xff) for (int x = 0; x < W; x++) cell[(H - 2) * 640 + x] = fg;   /* vterm.h's VT_UL: a blank underlined */
+    const glyph *gl = (v & 255) > 32 && (v & 255) != 0xff ? font_glyph(0, size16, v & 255) : 0;
     if (gl) for (int j = 0; j < gl->h; j++) {
       int y = base + gl->y0 + j;
       if (y < 0 || y >= H) continue;

@@ -19,9 +19,12 @@
 #   pkgcheck.py has IMG PKG        every file PKG's +FILES names is in the ext2
 #                                  image IMG with those bytes; its links too;
 #                                  its records in /usr/lib/pkg/records are its members
+#   pkgcheck.py cuts IMG WRITES BITS OLDDIR NEWDIR   the power gone after any of the writes
+#                                  (diskrec.c's file) an upgrade made to the disk IMG: /boot's
+#                                  files each time a whole old or new one, and the menu's
 #   pkgcheck.py gone IMG PKG       none of them is there, nor its records
 #   pkgcheck.py cat IMG PATH       PATH's bytes in IMG, on stdout
-import gzip, hashlib, io, os, re, shutil, subprocess, sys, tarfile, tempfile
+import gzip, hashlib, io, os, re, shutil, struct, subprocess, sys, tarfile, tempfile
 
 def members(pkg):
     t = tarfile.open(fileobj=io.BytesIO(gzip.decompress(open(pkg, 'rb').read())))
@@ -207,6 +210,49 @@ elif cmd in ('has', 'gone'):
         if cmd == 'gone' and rec is not None:
             print(f'  {name}: /usr/lib/pkg/records/{name}.{ext} is still there'); bad += 1
     print(f'pkgcheck: {name}: {len(files)} files, {len(links)} links: {"OK" if not bad else str(bad) + " wrong"}')
+    sys.exit(1 if bad else 0)
+elif cmd == 'cuts':
+    img, rec, bits, old, new = sys.argv[2:7]
+    names = [f for f in os.listdir(new) if f != 'grub.cfg']
+    want = {f: {open(os.path.join(d, f), 'rb').read() for d in (old, new) if os.path.exists(os.path.join(d, f))} for f in names + ['grub.cfg']}
+    off = struct.unpack('<I', open(img, 'rb').read(512)[454:458])[0] * 512
+    work = img + '.cut'
+    subprocess.run(['cp', '--sparse=always', img, work], check=True)
+    n = looked = bad = 0
+    states = set()
+    with open(rec, 'rb') as r, open(work, 'r+b') as w:
+        while True:
+            h = r.read(12)
+            if len(h) < 12:
+                break
+            at, ln = struct.unpack('<QI', h)
+            b = r.read(ln)
+            if not ln:              # a flush
+                continue
+            w.seek(at); w.write(b); w.flush()
+            n += 1
+            # (a write of a file's own blocks, 64 KB and more, names nothing:
+            # what matters of it is there at the next one)
+            if ln >= 65536:
+                continue
+            looked += 1
+            st = []
+            for f in names + ['grub.cfg']:
+                p = '/boot/grub/grub.cfg' if f == 'grub.cfg' else '/boot/' + f
+                r2 = subprocess.run(['debugfs', '-R', f'stat "{p}"', f'{work}?offset={off}'], capture_output=True, text=True).stdout
+                # (read again each time: its blocks could be another's by now)
+                got = dump(f'{work}?offset={off}', p)
+                free = 'Links: 0' in r2 or 'dtime' in r2
+                if got not in want[f] or free:
+                    bad += 1
+                    print(f'  after write {n} (at {at}, {ln} bytes): {p}: ' + ('not there' if got is None else 'a freed file' if free else f'{len(got)} bytes, neither the old nor the new'))
+                else:
+                    st.append('new' if got == open(os.path.join(new, f), 'rb').read() else 'old')
+            states.add(' '.join(st))
+    os.unlink(work)
+    if not any(s and 'new' not in s for s in states) or not any(s and 'old' not in s for s in states):
+        bad += 1; print(f'  the writes do not go from the old /boot to the new: {sorted(states)}')
+    print(f'pkgcheck: cuts: {n} writes, {looked} looked at, {len(states)} states of /boot: {"OK" if not bad else str(bad) + " wrong"}')
     sys.exit(1 if bad else 0)
 elif cmd == 'cat':
     b = dump(sys.argv[2], sys.argv[3])

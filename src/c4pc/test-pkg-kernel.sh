@@ -15,6 +15,10 @@
 #   4. GRUB's last entry: the kernel before, with the new system
 #   5. on c4pc-host, its input a file and no one at a terminal: pkg says that
 #      a restart is wanted and asks nothing, and the next command runs
+#   6. the power gone part way: every write the upgrade makes to the disk is
+#      kept (diskrec.c), and /boot looked at as it is after each one. Every
+#      kernel file and the menu is a whole old one or a whole new one, always
+#   7. a full disk: pkg says so, and /boot is as it was
 # grub.cfg is one GRUB can read (grub-script-check), and e2fsck finds
 # nothing wrong.
 set -u
@@ -31,6 +35,7 @@ PATH=$PATH:/sbin
 . src/c4pc/skip.sh
 if [ ! -x "$Q" ] || [ ! -w /dev/kvm ]; then skip_all "a new kernel by pkg (no qemu-system-x86_64 with KVM)"; fi
 command -v debugfs > /dev/null || skip_all "a new kernel by pkg (no debugfs)"
+gcc -shared -fPIC -O2 -o $W/diskrec.so src/c4pc/diskrec.c -ldl || bad "diskrec.c does not compile"
 boot () {   # NAME HOW (cd, disk) STEPS...
   local n=$1 how=$2; shift 2
   local k=(-drive file=$D,format=raw,if=ide,index=0 -drive file=$R,format=raw,if=ide,index=1)
@@ -75,10 +80,11 @@ for x, y in ((b"release 1\n", b"release 0\n"), (b"\ncalls ", b"\ncallz ")):
     b = b.replace(x, y)
 open(sys.argv[2], "wb").write(b)' $W/k1 $W/k0 || bad "$w: the older kernel"
   printf 'rm %s\nwrite %s %s\n' $K $W/k0 $K > $W/dbg; debugfs -w -f $W/dbg "$D?offset=$off" > $W/put.log 2>&1
-  boot b$w disk "expect:c4ix-sh" "sleep:8" "cmd:echo ==V" "cmd:cat /proc/version" "cmd:mount hd1 /mnt/r" "cmd:echo ==U" \
-    "send:pkg --repo /mnt/r/r2 upgrade\\n" "expect:[y/N]" "cmd:n" "cmd:echo ==W" "cmd:cat /proc/version" "cmd:ls /boot" "cmd:echo ==S" \
-    "cmd:sh" "cmd:exit" "cmd:echo ==A" "cmd:pkg --repo /mnt/r/r2 upgrade" "cmd:echo ==T" \
-    "send:pkg --repo /mnt/r/r3 upgrade\\n" "expect:[y/N]" "send:y\\n" "expect:restarting the machine" "sleep:8"
+  D0=$W/hd0-$w.img; cp --sparse=always $D $D0
+  boot b$w disk "expect:c4ix-sh" "sleep:8" "cmd:echo ==V" "cmd:cat /proc/version" "cmd:mount hd1 /tmp/r" "cmd:echo ==U" \
+    "send:pkg --repo /tmp/r/r2 upgrade\\n" "expect:[y/N]" "cmd:n" "cmd:echo ==W" "cmd:cat /proc/version" "cmd:ls /boot" "cmd:echo ==S" \
+    "cmd:sh" "cmd:exit" "cmd:echo ==A" "cmd:pkg --repo /tmp/r/r2 upgrade" "cmd:echo ==T" \
+    "send:pkg --repo /tmp/r/r3 upgrade\\n" "expect:[y/N]" "send:y\\n" "expect:restarting the machine" "sleep:8"
   sec b$w V U | grep -qx "release 0" || bad "$w: the older kernel is not the one that booted: $(sec b$w V U | tr '\n' ' ')"
   sec b$w U W | grep -q "^pkg: the new kernel first: base-$w needs it" && sec b$w U W | grep -q "^pkg: installing kernel-$w $k2 " && ! sec b$w U W | grep -q "installing base-" &&
     ok "$w: pkg upgrade puts in kernel $k2 and leaves the base until it runs" || bad "$w: the first upgrade: $(sec b$w U W | tail -8 | tr '\n' ' ')"
@@ -92,8 +98,8 @@ open(sys.argv[2], "wb").write(b)' $W/k1 $W/k0 || bad "$w: the older kernel"
   if command -v grub-script-check > /dev/null; then grub-script-check $W/grub$w.cfg 2> $W/gsc && ok "$w: GRUB can read its menu" || bad "$w: grub.cfg: $(head -2 $W/gsc)"; fi
   [ "$(grep -c '^submenu "The kernel before' $W/grub$w.cfg)" = 1 ] && [ "$(grep -c "module $K.old " $W/grub$w.cfg)" = "$(grep -c "^  module $K " $W/grub$w.cfg)" ] &&
     ok "$w: the menu has the old kernel once, with every entry" || bad "$w: grub.cfg: $(grep -n 'submenu\|module' $W/grub$w.cfg | tr '\n' ' ')"
-  boot c$w disk "expect:c4ix-sh" "sleep:8" "cmd:echo ==V" "cmd:cat /proc/version" "cmd:mount hd1 /mnt/r" "cmd:echo ==U" \
-    "cmd:pkg --repo /mnt/r/r2 upgrade" "cmd:echo ==W" "cmd:sh" "cmd:exit" "cmd:echo ==L" "cmd:pkg list" "cmd:pkg verify" "cmd:echo ==M" "${END[@]}"
+  boot c$w disk "expect:c4ix-sh" "sleep:8" "cmd:echo ==V" "cmd:cat /proc/version" "cmd:mount hd1 /tmp/r" "cmd:echo ==U" \
+    "cmd:pkg --repo /tmp/r/r2 upgrade" "cmd:echo ==W" "cmd:sh" "cmd:exit" "cmd:echo ==L" "cmd:pkg list" "cmd:pkg verify" "cmd:echo ==M" "${END[@]}"
   sec c$w V U | grep -qx "release 3" && sec c$w V U | grep -q "^calls [1-9]" && ok "$w: started again: the new kernel" || bad "$w: after the restart: $(sec c$w V U | tr '\n' ' ')"
   sec c$w U W | grep -q "^pkg: installing base-$w $b2 " && ! sec c$w U W | grep -qi "restart" && ok "$w: the base goes in now, and nothing is asked" || bad "$w: the second upgrade: $(sec c$w U W | tail -5 | tr '\n' ' ')"
   ! sec c$w W L | grep -q "new kernel" && ok "$w: no login speaks of a restart" || bad "$w: a login still speaks of a restart"
@@ -103,12 +109,36 @@ open(sys.argv[2], "wb").write(b)' $W/k1 $W/k0 || bad "$w: the older kernel"
   sec d$w V U | grep -qx "release 0" && sec d$w V U | grep -q "pkgkern.txt" && ok "$w: GRUB's last entry runs the kernel before" || bad "$w: the old entry: $(sec d$w V U | tr '\n' ' ')"
   m=./c4pc-host; [ $w = 64 ] && m=./c4pc-host64w
   disk "dump $K $W/kr"
-  printf '%s\n' 'mount hd1 /mnt/r' 'echo ==U' 'pkg --repo /mnt/r/r4 upgrade' 'echo next ran' 'echo ==V' shutdown |
+  printf '%s\n' 'mount hd1 /tmp/r' 'echo ==U' 'pkg --repo /tmp/r/r4 upgrade' 'echo next ran' 'echo ==V' shutdown |
     timeout -k 10 300 $m --mmu -m 256 --disk $D --disk $R $W/kr --root hd0p1 --no-top 2>&1 | tr -d '\r' > $W/e$w.lf
   sec e$w U V | grep -q "^pkg: installing kernel-$w $k4 " && sec e$w U V | grep -q "Restart it when it suits you" && ! sec e$w U V | grep -q "y/N" && sec e$w U V | grep -qx "next ran" &&
     ok "$w: no one at a terminal: said, not asked" || bad "$w: with no terminal: $(sec e$w U V | tail -6 | tr '\n' ' ')"
   disk "dump $K.old $W/kept"; cmp -s $W/kept $W/kr && ok "$w: and the kernel kept is the one before that" || bad "$w: $K.old after the third"
   disk "dump /boot/grub/grub.cfg $W/grub$w.cfg"; [ "$(grep -c '^submenu "The kernel before' $W/grub$w.cfg)" = 1 ] && ok "$w: still once in the menu" || bad "$w: $(grep -c '^submenu "The kernel before' $W/grub$w.cfg) times in the menu"
+  # the power gone after any write: the same upgrade again, recorded, from a
+  # disk with nothing waiting, and once more on top (the kernel never started)
+  # (the disk as boot a made it, its kernel the older one)
+  k=$(basename $K); P=$W/cut; rm -rf $P; mkdir -p $P/old $P/new
+  for f in $(tar -xOzf $(ls $W/r/r2/ix$w/kernel-${w}_*.pkg) +FILES | sed 's|/boot/\([^ ]*\) .*|\1|'); do tar -xOzf $(ls $W/r/r2/ix$w/kernel-${w}_*.pkg) boot/$f > $P/new/$f; done
+  for f in $(ls $P/new) ; do debugfs -R "dump /boot/$f $P/old/$f" "$D0?offset=$off" 2> /dev/null; done
+  debugfs -R "dump /boot/grub/grub.cfg $P/old/grub.cfg" "$D0?offset=$off" 2> /dev/null
+  cp --sparse=always $D0 $P/hd.img
+  printf '%s\n' 'mount hd1 /tmp/r' 'echo ==U' 'pkg --repo /tmp/r/r2 upgrade' 'echo ==V' shutdown > $P/in
+  DISKREC=$P/hd.img DISKREC_OUT=$P/rec LD_PRELOAD=$PWD/$W/diskrec.so timeout -k 10 300 $m --mmu -m 256 --disk $P/hd.img --disk $R $W/k0 --root hd0p1 --no-top < $P/in 2>&1 | tr -d '\r' > $W/f$w.lf
+  sec f$w U V | grep -q "^pkg: installing kernel-$w $k2 " || bad "$w: the recorded upgrade: $(sec f$w U V | tail -3 | tr '\n' ' ')"
+  debugfs -R "dump /boot/grub/grub.cfg $P/new/grub.cfg" "$P/hd.img?offset=$off" 2> /dev/null
+  python3 -I src/c4pc/pkgcheck.py cuts $D0 $P/rec $w $P/old $P/new > $W/cuts$w.txt && ok "$w: the power gone after any write: /boot has whole kernels and a whole menu ($(tail -1 $W/cuts$w.txt | sed 's/.*cuts: //; s/: OK//'))" ||
+    { bad "$w: the power gone part way:"; head -8 $W/cuts$w.txt; tail -1 $W/cuts$w.txt; }
+  # a full disk: 3 MB left
+  cp --sparse=always $D0 $P/full.img
+  free=$(dumpe2fs -h "$P/full.img?offset=$off" 2> /dev/null | awk '/^Free blocks/ {f = $3} /^Block size/ {b = $3} END {print int(f / 1048576 * b) - 3}')
+  head -c ${free}M /dev/zero | tr '\0' 'x' > $P/fill; debugfs -w -R "write $P/fill /root/fill" "$P/full.img?offset=$off" > /dev/null 2>&1; rm -f $P/fill
+  printf '%s\n' 'mount hd1 /tmp/r' 'df' 'echo ==U' 'pkg --repo /tmp/r/r2 upgrade' 'echo ==V' 'ls /boot' 'echo ==W' shutdown |
+    timeout -k 10 300 $m --mmu -m 256 --disk $P/full.img --disk $R $W/k0 --root hd0p1 --no-top 2>&1 | tr -d '\r' > $W/g$w.lf
+  same=1; for f in $(ls $P/old); do g=$f; [ $f = grub.cfg ] && g=grub/grub.cfg; debugfs -R "dump /boot/$g $P/now" "$P/full.img?offset=$off" 2> /dev/null; cmp -s $P/now $P/old/$f || same=0; done
+  sec g$w U V | grep -q "kernel-$w: does not fit on the disk" && [ $same = 1 ] && ! sec g$w V W | grep -q "pkgnew\|\.old" && ! sec g$w U V | grep -qi restart &&
+    ok "$w: a full disk: said, and /boot is as it was" || bad "$w: a full disk (same $same): $(sec g$w U W | tail -8 | tr '\n' ' ')"
+  rm -rf $P; truncate -s 0 $D0
   grep -aqiE "page fault|permission denied|cannot start" $W/[bcde]$w.lf && bad "$w: $(grep -aiE -m1 'page fault|permission denied|cannot start' $W/[bcde]$w.lf)"
   dd if=$D of=$W/p.img bs=1M skip=$((off / 1048576)) status=none conv=sparse; e2fsck -fn $W/p.img > $W/fsck$w.txt 2>&1 && ok "$w: e2fsck: the disk is clean" || bad "$w: e2fsck: $(tail -2 $W/fsck$w.txt | head -1)"
   truncate -s 0 $D $R $W/p.img

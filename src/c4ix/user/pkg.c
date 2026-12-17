@@ -1472,8 +1472,15 @@ static void fix_once() {
 // while /boot's kernel is the one running (no NOTE), so that a second
 // upgrade before the restart does not lose the one that is known to work.
 // GRUB's menu gets them as a submenu, its entries over again with the .old
-// names (menu_old). Each new file is renamed over the old one in one step:
-// /boot is never without a kernel.
+// names (menu_old).
+//
+// The power may go at any moment of it, so /boot always has a whole kernel
+// and a whole menu under their names. The new files are on the disk, the
+// drive's own cache written out (disk_sync), before the first is renamed.
+// And while one is renamed over the old one, the old one has a second name,
+// NAME.pkgwas: the disk gets the directory and the old file's inode one
+// after the other, in no order one may count on, and an inode with a name
+// left is never freed. test-pkg-kernel.sh looks at /boot after every write.
 //
 // NOTE is in the RAM's /var/log: gone at the next boot, as the reason is.
 // The shell shows it at every login until then (sh.c).
@@ -1491,6 +1498,22 @@ static int nheld;                 // what waits for it (hold_back)
 
 static int is_kernel(char *st) { char v[16]; return field(st, "restart", v, 16) && !ustrcmp(v, "kernel"); }
 static int from_boot() { return !root[0] && (exists("/boot/grub/grub.cfg") || exists("/boot/loader")); }
+
+// everything written so far is on the disk: SYS_SYNC
+static void disk_sync() { __c4_opcode(0, 0, 0, 252); }
+// PATH's second name while a new file takes its place (above). 0, or -1
+static int hold_name(char *path) {
+    char was[PATHW];
+    if (!exists(path)) return 0;
+    ustpcpy(ustpcpy(was, path), ".pkgwas");
+    uunlink(was);
+    return ulink(path, was);
+}
+static void drop_name(char *path) {
+    char was[PATHW];
+    ustpcpy(ustpcpy(was, path), ".pkgwas");
+    if (exists(was)) uunlink(was);
+}
 
 // before the files of the kernel package just unpacked go over /boot's: is
 // any of them new? Then those there are kept as NAME.old
@@ -1554,7 +1577,7 @@ static char *old_entry(char *o, char *p, char *e) {
 // GRUB's menu with the kernel before at its end, in the place of the last
 // upgrade's: 1 if it is there
 static int menu_old() {
-    char *b, *o, *e, *t, *p, *q, *z, *cfg;
+    char *b, *o, *e, *t, *p, *q, *z, *cfg, f[PATHW];
     int n, k, skip;
     cfg = "/boot/grub/grub.cfg";
     // (the Pi's disk has the menu install wrote, which nothing there reads)
@@ -1592,7 +1615,20 @@ static int menu_old() {
         p = q;
     }
     e = ustpcpy(ustpcpy(ustpcpy(e, "}\n"), OLD_OFF), "\n");
-    if (k) { if (put_file(cfg, o, e - o) < 0) k = 0; }
+    if (k) {
+        // (put_file's way, with what a menu needs: see above)
+        ustrcpy(f, "/boot/grub/grub.cfg.pkgtmp");
+        k = 0;
+        if ((n = uopen(f, O_WR | O_CREATE | O_TRUNCATE)) >= 0) {
+            k = write(n, o, e - o) == e - o;
+            uclose(n);
+            disk_sync();
+            if (k && (hold_name(cfg) < 0 || urename(f, cfg) < 0)) k = 0;
+            if (!k) uunlink(f);
+            disk_sync();
+            drop_name(cfg);
+        }
+    }
     free(o); free(b);
     return k > 0;
 }
@@ -1735,7 +1771,18 @@ static int install_one(int k) {
     old = slurp(db(path, name, "files"), 0);
     // (a kernel the machine boots from: what it has now is kept beside it)
     kern = is_kernel(m_pkg);
-    if (kern && from_boot() && kern_keep()) kern_new = 1;
+    if (kern) {
+        disk_sync();
+        if (from_boot() && kern_keep()) kern_new = 1;
+        r = 0;
+        i = 0;
+        while (i < f_n) { if (hold_name(at(path, f_path[i])) < 0) r = 1; ++i; }
+        if (r) {
+            i = 0;
+            while (i < f_n) { drop_name(at(path, f_path[i])); ustrcat(at(path, f_path[i]), ".pkgnew"); uunlink(path); ++i; }
+            return fail(name, "the kernel before it could not be kept: nothing was replaced", 0);
+        }
+    }
     i = 0;
     while (i < f_n) {
         at(path, f_path[i]);
@@ -1745,7 +1792,12 @@ static int install_one(int k) {
         if (urename(path2, path) < 0) return fail(name, "cannot put in place ", f_path[i]);
         ++i;
     }
-    if (kern_new && kern) kern_menu = menu_old();
+    if (kern) {
+        disk_sync();
+        i = 0;
+        while (i < f_n) { drop_name(at(path, f_path[i])); ++i; }
+        if (kern_new) kern_menu = menu_old();
+    }
     // links, NEW OLD each: in passes, so that one to another of this
     // package's links is made after it; each as NEW.pkgnew renamed over NEW,
     // so a link that cannot be made leaves what was there

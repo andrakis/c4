@@ -537,9 +537,18 @@ and so is gone at the next boot. A kernel package whose files are what
 entry, "The kernel before the last upgrade", has every entry of the menu
 again with the old files. If a new kernel does not start, pick it there,
 then report it. What is kept is the kernel that was running: a second
-upgrade before the restart replaces the one that never ran. Each file is
-renamed over the old one in one step, its SHA-256 checked before, so
-`/boot` is never without a kernel.
+upgrade before the restart replaces the one that never ran. A file's
+SHA-256 is checked before it goes in.
+
+**The power, and a full disk.** If the power goes part way, the machine
+starts again: `/boot` has a whole kernel and a whole menu at every moment,
+each file the old one or the new one. The new files are written out to the
+disk before the first takes its place, and the old ones keep a second name
+(`NAME.pkgwas`) meanwhile. An upgrade cut short can leave the new c4pc with
+the old kernel or the other way round; `pkg upgrade` again finishes it. Where
+the disk has no room for the kernel package and 64 KB more, pkg says that it
+does not fit, and changes nothing. The old kernel is kept beside the new one,
+so it needs about 8 MB (32-bit) or 4 MB (64-bit) free.
 
 **Programs newer than the kernel.** A program that makes a system call the
 running kernel does not have is ended, and `reboot` could be such a program.
@@ -570,7 +579,8 @@ damage files in an upgrade that writes more than fits in its memory.
 `make test-pkg-kernel` (src/c4pc/test-pkg-kernel.sh) does all of this on a
 PC in QEMU, at 32 and at 64 bits: the question answered both ways, the
 restart, the rest of the system after it, the old kernel from GRUB's menu,
-and no terminal.
+no terminal, a full disk, and `/boot` after every single write the upgrade
+makes to the disk, as a power cut there would leave it.
 
 ### Why the running kernel is not replaced
 

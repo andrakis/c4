@@ -98,7 +98,7 @@
 			(begin
 				(set! t:nfold (+ t:nfold 1))
 				;; word size follows the host, like c4lc-gen's g:WORD
-				(list 'num (t:tysize (t:second e)))))
+				(t:mknum (t:tysize (t:second e)) p:SIZE)))
 		(if (= h 'call)
 			(t:cons 'call (t:cons (t:second e) (t:fexprs (tail (tail e)) (list))))
 		(if (= h 'comma) (t:cons 'comma (t:fexprs (tail e) (list)))
@@ -592,7 +592,27 @@
 	(if (= ty 1024960) true
 	;; a long long parameter (M8): an int argument must be widened
 	(if (= ty 896) true (if (= ty 960) true (t:fpty? ty))))))))))))
-(define t:cwrap (lambda (ty x) (if (t:convty? ty) (list 'cast ty x) x)))
+;; an int one too, at 64 bits, whose argument may be a long or a size
+;; (14.25): it is an int to the body, so a literal loses the type it had
+;; and anything else that may have one is cast, which generates nothing
+(define t:cwrap (lambda (ty x)
+	(if (t:convty? ty) (list 'cast ty x)
+	(if (if (= ty 1) (= (sys:wordsize) 8) false) (t:asint x)
+	x))))
+(define t:asint (lambda (x)
+	(if (t:num? x)
+		(if (if (= (t:nty x) 896) true (= (t:nty x) 960)) (list 'num (t:second x)) x)
+	(if (t:plainint? x) x (list 'cast 1 x)))))
+(define t:plainint? (lambda (x)
+	(if (= 'list (typeof x))
+		(if (empty? x) true
+		(begin
+			(define h (head x))
+			(if (= h 'num) (= (index x 2) nil)
+			(if (= h 'cast) (= (t:second x) 1)
+			(if (if (t:member? h '(eq ne lt gt le ge)) true (= h 'lognot)) true
+			false)))))
+	true)))
 (define t:rty 1)    ;; the return type of the body being spliced (T4)
 
 ;; Anything that writes, calls, or steps a variable. A candidate's BODY

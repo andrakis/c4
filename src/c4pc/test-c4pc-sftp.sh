@@ -45,6 +45,8 @@ printf 'root:%s:::::::\n' "$(openssl passwd -5 "$(cat $W/password)")" > $W/shado
 # the image's date, as the disk the PCs boot has it (not this tree's
 # HEAD: a gate may run older or seeded images); empty for an image without
 export SFTP_IMGDATE=$(tar -xOf .c4pc/disk.tar ./c4ix-root.tgz.date 2> /dev/null | head -1)
+# the sftp client prints dates in this PC's time zone, and the test reads UTC's
+export TZ=UTC
 P=${PORT:-$((31000 + $$ % 1000 * 2))}
 for e in ${SFTP_ELFS:-c4pc.elf c4pc64.elf}; do
   python3 src/c4pc/c4pc-sftp-test.py $e $W/${e%.elf} $P || fail=1

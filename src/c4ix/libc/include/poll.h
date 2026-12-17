@@ -9,8 +9,16 @@ typedef unsigned int nfds_t;
 struct pollfd { int fd; short events; short revents; };
 // Linux's numbers, which the kernel's are; POLLRDNORM and POLLWRNORM are
 // POLLIN and POLLOUT, and POLLPRI never comes
-enum { POLLIN = 1, POLLPRI = 2, POLLOUT = 4, POLLERR = 8, POLLHUP = 16, POLLNVAL = 32,
-       POLLRDNORM = 64, POLLRDBAND = 128, POLLWRNORM = 256, POLLWRBAND = 512 };
+#define POLLIN       1
+#define POLLPRI      2
+#define POLLOUT      4
+#define POLLERR      8
+#define POLLHUP      16
+#define POLLNVAL     32
+#define POLLRDNORM   64
+#define POLLRDBAND   128
+#define POLLWRNORM   256
+#define POLLWRBAND   512
 
 int poll(struct pollfd *fds, nfds_t n, int ms);
 

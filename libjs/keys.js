@@ -44,14 +44,17 @@ export function keyDown(machine, k) {
   const echo = [];
   if (k.ctrlKey && (k.key === 'c' || k.key === 'C')) {
     machine.pendingSignal = 2;                           // SIGINT
-  } else if (k.ctrlKey && (k.key === 'd' || k.key === 'D')) {
-    dev.rxEof = true;
+  } else if (k.ctrlKey && (k.key === 'd' || k.key === 'D') && !(dev.rawKbd > 0)) {
+    dev.rxEof = true;                                    // raw: a key like any other, as c4pc's is
   } else if (dev.rawKbd > 0) {
     if (k.altKey && k.key.length === 1) push(dev, '\x1b' + k.key);
     else if (KEYSEQ[k.key] !== undefined) push(dev, (k.appCursor && APPSEQ[k.key]) || KEYSEQ[k.key]);
     else if (k.ctrlKey && k.key.length === 1) {
       const c = k.key.toLowerCase().charCodeAt(0);
       if (c >= 97 && c <= 122) dev.rxFifo.push(c - 96);   // Ctrl-A is 1
+      else if (c >= 91 && c <= 95) dev.rxFifo.push(c - 64);   // [ \ ] ^ _
+      else if (c === 47) dev.rxFifo.push(31);             // as an xterm: / is _'s, 6 is ^'s
+      else if (c === 54) dev.rxFifo.push(30);
       else return { echo, handled: false };
     } else if (k.key.length === 1 && !k.metaKey) push(dev, k.key);
     else return { echo, handled: false };

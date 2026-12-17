@@ -654,13 +654,15 @@ st=$?
 # state was the drawn arrow's, cleared whenever a display of another size
 # was placed, and so the adapter's arrow was never turned off: it stayed
 # over Doom (VMware, 2026-11-24). --debug-mouse logs each change
+# (640 MB: disk.tar, unpacked as the ISO's is not, is 290 MB of them, and
+# at 512 what was left for swap no longer held the root archive)
 if [ -n "${NO_QEMU:-}" ] || [ ! -x "$Q" ]; then
   echo "  skip  the SVGA's pointer over a game (no qemu-system-i386)"
 else
   echo "  ---   the SVGA's own pointer, off over Doom"
   accel=""; [ -r /dev/kvm ] && [ -w /dev/kvm ] && accel="-accel kvm -cpu host"
   rm -f $W/serialhw.txt $W/qmphw.sock
-  timeout 300 "$Q" $accel -machine vmport=off -vga vmware -m 512 -display none -no-reboot -serial file:$W/serialhw.txt \
+  timeout 300 "$Q" $accel -machine vmport=off -vga vmware -m 640 -display none -no-reboot -serial file:$W/serialhw.txt \
     -qmp unix:$W/qmphw.sock,server=on,wait=off -device isa-debug-exit,iobase=0xf4,iosize=4 -kernel c4pc.elf \
     -append "--no-cdrom --mmu --debug-mouse --gui 1024x768 -- --desktop --no-top" -initrd "$W/kernel/c4ix32.c4r,$W/disk.tar drive" > /dev/null 2>&1 &
   qh=$!

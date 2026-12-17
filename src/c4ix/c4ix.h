@@ -863,7 +863,7 @@ void con_logopen();        // /var/log/kernel exists now: the console is logged 
 void con_booted();         // boot is over: tasks' console output is no longer logged
 void con_write_task(char *buf, int len);  // a task's bytes to the console
 void con_task_gone(int id);   // task id has died: the raw keys it asked for go back
-int  con_intr_key(int id);    // a Ctrl-C as a key, for task id's line editor (ESC _ T e); 1 if it took it
+int  con_intr_key(int id, int reading);    // a Ctrl-C as a key, for task id's line editor (ESC _ T e); 1 if it took it
 void con_intr_echo();         // a Ctrl-C that interrupts a job, shown: ^C and a new line
 // Pseudo-terminals (console.c, "terminals"; docs/c4ix-ssh.md)
 int  tty_openpt(struct task *t, int flags);              // /dev/ptmx: a pair, the master's fd
@@ -1166,6 +1166,8 @@ struct task {
 };
 // a task's wait_for while it waits on a futex: no task's id
 enum { FX_WAIT = -1000 };
+// ... and its ev_wait while that wait has a limit (asleep on the clock's queue, not the poll one)
+enum { EV_FUTEX = 8 };
 // the TLS slot (loader.c): the running task's tls, a word user mode reads
 int loader_tls_slot();
 

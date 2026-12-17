@@ -2883,7 +2883,7 @@ BSD_HOST_CC := $(subst -m32 , ,$(BSD_HOST_CC))
 PDC_HOST_CC := $(subst -m32 , ,$(PDC_HOST_CC))
 endif
 GAMES_ALL  :=wolf3d doom tyrian rott quake duke3d sw blood frotz advent puzzles ace sbk pdcurses bsdgames
-PORTS_ALL  :=neatvi
+PORTS_ALL  :=neatvi nano vim glib mc
 c4bb-images: libc-bare-objs grin-objs grin-apps $(GAME_OBJS) $(PORT_OBJS)
 $(filter-out $(GAME_TESTS),$(GAMES_ALL:%=test-%)):
 	@echo "$@: skipped, games/$(@:test-%=%) is not here (games/README.md)"
@@ -3424,7 +3424,7 @@ test-c4mp: c4m c4mp c4mp.c4r c4mp-smp0.c4r c4mp-smp1.c4r c4mp-deadlock.c4r $(TES
 C4PC_SRC  := src/c4pc
 C4PC_MODS := engine mmu smp par accel cxcrypt cxpub dev cdrom gui font heap fmt fpu drive util inflate snd opl net nat dhcp \
 	games/blood games/doom games/duke3d games/quake games/rott games/sbk games/sw games/tyrian games/wolf3d
-C4PC_HDRS := $(C4PC_SRC)/c4pc.h $(C4PC_SRC)/clib.h $(C4PC_SRC)/font.h $(C4PC_SRC)/accel.h $(C4PC_SRC)/snd.h
+C4PC_HDRS := $(C4PC_SRC)/c4pc.h $(C4PC_SRC)/clib.h $(C4PC_SRC)/font.h $(C4PC_SRC)/accel.h $(C4PC_SRC)/snd.h $(C4PC_SRC)/pc/vterm.h
 # The display's faces (font.c), as tables mkfont.py makes from the system's
 # free fonts (fonttools): DejaVu and Liberation, in gui.c's FONTMAP order
 C4PC_FONTDIR ?= /usr/share/fonts/truetype

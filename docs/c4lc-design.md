@@ -2098,6 +2098,24 @@ Tests: `c4lc_size.c` (40 of 73 lines were wrong at 64 bits and 9 at 32, and
 five more did not compile) and `c4lc_fnret.c`, gcc -m32's and -m64's goldens,
 in test-c4lc plain, `-O` and `-minline`; the first in `C4FC_GEN_SWEEP` too.
 
+### 14.26 What glib needed (E6, 2026-12-17)
+
+- **`constructor` and `destructor` are names** outside an `__attribute__`:
+  glib's `gthread.h` has `GPrivate* (*private_new) (GDestroyNotify
+  destructor);`. They were keywords everywhere. `p:untag`, which drops the
+  attributes c4 has no use for, gives the two their names back unless they
+  stand just after an `__attribute__((`.
+- **`sizeof (T[N])` in a constant**, of any number of dimensions: gvariant.c's
+  `G_STATIC_ASSERT (sizeof (GVariantBuilder) == sizeof (guintptr[16]));`.
+  In an expression it was there already (14.18).
+- **`sizeof` of `i++`, `--p` and the like in a constant**: `g_clear_pointer
+  (i++, g_free)` asserts `sizeof *(i++) == sizeof (gpointer)`.
+- **Universal character names** in strings, `\uXXXX` and `\UXXXXXXXX`, under
+  `-conforming`: the character's UTF-8, as gcc writes it.
+
+`src/tests/c4lc_edgaps.c` has each, its golden gcc's. (The wide constants and the variadics that glib's
+tests found are 14.24.)
+
 ## 15. Source maps: `-g` (track S, S0-S2, 2026-10-24)
 
 docs/c4-explorer.md §2 is the design. This section records what c4lc does.

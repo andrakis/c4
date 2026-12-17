@@ -50,6 +50,8 @@
 #define NAME_MAX 63         // a file name's longest: the VFS keeps 64 bytes, its 0 too (VN_NAME_MAX)
 #define P_tmpdir "/tmp"     // where tmpnam's and mkstemp's names may go
 #define IOV_MAX 1024     // limits.h's: an iovec array's longest, as Linux's
+#define _POSIX_HOST_NAME_MAX 255
+#define HOST_NAME_MAX 64
 #define CHARCLASS_NAME_MAX 14   // [[:name:]]'s longest (regex)
 #define RE_DUP_MAX 255          // a{n,m}'s largest
 #define INT_MAX 2147483647
@@ -69,6 +71,7 @@
 #define LONG_MIN (-2147483647 - 1)
 #define ULONG_MAX 4294967295U
 #endif
+#define SSIZE_MAX LONG_MAX
 // long long is 64 bits at both word sizes, and so is #if's arithmetic
 // (intmax_t), whatever the word
 #define LLONG_MAX 0x7fffffffffffffffLL
@@ -87,10 +90,14 @@
 #define SEEK_CUR 1
 #define SEEK_END 2
 
+// __C4IX_UNSIGNED_SIZE_T: a unit that needs it unsigned, as C has it (musl's,
+// whose -1 is "no limit"; glib, PCRE2, vim, mc). A long: the word's width, the
+// same to the library's functions, where an unsigned int wraps at 32 bits on
+// the 64-bit machine too
 #ifndef __C4IX_UNSIGNED_SIZE_T
 typedef int size_t;
 #else
-typedef unsigned int size_t;   // musl's units (musl/README): their -1 is "no limit"
+typedef unsigned long size_t;
 #endif
 typedef long ptrdiff_t;
 typedef long ssize_t;
@@ -206,32 +213,56 @@ int *__c4ix_errno();
 #define EWOULDBLOCK EAGAIN
 #define ENOTSUP EOPNOTSUPP
 char *strerror(int e);
+int  strerror_r(int e, char *buf, size_t n);     // POSIX's: 0, or ERANGE
 void perror(char *s);
 
 // ---- fcntl / unistd: C4IX's own flag values ----
-enum { O_RDONLY = 0, O_WRONLY = 1, O_RDWR = 2, O_ACCMODE = 3,
-       O_CREAT = 256, O_TRUNC = 512, O_NONBLOCK = 2048, O_APPEND = 4096, O_EXCL = 8192,
-       O_NOCTTY = 16384,        // a terminal opened is not made the caller's own (a pty's)
-       O_DIRECTORY = 65536,     // libc's alone (open: a directory, or ENOTDIR)
-       O_CLOEXEC = 524288 };    // the fd closed at exec (Linux's number; F4)
+#define O_RDONLY     0
+#define O_WRONLY     1
+#define O_RDWR       2
+#define O_ACCMODE    3
+#define O_CREAT      256
+#define O_TRUNC      512
+#define O_NONBLOCK   2048
+#define O_APPEND     4096
+#define O_EXCL       8192
+#define O_NOCTTY     16384    // a terminal opened is not made the caller's own (a pty's)
+#define O_DIRECTORY  65536    // libc's alone (open: a directory, or ENOTDIR)
+#define O_CLOEXEC    524288
+// the fd closed at exec (Linux's number; F4)
 // the old names for O_NONBLOCK, System V's and BSD's (nano, ncurses)
 #define O_NDELAY O_NONBLOCK
 #define FNDELAY  O_NONBLOCK
-enum { STDIN_FILENO = 0, STDOUT_FILENO = 1, STDERR_FILENO = 2 };
+#define STDIN_FILENO 0
+#define STDOUT_FILENO 1
+#define STDERR_FILENO 2
 // Linux's number: a symbolic link at the end of the path is not opened
 // through (ELOOP), libc's check
-enum { O_NOFOLLOW = 131072 };
+#define O_NOFOLLOW   131072
 // fcntl's (net.c, over SYS_FCNTL): Linux's numbers. F_GETFL and F_SETFL
 // are O_NONBLOCK and O_APPEND, on what the fd and its dups share;
 // FD_CLOEXEC is the fd's own
-enum { F_DUPFD = 0, F_GETFD = 1, F_SETFD = 2, F_GETFL = 3, F_SETFL = 4, F_DUPFD_CLOEXEC = 1030,
-       FD_CLOEXEC = 1 };
+#define F_DUPFD      0
+#define F_GETFD      1
+#define F_SETFD      2
+#define F_GETFL      3
+#define F_SETFL      4
+#define F_DUPFD_CLOEXEC 1030
+#define FD_CLOEXEC   1
 // record locks (F7, the kernel's): F_SETLK takes one or says EAGAIN,
 // F_SETLKW waits for it (EDEADLK where it never could), F_GETLK finds the
 // first in the way; advisory, a process's, let go at any close of the file
-enum { F_GETLK = 5, F_SETLK = 6, F_SETLKW = 7, F_RDLCK = 0, F_WRLCK = 1, F_UNLCK = 2 };
+#define F_GETLK      5
+#define F_SETLK      6
+#define F_SETLKW     7
+#define F_RDLCK      0
+#define F_WRLCK      1
+#define F_UNLCK      2
 // lockf's (F7)
-enum { F_ULOCK = 0, F_LOCK = 1, F_TLOCK = 2, F_TEST = 3 };
+#define F_ULOCK      0
+#define F_LOCK       1
+#define F_TLOCK      2
+#define F_TEST       3
 int  lockf(int fd, int cmd, off_t len);
 struct flock { short l_type; short l_whence; off_t l_start; off_t l_len; int l_pid; };
 
@@ -354,6 +385,7 @@ int  killpg(int pg, int sig);       // kill(-PG): PG's every task
 #define _PC_MAX_INPUT         2
 #define _PC_NAME_MAX          3      // NAME_MAX
 #define _PC_PATH_MAX          4      // PATH_MAX
+#define _PC_PIPE_BUF          5      // 4096: a write up to this goes into a pipe in one piece
 #define _PC_CHOWN_RESTRICTED  6      // 1
 #define _PC_NO_TRUNC          7      // 1: a longer name is refused, not cut
 #define _PC_VDISABLE          8      // 0, which turns a c_cc character off
@@ -374,16 +406,19 @@ int  fork();
 int  execve(char *path, char **argv, char **envp);
 int  execv(char *path, char **argv);      // with this task's environment
 int  execvp(char *file, char **argv);     // FILE along $PATH
-int  execl(char *path, char *arg, ...);   // the arguments themselves, then a 0
-int  execlp(char *file, char *arg, ...);
+int  execl(char *path, char *arg0, ...);  // ... and the arguments listed, up to a 0
+int  execlp(char *file, char *arg0, ...);
+int  execle(char *path, char *arg0, ...); // the environment after the 0
 int  waitpid(int pid, int *status, int options);
 int  wait(int *status);
-enum { WNOHANG = 1, WUNTRACED = 2 };
+#define WNOHANG      1
+#define WUNTRACED    2
 #define WEXITSTATUS(s) (((s) >> 8) & 255)
 #define WTERMSIG(s)    ((s) & 127)
 #define WIFEXITED(s)   (WTERMSIG(s) == 0)
 #define WIFSIGNALED(s) (WTERMSIG(s) != 0)
 #define WIFSTOPPED(s)  0
+#define WSTOPSIG(s)    WEXITSTATUS(s)      // (nothing stops here: WIFSTOPPED is 0)
 
 // a time to the nanosecond (time.h's; struct stat's times are these)
 struct timespec { time_t tv_sec; long tv_nsec; };
@@ -505,6 +540,7 @@ char *strndup(char *s, int n);
 int   strspn(char *s, char *accept);
 int   strcspn(char *s, char *reject);
 char *strpbrk(char *s, char *accept);
+char *strsignal(int sig);       // "Interrupt", "Segmentation fault" (posix.c)
 char *strtok(char *s, char *delim);
 char *strtok_r(char *s, char *delim, char **save);
 char *memcpy(char *d, char *s, int n);
@@ -600,6 +636,12 @@ int  getgroups(int n, gid_t *list);
 char *malloc(int n);
 char *calloc(int n, int size);
 char *realloc(char *p, int n);
+// blocks on a multiple of ALIGN bytes, a power of two (posix_memalign: of
+// the word too); free and realloc take them, but a realloc that moves one
+// gives a plain block
+int  posix_memalign(void **out, size_t align, size_t n);     // 0, EINVAL or ENOMEM
+void *aligned_alloc(size_t align, size_t n);
+void *memalign(size_t align, size_t n);
 void  free(char *p);
 void  exit(int code);
 int   atexit(int fn);
@@ -609,7 +651,7 @@ int   labs(int v);
 int   atoi(char *s);
 int   atol(char *s);
 int   strtol(char *s, char **end, int base);
-unsigned int strtoul(char *s, char **end, int base);
+unsigned long strtoul(char *s, char **end, int base);
 void  qsort(char *base, int n, int size, int cmp);
 char *bsearch(char *key, char *base, int n, int size, int cmp);
 char *getenv(char *name);
@@ -632,6 +674,8 @@ unsigned long long strtoull(char *s, char **end, int base);
 long long atoll(char *s);
 char *realpath(char *path, char *out);
 int   mkstemp(char *tmpl);
+int  mkostemp(char *tmpl, int flags);    // ... opened with FLAGS too (O_APPEND, O_CLOEXEC)
+char *mkdtemp(char *tmpl);               // a directory, mode 0700: TMPL, or 0
 int   mkstemps(char *tmpl, int suffixlen);   // its XXXXXX before SUFFIXLEN bytes
 int   mallopt(int param, int value);       // accepted, and nothing done
 
@@ -664,7 +708,12 @@ FILE **__c4ix_stderr();
 #endif
 
 FILE *fopen(char *path, char *mode);
+FILE *freopen(char *path, char *mode, FILE *f);   // F on another file, its descriptor kept
 FILE *fdopen(int fd, char *mode);
+// CMD run by /bin/sh -c, its output to read ("r") or its input to write ("w"),
+// and waited for: pclose gives its status as waitpid does (posix.c)
+FILE *popen(char *cmd, char *mode);
+int  pclose(FILE *f);
 int   fclose(FILE *f);
 int   fflush(FILE *f);
 int   fgetc(FILE *f);
@@ -684,7 +733,9 @@ int   ferror(FILE *f);
 void  clearerr(FILE *f);
 int   fileno(FILE *f);
 int   setvbuf(FILE *f, char *buf, int mode, int size);
-enum { _IOFBF = 0, _IOLBF = 1, _IONBF = 2 };
+#define _IOFBF       0
+#define _IOLBF       1
+#define _IONBF       2
 int   getline(char **line, int *cap, FILE *f);
 int   getdelim(char **line, int *cap, int delim, FILE *f);
 long  ftell(FILE *f);
@@ -728,6 +779,8 @@ int asprintf(char **out, char *fmt, ...);
 #define ferror_unlocked(f)      ferror(f)
 #define clearerr_unlocked(f)    clearerr(f)
 #define fileno_unlocked(f)      fileno(f)
+#define flockfile(f)            ((void)(f))
+#define funlockfile(f)          ((void)(f))
 #endif
 
 // ---- getopt ----
@@ -743,7 +796,9 @@ struct option {
     int *flag;          // 0: getopt_long returns val; else *flag = val, and 0
     int val;
 };
-enum { no_argument = 0, required_argument = 1, optional_argument = 2 };
+#define no_argument  0
+#define required_argument 1
+#define optional_argument 2
 int getopt_long(int argc, char **argv, char *opts, struct option *lo, int *idx);
 
 // ---- dirent ----
@@ -754,7 +809,15 @@ struct dirent {
                         // entry's place in the directory from 1, never 0 (last, so
                         // programs built before it read the others where they were)
 };
-enum { DT_UNKNOWN = 0, DT_FIFO = 1, DT_CHR = 2, DT_DIR = 4, DT_BLK = 6, DT_REG = 8, DT_LNK = 10, DT_SOCK = 12, DT_WHT = 14 };
+#define DT_UNKNOWN   0
+#define DT_FIFO      1
+#define DT_CHR       2
+#define DT_DIR       4
+#define DT_BLK       6
+#define DT_REG       8
+#define DT_LNK       10
+#define DT_SOCK      12
+#define DT_WHT       14
 // A directory's entries as opendir found them: removing one while reading
 // (rm -r) skips none of the rest. C4IX's directories have no . or ..
 typedef struct __c4ix_dir {
@@ -799,7 +862,7 @@ void tzset();
 typedef long clock_t;     // time.h's, as sys/times.h's
 #endif
 int clock();
-enum { CLOCKS_PER_SEC = 1000 };
+#define CLOCKS_PER_SEC 1000
 struct tm *gmtime_r(time_t *t, struct tm *out);
 struct tm *localtime_r(time_t *t, struct tm *out);
 int strftime(char *s, int max, char *fmt, struct tm *tm);
@@ -811,26 +874,37 @@ int nanosleep(struct timespec *req, struct timespec *rem);
 // one (docs/c4ix-tls.md), and time() with it; else the seconds since the
 // boot, as every other clock here is
 typedef int clockid_t;
-enum { CLOCK_REALTIME = 0, CLOCK_MONOTONIC = 1, CLOCK_PROCESS_CPUTIME_ID = 2, CLOCK_THREAD_CPUTIME_ID = 3,
-       CLOCK_MONOTONIC_RAW = 4, CLOCK_REALTIME_COARSE = 5, CLOCK_MONOTONIC_COARSE = 6, CLOCK_BOOTTIME = 7 };
+// (macros: glib asks #if defined (CLOCK_MONOTONIC))
+#define CLOCK_REALTIME           0
+#define CLOCK_MONOTONIC          1
+#define CLOCK_PROCESS_CPUTIME_ID 2
+#define CLOCK_THREAD_CPUTIME_ID  3
+#define CLOCK_MONOTONIC_RAW      4
+#define CLOCK_REALTIME_COARSE    5
+#define CLOCK_MONOTONIC_COARSE   6
+#define CLOCK_BOOTTIME           7
 int clock_gettime(clockid_t id, struct timespec *tp);
 int clock_settime(clockid_t id, struct timespec *tp);   // CLOCK_REALTIME: the date set
 int stime(time_t *t);
 int clock_getres(clockid_t id, struct timespec *res);
 // random bytes, the kernel's (sys/random.h; /dev/urandom has the same)
-enum { GRND_NONBLOCK = 1, GRND_RANDOM = 2, GRND_INSECURE = 4 };
+#define GRND_NONBLOCK 1
+#define GRND_RANDOM  2
+#define GRND_INSECURE 4
 ssize_t getrandom(void *buf, size_t len, unsigned flags);
 int getentropy(void *buf, size_t len);
 
 // ---- varargs, as libc4ix does them (c4ix_user.h) ----
 #ifndef va_start
 #define va_list int *
-#define va_arg(AP, TYPE)   (AP = AP + 1, *((TYPE *) (AP - 1)))
-#define va_start(AP, LAST) (AP = *(&LAST - 1), va_arg(AP, int))
-#define va_end(AP)         (AP = AP - 1, __c4ix_uva_adj(1 + va_arg(AP, int)))
+// a long long or a double on a 32-bit machine is two words of the list, the
+// high one first
+#define va_arg(AP, TYPE)   (*((TYPE *) (sizeof(TYPE) == 2 * sizeof(int) ? __c4ix_vawide(&(AP)) : (AP = AP + 1, AP - 1))))
+#define va_start(AP, LAST) (AP = *((int **)&LAST - 1), va_arg(AP, int))   // (LAST may be a double)
+#define va_end(AP)         ((void)0)   // its list goes with the call it was made for (libc4ix.c)
 #define va_copy(D, S)      (D = S)
 int *__c4cc_make_va(int count);
-void __c4ix_uva_adj(int n);
+int *__c4ix_vawide(int **ap);
 #endif
 
 #define assert(e) ((e) ? 0 : __assert_fail(#e, "", 0))

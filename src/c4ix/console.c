@@ -454,11 +454,15 @@ void con_booted() { con_booting = 0; klog_boot = 0; }
 // waiting there has no job in front of it to stop. SYS_TTY's TTY_CONRAW
 // says whether the host gave the raw keys at all -- where it did not, the
 // shell reads the host's lines as before.
+//
+// Raw keys with no interrupt: ESC _ T k ESC \ (libc's tcsetattr, ISIG off as
+// well as ICANON: vi, and nano, whose Ctrl-C cancels a question). Its
+// Ctrl-C is a key too, whether the program is waiting for one or not.
 enum { CON_RUN = 256 };
 static char con_run[CON_RUN + 1];
 static int  con_nrun;
 static int  con_rawown;         // the task that asked for it
-static int  con_keyc;           // ... with ESC _ T e: its Ctrl-C is a key
+static int  con_keyc;           // ... with ESC _ T e: its Ctrl-C is a key (1); with k, always (2)
 static int  con_tst, con_tmode; // how much of ESC _ T mode ESC \ has come
 
 static void con_flush() {
@@ -483,11 +487,12 @@ static void con_raw(int on) {
 
 void con_task_gone(int id) { if (con_rawfd && id == con_rawown) con_raw(0); }
 
-// The console's Ctrl-C, while task ID waits at it with ESC _ T e's keys:
-// a 3 after what is read and not yet taken, which con_poll then has for
-// the reader. 1 if so; 0 and it is the interrupt it always was.
-int con_intr_key(int id) {
+// The console's Ctrl-C, while task ID waits at it (READING) with ESC _ T e's
+// keys, or has k's: a 3 after what is read and not yet taken, which con_poll
+// then has for the reader. 1 if so; 0 and it is the interrupt it always was.
+int con_intr_key(int id, int reading) {
     if (!con_keyc || !con_rawfd || id != con_rawown) return 0;
+    if (con_keyc == 1 && !reading) return 0;
     if (con_pos >= con_len) { con_pos = 0; con_len = 0; }
     if (con_len < CON_BUF) { con_buf[con_len] = 3; ++con_len; }
     return 1;
@@ -515,10 +520,10 @@ static void con_tbyte(int c) {
     if (con_tst == 4 && c == 27) { con_tst = 5; return; }
     if (con_tst == 5 && c == '\\') {
         con_tst = 0;
-        if (con_tmode == 'r' || con_tmode == 'n' || con_tmode == 'e') {
+        if (con_tmode == 'r' || con_tmode == 'n' || con_tmode == 'e' || con_tmode == 'k') {
             con_raw(1);
             ld_set(&con_ld, con_tmode == 'n' && con_rawfd);
-            con_keyc = con_tmode == 'e' && con_rawfd;
+            con_keyc = !con_rawfd ? 0 : con_tmode == 'e' ? 1 : con_tmode == 'k' ? 2 : 0;
         }
         if (con_tmode == 'c') con_raw(0);
         return;
@@ -1054,7 +1059,8 @@ static void tty_mode(struct tty *p, int mode) {
     int l;
     l = p->tw[TW_LFLAG];
     if (mode == 'r') l = l & ~(T_ICANON | T_ECHO);
-    else if (mode == 'c') l = l | T_ICANON | T_ECHO;
+    else if (mode == 'k') l = l & ~(T_ICANON | T_ECHO | T_ISIG);
+    else if (mode == 'c') l = l | T_ICANON | T_ECHO | T_ISIG;
     else if (mode == 'n') l = (l | T_ICANON) & ~T_ECHO;
     else return;
     tty_setlflag(p, l);

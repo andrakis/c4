@@ -13,14 +13,16 @@
 // while it does the window shows the last frame it presented and sends
 // the mouse and keys down its stdin instead of editing a line. The
 // window becomes a terminal again when the program says so, when Ctrl-C
-// stops it, or when the shell's prompt comes back.
+// stops it, or when the shell's prompt comes back (and not one that a
+// program under it writes: mc's shell's).
 //
 // Or a program may take the keys and leave the text, as from a tty in
 // raw mode: after ESC _ T r ESC \ each key goes down its stdin as it is
 // typed, unechoed -- the arrows, PgUp, PgDn, Home, End and the function
 // keys as a VT100 sends them, Enter as CR -- until ESC _ T c ESC \, Ctrl-C
 // (which stays an interrupt) or the prompt coming back. top does this;
-// on the console the kernel does the same (console.c).
+// on the console the kernel does the same (console.c). After ESC _ T k
+// ESC \ Ctrl-C is such a key too: termios without ISIG, nano's and vi's.
 //
 // Or it may have lines typed unseen, as with a tty's ECHO off: after
 // ESC _ T n ESC \ (libc's tcsetattr; Busybox's passwd asking for a
@@ -92,7 +94,7 @@ struct term {
     struct tgrid *g;              // the text
     char pending[128];            // a command to type at the first prompt
     int gfx, buttons;             // a canvas now; mouse buttons held on it
-    int raw;                      // keys go to the program as typed (ESC _ T r)
+    int raw;                      // keys go to the program as typed (ESC _ T r: 1), Ctrl-C too (k: 2)
     int noecho, npw;              // a line typed unseen (ESC _ T n); its length so far
     char pw[TG_LINE + 2];         // ... and the line
     int fpend;                    // a frame with a framebuffer presented, not yet drawn
@@ -265,10 +267,10 @@ static void apc(char *ctx, char *abuf, int alen) {
     int i, n, v, neg, op, len, *g, k, nums[8];
     char *s;
     t = (struct term *)ctx;
-    // T: raw keys (r), lines (c), or lines typed unseen (n)
+    // T: raw keys (r; k, Ctrl-C with them), lines (c), or lines typed unseen (n)
     if (alen == 2 && abuf[0] == 'T') {
-        if (abuf[1] == 'r' || abuf[1] == 'c' || abuf[1] == 'n') {
-            t->raw = abuf[1] == 'r';
+        if (abuf[1] == 'r' || abuf[1] == 'k' || abuf[1] == 'c' || abuf[1] == 'n') {
+            t->raw = abuf[1] == 'r' ? 1 : abuf[1] == 'k' ? 2 : 0;
             t->noecho = abuf[1] == 'n';
             t->npw = 0;
         }
@@ -567,6 +569,19 @@ void term_close(struct win *w) {
     t->ended = 1;
 }
 
+// Is the shell waiting for a program it ran? Then a prompt is that program's:
+// the shell mc keeps under its panels, or one at the far end of an ssh
+static int shell_waits(int pid) {
+    int ti[TASKINFO_WORDS];
+    int i;
+    i = 0;
+    while (utaskinfo(i, ti)) {
+        if (ti[0] == pid) return ti[2] == TS_WAITING;
+        ++i;
+    }
+    return 0;
+}
+
 // Output waiting in the pipe; never blocks.
 void term_tick(struct win *w) {
     struct term *t;
@@ -586,7 +601,7 @@ void term_tick(struct win *w) {
         got = got + n;
         tg_feed(t->g, iobuf, n);
         // the shell's prompt ends "$ " (c4ix-sh -p) and is the last thing it writes
-        prompt = !t->bare && n >= 2 && iobuf[n - 2] == '$' && iobuf[n - 1] == ' ';
+        prompt = !t->bare && n >= 2 && iobuf[n - 2] == '$' && iobuf[n - 1] == ' ' && !shell_waits(t->pid);
         // The shell's prompt is back: whatever made this a canvas, or took
         // the keys, has ended. What was sent to it and not read -- a frame
         // ack, a key let go -- goes with it, as on a Ctrl-C: the shell
@@ -712,7 +727,8 @@ static char *raw_tail(int code, int app) {
 
 // ... and the key itself down the program's stdin: a character as it is,
 // Enter as CR and Backspace as DEL, Ctrl with a letter as its control
-// code, Alt with ESC in front
+// code, and with [ \ ] ^ _ as theirs (and as an xterm has them, / as _'s
+// and 6 as ^'s), Alt with ESC in front
 static void raw_key(struct term *t, int code, int ch, int mods) {
     char b[8];
     char *s;
@@ -729,6 +745,9 @@ static void raw_key(struct term *t, int code, int ch, int mods) {
     if (c == 10) c = 13;
     if (c == 8) c = 127;
     if ((mods & M_CTRL) && code >= 'A' && code <= 'Z') c = code - 64;
+    else if ((mods & M_CTRL) && c >= '[' && c <= '_') c = c - 64;
+    else if ((mods & M_CTRL) && c == '/') c = 31;
+    else if ((mods & M_CTRL) && c == '6') c = 30;
     if (c <= 0 || c > 255) return;
     if (mods & M_ALT) { b[n] = 27; ++n; }
     b[n] = c; ++n;
@@ -754,7 +773,7 @@ void term_key(struct win *w, int code, int ch, int mods) {
     tg_unselect(t->g);
     // a program's own window: Ctrl-C ends the program, and with it the window
     if (t->bare && (mods & M_CTRL) && (ch == 'c' || ch == 'C' || code == 'C')) { ukill(t->pid, SIGINT); return; }
-    if ((mods & M_CTRL) && (ch == 'c' || ch == 'C' || code == 'C')) {
+    if ((mods & M_CTRL) && (ch == 'c' || ch == 'C' || code == 'C') && !(t->raw == 2 && !t->gfx)) {
         // What the program wrote before the interrupt shows first, as a
         // tty's output queue would have it: drawn after the ^C, the last
         // frame of a full-screen program (top) would clear it away.

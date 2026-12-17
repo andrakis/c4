@@ -14,5 +14,8 @@ typedef struct { unsigned int fds_bits[2]; } fd_set;     // 32 descriptors a wor
 #define FD_ISSET(fd, s) (((s)->fds_bits[(fd) >> 5] >> ((fd) & 31)) & 1)
 
 int select(int n, fd_set *rd, fd_set *wr, fd_set *ex, struct timeval *tv);
+// ... with MASK (signal.h's sigset_t) the signals blocked meanwhile; TS 0: no limit (posix.c)
+struct __c4ix_sigset;
+int pselect(int n, fd_set *rd, fd_set *wr, fd_set *ex, struct timespec *ts, struct __c4ix_sigset *mask);
 
 #endif

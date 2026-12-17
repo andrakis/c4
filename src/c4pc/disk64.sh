@@ -65,6 +65,9 @@ $LC -fpic -c -I src/c4ix/include src/c4ix/lib/libc4ix.c $T/libc_u.c4o > /dev/nul
 $LINK -r $T/libc_string.c4o $T/libc_stdlib.c4o $T/libc_stdio.c4o $T/libc_unix.c4o \
     $T/libc_fp.c4o $T/libc_math.c4o $T/libc_net.c4o $T/libc_netdb.c4o $T/libc_posix.c4o \
     $T/libc_wchar.c4o $T/libc_regcomp.c4o $T/libc_regexec.c4o $T/libc_tremem.c4o $T/libc_fnmatch.c4o $T/libc_crypt.c4o $T/libc_users.c4o $T/libc_musl.c4o $T/libc_opcodes.c4o $T/libc_u.c4o -o $T/lib/libc.c4s > /dev/null
+# libiconv, static, for what converts text (as build-images.sh's)
+$LC -conforming -fno-builtin -c -I src/c4ix/libc/include -I src/c4ix/libc src/c4ix/libc/iconv.c $T/iconv.c4o > /dev/null
+$LINK -r $T/iconv.c4o -o $T/lib/libiconv.c4l > /dev/null
 for m in libc4ix libarc libgui libc; do cp $T/lib/$m.c4s "$OUT/c4ix-$m.c4s"; done
 
 # ---- the programs (build-images.sh's C4IX_USER and C4IX_ARC_USER) ----
@@ -126,7 +129,7 @@ BR_LINK=fetch JOBS=$JOBS G=$G tools/br-build.sh 64 $T/lib/libc.c4s "$OUT" .c4pc/
 
 # ---- the ports (ports/README.md): each one checked out compiles and links
 # its programs here, at 64 bits (ports/NAME/c4-images.sh c4ix64) ----
-PORTS=$(for p in ports/*/c4-images.sh; do if [ -f "$p" ]; then dirname "$p"; fi; done)
+PORTS=$(sh tools/ports.sh)
 for p in $PORTS; do . $p/c4-images.sh c4ix64; done
 
 # ---- the toolchain: cc and b4ke (above) run c4sc and c4rlink ----
@@ -151,7 +154,7 @@ cp c4ke.c4r "$OUT/c4ke.c4r"
 say "the manifest (c4ix.vfs.txt)"
 sed -e 's/^BIN_ALL = .*/BIN_ALL = '"$(echo $C4IX_USER $C4IX_ARC_USER desktop c4m busybox busybox-mmu dropbearmulti sftp-server fetch | tr -s ' ')"'/' \
     -e 's/^TOOLS = .*/TOOLS = c4cc c4rlink c4rdump cpp c4sc/' \
-    -e '/c4ix-libctest\.c4r\|c4ix-pictest\.c4r\|c4ix-unixtest\.c4r\|c4ix-forktest\.c4r\|c4ix-regextest\.c4r\|c4ix-nettest\.c4r\|c4ix-pthreadtest\.c4r\|c4ix-randtest\.c4r\|c4ix-ptytest\.c4r\|c4ix-credtest\.c4r\|c4ix-getpasstest\.c4r/d' \
+    -e '/c4ix-libctest\.c4r\|c4ix-pictest\.c4r\|c4ix-unixtest\.c4r\|c4ix-forktest\.c4r\|c4ix-regextest\.c4r\|c4ix-iconvtest\.c4r\|c4ix-nettest\.c4r\|c4ix-pthreadtest\.c4r\|c4ix-randtest\.c4r\|c4ix-ptytest\.c4r\|c4ix-credtest\.c4r\|c4ix-getpasstest\.c4r/d' \
     src/c4bb/fs/c4ix.vfs.txt > $T/c4ix.vfs.in
 C4IX_WORD=64 python3 -I src/c4bb/tests/vfs-games.py $T/c4ix.vfs.in "$OUT/c4ix.vfs.txt" \
     $(for p in $PORTS; do if ls "$OUT"/c4ix-$(basename $p)*.c4r > /dev/null 2>&1; then echo $p; fi; done)
@@ -204,5 +207,6 @@ python3 -I src/c4bb/tests/host-dirs.py "$OUT" $HOSTDIRS > /dev/null
 (cd "$OUT" && find . -type f -not -name c4ix.sizes -printf '%s %P\n' | sort -k2) > $T/sizes
 awk -v pfx="$HOSTDIRS" 'BEGIN { n = split(pfx, p, " ") }
     { name = substr($0, index($0, " ") + 1)
-      for (i = 1; i <= n; i++) if (index(name, p[i]) == 1 && name != p[i] ".c4ix-dir") next; print }' $T/sizes > "$OUT/c4ix.sizes"
+      for (i = 1; i <= n; i++) if (name == p[i] ".c4ix-dir") { print; next }   # one PREFIX in another too: ports/nano/syntax/
+      for (i = 1; i <= n; i++) if (index(name, p[i]) == 1) next; print }' $T/sizes > "$OUT/c4ix.sizes"
 say "done: $(ls "$OUT" | wc -l) files, $(du -sk "$OUT" | cut -f1) KB in $OUT"

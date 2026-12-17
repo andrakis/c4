@@ -70,7 +70,7 @@ static void com1_put(int c) {
 /* the text screen, kept here (pcv: vterm.h) and shown on the VGA's while
  * it is in text mode; on a framebuffer, screen.c draws it (screen_console) */
 #include "vterm.h"
-static vterm pcv = { .attr = 0x0700, .sattr = 0x0700, .mirror = (volatile uint16_t *)0xB8000 };
+static vterm pcv = { .attr = 0x0700, .sattr = { 0x0700, 0x0700 }, .mirror = (volatile uint16_t *)0xB8000 };
 /* what it says back (ESC [ 6 n): typed, to VM 0's program */
 static void pcv_reply(void *ctx, const char *s, int n) { while (n-- > 0) kbd_push((machine *)ctx, (u8)*s++); }
 static void vga_cursor(void) {
@@ -552,7 +552,9 @@ static void kbd_irq(void) {
     if (!c) return;
     if (k_caps && c >= 'a' && c <= 'z') c -= 32;
     else if (k_caps && c >= 'A' && c <= 'Z' && k_shift) c += 32;
-    if (k_ctrl && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))) c &= 0x1f;
+    if (k_ctrl && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= '_'))) c &= 0x1f;   /* [ \ ] ^ _ with the letters */
+    else if (k_ctrl && c == '/') c = 0x1f;   /* as an xterm: / is _'s, 6 is ^'s */
+    else if (k_ctrl && c == '6') c = 0x1e;
     if (k_alt) inq_push(27);              /* Alt: an ESC first, as an xterm's meta key does */
     inq_push(c);
     return;

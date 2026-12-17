@@ -131,9 +131,11 @@ static void vt_dump(const char *path) {
   if (!f) { fprintf(stderr, "c4pc-host: cannot write %s\n", path); return; }
   for (int r = 0; r < VT_ROWS; r++) {
     int end = VT_COLS;
-    while (end > 0 && (hvt->cells[r * VT_COLS + end - 1] & 0xff) == ' ') end--;
+#define VT_BLANK(x) (((x) & 0xff) == ' ' || ((x) & 0xff) == VT_UL)
+    while (end > 0 && VT_BLANK(hvt->cells[r * VT_COLS + end - 1])) end--;
     for (int c = 0; c < end; c++) {
       u8 ch = (u8)hvt->cells[r * VT_COLS + c];
+      if (ch == VT_UL) ch = ' ';
       const char *u = 0;
       for (size_t k = 0; k < sizeof g / sizeof g[0]; k++) if (g[k].c == ch) u = g[k].u;
       if (u) fputs(u, f); else if (ch >= 32 && ch < 127) fputc(ch, f); else vt_cp437_put(ch, f);
@@ -142,6 +144,14 @@ static void vt_dump(const char *path) {
   }
   fprintf(f, "-- cursor %d,%d\n", hvt->y + 1, hvt->x + 1);
   fprintf(f, "-- modes appcur=%d hidden=%d alt=%d autowrap=%d\n", hvt->appcur, hvt->hide, hvt->alt, !hvt->nowrap);
+  /* blanks underlined: the row, the first and last column, the colour (SGR's 30s) */
+  static const char ansi[9] = "04261537";
+  for (int i = 0; i < VT_CELLS; i++) if ((hvt->cells[i] & 0xff) == VT_UL) {
+    int j = i;
+    while ((j + 1) % VT_COLS && hvt->cells[j + 1] == hvt->cells[i]) j++;
+    fprintf(f, "-- underlined %d,%d-%d 3%c\n", i / VT_COLS + 1, i % VT_COLS + 1, j % VT_COLS + 1, ansi[(hvt->cells[i] >> 8) & 7]);
+    i = j;
+  }
   fputs("-- said ", f);
   for (int k = 0; k < vt_saidn; k++) if (vt_said[k] == 27) fputs("\\e", f); else fputc(vt_said[k], f);
   fputc('\n', f);

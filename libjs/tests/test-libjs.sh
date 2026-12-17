@@ -569,6 +569,14 @@ else bad "threadtest: threads, a mutex, a condition, printf from four at once, g
      echo "$out" | grep -a '^threadtest:' | diff - src/c4ix/tests/threadtest.txt | head -10
      echo "  storm lines whole: $(echo "$out" | grep -ac -E '^storm [0-3] [0-9]+ abcdefghij$') of 200"; fi
 
+# libiconv, popen, aligned blocks, mkdtemp and the signals' names (E6 of the
+# editors' plan): iconvtest.txt is what glibc writes too
+out=$(printf 'iconvtest\nexit\n' | timeout 300 $LIBJS -m 64 -c 2000000000 -d $IMAGES/disk $IMAGES/c4ix32.c4r 2>/dev/null)
+if echo "$out" | sed -n '/UTF-8>ISO-8859-1 /,/iconvtest: done/p' | sed '1s/^.*UTF-8>ISO/UTF-8>ISO/' | cmp -s - src/c4ix/libc/tests/iconvtest.txt; then
+    ok "iconvtest: iconv between the encodings and code pages, popen, posix_memalign, mkdtemp"
+else bad "iconvtest: iconv between the encodings and code pages, popen, posix_memalign, mkdtemp"
+     echo "$out" | sed -n '/UTF-8>ISO-8859-1 /,/iconvtest: done/p' | diff - src/c4ix/libc/tests/iconvtest.txt | head -10; fi
+
 # pthreads in libc: pthread.h's names, errno each thread's own, a FILE from
 # four threads at once (pthreadtest.txt), and the 200 lines four print at
 # once through printf, every one whole

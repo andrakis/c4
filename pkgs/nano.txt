@@ -1,0 +1,13 @@
+from: ports/nano
+package: nano
+arch: ix32 ix64
+files: *
+version: 9.3
+group: tools
+depends: ncurses
+summary: GNU nano, a small and friendly text editor
+description: GNU nano as /bin/nano, and /bin/rnano, the same program
+ restricted to the file it is given; its syntax colouring, /usr/share/nano,
+ and its settings, /etc/nanorc.
+licence: GPL-3.0-or-later
+publish: yes

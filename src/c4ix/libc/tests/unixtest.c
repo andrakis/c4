@@ -657,6 +657,22 @@ static void test_exe() {
     printf("vfork: exec of /proc/self/exe exited %d\n", WEXITSTATUS(st));
 }
 
+// the exec calls that take a list: each child is this program, as "sleep 0"
+// (it exits 3) or as "child" (which says its environment)
+static void test_execl() {
+    int pid, st, a, b;
+    fflush(stdout);
+    if (!(pid = vfork())) { execl(self, "unixtest", "sleep", "0", (char *)0); _exit(127); }
+    waitpid(pid, &st, 0);
+    a = WEXITSTATUS(st);
+    if (!(pid = vfork())) { execlp("unixtest", "unixtest", "sleep", "0", (char *)0); _exit(127); }
+    waitpid(pid, &st, 0);
+    b = WEXITSTATUS(st);
+    if (!(pid = vfork())) { execle(self, "unixtest", "child", "via-execle", (char *)0, env_hello); _exit(127); }
+    waitpid(pid, &st, 0);
+    printf("execl: exited %d, execlp along PATH %d, execle %d\n", a, b, WEXITSTATUS(st));
+}
+
 // is descriptor FD open?
 int fcheck(int fd) {
     struct stat st;
@@ -733,6 +749,70 @@ static int lockprobe(char *path) {
     return 0;
 }
 
+// va_arg of a long long, two words of the list on a 32-bit machine, with
+// others before and after it, and through a va_list's address
+static long long va_next(va_list *ap) { return va_arg(*ap, long long); }
+static void va_wide(char *what, ...) {
+    va_list ap;
+    int i;
+    long long a, b;
+    char *s;
+    va_start(ap, what);
+    i = va_arg(ap, int);
+    a = va_arg(ap, long long);
+    s = va_arg(ap, char *);
+    b = va_next(&ap);
+    printf("%s: %d %lld %s %lld", what, i, a, s, b);
+    i = va_arg(ap, int);
+    printf(" %d\n", i);
+    va_end(ap);
+}
+
+// a list read by a function that ends its own copy, with the caller's list
+// and its caller's in use; and va_end of no list
+static int va_sum(int n, ...) {
+    va_list ap;
+    int i, s;
+    va_start(ap, n);
+    s = 0;
+    for (i = 0; i < n; i++) s += va_arg(ap, int);
+    va_end(ap);
+    return s;
+}
+static void va_nest(char *what, ...) {
+    va_list ap, own;
+    int i, v;
+    va_start(ap, what);
+    printf("%s:", what);
+    while ((v = va_arg(ap, int))) {
+        va_copy(own, ap);
+        i = va_arg(own, int);
+        va_end(own);
+        printf(" %d(%d,%d)", v, i, va_sum(5, 1000, 2000, 3000, 4000, 5000));
+    }
+    va_end(ap);
+    own = 0;
+    va_end(own);
+    printf("\n");
+}
+
+// a list of many, read by a function with next to nothing on the stack: its
+// own calls' lists are made from above where the arguments were gathered. The
+// call in the loop is of sixteen so that it is made from below what the calls
+// before this one have left: it can then only drop, and write over, this list
+static void va_sixteen(int n, ...) { }
+static void va_many(char *what, ...) {
+    va_list ap;
+    va_start(ap, what);
+    while (what) {
+        printf(" %s", what);
+        va_sixteen(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16);
+        what = va_arg(ap, char *);
+    }
+    va_end(ap);
+    printf("\n");
+}
+
 int main(int argc, char **argv) {
     int ok;
     if (argc >= 3 && !strcmp(argv[1], "lockprobe")) return lockprobe(argv[2]);
@@ -763,8 +843,13 @@ int main(int argc, char **argv) {
     test_signals();
     test_devnull();
     test_exe();
+    test_execl();
     test_pollerr();
     test_poll_eintr();
+    va_wide("va_arg", 1, 131LL, "then", -5000000000LL, 7);
+    va_nest("va_end", 1, 2, 3, 4, 5, 6, 0, 0);
+    va_many("many:", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t",
+            "u", "v", "w", "x", "y", "z", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", (char *)0);
     // exec that fails in a task that is no vfork child changes nothing
     ok = execve("/bin/no-such-program", argv, 0);
     printf("execve: missing %d %s, still here\n", ok, errno == ENOENT ? "ENOENT" : "?");

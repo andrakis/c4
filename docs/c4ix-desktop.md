@@ -2151,3 +2151,9 @@ listed only Games' lines.
 - [x] A row runs its command in a new Terminal, as a game's does: Text
       Editor (vi) is a Terminal running `vi`, and its shell when vi ends.
 - [x] test-neatvi (ports/neatvi/c4/tests) starts vi from that row.
+- [x] nano (E5, ports/nano) has the row after it, Text Editor (nano), and
+      test-nano starts it from there.
+- [x] Midnight Commander (E7, ports/mc) is File Manager (mc) there, with its
+      mouse; test-mc starts it from there. A prompt written by a program under
+      the Terminal's shell (mc's own shell's) no longer ends that program's
+      hold on the keys.

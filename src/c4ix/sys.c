@@ -1287,24 +1287,33 @@ static int sys_display(struct task *t, int op, int flags) {
 // a user address, which names one word on the machine (one user window,
 // docs/c4ix-mmu.md 13). The test and the wait are one, under the lock,
 // so a wake between a thread's look and its wait is not lost: the word
-// has changed, and the wait returns at once.
+// has changed, and the wait returns at once. 3 + MS * 16 ADDR VAL is 1 for
+// at most MS milliseconds, asleep on the clock with EV_FUTEX in ev_wait,
+// which tells it from any other sleep when a wake looks for it: 0 however it
+// ended, and the caller looks at its word and its clock.
 static int sys_futex(struct task *t, int op, int addr, int val) {
     struct task *w;
     int n;
-    if (op == 1) {
+    if (op == 1 || (op & 15) == 3) {
         if (*(int *)addr != val || !sched_in_trap()) return 1;
+        if (op != 1 && op >> 4 <= 0) return 0;
         t->fx_addr = addr;
         t->wait_for = FX_WAIT;
         t->wait_posix = 0;
-        task_state(t, TS_WAITING);
+        if (op == 1) { task_state(t, TS_WAITING); return 0; }
+        t->ev_wait = EV_FUTEX;
+        t->ck_wake = __time() + (op >> 4);
+        task_state(t, TS_SLEEPING);
         return 0;
     }
     if (op != 2) return -1;
     n = 0;
     w = task_head;
     while (w && (val < 1 || n < val)) {
-        if (w->state == TS_WAITING && w->wait_for == FX_WAIT && w->fx_addr == addr) {
+        if ((w->state == TS_WAITING || (w->state == TS_SLEEPING && w->ev_wait == EV_FUTEX))
+            && w->wait_for == FX_WAIT && w->fx_addr == addr) {
             w->wait_for = 0;
+            w->ev_wait = 0;
             w->sv_a = 0;
             task_state(w, TS_READY);
             sched_wake = 1;
@@ -1721,7 +1730,7 @@ static int sys_args_ok(int num, int *args) {
     // a read or write's first step only: each step is checked as it comes
     // (sys_steps), and one served whole has the rest checked there. Checked
     // whole at each step, a read of 53 MB walked its 13,000 pages 416 times
-    case SYS_FUTEX:    return args[0] != 1 || uaccess(args[1], sizeof(int), 0);
+    case SYS_FUTEX:    return args[0] == 2 || uaccess(args[1], sizeof(int), 0);
     case SYS_WRITE:    return uaccess(args[1], args[2] > SYS_STEP ? SYS_STEP : args[2], 0);
     case SYS_READ:     return uaccess(args[1], args[2] > SYS_STEP ? SYS_STEP : args[2], 1);
     case SYS_OPEN:     return ustrlen((char *)args[0]) >= 0;

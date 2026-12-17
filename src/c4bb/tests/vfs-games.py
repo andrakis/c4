@@ -18,8 +18,9 @@
 # path. Its block goes where #@ports is, in /bin, and its #@app lines join
 # the games'; it has no directory or names under /usr/games. A line
 # "#@in DIR" in its block starts lines that go elsewhere: where the manifest
-# has "#@ports-in DIR" (ncurses's terminfo: #@in /usr/share). A DIR the
-# manifest has no mark for stops the build.
+# has "#@ports-in DIR" (ncurses's terminfo: #@in /usr/share), or, for /etc,
+# which #@desktop-apps makes, there (nano's nanorc). A DIR the manifest has no
+# mark for stops the build.
 #
 # And what the installer offers (plan-installer.md 2.4): c4ix-components.txt
 # beside OUT, /usr/share/install/components.txt, from
@@ -133,6 +134,12 @@ for line in open(src).read().split('\n'):
         lines.append(f'{pad}\t\t\tlocal/:')
         if apps:
             lines.append(f'{pad}\tdesktop.apps: c4ix-desktop.apps')
+        # ... and a port's settings (#@in /etc): nano's nanorc
+        placed.add('/etc')
+        for g in ports:
+            for l in sections(g).get('/etc', []):
+                if l and not l.startswith('#'):
+                    lines.append(f'{pad}\t{l}')
     else:
         lines.append(line)
 for g in ports:

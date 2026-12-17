@@ -14,7 +14,7 @@ L4
 
 
 b  c   ghij
-
+     .
          X         Y
 main+back
 ┌─┬─┐ box
@@ -25,4 +25,6 @@ main+back
 d end                                                                          Q
 -- cursor 1,40
 -- modes appcur=1 hidden=1 alt=0 autowrap=1
+-- underlined 17,1-3 31
+-- underlined 17,4-4 33
 -- said \e[25;80R

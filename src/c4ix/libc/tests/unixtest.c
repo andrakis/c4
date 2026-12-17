@@ -749,6 +749,53 @@ static int lockprobe(char *path) {
     return 0;
 }
 
+// va_arg of a long long, two words of the list on a 32-bit machine, with
+// others before and after it, and through a va_list's address
+static long long va_next(va_list *ap) { return va_arg(*ap, long long); }
+static void va_wide(char *what, ...) {
+    va_list ap;
+    int i;
+    long long a, b;
+    char *s;
+    va_start(ap, what);
+    i = va_arg(ap, int);
+    a = va_arg(ap, long long);
+    s = va_arg(ap, char *);
+    b = va_next(&ap);
+    printf("%s: %d %lld %s %lld", what, i, a, s, b);
+    i = va_arg(ap, int);
+    printf(" %d\n", i);
+    va_end(ap);
+}
+
+// a list read by a function that ends its own copy, with the caller's list
+// and its caller's in use; and va_end of no list
+static int va_sum(int n, ...) {
+    va_list ap;
+    int i, s;
+    va_start(ap, n);
+    s = 0;
+    for (i = 0; i < n; i++) s += va_arg(ap, int);
+    va_end(ap);
+    return s;
+}
+static void va_nest(char *what, ...) {
+    va_list ap, own;
+    int i, v;
+    va_start(ap, what);
+    printf("%s:", what);
+    while ((v = va_arg(ap, int))) {
+        va_copy(own, ap);
+        i = va_arg(own, int);
+        va_end(own);
+        printf(" %d(%d,%d)", v, i, va_sum(5, 1000, 2000, 3000, 4000, 5000));
+    }
+    va_end(ap);
+    own = 0;
+    va_end(own);
+    printf("\n");
+}
+
 int main(int argc, char **argv) {
     int ok;
     if (argc >= 3 && !strcmp(argv[1], "lockprobe")) return lockprobe(argv[2]);
@@ -782,6 +829,8 @@ int main(int argc, char **argv) {
     test_execl();
     test_pollerr();
     test_poll_eintr();
+    va_wide("va_arg", 1, 131LL, "then", -5000000000LL, 7);
+    va_nest("va_end", 1, 2, 3, 4, 5, 6, 0, 0);
     // exec that fails in a task that is no vfork child changes nothing
     ok = execve("/bin/no-such-program", argv, 0);
     printf("execve: missing %d %s, still here\n", ok, errno == ENOENT ? "ENOENT" : "?");

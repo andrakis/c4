@@ -826,12 +826,13 @@ int getentropy(void *buf, size_t len);
 // ---- varargs, as libc4ix does them (c4ix_user.h) ----
 #ifndef va_start
 #define va_list int *
-#define va_arg(AP, TYPE)   (AP = AP + 1, *((TYPE *) (AP - 1)))
+// a long long on a 32-bit machine is two words of the list, the high one first
+#define va_arg(AP, TYPE)   (*((TYPE *) (sizeof(TYPE) == 2 * sizeof(int) ? __c4ix_vawide(&(AP)) : (AP = AP + 1, AP - 1))))
 #define va_start(AP, LAST) (AP = *(&LAST - 1), va_arg(AP, int))
-#define va_end(AP)         (AP = AP - 1, __c4ix_uva_adj(1 + va_arg(AP, int)))
+#define va_end(AP)         ((void)0)   // its list goes with the call it was made for (libc4ix.c)
 #define va_copy(D, S)      (D = S)
 int *__c4cc_make_va(int count);
-void __c4ix_uva_adj(int n);
+int *__c4ix_vawide(int **ap);
 #endif
 
 #define assert(e) ((e) ? 0 : __assert_fail(#e, "", 0))

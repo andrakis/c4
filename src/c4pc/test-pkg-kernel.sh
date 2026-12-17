@@ -28,8 +28,9 @@ fail=0
 ok () { echo "  ok    $*"; }
 bad () { echo "  FAIL  $*"; fail=1; }
 PATH=$PATH:/sbin
-if [ ! -x "$Q" ] || [ ! -w /dev/kvm ]; then echo "  skip  no qemu-system-x86_64 with KVM"; echo "test-pkg-kernel: OK"; exit 0; fi
-command -v debugfs > /dev/null || { echo "test-pkg-kernel: skipped, no debugfs"; exit 0; }
+. src/c4pc/skip.sh
+if [ ! -x "$Q" ] || [ ! -w /dev/kvm ]; then skip_all "a new kernel by pkg (no qemu-system-x86_64 with KVM)"; fi
+command -v debugfs > /dev/null || skip_all "a new kernel by pkg (no debugfs)"
 boot () {   # NAME HOW (cd, disk) STEPS...
   local n=$1 how=$2; shift 2
   local k=(-drive file=$D,format=raw,if=ide,index=0 -drive file=$R,format=raw,if=ide,index=1)

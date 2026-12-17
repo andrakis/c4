@@ -320,14 +320,17 @@ function treeMb(pid, p) {
 }
 
 // ---- running one make, timed ----------------------------------------
-// /usr/bin/time gives the CPU time of everything make waited for
+// the shell's `time` gives the CPU time of everything make waited for (GNU
+// time did until 2026-12-18, when a clean machine turned out to have none)
 function run(target, log, makeArgs) {
   const timing = log + '.time';
   const fd = openSync(log, 'w');
   // MSYS2's GNU time on Windows, found on the PATH: node is not an MSYS2
   // program, and has no /usr/bin
-  const child = spawn(WIN ? 'time' : '/usr/bin/time', ['-f', '%e %U %S', '-o', timing, 'make', ...makeArgs, target],
-    { stdio: ['ignore', fd, fd] });
+  const child = WIN
+    ? spawn('time', ['-f', '%e %U %S', '-o', timing, 'make', ...makeArgs, target], { stdio: ['ignore', fd, fd] })
+    : spawn('bash', ['-c', 'TIMEFORMAT="%R %U %S"; exec 3>&2; { time make "$@" 2>&3; } 2> "$0"', timing, ...makeArgs, target],
+      { stdio: ['ignore', fd, fd] });
   closeSync(fd);
   const job = { target, child, start: Date.now(), peak: 0, now: 0, timing };
   job.done = new Promise(res => child.on('exit', code => { job.code = code; res(job); }));

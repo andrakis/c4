@@ -3422,7 +3422,7 @@ test-c4mp: c4m c4mp c4mp.c4r c4mp-smp0.c4r c4mp-smp1.c4r c4mp-deadlock.c4r $(TES
 # flags, so that it can be held against libjs; c4pc.elf is a multiboot
 # kernel for QEMU, Bochs, GRUB, or the DOS loader (C4PC.COM, for DOSBox).
 C4PC_SRC  := src/c4pc
-C4PC_MODS := engine mmu smp par accel cxcrypt dev cdrom gui font heap fmt fpu drive util inflate snd opl net nat dhcp \
+C4PC_MODS := engine mmu smp par accel cxcrypt cxpub dev cdrom gui font heap fmt fpu drive util inflate snd opl net nat dhcp \
 	games/blood games/doom games/duke3d games/quake games/rott games/sbk games/sw games/tyrian games/wolf3d
 C4PC_HDRS := $(C4PC_SRC)/c4pc.h $(C4PC_SRC)/clib.h $(C4PC_SRC)/font.h $(C4PC_SRC)/accel.h $(C4PC_SRC)/snd.h
 # The display's faces (font.c), as tables mkfont.py makes from the system's
@@ -3602,7 +3602,7 @@ SFTP_SRCS := third_party/openssh/FILES $(shell find third_party/openssh -name "*
 # and the roots they trust
 CA_ROOTS := third_party/ca-certificates/ca-certificates.crt
 BR_SRCS := third_party/bearssl/FILES $(shell find third_party/bearssl/src third_party/bearssl/inc -name "*.[ch]") \
-	$(wildcard $(SRCS)/c4ix/tls/*.c) tools/br-build.sh
+	$(wildcard $(SRCS)/c4ix/tls/*.[ch]) $(SRCS)/c4ix/include/c4ix_accel.h tools/br-build.sh
 .c4pc/disk64.tar: c4ix.c4r c4sc.c4r c4cc cpp.c4r c4ke.c4r $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) $(C4PC_SRC)/disk64.sh $(C4PC_D64_SRCS) $(DB_SRCS) tools/db-build.sh \
                   $(SFTP_SRCS) tools/sftp-build.sh $(BR_SRCS) $(CA_ROOTS) $(wildcard ports/*/c4-images.sh ports/*/*.[ch]) \
                   third_party/busybox/FILES $(wildcard third_party/busybox/*/*.[ch] third_party/busybox/*/*/*.[ch])
@@ -3855,8 +3855,9 @@ PHONY += test-dropbear
 # HTTPS (docs/c4ix-tls.md, H1): /bin/fetch against web servers on this host,
 # their certificates under a test CA made for the run, on c4pc-host and
 # c4pc-host64w; what it must refuse, and BearSSL's quicker known answers
-# (TLS_KAT=all: every one libtls uses, hours at 32 bits). Needs openssl,
-# python3, nc and qemu-system-x86_64 (~/opt/pctools/env.sh on helios)
+# (TLS_KAT=all: every one libtls uses, hours at 32 bits); libtls's
+# accelerators against BearSSL's C (tlskat). Needs openssl, python3, node,
+# nc and qemu-system-x86_64 (~/opt/pctools/env.sh on helios)
 test-tls: c4pc-host c4pc-host64w .c4pc/disk64.tar $(C4PC_IMAGES_DEP) c4sc-host32 c4sc-host c4rlink32 c4rlink
 	IMAGES=$(C4PC_IMAGES) bash $(C4PC_SRC)/test-tls.sh
 PHONY += test-tls

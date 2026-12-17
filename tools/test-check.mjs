@@ -17,7 +17,7 @@ const plain = Array.from({ length: 20 }, (_, i) => `test-n${i}`);
 function check(what, { tests = {}, list = [], extra = '', tier = 'quick', args = [], env = {} }, code, ...says) {
   const dir = mkdtempSync(join(tmpdir(), 'c4check-'));
   mkdirSync(join(dir, 'tools'));
-  let mk = 'c4bb-images:\n\t@true\n.PHONY: c4bb-images\n' + plain.map(t => `${t}:\n\t@true\n`).join('') + extra;
+  let mk = 'all:\n\t@true\nc4bb-images:\n\t@true\n.PHONY: all c4bb-images\n' + plain.map(t => `${t}:\n\t@true\n`).join('') + extra;
   for (const [t, [pre, recipe]] of Object.entries(tests)) mk += `${t}: ${pre}\n` + recipe.split('\n').map(l => `\t@${l}\n`).join('');
   writeFileSync(join(dir, 'Makefile'), mk);
   writeFileSync(join(dir, 'tools/check.txt'), plain.map(t => `${t} hand   here to be counted`).join('\n') + '\n' + list.join('\n') + '\n');

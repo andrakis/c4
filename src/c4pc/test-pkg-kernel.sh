@@ -28,6 +28,9 @@ Q=${QEMU:-$(command -v qemu-system-x86_64 || echo ~/opt/pctools/bin/qemu-system-
 REPO=.c4pc/pkgs
 W=.c4pc/pkgkern
 rm -rf "${W:?}"; mkdir -p $W
+# no file of this test is over 1 GB (its disks): a mistake here must not fill
+# the machine it runs on
+ulimit -f 1100000
 fail=0
 ok () { echo "  ok    $*"; }
 bad () { echo "  FAIL  $*"; fail=1; }
@@ -55,6 +58,8 @@ boot () {   # NAME HOW (cd, disk) STEPS...
   [ "$(cat $W/$n.st)" = 0 ] || bad "$w: boot $n: a step's answer never came ($(tail -1 $W/$n-qser.out))"
 }
 sec () { awk -v a="==$2" -v b="==$3" '$0==a{on=1;next} $0==b{on=0} on' $W/$1.lf; }
+# the KB free in the ext2 IMG (debugfs's IMG?offset=N too)
+freekb () { debugfs -R stats "$1" 2> /dev/null | awk '/^Free blocks:/ {f = $3} /^Block size:/ {b = $3} END {if (f != "" && b) printf "%d\n", f * (b / 1024)}'; }
 disk () { debugfs -R "$1" "$D?offset=$off" 2> /dev/null; }
 END=("send:shutdown\\n" "sleep:12")
 for w in ${1:-32 64}; do
@@ -129,16 +134,26 @@ open(sys.argv[2], "wb").write(b)' $W/k1 $W/k0 || bad "$w: the older kernel"
   debugfs -R "dump /boot/grub/grub.cfg $P/new/grub.cfg" "$P/hd.img?offset=$off" 2> /dev/null
   python3 -I src/c4pc/pkgcheck.py cuts $D0 $P/rec $w $P/old $P/new > $W/cuts$w.txt && ok "$w: the power gone after any write: /boot has whole kernels and a whole menu ($(tail -1 $W/cuts$w.txt | sed 's/.*cuts: //; s/: OK//'))" ||
     { bad "$w: the power gone part way:"; head -8 $W/cuts$w.txt; tail -1 $W/cuts$w.txt; }
-  # a full disk: 3 MB left
-  cp --sparse=always $D0 $P/full.img
-  free=$(debugfs -R stats "$P/full.img?offset=$off" 2> /dev/null | awk '/^Free blocks/ {f = $3} /^Block size/ {b = $3} END {print int(f / 1048576 * b) - 3}')
-  head -c ${free}M /dev/zero | tr '\0' 'x' > $P/fill; debugfs -w -R "write $P/fill /root/fill" "$P/full.img?offset=$off" > /dev/null 2>&1; rm -f $P/fill
+  # a full disk: the filesystem made as small as it goes (resize2fs), then no
+  # more than 3 MB of it left free. Nothing big is written here for it (in
+  # 2026-12-17's first version a count that came out negative had head write
+  # until helios's own disk was full)
+  dd if=$D0 of=$P/part bs=1M skip=$((off / 1048576)) conv=sparse status=none
+  e2fsck -fy $P/part > $P/small.txt 2>&1; resize2fs -M $P/part >> $P/small.txt 2>&1
+  head -c $off $D0 > $P/full.img; cat $P/part >> $P/full.img; rm -f $P/part
+  left=$(freekb "$P/full.img?offset=$off")
+  case $left in ''|*[!0-9]*) bad "$w: the small disk's free room is not a number: '$left'"; left=0 ;; esac
+  if [ $left -gt 65536 ]; then bad "$w: the small disk has $left KB free still"
+  elif [ $left -gt 3072 ]; then
+    dd if=/dev/urandom of=$P/fill bs=1K count=$((left - 3072)) status=none; debugfs -w -R "write $P/fill /root/fill" "$P/full.img?offset=$off" > /dev/null 2>&1; rm -f $P/fill
+    left=$(freekb "$P/full.img?offset=$off")
+  fi
+  [ "${left:-9999}" -le 3072 ] || bad "$w: the small disk is not full: $left KB free"
   printf '%s\n' 'mount hd1 /tmp/r' 'df' 'echo ==U' 'pkg --repo /tmp/r/r2 upgrade' 'echo ==V' 'ls /boot' 'echo ==W' shutdown |
     timeout -k 10 300 $m --mmu -m 256 --disk $P/full.img --disk $R $W/k0 --root hd0p1 --no-top 2>&1 | tr -d '\r' > $W/g$w.lf
-  [ "${free:-0}" -gt 10 ] || bad "$w: the disk was not filled ($free)"
   same=1; for f in $(ls $P/old); do g=$f; [ $f = grub.cfg ] && g=grub/grub.cfg; debugfs -R "dump /boot/$g $P/now" "$P/full.img?offset=$off" 2> /dev/null; cmp -s $P/now $P/old/$f || same=0; done
   sec g$w U V | grep -q "kernel-$w: does not fit on the disk" && [ $same = 1 ] && ! sec g$w V W | grep -q "pkgnew\|\.old" && ! sec g$w U V | grep -qi restart &&
-    ok "$w: a full disk: said, and /boot is as it was" || bad "$w: a full disk (same $same): $(sec g$w U W | tail -8 | tr '\n' ' ')"
+    ok "$w: a full disk ($left KB free): said, and /boot is as it was" || bad "$w: a full disk (same $same): $(sec g$w U W | tail -8 | tr '\n' ' ')"
   rm -rf $P; truncate -s 0 $D0
   grep -aqiE "page fault|permission denied|cannot start" $W/[bcde]$w.lf && bad "$w: $(grep -aiE -m1 'page fault|permission denied|cannot start' $W/[bcde]$w.lf)"
   dd if=$D of=$W/p.img bs=1M skip=$((off / 1048576)) status=none conv=sparse; e2fsck -fn $W/p.img > $W/fsck$w.txt 2>&1 && ok "$w: e2fsck: the disk is clean" || bad "$w: e2fsck: $(tail -2 $W/fsck$w.txt | head -1)"

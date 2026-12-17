@@ -153,6 +153,7 @@ read from their start, as `/proc/meminfo` is (vfs.c, `vfs_proc`):
   - `release 1`
   - `bits 32`
   - `image KB ID`
+  - `calls N`: one past its last system call (docs/c4ix-packages.md, "The kernel")
 
   `ID` is the kernel's code, as the host loaded it, folded into 32 bits
   (FNV-1a over its words). It is computed at the first read. The same

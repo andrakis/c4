@@ -4645,7 +4645,7 @@ static void sh_loop() {
 }
 
 int main(int argc, char **argv) {
-    int i, first;
+    int i, first, note[4];
 
     script_fd = STDIN;
     interactive = 1;
@@ -4694,6 +4694,10 @@ int main(int argc, char **argv) {
         ed_init();
         __c4_signal(2, (int *)&sh_on_int);
         uprintf("c4ix-sh -- 'help' for builtins, 'exit' or end-of-file to leave\n");
+        // pkg put a new kernel in /boot, and this boot's is the one before
+        // (pkg.c, NOTE). Not looked for on native c4m: x5-c4m.txt counts the calls
+        if (inline_prompt && ustat("/var/log/restart-needed", note) >= 0)
+            uprintf("A new kernel is installed: it runs once this machine is restarted (reboot).\n");
     }
     i = first;
     while (i + 1 < argc && !ustrcmp(argv[i], "-e") && !sh_exiting) {

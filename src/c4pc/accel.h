@@ -29,15 +29,26 @@ typedef uint64_t u64;
  * The kit is the 64-bit machine's too (C4IX's own module, accel.c), with
  * addresses in words; the MMU paths are the 32-bit machine's alone, and
  * so are the games' modules (#if WB == 4 below) */
-typedef struct { machine *m; u32 vp; u32 base; word hi; } rw_t;
+typedef struct { machine *m; u32 vp; u32 base; word hi; i32 left; } rw_t;
+/* An operation is one instruction to the machine, which cannot interrupt it,
+ * and its counts are the program's numbers: so each reader and writer has
+ * ACC_LEFT loads or stores in it, some seconds' and far past any real
+ * use's, and then the operation is over where it stands, its result 0
+ * (accel.c accel_op) */
+#ifndef ACC_LEFT                       /* (the fuzzer's are fewer) */
+#define ACC_LEFT (1 << 28)
+#endif
+void acc_over(machine *m) __attribute__((noreturn, cold));
+#define ACC_SPEND(r) do { if (__builtin_expect(--(r)->left < 0, 0)) acc_over((r)->m); } while (0)
 
 static inline void rw_init(rw_t *r, machine *m) {
-  r->m = m; r->vp = 0xffffffffu; r->base = 0;
+  r->m = m; r->vp = 0xffffffffu; r->base = 0; r->left = ACC_LEFT;
   word g = eng_guard_lo(m);
   r->hi = (uword)g < m->size ? g : (word)m->size;
 }
 static inline i32 rd8(rw_t *r, word x) {
   machine *m = r->m;
+  ACC_SPEND(r);
   if (m->vm) {
     u32 v = (u32)x >> 12;
     if (v != r->vp) {
@@ -52,6 +63,7 @@ static inline i32 rd8(rw_t *r, word x) {
 }
 static inline void wr8(rw_t *r, word x, i32 b) {
   machine *m = r->m;
+  ACC_SPEND(r);
   if (m->vm) {
     u32 v = (u32)x >> 12;
     if (v != r->vp) {
@@ -69,11 +81,13 @@ static inline void wr8(rw_t *r, word x, i32 b) {
  * name for it), 8 on the 64-bit */
 static inline word rdw(rw_t *r, word x) {
   machine *m = r->m;
+  ACC_SPEND(r);
   if (!m->vm && !m->uwin && (x & (WB - 1)) == 0 && x >= 0x1000 && x < r->hi - (WB - 1)) return m->w[(uword)x >> WSH];
   return m_ldw(m, x);
 }
 static inline void wrw(rw_t *r, word x, word v) {
   machine *m = r->m;
+  ACC_SPEND(r);
   if (!m->vm && !m->uwin && (x & (WB - 1)) == 0 && x >= 0x1000 && x < r->hi - (WB - 1)) { m->w[(uword)x >> WSH] = v; return; }
   m_stw(m, x, v);
 }

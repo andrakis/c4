@@ -8,6 +8,8 @@
 static i32 post(machine *m) {
   i32 a[8]; acc_args(m, 8, a);
   i32 wh = a[0], vbuf = a[1], pitch = a[2], postx = a[3], centery = a[4], vh = a[5], src = a[6], tsize = a[7];
+  /* a wall's column on a screen: the loops below count by these */
+  if (tsize <= 0 || tsize > 4096 || centery < -65536 || centery > 65536 || vh < -65536 || vh > 65536 || wh > 1 << 24) return 0;
   i32 half = tsize >> 1;
   i32 ywcount = wh >> 3, yd = ywcount;
   if (yd <= 0) yd = 100;

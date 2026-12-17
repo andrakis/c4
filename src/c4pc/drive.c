@@ -91,7 +91,7 @@ int drive_add_tar(drive *d, u8 *tar, u32 len) {
     u32 size = octal(h + 124, 12);
     int type = h[156];
     u32 data = p + 512;
-    if (data + size > len) break;
+    if (size > len - data) break;                /* (not data + size, which can wrap) */
     char name[1024];
     if (type == 'L') {
       u32 k = size < sizeof longname - 1 ? size : sizeof longname - 1;

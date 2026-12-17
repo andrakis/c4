@@ -67,7 +67,7 @@ static i32 mhline(machine *m, int t) {
   i32 buf = a[0], bx = a[1], n = a[2], by = a[3], p = a[4], logx = a[5], logy = a[6], pal = a[7], ax = a[8], ay = a[9],
       trans = a[10], mode = a[11];
   RW(rt); RW(rp); RW(rd); RW(rl); RW(wr);
-  later_t out; if (t) later_init(&out, m);
+  later_t out = { m, 0xffffffffu }; if (t) later_init(&out, m);
   for (; n > 0; n--, p++, bx += ax, by += ay) {
     i32 c = rd8(&rt, buf + (i32)((u32)SHL(LSR(bx, 32 - logx), logy) + LSR(by, 32 - logy)));
     if (c == 255) continue;
@@ -87,7 +87,7 @@ static i32 sprv(machine *m, int kind) {
   i32 bx = a[0], by = a[1], n = a[2], buf = a[3], p = a[4], pal = a[5], bxinc = a[6], byinc = a[7], ysiz = a[8],
       bpl = a[9], trans = a[10], mode = a[11];
   RW(rt); RW(rp); RW(rd); RW(rl); RW(wr);
-  later_t out; if (kind == 2) later_init(&out, m);
+  later_t out = { m, 0xffffffffu }; if (kind == 2) later_init(&out, m);
   for (; n > 1; n--, bx += bxinc, by += byinc, p += bpl) {
     i32 c = rd8(&rt, buf + IMUL(bx >> 16, ysiz) + (by >> 16));
     if (kind == 0) wr8(&wr, p, rd8(&rp, pal + c));

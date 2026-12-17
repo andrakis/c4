@@ -1256,8 +1256,10 @@ int machine_boot(machine *m, const u8 *img, u32 len, int argc, char **argv) {
   word entry = RW(), code_len = RW(), data_len = RW(), patch_len = RW(), syms_len = RW(), cons_len = RW(), des_len = RW();
   word memsz = version >= 3 ? word_le(img + 5) : data_len;
   if (memsz < data_len) memsz = data_len;
+  /* every count held against the file before it sizes anything */
   if (code_len < 0 || data_len < 0 || patch_len < 0 || syms_len < 0 || cons_len < 0 || des_len < 0 ||
-      (uword)code_len > len || (uword)memsz > m->size) { machine_emits(m, "c4pc: the image's header is not one\n"); return -1; }
+      (uword)code_len > len / WB || (uword)data_len > len || (uword)memsz > m->size || (uword)patch_len > len / (3 * WB) ||
+      (uword)cons_len > len / WB || (uword)des_len > len / WB || (uword)syms_len > len / (4 * WB + 1)) { machine_emits(m, "c4pc: the image's header is not one\n"); return -1; }
   u32 code_base = MEM_BASE;
   u32 data_base = (code_base + (u32)code_len * WB + 7) & ~(u32)(WB - 1);
   u32 top = (data_base + (u32)memsz + 7) & ~(u32)(WB - 1);
@@ -1265,7 +1267,7 @@ int machine_boot(machine *m, const u8 *img, u32 len, int argc, char **argv) {
   RW();                                            /* 'C' */
   for (word i = 0; i < code_len; i++) m->w[(code_base >> WSH) + (u32)i] = RW();
   RW();                                            /* 'D' */
-  if (p + (u32)data_len > len) { machine_emits(m, "c4pc: the image is cut short\n"); return -1; }
+  if (p > len || (u32)data_len > len - p) { machine_emits(m, "c4pc: the image is cut short\n"); return -1; }
   memcpy(u + data_base, img + p, (u32)data_len); p += (u32)data_len;
   RW();                                            /* 'P' */
   for (word i = 0; i < patch_len; i++) {
@@ -1320,6 +1322,11 @@ int machine_boot(machine *m, const u8 *img, u32 len, int argc, char **argv) {
 
   /* the trampoline */
   u32 tramp = (top + WB - 1) & ~(u32)(WB - 1), w = tramp >> WSH;
+  if ((i64)tramp + ((i64)cons_len * 7 + (i64)des_len * 2 + 16) * WB > m->stack_top) {
+    machine_emits(m, "c4pc: the image's constructors do not fit the arena\n");
+    xfree(cons); xfree(des);
+    return -1;
+  }
   for (word k = 0; k < cons_len; k++) {
     m->w[w++] = OP_IMM; m->w[w++] = 0; m->w[w++] = OP_PSH;
     m->w[w++] = OP_JSR; m->w[w++] = (word)cons[k]; m->w[w++] = OP_ADJ; m->w[w++] = 1;

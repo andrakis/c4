@@ -796,6 +796,16 @@ static void va_nest(char *what, ...) {
     printf("\n");
 }
 
+// a list of many, read by a function with next to nothing on the stack, whose
+// own call's list is made from above where this one was
+static void va_many(char *what, ...) {
+    va_list ap;
+    va_start(ap, what);
+    while (what) { printf(" %s", what); what = va_arg(ap, char *); }
+    va_end(ap);
+    printf("\n");
+}
+
 int main(int argc, char **argv) {
     int ok;
     if (argc >= 3 && !strcmp(argv[1], "lockprobe")) return lockprobe(argv[2]);
@@ -831,6 +841,7 @@ int main(int argc, char **argv) {
     test_poll_eintr();
     va_wide("va_arg", 1, 131LL, "then", -5000000000LL, 7);
     va_nest("va_end", 1, 2, 3, 4, 5, 6, 0, 0);
+    va_many("many:", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", (char *)0);
     // exec that fails in a task that is no vfork child changes nothing
     ok = execve("/bin/no-such-program", argv, 0);
     printf("execve: missing %d %s, still here\n", ok, errno == ENOENT ? "ENOENT" : "?");

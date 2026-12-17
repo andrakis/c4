@@ -1,5 +1,5 @@
 // c4lc_size.c -- what sizeof is, and what a call through a function pointer
-// gives (c4lc-design 14.24). sizeof was an int, so that at 64 bits
+// gives (c4lc-design 14.25). sizeof was an int, so that at 64 bits
 // sizeof x * u, u an unsigned int, was cut to 32 bits; and a call through a
 // function pointer gave an int whatever the pointer said it returned, so
 // (*f)(x) * u was cut too, an unsigned result divided and compared as a

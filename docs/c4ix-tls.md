@@ -27,7 +27,7 @@ bits.
 | **TLS0** | the date and random numbers: a world window on libjs and c4pc, the kernel's generator, `/dev/urandom`, `getrandom`, `clock_gettime`, `time()` as the date, `date` | merged (ca931fc), below |
 | **H0** | the probe: BearSSL vendored and compiled by c4lc at 32 and 64 bits; its known-answer tests, X.509 suite and timings under C4IX; a first fetch over https | below |
 | **H1** | libtls, the CA store in `/etc/ssl/certs`, `/bin/fetch` on both disks, `make test-tls` | below |
-| H2 | accelerators: BearSSL wired to the existing ops; GHASH, RSA's public operation and ECDSA verification added | to do |
+| **H2** | accelerators: BearSSL over the existing ops; GHASH, RSA's public operation and ECDSA verification added | below |
 | H3 | `pkg` over https | to do |
 | H3b | the repository on Lodestar over https | to do |
 | later | Busybox `wget https://` (needs `socketpair`); the browser's fetcher; TLS 1.3 under the same API, if ever needed | |
@@ -219,9 +219,9 @@ broken certificates. On the real bundle it finds the same 112 names BearSSL does
 | the one root decoded | 1.8 s | 0.9 s |
 
 An ECDSA chain under a P-384 root costs 13 s at 32 bits and 6.5 s at 64, all of it public-key
-arithmetic, which H2 takes on. These are at 200 MHz.
+arithmetic, which H2 took on (below). These are H1's, at 200 MHz.
 
-From real servers (2026-12-15, 200 MHz):
+From real servers, before H2 (2026-12-15, 200 MHz):
 
 | | 32 bits | 64 bits |
 |---|---|---|
@@ -247,48 +247,89 @@ first. H3 has `pkg` do so.
 For the tests, c4pc-host takes `--date S` (the date at the start, seconds since 1970; 0 for a
 machine with none) and `--no-random`.
 
-## The accelerators (H2)
+## H2: the accelerators
 
 SSH's S5 (`docs/c4ix-ssh.md`, 2026-12-11) made most of the crypto operations TLS needs, as
-primitives, so that Dropbear and BearSSL call the same numbers. They are C4IX's own accelerators, in
-the `c4ix` module after libarc's two: `src/c4ix/include/c4ix_accel.h` documents each one's arguments,
-`src/c4ix/accel.mjs` has them on the page and `src/c4pc/cxcrypt.c` natively. Each is constant time,
-gives the same bytes as the C it stands in for, and is asked for with `cx_find()` before each piece of
-work; where it is 0 the program runs its own C.
+primitives that Dropbear and BearSSL both call. They are C4IX's own accelerators, in the `c4ix`
+module after libarc's two. `src/c4ix/include/c4ix_accel.h` documents each one's arguments,
+`src/c4ix/accel.mjs` has them on the page, and `src/c4pc/cxcrypt.c` and `cxpub.c` natively. H2 added
+the last three.
 
-| op | macro | for TLS | state |
+| op | macro | for TLS |
+|---|---|---|
+| 2 | `cx_sha256` | SHA-256's blocks: the handshake's hash, its key derivation, certificates |
+| 3 | `cx_sha512` | SHA-384's and SHA-512's |
+| 4 | `cx_chacha20` | ChaCha20's blocks |
+| 5 | `cx_poly1305` | Poly1305's blocks |
+| 7 | `cx_x25519` | the key exchange |
+| 10 | `cx_aes_ctr` | AES-GCM's keystream |
+| 11 | `cx_ghash` | AES-GCM's GHASH |
+| 12 | `cx_rsa_pub` | x^e mod n, up to 4096 bits: an RSA signature's check |
+| 13 | `cx_ecdsa_vrfy` | an ECDSA signature's check, on P-256 and P-384 |
+
+### How BearSSL uses them
+
+BearSSL takes nearly every primitive through a function pointer or a vtable, so
+`src/c4ix/tls/tlsaccel.c` gives it one more of each. SHA-2 has no such place; patch 0005 hands over
+its blocks.
+- **Where there is no accelerator** BearSSL's own C runs: a machine without them, one whose switch
+  is off (`--no-osaccel`, `&osaccel=0`, Settings), a curve or size they don't do. They are asked for
+  at each call, so a connection goes on if the switch turns under it.
+- **Constant time:** operations 2 to 11 are, on the page too. AES's round keys are made in C with
+  BearSSL's computed S-box, not its tables.
+- **12 and 13 are not, and take public values only:** a public key, a signature, a hash. The page has
+  them in BigInt.
+- **Still in C:** key exchange on P-256 and P-384, which handles a secret and is used only with a
+  server that has no X25519; P-521.
+
+### Two things in the ClientHello
+
+- **X25519 now comes first.** BearSSL's source means to offer it first, but the C it ships was
+  generated from an older source and offers it last. Servers that go by the client's order, nginx
+  among them, therefore used P-256, slow and not accelerated. libtls moves X25519 to the front of
+  the list before the hello is sent (`x25519_first` in `tls.c`).
+- **SHA-1 is no longer offered** for the server's handshake signature. It was already refused on
+  certificates.
+
+### What it gained
+
+Whole `fetch` runs against the test's own servers, the accelerators off and on in the same run of
+`make test-tls` (2026-12-17):
+
+| | 32 bits, off | on | 64 bits, off | on |
+|---|---|---|---|---|
+| a small file, RSA certificate | 1.9 s | 0.24 s | 1.1 s | 0.24 s |
+| a small file, ECDSA chain under a P-384 root | 16.9 s | 0.21 s | 10.5 s | 0.16 s |
+| 1 MB, ChaCha20-Poly1305 | 2.5 s | 0.25 s | 3.7 s | 0.35 s |
+| 1 MB, AES-GCM, from a server with P-256 only | 6.8 s | 1.1 s | 8.1 s | 1.2 s |
+
+The primitives, 16 KB of each (`tlskat -t`):
+
+| | 32 bits, C | 64 bits, C | accelerated |
 |---|---|---|---|
-| 2 | `cx_sha256` | SHA-256's compression (TLS 1.2 and 1.3's hashes, HMAC, HKDF) | exists |
-| 3 | `cx_sha512` | SHA-512's, SHA-384's (its own H) | exists |
-| 4 | `cx_chacha20` | ChaCha20's blocks, a 32-bit counter (RFC 8439) or a 64-bit one | exists |
-| 5 | `cx_poly1305` | Poly1305's blocks, poly1305-donna's 26-bit limbs | exists |
-| 6 | `cx_aes` | AES encryption of n blocks with FIPS-197's round keys: CTR and GCM's keystream | exists |
-| 7 | `cx_x25519` | X25519 (RFC 7748) | exists |
-| 10 | `cx_aes_ctr` | AES-CTR over n blocks, GCM's keystream | exists |
-| 11 | `CX_GHASH` | GCM's multiplication in GF(2^128), over n blocks | H2 |
-| 12 | `CX_RSA_PUB` | x^e mod n, public values only (signature checks) | H2 |
-| 13 | `CX_ECDSA_VRFY` | an ECDSA signature on P-256 or P-384, public values only | H2 |
+| SHA-256 | 70 ms | 52 ms | under 0.1 ms |
+| SHA-384 | 431 ms | 23 ms | 0.1 ms |
+| ChaCha20-Poly1305 | 89 ms | 41 ms | 0.3 ms |
+| AES-128-CTR | 174 ms | 49 ms | 0.3 ms |
+| GHASH | 85 ms | 15 ms | under 0.1 ms |
+| X25519, once | 301 ms | 73 ms | 0.1 ms |
 
-**What H2 adds** is mostly callers. BearSSL picks each implementation through a function pointer
-or a vtable, so an accelerated one is one more of those:
-- **SHA-256 and SHA-512:** `br_sha2small_round` and `br_sha2big_round` hand a block to
-  `cx_sha256` or `cx_sha512`. This is a one-line patch, as musl's crypt has.
-- **AES-CTR:** a `br_block_ctr_class` "c4ix" over `cx_aes_ctr`, for GCM.
-- **ChaCha20 and Poly1305:** `br_ssl_engine_set_chacha20` and `br_ssl_engine_set_poly1305` take
-  functions that call `cx_chacha20` and `cx_poly1305`, and keep the C for the partial blocks.
-- **X25519:** a `br_ec_impl` "c4ix" sends Curve25519 to `cx_x25519`, and P-256 and P-384 to
-  BearSSL's own code.
-- **The checks:** `br_ssl_engine_set_rsavrfy`, `br_ssl_engine_set_ecdsa` and the X.509 engine's
-  `set_rsa` / `set_ecdsa` take functions over `CX_RSA_PUB` and `CX_ECDSA_VRFY`. Those two see
-  only public data, so the page may use BigInt for them.
+An accelerator is one instruction to the machine, so its time there says little; what it costs the
+host is the other measure. Natively, an RSA-2048 to 4096 check takes 0.7 ms and an ECDSA one 0.9 ms.
+On the page, in node, they take 0.1 to 0.4 ms and 2 to 5 ms.
 
-**What stays in C:**
-- **P-256 key exchange.** It is used only when a server lacks X25519, and it handles a secret.
-- **AES decryption.** CTR and GCM need none, and the CBC suites are off.
+### Tests
 
-The rules the ops keep: constant time on the page too (int32 arithmetic only, no BigInt near a
-secret, no branch or table look-up on one), every operation probes what it touches before it
-writes, and each is tested against the C (`dbkat -x`) and against published vectors.
+- **`libjs/tests/cxcrypt.mjs`** checks the page's operations against node's crypto.
+- **`libjs/tests/tlsvec.mjs`** makes keys and signatures for it, and for `tlskat`. Half of them must
+  be refused: values at or past the order, zeros, a key off the curve, a changed byte. It includes
+  the odd sums too: a key that is the base point or its opposite, a sum at infinity.
+- **`tlskat`** (`src/c4ix/tls/tlskat.c`) runs in C4IX: libtls's primitives against BearSSL's C on
+  random inputs, then `tlsvec.mjs`'s cases.
+- **`make test-tls`** runs all of these, at 32 and 64 bits and on libjs. It also boots a machine with
+  the accelerators off, where the fetches must still pass.
+- The native code was also run under gcc's sanitizers, over 2,116 of `tlsvec.mjs`'s cases at each
+  word size.
 
 ## TLS0: the date and random numbers
 

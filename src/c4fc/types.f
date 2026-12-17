@@ -40,7 +40,7 @@
  896 CONSTANT t_long
 : (WLONG) ( -- t )  1 CELLS 8 = IF t_long ELSE t_int THEN ;
 (WLONG) CONSTANT t_wlong
-\ what sizeof is (c4lc's g:SIZE, c4lc-design 14.24): on a 64-bit host a
+\ what sizeof is (c4lc's g:SIZE, c4lc-design 14.25): on a 64-bit host a
 \ signed word that is an unsigned long when it meets an unsigned int, on a
 \ 32-bit one an int
 : (SIZE) ( -- t )  1 CELLS 8 = IF 960 ELSE t_int THEN ;

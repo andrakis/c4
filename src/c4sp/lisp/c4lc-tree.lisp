@@ -593,7 +593,7 @@
 	;; a long long parameter (M8): an int argument must be widened
 	(if (= ty 896) true (if (= ty 960) true (t:fpty? ty))))))))))))
 ;; an int one too, at 64 bits, whose argument may be a long or a size
-;; (14.24): it is an int to the body, so a literal loses the type it had
+;; (14.25): it is an int to the body, so a literal loses the type it had
 ;; and anything else that may have one is cast, which generates nothing
 (define t:cwrap (lambda (ty x)
 	(if (t:convty? ty) (list 'cast ty x)

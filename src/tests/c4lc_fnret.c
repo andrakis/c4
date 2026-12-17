@@ -1,5 +1,5 @@
 // c4lc_fnret.c -- c4lc_size.c's calls through function pointers, where c4fc
-// does not follow (c4lc-design 14.24): function typedefs, a pointer to a
+// does not follow (c4lc-design 14.25): function typedefs, a pointer to a
 // function pointer, a float, a struct and a long long that come back, and
 // arguments converted through `F *p`. gcc -m32's and -m64's goldens.
 typedef long LF(long);

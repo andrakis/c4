@@ -30,8 +30,9 @@ fail=0
 for f in c4pc.elf c4pc64.elf c4pc.iso .c4pc/kernel/c4ix32.c4r .c4pc/disk.tar; do
   [ -f $f ] || { echo "test-c4pc-sftp: $f is not built (make c4pc.iso c4pc64.elf)"; exit 1; }
 done
+. src/c4pc/skip.sh
 if ! command -v qemu-system-x86_64 > /dev/null || [ ! -w /dev/kvm ]; then
-  echo "  skip  sftp in QEMU c4pc (no qemu-system-x86_64 with KVM)"; exit 0
+  skip_all "sftp in QEMU c4pc (no qemu-system-x86_64 with KVM)"
 fi
 for t in sftp ssh ssh-keygen openssl python3; do
   command -v $t > /dev/null || { echo "test-c4pc-sftp: no $t"; exit 1; }
@@ -44,6 +45,8 @@ printf 'root:%s:::::::\n' "$(openssl passwd -5 "$(cat $W/password)")" > $W/shado
 # the image's date, as the disk the PCs boot has it (not this tree's
 # HEAD: a gate may run older or seeded images); empty for an image without
 export SFTP_IMGDATE=$(tar -xOf .c4pc/disk.tar ./c4ix-root.tgz.date 2> /dev/null | head -1)
+# the sftp client prints dates in this PC's time zone, and the test reads UTC's
+export TZ=UTC
 P=${PORT:-$((31000 + $$ % 1000 * 2))}
 for e in ${SFTP_ELFS:-c4pc.elf c4pc64.elf}; do
   python3 src/c4pc/c4pc-sftp-test.py $e $W/${e%.elf} $P || fail=1

@@ -2,8 +2,10 @@
 // docs/accel.md 7): libarc's CRC-32 and its inflater's literal/match loop,
 // which were 85% of the instructions a boot runs, unpacking the root archive;
 // and the crypto primitives SSH and TLS share (docs/c4ix-ssh.md, S5):
-// SHA-256 and SHA-512 compression, ChaCha20, Poly1305, AES, X25519 and
-// Ed25519's point work, constant time, in int32 arithmetic only.
+// SHA-256 and SHA-512 compression, ChaCha20, Poly1305, AES, GHASH, X25519
+// and Ed25519's point work, constant time, in int32 arithmetic only; and for
+// TLS's certificates (docs/c4ix-tls.md, H2), on public values alone, RSA's
+// public operation and ECDSA's check, in BigInt.
 // listed as "os/c4ix", so the machine's switch for an operating system's
 // accelerators decides whether a program is given them (ACC_FIND).
 // src/c4ix/include/c4ix_accel.h is the C side, with the operations' numbers
@@ -638,5 +640,121 @@ export default function c4ix({ reader, writer, reader32, writer32, probe, args }
     return 0;
   }
 
-  return [crc32, inflate, sha256, sha512, chacha20, poly1305, aes, x25519, edBase, edCheck, aesCtr];
+  // CX_GHASH (y, h, data, len): GCM's GHASH (NIST SP 800-38D 6.4) over data,
+  // the last block filled out with zeros, into y by h, 16 bytes each. A bit
+  // of y at a time, every bit the same work: h is secret
+  const GY = new Int32Array(4), GH = new Int32Array(4);
+  function ghash(m) {
+    const [yp, hp, dp, len] = args(m, 4);
+    if (len <= 0) return 0;
+    probe(m, hp, 16, false); probe(m, dp, len, false); probe(m, yp, 16, true);
+    const rd = reader(m), wr = writer(m);
+    GY.fill(0); GH.fill(0);
+    for (let i = 0; i < 16; i++) { GY[i >> 2] |= rd((yp + i) | 0) << (24 - 8 * (i & 3)); GH[i >> 2] |= rd((hp + i) | 0) << (24 - 8 * (i & 3)); }
+    for (let at = 0; at < len; at += 16) {
+      const n = Math.min(16, len - at);
+      for (let i = 0; i < n; i++) GY[i >> 2] ^= rd((dp + at + i) | 0) << (24 - 8 * (i & 3));
+      let z0 = 0, z1 = 0, z2 = 0, z3 = 0, v0 = GH[0], v1 = GH[1], v2 = GH[2], v3 = GH[3];
+      for (let i = 0; i < 4; i++) {
+        let y = GY[i];
+        for (let j = 0; j < 32; j++) {
+          const k = y >> 31, c = -(v3 & 1);
+          z0 ^= v0 & k; z1 ^= v1 & k; z2 ^= v2 & k; z3 ^= v3 & k;
+          v3 = (v3 >>> 1) | (v2 << 31); v2 = (v2 >>> 1) | (v1 << 31); v1 = (v1 >>> 1) | (v0 << 31);
+          v0 = (v0 >>> 1) ^ (c & 0xe1000000);
+          y <<= 1;
+        }
+      }
+      GY[0] = z0; GY[1] = z1; GY[2] = z2; GY[3] = z3;
+    }
+    for (let i = 0; i < 16; i++) wr((yp + i) | 0, (GY[i >> 2] >>> (24 - 8 * (i & 3))) & 255);
+    GY.fill(0); GH.fill(0);
+    return 0;
+  }
+
+  // THE SIGNATURE CHECKS, for public values only: a public key, a signature
+  // and a hash. BigInt, so not constant time: nothing secret may be given to
+  // these two (src/c4pc/cxpub.c has them natively)
+  const rdBig = (rd, at, n) => {
+    let s = '0x0';
+    for (let i = 0; i < n; i++) s += (256 + rd((at + i) | 0)).toString(16).slice(1);
+    return BigInt(s);
+  };
+  const powMod = (b, e, n) => { let r = 1n % n; for (b %= n; e; e >>= 1n) { if (e & 1n) r = r * b % n; b = b * b % n; } return r; };
+
+  // CX_RSA_PUB (x, xlen, n, nlen, e, elen): x = x^e mod n in place. 1; 0
+  // where x or n is no good; -1 for a size this does not do
+  function rsaPub(m) {
+    let [xp, xl, np, nl, ep, el] = args(m, 6);
+    if (xl < 1 || xl > 512 || nl < 1 || nl > 520 || el < 1 || el > 8) return -1;
+    probe(m, np, nl, false); probe(m, ep, el, false); probe(m, xp, xl, true);
+    const rd = reader(m), wr = writer(m);
+    while (nl && !rd(np | 0)) { np++; nl--; }
+    if (!nl || nl !== xl) return 0;
+    const n = rdBig(rd, np, nl), x = rdBig(rd, xp, xl);
+    if (!(n & 1n) || x >= n) return 0;
+    const s = powMod(x, rdBig(rd, ep, el), n).toString(16).padStart(2 * xl, '0');
+    for (let i = 0; i < xl; i++) wr((xp + i) | 0, parseInt(s.slice(2 * i, 2 * i + 2), 16));
+    return 1;
+  }
+
+  // CX_ECDSA_VRFY (curve, hash, hlen, q, sig, siglen): is sig, r then s, a
+  // signature of hash by the key q, on P-256 (curve 23) or P-384 (24)? 1 or
+  // 0; -1 for another curve. FIPS 186-4 D.1.2.3 and D.1.2.4: p, the order,
+  // b and the base point
+  const CURVES = {
+    23: [32, 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffffn,
+      0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n,
+      0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604bn,
+      0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296n,
+      0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5n],
+    24: [48, 0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff0000000000000000ffffffffn,
+      0xffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973n,
+      0xb3312fa7e23ee7e4988e056be3f82d19181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aefn,
+      0xaa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7n,
+      0x3617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5fn],
+  };
+  function ecdsaVrfy(m) {
+    const [cv, hp, hl, qp, sp, sl] = args(m, 6);
+    const c = CURVES[cv];
+    if (!c || hl < 1 || hl > 64 || sl < 2 || sl > 256) return -1;
+    const [cl, p, n, B, gx, gy] = c;
+    probe(m, hp, hl, false); probe(m, qp, 2 * cl + 1, false); probe(m, sp, sl, false);
+    const rd = reader(m);
+    if (sl & 1) return 0;
+    const r = rdBig(rd, sp, sl >> 1), s = rdBig(rd, sp + (sl >> 1), sl >> 1);
+    if (!r || !s || r >= n || s >= n || rd(qp | 0) !== 4) return 0;
+    const qx = rdBig(rd, qp + 1, cl), qy = rdBig(rd, qp + 1 + cl, cl);
+    if (qx >= p || qy >= p || (qy * qy - (qx * qx - 3n) * qx - B) % p) return 0;
+    const mod = v => { v %= p; return v < 0n ? v + p : v; };
+    // Jacobian points [x, y, z], z 0 at infinity; a is -3
+    const dbl = ([x, y, z]) => {
+      const d = z * z % p, g = y * y % p, b = 4n * x * g % p, l = 3n * (x - d) * (x + d) % p;
+      const X = mod(l * l - 2n * b);
+      return [X, mod(l * (b - X) - 8n * g * g), 2n * y * z % p];
+    };
+    const add = (a, b) => {
+      if (!a[2]) return b;
+      if (!b[2]) return a;
+      const z1 = a[2] * a[2] % p, z2 = b[2] * b[2] % p, u1 = a[0] * z2 % p, s1 = a[1] * z2 * b[2] % p;
+      const h = mod(b[0] * z1 - u1), t = mod(b[1] * z1 * a[2] - s1);
+      if (!h) return t ? [0n, 0n, 0n] : dbl(a);
+      const h2 = h * h % p, h3 = h2 * h % p, v = u1 * h2 % p, X = mod(t * t - h3 - 2n * v);
+      return [X, mod(t * (v - X) - s1 * h3), a[2] * b[2] * h % p];
+    };
+    const G = [gx, gy, 1n], Q = [qx, qy, 1n], T = [null, G, Q, add(G, Q)];
+    const w = powMod(s, n - 2n, n), e = rdBig(rd, hp, Math.min(hl, cl)), u1 = e * w % n, u2 = r * w % n;
+    let A = [0n, 0n, 0n];
+    for (let i = BigInt(8 * cl - 1); i >= 0n; i--) {
+      const k = Number(u1 >> i & 1n) | Number(u2 >> i & 1n) << 1;
+      A = dbl(A);
+      if (k) A = add(A, T[k]);
+    }
+    if (!A[2]) return 0;
+    const z = powMod(A[2], p - 2n, p);
+    return A[0] * z % p * z % p % n === r ? 1 : 0;
+  }
+
+  return [crc32, inflate, sha256, sha512, chacha20, poly1305, aes, x25519, edBase, edCheck, aesCtr,
+    ghash, rsaPub, ecdsaVrfy];
 }

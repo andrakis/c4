@@ -134,7 +134,7 @@
 ;; (c4lc-design 14.23), for what C makes of it against an unsigned int: a
 ;; long, where an int becomes unsigned. unsigned long long is p:ULONG there
 ;; 960 is unsigned long long on a 32-bit target, and on a 64-bit one the
-;; type of a sizeof (14.24), p:SIZE: the word, signed as an int is, but an
+;; type of a sizeof (14.25), p:SIZE: the word, signed as an int is, but an
 ;; unsigned long when it meets an unsigned int. On a 32-bit target a size
 ;; is an int; on a 64-bit one no type is p:ULL
 (define p:LL 896)
@@ -149,7 +149,7 @@
 ;; becomes 0 or 1 (c4lc-gen's g:convert!/2)
 (define p:BOOL 1025152)
 ;; a pointer to a function that returns anything but an int, a char or void
-;; (14.24), or with a float or double among its parameters, or on a 32-bit
+;; (14.25), or with a float or double among its parameters, or on a 32-bit
 ;; target any parameter (a long long is two words there): a word as every
 ;; function pointer is, but a type of its own, past them, 64 apart: its
 ;; entry in p:fnsigs is (TYPE RETURN PARAMS), for what a call through it
@@ -2084,11 +2084,27 @@
 ;; to be a function -- the address in an applet or builtin table -- or a
 ;; global, an array's address; `&F` is (fnaddr F), either too. The
 ;; layout by type is c4lc-gen's g:globalaggr.
+;; A constant expression's value. A long long one that a word cannot hold is
+;; (llnum LO HI T), as the literal alone is: glib's G_GUINT64_CONSTANT writes
+;; each in parentheses, (0x7137449123ef65cdULL), and its high word was lost
+;; (SHA-512's table of constants, E6).
+(define p:initconst (lambda ()
+	(begin
+		(define v (p:constw "initializer"))
+		(if (not (p:wide? v)) (list 'num v)
+		(begin
+			(define t (if (= (w64:iu v) 1) p:ULL p:LL))
+			(define lo (p:wlow v))
+			(define hi (bit:or (w64:l2 v) (bit:shl (w64:l3 v) 16)))
+			;; one a word holds is a plain number -- but not an unsigned one whose
+			;; bits are a negative word's, which a double must see whole
+			(if (if (= hi 0) (>= lo 0) (if (= t p:LL) (if (= hi -1) (< lo 0) false) false)) (list 'num (p:narrow v))
+			(list 'llnum lo hi t)))))))
 (define p:init (lambda ()
 	(begin
 		(define k (p:kind))
 		(if (= k 'Lbrace) (p:braceinit)
-		(if (p:lltok? k) (p:llnumtok)
+		(if (if (p:lltok? k) (p:ilend? (head (head (tail p:toks)))) false) (p:llnumtok)
 		(if (if p:inlocal (p:exprleaf?) false) (list 'expr (p:expr 1))
 		(if (if p:inlocal false (p:foldleaf?)) (p:foldinit)
 		(if (p:fptok? k) (p:fplit false)
@@ -2110,7 +2126,7 @@
 				(define fn (p:srename (p:value)))
 				(p:advance)
 				(list 'name fn))
-		(list 'num (p:const "initializer"))))))))))))))
+		(p:initconst)))))))))))))
 ;; A local's brace list (M7b): as a global's, but a leaf that is no
 ;; constant is (expr E), which c4lc-gen's g:localaggr stores when the
 ;; declaration runs. A leaf is an expression when it starts with &, or

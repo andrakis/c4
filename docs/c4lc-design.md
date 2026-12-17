@@ -522,7 +522,7 @@ output as the golden: `src/tests/c4lc_pp.c` for the preprocessor and
 - **Function pointers** (`c8b1bf0`):
   - `T (*name[N])(params)` declares an `int` (or an array of them), since
     c4 calls through any word -- or a word whose type says what comes
-    back, when that is neither an `int` nor a `char` (14.24). The
+    back, when that is neither an `int` nor a `char` (14.25). The
     parameter list is skipped, unless it has a float or a double (14.13).
   - A call through any expression, `(calle TARGET ARGS…)`, compiles to
     what a JSR would leave behind: the arguments, `IMM` of a return
@@ -796,7 +796,7 @@ is in [c4fc-design.md](c4fc-design.md), "Integer types").
 | `long` and `long long` on a 64-bit target (14.23) | 896 | word | the word, signed: an `int`'s code, but a `long` against an `unsigned` |
 | `long long` on a 32-bit target (M8, 14.7) | 896 | 8 | signed 64-bit, in two words |
 | `unsigned long long` on a 32-bit target | 960 | 8 | 0..2^64-1 |
-| what `sizeof` is on a 64-bit target (14.24) | 960 | word | the word, signed, but an `unsigned long` against an `unsigned` |
+| what `sizeof` is on a 64-bit target (14.25) | 960 | word | the word, signed, but an `unsigned long` against an `unsigned` |
 | `struct` k | 1024 + 64k | layout | — |
 
 The band at 512 uses the struct rule — 64 apart, two per pointer level
@@ -1433,7 +1433,7 @@ checks each of these, its golden gcc's, at 32 and 64 bits, plain, `-O` and
   That matters more than the return: midend.c passes `0.0` for a `float`
   parameter, and as written that is two words, which moved every later argument
   and blanked the display with no error at all. Every other function pointer stayed
-  an `int`, its list skipped token by token; since 14.24 one that returns anything
+  an `int`, its list skipped token by token; since 14.25 one that returns anything
   but an `int` or a `char` has such a type too.
 - **A variable named like a typedef**: `tdq *tdq = snew(struct tdq);` and
   then `tdq->queue`. A local or a parameter hides the typedef from its
@@ -1995,7 +1995,7 @@ computed with as an `int` is; `g:ll?`, the two-word kind, is never true at
 c4fc has the same type (`t_long`, types.f) and writes the same images.
 
 `sizeof` and calls through function pointers were left as `int`s here;
-14.24 is what became of them.
+14.25 is what became of them.
 
 What it changed: the 32- and 64-bit disks and the CD were built with every
 unit compiled by the compiler before and after and compared. All 3,410 at 32
@@ -2010,7 +2010,30 @@ wrong at 64 bits), in test-c4lc plain, `-O` and `-minline`, and in
 `C4FC_GEN_SWEEP`; BearSSL's own RSA tests with `i31_moddiv.c` as upstream
 has it.
 
-### 14.24 What `sizeof` is, and what a call through a function pointer gives (2026-12-17)
+### 14.24 Two wide values lost at 32 bits without a word (2026-12-17)
+
+Both since `long long` was made 64 bits on a 32-bit target (M8, 2026-10-20),
+both found by glib's tests.
+
+- **A long long constant expression in a static initializer** kept its low word
+  only: `{ (0x7137449123ef65cdULL), 1ULL << 40 }`. A literal by itself was
+  right; in parentheses, as glib's `G_GUINT64_CONSTANT` writes every one, it
+  lost its high word, and glib's SHA-384 and SHA-512 were wrong. Now
+  `p:initconst` gives both words. One that initializes an `int` is its low
+  word, as in C (`g:llinit`), and one that initializes a `double` or a `float`
+  is its value, unsigned or not (`g:fpwide`): `(0xFFFFFFFFFFFFFFFFULL)` was
+  -1.0, `(5LL << 33)` 0.0, and the most negative `int` never finished.
+  (Still c4's own: an unsigned constant that fills the target's word, with no
+  `LL` at 32 bits, `double d = 0xFFFFFFFF;`, is taken for the signed -1.)
+- **A variadic with a `double` or a `long long` before its `...`**, called
+  through its prototype: the fixed parameters were counted, not their words
+  (`g:pwords` read a prototype's types as (type, name) pairs), so the arguments
+  after them were gathered one word out. `g:twords` counts them. The same count
+  was behind "argument count mismatch" warnings that were not so.
+
+Tests: `c4lc_edgaps.c`, and `c4lc_vwide_a.c` with `_b.c`, gcc's goldens.
+
+### 14.25 What `sizeof` is, and what a call through a function pointer gives (2026-12-17)
 
 Both were an `int`, whatever C says, and lost bits with no word of it.
 

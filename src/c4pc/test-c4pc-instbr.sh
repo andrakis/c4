@@ -24,8 +24,9 @@ bad () { echo "  FAIL  $*"; fail=1; }
 for f in c4pc.elf c4pc.iso .c4pc/kernel/c4ix32.c4r .c4pc/disk.tar; do
   [ -f $f ] || { echo "test-c4pc-instbr: $f is not built (make c4pc.iso)"; exit 1; }
 done
-if [ ! -x "$Q" ] || [ ! -w /dev/kvm ]; then echo "  skip  an installed disk, bridged, in QEMU (no qemu-system-x86_64 with KVM)"; exit 0; fi
-command -v debugfs > /dev/null || { echo "  skip  an installed disk, bridged (no debugfs to read it)"; exit 0; }
+. src/c4pc/skip.sh
+if [ ! -x "$Q" ] || [ ! -w /dev/kvm ]; then skip_all "an installed disk, bridged, in QEMU (no qemu-system-x86_64 with KVM)"; fi
+command -v debugfs > /dev/null || skip_all "an installed disk, bridged (no debugfs to read it)"
 D=$W/hd.img
 rm -f $D; truncate -s 2G $D
 

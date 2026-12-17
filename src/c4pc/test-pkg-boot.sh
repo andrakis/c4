@@ -35,8 +35,9 @@ fail=0
 ok () { echo "  ok    $*"; }
 bad () { echo "  FAIL  $*"; fail=1; }
 PATH=$PATH:/sbin
-if [ ! -x "$Q" ] || [ ! -w /dev/kvm ]; then echo "  skip  no qemu-system-x86_64 with KVM"; echo "test-pkg-boot: OK"; exit 0; fi
-command -v debugfs > /dev/null || { echo "test-pkg-boot: skipped, no debugfs"; exit 0; }
+. src/c4pc/skip.sh
+if [ ! -x "$Q" ] || [ ! -w /dev/kvm ]; then skip_all "packages on a booted disk (no qemu-system-x86_64 with KVM)"; fi
+command -v debugfs > /dev/null || skip_all "packages on a booted disk (no debugfs)"
 openssl genpkey -algorithm ed25519 -out $W/test.pem 2> /dev/null
 keyline () { local pub; pub=$(openssl pkey -in $1 -pubout -outform DER | tail -c 32 | od -An -tx1 | tr -d ' \n')
   echo "ed25519 $(python3 -I -c 'import hashlib, sys; print(hashlib.sha256(bytes.fromhex(sys.argv[1])).hexdigest()[:16])' $pub) $pub"; }

@@ -295,6 +295,10 @@ backed by the disk's ext2 as a mounted directory is, listed when first
 looked in. What the RAM made there already stays in front: `/proc` (the
 kernel's) and `/tmp` (the session's, in memory); the disk's of the same
 name are not seen. Anything made at the top otherwise is the disk's.
+`/var` is the disk's (`/var/www`, `/var/lib`; made there if it has none),
+but `/var/log` in it is the RAM's: this boot's logs, gone at the next.
+Until 2026-12-17 all of `/var` was the RAM's, and what the installer had
+put in `/var/www` was not seen.
 `/proc/mounts` says `hd0p1 / ext2 rw`; `/` is not unmounted until
 shutdown, which writes everything and marks it clean.
 

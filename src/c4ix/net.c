@@ -1019,12 +1019,22 @@ static void net_conf(int boot) {
 }
 
 void net_init() {
+    int r[2];
     net_up = 0;
     my_mask = (0 - 256) & ALL;
     // a card with no link yet (vm net NAME none) is looked at all the same:
     // the link may come (STATUS 4)
     if (!(__c4_info() & C4IX_I_NET)) return;
     net_up = 1;
+    // where the chosen ports and the first sequence numbers start: not the
+    // same at every boot, or a machine started again within a minute or so
+    // has the port, and near enough the number, of a connection from before
+    // it stopped, which a router or the server holds still (TIME-WAIT):
+    // "cannot connect"
+    if (rng_read((char *)r, sizeof(r)) == sizeof(r)) {
+        s_next = EPHEM + (r[0] & 16383);
+        iss_next = r[1] & ALL;
+    }
     net_conf(1);
 }
 

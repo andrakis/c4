@@ -1723,7 +1723,9 @@ static int hold_back() {
     }
     if (!j) {
         if (exists(NOTE)) return fail(name, "needs the new kernel, which is installed and not running yet: reboot first", 0);
-        if (from_boot()) return fail(name, "needs a newer kernel than the one running: pkg upgrade brings it", " (-f to go on anyway)");
+        // (no NOTE is no proof: the pkg of before 2026-12-17 puts a kernel in
+        // and leaves none)
+        if (from_boot()) return fail(name, "needs a newer kernel than the one running: reboot if one was just installed, or else pkg upgrade brings it", " (-f to go on anyway)");
         return fail(name, "needs a newer kernel than the one running, and this machine's does not come from its disk", " (-f to go on anyway)");
     }
     nheld = nplan - j;

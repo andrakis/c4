@@ -29,8 +29,9 @@ fail=0
 for f in c4pc.elf c4pc64.elf c4pc.iso .c4pc/kernel/c4ix32.c4r .c4pc/disk.tar; do
   [ -f $f ] || { echo "test-c4pc-ssh: $f is not built (make c4pc.iso c4pc64.elf)"; exit 1; }
 done
+. src/c4pc/skip.sh
 if ! command -v qemu-system-x86_64 > /dev/null || [ ! -w /dev/kvm ]; then
-  echo "  skip  SSH in QEMU c4pc (no qemu-system-x86_64 with KVM)"; exit 0
+  skip_all "SSH in QEMU c4pc (no qemu-system-x86_64 with KVM)"
 fi
 for t in ssh ssh-keygen python3; do
   command -v $t > /dev/null || { echo "test-c4pc-ssh: no $t"; exit 1; }

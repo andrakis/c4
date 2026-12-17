@@ -45,8 +45,9 @@ bad () { echo "  FAIL  $*"; fail=1; }
 for f in c4pc.elf c4pcw64.elf c4pc.iso .c4pc/kernel/c4ix32.c4r .c4pc/disk.tar .c4pc/disk64/c4ix.c4r .c4pc/disk64.tar; do
   [ -f $f ] || { echo "test-c4pc-install: $f is not built (make c4pc.iso)"; exit 1; }
 done
-if [ ! -x "$Q" ] || [ ! -w /dev/kvm ]; then echo "  skip  the installer in QEMU (no qemu-system-x86_64 with KVM)"; exit 0; fi
-command -v debugfs > /dev/null || { echo "  skip  the installer (no debugfs to read the disk)"; exit 0; }
+. src/c4pc/skip.sh
+if [ ! -x "$Q" ] || [ ! -w /dev/kvm ]; then skip_all "the installer in QEMU (no qemu-system-x86_64 with KVM)"; fi
+command -v debugfs > /dev/null || skip_all "the installer (no debugfs to read the disk)"
 A=$W/hd0.img; B=$W/hd1.img
 rm -f $A $B; truncate -s 1G $A; truncate -s 2G $B
 # hd0: a table with a FAT32 partition and a Linux one, and bytes in them

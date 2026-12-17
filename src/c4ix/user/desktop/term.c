@@ -13,7 +13,8 @@
 // while it does the window shows the last frame it presented and sends
 // the mouse and keys down its stdin instead of editing a line. The
 // window becomes a terminal again when the program says so, when Ctrl-C
-// stops it, or when the shell's prompt comes back.
+// stops it, or when the shell's prompt comes back (and not one that a
+// program under it writes: mc's shell's).
 //
 // Or a program may take the keys and leave the text, as from a tty in
 // raw mode: after ESC _ T r ESC \ each key goes down its stdin as it is
@@ -568,6 +569,19 @@ void term_close(struct win *w) {
     t->ended = 1;
 }
 
+// Is the shell waiting for a program it ran? Then a prompt is that program's:
+// the shell mc keeps under its panels, or one at the far end of an ssh
+static int shell_waits(int pid) {
+    int ti[TASKINFO_WORDS];
+    int i;
+    i = 0;
+    while (utaskinfo(i, ti)) {
+        if (ti[0] == pid) return ti[2] == TS_WAITING;
+        ++i;
+    }
+    return 0;
+}
+
 // Output waiting in the pipe; never blocks.
 void term_tick(struct win *w) {
     struct term *t;
@@ -587,7 +601,7 @@ void term_tick(struct win *w) {
         got = got + n;
         tg_feed(t->g, iobuf, n);
         // the shell's prompt ends "$ " (c4ix-sh -p) and is the last thing it writes
-        prompt = !t->bare && n >= 2 && iobuf[n - 2] == '$' && iobuf[n - 1] == ' ';
+        prompt = !t->bare && n >= 2 && iobuf[n - 2] == '$' && iobuf[n - 1] == ' ' && !shell_waits(t->pid);
         // The shell's prompt is back: whatever made this a canvas, or took
         // the keys, has ended. What was sent to it and not read -- a frame
         // ack, a key let go -- goes with it, as on a Ctrl-C: the shell

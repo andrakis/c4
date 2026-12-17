@@ -90,14 +90,14 @@
 #define SEEK_CUR 1
 #define SEEK_END 2
 
-// __C4IX_UNSIGNED_SIZE_T: a unit that needs it unsigned, as C has it. 2 (glib,
-// PCRE2, mc) is the word's width too, the same to the library's functions
+// __C4IX_UNSIGNED_SIZE_T: a unit that needs it unsigned, as C has it (musl's,
+// whose -1 is "no limit"; glib, PCRE2, vim, mc). A long: the word's width, the
+// same to the library's functions, where an unsigned int wraps at 32 bits on
+// the 64-bit machine too
 #ifndef __C4IX_UNSIGNED_SIZE_T
 typedef int size_t;
-#elif __C4IX_UNSIGNED_SIZE_T == 2
-typedef unsigned long size_t;
 #else
-typedef unsigned int size_t;   // musl's units (musl/README): their -1 is "no limit"
+typedef unsigned long size_t;
 #endif
 typedef long ptrdiff_t;
 typedef long ssize_t;

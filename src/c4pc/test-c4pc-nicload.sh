@@ -50,10 +50,10 @@ fi
 for f in c4pc.elf c4pc.iso .c4pc/kernel/c4ix32.c4r .c4pc/disk.tar .c4pc/iso/boot/images/c4dos.tar; do
   [ -f $f ] || { echo "test-c4pc-nicload: $f is not built (make c4pc.iso)"; exit 1; }
 done
+. src/c4pc/skip.sh
 if [ ! -x "$Q" ] || [ ! -w /dev/kvm ]; then
-  echo "  skip  the card under load in QEMU (no qemu-system-x86_64 with KVM)"
-  [ $fail = 0 ] && echo "test-c4pc-nicload: passed" || echo "test-c4pc-nicload: FAILED"
-  exit $fail
+  [ $fail = 0 ] || { echo "test-c4pc-nicload: FAILED"; exit 1; }
+  skip_all "the card under load in QEMU (no qemu-system-x86_64 with KVM)"
 fi
 LANP=${PORT:-$((23000 + $$ % 2000))}
 SECS=${NICLOAD_SECS:-90}

@@ -605,6 +605,7 @@ void tg_feed(struct tgrid *t, char *buf, int n) {
             t->esc = 0;
             if (c == '[') { t->esc = 2; t->np = 0; t->priv = 0; t->param[0] = 0; }
             else if (c == '_') { t->esc = 3; t->alen = 0; }
+            else if (c == ']' || c == 'P' || c == '^') { t->esc = 7; t->alen = 0; }   // a title and the like
             else if (c == '(') t->esc = 5;                 // G0's character set: next
             else if (c == ')' || c == '*' || c == '+' || c == '#' || c == '%') t->esc = 6;   // one more, not kept
             else {
@@ -621,6 +622,11 @@ void tg_feed(struct tgrid *t, char *buf, int n) {
         }
         if (t->esc == 5) { t->esc = 0; t->g0 = c == '0'; continue; }
         if (t->esc == 6) { t->esc = 0; continue; }
+        if (t->esc == 7) {                         // a string, dropped to its BEL or ESC \ (or 512 bytes)
+            if (c == 27) t->esc = 6;
+            else if (c == 7 || ++t->alen > 512) t->esc = 0;
+            continue;
+        }
         if (t->esc == 3) {                         // inside ESC _ ... ESC \
             if (c == 27) t->esc = 4;
             else if (t->alen < TG_APC) { t->abuf[t->alen] = c; ++t->alen; }

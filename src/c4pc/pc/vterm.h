@@ -299,6 +299,7 @@ static inline int vt_put(vterm *v, int c) {
       case '[': v->esc = 2; v->n = 0; v->priv = 0; v->args[0] = 0; return 0;
       case '(': v->esc = 3; return 0;
       case ')': case '*': case '+': case '#': case '%': v->esc = 4; return 0;
+      case ']': case 'P': case '^': case '_': v->esc = 5; v->n = 0; return 0;   /* a string: a title, ... */
       case '7': vt_save(v); return 1;
       case '8': vt_restore(v); return 1;
       case 'D': vt_index(v); return 1;
@@ -311,6 +312,12 @@ static inline int vt_put(vterm *v, int c) {
   }
   if (v->esc == 3) { v->esc = 0; v->g0 = c == '0'; return 0; }
   if (v->esc == 4) { v->esc = 0; return 0; }   /* G1-G3, line sizes: not kept */
+  if (v->esc == 5) {                   /* ... dropped, to its BEL or ESC \ (or 512 bytes) */
+    if (c == 7 || ++v->n > 512) v->esc = 0;
+    else if (c == 27) v->esc = 4;
+    if (!v->esc) v->n = 0;
+    return 0;
+  }
   if (v->esc == 2) {
     if (c >= '0' && c <= '9') { if (!v->n) v->n = 1; v->args[v->n - 1] = v->args[v->n - 1] * 10 + (c - '0'); return 0; }
     if (c == ';') { if (!v->n) v->n = 1; if (v->n < 8) v->args[v->n++] = 0; return 0; }

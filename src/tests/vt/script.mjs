@@ -8,8 +8,9 @@ const E = '\x1b', C = '\x1b[';
 const at = (r, c) => `${C}${r};${c}H`;
 
 export const parts = [
-  // the screen cleared, the cursor home
-  ['clear', `${C}2J${C}H` + 'vt test: the c4ix set'],
+  // the screen cleared, the cursor home; a title and a directory told to the
+  // terminal (OSC, ended by BEL and by ESC \), dropped
+  ['clear', `${C}2J${C}H` + 'vt test: ' + `${E}]0;a title\x07` + 'the c4ix' + `${E}]7;file://host/dir${E}\\` + ' set'],
   // a scroll region of rows 3 to 6: lines written into it scroll it at its
   // foot (a5 pushes a1 out), and rows 2 and 7 stay where they are
   ['region', at(2, 1) + 'above the region' + at(7, 1) + 'below the region' +

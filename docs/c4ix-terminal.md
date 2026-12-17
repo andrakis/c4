@@ -46,7 +46,8 @@ needs none of this.
 Wrapping waits: writing the last column arms a wrap that the next printable
 character takes (`xenl`), so a program can write the bottom right cell without
 the screen scrolling. Sequences other than these are read and dropped: `ESC =`
-and `ESC >`, `CSI > c`, OSC strings (`ESC ] ... BEL`).
+and `ESC >`, `CSI > c`, OSC strings
+(`ESC ] ...` to BEL or `ESC \`: a window's title) and the like.
 
 How each draws the line drawing:
 - **the page:** Unicode's box drawing characters, in the page's font.

@@ -372,7 +372,10 @@ function prerequisites() {
   // A run-* prerequisite is left to its test. Everything else is built
   // here, phony steps too (pre copies the images into the top directory,
   // which tests running at once would do over each other).
-  const want = new Set(['c4bb-images']);
+  // (and with --check, what a plain `make` builds: some tests read its images,
+  // test_basic or c4cc.c4r, without naming them, and passed only in a tree
+  // where it had been run -- 2026-12-18, a clean clone)
+  const want = new Set(opt.check ? ['all', 'c4bb-images'] : ['c4bb-images']);
   const sub = new Set();
   const add = p => {
     if (/^test-/.test(p)) { sub.add(p); if (!tests.includes(p)) tests.push(p); return; }

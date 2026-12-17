@@ -7,8 +7,9 @@ One command, one verdict. It ends with `check quick: all N passed`, or with
 `FAILED:` and what did, and its exit status says the same. Logs are in
 `.check/`, one for each test, and `.check/result.txt` has the run.
 
-Run them in a clone of the repository with a C compiler, GNU make and Node 24 or
-later. Nothing else is asked for silently: `make check` looks for what its tests
+Run them in a clone of the repository with a C compiler (gcc, with -m32), GNU
+make, Python 3 and Node 24 or later; the first run builds everything `make` and
+`make c4bb-images` do, about 25 minutes on four processors. Nothing else is asked for silently: `make check` looks for what its tests
 use before it builds anything, and names what is not there.
 
 ## It says "passed" only when it may

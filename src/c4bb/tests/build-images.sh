@@ -455,7 +455,14 @@ if [ ! -f $OUT/c4ix32.c4r ] || [ ! -f $PB/c4ix.c4r ] || \
     keep .c4bb_ix_libc_u.c4o libc/libc4ix.c4o
     keep .c4bb_lib/libc.c4s lib/libc.c4s
     cp .c4bb_lib/libc.c4s $DISK/c4ix-libc.c4s
-    say "libc's tests: libctest, pictest, unixtest, forktest, regextest, pthreadtest, nettest, randtest, ptytest, credtest, permtest, privtest, getpasstest"
+    # libiconv (iconv.h): static, beside libc, for the programs that convert
+    # text (-l $PB/lib/libiconv.c4l before libc); its tables, musl's, are
+    # octal escapes: -conforming
+    lc32 -c $C4IX_CELLS -O $G -conforming -fno-builtin -c -I src/c4ix/libc/include -I src/c4ix/libc src/c4ix/libc/iconv.c .c4bb_ix_libc_iconv.c4o > /dev/null
+    ./c4rlink32 -r .c4bb_ix_libc_iconv.c4o -o .c4bb_lib/libiconv.c4l > /dev/null
+    keep .c4bb_ix_libc_iconv.c4o libc/iconv.c4o
+    keep .c4bb_lib/libiconv.c4l lib/libiconv.c4l
+    say "libc's tests: libctest, pictest, unixtest, forktest, regextest, iconvtest, pthreadtest, nettest, randtest, ptytest, credtest, permtest, privtest, getpasstest"
     # libctest exercises it (libjs/tests/test-libjs.sh compares its output)
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/libctest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-libctest.c4r > /dev/null
@@ -481,6 +488,11 @@ if [ ! -f $OUT/c4ix32.c4r ] || [ ! -f $PB/c4ix.c4r ] || \
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-regextest.c4r > /dev/null
     keep .c4bb_ix_u.c4o libc/regextest.c4o
     keep $DISK/c4ix-regextest.c4r bin/c4ix-regextest.c4r
+    # iconvtest: libiconv, popen, aligned blocks (E6 of the editors' plan), glibc's answers
+    lc32 -c $C4IX_CELLS -O $G -conforming -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/iconvtest.c .c4bb_ix_u.c4o > /dev/null
+    ./c4rlink32 .c4bb_ix_u.c4o .c4bb_lib/libiconv.c4l -l .c4bb_lib/libc.c4s -o $DISK/c4ix-iconvtest.c4r > /dev/null
+    keep .c4bb_ix_u.c4o libc/iconvtest.c4o
+    keep $DISK/c4ix-iconvtest.c4r bin/c4ix-iconvtest.c4r
     # nettest: BSD sockets over loopback, and the names (N5, docs/c4pc-network.md)
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/nettest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-nettest.c4r > /dev/null
@@ -634,7 +646,7 @@ done
 # The ports (ports/README.md), the same way: each one checked out links its
 # programs for C4IX (ports/NAME/c4-images.sh c4ix), and one that is not here
 # leaves none behind. Only C4IX has them.
-PORTS=$(for p in ports/*/c4-images.sh; do if [ -f "$p" ]; then dirname "$p"; fi; done)
+PORTS=$(sh tools/ports.sh)
 for p in $PORTS; do . $p/c4-images.sh c4ix; done
 for p in $(sed -n "s|^[[:space:]]*path = ports/||p" .gitmodules); do
     [ -f ports/$p/c4-images.sh ] || rm -f $DISK/c4ix-$p.c4r $DISK/c4ix-$p-*
@@ -1094,7 +1106,8 @@ UNPACKED=$(python3 -I src/c4bb/tests/unpacked.py sizes $DISK)
     if [ -d third_party ]; then find third_party -type f -printf '%s %p\n' | sort -k2; fi; }) > $OUT/.disk-sizes
 awk -v pfx="$HOSTDIRS" 'BEGIN { n = split(pfx, p, " ") }
     { name = substr($0, index($0, " ") + 1)
-      for (i = 1; i <= n; i++) if (index(name, p[i]) == 1 && name != p[i] ".c4ix-dir") next; print }' \
+      for (i = 1; i <= n; i++) if (name == p[i] ".c4ix-dir") { print; next }   # one PREFIX in another too: ports/nano/syntax/
+      for (i = 1; i <= n; i++) if (index(name, p[i]) == 1) next; print }' \
     $OUT/.disk-sizes > $DISK/c4ix.sizes.tmp
 mv $DISK/c4ix.sizes.tmp $DISK/c4ix.sizes
 # index.json lists every file, and c4ix.sizes -- a lazy disk serves only

@@ -190,3 +190,8 @@ libjs/or1k/sysroot
 /.neatvi/
 /.btop/
 /.ncurses/
+/.nano/
+/.pcre2/
+/.glib/
+/.mc/
+/.vim/

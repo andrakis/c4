@@ -38,6 +38,9 @@ libc's units (src/c4ix/libc), each including some of these:
               (src/ctype/); strverscmp.c (src/string/): search.h's tree,
               wcwidth past 255 (128 to 255 are the C locale's, -1), and
               strverscmp
+  iconv.c     codepages.h, legacychars.h (src/locale/): the 8-bit code pages'
+              tables alone; the conversion is C4IX's own, after glibc's
+              answers
   crypt.c     crypt*.c, encrypt.c     crypt, crypt_r, encrypt, setkey: each
               file's own statics renamed apart, its macros undefined after
               it, and the unit compiled -conforming (its self-tests' keys

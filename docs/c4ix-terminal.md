@@ -26,13 +26,13 @@ needs none of this.
 | `CR`, `LF`, `BS`, `HT` | LF returns the carriage too (the emulators do a tty's `\n` → `\r\n` themselves); tabs every 8 columns |
 | `CSI r;c H`, `CSI n A/B/C/D`, `CSI n E/F`, `CSI n G`, `CSI n d` | cursor moves. Up and down stop at the scroll region's edge when they start inside it |
 | `CSI J`, `CSI K` (0, 1, 2) | erases |
-| `CSI ... m` | SGR: bold, reverse, the 16 colours (and 256 and 24-bit in two of them) |
+| `CSI ... m` | SGR: bold, underline, reverse, the 16 colours (and 256 and 24-bit in two of them) |
 | `CSI t;b r` | the scroll region (no arguments: the whole screen); the cursor goes home |
 | `ESC D`, `ESC M`, `ESC E` | index, reverse index (each scrolls the region at its edge), next line |
 | `CSI n S`, `CSI n T` | scroll the region up or down |
 | `CSI n L`, `CSI n M` | lines in and out at the cursor's row, inside the region; the cursor to column 1 |
 | `CSI n @`, `CSI n P`, `CSI n X` | characters in, out, and blanked at the cursor |
-| `ESC 7` / `ESC 8`, `CSI s` / `CSI u` | the cursor saved and restored, with its attributes and character set |
+| `ESC 7` / `ESC 8`, `CSI s` / `CSI u` | the cursor saved and restored, with its attributes and character set; the main screen's and the alternate one's apart |
 | `CSI ? 1049 h/l` (and `47`, `1047`) | the alternate screen; `1049` saves the cursor first and restores it after |
 | `CSI ? 1 h/l` | the cursor keys, Home and End as `ESC O A` ... instead of `ESC [ A` |
 | `ESC ( 0` / `ESC ( B` | DEC's line drawing for `` ` `` to `~`, and back to ASCII |
@@ -46,7 +46,8 @@ needs none of this.
 Wrapping waits: writing the last column arms a wrap that the next printable
 character takes (`xenl`), so a program can write the bottom right cell without
 the screen scrolling. Sequences other than these are read and dropped: `ESC =`
-and `ESC >`, `CSI > c`, OSC strings (`ESC ] ... BEL`).
+and `ESC >`, `CSI > c`, OSC strings
+(`ESC ] ...` to BEL or `ESC \`: a window's title) and the like.
 
 How each draws the line drawing:
 - **the page:** Unicode's box drawing characters, in the page's font.
@@ -103,7 +104,10 @@ The page and c4pc read the sequences and drop them.
 - **Erase colour.** The Terminal and c4pc erase in the current background,
   the page in none. The entry does not claim `bce`, so ncurses never relies on
   it.
-- **Underline** (`CSI 4 m`) only on the page; the entry has no `smul`.
+- **Underline** (`CSI 4 m`): the page and the Terminal underline every
+  character, c4pc's console only blanks (its cells are the VGA's 16 bits: an
+  underlined blank is a character of its own, drawn as a line, and as an
+  underscore on the VGA's text screen). vim's SpaceHi shows tabs so.
 
 ## Keys
 
@@ -118,12 +122,22 @@ All three send an xterm's keys:
 | F5–F12 | `ESC [ 15 ~`, `17`, `18`, `19`, `20`, `21`, `23`, `24 ~` |
 | Backspace | DEL (127) |
 | Alt with a key | `ESC` and the key |
+| Ctrl with a letter, or with `[` `\` `]` `^` `_` | its control code; as on an xterm, Ctrl-/ is `_`'s and Ctrl-6 `^`'s |
 
 The page decides keys in its worker (`libjs/keys.js`), and the page tells it
 whether the pane wants `ESC O` keys. The Terminal decides them in `term.c`,
 which asks the grid. c4pc decides them in `pc.c`'s `kbd_irq` for the PS/2
 keyboard, asking `hv_appcur()` when a text guest has the keys, and in `hv.c`'s
 `text_input` for keys typed in Machines' view.
+
+**Ctrl-C** is the machine's interrupt, unless the program at the terminal has
+turned signals off: termios without `ISIG` as well as without `ICANON`, which is
+how nano, vi and anything that calls ncurses's `raw()` run. Then it is a 3 like
+any other key (nano cancels a question with it). libc's `tcsetattr` says so to
+the console or the Terminal with `ESC _ T k ESC \` after the `ESC _ T r ESC \`
+of raw keys. Until E5 it was always an interrupt there: the desktop's Terminal
+went back to editing lines with nano still running in it. Over ssh it is the
+pty's `ISIG`, as anywhere.
 
 c4pc's PS/2 keyboard sent only the arrows, Home, End and Delete until E0, and
 Backspace was `^H`. It now sends the whole table. The keypad's `-` and `+` are
@@ -170,7 +184,7 @@ The entry claims 8 colours (`setaf`/`setab` with `CSI 3n m`/`CSI 4n m`).
 The emulators do more, but 8 is what every one of them draws the same way.
 
 **Not yet:** the mouse on the page and c4pc, insert mode (`CSI 4 h`),
-settable tab stops, underline everywhere.
+settable tab stops, characters underlined on c4pc.
 
 ## test-vt
 

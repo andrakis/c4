@@ -46,7 +46,12 @@ kill: 0 to me 0, to nobody -1 ESRCH
 readlink: /proc/self/exe 13 /bin/unixtest, /tmp -1 EINVAL
 child: via-exe GREETING=hello
 vfork: exec of /proc/self/exe exited 13
+child: via-execle GREETING=hello
+execl: exited 3, execlp along PATH 3, execle 13
 poll: a pipe's write end 1 POLLOUT, its reader closed 1 POLLERR
 poll: an alarm while blocked in poll: handler ran 1, poll -1 EINTR, then a 50 ms poll 0
+va_arg: 1 131 then -5000000000 7
+va_end: 1(2,15000) 2(3,15000) 3(4,15000) 4(5,15000) 5(6,15000) 6(0,15000)
+ many: a b c d e f g h i j k l m n o p q r s t u v w x y z A B C D E F G H I J K L M N
 execve: missing -1 ENOENT, still here
 unixtest: done

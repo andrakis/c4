@@ -929,6 +929,15 @@
 	(if (if (= ty 640) true (= ty 704)) 2
 	(if (if (= ty 896) true (if (= ty 960) true (= ty p:DOUBLE))) 8
 	p:WORD)))))))))
+;; ... an array type's, `sizeof (guintptr[16])` (glib's gvariant.c): V by each [N]
+(define p:constdims (lambda (v what)
+	(if (= (p:kind) 'Brak)
+		(begin
+			(p:advance)
+			(define n (p:constw what))
+			(p:expect 'Rbrak "] in sizeof")
+			(next p:constdims (* v n) what))
+	v)))
 (define p:constsizeof (lambda (what)
 	(begin
 		(p:advance)
@@ -937,7 +946,7 @@
 				(begin
 					(p:advance)
 					(define bt (p:basetype p:INT))
-					(define tv (p:ctysize (p:stars bt p:bq)))
+					(define tv (p:constdims (p:ctysize (p:stars bt p:bq)) what))
 					(p:expect 'Rparen ") after sizeof")
 					tv)
 			(p:csizeofx (p:expr 21) what)))
@@ -991,12 +1000,13 @@
 		(if (if (= h 'index) true (= h 'deref)) (- (p:ctyof (p:second e) what) p:PTR)
 		(if (if (= h 'member) true (= h 'arrow)) (p:third (p:membrec e what))
 		(if (= h 'cast) (p:second e)
+		(if (p:member?/atom h '(postinc postdec preinc predec)) (p:ctyof (p:second e) what)
 		(if (= h 'str) p:PTR
 		;; &X (E1): a pointer to X's type -- not to an array, whose type
 		;; here is its element's pointer
 		(if (if (= h 'addr) (not (p:carray? (p:second e) what)) false)
 			(+ (p:ctyof (p:second e) what) p:PTR)
-		(p:die (+ what ": sizeof of this expression is not a constant here")))))))))))
+		(p:die (+ what ": sizeof of this expression is not a constant here"))))))))))))
 ;; an array that expression e names (a variable or a member)
 (define p:carray? (lambda (e what)
 	(begin
@@ -2990,12 +3000,22 @@
 			(if (p:implicitint? t (tail toks))
 				(next p:untag (tail toks) (p:cons (+ (list 'Int 0) (tail (tail t))) acc))
 			(next p:untag (tail toks) acc))
+		;; constructor and destructor are keywords in an attribute alone: a
+		;; parameter's name, as glib's gthread.h has one, is a name
+		(if (if (= (head t) 'Constructor) true (= (head t) 'Destructor))
+			(next p:untag (tail toks) (p:cons (if (p:inattr? acc) t
+				(+ (list 'Id (if (= (head t) 'Constructor) "constructor" "destructor")) (tail (tail t)))) acc))
 		(if (= (head t) 'Attribute)
 			(begin
 				(define g (p:attrgroup (tail toks) 0 false))
 				(if (p:second g) (next p:untag (tail toks) (p:cons t acc))
 				(next p:untag (head g) acc)))
-		(next p:untag (tail toks) (p:cons t acc))))))))
+		(next p:untag (tail toks) (p:cons t acc)))))))))
+;; the tokens before this one, the last first, are an __attribute__'s ((
+(define p:inattr? (lambda (acc)
+	(if (empty? acc) false
+	(if (= (head (head acc)) 'Lparen) (next p:inattr? (tail acc))
+	(= (head (head acc)) 'Attribute)))))
 ;; `register NAME` and then = , ; [ or ): NAME's type is int
 (define p:implicitint? (lambda (t rest)
 	(if (= (p:second t) "register")

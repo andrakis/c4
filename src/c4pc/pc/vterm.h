@@ -28,7 +28,8 @@ typedef struct vterm {
   int appcur;                          /* ESC [ ? 1 h: the cursor keys send ESC O A (the keyboard asks) */
   int hide;                            /* ESC [ ? 25 l */
   int g0;                              /* ESC ( 0: line drawing */
-  int sx, sy, sg0; uint16_t sattr;     /* ESC 7 / ESC [ s: the cursor saved */
+  int ul;                              /* ESC [ 4 m: blanks are written underlined (VT_UL) */
+  int sx[2], sy[2], sg0[2], sul[2]; uint16_t sattr[2];  /* ESC 7 / ESC [ s: the cursor saved, each screen's own */
   int alt;                             /* on the alternate screen (ESC [ ? 1049 h) ... */
   uint16_t other[VT_CELLS];            /* ... and the screen it is not on */
   /* what the terminal says back (ESC [ 6 n): to the program's keyboard, or 0 for nowhere */
@@ -38,15 +39,22 @@ typedef struct vterm {
 } vterm;
 
 static inline int vt_bot(vterm *v) { return v->bot1 ? v->bot1 - 1 : VT_ROWS - 1; }
-static inline void vt_set(vterm *v, int i, uint16_t c) { v->cells[i] = c; if (v->mirror) v->mirror[i] = c; }
-static inline void vt_show(vterm *v, int from, int to) { if (v->mirror) for (int i = from; i < to; i++) v->mirror[i] = v->cells[i]; }
+/* an underlined blank: a 16-bit cell has no room for the attribute, so it is a
+ * character, the one CP437 has blank a second time (its no-break space, which
+ * vt_lat1 gives as a plain one). screen.c draws it as a line, in the cell's
+ * colour; the VGA's own text screen gets an underscore. Other characters are
+ * not underlined here */
+enum { VT_UL = 0xff };
+static inline uint16_t vt_vga(uint16_t c) { return (c & 0xff) == VT_UL ? (uint16_t)((c & 0xff00) | '_') : c; }
+static inline void vt_set(vterm *v, int i, uint16_t c) { v->cells[i] = c; if (v->mirror) v->mirror[i] = vt_vga(c); }
+static inline void vt_show(vterm *v, int from, int to) { if (v->mirror) for (int i = from; i < to; i++) v->mirror[i] = vt_vga(v->cells[i]); }
 /* a blank as an erase leaves it: in the colours now */
 static inline uint16_t vt_blank(vterm *v) { return (uint16_t)(v->attr | ' '); }
 static inline void vt_clear(vterm *v, int from, int to) { uint16_t b = vt_blank(v); for (int i = from; i < to; i++) vt_set(v, i, b); }
 static inline void vt_init(vterm *v, volatile uint16_t *mirror) {
   v->x = v->y = 0; v->attr = 0x0700; v->esc = v->n = v->priv = 0; v->mirror = mirror;
-  v->top = 0; v->bot1 = 0; v->wrap = v->nowrap = v->appcur = v->hide = v->g0 = v->alt = 0;
-  v->sx = v->sy = v->sg0 = 0; v->sattr = 0x0700;
+  v->top = 0; v->bot1 = 0; v->wrap = v->nowrap = v->appcur = v->hide = v->g0 = v->ul = v->alt = 0;
+  for (int i = 0; i < 2; i++) { v->sx[i] = v->sy[i] = v->sg0[i] = v->sul[i] = 0; v->sattr[i] = 0x0700; }
   v->u8n = v->u8got = v->u8cp = 0;
   for (int i = 0; i < VT_CELLS; i++) v->cells[i] = v->other[i] = 0x0700 | ' ';
   vt_show(v, 0, VT_CELLS);
@@ -80,9 +88,10 @@ static inline void vt_rindex(vterm *v) {
   else if (v->y > 0) v->y--;
 }
 static inline void vt_reply(vterm *v, const char *s) { int n = 0; while (s[n]) n++; if (v->reply) v->reply(v->ctx, s, n); }
-static inline void vt_save(vterm *v) { v->sx = v->x; v->sy = v->y; v->sattr = v->attr; v->sg0 = v->g0; }
+static inline void vt_save(vterm *v) { int a = v->alt; v->sx[a] = v->x; v->sy[a] = v->y; v->sattr[a] = v->attr; v->sg0[a] = v->g0; v->sul[a] = v->ul; }
 static inline void vt_restore(vterm *v) {
-  v->x = v->sx; v->y = v->sy; v->attr = v->sattr; v->g0 = v->sg0; v->wrap = 0;
+  int a = v->alt;
+  v->x = v->sx[a]; v->y = v->sy[a]; v->attr = v->sattr[a]; v->g0 = v->sg0[a]; v->ul = v->sul[a]; v->wrap = 0;
 }
 /* to the alternate screen (on 1) or back (0) */
 static inline void vt_screen(vterm *v, int on) {
@@ -170,10 +179,12 @@ static inline void vt_csi(vterm *v, int c) {
       }
       break;
     case 'm':
-      if (!v->n) { v->attr = 0x0700; break; }
+      if (!v->n) { v->attr = 0x0700; v->ul = 0; break; }
       for (int i = 0; i < v->n; i++) {
         int a = v->args[i];
-        if (a == 0) v->attr = 0x0700;
+        if (a == 0) { v->attr = 0x0700; v->ul = 0; }
+        else if (a == 4) v->ul = 1;
+        else if (a == 24) v->ul = 0;
         else if (a == 1) v->attr |= 0x0800;
         else if (a == 22) v->attr &= 0xf7ff;
         else if (a == 7) v->attr = (uint16_t)(((v->attr & 0x0f00) << 4) | ((v->attr & 0xf000) >> 4));
@@ -194,6 +205,8 @@ static const uint8_t vt_acs[31] = {
   0xc4, 0xc4, 0xc4, '_', 0xc3, 0xb4, 0xc1, 0xc2, 0xb3, 0xf3, 0xf2, 0xe3, '!', 0x9c, 0xfa };
 static inline void vt_char(vterm *v, int c) {
   if (v->g0 && c >= 0x60 && c <= 0x7e) c = vt_acs[c - 0x60];
+  if ((c & 0xff) == VT_UL) c = ' ';
+  if (v->ul && c == ' ') c = VT_UL;
   if (v->wrap) { v->x = 0; vt_index(v); }
   vt_set(v, v->y * VT_COLS + v->x, (uint16_t)(v->attr | (uint8_t)c));
   if (v->x < VT_COLS - 1) v->x++;
@@ -206,7 +219,7 @@ static inline void vt_char(vterm *v, int c) {
  * square, triangles and arrows -- and "?" for the rest, two for a wide
  * one. Bytes that are not UTF-8 are CP437's own, as all bytes were before. */
 static const uint8_t vt_lat1[96] = {   /* U+00A0 to U+00FF */
-  0xff, 0xad, 0x9b, 0x9c, '?', 0x9d, '|', 0x15, '"', 'c', 0xa6, 0xae, 0xaa, '-', 'r', '-',
+  ' ', 0xad, 0x9b, 0x9c, '?', 0x9d, '|', 0x15, '"', 'c', 0xa6, 0xae, 0xaa, '-', 'r', '-',
   0xf8, 0xf1, 0xfd, '3', '\'', 0xe6, 0x14, 0xfa, ',', '1', 0xa7, 0xaf, 0xac, 0xab, '?', 0xa8,
   'A', 'A', 'A', 'A', 0x8e, 0x8f, 0x92, 0x80, 'E', 0x90, 'E', 'E', 'I', 'I', 'I', 'I',
   'D', 0xa5, 'O', 'O', 'O', 'O', 0x99, 'x', 'O', 'U', 'U', 'U', 0x9a, 'Y', '?', 0xe1,
@@ -298,6 +311,7 @@ static inline int vt_put(vterm *v, int c) {
       case '[': v->esc = 2; v->n = 0; v->priv = 0; v->args[0] = 0; return 0;
       case '(': v->esc = 3; return 0;
       case ')': case '*': case '+': case '#': case '%': v->esc = 4; return 0;
+      case ']': case 'P': case '^': case '_': v->esc = 5; v->n = 0; return 0;   /* a string: a title, ... */
       case '7': vt_save(v); return 1;
       case '8': vt_restore(v); return 1;
       case 'D': vt_index(v); return 1;
@@ -310,6 +324,12 @@ static inline int vt_put(vterm *v, int c) {
   }
   if (v->esc == 3) { v->esc = 0; v->g0 = c == '0'; return 0; }
   if (v->esc == 4) { v->esc = 0; return 0; }   /* G1-G3, line sizes: not kept */
+  if (v->esc == 5) {                   /* ... dropped, to its BEL or ESC \ (or 512 bytes) */
+    if (c == 7 || ++v->n > 512) v->esc = 0;
+    else if (c == 27) v->esc = 4;
+    if (!v->esc) v->n = 0;
+    return 0;
+  }
   if (v->esc == 2) {
     if (c >= '0' && c <= '9') { if (!v->n) v->n = 1; v->args[v->n - 1] = v->args[v->n - 1] * 10 + (c - '0'); return 0; }
     if (c == ';') { if (!v->n) v->n = 1; if (v->n < 8) v->args[v->n++] = 0; return 0; }

@@ -566,6 +566,30 @@
 	(if (>= i n) v
 	(next lex:charfold buf (+ i 1) n (+ (* v 256) (string:byte buf i))))))
 
+;; \uXXXX and \UXXXXXXXX in a string (C99's universal character names,
+;; -conforming): the character in UTF-8, as gcc writes it. The N hex digits
+;; from i, or -1 where one is missing
+(define lex:ucn (lambda (i n v)
+	(if (= n 0) v
+	(begin
+		(define d (lex:hexval (lex:peek i)))
+		(if (< d 0) -1
+		(next lex:ucn (+ i 1) (- n 1) (+ (* v 16) d)))))))
+;; character v in UTF-8 into buf at n: the length after
+(define lex:utf8 (lambda (v buf n)
+	(if (< v 128) (begin (string:byte! buf n v) (+ n 1))
+	(if (< v 2048)
+		(begin (string:byte! buf n (+ 192 (/ v 64)))
+			(string:byte! buf (+ n 1) (+ 128 (bit:and v 63))) (+ n 2))
+	(if (< v 65536)
+		(begin (string:byte! buf n (+ 224 (/ v 4096)))
+			(string:byte! buf (+ n 1) (+ 128 (bit:and (/ v 64) 63)))
+			(string:byte! buf (+ n 2) (+ 128 (bit:and v 63))) (+ n 3))
+	(begin (string:byte! buf n (+ 240 (/ v 262144)))
+		(string:byte! buf (+ n 1) (+ 128 (bit:and (/ v 4096) 63)))
+		(string:byte! buf (+ n 2) (+ 128 (bit:and (/ v 64) 63)))
+		(string:byte! buf (+ n 3) (+ 128 (bit:and v 63))) (+ n 4)))))))
+
 ;; decode [i,end) into buf; returns the decoded length
 (define lex:strdecode (lambda (i end buf n)
 	(if (>= i end) n
@@ -577,9 +601,15 @@
 			(if (if lex:conforming (= (lex:peek (+ i 1)) 10) false)
 				(next lex:strdecode (+ i 2) end buf n)
 			(begin
+				(define ud (if lex:conforming
+					(if (= (lex:peek (+ i 1)) 117) 4 (if (= (lex:peek (+ i 1)) 85) 8 0)) 0))
+				(define uv (if (> ud 0) (lex:ucn (+ i 2) ud 0) -1))
+				(if (>= uv 0)
+					(next lex:strdecode (+ (+ i 2) ud) end buf (lex:utf8 uv buf n))
+				(begin
 				(define j (lex:escape2 (+ i 1)))
 				(string:byte! buf n lex:val)
-				(next lex:strdecode j end buf (+ n 1))))
+				(next lex:strdecode j end buf (+ n 1))))))
 		(begin
 			(string:byte! buf n c)
 			(next lex:strdecode (+ i 1) end buf (+ n 1))))))))
@@ -850,6 +880,12 @@
 		(if (if (if (= c 43) true (= c 45)) (lex:ppexp? (lex:peek (- k 1))) false)
 			(next lex:ppend (+ k 1))
 		k)))))
+;; is what comes before k, on its line, a '#'? Then the word at k + 1 is a
+;; directive's name
+(define lex:afterhash? (lambda (k)
+	(if (< k 0) false
+	(if (if (= (string:byte lex:src k) 32) true (= (string:byte lex:src k) 9)) (next lex:afterhash? (- k 1))
+	(= (string:byte lex:src k) 35)))))
 
 ;; ---- main loop ----
 
@@ -913,10 +949,12 @@
 				(define kw (if lex:pp false
 					(if (lex:kwlook lex:keywords name) (lex:kwlook lex:keywords name)
 						(lex:kwlook lex:keywords2 name))))
-				;; arm the <...> header scan; cleared at end of line,
-				;; so it only bites on an actual #include line
+				;; arm the <...> header scan; cleared at end of line.
+				;; Only after a '#': "include" is a name like any
+				;; other, and `include && count < 2` (vim's
+				;; textobject.c) is no header
 				(if lex:pp
-					(if (= name "include") (set! lex:want-header true) nil) nil)
+					(if (= name "include") (set! lex:want-header (lex:afterhash? (- i 1))) nil) nil)
 				;; In pp mode an identifier carries a fourth field: 1
 				;; when '(' TOUCHES it. That single bit is what
 				;; separates "#define ADD(a,b) ..." (function-like)

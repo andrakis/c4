@@ -42,7 +42,21 @@ function page(script) {
     for (const c of script.slice(i, i + 3)) t.write(c.charCodeAt(0));
     t.flush();
   }
-  return t.screenText() + '\n' + said(back);
+  // blanks underlined, as the other two print them
+  let ul = '';
+  const COL = { '#cd0000': 1, '#cdcd00': 3 }, h = t.home();
+  for (let r = 0; r < 25; r++) {
+    const row = t.lines[h + r] || [];
+    for (let c = 0; c < row.length; c++) {
+      const st = row[c].ch === ' ' && /underline/.test(row[c].style || '') ? row[c].style : null;
+      if (!st) continue;
+      let e = c;
+      while (row[e + 1] && row[e + 1].ch === ' ' && row[e + 1].style === st) e++;
+      ul += `-- underlined ${r + 1},${c + 1}-${e + 1} 3${COL[(/color:(#\w+)/.exec(st) || [])[1]]}\n`;
+      c = e;
+    }
+  }
+  return t.screenText() + '\n' + ul + said(back);
 }
 
 const run = (cmd, args) => {

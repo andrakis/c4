@@ -85,7 +85,7 @@ struct tgrid *tg_new(int win) {
     t->win = win;
     clear(t, 0, t->rows * t->cols);
     t->fg = 7; t->cursor = 1;
-    t->bot = t->rows - 1; t->sfg = 7;
+    t->bot = t->rows - 1; t->sfg[0] = 7; t->sfg[1] = 7;
     t->u8n = 0; t->u8got = 0;
     t->mmode = 0; t->msgr = 0; t->mbtn = 0 - 1; t->mcol = 1; t->mrow = 1;
     return t;
@@ -275,7 +275,7 @@ static int attr(struct tgrid *t) {
     f = t->fg; b = t->bg;
     if (t->bold && f < 8) f = f + 8;
     if (t->rev) { x = f; f = b; b = x; }
-    return (f << 8) | (b << 16);
+    return (f << 8) | (b << 16) | (t->ul ? TG_UL : 0);
 }
 
 // DEC's line drawing (ESC ( 0), ` to ~: the lines, corners, tees, scan
@@ -401,12 +401,18 @@ static void tg_u8flush(struct tgrid *t) {
     t->u8n = 0; t->u8got = 0;
 }
 
-// ESC 7 and ESC 8 (CSI s and u): the cursor, its colours and its character set
+// ESC 7 and ESC 8 (CSI s and u): the cursor, its colours and its character
+// set, each screen's own, as xterm has them: ncurses saves one on the
+// alternate screen, and ESC [ ? 1049 l brings back the main one's
 static void tg_save(struct tgrid *t) {
-    t->sx = t->cx; t->sy = t->cy; t->sfg = t->fg; t->sbg = t->bg; t->sbold = t->bold; t->srev = t->rev; t->sg0 = t->g0;
+    int a;
+    a = t->alt != 0;
+    t->sx[a] = t->cx; t->sy[a] = t->cy; t->sfg[a] = t->fg; t->sbg[a] = t->bg; t->sbold[a] = t->bold; t->srev[a] = t->rev; t->sul[a] = t->ul; t->sg0[a] = t->g0;
 }
 static void tg_restore(struct tgrid *t) {
-    t->cx = t->sx; t->cy = t->sy; t->fg = t->sfg; t->bg = t->sbg; t->bold = t->sbold; t->rev = t->srev; t->g0 = t->sg0;
+    int a;
+    a = t->alt != 0;
+    t->cx = t->sx[a]; t->cy = t->sy[a]; t->fg = t->sfg[a]; t->bg = t->sbg[a]; t->bold = t->sbold[a]; t->rev = t->srev[a]; t->ul = t->sul[a]; t->g0 = t->sg0[a];
     t->wrap = 0;
     if (t->cx >= t->cols) t->cx = t->cols - 1;
     if (t->cy >= t->rows) t->cy = t->rows - 1;
@@ -451,9 +457,11 @@ static void sgr(struct tgrid *t) {
     k = 0;
     while (k < t->np) {
         p = t->param[k];
-        if (p == 0) { t->fg = 7; t->bg = 0; t->bold = 0; t->rev = 0; }
+        if (p == 0) { t->fg = 7; t->bg = 0; t->bold = 0; t->rev = 0; t->ul = 0; }
         else if (p == 1) t->bold = 1;
         else if (p == 22) t->bold = 0;
+        else if (p == 4) t->ul = 1;
+        else if (p == 24) t->ul = 0;
         else if (p == 7) t->rev = 1;
         else if (p == 27) t->rev = 0;
         else if (p >= 30 && p <= 37) t->fg = p - 30;
@@ -561,7 +569,7 @@ static void tg_reset(struct tgrid *t) {
     tg_screen(t, 0);
     t->top = 0; t->bot = t->rows - 1;
     t->nowrap = 0; t->appcur = 0; t->g0 = 0; t->cursor = 1;
-    t->fg = 7; t->bg = 0; t->bold = 0; t->rev = 0;
+    t->fg = 7; t->bg = 0; t->bold = 0; t->rev = 0; t->ul = 0;
     t->u8n = 0; t->u8got = 0;
     t->mmode = 0; t->msgr = 0; t->mbtn = 0 - 1;
     clear(t, 0, t->rows * t->cols);
@@ -599,6 +607,7 @@ void tg_feed(struct tgrid *t, char *buf, int n) {
             t->esc = 0;
             if (c == '[') { t->esc = 2; t->np = 0; t->priv = 0; t->param[0] = 0; }
             else if (c == '_') { t->esc = 3; t->alen = 0; }
+            else if (c == ']' || c == 'P' || c == '^') { t->esc = 7; t->alen = 0; }   // a title and the like
             else if (c == '(') t->esc = 5;                 // G0's character set: next
             else if (c == ')' || c == '*' || c == '+' || c == '#' || c == '%') t->esc = 6;   // one more, not kept
             else {
@@ -615,6 +624,11 @@ void tg_feed(struct tgrid *t, char *buf, int n) {
         }
         if (t->esc == 5) { t->esc = 0; t->g0 = c == '0'; continue; }
         if (t->esc == 6) { t->esc = 0; continue; }
+        if (t->esc == 7) {                         // a string, dropped to its BEL or ESC \ (or 512 bytes)
+            if (c == 27) t->esc = 6;
+            else if (c == 7 || ++t->alen > 512) t->esc = 0;
+            continue;
+        }
         if (t->esc == 3) {                         // inside ESC _ ... ESC \
             if (c == 27) t->esc = 4;
             else if (t->alen < TG_APC) { t->abuf[t->alen] = c; ++t->alen; }
@@ -1036,6 +1050,19 @@ static void row_build(struct tgrid *t, int r) {
             ++k;
         }
     }
+    // underlines (kind 3), each in one colour, over the text
+    c = 0;
+    while (c < t->cols) {
+        f = (row[c] >> 8) & 255;
+        g = row[c] & TG_UL;
+        start = c;
+        while (c < t->cols && ((row[c] >> 8) & 255) == f && (row[c] & TG_UL) == g) ++c;
+        if (g) {
+            if (k == RUNMAX) { t->rowk[r] = 0 - 1; t->rowok[r] = 1; return; }
+            run[3 * k] = start; run[3 * k + 1] = c - start; run[3 * k + 2] = (3 << 8) | f;
+            ++k;
+        }
+    }
     t->rowk[r] = k;
     t->rowok[r] = 1;
 }
@@ -1212,6 +1239,14 @@ static void row_scan(int *row, int cols, int r, int ox, int oy) {
         while (tmp[k]) { if (tmp[k] != ' ') a = 1; ++k; }
         if (a) d_textn(ox + start * CW, oy + r * CH + 1, tg_pal[f], TG_FONT, F_MONO, CW, tmp, c - start);
     }
+    c = 0;
+    while (c < cols) {
+        f = (row[c] >> 8) & 255;
+        g = row[c] & TG_UL;
+        start = c;
+        while (c < cols && ((row[c] >> 8) & 255) == f && (row[c] & TG_UL) == g) ++c;
+        if (g) d_rect(ox + start * CW, oy + r * CH + CH - 2, (c - start) * CW, 1, tg_pal[f]);
+    }
 }
 
 // The grid, a row at a time from the row cache (the scan of 2,000 cells
@@ -1237,6 +1272,7 @@ void tg_draw(struct tgrid *t, int ox, int oy, int focused) {
         k = 0;
         while (k < n) {
             if ((run[2] >> 8) == 2) tg_acs_cells(t->cell + g * t->cols + run[0], run[1], ox + run[0] * CW, oy + r * CH, tg_pal[run[2] & 255]);
+            else if ((run[2] >> 8) == 3) d_rect(ox + run[0] * CW, oy + r * CH + CH - 2, run[1] * CW, 1, tg_pal[run[2] & 255]);
             else if (run[2] >> 8) {
                 row_text(t, g, run[0], run[1]);
                 d_textn(ox + run[0] * CW, oy + r * CH + 1, tg_pal[run[2] & 255], TG_FONT, F_MONO, CW, tmp, run[1]);

@@ -33,13 +33,15 @@
 (define g:curretq 0)
 (define g:die (lambda (msg)
 	(error (+ "c4lc gen: " msg (if (= g:curfn "") "" (+ " (in function " g:curfn (g:fnwhere g:curfn) ")"))))))
-;; ", FILE:LINE" of function n's name (c4lc-parse's p:fnat), or nothing
+;; ", FILE:LINE" of the statement being generated, which -g knows, or of
+;; function n's name (c4lc-parse's p:fnat), or nothing
 (define g:fnwhere (lambda (n)
 	(begin
 		(define a (p:assoc n p:fnat))
-		(define f (if a (lex:file-of (p:second a)) 0))
-		(if (if a (< f (length lex:files)) false)
-			(+ ", " (head (index lex:files f)) ":" (lex:line-of (p:second a)))
+		(define at (if (if p:lines (> g:lineloc 0) false) g:lineloc (if a (p:second a) -1)))
+		(define f (if (< at 0) 0 (lex:file-of at)))
+		(if (if (< at 0) false (< f (length lex:files)))
+			(+ ", " (head (index lex:files f)) ":" (lex:line-of at))
 		""))))
 
 ;; ---- machine constants (c4cc's) ----
@@ -4645,6 +4647,7 @@
 	(begin
 		(define n (g:third d))
 		(set! g:curfn n)
+		(set! g:lineloc 0)
 		(set! g:curret (g:second d))
 		(set! g:curretq (g:nz (index d 8)))
 		(define ps (index d 3))

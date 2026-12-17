@@ -133,7 +133,7 @@ export class Terminal {
     this.g0 = false;             // ESC ( 0: line drawing
     this.top = 0;                // the scroll region, screen rows top to bot
     this.bot = this.rows - 1;
-    this.saved = null;           // ESC 7
+    this.saved = [null, null];   // ESC 7: the main screen's, and the alternate one's
     this.main = null;            // on the alternate screen: the main one's lines and cursor
     this.flushTimer = null;
     if (this.el) this.el.innerHTML = '';
@@ -326,10 +326,12 @@ export class Terminal {
     if (to >= r.length) r.length = Math.min(r.length, from);
   }
 
-  // ESC 7 / ESC 8 (and CSI s / u): the cursor, its attributes, its character set
-  save() { this.saved = { r: this.row(), cx: this.cx, state: { ...this.state }, g0: this.g0 }; }
+  // ESC 7 / ESC 8 (and CSI s / u): the cursor, its attributes, its character
+  // set; each screen's own, as xterm has them (ncurses saves one on the
+  // alternate screen, and ?1049l brings back the main one's)
+  save() { this.saved[this.main ? 1 : 0] = { r: this.row(), cx: this.cx, state: { ...this.state }, g0: this.g0 }; }
   restore() {
-    const s = this.saved || { r: 0, cx: 0, state: { fg: null, bg: null, bold: false, underline: false, reverse: false }, g0: false };
+    const s = this.saved[this.main ? 1 : 0] || { r: 0, cx: 0, state: { fg: null, bg: null, bold: false, underline: false, reverse: false }, g0: false };
     this.setRow(s.r);
     this.cx = Math.min(s.cx, this.cols - 1);
     this.state = { ...s.state };

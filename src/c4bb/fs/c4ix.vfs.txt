@@ -76,6 +76,7 @@ ARCHIVES = c4ix-root.tgz
 		unixtest: c4ix-unixtest.c4r
 		forktest: c4ix-forktest.c4r
 		regextest: c4ix-regextest.c4r
+		iconvtest: c4ix-iconvtest.c4r
 		nettest: c4ix-nettest.c4r
 		pthreadtest: c4ix-pthreadtest.c4r
 		randtest: c4ix-randtest.c4r

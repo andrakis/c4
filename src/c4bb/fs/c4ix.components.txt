@@ -116,6 +116,34 @@ description: The vi editor (neatvi), and ex: in a terminal, or from the
  desktop's Go menu.
 port: neatvi
 
+name: nano
+group: tools
+summary: GNU nano
+description: The nano editor, and rnano: in a terminal, or from the
+ desktop's Go menu. Its keys are along the bottom of its screen; it colours
+ C, shell, makefiles and some forty other languages (/usr/share/nano).
+port: nano
+depends: ncurses
+
+name: vim
+group: tools
+summary: Vim
+description: Vi IMproved, with its syntax colouring, its directory browser
+ (netrw), its help and its own scripting: in a terminal, or from the
+ desktop's Go menu. F5 builds and F6 runs C, Lisp, Forth and shell files with
+ C4IX's own tools; tabs are underlined in red (F3 turns that off).
+port: vim
+depends: ncurses
+
+name: mc
+group: tools
+summary: Midnight Commander
+description: A file manager in two panels, with an editor and a viewer of its
+ own, for a terminal or from the desktop's Go menu. F1 is its help, F10 or
+ Esc 0 leaves it; it opens tar and cpio archives as directories.
+port: mc
+depends: ncurses
+
 name: btop
 group: tools
 summary: btop

@@ -4,4 +4,17 @@ pthreadtest: pthread_once runs once: ok
 pthreadtest: errno is each thread's own: ok
 pthreadtest: ... and the first thread's its own: ok
 pthreadtest: four threads write one FILE, 200 whole lines: ok
+pthreadtest: a key's value is each thread's own: ok
+pthreadtest: its destructor gets each at the thread's end: ok
+pthreadtest: a deleted key is refused: ok
+pthreadtest: a recursive mutex is locked again by its owner: ok
+pthreadtest: a thread's stack size is kept, too small a one refused: ok
+pthreadtest: another thread finds it busy: ok
+pthreadtest: and gets it once it is unlocked as often: ok
+pthreadtest: readers share a reader-writer lock, a writer waits: ok
+pthreadtest: and writes when none reads: ok
+pthreadtest: a timed wait ends at its time: ok
+pthreadtest: one already past does not wait: ok
+pthreadtest: a signal ends one before its time: ok
+pthreadtest: and no later sleep: ok
 pthreadtest: done

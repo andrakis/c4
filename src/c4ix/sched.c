@@ -360,7 +360,7 @@ void task_state(struct task *t, int s) {
     if (s == TS_READY) {
         if (!t->cpuidle) rq_add(t);
     } else if (s == TS_SLEEPING) {
-        if (t->ev_wait) Q_PUSH(pl_head, t, Q_POLL);
+        if (t->ev_wait & ~EV_FUTEX) Q_PUSH(pl_head, t, Q_POLL);
         else sl_add(t);
         // CPU 0's idle loop naps to the soonest deadline it knew of, and
         // the other CPUs park with none: one sooner, set on another CPU,
@@ -1010,7 +1010,7 @@ void sched_new_slice() {
 static int sched_evpoll(struct task *t);
 static int sched_unblocked(struct task *n) {
     if (n->state == TS_SLEEPING) {
-        if (__time() - n->ck_wake < 0 && !(n->ev_wait && sched_evpoll(n))) return 0;
+        if (__time() - n->ck_wake < 0 && !((n->ev_wait & ~EV_FUTEX) && sched_evpoll(n))) return 0;
         sched_wakeup(n);
         return 1;
     }
@@ -1905,7 +1905,8 @@ static void sched_interrupt() {
     t = sched_foreground();
     // a shell editing its line with the console's keys (ESC _ T e,
     // console.c): the Ctrl-C is the line's, which it drops
-    if (sched_reading_console(t) && con_intr_key(t->id)) return;
+    // -- or a program whose termios has no ISIG (ESC _ T k)
+    if (t && con_intr_key(t->id, sched_reading_console(t))) return;
     if (sched_reading_console(t) && t == sched_session()) t = 0;
     // No foreground job: fall back to the running task, which covers a
     // program with nothing above it at all.

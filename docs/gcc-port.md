@@ -166,8 +166,7 @@ This is the picoJava and ZPU recipe (§2.3), fitted to `LDL`/`STL`.
   - a `long long` is two words, high pushed first (§14.7);
   - a struct is returned through a hidden last argument (§14.11);
   - varargs follow C4IX's own convention: `va_start` reads a word below
-    the last named parameter (`libc.h`, `__c4cc_make_va`,
-    `__c4ix_uva_adj`).
+    the last named parameter (`libc.h`, `__c4cc_make_va`).
 
   Getting this wrong fails silently, so the first tests are calls across
   the two compilers both ways.

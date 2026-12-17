@@ -43,7 +43,8 @@ bad () { echo "  FAIL  $*"; fail=1; }
 for f in c4pc.elf c4pc.iso .c4pc/kernel/c4ix32.c4r .c4pc/disk.tar; do
   [ -f $f ] || { echo "test-c4pc-ftp: $f is not built (make c4pc.iso)"; exit 1; }
 done
-if [ ! -x "$Q" ] || [ ! -w /dev/kvm ]; then echo "  skip  FTP in QEMU (no qemu-system-x86_64 with KVM)"; exit 0; fi
+. src/c4pc/skip.sh
+if [ ! -x "$Q" ] || [ ! -w /dev/kvm ]; then skip_all "FTP in QEMU (no qemu-system-x86_64 with KVM)"; fi
 CP=${PORT:-$((30000 + $$ % 2000))}
 
 # the big file: Duke Nukem 3D's GRP's size, random bytes

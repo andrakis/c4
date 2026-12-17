@@ -18,10 +18,9 @@
 // has no OS accelerators (bit 1: it has); cx_os(1) and cx_os(0) turn it,
 // giving it as it was.
 //
-// THE CRYPTO PRIMITIVES (2-10; docs/c4ix-ssh.md S5, docs/c4ix-tls.md TLS4
-// and TLS5). Each is one primitive, not a protocol, so that Dropbear's
-// libtomcrypt and curve25519.c, the libc's crypt and mbedTLS call the same
-// numbers. They are constant time on every machine that has them: nothing
+// THE CRYPTO PRIMITIVES (2-11; docs/c4ix-ssh.md S5, docs/c4ix-tls.md H2).
+// Each is one primitive, not a protocol, so that Dropbear's libtomcrypt and
+// curve25519.c, the libc's crypt and libtls's BearSSL call the same numbers. They are constant time on every machine that has them: nothing
 // branches on a secret or looks a table up with one. Each gives the same
 // bytes as the C it stands in for, which keeps running where they are none.
 // A "32-bit value" is a word of the program, as c4lc stores an unsigned int
@@ -63,7 +62,7 @@
 //                                 incremented before each block with pre
 //                                 (libtomcrypt's ctr_encrypt, whose counter
 //                                 is the last block's), else after it (NIST
-//                                 SP 800-38A's, mbedTLS's); written back.
+//                                 SP 800-38A's, GCM's); written back.
 //                                 rk and rounds as cx_aes's
 //   cx_x25519(b, out, scalar, point)
 //                                 RFC 7748's X25519, 32 bytes each: the
@@ -80,6 +79,25 @@
 //                                 || M) mod L. -1 where A is no point, as
 //                                 TweetNaCl's unpackneg finds it (y >= p,
 //                                 or no x), and out is not written
+//   cx_ghash(b, y, h, data, len)  GCM's GHASH (SP 800-38D 6.4) over len
+//                                 bytes of data, the last block filled out
+//                                 with zeros, into y by h, 16 bytes each
+//
+// THE SIGNATURE CHECKS (12, 13; docs/c4ix-tls.md H2), for PUBLIC VALUES
+// ONLY: a public key, a signature, a hash. They are not constant time, and
+// nothing secret may be given to them.
+//   cx_rsa_pub(b, x, xlen, n, nlen, e, elen)
+//                                 x = x^e mod n, big-endian numbers, x in
+//                                 place: 1, or 0 where n is even, x >= n or
+//                                 x is not as long as n (its first zeros
+//                                 passed over), and x is not written. -1
+//                                 past 4096 bits, or an e past 64
+//   cx_ecdsa_vrfy(b, curve, hash, hlen, q, sig, siglen)
+//                                 1 where sig, r then s, half of siglen
+//                                 each, is a signature of hash by the key
+//                                 q, an uncompressed point (4, x, y); else
+//                                 0. The curve by its number in TLS: 23
+//                                 P-256, 24 P-384, -1 for any other
 //
 // Each probes all it reads and writes first, so a page that is not there
 // faults before anything is written and the instruction runs again.
@@ -101,7 +119,10 @@ enum {
     CX_X25519 = 7,      // (out, scalar, point)
     CX_ED25519_BASE = 8,    // (out, scalar)
     CX_ED25519_CHECK = 9,   // (out, s, h, a)
-    CX_AES_CTR = 10         // (rk, rounds, ctr, in, out, n, pre)
+    CX_AES_CTR = 10,        // (rk, rounds, ctr, in, out, n, pre)
+    CX_GHASH = 11,          // (y, h, data, len)
+    CX_RSA_PUB = 12,        // (x, xlen, n, nlen, e, elen): public values only
+    CX_ECDSA_VRFY = 13      // (curve, hash, hlen, q, sig, siglen): public values only
 };
 
 #ifdef __c4_inttypes__
@@ -118,6 +139,9 @@ enum {
 #define cx_ed25519_base(b, out, s) __c4_opcode((out), (s), (b) + CX_ED25519_BASE)
 #define cx_ed25519_check(b, out, s, h, a) __c4_opcode((out), (s), (h), (a), (b) + CX_ED25519_CHECK)
 #define cx_aes_ctr(b, rk, nr, ctr, in, out, n, pre) __c4_opcode((rk), (nr), (ctr), (in), (out), (n), (pre), (b) + CX_AES_CTR)
+#define cx_ghash(b, y, h, data, len) __c4_opcode((y), (h), (data), (len), (b) + CX_GHASH)
+#define cx_rsa_pub(b, x, xlen, n, nlen, e, elen) __c4_opcode((x), (xlen), (n), (nlen), (e), (elen), (b) + CX_RSA_PUB)
+#define cx_ecdsa_vrfy(b, cv, h, hlen, q, sig, slen) __c4_opcode((cv), (h), (hlen), (q), (sig), (slen), (b) + CX_ECDSA_VRFY)
 #else
 #define cx_find() 0
 #define cx_os(v) 0
@@ -132,6 +156,9 @@ enum {
 #define cx_ed25519_base(b, out, s) 0
 #define cx_ed25519_check(b, out, s, h, a) (-1)
 #define cx_aes_ctr(b, rk, nr, ctr, in, out, n, pre) (-1)
+#define cx_ghash(b, y, h, data, len) 0
+#define cx_rsa_pub(b, x, xlen, n, nlen, e, elen) (-1)
+#define cx_ecdsa_vrfy(b, cv, h, hlen, q, sig, slen) (-1)
 #endif
 
 #endif

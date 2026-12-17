@@ -1,5 +1,6 @@
 // cxtest.mjs -- the page's CX_* crypto operations (src/c4ix/accel.mjs)
-// against node's crypto (SHA-2, ChaCha20, AES, X25519, Ed25519) and a
+// against node's crypto (SHA-2, ChaCha20, AES, GCM, X25519, Ed25519, RSA,
+// ECDSA) and a
 // BigInt Poly1305 written here (a test only: BigInt never touches the
 // page's secrets), on a machine of plain memory as libjs's kit reads it.
 //   node cxtest.mjs ACCEL.MJS KIT.JS [N]
@@ -9,7 +10,7 @@ const [modPath, kitPath, N0] = process.argv.slice(2);
 const N = +(N0 || 50);
 const { kit } = await import(pathToFileURL(kitPath));
 const ops = (await import(pathToFileURL(modPath))).default(kit);
-const [, , SHA256, SHA512, CHACHA, POLY, AES, X25519, EDBASE, EDCHECK, AESCTR] = ops;
+const [, , SHA256, SHA512, CHACHA, POLY, AES, X25519, EDBASE, EDCHECK, AESCTR, GHASH, RSAPUB, ECDSA] = ops;
 const MEM = 1 << 20;
 const buf = new ArrayBuffer(MEM), u8 = new Uint8Array(buf), i32 = new Int32Array(buf);
 const m = {
@@ -285,5 +286,38 @@ for (let i = 0; i < Math.max(5, N / 5); i++) {
   put(pb, Buffer.from('edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f', 'hex'));
   check('ed25519 y = p refused', call(EDCHECK, o, a, hb, pb) === -1);
 }
+// GHASH through node's GCM: with the tag's mask, E(K, J0), taken off, a GCM
+// tag is GHASH over the padded AAD, the padded ciphertext and their lengths
+for (let i = 0; i < N; i++) {
+  const key = rnd([16, 32][i & 1]), iv = rnd(12), aad = rnd(i * 7 % 50), msg = rnd(i * 31 % 300);
+  const alg = `aes-${key.length * 8}`, g = crypto.createCipheriv(`${alg}-gcm`, key, iv);
+  g.setAAD(aad); const ct = Buffer.concat([g.update(msg), g.final()]), tag = g.getAuthTag();
+  const ecb = b => crypto.createCipheriv(`${alg}-ecb`, key, null).setAutoPadding(false).update(b);
+  const mask = ecb(Buffer.concat([iv, Buffer.from([0, 0, 0, 1])]));
+  const y = alloc(16), h = alloc(16), a = alloc(aad.length + 1), c = alloc(ct.length + 1), l = alloc(16);
+  put(y, Buffer.alloc(16)); put(h, ecb(Buffer.alloc(16))); put(a, aad); put(c, ct);
+  const lens = Buffer.alloc(16); lens.writeUInt32BE(aad.length * 8, 4); lens.writeUInt32BE(ct.length * 8, 12); put(l, lens);
+  call(GHASH, y, h, a, aad.length); call(GHASH, y, h, c, ct.length); call(GHASH, y, h, l, 16);
+  check(`ghash ${aad.length} ${ct.length}`, get(y, 16).equals(Buffer.from(tag.map((v, k) => v ^ mask[k]))));
+}
+
+// The signature checks, against node's keys and signatures, and what must
+// be refused (tlsvec.mjs makes them, for tlskat too)
+const { rsaCases, ecdsaCases } = await import(new URL('./tlsvec.mjs', import.meta.url));
+for (const c of rsaCases(N)) {
+  const x = alloc(c.x.length + 1), n = alloc(c.n.length), e = alloc(c.e.length);
+  put(x, c.x); put(n, c.n); put(e, c.e);
+  const r = call(RSAPUB, x, c.x.length, n, c.n.length, e, c.e.length);
+  check(`rsa ${c.what}`, r === (c.y ? 1 : 0), `${r}`);
+  check(`rsa ${c.what} x`, get(x, c.x.length).equals(c.y || c.x));
+}
+for (const c of ecdsaCases(N)) {
+  const h = alloc(c.hash.length), q = alloc(c.q.length), s = alloc(c.sig.length);
+  put(h, c.hash); put(q, c.q); put(s, c.sig);
+  const r = call(ECDSA, c.curve, h, c.hash.length, q, s, c.sig.length);
+  check(`ecdsa ${c.what}`, r === c.want, `${r}`);
+}
+check('ecdsa P-521: not done here', call(ECDSA, 25, 0x2000, 32, 0x2000, 0x2000, 64) === -1);
+
 console.log(`cxtest: ${fails} of ${runs} failed`);
 process.exit(fails ? 1 : 0);

@@ -14,6 +14,8 @@
 # and nothing of root's has changed. On two processors, alice's second thread
 # changes the ids she hands setresuid while it runs, and she is not root by
 # it. Then httpd, started by root, which serves nothing of root's alone.
+#   BOUND_BITS=32   that size alone (make test-c4ix-bound32, which wants no
+#                   64-bit disk)
 set -u
 IMAGES=${BOUND_IMAGES:-src/c4bb/images}
 D64=${BOUND_DISK64:-.c4pc/disk64}
@@ -41,7 +43,7 @@ printf '%s\n' 'wait 4' 'mkdir -p /tmp/www' 'echo for-anyone > /tmp/www/open' 'ec
   'ps' 'echo "GET /open HTTP/1.0" | nc -w 5 localhost 80' 'httpd -q -n 1' 'exit' > $W/www.txt
 RACE="race: the ids changed under setresuid: they were
 race: ... root by it: no"
-for bits in 32 64; do
+for bits in ${BOUND_BITS:-32 64}; do
   if [ $bits = 32 ]; then p=$IMAGES/disk/c4ix-boundtest.c4r; else p=$D64/c4ix-boundtest.c4r; fi
   if [ ! -f $p ]; then bad "$bits bits: no $p"; continue; fi
   for f in plain accel; do

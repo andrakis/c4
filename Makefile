@@ -2902,6 +2902,20 @@ print-suite:
 suite:
 	node tools/suite.mjs
 PHONY += print-suite suite
+# The tree's verdict, by one command: every test tools/check.txt names, a build
+# that fails ends it, and a test that skips has failed unless that file says it
+# may (tools/suite.mjs --check). `make check` is the quick tier, minutes; `make
+# check-full` all of it. A machine without something a test needs says so, at
+# the start: CHECK_WITHOUT="kvm games" leaves those tests out, and the verdict
+# says that too. CHECK_ARGS: suite.mjs's others (-j N, --mem MB, -o DIR)
+check:
+	node tools/suite.mjs --check quick -o .check $(CHECK_ARGS)
+check-full:
+	node tools/suite.mjs --check full -o .check $(CHECK_ARGS)
+# ... and that it says "passed" only when it may
+test-check:
+	node tools/test-check.mjs
+PHONY += check check-full test-check
 
 # A game's frames (tools/framebench.mjs, docs/framebench.md): the frame
 # rate's low, average and high, its 1% and 0.1% lows, the worst frame's
@@ -3644,18 +3658,26 @@ C4PC.COM: $(C4PC_SRC)/dos/start.S $(C4PC_SRC)/dos/c4pcload.c $(C4PC_SRC)/dos/com
 # not (mount, umount, df, cp: the CD's), built as build-images.sh builds
 # them, and laid on the boot disk over its own, named in its manifest's BIN_ALL
 C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot install setup cc nice pin hostcp top vm detach eject ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter ln ls touch sntp mkfifo
+# What these are built with, by what it is and not by its date: a compiler or
+# a linker made again and different makes every program of .c4pc/bin and
+# .c4pc/lib again. Until 2026-12-18 none of them named it, and an ISO for
+# testing went out with programs an older compiler had made. (The recipe runs
+# each time; the file, and so its date, changes only when they have.)
+.c4pc/cc32.id: c4sc-host32 c4rlink32 FORCE
+	@mkdir -p .c4pc; s=$$(cat c4sc-host32 c4rlink32 | sha256sum); [ "$$s" = "$$(cat $@ 2> /dev/null)" ] || echo "$$s" > $@
+C4IX_UHDRS := $(wildcard $(SRCS)/c4ix/include/*.h)
 # setup, the text installer, has c4tui (src/c4tui) in it
 .c4pc/bin/c4ix-setup.c4r: $(SRCS)/c4tui/c4tui.c $(SRCS)/c4tui/c4tui-ix.c
 # vmd is vm under another name (its argv[0]: autostart)
 .c4pc/bin/c4ix-vmd.c4r: .c4pc/bin/c4ix-vm.c4r
 	cp $< $@
 # pkg (docs/c4ix-packages.md) reads packages with libarc, the images'
-.c4pc/bin/c4ix-pkg.c4r: $(SRCS)/c4ix/user/pkg.c $(SRCS)/c4ix/include/archive.h $(SRCS)/c4ix/include/c4ix_accel.h .c4pc/lib/libc4ix.c4s $(C4PC_IMAGES_DEP) .c4pc/images.from
+.c4pc/bin/c4ix-pkg.c4r: $(SRCS)/c4ix/user/pkg.c $(C4IX_UHDRS) .c4pc/cc32.id .c4pc/lib/libc4ix.c4s $(C4PC_IMAGES_DEP) .c4pc/images.from
 	mkdir -p .c4pc/bin
 	./c4sc-host32 -c 400000 compile -O -c -D C4IX_SHARED -I $(SRCS)/c4ix/include $< .c4pc/u_pkg.c4o > /dev/null
 	./c4rlink32 .c4pc/u_pkg.c4o -l $(C4PC_IMAGES)/build/lib/libarc.c4s -l .c4pc/lib/libc4ix.c4s -o $@ > /dev/null
 	rm -f .c4pc/u_pkg.c4o
-.c4pc/bin/c4ix-%.c4r: $(SRCS)/c4ix/user/%.c .c4pc/lib/libc4ix.c4s $(C4PC_IMAGES_DEP) .c4pc/images.from
+.c4pc/bin/c4ix-%.c4r: $(SRCS)/c4ix/user/%.c $(C4IX_UHDRS) .c4pc/cc32.id .c4pc/lib/libc4ix.c4s $(C4PC_IMAGES_DEP) .c4pc/images.from
 	mkdir -p .c4pc/bin
 	./c4sc-host32 -c 400000 compile -O -c -D C4IX_SHARED -I $(SRCS)/c4ix/include $< .c4pc/u_$*.c4o > /dev/null
 	./c4rlink32 .c4pc/u_$*.c4o -l .c4pc/lib/libc4ix.c4s -o $@ > /dev/null
@@ -3664,7 +3686,7 @@ C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot install setup cc ni
 # build-images.sh builds it: its modules and the window kit's, libc's fp.c,
 # against the images' libgui and libarc and this tree's libc4ix
 C4PC_DESK_MODS := shell tools host term files taskmgr apps edit hl explore wall machines netmgr installer draw ui wmcore dialog look95 look31 textgrid savers calc notepad clock
-.c4pc/bin/c4ix-desktop.c4r: $(wildcard $(SRCS)/c4ix/user/desktop/*.c $(SRCS)/c4ix/user/desktop/*.h $(SRCS)/winkit/*.c $(SRCS)/winkit/*.h) .c4pc/lib/libc4ix.c4s $(C4PC_IMAGES_DEP) .c4pc/images.from
+.c4pc/bin/c4ix-desktop.c4r: $(wildcard $(SRCS)/c4ix/user/desktop/*.c $(SRCS)/c4ix/user/desktop/*.h $(SRCS)/winkit/*.c $(SRCS)/winkit/*.h) $(C4IX_UHDRS) .c4pc/cc32.id .c4pc/lib/libc4ix.c4s $(C4PC_IMAGES_DEP) .c4pc/images.from
 	mkdir -p .c4pc/bin .c4pc/desk
 	for m in $(C4PC_DESK_MODS); do src=$(SRCS)/c4ix/user/desktop/$$m.c; [ -f $$src ] || src=$(SRCS)/winkit/$$m.c; \
 	  ./c4sc-host32 -c 400000 compile -O -c -D C4IX_SHARED -I $(SRCS)/c4ix/include -I $(SRCS)/c4ix/user/desktop -I $(SRCS)/winkit $$src .c4pc/desk/$$m.c4o > /dev/null || exit 1; done
@@ -3674,7 +3696,7 @@ C4PC_DESK_MODS := shell tools host term files taskmgr apps edit hl explore wall 
 # call is there (ustrncmp, upathjoin, uslurp ...) -- built as build-images.sh
 # builds the shared one, and on the boot disk over the images' own: a
 # program finds it at run time as /lib/libc4ix.c4s
-.c4pc/lib/libc4ix.c4s: $(SRCS)/c4ix/lib/libc4ix.c $(SRCS)/c4ix/include/c4ix_user.h $(SRCS)/c4ix/include/window.c $(SRCS)/c4ix/include/cpustat.c
+.c4pc/lib/libc4ix.c4s: $(SRCS)/c4ix/lib/libc4ix.c $(C4IX_UHDRS) .c4pc/cc32.id $(SRCS)/c4ix/include/window.c $(SRCS)/c4ix/include/cpustat.c
 	mkdir -p .c4pc/lib
 	for m in lib/libc4ix include/window include/cpustat; do ./c4sc-host32 -c 400000 compile -O -fpic -c -D C4IX_SHARED -I $(SRCS)/c4ix/include $(SRCS)/c4ix/$$m.c .c4pc/lib/s_$${m#*/}.c4o > /dev/null || exit 1; done
 	./c4rlink32 -r .c4pc/lib/s_libc4ix.c4o .c4pc/lib/s_window.c4o .c4pc/lib/s_cpustat.c4o -o $@ > /dev/null
@@ -3684,7 +3706,7 @@ C4PC_DESK_MODS := shell tools host term files taskmgr apps edit hl explore wall 
 # functions by name (loader.c), and this one has the other's all. With it,
 # nettest, which test-c4pc-outside runs (src/c4ix/libc/tests)
 C4PC_LIBC := string stdlib stdio unix fp math net netdb posix wchar regcomp regexec tremem fnmatch crypt users musl
-.c4pc/lib/libc.c4s: $(patsubst %,$(SRCS)/c4ix/libc/%.c,$(C4PC_LIBC)) $(wildcard $(SRCS)/c4ix/libc/musl/*) $(SRCS)/c4ix/libc/opcodes.c $(SRCS)/c4ix/libc/sys.h \
+.c4pc/lib/libc.c4s: .c4pc/cc32.id $(patsubst %,$(SRCS)/c4ix/libc/%.c,$(C4PC_LIBC)) $(wildcard $(SRCS)/c4ix/libc/musl/*) $(SRCS)/c4ix/libc/opcodes.c $(SRCS)/c4ix/libc/sys.h \
 		$(wildcard $(SRCS)/c4ix/libc/include/*.h $(SRCS)/c4ix/libc/include/*/*.h) $(SRCS)/c4ix/lib/libc4ix.c $(SRCS)/c4ix/include/c4ix_user.h
 	mkdir -p .c4pc/lib
 	for m in $(C4PC_LIBC); do ./c4sc-host32 -c 400000 compile -O $$([ $$m = crypt ] && echo -conforming) -fno-builtin -fpic -c -I $(SRCS)/c4ix/libc/include -I $(SRCS)/c4ix/libc \
@@ -3692,7 +3714,7 @@ C4PC_LIBC := string stdlib stdio unix fp math net netdb posix wchar regcomp rege
 	./c4sc-host32 -c 400000 compile -O -fpic -c $(SRCS)/c4ix/libc/opcodes.c .c4pc/lib/c_opcodes.c4o > /dev/null
 	./c4sc-host32 -c 400000 compile -O -fpic -c -I $(SRCS)/c4ix/include $(SRCS)/c4ix/lib/libc4ix.c .c4pc/lib/c_u.c4o > /dev/null
 	./c4rlink32 -r $(patsubst %,.c4pc/lib/c_%.c4o,$(C4PC_LIBC) opcodes u) -o $@ > /dev/null
-.c4pc/bin/c4ix-nettest.c4r: $(SRCS)/c4ix/libc/tests/nettest.c .c4pc/lib/libc.c4s
+.c4pc/bin/c4ix-nettest.c4r: $(SRCS)/c4ix/libc/tests/nettest.c .c4pc/cc32.id .c4pc/lib/libc.c4s
 	mkdir -p .c4pc/bin
 	./c4sc-host32 -c 400000 compile -O -fno-builtin -c -I $(SRCS)/c4ix/libc/include $< .c4pc/u_nettest.c4o > /dev/null
 	./c4rlink32 .c4pc/u_nettest.c4o -l .c4pc/lib/libc.c4s -o $@ > /dev/null
@@ -3700,33 +3722,33 @@ C4PC_LIBC := string stdlib stdio unix fp math net netdb posix wchar regcomp rege
 # ... and Busybox's network applets (docs/busybox-port.md), /bin/busybox,
 # against it: tools/bb-build.sh compiles again only what changed
 BB_SRCS := third_party/busybox/FILES $(wildcard third_party/busybox/*/*.[ch] third_party/busybox/*/*/*.[ch])
-.c4pc/bin/c4ix-busybox.c4r: .c4pc/lib/libc.c4s $(BB_SRCS) tools/bb-build.sh | c4sc-host32 c4rlink32
+.c4pc/bin/c4ix-busybox.c4r: .c4pc/cc32.id .c4pc/lib/libc.c4s $(BB_SRCS) tools/bb-build.sh
 	mkdir -p .c4pc/bin
 	tools/bb-build.sh 32 .c4pc/lib/libc.c4s $@ .c4pc/bb32
 	touch $@
 # ... and busybox-mmu, the same applets built to fork (C4IX's MMU)
-.c4pc/bin/c4ix-busybox-mmu.c4r: .c4pc/lib/libc.c4s $(BB_SRCS) tools/bb-build.sh | c4sc-host32 c4rlink32
+.c4pc/bin/c4ix-busybox-mmu.c4r: .c4pc/cc32.id .c4pc/lib/libc.c4s $(BB_SRCS) tools/bb-build.sh
 	mkdir -p .c4pc/bin
 	tools/bb-build.sh 32 .c4pc/lib/libc.c4s $@ .c4pc/bb32-mmu mmu
 	touch $@
 # ... and busybox-suid, su and passwd alone (docs/c4ix-users.md, U4)
-.c4pc/bin/c4ix-busybox-suid.c4r: .c4pc/lib/libc.c4s $(BB_SRCS) tools/bb-build.sh | c4sc-host32 c4rlink32
+.c4pc/bin/c4ix-busybox-suid.c4r: .c4pc/cc32.id .c4pc/lib/libc.c4s $(BB_SRCS) tools/bb-build.sh
 	mkdir -p .c4pc/bin
 	tools/bb-build.sh 32 .c4pc/lib/libc.c4s $@ .c4pc/bb32-suid suid
 	touch $@
 # ... and Dropbear's dropbearmulti (docs/c4ix-ssh.md), its objects shared
 # with test-dropbear's (DB_SRCS: above, at the 64-bit disk)
-.c4pc/bin/c4ix-dropbearmulti.c4r: .c4pc/lib/libc.c4s $(DB_SRCS) tools/db-build.sh | c4sc-host32 c4rlink32
+.c4pc/bin/c4ix-dropbearmulti.c4r: .c4pc/cc32.id .c4pc/lib/libc.c4s $(DB_SRCS) tools/db-build.sh
 	mkdir -p .c4pc/bin
 	DB_LINK=dropbearmulti tools/db-build.sh 32 .c4pc/lib/libc.c4s .c4pc/bin .c4pc/dropbear/obj32
 	touch $@
 # ... and OpenSSH's sftp-server, Dropbear's sftp subsystem (S7)
-.c4pc/bin/c4ix-sftp-server.c4r: .c4pc/lib/libc.c4s $(SFTP_SRCS) tools/sftp-build.sh | c4sc-host32 c4rlink32
+.c4pc/bin/c4ix-sftp-server.c4r: .c4pc/cc32.id .c4pc/lib/libc.c4s $(SFTP_SRCS) tools/sftp-build.sh
 	mkdir -p .c4pc/bin
 	tools/sftp-build.sh 32 .c4pc/lib/libc.c4s $@ .c4pc/sftp/obj32
 	touch $@
 # ... and fetch (docs/c4ix-tls.md), its objects shared with test-tls's
-.c4pc/bin/c4ix-fetch.c4r: .c4pc/lib/libc.c4s $(BR_SRCS) | c4sc-host32 c4rlink32
+.c4pc/bin/c4ix-fetch.c4r: .c4pc/cc32.id .c4pc/lib/libc.c4s $(BR_SRCS)
 	mkdir -p .c4pc/bin
 	BR_LINK=fetch tools/br-build.sh 32 .c4pc/lib/libc.c4s .c4pc/bin .c4pc/bearssl/obj32
 	touch $@
@@ -3734,7 +3756,7 @@ BB_SRCS := third_party/busybox/FILES $(wildcard third_party/busybox/*/*.[ch] thi
 # build-images.sh builds it, for the ISO (test-c4pc holds C4PC_IMAGES's
 # against libjs)
 C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu blk ext2 net init
-.c4pc/kernel/c4ix32.c4r: $(patsubst %,$(SRCS)/c4ix/%.c,$(C4PC_IX_MODS)) $(SRCS)/c4ix/c4ix.h
+.c4pc/kernel/c4ix32.c4r: .c4pc/cc32.id $(patsubst %,$(SRCS)/c4ix/%.c,$(C4PC_IX_MODS)) $(SRCS)/c4ix/c4ix.h
 	mkdir -p .c4pc/kernel
 	for m in $(C4PC_IX_MODS); do ./c4sc-host32 -c 400000 compile -O -c -I $(SRCS)/c4ix $(SRCS)/c4ix/$$m.c .c4pc/kernel/$$m.c4o > /dev/null || exit 1; done
 	./c4rlink32 $(patsubst %,.c4pc/kernel/%.c4o,$(C4PC_IX_MODS)) -o $@ > /dev/null
@@ -4001,6 +4023,15 @@ PHONY += test-c4ix-fd
 test-c4ix-bound: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-bound.sh
 PHONY += test-c4ix-bound
+# ... at 32 bits alone, for make check: the 64-bit disk takes minutes to make
+test-c4ix-bound32: c4pc-host c4bb-images
+	BOUND_BITS=32 bash $(C4PC_SRC)/test-c4ix-bound.sh
+PHONY += test-c4ix-bound32
+# libc at 64 bits (test-c4ix-libc64.sh): the programs test-libjs holds to
+# their references at 32, on the 64-bit machine
+test-c4ix-libc64: c4pc-host64w .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-libc64.sh
+PHONY += test-c4ix-libc64
 # users: adduser, su, passwd, login and the rest (test-c4ix-users.sh, which
 # test-c4pc runs too; plan-users.md U4, docs/c4ix-users.md), typed at C4IX
 # at 32 and 64 bits, and without the MMU
@@ -4465,6 +4496,22 @@ test-c4lc-opassign: $(LC32_BIN) c4rlink32 libc-bare-objs
 	@rm -f .opa.c4o .opa.c4r .opa_host .opa_gcc.txt
 	@echo "test-c4lc-opassign: OK"
 PHONY += test-c4lc-opassign
+
+# what && and || give (src/tests/c4lc_land.c): the last operand looked at,
+# as c4 and c4cc have it, not C's 0 or 1 -- unless -conforming is ever to
+# mean otherwise. Every compiler and every way of calling it must agree.
+test-c4lc-land: $(LC32_BIN) $(LC64_BIN) c4m c4m32 $(C4CC)
+	@for f in "" "-O" "-conforming" "-O -conforming"; do \
+	  $(call lc32,-c 400000) $$f -P src/tests/c4lc_land.c .land32.c4r > /dev/null && \
+	  ./c4m32 load-c4r.c -- .land32.c4r | cmp - src/c4sp/tests/expected/c4lc-land.txt && \
+	  $(call lc64,-c 400000) $$f -P src/tests/c4lc_land.c .land64.c4r > /dev/null && \
+	  ./c4m load-c4r.c -- .land64.c4r | cmp - src/c4sp/tests/expected/c4lc-land.txt || \
+	  { echo "test-c4lc-land: FAILED with '$$f'"; exit 1; }; done
+	$(C4CC) -o .landcc.c4r src/tests/c4lc_land.c > /dev/null
+	./c4m load-c4r.c -- .landcc.c4r | cmp - src/c4sp/tests/expected/c4lc-land.txt
+	@rm -f .land32.c4r .land64.c4r .landcc.c4r
+	@echo "test-c4lc-land: OK"
+PHONY += test-c4lc-land
 
 test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.c4r \
            $(LC32_BIN) $(LC64_BIN) c4m32 c4rlink32 $(C4RDUMP) c4mp $(FW_C4R)

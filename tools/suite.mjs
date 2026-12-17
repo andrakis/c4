@@ -3,7 +3,15 @@
 // the machine has memory and processors for, longest first.
 //
 //   node tools/suite.mjs [options] [test-X ...]     (make suite)
+//   node tools/suite.mjs --check quick|full         (make check, check-full)
 //
+//   --check TIER  the tests tools/check.txt puts in TIER, and what that file
+//                 says of them (below): a verdict on the tree
+//   --without A,B with --check: what this machine has not, and is not to be
+//                 asked for ($CHECK_WITHOUT the same); its tests are left out,
+//                 and the verdict says so
+//   --keep-going  after a build that failed too: the tests run, over what was
+//                 there before. The run fails all the same
 //   -o DIR        logs and the result go here (default .suite/)
 //   -j N          at most N tests at once (default: processors - 1)
 //   --cpus N      processors the tests may use between them (default: processors - 1)
@@ -28,6 +36,20 @@
 // else every test runs build-images.sh again, several at once over the
 // same src/c4bb/images, and they trip over each other's files.
 //
+// A build that fails ends the run there, with the build's last lines: the tests
+// would otherwise run on what an older tree had left, and pass.
+//
+// --check: the tests are tools/check.txt's, where every test-* the Makefile has
+// must be named -- one that is not, or one named that is not there, ends the run
+// before it starts, so a new test cannot be forgotten. What a test needs of the
+// machine (QEMU with KVM, e2fsprogs ...) is looked for first, and a need not met
+// ends the run too, unless --without names it. Then a test fails if it says that
+// it skipped something, but for the skips check.txt declares, each with its
+// reason; the tests are told so (C4_NO_SKIP=1), and those that know how to fail
+// instead do. A failure of old is let by only line by line, as check.txt names
+// them: one it does not name, beside them, fails the test. "passed" is all of
+// the tier, or says what it is not.
+//
 // What a test needs is learned: each run keeps every test's time, its
 // peak memory (all its processes together, sampled every second) and its
 // processors (CPU time over wall time) in .suite-stats.json, and the next
@@ -47,7 +69,8 @@ import { requireSlot } from '../libjs/hostlock.mjs';
 requireSlot('suite');
 
 const argv = process.argv.slice(2);
-const opt = { out: '.suite', jobs: 0, cpus: 0, reserve: 300, mem: +(process.env.SUITE_MEM || 0), buildJobs: 0, build: true };
+const opt = { out: '.suite', jobs: 0, cpus: 0, reserve: 300, mem: +(process.env.SUITE_MEM || 0), buildJobs: 0, build: true, keepGoing: false, check: '',
+  without: (process.env.CHECK_WITHOUT || '').split(/[\s,]+/).filter(Boolean) };
 const tests = [];
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
@@ -58,6 +81,9 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === '--mem') opt.mem = +argv[++i];
   else if (a === '--build-jobs') opt.buildJobs = +argv[++i];
   else if (a === '--no-build') opt.build = false;
+  else if (a === '--keep-going') opt.keepGoing = true;
+  else if (a === '--check') opt.check = argv[++i];
+  else if (a === '--without') opt.without.push(...argv[++i].split(/[\s,]+/).filter(Boolean));
   else if (a === '--list-prep') opt.listPrep = true;
   else if (a.startsWith('-')) { console.error(`suite: unknown option ${a}`); process.exit(2); }
   else tests.push(a);
@@ -88,6 +114,91 @@ const memTotalMb = () => WIN ? totalmem() / 1048576
   : +/MemTotal:\s+(\d+)/.exec(readFileSync('/proc/meminfo', 'utf8'))[1] / 1024;
 if (!opt.buildJobs)
   opt.buildJobs = Math.max(2, Math.min(opt.cpus, Math.floor(Math.max(opt.mem, memTotalMb()) / 1536)));
+// ---- tools/check.txt ---------------------------------------------------
+// what each need is: a shell's test, with what the tests themselves look in
+// (~/opt/pctools/env.sh, where there is one)
+const NEEDS = {
+  kvm: ['QEMU with KVM', '[ -w /dev/kvm ] && command -v qemu-system-x86_64 && command -v qemu-system-i386'],
+  e2fsprogs: ['e2fsprogs (mke2fs, debugfs, e2fsck)', 'command -v mke2fs && command -v debugfs && command -v e2fsck'],
+  grub: ['GRUB for a BIOS CD, and xorriso', 'command -v xorriso && { command -v grub-mkrescue-pc || [ -d /usr/lib/grub/i386-pc ]; }'],
+  openssl: ['openssl', 'command -v openssl'],
+  ssh: ["OpenSSH's client", 'command -v ssh && command -v ssh-keygen && command -v sftp'],
+  net: ['curl and nc', 'command -v curl && command -v nc'],
+  python: ['Python 3', 'command -v python3'],
+  m32: ['gcc -m32', 'echo "int main(){return 0;}" | gcc -m32 -x c - -o /dev/null'],
+  games: ['the games and ports checked out (git submodule update --init)', 'ls games/doom/c4.mk games/quake/c4.mk ports/vim/c4.mk'],
+};
+const CHECK = 'tools/check.txt';
+const plan = new Map();                 // test -> { tier, needs, with, skips, why }
+const without = new Set(opt.without);
+let left = [];                          // of the tier, not run: their need is one of `without`
+function readCheck() {
+  const die = m => { console.error(`check: ${m}`); process.exit(2); };
+  if (!['quick', 'full'].includes(opt.check)) die(`--check quick or full, not '${opt.check}'`);
+  for (const w of without) if (!NEEDS[w]) die(`--without ${w}: not one of ${Object.keys(NEEDS).join(' ')}`);
+  readFileSync(CHECK, 'utf8').split('\n').forEach((line, n) => {
+    const at = `${CHECK}:${n + 1}`;
+    line = line.replace(/^#.*/, '').trimEnd();
+    if (!line) return;
+    const sk = /^skip\s+(test-\S+)\s+\/(.+)\/\s+(\S.*)$/.exec(line);
+    if (sk) {
+      if (!plan.has(sk[1])) die(`${at}: a skip of ${sk[1]}, which is not named above it`);
+      plan.get(sk[1]).skips.push({ re: new RegExp(sk[2]), why: sk[3] });
+      return;
+    }
+    const kn = /^known\s+(test-\S+)\s+\/(.+)\/\s+(\S.*)$/.exec(line);
+    if (kn) {
+      if (!plan.has(kn[1])) die(`${at}: a known failure of ${kn[1]}, which is not named above it`);
+      plan.get(kn[1]).known.push({ re: new RegExp(kn[2]), why: kn[3] });
+      return;
+    }
+    const m = /^(test(?:-\S+)?)\s+(quick|full|in|hand)((?:\s+[a-z]+=\S+)*)\s*(.*)$/.exec(line);
+    if (!m) die(`${at}: not understood: ${line}`);
+    if (plan.has(m[1])) die(`${at}: ${m[1]} named twice`);
+    const t = { tier: m[2], needs: [], with: [], of: '', skips: [], known: [], why: m[4] };
+    for (const kv of m[3].trim().split(/\s+/).filter(Boolean)) {
+      const [k, v] = kv.split('=');
+      if (k === 'needs') { t.needs = v.split(','); for (const x of t.needs) if (!NEEDS[x]) die(`${at}: needs=${x}: not one of ${Object.keys(NEEDS).join(' ')}`); }
+      else if (k === 'with') t.with = v.split(',');
+      else if (k === 'of') t.of = v;
+      else die(`${at}: ${k}=`);
+    }
+    if (t.tier === 'in' && !t.of) die(`${at}: in what? (of=TEST)`);
+    if (t.tier === 'hand' && !t.why) die(`${at}: by hand, and no reason`);
+    plan.set(m[1], t);
+  });
+  // a test another runs is in that one's tier, and needs to be a test that runs
+  for (const [t, p] of plan) if (p.tier === 'in') {
+    const q = plan.get(p.of);
+    if (!q || !['quick', 'full'].includes(q.tier)) die(`${CHECK}: ${t} is in ${p.of}, which is not run`);
+  }
+  // every test there is, and none that is not
+  let db = '';
+  try { db = execFileSync('make', ['-npq', '.DEFAULT'], { encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'] }); }
+  catch (e) { db = e.stdout || ''; }
+  const have = new Set([...db.matchAll(/^(test(?:-[\w.-]+)?):(?!=)/gm)].map(m => m[1]));
+  if (have.size < 20) die('make did not say what tests there are');
+  const unnamed = [...have].filter(t => !plan.has(t));
+  if (unnamed.length) die(`not in ${CHECK}: ${unnamed.join(' ')} (each wants a line there: its tier, or why not)`);
+  const games = !without.has('games');
+  const gone = [...plan.keys()].filter(t => !have.has(t) && (games || !plan.get(t).needs.includes('games')));
+  if (gone.length) die(`in ${CHECK}, and the Makefile has none: ${gone.join(' ')}`);
+  // what the machine has
+  const mine = [...plan].filter(([, p]) => p.tier === 'quick' || (opt.check === 'full' && p.tier === 'full'));
+  const missing = new Map();
+  for (const [t, p] of mine) for (const n of p.needs) if (!without.has(n)) missing.set(n, [...(missing.get(n) || []), t]);
+  for (const n of [...missing.keys()]) {
+    try { execFileSync('bash', ['-c', `[ -f ~/opt/pctools/env.sh ] && . ~/opt/pctools/env.sh; { ${NEEDS[n][1]}; } > /dev/null 2>&1`]); missing.delete(n); } catch {}
+  }
+  if (missing.size) {
+    for (const [n, ts] of missing) console.error(`check: not here: ${NEEDS[n][0]}, for ${ts.join(' ')}`);
+    die(`get them, or leave their tests out: CHECK_WITHOUT="${[...missing.keys()].join(' ')}"`);
+  }
+  left = mine.filter(([, p]) => p.needs.some(n => without.has(n))).map(([t]) => t);
+  tests.push(...mine.map(([t]) => t).filter(t => !left.includes(t)));
+  process.env.C4_NO_SKIP = '1';
+}
+if (opt.check) readCheck();
 if (!tests.length) tests.push(...execFileSync('make', ['-s', 'print-suite'], { encoding: 'utf8' }).trim().split(/\s+/));
 mkdirSync(opt.out, { recursive: true });
 
@@ -283,15 +394,27 @@ function prerequisites() {
 }
 
 const { prep, held } = prerequisites();
+let buildFailed = false;
 if (opt.listPrep) { console.log(prep.join('\n') + `\n(held: ${held.join(' ')})`); process.exit(0); }
 if (opt.build) {
   const log = join(opt.out, 'build.log');
   const fd = openSync(log, 'w');
   const s = Date.now();
   const code = await new Promise(res =>
-    spawn('make', ['-s', '-k', `-j${opt.buildJobs}`, ...prep], { stdio: ['ignore', fd, fd] }).on('exit', res));
+    spawn('make', ['-s', ...(opt.keepGoing ? ['-k'] : []), `-j${opt.buildJobs}`, ...prep], { stdio: ['ignore', fd, fd] }).on('exit', res));
   closeSync(fd);
   note(`build exit=${code} ${secs(Date.now() - s)}s (${prep.length} targets, -j${opt.buildJobs})`);
+  if (code !== 0) {
+    buildFailed = true;
+    const tail = readFileSync(log, 'utf8').trimEnd().split('\n');
+    const errs = tail.filter(l => /\berror\b|\*\*\*|did not compile|aborting|No such file/i.test(l)).slice(-12);
+    for (const l of errs.length ? errs : tail.slice(-12)) note(`  ${l.slice(0, 200)}`);
+    if (!opt.keepGoing) {
+      note(`FAILED: the build (${log}); no test was run`);
+      note('DONE');
+      process.exit(1);
+    }
+  }
 }
 
 // ---- phase two: the tests, packed -------------------------------------
@@ -303,6 +426,9 @@ let peakTotal = 0;
 function fits(t) {
   if (!running.size) return true;
   if (running.size >= opt.jobs) return false;
+  // two that use one thing (a port, a scratch folder) are not run at once
+  const mineWith = plan.get(t)?.with || [];
+  for (const j of running) if ((plan.get(j.target)?.with || []).some(x => mineWith.includes(x))) return false;
   const e = est(t);
   let cpu = e.cpu, grow = 0;
   for (const j of running) {
@@ -311,6 +437,32 @@ function fits(t) {
     grow += Math.max(0, ej.mem - j.now);
   }
   return cpu <= opt.cpus && memAvailableMb() - grow - e.mem >= opt.reserve;
+}
+
+// what TEST says it skipped, but for what check.txt declares
+function skipped(t, log) {
+  let s = '';
+  try { s = readFileSync(log, 'utf8'); } catch { return []; }
+  return s.split('\n').filter(l => /^\s*skip\s|\bSKIP(PED)?\b|: skipped\b|\bskipped, no\b|\): skipped|, skipped$/.test(l))
+    .filter(l => !(plan.get(t)?.skips || []).some(k => { if (k.re.test(l)) { k.used = true; return true; } return false; }));
+}
+
+// A test that failed, and all it says failed is what check.txt calls known:
+// how many lines, and which were expected and not there. Anything else it says
+// failed, a program that died, or nothing said at all: null, and it has failed.
+function known(t, log) {
+  const ks = plan.get(t)?.known || [];
+  if (!ks.length) return null;
+  let s = '';
+  try { s = readFileSync(log, 'utf8'); } catch { return null; }
+  const fails = s.split('\n').filter(l => /\bFAIL(ED|URES?|S)?\b|^Node\.js v\d|Segmentation fault|core dumped/.test(l));
+  const hit = new Set();
+  for (const l of fails) {
+    const k = ks.find(k => k.re.test(l));
+    if (!k) return null;
+    hit.add(k);
+  }
+  return fails.length ? { n: fails.length, gone: ks.filter(k => !hit.has(k)) } : null;
 }
 
 function startFitting() {
@@ -324,13 +476,23 @@ function startFitting() {
       running.delete(j);
       j.wall = (Date.now() - j.start) / 1000;
       j.cpu = cpuOf(j);
+      j.skips = skipped(j.target, join(opt.out, `${j.target}.log`));
+      if (opt.check && j.skips.length) j.failed = true;
+      if (j.code !== 0) {
+        j.known = opt.check ? known(j.target, join(opt.out, `${j.target}.log`)) : null;
+        if (!j.known) j.failed = true;
+      }
       finished.push(j);
       // a failure's numbers are of what it did before failing: not kept
       if (j.code === 0) {
         stats[j.target] = { wall: Math.round(j.wall), mem: Math.round(j.peak), cpu: +j.cpu.toFixed(2) };
         writeFileSync(STATS, JSON.stringify(stats, null, 1) + '\n');
       }
-      note(`${j.target} exit=${j.code} ${Math.round(j.wall)}s ${Math.round(j.peak)}MB cpu ${j.cpu.toFixed(1)}`);
+      note(`${j.target} exit=${j.code} ${Math.round(j.wall)}s ${Math.round(j.peak)}MB cpu ${j.cpu.toFixed(1)}` +
+           (j.skips.length ? `, ${j.skips.length} skipped${opt.check ? ', and not declared: a failure' : ''}` : ''));
+      if (j.known) note(`  failed as ${CHECK} says it does: ${j.known.n} lines, all known` +
+        j.known.gone.map(k => `; not this time: /${k.re.source}/`).join(''));
+      for (const l of j.skips.slice(0, 5)) note(`  ${l.trim().slice(0, 180)}`);
     });
     i = -1;                             // what fits has changed
   }
@@ -354,13 +516,23 @@ await new Promise(res => {
   tick();
 });
 
-const failed = finished.filter(j => j.code !== 0).map(j => j.target);
+const failed = finished.filter(j => j.failed).map(j => j.target);
 note(`tests ${secs(Date.now() - s2)}s, at most ${Math.round(peakTotal)}MB at once; total ${secs(Date.now() - t0)}s`);
 if (!Number.isNaN(load0)) {
   const all = cpus().length;
   note(`host load ${load0} at the start, at most ${peakLoad}, on ${all} processors` +
        (peakLoad > all ? ' -- OVERLOADED: a failure on time may be the host, not the test' : ''));
 }
-note(failed.length ? `FAILED: ${failed.join(' ')}` : `all ${finished.length} passed`);
+if (left.length) note(`left out, without ${[...without].join(', ')}: ${left.join(' ')}`);
+if (opt.check) {
+  const by = [...plan].filter(([, p]) => p.tier === 'hand').map(([t]) => t);
+  const said = [...plan].flatMap(([t, p]) => p.skips.filter(k => k.used).map(k => `${t}: ${k.why}`));
+  if (said.length) note(`skipped, as declared: ${said.join('; ')}`);
+  if (opt.check === 'full') note(`by hand, not run here: ${by.join(' ')} (${CHECK} says why)`);
+}
+if (buildFailed) failed.unshift('the build');
+const old = finished.filter(j => j.known && !j.failed).map(j => j.target);
+note(failed.length ? `FAILED: ${failed.join(' ')}`
+  : opt.check ? `check ${opt.check}: ${old.length ? `${finished.length - old.length} passed, ${old.length} WITH KNOWN FAILURES (${old.join(' ')})` : `all ${finished.length} passed`}${left.length ? `, ${left.length} LEFT OUT` : ''}` : `all ${finished.length} passed`);
 note('DONE');
 process.exit(failed.length ? 1 : 0);

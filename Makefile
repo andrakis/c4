@@ -3422,7 +3422,7 @@ test-c4mp: c4m c4mp c4mp.c4r c4mp-smp0.c4r c4mp-smp1.c4r c4mp-deadlock.c4r $(TES
 # flags, so that it can be held against libjs; c4pc.elf is a multiboot
 # kernel for QEMU, Bochs, GRUB, or the DOS loader (C4PC.COM, for DOSBox).
 C4PC_SRC  := src/c4pc
-C4PC_MODS := engine mmu smp par accel cxcrypt dev cdrom gui font heap fmt fpu drive util inflate snd opl net nat dhcp \
+C4PC_MODS := engine mmu smp par accel cxcrypt cxpub dev cdrom gui font heap fmt fpu drive util inflate snd opl net nat dhcp \
 	games/blood games/doom games/duke3d games/quake games/rott games/sbk games/sw games/tyrian games/wolf3d
 C4PC_HDRS := $(C4PC_SRC)/c4pc.h $(C4PC_SRC)/clib.h $(C4PC_SRC)/font.h $(C4PC_SRC)/accel.h $(C4PC_SRC)/snd.h
 # The display's faces (font.c), as tables mkfont.py makes from the system's
@@ -3602,7 +3602,7 @@ SFTP_SRCS := third_party/openssh/FILES $(shell find third_party/openssh -name "*
 # and the roots they trust
 CA_ROOTS := third_party/ca-certificates/ca-certificates.crt
 BR_SRCS := third_party/bearssl/FILES $(shell find third_party/bearssl/src third_party/bearssl/inc -name "*.[ch]") \
-	$(wildcard $(SRCS)/c4ix/tls/*.c) tools/br-build.sh
+	$(wildcard $(SRCS)/c4ix/tls/*.[ch]) $(SRCS)/c4ix/include/c4ix_accel.h tools/br-build.sh
 .c4pc/disk64.tar: c4ix.c4r c4sc.c4r c4cc cpp.c4r c4ke.c4r $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) $(C4PC_SRC)/disk64.sh $(C4PC_D64_SRCS) $(DB_SRCS) tools/db-build.sh \
                   $(SFTP_SRCS) tools/sftp-build.sh $(BR_SRCS) $(CA_ROOTS) $(wildcard ports/*/c4-images.sh ports/*/*.[ch]) \
                   third_party/busybox/FILES $(wildcard third_party/busybox/*/*.[ch] third_party/busybox/*/*/*.[ch])
@@ -3839,7 +3839,9 @@ test-par-posted: c4pc-host c4sc-host32
 	bash $(C4PC_SRC)/test-par-posted.sh
 PHONY += test-par-posted
 # the network between the hypervisor's machines (docs/c4pc-network.md):
-# VM 0 and two guests in QEMU with KVM, ping and UDP between them
+# VM 0 and two guests in QEMU with KVM, ping and UDP between them. Without
+# KVM, this test and the others that start machines in QEMU skip and pass, or
+# fail where C4_NO_SKIP=1 is set (src/c4pc/skip.sh)
 test-c4pc-net: c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-net.sh
 PHONY += test-c4pc-net
@@ -3853,8 +3855,9 @@ PHONY += test-dropbear
 # HTTPS (docs/c4ix-tls.md, H1): /bin/fetch against web servers on this host,
 # their certificates under a test CA made for the run, on c4pc-host and
 # c4pc-host64w; what it must refuse, and BearSSL's quicker known answers
-# (TLS_KAT=all: every one libtls uses, hours at 32 bits). Needs openssl,
-# python3, nc and qemu-system-x86_64 (~/opt/pctools/env.sh on helios)
+# (TLS_KAT=all: every one libtls uses, hours at 32 bits); libtls's
+# accelerators against BearSSL's C (tlskat). Needs openssl, python3, node,
+# nc and qemu-system-x86_64 (~/opt/pctools/env.sh on helios)
 test-tls: c4pc-host c4pc-host64w .c4pc/disk64.tar $(C4PC_IMAGES_DEP) c4sc-host32 c4sc-host c4rlink32 c4rlink
 	IMAGES=$(C4PC_IMAGES) bash $(C4PC_SRC)/test-tls.sh
 PHONY += test-tls
@@ -4448,7 +4451,7 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	for f in src/tests/*.c; do \
 		case $$f in \
 		*/genfloat.c|*/test_illins.c) continue;; \
-		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c|*/c4lc_i32.c|*/c4lc_cnum.c|*/c4lc_ppnum.c) continue;; \
+		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c|*/c4lc_i32.c|*/c4lc_cnum.c|*/c4lc_vwide_?.c|*/c4lc_ppnum.c) continue;; \
 		*/oldtest_vararg*.c|*/oldvararg3.c|*/test_vprintf.c|*/vararg*.c) \
 			$(PREPROC) $$f > .c4lc_pp.c 2>/dev/null; \
 			./c4sp src/c4sp/lisp/c4lc-ast.lisp -check .c4lc_pp.c | grep -q "^parse ok" || exit 1;; \
@@ -4916,6 +4919,16 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	   ./c4rlink32 .c4lc_ea.c4o .c4lc_eb.c4o -o .c4lc_e.c4r > /dev/null || exit 1; \
 	   ./c4m32 load-c4r.c -- .c4lc_e.c4r | cmp - src/c4sp/tests/expected/c4lc-m7ext.txt || exit 1; \
 	   echo "  m7 extern table ok, linked at 32 and 64 bits: c4lc $$fl"; \
+	 done
+	# ... a variadic with a double or a long long before its "...", through its prototype (E6)
+	@for fl in "" "-O"; do \
+	   for u in a b; do ./c4sp src/c4sp/lisp/c4lc.lisp -P $$fl -c $(TESTS)/c4lc_vwide_$$u.c .c4lc_e$$u.c4o > /dev/null || exit 1; done; \
+	   $(C4RLINK) .c4lc_ea.c4o .c4lc_eb.c4o -o .c4lc_e.c4r > /dev/null || exit 1; \
+	   ./c4m load-c4r.c -- .c4lc_e.c4r | cmp - src/c4sp/tests/expected/c4lc-vwide.txt || exit 1; \
+	   for u in a b; do $(call lc32,) -P $$fl -c $(TESTS)/c4lc_vwide_$$u.c .c4lc_e$$u.c4o > /dev/null || exit 1; done; \
+	   ./c4rlink32 .c4lc_ea.c4o .c4lc_eb.c4o -o .c4lc_e.c4r > /dev/null || exit 1; \
+	   ./c4m32 load-c4r.c -- .c4lc_e.c4r | cmp - src/c4sp/tests/expected/c4lc-vwide.txt || exit 1; \
+	   echo "  a variadic's wide parameters ok, linked at 32 and 64 bits: c4lc $$fl"; \
 	 done
 	# ... and -mfuse, whose STL and POPA come from the code generator: only c4mp and
 	# libjs have the fused opcodes

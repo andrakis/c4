@@ -36,14 +36,15 @@ FILES lists the units: "lib" for the library, "test" for the test
 programs.
 
 patches/NNNN-*.patch are applied by tools/br-vendor.sh in order, after the
-copy. Each says at its top what it changes and why. All touch only test
-programs. (0001, test_speed without 3DES's timings, and 0004, casts in
-i31_moddiv.c for c4lc at 64 bits, are gone: c4lc needs neither since
-2026-12-17, docs/c4lc-design.md 14.22 and 14.23.)
+copy. Each says at its top what it changes and why. 0005 touches the
+library, the others its test programs. (0001, test_speed without 3DES's
+timings, and 0004, casts in i31_moddiv.c for c4lc at 64 bits, are gone:
+c4lc needs neither since 2026-12-17, docs/c4lc-design.md 14.22 and 14.23.)
 - 0002: test_crypto in three parts (c4lc's 256 KB data segment).
 - 0003: test_crypto's RSA keygen test makes three 1024-bit keys, not 43
   up to 2048 bits, which took 90 minutes at 32 bits
   (-D TC_KEYGEN_LAST=42 for all of them).
+- 0005: SHA-2's blocks by C4IX's accelerators (docs/c4ix-tls.md, H2).
 
 To vendor again from a newer commit: check it out in SRC, change the commit
 above, and run

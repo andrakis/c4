@@ -135,6 +135,15 @@ description: Vi IMproved, with its syntax colouring, its directory browser
 port: vim
 depends: ncurses
 
+name: mc
+group: tools
+summary: Midnight Commander
+description: A file manager in two panels, with an editor and a viewer of its
+ own, for a terminal or from the desktop's Go menu. F1 is its help, F10 or
+ Esc 0 leaves it; it opens tar and cpio archives as directories.
+port: mc
+depends: ncurses
+
 name: btop
 group: tools
 summary: btop

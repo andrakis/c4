@@ -93,6 +93,21 @@
 	url = git@github.com:andrakis/c4-nano.git
 	branch = c4
 	update = none
+[submodule "pcre2"]
+	path = ports/pcre2
+	url = git@github.com:andrakis/c4-pcre2.git
+	branch = c4
+	update = none
+[submodule "glib"]
+	path = ports/glib
+	url = git@github.com:andrakis/c4-glib.git
+	branch = c4
+	update = none
+[submodule "mc"]
+	path = ports/mc
+	url = git@github.com:andrakis/c4-mc.git
+	branch = c4
+	update = none
 [submodule "vim"]
 	path = ports/vim
 	url = git@github.com:andrakis/c4-vim.git

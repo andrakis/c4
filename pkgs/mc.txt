@@ -1,0 +1,14 @@
+from: ports/mc
+package: mc
+arch: ix32 ix64
+files: *
+version: 4.8.33
+group: tools
+depends: ncurses
+summary: GNU Midnight Commander, a file manager in two panels
+description: Midnight Commander as /bin/mc, with its editor (mcedit), viewer
+ (mcview) and file comparison (mcdiff); its settings, /etc/mc; its help, skins
+ and syntax colouring, /usr/share/mc. It has glib and PCRE2 in it, whose
+ licences are in /usr/share/mc/licences.
+licence: GPL-3.0-or-later; in it glib, LGPL-2.1-or-later, and PCRE2, BSD-3-Clause with its exception
+publish: yes

@@ -2153,3 +2153,7 @@ listed only Games' lines.
 - [x] test-neatvi (ports/neatvi/c4/tests) starts vi from that row.
 - [x] nano (E5, ports/nano) has the row after it, Text Editor (nano), and
       test-nano starts it from there.
+- [x] Midnight Commander (E7, ports/mc) is File Manager (mc) there, with its
+      mouse; test-mc starts it from there. A prompt written by a program under
+      the Terminal's shell (mc's own shell's) no longer ends that program's
+      hold on the keys.

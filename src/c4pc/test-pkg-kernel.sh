@@ -49,7 +49,7 @@ boot () {   # NAME HOW (cd, disk) STEPS...
   local q=$!
   QSER_T=${QSER_T:-240} python3 src/c4pc/qser.py $W/$n.sock $W/$n.txt "$@" > $W/$n-qser.out; echo $? > $W/$n.st
   # (restarted by itself: with -no-reboot QEMU has ended)
-  up=1; kill -0 $q 2> /dev/null || up=0
+  up=1; case "$(ps -o stat= -p $q 2> /dev/null)" in ''|Z*) up=0 ;; esac
   kill $q 2> /dev/null; wait $q 2> /dev/null
   tr -d '\r' < $W/$n.txt > $W/$n.lf
   [ "$(cat $W/$n.st)" = 0 ] || bad "$w: boot $n: a step's answer never came ($(tail -1 $W/$n-qser.out))"
@@ -131,10 +131,11 @@ open(sys.argv[2], "wb").write(b)' $W/k1 $W/k0 || bad "$w: the older kernel"
     { bad "$w: the power gone part way:"; head -8 $W/cuts$w.txt; tail -1 $W/cuts$w.txt; }
   # a full disk: 3 MB left
   cp --sparse=always $D0 $P/full.img
-  free=$(dumpe2fs -h "$P/full.img?offset=$off" 2> /dev/null | awk '/^Free blocks/ {f = $3} /^Block size/ {b = $3} END {print int(f / 1048576 * b) - 3}')
+  free=$(debugfs -R stats "$P/full.img?offset=$off" 2> /dev/null | awk '/^Free blocks/ {f = $3} /^Block size/ {b = $3} END {print int(f / 1048576 * b) - 3}')
   head -c ${free}M /dev/zero | tr '\0' 'x' > $P/fill; debugfs -w -R "write $P/fill /root/fill" "$P/full.img?offset=$off" > /dev/null 2>&1; rm -f $P/fill
   printf '%s\n' 'mount hd1 /tmp/r' 'df' 'echo ==U' 'pkg --repo /tmp/r/r2 upgrade' 'echo ==V' 'ls /boot' 'echo ==W' shutdown |
     timeout -k 10 300 $m --mmu -m 256 --disk $P/full.img --disk $R $W/k0 --root hd0p1 --no-top 2>&1 | tr -d '\r' > $W/g$w.lf
+  [ "${free:-0}" -gt 10 ] || bad "$w: the disk was not filled ($free)"
   same=1; for f in $(ls $P/old); do g=$f; [ $f = grub.cfg ] && g=grub/grub.cfg; debugfs -R "dump /boot/$g $P/now" "$P/full.img?offset=$off" 2> /dev/null; cmp -s $P/now $P/old/$f || same=0; done
   sec g$w U V | grep -q "kernel-$w: does not fit on the disk" && [ $same = 1 ] && ! sec g$w V W | grep -q "pkgnew\|\.old" && ! sec g$w U V | grep -qi restart &&
     ok "$w: a full disk: said, and /boot is as it was" || bad "$w: a full disk (same $same): $(sec g$w U W | tail -8 | tr '\n' ' ')"

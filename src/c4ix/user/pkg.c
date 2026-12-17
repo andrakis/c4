@@ -1636,13 +1636,16 @@ static int menu_old() {
 // is someone at a terminal: fd 0 and fd 1 both a pty's, the console of a
 // host where one types, or a desktop Terminal's (sh.c, sh_prompt_inline)
 static int someone() {
-    int st[ST_WORDS], fd, pty, con, win;
+    int st[ST_WORDS], fd, pty, con, win, cons;
     pty = con = win = 1;
     fd = 0;
     while (fd < 2) {
         if (__c4_opcode(0, fd, 0, 281) != 1) pty = 0;                        // SYS_TTY, TTY_ISTTY
-        if (!(__c4_info() & 0x4000000) || ufstat(fd, st, ST_WORDS) < 0 || st[ST_TYPE] != 3 || st[ST_INO] != 1) con = 0;   // C4I_TTY
-        if (__c4_opcode(0, fd, 0, 280) <= 0) win = 0;                        // SYS_WINSZ
+        cons = ufstat(fd, st, ST_WORDS) >= 0 && st[ST_TYPE] == 3 && st[ST_INO] == 1;
+        if (!cons || !(__c4_info() & 0x4000000)) con = 0;                     // C4I_TTY
+        // SYS_WINSZ: a Terminal's pipes have a size (and the console always
+        // does, with a person at it or a file)
+        if (cons || __c4_opcode(0, fd, 0, 280) <= 0) win = 0;
         ++fd;
     }
     return pty || con || win;

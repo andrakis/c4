@@ -158,6 +158,10 @@ elif cmd == 'kernel':
     if len(frm) != len(to) or pay[k].count(frm) != 1:
         sys.exit(f'pkgcheck: {k}: {frm} is there {pay[k].count(frm)} times')
     pay[k] = pay[k].replace(frm, to)
+    # (and another c4pc: bytes past its end, which GRUB does not load)
+    for n in pay:
+        if n.endswith('.elf'):
+            pay[n] += b'\0' * 16 * on
     files = ''.join(f'/{n} {len(b)} {hashlib.sha256(b).hexdigest()}\n' for n, b in sorted(pay.items()))
     fn = f'kernel-{bits}_{nver}_{arch}.pkg'
     pack(os.path.join(out, arch, fn), [('+PKG', man.encode()), ('+FILES', files.encode()), ('+LINKS', b''), ('+APPS', b'')] + sorted(pay.items()))
@@ -214,6 +218,9 @@ elif cmd in ('has', 'gone'):
 elif cmd == 'cuts':
     img, rec, bits, old, new = sys.argv[2:7]
     names = [f for f in os.listdir(new) if f != 'grub.cfg']
+    for f in names:
+        if open(os.path.join(old, f), 'rb').read() == open(os.path.join(new, f), 'rb').read():
+            sys.exit(f'pkgcheck: cuts: {f} is the same before and after: nothing to see')
     want = {f: {open(os.path.join(d, f), 'rb').read() for d in (old, new) if os.path.exists(os.path.join(d, f))} for f in names + ['grub.cfg']}
     off = struct.unpack('<I', open(img, 'rb').read(512)[454:458])[0] * 512
     work = img + '.cut'

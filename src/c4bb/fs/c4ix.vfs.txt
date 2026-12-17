@@ -84,6 +84,7 @@ ARCHIVES = c4ix-root.tgz
 		credtest: c4ix-credtest.c4r
 		permtest: c4ix-permtest.c4r
 		privtest: c4ix-privtest.c4r
+		fdtest: c4ix-fdtest.c4r
 		getpasstest: c4ix-getpasstest.c4r
 	# the person's own files: the web page's Uploads, each on drive 0 as
 	# home/NAME too and listed in c4ix.sizes (libjs/uploads.js). Empty

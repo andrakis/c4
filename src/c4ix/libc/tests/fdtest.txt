@@ -1,0 +1,129 @@
+fdtest: start
+alice: root's 0644, open to read: write: EBADF
+alice: root's 0644, open to read: write of none: EBADF
+alice: root's 0644, open to read: write of 200000: EBADF
+alice: root's 0644, open to read: writev: EBADF
+alice: ... ftruncate: ok
+alice: ... a dup: write: EBADF
+alice: ... after F_SETFL O_RDWR: write: EBADF
+alice: ... with O_NONBLOCK: write: EBADF
+alice: ... O_RDONLY is what F_GETFL says: 0
+alice: ... /dev/fd/N, again to read: ok
+alice: ... /dev/fd/N, again to write: EACCES
+alice: ... /dev/fd/N, again for both: EACCES
+alice: ... /proc/self/fd/N, again to read: ok
+alice: ... /proc/self/fd/N, again to write: EACCES
+alice: ... /proc/self/fd/N, again for both: EACCES
+alice: root's big 0644, open to read: write: EBADF
+alice: ... read: 200000
+alice: ... and then write: EBADF
+alice: a copy of /etc/passwd, open to read: a line added: EBADF
+alice: ... opened again to append: EACCES
+alice: root's 0622, open to write: read: EBADF
+alice: root's 0622, open to write: read of none: EBADF
+alice: root's 0622, open to write: read of 200000: EBADF
+alice: root's 0622, open to write: readv: EBADF
+alice: ... write: 5
+alice: ... /dev/fd/N, again to read: EACCES
+alice: ... /dev/fd/N, again to write: ok
+alice: ... /dev/fd/N, again for both: EACCES
+alice: root's 0600, handed over to read: read: 4
+alice: ... write: EBADF
+alice: ... /dev/fd/10, again to read: EACCES
+alice: ... /dev/fd/10, again to write: EACCES
+alice: ... /dev/fd/10, again for both: EACCES
+alice: root's 0600, handed over to write: read: EBADF
+alice: ... write: 4
+alice: ... /dev/fd/11, again to read: EACCES
+alice: ... /dev/fd/11, again to write: EACCES
+alice: ... /dev/fd/11, again for both: EACCES
+alice: her own, open for both: write: 5
+alice: ... read: 5
+alice: her own, open to read: write: EBADF
+alice: ... /dev/fd/N, hers to write, again to read: ok
+alice: ... /dev/fd/N, hers to write, again to write: ok
+alice: ... /dev/fd/N, hers to write, again for both: ok
+alice: ... 0444 since it was opened: write: 5
+alice: ... /dev/fd/N, again to read: ok
+alice: ... /dev/fd/N, again to write: EACCES
+alice: ... /dev/fd/N, again for both: EACCES
+alice: a directory: write: EBADF
+alice: /dev/stdin, on a file she may only write: EACCES
+alice: /dev/tty, there: EACCES
+alice: /dev/stdout to write, on a file she may only read: EACCES
+alice: ... to read: ok
+alice: ... write to fd 1: EBADF
+alice: a pipe's end to write: write: 4
+alice: a pipe's end to write: read: EBADF
+alice: a pipe's end to write: read of none: EBADF
+alice: a pipe's end to write: read of 200000: EBADF
+alice: a pipe's end to write: readv: EBADF
+alice: a pipe's end to read: write: EBADF
+alice: a pipe's end to read: write of none: EBADF
+alice: a pipe's end to read: write of 200000: EBADF
+alice: a pipe's end to read: writev: EBADF
+alice: ... /dev/fd/N, again to read: ok
+alice: ... /dev/fd/N, again to write: EACCES
+alice: ... /dev/fd/N, again for both: EACCES
+alice: a pipe's end to write, /dev/fd/N, again to read: EACCES
+alice: a pipe's end to write, /dev/fd/N, again to write: ok
+alice: a pipe's end to write, /dev/fd/N, again for both: EACCES
+alice: ... what was written is still there: read: 4
+alice: a FIFO, open to write: write: 4
+alice: ... read: EBADF
+alice: ... what it holds thrown away: 0
+alice: ... /dev/fd/N, again to read: EACCES
+alice: ... /dev/fd/N, again to write: ok
+alice: ... /dev/fd/N, again for both: EACCES
+alice: a FIFO, open to read: write: EBADF
+alice: ... /dev/fd/N, again to read: ok
+alice: ... /dev/fd/N, again to write: EACCES
+alice: ... /dev/fd/N, again for both: EACCES
+alice: ... read: 4
+alice: a terminal, open to read: write: EBADF
+alice: ... to write: read: EBADF
+alice: ... to read: read: 5
+alice: ... to write: write: 3
+alice: ... its master: read: 3
+alice: ... open to read, /dev/fd/N, again to read: ok
+alice: ... open to read, /dev/fd/N, again to write: EACCES
+alice: ... open to read, /dev/fd/N, again for both: EACCES
+alice: ... open to write, /dev/fd/N, again to read: EACCES
+alice: ... open to write, /dev/fd/N, again to write: ok
+alice: ... open to write, /dev/fd/N, again for both: EACCES
+alice: ... open for both, /dev/fd/N, again to read: ok
+alice: ... open for both, /dev/fd/N, again to write: ok
+alice: ... open for both, /dev/fd/N, again for both: ok
+alice: a socket opened again to read: sendto: errno 101
+alice: ... /dev/fd/N, again to read: ok
+alice: ... /dev/fd/N, again to write: EACCES
+alice: ... /dev/fd/N, again for both: EACCES
+alice: /dev/null, open to read: write: EBADF
+alice: /dev/zero, open to write: read: EBADF
+alice: /dev/urandom, open to write: read: EBADF
+alice: /proc/uptime: write: EBADF
+alice: ... /dev/fd/N, again to write: EACCES
+suid: effective uid: 0
+suid: alice's fd, open to read: write: EBADF
+suid: ... /dev/fd/12, root's to write, again to read: ok
+suid: ... /dev/fd/12, root's to write, again to write: ok
+suid: ... /dev/fd/12, root's to write, again for both: ok
+suid: root's 0600, handed to alice to read: write: EBADF
+alice: a setuid program run: 0
+root: alice's turn: 0
+root: 0644, open to read: write: EBADF
+root: 0644, open to read: write of none: EBADF
+root: 0644, open to read: write of 200000: EBADF
+root: 0644, open to read: writev: EBADF
+root: ... /dev/fd/N, again to read: ok
+root: ... /dev/fd/N, again to write: ok
+root: ... /dev/fd/N, again for both: ok
+root: 0644, open to write: read: EBADF
+root: 0644, open to write: read of none: EBADF
+root: 0644, open to write: read of 200000: EBADF
+root: 0644, open to write: readv: EBADF
+root: pub: as it was
+root: private: as it was
+root: big: as it was
+root: passwd: as it was
+fdtest: done

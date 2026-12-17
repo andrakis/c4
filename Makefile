@@ -3963,15 +3963,21 @@ PHONY += test-c4ix-modes
 # file permissions (test-c4ix-perm.sh, which test-c4pc runs too; plan-users.md
 # U2, docs/c4ix-users.md): permtest as root, alice and bob, in the RAM with
 # the MMU and without and on a disk; nosuid; /tmp, /root, /etc/shadow
-test-c4ix-perm: c4pc-host c4bb-images
+test-c4ix-perm: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-perm.sh
 PHONY += test-c4ix-perm
 # root's calls, and other users' tasks (test-c4ix-priv.sh, which test-c4pc
 # runs too; plan-users.md U3, docs/c4ix-users.md): privtest with the MMU and
 # without, the devices' registers, the seat, a disk and the tools
-test-c4ix-priv: c4pc-host c4bb-images
+test-c4ix-priv: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-priv.sh
 PHONY += test-c4ix-priv
+# descriptors (test-c4ix-fd.sh, which test-c4pc runs too; docs/c4ix-users.md):
+# each read and written only as it was opened, on every kind of file, and
+# opened again by /dev/fd/N, 32 and 64 bits, in the RAM and on a disk
+test-c4ix-fd: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-fd.sh
+PHONY += test-c4ix-fd
 # users: adduser, su, passwd, login and the rest (test-c4ix-users.sh, which
 # test-c4pc runs too; plan-users.md U4, docs/c4ix-users.md), typed at C4IX
 # at 32 and 64 bits, and without the MMU

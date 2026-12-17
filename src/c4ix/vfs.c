@@ -3186,10 +3186,18 @@ int vfs_pollev(struct file *f) {
     return r;
 }
 
+// May F be read, or written (WR)? What it was opened for says, whatever it
+// is open on and whoever asks, root too. vfs_read, vfs_aread and vfs_write
+// ask, which every read and write there is ends in; sys_read and sys_write
+// ask first, as they may wait before they get there. A refusal is the -1 a
+// descriptor not open gets: EBADF to libc (net.c, __libc_io_errno).
+int vfs_fmay(struct file *f, int wr) { return (f->flags & 3) != (wr ? C4IX_O_RDONLY : C4IX_O_WRONLY); }
+
 int vfs_read(struct file *f, char *buf, int len) {
     struct vnode *vn;
     int n, i, p;
 
+    if (!vfs_fmay(f, 0)) return -1;
     sched_lock();
     vn = f->vn;
     if (vn->type == VN_CONSOLE) { sched_unlock(); return con_read(buf, len); }
@@ -3265,6 +3273,7 @@ int vfs_aread(struct file *f, char *buf, int len, int *slot) {
     struct vnode *vn;
     int n;
     *slot = 0 - 1;
+    if (!vfs_fmay(f, 0)) return -1;
     sched_lock();
     vn = f->vn;
     if (!vn->lazy || !vn->e2 || f->pos >= VN_END(vn)) { sched_unlock(); return 0; }
@@ -3317,6 +3326,7 @@ int vfs_write(struct file *f, char *buf, int len) {
     struct vnode *vn;
     int i, end;
 
+    if (!vfs_fmay(f, 1)) return -1;
     sched_lock();
     vn = f->vn;
     if (vn->type == VN_CONSOLE) {
@@ -3524,10 +3534,12 @@ int fd_give(struct task *from, int oldfd, struct task *to, int newfd) {
     return newfd;
 }
 
+// 0, 1 and 2, each for both, as a terminal's are on any Unix: a program may
+// write its prompt to fd 0, or read its keys from fd 2
 void fd_init_console(struct task *t) {
-    fd_open_vnode(t, console, C4IX_O_RDONLY);   // 0
-    fd_open_vnode(t, console, C4IX_O_WRONLY);   // 1
-    fd_open_vnode(t, console, C4IX_O_WRONLY);   // 2
+    fd_open_vnode(t, console, C4IX_O_RDWR);
+    fd_open_vnode(t, console, C4IX_O_RDWR);
+    fd_open_vnode(t, console, C4IX_O_RDWR);
 }
 
 // Inherit the parent's table -- descriptions are shared, not copied,

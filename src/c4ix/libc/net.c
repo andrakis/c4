@@ -91,11 +91,19 @@ static int devfull(int fd) {
     struct stat a, b;
     return fstat(fd, &a) == 0 && S_ISCHR(a.st_mode) && stat("/dev/full", &b) == 0 && a.st_ino == b.st_ino;
 }
-int __libc_io_errno(int fd) {
+// FD open, but not to be read, or written (WR): EBADF, with O_NONBLOCK too
+static int wrong_way(int fd, int wr) {
+    int f;
+    f = __c4ix_sys(KS_FCNTL, fd, 3, 0);
+    return f >= 0 && (f & O_ACCMODE) == (wr ? O_RDONLY : O_WRONLY);
+}
+static int io_errno(int fd, int wr) {
     if (__libc_eintr()) return EINTR;
+    if (wrong_way(fd, wr)) return EBADF;
     if (devfull(fd)) return ENOSPC;
     return nonblocking(fd) ? EAGAIN : EBADF;
 }
+int __libc_io_errno(int fd) { return io_errno(fd, 0); }
 // A poll a handler cut short (posix.c's sig_tramp): 1, and the kernel's look
 // at it ended -- a poll with no time to wait gives its slot up, which a
 // later poll would otherwise take on, deadline and all (sys.c, sys_poll)
@@ -133,7 +141,7 @@ static int peer_of(int fd, int *ip, int *port) {
 // kept a session running flat out until the login time limit
 int __libc_wr_errno(int fd) {
     int e, st, ip, port;
-    e = __libc_io_errno(fd);
+    e = io_errno(fd, 1);
     if ((e != EAGAIN && e != EBADF) || __c4ix_sys(KS_SOCKINFO, fd, 2, 0) != KK_TCP) return e;
     st = __c4ix_sys(KS_SOCKINFO, fd, 3, 0);
     if (st == KN_RESET) return ECONNRESET;

@@ -9,7 +9,7 @@ getentropy 256: 0
 getentropy 257: -1 EIO
 /dev/urandom 64: 64
 again, and they differ: 64 yes
-a write to it: 1
+a write to it: -1
 /dev/random 16: 16
 four files made after: 4
 /dev/urandom is still there: 16

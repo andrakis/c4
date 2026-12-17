@@ -54,6 +54,7 @@ int main() {
     printf("/dev/urandom 64: %d\n", n);
     r = fd >= 0 ? (int)read(fd, b, 64) : -1;
     printf("again, and they differ: %d %s\n", r, yes(memcmp(a, b, 64) != 0));
+    // opened read-only, so a write to it is refused (-1): a descriptor must be open to write
     printf("a write to it: %d\n", fd >= 0 ? (int)write(fd, "x", 1) : -1);
     if (fd >= 0) close(fd);
     fd = open("/dev/random", O_RDONLY);

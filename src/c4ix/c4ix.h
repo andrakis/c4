@@ -697,6 +697,7 @@ int          vfs_isdir(struct vnode *vn);
 int          vfs_direntry(struct vnode *dir, int index, char *name, int *isdir);
 struct vnode *vfs_pipe();
 struct vnode *vn_hostfile(int host);
+int          vfs_fmay(struct file *f, int wr);                       // was it opened to be read, or written
 int          vfs_read(struct file *f, char *buf, int len);
 int          vfs_write(struct file *f, char *buf, int len);
 // A file on a disk (an ext2 one): its writes may go to the disk; and

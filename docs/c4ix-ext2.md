@@ -203,7 +203,7 @@ partition table, makes the disk one ext2 partition and copies the whole
 running system onto it, c4pc and the kernel into its /boot. Booted from
 the disk, init mounts it at / (`--root hd0p1`, vfs.c `vfs_mount_root`):
 nothing unpacked, nothing in RAM that is not in use, every change on the
-disk; /proc and /tmp stay the RAM's. The kernel reads MBR partitions
+disk; /proc, /tmp and /var/log stay the RAM's. The kernel reads MBR partitions
 (blk.c: hdDpP). A file bigger than 1 MB written to a disk goes to the
 disk as it is written, not into RAM (section 3). persist and the store
 are for the CD boot and the browser only, as planned.

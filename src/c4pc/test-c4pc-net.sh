@@ -169,7 +169,9 @@ c1=$(grep -aE "^[0-9a-f]{8} [0-9]+ /bin/sh$" $L | tail -1 | cut -d' ' -f1,2)
 c2=$(grep -aE "^[0-9a-f]{8} [0-9]+ /got$" $L | tail -1 | cut -d' ' -f1,2)
 [ -n "$c1" ] && [ "$c1" = "$c2" ] && ok "TCP: /bin/sh to b and back, the same (crc32 and size $c1)" || bad "TCP: the copy to b and back differs ('$c1' and '$c2')"
 own "TCP: b's shell, run from VM 0 (its ifconfig here)" "        inet 10.4.0.3  netmask"
-own "TCP: round inside VM 0 (localhost)" "looped back over tcp"
+# (printed by the nc in the background: VM 0's prompt may come first, on the
+# same line; the typed line's echo has "echo" there and does not match)
+own "TCP: round inside VM 0 (localhost)" '\(c4ix@control:/\$ \)*looped back over tcp$'
 own "netstat: the connection closing (TIME_WAIT)" "tcp .*TIME_WAIT"
 has "TCP: a to b, typed at a" "vm2 b: tcp typed at a"
 has "TCP: b answers a" "vm1 a: tcp typed at b"

@@ -998,7 +998,14 @@ stack, arguments and environment, its libraries' data and slots, and every
 block it has allocated, small and big. Only the shared libraries' code is
 the same frames in both. The copy is made at the call: there is no
 copy-on-write. Each region's copy is one run of frames where the heap has
-one (`mmu_mhigh`, as `mmu_raw` takes them), else a frame a page. A page
+one (`mmu_mhigh`, as `mmu_raw` takes them), else a frame a page. Code and
+stacks are one run or nothing: an opcode and its operand are read with one
+offset (5), so for them room is made as for a program's image (`mmu_raw`:
+cached files dropped, pages put out), they are copied before the rest,
+which could take the last run's frames, and where there is none to be had
+`fork()` fails with ENOMEM and the parent goes on. (Until 2026-12-17 they
+too were copied a frame a page, and the child was killed at the first
+instruction across a page's end: `make test-c4ix-forkrun`.) A page
 the parent has out on swap comes in first. A page it never touched
 (`PTE_ZERO`) is zeros in the child and stays untouched in the parent.
 While it is copied the parent's pages stay where they are (`TF_NOPAGE`).

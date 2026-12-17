@@ -50,7 +50,7 @@ unix: mkstemp 1 1 realpath /bin getppid 1 euid 0
 signal: member 1 0 if_nametoindex 1 2
 limits: ULONG_MAX 1 LONG_MAX 1 LONG_MIN 1 bits 1
 crypt: des 1 md5 1 sha256 1 sha512 1 bcrypt 1 empty 1 long 1
-users: root 1 uid 0 shadow * group root 0 nobody 1
+users: root 1 uid 0 shadow * group root 0 nobody 0
 fchdir: 1 0 cwd /tmp file 1 1 setlk 0 getlk 0 1 fsync 0
 loader: &optind + 1 is 1 on
 statvfs: / 0 getloadavg 3 lld -5000000000 17179869184 -3 400000000 17179869185

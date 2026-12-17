@@ -3973,6 +3973,11 @@ PHONY += test-c4ix-fifo
 test-c4ix-dropped: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-dropped.sh
 PHONY += test-c4ix-dropped
+# fork() with no run of memory for the code (test-c4ix-forkrun.sh, which
+# test-c4pc runs too; docs/c4ix-mmu.md, "fork"): room made, or ENOMEM, 32 and 64 bits
+test-c4ix-forkrun: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar c4sc-host c4sc-host32 c4rlink c4rlink32
+	bash $(C4PC_SRC)/test-c4ix-forkrun.sh
+PHONY += test-c4ix-forkrun
 # the kernel task's death (test-c4ix-kdeath.sh, which test-c4pc runs too;
 # docs/c4ix-design.md): the machine halts, on one SIGTERM too, 32 and 64 bits
 test-c4ix-kdeath: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar c4sc-host c4sc-host32

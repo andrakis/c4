@@ -3,3 +3,4 @@ two 50: 8 9
 three 3: 10 11
 four 125 12 5: 13 14
 five: 15 16
+wide constants in doubles: right

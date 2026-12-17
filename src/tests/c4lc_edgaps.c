@@ -208,7 +208,6 @@ static int llinit(void) {
         && llone >> 32 == 0x12345678 && (unsigned) llone == 0x9abcdef0U && llneg == -42949672960LL
         && llmem.a == 5 && llmem.b >> 32 == 0x7fffffff && (unsigned) llmem.b == 1 && llmem.c == 9;
 }
-
 int main(void) {
     int i, ok;
     struct gdir gd;

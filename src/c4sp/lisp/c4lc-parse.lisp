@@ -2052,7 +2052,9 @@
 			(define t (if (= (w64:iu v) 1) p:ULL p:LL))
 			(define lo (p:wlow v))
 			(define hi (bit:or (w64:l2 v) (bit:shl (w64:l3 v) 16)))
-			(if (= hi (if (< lo 0) -1 0)) (list 'num (p:narrow v))
+			;; one a word holds is a plain number -- but not an unsigned one whose
+			;; bits are a negative word's, which a double must see whole
+			(if (if (= hi 0) (>= lo 0) (if (= t p:LL) (if (= hi -1) (< lo 0) false) false)) (list 'num (p:narrow v))
 			(list 'llnum lo hi t)))))))
 (define p:init (lambda ()
 	(begin

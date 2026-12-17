@@ -1865,13 +1865,24 @@
 		(if (if (= h 'num) (= (g:nz (index it 2)) ty) false) it
 		(if (if (= h 'llnum) (= (index it 3) ty) false) it
 		(if (if (= h 'num) (not (g:fp? (g:nz (index it 2)))) false)
-			(g:fpint (g:second it) ty)
+			;; (the one int with no positive: g:fpint negates)
+			(if (if (< (g:second it) 0) (= (g:second it) (- 0 (g:second it))) false)
+				(g:fpwide (w64:iword (g:second it) 0) ty)
+			(g:fpint (g:second it) ty))
 		(if (if (= h 'llnum) (not (= (index it 3) g:DOUBLE)) false)
-			(g:die "a long long constant is too wide for a float or double initializer here")
+			(g:fpwide (w64:iv (if (= (index it 3) p:ULL) 1 0)
+				(bit:and (g:second it) 65535) (bit:and (bit:shr (g:second it) 16) 65535)
+				(bit:and (g:third it) 65535) (bit:and (bit:shr (g:third it) 16) 65535)) ty)
 		;; a float constant initializing a double, or a double a float
 		(if (if (= h 'num) (g:fp? (g:nz (index it 2))) (= h 'llnum))
 			(p:fvalinit (p:litrat it) ty)
 		(g:die "a float or double object needs a constant initializer")))))))))
+;; a 64-bit integer (w64:) as a literal of float type ty, rounded once
+(define g:fpwide (lambda (v ty)
+	(begin
+		(define s (if (w64:ineg? v) 1 0))
+		(define m (if (= s 1) (w64:ineg v) v))
+		(p:fvalinit (p:pow2rat s (list (w64:l0 m) (w64:l1 m) (w64:l2 m) (w64:l3 m)) 0 p:DOUBLE) ty))))
 ;; integer v as a literal of float type ty, rounded as the lexer rounds
 (define g:fpint (lambda (v ty)
 	(begin

@@ -2020,7 +2020,11 @@ both found by glib's tests.
   right; in parentheses, as glib's `G_GUINT64_CONSTANT` writes every one, it
   lost its high word, and glib's SHA-384 and SHA-512 were wrong. Now
   `p:initconst` gives both words. One that initializes an `int` is its low
-  word, as in C (`g:llinit`).
+  word, as in C (`g:llinit`), and one that initializes a `double` or a `float`
+  is its value, unsigned or not (`g:fpwide`): `(0xFFFFFFFFFFFFFFFFULL)` was
+  -1.0, `(5LL << 33)` 0.0, and the most negative `int` never finished.
+  (Still c4's own: an unsigned constant that fills the target's word, with no
+  `LL` at 32 bits, `double d = 0xFFFFFFFF;`, is taken for the signed -1.)
 - **A variadic with a `double` or a `long long` before its `...`**, called
   through its prototype: the fixed parameters were counted, not their words
   (`g:pwords` read a prototype's types as (type, name) pairs), so the arguments

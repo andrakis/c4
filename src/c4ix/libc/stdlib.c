@@ -70,7 +70,8 @@ char *malloc(int n) {
         return (char *)(p + 1);
     }
     if (t < 2 * sizeof(int)) t = 2 * sizeof(int);      // room for a free one's link
-    k = mal_list(&t);
+    if (t <= 128) { t = (t + 7) & ~7; k = t >> 3; }    // (mal_list's answer)
+    else k = mal_list(&t);
     if ((mt = __c4ix_threads())) umutex_lock(&mal_lk);
     if ((p = mal_free[k])) mal_free[k] = (int *)p[1];
     else p = mal_new(t);
@@ -86,7 +87,8 @@ static void mal_give(int *w) {
     t = w[0] + sizeof(int);
     if (t > MAL_SMALL) { __libc_free((char *)w); return; }
     if (t < 2 * sizeof(int)) t = 2 * sizeof(int);
-    k = mal_list(&t);
+    if (t <= 128) { t = (t + 7) & ~7; k = t >> 3; }
+    else k = mal_list(&t);
     if ((mt = __c4ix_threads())) umutex_lock(&mal_lk);
     w[1] = (int)mal_free[k];
     mal_free[k] = w;

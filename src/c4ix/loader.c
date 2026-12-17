@@ -192,7 +192,7 @@ static int loader_alias(char *path, char *out) {
 }
 
 static int mod_read(char *path, struct c4r_mod *m) {
-    int *w, *we, cb, db;
+    int *w, *we, *to, cb, db, dw;
     char *buf, *p, *data;
     char hdr[80];
     char alias[72];
@@ -406,12 +406,21 @@ static int mod_read(char *path, struct c4r_mod *m) {
     we = w + 3 * patchlen;
     cb = L((int)code);
     db = m->pic ? 0 : L((int)data);
+    // ... the data's too, all in one pass over them (Midnight Commander has
+    // 98,800); and a program's that name symbols (1 and up) are put together
+    // at the front, which is all link_modules reads of them. A library keeps
+    // its own as they are, for the next task's copy of its data.
+    dw = L((int)data);
+    to = isprog ? (int *)m->patches : 0;
     while (w < we) {
         if (*w == -1) code[w[1]] = cb + w[2] * sizeof(int);
         else if (*w == -2) code[w[1]] = db + w[2];
+        else if (*w == -3) *(int *)(data + w[1]) = cb + w[2] * sizeof(int);
+        else if (*w == -4) *(int *)(data + w[1]) = dw + w[2];
+        else if (to) { to[0] = w[0]; to[1] = w[1]; to[2] = w[2]; to = to + 3; }
         w = w + 3;
     }
-    mod_data_relocate(m, data);
+    if (to) m->npatch = (to - (int *)m->patches) / 3;
     return 1;
 }
 

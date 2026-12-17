@@ -3978,6 +3978,13 @@ PHONY += test-c4ix-priv
 test-c4ix-fd: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-fd.sh
 PHONY += test-c4ix-fd
+# the kernel's boundary (test-c4ix-bound.sh, which test-c4pc runs too;
+# docs/c4ix-users.md): pointers, lengths, formats, programs, frames and
+# tasks that are not the caller's, each given to the kernel and refused;
+# httpd as nobody. 32 and 64 bits, with the MMU, one processor and two
+test-c4ix-bound: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-bound.sh
+PHONY += test-c4ix-bound
 # users: adduser, su, passwd, login and the rest (test-c4ix-users.sh, which
 # test-c4pc runs too; plan-users.md U4, docs/c4ix-users.md), typed at C4IX
 # at 32 and 64 bits, and without the MMU

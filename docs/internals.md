@@ -1832,9 +1832,9 @@ one word past a one-word opcode, so the rewind is the same for both. A sleep
 on waking: `task_zombify` writes the exit code into the waiter's saved `a`.
 
 **Checking pointers** (`uaccess`). Without the MMU the kernel trusts what a
-task passes. With it, `sys_args_ok` checks every syscall's buffers, paths and
+task passes. With it, `sys_argsin` checks every syscall's buffers, paths and
 vectors against the calling task's own page tables before it runs:
-`uaccess(p, n, w)`, `ustrlen(s)`, `uvecok(v, n)`. A bad pointer gets -1,
+`uaccess(p, n, w)`, `ustrcopy(d, s, max)`, `uveccopy(v, n, out)`. A bad pointer gets -1,
 Linux's EFAULT, never a kernel read or write of someone else's memory.
 `UARGS_OK` caches one checked stack page per CPU, because checking the
 three argument words was a fifth of a syscall's cost.

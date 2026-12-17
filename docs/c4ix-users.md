@@ -185,6 +185,56 @@ the -1 of a descriptor not open, and libc finds out that it is `EBADF` and not `
 **The test.** `make test-c4ix-fd` (test-c4pc runs it too) runs `fdtest` against `fdtest.txt`, at 32
 bits and at 64, with the MMU and without, in the RAM and on a disk.
 
+## The boundary
+
+**What a program hands the kernel is the program's own, or the call is refused.** With the MMU, every
+address, length and string that comes from a program is checked in one place before anything in the
+kernel follows it, and that check cannot be left out of a new call by forgetting:
+
+| door | checked by |
+|---|---|
+| a system call | `sys_argsin` (`sys.c`), at the top of `sys_dispatch`. It has a line for every call, those without a pointer too: a call without one is refused |
+| a C4KE call | `ck_argsin` (`c4ke.c`) |
+| an opcode of the VM's, served for a protected program (`printf`, `puts`, `open`, `read` ...) | `sys_pmviolation` (`sys.c`) |
+| the registers a signal, `vfork` or `fork` finds | `ck_signal_deliver` (`c4ke.c`), `sched_vfork`, `sched_fork` (`sched.c`) |
+| a program's file | `mod_read` (`loader.c`): every section, symbol and patch is held against the file and the memory before it is used |
+
+They share a few functions (`mmu.c`, "checking what a task hands the kernel"): `uaccess` (N bytes at
+P, to read or to write: fewer than none is refused), `uaccessn` (a count of things, refused where the
+bytes would not fit a word), `copyin`, `copyout`, `ustrcopy` and `uveccopy`.
+
+**Copied, not only checked.** A program's other threads run on other processors while a call runs, and
+can change what it was given after the check. So the kernel copies the arguments themselves, and
+whatever it decides by: paths, a program's arguments and environment, the ids of `setresuid`, the
+record of a `sendto`. What it only moves, a read's or a write's bytes, stays where it is, and that
+memory cannot go meanwhile: freeing it takes the kernel lock, which the call has (for a program with
+threads, or with memory lent to another task; any other program is in the call itself).
+
+What a refused call gives is -1 (`EFAULT` where the call has a way to say so, `ENAMETOOLONG` for a
+path over 1,023 bytes). `printf`'s `%s` of somebody else's memory prints `(efault)`. A signal that
+cannot be delivered ends the task, as Linux's does.
+
+**Waiting for a task** (`task_maywait`): the caller's child, its thread, or a task of its own user's.
+Anybody else's is its parent's to wait for; root may wait for any.
+
+**A terminal is whoever opened it's:** `/dev/pts/N` is 0620, its owner the user who opened `/dev/ptmx`
+and its group `tty`, which nobody is in; root's, 0600, when nobody has it. `sshd` gives it to who
+logs in. After `su` the terminal is still the first user's by that rule, so a program of the second
+user reaches it as `/dev/tty`, or by the descriptors it has.
+
+**`httpd` is nobody** once it has its port, if root started it: it serves what anyone on the machine
+may read. With no directory given it serves `/var/www`.
+
+**Without the MMU there is no boundary**, as above: these checks are not made.
+
+**What it costs:** about 55 cycles a call, 1% to 4% of the calls measured (6% of `getpid` at 64
+bits, the shortest there is); nothing to speak of for a `malloc`.
+
+**The test.** `make test-c4ix-bound` (test-c4pc runs it too) runs `boundtest` against
+`boundtest.txt`, at 32 bits and at 64: alice gives the kernel several hundred pointers, lengths,
+formats, frames and programs that she should not, and the machine goes on with nothing of root's
+changed. On two processors her second thread changes the ids under `setresuid`.
+
 ## Calls, tasks and the seat (U3)
 
 **Root's calls.** `sys_refused` (`sys.c`) is asked once, at the top of `sys_dispatch`, and only

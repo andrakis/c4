@@ -242,6 +242,17 @@ int sys_read(int fd, char *buf, int len) {
 
 enum { SYS_STEP = 131072 };
 
+// The call again, for what is left of it: where its bytes go on, and how many,
+// put in the task's own arguments at U, which are what it runs with then
+// (sys_steps has seen that it may write them). ARGS is U itself where the
+// arguments were not copied.
+static int sys_again(struct task *t, int *args, int *u) {
+    if (u != args) { u[1] = args[1]; u[2] = args[2]; }
+    t->stepnext = args[1];
+    sys_restart = 1;
+    return 0;
+}
+
 // A chain let go of (its call done, left, or its task gone): the disk's
 // commands for it waited for, its read's buffer freed
 void sys_steps_end(struct task *t) {
@@ -260,7 +271,7 @@ void sys_steps_end(struct task *t) {
 // position is past what is in flight; a run the disk refused ends the
 // call where the bytes given end, and the position goes back to there.
 enum { SB_LEN = 0, SB_SLOT = 2, SB_HEAD = 4, SB_CNT = 5, SB_END = 6, SB_FAIL = 7, SB_INFL = 8, SB_HDR = 128 };   // the header: 16 words, at 8 bytes too
-static int sys_rsteps(struct task *t, struct file *f, int *args) {
+static int sys_rsteps(struct task *t, struct file *f, int *args, int *u) {
     int *h;
     int i, k, s, r, want, d, moved, given;
     if (!t->stepbuf) {
@@ -315,16 +326,13 @@ static int sys_rsteps(struct task *t, struct file *f, int *args) {
         // QEMU's 128 KB came in before it, and the whole of a 53 MB read
         // was one trap, the shell on the other CPU kept waiting for it)
         if (given >= SYS_STEP) {
-            t->stepnext = args[1];
-            sys_restart = 1;
-            return 0;
+            return sys_again(t, args, u);
         }
         // something given or started: looked at again before a nap (a
         // file's, a guest's disk's: done as they start)
         if (moved) continue;
-        t->stepnext = args[1];
         sys_nap(1);
-        return 0;
+        return sys_again(t, args, u);
     }
     // the bytes started but not given: the position back to the end of those given
     if (h[SB_INFL]) f->pos = f->pos - h[SB_INFL];
@@ -353,23 +361,27 @@ static int sys_rsteps(struct task *t, struct file *f, int *args) {
 // write's runs are those (ext2_awrite), two in flight at a time while the
 // next step is made, the step napping for room; the last waits for them,
 // and a failed one fails the call. A read's go as sys_rsteps says.
-static int sys_steps(struct task *t, int *args, int wr) {
+// U: the task's own arguments, which ARGS are a copy of (sys_argsin). They are
+// on its stack, or should be: a stack pointer put at memory the task may only
+// read -- a library's code, which is every program's -- has its call refused,
+// not its steps written there.
+static int sys_steps(struct task *t, int *args, int *u, int wr) {
     struct file *f;
     int n, r, d, fail;
-    n = args[2];
+    if ((n = args[2]) < 0) return 0 - 1;
+    if (u != args && (n > SYS_STEP || (t && t->stepbuf)) && !uaccess((int)(u + 1), 2 * sizeof(int), 1)) return 0 - 1;
     // a chain left over from a call that did not come back for the rest
     // (killed, or a signal's handler in between): not this one's
     if (t && (t->stepdone || t->stepbuf) && t->stepnext != args[1]) sys_steps_end(t);
     if (!wr && t && (n > SYS_STEP || t->stepbuf) && sched_in_trap() && (f = fd_get(t, args[0])) && vfs_aread_ok(f) && blk_async())
-        return sys_rsteps(t, f, args);
+        return sys_rsteps(t, f, args, u);
     if (n > SYS_STEP && t && sched_in_trap() && (f = fd_get(t, args[0])) && (wr ? vfs_on_disk(f) : vfs_from_device(f))) {
         if (wr) {
             if (blk_aheld((int)t, 0, &fail) >= 2) {
                 // the disk has two of this one's still: a ms, and again
                 if (fail) t->stepfail = 1;
-                t->stepnext = args[1];
                 sys_nap(1);
-                return 0;
+                return sys_again(t, args, u);
             }
             if (fail) t->stepfail = 1;
             ext2_awrite = 1;
@@ -382,9 +394,7 @@ static int sys_steps(struct task *t, int *args, int wr) {
             t->stepdone = t->stepdone + r;
             args[1] = args[1] + r;
             args[2] = n - r;
-            t->stepnext = args[1];
-            sys_restart = 1;
-            return 0;
+            return sys_again(t, args, u);
         }
         if (wr) {
             vfs_commit_file(f);
@@ -399,7 +409,7 @@ static int sys_steps(struct task *t, int *args, int wr) {
         if (r < 0) return d ? d : 0 - 1;
         return d + r;
     }
-    // served whole: the rest of the buffer checked too (sys_args_ok checked a step's)
+    // served whole: the rest of the buffer checked too (sys_argsin checked a step's)
     if (n > SYS_STEP && !uaccess(args[1] + SYS_STEP, n - SYS_STEP, !wr)) r = 0 - 1;
     else r = wr ? sys_write(args[0], (char *)args[1], n) : sys_read(args[0], (char *)args[1], n);
     if (t && t->stepdone) {
@@ -533,7 +543,9 @@ static int sys_fdreopen(struct task *t, int n, int flags) {
         if ((flags & 3) != C4IX_O_WRONLY && !vfs_fmay(in, 0)) return 0 - 13;
         if ((flags & 3) != C4IX_O_RDONLY && !vfs_fmay(in, 1)) return 0 - 13;
         // the FIFO the pipe is of, if it is one's
-        vn = vn->type == VN_PIPE ? vn->target : vn->type == VN_PTS ? vn : 0;
+        // (its own controlling terminal is as /dev/tty is, everybody's:
+        // after su it is still the other user's by its mode)
+        vn = vn->type == VN_PIPE ? vn->target : vn->type == VN_PTS && vn != tty_cttyvn(t) ? vn : 0;
     }
     if (vn && (r = vfs_open_ok(vn, flags & 3)) < 0) return r;
     return fd_open_vnode(t, in->vn, flags & (3 | C4IX_O_NONBLOCK | C4IX_O_APPEND));
@@ -741,6 +753,7 @@ int sys_getcwd(char *buf, int len) {
     struct vnode *vn;
     int n, i, j, k;
 
+    if (len <= 0) return -1;
     vn = vfs_cwd();
     n = 0;
     // from the task's "/" (chroot): a cwd above it counts from the system's
@@ -1277,10 +1290,11 @@ static int sys_display(struct task *t, int op, int flags) {
 // ladder of ifs cost six instructions a rung -- SYS_SLEEP, the desktop's
 // most frequent call, was the twenty-fourth.
 // Under the MMU, whatever a syscall is given to read or write must be
-// the caller's (mmu.c uaccess): a bad pointer is -1, Linux's EFAULT,
-// never a read or a write of someone else's memory by the kernel. (The
-// kernel's own calls to sys_write and the rest pass its own buffers, so
-// the checks are here and in sys_pmviolation, not in them.)
+// the caller's (mmu.c, "checking what a task hands the kernel"): a bad
+// pointer is -1, Linux's EFAULT, never a read or a write of someone else's
+// memory by the kernel. (The kernel's own calls to sys_write and the rest
+// pass its own buffers, so the checks are at the doors -- sys_argsin,
+// sys_pmviolation and c4ke.c's ck_dispatch -- not in them.)
 // A futex (SYS_FUTEX, docs/c4ix-threads.md): 1 ADDR VAL, wait while the
 // word at ADDR is VAL -- 0 once woken, 1 if it already was not; 2 ADDR N,
 // wake N of the tasks waiting on ADDR (N < 1: all) -- how many. ADDR is
@@ -1710,82 +1724,158 @@ static int sys_cred(struct task *t, int op, int a, int b) {
     }
     return 0 - 22;
 }
-// ... and the memory its operations read or write, under the MMU
-static int cred_args_ok(int *args) {
+
+// ---- the boundary: a call's arguments, from the task to the kernel ----
+//
+// Every call of a program's comes through sys_argsin, which copies its
+// arguments from the program's stack (U) into the kernel's (K), and what
+// they point at as the call needs it: checked for as far as it will be read
+// or written, and copied where the kernel looks at it more than once -- see
+// mmu.c. The calls themselves see K alone. It has a line for every call there
+// is, those with no pointer among them too: one that is not here is refused,
+// so that a new call cannot be given without saying what its arguments are.
+//
+// 0, go on; or what the program gets instead: -1 for a pointer that is not
+// its own, -36 (ENAMETOOLONG) for a path that does not fit, -14 (EFAULT) from
+// the calls that say why.
+enum { UPATH_MAX = 1024 };
+static char sys_ustr[2 * UPATH_MAX];   // a call's paths (one call at a time: the kernel lock)
+static int sys_urec[CR_NGROUPS];       // ... its record of words
+static int sys_urecat;                 // ... where that came from, for what is written back
+static int sys_uvec[2];                // ... its vectors (uveccopy), freed when it is done
+
+#define UOK(ok) ((ok) ? 0 : 0 - 1)
+
+// the path at *A copied, as the Kth of the call's, and *A the copy's address
+static int uarg_str(int *a, int k) {
     int n;
-    if (args[0] == CR_GET) return uaccess(args[1], 6 * sizeof(int), 1);
-    if (args[0] == CR_SETRESUID || args[0] == CR_SETRESGID) return uaccess(args[1], 3 * sizeof(int), 0);
-    n = args[2] > CR_NGROUPS ? CR_NGROUPS : args[2];
-    if (args[0] == CR_GETGROUPS) return n <= 0 || uaccess(args[1], n * sizeof(int), 1);
-    if (args[0] == CR_SETGROUPS) return n <= 0 || uaccess(args[1], n * sizeof(int), 0);
-    return 1;
+    if ((n = ustrcopy(sys_ustr + k * UPATH_MAX, (char *)*a, UPATH_MAX)) < 0) return n == 0 - 2 ? 0 - 36 : 0 - 1;
+    *a = (int)(sys_ustr + k * UPATH_MAX);
+    return 0;
+}
+static int uarg_str2(int *a) {
+    int r;
+    return (r = uarg_str(a, 0)) ? r : uarg_str(a + 1, 1);
+}
+// N words of a record at *A copied, and *A the copy's address
+static int uarg_rec(int *a, int n) {
+    sys_urecat = *a;
+    if (!copyin((char *)sys_urec, *a, n * sizeof(int))) return 0 - 1;
+    *a = (int)sys_urec;
+    return 0;
+}
+// the vector at *A, of N strings or up to a null pointer, as the Kth: how many, or < 0
+static int uarg_vec(int *a, int n, int k) {
+    int r;
+    r = uveccopy((char **)*a, n, sys_uvec + k);
+    *a = sys_uvec[k];
+    return r;
+}
+static void uvec_free() {
+    int k;
+    k = 0;
+    while (k < 2) { if (sys_uvec[k]) { free((char *)sys_uvec[k]); sys_uvec[k] = 0; } ++k; }
+}
+// the words a stat of N writes (vn_stat)
+static int stat_words(int n) { return n <= 0 ? 4 : n > ST_WORDS ? ST_WORDS : n; }
+
+static int cred_argsin(int *k) {
+    int n;
+    switch (k[0]) {
+    case CR_GET:       return UOK(uaccess(k[1], 6 * sizeof(int), 1));
+    // looked at and then set: another thread must not change them between
+    case CR_SETRESUID: case CR_SETRESGID: return uarg_rec(k + 1, 3);
+    case CR_GETGROUPS: n = k[2] > CR_NGROUPS ? CR_NGROUPS : k[2]; return n <= 0 ? 0 : UOK(uaccess(k[1], n * sizeof(int), 1));
+    case CR_SETGROUPS: return k[2] <= 0 || k[2] > CR_NGROUPS ? 0 : uarg_rec(k + 1, k[2]);
+    }
+    return 0;
 }
 
-static int sys_args_ok(int num, int *args) {
-    int k;
-    if (!mmu_on) return 1;
-    k = (int)args;
-    if (!UARGS_OK(k)) return 0;
+static int sys_argsin(int num, int *u, int *k) {
+    int r;
+    r = (int)u;
+    if (!UARGS_OK(r)) return 0 - 1;
+    k[0] = u[0]; k[1] = u[1]; k[2] = u[2];
     switch (num) {
+    // numbers alone, and descriptors
+    case SYS_CLOSE: case SYS_EXIT: case SYS_YIELD: case SYS_WAIT: case SYS_SBRK: case SYS_GETPID: case SYS_DUP:
+    case SYS_DUP2: case SYS_CYCLES: case SYS_KILL: case SYS_SLEEP: case SYS_AVAIL: case SYS_INTR: case SYS_CLOEXEC:
+    case SYS_STACK: case SYS_DISCARD: case SYS_VFORK: case SYS_LSEEK: case SYS_FTRUNCATE: case SYS_DISPLAY:
+    case SYS_THREAD: case SYS_AFFINITY: case SYS_NICE: case SYS_IOPERM: case SYS_MAPFROM: case SYS_FDGIVE:
+    case SYS_SYNC: case SYS_SHUTDOWN: case SYS_SOCKET: case SYS_BIND: case SYS_CONNECT: case SYS_LISTEN:
+    case SYS_SHUTSOCK: case SYS_FORK: case SYS_NOCLDWAIT: case SYS_FCHDIR: case SYS_WINSZ: case SYS_UMASK:
+        return 0;
     // a read or write's first step only: each step is checked as it comes
     // (sys_steps), and one served whole has the rest checked there. Checked
     // whole at each step, a read of 53 MB walked its 13,000 pages 416 times
-    case SYS_FUTEX:    return args[0] == 2 || uaccess(args[1], sizeof(int), 0);
-    case SYS_WRITE:    return uaccess(args[1], args[2] > SYS_STEP ? SYS_STEP : args[2], 0);
-    case SYS_READ:     return uaccess(args[1], args[2] > SYS_STEP ? SYS_STEP : args[2], 1);
-    case SYS_OPEN:     return ustrlen((char *)args[0]) >= 0;
-    case SYS_PIPE:     return uaccess(args[0], 2 * sizeof(int), 1);
-    case SYS_FDPATH:   return args[2] > 0 && uaccess(args[1], args[2], 1);
-    case SYS_MKNOD:    return ustrlen((char *)args[0]) >= 0;
-    case SYS_TASKINFO: return uaccess(args[1], TASKINFO_WORDS * sizeof(int), 1);
-    case SYS_CPUSTAT:  return uaccess(args[0], sizeof(struct cpustat), 1) &&
-                              uaccess(args[1], args[2] * sizeof(struct cpustat_task), 1);
-    case SYS_CHDIR: case SYS_MKDIR: case SYS_UNLINK: case SYS_CHROOT:
-                       return ustrlen((char *)args[0]) >= 0;
-    case SYS_GETCWD:   return uaccess(args[0], args[1], 1);
-    case SYS_HOSTNAME: return args[0] > 1 || args[2] < 1 || uaccess(args[1], args[2] > HOSTNAME_MAX + 1 ? HOSTNAME_MAX + 1 : args[2], args[0] == 0);
-    case SYS_GETRANDOM: return args[1] < 1 || uaccess(args[0], args[1] > GETRANDOM_MAX ? GETRANDOM_MAX : args[1], 1);
-    case SYS_CLOCK:    return uaccess(args[1], 2 * sizeof(int), 1);
-    case SYS_READDIR:  return ustrlen((char *)args[0]) >= 0 && uaccess(args[2], VN_NAME_MAX, 1);
-    case SYS_STAT:     return ustrlen((char *)args[0]) >= 0 && uaccess(args[1], (args[2] ? args[2] : 4) * sizeof(int), 1);
-    case SYS_FSTAT:    return uaccess(args[1], (args[2] ? args[2] : 4) * sizeof(int), 1);
-    case SYS_LINK: case SYS_RENAME:
-                       return ustrlen((char *)args[0]) >= 0 && ustrlen((char *)args[1]) >= 0;
-    case SYS_LAZYFILE: case SYS_RELAZY:
-                       return ustrlen((char *)args[0]) >= 0 && ustrlen((char *)args[1]) >= 0;
-    case SYS_WAITPID:  return !args[1] || uaccess(args[1], 2 * sizeof(int), 1);
-    case SYS_SPAWN:    return ustrlen((char *)args[0]) >= 0 && uvecok((char **)args[2], args[1]);
-    case SYS_ENVIRON:  return args[0] != 1 || uvecok((char **)args[1], -1);
-    case SYS_EXECVE:   return ustrlen((char *)args[0]) >= 0 && uvecok((char **)args[1], -1) &&
-                              uvecok((char **)args[2], -1);
-    case SYS_EVWAIT:   return !args[1] || uaccess(args[1], 3 * sizeof(int), 0);
-    case SYS_MOUNT:    return ustrlen((char *)args[1]) >= 0;
-    case SYS_UMOUNT:   return ustrlen((char *)args[0]) >= 0;
-    case SYS_CHMOD:    return args[2] == 1 || ustrlen((char *)args[0]) >= 0;
-    case SYS_CHOWN:    return uaccess((int)(args + 3), sizeof(int), 0) && ((args[3] & 1) || ustrlen((char *)args[0]) >= 0);
-    case SYS_MKFS:     return !args[2] || ustrlen((char *)args[2]) >= 0;
-    case SYS_BLKIO:    return uaccess(args[2], (((args[0] >> 16) & 255) + 1) * 512, (args[0] & 256) ? 0 : 1);
-    case SYS_STATFS:   return ustrlen((char *)args[0]) >= 0 && uaccess(args[1], 7 * sizeof(int), 1);
-    case SYS_LSEEK64:  return uaccess(args[1], 2 * sizeof(int), 1);
-    case SYS_FMAP:     return uaccess(args[2], 3 * sizeof(int), 1);
-    case SYS_SENDTO:   return uaccess(args[1], 4 * sizeof(int), 0) && uaccess(((int *)args[1])[0], ((int *)args[1])[1], 0);
-    case SYS_RECVFROM: return uaccess(args[1], 5 * sizeof(int), 1) && uaccess(((int *)args[1])[0], ((int *)args[1])[1], 1);
-    case SYS_NETCTL:   return args[0] == 0 || args[0] == 3 || args[0] == 4 ? uaccess(args[1], args[2] * sizeof(int), 1) : (args[0] != 2 || ustrlen((char *)args[1]) >= 0);
-    case SYS_ACCEPT:   return !args[1] || uaccess(args[1], 2 * sizeof(int), 1);
-    case SYS_SOCKINFO: return args[1] > 1 || uaccess(args[2], 2 * sizeof(int), 1);
-    case SYS_ALARM:    return !args[2] || uaccess(args[2], 2 * sizeof(int), 1);
-    case SYS_READLINK: return ustrlen((char *)args[0]) >= 0 && args[2] > 0 && uaccess(args[1], args[2], 1);
-    case SYS_SYMLINK:  return ustrlen((char *)args[0]) >= 0 && ustrlen((char *)args[1]) >= 0;
-    case SYS_LSTAT:    return ustrlen((char *)args[0]) >= 0 && uaccess(args[1], (args[2] ? args[2] : 4) * sizeof(int), 1);
-    case SYS_REALPATH: return ustrlen((char *)args[0]) >= 0 && args[2] > 0 && uaccess(args[1], args[2], 1);
-    case SYS_UTIME:    return ((args[2] & 1) || ustrlen((char *)args[0]) >= 0) && uaccess(args[1], 4 * sizeof(int), 0);
-    case SYS_POLL:     return args[1] <= 0 || args[1] > POLL_MAX || uaccess(args[0], args[1] * 3 * sizeof(int), 1);
-    case SYS_TTY:      return (args[0] != TTY_GETATTR && args[0] != TTY_SETATTR) || uaccess(args[2], TW_WORDS * sizeof(int), args[0] == TTY_GETATTR);
-    case SYS_TASKARGS: return args[2] > 0 && uaccess(args[1], args[2], 1);
-    case SYS_CRED:     return cred_args_ok(args);
-    case SYS_ACCESS:   return ustrlen((char *)args[0]) >= 0;
+    case SYS_WRITE:    return UOK(uaccess(k[1], k[2] > SYS_STEP ? SYS_STEP : k[2], 0));
+    case SYS_READ:     return UOK(uaccess(k[1], k[2] > SYS_STEP ? SYS_STEP : k[2], 1));
+    case SYS_FUTEX:    return k[0] == 2 ? 0 : UOK(uaccess(k[1], sizeof(int), 0));
+    // a path
+    case SYS_OPEN: case SYS_MKNOD: case SYS_CHDIR: case SYS_MKDIR: case SYS_UNLINK: case SYS_CHROOT: case SYS_UMOUNT:
+    case SYS_ACCESS:   return uarg_str(k, 0);
+    case SYS_CHMOD:    return k[2] == 1 ? 0 : uarg_str(k, 0);
+    case SYS_CHOWN:
+        if (!uaccess((int)(u + 3), sizeof(int), 0)) return 0 - 1;
+        k[3] = u[3];
+        return (k[3] & 1) ? 0 : uarg_str(k, 0);
+    case SYS_MOUNT:    return uarg_str(k + 1, 0);
+    case SYS_MKFS:     return k[2] ? uarg_str(k + 2, 0) : 0;
+    // two
+    case SYS_LINK: case SYS_RENAME: case SYS_LAZYFILE: case SYS_RELAZY: case SYS_SYMLINK:
+                       return uarg_str2(k);
+    // a path, and what is written for it
+    case SYS_READDIR:  return (r = uarg_str(k, 0)) ? r : UOK(uaccess(k[2], VN_NAME_MAX, 1));
+    case SYS_STAT: case SYS_LSTAT:
+                       return (r = uarg_str(k, 0)) ? r : UOK(uaccess(k[1], stat_words(k[2]) * sizeof(int), 1));
+    case SYS_STATFS:   return (r = uarg_str(k, 0)) ? r : UOK(uaccess(k[1], 7 * sizeof(int), 1));
+    case SYS_READLINK: case SYS_REALPATH:
+                       return (r = uarg_str(k, 0)) ? r : UOK(k[2] > 0 && uaccess(k[1], k[2], 1));
+    case SYS_UTIME:    return !(k[2] & 1) && (r = uarg_str(k, 0)) ? r : UOK(uaccess(k[1], 4 * sizeof(int), 0));
+    // programs: a path, and vectors of strings
+    case SYS_SPAWN:
+        if ((r = uarg_str(k, 0))) return r;
+        if (k[1] <= 0) { k[2] = 0; return 0; }
+        r = uarg_vec(k + 2, k[1], 0);
+        return r == 0 - 12 ? SPAWN_NOMEM : r < 0 ? 0 - 1 : 0;
+    case SYS_EXECVE:
+        if ((r = uarg_str(k, 0)) || (r = uarg_vec(k + 1, 0 - 1, 0)) < 0) return r;
+        if ((r = uarg_vec(k + 2, 0 - 1, 1)) < 0) { uvec_free(); return r; }
+        return 0;
+    case SYS_ENVIRON:  return k[0] == 1 && uarg_vec(k + 1, 0 - 1, 0) < 0 ? 0 - 1 : 0;
+    // what is written: so many words, or bytes
+    case SYS_PIPE:     return UOK(uaccess(k[0], 2 * sizeof(int), 1));
+    case SYS_FDPATH: case SYS_TASKARGS:
+                       return UOK(k[2] > 0 && uaccess(k[1], k[2], 1));
+    case SYS_TASKINFO: return UOK(uaccess(k[1], TASKINFO_WORDS * sizeof(int), 1));
+    case SYS_CPUSTAT:  return UOK(uaccess(k[0], sizeof(struct cpustat), 1) && uaccessn(k[1], k[2], sizeof(struct cpustat_task), 1));
+    case SYS_GETCWD:   return UOK(k[1] > 0 && uaccess(k[0], k[1], 1));
+    case SYS_HOSTNAME: return k[0] < 0 || k[0] > 1 ? 0 : UOK(k[2] > 0 && uaccess(k[1], k[2] > HOSTNAME_MAX + 1 ? HOSTNAME_MAX + 1 : k[2], k[0] == 0));
+    case SYS_GETRANDOM: return UOK(uaccess(k[0], k[1] > GETRANDOM_MAX ? GETRANDOM_MAX : k[1], 1));
+    case SYS_CLOCK: case SYS_LSEEK64:
+                       return UOK(uaccess(k[1], 2 * sizeof(int), 1));
+    case SYS_FSTAT:    return UOK(uaccess(k[1], stat_words(k[2]) * sizeof(int), 1));
+    case SYS_WAITPID: case SYS_ACCEPT:
+                       return UOK(!k[1] || uaccess(k[1], 2 * sizeof(int), 1));
+    case SYS_ALARM:    return UOK(!k[2] || uaccess(k[2], 2 * sizeof(int), 1));
+    case SYS_SOCKINFO: return k[1] > 1 ? 0 : UOK(uaccess(k[2], 2 * sizeof(int), 1));
+    case SYS_FMAP:     return UOK(uaccess(k[2], 3 * sizeof(int), 1));
+    case SYS_NETCTL:
+        if (k[0] == 0 || k[0] == 3 || k[0] == 4) return UOK(uaccessn(k[1], k[2], sizeof(int), 1));
+        return k[0] == 2 ? uarg_str(k + 1, 0) : 0;
+    // read and written
+    case SYS_EVWAIT:   return UOK(!k[1] || uaccess(k[1], 3 * sizeof(int), 0));
+    case SYS_BLKIO:    return UOK(uaccess(k[2], (((k[0] >> 16) & 255) + 1) * 512, (k[0] & 256) ? 0 : 1));
+    case SYS_POLL:     return k[1] < 0 || k[1] > POLL_MAX ? 0 : UOK(uaccess(k[0], k[1] * 3 * sizeof(int), 1));
+    case SYS_FCNTL:    return k[1] >= 5 && k[1] <= 7 && !uaccess(k[2], 5 * sizeof(int), 1) ? 0 - 14 : 0;
+    case SYS_TTY:      return k[0] != TTY_GETATTR && k[0] != TTY_SETATTR ? 0 : UOK(uaccess(k[2], TW_WORDS * sizeof(int), k[0] == TTY_GETATTR));
+    // a record that names a buffer: {buffer, bytes, address, port[, deadline]}
+    case SYS_SENDTO:   return (r = uarg_rec(k + 1, 4)) ? r : UOK(uaccess(sys_urec[0], sys_urec[1], 0));
+    case SYS_RECVFROM: return (r = uarg_rec(k + 1, 5)) ? r : UOK(uaccess(sys_urecat, 5 * sizeof(int), 1) && uaccess(sys_urec[0], sys_urec[1], 1));
+    case SYS_CRED:     return cred_argsin(k);
     }
-    return 1;
+    kprintf("c4ix: unknown syscall %d from task %d\n", num, sched_current() ? sched_current()->id : -1);
+    return 0 - 1;
 }
 
 // The calls that are root's, and what others may do with the ones that are
@@ -1815,7 +1905,8 @@ static int sys_refused(struct task *t, int num, int *args) {
     return 0;
 }
 
-int sys_dispatch(int num, int *args) {
+// U: the call's arguments where the program has them
+int sys_dispatch(int num, int *u) {
     struct task *t, *s;
     struct file *f;
     c4off off;
@@ -1823,14 +1914,19 @@ int sys_dispatch(int num, int *args) {
     int fm_spb, fm_b, fm_dev, fm_d, fm_run;     // SYS_FMAP's
     int ns, nr;                         // the network's
     struct vnode *nv;
+    int *args, k[4];
 
     if ((t = sched_current())) ++t->nsyscalls;
-    if (!sys_args_ok(num, args)) return -1;
+    args = u;
+    if (mmu_on && t && t->privs == PRIV_USER) {
+        if ((nr = sys_argsin(num, u, k))) return nr;
+        args = k;
+    }
     if (t && CRED(t)->euid && t->privs == PRIV_USER && (nr = sys_refused(t, num, args))) return nr;
 
     switch (num) {
-    case SYS_WRITE:    return sys_steps(t, args, 1);
-    case SYS_READ:     return sys_steps(t, args, 0);
+    case SYS_WRITE:    return sys_steps(t, args, u, 1);
+    case SYS_READ:     return sys_steps(t, args, u, 0);
     // disks (docs/c4ix-ext2.md): block device args[0]'s ext2 at a path,
     // read-only where args[2]; unmounted; made (block size, label); the
     // counts of the disk a path is on; every change written; a mode
@@ -1989,6 +2085,8 @@ int sys_dispatch(int num, int *args) {
             if (sys_block(f->vn, w[4])) return 0;      // trap path: restarting
             if (!(f = fd_get(t, args[0])) || f->vn->type != VN_SOCK) return -1;
         }
+        // who it is from, in the program's own record
+        if (args != u && nr >= 0 && !copyout(sys_urecat + 2 * sizeof(int), (char *)(w + 2), 2 * sizeof(int))) return -1;
         return nr;
     case SYS_NETCTL:   return net_ctl(args[0], args[1], args[2]);
     // TCP (net.c)
@@ -2068,7 +2166,7 @@ int sys_dispatch(int num, int *args) {
             return 0;
         }
         // record locks and flock (F7, vfs.c "locks")
-        if (args[1] >= 5 && args[1] <= 7) return uaccess(args[2], 5 * sizeof(int), 1) ? vfs_lock(t, f, args[1], (int *)args[2]) : -14;
+        if (args[1] >= 5 && args[1] <= 7) return vfs_lock(t, f, args[1], (int *)args[2]);
         if (args[1] == 100) return vfs_flock(t, f, args[2]);
         if (args[1] == 1) return FDT(t)->fdcloexec[args[0]] ? 1 : 0;
         if (args[1] == 2) { FDT(t)->fdcloexec[args[0]] = args[2] & 1; return 0; }
@@ -2130,9 +2228,12 @@ int sys_dispatch(int num, int *args) {
     // reads it; 1 sets it to a copy of args[1]'s vector (0, or -1 for no memory)
     case SYS_ENVIRON:
         if (!t) return args[0] == 1 ? -1 : 0;
-        if (args[0] == 1) return sys_setenv(t, (char **)args[1]);
+        if (args[0] == 1) { nr = sys_setenv(t, (char **)args[1]); uvec_free(); return nr; }
         return mmu_uva(t->env_vec);
-    case SYS_EXECVE:   return sys_execve((char *)args[0], (char **)args[1], (char **)args[2]);
+    case SYS_EXECVE:
+        nr = sys_execve((char *)args[0], (char **)args[1], (char **)args[2]);
+        uvec_free();
+        return nr;
     case SYS_WAITPID:  return sys_waitpid(args[0], (int *)args[1], args[2]);
     // sched_trap services it: it needs the trap's registers. Outside a
     // trap there are none.
@@ -2216,11 +2317,12 @@ int sys_dispatch(int num, int *args) {
         s = task_spawn((char *)args[0], args[1], args[2]);
         sched_next_stack_words = 0;
         // not there, out of memory, or it will not load (loader.c)
-        if (!s) return loader_err < 0 ? loader_err : SPAWN_BAD;
+        if (!s) { uvec_free(); return loader_err < 0 ? loader_err : SPAWN_BAD; }
         // the child gets its own argv: the parent's may be gone, or
         // rewritten, by the time the child reads it
         // (under the MMU task_spawn has, into the child's own memory)
         if (!mmu_on && ck_argv_copy(s, args[1], (char **)args[2])) sched_forge_argv(s, s->argv_vec);
+        uvec_free();
         // Loading the image is a long stay in the kernel, which the slice
         // would count against the parent: a shell that spawns and then
         // waits would reach its wait or not by where the slice happened
@@ -2235,6 +2337,9 @@ int sys_dispatch(int num, int *args) {
             if (task_ghost(args[0], &num)) return num;
             return -1;
         }
+        // another user's child is not the caller's to wait for, which would
+        // take it, and how it ended, from its parent
+        if (t && !task_maywait(t, s)) return -1;
         if (!sched_in_trap()) return task_wait(s);
         // In trap context blocking is a state change, not a spin: park
         // the caller, and task_zombify completes the wait when the target
@@ -2328,24 +2433,40 @@ static int pf_digits(char *buf, int v, int base) {
     return i;
 }
 
-static int sys_vprintf(int fd, char *fmt, int *argv, int argc) {
+// FMT is FLEN bytes, which the caller has checked are the task's: no more
+// are read, whatever another thread makes of them meanwhile. A %s is
+// followed no further than the task's own memory, and one that runs out of
+// it prints (efault), as Linux's kernel has it. A width or a precision is
+// PF_WIDE at most.
+enum { PF_WIDE = 4096 };
+static int pf_num(char **pf, char *fe) {
+    char *f;
+    int v;
+    f = *pf;
+    v = 0;
+    while (f < fe && *f >= '0' && *f <= '9') { if (v < PF_WIDE) v = v * 10 + (*f - '0'); ++f; }
+    *pf = f;
+    return v > PF_WIDE ? PF_WIDE : v;
+}
+static int sys_vprintf(int fd, char *fmt, int flen, int *argv, int argc) {
     char num[80];
-    char *s;
-    int c, v, used, width, prec, left, zero, len, neg, pre, i, base, upper;
+    char *s, *fe;
+    int c, v, used, width, prec, left, zero, len, neg, pre, i, base, upper, lead;
 
     pf_fd = fd;
     pf_n = 0;
     pf_out = 0;
     used = 0;
+    fe = fmt + flen;
 
-    while (*fmt) {
+    while (fmt < fe) {
         c = *fmt; ++fmt;
         if (c != '%') { pf_ch(c); continue; }
-        if (!*fmt) { pf_ch('%'); break; }
+        if (fmt >= fe) { pf_ch('%'); break; }
 
         // flags
         left = 0; zero = 0;
-        while (1) {
+        while (fmt < fe) {
             c = *fmt;
             if (c == '-') { left = 1; ++fmt; }
             else if (c == '0') { zero = 1; ++fmt; }
@@ -2357,36 +2478,30 @@ static int sys_vprintf(int fd, char *fmt, int *argv, int argc) {
         // left-justify, which is how ps asks for it (ps.c:312 computes
         // a width of -2)
         width = 0;
-        if (*fmt == '*') {
+        if (fmt < fe && *fmt == '*') {
             ++fmt;
             width = (used < argc) ? argv[used] : 0; ++used;
             if (width < 0) { left = 1; width = -width; }
-        } else {
-            while (*fmt >= '0' && *fmt <= '9') {
-                width = width * 10 + (*fmt - '0'); ++fmt;
-            }
-        }
+            if (width < 0 || width > PF_WIDE) width = PF_WIDE;
+        } else width = pf_num(&fmt, fe);
 
         // precision: minimum digits for integers, maximum for strings
         prec = -1;
-        if (*fmt == '.') {
-            ++fmt; prec = 0;
-            if (*fmt == '*') {
+        if (fmt < fe && *fmt == '.') {
+            ++fmt;
+            if (fmt < fe && *fmt == '*') {
                 ++fmt;
                 prec = (used < argc) ? argv[used] : 0; ++used;
                 if (prec < 0) prec = -1;
-            } else {
-                while (*fmt >= '0' && *fmt <= '9') {
-                    prec = prec * 10 + (*fmt - '0'); ++fmt;
-                }
-            }
+                if (prec > PF_WIDE) prec = PF_WIDE;
+            } else prec = pf_num(&fmt, fe);
         }
 
         // length modifiers: every integer here is one machine word
-        while (*fmt == 'l' || *fmt == 'h' || *fmt == 'z') ++fmt;
+        while (fmt < fe && (*fmt == 'l' || *fmt == 'h' || *fmt == 'z')) ++fmt;
 
+        if (fmt >= fe) { pf_ch('%'); break; }
         c = *fmt;
-        if (!c) { pf_ch('%'); break; }
         ++fmt;
 
         if (c == '%') { pf_pad(' ', left ? 0 : width - 1); pf_ch('%');
@@ -2414,8 +2529,9 @@ static int sys_vprintf(int fd, char *fmt, int *argv, int argc) {
             s = (c == 's') ? (char *)v : "(nil)";
             if (!s) s = "(null)";
             if (c == 'p') prec = -1;
-            len = 0;
-            while (s[len] && (prec < 0 || len < prec)) ++len;
+            // (the kernel's own two are not the task's memory, nor need be)
+            if (c == 'p' || !v) { len = 0; while (s[len] && (prec < 0 || len < prec)) ++len; }
+            else if ((len = ustrnlen(s, prec < 0 ? 0x7fffffff : prec)) < 0) { s = "(efault)"; len = 8; }
             if (!left) pf_pad(' ', width - len);
             i = 0;
             while (i < len) { pf_ch(s[i]); ++i; }
@@ -2439,12 +2555,15 @@ static int sys_vprintf(int fd, char *fmt, int *argv, int argc) {
         }
         // an explicit precision is a minimum digit count, and it
         // overrides zero padding (C's rule)
-        if (prec >= 0) { zero = 0; while (len < prec) { i = len; while (i) { num[i] = num[i - 1]; --i; } num[0] = '0'; ++len; } }
+        lead = prec > len ? prec - len : 0;
+        if (prec >= 0) zero = 0;
+        pre = pre + lead;
         i = len + pre;
         if (!left && !zero) pf_pad(' ', width - i);
         if (neg) pf_ch('-');
         if (c == 'p') { pf_ch('0'); pf_ch('x'); }
         if (!left && zero) pf_pad('0', width - i);
+        pf_pad('0', lead);
         i = 0;
         while (i < len) { pf_ch(num[i]); ++i; }
         if (left) pf_pad(' ', width - len - pre);
@@ -2478,34 +2597,44 @@ void sys_pmviolation(int op, int *sp, int *returnpc, int *a) {
     int args[8];
 
     if ((t = sched_current())) ++t->nsyscalls;
+    // its arguments are the task's, as a syscall's are. (malloc's and free's
+    // are at sp alone, which is in a page of the task's whenever user mode
+    // ran to here: the machine looks at it there as it goes)
+    i = (int)sp;
+    if (mmu_on && op != C4IX_OP_MALC && op != C4IX_OP_FREE && !UARGS_OK(i)) { *a = -1; return; }
 
     switch (op) {
     case C4IX_OP_PUTC:
-        if (!uaccess((int)sp, 1, 0)) { *a = -1; return; }
         *a = sys_write(FD_STDOUT, (char *)sp, 1);
         return;
     case C4IX_OP_PUTS:
-        if ((i = ustrlen((char *)sp[0])) < 0) { *a = -1; return; }
-        *a = sys_puts((char *)sp[0], i);
+        args[0] = sp[0];
+        if ((i = ustrlen((char *)args[0])) < 0) { *a = -1; return; }
+        *a = sys_puts((char *)args[0], i);
         return;
     case C4IX_OP_PRTF:
         // returnpc points at the ADJ that follows PRTF; its operand
         // is the pushed-argument count, format string included.
+        if (!uaccess((int)returnpc, 2 * sizeof(int), 0)) { *a = -1; return; }
         argc = returnpc[1];
         if (argc > 8) argc = 8;
+        if (argc < 1 || !uaccess((int)sp, argc * sizeof(int), 0)) { *a = -1; return; }
         // c4m reads them as t[-1], t[-2], ... from sp + argc
         i = 0;
         while (i < argc - 1) { args[i] = sp[argc - 2 - i]; ++i; }
-        if (ustrlen((char *)sp[argc - 1]) < 0) { *a = -1; return; }
-        *a = sys_vprintf(FD_STDOUT, (char *)sp[argc - 1], args, argc - 1);
+        args[7] = sp[argc - 1];
+        if ((i = ustrlen((char *)args[7])) < 0) { *a = -1; return; }
+        *a = sys_vprintf(FD_STDOUT, (char *)args[7], i, args, argc - 1);
         return;
     case C4IX_OP_OPEN:
-        if (ustrlen((char *)sp[1]) < 0) { *a = -1; return; }
-        *a = sys_open((char *)sp[1], sp[0]);
+        args[0] = sp[1];
+        if (mmu_on && uarg_str(args, 0)) { *a = -1; return; }
+        *a = sys_open((char *)args[0], sp[0]);
         return;
     case C4IX_OP_READ:
-        if (!uaccess(sp[1], sp[0], 1)) { *a = -1; return; }
-        *a = sys_read(sp[2], (char *)sp[1], sp[0]);
+        args[0] = sp[0]; args[1] = sp[1];
+        if (args[0] < 0 || !uaccess(args[1], args[0], 1)) { *a = -1; return; }
+        *a = sys_read(sp[2], (char *)args[1], args[0]);
         return;
     case C4IX_OP_CLOS: *a = sys_close(sp[0]); return;
     // Verbatim, not synthesized, but for C4I_TRAPH (host.c task_info).

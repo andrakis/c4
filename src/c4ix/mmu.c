@@ -715,6 +715,7 @@ int mmu_mapfrom(struct task *t, int va, int n) {
             k = r->peer[0] ? 1 : 0;
             if (r->peer[k]) return -1;           // lent to two already
             r->peer[k] = d;
+            TF_SET(r->owner, TF_LENT);           // its frees take the kernel lock from now on
             mmu_pin(r);
             // page by page, wherever each is: one that has been out came
             // back into any frame
@@ -1152,7 +1153,7 @@ int umem_alloc(struct task *t, int n) {
     struct urgn *r, *s;
     int k, i, w, b, c[12];
     t = mmu_root(t);
-    if (n < 0) return 0;
+    if (n < 0 || n > MMU_WINPAGES * MMU_PAGE) return 0;
     // a block of its own: with swap, no memory until it is used (mmu_lazy)
     if (n > UR_SMALL) {
         if (!(r = mmu_lazy(n)) && !(r = mmu_region(n, UR_BLOCK))) {
@@ -1360,14 +1361,29 @@ static int mmu_fetch(struct task *t, int va);
 
 // ---- checking what a task hands the kernel ----
 //
+// The boundary (docs/c4ix-users.md, "The boundary"): every address and
+// length a program gives the kernel goes through one of these, and nothing
+// in the kernel follows one that has not. What the kernel reads more than
+// once, or decides by -- a path, a vector of arguments, a record of ids --
+// is copied first (ustrcopy, uveccopy, copyin) and the copy used: another
+// thread of the program's, on another CPU, may change the original while the
+// call runs. What it only moves -- the bytes of a read or a write -- is
+// checked, and moved where it lies.
+//
+// Checked memory stays the task's for the rest of the call: a syscall has
+// the kernel lock, and what takes memory out of a space has it too. A
+// program's free takes none (sched_light), but that of one with threads,
+// or with memory lent to another task, does.
+//
 // Could T use the N bytes at P (for writing, if W)? The task's own page
-// tables say: a syscall must not be a way round them.
+// tables say: a syscall must not be a way round them. None are anybody's;
+// fewer than none are nobody's.
 int uaccess(int p, int n, int w) {
     struct task *t;
     int *d, *e;
     int va, end, need;
+    if (n <= 0) return n == 0;
     if (!mmu_on || !(t = sched_current()) || t->privs != PRIV_USER) return 1;
-    if (n <= 0) return 1;
     end = p + n;
     if (p < mmu_uoff + MMU_PAGE || end < p || end > mmu_uoff + (mmu_uoff ? MMU_WINPAGES * MMU_PAGE : mmu_memsize)) return 0;
     need = PTE_P | PTE_U | (w ? PTE_W : 0);
@@ -1381,7 +1397,36 @@ int uaccess(int p, int n, int w) {
     return 1;
 }
 
-// ... and a string: its length, or -1
+// ... COUNT things of SIZE bytes each there: a count whose bytes a word does
+// not hold is refused, not wrapped
+int uaccessn(int p, int count, int size, int w) {
+    if (count < 0 || count > MMU_WINPAGES * MMU_PAGE / size) return 0;
+    return uaccess(p, count * size, w);
+}
+
+// N bytes from the task's memory into the kernel's, and the other way: 1,
+// or 0 where they are not its to read, or to write
+int copyin(char *to, int from, int n) {
+    if (!uaccess(from, n, 0)) return 0;
+    memcpy(to, (char *)from, n);
+    return 1;
+}
+int copyout(int to, char *from, int n) {
+    if (!uaccess(to, n, 1)) return 0;
+    memcpy((char *)to, from, n);
+    return 1;
+}
+
+// Are the N bytes at P in T's memory still? Asked of what a task gave the
+// kernel to look at while it sleeps (SYS_EVWAIT's ring), by whoever looks: a
+// thread of T's may have freed it since. (No page brought in: one that is out
+// is read through the kernel's map.)
+int mmu_still_has(struct task *t, int p, int n) {
+    struct urgn *r;
+    if (!mmu_on || t->privs != PRIV_USER) return 1;
+    return (r = mmu_rgn_in(p, t)) && (r->owner == mmu_root(t)) && mmu_off(r, p) + n <= r->npages * MMU_PAGE;
+}
+
 // The arguments at P: mmu_mapgen read before the tables are, so that an unmap
 // after this look changes what the next one compares (UARGS_OK)
 int uaccess_args(int p) {
@@ -1393,43 +1438,100 @@ int uaccess_args(int p) {
     return 1;
 }
 
-int ustrlen(char *s) {
+// ... a string: its length, as far as MAX, or -1 where it runs into what is
+// not the task's before that
+int ustrnlen(char *s, int max) {
     struct task *t;
     int *d, *e;
-    int n, p, va, lim;
+    int n, p, va, lim, end;
     if (!mmu_on || !(t = sched_current()) || t->privs != PRIV_USER) {
         n = 0;
-        while (s[n]) ++n;
+        while (n < max && s[n]) ++n;
         return n;
     }
     // a page checked once, then its bytes
     d = MMU_DIR(t);
     p = (int)s;
-    while (1) {
+    end = p + max;
+    if (max <= 0) return 0;
+    if (end < p) end = 0x7fffffff;
+    while (p < end) {
         if (p < mmu_uoff + MMU_PAGE || p >= mmu_uoff + (mmu_uoff ? MMU_WINPAGES * MMU_PAGE : mmu_memsize)) return -1;
         va = p & ~(MMU_PAGE - 1);
         if ((!(e = MMU_PTE0(d, va)) || (*e & (PTE_P | PTE_U)) != (PTE_P | PTE_U)) &&
             (!mmu_fetch(t, va) || !(e = MMU_PTE0(d, va)) ||
              (*e & (PTE_P | PTE_U)) != (PTE_P | PTE_U))) return -1;
         lim = va + MMU_PAGE;
+        if (lim > end) lim = end;
         while (p < lim && *(char *)p) ++p;
         if (p < lim) return p - (int)s;
     }
-    return -1;
+    return max;
+}
+int ustrlen(char *s) { return ustrnlen(s, 0x7fffffff); }
+
+// The string at S copied into D, which has room for MAX bytes with its 0:
+// its length; -1 where it is not the task's, -2 where it does not fit
+int ustrcopy(char *d, char *s, int max) {
+    int n;
+    if ((n = ustrnlen(s, max)) < 0) return n;
+    if (n == max) return 0 - 2;
+    memcpy(d, s, n);
+    d[n] = 0;
+    return n;
 }
 
-// ... a vector of N strings (N < 0: up to a null pointer), and each
-int uvecok(char **v, int n) {
-    int k;
-    if (!mmu_on || !v) return 1;
+// The vector V of N strings (N < 0: up to a null pointer), and each, copied
+// into one block of the kernel's: the pointers, a null one after them, then
+// the strings. *OUT is the block, the caller's to free, 0 where there is no
+// vector at all. How many; -1 where it or one of them is not the task's,
+// -12 (ENOMEM) without the memory for it. Two looks, the pointers first, so
+// that what is measured is what is copied: a string that grew meanwhile is
+// cut where it was.
+enum { UVEC_MAX = 65536, UVEC_BYTES = 8388608 };
+int uveccopy(char **v, int n, int *out) {
+    char **d, **o;
+    char *p;
+    int k, len, bytes;
+    *out = 0;
+    if (!v) return 0;
+    if (n > UVEC_MAX) return 0 - 1;
+    if (n < 0) {
+        n = 0;
+        while (1) {
+            if (n == UVEC_MAX || !uaccess((int)(v + n), sizeof(int), 0)) return 0 - 1;
+            if (!v[n]) break;
+            ++n;
+        }
+    } else if (!uaccess((int)v, n * sizeof(int), 0)) return 0 - 1;
+    if (!(d = (char **)vfs_malloc((2 * n + 1) * sizeof(int)))) return 0 - 12;
+    memcpy((char *)d, (char *)v, n * sizeof(int));
+    d[n] = 0;
+    // each one's length, kept past the pointers until the block is made
+    bytes = 0;
     k = 0;
-    while (n < 0 || k < n) {
-        if (!uaccess((int)(v + k), sizeof(int), 0)) return 0;
-        if (!v[k]) return n < 0 || k >= n;
-        if (ustrlen(v[k]) < 0) return 0;
+    while (k < n) {
+        len = d[k] ? ustrnlen(d[k], UVEC_BYTES) : 0;
+        if (len < 0 || (bytes = bytes + len + 1) > UVEC_BYTES) { free((char *)d); return 0 - 1; }
+        ((int *)d)[n + 1 + k] = len;
         ++k;
     }
-    return 1;
+    if (!(p = (char *)vfs_malloc((n + 1) * sizeof(int) + bytes))) { free((char *)d); return 0 - 12; }
+    *out = (int)p;
+    o = (char **)p;
+    p = p + (n + 1) * sizeof(int);
+    k = 0;
+    while (k < n) {
+        len = ((int *)d)[n + 1 + k];
+        if (len) memcpy(p, d[k], len);
+        p[len] = 0;
+        o[k] = d[k] ? p : 0;
+        p = p + len + 1;
+        ++k;
+    }
+    o[n] = 0;
+    free((char *)d);
+    return n;
 }
 
 // N bytes of the kernel's at P, copied into the running task's own

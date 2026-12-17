@@ -33,7 +33,8 @@ bad () { echo "  FAIL  $*"; fail=1; }
 for f in c4pc.elf c4pc.iso .c4pc/kernel/c4ix32.c4r .c4pc/disk.tar; do
   [ -f $f ] || { echo "test-c4pc-view: $f is not built (make c4pc.iso)"; exit 1; }
 done
-if [ ! -x "$Q" ] || [ ! -w /dev/kvm ]; then echo "  skip  the view in QEMU (no qemu-system-x86_64 with KVM)"; exit 0; fi
+. src/c4pc/skip.sh
+if [ ! -x "$Q" ] || [ ! -w /dev/kvm ]; then skip_all "the view in QEMU (no qemu-system-x86_64 with KVM)"; fi
 accel="-accel kvm -cpu host"
 rm -f $W/hd.img $W/ser.sock $W/mon.sock $W/s.txt $W/*.ppm; truncate -s 1G $W/hd.img
 P=$(realpath $W)

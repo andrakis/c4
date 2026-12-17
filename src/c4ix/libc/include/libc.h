@@ -86,7 +86,8 @@
 #ifndef __C4IX_UNSIGNED_SIZE_T
 typedef int size_t;
 #else
-typedef unsigned int size_t;   // musl's units (musl/README): their -1 is "no limit"
+typedef unsigned long size_t;  // musl's units (musl/README): their -1 is "no limit". Long: c4lc wraps an
+                               // unsigned int at 32 bits on the 64-bit machine too
 #endif
 typedef int ptrdiff_t;
 typedef int ssize_t;

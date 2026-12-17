@@ -1911,7 +1911,7 @@ C4FC_GEN_SWEEP := hello puts reverse test_basic test_continue \
                   test_gcscan vararg2 test_vprintf c4_jailbreak \
                   c4lc_m4 c4lc_m4q c4lc_m4v c4lc_m4std c4lc_m7 c4lc_ll \
                   c4lc_m7fwd c4lc_m9 c4lc_m10 c4lc_linit c4lc_h16 c4lc_u8 \
-                  c4lc_u32 c4lc_long
+                  c4lc_u32 c4lc_long c4lc_size
 
 test-c4fc: c4th c4th.c4r $(C4M) c4sp c4mp c4 c4l.c $(C4RDUMP)
 	# -D, -U and -I spaced and joined (-DNAME, -UNAME, -IDIR) in c4lc and
@@ -4641,6 +4641,16 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	   ./c4m32 load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-long-32.txt || exit 1; \
 	   echo "  long ok, gcc's answers at 32 and 64 bits: c4lc $$fl"; \
 	 done
+	# what sizeof is and what a call through a function pointer gives
+	# (c4lc-design 14.24): c4lc_size.c in c4fc's subset, c4lc_fnret.c
+	# the function typedefs, floats, structs and long longs beside it
+	@for t in size fnret; do for fl in "" "-O" "-minline"; do \
+	   ./c4sp src/c4sp/lisp/c4lc.lisp $$fl $(TESTS)/c4lc_$$t.c .c4lc_b.c4r > /dev/null || exit 1; \
+	   ./c4m load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-$$t-64.txt || exit 1; \
+	   $(call lc32,) $$fl $(TESTS)/c4lc_$$t.c .c4lc_b.c4r > /dev/null || exit 1; \
+	   ./c4m32 load-c4r.c -- .c4lc_b.c4r | cmp - src/c4sp/tests/expected/c4lc-$$t-32.txt || exit 1; \
+	   echo "  $$t ok, gcc's answers at 32 and 64 bits: c4lc $$fl"; \
+	 done; done
 	# preprocessing numbers (c4lc-design 14.22): 3des_tab is one token to
 	# ## and #, and no macro's name is looked for inside it. gcc's answers,
 	# by the Lisp at 64 bits and lc32 at 32

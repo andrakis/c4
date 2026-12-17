@@ -183,10 +183,10 @@ static int mod_read(char *path, struct c4r_mod *m) {
     char *buf, *p, *data;
     char hdr[80];
     char alias[72];
-    int *code;
+    int *code, *w, *end;
     int fd, n, total, hlen, rest;
     int entry, codelen, datalen, patchlen, symlen, conslen, deslen, memsz;
-    int i, ptype, paddr, pvalu;
+    int ptype, ubase, dbase, dcode;
     struct vnode *vn;
     int isprog, werr;
 
@@ -390,32 +390,38 @@ static int mod_read(char *path, struct c4r_mod *m) {
     m->pic = mod_has(m, "__c4_dbase");
 
     // relocate the code; under -fpic a code word that points into the
-    // data holds the OFFSET, since __c4_dbase supplies the base
-    p = m->patches;
-    i = 0;
-    while (i < patchlen) {
-        ptype = loader_word(p); paddr = loader_word(p + sizeof(int)); pvalu = loader_word(p + 2 * sizeof(int));
-        p = p + 3 * sizeof(int);
-        if (ptype == -1) code[paddr] = L((int)(code + pvalu));
-        else if (ptype == -2) code[paddr] = m->pic ? pvalu : L((int)(data + pvalu));
-        ++i;
+    // data holds the OFFSET, since __c4_dbase supplies the base. And the
+    // data, in the same pass: a large program has 240,000 of these, and the
+    // loader was most of its start. Each segment is one block, so its
+    // user address is asked for once.
+    w = (int *)m->patches;
+    end = w + patchlen * 3;
+    ubase = L((int)code);
+    dbase = L((int)data);
+    dcode = m->pic ? 0 : dbase;
+    while (w < end) {
+        ptype = w[0];
+        if (ptype == -1) code[w[1]] = ubase + w[2] * sizeof(int);
+        else if (ptype == -2) code[w[1]] = dcode + w[2];
+        else if (ptype == -3) *(int *)(data + w[1]) = ubase + w[2] * sizeof(int);
+        else if (ptype == -4) *(int *)(data + w[1]) = dbase + w[2];
+        w = w + 3;
     }
-    mod_data_relocate(m, data);
     return 1;
 }
 
 // The data-resident patches, applied to a copy D of M's data.
 static void mod_data_relocate(struct c4r_mod *m, char *d) {
-    char *p;
-    int i, ptype, paddr, pvalu;
-    p = m->patches;
-    i = 0;
-    while (i < m->npatch) {
-        ptype = loader_word(p); paddr = loader_word(p + sizeof(int)); pvalu = loader_word(p + 2 * sizeof(int));
-        p = p + 3 * sizeof(int);
-        if (ptype == -3) *(int *)(d + paddr) = L((int)(m->code + pvalu));
-        else if (ptype == -4) *(int *)(d + paddr) = L((int)(d + pvalu));
-        ++i;
+    int *w, *end;
+    int ubase, dbase;
+    w = (int *)m->patches;
+    end = w + m->npatch * 3;
+    ubase = L((int)m->code);
+    dbase = L((int)d);
+    while (w < end) {
+        if (w[0] == -3) *(int *)(d + w[1]) = ubase + w[2] * sizeof(int);
+        else if (w[0] == -4) *(int *)(d + w[1]) = dbase + w[2];
+        w = w + 3;
     }
 }
 
@@ -444,22 +450,47 @@ static char *mod_symbol(struct c4r_mod *m, int id) {
     return 0;
 }
 
-// What M exports by NAME: the address of a non-static function or
-// global it defines, or 0.
-static int mod_export(struct c4r_mod *m, char *name, int len) {
+// What M exports, its non-static functions and globals, by name: EXP_HEADS
+// list heads by exp_hash, then each export's symbol and the next one's number
+// in its list, from 1 (0: none after it). malloc'd; 0 without the memory.
+enum { EXP_HEADS = 1024 };
+static int exp_hash(char *s, int len) {
+    return len ? (len * 64 + s[0] * 7 + s[len / 2] * 31 + s[len - 1]) & (EXP_HEADS - 1) : 0;
+}
+static int *mod_exports(struct c4r_mod *m) {
     char *p;
-    int i, c;
+    int *t, *e;
+    int i, n, c, h;
+    if (!(t = (int *)malloc((EXP_HEADS + m->nsym * 2) * sizeof(int)))) return 0;
+    memset((char *)t, 0, EXP_HEADS * sizeof(int));
+    e = t + EXP_HEADS;
+    n = 0;
     p = m->syms;
     i = 0;
     while (i < m->nsym) {
         c = sym_class(p);
-        if (sym_namelen(p) == len && !(sym_attrs(p) & (SATTR_STATIC | SATTR_EXTERN)) &&
-            (c == SCLASS_FUN || c == SCLASS_GLO) && !memcmp(sym_name(p), name, len)) {
-            if (c == SCLASS_FUN) return L((int)(m->code + sym_value(p)));
-            return L((int)(m->data + sym_value(p)));
+        if ((c == SCLASS_FUN || c == SCLASS_GLO) && !(sym_attrs(p) & (SATTR_STATIC | SATTR_EXTERN))) {
+            h = exp_hash(sym_name(p), sym_namelen(p));
+            e[n * 2] = (int)p;
+            e[n * 2 + 1] = t[h];
+            t[h] = ++n;
         }
         p = sym_next(p);
         ++i;
+    }
+    return t;
+}
+
+// The address M exports NAME at (T: mod_exports(M)), or 0.
+static int mod_export(struct c4r_mod *m, int *t, char *name, int len) {
+    char *p;
+    int k;
+    k = t[exp_hash(name, len)];
+    while (k) {
+        p = (char *)t[EXP_HEADS + (k - 1) * 2];
+        if (sym_namelen(p) == len && !memcmp(sym_name(p), name, len))
+            return L(sym_class(p) == SCLASS_FUN ? (int)(m->code + sym_value(p)) : (int)(m->data + sym_value(p)));
+        k = t[EXP_HEADS + (k - 1) * 2 + 1];
     }
     return 0;
 }
@@ -621,7 +652,7 @@ static int mod_symid(struct c4r_mod *m, char *name) {
 // 0 until then: 2 * nsym words, the caller's to free; 0 without the memory for
 // it. A program names a library's function once for each call, and looking for
 // the symbol and then the export at every one was most of a large program's
-// start (vim: 12,600 symbols, 1,650 M instructions).
+// start (vim: 12,600 symbols, 2,500 M instructions).
 static int *mod_index(struct c4r_mod *m) {
     char *p;
     int *t;
@@ -644,24 +675,28 @@ static int *mod_index(struct c4r_mod *m) {
 // export. Returns 1, or 0 having named what was missing.
 static int link_modules(char *path, struct c4r_mod *mods, int n) {
     struct c4r_mod *m;
-    int *idx;
-    char *p, *s;
+    int *idx, *w, *end;
+    int exps[10];                        // LIB_MAX + 1, and one: mod_exports' of each
+    char *s;
     char name[128];
-    int k, i, j, ptype, paddr, pvalu, addr, bad, len, dbid;
+    int k, j, ptype, paddr, pvalu, addr, bad, len, dbid;
     bad = 0;
+    j = 0;
+    while (j < 10) { exps[j] = 0; ++j; }
     k = 0;
     while (k < n) {
         m = mods + k;
         ++k;
         if (m->shared) continue;            // linked once, when it was first loaded
         if (m->pic && !m->slot) {
-            if (k == 1) { kprintf("c4ix: loader: %s: a program cannot be -fpic\n", path); return 0; }
+            if (k == 1) { kprintf("c4ix: loader: %s: a program cannot be -fpic\n", path); bad = 1; break; }
             // Under SMP the slot is a word of the CPU-local window: two
             // CPUs run two tasks' copies of the library's data at once
             if (smp_ncpu > 1) {
                 if (!(m->slot = (int *)smp_slot_alloc())) {
                     kprintf("c4ix: loader: %s: no slot left for another shared library\n", m->path);
-                    return 0;
+                    bad = 1;
+                    break;
                 }
             } else m->slot = mmu_on ? (int *)mmu_slot() : (int *)kmem_alloc(sizeof(int));
             *m->slot = L((int)m->data);
@@ -670,13 +705,13 @@ static int link_modules(char *path, struct c4r_mod *mods, int n) {
         // per function that touches data): find its id once, not per patch
         dbid = m->pic ? mod_symid(m, "__c4_dbase") : -1;
         idx = mod_index(m);
-        p = m->patches;
-        i = 0;
-        while (i < m->npatch) {
-            ptype = loader_word(p); paddr = loader_word(p + sizeof(int)); pvalu = loader_word(p + 2 * sizeof(int));
-            p = p + 3 * sizeof(int);
-            ++i;
-            if (ptype < 0) continue;
+        w = (int *)m->patches;
+        end = w + m->npatch * 3;
+        while (1) {
+            while (w < end && *w < 0) w = w + 3;   // mod_read's
+            if (w >= end) break;
+            ptype = w[0]; paddr = w[1]; pvalu = w[2];
+            w = w + 3;
             if (idx && ptype < m->nsym && idx[m->nsym + ptype]) { m->code[paddr] = idx[m->nsym + ptype] + pvalu; continue; }
             if (ptype == dbid) { m->code[paddr] = L((int)m->slot + pvalu); continue; }
             s = idx && ptype < m->nsym ? (char *)idx[ptype] : 0;
@@ -693,7 +728,8 @@ static int link_modules(char *path, struct c4r_mod *mods, int n) {
             j = 1;
             while (j < n && !addr) {
                 if (j != k - 1) {
-                    addr = mod_export(mods + j, sym_name(s), sym_namelen(s));
+                    if (!exps[j] && !(exps[j] = (int)mod_exports(mods + j))) { bad = loader_nomem(path, (mods + j)->nsym * 8) + 2; break; }
+                    addr = mod_export(mods + j, (int *)exps[j], sym_name(s), sym_namelen(s));
                     // shared code may only point at what every task shares
                     if (addr && m->pic && (!(mods + j)->pic || mod_is_data(mods + j, addr))) {
                         kprintf("c4ix: loader: %s is -fpic, but uses '%s' from %s, which is not shared code\n",
@@ -703,6 +739,7 @@ static int link_modules(char *path, struct c4r_mod *mods, int n) {
                 }
                 ++j;
             }
+            if (bad == 2) break;                    // no memory for the list of exports
             if (!addr) {
                 // the name is not NUL-terminated in the file
                 len = sym_namelen(s) < 127 ? sym_namelen(s) : 127;
@@ -718,7 +755,10 @@ static int link_modules(char *path, struct c4r_mod *mods, int n) {
             if (idx && ptype < m->nsym) idx[m->nsym + ptype] = addr;
         }
         if (idx) free((char *)idx);
+        if (bad == 2) break;
     }
+    j = 0;
+    while (j < 10) { if (exps[j]) free((char *)exps[j]); ++j; }
     return !bad;
 }
 

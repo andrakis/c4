@@ -3839,7 +3839,9 @@ test-par-posted: c4pc-host c4sc-host32
 	bash $(C4PC_SRC)/test-par-posted.sh
 PHONY += test-par-posted
 # the network between the hypervisor's machines (docs/c4pc-network.md):
-# VM 0 and two guests in QEMU with KVM, ping and UDP between them
+# VM 0 and two guests in QEMU with KVM, ping and UDP between them. Without
+# KVM, this test and the others that start machines in QEMU skip and pass, or
+# fail where C4_NO_SKIP=1 is set (src/c4pc/skip.sh)
 test-c4pc-net: c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-net.sh
 PHONY += test-c4pc-net

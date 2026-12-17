@@ -2089,8 +2089,8 @@ c4lc's `-minline` at 64 bits had this; c4fc gives a splice slots of their own.
 What it changed: every compile the 32- and 64-bit disks and the CD take, by
 the compiler before and after. Of 3,480 at 32 bits one differs (Simon
 Tatham's midend.c, whose `bool` through a pointer is no longer made 0 or 1
-twice), and of the 1,266 at 64 bits about fifty, in BearSSL, Dropbear,
-ncurses and Busybox. Every one is shorter by a few 32-bit masks (`PSH; IMM
+twice), and of the 1,266 at 64 bits about sixty, in BearSSL, Dropbear,
+ncurses, Busybox and libc's regex. Each is shorter by a few masks (`PSH; IMM
 0xFFFFFFFF; AND`) that a product with a `sizeof`, or an `unsigned` from a
 function pointer, no longer needs; nothing is longer.
 

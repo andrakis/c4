@@ -2040,11 +2040,25 @@
 ;; to be a function -- the address in an applet or builtin table -- or a
 ;; global, an array's address; `&F` is (fnaddr F), either too. The
 ;; layout by type is c4lc-gen's g:globalaggr.
+;; A constant expression's value. A long long one that a word cannot hold is
+;; (llnum LO HI T), as the literal alone is: glib's G_GUINT64_CONSTANT writes
+;; each in parentheses, (0x7137449123ef65cdULL), and its high word was lost
+;; (SHA-512's table of constants, E6).
+(define p:initconst (lambda ()
+	(begin
+		(define v (p:constw "initializer"))
+		(if (not (p:wide? v)) (list 'num v)
+		(begin
+			(define t (if (= (w64:iu v) 1) p:ULL p:LL))
+			(define lo (p:wlow v))
+			(define hi (bit:or (w64:l2 v) (bit:shl (w64:l3 v) 16)))
+			(if (= hi (if (< lo 0) -1 0)) (list 'num (p:narrow v))
+			(list 'llnum lo hi t)))))))
 (define p:init (lambda ()
 	(begin
 		(define k (p:kind))
 		(if (= k 'Lbrace) (p:braceinit)
-		(if (p:lltok? k) (p:llnumtok)
+		(if (if (p:lltok? k) (p:ilend? (head (head (tail p:toks)))) false) (p:llnumtok)
 		(if (if p:inlocal (p:exprleaf?) false) (list 'expr (p:expr 1))
 		(if (if p:inlocal false (p:foldleaf?)) (p:foldinit)
 		(if (p:fptok? k) (p:fplit false)
@@ -2066,7 +2080,7 @@
 				(define fn (p:srename (p:value)))
 				(p:advance)
 				(list 'name fn))
-		(list 'num (p:const "initializer"))))))))))))))
+		(p:initconst)))))))))))))
 ;; A local's brace list (M7b): as a global's, but a leaf that is no
 ;; constant is (expr E), which c4lc-gen's g:localaggr stores when the
 ;; declaration runs. A leaf is an expression when it starts with &, or

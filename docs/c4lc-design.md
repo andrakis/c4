@@ -2010,6 +2010,25 @@ wrong at 64 bits), in test-c4lc plain, `-O` and `-minline`, and in
 `C4FC_GEN_SWEEP`; BearSSL's own RSA tests with `i31_moddiv.c` as upstream
 has it.
 
+### 14.24 Two wide values lost at 32 bits without a word (2026-12-17)
+
+Both since `long long` was made 64 bits on a 32-bit target (M8, 2026-10-20),
+both found by glib's tests.
+
+- **A long long constant expression in a static initializer** kept its low word
+  only: `{ (0x7137449123ef65cdULL), 1ULL << 40 }`. A literal by itself was
+  right; in parentheses, as glib's `G_GUINT64_CONSTANT` writes every one, it
+  lost its high word, and glib's SHA-384 and SHA-512 were wrong. Now
+  `p:initconst` gives both words. One that initializes an `int` is its low
+  word, as in C (`g:llinit`).
+- **A variadic with a `double` or a `long long` before its `...`**, called
+  through its prototype: the fixed parameters were counted, not their words
+  (`g:pwords` read a prototype's types as (type, name) pairs), so the arguments
+  after them were gathered one word out. `g:twords` counts them. The same count
+  was behind "argument count mismatch" warnings that were not so.
+
+Tests: `c4lc_edgaps.c`, and `c4lc_vwide_a.c` with `_b.c`, gcc's goldens.
+
 ## 15. Source maps: `-g` (track S, S0-S2, 2026-10-24)
 
 docs/c4-explorer.md §2 is the design. This section records what c4lc does.

@@ -4442,7 +4442,7 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	for f in src/tests/*.c; do \
 		case $$f in \
 		*/genfloat.c|*/test_illins.c) continue;; \
-		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c|*/c4lc_i32.c|*/c4lc_cnum.c|*/c4lc_ppnum.c) continue;; \
+		*/c4lc_pp.c|*/srcmap_probe.c|*/srcmap_link.c|*/c4lc_bfl.c|*/c4lc_typedef_paren.c|*/c4lc_edgaps.c|*/c4lc_where.c|*/c4lc_i32.c|*/c4lc_cnum.c|*/c4lc_vwide_?.c|*/c4lc_ppnum.c) continue;; \
 		*/oldtest_vararg*.c|*/oldvararg3.c|*/test_vprintf.c|*/vararg*.c) \
 			$(PREPROC) $$f > .c4lc_pp.c 2>/dev/null; \
 			./c4sp src/c4sp/lisp/c4lc-ast.lisp -check .c4lc_pp.c | grep -q "^parse ok" || exit 1;; \
@@ -4910,6 +4910,16 @@ test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.
 	   ./c4rlink32 .c4lc_ea.c4o .c4lc_eb.c4o -o .c4lc_e.c4r > /dev/null || exit 1; \
 	   ./c4m32 load-c4r.c -- .c4lc_e.c4r | cmp - src/c4sp/tests/expected/c4lc-m7ext.txt || exit 1; \
 	   echo "  m7 extern table ok, linked at 32 and 64 bits: c4lc $$fl"; \
+	 done
+	# ... a variadic with a double or a long long before its "...", through its prototype (E6)
+	@for fl in "" "-O"; do \
+	   for u in a b; do ./c4sp src/c4sp/lisp/c4lc.lisp -P $$fl -c $(TESTS)/c4lc_vwide_$$u.c .c4lc_e$$u.c4o > /dev/null || exit 1; done; \
+	   $(C4RLINK) .c4lc_ea.c4o .c4lc_eb.c4o -o .c4lc_e.c4r > /dev/null || exit 1; \
+	   ./c4m load-c4r.c -- .c4lc_e.c4r | cmp - src/c4sp/tests/expected/c4lc-vwide.txt || exit 1; \
+	   for u in a b; do $(call lc32,) -P $$fl -c $(TESTS)/c4lc_vwide_$$u.c .c4lc_e$$u.c4o > /dev/null || exit 1; done; \
+	   ./c4rlink32 .c4lc_ea.c4o .c4lc_eb.c4o -o .c4lc_e.c4r > /dev/null || exit 1; \
+	   ./c4m32 load-c4r.c -- .c4lc_e.c4r | cmp - src/c4sp/tests/expected/c4lc-vwide.txt || exit 1; \
+	   echo "  a variadic's wide parameters ok, linked at 32 and 64 bits: c4lc $$fl"; \
 	 done
 	# ... and -mfuse, whose STL and POPA come from the code generator: only c4mp and
 	# libjs have the fused opcodes

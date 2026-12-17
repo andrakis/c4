@@ -196,6 +196,18 @@ int llcase(int x) {
     return 0;
 }
 
+// a long long constant expression in a static initializer, all of its 64 bits
+// at 32 bits too (glib's G_GUINT64_CONSTANT: SHA-512's table)
+static const unsigned long long lltab[4] = { (0x7137449123ef65cdULL), 1ULL << 40, (0xffffffffULL), 3 };
+static unsigned long long llone = (0x123456789abcdef0ULL);
+static long long llneg = -(5LL << 33);
+static struct { int a; long long b; int c; } llmem = { 5, (0x7fffffff00000001LL), 9 };
+static int llinit(void) {
+    return lltab[0] >> 32 == 0x71374491 && (unsigned) lltab[0] == 0x23ef65cdU && lltab[1] >> 32 == 256
+        && lltab[2] >> 32 == 0 && (unsigned) lltab[2] == 0xffffffffU && lltab[3] == 3
+        && llone >> 32 == 0x12345678 && (unsigned) llone == 0x9abcdef0U && llneg == -42949672960LL
+        && llmem.a == 5 && llmem.b >> 32 == 0x7fffffff && (unsigned) llmem.b == 1 && llmem.c == 9;
+}
 int main(void) {
     int i, ok;
     struct gdir gd;
@@ -212,6 +224,7 @@ int main(void) {
     check(E_HI == 0x1234567 && E_LOW == 5, 34);
     check(sizeof(wide_arr) == 3 * sizeof(int), 35);
     check(llcase(4) == 1 && llcase(7) == 2, 36);
+    check(llinit(), 37);
     printf("edgaps: %d checks, %d wrong\n", checks, fails);
     return 0;
 }

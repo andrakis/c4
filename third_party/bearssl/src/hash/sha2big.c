@@ -23,6 +23,13 @@
  */
 
 #include "inner.h"
+/* C4IX: the blocks by its accelerator, where the machine has it */
+#ifdef __c4__
+#include "c4ix_accel.h"
+#else
+#define cx_find()   0
+#define cx_sha512(b, st, buf, n)   ((void)0)
+#endif
 
 #define CH(X, Y, Z)    ((((Y) ^ (Z)) & (X)) ^ (Z))
 #define MAJ(X, Y, Z)   (((Y) & (Z)) | (((Y) | (Z)) & (X)))
@@ -103,10 +110,15 @@ sha2big_round(const unsigned char *buf, uint64_t *val)
 		H = T1 + T2; \
 	} while (0)
 
-	int i;
+	int i, cx;
 	uint64_t a, b, c, d, e, f, g, h;
 	uint64_t w[80];
 
+	cx = cx_find();
+	if (cx) {
+		cx_sha512(cx, (int)val, (int)buf, 1);
+		return;
+	}
 	br_range_dec64be(w, 16, buf);
 	for (i = 16; i < 80; i ++) {
 		w[i] = SSG5_1(w[i - 2]) + w[i - 7]
@@ -152,6 +164,18 @@ sha2big_update(br_sha384_context *cc, const void *data, size_t len)
 	while (len > 0) {
 		size_t clen;
 
+		if (ptr == 0 && len >= 128) {
+			int cx = cx_find();
+
+			if (cx) {
+				clen = len & ~(size_t)127;
+				cx_sha512(cx, (int)cc->val, (int)buf,
+					(int)(clen / 128));
+				buf += clen;
+				len -= clen;
+				continue;
+			}
+		}
 		clen = 128 - ptr;
 		if (clen > len) {
 			clen = len;

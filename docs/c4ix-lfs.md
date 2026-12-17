@@ -46,7 +46,7 @@ byte for byte).
 
 ## Not yet
 
-- libc (src/c4ix/libc): `off_t` is still an int, `lseek` the word's. A
+- libc (src/c4ix/libc): `off_t` is still the word (a `long`), `lseek` the word's. A
   POSIX program (Busybox) sees files to 2 GB on a 32-bit build.
 - Writing a file past 2 GB: what a disk's file gets written goes through
   RAM until it is closed (docs/c4ix-ext2.md 3).

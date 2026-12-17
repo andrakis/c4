@@ -46,7 +46,7 @@ char FAST_FUNC bb_process_escape_sequence(const char **ptr)
 			 * however, some chars like '@' would map to 9 < base.
 			 * Do not allow that, map invalid chars to N > base:
 			 */
-			if ((int)d >= 0)
+			if ((int32_t)d >= 0)
 				d += 10;
 		}
 #endif

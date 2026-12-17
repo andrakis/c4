@@ -25,7 +25,14 @@
 #   - fetch -k takes the self-signed one, and says it is insecure;
 #   - a TLS 1.1 server and a CBC-only one: refused (exit 1);
 #   - BearSSL's known answers for what libtls uses there (brtc1-3) and its
-#     X.509 suite (brx509), the quicker ones: TLS_KAT says which.
+#     X.509 suite (brx509), the quicker ones: TLS_KAT says which;
+#   - tlskat (src/c4ix/tls): libtls's accelerated primitives (H2) against
+#     BearSSL's C on random inputs, and against keys and signatures node
+#     made (libjs/tests/tlsvec.mjs), good and bad ones;
+#   - in a boot beside it with the accelerators off (--no-osaccel), the
+#     fetches that use each primitive: BearSSL's C does the same.
+# And the page's operations (src/c4ix/accel.mjs): cxcrypt.mjs against node's
+# crypto, and tlskat in C4IX on libjs.
 # And on the 32-bit machine booted again with no date (--date 0), with a
 # date before the CA bundle's (the floor), and with no random numbers
 # (--no-random): fetch refuses, and fetch -T works without the date.
@@ -46,7 +53,7 @@ fail=0
 ok () { echo "  ok    $*"; }
 bad () { echo "  FAIL  $*"; fail=1; }
 . $HERE/ports.sh
-for t in openssl python3 qemu-system-x86_64 nc ss; do
+for t in openssl python3 node qemu-system-x86_64 nc ss; do
   command -v $t > /dev/null || { echo "test-tls: no $t (QEMU: . ~/opt/pctools/env.sh)"; exit 1; }
 done
 for d in $IMAGES/disk .c4pc/disk64; do
@@ -63,9 +70,14 @@ floor_v=$(awk '$1 == "date" { print $3 }' third_party/ca-certificates/VERSION)
 [ "$(awk '$1 == "sha256" { print $2 }' third_party/ca-certificates/VERSION)" = "$(sha256sum third_party/ca-certificates/ca-certificates.crt | cut -d' ' -f1)" ] \
   && ok "the bundle is the one VERSION describes ($(awk '$1 == "roots" { print $2 }' third_party/ca-certificates/VERSION) roots)" || bad "ca-certificates.crt is not VERSION's"
 
+echo "  ---   the page's accelerators against node's crypto"
+if node libjs/tests/cxcrypt.mjs src/c4ix/accel.mjs libjs/accel.js 40 > $W/cxcrypt.out 2>&1; then ok "src/c4ix/accel.mjs: $(tail -1 $W/cxcrypt.out)"
+else bad "src/c4ix/accel.mjs: $(tail -1 $W/cxcrypt.out)"; grep FAIL $W/cxcrypt.out | head -5; fi
+node libjs/tests/tlsvec.mjs $W/tlsvec.txt 12 > $W/tlsvec.out 2>&1 && ok "$(cat $W/tlsvec.out)" || bad "tlsvec.mjs: $(tail -1 $W/tlsvec.out)"
+
 echo "  ---   the builds"
-P=
-[ $KAT = none ] || P="brtc1 brtc2 brtc3 brx509"
+P=tlskat
+[ $KAT = none ] || P="tlskat brtc1 brtc2 brtc3 brx509"
 # build BITS LIBC: BearSSL's tests and tls-asuser, for the drive
 build () {
   local b=$1 libc=$2 cc=./c4sc-host ln=./c4rlink
@@ -90,7 +102,7 @@ python3 -c 'import sys; open(sys.argv[1], "wb").write(bytes(97 + i % 26 for i in
 CHCRC=$(crc $W/chunked.ref)
 
 # the servers: NAME GUESTPORT, each on a port of its own here (ports.sh)
-SERVERS="rsa:443 ec:8443 wild:8444 expired:8445 future:8446 untrusted:8447 selfsigned:8448 badsig:8449 http:80 tls11:8450 cbc:8451 gcm:8452"
+SERVERS="rsa:443 ec:8443 wild:8444 expired:8445 future:8446 untrusted:8447 selfsigned:8448 badsig:8449 http:80 tls11:8450 cbc:8451 gcm:8452 hello:8453"
 pids=
 FWD=
 serve () {     # serve NAME PORT: the server started, its process in $!
@@ -103,6 +115,8 @@ serve () {     # serve NAME PORT: the server started, its process in $!
              -tls1_2 -cipher ECDHE-RSA-AES128-SHA256 -WWW) > $W/srv-$name.log 2>&1 & ;;
     gcm) (cd $W/www && exec openssl s_server -quiet -accept 127.0.0.1:$hp -cert ../ca/rsa.crt -key ../ca/rsa.key \
              -tls1_2 -cipher ECDHE-RSA-AES128-GCM-SHA256 -groups P-256 -WWW) > $W/srv-$name.log 2>&1 & ;;
+    hello) (cd $W/www && exec openssl s_server -accept 127.0.0.1:$hp -cert ../ca/rsa.crt -key ../ca/rsa.key \
+             -tls1_2 -WWW -trace) > $W/srv-$name.log 2>&1 < /dev/null & ;;
     *) python3 $HERE/tls-test-server.py $hp $W/www $W/ca/$name.crt $W/ca/$name.key > $W/srv-$name.log 2>&1 & ;;
   esac
 }
@@ -128,6 +142,7 @@ mkdrive () {    # mkdrive BASE DIR OUT
   for f in $3/*.c4r; do rm -f $d/$(basename $f); cp $f $d/; done
   printf '127.0.0.1 localhost\n10.4.0.10 tls.test other.test a.wild.test\n' > $a/c4ix-tls-hosts
   cp $W/ca/trust.pem $a/c4ix-tls-testca.pem
+  cp $W/tlsvec.txt $a/
   for f in $a/*; do rm -f $d/$(basename $f); cp $f $d/; done
   mkdir -p $d/test && cp -r third_party/bearssl/test/x509 $d/test/
   rm -f $d/c4ix.sizes $d/c4ix.vfs.txt
@@ -221,7 +236,8 @@ script () {    # script BITS: what the machine runs
   c notfound "$F $U/status/404"
   c http "$F http://tls.test/hello.txt"
   c resumed "cd /tmp; fetch -v -O $U/hello.txt $U/hello.txt; cd /"
-  c gcm "$F $U:8452/hello.txt"
+  c gcm "$F -o /tmp/g $U:8452/big.bin; crc32 /tmp/g"
+  c hello "$F $U:8453/hello.txt"
   c expired "$F $U:8445/hello.txt"
   c future "$F $U:8446/hello.txt"
   c wronghost "$F https://other.test/hello.txt"
@@ -232,9 +248,23 @@ script () {    # script BITS: what the machine runs
   c tls11 "$F $U:8450/hello.txt"
   c cbc "$F $U:8451/hello.txt"
   c route "ifconfig gw 10.4.0.254 dns 10.4.0.3; ifconfig"
+  c tlskat "c4ix-tlskat.c4r -x 6 -c -v tlsvec.txt"
   c usage "fetch"
   c help "fetch --help"
   kats $1 | while read p t; do c $t "c4ix-$p.c4r $t"; done
+  echo exit
+}
+
+# what runs with the accelerators off: each primitive, through a fetch
+offscript () {
+  echo "cd /"
+  echo "date +%s"
+  c rsa "$F $U/hello.txt"
+  c ec "$F $U:8443/hello.txt"
+  c gcm "$F -o /tmp/g $U:8452/big.bin; crc32 /tmp/g"
+  c big "$F -o /tmp/big $U/big.bin; crc32 /tmp/big"
+  c badsig "$F $U:8449/hello.txt"
+  c tlskat "c4ix-tlskat.c4r -v tlsvec.txt"
   echo exit
 }
 
@@ -245,6 +275,8 @@ machine () {   # machine BITS RUN KERNEL DISK: the run; its checks are check's
     { echo "cd /"; c brx509 "c4ix-brx509.c4r"; echo exit; } > $W/inx$bits.txt
     run x$bits $2 $3 $W/disk$bits $W/inx$bits.txt & xp=$!
   fi
+  offscript > $W/inoff$bits.txt
+  run off$bits $2 $3 $W/disk$bits $W/inoff$bits.txt --no-osaccel & xp="$xp $!"
   script $bits > $W/in$bits.txt
   run $r $2 $3 $W/disk$bits $W/in$bits.txt
   echo "$? $(( $(date +%s) - s ))" > $W/$r.status
@@ -273,6 +305,9 @@ check () {     # check BITS
   expect $r http 0 "hello from the test server"
   expect $r resumed 0 " resumed"
   expect $r gcm 0 "ECDHE-RSA-AES128-GCM-SHA256"
+  expect $r gcm 0 "$BIGCRC 1048576"
+  expect $r hello 0 "hello from the test server"
+  expect $r tlskat 0 "tlskat: 0 of "
   expect $r expired 3 "certificate refused: expired"
   expect $r future 3 "certificate refused: not-yet-valid"
   expect $r wronghost 3 "certificate refused: wrong-host"
@@ -288,6 +323,15 @@ check () {     # check BITS
   expect $r help 0 "Exit status:"
   for t in $(kats $1 | cut -d' ' -f2); do expect $r $t 0 "done."; done
   if [ -f $W/inx$1.txt ]; then expect x$1 brx509 0; fi
+  # with the accelerators off
+  secs off$1
+  expect off$1 rsa 0 "hello from the test server"
+  expect off$1 ec 0 "ECDHE-ECDSA-CHACHA20-POLY1305"
+  expect off$1 gcm 0 "$BIGCRC 1048576"
+  expect off$1 big 0 "$BIGCRC 1048576"
+  expect off$1 badsig 3 "certificate refused: bad-signature"
+  expect off$1 tlskat 0 "tlskat: 0 of "
+  part off$1 tlskat | grep -q "no accelerators on" && ok "off$1: the accelerators were off" || bad "off$1: the accelerators were on"
 }
 
 # the machines, side by side; the date's and random numbers' after them
@@ -299,8 +343,18 @@ for bits in ${TLS_BITS:-32 64}; do
 done
 wait $mp
 for bits in ${TLS_BITS:-32 64}; do check $bits; done
+# what fetch offers, as openssl's server read it
+offers () { sed -n "/extension_type=$1/,/extension_type/p" $W/srv-hello.log | sed -n 's/^ *\([a-z][a-z0-9_]*\) .*(.*)$/\1/p' | awk '!s[$0]++' | tr '\n' ' '; }
+groups=$(offers supported_groups) sigs=$(offers signature_algorithms)
+case $groups in "ecdh_x25519 "*) ok "fetch offers X25519 first ($groups)" ;; *) bad "the curves fetch offers: '$groups'" ;; esac
+case $sigs in *sha1*|*md5*|"") bad "the signatures fetch takes: '$sigs'" ;; *) ok "fetch takes no SHA-1 or MD5 signature ($sigs)" ;; esac
 
 case " ${TLS_BITS:-32 64} " in *" 32 "*)
+  echo "  ---   C4IX on libjs, as the page has it (32-bit)"
+  { echo "cd /"; c tlskat "c4ix-tlskat.c4r -x 2 -v tlsvec.txt"; echo exit; } > $W/inpage.txt
+  timeout 900 node libjs/cli.js -s --mmu -m 64 -d $W/disk32 $IMAGES/c4ix32.c4r < $W/inpage.txt 2> $W/page.err | tr -d '\r' > $W/page.out
+  expect page tlskat 0 "tlskat: 0 of "
+  part page tlskat | grep -q "no accelerators on" && bad "page: the accelerators were off"
   echo "  ---   no date, a date before the floor, no random numbers (32-bit)"
   { echo "cd /"
     c nodate "$F $U/hello.txt"

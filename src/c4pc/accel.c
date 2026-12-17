@@ -270,12 +270,14 @@ static word cx_inflate(machine *m) {
   wrw(&w, st, s->bb); wrw(&w, st + WB, s->bc); wrw(&w, st + 2 * WB, s->ip); wrw(&w, st + 4 * WB, op);
   return res;
 }
-/* the crypto primitives, CX_SHA256 to CX_ED25519_CHECK: cxcrypt.c */
+/* the crypto primitives, CX_SHA256 to CX_GHASH: cxcrypt.c; the checks of
+ * signatures, public values only: cxpub.c */
 word cx_sha256(machine *m), cx_sha512(machine *m), cx_chacha20(machine *m), cx_poly1305(machine *m),
   cx_aes(machine *m), cx_x25519(machine *m), cx_ed25519_base(machine *m), cx_ed25519_check(machine *m),
-  cx_aes_ctr(machine *m);
+  cx_aes_ctr(machine *m), cx_ghash(machine *m), cx_rsa_pub(machine *m), cx_ecdsa_vrfy(machine *m);
 static const acc_fn acc_c4ix[] = {cx_crc32, cx_inflate, cx_sha256, cx_sha512, cx_chacha20, cx_poly1305,
-  cx_aes, cx_x25519, cx_ed25519_base, cx_ed25519_check, cx_aes_ctr};
+  cx_aes, cx_x25519, cx_ed25519_base, cx_ed25519_check, cx_aes_ctr,
+  cx_ghash, cx_rsa_pub, cx_ecdsa_vrfy};
 
 /* ---- the modules, in the order of the full build's accel.json ---- */
 typedef struct { const char *name; int os; const acc_fn *ops; const int *n; } module;

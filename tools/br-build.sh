@@ -11,6 +11,7 @@
 #                           three parts: patches/0002), each taking test names
 #   c4ix-brx509.c4r         its X.509 suite: run it where test/x509 is
 #   c4ix-brspeed.c4r        its timings, by name
+#   c4ix-tlskat.c4r         libtls's accelerators against BearSSL's C (tlskat.c)
 # BITS 32 compiles with c4sc-host32 and links with c4rlink32; 64 with
 # c4sc-host and c4rlink, as tools/db-build.sh does. LIBC is libc.c4s,
 # OBJDIR where the objects are kept. JOBS compiles at once (default 3);
@@ -41,11 +42,11 @@ esac
 list() { sed -n "s/^$1 //p" $BR/FILES; }
 oname() { echo "$O/$(echo $1 | tr / _ | sed 's/\.c$//')${2-}.c4o"; }
 # our own units
-C4UNITS="$TLS/tls.c $TLS/fetch.c $TLS/fetchcmd.c"
+C4UNITS="$TLS/tls.c $TLS/tlsaccel.c $TLS/fetch.c $TLS/fetchcmd.c $TLS/tlskat.c"
 mkdir -p "$O" "$OUT"
 
 if [ ! -f "$O/stamp" ] || [ "$(cat "$O/stamp")" != "$BITS $G $COMP $X" ] || \
-   [ -n "$(find $BR $TLS $INC $COMP src/c4sp/lisp/c4lc*.lisp -newer "$O/stamp" -type f -print -quit)" ]; then
+   [ -n "$(find $BR $TLS $INC src/c4ix/include/c4ix_accel.h $COMP src/c4sp/lisp/c4lc*.lisp -newer "$O/stamp" -type f -print -quit)" ]; then
     echo "br-build: compiling at $BITS bits"
     rm -f "$O"/*.c4o "$O"/*.log "$O"/*.bad "$O/stamp"
     unit() {    # unit PATH SUFFIX [FLAGS...]: compile PATH, by its path in the repo (-I .)
@@ -53,7 +54,7 @@ if [ ! -f "$O/stamp" ] || [ "$(cat "$O/stamp")" != "$BITS $G $COMP $X" ] || \
         n=$(oname $p $2)
         shift 2
         $CC -O $G -conforming -fno-builtin -c $X "$@" -D __c4__ \
-            -I $BR/inc -I $BR/src -I $INC -I src/c4ix/include -I . \
+            -I $BR/inc -I $BR/src -I $INC -I src/c4ix/include -I $TLS -I . \
             "$p" "$n" > "${n%.c4o}.log" 2>&1 || touch "${n%.c4o}.bad"
     }
     go() { "$@" & while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n || true; done; }
@@ -83,8 +84,9 @@ link() {    # link NAME OBJS...: the objects, BearSSL as members
     fi
 }
 st=0
-want() { case " ${BR_LINK:-fetch brtc1 brtc2 brtc3 brx509 brspeed} " in *" $1 "*) return 0 ;; esac; return 1; }
-if want fetch; then link fetch $(oname $TLS/fetchcmd.c "") $(oname $TLS/fetch.c "") $(oname $TLS/tls.c "") || st=1; fi
+want() { case " ${BR_LINK:-fetch brtc1 brtc2 brtc3 brx509 brspeed tlskat} " in *" $1 "*) return 0 ;; esac; return 1; }
+if want fetch; then link fetch $(oname $TLS/fetchcmd.c "") $(oname $TLS/fetch.c "") $(oname $TLS/tls.c "") $(oname $TLS/tlsaccel.c "") || st=1; fi
+if want tlskat; then link tlskat $(oname $TLS/tlskat.c "") $(oname $TLS/tlsaccel.c "") || st=1; fi
 for n in 1 2 3; do
     if want brtc$n; then link brtc$n $(oname $BR/test/test_crypto.c _$n) || st=1; fi
 done

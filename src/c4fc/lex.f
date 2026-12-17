@@ -1,7 +1,7 @@
 \ c4fc lex.f -- the C tokenizer (c4lc L0).
 \
-\ Mirrors c4lc-lex.lisp, which mirrors c4cc's next() byte for byte,
-\ quirky escape table included. The oracle is c4lc's own golden dump:
+\ Mirrors c4lc-lex.lisp, which mirrors c4cc's next() byte for byte.
+\ The oracle is c4lc's own golden dump:
 \ src/c4sp/tests/expected/c4lc-tokens.txt, and the two must agree token
 \ for token including line numbers.
 \
@@ -74,6 +74,8 @@ KIND: Pack
 \ a preprocessing number that is no number (3des_tab), t.val/t.len its
 \ spelling: ## and # take it whole, and pp.f refuses one left over.
 KIND: PpNum
+\ 10L and 10LL on a 64-bit host: a long, not an int (c4lc-design 14.23)
+KIND: NumL
 
 \ -- the keyword table --------------------------------------------------
 \   KEYWORD <text> <kind>       one row per C keyword
@@ -265,22 +267,13 @@ VARIABLE T-SU   0 T-SU !
    CH 120 = CH 88 = OR IF 1 POS +! SCAN-HEX EXIT THEN
    0 SCAN-OCT ;
 
-\ c4cc's escape table, quirks preserved: \n->10 \t->8 \r->10 \0->0,
-\ anything else escaped is itself. -conforming decodes what C says.
-\ \xHH and \NNN (\0 among them) are C's in both modes (c4lc-design
-\ 14.20), as c4lc-lex.lisp's lex:escape2.
-: ESC1 ( c -- b ) {: c -- b :}
-   c 110 = IF 10 EXIT THEN
-   c 116 = IF  8 EXIT THEN
-   c 114 = IF 10 EXIT THEN
-   c  48 = IF  0 EXIT THEN
-   c ;
+\ C's escapes, with or without -conforming (c4lc-design 14.20), as
+\ c4lc-lex.lisp's lex:escape2 and c4cc's.
 : ESC-OCT ( -- v )                      \ C stops an octal escape at three
    0 0 BEGIN DUP 3 < CH OCT? AND WHILE SWAP 8 * CH 48 - + SWAP 1+ 1 POS +! REPEAT DROP ;
 : ESCAPE ( -- b )                       \ POS is just past the backslash
    CH 120 = CH 88 = OR IF 1 POS +! SCAN-HEX EXIT THEN
    CH OCT? IF ESC-OCT EXIT THEN
-   CONFORMING @ 0= IF CH ESC1 1 POS +! EXIT THEN
    CH 110 = IF 1 POS +! 10 EXIT THEN
    CH 116 = IF 1 POS +!  9 EXIT THEN
    CH 114 = IF 1 POS +! 13 EXIT THEN
@@ -329,14 +322,15 @@ VARIABLE T-SU   0 T-SU !
    DROP  Id a u TOK, ;
 
 \ u/U makes a literal unsigned and l/L (any number of them) widens it;
-\ only the unsigned part changes the token: NumU, or NumUL with an l.
+\ the unsigned part makes NumU, or NumUL with an l; an l alone makes NumL
+\ where a long is wider than C's int (c4lc's lex:numk).
 : SCAN-SUFFIX ( -- kind ) {: | u l -- k :}
    0 TO u  0 TO l
    BEGIN
       CH 117 = CH 85 = OR IF 1 TO u 1 POS +! 1 ELSE
       CH 108 = CH 76 = OR IF l 1+ TO l 1 POS +! 1 ELSE 0 THEN THEN
    WHILE REPEAT
-   u 0= IF Num EXIT THEN
+   u 0= IF l 0<> 1 CELLS 8 = AND IF NumL ELSE Num THEN EXIT THEN
    l 0= IF NumU ELSE NumUL THEN ;
 \ Preprocessing numbers (C 6.4.8, c4lc-design 14.22): in PPMODE a digit
 \ takes every letter, digit, _ and . after it, and a sign after e E p P,
@@ -354,7 +348,7 @@ VARIABLE T-SU   0 T-SU !
    PPMODE @ 0<> CH PPNC? AND IF 2DROP s T-PPNUM EXIT THEN
    s SPELLED  SWAP 0 TOK, ;
 \ every kind that carries a number in t.val
-: NUMK? ( k -- f )  DUP Num = OVER NumU = OR SWAP NumUL = OR ;
+: NUMK? ( k -- f )  DUP Num = OVER NumU = OR OVER NumL = OR SWAP NumUL = OR ;
 
 : T-STR {: | s end dst n -- :}
    POS @ TO s  1 POS +!

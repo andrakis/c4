@@ -431,8 +431,8 @@ has a length:
 A directory's list has no length, so it still closes. httpd holds 63
 connections at once (16 before).
 
-**CR.** Without `-conforming`, c4lc's escapes are c4cc's, and `'\r'` is
-10. That broke both directions:
+**CR.** Without `-conforming`, c4lc read `'\r'` as 10 (until 2026-12-17,
+c4lc-design 14.20). That broke both directions:
 - httpd's heads were `HTTP/1.0 200 OK\n\nServer: ...`: a client took the
   head to end at its first line.
 - httpd's check for a request's `\r\n\r\n` never matched, so a browser's
@@ -771,6 +771,7 @@ processors, the last in parallel). It covers:
 - TCP to a child that echoes, and bind's and connect's errors;
 - a connect that does not wait, with poll and `SO_ERROR`, made and refused;
 - select, `SO_RCVTIMEO`, `FIONREAD`;
+- a write to a connection its peer has reset: `ECONNRESET`, not `EAGAIN`;
 - UDP, connected and not, cut datagrams;
 - ICMP echo both ways;
 - fcntl and `FD_CLOEXEC` across an exec;

@@ -1147,7 +1147,7 @@
 		;; a long long result is the address of a temporary, which a splice
 		;; would free with its block (M8)
 		;; ... and a double's on a 32-bit target is the same
-		(if (if (index d 4) true (if (= (t:second d) 896) true (if (= (t:second d) 960) true (= (t:second d) 1025088)))) acc
+		(if (if (index d 4) true (if (if (= (t:second d) 896) (= (sys:wordsize) 4) false) true (if (= (t:second d) 960) true (= (t:second d) 1025088)))) acc
 		(if (= nm "main") acc
 		(if (> (bit:and (index d 5) 3) 0) acc
 		(if (t:member? nm taken) acc

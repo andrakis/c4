@@ -20,7 +20,8 @@
 \
 \    uchar 512   schar 576   short 640   ushort 704   uint 768   ulong 832
 \
-\ long is int and unsigned long is ulong; uint is 32 bits at either word
+\ long is int on a 32-bit host and t_long on a 64-bit one; unsigned long is
+\ ulong; uint is 32 bits at either word
 \ size (gen.f keeps it in [0, 2^32) on a 64-bit host).
 \
 \ Qualifiers are NOT here. They are a mask beside the type -- two bits a
@@ -32,6 +33,15 @@
  512 CONSTANT T-BAND0
  512 CONSTANT t_uchar   576 CONSTANT t_schar   640 CONSTANT t_short
  704 CONSTANT t_ushort  768 CONSTANT t_uint    832 CONSTANT t_ulong
+\ long and long long on a 64-bit host (c4lc's g:LL there, c4lc-design
+\ 14.23): an int's code, but a type of its own, since C makes a long and an
+\ unsigned int a long where it makes an int and one unsigned. On a 32-bit
+\ host long is t_int and this is never made.
+ 896 CONSTANT t_long
+: (WLONG) ( -- t )  1 CELLS 8 = IF t_long ELSE t_int THEN ;
+(WLONG) CONSTANT t_wlong
+\ a type as a .c4r symbol records it: int's code, as ever (g:recty)
+: T-REC ( t -- t' )  DUP t_long < 0= OVER 960 < AND IF t_long - t_int + THEN ;
 \ -funsigned-char (c4lc's p:uchar and gen:uchar): plain char is t_uchar,
 \ and a string literal an unsigned char *. -fshort-enums (p:shortenums):
 \ an enum is the smallest type that holds its constants, and its tag
@@ -104,30 +114,38 @@ VARIABLE #MEMS   0 #MEMS !
 : T-STEP ( t -- n )   T-DEREF T-SIZE ;
 
 \ The usual arithmetic conversions. Everything narrower than a word
-\ promotes to int, and int < uint < ulong.
+\ promotes to int, and int < uint < long (at 64 bits) < ulong.
 : T-PROMOTE ( t -- t' )
-   DUP t_uint = IF EXIT THEN  DUP t_ulong = IF EXIT THEN  DROP t_int ;
+   DUP t_uint = IF EXIT THEN  DUP t_ulong = IF EXIT THEN
+   DUP t_long = IF EXIT THEN  DROP t_int ;
 : T-UNS? ( t -- f )   DUP t_uint = SWAP t_ulong = OR ;
 : T-UAC ( a b -- t ) {: a b | pa pb -- t :}
    a T-PROMOTE TO pa   b T-PROMOTE TO pb
    pa t_ulong = pb t_ulong = OR IF t_ulong EXIT THEN
+   pa t_long  = pb t_long  = OR IF t_long  EXIT THEN
    pa t_uint  = pb t_uint  = OR IF t_uint  EXIT THEN
    t_int ;
+\ two operands that meet in a long: the word's own arithmetic, an unsigned
+\ int among them being the long it already is (c4lc's g:longbin?)
+: T-LONGBIN? ( a b -- f ) {: a b -- f :}
+   a T-ARITH? b T-ARITH? AND 0= IF 0 EXIT THEN  a b T-UAC t_long = ;
 \ two arithmetic operands, at least one of them unsigned: the only case
 \ that generates anything other than what c4 always has
 : T-UNSBIN? ( a b -- f ) {: a b -- f :}
    a T-ARITH? b T-ARITH? AND 0= IF 0 EXIT THEN
+   a b T-UAC t_long = IF 0 EXIT THEN
    a T-PROMOTE T-UNS? b T-PROMOTE T-UNS? OR ;
-\ ~x and -x: unsigned stays unsigned, everything else is int
-: T-UNRES ( t -- t' )  T-PROMOTE DUP T-UNS? 0= IF DROP t_int THEN ;
+\ ~x and -x: unsigned stays unsigned, long long; everything else is int
+: T-UNRES ( t -- t' )  T-PROMOTE ;
 \ c4 gives a + b and a - b the LEFT operand's type (char + 1 is a char);
 \ a band type promotes instead, as c4lc's g:sumty
 : T-SUMTY ( t -- t' )
+   DUP t_long = IF EXIT THEN
    DUP T-BAND0 >= OVER T-ARITH? AND IF DROP t_int THEN ;
 \ the narrow integers and uint: what an inlined call has to cast to
 : T-CONV? ( t -- f )
    DUP t_uchar = OVER t_schar = OR OVER t_short = OR
-   OVER t_ushort = OR SWAP t_uint = OR ;
+   OVER t_ushort = OR OVER t_long = OR SWAP t_uint = OR ;
 
 : ST-FINDS ( a u -- k|-1 ) {: a u -- k :}
    #STRUCTS @ 0 ?DO

@@ -151,7 +151,8 @@ int main() {
   until(() => false, 200);
   vm.pendingSignal = 2;
   until(() => prompt(n0), 20000);
-  check(prompt(n0) && text(n0).includes('cancelling task'), 'Ctrl-C at cat waiting for a line: cancelled', text(n0));
+  check(prompt(n0) && /\^C\r?\n/.test(text(n0)) && !text(n0).includes('interrupt:'),
+    'Ctrl-C at cat waiting for a line: cancelled, and ^C is all it shows', text(n0));
 
   // a shell run from the shell, at its own prompt: Ctrl-C leaves it be
   n0 = out.length;

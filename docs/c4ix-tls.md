@@ -40,21 +40,17 @@ copies `inc/`, `src/` and three test programs into `third_party/bearssl`, applie
 writes `FILES`. Its `samples/` (private keys), `tools/`, the T0 compiler and the Makefiles stay
 out.
 
-**What c4lc made of it.** All 294 units of the library compile at 32 and at 64 bits. One of them
-needed a patch to run right (0004); the other patches are to the test programs. All three are in
-`third_party/bearssl/patches` (0001, which left 3DES's timings out of test_speed, went when c4lc got
-preprocessing numbers, `docs/c4lc-design.md` 14.22):
+**What c4lc made of it.** All 294 units of the library compile at 32 and at 64 bits, as upstream has
+them. The patches are to the test programs, in `third_party/bearssl/patches`:
 - **0002:** test_crypto.c's vectors overflow c4lc's 256 KB data segment (`g:DMAX`) in one unit.
   `-D TC_PART=1`, `2` or `3` keeps a third of the tests each, so it builds as three programs,
   brtc1-brtc3.
 - **0003:** test_crypto's RSA keygen test makes three keys of 1024 to 1026 bits, not 43 up to
   2048 bits, which took 90 minutes at 32 bits. `-D TC_KEYGEN_LAST=42` makes all of them.
-- **0004:** `i31_moddiv.c` multiplies by `int64_t` where it multiplied an `int64_t` by a `uint32_t`.
-  At 64 bits c4lc's `int64_t` is its word-sized `int`, and against a `uint32_t` that gives a
-  `uint32_t` (`docs/c4lc-design.md` 14.2, a documented deviation), where C gives `int64_t`. A
-  negative factor came back as its low 32 bits, so every RSA key made with i31 at 64 bits was wrong.
-  No other unit mixes the two: BearSSL's other `int64_t` uses are with `int64_t` or through
-  `uint64_t`, and `int` against `uint32_t` is `uint32_t` in C too.
+
+Two more went when c4lc was fixed: 0001 left 3DES's timings out of test_speed until c4lc had
+preprocessing numbers (`docs/c4lc-design.md` 14.22), and 0004 cast a factor in `i31_moddiv.c` until
+an `int64_t` times a `uint32_t` was an `int64_t` at 64 bits (14.23).
 
 **The build:** `tools/br-build.sh BITS LIBC OUTDIR OBJDIR`, as `tools/db-build.sh` builds Dropbear.
 - BearSSL's units are linked as library members (`c4rlink --start-lib`), so a program gets only
@@ -87,8 +83,9 @@ BearSSL found four things in c4lc, all from code that runs at one size only. Eac
   X.509 engine needs a negative one. S8's exact `int32_t` (14.19), merged into this branch from
   c4pc, fixed it.
 
-One more is a c4lc deviation, so BearSSL is patched (0004) instead: at 64 bits an `int64_t` times a
-`uint32_t` is a `uint32_t` in c4lc.
+- **An `int64_t` times a `uint32_t`** (64 bits) was a `uint32_t`, so a negative factor came back as
+  its low 32 bits and every RSA key made with i31 was wrong. BearSSL was patched for it (0004) until
+  2026-12-17, when c4lc's 64-bit `long` got a type of its own (14.23).
 
 ### Results
 
@@ -102,7 +99,7 @@ Under c4pc-host and c4pc-host64w (`-s --mmu -hz 200 -m 64`), as `~/gate/https/h0
   - every AES (big, small, ct, ct64) with CBC and CTR, ChaCha20, Poly1305 (ctmul, ctmul32, i15),
     the three GHASHes, CCM, EAX and GCM;
   - RSA with i31: the private and public operations, PKCS#1 signatures, OAEP, PSS and key
-    generation (this last one with patch 0004);
+    generation;
   - the curves: P-256, P-384 and P-521 with i31, P-256 with m31, Curve25519 with m31, the key
     generation of each, and ECDSA with i31 (raw and ASN.1 signatures);
   - Poly1305 `ctmulq` and the x86 and POWER8 versions are not built (no such instructions).

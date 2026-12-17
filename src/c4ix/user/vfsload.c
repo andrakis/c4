@@ -33,8 +33,8 @@ enum {
     SUBST_SLOP  = 512,
 };
 
-// c4lc/c4cc share a lexer quirk where '\t' and '\r' char literals
-// come out as 8 and 10, not 9 and 13 - use numeric constants.
+// Numbers, not '\t' and '\r': c4lc and c4cc read those as 8 and 10 until
+// 2026-12-17.
 enum { TAB = 9, CR = 13 };
 
 // Memory ran out (exit status 3: init says the system does not fit, and

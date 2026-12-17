@@ -796,12 +796,19 @@ static void va_nest(char *what, ...) {
     printf("\n");
 }
 
-// a list of many, read by a function with next to nothing on the stack, whose
-// own call's list is made from above where this one was
+// a list of many, read by a function with next to nothing on the stack: its
+// own calls' lists are made from above where the arguments were gathered. The
+// call in the loop is of sixteen so that it is made from below what the calls
+// before this one have left: it can then only drop, and write over, this list
+static void va_sixteen(int n, ...) { }
 static void va_many(char *what, ...) {
     va_list ap;
     va_start(ap, what);
-    while (what) { printf(" %s", what); what = va_arg(ap, char *); }
+    while (what) {
+        printf(" %s", what);
+        va_sixteen(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16);
+        what = va_arg(ap, char *);
+    }
     va_end(ap);
     printf("\n");
 }
@@ -841,7 +848,8 @@ int main(int argc, char **argv) {
     test_poll_eintr();
     va_wide("va_arg", 1, 131LL, "then", -5000000000LL, 7);
     va_nest("va_end", 1, 2, 3, 4, 5, 6, 0, 0);
-    va_many("many:", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", (char *)0);
+    va_many("many:", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t",
+            "u", "v", "w", "x", "y", "z", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", (char *)0);
     // exec that fails in a task that is no vfork child changes nothing
     ok = execve("/bin/no-such-program", argv, 0);
     printf("execve: missing %d %s, still here\n", ok, errno == ENOENT ? "ENOENT" : "?");

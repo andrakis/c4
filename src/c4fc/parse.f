@@ -159,12 +159,12 @@ DEFER CADDR-UNARY ( -- n )              \ &X, defined with them
    TK Lparen = IF TNEXT CONST-EXPR Rparen WANT EXIT THEN
    \ sizeof of a type, or of a string literal: its bytes and the NUL (M7b)
    TK Sizeof = IF TNEXT
-      TK Lparen <> IF CSIZEOF-UNARY t_int CTY ! EXIT THEN   \ sizeof NAME
+      TK Lparen <> IF CSIZEOF-UNARY t_size CTY ! EXIT THEN   \ sizeof NAME
       Lparen WANT
       TK Str = IF
          0 TO v  BEGIN TK Str = WHILE v TL + TO v TNEXT REPEAT
-         Rparen WANT t_int CTY !  v 1+ EXIT THEN
-      CSIZEOF-EXPR Rparen WANT t_int CTY ! EXIT THEN
+         Rparen WANT t_size CTY !  v 1+ EXIT THEN
+      CSIZEOF-EXPR Rparen WANT t_size CTY ! EXIT THEN
    TK Id = IF
       TV TL ST-FIND TO s
       s 0= IF ." c4fc: unknown name in a constant" .AT CR ABORT THEN
@@ -295,7 +295,9 @@ CREATE SLI SAL-MAX CELLS ALLOT   VARIABLE SLN   0 SLN !   \ their STN indices
 \ -- function-pointer declarators (M7b) -----------------------------------
 \ `T (*name)(params)`, `T (*name[N])(params)`, nameless in a cast or a
 \ parameter. c4 calls through any word, so the declarator declares an
-\ int, or an array of them: c4lc-parse's p:fnptrdecl. The parameter list
+\ int, or an array of them -- or, when the function returns something
+\ else, a word whose type says what (types.f's FN-TYPE): c4lc-parse's
+\ p:fnptrdecl. The parameter list
 \ is skipped token by token there and here, so a struct first named in
 \ it gets an id in neither.
 : FNPTR? ( -- f )  TK Lparen =  TP @ 1+ TOKS V@ t.kind @ Mul = AND ;
@@ -343,8 +345,8 @@ VARIABLE LB-ELEM   0 LB-ELEM !          \ the element type LOCAL-BRACES fills
    REPEAT
    BEGIN n 0> WHILE  n 1- TO n  t DIMBUF n CELLS + @ ROW-TYPE TO t  REPEAT
    t ;
-: FNPTR-DECL ( -- a u n ) {: | a u n -- a u n :}
-   t_int FN-TY !
+: FNPTR-DECL ( -- a u n ) {: | a u n rt -- a u n :}
+   LAST-TY @ TO rt
    TNEXT TNEXT
    BEGIN TK Const = TK Volatile = OR WHILE TNEXT REPEAT
    0 TO a  0 TO u  -1 TO n
@@ -355,9 +357,9 @@ VARIABLE LB-ELEM   0 LB-ELEM !          \ the element type LOCAL-BRACES fills
    Rparen WANT
    \ `T (*p)[N]`, `(T (*)[N])`: a pointer to an array, a row of the type
    \ the stars made (c4lc-parse's p:arrptrdecl)
-   TK Brak = IF  LAST-TY @ MORE-DIMS 2 + FN-TY !  a u n EXIT THEN
+   TK Brak = IF  rt MORE-DIMS 2 + FN-TY !  a u n EXIT THEN
    TK Lparen <> IF ." c4fc: the parameter list of a function pointer was expected" .AT CR ABORT THEN
-   SKIP-PARENS
+   SKIP-PARENS   rt FN-TYPE FN-TY !
    a u n ;
 \ C's layout (M9, c4lc-parse's p:slayout): each member at a multiple of its
 \ own alignment, the struct as aligned as its most aligned member.
@@ -653,7 +655,7 @@ CREATE SLBUF 8192 ALLOT
    TK Sizeof = IF
       TNEXT
       TK Lparen =  TP @ 1+ TOKS V@ t.kind @ KIND-TYPE? AND IF
-         TNEXT PARSE-TYPE T-SIZE t_int NUM-OF TO v
+         TNEXT PARSE-TYPE T-SIZE t_size NUM-OF TO v
          TK Brak = IF
             TNEXT  1 EXPR TO nd  Rbrak WANT  Rparen WANT
             n_bin 4 CELLS NEW TO s
@@ -661,7 +663,7 @@ CREATE SLBUF 8192 ALLOT
          THEN
          Rparen WANT  v EXIT
       THEN
-      13 EXPR SIZEOF-NODE t_int NUM-OF EXIT
+      13 EXPR SIZEOF-NODE t_size NUM-OF EXIT
    THEN
    TK Lparen = IF
       TNEXT
@@ -737,6 +739,16 @@ CREATE SLBUF 8192 ALLOT
    i CELLS MB-BW   + @ IF i 1+ ELSE 0 THEN nd >mbit !
    nd ;
 
+\ what a call of the expression n calls: (*fp)(x) calls fp, but (*pf)(x),
+\ pf a pointer to a function pointer, what pf points at; (*f)(x) and
+\ (&f)(x), f a function, call f -- c4lc-gen's g:calltgt
+: CALL-TGT ( n -- n' )
+   DUP >TAG n_addr = IF DUP >opnd @ >TAG n_fnref = IF >opnd @ THEN EXIT THEN
+   DUP >TAG n_deref = IF
+      DUP >opnd @ >TAG n_fnref = IF >opnd @ EXIT THEN
+      DUP >opnd @ >TAG n_addr = IF >opnd @ RECURSE EXIT THEN
+      DUP >opnd @ CT T-PTR? IF EXIT THEN
+      >opnd @ RECURSE THEN ;
 : POSTFIX ( -- node ) {: | n k v nd -- n :}
    PRIMARY TO n
    BEGIN
@@ -751,8 +763,9 @@ CREATE SLBUF 8192 ALLOT
       ELSE TK Lparen = IF
          \ a call through any expression (M7b); (*fp)(x) calls fp
          TNEXT  ARGS TO k TO v
-         n @ n_deref = IF n >opnd @ TO n THEN
-         n_icall 4 CELLS NEW TO nd
+         n CALL-TGT TO n
+         n >TAG n_fnref = IF  n >sym @ TO n  n_call ELSE n_icall THEN
+         4 CELLS NEW TO nd
          n nd >fn !  v nd >args !  k nd >argn !  nd TO n
       ELSE n EXIT
       THEN THEN THEN THEN THEN THEN

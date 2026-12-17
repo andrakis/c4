@@ -190,15 +190,24 @@ VARIABLE VUNUSED   0 VUNUSED !
       lt T-PTR? IF
          n >op @ oADD = IF lt EXIT THEN
          lt T-STEP 1 > n >rhs @ CT lt = AND IF t_wlong EXIT THEN  lt EXIT THEN
-      lt n >rhs @ CT T-LONGBIN? IF t_long EXIT THEN
+      lt n >rhs @ CT T-LONGBIN? IF lt n >rhs @ CT T-UAC EXIT THEN
       lt n >rhs @ CT T-UNSBIN? IF lt n >rhs @ CT T-UAC EXIT THEN
       lt T-SUMTY EXIT THEN
    n >op @ oSHL = n >op @ oSHR = OR IF lt T-ARITH? IF lt T-UNRES ELSE t_int THEN EXIT THEN
    n >op @ CMPOP? IF t_int EXIT THEN
-   lt n >rhs @ CT T-LONGBIN? IF t_long EXIT THEN
+   lt n >rhs @ CT T-LONGBIN? IF lt n >rhs @ CT T-UAC EXIT THEN
    lt n >rhs @ CT T-UNSBIN? IF lt n >rhs @ CT T-UAC ELSE t_int THEN ;M
-:M CT n_call >fn @ y.ct @ ;M
-:M CT n_icall DROP t_int ;M
+\ by name: a function's type, or what a pointer's type says comes back
+:M CT n_call >fn @ DUP y.class @ DUP c_fun = OVER c_ext = OR SWAP c_builtin = OR
+   IF y.ct @ ELSE y.ct @ DUP T-FN? IF FN-RET THEN THEN ;M
+\ ... through an expression, (k ? f : g)(x): c4lc-gen's g:tgtret
+: TGT-RET ( n -- t )
+   DUP >TAG n_fnref = IF >sym @ y.ct @ EXIT THEN
+   DUP >TAG n_cond = IF
+      DUP >else @ >TAG n_num = IF >body @ ELSE >else @ THEN RECURSE EXIT THEN
+   DUP >TAG n_comma = IF DUP >argn @ 1- CELLS SWAP >args @ + @ RECURSE EXIT THEN
+   CT FN-RET ;
+:M CT n_icall >fn @ TGT-RET ;M
 :M CT n_asgn >lhs @ CT ;M
 
 \ The qualifier mask of an expression (c4lc's g:qualof): two bits a
@@ -228,7 +237,7 @@ VARIABLE VUNUSED   0 VUNUSED !
    t T-PTR? 0= IF 0 EXIT THEN
    t T-DEREF TO t
    t T-STRUCT? IF 0 EXIT THEN
-   t T-BAND0 < 0= IF 0 EXIT THEN        \ a band type needs a mask or a helper
+   t T-BAND0 < t T-FN? OR 0= IF 0 EXIT THEN   \ a band type needs a mask or a helper
    t t_char <> ;
 
 \ struct = struct (M7b): the bytes, by the VM's own memcpy -- what a
@@ -409,6 +418,26 @@ DEFER BF-ASGN ( lhs rhs -- )
       >lhs @ CT DUP T-ARITH? IF T-PROMOTE T-UNS? ELSE DROP 0 THEN EXIT THEN
    DUP >lhs @ CT SWAP >rhs @ CT T-UNSBIN? ;
 
+\ a size known here and not negative -- sizeof x, sizeof a / sizeof a[0],
+\ sizeof x - 1 -- against an unsigned int: both are in [0, 2^63), where the
+\ signed order and division are the unsigned ones (c4lc-gen's g:sizeuns?)
+: SIZEVAL ( n -- v ok )
+   DUP >TAG n_num = IF DUP >val @ SWAP >nty @ t_uint <> EXIT THEN
+   DUP >TAG n_bin <> IF DROP 0 0 EXIT THEN
+   DUP >op @ DUP oADD = OVER oSUB = OR OVER oMUL = OR SWAP oDIV = OR 0= IF DROP 0 0 EXIT THEN
+   DUP >lhs @ RECURSE 0= IF 2DROP 0 0 EXIT THEN
+   OVER >rhs @ RECURSE 0= IF 2DROP DROP 0 0 EXIT THEN
+   DUP 0= IF  2 PICK >op @ oDIV = IF 2DROP DROP 0 0 EXIT THEN  THEN
+   ROT >op @ FOLD1 ;
+: SIZELIT? ( n -- f )
+   W64? 0= IF DROP 0 EXIT THEN
+   DUP CT t_size <> IF DROP 0 EXIT THEN
+   SIZEVAL IF 0< 0= ELSE DROP 0 THEN ;
+: SIZEUNS? ( n -- f )
+   DUP >lhs @ CT T-PROMOTE t_uint = IF >rhs @ SIZELIT? EXIT THEN
+   DUP >rhs @ CT T-PROMOTE t_uint = IF >lhs @ SIZELIT? ELSE DROP 0 THEN ;
+: FLIP? ( n -- f )  DUP >op @ ORD? IF SIZEUNS? 0= ELSE DROP 0 THEN ;
+
 \ ONE word, no locals, and the node kept on the DATA stack. Code
 \ generation recurses with the expression, through this word and GEN
 \ alone, so this is two return-stack cells a level -- what it was before
@@ -420,7 +449,7 @@ DEFER BF-ASGN ( lhs rhs -- )
       \ an unsigned operand: the usual arithmetic conversions
       DUP >lhs @ GEN
       DUP NARROW? IF DUP >op @ OVER >lhs @ CT CUT? IF M32 MASK, THEN
-      ELSE DUP >op @ ORD? IF XMIN, THEN THEN
+      ELSE DUP FLIP? IF XMIN, THEN THEN
       oPSH OP,
       DUP >rhs @ GEN
       DUP NARROW? IF
@@ -429,9 +458,10 @@ DEFER BF-ASGN ( lhs rhs -- )
          DUP oADD = OVER oSUB = OR OVER oMUL = OR OVER oSHL = OR OVER oOR = OR
          SWAP oXOR = OR IF M32 MASK, THEN
          EXIT THEN
-      DUP >op @ ORD? IF XMIN, THEN
-      DUP >op @ oDIV = IF DROP h_udiv 2 HCALL EXIT THEN
-      DUP >op @ oMOD = IF DROP h_umod 2 HCALL EXIT THEN
+      DUP FLIP? IF XMIN, THEN
+      DUP >op @ oDIV = OVER >op @ oMOD = OR IF
+         DUP SIZEUNS? IF >op @ OP, EXIT THEN
+         >op @ oDIV = IF h_udiv ELSE h_umod THEN 2 HCALL EXIT THEN
       DUP >op @ oSHR = IF
          >rhs @ DUP NUM? IF
             >val @ oSHR OP,
@@ -1103,7 +1133,7 @@ VARIABLE UFN   0 UFN !
 :M CT n_lor  DROP t_int ;M
 :M CT n_land DROP t_int ;M
 :M CT n_cond {: n -- t :}
-   n >body @ CT n >else @ CT T-LONGBIN? IF t_long EXIT THEN
+   n >body @ CT n >else @ CT T-LONGBIN? IF n CONDT EXIT THEN
    n CONDU? IF n CONDT ELSE n >else @ CT THEN ;M
 :M CQ n_lor  DROP 0 ;M
 :M CQ n_land DROP 0 ;M

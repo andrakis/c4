@@ -23,7 +23,9 @@
 # A file whose name deny-names.txt lists, or whose SHA-256 a --deny-hashes
 # file lists, stops the build: private game data is never packaged
 # (plan-packages.md, section 7). --list: NAME.list, each package's paths, for
-# the installer.
+# the installer. --boot32, --boot64: what an installed disk's /boot holds for
+# GRUB to load, c4pc and the kernel, which make kernel-32 and kernel-64; base
+# depends on them, so pkg upgrade brings a new kernel (pkg.c, "the kernel").
 import argparse, fnmatch, gzip, hashlib, io, os, re, shutil, subprocess, sys, tarfile
 
 ap = argparse.ArgumentParser()
@@ -36,6 +38,8 @@ ap.add_argument('--deny-names')
 ap.add_argument('--list')
 ap.add_argument('--sign', help='an Ed25519 private key (PEM): INDEX.sig beside each INDEX')
 ap.add_argument('--root', default='.', help='the c4 tree (for games/NAME, ports/NAME and their commits)')
+ap.add_argument('--boot32', action='append', default=[], metavar='FILE[=NAME]', help='a file of /boot, for kernel-32')
+ap.add_argument('--boot64', action='append', default=[], metavar='FILE[=NAME]', help='... and for kernel-64')
 ap.add_argument('--no-system', action='store_true', help='no system packages (base, busybox, desktop ...)')
 ap.add_argument('descs', nargs='+')
 args = ap.parse_args()
@@ -437,7 +441,14 @@ def comp_match(pat, path):
 # and left every program 0644, so that a system whose base it upgraded found
 # no /bin/sh to run at its next boot)
 GUARD = 'pkg-new-second'
+# calls: one past the last system call the system's libraries know (c4ix.h's
+# SYS_TOP), which pkg holds against the running kernel's (pkg.c, hold_back)
+m = re.search(r'^\s*SYS_TOP\s*=\s*(\d+)', open(os.path.join(args.root, 'src', 'c4ix', 'c4ix.h')).read(), re.M)
+if not m:
+    die('src/c4ix/c4ix.h: no SYS_TOP')
+CALLS = m.group(1)
 not_packaged = {}
+boot = {'ix32': args.boot32, 'ix64': args.boot64}
 if not args.no_system:
     c4ixtree = _load(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'c4ixtree.py'), 'c4ixtree')
     for arch, disk in DISKS.items():
@@ -454,9 +465,11 @@ if not args.no_system:
         for st in comps:
             ps = {'package': st['name'], 'group': st.get('group', 'system'), 'summary': st.get('summary', st['name']),
                   'description': st.get('description', ''), 'depends': st.get('depends', ''),
-                  'service': st.get('service', ''), 'licence': 'GPL-2.0 (C4: see /usr/LICENSE)', 'publish': 'yes'}
+                  'service': st.get('service', ''), 'calls': CALLS, 'licence': 'GPL-2.0 (C4: see /usr/LICENSE)', 'publish': 'yes'}
             if st['name'] != 'base':
                 ps['depends'] = (ps['depends'] + ' base').strip()
+            elif boot[arch]:
+                ps['depends'] = ('kernel-' + arch[2:] + ' ' + ps['depends']).strip()
             ps['depends'] = (GUARD + ' ' + ps['depends']).strip()
             bypkg[st['name']] = Pkg(ps, arch, f'1-c4.{c4count}', c4time)
         held = {pth for (a, pth) in owner if a == arch}
@@ -489,6 +502,14 @@ if not args.no_system:
                 if tmodes.get(path, 0) & 0o6000:
                     pk.modes[path] = tmodes[path]
         not_packaged[arch] = left
+        # a link to a file of base's goes with it, in base (busybox's su and
+        # passwd name base's busybox-suid, U4). Both are upgraded, and a pkg
+        # from before 2026-12-17 takes them in any order: busybox first, it
+        # found no file to link to, and stopped with the system half new
+        for pk in bypkg.values():
+            if pk is not bypkg['base']:
+                for ipath in [l for l, t in pk.links.items() if t in bypkg['base'].files or t in bypkg['base'].links]:
+                    bypkg['base'].links[ipath] = pk.links.pop(ipath)
         if tree.get('/bin/pkg', ('', ''))[0] not in ('', 'link', 'tar'):
             pn = Pkg({'package': 'pkg-new', 'group': 'system', 'summary': 'A newer pkg, to upgrade the system with',
                       'description': 'pkg as /usr/lib/pkg/pkg, for a system whose own is from before 2026-12-16: that one'
@@ -498,6 +519,17 @@ if not args.no_system:
                       'licence': 'GPL-2.0 (C4: see /usr/LICENSE)', 'publish': 'yes'}, arch, f'1-c4.{c4count}', c4time)
             pn.files['/usr/lib/pkg/pkg'] = tree['/bin/pkg'][1]
             pkgs.append(pn)
+        if boot[arch]:
+            bypkg['kernel'] = kn = Pkg({'package': 'kernel', 'group': 'system', 'summary': 'The kernel, and the machine it runs on (c4pc)',
+                      'description': 'What GRUB loads from /boot on an installed disk. pkg keeps the kernel before it, in the boot menu'
+                                     ' too, and asks for a restart: the old one runs until then.',
+                      'depends': GUARD, 'restart': 'kernel', 'licence': 'GPL-2.0 (C4: see /usr/LICENSE)', 'publish': 'yes'},
+                      arch, f'1-c4.{c4count}', c4time)
+            for b in boot[arch]:
+                src, _, name = b.partition('=')
+                if not os.path.isfile(src):
+                    die(f'{src} is not there, for kernel-{arch[2:]}')
+                kn.files['/boot/' + (name or os.path.basename(src))] = src
         for pk in bypkg.values():
             for ipath in list(pk.links):
                 t, seen_t = pk.links[ipath], set()
@@ -535,7 +567,7 @@ def apps_of(p):
 
 # ---- writing them ----
 KEYS = ['name', 'version', 'arch', 'group', 'summary', 'description', 'depends', 'recommends', 'provides',
-        'size', 'licence', 'publish']
+        'restart', 'calls', 'size', 'licence', 'publish']
 
 def manifest(p, size):
     st = dict(p.st)

@@ -212,6 +212,12 @@ for arch, disk in (('ix32', DISK32), ('ix64', DISK64)):
         badlink += [f'{n}: needs {x}, which no package is' for x in unmet]
         badlink += [f'{n}: {a} -> {b}' for a, b in plinks[n] if b not in has]
     check(not badlink, f'{arch}: what every link names is in its package or one it needs' + (f': not {badlink[:5]}' if badlink else ''))
+    # ... and of the system's own packages, none in base: an older pkg can
+    # upgrade them before it (mkpkg.py)
+    sysn = [st['name'] for st in idx if st['arch'] == arch and st.get('group') == 'system' or st['name'] == 'base-' + arch[2:]]
+    inb = [f'{n}: {a} -> {b}' for n in sysn if n != 'base-' + arch[2:] for a, b in plinks[n]
+           if b in pfiles['base-' + arch[2:]] or b in {x for x, _ in plinks['base-' + arch[2:]]}]
+    check(not inb, f'{arch}: no link of another system package is to a file of base\'s' + (f': not {inb[:5]}' if inb else ''))
     np_file = os.path.join(OUT, f'NOT-PACKAGED.{arch}')
     left = {unesc(l) for l in open(np_file).read().split('\n') if l} if os.path.exists(np_file) else set()
     tree = set(c4ixtree.tree(disk))
@@ -223,6 +229,15 @@ for arch, disk in (('ix32', DISK32), ('ix64', DISK64)):
           + (f': not {badleft[:5]}' if badleft else ''))
     names = {st['name'] for st in idx}
     w = arch[2:]
+    # the kernel: /boot's files, what asks for a restart, and base needing it
+    kn = [st for st in idx if st['name'] == 'kernel-' + w]
+    want_boot = {'/boot/' + (b.partition('=')[2] or os.path.basename(b)) for k, b in zip(argv, argv[1:]) if k == '--boot' + w}
+    check(len(kn) == 1 and want_boot and pfiles['kernel-' + w] == want_boot and kn[0].get('restart') == 'kernel',
+          f'{arch}: kernel-{w} holds {", ".join(sorted(want_boot))}' + ('' if kn else ': there is none'))
+    check('kernel-' + w in pdeps.get('base-' + w, []), f'{arch}: base-{w} depends on it')
+    calls = {st['name']: st.get('calls') for st in idx if st['arch'] == arch}
+    check(calls.get('base-' + w, '').isdigit() and not calls.get('pkg-new-' + w) and not calls.get('kernel-' + w),
+          f'{arch}: base-{w} says what system calls it knows ({calls.get("base-" + w)}); kernel-{w} and pkg-new-{w} go in on any kernel')
     want_sys = [f'{n}-{w}' for n in ('base', 'busybox', 'desktop', 'ssh', 'devel', 'src')]
     check(all(n in names for n in want_sys), f'{arch}: the system packages {", ".join(want_sys)}'
           + ('' if all(n in names for n in want_sys) else f': not {[n for n in want_sys if n not in names]}'))

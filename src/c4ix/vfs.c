@@ -194,7 +194,8 @@ static void vfs_proc(struct vnode *vn) {
         return;
     }
     // /proc/version: what this kernel is, "name value" a line: C4IX, its
-    // release, its word size, and its image's size and id (vfs_imgsum)
+    // release, its word size, its image's size and id (vfs_imgsum), and its
+    // system calls
     if (vn->name[0] == 'v') {
         if (!vn_grow(vn, 160)) return;
         vfs_imgsum();
@@ -204,6 +205,10 @@ static void vfs_proc(struct vnode *vn) {
         n = n + vfs_dec(vn->data + n, vfs_imgkb);
         vn->data[n++] = ' ';
         n = n + vfs_hex8(vn->data + n, vfs_imgid);
+        // one past its last system call (SYS_TOP): what pkg holds a newer
+        // system's packages to (pkg.c, hold_back)
+        n = vfs_puts(vn->data, n, "\ncalls ");
+        n = n + vfs_dec(vn->data + n, SYS_TOP);
         vn->data[n++] = '\n';
         vn->data[n] = 0;
         vn->size = n;

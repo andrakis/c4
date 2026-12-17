@@ -124,7 +124,8 @@ the program and its `-shareware` package.
 - `base-32`, `busybox-32`, `desktop-32`, `hypervisor-32`, `ssh-32`,
   `ftpd-32`, `httpd-32`, `c4exporter-32`, `devel-32`, `src-32`, and the
   64-bit ones the 64-bit disk has (no hypervisor there);
-- each depends on `base`, and on what its component depends on;
+- each depends on `base`, and on what its component depends on; `base`
+  depends on `kernel-32` or `kernel-64` ("The kernel", below);
 - each keeps the component's `service:`.
 
 They are cut from the tree the disk gives C4IX at boot (`tools/c4ixtree.py`:
@@ -246,7 +247,8 @@ pkg verify [NAME]                   files changed or missing since they were ins
 - `-P` (`--progress`): print only `@` lines, for a program to read.
 - `-n`: say what would be installed, and do nothing.
 - `-f`: remove what others need, install the same version again, and take
-  files another package has. What you changed under `/etc` stays.
+  files another package has. What you changed under `/etc` stays. Do not
+  hold the system back for a newer kernel.
 - `--no-recommends`: install only what is depended on.
 
 **Names.** `pkg install doom` installs `doom-32` on the 32-bit system,
@@ -347,19 +349,6 @@ pkg remove pkg-new-32                  /bin/pkg is the new one now (-64 on a 64-
 **Never** let the old pkg upgrade or install `base` from a repository made
 before that date: those packages have no guard.
 
-**The kernel is not in the packages** (it is in the disk's `/boot`, or
-beside c4pc). Programs and libraries newer than the kernel can fail to
-start: those made since 2026-12-13 need one with `SYS_CRED`
-(docs/c4ix-users.md), and an older kernel ends them. So upgrade `base`
-with pkg only where the kernel is as new as the packages:
-- a PC's disk: boot the new CD and upgrade with its installer, which
-  brings the kernel, GRUB and the system together and keeps your files
-  (docs/c4ix-install.md). It needs no step of the above;
-- the Raspberry Pi: put the new c4pc and kernel there first
-  (docs/c4ix-pi.md).
-Games and other packages that are not the system's are not held back by
-this.
-
 **Removing** a package:
 1. Refuses while an installed package depends on it, or on a name it
    provides. `zork` depends on `frotz`, which `frotz-32` provides. Groups
@@ -416,6 +405,7 @@ that.
 @error NAME TEXT                      and pkg exits 1
 @need NAME VERSION ARCH KB            -n: each package it would install
 @total KB                             -n: all of them
+@restart                              last: a new kernel waits for one
 ```
 `KB_TOTAL` is the whole command's.
 
@@ -515,3 +505,112 @@ It signs what it serves with a key of its own, which C4IX fetches into
 /etc/pkg/keys. It also checks that three repositories are refused: one
 unsigned, one whose INDEX was changed after signing, and one signed by a
 key C4IX has not.
+## The kernel
+
+`kernel-32` and `kernel-64` hold what GRUB loads from an installed disk's
+`/boot`, the same files as the CD's:
+
+| package | files |
+|---|---|
+| `kernel-32` | `/boot/c4pc.elf`, `/boot/c4pc64.elf` (the machine, on an i686 and on an x86-64), `/boot/c4ix32.c4r` (C4IX's kernel) |
+| `kernel-64` | `/boot/c4pcw64.elf`, `/boot/c4ix64.c4r` |
+
+`base` depends on it, so `pkg upgrade` brings a new kernel with the rest of
+the system. GRUB itself is not in it: only the CD's installer writes that.
+
+**The restart.** A new kernel runs once the machine is restarted. pkg never
+restarts it. At a terminal it asks, and anything but `y` is no:
+```
+pkg: a new kernel is installed. The old one runs until this machine is restarted.
+  The old one is still in the boot menu, under its last entry.
+  Restarting ends every program, login and virtual machine on it.
+  Restart now? [y/N]
+```
+With no one at a terminal (a script, `ssh HOST pkg upgrade`) it says
+`Restart it when it suits you: reboot`, and reads nothing. With `-P` the
+last line is `@restart`. Until the restart, each login shell says that a new
+kernel is waiting: pkg leaves `/var/log/restart-needed`, which is in memory
+and so is gone at the next boot. A kernel package whose files are what
+`/boot` has already asks for nothing.
+
+**The kernel before** stays, as `/boot/NAME.old`, and in GRUB's menu: the last
+entry, "The kernel before the last upgrade", has every entry of the menu
+again with the old files. If a new kernel does not start, pick it there,
+then report it. What is kept is the kernel that was running: a second
+upgrade before the restart replaces the one that never ran. A file's
+SHA-256 is checked before it goes in.
+
+**The power, and a full disk.** If the power goes part way, the machine
+starts again: `/boot` has a whole kernel and a whole menu at every moment,
+each file the old one or the new one. The new files are written out to the
+disk before the first takes its place, and the old ones keep a second name
+(`NAME.pkgwas`) meanwhile. An upgrade cut short can leave the new c4pc with
+the old kernel or the other way round; `pkg upgrade` again finishes it. Where
+the disk has no room for the kernel package and 64 KB more, pkg says that it
+does not fit, and changes nothing. The old kernel is kept beside the new one,
+so it needs about 8 MB (32-bit) or 4 MB (64-bit) free.
+
+**Programs newer than the kernel.** A program that makes a system call the
+running kernel does not have is ended, and `reboot` could be such a program.
+So the system's packages say how many system calls their libraries know
+(`calls:`, `SYS_TOP` in c4ix.h), and the kernel says how many it has
+(`/proc/version`, `calls`). Where the packages know more, pkg installs the
+kernel alone, says how many packages wait, and asks for the restart. The
+same command again after it installs them. Before it, pkg says to restart
+first. `-f` goes on anyway. This sees new system calls only, not a change in
+what an old one does.
+
+**Machines whose kernel is not GRUB's:**
+- the Raspberry Pi: c4pc-host-pi loads a kernel from the Pi's own disk.
+  `c4ix-pi` takes a new one out of C4IX's `/boot` at each start, so the same
+  `pkg upgrade` and `reboot` do it there (docs/c4ix-pi.md). `/boot/loader`
+  tells pkg so. c4pc-host-pi itself still comes with `c4ix-pi update`;
+- a guest of the hypervisor gets its kernel from the control machine
+  (`/vm/images`, `vm images`). The files are put on its disk and not used,
+  and pkg asks for nothing.
+
+**From a pkg older than this** (2026-12-17): it installs `kernel-32` as any
+other package. It does not ask, and keeps no old kernel. Restart the machine
+after that upgrade. On a machine with 64 MB and a kernel from before
+c4pc f9a27aa2, put the new kernel in first and restart
+(`pkg install kernel-32`, `reboot`, `pkg upgrade`): the old kernel can
+damage files in an upgrade that writes more than fits in its memory.
+
+`make test-pkg-kernel` (src/c4pc/test-pkg-kernel.sh) does all of this on a
+PC in QEMU, at 32 and at 64 bits: the question answered both ways, the
+restart, the rest of the system after it, the old kernel from GRUB's menu,
+no terminal, a full disk, and `/boot` after every single write the upgrade
+makes to the disk, as a power cut there would leave it.
+
+### Why the running kernel is not replaced
+
+It was looked at (2026-12-17), and a restart is the better choice.
+
+- **What is in the way.** Everything C4IX knows about its programs is in the
+  old kernel's own memory, in the old build's layout: each task's record
+  (`struct task`, about 100 fields), its page directory and memory regions, its
+  open files, the vnodes and the disk cache, the TCP connections, the ptys,
+  the desktop's event rings, timers and locks. Pointers run between all of
+  them. A new build's structures can differ in any field, and nothing would
+  notice a mistake until it damaged a file.
+- **What would help.** C4IX is better placed than most: a program that waits
+  in a system call has no kernel stack to carry over, since its call is made
+  again when it wakes (`sys_block`). So at one quiet moment there is no old
+  code to return to.
+- **The ways to do it:**
+  - *Patching functions* (Linux's livepatch): a fix's new functions are
+    loaded beside the old ones, and calls are sent there. It works only where
+    no structure changes, and each patch needs writing and checking by hand.
+    The fix to files dropped from the cache (f9a27aa2) could have been one.
+    But 86 of the kernel's 163 commits from 2026-11-20 to 2026-12-17 changed
+    its shared header too, where the structures are.
+  - *Handing over*: the old kernel writes all of its state out in a fixed
+    form, and the new one reads it in. That is a writer, a reader and a
+    version for each subsystem in 21,000 lines of kernel, all to be kept
+    right from then on, and tested from every version to every later one.
+  - *Loading the new kernel without the BIOS* (Linux's kexec): every program
+    still ends. It saves only the BIOS and GRUB's menu, a few seconds.
+- **What it would save.** A restart: about 17 seconds on the Raspberry Pi, 6
+  to stop and 12 to the next login. Servers started by `/etc/rc` come back by
+  themselves. What is lost is what programs had open, which is why pkg asks.
+

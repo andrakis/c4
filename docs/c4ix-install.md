@@ -230,7 +230,9 @@ an older system shipped and this one does not is left on the disk.
 GRUB's two images are written again (core.img before partition 1, and
 boot.img's code into sector 0 with the disk's signature and partition
 table as they are), and `/boot` -- c4pc, the kernel, the menu -- is the
-new system's. The disk's menu keeps the first entry it had (its `set
+new system's. (`pkg upgrade` on the running system brings a new c4pc and
+kernel too, and keeps the old ones in the menu: docs/c4ix-packages.md, "The
+kernel". A menu install writes has no such entry until the next of those.) The disk's menu keeps the first entry it had (its `set
 default`, when the new menu has an entry of that title): a disk that
 started the hypervisor, bridged or not, still does, and its `/vm/images`
 are updated (`vm images`).

@@ -250,6 +250,7 @@ static i32 particles(machine *m) {
         if (pix < pmin) pix = pmin; else if (pix > pmax) pix = pmax;
         i32 c = toint(color) & 255;
         for (i32 count = SHL(pix, yshift); count; count--, pz += 2 * zw, pd += sw) {
+          ACC_SPEND(&r32);
           for (i32 i = 0; i < pix; i++) {
             i32 at = pz + 2 * i;
             if (zget(&rz, at) <= izi) {

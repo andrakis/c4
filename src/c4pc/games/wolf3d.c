@@ -55,6 +55,7 @@ static i32 line(machine *m) {
     i32 frac = IMUL(start, fracstep);
     i32 endpix = (frac >> 16) + toppix;
     for (i32 src = linesrc + top + start; start != end; start++, src++) {
+      ACC_SPEND(&rs);
       i32 startpix = endpix;
       if (startpix >= vh) break;
       frac = frac + fracstep;
@@ -81,6 +82,7 @@ static i32 sum(machine *m) {
   i32 n = w >> 2;
   for (i32 y = 0; y < h; y++) {
     i32 row = pix + IMUL(y, pitch);
+    ACC_SPEND(&r32);
     for (i32 x = 0; x < n; x++) s = IMUL(s, 31) + rd32(&r32, row + 4 * x);
   }
   for (i32 x = 0; x < 256; x++) {
@@ -106,6 +108,7 @@ static i32 blit(machine *m) {
   RW(rs); RW(ry); RW(wr);
   for (i32 j = 0, scj = 0; j < height; j++, scj += sc) {
     i32 srow = source + IMUL(j + srcy, ow) + srcx;
+    ACC_SPEND(&rs);
     for (i32 i = 0, sci = 0; i < width; i++, sci += sc) {
       i32 c = rd8(&rs, srow + i);
       for (i32 mm = 0; mm < sc; mm++) {

@@ -47,9 +47,11 @@ static i32 sum(machine *m) {
   for (i32 i = 0; i < 256; i++) h = IMUL(h, 31) + rd32(&r32, pal + 4 * i);
   for (i32 y = 0; y < hgt; y++) {
     i32 row = pix + IMUL(y, pitch);
+    ACC_SPEND(&rb);
     u8 *v = (row & 3) == 0 ? acc_span(m, row, (w + 3) & ~3, 0) : 0;
     for (i32 i = 0; i < w; i += 4) {
       i32 a = row + i, word;
+      ACC_SPEND(&rb);
       if (v) word = (i32)(v[i] | v[i + 1] << 8 | v[i + 2] << 16 | (u32)v[i + 3] << 24);
       else word = (i32)(rd8(&rb, a) | rd8(&rb, a + 1) << 8 | rd8(&rb, a + 2) << 16 | (u32)rd8(&rb, a + 3) << 24);
       h = IMUL(h, 31) + word;

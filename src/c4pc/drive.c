@@ -62,7 +62,7 @@ static void z_trim(blob *keep, u32 budget) {
 int blob_ready(blob *b) {
   if (!b) return 0;
   if (b->bytes) { if (b->z) b->used = ++z_clock; return 1; }
-  if (!b->z) return 0;
+  if (!b->z || b->len / 1040 > b->zlen) return 0;   /* (deflate makes 1032 bytes of one, at most: a damaged length) */
   u8 *o = malloc(b->len ? b->len : 1);
   /* no room: every inflated one not open let go of, and once more */
   if (!o) { z_trim(0, 0); if (!(o = malloc(b->len ? b->len : 1))) return 0; }

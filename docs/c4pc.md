@@ -805,6 +805,38 @@ and written where it lies -- and attaches to one, which has the screen,
 keyboard and mouse until Ctrl+Alt+Home (or `detach`). C4IX's `vm` does
 it: docs/c4pc-hypervisor.md.
 
+### What a guest can do to its host
+
+A machine's program gives c4pc numbers: a register's value, an address and a
+length, a ring's head, an accelerator's arguments. c4pc runs every machine in
+one address space, its own, so each number is checked against what is that
+machine's before it is used. An accelerator is no exception: it is host code
+that a program chose the arguments of.
+
+- **An address** goes through the engine's own loads and stores (`eng_ld8` and
+  its kin, the MMU's pages when it is on), which fault the program as its own
+  instruction would. What a guest can have c4pc allocate has a cap: 64 MB of
+  window images, 256 MB for one file written.
+- **An accelerator's work has an end:** each of its readers and writers may
+  load or store `ACC_LEFT` (2^28) times in a call (accel.h). A call that would
+  go on past that is over there, c4pc says which, and its result is 0.
+- **A guest's flush reaches the PC's disk** (`xblk_flush` in pc/hv.c, through
+  the file its disk is, to the disk VM 0 has that on). A machine let go, and the
+  PC's power-off, flush first. c4pc-host's is an fdatasync. Until 2026-12-18 a
+  hypervisor guest's flush did nothing, and what it had been told was on its
+  disk could be lost with the PC's power.
+- **The router's ports and a name lookup's id** are random, not counted up.
+
+`make test-c4pc-fuzz` builds the engine and its devices with ASan and UBSan and
+gives them random and damaged input (src/c4pc/fuzz.c says the kinds), the same
+seeds each time; `FUZZ_FROM` and `FUZZ_SEEDS` take others. `make
+test-c4pc-flush` watches the commands QEMU's disk is sent. What neither covers:
+the drivers for a real machine's hardware (pc/*.c but for what hv.c shares), and
+the parallel engine's races.
+
+This keeps a machine's faults its own as far as we know of them. It is not a
+wall built against a hostile guest: the machines share an address space.
+
 ### VMware, without VMware Tools
 
 pc/vmware.c does what open-vm-tools and Linux's vmmouse driver do, over

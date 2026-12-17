@@ -1,5 +1,5 @@
 #!/bin/bash
-# test-c4ix-tail.sh -- Busybox's tail, and its ftpd's timeout, at 32 bits
+# test-c4ix-tail.sh -- Busybox's tail, ftpd's timeout and ping's, at 32 bits
 # (c4pc-host, this tree's images) and at 64 (c4pc-host64w, .c4pc/disk64).
 # Run by test-c4pc.sh, or alone (make test-c4ix-tail).
 #
@@ -12,7 +12,8 @@
 # error when N was past the first read (Busybox's patch 0014).
 #
 # ftpd -t 1, over loopback: a transfer of some seconds, which at 64 bits the
-# first alarm cut off ("421 Timeout": the same patch).
+# first alarm cut off ("421 Timeout": the same patch). ping -w 2, which
+# stopped at once there, before its first packet.
 #
 # The tools are this tree's (TAIL_IMAGES, default src/c4bb/images;
 # .c4pc/disk64 at 64 bits), not test-c4pc's IMAGES.
@@ -51,7 +52,7 @@ open(f'{w}/in.txt', 'w').write('\n'.join(cmds + [
     '/usr/busybox/bin/tcpsvd -vE 127.0.0.1 2121 /usr/busybox/bin/ftpd -t 1 -a root /tmp/ftp &',
     'busybox ping -c 1 127.0.0.1', 'echo "== ftp:from"', 'cat /proc/uptime',
     'busybox ftpget -P 2121 127.0.0.1 /tmp/got big', 'echo "== ftp:to"', 'cat /proc/uptime',
-    'crc32 /tmp/ftp/big', 'crc32 /tmp/got', 'kill %1', 'exit']) + '\n')
+    'crc32 /tmp/ftp/big', 'crc32 /tmp/got', 'kill %1', 'echo "== ping"', 'busybox ping -w 2 127.0.0.1', 'exit']) + '\n')
 open(f'{w}/want.txt', 'w').write('\n'.join(want) + '\n')
 PY
 
@@ -81,9 +82,14 @@ run () {   # run BITS: the session, then the answers against the host's
     echo "  FAIL  ($bits-bit) ftpd -t 1, a transfer of ${t:-no} seconds: sent '$a', got '$b' $(grep -a 'ftpget:' $o | head -1)"
     fail=1
   fi
+  n=$(sed -n '/^== ping/,$s/^\([0-9]*\) packets transmitted, \([0-9]*\) packets received.*/\1 \2/p' $o)
+  case $n in
+  "2 2" | "3 3") echo "  ok    ($bits-bit) ping -w 2: ${n% *} packets, and it stops" ;;
+  *) echo "  FAIL  ($bits-bit) ping -w 2, packets sent and answered: '$n'"; fail=1 ;;
+  esac
 }
 
-echo "  ---   Busybox's tail, and ftpd's timeout"
+echo "  ---   Busybox's tail, ftpd's timeout and ping's"
 if [ -f $IMAGES/c4ix32.c4r ] && [ -f $IMAGES/disk/c4ix-busybox.c4r ]; then run 32; else echo "  skip  32-bit (no $IMAGES/c4ix32.c4r or c4ix-busybox.c4r)"; fi
 if [ -x ./c4pc-host64w ] && [ -f $D64/c4ix.c4r ] && [ -f $D64/c4ix-busybox.c4r ]; then run 64; else echo "  skip  64-bit (no c4pc-host64w or $D64 with busybox)"; fi
 [ $fail = 0 ] || { echo "  (C4IX's sessions: $W/out32.txt, $W/out64.txt)"; exit 1; }

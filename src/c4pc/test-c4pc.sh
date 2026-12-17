@@ -266,8 +266,8 @@ bash src/c4pc/test-c4ix-mv.sh || fail=1
 bash src/c4pc/test-c4ix-links.sh || fail=1
 # File times, and the date set (test-c4ix-times.sh): 32 and 64 bits
 bash src/c4pc/test-c4ix-times.sh || fail=1
-# Busybox's tail, against the host's, and ftpd's timeout (test-c4ix-tail.sh):
-# 32 and 64 bits
+# Busybox's tail, against the host's, ftpd's timeout and ping's
+# (test-c4ix-tail.sh): 32 and 64 bits
 bash src/c4pc/test-c4ix-tail.sh || fail=1
 # Modes and owners, stored and said (test-c4ix-modes.sh): 32 and 64 bits
 bash src/c4pc/test-c4ix-modes.sh || fail=1

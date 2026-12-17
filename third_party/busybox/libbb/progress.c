@@ -181,7 +181,7 @@ int FAST_FUNC bb_progress_update(bb_progress_t *p,
 
 	if (since_last_update >= STALLTIME) {
 		fprintf(stderr, "  - stalled -");
-	} else if (!totalsize || !transferred || (int)elapsed < 0) {
+	} else if (!totalsize || !transferred || (int32_t)elapsed < 0) {
 		fprintf(stderr, " --:--:-- ETA");
 	} else {
 		unsigned eta, secs, hours;

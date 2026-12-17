@@ -680,11 +680,11 @@ Not needed after all: `memrchr`, `strverscmp`, `strsignal`, and
 | `0011-users-want-the-mmu` | without the MMU, `su` and `login` to anyone but root refuse, and `id` says "(no memory protection)" (U4) |
 | `0012-login-no-elvis` | `login.c`: GNU C's `?:`, and a call of `run_login_script`, not built, under a constant condition |
 | `0013-utoa-any-word` | `utoa` picks its first power of ten by `UINT_MAX`, which libc gives as 32 bits where `unsigned` is 64: it was never set there, and `adduser` made a group 563 for user 1000 |
-| `0014-difference-below-zero` | two `unsigned`s' difference made an `int` to see it go below 0, which takes an `int` of 32 bits; C4's is a word. At 64 bits `tail -c +N` with N past the first read was a write error, `ftpd` cut off a transfer longer than `-t`, and the shells' `read -t` (in none of the configurations yet) would have waited on when its deadline had just gone by. `(int32_t)` is right at both sizes |
+| `0014-difference-below-zero` | two `unsigned`s' difference made an `int` to see it go below 0, which takes an `int` of 32 bits; C4's is a word. At 64 bits `tail -c +N` with N past the first read was a write error, `ftpd` cut off a transfer longer than `-t`, `ping -w` stopped at once, and the shells' `read -t` (in none of the configurations yet) would have waited on when its deadline had just gone by. `(int32_t)` is right at both sizes |
 
 `make test-c4ix-tail` (2026-12-17; test-c4pc runs it too) holds `tail` against
-the host's at 32 and 64 bits: 90 answers, of files and of pipes; and `ftpd
--t 1` through a transfer of some seconds. At 64 bits
+the host's at 32 and 64 bits: 90 answers, of files and of pipes; `ftpd
+-t 1` through a transfer of some seconds; and `ping -w 2`. At 64 bits
 20 of the 90 had been wrong: `0014`'s `-c +N`, and every `tail` by lines of a
 file, or by more bytes than it has (libc's `off_t` was an `int`:
 src/c4ix/libc/README.md).

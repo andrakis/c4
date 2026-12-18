@@ -61,7 +61,7 @@
 // docs/windows.md) MSYS2's /proc, through an MSYS2 shell. A run under a memory
 // cap (a job under Argus, a cgroup's memory.max) counts only what the cap leaves.
 //
-// Through Argus (--via CMD, or SUITE_VIA: Helios's c4-lock sets it for a job run
+// Through Argus (--via CMD, or SUITE_VIA: a c4-lock may set it for a job run
 // on the host it names in SUITE_VIA_HOST): the build is as above, then each test
 // is `CMD make -s TEST`, a job of its own beside the others in this folder
 // (C4_LOCK_SHARE_FOLDER=1), and Argus places it on whichever machine has room for

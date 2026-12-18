@@ -1142,6 +1142,10 @@ static int port_used(int kind, int port, int any) {
 static int bind_locked(int s, int port) {
     int k;
     if (port && port_used(s_kind[s], port, 0)) return 0 - 1;
+    // a datagram's port is looked for from a random place, so that nobody can
+    // say which a question (DNS's) is asked from, and answer it first. (Every
+    // caller has the kernel's lock, which rng_read takes again.)
+    if (!port && s_kind[s] == K_UDP && rng_read((char *)&k, sizeof(int)) == sizeof(int)) s_next = EPHEM + (k & 16383);
     k = 0;
     while (!port && k < 16384) {
         if (!port_used(s_kind[s], s_next, 1)) port = s_next;

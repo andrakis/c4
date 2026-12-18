@@ -22,6 +22,7 @@ enum {
 #define O_NONBLOCK 0x800
 #define FD_KEYBOARD 0
 #define TAP_MAX (16u << 20)
+#define DISK_WMAX (256u << 20)           /* a file written to a drive, held until it is closed */
 #define SWAP_PAGE 4096
 
 enum { FD_FILE = 1, FD_KBD, FD_WRITE, FD_DRV };
@@ -153,6 +154,7 @@ static i32 tap_drain(machine *m, i32 n) {
   int mine = !m->uwin || a < m->uwin;
   if (a < 0x1000 || (mine && a >= m->size)) return 0;
   if (mine && (u32)n > m->size - a) n = (i32)(m->size - a);
+  if (!n) return 0;
   dma_write(m, a, m->dv->tap_buf, (u32)n);
   memmove(m->dv->tap_buf, m->dv->tap_buf + n, m->dv->tap_len - (u32)n);
   m->dv->tap_len -= (u32)n;
@@ -511,6 +513,8 @@ static i32 disk_write(machine *m, i32 len) {
   fdent *f = imap_get(m->dv->fds, (u32)m->dv->disk_fd);
   if (!f || f->kind != FD_WRITE) return -1;
   u32 n = len > 0 ? (u32)len : 0;
+  if (n > m->size) n = m->size;                        /* no more than there is to write from */
+  if (n > DISK_WMAX - f->wlen) return -1;
   if (f->wlen + n > f->wcap) {
     while (f->wlen + n > f->wcap) f->wcap = f->wcap ? f->wcap * 2 : 4096;
     f->wbuf = xrealloc(f->wbuf, f->wcap);
@@ -558,6 +562,7 @@ static i32 uart_write(machine *m, i32 len) {
     return (i32)n;
   }
   static u8 *buf; static u32 cap;
+  if (n > m->size) n = m->size;                         /* no more than there is to send */
   if (n > cap) { cap = n; buf = xrealloc(buf, cap); }
   n = dma_read(m, a, n, buf);
   for (u32 i = 0; i < n; i++) { m->dv->uart_activity++; con_byte(m, buf[i]); }
@@ -733,6 +738,7 @@ void dev_write32(machine *m, u32 addr, i32 val) {
     case CON_LEN: m->dv->tap_result = tap_drain(m, val); return;
     case CON_IN: {
       if (val < 0) { m->dv->tap_in_on = 0; return; }
+      if ((u32)val > m->size) val = (i32)m->size;                    /* no more than there is to read */
       xfree(m->dv->tap_in);
       m->dv->tap_in = xmalloc((u32)val + 1);
       m->dv->tap_in_len = dma_read(m, (u32)m->dv->tap_addr, (u32)val, m->dv->tap_in);
@@ -900,6 +906,16 @@ void dev_blk_forget(machine *m) {
   i32 r = m->dv->blk_result;
   bq_status(m, 1, 1);
   m->dv->blk_result = r;
+}
+/* the N devices of BLKS flushed, what is queued for the disks done first: a
+ * machine's, when it ends, and the PC's, before its power goes (pc.c). 0, or
+ * -1 if one of them failed */
+int dev_blk_flush(blkdev **blks, int n) {
+  int r = 0;
+  blk_take();
+  for (int k = 0; k < n; k++) if (blks[k] && blks[k]->flush && blks[k]->flush(blks[k])) r = -1;
+  blk_drop();
+  return r;
 }
 i32 blk_read32(machine *m, u32 a) {
   machine *d = m->dv;

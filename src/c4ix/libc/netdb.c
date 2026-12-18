@@ -16,6 +16,7 @@
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <resolv.h>
+#include <sys/random.h>
 
 enum { KS_SOCKET = 258, KS_BIND = 259, KS_SENDTO = 260, KS_RECVFROM = 261, KS_NETCTL = 262, KS_HOSTNAME = 277 };
 enum { KK_UDP = 1, KNI_IP = 7, KNI_DNS = 22, KNI_WORDS = 24 };
@@ -150,7 +151,10 @@ static int dns_query(char *name, int server, int *again) {
     int fd, k, lab, n, id, tries, until, w[5], an, i, type, rdlen, a, answered;
     *again = 0;
     if (!server || !*name) return 0;
-    id = (__time() * 7919 + 17) & 65535;
+    // a number nobody can guess, as the port it is asked from (net.c): an answer
+    // is taken by it, and a forged one must not be
+    if (getrandom(&id, sizeof(int), 0) != sizeof(int)) id = __time() * 7919 + 17;
+    id = id & 65535;
     q[0] = id >> 8; q[1] = id; q[2] = 1; q[3] = 0; q[4] = 0; q[5] = 1;     // recursion wanted; a question
     for (k = 6; k < 12; k++) q[k] = 0;
     p = name;

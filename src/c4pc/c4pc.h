@@ -550,6 +550,7 @@ extern volatile int blk_abusy;         /* commands that do not wait, queued or r
 void blk_apump(void);                  /* ... looked in on at the engines' boundaries */
 void dev_blk_hold(int on);             /* the disks' lock, the queue emptied first (cdrom.c's DMA) */
 void dev_blk_forget(machine *m);       /* a machine's commands finished and dropped (hv.c release) */
+int dev_blk_flush(blkdev **blks, int n);   /* ... and the devices' own caches written out: 0, or -1 */
 i32 dev_disk_read(machine *m, i32 len);
 int dev_opcode_by_name(const char *name);
 void dev_con_bytes(machine *m, const u8 *b, u32 n);

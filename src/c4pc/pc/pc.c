@@ -174,6 +174,9 @@ static void power_off(int status) {
   /* the sound card's DMA stopped first: VMware's ES1371 hung the VM when
    * reset with it running */
   if (audio_stop) { void (*f)(void) = audio_stop; audio_stop = 0; f(); }
+  /* the disks' own caches: VM 0's C4IX flushed them as it ended, but its
+   * guests shut down after it, and wrote as they did */
+  if (host_nblk && dev_blk_flush(host_blks, host_nblk)) con_puts("c4pc: a disk could not be flushed\n");
   con_flush();
   if (status == STATUS_REBOOT) { con_puts("c4pc: restarting the PC\n"); con_flush(); acpi_reset(); }
   outb(0xF4, (u8)(status & 0x7f));   /* QEMU's isa-debug-exit: exits (v << 1) | 1 */

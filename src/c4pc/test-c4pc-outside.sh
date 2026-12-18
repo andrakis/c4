@@ -101,7 +101,7 @@ public=; getent hosts github.com > /dev/null 2>&1 && public=1
 run () {
   local model=$1; shift
   rm -f $W/ser.sock $W/s.txt $W/hd.img; truncate -s 512M $W/hd.img
-  timeout 900 "$Q" -accel kvm -cpu host -smp ${SMP:-4} -m 2048 -machine pc,vmport=off -display none -no-reboot \
+  timeout 900 "$Q" -accel kvm -cpu host -smp ${SMP:-4} -m ${QEMU_MEM:-2048} -machine pc,vmport=off -display none -no-reboot \
     -nic user,model=$model,hostfwd=tcp:127.0.0.1:$FP-:8080 \
     -serial unix:$W/ser.sock,server=on,wait=off \
     -drive file=$W/hd.img,format=raw,if=ide,index=0 -drive file=c4pc.iso,media=cdrom,if=ide,index=2 \

@@ -50,7 +50,7 @@ CP=${PORT:-$((30000 + $$ % 2000))}
 # the big file: Duke Nukem 3D's GRP's size, random bytes
 BIGCRC=$(python3 -c 'import os,sys,zlib; d=os.urandom(44348015); open(sys.argv[1],"wb").write(d); print("%08x %d" % (zlib.crc32(d), len(d)))' $W/big.bin)
 rm -f $W/ser.sock $W/mon.sock $W/s.txt $W/hd.img; truncate -s 1G $W/hd.img
-timeout 2400 "$Q" -accel kvm -cpu host -smp ${SMP:-2} -m 1536 -machine pc,vmport=off -display none -no-reboot \
+timeout 2400 "$Q" -accel kvm -cpu host -smp ${SMP:-2} -m ${QEMU_MEM:-1536} -machine pc,vmport=off -display none -no-reboot \
   -netdev user,id=n0 -device e1000,netdev=n0 \
   -serial unix:$W/ser.sock,server=on,wait=off -monitor unix:$W/mon.sock,server=on,wait=off \
   -drive file=$W/hd.img,format=raw,if=ide,index=0 -drive file=c4pc.iso,media=cdrom,if=ide,index=2,readonly=on \

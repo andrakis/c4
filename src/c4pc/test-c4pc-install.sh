@@ -83,7 +83,7 @@ boot () {
     disk) k=(-drive file=$B,format=raw,if=ide,index=0 -boot c) ;;
   esac
   rm -f $W/$n.sock $W/$n.txt
-  timeout 1500 "$Q" -accel kvm -cpu host -smp 2 -m 1536 -machine pc,vmport=off -display none -no-reboot \
+  timeout 1500 "$Q" -accel kvm -cpu host -smp 2 -m ${QEMU_MEM:-1536} -machine pc,vmport=off -display none -no-reboot \
     -nic user,model=e1000 -serial unix:$W/$n.sock,server=on,wait=off "${k[@]}" 2> $W/$n-qemu.err &
   local q=$!
   QSER_T=${QSER_T:-600} python3 src/c4pc/qser.py $W/$n.sock $W/$n.txt "$@" > $W/$n-qser.out

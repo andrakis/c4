@@ -49,6 +49,7 @@ const fails = s => ({ 'test-a': ['', s + '; exit 1'] });
 check('a known failure, alone: passed, and said', { tests: fails('echo "old: one FAILED"'), list: old }, 0, 'WITH KNOWN FAILURES (test-a)', 'not this time: /^old: two FAILED$/');
 check('... with one that is not known', { tests: fails('echo "old: one FAILED"; echo "new: FAILED"'), list: old }, 1, 'FAILED: test-a');
 check('... with a program that died', { tests: fails('echo "old: one FAILED"; echo "Node.js v26.15.0"'), list: old }, 1, 'FAILED: test-a');
+check('... a known line that does not say FAIL', { tests: fails('echo "rain differs from gcc\'s"'), list: ['test-a quick', 'known test-a /^rain differs/ of old'] }, 0, 'WITH KNOWN FAILURES (test-a)');
 check('... a failure that says nothing', { tests: fails('echo hello'), list: old }, 1, 'FAILED: test-a');
 check('what the machine has not', { tests: { 'test-a': ['', 'true'], 'test-b': ['', 'true'] }, list: ['test-a quick', 'test-b quick needs=kvm'], env: { PATH: process.env.PATH, HOME: '/nonexistent', CHECK_WITHOUT: 'kvm' } }, 0, 'left out, without kvm: test-b', '1 LEFT OUT');
 check('a tier says what it left by hand', { tests: a, list: ['test-a full'], tier: 'full' }, 0, 'by hand, not run here: test-n0');

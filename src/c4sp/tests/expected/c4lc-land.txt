@@ -1,0 +1,12 @@
+5 && 7: 7, 7 && 5: 5, 0 && 7: 0, 5 && 0: 0
+5 || 7: 5, 0 || 7: 7, 0 || 0: 0
+5 && 7 && 9: 9, 0 || 0 || 9: 9, 5 && 0 || 9: 9
+constants: 4 3 4 0
+stored: 7; passed: 7; returned and added to: 8
+counted: 9
+comparisons are 0 or 1: 1 0 1
+conditions: 115
+!!: 1 1 0 0
+calls: 2
+f(2) && f(3): 3, calls: 4
+a string: str

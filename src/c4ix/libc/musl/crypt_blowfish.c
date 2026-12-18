@@ -371,9 +371,9 @@ static const unsigned char BF_atoi64[0x60] = {
 	(dst) = tmp; \
 }
 
-static int BF_decode(BF_word *dst, const char *src, int size)
+static int BF_decode(unsigned char *dst, const char *src, int size)
 {
-	unsigned char *dptr = (unsigned char *)dst;
+	unsigned char *dptr = dst;
 	unsigned char *end = dptr + size;
 	const unsigned char *sptr = (const unsigned char *)src;
 	unsigned int tmp, c1, c2, c3, c4;
@@ -395,9 +395,9 @@ static int BF_decode(BF_word *dst, const char *src, int size)
 	return 0;
 }
 
-static void BF_encode(char *dst, const BF_word *src, int size)
+static void BF_encode(char *dst, const unsigned char *src, int size)
 {
-	const unsigned char *sptr = (const unsigned char *)src;
+	const unsigned char *sptr = src;
 	const unsigned char *end = sptr + size;
 	unsigned char *dptr = (unsigned char *)dst;
 	unsigned int c1, c2;
@@ -427,14 +427,19 @@ static void BF_encode(char *dst, const BF_word *src, int size)
 	} while (sptr < end);
 }
 
-static void BF_swap(BF_word *x, int count)
+/* C4IX: the bytes of big-endian words, and back, whatever a BF_word's size
+ * (at 64 bits c4lc keeps an unsigned int in 8 bytes) */
+static void BF_load(BF_word *dst, const unsigned char *src, int count)
 {
-	if ((union { int i; char c; }){1}.c)
-	do {
-		BF_word tmp = *x;
-		tmp = (tmp << 16) | (tmp >> 16);
-		*x++ = ((tmp & 0x00FF00FF) << 8) | ((tmp >> 8) & 0x00FF00FF);
-	} while (--count);
+	for (; count; count--, src += 4)
+		*dst++ = ((BF_word)src[0] << 24) | ((BF_word)src[1] << 16) | ((BF_word)src[2] << 8) | src[3];
+}
+
+static void BF_store(unsigned char *dst, const BF_word *src, int count)
+{
+	for (; count; count--, src++) {
+		*dst++ = *src >> 24; *dst++ = *src >> 16; *dst++ = *src >> 8; *dst++ = *src;
+	}
 }
 
 #define BF_ROUND(L, R, N) \
@@ -614,6 +619,7 @@ static char *BF_crypt(const char *key, const char *setting,
 		} binary;
 	} data;
 	BF_word count;
+	unsigned char raw[24];
 	int i;
 
 	if (setting[0] != '$' ||
@@ -628,10 +634,10 @@ static char *BF_crypt(const char *key, const char *setting,
 	}
 
 	count = (BF_word)1 << ((setting[4] - '0') * 10 + (setting[5] - '0'));
-	if (count < min || BF_decode(data.binary.salt, &setting[7], 16)) {
+	if (count < min || BF_decode(raw, &setting[7], 16)) {
 		return NULL;
 	}
-	BF_swap(data.binary.salt, 4);
+	BF_load(data.binary.salt, raw, 4);
 
 	BF_set_key(key, data.expanded_key, data.ctx.s.P,
 	    flags_by_subtype[setting[2] - 'a']);
@@ -718,8 +724,8 @@ static char *BF_crypt(const char *key, const char *setting,
 
 /* This has to be bug-compatible with the original implementation, so
  * only encode 23 of the 24 bytes. :-) */
-	BF_swap(data.binary.output, 6);
-	BF_encode(&output[7 + 22], data.binary.output, 23);
+	BF_store(raw, data.binary.output, 6);
+	BF_encode(&output[7 + 22], raw, 23);
 	output[7 + 22 + 31] = '\0';
 
 	return output;

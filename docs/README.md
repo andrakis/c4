@@ -38,6 +38,12 @@ detail behind it. Each doc is one of three kinds:
 | [c4gpu-design.md](c4gpu-design.md) | investigation | A GPU-hosted VM: design and predictions only, no code |
 | [c4gpu-bench-prompt.md](c4gpu-bench-prompt.md) | investigation | The benchmark brief that goes with it |
 
+## Testing
+
+| Doc | Kind | What it is |
+|---|---|---|
+| [testing.md](testing.md) | reference | `make check` and `make check-full`: one verdict on a tree, what makes it fail, the tiers, and how a test is added |
+
 ## Operating systems
 
 | Doc | Kind | What it is |

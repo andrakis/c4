@@ -18,6 +18,8 @@ construct c4lc and c4fc do not take, with why:
                                  `hidden`, which musl.c defines instead
   0004-regexec-startend.patch    not a construct: glibc's REG_STARTEND (nano
                                  searches with it), the editors' E2
+  0005-bcrypt-word-size.patch    not a construct: bcrypt's bytes by shifts, as an
+                                 unsigned int is kept in 8 bytes at 64 bits
 
 What they take from musl itself is given beside them:
 

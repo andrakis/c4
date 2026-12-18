@@ -4470,7 +4470,9 @@ demo-c4ix-c4: c4 c4m c4ix.c4r $(C4IX_PROGS)
 # notices. f/s is masked because it is wall-clock; kc is not masked,
 # because the instruction count per frame IS deterministic.
 RAYCAST_ARGS := 21x21 -s 7 -d -n 20 -g 80x22
-RAYCAST_MASK := sed -E 's,f/s [ 0-9]{5},f/s XXXXX,g'
+# the frame rate and a frame's cost in kilocycles: how fast, not what is drawn
+# (kc moved with raycast.c's ESC, 2026-12-13, and the golden with it never did)
+RAYCAST_MASK := sed -E 's,f/s [ 0-9]{5},f/s XXXXX,g; s,kc [ 0-9]{5},kc XXXXX,g'
 
 test-raycast: c4sp $(LC32_BIN) $(C4M) c4m32 $(TESTS)/raycast.c4r
 	./c4m load-c4r.c -- $(TESTS)/raycast.c4r $(RAYCAST_ARGS) \

@@ -180,8 +180,9 @@ function readCheck() {
   if (have.size < 20) die('make did not say what tests there are');
   const unnamed = [...have].filter(t => !plan.has(t));
   if (unnamed.length) die(`not in ${CHECK}: ${unnamed.join(' ')} (each wants a line there: its tier, or why not)`);
-  const games = !without.has('games');
-  const gone = [...plan.keys()].filter(t => !have.has(t) && (games || !plan.get(t).needs.includes('games')));
+  // (a test of a game's or a port's is the Makefile's only where that one is
+  // checked out: needs=games)
+  const gone = [...plan.keys()].filter(t => !have.has(t) && !plan.get(t).needs.includes('games'));
   if (gone.length) die(`in ${CHECK}, and the Makefile has none: ${gone.join(' ')}`);
   // what the machine has
   const mine = [...plan].filter(([, p]) => p.tier === 'quick' || (opt.check === 'full' && p.tier === 'full'));

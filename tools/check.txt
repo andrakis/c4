@@ -183,7 +183,7 @@ test-doom            full   needs=games
 test-tyrian          full   needs=games
 test-rott            full   needs=games
 test-quake           full   needs=games
-test-quake-zip       hand   builds the images twice over, which every other test shares
+test-quake-zip       hand   needs=games builds the images twice over, which every other test shares
 test-duke3d          full   needs=games
 test-sw              full   needs=games
 test-blood           full   needs=games

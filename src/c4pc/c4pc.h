@@ -360,8 +360,9 @@ typedef struct mmu {
 } mmu;
 
 struct machine {
-  /* the arena: size is a power of two, and wmask makes every word index
-   * one inside it (libjs's typed arrays read 0 past the end instead) */
+  /* the arena: size is the machine's memory, as asked (-m); it is held in
+   * a power of two, and wmask makes every word index one inside that
+   * (libjs's typed arrays read 0 past the end instead) */
   u8 *u8; word *w; u32 size, wmask, stack_top;
   /* registers */
   word pc, sp, bp, a, mode;

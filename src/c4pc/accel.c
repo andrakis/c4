@@ -53,7 +53,7 @@ u8 *acc_span(machine *m, i32 addr, i32 len, int write) {
 }
 
 hold_t acc_holds[32];
-enum { HOLD_MAX = 1 << 24 };
+enum { HOLD_MAX = 1 << 21 };   /* past any screen; 2^24 let the table and its index reach ~384 MB a processor */
 static u32 hash32(i32 a, u32 mask) { u32 x = (u32)a; x ^= x >> 16; x *= 0x45d9f3bu; x ^= x >> 16; return x & mask; }
 static void hold_index(hold_t *h, u32 i) {
   u32 k = hash32(h->a[i], h->hmask);

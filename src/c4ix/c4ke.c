@@ -98,19 +98,15 @@ static void ck_namecpy(struct task *t, char *src) {
     t->name[i] = 0;
 }
 
-// A C4KE task holds the exclusive lock so its output cannot be
-// interleaved (ps brackets its whole listing in one). C4IX's
-// sched_lock is exactly that, and the depth already travels with the
-// task across context switches. The flag makes the pair idempotent:
-// a program calling request twice, or release without request, must
-// not be able to wedge sched_lockdepth permanently.
+// C4KE's exclusive section (kern_request_exclusive, ..._release_):
+// succeeds and does nothing here. In C4KE it kept a program's output
+// whole under the plain c4 interpreter, which had PRTF and no buffered
+// streams (ps brackets its listing in one). Here it held sched_lock, so
+// any C4KE program could keep a processor from every other task for as
+// long as it liked (the review of 2026-12-17); the user's call, on
+// 2026-12-18, was to make it nothing. ps's lines may now come between
+// another task's.
 static int ck_exclusive(struct task *t, int on) {
-    if (!t) return 0;
-    if (on) {
-        if (!t->ck_excl) { t->ck_excl = 1; sched_lock(); }
-    } else {
-        if (t->ck_excl) { t->ck_excl = 0; sched_unlock(); }
-    }
     return 0;
 }
 

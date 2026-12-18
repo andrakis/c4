@@ -72,7 +72,7 @@
 // memory.
 
 import { HostMailbox } from '../src/c4bb/sim/mbox.js';
-import { DmaSpace, FAULT } from './mmu.js';
+import { DmaSpace, FAULT, dmaPhys } from './mmu.js';
 
 export const GUI = {
   CAPS: 0x400, W: 0x404, H: 0x408, RINGLEN: 0x40c, RING: 0x410, BELL: 0x414,
@@ -233,7 +233,18 @@ export class GuiDevice {
     for (const k of SCREEN_STATE) keep[k] = this[k];
     this.saved[this.screen] = keep;
     const back = this.saved[n];
-    if (back) { for (const k of SCREEN_STATE) this[k] = back[k]; this.saved[n] = null; }
+    if (back) {
+      for (const k of SCREEN_STATE) this[k] = back[k];
+      this.saved[n] = null;
+      // its ring still its program's, where it was: a program that gave the
+      // display way and freed its ring meanwhile, with the frames someone
+      // else's now, has it dropped -- the kernel's detach (mmu.c) is of the
+      // screen shown alone (2026-12-18, the review)
+      if (this.mbox && this.ringSpace &&
+          dmaPhys(this.arena.i32, this.arena.size, this.ringSpace, this.ringBase, this.mbox.len, true) !== this.mbox.base) {
+        this.ringBase = 0; this.mbox = null;
+      }
+    }
     else {
       this.ringLen = 0; this.ringBase = 0; this.ringSpace = 0; this.mbox = null; this.evmask = 2 | 4 | 8;
       this.irqOn = 0; this.irqCount = 0; this.fbBase = 0; this.fbPitch = 0; this.fbMode = 0;

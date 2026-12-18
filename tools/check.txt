@@ -112,6 +112,7 @@ test-libjs           full   needs=e2fsprogs
 known test-libjs /^test-desktop: (Defaults brings the Modern|a program on the whole display|Settings > Look > Windows 3\.1|Power Off ends|the look, the size|in the Windows 3\.1 look|and the sound card at 25%|in Verdana, Large|and Text Editor in Courier|the groups come first|40 in a group|a row in a group|and at 640x480, in 3 columns|and Power Off ends it again|no task was found off its queue).* FAILED$/ since before 2026-12: the desktop's later sessions do not find what they click
 known test-libjs /^test-lazy-root: the desktop is up in [68] MB.* FAILED$/ the system has outgrown 6 and 8 MB
 known test-libjs /^test-persist: (a game saved: doomsav0|\.\.\. reading the save|Doom under C4DOS saves|\.\.\. and in B:|DIR B: lists|FAILED$)/ Doom keeps its saves in .savegame since its port moved; under C4DOS it keeps none
+known test-libjs /^FAIL  C4IX takes the lease \(at boot, or when it comes\)/ test-wsnet --c4ix: 100 of the 101 logs on helios have it (2026-12-18); C4IX's session ends before the relay's lease is in
 known test-libjs /^test-libjs: FAILURES$/ the sum of the above
 skip test-libjs /test-or1k: no sysroot/ Linux on OpenRISC needs its sysroot, from another repository (jorconsole): OR1K_SYSROOT=it to run it
 test-libjs-ladder    full

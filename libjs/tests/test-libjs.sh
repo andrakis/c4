@@ -37,7 +37,10 @@ bad ()  { echo "test-libjs: $1 FAILED"; fail=1; }
 # whoever reads the lines (tools/suite.mjs's known failures) misses none
 mjs () {
     local out st
-    { out=$(node "$@" | tee /dev/fd/3; exit ${PIPESTATUS[0]}); st=$?; } 3>&1
+    # (tee -a: a part's output is a file, which /dev/fd/3 opened again
+    # without it was cut back to nothing, and all the part had said before
+    # with it -- every test-desktop line, 2026-12-18)
+    { out=$(node "$@" | tee -a /dev/fd/3; exit ${PIPESTATUS[0]}); st=$?; } 3>&1
     [ $st = 0 ] || grep -qE 'FAIL' <<< "$out" || echo "test-libjs: $1 ended with status $st FAILED"
     return $st
 }

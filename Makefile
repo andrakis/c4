@@ -840,6 +840,8 @@ $(C4DOS_BUILD_DISK32): c4dos32.c4r dostar32.c4r cpp32.c4r c4cc32.c4r c4ke-src.ta
 # source, IX builds C4IX with the compiled compiler, and dosload boots
 # either one. docs/compiler-on-the-board.md walks it.
 C4DOS_IX_DISK := c4dos-c4ix32
+# what c4bb-images' images.sum sums: all that c4pc takes from the images
+C4BB_SUMMED := src/c4bb/images/disk src/c4bb/images/build/lib src/c4bb/images/c4ke32.c4r src/c4bb/images/c4ix32.c4r libjs/images/dos
 $(C4DOS_IX_DISK): c4dos32.c4r dostar32.c4r cpp32.c4r c4cc32.c4r dosload32.c4r \
                   c4rlink32.c4r c4sc32-fused.c4r c4ke-src.tar c4ix-src.tar \
                   tools-src.tar init32.c4r c4sh32.c4r c4ke.vfs32.c4r \
@@ -2845,6 +2847,15 @@ c4bb-images: c4bb-32bit $(C4LC_LISP) $(LC32_BIN) .img_g c4th32.c4r cpp c4sc32-fu
 	@cp src/c4bb/images/disk/c4ix-*.c4r src/c4bb/images/disk/c4ix-libc4ix.c4s src/c4bb/images/disk/vfsload.c4r $(C4DOS_IX_DISK)/
 	@cd $(C4DOS_IX_DISK) && ls -p | grep -v '/$$' > c4dos.dir
 	@bash src/c4bb/tests/climb-disks.sh
+	@# what the disks, kernels and libraries c4pc takes hold (C4BB_SUMMED) --
+	@# names, sizes, links and bytes -- as one sum, written again only when it
+	@# changes: .c4pc/images.from carries it, so what c4pc makes from them (the
+	@# boot disk, the ISO ...) is made again when they change and only then, also
+	@# where make is told c4bb-images is made (make check's -o) and
+	@# build-images.sh has rewritten every file
+	@s=$$({ find $(C4BB_SUMMED) -printf '%p %y %s %l\n' | LC_ALL=C sort; \
+	  find $(C4BB_SUMMED) -type f -print0 | LC_ALL=C sort -z | xargs -0 cat; } | md5sum | cut -c1-32); \
+	  [ "$$(cat src/c4bb/images/images.sum 2>/dev/null)" = "$$s" ] || echo $$s > src/c4bb/images/images.sum
 
 # Source maps in the images (docs/c4-explorer.md, track S): the games
 # below and C4IX (build-images.sh) are compiled -g, so that the Code
@@ -3465,9 +3476,16 @@ C4PC_IMAGES_DEP ?= c4bb-images
 # checked out have none: c4pc.iso made from those and test-c4pc then run
 # with main's ran the first's disk (2026-11-26: the windowed games black,
 # no Doom, Settings' screen size not where the test clicks)
+# ... and what they hold, their images.sum (c4bb-images writes it), so that
+# it is written again when they change too. c4bb-images is phony, and make
+# check tells its second make that it is made (-o c4bb-images,
+# C4PC_IMAGES_DEP=): with only the phony target to go by, the boot disk and
+# the ISO were kept from an earlier build, and test-pkg checked the new
+# packages against the old ISO's (2026-12-19)
 C4PC_IMAGES_ABS := $(abspath $(C4PC_IMAGES))
-.c4pc/images.from: FORCE
-	@mkdir -p .c4pc; [ "$$(cat $@ 2>/dev/null)" = "$(C4PC_IMAGES_ABS)" ] || echo "$(C4PC_IMAGES_ABS)" > $@
+.c4pc/images.from: $(C4PC_IMAGES_DEP) FORCE
+	@mkdir -p .c4pc; w="$(C4PC_IMAGES_ABS) $$(cat $(C4PC_IMAGES)/images.sum 2>/dev/null)"; \
+	  [ "$$(cat $@ 2>/dev/null)" = "$$w" ] || echo "$$w" > $@
 # -fno-tree-slp-vectorize: gcc 15 at -O2 packs the loops' four registers into an
 # SSE register for their saves, spilling the rest; the MMU's user loop ran at
 # half the speed for it (126M against 226M instructions a second on helios)

@@ -3115,6 +3115,14 @@ test-dbg-core: c4bb-images $(LC32_BIN)
 	$(call lc32,) -g src/tests/factorial.c .dbg/fact32.c4r > /dev/null
 	node libjs/tests/test-dbg-core.mjs .dbg/fact32.c4r
 
+# ... its wire, client and command line (D1): cli.js --debug and
+# tools/c4dbg.mjs, a scripted session on factorial (break, step, next,
+# finish, bt, x, disassemble), and a running C4IX paused with ^C
+test-dbg-cli: c4bb-images $(LC32_BIN)
+	mkdir -p .dbg
+	$(call lc32,) -g src/tests/factorial.c .dbg/fact32.c4r > /dev/null
+	node libjs/tests/test-dbg-cli.mjs .dbg/fact32.c4r
+
 # C4IX on several processors (docs/c4ix-smp.md S3): test-libjs's C4IX
 # checks that say whether the kernel holds together with several CPUs in
 # it, at 1, 2 and 4 CPUs on the simulated engine (side by side, up to
@@ -5262,7 +5270,7 @@ c4rs: pre
 
 # Marking the below rules as PHONY using singular .PHONY rule
 PHONY  = pre all clean-c4rs clean
-PHONY += test-libjs test-quick test-libjs-ladder test-dbg-core test-c4ix-smp serve-libjs pages test-libjs-web test-c4tui test-c4th-bb run-c4dos-c4fc test-c4dos-c4fc
+PHONY += test-libjs test-quick test-libjs-ladder test-dbg-core test-dbg-cli test-c4ix-smp serve-libjs pages test-libjs-web test-c4tui test-c4th-bb run-c4dos-c4fc test-c4dos-c4fc
 PHONY += run-c4dos-build32 test-c4dos-build32 run-c4dos-c4ix32 test-c4dos-c4ix32 test-c4cc-for test-respfile test-b4ke test-c4bb-storage test-c4bb-baseops test-c4bb-rungs test-c4bb-install test-c4bb-climb test-c4bb-web test-c4bb-firmware
 PHONY += test-c4sc test-c4sc-run test-c4sc-lex test-c4sc-front test-c4sc-back test-c4sc-chain
 PHONY += test-c4sc-image test-c4sc-self test-c4sc-board

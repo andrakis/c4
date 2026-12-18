@@ -89,10 +89,16 @@ for u in $C4IX_ARC_USER; do
     else $LINK $T/u_$u.c4o -l $T/lib/libarc.c4s -l $T/lib/libc4ix.c4s -o "$OUT/c4ix-$u.c4r" > /dev/null; fi
 done
 # libc's tests of who may do what: files, root's calls, descriptors
-# (test-c4ix-perm, -priv and -fd run them at both sizes)
-say "libc's tests: permtest, privtest, fdtest"
-par "-fno-builtin -c -I src/c4ix/libc/include" t_ src/c4ix/libc/tests permtest privtest fdtest
-for u in permtest privtest fdtest; do $LINK $T/t_$u.c4o -l $T/lib/libc.c4s -o "$OUT/c4ix-$u.c4r" > /dev/null; done
+# and what a program hands the kernel (test-c4ix-perm, -priv, -fd and
+# -bound run them at both sizes), and of libc itself (test-c4ix-libc64)
+LIBC_TESTS="permtest privtest fdtest libctest pictest unixtest forktest regextest nettest pthreadtest randtest ptytest credtest getpasstest"
+say "libc's tests: boundtest iconvtest $LIBC_TESTS"
+par "-fno-builtin -c -I src/c4ix/libc/include" t_ src/c4ix/libc/tests boundtest $LIBC_TESTS
+par "-conforming -fno-builtin -c -I src/c4ix/libc/include" t_ src/c4ix/libc/tests iconvtest
+$LINK $T/t_iconvtest.c4o $T/lib/libiconv.c4l -l $T/lib/libc.c4s -o "$OUT/c4ix-iconvtest.c4r" > /dev/null
+$LC -c src/c4ix/libc/tests/boundops.c $T/t_boundops.c4o > /dev/null
+$LINK $T/t_boundtest.c4o $T/t_boundops.c4o -l $T/lib/libc.c4s -o "$OUT/c4ix-boundtest.c4r" > /dev/null
+for u in $LIBC_TESTS; do $LINK $T/t_$u.c4o -l $T/lib/libc.c4s -o "$OUT/c4ix-$u.c4r" > /dev/null; done
 # the VFS loader, static (it lays out /lib)
 $LC -c -I src/c4ix/include src/c4ix/user/vfsload.c $T/u_vfsload.c4o > /dev/null
 $LINK $T/u_vfsload.c4o $T/libc4ix.c4l -o "$OUT/c4ix-vfsload.c4r" > /dev/null
@@ -154,7 +160,6 @@ cp c4ke.c4r "$OUT/c4ke.c4r"
 say "the manifest (c4ix.vfs.txt)"
 sed -e 's/^BIN_ALL = .*/BIN_ALL = '"$(echo $C4IX_USER $C4IX_ARC_USER desktop c4m busybox busybox-mmu dropbearmulti sftp-server fetch | tr -s ' ')"'/' \
     -e 's/^TOOLS = .*/TOOLS = c4cc c4rlink c4rdump cpp c4sc/' \
-    -e '/c4ix-libctest\.c4r\|c4ix-pictest\.c4r\|c4ix-unixtest\.c4r\|c4ix-forktest\.c4r\|c4ix-regextest\.c4r\|c4ix-iconvtest\.c4r\|c4ix-nettest\.c4r\|c4ix-pthreadtest\.c4r\|c4ix-randtest\.c4r\|c4ix-ptytest\.c4r\|c4ix-credtest\.c4r\|c4ix-getpasstest\.c4r/d' \
     src/c4bb/fs/c4ix.vfs.txt > $T/c4ix.vfs.in
 C4IX_WORD=64 python3 -I src/c4bb/tests/vfs-games.py $T/c4ix.vfs.in "$OUT/c4ix.vfs.txt" \
     $(for p in $PORTS; do if ls "$OUT"/c4ix-$(basename $p)*.c4r > /dev/null 2>&1; then echo $p; fi; done)

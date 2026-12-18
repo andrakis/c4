@@ -2,11 +2,15 @@
 // directory's files over HTTP/1.0, GET and HEAD.
 //
 //   httpd [-p PORT] [-q] [-d] [-n COUNT] [DIR]
-//                                 DIR (/ if not given) on PORT (80);
+//                                 DIR (/var/www if not given) on PORT (80);
 //                                 -q: no line per request on stdout;
 //                                 -d: in the background (a copy of it
 //                                 started, and this one done);
 //                                 -n: COUNT answers, then done
+//
+// Started by root, as port 80 wants, it is nobody (65534) once it has the
+// port: what it serves is what anyone on the machine may read, whatever DIR
+// is and whatever a request makes of it. Never a file of root's alone.
 //
 // One task, its connections at once: upoll waits for whichever has
 // something -- a connection to take, a request's bytes, room to send --
@@ -391,6 +395,17 @@ static void sendsome(int k) {
     if (c_oo[k] >= c_on[k] && c_eof[k]) answered(k);
 }
 
+// root no more: nobody, with no group but nogroup
+int __c4ix_sys(int num, int a, int b, int c);      // libc4ix: any call
+static int drop() {
+    int id[3], g[1];
+    if (ugeteuid()) return 1;
+    g[0] = 65534;
+    id[0] = 65534; id[1] = 65534; id[2] = 65534;
+    return __c4ix_sys(SYS_CRED, CR_SETGROUPS, (int)g, 1) == 0 && __c4ix_sys(SYS_CRED, CR_SETRESGID, (int)id, 0) == 0 &&
+           __c4ix_sys(SYS_CRED, CR_SETRESUID, (int)id, 0) == 0 && ugeteuid() == 65534;
+}
+
 static void usage() {
     ufprintf(STDERR, "usage: httpd [-p PORT] [-q] [-d] [-n COUNT] [DIR]\n");
     uexit(2);
@@ -400,7 +415,7 @@ int main(int argc, char **argv) {
     int p[NPOLL * 3], who[NPOLL];
     char *cargv[12];
     int port, k, n, i, st[4], now, ev, bg, limit, busy;
-    port = 80; root = "/"; quiet = 0; bg = 0; limit = 0;
+    port = 80; root = "/var/www"; quiet = 0; bg = 0; limit = 0;
     // the arguments, and the same but -d for the copy -d starts
     cargv[0] = "httpd";
     n = 1;
@@ -431,6 +446,7 @@ int main(int argc, char **argv) {
     if ((lfd = usocket(SOCK_TCP)) < 0) { ufprintf(STDERR, "httpd: no socket (no network in this kernel?)\n"); return 1; }
     if (ubind(lfd, port) < 0) { ufprintf(STDERR, "httpd: port %d is taken\n", port); return 1; }
     if (ulisten(lfd, 32) < 0) { ufprintf(STDERR, "httpd: cannot listen on %d\n", port); return 1; }
+    if (!drop()) { ufprintf(STDERR, "httpd: cannot stop being root\n"); return 1; }
     ufprintf(STDERR, "httpd: serving %s on TCP port %d\n", root, port);
     k = 0;
     while (k < NC) { c_st[k] = C_FREE; ++k; }

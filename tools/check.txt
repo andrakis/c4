@@ -1,0 +1,206 @@
+# tools/check.txt -- every test there is, and when it runs (make check,
+# make check-full; tools/suite.mjs --check, which refuses a test-* of the
+# Makefile's that is not here, and one here that the Makefile has not).
+#
+#   TEST  TIER  [needs=A,B] [with=X,Y] [of=TEST]  [what to know, or why]
+#
+# TIER: quick  both commands run it: minutes in all, the compilers, the
+#              kernel and its boundary, the engines
+#       full   make check-full alone
+#       in     run by another (of=), as part of it
+#       hand   by neither, for the reason given
+# needs: what this machine must have (suite.mjs NEEDS says how it looks):
+#       kvm e2fsprogs grub iso openssl ssh net python m32 games
+# with: what it uses that another does too -- fixed ports, a scratch
+#       folder -- so that the two are never run at once
+#
+#   skip TEST /REGEX/ REASON    a line of TEST's log that says it skipped
+#       something, and may: with any other, the test has failed
+#   known TEST /REGEX/ REASON   a line of TEST's log that says something
+#       failed, and has for long. TEST passes only if every such line is
+#       known, and the verdict says it had them. Not for what fails now
+#       and then: that is run again, or mended
+
+test-check           quick  what `make check` itself says
+
+# ---- the compilers, the linkers and the VMs ----
+test                 full
+test-alt             full   c4m -a, the same benchmark
+test-c4              full   the kernel under plain c4
+test-c4-alt          full
+test-massive         hand   hours: innerbench at TEST_MASSIVE_NUM kernels, for a change to memory or scheduling
+test-massive-alt     hand   as test-massive
+test-massive-c4      hand   as test-massive, under plain c4: longer still
+test-massive-c4-alt  hand   as test-massive-c4
+test-c4l             quick
+test-c4m-mem         quick
+test-mpg             full
+test-c4mp            quick
+test-cpp             quick
+test-link            quick
+test-respfile        quick
+test-c4rstrip        quick
+test-c4cc-for        quick
+test-fuse            quick
+test-dosload         quick
+test-oisc4           quick
+test-oisc4-nested    hand   broken: oisc4-lc.c4r has MCPY, which plain c4 has not (c4l refuses it); to mend
+test-c4lc            quick
+test-c4lc-land       quick  && and || give an operand's value, not 1
+test-c4lc-opassign   in     of=test-c4lc
+test-c4fc            full
+test-c4sc            quick
+test-c4sc-run        in     of=test-c4sc
+test-c4sc-lex        full
+test-c4sc-front      full
+test-c4sc-self       full
+test-c4sc-back       full
+test-c4sc-image      full
+test-c4sc-chain      full
+test-c4sc-board      full
+test-c4sc32          full   with=c4sc32
+test-c4sp            quick
+test-c4sp-opt        quick
+test-c4sp-deep       full
+test-c4th            quick
+test-c4th-bb         full
+test-c4th-os         full
+test-c4fp            full   needs=python,m32
+test-c4cxx           full
+known test-c4cxx /^C4CXX FAILED src\/tests\/c4lc_edgaps\.c: |^C4LC REJECTS OUTPUT src\/tests\/c4lc_vwide_[ab]\.c: / c4lc's tests of 2026-12-17 (E1, wide constants): c4cxx and c4lc on c4cxx's output do not take them yet
+test-c4cxx-blood     hand   Blood's sources are never in a public tree (docs/c4cxx-plan.md 6)
+test-c4cxx-blood-c4lc hand  as test-c4cxx-blood
+test-srcmap          full
+test-task-mem        full
+test-pkgs-build      full   with=pkg
+
+# ---- C4KE and C4DOS ----
+test-b4ke            full
+test-c4ke-ramfs      full
+test-raycast         full
+test-ladder          full
+test-c4tui           full
+test-c4dos           full   with=c4dos
+test-c4dos-heap      full
+test-c4dos-c4fc      full
+test-c4dos-c4ix32    full   the longest there is
+test-c4dos-build32   full
+test-c4dos-ladder32  full
+test-grin            full
+
+# ---- C4IX on c4m ----
+test-c4ix            quick
+test-c4ix-sh         in     of=test-c4ix
+test-c4ix-fmt        quick
+test-c4ix-c4ke       full
+test-c4ix-c4ke-nested full
+test-c4ix-c4         full   C4IX under plain c4
+test-c4ix-rebuild    full
+test-c4ix-smp        full
+test-libc-bare       quick  needs=m32
+
+# ---- the breadboard and libjs ----
+test-c4bb            full
+test-c4bb-baseops    full
+test-c4bb-climb      full   with=climb
+test-c4bb-install    in     of=test-c4bb-climb
+test-c4bb-rungs      full
+test-c4bb-firmware   full   with=climb
+test-c4bb-storage    full
+test-c4bb-web        hand   a browser on CDP_URL (docs/c4bb-design.md)
+test-libjs           full   needs=e2fsprogs
+known test-libjs /^test-desktop: (Defaults brings the Modern|a program on the whole display|Settings > Look > Windows 3\.1|Power Off ends|the look, the size|in the Windows 3\.1 look|and the sound card at 25%|in Verdana, Large|and Text Editor in Courier|the groups come first|40 in a group|a row in a group|and at 640x480, in 3 columns|and Power Off ends it again|no task was found off its queue).* FAILED$/ since before 2026-12: the desktop's later sessions do not find what they click
+known test-libjs /^test-lazy-root: the desktop is up in [68] MB.* FAILED$/ the system has outgrown 6 and 8 MB
+known test-libjs /^test-persist: (a game saved: doomsav0|\.\.\. reading the save|Doom under C4DOS saves|\.\.\. and in B:|DIR B: lists|FAILED$)/ Doom keeps its saves in .savegame since its port moved; under C4DOS it keeps none
+known test-libjs /^FAIL  C4IX takes the lease \(at boot, or when it comes\)/ test-wsnet --c4ix: 100 of the 101 logs on helios have it (2026-12-18); C4IX's session ends before the relay's lease is in
+known test-libjs /^test-libjs: FAILURES$/ the sum of the above
+skip test-libjs /test-or1k: no sysroot/ Linux on OpenRISC needs its sysroot, from another repository (jorconsole): OR1K_SYSROOT=it to run it
+test-libjs-ladder    full
+test-libjs-web       hand   a browser on CDP_URL, and a server
+test-quick           hand   what `git diff` touches, for the edits before a merge
+test-lazy-root       in     of=test-libjs
+test-persist         full
+known test-persist /^test-persist: (a game saved: doomsav0|\.\.\. reading the save|Doom under C4DOS saves|\.\.\. and in B:|DIR B: lists|FAILED$)/ Doom keeps its saves in .savegame since its port moved; under C4DOS it keeps none
+
+# ---- c4pc's engine, on this machine ----
+test-par-posted      quick
+test-c4pc-fuzz       quick  needs=iso  its discs are made by one
+test-vt              quick
+test-c4ix-bound32    quick
+test-c4ix-bound      in     of=test-c4pc
+test-c4pc            full   needs=kvm,e2fsprogs,openssl,python with=c4pc,ports
+test-c4pc64          in     of=test-c4pc
+test-c4ix-dropped    in     of=test-c4pc
+test-c4ix-fd         in     of=test-c4pc
+test-c4ix-fifo       in     of=test-c4pc
+test-c4ix-forkrun    in     of=test-c4pc
+test-c4ix-kdeath     in     of=test-c4pc
+test-c4ix-links      in     of=test-c4pc
+test-c4ix-locks      in     of=test-c4pc
+test-c4ix-modes      in     of=test-c4pc
+test-c4ix-mv         in     of=test-c4pc
+test-c4ix-perm       in     of=test-c4pc
+test-c4ix-priv       in     of=test-c4pc
+test-c4ix-procpid    in     of=test-c4pc
+test-c4ix-tail       in     of=test-c4pc
+test-c4ix-times      in     of=test-c4pc
+test-c4ix-users      in     of=test-c4pc
+test-c4ix-diskload   full   needs=e2fsprogs
+test-c4ix-libc64     full   libc's own tests, at 64 bits
+test-tls             in     of=test-c4pc
+test-tls-internet    hand   fetches from real servers on the Internet
+test-dropbear        full   needs=ssh with=dropbear
+test-ssh             full   needs=ssh,net,openssl with=ports,dropbear
+test-sshd            full   needs=ssh,net with=ports,dropbear
+test-c4exporter      full   needs=net,python with=ports
+test-pi              hand   the cross compiler for the Pi (docs/c4ix-pi.md)
+
+# ---- c4pc and its hypervisor in QEMU ----
+test-c4pc-flush      full   needs=kvm,e2fsprogs,python with=ports
+test-c4pc-net        full   needs=kvm,python with=ports
+test-c4pc-hostnet    full   needs=net with=ports
+test-c4pc-bridge     full   needs=kvm,python with=ports
+test-c4pc-outside    full   needs=kvm,python,net with=ports
+test-c4pc-ftp        full   needs=kvm,python,net with=ports
+test-c4pc-ssh        full   needs=kvm,python,ssh with=ports
+test-c4pc-ssh6       full   needs=kvm,python,ssh with=ports
+test-c4pc-sftp       full   needs=kvm,python,ssh with=ports
+test-c4pc-place      full   needs=kvm,python with=ports
+test-c4pc-view       full   needs=kvm,python with=ports
+test-c4pc-nicload    full   needs=kvm,python,m32 with=ports
+test-c4pc-install    full   needs=kvm,e2fsprogs,python,grub with=ports
+test-c4pc-instbr     full   needs=kvm,e2fsprogs,python,grub with=ports
+
+# ---- packages ----
+test-pkg             full   needs=kvm,e2fsprogs,openssl,python with=pkg
+test-pkg-keep        full   needs=e2fsprogs,openssl,python with=pkg
+test-pkg-net         full   needs=net,openssl,python with=pkg,ports
+test-pkg-boot        full   needs=kvm,e2fsprogs,openssl,python,grub with=pkg,ports
+test-pkg-kernel      full   needs=kvm,e2fsprogs,openssl,python,grub with=pkg,ports
+
+# ---- the games and the ports ----
+test-wolf3d          full   needs=games
+test-doom            full   needs=games
+test-tyrian          full   needs=games
+test-rott            full   needs=games
+test-quake           full   needs=games
+test-quake-zip       hand   needs=games builds the images twice over, which every other test shares
+test-duke3d          full   needs=games
+test-sw              full   needs=games
+test-blood           full   needs=games
+test-frotz           full   needs=games
+test-advent          full   needs=games
+test-puzzles         full   needs=games
+test-ace             full   needs=games
+test-sbk             full   needs=games with=sbk
+test-sbk-ref         full   needs=games with=sbk  the demo against the game's own C++ (its scratch is test-sbk's)
+test-pdcurses        full   needs=games
+test-ncurses         full   needs=games
+test-pcre2           full   needs=games
+test-btop            full   needs=games
+test-bsdgames        full   needs=games
+test-neatvi          full   needs=games
+test-nano            full   needs=games
+test-vim             full   needs=games
+test-glib            full   needs=games
+test-mc              full   needs=games

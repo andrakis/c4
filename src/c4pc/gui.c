@@ -53,6 +53,7 @@ static const struct { int face, k100; } FONTMAP[9] = {
 };
 
 typedef struct { int w, h; u32 *px; u8 *alpha; } image;
+enum { IMAGES_MAX = 64 << 20, IMAGES_N = 65536 };   /* a screen's pictures: bytes, and how many */
 
 /* A screen: everything one program set the display to -- its rings, its
  * canvas, its pictures, its pointer, its size -- from w to scr_end, which
@@ -74,7 +75,7 @@ struct gui {
   u32 *back, *front; int cw, ch;
   int present_mode;
   int cx0, cy0, cx1, cy1;              /* the clip, inside the canvas */
-  imap *images;
+  imap *images; u32 ibytes;            /* the pictures, and the bytes they hold */
   int cursor;
   int bx0, by0, bx1, by1;              /* the back drawn on since the last present */
   int fx0, fy0, fx1, fy1;              /* the front changed since the platform last looked */
@@ -143,6 +144,9 @@ static void present(gui *g) {
   if (g->bx1 <= g->bx0 || g->by1 <= g->by0) return;
   int x0 = g->bx0 < 0 ? 0 : g->bx0, y0 = g->by0 < 0 ? 0 : g->by0;
   int x1 = g->bx1 > g->cw ? g->cw : g->bx1, y1 = g->by1 > g->ch ? g->ch : g->by1;
+  /* all of it off the canvas, to the right or below: nothing to copy (a
+   * run of fewer than no bytes was, until 2026-12-18) */
+  if (x1 <= x0 || y1 <= y0) { no_dirty(g); return; }
   for (int y = y0; y < y1; y++) memcpy(g->front + (size_t)y * g->cw + x0, g->back + (size_t)y * g->cw + x0, (size_t)(x1 - x0) * 4);
   { if (x0 < g->fx0) g->fx0 = x0; }
   { if (y0 < g->fy0) g->fy0 = y0; }
@@ -205,8 +209,14 @@ static double dsqrt(double v) {
  * distance from the centre */
 static void circle(gui *g, int cx, int cy, int r, u32 rgb, int filled) {
   if (r < 0) r = 0;
+  if (r > 16384) r = 16384;
   int x0 = cx - r - 2, y0 = cy - r - 2, x1 = cx + r + 2, y1 = cy + r + 2;
   dirty(g, x0, y0, x1, y1);
+  /* the canvas's part of it alone looked at */
+  if (x0 < g->cx0) x0 = g->cx0;
+  if (y0 < g->cy0) y0 = g->cy0;
+  if (x1 > g->cx1) x1 = g->cx1;
+  if (y1 > g->cy1) y1 = g->cy1;
   for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) {
     double ddx = x + 0.5 - cx, ddy = y + 0.5 - cy, d = dsqrt(ddx * ddx + ddy * ddy);
     double e = d - r, c = filled ? 0.5 - e : 1.0 - (e < 0 ? -e : e);
@@ -238,6 +248,7 @@ static void text(gui *g, int x, int y, u32 rgb, int size16, int font, int adv, c
   if (font < 0 || font > 8) font = font ? 1 : 0;
   int face = FONTMAP[font].face;
   if (size16 < 64) size16 = 64;                 /* Math.max(4, size) * k */
+  if (size16 > 1 << 16) size16 = 1 << 16;       /* a glyph past 512 pixels is not drawn (font.c) */
   size16 = size16 * FONTMAP[font].k100 / 100;
   int base = y + font_top(face, size16);
   i32 pen = x * 64;
@@ -283,16 +294,20 @@ static i32 mb_drain(gui *g) {
   u32 at0 = g->th_at, cap = g->th_cap;
   i32 head = rdw(g, at0 + 1), tail = rdw(g, at0 + 2);
   u32 n = 0;
+  /* more than the ring holds: the same words would come round again, and
+   * what they are copied to would grow until its size wrapped */
   while (tail != head) {
+    if ((u32)head - (u32)tail > cap) return -1;         /* (looked at each turn: a frame can step past the head) */
     i32 at = (i32)((u32)tail % cap);
     if (rdw(g, at0 + 3 + at) == -1) {
       tail += (i32)cap - at;
       if (tail == head) break;
+      if ((u32)head - (u32)tail > cap) return -1;
       at = 0;
     }
     u32 f = at0 + 3 + at;
     i32 len = rdw(g, f);
-    if (len < HDR || at + len > (i32)cap) return -1;
+    if (len < HDR || len > (i32)cap - at) return -1;      /* (at + len can wrap) */
     u32 need = n + (u32)len - 1;
     if (need > g->fcap) { g->fcap = need * 2 + 1024; i32 *nf = xmalloc(g->fcap * 4); if (n) memcpy(nf, g->frames, n * 4); xfree(g->frames); g->frames = nf; }
     g->frames[n] = len - 1;                    /* [len, type, payload...]: the seq is dropped */
@@ -369,7 +384,8 @@ static void blit8(gui *g, const i32 *p) {
 /* FBFLIP: w x h pixels from guest memory (rows, or columns), scaled to the
  * whole canvas, then presented */
 static void flip(gui *g, int w, int h) {
-  if (!w || !h || !g->fb_base) return;
+  /* no bigger than a display can be, as blit8's: w x h x 4 is a size then */
+  if (w <= 0 || h <= 0 || w > 4096 || h > 4096 || !g->fb_base) return;
   int mode = g->fb_mode, lines = mode ? w : h, run = mode ? h : w;
   i32 pitch = g->fb_pitch ? g->fb_pitch : run * WB;
   if ((g->fb_base & (WB - 1)) || (pitch & (WB - 1))) return;
@@ -428,7 +444,10 @@ static void image_def(gui *g, const i32 *p, int len) {
   i32 id = p[0], w = p[1], h = p[2];
   if (w <= 0 || h <= 0 || (i64)w * h > len - 5) return;
   image *im = imap_get(g->images, (u32)id);
-  if (im) { xfree(im->px); xfree(im->alpha); xfree(im); }
+  if (im) { g->ibytes -= (u32)im->w * (u32)im->h * 5; imap_del(g->images, (u32)id); xfree(im->px); xfree(im->alpha); xfree(im); }
+  /* a program may not fill its host's memory with pictures */
+  if ((u32)w * (u32)h * 5 > IMAGES_MAX - g->ibytes || imap_count(g->images) >= IMAGES_N) return;
+  g->ibytes += (u32)w * (u32)h * 5;
   im = xmalloc(sizeof *im);
   im->w = w; im->h = h;
   im->px = xmalloc((size_t)w * h * 4);
@@ -585,7 +604,15 @@ static void screen_to(gui *g, int n) {
   u8 *keep = xmalloc(SCR_LEN);
   memcpy(keep, (u8 *)g + SCR_AT, SCR_LEN);
   g->saved[g->screen] = keep;
-  if (g->saved[n]) { memcpy((u8 *)g + SCR_AT, g->saved[n], SCR_LEN); xfree(g->saved[n]); g->saved[n] = 0; }
+  if (g->saved[n]) {
+    memcpy((u8 *)g + SCR_AT, g->saved[n], SCR_LEN); xfree(g->saved[n]); g->saved[n] = 0;
+    /* its ring still its program's, where it was: a program that gave the
+     * display way and freed its ring meanwhile, the frames someone else's
+     * now, has it dropped -- the kernel's detach (mmu.c) is of the screen
+     * shown alone (gui-device.js screenTo; 2026-12-18, the review) */
+    if (g->mb && g->ring_space &&
+        mmu_dma_space(g->m, g->ring_space, (u32)g->ring_base, g->ring_len & ~(2 * WB - 1), 1) != (i64)g->tg_at << WSH) { g->ring_base = 0; g->mb = 0; }
+  }
   else {
     memset((u8 *)g + SCR_AT, 0, SCR_LEN);
     g->w = w; g->h = h;

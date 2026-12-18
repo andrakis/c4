@@ -1194,16 +1194,26 @@ int main(int argc, char **argv) {
     hdr = (char *)malloc(BLOCK);
     chunk = (char *)malloc(CHUNK);
     // the drive's registers: under the MMU only for a task that asks
-    if (!uroot("persist", "save the changes")) return 1;
-    if (__c4_info() & C4I_MMU) uioperm(UIOPERM_DEV);
     me = argv[0];
     i = 0;
     while (argv[0][i]) { if (argv[0][i] == '/') me = argv[0] + i + 1; ++i; }
+    // sync is Unix's too, anyone's: every disk's changes written and flushed
+    // (SYS_SYNC, vfs_sync), drive 1 or none, and then root's save of the
+    // changes there. Until 2026-12-18 a machine with no drive 1 -- an
+    // installed one, a hypervisor's guest -- was told "no drive to keep things
+    // on", and its disks were not asked at all
+    if (ustarts(me, "sync") || (argc > 1 && same(argv[1], "save"))) {
+        __c4_opcode(0, 0, 0, 252);
+        if (ustarts(me, "sync") && ugeteuid()) return 0;
+    }
+    if (!uroot("persist", "save the changes")) return 1;
+    if (__c4_info() & C4I_MMU) uioperm(UIOPERM_DEV);
     if (argc > 1 && same(argv[1], "boot")) return boot(argc, argv);
     // (needs no drive 1: the page takes it)
     if (ustarts(me, "download")) return download(argc, argv, 1);
     if (argc > 1 && same(argv[1], "download")) return download(argc, argv, 2);
 
+    if (ustarts(me, "sync") && !have_drive()) return 0;
     // the daemon is started on every desktop boot: where there is no
     // drive it simply has nothing to do
     if (!have_drive() || !load_base()) {

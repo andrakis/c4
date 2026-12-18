@@ -33,6 +33,17 @@ fail=0
 
 ok ()   { echo "test-libjs: $1 OK"; }
 bad ()  { echo "test-libjs: $1 FAILED"; fail=1; }
+# a test of its own; one that fails without saying what says so here, so that
+# whoever reads the lines (tools/suite.mjs's known failures) misses none
+mjs () {
+    local out st
+    # (tee -a: a part's output is a file, which /dev/fd/3 opened again
+    # without it was cut back to nothing, and all the part had said before
+    # with it -- every test-desktop line, 2026-12-18)
+    { out=$(node "$@" | tee -a /dev/fd/3; exit ${PIPESTATUS[0]}); st=$?; } 3>&1
+    [ $st = 0 ] || grep -qE 'FAIL' <<< "$out" || echo "test-libjs: $1 ended with status $st FAILED"
+    return $st
+}
 
 # The lines of /proc/uptime's format, each with its second number ten
 # times its first (to the hundredth both are cut to): Linux's two
@@ -100,85 +111,85 @@ fi
 
 # ---- pure units ---------------------------------------------------------
 part_units () {
-node libjs/tests/test-printf.mjs || fail=1
-node libjs/tests/test-c4r.mjs    || fail=1
-node libjs/tests/test-opdoc.mjs  || fail=1
-node libjs/tests/test-heap.mjs   || fail=1
-node libjs/tests/test-sheap.mjs  || fail=1
-node libjs/tests/test-sswap.mjs  || fail=1   # the swap pages on threads (sswap.js)
-node libjs/tests/test-gui.mjs    || fail=1
-node libjs/tests/test-snd.mjs    || fail=1   # the sound card: a sample in one write (PCM_START), whoever else is playing; the OPL3 mode a program leaves on
-node libjs/tests/test-net.mjs    || fail=1   # the network card (net.js): three on a hub of BroadcastChannels, its registers, the MAC filter, drops
-node libjs/tests/test-wsnet.mjs --c4ix || fail=1   # ... on a relay of its own (jor1k's network): leases by DHCP, the route, the switch, a reconnect; C4IX pings its gateway
-node libjs/tests/test-shared.mjs || fail=1
-node libjs/tests/test-rom.mjs    || fail=1
-node libjs/tests/test-unpack.mjs || fail=1   # a file made from its package when opened: pak0.pak from quake106.zip (QUAKE_AS_ZIP=1)
-node libjs/tests/test-kept.mjs   || fail=1   # the Uploads' folders, and Saved Files' lists and tars
-node libjs/tests/test-paste.mjs  || fail=1   # a paste typed a line at a time into C4DOS and C4KE; the terminal's cursor
-node libjs/tests/test-pcdisk.mjs || fail=1   # the hypervisor's PC disk (pcdisk.js): sparse chunks, zeros given back, the quota, its server
-node libjs/tests/test-nat.mjs    || fail=1   # the hypervisor's router (nat.js): ARP, pings, NAT out and back, DNS, forwards; the networks (hvnet.js)
-node libjs/tests/test-or1k.mjs   || fail=1   # Linux on OpenRISC 1000 (jor1k, libjs/or1k) under node: boots, shell, framebuffer, files, pause; skipped with no sysroot
+mjs libjs/tests/test-printf.mjs || fail=1
+mjs libjs/tests/test-c4r.mjs    || fail=1
+mjs libjs/tests/test-opdoc.mjs  || fail=1
+mjs libjs/tests/test-heap.mjs   || fail=1
+mjs libjs/tests/test-sheap.mjs  || fail=1
+mjs libjs/tests/test-sswap.mjs  || fail=1   # the swap pages on threads (sswap.js)
+mjs libjs/tests/test-gui.mjs    || fail=1
+mjs libjs/tests/test-snd.mjs    || fail=1   # the sound card: a sample in one write (PCM_START), whoever else is playing; the OPL3 mode a program leaves on
+mjs libjs/tests/test-net.mjs    || fail=1   # the network card (net.js): three on a hub of BroadcastChannels, its registers, the MAC filter, drops
+mjs libjs/tests/test-wsnet.mjs --c4ix || fail=1   # ... on a relay of its own (jor1k's network): leases by DHCP, the route, the switch, a reconnect; C4IX pings its gateway
+mjs libjs/tests/test-shared.mjs || fail=1
+mjs libjs/tests/test-rom.mjs    || fail=1
+mjs libjs/tests/test-unpack.mjs || fail=1   # a file made from its package when opened: pak0.pak from quake106.zip (QUAKE_AS_ZIP=1)
+mjs libjs/tests/test-kept.mjs   || fail=1   # the Uploads' folders, and Saved Files' lists and tars
+mjs libjs/tests/test-paste.mjs  || fail=1   # a paste typed a line at a time into C4DOS and C4KE; the terminal's cursor
+mjs libjs/tests/test-pcdisk.mjs || fail=1   # the hypervisor's PC disk (pcdisk.js): sparse chunks, zeros given back, the quota, its server
+mjs libjs/tests/test-nat.mjs    || fail=1   # the hypervisor's router (nat.js): ARP, pings, NAT out and back, DNS, forwards; the networks (hvnet.js)
+mjs libjs/tests/test-or1k.mjs   || fail=1   # Linux on OpenRISC 1000 (jor1k, libjs/or1k) under node: boots, shell, framebuffer, files, pause; skipped with no sysroot
 }
 
 # ---- the hypervisor (hv.js): C4IX as VM 0 under cli.js --hv, two guests on
 # threads, a disk kept across a restart, pings, names in use, the networks, the cap;
 # Machines' Create VM on VM 0's desktop -----------------------------------------------
 part_hv () {
-node libjs/tests/test-hv.mjs "$IMAGES" || fail=1
-IMAGES="$IMAGES" node libjs/tests/test-desktop-hv.mjs || fail=1  # Machines' Create VM on VM 0's desktop: its form, a machine made, its name refused again
+mjs libjs/tests/test-hv.mjs "$IMAGES" || fail=1
+IMAGES="$IMAGES" mjs libjs/tests/test-desktop-hv.mjs || fail=1  # Machines' Create VM on VM 0's desktop: its form, a machine made, its name refused again
 }
 
 # ---- machines booted and driven ------------------------------------------
 part_desktop () {
-node libjs/tests/test-desktop.mjs || fail=1
-node libjs/tests/test-boot-desktop.mjs || fail=1
-node libjs/tests/test-desktop-quake.mjs || fail=1  # Quake in a desktop window, with no display of its own
-node libjs/tests/test-desktop-doom.mjs || fail=1  # Doom in a desktop window, 32 MB, MMU, 4 CPUs: its lent canvas read a page at a time
+mjs libjs/tests/test-desktop.mjs || fail=1
+mjs libjs/tests/test-boot-desktop.mjs || fail=1
+mjs libjs/tests/test-desktop-quake.mjs || fail=1  # Quake in a desktop window, with no display of its own
+mjs libjs/tests/test-desktop-doom.mjs || fail=1  # Doom in a desktop window, 32 MB, MMU, 4 CPUs: its lent canvas read a page at a time
 }
 part_c4dos () {
-node libjs/tests/test-c4dos-heap.mjs || fail=1   # C4DOS HEAP.SYS: Doom five times at A>
-node libjs/tests/test-persist.mjs || fail=1      # saves kept in a store per system: Doom bare and under C4DOS
+mjs libjs/tests/test-c4dos-heap.mjs || fail=1   # C4DOS HEAP.SYS: Doom five times at A>
+mjs libjs/tests/test-persist.mjs || fail=1      # saves kept in a store per system: Doom bare and under C4DOS
 }
 part_grin () {
-node libjs/tests/test-grin.mjs || fail=1         # grin, C4DOS's graphical shell, on the page's DOS disk
+mjs libjs/tests/test-grin.mjs || fail=1         # grin, C4DOS's graphical shell, on the page's DOS disk
 }
 part_ladder () {
-node libjs/tests/test-c4dos-ladder.mjs || fail=1 # the Build Ladder: C4DOS -> C4KE -> C4IX (skips without its disk)
+mjs libjs/tests/test-c4dos-ladder.mjs || fail=1 # the Build Ladder: C4DOS -> C4KE -> C4IX (skips without its disk)
 }
 part_c4ix () {
-node libjs/tests/test-c4ix-zombie.mjs || fail=1
-node libjs/tests/test-lazy-src.mjs || fail=1     # the games' sources: lazy in /usr/games, fetched once, then from the cache
-node libjs/tests/test-lazy-root.mjs || fail=1    # C4IX's root archive read from drive 1, cached, dropped when short
-node libjs/tests/test-c4ix-cpu.mjs || fail=1
-node libjs/tests/test-c4ix-sigh.mjs || fail=1
-node libjs/tests/test-c4ix-noecho.mjs || fail=1   # a password typed at passwd and cryptpw is not shown
-node libjs/tests/test-c4ix-mmu.mjs || fail=1   # the MMU: a wild write is killed, the kernel and others carry on
-node libjs/tests/test-c4ix-guard.mjs || fail=1   # the boot stack's guard: a program run off the end of the heap
-node libjs/tests/test-c4ix-spawn.mjs || fail=1   # the shell says why a program did not start: not there, no memory, will not load
-node libjs/tests/test-c4ix-free.mjs || fail=1    # free: the heap's use and biggest block, in pieces or not, files not saved
+mjs libjs/tests/test-c4ix-zombie.mjs || fail=1
+mjs libjs/tests/test-lazy-src.mjs || fail=1     # the games' sources: lazy in /usr/games, fetched once, then from the cache
+mjs libjs/tests/test-lazy-root.mjs || fail=1    # C4IX's root archive read from drive 1, cached, dropped when short
+mjs libjs/tests/test-c4ix-cpu.mjs || fail=1
+mjs libjs/tests/test-c4ix-sigh.mjs || fail=1
+mjs libjs/tests/test-c4ix-noecho.mjs || fail=1   # a password typed at passwd and cryptpw is not shown
+mjs libjs/tests/test-c4ix-mmu.mjs || fail=1   # the MMU: a wild write is killed, the kernel and others carry on
+mjs libjs/tests/test-c4ix-guard.mjs || fail=1   # the boot stack's guard: a program run off the end of the heap
+mjs libjs/tests/test-c4ix-spawn.mjs || fail=1   # the shell says why a program did not start: not there, no memory, will not load
+mjs libjs/tests/test-c4ix-free.mjs || fail=1    # free: the heap's use and biggest block, in pieces or not, files not saved
 }
 part_c4m () {
-node libjs/tests/test-c4ix-c4m.mjs || fail=1
-node libjs/tests/test-c4ix-innerbench.mjs || fail=1   # innerbench: its benchmarks in /bin/c4m, not the disk's C4DOS c4m.c4r
+mjs libjs/tests/test-c4ix-c4m.mjs || fail=1
+mjs libjs/tests/test-c4ix-innerbench.mjs || fail=1   # innerbench: its benchmarks in /bin/c4m, not the disk's C4DOS c4m.c4r
 }
 part_swap () {
-node libjs/tests/test-c4ix-swap.mjs || fail=1   # swap: more memory than there is, out to the host and back
-CPUS=2 node libjs/tests/test-c4ix-swap.mjs || fail=1   # ... with pages going from a task another CPU runs (IPI shootdown)
-CPUS=2 IPI_AT_TRAP=1 node libjs/tests/test-c4ix-swap.mjs || fail=1   # ... each IPI landing as a trap enters its handler
-CPUS=2 PARALLEL=1 node libjs/tests/test-c4ix-swap.mjs || fail=1   # ... on threads, the pages shared (sswap.js)
-node libjs/tests/test-c4ix-lazyrace.mjs || fail=1   # a program's free and another's malloc at once, no kernel lock
-PARALLEL=1 node libjs/tests/test-c4ix-lazyrace.mjs || fail=1   # ... on threads
-node libjs/tests/test-c4ix-loadctl.mjs || fail=1   # more programs than memory, on threads: load control, and memory in one piece after
-PARALLEL=0 node libjs/tests/test-c4ix-loadctl.mjs || fail=1   # ... on simulated CPUs
-node libjs/tests/test-c4ix-softpin.mjs || fail=1   # what draws goes to CPU 0, unless it was pinned; its children go anywhere
-node libjs/tests/test-c4ix-movable.mjs || fail=1   # images, stacks and small blocks move while they run, on threads
-PARALLEL=0 node libjs/tests/test-c4ix-movable.mjs || fail=1   # ... on simulated CPUs
-node libjs/tests/test-c4ix-pipewake.mjs || fail=1   # a reader woken by a writer on another CPU, on threads
-PARALLEL=0 node libjs/tests/test-c4ix-pipewake.mjs || fail=1   # ... on simulated CPUs
-node libjs/tests/test-c4ix-tidy.mjs || fail=1   # the kernel's own memory given back and moved once tasks have gone, on threads
-PARALLEL=0 node libjs/tests/test-c4ix-tidy.mjs || fail=1   # ... on simulated CPUs
-MMU=0 node libjs/tests/test-c4ix-tidy.mjs || fail=1   # ... and without the MMU
-node libjs/tests/test-c4ix-par.mjs || fail=1    # two CPUs on threads: cc links with libc4ix, and the program runs on each
+mjs libjs/tests/test-c4ix-swap.mjs || fail=1   # swap: more memory than there is, out to the host and back
+CPUS=2 mjs libjs/tests/test-c4ix-swap.mjs || fail=1   # ... with pages going from a task another CPU runs (IPI shootdown)
+CPUS=2 IPI_AT_TRAP=1 mjs libjs/tests/test-c4ix-swap.mjs || fail=1   # ... each IPI landing as a trap enters its handler
+CPUS=2 PARALLEL=1 mjs libjs/tests/test-c4ix-swap.mjs || fail=1   # ... on threads, the pages shared (sswap.js)
+mjs libjs/tests/test-c4ix-lazyrace.mjs || fail=1   # a program's free and another's malloc at once, no kernel lock
+PARALLEL=1 mjs libjs/tests/test-c4ix-lazyrace.mjs || fail=1   # ... on threads
+mjs libjs/tests/test-c4ix-loadctl.mjs || fail=1   # more programs than memory, on threads: load control, and memory in one piece after
+PARALLEL=0 mjs libjs/tests/test-c4ix-loadctl.mjs || fail=1   # ... on simulated CPUs
+mjs libjs/tests/test-c4ix-softpin.mjs || fail=1   # what draws goes to CPU 0, unless it was pinned; its children go anywhere
+mjs libjs/tests/test-c4ix-movable.mjs || fail=1   # images, stacks and small blocks move while they run, on threads
+PARALLEL=0 mjs libjs/tests/test-c4ix-movable.mjs || fail=1   # ... on simulated CPUs
+mjs libjs/tests/test-c4ix-pipewake.mjs || fail=1   # a reader woken by a writer on another CPU, on threads
+PARALLEL=0 mjs libjs/tests/test-c4ix-pipewake.mjs || fail=1   # ... on simulated CPUs
+mjs libjs/tests/test-c4ix-tidy.mjs || fail=1   # the kernel's own memory given back and moved once tasks have gone, on threads
+PARALLEL=0 mjs libjs/tests/test-c4ix-tidy.mjs || fail=1   # ... on simulated CPUs
+MMU=0 mjs libjs/tests/test-c4ix-tidy.mjs || fail=1   # ... and without the MMU
+mjs libjs/tests/test-c4ix-par.mjs || fail=1    # two CPUs on threads: cc links with libc4ix, and the program runs on each
 }
 
 # ---- programs, byte for byte against native -----------------------------

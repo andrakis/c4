@@ -33,7 +33,9 @@ ok () { echo "  ok    $*"; }
 bad () { echo "  FAIL  $*"; fail=1; }
 mkdir -p $W
 # the boot disk, and wild.c beside it: a tree of links to the files
-if [ ! -f $W/disk/wild.c ]; then
+# made afresh each time: one kept had links into the tree it was made in, or
+# no link for a program since added, and the session did not start (2026-12-18)
+{
   rm -rf $W/disk
   cp -rs "$(realpath $DISK)" $W/disk
   node -e '
@@ -41,7 +43,7 @@ if [ ! -f $W/disk/wild.c ]; then
     const m = /files\.set\(.wild\.c., new TextEncoder\(\)\.encode\(`([\s\S]*?)`\)\);/.exec(s);
     if (!m) { console.error("no wild.c in test-c4ix-mmu.mjs"); process.exit(1); }
     process.stdout.write(new Function("return `" + m[1] + "`")());' > $W/disk/wild.c || exit 1
-fi
+}
 cp $KERN $W/c4ix32.c4r
 host () { timeout 900 $HOSTB -s --mmu --no-accel --no-osaccel -m 64 -c $CYC -d $W/disk $W/c4ix32.c4r < $1 > $2 2> $3; }
 

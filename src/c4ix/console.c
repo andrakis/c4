@@ -1264,6 +1264,9 @@ static void tty_free(struct tty *p) {
     struct vnode *s;
     if (p->busy) { p->dead = 1; return; }
     s = p->s;
+    s->mode = 384 | 4096;       // 0600, root's: nobody's terminal now
+    s->uid = 0;
+    s->gid = 0;
     if (s->data) free(s->data);
     s->data = 0;
     s->cap = 0;
@@ -1301,6 +1304,12 @@ int tty_openpt(struct task *t, int flags) {
     if (!(m = vfs_pipe())) { free((char *)p); sched_unlock(); return -1; }
     memset((char *)p, 0, sizeof(struct tty));
     m->type = VN_PTM;
+    // the slave is whoever's opened it, as Linux's devpts has it: 0620, its
+    // group tty (5, /etc/group's), which nobody is in. /dev/tty and what has
+    // it open already are other ways to it (sys.c)
+    s->mode = 400 | 4096;
+    s->uid = t ? CRED(t)->ruid : 0;
+    s->gid = 5;
     m->host = n;
     p->n = n;
     p->locked = 1;

@@ -143,7 +143,8 @@ the end; SYS_EVWAIT with pipes set wakes for a socket too.
 - (N3) `netstat` -- each socket (protocol, bytes queued each way, local and
   peer's address, TCP state) and TCP's counts (segments, timeouts, resets).
 - `httpd [-p PORT] [-q] [-d] [-n COUNT] [DIR]` -- a directory's files over
-  HTTP/1.0 (GET, HEAD; a directory's index.html or a list of it), its
+  HTTP/1.0 (GET, HEAD; a directory's index.html or a list of it), DIR
+  `/var/www` if it is not given, read as `nobody` whoever starts it, its
   connections at once in one task through poll; `-d` in the background;
   keep-alive when asked (2026-12).
 - `hload [-n N] [-c C] [-t T] [-k] [-i] [-s S] [-q] [-B] URL` -- an HTTP load

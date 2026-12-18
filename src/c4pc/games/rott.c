@@ -81,6 +81,7 @@ static i32 tile(machine *m) {
     i32 sy = offy, soff = source + startoffset;
     for (i32 h = height; h > 0; h--) {
       i32 dest = origdest, sx = offx;
+      ACC_SPEND(&rs);
       for (i32 w = width; w > 0; w--) {
         wr8(&wr, dest, rd8(&rs, soff + sx));
         dest += 4;

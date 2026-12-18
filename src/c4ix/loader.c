@@ -36,7 +36,8 @@
 
 #include "c4ix.h"
 
-enum { C4R_BUF_MAX = 33554432,    // a 32 MB image limit (vim at 64 bits is 25): Duke Nukem 3D is over 4
+enum { C4R_MEM_MAX = 268435456,    // what a program's data may ask for, its zeros included: the user window
+       C4R_BUF_MAX = 33554432,    // a 32 MB image limit (vim at 64 bits is 25): Duke Nukem 3D is over 4
                                   // (games/duke3d), and the buffer is only as
                                   // big as the file after its code (below)
        LIB_MAX = 8,               // libraries one program may load, in all
@@ -170,6 +171,41 @@ static int mod_unread(int fd, struct vnode *vn, char *path) {
     return 0;
 }
 
+// A file is whatever whoever wrote it put there, and the kernel reads it: every
+// count and offset in it is held against what there is before it is used
+// (mod_read), so that a damaged program, or one made to, is "not a program"
+// and nothing worse. What follows the code in the file is a run of sections:
+// mod_sect takes the next one, N things of SIZE bytes after a marker word,
+// from *P, where *LEFT bytes remain. Its address, or 0 if it is not all there.
+static char *mod_sect(char **p, int *left, int n, int size) {
+    char *s;
+    if (*left < sizeof(int) || n < 0 || n > (*left - sizeof(int)) / size) return 0;
+    s = *p + sizeof(int);
+    *p = s + n * size;
+    *left = *left - sizeof(int) - n * size;
+    return s;
+}
+// the N symbols at P, whose lengths are in themselves: are they all in LEFT bytes
+static int mod_symsok(char *p, int left, int n) {
+    int k;
+    while (n > 0) {
+        if (left < 4 * sizeof(int) + 1) return 0;
+        k = 5 * sizeof(int) + 1 + sym_namelen(p);
+        if (k > left) return 0;
+        p = p + k;
+        left = left - k;
+        --n;
+    }
+    return 1;
+}
+static int mod_bad(char *path, char *what, int *code, char *data, char *buf) {
+    kprintf("c4ix: loader: %s is damaged: %s\n", path, what);
+    ufree((int)code);
+    if (data) ufree((int)data);
+    free(buf);
+    return 0;
+}
+
 // Read and relocate one image. Returns 1 and fills M; its buf stays
 // allocated until the caller has linked it.
 // a program asked for by its name on the boot drive (c4ix-sh.c4r,
@@ -196,7 +232,7 @@ static int mod_read(char *path, struct c4r_mod *m) {
     int *code, *w, *end;
     int fd, n, total, hlen, rest;
     int entry, codelen, datalen, patchlen, symlen, conslen, deslen, memsz;
-    int ptype, ubase, dbase, dcode;
+    int ptype, ubase, dbase, dcode, at, dlast;
     struct vnode *vn;
     int isprog, werr;
 
@@ -320,11 +356,11 @@ static int mod_read(char *path, struct c4r_mod *m) {
     symlen   = loader_word(p); p = p + sizeof(int);
     conslen  = loader_word(p); p = p + sizeof(int);
     deslen   = loader_word(p); p = p + sizeof(int);
-    if (memsz < datalen) memsz = datalen;
+    if (memsz >= 0 && memsz < datalen) memsz = datalen;
     // what follows the code: at least the 'D' marker and the data
     rest = -1;
     if (codelen >= 0 && codelen <= (total - hlen) / sizeof(int)) rest = total - hlen - codelen * sizeof(int);
-    if (rest < sizeof(int) || datalen < 0 || datalen > rest - sizeof(int)) {
+    if (rest < sizeof(int) || datalen < 0 || datalen > rest - sizeof(int) || memsz < 0 || memsz > C4R_MEM_MAX) {
         if (fd >= 0) close(fd);
         kprintf("c4ix: loader: %s is cut short\n", path);
         return 0;
@@ -355,35 +391,27 @@ static int mod_read(char *path, struct c4r_mod *m) {
     total = rest;
     p = buf;
 
+    // where each section is, and that it is
+    m->dtmpl = mod_sect(&p, &rest, datalen, 1);          // 'D'
+    m->patches = m->dtmpl ? mod_sect(&p, &rest, patchlen, 3 * sizeof(int)) : 0;        // 'P'
+    m->cons = (int *)(m->patches ? mod_sect(&p, &rest, conslen, sizeof(int)) : 0);     // 'c'
+    m->des = (int *)(m->cons ? mod_sect(&p, &rest, deslen, sizeof(int)) : 0);          // 'd'
+    m->syms = m->des ? mod_sect(&p, &rest, 0, 1) : 0;    // 'S'
+    if (!m->syms || symlen < 0 || !mod_symsok(m->syms, rest, symlen)) return mod_bad(path, "its sections are not all there", code, 0, buf);
+
     // data: allocate the full in-memory size (memsz), zero-padded by
     // malloc+memset so the BSS tail [datalen, memsz) is ready; only
     // datalen bytes are copied from the image.
-    p = p + sizeof(int);   // 'D' marker
     if (!(data = (char *)umalloc(memsz + 8))) { ufree((int)code); free(buf); return loader_nomem(path, memsz); }
     memset(data, 0, memsz + 8);
-    memcpy(data, p, datalen);
-    m->dtmpl = p;
-    p = p + datalen;
+    memcpy(data, m->dtmpl, datalen);
 
     // patches: byte-offset address rewrites into the fresh segments;
-    // the symbol references among them wait for link_modules
-    p = p + sizeof(int);   // 'P' marker
-    m->patches = p;
+    // the symbol references among them wait for link_modules. The
+    // constructor and destructor lists and the symbols point INTO buf.
     m->npatch = patchlen;
-    p = p + patchlen * 3 * sizeof(int);
-
-    // Constructor and destructor lists ('c' and 'd' markers), then
-    // the symbol section ('S'). They point INTO buf.
-    p = p + sizeof(int);   // 'c' marker
-    m->cons = (int *)p;
     m->ncons = conslen;
-    p = p + conslen * sizeof(int);
-    p = p + sizeof(int);   // 'd' marker
-    m->des = (int *)p;
     m->ndes = deslen;
-    p = p + deslen * sizeof(int);
-    p = p + sizeof(int);   // 'S' marker
-    m->syms = p;
     m->nsym = symlen;
 
     m->buf = buf;
@@ -400,18 +428,22 @@ static int mod_read(char *path, struct c4r_mod *m) {
     // data holds the OFFSET, since __c4_dbase supplies the base. And the
     // data, in the same pass: a large program has 240,000 of these, and the
     // loader was most of its start. Each segment is one block, so its
-    // user address is asked for once.
+    // user address is asked for once. A patch's place is a word of the
+    // segment it patches, the symbols' (link_modules) looked at here too.
     w = (int *)m->patches;
     end = w + patchlen * 3;
     ubase = L((int)code);
     dbase = L((int)data);
     dcode = m->pic ? 0 : dbase;
+    dlast = memsz + 8 - sizeof(int);
     while (w < end) {
         ptype = w[0];
-        if (ptype == -1) code[w[1]] = ubase + w[2] * sizeof(int);
-        else if (ptype == -2) code[w[1]] = dcode + w[2];
-        else if (ptype == -3) *(int *)(data + w[1]) = ubase + w[2] * sizeof(int);
-        else if (ptype == -4) *(int *)(data + w[1]) = dbase + w[2];
+        at = w[1];
+        if (at < 0 || at > (ptype < -2 ? dlast : codelen - 1)) return mod_bad(path, "a patch outside its code and data", code, data, buf);
+        if (ptype == -1) code[at] = ubase + w[2] * sizeof(int);
+        else if (ptype == -2) code[at] = dcode + w[2];
+        else if (ptype == -3) *(int *)(data + at) = ubase + w[2] * sizeof(int);
+        else if (ptype == -4) *(int *)(data + at) = dbase + w[2];
         w = w + 3;
     }
     return 1;
@@ -579,6 +611,11 @@ static int load_libraries(char *path, struct c4r_mod *mods) {
         i = 0;
         while (i < (mods + k)->nsym) {
             if (loader_nameis(sym_name(p), sym_namelen(p), "__c4_needed") && sym_class(p) == SCLASS_GLO) {
+                // (its data ends in 8 zero bytes: a name there ends)
+                if (sym_value(p) < 0 || sym_value(p) >= (mods + k)->memsz) {
+                    kprintf("c4ix: loader: %s is damaged: a library's name outside its data\n", path);
+                    return 0;
+                }
                 lib = (mods + k)->data + sym_value(p);
                 have = 0;
                 j = 1;

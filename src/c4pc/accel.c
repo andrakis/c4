@@ -25,6 +25,7 @@
 #define ACC_SLOT 0x100
 
 /* ---- the kit ---- */
+static c4_jmp_buf over_jb[32];           /* where an operation that went on too long goes (acc_over) */
 void acc_probe(machine *m, word addr, word len, int write) {
   if (!C4PC_HAS_MMU || !m->vm || len <= 0) return;
   u32 last = (u32)addr + (u32)len - 1;
@@ -52,6 +53,7 @@ u8 *acc_span(machine *m, i32 addr, i32 len, int write) {
 }
 
 hold_t acc_holds[32];
+enum { HOLD_MAX = 1 << 21 };   /* past any screen; 2^24 let the table and its index reach ~384 MB a processor */
 static u32 hash32(i32 a, u32 mask) { u32 x = (u32)a; x ^= x >> 16; x *= 0x45d9f3bu; x ^= x >> 16; return x & mask; }
 static void hold_index(hold_t *h, u32 i) {
   u32 k = hash32(h->a[i], h->hmask);
@@ -80,6 +82,8 @@ static void hold_room(hold_t *h) {
   for (u32 i = 0; i < h->n; i++) hold_index(h, i);
 }
 void hold_put(hold_t *h, i32 a, i32 v) {
+  /* more than any screen's pixels: over, as a reader's loads are */
+  if (h->n >= HOLD_MAX) c4_longjmp(over_jb[(h - acc_holds) & 31], 1);
   hold_room(h);
   h->a[h->n] = a; h->v[h->n] = v;
   hold_index(h, h->n);
@@ -297,6 +301,10 @@ static const module MODS[] = {
 };
 #define NMODS (int)(sizeof MODS / sizeof MODS[0])
 
+/* the way out of an operation that has spent its loads and stores: a
+ * processor's each (accel.h ACC_SPEND) */
+void acc_over(machine *m) { c4_longjmp(over_jb[m->acc_k & 31], 1); }
+
 /* sys(): ACC_FIND, ACC_OS, or an operation; -1 for a number nobody has,
  * which is then a custom opcode like any other */
 int accel_op(machine *m, word op) {
@@ -323,6 +331,10 @@ int accel_op(machine *m, word op) {
   const module *mod = &MODS[r >> 8];
   int nops = mod->n ? *mod->n : (int)(sizeof acc_c4ix / sizeof acc_c4ix[0]);
   if ((r & 255) >= nops) return -1;
-  m->a = mod->ops[r & 255](m);
+  if (c4_setjmp(over_jb[m->acc_k & 31])) {
+    machine_emits(m, "c4pc: an accelerator's operation went on too long, and was ended\n");
+    m->a = 0;
+  }
+  else m->a = mod->ops[r & 255](m);
   return STOP_BUDGET;
 }

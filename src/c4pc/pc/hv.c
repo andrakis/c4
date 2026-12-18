@@ -179,10 +179,24 @@ static int xmap_rw(struct xmap *x, int write, u32 lba, u32 n, u8 *buf) {
 }
 typedef struct { blkdev b; struct xmap *x; } xblk;
 static int xblk_rw(blkdev *b, int write, u32 lba, u32 n, u8 *buf) { return xmap_rw(((xblk *)b)->x, write, lba, n, buf); }
+/* the guest's flush is a flush of the disks its sectors are on (dev.c has
+ * the disks' lock, the commands that do not wait finished): until
+ * 2026-12-18 there was none, and it was told its writes were safe */
+static int xblk_flush(blkdev *b) {
+  struct xmap *x = ((xblk *)b)->x;
+  u32 done = 0; int r = 0;
+  for (u32 k = 0; k < x->n; k++) {
+    u32 d = x->e[4 * k + 1];
+    if (d >= 32 || (done >> d & 1)) continue;
+    done |= 1u << d;
+    if (ctl->blk[d]->flush && ctl->blk[d]->flush(ctl->blk[d])) r = -1;
+  }
+  return r;
+}
 static blkdev *xmap_blk(struct xmap *x, const char *name) {
   xblk *d = xmalloc(sizeof *d);
   memset(d, 0, sizeof *d);
-  d->b.sectors = x->sectors; d->b.flags = 0; d->b.rw = xblk_rw; d->b.ctx = x; d->x = x;
+  d->b.sectors = x->sectors; d->b.flags = 0; d->b.rw = xblk_rw; d->b.flush = xblk_flush; d->b.ctx = x; d->x = x;
   const char *t = "a file of VM 0's: ";
   int k = 0;
   while (*t && k < 47) d->b.what[k++] = *t++;
@@ -200,6 +214,9 @@ static void release(vm *v) {
   machine *m = v->m;
   if (!m || !m->u8) return;
   dev_blk_forget(m);
+  /* what it wrote is on the disks, however it ended (a C4IX that shut down
+   * has asked for it already) */
+  if (m->dv->nblk && dev_blk_flush(m->dv->blk, m->dv->nblk)) { hv_out("c4pc: hv: "); hv_out(v->name); hv_out("'s disks could not be flushed\n"); }
   net_detach(m);
   xfree(m->u8); m->u8 = 0;
   if (m->gui) { extern void gui_release(gui *g); gui_release(m->gui); m->gui = 0; }

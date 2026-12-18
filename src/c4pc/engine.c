@@ -244,6 +244,10 @@ static i32 m_ld8(machine *m, word x) {
   if (m->smp && x >= LOCAL_BASE && x < LOCAL_END) return (int8_t)((u8 *)m->local)[x - LOCAL_BASE];
   return bus_rd8s(m, (uword)x);
 }
+/* MSET, MCMP and MCPY in kernel mode go a byte at a time where they leave the
+ * arena, and a count is the program's: 2^31 of them held the host for seconds,
+ * and 2^63, on the 64-bit machine, for good. Twice the arena is past any end */
+static word block_n(machine *m, word n) { word most = 2 * (word)m->size; return most > 0 && n > most ? most : n; }
 static void m_st8(machine *m, word x, word v) {
   if (C4PC_HAS_MMU && m->vm) { mmu_st8(m->mmu, x, v); return; }
   if (C4PC_HAS_MMU && m->uwin && (uword)x >= m->uwin) { kst8(m, (uword)x, (i32)v); return; }
@@ -716,7 +720,7 @@ static int sys_ops(machine *m, word op, word sp) {
     case OP_MSET: {
       if (m->vm) return mmu_block(m->mmu, op);
       if (m->uwin && kwin(m, op)) return kblock(m, op);
-      word d = m_ldw(m, sp + 2 * WB), v = m_ldw(m, sp + WB), n = m_ldw(m, sp);
+      word d = m_ldw(m, sp + 2 * WB), v = m_ldw(m, sp + WB), n = block_n(m, m_ldw(m, sp));
       if (n > 0) {
         if (in_guard(m, d, n)) return guard_range(m, OP_MSET, d, n, 1);
         if (d >= 0x1000) { if ((uword)d < m->size) memset(m->u8 + d, (int)(v & 0xff), (uword)n <= m->size - (uword)d ? (size_t)n : m->size - (size_t)d); }
@@ -728,7 +732,7 @@ static int sys_ops(machine *m, word op, word sp) {
     case OP_MCMP: {
       if (m->vm) return mmu_block(m->mmu, op);
       if (m->uwin && kwin(m, op)) return kblock(m, op);
-      word p = m_ldw(m, sp + 2 * WB), q = m_ldw(m, sp + WB), n = m_ldw(m, sp);
+      word p = m_ldw(m, sp + 2 * WB), q = m_ldw(m, sp + WB), n = block_n(m, m_ldw(m, sp));
       if (n > 0 && in_guard(m, p, n)) return guard_range(m, OP_MCMP, p, n, 0);
       if (n > 0 && in_guard(m, q, n)) return guard_range(m, OP_MCMP, q, n, 0);
       word r = 0;
@@ -743,7 +747,7 @@ static int sys_ops(machine *m, word op, word sp) {
     case OP_MCPY: {
       if (m->vm) return mmu_block(m->mmu, op);
       if (m->uwin && kwin(m, op)) return kblock(m, op);
-      word d = m_ldw(m, sp + 2 * WB), s = m_ldw(m, sp + WB), n = m_ldw(m, sp);
+      word d = m_ldw(m, sp + 2 * WB), s = m_ldw(m, sp + WB), n = block_n(m, m_ldw(m, sp));
       if (n > 0) {
         if (in_guard(m, s, n)) return guard_range(m, OP_MCPY, s, n, 0);
         if (in_guard(m, d, n)) return guard_range(m, OP_MCPY, d, n, 1);
@@ -1256,8 +1260,10 @@ int machine_boot(machine *m, const u8 *img, u32 len, int argc, char **argv) {
   word entry = RW(), code_len = RW(), data_len = RW(), patch_len = RW(), syms_len = RW(), cons_len = RW(), des_len = RW();
   word memsz = version >= 3 ? word_le(img + 5) : data_len;
   if (memsz < data_len) memsz = data_len;
+  /* every count held against the file before it sizes anything */
   if (code_len < 0 || data_len < 0 || patch_len < 0 || syms_len < 0 || cons_len < 0 || des_len < 0 ||
-      (uword)code_len > len || (uword)memsz > m->size) { machine_emits(m, "c4pc: the image's header is not one\n"); return -1; }
+      (uword)code_len > len / WB || (uword)data_len > len || (uword)memsz > m->size || (uword)patch_len > len / (3 * WB) ||
+      (uword)cons_len > len / WB || (uword)des_len > len / WB || (uword)syms_len > len / (4 * WB + 1)) { machine_emits(m, "c4pc: the image's header is not one\n"); return -1; }
   u32 code_base = MEM_BASE;
   u32 data_base = (code_base + (u32)code_len * WB + 7) & ~(u32)(WB - 1);
   u32 top = (data_base + (u32)memsz + 7) & ~(u32)(WB - 1);
@@ -1265,7 +1271,7 @@ int machine_boot(machine *m, const u8 *img, u32 len, int argc, char **argv) {
   RW();                                            /* 'C' */
   for (word i = 0; i < code_len; i++) m->w[(code_base >> WSH) + (u32)i] = RW();
   RW();                                            /* 'D' */
-  if (p + (u32)data_len > len) { machine_emits(m, "c4pc: the image is cut short\n"); return -1; }
+  if (p > len || (u32)data_len > len - p) { machine_emits(m, "c4pc: the image is cut short\n"); return -1; }
   memcpy(u + data_base, img + p, (u32)data_len); p += (u32)data_len;
   RW();                                            /* 'P' */
   for (word i = 0; i < patch_len; i++) {
@@ -1320,6 +1326,11 @@ int machine_boot(machine *m, const u8 *img, u32 len, int argc, char **argv) {
 
   /* the trampoline */
   u32 tramp = (top + WB - 1) & ~(u32)(WB - 1), w = tramp >> WSH;
+  if ((i64)tramp + ((i64)cons_len * 7 + (i64)des_len * 2 + 16) * WB > m->stack_top) {
+    machine_emits(m, "c4pc: the image's constructors do not fit the arena\n");
+    xfree(cons); xfree(des);
+    return -1;
+  }
   for (word k = 0; k < cons_len; k++) {
     m->w[w++] = OP_IMM; m->w[w++] = 0; m->w[w++] = OP_PSH;
     m->w[w++] = OP_JSR; m->w[w++] = (word)cons[k]; m->w[w++] = OP_ADJ; m->w[w++] = 1;

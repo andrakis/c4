@@ -71,6 +71,12 @@ int task_maysig(struct task *s, struct task *t, int sig) {
     if (c->euid == d->ruid || c->euid == d->suid || c->ruid == d->ruid || c->ruid == d->suid) return 1;
     return sig == 18 && s->sid && s->sid == t->sid;
 }
+// S waiting for T (SYS_WAIT, C4KE's await_pid), which reaps it: its child or
+// its thread, or one S may signal, its own user's. Anybody else's is its
+// parent's to wait for.
+int task_maywait(struct task *s, struct task *t) {
+    return t->parent == s->id || t->parent == s->parent && (t->tflags & s->tflags & TF_THREAD) || task_maysig(s, t, 0);
+}
 // S into T: its memory mapped (SYS_MAPFROM), its descriptors changed
 // (SYS_FDGIVE). Only the same user's, and never a setuid program's (not
 // dumpable): su's holds a password, and an fd it has open on /etc/shadow
@@ -440,6 +446,7 @@ static int ghost_id[TASK_GHOSTS];
 static int ghost_code[TASK_GHOSTS];
 static int ghost_parent[TASK_GHOSTS];
 static int ghost_sig[TASK_GHOSTS];
+static int ghost_uid[TASK_GHOSTS];     // whose it was: its exit code is that user's to know
 static int ghost_next;
 
 static void task_remember(struct task *t) {
@@ -447,6 +454,7 @@ static void task_remember(struct task *t) {
     ghost_code[ghost_next] = t->exitcode;
     ghost_parent[ghost_next] = -1;
     ghost_sig[ghost_next] = t->killsig;
+    ghost_uid[ghost_next] = CRED(t)->ruid;
     ghost_next = (ghost_next + 1) % TASK_GHOSTS;
 }
 
@@ -465,12 +473,15 @@ int task_ghost_child(int parent, int pid, int *pcode, int *psig) {
     return 0;
 }
 
-// 1 if ID was a task we reaped, with its exit code out through PCODE.
+// 1 if ID was a task we reaped, with its exit code out through PCODE: one of
+// the caller's user's, or whoever it was for root.
 int task_ghost(int id, int *pcode) {
+    struct task *t;
     int i;
+    t = sched_current();
     i = 0;
     while (i < TASK_GHOSTS) {
-        if (ghost_id[i] == id) { *pcode = ghost_code[i]; return 1; }
+        if (ghost_id[i] == id && (task_isroot(t) || CRED(t)->ruid == ghost_uid[i])) { *pcode = ghost_code[i]; return 1; }
         ++i;
     }
     return 0;
@@ -560,6 +571,9 @@ void task_ufree(int p) {
     *(int *)h[1] = h[0];
     if (h[0]) ((int *)h[0])[1] = h[1];
     h[3] = 0;
+    // the display's ring in it, as task_ufree_all has it: the host would go
+    // on writing events into memory that is somebody else's next
+    if (host_has(C4IX_I_GUI) && *(int *)C4IX_GUI_RING >= p && *(int *)C4IX_GUI_RING < p + h[2]) *(int *)C4IX_GUI_RING = 0;
     klock_drop(umem_lock);
     sched_unlock();
     free(h);

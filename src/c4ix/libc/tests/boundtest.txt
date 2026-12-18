@@ -1,0 +1,90 @@
+boundtest: start
+alice: 432 bad pointers in the system's calls: 432 refused
+alice: a write of 4 from a block's last 4 bytes: 4
+alice: ... of 8: -1
+alice: ... a read of 8: -1
+alice: ... a path that runs off it: -1
+alice: read of -1, a file: -1
+alice: write of -1, a file: -1
+alice: ... its position: 4
+alice: write of -4 to a pipe: -1
+alice: getcwd of -1 at 64: -1
+alice: getcwd of 0 at 64: -1
+alice: stat of -1 words at 64: -1
+alice: stat of words that wrap, at 64: -1
+alice: fstat of words that wrap, at 64: -1
+alice: lstat of -1 words at 64: -1
+alice: cpustat of -1 tasks at 64: -1
+alice: cpustat of tasks that wrap, at 64: -1
+alice: netctl of -1 words at 64: -1
+alice: netctl of words that wrap, at 64: -1
+alice: hostname of -1 at 64: -1
+alice: getrandom of -1 at 64: -1
+alice: taskargs of -1 at 64: -1
+alice: poll of -1 at 64: -1
+alice: sendto of -1 at 64: -1
+alice: recvfrom of -1 at 64: -1
+alice: printf, %d: 2, <7|>
+alice: printf, %.12d: 14, <-000000000007|>
+alice: printf, %.60d: 61, 61 written, 0 of them not the padding's, its end 7|
+alice: printf, %.600d: 601, 601 written, 0 of them not the padding's, its end 7|
+alice: printf, %600.500x: 601, 601 written, 0 of them not the padding's, its end 7|
+alice: printf, %s of hers: 5, <hers|>
+alice: printf, %.3s of bytes with no end: 4, <abc|>
+alice: printf, %s of bad address 0: 9, <(efault)|>
+alice: printf, %s of bad address 1: 9, <(efault)|>
+alice: printf, %s of bad address 2: 9, <(efault)|>
+alice: printf, %s of bad address 3: 9, <(efault)|>
+alice: printf, %s of bad address 4: 9, <(efault)|>
+alice: printf, %s of bad address 5: 9, <(efault)|>
+alice: printf, %.8s of bad address 1: 9, <(efault)|>
+alice: a program as it was: ran
+alice: code of -1 words: refused
+alice: data of -1 bytes: refused
+alice: memory of -8 bytes: refused
+alice: memory of nearly a word's worth: refused
+alice: a patch too many: refused
+alice: -1 patches: refused
+alice: patches that wrap: refused
+alice: symbols past the end: refused
+alice: -1 symbols: refused
+alice: constructors past the end: refused
+alice: -1 constructors: refused
+alice: destructors that wrap: refused
+alice: a patch of kind -1 before its segment: refused
+alice: ... just past it: refused
+alice: ... far past it: refused
+alice: a patch of kind -2 before its segment: refused
+alice: ... just past it: refused
+alice: ... far past it: refused
+alice: a patch of kind -3 before its segment: refused
+alice: ... just past it: refused
+alice: ... far past it: refused
+alice: a patch of kind -4 before its segment: refused
+alice: ... just past it: refused
+alice: ... far past it: refused
+alice: a symbol's patch before the code: refused
+alice: ... far past it: refused
+alice: a symbol's name past the end: refused
+alice: wait for root's child: -1
+alice: waitpid for it: ECHILD
+alice: her terminal: mode 620, owner 1000
+alice: ... opened by its name: ok
+alice: root's terminal, opened for both: EACCES
+alice: ... to read: EACCES
+alice: ... to write: EACCES
+alice: puts with its stack in the kernel's memory: ended: -11
+alice: a signal with its stack in the kernel's memory: ended: -11
+alice: ... at a block's start, of fewer than no locals: ended: -11
+alice: a handler in the kernel's memory: ended: -11
+alice: vforks from a frame that is not hers: 0
+alice: a window's events waited for, and their memory freed meanwhile: woken
+alice: 55 bad pointers in C4KE's: 55 refused
+alice: her name set from a bad address: 0
+alice: vfs_put over root's 0644 file: -1
+alice: vfs_put to a file of her own: 0
+alice: await_pid of root's child: -1
+root: alice's turn ended: 0
+root: root's own child, waited for: 42
+root: root's file: as it was
+boundtest: done

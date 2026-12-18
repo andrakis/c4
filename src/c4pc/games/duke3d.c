@@ -158,6 +158,7 @@ static i32 clearb(machine *m) {
 static i32 copyb(machine *m) {
   i32 v[3]; acc_args(m, 3, v);
   i32 s = v[0], d = v[1], c = v[2];
+  RW(rs); RW(wr);
   while (c > 0) {
     i32 n = c, k = 4096 - (s & 4095);
     if (k < n) n = k;
@@ -166,7 +167,6 @@ static i32 copyb(machine *m) {
     u8 *a = acc_span(m, s, n, 0), *b = acc_span(m, d, n, 1);
     if (a && b) memmove(b, a, (size_t)n);
     else {
-      RW(rs); RW(wr);
       for (i32 j = 0; j < n; j++) wr8(&wr, d + j, rd8(&rs, s + j));
     }
     s += n; d += n; c -= n;
@@ -179,6 +179,7 @@ static i32 copyb(machine *m) {
 static i32 copyr(machine *m) {
   i32 v[3]; acc_args(m, 3, v);
   i32 s = v[0], d = v[1], c = v[2];
+  RW(rs); RW(wr);
   while (c > 0) {
     i32 n = c, k = (s & 4095) + 1;
     if (k < n) n = k;
@@ -187,7 +188,6 @@ static i32 copyr(machine *m) {
     u8 *a = acc_span(m, s - n + 1, n, 0), *b = acc_span(m, d, n, 1);
     if (a && b) for (i32 j = 0, i = n - 1; j < n; j++, i--) b[j] = a[i];
     else {
-      RW(rs); RW(wr);
       for (i32 j = 0; j < n; j++) wr8(&wr, d + j, rd8(&rs, s - j));
     }
     s -= n; d += n; c -= n;

@@ -74,6 +74,14 @@ int main(int argc, char **argv) {
     uprintf("u|[%.5d]\n", 42);
     printf("p|[%.5d]\n", 42);
 
+    // a precision past any number's digits: it once ran off the end of both
+    // formatters' buffers, the kernel's stack for one
+    uprintf("u|[%.90d]\n", -42);
+    printf("p|[%.90d]\n", -42);
+
+    uprintf("u|[%-100.85x]\n", 42);
+    printf("p|[%-100.85x]\n", 42);
+
     uprintf("u|[%.3s]\n", "abcdef");
     printf("p|[%.3s]\n", "abcdef");
 

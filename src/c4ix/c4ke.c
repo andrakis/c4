@@ -98,19 +98,15 @@ static void ck_namecpy(struct task *t, char *src) {
     t->name[i] = 0;
 }
 
-// A C4KE task holds the exclusive lock so its output cannot be
-// interleaved (ps brackets its whole listing in one). C4IX's
-// sched_lock is exactly that, and the depth already travels with the
-// task across context switches. The flag makes the pair idempotent:
-// a program calling request twice, or release without request, must
-// not be able to wedge sched_lockdepth permanently.
+// C4KE's exclusive section (kern_request_exclusive, ..._release_):
+// succeeds and does nothing here. In C4KE it kept a program's output
+// whole under the plain c4 interpreter, which had PRTF and no buffered
+// streams (ps brackets its listing in one). Here it held sched_lock, so
+// any C4KE program could keep a processor from every other task for as
+// long as it liked (the review of 2026-12-17); the user's call, on
+// 2026-12-18, was to make it nothing. ps's lines may now come between
+// another task's.
 static int ck_exclusive(struct task *t, int on) {
-    if (!t) return 0;
-    if (on) {
-        if (!t->ck_excl) { t->ck_excl = 1; sched_lock(); }
-    } else {
-        if (t->ck_excl) { t->ck_excl = 0; sched_unlock(); }
-    }
     return 0;
 }
 
@@ -414,6 +410,7 @@ static int ck_start_c4r(struct task *caller, int *args) {
     // "inner-kernel" with argv[0] = "c4m".
     argv = (char **)args[1];
     if (args[0] < 1 || !argv || !argv[0]) return 0;
+    // (NAME and ARGV are copies of the program's, under the MMU: ck_argsin)
     privs = ck_privs_in(args[3], caller);
     if (!(t = ck_spawn(argv[0], args[0], args[1], privs))) {
         kprintf("c4ix: c4ke: cannot start '%s'\n", argv[0]);
@@ -540,7 +537,7 @@ enum { CK_DELIVER_GAP = 256 };
 void ck_signal_deliver(struct task *t, int *pa, int *pbp, int *psp,
                        int *ppc, int mode, int interval) {
     int *sp, *s, *h;
-    int sig;
+    int sig, room;
 
     if (!t || !t->ck_sigpend || t->state == TS_ZOMBIE) return;
     if (!(s = ck_sigtab(t, 0))) { t->ck_sigpend = 0; TF_UNSIG(t); return; }
@@ -573,7 +570,14 @@ void ck_signal_deliver(struct task *t, int *pa, int *pbp, int *psp,
     // Under the MMU the frame goes on the task's own stack, which it must
     // be able to write, and its handler returns through the ROM's TLEV
     // word, which user mode may run; the kernel's copy it may not
-    if (mmu_on && !uaccess((int)(sp - 10 - h[1]), (10 + h[1] + 15) * sizeof(int), 1)) return;
+    // -- nor may it be given a handler whose ENT it could not read itself, or
+    // one that says its locals are fewer than none. The room it says is read
+    // once. A signal that cannot be delivered ends the task, as Linux's does:
+    // it goes on at address 0, which is nobody's.
+    room = 0;
+    if (mmu_on && (!copyin((char *)&room, (int)(h + 1), sizeof(int)) || room < 0 || room > C4IX_STACK_MAX / sizeof(int) ||
+                   !uaccess((int)(sp - 10 - room), (10 + room + 15) * sizeof(int), 1))) { *ppc = 0; return; }
+    if (!mmu_on) room = h[1];
 
     *--sp = interval;          // bp+9
     *--sp = C4IX_TRAP_SIGNAL;  // bp+8
@@ -589,7 +593,7 @@ void ck_signal_deliver(struct task *t, int *pa, int *pbp, int *psp,
     *sp = (int)sp;             // self-referential, exactly as c4m does
 
     // Room for the handler's own locals, read from the ENT it skips.
-    sp = sp - h[1];
+    sp = sp - room;
     *psp = (int)sp;
     *ppc = (int)(h + 2);
 }
@@ -626,14 +630,61 @@ void ck_exec_reset(struct task *t) {
 // table was never written: the change of timing let init be preempted in
 // task_spawn_priv, and benchtop ran before it had its constructors
 // (docs/c4ix-cpu.md, step 7).
+//
+// Its arguments come in as sys_dispatch's do (sys.c, sys_argsin): copied from
+// the program's stack, the strings and the argument vector they name copied
+// too, what is only moved checked. 0 for one that is not the program's, which
+// every call here has for "no".
+static char ck_str[PATH_MAX];
+static char ck_label[TASK_NAME_MAX];
+static int ck_vec;
+
+static int ck_argstr(int *a) {
+    if (ustrcopy(ck_str, (char *)*a, PATH_MAX) < 0) return 0;
+    *a = (int)ck_str;
+    return 1;
+}
+// a name for a task: as much of it as there is room for
+static int ck_argname(int *a) {
+    int n;
+    if ((n = ustrnlen((char *)*a, TASK_NAME_MAX - 1)) < 0) return 0;
+    memcpy(ck_label, (char *)*a, n);
+    ck_label[n] = 0;
+    *a = (int)ck_label;
+    return 1;
+}
+static int ck_argsin(int num, int *u, int *k) {
+    int n;
+    if (!uaccess((int)u, 4 * sizeof(int), 0)) return 0;
+    k[0] = u[0]; k[1] = u[1]; k[2] = u[2]; k[3] = u[3];
+    switch (num) {
+    case CK_REQUEST_SYMBOL: case CK_VFS_UNLINK: return ck_argstr(k);
+    case CK_CURRENTTASK_UPDATE_NAME: return ck_argname(k);
+    case CK_VFS_PUT: return ck_argstr(k) && uaccess(k[1], k[2], 0);
+    case CK_VFS_GET: return ck_argstr(k) && (!k[1] || uaccess(k[1], sizeof(int), 1));
+    case CK_KERN_TASKS_EXPORT_UPDATE: case CK_KERN_TASKS_EXPORT_FREE:
+        return !k[0] || uaccess(k[0], (CK_KTI__Sz + CK_TASK_SLOTS * CK_KTE__Sz) * sizeof(int), 1);
+    case CK_USER_START_C4R:
+        if (k[0] < 1 || !k[1] || (k[2] && !ck_argname(k + 2))) return 0;
+        n = uveccopy((char **)k[1], k[0], &ck_vec);
+        k[1] = ck_vec;
+        return n > 0;
+    }
+    return 1;
+}
+
 int ck_dispatch(int num, int *args) {
     struct task *t, *s;
     struct vnode *held;
     char *p;
-    int code;
+    int code, k[4];
 
     t = sched_current();
     if (t) { ++t->nsyscalls; t->ckabi = 1; }
+    if (mmu_on && t && t->privs == PRIV_USER) {
+        if (!ck_argsin(num, args, k)) return num == CK_VFS_PUT || num == CK_VFS_UNLINK ? -1 : 0;
+        args = k;
+    }
 
     switch (num) {
     case CK_REQUEST_SYMBOL: return ck_symbol((char *)args[0]);
@@ -705,7 +756,10 @@ int ck_dispatch(int num, int *args) {
         if ((s = task_get(args[0])) && !task_maysig(t, s, args[1])) return -1;
         return ck_kill(args[0], args[1]);
 
-    case CK_USER_START_C4R:      return ck_start_c4r(t, args);
+    case CK_USER_START_C4R:
+        code = ck_start_c4r(t, args);
+        if (ck_vec) { free((char *)ck_vec); ck_vec = 0; }
+        return code;
 
     // Byte for byte the SYS_WAIT in-trap path: park, and task_zombify
     // completes the wait, writing the exit code into sv_a -- which is
@@ -718,6 +772,7 @@ int ck_dispatch(int num, int *args) {
             if (task_ghost(args[0], &code)) return code;
             return -1;
         }
+        if (!task_maywait(t, s)) return -1;      // as SYS_WAIT (sys.c)
         if (s->state == TS_ZOMBIE) {
             code = s->exitcode;
             task_release(s);
@@ -732,10 +787,8 @@ int ck_dispatch(int num, int *args) {
     // Under the MMU what these hand back is a copy in the program's own
     // memory: the RAM file's bytes and the name are the kernel's
     case CK_VFS_PUT:
-        if (ustrlen((char *)args[0]) < 0 || !uaccess(args[1], args[2], 0)) return -1;
         return vfs_put((char *)args[0], (char *)args[1], args[2]);
     case CK_VFS_GET:
-        if (ustrlen((char *)args[0]) < 0 || (args[1] && !uaccess(args[1], sizeof(int), 1))) return 0;
         // the task's to read (U2), as open's
         if ((held = vfs_lookup((char *)args[0])) && !vfs_may(held, ACC_R)) return 0;
         // in place, the program keeps the bytes; a copy needs them only while it is made
@@ -745,9 +798,7 @@ int ck_dispatch(int num, int *args) {
         p = ucopy(p, code + 1);
         vfs_unhold(held);
         return (int)p;
-    case CK_VFS_UNLINK:
-        if (ustrlen((char *)args[0]) < 0) return -1;
-        return vfs_unlink((char *)args[0]);
+    case CK_VFS_UNLINK:          return vfs_unlink((char *)args[0]);
     case CK_VFS_COUNT:           return vfs_nfiles();
     case CK_VFS_NAME:
         if (!mmu_on || !(p = vfs_fname(args[0]))) return (int)vfs_fname(args[0]);
@@ -755,12 +806,10 @@ int ck_dispatch(int num, int *args) {
         return (int)ucopy(p, code + 1);
     case CK_KERN_TASKS_EXPORT:   return ck_export();
     case CK_KERN_TASKS_EXPORT_UPDATE:
-        if (args[0] && uaccess(args[0], (CK_KTI__Sz + CK_TASK_SLOTS * CK_KTE__Sz) * sizeof(int), 1))
-            ck_export_fill((int *)args[0]);
+        if (args[0]) ck_export_fill((int *)args[0]);
         return 0;
     case CK_KERN_TASKS_EXPORT_FREE:
-        if (args[0] && uaccess(args[0], (CK_KTI__Sz + CK_TASK_SLOTS * CK_KTE__Sz) * sizeof(int), 1))
-            ck_export_free((int *)args[0]);
+        if (args[0]) ck_export_free((int *)args[0]);
         return 0;
     }
 

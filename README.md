@@ -181,7 +181,8 @@ Quick start
 	make run              # C4KE under native c4m; type `help` or `ls`, try `bench`
 	make run-c4           # the same kernel under unmodified c4 (slow)
 	make test             # the core suite
-	make suite            # every test and game, packed by tools/suite.mjs
+	make check            # is this tree good: the quick tier, and one verdict (docs/testing.md)
+	make check-full       # ... every test; `make suite` is the older list of them
 	                      # (on Windows, under MSYS2: docs/windows.md)
 
 	make run-c4ix         # C4IX's shell

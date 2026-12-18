@@ -405,7 +405,13 @@ static int img_rw(blkdev *b, int write, u32 lba, u32 n, u8 *buf) {
   if (got < n) memset(buf + got * 512, 0, (size_t)(n - got) * 512);
   return 0;
 }
-static int img_flush(blkdev *b) { return fflush((FILE *)b->ctx) ? -1 : 0; }
+/* written out of this program, and onto the host's disk: a machine's flush
+ * says that it is there if the power goes (the Pi's root.img) */
+static int img_flush(blkdev *b) {
+  FILE *f = (FILE *)b->ctx;
+  if (b->flags & 1) return 0;
+  return fflush(f) || fdatasync(fileno(f)) ? -1 : 0;
+}
 
 /* --net udp:LPORT:[HOST:]PPORT (docs/c4pc-network.md, N2): a network card,
  * on a switch of its own whose uplink is a UDP socket -- each frame a

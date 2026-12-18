@@ -294,7 +294,7 @@ with the same facts.
 
 A syscall given a pointer the task may not use gets -1 rather than a
 fault, Linux's EFAULT: `uaccess(p, n, w)` and `ustrlen(s)` (`mmu.c`) walk
-the calling task's own page tables. `sys_args_ok` (`sys.c`) checks every
+the calling task's own page tables. `sys_argsin` (`sys.c`) checks every
 syscall's buffers, paths and vectors before it runs; write, read and open
 look for themselves, since `sys_pmviolation` reaches them for a trapped
 host opcode too; PRTF's format and PUTS's string are checked; and the C4KE

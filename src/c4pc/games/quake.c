@@ -250,6 +250,7 @@ static i32 particles(machine *m) {
         if (pix < pmin) pix = pmin; else if (pix > pmax) pix = pmax;
         i32 c = toint(color) & 255;
         for (i32 count = SHL(pix, yshift); count; count--, pz += 2 * zw, pd += sw) {
+          ACC_SPEND(&r32);
           for (i32 i = 0; i < pix; i++) {
             i32 at = pz + 2 * i;
             if (zget(&rz, at) <= izi) {
@@ -337,6 +338,7 @@ static i32 dlight(machine *m) {
   RW(r32); RW(w32);
   double l0 = fval(rd32(&r32, prm)), l1 = fval(rd32(&r32, prm + 4)), rad = fval(rd32(&r32, prm + 8)),
          minl = fval(rd32(&r32, prm + 12));
+  if (smax > 4096 || tmax > 4096) return 0;            /* a surface's texels: 18 x 18 at most */
   acc_probe(m, bl, IMUL(IMUL(4, smax), tmax), 1);
   for (i32 t = 0; t < tmax; t++) {
     i64 td = toint(fr(l1 - fr((double)t * 16)));
@@ -406,7 +408,13 @@ static i32 aliasverts(machine *m) {
 /* QA_POLYTRI (p1, p2, p3, prm): D_PolysetRecursiveTriangle */
 typedef struct { machine *m; rw_t r32, rz, rs, rc, wz, wr; i32 zspan, skin, cmap, scan, vb; } tri_t;
 static inline int far_(i64 d) { return d < -1 || d > 1; }
-static void tri(tri_t *T, const i32 *p1, const i32 *p2, const i32 *p3) {
+/* Each turn halves an edge, so triangles on a screen are done in a few dozen
+ * turns; the corners are the program's numbers, though, and the stack is this
+ * one's: a triangle off any screen is not drawn (polytri), and DEEP is past
+ * any that is on one */
+enum { TRI_SCREEN = 8192, TRI_DEEP = 64 };
+static void tri(tri_t *T, const i32 *p1, const i32 *p2, const i32 *p3, int deep) {
+  if (deep > TRI_DEEP) return;
   for (;;) {
     if (far_((i64)p2[0] - p1[0]) || far_((i64)p2[1] - p1[1])) break;
     if (far_((i64)p3[0] - p2[0]) || far_((i64)p3[1] - p2[1])) { const i32 *t = p1; p1 = p2; p2 = p3; p3 = t; break; }
@@ -426,8 +434,8 @@ static void tri(tri_t *T, const i32 *p1, const i32 *p2, const i32 *p3) {
       wr8(&T->wr, T->vb + rd32(&T->r32, T->scan + 4 * nw[1]) + nw[0], pix);
     }
   }
-  tri(T, p3, p1, nw);
-  tri(T, p3, nw, p2);
+  tri(T, p3, p1, nw, deep + 1);
+  tri(T, p3, nw, p2, deep + 1);
 }
 static i32 polytri(machine *m) {
   i32 a[4]; acc_args(m, 4, a);
@@ -442,7 +450,9 @@ static i32 polytri(machine *m) {
     v[k][0] = rd32(&T.r32, p); v[k][1] = rd32(&T.r32, p + 4); v[k][2] = rd32(&T.r32, p + 8);
     v[k][3] = rd32(&T.r32, p + 12); v[k][4] = 0; v[k][5] = rd32(&T.r32, p + 20);
   }
-  tri(&T, v[0], v[1], v[2]);
+  for (int k = 0; k < 3; k++)
+    if (v[k][0] < -TRI_SCREEN || v[k][0] > TRI_SCREEN || v[k][1] < -TRI_SCREEN || v[k][1] > TRI_SCREEN) return 0;
+  tri(&T, v[0], v[1], v[2], 0);
   return 0;
 }
 

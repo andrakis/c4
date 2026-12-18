@@ -153,10 +153,15 @@ static void port_free(struct flow *e) {
   u32 k = e->out_port - PLO;
   busy[pidx(e->proto)][k >> 5] &= ~(1u << (k & 31));
 }
+/* a port, or an ICMP id, for a new flow: the first free from a random place
+ * on, not the one after the last, which anybody who had seen one knew (a
+ * DNS answer forged needs the port its question went from) */
 static int port_new(int proto) {
   int p = pidx(proto);
+  u32 from = 0;
+  if (!plat_random(&from)) from = pnext[p];            /* no randomness at all here: in turn */
   for (u32 n = 0; n < PHI - PLO; n++) {
-    u32 k = (pnext[p] + n) % (PHI - PLO);
+    u32 k = (from % (PHI - PLO) + n) % (PHI - PLO);
     if (!(busy[p][k >> 5] & (1u << (k & 31)))) {
       busy[p][k >> 5] |= 1u << (k & 31);
       pnext[p] = (k + 1) % (PHI - PLO);

@@ -1044,19 +1044,23 @@ static int sched_pipesready(struct task *t) {
     return 0;
 }
 
-int sched_events(struct task *t) {
+// Has the ring an event -- or is it gone, freed by another thread of the
+// task's while it slept? Then it wakes, to find that out for itself.
+static int sched_ringready(struct task *t) {
     int *ring;
-    if (t->ev_wait & 1) {
-        ring = (int *)t->ev_ring;
-        if (ring && ring[1] != ring[2]) return 1;
-    }
+    ring = (int *)t->ev_ring;
+    return ring && (!mmu_still_has(t, t->ev_ring, 3 * sizeof(int)) || ring[1] != ring[2]);
+}
+
+int sched_events(struct task *t) {
+    if ((t->ev_wait & 1) && sched_ringready(t)) return 1;
     return (t->ev_wait & 2) && sched_pipesready(t);
 }
 
 // ... asked each ms of a task asleep in SYS_EVWAIT: its ring, which the host
 // writes with no event the kernel sees, and its pipes only if one has changed
 static int sched_evpoll(struct task *t) {
-    int *ring, ch;
+    int ch;
     // SYS_POLL's (sys.c): its fds looked at when some pipe or socket has
     // changed since it last looked, or it polls the console
     if (t->ev_wait & 4) {
@@ -1064,10 +1068,7 @@ static int sched_evpoll(struct task *t) {
         t->evgen = sched_pipegen;
         return sys_pollready(t, ch);
     }
-    if (t->ev_wait & 1) {
-        ring = (int *)t->ev_ring;
-        if (ring && ring[1] != ring[2]) return 1;
-    }
+    if ((t->ev_wait & 1) && sched_ringready(t)) return 1;
     return (t->ev_wait & 2) && t->evgen != sched_pipegen && sched_pipesready(t);
 }
 
@@ -1159,6 +1160,7 @@ static void task_group_end(struct task *l, int code) {
 // (docs/c4ix-threads.md).
 static int sched_atomic(int op, int *sp) {
     int w, v;
+    if (mmu_on && !uaccess((int)sp, 3 * sizeof(int), 0)) return 0 - 1;
     w = op == 70 ? sp[2] : sp[1];
     if (mmu_on && !uaccess(w, sizeof(int), 1)) {
         kprintf("c4ix: task %d: atomic opcode %d on %x, not its memory; killing it\n", sched_cur->id, op, w);
@@ -1396,7 +1398,10 @@ int sched_nice(int id, int nice) {
 // and this CPU has nothing to settle. Everything else takes the lock, and
 // does what the light path leaves for later -- the reaping, the stack
 // guard -- at the next trap.
-#define sched_light(t, trap, param) ((trap) == C4IX_TRAP_PM && ((param) == C4IX_OP_MALC || (param) == C4IX_OP_FREE) && (t) && (t)->state == TS_RUNNING && ((t)->tflags & (TF_USER | TF_SIG)) == TF_USER && !mmu_short && !(sched_dying | sched_resched | sched_reload | (int)cpu_self->prev) && (!sched_interval || acct_in - sched_slice0 < sched_turn(t)))
+// (Not the free of a program with threads, nor of one with memory lent to
+// another task: a syscall on another CPU may be using that memory, which it
+// checked when it began -- mmu.c, "checking what a task hands the kernel".)
+#define sched_light(t, trap, param) ((trap) == C4IX_TRAP_PM && (t) && ((param) == C4IX_OP_MALC || ((param) == C4IX_OP_FREE && !(t)->nthreads && !((t)->tflags & (TF_THREAD | TF_LENT)))) && (t)->state == TS_RUNNING && ((t)->tflags & (TF_USER | TF_SIG)) == TF_USER && !mmu_short && !(sched_dying | sched_resched | sched_reload | (int)cpu_self->prev) && (!sched_interval || acct_in - sched_slice0 < sched_turn(t)))
 
 static void sched_trap(int interval, int trap, int param, int mode, int a, int bp, int sp, int returnpc) {
     struct task *t, *n, *me, *fv;
@@ -1641,7 +1646,7 @@ static void sched_trap(int interval, int trap, int param, int mode, int a, int b
         && (!sched_interval || (acct_in - sched_slice0 < sched_turn(t) && d - sched_slice0ms[cpu_self->id] < SCHED_TURN_MS * (t->nice < 0 ? 1 - t->nice : 1))))
         n = t;
     // An IPI arrives whatever the mask: a task that masked preemption (an
-    // idle loop under sched_lock, a C4KE program's exclusive section)
+    // idle loop under sched_lock)
     // keeps the CPU. What it was sent for is found when the mask lifts.
     else if (trap == C4IX_TRAP_HARD_IRQ && sched_lockdepth > 0 && t->state == TS_RUNNING)
         n = t;
@@ -2194,15 +2199,22 @@ int sched_forge(struct task *t, int entry, int argc, int argv) {
 int sched_vfork(int bp) {
     struct task *p, *c;
     int *w;
-    int n, top;
+    int n, top, fr[2];
 
     p = sched_cur;
     ++p->nsyscalls;
     if (p->privs != PRIV_USER) return -1;
+    // (BP is whatever the program left in the register: its frame, and the
+    // bytes to copy, must be its own)
     w = (int *)bp;
+    if (mmu_on) {
+        if (!copyin((char *)fr, bp, 2 * sizeof(int))) return -1;
+        w = fr;
+    }
     // [w + 2, F's bp): what F had pushed when it called, and its locals
     n = w[0] - (bp + 2 * sizeof(int));
     if (n < 0 || n > C4IX_STACK_WORDS * sizeof(int) / 2) return -1;
+    if (!uaccess(bp + 2 * sizeof(int), n, 0)) return -1;
     if (!(c = task_vchild(p))) return -1;
     top = mmu_uva(c->stack + (c->stack_words - 8) * sizeof(int));   // sched_forge's slack, where the child sees it
     c->sv = SV_REGS;
@@ -2236,6 +2248,7 @@ int sched_fork(int bp) {
     p = sched_cur;
     ++p->nsyscalls;
     if (p->privs != PRIV_USER || !mmu_on || !mmu_uoff || (p->tflags & (TF_VFCHILD | TF_THREAD)) || p->nthreads) return 0 - 38;
+    if (!uaccess(bp, 2 * sizeof(int), 0)) return 0 - 14;
     if (!(c = task_fork(p, bp))) return 0 - 12;
     p->posix = 1;
     return c->id;

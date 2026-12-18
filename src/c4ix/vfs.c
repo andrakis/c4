@@ -2454,7 +2454,9 @@ int vfs_put(char *path, char *buf, int len) {
     if (len < 0) return -1;
     sched_lock();
     vn = vfs_walk(path, 1, 0);
-    if (!vn || vn->type != VN_RAMFILE) { sched_unlock(); return -1; }
+    // (one that was there: the task's to write, as open's -- U2)
+    if (!vn || vn->type != VN_RAMFILE || !vfs_may(vn, ACC_W)) { sched_unlock(); return -1; }
+    if ((vn->mode & 3072) && cred_uid(vfs_cred())) vn_killsuid(vn);
     vn_unlazy(vn);
     vn->size = 0;
     if (!vn_grow(vn, len + 1)) { sched_unlock(); return -1; }

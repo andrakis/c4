@@ -1078,7 +1078,7 @@ struct task {
     // carry and nothing to initialise.
     int  ck_sigh;              // int * : CK_SIG_MAX triples, 0 = never used
     int  ck_sigpend;           // pending signal count, so the fast path is one test
-    int  ck_excl;              // holds the exclusive (preemption-masked) lock
+    int  ck_spare;             // was ck_excl, C4KE's exclusive section (c4ke.c: nothing now); kept, the task's size in x5-c4m.txt
     int  ck_wake;              // TS_SLEEPING: __time() value to wake at
     int  al_at;                // SYS_ALARM: __time() value of its SIGALRM, 0 none (sched_alarm)
     int  al_every;             // ... and again every so many ms after, 0 once
@@ -1188,6 +1188,7 @@ enum {
     TF_PARKED = 512,           // a game Alt+Tab put in the background: not run (sys.c, "The display")
     TF_THREAD = 1024,          // a thread: vfparent is its group's leader, whose memory and descriptors it uses
     TF_NOCLDWAIT = 2048,       // SIGCHLD ignored (SYS_NOCLDWAIT): its children leave no zombies
+    TF_LENT = 8192,            // memory of its own is lent to another task (SYS_MAPFROM)
     TF_NODUMP = 4096           // a setuid or setgid program's, until it execs again: no SYS_MAPFROM into it but root's
 };
 #define TF_SET(t, b) ((t)->tflags = (t)->tflags | (b))
@@ -1266,6 +1267,7 @@ void         task_execids(struct task *t, int m, int u, int g);
 // have the display and the sound card beside root's
 int          task_isroot(struct task *t);
 int          task_maysig(struct task *s, struct task *t, int sig);
+int          task_maywait(struct task *s, struct task *t);
 int          task_mayinto(struct task *s, struct task *t);
 extern int   seat_uid;
 void         task_unlink(struct task *t);
@@ -1329,7 +1331,7 @@ enum {
     // and c4lc write what they build (docs/c4ix-desktop.md, part three)
     CK_VFS_PUT = 156, CK_VFS_GET = 157, CK_VFS_UNLINK = 158,
     CK_VFS_COUNT = 159, CK_VFS_NAME = 160,
-    CK_TOP = 161               // exclusive
+    CK_TOP = 161               // one past the last (sched_trap's range check)
 };
 
 // C4KE ABI constants. These MUST match include/u0.h -- they are read
@@ -1684,6 +1686,10 @@ char *mmu_klow(int n);
 // Could the running task use the N bytes at P (to write, if W)? And the
 // string at S: its length, or -1. Always yes without the MMU.
 int  uaccess(int p, int n, int w);
+int  uaccessn(int p, int count, int size, int w);   // ... COUNT things of SIZE bytes
+int  copyin(char *to, int from, int n);             // N bytes of the task's, into the kernel's: 1, or 0 not its
+int  copyout(int to, char *from, int n);
+int  mmu_still_has(struct task *t, int p, int n);   // ... are they in T's memory still
 // ... and a syscall's three words of arguments, in the task's stack: a page
 // checked once, while the task runs here and nothing anywhere is unmapped
 // (mmu_mapgen), for the check is a fifth of what a syscall costs. Only for
@@ -1692,7 +1698,9 @@ extern int mmu_mapgen;
 int  uaccess_args(int p);
 #define UARGS_OK(p) (((p) & ~(MMU_PAGE - 1)) == cpu_self->okva && cpu_self->okgen == mmu_mapgen && ((p) & (MMU_PAGE - 1)) <= MMU_PAGE - 3 * sizeof(int) ? 1 : uaccess_args(p))
 int  ustrlen(char *s);
-int  uvecok(char **v, int n);          // N strings (N < 0: up to a null pointer) and their vector
+int  ustrnlen(char *s, int max);       // ... as far as MAX
+int  ustrcopy(char *d, char *s, int max);   // ... copied: its length, -1 not the task's, -2 too long
+int  uveccopy(char **v, int n, int *out);   // N strings (N < 0: up to a null pointer) and their vector, copied
 char *ucopy(char *p, int n);           // N bytes at P, copied into the running task's memory
 
 #endif // __C4IX_H

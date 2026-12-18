@@ -3178,6 +3178,9 @@ RUNG_C4M   := src/c4bb/images/c4ke32.c4r src/c4bb/images/c4ix32.c4r \
               src/c4bb/images/disk/c4ix-sh.c4r src/c4bb/images/disk/c4ix-ps.c4r
 RUNG_FUSED := c4sc32-fused.c4r src/c4bb/images/factorial-fused.c4r
 
+# the firmware's stages are build-images.sh's (c4bb-images): named, they are
+# made by it, in a tree where it has not run yet too (make check-full's)
+src/c4bb/fw/fw-hello.c4r src/c4bb/fw/fw-ram.c4r src/c4bb/fw/fw-drives.c4r: c4bb-images
 test-c4bb-rungs: src/c4bb/fw/fw.c4r $(RUNG_BASE) $(RUNG_DOS) $(RUNG_C4M) $(RUNG_FUSED) \
                  src/c4bb/images/c4ke32.c4r
 	@# 1. The top rung is exactly the machine. Read out of

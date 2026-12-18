@@ -235,7 +235,9 @@ const noDialog = () => !has('OK') && !has('Yes');
 
 // ---- boot C4IX, start the desktop ----------------------------------------------
 check(until(() => consoleText().includes('c4ix@c4ix:/$'), 2000), 'C4IX boots to its shell');
-check(/entries left on the host until first use/.test(consoleText()) && files.fetched.size < 12,
+// (12: /usr is a host directory, and the root archive unpacks into it, so
+// the boot reads usr/.c4ix-dir too)
+check(/entries left on the host until first use/.test(consoleText()) && files.fetched.size < 13,
   `booting reads ${files.fetched.size} of ${index.length} disk files; the rest stay lazy`, [...files.fetched].join(' '));
 // The IDE's :make links with /usr/lib/libc4ix.c4l, which the root
 // archive brings: let its background unpack (task 4) finish first

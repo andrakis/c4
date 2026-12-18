@@ -83,5 +83,6 @@ has "Machines saved a's kept screen" "screen.ppm"
 grep -qaE "^kept [0-9]+ [0-9]+" $L && ok "c4pc kept a's screen ($(grep -aE '^kept ' $L | head -1))" || bad "no kept screen of a (INFO's kept)"
 # the views INFO 0 named, and the screendumps there (src/c4pc/viewcheck.py)
 python3 src/c4pc/viewcheck.py $L $W || fail=1
+[ $fail = 0 ] && [ -z "${C4_KEEP_SCRATCH:-}" ] && rm -rf "$W"   # passed: its scratch goes (failed, or C4_KEEP_SCRATCH=1: kept, for a look)
 [ $fail = 0 ] && echo "test-c4pc-view: OK" || echo "test-c4pc-view: FAILURES"
 exit $fail

@@ -233,4 +233,5 @@ rundesk () {
 }
 
 case $WHICH in 32) run32 ;; 64) run64 ;; cd) runcd ;; qemu) runqemu ;; desk) rundesk ;; *) run32; run64; runcd; runqemu; rundesk ;; esac
+[ $fail = 0 ] && [ -z "${C4_KEEP_SCRATCH:-}" ] && rm -rf "$W"   # passed: its scratch goes (failed, or C4_KEEP_SCRATCH=1: kept, for a look)
 [ $fail = 0 ] && echo "test-pkg: OK" || { echo "test-pkg: FAILED (logs in $W)"; exit 1; }

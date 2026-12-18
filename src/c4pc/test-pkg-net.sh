@@ -87,4 +87,5 @@ echo
 python3 -I $HERE/pkgcheck.py has $W/t.img $(ls $REPO/ix32/bsdgames-32_*.pkg) || fail=1
 python3 -I $HERE/pkgcheck.py has $W/t.img $(ls $W/www/newer/ix32/advent-32_*.pkg) || fail=1
 PATH=$PATH:/sbin e2fsck -fn $W/t.img > $W/fsck.txt 2>&1 && ok "e2fsck: the target is clean" || bad "e2fsck: $(tail -3 $W/fsck.txt)"
+[ $fail = 0 ] && [ -z "${C4_KEEP_SCRATCH:-}" ] && rm -rf "$W"   # passed: its scratch goes (failed, or C4_KEEP_SCRATCH=1: kept, for a look)
 [ $fail = 0 ] && echo "test-pkg-net: OK" || { echo "test-pkg-net: FAILED (logs in $W)"; exit 1; }

@@ -65,10 +65,28 @@ static void crc_init() {
     }
 }
 
+// The host's CRC takes CRC_PIECE bytes at a time, never more. It reads every
+// page of what it is given before it starts, and a page that is out faults,
+// is brought back, and the instruction runs again from its first byte. Given
+// the root archive's 35 MB tar in one (arc_gunzip) on a 32 MB machine, whose
+// heap has 29 MB, no run had all its pages in at once: each fault's page came
+// in for one put out that a later byte wanted, and it went on so for good, 9
+// million pages out and back in two minutes, the boot's unpack never ending
+// and a shell beside it starved (2026-12-18). A piece is 16 pages, which any
+// machine with swap has.
+enum { CRC_PIECE = 65536 };
 int arc_crc32(int crc, char *buf, int len) {
-    int *t, b;
+    int *t, b, n;
     char *e;
-    if (len > 0 && (b = cx_find())) return cx_crc32(b, crc, buf, len);
+    if (len > 0 && (b = cx_find())) {
+        while (len > 0) {
+            n = len < CRC_PIECE ? len : CRC_PIECE;
+            crc = cx_crc32(b, crc, buf, n);
+            buf = buf + n;
+            len = len - n;
+        }
+        return crc;
+    }
     if (!crc_table) crc_init();
     t = crc_table;
     e = buf + len;

@@ -634,6 +634,15 @@ will touch first (the state, the input, the window behind and the output ahead, 
 under the MMU a page that is not there faults before anything is done, and a run again from the start
 is the same run. The gzip trailer's CRC checks every byte of a boot's unpacking.
 
+`CX_CRC32` probes the whole buffer too, and reads only, so a fault part way runs it again from its
+first byte. So `arc_crc32` hands it 64 KB at a time, never more: a run again from the start needs all
+its pages in at once, and a buffer bigger than the frames swap has to give never has them. The root
+archive's 35 MB tar, checked in one call by `arc_gunzip` on a 32 MB machine (29 MB of heap), went
+round so for good: each fault brought a page in by putting out one that a later byte wanted, 9
+million pages out and back in two minutes, the boot's unpack never ending and a shell beside it
+starved (`c4pc-host --mmu -m 32 --cpus 4`, 2026-12-18). A caller of any operation keeps what one call
+touches to what memory holds.
+
 **What it gained.** A boot to the desktop's prompt, node, 400 MHz: 1,608 M instructions before,
 202 M after (what is left is mostly the desktop's own start: `wall_tiles` 38 M, the inflater's
 `construct` 23 M, `gui_imgdef` 21 M, before c7f8d2a). `bench-desktop` with the modules loaded: 9.98 s to 1.68 s,

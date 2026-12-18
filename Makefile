@@ -1834,7 +1834,7 @@ test-c4th-os: c4th c4th.c4r $(C4M) c4ix.c4r c4ix-sh.c4r c4ke.c4r c4dos-clock.c4r
 	# files sit beside the interpreter.
 	cd c4dos-c4th && printf 'RUN c4th.c4r core.f self1.f run-main.f\nEXIT\n' | \
 		$(CURDIR)/$(C4M) $(CURDIR)/load-c4r.c -- $(CURDIR)/c4dos-clock.c4r \
-		| sed -e '1,/^A>ECHO OFF/d' -e '$$d' -e '/^A>$$/d' -e 's/^A>//' | cmp - $(CURDIR)/.c4th_os_ref
+		| sed -e '1,/^A:\\>ECHO OFF/d' -e '$$d' -e '/^A:\\>$$/d' -e 's/^A:\\>//' | cmp - $(CURDIR)/.c4th_os_ref
 	# C4IX: driven by C4IX's own shell, so every line is also a test of
 	# spawn, argv, the fd layer and redirection. The session compiles a
 	# program, runs what it built, then compiles the COMPILER and runs

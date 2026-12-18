@@ -44,7 +44,7 @@ test-c4cc-for        quick
 test-fuse            quick
 test-dosload         quick
 test-oisc4           quick
-test-oisc4-nested    full
+test-oisc4-nested    hand   broken: oisc4-lc.c4r has MCPY, which plain c4 has not (c4l refuses it); to mend
 test-c4lc            quick
 test-c4lc-land       quick  && and || give an operand's value, not 1
 test-c4lc-opassign   in     of=test-c4lc

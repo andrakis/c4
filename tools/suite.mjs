@@ -58,18 +58,29 @@
 // now (/proc/meminfo, so everything else on the machine counts too) less
 // the reserve, and its processors fit; when nothing is running it starts
 // whatever it needs. On Linux it reads /proc; on Windows (under MSYS2,
-// docs/windows.md) MSYS2's /proc, through an MSYS2 shell.
+// docs/windows.md) MSYS2's /proc, through an MSYS2 shell. A run under a memory
+// cap (a job under Argus, a cgroup's memory.max) counts only what the cap leaves.
+//
+// Through Argus (--via CMD, or SUITE_VIA: a c4-lock may set it for a job run
+// on the host it names in SUITE_VIA_HOST): the build is as above, then each test
+// is `CMD make -s TEST`, a job of its own beside the others in this folder
+// (C4_LOCK_SHARE_FOLDER=1), and Argus places it on whichever machine has room for
+// it, there working on a copy of this tree where the folder is far. Argus lends
+// them this job's slot while it waits. At most -j at once (default 16), never two
+// of one `with=` at once; what a test needs of memory and where it may go are for
+// c4-lock and Argus to say (C4_LOCK_MEM from the test's peak here, and needs=games
+// stays on this machine). --no-via: every test here, as before.
 
 import { spawn, execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdirSync, openSync, closeSync, readdirSync, existsSync } from 'node:fs';
-import { cpus, freemem, totalmem } from 'node:os';
+import { cpus, freemem, totalmem, hostname } from 'node:os';
 import { join } from 'node:path';
 import { requireSlot } from '../libjs/hostlock.mjs';
 
 requireSlot('suite');
 
 const argv = process.argv.slice(2);
-const opt = { out: '.suite', jobs: 0, cpus: 0, reserve: 300, mem: +(process.env.SUITE_MEM || 0), buildJobs: 0, build: true, keepGoing: false, check: '',
+const opt = { out: '.suite', via: null, jobs: 0, cpus: 0, reserve: 300, mem: +(process.env.SUITE_MEM || 0), buildJobs: 0, build: true, keepGoing: false, check: '',
   without: (process.env.CHECK_WITHOUT || '').split(/[\s,]+/).filter(Boolean) };
 const tests = [];
 for (let i = 0; i < argv.length; i++) {
@@ -85,6 +96,8 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === '--check') opt.check = argv[++i];
   else if (a === '--without') opt.without.push(...argv[++i].split(/[\s,]+/).filter(Boolean));
   else if (a === '--list-prep') opt.listPrep = true;
+  else if (a === '--via') opt.via = argv[++i];
+  else if (a === '--no-via') opt.via = '';
   else if (a.startsWith('-')) { console.error(`suite: unknown option ${a}`); process.exit(2); }
   else tests.push(a);
 }
@@ -102,7 +115,12 @@ function allowedCpus() {
 }
 const NCPU = allowedCpus();
 if (!opt.cpus) opt.cpus = Math.max(1, NCPU - 1);
-if (!opt.jobs) opt.jobs = opt.cpus;
+// through Argus: as asked, or as the job this runs in offers (on the host it names)
+if (opt.via === null) {
+  const v = process.env.SUITE_VIA, at = process.env.SUITE_VIA_HOST;
+  opt.via = v && (!at || at === hostname()) && existsSync(v) ? v : '';
+}
+if (!opt.jobs) opt.jobs = opt.via ? 16 : opt.cpus;
 const WIN = process.platform === 'win32';
 // MSYS2 gives node, a Windows program, PWD in Windows' form (C:/c4w/c4).
 // Passed on, it is the PWD of every shell under make, which keeps it as
@@ -238,7 +256,30 @@ function memAvailableMb() {
   if (WIN) return freemem() / 1048576 + Math.max(0, opt.mem - totalmem() / 1048576);
   const info = readFileSync('/proc/meminfo', 'utf8');
   const kb = k => +(new RegExp(`${k}:\\s+(\\d+)`).exec(info) || [0, 0])[1] / 1024;
-  return kb('MemAvailable') + Math.max(0, opt.mem - kb('MemTotal'));
+  return Math.min(kb('MemAvailable') + Math.max(0, opt.mem - kb('MemTotal')), capRoomMb());
+}
+// What the memory caps this process runs under leave (cgroup v2: memory.max, of
+// its own group and those above it, less what each holds but its page cache,
+// which the kernel gives back); Infinity with none. A job under Argus has one:
+// past it the whole job is stopped, the suite and every test in it.
+function capRoomMb() {
+  let room = Infinity;
+  try {
+    const rel = /^0::(.*)$/m.exec(readFileSync('/proc/self/cgroup', 'utf8'))?.[1];
+    if (!rel) return room;
+    for (let g = rel; ; g = g.slice(0, g.lastIndexOf('/'))) {
+      const d = `/sys/fs/cgroup${g}`;
+      let max = 'max';
+      try { max = readFileSync(`${d}/memory.max`, 'utf8').trim(); } catch {}
+      if (max !== 'max') {
+        const cur = +readFileSync(`${d}/memory.current`, 'utf8');
+        const file = +(/^file (\d+)$/m.exec(readFileSync(`${d}/memory.stat`, 'utf8'))?.[1] || 0);
+        room = Math.min(room, (+max - (cur - file)) / 1048576);
+      }
+      if (!g || g === '/') break;
+    }
+  } catch {}
+  return room;
 }
 // On Windows (docs/windows.md) node is not an MSYS2 program and cannot
 // read MSYS2's /proc, and Windows' own idea of who started whom is no
@@ -327,6 +368,17 @@ function treeMb(pid, p) {
 function run(target, log, makeArgs) {
   const timing = log + '.time';
   const fd = openSync(log, 'w');
+  if (opt.via) {
+    // a job of its own: where it ran, and what Argus said of it, are in its log too
+    const child = spawn(opt.via, ['make', ...makeArgs, target], { stdio: ['ignore', fd, fd], env: viaEnv(target) });
+    closeSync(fd);
+    const job = { target, child, start: Date.now(), peak: 0, now: 0, timing: null };
+    job.done = new Promise(res => {
+      child.on('error', e => { writeFileSync(log, `suite: could not start ${opt.via}: ${e.message}\n`, { flag: 'a' }); job.code = 127; res(job); });
+      child.on('exit', code => { job.code = code ?? 1; res(job); });
+    });
+    return job;
+  }
   // MSYS2's GNU time on Windows, found on the PATH: node is not an MSYS2
   // program, and has no /usr/bin
   const child = WIN
@@ -338,7 +390,18 @@ function run(target, log, makeArgs) {
   job.done = new Promise(res => child.on('exit', code => { job.code = code; res(job); }));
   return job;
 }
+// what a test run through Argus is started with: c4-lock's choices are its own,
+// but for sharing this folder and a cap from its peak here (3 GB at least)
+function viaEnv(t) {
+  const e = { ...process.env, C4_LOCK_SHARE_FOLDER: '1', SUITE_VIA: '' };
+  for (const k of ['C4_LOCK_MEM', 'C4_LOCK_CORES', 'C4_LOCK_HEAVY', 'C4_LOCK_REMOTE', 'C4_LOCK_DIR', 'C4_LOCK_LIMIT', 'C4_LOCK_REPORT']) delete e[k];
+  e.C4_LOCK_MEM = `${Math.max(3072, Math.ceil((stats[t]?.mem || 0) * 1.5))}M`;
+  // the games' data is on this machine alone
+  if ((plan.get(t)?.needs || []).includes('games')) e.C4_LOCK_REMOTE = '0';
+  return e;
+}
 function cpuOf(job) {
+  if (!job.timing) return 1;
   try {
     const [e, u, s] = readFileSync(job.timing, 'utf8').trim().split('\n').pop().split(' ').map(Number);
     return e > 0 ? (u + s) / e : 1;
@@ -452,6 +515,7 @@ function fits(t) {
   // two that use one thing (a port, a scratch folder) are not run at once
   const mineWith = plan.get(t)?.with || [];
   for (const j of running) if ((plan.get(j.target)?.with || []).some(x => mineWith.includes(x))) return false;
+  if (opt.via) return true;             // room and processors are Argus's to find
   const e = est(t);
   let cpu = e.cpu, grow = 0;
   for (const j of running) {
@@ -460,6 +524,11 @@ function fits(t) {
     grow += Math.max(0, ej.mem - j.now);
   }
   return cpu <= opt.cpus && memAvailableMb() - grow - e.mem >= opt.reserve;
+}
+
+// where Argus ran a test (c4-lock's line "jN slot K on HOST, ..." in its log)
+function whereOf(log) {
+  try { const m = /^c4-lock: j\d+ slot \d+ on ([\w.-]+)/m.exec(readFileSync(log, 'utf8')); return m ? ` on ${m[1]}` : ''; } catch { return ''; }
 }
 
 // what TEST says it skipped, but for what check.txt declares
@@ -509,12 +578,13 @@ function startFitting() {
         if (!j.known) j.failed = true;
       }
       finished.push(j);
-      // a failure's numbers are of what it did before failing: not kept
-      if (j.code === 0) {
+      // a failure's numbers are of what it did before failing: not kept; nor those
+      // of a test run through Argus, whose time counts its wait and its copy
+      if (j.code === 0 && !opt.via) {
         stats[j.target] = { wall: Math.round(j.wall), mem: Math.round(j.peak), cpu: +j.cpu.toFixed(2) };
         writeFileSync(STATS, JSON.stringify(stats, null, 1) + '\n');
       }
-      note(`${j.target} exit=${j.code} ${Math.round(j.wall)}s ${Math.round(j.peak)}MB cpu ${j.cpu.toFixed(1)}` +
+      note(`${j.target} exit=${j.code} ${Math.round(j.wall)}s ${opt.via ? `through Argus${whereOf(join(opt.out, `${j.target}.log`))}` : `${Math.round(j.peak)}MB cpu ${j.cpu.toFixed(1)}`}` +
            (j.skips.length ? `, ${j.skips.length} skipped${opt.check ? ', and not declared: a failure' : ''}` : ''));
       if (j.known) note(`  failed as ${CHECK} says it does: ${j.known.n} lines, all known` +
         j.known.gone.map(k => `; not this time: /${k.re.source}/`).join(''));
@@ -530,7 +600,7 @@ await new Promise(res => {
     if (running.size) {
       const p = await processes();
       let total = 0;
-      for (const j of running) { j.now = treeMb(j.child.pid, p); j.peak = Math.max(j.peak, j.now); total += j.now; }
+      for (const j of running) { if (opt.via) continue; j.now = treeMb(j.child.pid, p); j.peak = Math.max(j.peak, j.now); total += j.now; }
       peakTotal = Math.max(peakTotal, total);
       const l = loadNow();
       if (l > peakLoad) peakLoad = l;
@@ -543,7 +613,7 @@ await new Promise(res => {
 });
 
 const failed = finished.filter(j => j.failed).map(j => j.target);
-note(`tests ${secs(Date.now() - s2)}s, at most ${Math.round(peakTotal)}MB at once; total ${secs(Date.now() - t0)}s`);
+note(`tests ${secs(Date.now() - s2)}s, ${opt.via ? `through Argus (${opt.via}), ${opt.jobs} at most at once` : `at most ${Math.round(peakTotal)}MB at once`}; total ${secs(Date.now() - t0)}s`);
 if (!Number.isNaN(load0)) {
   const all = cpus().length;
   note(`host load ${load0} at the start, at most ${peakLoad}, on ${all} processors` +

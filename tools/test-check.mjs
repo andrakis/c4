@@ -24,7 +24,7 @@ function check(what, { tests = {}, list = [], extra = '', tier = 'quick', args =
   // (nothing here is timed, and it is over in seconds: hostlock.mjs)
   const e = { ...process.env, C4_NO_LOCK_CHECK: "1", ...env };
   for (const k of ['MAKEFLAGS', 'MFLAGS', 'MAKELEVEL', 'CHECK_WITHOUT']) if (!(k in env)) delete e[k];
-  const r = spawnSync('node', [suite, '--check', tier, '-o', 'out', '--reserve', '0', ...args], { cwd: dir, env: e, encoding: 'utf8', timeout: 120000 });
+  const r = spawnSync('node', [suite, '--check', tier, '-o', 'out', '--reserve', '0', '--no-via', ...args], { cwd: dir, env: e, encoding: 'utf8', timeout: 120000 });
   const out = r.stdout + r.stderr;
   const missing = says.filter(s => !(s instanceof RegExp ? s.test(out) : out.includes(s)));
   if (r.status === code && !missing.length) console.log(`  ok    ${what}`);

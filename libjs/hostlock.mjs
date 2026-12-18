@@ -4,14 +4,18 @@
 // A host asks by having ~/.c4-require-lock. Helios does: it runs its jobs
 // each on processors of its own, so that a test's timings and a
 // benchmark's numbers are its own and not whatever else runs beside it.
-// Holding a slot is having one of the slot's lock files open, as a job
-// under ~/bin/c4-lock or `flock /tmp/c4-build.lock CMD` does. A shell or
-// make passes the open file on to what it starts; node does not (its
-// children get only their stdin, stdout and stderr), so a node program
-// that holds the slot names itself in C4_SLOT_HELD, and what it starts
-// passes when that process still has the lock open. C4_NO_LOCK_CHECK=1
-// skips the check, for a run that times nothing and is over in seconds.
-import { existsSync, readdirSync, readlinkSync } from 'node:fs';
+// Holding a slot is running inside a job that has one of the slot's lock
+// files open: a job under ~/bin/c4-lock, or `flock /tmp/c4-build.lock CMD`.
+// The process that has it open is this one or one it runs under, so it is
+// looked for up the chain of parents: a shell may give the lock's
+// descriptor to something else for what it starts (test-libjs.sh's
+// `{ ...; } 3>&1`, where Argus's flock left the lock on 3), and node
+// passes its children only their stdin, stdout and stderr. A program that
+// leaves the chain (one started detached, whose parent is gone) is told by
+// C4_SLOT_HELD, the pid of the holder, which requireSlot sets for what it
+// starts. C4_NO_LOCK_CHECK=1 skips the check, for a run that times nothing
+// and is over in seconds.
+import { existsSync, readdirSync, readFileSync, readlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -24,23 +28,32 @@ function hasLock(pid) {   // pid's open files include a slot's lock file
   return false;
 }
 
+function parentOf(pid) {  // from /proc/PID/stat: "pid (comm) state ppid ...", comm may hold spaces
+  try {
+    const s = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    return Number(s.slice(s.lastIndexOf(')') + 2).split(' ')[1]) || 0;
+  } catch { return 0; }
+}
+
+function holder() {       // the pid of this process or a parent with the lock open, else 0
+  for (let pid = process.pid, n = 0; pid > 1 && n < 64; pid = parentOf(pid), n++)
+    if (hasLock(pid)) return pid;
+  const held = process.env.C4_SLOT_HELD;            // started by a holder, off the chain since
+  return held && /^\d+$/.test(held) && hasLock(held) ? Number(held) : 0;
+}
+
 export function holdsSlot() {
   if (!existsSync('/proc/self/fd')) return true;    // no /proc: nothing to check
-  if (hasLock('self')) return true;
-  const held = process.env.C4_SLOT_HELD;            // started by a node program that holds it
-  return !!held && /^\d+$/.test(held) && hasLock(held);
+  return holder() > 0;
 }
 
 export function requireSlot(what) {
   if (process.env.C4_NO_LOCK_CHECK) return;
   let asks = false;
   try { asks = existsSync(join(homedir(), '.c4-require-lock')); } catch {}
-  if (!asks) return;
-  if (existsSync('/proc/self/fd') && hasLock('self')) {
-    process.env.C4_SLOT_HELD = String(process.pid);   // for what this process starts
-    return;
-  }
-  if (holdsSlot()) return;
+  if (!asks || !existsSync('/proc/self/fd')) return;
+  const pid = holder();
+  if (pid) { process.env.C4_SLOT_HELD = String(pid); return; }   // for what this process starts
   console.error(`${what}: this host runs builds, tests and measurements in build slots: run it under ` +
     `~/bin/c4-lock (the host asks: ~/.c4-require-lock; C4_NO_LOCK_CHECK=1 for a run that times nothing)`);
   process.exit(2);

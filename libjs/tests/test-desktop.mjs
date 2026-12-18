@@ -667,13 +667,15 @@ check(until(() => has('Files - /')), 'and up to the root again');
   key('ESC');
   check(until(() => !has('Rename')), 'and Esc closes it', screen());
   dbl('bin', inList);
-  until(() => has('Files - /bin') && !!inList(find('cat')));
-  rclick(inList(find('cat')));
+  // (the list's first program, as above: a name further down was off the
+  // window's end once /bin had one more, 2026-12-18)
+  check(until(() => has('Files - /bin') && !!inList(find('b4ke'))), '/bin again', screen());
+  rclick(inList(find('b4ke')));
   check(until(() => has('Open in IDE') && has('Rename')), 'on a program: Open in IDE among them', screen());
   clickText('Open in IDE');
-  check(until(() => has('cat - IDE') && has(/^main \(\d+ words/), 2000), "Open in IDE shows the program's code in the IDE's Code tab", screen());
+  check(until(() => has('b4ke - IDE') && has(/^main \(\d+ words/), 2000), "Open in IDE shows the program's code in the IDE's Code tab", screen());
   menu('File', 'Close');
-  check(until(() => !has('cat - IDE')), 'and File > Close closes it', screen());
+  check(until(() => !has('b4ke - IDE')), 'and File > Close closes it', screen());
   // Files' title, not its taskbar button (which would minimise it, in front already)
   clickText(/^Files - /, all => all.filter(t => t.y < SH - TASK_H).pop()); key('\b');
   check(until(() => has('Files - /')), 'back up to the root');

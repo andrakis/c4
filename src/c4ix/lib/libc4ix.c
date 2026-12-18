@@ -618,11 +618,13 @@ static int udigits(char *buf, int v, int base) {
 //
 // va_end must see the va_list exactly where va_start left it (it
 // re-reads the count slot), so the format loop walks a copy.
+// A width or a precision is UFMT_WIDE at most, as there.
 // Returns characters written.
+enum { UFMT_WIDE = 4096 };
 static int uformat(int fd, char *fmt, int *walk) {
     char num[80];
     char *s;
-    int n, c, v, width, prec, left, zero, len, neg, pre, i, base, upper;
+    int n, c, v, width, prec, left, zero, len, neg, pre, i, base, upper, lead;
 
     ufmt_fd = fd;
     n = 0;
@@ -645,11 +647,14 @@ static int uformat(int fd, char *fmt, int *walk) {
             ++fmt;
             width = va_arg(walk, int);
             if (width < 0) { left = 1; width = -width; }
+            if (width < 0) width = UFMT_WIDE;
         } else {
             while (*fmt >= '0' && *fmt <= '9') {
-                width = width * 10 + (*fmt - '0'); ++fmt;
+                if (width < UFMT_WIDE) width = width * 10 + (*fmt - '0');
+                ++fmt;
             }
         }
+        if (width > UFMT_WIDE) width = UFMT_WIDE;
 
         prec = -1;
         if (*fmt == '.') {
@@ -660,9 +665,11 @@ static int uformat(int fd, char *fmt, int *walk) {
                 if (prec < 0) prec = -1;
             } else {
                 while (*fmt >= '0' && *fmt <= '9') {
-                    prec = prec * 10 + (*fmt - '0'); ++fmt;
+                    if (prec < UFMT_WIDE) prec = prec * 10 + (*fmt - '0');
+                    ++fmt;
                 }
             }
+            if (prec > UFMT_WIDE) prec = UFMT_WIDE;
         }
 
         while (*fmt == 'l' || *fmt == 'h' || *fmt == 'z') ++fmt;
@@ -724,20 +731,15 @@ static int uformat(int fd, char *fmt, int *walk) {
         }
         // an explicit precision is a minimum digit count and overrides
         // zero padding, as in C
-        if (prec >= 0) {
-            zero = 0;
-            while (len < prec) {
-                i = len;
-                while (i) { num[i] = num[i - 1]; --i; }
-                num[0] = '0';
-                ++len;
-            }
-        }
+        lead = prec > len ? prec - len : 0;
+        if (prec >= 0) zero = 0;
+        pre = pre + lead;
         i = len + pre;
         if (!left && !zero) { upadch(' ', width - i); if (width > i) n = n + width - i; }
         if (neg) { uputb('-'); ++n; }
         if (c == 'p') { uputb('0'); uputb('x'); n = n + 2; }
         if (!left && zero) { upadch('0', width - i); if (width > i) n = n + width - i; }
+        upadch('0', lead); n = n + lead;
         i = 0;
         while (i < len) { uputb(num[i]); ++i; ++n; }
         if (left) { upadch(' ', width - len - pre); if (width > len + pre) n = n + width - len - pre; }

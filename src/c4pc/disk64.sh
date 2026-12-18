@@ -89,9 +89,12 @@ for u in $C4IX_ARC_USER; do
     else $LINK $T/u_$u.c4o -l $T/lib/libarc.c4s -l $T/lib/libc4ix.c4s -o "$OUT/c4ix-$u.c4r" > /dev/null; fi
 done
 # libc's tests of who may do what: files, root's calls, descriptors
-# (test-c4ix-perm, -priv and -fd run them at both sizes)
-say "libc's tests: permtest, privtest, fdtest"
-par "-fno-builtin -c -I src/c4ix/libc/include" t_ src/c4ix/libc/tests permtest privtest fdtest
+# and what a program hands the kernel (test-c4ix-perm, -priv, -fd and
+# -bound run them at both sizes)
+say "libc's tests: permtest, privtest, fdtest, boundtest"
+par "-fno-builtin -c -I src/c4ix/libc/include" t_ src/c4ix/libc/tests permtest privtest fdtest boundtest
+$LC -c src/c4ix/libc/tests/boundops.c $T/t_boundops.c4o > /dev/null
+$LINK $T/t_boundtest.c4o $T/t_boundops.c4o -l $T/lib/libc.c4s -o "$OUT/c4ix-boundtest.c4r" > /dev/null
 for u in permtest privtest fdtest; do $LINK $T/t_$u.c4o -l $T/lib/libc.c4s -o "$OUT/c4ix-$u.c4r" > /dev/null; done
 # the VFS loader, static (it lays out /lib)
 $LC -c -I src/c4ix/include src/c4ix/user/vfsload.c $T/u_vfsload.c4o > /dev/null

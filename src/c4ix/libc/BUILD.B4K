@@ -129,6 +129,13 @@ DEPS $(OUT)/libc/fdtest.c4o : src/c4ix/libc/tests/fdtest.c $(H)
 RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/fdtest.c $(OUT)/libc/fdtest.c4o
 DEPS $(OUT)/bin/c4ix-fdtest.c4r : $(OUT)/libc/fdtest.c4o $(OUT)/lib/libc.c4s
 RUN c4rlink $(OUT)/libc/fdtest.c4o -l $(OUT)/lib/libc.c4s -o $(OUT)/bin/c4ix-fdtest.c4r
+# boundtest: what a program may not hand the kernel (docs/c4ix-users.md)
+DEPS $(OUT)/libc/boundtest.c4o : src/c4ix/libc/tests/boundtest.c $(H)
+RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/boundtest.c $(OUT)/libc/boundtest.c4o
+DEPS $(OUT)/libc/boundops.c4o : src/c4ix/libc/tests/boundops.c
+RUN $(LC) -c src/c4ix/libc/tests/boundops.c $(OUT)/libc/boundops.c4o
+DEPS $(OUT)/bin/c4ix-boundtest.c4r : $(OUT)/libc/boundtest.c4o $(OUT)/libc/boundops.c4o $(OUT)/lib/libc.c4s
+RUN c4rlink $(OUT)/libc/boundtest.c4o $(OUT)/libc/boundops.c4o -l $(OUT)/lib/libc.c4s -o $(OUT)/bin/c4ix-boundtest.c4r
 # getpasstest: getpass, typed unseen, and cut short by Ctrl-C (libjs/tests/test-c4ix-noecho.mjs)
 DEPS $(OUT)/libc/getpasstest.c4o : src/c4ix/libc/tests/getpasstest.c $(H)
 RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/getpasstest.c $(OUT)/libc/getpasstest.c4o

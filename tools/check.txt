@@ -10,7 +10,7 @@
 #       in     run by another (of=), as part of it
 #       hand   by neither, for the reason given
 # needs: what this machine must have (suite.mjs NEEDS says how it looks):
-#       kvm e2fsprogs grub openssl ssh net python m32 games
+#       kvm e2fsprogs grub iso openssl ssh net python m32 games
 # with: what it uses that another does too -- fixed ports, a scratch
 #       folder -- so that the two are never run at once
 #
@@ -123,7 +123,7 @@ known test-persist /^test-persist: (a game saved: doomsav0|\.\.\. reading the sa
 
 # ---- c4pc's engine, on this machine ----
 test-par-posted      quick
-test-c4pc-fuzz       quick
+test-c4pc-fuzz       quick  needs=iso  its discs are made by one
 test-vt              quick
 test-c4ix-bound32    quick
 test-c4ix-bound      in     of=test-c4pc

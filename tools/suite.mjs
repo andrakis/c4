@@ -120,6 +120,7 @@ if (!opt.buildJobs)
 const NEEDS = {
   kvm: ['QEMU with KVM', '[ -w /dev/kvm ] && command -v qemu-system-x86_64 && command -v qemu-system-i386'],
   e2fsprogs: ['e2fsprogs (mke2fs, debugfs, e2fsck)', 'command -v mke2fs && command -v debugfs && command -v e2fsck'],
+  iso: ['a maker of ISO images (xorriso, genisoimage or mkisofs)', 'command -v xorrisofs || command -v xorriso || command -v genisoimage || command -v mkisofs'],
   grub: ['GRUB for a BIOS CD, and xorriso', 'command -v xorriso && { command -v grub-mkrescue-pc || [ -d /usr/lib/grub/i386-pc ]; }'],
   openssl: ['openssl', 'command -v openssl'],
   ssh: ["OpenSSH's client", 'command -v ssh && command -v ssh-keygen && command -v sftp'],

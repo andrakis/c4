@@ -406,8 +406,14 @@ if (opt.build) {
   const log = join(opt.out, 'build.log');
   const fd = openSync(log, 'w');
   const s = Date.now();
-  const code = await new Promise(res =>
-    spawn('make', ['-s', ...(opt.keepGoing ? ['-k'] : []), `-j${opt.buildJobs}`, ...prep], { stdio: ['ignore', fd, fd] }).on('exit', res));
+  // the images first (build-images.sh), and what a plain make builds: much
+  // that the tests name is made by those two alone, and no rule says so
+  // (src/c4bb/images/..., the firmware's stages: a clean tree found them)
+  const first = prep.filter(p => p === 'all' || p === 'c4bb-images'), rest = prep.filter(p => !first.includes(p));
+  const mk = targets => new Promise(res =>
+    spawn('make', ['-s', ...(opt.keepGoing ? ['-k'] : []), `-j${opt.buildJobs}`, ...targets], { stdio: ['ignore', fd, fd] }).on('exit', res));
+  let code = first.length ? await mk(first) : 0;
+  if (code === 0 || opt.keepGoing) { const c2 = await mk(rest); code = code || c2; }
   closeSync(fd);
   note(`build exit=${code} ${secs(Date.now() - s)}s (${prep.length} targets, -j${opt.buildJobs})`);
   if (code !== 0) {

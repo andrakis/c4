@@ -1054,6 +1054,7 @@ struct task *task_spawn_priv(char *path, int argc, int argv, int privs) {
     // the CPUs it may run on are its parent's (pin)
     if (sched_cur && !sched_cur->cpuidle) { t->cpumask = (sched_cur->tflags & TF_PINSOFT) ? 0 : sched_cur->cpumask; TF_PUT(t, TF_PINNED, t->cpumask); sched_setnice(t, sched_cur->nice); }
     sched_unlock();
+    c4ix_dbg_loaded(t);
     if (con_is_booting())
         klog("task %d (%s) spawned by task %d, %s, %d KB of image\n", t->id, t->name,
             sched_cur ? sched_cur->id : -1, privs == PRIV_USER ? "protected" : "unprotected",
@@ -1083,3 +1084,49 @@ void c4r_unload(struct c4r_image *img) {
 struct task *task_spawn(char *path, int argc, int argv) {
     return task_spawn_priv(path, argc, argv, PRIV_USER);
 }
+
+// The debugger's (~/gate/plans/plan-debugger.md 3.2; libjs/dbg-client.mjs
+// reads it): what it needs to find C4IX's tasks and images in memory,
+// which it reads with the machine stopped and without the kernel's help.
+// C4 keeps no types in an image, so the offsets are here, worked out by
+// the compiler that laid the structs out. DBG_* is the layout; it changes
+// only with DBG_VERSION. Nothing in the kernel reads it.
+int c4ix_dbg[DBG_WORDS];
+void c4ix_dbg_init() {
+    struct task *t; struct cpu *c; struct shlib *sh; struct c4r_mod *md;
+    t = (struct task *)0; c = (struct cpu *)0; sh = (struct shlib *)0; md = (struct c4r_mod *)0;
+    c4ix_dbg[DBG_MAGIC] = 0x47424443;          // "CDBG", low byte first
+    c4ix_dbg[DBG_VERSION] = 1;
+    c4ix_dbg[DBG_WORD] = sizeof(int);
+    c4ix_dbg[DBG_CPU_SELF] = (int)&cpu_self;
+    c4ix_dbg[DBG_CPU_CUR] = (int)&c->cur;
+    c4ix_dbg[DBG_CPU_INTRAP] = (int)&c->intrap;
+    c4ix_dbg[DBG_CPU_ID] = (int)&c->id;
+    c4ix_dbg[DBG_TASK_HEAD] = (int)&task_head;
+    c4ix_dbg[DBG_T_NEXT] = (int)&t->next;
+    c4ix_dbg[DBG_T_ID] = (int)&t->id;
+    c4ix_dbg[DBG_T_STATE] = (int)&t->state;
+    c4ix_dbg[DBG_T_NAME] = (int)t->name;
+    c4ix_dbg[DBG_T_EXE] = (int)&t->exe;
+    c4ix_dbg[DBG_T_MMDIR] = (int)&t->mmdir;
+    c4ix_dbg[DBG_T_IMG_CODE] = (int)&t->img_code;
+    c4ix_dbg[DBG_T_IMG_LIBS] = (int)&t->img_libs;
+    c4ix_dbg[DBG_T_IMG_NLIBS] = (int)&t->img_nlibs;
+    c4ix_dbg[DBG_T_PARENT] = (int)&t->parent;
+    c4ix_dbg[DBG_SHLIBS] = (int)&shlibs;
+    c4ix_dbg[DBG_SH_PATH] = (int)sh->path;
+    c4ix_dbg[DBG_SH_MOD] = (int)&sh->mod;
+    c4ix_dbg[DBG_SH_NEXT] = (int)&sh->next;
+    c4ix_dbg[DBG_MOD_CODE] = (int)&md->code;
+    c4ix_dbg[DBG_MOD_CODELEN] = (int)&md->codelen;
+    c4ix_dbg[DBG_UOFF] = (int)&mmu_uoff;
+    c4ix_dbg[DBG_T_VFPARENT] = (int)&t->vfparent;
+}
+// Called when task T's image is in place and mapped for it (spawn, execve:
+// T's img_code is then where user mode sees its code), and at every death.
+// A debugger stops at them (gdb's _dl_debug_state), to set the breakpoints
+// that wait for a program, and to forget a task. All they do is note T
+// where the debugger reads it: a function that did nothing, -O would call
+// no more, and c4rlink then drop.
+void c4ix_dbg_loaded(struct task *t) { c4ix_dbg[DBG_LOADED] = (int)t; }
+void c4ix_dbg_gone(struct task *t) { c4ix_dbg[DBG_GONE] = (int)t; }

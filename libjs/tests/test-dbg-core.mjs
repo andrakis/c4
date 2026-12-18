@@ -159,9 +159,9 @@ class LazyDisk extends Map {
 const index = JSON.parse(readFileSync(join(ROOT, 'disk/index.json'), 'utf8'));
 const kernel = new Uint8Array(readFileSync(join(ROOT, 'c4ix32.c4r')));
 const CYCLES = Number(process.env.DBG_CYCLES || 40e6);
-function c4ix(attach) {
+function c4ix(attach, mmu = false) {
   const out = [];
-  const vm = createMachine({ arenaMb: 64, mhz: 100, mmu: false, wallNow: () => 1767225600000, wallRandom: () => 0.5,
+  const vm = createMachine({ arenaMb: 64, mhz: 100, mmu, wallNow: () => 1767225600000, wallRandom: () => 0.5,
     drives: [{ files: new LazyDisk(index), writable: false, sink: null }], onByte: b => out.push(b) });
   boot(vm, kernel, ['c4ix32.c4r']);
   const d = attach ? attach(vm) : null;
@@ -203,6 +203,26 @@ check(pt.length > 0, `C4IX ran ${CYCLES / 1e6}M cycles plainly (${plain.ms} ms),
     return d;
   });
   check(stops > 100 && same(regsOf(r.vm), pr) && text(r.out) === pt, 'stopped a hundred times on the way: the same run');
+}
+
+// ---- C4IX with the MMU: kernel mode's loop and user mode's, both copies ----
+{
+  const mp = c4ix(null, true);
+  const mr = regsOf(mp.vm), mt = text(mp.out);
+  check(mp.vm.mmu.on && mt.length > 0, `C4IX with the MMU ran ${CYCLES / 1e6}M cycles plainly (${mp.ms} ms)`);
+  let k = 0, u = 0, upc = 0;
+  const r = c4ix(vm => {
+    const d = new Debug().attach(vm);
+    const hot = vm.symbols.find(s => s.name === 'sys_dispatch');
+    d.addBreak({ addr: hot.addr, log: () => k++ });                 // kernel mode, under the MMU
+    d.addBreak({ addr: 0x7ffff000, space: 'u' });                   // user mode: its loops' copies run
+    // every user-mode instruction's address looked at: a tracepoint on the
+    // first one met, wherever it is
+    d.addBreak({ addr: 0x12345678, space: 'u' });
+    return d;
+  }, true);
+  check(k > 0 && same(regsOf(r.vm), mr) && text(r.out) === mt, `with breakpoints in both spaces, sys_dispatch traced ${k} times: the same run (${r.ms} ms)`,
+    `${JSON.stringify(regsOf(r.vm))} against ${JSON.stringify(mr)}`);
 }
 
 console.log(fail ? 'test-dbg-core: FAILED' : 'test-dbg-core: all OK');

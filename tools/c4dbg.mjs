@@ -10,21 +10,27 @@
 //                 it, the one the machine booted, by the path it was given
 //   --dir DIR     where to look for sources besides the current folder
 //                 (more than one may be given)
+//   --sysroot DIR where C4IX's programs are on the host (the folder its
+//                 disk is made from: c4ix-NAME.c4r is /bin/NAME); the
+//                 default, the image's folder's disk/
 //   -x FILE       run FILE's commands first, each echoed after the prompt
 //   --batch       then quit, rather than read more from stdin
 //
 // Commands (gdb's names): break/b, tbreak, delete, continue/c, step/s,
 // next/n, stepi/si, nexti/ni, finish, backtrace/bt, info registers|
-// breakpoints|threads|line, x/Nx|d|b|s, print/p [/x], set $reg = v,
+// breakpoints|threads|tasks|line, x/Nx|d|b|s, print/p [/x], set $reg = v,
 // list, disassemble, thread N, quit. Ctrl-C stops a running machine.
+// Under C4IX (the kernel has c4ix_dbg): break LOC [task N], a breakpoint
+// in a program not yet running waits for it, and bt goes through traps.
 
 import { createConnection } from 'node:net';
 import { readFileSync, existsSync } from 'node:fs';
-import { join, isAbsolute } from 'node:path';
+import { join, isAbsolute, dirname, basename } from 'node:path';
 import { createInterface } from 'node:readline';
 import { Wire, Target, Program, Session } from '../libjs/dbg-client.mjs';
+import { C4ix, sysrootImages } from '../libjs/dbg-c4ix.mjs';
 
-const o = { host: '127.0.0.1', port: 0, dirs: [], script: null, batch: false, image: null };
+const o = { host: '127.0.0.1', port: 0, dirs: [], script: null, batch: false, image: null, sysroot: null };
 const argv = process.argv.slice(2);
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
@@ -32,6 +38,7 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === '--host') o.host = argv[++i];
   else if (a === '--image') o.image = argv[++i];
   else if (a === '--dir') o.dirs.push(argv[++i]);
+  else if (a === '--sysroot') o.sysroot = argv[++i];
   else if (a === '-x') o.script = argv[++i];
   else if (a === '--batch') o.batch = true;
   else { console.error(`c4dbg: unknown option ${a}`); process.exit(2); }
@@ -44,7 +51,7 @@ await new Promise((res, rej) => { sock.once('connect', res); sock.once('error', 
 const wire = new Wire(s => sock.write(Buffer.from(s, 'latin1')));
 sock.on('data', d => wire.feed(d.toString('latin1')));
 let closed = false;
-sock.on('close', () => { closed = true; for (const w of wire.waiting.splice(0)) w('W00'); });
+sock.on('close', () => { closed = true; wire.close(); });
 
 const target = await new Target(wire).init();
 const imgPath = o.image || (target.image && target.image.path);
@@ -60,6 +67,11 @@ const source = path => {
 const session = new Session(target, prog, { print: s => console.log(s), source });
 console.log(`c4dbg: ${target.info.engine}, ${target.info.cpus} CPU${target.info.cpus > 1 ? 's' : ''}, ${imgPath}` +
   (prog.map ? `: ${prog.map.rows.length} rows over ${prog.files.length} files` : ': no source map (compile it -g)'));
+const os = await C4ix.detect(target, prog, sysrootImages(o.sysroot || join(dirname(imgPath), 'disk'), { existsSync, readFileSync, join, basename }));
+if (os) {
+  await session.setOs(os);
+  console.log(`c4dbg: C4IX, ${(await os.tasks()).length} tasks; programs from ${o.sysroot || join(dirname(imgPath), 'disk')}`);
+}
 
 let busy = false;
 process.on('SIGINT', () => { if (busy && !closed) wire.interrupt(); else process.exit(130); });

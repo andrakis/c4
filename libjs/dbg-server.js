@@ -17,7 +17,9 @@ import { STOP } from './c4m.js';
 
 const hex = v => (v >>> 0).toString(16);
 const hexBig = v => Math.max(0, Math.floor(v)).toString(16);
-const REGS = ['pc', 'sp', 'bp', 'a', 'mode', 'cpu', 'cycle', 'traph', 'interval'];
+// ptbr: the MMU's page directory (0 with it off); udir: the kernel's map of
+// user addresses; task: the running task's id by qC4.TaskAt, -1 unknown
+const REGS = ['pc', 'sp', 'bp', 'a', 'mode', 'cpu', 'cycle', 'traph', 'interval', 'ptbr', 'udir', 'task'];
 
 export function frame(payload) {
   let sum = 0;
@@ -143,6 +145,17 @@ export class DbgServer {
     if (p === 'qC4.Breaks') return d.breakpoints().map(b => `${hex(b.id)},${hex(b.addr)},${hex(b.hits)}`).join(';') || 'l';
     if (p.startsWith('qC4.Break:')) return hex(d.addBreak(parseBreak(p.slice(10))));
     if (p.startsWith('qC4.Delete:')) return d.removeBreak(parseInt(p.slice(11), 16)) ? 'OK' : 'E02';
+    // where the running task is: qC4.TaskAt:CUR,OFF (the word pointing at it, the id's offset in it)
+    if (p.startsWith('qC4.TaskAt:')) {
+      const [cur, off] = p.slice(11).split(',').map(x => parseInt(x, 16));
+      d.taskAt = { cur, off };
+      return 'OK';
+    }
+    // memory through a page directory: qC4.Vm:DIR,ADDR,LEN; '--' a byte not there
+    if (p.startsWith('qC4.Vm:')) {
+      const [dir, a, n] = p.slice(7).split(',').map(x => parseInt(x, 16));
+      return d.vread(dir, a, Math.min(n, 0x8000)).map(b => b === null ? '--' : b.toString(16).padStart(2, '0')).join('');
+    }
     if (p[0] === 'Z' || p[0] === 'z') {
       const [kind, addr] = p.slice(1).split(',').map(x => parseInt(x, 16));
       if (kind !== 0 && kind !== 1) return '';                       // watchpoints: D5
@@ -155,7 +168,7 @@ export class DbgServer {
     if (this.ended && /^[cgsmMpP]/.test(p)) return 'E03';
     if (p === 'g') {
       const r = d.regs(this.machine());
-      return REGS.map(n => n === 'cycle' ? word64(r.cycle) : le32(n === 'traph' ? r.trapHandler : n === 'interval' ? r.cycleInterval : r[n])).join('');
+      return REGS.map(n => regHex(r, n)).join('');
     }
     if (p[0] === 'p') { const n = parseInt(p.slice(1), 16); return regHex(d.regs(this.machine()), REGS[n]); }
     if (p[0] === 'P') {
@@ -208,6 +221,8 @@ function parseBreak(s) {
     const [k, v] = x.split('=');
     const n = parseInt(v, 16);
     if (k === 'cpu') b.cond.cpu = n;
+    else if (k === 'space') b.space = n ? 'u' : 'k';
+    else if (k === 'task') b.cond.task = n | 0;
     else if (k === 'mode') b.cond.mode = n;
     else if (k === 'bpmin') b.cond.bpMin = n | 0;
     else if (k === 'ignore') b.ignore = n;

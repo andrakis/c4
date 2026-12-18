@@ -16,11 +16,13 @@
 import { readC4r, analyse, opName } from './c4r.js';
 import { OP, hasOperand } from './c4m.js';
 import { frame, Framer, hexBytes } from './dbg-server.js';
+import { TLEV_ADDR } from '../src/c4bb/sim/arena.js';
 
 const hx = v => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 const hxs = v => '0x' + (v >>> 0).toString(16);
 const CALLS = new Set([OP.JSR, OP.JSRI, OP.JSRS, OP.JMPA]);
 const JUMPS = new Set([OP.JMP, OP.BZ, OP.BNZ, OP.JSR]);     // their operand is a code offset in the image
+const NOWHERE = { func: null, file: null, line: 0, off: -1, rowStart: false };
 
 // ---- the wire -------------------------------------------------------
 export class Wire {
@@ -35,7 +37,12 @@ export class Wire {
     const w = this.waiting.shift();
     if (w) w(p); else if (this.onAsync) this.onAsync(p);
   }
-  request(p) { return new Promise(res => { this.waiting.push(res); this.sendRaw(frame(p)); }); }
+  request(p) {
+    if (this.closed) return Promise.resolve(p === 'c' || p === 's' ? 'W00' : 'E.the machine has gone');
+    return new Promise(res => { this.waiting.push(res); this.sendRaw(frame(p)); });
+  }
+  // the connection ended (the machine with it): what waits is answered
+  close() { this.closed = true; for (const w of this.waiting.splice(0)) w('W00'); }
   interrupt() { this.sendRaw('\x03'); }
 }
 
@@ -180,15 +187,78 @@ export class Program {
 
 // ---- the session: gdb's commands ------------------------------------
 export class Session {
-  // print(line); source(path) -> text or null (may be async)
-  constructor(target, prog, { print, source }) {
+  // print(line); source(path) -> text or null (may be async). An OS layer
+  // (dbg-c4ix.mjs's C4ix) may be given as os: then user mode's addresses
+  // are its tasks' programs, read through their page tables.
+  constructor(target, prog, { print, source, os }) {
     this.t = target; this.p = prog; this.print = print; this.source = source || (() => null);
+    this.os = os || null;
     this.srcCache = new Map();
-    this.names = new Map();          // our breakpoint numbers -> server ids
+    this.names = new Map();          // our breakpoint numbers -> [{ id, addr, prog, space }] or { pending }
     this.nextNo = 1;
     this.lastFunc = null;
     this.listAt = null;
-    this.frameNo = 0;
+    this.hooks = new Map();          // server id -> what a stop there means (C4IX's c4ix_dbg_loaded)
+  }
+
+  // ---- C4IX: the hooks, set once the kernel is known -------------------
+  async setOs(os) {
+    this.os = os;
+    if (!os) return;
+    for (const f of this.p.funcNamed('c4ix_dbg_loaded'))
+      this.hooks.set(await this.t.breakAt(this.p.addr(f.start)), 'loaded');
+  }
+  // a stop at a hook: a program is in place, for the breakpoints that wait
+  async onHook(kind) {
+    const r = await this.t.regs();
+    if (kind !== 'loaded') return;
+    const t = await this.os.task(await this.t.word(r.sp + this.t.W));    // its argument, before its ENT
+    const prog = t.exe && t.code ? this.os.program(t.exe, t.code) : null;
+    if (!prog) return;
+    for (const [no, b] of this.names) {
+      if (!b.pending) continue;
+      const found = this.inProg(prog, b.pending.spec);
+      for (const a of found) {
+        const id = await this.t.breakAt(a, { space: 1, ...(b.pending.task !== undefined ? { task: b.pending.task } : {}) });
+        b.locs.push({ id, addr: a, prog, space: 'u' });
+        const w = prog.where(a);
+        this.print(`Breakpoint ${no} at ${hx(a)}` + (w.file ? `: file ${w.file}, line ${w.line}.` : '.') + ` [task ${t.id} ${t.name}]`);
+      }
+    }
+  }
+  // continue, through the hooks' stops
+  async cont() {
+    for (;;) {
+      const st = await this.t.cont();
+      if (this.os && !st.exited) await this.os.refresh();
+      if (st.reason === 'bp' && this.hooks.has(st.id)) { await this.onHook(this.hooks.get(st.id)); continue; }
+      return st;
+    }
+  }
+  async stepi() {
+    const st = await this.t.stepi();
+    if (this.os && !st.exited) await this.os.refresh();
+    return st;
+  }
+
+  // ---- where things are ------------------------------------------------
+  // what is at pc for a CPU in mode with registers r: its program, the
+  // line, the breakpoint space, and the page directory its memory needs
+  async at(pc, mode, r) {
+    if (this.os && mode && r.ptbr) {
+      const prog = await this.os.programAt(pc, r.task, r.ptbr);
+      return { prog, w: prog ? prog.where(pc) : NOWHERE, space: 'u', dir: r.ptbr };
+    }
+    return { prog: this.p, w: this.p.where(pc), space: 'k', dir: this.os ? r.udir : 0 };
+  }
+  async here() { const r = await this.t.regs(); return { r, ...(await this.at(r.pc, r.mode, r)) }; }
+  async word(a, dir) { return this.os ? this.os.word(a, dir) : this.t.word(a); }
+  async read(a, n, dir) { return this.os ? this.os.read(a, n, dir) : this.t.read(a, n); }
+  opAt(prog, pc) { return prog && prog.contains(pc) ? prog.code[prog.off(pc)] : -1; }
+  async taskName(r) {
+    if (!this.os || r.task < 0) return '';
+    const t = await this.os.taskById(r.task);
+    return t ? ` [task ${t.id} ${t.name}]` : ` [task ${r.task}]`;
   }
 
   async lines(path) {
@@ -210,10 +280,13 @@ export class Session {
     const one = async s => {
       if (s[0] === '$') { const r = await this.t.regs(); if (!(s.slice(1) in r)) throw new Error(`no register ${s}`); return r[s.slice(1)]; }
       if (/^-?(0x[0-9a-f]+|\d+)$/i.test(s)) return Number(s) | 0;
-      const f = this.p.funcNamed(s);
-      if (f.length) return this.p.addr(f[0].start);
-      const g = this.p.global(s);
-      if (g !== null) return g;
+      const { prog } = await this.here();
+      for (const p of prog && prog !== this.p ? [prog, this.p] : [this.p]) {
+        const f = p.funcNamed(s);
+        if (f.length) return p.addr(f[0].start);
+        const g = p.global(s);
+        if (g !== null && p === this.p) return g;
+      }
       throw new Error(`no symbol "${s}"`);
     };
     let v = await one(m[1]);
@@ -221,119 +294,162 @@ export class Session {
     return v | 0;
   }
 
-  // a location for break: FILE:LINE, LINE (in the current file), FUNC, *ADDR
-  async locate(spec) {
-    if (spec[0] === '*') return [await this.value(spec.slice(1))];
+  // a spec's addresses in one program: FILE:LINE, FILE:FUNC, FUNC
+  inProg(prog, spec) {
     const fl = /^(.+):(\d+)$/.exec(spec);
-    if (fl) return this.p.lineAddrs(fl[1], +fl[2]);
-    if (/^\d+$/.test(spec)) {
-      const r = await this.t.regs(), w = this.p.where(r.pc);
-      if (!w.file) throw new Error('no current file: give FILE:LINE');
-      return this.p.lineAddrs(w.file, +spec);
+    if (fl) return prog.lineAddrs(fl[1], +fl[2]);
+    const ff = /^(.+):([A-Za-z_$][\w$]*)$/.exec(spec);
+    if (ff) {
+      if (!prog.map) return [];
+      const starts = new Set(prog.map.funcs.filter(f => f.name === ff[2] && prog.files[f.file] && prog.fileMatches(prog.files[f.file].path, ff[1])).map(f => f.start));
+      return prog.funcs.filter(f => starts.has(f.start)).map(x => prog.bodyAddr(x));
     }
-    const f = this.p.funcNamed(spec);
-    if (!f.length) throw new Error(`no function "${spec}"`);
-    return f.map(x => this.p.bodyAddr(x));
+    return prog.funcNamed(spec).map(x => prog.bodyAddr(x));
+  }
+  // a location for break: [{ addr, prog, space }]. FILE:LINE, LINE (in the
+  // current file), FUNC, *ADDR; in the kernel (or the bare program) and,
+  // under C4IX, in every task's program
+  async locate(spec) {
+    const h = await this.here();
+    if (spec[0] === '*') return [{ addr: await this.value(spec.slice(1)), prog: h.prog, space: h.space }];
+    if (/^\d+$/.test(spec)) {
+      if (!h.w.file) throw new Error('no current file: give FILE:LINE');
+      return h.prog.lineAddrs(h.w.file, +spec).map(addr => ({ addr, prog: h.prog, space: h.space }));
+    }
+    const out = this.inProg(this.p, spec).map(addr => ({ addr, prog: this.p, space: 'k' }));
+    if (this.os) for (const { prog } of await this.os.programs())
+      for (const addr of this.inProg(prog, spec)) if (!out.some(o => o.addr === addr && o.space === 'u')) out.push({ addr, prog, space: 'u' });
+    return out;
   }
 
-  describe(addr) {
-    const w = this.p.where(addr);
+  describe(addr, prog = this.p) {
+    const w = prog ? prog.where(addr) : NOWHERE;
     if (!w.func) return `${hx(addr)} in ??`;
     return `${w.func.name} () at ${w.file || '??'}:${w.line}`;
   }
 
   async showStop(st, why = '') {
     if (st.exited) { this.print(`[the machine ended, status ${st.status}]`); return; }
-    const r = await this.t.regs(), w = this.p.where(r.pc);
+    const { r, prog, w } = await this.here();
     let head = '';
     if (st.reason === 'bp' && st.id) {
-      const no = [...this.names].find(([, ids]) => ids.includes(st.id));
+      const no = [...this.names].find(([, b]) => b.locs && b.locs.some(l => l.id === st.id));
       head = `\n${no ? 'Breakpoint ' + no[0] : 'Stopped'}, `;
     } else if (st.reason === 'pause') head = '\nPaused, ';
     else if (why === 'step' && w.func === this.lastFunc) head = null;
-    if (!w.func) this.print(`${head || ''}${hx(r.pc)} in ?? (outside ${this.p.path})`);
+    const task = await this.taskName(r);
+    if (!w.func) this.print(`${head || ''}${hx(r.pc)} in ??${prog ? '' : ` (${r.mode ? 'user' : 'kernel'} mode, no program known here)`}${task}`);
     else {
-      if (head !== null) this.print(`${head}${w.func.name} () at ${w.file || '??'}:${w.line}`);
+      if (head !== null) this.print(`${head}${w.func.name} () at ${w.file || '??'}:${w.line}${task}`);
       if (w.file && w.line) this.print(await this.srcLine(w.file, w.line));
       else this.print(`${hx(r.pc)} in ${w.func.name}`);
     }
     this.lastFunc = w.func;
-    this.frameNo = 0;
   }
 
-  // the frames, innermost first: { pc, bp, func, file, line, args }
+  // the frames, innermost first: { pc, bp, mode, func, file, line, args },
+  // and { trap } where a trap interrupted what is under it
   async backtrace(max = 64) {
-    const r = await this.t.regs();
-    let pc = r.pc, bp = r.bp;
+    const r = await this.t.regs(), W = this.t.W;
+    let pc = r.pc, bp = r.bp, sp = r.sp, mode = r.mode, fresh = true;
     const out = [];
-    for (let k = 0; k < max; k++) {
-      const w = this.p.where(k === 0 ? pc : pc - 4);
-      const fr = { pc, bp, ...w, args: [] };
+    for (let k = 0; out.length < max && k < 4 * max; k++) {
+      const c = await this.at(fresh ? pc : pc - W, mode, r);
+      const fr = { pc, bp, mode, prog: c.prog, ...c.w, args: [] };
       out.push(fr);
-      if (!w.func) break;
+      if (!c.w.func) break;
       let ret, nbp, argBase;
-      const W = this.t.W;
-      if (k === 0 && w.off === w.func.start) { ret = await this.t.word(r.sp); nbp = bp; argBase = r.sp + W; }
-      else { nbp = await this.t.word(bp); ret = await this.t.word(bp + W); argBase = bp + 2 * W; }
+      if (fresh && c.w.off === c.w.func.start) { ret = await this.word(sp, c.dir); nbp = bp; argBase = sp + W; }
+      else { nbp = await this.word(bp, c.dir); ret = await this.word(bp + W, c.dir); argBase = bp + 2 * W; }
+      fresh = false;
+      // a trap handler's frame (c4m.js trap): it returns to TLEV, and the
+      // frame holds what was interrupted -- pc, sp, bp, a, the mode
+      if (this.os && ret === TLEV_ADDR) {
+        const ipc = await this.t.word(bp + 2 * W), isp = await this.t.word(bp + 3 * W);
+        const ibp = await this.t.word(bp + 4 * W), imode = await this.t.word(bp + 6 * W);
+        out.push({ trap: true, pc: ipc, mode: imode });
+        pc = ipc; sp = isp; bp = ibp; mode = imode; fresh = true;
+        continue;
+      }
       // the caller's ADJ after its call says how many arguments there were
-      // (from memory: main's caller is the boot's trampoline, outside the image)
       if (ret >= 0x1000) {
-        if (await this.t.word(ret) === OP.ADJ) {
-          const n = Math.max(0, Math.min(await this.t.word(ret + W), 16));
-          for (let i = n - 1; i >= 0; i--) fr.args.push(await this.t.word(argBase + W * i));
+        const rc = await this.at(ret, mode, r);
+        if (await this.word(ret, rc.dir) === OP.ADJ) {
+          const n = Math.max(0, Math.min(await this.word(ret + W, rc.dir), 16));
+          for (let i = n - 1; i >= 0; i--) fr.args.push(await this.word(argBase + W * i, c.dir));
         }
       }
-      if (w.func.name === 'main') break;
+      if (c.w.func.name === 'main') break;
       pc = ret; bp = nbp;
     }
     return out;
   }
 
-  // run until the frame whose bp the caller has returns to ret
-  async runTo(ret, bpMin) {
-    const id = await this.t.breakAt(ret, { temp: 1, bpmin: bpMin, cpu: this.t.cpu });
-    const st = await this.t.cont();
-    if (!(st.reason === 'bp' && st.id === id)) await this.t.del(id);
-    return { st, ours: st.reason === 'bp' && st.id === id };
+  // run until the frame whose bp the caller has returns to ret: in user
+  // mode, the same task's
+  async runTo(ret, bpMin, c, r) {
+    const cond = { temp: 1, bpmin: bpMin, cpu: this.t.cpu };
+    if (c && c.space === 'u') { cond.space = 1; if (r.task >= 0) cond.task = r.task; delete cond.cpu; }
+    const id = await this.t.breakAt(ret, cond);
+    const st = await this.cont();
+    const ours = st.reason === 'bp' && st.id === id;
+    if (!ours) await this.t.del(id);
+    return { st, ours };
+  }
+  // a step from user mode that a trap took into the kernel (a syscall, an
+  // interrupt): on to where it goes back, in the same task
+  async backToUser(r0) {
+    const r = await this.t.regs();
+    if (!this.os || !r0.mode || r.mode) return null;
+    const ipc = await this.t.word(r.bp + 2 * this.t.W);
+    const id = await this.t.breakAt(ipc, { temp: 1, space: 1, ...(r0.task >= 0 ? { task: r0.task } : {}) });
+    const st = await this.cont();
+    if (!(st.reason === 'bp' && st.id === id)) { await this.t.del(id); return st; }
+    return null;
   }
 
   // step and next: an instruction at a time until a new line starts
   async lineStep(over) {
-    const r0 = await this.t.regs(), w0 = this.p.where(r0.pc);
-    let lastPc = r0.pc;
+    const h0 = await this.here();
+    if (!h0.prog) throw new Error('no program known here: stepi steps instructions');
+    let lastPc = h0.r.pc;
     for (let n = 0; n < 1e6; n++) {
-      const pc = (await this.t.regs()).pc;
-      const op = this.p.contains(pc) ? this.p.code[this.p.off(pc)] : -1;
-      let st = await this.t.stepi();
+      const r = await this.t.regs();
+      const c = await this.at(r.pc, r.mode, r);
+      const op = this.opAt(c.prog, r.pc);
+      let st = await this.stepi();
       if (st.exited || st.reason === 'bp') return st;
-      let r = await this.t.regs();
-      if (CALLS.has(op) && (this.p.starts.has(this.p.off(r.pc)) || !this.p.contains(r.pc))) {
-        const into = this.p.where(r.pc);
-        if (over || !into.func || !this.p.map) {
-          const { st: s2, ours } = await this.runTo(await this.t.word(r.sp), r.bp);
+      const away = await this.backToUser(r);
+      if (away) return away;
+      let r2 = await this.t.regs();
+      let c2 = await this.at(r2.pc, r2.mode, r2);
+      if (CALLS.has(op) && r2.mode === r.mode && (!c2.prog || c2.prog !== c.prog || c.prog.starts.has(c.prog.off(r2.pc)))) {
+        if (over || !c2.w.func || !c2.prog.map) {
+          const { st: s2, ours } = await this.runTo(await this.word(r2.sp, c2.dir), r2.bp, c2, r2);
           if (!ours) return s2;
-          r = await this.t.regs();
+          r2 = await this.t.regs();
+          c2 = await this.at(r2.pc, r2.mode, r2);
         } else {
-          if (this.p.code[this.p.off(r.pc)] === OP.ENT) st = await this.t.stepi();
+          if (this.opAt(c2.prog, r2.pc) === OP.ENT) st = await this.stepi();
           return st;
         }
       }
-      const w = this.p.where(r.pc);
-      if (!w.func) return st;                       // out of the program: its boot code
-      if (w.line && w.rowStart && (w.line !== w0.line || w.func !== w0.func || r.pc <= lastPc)) return st;
-      lastPc = r.pc;
+      if (!c2.w.func) return st;                    // out of the program: its boot code
+      const w = c2.w;
+      if (w.line && w.rowStart && (w.line !== h0.w.line || w.func !== h0.w.func || r2.pc <= lastPc)) return st;
+      lastPc = r2.pc;
     }
     return this.t.lastStop;
   }
 
   async finish() {
-    const r = await this.t.regs(), w = this.p.where(r.pc);
-    if (!w.func) throw new Error('not in a function of the program');
+    const { r, w, dir, space } = await this.here();
+    if (!w.func) throw new Error('not in a function of a program');
     let ret, bpMin;
-    if (w.off === w.func.start) { ret = await this.t.word(r.sp); bpMin = r.bp; }
-    else { ret = await this.t.word(r.bp + this.t.W); bpMin = await this.t.word(r.bp); }
+    if (w.off === w.func.start) { ret = await this.word(r.sp, dir); bpMin = r.bp; }
+    else { ret = await this.word(r.bp + this.t.W, dir); bpMin = await this.word(r.bp, dir); }
     this.print(`Run till exit from ${w.func.name} ()`);
-    const { st, ours } = await this.runTo(ret, bpMin);
+    const { st, ours } = await this.runTo(ret, bpMin, { space }, r);
     if (ours) {
       const a = (await this.t.regs()).a;
       await this.showStop({ reason: 'finish' });
@@ -343,67 +459,76 @@ export class Session {
   }
 
   async disas(spec) {
-    const r = await this.t.regs();
-    const addr = spec ? (await this.locate(spec))[0] : r.pc;
-    const f = this.p.funcAt(this.p.off(addr));
-    if (!f) throw new Error(`no function at ${hx(addr)}`);
+    const h = await this.here();
+    const loc = spec ? (await this.locate(spec))[0] : { addr: h.r.pc, prog: h.prog };
+    const p = loc && loc.prog;
+    const f = p && p.funcAt(p.off(loc.addr));
+    if (!f) throw new Error(`no function at ${hx(loc ? loc.addr : h.r.pc)}`);
     this.print(`Dump of ${f.name}:`);
-    for (const ins of this.p.an.insns) {
+    for (const ins of p.an.insns) {
       if (ins.off < f.start || ins.off >= f.end) continue;
-      const a = this.p.addr(ins.off);
+      const a = p.addr(ins.off);
       let arg = hasOperand(ins.op) ? ` ${ins.arg}` : '';
       if (JUMPS.has(ins.op)) {
-        const to = this.p.addr(ins.arg), g = this.p.funcAt(ins.arg);
-        arg = ` ${hx(to)}${g ? ` <${g.name}+${(ins.arg - g.start) * this.p.W}>` : ''}`;
+        const to = p.addr(ins.arg), g = p.funcAt(ins.arg);
+        arg = ` ${hx(to)}${g ? ` <${g.name}+${(ins.arg - g.start) * p.W}>` : ''}`;
       }
-      this.print(`${a === r.pc ? '=> ' : '   '}${hx(a)} <+${(ins.off - f.start) * this.p.W}>:\t${opName(ins.op)}${arg}`);
+      this.print(`${a === h.r.pc ? '=> ' : '   '}${hx(a)} <+${(ins.off - f.start) * p.W}>:\t${opName(ins.op)}${arg}`);
     }
   }
 
   async exec(line) {
     // x/4x and p/x: the format is the argument's
-    const [cmd0, ...rest] = line.trim().replace(/^(\w+)\//, '$1 /').split(/\s+/);
-    const cmd = cmd0;
+    const [cmd, ...rest] = line.trim().replace(/^(\w+)\//, '$1 /').split(/\s+/);
     const arg = rest.join(' ');
     if (!cmd) return true;
     switch (cmd) {
       case 'b': case 'break': case 'tb': case 'tbreak': {
-        if (!arg) throw new Error('break where?');
-        const addrs = await this.locate(arg);
-        if (!addrs.length) throw new Error(`no code at ${arg}`);
-        const temp = cmd[0] === 't' ? { temp: 1 } : {};
-        const ids = [];
-        for (const a of addrs) ids.push(await this.t.breakAt(a, temp));
+        const m = /^(.*?)(?:\s+task\s+(\S+))?$/.exec(arg);
+        const spec = m[1], task = m[2] !== undefined ? await this.value(m[2]) : undefined;
+        if (!spec) throw new Error('break where?');
+        const temp = cmd[0] === 't';
+        const locs = await this.locate(spec);
         const no = this.nextNo++;
-        this.names.set(no, ids);
-        for (const a of addrs) {
-          const w = this.p.where(a);
-          this.print(`${temp.temp ? 'Temporary breakpoint' : 'Breakpoint'} ${no} at ${hx(a)}` + (w.file ? `: file ${w.file}, line ${w.line}.` : '.'));
+        const b = { locs: [] };
+        this.names.set(no, b);
+        if (!locs.length) {
+          if (!this.os || spec[0] === '*') { this.names.delete(no); this.nextNo--; throw new Error(`no code at ${spec}`); }
+          b.pending = { spec, task };
+          this.print(`Breakpoint ${no} (${spec}) pending: set when a program that has it starts.`);
+          return true;
+        }
+        for (const l of locs) {
+          const cond = { ...(temp ? { temp: 1 } : {}), ...(l.space === 'u' ? { space: 1 } : {}), ...(task !== undefined ? { task } : {}) };
+          b.locs.push({ id: await this.t.breakAt(l.addr, cond), addr: l.addr, prog: l.prog, space: l.space });
+          const w = l.prog.where(l.addr);
+          this.print(`${temp ? 'Temporary breakpoint' : 'Breakpoint'} ${no} at ${hx(l.addr)}` + (w.file ? `: file ${w.file}, line ${w.line}.` : '.') +
+            (l.space === 'u' ? ` (${l.prog.guest || l.prog.path})` : ''));
         }
         return true;
       }
       case 'd': case 'delete': {
         const nos = arg ? arg.split(/\s+/).map(Number) : [...this.names.keys()];
-        for (const no of nos) { for (const id of this.names.get(no) || []) await this.t.del(id); this.names.delete(no); }
+        for (const no of nos) { const b = this.names.get(no); if (b) for (const l of b.locs) await this.t.del(l.id); this.names.delete(no); }
         return true;
       }
-      case 'c': case 'continue': case 'r': case 'run': await this.showStop(await this.t.cont()); return true;
+      case 'c': case 'continue': case 'r': case 'run': await this.showStop(await this.cont()); return true;
       case 'si': case 'stepi': case 'ni': case 'nexti': {
         const n = Math.max(1, Number(arg) || 1);
         let st;
         for (let i = 0; i < n; i++) {
-          const pc = (await this.t.regs()).pc;
-          const op = this.p.contains(pc) ? this.p.code[this.p.off(pc)] : -1;
-          st = await this.t.stepi();
+          const r = await this.t.regs(), c = await this.at(r.pc, r.mode, r);
+          const op = this.opAt(c.prog, r.pc);
+          st = await this.stepi();
           if (st.exited) break;
           if (cmd[0] === 'n' && CALLS.has(op)) {
-            const r = await this.t.regs();
-            ({ st } = await this.runTo(await this.t.word(r.sp), r.bp));
+            const r2 = await this.t.regs(), c2 = await this.at(r2.pc, r2.mode, r2);
+            ({ st } = await this.runTo(await this.word(r2.sp, c2.dir), r2.bp, c2, r2));
           }
         }
-        const r = await this.t.regs(), w = this.p.where(r.pc);
+        const { r, w } = await this.here();
         if (st.exited) await this.showStop(st);
-        else this.print(`${hx(r.pc)}\t${w.func ? `${w.func.name}+${(w.off - w.func.start) * this.p.W}` : '??'}${w.line ? ` (${w.file}:${w.line})` : ''}`);
+        else this.print(`${hx(r.pc)}\t${w.func ? `${w.func.name}+${(w.off - w.func.start) * this.t.W}` : '??'}${w.line ? ` (${w.file}:${w.line})` : ''}`);
         return true;
       }
       case 's': case 'step': case 'n': case 'next': {
@@ -418,11 +543,14 @@ export class Session {
       case 'fin': case 'finish': await this.finish(); return true;
       case 'bt': case 'backtrace': case 'where': {
         const fr = await this.backtrace(Number(arg) || 64);
-        fr.forEach((f, i) => {
+        let i = 0;
+        for (const f of fr) {
+          if (f.trap) { this.print(`    <trap from ${f.mode ? 'user' : 'kernel'} mode at ${hx(f.pc)}>`); continue; }
           const args = f.args.length ? f.args.map(hxs).join(', ') : '';
           this.print(f.func ? `#${i}  ${i ? hx(f.pc) + ' in ' : ''}${f.func.name} (${args}) at ${f.file || '??'}:${f.line}`
                             : `#${i}  ${hx(f.pc)} in ??`);
-        });
+          i++;
+        }
         return true;
       }
       case 'i': case 'info': {
@@ -433,30 +561,47 @@ export class Session {
         } else if (/^b(reak(points)?)?$/.test(what)) {
           const live = new Map((await this.t.breaks()).map(b => [b.id, b]));
           this.print('Num  Address     Hits  What');
-          for (const [no, ids] of this.names) for (const id of ids) {
-            const b = live.get(id);
-            if (!b) continue;
-            this.print(`${String(no).padEnd(5)}${hx(b.addr)}  ${String(b.hits).padEnd(5)} ${this.describe(b.addr)}`);
+          for (const [no, b] of this.names) {
+            if (b.pending && !b.locs.length) this.print(`${String(no).padEnd(5)}<pending>         ${b.pending.spec}`);
+            for (const l of b.locs) {
+              const x = live.get(l.id);
+              if (x) this.print(`${String(no).padEnd(5)}${hx(x.addr)}  ${String(x.hits).padEnd(5)} ${this.describe(x.addr, l.prog)}`);
+            }
           }
         } else if (/^th(reads)?$/.test(what)) {
           const cur = this.t.cpu;
           for (const c of await this.t.threads()) {
             await this.t.select(c);
-            const r = await this.t.regs();
-            this.print(`${c === cur ? '*' : ' '} CPU ${c}  ${this.describe(r.pc)}`);
+            const r = await this.t.regs(), h = await this.at(r.pc, r.mode, r);
+            this.print(`${c === cur ? '*' : ' '} CPU ${c}  ${r.mode ? 'user  ' : 'kernel'} ${this.describe(r.pc, h.prog)}${await this.taskName(r)}`);
           }
           await this.t.select(cur);
-        } else if (what === 'line') {
+        } else if (/^tasks?$/.test(what)) {
+          if (!this.os) throw new Error('no operating system known: info tasks is C4IX\'s');
           const r = await this.t.regs();
-          this.print(this.describe(arg.replace(/^line\s*/, '') ? (await this.locate(rest.slice(1).join(' ')))[0] : r.pc));
+          this.print('  ID  PARENT  STATE     NAME            PROGRAM');
+          for (const t of await this.os.tasks())
+            this.print(`${t.id === r.task ? '*' : ' '}${String(t.id).padStart(3)}  ${String(t.parent).padStart(6)}  ${this.os.stateName(t.state).padEnd(8)}  ${t.name.padEnd(14)}  ${t.exe || '(kernel)'}`);
+        } else if (/^sh(ared(library)?)?$/.test(what)) {
+          if (!this.os) throw new Error('no operating system known: info sharedlibrary is C4IX\'s');
+          this.print('Code (physical)  Words   Path                          Host file');
+          for (const s of await this.os.shlibs()) {
+            const im = this.os.image(s.path);
+            this.print(`${hx(s.code)}       ${String(s.words).padEnd(7)} ${s.path.padEnd(30)} ${im ? im.path : '(not found)'}`);
+          }
+        } else if (what === 'line') {
+          const h = await this.here();
+          const l = rest.length > 1 ? (await this.locate(rest.slice(1).join(' ')))[0] : { addr: h.r.pc, prog: h.prog };
+          this.print(this.describe(l.addr, l.prog));
         } else throw new Error(`info ${what}: not known`);
         return true;
       }
-      case 'thread': { const c = Number(arg); await this.t.select(c); this.print(`[CPU ${c}] ${this.describe((await this.t.regs()).pc)}`); return true; }
+      case 'thread': { const c = Number(arg); await this.t.select(c); const r = await this.t.regs(); const h = await this.at(r.pc, r.mode, r); this.print(`[CPU ${c}] ${this.describe(r.pc, h.prog)}${await this.taskName(r)}`); return true; }
       case 'p': case 'print': {
         const m = /^(?:\/x\s*)?(.*)$/.exec(arg);
+        const { dir } = await this.here();
         const v = await this.value(m[1].replace(/^\*/, ''));
-        const val = arg.replace(/^\/x\s*/, '')[0] === '*' || (!m[1].startsWith('$') && this.p.global(m[1]) !== null) ? await this.t.word(v) : v;
+        const val = arg.replace(/^\/x\s*/, '')[0] === '*' || (!m[1].startsWith('$') && this.p.global(m[1]) !== null) ? await this.word(v, dir) : v;
         this.print(arg.startsWith('/x') ? hxs(val) : `${val}`);
         return true;
       }
@@ -469,15 +614,16 @@ export class Session {
       case 'x': {
         const m = /^\/(\d*)([xdsb]?)\s+(.+)$/.exec(arg) || ['', '1', 'x', arg];
         const n = Math.max(1, Number(m[1]) || 1), f = m[2] || 'x', at = await this.value(m[3]);
+        const { dir } = await this.here();
         if (f === 's') {
-          const b = await this.t.read(at, 256);
+          const b = await this.read(at, 256, dir);
           const e = b.indexOf(0);
           this.print(`${hx(at)}:\t"${new TextDecoder('latin1').decode(b.subarray(0, e < 0 ? 256 : e))}"`);
         } else if (f === 'b') {
-          const b = await this.t.read(at, n);
+          const b = await this.read(at, n, dir);
           for (let i = 0; i < n; i += 8) this.print(`${hx(at + i)}:\t${[...b.subarray(i, i + 8)].map(x => '0x' + x.toString(16).padStart(2, '0')).join('\t')}`);
         } else {
-          const b = await this.t.read(at, 4 * n);
+          const b = await this.read(at, 4 * n, dir);
           const w = i => b[i] | b[i + 1] << 8 | b[i + 2] << 16 | b[i + 3] << 24;
           for (let i = 0; i < n; i += 4) {
             const cells = [];
@@ -489,12 +635,14 @@ export class Session {
       }
       case 'l': case 'list': {
         let file, line;
+        const h = await this.here();
+        const prog = h.prog || this.p;
         if (arg) {
           const fl = /^(.+):(\d+)$/.exec(arg);
-          if (fl) { file = this.p.files.find(f => this.p.fileMatches(f.path, fl[1]))?.path; line = +fl[2]; }
-          else { const a = (await this.locate(arg))[0]; const w = this.p.where(a); file = w.file; line = w.line; }
+          if (fl) { file = prog.files.find(f => prog.fileMatches(f.path, fl[1]))?.path || this.p.files.find(f => this.p.fileMatches(f.path, fl[1]))?.path; line = +fl[2]; }
+          else { const l = (await this.locate(arg))[0]; const w = l ? l.prog.where(l.addr) : NOWHERE; file = w.file; line = w.line; }
         } else if (this.listAt) ({ file, line } = this.listAt);
-        else { const w = this.p.where((await this.t.regs()).pc); file = w.file; line = w.line; }
+        else { file = h.w.file; line = h.w.line; }
         if (!file) throw new Error('no source here');
         const ls = await this.lines(file);
         if (!ls) throw new Error(`${file}: not found`);

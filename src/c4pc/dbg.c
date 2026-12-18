@@ -28,12 +28,13 @@
 enum { R_BP = 1, R_PAUSE, R_STEP };
 
 typedef struct dbgbp {
-  i32 id; word addr; word bpmin; i32 cpu, mode, ignore; u32 hits;
-  u8 temp, has_cpu, has_mode, has_bpmin;
+  i32 id; word addr; word bpmin; i32 cpu, mode, ignore, task; u32 hits;
+  u8 temp, has_cpu, has_mode, has_bpmin, has_task, user;   /* user: a task's virtual address (the user loop's) */
 } dbgbp;
 
 struct dbgst {
-  u8 *bpk;
+  u8 *bpk, *bpu;                            /* physical (kernel, no MMU), and user, page tables */
+  int has_task; word task_cur, task_off;    /* qC4.TaskAt: where the running task's id is */
   dbgbp *bp; int nbp, cap; i32 next_id;
   machine *m0; machine **cpus; int ncpu;
   int st_has, st_reason, st_cpu; i32 st_id; word st_pc; i64 st_cycle;
@@ -49,38 +50,52 @@ struct dbgst {
 /* ---------------------------------------------------------------- */
 /* breakpoints */
 
-static void page_mark(dbgst *d, uword page) {
+static void page_mark(dbgst *d, uword page, int user) {
   u8 any = 0;
-  for (int k = 0; k < d->nbp; k++) if (DBG_PAGE(d->bp[k].addr) == page) { any = 1; break; }
-  d->bpk[page] = any;
+  for (int k = 0; k < d->nbp; k++) if (d->bp[k].user == user && DBG_PAGE(d->bp[k].addr) == page) { any = 1; break; }
+  (user ? d->bpu : d->bpk)[page] = any;
 }
 static i32 bp_add(dbgst *d, dbgbp b) {
   if (d->nbp == d->cap) { d->cap = d->cap ? 2 * d->cap : 16; d->bp = xrealloc(d->bp, (size_t)d->cap * sizeof *d->bp); }
   b.id = d->next_id++;
   b.hits = 0;
   d->bp[d->nbp++] = b;
-  d->bpk[DBG_PAGE(b.addr)] = 1;
+  (b.user ? d->bpu : d->bpk)[DBG_PAGE(b.addr)] = 1;
   return b.id;
 }
 static int bp_del(dbgst *d, i32 id) {
   for (int k = 0; k < d->nbp; k++) if (d->bp[k].id == id) {
     uword page = DBG_PAGE(d->bp[k].addr);
+    int user = d->bp[k].user;
     d->bp[k] = d->bp[--d->nbp];
-    page_mark(d, page);
+    page_mark(d, page, user);
     return 1;
   }
   return 0;
 }
 
+/* a word as CPU m sees it in kernel mode: its own CPU-local window, else memory */
+static word kword(machine *m, word x) {
+  if (m->smp && x >= LOCAL_BASE && x < LOCAL_END && (x & (WB - 1)) == 0) return m->local[(x - LOCAL_BASE) >> WSH];
+  return x >= 0 && (uword)x + WB <= m->dv->size ? m->dv->w[(uword)x >> WSH] : 0;
+}
+/* the id of the task CPU m runs (qC4.TaskAt), -1 if none is known */
+static word task_id(dbgst *d, machine *m) {
+  if (!d->has_task) return -1;
+  word t = kword(m, d->task_cur);
+  return t ? kword(m, t + d->task_off) : -1;
+}
+
 /* the loop's look, on a page with a breakpoint: 1 to stop before pc. The
  * loop's registers come as arguments: m's own are as of its last SAVE */
-int dbg_at_k(machine *m, word pc, word sp, word bp, word a, i64 cycle) {
+static int dbg_at(machine *m, word pc, word sp, word bp, word a, i64 cycle, int user) {
   dbgst *d = m->dbgp;
   (void)sp; (void)a;
   if (m->dbg_skip_on && m->dbg_skip == pc) { m->dbg_skip_on = 0; return 0; }
   for (int k = 0; k < d->nbp; k++) {
     dbgbp *b = &d->bp[k];
-    if (b->addr != pc) continue;
+    if (b->addr != pc || b->user != user) continue;
+    if (b->has_task && task_id(d, m) != b->task) continue;
     if (b->has_cpu && m->cpu_id != b->cpu) continue;
     if (b->has_mode && m->mode != b->mode) continue;
     if (b->has_bpmin && (uword)bp < (uword)b->bpmin) continue;
@@ -93,14 +108,14 @@ int dbg_at_k(machine *m, word pc, word sp, word bp, word a, i64 cycle) {
   }
   return 0;
 }
+int dbg_at_k(machine *m, word pc, word sp, word bp, word a, i64 cycle) { return dbg_at(m, pc, sp, bp, a, cycle, 0); }
+int dbg_at_u(machine *m, word pc, word sp, word bp, word a, i64 cycle) { return dbg_at(m, pc, sp, bp, a, cycle, 1); }
 
 /* machine_run's, attached: the loops with looks while a breakpoint is set */
 int dbg_run(machine *m, i64 max_cycles) {
   dbgst *d = m->dbgp;
   if (!d->nbp) return m->mmu && m->mmu->on ? mmu_run(m->mmu, max_cycles) : eng_run_plain(m, max_cycles);
-  /* the MMU's loops' copies are D3's: until then it runs as it would */
-  if (m->mmu && m->mmu->on) return mmu_run(m->mmu, max_cycles);
-  return eng_run_plain_dbg(m, max_cycles);
+  return m->mmu && m->mmu->on ? mmu_run_dbg(m->mmu, max_cycles) : eng_run_plain_dbg(m, max_cycles);
 }
 
 /* one instruction on CPU m, the others still */
@@ -119,11 +134,12 @@ static void dbg_resume(dbgst *d) {
 dbgst *dbg_attach(machine *m, void (*send)(void *, const char *, u32), void *ctx, int wait, const char *path) {
   dbgst *d = xmalloc(sizeof *d);
   d->bpk = xmalloc(DBG_PAGES);
+  d->bpu = xmalloc(DBG_PAGES);
   d->next_id = 1;
   d->m0 = m;
   if (m->smp) { d->cpus = m->smp->cpu; d->ncpu = m->smp->n; }
   else { d->cpus = xmalloc(sizeof *d->cpus); d->cpus[0] = m; d->ncpu = 1; }
-  for (int k = 0; k < d->ncpu; k++) { d->cpus[k]->dbgp = d; d->cpus[k]->dbg_bpk = d->bpk; d->cpus[k]->dbg_skip_on = 0; }
+  for (int k = 0; k < d->ncpu; k++) { d->cpus[k]->dbgp = d; d->cpus[k]->dbg_bpk = d->bpk; d->cpus[k]->dbg_bpu = d->bpu; d->cpus[k]->dbg_skip_on = 0; }
   d->send = send; d->ctx = ctx;
   d->acks = 1;
   d->running = !wait;
@@ -211,6 +227,7 @@ void dbg_client_new(dbgst *d) { d->acks = 1; d->in_len = 0; }
 void dbg_client_gone(dbgst *d) {
   d->nbp = 0;
   memset(d->bpk, 0, DBG_PAGES);
+  memset(d->bpu, 0, DBG_PAGES);
   d->pending = 0;
   if (!d->running && !d->ended) { dbg_resume(d); d->running = 1; }
 }
@@ -233,15 +250,19 @@ static int parse_break(const char *p, dbgbp *b) {
     else if (starts(k, "bpmin=")) { b->has_bpmin = 1; b->bpmin = (word)v; }
     else if (starts(k, "ignore=")) b->ignore = (i32)v;
     else if (starts(k, "temp=")) b->temp = v != 0;
+    else if (starts(k, "space=")) b->user = v != 0;
+    else if (starts(k, "task=")) { b->has_task = 1; b->task = (i32)v; }
     else return 0;
   }
   return *p == 0;
 }
 
+enum { NREGS = 12 };
 static void regs_out(dbgst *d, machine *m, int which) {   /* -1: all, as 'g' */
-  unsigned long long v[9] = { (uword)m->pc, (uword)m->sp, (uword)m->bp, (uword)m->a, (uword)m->mode, (unsigned)m->cpu_id,
-                              (unsigned long long)m->cycle, (uword)m->trap_handler, (uword)m->cycle_interval };
-  for (int k = 0; k < 9; k++) if (which < 0 || which == k) out_le(d, v[k], k == 6 ? 8 : WB);
+  unsigned long long v[NREGS] = { (uword)m->pc, (uword)m->sp, (uword)m->bp, (uword)m->a, (uword)m->mode, (unsigned)m->cpu_id,
+                              (unsigned long long)m->cycle, (uword)m->trap_handler, (uword)m->cycle_interval,
+                              m->mmu && m->mmu->on ? (uword)m->mmu->ptbr : 0, m->udir, (uword)task_id(d, m) };
+  for (int k = 0; k < NREGS; k++) if (which < 0 || which == k) out_le(d, v[k], k == 6 ? 8 : WB);
 }
 
 static void packet(dbgst *d, char *p) {
@@ -271,7 +292,28 @@ static void packet(dbgst *d, char *p) {
     out_s(d, ";mmu:"); out_x(d, m0->mmu && m0->mmu->on ? 1 : 0); out_s(d, ";loops:1;");
     send_out(d); return;
   }
-  if (!strcmp(p, "qC4.Regs")) { reply(d, "pc,sp,bp,a,mode,cpu,cycle,traph,interval"); return; }
+  if (!strcmp(p, "qC4.Regs")) { reply(d, "pc,sp,bp,a,mode,cpu,cycle,traph,interval,ptbr,udir,task"); return; }
+  if (starts(p, "qC4.TaskAt:")) {
+    const char *q = p + 11;
+    d->task_cur = (word)hexv(&q); if (*q == ',') q++; d->task_off = (word)hexv(&q);
+    d->has_task = 1;
+    reply(d, "OK"); return;
+  }
+  /* memory through a page directory: qC4.Vm:DIR,ADDR,LEN, "--" a byte not there */
+  if (starts(p, "qC4.Vm:")) {
+    const char *q = p + 7;
+    u32 dir = (u32)hexv(&q); if (*q == ',') q++;
+    u32 a = (u32)hexv(&q); if (*q == ',') q++;
+    unsigned long long n = hexv(&q); if (n > 0x8000) n = 0x8000;
+    for (unsigned long long k = 0; k < n; k++) {
+      u32 va = a + (u32)k;
+      i64 w = pte_word(m0, dir, va);
+      word pte = w < 0 ? 0 : m0->w[w];
+      uword pa = ((uword)pte & ~(uword)4095) + (va & 4095);
+      if ((pte & 1) && pa < m0->size) out_byte(d, m0->u8[pa]); else out_s(d, "--");
+    }
+    send_out(d); return;
+  }
   if (!strcmp(p, "qC4.Image")) {
     if (!d->path) { reply(d, "E01"); return; }
     out_s(d, "path:"); for (const char *s = d->path; *s; s++) out_byte(d, (u8)*s);
@@ -309,7 +351,7 @@ static void packet(dbgst *d, char *p) {
   if (d->ended && strchr("cgsmMpP", p[0])) { reply(d, "E03"); return; }
   machine *m = cur(d);
   if (!strcmp(p, "g")) { regs_out(d, m, -1); send_out(d); return; }
-  if (p[0] == 'p') { const char *q = p + 1; int n = (int)hexv(&q); if (n < 0 || n > 8) { reply(d, "E01"); return; } regs_out(d, m, n); send_out(d); return; }
+  if (p[0] == 'p') { const char *q = p + 1; int n = (int)hexv(&q); if (n < 0 || n >= NREGS) { reply(d, "E01"); return; } regs_out(d, m, n); send_out(d); return; }
   if (p[0] == 'P') {
     const char *q = p + 1; int n = (int)hexv(&q);
     if (*q++ != '=') { reply(d, "E01"); return; }

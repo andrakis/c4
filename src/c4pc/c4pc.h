@@ -470,7 +470,7 @@ struct machine {
    * breakpoints' page table (a byte a 4 KB page), and the pc this CPU
    * runs once without looking (the breakpoint it stopped at). Last, so
    * that no field the loops use moves */
-  struct dbgst *dbgp; const u8 *dbg_bpk; word dbg_skip; int dbg_skip_on;
+  struct dbgst *dbgp; const u8 *dbg_bpk, *dbg_bpu; word dbg_skip; int dbg_skip_on;
 };
 
 /* the swap's lock: its pages, and its registers, are every CPU's own to
@@ -613,6 +613,8 @@ typedef struct dbgst dbgst;
 dbgst *dbg_attach(machine *m, void (*send)(void *ctx, const char *s, u32 n), void *ctx, int wait, const char *path);
 int  dbg_run(machine *m, i64 max_cycles);
 int  dbg_at_k(machine *m, word pc, word sp, word bp, word a, i64 cycle);
+int  dbg_at_u(machine *m, word pc, word sp, word bp, word a, i64 cycle);   /* ... a task's virtual pc (mmu.c) */
+int  mmu_run_dbg(mmu *u, i64 max_cycles);
 void dbg_feed(dbgst *d, const u8 *b, u32 n);
 int  dbg_running(dbgst *d);            /* the host's loop may run the machine */
 int  dbg_pause_req(dbgst *d);          /* ... and, between runs: the client asked it to stop */

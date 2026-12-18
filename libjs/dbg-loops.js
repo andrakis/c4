@@ -21,11 +21,12 @@
 // null, and dbg.js steps an instruction at a time instead.
 
 import { Machine, OP, STOP, TRAP, hasOperand, isPlainOp } from './c4m.js';
+import { Mmu, LIMIT, runUserId } from './mmu.js';
 import { OPNAMES } from '../src/c4bb/sim/devices.js';
 import { fpuFloat } from '../src/c4bb/sim/fpu.js';
 
 // What the loops name besides their own locals and this
-const SCOPE = { OP, STOP, TRAP, OPNAMES, hasOperand, isPlainOp, fpuFloat };
+const SCOPE = { OP, STOP, TRAP, OPNAMES, hasOperand, isPlainOp, fpuFloat, LIMIT };
 const GLOBALS = new Set(['Math', 'Number', 'Atomics', 'Infinity', 'NaN', 'undefined', 'Error']);
 const KEYWORDS = new Set(('break case catch class const continue debugger default delete do else ' +
   'export extends finally for function if import in instanceof let new return super switch this ' +
@@ -107,7 +108,8 @@ export function freeNames(src) {
 
 // A copy of method fn of the class, renamed, with each [from, to] edit
 // made exactly once
-export function loopCopy(fn, name, edits) {
+export function loopCopy(fn, name, edits, extra = {}) {
+  const scope = { ...SCOPE, ...extra };
   let src = fn.toString();
   const at = src.indexOf('(');
   if (at < 0) throw new Error(`dbg-loops: ${name}: not a method's text`);
@@ -117,10 +119,10 @@ export function loopCopy(fn, name, edits) {
     if (n !== 1) throw new Error(`dbg-loops: ${name}: the loop has ${n} copies of "${from.trim()}", not one; dbg-loops.js needs updating`);
     src = src.replace(from, () => to);
   }
-  const free = freeNames(src);
+  const free = freeNames(src).filter(n => !(n in extra));
   if (free.length) throw new Error(`dbg-loops: ${name} uses ${free.join(', ')}, which dbg-loops.js does not supply`);
   try {
-    return new Function(...Object.keys(SCOPE), `return ${src}`)(...Object.values(SCOPE));
+    return new Function(...Object.keys(scope), `return ${src}`)(...Object.values(scope));
   } catch (e) {
     if (e instanceof EvalError) return null;    // the page's policy: dbg.js steps instead
     throw e;
@@ -138,3 +140,20 @@ export const runPlainDbg = loopCopy(Machine.prototype.runPlain, 'runPlainDbg', [
   ['    let glo = this.guardLo();', '    let glo = this.guardLo();\n    const dbg = this.dbg, bpk = dbg.bpageK;'],
   ['    loop: for (;;) {', '    loop: for (;;) {' + LOOK_K],
 ]);
+
+// User mode under the MMU (mmu.js): runUser, and runUserId, its copy for
+// an identity map, each with the look; their addresses are the task's
+// virtual ones, and their breakpoints the user page table's (dbg.js atU)
+const LOOK_U = '\n      if (bpu[pc >>> 12] !== 0 && dbg.atU(m, pc, sp, bp, a, cycle)) { stop = STOP.DEBUG; break loop; }';
+const userEdits = [['    m.vm = true;\n\n    loop: for (;;) {',
+  '    m.vm = true;\n    const dbg = m.dbg, bpu = dbg.bpageU;\n\n    loop: for (;;) {' + LOOK_U]];
+export const runUserDbg = runPlainDbg && loopCopy(Mmu.prototype.runUser, 'runUserDbg', userEdits);
+export const runUserIdDbg = runPlainDbg && runUserId ? loopCopy(runUserId, 'runUserIdDbg', userEdits) : null;
+
+// Mmu.run, the dispatcher between the loops, calling the copies: made from
+// its text too, so that it hands over between them exactly as it does
+export const mmuRunDbg = runPlainDbg && loopCopy(Mmu.prototype.run, 'mmuRunDbg', [
+  ['m.runPlain(left)', 'runPlainDbg.call(m, left)'],
+  ['this.general || !runUserId ? this.runUser(left) : runUserId.call(this, left)',
+   'this.general || !runUserIdDbg ? runUserDbg.call(this, left) : runUserIdDbg.call(this, left)'],
+], { runPlainDbg, runUserDbg, runUserIdDbg });

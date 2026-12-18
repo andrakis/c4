@@ -11,7 +11,8 @@
 # Files are copied six at a time, joined, and added to, while the disk is
 # read past what memory holds, so that every file is dropped and read again
 # meanwhile; then debugfs says what is on the disk, and e2fsck that it is
-# sound. Four processors, each a thread, at 32 bits and at 64, and one.
+# sound. Four processors, each a thread, at 32 bits (in 48 MB: in 32 the boot's
+# own unpack pages in and out without end, 2026-12-18) and at 64, and one.
 #
 # LOAD_K32, LOAD_K64: another kernel than the images'; LOAD_ROUNDS=N (1).
 # Six files at once and a reader: C4IX's sh keeps eight jobs at most.
@@ -69,7 +70,7 @@ run () {   # run NAME PROGRAM...: the session on a copy of the disk, and what it
   [ -z "$bad_" ] && rm -f $img
 }
 K=${LOAD_K32:-$IMAGES/c4ix32.c4r}
-run "32 bits, 4 processors, 32 MB" ./c4pc-host --mmu -m 32 --cpus 4 --parallel -d $IMAGES/disk
+run "32 bits, 4 processors, 48 MB" ./c4pc-host --mmu -m 48 --cpus 4 --parallel -d $IMAGES/disk
 run "32 bits, 1 processor, 32 MB" ./c4pc-host --mmu -m 32 -d $IMAGES/disk
 K=${LOAD_K64:-$D64/c4ix.c4r}
 if [ -x ./c4pc-host64w ] && [ -f $K ]; then run "64 bits, 4 processors, 64 MB" ./c4pc-host64w --mmu -m 64 --cpus 4 --parallel -d $D64

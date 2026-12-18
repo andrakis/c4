@@ -68,7 +68,7 @@
 // it, there working on a copy of this tree where the folder is far. Argus lends
 // them this job's slot while it waits. At most -j at once (default 16), never two
 // of one `with=` at once; what a test needs of memory and where it may go are for
-// c4-lock and Argus to say (C4_LOCK_MEM from the test's peak here, and needs=games
+// c4-lock and Argus to say (C4_LOCK_MEM from the test's peak here; needs=here
 // stays on this machine). --no-via: every test here, as before.
 
 import { spawn, execFileSync } from 'node:child_process';
@@ -146,6 +146,9 @@ const NEEDS = {
   python: ['Python 3', 'command -v python3'],
   m32: ['gcc -m32', 'echo "int main(){return 0;}" | gcc -m32 -x c - -o /dev/null'],
   games: ['the games and ports checked out (git submodule update --init)', 'ls games/doom/c4.mk games/quake/c4.mk ports/vim/c4.mk'],
+  // (data of this machine's own, outside the tree: through Argus the test runs here
+  // and nowhere else; a machine that runs the suite is taken to have it)
+  here: ['data outside the tree, on the machine that runs the suite', 'true'],
 };
 const CHECK = 'tools/check.txt';
 const plan = new Map();                 // test -> { tier, needs, with, skips, why }
@@ -396,8 +399,10 @@ function viaEnv(t) {
   const e = { ...process.env, C4_LOCK_SHARE_FOLDER: '1', SUITE_VIA: '' };
   for (const k of ['C4_LOCK_MEM', 'C4_LOCK_CORES', 'C4_LOCK_HEAVY', 'C4_LOCK_REMOTE', 'C4_LOCK_DIR', 'C4_LOCK_LIMIT', 'C4_LOCK_REPORT']) delete e[k];
   e.C4_LOCK_MEM = `${Math.max(3072, Math.ceil((stats[t]?.mem || 0) * 1.5))}M`;
-  // the games' data is on this machine alone
-  if ((plan.get(t)?.needs || []).includes('games')) e.C4_LOCK_REMOTE = '0';
+  // what it reads outside the tree is on this machine alone. (The games' own data is in
+  // the tree, ignored files and all: a mirror worker gets it, a far one gets tracked
+  // files only, and c4-lock sends no test of the suite's far.)
+  if ((plan.get(t)?.needs || []).includes('here')) e.C4_LOCK_REMOTE = '0';
   return e;
 }
 function cpuOf(job) {

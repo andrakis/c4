@@ -11,7 +11,11 @@
 #       in     run by another (of=), as part of it
 #       hand   by neither, for the reason given
 # needs: what this machine must have (suite.mjs NEEDS says how it looks):
-#       kvm e2fsprogs grub iso openssl ssh net python m32 games
+#       kvm e2fsprogs grub iso openssl ssh net python m32 games, and
+#       here: it reads data outside the tree (~/..., of this machine's own),
+#       so through Argus it runs on this machine and nowhere else. (games
+#       is the submodules checked out: their data is in the tree, and a
+#       machine that gets a copy of the tree gets it too)
 # with: what it uses that another does too -- fixed ports, a scratch
 #       folder -- so that the two are never run at once
 #

@@ -162,4 +162,5 @@ open(sys.argv[2], "wb").write(b)' $W/k1 $W/k0 || bad "$w: the older kernel"
   dd if=$D of=$W/p.img bs=1M skip=$((off / 1048576)) status=none conv=sparse; e2fsck -fn $W/p.img > $W/fsck$w.txt 2>&1 && ok "$w: e2fsck: the disk is clean" || bad "$w: e2fsck: $(tail -2 $W/fsck$w.txt | head -1)"
   truncate -s 0 $D $R $W/p.img
 done
+[ $fail = 0 ] && [ -z "${C4_KEEP_SCRATCH:-}" ] && rm -rf "$W"   # passed: its scratch goes (failed, or C4_KEEP_SCRATCH=1: kept, for a look)
 [ $fail = 0 ] && echo "test-pkg-kernel: OK" || { echo "test-pkg-kernel: FAILED (logs in $W)"; exit 1; }

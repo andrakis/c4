@@ -131,4 +131,5 @@ else
   [ "$cl" = "$cq" ] && ok "the same cycles in QEMU ($cq)" || bad "cycles: libjs $cl, QEMU $cq"
   tr -d '\r' < $W/serial.txt | grep 'inst/s' | sed 's/^/        /'
 fi
+[ $fail = 0 ] && [ -z "${C4_KEEP_SCRATCH:-}" ] && rm -rf "$W"   # passed: its scratch goes (failed, or C4_KEEP_SCRATCH=1: kept, for a look)
 [ $fail = 0 ] && echo "test-c4pc-mmu: OK" || { echo "test-c4pc-mmu: FAILED"; exit 1; }

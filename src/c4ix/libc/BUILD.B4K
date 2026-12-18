@@ -1,6 +1,6 @@
 B4KE2
-# C4IX's C library, /lib/libc.c4s (include/libc.h has what is in it), and
-# libctest, which exercises it. The same commands as build-images.sh, so
+# C4IX's C library, /lib/libc.c4s (include/libc.h has what is in it). Its
+# tests, libctest and the rest, are tests/BUILD.B4K's. The same commands as build-images.sh, so
 # the results are the disk's byte for byte. libc carries libc4ix's syscall
 # layer, compiled -fpic here as libc is.
 SET ROOT /usr
@@ -68,76 +68,3 @@ RUN $(LC) -fpic -c -I src/c4ix/include src/c4ix/lib/libc4ix.c $(OUT)/libc/libc4i
 SET OBJS $(OUT)/libc/string.c4o $(OUT)/libc/stdlib.c4o $(OUT)/libc/stdio.c4o $(OUT)/libc/unix.c4o $(OUT)/libc/fp.c4o $(OUT)/libc/math.c4o $(OUT)/libc/net.c4o $(OUT)/libc/netdb.c4o $(OUT)/libc/posix.c4o $(OUT)/libc/wchar.c4o $(OUT)/libc/regcomp.c4o $(OUT)/libc/regexec.c4o $(OUT)/libc/tremem.c4o $(OUT)/libc/fnmatch.c4o $(OUT)/libc/crypt.c4o $(OUT)/libc/users.c4o $(OUT)/libc/musl.c4o $(OUT)/libc/opcodes.c4o $(OUT)/libc/libc4ix.c4o
 DEPS $(OUT)/lib/libc.c4s : $(OBJS)
 RUN c4rlink -r $(OBJS) -o $(OUT)/lib/libc.c4s
-DEPS $(OUT)/libc/libctest.c4o : src/c4ix/libc/tests/libctest.c $(H)
-RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/libctest.c $(OUT)/libc/libctest.c4o
-DEPS $(OUT)/bin/c4ix-libctest.c4r : $(OUT)/libc/libctest.c4o $(OUT)/lib/libc.c4s
-RUN c4rlink $(OUT)/libc/libctest.c4o -l $(OUT)/lib/libc.c4s -o $(OUT)/bin/c4ix-libctest.c4r
-DEPS $(OUT)/libc/pictest.c4o : src/c4ix/libc/tests/pictest.c $(H)
-RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/pictest.c $(OUT)/libc/pictest.c4o
-DEPS $(OUT)/bin/c4ix-pictest.c4r : $(OUT)/libc/pictest.c4o $(OUT)/lib/libc.c4s
-RUN c4rlink $(OUT)/libc/pictest.c4o -l $(OUT)/lib/libc.c4s -o $(OUT)/bin/c4ix-pictest.c4r
-DEPS $(OUT)/libc/unixtest.c4o : src/c4ix/libc/tests/unixtest.c $(H)
-RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/unixtest.c $(OUT)/libc/unixtest.c4o
-DEPS $(OUT)/bin/c4ix-unixtest.c4r : $(OUT)/libc/unixtest.c4o $(OUT)/lib/libc.c4s
-RUN c4rlink $(OUT)/libc/unixtest.c4o -l $(OUT)/lib/libc.c4s -o $(OUT)/bin/c4ix-unixtest.c4r
-# regextest: musl's regex, fnmatch and glob, and the file calls (B8)
-DEPS $(OUT)/libc/regextest.c4o : src/c4ix/libc/tests/regextest.c $(H)
-RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/regextest.c $(OUT)/libc/regextest.c4o
-DEPS $(OUT)/bin/c4ix-regextest.c4r : $(OUT)/libc/regextest.c4o $(OUT)/lib/libc.c4s
-RUN c4rlink $(OUT)/libc/regextest.c4o -l $(OUT)/lib/libc.c4s -o $(OUT)/bin/c4ix-regextest.c4r
-# forktest: fork under the MMU
-DEPS $(OUT)/libc/forktest.c4o : src/c4ix/libc/tests/forktest.c $(H)
-RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/forktest.c $(OUT)/libc/forktest.c4o
-DEPS $(OUT)/bin/c4ix-forktest.c4r : $(OUT)/libc/forktest.c4o $(OUT)/lib/libc.c4s
-RUN c4rlink $(OUT)/libc/forktest.c4o -l $(OUT)/lib/libc.c4s -o $(OUT)/bin/c4ix-forktest.c4r
-# nettest: BSD sockets over loopback, and the names (N5)
-DEPS $(OUT)/libc/nettest.c4o : src/c4ix/libc/tests/nettest.c $(H)
-RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/nettest.c $(OUT)/libc/nettest.c4o
-DEPS $(OUT)/bin/c4ix-nettest.c4r : $(OUT)/libc/nettest.c4o $(OUT)/lib/libc.c4s
-RUN c4rlink $(OUT)/libc/nettest.c4o -l $(OUT)/lib/libc.c4s -o $(OUT)/bin/c4ix-nettest.c4r
-DEPS $(OUT)/libc/pthreadtest.c4o : src/c4ix/libc/tests/pthreadtest.c $(H)
-RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/pthreadtest.c $(OUT)/libc/pthreadtest.c4o
-DEPS $(OUT)/bin/c4ix-pthreadtest.c4r : $(OUT)/libc/pthreadtest.c4o $(OUT)/lib/libc.c4s
-RUN c4rlink $(OUT)/libc/pthreadtest.c4o -l $(OUT)/lib/libc.c4s -o $(OUT)/bin/c4ix-pthreadtest.c4r
-# randtest: the date and random numbers TLS needs (docs/c4ix-tls.md, TLS0)
-DEPS $(OUT)/libc/randtest.c4o : src/c4ix/libc/tests/randtest.c $(H)
-RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/randtest.c $(OUT)/libc/randtest.c4o
-DEPS $(OUT)/bin/c4ix-randtest.c4r : $(OUT)/libc/randtest.c4o $(OUT)/lib/libc.c4s
-RUN c4rlink $(OUT)/libc/randtest.c4o -l $(OUT)/lib/libc.c4s -o $(OUT)/bin/c4ix-randtest.c4r
-# ptytest: pseudo-terminals, their line discipline, sessions (docs/c4ix-ssh.md, S1)
-DEPS $(OUT)/libc/ptytest.c4o : src/c4ix/libc/tests/ptytest.c $(H)
-RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/ptytest.c $(OUT)/libc/ptytest.c4o
-DEPS $(OUT)/bin/c4ix-ptytest.c4r : $(OUT)/libc/ptytest.c4o $(OUT)/lib/libc.c4s
-RUN c4rlink $(OUT)/libc/ptytest.c4o -l $(OUT)/lib/libc.c4s -o $(OUT)/bin/c4ix-ptytest.c4r
-# credtest: who a task is, its user and group ids (plan-users.md U1)
-DEPS $(OUT)/libc/credtest.c4o : src/c4ix/libc/tests/credtest.c $(H)
-RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/credtest.c $(OUT)/libc/credtest.c4o
-DEPS $(OUT)/bin/c4ix-credtest.c4r : $(OUT)/libc/credtest.c4o $(OUT)/lib/libc.c4s
-RUN c4rlink $(OUT)/libc/credtest.c4o -l $(OUT)/lib/libc.c4s -o $(OUT)/bin/c4ix-credtest.c4r
-# permtest: what root and two users may do with files (plan-users.md U2)
-DEPS $(OUT)/libc/permtest.c4o : src/c4ix/libc/tests/permtest.c $(H)
-RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/permtest.c $(OUT)/libc/permtest.c4o
-DEPS $(OUT)/bin/c4ix-permtest.c4r : $(OUT)/libc/permtest.c4o $(OUT)/lib/libc.c4s
-RUN c4rlink $(OUT)/libc/permtest.c4o -l $(OUT)/lib/libc.c4s -o $(OUT)/bin/c4ix-permtest.c4r
-# privtest: the calls that are root's, and other users' tasks (plan-users.md U3)
-DEPS $(OUT)/libc/privtest.c4o : src/c4ix/libc/tests/privtest.c $(H)
-RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/privtest.c $(OUT)/libc/privtest.c4o
-DEPS $(OUT)/bin/c4ix-privtest.c4r : $(OUT)/libc/privtest.c4o $(OUT)/lib/libc.c4s
-RUN c4rlink $(OUT)/libc/privtest.c4o -l $(OUT)/lib/libc.c4s -o $(OUT)/bin/c4ix-privtest.c4r
-# fdtest: what each descriptor was opened for (docs/c4ix-users.md)
-DEPS $(OUT)/libc/fdtest.c4o : src/c4ix/libc/tests/fdtest.c $(H)
-RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/fdtest.c $(OUT)/libc/fdtest.c4o
-DEPS $(OUT)/bin/c4ix-fdtest.c4r : $(OUT)/libc/fdtest.c4o $(OUT)/lib/libc.c4s
-RUN c4rlink $(OUT)/libc/fdtest.c4o -l $(OUT)/lib/libc.c4s -o $(OUT)/bin/c4ix-fdtest.c4r
-# boundtest: what a program may not hand the kernel (docs/c4ix-users.md)
-DEPS $(OUT)/libc/boundtest.c4o : src/c4ix/libc/tests/boundtest.c $(H)
-RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/boundtest.c $(OUT)/libc/boundtest.c4o
-DEPS $(OUT)/libc/boundops.c4o : src/c4ix/libc/tests/boundops.c
-RUN $(LC) -c src/c4ix/libc/tests/boundops.c $(OUT)/libc/boundops.c4o
-DEPS $(OUT)/bin/c4ix-boundtest.c4r : $(OUT)/libc/boundtest.c4o $(OUT)/libc/boundops.c4o $(OUT)/lib/libc.c4s
-RUN c4rlink $(OUT)/libc/boundtest.c4o $(OUT)/libc/boundops.c4o -l $(OUT)/lib/libc.c4s -o $(OUT)/bin/c4ix-boundtest.c4r
-# getpasstest: getpass, typed unseen, and cut short by Ctrl-C (libjs/tests/test-c4ix-noecho.mjs)
-DEPS $(OUT)/libc/getpasstest.c4o : src/c4ix/libc/tests/getpasstest.c $(H)
-RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/getpasstest.c $(OUT)/libc/getpasstest.c4o
-DEPS $(OUT)/bin/c4ix-getpasstest.c4r : $(OUT)/libc/getpasstest.c4o $(OUT)/lib/libc.c4s
-RUN c4rlink $(OUT)/libc/getpasstest.c4o -l $(OUT)/lib/libc.c4s -o $(OUT)/bin/c4ix-getpasstest.c4r

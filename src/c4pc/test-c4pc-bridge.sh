@@ -49,7 +49,7 @@ LANP=${PORT:-$((21000 + $$ % 2000))}
 pc () {
   local n=$1 mac=$2 nicip=$3; shift 3
   rm -f $W/$n.sock $W/$n.txt $W/$n.img; truncate -s 512M $W/$n.img
-  timeout 900 "$Q" -accel kvm -cpu host -smp ${SMP:-2} -m 1536 -machine pc,vmport=off -display none -no-reboot \
+  timeout 900 "$Q" -accel kvm -cpu host -smp ${SMP:-2} -m ${QEMU_MEM:-1024} -machine pc,vmport=off -display none -no-reboot \
     -netdev socket,id=lan,mcast=230.0.4.1:$LANP,localaddr=127.0.0.1 -device e1000,netdev=lan,mac=$mac \
     -serial unix:$W/$n.sock,server=on,wait=off \
     -drive file=$W/$n.img,format=raw,if=ide,index=0 -drive file=c4pc.iso,media=cdrom,if=ide,index=2,readonly=on \
@@ -132,7 +132,7 @@ python3 -m http.server $HP --bind 127.0.0.1 --directory $W/www > $W/http.log 2>&
 hp=$!
 trap 'kill $hp 2> /dev/null' EXIT
 rm -f $W/C.sock $W/C.txt $W/C.img; truncate -s 512M $W/C.img
-timeout 900 "$Q" -accel kvm -cpu host -smp ${SMP:-2} -m 1536 -machine pc,vmport=off -display none -no-reboot \
+timeout 900 "$Q" -accel kvm -cpu host -smp ${SMP:-2} -m ${QEMU_MEM:-1024} -machine pc,vmport=off -display none -no-reboot \
   -nic user,model=e1000 \
   -serial unix:$W/C.sock,server=on,wait=off \
   -drive file=$W/C.img,format=raw,if=ide,index=0 -drive file=c4pc.iso,media=cdrom,if=ide,index=2,readonly=on \

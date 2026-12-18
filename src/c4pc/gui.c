@@ -604,7 +604,15 @@ static void screen_to(gui *g, int n) {
   u8 *keep = xmalloc(SCR_LEN);
   memcpy(keep, (u8 *)g + SCR_AT, SCR_LEN);
   g->saved[g->screen] = keep;
-  if (g->saved[n]) { memcpy((u8 *)g + SCR_AT, g->saved[n], SCR_LEN); xfree(g->saved[n]); g->saved[n] = 0; }
+  if (g->saved[n]) {
+    memcpy((u8 *)g + SCR_AT, g->saved[n], SCR_LEN); xfree(g->saved[n]); g->saved[n] = 0;
+    /* its ring still its program's, where it was: a program that gave the
+     * display way and freed its ring meanwhile, the frames someone else's
+     * now, has it dropped -- the kernel's detach (mmu.c) is of the screen
+     * shown alone (gui-device.js screenTo; 2026-12-18, the review) */
+    if (g->mb && g->ring_space &&
+        mmu_dma_space(g->m, g->ring_space, (u32)g->ring_base, g->ring_len & ~(2 * WB - 1), 1) != (i64)g->tg_at << WSH) { g->ring_base = 0; g->mb = 0; }
+  }
   else {
     memset((u8 *)g + SCR_AT, 0, SCR_LEN);
     g->w = w; g->h = h;

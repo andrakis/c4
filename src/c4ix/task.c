@@ -571,6 +571,9 @@ void task_ufree(int p) {
     *(int *)h[1] = h[0];
     if (h[0]) ((int *)h[0])[1] = h[1];
     h[3] = 0;
+    // the display's ring in it, as task_ufree_all has it: the host would go
+    // on writing events into memory that is somebody else's next
+    if (host_has(C4IX_I_GUI) && *(int *)C4IX_GUI_RING >= p && *(int *)C4IX_GUI_RING < p + h[2]) *(int *)C4IX_GUI_RING = 0;
     klock_drop(umem_lock);
     sched_unlock();
     free(h);

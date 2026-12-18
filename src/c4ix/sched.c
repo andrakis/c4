@@ -1401,7 +1401,7 @@ int sched_nice(int id, int nice) {
 // (Not the free of a program with threads, nor of one with memory lent to
 // another task: a syscall on another CPU may be using that memory, which it
 // checked when it began -- mmu.c, "checking what a task hands the kernel".)
-#define sched_light(t, trap, param) ((trap) == C4IX_TRAP_PM && ((param) == C4IX_OP_MALC || ((param) == C4IX_OP_FREE && !(t)->nthreads && !((t)->tflags & (TF_THREAD | TF_LENT)))) && (t) && (t)->state == TS_RUNNING && ((t)->tflags & (TF_USER | TF_SIG)) == TF_USER && !mmu_short && !(sched_dying | sched_resched | sched_reload | (int)cpu_self->prev) && (!sched_interval || acct_in - sched_slice0 < sched_turn(t)))
+#define sched_light(t, trap, param) ((trap) == C4IX_TRAP_PM && (t) && ((param) == C4IX_OP_MALC || ((param) == C4IX_OP_FREE && !(t)->nthreads && !((t)->tflags & (TF_THREAD | TF_LENT)))) && (t)->state == TS_RUNNING && ((t)->tflags & (TF_USER | TF_SIG)) == TF_USER && !mmu_short && !(sched_dying | sched_resched | sched_reload | (int)cpu_self->prev) && (!sched_interval || acct_in - sched_slice0 < sched_turn(t)))
 
 static void sched_trap(int interval, int trap, int param, int mode, int a, int bp, int sp, int returnpc) {
     struct task *t, *n, *me, *fv;
@@ -1646,7 +1646,7 @@ static void sched_trap(int interval, int trap, int param, int mode, int a, int b
         && (!sched_interval || (acct_in - sched_slice0 < sched_turn(t) && d - sched_slice0ms[cpu_self->id] < SCHED_TURN_MS * (t->nice < 0 ? 1 - t->nice : 1))))
         n = t;
     // An IPI arrives whatever the mask: a task that masked preemption (an
-    // idle loop under sched_lock, a C4KE program's exclusive section)
+    // idle loop under sched_lock)
     // keeps the CPU. What it was sent for is found when the mask lifts.
     else if (trap == C4IX_TRAP_HARD_IRQ && sched_lockdepth > 0 && t->state == TS_RUNNING)
         n = t;

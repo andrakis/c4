@@ -1078,7 +1078,7 @@ struct task {
     // carry and nothing to initialise.
     int  ck_sigh;              // int * : CK_SIG_MAX triples, 0 = never used
     int  ck_sigpend;           // pending signal count, so the fast path is one test
-    int  ck_excl;              // holds the exclusive (preemption-masked) lock
+    int  ck_spare;             // was ck_excl, C4KE's exclusive section (c4ke.c: nothing now); kept, the task's size in x5-c4m.txt
     int  ck_wake;              // TS_SLEEPING: __time() value to wake at
     int  al_at;                // SYS_ALARM: __time() value of its SIGALRM, 0 none (sched_alarm)
     int  al_every;             // ... and again every so many ms after, 0 once
@@ -1331,7 +1331,7 @@ enum {
     // and c4lc write what they build (docs/c4ix-desktop.md, part three)
     CK_VFS_PUT = 156, CK_VFS_GET = 157, CK_VFS_UNLINK = 158,
     CK_VFS_COUNT = 159, CK_VFS_NAME = 160,
-    CK_TOP = 161               // exclusive
+    CK_TOP = 161               // one past the last (sched_trap's range check)
 };
 
 // C4KE ABI constants. These MUST match include/u0.h -- they are read

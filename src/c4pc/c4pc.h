@@ -96,7 +96,8 @@ extern const char OPNAMES[];   /* 5 bytes an opcode, the ROM at 0x200 */
 /* ---- why run() stopped (c4m.js STOP). PARK and CPUHALT are SMP's
  * (smp.c): one CPU waits on a word, or has stopped; SWITCH is the MMU's: the mode changed, and with it
  * the loop to run (mmu.c run). A host that sees it runs on. ---- */
-enum { STOP_BUDGET, STOP_HALT, STOP_INPUT, STOP_SLEEP, STOP_PARK, STOP_CPUHALT, STOP_SWITCH };
+enum { STOP_BUDGET, STOP_HALT, STOP_INPUT, STOP_SLEEP, STOP_PARK, STOP_CPUHALT, STOP_SWITCH,
+       STOP_DEBUG /* the debugger's (dbg.c): a breakpoint, before the instruction at pc */ };
 
 enum { TRAP_ILLOP, TRAP_HARD_IRQ, TRAP_SOFT_IRQ, TRAP_SIGNAL, TRAP_SEGV, TRAP_OPV, TRAP_PM, TRAP_DEBUG };
 
@@ -465,6 +466,11 @@ struct machine {
    * for the devices and takes none of their interrupts; and serving,
    * while CPU 0 runs its request on this machine */
   int par_ap, serving;
+  /* the debugger (dbg.c), while one is attached: its state, its
+   * breakpoints' page table (a byte a 4 KB page), and the pc this CPU
+   * runs once without looking (the breakpoint it stopped at). Last, so
+   * that no field the loops use moves */
+  struct dbgst *dbgp; const u8 *dbg_bpk; word dbg_skip; int dbg_skip_on;
 };
 
 /* the swap's lock: its pages, and its registers, are every CPU's own to
@@ -601,6 +607,19 @@ i64 eng_boundary(machine *m, i64 cycle, i64 next_irq);
 int eng_need_checks(machine *m);
 void eng_opv_trap(machine *m, word op);
 int eng_run_plain(machine *m, i64 max_cycles);
+int eng_run_plain_dbg(machine *m, i64 max_cycles);   /* ... with the debugger's looks (dbg.c) */
+/* ---- the debugger (dbg.c: libjs/dbg.js and dbg-server.js) ---- */
+typedef struct dbgst dbgst;
+dbgst *dbg_attach(machine *m, void (*send)(void *ctx, const char *s, u32 n), void *ctx, int wait, const char *path);
+int  dbg_run(machine *m, i64 max_cycles);
+int  dbg_at_k(machine *m, word pc, word sp, word bp, word a, i64 cycle);
+void dbg_feed(dbgst *d, const u8 *b, u32 n);
+int  dbg_running(dbgst *d);            /* the host's loop may run the machine */
+int  dbg_pause_req(dbgst *d);          /* ... and, between runs: the client asked it to stop */
+void dbg_stopped(dbgst *d, int pause); /* a run ended STOP_DEBUG (0), or the host stopped it for pause (1) */
+void dbg_exited(dbgst *d, int status);
+void dbg_client_new(dbgst *d);
+void dbg_client_gone(dbgst *d);
 void eng_rom_store(machine *m, word x, word v);
 word eng_bus_rd32(machine *m, u32 a);
 i32 eng_bus_rd8s(machine *m, u32 a);

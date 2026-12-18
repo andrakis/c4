@@ -85,7 +85,7 @@ writeFileSync(scriptPath, SCRIPT);
   const code = await new Promise(r => c.on('exit', r));
   const status = await Promise.race([m.done, new Promise(r => setTimeout(() => r('still running'), 20000))]);
   if (process.env.SHOW) console.log(t);
-  writeFileSync(join(TREE, '.dbg/cli-session.txt'), t);
+  writeFileSync(join(TREE, `.dbg/cli-session${process.argv.length > 3 ? '-' + process.argv[3].split('/').pop() : ''}.txt`), t);
   const has = (re, what) => check(re.test(t), what, t);
   check(code === 0, 'c4dbg ran the script', t);
   has(/Breakpoint 1 at 0x[0-9a-f]+: file src\/tests\/factorial\.c, line 2[3-6]\./, 'break main says where');

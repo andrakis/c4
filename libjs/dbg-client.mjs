@@ -41,6 +41,13 @@ export class Wire {
 
 const kv = s => Object.fromEntries(s.split(';').filter(Boolean).map(x => { const i = x.indexOf(':'); return [x.slice(0, i), x.slice(i + 1)]; }));
 const le32 = (h, i) => { const b = hexBytes(h.substr(i, 8)); return b[0] | b[1] << 8 | b[2] << 16 | b[3] << 24; };
+// a word of w bytes, low first, signed: a number (64-bit words past 2^53 lose their low bits)
+const leWord = (b, i, w) => {
+  const lo = b[i] | b[i + 1] << 8 | b[i + 2] << 16 | b[i + 3] << 24;
+  if (w === 4) return lo;
+  const hi = b[i + 4] | b[i + 5] << 8 | b[i + 6] << 16 | b[i + 7] << 24;
+  return hi * 4294967296 + (lo >>> 0);
+};
 
 export function parseStop(p) {
   if (p[0] === 'W') return { exited: true, status: parseInt(p.slice(1), 16) };
@@ -66,6 +73,7 @@ export class Target {
     this.w.framer.acks = false;
     this.info = kv(await this.req('qC4.Info'));
     this.info.cpus = parseInt(this.info.cpus || '1', 16);
+    this.W = parseInt(this.info.word || '4', 16);      // bytes a word: 4, or 8 on c4pc's 64-bit machine
     this.regNames = (await this.req('qC4.Regs')).split(',');
     try {
       const im = kv(await this.req('qC4.Image'));
@@ -81,18 +89,19 @@ export class Target {
     let i = 0;
     for (const n of this.regNames) {
       if (n === 'cycle') { r.cycle = (le32(g, i) >>> 0) + (le32(g, i + 8) >>> 0) * 4294967296; i += 16; }
-      else { r[n] = le32(g, i); i += 8; }
+      else { r[n] = leWord(hexBytes(g.substr(i, 2 * this.W)), 0, this.W); i += 2 * this.W; }
     }
     return r;
   }
   async setReg(name, v) {
     const n = this.regNames.indexOf(name);
     if (n < 0) throw new Error(`no register ${name}`);
-    const b = [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255].map(x => x.toString(16).padStart(2, '0')).join('');
+    let b = '';
+    for (let k = 0, x = v; k < this.W; k++, x = Math.floor(x / 256)) b += (((x % 256) + 256) % 256).toString(16).padStart(2, '0');
     await this.req(`P${n.toString(16)}=${b}`);
   }
   async read(addr, n) { return hexBytes(await this.req(`m${(addr >>> 0).toString(16)},${n.toString(16)}`)); }
-  async word(addr) { const b = await this.read(addr, 4); return b[0] | b[1] << 8 | b[2] << 16 | b[3] << 24; }
+  async word(addr) { return leWord(await this.read(addr, this.W), 0, this.W); }
   async write(addr, bytes) { await this.req(`M${(addr >>> 0).toString(16)},${bytes.length.toString(16)}:${[...bytes].map(x => x.toString(16).padStart(2, '0')).join('')}`); }
   async breakAt(addr, cond = {}) {
     let p = `qC4.Break:${(addr >>> 0).toString(16)}`;
@@ -115,6 +124,7 @@ export class Program {
   constructor(bytes, codeBase, dataBase, path) {
     this.path = path;
     this.img = readC4r(bytes);
+    this.W = this.img.wordBits / 8;                  // the image's word: 4 or 8 bytes
     this.an = analyse(this.img);
     this.base = codeBase;
     this.dataBase = dataBase;
@@ -125,8 +135,8 @@ export class Program {
     this.funcs = this.an.funcs;
     this.starts = new Set(this.funcs.map(f => f.start));
   }
-  off(addr) { return ((addr - this.base) | 0) >> 2; }
-  addr(off) { return (this.base + off * 4) | 0; }
+  off(addr) { return Math.floor((addr - this.base) / this.W); }
+  addr(off) { const a = this.base + off * this.W; return this.W === 4 ? a | 0 : a; }
   contains(addr) { const o = this.off(addr); return addr >= this.base && o >= 0 && o < this.code.length; }
   funcAt(off) {
     let lo = 0, hi = this.funcs.length - 1, b = null;
@@ -262,14 +272,15 @@ export class Session {
       out.push(fr);
       if (!w.func) break;
       let ret, nbp, argBase;
-      if (k === 0 && w.off === w.func.start) { ret = await this.t.word(r.sp); nbp = bp; argBase = r.sp + 4; }
-      else { nbp = await this.t.word(bp); ret = await this.t.word(bp + 4); argBase = bp + 8; }
+      const W = this.t.W;
+      if (k === 0 && w.off === w.func.start) { ret = await this.t.word(r.sp); nbp = bp; argBase = r.sp + W; }
+      else { nbp = await this.t.word(bp); ret = await this.t.word(bp + W); argBase = bp + 2 * W; }
       // the caller's ADJ after its call says how many arguments there were
       // (from memory: main's caller is the boot's trampoline, outside the image)
       if (ret >= 0x1000) {
         if (await this.t.word(ret) === OP.ADJ) {
-          const n = Math.max(0, Math.min(await this.t.word(ret + 4), 16));
-          for (let i = n - 1; i >= 0; i--) fr.args.push(await this.t.word(argBase + 4 * i));
+          const n = Math.max(0, Math.min(await this.t.word(ret + W), 16));
+          for (let i = n - 1; i >= 0; i--) fr.args.push(await this.t.word(argBase + W * i));
         }
       }
       if (w.func.name === 'main') break;
@@ -320,7 +331,7 @@ export class Session {
     if (!w.func) throw new Error('not in a function of the program');
     let ret, bpMin;
     if (w.off === w.func.start) { ret = await this.t.word(r.sp); bpMin = r.bp; }
-    else { ret = await this.t.word(r.bp + 4); bpMin = await this.t.word(r.bp); }
+    else { ret = await this.t.word(r.bp + this.t.W); bpMin = await this.t.word(r.bp); }
     this.print(`Run till exit from ${w.func.name} ()`);
     const { st, ours } = await this.runTo(ret, bpMin);
     if (ours) {
@@ -343,9 +354,9 @@ export class Session {
       let arg = hasOperand(ins.op) ? ` ${ins.arg}` : '';
       if (JUMPS.has(ins.op)) {
         const to = this.p.addr(ins.arg), g = this.p.funcAt(ins.arg);
-        arg = ` ${hx(to)}${g ? ` <${g.name}+${(ins.arg - g.start) * 4}>` : ''}`;
+        arg = ` ${hx(to)}${g ? ` <${g.name}+${(ins.arg - g.start) * this.p.W}>` : ''}`;
       }
-      this.print(`${a === r.pc ? '=> ' : '   '}${hx(a)} <+${(ins.off - f.start) * 4}>:\t${opName(ins.op)}${arg}`);
+      this.print(`${a === r.pc ? '=> ' : '   '}${hx(a)} <+${(ins.off - f.start) * this.p.W}>:\t${opName(ins.op)}${arg}`);
     }
   }
 
@@ -392,7 +403,7 @@ export class Session {
         }
         const r = await this.t.regs(), w = this.p.where(r.pc);
         if (st.exited) await this.showStop(st);
-        else this.print(`${hx(r.pc)}\t${w.func ? `${w.func.name}+${(w.off - w.func.start) * 4}` : '??'}${w.line ? ` (${w.file}:${w.line})` : ''}`);
+        else this.print(`${hx(r.pc)}\t${w.func ? `${w.func.name}+${(w.off - w.func.start) * this.p.W}` : '??'}${w.line ? ` (${w.file}:${w.line})` : ''}`);
         return true;
       }
       case 's': case 'step': case 'n': case 'next': {

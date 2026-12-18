@@ -473,7 +473,9 @@ function known(t, log) {
   if (!ks.length) return null;
   let s = '';
   try { s = readFileSync(log, 'utf8'); } catch { return null; }
-  const fails = s.split('\n').filter(l => /\bFAIL(ED|URES?|S)?\b|^Node\.js v\d|Segmentation fault|core dumped/.test(l));
+  // what says it failed, and what a known line names though it does not say
+  // FAIL ("rain on C4IX differs from gcc's"): every one of them known, and one at least
+  const fails = s.split('\n').filter(l => /\bFAIL(ED|URES?|S)?\b|^Node\.js v\d|Segmentation fault|core dumped/.test(l) || ks.some(k => k.re.test(l)));
   const hit = new Set();
   for (const l of fails) {
     const k = ks.find(k => k.re.test(l));

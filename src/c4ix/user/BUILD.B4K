@@ -164,6 +164,13 @@ DEPS $(OUT)/user/install.c4o : src/c4ix/user/install.c $(U)
 RUN $(LC) src/c4ix/user/install.c $(OUT)/user/install.c4o
 DEPS $(OUT)/bin/c4ix-install.c4r : $(OUT)/user/install.c4o $(LIBC)
 RUN c4rlink $(OUT)/user/install.c4o -l $(LIBC) -o $(OUT)/bin/c4ix-install.c4r
+# setup, the text installer (plan-installer.md I3), with c4tui in it: its
+# setup.c includes ../../c4tui/c4tui.c, which includes c4tui-ix.c. Missing
+# from 2026-12-15 to 12-18: a rebuild inside C4IX left the archive's copy
+DEPS $(OUT)/user/setup.c4o : src/c4ix/user/setup.c src/c4tui/c4tui.c src/c4tui/c4tui-ix.c $(U)
+RUN $(LC) src/c4ix/user/setup.c $(OUT)/user/setup.c4o
+DEPS $(OUT)/bin/c4ix-setup.c4r : $(OUT)/user/setup.c4o $(LIBC)
+RUN c4rlink $(OUT)/user/setup.c4o -l $(LIBC) -o $(OUT)/bin/c4ix-setup.c4r
 # the network's tools (docs/c4pc-network.md)
 DEPS $(OUT)/user/ping.c4o : src/c4ix/user/ping.c $(U) src/c4ix/include/c4ix_net.h
 RUN $(LC) src/c4ix/user/ping.c $(OUT)/user/ping.c4o

@@ -596,12 +596,39 @@ static int arc_nomem() {
     return !arc_error || (arc_error[0] == 'o' && arc_error[1] == 'u');
 }
 
+static int heap_bytes();
+
 // The archive (RAW, read in) unpacked into RAM, as arc_extract does; its
 // tar kept for ID too, where there is one. The way where there is no
 // drive that takes the tar.
+//
+// But not where its files are more than the heap could ever hold. They are
+// RAM files, the kernel's, which swap cannot put out; so they all fit in the
+// heap, less its sixteenth, which the kernel keeps for itself (mmu_pageroom),
+// or the unpack cannot end. The tar's size, the gzip trailer's, says so
+// before anything is inflated. Unpacked regardless, the root's 35 MB of tar
+// on a 32 MB machine (a 29 MB heap) made 24.5 MB of files and stopped there,
+// out of memory, leaving that half of the tree in the heap and the machine
+// nothing: "out of memory starting /bin/cat" at every command after
+// (test-c4ix-diskload, c4pc-host -m 32, 2026-12-18). A tar under the line may
+// still not fit; then the unpack finds out (NOMEM) as before.
 static int unpack_ram(char *raw, int rawlen, char *id) {
     char *tar;
-    int len, n;
+    int len, n, room;
+    room = heap_bytes();
+    room = room - room / 16;
+    if (room > 0 && rawlen >= 18 && (raw[0] & 255) == 0x1F && (raw[1] & 255) == 0x8B) {
+        // ISIZE, the tar's size mod 2^32: past 2 GB, more than any heap here
+        len = (raw[rawlen - 4] & 255) | ((raw[rawlen - 3] & 255) << 8) | ((raw[rawlen - 2] & 255) << 16) |
+            ((raw[rawlen - 1] & 255) << 24);
+        if (len < 0 || len > room) {
+            free(raw);
+            // (failed() says it, and the heap's size)
+            arc_error = "its files are more than the heap can hold: not unpacked";
+            nomem = 1;
+            return 0 - 1;
+        }
+    }
     if (rawlen >= 2 && (raw[0] & 255) == 0x1F && (raw[1] & 255) == 0x8B) {
         if (arc_gunzip(raw, rawlen, &tar, &len) < 0) { free(raw); nomem = arc_nomem(); return 0 - 1; }
         free(raw);
@@ -650,11 +677,23 @@ static int unpack_keep(char *name, char *id) {
     return n;
 }
 
-// How much memory this machine has for programs, in MB, where the host
-// says: its heap, as the kernel's boot line counts it
-static int heap_mb() {
+// How much memory this machine has for programs, in bytes, where the
+// host says (0 where not): its heap, as the kernel's boot line counts it
+static int heap_bytes() {
     if (!(__c4_info() & C4I_C4MJS)) return 0;
-    return (*(int *)HEAP_END - *(int *)HEAP_BASE) / 1048576;
+    return *(int *)HEAP_END - *(int *)HEAP_BASE;
+}
+
+static int heap_mb() { return heap_bytes() / 1048576; }
+
+// The root archive into RAM, where there is no drive to keep its tar: as
+// arc_extract does it, but by way of unpack_ram, which says when its files
+// could never fit
+static int unpack_root(char *name) {
+    char *raw;
+    int rawlen;
+    if (!(raw = arc_readfile(name, &rawlen))) { nomem = arc_nomem(); return 0 - 1; }
+    return unpack_ram(raw, rawlen, 0);
 }
 
 // NAME could not be unpacked: why; NOMEM if it was memory, else DAMAGED
@@ -704,7 +743,8 @@ static int boot(int argc, char **argv) {
     }
     while (i < argc) {
         nomem = 0;
-        n = arc_extract(argv[i], "/", ARC_EXTRACT, 0);
+        arc_error = 0;
+        n = i == 2 ? unpack_root(argv[i]) : arc_extract(argv[i], "/", ARC_EXTRACT, 0);
         if (n < 0) {
             if (!arc_error) nomem = 1;
             if ((rc = failed(argv[i], i == 2))) return rc;

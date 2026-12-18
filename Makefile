@@ -3995,6 +3995,12 @@ PHONY += test-c4ix-fifo
 test-c4ix-dropped: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-dropped.sh
 PHONY += test-c4ix-dropped
+# a gzip archive whose tar is more than memory, listed in 32 MB at 32 bits
+# (test-c4ix-bigtgz.sh, which test-c4pc runs too): libarc's CRC of it, and the
+# boot's own unpack of a root archive that does not fit, said at once
+test-c4ix-bigtgz: c4pc-host c4bb-images
+	bash $(C4PC_SRC)/test-c4ix-bigtgz.sh
+PHONY += test-c4ix-bigtgz
 # fork() with no run of memory for the code (test-c4ix-forkrun.sh, which
 # test-c4pc runs too; docs/c4ix-mmu.md, "fork"): room made, or ENOMEM, 32 and 64 bits
 test-c4ix-forkrun: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar c4sc-host c4sc-host32 c4rlink c4rlink32

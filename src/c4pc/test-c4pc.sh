@@ -284,6 +284,9 @@ bash src/c4pc/test-c4ix-fifo.sh || fail=1
 # A disk's files, changed and then dropped from the cache
 # (test-c4ix-dropped.sh): 32 and 64 bits
 bash src/c4pc/test-c4ix-dropped.sh || fail=1
+# A gzip archive bigger than memory, and a root archive that does not fit
+# (test-c4ix-bigtgz.sh): 32 bits
+bash src/c4pc/test-c4ix-bigtgz.sh || fail=1
 # fork with no run of memory for the code (test-c4ix-forkrun.sh): 32 and 64 bits
 bash src/c4pc/test-c4ix-forkrun.sh || fail=1
 # The kernel task's death ends the machine (test-c4ix-kdeath.sh): 32 and 64 bits

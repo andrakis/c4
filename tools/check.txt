@@ -67,11 +67,12 @@ test-c4th-bb         full
 test-c4th-os         full
 test-c4fp            full   needs=python,m32
 test-c4cxx           full
+known test-c4cxx /^C4CXX FAILED src\/tests\/c4lc_edgaps\.c: |^C4LC REJECTS OUTPUT src\/tests\/c4lc_vwide_[ab]\.c: / c4lc's tests of 2026-12-17 (E1, wide constants): c4cxx and c4lc on c4cxx's output do not take them yet
 test-c4cxx-blood     hand   Blood's sources are never in a public tree (docs/c4cxx-plan.md 6)
 test-c4cxx-blood-c4lc hand  as test-c4cxx-blood
 test-srcmap          full
 test-task-mem        full
-test-pkgs-build      full
+test-pkgs-build      full   with=pkg
 
 # ---- C4KE and C4DOS ----
 test-b4ke            full

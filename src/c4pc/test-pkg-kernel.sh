@@ -47,7 +47,7 @@ boot () {   # NAME HOW (cd, disk) STEPS...
     cd64) k+=(-drive file=c4pc.iso,media=cdrom,if=ide,index=2,readonly=on -kernel c4pcw64.elf -append "--mmu --no-store -- --no-top" -initrd ".c4pc/disk64/c4ix.c4r,.c4pc/disk64.tar drive") ;;
     *) k+=(-boot c) ;;
   esac
-  timeout 900 "$Q" -accel kvm -cpu host -smp 2 -m ${QEMU_MEM:-1024} -machine pc,vmport=off -display none -no-reboot \
+  timeout 900 "$Q" -accel kvm -cpu host -smp 2 -m ${QEMU_MEM:-384} -machine pc,vmport=off -display none -no-reboot \
     -nic none -serial unix:$W/$n.sock,server=on,wait=off "${k[@]}" 2> $W/$n-qemu.err &
   local q=$!
   QSER_T=${QSER_T:-240} python3 src/c4pc/qser.py $W/$n.sock $W/$n.txt "$@" > $W/$n-qser.out; echo $? > $W/$n.st

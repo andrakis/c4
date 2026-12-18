@@ -27,7 +27,7 @@ done
 . src/c4pc/skip.sh
 if [ ! -x "$Q" ] || [ ! -w /dev/kvm ]; then skip_all "a guest's disk flushed, in QEMU (no qemu-system-x86_64 with KVM)"; fi
 rm -f $W/hd.img $W/mon.sock $W/ser.sock $W/s.txt $W/ide.log $W/go1; truncate -s 512M $W/hd.img
-timeout 400 "$Q" -accel kvm -cpu host -smp ${SMP:-4} -m ${QEMU_MEM:-1536} -machine pc,vmport=off -display none -no-reboot \
+timeout 400 "$Q" -accel kvm -cpu host -smp ${SMP:-4} -m ${QEMU_MEM:-768} -machine pc,vmport=off -display none -no-reboot \
   -serial unix:$W/ser.sock,server=on,wait=off -monitor unix:$W/mon.sock,server=on,wait=off -trace ide_bus_exec_cmd -D $W/ide.log \
   -drive file=$W/hd.img,format=raw,if=ide,index=0 -drive file=c4pc.iso,media=cdrom,if=ide,index=2 \
   -kernel ${FLUSH_ELF:-c4pc.elf} -append "--hv --mmu --no-store --gui 800x600 -- --no-top" \

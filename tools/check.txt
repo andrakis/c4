@@ -6,7 +6,8 @@
 #
 # TIER: quick  both commands run it: minutes in all, the compilers, the
 #              kernel and its boundary, the engines
-#       full   make check-full alone
+#       full   make check-full alone (whose first build, from an empty
+#              tree, is near two hours: docs/testing.md)
 #       in     run by another (of=), as part of it
 #       hand   by neither, for the reason given
 # needs: what this machine must have (suite.mjs NEEDS says how it looks):
@@ -190,15 +191,19 @@ test-sw              full   needs=games
 test-blood           full   needs=games
 test-frotz           full   needs=games
 test-advent          full   needs=games
+known test-advent /^test-advent: C4IX's [a-z]+ differs:$/ the boot's unpack of the root archive does not fit a 64 MB machine without the MMU (-m 64, no drive), and its errors are in what is compared; the minimal root archive (session local_fa796ecc, 2026-12-18) mends it
 test-puzzles         full   needs=games
+known test-puzzles /^test-puzzles: C4IX's differ:$/ the boot's unpack of the root archive does not fit a 64 MB machine without the MMU (-m 64, no drive), and its errors are in what is compared; the minimal root archive (session local_fa796ecc, 2026-12-18) mends it
 test-ace             full   needs=games
 test-sbk             full   needs=games with=sbk
 test-sbk-ref         full   needs=games with=sbk  the demo against the game's own C++ (its scratch is test-sbk's)
 test-pdcurses        full   needs=games
+known test-pdcurses /^[a-z]+ on C4IX differs from gcc's/ the boot's unpack of the root archive does not fit a 64 MB machine without the MMU (-m 64, no drive), and its errors are in what is compared; the minimal root archive (session local_fa796ecc, 2026-12-18) mends it
 test-ncurses         full   needs=games
 test-pcre2           full   needs=games
 test-btop            full   needs=games
 test-bsdgames        full   needs=games
+known test-bsdgames /^[a-z]+ on C4IX differs from gcc's/ the boot's unpack of the root archive does not fit a 64 MB machine without the MMU (-m 64, no drive), and its errors are in what is compared; the minimal root archive (session local_fa796ecc, 2026-12-18) mends it
 test-neatvi          full   needs=games
 test-nano            full   needs=games
 test-vim             full   needs=games

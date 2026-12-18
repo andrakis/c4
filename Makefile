@@ -3826,13 +3826,17 @@ C4PC_DOS ?= $(abspath $(C4PC_IMAGES)/../../../libjs/images/dos)
 # with the i386-pc modules (~/opt/pctools/bin/grub-mkrescue-pc on helios).
 GRUB_MKRESCUE ?= $(shell command -v grub-mkrescue-pc || echo grub-mkrescue)
 c4pc.iso: c4pc.elf c4pc64.elf .c4pc/diskz.tar .c4pc/kernel/c4ix32.c4r $(C4PC_IMAGES_DEP) $(C4PC_SRC)/pc/grub.cfg tools/mkpkg.py $(wildcard pkgs/*.txt) \
-          .c4pc/grub/c4pc-core.img $(C4PC_SRC)/pc/grub-disk.cfg $(C4PC_ISO64) .c4pc/c4dos.tar
+          .c4pc/grub/c4pc-core.img $(C4PC_SRC)/pc/grub-disk.cfg $(C4PC_ISO64) .c4pc/c4dos.tar | c4ix-pkgs
 	rm -rf .c4pc/iso && mkdir -p .c4pc/iso/boot/grub .c4pc/iso/boot/images
 	cp c4pc.elf c4pc64.elf .c4pc/kernel/c4ix32.c4r .c4pc/iso/boot/
 	cp .c4pc/diskz.tar .c4pc/iso/boot/disk.tar
 	@# the packages that may be passed on (docs/c4ix-packages.md): /pkgs, which
-	@# /etc/pkg.conf names as /mnt/c4pc/pkgs and the installer installs from
-	$(MAKE) c4ix-pkgs
+	@# /etc/pkg.conf names as /mnt/c4pc/pkgs and the installer installs from.
+	@# c4ix-pkgs makes them, order-only above: a $(MAKE) c4ix-pkgs here was a
+	@# second make, which knew nothing of the first's -o c4bb-images (make passes
+	@# no -o down) and so ran build-images.sh again, while the first make's own
+	@# c4ix-pkgs, for test-pkg, read the disk it was rewriting and wrote the same
+	@# .c4pc/pkgs (make check-full from an empty tree, 2026-12-18)
 	cp -a .c4pc/pkgs-public .c4pc/iso/pkgs
 	@# the 64-bit system (docs/c4pc-64.md): its machine, kernel and disk
 	cp c4pcw64.elf .c4pc/disk64.tar .c4pc/iso/boot/ && cp .c4pc/disk64/c4ix.c4r .c4pc/iso/boot/c4ix64.c4r

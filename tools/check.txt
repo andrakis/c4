@@ -6,7 +6,8 @@
 #
 # TIER: quick  both commands run it: minutes in all, the compilers, the
 #              kernel and its boundary, the engines
-#       full   make check-full alone
+#       full   make check-full alone (whose first build, from an empty
+#              tree, is near two hours: docs/testing.md)
 #       in     run by another (of=), as part of it
 #       hand   by neither, for the reason given
 # needs: what this machine must have (suite.mjs NEEDS says how it looks):

@@ -410,10 +410,14 @@ if (opt.build) {
   // that the tests name is made by those two alone, and no rule says so
   // (src/c4bb/images/..., the firmware's stages: a clean tree found them)
   const first = prep.filter(p => p === 'all' || p === 'c4bb-images'), rest = prep.filter(p => !first.includes(p));
-  const mk = targets => new Promise(res =>
-    spawn('make', ['-s', ...(opt.keepGoing ? ['-k'] : []), `-j${opt.buildJobs}`, ...targets], { stdio: ['ignore', fd, fd] }).on('exit', res));
+  // ... and the second told they are made: c4bb-images is phony, and every
+  // rule that names it ran build-images.sh again, at once, while c4ix-pkgs
+  // read its disk (2026-12-18)
+  const mk = (targets, made = []) => new Promise(res =>
+    spawn('make', ['-s', ...(opt.keepGoing ? ['-k'] : []), `-j${opt.buildJobs}`, ...made.flatMap(t => ['-o', t]), ...targets],
+      { stdio: ['ignore', fd, fd] }).on('exit', res));
   let code = first.length ? await mk(first) : 0;
-  if (code === 0 || opt.keepGoing) { const c2 = await mk(rest); code = code || c2; }
+  if (code === 0 || opt.keepGoing) { const c2 = await mk(rest, first.filter(t => t !== 'all')); code = code || c2; }
   closeSync(fd);
   note(`build exit=${code} ${secs(Date.now() - s)}s (${prep.length} targets, -j${opt.buildJobs})`);
   if (code !== 0) {

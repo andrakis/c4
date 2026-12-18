@@ -113,6 +113,7 @@ known test-libjs /^test-desktop: (Defaults brings the Modern|a program on the wh
 known test-libjs /^test-lazy-root: the desktop is up in [68] MB.* FAILED$/ the system has outgrown 6 and 8 MB
 known test-libjs /^test-persist: (a game saved: doomsav0|\.\.\. reading the save|Doom under C4DOS saves|\.\.\. and in B:|DIR B: lists|FAILED$)/ Doom keeps its saves in .savegame since its port moved; under C4DOS it keeps none
 known test-libjs /^test-libjs: FAILURES$/ the sum of the above
+skip test-libjs /test-or1k: no sysroot/ Linux on OpenRISC needs its sysroot, from another repository (jorconsole): OR1K_SYSROOT=it to run it
 test-libjs-ladder    full
 test-libjs-web       hand   a browser on CDP_URL, and a server
 test-quick           hand   what `git diff` touches, for the edits before a merge

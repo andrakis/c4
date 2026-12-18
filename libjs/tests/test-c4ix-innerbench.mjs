@@ -43,7 +43,7 @@ const vm = createMachine({ arenaMb: 32, mmu: true,
   drives: [{ files: new LazyDisk(), writable: false, sink: null },
            { files: new Map(), writable: true, sink: () => {}, remove: () => {} }],
   onByte: b => out.push(b) });
-boot(vm, new Uint8Array(readFileSync(join(ROOT, 'c4ix32.c4r'))), ['c4ix32.c4r']);
+boot(vm, new Uint8Array(readFileSync(join(ROOT, 'c4ix32.c4r'))), ['c4ix32.c4r', '--dev']);
 const text = (from = 0) => Buffer.from(out.slice(from)).toString('latin1');
 const until = (c, b = 30000) => { for (let i = 0; i < b && !c(); i++) vm.run(2e6); return c(); };
 let seq = 0;
@@ -56,7 +56,7 @@ const sh = cmds => {
 
 check(until(() => text().includes('c4ix@c4ix:/$')), 'C4IX boots to its shell, the MMU on');
 sh('wait 4');                 // the root archive's unpack (one CPU)
-check(/persist: c4ix-root\.tgz: \d+ files, unpacked onto drive 1 and read from there/.test(text()),
+check(/persist: c4ix-dev\.tgz: \d+ files, unpacked onto drive 1 and read from there/.test(text()),
   'the root archive is read from drive 1, not unpacked into RAM', text().split('\n').filter(l => /persist/.test(l)).join(' | '));
 const t = sh('cd /usr\ninnerbench -n 1');
 check(/^innerbench: invoking '\/bin\/c4m load-c4r\.c src\/c4ke\/c4ke\.c -- /m.test(t), 'innerbench starts /bin/c4m, C4IX\'s', t);

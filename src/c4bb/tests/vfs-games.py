@@ -71,7 +71,9 @@ open(os.path.join(disk, 'c4ix-group'), 'w').write(
 # CD's packages, which pkg mounts at /mnt/c4pc when it is not
 open(os.path.join(disk, 'c4ix-pkg.conf'), 'w').write(
     '# /etc/pkg.conf: where pkg finds packages, a "repo DIR|URL" line each, in order\n'
-    '# (docs/c4ix-packages.md). The install CD\'s, mounted at /mnt/c4pc when it is not:\n'
+    '# (docs/c4ix-packages.md). The boot disk\'s own (the page\'s, cli.js\'s: make disk-pkgs):\n'
+    'repo /usr/share/pkgs\n'
+    '# the install CD\'s, mounted at /mnt/c4pc when it is not:\n'
     'repo /mnt/c4pc/pkgs\n'
     '# a repository over HTTP, as: repo http://HOST:PORT\n')
 # /etc/pkg/keys/c4pkg.pub: the key a repository's INDEX.sig is checked with
@@ -150,7 +152,7 @@ open(out, 'w').write('\n'.join(lines))
 
 # ---- the installer's components (c4ix.components.txt's own comment) ----
 COMPKEYS = ('name', 'group', 'summary', 'description', 'required', 'default', 'depends',
-            'service', 'paths', 'game', 'port', 'package', 'hidden')
+            'service', 'paths', 'game', 'port', 'package', 'hidden', 'word')
 WORD = os.environ.get('C4IX_WORD', '32')
 if WORD not in ('32', '64'):
     sys.exit(f'vfs-games: C4IX_WORD is 32 or 64, not {WORD}')
@@ -219,6 +221,10 @@ for st in comp_stanzas(comp_src):
     if d['group'] not in GROUPS:
         sys.exit(f'vfs-games: {name}: no such group {d["group"]}')
     seen.add(name)
+    # word: 32 -- a component only that system has (build: /build is the
+    # 32-bit root archive's alone)
+    if d.get('word', WORD) != WORD:
+        continue
     apps_of = []
     if 'game' in d:
         named.add(d['game'])
@@ -239,7 +245,7 @@ for st in comp_stanzas(comp_src):
             continue
     o = []
     for k, v in st:
-        if k in ('game', 'port', 'paths', 'package'):
+        if k in ('game', 'port', 'paths', 'package', 'word'):
             continue
         o.append(f'{k}: {v}')
     o.append(f'package: {d.get("package", name + "-" + WORD)}')

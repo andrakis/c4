@@ -116,7 +116,8 @@ machine () {
     -netdev dgram,id=c,local.type=inet,local.host=127.0.0.1,local.port=$((udp + 1)),remote.type=inet,remote.host=127.0.0.1,remote.port=$udp \
     -netdev hubport,id=h0,hubid=0,netdev=u -netdev hubport,id=h1,hubid=0,netdev=c > $m/qemu.log 2>&1 &
   qemu=$!
-  timeout -k 30 1800 $run -s --mmu -hz 200 -m 64 --net udp:$udp:$((udp + 1)) --net-id 1 -d $m/disk $k < $m/in.txt > $m/console.out 2> $m/console.err &
+  # --dev: the whole tree, for raycast.c (/usr/src/tests) that ssh-pty.py compiles
+  timeout -k 30 1800 $run -s --mmu -hz 200 -m 64 --net udp:$udp:$((udp + 1)) --net-id 1 -d $m/disk $k --dev < $m/in.txt > $m/console.out 2> $m/console.err &
   guest=$!
   # up when Dropbear says it listens
   n=0
@@ -273,7 +274,7 @@ leavers () {
   echo "  ---   C4IX on $run ($bits-bit), clients that go without logging in"
   mkdrive $base $m/disk
   printf 'spin 100000 > /dev/null &\nspin 100000 > /dev/null &\nspin 100000 > /dev/null &\nspin 100000 > /dev/null &\ndropbear -F -E -p 22\nexit\n' > $m/in.txt
-  timeout -k 30 900 $run -s --mmu -hz 200 -m 64 --net udp:$udp:$((udp + 1)) --net-id 1 -d $m/disk $k < $m/in.txt > $m/console.out 2> $m/console.err &
+  timeout -k 30 900 $run -s --mmu -hz 200 -m 64 --net udp:$udp:$((udp + 1)) --net-id 1 -d $m/disk $k --dev < $m/in.txt > $m/console.out 2> $m/console.err &
   guest=$!
   n=0
   while [ $n -lt 300 ] && kill -0 $guest 2> /dev/null && ! grep -qa "Not backgrounding" $m/console.out; do sleep 1; n=$((n + 1)); done

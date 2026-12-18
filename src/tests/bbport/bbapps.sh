@@ -40,7 +40,7 @@ done
 TAG="bbapps${MMU:+ $MMU}${FORK:+ $FORK}"
 U=$((4 + CPUS - 1))                 # the root archive's unpack (vfsload's task)
 out=$(printf "wait $U\n$BB hush /usr/src/tests/bbport/bbapps.hush $BIN /tmp/bbapps\nexit\n" |
-      HOME=/nonexistent timeout 900 $LIBJS $MMU --cpus $CPUS -m 64 -c 20000000000 -d $IMAGES/disk $IMAGES/c4ix32.c4r 2>&1)
+      HOME=/nonexistent timeout 900 $LIBJS $MMU --cpus $CPUS -m 64 -c 20000000000 -d $IMAGES/disk $IMAGES/c4ix32.c4r --dev 2>&1)
 if printf '%s\n' "$out" | section | cmp -s - $D/bbapps.txt; then echo "$TAG: ok"; exit 0; fi
 echo "$TAG: FAILED"
 printf '%s\n' "$out" | section | diff $D/bbapps.txt - | head -40

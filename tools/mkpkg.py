@@ -26,6 +26,10 @@
 # the installer. --boot32, --boot64: what an installed disk's /boot holds for
 # GRUB to load, c4pc and the kernel, which make kernel-32 and kernel-64; base
 # depends on them, so pkg upgrade brings a new kernel (pkg.c, "the kernel").
+# --disk-repo DIR: the same again for the packages --disk-repo-names names
+# (each name's 32-bit package, and an arch all one of that name), the
+# repository the libjs disk carries as /usr/share/pkgs (build-images.sh,
+# make disk-pkgs, plan-minroot): what a boot of that disk leaves out.
 import argparse, fnmatch, gzip, hashlib, io, os, re, shutil, subprocess, sys, tarfile
 
 ap = argparse.ArgumentParser()
@@ -41,6 +45,8 @@ ap.add_argument('--root', default='.', help='the c4 tree (for games/NAME, ports/
 ap.add_argument('--boot32', action='append', default=[], metavar='FILE[=NAME]', help='a file of /boot, for kernel-32')
 ap.add_argument('--boot64', action='append', default=[], metavar='FILE[=NAME]', help='... and for kernel-64')
 ap.add_argument('--no-system', action='store_true', help='no system packages (base, busybox, desktop ...)')
+ap.add_argument('--disk-repo', help='a repository of the packages --disk-repo-names names, for the libjs disk')
+ap.add_argument('--disk-repo-names', default='build src devel libc-tests')
 ap.add_argument('descs', nargs='+')
 args = ap.parse_args()
 
@@ -227,7 +233,9 @@ def resolve(disk, kind, what, inpath, out):
 # package's; /var/lib/pkg); a path or a directory (ending in /)
 # (/etc/shadow: the passwords are the machine's, never a package's. Until
 # 2026-12-16 base had it by accident, root locked)
-never = {'/home/', '/root/', '/tmp/', '/proc/', '/mnt/', '/var/lib/pkg/', '/usr/lib/pkg/records/', '/etc/desktop.apps', '/etc/shadow'}
+never = {'/home/', '/root/', '/tmp/', '/proc/', '/mnt/', '/var/lib/pkg/', '/usr/lib/pkg/records/', '/etc/desktop.apps', '/etc/shadow',
+         # the disk's own repository (hostdir(pkgs/), plan-minroot): packages, never in one
+         '/usr/share/pkgs/'}
 def is_never(path):
     return any(path == n or (n.endswith('/') and path.startswith(n)) for n in never)
 
@@ -688,3 +696,10 @@ for arch, left in not_packaged.items():
         f.write(''.join(esc(x) + '\n' for x in left))
 if args.public:
     write_repo(args.public, [p for p in pkgs if p.st.get('publish', 'yes') == 'yes'])
+if args.disk_repo:
+    want = args.disk_repo_names.split()
+    sel = [p for p in pkgs if p.arch in ('ix32', 'all') and (p.name in want or p.name.rsplit('-', 1)[0] in want and p.arch == 'ix32')]
+    missing = [w for w in want if not any(p.name == w or p.name == w + '-32' for p in sel)]
+    if missing:
+        die(f'--disk-repo: no 32-bit package for {" ".join(missing)}')
+    write_repo(args.disk_repo, sel)

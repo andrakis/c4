@@ -76,10 +76,12 @@ src/c4ix/user/test.sh`.
 With no arguments, init runs `c4ix-vfsload.c4r` to fill the filesystem
 from `c4ix.vfs.txt` (if present), then starts `c4ix-sh.c4r`. On the
 board and libjs disk the manifest also names `c4ix-root.tgz`, which
-vfsload hands to `c4ix-tar` in the background: the repo's sources and
-docs appear under `/usr` a few seconds after the prompt (`wait 4`
-blocks until they have), the C4IX libraries in `/usr/lib`, and more
-headers in `/usr/include`.
+vfsload hands to `c4ix-persist` in the background: the minimal root
+archive, the C4IX libraries in `/usr/lib` and more headers in
+`/usr/include` (`wait 4` blocks until they are there). The repo's
+sources and docs under `/usr` are lazy files of the disk's; `--dev`
+unpacks the whole tree, `c4ix-dev.tgz`, with `/build`
+(docs/c4ix-design.md, "The minimal root archive").
 
 That tree is enough to rebuild C4IX inside itself. `BUILD.B4K` files sit
 beside the sources, `b4ke` and `c4sc` (the compiled c4lc) are in `/bin`,

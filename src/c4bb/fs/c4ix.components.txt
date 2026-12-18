@@ -29,6 +29,7 @@
 #                part (/bin/*test). base is everything no other names.
 #                A /bin name a disk has not is left out of its copy, and a
 #                component with nothing left, but base, too
+#   word         32 or 64: only that system offers it (build)
 #   game, port   a game's directory (games/NAME) or a port's (ports/NAME):
 #                vfs-games.py makes its paths (/usr/games/NAME/, its names
 #                in /usr/games/bin; a port's /bin names and /usr/ports/NAME/)
@@ -161,13 +162,22 @@ description: The shared library /lib/libncurses.c4s, which programs built on
  ncurses's test programs.
 port: ncurses
 
+name: libc-tests
+group: development
+summary: libc's test programs
+description: The programs that exercise C4IX's C library and its calls
+ (libctest, unixtest, forktest, fdtest, permtest and the rest, in /bin),
+ and their sources in /usr/src/c4ix/libc/tests: what C4IX's own tests run.
+default: no
+paths: /bin/*test /usr/src/c4ix/libc/tests/
+
 name: devel
 group: development
 summary: Compilers, headers and libraries
 description: The C compilers (c4cc, cc, c4sc), the linker and tools
  (c4rlink, c4rdump, cpp), c4sp, c4th, c4m and C4KE's kernel, with the
- headers and libraries to build C4IX's programs on C4IX, and libc's tests.
-paths: /bin/c4cc /bin/c4rlink /bin/c4rdump /bin/cpp /bin/c4sp /bin/c4th /bin/c4sc /bin/cc /bin/c4m /bin/*test /usr/include/ /usr/lib/ /usr/c4ke.c4r
+ headers and libraries to build C4IX's programs on C4IX.
+paths: /bin/c4cc /bin/c4rlink /bin/c4rdump /bin/cpp /bin/c4sp /bin/c4th /bin/c4sc /bin/cc /bin/c4m /usr/include/ /usr/lib/ /usr/c4ke.c4r
 
 name: src
 group: development
@@ -177,6 +187,19 @@ description: C4's sources and docs: the compilers, C4IX, c4pc, libjs, the
  them. About 40 MB.
 depends: devel
 paths: /usr/src/ /usr/libjs/ /usr/docs/ /usr/third_party/ /usr/*.c /usr/*.B4K /usr/Makefile /usr/LICENSE /usr/README.md
+
+name: build
+group: development
+summary: C4IX already built (/build)
+description: What b4ke -C /usr makes of the sources, already made: the
+ kernel's, the libraries' and every program's objects, in /build. With it a
+ build inside C4IX (b4ke, the IDE's Build) remakes only what was edited;
+ without it, everything, which takes minutes. About 16 MB. The 32-bit
+ system's only.
+default: no
+word: 32
+depends: devel src
+paths: /build/
 
 name: quake
 group: games-3d

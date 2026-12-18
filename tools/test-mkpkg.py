@@ -30,6 +30,8 @@ def run(extra_out, extra_pub, more=()):
         a[a.index('--public') + 1] = extra_pub
     if '--list' in a:
         i = a.index('--list'); del a[i:i + 2]
+    if '--disk-repo' in a:
+        i = a.index('--disk-repo'); del a[i:i + 2]
     # options after the descriptions: a later --deny-names wins over make's
     return subprocess.run([sys.executable, '-I', os.path.join(os.path.dirname(__file__), 'mkpkg.py')] + a + list(more),
                           capture_output=True, text=True)

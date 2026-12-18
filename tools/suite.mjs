@@ -415,8 +415,13 @@ if (opt.build) {
   // ... and the second told they are made: c4bb-images is phony, and every
   // rule that names it ran build-images.sh again, at once, while c4ix-pkgs
   // read its disk (2026-12-18)
+  // A recipe's own $(MAKE) is not told: make passes no -o down. Those that
+  // reach c4bb-images do through C4PC_IMAGES_DEP, and a variable on the command
+  // line is passed down, so it goes too (c4pc.iso's $(MAKE) c4ix-pkgs, gone
+  // now, ran build-images.sh a second time that way)
   const mk = (targets, made = []) => new Promise(res =>
-    spawn('make', ['-s', ...(opt.keepGoing ? ['-k'] : []), `-j${opt.buildJobs}`, ...made.flatMap(t => ['-o', t]), ...targets],
+    spawn('make', ['-s', ...(opt.keepGoing ? ['-k'] : []), `-j${opt.buildJobs}`, ...made.flatMap(t => ['-o', t]),
+      ...(made.includes('c4bb-images') ? ['C4PC_IMAGES_DEP='] : []), ...targets],
       { stdio: ['ignore', fd, fd] }).on('exit', res));
   let code = first.length ? await mk(first) : 0;
   if (code === 0 || opt.keepGoing) { const c2 = await mk(rest, first.filter(t => t !== 'all')); code = code || c2; }
@@ -490,7 +495,8 @@ function startFitting() {
   for (let i = 0; i < queue.length; i++) {
     if (!fits(queue[i])) continue;
     const t = queue.splice(i, 1)[0];
-    const job = run(t, join(opt.out, `${t}.log`), ['-s', ...held.filter(h => h !== t).flatMap(h => ['-o', h])]);
+    const job = run(t, join(opt.out, `${t}.log`), ['-s', ...held.filter(h => h !== t).flatMap(h => ['-o', h]),
+      ...(held.includes('c4bb-images') ? ['C4PC_IMAGES_DEP='] : [])]);
     running.add(job);
     job.done.then(j => {
       running.delete(j);

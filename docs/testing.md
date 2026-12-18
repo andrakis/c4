@@ -8,9 +8,13 @@ One command, one verdict. It ends with `check quick: all N passed`, or with
 `.check/`, one for each test, and `.check/result.txt` has the run.
 
 Run them in a clone of the repository with a C compiler (gcc, with -m32), GNU
-make, Python 3 and Node 24 or later; the first run builds everything `make` and
-`make c4bb-images` do, about 25 minutes on four processors. Nothing else is asked for silently: `make check` looks for what its tests
-use before it builds anything, and names what is not there.
+make, Python 3 and Node 24 or later. The first `make check` builds everything
+`make` and `make c4bb-images` do, about 25 minutes on four processors. The
+first `make check-full` builds far more besides (the 64-bit disk, the packages,
+the ISO, the games' host builds): from an empty tree that took 1 hour 44 minutes
+on four processors, before its first test (helios, 2026-12-18). Nothing else is
+asked for silently: `make check` looks for what its tests use before it builds
+anything, and names what is not there.
 
 ## It says "passed" only when it may
 

@@ -99,5 +99,6 @@ has "placement auto again" "c4pc: hv: placement auto"
 grep -aE "^sliceswaited" $L | tail -1 | sed 's/^/        VM 0 /'
 grep -aE "vm1 a: rtt min" $L | sed 's/^/        /'
 grep -aqE "panic|c4ix: task [0-9]+ .*(fault|killing)" $L && { bad "a panic or a fault:"; grep -aE "panic|fault|killing" $L | head -5; }
+[ $fail = 0 ] && [ -z "${C4_KEEP_SCRATCH:-}" ] && rm -rf "$W"   # passed: its scratch goes (failed, or C4_KEEP_SCRATCH=1: kept, for a look)
 [ $fail = 0 ] && echo "test-c4pc-place: passed" || echo "test-c4pc-place: FAILED (the serial log: $L)"
 exit $fail

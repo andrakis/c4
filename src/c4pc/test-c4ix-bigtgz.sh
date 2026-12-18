@@ -14,9 +14,11 @@
 # minutes (2026-12-18). arc_crc32 now hands it 64 KB at a time.
 #
 # And the boot's own unpack of the root archive there, into RAM (no second
-# drive keeps its tar): its files are more than the heap holds, and persist
-# says so at once, unpacking nothing. It unpacked half, and the machine had no
-# memory left to start cat with.
+# drive keeps its tar): where its tar is more than the heap less its sixteenth
+# (the gzip trailer's size, against /proc/meminfo's heap), persist says so at
+# once and unpacks nothing; it unpacked half, and the machine had no memory
+# left to start cat with (2026-12-18). Where the tar is under that, it is not
+# refused.
 #
 # BIG_IMAGES: other images than this tree's; BIG_W: the work folder; BIG_SECS:
 # how long a run may take (300 s).
@@ -46,10 +48,21 @@ run () {   # run NAME PROGRAM...: the session, its listing, and what the boot's 
   [ "$(sed -n '/^== list$/,/^== end$/p' "$W/$n.txt" | grep -c '^f[0-3] 10228895$')" = 4 ] &&
     ok "$n: its four files listed, in $(( $(date +%s) - s )) s ($(grep -h "^swapouts" "$W/$n.txt") pages out)" ||
     { bad "$n: not its four files"; sed -n '/^== list$/,/^== end$/p' "$W/$n.txt" | head -5; }
-  grep -q "^persist: c4ix-root.tgz: its files are more than the heap can hold: not unpacked" "$W/$n.txt" &&
-    ok "$n: the root archive, more than the heap holds, not unpacked" ||
-    { bad "$n: the root archive's unpack did not say at once that it does not fit"; grep "^persist\|^tar:" "$W/$n.txt" | head -3; }
+  local heap room said
+  heap=$(sed -n 's/^heap \([0-9]*\)$/\1/p' "$W/$n.txt" | head -1)
+  [ -n "$heap" ] || { bad "$n: no heap in /proc/meminfo"; return; }
+  room=$(( heap - heap / 16 ))
+  said=$(grep -c "^persist: c4ix-root.tgz: its files are more than the heap can hold: not unpacked" "$W/$n.txt")
+  if [ $ROOT -gt $room ]; then
+    [ $said = 1 ] && ok "$n: the root archive ($ROOT KB of tar, $room KB of room) refused at once, not unpacked" ||
+      { bad "$n: the root archive ($ROOT KB of tar, $room KB of room) not refused at once"; grep "^persist\|^tar:" "$W/$n.txt" | head -3; }
+  else
+    [ $said = 0 ] && ok "$n: the root archive ($ROOT KB of tar, $room KB of room) not refused" ||
+      bad "$n: the root archive ($ROOT KB of tar, $room KB of room) refused"
+  fi
 }
+# the root archive's tar, in KB: its gzip trailer's size
+ROOT=$(( $(od -An -tu4 -j $(( $(stat -c %s $IMAGES/disk/c4ix-root.tgz) - 4 )) -N4 $IMAGES/disk/c4ix-root.tgz) / 1024 ))
 run "1 processor" ./c4pc-host --mmu -m 32 -d $IMAGES/disk
 run "4 processors" ./c4pc-host --mmu -m 32 --cpus 4 --parallel -d $IMAGES/disk
 rm -f $W/disk.img

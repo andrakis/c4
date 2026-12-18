@@ -170,7 +170,7 @@ runqemu () {
   printf '%s\n' 'cat /etc/pkg.conf' 'cat 2:.c4pc-drive' 'echo ==L' 'pkg list -a' 'echo ==M' 'mkdir /mnt/t' 'mount hd0 /mnt/t' 'pkg -R /mnt/t -P install games-text' 'pkg -R /mnt/t list' \
     'pkg -R /mnt/t remove games-text' 'pkg -R /mnt/t remove zork' 'echo ==T' 'pkg -R /mnt/t list' 'echo ==U' 'cd /' 'umount /mnt/t' \
     'pkg install doom' 'echo ==V' 'pkg list' 'echo ==W' 'pkg remove doom-32' 'pkg remove doom-shareware' 'echo ==X' 'pkg list' 'echo ==Y' 'exit' > $W/inq.txt
-  timeout 1800 "$Q" $kvm -machine vmport=off -m 1536 -display none -no-reboot -serial file:$W/serialq.txt \
+  timeout 1800 "$Q" $kvm -machine vmport=off -m ${QEMU_MEM:-768} -display none -no-reboot -serial file:$W/serialq.txt \
     -device isa-debug-exit,iobase=0xf4,iosize=4 -kernel c4pc.elf -append "-s --mmu -m 256" \
     -drive file=$W/tq.img,format=raw,if=ide,index=0 -drive file=c4pc.iso,media=cdrom,if=ide,index=2,readonly=on \
     -initrd ".c4pc/kernel/c4ix32.c4r,.c4pc/disk.tar drive,$W/inq.txt stdin" > $W/qemu.err 2>&1

@@ -29,6 +29,11 @@ anything, and names what is not there.
 - **What this machine has not** (KVM, e2fsprogs, the games ...) stops it too.
   `make check-full CHECK_WITHOUT="kvm games"` leaves those tests out, and the
   verdict says `N LEFT OUT`, with their names.
+- **A QEMU test's machine is as big as the test needs.** Its `-m` is
+  `${QEMU_MEM:-N}`, N the smallest it passed at on 2026-12-19 (384 MB to 2 GB;
+  those running machines of their own need room for them), so its run is
+  measured and placed by that. `QEMU_MEM=1536 make test-X` gives the machines
+  more, for a test that has grown.
 - **A failure of long standing** is let by line by line (`known` in
   `tools/check.txt`), and the verdict says `WITH KNOWN FAILURES`. A line that is
   not named there fails the test as ever.

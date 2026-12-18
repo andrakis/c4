@@ -45,7 +45,7 @@ boot () {
     disk) k=(-boot c) ;;
   esac
   rm -f $W/$n.sock $W/$n.txt
-  timeout 1500 "$Q" -accel kvm -cpu host -smp 2 -m 1536 -machine pc,vmport=off -display none -no-reboot \
+  timeout 1500 "$Q" -accel kvm -cpu host -smp 2 -m ${QEMU_MEM:-384} -machine pc,vmport=off -display none -no-reboot \
     -nic user,model=e1000 -serial unix:$W/$n.sock,server=on,wait=off \
     -drive file=$D,format=raw,if=ide,index=0 "${k[@]}" 2> $W/$n-qemu.err &
   local q=$!

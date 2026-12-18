@@ -180,6 +180,7 @@ test-doom            full   needs=games
 test-tyrian          full   needs=games
 test-rott            full   needs=games
 test-quake           full   needs=games
+test-quake-zip       hand   builds the images twice over, which every other test shares
 test-duke3d          full   needs=games
 test-sw              full   needs=games
 test-blood           full   needs=games
@@ -187,8 +188,12 @@ test-frotz           full   needs=games
 test-advent          full   needs=games
 test-puzzles         full   needs=games
 test-ace             full   needs=games
-test-sbk             full   needs=games
+test-sbk             full   needs=games with=sbk
+test-sbk-ref         full   needs=games with=sbk  the demo against the game's own C++ (its scratch is test-sbk's)
 test-pdcurses        full   needs=games
+test-ncurses         full   needs=games
+test-pcre2           full   needs=games
+test-btop            full   needs=games
 test-bsdgames        full   needs=games
 test-neatvi          full   needs=games
 test-nano            full   needs=games

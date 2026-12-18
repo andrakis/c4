@@ -148,7 +148,7 @@ const NEEDS = {
   games: ['the games and ports checked out (git submodule update --init)', 'ls games/doom/c4.mk games/quake/c4.mk ports/vim/c4.mk'],
   // (data of this machine's own, outside the tree: through Argus the test runs here
   // and nowhere else; a machine that runs the suite is taken to have it)
-  here: ['data outside the tree, on the machine that runs the suite', 'true'],
+  here: ['this machine: data outside the tree, or programs built against its C library', 'true'],
 };
 const CHECK = 'tools/check.txt';
 const plan = new Map();                 // test -> { tier, needs, with, skips, why }

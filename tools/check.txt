@@ -12,10 +12,13 @@
 #       hand   by neither, for the reason given
 # needs: what this machine must have (suite.mjs NEEDS says how it looks):
 #       kvm e2fsprogs grub iso openssl ssh net python m32 games, and
-#       here: it reads data outside the tree (~/..., of this machine's own),
-#       so through Argus it runs on this machine and nowhere else. (games
-#       is the submodules checked out: their data is in the tree, and a
-#       machine that gets a copy of the tree gets it too)
+#       here: it needs this machine, so through Argus it runs here and
+#       nowhere else: it reads data outside the tree (~/..., of this
+#       machine's own), or runs programs built here against this machine's
+#       C library, which a machine with an older one can not run (glibc
+#       2.43's tyrian-host on a Debian 13 with 2.41). (games is the
+#       submodules checked out: their data is in the tree, and a machine
+#       that gets a copy of the tree gets it too)
 # with: what it uses that another does too -- fixed ports, a scratch
 #       folder -- so that the two are never run at once
 #
@@ -186,7 +189,7 @@ test-pkg-kernel      full   needs=kvm,e2fsprogs,openssl,python,grub with=pkg,por
 # ---- the games and the ports ----
 test-wolf3d          full   needs=games
 test-doom            full   needs=games
-test-tyrian          full   needs=games
+test-tyrian          full   needs=games,here
 test-rott            full   needs=games
 test-quake           full   needs=games
 test-quake-zip       hand   needs=games builds the images twice over, which every other test shares
@@ -203,13 +206,13 @@ test-sbk             full   needs=games with=sbk
 test-sbk-ref         full   needs=games with=sbk  the demo against the game's own C++ (its scratch is test-sbk's)
 test-pdcurses        full   needs=games
 known test-pdcurses /^[a-z]+ on C4IX differs from gcc's/ the boot's unpack of the root archive does not fit a 64 MB machine without the MMU (-m 64, no drive), and its errors are in what is compared; the minimal root archive (session local_fa796ecc, 2026-12-18) mends it
-test-ncurses         full   needs=games
+test-ncurses         full   needs=games,here
 test-pcre2           full   needs=games
 test-btop            full   needs=games
 test-bsdgames        full   needs=games
 known test-bsdgames /^[a-z]+ on C4IX differs from gcc's/ the boot's unpack of the root archive does not fit a 64 MB machine without the MMU (-m 64, no drive), and its errors are in what is compared; the minimal root archive (session local_fa796ecc, 2026-12-18) mends it
 test-neatvi          full   needs=games
-test-nano            full   needs=games
-test-vim             full   needs=games
+test-nano            full   needs=games,here
+test-vim             full   needs=games,here
 test-glib            full   needs=games
-test-mc              full   needs=games
+test-mc              full   needs=games,here

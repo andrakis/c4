@@ -2422,13 +2422,14 @@ test-c4fp: c4sp $(LC32_BIN) $(C4M) c4m32 $(C4LC_LISP) src/c4fp/softfp.c src/c4fp
 	     $(C4M) $$fpu load-c4r.c -- .c4fp_vm.c4r .c4fp_vec.txt | tail -1 | grep -q "cases, 0 wrong" || { echo "test-c4fp: 64-bit $$fl $$fpu wrong"; exit 1; }; \
 	   done; \
 	   $(call lc32,) $$fl -P -I src/c4fp src/c4fp/tests/fpvm.c .c4fp_vm.c4r > /dev/null || exit 1; \
+	   rm -rf .c4fp_d && mkdir .c4fp_d && cp .c4fp_vec.txt .c4fp_d/ && \
 	   for fpu in "" -F; do \
 	     ./c4m32 $$fpu load-c4r.c -- .c4fp_vm.c4r .c4fp_vec.txt | tail -1 | grep -q "cases, 0 wrong" || { echo "test-c4fp: 32-bit $$fl $$fpu wrong"; exit 1; }; \
 	   done; \
 	   for fpu in "" --no-fpu; do \
-	     node libjs/cli.js --fast $$fpu -d . .c4fp_vm.c4r .c4fp_vec.txt < /dev/null | grep -q "cases, 0 wrong" || { echo "test-c4fp: libjs $$fl $$fpu wrong"; exit 1; }; \
+	     node libjs/cli.js --fast $$fpu -d .c4fp_d .c4fp_vm.c4r .c4fp_vec.txt < /dev/null | grep -q "cases, 0 wrong" || { echo "test-c4fp: libjs $$fl $$fpu wrong"; exit 1; }; \
 	   done; \
-	   node src/c4bb/sim/cli.js --fast -d . .c4fp_vm.c4r .c4fp_vec.txt < /dev/null | grep -q "cases, 0 wrong" || { echo "test-c4fp: c4bb $$fl wrong"; exit 1; }; \
+	   node src/c4bb/sim/cli.js --fast -d .c4fp_d .c4fp_vm.c4r .c4fp_vec.txt < /dev/null | grep -q "cases, 0 wrong" || { echo "test-c4fp: c4bb $$fl wrong"; exit 1; }; \
 	done
 	rm -f .c4fp_host .c4fp_gen .c4fp_vec.txt .c4fp_vm.c4r
 	# C4IX libc's conversions (fp.c: printf's digits, strtod, strtof), which
@@ -2437,6 +2438,9 @@ test-c4fp: c4sp $(LC32_BIN) $(C4M) c4m32 $(C4LC_LISP) src/c4fp/softfp.c src/c4fp
 	./.c4fp_gen 300 > .c4fp_vec.txt
 	gcc -O2 -w -o .c4fp_mgen src/c4ix/libc/tests/mathgen.c -lm
 	./.c4fp_mgen 400 > .c4fp_mvec.txt
+	@# (the vectors in a folder of their own, the machines' drive: the top
+	@# directory, -d ., had other tests' scratch come and go under it)
+	rm -rf .c4fp_d && mkdir .c4fp_d && cp .c4fp_vec.txt .c4fp_mvec.txt .c4fp_d/
 	@for fl in "" -O; do \
 	   for t in fptest mathtest; do \
 	     v=.c4fp_vec.txt; [ $$t = mathtest ] && v=.c4fp_mvec.txt; \
@@ -2451,17 +2455,17 @@ test-c4fp: c4sp $(LC32_BIN) $(C4M) c4m32 $(C4LC_LISP) src/c4fp/softfp.c src/c4fp
 	     grep -q "cases, 0 wrong\|mathtest: OK" .c4fp_out.txt || { cat .c4fp_out.txt; echo "test-c4fp: $$t 32-bit $$fl wrong"; exit 1; }; \
 	     if [ $$t = mathtest ]; then \
 	       ./c4m32 -F load-c4r.c -- .c4fp_vm.c4r $$v | cmp -s - .c4fp_out.txt || { echo "test-c4fp: mathtest 32-bit $$fl differs without the FPU"; exit 1; }; \
-	       node libjs/cli.js --fast -d . .c4fp_vm.c4r $$v < /dev/null | grep -v "^libjs:" | cmp -s - .c4fp_out.txt || { echo "test-c4fp: mathtest libjs $$fl differs"; exit 1; }; \
+	       node libjs/cli.js --fast -d .c4fp_d .c4fp_vm.c4r $$v < /dev/null | grep -v "^libjs:" | cmp -s - .c4fp_out.txt || { echo "test-c4fp: mathtest libjs $$fl differs"; exit 1; }; \
 	     fi; \
 	   done; \
 	done
 	@# and as Quake builds it (games/quake/c4.mk): its operations on the FPU, at 32 bits
 	$(call lc32,) -O -mfpu -P src/c4ix/libc/tests/mathtest.c .c4fp_vm.c4r > /dev/null
 	./c4m32 load-c4r.c -- .c4fp_vm.c4r .c4fp_mvec.txt | grep -q "mathtest: OK" || { echo "test-c4fp: mathtest -mfpu wrong on c4m32"; exit 1; }
-	node libjs/cli.js --fast -d . .c4fp_vm.c4r .c4fp_mvec.txt < /dev/null | grep -q "mathtest: OK" || { echo "test-c4fp: mathtest -mfpu wrong on libjs"; exit 1; }
+	node libjs/cli.js --fast -d .c4fp_d .c4fp_vm.c4r .c4fp_mvec.txt < /dev/null | grep -q "mathtest: OK" || { echo "test-c4fp: mathtest -mfpu wrong on libjs"; exit 1; }
 	$(call lc32,) -O -mfuse -mfpu -P src/c4ix/libc/tests/mathtest.c .c4fp_vm.c4r > /dev/null
-	node libjs/cli.js --fast -d . .c4fp_vm.c4r .c4fp_mvec.txt < /dev/null | grep -q "mathtest: OK" || { echo "test-c4fp: mathtest -mfuse -mfpu wrong on libjs"; exit 1; }
-	rm -f .c4fp_gen .c4fp_mgen .c4fp_vec.txt .c4fp_mvec.txt .c4fp_vm.c4r .c4fp_out.txt
+	node libjs/cli.js --fast -d .c4fp_d .c4fp_vm.c4r .c4fp_mvec.txt < /dev/null | grep -q "mathtest: OK" || { echo "test-c4fp: mathtest -mfuse -mfpu wrong on libjs"; exit 1; }
+	rm -rf .c4fp_gen .c4fp_mgen .c4fp_vec.txt .c4fp_mvec.txt .c4fp_vm.c4r .c4fp_out.txt .c4fp_d
 	@echo "test-c4fp: OK"
 PHONY += test-c4fp
 

@@ -466,86 +466,53 @@ if [ ! -f $OUT/c4ix32.c4r ] || [ ! -f $PB/c4ix.c4r ] || \
     # libctest exercises it (libjs/tests/test-libjs.sh compares its output)
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/libctest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-libctest.c4r > /dev/null
-    keep .c4bb_ix_u.c4o libc/libctest.c4o
-    keep $DISK/c4ix-libctest.c4r bin/c4ix-libctest.c4r
     # pictest: two at once must each keep their own libc data
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/pictest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-pictest.c4r > /dev/null
-    keep .c4bb_ix_u.c4o libc/pictest.c4o
-    keep $DISK/c4ix-pictest.c4r bin/c4ix-pictest.c4r
     # unixtest: lseek, fstat, links, waitpid, vfork and execve (M7c)
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/unixtest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-unixtest.c4r > /dev/null
-    keep .c4bb_ix_u.c4o libc/unixtest.c4o
-    keep $DISK/c4ix-unixtest.c4r bin/c4ix-unixtest.c4r
     # forktest: fork under the MMU, copies at the same addresses (docs/c4ix-mmu.md)
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/forktest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-forktest.c4r > /dev/null
-    keep .c4bb_ix_u.c4o libc/forktest.c4o
-    keep $DISK/c4ix-forktest.c4r bin/c4ix-forktest.c4r
     # regextest: musl's regex, fnmatch and glob, wide characters, the file calls (B8)
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/regextest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-regextest.c4r > /dev/null
-    keep .c4bb_ix_u.c4o libc/regextest.c4o
-    keep $DISK/c4ix-regextest.c4r bin/c4ix-regextest.c4r
     # iconvtest: libiconv, popen, aligned blocks (E6 of the editors' plan), glibc's answers
     lc32 -c $C4IX_CELLS -O $G -conforming -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/iconvtest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o .c4bb_lib/libiconv.c4l -l .c4bb_lib/libc.c4s -o $DISK/c4ix-iconvtest.c4r > /dev/null
-    keep .c4bb_ix_u.c4o libc/iconvtest.c4o
-    keep $DISK/c4ix-iconvtest.c4r bin/c4ix-iconvtest.c4r
     # nettest: BSD sockets over loopback, and the names (N5, docs/c4pc-network.md)
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/nettest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-nettest.c4r > /dev/null
-    keep .c4bb_ix_u.c4o libc/nettest.c4o
-    keep $DISK/c4ix-nettest.c4r bin/c4ix-nettest.c4r
     # pthreadtest: pthread.h, errno per thread, FILEs from four threads (docs/c4ix-threads.md)
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/pthreadtest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-pthreadtest.c4r > /dev/null
-    keep .c4bb_ix_u.c4o libc/pthreadtest.c4o
-    keep $DISK/c4ix-pthreadtest.c4r bin/c4ix-pthreadtest.c4r
     # randtest: the date and random numbers TLS needs (docs/c4ix-tls.md, TLS0)
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/randtest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-randtest.c4r > /dev/null
-    keep .c4bb_ix_u.c4o libc/randtest.c4o
-    keep $DISK/c4ix-randtest.c4r bin/c4ix-randtest.c4r
     # ptytest: pseudo-terminals, their line discipline, sessions (docs/c4ix-ssh.md, S1)
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/ptytest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-ptytest.c4r > /dev/null
-    keep .c4bb_ix_u.c4o libc/ptytest.c4o
-    keep $DISK/c4ix-ptytest.c4r bin/c4ix-ptytest.c4r
     # credtest: who a task is, its user and group ids (plan-users.md U1)
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/credtest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-credtest.c4r > /dev/null
-    keep .c4bb_ix_u.c4o libc/credtest.c4o
-    keep $DISK/c4ix-credtest.c4r bin/c4ix-credtest.c4r
     # permtest: what root and two users may do with files (plan-users.md U2)
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/permtest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-permtest.c4r > /dev/null
-    keep .c4bb_ix_u.c4o libc/permtest.c4o
-    keep $DISK/c4ix-permtest.c4r bin/c4ix-permtest.c4r
     # privtest: the calls that are root's, and other users' tasks (plan-users.md U3)
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/privtest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-privtest.c4r > /dev/null
-    keep .c4bb_ix_u.c4o libc/privtest.c4o
-    keep $DISK/c4ix-privtest.c4r bin/c4ix-privtest.c4r
     # fdtest: what each descriptor was opened for (docs/c4ix-users.md)
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/fdtest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-fdtest.c4r > /dev/null
-    keep .c4bb_ix_u.c4o libc/fdtest.c4o
-    keep $DISK/c4ix-fdtest.c4r bin/c4ix-fdtest.c4r
     # boundtest: what a program may not hand the kernel (docs/c4ix-users.md);
     # boundops.c has the VM's own opcodes, so no -fno-builtin
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/boundtest.c .c4bb_ix_u.c4o > /dev/null
     lc32 -c $C4IX_CELLS -O $G -c src/c4ix/libc/tests/boundops.c .c4bb_ix_uo.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o .c4bb_ix_uo.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-boundtest.c4r > /dev/null
-    keep .c4bb_ix_u.c4o libc/boundtest.c4o
-    keep .c4bb_ix_uo.c4o libc/boundops.c4o
-    keep $DISK/c4ix-boundtest.c4r bin/c4ix-boundtest.c4r
     # getpasstest: getpass, typed unseen, and cut short by Ctrl-C (libjs/tests/test-c4ix-noecho.mjs)
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/getpasstest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-getpasstest.c4r > /dev/null
-    keep .c4bb_ix_u.c4o libc/getpasstest.c4o
-    keep $DISK/c4ix-getpasstest.c4r bin/c4ix-getpasstest.c4r
     step "C4IX's programs:"
     for u in $C4IX_USER; do
         item $u

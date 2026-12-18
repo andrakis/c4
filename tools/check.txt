@@ -118,6 +118,7 @@ test-libjs-web       hand   a browser on CDP_URL, and a server
 test-quick           hand   what `git diff` touches, for the edits before a merge
 test-lazy-root       in     of=test-libjs
 test-persist         full
+known test-persist /^test-persist: (a game saved: doomsav0|\.\.\. reading the save|Doom under C4DOS saves|\.\.\. and in B:|DIR B: lists|FAILED$)/ Doom keeps its saves in .savegame since its port moved; under C4DOS it keeps none
 
 # ---- c4pc's engine, on this machine ----
 test-par-posted      quick

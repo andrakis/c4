@@ -11,7 +11,14 @@
 #       in     run by another (of=), as part of it
 #       hand   by neither, for the reason given
 # needs: what this machine must have (suite.mjs NEEDS says how it looks):
-#       kvm e2fsprogs grub iso openssl ssh net python m32 games
+#       kvm e2fsprogs grub iso openssl ssh net python m32 games, and
+#       here: it needs this machine, so through Argus it runs here and
+#       nowhere else: it reads data outside the tree (~/..., of this
+#       machine's own), or runs programs built here against this machine's
+#       C library, which a machine with an older one can not run (glibc
+#       2.43's tyrian-host on a Debian 13 with 2.41). (games is the
+#       submodules checked out: their data is in the tree, and a machine
+#       that gets a copy of the tree gets it too)
 # with: what it uses that another does too -- fixed ports, a scratch
 #       folder -- so that the two are never run at once
 #
@@ -183,7 +190,7 @@ test-pkg-kernel      full   needs=kvm,e2fsprogs,openssl,python,grub with=pkg,por
 # ---- the games and the ports ----
 test-wolf3d          full   needs=games
 test-doom            full   needs=games
-test-tyrian          full   needs=games
+test-tyrian          full   needs=games,here
 test-rott            full   needs=games
 test-quake           full   needs=games
 test-quake-zip       hand   needs=games builds the images twice over, which every other test shares
@@ -200,13 +207,13 @@ test-sbk             full   needs=games with=sbk
 test-sbk-ref         full   needs=games with=sbk  the demo against the game's own C++ (its scratch is test-sbk's)
 test-pdcurses        full   needs=games
 known test-pdcurses /^[a-z]+ on C4IX differs from gcc's/ xmas ends before its script does, and C4IX's shell reads the rest: "~#" is no command, and `600q opens a backquote never closed, so testcurs and the demos after it never run. Found once the root archive's unpack fitted (minimal root archive, 2026-12-18), which had hidden it
-test-ncurses         full   needs=games
+test-ncurses         full   needs=games,here
 test-pcre2           full   needs=games
 test-btop            full   needs=games
 test-bsdgames        full   needs=games
 known test-bsdgames /^[a-z]+ on C4IX differs from gcc's/ after sail, C4IX's shell is left in an open quote (">" to the end), so phantasia never runs: the same as test-pdcurses's xmas, a script outliving its program. Found once the root archive's unpack fitted (minimal root archive, 2026-12-18), which had hidden it
 test-neatvi          full   needs=games
-test-nano            full   needs=games
-test-vim             full   needs=games
+test-nano            full   needs=games,here
+test-vim             full   needs=games,here
 test-glib            full   needs=games
-test-mc              full   needs=games
+test-mc              full   needs=games,here

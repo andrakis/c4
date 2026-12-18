@@ -8,7 +8,8 @@
  * JavaScript's | 0 does; a shift takes its count mod the word's bits; DIV
  * and MOD by 0 give 0, and INT_MIN / -1 gives INT_MIN, as they do in libjs.
  * One difference: libjs's typed arrays read 0 past the arena and drop the
- * write, where here a word index wraps inside it (wmask). Only a wild
+ * write, where here a word index wraps inside the power of two that holds
+ * it (wmask), or lands in its slack past the machine's size. Only a wild
  * program can tell.
  */
 #include "c4pc.h"
@@ -775,7 +776,7 @@ static int sys_ops(machine *m, word op, word sp) {
       return halt(m, (i32)m_ldw(m, sp));
     case OP_PUTC: {
       if (m->mode) return pm_trap(m, op);
-      u8 b = m->u8[(u32)sp & (m->size - 1)];
+      u8 b = (uword)sp < m->size ? m->u8[(uword)sp] : 0;
       machine_emit(m, &b, 1);
       m->a = b;
       return STOP_BUDGET;
@@ -1214,12 +1215,18 @@ out:
 machine *machine_new(u32 arena_bytes, drive **drives, int ndrives, double mhz) {
   machine *m = xmalloc(sizeof *m);
   m->dv = m;
-  u32 size = 1u << 20;
-  while (size < arena_bytes && size < (1u << 31)) size <<= 1;
+  /* the memory asked for, in whole pages (1 MB at least, 2 GB at most),
+   * is the machine's: its size. What holds it is a power of two, so that
+   * wmask keeps every word index inside it; the part past the size is
+   * slack no machine is told of. Until 2026-12-18 the size was that power
+   * of two too: -m 48 ran a 64 MB machine */
+  u32 size = arena_bytes < (1u << 20) ? 1u << 20 : arena_bytes > (1u << 31) ? 1u << 31 : (arena_bytes + 4095) & ~4095u;
+  u32 held = 1u << 20;
+  while (held < size) held <<= 1;
   m->size = size;
-  m->u8 = xmalloc_arena(size);
+  m->u8 = xmalloc_arena(held);
   m->w = (word *)m->u8;
-  m->wmask = (size >> WSH) - 1;
+  m->wmask = (held >> WSH) - 1;
   m->stack_top = size - ARGS_RESERVE;
   m->heap = heap_new();
   m->dv->drives = drives; m->dv->ndrives = ndrives;

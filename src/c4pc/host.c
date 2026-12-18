@@ -6,8 +6,10 @@
  *             [--net-id N]] [--net lan:IFACE[=A.B.C.D/N[,GW[,DNS]]]
  *             [--net-id N] [--net-name NAME]] program.c4r [args...]
  *
- * Piped stdin without -i is fed to the keyboard up front with end of
- * input, as cli.js does. The PC's own front end is pc/pc.c.
+ * Piped stdin without -i is fed to the keyboard as it comes, with end of
+ * input at its end (piped_in); what is there at the start goes in before
+ * the boot, as cli.js feeds it all. -m is the machine's memory exactly
+ * (engine.c machine_new). The PC's own front end is pc/pc.c.
  */
 #define _GNU_SOURCE
 #include "c4pc.h"
@@ -608,6 +610,32 @@ static void net_drain(void) {
 static volatile sig_atomic_t host_terms;
 static void on_term(int s) { (void)s; host_terms++; }
 
+/* stdin that is no terminal, without -i: into the keyboard as it comes,
+ * byte for byte (no echo; a Ctrl-C or Ctrl-D byte like any other), its
+ * end the keyboard's end of input. What is there at the start goes in
+ * before the boot, so a file or a pipe already written gives the machine
+ * what it always did, all of it with end of input (as cli.js); a pipe
+ * still being written reaches the machine as it is written. Until
+ * 2026-12-18 all of stdin was read before the boot, so a sleep between
+ * commands only put the boot off, and the commands then ran back to back.
+ * At most `most` bytes a call, so a writer that never stops (yes |) does
+ * not keep the machine from running; wait_ms: how long to wait for the
+ * first byte */
+static int piped;                 /* stdin is that, and not at its end yet */
+static void piped_in(machine *m, int wait_ms, long most) {
+  static u8 b[65536];
+  while (piped && most > 0) {
+    struct pollfd pf = { 0, POLLIN, 0 };
+    if (poll(&pf, 1, wait_ms) <= 0) return;   /* nothing yet, or a signal */
+    wait_ms = 0;
+    ssize_t n = pf.revents & POLLNVAL ? 0 : read(0, b, sizeof b);
+    if (n < 0 && (errno == EINTR || errno == EAGAIN)) return;
+    if (n <= 0) { piped = 0; m->rx_eof = 1; return; }
+    for (ssize_t k = 0; k < n; k++) kbd_push(m, b[k]);
+    most -= n;
+  }
+}
+
 /* -i: what is waiting on stdin, into the keyboard as a terminal would give
  * it (echoed, Backspace taken back, Enter as LF), unless a program has the
  * raw keyboard open; Ctrl-C the program's SIGINT, as on a PC (pc/pc.c),
@@ -768,11 +796,8 @@ int main(int argc, char **argv) {
   }
   if (wav) m->snd = snd_new(m, 44100, 0);
   if (vt_path) { hvt = calloc(1, sizeof *hvt); vt_init(hvt, 0); hvt->reply = hvt_reply; hvt->ctx = m; }
-  if (!inter && !isatty(0)) {
-    int c;
-    while ((c = getchar()) != EOF) kbd_push(m, c);
-    m->rx_eof = 1;
-  } else if (!inter && !m->gui) m->rx_eof = 1;
+  if (!inter && !isatty(0)) { piped = 1; piped_in(m, 0, LONG_MAX); }
+  else if (!inter && !m->gui) m->rx_eof = 1;
   struct termios saved;
   int raw = inter && isatty(0);
   if (raw) {
@@ -815,6 +840,19 @@ int main(int argc, char **argv) {
       struct pollfd pf = { 0, POLLIN, 0 };
       if (poll(&pf, 1, 0) > 0 && (pf.revents & (POLLIN | POLLHUP))) keys_in(m);
     }
+    /* ... and piped stdin's, as they come. A machine napping at an empty
+     * keyboard (it looked, and found none) waits here for the rest of its
+     * nap, at most 100 ms, on the real clock: else its naps, on its own
+     * clock, would go by as fast as it runs while the writer is slow.
+     * Not on the parallel engine, whose CPU 0 naps in par_after, nor with
+     * a network card, whose naps are the real clock's already */
+    if (piped) {
+      int w = 0;
+      if (r == STOP_SLEEP && m->rx_starved && !kbd_pending(m) && !net && !(m->smp && m->smp->par))
+        w = m->nap_ms < 100 ? (int)m->nap_ms : 100;
+      m->rx_starved = 0;
+      piped_in(m, w, 1 << 20);
+    }
     /* the parallel engine: CPU 0 answers the others between runs, and
      * waits for them when it is parked or halted (cli.js) */
     if (m->smp && m->smp->par && !m->halted) {
@@ -842,10 +880,11 @@ int main(int argc, char **argv) {
       continue;
     }
     if (r == STOP_INPUT) {
-      if (!inter) { fprintf(stderr, "libjs: blocked on input with nothing left to read\n"); status = 8; break; }
-      struct pollfd pfs[2] = { { 0, POLLIN, 0 }, { net_fd, POLLIN, 0 } };
+      if (!inter && !piped) { fprintf(stderr, "libjs: blocked on input with nothing left to read\n"); status = 8; break; }
       int wait = 100;
       if (m->pit_ms) { i64 w = m->pit_next - plat_now_ms(); wait = w < 1 ? 1 : (int)w; }
+      if (piped) { piped_in(m, wait, 1 << 20); continue; }   /* a blocking read: for the pipe's next bytes */
+      struct pollfd pfs[2] = { { 0, POLLIN, 0 }, { net_fd, POLLIN, 0 } };
       if (poll(pfs, net_fd >= 0 ? 2 : 1, wait) > 0 && (pfs[0].revents & (POLLIN | POLLHUP))) keys_in(m);
     }
   }

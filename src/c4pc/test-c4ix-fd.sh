@@ -74,5 +74,6 @@ for bits in 32 64; do
     ok "$bits bits: the disk has the one as it was, and the other as written" || bad "$bits bits: the disk's big files are not what they should be"
   e2fsck -fn $img > $W/fsck$bits.txt 2>&1 && ok "$bits bits: e2fsck finds nothing wrong" || { bad "$bits bits: e2fsck"; tail -5 $W/fsck$bits.txt; }
 done
+[ $fail = 0 ] && [ -z "${C4_KEEP_SCRATCH:-}" ] && rm -rf "$W"   # passed: its scratch goes (failed, or C4_KEEP_SCRATCH=1: kept, for a look)
 [ $fail = 0 ] || { echo "  (C4IX's sessions: $W/*.out)"; exit 1; }
 exit 0

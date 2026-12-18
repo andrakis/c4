@@ -55,5 +55,6 @@ pair hh "two c4pc-hosts" ./c4pc-host ./c4pc-host
 if command -v node > /dev/null; then
   pair jh "cli.js (a) and c4pc-host (b)" "node libjs/cli.js" ./c4pc-host
 else echo "  skip  cli.js and c4pc-host (no node)"; fi
+[ $fail = 0 ] && [ -z "${C4_KEEP_SCRATCH:-}" ] && rm -rf "$W"   # passed: its scratch goes (failed, or C4_KEEP_SCRATCH=1: kept, for a look)
 [ $fail = 0 ] && echo "test-c4pc-hostnet: passed" || echo "test-c4pc-hostnet: FAILED (the machines' output: $W)"
 exit $fail

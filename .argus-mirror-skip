@@ -1,0 +1,6 @@
+# What Argus's mirror copies of this tree leave out (Argus: docs/setup.md):
+# a path from the top a line; * within a name, ** across. No job reads these.
+# Old ISOs kept beside c4pc.iso, by hand:
+c4pc-*.iso
+# backups of the build folder:
+.c4pc.prev*

@@ -18,6 +18,15 @@
  * (dbg_stopped) or that the machine ended (dbg_exited). While the machine
  * is stopped, everything the client asks is done here at once.
  *
+ * Several CPUs stop together (plan section 3.4). On smp.c's round robin
+ * a stop ends the round, the others between their quanta, and smp.c keeps
+ * the round to go on with. On par.c's threads every CPU shares this state:
+ * a CPU that meets a breakpoint takes the lock below, records the stop if
+ * it is the first, and asks the others to park at their next slice
+ * (par.c dbg_park); CPU 0's thread, which answers the wire, waits until
+ * they have (dbg_stopped), reads and sets their registers itself, and has
+ * a step run on the CPU's own thread (par_dbg_step).
+ *
  * No C library but clib.h's: c4pc.elf links it on the bare PC too.
  */
 #include "c4pc.h"
@@ -38,6 +47,8 @@ struct dbgst {
   dbgbp *bp; int nbp, cap; i32 next_id;
   machine *m0; machine **cpus; int ncpu;
   int st_has, st_reason, st_cpu; i32 st_id; word st_pc; i64 st_cycle;
+  volatile int lock;                        /* the breakpoints and the stop, on par.c's threads */
+  int nlate;                                /* CPUs that did not park at the last stop */
   /* the wire */
   char *in; u32 in_len, in_cap;
   char *out; u32 out_len, out_cap;         /* the reply being made */
@@ -88,10 +99,15 @@ static word task_id(dbgst *d, machine *m) {
 
 /* the loop's look, on a page with a breakpoint: 1 to stop before pc. The
  * loop's registers come as arguments: m's own are as of its last SAVE */
+static void lock(dbgst *d) { while (__atomic_exchange_n(&d->lock, 1, __ATOMIC_ACQUIRE)) while (__atomic_load_n(&d->lock, __ATOMIC_RELAXED)) ; }
+static void unlock(dbgst *d) { __atomic_store_n(&d->lock, 0, __ATOMIC_RELEASE); }
+
 static int dbg_at(machine *m, word pc, word sp, word bp, word a, i64 cycle, int user) {
   dbgst *d = m->dbgp;
   (void)sp; (void)a;
   if (m->dbg_skip_on && m->dbg_skip == pc) { m->dbg_skip_on = 0; return 0; }
+  int stop = 0;
+  lock(d);
   for (int k = 0; k < d->nbp; k++) {
     dbgbp *b = &d->bp[k];
     if (b->addr != pc || b->user != user) continue;
@@ -101,12 +117,15 @@ static int dbg_at(machine *m, word pc, word sp, word bp, word a, i64 cycle, int 
     if (b->has_bpmin && (uword)bp < (uword)b->bpmin) continue;
     b->hits++;
     if (b->ignore > 0) { b->ignore--; continue; }
-    d->st_has = 1; d->st_reason = R_BP; d->st_cpu = m->cpu_id; d->st_id = b->id; d->st_pc = pc; d->st_cycle = cycle;
+    /* the first CPU's stop is the one told (another may meet one before it parks) */
+    if (!d->st_has) { d->st_has = 1; d->st_reason = R_BP; d->st_cpu = m->cpu_id; d->st_id = b->id; d->st_pc = pc; d->st_cycle = cycle; }
     m->dbg_skip = pc; m->dbg_skip_on = 1;
     if (b->temp) bp_del(d, b->id);
-    return 1;
+    stop = 1;
+    break;
   }
-  return 0;
+  unlock(d);
+  return stop;
 }
 int dbg_at_k(machine *m, word pc, word sp, word bp, word a, i64 cycle) { return dbg_at(m, pc, sp, bp, a, cycle, 0); }
 int dbg_at_u(machine *m, word pc, word sp, word bp, word a, i64 cycle) { return dbg_at(m, pc, sp, bp, a, cycle, 1); }
@@ -118,17 +137,40 @@ int dbg_run(machine *m, i64 max_cycles) {
   return m->mmu && m->mmu->on ? mmu_run_dbg(m->mmu, max_cycles) : eng_run_plain_dbg(m, max_cycles);
 }
 
-/* one instruction on CPU m, the others still */
-static int dbg_step(dbgst *d, machine *m) {
+/* one instruction on CPU m, on the thread that runs it */
+int dbg_step_cpu(machine *m) {
   m->dbg_skip = m->pc; m->dbg_skip_on = 1;
-  d->st_has = 0;
   int s = dbg_run(m, 1);
   m->dbg_skip_on = 0;
   return s;
 }
-static void dbg_resume(dbgst *d) {
-  for (int k = 0; k < d->ncpu; k++) { d->cpus[k]->dbg_skip = d->cpus[k]->pc; d->cpus[k]->dbg_skip_on = 1; }
+void dbg_resume_cpu(machine *m) { m->dbg_skip = m->pc; m->dbg_skip_on = 1; }
+
+static int on_threads(dbgst *d) { return d->m0->smp && d->m0->smp->par; }
+
+/* One instruction on CPU m, the others still: its STOP, or -1 with the
+ * reason in *why. A CPU that parks (CWAI) or sleeps (USLP) in it is woken
+ * at once: CWAI's caller looks again, and a sleep ends early, as an IPI
+ * ends one (dbg.js step) */
+static int dbg_step(dbgst *d, machine *m, const char **why) {
   d->st_has = 0;
+  if (on_threads(d) && m != d->m0) {
+    int res = 0, e = par_dbg_step(d->m0->smp, m->cpu_id, &res);
+    if (e == -1) { *why = "E.that CPU has not stopped"; return -1; }
+    if (e == -2) { *why = "E.that CPU is not running (halted, off or parked)"; return -1; }
+    if (e) { *why = "E.that CPU did not answer"; return -1; }
+    return res;
+  }
+  if (m->smp && m->cpu_state != CPU_RUN) { *why = "E.that CPU is not running (halted, off or parked)"; return -1; }
+  int s = dbg_step_cpu(m);
+  if (m->smp && !m->smp->par && s == STOP_SLEEP) { m->dv->sleep_ms -= m->dv->nap_ms; m->dv->nap_ms = 0; }
+  if (on_threads(d) && s == STOP_PARK) par_dbg_unpark0(d->m0->smp);
+  return s;
+}
+static void dbg_resume(dbgst *d) {
+  for (int k = 0; k < d->ncpu; k++) dbg_resume_cpu(d->cpus[k]);
+  d->st_has = 0;
+  if (on_threads(d)) par_dbg_go(d->m0->smp);
 }
 
 dbgst *dbg_attach(machine *m, void (*send)(void *, const char *, u32), void *ctx, int wait, const char *path) {
@@ -205,8 +247,12 @@ int dbg_pause_req(dbgst *d) { return d->pause_req; }
 
 /* the host's loop: a run ended with STOP_DEBUG (pause 0), or it saw
  * dbg_pause_req between runs (pause 1) */
+/* Every CPU stopped with it first: on threads a pause may find another
+ * CPU's breakpoint met meanwhile, and says that */
 void dbg_stopped(dbgst *d, int pause) {
-  if (pause || !d->st_has) stop_text(d, R_PAUSE, d->cpu, 0, cur(d)->cycle);
+  (void)pause;
+  if (on_threads(d)) { int late[4]; d->nlate = par_dbg_stop_all(d->m0->smp, late, 4); }
+  if (!d->st_has) stop_text(d, R_PAUSE, d->cpu, 0, cur(d)->cycle);
   else { d->cpu = d->st_cpu; stop_text(d, d->st_reason, d->st_cpu, d->st_id, d->st_cycle); }
   d->pause_req = 0;
   d->running = 0;
@@ -225,9 +271,11 @@ void dbg_exited(dbgst *d, int status) {
 void dbg_client_new(dbgst *d) { d->acks = 1; d->in_len = 0; }
 /* the client gone: its breakpoints go, and the machine runs on */
 void dbg_client_gone(dbgst *d) {
+  lock(d);
   d->nbp = 0;
   memset(d->bpk, 0, DBG_PAGES);
   memset(d->bpu, 0, DBG_PAGES);
+  unlock(d);
   d->pending = 0;
   if (!d->running && !d->ended) { dbg_resume(d); d->running = 1; }
 }
@@ -293,6 +341,19 @@ static void packet(dbgst *d, char *p) {
     send_out(d); return;
   }
   if (!strcmp(p, "qC4.Regs")) { reply(d, "pc,sp,bp,a,mode,cpu,cycle,traph,interval,ptbr,udir,task"); return; }
+  /* each CPU's state: run, wait (parked in CWAI), sleep (USLP), halt, off; busy: not parked */
+  if (!strcmp(p, "qC4.Cpus")) {
+    static const char *const nm[] = { "off", "run", "wait", "halt", "busy" };
+    for (int k = 0; k < d->ncpu; k++) {
+      machine *x = d->cpus[k];
+      if (k) out_c(d, ',');
+      if (on_threads(d) && k) out_s(d, nm[par_dbg_state(x->smp, k)]);
+      else if (!x->smp) out_s(d, "run");
+      else out_s(d, x->cpu_state == CPU_RUN ? "run" : x->cpu_state == CPU_WAIT ? "wait" : x->cpu_state == CPU_SLEEP ? "sleep" :
+                    x->cpu_state == CPU_HALT ? "halt" : "off");
+    }
+    send_out(d); return;
+  }
   if (starts(p, "qC4.TaskAt:")) {
     const char *q = p + 11;
     d->task_cur = (word)hexv(&q); if (*q == ',') q++; d->task_off = (word)hexv(&q);
@@ -387,7 +448,9 @@ static void packet(dbgst *d, char *p) {
   }
   if (!strcmp(p, "s") || starts(p, "vCont;s")) {
     if (d->running) { reply(d, "E04"); return; }
-    int s = dbg_step(d, m);
+    const char *why = 0;
+    int s = dbg_step(d, m, &why);
+    if (s < 0) { reply(d, why); return; }
     if (s == STOP_HALT || m0->dv->halted) { dbg_exited(d, m0->dv->status); reply(d, d->last); d->running = 1; return; }
     if (d->st_has) stop_text(d, d->st_reason, d->st_cpu, d->st_id, d->st_cycle);
     else stop_text(d, R_STEP, d->cpu, 0, m->cycle);

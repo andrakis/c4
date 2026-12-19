@@ -495,6 +495,10 @@ typedef struct smp {
   int running;
   struct par *par;                     /* the parallel engine (par.c), or 0: simulated */
   volatile i32 time_ms;                /* par: the machine's time as CPU 0 last published it */
+  /* a round the debugger stopped (dbg.c), to go on with: its CPU, where
+   * that CPU's quantum began, and the round's sums so far (smp_run) */
+  int kept, kept_k, kept_ran, kept_waiting, kept_inputs, kept_sleepers, kept_sleep;
+  i64 kept_most, kept_before;
 } smp;
 typedef struct par par;
 /* n CPUs on m0's machine, a quantum of instructions each in turn */
@@ -622,6 +626,15 @@ void dbg_stopped(dbgst *d, int pause); /* a run ended STOP_DEBUG (0), or the hos
 void dbg_exited(dbgst *d, int status);
 void dbg_client_new(dbgst *d);
 void dbg_client_gone(dbgst *d);
+/* the parallel engine's side (par.c, plan-debugger.md 3.4) */
+int  dbg_step_cpu(machine *m);           /* one instruction on m, on its own thread */
+void dbg_resume_cpu(machine *m);         /* m runs its first instruction without a look */
+int  par_dbg_stopping(smp *s);           /* a CPU stopped: every CPU is to park */
+int  par_dbg_stop_all(smp *s, int *late, int nlate);   /* ... and wait until they have; how many did not */
+void par_dbg_go(smp *s);
+int  par_dbg_step(smp *s, int k, int *res);           /* 0: done on CPU k's thread, its STOP in *res; -1 not parked, -2 not running, -3 no answer */
+int  par_dbg_state(smp *s, int k);       /* 0 off, 1 run, 2 wait, 3 halt, 4 busy (not parked) */
+void par_dbg_unpark0(smp *s);
 void eng_rom_store(machine *m, word x, word v);
 word eng_bus_rd32(machine *m, u32 a);
 i32 eng_bus_rd8s(machine *m, u32 a);

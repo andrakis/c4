@@ -61,6 +61,27 @@ debugger reads. When the booted image has it, c4dbg knows C4IX:
 - `next` and `step` over a syscall, or through an interrupt, go on to the
   same task's return, whatever else runs meanwhile.
 
+### Several CPUs
+
+Each CPU is a thread (`info threads`, `thread N`), and when one stops
+they all do.
+
+- On the round robin (`--cpus N`, smp.js and smp.c) a stop ends the round
+  where it is, the other CPUs between their turns, and the round goes on
+  from there: a run that was stopped is the same run, to the cycle, as
+  one that was not. This is the mode for chasing races.
+- On threads (`--parallel`, par.js and par.c) the CPU that stops asks the
+  others to park, and each does at the end of its slice (up to 64K
+  instructions; CPU 0's, 16K). One parked in CWAI, or asleep, is woken
+  to park, as an IPI would wake it: its CWAI returns and its caller looks
+  again, its sleep ends early.
+- `stepi` steps the current CPU alone. On threads it runs on that CPU's
+  own thread. A CPU halted, never started, or (on the round robin)
+  parked in CWAI cannot be stepped.
+- `info threads` says when a CPU is not simply stopped: parked in CWAI,
+  asleep, halted, off, or (on threads) not parked in time.
+- `break LOC cpu N` stops only on CPU N.
+
 Under the MMU a breakpoint is in one of two spaces: kernel mode's
 physical addresses, or a task's virtual ones (user addresses are a window
 from 256 MB, each region at its own address in every space). Without the
@@ -93,6 +114,12 @@ A stop leaves the CPU before the instruction at its pc. Its next run runs
 that instruction without looking (the skip), as gdb steps over the
 breakpoint it stopped at.
 
+On threads each CPU past 0 has its own debugger state in its worker
+(libjs) or shares CPU 0's under a lock (c4pc). In libjs the breakpoints,
+their counts, the stop word and each CPU's registers are in a small
+SharedArrayBuffer (`libjs/dbg-share.js`); a worker rebuilds its
+breakpoints from it between slices when they change.
+
 ## The wire
 
 gdb's framing, `$payload#checksum` with `+`/`-` acks until
@@ -107,6 +134,7 @@ own (`qC4.*`) where none does. Numbers are hex. Threads are CPUs, from 1.
 | `qfThreadInfo`, `qsThreadInfo`, `qC`, `Hg N` | the CPUs, the current one, choose one |
 | `qC4.Info` | `engine:libjs|c4pc;word:4|8;cpus:N;mmu:0|1;loops:0|1;` |
 | `qC4.Regs` | the names, in `g`'s order: `pc,sp,bp,a,mode,cpu,cycle,traph,interval,ptbr,udir,task` |
+| `qC4.Cpus` | each CPU's state: `run`, `wait` (parked in CWAI), `sleep`, `halt`, `off`, `busy` (did not park) |
 | `qC4.Image` | `path:HEX;code:ADDR;data:ADDR;` of the booted image |
 | `g`, `p N`, `P N=V` | registers, each a word low byte first (cycle 8 bytes) |
 | `m A,N`, `M A,N:HEX` | physical memory |
@@ -131,3 +159,6 @@ for ^C, `W00` the machine ended with that status.
   and the two engines stepped side by side, every register compared at
   every instruction (`tools/dbg-lockstep.mjs`).
 - `test-dbg-c4ix`: a session on C4IX with its MMU, on both engines.
+- `test-dbg-smp`: C4IX on 4 CPUs: stops, steps and the same run on the
+  round robin, in process; a session on both engines, round robin (the
+  same transcript) and on threads.

@@ -80,10 +80,13 @@ export class DbgServer {
 
   // ---- what the host's loop tells it ----
   // a run ended with STOP.DEBUG, or the host saw pauseReq between runs
+  // Every CPU is stopped with it first (dbg.js allStop): on threads a
+  // pause may find another CPU's breakpoint met meanwhile, and says that.
   stopped(why) {
+    this.late = this.dbg.allStop();
     const st = this.dbg.stopped;
     let p;
-    if (why === 'pause' || !st) {
+    if (!st) {
       p = `T02thread:${hex(this.cpu + 1)};reason:pause;cycle:${hexBig(this.machine().cycle)};`;
     } else {
       this.cpu = st.cpu;
@@ -137,6 +140,8 @@ export class DbgServer {
              `loops:${d.loops ? 1 : 0};`;
     }
     if (p === 'qC4.Regs') return REGS.join(',');
+    // each CPU's state: run, wait (parked in CWAI), sleep (USLP), halt, off
+    if (p === 'qC4.Cpus') return d.cpuStates().join(',');
     if (p === 'qC4.Image') {
       const im = this.image;
       if (!im) return 'E01';
@@ -148,7 +153,7 @@ export class DbgServer {
     // where the running task is: qC4.TaskAt:CUR,OFF (the word pointing at it, the id's offset in it)
     if (p.startsWith('qC4.TaskAt:')) {
       const [cur, off] = p.slice(11).split(',').map(x => parseInt(x, 16));
-      d.taskAt = { cur, off };
+      d.setTaskAt(cur, off);
       return 'OK';
     }
     // memory through a page directory: qC4.Vm:DIR,ADDR,LEN; '--' a byte not there

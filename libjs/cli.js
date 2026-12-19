@@ -436,7 +436,8 @@ async function main(argv) {
       if (r === STOP.SLEEP && (par.othersRunning() || par.ipiFor0())) {
         const nap = dev.napMs;
         let slept = 0;
-        while (slept < nap && !par.ipiFor0() && !dev.halted) {
+        // (a CPU that stopped for the debugger ends it: CPU 0 stops too)
+        while (slept < nap && !par.ipiFor0() && !dev.halted && !par.dbgStopping()) {
           slept += par.sleepSync(nap - slept);
           flush();
           await new Promise(res => setImmediate(res));   // stdin, timers

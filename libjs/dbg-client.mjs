@@ -124,6 +124,8 @@ export class Target {
   async cont() { this.lastStop = parseStop(await this.w.request('c')); this.cpu = this.lastStop.cpu ?? this.cpu; return this.lastStop; }
   async stepi() { this.lastStop = parseStop(await this.req('s')); return this.lastStop; }
   async threads() { return (await this.req('qfThreadInfo')).slice(1).split(',').map(t => parseInt(t, 16) - 1); }
+  // each CPU's state (run, wait, sleep, halt, off; busy: it did not stop), or null from an engine without qC4.Cpus
+  async cpuStates() { const r = await this.req('qC4.Cpus'); return r ? r.split(',') : null; }
 }
 
 // ---- a program: an image where it was loaded -------------------------
@@ -219,7 +221,8 @@ export class Session {
       if (!b.pending) continue;
       const found = this.inProg(prog, b.pending.spec);
       for (const a of found) {
-        const id = await this.t.breakAt(a, { space: 1, ...(b.pending.task !== undefined ? { task: b.pending.task } : {}) });
+        const id = await this.t.breakAt(a, { space: 1, ...(b.pending.task !== undefined ? { task: b.pending.task } : {}),
+                                             ...(b.pending.cpu !== undefined ? { cpu: b.pending.cpu } : {}) });
         b.locs.push({ id, addr: a, prog, space: 'u' });
         const w = prog.where(a);
         this.print(`Breakpoint ${no} at ${hx(a)}` + (w.file ? `: file ${w.file}, line ${w.line}.` : '.') + ` [task ${t.id} ${t.name}]`);
@@ -484,8 +487,14 @@ export class Session {
     if (!cmd) return true;
     switch (cmd) {
       case 'b': case 'break': case 'tb': case 'tbreak': {
-        const m = /^(.*?)(?:\s+task\s+(\S+))?$/.exec(arg);
-        const spec = m[1], task = m[2] !== undefined ? await this.value(m[2]) : undefined;
+        // LOC [task EXPR] [cpu N]: stops only for that task, only on that CPU
+        const m = /^(.*?)((?:\s+(?:task|cpu)\s+\S+)*)$/.exec(arg);
+        const spec = m[1], conds = m[2].trim().split(/\s+/);
+        let task, cpu;
+        for (let i = 0; i + 1 < conds.length; i += 2) {
+          if (conds[i] === 'task') task = await this.value(conds[i + 1]);
+          else cpu = Number(conds[i + 1]);
+        }
         if (!spec) throw new Error('break where?');
         const temp = cmd[0] === 't';
         const locs = await this.locate(spec);
@@ -494,12 +503,13 @@ export class Session {
         this.names.set(no, b);
         if (!locs.length) {
           if (!this.os || spec[0] === '*') { this.names.delete(no); this.nextNo--; throw new Error(`no code at ${spec}`); }
-          b.pending = { spec, task };
+          b.pending = { spec, task, cpu };
           this.print(`Breakpoint ${no} (${spec}) pending: set when a program that has it starts.`);
           return true;
         }
         for (const l of locs) {
-          const cond = { ...(temp ? { temp: 1 } : {}), ...(l.space === 'u' ? { space: 1 } : {}), ...(task !== undefined ? { task } : {}) };
+          const cond = { ...(temp ? { temp: 1 } : {}), ...(l.space === 'u' ? { space: 1 } : {}), ...(task !== undefined ? { task } : {}),
+                         ...(cpu !== undefined ? { cpu } : {}) };
           b.locs.push({ id: await this.t.breakAt(l.addr, cond), addr: l.addr, prog: l.prog, space: l.space });
           const w = l.prog.where(l.addr);
           this.print(`${temp ? 'Temporary breakpoint' : 'Breakpoint'} ${no} at ${hx(l.addr)}` + (w.file ? `: file ${w.file}, line ${w.line}.` : '.') +
@@ -569,11 +579,14 @@ export class Session {
             }
           }
         } else if (/^th(reads)?$/.test(what)) {
-          const cur = this.t.cpu;
+          const cur = this.t.cpu, states = await this.t.cpuStates();
           for (const c of await this.t.threads()) {
+            const st = states ? states[c] : 'run', mark = c === cur ? '*' : ' ';
+            if (st === 'off' || st === 'halt') { this.print(`${mark} CPU ${c}  ${st === 'off' ? 'off (never started)' : 'halted'}`); continue; }
             await this.t.select(c);
             const r = await this.t.regs(), h = await this.at(r.pc, r.mode, r);
-            this.print(`${c === cur ? '*' : ' '} CPU ${c}  ${r.mode ? 'user  ' : 'kernel'} ${this.describe(r.pc, h.prog)}${await this.taskName(r)}`);
+            const how = st === 'run' ? '' : st === 'wait' ? '  (parked in CWAI)' : st === 'sleep' ? '  (asleep)' : '  (did not stop: as last seen)';
+            this.print(`${mark} CPU ${c}  ${r.mode ? 'user  ' : 'kernel'} ${this.describe(r.pc, h.prog)}${await this.taskName(r)}${how}`);
           }
           await this.t.select(cur);
         } else if (/^tasks?$/.test(what)) {

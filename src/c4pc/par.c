@@ -54,6 +54,9 @@ typedef struct pcpu {
   /* its posted writes: CPU 0's head, the next to apply; its own tail */
   volatile u32 pq_head, pq_tail; int pq_new;
   u32 pq_addr[PQLEN]; i32 pq_val[PQLEN];
+  /* the debugger's (dbg_park): parked for it; a step asked of this
+   * CPU's thread, and the STOP it ran to */
+  volatile int dpark, dcmd, dres;
 } pcpu;
 
 struct par {
@@ -66,6 +69,10 @@ struct par {
   volatile int paused;                   /* the hypervisor's pause: CPUs past 0 wait */
   volatile int halt, door;
   int seen_door;
+  /* the debugger's (dbg.c, plan-debugger.md 3.4): a CPU stopped, or the
+   * debugger asked, and every CPU is to park at its next slice; the epoch
+   * it bumps to let them go */
+  volatile int dstop, depoch;
   i64 idle_cycles;
   i64 nap_from, nap_t0;
   i64 stuck;
@@ -238,7 +245,7 @@ int par_sys(machine *m, word op) {
     for (;;) {
       int seen = LD(me->kick);
       i64 left = ms - (plat_now_ms() - t0);
-      if (left <= 0 || LD(me->ipi) || LD(p->halt)) break;
+      if (left <= 0 || LD(me->ipi) || LD(p->halt) || LD(p->dstop)) break;
       plat_wait(p->proc[m->cpu_id], &me->kick, seen, (int)left);
     }
     m->a = 0;
@@ -408,6 +415,40 @@ int par_ap_take(int pk) {
   __atomic_sub_fetch(&p->aps_in, 1, __ATOMIC_SEQ_CST);
   return 1;
 }
+/* Parked for the debugger (dbg.c), between slices or at a breakpoint
+ * met: until it lets every CPU go, carrying out its steps on this CPU's
+ * thread meanwhile (an opcode that asks CPU 0 asks it as ever: it answers
+ * while it waits). A step that parks (CWAI) wakes at once, its caller to
+ * look again; one that halts the CPU leaves it halted, the slice's result.
+ * Its registers CPU 0 reads and writes itself: the machine is still. */
+static int dbg_park(par *p, machine *m, int k, int pk) {
+  pcpu *me = &p->c[k];
+  flush_posted(p, m);
+  ST(me->cycles, (i32)m->cycle);
+  int epoch = LD(p->depoch), r = STOP_BUDGET;
+  ST(me->dpark, 1);
+  ring0(p);
+  for (;;) {
+    int seen = LD(me->kick);
+    if (LD(p->halt)) break;
+    if (LD(me->dcmd)) {
+      int st = r == STOP_CPUHALT ? STOP_CPUHALT : dbg_step_cpu(m);
+      if (st == STOP_PARK) { m->cpu_state = CPU_RUN; ST(me->wait_addr, 0); ST(me->state, S_RUN); st = STOP_BUDGET; }
+      if (st == STOP_CPUHALT) { r = st; ST(me->state, S_HALT); }
+      flush_posted(p, m);
+      me->dres = st;
+      ST(me->dcmd, 0);
+      ring0(p);
+      continue;
+    }
+    if (!LD(p->dstop) || LD(p->depoch) != epoch) break;
+    plat_wait(pk, &me->kick, seen, 50);
+  }
+  ST(me->dpark, 0);
+  dbg_resume_cpu(m);
+  return r;
+}
+
 /* CPU k, on processor pk */
 static void ap_loop(par *p, int k, int pk) {
   smp *s = p->s;
@@ -433,10 +474,15 @@ static void ap_loop(par *p, int k, int pk) {
     for (;;) {
       /* a slice, then an IPI or the machine's end looked for: not inside
        * the instruction loop */
-      int r = machine_run(m, 65536);
+      int r;
+      if (LD(p->dstop)) r = dbg_park(p, m, k, pk);
+      else {
+        r = machine_run(m, 65536);
+        if (r == STOP_DEBUG) { ST(p->dstop, 1); r = dbg_park(p, m, k, pk); }
+      }
       flush_posted(p, m);
       /* paused (the hypervisor's): until resumed, or the end */
-      while (LD(p->paused) && !LD(p->halt) && !LD(m->dv->halted)) { int sn = LD(me->kick); plat_wait(pk, &me->kick, sn, 50); }
+      while (LD(p->paused) && !LD(p->halt) && !LD(m->dv->halted) && !LD(p->dstop)) { int sn = LD(me->kick); plat_wait(pk, &me->kick, sn, 50); }
       if (r != STOP_CPUHALT) poll(p, m);
       ST(me->cycles, (i32)m->cycle);
       if (LD(m->dv->halted) || LD(p->halt)) return;
@@ -458,7 +504,7 @@ static void ap_loop(par *p, int k, int pk) {
           if (LD(me->ipi)) { count(&p->n_park_ipi); break; }
           if (LD(me->woke)) { count(&p->n_park_woke); break; }
           if (LD(m->w[wi]) != m->wait_val) { count(&p->n_park_word); break; }
-          if (m->ipi_pending || LD(p->halt) || plat_now_ms() - t0 >= 1000) break;
+          if (m->ipi_pending || LD(p->halt) || LD(p->dstop) || plat_now_ms() - t0 >= 1000) break;
           double w0 = plat_now_us();
           plat_wait(pk, &me->kick, seen, 10);
           if (plat_now_us() - w0 >= 9000 && !tmo) { tmo = 1; count(&p->n_park_tmo); }
@@ -512,6 +558,8 @@ int par_run0(smp *s, i64 max_cycles) {
   par *p = s->par; machine *m0 = s->cpu[0];
   i64 left = max_cycles;
   int r = STOP_BUDGET;
+  /* another CPU stopped for the debugger: CPU 0 stops too, before it runs */
+  if (LD(p->dstop)) return STOP_DEBUG;
   s->running = 1;
   p->nap_t0 = 0;
   while (left > 0) {
@@ -525,6 +573,7 @@ int par_run0(smp *s, i64 max_cycles) {
     else for (int k = 1; k < s->n; k++) apply_posted(p, k);
     poll(p, m0);
     if (r != STOP_BUDGET || m0->halted) break;
+    if (LD(p->dstop)) { r = STOP_DEBUG; break; }
   }
   s->running = 0;
   return m0->halted ? STOP_HALT : r;
@@ -569,7 +618,7 @@ static i64 sleep_sync(par *p, i64 ms) {
   for (;;) {
     int seen = LD(p->c[0].kick);
     i64 left = end - (plat_now_ms() - t0);
-    if (left <= 0 || ipi_for0(p) || LD(p->halt)) break;
+    if (left <= 0 || ipi_for0(p) || LD(p->halt) || LD(p->dstop)) break;
     if (LD(p->door) == p->seen_door) plat_wait(p->proc[0], &p->c[0].kick, seen, (int)left);
     service(p);
   }
@@ -581,7 +630,7 @@ static void park_sync(par *p, int ms) {
   pcpu *c = &p->c[0];
   i64 t0 = plat_now_ms();
   double tu = plat_now_us();
-#define WOKEN() (LD(c->woke) || LD(c->ipi) || LD(p->halt) || \
+#define WOKEN() (LD(c->woke) || LD(c->ipi) || LD(p->halt) || LD(p->dstop) || \
                  (m0->cpu_state == CPU_WAIT && LD(m0->w[(uword)m0->wait_addr >> WSH]) != m0->wait_val))
   int w = 0;
   for (;;) {
@@ -655,7 +704,7 @@ int par_after(smp *s, int r, i32 *status) {
     /* a machine with a network card looks at it every 2 ms of the nap, and
      * a frame ends it (net.c): VM 0 asleep here answered its first ping
      * from a guest 95 ms late */
-    while (slept < nap && !ipi_for0(p) && !m0->halted && !net_waiting(m0)) {
+    while (slept < nap && !ipi_for0(p) && !m0->halted && !net_waiting(m0) && !LD(p->dstop)) {
       if (par_poll_fn) par_poll_fn();
       slept += sleep_sync(p, m0->dv->net && nap - slept > 2 ? 2 : nap - slept);
     }
@@ -737,3 +786,70 @@ void par_pause(smp *s, int on) {
 /* CPU 0 with nothing to run (a guest's worker: pc/hv.c): up to ms, at
  * most 10, the others answered meanwhile; ended early by an IPI for it */
 void par_wait0(smp *s, int ms) { sleep_sync(s->par, ms > 0 ? ms : 1); }
+
+/* ---- the debugger's (dbg.c, plan-debugger.md 3.4) ---- */
+int par_dbg_stopping(smp *s) { return LD(s->par->dstop) != 0; }
+/* CPU 0 parked in CWAI: woken, its caller to look again */
+void par_dbg_unpark0(smp *s) {
+  par *p = s->par; machine *m0 = s->cpu[0];
+  if (m0->cpu_state != CPU_WAIT) return;
+  m0->cpu_state = CPU_RUN;
+  ST(p->c[0].wait_addr, 0);
+  ST(p->c[0].state, S_RUN);
+}
+/* Every other CPU parked: each one running parks at its next slice; one
+ * parked in CWAI or asleep is woken to, as an IPI wakes it. Their
+ * requests answered meanwhile. How many did not park within 5 s, the
+ * first nlate of them in late */
+int par_dbg_stop_all(smp *s, int *late, int nlate) {
+  par *p = s->par;
+  ST(p->dstop, 1);
+  par_dbg_unpark0(s);
+  for (int k = 1; k < s->n; k++) kick(p, k);
+  i64 t0 = plat_now_ms();
+  for (;;) {
+    int seen = LD(p->c[0].kick), n = 0;
+    service(p);
+    for (int k = 1; k < s->n; k++) {
+      int st = state(p, k);
+      if ((st == S_RUN || st == S_WAIT) && !LD(p->c[k].dpark)) { if (n < nlate) late[n] = k; n++; }
+    }
+    if (!n || plat_now_ms() - t0 >= 5000) return n;
+    if (LD(p->door) == p->seen_door) plat_wait(p->proc[0], &p->c[0].kick, seen, 5);
+  }
+}
+/* the debugger says go: every CPU runs on */
+void par_dbg_go(smp *s) {
+  par *p = s->par;
+  ST(p->dstop, 0);
+  __atomic_add_fetch(&p->depoch, 1, __ATOMIC_SEQ_CST);
+  for (int k = 1; k < s->n; k++) kick(p, k);
+}
+/* one instruction on parked CPU k, run on its thread; requests answered
+ * meanwhile */
+int par_dbg_step(smp *s, int k, int *res) {
+  par *p = s->par; pcpu *c = &p->c[k];
+  if (!LD(c->dpark)) return -1;
+  if (state(p, k) != S_RUN) return -2;
+  ST(c->dcmd, 1);
+  kick(p, k);
+  i64 t0 = plat_now_ms();
+  for (;;) {
+    int seen = LD(p->c[0].kick);
+    service(p);
+    if (!LD(c->dcmd)) break;
+    if (plat_now_ms() - t0 >= 10000) return -3;
+    if (LD(p->door) == p->seen_door) plat_wait(p->proc[0], &p->c[0].kick, seen, 5);
+  }
+  *res = c->dres;
+  return 0;
+}
+/* 0 off, 1 run, 2 wait, 3 halt, 4 busy: running, not parked for the debugger */
+int par_dbg_state(smp *s, int k) {
+  par *p = s->par;
+  int st = state(p, k);
+  if (st == S_OFF) return 0;
+  if (st == S_HALT) return 3;
+  if (!LD(p->c[k].dpark)) return 4;
+  return st == S_WAIT ? 2 : 1;
+}

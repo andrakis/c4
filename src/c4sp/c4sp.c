@@ -11,6 +11,12 @@
 //   c4r:     make c4sp.c4r    (gcc -E -DC4SP_DOS=1, then c4lc -O)
 //   run:     ./c4m load-c4r.c -- c4sp.c4r file.lisp [args...]
 //   C4KE:    ./c4m load-c4r.c -- c4ke.c4r c4sp.c4r file.lisp
+//   C4IX:    /bin/c4sp, built -D C4SP_C4IX against libc4ix (disk64.sh,
+//            build-images.sh): files are C4IX's own
+//
+// The native build and /bin/c4sp have io:, net: and json: too
+// (src/c4sp/include/sysio.h: standard input and output, the environment, TCP),
+// for Lisp that serves (docs/codeengine.md); the DOS image has not.
 //
 // Usage:
 //   c4sp [-p] [-R] [-i] [-c ncells] [file.lisp] [args...]
@@ -20,6 +26,14 @@
 //     -i         interactive REPL (after running file.lisp, when given)
 //     -c ncells  first block of the cell arena (default 65536; it grows)
 
+// The native build's sockets (sysio-posix.h), before c4.h makes int a word
+#if !defined(__c4cc__) && !defined(C4SP_C4IX) && !defined(C4SP_DOS)
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <unistd.h>
+#endif
 #include "c4.h"
 #include "c4m.h"
 #include "c4_float.h"
@@ -39,11 +53,24 @@
 #include "c4dos_native.h"
 #endif
 
+#ifdef C4SP_C4IX
+#include "c4ix_user.h"
+#include "c4ix_net.h"
+#endif
+
 #include "src/c4sp/include/cell.h"
 #include "src/c4sp/include/gc.h"
 #include "src/c4sp/include/cells.h"
 #include "src/c4sp/include/atoms.h"
 #include "src/c4sp/include/read.h"
+// io:, net: and json: (stdlib.h includes sysio.h): a platform's calls
+#if NATIVE
+#define C4SP_SYSIO 1
+#include "src/c4sp/include/sysio-posix.h"
+#elif defined(C4SP_C4IX)
+#define C4SP_SYSIO 1
+#include "src/c4sp/include/sysio-c4ix.h"
+#endif
 #include "src/c4sp/include/stdlib.h"
 #include "src/c4sp/include/eval.h"
 #include "src/c4sp/include/cek.h"

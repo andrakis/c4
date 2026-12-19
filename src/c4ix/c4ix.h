@@ -722,6 +722,8 @@ int          vfs_size(char *name);       // bytes stored, -1 if absent
 struct file *fd_get(struct task *t, int fd);
 int          fd_install(struct task *t, struct file *f);
 int          fd_open_vnode(struct task *t, struct vnode *vn, int flags);
+int          fd_room(struct task *t);    // 1: an fd free
+int          fd_open_sock(struct task *t, int s, int flags);   // -23 ENFILE, -24 EMFILE: S not closed
 int          fd_close(struct task *t, int fd);
 int          fd_dup2(struct task *t, int oldfd, int newfd);
 int          fd_give(struct task *from, int oldfd, struct task *to, int newfd);
@@ -764,6 +766,7 @@ int  net_room(int s);                  // TCP: bytes its send ring has room for
 int  net_connect(int s, int ip, int port);   // NET_AGAIN while the handshake goes on
 int  net_listen(int s, int backlog);
 int  net_accept(int s, int *w);              // a slot; NET_AGAIN none yet
+void net_requeue(int l, int s);              // an accepted S with no fd: back on L's queue
 int  net_shutdown(int s);
 int  net_sockinfo(int s, int op, int *out);  // SYS_SOCKINFO
 int  net_ctl(int op, int a, int b);

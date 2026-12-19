@@ -105,7 +105,7 @@ Syscalls (three words each, as every C4IX syscall):
 | 262 NETCTL (op, a, b) | 0 the card's counts into a (b words), 1 set the address (a ip, b mask bits), 2 resolve the name at a, 3 the sockets into a (8 words each, b words at most) | |
 | 263 CONNECT (fd, ip, port) | a TCP connection (N3) | 0, -1 no route or reset, -4 refused, -2 timed out (5 s) |
 | 264 LISTEN (fd, backlog) | after BIND; backlog 1 to 32 | 0 or -1 |
-| 265 ACCEPT (fd, peer) | the next connection, waited for; peer = {ip, port} out (or 0) | its fd |
+| 265 ACCEPT (fd, peer) | the next connection, waited for; peer = {ip, port} out (or 0) | its fd; -24 (EMFILE) no fd free, the connection left queued |
 | 266 SHUTSOCK (fd) | no more to send: the FIN after what is queued | 0 or -1 |
 | 267 POLL (list, n, ms) | n entries {fd, events, revents} (64 at most), any fds: POLLIN 1, POLLOUT 4, POLLERR 8, POLLHUP 16, POLLNVAL 32; ms -1 no limit, 0 none | how many have revents, 0 timed out, -1 |
 | 269 FCNTL (fd, cmd, arg) | (N5) any fd, Linux's numbers: 3 F_GETFL and 4 F_SETFL (O_NONBLOCK 2048 and O_APPEND, on what the fd's dups share), 1 F_GETFD and 2 F_SETFD (FD_CLOEXEC), 0 F_DUPFD (the lowest free fd from arg) | the flags, 0, or the new fd; -1 |
@@ -117,6 +117,14 @@ taken, write sends one to it and read takes the next; ip 0 forgets it.
 ACCEPT's third word, C4IX_O_NONBLOCK (2048), makes the connection's fd
 not wait (accept4's SOCK_NONBLOCK): a read with nothing is -1, a write
 takes what there is room for.
+
+With no fd free ACCEPT is -24, EMFILE, at once, and the connection stays
+on the queue for an accept once one is closed, as POSIX's accept leaves
+it. It once took the connection first and, with no fd for it, closed it:
+its client, its request sent, got a reset (httpd out of fds under hload).
+Should the fd be gone by the time the connection is taken (another of the
+program's threads opened one), the connection goes back on the queue in
+its place (`net_requeue`).
 
 A TCP socket's fd is read and written as a pipe's: read waits for bytes
 and returns 0 at the connection's end; write waits for room for all of
@@ -332,7 +340,10 @@ request read as it comes, its answer sent as there is room, a file 2 KB at
 a time, a directory's list made as it is sent. HTTP/1.0, `Connection:
 close`; 301 for a directory named without its `/`, 403, 404, 501, a 503
 for the seventeenth; a request ends at its empty line or at the client's
-FIN, so `echo "GET / HTTP/1.0" | nc host 80` is one. `-d` starts a copy and
+FIN, so `echo "GET / HTTP/1.0" | nc host 80` is one. A connection is taken
+only with two fds free, its socket's and its file's; with fewer it waits
+on the queue, and the listener is not polled, until a connection or a file
+is closed. `-d` starts a copy and
 returns (so `vm send b httpd -d /` gives a guest one
 in the background), `-n COUNT` ends it after COUNT answers.
 

@@ -1247,6 +1247,24 @@ int net_accept(int s, int *w) {
     net_unlock();
     return k;
 }
+// connection S, which ACCEPT took from listener L and had no fd for (sys.c):
+// back on L's queue, its place in it kept (its accno), for the next accept.
+// Ended meanwhile (a RST, given up), or L no longer listening on its port:
+// closed, as one never accepted is
+void net_requeue(int l, int s) {
+    struct tcb *c;
+    if (!is_tcp(s)) return;
+    klock_take(net_lk);
+    c = tcb[s];
+    if (c->parent < 0 && c->state >= T_EST && is_tcp(l) && tcb[l]->state == T_LISTEN && s_port[l] == s_port[s]) {
+        c->parent = l;
+        sched_netgen();               // its pollers look again: it is there to take
+        net_unlock();
+        return;
+    }
+    net_unlock();
+    net_close(s);
+}
 // SHUTDOWN: no more to send -- the FIN, after what the ring holds
 int net_shutdown(int s) {
     struct tcb *c;

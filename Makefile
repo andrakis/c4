@@ -3991,6 +3991,13 @@ PHONY += test-sshd
 test-c4exporter: c4pc-host c4pc-host64w .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4exporter.sh
 PHONY += test-c4exporter
+# The code engine (docs/codeengine.md), M1.1: the 64-bit disk's C4IX
+# programs into a CES1 store by the host importer, twice and byte-identical,
+# checked against the format's rules and every image against libjs/c4r.js;
+# games, private games and a rewritten build refused
+test-ce-import: .c4pc/disk64.tar
+	bash tools/ce/test-ce-import.sh
+PHONY += test-ce-import
 # SSH into the hypervisor's machines (docs/c4ix-ssh.md, S4): VM 0 and two
 # guests, one inside (NAT, through vm forward) and one bridged (its own
 # lease), in QEMU with KVM under c4pc.elf and c4pc64.elf; vm ssh NAME

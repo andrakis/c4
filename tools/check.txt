@@ -104,6 +104,7 @@ test-c4ix-c4ke       full
 test-c4ix-c4ke-nested full
 test-c4ix-c4         full   C4IX under plain c4
 test-c4ix-rebuild    full
+test-minroot         full   with=pkg   the minimal root archive: its size, a 32 MB boot with no drive, cc, and pkg install build from the disk
 test-c4ix-smp        full
 test-libc-bare       quick  needs=m32
 
@@ -200,19 +201,19 @@ test-sw              full   needs=games
 test-blood           full   needs=games
 test-frotz           full   needs=games
 test-advent          full   needs=games
-known test-advent /^test-advent: C4IX's [a-z]+ differs:$/ the boot's unpack of the root archive does not fit a 64 MB machine without the MMU (-m 64, no drive), and its errors are in what is compared; the minimal root archive (session local_fa796ecc, 2026-12-18) mends it
+known test-advent /^test-advent: saving and resuming in C4IX differs:$/ the game resumed: its prompts and the save log's last lines come in another order than the transcript's. Found once the root archive's unpack fitted (minimal root archive, 2026-12-18), which had hidden it; not looked into
 test-puzzles         full   needs=games
-known test-puzzles /^test-puzzles: C4IX's differ:$/ the boot's unpack of the root archive does not fit a 64 MB machine without the MMU (-m 64, no drive), and its errors are in what is compared; the minimal root archive (session local_fa796ecc, 2026-12-18) mends it
+known test-puzzles /^test-puzzles: C4IX's differ:$/ Undead's puzzle is another than gcc's (id 4x4:1,4,7,... against 4x4:3,2,7,...), and so the rest of its run: not the root archive, whose unpack fits since the minimal one (2026-12-18); the same diff is in ~/gate/roottrim's logs, made while it did not
 test-ace             full   needs=games
 test-sbk             full   needs=games with=sbk
 test-sbk-ref         full   needs=games with=sbk  the demo against the game's own C++ (its scratch is test-sbk's)
 test-pdcurses        full   needs=games
-known test-pdcurses /^[a-z]+ on C4IX differs from gcc's/ the boot's unpack of the root archive does not fit a 64 MB machine without the MMU (-m 64, no drive), and its errors are in what is compared; the minimal root archive (session local_fa796ecc, 2026-12-18) mends it
+known test-pdcurses /^[a-z]+ on C4IX differs from gcc's/ xmas ends before its script does, and C4IX's shell reads the rest: "~#" is no command, and `600q opens a backquote never closed, so testcurs and the demos after it never run. Found once the root archive's unpack fitted (minimal root archive, 2026-12-18), which had hidden it
 test-ncurses         full   needs=games,here
 test-pcre2           full   needs=games
 test-btop            full   needs=games
 test-bsdgames        full   needs=games
-known test-bsdgames /^[a-z]+ on C4IX differs from gcc's/ the boot's unpack of the root archive does not fit a 64 MB machine without the MMU (-m 64, no drive), and its errors are in what is compared; the minimal root archive (session local_fa796ecc, 2026-12-18) mends it
+known test-bsdgames /^[a-z]+ on C4IX differs from gcc's/ after sail, C4IX's shell is left in an open quote (">" to the end), so phantasia never runs: the same as test-pdcurses's xmas, a script outliving its program. Found once the root archive's unpack fitted (minimal root archive, 2026-12-18), which had hidden it
 test-neatvi          full   needs=games
 test-nano            full   needs=games,here
 test-vim             full   needs=games,here

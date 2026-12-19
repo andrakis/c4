@@ -174,7 +174,10 @@ are the plan.
   writes the PC's disk directly -- no turn of VM 0's, no copy. The image
   must have all its blocks (`vm mkdisk` writes them) and VM 0 must leave
   it alone while the guest runs. An ISO file can be a guest's CD the same
-  way, or VM 0's own CD drive is shared (`cdrom pc`). IDE disks are
+  way, or VM 0's own CD drive is shared (`cdrom pc`): a guest booted from
+  VM 0's archive has the minimal root archive (headers and libraries,
+  docs/c4ix-design.md, 2026-12-18), and installs `src`, `build` and the
+  rest from that CD with pkg, as the PC does. IDE disks are
   LBA48 to 2 TB in c4pc (ata.c) and C4IX counts sectors in an int (1
   TB); an image's size is an int at the 32-bit word (2 GB) until `vm`
   is built with C4IX_LFS. SCSI is a much later goal.

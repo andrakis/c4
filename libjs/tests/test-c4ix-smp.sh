@@ -49,7 +49,7 @@ TAG="test-c4ix-smp($N${2:+ parallel})"
 fail=0
 ok ()  { echo "$TAG: $1 OK"; }
 bad () { echo "$TAG: $1 FAIL"; fail=1; }
-c4ix () { timeout ${2:-300} $LIBJS -m ${3:-64} -c ${1} -d $IMAGES/disk $IMAGES/c4ix32.c4r 2>/dev/null; }
+c4ix () { timeout ${2:-300} $LIBJS -m ${3:-64} -c ${1} -d $IMAGES/disk $IMAGES/c4ix32.c4r --dev 2>/dev/null; }
 
 # (shutdown waits for the background unpack: the budget is for both)
 out=$(printf 'c4ix-ps.c4r\nexit\n' | c4ix 2000000000)
@@ -83,7 +83,7 @@ if echo "$out" | grep -qxF "/tmp/g/a.txt /tmp/g/b.txt /tmp/g/c.c /tmp/g/*.none" 
 else bad "wildcards expand, sorted; rm takes them, and rm -r a tree"; echo "$out" | grep -E 'tmp|rm|txt' | head -8; fi
 
 out=$(printf "wait $U\nls /usr/lib\ncat /usr/src/c4ix/user/tar.c\nexit\n" | c4ix 2000000000)
-if echo "$out" | grep -qF "unpacking c4ix-root.tgz in the background as task $U" &&
+if echo "$out" | grep -qF "unpacking c4ix-dev.tgz in the background as task $U" &&
    echo "$out" | grep -qF "[$U] done (0)" && echo "$out" | grep -qF "libarc.c4l" &&
    echo "$out" | grep -qF "list or extract a tar archive, gzipped or not"; then
     ok "the root archive unpacks"

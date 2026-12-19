@@ -122,21 +122,58 @@ the program and its `-shareware` package.
 `c4ix-components.txt`; docs/c4ix-install.md). Each component without a
 `game:` or `port:` becomes a package:
 - `base-32`, `busybox-32`, `desktop-32`, `hypervisor-32`, `ssh-32`,
-  `ftpd-32`, `httpd-32`, `c4exporter-32`, `devel-32`, `src-32`, and the
-  64-bit ones the 64-bit disk has (no hypervisor there);
+  `ftpd-32`, `httpd-32`, `c4exporter-32`, `devel-32`, `src-32`,
+  `libc-tests-32`, `build-32`, and the 64-bit ones the 64-bit disk has (no
+  hypervisor and no build there: a component's `word: 32` keeps it to
+  the 32-bit disk);
 - each depends on `base`, and on what its component depends on; `base`
   depends on `kernel-32` or `kernel-64` ("The kernel", below);
 - each keeps the component's `service:`.
 
 They are cut from the tree the disk gives C4IX at boot (`tools/c4ixtree.py`:
 its `c4ix.vfs.txt` with `each()`, `ilink()` and `hostdir()`, and its root
-archive `c4ix-root.tgz` unpacked over it):
+archives unpacked over it: `c4ix-root.tgz`, and `c4ix-dev.tgz`, the whole
+tree, which holds the sources and /build):
 - a component takes what its `paths:` name that no game, port or source
   package has;
 - `base` takes the rest;
 - no package takes `/home`, `/root`, `/etc/desktop.apps` (each package's
-  lines are added and taken out by pkg), sbk's files and Tyrian 2.1's
-  data. They are listed in `.c4pc/pkgs/NOT-PACKAGED.ix32` and `.ix64`.
+  lines are added and taken out by pkg), `/usr/share/pkgs` (the disk's own
+  repository, below), sbk's files and Tyrian 2.1's data. They are listed in
+  `.c4pc/pkgs/NOT-PACKAGED.ix32` and `.ix64`.
+
+**What a boot leaves out** (the minimal root archive, 2026-12-18;
+docs/c4ix-design.md). The root archive every boot unpacks holds only what
+`cc` needs; the rest is packages:
+- `build` (32 bits): `/build`, what `b4ke -C /usr` makes, already made, so
+  that a build inside C4IX -- b4ke, the IDE's Build -- remakes only what
+  was edited (16 MB). Depends on `devel` and `src`. Not ticked in the
+  installer.
+- `libc-tests`: libc's test programs (`/bin/*test`) and their sources. Not
+  ticked in the installer; the live disk keeps the programs.
+- `src` and `devel` as before. On the libjs disk (the page, cli.js) `src`'s
+  files are lazy files already, read from the disk when opened.
+
+Until 2026-12-18 `base` held `/build`, which no component named: 16.6 MB of
+its 21 MB. **An upgrade to the new base takes /build away** (pkg deletes
+what a version's successor has not, where it was not changed); `pkg
+install build` puts it back.
+
+**The disk's own repository.** `make disk-pkgs` writes `build`, `src`,
+`devel` and `libc-tests` (`mkpkg.py --disk-repo`, `.c4pc/pkgs-disk`, signed
+where the key is) and puts them on the libjs disk as `pkgs/`, C4IX's
+`/usr/share/pkgs`, the first line of `/etc/pkg.conf`: `pkg install build`
+on the page or under cli.js needs no network. Run it before a page's disk
+is published. Where the disk has none (c4pc's disk.tar, an installed
+system), pkg passes over that line saying nothing.
+
+**What a boot is made of.** A system booted from a disk that is not
+installed has no records, but its disk is made of the system's packages:
+`c4ix-provides.txt` on the boot disk (build-images.sh, disk64.sh) names
+them, and pkg counts each as installed when something depends on one, so
+`pkg install build` installs build alone, not `base` and the kernel over
+the running system. c4pc's disk.tar does not say `src`, whose files it
+leaves out; no disk says `build`.
 
 So the packages together are the whole disk. Installing `base` and then
 the packages chosen makes a system, which is what the installer does

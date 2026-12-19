@@ -272,12 +272,15 @@ running system, as follows, and the records are install's own
 
 Copying, install takes `/` as it is, every directory but `/proc` (the kernel's),
 `/tmp` and `/mnt` (made empty on the disk): `/bin`, `/lib`, `/usr` (the
-root archive's sources, headers and libraries, unpacked), `/etc`, `/var`,
+root archive's headers and libraries, unpacked), `/etc`, `/var`,
 `/home` and the rest. Each file and directory has the mode, owner, group
 and time it has in the running system: `/etc/shadow` 0600, `/root` 0700,
 programs 0755 (docs/c4ix-users.md); `/tmp` is 01777. A symbolic link is
 copied as a link and a FIFO as a FIFO. A file the boot drive left on the
-host is read from there as it is copied.
+host is read from there as it is copied. Since the minimal root archive
+(2026-12-18) the running system has no `/usr/src` and no `/build` unless
+they were installed (`pkg install src build`, from a CD shared with `vm
+cdrom NAME pc`): install what the disk should have before copying.
 
 `/boot` holds what GRUB loads: the disk's menu, `/boot/grub/grub.cfg`,
 made from `versions.txt` -- the versions chosen, or every one the

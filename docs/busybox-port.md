@@ -711,8 +711,9 @@ The program is `/bin/busybox` (`c4ix-busybox.c4r`, in `BIN_ALL`), and
 PATH: C4IX's own `ls`, `cat`, `ping`, `nc` and the rest keep their names
 in `/bin`. `PATH=/usr/busybox/bin:$PATH` puts Busybox's first.
 
-The in-machine build is not there: the root archive carries `src`,
-`docs` and `include`, not `third_party`.
+The in-machine build is not there: the whole tree (`c4ix-dev.tgz`,
+init `--dev`; the `src` package) carries `src`, `docs` and `include`, not
+`third_party`.
 
 ## 7. Order of work
 

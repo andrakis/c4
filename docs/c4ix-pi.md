@@ -284,7 +284,11 @@ A faster compile on the Pi is c4lc's to make (a header read once, not at
 every compile), not c4pc-host's.
 
 The root disk: 1 GB, sparse, 150 MB used: 4,212 files (the system without
-the graphical games: 122 MB). The bundle: 34 MB.
+the graphical games: 122 MB). The bundle: 34 MB. Since the minimal root
+archive (2026-12-18) `base` no longer holds `/build` (16 MB) and mkroot.sh's
+install does not tick the `build` package: a Pi that wants it runs `pkg
+install build`. Upgrading an older Pi's base takes its `/build` away the
+same way (docs/c4ix-packages.md).
 
 ## Files
 

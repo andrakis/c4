@@ -42,7 +42,7 @@ const files = new LazyDisk(index);
 const gui = new GuiDevice({ w: 640, h: 480 });
 const out = [];
 const vm = createMachine({ arenaMb: 64, gui, drives: [{ files, writable: false, sink: null }], onByte: b => out.push(b) });
-boot(vm, new Uint8Array(readFileSync(join(ROOT, 'c4ix32.c4r'))), ['c4ix32.c4r', '--desktop']);
+boot(vm, new Uint8Array(readFileSync(join(ROOT, 'c4ix32.c4r'))), ['c4ix32.c4r', '--desktop', '--dev']);
 const consoleText = () => Buffer.from(out).toString('latin1');
 let presents = 0, flips = 0;
 const pump = () => {
@@ -57,17 +57,17 @@ const until = (cond, budget = 1500) => { for (let i = 0; i < budget; i++) { if (
 
 // The root archive first, waited for, with the loading screen on the
 // display: splash flips the logo up, then animates its bar
-check(until(() => consoleText().includes('c4ix-root.tgz as task') && consoleText().includes('waiting for it')),
+check(until(() => consoleText().includes('c4ix-dev.tgz as task') && consoleText().includes('waiting for it')),
   'init --desktop has vfsload wait for the root archive', consoleText().slice(-600));
 check(until(() => flips > 0 && gui.w === SW && gui.h === SH), 'the loading screen puts the logo on the display', consoleText().slice(-600));
 {
   const p = presents;
-  check(until(() => presents > p + 5) && !consoleText().includes('c4ix-root.tgz unpacked'),
+  check(until(() => presents > p + 5) && !consoleText().includes('c4ix-dev.tgz unpacked'),
     'and animates its bar while the archive unpacks', `presents ${p} -> ${presents}`);
 }
 check(until(() => consoleText().includes('desktop: running on the display')), 'init --desktop starts the desktop from the shell, with no typing', consoleText().slice(-600));
 {
-  const t = consoleText(), u = t.indexOf('vfsload: c4ix-root.tgz unpacked');
+  const t = consoleText(), u = t.indexOf('vfsload: c4ix-dev.tgz unpacked');
   check(u >= 0 && u < t.indexOf('desktop: running on the display') && !/top - up \d/.test(t.slice(0, u)),
     'and only once the archive is unpacked, as is top', t.slice(-600));
 }
@@ -95,7 +95,7 @@ const n2 = out.length;
 typeBytes(vm, new TextEncoder().encode('cat /var/log/kernel\n'));
 {
   const logged = () => Buffer.from(out.slice(n2)).toString('latin1');
-  check(until(() => logged().includes('vfsload: c4ix-root.tgz unpacked'), 300) && logged().includes('C4IX booting') &&
+  check(until(() => logged().includes('vfsload: c4ix-dev.tgz unpacked'), 300) && logged().includes('C4IX booting') &&
     logged().includes('c4ix: task 2') && !/top - up \d/.test(logged()),
     '/var/log/kernel has the boot messages, the kernel\'s and vfsload\'s, and not top\'s', logged().slice(-800));
 }

@@ -79,7 +79,7 @@ const vm = createMachine({ arenaMb: 64, gui, snd, onByte: b => out.push(b),
                           drives: [{ files, writable: false, sink: null },
                                    { files: new Map(), writable: true, sink: () => {}, remove: () => {} }],
                           onDownload: (n, b) => downloads.push([n, b.slice()]) });
-boot(vm, new Uint8Array(readFileSync(join(ROOT, 'c4ix32.c4r'))), ['c4ix32.c4r']);
+boot(vm, new Uint8Array(readFileSync(join(ROOT, 'c4ix32.c4r'))), ['c4ix32.c4r', '--dev']);
 const consoleText = () => Buffer.from(out).toString('latin1');
 
 // The screen: every string of the last presented frame, with its position.
@@ -235,13 +235,15 @@ const noDialog = () => !has('OK') && !has('Yes');
 
 // ---- boot C4IX, start the desktop ----------------------------------------------
 check(until(() => consoleText().includes('c4ix@c4ix:/$'), 2000), 'C4IX boots to its shell');
-check(/entries left on the host until first use/.test(consoleText()) && files.fetched.size < 12,
+// (12: /usr is a host directory, and the root archive unpacks into it, so
+// the boot reads usr/.c4ix-dir too)
+check(/entries left on the host until first use/.test(consoleText()) && files.fetched.size < 13,
   `booting reads ${files.fetched.size} of ${index.length} disk files; the rest stay lazy`, [...files.fetched].join(' '));
 // The IDE's :make links with /usr/lib/libc4ix.c4l, which the root
 // archive brings: let its background unpack (task 4) finish first
 typeBytes(vm, new TextEncoder().encode('wait 4\n'));
 check(until(() => consoleText().includes('[4] done (0)'), 3000) &&
-  /persist: c4ix-root\.tgz: \d+ files, unpacked onto drive 1 and read from there/.test(consoleText()),
+  /persist: c4ix-dev\.tgz: \d+ files, unpacked onto drive 1 and read from there/.test(consoleText()),
   'the root archive unpacks in the background, onto drive 1, and is read from there',
   consoleText().split('\n').filter(l => /persist|\[4\]/.test(l)).join(' | '));
 // No screen saver: headless, an idle machine covers its five minutes

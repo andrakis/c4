@@ -701,7 +701,10 @@ static void read_index() {
     r = 0;
     while (r < nrepo) {
         if (fetch(r, "INDEX", path) < 0 || !(b = slurp(path, 0))) {
-            if (!progress) ufprintf(STDERR, "%s: no INDEX from %s\n", me, repos[r]);
+            // the boot disk's own (/usr/share/pkgs: the page's, cli.js's) is
+            // empty on a disk made without it, c4pc's and an installed one's:
+            // no repository there, and nothing to say
+            if (!progress && ustrcmp(repos[r], "/usr/share/pkgs")) ufprintf(STDERR, "%s: no INDEX from %s\n", me, repos[r]);
             ++r;
             continue;
         }
@@ -786,10 +789,32 @@ static int installed_all(char **names) {
 }
 
 // is NAME installed, or something that provides it
+// A system booted from a disk that is not installed -- the libjs page,
+// cli.js, c4pc from its CD -- has no records, but its disk is made of the
+// system's packages: c4ix-provides.txt on the boot drive names them, a name
+// a line (build-images.sh, disk64.sh). Each counts as installed when
+// something depends on it, so that `pkg install build` there installs
+// build, and not base and the kernel over the running system. Not with -R:
+// that is another system's. An installed system has no such file.
+static char *prov;
+static int prov_read;
+static int provided(char *name) {
+    char *p, w[256];
+    if (root[0]) return 0;
+    if (!prov_read) { prov_read = 1; prov = slurp("c4ix-provides.txt", 0); }
+    p = prov;
+    while (p && *p) {
+        if (word(&p, w, 256) && !ustrcmp(w, name)) return 1;
+        p = next_line(p);
+    }
+    return 0;
+}
+
 static int have(char *name) {
     char *names[MAXPKG], *s, v[256];
     int n, k;
     if ((s = installed(name))) { free(s); return 1; }
+    if (provided(name)) return 1;
     n = installed_all(names);
     k = 0;
     while (k < n) {

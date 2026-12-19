@@ -359,12 +359,15 @@ async function main(argv) {
     // it before the boot, which a session paced by a script (sleep between
     // commands) or a writer that never ends would wait on forever.
     // Until 2026-12-19 it was read whole first; c4pc-host's way since
-    // 2026-12-18 (host.c piped_in). Paused while the keyboard holds 64 KB:
-    // a long queue is slow to take from
+    // 2026-12-18 (host.c piped_in). Paused while the keyboard holds 16 MB:
+    // all a writer that has finished sent is the keyboard's before the
+    // boot, as it was when stdin was read whole, so a session fed by one
+    // is the same each time (paused at 64 KB, a test's input past that
+    // came in on the real clock's timing, between runs of 50M cycles)
     piped = true;
     process.stdin.on('data', buf => {
       for (const b of buf) dev.rxFifo.push(b);
-      if (dev.rxFifo.length >= 1 << 16) process.stdin.pause();
+      if (dev.rxFifo.length >= 1 << 24) process.stdin.pause();
       poke();
     });
     process.stdin.on('end', () => { piped = false; dev.rxEof = true; poke(); });
@@ -374,7 +377,7 @@ async function main(argv) {
     // file's would be: turns of the event loop until one brings nothing,
     // 25 ms at least (the stream's first read may come a turn or two late;
     // with 1 ms, `printf ... |` lost the race and the session differed)
-    for (let n = -1, t = Date.now(); piped && dev.rxFifo.length < 1 << 16 && (n !== dev.rxFifo.length || Date.now() - t < 25);) {
+    for (let n = -1, t = Date.now(); piped && dev.rxFifo.length < 1 << 24 && (n !== dev.rxFifo.length || Date.now() - t < 25);) {
       n = dev.rxFifo.length;
       await new Promise(res => setTimeout(res, 2));
     }
@@ -390,7 +393,7 @@ async function main(argv) {
   // by as fast as it ran (with 8 s between two lines its uptime went 11 s
   // on one CPU, 2750 s on four on threads)
   const pipedIn = () => {
-    if (piped && process.stdin.isPaused() && dev.rxFifo.length < 1 << 14) process.stdin.resume();
+    if (piped && process.stdin.isPaused() && dev.rxFifo.length < 1 << 22) process.stdin.resume();
   };
 
   boot(machine, image, o.progArgs, { mbox: o.mbox });

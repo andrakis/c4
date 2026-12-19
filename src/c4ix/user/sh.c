@@ -3425,7 +3425,10 @@ static int p_while(int ex, int until) {
 }
 
 // for's words, expanded (and wildcards matched) into a block of the
-// shell's: for_n of them; 0 if they could not be
+// shell's: for_n of them; 0 if they could not be. for_n is the last
+// call's: a for inside the body calls this again, so p_for keeps its own
+// count (until 2026-12-19 it read for_n each time round, and an outer
+// loop ran only as many times as the inner one had words)
 static int for_n;
 static char **for_items(int ws, int we) {
     char **items;
@@ -3445,7 +3448,7 @@ static char **for_items(int ws, int we) {
 static int p_for(int ex) {
     char **items;
     char *name;
-    int ws, we, bs, i, st, t, n;
+    int ws, we, bs, i, st, t, n, count;
     ++tp;
     if (!t_word(tp) || !sh_isname(tk_w[tp])) { if (!perr) p_want = "a name"; p_fail(); return 1; }
     name = tk_w[tp];
@@ -3474,10 +3477,11 @@ static int p_for(int ex) {
             st = 1;
         }
         else {
+            count = for_n;
             n = ustrlen(name);
             ++loopdepth;
             i = 0;
-            while (i < for_n) {
+            while (i < count) {
                 sh_setvar(name, n, items[i]);
                 tp = bs;
                 st = p_list(1);

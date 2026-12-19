@@ -24,6 +24,7 @@ bracket /tmp/fl/a.c
 bracket /tmp/fl/b.c
 not-a /tmp/fl/b.c
 not-a /tmp/fl/c.h
+nested 1x1y2x2y3x3y4x4y
 == break, continue, break 2, continue 2
 a=1
 a=3

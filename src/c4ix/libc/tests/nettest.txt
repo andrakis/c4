@@ -74,6 +74,16 @@ poll: 1, POLLERR 1, the -1 entry 0
 SO_ERROR: ECONNREFUSED
 SO_ERROR again: 0
 poll of a closed fd: POLLNVAL 1
+no fds: connect: 0
+... and send: 4
+... every fd taken: 1
+... accept: -1 EMFILE
+... again, not waiting: -1 EMFILE
+... the listener still has it: poll 1
+... one closed, accept: 1
+... what was sent: 4 ping
+... the answer: 4
+... the client has it, no reset: 4 pong 0
 sendto, unbound: 4
 bound by it: 1
 recvfrom: 4 ping, from 127.0.0.1, its port: 1

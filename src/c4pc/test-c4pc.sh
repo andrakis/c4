@@ -277,6 +277,9 @@ bash src/c4pc/test-c4ix-perm.sh || fail=1
 bash src/c4pc/test-c4ix-priv.sh || fail=1
 # What each descriptor was opened for (test-c4ix-fd.sh): 32 and 64 bits
 bash src/c4pc/test-c4ix-fd.sh || fail=1
+# Accept with no fd free: the connection kept, not reset; httpd out of
+# fds under hload (test-c4ix-acceptfd.sh): 32 and 64 bits
+bash src/c4pc/test-c4ix-acceptfd.sh || fail=1
 # What a program may not hand the kernel (test-c4ix-bound.sh): 32 and 64 bits
 bash src/c4pc/test-c4ix-bound.sh || fail=1
 # Users: adduser, su, passwd, login (test-c4ix-users.sh, plan-users.md U4)

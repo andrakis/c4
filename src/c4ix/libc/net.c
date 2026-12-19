@@ -227,6 +227,8 @@ int accept4(int fd, struct sockaddr *sa, socklen_t *len, int flags) {
     if (!nb && o_rcvto[fd] && !wait_fd(fd, POLLIN, o_rcvto[fd])) return fail(EAGAIN);
     w[0] = 0; w[1] = 0;
     r = __c4ix_sys(KS_ACCEPT, fd, (int)w, (flags & SOCK_NONBLOCK) ? KO_NONBLOCK : 0);
+    // no fd free (the connection left waiting for the next accept), or no file
+    if (r == 0 - 24 || r == 0 - 23) return fail(r == 0 - 24 ? EMFILE : ENFILE);
     if (r < 0) return fail(nb ? EAGAIN : EINVAL);
     if (flags & SOCK_CLOEXEC) __c4ix_sys(KS_FCNTL, r, 2, 1);
     fresh(r, 0);

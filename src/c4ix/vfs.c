@@ -3489,6 +3489,39 @@ int fd_open_vnode(struct task *t, struct vnode *vn, int flags) {
     return fd;
 }
 
+// 1 if T has an fd free, else 0 (SYS_ACCEPT's, before it takes a connection)
+int fd_room(struct task *t) {
+    int fd;
+    t = FDT(t);
+    fd = 0;
+    while (fd < FD_MAX && t->fds[fd]) ++fd;
+    return fd < FD_MAX;
+}
+
+// socket S (net.c) as T's next fd, or -23 (ENFILE) with no vnode or
+// description for it, -24 (EMFILE) with no fd free. Not given one, S is as
+// it was, not closed: SYS_ACCEPT puts its connection back on the queue
+int fd_open_sock(struct task *t, int s, int flags) {
+    struct vnode *vn;
+    struct file *f;
+    int fd;
+    if (!(vn = vfs_socket(s))) return 0 - 23;
+    if (!(f = file_alloc(vn, flags))) {
+        vn->host = 0 - 1;            // its going closes no socket
+        sched_lock();
+        ++vn->refs;
+        vn_release(vn);
+        sched_unlock();
+        return 0 - 23;
+    }
+    if ((fd = fd_install(t, f)) < 0) {
+        f->vn->host = 0 - 1;
+        file_unref(f);
+        return 0 - 24;
+    }
+    return fd;
+}
+
 int fd_close(struct task *t, int fd) {
     struct file *f;
     int r;

@@ -48,6 +48,8 @@ static char c_rq[NC * RQ];         // the request as it comes
 static char c_ob[NC * OB];         // what is to be sent
 static char c_path[NC * PATHMAX];  // a directory being listed
 static int served;
+static int full;                   // no fd for another connection: the listener let be until one goes
+static int cap;                    // connections at once: two fds each of those free at the start
 
 static char *cat(char *p, char *s) { while (*s) *p++ = *s++; *p = 0; return p; }
 static char *catn(char *p, int v) { char b[12]; return cat(p, uitoa(v, b)); }
@@ -111,6 +113,7 @@ static void closeconn(int k) {
     if (c_ff[k] >= 0) uclose(c_ff[k]);
     uclose(c_fd[k]);
     c_st[k] = C_FREE;
+    full = 0;
 }
 
 // the head of an answer into K's buffer: CODE, its words, a type and a length (-1: none)
@@ -263,7 +266,7 @@ static void answered(int k) {
     char *r;
     int rest, i, h;
     if (!c_ka[k]) { closeconn(k); return; }
-    if (c_ff[k] >= 0) uclose(c_ff[k]);
+    if (c_ff[k] >= 0) { uclose(c_ff[k]); full = 0; }
     c_ff[k] = 0 - 1;
     c_st[k] = C_READ;
     c_dir[k] = 0; c_eof[k] = 0; c_on[k] = 0; c_oo[k] = 0;
@@ -321,11 +324,13 @@ static void refill(int k) {
     answered(k);
 }
 
-// a new connection: a slot for it, or a 503
+// a new connection: a slot for it, or a 503. None taken with no fd free
+// (the kernel's EMFILE, the connection left on the queue): FULL until a
+// connection or a file is closed
 static void take() {
     int k, fd, ip, port;
     char *p, busy[96];
-    if ((fd = uaccept4(lfd, &ip, &port, O_NONBLOCK)) < 0) return;
+    if ((fd = uaccept4(lfd, &ip, &port, O_NONBLOCK)) < 0) { if (fd == 0 - 24) full = 1; return; }
     k = 0;
     while (k < NC && c_st[k] != C_FREE) ++k;
     if (k == NC) {
@@ -448,6 +453,15 @@ int main(int argc, char **argv) {
     if (ulisten(lfd, 32) < 0) { ufprintf(STDERR, "httpd: cannot listen on %d\n", port); return 1; }
     if (!drop()) { ufprintf(STDERR, "httpd: cannot stop being root\n"); return 1; }
     ufprintf(STDERR, "httpd: serving %s on TCP port %d\n", root, port);
+    // its connections at once: two fds each, its socket's and its file's,
+    // of those free now. One more, and a connection taken with the last fd
+    // could not open its file: a 403. Those past it wait on the queue
+    n = 0;
+    while (n < NPOLL && (who[n] = udup(lfd)) >= 0) ++n;
+    cap = n / 2;
+    while (n > 0) { --n; uclose(who[n]); }
+    if (cap > NC) cap = NC;
+    if (cap < 1) cap = 1;
     k = 0;
     while (k < NC) { c_st[k] = C_FREE; ++k; }
     while (1) {
@@ -467,6 +481,9 @@ int main(int argc, char **argv) {
             }
             ++k;
         }
+        // CAP connections, or no fd for another: the listener let be while
+        // a connection is open, whose going asks again
+        if ((full || n - 1 >= cap) && n > 1) p[1] = 0; else full = 0;
         if (upoll(p, n, n > 1 ? 1000 : 0 - 1) < 0) { ufprintf(STDERR, "httpd: poll failed\n"); return 1; }
         now = __time();
         i = 1;
@@ -488,7 +505,7 @@ int main(int argc, char **argv) {
         }
         busy = 0; k = 0; while (k < NC) { if (c_st[k] != C_FREE) busy = 1; ++k; }
         if (limit > 0 && served >= limit && !busy) { uclose(lfd); return 0; }
-        if (p[2] & POLL_IN) take();
+        if (p[1] && (p[2] & POLL_IN)) take();
     }
     return 0;
 }

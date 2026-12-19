@@ -1102,6 +1102,9 @@ static int vn_grow(struct vnode *vn, int need) {
     int cap;
 
     if (vn->cap >= need) return 1;
+    // more than the whole heap: no room, at once, not after the file cache
+    // is dropped and pages put out looking for it (vfs_malloc, mmu_kalloc)
+    if (vfs_heapinfo && need > *(int *)C4IX_HEAP_END - *(int *)C4IX_HEAP_BASE) return 0;
     if (vn->backed) vn_unback(vn);
     cap = vn->cap ? vn->cap : 64;
     if (!vn->cap) { if (cap < need) cap = need; }

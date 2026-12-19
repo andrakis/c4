@@ -45,6 +45,20 @@ enum { TAB = 9, CR = 13 };
 // by its terminals, 2026-12-09).
 int g_nomem;
 
+// Its tables and strings: without the memory for one there is nothing to
+// go on with, so it says so and exits 3, as above. Unchecked, the first
+// one short was written through 0 (a 5 MB machine without the MMU, once
+// the kernel had grown by 12 KB, 2026-12-20).
+char *valloc_or_exit(int bytes) {
+    char *p;
+    p = (char *)ualloc(bytes);
+    if (!p) {
+        uprintf("vfsload: out of memory (%d bytes)\n", bytes);
+        uexit(3);
+    }
+    return p;
+}
+
 // KNOWN ISSUE, as of 2026-08 on the breadboard: roughly 1 run in a few,
 // exactly one entry's value came back empty or garbled by the time
 // load_entries() read it back, though it was stored correctly
@@ -87,7 +101,7 @@ int    g_nentries;
 
 char *str_dup_n(char *s, int n) {
     char *r;
-    r = (char *)ualloc(n + 1);
+    r = valloc_or_exit(n + 1);
     if (!r) return 0;
     memcpy(r, s, n);
     r[n] = 0;
@@ -99,7 +113,7 @@ char *str_cat(char *a, char *b) {
     int la, lb;
     char *r;
     la = ustrlen(a); lb = ustrlen(b);
-    r = (char *)ualloc(la + lb + 1);
+    r = valloc_or_exit(la + lb + 1);
     if (!r) return 0;
     memcpy(r, a, la);
     memcpy(r + la, b, lb);
@@ -208,8 +222,8 @@ void split_lines(char *raw) {
     char *p, *lineStart;
     int indent;
 
-    g_line_text = (char **)ualloc(MAX_LINES * sizeof(int));
-    g_line_indent = (int *)ualloc(MAX_LINES * sizeof(int));
+    g_line_text = (char **)valloc_or_exit(MAX_LINES * sizeof(int));
+    g_line_indent = (int *)valloc_or_exit(MAX_LINES * sizeof(int));
     g_nlines = 0;
 
     p = raw;
@@ -289,9 +303,9 @@ void split_words_into(char *s, char *name) {
 void extract_vars() {
     int src, dst, eq;
 
-    g_var_name = (char **)ualloc(MAX_VARS * sizeof(int));
-    g_var_words = (char **)ualloc(MAX_VARS * MAX_WORDS * sizeof(int));
-    g_var_wordcount = (int *)ualloc(MAX_VARS * sizeof(int));
+    g_var_name = (char **)valloc_or_exit(MAX_VARS * sizeof(int));
+    g_var_words = (char **)valloc_or_exit(MAX_VARS * MAX_WORDS * sizeof(int));
+    g_var_wordcount = (int *)valloc_or_exit(MAX_VARS * sizeof(int));
     g_nvars = 0;
 
     src = 0; dst = 0;
@@ -304,7 +318,7 @@ void extract_vars() {
             value = trim(str_dup(g_line_text[src] + eq + 1));
 
             valCap = ustrlen(value) + 256;
-            valBuf = (char *)ualloc(valCap);
+            valBuf = valloc_or_exit(valCap);
             valLen = 0;
             for (;;) {
                 hasCont = ends_with(value, "\\");
@@ -547,9 +561,9 @@ void index_sizes() {
     int i, j, v, k, n;
     n = 1; i = 0;
     while (i < g_sizes_len) { if (g_sizes[i] == 10) ++n; ++i; }
-    g_sz_off = (int *)ualloc(n * sizeof(int)); g_sz_len = (int *)ualloc(n * sizeof(int));
-    g_sz_val = (int *)ualloc(n * sizeof(int)); g_sz_next = (int *)ualloc(n * sizeof(int));
-    g_sz_head = (int *)ualloc(HBUCKETS * sizeof(int));
+    g_sz_off = (int *)valloc_or_exit(n * sizeof(int)); g_sz_len = (int *)valloc_or_exit(n * sizeof(int));
+    g_sz_val = (int *)valloc_or_exit(n * sizeof(int)); g_sz_next = (int *)valloc_or_exit(n * sizeof(int));
+    g_sz_head = (int *)valloc_or_exit(HBUCKETS * sizeof(int));
     memset((char *)g_sz_head, 0, HBUCKETS * sizeof(int));
     k = 0; i = 0;
     while (i < g_sizes_len && k < n) {
@@ -609,8 +623,8 @@ int *g_ent_head, *g_ent_next;
 char *host_of(char *path) {
     int i, h;
     if (!g_ent_head) {
-        g_ent_head = (int *)ualloc(HBUCKETS * sizeof(int));
-        g_ent_next = (int *)ualloc((g_nentries + 1) * sizeof(int));
+        g_ent_head = (int *)valloc_or_exit(HBUCKETS * sizeof(int));
+        g_ent_next = (int *)valloc_or_exit((g_nentries + 1) * sizeof(int));
         memset((char *)g_ent_head, 0, HBUCKETS * sizeof(int));
         // from the last, onto the front: each chain in the entries' order
         i = g_nentries;
@@ -647,7 +661,7 @@ void make_dirs(char *path, int from) {
         if (path[k] == '/') { path[k] = 0; umkdir(path); path[k] = '/'; }
         ++k;
     }
-    if (!g_lastdir) g_lastdir = (char *)ualloc(PATHMAX);
+    if (!g_lastdir) g_lastdir = valloc_or_exit(PATHMAX);
     memcpy(g_lastdir, path, last); g_lastlen = last;
 }
 
@@ -763,7 +777,7 @@ int load_entries() {
             if (ilFd < 0) {
                 uprintf("vfsload: ilink %s -> %s: target not found\n", g_entry_path[i], g_entry_value[i]);
             } else {
-                ilBuf = (char *)ualloc(READ_CAP);
+                ilBuf = valloc_or_exit(READ_CAP);
                 ilLen = uread(ilFd, ilBuf, READ_CAP);
                 uclose(ilFd);
                 if (ilLen >= 0 && !write_vfs_file(g_entry_path[i], ilBuf, ilLen)) ++ok;
@@ -814,7 +828,7 @@ int archives_var() {
 static char *itoa10(int v) {
     char *b;
     int i, n;
-    b = (char *)ualloc(16);
+    b = valloc_or_exit(16);
     n = v; i = 1;
     while (n >= 10) { n = n / 10; ++i; }
     b[i] = 0;
@@ -832,7 +846,7 @@ void unpack_archives() {
     --v;
     // one task for them all, as the last session's changes go over the
     // last of them
-    targv = (char **)ualloc((g_var_wordcount[v] + 3) * sizeof(int));
+    targv = (char **)valloc_or_exit((g_var_wordcount[v] + 3) * sizeof(int));
     targv[0] = "c4ix-persist.c4r"; targv[1] = "boot";
     n = 2;
     j = 0;
@@ -858,7 +872,7 @@ void unpack_archives() {
     }
     if (!g_wait) { uprintf("vfsload: unpacking %s in the background as task %d\n", name, pid); return; }
     uprintf("vfsload: unpacking %s as task %d, and waiting for it\n", name, pid);
-    sargv = (char **)ualloc(4 * sizeof(int));
+    sargv = (char **)valloc_or_exit(4 * sizeof(int));
     sargv[0] = "c4ix-splash.c4r"; sargv[1] = "-p"; sargv[2] = itoa10(pid); sargv[3] = 0;
     sp = spawn(sargv[0], 3, sargv);
     rc = uwait(pid);
@@ -923,11 +937,11 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    g_entry_path = (char **)ualloc(MAX_ENTRIES * sizeof(int));
-    g_entry_value = (char **)ualloc(MAX_ENTRIES * sizeof(int));
-    g_entry_is_ilink = (int *)ualloc(MAX_ENTRIES * sizeof(int));
+    g_entry_path = (char **)valloc_or_exit(MAX_ENTRIES * sizeof(int));
+    g_entry_value = (char **)valloc_or_exit(MAX_ENTRIES * sizeof(int));
+    g_entry_is_ilink = (int *)valloc_or_exit(MAX_ENTRIES * sizeof(int));
     g_nentries = 0;
-    g_subst = (char **)ualloc(MAX_SUBST * sizeof(int));
+    g_subst = (char **)valloc_or_exit(MAX_SUBST * sizeof(int));
     g_subst_depth = 0;
 
     load_sizes();

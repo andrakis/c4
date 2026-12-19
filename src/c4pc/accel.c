@@ -274,6 +274,51 @@ static word cx_inflate(machine *m) {
   wrw(&w, st, s->bb); wrw(&w, st + WB, s->bc); wrw(&w, st + 2 * WB, s->ip); wrw(&w, st + 4 * WB, op);
   return res;
 }
+/* ---- CX_RELOC (blk): C4IX's loader's relocation pass (loader.c reloc_run) ----
+ * blk is RB_WORDS words (c4ix_accel.h's RB_*): the code and its length in
+ * words, the data and the last byte offset a word may start at, the patch
+ * records (type, place, value: three words each) and their count, the
+ * three bases, where to note the symbol patches and room there, then two
+ * results (written back), and whether only the data's patches are wanted.
+ * Patch for patch the C's loop: the first place out of its segment stops
+ * the pass there (RB_BAD, the patches before it done, as the C leaves
+ * them); a symbol's patch (type >= 0) is noted, its place checked as a
+ * code word's; a type below -4 is checked as a data word's and does
+ * nothing. Word arithmetic wraps. The kernel runs untranslated, so
+ * nothing here faults. Gives 0. */
+enum { RB_CODE, RB_CODELEN, RB_DATA, RB_DLAST, RB_PATCHES, RB_N, RB_UBASE, RB_DBASE, RB_DCODE,
+       RB_SIDX, RB_SCAP, RB_BAD, RB_NS, RB_DONLY, RB_WORDS };
+static word cx_reloc(machine *m) {
+  word a[1]; acc_args(m, 1, a);
+  word blk = a[0], b[RB_WORDS];
+  rw_t rd, wr; rw_init(&rd, m); rw_init(&wr, m);
+  for (int i = 0; i < RB_WORDS; i++) b[i] = rdw(&rd, (word)((uword)blk + (uword)WB * (uword)i));
+  word code = b[RB_CODE], codelen = b[RB_CODELEN], data = b[RB_DATA], dlast = b[RB_DLAST];
+  word pp = b[RB_PATCHES], n = b[RB_N], ubase = b[RB_UBASE], dbase = b[RB_DBASE], dcode = b[RB_DCODE];
+  word sidx = b[RB_SIDX], scap = b[RB_SCAP], donly = b[RB_DONLY];
+  word bad = -1, ns = 0;
+  for (word k = 0; k < n; k++) {
+    uword w = (uword)pp + (uword)k * 3 * WB;
+    word t = rdw(&rd, (word)w), at = rdw(&rd, (word)(w + WB));
+    if (donly && t > -3) continue;
+    if (at < 0 || at > (t < -2 ? dlast : codelen - 1)) { bad = k; break; }
+    if (t >= 0) {
+      if (ns < scap) wrw(&wr, (word)((uword)sidx + (uword)ns * WB), k);
+      ns++;
+      continue;
+    }
+    if (t < -4) continue;
+    word v = rdw(&rd, (word)(w + 2 * WB));
+    if (t == -1) wrw(&wr, (word)((uword)code + (uword)at * WB), (word)((uword)ubase + (uword)v * WB));
+    else if (t == -2) wrw(&wr, (word)((uword)code + (uword)at * WB), (word)((uword)dcode + (uword)v));
+    else if (t == -3) wrw(&wr, (word)((uword)data + (uword)at), (word)((uword)ubase + (uword)v * WB));
+    else wrw(&wr, (word)((uword)data + (uword)at), (word)((uword)dbase + (uword)v));
+  }
+  wrw(&wr, (word)((uword)blk + (uword)WB * RB_BAD), bad);
+  wrw(&wr, (word)((uword)blk + (uword)WB * RB_NS), ns);
+  return 0;
+}
+
 /* the crypto primitives, CX_SHA256 to CX_GHASH: cxcrypt.c; the checks of
  * signatures, public values only: cxpub.c */
 word cx_sha256(machine *m), cx_sha512(machine *m), cx_chacha20(machine *m), cx_poly1305(machine *m),
@@ -281,7 +326,7 @@ word cx_sha256(machine *m), cx_sha512(machine *m), cx_chacha20(machine *m), cx_p
   cx_aes_ctr(machine *m), cx_ghash(machine *m), cx_rsa_pub(machine *m), cx_ecdsa_vrfy(machine *m);
 static const acc_fn acc_c4ix[] = {cx_crc32, cx_inflate, cx_sha256, cx_sha512, cx_chacha20, cx_poly1305,
   cx_aes, cx_x25519, cx_ed25519_base, cx_ed25519_check, cx_aes_ctr,
-  cx_ghash, cx_rsa_pub, cx_ecdsa_vrfy};
+  cx_ghash, cx_rsa_pub, cx_ecdsa_vrfy, cx_reloc};
 
 /* ---- the modules, in the order of the full build's accel.json ---- */
 typedef struct { const char *name; int os; const acc_fn *ops; const int *n; } module;

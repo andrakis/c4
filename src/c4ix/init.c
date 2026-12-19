@@ -276,6 +276,8 @@ static void init_usage() {
           "  c4ix.c4r --desktop --no-top   ... and no top (c4pc's serial)\n"
           "  c4ix.c4r --dev       the whole tree (c4ix-dev.tgz: the sources\n"
           "                       and /build), not the minimal root archive\n"
+          "  c4ix.c4r --relocheck the loader's relocation made by the host\n"
+          "                       and by its C, compared at each load\n"
           "  c4ix.c4r -e CMD      the shell runs CMD first, as if it were\n"
           "                       typed (up to four, after --desktop's own\n"
           "                       if both are given)\n");
@@ -390,6 +392,10 @@ int init_main(int argc, int argv) {
             else if (i < argc && init_is(av[i], "--dev")) { devtree = 1; ++i; k = 1; }
             else if (i + 1 < argc && init_is(av[i], "--home")) { home = av[i + 1]; i = i + 2; k = 1; }
             else if (i + 1 < argc && init_is(av[i], "--root")) { root = av[i + 1]; i = i + 2; k = 1; }
+            // --relocheck: the loader's relocation, made by the host (CX_RELOC),
+            // made by its C too on a copy, and the two compared, each load
+            // saying so on the console (loader.c reloc_run; test-c4ix-reloc)
+            else if (i < argc && init_is(av[i], "--relocheck")) { loader_check = 1; ++i; k = 1; }
         }
         // -e CMD: the shell runs CMD as if it were typed (the web page's
         // "Wolfenstein 3D on C4IX" boots the console with -e "wolf3d --direct")

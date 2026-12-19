@@ -42,6 +42,7 @@ enum { C4R_MEM_MAX = 268435456,    // what a program's data may ask for, its zer
                                   // (games/duke3d), and the buffer is only as
                                   // big as the file after its code (below)
        LIB_MAX = 8,               // libraries one program may load, in all
+       NEED_MAX = 16,             // __c4_needed symbols mod_read notes in one image (more: scanned for)
        SCLASS_FUN = 129, SCLASS_GLO = 131, SATTR_STATIC = 8, SATTR_EXTERN = 16 };
 
 // Set while a caller is TRYING candidate paths and a miss is expected
@@ -74,6 +75,13 @@ struct c4r_mod {
     int *slot;                    // pic: the word that holds the task's data base
     int buflen;                   // bytes in buf: the file after its code
     int fino, fmtime, fsize;      // a library: the file it was read from (mod_fileid)
+    // From mod_read to the end of the load (c4r_load frees them):
+    int *idx;                     // its symbols by id, and their addresses (mod_index), or 0
+    int *sidx; int ns, scap;      // where its symbol patches are (reloc_run), if ns <= scap
+    int need[NEED_MAX]; int nneed;    // its __c4_needed symbols, as offsets into syms; -1: not noted
+    // A cached library's, for every later load (c4r_load's caching):
+    int *xt;                      // its exports' hash (mod_exports), or 0
+    int *dpatch; int ndpatch;     // its data's patches alone (-3, -4), or 0
 };
 
 // -fpic libraries, loaded once: the first task's mod, kept, by path
@@ -109,6 +117,7 @@ static int sym_value(char *p) { return loader_word(p + 4 * sizeof(int) + 1 + sym
 static char *sym_next(char *p) { return p + 5 * sizeof(int) + 1 + sym_namelen(p); }
 
 static void mod_data_relocate(struct c4r_mod *m, char *d);
+static int *mod_exports(struct c4r_mod *m);
 
 // The image is a user task's: what it points at, it points at where user
 // mode sees it (mmu.c, the user window). Each setter puts back what it
@@ -212,21 +221,48 @@ static void reloc_run(int *b, char *what) {
     if (cs) free(cs);
 }
 
-// does M's symbol table name NAME (defined or not)?
-static int mod_has(struct c4r_mod *m, char *name) {
+// One walk over M's symbols, made once by mod_read: its table by id (what
+// mod_index made at the link, the addresses after it 0), whether it is -fpic
+// (it names __c4_dbase), and where its __c4_needed symbols are
+// (load_libraries). The names are told apart by their length first, so a
+// symbol costs a compare or two: vim's 12,600 were looked at three times by
+// name, 3.6 M of its 36 M instructions to load (plan-noreloc R5). No memory for
+// the table: the link makes it, as before.
+static void mod_symwalk(struct c4r_mod *m) {
     char *p;
-    int i;
+    int i, id, len;
+    int *t;
+    t = m->nsym ? (int *)malloc(m->nsym * 2 * sizeof(int)) : 0;
+    if (t) memset((char *)t, 0, m->nsym * 2 * sizeof(int));
+    m->idx = t;
+    m->pic = 0;
+    m->nneed = 0;
     p = m->syms;
     i = 0;
     while (i < m->nsym) {
-        if (loader_nameis(sym_name(p), sym_namelen(p), name)) return 1;
+        id = loader_word(p);
+        if (t && id >= 0 && id < m->nsym && !t[id]) t[id] = (int)p;
+        len = sym_namelen(p);
+        if (len == 10 && loader_nameis(sym_name(p), 10, "__c4_dbase")) m->pic = 1;
+        else if (len == 11 && sym_class(p) == SCLASS_GLO && loader_nameis(sym_name(p), 11, "__c4_needed")) {
+            if (m->nneed >= 0 && m->nneed < NEED_MAX) { m->need[m->nneed] = p - m->syms; m->nneed = m->nneed + 1; }
+            else m->nneed = 0 - 1;   // more than it notes: load_libraries looks at every symbol
+        }
         p = sym_next(p);
         ++i;
     }
-    return 0;
+}
+
+// What one load needs of M until its link, and no longer
+static void mod_loadfree(struct c4r_mod *m) {
+    if (m->idx) free((char *)m->idx);
+    if (m->sidx) free((char *)m->sidx);
+    m->idx = 0;
+    m->sidx = 0;
 }
 
 static void mod_free(struct c4r_mod *m) {
+    mod_loadfree(m);
     if (m->shared) { if (m->data) ufree((int)m->data); m->data = 0; m->code = 0; m->buf = 0; return; }
     if (m->code) ufree((int)m->code);
     if (m->data) ufree((int)m->data);
@@ -514,7 +550,7 @@ static int mod_read(char *path, struct c4r_mod *m) {
     m->codelen = codelen;
     m->datalen = datalen;
     m->memsz = memsz;
-    m->pic = mod_has(m, "__c4_dbase");
+    mod_symwalk(m);                // m->pic, its index, its needed libraries
 
     // relocate the code; under -fpic a code word that points into the
     // data holds the OFFSET, since __c4_dbase supplies the base. And the
@@ -533,23 +569,66 @@ static int mod_read(char *path, struct c4r_mod *m) {
     rb[RB_UBASE] = L((int)code);
     rb[RB_DBASE] = L((int)data);
     rb[RB_DCODE] = m->pic ? 0 : rb[RB_DBASE];
+    // and where its symbol patches are, for link_modules (plan-noreloc R4):
+    // room for a quarter of the patches (vim has 3%, ls 21%); with none,
+    // or too few, the link looks at every patch
+    m->scap = patchlen / 4 + 64;
+    m->sidx = (int *)malloc(m->scap * sizeof(int));
+    rb[RB_SIDX] = (int)m->sidx;
+    rb[RB_SCAP] = m->sidx ? m->scap : 0;
     reloc_run(rb, path);
-    if (rb[RB_BAD] >= 0) return mod_bad(path, "a patch outside its code and data", code, data, buf);
+    m->ns = rb[RB_NS];
+    if (rb[RB_BAD] >= 0) { mod_loadfree(m); return mod_bad(path, "a patch outside its code and data", code, data, buf); }
     return 1;
 }
 
-// The data-resident patches, applied to a copy D of M's data.
+// The data-resident patches, applied to a copy D of M's data: a cached
+// library keeps them apart (dpatch: libc's 760 of its 14,023), else all of
+// them are looked at for them
 static void mod_data_relocate(struct c4r_mod *m, char *d) {
     int rb[16];
     memset((char *)rb, 0, sizeof(rb));
     rb[RB_DATA] = (int)d;
     rb[RB_DLAST] = m->memsz + 8 - sizeof(int);
-    rb[RB_PATCHES] = (int)m->patches;
-    rb[RB_N] = m->npatch;
+    rb[RB_PATCHES] = m->dpatch ? (int)m->dpatch : (int)m->patches;
+    rb[RB_N] = m->dpatch ? m->ndpatch : m->npatch;
     rb[RB_UBASE] = L((int)m->code);
     rb[RB_DBASE] = L((int)d);
     rb[RB_DONLY] = 1;
     reloc_run(rb, "a cached library's data");
+}
+
+// A library going into the cache keeps what every later load of it wants:
+// its exports' hash (link_modules' exps) and its data's patches apart
+// (mod_data_relocate). Made after mod_trim, which moves the symbols the hash
+// points at. Without the memory for either, that one is made per load, as
+// before (plan-noreloc R2, R3).
+static void mod_keep(struct c4r_mod *m) {
+    int *w, *end, *d;
+    int n;
+    m->xt = mod_exports(m);
+    n = 0;
+    w = (int *)m->patches;
+    end = w + m->npatch * 3;
+    while (w < end) { if (w[0] == -3 || w[0] == -4) ++n; w = w + 3; }
+    m->dpatch = 0;
+    m->ndpatch = 0;
+    if (!n || !(d = (int *)malloc(n * 3 * sizeof(int)))) return;
+    m->dpatch = d;
+    m->ndpatch = n;
+    w = (int *)m->patches;
+    while (w < end) {
+        if (w[0] == -3 || w[0] == -4) { d[0] = w[0]; d[1] = w[1]; d[2] = w[2]; d = d + 3; }
+        w = w + 3;
+    }
+}
+// ... and gives them back when it leaves it for good (shlib_find's stale)
+static void mod_unkeep(struct c4r_mod *m) {
+    if (m->xt) free((char *)m->xt);
+    if (m->dpatch) free((char *)m->dpatch);
+    m->xt = 0;
+    m->dpatch = 0;
+    m->ndpatch = 0;
 }
 
 // A fresh copy of a cached library's data, for one more task.
@@ -677,6 +756,7 @@ static struct shlib *shlib_find(char *path, int *id, struct shlib **stale) {
     if (s && s->mod->fino == id[0] && s->mod->fmtime == id[1] && s->mod->fsize == id[2]) return s;
     if (s) {
         s = shlib_take(&shlibs, path);
+        mod_unkeep(s->mod);       // nothing links against it again, nor copies its data
         s->next = shold;
         shold = s;
     }
@@ -688,16 +768,19 @@ static struct shlib *shlib_find(char *path, int *id, struct shlib **stale) {
 // Load every library the modules need, breadth first, each once.
 // Returns the module count, or 0 having said why.
 static int load_libraries(char *path, struct c4r_mod *mods) {
-    int n, k, i, j, have;
+    int n, k, i, j, have, nn;
     int id[3];
     char *p, *lib;
     struct shlib *sh, *stale;
     n = 1;
     k = 0;
     while (k < n) {
+        // the __c4_needed symbols mod_read noted (mod_symwalk), or every symbol
+        nn = (mods + k)->nneed >= 0 ? (mods + k)->nneed : (mods + k)->nsym;
         p = (mods + k)->syms;
         i = 0;
-        while (i < (mods + k)->nsym) {
+        while (i < nn) {
+            if ((mods + k)->nneed >= 0) p = (mods + k)->syms + (mods + k)->need[i];
             if (loader_nameis(sym_name(p), sym_namelen(p), "__c4_needed") && sym_class(p) == SCLASS_GLO) {
                 // (its data ends in 8 zero bytes: a name there ends)
                 if (sym_value(p) < 0 || sym_value(p) >= (mods + k)->memsz) {
@@ -756,7 +839,7 @@ static int load_libraries(char *path, struct c4r_mod *mods) {
                     ++n;
                 }
             }
-            p = sym_next(p);
+            if ((mods + k)->nneed < 0) p = sym_next(p);
             ++i;
         }
         ++k;
@@ -807,14 +890,16 @@ static int *mod_index(struct c4r_mod *m) {
 // export. Returns 1, or 0 having named what was missing.
 static int link_modules(char *path, struct c4r_mod *mods, int n) {
     struct c4r_mod *m;
-    int *idx, *w, *end;
+    int *idx, *w, *end, *p3;
     int exps[10];                        // LIB_MAX + 1, and one: mod_exports' of each
+    int own[10];                         // ... made here, for this load (a cached library keeps its own: xt)
+    int i, useidx;
     char *s;
     char name[128];
     int k, j, ptype, paddr, pvalu, addr, bad, len, dbid;
     bad = 0;
     j = 0;
-    while (j < 10) { exps[j] = 0; ++j; }
+    while (j < 10) { exps[j] = 0; own[j] = 0; ++j; }
     k = 0;
     while (k < n) {
         m = mods + k;
@@ -836,14 +921,26 @@ static int link_modules(char *path, struct c4r_mod *mods, int n) {
         // __c4_dbase is most of a -fpic library's symbol references (one
         // per function that touches data): find its id once, not per patch
         dbid = m->pic ? mod_symid(m, "__c4_dbase") : -1;
-        idx = mod_index(m);
+        // its symbols by id: mod_read's walk made the table (mod_symwalk), or here
+        idx = m->idx ? m->idx : mod_index(m);
+        // its symbol patches: where the relocation pass noted them, or every
+        // patch looked at for them, as before (no room was had for the note)
+        useidx = m->sidx && m->ns <= m->scap;
+        i = 0;
         w = (int *)m->patches;
         end = w + m->npatch * 3;
         while (1) {
-            while (w < end && *w < 0) w = w + 3;   // mod_read's
-            if (w >= end) break;
-            ptype = w[0]; paddr = w[1]; pvalu = w[2];
-            w = w + 3;
+            if (useidx) {
+                if (i >= m->ns) break;
+                p3 = (int *)m->patches + 3 * m->sidx[i];
+                ++i;
+            } else {
+                while (w < end && *w < 0) w = w + 3;   // mod_read's
+                if (w >= end) break;
+                p3 = w;
+                w = w + 3;
+            }
+            ptype = p3[0]; paddr = p3[1]; pvalu = p3[2];
             if (idx && ptype < m->nsym && idx[m->nsym + ptype]) { m->code[paddr] = idx[m->nsym + ptype] + pvalu; continue; }
             if (ptype == dbid) { m->code[paddr] = L((int)m->slot + pvalu); continue; }
             s = idx && ptype < m->nsym ? (char *)idx[ptype] : 0;
@@ -860,7 +957,12 @@ static int link_modules(char *path, struct c4r_mod *mods, int n) {
             j = 1;
             while (j < n && !addr) {
                 if (j != k - 1) {
-                    if (!exps[j] && !(exps[j] = (int)mod_exports(mods + j))) { bad = loader_nomem(path, (mods + j)->nsym * 8) + 2; break; }
+                    // a cached library's hash is its own (xt); another's is made once a load
+                    if (!exps[j]) {
+                        if ((mods + j)->xt) exps[j] = (int)(mods + j)->xt;
+                        else if ((exps[j] = (int)mod_exports(mods + j))) own[j] = 1;
+                        else { bad = loader_nomem(path, (mods + j)->nsym * 8) + 2; break; }
+                    }
                     addr = mod_export(mods + j, (int *)exps[j], sym_name(s), sym_namelen(s));
                     // shared code may only point at what every task shares
                     if (addr && m->pic && (!(mods + j)->pic || mod_is_data(mods + j, addr))) {
@@ -886,11 +988,11 @@ static int link_modules(char *path, struct c4r_mod *mods, int n) {
             m->code[paddr] = addr + pvalu;
             if (idx && ptype < m->nsym) idx[m->nsym + ptype] = addr;
         }
-        if (idx) free((char *)idx);
+        if (idx && idx != m->idx) free((char *)idx);
         if (bad == 2) break;
     }
     j = 0;
-    while (j < 10) { if (exps[j]) free((char *)exps[j]); ++j; }
+    while (j < 10) { if (own[j]) free((char *)exps[j]); ++j; }
     return !bad;
 }
 
@@ -950,6 +1052,10 @@ int c4r_load(char *path, struct c4r_image *img) {
         return 0;
     }
 
+    // what the link needed is done with (each mod's index and noted patches)
+    k = 0;
+    while (k < n) { mod_loadfree(mods + k); ++k; }
+
     // Constructors and destructors, as absolute addresses for the task
     // to run itself: the deepest library first, the program last. The
     // destructors are run in reverse, so the program's go first.
@@ -994,6 +1100,7 @@ int c4r_load(char *path, struct c4r_image *img) {
             memcpy((char *)sh->mod, (char *)(mods + k), sizeof(struct c4r_mod));
             sh->mod->data = 0;
             mod_trim(sh->mod);
+            mod_keep(sh->mod);
             i = 0;
             while ((mods + k)->path[i] && i < 95) { sh->path[i] = (mods + k)->path[i]; ++i; }
             sh->path[i] = 0;

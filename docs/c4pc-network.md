@@ -340,10 +340,10 @@ request read as it comes, its answer sent as there is room, a file 2 KB at
 a time, a directory's list made as it is sent. HTTP/1.0, `Connection:
 close`; 301 for a directory named without its `/`, 403, 404, 501, a 503
 for the seventeenth; a request ends at its empty line or at the client's
-FIN, so `echo "GET / HTTP/1.0" | nc host 80` is one. A connection is taken
-only with two fds free, its socket's and its file's; with fewer it waits
-on the queue, and the listener is not polled, until a connection or a file
-is closed. `-d` starts a copy and
+FIN, so `echo "GET / HTTP/1.0" | nc host 80` is one. It takes no more connections
+at once than it has fds for, two each (its socket's and its file's, of
+those free when it starts): more wait on the queue, the listener not
+polled, until one is closed. `-d` starts a copy and
 returns (so `vm send b httpd -d /` gives a guest one
 in the background), `-n COUNT` ends it after COUNT answers.
 

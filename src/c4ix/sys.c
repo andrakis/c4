@@ -995,6 +995,7 @@ static int sys_execve(char *path, char **argv, char **envp) {
     }
     sched_reload = 1;
     sched_new_slice();
+    c4ix_dbg_loaded(t);
     return 0;
 }
 

@@ -38,7 +38,7 @@ export const IOPM = { ROM: 1, DEV: 2, GUI: 4, SND: 8, LOCAL: 16, LOCALW: 32, ALL
 
 // Virtual pages the arrays cache: 512 MB, the user window (UWIN, at 256
 // MB) and memory below it. Above it every access walks.
-const LIMIT = 131072;
+export const LIMIT = 131072;
 // Pages the stack window grows by, each way, when it is made, and the code
 // window: a program's whole text, so that its calls stay inside it
 const STACK_GROW = 16, CODE_GROW = 256;
@@ -52,7 +52,7 @@ export const FAULT = { fault: true };
 
 // The page table entry for va in the space at ptbr, from the tables in
 // i32 (an arena of size bytes): 0 when there is none
-function pteOf(i32, size, ptbr, va) {
+export function pteOf(i32, size, ptbr, va) {
   if (!ptbr) return 0;
   const pde = i32[(ptbr >>> 2) + (va >>> 22)] | 0;
   if (!(pde & 1)) return 0;
@@ -1197,4 +1197,4 @@ function identityLoop() {
     return null;
   }
 }
-const runUserId = identityLoop();
+export const runUserId = identityLoop();

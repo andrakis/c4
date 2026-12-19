@@ -3107,6 +3107,54 @@ test-quick:
 test-libjs-ladder: c4bb-images
 	node libjs/tests/test-c4dos-ladder.mjs
 
+# The debugger in libjs (~/gate/plans/plan-debugger.md D0): breakpoints,
+# their conditions and stepping on factorial, compiled -g here, and
+# C4IX without the MMU run to the same cycle with breakpoints set
+test-dbg-core: c4bb-images $(LC32_BIN)
+	mkdir -p .dbg
+	$(call lc32,) -g src/tests/factorial.c .dbg/fact32.c4r > /dev/null
+	node libjs/tests/test-dbg-core.mjs .dbg/fact32.c4r
+
+# ... its wire, client and command line (D1): cli.js --debug and
+# tools/c4dbg.mjs, a scripted session on factorial (break, step, next,
+# finish, bt, x, disassemble), and a running C4IX paused with ^C
+test-dbg-cli: c4bb-images $(LC32_BIN)
+	mkdir -p .dbg
+	$(call lc32,) -g src/tests/factorial.c .dbg/fact32.c4r > /dev/null
+	node libjs/tests/test-dbg-cli.mjs .dbg/fact32.c4r
+
+# ... in c4pc (D2): src/c4pc/dbg.c and engine-loop.h's second copy of the
+# loop. The same session against c4pc-host, its transcript the same as
+# libjs's, and the two engines stepped side by side, every register
+# compared at every instruction (tools/dbg-lockstep.mjs): factorial to
+# its end and C4IX's first 100,000
+test-dbg-c4pc: c4bb-images $(LC32_BIN) c4pc-host
+	mkdir -p .dbg
+	$(call lc32,) -g src/tests/factorial.c .dbg/fact32.c4r > /dev/null
+	node libjs/tests/test-dbg-cli.mjs .dbg/fact32.c4r
+	node libjs/tests/test-dbg-cli.mjs .dbg/fact32.c4r ./c4pc-host
+	tail -n +2 .dbg/cli-session.txt > .dbg/cli-libjs.txt; tail -n +2 .dbg/cli-session-c4pc-host.txt > .dbg/cli-c4pc.txt
+	diff .dbg/cli-libjs.txt .dbg/cli-c4pc.txt && echo "test-dbg-c4pc: the session reads the same on both engines"
+	node tools/dbg-lockstep.mjs -n 20000 -- .dbg/fact32.c4r
+	node tools/dbg-lockstep.mjs -n 100000 -- -m 64 -hz 100 -d src/c4bb/images/disk src/c4bb/images/c4ix32.c4r
+
+# ... on C4IX with its MMU (D3): the kernel's c4ix_dbg and its hooks,
+# the user loops' copies. A breakpoint waiting for ls, its task, info
+# tasks, a kernel breakpoint for one task and the backtrace through the
+# trap into libc4ix and ls, a library breakpoint only ls stops at, next
+# over cat's read(); on libjs and c4pc-host, the two transcripts the same
+test-dbg-c4ix: c4bb-images c4pc-host
+	node libjs/tests/test-dbg-c4ix.mjs
+
+# ... on several CPUs (D4): every CPU stops when one does, and a step runs
+# one CPU while the others stay. C4IX on 4 CPUs: in process on smp.js's
+# round robin (the run, stopped and stepped, is the plain run to the
+# cycle); through the wire on cli.js and c4pc-host, round robin (the two
+# transcripts the same) and on threads (--parallel: no hang, a stop that
+# CPU 2 makes, a step of CPU 1)
+test-dbg-smp: c4bb-images c4pc-host
+	node libjs/tests/test-dbg-smp.mjs
+
 # C4IX on several processors (docs/c4ix-smp.md S3): test-libjs's C4IX
 # checks that say whether the kernel holds together with several CPUs in
 # it, at 1, 2 and 4 CPUs on the simulated engine (side by side, up to
@@ -3451,7 +3499,7 @@ test-c4mp: c4m c4mp c4mp.c4r c4mp-smp0.c4r c4mp-smp1.c4r c4mp-deadlock.c4r $(TES
 # flags, so that it can be held against libjs; c4pc.elf is a multiboot
 # kernel for QEMU, Bochs, GRUB, or the DOS loader (C4PC.COM, for DOSBox).
 C4PC_SRC  := src/c4pc
-C4PC_MODS := engine mmu smp par accel cxcrypt cxpub dev cdrom gui font heap fmt fpu drive util inflate snd opl net nat dhcp \
+C4PC_MODS := engine dbg mmu smp par accel cxcrypt cxpub dev cdrom gui font heap fmt fpu drive util inflate snd opl net nat dhcp \
 	games/blood games/doom games/duke3d games/quake games/rott games/sbk games/sw games/tyrian games/wolf3d
 C4PC_HDRS := $(C4PC_SRC)/c4pc.h $(C4PC_SRC)/clib.h $(C4PC_SRC)/font.h $(C4PC_SRC)/accel.h $(C4PC_SRC)/snd.h $(C4PC_SRC)/pc/vterm.h
 # The display's faces (font.c), as tables mkfont.py makes from the system's
@@ -5299,7 +5347,7 @@ c4rs: pre
 
 # Marking the below rules as PHONY using singular .PHONY rule
 PHONY  = pre all clean-c4rs clean
-PHONY += test-libjs test-quick test-libjs-ladder test-c4ix-smp serve-libjs pages test-libjs-web test-c4tui test-c4th-bb run-c4dos-c4fc test-c4dos-c4fc
+PHONY += test-libjs test-quick test-libjs-ladder test-dbg-core test-dbg-cli test-dbg-c4pc test-dbg-c4ix test-dbg-smp test-c4ix-smp serve-libjs pages test-libjs-web test-c4tui test-c4th-bb run-c4dos-c4fc test-c4dos-c4fc
 PHONY += run-c4dos-build32 test-c4dos-build32 run-c4dos-c4ix32 test-c4dos-c4ix32 test-c4cc-for test-respfile test-b4ke test-c4bb-storage test-c4bb-baseops test-c4bb-rungs test-c4bb-install test-c4bb-climb test-c4bb-web test-c4bb-firmware
 PHONY += test-c4sc test-c4sc-run test-c4sc-lex test-c4sc-front test-c4sc-back test-c4sc-chain
 PHONY += test-c4sc-image test-c4sc-self test-c4sc-board

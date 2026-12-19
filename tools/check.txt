@@ -125,6 +125,11 @@ known test-libjs /^FAIL  C4IX takes the lease \(at boot, or when it comes\)/ tes
 known test-libjs /^test-libjs: FAILURES$/ the sum of the above
 skip test-libjs /test-or1k: no sysroot/ Linux on OpenRISC needs its sysroot, from another repository (jorconsole): OR1K_SYSROOT=it to run it
 test-libjs-ladder    full
+test-dbg-core        quick  the debugger's core in libjs: breakpoints, stepping, the same run with them (plan-debugger D0)
+test-dbg-cli         quick  the debugger's wire and tools/c4dbg.mjs: a scripted session, ^C on a running C4IX (D1)
+test-dbg-c4pc        quick  the debugger in c4pc: the same session as libjs's, both engines stepped side by side (D2)
+test-dbg-c4ix        quick  the debugger on C4IX with its MMU: tasks, a breakpoint waiting for a program, bt through traps, on both engines (D3)
+test-dbg-smp         quick  the debugger on 4 CPUs: all stop together, a step moves one, round robin and threads, on both engines (D4)
 test-libjs-web       hand   a browser on CDP_URL, and a server
 test-quick           hand   what `git diff` touches, for the edits before a merge
 test-lazy-root       in     of=test-libjs

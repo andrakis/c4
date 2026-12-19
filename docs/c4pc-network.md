@@ -76,7 +76,10 @@ window can grow a ring mode later without the stack changing.
 
 In c4pc's `net.c`: up to 16 ports, one per machine, each with a queue of 64
 frames. A frame goes to the port whose MAC it names, or to every other
-port when broadcast or unknown. Delivery wakes the machine if it naps (a
+port when broadcast or multicast; one for a MAC no port has is dropped
+(on nat it goes to the uplink, when there is one). The switch gives each
+port its MAC, so it never has to learn one. (libjs's switch learns them:
+"libjs's switch", below.) Delivery wakes the machine if it naps (a
 guest's nap ended as `vm send` ends it; VM 0's nap loop looks at its
 queue). The switch has its own lock: machines on different processors send
 at once. MACs are 52:54:00:c4:00:ID, addresses 10.4.0.(ID+1)/24 -- VM 0 is
@@ -1032,6 +1035,50 @@ is no LAN but the relay (`lan` is bridged onto it). Tested by
 commands, a card moved, NETINFO's lines), `test-hv.mjs` (as
 test-c4pc-net, under node) and `web-hv.mjs` (a guest onto lab on the
 page).
+
+## libjs's switch (2026-12-19)
+
+Until now each of libjs's networks was a hub: one BroadcastChannel, every
+frame copied to every machine on it, each card keeping its own MAC's. Now
+they are a learning switch's, as c4pc's are a switch's:
+
+- **A port a machine**, 16 at most (its hypervisor id), each listening on
+  its network's flood channel and on a channel of its own (`CHANNEL-pID`);
+  the router on each NAT network's flood channel and its own there
+  (`CHANNEL-rSEG`).
+- **The table** (`net.js` `SwitchTable`) is a SharedArrayBuffer that
+  `hvnet.js` makes and gives every card in `cardFor`'s spec. As c4pc's
+  switch runs on the sending machine's processor, this one runs on the
+  sending card's thread: a frame goes from it to the machine it is for,
+  with nothing between.
+- **Learning.** A port learns the source MACs of what it sends (four at
+  most), in its own slot of the table, and nothing else writes there but
+  `hvnet.js`, which clears the slot of a machine that has stopped or been
+  deleted. One writer a slot, so no lock: a slot's sequence word is odd
+  while it is written, and a sender that sees that floods the frame
+  instead. A MAC unseen for 300 s is forgotten. A C4IX card's MAC is known
+  from its start; a Linux guest's, which it may choose, from its first
+  frame out.
+- **Delivery.** A broadcast or multicast frame goes to every port of its
+  network; one for the router's MAC there (52:54:00:c4:SEG:fe) to the
+  router; one for a MAC learnt on a port of the same network to that port
+  alone; anything else to every port of the network (flood). One for the
+  sender's own port is dropped. The networks stay apart: a MAC learnt on
+  another network is never found.
+- **The counts.** Each frame on a network is counted once, by its sender,
+  so NETINFO's `frames` and `bytes` are every frame on it, as c4pc's are
+  (on the hub they were those through the router).
+- **The router** (`nat.js`) sends through the table too, and remembers the
+  MAC each address of its networks sends from (16 a network), so a machine
+  with a MAC of its own still gets its answers. c4pc's `nat.c` works the
+  MAC out from the address.
+- **Without a SharedArrayBuffer** (a page that is not cross-origin
+  isolated) the networks are hubs, as before. The `?net=N` hub of a page's
+  tabs is not the hypervisor's, and is a hub still.
+
+On a stream of 1000 frames between two of five ports, the other three
+handle none of them on the switch, and all 1000 each on a hub
+(`libjs/tests/test-switch.mjs`, `make test-libjs-switch`).
 
 ## Copying files: FTP (2026-12-06)
 

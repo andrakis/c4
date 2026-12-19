@@ -187,6 +187,7 @@ export class HvControl {
     const status = Atomics.load(s.w, W.STATUS);
     v.status = status;
     this.host.post({ op: 'kill', id });
+    if (this.net && this.net.down) this.net.down(id);   // its port's MACs forgotten (hvnet.js)
     if (Atomics.load(this.hdr, H_ATTACHED) === id) this.setAttached(0);
     if (status === 82 && !this.stopping) {
       this.out(`c4pc: hv: vm${id} ${v.name} restarts\n`);

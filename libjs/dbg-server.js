@@ -1,0 +1,255 @@
+// dbg-server.js - the debugger's wire, the engine's end (plan-debugger.md
+// section 5): gdb's packet framing, $payload#checksum, with commands that
+// follow gdb's remote protocol where one fits and c4's own (qC4.*) where
+// none does. src/c4pc/dbg.c speaks the same; docs/debugger.md lists it.
+//
+// It knows nothing of sockets: the host hands it what arrives (feed) and
+// gives it a send. Nor does it run the machine: the host's loop does, and
+// asks it between runs whether it may (running), tells it when a run
+// stopped for the debugger (stopped) or the machine ended (exited). While
+// the machine is stopped, everything a client asks -- registers, memory,
+// a step -- is done here at once.
+//
+// Numbers are hex, as gdb's are. Threads are CPUs, numbered from 1 (gdb
+// keeps 0 for "any").
+
+import { STOP } from './c4m.js';
+
+const hex = v => (v >>> 0).toString(16);
+const hexBig = v => Math.max(0, Math.floor(v)).toString(16);
+// ptbr: the MMU's page directory (0 with it off); udir: the kernel's map of
+// user addresses; task: the running task's id by qC4.TaskAt, -1 unknown
+const REGS = ['pc', 'sp', 'bp', 'a', 'mode', 'cpu', 'cycle', 'traph', 'interval', 'ptbr', 'udir', 'task'];
+
+export function frame(payload) {
+  let sum = 0;
+  for (let i = 0; i < payload.length; i++) sum = (sum + payload.charCodeAt(i)) & 255;
+  return `$${payload}#${sum.toString(16).padStart(2, '0')}`;
+}
+
+// $...#xx packets, ^C, and acks out of a byte stream: calls onPacket(text)
+// and onBreak(); a packet whose checksum is wrong is answered '-'
+export class Framer {
+  constructor(onPacket, onBreak, sendRaw) {
+    this.buf = ''; this.onPacket = onPacket; this.onBreak = onBreak; this.sendRaw = sendRaw; this.acks = true;
+  }
+  feed(s) {
+    this.buf += s;
+    for (;;) {
+      if (!this.buf.length) return;
+      const c = this.buf[0];
+      if (c === '\x03') { this.buf = this.buf.slice(1); this.onBreak(); continue; }
+      if (c !== '$') { this.buf = this.buf.slice(1); continue; }     // acks, noise
+      const h = this.buf.indexOf('#');
+      if (h < 0 || this.buf.length < h + 3) return;
+      const body = this.buf.slice(1, h), sum = parseInt(this.buf.slice(h + 1, h + 3), 16);
+      this.buf = this.buf.slice(h + 3);
+      let s2 = 0;
+      for (let i = 0; i < body.length; i++) s2 = (s2 + body.charCodeAt(i)) & 255;
+      if (s2 !== sum) { if (this.acks) this.sendRaw('-'); continue; }
+      if (this.acks) this.sendRaw('+');
+      this.onPacket(body.replace(/}(.)/gs, (_, x) => String.fromCharCode(x.charCodeAt(0) ^ 0x20)));
+    }
+  }
+}
+
+export class DbgServer {
+  // dbg: dbg.js's Debug, attached; send(text): bytes to the client;
+  // opts: { wait: stopped until the client says go; image: { path, code, data } }
+  constructor(dbg, send, opts = {}) {
+    this.dbg = dbg;
+    this.sendRaw = send;
+    this.image = opts.image || null;
+    this.framer = new Framer(p => this.packet(p), () => this.interrupt(), send);
+    this.state = opts.wait ? 'stopped' : 'running';
+    this.last = opts.wait ? 'S05' : null;     // the stop reply '?' gives
+    this.pendingStop = false;                 // a 'c' or 's' waits for the next stop
+    this.pauseReq = false;
+    this.cpu = 0;                             // Hg: whose registers, whose step
+    this.waiters = [];
+    this.ended = null;                        // the exit's reply, once the machine has ended
+  }
+  feed(s) { this.framer.feed(s); }
+  reply(p) { this.sendRaw(frame(p)); }
+  get running() { return this.state === 'running'; }
+  // the host's loop: resolves when it may run the machine again
+  whenRunning() { return this.running ? Promise.resolve() : new Promise(r => this.waiters.push(r)); }
+  go() { this.state = 'running'; for (const r of this.waiters.splice(0)) r(); }
+
+  machine(cpu = this.cpu) { return this.dbg.machines[cpu] || this.dbg.machines[0]; }
+
+  // ---- what the host's loop tells it ----
+  // a run ended with STOP.DEBUG, or the host saw pauseReq between runs
+  // Every CPU is stopped with it first (dbg.js allStop): on threads a
+  // pause may find another CPU's breakpoint met meanwhile, and says that.
+  stopped(why) {
+    this.late = this.dbg.allStop();
+    const st = this.dbg.stopped;
+    let p;
+    if (!st) {
+      p = `T02thread:${hex(this.cpu + 1)};reason:pause;cycle:${hexBig(this.machine().cycle)};`;
+    } else {
+      this.cpu = st.cpu;
+      p = `T05thread:${hex(st.cpu + 1)};reason:${st.reason};` + (st.id ? `id:${hex(st.id)};` : '') +
+          `cycle:${hexBig(st.cycle)};`;
+    }
+    this.pauseReq = false;
+    this.state = 'stopped';
+    this.last = p;
+    if (this.pendingStop) { this.pendingStop = false; this.reply(p); }
+  }
+  // the machine has ended: status is its exit status
+  exited(status) {
+    this.ended = `W${hex(status & 255).padStart(2, '0')}`;
+    this.state = 'stopped';
+    this.last = this.ended;
+    if (this.pendingStop) { this.pendingStop = false; this.reply(this.ended); }
+  }
+
+  interrupt() {
+    if (this.running) this.pauseReq = true;
+  }
+
+  // ---- the client's packets ----
+  packet(p) {
+    let r;
+    try { r = this.answer(p); } catch (e) { r = 'E.' + String(e.message || e).replace(/[$#}*]/g, ' '); }
+    if (r !== null) this.reply(r);
+  }
+  answer(p) {
+    const d = this.dbg;
+    // '?' of a running machine stops it, as gdb's attach does: the reply
+    // is the stop, when the host's loop has made it
+    if (p === '?') {
+      if (this.running) { this.pendingStop = true; this.pauseReq = true; return null; }
+      return this.last || 'S05';
+    }
+    if (p.startsWith('qSupported')) return 'PacketSize=4000;QStartNoAckMode+;qC4+';
+    if (p === 'QStartNoAckMode') { this.reply('OK'); this.framer.acks = false; return null; }
+    if (p === 'qfThreadInfo') return 'm' + d.machines.map((_, i) => hex(i + 1)).join(',');
+    if (p === 'qsThreadInfo') return 'l';
+    if (p === 'qC') return `QC${hex(this.cpu + 1)}`;
+    if (p[0] === 'H') {
+      const t = parseInt(p.slice(2), 16);
+      if (t > 0 && t <= d.machines.length) this.cpu = t - 1;
+      return 'OK';
+    }
+    if (p === 'qC4.Info') {
+      const m = d.machines[0];
+      return `engine:libjs;word:4;cpus:${hex(d.machines.length)};mmu:${m.mmu !== null && m.mmu.on ? 1 : 0};` +
+             `loops:${d.loops ? 1 : 0};`;
+    }
+    if (p === 'qC4.Regs') return REGS.join(',');
+    // each CPU's state: run, wait (parked in CWAI), sleep (USLP), halt, off
+    if (p === 'qC4.Cpus') return d.cpuStates().join(',');
+    if (p === 'qC4.Image') {
+      const im = this.image;
+      if (!im) return 'E01';
+      return `path:${bytesHex(new TextEncoder().encode(im.path))};code:${hex(im.code)};data:${hex(im.data)};`;
+    }
+    if (p === 'qC4.Breaks') return d.breakpoints().map(b => `${hex(b.id)},${hex(b.addr)},${hex(b.hits)}`).join(';') || 'l';
+    if (p.startsWith('qC4.Break:')) return hex(d.addBreak(parseBreak(p.slice(10))));
+    if (p.startsWith('qC4.Delete:')) return d.removeBreak(parseInt(p.slice(11), 16)) ? 'OK' : 'E02';
+    // where the running task is: qC4.TaskAt:CUR,OFF (the word pointing at it, the id's offset in it)
+    if (p.startsWith('qC4.TaskAt:')) {
+      const [cur, off] = p.slice(11).split(',').map(x => parseInt(x, 16));
+      d.setTaskAt(cur, off);
+      return 'OK';
+    }
+    // memory through a page directory: qC4.Vm:DIR,ADDR,LEN; '--' a byte not there
+    if (p.startsWith('qC4.Vm:')) {
+      const [dir, a, n] = p.slice(7).split(',').map(x => parseInt(x, 16));
+      return d.vread(dir, a, Math.min(n, 0x8000)).map(b => b === null ? '--' : b.toString(16).padStart(2, '0')).join('');
+    }
+    if (p[0] === 'Z' || p[0] === 'z') {
+      const [kind, addr] = p.slice(1).split(',').map(x => parseInt(x, 16));
+      if (kind !== 0 && kind !== 1) return '';                       // watchpoints: D5
+      if (p[0] === 'Z') { d.addBreak({ addr }); return 'OK'; }
+      for (const b of d.breakpoints()) if (b.addr === (addr | 0) && !b.temp && !Object.keys(b.cond).length) d.removeBreak(b.id);
+      return 'OK';
+    }
+    if (p === 'D') { for (const b of d.breakpoints()) d.removeBreak(b.id); this.resumeAll(); return 'OK'; }
+    if (p === 'k') { d.m0.dev.halted = true; d.m0.dev.status = 137; this.resumeAll(); return null; }
+    if (this.ended && /^[cgsmMpP]/.test(p)) return 'E03';
+    if (p === 'g') {
+      const r = d.regs(this.machine());
+      return REGS.map(n => regHex(r, n)).join('');
+    }
+    if (p[0] === 'p') { const n = parseInt(p.slice(1), 16); return regHex(d.regs(this.machine()), REGS[n]); }
+    if (p[0] === 'P') {
+      const [n, v] = p.slice(1).split('=');
+      const name = REGS[parseInt(n, 16)];
+      d.setReg(this.machine(), name, unle32(v));
+      return 'OK';
+    }
+    if (p[0] === 'm') {
+      const [a, n] = p.slice(1).split(',').map(x => parseInt(x, 16));
+      return bytesHex(d.read(a, Math.min(n, 0x8000)));
+    }
+    if (p[0] === 'M') {
+      const [head, data] = p.slice(1).split(':');
+      const a = parseInt(head.split(',')[0], 16);
+      d.write(a, hexBytes(data));
+      return 'OK';
+    }
+    if (p === 'c' || p.startsWith('vCont;c')) {
+      if (this.running) return 'E04';
+      this.pendingStop = true;
+      this.resumeAll();
+      return null;
+    }
+    if (p === 's' || p.startsWith('vCont;s')) {
+      if (this.running) return 'E04';
+      const m = this.machine();
+      const s = d.step(m);
+      if (s === STOP.HALT || m.dev.halted) { this.exited(m.dev.status | 0); this.go(); return this.ended; }
+      const st = d.stopped;
+      this.last = st ? `T05thread:${hex(st.cpu + 1)};reason:${st.reason};` + (st.id ? `id:${hex(st.id)};` : '') + `cycle:${hexBig(st.cycle)};`
+                     : `T05thread:${hex(this.cpu + 1)};reason:step;cycle:${hexBig(m.cycle)};`;
+      return this.last;
+    }
+    if (p === 'vCont?') return 'vCont;c;s';
+    return '';                                   // not known: gdb's empty reply
+  }
+  resumeAll() {
+    this.dbg.resume();
+    this.go();
+  }
+}
+
+// qC4.Break:ADDR[;cpu=N;mode=N;bpmin=X;ignore=N;temp=1]
+function parseBreak(s) {
+  const [a, ...kv] = s.split(';');
+  const b = { addr: parseInt(a, 16), cond: {} };
+  for (const x of kv) {
+    if (!x) continue;
+    const [k, v] = x.split('=');
+    const n = parseInt(v, 16);
+    if (k === 'cpu') b.cond.cpu = n;
+    else if (k === 'space') b.space = n ? 'u' : 'k';
+    else if (k === 'task') b.cond.task = n | 0;
+    else if (k === 'mode') b.cond.mode = n;
+    else if (k === 'bpmin') b.cond.bpMin = n | 0;
+    else if (k === 'ignore') b.ignore = n;
+    else if (k === 'temp') b.temp = n !== 0;
+    else throw new Error(`no condition ${k}`);
+  }
+  return b;
+}
+
+function le32(v) {
+  v >>>= 0;
+  return [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, v >>> 24].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+function unle32(h) {
+  const b = hexBytes(h.padEnd(8, '0'));
+  return b[0] | b[1] << 8 | b[2] << 16 | b[3] << 24;
+}
+// bytes as hex, and back: the page has no Buffer
+export function bytesHex(b) { let s = ''; for (const x of b) s += x.toString(16).padStart(2, '0'); return s; }
+export function hexBytes(h) { const b = new Uint8Array(h.length >> 1); for (let i = 0; i < b.length; i++) b[i] = parseInt(h.substr(2 * i, 2), 16); return b; }
+function word64(v) { const lo = v % 4294967296, hi = Math.floor(v / 4294967296); return le32(lo) + le32(hi); }
+function regHex(r, name) {
+  if (name === 'cycle') return word64(r.cycle);
+  return le32(name === 'traph' ? r.trapHandler : name === 'interval' ? r.cycleInterval : r[name]);
+}

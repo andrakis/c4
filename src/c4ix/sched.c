@@ -1192,6 +1192,7 @@ void task_zombify(struct task *t, int code) {
     struct task *w;
     int was, ppid;
     if (t->state == TS_ZOMBIE) return;
+    c4ix_dbg_gone(t);
     // The kernel task waits for the last program's end, to shut the machine
     // down (sched_run): without it nothing would, and the machine would run
     // on with nothing in it, or spin. It ends only by a fault of its own,

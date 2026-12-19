@@ -18,6 +18,8 @@ import { SharedHeap } from './sheap.js';
 import { SharedSwap } from './sswap.js';
 import { Devices } from '../src/c4bb/sim/devices.js';
 import { World, WORLD_BASE, WORLD_END } from './world.js';
+import { Debug } from './dbg.js';
+import { DH, DC, CMD, SETTABLE, cpuWord, putRegs } from './dbg-share.js';
 
 const word = (k, f) => C.CPU0 + k * C.STRIDE + f;
 // the swap's registers (src/c4bb/sim/devices.js): this CPU's own (ApBus)
@@ -255,6 +257,66 @@ function main(msg) {
   m.ipiPending = 0; m.waitAddr = 0; m.waitVal = 0; m.cpuStatus = 0;
   const st = word(id, K.STATE);
 
+  // The debugger (dbg.js, dbg-share.js): this CPU's own Debug, made with
+  // the first breakpoint or the first stop; its breakpoints CPU 0's, read
+  // again between slices when they change
+  const dsh = msg.dbg ? new Int32Array(msg.dbg) : null;
+  let dbg = null;
+  const debug = () => dbg || (dbg = new Debug().attachWorker(m, dsh));
+  // Parked for the debugger, between slices or at a breakpoint met (hit):
+  // the registers left where CPU 0 reads them, then its commands carried
+  // out -- a step, a register set -- until it lets every CPU go. A step
+  // that parks (CWAI) wakes at once, its caller to look again; one that
+  // halts the CPU leaves it halted, and that is the slice's result.
+  const dbgPark = hit => {
+    const d = debug(), c = cpuWord(id, 0);
+    if (hit) {
+      const s = d.stopped, cy = s.cycle;
+      dsh[c + DC.SPC] = s.pc; dsh[c + DC.SSP] = s.sp; dsh[c + DC.SBP] = s.bp; dsh[c + DC.SA] = s.a; dsh[c + DC.SMODE] = s.mode | 0;
+      dsh[c + DC.SCYLO] = cy % 4294967296 | 0; dsh[c + DC.SCYHI] = Math.floor(cy / 4294967296) | 0;
+      dsh[c + DC.BPID] = s.id; dsh[c + DC.WHY] = 1;
+      Atomics.compareExchange(dsh, DH.FIRST, -1, id);
+      Atomics.store(dsh, DH.STOP, 1);
+    }
+    m.flushPosted();
+    Atomics.store(ctl, word(id, K.CYCLES), m.cycle | 0);
+    putRegs(dsh, id, m, d.taskId(m));
+    const epoch = Atomics.load(dsh, DH.EPOCH);
+    Atomics.store(dsh, c + DC.PARK, 1);
+    core.ring();
+    let r = STOP.BUDGET;
+    for (;;) {
+      if (Atomics.load(ctl, C.HALT)) { dev.halted = true; break; }
+      const cmd = Atomics.load(dsh, c + DC.CMD);
+      if (cmd !== CMD.NONE) {
+        let res = 0;
+        if (cmd === CMD.STEP) {
+          res = r === STOP.CPUHALT ? STOP.CPUHALT : d.step(m);
+          if (res === STOP.PARK) {
+            m.cpuState = 'run';
+            Atomics.store(ctl, word(id, K.WAITADDR), 0);
+            Atomics.store(ctl, st, S.RUN);
+            res = STOP.BUDGET;
+          }
+          if (res === STOP.CPUHALT) r = res;
+          m.flushPosted();
+        } else if (cmd === CMD.SET) d.setReg(m, SETTABLE[dsh[c + DC.ARG0]], dsh[c + DC.ARG1]);
+        putRegs(dsh, id, m, d.taskId(m));
+        dsh[c + DC.RES] = res;
+        Atomics.store(dsh, c + DC.CMD, CMD.NONE);
+        core.ring();
+        continue;
+      }
+      if (!Atomics.load(dsh, DH.STOP) || Atomics.load(dsh, DH.EPOCH) !== epoch) break;
+      Atomics.wait(dsh, c + DC.CMD, CMD.NONE, 50);
+    }
+    dsh[c + DC.WHY] = 0;
+    Atomics.store(dsh, c + DC.PARK, 0);
+    d.resume();
+    d.sync();
+    return r;
+  };
+
   for (;;) {
     // off or halted: wait to be started (or for the machine to stop)
     while (Atomics.load(ctl, st) !== S.RUN) {
@@ -273,7 +335,13 @@ function main(msg) {
     for (;;) {
       // a slice, then an IPI or the machine's end looked for: not inside
       // the instruction loop, which would run it at half speed
-      const r = m.run(65536);
+      let r;
+      if (dsh !== null && Atomics.load(dsh, DH.STOP)) r = dbgPark(false);
+      else {
+        if (dsh !== null && Atomics.load(dsh, DH.GEN) !== (dbg ? dbg.seenGen : 0)) debug().sync();
+        r = m.run(65536);
+        if (r === STOP.DEBUG) r = dbgPark(true);
+      }
       m.flushPosted();
       // Halted, its IPI word is left alone: CPU 0 may already have started
       // it again and sent it one, which taken here the restart dropped.
@@ -292,6 +360,7 @@ function main(msg) {
         // it waited, and a task pinned here with it (test-c4ix-pipewake).
         const t0 = Date.now(), wi = m.waitAddr >> 2;
         while (!m.ipiPending && !Atomics.load(ctl, word(id, K.IPI)) && !Atomics.load(ctl, C.HALT) &&
+               !(dsh !== null && Atomics.load(dsh, DH.STOP)) &&
                Atomics.load(m.i32, wi) === m.waitVal && Date.now() - t0 < 1000)
           Atomics.wait(m.i32, wi, m.waitVal, 10);
         if (Atomics.load(ctl, C.HALT)) return;

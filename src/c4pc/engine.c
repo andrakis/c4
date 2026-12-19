@@ -952,7 +952,9 @@ static inline __attribute__((always_inline)) i64 boundary(machine *m, i64 cycle,
 i64 eng_boundary(machine *m, i64 cycle, i64 next_irq) { return boundary(m, cycle, next_irq); }
 
 /* OPCD of one of the loop's own opcodes with no operand (c4m.js opcd) */
-static void opcd(machine *m, word op) {
+/* always inline: the loop (run_plain) is its one caller, twice compiled, and
+ * the plain copy keeps it inline as it had it when it was the only one */
+static inline __attribute__((always_inline)) void opcd(machine *m, word op) {
   word sp = m->sp, a = m->a, x = 0;
   switch (op) {
     case OP_LEV: { word bp = m->bp; m->bp = W(bp); m->pc = W(bp + WB); sp = bp + 2 * WB; break; }
@@ -1004,212 +1006,24 @@ static void opcd(machine *m, word op) {
 int machine_run(machine *m, i64 max_cycles) {
   /* with CPUs, the boot CPU's run is the round robin's (smp.c) */
   if (m->smp && m->cpu_id == 0 && !m->smp->running) return smp_run(m->smp, max_cycles);
+  /* a debugger attached: its loops, or these (dbg.c). One test a run,
+   * none an instruction */
+  if (m->dbgp) return dbg_run(m, max_cycles);
   if (m->mmu && m->mmu->on) return mmu_run(m->mmu, max_cycles);
   return eng_run_plain(m, max_cycles);
 }
 
-/* the interpreter's loop: every guest's, and C4IX's kernel mode under the
- * MMU, which leaves it with STOP_SWITCH at a TLEV into user mode */
-int eng_run_plain(machine *m, i64 max_cycles) {
-  if (m->dv->halted) return STOP_HALT;
-  word *const mw = m->w;
-  u8 *const mu = m->u8;
-  const uword wm = m->wmask;
-#define MW(x) mw[((uword)(x) >> WSH) & wm]
-  word pc = m->pc, sp = m->sp, bp = m->bp, a = m->a;
-  i64 cycle = m->cycle;
-  const i64 end = cycle + max_cycles;
-  word interval = m->cycle_interval;
-  i64 next_irq = interval > 0 ? next_multiple(cycle, interval) : 0;
-  int chk = need_checks(m);
-  i64 next_chk = 0, lim = -1;
-  int stop = STOP_BUDGET;
-  word op = 0, x = 0;
-  word glo = guard_lo(m);
-#define SAVE() (m->pc = pc, m->sp = sp, m->bp = bp, m->a = a, m->cycle = cycle)
-#define LOAD() (pc = m->pc, sp = m->sp, bp = m->bp, a = m->a)
-#define RECHECK() do { glo = guard_lo(m); interval = m->cycle_interval; \
-    next_irq = interval > 0 ? next_multiple(cycle, interval) : 0; \
-    chk = need_checks(m); next_chk = 0; lim = -1; } while (0)
-
-  for (;;) {
-    if (++cycle > lim) {
-      if (cycle > end) { --cycle; break; }
-      if (chk && cycle >= next_chk) {
-        SAVE();
-        next_chk = boundary(m, cycle, next_irq);
-        next_irq = m->b_next_irq;
-        if (m->b_fired) {
-          LOAD();
-          interval = m->cycle_interval;
-          chk = need_checks(m);
-        }
-      }
-      lim = chk && next_chk - 1 < end ? next_chk - 1 : end;
-    }
-
-    op = MW(pc);
-    pc += WB;
-    switch (op) {
-      case OP_LEA: a = (word)((uword)bp + ((uword)MW(pc) << WSH)); pc += WB; break;
-      case OP_IMM: a = MW(pc); pc += WB; break;
-      case OP_JMP: pc = MW(pc); break;
-      case OP_JSR: sp -= WB; MW(sp) = pc + WB; pc = MW(pc); break;
-      case OP_BZ: pc = a ? pc + WB : MW(pc); break;
-      case OP_BNZ: pc = a ? MW(pc) : pc + WB; break;
-      case OP_ENT: sp -= WB; MW(sp) = bp; bp = sp; sp = (word)((uword)sp - ((uword)MW(pc) << WSH)); pc += WB; break;
-      case OP_ADJ: sp = (word)((uword)sp + ((uword)MW(pc) << WSH)); pc += WB; break;
-      case OP_LEV: sp = bp; bp = MW(sp); pc = MW(sp + WB); sp += 2 * WB; break;
-      case OP_LI:
-        if ((a & (WB - 1)) == 0 && a >= 0x1000 && a < glo) a = mw[(uword)a >> WSH];
-        else { SAVE(); a = m_ldw(m, a); if (m->dv->halted) { stop = STOP_HALT; goto out; } }
-        break;
-      case OP_LC:
-        if (a >= 0x1000 && a < glo) a = (int8_t)mu[a];
-        else { SAVE(); a = m_ld8(m, a); if (m->dv->halted) { stop = STOP_HALT; goto out; } }
-        break;
-      case OP_SI:
-        x = MW(sp); sp += WB;
-        if ((x & (WB - 1)) == 0 && x >= 0x1000 && x < glo) mw[(uword)x >> WSH] = a;
-        else { SAVE(); m_stw(m, x, a); if (m->dv->halted) { stop = STOP_HALT; goto out; } RECHECK(); }
-        break;
-      case OP_SC:
-        x = MW(sp); sp += WB;
-        if (x >= 0x1000 && x < glo) mu[x] = (u8)a;
-        else { SAVE(); m_st8(m, x, a); if (m->dv->halted) { stop = STOP_HALT; goto out; } RECHECK(); }
-        a = (int8_t)a;
-        break;
-      case OP_LH:
-        if (a >= 0x1000 && a < glo - 1) a = (int16_t)(mu[a] | mu[a + 1] << 8);
-        else { SAVE(); a = m_ld16(m, a); if (m->dv->halted) { stop = STOP_HALT; goto out; } }
-        break;
-      case OP_LHU:
-        if (a >= 0x1000 && a < glo - 1) a = mu[a] | mu[a + 1] << 8;
-        else { SAVE(); a = m_ld16(m, a) & 0xffff; if (m->dv->halted) { stop = STOP_HALT; goto out; } }
-        break;
-      case OP_SH:
-        x = MW(sp); sp += WB;
-        if (x >= 0x1000 && x < glo - 1) { mu[x] = (u8)a; mu[x + 1] = (u8)(a >> 8); }
-        else { SAVE(); m_st16(m, x, a); if (m->dv->halted) { stop = STOP_HALT; goto out; } RECHECK(); }
-        break;
-      case OP_LSR: a = (word)((uword)MW(sp) >> (a & (WBITS - 1))); sp += WB; break;
-      case OP_LCU:
-        if (a >= 0x1000 && a < glo) a = mu[a];
-        else { SAVE(); a = m_ld8(m, a) & 255; if (m->dv->halted) { stop = STOP_HALT; goto out; } }
-        break;
-      case OP_PSH: sp -= WB; MW(sp) = a; break;
-      case OP_OR: a = MW(sp) | a; sp += WB; break;
-      case OP_XOR: a = MW(sp) ^ a; sp += WB; break;
-      case OP_AND: a = MW(sp) & a; sp += WB; break;
-      case OP_EQ: a = MW(sp) == a; sp += WB; break;
-      case OP_NE: a = MW(sp) != a; sp += WB; break;
-      case OP_LT: a = MW(sp) < a; sp += WB; break;
-      case OP_GT: a = MW(sp) > a; sp += WB; break;
-      case OP_LE: a = MW(sp) <= a; sp += WB; break;
-      case OP_GE: a = MW(sp) >= a; sp += WB; break;
-      case OP_SHL: a = (word)((uword)MW(sp) << (a & (WBITS - 1))); sp += WB; break;
-      case OP_SHR: a = MW(sp) >> (a & (WBITS - 1)); sp += WB; break;
-      case OP_ADD: a = (word)((uword)MW(sp) + (uword)a); sp += WB; break;
-      case OP_SUB: a = (word)((uword)MW(sp) - (uword)a); sp += WB; break;
-      case OP_MUL: a = (word)((uword)MW(sp) * (uword)a); sp += WB; break;
-      case OP_DIV: { word t = MW(sp); a = a == 0 ? 0 : a == -1 ? (word)((uword)0 - (uword)t) : t / a; sp += WB; break; }
-      case OP_MOD: { word t = MW(sp); a = a == 0 ? 0 : a == -1 ? 0 : t % a; sp += WB; break; }
-
-      case OP_LDL: a = MW((uword)bp + ((uword)MW(pc) << WSH)); pc += WB; break;
-      case OP_LDG: x = MW(pc); pc += WB; if ((x & (WB - 1)) == 0 && x >= 0x1000) a = mw[((uword)x >> WSH) & wm]; else { m->cycle = cycle; a = m_ldw(m, x); } break;
-      case OP_PSHL: a = MW((uword)bp + ((uword)MW(pc) << WSH)); pc += WB; sp -= WB; MW(sp) = a; break;
-      case OP_PSHG: x = MW(pc); pc += WB; if ((x & (WB - 1)) == 0 && x >= 0x1000) a = mw[((uword)x >> WSH) & wm]; else { m->cycle = cycle; a = m_ldw(m, x); } sp -= WB; MW(sp) = a; break;
-      case OP_LEAP: a = (word)((uword)bp + ((uword)MW(pc) << WSH)); pc += WB; sp -= WB; MW(sp) = a; break;
-      case OP_IMMP: a = MW(pc); pc += WB; sp -= WB; MW(sp) = a; break;
-      case OP_LIP:
-        if ((a & (WB - 1)) == 0 && a >= 0x1000 && a < glo) a = mw[(uword)a >> WSH];
-        else { SAVE(); a = m_ldw(m, a); if (m->dv->halted) { stop = STOP_HALT; goto out; } }
-        sp -= WB; MW(sp) = a;
-        break;
-      case OP_ADDL:
-        x = (word)((uword)MW(sp) + (uword)a); sp += WB;
-        if ((x & (WB - 1)) == 0 && x >= 0x1000 && x < glo) a = mw[(uword)x >> WSH];
-        else { SAVE(); a = m_ldw(m, x); if (m->dv->halted) { stop = STOP_HALT; goto out; } }
-        break;
-      case OP_STL: MW((uword)bp + ((uword)MW(pc) << WSH)) = a; pc += WB; break;
-      case OP_POPA: a = MW(sp); sp += WB; break;
-
-      case OP_JSRI: x = MW(pc); sp -= WB; MW(sp) = pc + WB; SAVE(); pc = m_ldw(m, x); break;
-      case OP_JSRS: x = MW(pc); sp -= WB; MW(sp) = pc + WB; pc = MW((uword)bp + ((uword)x << WSH)); break;
-      case OP_JMPA: pc = a; break;
-      case OP__JMP: pc = MW(sp); sp += WB; break;
-      case OP__ADJ: sp = (word)((uword)sp + ((uword)MW(sp) << WSH)); break;
-      case OP_C4CY: a = (word)cycle; break;
-
-      case OP_OPCD:
-        op = MW(sp);
-        if (has_operand(op)) {
-          SAVE();
-          opv_note(m, op);
-          trap(m, TRAP_OPV, op, m->trap_handler);
-          m->cycle_interval = 0; m->mode = 0;
-          LOAD();
-          interval = 0; next_irq = 0;
-          chk = need_checks(m); next_chk = 0; lim = -1;
-          a = (word)cycle;
-          break;
-        }
-        if (is_plain_op(op)) {
-          SAVE();
-          opcd(m, op);
-          LOAD();
-          if (m->dv->halted) { stop = STOP_HALT; goto out; }
-          interval = m->cycle_interval;
-          next_irq = interval > 0 ? next_multiple(cycle, interval) : 0;
-          chk = need_checks(m); next_chk = 0; lim = -1;
-          break;
-        }
-        goto fpu;
-
-      case OP_FPU:
-      fpu:
-        if (op == OP_FPU) {
-          x = MW(sp);
-          if ((uword)(x - 1) < 8 && !m->no_fpu) { a = fpu_float(x, MW(sp + WB), MW(sp + 2 * WB)); break; }
-          if ((uword)(x - 17) < 10 && x != 21 && !m->no_fpu) {
-            /* a double's, if its addresses are all plain memory (c4m.js fpuPlain) */
-            static const int FA = 0x2af, FB = 0x02f, FR = 0x14f;
-            int bit = 1 << (x - 17);
-            word pa = MW(sp + WB), pb = MW(sp + 2 * WB), pr = MW(sp + 3 * WB);
-            int ok = 1;
-            /* a double is 8 bytes: below glo with room for it */
-            if ((FA & bit) && !((pa & (WB - 1)) == 0 && pa >= 0x1000 && pa < glo - (8 - WB))) ok = 0;
-            if ((FB & bit) && !((pb & (WB - 1)) == 0 && pb >= 0x1000 && pb < glo - (8 - WB))) ok = 0;
-            if ((FR & bit) && !((pr & (WB - 1)) == 0 && pr >= 0x1000 && pr < glo - (8 - WB))) ok = 0;
-            if (ok) {
-              word v;
-              fpu_double_plain(mu, x, pa, (uword)pb, (uword)pr, &v);
-              a = v;
-              break;
-            }
-          }
-        }
-        /* fall through */
-      default: {
-        SAVE();
-        int s = sys(m, op);
-        LOAD();
-        cycle = m->cycle;
-        RECHECK();
-        if (s != STOP_BUDGET) { stop = s; goto out; }
-        if (m->dv->halted) { stop = STOP_HALT; goto out; }
-      }
-    }
-  }
-out:
-  SAVE();
-  if (m->dv->halted) stop = STOP_HALT;
-  return stop;
-#undef MW
-#undef SAVE
-#undef LOAD
-#undef RECHECK
-}
+/* the interpreter's loop, twice: plain, and with the debugger's looks */
+#define RUN_NAME eng_run_plain
+#define RUN_DBG 0
+#include "engine-loop.h"
+#undef RUN_NAME
+#undef RUN_DBG
+#define RUN_NAME eng_run_plain_dbg
+#define RUN_DBG 1
+#include "engine-loop.h"
+#undef RUN_NAME
+#undef RUN_DBG
 
 /* ---------------------------------------------------------------- */
 machine *machine_new(u32 arena_bytes, drive **drives, int ndrives, double mhz) {

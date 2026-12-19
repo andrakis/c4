@@ -343,7 +343,9 @@ for the seventeenth; a request ends at its empty line or at the client's
 FIN, so `echo "GET / HTTP/1.0" | nc host 80` is one. It takes no more connections
 at once than it has fds for, two each (its socket's and its file's, of
 those free when it starts): more wait on the queue, the listener not
-polled, until one is closed. `-d` starts a copy and
+polled, until one is closed. An accept that fails (EMFILE, ENFILE: the
+connection left queued) with none open is tried again 100 ms on, not at
+once, which would fail at once again, over and over. `-d` starts a copy and
 returns (so `vm send b httpd -d /` gives a guest one
 in the background), `-n COUNT` ends it after COUNT answers.
 

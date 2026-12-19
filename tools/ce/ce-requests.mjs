@@ -1,0 +1,69 @@
+// ce-requests.mjs - the CE1 requests the code engine's tests ask of a store
+// (docs/codeengine.md): test-ce-db's of cedb (ce-dbtest.mjs) and of ceapi
+// (ce-apitest.mjs), each worked out from the store by ce-oracle.mjs.
+//
+//   requests(oracle, { quick, all })   the request lines, in order
+//
+// What is asked: every image's files and functions in every order, a
+// sample of functions decoded (and the largest), source pages, lines to
+// code, offsets to functions and rows, references both ways, names,
+// instruction counts, and requests that must fail. quick asks fewer of
+// each; all decodes every function.
+
+export function requests(o, { quick = false, all = false } = {}) {
+  const b = o.live.at(-1);
+  const s = o.snap(b.id), T = s.tables;
+  const stride = (n, k) => Math.max(1, Math.floor(n / k));
+  const sample = (n, k) => { const out = []; for (let i = 0; i < n; i += stride(n, k)) out.push(i); return out; };
+
+  const R = [];
+  R.push('PING', 'BUILDS', 'IMAGES', 'IMAGES count=500', 'IMAGES q=c4ix-s', 'IMAGES q=^c4ix-b start=1 count=2', `IMAGES build=${b.id} q=%5Ec4ix-h`);
+  const imgs = quick ? sample(T.images.length, 8) : T.images.map((_, i) => i);
+  for (const i of imgs) {
+    R.push(`FILES image=${i}`, `FUNCS image=${i} count=500`, `FUNCS image=${i} sort=name count=40`, `FUNCS image=${i} sort=size count=20 start=3`);
+    if (!quick) R.push(`FUNCS image=${i} q=main`, `FUNCS image=${i} q=^u sort=name`);
+  }
+  const nf = T.funcs.length;
+  const fids = all ? T.funcs.map((_, i) => i) : sample(nf, quick ? 200 : 2000);
+  const biggest = T.funcs.reduce((m, f) => (f.words > T.funcs[m].words ? f.id : m), 0);
+  if (!quick) fids.push(biggest);
+  for (const id of fids) R.push(`FUNC id=${id}`);
+  const texts = T.files.filter(f => f.flags & 1);
+  for (const f of texts.filter((_, k) => k % stride(texts.length, quick ? 10 : 60) === 0)) {
+    R.push(`SOURCE file=${f.id}`);
+    if (f.nlines > 600) R.push(`SOURCE file=${f.id} start=${f.nlines - 10} count=20`);
+  }
+  for (const k of sample(T.rows.length, quick ? 30 : 200)) {
+    const r = T.rows[k];
+    R.push(`LINE file=${r.file === 0xffffffff ? 0 : r.file} line=${r.line}`);
+    R.push(`AT image=${r.image} off=${r.off + 1}`);
+  }
+  R.push(`LINE file=${T.rows[0].file} line=${T.rows[0].line} image=${T.rows[0].image}`, 'AT image=0 off=0', 'AT image=0 off=999999999');
+  const callers = new Map();
+  for (const r of T.refs) if (r.kind === 1) callers.set(r.target, (callers.get(r.target) || 0) + 1);
+  const mostCalled = [...callers].reduce((m, x) => (x[1] > m[1] ? x : m), [0, 0])[0];
+  for (const id of [...sample(nf, quick ? 30 : 200), mostCalled]) R.push(`REFS func=${id}`);
+  for (const k of sample(T.refs.length, quick ? 20 : 100)) {
+    const r = T.refs[k];
+    if (r.target !== 0xffffffff) R.push(`XREF kind=${r.kind} target=${r.target}`, `XREF kind=${r.kind} target=${r.target} start=1 count=3`);
+  }
+  R.push('SEARCH q=^main', 'SEARCH q=main kind=func count=500', 'SEARCH q=^c4ix kind=image', 'SEARCH q=printf', 'SEARCH q=%5Eu start=5 count=10',
+         'SEARCH kind=global q=^e', 'SEARCH start=10000 count=500', 'SEARCH q=^', 'SEARCH q=^zzzzzz', 'SEARCH kind=file q=.h');
+  for (const id of sample(nf, quick ? 20 : 100)) R.push(`STATS func=${id}`);
+  const small = T.images.map((im, i) => [i, im.code]).sort((x, y) => x[1] - y[1]).slice(0, quick ? 1 : 3);
+  for (const [i] of small) R.push(`STATS image=${i}`);
+  const pseudo = T.files.find(f => !(f.flags & 1));
+  R.push('FOO', 'FUNC', `FUNC id=${nf}`, 'FUNC id=abc', 'FUNC id=1 id=2', 'IMAGES count=501', 'IMAGES bogus=1', 'FUNCS image=0 sort=xyz',
+         `FUNCS image=${T.images.length}`, 'build=1', 'FUNC id=1 build=99', 'STATS', 'STATS func=1 image=1', 'SEARCH kind=thing', 'PING x=1',
+         'FUNC id=99999999999', 'FUNC id=-1', 'SOURCE file=0 count=501', 'XREF kind=1', 'IMAGES q', '');
+  if (pseudo) R.push(`SOURCE file=${pseudo.id}`);
+  return R;
+}
+
+// the largest function, and the image with the most functions (for timing)
+export function biggest(o) {
+  const T = o.snap(o.live.at(-1).id).tables;
+  const func = T.funcs.reduce((m, f) => (f.words > T.funcs[m].words ? f.id : m), 0);
+  const image = T.images.reduce((m, im, i) => (im.nfunc > T.images[m].nfunc ? i : m), 0);
+  return { func, image };
+}

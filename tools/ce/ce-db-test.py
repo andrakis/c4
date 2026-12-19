@@ -17,19 +17,26 @@
 # First boot: cedb off and not running; cedb -1 answering at the console;
 # cedb -d serving; /bin/c4sp running test-ce-lisp's probe (tools/ce/
 # probe-ce.lisp) against it, to probe-ce.txt byte for byte; the whole
-# comparison. Booted again, the same disk:
+# comparison. Then ceapi (src/c4ix/ce/api.lisp, M1.4): the native c4sp on
+# this host runs it against cedb through the forwarded port, every answer
+# the oracle's (tools/ce/ce-apitest.mjs run); /bin/c4sp runs it in the
+# machine on the same requests, its output the same bytes (crc32); and it
+# is timed there in the machine's cycles, a list of functions and the
+# largest function, over a run that asks nothing. Booted again, the same disk:
 # cedb on (its line in /etc/rc), the quick comparison, cedb off and
 # nothing on the port.
 #
 # CEDB, for working on cedb itself: an image of it to run from the store's
 # disk in place of /bin/cedb (copied there); the first boot alone, cedb -f.
-import os, re, socket, subprocess, sys, threading, time, shutil
+import os, re, socket, subprocess, sys, threading, time, shutil, zlib
 
 RUN, KERNEL, DISK, OUT = sys.argv[1:5]
 UDP, TCP = int(sys.argv[5]), int(sys.argv[6])
 STORE = sys.argv[7]
 DEV = sys.argv[8] if len(sys.argv) > 8 else None
 HERE = os.path.dirname(os.path.abspath(__file__))
+API = os.path.join(HERE, '..', '..', 'src', 'c4ix', 'ce', 'api.lisp')
+C4SP = os.path.join(HERE, '..', '..', 'c4sp')
 fail = 0
 
 def ok(m): print(f'  ok    64: {m}', flush=True)
@@ -132,6 +139,33 @@ def compare(*extra):
     r = subprocess.run(['node', os.path.join(HERE, 'ce-dbtest.mjs'), '127.0.0.1', str(TCP), STORE, '--label', '64: ', *extra])
     if r.returncode: bad('cedb\'s answers (above)')
 
+def ceapi(m):
+    # the native c4sp, here, to cedb there: every answer the oracle's
+    host = os.path.join(OUT, 'api-host.out')
+    r = subprocess.run(['node', os.path.join(HERE, 'ce-apitest.mjs'), 'run', f'127.0.0.1:{TCP}', STORE, host,
+                        '--c4sp', C4SP, '--api', API, '--label', '64: '])
+    if r.returncode: bad('ceapi\'s answers (above)'); return
+    want = open(host, 'rb').read()
+    # /bin/c4sp, there, on the same requests: the same bytes
+    n = len(open(os.path.join(OUT, 'api-req', 'api-req.txt'), 'rb').read().splitlines())
+    out = m.cmd('c4sp /var/ce/db/api.lisp < /var/ce/db/api-req.txt > /tmp/api.out ; crc32 /tmp/api.out', 1800)
+    g = re.search(r'^([0-9a-f]{8}) (\d+) ', out or '', re.M)
+    check(g is not None and int(g.group(1), 16) == zlib.crc32(want) and int(g.group(2)) == len(want),
+          f'/bin/c4sp: ceapi to cedb in the machine, {n} requests, the same {len(want)} bytes as the native run',
+          f'/bin/c4sp: ceapi printed {out!r}; the native run {zlib.crc32(want):08x} {len(want)}')
+    m.cmd('rm /tmp/api.out')
+    # what a request costs in the machine: ceapi and cedb together
+    run = 'cycles ; c4sp /var/ce/db/api.lisp < /var/ce/db/{} > /tmp/t.out'
+    out = m.cmd(' ; '.join([run.format('api-none.req'), run.format('api-funcs.req'), run.format('api-func.req'), 'cycles']), 900)
+    c = [int(x) for x in re.findall(r'userland reached at (\d+) cycles', out or '')]
+    if not check(len(c) == 4, 'timed in the machine', f'cycles: {out!r}'): return
+    start = c[1] - c[0]
+    funcs = (c[2] - c[1] - start) / 20
+    func = (c[3] - c[2] - start) / 10
+    ok(f'per request, ceapi and cedb: /api/funcs (50 functions) {funcs / 1e6:.1f} M cycles, '
+       f'/api/func (the largest function) {func / 1e6:.1f} M cycles; c4sp starting {start / 1e6:.1f} M cycles')
+    m.cmd('rm /tmp/t.out')
+
 def store_disk():
     # the store at the disk's root, and room to spare
     os.makedirs(OUT, exist_ok=True)
@@ -139,9 +173,12 @@ def store_disk():
     size = 0
     for d, _, fs in os.walk(STORE):
         for f in fs: size += os.path.getsize(os.path.join(d, f))
-    # beside the store: c4sp's probe and its input (test-ce-lisp's), and
-    # the cedb being worked on
-    extra = [os.path.join(HERE, 'probe-ce.lisp'), os.path.join(HERE, 'probe-ce.in')] + ([DEV] if DEV else [])
+    # beside the store: c4sp's probe and its input (test-ce-lisp's), ceapi
+    # and its requests (ce-apitest.mjs write), and the cedb being worked on
+    req = os.path.join(OUT, 'api-req')
+    subprocess.run(['node', os.path.join(HERE, 'ce-apitest.mjs'), 'write', req, STORE], check=True)
+    extra = [os.path.join(HERE, 'probe-ce.lisp'), os.path.join(HERE, 'probe-ce.in'), API] + \
+            [os.path.join(req, f) for f in ('api-req.txt', 'api-funcs.req', 'api-func.req', 'api-none.req')] + ([DEV] if DEV else [])
     for f in extra: shutil.copy(f, os.path.join(STORE, 'cedb.c4r' if f == DEV else os.path.basename(f)))
     mb = size * 13 // 10 // 1048576 + 32
     subprocess.run(['mke2fs', '-q', '-F', '-t', 'ext2', '-b', '4096', '-d', STORE, disk, f'{mb}M'], check=True)
@@ -188,6 +225,8 @@ def main():
             check(out == want, f'/bin/c4sp: the probe to cedb, probe-ce.txt ({len(want.splitlines())} lines: escapes, io:, net:, json:)',
                   f'/bin/c4sp: the probe printed {out!r}')
         compare()
+        if not DEV or os.environ.get('CE_C4SP'):
+            ceapi(m)
         if not DEV:
             out = m.cmd('cedb off')
             check(out is not None and 'stopped' in out, 'cedb off: stopped', f'cedb off: {out!r}')

@@ -1,5 +1,5 @@
 #!/bin/bash
-# test-ce-lisp -- c4sp for the code engine (docs/codeengine.md, M1.3), on
+# test-ce-lisp -- c4sp for the code engine (docs/codeengine.md, M1.3-4), on
 # this host: tools/ce/probe-ce.lisp run by the native c4sp, its input
 # probe-ce.in and tools/ce/fake-cedb.mjs as the server it talks CE1 to,
 # printing exactly tools/ce/probe-ce.txt: every string escape the reader
@@ -7,6 +7,11 @@
 # (-p): written again the same, and run from there, the same output, so
 # written strings read back to the same bytes. test-ce-db runs the probe
 # with /bin/c4sp in C4IX against cedb, to the same probe-ce.txt.
+# Then ceapi (src/c4ix/ce/api.lisp, M1.4) by the native c4sp: each request
+# of tools/ce/api-cases.txt to fake-cedb --echo, the request it made of
+# cedb or the status it answered itself, and 502 with no cedb
+# (tools/ce/ce-apitest.mjs cases). test-ce-db runs it on a store's
+# requests against cedb, natively and with /bin/c4sp in C4IX.
 set -u
 cd "$(dirname "$0")/../.."
 W=.ce-lisp
@@ -32,5 +37,6 @@ run $W/w1.lisp $W/out2.txt
 cmp -s $W/out2.txt tools/ce/probe-ce.txt && ok "the probe run from its written form: the same output" || { bad "run from -p:"; diff tools/ce/probe-ce.txt $W/out2.txt | head -10; }
 kill $fake 2> /dev/null
 wait $fake 2> /dev/null
+node tools/ce/ce-apitest.mjs cases tools/ce/api-cases.txt || fail=1
 [ $fail = 0 ] && rm -rf $W
 [ $fail = 0 ] && echo "test-ce-lisp: OK" || { echo "test-ce-lisp: FAILED ($W)"; exit 1; }

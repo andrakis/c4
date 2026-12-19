@@ -3710,7 +3710,7 @@ C4PC_ISO64 := c4pcw64.elf .c4pc/disk64.tar $(C4PC_SRC)/pc/grub-disk64.cfg
 # The 64-bit system's disk: C4IX, its libraries, programs, desktop and
 # toolchain compiled by lc64 (disk64.sh, build-images.sh's counterpart)
 C4PC_D64_SRCS := $(wildcard src/c4ix/*.c src/c4ix/*.h src/c4ix/lib/*.c src/c4ix/include/* src/c4ix/user/*.c \
-	src/c4ix/user/desktop/* src/c4ix/ce/* src/c4sp/c4sp.c src/c4sp/include/* src/c4ix/libc/*.c src/c4ix/libc/musl/* src/c4ix/libc/include/*.h src/winkit/* libjs/guest/*) src/c4bb/fs/c4ix.vfs.txt \
+	src/c4ix/user/desktop/* src/c4ix/ce/*.[ch] src/c4sp/c4sp.c src/c4sp/include/* src/c4ix/libc/*.c src/c4ix/libc/musl/* src/c4ix/libc/include/*.h src/winkit/* libjs/guest/*) src/c4bb/fs/c4ix.vfs.txt \
 	src/c4bb/fs/c4ix.components.txt src/c4bb/tests/vfs-games.py src/c4pc/pc/versions.txt
 # Dropbear's sources (docs/c4ix-ssh.md): its server is on both disks
 DB_SRCS := third_party/dropbear/FILES third_party/dropbear/localoptions.h third_party/dropbear/config.h $(wildcard third_party/dropbear/src/*.[ch]) \
@@ -4049,14 +4049,17 @@ test-ce-import: .c4pc/disk64.tar
 PHONY += test-ce-import
 # M1.2: cedb, the code engine's database server, in 64-bit C4IX on
 # c4pc-host64w with a store of the disk's programs on an ext2 disk; every
-# answer beside tools/ce/ce-oracle.mjs's (CE_ALL=1: every function decoded)
-test-ce-db: c4pc-host64w .c4pc/disk64.tar
+# answer beside tools/ce/ce-oracle.mjs's (CE_ALL=1: every function decoded).
+# M1.4: ceapi (src/c4ix/ce/api.lisp) against it, by this host's c4sp and by
+# /bin/c4sp in the machine, and timed there
+test-ce-db: c4pc-host64w .c4pc/disk64.tar c4sp
 	bash tools/ce/test-ce-db.sh
 PHONY += test-ce-db
 # M1.3: c4sp's string escapes and its io:, net: and json:, on this host:
 # tools/ce/probe-ce.lisp with the native c4sp against tools/ce/fake-cedb.mjs,
 # to probe-ce.txt; its written form (-p) a fixed point that runs the same.
-# test-ce-db runs the probe with /bin/c4sp in C4IX against cedb
+# test-ce-db runs the probe with /bin/c4sp in C4IX against cedb. M1.4: ceapi
+# (src/c4ix/ce/api.lisp), tools/ce/api-cases.txt's requests to fake-cedb --echo
 test-ce-lisp: c4sp
 	bash tools/ce/test-ce-lisp.sh
 PHONY += test-ce-lisp

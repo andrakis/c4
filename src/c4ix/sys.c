@@ -2106,16 +2106,22 @@ int sys_dispatch(int num, int *u) {
             }
             return nr;
         }
-        // the next connection made, waited for as a pipe's reader waits
+        // the next connection made, waited for as a pipe's reader waits. A
+        // free fd first: with none, -24 (EMFILE), and the connection stays
+        // on the queue for an accept once one is closed, as POSIX's accept
+        // leaves it. Taken off first, it had no fd to go to, and was closed:
+        // its client, its request sent, got a reset
+        if (!fd_room(t)) return 0 - 24;
         while ((ns = net_accept(f->vn->host, (int *)args[1])) == NET_AGAIN) {
             if (f->flags & C4IX_O_NONBLOCK) return -1;
             if (sys_block(f->vn, 0)) return 0;    // trap path: restarting
             if (!(f = fd_get(t, args[0])) || f->vn->type != VN_SOCK) return -1;
         }
         if (ns < 0) return -1;
-        if (!(nv = vfs_socket(ns))) { net_close(ns); return -1; }
-        // args[2] C4IX_O_NONBLOCK: its reads and writes do not wait (accept4's SOCK_NONBLOCK)
-        if ((nr = fd_open_vnode(t, nv, C4IX_O_RDWR | (args[2] & C4IX_O_NONBLOCK))) < 0) net_close(ns);
+        // args[2] C4IX_O_NONBLOCK: its reads and writes do not wait (accept4's
+        // SOCK_NONBLOCK). The fd gone after all (another of the program's
+        // threads opened one), or no vnode: back on the queue, where it was
+        if ((nr = fd_open_sock(t, ns, C4IX_O_RDWR | (args[2] & C4IX_O_NONBLOCK))) < 0) net_requeue(f->vn->host, ns);
         return nr;
     case SYS_POLL:
         if (!t || args[1] < 0 || args[1] > POLL_MAX) return -1;

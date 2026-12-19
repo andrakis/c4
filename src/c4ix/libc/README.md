@@ -61,7 +61,7 @@ the same compiler interpreted) and `-I src/c4ix/libc/include`.
 | `tests/iconvtest.c` | `iconv` between the encodings and every byte of 15 code pages, and what else glib and Midnight Commander asked for (E6): `popen`, `posix_memalign`, `mkdtemp`, `freopen`, `strsignal`; `tests/iconvtest.txt` is its output, which glibc prints too |
 | `tests/nettest.c` | the sockets over loopback (TCP, UDP, ICMP, poll, select, the options, fcntl) and the names; `tests/nettest.txt` is its output (`make test-libjs`). `nettest get HOST PORT PATH` fetches a file over HTTP |
 | `BUILD.B4K` | rebuilds `libc.c4s` inside C4IX (`b4ke -C /usr` runs it) |
-| `tests/BUILD.B4K` | rebuilds the tests, `libctest`, `unixtest`, `boundtest` and the rest, inside C4IX: `b4ke -C /usr/src/c4ix/libc/tests`. Not in `/usr`'s: the root archive's `/build` does not carry them (the disk's `/bin` has them) |
+| `tests/BUILD.B4K` | rebuilds the tests, `libctest`, `unixtest`, `boundtest` and the rest, inside C4IX: `b4ke -C /usr/src/c4ix/libc/tests`. Not in `/usr`'s: `/build` (the `build` package, `c4ix-dev.tgz`) does not carry them; the disk's `/bin` has them, and the `libc-tests` package |
 
 ## Without C4IX
 

@@ -73,8 +73,11 @@ const r = await run([], [`ls ${dir}`, crc, crc]);
 check(r.ok, 'C4IX boots to its shell, and unpacks its root archive');
 check(r.games[0].length === 0, 'the boot fetched no source', r.games[0].join(' '));
 const listed = r.listings[1].filter(n => !r.listings[0].includes(n));
-check(listed.includes(`${name.slice(0, name.lastIndexOf('/'))}/.c4ix-dir`) && listed.every(isListing) && !r.listings[0].length,
-  `ls ${dir} reads its listings, and the boot read none`, `boot: ${r.listings[0].join(' ')}; ls: ${listed.join(' ')}`);
+// The root archive unpacks into /usr, a host directory, so the boot lists
+// the directories it puts files in (usr/, usr/src/, ...); none of the games'
+check(listed.includes(`${name.slice(0, name.lastIndexOf('/'))}/.c4ix-dir`) && listed.every(isListing)
+  && !r.listings[0].some(n => n.startsWith('games/')),
+  `ls ${dir} reads its listings, and the boot read none of the games'`, `boot: ${r.listings[0].join(' ')}; ls: ${listed.join(' ')}`);
 check(r.outs[1].includes(base) && r.games[1].length === 0, `ls ${dir} lists ${base}, and fetches nothing`, r.outs[1]);
 check(r.games[2].join() === name, `the first crc32 fetched ${name}, and nothing else of the games'`, r.games[2].join(' '));
 check(r.outs[2].includes(want), `crc32 says "${want}", as the host's copy has it`, r.outs[2]);

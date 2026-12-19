@@ -3603,9 +3603,19 @@ PKG_BOOT32 = c4pc.elf c4pc64.elf .c4pc/kernel/c4ix32.c4r
 PKG_BOOT64 = c4pcw64.elf .c4pc/disk64/c4ix.c4r=c4ix64.c4r
 PKG_ARGS = --disk32 $(C4PC_IMAGES)/disk --disk64 .c4pc/disk64 --out .c4pc/pkgs --public .c4pc/pkgs-public \
 	$(PKG_BOOT32:%=--boot32 %) $(PKG_BOOT64:%=--boot64 %) \
-	--list .c4pc/pkgs-lists --deny-names pkgs/deny-names.txt $(PKG_DENY:%=--deny-hashes %) $(PKG_SIGN:%=--sign %) $(sort $(wildcard pkgs/*.txt))
+	--list .c4pc/pkgs-lists --disk-repo .c4pc/pkgs-disk \
+	--deny-names pkgs/deny-names.txt $(PKG_DENY:%=--deny-hashes %) $(PKG_SIGN:%=--sign %) $(sort $(wildcard pkgs/*.txt))
 c4ix-pkgs: $(C4PC_IMAGES_DEP) .c4pc/disk64.tar .c4pc/images.from $(PKG_BOOT32) c4pcw64.elf
 	python3 -I tools/mkpkg.py $(PKG_ARGS)
+# The libjs disk's own package repository (plan-minroot): what a boot of the
+# minimal root archive leaves out -- build, src, devel, libc-tests -- that
+# c4ix-pkgs wrote to .c4pc/pkgs-disk, put on the disk by the images (its
+# pkgs/, C4IX's /usr/share/pkgs, /etc/pkg.conf's first repository), so that
+# pkg installs them on the page and under cli.js with no network. Run before
+# a page's disk is published, and before test-minroot
+disk-pkgs: c4ix-pkgs
+	$(MAKE) c4bb-images
+.PHONY: disk-pkgs
 # ... made twice to the same bytes, their layout and sums, the public set,
 # the names and menu lines against the disk's own, private files refused
 test-pkgs-build: c4ix-pkgs
@@ -3715,7 +3725,9 @@ BR_SRCS := third_party/bearssl/FILES $(shell find third_party/bearssl/src third_
                   $(SFTP_SRCS) tools/sftp-build.sh $(BR_SRCS) $(CA_ROOTS) $(wildcard ports/*/c4-images.sh ports/*/*.[ch]) \
                   third_party/busybox/FILES $(wildcard third_party/busybox/*/*.[ch] third_party/busybox/*/*/*.[ch])
 	bash $(C4PC_SRC)/disk64.sh
-	tar --format=ustar --sort=name -C .c4pc/disk64 -cf $@ .
+	@# not c4ix-dev.tgz, the whole tree for init --dev, as .c4pc/disk.tar has not
+	tar --format=ustar --sort=name --exclude=./c4ix-dev.tgz --exclude=./c4ix-dev.tgz.id --exclude=./c4ix-dev.tgz.date \
+	    -C .c4pc/disk64 -cf $@ .
 
 # The DOS loader (src/c4pc/dos): boots c4pc.elf from DOS, for DOSBox.
 # gcc -m16 is 32-bit C run in real mode, in one 64 KB segment.
@@ -3858,9 +3870,22 @@ C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu blk
 	@# and the sizes C4IX's VFS believes until it reads a file: the new ones'
 	python3 $(C4PC_SRC)/pc/disksizes.py $(C4PC_IMAGES)/disk/c4ix.sizes .c4pc/add > .c4pc/add/c4ix.sizes.new
 	mv .c4pc/add/c4ix.sizes.new .c4pc/add/c4ix.sizes
+	@# what a boot of it is made of (pkg.c, provided): not src, whose files
+	@# (the disk's usr/) this leaves out below
+	[ ! -f $(C4PC_IMAGES)/disk/c4ix-provides.txt ] || grep -vx src $(C4PC_IMAGES)/disk/c4ix-provides.txt > .c4pc/add/c4ix-provides.txt
 	@# the images' files, but those .c4pc/add has: each once, since a PC that
 	@# boots this holds all of it in memory, and swaps in what is left over
 	cd .c4pc/add && find . -type f > ../add.lst
+	@# nor the whole tree, c4ix-dev.tgz (init --dev, plan-minroot): 8 MB more of
+	@# the PC's memory for what only a build inside C4IX uses; the CD has its
+	@# packages (src, build)
+	printf '%s\n' ./c4ix-dev.tgz ./c4ix-dev.tgz.id ./c4ix-dev.tgz.date >> .c4pc/add.lst
+	@# nor /usr's sources as lazy files (the disk's usr/, hostdir(usr/)): 17 MB
+	@# more of the PC's memory; `pkg install src` from the CD. Their sizes
+	@# lines go too, so that C4IX lists no usr/ it cannot read
+	@# ... nor the disk's own package repository (pkgs/): the CD's /pkgs has them all
+	printf '%s\n' ./usr ./pkgs >> .c4pc/add.lst
+	awk '$$2 !~ /^(usr|pkgs)\//' .c4pc/add/c4ix.sizes > .c4pc/add/c4ix.sizes.new && mv .c4pc/add/c4ix.sizes.new .c4pc/add/c4ix.sizes
 	tar --format=ustar -C $(C4PC_IMAGES)/disk --anchored --no-wildcards -X .c4pc/add.lst -cf $@ .
 	tar --format=ustar -C .c4pc/add -rf $@ .
 # ... and with its files compressed, for the ISO and the DOS package
@@ -3874,7 +3899,7 @@ C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu blk
 .c4pc/small.tar: $(C4PC_IMAGES_DEP) .c4pc/images.from
 	mkdir -p .c4pc
 	cd $(C4PC_IMAGES)/disk && { find . -type f -size -300k ! -path './games/*' ! -path './tyrian/*' \
-		! -path './bsdgames/*' ! -path './frotz/*'; echo ./c4ix-root.tgz; } | sort > $(CURDIR)/.c4pc/small.lst
+		! -path './bsdgames/*' ! -path './frotz/*' ! -path './usr/*'; echo ./c4ix-root.tgz; } | sort > $(CURDIR)/.c4pc/small.lst
 	tar --format=ustar -C $(C4PC_IMAGES)/disk -cf $@ -T .c4pc/small.lst
 # The hypervisor's other systems, on the ISO for `vm images` (src/c4ix/user/
 # vm.c) to copy into the control C4IX's /vm/images: C4KE's kernel (it boots
@@ -4090,6 +4115,13 @@ PHONY += test-c4ix-priv
 test-c4ix-fd: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-fd.sh
 PHONY += test-c4ix-fd
+# accept with no fd free (test-c4ix-acceptfd.sh, which test-c4pc runs too):
+# EMFILE, and the connection left on the queue, not taken and reset; httpd
+# out of fds under hload, every request answered. 32 and 64 bits, one
+# processor and two
+test-c4ix-acceptfd: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-acceptfd.sh
+PHONY += test-c4ix-acceptfd
 # the kernel's boundary (test-c4ix-bound.sh, which test-c4pc runs too;
 # docs/c4ix-users.md): pointers, lengths, formats, programs, frames and
 # tasks that are not the caller's, each given to the kernel and refused;
@@ -4281,6 +4313,12 @@ prof-c4ix: c4bb-images
 	   echo "== $$m"; TOP=12 USERIMGS= node libjs/tests/prof-c4ix.mjs $$m 5 | grep -v '^traps' | head -18; \
 	 done
 
+# The minimal root archive (libjs/tests/test-minroot.sh, plan-minroot): its
+# size, a 32 MB boot with no MMU and no drive 1, cc on it, /usr's lazy
+# sources, and pkg install build from the disk's own repository (disk-pkgs)
+test-minroot: disk-pkgs
+	bash libjs/tests/test-minroot.sh
+.PHONY: test-minroot
 test-c4ix-rebuild: c4bb-images
 	bash libjs/tests/test-rebuild.sh
 

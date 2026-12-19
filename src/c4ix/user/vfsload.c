@@ -797,6 +797,19 @@ int load_entries() {
 // read (4: damaged), it exits 4, and init stops there too.
 int g_wait;
 int g_damaged;
+// -d (init --dev): the manifest's DEV_ARCHIVES in place of ARCHIVES -- the
+// whole tree, c4ix-dev.tgz (the sources, the docs and /build), where
+// ARCHIVES is the minimal root archive (headers and libraries, what cc
+// needs: plan-minroot). One archive either way, so that a drive keeps it
+// and reads it from there (persist.c, boot). A manifest without
+// DEV_ARCHIVES (an older disk) gives ARCHIVES.
+int g_dev;
+
+int archives_var() {
+    int v;
+    if (g_dev && (v = var_lookup("DEV_ARCHIVES"))) return v;
+    return var_lookup("ARCHIVES");
+}
 
 static char *itoa10(int v) {
     char *b;
@@ -814,7 +827,7 @@ void unpack_archives() {
     char *name;
     char **targv;
     char **sargv;
-    v = var_lookup("ARCHIVES");
+    v = archives_var();
     if (!v) return;
     --v;
     // one task for them all, as the last session's changes go over the
@@ -872,7 +885,7 @@ void image_date() {
     int v, fd, n, i, d[2];
     char *name, *path;
     char buf[24];
-    v = var_lookup("ARCHIVES");
+    v = archives_var();
     if (!v) return;
     --v;
     if (g_var_wordcount[v] < 1) return;
@@ -897,8 +910,12 @@ int main(int argc, char **argv) {
     char *manifest, *manifestName;
     int len, ok;
 
-    g_wait = (argc > 1 && !ustrcmp(argv[1], "-w"));
-    if (g_wait) { --argc; ++argv; }
+    g_wait = 0;
+    g_dev = 0;
+    while (argc > 1 && (!ustrcmp(argv[1], "-w") || !ustrcmp(argv[1], "-d"))) {
+        if (argv[1][1] == 'w') g_wait = 1; else g_dev = 1;
+        --argc; ++argv;
+    }
     manifestName = (argc > 1) ? argv[1] : "c4ix.vfs.txt";
     manifest = read_whole_file(manifestName, &len);
     if (!manifest) {

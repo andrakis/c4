@@ -21,7 +21,7 @@ at: openat and fstatat 1, mkdirat 1, renameat 1, linkat 1, symlinkat and readlin
 cloexec: open 1, dup3 1, dup3 of an fd onto itself EINVAL 1, pipe2 non-blocking and cloexec 1
 dev: /dev/stdout writes here
 dev: and so does /dev/fd/1
-dev: /dev/zero 1, /dev/full ENOSPC 1, /dev/fd/40 not open 1
+dev: /dev/zero 1, /dev/full ENOSPC 1, /dev/fd/40 not open 1, a file with no room ENOSPC 1
 fifo: made 0, a writer with no reader -1 ENXIO, through it 5 piped, a fifo 1
 locks: the parent's write lock 0
 lockprobe: setlk EAGAIN, the parent's lock seen 1, flock 0

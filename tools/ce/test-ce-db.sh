@@ -10,7 +10,10 @@
 # store in JavaScript with libjs/c4r.js: images, files, functions in every
 # order, 2,000 functions decoded (every one with CE_ALL=1) and the largest,
 # source, lines, offsets, references, names and counts, and the requests
-# that must fail. Booted again: cedb on, the quick comparison, cedb off.
+# that must fail. ceapi (src/c4ix/ce/api.lisp) on the same machine's
+# cedb: run by this host's c4sp, every answer the oracle's; run by
+# /bin/c4sp in C4IX, the same bytes; and its cost per request in the
+# machine's cycles. Booted again: cedb on, the quick comparison, cedb off.
 # First, src/c4ix/ce/ce_ops.h against the machine's opcodes.
 #   CE_ALL=1     every function decoded and compared
 #   CE_KEEP=1    keep the store, the disk and the consoles (.c4pc/cedb)
@@ -21,6 +24,7 @@ W=.c4pc/cedb
 fail=0
 ok() { echo "  ok    $*"; }
 bad() { echo "  FAIL  $*"; fail=1; }
+[ -x ./c4sp ] || { echo "test-ce-db: no ./c4sp (make c4sp)"; exit 1; }
 for t in python3 qemu-system-x86_64 mke2fs node; do
   command -v $t > /dev/null || { echo "test-ce-db: no $t (QEMU: . ~/opt/pctools/env.sh)"; exit 1; }
 done

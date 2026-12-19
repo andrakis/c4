@@ -1,0 +1,54 @@
+# api-cases.txt -- ceapi's routes (src/c4ix/ce/api.lisp), for test-ce-lisp
+# (tools/ce/ce-apitest.mjs cases). Each line: a request as httpd passes it
+# on, a tab, then what should come of it:
+#   > LINE     ceapi asks cedb LINE (fake-cedb --echo answers {"got": LINE})
+#   = STATUS   ceapi answers STATUS itself, or passes cedb's on
+# (empty) is an empty line, \xHH a byte. In order: fake-cedb ends the
+# connection after q=bye, so the request after it is asked on a new one.
+GET /api/ping	> PING
+GET /api/builds	> BUILDS
+GET /api/images	> IMAGES
+GET /api/images?build=1&q=c4ix&start=5&count=10	> IMAGES build=1 q=c4ix start=5 count=10
+GET /api/files?image=3	> FILES image=3
+GET /api/funcs?image=3&q=main	> FUNCS image=3 q=main
+GET /api/funcs?image=3&sort=size&start=0&count=500	> FUNCS image=3 sort=size start=0 count=500
+GET /api/func?id=7	> FUNC id=7
+GET /api/source?file=12&start=100&count=20	> SOURCE file=12 start=100 count=20
+GET /api/line?file=12&line=40&image=3	> LINE file=12 line=40 image=3
+GET /api/at?image=3&off=1000	> AT image=3 off=1000
+GET /api/refs?func=7	> REFS func=7
+GET /api/xref?kind=1&target=7	> XREF kind=1 target=7
+GET /api/search?q=%5Emain&kind=func	> SEARCH q=%5Emain kind=func
+GET /api/stats?func=7	> STATS func=7
+GET /api/stats?image=3	> STATS image=3
+GET /api/search?q=a+b+c	> SEARCH q=a%20b%20c
+GET /api/search?q=+	> SEARCH q=%20
+GET /api/search?q=	> SEARCH q=
+GET /api/search?q=a\xfeb	> SEARCH q=a\xfeb
+GET /api/funcs?image=1&&count=5&	> FUNCS image=1 count=5
+GET /api/func?id=1&id=2	> FUNC id=1 id=2
+GET /api/func?bogus=1	> FUNC bogus=1
+GET /api/func?id=404	= 404
+GET /api/func?id=1&q=bye	> FUNC id=1 q=bye
+GET /api/func?id=2	> FUNC id=2
+GET /api	= 200
+GET /api/	= 200
+GET /api/nothing	= 404
+GET /api/funcs/	= 404
+GET /api/FUNCS	= 404
+GET /apis	= 404
+GET /x	= 404
+GET /	= 404
+POST /api/funcs	= 405
+HEAD /api/funcs	= 405
+GET /api/funcs?image	= 400
+GET /api/funcs?Image=1	= 400
+GET /api/funcs?=1	= 400
+GET /api/funcs?im-age=1	= 400
+GET /api/search?q=a\x01b	= 400
+GET /api/search?q=a\x7fb	= 400
+(empty)	= 400
+GET	= 400
+GET /api/ping extra	= 400
+GET /api/ping\x0d	> PING
+GET /api/files?image=9	> FILES image=9

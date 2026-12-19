@@ -368,7 +368,7 @@ static void test_at() {
 // /dev's others (F5): /dev/zero, /dev/full, /dev/stdout and /dev/fd/N
 static void test_dev() {
     char b[8], *s;
-    int fd, r1, r2, e;
+    int fd, r1, r2, e, f;
     fd = open("/dev/zero", O_RDWR);
     memset(b, 1, 8);
     r1 = read(fd, b, 8) == 8 && !b[0] && !b[7] && write(fd, "x", 1) == 1;
@@ -377,6 +377,13 @@ static void test_dev() {
     memset(b, 1, 8);
     r2 = write(fd, "x", 1) < 0 && errno == ENOSPC && read(fd, b, 4) == 4 && !b[3];
     close(fd);
+    // a file's write with no room for it: past the most a file may be at
+    // 32 bits, more memory than there is at 64: ENOSPC too, not EBADF
+    fd = open("/tmp/ufull", O_RDWR | O_CREAT | O_TRUNC, 420);
+    errno = 0;
+    f = lseek(fd, sizeof(long) > 4 ? (long)1 << 40 : 0x7FFFFFF0, SEEK_SET) > 0 && write(fd, "0123456789abcdef0123456789abcdef", 32) < 0 && errno == ENOSPC;
+    close(fd);
+    unlink("/tmp/ufull");
     fflush(stdout);
     fd = open("/dev/stdout", O_WRONLY);
     s = "dev: /dev/stdout writes here\n";
@@ -387,7 +394,7 @@ static void test_dev() {
     write(fd, s, strlen(s));
     close(fd);
     e = open("/dev/fd/40", O_RDONLY) < 0;
-    printf("dev: /dev/zero %d, /dev/full ENOSPC %d, /dev/fd/40 not open %d\n", r1, r2, e);
+    printf("dev: /dev/zero %d, /dev/full ENOSPC %d, /dev/fd/40 not open %d, a file with no room ENOSPC %d\n", r1, r2, e, f);
 }
 
 // FIFOs (F6): made; a writer that would not wait has no reader (ENXIO); a

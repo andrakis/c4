@@ -28,9 +28,12 @@ const check = (ok, what, extra = '') => {
 const env = { ...process.env, C4_SLOT_HELD: String(process.pid) };
 
 // the machine, with its debugger listening: { child, port, out }
+// stdin a pipe, never written: with -i (below, C4IX's) its shell waits
+// for a line, where at end-of-file it leaves and the machine shuts down --
+// since the minimal root archive, before the ^C below came
 function machine(args) {
   return new Promise((res, rej) => {
-    const child = spawn(RUNNER[0], [...RUNNER.slice(1), '--debug', '0', ...args], { cwd: TREE, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(RUNNER[0], [...RUNNER.slice(1), '--debug', '0', ...args], { cwd: TREE, env, stdio: ['pipe', 'pipe', 'pipe'] });
     const m = { child, port: 0, out: '', err: '' };
     child.stdout.on('data', d => { m.out += d; });
     child.stderr.on('data', d => {
@@ -120,11 +123,12 @@ writeFileSync(scriptPath, SCRIPT);
 // ---- C4IX running: ^C pauses it, continue goes on, detach lets it go ----
 {
   const IMG = 'src/c4bb/images/';
-  const m = await machine(['-m', '64', '-hz', '100', '-d', IMG + 'disk', IMG + 'c4ix32.c4r']);
+  const m = await machine(['-i', '-m', '64', '-hz', '100', '-d', IMG + 'disk', IMG + 'c4ix32.c4r']);
   const sock = createConnection({ host: '127.0.0.1', port: m.port });
   await new Promise(r => sock.once('connect', r));
   const wire = new Wire(s => sock.write(Buffer.from(s, 'latin1')));
   sock.on('data', d => wire.feed(d.toString('latin1')));
+  sock.on('close', () => wire.close());          // the machine gone: what waits is answered, not left hanging
   const t = await new Target(wire).init();
   check(t.info.engine && t.image && /c4ix32\.c4r$/.test(t.image.path), `attached to a running C4IX (${t.info.engine})`);
   check(t.lastStop.reason === 'pause', 'attaching stopped it', JSON.stringify(t.lastStop));

@@ -5,10 +5,14 @@ API, served by C4IX machines on the C4 hypervisor. The plan is
 `~/gate/plans/plan-codeengine.md` (helios), and the findings it rests on
 are in `codeengine-investigation.md` beside it.
 
-**Where it stands** (2026-12-19): M1.1 is built. That is this format,
-the host importer (`tools/ce/ce-import.mjs`) and the checker
-(`tools/ce/ce-check.mjs`), with `make test-ce-import`. Nothing runs in
-C4IX yet.
+**Where it stands** (2026-12-19):
+- **M1.1** is built: this format, the host importer
+  (`tools/ce/ce-import.mjs`) and the checker (`tools/ce/ce-check.mjs`),
+  with `make test-ce-import`.
+- **M1.2** is built: **cedb** in C4IX (`/bin/cedb`, `src/c4ix/ce/`), which
+  answers requests about a store in JSON, with `make test-ce-db`.
+
+ceapi, httpd's dispatch and the page come next.
 
 ## The parts
 
@@ -25,7 +29,7 @@ C4IX yet.
 - **ceapi.** The JSON API, in Lisp, run by c4sp.
 - **httpd.** It serves the page and passes `/api/` on, over pipes or TCP.
 
-M1.2 onwards build cedb, ceapi and the dispatch.
+M1.3 onwards build ceapi and the dispatch.
 
 ## Importing a build
 
@@ -197,22 +201,105 @@ A branch inside a function is not a reference.
 | text.dat (TEXT) | bytes: the files' text, in file order |
 | lines.idx (LINE) | u32: each file's line starts, in file order |
 
-## The backend interface (cedb, M1.2)
-
-cedb calls only these. A backend returns plain records with the ids
-above, and the layer above them writes JSON. So another database is
-another backend file, and test-ce-db runs against any of them (`cedb -b
-NAME`):
+## cedb
 
 ```
-builds()                                   images(build, q, start, count)
-files(build, image)                        funcs(build, image, q, sort, start, count)
-func(build, id)                            rows(build, image, from, to)
-line(build, file, line, image)             at(build, image, off)
-refs(build, func)                          xref(build, kind, target)
-search(build, q, kind, start, count)       stats(build, image | func)
-image_bytes(build, image)                  close()
+cedb on [OPTIONS]      serve now and at every boot (its line in /etc/rc)
+cedb off               stop, and not at boot
+cedb                   whether it is on, and running
+cedb -d|-f [OPTIONS]   serve in the background, or the foreground
+cedb -1 [OPTIONS] REQUEST...   each request answered on standard output
+OPTIONS: -p PORT (7070)  -D DIR (the store, /var/ce/db)  -b BACKEND (ces1)  -c KB (block cache, 4096)
 ```
+
+It is off until turned on, as c4exporter and sshd are. It serves anyone
+who reaches the port what the store holds, so keep it on a network you
+trust.
+
+### CE1
+
+```
+request:   VERB SP key=value SP ... LF        (values %-escaped)
+answer:    STATUS SP LENGTH LF  then LENGTH bytes of JSON
+```
+
+- A connection carries one request after another. cedb serves up to 16
+  connections at once, a request at a time.
+- STATUS is HTTP's:
+  - 200;
+  - 400 for a request it cannot take (an unknown verb or key, a number
+    that is not one, `count` over 500, a line over 4096 bytes, which also
+    ends the connection);
+  - 404 for a build, image, file or function there is not;
+  - 500 for a store it cannot read, or an answer over 8 MB.
+- An error's body is `{"error": "..."}`.
+- `build=N` picks a live build; the default is the newest.
+- Lists take `start` (0) and `count` (50, at most 500), and give `total`.
+- `q` filters names: `^abc` a prefix, otherwise a part anywhere.
+- A field that is `NONE` in the store is `null`.
+
+### The requests
+
+| request | answer |
+|---|---|
+| `PING` | `{cedb, backend, build}`: the newest build |
+| `BUILDS` | `{builds: [{id, ...build.txt's keys as strings}]}` |
+| `IMAGES [q]` | `{build, total, start, items: [{id, path, size, crc, bits, code, data, memsz, entry, funcs, rows, syms, refs, patches, files}]}` |
+| `FILES image=` | `{build, image, items: [{id, path, size, crc, flags, lines}]}` |
+| `FUNCS image= [q] [sort=addr\|name\|size]` | `{build, image, total, start, items: [FUNC]}`; FUNC is `{id, name, start, words, file, line, endline, flags, nth}`. The orders are by id, by name, and biggest first; ties go by id |
+| `FUNC id=` | FUNC with `build`, `image`, `insns: [{off, op, text, kind, target, delta \| label}]` and `rows: [{off, file, line}]` |
+| `SOURCE file= [start=1] [count=500]` | `{build, file, path, lines, start, text: [...]}`: lines from 1, without their newlines. 404 if the text was not stored |
+| `LINE file= line= [image=]` | `{build, file, line, items: [{image, func, from, to}]}`: each row of that line, from its offset to the next row's |
+| `AT image= off=` | `{build, image, off, func, row: {off, file, line}}`: the function and the row at a code offset |
+| `REFS func=` | `{build, func, out: [REF], in: [REF]}`. `out` is the function's own references. `in` is calls, then addresses taken, then jumps into it, then pointers to it in data. REF is `{image, from, fromsym, at, kind, target, delta}` |
+| `XREF kind= target=` | `{build, kind, target, total, start, items: [REF]}`, in refs-to.idx's order |
+| `SEARCH [q] [kind=image\|file\|func\|global]` | `{build, total, start, items: [{kind, id, name}]}`, in names.idx's order |
+| `STATS func=` | `{build, func, lines: [{file, line, insns}]}`: each source line's instructions in the function |
+| `STATS image=` | `{build, image, funcs: [{func, insns}]}` |
+
+**FUNC's listing.** Instructions are decoded from the image kept in the
+build (`src/c4ix/ce/c4rx.c`). Decoding starts at the function's first
+word, as `analyse` in libjs/c4r.js does. An operand cut off at the
+function's end is a `.word`, and so is all of `<filler>`.
+
+`text` is the line as c4r.js's `insnText` writes it (`JSR  printf`,
+`IMM  &main+4`, `BZ   L2`, `LEA  [bp-3]`), with one difference. A plain
+number (an `IMM` of a constant, or a `.word`) is the whole word. c4r.js
+keeps 32 bits of a word, through a JavaScript Number, so it shows a 64-bit
+constant wrong (`IMM  0` for 2^32). What an operand names comes from the
+store:
+- the function's references give `kind`, `target` and `delta`;
+- a branch inside the function gives `label`, the code offset its patch
+  holds;
+- a string literal's text is read from the image's data.
+
+The opcodes are the machine's own (`src/c4ix/ce/ce_ops.h`, written by
+`tools/ce/ce-ops.mjs` from devices.js and c4m.js).
+
+## The backend interface
+
+cedb's requests are written once, over a store's tables (`struct ce_be`,
+`src/c4ix/ce/ce_backend.h`). A backend gives:
+
+```
+open(db)                    builds(ids, max)             info(build, buf, max)   (build.txt)
+use(build)                  count(table)                 rec(table, i, fields)
+str(s, buf, max)            text(off, buf, n)            line(i)
+image(image, off, buf, n)   close()
+```
+
+- Each table is in the order above, with its records' ids as positions.
+- Every field is a u32.
+- The filters, sorts, binary searches and decoding are cedb's, so another
+  database's backend is one more file beside `ce_ces1.c`.
+- test-ce-db runs against any backend (`cedb -b NAME`).
+
+**CES1's backend** (`ce_ces1.c`) reads nothing whole. A record is read
+where it lies, with `lseek` and `read`, through a block cache (`-c`, 4 MB
+by default). C4IX has no `mmap` or `pread`, but a disk's file is read a
+span at a time (vfs.c `vfs_pread`), so a seek is cheap. Each file's
+header is checked when a build is first used. The CRCs are not: run
+`ce-check` before a store is copied anywhere.
 
 The importers keep the same split. They make tables first
 (`tools/ce/ce-tables.mjs`; in C4IX `ceimport.c`), and then a writer
@@ -223,3 +310,4 @@ stores them (`ce-write-ces1.mjs`; `ces1_write.c`).
 | test | tier | what |
 |---|---|---|
 | test-ce-import | full | 64-bit disk's programs imported twice, byte-identical; ce-check's rules and every image against c4r.js; games, private games and rewrites refused |
+| test-ce-db | full | `ce_ops.h` against the machine's opcodes. The store on an ext2 disk in 64-bit C4IX (c4pc-host64w), with cedb serving it. Every answer is compared with `tools/ce/ce-oracle.mjs`'s, which works it out from the store in JavaScript with c4r.js: every image's files and functions in every order; 2,000 functions decoded (`CE_ALL=1`: all) and the largest; source, lines, offsets, references, names and counts; the requests that must fail. Then booted again: `cedb on`, the quick comparison, `cedb off` |

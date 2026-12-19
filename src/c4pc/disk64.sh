@@ -88,6 +88,11 @@ for u in $C4IX_ARC_USER; do
     if [ $u = splash ]; then $LINK $T/u_$u.c4o $T/libarc.c4l $T/libc4ix.c4l -o "$OUT/c4ix-$u.c4r" > /dev/null
     else $LINK $T/u_$u.c4o -l $T/lib/libarc.c4s -l $T/lib/libc4ix.c4s -o "$OUT/c4ix-$u.c4r" > /dev/null; fi
 done
+# cedb, the code engine's database server (docs/codeengine.md): src/c4ix/ce's
+# three modules, linked together (src/c4ix/user/BUILD.B4K)
+say "cedb"
+par "-c -D C4IX_SHARED -I src/c4ix/include" ce_ src/c4ix/ce ce_ces1 c4rx cedb
+$LINK $T/ce_ce_ces1.c4o $T/ce_c4rx.c4o $T/ce_cedb.c4o -l $T/lib/libc4ix.c4s -o "$OUT/c4ix-cedb.c4r" > /dev/null
 # libc's tests of who may do what: files, root's calls, descriptors
 # and what a program hands the kernel (test-c4ix-perm, -priv, -fd and
 # -bound run them at both sizes), and of libc itself (test-c4ix-libc64)
@@ -158,7 +163,7 @@ cp c4ke.c4r "$OUT/c4ke.c4r"
 
 # ---- the manifest: the 32-bit disk's, less what this disk has not ----
 say "the manifest (c4ix.vfs.txt)"
-sed -e 's/^BIN_ALL = .*/BIN_ALL = '"$(echo $C4IX_USER $C4IX_ARC_USER desktop c4m busybox busybox-mmu dropbearmulti sftp-server fetch | tr -s ' ')"'/' \
+sed -e 's/^BIN_ALL = .*/BIN_ALL = '"$(echo $C4IX_USER $C4IX_ARC_USER cedb desktop c4m busybox busybox-mmu dropbearmulti sftp-server fetch | tr -s ' ')"'/' \
     -e 's/^TOOLS = .*/TOOLS = c4cc c4rlink c4rdump cpp c4sc/' \
     src/c4bb/fs/c4ix.vfs.txt > $T/c4ix.vfs.in
 C4IX_WORD=64 python3 -I src/c4bb/tests/vfs-games.py $T/c4ix.vfs.in "$OUT/c4ix.vfs.txt" \

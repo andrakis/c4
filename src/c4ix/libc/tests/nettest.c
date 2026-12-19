@@ -2,7 +2,8 @@
 // and addresses as text; TCP over loopback with a child that echoes;
 // connect's and bind's errors; a connect that does not wait, with poll and
 // SO_ERROR; select and SO_RCVTIMEO; UDP, connected and not; ICMP echo,
-// SOCK_DGRAM and SOCK_RAW; fcntl and FD_CLOEXEC across an exec; and the
+// SOCK_DGRAM and SOCK_RAW; accept with no fd free (EMFILE, the connection
+// kept); fcntl and FD_CLOEXEC across an exec; and the
 // names: getaddrinfo, getnameinfo, the services. Its output is compared
 // with nettest.txt (libjs/tests/test-libjs.sh, test-c4ix-smp.sh), and
 // every line says what it checks; nothing it prints depends on the ports
@@ -62,6 +63,7 @@ static char *ename(int e) {
     if (e == ECONNREFUSED) return "ECONNREFUSED";
     if (e == EALREADY) return "EALREADY";
     if (e == EINPROGRESS) return "EINPROGRESS";
+    if (e == EMFILE) return "EMFILE";
     return "another";
 }
 
@@ -406,6 +408,50 @@ static void nonblocking() {
     printf("poll of a closed fd: POLLNVAL %d\n", (p[0].revents & POLLNVAL) != 0);
 }
 
+// accept with no fd free: EMFILE, POSIX's, and the connection left on the
+// listener's queue -- not taken and closed, which reset its client (httpd
+// out of fds under hload). What the client sent is there for the accept
+// once an fd is closed, and the answer reaches it
+static void nofds() {
+    struct sockaddr_in a;
+    struct pollfd p;
+    int l, c, s, port, k, n, fill[64];
+    char buf[16];
+    l = socket(AF_INET, SOCK_STREAM, 0);
+    lo(&a, 0);
+    bind(l, (struct sockaddr *)&a, sizeof(struct sockaddr_in));
+    port = port_of(l);
+    listen(l, 4);
+    c = socket(AF_INET, SOCK_STREAM, 0);
+    lo(&a, port);
+    said("no fds: connect", connect(c, (struct sockaddr *)&a, sizeof(struct sockaddr_in)));
+    said("... and send", send(c, "ping", 4, 0));
+    n = 0;
+    while (n < 64 && (fill[n] = dup(l)) >= 0) ++n;
+    printf("... every fd taken: %d\n", n > 0 && n < 64);
+    said("... accept", accept(l, 0, 0));
+    fcntl(l, F_SETFL, O_NONBLOCK);
+    said("... again, not waiting", accept(l, 0, 0));
+    fcntl(l, F_SETFL, 0);
+    p.fd = l; p.events = POLLIN; p.revents = 0;
+    printf("... the listener still has it: poll %d\n", poll(&p, 1, 0));
+    --n;
+    close(fill[n]);
+    // (gone from the queue, an accept would wait for ever)
+    p.revents = 0;
+    s = poll(&p, 1, 2000) == 1 ? accept(l, 0, 0) : 0 - 1;
+    printf("... one closed, accept: %d\n", s >= 0);
+    k = recv(s, buf, 15, 0);
+    buf[k > 0 ? k : 0] = 0;
+    printf("... what was sent: %d %s\n", k, buf);
+    said("... the answer", send(s, "pong", 4, 0));
+    k = recv(c, buf, 15, 0);
+    buf[k > 0 ? k : 0] = 0;
+    printf("... the client has it, no reset: %d %s %s\n", k, buf, k < 0 ? ename(errno) : "0");
+    while (n > 0) { --n; close(fill[n]); }
+    close(s); close(c); close(l);
+}
+
 static void udp() {
     struct sockaddr_in a, from;
     struct pollfd pf;
@@ -634,6 +680,7 @@ int main(int argc, char **argv) {
     socket_errors();
     tcp();
     nonblocking();
+    nofds();
     udp();
     icmp();
     fds();

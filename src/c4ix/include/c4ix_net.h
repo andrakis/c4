@@ -73,7 +73,9 @@ static int unetsocks(int *v, int n) { return nsys(SYS_NETCTL, 4, (int)v, n); }
 static int uconnect(int fd, int ip, int port) { return nsys(SYS_CONNECT, fd, ip, port); }
 // connections to its port (ubind first) taken, BACKLOG waiting at most
 static int ulisten(int fd, int backlog) { return nsys(SYS_LISTEN, fd, backlog, 0); }
-// the next connection's fd, waited for; its peer at *IP:*PORT (if not 0)
+// the next connection's fd, waited for; its peer at *IP:*PORT (if not 0).
+// -24 (EMFILE) with no fd free: the connection is left on the queue, for
+// an accept once one is closed
 static int uaccept(int fd, int *ip, int *port) {
     int w[2], r;
     w[0] = 0; w[1] = 0;

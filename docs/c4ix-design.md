@@ -1361,10 +1361,10 @@ log was `/log/kernel`. `pin` and `nice` look where the shell does.
 |---|---|
 | `/bin` | the programs, `c4ix-NAME.c4r` as `NAME`; the toolchain; `sync` |
 | `/lib` | the shared libraries a program links with `-l` |
-| `/usr` | the repository, from the root archive: `/usr/src`, `/usr/include`, `/usr/lib` |
+| `/usr` | the repository: `/usr/include` and `/usr/lib` from the minimal root archive; `/usr/src`, `/usr/docs`, `/usr/libjs` lazy files on the libjs disk, or the `src` package (below, "The minimal root archive") |
 | `/usr/games/NAME` | each game, its data, and its settings and saved games (Doom, ROTT and Wolf3D change to it; Tyrian names it, `tyr-c4ix.c`) |
 | `/usr/games/bin` | each game's programs by name, ilinks into those directories, so `doom` runs from anywhere |
-| `/build` | what `b4ke -C /usr` makes, already made |
+| `/build` | what `b4ke -C /usr` makes, already made: the `build` package, or `--dev` |
 | `/etc` | the desktop's settings, `desktop.cfg`, `ide.cfg` and `notepad.cfg`; `desktop.apps`, the games' lines for Go > Games |
 | `/var/log/kernel` | the console, logged (`console.c`) |
 | `/var/persist` | persist's list of the tree as it booted |
@@ -1375,6 +1375,54 @@ there, in `/home` or in a game's folder (`/home/doom`, `/home/duke3d`,
 `/home/quake`, `/home/rott`, `/home/wolf3d`), where that game looks
 first (`libjs/uploads.js`, 2026-11-11; docs/c4ix-desktop.md part
 sixteen).
+
+### The minimal root archive (2026-12-18)
+
+Asked for (the user, 2026-12-18): "a minimal viable root archive -- just the
+essentials, along with the package manager for installing whatever else the
+user wants". Plan: helios ~/gate/plans/plan-minroot.md.
+
+The root archive was the repository and `/build`: 33 MB unpacked (8.4 MB
+gzipped), when the programs, /etc, the desktop and pkg itself were manifest
+entries already, lazy files read from the disk when first used. On a
+machine with no drive 1 -- `cli.js` without `-w`, c4pc from its CD, a
+hypervisor guest -- persist unpacks it into RAM, holding the gzip and the
+files at once, and a 64 MB machine with no MMU had stopped fitting it: the
+game tests printed "c4ix-root.tgz does not fit in this machine's 61 MB of
+heap" in what they compared.
+
+- **`c4ix-root.tgz` is what `cc` needs**: `/usr/include`, `/usr/lib`'s
+  `libc4ix.c4l` and `libarc.c4l`, `/usr/README.md`, `/usr/LICENSE` and
+  `/usr/src/c4ix/examples` -- 0.50 MB unpacked, 157 KB gzipped, at 32 bits
+  and 64. A 64 MB machine with no MMU and no drive has 2.3 MB of its heap in
+  use after the boot, where it ran out before; 32 MB boots too.
+- **`c4ix-dev.tgz` is the whole tree**, as the root archive was: the
+  minimal archive's files, the sources, docs and libjs under `/usr`, and
+  (32 bits) `/build`. The manifest names it as `DEV_ARCHIVES`; `init --dev`
+  (vfsload `-d`) unpacks it instead of `ARCHIVES`. One archive either way,
+  so that a drive 1 keeps it and reads it from there. The tests that
+  rebuild C4IX inside itself boot with it (test-c4ix-rebuild,
+  test-c4ix-smp, test-libjs's ixbuild, test-lazy-root). c4pc's `disk.tar`
+  and `disk64.tar` leave it out: a PC holds them whole in memory.
+- **`/usr`'s sources are lazy files on the libjs disk**: build-images.sh
+  copies them to the disk's `usr/`, and the manifest's `usr/:
+  hostdir(usr/)` lists them, as the games', the ports' and Busybox's are --
+  nothing is read until it is opened, and the IDE's Code tab, `cat` and
+  `cc` find them with no package. A host's lazy file is stamped 0, older
+  than anything made since the boot, so a `/build` installed later is
+  newer than its sources and b4ke finds it up to date. c4pc's disk.tar
+  leaves them out (17 MB of the PC's memory); there they are `pkg install
+  src`, from the CD.
+- **The rest is packages** (docs/c4ix-packages.md): `build` (/build, 32
+  bits), `libc-tests`, with `src` and `devel` as they were; `base` no
+  longer holds /build (21 MB unpacked before, 4.4 MB after).
+- **The libjs disk carries its own repository**, `/usr/share/pkgs`
+  (`make disk-pkgs`, hostdir(pkgs/)): build, src, devel and libc-tests,
+  so `pkg install build` needs no network on the page or under cli.js.
+  `c4ix-provides.txt` on the boot disk names the packages a boot of it is
+  made of, which pkg counts as installed when something depends on them:
+  `pkg install build` installs build alone, not base and the kernel over
+  the running system.
 
 ### Memory given back when tasks have gone (2026-11-05)
 
@@ -1935,6 +1983,8 @@ What the profiles found that is not cheap, or not low in risk:
       --desktop          the web page's boot: the root archive unpacks first,
                          with a loading screen, then the shell runs
                          "desktop &" and "top", as if they were typed
+      --dev              the whole tree (c4ix-dev.tgz: the sources and
+                         /build), not the minimal root archive
       -e CMD             the shell runs CMD first, as if it were typed
                          (up to four, after --desktop's own if both are given)
 

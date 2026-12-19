@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # c4ixtree.py -- C4IX's tree as a disk gives it at boot (docs/c4ix-packages.md):
 # what vfsload (src/c4ix/user/vfsload.c) makes of the disk's c4ix.vfs.txt,
-# with the root archive (ARCHIVES, c4ix-root.tgz) unpacked over it, as
+# with the root archives (ARCHIVES and DEV_ARCHIVES) unpacked over it, as
 # persist does. For tools/mkpkg.py, which cuts the system's own packages
 # from it, and its test, which holds the games' packages to it.
 #
@@ -103,7 +103,11 @@ def tree(disk, modes=None):
             # (an entry whose file this disk has not -- the 64-bit disk's
             # wide splash -- is nothing C4IX could read there)
             t[path] = ('file', os.path.join(disk, val or name))
-    for a in v.get('ARCHIVES', []):
+    # the minimal root archive (ARCHIVES), and the whole tree init --dev
+    # boots with (DEV_ARCHIVES, plan-minroot): its members are the same
+    # files and the rest, the sources and /build the src, devel and build
+    # packages are cut from
+    for a in v.get('ARCHIVES', []) + v.get('DEV_ARCHIVES', []):
         ap = os.path.join(disk, a)
         if os.path.isfile(ap):
             with tarfile.open(ap) as tf:

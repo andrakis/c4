@@ -1590,6 +1590,7 @@ C4SP_SRCS := src/c4sp/c4sp.c src/c4sp/include/cell.h src/c4sp/include/gc.h \
              src/c4sp/include/cells.h src/c4sp/include/atoms.h \
              src/c4sp/include/read.h src/c4sp/include/stdlib.h \
              src/c4sp/include/eval.h src/c4sp/include/cek.h \
+             src/c4sp/include/sysio.h src/c4sp/include/sysio-posix.h src/c4sp/include/sysio-c4ix.h \
              include/c4_float.h
 # -O2 is safe since gc_collect() spills the callee-saved registers with
 # setjmp and scans the buffer along with the stack (src/c4sp/include/gc.h).
@@ -3709,7 +3710,7 @@ C4PC_ISO64 := c4pcw64.elf .c4pc/disk64.tar $(C4PC_SRC)/pc/grub-disk64.cfg
 # The 64-bit system's disk: C4IX, its libraries, programs, desktop and
 # toolchain compiled by lc64 (disk64.sh, build-images.sh's counterpart)
 C4PC_D64_SRCS := $(wildcard src/c4ix/*.c src/c4ix/*.h src/c4ix/lib/*.c src/c4ix/include/* src/c4ix/user/*.c \
-	src/c4ix/user/desktop/* src/c4ix/ce/* src/c4ix/libc/*.c src/c4ix/libc/musl/* src/c4ix/libc/include/*.h src/winkit/* libjs/guest/*) src/c4bb/fs/c4ix.vfs.txt \
+	src/c4ix/user/desktop/* src/c4ix/ce/* src/c4sp/c4sp.c src/c4sp/include/* src/c4ix/libc/*.c src/c4ix/libc/musl/* src/c4ix/libc/include/*.h src/winkit/* libjs/guest/*) src/c4bb/fs/c4ix.vfs.txt \
 	src/c4bb/fs/c4ix.components.txt src/c4bb/tests/vfs-games.py src/c4pc/pc/versions.txt
 # Dropbear's sources (docs/c4ix-ssh.md): its server is on both disks
 DB_SRCS := third_party/dropbear/FILES third_party/dropbear/localoptions.h third_party/dropbear/config.h $(wildcard third_party/dropbear/src/*.[ch]) \
@@ -4052,6 +4053,13 @@ PHONY += test-ce-import
 test-ce-db: c4pc-host64w .c4pc/disk64.tar
 	bash tools/ce/test-ce-db.sh
 PHONY += test-ce-db
+# M1.3: c4sp's string escapes and its io:, net: and json:, on this host:
+# tools/ce/probe-ce.lisp with the native c4sp against tools/ce/fake-cedb.mjs,
+# to probe-ce.txt; its written form (-p) a fixed point that runs the same.
+# test-ce-db runs the probe with /bin/c4sp in C4IX against cedb
+test-ce-lisp: c4sp
+	bash tools/ce/test-ce-lisp.sh
+PHONY += test-ce-lisp
 # SSH into the hypervisor's machines (docs/c4ix-ssh.md, S4): VM 0 and two
 # guests, one inside (NAT, through vm forward) and one bridged (its own
 # lease), in QEMU with KVM under c4pc.elf and c4pc64.elf; vm ssh NAME

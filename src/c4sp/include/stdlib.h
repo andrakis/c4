@@ -28,6 +28,11 @@ enum {
 	B_FILE_WRITE, B_SYS_WORDSIZE,
 	B_BITAND, B_BITOR, B_BITXOR, B_BITSHL, B_BITSHR,
 	B_CALLCC,
+#if C4SP_SYSIO
+	// io:, net: and json: (sysio.h): the native build and /bin/c4sp
+	B_IO_READLINE, B_IO_READ, B_IO_WRITE, B_IO_GETENV, B_IO_EXIT,
+	B_NET_CONNECT, B_NET_SEND, B_NET_RECVLINE, B_NET_RECV, B_NET_CLOSE, B_JSON_QUOTE,
+#endif
 	B__COUNT
 };
 
@@ -384,6 +389,11 @@ int *c4sp_load (int *form) {
 	return x;
 }
 
+#if C4SP_SYSIO
+void stdlib_bind (int *env, char *name, int type, int id);
+#include "src/c4sp/include/sysio.h"
+#endif
+
 // The builtin dispatcher. args is a cons list of evaluated arguments
 // (unevaluated for macros, but macros never reach here); env is the
 // caller's environment, used by the PROC_ENV builtins.
@@ -607,6 +617,14 @@ int *builtin_call (int id, int *args, int *env) {
 		len = write(n, (char *)a1[CELL_A], a1[CELL_B]);
 		close(n);
 		return bool_cell(len == a1[CELL_B]);
+#elif C4SP_C4IX
+		// /bin/c4sp: C4IX's own files, through libc4ix
+		pr_reset(); cell_write(a0, 0);
+		n = uopen(pr_term(), O_WR | O_CREATE | O_TRUNCATE);
+		if (n < 0) return cell_false;
+		len = write(n, (char *)a1[CELL_A], a1[CELL_B]);
+		uclose(n);
+		return bool_cell(len == a1[CELL_B]);
 #else
 		// The C4 VM has no write syscall, but under C4KE the kernel RAM
 		// filesystem takes the bytes -- and the kernel can execute an
@@ -639,6 +657,9 @@ int *builtin_call (int id, int *args, int *env) {
 		c4sp_error("call/cc requires the CEK machine (not -R)");
 		return 0;
 	}
+#if C4SP_SYSIO
+	if (id >= B_IO_READLINE && id < B__COUNT) return sysio_call(id, args);
+#endif
 
 	c4sp_error("unknown builtin");
 	return 0;
@@ -722,4 +743,7 @@ void stdlib_init (int *env) {
 	stdlib_bind(env, "bit:shl", T_PROC, B_BITSHL);
 	stdlib_bind(env, "bit:shr", T_PROC, B_BITSHR);
 	stdlib_bind(env, "call/cc", T_PROC, B_CALLCC);
+#if C4SP_SYSIO
+	sysio_init(env);
+#endif
 }

@@ -3,13 +3,18 @@
 // A port of alisp's parser (parser.cpp / lib/parser.js): tokens are (, ),
 // "strings", ;; comments and generic runs of non-delimiter characters.
 // 'x reads as (quote x) -- the corrected behaviour from alisp efdf948.
-// String contents are kept raw: alisp performs no escape translation, so
-// "a\nb" is three characters a, backslash-n... i.e. four raw bytes.
+// A string ends where alisp's ends (a backslash shields the next
+// character), and its escapes are C's: \n \t \r \0 \\ \" and \xHH (two
+// hex digits) are the bytes they name, so "a\nb" is three bytes. Any
+// other backslash and the character after it are kept as they are, as
+// alisp kept every escape (docs/codeengine.md, M1.3; until then c4sp
+// translated none).
 //
 // The printer is the inverse and is also how the optimizer will emit its
 // output, so it needs to be exact rather than pretty. Two modes:
 //   display (pr_quote = 0): strings print raw, alisp's toString
-//   write   (pr_quote = 1): strings print quoted, so output re-reads
+//   write   (pr_quote = 1): strings print quoted, " \ and control bytes
+//                           escaped, so output re-reads to the same bytes
 //
 // Character constants appear as numbers where C4's lexer would mangle the
 // escape: only \n survives its single-escape rule (docs/internals.md 1.3).
@@ -98,6 +103,26 @@ void pr_f32 (int bits) {
 
 // -- printer --
 
+// A string's bytes as the reader would read them back: " and \ escaped,
+// newline, tab, return and NUL as \n \t \r \0, any other control byte as
+// \xHH. (Numbers, not character constants: see the top.)
+void pr_quoted (char *s, int len) {
+	int i, c;
+	char *hx;
+	hx = "0123456789abcdef";
+	i = 0;
+	while (i < len) {
+		c = s[i++] & 255;
+		if (c == 34 || c == 92) { pr_ch(92); pr_ch(c); }
+		else if (c == 10) { pr_ch(92); pr_ch('n'); }
+		else if (c == 9) { pr_ch(92); pr_ch('t'); }
+		else if (c == 13) { pr_ch(92); pr_ch('r'); }
+		else if (c == 0) { pr_ch(92); pr_ch('0'); }
+		else if (c < 32 || c == 127) { pr_ch(92); pr_ch('x'); pr_ch(hx[c >> 4]); pr_ch(hx[c & 15]); }
+		else pr_ch(c);
+	}
+}
+
 void cell_write (int *x, int quote) {
 	int t, first;
 	if (!x) { pr_s("nil"); return; }
@@ -106,9 +131,8 @@ void cell_write (int *x, int quote) {
 	if (t == T_INT) { pr_int(x[CELL_A]); return; }
 	if (t == T_FLOAT) { pr_f32(x[CELL_A]); return; }
 	if (t == T_STRING) {
-		if (quote) pr_ch('"');
-		pr_sn((char *)x[CELL_A], x[CELL_B]);
-		if (quote) pr_ch('"');
+		if (quote) { pr_ch('"'); pr_quoted((char *)x[CELL_A], x[CELL_B]); pr_ch('"'); }
+		else pr_sn((char *)x[CELL_A], x[CELL_B]);
 		return;
 	}
 	if (t == T_CONS) {
@@ -259,6 +283,43 @@ int *rd_token_cell (char *s, int len) {
 	return mk_atom(atom_intern(s, len));
 }
 
+int rd_hex (int c) {
+	if (c >= '0' && c <= '9') return c - '0';
+	if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+	if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+	return -1;
+}
+
+// A string's LEN bytes from S, its escapes translated (see the top). One
+// with no backslash is taken as it is.
+int *rd_string (char *s, int len) {
+	char *b;
+	int i, n, c, h, l;
+	i = 0;
+	while (i < len && s[i] != 92) ++i;
+	if (i == len) return mk_string_len(s, len);
+	if (!(b = malloc(len + 1))) { c4sp_error("out of memory reading a string"); return 0; }
+	i = 0;
+	n = 0;
+	while (i < len) {
+		c = s[i++];
+		if (c != 92 || i == len) { b[n++] = c; continue; }
+		c = s[i++];
+		if (c == 'n') b[n++] = 10;
+		else if (c == 't') b[n++] = 9;
+		else if (c == 'r') b[n++] = 13;
+		else if (c == '0') b[n++] = 0;
+		else if (c == 92 || c == 34) b[n++] = c;
+		else if (c == 'x' && i + 1 < len && (h = rd_hex(s[i])) >= 0 && (l = rd_hex(s[i + 1])) >= 0) {
+			b[n++] = h * 16 + l;
+			i = i + 2;
+		}
+		else { b[n++] = 92; b[n++] = c; }   // not one of C's: both kept
+	}
+	b[n] = 0;
+	return mk_string_own(b, n);
+}
+
 int *rd_expr () {
 	int c, start;
 	int *head, *tail, *e, escape;
@@ -290,7 +351,7 @@ int *rd_expr () {
 	}
 	if (c == '"') {
 		// alisp's escape scan: a backslash shields the next character from
-		// ending the string, and the contents are kept raw.
+		// ending the string; then its escapes are translated.
 		start = rd_pos + 1;
 		escape = 0;
 		while (1) {
@@ -300,7 +361,7 @@ int *rd_expr () {
 			if (rd_src[rd_pos] == 92) escape = 2;
 			if (!escape && rd_src[rd_pos] == '"') {
 				++rd_pos;
-				return mk_string_len(rd_src + start, rd_pos - 1 - start);
+				return rd_string(rd_src + start, rd_pos - 1 - start);
 			}
 		}
 	}
@@ -320,7 +381,11 @@ int *rd_read (char *src, int len) {
 
 // -- file loading --
 
+#if C4SP_C4IX
+enum { C4SP_OPEN_MODE = 0 };      // C4IX's own open: read only
+#else
 enum { C4SP_OPEN_MODE = 0x8000 }; // matches load-c4r.c's FILE_OPEN_MODE
+#endif
 
 // Read a whole file into a malloc'd buffer; length in *out_len.
 char *rd_file (char *path, int *out_len) {

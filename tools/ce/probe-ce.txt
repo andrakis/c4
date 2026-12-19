@@ -1,0 +1,27 @@
+newline 3 "a\nb"
+tab 3 "a\tb"
+return 3 "a\rb"
+nul 3 "a\u0000b"
+backslash 3 "a\\b"
+quote 3 "a\"b"
+hex 4 "Az\u0000\u001b"
+not an escape 4 "a\\qb"
+c4lc's message 31 "#include needs \"file\" or <file>"
+a byte past 127: 254
+json of a number: "42"
+line: "line one"
+three bytes: "abc"
+the rest: "the rest"
+at the end: nil nil
+C4SP_PROBE: yes
+no such variable: nil
+connected: true
+sent: true
+head: 200 37
+body: {"cedb":1,"backend":"ces1","build":1}
+sent again: true
+head again: 400 32
+closed: true
+io:write 12 bytes
+done
+nil

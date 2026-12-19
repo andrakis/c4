@@ -11,6 +11,10 @@ are in `codeengine-investigation.md` beside it.
   with `make test-ce-import`.
 - **M1.2** is built: **cedb** in C4IX (`/bin/cedb`, `src/c4ix/ce/`), which
   answers requests about a store in JSON, with `make test-ce-db`.
+- **M1.3** is built: **c4sp in C4IX** (`/bin/c4sp` on the 64-bit disk),
+  string escapes in c4sp's reader, and the builtins ceapi needs: `io:`,
+  `net:` and `json:` (docs/c4sp-design.md 5 and 7), with
+  `make test-ce-lisp`.
 
 ceapi, httpd's dispatch and the page come next.
 
@@ -310,4 +314,5 @@ stores them (`ce-write-ces1.mjs`; `ces1_write.c`).
 | test | tier | what |
 |---|---|---|
 | test-ce-import | full | 64-bit disk's programs imported twice, byte-identical; ce-check's rules and every image against c4r.js; games, private games and rewrites refused |
-| test-ce-db | full | `ce_ops.h` against the machine's opcodes. The store on an ext2 disk in 64-bit C4IX (c4pc-host64w), with cedb serving it. Every answer is compared with `tools/ce/ce-oracle.mjs`'s, which works it out from the store in JavaScript with c4r.js: every image's files and functions in every order; 2,000 functions decoded (`CE_ALL=1`: all) and the largest; source, lines, offsets, references, names and counts; the requests that must fail. Then booted again: `cedb on`, the quick comparison, `cedb off` |
+| test-ce-db | full | `ce_ops.h` against the machine's opcodes. The store on an ext2 disk in 64-bit C4IX (c4pc-host64w), with cedb serving it. Every answer is compared with `tools/ce/ce-oracle.mjs`'s, which works it out from the store in JavaScript with c4r.js: every image's files and functions in every order; 2,000 functions decoded (`CE_ALL=1`: all) and the largest; source, lines, offsets, references, names and counts; the requests that must fail. Then booted again: `cedb on`, the quick comparison, `cedb off`. In the first boot, `/bin/c4sp` also runs test-ce-lisp's probe against cedb, to the same `probe-ce.txt` |
+| test-ce-lisp | quick | `tools/ce/probe-ce.lisp` with the native c4sp, talking CE1 to `tools/ce/fake-cedb.mjs`, prints `probe-ce.txt` exactly: every escape, `io:`, `net:` and `json:`. Its written form (`c4sp -p`) is a fixed point and runs the same |

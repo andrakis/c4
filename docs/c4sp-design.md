@@ -275,9 +275,23 @@ comments and generic tokens; `read_from` builds nested lists. Additions:
 * Numbers: integer if it parses as one, otherwise binary32 via
   `f32_from_string`.
 * Anything else interns as an atom.
+* **Strings' escapes are C's** (since the code engine's M1.3,
+  docs/codeengine.md):
+  - `\n \t \r \0 \\ \"` and `\xHH` (two hex digits) are the bytes they
+    name.
+  - Any other backslash is kept with the character after it, as alisp
+    kept every escape.
+  - A string still ends where alisp's ends: a backslash shields the next
+    character.
+  - Until then the contents were kept raw. The one string in the build's
+    Lisp this changed is c4lc's `#include needs \"file\" or <file>`
+    message, which now prints its quotes.
 
 The printer is the inverse, and is also how the optimizer will emit its output,
-so it needs to be exact rather than pretty.
+so it needs to be exact rather than pretty. In write mode (`c4sp -p`) a
+string's `"`, `\` and control bytes are escaped (`\n \t \r \0`, else
+`\xHH`), so what it writes reads back to the same bytes. Display mode
+(`print`) gives the bytes as they are.
 
 ## 6. Evaluator
 
@@ -420,6 +434,27 @@ env:define env:defined env:new env:capture env:recapture`, `cell:lambda
 cell:macro cell:lambda_args cell:lambda_body cell:lambda_env`, `file:read
 file:exists file:path`, `string:split string:join string:substr length`,
 `debug:parse`, and `gc` / `gc:stats`.
+
+**For Lisp that serves** (`src/c4sp/include/sysio.h`, docs/codeengine.md
+M1.3): only the native build and C4IX's `/bin/c4sp` have these, not the
+DOS image `c4sp.c4r`.
+
+| builtin | what it does |
+|---|---|
+| `io:read-line`, `io:read N` | standard input, by line or by count |
+| `io:write X...` | standard output |
+| `io:getenv`, `io:exit` | the environment, and the exit status |
+| `net:connect HOST PORT` | a TCP connection's descriptor, or false |
+| `net:send`, `net:recv-line`, `net:recv N`, `net:close` | that connection |
+| `json:quote` | a string as JSON writes it |
+
+They are written once over a platform's six calls:
+- `sysio-posix.h`, the host's;
+- `sysio-c4ix.h`, libc4ix's.
+
+`/bin/c4sp` is c4sp.c built `-D C4SP_C4IX` against libc4ix, on the
+64-bit disk. Its files are C4IX's own. The 32-bit disk's `/bin/c4sp` is
+still `c4sp.c4r`, the C4KE image.
 
 ## 8. Layout and build
 

@@ -15,7 +15,9 @@
 # every answer with tools/ce/ce-oracle.mjs's.
 #
 # First boot: cedb off and not running; cedb -1 answering at the console;
-# cedb -d serving; the whole comparison. Booted again, the same disk:
+# cedb -d serving; /bin/c4sp running test-ce-lisp's probe (tools/ce/
+# probe-ce.lisp) against it, to probe-ce.txt byte for byte; the whole
+# comparison. Booted again, the same disk:
 # cedb on (its line in /etc/rc), the quick comparison, cedb off and
 # nothing on the port.
 #
@@ -137,10 +139,13 @@ def store_disk():
     size = 0
     for d, _, fs in os.walk(STORE):
         for f in fs: size += os.path.getsize(os.path.join(d, f))
-    if DEV: shutil.copy(DEV, os.path.join(STORE, 'cedb.c4r'))
+    # beside the store: c4sp's probe and its input (test-ce-lisp's), and
+    # the cedb being worked on
+    extra = [os.path.join(HERE, 'probe-ce.lisp'), os.path.join(HERE, 'probe-ce.in')] + ([DEV] if DEV else [])
+    for f in extra: shutil.copy(f, os.path.join(STORE, 'cedb.c4r' if f == DEV else os.path.basename(f)))
     mb = size * 13 // 10 // 1048576 + 32
     subprocess.run(['mke2fs', '-q', '-F', '-t', 'ext2', '-b', '4096', '-d', STORE, disk, f'{mb}M'], check=True)
-    if DEV: os.remove(os.path.join(STORE, 'cedb.c4r'))
+    for f in extra: os.remove(os.path.join(STORE, 'cedb.c4r' if f == DEV else os.path.basename(f)))
     print(f'  ---   64: the store on an ext2 disk of {mb} MB ({size / 1048576:.0f} MB in it)', flush=True)
     return disk
 
@@ -176,6 +181,12 @@ def main():
         time.sleep(3)
         out = m.cmd('netstat')
         check(out is not None and re.search(r':7070\s.*LISTEN', out), 'netstat: listening on 7070', f'netstat: {out!r}')
+        # c4sp in C4IX (M1.3): test-ce-lisp's probe, to cedb on this machine
+        if not DEV or os.environ.get('CE_C4SP'):
+            want = open(os.path.join(HERE, 'probe-ce.txt'), encoding='latin-1').read()
+            out = m.cmd('C4SP_PROBE=yes c4sp /var/ce/db/probe-ce.lisp 7070 < /var/ce/db/probe-ce.in', 120)
+            check(out == want, f'/bin/c4sp: the probe to cedb, probe-ce.txt ({len(want.splitlines())} lines: escapes, io:, net:, json:)',
+                  f'/bin/c4sp: the probe printed {out!r}')
         compare()
         if not DEV:
             out = m.cmd('cedb off')

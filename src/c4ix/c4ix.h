@@ -1598,6 +1598,18 @@ enum { MMU_FK_READ = 1, MMU_FK_WRITE = 2, MMU_FK_FETCH = 4, MMU_FK_PRESENT = 8, 
 enum { C4IX_SIGSEGV = 11 };
 extern int mmu_on;
 extern int mmu_uoff;                   // the user window's base, or 0: user addresses are physical
+// The debugger's (loader.c): c4ix_dbg's words, filled by c4ix_dbg_init at
+// boot, and the functions a debugger stops at when a task's image is in
+// place and when a task dies (libjs/dbg-client.mjs)
+enum { DBG_MAGIC, DBG_VERSION, DBG_WORD, DBG_CPU_SELF, DBG_CPU_CUR, DBG_CPU_INTRAP, DBG_CPU_ID,
+       DBG_TASK_HEAD, DBG_T_NEXT, DBG_T_ID, DBG_T_STATE, DBG_T_NAME, DBG_T_EXE, DBG_T_MMDIR,
+       DBG_T_IMG_CODE, DBG_T_IMG_LIBS, DBG_T_IMG_NLIBS, DBG_T_PARENT, DBG_SHLIBS, DBG_SH_PATH,
+       DBG_SH_MOD, DBG_SH_NEXT, DBG_MOD_CODE, DBG_MOD_CODELEN, DBG_UOFF, DBG_T_VFPARENT,
+       DBG_LOADED, DBG_GONE, DBG_WORDS };                // the task the hook last had
+extern int c4ix_dbg[];
+void c4ix_dbg_init();
+void c4ix_dbg_loaded(struct task *t);
+void c4ix_dbg_gone(struct task *t);
 int  mmu_uva(int p);                   // a user region's memory as user mode sees it (else P)
 int  mmu_phys(int p);                  // ... and as it is in memory
 void mmu_init();                       // at boot: tables, and on

@@ -38,6 +38,11 @@
 //                in place: C4IX's own filesystem's (docs/c4ix-ext2.md)
 //   --no-accel   no accelerators (accel.js): a game draws with its own
 //                loops, as on any other machine
+//   --debug PORT the debugger (dbg.js) listens on 127.0.0.1:PORT, 0 for
+//                any free port; it says which on stderr. tools/c4dbg.mjs
+//                attaches (~/gate/plans/plan-debugger.md)
+//   --debug-wait ... and the machine waits, before its first instruction,
+//                for the debugger to say go
 //   --no-osaccel ... nor C4IX's own (src/c4ix/accel.mjs): its gunzip, tar and
 //                boot unpack the root archive in its own C
 //   --net udp:LPORT:[HOST:]PPORT
@@ -130,6 +135,8 @@ function parseArgs(argv) {
     else if (f === '--hv-cap') o.hvCap = parseInt(argv[++i], 10);
     else if (f === '--hv-relay') o.hvRelay = argv[++i];
     else if (f === '--no-mmu') o.mmu = false;
+    else if (f === '--debug') o.debug = parseInt(argv[++i], 10);
+    else if (f === '--debug-wait') o.debugWait = true;
     else if (f === '--') { i++; break; }
     else { console.error(`libjs: unknown option ${f}`); usage(); }
     i++;
@@ -244,6 +251,40 @@ async function hvControl(o) {
   hvc.opts.onGuestLine = (id, name, line) => process.stderr.write(`vm${id} ${name}: ${line}\n`);
   setInterval(() => hvc.pump(), 250).unref();
   return hvc;
+}
+
+// --debug: the debugger's server on a TCP port, one client at a time.
+// The host loop (main) asks it whether the machine may run.
+async function debugServer(machine, o, booted) {
+  const { Debug } = await import('./dbg.js');
+  const { DbgServer } = await import('./dbg-server.js');
+  const net = await import('node:net');
+  const dbg = new Debug().attach(machine);
+  let sock = null;
+  const srv = new DbgServer(dbg, s => { if (sock) sock.write(Buffer.from(s, 'latin1')); },
+    { wait: !!o.debugWait, image: { path: o.progPath, code: booted.img.codeBase, data: booted.img.dataBase } });
+  const listener = net.createServer(c => {
+    if (sock) { c.end(); return; }
+    sock = c;
+    c.setNoDelay(true);
+    srv.framer.acks = true;
+    c.on('data', d => srv.feed(d.toString('latin1')));
+    c.on('error', () => {});
+    c.on('close', () => {
+      sock = null;
+      // the client gone: its breakpoints go, and the machine runs on
+      for (const b of dbg.breakpoints()) dbg.removeBreak(b.id);
+      if (!srv.running && !srv.ended) srv.resumeAll();
+    });
+  });
+  await new Promise(res => listener.listen(o.debug, '127.0.0.1', res));
+  console.error(`libjs: debugger on 127.0.0.1:${listener.address().port}`);
+  srv.end = status => {
+    srv.exited(status);
+    listener.close();
+    return sock ? new Promise(res => sock.end(res)) : Promise.resolve();
+  };
+  return srv;
 }
 
 async function main(argv) {
@@ -396,7 +437,8 @@ async function main(argv) {
     if (piped && process.stdin.isPaused() && dev.rxFifo.length < 1 << 22) process.stdin.resume();
   };
 
-  boot(machine, image, o.progArgs, { mbox: o.mbox });
+  const booted = boot(machine, image, o.progArgs, { mbox: o.mbox });
+  const dsrv = o.debug !== undefined ? await debugServer(machine, o, booted) : null;
 
   const t0 = Date.now();
   const limit = o.maxCycles;
@@ -415,6 +457,15 @@ async function main(argv) {
       status = 9;
       break;
     }
+    // the debugger's: stopped, the machine waits for it to say go, and
+    // the time it waits is parked time, which the pacing does not catch up
+    if (dsrv && !dsrv.running) {
+      const t = Date.now();
+      await dsrv.whenRunning();
+      parkedMs += Date.now() - t;
+      if (dev.halted) { status = dev.status; break; }
+      continue;
+    }
     // Interactive and paced: slices of 16 simulated milliseconds, so the
     // pacing below never lets the machine get far ahead of the clock.
     // (--net: 4, as the page's worker runs, for a frame's sake: the socket's
@@ -424,9 +475,11 @@ async function main(argv) {
     // is, not back to the real clock's (the machine waited for that)
     if (paced && !wasPaced) parkedMs = Date.now() - t0 - dev.simMs();
     wasPaced = paced;
-    const slice = paced ? dev.cyclesPerMs * (net ? 4 : 16) : 50e6;
+    const slice = paced ? dev.cyclesPerMs * (net ? 4 : 16) : dsrv ? 2e6 : 50e6;
     const r = machine.run(Math.min(left, slice));
     flush();
+    if (dsrv && r === STOP.DEBUG) { dsrv.stopped('bp'); continue; }
+    if (dsrv && dsrv.pauseReq && r !== STOP.HALT && !dev.halted) { dsrv.stopped('pause'); continue; }
     if (par && !dev.halted) {
       par.service();
       // CPU 0 naps while the others work: for real, until an IPI. The
@@ -437,7 +490,8 @@ async function main(argv) {
       if (r === STOP.SLEEP && (par.othersRunning() || par.ipiFor0())) {
         const nap = dev.napMs;
         let slept = 0;
-        while (slept < nap && !par.ipiFor0() && !dev.halted) {
+        // (a CPU that stopped for the debugger ends it: CPU 0 stops too)
+        while (slept < nap && !par.ipiFor0() && !dev.halted && !par.dbgStopping()) {
           slept += par.sleepSync(nap - slept);
           flush();
           await new Promise(res => setImmediate(res));   // stdin, timers
@@ -459,7 +513,7 @@ async function main(argv) {
       stuck = 0;
     }
     if (snd) { const e = snd.drain(); if (e) for (const x of e) played.push(x); }
-    if (r === STOP.HALT) { status = dev.status; break; }
+    if (r === STOP.HALT) { status = dev.status; if (dsrv) await dsrv.end(status); break; }
     pipedIn();
     if (r === STOP.INPUT) {
       if (!o.interactive && !piped) {

@@ -383,7 +383,7 @@ static FILE *texts;
 static void text_hook(int x, int y, const char *s, int n) { fprintf(texts, "%d %d %.*s\n", x, y, n, s); }
 
 static void usage(void) {
-  fprintf(stderr, "usage: c4pc-host [-m MB] [-c cycles] [-s] [-d dir] [-w dir] [-i] [-hz MHz] [--no-fpu] [--mmu] [--cpus N [-q N] [--parallel]] [--cdrom FILE.iso] [--disk FILE.img] [--tar FILE.tar] [--no-accel] [--no-osaccel] [--wav FILE] [--gui WxH [--events FILE] [--shot FILE.png] [--texts FILE]] [--c4m] [--net udp:LPORT:[HOST:]PPORT [--net-id N]] [--net lan:IFACE[=A.B.C.D/N[,GW[,DNS]]] [--net-id N] [--net-name NAME]] [--vt FILE | --vt-live FILE] program.c4r [args...]\n");
+  fprintf(stderr, "usage: c4pc-host [-m MB] [-c cycles] [-s] [-d dir] [-w dir] [-i] [-hz MHz] [--no-fpu] [--mmu] [--cpus N [-q N] [--parallel]] [--cdrom FILE.iso] [--disk FILE.img] [--tar FILE.tar] [--no-accel] [--no-osaccel] [--debug PORT [--debug-wait]] [--wav FILE] [--gui WxH [--events FILE] [--shot FILE.png] [--texts FILE]] [--c4m] [--net udp:LPORT:[HOST:]PPORT [--net-id N]] [--net lan:IFACE[=A.B.C.D/N[,GW[,DNS]]] [--net-id N] [--net-name NAME]] [--vt FILE | --vt-live FILE] program.c4r [args...]\n");
   exit(1);
 }
 
@@ -610,6 +610,47 @@ static void net_drain(void) {
 static volatile sig_atomic_t host_terms;
 static void on_term(int s) { (void)s; host_terms++; }
 
+/* --debug PORT: the debugger's server (dbg.c) on 127.0.0.1:PORT, one
+ * client at a time (tools/c4dbg.mjs); 0 any free port, said on stderr */
+static dbgst *dsrv;
+static int dbg_lfd = -1, dbg_cfd = -1;
+static void dbg_send(void *ctx, const char *s, u32 n) {
+  (void)ctx;
+  while (dbg_cfd >= 0 && n) {
+    ssize_t k = send(dbg_cfd, s, n, MSG_NOSIGNAL);
+    if (k < 0) { if (errno == EINTR || errno == EAGAIN) { struct pollfd pf = { dbg_cfd, POLLOUT, 0 }; poll(&pf, 1, 100); continue; } break; }
+    s += k; n -= (u32)k;
+  }
+}
+static int dbg_listen(int port) {
+  int fd = socket(AF_INET, SOCK_STREAM, 0), one = 1;
+  if (fd < 0) return -1;
+  setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+  struct sockaddr_in a = { 0 };
+  a.sin_family = AF_INET; a.sin_port = htons((uint16_t)port); a.sin_addr.s_addr = htonl(0x7f000001);
+  if (bind(fd, (struct sockaddr *)&a, sizeof a) || listen(fd, 1)) { close(fd); return -1; }
+  socklen_t al = sizeof a;
+  getsockname(fd, (struct sockaddr *)&a, &al);
+  fprintf(stderr, "c4pc: debugger on 127.0.0.1:%d\n", ntohs(a.sin_port));
+  return fd;
+}
+/* what the client sent, and a client coming or going: waiting up to ms */
+static void dbg_poll(int ms) {
+  struct pollfd pf[2] = { { dbg_lfd, POLLIN, 0 }, { dbg_cfd, POLLIN, 0 } };
+  if (poll(pf, dbg_cfd >= 0 ? 2 : 1, ms) <= 0) return;
+  if (pf[0].revents & POLLIN) {
+    int c = accept(dbg_lfd, 0, 0);
+    if (c >= 0 && dbg_cfd >= 0) close(c);
+    else if (c >= 0) { int one = 1; setsockopt(c, IPPROTO_TCP, 1 /* TCP_NODELAY */, &one, sizeof one); dbg_cfd = c; dbg_client_new(dsrv); }
+  }
+  if (dbg_cfd >= 0 && (pf[1].revents & (POLLIN | POLLHUP | POLLERR))) {
+    u8 b[4096];
+    ssize_t n = recv(dbg_cfd, b, sizeof b, 0);
+    if (n > 0) dbg_feed(dsrv, b, (u32)n);
+    else if (n == 0 || (errno != EINTR && errno != EAGAIN)) { close(dbg_cfd); dbg_cfd = -1; dbg_client_gone(dsrv); }
+  }
+}
+
 /* stdin that is no terminal, without -i: into the keyboard as it comes,
  * byte for byte (no echo; a Ctrl-C or Ctrl-D byte like any other), its
  * end the keyboard's end of input. What is there at the start goes in
@@ -661,7 +702,7 @@ static void keys_in(machine *m) {
 }
 
 int main(int argc, char **argv) {
-  u32 mb = 32; double maxc = -1, mhz = 20; int cpus = 0, quantum = 0, parallel = 0, stats = 0, inter = 0, nofpu = 0, mmu_on = 0, noaccel = 0, noosaccel = 0, gw = 0, gh = 0, c4m_info = 0;
+  u32 mb = 32; double maxc = -1, mhz = 20; int cpus = 0, quantum = 0, parallel = 0, stats = 0, inter = 0, nofpu = 0, mmu_on = 0, noaccel = 0, noosaccel = 0, gw = 0, gh = 0, c4m_info = 0, dbg_port = -1, dbg_wait = 0;
   const char *shot = 0, *wav = 0;
   int modes = 0;
   const char *net = 0, *net_name = "c4ix"; int net_id = 1;
@@ -688,6 +729,8 @@ int main(int argc, char **argv) {
     else if (!strcmp(f, "--no-accel")) noaccel = 1;      /* cli.js's: no accelerators at all */
     else if (!strcmp(f, "--no-osaccel")) noosaccel = 1;  /* ... nor C4IX's own (accel.c) */
     else if (!strcmp(f, "--mmu")) mmu_on = 1;            /* cli.js's: fit an MMU (mmu.c) */
+    else if (!strcmp(f, "--debug") && i + 1 < argc) dbg_port = atoi(argv[++i]);   /* cli.js's: the debugger (dbg.c) */
+    else if (!strcmp(f, "--debug-wait")) dbg_wait = 1;   /* ... and wait for it to say go */
     else if (!strcmp(f, "--cpus") && i + 1 < argc) cpus = atoi(argv[++i]);   /* cli.js's: N processors (smp.c) */
     else if (!strcmp(f, "-q") && i + 1 < argc) quantum = atoi(argv[++i]);    /* ... each -q instructions in turn */
     else if (!strcmp(f, "--parallel")) parallel = 1;                         /* ... each on a thread (par.c) */
@@ -809,6 +852,10 @@ int main(int argc, char **argv) {
     t.c_lflag &= ~(ICANON | ECHO | ISIG | IEXTEN); tcsetattr(0, TCSANOW, &t);
   }
   if (machine_boot(m, img, len, argc - i, argv + i)) { flush_out(); return 1; }
+  if (dbg_port >= 0) {
+    if ((dbg_lfd = dbg_listen(dbg_port)) < 0) { fprintf(stderr, "c4pc-host: --debug %d: cannot listen there\n", dbg_port); return 1; }
+    dsrv = dbg_attach(m, dbg_send, 0, dbg_wait, argv[i]);
+  }
   /* on threads: one for each CPU but 0, each waiting for a CPUS */
   if (cpus > 1 && parallel) par_start(m->smp);
 
@@ -828,9 +875,23 @@ int main(int argc, char **argv) {
     /* the machine's time: with several CPUs, the round robin's, not CPU 0's */
     i64 left = limit - machine_clock(m);
     if (left <= 0) { flush_out(); fprintf(stderr, "libjs: stopped at cycle budget (%lld cycles)\n", (long long)machine_clock(m)); status = 9; break; }
-    i64 slice = m->gui || net ? 1000000 : 50000000;
+    i64 slice = m->gui || net ? 1000000 : dsrv ? 2000000 : 50000000;
+    /* the debugger's: stopped, the machine waits for it to say go */
+    if (dsrv) {
+      dbg_poll(0);
+      if (!dbg_running(dsrv)) {
+        while (!dbg_running(dsrv) && !m->halted) dbg_poll(100);
+        if (m->halted) { status = m->status; break; }
+        continue;
+      }
+    }
     int r = machine_run(m, left < slice ? left : slice);
     flush_out();
+    if (dsrv) {
+      dbg_poll(0);
+      if (r == STOP_DEBUG) { dbg_stopped(dsrv, 0); continue; }
+      if (dbg_pause_req(dsrv) && r != STOP_HALT && !m->halted) { dbg_stopped(dsrv, 1); continue; }
+    }
     if (hvt) vt_dump_live();
     net_drain();
     /* -i: a machine that polls its keyboard (C4IX reads /dev/stdin without
@@ -867,7 +928,11 @@ int main(int argc, char **argv) {
       if (run_events(m)) { status = 0; break; }
       if (r == STOP_INPUT && !inter) { struct timespec ts = {0, 1000000}; nanosleep(&ts, 0); continue; }
     }
-    if (r == STOP_HALT) { status = m->status; break; }
+    if (r == STOP_HALT) {
+      status = m->status;
+      if (dsrv) { dbg_exited(dsrv, status); if (dbg_cfd >= 0) { shutdown(dbg_cfd, SHUT_WR); close(dbg_cfd); dbg_cfd = -1; } }
+      break;
+    }
     /* --net: a nap on the real clock, until its time, or a frame comes; none
      * with a frame already waiting for the card (hv.c's guests' rule) */
     if (net && r == STOP_SLEEP) {

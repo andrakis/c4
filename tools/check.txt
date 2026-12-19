@@ -169,6 +169,7 @@ test-dropbear        full   needs=ssh with=dropbear
 test-ssh             full   needs=ssh,net,openssl with=ports,dropbear
 test-sshd            full   needs=ssh,net with=ports,dropbear
 test-c4exporter      full   needs=net,python with=ports
+test-ce-import       full   the code engine's host importer (docs/codeengine.md)
 test-pi              hand   the cross compiler for the Pi (docs/c4ix-pi.md)
 
 # ---- c4pc and its hypervisor in QEMU ----

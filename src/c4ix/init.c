@@ -274,6 +274,8 @@ static void init_usage() {
           "                       then the shell runs \"desktop &\" and\n"
           "                       \"top\", as if they were typed\n"
           "  c4ix.c4r --desktop --no-top   ... and no top (c4pc's serial)\n"
+          "  c4ix.c4r --dev       the whole tree (c4ix-dev.tgz: the sources\n"
+          "                       and /build), not the minimal root archive\n"
           "  c4ix.c4r -e CMD      the shell runs CMD first, as if it were\n"
           "                       typed (up to four, after --desktop's own\n"
           "                       if both are given)\n");
@@ -340,15 +342,16 @@ int init_main(int argc, int argv) {
     struct vnode *rcv;
     char **av;
     char *shargv[16];
-    char *vav[3];
+    char *vav[4];
     char *cmds[4];
     char *home, *root;
-    int i, desktop, notop, shargc, ncmd, k, vrc, hd, ntpms;
+    int i, desktop, notop, devtree, nv, shargc, ncmd, k, vrc, hd, ntpms;
 
     av = (char **)argv;
     i = 1;
     desktop = 0;
     notop = 0;
+    devtree = 0;
     ncmd = 0;
     home = 0;
     root = 0;
@@ -381,6 +384,10 @@ int init_main(int argc, int argv) {
             // the console (c4pc's serial line: GRUB's entries); `top` at
             // its prompt still runs it
             else if (i < argc && init_is(av[i], "--no-top")) { notop = 1; ++i; k = 1; }
+            // --dev: the whole tree, the manifest's DEV_ARCHIVES (c4ix-dev.tgz:
+            // the sources and /build) in place of the minimal root archive,
+            // for a build inside C4IX that starts up to date (plan-minroot)
+            else if (i < argc && init_is(av[i], "--dev")) { devtree = 1; ++i; k = 1; }
             else if (i + 1 < argc && init_is(av[i], "--home")) { home = av[i + 1]; i = i + 2; k = 1; }
             else if (i + 1 < argc && init_is(av[i], "--root")) { root = av[i + 1]; i = i + 2; k = 1; }
         }
@@ -400,8 +407,10 @@ int init_main(int argc, int argv) {
         // loading screen on the display, so the desktop and top start
         // on a whole filesystem (and the console's boot lines can be read)
         vav[0] = "c4ix-vfsload.c4r";
-        vav[1] = "-w";
-        vav[2] = 0;
+        nv = 1;
+        if (desktop) vav[nv++] = "-w";
+        if (devtree) vav[nv++] = "-d";
+        vav[nv] = 0;
         vrc = 0;
         if (root) {
             // the system is the disk's: no manifest, no archive to unpack
@@ -411,7 +420,7 @@ int init_main(int argc, int argv) {
                 kprintf("init: the boot stops here.\n");
                 return 4;
             }
-        } else vrc = (v = task_spawn(vav[0], desktop ? 2 : 1, (int)vav)) ? task_wait(v) : 0;
+        } else vrc = (v = task_spawn(vav[0], nv, (int)vav)) ? task_wait(v) : 0;
         if (vrc == 3 && desktop) {
             // the system did not fit: say so and stop, rather than start
             // a desktop that falls over on what is missing

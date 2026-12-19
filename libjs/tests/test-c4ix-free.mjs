@@ -37,7 +37,7 @@ const vm = createMachine({ arenaMb: 32, mmu: true,
   drives: [{ files: new LazyDisk(), writable: false, sink: null },
            { files: new Map(), writable: true, sink: (n, b) => store.set(n, b), remove: n => store.delete(n) }],
   onByte: b => out.push(b) });
-boot(vm, new Uint8Array(readFileSync(join(ROOT, 'c4ix32.c4r'))), ['c4ix32.c4r']);
+boot(vm, new Uint8Array(readFileSync(join(ROOT, 'c4ix32.c4r'))), ['c4ix32.c4r', '--dev']);
 const text = (from = 0) => Buffer.from(out.slice(from)).toString('latin1');
 const until = (c, b = 4000) => { for (let i = 0; i < b && !c(); i++) vm.run(2e6); return c(); };
 let seq = 0;

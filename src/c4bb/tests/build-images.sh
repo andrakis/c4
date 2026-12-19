@@ -962,7 +962,7 @@ fi
 # these come after every source, objects before the libraries made from
 # them, and libraries before what links them. (In the same archive, not
 # a second one: vfsload unpacks each archive in its own task, at once.)
-say "the C4IX root archive, c4ix-root.tgz"
+say "the C4IX root archives, c4ix-root.tgz (minimal) and c4ix-dev.tgz (the whole tree)"
 ROOT=.c4bb_ix_root
 rm -rf $ROOT
 mkdir -p $ROOT/usr/lib $ROOT/usr/include
@@ -1000,14 +1000,63 @@ BUILT=$(cd $ROOT && {
 # and vfsload gives c4ix-root.tgz.date to the kernel (SYS_CLOCK 3), which
 # dates the system's lazy files by it: they have no time of their own.
 IMAGE_DATE=$(bash src/c4bb/tests/image-date.sh)
+# Two archives of this tree (plan-minroot). c4ix-dev.tgz is all of it, as
+# the one root archive was until 2026-12-18: init --dev boots with it
+# (DEV_ARCHIVES), and tools/c4ixtree.py cuts the src, devel and build
+# packages from it. c4ix-root.tgz, what every other boot unpacks, is the
+# minimal part: what cc needs (/usr/include, /usr/lib's static libraries),
+# /usr's README.md and LICENSE, and the examples the headers name -- half
+# a megabyte, where the whole is 33, which a 64 MB machine with no MMU and
+# no drive 1 could not hold. Its directories by name (--no-recursion), then
+# what is under each.
 tar --format=ustar --sort=name --mtime=@$IMAGE_DATE --owner=0 --group=0 --numeric-owner \
-    -C $ROOT -cf - usr --no-recursion $BUILT | gzip -9n > $DISK/c4ix-root.tgz
-echo $IMAGE_DATE > $DISK/c4ix-root.tgz.date
-# Its id, which C4IX's persist keeps with its unpacked copy on drive 1:
-# a boot whose archive has the same id unpacks that copy, not this
-# (src/c4ix/user/persist.c)
-sha256sum $DISK/c4ix-root.tgz | cut -c1-16 > $DISK/c4ix-root.tgz.id
+    -C $ROOT -cf - usr --no-recursion $BUILT | gzip -9n > $DISK/c4ix-dev.tgz
+MINDIRS=usr
+MINALL="usr/include usr/lib"
+for m in usr/README.md usr/LICENSE; do [ -f $ROOT/$m ] && MINALL="$MINALL $m"; done
+[ -d $ROOT/usr/src/c4ix/examples ] && { MINDIRS="$MINDIRS usr/src usr/src/c4ix"; MINALL="$MINALL usr/src/c4ix/examples"; }
+tar --format=ustar --sort=name --mtime=@$IMAGE_DATE --owner=0 --group=0 --numeric-owner \
+    -C $ROOT -cf - --no-recursion $MINDIRS --recursion $MINALL | gzip -9n > $DISK/c4ix-root.tgz
+# Each one's id, which C4IX's persist keeps with its unpacked copy on
+# drive 1: a boot whose archive has the same id unpacks that copy, not this
+# (src/c4ix/user/persist.c); and its date, the image's, which vfsload gives
+# the kernel from whichever of the two it unpacks
+for a in c4ix-root c4ix-dev; do
+    echo $IMAGE_DATE > $DISK/$a.tgz.date
+    sha256sum $DISK/$a.tgz | cut -c1-16 > $DISK/$a.tgz.id
+done
+# ... and /usr's sources, docs and top files as lazy files on the disk too
+# (c4ix.vfs.txt's usr/: hostdir(usr/)), as the games' and Busybox's are: the
+# IDE's Code tab, cat and cc find them on a boot of the minimal archive, and
+# nothing is read until it is opened. Not include/ and lib/, which the
+# archive has. A host's lazy file is stamped 0 (vfs.c), older than anything
+# made since the boot: a /build installed later (pkg install build) is newer
+# than these, and b4ke finds it up to date. c4pc's disk.tar leaves them out
+# (Makefile): a PC holds all of disk.tar in memory, and its CD has `src`
+rm -rf $DISK/usr
+mkdir -p $DISK/usr
+cp -a $ROOT/usr/. $DISK/usr/
+rm -rf $DISK/usr/include $DISK/usr/lib
 rm -rf $ROOT
+# What a boot of this disk is made of, as packages: every component the
+# installer offers here (c4ix-components.txt) but build, which only
+# c4ix-dev.tgz has. pkg counts each as installed when something depends on
+# it (pkg.c, provided): `pkg install build` installs build, not base and the
+# kernel again. c4pc's disk.tar has no usr/, and says src no more (Makefile)
+{ echo "# c4ix-provides.txt: the packages a boot of this disk is made of (pkg.c, provided)"
+  awk '/^name: /{print $2}' $DISK/c4ix-components.txt | grep -vx build; } > $DISK/c4ix-provides.txt
+
+# The disk's own package repository, /usr/share/pkgs (c4ix.vfs.txt's
+# hostdir(pkgs/), /etc/pkg.conf's first line): what `make disk-pkgs` put in
+# .c4pc/pkgs-disk (tools/mkpkg.py --disk-repo), the system's packages this
+# disk leaves out -- build, and src, devel and libc-tests for a system to
+# install -- so that pkg installs them on the page and under cli.js with no
+# network. None until that has run: pkg then says no repository has them
+rm -rf $DISK/pkgs
+if [ -f .c4pc/pkgs-disk/INDEX ]; then
+    mkdir -p $DISK/pkgs
+    cp -a .c4pc/pkgs-disk/. $DISK/pkgs/
+fi
 
 say "the games' sources, for the IDE's Code tab"
 # Each game on the disk brings its repository's text files (not data/),
@@ -1059,7 +1108,7 @@ say "the disk's manifest, sizes and index"
 # manifest for the web app's disk loader (recursive: some entries,
 # like src/c4ke/c4ke.c, are real subdirectories on purpose - see the
 # innerbench comment above); not the games' sources, which are lazy only
-(cd $DISK && find . -type f -not -name manifest.json -not -path './games/*' -not -path './ports/*' -not -path './third_party/*' | sed 's|^\./||') | \
+(cd $DISK && find . -type f -not -name manifest.json -not -path './games/*' -not -path './ports/*' -not -path './third_party/*' -not -path './usr/*' -not -path './pkgs/*' | sed 's|^\./||') | \
     awk 'BEGIN{printf "["} NR>1{printf ","} {printf "\"%s\"", $0} END{print "]"}' > $DISK/manifest.json
 
 # LAZY LOADING (docs/c4ix-desktop.md, part three). c4ix.sizes is a
@@ -1079,11 +1128,13 @@ say "the disk's manifest, sizes and index"
 # disk, after its own files and before the games' sources.
 UNPACKED=$(python3 -I src/c4bb/tests/unpacked.py sizes $DISK)
 (cd $DISK && { find . -type f -not -name manifest.json -not -name c4ix.sizes -not -name index.json -not -name c4ix.sizes.tmp \
-    -not -path './games/*' -not -path './ports/*' -not -path './third_party/*' -printf '%s %P\n' | sort -k2
+    -not -path './games/*' -not -path './ports/*' -not -path './third_party/*' -not -path './usr/*' -not -path './pkgs/*' -printf '%s %P\n' | sort -k2
     if [ -n "$UNPACKED" ]; then echo "$UNPACKED"; fi
     if [ -d games ]; then find games -type f -printf '%s %p\n' | sort -k2; fi
     if [ -d ports ]; then find ports -type f -printf '%s %p\n' | sort -k2; fi
-    if [ -d third_party ]; then find third_party -type f -printf '%s %p\n' | sort -k2; fi; }) > $OUT/.disk-sizes
+    if [ -d third_party ]; then find third_party -type f -printf '%s %p\n' | sort -k2; fi
+    if [ -d usr ]; then find usr -type f -printf '%s %p\n' | sort -k2; fi
+    if [ -d pkgs ]; then find pkgs -type f -printf '%s %p\n' | sort -k2; fi; }) > $OUT/.disk-sizes
 awk -v pfx="$HOSTDIRS" 'BEGIN { n = split(pfx, p, " ") }
     { name = substr($0, index($0, " ") + 1)
       for (i = 1; i <= n; i++) if (name == p[i] ".c4ix-dir") { print; next }   # one PREFIX in another too: ports/nano/syntax/
@@ -1093,10 +1144,10 @@ mv $DISK/c4ix.sizes.tmp $DISK/c4ix.sizes
 # index.json lists every file, and c4ix.sizes -- a lazy disk serves only
 # what its index names, and without the table vfsload falls back to
 # copying all. The games' sources have their hashes in it.
-python3 -I src/c4bb/tests/lazy-index.py $DISK $OUT/.disk-sizes games/ ports/ third_party/
+python3 -I src/c4bb/tests/lazy-index.py $DISK $OUT/.disk-sizes games/ ports/ third_party/ usr/ pkgs/
 python3 -I src/c4bb/tests/unpacked.py index $DISK
 # and the manifest again, so the eager loader sees c4ix.sizes too
-(cd $DISK && find . -type f -not -name manifest.json -not -path './games/*' -not -path './ports/*' -not -path './third_party/*' | sed 's|^\./||') | \
+(cd $DISK && find . -type f -not -name manifest.json -not -path './games/*' -not -path './ports/*' -not -path './third_party/*' -not -path './usr/*' -not -path './pkgs/*' | sed 's|^\./||') | \
     awk 'BEGIN{printf "["} NR>1{printf ","} {printf "\"%s\"", $0} END{print "]"}' > $DISK/manifest.json
 
 # ---- per-system disks -----------------------------------------------

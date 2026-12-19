@@ -65,7 +65,7 @@ CC_PROGS="c4cc c4rdump c4rlink cpp c4 c4m"
 } > .rebuild.cmds
 T=${REBUILD_TIMEOUT:-3000}
 t0=$(date +%s)
-out=$(timeout $T $LIBJS -m $MB -d $IMAGES/disk $IMAGES/c4ix32.c4r < .rebuild.cmds 2>&1)
+out=$(timeout $T $LIBJS -m $MB -d $IMAGES/disk $IMAGES/c4ix32.c4r --dev < .rebuild.cmds 2>&1)
 code=$?
 rm -f .rebuild.cmds
 echo "test-rebuild: the machine ran $(( $(date +%s) - t0 )) s of $T$([ $code = 124 ] && echo ', and was stopped')"

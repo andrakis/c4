@@ -4063,6 +4063,12 @@ PHONY += test-ce-db
 test-ce-lisp: c4sp
 	bash tools/ce/test-ce-lisp.sh
 PHONY += test-ce-lisp
+# M1.5: httpd's -A dispatch in 64-bit C4IX on c4pc-host64w: pipe and TCP
+# upstreams (tools/ce/ce1-echo.lisp in c4sp), kept connections, 502, 503,
+# 504, a pipe's child started again, static files still served
+test-c4ix-apidispatch: c4pc-host64w .c4pc/disk64.tar
+	bash tools/ce/test-c4ix-apidispatch.sh
+PHONY += test-c4ix-apidispatch
 # SSH into the hypervisor's machines (docs/c4ix-ssh.md, S4): VM 0 and two
 # guests, one inside (NAT, through vm forward) and one bridged (its own
 # lease), in QEMU with KVM under c4pc.elf and c4pc64.elf; vm ssh NAME

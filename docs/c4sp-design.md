@@ -444,7 +444,9 @@ DOS image `c4sp.c4r`.
 | `io:read-line`, `io:read N` | standard input, by line or by count |
 | `io:write X...` | standard output |
 | `io:getenv`, `io:exit` | the environment, and the exit status |
+| `io:sleep MS` | MS milliseconds waited |
 | `net:connect HOST PORT` | a TCP connection's descriptor, or false |
+| `net:listen PORT`, `net:accept FD` | a listening socket, and its next connection (waited for), or false |
 | `net:send`, `net:recv-line`, `net:recv N`, `net:close` | that connection |
 | `json:quote` | a string as JSON writes it |
 

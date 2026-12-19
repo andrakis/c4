@@ -32,6 +32,7 @@ enum {
 	// io:, net: and json: (sysio.h): the native build and /bin/c4sp
 	B_IO_READLINE, B_IO_READ, B_IO_WRITE, B_IO_GETENV, B_IO_EXIT,
 	B_NET_CONNECT, B_NET_SEND, B_NET_RECVLINE, B_NET_RECV, B_NET_CLOSE, B_JSON_QUOTE,
+	B_NET_LISTEN, B_NET_ACCEPT, B_IO_SLEEP,
 #endif
 	B__COUNT
 };

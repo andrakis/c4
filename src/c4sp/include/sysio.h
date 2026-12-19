@@ -9,11 +9,16 @@
 //                         bytes, anything else as print shows it; true
 //   (io:getenv "NAME")    the variable's value, or nil
 //   (io:exit N)           the program ends, N its status
+//   (io:sleep MS)         MS milliseconds waited; true
 //   (net:connect HOST PORT)  a TCP connection's descriptor, or false
 //   (net:send FD S)       all of S's bytes sent: true, or false
 //   (net:recv-line FD)    the next line, as io:read-line
 //   (net:recv FD N)       N bytes, as io:read
 //   (net:close FD)        true
+//   (net:listen PORT)     a TCP socket listening on PORT (any address):
+//                         its descriptor, or false
+//   (net:accept FD)       the next connection to it, waited for: its
+//                         descriptor, or false
 //   (json:quote X)        X's bytes (its display form, if not a string) as
 //                         a JSON string: quoted, " \ and control bytes
 //                         escaped, the rest as they are (cedb's escaping)
@@ -29,6 +34,9 @@
 //   char *sio_getenv(char *name)                 or 0
 //   void  sio_exit(int code)
 //   int   sio_connect(char *host, int port)      a descriptor, or -1
+//   int   sio_listen(int port)                   a listening socket, or -1
+//   int   sio_accept(int fd)                     a connection, or -1 (waits)
+//   void  sio_sleep(int ms)
 //   int   sio_close(int fd)
 //
 // Each descriptor read by line keeps what it read past the line, so lines
@@ -208,8 +216,23 @@ int *sysio_call (int id, int *args) {
 		sio_drop(fd);
 		return mk_int(fd);
 	}
+	if (id == B_IO_SLEEP) {
+		if (cell_type(a0) != T_INT) { c4sp_error("io:sleep needs milliseconds"); return 0; }
+		sio_sleep(a0[CELL_A]);
+		return cell_true;
+	}
+	if (id == B_NET_LISTEN) {
+		if (cell_type(a0) != T_INT) { c4sp_error("net:listen needs a port"); return 0; }
+		fd = sio_listen(a0[CELL_A]);
+		return fd < 0 ? cell_false : mk_int(fd);
+	}
 	if (cell_type(a0) != T_INT) { c4sp_error("net: needs a connection's descriptor"); return 0; }
 	fd = a0[CELL_A];
+	if (id == B_NET_ACCEPT) {
+		if ((fd = sio_accept(fd)) < 0) return cell_false;
+		sio_drop(fd);
+		return mk_int(fd);
+	}
 	if (id == B_NET_SEND) {
 		if (cell_type(a1) != T_STRING) { c4sp_error("net:send needs a string"); return 0; }
 		return bool_cell(!sio_write(fd, (char *)a1[CELL_A], a1[CELL_B]));
@@ -233,4 +256,7 @@ void sysio_init (int *env) {
 	stdlib_bind(env, "net:recv", T_PROC, B_NET_RECV);
 	stdlib_bind(env, "net:close", T_PROC, B_NET_CLOSE);
 	stdlib_bind(env, "json:quote", T_PROC, B_JSON_QUOTE);
+	stdlib_bind(env, "net:listen", T_PROC, B_NET_LISTEN);
+	stdlib_bind(env, "net:accept", T_PROC, B_NET_ACCEPT);
+	stdlib_bind(env, "io:sleep", T_PROC, B_IO_SLEEP);
 }

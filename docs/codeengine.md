@@ -18,8 +18,11 @@ are in `codeengine-investigation.md` beside it.
 - **M1.4** is built: **ceapi** (`src/c4ix/ce/api.lisp`), the JSON API,
   run by c4sp, tested by test-ce-lisp (its routes) and test-ce-db (against
   cedb, on this host and in C4IX).
+- **M1.5** is built: **httpd's upstreams** (`httpd -A`), which pass a
+  path's requests to a program through pipes or TCP, with
+  `make test-c4ix-apidispatch`.
 
-httpd's dispatch and the page come next.
+The page, `/bin/ce` and the `ce` component come next.
 
 ## The parts
 
@@ -36,7 +39,7 @@ httpd's dispatch and the page come next.
 - **ceapi.** The JSON API, in Lisp, run by c4sp (below).
 - **httpd.** It serves the page and passes `/api/` on, over pipes or TCP.
 
-M1.5 builds httpd's dispatch.
+M1.6 joins them up: `ce on` starts httpd with `-A /api/=pipe:/bin/c4sp,/var/ce/lib/api.lisp`.
 
 ## Importing a build
 
@@ -328,6 +331,38 @@ answer:    STATUS SP LENGTH LF  then LENGTH bytes of JSON
   All the JSON is cedb's, so ceapi only routes. The page should ask for a
   large function's listing a part at a time (M1.6).
 
+## httpd's upstreams
+
+```
+httpd -A PREFIX=pipe:PROG[,ARG...][*N]   N copies of PROG (1): requests on their standard input
+httpd -A PREFIX=tcp:HOST:PORT[*N]        N connections to HOST:PORT (1), made when wanted
+httpd -Q N                               N requests waiting for each PREFIX at most (32)
+```
+
+- **What is passed on.** A request whose path begins PREFIX, or is
+  PREFIX without its last `/`, goes to an upstream as a CE1 line: `GET`,
+  the path and query as they came, and a newline. The upstream answers
+  `STATUS LENGTH [TYPE]` and a newline, then LENGTH bytes; TYPE is
+  `application/json` if not given. httpd sends it on with its own head and
+  a length, so the client's connection may be kept.
+- **One request at a time** for each upstream. The oldest waiting goes to
+  the next one free. Past `-Q`, a request gets 503.
+- **Pipes.** Each child is started with httpd, and again when it ends: at
+  once if it ran a second or more, else a second after it started.
+- **TCP.** A connection is made when a request wants it, and kept. One
+  that will not connect is let be for 5 s.
+- **Failures**, as JSON (`{"error": "..."}`):
+  - 502: no upstream can be reached, or it ended before answering;
+  - 504: nothing waited 5 s for an upstream, or an upstream 5 s without
+    beginning its answer. That upstream is let go: a pipe's child is
+    killed, and started again.
+  - Only GET is passed on: HEAD and the rest get 405.
+- **fds.** Each upstream takes two of httpd's fds, so httpd takes two
+  fewer connections at once for each. Its first line says how many:
+  `httpd: serving DIR on TCP port P, N connections at once`.
+- Children are started as `nobody`, as httpd runs, and inherit none of
+  httpd's own fds.
+
 ## The backend interface
 
 cedb's requests are written once, over a store's tables (`struct ce_be`,
@@ -363,4 +398,5 @@ stores them (`ce-write-ces1.mjs`; `ces1_write.c`).
 |---|---|---|
 | test-ce-import | full | 64-bit disk's programs imported twice, byte-identical; ce-check's rules and every image against c4r.js; games, private games and rewrites refused |
 | test-ce-db | full | `ce_ops.h` against the machine's opcodes. The store on an ext2 disk in 64-bit C4IX (c4pc-host64w), with cedb serving it. Every answer is compared with `tools/ce/ce-oracle.mjs`'s, which works it out from the store in JavaScript with c4r.js: every image's files and functions in every order; 2,000 functions decoded (`CE_ALL=1`: all) and the largest; source, lines, offsets, references, names and counts; the requests that must fail. Then booted again: `cedb on`, the quick comparison, `cedb off`. In the first boot, `/bin/c4sp` also runs test-ce-lisp's probe against cedb, to the same `probe-ce.txt`. Then ceapi: about 450 requests (`tools/ce/ce-requests.mjs`'s quick list, as endpoints) by this host's c4sp through the forwarded port, every answer the oracle's; by `/bin/c4sp` in the machine, the same bytes (crc32); and timed there in the machine's cycles (`cycles`) |
+| test-c4ix-apidispatch | full | httpd in 64-bit C4IX with two upstreams, `tools/ce/ce1-echo.lisp` (a CE1 echo in c4sp) as a pipe child and on a TCP port, asked from this host (`tools/ce/apidispatch-test.py`): static files still served; pipe and TCP; one connection kept across both and a file; an upstream's type and a 200 KB answer; HEAD 405; 502 when the pipe's child ends, and a new child; 503 past `-Q 1`; 504 after 5 s, and a new child; 502 when the TCP upstream ends, and at once after; two fewer connections for two upstreams |
 | test-ce-lisp | quick | `tools/ce/probe-ce.lisp` with the native c4sp, talking CE1 to `tools/ce/fake-cedb.mjs`, prints `probe-ce.txt` exactly: every escape, `io:`, `net:` and `json:`. Its written form (`c4sp -p`) is a fixed point and runs the same. ceapi's routes: each request of `tools/ce/api-cases.txt` to `fake-cedb.mjs --echo`, the request it made of cedb or the status it answered itself, and 502 with no cedb (`tools/ce/ce-apitest.mjs`) |

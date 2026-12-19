@@ -44,3 +44,18 @@ int sio_connect (char *host, int port) {
 }
 
 int sio_close (int fd) { return uclose(fd); }
+
+int sio_listen (int port) {
+	int fd;
+	if ((fd = usocket(SOCK_TCP)) < 0) return -1;
+	if (ubind(fd, port) < 0 || ulisten(fd, 8) < 0) { uclose(fd); return -1; }
+	return fd;
+}
+
+int sio_accept (int fd) {
+	int k;
+	k = uaccept(fd, 0, 0);
+	return k < 0 ? -1 : k;
+}
+
+void sio_sleep (int ms) { umsleep(ms); }

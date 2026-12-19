@@ -1,12 +1,14 @@
 // C4IX userland: httpd -- a small web server (docs/c4pc-network.md): a
 // directory's files over HTTP/1.0, GET and HEAD.
 //
-//   httpd [-p PORT] [-q] [-d] [-n COUNT] [DIR]
+//   httpd [-p PORT] [-q] [-d] [-n COUNT] [-A PREFIX=UPSTREAM]... [-Q N] [DIR]
 //                                 DIR (/var/www if not given) on PORT (80);
 //                                 -q: no line per request on stdout;
 //                                 -d: in the background (a copy of it
 //                                 started, and this one done);
-//                                 -n: COUNT answers, then done
+//                                 -n: COUNT answers, then done;
+//                                 -A: PREFIX's requests to an upstream
+//                                 (below); -Q: N of them waiting at most
 //
 // Started by root, as port 80 wants, it is nobody (65534) once it has the
 // port: what it serves is what anyone on the machine may read, whatever DIR
@@ -26,6 +28,26 @@
 // answered with Connection: keep-alive, and its connection kept for the
 // next request; bytes after a request's head (a pipelined request) are
 // kept for it. A list of a directory has no length, so it closes.
+//
+// Upstreams (docs/codeengine.md): a request whose path begins PREFIX (or
+// is PREFIX without its last /) is passed on as a CE1 line, "GET
+// /api/funcs?image=3" and a newline, to a program that answers it with
+// "STATUS LENGTH [TYPE]", a newline, then LENGTH bytes (TYPE
+// application/json if not given), and is then ready for the next:
+//   -A PREFIX=pipe:PROG[,ARG...][*N]   N copies of PROG (1), each reading
+//                       requests on its standard input and answering on its
+//                       standard output; started now, and again when one
+//                       ends (at once, if it ran a second or more)
+//   -A PREFIX=tcp:HOST:PORT[*N]        N connections to HOST:PORT (1), each
+//                       made when a request wants it and kept; one that will
+//                       not connect is let be for 5 s
+// An upstream takes one request at a time, the oldest waiting. Up to -Q
+// (32) wait for each PREFIX, a 503 past that. GET only (405). None that
+// can be reached: 502; no answer begun in 5 s: 504, the upstream let go
+// (a pipe's child killed, and started again). These are JSON,
+// {"error": "..."}. An upstream's answer has a length, so the client's
+// connection may be kept. Each upstream takes two fds, so two fewer for
+// connections: "N connections at once" says how many.
 
 #include "c4ix_user.h"
 #include "c4ix_net.h"
@@ -33,7 +55,12 @@
 enum {
     NC = 63, NPOLL = 64, RQ = 1024, OB = 2048, PATHMAX = 256, IDLE = 10000, RETRY = 100,
     C_FREE = 0, C_READ = 1, C_SEND = 2, CR = 13,
-    O_NONBLOCK = 2048
+    C_WAIT = 3,      // for an upstream
+    C_UPHEAD = 4,    // passed on: its answer's head awaited
+    C_UPBODY = 5,    // the rest of its answer awaited
+    O_NONBLOCK = 2048,
+    NR = 4, NU = 8, NAV = 8, UB = 128, UPTIME = 5000, RESTART = 1000, DEADSKIP = 5000, QDEF = 32,
+    U_DOWN = 0, U_CONN = 1, U_IDLE = 2, U_BUSY = 3, SIGKILL = 9
 };
 
 static char *root;
@@ -50,6 +77,19 @@ static char c_path[NC * PATHMAX];  // a directory being listed
 static int served;
 static int full;                   // no fd for another connection: the listener let be until one goes
 static int cap;                    // connections at once: two fds each of those free at the start
+static int c_u[NC];                // the upstream answering it, or -1
+static int c_rt[NC];               // the route it waits for
+static int c_seq[NC];              // its place in the queue
+static int c_wt[NC];               // when it began to wait
+static int seq;
+
+// -A's routes, and their upstreams (r_u0[r] to r_u0[r] + r_n[r] - 1)
+static int nr, nu, qmax;
+static char *r_pre[NR], *r_spec[NR];
+static int r_plen[NR], r_tcp[NR], r_ip[NR], r_port[NR], r_n[NR], r_u0[NR], r_argc[NR];
+static char *r_av[NR * NAV];
+static int u_r[NU], u_st[NU], u_w[NU], u_rd[NU], u_pid[NU], u_k[NU], u_t[NU], u_born[NU], u_left[NU], u_hn[NU], u_tried[NU];
+static char u_hb[NU * UB];         // an answer's head as it comes
 
 static char *cat(char *p, char *s) { while (*s) *p++ = *s++; *p = 0; return p; }
 static char *catn(char *p, int v) { char b[12]; return cat(p, uitoa(v, b)); }
@@ -109,7 +149,9 @@ static int urlpath(char *s, char *out, int max) {
     return 1;
 }
 
+static void updown(int u);
 static void closeconn(int k) {
+    if (c_u[k] >= 0) { updown(c_u[k]); c_u[k] = 0 - 1; }
     if (c_ff[k] >= 0) uclose(c_ff[k]);
     uclose(c_fd[k]);
     c_st[k] = C_FREE;
@@ -155,6 +197,299 @@ static void logline(int k, char *m, char *path, int code) {
     uprintf("%s %s %s %d\n", uipstr(c_ip[k], a), m, path, code);
 }
 
+// ---- upstreams (-A) ----
+
+// K's request's target (its path and query, as they came) into OUT
+static char *target(int k, char *out, int max) {
+    char *s, *o;
+    s = c_rq + k * RQ;
+    while (*s && *s != ' ') ++s;
+    while (*s == ' ') ++s;
+    o = out;
+    while (*s && *s != ' ' && *s != CR && *s != '\n' && o - out < max - 1) *o++ = *s++;
+    *o = 0;
+    return out;
+}
+
+// the route whose PREFIX begins path S (or is S and a /), or -1
+static int route(char *s) {
+    int r, n;
+    r = 0;
+    while (r < nr) {
+        n = r_plen[r];
+        if (!ustrncmp(s, r_pre[r], n)) return r;
+        if (n > 1 && r_pre[r][n - 1] == '/' && !ustrncmp(s, r_pre[r], n - 1) && (s[n - 1] == ' ' || s[n - 1] == '?' || s[n - 1] == CR || s[n - 1] == '\n' || !s[n - 1])) return r;
+        ++r;
+    }
+    return 0 - 1;
+}
+
+static char *words(int code) {
+    if (code == 200) return "OK";
+    if (code == 201) return "Created";
+    if (code == 204) return "No Content";
+    if (code == 400) return "Bad Request";
+    if (code == 403) return "Forbidden";
+    if (code == 404) return "Not Found";
+    if (code == 405) return "Method Not Allowed";
+    if (code == 500) return "Internal Server Error";
+    if (code == 502) return "Bad Gateway";
+    if (code == 503) return "Service Unavailable";
+    if (code == 504) return "Gateway Timeout";
+    return "Status";
+}
+
+// an answer of our own for a routed request: {"error": MSG}
+static void jfail(int k, int code, char *msg) {
+    char *p, body[160], t[PATHMAX];
+    p = cat(body, "{\"error\":\"");
+    p = cat(p, msg);
+    p = cat(p, "\"}");
+    p = head(k, code, words(code), "application/json", ustrlen(body));
+    p = cat(p, body);
+    c_on[k] = p - (c_ob + k * OB);
+    c_oo[k] = 0;
+    c_eof[k] = 1;
+    c_st[k] = C_SEND;
+    logline(k, "GET", target(k, t, PATHMAX), code);
+}
+
+// upstream U let go: its fds closed, its child killed (and waited for)
+static void updown(int u) {
+    int st[2];
+    if (u_w[u] >= 0) uclose(u_w[u]);
+    if (u_rd[u] >= 0 && u_rd[u] != u_w[u]) uclose(u_rd[u]);
+    u_w[u] = 0 - 1; u_rd[u] = 0 - 1;
+    if (u_pid[u] > 0) { ukill(u_pid[u], SIGKILL); uwaitpid(u_pid[u], st, 0); }
+    u_pid[u] = 0 - 1;
+    u_st[u] = U_DOWN;
+    u_k[u] = 0 - 1;
+    u_t[u] = __time();
+    full = 0;
+}
+
+// a pipe upstream's child started, its standard input and output ours
+static void upstart(int u) {
+    int r, a[2], b[2], s0, s1;
+    r = u_r[u];
+    u_born[u] = __time();
+    u_t[u] = u_born[u];
+    if (upipe(a) < 0) return;
+    if (upipe(b) < 0) { uclose(a[0]); uclose(a[1]); return; }
+    ucloexec(a[1], 1); ucloexec(b[0], 1);
+    s0 = udup(0); s1 = udup(1);
+    if (s0 >= 0) ucloexec(s0, 1);
+    if (s1 >= 0) ucloexec(s1, 1);
+    udup2(a[0], 0); udup2(b[1], 1);
+    uclose(a[0]); uclose(b[1]);
+    u_pid[u] = spawn(r_av[r * NAV], r_argc[r], r_av + r * NAV);
+    if (s0 >= 0) { udup2(s0, 0); uclose(s0); } else uclose(0);
+    if (s1 >= 0) { udup2(s1, 1); uclose(s1); } else uclose(1);
+    if (u_pid[u] < 0) { uclose(a[1]); uclose(b[0]); u_pid[u] = 0 - 1; return; }
+    u_w[u] = a[1]; u_rd[u] = b[0];
+    u_st[u] = U_IDLE;
+}
+
+// a TCP upstream's connection begun: made (idle), making it, or not (down)
+static void upconnect(int u) {
+    int r, fd, e;
+    r = u_r[u];
+    u_tried[u] = 1;
+    u_t[u] = __time();
+    if ((fd = usocket2(SOCK_TCP, O_NONBLOCK)) < 0) return;
+    ucloexec(fd, 1);
+    u_w[u] = fd; u_rd[u] = fd;
+    e = uconnect(fd, r_ip[r], r_port[r]);
+    if (e == 0) u_st[u] = U_IDLE;
+    else if (e == NET_INPROGRESS) u_st[u] = U_CONN;
+    else updown(u);
+}
+
+// K's request to upstream U, as a CE1 line: 0, or -1 (U let go)
+static int sendup(int u, int k) {
+    char line[RQ + 8], *p;
+    int n;
+    p = cat(line, "GET ");
+    target(k, p, RQ);
+    p = p + ustrlen(p);
+    *p++ = '\n';
+    n = p - line;
+    if (write(u_w[u], line, n) != n) { updown(u); return 0 - 1; }
+    u_st[u] = U_BUSY; u_k[u] = k; u_t[u] = __time(); u_hn[u] = 0; u_left[u] = 0;
+    c_u[k] = u; c_st[k] = C_UPHEAD; c_last[k] = u_t[u];
+    return 0;
+}
+
+// pipe children started again, and waiting requests given upstreams
+static void dispatch() {
+    int r, u, k, best, now, alive, free_;
+    now = __time();
+    u = 0;
+    while (u < nu) {
+        if (u_st[u] == U_DOWN && !r_tcp[u_r[u]] && now - u_born[u] >= RESTART) upstart(u);
+        ++u;
+    }
+    r = 0;
+    while (r < nr) {
+        while (1) {
+            best = 0 - 1;
+            k = 0;
+            while (k < NC) {
+                if (c_st[k] == C_WAIT && c_rt[k] == r && (best < 0 || c_seq[k] < c_seq[best])) best = k;
+                ++k;
+            }
+            if (best < 0) break;
+            free_ = 0 - 1; alive = 0;
+            u = r_u0[r];
+            while (u < r_u0[r] + r_n[r]) {
+                if (u_st[u] == U_IDLE && free_ < 0) free_ = u;
+                if (u_st[u] != U_DOWN) alive = 1;
+                ++u;
+            }
+            u = r_u0[r];
+            while (r_tcp[r] && free_ < 0 && u < r_u0[r] + r_n[r]) {
+                if (u_st[u] == U_DOWN && (!u_tried[u] || now - u_t[u] >= DEADSKIP)) {
+                    upconnect(u);
+                    if (u_st[u] == U_IDLE) free_ = u;
+                    if (u_st[u] != U_DOWN) alive = 1;
+                }
+                ++u;
+            }
+            if (free_ >= 0) { sendup(free_, best); continue; }
+            if (!alive) { jfail(best, 502, "the upstream cannot be reached"); continue; }
+            break;
+        }
+        ++r;
+    }
+}
+
+// upstream U done with its answer: ready for the next
+static void upidle(int u, int k) {
+    u_st[u] = U_IDLE;
+    u_k[u] = 0 - 1;
+    c_u[k] = 0 - 1;
+    c_eof[k] = 1;
+}
+
+// K's upstream has bytes, or its end: the answer's head, and its HTTP head begun
+static void uphead(int k) {
+    char *h, *p, *q, type[64], t[PATHMAX];
+    int u, n, i, st, len, extra;
+    u = c_u[k];
+    h = u_hb + u * UB;
+    n = uread(u_rd[u], h + u_hn[u], UB - 1 - u_hn[u]);
+    if (n < 0) return;
+    if (n == 0) { c_u[k] = 0 - 1; updown(u); jfail(k, 502, "the upstream ended"); return; }
+    u_hn[u] = u_hn[u] + n;
+    i = 0;
+    while (i < u_hn[u] && h[i] != '\n') ++i;
+    if (i == u_hn[u] && u_hn[u] < UB - 1) return;
+    // STATUS LENGTH [TYPE]
+    st = 0 - 1; len = 0 - 1;
+    if (i < u_hn[u] && i >= 5 && h[3] == ' ' && h[0] >= '1' && h[0] <= '5' && h[1] >= '0' && h[1] <= '9' && h[2] >= '0' && h[2] <= '9') {
+        st = (h[0] - '0') * 100 + (h[1] - '0') * 10 + h[2] - '0';
+        p = h + 4; len = 0;
+        if (*p < '0' || *p > '9') len = 0 - 1;
+        while (len >= 0 && *p >= '0' && *p <= '9' && len < 100000000) { len = len * 10 + *p - '0'; ++p; }
+        q = type;
+        ustrcpy(q, "application/json");
+        if (*p == ' ') {
+            ++p;
+            while (p < h + i && *p != CR && *p > ' ' && q < type + 63) *q++ = *p++;
+            *q = 0;
+            if (q == type) ustrcpy(type, "application/json");
+        }
+        else if (*p != '\n' && *p != CR) len = 0 - 1;
+    }
+    extra = u_hn[u] - (i + 1);
+    if (st < 0 || len < 0 || extra > len) { c_u[k] = 0 - 1; updown(u); jfail(k, 502, "the upstream's answer is not CE1"); return; }
+    p = head(k, st, words(st), type, len);
+    n = 0;
+    while (n < extra) { p[n] = h[i + 1 + n]; ++n; }
+    c_on[k] = p + extra - (c_ob + k * OB);
+    c_oo[k] = 0;
+    c_eof[k] = 0;
+    c_st[k] = C_SEND;
+    u_left[u] = len - extra;
+    if (!u_left[u]) upidle(u, k);
+    logline(k, "GET", target(k, t, PATHMAX), st);
+}
+
+// K's upstream has more of its answer: into K's buffer, to send
+static void upbody(int k) {
+    int u, n;
+    u = c_u[k];
+    n = u_left[u] < OB ? u_left[u] : OB;
+    n = uread(u_rd[u], c_ob + k * OB, n);
+    if (n < 0) return;
+    if (n == 0) { closeconn(k); return; }
+    c_on[k] = n;
+    c_oo[k] = 0;
+    u_left[u] = u_left[u] - n;
+    u_t[u] = __time();
+    c_st[k] = C_SEND;
+    if (!u_left[u]) upidle(u, k);
+}
+
+// ---- the routes, from -A PREFIX=SPEC: 1, or 0 (not one) ----
+static char r_buf[NR * 256];
+static int addroute(char *arg) {
+    char *a, *e, *s, *c;
+    int r, n, k;
+    if (nr == NR || ustrlen(arg) >= 256) return 0;
+    a = r_buf + nr * 256;
+    ustrcpy(a, arg);
+    e = a;
+    while (*e && *e != '=') ++e;
+    if (*e != '=' || e == a || *a != '/') return 0;
+    r = nr;
+    *e = 0;
+    r_pre[r] = a; r_plen[r] = ustrlen(a); r_spec[r] = arg + (e - a) + 1;
+    s = e + 1;
+    // *N at the end
+    n = 1;
+    c = s + ustrlen(s);
+    while (c > s && c[-1] >= '0' && c[-1] <= '9') --c;
+    if (c > s && c[-1] == '*' && *c) { n = uatoi(c); c[-1] = 0; }
+    if (n < 1 || nu + n > NU) return 0;
+    if (ustarts(s, "pipe:")) {
+        r_tcp[r] = 0;
+        s = s + 5;
+        k = 0;
+        while (*s && k < NAV - 1) {
+            r_av[r * NAV + k] = s;
+            ++k;
+            while (*s && *s != ',') ++s;
+            if (*s == ',') { *s = 0; ++s; }
+        }
+        r_av[r * NAV + k] = 0;
+        r_argc[r] = k;
+        if (!k || *r_av[r * NAV] != '/') return 0;
+    }
+    else if (ustarts(s, "tcp:")) {
+        r_tcp[r] = 1;
+        s = s + 4;
+        c = s;
+        while (*c && *c != ':') ++c;
+        if (*c != ':') return 0;
+        *c = 0;
+        r_port[r] = uatoi(c + 1);
+        if (r_port[r] <= 0 || r_port[r] > 65535) return 0;
+        if (!(r_ip[r] = uresolve(s))) { ufprintf(STDERR, "httpd: %s: no such host\n", s); return 0; }
+        *c = ':';
+    }
+    else return 0;
+    r_n[r] = n; r_u0[r] = nu;
+    k = 0;
+    while (k < n) {
+        u_r[nu] = r; u_st[nu] = U_DOWN; u_w[nu] = 0 - 1; u_rd[nu] = 0 - 1; u_pid[nu] = 0 - 1;
+        u_k[nu] = 0 - 1; u_born[nu] = 0 - RESTART; u_tried[nu] = 0;
+        ++nu; ++k;
+    }
+    ++nr;
+    return 1;
+}
+
 // a request in K's buffer: its answer begun
 static void answer(int k) {
     char path[PATHMAX], file[PATHMAX * 2], *r, *p, *m;
@@ -169,6 +504,16 @@ static void answer(int k) {
     if (ustarts(r, "GET ")) { m = "GET"; r = r + 4; }
     else if (ustarts(r, "HEAD ")) { m = "HEAD"; r = r + 5; body = 0; }
     else { c_ka[k] = 0; fail(k, 501, "Not Implemented", 1); logline(k, "?", "-", 501); return; }
+    if ((n = route(r)) >= 0) {
+        // an upstream's: in the queue for one, or not
+        if (!body) { fail(k, 405, "Method Not Allowed", 0); logline(k, m, "-", 405); return; }
+        st[0] = 0; st[1] = 0;
+        while (st[1] < NC) { if (c_st[st[1]] == C_WAIT && c_rt[st[1]] == n) ++st[0]; ++st[1]; }
+        if (st[0] >= qmax) { jfail(k, 503, "too many requests waiting"); return; }
+        c_st[k] = C_WAIT; c_rt[k] = n; c_seq[k] = ++seq; c_wt[k] = __time();
+        dispatch();
+        return;
+    }
     if (!urlpath(r, path, PATHMAX)) { c_ka[k] = 0; fail(k, 400, "Bad Request", body); logline(k, m, "-", 400); return; }
     n = upathjoin(file, sizeof file, root, path + 1);
     if (n < 0 || ustat(file, st) < 0) { fail(k, 404, "Not Found", body); logline(k, m, path, 404); return; }
@@ -211,6 +556,7 @@ static void answer(int k) {
         }
     }
     if (st[0] != 2 || (c_ff[k] = uopen(file, 0)) < 0) { c_ff[k] = 0 - 1; fail(k, 403, "Forbidden", body); logline(k, m, path, 403); return; }
+    ucloexec(c_ff[k], 1);
     p = head(k, 200, "OK", ctype(file), st[1]);
     c_on[k] = p - (c_ob + k * OB);
     c_oo[k] = 0;
@@ -289,6 +635,7 @@ static void refill(int k) {
     c_on[k] = 0;
     c_oo[k] = 0;
     if (c_eof[k]) { answered(k); return; }
+    if (c_u[k] >= 0) { c_st[k] = C_UPBODY; return; }
     if (c_ff[k] >= 0) {
         n = uread(c_ff[k], b, OB);
         if (n <= 0) { answered(k); return; }
@@ -341,8 +688,10 @@ static void take() {
         uclose(fd);
         return;
     }
+    ucloexec(fd, 1);
     c_fd[k] = fd;
     c_st[k] = C_READ;
+    c_u[k] = 0 - 1;
     c_rn[k] = 0;
     c_ff[k] = 0 - 1;
     c_ip[k] = ip;
@@ -414,15 +763,15 @@ static int drop() {
 }
 
 static void usage() {
-    ufprintf(STDERR, "usage: httpd [-p PORT] [-q] [-d] [-n COUNT] [DIR]\n");
+    ufprintf(STDERR, "usage: httpd [-p PORT] [-q] [-d] [-n COUNT] [-A PREFIX=pipe:PROG[,ARG...][*N]|PREFIX=tcp:HOST:PORT[*N]]... [-Q N] [DIR]\n");
     uexit(2);
 }
 
 int main(int argc, char **argv) {
-    int p[NPOLL * 3], who[NPOLL];
-    char *cargv[12];
-    int port, k, n, i, st[4], now, ev, bg, limit, busy;
-    port = 80; root = "/var/www"; quiet = 0; bg = 0; limit = 0;
+    int p[POLL_MAX * 3], who[POLL_MAX];
+    char *cargv[24];
+    int port, k, n, i, st[4], now, ev, bg, limit, busy, nconn, u;
+    port = 80; root = "/var/www"; quiet = 0; bg = 0; limit = 0; qmax = QDEF;
     // the arguments, and the same but -d for the copy -d starts
     cargv[0] = "httpd";
     n = 1;
@@ -430,11 +779,14 @@ int main(int argc, char **argv) {
     while (k < argc) {
         if (!ustrcmp(argv[k], "-d")) bg = 1;
         else {
-            if (n < 11) { cargv[n] = argv[k]; ++n; }
-            if ((!ustrcmp(argv[k], "-p") || !ustrcmp(argv[k], "-n")) && k + 1 < argc) {
-                if (argv[k][1] == 'p') port = uatoi(argv[k + 1]); else limit = uatoi(argv[k + 1]);
+            if (n < 23) { cargv[n] = argv[k]; ++n; }
+            if ((!ustrcmp(argv[k], "-p") || !ustrcmp(argv[k], "-n") || !ustrcmp(argv[k], "-A") || !ustrcmp(argv[k], "-Q")) && k + 1 < argc) {
+                if (n < 23) { cargv[n] = argv[k + 1]; ++n; }
+                if (argv[k][1] == 'p') port = uatoi(argv[k + 1]);
+                else if (argv[k][1] == 'n') limit = uatoi(argv[k + 1]);
+                else if (argv[k][1] == 'Q') qmax = uatoi(argv[k + 1]);
+                else if (!addroute(argv[k + 1])) { ufprintf(STDERR, "httpd: -A %s: not PREFIX=pipe:/PROG[,ARG...][*N] or PREFIX=tcp:HOST:PORT[*N]\n", argv[k + 1]); return 2; }
                 ++k;
-                if (n < 11) { cargv[n] = argv[k]; ++n; }
             }
             else if (!ustrcmp(argv[k], "-q")) quiet = 1;
             else if (argv[k][0] == '-') usage();
@@ -453,54 +805,102 @@ int main(int argc, char **argv) {
     if ((lfd = usocket(SOCK_TCP)) < 0) { ufprintf(STDERR, "httpd: no socket (no network in this kernel?)\n"); return 1; }
     if (ubind(lfd, port) < 0) { ufprintf(STDERR, "httpd: port %d is taken\n", port); return 1; }
     if (ulisten(lfd, 32) < 0) { ufprintf(STDERR, "httpd: cannot listen on %d\n", port); return 1; }
+    ucloexec(lfd, 1);
     if (!drop()) { ufprintf(STDERR, "httpd: cannot stop being root\n"); return 1; }
-    ufprintf(STDERR, "httpd: serving %s on TCP port %d\n", root, port);
     // its connections at once: two fds each, its socket's and its file's,
-    // of those free now. One more, and a connection taken with the last fd
-    // could not open its file: a 403. Those past it wait on the queue
+    // of those free now, less two for each upstream. One more, and a
+    // connection taken with the last fd could not open its file: a 403.
+    // Those past it wait on the queue
     n = 0;
     while (n < NPOLL && (who[n] = udup(lfd)) >= 0) ++n;
-    cap = n / 2;
+    cap = (n - 2 * nu) / 2;
     while (n > 0) { --n; uclose(who[n]); }
     if (cap > NC) cap = NC;
     if (cap < 1) cap = 1;
+    ufprintf(STDERR, "httpd: serving %s on TCP port %d, %d connections at once\n", root, port, cap);
     k = 0;
-    while (k < NC) { c_st[k] = C_FREE; ++k; }
+    while (k < nr) { ufprintf(STDERR, "httpd: %s to %s\n", r_pre[k], r_spec[k]); ++k; }
+    k = 0;
+    while (k < NC) { c_st[k] = C_FREE; c_u[k] = 0 - 1; ++k; }
+    dispatch();
     while (1) {
-        // the listener, and each connection: its request's bytes, or room to send
-        p[0] = lfd; p[1] = POLL_IN; p[2] = 0;
-        n = 1;
         now = __time();
+        // what has waited too long: for an upstream, or for its answer
         k = 0;
         while (k < NC) {
-            if (c_st[k] != C_FREE && now - c_last[k] >= IDLE) closeconn(k);
-            if (c_st[k] != C_FREE) {
-                p[n * 3] = c_fd[k];
-                p[n * 3 + 1] = c_st[k] == C_READ ? POLL_IN : POLL_OUT;
+            if (c_st[k] == C_WAIT && now - c_wt[k] >= UPTIME) jfail(k, 504, "no upstream was free in time");
+            else if (c_st[k] == C_UPHEAD && now - u_t[c_u[k]] >= UPTIME) { u = c_u[k]; c_u[k] = 0 - 1; updown(u); jfail(k, 504, "the upstream did not answer in time"); }
+            else if (c_st[k] == C_UPBODY && now - u_t[c_u[k]] >= UPTIME) closeconn(k);
+            ++k;
+        }
+        dispatch();
+        // the listener, each connection (its request's bytes, room to
+        // send, or its upstream's answer), and each upstream not answering
+        // one (being connected, or idle: its end)
+        p[0] = lfd; p[1] = POLL_IN; p[2] = 0;
+        n = 1;
+        nconn = 0;
+        k = 0;
+        while (k < NC) {
+            if (c_st[k] != C_FREE && c_st[k] != C_WAIT && now - c_last[k] >= IDLE) closeconn(k);
+            if (c_st[k] != C_FREE) ++nconn;
+            if (c_st[k] != C_FREE && c_st[k] != C_WAIT && n < POLL_MAX) {
+                if (c_st[k] == C_UPHEAD || c_st[k] == C_UPBODY) { p[n * 3] = u_rd[c_u[k]]; p[n * 3 + 1] = POLL_IN; }
+                else { p[n * 3] = c_fd[k]; p[n * 3 + 1] = c_st[k] == C_READ ? POLL_IN : POLL_OUT; }
                 p[n * 3 + 2] = 0;
                 who[n] = k;
                 ++n;
             }
             ++k;
         }
+        u = 0;
+        while (u < nu) {
+            if ((u_st[u] == U_CONN || u_st[u] == U_IDLE) && n < POLL_MAX) {
+                p[n * 3] = u_rd[u];
+                p[n * 3 + 1] = u_st[u] == U_CONN ? POLL_OUT : POLL_IN;
+                p[n * 3 + 2] = 0;
+                who[n] = NC + u;
+                ++n;
+            }
+            ++u;
+        }
         // CAP connections, or no fd for another: the listener let be while
         // a connection is open, whose going asks again. With none open,
         // nothing of its own will free one: asked again after a sleep
-        if (full && n == 1) { full = 0; umsleep(RETRY); continue; }
-        if ((full || n - 1 >= cap) && n > 1) p[1] = 0;
-        if (upoll(p, n, n > 1 ? 1000 : 0 - 1) < 0) { ufprintf(STDERR, "httpd: poll failed\n"); return 1; }
+        if (full && nconn == 0) { full = 0; umsleep(RETRY); continue; }
+        if ((full || nconn >= cap) && nconn > 0) p[1] = 0;
+        if (upoll(p, n, n > 1 || nu > 0 ? 1000 : 0 - 1) < 0) { ufprintf(STDERR, "httpd: poll failed\n"); return 1; }
         now = __time();
         i = 1;
         while (i < n) {
             k = who[i];
             ev = p[i * 3 + 2];
-            if (ev) c_last[k] = now;
-            if (ev & (POLL_ERR | POLL_NVAL)) closeconn(k);
-            else if (c_st[k] == C_READ && (ev & (POLL_IN | POLL_HUP))) readreq(k);
-            else if (c_st[k] == C_SEND && (ev & POLL_OUT)) sendsome(k);
-            else if (c_st[k] == C_SEND && (ev & POLL_HUP)) closeconn(k);
+            if (k >= NC) {
+                // an upstream: connected, or not; idle, and ended
+                u = k - NC;
+                if (ev && u_st[u] == U_CONN) {
+                    if (uconnect(u_rd[u], r_ip[u_r[u]], r_port[u_r[u]]) == 0) u_st[u] = U_IDLE; else updown(u);
+                }
+                else if (ev && u_st[u] == U_IDLE) { updown(u); u_tried[u] = 0; }
+            }
+            else if (c_st[k] == C_UPHEAD || c_st[k] == C_UPBODY) {
+                if (ev) c_last[k] = now;
+                if (ev & (POLL_ERR | POLL_NVAL)) {
+                    if (c_st[k] == C_UPHEAD) { u = c_u[k]; c_u[k] = 0 - 1; updown(u); jfail(k, 502, "the upstream's connection broke"); }
+                    else closeconn(k);
+                }
+                else if (ev & (POLL_IN | POLL_HUP)) { if (c_st[k] == C_UPHEAD) uphead(k); else upbody(k); }
+            }
+            else {
+                if (ev) c_last[k] = now;
+                if (ev & (POLL_ERR | POLL_NVAL)) closeconn(k);
+                else if (c_st[k] == C_READ && (ev & (POLL_IN | POLL_HUP))) readreq(k);
+                else if (c_st[k] == C_SEND && (ev & POLL_OUT)) sendsome(k);
+                else if (c_st[k] == C_SEND && (ev & POLL_HUP)) closeconn(k);
+            }
             ++i;
         }
+        dispatch();
         // -n: its answers given, and sent, it is done; a kept connection
         // with no request in it is not waited for
         if (limit > 0 && served >= limit) {
@@ -508,7 +908,11 @@ int main(int argc, char **argv) {
             while (k < NC) { if (c_st[k] == C_READ && c_rn[k] == 0 && c_nans[k] > 0) closeconn(k); ++k; }
         }
         busy = 0; k = 0; while (k < NC) { if (c_st[k] != C_FREE) busy = 1; ++k; }
-        if (limit > 0 && served >= limit && !busy) { uclose(lfd); return 0; }
+        if (limit > 0 && served >= limit && !busy) {
+            uclose(lfd);
+            u = 0; while (u < nu) { updown(u); ++u; }
+            return 0;
+        }
         if (p[1] && (p[2] & POLL_IN)) take();
     }
     return 0;

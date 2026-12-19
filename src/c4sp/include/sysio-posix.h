@@ -47,3 +47,24 @@ int sio_connect (char *host, int port) {
 }
 
 int sio_close (int fd) { return close(fd); }
+
+int sio_listen (int port) {
+	struct sockaddr_in a;
+	int fd, one;
+	if ((fd = socket(AF_INET, SOCK_STREAM, 0)) < 0) return -1;
+	one = 1;
+	setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+	memset(&a, 0, sizeof(a));
+	a.sin_family = AF_INET;
+	a.sin_port = htons(port);
+	if (bind(fd, (struct sockaddr *)&a, sizeof(a)) != 0 || listen(fd, 8) != 0) { close(fd); return -1; }
+	return fd;
+}
+
+int sio_accept (int fd) {
+	int k;
+	k = accept(fd, 0, 0);
+	return k < 0 ? -1 : k;
+}
+
+void sio_sleep (int ms) { fflush(stdout); usleep(ms * 1000); }

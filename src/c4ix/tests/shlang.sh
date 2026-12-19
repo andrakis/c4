@@ -27,6 +27,7 @@ mkdir /tmp/fl; echo > /tmp/fl/b.c; echo > /tmp/fl/a.c; echo > /tmp/fl/c.h
 for f in /tmp/fl/*.c; do echo $f; done
 for f in /tmp/fl/[ab]*; do echo bracket $f; done
 for f in /tmp/fl/[!a]*; do echo not-a $f; done
+w=; for a in 1 2 3 4; do for b in x y; do w=$w$a$b; done; done; echo nested $w
 echo '== break, continue, break 2, continue 2'
 for a in 1 2 3 4 5; do
   if [ $a = 2 ]; then continue; fi

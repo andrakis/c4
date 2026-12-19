@@ -213,7 +213,13 @@ static void deadlock(smp *s) {
   m0->status = -1;                       /* exits 255, as c4mp does */
 }
 
-/* up to max_cycles of machine time, a quantum per CPU per round */
+/* up to max_cycles of machine time, a quantum per CPU per round.
+ *
+ * The debugger (dbg.c) stops a CPU inside its quantum with STOP_DEBUG:
+ * the round ends there, the others between their quanta, and is kept
+ * (s->kept), so the next run goes on from that CPU, with what is left of
+ * its quantum and the round's sums as they were: a run a breakpoint
+ * stopped, resumed, is the same run, to the cycle (smp.js run) */
 int smp_run(smp *s, i64 max_cycles) {
   if (s->par) return par_run0(s, max_cycles);
   machine *m0 = s->cpu[0];
@@ -221,21 +227,38 @@ int smp_run(smp *s, i64 max_cycles) {
   int stop = STOP_BUDGET;
   s->running = 1;
   while (s->cycle < end) {
-    int ran = 0, waiting = 0, inputs = 0, sleepers = 0, sleep = 0;
+    int ran = 0, waiting = 0, inputs = 0, sleepers = 0, sleep = 0, k = 0, kept = s->kept;
     i64 most = 0;
-    for (int k = 0; k < s->n; k++) {
+    if (kept) {
+      ran = s->kept_ran; waiting = s->kept_waiting; inputs = s->kept_inputs; sleepers = s->kept_sleepers;
+      sleep = s->kept_sleep; most = s->kept_most; k = s->kept_k;
+      s->kept = 0;
+    }
+    for (; k < s->n; k++) {
       machine *m = s->cpu[k];
-      if (m->cpu_state == CPU_SLEEP) {
-        if (machine_sim_ms(m0) - m->wake_at < 0) { sleepers++; continue; }
-        m->cpu_state = CPU_RUN;
+      int again = kept && k == s->kept_k;
+      if (!again) {
+        if (m->cpu_state == CPU_SLEEP) {
+          if (machine_sim_ms(m0) - m->wake_at < 0) { sleepers++; continue; }
+          m->cpu_state = CPU_RUN;
+        }
+        if (m->cpu_state == CPU_WAIT) { waiting++; continue; }
+        if (m->cpu_state != CPU_RUN) continue;
+        ran++;
+      } else if (m->cpu_state != CPU_RUN) {      /* the debugger stepped it into a park or a halt */
+        if (m->cpu_state == CPU_WAIT) waiting++;
+        continue;
       }
-      if (m->cpu_state == CPU_WAIT) { waiting++; continue; }
-      if (m->cpu_state != CPU_RUN) continue;
-      ran++;
-      i64 before = m->cycle, left = end - s->cycle;
-      int r = machine_run(m, s->quantum < left ? s->quantum : left);
+      i64 before = again ? s->kept_before : m->cycle, left = end - s->cycle, q = s->quantum - (m->cycle - before);
+      int r = q > 0 ? machine_run(m, q < left ? q : left) : STOP_BUDGET;
       if (m->cycle - before > most) most = m->cycle - before;
       if (m0->halted) { s->cycle += most > 1 ? most : 1; s->running = 0; return STOP_HALT; }
+      if (r == STOP_DEBUG) {
+        s->kept = 1; s->kept_k = k; s->kept_before = before; s->kept_ran = ran; s->kept_waiting = waiting;
+        s->kept_inputs = inputs; s->kept_sleepers = sleepers; s->kept_sleep = sleep; s->kept_most = most;
+        s->running = 0;
+        return STOP_DEBUG;
+      }
       if (r == STOP_INPUT) inputs++;
       else if (r == STOP_SLEEP) {
         int other = 0;

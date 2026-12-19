@@ -12,8 +12,9 @@
 //   -w dir       a writable drive: files the guest writes land in dir
 //   -i           interactive: stdin streams to the keyboard as it arrives
 //   -hz MHz      how fast the machine claims to be (default 20)
-//   --fast       interactive runs go as fast as the host can instead of
-//                pacing to the machine's own clock
+//   --fast       interactive runs (and piped ones waiting on the writer)
+//                go as fast as the host can instead of pacing to the
+//                machine's own clock
 //   --mbox N     fit a mailbox of N bytes (c4bb's MBOX_* registers)
 //   --cpus N     N processors (smp.js, c4mp's instruction set), simulated:
 //                each runs -q instructions in turn (default 1000)
@@ -37,6 +38,11 @@
 //                in place: C4IX's own filesystem's (docs/c4ix-ext2.md)
 //   --no-accel   no accelerators (accel.js): a game draws with its own
 //                loops, as on any other machine
+//   --debug PORT the debugger (dbg.js) listens on 127.0.0.1:PORT, 0 for
+//                any free port; it says which on stderr. tools/c4dbg.mjs
+//                attaches (~/gate/plans/plan-debugger.md)
+//   --debug-wait ... and the machine waits, before its first instruction,
+//                for the debugger to say go
 //   --no-osaccel ... nor C4IX's own (src/c4ix/accel.mjs): its gunzip, tar and
 //                boot unpack the root archive in its own C
 //   --net udp:LPORT:[HOST:]PPORT
@@ -64,8 +70,13 @@
 //                libjs/images/dos
 //
 // The flags are c4bb's (src/c4bb/sim/cli.js), so a test can swap one
-// runner for the other. Piped stdin without -i is fed to the keyboard up
-// front with end-of-file set, which is how scripted OS sessions run:
+// runner for the other. Stdin that is no terminal, without -i, goes to the
+// keyboard as it is: a file whole before the boot, a pipe's bytes as they
+// come (what is there already before the boot), and its end is the
+// keyboard's end-of-file. While the machine waits on a pipe's writer (it
+// is still there, and nothing it sent is left) it is paced to the real
+// clock, as -i's is (--fast not); else it runs as fast as it can. That is
+// how scripted OS sessions run, as c4pc-host's do:
 //   printf 'ps\nexit\n' | node libjs/cli.js -d src/c4bb/images/disk src/c4bb/images/c4ix32.c4r
 
 import { readFileSync, readdirSync, statSync, writeFileSync, mkdirSync, existsSync, rmSync,
@@ -124,6 +135,8 @@ function parseArgs(argv) {
     else if (f === '--hv-cap') o.hvCap = parseInt(argv[++i], 10);
     else if (f === '--hv-relay') o.hvRelay = argv[++i];
     else if (f === '--no-mmu') o.mmu = false;
+    else if (f === '--debug') o.debug = parseInt(argv[++i], 10);
+    else if (f === '--debug-wait') o.debugWait = true;
     else if (f === '--') { i++; break; }
     else { console.error(`libjs: unknown option ${f}`); usage(); }
     i++;
@@ -240,6 +253,40 @@ async function hvControl(o) {
   return hvc;
 }
 
+// --debug: the debugger's server on a TCP port, one client at a time.
+// The host loop (main) asks it whether the machine may run.
+async function debugServer(machine, o, booted) {
+  const { Debug } = await import('./dbg.js');
+  const { DbgServer } = await import('./dbg-server.js');
+  const net = await import('node:net');
+  const dbg = new Debug().attach(machine);
+  let sock = null;
+  const srv = new DbgServer(dbg, s => { if (sock) sock.write(Buffer.from(s, 'latin1')); },
+    { wait: !!o.debugWait, image: { path: o.progPath, code: booted.img.codeBase, data: booted.img.dataBase } });
+  const listener = net.createServer(c => {
+    if (sock) { c.end(); return; }
+    sock = c;
+    c.setNoDelay(true);
+    srv.framer.acks = true;
+    c.on('data', d => srv.feed(d.toString('latin1')));
+    c.on('error', () => {});
+    c.on('close', () => {
+      sock = null;
+      // the client gone: its breakpoints go, and the machine runs on
+      for (const b of dbg.breakpoints()) dbg.removeBreak(b.id);
+      if (!srv.running && !srv.ended) srv.resumeAll();
+    });
+  });
+  await new Promise(res => listener.listen(o.debug, '127.0.0.1', res));
+  console.error(`libjs: debugger on 127.0.0.1:${listener.address().port}`);
+  srv.end = status => {
+    srv.exited(status);
+    listener.close();
+    return sock ? new Promise(res => sock.end(res)) : Promise.resolve();
+  };
+  return srv;
+}
+
 async function main(argv) {
   const o = parseArgs(argv);
   const image = new Uint8Array(readFileSync(o.progPath));
@@ -287,7 +334,11 @@ async function main(argv) {
   // --hv: VM 0 of the hypervisor (hv.js), its guests on threads (hvguest.mjs)
   const hvc = o.hv ? await hvControl(o) : null;
   if (hvc && hvc.vm0Card && !net) net = hvc.vm0Card;
-  const paced = (o.interactive || net || hvc) && !o.unpaced;
+  // paced to the real clock: at a terminal, on a network, the hypervisor's,
+  // and while it waits on a pipe's writer (piped, below): not while what
+  // the writer sent is still to be taken, or a big file through a pipe
+  // went at the speed C4IX takes keys at 20 MHz (300 KB: 113 s, not 12)
+  const pacedNow = () => (o.interactive || net || hvc || (piped && !machine.dev.rxFifo.length)) && !o.unpaced;
   const played = [];
   // the games' accelerators, the build's list (accel.js), before it starts
   if (o.accel !== false) await loadAccel(await accelManifest());
@@ -300,8 +351,12 @@ async function main(argv) {
   });
   const dev = machine.dev;
 
-  // Input. -i streams it; otherwise piped stdin is fed up front with EOF.
+  // Input. -i streams it, a terminal's way; otherwise stdin's bytes go to
+  // the keyboard as they are, a file's up front and a pipe's as they come
+  // (piped below), then end-of-file.
   let wake = null;                       // resolves a parked run loop
+  let piped = false;                     // stdin a pipe, not at its end yet
+  const stdinStreams = () => { try { const s = fstatSync(0); return s.isFIFO() || s.isSocket(); } catch { return false; } };
   const poke = () => { if (wake) { const w = wake; wake = null; w(); } };
   // a frame in ends a nap, as a key does
   if (net) net.onwake = poke;
@@ -340,18 +395,54 @@ async function main(argv) {
       }
       poke();
     });
+  } else if (!process.stdin.isTTY && stdinStreams()) {
+    // a pipe (or a socket): its bytes as the writer sends them, not all of
+    // it before the boot, which a session paced by a script (sleep between
+    // commands) or a writer that never ends would wait on forever.
+    // Until 2026-12-19 it was read whole first; c4pc-host's way since
+    // 2026-12-18 (host.c piped_in). Paused while the keyboard holds 16 MB:
+    // all a writer that has finished sent is the keyboard's before the
+    // boot, as it was when stdin was read whole, so a session fed by one
+    // is the same each time (paused at 64 KB, a test's input past that
+    // came in on the real clock's timing, between runs of 50M cycles)
+    piped = true;
+    process.stdin.on('data', buf => {
+      for (const b of buf) dev.rxFifo.push(b);
+      if (dev.rxFifo.length >= 1 << 24) process.stdin.pause();
+      poke();
+    });
+    process.stdin.on('end', () => { piped = false; dev.rxEof = true; poke(); });
+    process.stdin.on('error', () => { piped = false; dev.rxEof = true; poke(); });
+    process.stdin.resume();
+    // what the writer has sent already is the keyboard's at the boot, as a
+    // file's would be: turns of the event loop until one brings nothing,
+    // 25 ms at least (the stream's first read may come a turn or two late;
+    // with 1 ms, `printf ... |` lost the race and the session differed)
+    for (let n = -1, t = Date.now(); piped && dev.rxFifo.length < 1 << 24 && (n !== dev.rxFifo.length || Date.now() - t < 25);) {
+      n = dev.rxFifo.length;
+      await new Promise(res => setTimeout(res, 2));
+    }
   } else if (!process.stdin.isTTY) {
     try { for (const b of readFileSync(0)) dev.rxFifo.push(b); } catch { /* no stdin */ }
     dev.rxEof = true;
   } else {
     dev.rxEof = true;
   }
+  // a piped stdin's next bytes: the stream resumed once the guest has taken
+  // most of what it held. While it waits on the writer the machine is paced
+  // (pacedNow): on its own clock, waiting on a slow writer, its time went
+  // by as fast as it ran (with 8 s between two lines its uptime went 11 s
+  // on one CPU, 2750 s on four on threads)
+  const pipedIn = () => {
+    if (piped && process.stdin.isPaused() && dev.rxFifo.length < 1 << 22) process.stdin.resume();
+  };
 
-  boot(machine, image, o.progArgs, { mbox: o.mbox });
+  const booted = boot(machine, image, o.progArgs, { mbox: o.mbox });
+  const dsrv = o.debug !== undefined ? await debugServer(machine, o, booted) : null;
 
   const t0 = Date.now();
   const limit = o.maxCycles;
-  let status, parkedMs = 0;
+  let status, parkedMs = 0, wasPaced = false;
   // the machine's time: with several CPUs, the round robin's, not CPU 0's
   const clock = () => (machine.smp ? machine.smp.cycle : machine.cycle);
   // the parallel engine (par.js): CPU 0 answers the others between runs,
@@ -366,13 +457,29 @@ async function main(argv) {
       status = 9;
       break;
     }
+    // the debugger's: stopped, the machine waits for it to say go, and
+    // the time it waits is parked time, which the pacing does not catch up
+    if (dsrv && !dsrv.running) {
+      const t = Date.now();
+      await dsrv.whenRunning();
+      parkedMs += Date.now() - t;
+      if (dev.halted) { status = dev.status; break; }
+      continue;
+    }
     // Interactive and paced: slices of 16 simulated milliseconds, so the
     // pacing below never lets the machine get far ahead of the clock.
     // (--net: 4, as the page's worker runs, for a frame's sake: the socket's
     // datagrams are taken between slices)
-    const slice = paced ? dev.cyclesPerMs * (net ? 4 : 16) : 50e6;
+    const paced = pacedNow();
+    // paced again after a run at full speed: from the machine's time as it
+    // is, not back to the real clock's (the machine waited for that)
+    if (paced && !wasPaced) parkedMs = Date.now() - t0 - dev.simMs();
+    wasPaced = paced;
+    const slice = paced ? dev.cyclesPerMs * (net ? 4 : 16) : dsrv ? 2e6 : 50e6;
     const r = machine.run(Math.min(left, slice));
     flush();
+    if (dsrv && r === STOP.DEBUG) { dsrv.stopped('bp'); continue; }
+    if (dsrv && dsrv.pauseReq && r !== STOP.HALT && !dev.halted) { dsrv.stopped('pause'); continue; }
     if (par && !dev.halted) {
       par.service();
       // CPU 0 naps while the others work: for real, until an IPI. The
@@ -383,7 +490,8 @@ async function main(argv) {
       if (r === STOP.SLEEP && (par.othersRunning() || par.ipiFor0())) {
         const nap = dev.napMs;
         let slept = 0;
-        while (slept < nap && !par.ipiFor0() && !dev.halted) {
+        // (a CPU that stopped for the debugger ends it: CPU 0 stops too)
+        while (slept < nap && !par.ipiFor0() && !dev.halted && !par.dbgStopping()) {
           slept += par.sleepSync(nap - slept);
           flush();
           await new Promise(res => setImmediate(res));   // stdin, timers
@@ -405,10 +513,11 @@ async function main(argv) {
       stuck = 0;
     }
     if (snd) { const e = snd.drain(); if (e) for (const x of e) played.push(x); }
-    if (r === STOP.HALT) { status = dev.status; break; }
+    if (r === STOP.HALT) { status = dev.status; if (dsrv) await dsrv.end(status); break; }
+    pipedIn();
     if (r === STOP.INPUT) {
-      if (!o.interactive) {
-        // Batch: stdin is already at EOF, so a read cannot block. If one
+      if (!o.interactive && !piped) {
+        // Batch: stdin is at its end, so a read cannot block. If one
         // does, nothing will ever arrive.
         console.error('libjs: blocked on input with nothing left to read');
         status = 8;
@@ -423,7 +532,7 @@ async function main(argv) {
       parkedMs += Date.now() - t;
       continue;
     }
-    if (o.interactive || net || hvc) {
+    if (o.interactive || net || hvc || paced) {
       if (paced) {
         // Pace to the machine's own clock (cli.js in c4bb does the same):
         // a simulated second should take a real one, or `top` redraws

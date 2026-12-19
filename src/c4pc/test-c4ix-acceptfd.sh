@@ -37,7 +37,9 @@ want=$(sed -n '/^no fds: connect/,/^\.\.\. the client has it/p' $EXP)
 # the runs of hload: requests, at once
 LOADS="60:40 45:36 80:40 61:33 90:45"
 t=0; for l in $LOADS; do t=$((t + ${l%:*})); done
-{ echo 'wait 4'; echo 'nettest'; echo "httpd -d -q -n $t /bin"
+# httpd -d returns before its copy listens: hload a second on (it was
+# refused, on two processors, the copy not yet loaded)
+{ echo 'wait 4'; echo 'nettest'; echo "httpd -d -q -n $t /bin"; echo "sleep 1"
   for l in $LOADS; do echo "hload -n ${l%:*} -c ${l#*:} -q http://localhost/hello"; done
   echo 'exit'; } > $W/in.txt
 for bits in ${ACCEPTFD_BITS:-32 64}; do

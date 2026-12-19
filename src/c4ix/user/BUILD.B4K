@@ -208,6 +208,15 @@ DEPS $(OUT)/user/c4exporter.c4o : src/c4ix/user/c4exporter.c $(U) src/c4ix/inclu
 RUN $(LC) src/c4ix/user/c4exporter.c $(OUT)/user/c4exporter.c4o
 DEPS $(OUT)/bin/c4ix-c4exporter.c4r : $(OUT)/user/c4exporter.c4o $(LIBC)
 RUN c4rlink $(OUT)/user/c4exporter.c4o -l $(LIBC) -o $(OUT)/bin/c4ix-c4exporter.c4r
+# cedb (docs/codeengine.md): three modules, src/c4ix/ce, linked together
+DEPS $(OUT)/user/ce_ces1.c4o : src/c4ix/ce/ce_ces1.c src/c4ix/ce/ce_backend.h $(U)
+RUN $(LC) src/c4ix/ce/ce_ces1.c $(OUT)/user/ce_ces1.c4o
+DEPS $(OUT)/user/ce_c4rx.c4o : src/c4ix/ce/c4rx.c src/c4ix/ce/ce_backend.h src/c4ix/ce/ce_ops.h $(U)
+RUN $(LC) src/c4ix/ce/c4rx.c $(OUT)/user/ce_c4rx.c4o
+DEPS $(OUT)/user/cedb.c4o : src/c4ix/ce/cedb.c src/c4ix/ce/ce_backend.h $(U) src/c4ix/include/c4ix_net.h
+RUN $(LC) src/c4ix/ce/cedb.c $(OUT)/user/cedb.c4o
+DEPS $(OUT)/bin/c4ix-cedb.c4r : $(OUT)/user/ce_ces1.c4o $(OUT)/user/ce_c4rx.c4o $(OUT)/user/cedb.c4o $(LIBC)
+RUN c4rlink $(OUT)/user/ce_ces1.c4o $(OUT)/user/ce_c4rx.c4o $(OUT)/user/cedb.c4o -l $(LIBC) -o $(OUT)/bin/c4ix-cedb.c4r
 DEPS $(OUT)/user/nslookup.c4o : src/c4ix/user/nslookup.c $(U) src/c4ix/include/c4ix_net.h
 RUN $(LC) src/c4ix/user/nslookup.c $(OUT)/user/nslookup.c4o
 DEPS $(OUT)/bin/c4ix-nslookup.c4r : $(OUT)/user/nslookup.c4o $(LIBC)

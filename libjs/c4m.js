@@ -114,8 +114,10 @@ export const MMU_BASE = 0x500, MMU_END = 0x540;
 // PARK and CPUHALT are one processor's, never the machine's (smp.js).
 // SWITCH is the MMU's (mmu.js): the mode changed, and with it the loop to
 // run. It never leaves Machine.run.
-export const STOP = { BUDGET: 0, HALT: 1, INPUT: 2, SLEEP: 3, PARK: 4, CPUHALT: 5, SWITCH: 6 };
-export const STOP_NAMES = ['budget', 'halt', 'input', 'sleep', 'park', 'cpuhalt', 'switch'];
+// DEBUG is the debugger's (dbg.js): a breakpoint or a watchpoint stopped
+// this processor, before the instruction at pc ran; dbg.stopped says which.
+export const STOP = { BUDGET: 0, HALT: 1, INPUT: 2, SLEEP: 3, PARK: 4, CPUHALT: 5, SWITCH: 6, DEBUG: 7 };
+export const STOP_NAMES = ['budget', 'halt', 'input', 'sleep', 'park', 'cpuhalt', 'switch', 'debug'];
 
 // SMP (smp.js, c4mp's instruction set): where a started CPU's entry
 // function returns -- a CPUH word in the ROM -- and the CPU-local window,
@@ -165,6 +167,9 @@ export class Machine {
     this.sharedMem = typeof SharedArrayBuffer !== 'undefined' && arena.u8.buffer instanceof SharedArrayBuffer;
     // for tests: an IPI only as a trap enters its handler (boundary)
     this.ipiAtTrap = false;
+    // The debugger (dbg.js) while one is attached: run() hands over to it,
+    // and it runs the plain loops unless a breakpoint or watchpoint is set
+    this.dbg = null;
     this.reset();
   }
 
@@ -1171,6 +1176,10 @@ export class Machine {
   run(maxCycles) {
     // with CPUs, the boot CPU's run is the round robin's (smp.js)
     if (this.smp && !this.smp.running) return this.smp.run(maxCycles);
+    // a debugger attached: its loops, which are these with a look at
+    // each instruction, or these themselves (dbg.js). One test a run, none
+    // an instruction: the loops below are untouched.
+    if (this.dbg !== null) return this.dbg.run(this, maxCycles);
     // with the MMU on, user mode runs a loop of its own (mmu.js), and
     // the MMU says which loop runs when
     if (this.mmu !== null && this.mmu.on) return this.mmu.run(maxCycles);

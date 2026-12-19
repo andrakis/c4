@@ -184,6 +184,7 @@ int main(int argc, char **argv) {
     boot_cycles0 = __c4_cycles();
     boot_ms0 = __time();
     sched_early();
+    c4ix_dbg_init();
     // -v: the kernel log on the console too, from the first line to the
     // last; -q: not even the boot's
     quiet = 0;

@@ -171,6 +171,8 @@ libjs/images/
 # make suite (tools/suite.mjs): its logs, and what it learned of each test
 .suite/
 .check/
+# tools/ce/test-ce-import.sh's stores (removed when it passes)
+/.ce-import/
 .suite-stats.json
 /c4pc-host
 /c4pc.elf
@@ -179,6 +181,7 @@ libjs/images/
 /c4pc-host-pi
 /c4pcw64.elf
 /.c4pc/
+/.dbg/
 /C4PC.COM
 /c4pc.iso
 /c4cxx

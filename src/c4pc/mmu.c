@@ -630,7 +630,9 @@ static word rw_page(mmu *u, word va) {
  * are one run, and grown by up to STACK_GROW pages each way while the next
  * page follows on in physical memory. 0 if a word either side of sp is
  * not the task's to write */
-static int s_fix(mmu *u, word sp) {
+/* always inline, as these four were when run_user was their one caller: it is now
+ * compiled twice (mmu-loop.h), and its plain copy keeps them as it had them */
+static inline __attribute__((always_inline)) int s_fix(mmu *u, word sp) {
   word lo = (sp - WB) & ~4095, hi = sp & ~4095;
   word p = rw_page(u, lo);
   if (p < 0) return 0;
@@ -661,7 +663,7 @@ static int s_fix(mmu *u, word sp) {
 
 /* sp is outside the task's writable memory: the fault the next push or
  * pop would take, raised before the instruction runs */
-static void stack_fault(mmu *u, word sp) {
+static inline __attribute__((always_inline)) void stack_fault(mmu *u, word sp) {
   if (rw_page(u, sp - WB) < 0) refuse(u, sp - WB, FK_WRITE);
   else refuse(u, sp, FK_READ);
   raise_(u);
@@ -701,7 +703,7 @@ __attribute__((noinline)) static int p_wr16(mmu *u, word x, word v) {
  * c_len leaves out its last word, so that an instruction that starts
  * inside it has its operand inside too. The last CODE_WINS windows are
  * kept. Raises a fault (the caller looks at m->mode) if pc may not be run */
-static void c_fill(mmu *u, word pc) {
+static inline __attribute__((always_inline)) void c_fill(mmu *u, word pc) {
   machine *m = u->m; i32 *w = u->cwins;
   if ((uword)pc < 0x1000) {
     /* the ROM's TLEV word, where trap frames return, and the CPUH word;
@@ -749,6 +751,7 @@ static void c_fill(mmu *u, word pc) {
 
 /* ---------------------------------------------------------------- */
 static int run_user(mmu *u, i64 max_cycles);
+static int run_user_dbg(mmu *u, i64 max_cycles);
 
 /* up to max_cycles, in whichever loop the mode calls for: kernel mode is
  * the engine's loop; a TLEV into user mode leaves it with STOP_SWITCH,
@@ -760,6 +763,17 @@ int mmu_run(mmu *u, i64 max_cycles) {
     i64 left = end - m->cycle;
     if (left <= 0) return STOP_BUDGET;
     int s = !(m->mode && u->on) ? eng_run_plain(m, left) : run_user(u, left);
+    if (s != STOP_SWITCH) return s;
+  }
+}
+/* ... the debugger's (dbg.c): the loops' copies with its looks */
+int mmu_run_dbg(mmu *u, i64 max_cycles) {
+  machine *m = u->m;
+  i64 end = m->cycle + max_cycles;
+  for (;;) {
+    i64 left = end - m->cycle;
+    if (left <= 0) return STOP_BUDGET;
+    int s = !(m->mode && u->on) ? eng_run_plain_dbg(m, left) : run_user_dbg(u, left);
     if (s != STOP_SWITCH) return s;
   }
 }
@@ -801,7 +815,7 @@ __attribute__((noinline)) static void opcd_user(mmu *u, word op, word ip, word s
 /* a double's FPU sub-op from the loop, or 0 for the long way: a page not
  * in the arrays, or a double across two. Nothing is done until all of it
  * is known, so the long way can start again from nothing */
-static int fpu_user(mmu *u, word op, word pa, word pb, word pr) {
+static inline __attribute__((always_inline)) int fpu_user(mmu *u, word op, word pa, word pb, word pr) {
   if (op == 21) return 0;
   i32 *rd = u->rd, *wr = u->wr; int bit = 1 << (op - 17);
   word a = pa, ib = 0, ir = 0, p; uword v;
@@ -846,334 +860,16 @@ static i64 next_multiple(i64 cycle, word interval) { return (cycle / interval + 
  * 0 (an identity map), which hands over to the general loop for good
  * (general) the first time a window is not: STOP_SWITCH, one cycle on, as
  * here when !general. */
-static int run_user(mmu *u, i64 max_cycles) {
-  machine *m = u->m;
-  word *const mw = m->w;
-  u8 *const mu = m->u8;
-  const u32 wm = m->wmask;
-#define MW(x) mw[((uword)(x) >> WSH) & wm]
-  const i32 *const rd = u->rd, *const wr = u->wr;
-  if (m->dv->halted) return STOP_HALT;
-  const int ident = !u->general;
-  word pc = m->pc, sp = m->sp, bp = m->bp, a = m->a;
-  i64 cycle = m->cycle;
-  const i64 end = cycle + max_cycles;
-  word interval = m->cycle_interval;
-  i64 next_irq = interval > 0 ? next_multiple(cycle, interval) : 0;
-  int chk = eng_need_checks(m);
-  i64 next_chk = 0, lim = -1, yy;
-  int stop = STOP_BUDGET;
-  word op = 0, x = 0, y = 0, p = 0; uword v = 0;
-  word s_lo = u->s_lo, s_len = u->s_len, s_off = u->s_off;
-  word c_lo = u->c_lo, c_len = u->c_len, c_off = u->c_off;
-  m->vm = 1;
-#define SAVEP(P) (m->pc = (P), m->sp = sp, m->bp = bp, m->a = a, m->cycle = cycle)
-#define LOAD() (pc = m->pc, sp = m->sp, bp = m->bp, a = m->a)
-#define SWITCH_OUT() do { stop = STOP_SWITCH; goto out; } while (0)
-#define FAULTED() do { if (!m->mode) SWITCH_OUT(); } while (0)
-#define FAULTED_H() do { if (!m->mode || m->dv->halted) { stop = m->dv->halted ? STOP_HALT : STOP_SWITCH; goto out; } } while (0)
-#define URECHECK() do { interval = m->cycle_interval; \
-    next_irq = interval > 0 ? next_multiple(cycle, interval) : 0; \
-    chk = eng_need_checks(m); next_chk = 0; lim = -1; } while (0)
-  /* how far the code window is good for after a jump (no -1: the jump's own) */
-#define CODE_LIM() do { if ((uword)(pc - c_lo) < (uword)c_len) { \
-      yy = cycle + ((word)((uword)c_lo + (uword)c_len + WB - (uword)pc) >> (WSH + 1)); if (yy < lim) lim = yy; } else lim = -1; } while (0)
-#define STACK_LIM() do { x = sp - s_lo; if (x < WB || x > s_len - WB) lim = -1; \
-    else { yy = cycle + ((x < s_len - x ? x : s_len - x) >> WSH); if (yy < lim) lim = yy; } } while (0)
-#define CW(x) MW((uword)(x) + (uword)c_off)
-#define SW(x) MW((uword)(x) + (uword)s_off)
-
-  for (;;) {
-    if (++cycle > lim) {
-      if (cycle > end) { --cycle; break; }
-      if (chk && cycle >= next_chk) {
-        SAVEP(pc);
-        next_chk = eng_boundary(m, cycle, next_irq);
-        next_irq = m->b_next_irq;
-        if (m->b_fired) {
-          LOAD();
-          interval = m->cycle_interval;
-          chk = eng_need_checks(m);
-          FAULTED_H();
-        }
-      }
-      /* the code window: pc has left it, or may have */
-      if ((uword)(pc - c_lo) >= (uword)c_len) {
-        SAVEP(pc);
-        c_fill(u, pc);
-        FAULTED_H();
-        c_lo = u->c_lo; c_len = u->c_len; c_off = u->c_off;
-        if (ident && c_off != 0) { u->general = 1; SWITCH_OUT(); }
-      }
-      /* the stack window: a word either side of sp */
-      x = sp - s_lo;
-      if (x < WB || x > s_len - WB) {
-        SAVEP(pc);
-        if (!s_fix(u, sp)) {
-          stack_fault(u, sp);
-          stop = m->dv->halted ? STOP_HALT : STOP_SWITCH;
-          goto out;
-        }
-        s_lo = u->s_lo; s_len = u->s_len; s_off = u->s_off;
-        if (ident && s_off != 0) { u->general = 1; SWITCH_OUT(); }
-        x = sp - s_lo;
-      }
-      /* how many instructions run before the next look */
-      lim = chk && next_chk - 1 < end ? next_chk - 1 : end;
-      yy = cycle + ((word)((uword)c_lo + (uword)c_len + WB - (uword)pc) >> (WSH + 1)) - 1;
-      if (yy < lim) lim = yy;
-      yy = cycle + ((x < s_len - x ? x : s_len - x) >> WSH) - 1;
-      if (yy < lim) lim = yy;
-      if (lim < cycle) lim = cycle;
-    }
-
-    op = CW(pc);
-    pc += WB;
-
-    switch (op) {
-      case OP_LEA: a = (word)((uword)bp + ((uword)CW(pc) << WSH)); pc += WB; break;
-      case OP_IMM: a = CW(pc); pc += WB; break;
-      case OP_JMP: pc = CW(pc); CODE_LIM(); break;
-      case OP_JSR: sp -= WB; SW(sp) = pc + WB; pc = CW(pc); CODE_LIM(); break;
-      case OP_BZ: if (a) pc += WB; else { pc = CW(pc); CODE_LIM(); } break;
-      case OP_BNZ: if (a) { pc = CW(pc); CODE_LIM(); } else pc += WB; break;
-      case OP_ENT:
-        sp -= WB; SW(sp) = bp; bp = sp;
-        sp = (word)((uword)sp - ((uword)CW(pc) << WSH)); pc += WB;
-        STACK_LIM();
-        break;
-      case OP_ADJ: sp = (word)((uword)sp + ((uword)CW(pc) << WSH)); pc += WB; STACK_LIM(); break;
-      case OP_LEV:
-        if ((i64)(uword)(bp - s_lo) < (i64)s_len - WB) { x = SW(bp); y = SW(bp + WB); }
-        else {
-          SAVEP(pc - WB);
-          x = s_rd(u, bp);
-          FAULTED();
-          y = s_rd(u, bp + WB);
-          FAULTED();
-        }
-        sp = bp + 2 * WB; bp = x; pc = y;
-        STACK_LIM();
-        CODE_LIM();
-        break;
-      case OP_LI:
-        v = (uword)a >> 12; p = v < LIMIT ? rd[v] : -1;
-        if (p >= 0 && (a & (WB - 1)) == 0) a = mw[((uword)p | ((uword)a & 4095)) >> WSH];
-        else { SAVEP(pc - WB); a = p_rd32(u, a); FAULTED(); }
-        break;
-      case OP_LC:
-        v = (uword)a >> 12; p = v < LIMIT ? rd[v] : -1;
-        if (p >= 0) a = (int8_t)mu[(uword)p | ((uword)a & 4095)];
-        else { SAVEP(pc - WB); a = p_rd8(u, a); FAULTED(); }
-        break;
-      case OP_SI:
-        x = SW(sp);
-        v = (uword)x >> 12; p = v < LIMIT ? wr[v] : -1;
-        if (p >= 0 && (x & (WB - 1)) == 0) { mw[((uword)p | ((uword)x & 4095)) >> WSH] = a; sp += WB; }
-        else {
-          SAVEP(pc - WB);
-          p_wr32(u, x, a);
-          FAULTED_H();
-          sp += WB;
-          /* a store into the device window can change what is pending */
-          URECHECK();
-        }
-        break;
-      case OP_SC:
-        x = SW(sp);
-        v = (uword)x >> 12; p = v < LIMIT ? wr[v] : -1;
-        if (p >= 0) { mu[(uword)p | ((uword)x & 4095)] = (u8)a; sp += WB; }
-        else {
-          SAVEP(pc - WB);
-          p_wr8(u, x, a);
-          FAULTED_H();
-          sp += WB;
-          URECHECK();
-        }
-        a = (int8_t)a;
-        break;
-      /* 16 bits: both bytes in one page, or the long way */
-      case OP_LH:
-      case OP_LHU:
-        v = (uword)a >> 12; p = v < LIMIT ? rd[v] : -1;
-        if (p >= 0 && (a & 4095) != 4095) { y = (word)((uword)p | ((uword)a & 4095)); a = mu[y] | mu[y + 1] << 8; }
-        else { SAVEP(pc - WB); a = p_rd16(u, a); FAULTED(); }
-        if (op == OP_LH) a = (int16_t)a; else a = a & 0xffff;
-        break;
-      case OP_SH:
-        x = SW(sp);
-        v = (uword)x >> 12; p = v < LIMIT ? wr[v] : -1;
-        if (p >= 0 && (x & 4095) != 4095) { y = (word)((uword)p | ((uword)x & 4095)); mu[y] = (u8)a; mu[y + 1] = (u8)(a >> 8); sp += WB; }
-        else {
-          SAVEP(pc - WB);
-          p_wr16(u, x, a);
-          FAULTED_H();
-          sp += WB;
-          URECHECK();
-        }
-        break;
-      case OP_LSR: a = (word)((uword)SW(sp) >> (a & (WBITS - 1))); sp += WB; break;
-      case OP_LCU:
-        v = (uword)a >> 12; p = v < LIMIT ? rd[v] : -1;
-        if (p >= 0) a = mu[(uword)p | ((uword)a & 4095)];
-        else { SAVEP(pc - WB); a = p_rd8(u, a) & 255; FAULTED(); }
-        break;
-      case OP_PSH: sp -= WB; SW(sp) = a; break;
-      case OP_OR: a = SW(sp) | a; sp += WB; break;
-      case OP_XOR: a = SW(sp) ^ a; sp += WB; break;
-      case OP_AND: a = SW(sp) & a; sp += WB; break;
-      case OP_EQ: a = SW(sp) == a; sp += WB; break;
-      case OP_NE: a = SW(sp) != a; sp += WB; break;
-      case OP_LT: a = SW(sp) < a; sp += WB; break;
-      case OP_GT: a = SW(sp) > a; sp += WB; break;
-      case OP_LE: a = SW(sp) <= a; sp += WB; break;
-      case OP_GE: a = SW(sp) >= a; sp += WB; break;
-      case OP_SHL: a = (word)((uword)SW(sp) << (a & (WBITS - 1))); sp += WB; break;
-      case OP_SHR: a = SW(sp) >> (a & (WBITS - 1)); sp += WB; break;
-      case OP_ADD: a = (word)((uword)SW(sp) + (uword)a); sp += WB; break;
-      case OP_SUB: a = (word)((uword)SW(sp) - (uword)a); sp += WB; break;
-      case OP_MUL: a = (word)((uword)SW(sp) * (uword)a); sp += WB; break;
-      case OP_DIV: { word t = SW(sp); a = a == 0 ? 0 : a == -1 ? (word)((uword)0 - (uword)t) : t / a; sp += WB; break; }
-      case OP_MOD: { word t = SW(sp); a = a == 0 ? 0 : a == -1 ? 0 : t % a; sp += WB; break; }
-
-      case OP_LDL:
-        y = (word)((uword)bp + ((uword)CW(pc) << WSH));
-        if ((uword)(y - s_lo) < (uword)s_len) a = SW(y);
-        else { SAVEP(pc - WB); a = s_rd(u, y); FAULTED(); }
-        pc += WB;
-        break;
-      case OP_LDG:
-        x = CW(pc);
-        v = (uword)x >> 12; p = v < LIMIT ? rd[v] : -1;
-        if (p >= 0 && (x & (WB - 1)) == 0) a = mw[((uword)p | ((uword)x & 4095)) >> WSH];
-        else { SAVEP(pc - WB); a = p_rd32(u, x); FAULTED(); }
-        pc += WB;
-        break;
-      case OP_PSHL:
-        y = (word)((uword)bp + ((uword)CW(pc) << WSH));
-        if ((uword)(y - s_lo) < (uword)s_len) a = SW(y);
-        else { SAVEP(pc - WB); a = s_rd(u, y); FAULTED(); }
-        sp -= WB; SW(sp) = a; pc += WB;
-        break;
-      case OP_PSHG:
-        x = CW(pc);
-        v = (uword)x >> 12; p = v < LIMIT ? rd[v] : -1;
-        if (p >= 0 && (x & (WB - 1)) == 0) a = mw[((uword)p | ((uword)x & 4095)) >> WSH];
-        else { SAVEP(pc - WB); a = p_rd32(u, x); FAULTED(); }
-        sp -= WB; SW(sp) = a; pc += WB;
-        break;
-      case OP_LEAP: a = (word)((uword)bp + ((uword)CW(pc) << WSH)); pc += WB; sp -= WB; SW(sp) = a; break;
-      case OP_IMMP: a = CW(pc); pc += WB; sp -= WB; SW(sp) = a; break;
-      case OP_LIP:
-        v = (uword)a >> 12; p = v < LIMIT ? rd[v] : -1;
-        if (p >= 0 && (a & (WB - 1)) == 0) a = mw[((uword)p | ((uword)a & 4095)) >> WSH];
-        else { SAVEP(pc - WB); a = p_rd32(u, a); FAULTED(); }
-        sp -= WB; SW(sp) = a;
-        break;
-      case OP_ADDL:
-        x = (word)((uword)SW(sp) + (uword)a);
-        v = (uword)x >> 12; p = v < LIMIT ? rd[v] : -1;
-        if (p >= 0 && (x & (WB - 1)) == 0) a = mw[((uword)p | ((uword)x & 4095)) >> WSH];
-        else { SAVEP(pc - WB); a = p_rd32(u, x); FAULTED(); }
-        sp += WB;
-        break;
-      case OP_STL:
-        y = (word)((uword)bp + ((uword)CW(pc) << WSH));
-        if ((uword)(y - s_lo) < (uword)s_len) SW(y) = a;
-        else { SAVEP(pc - WB); s_wr(u, y, a); FAULTED(); }
-        pc += WB;
-        break;
-      case OP_POPA: a = SW(sp); sp += WB; break;
-
-      case OP_JSRI:
-        x = CW(pc);
-        v = (uword)x >> 12; p = v < LIMIT ? rd[v] : -1;
-        if (p >= 0 && (x & (WB - 1)) == 0) x = mw[((uword)p | ((uword)x & 4095)) >> WSH];
-        else { SAVEP(pc - WB); x = p_rd32(u, x); FAULTED(); }
-        sp -= WB; SW(sp) = pc + WB; pc = x; CODE_LIM();
-        break;
-      case OP_JSRS:
-        y = (word)((uword)bp + ((uword)CW(pc) << WSH));
-        if ((uword)(y - s_lo) < (uword)s_len) x = SW(y);
-        else { SAVEP(pc - WB); x = s_rd(u, y); FAULTED(); }
-        sp -= WB; SW(sp) = pc + WB; pc = x; CODE_LIM();
-        break;
-      case OP_JMPA: pc = a; CODE_LIM(); break;
-      case OP__JMP: pc = SW(sp); sp += WB; CODE_LIM(); break;
-      case OP__ADJ: sp = (word)((uword)sp + ((uword)SW(sp) << WSH)); STACK_LIM(); break;
-      case OP_C4CY: a = (word)cycle; break;
-
-      case OP_OPCD:
-        op = SW(sp);
-        if (has_operand(op)) {
-          /* as the engine does: a (usually missed) OPV, then C4CY */
-          SAVEP(pc);
-          eng_opv_trap(m, op);
-          LOAD();
-          FAULTED();
-          a = (word)cycle;
-          lim = -1;
-          break;
-        }
-        if (is_plain_op(op)) {
-          SAVEP(pc);
-          opcd_user(u, op, pc - WB, sp, bp, a);
-          FAULTED_H();
-          LOAD();
-          URECHECK();
-          break;
-        }
-        goto fpu;
-
-      case OP_FPU:
-      fpu:
-        /* a float's, on the stack, if all of it is in the window (which
-         * promises a word either side of sp, no more) */
-        if (op == OP_FPU) {
-          y = SW(sp);
-          if ((uword)(y - 1) < 8 && !m->no_fpu && sp - s_lo <= s_len - 3 * WB) {
-            a = fpu_float(y, SW(sp + WB), SW(sp + 2 * WB));
-            break;
-          }
-          /* ... and a double's, if its addresses are in the arrays */
-          if ((uword)(y - 17) < 10 && !m->no_fpu && sp - s_lo <= s_len - 4 * WB) {
-            if (fpu_user(u, y, SW(sp + WB), SW(sp + 2 * WB), SW(sp + 3 * WB))) { a = u->fpu_v; break; }
-          }
-        }
-        /* fall through */
-      default: {
-        SAVEP(pc);
-        int s = sys_user(u, op, pc - WB, sp, bp, a);
-        LOAD();
-        cycle = m->cycle;
-        URECHECK();
-        if (s != STOP_BUDGET) { stop = s; goto out; }
-        if (m->dv->halted) { stop = STOP_HALT; goto out; }
-        FAULTED();
-      }
-    }
-  }
-out:
-  /* a fault or a trap left the registers in the machine already */
-  if (m->mode && m->vm) { m->pc = pc; m->sp = sp; m->bp = bp; m->a = a; }
-  m->cycle = cycle;
-  u->s_lo = s_lo; u->s_len = s_len; u->s_off = s_off;
-  u->c_lo = c_lo; u->c_len = c_len; u->c_off = c_off;
-  m->vm = 0;
-  if (m->dv->halted) stop = STOP_HALT;
-  return stop;
-#undef MW
-#undef SAVEP
-#undef LOAD
-#undef SWITCH_OUT
-#undef FAULTED
-#undef FAULTED_H
-#undef URECHECK
-#undef CODE_LIM
-#undef STACK_LIM
-#undef CW
-#undef SW
-}
+#define RUN_NAME run_user
+#define RUN_DBG 0
+#include "mmu-loop.h"
+#undef RUN_NAME
+#undef RUN_DBG
+#define RUN_NAME run_user_dbg
+#define RUN_DBG 1
+#include "mmu-loop.h"
+#undef RUN_NAME
+#undef RUN_DBG
 
 /* the physical page at va for an accelerator's read or write (accel.c,
  * accel.js's mmu.page and throw FAULT) */

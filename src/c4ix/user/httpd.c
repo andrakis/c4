@@ -31,7 +31,7 @@
 #include "c4ix_net.h"
 
 enum {
-    NC = 63, NPOLL = 64, RQ = 1024, OB = 2048, PATHMAX = 256, IDLE = 10000,
+    NC = 63, NPOLL = 64, RQ = 1024, OB = 2048, PATHMAX = 256, IDLE = 10000, RETRY = 100,
     C_FREE = 0, C_READ = 1, C_SEND = 2, CR = 13,
     O_NONBLOCK = 2048
 };
@@ -324,13 +324,15 @@ static void refill(int k) {
     answered(k);
 }
 
-// a new connection: a slot for it, or a 503. None taken with no fd free
-// (the kernel's EMFILE, the connection left on the queue): FULL until a
-// connection or a file is closed
+// a new connection: a slot for it, or a 503. None taken (no fd free, the
+// kernel's EMFILE, or no file for it, ENFILE: the connection left on the
+// queue, the listener still ready): FULL until a connection or a file is
+// closed, or with none open, a while (the loop's sleep). Asked again at
+// once, accept would fail at once, over and over
 static void take() {
     int k, fd, ip, port;
     char *p, busy[96];
-    if ((fd = uaccept4(lfd, &ip, &port, O_NONBLOCK)) < 0) { if (fd == 0 - 24) full = 1; return; }
+    if ((fd = uaccept4(lfd, &ip, &port, O_NONBLOCK)) < 0) { full = 1; return; }
     k = 0;
     while (k < NC && c_st[k] != C_FREE) ++k;
     if (k == NC) {
@@ -482,8 +484,10 @@ int main(int argc, char **argv) {
             ++k;
         }
         // CAP connections, or no fd for another: the listener let be while
-        // a connection is open, whose going asks again
-        if ((full || n - 1 >= cap) && n > 1) p[1] = 0; else full = 0;
+        // a connection is open, whose going asks again. With none open,
+        // nothing of its own will free one: asked again after a sleep
+        if (full && n == 1) { full = 0; umsleep(RETRY); continue; }
+        if ((full || n - 1 >= cap) && n > 1) p[1] = 0;
         if (upoll(p, n, n > 1 ? 1000 : 0 - 1) < 0) { ufprintf(STDERR, "httpd: poll failed\n"); return 1; }
         now = __time();
         i = 1;

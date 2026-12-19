@@ -52,6 +52,7 @@ export class Smp {
     this.dev.timeSource = this;
     this.cycle = 0;
     this.running = false;
+    this.round = null;              // a round the debugger stopped, to go on with (run)
   }
 
   // __c4_cpu_start(id, entry, stacktop): the guest's function on the
@@ -105,28 +106,48 @@ export class Smp {
     return 1;
   }
 
-  // Up to maxCycles of machine time, a quantum per CPU per round
+  // Up to maxCycles of machine time, a quantum per CPU per round.
+  //
+  // The debugger (dbg.js) stops a CPU inside its quantum with STOP.DEBUG:
+  // the round ends there, the others between their quanta, and is kept
+  // (this.round), so the next run goes on from that CPU, with what is left
+  // of its quantum, and the round's sums as they were. A run a breakpoint
+  // stopped, resumed, is the same run, to the cycle, as one it never
+  // stopped (plan-debugger.md 3.4; test-dbg-smp).
   run(maxCycles) {
-    const dev = this.dev, m0 = this.machines[0];
+    const dev = this.dev, m0 = this.machines[0], n = this.machines.length;
     const end = this.cycle + maxCycles;
     let stop = STOP.BUDGET;
     this.running = true;
     try {
       while (this.cycle < end) {
-        let ran = 0, waiting = 0, inputs = 0, most = 0, sleep = false, sleepers = 0;
-        for (const m of this.machines) {
-          if (m.cpuState === 'sleep') {
-            if (dev.simMs() - m.wakeAt < 0) { sleepers++; continue; }
-            m.cpuState = 'run';
+        let ran = 0, waiting = 0, inputs = 0, most = 0, sleep = false, sleepers = 0, i = 0;
+        const kept = this.round;
+        if (kept) ({ ran, waiting, inputs, most, sleep, sleepers, i } = kept);
+        this.round = null;
+        for (; i < n; i++) {
+          const m = this.machines[i], again = kept !== null && i === kept.i;
+          if (!again) {
+            if (m.cpuState === 'sleep') {
+              if (dev.simMs() - m.wakeAt < 0) { sleepers++; continue; }
+              m.cpuState = 'run';
+            }
+            if (m.cpuState === 'wait') { waiting++; continue; }
+            if (m.cpuState !== 'run') continue;
+            ran++;
+          } else if (m.cpuState !== 'run') {              // the debugger stepped it into a park or a halt
+            if (m.cpuState === 'wait') waiting++;
+            continue;
           }
-          if (m.cpuState === 'wait') { waiting++; continue; }
-          if (m.cpuState !== 'run') continue;
-          ran++;
           dev.machine = m;
-          const before = m.cycle;
-          const r = m.run(Math.min(this.quantum, end - this.cycle));
+          const before = again ? kept.before : m.cycle, q = this.quantum - (m.cycle - before);
+          const r = q > 0 ? m.run(Math.min(q, end - this.cycle)) : STOP.BUDGET;
           if (m.cycle - before > most) most = m.cycle - before;
           if (dev.halted) { this.cycle += Math.max(most, 1); return STOP.HALT; }
+          if (r === STOP.DEBUG) {
+            this.round = { ran, waiting, inputs, most, sleep, sleepers, i, before };
+            return STOP.DEBUG;
+          }
           if (r === STOP.INPUT) inputs++;
           else if (r === STOP.SLEEP) {
             if (this.machines.some(o => o !== m && o.cpuState === 'run')) {

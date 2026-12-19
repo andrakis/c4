@@ -12,8 +12,10 @@
 # error when N was past the first read (Busybox's patch 0014).
 #
 # ftpd -t 1, over loopback: a transfer of some seconds, which at 64 bits the
-# first alarm cut off ("421 Timeout": the same patch). ping -w 2, which
-# stopped at once there, before its first packet.
+# first alarm cut off ("421 Timeout": the same patch),
+# 1 MB of it: since the minimal root archive (2026-12-18) the 64-bit system
+# sends half that in under 2 s. ping -w 2, which stopped at once there,
+# before its first packet.
 #
 # The tools are this tree's (TAIL_IMAGES, default src/c4bb/images;
 # .c4pc/disk64 at 64 bits), not test-c4pc's IMAGES.
@@ -48,7 +50,7 @@ for f in 'short', 'long', 'noeol':
             cmds += [cmd, f'echo "== {tag}"', 'crc32 /tmp/o']
             want.append(f'{tag} {zlib.crc32(out):08x} {len(out)}')
 open(f'{w}/in.txt', 'w').write('\n'.join(cmds + [
-    'mkdir /tmp/ftp', 'cat /mnt/a/long /mnt/a/long /mnt/a/long /mnt/a/long > /tmp/ftp/big',
+    'mkdir /tmp/ftp', 'cat /mnt/a/long /mnt/a/long /mnt/a/long /mnt/a/long /mnt/a/long /mnt/a/long /mnt/a/long /mnt/a/long > /tmp/ftp/big',
     '/usr/busybox/bin/tcpsvd -vE 127.0.0.1 2121 /usr/busybox/bin/ftpd -t 1 -a root /tmp/ftp &',
     'busybox ping -c 1 127.0.0.1', 'echo "== ftp:from"', 'cat /proc/uptime',
     'busybox ftpget -P 2121 127.0.0.1 /tmp/got big', 'echo "== ftp:to"', 'cat /proc/uptime',

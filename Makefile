@@ -3107,6 +3107,54 @@ test-quick:
 test-libjs-ladder: c4bb-images
 	node libjs/tests/test-c4dos-ladder.mjs
 
+# The debugger in libjs (~/gate/plans/plan-debugger.md D0): breakpoints,
+# their conditions and stepping on factorial, compiled -g here, and
+# C4IX without the MMU run to the same cycle with breakpoints set
+test-dbg-core: c4bb-images $(LC32_BIN)
+	mkdir -p .dbg
+	$(call lc32,) -g src/tests/factorial.c .dbg/fact32.c4r > /dev/null
+	node libjs/tests/test-dbg-core.mjs .dbg/fact32.c4r
+
+# ... its wire, client and command line (D1): cli.js --debug and
+# tools/c4dbg.mjs, a scripted session on factorial (break, step, next,
+# finish, bt, x, disassemble), and a running C4IX paused with ^C
+test-dbg-cli: c4bb-images $(LC32_BIN)
+	mkdir -p .dbg
+	$(call lc32,) -g src/tests/factorial.c .dbg/fact32.c4r > /dev/null
+	node libjs/tests/test-dbg-cli.mjs .dbg/fact32.c4r
+
+# ... in c4pc (D2): src/c4pc/dbg.c and engine-loop.h's second copy of the
+# loop. The same session against c4pc-host, its transcript the same as
+# libjs's, and the two engines stepped side by side, every register
+# compared at every instruction (tools/dbg-lockstep.mjs): factorial to
+# its end and C4IX's first 100,000
+test-dbg-c4pc: c4bb-images $(LC32_BIN) c4pc-host
+	mkdir -p .dbg
+	$(call lc32,) -g src/tests/factorial.c .dbg/fact32.c4r > /dev/null
+	node libjs/tests/test-dbg-cli.mjs .dbg/fact32.c4r
+	node libjs/tests/test-dbg-cli.mjs .dbg/fact32.c4r ./c4pc-host
+	tail -n +2 .dbg/cli-session.txt > .dbg/cli-libjs.txt; tail -n +2 .dbg/cli-session-c4pc-host.txt > .dbg/cli-c4pc.txt
+	diff .dbg/cli-libjs.txt .dbg/cli-c4pc.txt && echo "test-dbg-c4pc: the session reads the same on both engines"
+	node tools/dbg-lockstep.mjs -n 20000 -- .dbg/fact32.c4r
+	node tools/dbg-lockstep.mjs -n 100000 -- -m 64 -hz 100 -d src/c4bb/images/disk src/c4bb/images/c4ix32.c4r
+
+# ... on C4IX with its MMU (D3): the kernel's c4ix_dbg and its hooks,
+# the user loops' copies. A breakpoint waiting for ls, its task, info
+# tasks, a kernel breakpoint for one task and the backtrace through the
+# trap into libc4ix and ls, a library breakpoint only ls stops at, next
+# over cat's read(); on libjs and c4pc-host, the two transcripts the same
+test-dbg-c4ix: c4bb-images c4pc-host
+	node libjs/tests/test-dbg-c4ix.mjs
+
+# ... on several CPUs (D4): every CPU stops when one does, and a step runs
+# one CPU while the others stay. C4IX on 4 CPUs: in process on smp.js's
+# round robin (the run, stopped and stepped, is the plain run to the
+# cycle); through the wire on cli.js and c4pc-host, round robin (the two
+# transcripts the same) and on threads (--parallel: no hang, a stop that
+# CPU 2 makes, a step of CPU 1)
+test-dbg-smp: c4bb-images c4pc-host
+	node libjs/tests/test-dbg-smp.mjs
+
 # C4IX on several processors (docs/c4ix-smp.md S3): test-libjs's C4IX
 # checks that say whether the kernel holds together with several CPUs in
 # it, at 1, 2 and 4 CPUs on the simulated engine (side by side, up to
@@ -3451,7 +3499,7 @@ test-c4mp: c4m c4mp c4mp.c4r c4mp-smp0.c4r c4mp-smp1.c4r c4mp-deadlock.c4r $(TES
 # flags, so that it can be held against libjs; c4pc.elf is a multiboot
 # kernel for QEMU, Bochs, GRUB, or the DOS loader (C4PC.COM, for DOSBox).
 C4PC_SRC  := src/c4pc
-C4PC_MODS := engine mmu smp par accel cxcrypt cxpub dev cdrom gui font heap fmt fpu drive util inflate snd opl net nat dhcp \
+C4PC_MODS := engine dbg mmu smp par accel cxcrypt cxpub dev cdrom gui font heap fmt fpu drive util inflate snd opl net nat dhcp \
 	games/blood games/doom games/duke3d games/quake games/rott games/sbk games/sw games/tyrian games/wolf3d
 C4PC_HDRS := $(C4PC_SRC)/c4pc.h $(C4PC_SRC)/clib.h $(C4PC_SRC)/font.h $(C4PC_SRC)/accel.h $(C4PC_SRC)/snd.h $(C4PC_SRC)/pc/vterm.h
 # The display's faces (font.c), as tables mkfont.py makes from the system's
@@ -3555,9 +3603,19 @@ PKG_BOOT32 = c4pc.elf c4pc64.elf .c4pc/kernel/c4ix32.c4r
 PKG_BOOT64 = c4pcw64.elf .c4pc/disk64/c4ix.c4r=c4ix64.c4r
 PKG_ARGS = --disk32 $(C4PC_IMAGES)/disk --disk64 .c4pc/disk64 --out .c4pc/pkgs --public .c4pc/pkgs-public \
 	$(PKG_BOOT32:%=--boot32 %) $(PKG_BOOT64:%=--boot64 %) \
-	--list .c4pc/pkgs-lists --deny-names pkgs/deny-names.txt $(PKG_DENY:%=--deny-hashes %) $(PKG_SIGN:%=--sign %) $(sort $(wildcard pkgs/*.txt))
+	--list .c4pc/pkgs-lists --disk-repo .c4pc/pkgs-disk \
+	--deny-names pkgs/deny-names.txt $(PKG_DENY:%=--deny-hashes %) $(PKG_SIGN:%=--sign %) $(sort $(wildcard pkgs/*.txt))
 c4ix-pkgs: $(C4PC_IMAGES_DEP) .c4pc/disk64.tar .c4pc/images.from $(PKG_BOOT32) c4pcw64.elf
 	python3 -I tools/mkpkg.py $(PKG_ARGS)
+# The libjs disk's own package repository (plan-minroot): what a boot of the
+# minimal root archive leaves out -- build, src, devel, libc-tests -- that
+# c4ix-pkgs wrote to .c4pc/pkgs-disk, put on the disk by the images (its
+# pkgs/, C4IX's /usr/share/pkgs, /etc/pkg.conf's first repository), so that
+# pkg installs them on the page and under cli.js with no network. Run before
+# a page's disk is published, and before test-minroot
+disk-pkgs: c4ix-pkgs
+	$(MAKE) c4bb-images
+.PHONY: disk-pkgs
 # ... made twice to the same bytes, their layout and sums, the public set,
 # the names and menu lines against the disk's own, private files refused
 test-pkgs-build: c4ix-pkgs
@@ -3667,7 +3725,9 @@ BR_SRCS := third_party/bearssl/FILES $(shell find third_party/bearssl/src third_
                   $(SFTP_SRCS) tools/sftp-build.sh $(BR_SRCS) $(CA_ROOTS) $(wildcard ports/*/c4-images.sh ports/*/*.[ch]) \
                   third_party/busybox/FILES $(wildcard third_party/busybox/*/*.[ch] third_party/busybox/*/*/*.[ch])
 	bash $(C4PC_SRC)/disk64.sh
-	tar --format=ustar --sort=name -C .c4pc/disk64 -cf $@ .
+	@# not c4ix-dev.tgz, the whole tree for init --dev, as .c4pc/disk.tar has not
+	tar --format=ustar --sort=name --exclude=./c4ix-dev.tgz --exclude=./c4ix-dev.tgz.id --exclude=./c4ix-dev.tgz.date \
+	    -C .c4pc/disk64 -cf $@ .
 
 # The DOS loader (src/c4pc/dos): boots c4pc.elf from DOS, for DOSBox.
 # gcc -m16 is 32-bit C run in real mode, in one 64 KB segment.
@@ -3810,9 +3870,22 @@ C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu blk
 	@# and the sizes C4IX's VFS believes until it reads a file: the new ones'
 	python3 $(C4PC_SRC)/pc/disksizes.py $(C4PC_IMAGES)/disk/c4ix.sizes .c4pc/add > .c4pc/add/c4ix.sizes.new
 	mv .c4pc/add/c4ix.sizes.new .c4pc/add/c4ix.sizes
+	@# what a boot of it is made of (pkg.c, provided): not src, whose files
+	@# (the disk's usr/) this leaves out below
+	[ ! -f $(C4PC_IMAGES)/disk/c4ix-provides.txt ] || grep -vx src $(C4PC_IMAGES)/disk/c4ix-provides.txt > .c4pc/add/c4ix-provides.txt
 	@# the images' files, but those .c4pc/add has: each once, since a PC that
 	@# boots this holds all of it in memory, and swaps in what is left over
 	cd .c4pc/add && find . -type f > ../add.lst
+	@# nor the whole tree, c4ix-dev.tgz (init --dev, plan-minroot): 8 MB more of
+	@# the PC's memory for what only a build inside C4IX uses; the CD has its
+	@# packages (src, build)
+	printf '%s\n' ./c4ix-dev.tgz ./c4ix-dev.tgz.id ./c4ix-dev.tgz.date >> .c4pc/add.lst
+	@# nor /usr's sources as lazy files (the disk's usr/, hostdir(usr/)): 17 MB
+	@# more of the PC's memory; `pkg install src` from the CD. Their sizes
+	@# lines go too, so that C4IX lists no usr/ it cannot read
+	@# ... nor the disk's own package repository (pkgs/): the CD's /pkgs has them all
+	printf '%s\n' ./usr ./pkgs >> .c4pc/add.lst
+	awk '$$2 !~ /^(usr|pkgs)\//' .c4pc/add/c4ix.sizes > .c4pc/add/c4ix.sizes.new && mv .c4pc/add/c4ix.sizes.new .c4pc/add/c4ix.sizes
 	tar --format=ustar -C $(C4PC_IMAGES)/disk --anchored --no-wildcards -X .c4pc/add.lst -cf $@ .
 	tar --format=ustar -C .c4pc/add -rf $@ .
 # ... and with its files compressed, for the ISO and the DOS package
@@ -3826,7 +3899,7 @@ C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu blk
 .c4pc/small.tar: $(C4PC_IMAGES_DEP) .c4pc/images.from
 	mkdir -p .c4pc
 	cd $(C4PC_IMAGES)/disk && { find . -type f -size -300k ! -path './games/*' ! -path './tyrian/*' \
-		! -path './bsdgames/*' ! -path './frotz/*'; echo ./c4ix-root.tgz; } | sort > $(CURDIR)/.c4pc/small.lst
+		! -path './bsdgames/*' ! -path './frotz/*' ! -path './usr/*'; echo ./c4ix-root.tgz; } | sort > $(CURDIR)/.c4pc/small.lst
 	tar --format=ustar -C $(C4PC_IMAGES)/disk -cf $@ -T .c4pc/small.lst
 # The hypervisor's other systems, on the ISO for `vm images` (src/c4ix/user/
 # vm.c) to copy into the control C4IX's /vm/images: C4KE's kernel (it boots
@@ -4240,6 +4313,12 @@ prof-c4ix: c4bb-images
 	   echo "== $$m"; TOP=12 USERIMGS= node libjs/tests/prof-c4ix.mjs $$m 5 | grep -v '^traps' | head -18; \
 	 done
 
+# The minimal root archive (libjs/tests/test-minroot.sh, plan-minroot): its
+# size, a 32 MB boot with no MMU and no drive 1, cc on it, /usr's lazy
+# sources, and pkg install build from the disk's own repository (disk-pkgs)
+test-minroot: disk-pkgs
+	bash libjs/tests/test-minroot.sh
+.PHONY: test-minroot
 test-c4ix-rebuild: c4bb-images
 	bash libjs/tests/test-rebuild.sh
 
@@ -5261,7 +5340,7 @@ c4rs: pre
 
 # Marking the below rules as PHONY using singular .PHONY rule
 PHONY  = pre all clean-c4rs clean
-PHONY += test-libjs test-quick test-libjs-ladder test-c4ix-smp serve-libjs pages test-libjs-web test-c4tui test-c4th-bb run-c4dos-c4fc test-c4dos-c4fc
+PHONY += test-libjs test-quick test-libjs-ladder test-dbg-core test-dbg-cli test-dbg-c4pc test-dbg-c4ix test-dbg-smp test-c4ix-smp serve-libjs pages test-libjs-web test-c4tui test-c4th-bb run-c4dos-c4fc test-c4dos-c4fc
 PHONY += run-c4dos-build32 test-c4dos-build32 run-c4dos-c4ix32 test-c4dos-c4ix32 test-c4cc-for test-respfile test-b4ke test-c4bb-storage test-c4bb-baseops test-c4bb-rungs test-c4bb-install test-c4bb-climb test-c4bb-web test-c4bb-firmware
 PHONY += test-c4sc test-c4sc-run test-c4sc-lex test-c4sc-front test-c4sc-back test-c4sc-chain
 PHONY += test-c4sc-image test-c4sc-self test-c4sc-board

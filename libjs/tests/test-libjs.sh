@@ -353,8 +353,8 @@ else bad "c4ix: a nested C4KE refuses C4IX's bench and runs its own"; echo "$out
 # background as task 4, which "wait 4" blocks on. Then a file deep in
 # the tree must have its real content, and the libraries must be there.
 out=$(printf 'wait 4\nls /usr/lib\ncat /usr/src/c4ix/user/tar.c\nexit\n' | \
-      timeout 300 $LIBJS -m 64 -c 2000000000 -d $IMAGES/disk $IMAGES/c4ix32.c4r 2>/dev/null)
-if echo "$out" | grep -qF "unpacking c4ix-root.tgz in the background as task 4" &&
+      timeout 300 $LIBJS -m 64 -c 2000000000 -d $IMAGES/disk $IMAGES/c4ix32.c4r --dev 2>/dev/null)
+if echo "$out" | grep -qF "unpacking c4ix-dev.tgz in the background as task 4" &&
    echo "$out" | grep -qF "[4] done (0)" && echo "$out" | grep -qF "libarc.c4l" &&
    echo "$out" | grep -qF "list or extract a tar archive, gzipped or not"; then
     ok "c4ix root archive unpacked"
@@ -372,7 +372,7 @@ part_ixbuild () {
 # (Rebuilding the whole tree is `make test-c4ix-rebuild`: minutes.)
 E=/usr/src/c4ix/user/echo.c
 out=$(printf "wait 4\nb4ke -C /usr\ncat $E > /tmp/echo.c\ncat /tmp/echo.c > $E\nb4ke -C /usr/src/c4ix/user\n"'b4ke -B -C /usr/src/c4ix/lib\ncrc32 /build/lib/libc4ix.c4l\nb4ke -C /usr/src/c4ix/lib\nexit\n' | \
-      timeout 900 $LIBJS -m 64 -c 20000000000 -d $IMAGES/disk $IMAGES/c4ix32.c4r 2>/dev/null)
+      timeout 900 $LIBJS -m 64 -c 20000000000 -d $IMAGES/disk $IMAGES/c4ix32.c4r --dev 2>/dev/null)
 pre=$(echo "$out" | sed '/b4ke: all built/q')
 if echo "$pre" | grep -qF "b4ke: all built, in /build" && ! echo "$pre" | grep -qE ": [1-9][0-9]* ran, " &&
    echo "$pre" | grep -qE "c4ix/user: 0 ran, [0-9]+ up to date, 0 failed"; then
@@ -393,7 +393,7 @@ else bad "b4ke rebuilds libc4ix inside C4IX, byte for byte"; echo "$out" | grep 
 # this way is the disk's, byte for byte, up to the disk's source map. And the repo's own programs, which
 # include u0.h and the repo's stdio.h: src/tests/mandel.c, as it is.
 out=$(printf 'wait 4\ncc -o /tmp/hello2.c4r /usr/src/c4ix/examples/hello.c\n/tmp/hello2.c4r\ncc -O -D C4IX_SHARED -l /lib/libc4ix.c4s -o /tmp/echo.c4r /usr/src/c4ix/user/echo.c\n/tmp/echo.c4r cc built it\ncrc32 /tmp/echo.c4r\ncd /usr/src/tests\ncc -O mandel.c\n./mandel.c4r\nexit\n' | \
-      timeout 300 $LIBJS -m 64 -c 8000000000 -d $IMAGES/disk $IMAGES/c4ix32.c4r 2>/dev/null)
+      timeout 300 $LIBJS -m 64 -c 8000000000 -d $IMAGES/disk $IMAGES/c4ix32.c4r --dev 2>/dev/null)
 if echo "$out" | grep -qE "^Mandelbrot rendered in [0-9]+ms"; then ok "cc builds src/tests/mandel.c with the repo's headers, and it runs"
 else bad "cc builds src/tests/mandel.c with the repo's headers, and it runs"; echo "$out" | grep -E 'mandel|cannot|cc:' | head -5; fi
 a=$(echo "$out" | grep -oE '^[0-9a-f]{8} [0-9]+ /tmp/echo.c4r' | cut -d' ' -f1,2)

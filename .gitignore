@@ -179,6 +179,7 @@ libjs/images/
 /c4pc-host-pi
 /c4pcw64.elf
 /.c4pc/
+/.dbg/
 /C4PC.COM
 /c4pc.iso
 /c4cxx

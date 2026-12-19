@@ -7,7 +7,8 @@ locks, `/proc/N`) and real users (plan-ssh's U, `plan-users.md`) are not
 built yet.
 
 The filesystems involved:
-- **RAM**: `/`, `/tmp`, and the unpacked root archive (vfs.c).
+- **RAM**: `/`, `/tmp`, and the unpacked root archive (vfs.c): since
+  2026-12-18 the minimal one, headers and libraries (docs/c4ix-design.md).
 - **disk**: ext2, a mounted disk or the system's own (ext2.c,
   docs/c4ix-ext2.md).
 - **host**: lazy host files and directories (libjs's drive, `cli.js -w`, c4m).
@@ -304,7 +305,8 @@ at all. 0 means not known.
     compares with the copy it keeps on drive 1.
   - **The builds** (build-images.sh, disk64.sh) set it as the root
     archive's tar mtimes, and write it beside the archive as
-    `c4ix-root.tgz.date`.
+    `c4ix-root.tgz.date` (and `c4ix-dev.tgz.date`, the same date, for
+    init `--dev`: vfsload reads the one beside what it unpacks).
   - **At boot,** vfsload reads that file before it makes any lazy file, and
     gives the date to the kernel with `uclock(3, {date, 0})`.
   - **stat** gives the date as all three times (`ST_WTIME`, `ST_ATIME`,

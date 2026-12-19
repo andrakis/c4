@@ -37,10 +37,16 @@ BUSYBOX = addgroup adduser cat chgrp chmod chown chpasswd cp cryptpw delgroup de
 # lays the last session's saved changes over it): in the background
 # at the console's boot (vfsload prints the task; "wait ID" blocks on it),
 # and waited for, with splash on the display, at the desktop's (init
-# --desktop runs vfsload -w): the repo's sources
-# and docs under /usr, the C4IX libraries in /usr/lib, and more
-# headers in /usr/include. Built by build-images.sh.
+# --desktop runs vfsload -w). The minimal root archive (plan-minroot):
+# what cc needs, the headers in /usr/include and the C4IX libraries in
+# /usr/lib, and /usr's README.md, LICENSE and src/c4ix/examples. Built by
+# build-images.sh. The rest -- the repo's sources and docs under /usr,
+# and /build -- is in packages (src, build: docs/c4ix-packages.md).
 ARCHIVES = c4ix-root.tgz
+# init --dev (vfsload -d): this instead, the whole tree -- the minimal
+# archive and the repo's sources, docs and /build -- for a build inside
+# C4IX that starts up to date (the tests that rebuild C4IX)
+DEV_ARCHIVES = c4ix-dev.tgz
 
 /: root
 	bin/:
@@ -110,11 +116,15 @@ ARCHIVES = c4ix-root.tgz
 		libgui.c4s: c4ix-libgui.c4s
 		# the ports' (#@in /lib): libncurses
 		#@ports-in /lib
-	# /usr is the repo itself, unpacked from the archive below: its src/
-	# at /usr/src (the programs' sources, src/c4ix/examples, c4th's
-	# Forth), its include/ at /usr/include. These two headers are here
-	# from the start, before the archive is.
-	usr/
+	# /usr is the repo itself: its src/ at /usr/src (the programs' sources,
+	# src/c4ix/examples, c4th's Forth), its docs, libjs and top files, lazy
+	# files on the disk (hostdir: build-images.sh copies them to usr/, and
+	# nothing is read until it is opened; a disk without them -- c4pc's
+	# disk.tar -- lists none, and `pkg install src` brings them); its
+	# include/ at /usr/include and the libraries in /usr/lib from the
+	# minimal root archive above. These two headers are here from the
+	# start, before the archive is.
+	usr/: hostdir(usr/)
 		# C4KE's kernel, for c4m to boot: c4m load-c4r.c -- /usr/lib/c4ke.c4r
 		lib/:
 			c4ke.c4r
@@ -157,6 +167,10 @@ ARCHIVES = c4ix-root.tgz
 			install/:
 				components.txt: c4ix-components.txt
 				versions.txt: c4ix-versions.txt
+			# this disk's own package repository (/etc/pkg.conf's first
+			# line; build-images.sh, make disk-pkgs): build, src, devel and
+			# libc-tests, lazy until pkg reads them. Empty without it
+			pkgs/: hostdir(pkgs/)
 			# the ports' (#@in /usr/share): ncurses's terminfo database
 			#@ports-in /usr/share
 		# Busybox's sources, at their paths in the repository, for the

@@ -35,6 +35,7 @@
 //
 
 #include "c4ix.h"
+#include "include/c4ix_accel.h"
 
 enum { C4R_MEM_MAX = 268435456,    // what a program's data may ask for, its zeros included: the user window
        C4R_BUF_MAX = 33554432,    // a 32 MB image limit (vim at 64 bits is 25): Duke Nukem 3D is over 4
@@ -119,6 +120,97 @@ static void mod_data_relocate(struct c4r_mod *m, char *d);
 // docs/c4ix-pi.md)
 int loader_uva;
 static int L(int p) { return loader_uva ? mmu_uva(p) : p; }
+
+// ---- the relocation pass: the host's (CX_RELOC) where it can, else the C ----
+// RB's block, c4ix_accel.h. --relocheck (init): each pass the op makes is
+// made by the C too, on a copy of what it started from, and the two compared
+int loader_check;
+
+// CX_RELOC's loop in C, the op's to the word: where the machine has no
+// accelerators (native c4m, c4bb, C4DOS), where they are turned off, and
+// what --relocheck holds the op to
+static void reloc_c(int *b) {
+    int *w, *code, *sidx;
+    char *data;
+    int k, n, t, at, codelen, dlast, ubase, dbase, dcode, scap, ns, donly;
+    code = (int *)b[RB_CODE]; codelen = b[RB_CODELEN];
+    data = (char *)b[RB_DATA]; dlast = b[RB_DLAST];
+    w = (int *)b[RB_PATCHES]; n = b[RB_N];
+    ubase = b[RB_UBASE]; dbase = b[RB_DBASE]; dcode = b[RB_DCODE];
+    sidx = (int *)b[RB_SIDX]; scap = b[RB_SCAP]; donly = b[RB_DONLY];
+    b[RB_BAD] = 0 - 1;
+    ns = 0;
+    k = 0;
+    while (k < n) {
+        t = w[0];
+        at = w[1];
+        if (!donly || t < -2) {
+            if (at < 0 || at > (t < -2 ? dlast : codelen - 1)) { b[RB_BAD] = k; break; }
+            if (t >= 0) { if (ns < scap) sidx[ns] = k; ++ns; }
+            else if (t == -1) code[at] = ubase + w[2] * sizeof(int);
+            else if (t == -2) code[at] = dcode + w[2];
+            else if (t == -3) *(int *)(data + at) = ubase + w[2] * sizeof(int);
+            else if (t == -4) *(int *)(data + at) = dbase + w[2];
+        }
+        w = w + 3;
+        ++k;
+    }
+    b[RB_NS] = ns;
+}
+
+// the first word at which A and B (N bytes) differ, or -1
+static int reloc_differ(char *a, char *b, int n) {
+    int i;
+    if (!memcmp(a, b, n)) return 0 - 1;
+    i = 0;
+    while (i + sizeof(int) <= n && !memcmp(a + i, b + i, sizeof(int))) i = i + sizeof(int);
+    return i / sizeof(int);
+}
+
+static void reloc_run(int *b, char *what) {
+    int c[16];
+    int x, nc, nd, ns, dc, dd, di;
+    char *cc, *cd, *cs;
+    x = cx_find();
+    if (!x) {
+        if (loader_check) kprintf("c4ix: relocheck: %s: no accelerator, the C\n", what);
+        reloc_c(b);
+        return;
+    }
+    if (!loader_check) { cx_reloc(x, (int)b); return; }
+    // the op on the image, the C on a copy of it as it was
+    nc = b[RB_CODE] ? b[RB_CODELEN] * sizeof(int) : 0;
+    nd = b[RB_DATA] ? b[RB_DLAST] + sizeof(int) : 0;
+    ns = b[RB_SIDX] && b[RB_SCAP] > 0 ? b[RB_SCAP] * sizeof(int) : 0;
+    cc = nc ? malloc(nc) : 0;
+    cd = nd ? malloc(nd) : 0;
+    cs = ns ? malloc(ns) : 0;
+    if ((nc && !cc) || (nd && !cd) || (ns && !cs)) {
+        kprintf("c4ix: relocheck: %s: no memory for the copy, not checked\n", what);
+        if (cc) free(cc);
+        if (cd) free(cd);
+        if (cs) free(cs);
+        cx_reloc(x, (int)b);
+        return;
+    }
+    if (nc) memcpy(cc, (char *)b[RB_CODE], nc);
+    if (nd) memcpy(cd, (char *)b[RB_DATA], nd);
+    if (ns) memcpy(cs, (char *)b[RB_SIDX], ns);
+    memcpy((char *)c, (char *)b, sizeof(c));
+    c[RB_CODE] = (int)cc; c[RB_DATA] = (int)cd; c[RB_SIDX] = (int)cs;
+    cx_reloc(x, (int)b);
+    reloc_c(c);
+    dc = nc ? reloc_differ((char *)b[RB_CODE], cc, nc) : 0 - 1;
+    dd = nd ? reloc_differ((char *)b[RB_DATA], cd, nd) : 0 - 1;
+    di = ns ? reloc_differ((char *)b[RB_SIDX], cs, ns) : 0 - 1;
+    if (dc >= 0 || dd >= 0 || di >= 0 || b[RB_BAD] != c[RB_BAD] || b[RB_NS] != c[RB_NS])
+        kprintf("c4ix: relocheck: %s: the op and the C differ: code word %d, data word %d, symbol index %d, bad %d/%d, symbols %d/%d\n",
+                what, dc, dd, di, b[RB_BAD], c[RB_BAD], b[RB_NS], c[RB_NS]);
+    else kprintf("c4ix: relocheck: %s: the op and the C agree (%d patches%s)\n", what, b[RB_N], b[RB_DONLY] ? ", data" : "");
+    if (cc) free(cc);
+    if (cd) free(cd);
+    if (cs) free(cs);
+}
 
 // does M's symbol table name NAME (defined or not)?
 static int mod_has(struct c4r_mod *m, char *name) {
@@ -229,10 +321,10 @@ static int mod_read(char *path, struct c4r_mod *m) {
     char *buf, *p, *data;
     char hdr[80];
     char alias[72];
-    int *code, *w, *end;
+    int *code;
     int fd, n, total, hlen, rest;
     int entry, codelen, datalen, patchlen, symlen, conslen, deslen, memsz;
-    int ptype, ubase, dbase, dcode, at, dlast;
+    int rb[16];               // the relocation pass's block (reloc_run)
     struct vnode *vn;
     int isprog, werr;
 
@@ -427,41 +519,37 @@ static int mod_read(char *path, struct c4r_mod *m) {
     // relocate the code; under -fpic a code word that points into the
     // data holds the OFFSET, since __c4_dbase supplies the base. And the
     // data, in the same pass: a large program has 240,000 of these, and the
-    // loader was most of its start. Each segment is one block, so its
-    // user address is asked for once. A patch's place is a word of the
-    // segment it patches, the symbols' (link_modules) looked at here too.
-    w = (int *)m->patches;
-    end = w + patchlen * 3;
-    ubase = L((int)code);
-    dbase = L((int)data);
-    dcode = m->pic ? 0 : dbase;
-    dlast = memsz + 8 - sizeof(int);
-    while (w < end) {
-        ptype = w[0];
-        at = w[1];
-        if (at < 0 || at > (ptype < -2 ? dlast : codelen - 1)) return mod_bad(path, "a patch outside its code and data", code, data, buf);
-        if (ptype == -1) code[at] = ubase + w[2] * sizeof(int);
-        else if (ptype == -2) code[at] = dcode + w[2];
-        else if (ptype == -3) *(int *)(data + at) = ubase + w[2] * sizeof(int);
-        else if (ptype == -4) *(int *)(data + at) = dbase + w[2];
-        w = w + 3;
-    }
+    // loader was most of its start, so the host does it where it can
+    // (reloc_run, CX_RELOC). Each segment is one block, so its user address
+    // is asked for once. A patch's place is a word of the segment it
+    // patches, the symbols' (link_modules) looked at here too.
+    memset((char *)rb, 0, sizeof(rb));
+    rb[RB_CODE] = (int)code;
+    rb[RB_CODELEN] = codelen;
+    rb[RB_DATA] = (int)data;
+    rb[RB_DLAST] = memsz + 8 - sizeof(int);
+    rb[RB_PATCHES] = (int)m->patches;
+    rb[RB_N] = patchlen;
+    rb[RB_UBASE] = L((int)code);
+    rb[RB_DBASE] = L((int)data);
+    rb[RB_DCODE] = m->pic ? 0 : rb[RB_DBASE];
+    reloc_run(rb, path);
+    if (rb[RB_BAD] >= 0) return mod_bad(path, "a patch outside its code and data", code, data, buf);
     return 1;
 }
 
 // The data-resident patches, applied to a copy D of M's data.
 static void mod_data_relocate(struct c4r_mod *m, char *d) {
-    int *w, *end;
-    int ubase, dbase;
-    w = (int *)m->patches;
-    end = w + m->npatch * 3;
-    ubase = L((int)m->code);
-    dbase = L((int)d);
-    while (w < end) {
-        if (w[0] == -3) *(int *)(d + w[1]) = ubase + w[2] * sizeof(int);
-        else if (w[0] == -4) *(int *)(d + w[1]) = dbase + w[2];
-        w = w + 3;
-    }
+    int rb[16];
+    memset((char *)rb, 0, sizeof(rb));
+    rb[RB_DATA] = (int)d;
+    rb[RB_DLAST] = m->memsz + 8 - sizeof(int);
+    rb[RB_PATCHES] = (int)m->patches;
+    rb[RB_N] = m->npatch;
+    rb[RB_UBASE] = L((int)m->code);
+    rb[RB_DBASE] = L((int)d);
+    rb[RB_DONLY] = 1;
+    reloc_run(rb, "a cached library's data");
 }
 
 // A fresh copy of a cached library's data, for one more task.

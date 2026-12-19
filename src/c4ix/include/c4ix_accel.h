@@ -122,8 +122,23 @@ enum {
     CX_AES_CTR = 10,        // (rk, rounds, ctr, in, out, n, pre)
     CX_GHASH = 11,          // (y, h, data, len)
     CX_RSA_PUB = 12,        // (x, xlen, n, nlen, e, elen): public values only
-    CX_ECDSA_VRFY = 13      // (curve, hash, hlen, q, sig, siglen): public values only
+    CX_ECDSA_VRFY = 13,     // (curve, hash, hlen, q, sig, siglen): public values only
+    CX_RELOC = 14           // (blk): the loader's relocation pass, below
 };
+
+// CX_RELOC's block (C4IX's loader, loader.c reloc_run; docs/accel.md 7), RB_WORDS words.
+// In: the code and its length in words; the data and the last byte offset a
+// data word may start at; the patch records (type, place, value: three words
+// each) and their count; the bases that a code address (-1, -3: base + value
+// * word), a data address (-4) and a code word's data address (-2) add to;
+// where to note the indices of symbol patches (type >= 0) and the room there;
+// and RB_DONLY (only the data's patches, -3 and -4). Out: RB_BAD, the first
+// patch whose place is outside its segment (a code word's for -1, -2 and
+// symbols, a data word's below -2), which ends the pass with the ones before
+// it done, or -1; RB_NS, the symbol patches seen, whether or not they fitted.
+// Exactly the loader's C loop, which runs where the op is not.
+enum { RB_CODE, RB_CODELEN, RB_DATA, RB_DLAST, RB_PATCHES, RB_N, RB_UBASE, RB_DBASE, RB_DCODE,
+       RB_SIDX, RB_SCAP, RB_BAD, RB_NS, RB_DONLY, RB_WORDS };
 
 #ifdef __c4_inttypes__
 #define cx_find() ((__c4_info() & CX_INFO) ? __c4_opcode("c4ix", CX_FIND) : 0)
@@ -142,6 +157,7 @@ enum {
 #define cx_ghash(b, y, h, data, len) __c4_opcode((y), (h), (data), (len), (b) + CX_GHASH)
 #define cx_rsa_pub(b, x, xlen, n, nlen, e, elen) __c4_opcode((x), (xlen), (n), (nlen), (e), (elen), (b) + CX_RSA_PUB)
 #define cx_ecdsa_vrfy(b, cv, h, hlen, q, sig, slen) __c4_opcode((cv), (h), (hlen), (q), (sig), (slen), (b) + CX_ECDSA_VRFY)
+#define cx_reloc(b, blk) __c4_opcode((blk), (b) + CX_RELOC)
 #else
 #define cx_find() 0
 #define cx_os(v) 0
@@ -159,6 +175,7 @@ enum {
 #define cx_ghash(b, y, h, data, len) 0
 #define cx_rsa_pub(b, x, xlen, n, nlen, e, elen) (-1)
 #define cx_ecdsa_vrfy(b, cv, h, hlen, q, sig, slen) (-1)
+#define cx_reloc(b, blk) (-1)
 #endif
 
 #endif

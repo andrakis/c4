@@ -34,9 +34,9 @@ From the repo root:
 | `-s` | Print machine stats to stderr on exit. |
 | `-d dir` | A read-only drive: every file under `dir`, by relative path. |
 | `-w dir` | A writable drive: files the guest writes land in `dir`. |
-| `-i` | Interactive: stdin streams to the keyboard. Without it, piped stdin is fed up front with end-of-file set. |
+| `-i` | Interactive: stdin streams to the keyboard. Without it, stdin's bytes go to the keyboard as they are: a file's before the boot, a pipe's as the writer sends them, and its end is end-of-file (as c4pc-host's). While the machine waits on a pipe's writer it is paced to the real clock, as `-i` is. |
 | `-hz MHz` | How fast the machine claims to be (default 20). |
-| `--fast` | Interactive runs go as fast as the host can instead of pacing to the clock. |
+| `--fast` | Interactive runs (and piped ones waiting on the writer) go as fast as the host can instead of pacing to the clock. |
 | `--mbox N` | Fit a mailbox of N bytes (c4bb's `MBOX_*` registers). |
 | `--wav FILE` | Fit a sound card and write what it played to FILE, 44.1 kHz 16-bit stereo, on the machine's own clock, so the same session makes the same file. Without it there is no card and programs run silent. |
 | `--midi FILE` | Give the sound card a General MIDI synth on its MIDI port, so a game plays its music there, and write each message with its time (microseconds, then the bytes in hex) to FILE. |

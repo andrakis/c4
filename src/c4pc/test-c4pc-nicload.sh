@@ -64,7 +64,7 @@ PPS=${NICLOAD_PPS:-6000}
 pc () {
   local n=$1 mac=$2 nicip=$3; shift 3
   rm -f $W/$n.sock $W/$n.txt $W/$n.img; truncate -s 1G $W/$n.img
-  timeout 1500 "$Q" -accel kvm -cpu host -smp ${SMP:-4} -m 2048 -machine pc,vmport=off -display none -no-reboot \
+  timeout 1500 "$Q" -accel kvm -cpu host -smp ${SMP:-4} -m ${QEMU_MEM:-2048} -machine pc,vmport=off -display none -no-reboot \
     -netdev socket,id=lan,mcast=230.0.4.1:$LANP,localaddr=127.0.0.1 -device e1000,netdev=lan,mac=$mac \
     -serial unix:$W/$n.sock,server=on,wait=off \
     -drive file=$W/$n.img,format=raw,if=ide,index=0 -drive file=c4pc.iso,media=cdrom,if=ide,index=2,readonly=on \

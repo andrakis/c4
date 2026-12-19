@@ -624,6 +624,17 @@ instructions a text command to 240, and a boot's 21 M of `gui_imgdef` to almost 
 | 2-9 | `cx_sha256` to `cx_ed25519_check` | Dropbear's libtomcrypt and curve25519.c, the libc's `crypt` | the crypto primitives of SSH and TLS: SHA-256 and SHA-512's compressions, ChaCha20, Poly1305, AES encryption, X25519 and Ed25519's point work, constant time (`docs/c4ix-ssh.md`, S5; `c4ix_accel.h`; natively `src/c4pc/cxcrypt.c`) |
 | 10, 11 | `cx_aes_ctr`, `cx_ghash` | libtomcrypt's CTR mode; BearSSL's AES-GCM | AES in CTR mode, and GCM's GHASH, constant time |
 | 12, 13 | `cx_rsa_pub`, `cx_ecdsa_vrfy` | BearSSL's checks of a certificate's signature (`docs/c4ix-tls.md`, H2) | RSA's public operation and ECDSA's check, for public values only: not constant time; natively `src/c4pc/cxpub.c` |
+| 14 | `cx_reloc` | the kernel's loader (`src/c4ix/loader.c`, `reloc_run`) | the relocation pass: an image's patches applied to its code and data from a block (`c4ix_accel.h` `RB_*`), the first patch out of bounds given back and the symbol patches noted; the loader's C loop to the word, which runs where the op does not |
+
+`CX_RELOC` is the kernel's, not a program's: C4IX's loader asks `cx_find()` at each pass, and
+runs its own C (`reloc_c`) where there is no module or the switch is off. The kernel runs
+untranslated, so the op reads and writes plain memory and never faults. A load was mostly this pass:
+vim's 240,000 patches were 22 M of its 36 M instructions, about 92 a patch; with the op and the
+loader's own caches (below, docs/c4ix-design.md "Large programs") vim loads in 5.6 M, Busybox in
+1.0 M from 3.6 M, ls in 0.14 M from 0.32 M (32 bits, the MMU; plan-noreloc). The kernel's
+`--relocheck` makes every pass twice, the op on the image and the C on a copy, and says on the console
+whether the two agree (`make test-c4ix-reloc`); `test-osaccel.mjs` holds the op to a port of the
+C over made-up blocks and real images.
 
 `codes()` asks for `CX_INFLATE` at the top of a turn while a whole turn can reach neither the
 window's end (a match is at most 258 bytes) nor the input's (a turn reads fewer than 16 bytes); the

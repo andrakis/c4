@@ -24,8 +24,8 @@
 set -u
 IMAGES=${RELOC_IMAGES:-src/c4bb/images}
 D64=${RELOC_DISK64:-.c4pc/disk64}
-K32=${RELOC_K32:-.c4pc/kernel/c4ix32.c4r}
-K64=${RELOC_K64:-c4ix.c4r}
+K32=${RELOC_K32:-$IMAGES/c4ix32.c4r}
+K64=${RELOC_K64:-$D64/c4ix.c4r}
 H32=${RELOC_HOST32:-./c4pc-host}
 H64=${RELOC_HOST64:-./c4pc-host64w}
 W=${RELOC_SCRATCH:-.c4pc/reloc}

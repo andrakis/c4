@@ -33,6 +33,14 @@
 // -fpic is loaded whole, code and all, for every task. Library
 // constructors run before the program's, deepest library first.
 //
+// Relocation, the pass that puts each image's addresses into its code and
+// data, is the host's where the machine has C4IX's accelerators (CX_RELOC,
+// reloc_run) and this file's C (reloc_c) where it has not; --relocheck makes
+// it both ways and compares them. A cached library keeps its exports' hash and
+// its data's patches (mod_keep), and an image's symbols are walked once
+// (mod_symwalk): a big program's load is a sixth of what it was
+// (~/gate/plans/plan-noreloc.md).
+//
 
 #include "c4ix.h"
 #include "include/c4ix_accel.h"

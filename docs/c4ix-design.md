@@ -684,11 +684,30 @@ with nothing shown). On one CPU, a spinner at -3 beside one at 0 gets
     patch that names a symbol, the program's table was scanned for its id and
     then each library's for its name. The loader now makes a table of the
     program's symbols by id, where a symbol's address is kept once found, and
-    each library has its exports in a hash by name, which a cached library
-    keeps (`mod_hash`). With no memory for either it scans as before. The
-    loops over the patches read them as words, with the segment's address
-    worked out once. The same load takes 24M cycles, and C4IX's own start to
-    its first command 46M, from 116M.
+    each library has its exports in a hash by name. With no memory for
+    either it scans as before. The loops over the patches read them as words,
+    with the segment's address worked out once. The same load takes 24M
+    cycles, and C4IX's own start to its first command 46M, from 116M.
+  - *Loads without the relocation* (2026-12-20, ~/gate/plans/plan-noreloc.md).
+    What was left of a big load was the relocation pass (vim: 22 M of its
+    36 M instructions) and the loader looking again at what it had seen.
+    - The pass is the host's where it can be: `CX_RELOC`, an op of C4IX's
+      accelerators (docs/accel.md 7), with the same loop in C (`reloc_c`)
+      where there are none. `--relocheck` (init) makes each pass both
+      ways and compares them.
+    - A library going into the cache keeps its exports' hash and its
+      data's patches apart (`mod_keep`): each task's copy of libc's data is
+      relocated from 760 patches, not a look at its 14,023.
+    - The pass notes where the symbol patches are, and the link goes to
+      them, not over every patch again.
+    - `mod_read` walks the symbols once (`mod_symwalk`): the table by id,
+      whether the image is `-fpic`, and its `__c4_needed` symbols, each
+      name told apart by its length first.
+    - vim now loads in 5.6 M (36 M before), Busybox 1.0 M (3.6 M), ls 0.14 M
+      (0.32 M), at 32 bits with the MMU; on the Pi's 7-10 M a second, vim
+      starts in well under a second. What is left is reading the code, the
+      symbol walk, the link's own work and the MMU's mapping. The kept
+      tables cost the kernel about 75 KB with four libraries cached.
   - *malloc* (2026-12-17). Every `malloc` was a trap into the kernel, and
     programs like glib's ask for thousands of small blocks. libc now takes
     chunks from the kernel (4 KB, doubling to 32) and gives blocks of up to

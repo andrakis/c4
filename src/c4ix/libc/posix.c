@@ -3,8 +3,7 @@
 // setitimer, kill and raise; termios over the console's raw mode;
 // execvp, and the session, identity and file calls C4IX answers simply;
 // realpath, mkstemp and readlink; readv and writev; statvfs; nanosleep and strftime; syslog, on
-// standard error; and setjmp, which only stops the program if longjmp is
-// ever called. Users and groups are users.c's.
+// standard error; and setjmp and longjmp. Users and groups are users.c's.
 
 #include "sys.h"
 #include "libc.h"
@@ -1028,6 +1027,31 @@ int mkstemps(char *tmpl, int suffixlen) { return tmp_make(tmpl, suffixlen, 0, 0)
 int mkstemp(char *tmpl) { return tmp_make(tmpl, 0, 0, 0); }
 int mkostemp(char *tmpl, int flags) { return tmp_make(tmpl, 0, flags & (O_APPEND | O_CLOEXEC | O_NONBLOCK), 0); }
 char *mkdtemp(char *tmpl) { return tmp_make(tmpl, 0, 0, 1) < 0 ? 0 : tmpl; }
+// mktemp: only the name, as mkstemp would pick it, of nothing there now
+// (racy by its nature; Busybox's mktemp -u, configure scripts); on failure
+// TMPL is "" (errno EINVAL or EEXIST)
+char *mktemp(char *tmpl) {
+    struct stat st;
+    char *x, *digits;
+    unsigned int v;
+    int n, i, tries;
+    n = strlen(tmpl);
+    if (n < 6 || strcmp(tmpl + n - 6, "XXXXXX")) { errno = EINVAL; tmpl[0] = 0; return tmpl; }
+    x = tmpl + n - 6;
+    digits = "abcdefghijklmnopqrstuvwxyz0123456789";
+    tries = 0;
+    while (tries < 100) {
+        ++tmp_seq;
+        v = getpid() * 7919 + tmp_seq * 104729 + time(0);
+        i = 0;
+        while (i < 6) { x[i] = digits[v % 36]; v = v / 36; ++i; }
+        if (lstat(tmpl, &st) < 0) return tmpl;
+        ++tries;
+    }
+    errno = EEXIST;
+    tmpl[0] = 0;
+    return tmpl;
+}
 
 // popen: CMD's shell, by vfork (so without the MMU too), and its end of the
 // pipe its stdin or stdout. Ours is closed at exec, so that a later one's
@@ -1124,17 +1148,57 @@ char *if_indextoname(int i, char *name) {
     return 0;
 }
 
-// ---- setjmp: not yet ----
+// ---- setjmp and longjmp ----
 //
-// A real one restores the machine's pc, sp and bp, which is a kernel
-// trap's work (docs/busybox-port.md 5). Busybox links it but its
-// network applets never jump; a program that does is stopped, saying so.
-int __c4ix_setjmp(jmp_buf *b) { return 0; }
+// On the c4 VM, which has no opcode to set bp, by two LEVs (Quake's
+// games/quake/source/qg-jmp.c, where it was first). A frame is bp[0] the
+// caller's bp and bp[1] the return pc, and a lone parameter sits at bp+2.
+// LEV is sp = bp, bp = *sp++, pc = *sp++, and leaves A alone, so two in a
+// row can put every register back:
+//   setjmp keeps its own frame's address and what is in it: where it
+//   returns to, and the bp to return with;
+//   longjmp writes those back into that frame, then points its own frame at
+//   it, with an LEV for a return address. Its LEV loads bp with setjmp's
+//   frame and goes to the other LEV, setjmp's own return: to the same pc
+//   with the same bp and sp, and A the value given. The frames between are
+//   left behind.
+// long is the word at 32 and 64 bits, as intptr_t is (stdint.h).
+// The frame that called setjmp must still be live, as C requires. Its
+// locals changed since are as they were last stored: the VM keeps them all
+// in memory. Only where C allows it (setjmp.h): the whole condition of an
+// if, a while or a switch, or one side of a comparison with a constant. In
+// `r = setjmp(b)` the VM has r's address on its stack across the call, and
+// what ran since has written over it.
+int __c4ix_setjmp(jmp_buf *b) {
+    long *f, *w;
+    f = (long *)&b - 2;
+    w = (long *)b;
+    w[0] = f[0];
+    w[1] = f[1];
+    w[2] = (long)f;
+    return 0;
+}
+
+// nothing but ENT and an LEV: its LEV is the one longjmp returns through
+static void sj_lev() { }
+
+// its frame is below longjmp's, so writing setjmp's frame cannot overwrite it
+static int sj_jump(jmp_buf *b, int v) {
+    long *me, *f, *p, *w;
+    me = (long *)&b - 3;
+    p = (long *)&sj_lev;
+    while (*p != 8) ++p;        // LEV
+    w = (long *)b;
+    f = (long *)w[2];
+    f[0] = w[0];
+    f[1] = w[1];
+    me[0] = (long)f;
+    me[1] = (long)p;
+    return v;
+}
+
 void __c4ix_longjmp(jmp_buf *b, int v) {
-    char *m;
-    m = "longjmp: C4IX's libc has no longjmp yet\n";
-    write(2, m, strlen(m));
-    abort();
+    sj_jump(b, v ? v : 1);
 }
 
 // ---- time ----

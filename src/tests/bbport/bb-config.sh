@@ -112,6 +112,36 @@ algo
 sed -i 's/^CONFIG_LAST_ID=.*/CONFIG_LAST_ID=60000/; s/^CONFIG_FIRST_SYSTEM_ID=.*/CONFIG_FIRST_SYSTEM_ID=100/
   s/^CONFIG_LAST_SYSTEM_ID=.*/CONFIG_LAST_SYSTEM_ID=999/' .config
 settle
-if [ "${MMU:-}" = 1 ]; then off NOMMU; settle; fi
+if [ "${MMU:-}" = 1 ]; then
+  off NOMMU
+  settle
+  # ... and, in the MMU build alone, what a ./configure script runs
+  # (helios ~/gate/plans/configure-investigation.md): ash, which forks and
+  # so cannot be in the NOMMU one, and the tools autoconf's scripts call.
+  # /bin/sh stays C4IX's; ash is /bin/ash, and these names are first on
+  # PATH only for configure (PATH=/usr/busybox/mmu/bin:$PATH)
+  on ASH SED AWK TR SORT UNIQ EXPR CMP DIFF CUT BASENAME DIRNAME UNAME MKTEMP PRINTF ENV SLEEP TEE \
+     FIND XARGS INSTALL OD RMDIR COMM EGREP FGREP
+  settle
+  # ash's builtins that configure leans on (printf, test, echo, command,
+  # getopts, $((...)) at 64 bits), and none of its interactive side: no job
+  # control, history, line editing, mail or prompt expansion; the tools'
+  # options POSIX scripts use (sort -k, tr's [:classes:], find's tests)
+  on FEATURE_SH_MATH FEATURE_SH_MATH_64 FEATURE_SH_EXTRA_QUIET \
+     ASH_OPTIMIZE_FOR_SIZE ASH_INTERNAL_GLOB ASH_BASH_COMPAT ASH_ALIAS ASH_ECHO ASH_PRINTF ASH_TEST ASH_GETOPTS ASH_CMDCMD \
+     FEATURE_AWK_LIBM FEATURE_AWK_GNU_EXTENSIONS FEATURE_TR_CLASSES FEATURE_TR_EQUIV FEATURE_SORT_BIG \
+     EXPR_MATH_SUPPORT_64 FEATURE_DIFF_LONG_OPTIONS FEATURE_DIFF_DIR \
+     FEATURE_FIND_PRINT0 FEATURE_FIND_MTIME FEATURE_FIND_PERM FEATURE_FIND_TYPE FEATURE_FIND_EXECUTABLE \
+     FEATURE_FIND_MAXDEPTH FEATURE_FIND_NEWER FEATURE_FIND_EXEC FEATURE_FIND_EXEC_PLUS FEATURE_FIND_NOT \
+     FEATURE_FIND_DEPTH FEATURE_FIND_PAREN FEATURE_FIND_SIZE FEATURE_FIND_PRUNE FEATURE_FIND_DELETE \
+     FEATURE_FIND_EMPTY FEATURE_FIND_PATH FEATURE_FIND_LINKS \
+     FEATURE_XARGS_SUPPORT_QUOTES FEATURE_XARGS_SUPPORT_TERMOPT FEATURE_XARGS_SUPPORT_ZERO_TERM \
+     FEATURE_XARGS_SUPPORT_REPL_STR FEATURE_INSTALL_LONG_OPTIONS FEATURE_FANCY_SLEEP
+  settle
+  off ASH_JOB_CONTROL ASH_MAIL ASH_IDLE_TIMEOUT ASH_EXPAND_PRMT ASH_HELP ASH_RANDOM_SUPPORT \
+      ASH_BASH_SOURCE_CURDIR ASH_BASH_NOT_FOUND_HOOK FEATURE_SH_STANDALONE FEATURE_SH_NOFORK \
+      FEATURE_SH_EMBEDDED_SCRIPTS FEATURE_EDITING FEATURE_TAB_COMPLETION FEATURE_SH_HISTFILESIZE
+  settle
+fi
 grep "=y" .config > config.on
 echo "config: $(wc -l < config.on) options on"

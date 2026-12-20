@@ -4121,6 +4121,12 @@ PHONY += test-c4ix-times
 test-c4ix-tail: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-tail.sh
 PHONY += test-c4ix-tail
+# Busybox's ash and the configure tools of the MMU Busybox (test-c4ix-ash.sh,
+# which test-c4pc runs too; configure-investigation): one script, run by
+# ash on C4IX and the host's sh here, the same lines; ksh; 32 and 64 bits
+test-c4ix-ash: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-ash.sh
+PHONY += test-c4ix-ash
 # modes and owners, stored and said (test-c4ix-modes.sh, which test-c4pc
 # runs too; docs/c4ix-files.md F3): umask, chmod's twelve bits, chown, on a
 # disk and in the RAM, 32 and 64 bits; debugfs and e2fsck check the disk

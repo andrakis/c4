@@ -1,0 +1,17 @@
+awk's rand() wants RAND_MAX of 31 bits or more; C4IX's is 32767: four
+calls, 60 bits.
+
+--- a/editors/awk.c
++++ b/editors/awk.c
+@@ -3412,6 +3412,11 @@
+ 				v &= 0x7fffffffffffffffULL;
+ # endif
+ 				R_d = (double)v / 0x8000000000000000ULL;
++#elif RAND_MAX == 32767 && defined(__c4__)
++				/* C4IX's rand() gives 15 bits: four of them, 60 bits,
++				 * in [0, 1) */
++				R_d = ((((double)rand() * 32768 + rand()) * 32768 + rand()) * 32768 + rand())
++					/ 1152921504606846976.0;
+ #else
+ # error Not implemented for this value of RAND_MAX
+ #endif

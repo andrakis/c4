@@ -929,7 +929,14 @@ int test_main(int argc, char **argv)
 	bash_test2 = bt2;
 #endif
 
+#ifdef __c4__
+	/* c4lc: setjmp only as a whole condition (C4IX's setjmp.h); test's longjmps give 2 */
+	res = 0;
+	if (setjmp(leaving))
+		res = 2;
+#else
 	res = setjmp(leaving);
+#endif
 	if (res)
 		goto ret;
 

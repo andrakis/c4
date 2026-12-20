@@ -654,7 +654,9 @@ static void legacy_versions(int hvdef) {
     if (hvdef) {
         b = ctl_bridged();
         v = 0;
-        while (v < nchosen && !(is_yes(v_hv[v_order[v]]) && is_yes(v_bridged[v_order[v]]) == b && !is_yes(v_longmode[v_order[v]]))) ++v;
+        // (at 32 bits the one any PC starts, not the x86-64 host's; every
+        // 64-bit one needs long mode)
+        while (v < nchosen && !(is_yes(v_hv[v_order[v]]) && is_yes(v_bridged[v_order[v]]) == b && (word == 64 || !is_yes(v_longmode[v_order[v]])))) ++v;
         if (v < nchosen) vdef = v_order[v];
     }
     if (kept_default[0]) {

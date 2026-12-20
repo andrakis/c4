@@ -21,6 +21,7 @@
 //       (/api/, ceapi as its pipe child, cedb), one kept connection, each
 //       answer the oracle's. --every K: every Kth request only.
 //       --pings N: N requests of /api/ping instead, each a 200.
+//       --build N: build N's requests (by default the newest's).
 //   --c4sp BIN (./c4sp)  --api FILE (src/c4ix/ce/api.lisp)  --label L
 
 import { spawn } from 'node:child_process';
@@ -31,7 +32,7 @@ import { join } from 'node:path';
 const argv = process.argv.slice(2);
 const opt = (name, d) => { const i = argv.indexOf(name); if (i < 0) return d; const v = argv[i + 1]; argv.splice(i, 2); return v; };
 const c4sp = opt('--c4sp', './c4sp'), api = opt('--api', 'src/c4ix/ce/api.lisp'), label = opt('--label', '');
-const every = +opt('--every', '1'), pings = +opt('--pings', '0');
+const every = +opt('--every', '1'), pings = +opt('--pings', '0'), build = opt('--build', null);
 const [mode, ...rest] = argv;
 let fail = 0;
 const ok = m => console.log(`  ok    ${label}${m}`);
@@ -80,9 +81,10 @@ async function storeRequests(db) {
   const { requests, biggest } = await import('./ce-requests.mjs');
   const o = new Oracle(db);
   const list = [];
-  for (const line of requests(o, { quick: true })) { const req = endpoint(line); if (req) list.push({ req, line }); }
-  list.push({ req: 'GET /api/search?q=c4ix+h', line: 'SEARCH q=c4ix%20h' },
-            { req: 'GET /api/funcs?image=0&&q=ma&count=3&', line: 'FUNCS image=0 q=ma count=3' });
+  for (const line of requests(o, { quick: true, build: build === null ? null : +build })) { const req = endpoint(line); if (req) list.push({ req, line }); }
+  const bq = build === null ? '' : `&build=${build}`, bl = build === null ? '' : ` build=${build}`;
+  list.push({ req: `GET /api/search?q=c4ix+h${bq}`, line: `SEARCH q=c4ix%20h${bl}` },
+            { req: `GET /api/funcs?image=0&&q=ma&count=3&${bq}`, line: `FUNCS image=0 q=ma count=3${bl}` });
   return { o, list, big: biggest(o) };
 }
 

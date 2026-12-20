@@ -1944,7 +1944,7 @@ int sys_dispatch(int num, int *u) {
     // the machine off (0) or restarted (1), once every task has gone
     // (sched.c, sched_halt): every disk's changes written first
     case SYS_SHUTDOWN: vfs_sync(); return sched_halt(args[0] ? 1 : 0, "shutdown");
-    // sectors of a device to (args[0] + 256) or from a buffer: install.c's
+    // sectors of a device to (args[0] + 256) or from a buffer: c4si.c's
     // MBR, boot loader and system partition
     case SYS_BLKIO:    return blk_user(args[0] & 255, args[1], ((args[0] >> 16) & 255) + 1, (char *)args[2], (args[0] & 256) ? 1 : 0);
     // args[2]: a mode for what O_CREAT makes, with C4IX_MODE_GIVEN (F3)

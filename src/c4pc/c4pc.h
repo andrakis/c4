@@ -149,7 +149,7 @@ enum { TRAP_ILLOP, TRAP_HARD_IRQ, TRAP_SOFT_IRQ, TRAP_SIGNAL, TRAP_SEGV, TRAP_OP
 #define C4I_TTY    0x4000000
 /* the PC's processor has long mode (CPUID 80000001h EDX bit 29): it can
  * run c4pc64 and c4pcw64, the x86-64 entries (plat_longmode). The
- * installer offers those entries only where it is set (install.c) */
+ * installer offers those entries only where it is set (c4si.c) */
 #define C4I_LM     0x8000000
 enum { WALL_S = 0x5a0, WALL_MS = 0x5a4, WRANDOM = 0x5a8, WCAPS = 0x5ac };
 enum { WC_CLOCK = 1, WC_RANDOM = 2, WC_STRONG = 4 };

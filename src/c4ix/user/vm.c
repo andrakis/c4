@@ -90,7 +90,7 @@
 //   vm images [DIR]                    the systems of this hypervisor's word
 //                                      into /vm/images (DIR) from the C4PC
 //                                      disc (vm create does, the first time;
-//                                      install does onto a disk)
+//                                      c4si does onto a disk)
 //   vm up NAME                         make and start the machine /vm/NAME/vm.cfg
 //                                      says; `vmd` (or vm autostart) every one
 //                                      whose vm.cfg says "autostart yes"
@@ -150,7 +150,7 @@ enum { DISK_COUNT = 0x188, N_SYS = 5, N_IMG = 7, LOGW = 32768 };
 enum { SYS_OR1K = 4 };
 enum { FMAP_RUN = 0x40000000, SYS_SYNC = 252, SYS_FMAP = 257, C4I_MMU = 0x80000, C4I_HV = 0x400000, CHUNK = 1048576, ARGW = 256 };
 
-// a system call by number (install.c's)
+// a system call by number (c4si.c's)
 static int ksys(int num, int a, int b, int c) { return __c4_opcode(c, b, a, num); }
 
 static char info_buf[512];
@@ -847,7 +847,7 @@ static int hv_bits() { return sizeof(int) == 8 ? 64 : 32; }
 
 // the systems' files of this hypervisor's word into DIR (/vm/images) from
 // the C4PC disc, each that is not there with its size already: 0, or 1.
-// Also install's, onto a disk
+// Also c4si's, onto a disk
 int vm_images(char *dir) {
     char *src, to[160];
     int k, bad;
@@ -969,7 +969,7 @@ static int create(char *name, int mb, int dmb, char *system, int cpus, int autos
     if ((fd = uopen(path_buf, O_WR + O_CREATE + O_TRUNCATE)) < 0) { ufprintf(STDERR, "vm: cannot write %s\n", path_buf); create_undo(dir); return 1; }
     ufprintf(fd, "# %s: %s. vm up %s starts it (docs/c4pc-hypervisor.md)\n", name, label, name);
     if (dmb > 0 && s < 2)
-        ufprintf(fd, "# install, in it, puts C4IX on hd0; then boot -, args --root hd0p1 --desktop --no-top\n");
+        ufprintf(fd, "# c4si, in it, puts C4IX on hd0; then boot -, args --root hd0p1 --desktop --no-top\n");
     if (host_images()) ufprintf(fd, "system %s\nkernel host:%s\nboot host:%s\nmb %d\nmmu yes\n", sys_name[s], sys_hostk[s], sys_hostb[s], mb);
     else ufprintf(fd, "system %s\nkernel /vm/images/%s\nboot /vm/images/%s\nmb %d\nmmu yes\n", sys_name[s], kern, boot, mb);
     if (dmb > 0) ufprintf(fd, "disk %s\n", disk);

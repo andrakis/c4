@@ -55,8 +55,8 @@
 //   /etc/passwd with an account added is one. -f keeps it too.
 // - what an older version had and the new one has not goes only as it was
 //   installed, and never from /etc, /home or /root.
-// - records install wrote when it copied a system onto a disk
-//   (installed-by: install) list all that was there, a person's files too:
+// - records the installer (c4si) wrote when it copied a system onto a disk
+//   (installed-by: install, its name until 2026-12-20) list all that was there, a person's files too:
 //   nothing goes for being in one, and remove refuses it without -f.
 // A program's mode is made 0755, whatever the package's says: until
 // 2026-12-16 pkg left it 0644, which no user may run, nor root one read
@@ -633,7 +633,7 @@ static int http_get(char *url, char *out) {
 
 static int is_http(char *r) { return !ustrncmp(r, "http://", 7); }
 
-// c4pc's boot disc at /mnt/c4pc, as install finds it (install.c boot_disc):
+// c4pc's boot disc at /mnt/c4pc, as c4si finds it (c4si.c boot_disc):
 // there already, or the CD whose label is C4PC (N:.c4pc-drive) mounted now
 // (drives 1 to 9 each looked at: the count is a device register, which a
 // task under the MMU may not read, and a drive that is not there has no
@@ -1916,7 +1916,7 @@ static int remove_one(char *name) {
     int n, k, kept, sz;
     if (!(s = installed(name))) return fail(name, "is not installed", 0);
     if (!force && by_copy(name))
-        return fail(name, "was copied here by install, whose list of its files can have yours in it: pkg install it first, then remove it", " (-f removes every file listed)");
+        return fail(name, "was copied here by the installer (c4si), whose list of its files can have yours in it: pkg install it first, then remove it", " (-f removes every file listed)");
     // nothing installed depends on it: on its name, or on one it provides
     // (zork depends on frotz, which frotz-32 provides)
     field(s, "provides", u, PATHW);

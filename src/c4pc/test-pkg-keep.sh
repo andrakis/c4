@@ -9,7 +9,7 @@
 #   A  an account added to /etc/passwd, a password in /etc/shadow, a
 #      /etc/group and an /etc/issue of one's own, a file under /usr/share
 #      changed; upgraded
-#   B  the same, its record as install writes one when it copies a system:
+#   B  the same, its record as c4si writes one when it copies a system:
 #      everything on the disk, /home and a machine in /vm too; upgraded
 #   C  the pkg from before the guard (built from OLDREV's source), and the
 #      one with the first guard alone (MIDREV's), which are refused version
@@ -67,7 +67,7 @@ mine () {
   R=/mnt/a/usr/lib/pkg/records
   printf '%s\n' 'mkdir /mnt/a/etc/pkg' 'mkdir /mnt/a/etc/pkg/records' "cp $R/base-32.pkg $R/base-32.files $R/base-32.links $R/base-32.apps /mnt/a/etc/pkg/records" \
     'rm -r /mnt/a/usr/lib/pkg'
-  # B's record, as install's copying wrote it, where it did
+  # B's record, as c4si's copying wrote it, where it did
   printf '%s\n' 'rm -r /mnt/b/usr/lib/pkg' 'mkdir /mnt/b/var' 'mkdir /mnt/b/var/lib' 'mkdir /mnt/b/var/lib/pkg'
   P=/mnt/b/var/lib/pkg/base-32
   printf '%s\n' "echo name: base-32 > $P.pkg" "echo version: 0 >> $P.pkg" "echo arch: ix32 >> $P.pkg" "echo installed-by: install >> $P.pkg" \
@@ -97,7 +97,7 @@ kept () {
   [ "$(dcat $1 /etc/group)" = "ann:x:1000:" ] && [ "$(dcat $1 /etc/group.pkgnew)" = "root:x:0:" ] && ok "$2: /etc/group kept, the package's beside it (.pkgnew)" || bad "$2: /etc/group: '$(dcat $1 /etc/group)', .pkgnew '$(dcat $1 /etc/group.pkgnew)'"
   [ "$(dcat $1 /etc/issue)" = mine ] && [ "$(dcat $1 /etc/issue.pkgnew)" = two ] && ok "$2: /etc/issue, changed by both: a person's kept, the package's beside it" || bad "$2: /etc/issue: '$(dcat $1 /etc/issue)', .pkgnew '$(dcat $1 /etc/issue.pkgnew)'"
   [ "$(dcat $1 /home/ann/x)" = hi ] && [ "$(dcat $1 /vm/m1.img)" = disk ] && [ "$(dcat $1 /usr/share/t/mine.txt)" = "mine too" ] && ok "$2: /home, /vm and a changed file the new base has not: kept" || bad "$2: /home/ann/x, /vm/m1.img or /usr/share/t/mine.txt"
-  # (install's record cannot say that nobody changed /etc/motd: B keeps it)
+  # (c4si's record cannot say that nobody changed /etc/motd: B keeps it)
   local motd=two new=; [ $1 = b ] && motd=one new=two
   [ "$(dcat $1 /etc/motd)" = $motd ] && [ "$(dcat $1 /etc/motd.pkgnew)" = "$new" ] && [ "$(dcat $1 /bin/tool)" = "tool two" ] && ok "$2: what nobody changed is the new version's${new:+ (/etc/motd beside the old: the record cannot say)}" ||
     bad "$2: /etc/motd '$(dcat $1 /etc/motd)', .pkgnew '$(dcat $1 /etc/motd.pkgnew)', /bin/tool '$(dcat $1 /bin/tool)'"
@@ -110,8 +110,8 @@ has a /usr/share/t/gone.txt && bad "A: a file the new version has not, unchanged
 has a /etc/passwd.pkgnew && bad "A: /etc/passwd.pkgnew, though the package's has not changed" || ok "A: no .pkgnew where the package's has not changed"
 echo "  ---   B: a disk install filled by copying"
 kept b B
-sec B C | grep -qF "was copied here by install" && ok "B: remove refuses such a record" || bad "B: remove on such a record"
-has b /usr/share/t/gone.txt && ok "B: nothing went for being in install's record" || bad "B: a file in install's record went"
+sec B C | grep -qE "was copied here by (install|the installer)" && ok "B: remove refuses such a record" || bad "B: remove on such a record"
+has b /usr/share/t/gone.txt && ok "B: nothing went for being in c4si's record" || bad "B: a file in c4si's record went"
 if [ $old = yes ]; then
   echo "  ---   C: the pkg from before ($OLDREV), refused; pkg-new"
   sec C CM | grep -qF "pkg-new-second: no repository has it" && ok "C: the old pkg refuses the new base, naming pkg-new-second" || bad "C: the old pkg said '$(sec C CM | tail -3 | tr '\n' ' ')'"

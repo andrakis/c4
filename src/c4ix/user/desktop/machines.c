@@ -188,7 +188,7 @@ static int log_at[LOG_MAX], log_len[LOG_MAX];   // the Log's rows: where each st
 static char start_log[1024], why_title[64];
 static char *cpu_items[4] = { "1", "2", "4", "8" };
 static char *yn_items[2] = { "yes", "no" };
-static char *boot_items[2] = { "its system's archive", "its disk (after install in it)" };
+static char *boot_items[2] = { "its system's archive", "its disk (after c4si in it)" };
 // (Linux on OpenRISC 1000: libjs's hypervisor alone -- vm create says so on a PC)
 enum { N_SYSI = 6, SYS_ISO = 5 };
 static char *sys_items[N_SYSI] = { "C4IX, its desktop", "C4IX, its text console", "C4KE, at its shell", "C4DOS, grin and the games",
@@ -1582,7 +1582,7 @@ static void draw_form(struct machines *t, int x, int y, int w, int focused) {
     ui_button(x + FLX, fy, 90, 26, "Apply", 0, 1);
     ui_button(x + FLX + 100, fy, 90, 26, "Revert", 0, 0);
     d_text(x + 8, fy + 36, C_DARK, F_SANS, t->tab == 2 ? "The machine has these at its next start. CD: an ISO file, pc (the PC's drive) or none. Networks: Go > Networks."
-                                                     : "Name: renames it and its folder, running or not. Boots from its disk: once install has put C4IX on its hd0.");
+                                                     : "Name: renames it and its folder, running or not. Boots from its disk: once c4si has put C4IX on its hd0.");
 }
 static void draw_form_lists(struct machines *t, int x, int y) {
     int f, first, last, r;
@@ -2017,7 +2017,7 @@ static void draw_create(struct machines *t, int x, int y, int w, int focused) {
     ui_button(x + CF_X, fy, 100, 26, "Create", 0, 1);
     ui_button(x + CF_X + 110, fy, 100, 26, "Cancel", 0, 0);
     d_text(x + 8, fy + 44, C_DARK, F_BOLD, "Installing C4IX on its disk, once it is made");
-    d_text(x + 8, fy + 64, C_DARK, F_SANS, "1. Start it, and in it (its Console) type install in a Terminal: C4IX goes onto its hard disk (hd0), erased.");
+    d_text(x + 8, fy + 64, C_DARK, F_SANS, "1. Start it, and in it (its Console) type c4si in a Terminal: C4IX goes onto its hard disk (hd0), erased.");
     d_text(x + 8, fy + 82, C_DARK, F_SANS, "2. Shut it down; then its Options tab: Boots from: its disk, and Apply.");
     d_text(x + 8, fy + 100, C_DARK, F_SANS, "From then on it starts from its own disk, and every change made in it is kept.");
 }

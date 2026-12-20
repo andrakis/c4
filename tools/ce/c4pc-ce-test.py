@@ -17,7 +17,7 @@
 #      C4DOS (no 64-bit system) refused.
 #   1. VM 0 makes two 64-bit guests, db and web (vm create ... bits=64:
 #      256 MB, a 1 GB disk), and up: each boots the 64-bit C4IX;
-#      install -a in each puts C4IX on its hd0 (components=base ce,
+#      c4si -a in each puts C4IX on its hd0 (components=base ce,
 #      services=ce, swap=0: a guest copies the running system); each then
 #      boots from its disk (boot -, args --root hd0p1).
 #   2. The store to db: nc from VM 0 into db's /var/ce, tar x into
@@ -242,9 +242,9 @@ def main():
         for g in ('db', 'web'):
             for l in ('mode=install', 'disk=hd0', 'swap=0', 'components=base ce', 'services=ce', f'hostname={g}'):
                 pc.gcmd(g, f'echo {l} >> /tmp/a', 60)
-            out = pc.gcmd(g, 'install -a /tmp/a --progress', 1500)
-            check(out is not None and re.search(r'^@done \d+ \d+ hd0', out, re.M), f'{g}: install -a: C4IX on its hd0 (base, ce; ce on at boot)',
-                  f'{g}: install: {(out or "")[-800:]!r}')
+            out = pc.gcmd(g, 'c4si -a /tmp/a --progress', 1500)
+            check(out is not None and re.search(r'^@done \d+ \d+ hd0', out, re.M), f'{g}: c4si -a: C4IX on its hd0 (base, ce; ce on at boot)',
+                  f'{g}: c4si: {(out or "")[-800:]!r}')
             out = pc.gcmd(g, 'uname -m ; ls /bin/ce /bin/cedb /bin/c4sp', 60)
             stop(pc, g)
             cfg(pc, g, ['system c4ix-text', 'kernel /vm/images/c4ix64.c4r', 'boot -', 'mb 256', 'mmu yes', f'disk /vm/{g}/disk0.img', 'args --root hd0p1'])

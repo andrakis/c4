@@ -11,7 +11,7 @@
 // to 4 in its MBR (hdDpP: hd0p1 is 8, hd1p1 12). A partition's sectors
 // are numbered from its own first, and nothing reaches past its last.
 // The MBRs are read when a device is first asked about, and a disk's
-// again after its sector 0 is written (blk_user: install.c partitions).
+// again after its sector 0 is written (blk_user: c4si.c partitions).
 
 #include "c4ix.h"
 
@@ -310,7 +310,7 @@ int blk_aheld(int t, int wait, int *failed) {
 }
 
 // SYS_BLKIO: COUNT sectors at LBA of device ID to or from a user task's
-// BUF (install.c: the MBR, the boot loader, the boot partition's files),
+// BUF (c4si.c: the MBR, the boot loader, the boot partition's files),
 // through the kernel's own buffer, since a user task's address is not
 // memory's. A whole disk's sector 0 written reads its partitions again,
 // and is flushed to the disk at once; the rest when SYS_SYNC asks
@@ -433,7 +433,7 @@ static int bp_hex(int c) {
 // the partition whose ext2 is S's: "UUID=" and its 32 hex digits (dashes
 // anywhere), or "LABEL=" and its name (16 bytes at most): the first, in the
 // disks' order, of type 0x83; -1 if none. An installed disk's menu names
-// its root so (install.c), and boots whichever number the disk has
+// its root so (c4si.c), and boots whichever number the disk has
 static char bp_sb[512];                // the kernel's own: the machine reads into it
 static int blk_find_fs(char *s) {
     char want[16];

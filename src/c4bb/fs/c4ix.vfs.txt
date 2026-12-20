@@ -38,7 +38,7 @@ BUSYBOX = addgroup adduser cat chgrp chmod chown chpasswd cp cryptpw delgroup de
 # PATH=/usr/busybox/mmu/bin:$PATH first, configure finds them before
 # C4IX's own. ash is /bin/ash too, and /bin/ksh, where autoconf looks for
 # a POSIX shell: /bin/sh stays C4IX's
-BUSYBOX_MMU = ash awk basename cmp comm cut diff dirname egrep env expr fgrep find install mktemp od printf rmdir sed sleep sort tee tr uname uniq xargs
+BUSYBOX_MMU = ar ash awk basename cmp comm cut diff dirname egrep env expr fgrep find install mktemp od printf rmdir sed sleep sort tee tr uname uniq xargs
 # Unpacked over / after everything above, by c4ix-persist (which then
 # lays the last session's saved changes over it): in the background
 # at the console's boot (vfsload prints the task; "wait ID" blocks on it),
@@ -73,6 +73,9 @@ DEV_ARCHIVES = c4ix-dev.tgz
 		# forks, so it runs with the MMU on
 		ash: ilink(/bin/busybox-mmu)
 		ksh: ilink(/bin/busybox-mmu)
+		# c99 is cc driven as gcc and POSIX's c99 are, against libc
+		# (src/c4ix/user/cc.c): the compiler configure scripts are given
+		c99: ilink(/bin/cc)
 		download: ilink(/bin/persist)
 		# Dropbear's programs, each dropbearmulti under its own name
 		# (docs/c4ix-ssh.md): the SSH server, which sshd turns on and off,
@@ -86,6 +89,8 @@ DEV_ARCHIVES = c4ix-dev.tgz
 		#@ports
 		each($TOOLS):
 			$1: $1.c4r
+		# ld is c4rlink, where libtool and configure look for a linker
+		ld: ilink(/bin/c4rlink)
 		# exercises libc (src/c4ix/libc/tests)
 		libctest: c4ix-libctest.c4r
 		pictest: c4ix-pictest.c4r

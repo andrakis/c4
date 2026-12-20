@@ -76,8 +76,10 @@ section() { printf '%s\n' "$out" | sed -n "/^$1\$/,/^BB-END\$/p" | grep -v "^$1\
 # the applets: the disk manifest's BUSYBOX line (src/c4bb/fs/c4ix.vfs.txt),
 # which is the configuration's (bb-config.sh), sorted as section() sorts --
 # but for passwd, which each Busybox has and whose name is busybox-suid's,
-# as su's is (docs/c4ix-users.md, U4): /usr/busybox/bin has those two
-names() { echo "$(sed -n 's/^BUSYBOX = //p' src/c4bb/fs/c4ix.vfs.txt) $*" | tr ' ' '\n' | grep . | sort | tr '\n' ' '; }
+# as su's is (docs/c4ix-users.md, U4): /usr/busybox/bin has those two. With
+# --fork, busybox-mmu's: its BUSYBOX_MMU line too (ash and configure's
+# tools, 2026-12-20), which /usr/busybox/mmu/bin names as well
+names() { echo "$(sed -n 's/^BUSYBOX = //p' src/c4bb/fs/c4ix.vfs.txt) ${FORK:+$(sed -n 's/^BUSYBOX_MMU = //p' src/c4bb/fs/c4ix.vfs.txt)} $*" | tr ' ' '\n' | grep . | sort | tr '\n' ' '; }
 ALL="$(names passwd)"
 HELD="$(if [ -n "$FORK" ]; then names; else names passwd su; fi)"
 check "busybox --list says the $(echo $ALL | wc -w) the manifest has" \

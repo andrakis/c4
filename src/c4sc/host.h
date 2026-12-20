@@ -63,11 +63,14 @@ extern int *L_lex_58pp;
 extern int *L_lex_58locs;               // tokens keep their files, and the files are listed (always, E1)
 extern int *L_lex_58srcmap;             // -g: the files' sizes and CRCs too
 extern int *L_lex_58files;
+extern int *L_lex_58keywords;            // ("name" Kind) pairs: cpp mode spells keywords by them
+extern int *L_lex_58keywords2;
 int *L_lex_58file (int *a0);
 extern int *L_pp_58paths;
 int *L_pp_58file (int *a0);
 int *L_pp_58predefine (int *a0);
 int *L_pp_58predefines (int *a0);
+int *L_pp_58spell (int *a0);             // a token as text: cpp mode
 extern int *L_p_58lines;                // -g: the parser puts the lines in
 extern int *L_p_58msbf;                 // -mms-bitfields: MS bit-field layout
 extern int *L_p_58uchar;                // -funsigned-char: plain char unsigned

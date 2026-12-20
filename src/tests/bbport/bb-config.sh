@@ -119,9 +119,10 @@ if [ "${MMU:-}" = 1 ]; then
   # (helios ~/gate/plans/configure-investigation.md): ash, which forks and
   # so cannot be in the NOMMU one, and the tools autoconf's scripts call.
   # /bin/sh stays C4IX's; ash is /bin/ash, and these names are first on
-  # PATH only for configure (PATH=/usr/busybox/mmu/bin:$PATH)
+  # PATH only for configure (PATH=/usr/busybox/mmu/bin:$PATH). ar makes the
+  # archives (.a) a package's Makefile builds, which c99 links (cc.c)
   on ASH SED AWK TR SORT UNIQ EXPR CMP DIFF CUT BASENAME DIRNAME UNAME MKTEMP PRINTF ENV SLEEP TEE \
-     FIND XARGS INSTALL OD RMDIR COMM EGREP FGREP
+     FIND XARGS INSTALL OD RMDIR COMM EGREP FGREP AR
   settle
   # ash's builtins that configure leans on (printf, test, echo, command,
   # getopts, $((...)) at 64 bits), and none of its interactive side: no job
@@ -136,7 +137,8 @@ if [ "${MMU:-}" = 1 ]; then
      FEATURE_FIND_DEPTH FEATURE_FIND_PAREN FEATURE_FIND_SIZE FEATURE_FIND_PRUNE FEATURE_FIND_DELETE \
      FEATURE_FIND_EMPTY FEATURE_FIND_PATH FEATURE_FIND_LINKS \
      FEATURE_XARGS_SUPPORT_QUOTES FEATURE_XARGS_SUPPORT_TERMOPT FEATURE_XARGS_SUPPORT_ZERO_TERM \
-     FEATURE_XARGS_SUPPORT_REPL_STR FEATURE_INSTALL_LONG_OPTIONS FEATURE_FANCY_SLEEP
+     FEATURE_XARGS_SUPPORT_REPL_STR FEATURE_INSTALL_LONG_OPTIONS FEATURE_FANCY_SLEEP \
+     FEATURE_AR_CREATE FEATURE_AR_LONG_FILENAMES
   settle
   off ASH_JOB_CONTROL ASH_MAIL ASH_IDLE_TIMEOUT ASH_EXPAND_PRMT ASH_HELP ASH_RANDOM_SUPPORT \
       ASH_BASH_SOURCE_CURDIR ASH_BASH_NOT_FOUND_HOOK FEATURE_SH_STANDALONE FEATURE_SH_NOFORK \

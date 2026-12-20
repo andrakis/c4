@@ -352,6 +352,12 @@ stays `/bin/sh` and the login shell.
 - `make test-c4ix-ash` (test-c4pc runs it too) runs one script of what
   configure asks for, under ash on C4IX and the host's `sh` here, and wants
   the same lines, at 32 and 64 bits.
+- **`ar`** too (configure's step 2, the same day), with `FEATURE_AR_CREATE`
+  and long names, for the archives (`.a`) a package's Makefile builds;
+  `c99`, `cc` driven as gcc is (`src/c4ix/user/cc.c`), links their members.
+  Patch `0025` lets it take GNU ar's `u` and `s` (automake's `ARFLAGS` are
+  `cru`), which do nothing. No `ranlib`: configure sets `RANLIB=:` when
+  there is none. `make test-c4ix-c99` builds an archive with it.
 
 ## 3. The compiler
 
@@ -724,6 +730,7 @@ Not needed after all: `memrchr`, `strverscmp`, `strsignal`, and
 | `0022-test-setjmp-condition` | `test.c`'s `res = setjmp(leaving)` made a condition, as in `0016` |
 | `0023-isqrt-below-zero` | `isqrt`'s loop ends when `shift`, an `unsigned`, goes below 0 made an `int`. c4lc's `unsigned` wraps at 32 bits where its `int` is a word, so at 64 bits it never ended, and `diff` of two files that differ hung (`stone`'s bound). `(int32_t)`, as in `0014` |
 | `0024-diff-unsigned-to-int` | the same in `diff.c`: `equiv`'s `c[j] = -serial` was 4294967295 at 64 bits, not -1, and `line_compar`'s differences of two `unsigned`s were never below 0. Each made an `int` first, or compared |
+| `0025-ar-u-and-s` | `ar` takes GNU ar's `u` and `s` and does nothing with them: automake's `ARFLAGS` are `cru`, and `ar rcs` is common. C4IX has no archive index, and `c99` links members as ld does without one |
 
 `make test-c4ix-tail` (2026-12-17; test-c4pc runs it too) holds `tail` against
 the host's at 32 and 64 bits: 90 answers, of files and of pipes; `ftpd

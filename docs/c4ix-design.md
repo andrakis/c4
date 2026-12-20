@@ -642,6 +642,19 @@ with nothing shown). On one CPU, a spinner at -3 beside one at 0 gets
   none names. Since c4lc has `float` and `double` (docs/c4-float.md),
   so has cc.
 
+- **`c99`** (2026-12-20, for `./configure` on C4IX: helios
+  `~/gate/plans/configure-investigation.md`): `cc` run as `/bin/c99` is
+  driven as gcc and POSIX's c99 are, and builds against libc: `a.out`
+  and `NAME.o`, inputs known by their suffix, `-E` (c4sc's `cpp` mode),
+  `-L`/`-l`, ar's archives (linked member by member, through c4rlink's
+  `--start-lib`), gcc's other flags taken and ignored, messages on stderr
+  and silence on success, and every program linked against
+  `/lib/libc.c4s` by c4rlink, so a call nothing defines fails the link, as
+  autoconf's function checks need. `/bin/ld` is c4rlink, where libtool
+  looks for a linker; `ar` is Busybox's (docs/busybox-port.md 2.8). The
+  flags and what each means are at the top of `cc.c`; `make
+  test-c4ix-c99` holds its answers to gcc's.
+
 - **c4m inside C4IX** (409e8c0, 2026-10-21): `/bin/c4m` is c4m.c built
   for the VM, lending its guest the outer machine's `FLT`, and the disk
   carries C4KE's kernel as `/usr/lib/c4ke.c4r`, so `cd /usr; c4m

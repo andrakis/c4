@@ -16,6 +16,11 @@
 //       HOST:PORT, each answer compared with ce-oracle.mjs's: the same
 //       status, and for a 200 the same JSON value. ceapi's output is
 //       written to OUT whole, for the machine's own run to match.
+//   node tools/ce/ce-apitest.mjs http HOST:PORT DB
+//       test-codeengine: the same requests through httpd at HOST:PORT
+//       (/api/, ceapi as its pipe child, cedb), one kept connection, each
+//       answer the oracle's. --every K: every Kth request only.
+//       --pings N: N requests of /api/ping instead, each a 200.
 //   --c4sp BIN (./c4sp)  --api FILE (src/c4ix/ce/api.lisp)  --label L
 
 import { spawn } from 'node:child_process';
@@ -26,6 +31,7 @@ import { join } from 'node:path';
 const argv = process.argv.slice(2);
 const opt = (name, d) => { const i = argv.indexOf(name); if (i < 0) return d; const v = argv[i + 1]; argv.splice(i, 2); return v; };
 const c4sp = opt('--c4sp', './c4sp'), api = opt('--api', 'src/c4ix/ce/api.lisp'), label = opt('--label', '');
+const every = +opt('--every', '1'), pings = +opt('--pings', '0');
 const [mode, ...rest] = argv;
 let fail = 0;
 const ok = m => console.log(`  ok    ${label}${m}`);
@@ -147,8 +153,53 @@ if (mode === 'cases') {
   if (code !== 0) bad(`ceapi ended with ${code}`);
   if (!wrong && got.length === list.length && code === 0)
     ok(`ceapi (native c4sp) to cedb: ${list.length} requests, every answer the oracle's (${(all.length / 1048576).toFixed(1)} MB in ${((Date.now() - t0) / 1000).toFixed(1)} s)`);
+} else if (mode === 'http') {
+  const [hp, db] = rest;
+  const http = await import('node:http');
+  const [host, port] = hp.split(':');
+  const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+  let conns = 0;
+  const get = path => new Promise((res, rej) => {
+    const r = http.get({ host, port: +port, path, agent, timeout: 120000 }, resp => {
+      const b = [];
+      resp.on('data', d => b.push(d));
+      resp.on('end', () => res({ status: resp.statusCode, type: resp.headers['content-type'], body: Buffer.concat(b).toString('latin1') }));
+    });
+    r.on('socket', so => { if (!so.counted) { so.counted = true; conns++; } });
+    r.on('timeout', () => r.destroy(new Error(`${path}: no answer in 120 s`)));
+    r.on('error', rej);
+  });
+  const t0 = Date.now();
+  if (pings) {
+    let wrong = 0;
+    for (let i = 0; i < pings; i++) {
+      const g = await get('/api/ping');
+      if ((g.status !== 200 || !json(g.body)) && wrong++ < 5) bad(`/api/ping: ${g.status} ${g.body.slice(0, 120)}`);
+    }
+    if (!wrong) ok(`${pings} requests of /api/ping through httpd, each a 200 (${((Date.now() - t0) / 1000).toFixed(1)} s, ${conns} connection${conns === 1 ? '' : 's'})`);
+  } else {
+    const { o, list } = await storeRequests(db);
+    const some = list.filter((_, i) => i % every === 0);
+    let wrong = 0, bytes = 0;
+    for (const x of some) {
+      let g;
+      try { g = await get(x.req.slice(4)); } catch (e) { g = { status: 0, body: e.message }; }
+      bytes += g.body.length;
+      const want = o.answer(x.line);
+      const b = json(g.body);
+      let why = null;
+      if (g.status !== want.status) why = `status ${g.status}, the oracle's ${want.status} ${JSON.stringify(want.body).slice(0, 120)}`;
+      else if (b === undefined) why = 'not JSON';
+      else if (!/^application\/json/.test(g.type || '')) why = `type ${g.type}`;
+      else if (want.status !== 200 ? typeof b.error !== 'string' : !isDeepStrictEqual(b, want.body)) why = 'not the oracle\'s';
+      if (why && wrong++ < 10) bad(`${x.req}: ${why}: ${g.body.slice(0, 160)}`);
+    }
+    if (!wrong) ok(`through httpd: ${some.length} requests${every > 1 ? ` (every ${every}th)` : ''}, every answer the oracle's ` +
+                   `(${(bytes / 1048576).toFixed(1)} MB in ${((Date.now() - t0) / 1000).toFixed(1)} s, ${conns} connection${conns === 1 ? '' : 's'})`);
+  }
+  agent.destroy();
 } else {
-  console.error('usage: ce-apitest.mjs cases FILE | write DIR DB | run HOST:PORT DB OUT');
+  console.error('usage: ce-apitest.mjs cases FILE | write DIR DB | run HOST:PORT DB OUT | http HOST:PORT DB');
   process.exit(2);
 }
 process.exit(fail);

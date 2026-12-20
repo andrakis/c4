@@ -21,8 +21,12 @@ are in `codeengine-investigation.md` beside it.
 - **M1.5** is built: **httpd's upstreams** (`httpd -A`), which pass a
   path's requests to a program through pipes or TCP, with
   `make test-c4ix-apidispatch`.
+- **M1.6** is built: **the page** (`src/c4ix/ce/www`, at `/ce/`), **`ce`**,
+  which runs cedb and an httpd for the page and the API, and the **`ce`
+  component** of the 64-bit installer, with `make test-codeengine`. That is
+  M1, one 64-bit machine with all three.
 
-The page, `/bin/ce` and the `ce` component come next.
+M2, the importer in C4IX and cedb on a machine of its own, comes next.
 
 ## The parts
 
@@ -39,7 +43,7 @@ The page, `/bin/ce` and the `ce` component come next.
 - **ceapi.** The JSON API, in Lisp, run by c4sp (below).
 - **httpd.** It serves the page and passes `/api/` on, over pipes or TCP.
 
-M1.6 joins them up: `ce on` starts httpd with `-A /api/=pipe:/bin/c4sp,/var/ce/lib/api.lisp`.
+`ce on` joins them up on one machine (below, "ce").
 
 ## Importing a build
 
@@ -257,7 +261,7 @@ answer:    STATUS SP LENGTH LF  then LENGTH bytes of JSON
 | `IMAGES [q]` | `{build, total, start, items: [{id, path, size, crc, bits, code, data, memsz, entry, funcs, rows, syms, refs, patches, files}]}` |
 | `FILES image=` | `{build, image, items: [{id, path, size, crc, flags, lines}]}` |
 | `FUNCS image= [q] [sort=addr\|name\|size]` | `{build, image, total, start, items: [FUNC]}`; FUNC is `{id, name, start, words, file, line, endline, flags, nth}`. The orders are by id, by name, and biggest first; ties go by id |
-| `FUNC id=` | FUNC with `build`, `image`, `insns: [{off, op, text, kind, target, delta \| label}]` and `rows: [{off, file, line}]` |
+| `FUNC id= [start] [count]` | FUNC with `build`, `image`, `insns: [{off, op, text, kind, target, delta \| label}]` and `rows: [{off, file, line}]`. With `start` or `count`, a page of the listing: `count` instructions (50, at most 500) from the `start`th, with `total` (all its instructions) and `first` (the page's first, as `start` asked: the function's own `start` is its code's), and the rows from the page's first instruction to the next page's |
 | `SOURCE file= [start=1] [count=500]` | `{build, file, path, lines, start, text: [...]}`: lines from 1, without their newlines. 404 if the text was not stored |
 | `LINE file= line= [image=]` | `{build, file, line, items: [{image, func, from, to}]}`: each row of that line, from its offset to the next row's |
 | `AT image= off=` | `{build, image, off, func, row: {off, file, line}}`: the function and the row at a code offset |
@@ -294,8 +298,8 @@ CEDB=HOST:PORT         where cedb is (127.0.0.1:7070)
 ```
 
 `src/c4ix/ce/api.lisp`, which the `ce` component installs as
-`/var/ce/lib/api.lisp` (M1.6). httpd passes `/api/` requests on to it as
-CE1 lines (M1.5):
+`/var/ce/lib/api.lisp`. httpd passes `/api/` requests on to it as CE1
+lines (M1.5):
 
 ```
 request:   GET SP PATH[?QUERY] LF
@@ -328,8 +332,9 @@ answer:    STATUS SP LENGTH LF  then LENGTH bytes of JSON
     decoding, the loopback TCP, and c4sp's copies;
   - c4sp starting with api.lisp: 14 M cycles, once per process.
 
-  All the JSON is cedb's, so ceapi only routes. The page should ask for a
-  large function's listing a part at a time (M1.6).
+  All the JSON is cedb's, so ceapi only routes. The page asks for a
+  function's listing 500 instructions at a time (FUNC's `start` and
+  `count`).
 
 ## httpd's upstreams
 
@@ -362,6 +367,80 @@ httpd -Q N                               N requests waiting for each PREFIX at m
   `httpd: serving DIR on TCP port P, N connections at once`.
 - Children are started as `nobody`, as httpd runs, and inherit none of
   httpd's own fds.
+
+## ce
+
+```
+ce                         whether it is on and running, and the store's builds
+ce init                    /var/ce's directories, ce.conf, an empty store, /var/www/ce -> /var/ce/www
+ce on [--disk hdN] [-p PORT]   started now and at every boot
+ce off                     stopped, and not at boot
+ce start | stop            now only (ce start is /etc/rc's line)
+```
+
+`/bin/ce` (`src/c4ix/ce/ce.c`, on the 64-bit disk) runs the code engine
+on one machine (M1):
+- **`ce start`** mounts the store's disk at `/var/ce/db`, if ce.conf names
+  one, and runs `ce init`'s steps quietly. Then it starts cedb
+  (`cedb -d -c CACHE`) and an httpd of its own:
+  `httpd -q -p PORT -A /api/=pipe:/bin/c4sp,/var/ce/lib/api.lisp /var/www`.
+  That httpd serves `/var/www` as the plain one does, `/ce/` (the page,
+  through `/var/www/ce`) and `/api/`.
+- **`ce on`** writes `/etc/rc`'s line, `ce start`, and takes out cedb's
+  and httpd's own lines, since ce starts both; the httpd line it took is
+  kept in ce.conf. It stops the httpd that line started, and starts its own.
+- **`ce off`** stops both, takes its line out, and puts httpd's line back
+  (for the next boot).
+- **`ce import`** is not here yet: a store is imported on the host
+  (`tools/ce/ce-import.mjs`, above) and copied to `/var/ce/db`, or put on a
+  disk that `--disk` mounts. The importer in C4IX is M2.
+
+`/var/ce/ce.conf` is `key = value` lines: `port` (httpd's, 80), `cache`
+(cedb's block cache in KB, 4096), `disk` (`hdN`, or empty for the store
+on `/`'s own disk) and `httpd` (the line ce on took out). cedb's pid is
+`/tmp/cedb.pid`, its own; ce's httpd's is `/tmp/ce-httpd.pid`.
+
+**Installed.** `ce` is a component of the 64-bit installer (`group:
+services`, `word: 64`, `paths: /bin/ce /var/ce/`, depending on `httpd`
+and `devel`, which has `/bin/c4sp`), and `services=ce` writes `ce start`
+in `/etc/rc`. With `ce` on, the installer writes no `httpd` line, as ce's
+httpd serves `/var/www`. The store starts empty: `ce start` makes
+`/var/ce/db/MANIFEST` with no builds, and `/api/builds` says so.
+
+**On the disk.** disk64.sh copies the page to `/var/ce/www` and api.lisp
+to `/var/ce/lib` (the manifest's `#@ce`, which the 32-bit disk leaves a
+comment). The manifest cannot make a symbolic link, so `ce init` (and `ce
+start`) makes `/var/www/ce`.
+
+## The page
+
+`src/c4ix/ce/www`: `index.html`, `ce.js`, `ce-lib.js` and `ce.css`,
+served at `/ce/`, on `/api/` of the same server (or `?api=URL`). It shows
+what libjs's Code Explorer (`libjs/web/explore.html`) shows, from the API
+alone:
+- **a build and an image** (`/api/builds`, `/api/images`);
+- **the image's functions** (all of them, 500 a request, then filtered and
+  sorted in the page), **its source files**, and **a search** of the
+  build's names (`/api/search`): functions, globals, files and images;
+- **a function's code** (`/api/func`, 500 instructions a request, more as
+  it scrolls), each operand that names something a link: calls and
+  addresses to their functions, a jump into one to its place, globals to
+  who uses them (`/api/xref`), branches to their labels. A string is its
+  text, an extern is said to be unresolved, and a source line's rows are
+  coloured bands with the line itself as a heading, as `objdump -S` has
+  it;
+- **its source** beside it (`/api/source`, `/api/stats`: each line's
+  instructions counted), a line's number a link to the code it made
+  (`/api/line`), here or in the function it is in, and the names of the
+  image's functions links;
+- **its references** (`/api/refs`): who calls it and from where, pointers
+  to it in data, what it calls, the globals and strings it uses;
+- **go to** a name or a code offset (`/api/at`), back and forward
+  (Alt+Left, Alt+Right), and the place in the address (`#b=&i=&f=&at=`).
+
+`ce-lib.js` makes the HTML and nothing else, so `tools/ce/ce-page.mjs`
+checks it in Node (test-ce-lisp). How it looks is checked by hand, in a
+browser.
 
 ## The backend interface
 
@@ -397,6 +476,7 @@ stores them (`ce-write-ces1.mjs`; `ces1_write.c`).
 | test | tier | what |
 |---|---|---|
 | test-ce-import | full | 64-bit disk's programs imported twice, byte-identical; ce-check's rules and every image against c4r.js; games, private games and rewrites refused |
-| test-ce-db | full | `ce_ops.h` against the machine's opcodes. The store on an ext2 disk in 64-bit C4IX (c4pc-host64w), with cedb serving it. Every answer is compared with `tools/ce/ce-oracle.mjs`'s, which works it out from the store in JavaScript with c4r.js: every image's files and functions in every order; 2,000 functions decoded (`CE_ALL=1`: all) and the largest; source, lines, offsets, references, names and counts; the requests that must fail. Then booted again: `cedb on`, the quick comparison, `cedb off`. In the first boot, `/bin/c4sp` also runs test-ce-lisp's probe against cedb, to the same `probe-ce.txt`. Then ceapi: about 450 requests (`tools/ce/ce-requests.mjs`'s quick list, as endpoints) by this host's c4sp through the forwarded port, every answer the oracle's; by `/bin/c4sp` in the machine, the same bytes (crc32); and timed there in the machine's cycles (`cycles`) |
+| test-ce-db | full | `ce_ops.h` against the machine's opcodes. The store on an ext2 disk in 64-bit C4IX (c4pc-host64w), with cedb serving it. Every answer is compared with `tools/ce/ce-oracle.mjs`'s, which works it out from the store in JavaScript with c4r.js: every image's files and functions in every order; 2,000 functions decoded (`CE_ALL=1`: all) and the largest, and pages of listings; source, lines, offsets, references, names and counts; the requests that must fail. Then booted again: `cedb on`, the quick comparison, `cedb off`. In the first boot, `/bin/c4sp` also runs test-ce-lisp's probe against cedb, to the same `probe-ce.txt`. Then ceapi: about 450 requests (`tools/ce/ce-requests.mjs`'s quick list, as endpoints) by this host's c4sp through the forwarded port, every answer the oracle's; by `/bin/c4sp` in the machine, the same bytes (crc32); and timed there in the machine's cycles (`cycles`) |
 | test-c4ix-apidispatch | full | httpd in 64-bit C4IX with two upstreams, `tools/ce/ce1-echo.lisp` (a CE1 echo in c4sp) as a pipe child and on a TCP port, asked from this host (`tools/ce/apidispatch-test.py`): static files still served; pipe and TCP; one connection kept across both and a file; an upstream's type and a 200 KB answer; HEAD 405; 502 when the pipe's child ends, and a new child; 503 past `-Q 1`; 504 after 5 s, and a new child; 502 when the TCP upstream ends, and at once after; two fewer connections for two upstreams |
-| test-ce-lisp | quick | `tools/ce/probe-ce.lisp` with the native c4sp, talking CE1 to `tools/ce/fake-cedb.mjs`, prints `probe-ce.txt` exactly: every escape, `io:`, `net:` and `json:`. Its written form (`c4sp -p`) is a fixed point and runs the same. ceapi's routes: each request of `tools/ce/api-cases.txt` to `fake-cedb.mjs --echo`, the request it made of cedb or the status it answered itself, and 502 with no cedb (`tools/ce/ce-apitest.mjs`) |
+| test-codeengine | full | M1's gate: the 64-bit disk's store on hd0, the machine booted from the root archive in 64-bit C4IX (c4pc-host64w), asked from this host (`tools/ce/codeengine-test.py`). `ce on --disk hd0` and `/etc/rc`'s line; the page's files through `/var/www/ce`; every request of `tools/ce/ce-requests.mjs`'s quick list as an endpoint through httpd, each answer the oracle's (`ce-apitest.mjs http`); the machine's memory after 500 and after 3,000 requests, under 1 MB more; `hload` 8 at once from 4 threads on a list and a function, and a sample again. Booted again: `ce start` from `/etc/rc`, a sample; `ce off` and nothing on port 80 |
+| test-ce-lisp | quick | `tools/ce/probe-ce.lisp` with the native c4sp, talking CE1 to `tools/ce/fake-cedb.mjs`, prints `probe-ce.txt` exactly: every escape, `io:`, `net:` and `json:`. Its written form (`c4sp -p`) is a fixed point and runs the same. ceapi's routes: each request of `tools/ce/api-cases.txt` to `fake-cedb.mjs --echo`, the request it made of cedb or the status it answered itself, and 502 with no cedb (`tools/ce/ce-apitest.mjs`). The page: its HTML from answers shaped as cedb's, every kind of operand, a listing in pages, source and references, and ce.js against ce-lib.js and index.html (`tools/ce/ce-page.mjs`) |

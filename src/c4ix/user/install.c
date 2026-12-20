@@ -27,7 +27,7 @@
 //   components=NAME...                what to install (or "all"): base and
 //                                     what they depend on come too
 //   services=NAME...                  servers on at boot: sshd c4exporter
-//                                     ftpserver httpd
+//                                     ftpserver httpd ce
 //   versions=ID...                    the GRUB menu's entries, in order
 //   default=ID                        the one it starts
 //   screen=WxH  timeout=S  hostname=NAME  eject=0|1
@@ -1242,10 +1242,19 @@ static char *svc_line(char *s) {
     if (!ustrcmp(s, "c4exporter")) return "c4exporter -d";
     if (!ustrcmp(s, "ftpserver")) return "ftpserver";
     if (!ustrcmp(s, "httpd")) return "httpd -d -q /var/www";
+    if (!ustrcmp(s, "ce")) return "ce start";
     return 0;
 }
 static int svc_owns(char *ln) {
-    return ustarts(ln, "dropbear ") || ustarts(ln, "c4exporter ") || line_is(ln, "ftpserver") || ustarts(ln, "ftpserver ") || ustarts(ln, "httpd ");
+    return ustarts(ln, "dropbear ") || ustarts(ln, "c4exporter ") || line_is(ln, "ftpserver") || ustarts(ln, "ftpserver ") || ustarts(ln, "httpd ") ||
+           ustarts(ln, "ce ");
+}
+// whether service S is chosen, and its component installed
+static int svc_chosen(char *s) {
+    int c;
+    c = 0;
+    while (c < ncomp) { if (c_sel[c] && !ustrcmp(c_service[c], s) && has_word(a_svcs, s, ustrlen(s))) return 1; ++c; }
+    return 0;
 }
 // /etc/rc: the servers chosen on at boot, every other line as it was
 static int write_rc() {
@@ -1267,14 +1276,16 @@ static int write_rc() {
     c = 0;
     while (c < ncomp) {
         if (c_sel[c] && c_service[c][0] && has_word(a_svcs, c_service[c], ustrlen(c_service[c])) && (l = svc_line(c_service[c]))) {
-            o = ustpcpy(o, l); *o = 10; ++o; ++k;
+            // ce start runs an httpd of its own, which serves /var/www too
+            if (!ustrcmp(c_service[c], "httpd") && svc_chosen("ce")) l = 0;
+            if (l) { o = ustpcpy(o, l); *o = 10; ++o; ++k; }
             if (!ustrcmp(c_service[c], "sshd")) {
                 char *av[6];
                 umkdir("/mnt/install/etc/dropbear");
                 av[0] = "dropbearkey"; av[1] = "-t"; av[2] = "ed25519"; av[3] = "-f"; av[4] = "/mnt/install/etc/dropbear/dropbear_ed25519_host_key"; av[5] = 0;
                 if (!is_file(av[4], &n) && run("/bin/dropbearkey", 5, av) != 0) warn("dropbearkey could not make the SSH host key: sshd on makes it");
             }
-            if (!ustrcmp(c_service[c], "httpd")) {
+            if (!ustrcmp(c_service[c], "httpd") || !ustrcmp(c_service[c], "ce")) {
                 umkdir("/mnt/install/var"); umkdir("/mnt/install/var/www");
                 if (!is_file("/mnt/install/var/www/index.html", &n))
                     write_file("/mnt/install/var/www/index.html", "<html><body><h1>C4IX</h1><p>httpd serves /var/www.</p></body></html>\n", 69);

@@ -28,6 +28,10 @@ export function requests(o, { quick = false, all = false } = {}) {
   const biggest = T.funcs.reduce((m, f) => (f.words > T.funcs[m].words ? f.id : m), 0);
   if (!quick) fids.push(biggest);
   for (const id of fids) R.push(`FUNC id=${id}`);
+  // pages of a listing: the first, one inside, one past the end, the largest's
+  const mid = fids[Math.floor(fids.length / 2)];
+  R.push(`FUNC id=${mid} count=5`, `FUNC id=${mid} start=3 count=4`, `FUNC id=${mid} start=999999`, `FUNC id=${mid} start=0`,
+         `FUNC id=${biggest} start=500 count=500`, `FUNC id=${biggest} count=501`);
   const texts = T.files.filter(f => f.flags & 1);
   for (const f of texts.filter((_, k) => k % stride(texts.length, quick ? 10 : 60) === 0)) {
     R.push(`SOURCE file=${f.id}`);

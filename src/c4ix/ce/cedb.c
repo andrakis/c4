@@ -217,6 +217,13 @@ static char *arg(char *key) {
     }
     return 0;
 }
+// whether argument KEY is given (not marked as taken)
+static int given(char *key) {
+    int i;
+    i = 0;
+    while (i < nargs) { if (!ustrcmp(akey + i * KEYLEN, key)) return 1; ++i; }
+    return 0;
+}
 // a number argument (0 to 2^31 - 1); DEF if not given, which NODEF says it must be
 static int num(char *key, int def) {
     char *v;
@@ -452,18 +459,33 @@ static int v_funcs() {
 }
 
 static char tx[1024];
+// FUNC id= [start= count=]: the whole listing, or (with either) COUNT
+// instructions from the START'th, with "total" and "first" (START; the
+// function's own "start" is its code's), and only the
+// rows from the first of them to the next after them
 static int v_func() {
     struct c4rx x;
-    int id, k, lo, hi, end, r[RW_N];
+    int id, k, lo, hi, end, paged, first, last, from, to, r[RW_N];
     char nm[16];
     id = num("id", NODEF);
+    paged = given("start") || given("count");
+    if (paged) page();
     if (done()) return perr;
     if (id >= be->count(CE_FUNCS)) return fail(404, "no function", 0);
     if (c4rx_decode(be, id, &x, 1) < 0) { c4rx_free(&x); return fail(500, "its code cannot be read", 0); }
+    end = x.fr[FN_START] + x.fr[FN_WORDS];
+    first = 0; last = x.n; from = x.fr[FN_START]; to = end;
+    if (paged) {
+        first = pstart < x.n ? pstart : x.n;
+        last = pcount < x.n - first ? first + pcount : x.n;
+        from = first < x.n ? x.off[first] : end;
+        to = last < x.n ? x.off[last] : end;
+    }
     oc('{'); kn("build", build); ofunc(x.fr); kn("image", x.fr[FN_IMAGE]);
+    if (paged) { kn("total", x.n); kn("first", pstart); }
     okey("insns"); oc('[');
-    k = 0;
-    while (k < x.n) {
+    k = first;
+    while (k < last) {
         osep(); oc('{');
         kn("off", x.off[k]);
         ks("op", (x.flag[k] & X_WORD) ? ".word" : c4rx_opname(x.op[k], nm));
@@ -476,12 +498,11 @@ static int v_func() {
     }
     oc(']');
     okey("rows"); oc('[');
-    lo = lowerf(CE_ROWS, x.im[IM_ROW0], x.im[IM_ROW0] + x.im[IM_NROW], RW_OFF, x.fr[FN_START]);
+    lo = lowerf(CE_ROWS, x.im[IM_ROW0], x.im[IM_ROW0] + x.im[IM_NROW], RW_OFF, from);
     hi = x.im[IM_ROW0] + x.im[IM_NROW];
-    end = x.fr[FN_START] + x.fr[FN_WORDS];
     while (lo < hi) {
         be->rec(CE_ROWS, lo, r);
-        if (r[RW_OFF] >= end) break;
+        if (r[RW_OFF] >= to) break;
         osep(); oc('{'); kn("off", r[RW_OFF]); kx("file", r[RW_FILE]); kn("line", r[RW_LINE]); oc('}');
         ++lo;
     }

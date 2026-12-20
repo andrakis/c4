@@ -118,6 +118,10 @@ DEV_ARCHIVES = c4ix-dev.tgz
 	# desktop's Go menu lists besides its own tools, a line from each game
 	# on the disk that has one (src/c4bb/tests/vfs-games.py)
 	#@desktop-apps
+	# the code engine's page and ceapi (docs/codeengine.md, "ce"), on the
+	# 64-bit disk alone: disk64.sh makes this /var/ce/www and /var/ce/lib;
+	# ce init links /var/www/ce to /var/ce/www
+	#@ce
 	# shared libraries: what a program linked with c4rlink -l loads
 	lib/:
 		libc4ix.c4s: c4ix-libc4ix.c4s

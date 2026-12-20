@@ -9,13 +9,15 @@
 # served; pipe and TCP; one connection kept across both; types and a big
 # answer; 502 when an upstream ends (a pipe's child started again); 503
 # past the queue; 504 when an upstream is slow; two upstreams' fds.
+# QEMU runs with no guest (-M none), as the NAT between this host's TCP
+# and the machine's --net udp (check.txt: needs=qemu, not kvm).
 #   CE_KEEP=1    keep the disk and the console (.c4pc/apidispatch)
 set -u
 cd "$(dirname "$0")/../.."
 W=.c4pc/apidispatch
 fail=0
 for t in python3 qemu-system-x86_64 mke2fs; do
-  command -v $t > /dev/null || { echo "test-c4ix-apidispatch: no $t (QEMU: . ~/opt/pctools/env.sh)"; exit 1; }
+  command -v $t > /dev/null || { echo "test-c4ix-apidispatch: no $t (QEMU, whose user network carries this host's TCP to the machine: . ~/opt/pctools/env.sh)"; exit 1; }
 done
 rm -rf $W; mkdir -p $W/srv/www
 printf '<html><body><h1>c4ix httpd</h1></body></html>\n' > $W/srv/www/index.html

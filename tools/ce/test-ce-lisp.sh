@@ -11,7 +11,9 @@
 # of tools/ce/api-cases.txt to fake-cedb --echo, the request it made of
 # cedb or the status it answered itself, and 502 with no cedb
 # (tools/ce/ce-apitest.mjs cases). test-ce-db runs it on a store's
-# requests against cedb, natively and with /bin/c4sp in C4IX.
+# requests against cedb, natively and with /bin/c4sp in C4IX. Then the
+# page (src/c4ix/ce/www, M1.6): its HTML from answers shaped as cedb's,
+# and ce.js against ce-lib.js and index.html (tools/ce/ce-page.mjs).
 set -u
 cd "$(dirname "$0")/../.."
 W=.ce-lisp
@@ -38,5 +40,6 @@ cmp -s $W/out2.txt tools/ce/probe-ce.txt && ok "the probe run from its written f
 kill $fake 2> /dev/null
 wait $fake 2> /dev/null
 node tools/ce/ce-apitest.mjs cases tools/ce/api-cases.txt || fail=1
+node tools/ce/ce-page.mjs || fail=1
 [ $fail = 0 ] && rm -rf $W
 [ $fail = 0 ] && echo "test-ce-lisp: OK" || { echo "test-ce-lisp: FAILED ($W)"; exit 1; }

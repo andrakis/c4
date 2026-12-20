@@ -424,6 +424,12 @@ VARIABLE FTY                             \ the type TFOLD's result has
 1 CELLS 8 = CONSTANT W64?
 : (M32) ( -- m )  W64? IF 1 32 LSHIFT 1- ELSE -1 THEN ;
 (M32) CONSTANT M32
+\ a := a & m, and a sign-extended from its low n bits (gen.f's conversions)
+: MASK, ( m -- )  oPSH OP, oIMM OP2, oAND OP, ;
+: SEXT, ( n -- )  WBITS SWAP - DUP oPSH OP, oIMM OP2, oSHL OP, oPSH OP, oIMM OP2, oSHR OP, ;
+\ does a value of type f, made an int, take its sign from bit 31? At 64
+\ bits an unsigned int does (c4lc-design 14.27, c4lc-gen's g:u2i?)
+: U2I? ( f -- flag )  t_uint = W64? AND ;
 : ULT ( a b -- f )  WMIN XOR SWAP WMIN XOR SWAP < ;
 : UDIV ( a b -- q ) {: a b | q -- q :}
    b 0< IF a b ULT IF 0 ELSE 1 THEN EXIT THEN

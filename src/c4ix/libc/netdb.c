@@ -21,6 +21,9 @@
 enum { KS_SOCKET = 258, KS_BIND = 259, KS_SENDTO = 260, KS_RECVFROM = 261, KS_NETCTL = 262, KS_HOSTNAME = 277 };
 enum { KK_UDP = 1, KNI_IP = 7, KNI_DNS = 22, KNI_WORDS = 24 };
 #define LOOPBACK 2130706433
+// an address in host order, 0 to 2^32 - 1 in a word (-1 at 32 bits): an
+// unsigned made an int takes its sign from bit 31 (c4lc-design 14.27), so
+// ntohl(x) is made an int first and then masked: (int)ntohl(x) & ALL32
 #define ALL32 0xffffffff
 
 int h_errno;
@@ -29,7 +32,7 @@ int h_errno;
 static int dotted(char *s) {
     struct in_addr a;
     if (!s || !inet_aton(s, &a)) return 0;
-    return ntohl(a.s_addr) & ALL32;
+    return (int)ntohl(a.s_addr) & ALL32;
 }
 static char *ip_text(int a, char *out) {
     sprintf(out, "%d.%d.%d.%d", (a >> 24) & 255, (a >> 16) & 255, (a >> 8) & 255, a & 255);
@@ -113,7 +116,7 @@ int res_init() {
 
 static int dns_server() {
     if (_res.nscount > 0 && _res.nsaddr_list[0].sin_family == AF_INET)
-        return ntohl(_res.nsaddr_list[0].sin_addr.s_addr) & ALL32;
+        return (int)ntohl(_res.nsaddr_list[0].sin_addr.s_addr) & ALL32;
     return dns_server_conf();
 }
 
@@ -383,7 +386,7 @@ int getnameinfo(struct sockaddr *sa, socklen_t salen, char *host, socklen_t host
     if (!sa || salen < (int)sizeof(struct sockaddr_in)) return EAI_FAMILY;
     in = (struct sockaddr_in *)sa;
     if (in->sin_family != AF_INET) return EAI_FAMILY;
-    ip = ntohl(in->sin_addr.s_addr) & ALL32;
+    ip = (int)ntohl(in->sin_addr.s_addr) & ALL32;
     port = ntohs(in->sin_port);
     if (host && hostlen > 0) {
         name[0] = 0;
@@ -438,7 +441,7 @@ struct hostent *gethostbyaddr(void *addr, socklen_t len, int type) {
     char name[256];
     int ip;
     if (type != AF_INET || len < 4) { h_errno = NO_RECOVERY; return 0; }
-    ip = ntohl(*(unsigned int *)addr) & ALL32;
+    ip = (int)ntohl(*(unsigned int *)addr) & ALL32;
     name[0] = 0;
     if (!hosts(0, ip, name, 256)) { h_errno = HOST_NOT_FOUND; return 0; }
     return host_ent(ip, name);

@@ -411,7 +411,7 @@ static int more_v(int v) { return ustrcmp(v_offer[v], "install") && ustrcmp(v_of
 // (where it is ticked), else the text console
 static int def_pick() {
     int v, c;
-    if (p_hv) { v = 0; while (v < nver && !(v_here[v] && is_yes(v_hv[v]) && !is_yes(v_bridged[v]) && !is_yes(v_longmode[v]))) ++v; if (v < nver && !ver_needs(v)) return v; }
+    if (p_hv) { v = 0; while (v < nver && !(v_here[v] && is_yes(v_hv[v]) && !is_yes(v_bridged[v]) && (p_word == 64 || !is_yes(v_longmode[v])))) ++v; if (v < nver && !ver_needs(v)) return v; }
     c = comp_of("desktop"); v = ver_of(p_word == 64 ? "desktop64" : "desktop");
     if (v >= 0 && v_here[v] && c >= 0 && c_on[c] && !ver_needs(v)) return v;
     v = ver_of(p_word == 64 ? "text64" : "text");

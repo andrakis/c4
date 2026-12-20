@@ -149,7 +149,13 @@ static struct xmap *xmap_new(u32 table, u32 n, u32 sectors) {
   struct xmap *x = xmalloc(sizeof *x);
   x->n = n; x->sectors = sectors;
   x->e = xmalloc((size_t)n * 16);
-  if (dev_dma_read(cm ? cm : ctl, table, n * 16, (u8 *)x->e) != n * 16) { xfree(x->e); xfree(x); return 0; }
+  /* the table is VM 0's words, 4 an extent: at 32 bits the u32s
+   * themselves; the 64-bit hypervisor's (C4PC_W64) each a word, its low
+   * half the number (vm's ints: test-c4pc-ce) */
+  u32 len = n * 4 * (u32)sizeof(word);
+  u8 *t = sizeof(word) == 4 ? (u8 *)x->e : xmalloc(len);
+  if (dev_dma_read(cm ? cm : ctl, table, len, t) != len) { if (t != (u8 *)x->e) xfree(t); xfree(x->e); xfree(x); return 0; }
+  if (t != (u8 *)x->e) { for (u32 k = 0; k < 4 * n; k++) x->e[k] = (u32)((word *)t)[k]; xfree(t); }
   for (u32 k = 0; k < n; k++)
     if (x->e[4 * k + 1] >= (u32)ctl->nblk || x->e[4 * k + 2] + x->e[4 * k + 3] < x->e[4 * k + 2] ||
         x->e[4 * k + 2] + x->e[4 * k + 3] > ctl->blk[x->e[4 * k + 1]]->sectors) { xfree(x->e); xfree(x); return 0; }

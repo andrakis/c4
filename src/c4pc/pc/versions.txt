@@ -202,6 +202,21 @@ summary: 64-bit text console
 description: The 64-bit C4IX on the text console, with the MMU. Needs a
  CPU with long mode.
 
+id: hv64
+title: C4IX 64-bit: C4PC hypervisor: the machines in /vm (vm, vmd)
+word: 64
+machine: c4pcw64.elf
+longmode: yes
+screen: yes
+args: --hv --mmu -- --root @ROOT@ --desktop --no-top -e vmd
+module: c4ix64.c4r
+offer: install
+hv: yes
+summary: 64-bit hypervisor (machines in /vm)
+description: The C4PC hypervisor of the 64-bit C4IX: it is the control
+ machine (VM 0), with the desktop and Machines, its machines 64-bit too,
+ and those in /vm start with it (vmd). Needs a CPU with long mode.
+
 id: recovery64
 title: C4IX 64-bit recovery: text console, no boot script (/etc/rc)
 word: 64

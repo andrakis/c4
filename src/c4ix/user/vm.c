@@ -63,7 +63,7 @@
 //                                      kept in /vm/networks.cfg
 //   vm mkdisk FILE MB                  a disk image of MB, all of its blocks
 //                                      written (a guest's disk must have them)
-//   vm create NAME MB DISK_MB [SYSTEM|ISO] [cpus=N] [swap=MB] [net=NET] [autostart]
+//   vm create NAME MB DISK_MB [SYSTEM|ISO] [cpus=N] [swap=MB] [net=NET] [bits=32|64] [autostart]
 //                                      /vm/NAME: a disk image (none for 0) and
 //                                      vm.cfg (net: nat, lan, none or one of
 //                                      vm network's; nat by default). A NAME a
@@ -79,10 +79,18 @@
 //                                                   (jor1k): libjs's hypervisor
 //                                                   alone; no disk, one CPU,
 //                                                   bridged onto the relay
-//                                      or C4IX's desktop with ISO as its CD
-//   vm images [DIR]                    the systems into /vm/images (DIR) from the
-//                                      C4PC disc (vm create does, the first
-//                                      time; c4si does onto a disk)
+//                                      or C4IX's desktop with ISO as its CD.
+//                                      bits: the machine's word, the
+//                                      hypervisor's own if not said (one
+//                                      hypervisor runs one word: c4pc.elf and
+//                                      c4pc64.elf 32, c4pcw64.elf 64, so the
+//                                      other is refused). At 64: c4ix and
+//                                      c4ix-text alone, of the 64-bit kernel
+//                                      and disk (c4ix64.c4r, c4ix64.tar)
+//   vm images [DIR]                    the systems of this hypervisor's word
+//                                      into /vm/images (DIR) from the C4PC
+//                                      disc (vm create does, the first time;
+//                                      c4si does onto a disk)
 //   vm up NAME                         make and start the machine /vm/NAME/vm.cfg
 //                                      says; `vmd` (or vm autostart) every one
 //                                      whose vm.cfg says "autostart yes"
@@ -136,7 +144,7 @@ enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_A
        C_HOSTSYS = 29, C_RENAME = 31, C_INPUT = 33, C_VIEWREQ = 35 };
 enum { NET_NONE = 255 };
 enum { S_RUN = 2, S_PAUSE = 4 };
-enum { DISK_COUNT = 0x188, N_SYS = 5, N_IMG = 5, LOGW = 32768 };
+enum { DISK_COUNT = 0x188, N_SYS = 5, N_IMG = 7, LOGW = 32768 };
 // Linux on OpenRISC 1000: jor1k's machine, not c4m's (libjs/or1k.js), which
 // only libjs's hypervisor has: its kernel and files are the host's
 enum { SYS_OR1K = 4 };
@@ -162,12 +170,20 @@ static char *sys_kernel[N_SYS] = { "c4ix32.c4r", "c4ix32.c4r", "c4ke32.c4r", "c4
 static char *sys_boot[N_SYS] = { "c4ix.tar", "c4ix.tar", "c4ix.tar", "c4dos.tar", "-" };
 static char *sys_args[N_SYS] = { "--desktop --no-top", "", "", "", "" };
 static int sys_mb[N_SYS] = { 256, 128, 128, 256, 64 };
+// ... and on the 64-bit hypervisor (c4pcw64.elf), C4IX's 64-bit system, the
+// others having none (vm create refuses them there)
+static char *sys_label64[2] = { "C4IX 64-bit, its desktop", "C4IX 64-bit, its text console" };
+static char *sys_kernel64 = "c4ix64.c4r";
+static char *sys_boot64 = "c4ix64.tar";
 // ... and the host's systems they are, where it has its own (host_images)
 static char *sys_hostk[N_SYS] = { "c4ix", "c4ix", "c4ke", "c4dos", "linux-openrisc1000" };
 static char *sys_hostb[N_SYS] = { "c4ix", "c4ix", "c4ix", "c4dos", "linux-openrisc1000" };
 // /vm/images' files, and where each is on the C4PC disc
-static char *img_name[N_IMG] = { "c4ix32.c4r", "c4ix.tar", "c4ke32.c4r", "c4dos32.c4r", "c4dos.tar" };
-static char *img_disc[N_IMG] = { "boot/c4ix32.c4r", "boot/disk.tar", "boot/images/c4ke32.c4r", "boot/images/c4dos32.c4r", "boot/images/c4dos.tar" };
+static char *img_name[N_IMG] = { "c4ix32.c4r", "c4ix.tar", "c4ke32.c4r", "c4dos32.c4r", "c4dos.tar", "c4ix64.c4r", "c4ix64.tar" };
+static char *img_disc[N_IMG] = { "boot/c4ix32.c4r", "boot/disk.tar", "boot/images/c4ke32.c4r", "boot/images/c4dos32.c4r", "boot/images/c4dos.tar",
+                                 "boot/c4ix64.c4r", "boot/disk64.tar" };
+// each one's word: vm images copies its hypervisor's own
+static int img_bits[N_IMG] = { 32, 32, 32, 32, 32, 64, 64 };
 static int images();
 static int is_image(char *name);
 
@@ -824,8 +840,14 @@ static int copy_file(char *from, char *to) {
     return 0;
 }
 
-// the systems' files into DIR (/vm/images) from the C4PC disc, each that
-// is not there with its size already: 0, or 1. Also c4si's, onto a disk
+// the word of the machines this hypervisor runs: its control's own (one
+// engine word a hypervisor: c4pc.elf and c4pc64.elf 32, c4pcw64.elf 64;
+// libjs's, the host's, 32)
+static int hv_bits() { return sizeof(int) == 8 ? 64 : 32; }
+
+// the systems' files of this hypervisor's word into DIR (/vm/images) from
+// the C4PC disc, each that is not there with its size already: 0, or 1.
+// Also c4si's, onto a disk
 int vm_images(char *dir) {
     char *src, to[160];
     int k, bad;
@@ -840,6 +862,7 @@ int vm_images(char *dir) {
     umkdir(dir);
     bad = 0; k = 0;
     while (k < N_IMG) {
+        if (img_bits[k] != hv_bits()) { ++k; continue; }
         upathjoin(from_buf, 256, src, img_disc[k]);
         upathjoin(to, 160, dir, img_name[k]);
         if (file_size(from_buf) <= 0) { ufprintf(STDERR, "vm: %s is not on the disc (an older C4PC disc?)\n", from_buf); bad = 1; }
@@ -884,11 +907,18 @@ static void create_undo(char *dir) {
 }
 
 // /vm/NAME: its disk image and a vm.cfg for SYSTEM (c4ix if 0), or for
-// C4IX's desktop with the ISO file SYSTEM as its CD; on network NET (0: nat)
-static int create(char *name, int mb, int dmb, char *system, int cpus, int autostart, char *net) {
+// C4IX's desktop with the ISO file SYSTEM as its CD; on network NET (0: nat);
+// a machine of BITS (32 or 64; 0: the hypervisor's own)
+static int create(char *name, int mb, int dmb, char *system, int cpus, int autostart, char *net, int bits) {
     int fd, s;
-    char disk[128], dir[96], *iso;
+    char disk[128], dir[96], *iso, *kern, *boot, *label;
     s = 0; iso = 0;
+    if (!bits) bits = hv_bits();
+    if (bits != hv_bits()) {
+        if (bits == 64) ufprintf(STDERR, "vm: bits=64: this hypervisor runs 32-bit machines; a 64-bit one needs the 64-bit hypervisor (GRUB's \"C4IX 64-bit: C4PC hypervisor\", c4pcw64.elf)\n");
+        else ufprintf(STDERR, "vm: bits=32: this hypervisor (the 64-bit one, c4pcw64.elf) runs 64-bit machines; a 32-bit one needs c4pc.elf's or c4pc64.elf's\n");
+        return 1;
+    }
     if (!new_name_ok(name)) { ufprintf(STDERR, "vm: %s: a name is letters, digits, - and _, 23 at most, not starting with a digit\n", name); return 1; }
     if (net && there() && ustrcmp(net, "nat") && ustrcmp(net, "lan") && ustrcmp(net, "bridge") && ustrcmp(net, "none")) {
         nets_load();
@@ -904,6 +934,10 @@ static int create(char *name, int mb, int dmb, char *system, int cpus, int autos
             iso = system; s = 0;
         }
     }
+    if (bits == 64 && s >= 2) { ufprintf(STDERR, "vm: %s has no 64-bit system: the 64-bit hypervisor runs c4ix and c4ix-text (and an ISO's C4IX)\n", sys_name[s]); return 1; }
+    kern = bits == 64 ? sys_kernel64 : sys_kernel[s];
+    boot = bits == 64 ? sys_boot64 : sys_boot[s];
+    label = bits == 64 ? sys_label64[s] : sys_label[s];
     if (mb <= 0) mb = sys_mb[s];
     // Linux on OpenRISC 1000: the host's (libjs's) alone, its files in memory
     // (no disk of its own), one CPU (jor1k's asm.js core)
@@ -924,20 +958,20 @@ static int create(char *name, int mb, int dmb, char *system, int cpus, int autos
     }
     // its system's files, from the disc if they are not here yet (none: the host's)
     if (!host_images()) {
-        upathjoin(from_buf, 256, "/vm/images", sys_kernel[s]);
+        upathjoin(from_buf, 256, "/vm/images", kern);
         if (file_size(from_buf) <= 0 && images()) { create_undo(dir); return 1; }
-        upathjoin(from_buf, 256, "/vm/images", sys_boot[s]);
+        upathjoin(from_buf, 256, "/vm/images", boot);
         if (file_size(from_buf) <= 0 && images()) { create_undo(dir); return 1; }
     }
     upathjoin(disk, 128, dir, "disk0.img");
     if (dmb > 0 && mkdisk(disk, dmb)) { create_undo(dir); return 1; }
     upathjoin(path_buf, 256, dir, "vm.cfg");
     if ((fd = uopen(path_buf, O_WR + O_CREATE + O_TRUNCATE)) < 0) { ufprintf(STDERR, "vm: cannot write %s\n", path_buf); create_undo(dir); return 1; }
-    ufprintf(fd, "# %s: %s. vm up %s starts it (docs/c4pc-hypervisor.md)\n", name, sys_label[s], name);
+    ufprintf(fd, "# %s: %s. vm up %s starts it (docs/c4pc-hypervisor.md)\n", name, label, name);
     if (dmb > 0 && s < 2)
         ufprintf(fd, "# c4si, in it, puts C4IX on hd0; then boot -, args --root hd0p1 --desktop --no-top\n");
     if (host_images()) ufprintf(fd, "system %s\nkernel host:%s\nboot host:%s\nmb %d\nmmu yes\n", sys_name[s], sys_hostk[s], sys_hostb[s], mb);
-    else ufprintf(fd, "system %s\nkernel /vm/images/%s\nboot /vm/images/%s\nmb %d\nmmu yes\n", sys_name[s], sys_kernel[s], sys_boot[s], mb);
+    else ufprintf(fd, "system %s\nkernel /vm/images/%s\nboot /vm/images/%s\nmb %d\nmmu yes\n", sys_name[s], kern, boot, mb);
     if (dmb > 0) ufprintf(fd, "disk %s\n", disk);
     if (iso) ufprintf(fd, "cdrom %s\n", iso);
     ufprintf(fd, "args %s\nautostart %s\n", sys_args[s], autostart ? "yes" : "no");
@@ -947,7 +981,7 @@ static int create(char *name, int mb, int dmb, char *system, int cpus, int autos
     if (net && ustrcmp(net, "nat")) ufprintf(fd, "net %s\n", ustrcmp(net, "bridge") ? net : "lan");
     else if (!net && s == SYS_OR1K) ufprintf(fd, "net bridge\n");
     uclose(fd);
-    uprintf("vm: %s made: %s. vm up %s starts it\n", path_buf, sys_label[s], name);
+    uprintf("vm: %s made: %s. vm up %s starts it\n", path_buf, label, name);
     return 0;
 }
 
@@ -1173,7 +1207,7 @@ static int usage() {
     ufprintf(STDERR, "          forward [tcp|udp PORT ID:PORT2] | forward -d tcp|udp PORT |\n");
     ufprintf(STDERR, "          net [ID nat|none|NETWORK | ID lan [A.B.C.D/N[,GW[,DNS]]]] |\n");
     ufprintf(STDERR, "          network [add NAME A.B.C.D/N [outside|hostonly] | set NAME [A.B.C.D/N] [outside|hostonly] | del NAME] |\n");
-    ufprintf(STDERR, "          mkdisk FILE MB | create NAME MB DISK_MB [c4ix|c4ix-text|c4ke|c4dos|ISO] [cpus=N] [swap=MB] [net=NET] [autostart] |\n");
+    ufprintf(STDERR, "          mkdisk FILE MB | create NAME MB DISK_MB [c4ix|c4ix-text|c4ke|c4dos|ISO] [cpus=N] [swap=MB] [net=NET] [bits=32|64] [autostart] |\n");
     ufprintf(STDERR, "          images | mkswap NAME MB | up NAME | autostart | log |\n");
     ufprintf(STDERR, "          ssh NAME on [-s] | ssh NAME off | ssh NAME key | ssh NAME add | ssh NAME]\n");
     return 2;
@@ -1682,23 +1716,24 @@ int main(int argc, char **argv) {
     if (k >= 3 && !ustrcmp(argv[0] + k - 3, "vmd")) return there() ? autostart() : 0;
     if (k >= 7 && !ustrcmp(argv[0] + k - 7, "vmd.c4r")) return there() ? autostart() : 0;
     if (argc > 1 && !ustrcmp(argv[1], "create")) {
-        // NAME MB DISK_MB [SYSTEM|ISO], then cpus=N, swap=MB, net=NET, autostart
+        // NAME MB DISK_MB [SYSTEM|ISO], then cpus=N, swap=MB, net=NET, bits=32|64, autostart
         char *sys, *cnet;
-        int cpus, swapmb, autos, a;
+        int cpus, swapmb, autos, a, bits;
         if (argc < 5) return usage();
-        sys = 0; cpus = 1; swapmb = 0; autos = 0; cnet = 0;
+        sys = 0; cpus = 1; swapmb = 0; autos = 0; cnet = 0; bits = 0;
         a = 5;
-        if (a < argc && ustrncmp(argv[a], "cpus=", 5) && ustrncmp(argv[a], "swap=", 5) && ustrncmp(argv[a], "net=", 4) && ustrcmp(argv[a], "autostart")) { sys = argv[a]; ++a; }
+        if (a < argc && ustrncmp(argv[a], "cpus=", 5) && ustrncmp(argv[a], "swap=", 5) && ustrncmp(argv[a], "net=", 4) && ustrncmp(argv[a], "bits=", 5) && ustrcmp(argv[a], "autostart")) { sys = argv[a]; ++a; }
         while (a < argc) {
             if (!ustrncmp(argv[a], "cpus=", 5)) cpus = uatoi(argv[a] + 5);
             else if (!ustrncmp(argv[a], "swap=", 5)) swapmb = uatoi(argv[a] + 5);
             else if (!ustrncmp(argv[a], "net=", 4) && argv[a][4]) cnet = argv[a] + 4;
+            else if (!ustrcmp(argv[a], "bits=32") || !ustrcmp(argv[a], "bits=64")) bits = uatoi(argv[a] + 5);
             else if (!ustrcmp(argv[a], "autostart")) autos = 1;
             else return usage();
             ++a;
         }
         if (cpus < 1 || cpus > 8) { ufprintf(STDERR, "vm: cpus=1 to 8\n"); return 1; }
-        if (create(argv[2], uatoi(argv[3]), uatoi(argv[4]), sys, cpus, autos, cnet)) return 1;
+        if (create(argv[2], uatoi(argv[3]), uatoi(argv[4]), sys, cpus, autos, cnet, bits)) return 1;
         return swapmb > 0 ? mkswap(argv[2], swapmb) : 0;
     }
     if (argc > 1 && !ustrcmp(argv[1], "images")) return argc == 3 ? vm_images(argv[2]) : images();

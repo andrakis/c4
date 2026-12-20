@@ -106,6 +106,127 @@ int sc_pp (int argc, char **argv) {
 	return 0;
 }
 
+// cpp mode: the preprocessor as compile -P runs it, written out as C text,
+// which is what cc -E prints (c99 in C4IX, src/c4ix/user/cc.c). Each token
+// is spelled as pp:spell spells it: a literal as the source wrote it, an
+// identifier by its name, a punctuator or keyword by its kind (the
+// keywords pp:optext lacks from the lexer's own tables). One space goes
+// between the tokens of a line. A token on a later line of the same file
+// starts a new line, and blank lines keep the line numbers, as gcc -E
+// keeps them. Where the file changes, or more than eight lines were
+// skipped, a `# LINE "FILE"` marker says where the text comes from, in
+// gcc's form. Tokens a macro made carry the line of its use (pp:reline),
+// so an expansion stays on that line.
+//
+//   c4sc-host cpp [flags] file.c
+//
+// The flags are compile's: -I, -D and -U as there, -conforming lexes as
+// there, and the others (-O, -g, -fno-builtin, -m...) are taken and mean
+// nothing here.
+static int sc_cpp_len (int *l) {
+	int n;
+	n = 0;
+	while (cell_type(l) == T_CONS) { ++n; l = (int *)l[CELL_B]; }
+	return n;
+}
+// the name the table L, of ("name" Kind) pairs, gives kind K; 0 if none
+static int *sc_kwname (int *l, int *k) {
+	int *e, *ek;
+	while (cell_type(l) == T_CONS) {
+		e = (int *)l[CELL_A];
+		ek = sc_head(sc_tail(e));
+		if (cell_type(ek) == T_ATOM && ek[CELL_A] == k[CELL_A]) return sc_head(e);
+		l = (int *)l[CELL_B];
+	}
+	return 0;
+}
+// token T's spelling, in the print buffer
+static void sc_cpp_spell (int *t) {
+	int *k, *v, *s;
+	char *name;
+	k = sc_head(t);
+	v = sc_head(sc_tail(t));
+	name = cell_type(k) == T_ATOM ? atom_name(k[CELL_A]) : "";
+	pr_reset();
+	// a string the preprocessor made (#x, __FILE__): its value quoted, with
+	// its newlines and tabs escaped, so it stays on one line
+	if (!memcmp(name, "Str", 4) && sc_cpp_len(t) <= 4) { cell_write(v, 1); return; }
+	s = L_pp_58spell(t);
+	if (cell_type(s) == T_STRING && s[CELL_B] > 0) { cell_write(s, 0); return; }
+	// a keyword pp:optext does not spell: the lexer's tables, by kind
+	if (cell_type(k) == T_ATOM) {
+		if (!(s = sc_kwname(L_lex_58keywords, k))) s = sc_kwname(L_lex_58keywords2, k);
+		if (s) { cell_write(s, 0); return; }
+	}
+	cell_write(v, 1);
+}
+int sc_cpp (int argc, char **argv) {
+	int *paths, *predefs, *ptail, *dtail, *e, *toks, *t, *fe;
+	int  conf, loc, f, ln, curf, curl, first, dot;
+	char *a, *v, *kind;
+
+	conf = 0;
+	paths = predefs = ptail = dtail = 0;
+	while (argc > 1 && **argv == '-') {
+		a = *argv;
+		v = 0;
+		if ((a[1] == 'I' || a[1] == 'D' || a[1] == 'U') && a[2]) v = a + 2;
+		else if ((!memcmp(a, "-I", 3) || !memcmp(a, "-D", 3) || !memcmp(a, "-U", 3)) && argc > 2) {
+			v = argv[1]; --argc; ++argv;
+		}
+		else if (!memcmp(a, "-conforming", 12)) conf = 1;
+		if (v && a[1] == 'I') {
+			e = cons(mk_string(v), 0);
+			if (ptail) { ptail[CELL_B] = (int)e; ptail = e; } else paths = ptail = e;
+		} else if (v) {
+			e = cons(mk_string(a[1] == 'U' ? sc_undef_spec(v) : v), 0);
+			if (dtail) { dtail[CELL_B] = (int)e; dtail = e; } else predefs = dtail = e;
+		}
+		--argc; ++argv;
+	}
+	if (argc < 1) { printf("usage: c4sc-host cpp [-I dir] [-D name[=value]] [-U name] [flags] file.c\n"); return 1; }
+
+	sc_init_lex();
+	sc_init_pp();
+	L_lex_58conforming = conf ? cell_true : cell_false;
+	L_lex_58cnums = conf ? cell_true : cell_false;
+	L_lex_58locs = cell_true;          // each token's file, for the markers
+	L_pp_58paths = paths;
+	L_pp_58predefines(predefs);
+	if (c4sp_err) { printf("c4sc-host: %s\n", c4sp_err_msg); return 1; }
+	toks = L_pp_58file(mk_string(*argv));
+	if (c4sp_err) { printf("c4sc-host: %s\n", c4sp_err_msg); return 1; }
+
+	curf = -1; curl = 0; first = 1; dot = 0;
+	while (cell_type(toks) == T_CONS) {
+		t = (int *)toks[CELL_A];
+		e = sc_head(t);
+		kind = cell_type(e) == T_ATOM ? atom_name(e[CELL_A]) : "";
+		if (!memcmp(kind, "Eof", 4)) break;
+		e = sc_head(sc_tail(sc_tail(t)));
+		loc = cell_type(e) == T_INT ? e[CELL_A] : 0;
+		f = loc / 1048576; ln = loc % 1048576;
+		if (f != curf || ln < curl || ln > curl + 8) {
+			if (curf >= 0) printf("\n");
+			fe = L_lex_58files;
+			while (fe && f > 0 && cell_type(fe) == T_CONS) { fe = (int *)fe[CELL_B]; --f; }
+			pr_reset();
+			if (cell_type(fe) == T_CONS) cell_write(sc_head((int *)fe[CELL_A]), 1); else pr_s("\"\"");
+			printf("# %d %s\n", ln, pr_term());
+			curf = loc / 1048576; curl = ln; first = 1;
+		}
+		while (curl < ln) { printf("\n"); ++curl; first = 1; }
+		sc_cpp_spell(t);
+		// the lexer makes ... three Dots: written together again
+		if (!memcmp(kind, "Dot", 4)) { printf(first || dot ? "%s" : " %s", pr_term()); dot = 1; }
+		else { printf(first ? "%s" : " %s", pr_term()); dot = 0; }
+		first = 0;
+		toks = (int *)toks[CELL_B];
+	}
+	if (curf >= 0) printf("\n");
+	return 0;
+}
+
 // pptok mode: lex an ALREADY preprocessed file in pp mode and dump the
 // same kind/value pairs pp mode dumps. This is the gcc -E side of the
 // differential test-c4fc uses: gcc preprocesses, we lex; we preprocess,
@@ -330,11 +451,11 @@ int sc_compile (int argc, char **argv) {
 static int sc_run (int argc, char **argv) {
 	int *orig, *m, *m2, *out, *r;
 	char *in, *outname;
-	int   fuse, tokens, pp, ast, pptok, comp, cells;
+	int   fuse, tokens, pp, ast, pptok, comp, cpp, cells;
 
 	gc_stack_base = (int *)&orig;
 	fuse = 0;
-	tokens = pp = ast = pptok = comp = 0;
+	tokens = pp = ast = pptok = comp = cpp = 0;
 	cells = 4000000;   // the same default the timings use for c4sp
 	--argc; ++argv;
 	if (argc > 1 && !memcmp(*argv, "-c", 3)) {
@@ -347,12 +468,13 @@ static int sc_run (int argc, char **argv) {
 	if (argc > 0 && !memcmp(*argv, "tokens", 7)) { tokens = 1; --argc; ++argv; }
 	else if (argc > 0 && !memcmp(*argv, "compile", 8)) { comp = 1; --argc; ++argv; }
 	else if (argc > 0 && !memcmp(*argv, "pptok", 6)) { pptok = 1; --argc; ++argv; }
+	else if (argc > 0 && !memcmp(*argv, "cpp", 4)) { cpp = 1; --argc; ++argv; }
 	else if (argc > 0 && !memcmp(*argv, "pp", 3)) { pp = 1; --argc; ++argv; }
 	else if (argc > 0 && !memcmp(*argv, "ast", 4)) { ast = 1; --argc; ++argv; }
 	else if (argc > 0 && !memcmp(*argv, "opt", 4)) { --argc; ++argv; }
 	if (argc > 0 && !memcmp(*argv, "-mfuse", 7)) { fuse = 1; --argc; ++argv; }
-	if (!tokens && !pp && !ast && !pptok && !comp && argc < 2) { printf("usage: c4sc-host [opt] [-mfuse] in.c4r out.c4r\n"); return 1; }
-	in = *argv; outname = (tokens || pp || ast || pptok || comp) ? 0 : argv[1];
+	if (!tokens && !pp && !ast && !pptok && !comp && !cpp && argc < 2) { printf("usage: c4sc-host [opt] [-mfuse] in.c4r out.c4r\n"); return 1; }
+	in = *argv; outname = (tokens || pp || ast || pptok || comp || cpp) ? 0 : argv[1];
 
 	if (atoms_init()) return 1;
 	if (gc_init(cells)) return 1;
@@ -364,6 +486,7 @@ static int sc_run (int argc, char **argv) {
 	if (tokens) return sc_tokens(argc, argv);
 	if (pp) return sc_pp(argc, argv);
 	if (pptok) return sc_pptok(argc, argv);
+	if (cpp) return sc_cpp(argc, argv);
 	if (comp) return sc_compile(argc, argv);
 	if (ast) return sc_ast(argc, argv);
 

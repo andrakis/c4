@@ -23,7 +23,8 @@ The configuration is src/tests/bbport/bb-config.sh's. Its applets:
   (/bin/ash, and /bin/ksh), and the tools configure scripts call: sed,
   awk, tr, sort, uniq, expr, cmp, diff, cut, basename, dirname, uname,
   mktemp, printf, env, sleep, tee, find, xargs, install, od, rmdir, comm,
-  egrep and fgrep. ash forks, so it is no NOMMU applet.
+  egrep and fgrep; and ar, for the archives a package builds (c99 links
+  them). ash forks, so it is no NOMMU applet.
 It is built three times:
 - /bin/busybox is NOMMU: vfork, and re-exec through /proc/self/exe.
 - /bin/busybox-mmu (MMU=1, CONFIG_NOMMU off) forks, as C4IX's MMU allows.

@@ -40,11 +40,17 @@ c4sc-host [opt] [-mfuse] in.c4r out.c4r                    # c4opt-run.lisp
 c4sc-host tokens [-count|-conforming] file.c               # c4lc-tokens.lisp
 c4sc-host pp [-I dir] [-D name] file.c                     # c4lc-ppdump.lisp
 c4sc-host pptok file.i
+c4sc-host cpp [-I dir] [-D name] [-U name] [compile's flags] file.c   # cc -E
 c4sc-host ast [-check] file.c                              # c4lc-ast.lisp
 c4sc-host compile [-O] [-c] [-P] [-mcisc] [-mfuse] [-mfpu] [-minline] [-minline-why]
                   [-conforming] [-fno-builtin] [-fpic] [-g] [-g0]
                   [-I dir] [-D name] in.c out.c4r                         # c4lc.lisp
 ```
+
+`cpp` is the preprocessor `compile -P` runs, written out as C text, as
+`gcc -E` writes it: one space between tokens, a source line to a line, and
+`# LINE "FILE"` where the file changes. C4IX's `c99` runs it for `-E`,
+which is what a configure script's `$CPP` is.
 
 `compile` is c4lc. For example, one C4IX module on the simulated board:
 

@@ -1,10 +1,10 @@
 /* This is a generated file, don't edit */
 
-#define NUM_APPLETS 76
+#define NUM_APPLETS 77
 #define KNOWN_APPNAME_OFFSETS 4
 
 const uint16_t applet_nameofs[] ALIGN2 = {
-119,
+114,
 223,
 331,
 };
@@ -12,6 +12,7 @@ const uint16_t applet_nameofs[] ALIGN2 = {
 const char applet_names[] ALIGN1 = ""
 "addgroup" "\0"
 "adduser" "\0"
+"ar" "\0"
 "ash" "\0"
 "awk" "\0"
 "basename" "\0"
@@ -90,85 +91,87 @@ const char applet_names[] ALIGN1 = ""
 
 #define APPLET_NO_addgroup 0
 #define APPLET_NO_adduser 1
-#define APPLET_NO_ash 2
-#define APPLET_NO_awk 3
-#define APPLET_NO_basename 4
-#define APPLET_NO_cat 5
-#define APPLET_NO_chgrp 6
-#define APPLET_NO_chmod 7
-#define APPLET_NO_chown 8
-#define APPLET_NO_chpasswd 9
-#define APPLET_NO_cmp 10
-#define APPLET_NO_comm 11
-#define APPLET_NO_cp 12
-#define APPLET_NO_cryptpw 13
-#define APPLET_NO_cut 14
-#define APPLET_NO_delgroup 15
-#define APPLET_NO_deluser 16
-#define APPLET_NO_diff 17
-#define APPLET_NO_dirname 18
-#define APPLET_NO_echo 19
-#define APPLET_NO_egrep 20
-#define APPLET_NO_env 21
-#define APPLET_NO_expr 22
-#define APPLET_NO_false 23
-#define APPLET_NO_fgrep 24
-#define APPLET_NO_find 25
-#define APPLET_NO_flock 26
-#define APPLET_NO_ftpd 27
-#define APPLET_NO_ftpget 28
-#define APPLET_NO_ftpput 29
-#define APPLET_NO_grep 30
-#define APPLET_NO_groups 31
-#define APPLET_NO_head 32
-#define APPLET_NO_httpd 33
-#define APPLET_NO_hush 34
-#define APPLET_NO_id 35
-#define APPLET_NO_install 36
-#define APPLET_NO_ln 37
-#define APPLET_NO_login 38
-#define APPLET_NO_ls 39
-#define APPLET_NO_mkdir 40
-#define APPLET_NO_mkfifo 41
-#define APPLET_NO_mktemp 42
-#define APPLET_NO_mv 43
-#define APPLET_NO_nc 44
-#define APPLET_NO_nslookup 45
-#define APPLET_NO_od 46
-#define APPLET_NO_passwd 47
-#define APPLET_NO_pgrep 48
-#define APPLET_NO_pidof 49
-#define APPLET_NO_ping 50
-#define APPLET_NO_pkill 51
-#define APPLET_NO_printf 52
-#define APPLET_NO_ps 53
-#define APPLET_NO_readlink 54
-#define APPLET_NO_realpath 55
-#define APPLET_NO_rm 56
-#define APPLET_NO_rmdir 57
-#define APPLET_NO_sed 58
-#define APPLET_NO_sleep 59
-#define APPLET_NO_sort 60
-#define APPLET_NO_stat 61
-#define APPLET_NO_tail 62
-#define APPLET_NO_tcpsvd 63
-#define APPLET_NO_tee 64
-#define APPLET_NO_telnet 65
-#define APPLET_NO_touch 66
-#define APPLET_NO_tr 67
-#define APPLET_NO_true 68
-#define APPLET_NO_udpsvd 69
-#define APPLET_NO_uname 70
-#define APPLET_NO_uniq 71
-#define APPLET_NO_wc 72
-#define APPLET_NO_wget 73
-#define APPLET_NO_whoami 74
-#define APPLET_NO_xargs 75
+#define APPLET_NO_ar 2
+#define APPLET_NO_ash 3
+#define APPLET_NO_awk 4
+#define APPLET_NO_basename 5
+#define APPLET_NO_cat 6
+#define APPLET_NO_chgrp 7
+#define APPLET_NO_chmod 8
+#define APPLET_NO_chown 9
+#define APPLET_NO_chpasswd 10
+#define APPLET_NO_cmp 11
+#define APPLET_NO_comm 12
+#define APPLET_NO_cp 13
+#define APPLET_NO_cryptpw 14
+#define APPLET_NO_cut 15
+#define APPLET_NO_delgroup 16
+#define APPLET_NO_deluser 17
+#define APPLET_NO_diff 18
+#define APPLET_NO_dirname 19
+#define APPLET_NO_echo 20
+#define APPLET_NO_egrep 21
+#define APPLET_NO_env 22
+#define APPLET_NO_expr 23
+#define APPLET_NO_false 24
+#define APPLET_NO_fgrep 25
+#define APPLET_NO_find 26
+#define APPLET_NO_flock 27
+#define APPLET_NO_ftpd 28
+#define APPLET_NO_ftpget 29
+#define APPLET_NO_ftpput 30
+#define APPLET_NO_grep 31
+#define APPLET_NO_groups 32
+#define APPLET_NO_head 33
+#define APPLET_NO_httpd 34
+#define APPLET_NO_hush 35
+#define APPLET_NO_id 36
+#define APPLET_NO_install 37
+#define APPLET_NO_ln 38
+#define APPLET_NO_login 39
+#define APPLET_NO_ls 40
+#define APPLET_NO_mkdir 41
+#define APPLET_NO_mkfifo 42
+#define APPLET_NO_mktemp 43
+#define APPLET_NO_mv 44
+#define APPLET_NO_nc 45
+#define APPLET_NO_nslookup 46
+#define APPLET_NO_od 47
+#define APPLET_NO_passwd 48
+#define APPLET_NO_pgrep 49
+#define APPLET_NO_pidof 50
+#define APPLET_NO_ping 51
+#define APPLET_NO_pkill 52
+#define APPLET_NO_printf 53
+#define APPLET_NO_ps 54
+#define APPLET_NO_readlink 55
+#define APPLET_NO_realpath 56
+#define APPLET_NO_rm 57
+#define APPLET_NO_rmdir 58
+#define APPLET_NO_sed 59
+#define APPLET_NO_sleep 60
+#define APPLET_NO_sort 61
+#define APPLET_NO_stat 62
+#define APPLET_NO_tail 63
+#define APPLET_NO_tcpsvd 64
+#define APPLET_NO_tee 65
+#define APPLET_NO_telnet 66
+#define APPLET_NO_touch 67
+#define APPLET_NO_tr 68
+#define APPLET_NO_true 69
+#define APPLET_NO_udpsvd 70
+#define APPLET_NO_uname 71
+#define APPLET_NO_uniq 72
+#define APPLET_NO_wc 73
+#define APPLET_NO_wget 74
+#define APPLET_NO_whoami 75
+#define APPLET_NO_xargs 76
 
 #ifndef SKIP_applet_main
 int (*const applet_main[])(int argc, char **argv) = {
 addgroup_main,
 adduser_main,
+ar_main,
 ash_main,
 awk_main,
 basename_main,
@@ -248,41 +251,42 @@ xargs_main,
 
 const uint8_t applet_install_loc[] ALIGN1 = {
 0x44,
-0x31,
 0x13,
-0x11,
-0x41,
 0x33,
-0x31,
-0x43,
+0x11,
+0x11,
 0x34,
 0x13,
-0x31,
-0x13,
-0x31,
-0x43,
 0x33,
-0x31,
-0x43,
-0x31,
-0x13,
-0x11,
-0x31,
+0x44,
+0x33,
 0x11,
 0x33,
+0x11,
 0x33,
+0x34,
 0x13,
-0x31,
-0x13,
+0x33,
+0x14,
 0x33,
 0x11,
 0x11,
 0x13,
-0x33,
-0x33,
-0x31,
-0x31,
 0x31,
 0x33,
 0x33,
+0x11,
+0x33,
+0x31,
+0x13,
+0x11,
+0x31,
+0x31,
+0x33,
+0x13,
+0x13,
+0x13,
+0x33,
+0x33,
+0x03,
 };

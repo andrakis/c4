@@ -353,6 +353,12 @@ stays `/bin/sh` and the login shell.
 - `make test-c4ix-ash` (test-c4pc runs it too) runs one script of what
   configure asks for, under ash on C4IX and the host's `sh` here, and wants
   the same lines, at 32 and 64 bits.
+- **`ar`** too (configure's step 2, the same day), with `FEATURE_AR_CREATE`
+  and long names, for the archives (`.a`) a package's Makefile builds;
+  `c99`, `cc` driven as gcc is (`src/c4ix/user/cc.c`), links their members.
+  Patch `0025` lets it take GNU ar's `u` and `s` (automake's `ARFLAGS` are
+  `cru`), which do nothing. No `ranlib`: configure sets `RANLIB=:` when
+  there is none. `make test-c4ix-c99` builds an archive with it.
 
 ## 3. The compiler
 
@@ -723,12 +729,14 @@ Not needed after all: `memrchr`, `strverscmp`, `strsignal`, and
 | `0020-sort-month-no-strptime` | `sort -M` reads the month by a `strncasecmp` over the twelve names, not `strptime` (libc has none) |
 | `0021-sed-clean-up-if` | `sed.c` registers `sed_free_and_close_stuff` with `atexit` only where it is built (`FEATURE_CLEAN_UP`) |
 | `0022-test-setjmp-condition` | `test.c`'s `res = setjmp(leaving)` made a condition, as in `0016` |
+| `0025-ar-u-and-s` | `ar` takes GNU ar's `u` and `s` and does nothing with them: automake's `ARFLAGS` are `cru`, and `ar rcs` is common. C4IX has no archive index, and `c99` links members as ld does without one |
 
 `0023-isqrt-below-zero` and `0024-diff-unsigned-to-int` (2026-12-20) were
 `isqrt`'s `(int)shift >= 0` and `diff.c`'s `c[j] = -serial` and
 `line_compar`'s differences of two `unsigned`s, each wrong at 64 bits until
 c4lc made an `unsigned` an `int` as C does (c4lc-design 14.27): removed
-the same day, diff as upstream has it.
+the same day, diff as upstream has it. `0025` keeps its number, so no
+number means two patches.
 
 `make test-c4ix-tail` (2026-12-17; test-c4pc runs it too) holds `tail` against
 the host's at 32 and 64 bits: 90 answers, of files and of pipes; `ftpd

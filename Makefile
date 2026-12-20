@@ -4155,6 +4155,12 @@ PHONY += test-c4ix-tail
 test-c4ix-ash: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-ash.sh
 PHONY += test-c4ix-ash
+# c99, cc driven as gcc is, with ar and ld (test-c4ix-c99.sh, which
+# test-c4pc runs too; configure-investigation 3.2): autoconf's compiler
+# probes, run with c99 on C4IX and gcc here, the same lines; 32 and 64 bits
+test-c4ix-c99: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-c99.sh
+PHONY += test-c4ix-c99
 # modes and owners, stored and said (test-c4ix-modes.sh, which test-c4pc
 # runs too; docs/c4ix-files.md F3): umask, chmod's twelve bits, chown, on a
 # disk and in the RAM, 32 and 64 bits; debugfs and e2fsck check the disk

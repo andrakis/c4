@@ -253,16 +253,26 @@ static void cedb_env() {
 }
 static int start() {
     char *av[12], pt[12];
-    int pid, fd, k;
+    int pid, fd, k, tries;
     if (role("db") && c_disk[0] && !mounted()) {
         dir(DB);
         av[0] = "mount"; av[1] = c_disk; av[2] = DB; av[3] = 0;
         if (run("/bin/mount", 3, av) != 0) { ufprintf(STDERR, "%s: cannot mount %s at %s\n", me, c_disk, DB); return 1; }
     }
     if (init(0) < 0) return 1;
+    // cedb -d says it serves before its task has the port: seen running
+    // after, and tried for 8 s, as httpd below (the cedb ce on has just
+    // stopped may hold 7070 a moment after it is gone)
     if (role("db") && !pidof(CEDB_PID, "cedb")) {
-        av[0] = "cedb"; av[1] = "-d"; av[2] = "-c"; av[3] = c_cache; av[4] = 0;
-        if (run("/bin/cedb", 4, av) != 0) return 1;
+        tries = 0;
+        while (1) {
+            av[0] = "cedb"; av[1] = "-d"; av[2] = "-c"; av[3] = c_cache; av[4] = 0;
+            if (run("/bin/cedb", 4, av) != 0) return 1;
+            umsleep(500);
+            if (pidof(CEDB_PID, "cedb")) break;
+            if (++tries >= 10) { ufprintf(STDERR, "%s: cedb stopped at once, %d times (port 7070 taken? no store in %s?)\n", me, tries, DB); return 1; }
+            umsleep(300);
+        }
     }
     if (!role("api") && !role("web")) { uprintf("%s: cedb on port 7070 (roles %s)\n", me, c_roles); return 0; }
     if ((pid = pidof(HTTPD_PID, "httpd"))) { uprintf("%s: httpd already running (task %d)\n", me, pid); return 0; }
@@ -270,14 +280,21 @@ static int start() {
     av[0] = "httpd"; av[1] = "-q"; av[2] = "-p"; av[3] = c_port; k = 4;
     if (role("api")) { av[k++] = "-A"; av[k++] = API; }
     av[k++] = "/var/www"; av[k] = 0;
-    if ((pid = spawn("/bin/httpd", k, av)) < 0) { ufprintf(STDERR, "%s: cannot start /bin/httpd\n", me); return 1; }
-    if ((fd = uopen(HTTPD_PID, O_WR | O_CREATE | O_TRUNCATE)) >= 0) {
-        uitoa(pid, pt);
-        write(fd, pt, ustrlen(pt)); write(fd, "\n", 1);
-        uclose(fd);
+    // tried for 8 s: the httpd ce on has just stopped (the one /etc/rc
+    // started) may hold its port a moment after it is gone
+    tries = 0;
+    while (1) {
+        if ((pid = spawn("/bin/httpd", k, av)) < 0) { ufprintf(STDERR, "%s: cannot start /bin/httpd\n", me); return 1; }
+        if ((fd = uopen(HTTPD_PID, O_WR | O_CREATE | O_TRUNCATE)) >= 0) {
+            uitoa(pid, pt);
+            write(fd, pt, ustrlen(pt)); write(fd, "\n", 1);
+            uclose(fd);
+        }
+        umsleep(300);
+        if (alive(pid, "httpd")) break;
+        if (++tries >= 10) { ufprintf(STDERR, "%s: httpd stopped at once, %d times (port %s taken?)\n", me, tries, c_port); return 1; }
+        umsleep(500);
     }
-    umsleep(300);
-    if (!alive(pid, "httpd")) { ufprintf(STDERR, "%s: httpd stopped at once (port %s taken?)\n", me, c_port); return 1; }
     if (role("web") && role("api")) uprintf("%s: the page at http://THIS:%s/ce/, its API at /api/ (httpd task %d)\n", me, c_port, pid);
     else if (role("api")) uprintf("%s: the API at http://THIS:%s/api/ (httpd task %d)\n", me, c_port, pid);
     else uprintf("%s: the page at http://THIS:%s/ce/ (httpd task %d)\n", me, c_port, pid);

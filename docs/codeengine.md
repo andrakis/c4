@@ -28,9 +28,15 @@ are in `codeengine-investigation.md` beside it.
 - **M2.1** is built: **ceimport**, the importer in C (`/bin/ceimport`,
   `ce import`), which writes in C4IX the snapshot the host importer
   writes, byte for byte, with `make test-ce-importc`.
+- **M2.2** is built: **build 2**, the 32-bit disk's programs, beside build
+  1 in one store. test-codeengine imports it in the machine with `ce
+  import` and asks the API about both builds. The page's build picker
+  chooses between them.
+- **M2.3** is built: **roles**. `ce on --roles db` runs cedb alone, and
+  `ce on --roles api,web --cedb HOST:PORT` runs the page and ceapi asking
+  that cedb. `make test-ce-hostnet` runs two machines on a cable.
 
-M2.2-M2.4 come next: the 32-bit programs as build 2, and cedb on a machine
-of its own.
+M2.4 comes next: guests on c4pc's hypervisor, installed with `ce`.
 
 ## The parts
 
@@ -409,7 +415,8 @@ httpd -Q N                               N requests waiting for each PREFIX at m
 ```
 ce                         whether it is on and running, and the store's builds
 ce init                    /var/ce's directories, ce.conf, an empty store, /var/www/ce -> /var/ce/www
-ce on [--disk hdN] [-p PORT]   started now and at every boot
+ce on [--disk hdN] [-p PORT] [--roles db,api,web] [--cedb HOST:PORT]
+                           started now and at every boot
 ce off                     stopped, and not at boot
 ce start | stop            now only (ce start is /etc/rc's line)
 ce import ARGS             ceimport --db /var/ce/db ARGS (above)
@@ -436,9 +443,25 @@ on one machine (M1):
   (`tools/ce/ce-import.mjs`) can still be copied to `/var/ce/db`, or put
   on a disk that `--disk` mounts.
 
+**Roles.** A machine runs any of three:
+- **db**: cedb and the store, with the store's disk mounted;
+- **api**: ceapi, as httpd's `/api/` upstream;
+- **web**: the page, httpd serving `/var/www`.
+
+`ce on --roles LIST` picks them (comma-separated); all three is the
+default. ceapi asks the cedb at `--cedb HOST:PORT`, or this machine's
+(127.0.0.1:7070). A machine without db must be given `--cedb`. ce hands
+the address to httpd's children as `CEDB` in their environment. A name is
+looked for as `uresolve` looks: a machine on the cable or switch (`vmN`,
+or its name on the hypervisor's switch), then DNS. A db-only machine's
+`/etc/rc` keeps any `httpd` line it had; only machines that run httpd have
+ce take it out. While the cedb is down, ceapi answers 502. It connects
+again at the next request once cedb is back.
+
 `/var/ce/ce.conf` is `key = value` lines: `port` (httpd's, 80), `cache`
 (cedb's block cache in KB, 4096), `disk` (`hdN`, or empty for the store
-on `/`'s own disk) and `httpd` (the line ce on took out). cedb's pid is
+on `/`'s own disk), `httpd` (the line ce on took out), `roles`
+(`db,api,web`) and `cedb` (`HOST:PORT`, or empty for this machine's). cedb's pid is
 `/tmp/cedb.pid`, its own; ce's httpd's is `/tmp/ce-httpd.pid`.
 
 **Installed.** `ce` is a component of the 64-bit installer (`group:
@@ -520,5 +543,6 @@ stores them (`ce-write-ces1.mjs`; `ces1_write.c`).
 | test-ce-importc | full | ceimport in 64-bit C4IX (c4pc-host64w, 256 MB): the 64-bit disk's programs and the sources the host's import read, on an ext2 hd0, imported by ceimport, and by the host importer here with the same `--rev`, `--made` and `--img-g`; the machine's snapshot, read back with debugfs, the host's file for file (`build.txt` but its source and tool lines), and its `MANIFEST`. In the machine: a build again refused, a game refused, a private game never stored, `--gc` removing a stray build directory, no `LOCK` left (`tools/ce/ce-importc-test.py`) |
 | test-ce-db | full | `ce_ops.h` against the machine's opcodes. The store on an ext2 disk in 64-bit C4IX (c4pc-host64w), with cedb serving it. Every answer is compared with `tools/ce/ce-oracle.mjs`'s, which works it out from the store in JavaScript with c4r.js: every image's files and functions in every order; 2,000 functions decoded (`CE_ALL=1`: all) and the largest, and pages of listings; source, lines, offsets, references, names and counts; the requests that must fail. Then booted again: `cedb on`, the quick comparison, `cedb off`. In the first boot, `/bin/c4sp` also runs test-ce-lisp's probe against cedb, to the same `probe-ce.txt`. Then ceapi: about 450 requests (`tools/ce/ce-requests.mjs`'s quick list, as endpoints) by this host's c4sp through the forwarded port, every answer the oracle's; by `/bin/c4sp` in the machine, the same bytes (crc32); and timed there in the machine's cycles (`cycles`) |
 | test-c4ix-apidispatch | full | httpd in 64-bit C4IX with two upstreams, `tools/ce/ce1-echo.lisp` (a CE1 echo in c4sp) as a pipe child and on a TCP port, asked from this host (`tools/ce/apidispatch-test.py`): static files still served; pipe and TCP; one connection kept across both and a file; an upstream's type and a 200 KB answer; HEAD 405; 502 when the pipe's child ends, and a new child; 503 past `-Q 1`; 504 after 5 s, and a new child; 502 when the TCP upstream ends, and at once after; two fewer connections for two upstreams |
-| test-codeengine | full | M1's gate: the 64-bit disk's store on hd0, the machine booted from the root archive in 64-bit C4IX (c4pc-host64w), asked from this host (`tools/ce/codeengine-test.py`). `ce on --disk hd0` and `/etc/rc`'s line; the page's files through `/var/www/ce`; every request of `tools/ce/ce-requests.mjs`'s quick list as an endpoint through httpd, each answer the oracle's (`ce-apitest.mjs http`); the machine's memory after 500 and after 3,000 requests, under 1 MB more; `hload` 8 at once from 4 threads on a list and a function, and a sample again. `/etc/rc` made longer than 4 KB first, and every other line of it still there after `ce on` and `ce off`. Booted again: `ce start` from `/etc/rc`, a sample; `ce off` and nothing on port 80 |
+| test-codeengine | full | M1's gate: the 64-bit disk's store on hd0, the machine booted from the root archive in 64-bit C4IX (c4pc-host64w), asked from this host (`tools/ce/codeengine-test.py`). `ce on --disk hd0` and `/etc/rc`'s line; the page's files through `/var/www/ce`; every request of `tools/ce/ce-requests.mjs`'s quick list as an endpoint through httpd, each answer the oracle's (`ce-apitest.mjs http`); the machine's memory after 500 and after 3,000 requests, under 1 MB more; `hload` 8 at once from 4 threads on a list and a function, and a sample again. `/etc/rc` made longer than 4 KB first, and every other line of it still there after `ce on` and `ce off`. Build 2 (the 32-bit disk's programs, none a private game's, and the sources the host's import of them read, staged on hd0) imported in the machine with `ce import`, build 1's files the same CRCs before and after; the oracle has build 2 as the host imported it. The quick list asked of build 2 and a third of it of build 1 (`--build 1`). The machine has 256 MB. Booted again: `ce start` from `/etc/rc`, a sample of each build; `ce off` and nothing on port 80 |
+| test-ce-hostnet | full | Two 64-bit machines (c4pc-host64w) on UDP cables to a learning switch in the test, whose third port is a QEMU with no machine (`-M none`) for its user network (QEMU's hub alone gives slirp every frame, and slirp reset web's connections to db): db (`ce on --disk hd0 --roles db`, cedb alone) and web (`ce on --roles api,web --cedb vm2:7070`). From this host through web: the page, and a third of the quick list, each answer the oracle's. db's cedb stopped: `/api/` answers 502 and the page 200. Started again: answers again, a sample compared. `ce off` on both (`tools/ce/ce-hostnet-test.py`) |
 | test-ce-lisp | quick | `tools/ce/probe-ce.lisp` with the native c4sp, talking CE1 to `tools/ce/fake-cedb.mjs`, prints `probe-ce.txt` exactly: every escape, `io:`, `net:` and `json:`. Its written form (`c4sp -p`) is a fixed point and runs the same. ceapi's routes: each request of `tools/ce/api-cases.txt` to `fake-cedb.mjs --echo`, the request it made of cedb or the status it answered itself, and 502 with no cedb (`tools/ce/ce-apitest.mjs`). The page: its HTML from answers shaped as cedb's, every kind of operand, a listing in pages, source and references, and ce.js against ce-lib.js and index.html (`tools/ce/ce-page.mjs`) |

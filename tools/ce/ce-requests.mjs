@@ -8,10 +8,13 @@
 // sample of functions decoded (and the largest), source pages, lines to
 // code, offsets to functions and rows, references both ways, names,
 // instruction counts, and requests that must fail. quick asks fewer of
-// each; all decodes every function.
+// each; all decodes every function. build: that build's, each request
+// given build=N (but PING, BUILDS and those that name a build); by default
+// the newest's, which a request without build= asks of.
 
-export function requests(o, { quick = false, all = false } = {}) {
-  const b = o.live.at(-1);
+export function requests(o, { quick = false, all = false, build = null } = {}) {
+  const b = build === null ? o.live.at(-1) : o.live.find(x => x.id === build);
+  if (!b) throw new Error(`no build ${build}`);
   const s = o.snap(b.id), T = s.tables;
   const stride = (n, k) => Math.max(1, Math.floor(n / k));
   const sample = (n, k) => { const out = []; for (let i = 0; i < n; i += stride(n, k)) out.push(i); return out; };
@@ -61,7 +64,8 @@ export function requests(o, { quick = false, all = false } = {}) {
          `FUNCS image=${T.images.length}`, 'build=1', 'FUNC id=1 build=99', 'STATS', 'STATS func=1 image=1', 'SEARCH kind=thing', 'PING x=1',
          'FUNC id=99999999999', 'FUNC id=-1', 'SOURCE file=0 count=501', 'XREF kind=1', 'IMAGES q', '');
   if (pseudo) R.push(`SOURCE file=${pseudo.id}`);
-  return R;
+  if (build === null) return R;
+  return R.map(l => (!/^[A-Z]+( |$)/.test(l) || /^(PING|BUILDS)\b/.test(l) || /(^| )build=/.test(l) ? l : `${l} build=${build}`));
 }
 
 // the largest function, and the image with the most functions (for timing)

@@ -4053,6 +4053,13 @@ PHONY += test-ce-import
 test-ce-importc: c4pc-host64w .c4pc/disk64.tar
 	bash tools/ce/test-ce-importc.sh
 PHONY += test-ce-importc
+# M2.3: the code engine on two machines, 64-bit C4IX on two c4pc-host64w on
+# UDP cables through a QEMU hub: db runs cedb alone, web the page and ceapi
+# asking db's cedb (ce on --roles, --cedb); db's cedb stopped and started
+# again (tools/ce/ce-hostnet-test.py)
+test-ce-hostnet: c4pc-host64w .c4pc/disk64.tar
+	bash tools/ce/test-ce-hostnet.sh
+PHONY += test-ce-hostnet
 # M1.2: cedb, the code engine's database server, in 64-bit C4IX on
 # c4pc-host64w with a store of the disk's programs on an ext2 disk; every
 # answer beside tools/ce/ce-oracle.mjs's (CE_ALL=1: every function decoded).

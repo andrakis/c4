@@ -4047,6 +4047,12 @@ PHONY += test-c4exporter
 test-ce-import: .c4pc/disk64.tar
 	bash tools/ce/test-ce-import.sh
 PHONY += test-ce-import
+# M2.1: ceimport, the importer in C, in 64-bit C4IX on c4pc-host64w: the
+# 64-bit disk's programs imported there and here, the snapshots compared file
+# for file (tools/ce/ce-importc-test.py); its refusals, and --gc
+test-ce-importc: c4pc-host64w .c4pc/disk64.tar
+	bash tools/ce/test-ce-importc.sh
+PHONY += test-ce-importc
 # M1.2: cedb, the code engine's database server, in 64-bit C4IX on
 # c4pc-host64w with a store of the disk's programs on an ext2 disk; every
 # answer beside tools/ce/ce-oracle.mjs's (CE_ALL=1: every function decoded).

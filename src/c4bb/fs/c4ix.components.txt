@@ -118,13 +118,13 @@ description: The code engine (docs/codeengine.md): a store of builds of
  compiled programs in /var/ce/db, served by cedb, and a page for it, /ce/,
  with its JSON API at /api/ (ceapi, in c4sp's Lisp), both through an
  httpd of its own on port 80, which serves /var/www as the plain one does.
- ce turns it on and off at boot. The store starts empty: import a build on
- the host (tools/ce/ce-import.mjs).
+ ce turns it on and off at boot. The store starts empty: import a build
+ here (ce import, which runs ceimport) or on the host (tools/ce/ce-import.mjs).
 depends: httpd devel
 service: ce
 default: no
 word: 64
-paths: /bin/ce /var/ce/
+paths: /bin/ce /bin/ceimport /var/ce/
 
 name: vi
 group: tools

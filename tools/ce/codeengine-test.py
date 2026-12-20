@@ -185,12 +185,21 @@ def main():
         if not check(m.ready(), 'booted, its system unpacked onto drive 1', 'never booted'): return
         out = m.cmd('ce')
         check(out is not None and 'off at boot' in out and 'cedb not running' in out, 'ce: off at boot, not running', f'ce: {out!r}')
+        # an /etc/rc longer than any one buffer of ce's, its last line kept through ce on and ce off
+        nums = ' '.join(str(i) for i in range(1, 61))
+        m.cmd(f'for i in {nums}; do echo "# a long /etc/rc, line $i, to be longer than 4 KB: ce reads it whole and keeps all" >> /etc/rc; done')
+        m.cmd('echo "echo rc-tail-kept" >> /etc/rc')
+        out = m.cmd('wc < /etc/rc')
+        rc_bytes = int((re.search(r'(\d+) bytes', out or '') or re.search('(0)', '0')).group(1))
+        check(rc_bytes > 4096, f'/etc/rc made {rc_bytes} bytes long, its last line "echo rc-tail-kept"', f'wc < /etc/rc: {out!r}')
         out = m.cmd('ce on --disk hd0', 300)
         check(out is not None and 'ce: on, and at every boot' in out and re.search(r'the page at http://THIS:80/ce/', out),
               'ce on --disk hd0: the store mounted, cedb and httpd started', f'ce on: {out!r}')
         out = m.cmd('cat /etc/rc')
         check(out is not None and re.search(r'^ce start$', out, re.M) and not re.search(r'^(cedb|httpd) ', out, re.M),
               '/etc/rc: "ce start", and no line of cedb\'s or httpd\'s', f'/etc/rc: {out!r}')
+        check(out is not None and re.search(r'^echo rc-tail-kept$', out, re.M) and re.search(r'line 60, ', out),
+              '/etc/rc: all its other lines kept, the 4 KB past too', f'/etc/rc: {out!r}')
         out = m.cmd('ce')
         check(out is not None and re.search(r'cedb running, task \d+', out) and re.search(r'httpd running, task \d+', out) and 'holds 1 build' in out,
               'ce: on at boot, cedb and httpd running, the store\'s one build', f'ce: {out!r}')
@@ -237,6 +246,8 @@ def main():
         check(nothing_there(), 'nothing answers on port 80', 'something answered on port 80')
         out = m.cmd('cat /etc/rc')
         check(out is not None and not re.search(r'^ce ', out, re.M), '/etc/rc has no ce line', f'/etc/rc: {out!r}')
+        check(out is not None and re.search(r'^echo rc-tail-kept$', out, re.M) and re.search(r'line 60, ', out),
+              '/etc/rc after ce off: its other lines all still there', f'/etc/rc: {out!r}')
     finally:
         m.off()
 

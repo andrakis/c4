@@ -91,11 +91,13 @@ done
 # cedb, the code engine's database server (docs/codeengine.md): src/c4ix/ce's
 # three modules, linked together (src/c4ix/user/BUILD.B4K)
 say "cedb"
-par "-c -D C4IX_SHARED -I src/c4ix/include" ce_ src/c4ix/ce ce_ces1 c4rx cedb ce
+par "-c -D C4IX_SHARED -I src/c4ix/include" ce_ src/c4ix/ce ce_ces1 c4rx cedb ce ceimport
 $LINK $T/ce_ce_ces1.c4o $T/ce_c4rx.c4o $T/ce_cedb.c4o -l $T/lib/libc4ix.c4s -o "$OUT/c4ix-cedb.c4r" > /dev/null
 # ... and ce, which runs it and httpd for the page (M1.6), and the page and
 # ceapi themselves, for the manifest's /var/ce (#@ce, below)
 $LINK $T/ce_ce.c4o -l $T/lib/libc4ix.c4s -o "$OUT/c4ix-ce.c4r" > /dev/null
+# ... and ceimport, a build's images into the store here (M2.1; libarc's CRC)
+$LINK $T/ce_ceimport.c4o -l $T/lib/libarc.c4s -l $T/lib/libc4ix.c4s -o "$OUT/c4ix-ceimport.c4r" > /dev/null
 for f in index.html ce.js ce-lib.js ce.css; do cp src/c4ix/ce/www/$f "$OUT/c4ix-ce-$f"; done
 cp src/c4ix/ce/api.lisp "$OUT/c4ix-ce-api.lisp"
 # /bin/c4sp, the Lisp for C4IX itself (docs/codeengine.md M1.3): c4sp.c with
@@ -174,7 +176,7 @@ cp c4ke.c4r "$OUT/c4ke.c4r"
 
 # ---- the manifest: the 32-bit disk's, less what this disk has not ----
 say "the manifest (c4ix.vfs.txt)"
-sed -e 's/^BIN_ALL = .*/BIN_ALL = '"$(echo $C4IX_USER $C4IX_ARC_USER cedb ce c4sp desktop c4m busybox busybox-mmu dropbearmulti sftp-server fetch | tr -s ' ')"'/' \
+sed -e 's/^BIN_ALL = .*/BIN_ALL = '"$(echo $C4IX_USER $C4IX_ARC_USER cedb ce ceimport c4sp desktop c4m busybox busybox-mmu dropbearmulti sftp-server fetch | tr -s ' ')"'/' \
     -e 's/^TOOLS = .*/TOOLS = c4cc c4rlink c4rdump cpp c4sc/' \
     -e 's|^\t#@ce$|\tvar/:\n\t\tce/:\n\t\t\twww/:\n\t\t\t\tindex.html: c4ix-ce-index.html\n\t\t\t\tce.js: c4ix-ce-ce.js\n\t\t\t\tce-lib.js: c4ix-ce-ce-lib.js\n\t\t\t\tce.css: c4ix-ce-ce.css\n\t\t\tlib/:\n\t\t\t\tapi.lisp: c4ix-ce-api.lisp|' \
     src/c4bb/fs/c4ix.vfs.txt > $T/c4ix.vfs.in

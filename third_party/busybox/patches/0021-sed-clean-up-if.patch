@@ -1,0 +1,16 @@
+sed's atexit of sed_free_and_close_stuff under #if rather than if (as
+0007, hush's): without FEATURE_CLEAN_UP the function is only declared, and
+c4lc folds no constant condition in a function with labels, as sed_main is.
+
+--- a/editors/sed.c
++++ b/editors/sed.c
+@@ -1547,7 +1547,9 @@
+ 	INIT_G();
+ 
+ 	/* destroy command strings on exit */
++#if ENABLE_FEATURE_CLEAN_UP || !defined(__c4__)
+ 	if (ENABLE_FEATURE_CLEAN_UP) atexit(sed_free_and_close_stuff);
++#endif
+ 
+ 	/* Lie to autoconf when it starts asking stupid questions. */
+ 	if (argv[1] && strcmp(argv[1], "--version") == 0) {

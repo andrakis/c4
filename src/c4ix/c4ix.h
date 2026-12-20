@@ -1656,6 +1656,7 @@ int  mmu_mapfrom(struct task *t, int va, int n);   // SYS_MAPFROM
 // loader.c: the image being loaded is a user task's, relocated to the
 // addresses user mode sees (mmu_uva)
 extern int loader_uva;
+extern int loader_check;   // --relocheck: the host's relocation held to the C's (loader.c reloc_run)
 int  umalloc(int n);
 void ufree(int p);
 // ... T's region at P (where a fork's copies share the address, the one

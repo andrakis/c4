@@ -206,5 +206,89 @@ for (const [name, data] of inputs) {
   check(call(CRC32, 0, p, data.length) === want, `${name} crc`);
   if (data.length > 10) { const h = call(CRC32, 0, p, 7); check(call(CRC32, h, p + 7, data.length - 7) === want, `${name} crc in two`); }
 }
+// ---- CX_RELOC: the loader's relocation pass, held to loader.c's reloc_c ----
+// The block's words (c4ix_accel.h RB_*): code, codelen, data, dlast, patches,
+// n, ubase, dbase, dcode, sidx, scap, bad, ns, donly. Each case is laid out
+// twice, the op run on one copy and reloc_c's port on the other, and the two
+// copies, the results and the noted symbol patches must be the same.
+const RELOC = ops[14];
+let relocN = 0, relocImgs = [];
+function relocC(b) {   // loader.c reloc_c, line for line
+  const [code, codelen, data, dlast, pp, n, ubase, dbase, dcode, sidx, scap, , , donly] = b;
+  let bad = -1, ns = 0;
+  for (let k = 0; k < n; k++) {
+    const w = pp + 12 * k, t = R(w, 0), at = R(w, 1);
+    if (!donly || t < -2) {
+      if (at < 0 || at > (t < -2 ? dlast : (codelen - 1) | 0)) { bad = k; break; }
+      if (t >= 0) { if (ns < scap) W(sidx, ns, k); ns++; }
+      else if (t === -1) W(code + 4 * at, 0, (ubase + Math.imul(R(w, 2), 4)) | 0);
+      else if (t === -2) W(code + 4 * at, 0, (dcode + R(w, 2)) | 0);
+      else if (t === -3) W(data + at, 0, (ubase + Math.imul(R(w, 2), 4)) | 0);
+      else if (t === -4) W(data + at, 0, (dbase + R(w, 2)) | 0);
+    }
+  }
+  return [bad, ns];
+}
+// one case: CODE (Int32Array), DATA (bytes, its length dlast + 4), PATCHES
+// (Int32Array of triples), the bases, scap and donly
+function relocCase(what, code, data, patches, ubase, dbase, dcode, scap, donly) {
+  relocN++;
+  brk = 0x10000;
+  const n = patches.length / 3, dlast = data.length - 4, lay = [];
+  for (let c = 0; c < 2; c++) {
+    const pc = alloc(code.length * 4 + 4), pd = alloc(data.length), pp = alloc(patches.length * 4 + 4), ps = alloc(scap * 4 + 4);
+    i32.set(code, pc >> 2); u8.set(data, pd); i32.set(patches, pp >> 2); i32.fill(-7, ps >> 2, (ps >> 2) + scap);
+    lay.push({ pc, pd, pp, ps, b: [pc, code.length, pd, dlast, pp, n, ubase, dbase, dcode, scap ? ps : 0, scap, 99, 99, donly] });
+  }
+  const blk = alloc(14 * 4);
+  i32.set(lay[0].b, blk >> 2);
+  call(RELOC, blk);
+  const opRes = [R(blk, 11), R(blk, 12)], cRes = relocC(lay[1].b);
+  const same = (a, b, len) => Buffer.compare(Buffer.from(u8.buffer, a, len), Buffer.from(u8.buffer, b, len)) === 0;
+  check(opRes[0] === cRes[0] && opRes[1] === cRes[1], `${what}: bad/ns op ${opRes} C ${cRes}`);
+  check(same(lay[0].pc, lay[1].pc, code.length * 4), `${what}: the code`);
+  check(same(lay[0].pd, lay[1].pd, data.length), `${what}: the data`);
+  check(same(lay[0].ps, lay[1].ps, scap * 4), `${what}: the symbol patches noted`);
+}
+// made up: every type, places in and out of bounds at the edges, and a bad
+// place at the first, a middle and the last patch
+for (let t = 0; t < 300; t++) {
+  const codelen = 1 + ((rnd() * 300) | 0), dsize = 8 + 4 * ((rnd() * 100) | 0), n = (rnd() * 400) | 0;
+  const code = Int32Array.from({ length: codelen }, () => (rnd() * 2 ** 32) | 0);
+  const data = Buffer.from(Array.from({ length: dsize }, () => (rnd() * 256) | 0));
+  const p = new Int32Array(n * 3), types = [-1, -2, -3, -4, -5, -9, 0, 1, 7, 200];
+  for (let k = 0; k < n; k++) {
+    const ty = types[(rnd() * types.length) | 0];
+    p[3 * k] = ty;
+    p[3 * k + 1] = ty < -2 ? 4 * ((rnd() * ((dsize - 4) / 4 + 1)) | 0) : (rnd() * codelen) | 0;   // the edges included
+    p[3 * k + 2] = (rnd() * 2 ** 32) | 0;
+  }
+  if (n && t % 3 === 0) {   // one place out of bounds
+    const k = t % 9 === 0 ? 0 : t % 9 === 3 ? n - 1 : (rnd() * n) | 0, ty = p[3 * k];
+    p[3 * k + 1] = rnd() < 0.5 ? -1 : ty < -2 ? dsize - 3 : codelen;
+  }
+  relocCase(`made ${t} (${codelen} words, ${dsize} bytes, ${n} patches)`, code, data, p,
+    (rnd() * 2 ** 32) | 0, (rnd() * 2 ** 32) | 0, rnd() < 0.3 ? 0 : (rnd() * 2 ** 32) | 0, (rnd() * 30) | 0, rnd() < 0.25 ? 1 : 0);
+}
+// real images at 32 bits (RELOC_IMAGES: the disk they are on), relocated
+// whole as a program, and their data alone as a cached library's copy
+const IMGDIR = process.env.RELOC_IMAGES || new URL('src/c4bb/images/disk/', ROOT).pathname;
+for (const f of ['c4ix-ls.c4r', 'c4ix-busybox.c4r', 'c4ix-vim.c4r', 'c4ix-libc.c4s', 'c4ix-ncurses-libncurses.c4s']) {
+  const path = `${IMGDIR}/${f}`;
+  if (!existsSync(path)) continue;
+  const im = readFileSync(path);
+  if (im[4] !== 32) continue;
+  const L = k => im.readInt32LE(13 + 4 * k);
+  const codelen = L(1), datalen = L(2), npatch = L(3), memsz = Math.max(im.readInt32LE(5), datalen);
+  const c0 = 13 + 8 * 4, d0 = c0 + 4 * codelen + 4, p0 = d0 + datalen + 4;
+  const code = new Int32Array(im.buffer.slice(im.byteOffset + c0, im.byteOffset + c0 + 4 * codelen));
+  const data = Buffer.alloc(memsz + 8); im.copy(data, 0, d0, d0 + datalen);
+  const p = new Int32Array(im.buffer.slice(im.byteOffset + p0, im.byteOffset + p0 + 12 * npatch));
+  const lib = f.endsWith('.c4s');
+  relocImgs.push(f);
+  relocCase(`${f} (${npatch} patches)`, code, data, p, 0x10044000, 0x10800000, lib ? 0 : 0x10800000, (npatch >> 2) + 64, 0);
+  relocCase(`${f}'s data alone`, code, data, p, 0x10044000, 0x11800000, 0, 0, 1);
+}
+console.log(`CX_RELOC: ${relocN} relocations, the images: ${relocImgs.join(" ") || "none (no disk)"}`);
 console.log(`${cases} cases, ${fails} failed`);
 process.exit(fails ? 1 : 0);

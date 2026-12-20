@@ -1,0 +1,21 @@
+c4lc has no ({ }) (as 0003): xargs's ISSPACE, a function.
+
+--- a/findutils/xargs.c
++++ b/findutils/xargs.c
+@@ -286,7 +286,16 @@
+ /* In POSIX/C locale isspace is only these chars: "\t\n\v\f\r" and space.
+  * "\t\n\v\f\r" happen to have ASCII codes 9,10,11,12,13.
+  */
++#ifdef __c4__
++/* c4lc has no ({ }) */
++static int ISSPACE(unsigned char a)
++{
++	a -= 9;
++	return a == (' ' - 9) || a <= (13 - 9);
++}
++#else
+ #define ISSPACE(a) ({ unsigned char xargs__isspace = (a) - 9; xargs__isspace == (' ' - 9) || xargs__isspace <= (13 - 9); })
++#endif
+ 
+ static void store_param(char *s)
+ {

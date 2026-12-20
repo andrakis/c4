@@ -295,7 +295,16 @@ int chdir(char *path) {
     if ((r = uchdir(path)) >= 0) return 0;
     return fail(r < -1 ? 0 - r : ENOENT);
 }
-char *getcwd(char *buf, int n) { if (ugetcwd(buf, n) < 0) { errno = ERANGE; return 0; } return buf; }
+// getcwd(NULL, N) allocates the buffer, N bytes or (N 0) as many as the
+// path takes, as glibc and musl do: Busybox's ash asks so at its start
+char *getcwd(char *buf, int n) {
+    char *b, *r;
+    if (buf) { if (ugetcwd(buf, n) < 0) { errno = ERANGE; return 0; } return buf; }
+    if (!(b = malloc(n > 0 ? n : PATH_MAX))) { errno = ENOMEM; return 0; }
+    if (ugetcwd(b, n > 0 ? n : PATH_MAX) < 0) { free(b); errno = ERANGE; return 0; }
+    if (n <= 0 && (r = realloc(b, strlen(b) + 1))) b = r;
+    return b;
+}
 // 0 to 2 are the console's or a Terminal's (what they are is not asked);
 // past them, a pty's slave or master (posix.c's; the bare machine's has none, bareu.c)
 int __libc_ptykind(int fd);

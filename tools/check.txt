@@ -141,8 +141,10 @@ test-par-posted      quick
 test-c4pc-fuzz       quick  needs=iso  its discs are made by one
 test-vt              quick
 test-c4ix-bound32    quick
+test-c4ix-reloc32    quick  the loader's relocation, the host's against its C
 test-c4ix-bigtgz     in     of=test-c4pc
 test-c4ix-bound      in     of=test-c4pc
+test-c4ix-reloc      in     of=test-c4pc
 test-c4pc            full   needs=kvm,e2fsprogs,openssl,python with=c4pc,ports
 test-c4pc64          in     of=test-c4pc
 test-c4ix-dropped    in     of=test-c4pc
@@ -159,6 +161,7 @@ test-c4ix-perm       in     of=test-c4pc
 test-c4ix-priv       in     of=test-c4pc
 test-c4ix-procpid    in     of=test-c4pc
 test-c4ix-tail       in     of=test-c4pc
+test-c4ix-ash        in     of=test-c4pc
 test-c4ix-times      in     of=test-c4pc
 test-c4ix-users      in     of=test-c4pc
 test-c4ix-diskload   full   needs=e2fsprogs

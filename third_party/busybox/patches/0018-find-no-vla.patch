@@ -1,0 +1,14 @@
+c4lc has no VLA (as 0004): find -exec's argv from alloca, Busybox's own
+portable spelling.
+
+--- a/findutils/find.c
++++ b/findutils/find.c
+@@ -771,7 +771,7 @@
+ # else
+ 	int size = ap->exec_argc + 1;
+ # endif
+-# if ENABLE_USE_PORTABLE_CODE
++# if ENABLE_USE_PORTABLE_CODE || defined(__c4__) /* c4lc: no VLA */
+ 	char **argv = alloca(sizeof(char*) * size);
+ # else /* gcc 4.3.1 generates smaller code: */
+ 	char *argv[size];

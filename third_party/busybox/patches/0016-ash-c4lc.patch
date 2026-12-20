@@ -1,0 +1,181 @@
+c4lc has no GNU a ?: b (as 0012, login's), and alloca must be a statement
+of its own: ash's four, each spelled out. Nor VLAs (as 0004): cvtnum's buffer at its
+most, 3 bytes an arith_t byte and 2. And setjmp only as a whole condition
+(C4IX's setjmp.h): x = setjmp(...) is x = 0; if (setjmp(...)) x = 1, the
+one value ash's longjmps give.
+
+--- a/shell/ash.c
++++ b/shell/ash.c
+@@ -2273,7 +2273,15 @@
+ {
+ 	shellparam.optind = 1;
+ 	if (is_number(value))
++#ifdef __c4__
++	{
++		/* c4lc has no a ?: b */
++		int n = number(value);
++		shellparam.optind = n ? n : 1;
++	}
++#else
+ 		shellparam.optind = number(value) ?: 1;
++#endif
+ 	shellparam.optoff = -1;
+ }
+ #endif
+@@ -2598,7 +2606,14 @@
+ 		break;
+ 
+ 	case 1:
++#ifdef __c4__
++		{
++			const char *o = prefix(opt, "builtin");
++			opt = o ? o : prefix(opt, "func");
++		}
++#else
+ 		opt = prefix(opt, "builtin") ?: prefix(opt, "func");
++#endif
+ 		break;
+ 
+ 	default:
+@@ -5923,7 +5938,14 @@
+ 
+ 	SAVE_INT(saveint);
+ 	/* "echo 9>/dev/null; echo >&9; echo result: $?" - result should be 1, not 2! */
++#ifdef __c4__
++	/* c4lc: setjmp only as a whole condition (C4IX's setjmp.h); ash's longjmps all give 1 */
++	err = 0;
++	if (setjmp(jmploc.loc))
++		err = 1;
++#else
+ 	err = setjmp(jmploc.loc); /* was = setjmp(jmploc.loc) * 2; */
++#endif
+ 	if (!err) {
+ 		exception_handler = &jmploc;
+ 		redirect(redir, flags);
+@@ -6437,7 +6459,11 @@
+ 	/* 32-bit and wider ints require buffer size of bytes*3 (or less) */
+ 	/* If narrower: worst case, 1-byte ints: need 5 bytes: "-127<NUL>" */
+ 	int len = (sizeof(arith_t) >= 4) ? sizeof(arith_t) * 3 : sizeof(arith_t) * 3 + 2;
++#ifdef __c4__
++	char buf[sizeof(arith_t) * 3 + 2]; /* c4lc: no VLA */
++#else
+ 	char buf[len];
++#endif
+ 
+ 	len = fmtstr(buf, len, ARITH_FMT, num);
+ 	return memtodest(buf, len, flags);
+@@ -9436,7 +9462,14 @@
+ 
+ 			in_trap_ERR = 1;
+ 			trap_depth++;
++#ifdef __c4__
++			/* c4lc: setjmp only as a whole condition (C4IX's setjmp.h); ash's longjmps all give 1 */
++			err = 0;
++			if (setjmp(jmploc.loc))
++				err = 1;
++#else
+ 			err = setjmp(jmploc.loc);
++#endif
+ 			if (!err) {
+ 				exception_handler = &jmploc;
+ 				savestatus = exitstatus;
+@@ -9930,7 +9963,14 @@
+ 	savefuncline = funcline;
+ 	savefuncname = funcname;
+ 	savehandler = exception_handler;
++#ifdef __c4__
++	/* c4lc: setjmp only as a whole condition (C4IX's setjmp.h); ash's longjmps all give 1 */
++	e = 0;
++	if (setjmp(jmploc.loc))
++		e = 1;
++#else
+ 	e = setjmp(jmploc.loc);
++#endif
+ 	if (e) {
+ 		goto funcdone;
+ 	}
+@@ -10663,7 +10703,14 @@
+ 
+ 	savecmdname = commandname;
+ 	savehandler = exception_handler;
++#ifdef __c4__
++	/* c4lc: setjmp only as a whole condition (C4IX's setjmp.h); ash's longjmps all give 1 */
++	i = 0;
++	if (setjmp(jmploc.loc))
++		i = 1;
++#else
+ 	i = setjmp(jmploc.loc);
++#endif
+ 	if (i)
+ 		goto cmddone;
+ 	exception_handler = &jmploc;
+@@ -13019,9 +13066,19 @@
+ 		if ((newsyn != synstack->syntax || synstack->innerdq)
+ 		 && subtype != VSNORMAL
+ 		) {
++#ifdef __c4__
++			{
++				/* c4lc: no a ?: b, and alloca is a statement of its own */
++				struct synstack *s = synstack->prev;
++				if (!s)
++					s = alloca(sizeof(*synstack));
++				synstack_push(&synstack, s, newsyn);
++			}
++#else
+ 			synstack_push(&synstack,
+ 				synstack->prev ?: alloca(sizeof(*synstack)),
+ 				newsyn);
++#endif
+ 
+ 			synstack->varpushed = 1;
+ 			synstack->dblquote = newsyn != BASESYNTAX;
+@@ -13174,9 +13231,19 @@
+  */
+ parsearith: {
+ 
++#ifdef __c4__
++	{
++		/* c4lc: no a ?: b, and alloca is a statement of its own */
++		struct synstack *s = synstack->prev;
++		if (!s)
++			s = alloca(sizeof(*synstack));
++		synstack_push(&synstack, s, ARISYNTAX);
++	}
++#else
+ 	synstack_push(&synstack,
+ 			synstack->prev ?: alloca(sizeof(*synstack)),
+ 			ARISYNTAX);
++#endif
+ 	synstack->dblquote = 1;
+ 	USTPUTC(CTLARI, out);
+ 	goto parsearith_return;
+@@ -13464,7 +13531,14 @@
+ 	doprompt = 0;
+ 	result = ps;
+ 	savehandler = exception_handler;
++#ifdef __c4__
++	/* c4lc: setjmp only as a whole condition (C4IX's setjmp.h); ash's longjmps all give 1 */
++	err = 0;
++	if (setjmp(jmploc.loc))
++		err = 1;
++#else
+ 	err = setjmp(jmploc.loc);
++#endif
+ 	if (err)
+ 		goto out;
+ 
+@@ -13532,7 +13606,14 @@
+ 	 * But if we skip popfile(), we hit EOF in eval's string, and exit.
+ 	 */
+ 	savehandler = exception_handler;
++#ifdef __c4__
++	/* c4lc: setjmp only as a whole condition (C4IX's setjmp.h); ash's longjmps all give 1 */
++	ex = 0;
++	if (setjmp(jmploc.loc))
++		ex = 1;
++#else
+ 	ex = setjmp(jmploc.loc);
++#endif
+ 	if (ex)
+ 		goto out;
+ 	exception_handler = &jmploc;

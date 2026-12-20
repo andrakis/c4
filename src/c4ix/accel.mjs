@@ -755,6 +755,45 @@ export default function c4ix({ reader, writer, reader32, writer32, probe, args }
     return A[0] * z % p * z % p % n === r ? 1 : 0;
   }
 
+  // CX_RELOC (blk): C4IX's loader's relocation pass (loader.c reloc_run),
+  // patch for patch the C's loop. blk is 14 words: code, codelen (words),
+  // data, dlast (the last byte offset a data word may start at), patches
+  // (type, place, value: three words each), n, ubase, dbase, dcode, sidx,
+  // scap, then two results -- bad (the first patch whose place is out of its
+  // segment, which stops the pass with the ones before it done; -1 none) and
+  // ns (the symbol patches seen, their indices into sidx while they fit) --
+  // and donly (the data's patches only, -3 and -4). A symbol's patch has its
+  // place checked as a code word's, a type below -4 as a data word's, and
+  // does nothing. The kernel runs untranslated, so nothing faults. Gives 0.
+  function reloc(m) {
+    const [blk] = args(m, 1);
+    const rd = reader32(m), wr = writer32(m);
+    const b = [];
+    for (let i = 0; i < 14; i++) b.push(rd((blk + 4 * i) | 0));
+    const [code, codelen, data, dlast, pp, n, ubase, dbase, dcode, sidx, scap, , , donly] = b;
+    let bad = -1, ns = 0;
+    for (let k = 0; k < n; k++) {
+      const w = (pp + 12 * k) | 0;
+      const t = rd(w), at = rd((w + 4) | 0);
+      if (donly && t > -3) continue;
+      if (at < 0 || at > (t < -2 ? dlast : (codelen - 1) | 0)) { bad = k; break; }
+      if (t >= 0) {
+        if (ns < scap) wr((sidx + 4 * ns) | 0, k);
+        ns++;
+        continue;
+      }
+      if (t < -4) continue;
+      const v = rd((w + 8) | 0);
+      if (t === -1) wr((code + 4 * at) | 0, (ubase + Math.imul(v, 4)) | 0);
+      else if (t === -2) wr((code + 4 * at) | 0, (dcode + v) | 0);
+      else if (t === -3) wr((data + at) | 0, (ubase + Math.imul(v, 4)) | 0);
+      else wr((data + at) | 0, (dbase + v) | 0);
+    }
+    wr((blk + 4 * 11) | 0, bad);
+    wr((blk + 4 * 12) | 0, ns);
+    return 0;
+  }
+
   return [crc32, inflate, sha256, sha512, chacha20, poly1305, aes, x25519, edBase, edCheck, aesCtr,
-    ghash, rsaPub, ecdsaVrfy];
+    ghash, rsaPub, ecdsaVrfy, reloc];
 }

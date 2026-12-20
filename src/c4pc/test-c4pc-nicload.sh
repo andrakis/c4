@@ -17,7 +17,13 @@
 #     B's control all along;
 #   - meanwhile A's b fetches B's c4dos.tar (43 MB) by HTTP three times, a
 #     TCP transfer through the flood, frames lost and sent again: each copy
-#     the same as the CD's (crc32 and size);
+#     the same as the CD's (crc32 and size). The copies go to b's own disk
+#     (256 MB, made by vm create, ext2, at /d), not to its root in memory:
+#     b has 160 MB and no swap, and a 43 MB file in memory needs one free
+#     block of up to 54 MB as it grows (failed so 2026-12-18/19, when b's
+#     root was the full one). At the end A stops b and deletes it and its
+#     disk image (vm stop b -f, vm delete b -y), and the test removes both
+#     PCs' QEMU disks, also when it is cut short;
 #   - after the flood the card still works both ways: nicflood's pings
 #     all answered, A's control and b ping B; vm network has the card's
 #     counts (and the serial line its 30 s accounts, noted).
@@ -34,6 +40,7 @@ cd "$(dirname "$0")/../.."
 [ -f ~/opt/pctools/env.sh ] && . ~/opt/pctools/env.sh
 Q=${QEMU:-$(command -v qemu-system-x86_64 || echo ~/opt/pctools/bin/qemu-system-x86_64)}
 W=.c4pc/nicload; mkdir -p $W; rm -f $W/*.done $W/*.ready $W/*.txt $W/*.lf
+trap 'rm -f $W/A.img $W/B.img' EXIT
 fail=0
 ok () { echo "  ok    $*"; }
 bad () { echo "  FAIL  $*"; fail=1; }
@@ -89,14 +96,16 @@ bp=$!
 # b's three copies, one after another (its shell takes vm send's lines in turn)
 get=()
 for k in 1 2 3; do
-  get+=("send:vm send b busybox wget -q -T 60 -O /f http://192.168.77.21/images/c4dos.tar\\n" "sleep:1"
-        "send:vm send b crc32 /f\\n" "sleep:1" "send:vm send b echo copy-$k-done\\n" "sleep:1")
+  get+=("send:vm send b busybox wget -q -T 60 -O /d/f http://192.168.77.21/images/c4dos.tar\\n" "sleep:1"
+        "send:vm send b crc32 /d/f\\n" "sleep:1" "send:vm send b echo copy-$k-done\\n" "sleep:1")
 done
 pc A 52:54:00:12:34:0a 192.168.77.1/24 "${setup[@]}" \
-  "send:vm create b 160 200 c4ix-text\\n" "expect:vm up b starts it" \
+  "send:vm create b 160 256 c4ix-text\\n" "expect:vm up b starts it" \
   "send:vm net b bridge 192.168.77.12/24\\n" "expect:vm: b bridged onto the LAN" \
   "send:vm net control bridge 192.168.77.11/24\\n" "expect:vm: control bridged onto the LAN" "sleep:1" \
   "send:vm up b\\n" "expect:vm1 b: c4ix-sh" "sleep:2" \
+  "send:vm send b mkfs hd0\\n" "expect:vm1 b: mkfs: done" "send:vm send b mkdir /d\\n" "sleep:1" \
+  "send:vm send b mount hd0 /d\\n" "sleep:1" "send:vm send b mount\\n" "expect:vm1 b: /d on hd0" \
   "until:300:$W/B.ready" \
   "send:echo A-ready\\n" "expect:A-ready" "sleep:2" \
   "${get[@]}" \
@@ -105,6 +114,8 @@ pc A 52:54:00:12:34:0a 192.168.77.1/24 "${setup[@]}" \
   "send:vm send b ping -c 3 192.168.77.21\\n" "expect:vm1 b: rtt min" \
   "send:vm send b echo all-done\\n" "expect:vm1 b: all-done" "sleep:1" \
   "send:vm network\\n" "expect:resets (receiving" "sleep:1" \
+  "send:vm stop b -f\\n" "expect:vm1 b halted" "sleep:1" \
+  "send:vm delete b -y\\n" "expect:vm: b deleted" "sleep:1" \
   "send:shutdown\\n" "sleep:20" &
 ap=$!
 # B ready (its httpd), then A (b up): the flood
@@ -131,9 +142,9 @@ for a in 192.168.77.1:"A's router" 192.168.77.11:"A's control" 192.168.77.12:"A'
 done
 host=$(python3 -c 'import zlib,sys; d=open(sys.argv[1],"rb").read(); print("%08x %d" % (zlib.crc32(d), len(d)))' .c4pc/iso/boot/images/c4dos.tar)
 L=$W/A.lf
-n=$(grep -ac "^vm1 b: $host /f" $L)
+n=$(grep -ac "^vm1 b: $host /d/f" $L)
 [ "$n" = 3 ] && ok "A's b fetched B's c4dos.tar three times through the flood, each the CD's ($host)" \
-  || bad "A's b's copies of c4dos.tar: $n of 3 the CD's ($host): $(grep -a '^vm1 b: .* /f$\|wget' $L | head -3 | tr '\n' ' ')"
+  || bad "A's b's copies of c4dos.tar: $n of 3 the CD's ($host): $(grep -a '^vm1 b: .* /d/f$\|wget' $L | head -3 | tr '\n' ' ')"
 n=$(grep -ac "^.\{0,1\}3 packets transmitted, 3 received, 0% packet loss" $L)
 [ "$n" -ge 1 ] && ok "A's control pings B after the flood" || bad "A's control's ping of B after the flood"
 grep -qa "^vm1 b: 3 packets transmitted, 3 received, 0% packet loss" $L && ok "A's b pings B after the flood" || bad "A's b's ping of B after the flood"

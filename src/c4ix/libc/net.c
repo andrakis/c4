@@ -97,10 +97,20 @@ static int wrong_way(int fd, int wr) {
     f = __c4ix_sys(KS_FCNTL, fd, 3, 0);
     return f >= 0 && (f & O_ACCMODE) == (wr ? O_RDONLY : O_WRONLY);
 }
+// FD a file (not a device, pipe or socket)
+static int regular(int fd) {
+    struct stat a;
+    return fstat(fd, &a) == 0 && S_ISREG(a.st_mode);
+}
 static int io_errno(int fd, int wr) {
     if (__libc_eintr()) return EINTR;
     if (wrong_way(fd, wr)) return EBADF;
     if (devfull(fd)) return ENOSPC;
+    // a write to a file that found no room: memory for one kept there, or
+    // blocks for one on an ext2 disk, or past the most a file may be
+    // (vfs.c, vfs_write). It was EBADF: wget's "write error: Bad file
+    // descriptor" when a 43 MB file outgrew a 160 MB machine's memory
+    if (wr && regular(fd)) return ENOSPC;
     return nonblocking(fd) ? EAGAIN : EBADF;
 }
 int __libc_io_errno(int fd) { return io_errno(fd, 0); }

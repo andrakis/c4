@@ -3710,7 +3710,7 @@ C4PC_ISO64 := c4pcw64.elf .c4pc/disk64.tar $(C4PC_SRC)/pc/grub-disk64.cfg
 # The 64-bit system's disk: C4IX, its libraries, programs, desktop and
 # toolchain compiled by lc64 (disk64.sh, build-images.sh's counterpart)
 C4PC_D64_SRCS := $(wildcard src/c4ix/*.c src/c4ix/*.h src/c4ix/lib/*.c src/c4ix/include/* src/c4ix/user/*.c \
-	src/c4ix/user/desktop/* src/c4ix/ce/*.[ch] src/c4sp/c4sp.c src/c4sp/include/* src/c4ix/libc/*.c src/c4ix/libc/musl/* src/c4ix/libc/include/*.h src/winkit/* libjs/guest/*) src/c4bb/fs/c4ix.vfs.txt \
+	src/c4ix/user/desktop/* src/c4ix/ce/*.[ch] src/c4ix/ce/*.lisp src/c4ix/ce/www/* src/c4sp/c4sp.c src/c4sp/include/* src/c4ix/libc/*.c src/c4ix/libc/musl/* src/c4ix/libc/include/*.h src/winkit/* libjs/guest/*) src/c4bb/fs/c4ix.vfs.txt \
 	src/c4bb/fs/c4ix.components.txt src/c4bb/tests/vfs-games.py src/c4pc/pc/versions.txt
 # Dropbear's sources (docs/c4ix-ssh.md): its server is on both disks
 DB_SRCS := third_party/dropbear/FILES third_party/dropbear/localoptions.h third_party/dropbear/config.h $(wildcard third_party/dropbear/src/*.[ch]) \
@@ -4069,6 +4069,13 @@ PHONY += test-ce-lisp
 test-c4ix-apidispatch: c4pc-host64w .c4pc/disk64.tar
 	bash tools/ce/test-c4ix-apidispatch.sh
 PHONY += test-c4ix-apidispatch
+# M1.6, the M1 gate: the code engine whole in 64-bit C4IX on c4pc-host64w,
+# booted from the root archive with a store on hd0: ce on, the page through
+# /var/www/ce, every endpoint through httpd beside tools/ce/ce-oracle.mjs,
+# memory over 3,000 requests, hload, ce start from /etc/rc, ce off
+test-codeengine: c4pc-host64w .c4pc/disk64.tar
+	bash tools/ce/test-codeengine.sh
+PHONY += test-codeengine
 # SSH into the hypervisor's machines (docs/c4ix-ssh.md, S4): VM 0 and two
 # guests, one inside (NAT, through vm forward) and one bridged (its own
 # lease), in QEMU with KVM under c4pc.elf and c4pc64.elf; vm ssh NAME

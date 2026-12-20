@@ -157,7 +157,7 @@ the questions, write the file, and run it. Each line is `key=value`:
 | `disk` | `hd0`, `hd1`...; `disk_sectors=` and `disk_model=`, as `--probe` said them, must still be so, or nothing is written |
 | `swap` | 0, 256 or 512: the swap partition's MB |
 | `components` | names from `/usr/share/install/components.txt`, or `all`; `base` and what each depends on come too |
-| `services` | `sshd`, `c4exporter`, `ftpserver`, `httpd`: started at boot, from `/etc/rc` |
+| `services` | `sshd`, `c4exporter`, `ftpserver`, `httpd`, and on the 64-bit system `ce` (the code engine, docs/codeengine.md, whose own httpd takes the place of `httpd`'s line): started at boot, from `/etc/rc` |
 | `versions` | ids from `/usr/share/install/versions.txt`: the disk's GRUB menu's entries, in that order |
 | `default` | the id GRUB starts after `timeout=` seconds |
 | `screen` | the desktop entries' size, `1024x768` if none |

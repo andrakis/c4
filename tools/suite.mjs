@@ -137,6 +137,8 @@ if (!opt.buildJobs)
 // (~/opt/pctools/env.sh, where there is one)
 const NEEDS = {
   kvm: ['QEMU with KVM', '[ -w /dev/kvm ] && command -v qemu-system-x86_64 && command -v qemu-system-i386'],
+  // QEMU for its user network only (-M none: no guest, no KVM), as NAT to a c4pc-host's --net udp:
+  qemu: ['QEMU (qemu-system-x86_64), KVM or not', 'command -v qemu-system-x86_64'],
   e2fsprogs: ['e2fsprogs (mke2fs, debugfs, e2fsck)', 'command -v mke2fs && command -v debugfs && command -v e2fsck'],
   iso: ['a maker of ISO images (xorriso, genisoimage or mkisofs)', 'command -v xorrisofs || command -v xorriso || command -v genisoimage || command -v mkisofs'],
   grub: ['GRUB for a BIOS CD, and xorriso', 'command -v xorriso && { command -v grub-mkrescue-pc || [ -d /usr/lib/grub/i386-pc ]; }'],

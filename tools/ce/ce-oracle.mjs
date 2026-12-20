@@ -195,7 +195,9 @@ export class Oracle {
         return { build, image: im.id, total: all.length, start, items: all.slice(start, start + count).map(funcObj) };
       }
       case 'FUNC': {
-        const id = num('id'); done();
+        // with start= or count=, a page of the listing: its instructions, and
+        // the rows from the first of them to the next after them
+        const id = num('id'), paged = 'start' in args || 'count' in args, pg = paged ? page() : null; done();
         if (id >= T.funcs.length) notFound(`no function ${id}`);
         const f = T.funcs[id], im = T.images[f.image];
         const byAt = new Map();
@@ -210,11 +212,20 @@ export class Oracle {
           else if (ins.ref && ins.ref.kind === 'label') o.label = ins.ref.off;
           return o;
         });
+        const end = f.start + f.words;
+        let shown = insns, from = f.start, to = end;
+        if (paged) {
+          const a = Math.min(pg.start, insns.length), b = Math.min(a + pg.count, insns.length);
+          shown = insns.slice(a, b);
+          from = a < insns.length ? insns[a].off : end;
+          to = b < insns.length ? insns[b].off : end;
+        }
         const rows = [];
         for (let k = im.row0; k < im.row0 + im.nrow; k++) {
           const r = T.rows[k];
-          if (r.off >= f.start && r.off < f.start + f.words) rows.push({ off: r.off, file: nul(r.file), line: r.line });
+          if (r.off >= from && r.off < to) rows.push({ off: r.off, file: nul(r.file), line: r.line });
         }
+        if (paged) return { build, ...funcObj(f), image: f.image, total: insns.length, first: pg.start, insns: shown, rows };
         return { build, ...funcObj(f), image: f.image, insns, rows };
       }
       case 'SOURCE': {

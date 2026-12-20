@@ -104,7 +104,8 @@ On an upgrade the components already on the disk are dimmed and marked
 besides are added. Nothing is taken off a disk until packages do it.
 
 The 64-bit system has its own: the CD's "Install C4IX 64-bit" entry runs
-its setup, which offers its own versions (`desktop64`, `text64`).
+its setup, which offers its own versions (`desktop64`, `text64`, and
+`hv64`, the 64-bit hypervisor: docs/c4pc-hypervisor.md).
 
 ## The graphical installer: Install C4IX
 

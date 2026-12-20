@@ -36,7 +36,12 @@ are in `codeengine-investigation.md` beside it.
   `ce on --roles api,web --cedb HOST:PORT` runs the page and ceapi asking
   that cedb. `make test-ce-hostnet` runs two machines on a cable.
 
-M2.4 comes next: guests on c4pc's hypervisor, installed with `ce`.
+- **M2.4** is built: the code engine on **c4pc's hypervisor**, as it
+  will run there. Two 64-bit guests are made with `vm create ... bits=64`
+  on the 64-bit hypervisor, installed with the `ce` component, and given
+  the roles. They are reached through `vm forward`. `make test-c4pc-ce`.
+
+M3 comes next: several API machines, and the libjs page's hypervisor.
 
 ## The parts
 
@@ -429,7 +434,11 @@ on one machine (M1):
   (`cedb -d -c CACHE`) and an httpd of its own:
   `httpd -q -p PORT -A /api/=pipe:/bin/c4sp,/var/ce/lib/api.lisp /var/www`.
   That httpd serves `/var/www` as the plain one does, `/ce/` (the page,
-  through `/var/www/ce`) and `/api/`.
+  through `/var/www/ce`) and `/api/`. Each server is seen running before
+  ce goes on, and started again for up to 8 s if it stopped at once: a
+  cedb or httpd that `ce on` has just stopped (the ones `/etc/rc` started)
+  may hold its port a moment after it is gone, and `cedb -d` says it
+  serves before its task has the port.
 - **`ce on`** writes `/etc/rc`'s line, `ce start`, and takes out cedb's
   and httpd's own lines, since ce starts both; the httpd line it took is
   kept in ce.conf. It stops the httpd that line started, and starts its own:
@@ -475,6 +484,27 @@ httpd serves `/var/www`. The store starts empty: `ce start` makes
 to `/var/ce/lib` (the manifest's `#@ce`, which the 32-bit disk leaves a
 comment). The manifest cannot make a symbolic link, so `ce init` (and `ce
 start`) makes `/var/www/ce`.
+
+### On the hypervisor
+
+The 64-bit system's machines are the 64-bit hypervisor's
+(docs/c4pc-hypervisor.md, "The 64-bit hypervisor": GRUB's "C4IX 64-bit:
+C4PC hypervisor" entry, c4pcw64.elf `--hv`). On it, at VM 0:
+
+```
+vm create db 256 1024 c4ix-text bits=64     # bits=64 is its own word there, and may be left out
+vm up db                                    # then in db: c4si -a with components=base ce, services=ce
+                                            # (a guest copies the running system); its vm.cfg: boot -,
+                                            # args --root hd0p1; vm up db again, from its disk
+vm forward tcp 8080 web:80                  # the page and the API from outside, through VM 0
+```
+
+In db, `ce on --roles db` and the store in `/var/ce/db`: `ce import`, or a
+store's tar sent over the switch (test-c4pc-ce: `nc -l 9000 >
+/var/ce/s.tar` there, `cat store.tar | nc db 9000` at VM 0, then `tar x -C
+/var/ce/db`). In web, `ce on --roles api,web --cedb db:7070`: db by its
+name on the hypervisor's switch. Both start so again at their next boot
+(`/etc/rc`'s `ce start`, ce.conf's roles).
 
 ## The page
 
@@ -544,5 +574,6 @@ stores them (`ce-write-ces1.mjs`; `ces1_write.c`).
 | test-ce-db | full | `ce_ops.h` against the machine's opcodes. The store on an ext2 disk in 64-bit C4IX (c4pc-host64w), with cedb serving it. Every answer is compared with `tools/ce/ce-oracle.mjs`'s, which works it out from the store in JavaScript with c4r.js: every image's files and functions in every order; 2,000 functions decoded (`CE_ALL=1`: all) and the largest, and pages of listings; source, lines, offsets, references, names and counts; the requests that must fail. Then booted again: `cedb on`, the quick comparison, `cedb off`. In the first boot, `/bin/c4sp` also runs test-ce-lisp's probe against cedb, to the same `probe-ce.txt`. Then ceapi: about 450 requests (`tools/ce/ce-requests.mjs`'s quick list, as endpoints) by this host's c4sp through the forwarded port, every answer the oracle's; by `/bin/c4sp` in the machine, the same bytes (crc32); and timed there in the machine's cycles (`cycles`) |
 | test-c4ix-apidispatch | full | httpd in 64-bit C4IX with two upstreams, `tools/ce/ce1-echo.lisp` (a CE1 echo in c4sp) as a pipe child and on a TCP port, asked from this host (`tools/ce/apidispatch-test.py`): static files still served; pipe and TCP; one connection kept across both and a file; an upstream's type and a 200 KB answer; HEAD 405; 502 when the pipe's child ends, and a new child; 503 past `-Q 1`; 504 after 5 s, and a new child; 502 when the TCP upstream ends, and at once after; two fewer connections for two upstreams |
 | test-codeengine | full | M1's gate: the 64-bit disk's store on hd0, the machine booted from the root archive in 64-bit C4IX (c4pc-host64w), asked from this host (`tools/ce/codeengine-test.py`). `ce on --disk hd0` and `/etc/rc`'s line; the page's files through `/var/www/ce`; every request of `tools/ce/ce-requests.mjs`'s quick list as an endpoint through httpd, each answer the oracle's (`ce-apitest.mjs http`); the machine's memory after 500 and after 3,000 requests, under 1 MB more; `hload` 8 at once from 4 threads on a list and a function, and a sample again. `/etc/rc` made longer than 4 KB first, and every other line of it still there after `ce on` and `ce off`. Build 2 (the 32-bit disk's programs, none a private game's, and the sources the host's import of them read, staged on hd0) imported in the machine with `ce import`, build 1's files the same CRCs before and after; the oracle has build 2 as the host imported it. The quick list asked of build 2 and a third of it of build 1 (`--build 1`). The machine has 256 MB. Booted again: `ce start` from `/etc/rc`, a sample of each build; `ce off` and nothing on port 80 |
+| test-c4pc-ce | full | The code engine on c4pc's hypervisor, in QEMU with KVM: c4pcw64.elf `--hv` (VM 0 the 64-bit C4IX, driven over COM1), its hd1 the 64-bit kernel and disk and a store of a dozen programs (the oracle's). `vm create` on it: 64-bit unless `bits=` says, `bits=32` and C4DOS refused. Two guests, db and web, made with `vm create ... bits=64` (each boots saying "64-bit words"), `c4si -a` in each (base and ce, ce on at boot) and booted from their disks; the store sent to db with nc; db `ce on --roles db`, web `--roles api,web --cedb db:7070`; `vm forward tcp 8080 web:80`, and from this host the page and every request of the quick list, each answer the oracle's. Both stopped and started again: ce from `/etc/rc`, the answers again (`tools/ce/c4pc-ce-test.py`) |
 | test-ce-hostnet | full | Two 64-bit machines (c4pc-host64w) on UDP cables to a learning switch in the test, whose third port is a QEMU with no machine (`-M none`) for its user network (QEMU's hub alone gives slirp every frame, and slirp reset web's connections to db): db (`ce on --disk hd0 --roles db`, cedb alone) and web (`ce on --roles api,web --cedb vm2:7070`). From this host through web: the page, and a third of the quick list, each answer the oracle's. db's cedb stopped: `/api/` answers 502 and the page 200. Started again: answers again, a sample compared. `ce off` on both (`tools/ce/ce-hostnet-test.py`) |
 | test-ce-lisp | quick | `tools/ce/probe-ce.lisp` with the native c4sp, talking CE1 to `tools/ce/fake-cedb.mjs`, prints `probe-ce.txt` exactly: every escape, `io:`, `net:` and `json:`. Its written form (`c4sp -p`) is a fixed point and runs the same. ceapi's routes: each request of `tools/ce/api-cases.txt` to `fake-cedb.mjs --echo`, the request it made of cedb or the status it answered itself, and 502 with no cedb (`tools/ce/ce-apitest.mjs`). The page: its HTML from answers shaped as cedb's, every kind of operand, a listing in pages, source and references, and ce.js against ce-lib.js and index.html (`tools/ce/ce-page.mjs`) |

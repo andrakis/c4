@@ -34,7 +34,7 @@ Branch `c4pc-pi` (helios `~/git/c4-pi`, from c4pc 54790d13), 2026-12-12.
 - **Its disk** is `root.img`, an MBR disk with one ext2 partition holding
   the whole of `/`, booted with the kernel's `--root hd0p1`
   (docs/c4ix-install.md). Nothing is unpacked at boot, and every change is
-  kept. It is made on the build machine (below) by C4IX's own `install`,
+  kept. It is made on the build machine (below) by C4IX's own installer, `c4si`,
   from the 32-bit disk without the graphical games and the desktop; the
   text games (BSD games, frotz, Open Adventure, PDCurses' demos), the
   compilers, the headers and Busybox are all there.

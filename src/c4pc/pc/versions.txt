@@ -1,5 +1,5 @@
 # versions.txt -- the ways an installed C4IX boots: the entries the
-# installer can put in a disk's GRUB menu (src/c4ix/user/install.c,
+# installer can put in a disk's GRUB menu (src/c4ix/user/c4si.c,
 # ~/gate/plans/plan-installer.md 2.5). On each system's disk as
 # /usr/share/install/versions.txt (build-images.sh, disk64.sh).
 #
@@ -25,6 +25,10 @@
 #   hv           yes: the hypervisor's control (install from the
 #                hypervisor ticks these, as it made them first before)
 #   bridged      yes: its control is on the LAN
+#   recovery     yes: the recovery entry, which a short menu (the
+#                installers' first choice: c4si -m short) has beside the
+#                one it starts. It boots init --single: a root shell on the
+#                console, /etc/rc and its servers not run (docs/c4ix-install.md)
 #   summary      the installer's line for it
 #   description  what it is, for the installer's description pane
 
@@ -94,6 +98,22 @@ offer: advanced
 summary: Text console, statistics at shutdown
 description: The text console, and the machine's statistics (instructions,
  cycles, memory) printed when it shuts down: for measuring.
+
+id: recovery
+title: C4IX recovery: text console, no boot script (/etc/rc)
+word: 32
+machine: c4pc.elf
+longmode: no
+screen: no
+args: --mmu -- --root @ROOT@ --single
+module: c4ix32.c4r
+offer: install
+recovery: yes
+summary: Recovery (a root shell, /etc/rc not run)
+description: For when the system does not come up: the text console on one
+ processor, a root shell at once, and nothing else started -- not /etc/rc,
+ so none of its servers, nor the desktop. Its files are the disk's, to put
+ right (vi /etc/rc), then reboot.
 
 id: hv
 title: C4PC hypervisor: the machines in /vm (vm, vmd)
@@ -181,3 +201,33 @@ offer: install
 summary: 64-bit text console
 description: The 64-bit C4IX on the text console, with the MMU. Needs a
  CPU with long mode.
+
+id: hv64
+title: C4IX 64-bit: C4PC hypervisor: the machines in /vm (vm, vmd)
+word: 64
+machine: c4pcw64.elf
+longmode: yes
+screen: yes
+args: --hv --mmu -- --root @ROOT@ --desktop --no-top -e vmd
+module: c4ix64.c4r
+offer: install
+hv: yes
+summary: 64-bit hypervisor (machines in /vm)
+description: The C4PC hypervisor of the 64-bit C4IX: it is the control
+ machine (VM 0), with the desktop and Machines, its machines 64-bit too,
+ and those in /vm start with it (vmd). Needs a CPU with long mode.
+
+id: recovery64
+title: C4IX 64-bit recovery: text console, no boot script (/etc/rc)
+word: 64
+machine: c4pcw64.elf
+longmode: yes
+screen: no
+args: --mmu -- --root @ROOT@ --single
+module: c4ix64.c4r
+offer: install
+recovery: yes
+summary: 64-bit recovery (a root shell, /etc/rc not run)
+description: For when the 64-bit system does not come up: the text console
+ on one processor, a root shell at once, and nothing else started -- not
+ /etc/rc, so none of its servers, nor the desktop. Then reboot.

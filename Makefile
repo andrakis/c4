@@ -1243,7 +1243,7 @@ C4SC_BACK_DIFF := c4_jailbreak factorial hello puts reverse \
                   tests c4lc_l2 global test_gcscan test-oisc test_printf \
                   c4lc_m4 c4lc_m4q c4lc_m4v c4lc_m7 c4lc_ll c4lc_m9 c4lc_m9lc \
                   c4lc_m10 c4lc_m10lc c4lc_m11lc c4lc_m12lc c4lc_m13lc \
-                  c4lc_linit c4lc_linitlc c4lc_h16 c4lc_u8 c4lc_u32
+                  c4lc_linit c4lc_linitlc c4lc_h16 c4lc_u8 c4lc_u32 c4lc_uint
 test-c4sc-back: c4sc-host c4sp $(C4RLINK) $(C4M)
 	@fail=0; for b in $(C4SC_BACK_DIFF); do \
 	   f=$(TESTS)/$$b.c; \
@@ -1914,7 +1914,7 @@ C4FC_GEN_SWEEP := hello puts reverse test_basic test_continue \
                   test_gcscan vararg2 test_vprintf c4_jailbreak \
                   c4lc_m4 c4lc_m4q c4lc_m4v c4lc_m4std c4lc_m7 c4lc_ll \
                   c4lc_m7fwd c4lc_m9 c4lc_m10 c4lc_linit c4lc_h16 c4lc_u8 \
-                  c4lc_u32 c4lc_long c4lc_size
+                  c4lc_u32 c4lc_long c4lc_size c4lc_uint
 
 test-c4fc: c4th c4th.c4r $(C4M) c4sp c4mp c4 c4l.c $(C4RDUMP)
 	# -D, -U and -I spaced and joined (-DNAME, -UNAME, -IDIR) in c4lc and
@@ -3740,7 +3740,7 @@ C4PC.COM: $(C4PC_SRC)/dos/start.S $(C4PC_SRC)/dos/c4pcload.c $(C4PC_SRC)/dos/com
 # C4IX's programs this tree has that a C4PC_IMAGES built from another may
 # not (mount, umount, df, cp: the CD's), built as build-images.sh builds
 # them, and laid on the boot disk over its own, named in its manifest's BIN_ALL
-C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot install setup cc nice pin hostcp top vm detach eject ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter ln ls touch sntp mkfifo
+C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot c4si setup cc nice pin hostcp top vm detach eject ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter ln ls touch sntp mkfifo
 # What these are built with, by what it is and not by its date: a compiler or
 # a linker made again and different makes every program of .c4pc/bin and
 # .c4pc/lib again. Until 2026-12-18 none of them named it, and an ISO for
@@ -3932,7 +3932,7 @@ c4pc.iso: c4pc.elf c4pc64.elf .c4pc/diskz.tar .c4pc/kernel/c4ix32.c4r $(C4PC_IMA
 	cp -a .c4pc/pkgs-public .c4pc/iso/pkgs
 	@# the 64-bit system (docs/c4pc-64.md): its machine, kernel and disk
 	cp c4pcw64.elf .c4pc/disk64.tar .c4pc/iso/boot/ && cp .c4pc/disk64/c4ix.c4r .c4pc/iso/boot/c4ix64.c4r
-	@# ... and the menu install writes for it where the word is 64 bits (install.c)
+	@# ... and the menu c4si writes for it where the word is 64 bits (c4si.c)
 	cp $(C4PC_SRC)/pc/grub-disk64.cfg .c4pc/iso/boot/grub/disk64.cfg
 	cp $(C4PC_SRC)/pc/grub.cfg .c4pc/iso/boot/grub/
 	cp .c4pc/grub/c4pc-boot.img .c4pc/grub/c4pc-core.img .c4pc/iso/boot/grub/
@@ -3943,8 +3943,8 @@ c4pc.iso: c4pc.elf c4pc64.elf .c4pc/diskz.tar .c4pc/kernel/c4ix32.c4r $(C4PC_IMA
 	@# the hypervisor's systems (vm images): C4KE, and C4DOS with its disk
 	cp $(C4PC_IMAGES)/c4ke32.c4r $(C4PC_DOS)/c4dos32.c4r .c4pc/c4dos.tar .c4pc/iso/boot/images/
 	$(GRUB_MKRESCUE) -o $@ .c4pc/iso -volid C4PC
-# GRUB for a disk C4IX is installed on (src/c4ix/user/install.c,
-# docs/c4ix-install.md), on the ISO for install to write: boot.img for
+# GRUB for a disk C4IX is installed on (src/c4ix/user/c4si.c,
+# docs/c4ix-install.md), on the ISO for c4si to write: boot.img for
 # the MBR, and core.img for the sectors from 1, with the BIOS's disks,
 # the MBR's partitions, ext2 and what the menu (grub-disk.cfg) wants in
 # it, nothing to load from the disk; its prefix partition 1's /boot/grub.
@@ -4054,12 +4054,20 @@ test-ce-importc: c4pc-host64w .c4pc/disk64.tar
 	bash tools/ce/test-ce-importc.sh
 PHONY += test-ce-importc
 # M2.3: the code engine on two machines, 64-bit C4IX on two c4pc-host64w on
-# UDP cables through a QEMU hub: db runs cedb alone, web the page and ceapi
+# UDP cables to a learning switch in the test (a QEMU -M none on its third
+# port for this host's way in): db runs cedb alone, web the page and ceapi
 # asking db's cedb (ce on --roles, --cedb); db's cedb stopped and started
 # again (tools/ce/ce-hostnet-test.py)
 test-ce-hostnet: c4pc-host64w .c4pc/disk64.tar
 	bash tools/ce/test-ce-hostnet.sh
 PHONY += test-ce-hostnet
+# M2.4: the code engine on c4pc's hypervisor: c4pcw64.elf --hv in QEMU with
+# KVM, two 64-bit guests installed onto disks of their own (c4si -a),
+# db serving web's ceapi, asked through vm forward; both started again
+# (tools/ce/c4pc-ce-test.py)
+test-c4pc-ce: c4pcw64.elf .c4pc/disk64.tar
+	bash tools/ce/test-c4pc-ce.sh
+PHONY += test-c4pc-ce
 # M1.2: cedb, the code engine's database server, in 64-bit C4IX on
 # c4pc-host64w with a store of the disk's programs on an ext2 disk; every
 # answer beside tools/ce/ce-oracle.mjs's (CE_ALL=1: every function decoded).
@@ -4321,11 +4329,11 @@ test-c4pc-nicload: c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-nicload.sh
 PHONY += test-c4pc-nicload
 
-# an installed disk boots the hypervisor bridged, and install -u keeps it so
+# an installed disk boots the hypervisor bridged, and c4si -u keeps it so
 test-c4pc-instbr: c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-instbr.sh
 PHONY += test-c4pc-instbr
-# the installer's engine (install -a, --probe; plan-installer.md): two
+# the installer's engine (c4si -a, --probe; plan-installer.md): two
 # disks, the 32-bit and 64-bit systems, an upgrade, its refusals
 test-c4pc-install: c4pc.elf c4pcw64.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-install.sh
@@ -4496,7 +4504,7 @@ C4IX_PROGS := c4ix-hello.c4r c4ix-uhello.c4r c4ix-echo.c4r c4ix-wc.c4r \
               c4ix-spin.c4r c4ix-pin.c4r c4ix-nice.c4r c4ix-fmt.c4r c4ix-gui.c4r c4ix-desktop.c4r \
               c4ix-b4ke.c4r c4ix-cc.c4r c4ix-dmesg.c4r c4ix-free.c4r c4ix-mount.c4r c4ix-umount.c4r \
               c4ix-df.c4r c4ix-cp.c4r c4ix-mkfs.c4r c4ix-chmod.c4r \
-              c4ix-shutdown.c4r c4ix-reboot.c4r c4ix-install.c4r c4ix-hostname.c4r c4ix-stty.c4r c4ix-ln.c4r c4ix-touch.c4r c4ix-sntp.c4r c4ix-mkfifo.c4r $(C4IX_ARC_PROGS)
+              c4ix-shutdown.c4r c4ix-reboot.c4r c4ix-c4si.c4r c4ix-hostname.c4r c4ix-stty.c4r c4ix-ln.c4r c4ix-touch.c4r c4ix-sntp.c4r c4ix-mkfifo.c4r $(C4IX_ARC_PROGS)
 # test-c4pc64.sh's (c4pc64-test-deps, above): the programs, and the
 # library ls loads beside them
 c4pc64-progs: $(C4IX_PROGS) libc4ix.c4s
@@ -4715,6 +4723,32 @@ test-c4lc-land: $(LC32_BIN) $(LC64_BIN) c4m c4m32 $(C4CC)
 	@rm -f .land32.c4r .land64.c4r .landcc.c4r
 	@echo "test-c4lc-land: OK"
 PHONY += test-c4lc-land
+
+# an unsigned int made an int (src/tests/c4lc_uint.c, c4lc-design 14.27):
+# at 64 bits too its bit 31 is the sign, as C's 32-bit int has it, in a
+# cast, an assignment, an initializer, a return, an argument and a
+# constant. gcc's golden, the same at both sizes; the Lisp c4lc at 64
+# bits, lc64 and lc32, plain, -O and -minline; c4fc at 64 bits, its own
+# -O and -minline (and the bytes c4lc writes: C4FC_GEN_SWEEP; the compiled
+# c4lc's, C4SC_BACK_DIFF)
+test-c4lc-uint: c4sp $(LC32_BIN) $(LC64_BIN) c4m c4m32 c4th
+	@for f in "" "-O" "-minline"; do \
+	  ./c4sp src/c4sp/lisp/c4lc.lisp $$f $(TESTS)/c4lc_uint.c .uint_i.c4r > /dev/null && \
+	  ./c4m load-c4r.c -- .uint_i.c4r < /dev/null | cmp - src/c4sp/tests/expected/c4lc-uint.txt && \
+	  $(call lc64,) $$f $(TESTS)/c4lc_uint.c .uint64.c4r > /dev/null && \
+	  ./c4m load-c4r.c -- .uint64.c4r < /dev/null | cmp - src/c4sp/tests/expected/c4lc-uint.txt && \
+	  $(call lc32,) $$f $(TESTS)/c4lc_uint.c .uint32.c4r > /dev/null && \
+	  ./c4m32 load-c4r.c -- .uint32.c4r < /dev/null | cmp - src/c4sp/tests/expected/c4lc-uint.txt || \
+	  { echo "test-c4lc-uint: FAILED with '$$f'"; exit 1; }; \
+	  echo "  uint ok, gcc's answers at 32 and 64 bits: c4lc $$f"; done
+	@for m in "" "1 OPTIMIZE !" "-minline"; do \
+	  ./c4th $(C4FC_ALL) -e ": GO $$m S\" .uint_fc.c4r\" -o S\" $(TESTS)/c4lc_uint.c\" C4FC ; GO" > /dev/null 2>&1 && \
+	  ./c4m load-c4r.c -- .uint_fc.c4r < /dev/null | cmp - src/c4sp/tests/expected/c4lc-uint.txt || \
+	  { echo "test-c4lc-uint: c4fc FAILED with '$$m'"; exit 1; }; \
+	  echo "  uint ok, gcc's answers at 64 bits: c4fc $$m"; done
+	@rm -f .uint_i.c4r .uint64.c4r .uint32.c4r .uint_fc.c4r
+	@echo "test-c4lc-uint: OK"
+PHONY += test-c4lc-uint
 
 test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.c4r \
            $(LC32_BIN) $(LC64_BIN) c4m32 c4rlink32 $(C4RDUMP) c4mp $(FW_C4R)

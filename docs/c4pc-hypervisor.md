@@ -202,6 +202,26 @@ are the plan.
   args ... (none: the text console), autostart yes|no, system NAME.
   `vmd` (vm under another name) starts every machine whose vm.cfg says
   autostart.
+- **The 64-bit hypervisor (2026-12-20)**: GRUB's "C4IX 64-bit: C4PC
+  hypervisor" entry boots c4pcw64.elf `--hv` with the 64-bit kernel and
+  disk (`c4ix64.c4r`, `disk64.tar`). VM 0 is then the 64-bit C4IX, with
+  `vm`, `vmd` and `detach` on its disk, and its machines are 64-bit too:
+  one hypervisor runs machines of one word. `vm create ... bits=32|64`
+  says the machine's word; without it, the hypervisor's own, which is the
+  only one it can start (the other is refused, saying which hypervisor
+  runs it). At 64 bits `vm create` makes C4IX (c4ix, c4ix-text, or an
+  ISO's C4IX) of `/vm/images/c4ix64.c4r` and `c4ix64.tar`, which `vm
+  images` copies from the disc's `/boot/c4ix64.c4r` and `/boot/disk64.tar`
+  (it copies only the systems of its hypervisor's word); C4KE, C4DOS and
+  OpenRISC have no 64-bit system and are refused. Machines' Create VM
+  offers the 64-bit systems there. Installed, a 64-bit machine boots from
+  its disk as a 32-bit one does (`boot -`, `args --root hd0p1`). An
+  installed 64-bit disk's menu can have the hypervisor as `hv64`
+  (versions.txt): the installer makes it the first when it runs in the
+  64-bit hypervisor. `--hv` needs `--gui` (the entries give it): c4pc
+  starts the hypervisor with the display. make test-c4pc-ce makes two
+  64-bit machines with `vm create ... bits=64`, installs them and runs the
+  code engine on them, in QEMU (docs/codeengine.md).
 - **Starting (2026-12-06)**: `vm up` reads the machine's kernel (1 MB)
   and maps its disk, swap and boot archive where their files lie, with
   SYS_FMAP's runs: a call a run of blocks one after another on the disk
@@ -250,14 +270,14 @@ grin) has a text screen of its own (pc/vterm.h, as the PC's console):
 Machines shows it, and attached, the PC's screen is it and the keyboard
 types to it, as a terminal (echo, backspace, ^C, ^D).
 
-**Installing the hypervisor** is install, run in the hypervisor's
+**Installing the hypervisor** is c4si (the installer), run in the hypervisor's
 control C4IX (GRUB's "C4PC hypervisor" entry on the CD, then the Install
-C4IX icon, or `install` in a Terminal). Run there, install makes the
+C4IX icon, or `c4si` in a Terminal). Run there, c4si makes the
 disk's menu start the hypervisor's entry by default (GRUB's `set
 default` by its title) and copies /vm/images onto the disk (`vm images
-/mnt/install/vm/images`); `install -h` does so from any entry. The disk
+/mnt/install/vm/images`); `c4si -h` does so from any entry. The disk
 then boots the control C4IX from itself, vmd starting the machines that
-say autostart, and needs the CD no more. Run in a guest, install puts C4IX
+say autostart, and needs the CD no more. Run in a guest, c4si puts C4IX
 on the guest's hd0 with no GRUB and no CD (the hypervisor starts a
 guest's kernel itself); then the machine's Options, Boots from: disk
 (boot -, args --root hd0p1 ...) and it starts from its own disk, every
@@ -485,7 +505,9 @@ beside it, and under the buttons how to install C4IX on the machine's
 disk once it is made (install in it, then Options, Boots from: its
 disk). A name a machine has is refused there, edged in red. It runs
 `vm create NAME MB DISK SYSTEM [cpus=N] [swap=MB] net=NET [autostart]`
-in a Terminal, which shows the images being written.
+in a Terminal, which shows the images being written. On the 64-bit
+hypervisor the dropdown is C4IX 64-bit's desktop, text console, or with
+an ISO as its CD (vm create's machines are of its word there).
 
 A machine that halts with status 82 (C4IX's reboot, C4DOS's REBOOT,
 c4sh's reboot) starts again; one halted gives its arena and screen back
@@ -618,4 +640,6 @@ a cap on each machine's; the switch and the way out.
 5. Guests on their own processors (a second smp per machine in par.c),
    sound for the attached guest, pause/save, raw partitions.
 6. 32-bit and 64-bit machines side by side: the engine built twice into
-   one c4pc (C4PC_W64's sources under other names).
+   one c4pc (C4PC_W64's sources under other names). Each word's own
+   hypervisor runs today: c4pc.elf and c4pc64.elf 32-bit machines,
+   c4pcw64.elf 64-bit ones (above, "The 64-bit hypervisor").

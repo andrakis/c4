@@ -177,7 +177,7 @@ static void store_remove(drive *d, const char *name) {
 /* the store's disk found (or, with create, a blank one made one) and its
  * files laid into a new drive: the drive, or 0. what: for the console */
 /* DISK_EJECT on the store's drive: the disk given up -- C4IX's to install
- * onto (src/c4ix/user/install.c) -- and handed to its block devices as
+ * onto (src/c4ix/user/c4si.c) -- and handed to its block devices as
  * hdN (pc.c, pc_store_to_blk). What the store held stays, read-only, in
  * memory: the session's files that came from there are still read. */
 void pc_store_to_blk(u32 io, int slave);

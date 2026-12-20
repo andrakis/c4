@@ -5,7 +5,7 @@
 # driven over COM1 (qser.py), and for the steps that want a network, which
 # C4IX has on a PC only as the hypervisor's control, the same disk on
 # c4pc-host with a cable to a QEMU user network, as test-pkg-net.sh's:
-#   1. the CD's install puts base, busybox and vi on a blank disk
+#   1. the CD's c4si puts base, busybox and vi on a blank disk
 #   2. the disk alone: pkg knows what is installed (the records outlive a
 #      boot). Then the state a disk was in that the pkg of 2026-12-16
 #      upgraded: programs of /bin 0644, and at 32 bits the records in
@@ -101,7 +101,7 @@ for w in ${1:-32 64}; do
   t=text; [ $w = 64 ] && t=text64
   comps="busybox vi"; svc=; [ $w = 32 ] && { comps="busybox vi httpd"; svc=httpd; }
   s=(); for l in mode=install disk=hd0 "components=$comps" "services=$svc" versions=$t swap=0; do s+=("cmd:echo $l >> /tmp/a"); done
-  boot a$w cd "expect:c4ix-sh" "sleep:2" "cmd:mount cdrom" "${s[@]}" "send:install -a /tmp/a --progress\\n" "expect:@done" "sleep:2" "${END[@]}"
+  boot a$w cd "expect:c4ix-sh" "sleep:2" "cmd:mount cdrom" "${s[@]}" "send:c4si -a /tmp/a --progress\\n" "expect:@done" "sleep:2" "${END[@]}"
   off=$(python3 -c 'import sys,struct; b=open(sys.argv[1],"rb").read(512); print(struct.unpack("<I", b[454:458])[0] * 512)' $D)
   # the disk's first boot: the records; then the bad state
   state=("cmd:chmod 644 /bin/ls /bin/cat /bin/vi")

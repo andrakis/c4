@@ -1,22 +1,29 @@
-// C4IX userland: install -- C4IX onto a PC's disk, to boot from it.
+// C4IX userland: c4si, the C4 System Installer -- C4IX onto a PC's disk,
+// to boot from it. (It was /bin/install until 2026-12-20; that name is
+// Busybox's install now, which copies files and sets their modes, as on
+// Linux: c4ix.vfs.txt.)
 //
-//   install [-y] [-h] [-s 0|256|512] [hdN]
+//   c4si [-y] [-h] [-m short|all] [-s 0|256|512] [hdN]
 //                         hd0 by default; -y does not ask first; -h boots
-//                         the C4PC hypervisor first (it does when install
-//                         runs in the hypervisor's control C4IX)
-//   install -u [-y] [-h] [hdN]
-//                         upgrade: a disk install made before brought up
-//                         to this system, nothing erased (below)
-//   install -a ANSWERS [--progress] [--dry-run]
+//                         the C4PC hypervisor first (it does when c4si
+//                         runs in the hypervisor's control C4IX); -m the
+//                         GRUB menu: short (the default) is the entry it
+//                         starts and the recovery entry, all is every
+//                         entry offered (as the menus before 2026-12-20)
+//   c4si -u [-y] [-h] [-m short|all] [hdN]
+//                         upgrade: a disk c4si made before brought up
+//                         to this system, nothing erased (below); its
+//                         menu's entries kept (-m: made anew)
+//   c4si -a ANSWERS [--progress] [--dry-run]
 //                         as ANSWERS says, asking nothing: the installers'
 //                         way (the text one and the desktop's run this),
 //                         and the tests'
-//   install --probe       what is here to install onto and from: the disks,
+//   c4si --probe          what is here to install onto and from: the disks,
 //                         the system, the components and versions, a line
 //                         each ("@disk ...": below)
 //
 // The engine of both installers (~/gate/plans/plan-installer.md): they
-// ask, write an answers file, and run install -a FILE --progress, drawing
+// ask, write an answers file, and run c4si -a FILE --progress, drawing
 // what it says. Everything it does to a disk is here, and only here.
 //
 // ANSWERS: key=value lines, # a comment:
@@ -29,6 +36,9 @@
 //   services=NAME...                  servers on at boot: sshd c4exporter
 //                                     ftpserver httpd ce
 //   versions=ID...                    the GRUB menu's entries, in order
+//   menu=short|all                    without versions=: short, the one it
+//                                     starts and the recovery entry (the
+//                                     default); all, every one offered
 //   default=ID                        the one it starts
 //   screen=WxH  timeout=S  hostname=NAME  eject=0|1
 // Components and versions are the system's own lists, in /usr/share/install
@@ -45,12 +55,12 @@
 //   @disk NAME SECTORS FLAGS SYSTEM MODEL...
 // FLAGS a comma list of rw/ro, busy (mounted), store (persist's, given up
 // when installed onto), parts=N; SYSTEM none, c4ix32, c4ix64 or other (a
-// partition table install did not make); MODEL the rest of the line. Then
+// partition table c4si did not make); MODEL the rest of the line. Then
 // @comp NAME KB FILES and @version ID OK (0: needs long mode, not here).
 // After a C4IX disk's @disk line, its /etc/install.conf, where it has one:
 // "@had NAME KEY=VALUE" a line (setup offers an upgrade with them).
 //
-// install -u (docs/c4ix-install.md, "Upgrading"): no partitioning, no
+// c4si -u (docs/c4ix-install.md, "Upgrading"): no partitioning, no
 // mkfs. Every file of the running system is written over the disk's of
 // the same path, but what is the person's: /home's, /root's, /etc/rc,
 // /etc/hostname, /etc/passwd, /etc/shadow and the SSH host key are kept as
@@ -84,7 +94,7 @@
 // from its disk with --root hd0p1 (the control's Machines: Options, Boots
 // from: disk).
 //
-// What is on the disk now is ERASED by an install: install says so, with
+// What is on the disk now is ERASED by an install: c4si says so, with
 // the disk's size, and goes on only when "yes" is typed (or the answers
 // say it). Then the disk holds the system that is running -- the 32-bit
 // one or the 64-bit one -- laid out to boot without the disc:
@@ -128,9 +138,9 @@ static int word;                       // 32 or 64: the running system's
 static int ksys(int num, int a, int b, int c) { return __c4_opcode(c, b, a, num); }
 // COUNT sectors (to 64) at LBA of device DEV, from (WRITE) or into BUF.
 // A write to any disk but the one chosen (TARGET) is refused: the safety
-// every other part of install leans on
+// every other part of c4si leans on
 static int blkio(int dev, int lba, int count, char *b, int write) {
-    if (write && dev != target) { ufprintf(STDERR, "install: refused: a write to disk %d, not the one chosen\n", dev); return 0 - 1; }
+    if (write && dev != target) { ufprintf(STDERR, "c4si: refused: a write to disk %d, not the one chosen\n", dev); return 0 - 1; }
     if (write && dry) return 0;
     return ksys(SYS_BLKIO, dev + (write ? 256 : 0) + (count - 1) * 65536, lba, (int)b);
 }
@@ -142,16 +152,16 @@ static char *join(char *to, char *dir, char *name) { upathjoin(to, PATHW, dir, n
 // ---- what a front end reads (--progress) ----
 static void step(char *name, char *what) {
     if (progress) uprintf("@step %s %s\n", name, what);
-    else uprintf("install: %s\n", what);
+    else uprintf("c4si: %s\n", what);
 }
 static void warn(char *what) {
     if (progress) uprintf("@warn %s\n", what);
-    ufprintf(STDERR, "install: %s\n", what);
+    ufprintf(STDERR, "c4si: %s\n", what);
     ++n_bad;
 }
 static int fail(char *what) {
     if (progress) uprintf("@error %s\n", what);
-    ufprintf(STDERR, "install: %s\n", what);
+    ufprintf(STDERR, "c4si: %s\n", what);
     return 1;
 }
 
@@ -291,6 +301,7 @@ static int app_comp[MAXAPP];
 static int nver;
 static char *v_id[MAXV], *v_title[MAXV], *v_word[MAXV], *v_machine[MAXV], *v_longmode[MAXV];
 static char *v_screen[MAXV], *v_args[MAXV], *v_module[MAXV], *v_offer[MAXV], *v_hv[MAXV], *v_bridged[MAXV];
+static char *v_recovery[MAXV];
 static int v_order[MAXV], nchosen, vdef = 0 - 1;
 
 static void assign(int kind, char *k, char *v) {
@@ -321,6 +332,7 @@ static void assign(int kind, char *k, char *v) {
         else if (!ustrcmp(k, "offer")) v_offer[i] = v;
         else if (!ustrcmp(k, "hv")) v_hv[i] = v;
         else if (!ustrcmp(k, "bridged")) v_bridged[i] = v;
+        else if (!ustrcmp(k, "recovery")) v_recovery[i] = v;
     }
 }
 // the stanzas of T, in place: a stanza a component (KIND 0) or version (1),
@@ -351,7 +363,7 @@ static void stanzas(char *t, int kind) {
             } else {
                 if (nver >= MAXV) return;
                 v_id[nver] = ""; v_title[nver] = ""; v_word[nver] = ""; v_machine[nver] = ""; v_longmode[nver] = "";
-                v_screen[nver] = ""; v_args[nver] = ""; v_module[nver] = ""; v_offer[nver] = ""; v_hv[nver] = ""; v_bridged[nver] = "";
+                v_screen[nver] = ""; v_args[nver] = ""; v_module[nver] = ""; v_offer[nver] = ""; v_hv[nver] = ""; v_bridged[nver] = ""; v_recovery[nver] = "";
                 ++nver;
             }
             open = 1;
@@ -465,6 +477,7 @@ static int kept(char *path) {
 static char a_remove[1024];
 static int a_copy, c_rm[MAXC];           // source=copy, --copy; the components an upgrade takes off
 static int a_mode, a_swap = 0 - 1, a_sectors = 0 - 1, a_timeout = 5, a_eject;
+static int a_menu = 0 - 1;              // menu=, -m: 0 short, 1 all; -1 not said
 static char a_disk[8], a_model[64], a_screen[16], a_hostname[64], a_default[32];
 static char a_comps[1024], a_svcs[256], a_vers[512];
 static char ansbuf[4096];
@@ -502,6 +515,12 @@ static int read_answers(char *path) {
             else if (!ustrncmp(p, "services=", 9)) val(p + 9, a_svcs, 256);
             else if (!ustrncmp(p, "versions=", 9)) val(p + 9, a_vers, 512);
             else if (!ustrncmp(p, "default=", 8)) val(p + 8, a_default, 32);
+            else if (!ustrncmp(p, "menu=", 5)) {
+                val(p + 5, v, 32);
+                if (!ustrcmp(v, "short")) a_menu = 0;
+                else if (!ustrcmp(v, "all")) a_menu = 1;
+                else return fail("menu= is short or all");
+            }
             else if (!ustrncmp(p, "screen=", 7)) val(p + 7, a_screen, 16);
             else if (!ustrncmp(p, "timeout=", 8)) a_timeout = uatoi(p + 8);
             else if (!ustrncmp(p, "hostname=", 9)) val(p + 9, a_hostname, 64);
@@ -613,7 +632,7 @@ static int read_all(char *name, char *to, int max) {
     ustrcpy(line, src);
     ustrcat(line, "/boot/");
     ustrcat(line, name);
-    if ((fd = uopen(line, O_RD)) < 0) { ufprintf(STDERR, "install: %s is not on the boot disc\n", line); return 0 - 1; }
+    if ((fd = uopen(line, O_RD)) < 0) { ufprintf(STDERR, "c4si: %s is not on the boot disc\n", line); return 0 - 1; }
     got = 0;
     while (got < max && (r = uread(fd, to + got, max - got)) > 0) got = got + r;
     uclose(fd);
@@ -654,7 +673,9 @@ static void legacy_versions(int hvdef) {
     if (hvdef) {
         b = ctl_bridged();
         v = 0;
-        while (v < nchosen && !(is_yes(v_hv[v_order[v]]) && is_yes(v_bridged[v_order[v]]) == b && !is_yes(v_longmode[v_order[v]]))) ++v;
+        // (at 32 bits the one any PC starts, not the x86-64 host's; every
+        // 64-bit one needs long mode)
+        while (v < nchosen && !(is_yes(v_hv[v_order[v]]) && is_yes(v_bridged[v_order[v]]) == b && (word == 64 || !is_yes(v_longmode[v_order[v]])))) ++v;
         if (v < nchosen) vdef = v_order[v];
     }
     if (kept_default[0]) {
@@ -663,26 +684,74 @@ static void legacy_versions(int hvdef) {
         if (v < nchosen) vdef = v_order[v];
     }
 }
+// the menu where no versions= says it (-m, menu=): ALL, every one offered
+// (legacy_versions), else short: the one it starts and this word's recovery
+// entry. The one it starts is default='s where the answers name one, else
+// legacy_versions' -- but the text console's where that is a desktop entry
+// and the desktop is not chosen. 0, or 1
+static int menu_versions(int all, int hvdef) {
+    int v, k, c, first, rec;
+    legacy_versions(hvdef);
+    if (a_default[0]) {
+        if ((v = ver_of(a_default)) < 0) return fail("default= is no version");
+        k = 0; while (k < nchosen && v_order[k] != v) ++k;
+        if (k == nchosen) return fail("default= is not one of this system's versions");
+        vdef = v;
+    }
+    if (all || vdef < 0) return 0;
+    c = comp_of("desktop");
+    if (!a_default[0] && is_yes(v_screen[vdef]) && !is_yes(v_hv[vdef]) && c >= 0 && !c_sel[c] && (v = ver_of(word == 64 ? "text64" : "text")) >= 0) vdef = v;
+    first = vdef;
+    rec = 0 - 1;
+    k = 0; while (k < nchosen && rec < 0) { if (is_yes(v_recovery[v_order[k]]) && v_order[k] != first) rec = v_order[k]; ++k; }
+    nchosen = 0;
+    v_order[nchosen++] = first;
+    if (rec >= 0) v_order[nchosen++] = rec;
+    return 0;
+}
+// an upgrade's menu: the versions the disk's /etc/install.conf names
+// (LIST), those this system still has, and its default kept by its title.
+// 0 where none of them is here (the caller makes the menu anew)
+static int had_versions(char *list) {
+    char *p, nm[32];
+    int k, v;
+    nchosen = 0;
+    p = list;
+    while (*p) {
+        while (*p == ' ') ++p;
+        k = 0; while (p[k] && p[k] != ' ' && k < 31) { nm[k] = p[k]; ++k; }
+        nm[k] = 0; p = p + k;
+        if (k && (v = ver_of(nm)) >= 0 && uatoi(v_word[v]) == word && nchosen < MAXV) v_order[nchosen++] = v;
+    }
+    if (!nchosen) return 0;
+    vdef = v_order[0];
+    if (kept_default[0]) {
+        k = 0;
+        while (k < nchosen && ustrcmp(v_title[v_order[k]], kept_default)) ++k;
+        if (k < nchosen) vdef = v_order[k];
+    }
+    return nchosen;
+}
 
 // FROM to TO, a file, its bytes as they are. 0, or -1. (A big one goes to
 // the disk as it is written, past the first MB, not into RAM: vfs.c,
 // e2_spill.)
 static int copy_one(char *from, char *to) {
     int in, out, r, total;
-    if ((in = uopen(from, O_RD)) < 0) { ufprintf(STDERR, "install: %s cannot be read\n", from); return 0 - 1; }
-    if ((out = uopen(to, O_WR + O_CREATE + O_TRUNCATE)) < 0) { uclose(in); ufprintf(STDERR, "install: %s cannot be made\n", to); return 0 - 1; }
+    if ((in = uopen(from, O_RD)) < 0) { ufprintf(STDERR, "c4si: %s cannot be read\n", from); return 0 - 1; }
+    if ((out = uopen(to, O_WR + O_CREATE + O_TRUNCATE)) < 0) { uclose(in); ufprintf(STDERR, "c4si: %s cannot be made\n", to); return 0 - 1; }
     total = 0;
     while ((r = uread(in, buf, BUFSZ)) > 0) {
-        if (write(out, buf, r) != r) { uclose(in); uclose(out); ufprintf(STDERR, "install: %s: a write failed (the disk full?)\n", to); return 0 - 1; }
+        if (write(out, buf, r) != r) { uclose(in); uclose(out); ufprintf(STDERR, "c4si: %s: a write failed (the disk full?)\n", to); return 0 - 1; }
         total = total + r;
     }
     uclose(in);
-    if (r < 0) { uclose(out); ufprintf(STDERR, "install: %s could not be read to its end\n", from); return 0 - 1; }
-    if (uclose(out) < 0) { ufprintf(STDERR, "install: %s could not be written to the disk\n", to); return 0 - 1; }
+    if (r < 0) { uclose(out); ufprintf(STDERR, "c4si: %s could not be read to its end\n", from); return 0 - 1; }
+    if (uclose(out) < 0) { ufprintf(STDERR, "c4si: %s could not be written to the disk\n", to); return 0 - 1; }
     kb_done = kb_done + (total + 1023) / 1024;
     return 0;
 }
-// is NAME at the top one install leaves: the kernel's (/proc), the
+// is NAME at the top one c4si leaves: the kernel's (/proc), the
 // session's (/tmp), and where things are mounted (/mnt: this disk, the CD)
 static int skip_top(char *name) {
     return !ustrcmp(name, "proc") || !ustrcmp(name, "tmp") || !ustrcmp(name, "mnt") || !ustrcmp(name, "dev");
@@ -736,11 +805,11 @@ static void said(char *path) {
         if (kb_done - kb_said >= 512 || kb_done >= kb_all) { kb_said = kb_done; uprintf("@progress %d %d %d %s\n", kb_done, kb_all, n_files, path); }
     } else if (kb_all > 0 && kb_done - kb_said >= 16384) {
         kb_said = kb_done;
-        uprintf("install:   %d of %d MB\n", kb_done / 1024, kb_all / 1024);
+        uprintf("c4si:   %d of %d MB\n", kb_done / 1024, kb_all / 1024);
     }
 }
 // B has A's mode, owner, group and time, as ST (A's, ST_WORDS) says: all
-// of them where install wrote B (OURS), else only the mode, and only where
+// of them where c4si wrote B (OURS), else only the mode, and only where
 // B's is the default, 0755 a directory's, 0644 a file's. The owner first:
 // giving a file away takes its setuid bit off.
 static void like(char *b, int *st, int ours) {
@@ -798,7 +867,7 @@ static int copy_tree(char *from, char *to, int top) {
             ++n_dirs;
             if (copy_tree(a, b, 0) < 0) return 0 - 1;
             if (ustat2(a, st, ST_WORDS) >= 0) like(b, st, made);
-            if (top && !progress) uprintf("install:   /%s%s\n", name, upgrade && kept(a) ? " (yours left as they were)" : "");
+            if (top && !progress) uprintf("c4si:   /%s%s\n", name, upgrade && kept(a) ? " (yours left as they were)" : "");
         } else {
             ot[0] = 0;
             if (ulstat2(b, ot, 1) < 0) ot[0] = 0;              // what is there: 0 nothing, 4 a link
@@ -956,7 +1025,7 @@ static int rec_kb(char *name) {
     }
     return kb;
 }
-// was NAME put on the disk by copying (its record is install's own), by pkg
+// was NAME put on the disk by copying (its record is c4si's own), by pkg
 // (2), or not at all (0)
 static int rec_kind(char *name) {
     char path[PATHW], *p;
@@ -983,7 +1052,7 @@ static int pkg_need() {
     return (need > 0 ? need : 0) + most;
 }
 // pkg CMD (install, remove) on the disk with the packages marked, its @
-// lines read through a pipe and said as install's own. 0, or 1
+// lines read through a pipe and said as c4si's own. 0, or 1
 static int pkg_run(char *cmd, char *repo) {
     char *in, *bad;
     char *av[NPKGS + 10], *p, t[PATHW];
@@ -1023,7 +1092,7 @@ static int pkg_run(char *cmd, char *repo) {
             if (!ustrncmp(in, "@pkg ", 5)) {
                 p = in + 5; k = 0; while (p[k] && p[k] != ' ' && k < PATHW - 1) { t[k] = p[k]; ++k; }
                 t[k] = 0;
-                if (!progress) uprintf("install:   %s%s\n", ustrcmp(cmd, "remove") ? "" : "removing ", t);
+                if (!progress) uprintf("c4si:   %s%s\n", ustrcmp(cmd, "remove") ? "" : "removing ", t);
                 else if ((c = comp_pkg(t)) >= 0 && ustrcmp(cmd, "remove")) { cur_comp = c; uprintf("@comp %s %d\n", c_name[c], c_kb[c]); }
             } else if (!ustrncmp(in, "@progress ", 10)) {
                 p = in + 10; kb_done = uatoi(p);
@@ -1136,7 +1205,7 @@ static int boot_file(char *name) {
     join(from, src, "boot");
     join(from, from, name);
     if (copy_one(from, to) < 0) return 0 - 1;
-    if (!progress) uprintf("install:   /boot/%s\n", name);
+    if (!progress) uprintf("c4si:   /boot/%s\n", name);
     return 0;
 }
 
@@ -1174,7 +1243,7 @@ static int make_menu() {
     gui = a_screen[0] ? a_screen : "1024x768";
     o = cfg;
     if (vdef >= 0) { o = ustpcpy(o, "set default=\""); o = ustpcpy(o, v_title[vdef]); o = ustpcpy(o, "\"\n"); }
-    o = ustpcpy(o, "# This disk's menu, made by install (src/c4ix/user/install.c) from the\n");
+    o = ustpcpy(o, "# This disk's menu, made by c4si (src/c4ix/user/c4si.c) from the\n");
     o = ustpcpy(o, "# versions chosen (/usr/share/install/versions.txt; /etc/install.conf has\n");
     o = ustpcpy(o, "# the choices). / is partition 1's, found by --root wherever the disk is.\n");
     o = ustpcpy(o, "set timeout="); o = ustpcpy(o, uitoa(a_timeout, t)); o = ustpcpy(o, "\n");
@@ -1270,7 +1339,7 @@ static int write_rc() {
             p = *q ? q + 1 : q;
         }
     } else o = ustpcpy(o, "# /etc/rc: the boot script. sh runs it at every boot, once the system's\n"
-                         "# files are there (init.c). install wrote the servers chosen; sshd on and\n"
+                         "# files are there (init.c). c4si wrote the servers chosen; sshd on and\n"
                          "# c4exporter on (and off) change their own lines.\n");
     k = 0;
     c = 0;
@@ -1343,7 +1412,7 @@ static int write_conf(char *disk) {
     char *o, t[16], ver[128];
     int c, k, n;
     o = buf;
-    o = ustpcpy(o, "# what install put on this disk (src/c4ix/user/install.c): its answers\n");
+    o = ustpcpy(o, "# what c4si put on this disk (src/c4ix/user/c4si.c): its answers\n");
     o = ustpcpy(o, "mode="); o = ustpcpy(o, upgrade ? "upgrade" : "install");
     o = ustpcpy(o, "\ndisk="); o = ustpcpy(o, disk);
     o = ustpcpy(o, "\nword="); o = ustpcpy(o, uitoa(word, t));
@@ -1426,6 +1495,8 @@ static int write_records() {
             o = ustpcpy(o, "\nversion: 0\narch: "); o = ustpcpy(o, word == 64 ? "ix64" : "ix32");
             o = ustpcpy(o, "\ngroup: "); o = ustpcpy(o, c_group[c]);
             o = ustpcpy(o, "\nsummary: "); o = ustpcpy(o, c_summary[c]);
+            // "install", c4si's name when pkg learnt to distrust such records:
+            // every pkg, old and new, knows it by that word (pkg.c)
             o = ustpcpy(o, "\ninstalled-by: install\n");
             write_file(path, buf, o - buf);
         }
@@ -1471,8 +1542,8 @@ static int put_system(char *disk, int d, int p1, char *dev1, int guest) {
         k = make_menu();
         if (write_file("/mnt/install/boot/grub/grub.cfg", cfg, k) < 0) return fail("/boot/grub/grub.cfg cannot be made");
         if (!progress) {
-            if (vdef >= 0) uprintf("install:   /boot/grub/grub.cfg (first: %s)\n", v_title[vdef]);
-            else uprintf("install:   /boot/grub/grub.cfg\n");
+            if (vdef >= 0) uprintf("c4si:   /boot/grub/grub.cfg (first: %s)\n", v_title[vdef]);
+            else uprintf("c4si:   /boot/grub/grub.cfg\n");
         }
         // the hypervisor's systems, for Machines (vm images)
         hv = 0;
@@ -1500,8 +1571,8 @@ static int put_system(char *disk, int d, int p1, char *dev1, int guest) {
     }
     if (progress) { uprintf("@done %d %d %s\n", kb_done, n_files, disk); return 0; }
     uprintf("\n");
-    if (upgrade) uprintf("  install: upgraded: %d files written, %d directories, %d MB; your own files as they were", n_files, n_dirs, kb_done / 1024);
-    else uprintf("  install: done: %d files, %d directories, %d MB", n_files, n_dirs, kb_done / 1024);
+    if (upgrade) uprintf("  c4si: upgraded: %d files written, %d directories, %d MB; your own files as they were", n_files, n_dirs, kb_done / 1024);
+    else uprintf("  c4si: done: %d files, %d directories, %d MB", n_files, n_dirs, kb_done / 1024);
     if (n_bad) uprintf(" (%d left out: above)", n_bad);
     if (guest) {
         uprintf(".\n  Shut this machine down. In the control's Machines, its Options: Boots\n");
@@ -1543,18 +1614,18 @@ static int ask_yes(char *what) {
     return p[0] == 'y' && p[1] == 'e' && p[2] == 's' && (p[3] == 10 || p[3] == 13 || p[3] == ' ' || !p[3]);
 }
 
-// install -u: the disk's partition 1 checked (ext2, an installed C4IX's
+// c4si -u: the disk's partition 1 checked (ext2, an installed C4IX's
 // /bin and /etc), the room counted, asked, then GRUB's images written
 // with the disk's table kept, and the system put over what is there
 static int up_main(char *disk, int d, int yes, int guest, int hvdef) {
-    char dev1[8], *p, comps[1024];
+    char dev1[8], *p, comps[1024], hadv[512];
     int k, n, i, coresz, p1start, need, freekb, fs[8];      // statfs writes 7 words
     ustrcpy(dev1, disk); ustrcpy(dev1 + 3, "p1");
     if (blkio(d, 0, 1, mbr, 0) < 0) return fail("the disk's first sector cannot be read");
     p = mbr + 446;
     p1start = get32(p + 8);
     if ((mbr[510] & 255) != 0x55 || (mbr[511] & 255) != 0xAA || (p[4] & 255) != 0x83 || p1start < 2)
-        return fail("the disk has no ext2 partition 1 that install made: install (not upgrade) erases it and installs");
+        return fail("the disk has no ext2 partition 1 that c4si made: an install (not an upgrade) erases it and installs");
     umkdir("/mnt");
     umkdir("/mnt/install");
     if (ksys(SYS_MOUNT, 8 + d * 4, (int)"/mnt/install", 0) < 0) return fail("partition 1 could not be mounted (not ext2? dmesg says why): the disk is as it was");
@@ -1581,11 +1652,16 @@ static int up_main(char *disk, int d, int yes, int guest, int hvdef) {
     }
     // what it had: its install.conf's components (every one, from before the
     // installer), and those chosen now too; its versions, where not chosen
-    comps[0] = 0;
+    comps[0] = 0; hadv[0] = 0;
     if ((n = uslurp("/mnt/install/etc/install.conf", text, 16383)) > 0) {
         text[n] = 0;
         p = text;
-        while (*p) { if (!ustrncmp(p, "components=", 11)) val(p + 11, comps, 1024); while (*p && *p != 10) ++p; if (*p) ++p; }
+        while (*p) {
+            if (!ustrncmp(p, "components=", 11)) val(p + 11, comps, 1024);
+            if (!ustrncmp(p, "versions=", 9)) val(p + 9, hadv, 512);
+            while (*p && *p != 10) ++p;
+            if (*p) ++p;
+        }
     }
     if (!comps[0]) ustrcpy(comps, "all");
     if (answered && a_comps[0] && ustrcmp(comps, "all") && ustrlen(comps) + ustrlen(a_comps) + 2 < 1024) { ustrcat(comps, " "); ustrcat(comps, a_comps); }
@@ -1603,7 +1679,13 @@ static int up_main(char *disk, int d, int yes, int guest, int hvdef) {
         choose(comps);
         k = 0; while (k < ncomp) { if (c_sel[k]) c_rm[k] = 0; ++k; }
     }
-    if (!answered || !a_vers[0]) legacy_versions(hvdef);
+    // the menu: versions= (main, already), else -m or menu= made anew, else
+    // the entries the disk's menu had (install.conf), else every one (a disk
+    // from before the installer, whose menu had them all)
+    if (!answered || !a_vers[0]) {
+        if (a_menu >= 0) { if (menu_versions(a_menu == 1, hvdef)) { ksys(SYS_UMOUNT, (int)"/mnt/install", 0, 0); return 1; } }
+        else if (!hadv[0] || !had_versions(hadv)) legacy_versions(hvdef);
+    }
     size_chosen();
     need = (bypkg ? pkg_need() : size_need("/", "/mnt/install", 1)) + 8192;
     freekb = 0 - 1;
@@ -1616,7 +1698,7 @@ static int up_main(char *disk, int d, int yes, int guest, int hvdef) {
     if (dry) { ksys(SYS_UMOUNT, (int)"/mnt/install", 0, 0); uprintf("@plan upgrade %s need %d free %d\n", disk, need, freekb); return 0; }
     if (!progress) {
         uprintf("\n");
-        uprintf("  install -u: C4IX (%d-bit) on %s brought up to this system.\n", word, dev1);
+        uprintf("  c4si -u: C4IX (%d-bit) on %s brought up to this system.\n", word, dev1);
         uprintf("\n");
         uprintf("  Nothing is erased. Its system files (%d MB) are replaced by this\n", kb_all / 1024);
         uprintf("  system's; your files are kept as they are (/home, /root, /etc/rc, the\n");
@@ -1627,7 +1709,7 @@ static int up_main(char *disk, int d, int yes, int guest, int hvdef) {
         if (hvdef) uprintf("  It boots the C4PC hypervisor first, and Machines' systems are updated.\n");
         uprintf("\n");
     }
-    if (!yes && !ask_yes("upgrade the disk")) { ksys(SYS_UMOUNT, (int)"/mnt/install", 0, 0); uprintf("install: stopped; %s is as it was\n", disk); return 1; }
+    if (!yes && !ask_yes("upgrade the disk")) { ksys(SYS_UMOUNT, (int)"/mnt/install", 0, 0); uprintf("c4si: stopped; %s is as it was\n", disk); return 1; }
     ksys(SYS_UMOUNT, (int)"/mnt/install", 0, 0);
     // GRUB: core.img into the sectors before partition 1, boot.img's code
     // into sector 0 with the disk's signature and table as they are
@@ -1720,7 +1802,7 @@ static int probe() {
 int main(int argc, char **argv) {
     char *disk, *p, *ans, dev1[8], model[64];
     int k, yes, d, sectors, ro, p1, n, coresz, i, store, swmb, guest, hvdef, probing, sw;
-    if (!uroot("install", "install C4IX on a disk")) return 1;
+    if (!uroot("c4si", "install C4IX on a disk")) return 1;
     if (__c4_info() & C4I_MMU) uioperm(UIOPERM_DEV);
     word = sizeof(int) * 8;
     yes = 0; disk = "hd0"; swmb = 0 - 1; ans = 0; probing = 0;
@@ -1733,6 +1815,7 @@ int main(int argc, char **argv) {
         else if (!ustrcmp(argv[k], "-h")) hvdef = 1;
         else if (!ustrcmp(argv[k], "-u")) upgrade = 1;
         else if (!ustrcmp(argv[k], "-s") && k + 1 < argc) { ++k; swmb = uatoi(argv[k]); }
+        else if (!ustrcmp(argv[k], "-m") && k + 1 < argc && (!ustrcmp(argv[k + 1], "short") || !ustrcmp(argv[k + 1], "all"))) { ++k; a_menu = !ustrcmp(argv[k], "all"); }
         else if (!ustrcmp(argv[k], "-a") && k + 1 < argc) { ++k; ans = argv[k]; }
         else if (!ustrcmp(argv[k], "--progress")) progress = 1;
         else if (!ustrcmp(argv[k], "--dry-run")) dry = 1;
@@ -1740,10 +1823,12 @@ int main(int argc, char **argv) {
         else if (!ustrcmp(argv[k], "--copy")) a_copy = 1;
         else if (argv[k][0] == 'h' && argv[k][1] == 'd' && argv[k][2] >= '0' && argv[k][2] <= '7' && !argv[k][3]) disk = argv[k];
         else {
-            ufprintf(STDERR, "usage: install [-y] [-h] [-s 0|256|512] [hdN]   (hd0 by default: cat /proc/diskinfo; -h the hypervisor first; -s the swap partition's MB)\n"
-                             "       install -u [-y] [-h] [hdN]   (upgrade an installed C4IX: your files kept, nothing erased)\n"
-                             "       install -a ANSWERS [--progress] [--dry-run]   (as the installers do: src/c4ix/user/install.c says how)\n"
-                             "       install --probe\n");
+            ufprintf(STDERR, "usage: c4si [-y] [-h] [-m short|all] [-s 0|256|512] [hdN]   (hd0 by default: cat /proc/diskinfo; -h the hypervisor first;\n"
+                             "              -m the boot menu: short, the default and recovery entries, or all; -s the swap partition's MB)\n"
+                             "       c4si -u [-y] [-h] [-m short|all] [hdN]   (upgrade an installed C4IX: your files kept, nothing erased)\n"
+                             "       c4si -a ANSWERS [--progress] [--dry-run]   (as the installers do: src/c4ix/user/c4si.c says how)\n"
+                             "       c4si --probe\n"
+                             "  c4si is the C4 System Installer; setup is its text front end. install is Busybox's, as on Linux.\n");
             return 1;
         }
         ++k;
@@ -1761,17 +1846,17 @@ int main(int argc, char **argv) {
         if (a_swap >= 0) swmb = a_swap;
         if (!upgrade) {
             if (choose(a_comps[0] ? a_comps : "all")) return 1;
-            if (a_vers[0]) { if (choose_versions(a_vers, a_default)) return 1; } else legacy_versions(hvdef);
+            if (a_vers[0]) { if (choose_versions(a_vers, a_default)) return 1; } else if (menu_versions(a_menu == 1, hvdef)) return 1;
         } else if (a_vers[0] && choose_versions(a_vers, a_default)) return 1;
     } else if (!upgrade) {
         choose("all");
-        legacy_versions(hvdef);
+        menu_versions(a_menu == 1, hvdef);
         a_eject = 0;
     }
     d = disk[2] - '0';
     target = d;
     // the disk persist keeps its store on is not a block device until it
-    // is given up (DISK_EJECT on drive 1): install takes it so, once asked;
+    // is given up (DISK_EJECT on drive 1): c4si takes it so, once asked;
     // it becomes the next disk
     store = 0;
     if ((sectors = disk_size(disk, &ro)) < 0 && (store = store_mb()) > 0 && d == ndisks()) {
@@ -1780,7 +1865,7 @@ int main(int argc, char **argv) {
     } else store = 0;
     if (sectors < 0) return fail("there is no such disk (cat /proc/diskinfo lists them; a SATA or SCSI disk is not seen: put the VM's disk on an IDE controller)");
     if (ro) return fail("the disk is read-only");
-    if (upgrade && store) return fail("that is persist's store, not an installed C4IX: an upgrade is of a disk install made");
+    if (upgrade && store) return fail("that is persist's store, not an installed C4IX: an upgrade is of a disk c4si made");
     if (disk_busy(disk)) return fail("the disk, or a partition of it, is mounted (/ on it, or mount): it cannot be installed onto");
     // the disk the answers were made for, and no other in its place
     if (answered && !store) {
@@ -1815,7 +1900,7 @@ int main(int argc, char **argv) {
     if (dry) { uprintf("@plan install %s sectors %d kb %d files %d swap %d p1 %d\n", disk, sectors, kb_all, files_all, swmb, p1 / 2048); return 0; }
     if (!progress) {
         uprintf("\n");
-        uprintf("  install: C4IX (%d-bit) onto %s, a disk of %d MB.\n", word, disk, sectors / 2048);
+        uprintf("  c4si: C4IX (%d-bit) onto %s, a disk of %d MB.\n", word, disk, sectors / 2048);
         uprintf("\n");
         uprintf("  WARNING: EVERYTHING ON %s WILL BE ERASED: its partitions, its files,\n", disk);
         uprintf("  whatever system was on it. This cannot be undone.\n");
@@ -1847,8 +1932,8 @@ int main(int argc, char **argv) {
         while (*p == ' ') ++p;
         if (*p >= '0' && *p <= '9') {
             k = uatoi(p);
-            if (k != 0 && k != 256 && k != 512) { uprintf("install: stopped: 0, 256 or 512; %s is as it was\n", disk); return 1; }
-            if (swap_fit(sectors, k) != k) { uprintf("install: %d MB of swap leaves too little room for the system; %s is as it was\n", k, disk); return 1; }
+            if (k != 0 && k != 256 && k != 512) { uprintf("c4si: stopped: 0, 256 or 512; %s is as it was\n", disk); return 1; }
+            if (swap_fit(sectors, k) != k) { uprintf("c4si: %d MB of swap leaves too little room for the system; %s is as it was\n", k, disk); return 1; }
             swmb = k;
             p1 = (sectors - START - swmb * 2048) / 2048 * 2048;
             uprintf("  ext2 %d MB, swap %d MB.\n", p1 / 2048, swmb);
@@ -1857,7 +1942,7 @@ int main(int argc, char **argv) {
     }
     if (!yes) {
         ustrcpy(model, "erase "); ustrcat(model, disk); ustrcat(model, " and install");
-        if (!ask_yes(model)) { uprintf("install: stopped; %s is as it was\n", disk); return 1; }
+        if (!ask_yes(model)) { uprintf("c4si: stopped; %s is as it was\n", disk); return 1; }
     }
     // the store's disk given up: a block device now (c4pc's store.c)
     if (store) {
@@ -1865,7 +1950,7 @@ int main(int argc, char **argv) {
         if ((k = disk_size(disk, &ro)) < 0) return fail("the store's disk was not given up as a disk (dmesg, and c4pc's log, say why)");
         sectors = k;
         p1 = (sectors - START - swmb * 2048) / 2048 * 2048;
-        if (!progress) uprintf("install: the store's disk is %s now, %d MB\n", disk, sectors / 2048);
+        if (!progress) uprintf("c4si: the store's disk is %s now, %d MB\n", disk, sectors / 2048);
     }
     // GRUB: core.img into the sectors before the first partition, then
     // boot.img and the partition table in sector 0

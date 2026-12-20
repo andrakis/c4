@@ -4,11 +4,16 @@ c4pc's ISO boots C4IX from the CD. `setup`, the text installer, puts it
 on one of the PC's IDE disks, so that the PC (a VM: VMware, QEMU,
 VirtualBox; or a real one with a BIOS) boots it from there with no CD.
 The whole system is then on the disk: `/` is the disk's ext2, nothing is
-unpacked into memory at boot, and every change is kept. `install` is the
-engine under it, and the command line's installer.
+unpacked into memory at boot, and every change is kept. `c4si`, the C4
+System Installer, is the engine under it, and the command line's installer.
+
+(Until 2026-12-20 the engine was `/bin/install`. That name is now the
+Linux tool's: Busybox's `install`, which copies files and sets their mode,
+owner and group -- `install -m 755 prog /usr/local/bin`, `install -d DIR`.
+It is in the busybox component, and needs the MMU, as Busybox's ash does.)
 
 **It erases the disk.** setup says so and goes on only once the disk's
-name is typed; `install` says so, with the disk's size, and goes on only
+name is typed; `c4si` says so, with the disk's size, and goes on only
 when `yes` is typed.
 
 ## Doing it
@@ -18,8 +23,10 @@ how it boots)": that is `setup`, below. Or at any C4IX prompt booted from
 the ISO:
 
     setup            # the text installer: the disk, what, how; then it asks
-    install          # the command line's: hd0, all of it; install hd1 for the
-                     # second disk; -y asks nothing
+    c4si             # the command line's: hd0, all of it; c4si hd1 for the
+                     # second disk; -y asks nothing; -m all every boot
+                     # entry in the menu (short, the default: the one it
+                     # starts and recovery: "The boot menu", below)
 
 It installs the system that is running: the one the ISO's menu started.
 It waits for the boot to finish unpacking the root archive, then writes
@@ -36,15 +43,15 @@ on a disk already; they open the graphical installer (below). The ISO's
 
 A disk persist keeps its store on (c4pc's drive 1: a blank disk the ISO
 booted with, or one `--store` made) is no block device, so there is no
-hd0 at first. `install` then names the store's disk instead, warns that
+hd0 at first. `c4si` then names the store's disk instead, warns that
 the store's saved files go with it, and after "yes" has c4pc give the
 disk up (DISK_EJECT on drive 1: pc/store.c hands its channel and
 position to ata.c, and it becomes block device 0); it is hd0 from then
 on, and the install goes on as above.
 
-A swap partition follows the system's: install asks its size, 512 MB
+A swap partition follows the system's: c4si asks its size, 512 MB
 (Enter, on a disk of 2 GB or more; else 256), 256 or 0 for none, and
-`install -s 0|256|512` says it without asking. It is partition 2, type
+`c4si -s 0|256|512` says it without asking. It is partition 2, type
 82h. c4pc finds it at every boot (the first IDE disk with one: `c4pc: swap
 on block device 0's partition 2, 512 MB`), and the pages C4IX's MMU puts
 out go there, 8 sectors a page, instead of into c4pc's own memory; a
@@ -56,7 +63,7 @@ ext2's own blocks, and 16 MB more: a VM's default disk is far bigger.
 ## The text installer: setup
 
 `setup` asks, on c4tui's screens (src/c4tui: the console, COM1, a
-desktop Terminal or an ssh login), and `install` does it:
+desktop Terminal or an ssh login), and `c4si` does it:
 
 1. **Welcome**: this CD's system and this PC (its processors, long mode).
 2. **The disk**: every IDE disk, its size, model and what is on it now
@@ -72,11 +79,13 @@ desktop Terminal or an ssh login), and `install` does it:
    is unticked with it. The sources follow the desktop's tick (on with a
    desktop, off for a text or server install) until ticked by hand.
 4. **How it boots**: the GRUB menu's entries (the versions), `D` the one
-   it starts, the desktop's screen size and how long the menu waits. An
+   it starts, the desktop's screen size, how long the menu waits, and
+   which entries the menu has: "The default and recovery" (the first
+   choice), "Every entry", or "As ticked" (below, "The boot menu"). An
    entry the PC cannot start (an x86-64 host's on a 32-bit CPU), or one
    needing a component not ticked (the desktop's, the hypervisor's), is
    dimmed. A hypervisor guest has no GRUB, and no such screen.
-5. **Ready?**: all of it again, checked by `install --dry-run` (whether
+5. **Ready?**: all of it again, checked by `c4si --dry-run` (whether
    it fits, and the partitions it makes), with the hostname, the swap
    partition and whether to eject the CD afterwards. Install goes ahead
    only once the disk's name is typed.
@@ -88,14 +97,14 @@ desktop Terminal or an ssh login), and `install` does it:
 Esc goes back a screen; on the first it quits, nothing written. F1 says
 a screen's keys, and its bottom line says them too.
 
-Underneath, setup runs `install --probe` (the disks, the components'
+Underneath, setup runs `c4si --probe` (the disks, the components'
 sizes and the versions), writes its answers to `/tmp/setup.answers` and
-runs `install -a /tmp/setup.answers --progress`, drawing what it prints
+runs `c4si -a /tmp/setup.answers --progress`, drawing what it prints
 (below): the screens never touch a disk themselves. The answers end up in
 the disk's `/etc/install.conf`.
 
     setup -u         # the CD's Upgrade entry: the disk with C4IX on it chosen
-    setup -n         # a dry run: all the screens, then install plans it
+    setup -n         # a dry run: all the screens, then c4si plans it
     setup -o FILE    # the answers there instead
     setup -k KEYS    # the keys as if typed (^ ESC, | Enter, ~ Tab): tests
 
@@ -104,7 +113,8 @@ On an upgrade the components already on the disk are dimmed and marked
 besides are added. Nothing is taken off a disk until packages do it.
 
 The 64-bit system has its own: the CD's "Install C4IX 64-bit" entry runs
-its setup, which offers its own versions (`desktop64`, `text64`).
+its setup, which offers its own versions (`desktop64`, `text64`, and
+`hv64`, the 64-bit hypervisor: docs/c4pc-hypervisor.md).
 
 ## The graphical installer: Install C4IX
 
@@ -119,8 +129,9 @@ Boot menu, Confirm, Install, Done) and Back, Next and Cancel at its foot.
   box ticks all of it (a square in it: some are ticked), the size on the
   right, the description below, and the total against the disk.
 - **Boot menu**: a box for each version in the menu and a dot for the one
-  it starts (`D`), with drop-downs for the screen size and the wait.
-- **Confirm**: the summary, checked by `install --dry-run`; the hostname,
+  it starts (`D`), with drop-downs for the screen size, the wait and the
+  menu's entries (the default and recovery, every entry, as ticked).
+- **Confirm**: the summary, checked by `c4si --dry-run`; the hostname,
   the swap partition, ejecting the CD, and "I understand everything on
   hdN will be erased", which must be ticked before Install is offered:
   the window's way of typing the disk's name.
@@ -133,7 +144,7 @@ Boot menu, Confirm, Install, Done) and Back, Next and Cancel at its foot.
 
 Enter is Next and Esc is Back; Up and Down move in a list, Space ticks,
 Tab moves between a page's parts, Left and Right change a choice. The
-copying is `install -a /tmp/installer.answers --progress`, a child of the
+copying is `c4si -a /tmp/installer.answers --progress`, a child of the
 desktop read through a pipe as it goes: the desktop and its other
 windows go on meanwhile.
 
@@ -144,21 +155,52 @@ windows go on meanwhile.
                                # ~ Tab, ^ Esc, < > { } the arrows, # Backspace),
                                # and the desktop ends when it closes: tests
 
+## The boot menu
+
+The installed disk's GRUB menu has the entries chosen, not every way
+C4IX can boot. Both installers start with a short menu, and so does
+`c4si` with no answers:
+
+- **The default and recovery** (`c4si -m short`, `menu=short`): the entry
+  it starts -- the desktop where the desktop is installed, else the text
+  console; the hypervisor's when installed from its control -- and the
+  recovery entry.
+- **Every entry** (`-m all`, `menu=all`): every version the system offers
+  (`offer: install` in versions.txt), as every disk's menu had before
+  2026-12-20.
+- **As ticked**: the installers' own list. Ticking or unticking a line
+  makes the choice this.
+
+The **recovery entry** ("C4IX recovery: text console, no boot script
+(/etc/rc)"; "C4IX 64-bit recovery: ..." on the 64-bit system) is for a
+system that does not come up: init's `--single` (init.c) gives a root
+shell on the console and starts nothing else -- not `/etc/rc`, so none of
+the servers it starts (sshd, httpd, ...), no network date, no desktop --
+on one processor with the MMU. The disk's files are all there to put right
+(`vi /etc/rc`), then `reboot`. versions.txt marks it `recovery: yes`, one
+for each word (versions.py checks).
+
+An upgrade keeps the menu the disk has: the entries its `/etc/install.conf`
+names, and its default (`c4si -u -m short` or `-m all` makes it anew). A
+disk from before the installer, with no such list, gets every entry, as it
+had. A hypervisor guest has no GRUB, so none of this is asked there.
+
 ## Choosing what goes on the disk
 
-(2026-12-14, plan-installer.md I1) `install` with no answers installs
-everything, as it always did. `install -a ANSWERS` installs what a file
+(2026-12-14, plan-installer.md I1) `c4si` with no answers installs
+everything, as it always did, with the short menu. `c4si -a ANSWERS` installs what a file
 of answers says and asks nothing: the text and desktop installers ask
 the questions, write the file, and run it. Each line is `key=value`:
 
 | key | what |
 |---|---|
-| `mode` | `install` (a blank disk), `reinstall` (erases one with a system on it), `upgrade` (install -u) |
+| `mode` | `install` (a blank disk), `reinstall` (erases one with a system on it), `upgrade` (c4si -u) |
 | `disk` | `hd0`, `hd1`...; `disk_sectors=` and `disk_model=`, as `--probe` said them, must still be so, or nothing is written |
 | `swap` | 0, 256 or 512: the swap partition's MB |
 | `components` | names from `/usr/share/install/components.txt`, or `all`; `base` and what each depends on come too |
 | `services` | `sshd`, `c4exporter`, `ftpserver`, `httpd`, and on the 64-bit system `ce` (the code engine, docs/codeengine.md, whose own httpd takes the place of `httpd`'s line): started at boot, from `/etc/rc` |
 | `versions` | ids from `/usr/share/install/versions.txt`: the disk's GRUB menu's entries, in that order |
+| `menu` | without `versions=`: `short` (the default: the one it starts and the recovery entry) or `all` (every one offered) |
 | `default` | the id GRUB starts after `timeout=` seconds |
 | `screen` | the desktop entries' size, `1024x768` if none |
 | `hostname` | `/etc/hostname` |
@@ -171,19 +213,19 @@ Go menu's lines (`/etc/desktop.apps`) of components left out are left out
 too. `sshd` on makes the server's host key on the disk at install, so the
 first boot has it.
 
-`install --probe` says what there is, a line each, for the installers to
+`c4si --probe` says what there is, a line each, for the installers to
 draw: the system's word, whether the processor has long mode, whether
 this is the hypervisor's control or a guest, the CD, then each disk
 (`@disk hd1 4194304 rw,parts=0 none QEMU HARDDISK`: its sectors, flags,
 the system on it -- `none`, `c4ix32`, `c4ix64` or `other` -- and its
 model, from `/proc/diskinfo`), each component's size, and each version,
-0 where it needs long mode the processor has not. `install -a ANSWERS
+0 where it needs long mode the processor has not. `c4si -a ANSWERS
 --dry-run` checks the answers and says what it would do (`@plan ...`),
 writing nothing; `--progress` makes the install's own output lines a
 front end reads: `@step`, `@comp`, `@progress KB_DONE KB_ALL FILES PATH`,
 `@warn`, `@done` or `@error`.
 
-Only the chosen disk is written: every write install makes goes through
+Only the chosen disk is written: every write c4si makes goes through
 one function, which refuses any other disk.
 
 After an install, the disk's `/etc/install.conf` has what was chosen (as
@@ -200,7 +242,7 @@ which is `setup -u` (the disk with C4IX on it chosen, Upgrade its
 choice), or at a C4IX prompt booted from it:
 
     setup -u
-    install -u       # hd0; install -u hd1; -y asks nothing
+    c4si -u          # hd0; c4si -u hd1; -y asks nothing
 
 Nothing is erased: no partitioning, no mkfs, the swap partition as it
 was. Every file of the running system is written over the disk's of the
@@ -232,12 +274,12 @@ boot.img's code into sector 0 with the disk's signature and partition
 table as they are), and `/boot` -- c4pc, the kernel, the menu -- is the
 new system's. (`pkg upgrade` on the running system brings a new c4pc and
 kernel too, and keeps the old ones in the menu: docs/c4ix-packages.md, "The
-kernel". A menu install writes has no such entry until the next of those.) The disk's menu keeps the first entry it had (its `set
+kernel". A menu c4si writes has no such entry until the next of those.) The disk's menu keeps its entries ("The boot menu", above) and the first entry it had (its `set
 default`, when the new menu has an entry of that title): a disk that
 started the hypervisor, bridged or not, still does, and its `/vm/images`
 are updated (`vm images`).
 
-install -u checks first that partition 1 is ext2 with an installed
+c4si -u checks first that partition 1 is ext2 with an installed
 C4IX's `/bin` and `/etc` on it, that its system is of the running one's
 word (a 64-bit install upgrades from the CD's "C4IX 64-bit, text" entry),
 and that it has room: the new files' size less the ones they replace,
@@ -252,25 +294,25 @@ and 4 MB more. Otherwise it says why and leaves the disk as it was.
 | partition 1, type 0x83, active, the rest of the disk | ext2, label C4IX: the whole of `/` |
 
 The ISO's boot disk is compressed (docs/c4pc.md, "The boot disk,
-compressed"): c4pc inflates each file as install reads it, so what lands
+compressed"): c4pc inflates each file as c4si reads it, so what lands
 on the disk is the system's files as they are.
 
 **From the CD's packages.** The components are the CD's packages
-(`/pkgs`, docs/c4ix-packages.md), where the CD has one for each: install
+(`/pkgs`, docs/c4ix-packages.md), where the CD has one for each: c4si
 runs `pkg -R` on the new disk, which checks the index's signature and
 every file's SHA-256, and leaves `pkg`'s own records. A game's shareware
-data is a package of its own and comes with the game. Then install copies
+data is a package of its own and comes with the game. Then c4si copies
 what the running system has and no package does, and the person's files
 (`/home`, `/root`, the accounts, `/etc/rc`, the hostname) over the
 packages'. The sizes the installers show are the index's, so they need not
 wait for the boot to finish unpacking.
 
-A hypervisor's guest has no CD, and `install --copy` (or `source=copy` in
+A hypervisor's guest has no CD, and `c4si --copy` (or `source=copy` in
 the answers) asks for none of this: then every file is copied from the
-running system, as follows, and the records are install's own
-(`installed-by: install`).
+running system, as follows, and the records are c4si's own
+(`installed-by: install`: its old name, the word every `pkg` knows).
 
-Copying, install takes `/` as it is, every directory but `/proc` (the kernel's),
+Copying, c4si takes `/` as it is, every directory but `/proc` (the kernel's),
 `/tmp` and `/mnt` (made empty on the disk): `/bin`, `/lib`, `/usr` (the
 root archive's headers and libraries, unpacked), `/etc`, `/var`,
 `/home` and the rest. Each file and directory has the mode, owner, group
@@ -283,8 +325,8 @@ they were installed (`pkg install src build`, from a CD shared with `vm
 cdrom NAME pc`): install what the disk should have before copying.
 
 `/boot` holds what GRUB loads: the disk's menu, `/boot/grub/grub.cfg`,
-made from `versions.txt` -- the versions chosen, or every one the
-system's word installs -- and each `/boot/NAME` its `multiboot` and
+made from `versions.txt` -- the versions chosen, or short or all of the
+system's word ("The boot menu") -- and each `/boot/NAME` its `multiboot` and
 `module` lines name. There is no boot drive to load: each entry is c4pc
 and the kernel, and C4IX's `--root UUID=...`, partition 1's ext2's uuid.
 `set default` starts the version chosen; with the hypervisor's, as
@@ -328,7 +370,7 @@ A file written to the disk is the RAM's until its last writer closes it
 (docs/c4ix-ext2.md 3). One that grows past 1 MB so is written out and let
 go of there (vfs.c, `e2_spill`), and a disk's file not in RAM is written
 to the disk at once, a range at a time (`e2_write_through`, ext2.c's
-`ext2_pwrite`), so a file bigger than the memory can be written: install
+`ext2_pwrite`), so a file bigger than the memory can be written: c4si
 copies Quake's 18 MB pak0.pak on a 128 MB machine, and `cp` copies it
 again on a 64 MB one.
 
@@ -382,15 +424,15 @@ system.
 
 SYS_BLKIO (255) reads or writes up to 256 sectors of a device from a
 task's buffer, through the kernel's own; a disk's sector 0 written reads
-its partitions again. install.c is its user.
+its partitions again. c4si.c is its user.
 
 ## On the hypervisor
 
 (2026-11-24) Run in c4pc's hypervisor's control C4IX (GRUB's "C4PC
-hypervisor" entry), or with `-h`, install makes the disk's menu start
+hypervisor" entry), or with `-h`, c4si makes the disk's menu start
 the hypervisor's entry first (`set default="C4PC hypervisor..."`, by
 its title) -- the bridged one, "C4PC hypervisor, the control on the LAN
-(bridged): the machines in /vm", when the control install runs on is on
+(bridged): the machines in /vm", when the control c4si runs on is on
 the LAN (GRUB's bridged entry, `--control-bridge` or `vm net control
 bridge`; before 2026-12-07 an installed disk had no bridged entry) --
 and copies the systems Machines makes machines of onto the
@@ -412,7 +454,7 @@ docs/c4pc-hypervisor.md has the rest.
 
 ## Measured
 
-2026-11-23, c4pc-host (`--cdrom c4pc.iso --disk FILE`): install onto a
+2026-11-23, c4pc-host (`--cdrom c4pc.iso --disk FILE`): install (now c4si) onto a
 blank 1 GB disk, 4,717 files and 299 directories, 216 MB, in 19 s;
 e2fsck finds it clean, and debugfs reads /bin/sh, Quake's pak0.pak and
 Duke Nukem 3D's GRP back byte for byte. Booted with `--root hd0p1` and no

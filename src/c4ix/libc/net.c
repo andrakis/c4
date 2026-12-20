@@ -33,6 +33,9 @@ enum { KN_NOWAIT = -1, KN_TIMEDOUT = -2, KN_REFUSED = -4, KN_INPROGRESS = -5, KN
 enum { KNI_IP = 7, KNI_WORDS = 24, KO_NONBLOCK = 2048, K_UDP_MAX = 1472, K_ICMP_MAX = 1480,
        K_RING = 32768, NFD = 64 };
 #define LOOPBACK 2130706433
+// an address in host order, 0 to 2^32 - 1 in a word (-1 at 32 bits): an
+// unsigned made an int takes its sign from bit 31 (c4lc-design 14.27), so
+// ntohl(x) is made an int first and then masked: (int)ntohl(x) & ALL32
 #define ALL32 0xffffffff
 
 static int fail(int e) { errno = e; return -1; }
@@ -169,7 +172,7 @@ static int get_in(struct sockaddr *sa, socklen_t len, int *ip, int *port) {
     if (!sa || len < (int)sizeof(struct sockaddr_in)) return fail(EINVAL);
     in = (struct sockaddr_in *)sa;
     if (in->sin_family != AF_INET) return fail(EAFNOSUPPORT);
-    *ip = ntohl(in->sin_addr.s_addr) & ALL32;
+    *ip = (int)ntohl(in->sin_addr.s_addr) & ALL32;
     *port = ntohs(in->sin_port);
     return 0;
 }

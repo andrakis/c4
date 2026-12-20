@@ -239,6 +239,11 @@
 	(if (= t p:UINT) (bit:and v p:M32)
 	(if (= t p:I32) (p:sext v 32)
 	v)))))))))
+;; ... from a value of type f: an unsigned int made an int at 64 bits takes
+;; its sign from bit 31, as c4lc-gen's g:u2i? has it
+(define p:convval/f (lambda (v f t)
+	(if (if (= p:WORD 8) (if (= f p:UINT) (= t p:INT) false) false) (p:sext v 32)
+	(p:convval v t))))
 
 ;; unsigned order and division on a whole word
 (define p:ult (lambda (a b) (< (bit:xor a p:MIN) (bit:xor b p:MIN))))
@@ -1223,7 +1228,7 @@
 		(define v2 (if (p:wide? v) (p:wlow v) v))
 		;; (p:LL here is the 64-bit target's long: the other went above)
 		(set! p:ct (if (p:intty? ty) ty p:INT))
-		(if (p:intty? ty) (p:convval v2 ty) v2))))))
+		(if (p:intty? ty) (p:convval/f v2 vt ty) v2))))))
 
 ;; one binary step: l (of type lt) op the next operand
 (define p:cstep (lambda (op l lt r)
@@ -3404,7 +3409,7 @@ static int *__c4ll_neg(int *d, int *a) {
 		(if (if (= h 'adr) true (= h 'sad)) (list h (p:second v) (p:third v) t)
 		(if (= h 'flt)
 			(if (p:ptrty? t) (p:cfdie) (list 'int (p:convval (p:rat2int v) t) t))
-		(list 'int (if (p:intty? t) (p:convval (p:second v) t) (p:second v)) t))))))))
+		(list 'int (if (p:intty? t) (p:convval/f (p:second v) (index v 2) t) (p:second v)) t))))))))
 (define p:cfneg (lambda (v)
 	(if (= (head v) 'flt) (list 'flt (- 1 (p:second v)) (index v 2) (index v 3) (index v 4))
 	(p:cfbin 'sub (list 'int 0 p:INT) v))))

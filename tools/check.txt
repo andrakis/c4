@@ -55,6 +55,7 @@ test-oisc4           quick
 test-oisc4-nested    hand   broken: oisc4-lc.c4r has MCPY, which plain c4 has not (c4l refuses it); to mend
 test-c4lc            quick
 test-c4lc-land       quick  && and || give an operand's value, not 1
+test-c4lc-uint       quick  an unsigned int made an int: bit 31 its sign at 64 bits too
 test-c4lc-opassign   in     of=test-c4lc
 test-c4fc            full
 test-c4sc            quick
@@ -179,6 +180,7 @@ test-ce-db           full   needs=net,python,e2fsprogs,qemu with=ports   cedb an
 test-ce-lisp         quick  c4sp's string escapes and io:, net:, json:; ceapi's routes; the page (docs/codeengine.md)
 test-c4ix-apidispatch full  needs=net,python,e2fsprogs,qemu with=ports   httpd's -A upstreams, pipe and TCP (docs/codeengine.md)
 test-codeengine      full   needs=net,python,e2fsprogs,qemu with=ports   the code engine whole: ce on, ce import of a second build, the page, the API through httpd for both, ce off (docs/codeengine.md)
+test-c4pc-ce         full   needs=kvm,python,e2fsprogs with=ports   the code engine on the hypervisor: two 64-bit guests installed, db and web, through vm forward, started again (docs/codeengine.md)
 test-ce-hostnet      full   needs=net,python,e2fsprogs,qemu with=ports   the code engine on two machines: cedb on db, the page and ceapi on web, db stopped and started (docs/codeengine.md)
 test-pi              hand   the cross compiler for the Pi (docs/c4ix-pi.md)
 

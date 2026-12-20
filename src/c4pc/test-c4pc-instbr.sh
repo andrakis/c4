@@ -4,12 +4,13 @@
 # docs/c4pc-network.md "Bridged"). One PC in QEMU with KVM on QEMU's user
 # network (slirp leases each MAC its own address), driven over COM1:
 #   1. booted as the CD's bridged entry is (--hv --control-bridge), the
-#      control installs C4IX onto the IDE disk (install -y hd0): the disk's
-#      menu has the bridged hypervisor entries and starts the bridged one
+#      control installs C4IX onto the IDE disk (c4si -y -m all hd0): the
+#      disk's menu has the bridged hypervisor entries and starts the bridged one
 #   2. booted from that disk alone (GRUB's default, no CD, no -kernel): the
 #      control comes up on the LAN with its own lease, as vm net says
-#   3. booted as the CD's plain hypervisor entry (NAT), install -u -y hd0
-#      upgrades the disk and keeps its menu's bridged default
+#   3. booted as the CD's plain hypervisor entry (NAT), c4si -u -y -m short
+#      hd0 upgrades the disk and keeps its menu's bridged default, the menu
+#      made short: that entry and recovery
 # Needs c4pc.elf, c4pc.iso, .c4pc/kernel/c4ix32.c4r and .c4pc/disk.tar
 # (make c4pc.iso), QEMU with KVM (~/opt/pctools), python3 and debugfs.
 #   QEMU=path    the emulator
@@ -63,10 +64,10 @@ menu () {
 
 # ---- 1: install from the bridged hypervisor ----
 boot install cd-bridged "expect:c4ix-sh" "sleep:2" "send:mount cdrom\\n" "sleep:2" \
-  "send:install -y hd0\\n" "expect:install: done" "sleep:2" \
+  "send:c4si -y -m all hd0\\n" "expect:c4si: done" "sleep:2" \
   "send:shutdown\\n" "sleep:15"
-[ "$(cat $W/install.st)" = 0 ] && ok "1: install -y hd0 ran to its end" || bad "1: install stopped ($(cat $W/install-qser.out | tail -2))"
-grep -aF "install:   /boot/grub/grub.cfg" $W/install.lf | tail -1 | sed 's/^/        /'
+[ "$(cat $W/install.st)" = 0 ] && ok "1: c4si -y -m all hd0 ran to its end" || bad "1: c4si stopped ($(cat $W/install-qser.out | tail -2))"
+grep -aF "c4si:   /boot/grub/grub.cfg" $W/install.lf | tail -1 | sed 's/^/        /'
 menu > $W/menu1.cfg
 head -1 $W/menu1.cfg | grep -qxF 'set default="C4PC hypervisor, the control on the LAN (bridged): the machines in /vm"' \
   && ok "1: the disk's menu starts the bridged hypervisor" || bad "1: the disk's menu starts '$(head -1 $W/menu1.cfg)'"
@@ -86,14 +87,16 @@ ctl=$(grep -aoE "c4pc: net: DHCP for vm0 control: 10\.0\.2\.[0-9]+" $W/disk.lf |
 grep -aqE "^0 control: bridge $ctl" $W/disk.lf && ok "2: vm net: the control bridged" || bad "2: vm net: '$(grep -a '^0 control: ' $W/disk.lf | head -1)'"
 grep -aqF "        inet $ctl  netmask" $W/disk.lf && ok "2: ifconfig: the control's lease" || bad "2: ifconfig has not the lease"
 
-# ---- 3: install -u from the NAT hypervisor keeps the bridged default ----
+# ---- 3: c4si -u from the NAT hypervisor keeps the bridged default ----
 boot upgrade cd-nat "expect:c4ix-sh" "sleep:2" "send:mount cdrom\\n" "sleep:2" \
-  "send:install -u -y hd0\\n" "expect:install: upgraded" "sleep:2" \
+  "send:c4si -u -y -m short hd0\\n" "expect:c4si: upgraded" "sleep:2" \
   "send:shutdown\\n" "sleep:15"
-[ "$(cat $W/upgrade.st)" = 0 ] && ok "3: install -u -y hd0 ran to its end" || bad "3: install -u stopped ($(cat $W/upgrade-qser.out | tail -2))"
+[ "$(cat $W/upgrade.st)" = 0 ] && ok "3: c4si -u -y -m short hd0 ran to its end" || bad "3: c4si -u stopped ($(cat $W/upgrade-qser.out | tail -2))"
 menu > $W/menu3.cfg
 head -1 $W/menu3.cfg | grep -qxF 'set default="C4PC hypervisor, the control on the LAN (bridged): the machines in /vm"' \
   && ok "3: the upgrade kept the bridged default" || bad "3: the upgraded menu starts '$(head -1 $W/menu3.cfg)'"
+[ "$(sed -n 's/^menuentry "\(.*\)" {$/\1/p' $W/menu3.cfg | tr '\n' '|')" = "C4PC hypervisor, the control on the LAN (bridged): the machines in /vm|C4IX recovery: text console, no boot script (/etc/rc)|" ] \
+  && ok "3: -m short: the bridged entry and recovery, exactly" || bad "3: -m short's entries: '$(sed -n 's/^menuentry "\(.*\)" {$/\1/p' $W/menu3.cfg | tr '\n' '|')'"
 
 rm -f $D
 [ $fail = 0 ] && echo "test-c4pc-instbr: passed" || { echo "test-c4pc-instbr: FAILED (logs in $W)"; exit 1; }

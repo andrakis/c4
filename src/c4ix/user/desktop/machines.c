@@ -188,13 +188,27 @@ static int log_at[LOG_MAX], log_len[LOG_MAX];   // the Log's rows: where each st
 static char start_log[1024], why_title[64];
 static char *cpu_items[4] = { "1", "2", "4", "8" };
 static char *yn_items[2] = { "yes", "no" };
-static char *boot_items[2] = { "its system's archive", "its disk (after install in it)" };
+static char *boot_items[2] = { "its system's archive", "its disk (after c4si in it)" };
 // (Linux on OpenRISC 1000: libjs's hypervisor alone -- vm create says so on a PC)
 enum { N_SYSI = 6, SYS_ISO = 5 };
 static char *sys_items[N_SYSI] = { "C4IX, its desktop", "C4IX, its text console", "C4KE, at its shell", "C4DOS, grin and the games",
                                    "Linux on OpenRISC 1000 (jor1k)", "C4IX, an ISO file as its CD" };
 static char *sys_names[N_SYSI] = { "c4ix", "c4ix-text", "c4ke", "c4dos", "linux-openrisc1000", "iso" };
 static int sys_mb[N_SYSI] = { 256, 128, 128, 256, 64, 256 };
+// ... and on the 64-bit hypervisor (c4pcw64.elf: this desktop 64-bit too),
+// C4IX's 64-bit system alone: vm create makes a machine of its hypervisor's
+// word (bits=64 there), and has no 64-bit C4KE, C4DOS or OpenRISC
+enum { N_SYSI64 = 3 };
+static char *sys_items64[N_SYSI64] = { "C4IX 64-bit, its desktop", "C4IX 64-bit, its text console", "C4IX 64-bit, an ISO file as its CD" };
+static char *sys_names64[N_SYSI64] = { "c4ix", "c4ix-text", "iso" };
+static int sys_mb64[N_SYSI64] = { 256, 128, 256 };
+// the list Create VM offers: this word's (sys_pick)
+static char **sysv_items, **sysv_names;
+static int *sysv_mb, sysv_n, sysv_iso = SYS_ISO;
+static void sys_pick() {
+    if (sizeof(int) == 8) { sysv_items = sys_items64; sysv_names = sys_names64; sysv_mb = sys_mb64; sysv_n = N_SYSI64; sysv_iso = N_SYSI64 - 1; }
+    else { sysv_items = sys_items; sysv_names = sys_names; sysv_mb = sys_mb; sysv_n = N_SYSI; sysv_iso = SYS_ISO; }
+}
 static char *f_label[N_F] = { "Memory (MB)", "CPUs", "MMU (memory protection)", "Hard disk image", "Swap image",
                               "CD/DVD (an ISO, pc, or none)", "Network", "Name", "Boots from", "Kernel", "Boot archive", "Kernel arguments", "Start at boot" };
 static char *c_label[N_CF] = { "Name", "System", "ISO file", "Memory (MB)", "CPUs", "Hard disk image (MB, 0: none)",
@@ -939,7 +953,7 @@ static void bootfrom_args(struct machines *t, int disk) {
         cfg_read(mname(t, t->form_row));
         line_get(cfg, "system", sys, 40);
         if (!memcmp(fv(t, F_KERNEL), "host:", 5)) ui_cpy(fv(t, F_ARCH), same(sys, "c4dos") ? "host:c4dos" : "host:c4ix");
-        else ui_cpy(fv(t, F_ARCH), same(sys, "c4dos") ? "/vm/images/c4dos.tar" : "/vm/images/c4ix.tar");
+        else ui_cpy(fv(t, F_ARCH), same(sys, "c4dos") ? "/vm/images/c4dos.tar" : sizeof(int) == 8 ? "/vm/images/c4ix64.tar" : "/vm/images/c4ix.tar");
     }
     t->fcaret[F_ARGS] = ui_len(fv(t, F_ARGS)); t->fcaret[F_ARCH] = ui_len(fv(t, F_ARCH));
 }
@@ -1003,7 +1017,7 @@ static int crow_y(struct machines *t, int y, int f) {
     int k, py;
     k = 0; py = y + 28;
     while (k < N_CROWS && cf_order[k] != f) {
-        if (cf_order[k] != CF_ISO || t->csys.sel == SYS_ISO) py = py + FROW + (cf_order[k] == CF_NET ? 16 : 0);
+        if (cf_order[k] != CF_ISO || t->csys.sel == sysv_iso) py = py + FROW + (cf_order[k] == CF_NET ? 16 : 0);
         ++k;
     }
     return py;
@@ -1019,9 +1033,10 @@ static int name_taken(struct machines *t, char *s) {
 }
 static void create_open(struct machines *t) {
     int i;
+    sys_pick();
     t->create = 1; t->cfocus = CF_NAME; t->cauto = 0; t->cmb_said = 0;
     i = 0; while (i < N_CF) { cv(t, i)[0] = 0; t->ccaret[i] = 0; ++i; }
-    drop_of(&t->csys, "", sys_items, N_SYSI); t->csys.sel = 0;
+    drop_of(&t->csys, "", sysv_items, sysv_n); t->csys.sel = 0;
     drop_of(&t->ccpus, "1", cpu_items, 4);
     drop_of(&t->cnet, "nat", net_items, net_list("nat"));
     ui_cpy(cv(t, CF_MB), "256"); ui_cpy(cv(t, CF_DISK), "0"); ui_cpy(cv(t, CF_SWAP), "0");
@@ -1035,7 +1050,7 @@ static int cfield_ok(struct machines *t, int f) {
         if (!good_name(cv(t, f)) || (cv(t, f)[0] >= '0' && cv(t, f)[0] <= '9')) return 0;
         return !name_taken(t, cv(t, f));
     }
-    if (f == CF_ISO) return t->csys.sel != SYS_ISO || (ustat(cv(t, f), st) >= 0 && st[0] == 2);
+    if (f == CF_ISO) return t->csys.sel != sysv_iso || (ustat(cv(t, f), st) >= 0 && st[0] == 2);
     if (f == CF_MB) return ui_num_ok(cv(t, f), 16, 1024);
     if (f == CF_DISK) return ui_num_ok(cv(t, f), 0, 2047);
     if (f == CF_SWAP) return ui_num_ok(cv(t, f), 0, 2048);
@@ -1053,7 +1068,7 @@ static void create_go(struct machines *t) {
     // in a Terminal: the image being written shows there, and any error
     ui_cpy(cmd, "vm create "); ui_cat(cmd, cv(t, CF_NAME)); ui_cat(cmd, " "); ui_cat(cmd, cv(t, CF_MB));
     ui_cat(cmd, " "); ui_cat(cmd, cv(t, CF_DISK)); ui_cat(cmd, " ");
-    ui_cat(cmd, t->csys.sel == SYS_ISO ? cv(t, CF_ISO) : sys_names[t->csys.sel]);
+    ui_cat(cmd, t->csys.sel == sysv_iso ? cv(t, CF_ISO) : sysv_names[t->csys.sel]);
     if (t->ccpus.sel) { ui_cat(cmd, " cpus="); ui_cat(cmd, cpu_items[t->ccpus.sel]); }
     if (uatoi(cv(t, CF_SWAP)) > 0) { ui_cat(cmd, " swap="); ui_cat(cmd, cv(t, CF_SWAP)); }
     ui_cat(cmd, " net="); ui_cat(cmd, net_items[t->cnet.sel]);
@@ -1567,7 +1582,7 @@ static void draw_form(struct machines *t, int x, int y, int w, int focused) {
     ui_button(x + FLX, fy, 90, 26, "Apply", 0, 1);
     ui_button(x + FLX + 100, fy, 90, 26, "Revert", 0, 0);
     d_text(x + 8, fy + 36, C_DARK, F_SANS, t->tab == 2 ? "The machine has these at its next start. CD: an ISO file, pc (the PC's drive) or none. Networks: Go > Networks."
-                                                     : "Name: renames it and its folder, running or not. Boots from its disk: once install has put C4IX on its hd0.");
+                                                     : "Name: renames it and its folder, running or not. Boots from its disk: once c4si has put C4IX on its hd0.");
 }
 static void draw_form_lists(struct machines *t, int x, int y) {
     int f, first, last, r;
@@ -1981,7 +1996,7 @@ static void draw_create(struct machines *t, int x, int y, int w, int focused) {
     k = 0;
     while (k < N_CROWS) {
         f = cf_order[k]; ++k;
-        if (f == CF_ISO && t->csys.sel != SYS_ISO) continue;
+        if (f == CF_ISO && t->csys.sel != sysv_iso) continue;
         fy = crow_y(t, y, f);
         d_text(x + 8, fy + 5, C_DARK, F_SANS, f == CF_NET ? "Network" : c_label[f]);
         fw = f == CF_ISO ? w - CF_X - 16 - 90 : f == CF_SYS ? 280 : CF_W;
@@ -2002,7 +2017,7 @@ static void draw_create(struct machines *t, int x, int y, int w, int focused) {
     ui_button(x + CF_X, fy, 100, 26, "Create", 0, 1);
     ui_button(x + CF_X + 110, fy, 100, 26, "Cancel", 0, 0);
     d_text(x + 8, fy + 44, C_DARK, F_BOLD, "Installing C4IX on its disk, once it is made");
-    d_text(x + 8, fy + 64, C_DARK, F_SANS, "1. Start it, and in it (its Console) type install in a Terminal: C4IX goes onto its hard disk (hd0), erased.");
+    d_text(x + 8, fy + 64, C_DARK, F_SANS, "1. Start it, and in it (its Console) type c4si in a Terminal: C4IX goes onto its hard disk (hd0), erased.");
     d_text(x + 8, fy + 82, C_DARK, F_SANS, "2. Shut it down; then its Options tab: Boots from: its disk, and Apply.");
     d_text(x + 8, fy + 100, C_DARK, F_SANS, "From then on it starts from its own disk, and every change made in it is kept.");
 }
@@ -2512,9 +2527,9 @@ static int form_mouse(struct win *w, struct machines *t, int ev, int x, int y, i
 // OpenRISC on lan (bridged onto the relay, as jor1k is), the others on nat
 static void csys_chosen(struct machines *t) {
     int k;
-    if (!t->cmb_said) { ui_num(cv(t, CF_MB), sys_mb[t->csys.sel]); t->ccaret[CF_MB] = ui_len(cv(t, CF_MB)); }
+    if (!t->cmb_said) { ui_num(cv(t, CF_MB), sysv_mb[t->csys.sel]); t->ccaret[CF_MB] = ui_len(cv(t, CF_MB)); }
     k = 0;
-    while (k < t->cnet.n && !same(net_items[k], t->csys.sel == 4 ? "lan" : "nat")) ++k;
+    while (k < t->cnet.n && !same(net_items[k], same(sysv_names[t->csys.sel], "linux-openrisc1000") ? "lan" : "nat")) ++k;
     if (k < t->cnet.n && (same(net_items[t->cnet.sel], "nat") || same(net_items[t->cnet.sel], "lan"))) t->cnet.sel = k;
 }
 // Create VM's mouse
@@ -2532,7 +2547,7 @@ static void create_mouse(struct win *w, struct machines *t, int ev, int x, int y
     k = 0;
     while (k < N_CROWS) {
         f = cf_order[k]; ++k;
-        if (f == CF_ISO && t->csys.sel != SYS_ISO) continue;
+        if (f == CF_ISO && t->csys.sel != sysv_iso) continue;
         fy = crow_y(t, cy, f);
         fw = f == CF_ISO ? cwid - CF_X - 16 - 90 : CF_W;
         if (f == CF_SYS) { if (ui_drop_mouse(ev, x, y, cx + CF_X, fy, 280, &t->csys)) return; }
@@ -2658,7 +2673,7 @@ void machines_key(struct win *w, int code, int ch, int mods) {
         else if (code == KEY_ENTER) create_go(t);
         else if (code == KEY_TAB) {
             f = t->cfocus;
-            while (1) { f = (f + 1) % N_CF; if (f == CF_NAME || f == CF_MB || f == CF_DISK || f == CF_SWAP || (f == CF_ISO && t->csys.sel == SYS_ISO)) break; }
+            while (1) { f = (f + 1) % N_CF; if (f == CF_NAME || f == CF_MB || f == CF_DISK || f == CF_SWAP || (f == CF_ISO && t->csys.sel == sysv_iso)) break; }
             t->cfocus = f;
         } else if (t->cfocus == CF_MB || t->cfocus == CF_DISK || t->cfocus == CF_SWAP) {
             if (ui_numfield_key(cv(t, t->cfocus), 9, t->ccaret + t->cfocus, code, ch, mods) && t->cfocus == CF_MB) t->cmb_said = 1;

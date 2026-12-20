@@ -324,6 +324,35 @@ bb-config.sh`; `suid` to `bb-build.sh`; `suid` and `gensuid` in `FILES`): `SU` a
 with `FEATURE_SUID`, the one program in C4IX that is setuid root. Patches 0010 and 0011 (section
 6). test-c4ix-users runs them all.
 
+### 2.8 ash and configure's tools (2026-12-20)
+
+For `./configure` on C4IX itself (helios `~/gate/plans/configure-investigation.md`):
+the MMU build (`MMU=1 bb-config.sh`) adds `ASH` and the tools configure scripts call:
+`SED AWK TR SORT UNIQ EXPR CMP DIFF CUT BASENAME DIRNAME UNAME MKTEMP PRINTF ENV SLEEP TEE
+FIND XARGS INSTALL OD RMDIR COMM EGREP FGREP`, their units `mmu` in `FILES`.
+ash forks, so it is in the MMU build alone, and it has math at 64 bits, aliases, getopts,
+`command` and `echo`/`printf`/`test` built in. Job control, mail, the line
+editor and history are left out: ash is for scripts here, and C4IX's own `sh`
+stays `/bin/sh` and the login shell.
+
+- `/bin/ash` and `/bin/ksh` are links to `/bin/busybox-mmu` (`ksh` because
+  autoconf looks for one: patch `0015`). The tools are named only in
+  `/usr/busybox/mmu/bin` (the manifest's `BUSYBOX_MMU`), off the default
+  PATH, so C4IX's own tools keep their names; a configure run puts that
+  directory first.
+- libc gained `mktemp`, `setbuf`, `WCOREDUMP`, a `getcwd(NULL, n)` that
+  allocates (ash's first `pwd` had been empty, and configure stopped:
+  "working directory cannot be determined"), and a working `setjmp` and
+  `longjmp` (§5), since every `exit`, subshell and error of ash's
+  longjmps.
+- Patches `0015`-`0024` (§6). `0023` and `0024` are c4lc at 64 bits, whose
+  `unsigned` wraps at 32 bits while its `int` is a word: an `unsigned` made
+  an `int` there is never below 0, and `diff` of two files that differ
+  hung.
+- `make test-c4ix-ash` (test-c4pc runs it too) runs one script of what
+  configure asks for, under ash on C4IX and the host's `sh` here, and wants
+  the same lines, at 32 and 64 bits.
+
 ## 3. The compiler
 
 Priorities:
@@ -631,6 +660,10 @@ Not needed after all: `memrchr`, `strverscmp`, `strsignal`, and
   - A stub that aborts with a message is enough for M7f.
   - A real one is a trap that restores pc, sp and bp, so it is a kernel item
     too.
+  - **Done without the kernel (2026-12-20, §2.8):** libc's are qg-jmp.c's
+    two LEVs, for ash, whose every `exit`, subshell and error longjmps.
+    `setjmp` works only as a whole condition (`include/setjmp.h`), so
+    `0016` and `0022` rewrite ash's and test's `x = setjmp(b)`.
 
 ## 6. The build
 
@@ -681,6 +714,16 @@ Not needed after all: `memrchr`, `strverscmp`, `strsignal`, and
 | `0012-login-no-elvis` | `login.c`: GNU C's `?:`, and a call of `run_login_script`, not built, under a constant condition |
 | `0013-utoa-any-word` | `utoa` picks its first power of ten by `UINT_MAX`, which libc gives as 32 bits where `unsigned` is 64: it was never set there, and `adduser` made a group 563 for user 1000 |
 | `0014-difference-below-zero` | two `unsigned`s' difference made an `int` to see it go below 0, which takes an `int` of 32 bits; C4's is a word. At 64 bits `tail -c +N` with N past the first read was a write error, `ftpd` cut off a transfer longer than `-t`, `ping -w` stopped at once, and the shells' `read -t` (in none of the configurations yet) would have waited on when its deadline had just gone by. `(int32_t)` is right at both sizes |
+| `0015-ksh-is-ash` | the name `ksh` runs ash (configure-investigation decision 1): `find_applet_by_name` maps it, since ash is no `ksh` applet in 1.37.0 |
+| `0016-ash-c4lc` | `ash.c`: four `?:` spelled out, `cvtnum`'s variable-length buffer given its largest size, and six `x = setjmp(b)` made `x = 0; if (setjmp(b)) x = 1;` (every longjmp of ash's gives 1; §5's setjmp) |
+| `0017-xargs-no-statement-expression` | `xargs.c`'s `ISSPACE` as a static function |
+| `0018-find-no-vla` | `find.c` takes its `alloca` path, as `USE_PORTABLE_CODE` has it, not a variable-length array |
+| `0019-awk-rand-15-bits` | awk's `rand()` builds its 53 bits from four of libc's 15-bit `rand`s; it had a case for 31 bits only |
+| `0020-sort-month-no-strptime` | `sort -M` reads the month by a `strncasecmp` over the twelve names, not `strptime` (libc has none) |
+| `0021-sed-clean-up-if` | `sed.c` registers `sed_free_and_close_stuff` with `atexit` only where it is built (`FEATURE_CLEAN_UP`) |
+| `0022-test-setjmp-condition` | `test.c`'s `res = setjmp(leaving)` made a condition, as in `0016` |
+| `0023-isqrt-below-zero` | `isqrt`'s loop ends when `shift`, an `unsigned`, goes below 0 made an `int`. c4lc's `unsigned` wraps at 32 bits where its `int` is a word, so at 64 bits it never ended, and `diff` of two files that differ hung (`stone`'s bound). `(int32_t)`, as in `0014` |
+| `0024-diff-unsigned-to-int` | the same in `diff.c`: `equiv`'s `c[j] = -serial` was 4294967295 at 64 bits, not -1, and `line_compar`'s differences of two `unsigned`s were never below 0. Each made an `int` first, or compared |
 
 `make test-c4ix-tail` (2026-12-17; test-c4pc runs it too) holds `tail` against
 the host's at 32 and 64 bits: 90 answers, of files and of pipes; `ftpd

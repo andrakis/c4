@@ -1,7 +1,13 @@
-// setjmp.h -- not yet (src/c4ix/libc/posix.c). setjmp returns 0; a
-// longjmp stops the program, saying so. A real one restores the machine's
-// pc, sp and bp, a kernel trap's work (docs/busybox-port.md 5). jmp_buf is
-// a struct, not an array, so the macros take its address.
+// setjmp.h -- setjmp and longjmp on the c4 VM (src/c4ix/libc/posix.c):
+// setjmp keeps its frame, and longjmp returns through it again by two
+// LEVs. jmp_buf is a struct, not an array, so the macros take its address;
+// three of its words are used.
+//
+// Use setjmp only where C allows it: the whole condition of an if, a while
+// or a switch, or one side of a comparison with a constant. Not
+// `r = setjmp(b)`: the VM keeps r's address on its stack across the call,
+// and by the time longjmp comes back that slot has been written over.
+// Locals changed after setjmp are as they were last stored.
 
 #ifndef __C4IX_SETJMP_H
 #define __C4IX_SETJMP_H 1

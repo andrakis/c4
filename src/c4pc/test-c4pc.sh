@@ -269,6 +269,9 @@ bash src/c4pc/test-c4ix-times.sh || fail=1
 # Busybox's tail, against the host's, ftpd's timeout and ping's
 # (test-c4ix-tail.sh): 32 and 64 bits
 bash src/c4pc/test-c4ix-tail.sh || fail=1
+# Busybox's ash and configure's tools, against the host's sh
+# (test-c4ix-ash.sh): 32 and 64 bits
+bash src/c4pc/test-c4ix-ash.sh || fail=1
 # Modes and owners, stored and said (test-c4ix-modes.sh): 32 and 64 bits
 bash src/c4pc/test-c4ix-modes.sh || fail=1
 # File permissions, as root and two users (test-c4ix-perm.sh, plan-users.md U2)

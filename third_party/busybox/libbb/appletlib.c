@@ -180,6 +180,14 @@ int FAST_FUNC find_applet_by_name(const char *name)
 	int j;
 	const char *p;
 
+#if defined(__c4__) && ENABLE_ASH
+	/* C4IX: ksh is ash too, so that autoconf's search for a POSIX shell
+	 * (sh, bash, ksh and sh5, in /bin and /usr/bin) finds it: /bin/sh
+	 * is C4IX's own, and Busybox's tables have no ksh */
+	if (strcmp(name, "ksh") == 0)
+		name = "ash";
+#endif
+
 /* The commented-out word-at-a-time code is ~40% faster, but +160 bytes.
  * "Faster" here saves ~0.5 microsecond of real time - not worth it.
  */

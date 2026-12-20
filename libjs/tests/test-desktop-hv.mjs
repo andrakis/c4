@@ -142,8 +142,8 @@ check(memL && memH && Math.abs(memH.y - memL.y) < 4 && diskH && one(/^0 to 2048 
 const nat = () => one(/^nat: behind c4pc's router/), lan = () => one(/^lan: on the PC's own LAN/);
 check(label('Network') && nat() && lan() && nat().font !== lan().font,
   'a Network list, nat chosen, nat and lan each said what it is (the chosen one bold)', screen());
-check(has(/^1\. Start it, .*type install in a Terminal/) && has(/^2\. Shut it down; then its Options tab: Boots from: its disk, and Apply\.$/),
-  'under the buttons: install in it, then Options, Boots from: its disk', screen());
+check(has(/^1\. Start it, .*type c4si in a Terminal/) && has(/^2\. Shut it down; then its Options tab: Boots from: its disk, and Apply\.$/),
+  'under the buttons: c4si in it, then Options, Boots from: its disk', screen());
 check(!has(/^A name of letters, digits/), 'the old words at the bottom are gone');
 
 // lan, from the list; then a name, and Create

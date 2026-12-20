@@ -2,7 +2,7 @@
 # trim.py DIR GAME... -- the 32-bit boot disk in DIR without the games
 # named (games/GAME) and without what only a screen shows (the desktop, the
 # splash): their files deleted, and their lines taken out of c4ix.vfs.txt
-# and c4ix.sizes, so that C4IX's install copies what is there and nothing
+# and c4ix.sizes, so that C4IX's installer (c4si) copies what is there and nothing
 # else (src/c4pc/pi/mkroot.sh, docs/c4ix-pi.md)
 import os, re, shutil, sys
 

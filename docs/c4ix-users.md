@@ -289,7 +289,7 @@ A task that touches a register it may not have is ended, as by any bad pointer.
 `CR_SEAT` 6 (a user id, or -1 to ask), which U7's console login will do. `SYS_DISPLAY`'s take
 follows it too. An SSH user gets neither the screen nor its keys.
 
-**The tools** say it plainly: `mount`, `umount`, `mkfs`, `shutdown`, `reboot`, `install`, `vm`,
+**The tools** say it plainly: `mount`, `umount`, `mkfs`, `shutdown`, `reboot`, `c4si` (the installer), `vm`,
 `persist`, `hostname NAME`, `date -s`, `sntp`, `ifconfig` to set, `sshd on`, `eject`, `detach` and
 `hostcp` answer "only root may ..." (libc4ix's `uroot`), and so do `setup` and `pkg`'s install,
 remove, upgrade and update. The desktop says that the screen is another user's. For a user, `df` and `mount` list the RAM and

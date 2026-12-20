@@ -274,6 +274,11 @@ static void init_usage() {
           "                       then the shell runs \"desktop &\" and\n"
           "                       \"top\", as if they were typed\n"
           "  c4ix.c4r --desktop --no-top   ... and no top (c4pc's serial)\n"
+          "  c4ix.c4r --root hd0p1 --single   recovery: / on the disk, a\n"
+          "                       root shell on the console, and nothing\n"
+          "                       else: not /etc/rc (its servers), nor the\n"
+          "                       network's date (the installed disk's\n"
+          "                       recovery entry: docs/c4ix-install.md)\n"
           "  c4ix.c4r --dev       the whole tree (c4ix-dev.tgz: the sources\n"
           "                       and /build), not the minimal root archive\n"
           "  c4ix.c4r --relocheck the loader's relocation made by the host\n"
@@ -347,12 +352,13 @@ int init_main(int argc, int argv) {
     char *vav[4];
     char *cmds[4];
     char *home, *root;
-    int i, desktop, notop, devtree, nv, shargc, ncmd, k, vrc, hd, ntpms;
+    int i, desktop, notop, devtree, single, nv, shargc, ncmd, k, vrc, hd, ntpms;
 
     av = (char **)argv;
     i = 1;
     desktop = 0;
     notop = 0;
+    single = 0;
     devtree = 0;
     ncmd = 0;
     home = 0;
@@ -375,7 +381,7 @@ int init_main(int argc, int argv) {
         // as typing "top &" and "desktop" at the first prompt would
         // and in any order:
         // --home hd0p1: a disk's /home at /home once the system's files are there
-        // --root hd0p1: / on the disk C4IX was installed on (install.c),
+        // --root hd0p1: / on the disk C4IX was installed on (c4si.c),
         //   the whole system there: nothing unpacked, nothing loaded into
         //   memory that is not in use, every change kept
         k = 1;
@@ -390,6 +396,11 @@ int init_main(int argc, int argv) {
             // the sources and /build) in place of the minimal root archive,
             // for a build inside C4IX that starts up to date (plan-minroot)
             else if (i < argc && init_is(av[i], "--dev")) { devtree = 1; ++i; k = 1; }
+            // --single: recovery (an installed disk's recovery entry,
+            // versions.txt): the shell on the console and nothing else --
+            // no /etc/rc, so none of the servers it starts, no sntp -- for
+            // a system whose boot script or a server stops it coming up
+            else if (i < argc && init_is(av[i], "--single")) { single = 1; ++i; k = 1; }
             else if (i + 1 < argc && init_is(av[i], "--home")) { home = av[i + 1]; i = i + 2; k = 1; }
             else if (i + 1 < argc && init_is(av[i], "--root")) { root = av[i + 1]; i = i + 2; k = 1; }
             // --relocheck: the loader's relocation, made by the host (CX_RELOC),
@@ -472,7 +483,11 @@ int init_main(int argc, int argv) {
         // in the background. persist runs it where it unpacks the system,
         // once the saved changes are there; a --root system has no persist,
         // its files all on its disk already, so it is run here.
-        if (root && !sched_halting && (rcv = vfs_lookup("/etc/rc")) && rcv->type != VN_DIR) {
+        if (single) {
+            kprintf("init: recovery (--single): a root shell on the console; /etc/rc and its servers are not run.\n");
+            kprintf("init: put right what stops the boot (vi /etc/rc), then reboot.\n");
+        }
+        if (root && !single && !sched_halting && (rcv = vfs_lookup("/etc/rc")) && rcv->type != VN_DIR) {
             vav[0] = "c4ix-sh.c4r";
             vav[1] = "/etc/rc";
             vav[2] = 0;
@@ -485,7 +500,7 @@ int init_main(int argc, int argv) {
         // the date from the network (sntp -b; docs/c4ix-files.md, F2) on a
         // machine with a network and no date of its own, in the background
         // and waited for by nobody; sntp asks /etc/ntp.conf's server
-        if (net_up && !k_wall(&ntpms) && !sched_halting && (rcv = vfs_lookup("/bin/sntp")) && rcv->type != VN_DIR) {
+        if (net_up && !single && !k_wall(&ntpms) && !sched_halting && (rcv = vfs_lookup("/bin/sntp")) && rcv->type != VN_DIR) {
             vav[0] = "/bin/sntp";
             vav[1] = "-b";
             vav[2] = 0;

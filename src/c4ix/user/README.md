@@ -48,7 +48,7 @@ names (`/bin`, `/usr/bin`, `/usr/games/bin`), and then as
 | `chmod.c` | a file's permission bits, in octal; on a disk, in its inode |
 | `shutdown.c` | the machine off (`-r`: restarted): every program ended, every disk written and unmounted clean (SYS_SHUTDOWN) |
 | `reboot.c` | `shutdown -r` |
-| `install.c` | C4IX onto a PC's disk from c4pc's boot disc, to boot from it: GRUB and one ext2 partition, the whole running system copied onto it, booted with / there (docs/c4ix-install.md). It erases the disk, and asks first |
+| `c4si.c` | c4si, the C4 System Installer (`/bin/install` until 2026-12-20; that is Busybox's now, as on Linux): C4IX onto a PC's disk from c4pc's boot disc, to boot from it: GRUB and one ext2 partition, the whole running system copied onto it, booted with / there (docs/c4ix-install.md). It erases the disk, and asks first |
 | `nice.c` | `nice [-n N] COMMAND`, `nice -p PID [N]`: a task's priority, -10 to 10 (`SYS_NICE`) |
 | `pin.c` | `pin CPUS COMMAND`, `pin -p PID [CPUS]`: which CPUs a task may run on (`SYS_AFFINITY`) |
 | `hostname.c` | `hostname [NAME]`: the machine's name, printed or set (docs/c4ix-design.md, "The hostname") |

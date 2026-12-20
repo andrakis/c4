@@ -892,7 +892,7 @@ static void on_byte(machine *m, int b) { (void)m; if (eng_lock_fn) eng_lock_fn(1
 
 /* the command line's words; one in double quotes may have spaces, and
  * \" \' \\ are " ' \ (GRUB's multiboot writes an argument with a space
- * so, and escapes those three: grub.cfg's -e "install -u") */
+ * so, and escapes those three: grub.cfg's -e "setup -u") */
 static int split_args(char *s, char **argv, int max) {
   int n = 0;
   while (*s && n < max) {
@@ -1167,7 +1167,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
   if (mmu_on) mmu_new(m);
   for (int i = 0; i < nblk; i++) m->blk[m->nblk++] = blks[i];
   host_blks = blks; host_nblk = nblk;
-  /* swap: the first IDE disk's partition of type 82h (install makes one),
+  /* swap: the first IDE disk's partition of type 82h (c4si makes one),
    * else the host's memory, 256 MB of it, or with all the memory
    * C4IX's, as much as c4pc can spare */
   {

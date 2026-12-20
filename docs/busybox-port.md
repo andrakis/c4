@@ -757,7 +757,11 @@ The program is `/bin/busybox` (`c4ix-busybox.c4r`, in `BIN_ALL`), and
 `/usr/busybox/bin` and `/usr/busybox/mmu/bin`, from the manifest's
 `BUSYBOX` list (all twenty), not `busybox --install`, and off the default
 PATH: C4IX's own `ls`, `cat`, `ping`, `nc` and the rest keep their names
-in `/bin`. `PATH=/usr/busybox/bin:$PATH` puts Busybox's first.
+in `/bin`. `PATH=/usr/busybox/bin:$PATH` puts Busybox's first. A few are
+in `/bin` too, where C4IX has none of its own: `ash` and `ksh`, and since
+2026-12-20 `install` (busybox-mmu's, as on Linux: `install -m MODE FILE
+DIR`, `install -d DIR`), whose name was the installer's, `c4si` now
+(docs/c4ix-install.md).
 
 The in-machine build is not there: the whole tree (`c4ix-dev.tgz`,
 init `--dev`; the `src` package) carries `src`, `docs` and `include`, not

@@ -9,7 +9,7 @@
 import re, sys
 
 KEYS = ('id', 'title', 'word', 'machine', 'longmode', 'screen', 'args', 'module', 'offer', 'summary', 'description')
-YESNO = ('longmode', 'screen', 'hv', 'bridged')
+YESNO = ('longmode', 'screen', 'hv', 'bridged', 'recovery')
 
 def stanzas(path):
     out, cur, last = [], {}, None
@@ -89,6 +89,15 @@ def main():
             bad.append(f'{name}: two versions of that title')
         ids.add(name)
         titles.add(v.get('title'))
+    # a short menu (c4si -m short) is the one it starts and the word's
+    # recovery entry: one each, offered, and booting init --single
+    for word in ('32', '64'):
+        rec = [v for v in vs if v.get('word') == word and v.get('recovery') == 'yes']
+        if len(rec) != 1:
+            bad.append(f'{len(rec)} {word}-bit versions say recovery: yes, not one')
+        for v in rec:
+            if v.get('offer') != 'install' or '--single' not in v.get('args', '').split():
+                bad.append(f'{v.get("id")}: a recovery entry is offered (offer: install) and boots --single')
     for word, cfg in (('32', sys.argv[3]), ('64', sys.argv[4])):
         mine = {v['title']: v for v in vs if v.get('word') == word and v.get('title')}
         for title, body in entries(cfg).items():

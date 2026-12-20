@@ -2,7 +2,7 @@
 # test-c4pc-ce -- the code engine on c4pc's hypervisor, as it will run
 # there (docs/codeengine.md; plan-codeengine M2.4): c4pcw64.elf --hv in
 # QEMU with KVM, VM 0 the 64-bit C4IX, and two 64-bit guests, db and web,
-# each installed onto a disk of its own (install -a: base and ce, ce on at
+# each installed onto a disk of its own (c4si -a: base and ce, ce on at
 # boot) and booted from it; the store sent to db; db's cedb serving web's
 # ceapi and page; asked from this host through vm forward; both stopped
 # and started, the store and ce still there (tools/ce/c4pc-ce-test.py).

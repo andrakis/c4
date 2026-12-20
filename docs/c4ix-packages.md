@@ -347,8 +347,8 @@ one had are removed, where they are still as they were installed.
 - **A file the new version no longer has** goes only if it is as it was
   installed, and never from `/etc`, `/home` or `/root`.
 - **`/etc/shadow`** is in no package: the passwords are the machine's.
-- **A disk that `install` filled by copying** a running system has records
-  of install's own (`installed-by: install` in `NAME.pkg`), which list
+- **A disk that the installer (`c4si`) filled by copying** a running system has records
+  of its own (`installed-by: install` in `NAME.pkg`: `install` was its name), which list
   everything that was on the disk, your files too. Installing a package
   over such a record removes nothing for being in it, and the record is
   the package's afterwards. It holds sizes alone, so it cannot say whether
@@ -453,7 +453,7 @@ names it:
 ```
 repo /mnt/c4pc/pkgs
 ```
-pkg mounts the disc at /mnt/c4pc when it is not there, as `install`
+pkg mounts the disc at /mnt/c4pc when it is not there, as `c4si`
 does (the CD whose label is C4PC). On a machine booted from the CD,
 `pkg install doom` therefore needs no network, and the installer installs
 its components from there.

@@ -1,0 +1,41 @@
+#!/bin/bash
+# test-ce-importc -- ceimport, the code engine's importer in C
+# (docs/codeengine.md, "ceimport"; plan-codeengine M2.1), in 64-bit C4IX on
+# c4pc-host64w. The 64-bit disk's programs go into a store twice: here by
+# the host importer (tools/ce/ce-import.mjs), and in the machine by
+# ceimport from an ext2 disk (hd0) holding the same images and the source
+# files the host found. The machine's snapshot, taken off the disk with
+# debugfs, must be the host's file for file (build.txt but its source and
+# tool lines). Then ceimport's refusals in the machine (a build again, a
+# game, a private game) and --gc (tools/ce/ce-importc-test.py).
+#   CE_KEEP=1    keep the scratch, the disk and the console (.c4pc/ce-importc)
+#   CE_BIN=FILE  a ceimport image to run from hd0 instead of /bin/ceimport
+set -u
+cd "$(dirname "$0")/../.."
+W=.c4pc/ce-importc
+fail=0
+for t in python3 mke2fs debugfs node; do
+  command -v $t > /dev/null || { echo "test-ce-importc: no $t (e2fsprogs: mke2fs makes the disk, debugfs reads the store back)"; exit 1; }
+done
+rm -rf $W; mkdir -p $W/stage/img $W/stage/src $W/stage/game $W/stage/private
+REV=test-ce-importc MADE=2026-01-01T00:00:00Z IMGG=test
+if node tools/ce/ce-import.mjs -q --images .c4pc/disk64 --db $W/host --id 1 --skip-games --rev $REV --made $MADE --img-g $IMGG > $W/host.out 2>&1; then
+  echo "  ok    the host's import: $(tail -1 $W/host.out | sed 's/^ce-import: //')"
+else
+  echo "  FAIL  the host's import"; tail -5 $W/host.out; exit 1
+fi
+# the images, and the sources the host's import read (text, or changed since compiled)
+cp .c4pc/disk64/*.c4[rsl] $W/stage/img/
+node -e 'import(process.cwd() + "/tools/ce/ces1.mjs").then(({ readSnapshot }) => {
+  const s = readSnapshot(process.argv[1]);
+  for (const f of s.tables.files) if (f.flags & 9) console.log(s.str(f.path));
+})' $W/host/snap/1 > $W/srcs.txt
+while read -r f; do mkdir -p "$W/stage/src/$(dirname "$f")"; cp "$f" "$W/stage/src/$f"; done < $W/srcs.txt
+echo "  ---   staged: $(ls $W/stage/img | wc -l) images, $(wc -l < $W/srcs.txt) source files"
+[ -f src/c4bb/images/games/hangman.c4r ] && cp src/c4bb/images/games/hangman.c4r $W/stage/game/
+cp .c4pc/disk64/c4ix-echo.c4r $W/stage/private/c4ix-bloodreg.c4r
+# CE_BIN=IMAGE: that ceimport, from hd0, in place of the disk's (while working on it)
+[ -n "${CE_BIN:-}" ] && cp "$CE_BIN" $W/stage/ceimport.c4r
+python3 tools/ce/ce-importc-test.py ./c4pc-host64w .c4pc/disk64/c4ix.c4r .c4pc/disk64 $W "$REV" "$MADE" "$IMGG" || fail=1
+[ -z "${CE_KEEP:-}" ] && [ $fail = 0 ] && rm -rf $W
+[ $fail = 0 ] && echo "test-ce-importc: OK" || { echo "test-ce-importc: FAILED (the machine's console: $W/m)"; exit 1; }

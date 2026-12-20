@@ -173,6 +173,7 @@ test-ssh             full   needs=ssh,net,openssl with=ports,dropbear
 test-sshd            full   needs=ssh,net with=ports,dropbear
 test-c4exporter      full   needs=net,python with=ports
 test-ce-import       full   the code engine's host importer (docs/codeengine.md)
+test-ce-importc      full   needs=python,e2fsprogs with=ports   ceimport in 64-bit C4IX, its snapshot the host importer's, file for file (docs/codeengine.md)
 test-ce-db           full   needs=net,python,e2fsprogs,qemu with=ports   cedb and ceapi in 64-bit C4IX beside tools/ce/ce-oracle.mjs
 test-ce-lisp         quick  c4sp's string escapes and io:, net:, json:; ceapi's routes; the page (docs/codeengine.md)
 test-c4ix-apidispatch full  needs=net,python,e2fsprogs,qemu with=ports   httpd's -A upstreams, pipe and TCP (docs/codeengine.md)

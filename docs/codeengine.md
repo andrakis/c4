@@ -25,8 +25,12 @@ are in `codeengine-investigation.md` beside it.
   which runs cedb and an httpd for the page and the API, and the **`ce`
   component** of the 64-bit installer, with `make test-codeengine`. That is
   M1, one 64-bit machine with all three.
+- **M2.1** is built: **ceimport**, the importer in C (`/bin/ceimport`,
+  `ce import`), which writes in C4IX the snapshot the host importer
+  writes, byte for byte, with `make test-ce-importc`.
 
-M2, the importer in C4IX and cedb on a machine of its own, comes next.
+M2.2-M2.4 come next: the 32-bit programs as build 2, and cedb on a machine
+of its own.
 
 ## The parts
 
@@ -75,6 +79,38 @@ No private game's data is ever stored.
 **What `build.txt` records.** The tree's git commit and its time,
 `.img_g` and the word sizes. Nothing reads a clock, so the same images
 and tree always give the same bytes.
+
+### In C4IX: ceimport
+
+```
+ceimport --images DIR --db DB --id N [--src TREE] [--skip-games]
+         [--rev REV] [--made TIME] [--img-g FLAG] [-q]
+ceimport --gc --db DB
+ce import --images DIR --id N ...      (ceimport --db /var/ce/db ...)
+```
+
+`/bin/ceimport` (`src/c4ix/ce/ceimport.c`, on the 64-bit disk) is the
+host importer in C. It reads, analyses and stores as `c4r.js` and
+`ce-tables.mjs` do, in the same order and with the same ids. Given the
+same images, sources, `--rev`, `--made` and `--img-g`, it writes the same
+files byte for byte. Only `build.txt`'s `source` line (the directory
+given) and `tool` line (`ceimport 1`) differ.
+- **`--src`** defaults to `/usr`, where the root archive keeps the repo's
+  files. Ports' sources are not there, so a build made from `/usr` has
+  them missing.
+- **C4IX has no git.** `rev` and `made` are `unknown` unless given;
+  `img_g` is `TREE/.img_g`'s.
+- **Memory and time.** It holds the build's tables and text in memory, as
+  the bytes they are written as, and reads one image at a time. The 64-bit
+  disk's programs (96 images, 134 MB of snapshot) take about a minute in a
+  256 MB machine at 200 MHz (test-ce-importc).
+- **The lock** is `DB/LOCK`, a directory it makes. If an importer was
+  stopped mid-write, remove it by hand.
+- **`--gc`** removes the build directories under `snap/` that no manifest
+  line names.
+- **`ce import`** mounts the store's disk first, if ce.conf names one.
+  cedb sees the new build at its next request.
+- **64-bit C4IX only.**
 
 ## A store
 
@@ -376,6 +412,7 @@ ce init                    /var/ce's directories, ce.conf, an empty store, /var/
 ce on [--disk hdN] [-p PORT]   started now and at every boot
 ce off                     stopped, and not at boot
 ce start | stop            now only (ce start is /etc/rc's line)
+ce import ARGS             ceimport --db /var/ce/db ARGS (above)
 ```
 
 `/bin/ce` (`src/c4ix/ce/ce.c`, on the 64-bit disk) runs the code engine
@@ -388,12 +425,16 @@ on one machine (M1):
   through `/var/www/ce`) and `/api/`.
 - **`ce on`** writes `/etc/rc`'s line, `ce start`, and takes out cedb's
   and httpd's own lines, since ce starts both; the httpd line it took is
-  kept in ce.conf. It stops the httpd that line started, and starts its own.
+  kept in ce.conf. It stops the httpd that line started, and starts its own:
+  it stops every task named httpd, so an httpd started by hand on another
+  port stops too. It reads `/etc/rc` whole, whatever its size, and leaves it
+  as it is if it cannot.
 - **`ce off`** stops both, takes its line out, and puts httpd's line back
   (for the next boot).
-- **`ce import`** is not here yet: a store is imported on the host
-  (`tools/ce/ce-import.mjs`, above) and copied to `/var/ce/db`, or put on a
-  disk that `--disk` mounts. The importer in C4IX is M2.
+- **`ce import`** runs ceimport into `/var/ce/db` (above, "In C4IX"),
+  the store's disk mounted first. A store imported on the host
+  (`tools/ce/ce-import.mjs`) can still be copied to `/var/ce/db`, or put
+  on a disk that `--disk` mounts.
 
 `/var/ce/ce.conf` is `key = value` lines: `port` (httpd's, 80), `cache`
 (cedb's block cache in KB, 4096), `disk` (`hdN`, or empty for the store
@@ -401,7 +442,7 @@ on `/`'s own disk) and `httpd` (the line ce on took out). cedb's pid is
 `/tmp/cedb.pid`, its own; ce's httpd's is `/tmp/ce-httpd.pid`.
 
 **Installed.** `ce` is a component of the 64-bit installer (`group:
-services`, `word: 64`, `paths: /bin/ce /var/ce/`, depending on `httpd`
+services`, `word: 64`, `paths: /bin/ce /bin/ceimport /var/ce/`, depending on `httpd`
 and `devel`, which has `/bin/c4sp`), and `services=ce` writes `ce start`
 in `/etc/rc`. With `ce` on, the installer writes no `httpd` line, as ce's
 httpd serves `/var/www`. The store starts empty: `ce start` makes
@@ -476,7 +517,8 @@ stores them (`ce-write-ces1.mjs`; `ces1_write.c`).
 | test | tier | what |
 |---|---|---|
 | test-ce-import | full | 64-bit disk's programs imported twice, byte-identical; ce-check's rules and every image against c4r.js; games, private games and rewrites refused |
+| test-ce-importc | full | ceimport in 64-bit C4IX (c4pc-host64w, 256 MB): the 64-bit disk's programs and the sources the host's import read, on an ext2 hd0, imported by ceimport, and by the host importer here with the same `--rev`, `--made` and `--img-g`; the machine's snapshot, read back with debugfs, the host's file for file (`build.txt` but its source and tool lines), and its `MANIFEST`. In the machine: a build again refused, a game refused, a private game never stored, `--gc` removing a stray build directory, no `LOCK` left (`tools/ce/ce-importc-test.py`) |
 | test-ce-db | full | `ce_ops.h` against the machine's opcodes. The store on an ext2 disk in 64-bit C4IX (c4pc-host64w), with cedb serving it. Every answer is compared with `tools/ce/ce-oracle.mjs`'s, which works it out from the store in JavaScript with c4r.js: every image's files and functions in every order; 2,000 functions decoded (`CE_ALL=1`: all) and the largest, and pages of listings; source, lines, offsets, references, names and counts; the requests that must fail. Then booted again: `cedb on`, the quick comparison, `cedb off`. In the first boot, `/bin/c4sp` also runs test-ce-lisp's probe against cedb, to the same `probe-ce.txt`. Then ceapi: about 450 requests (`tools/ce/ce-requests.mjs`'s quick list, as endpoints) by this host's c4sp through the forwarded port, every answer the oracle's; by `/bin/c4sp` in the machine, the same bytes (crc32); and timed there in the machine's cycles (`cycles`) |
 | test-c4ix-apidispatch | full | httpd in 64-bit C4IX with two upstreams, `tools/ce/ce1-echo.lisp` (a CE1 echo in c4sp) as a pipe child and on a TCP port, asked from this host (`tools/ce/apidispatch-test.py`): static files still served; pipe and TCP; one connection kept across both and a file; an upstream's type and a 200 KB answer; HEAD 405; 502 when the pipe's child ends, and a new child; 503 past `-Q 1`; 504 after 5 s, and a new child; 502 when the TCP upstream ends, and at once after; two fewer connections for two upstreams |
-| test-codeengine | full | M1's gate: the 64-bit disk's store on hd0, the machine booted from the root archive in 64-bit C4IX (c4pc-host64w), asked from this host (`tools/ce/codeengine-test.py`). `ce on --disk hd0` and `/etc/rc`'s line; the page's files through `/var/www/ce`; every request of `tools/ce/ce-requests.mjs`'s quick list as an endpoint through httpd, each answer the oracle's (`ce-apitest.mjs http`); the machine's memory after 500 and after 3,000 requests, under 1 MB more; `hload` 8 at once from 4 threads on a list and a function, and a sample again. Booted again: `ce start` from `/etc/rc`, a sample; `ce off` and nothing on port 80 |
+| test-codeengine | full | M1's gate: the 64-bit disk's store on hd0, the machine booted from the root archive in 64-bit C4IX (c4pc-host64w), asked from this host (`tools/ce/codeengine-test.py`). `ce on --disk hd0` and `/etc/rc`'s line; the page's files through `/var/www/ce`; every request of `tools/ce/ce-requests.mjs`'s quick list as an endpoint through httpd, each answer the oracle's (`ce-apitest.mjs http`); the machine's memory after 500 and after 3,000 requests, under 1 MB more; `hload` 8 at once from 4 threads on a list and a function, and a sample again. `/etc/rc` made longer than 4 KB first, and every other line of it still there after `ce on` and `ce off`. Booted again: `ce start` from `/etc/rc`, a sample; `ce off` and nothing on port 80 |
 | test-ce-lisp | quick | `tools/ce/probe-ce.lisp` with the native c4sp, talking CE1 to `tools/ce/fake-cedb.mjs`, prints `probe-ce.txt` exactly: every escape, `io:`, `net:` and `json:`. Its written form (`c4sp -p`) is a fixed point and runs the same. ceapi's routes: each request of `tools/ce/api-cases.txt` to `fake-cedb.mjs --echo`, the request it made of cedb or the status it answered itself, and 502 with no cedb (`tools/ce/ce-apitest.mjs`). The page: its HTML from answers shaped as cedb's, every kind of operand, a listing in pages, source and references, and ce.js against ce-lib.js and index.html (`tools/ce/ce-page.mjs`) |

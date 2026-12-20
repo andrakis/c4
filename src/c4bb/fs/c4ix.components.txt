@@ -1,5 +1,5 @@
 # c4ix.components.txt -- what the installer offers to install
-# (src/c4ix/user/install.c, ~/gate/plans/plan-installer.md 2.4): SOURCE.
+# (src/c4ix/user/c4si.c, ~/gate/plans/plan-installer.md 2.4): SOURCE.
 # src/c4bb/tests/vfs-games.py writes each disk's own copy,
 # c4ix-components.txt, with the games and ports that disk has and what
 # they put where; it is /usr/share/install/components.txt.
@@ -51,9 +51,10 @@ group: system
 summary: Busybox applets
 description: Busybox's tools beside C4IX's own: grep, head, tail, mv, rm,
  wget, telnet, passwd and the rest (in /usr/busybox/bin), and the FTP
- server the FTP component runs; with the MMU, ash (/bin/ash) and the
- tools a ./configure script runs (sed, awk, sort, find and the rest).
-paths: /bin/busybox /bin/busybox-mmu /usr/busybox/ /bin/ash /bin/ksh /bin/addgroup /bin/adduser /bin/chpasswd /bin/delgroup /bin/deluser /bin/false /bin/groups /bin/id /bin/login /bin/true /bin/whoami
+ server the FTP component runs; with the MMU, ash (/bin/ash), install
+ (/bin/install, as on Linux) and the tools a ./configure script runs (sed,
+ awk, sort, find and the rest).
+paths: /bin/busybox /bin/busybox-mmu /usr/busybox/ /bin/ash /bin/ksh /bin/install /bin/addgroup /bin/adduser /bin/chpasswd /bin/delgroup /bin/deluser /bin/false /bin/groups /bin/id /bin/login /bin/true /bin/whoami
 
 name: desktop
 group: desktop

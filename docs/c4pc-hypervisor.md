@@ -250,14 +250,14 @@ grin) has a text screen of its own (pc/vterm.h, as the PC's console):
 Machines shows it, and attached, the PC's screen is it and the keyboard
 types to it, as a terminal (echo, backspace, ^C, ^D).
 
-**Installing the hypervisor** is install, run in the hypervisor's
+**Installing the hypervisor** is c4si (the installer), run in the hypervisor's
 control C4IX (GRUB's "C4PC hypervisor" entry on the CD, then the Install
-C4IX icon, or `install` in a Terminal). Run there, install makes the
+C4IX icon, or `c4si` in a Terminal). Run there, c4si makes the
 disk's menu start the hypervisor's entry by default (GRUB's `set
 default` by its title) and copies /vm/images onto the disk (`vm images
-/mnt/install/vm/images`); `install -h` does so from any entry. The disk
+/mnt/install/vm/images`); `c4si -h` does so from any entry. The disk
 then boots the control C4IX from itself, vmd starting the machines that
-say autostart, and needs the CD no more. Run in a guest, install puts C4IX
+say autostart, and needs the CD no more. Run in a guest, c4si puts C4IX
 on the guest's hd0 with no GRUB and no CD (the hypervisor starts a
 guest's kernel itself); then the machine's Options, Boots from: disk
 (boot -, args --root hd0p1 ...) and it starts from its own disk, every

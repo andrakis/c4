@@ -4,10 +4,10 @@
 // Install, Done; Back, Next and Cancel along its foot.
 //
 // It asks what setup, the text installer, asks, and does nothing itself:
-// install --probe says the disks and what there is to install (its lines,
+// c4si --probe says the disks and what there is to install (its lines,
 // read through a pipe as they come, the desktop running on), the
-// components' and versions' words are /usr/share/install's, install -a
-// FILE --dry-run checks the choices, and install -a FILE --progress does
+// components' and versions' words are /usr/share/install's, c4si -a
+// FILE --dry-run checks the choices, and c4si -a FILE --progress does
 // it, a child of the desktop whose lines move the progress bar. So the
 // copying never runs inside the desktop, and the engine is the one the
 // text installer and the tests run.
@@ -49,7 +49,7 @@ static int child_start(char **av, int n) {
     s1 = udup(1); s2 = udup(2);
     ucloexec(s1, 1); ucloexec(s2, 1);
     udup2(p[1], 1); udup2(p[1], 2); uclose(p[1]);
-    cpid = spawn("/bin/install", n, av);
+    cpid = spawn("/bin/c4si", n, av);
     udup2(s1, 1); udup2(s2, 2); uclose(s1); uclose(s2);
     if (cpid < 0) { uclose(p[0]); return 0 - 1; }
     cfd = p[0]; ceof = 0; clen = 0;
@@ -141,7 +141,7 @@ static int wrap(int x, int y, int w, int maxl, char *s, int rgb) {
     return lines;
 }
 
-// ---- what install --probe says ----
+// ---- what c4si --probe says ----
 static int p_word, p_lm, p_hv, p_guest, p_cd, p_pkgs, probed;
 static int nd;
 static char d_name[MAXD * 8], d_sys[MAXD * 16], d_model[MAXD * 72], d_date[MAXD * 16];
@@ -164,6 +164,7 @@ static char *c_default[MAXC], *c_depends[MAXC], *c_service[MAXC], *c_hidden[MAXC
 static int c_kb[MAXC], c_here[MAXC], c_on[MAXC], c_svc[MAXC], c_had[MAXC], c_shown[MAXC];
 static char *v_id[MAXV], *v_title[MAXV], *v_word[MAXV], *v_longmode[MAXV], *v_screen[MAXV];
 static char *v_offer[MAXV], *v_hv[MAXV], *v_bridged[MAXV], *v_summary[MAXV], *v_desc[MAXV];
+static char *v_recovery[MAXV];
 static int v_ok[MAXV], v_here[MAXV], v_in[MAXV];
 
 static void assign(int kind, char *k, char *v) {
@@ -189,11 +190,12 @@ static void assign(int kind, char *k, char *v) {
         else if (!ustrcmp(k, "offer")) v_offer[i] = v;
         else if (!ustrcmp(k, "hv")) v_hv[i] = v;
         else if (!ustrcmp(k, "bridged")) v_bridged[i] = v;
+        else if (!ustrcmp(k, "recovery")) v_recovery[i] = v;
         else if (!ustrcmp(k, "summary")) v_summary[i] = v;
         else if (!ustrcmp(k, "description")) v_desc[i] = v;
     }
 }
-// T's stanzas, in place (as install.c and setup.c read the same files)
+// T's stanzas, in place (as c4si.c and setup.c read the same files)
 static void stanzas(char *t, int kind) {
     char *p, *ln, *v, *e;
     int open;
@@ -226,7 +228,7 @@ static void stanzas(char *t, int kind) {
                 if (nver >= MAXV) return;
                 v_id[nver] = ""; v_title[nver] = ""; v_word[nver] = ""; v_longmode[nver] = ""; v_screen[nver] = "";
                 v_offer[nver] = ""; v_hv[nver] = ""; v_bridged[nver] = ""; v_summary[nver] = ""; v_desc[nver] = "";
-                v_ok[nver] = 0; v_here[nver] = 0;
+                v_recovery[nver] = ""; v_ok[nver] = 0; v_here[nver] = 0;
                 ++nver;
             }
             open = 1;
@@ -251,6 +253,13 @@ static int ch_disk = 0 - 1, ch_mode, ch_eject = 1, ch_swap = 0 - 1, ch_size = 1,
 static char ch_host[40];
 static int host_caret;
 static int vdef = 0 - 1, src_touched, built_c = 0 - 1, built_v = 0 - 1, understood;
+// the menu's entries, as setup.c's: M_SHORT the one it starts and the
+// recovery entry (the first choice), M_ALL every one in the list (not
+// More's), M_TICKED as ticked (an upgrade's, the disk's own; and once a
+// line is ticked by hand)
+enum { M_SHORT = 0, M_ALL = 1, M_TICKED = 2 };
+static int ch_menu;
+static char *menun[3] = { "The default and recovery", "Every entry", "As ticked" };
 static char *sizes[12], *waitn[5], *swapn[3];
 static int waits[5], swaps[3];
 static char *gname[10], *gtitle[10];
@@ -261,7 +270,7 @@ static char *rlabel[MAXROW];
 static int sel_c, top_c, sel_d, top_d;
 static int nvrow, vrow[MAXV + 2], sel_v, top_v;
 static int focus;                      // the part of a page with the keys
-static struct ui_drop dsize, dwait, dswap;
+static struct ui_drop dsize, dwait, dswap, dmenu;
 static char row_right[MAXC * 12];
 
 static int up_mode() { return ch_mode == M_UPGRADE; }
@@ -398,8 +407,20 @@ static int ver_needs(int v) {
     return 0;
 }
 static int more_v(int v) { return ustrcmp(v_offer[v], "install") && ustrcmp(v_offer[v], "no"); }
+// the one the menu starts where nothing says: the hypervisor's, the desktop
+// (where it is ticked), else the text console
+static int def_pick() {
+    int v, c;
+    if (p_hv) { v = 0; while (v < nver && !(v_here[v] && is_yes(v_hv[v]) && !is_yes(v_bridged[v]) && !is_yes(v_longmode[v]))) ++v; if (v < nver && !ver_needs(v)) return v; }
+    c = comp_of("desktop"); v = ver_of(p_word == 64 ? "desktop64" : "desktop");
+    if (v >= 0 && v_here[v] && c >= 0 && c_on[c] && !ver_needs(v)) return v;
+    v = ver_of(p_word == 64 ? "text64" : "text");
+    return v >= 0 && v_here[v] ? v : 0 - 1;
+}
+// this system's recovery entry (versions.txt's recovery: yes), or -1
+static int rec_ver() { int v; v = 0; while (v < nver && !(v_here[v] && is_yes(v_recovery[v]))) ++v; return v < nver ? v : 0 - 1; }
 static void build_vers() {
-    int v, adv, up, c, n;
+    int v, adv, up, n;
     char *had, *s, *q;
     up = up_mode();
     had = d_vers + ch_disk * 256;
@@ -414,20 +435,19 @@ static void build_vers() {
         v = 0;
         while (v < nver) {
             if (v_here[v] && (adv ? more_v(v) : !ustrcmp(v_offer[v], "install"))) {
-                if (up && had[0]) v_in[v] = has_word(had, v_id[v]);
-                else if (p_hv) v_in[v] = is_yes(v_hv[v]) && !is_yes(v_bridged[v]);
-                else v_in[v] = !adv && !is_yes(v_hv[v]) && ustrcmp(v_id[v], "text-nommu");
+                v_in[v] = up && had[0] && has_word(had, v_id[v]);
                 vrow[nvrow] = v; ++nvrow;
             }
             ++v;
         }
         ++adv;
     }
+    // the default: the disk's, else def_pick's; the menu: the disk's own on
+    // an upgrade, else the short one
     vdef = 0 - 1;
     if (up && d_def[ch_disk * 32]) vdef = ver_of(d_def + ch_disk * 32);
-    if (vdef < 0 && p_hv) { v = 0; while (v < nver && !(v_here[v] && is_yes(v_hv[v]) && !is_yes(v_bridged[v]) && !is_yes(v_longmode[v]))) ++v; if (v < nver) vdef = v; }
-    if (vdef < 0) { c = comp_of("desktop"); v = ver_of(p_word == 64 ? "desktop64" : "desktop"); if (v >= 0 && v_here[v] && c >= 0 && c_on[c]) vdef = v; }
-    if (vdef < 0) { v = ver_of(p_word == 64 ? "text64" : "text"); if (v >= 0 && v_here[v]) vdef = v; }
+    if (vdef < 0) vdef = def_pick();
+    ch_menu = up && had[0] ? M_TICKED : M_SHORT;
     if (up && d_screen[ch_disk * 16]) {
         v = 0;
         while (v < 12) {
@@ -438,7 +458,7 @@ static void build_vers() {
         }
     }
     if (up && d_timeout[ch_disk] >= 0) { v = 0; while (v < 5) { if (waits[v] == d_timeout[ch_disk]) ch_wait = v; ++v; } }
-    dsize.sel = ch_size; dwait.sel = ch_wait;
+    dsize.sel = ch_size; dwait.sel = ch_wait; dmenu.sel = ch_menu;
     sel_v = 1; top_v = 0;
     built_v = built_c;
 }
@@ -447,6 +467,19 @@ static void vers_sync() {
     int r, v;
     r = 0;
     while (r < nvrow) { v = vrow[r]; if (v >= 0 && ver_needs(v)) v_in[v] = 0; ++r; }
+    // a preset ticks its lines: the one it starts and the recovery entry,
+    // or every one in the list (and the one it starts, where that is More's)
+    if (ch_menu != M_TICKED) {
+        if (vdef >= 0 && ver_needs(vdef)) vdef = 0 - 1;
+        if (vdef < 0) vdef = def_pick();
+        if (vdef >= 0 && ver_needs(vdef)) vdef = 0 - 1;
+        r = 0;
+        while (r < nvrow) {
+            v = vrow[r];
+            if (v >= 0) v_in[v] = !ver_needs(v) && (v == vdef || (ch_menu == M_SHORT ? v == rec_ver() : !ustrcmp(v_offer[v], "install")));
+            ++r;
+        }
+    }
     if (vdef >= 0 && (ver_needs(vdef) || !v_in[vdef])) vdef = 0 - 1;
     if (vdef < 0) { r = 0; while (r < nvrow && !(vrow[r] >= 0 && v_in[vrow[r]])) ++r; if (r < nvrow) vdef = vrow[r]; }
 }
@@ -458,7 +491,7 @@ static int write_answers() {
     char *o;
     int c, r, fd, n, first;
     o = ans;
-    o = ustpcpy(o, "# the desktop's installer's answers (desktop/installer.c): install -a runs them\n");
+    o = ustpcpy(o, "# the desktop's installer's answers (desktop/installer.c): c4si -a runs them\n");
     o = ustpcpy(o, "mode="); o = ustpcpy(o, ch_mode == M_UPGRADE ? "upgrade" : (ch_mode == M_REINSTALL ? "reinstall" : "install"));
     o = ustpcpy(o, "\ndisk="); o = ustpcpy(o, dn(ch_disk));
     if (!d_store[ch_disk]) {
@@ -506,9 +539,9 @@ static char cur_path[LN], cur_comp[64], warns[4 * 96], err[LN], done_disk[16], w
 static int secs() { int t[2]; if (uclock(1, t) < 0) return 0; return t[0]; }
 static void start_probe() {
     char *av[3];
-    av[0] = "install"; av[1] = "--probe"; av[2] = 0;
+    av[0] = "c4si"; av[1] = "--probe"; av[2] = 0;
     nd = 0; msg[0] = 0; wait_note[0] = 0;
-    if (child_start(av, 2) < 0) { cpy(perr, "/bin/install could not be started", LN); page = PG_WELCOME; return; }
+    if (child_start(av, 2) < 0) { cpy(perr, "/bin/c4si could not be started", LN); page = PG_WELCOME; return; }
     job = J_PROBE;
 }
 static void probe_line(char *pl) {
@@ -566,12 +599,12 @@ static void probe_line(char *pl) {
         if ((k = ver_of(tmp)) >= 0) { word_of(pl, 2, t, 32); v_ok[k] = uatoi(t); v_here[k] = 1; }
     }
     else if (!ustrncmp(pl, "@error ", 7)) cpy(perr, pl + 7, LN);
-    else if (!ustrncmp(pl, "install: ", 9) && !perr[0]) cpy(perr, pl + 9, LN);
+    else if (!ustrncmp(pl, "c4si: ", 6) && !perr[0]) cpy(perr, pl + 6, LN);
 }
 static void probe_end(int st) {
     int d;
     probed = st == 0;
-    if (!probed && !perr[0]) cpy(perr, "install --probe failed", LN);
+    if (!probed && !perr[0]) cpy(perr, "c4si --probe failed", LN);
     page = PG_WELCOME;
     // the disk chosen first: on an upgrade this system's C4IX; else the first that is blank
     sel_d = 0;
@@ -586,18 +619,18 @@ static void start_plan() {
     char *av[5];
     plan[0] = 0; plan_err[0] = 0; plan_ok = 0;
     if (write_answers() < 0) { cpy(plan_err, "the answers could not be written to ", LN); ustrcat(plan_err, answers_path); return; }
-    av[0] = "install"; av[1] = "-a"; av[2] = answers_path; av[3] = "--dry-run"; av[4] = 0;
-    if (child_start(av, 4) < 0) { cpy(plan_err, "/bin/install could not be started", LN); return; }
+    av[0] = "c4si"; av[1] = "-a"; av[2] = answers_path; av[3] = "--dry-run"; av[4] = 0;
+    if (child_start(av, 4) < 0) { cpy(plan_err, "/bin/c4si could not be started", LN); return; }
     job = J_PLAN;
 }
 static void plan_line(char *pl) {
     if (!ustrncmp(pl, "@plan ", 6)) cpy(plan, pl + 6, LN);
     else if (!ustrncmp(pl, "@error ", 7)) cpy(plan_err, pl + 7, LN);
-    else if (!ustrncmp(pl, "install: ", 9) && !plan_err[0] && !plan[0]) cpy(plan_err, pl + 9, LN);
+    else if (!ustrncmp(pl, "c4si: ", 6) && !plan_err[0] && !plan[0]) cpy(plan_err, pl + 6, LN);
 }
 static void plan_end(int st) {
     plan_ok = st == 0 && plan[0] && !plan_err[0];
-    if (!plan_ok && !plan_err[0]) cpy(plan_err, "install's dry run did not say it fits", LN);
+    if (!plan_ok && !plan_err[0]) cpy(plan_err, "c4si's dry run did not say it fits", LN);
     out(plan_ok ? "plan: " : "plan refused: ", plan_ok ? plan : plan_err);
 }
 static void steps_init() {
@@ -620,8 +653,8 @@ static void start_install() {
     t0 = secs(); t1 = t0;
     page = PG_INSTALL;
     if (write_answers() < 0) { cpy(err, "The answers could not be written.", LN); failed = 1; return; }
-    av[0] = "install"; av[1] = "-a"; av[2] = answers_path; av[3] = dry ? "--dry-run" : "--progress"; av[4] = 0;
-    if (child_start(av, 4) < 0) { cpy(err, "/bin/install could not be started.", LN); failed = 1; return; }
+    av[0] = "c4si"; av[1] = "-a"; av[2] = answers_path; av[3] = dry ? "--dry-run" : "--progress"; av[4] = 0;
+    if (child_start(av, 4) < 0) { cpy(err, "/bin/c4si could not be started.", LN); failed = 1; return; }
     job = J_INSTALL;
     out(dry ? "planning (a dry run) on " : "installing on ", dn(ch_disk));
 }
@@ -659,7 +692,7 @@ static void install_end(int st) {
     char *o;
     t1 = secs();
     if (st != 0 || err[0] || !done_disk[0]) {
-        if (!err[0]) cpy(err, "install stopped without saying why.", LN);
+        if (!err[0]) cpy(err, "c4si stopped without saying why.", LN);
         o = err + ustrlen(err);
         if (o - err < LN - 200) {
             if (dry) ustpcpy(o, " Nothing was written: it was a dry run.");
@@ -777,7 +810,7 @@ static void page_welcome(int x, int y, int w, int h) {
     o = msg; o = num(o, nd); o = ustpcpy(o, " found");
     d_text(x + 80, y + 146, nd ? C_DARK : C_RED, F_SANS, nd ? msg : "none found");
     k = y + 176;
-    if (!p_cd && !p_guest) k = k + LINE * wrap(x, k, w, 3, "c4pc's boot disc is not in a drive: install copies GRUB and the system from it. Boot from the CD to install.", C_RED) + 8;
+    if (!p_cd && !p_guest) k = k + LINE * wrap(x, k, w, 3, "c4pc's boot disc is not in a drive: c4si copies GRUB and the system from it. Boot from the CD to install.", C_RED) + 8;
     if (!probed) wrap(x, k, w, 3, perr, C_RED);
     if (!lists_ok) wrap(x, k, w, 3, "/usr/share/install has not this system's lists (components.txt, versions.txt): nothing can be installed from here.", C_RED);
 }
@@ -875,7 +908,7 @@ static void page_boot(int x, int y, int w, int h, int foc) {
     char *rt;
     vers_sync();
     d_text(x, y, C_DARK, F_BOLD, "How it boots: the disk's GRUB menu");
-    lh = h - 22 - 132;
+    lh = h - 22 - 162;
     nr = list_rows(lh);
     d_rect(x, y + 22, w, lh, C_WHITE);
     d_bevel(x, y + 22, w, lh, B_SUNKEN);
@@ -904,12 +937,16 @@ static void page_boot(int x, int y, int w, int h, int foc) {
     ui_drop(x + 180, ry, 140, &dsize);
     d_text(x + 340, ry + 4, C_DARK, foc == 2 ? F_BOLD : F_SANS, "Menu waits:");
     ui_drop(x + 420, ry, 80, &dwait);
-    ry = ry + 34;
+    d_text(x, ry + 34, C_DARK, foc == 3 ? F_BOLD : F_SANS, "Menu entries:");
+    dmenu.sel = ch_menu;
+    ui_drop(x + 180, ry + 30, 220, &dmenu);
+    ry = ry + 64;
     if (msg[0]) { wrap(x, ry, w, 1, msg, C_RED); ry = ry + LINE + 2; }
     if (foc == 1) wrap(x, ry, w, 4, "The desktop's screen size, for the menu's desktop entries; the menu's own Screen size entry changes it at a boot.", C_DARK);
     else if (foc == 2) wrap(x, ry, w, 4, "How long the menu waits before it starts its default. 0: at once (Shift or Esc at the start still shows it).", C_DARK);
+    else if (foc == 3) wrap(x, ry, w, 4, "Which entries the menu has: the one it starts and the recovery entry (a root shell, /etc/rc not run: for when the system does not come up), every entry in the list, or as ticked. Ticking a line by hand makes it As ticked.", C_DARK);
     else wrap(x, ry, w, msg[0] ? 3 : 4, sel_v < nvrow && vrow[sel_v] >= 0 ? v_desc[vrow[sel_v]] : "Each ticked version is an entry in the disk's GRUB menu; the dot is the one it starts by itself.", C_DARK);
-    d_text(x, y + h - 14, C_SHADOW, F_SANS, "Space: in the menu   D: the one it starts   Tab: the sizes   Left/Right: change");
+    d_text(x, y + h - 14, C_SHADOW, F_SANS, "Space: in the menu   D: the one it starts   Tab: the settings   Left/Right: change");
 }
 // "a, b and c" of the components ticked (SVC: the servers on at boot), into O
 static char *list_of(char *o, int svc, int max) {
@@ -952,7 +989,7 @@ static void page_confirm(int x, int y, int w, int h, int foc) {
     d_text(lx, ry, erase() ? C_RED : C_DARK, erase() ? F_BOLD : F_SANS, msg); ry = ry + 18;
     d_text(x, ry, C_DARK, F_BOLD, "Layout:");
     o = msg;
-    if (job == J_PLAN) o = ustpcpy(o, "checking it: install --dry-run ...");
+    if (job == J_PLAN) o = ustpcpy(o, "checking it: c4si --dry-run ...");
     else if (plan_ok && erase()) {
         // @plan install hdN sectors S kb K files F swap W p1 P
         word_of(plan, 9, tmp, 16); sw = uatoi(tmp);
@@ -1054,7 +1091,7 @@ static void page_done(int x, int y, int w, int h) {
     d_text(x, y, C_OKG, F_BOLD, dry ? "Planned: nothing was written" : (up_mode() ? "C4IX is upgraded" : "C4IX is installed"));
     s = t1 - t0;
     o = msg;
-    if (dry) { o = ustpcpy(o, "A dry run: nothing was written. install planned: "); o = ustpcpy(o, plan); }
+    if (dry) { o = ustpcpy(o, "A dry run: nothing was written. c4si planned: "); o = ustpcpy(o, plan); }
     else {
         o = ustpcpy(o, "C4IX is "); o = ustpcpy(o, up_mode() ? "upgraded" : "installed"); o = ustpcpy(o, " on "); o = ustpcpy(o, done_disk);
         o = ustpcpy(o, ": "); o = num(o, files); o = ustpcpy(o, " files, "); o = kbs(o, done_kb); o = ustpcpy(o, ", in ");
@@ -1126,9 +1163,10 @@ void installer_draw(struct win *w, int ox, int oy, int cw, int ch, int focused) 
     buttons(ox + cw, oy + ch);
     // the open lists, over the rest
     if (page == PG_BOOT) {
-        ph = y + 22 + (ph - 22 - 132) + 10;
+        ph = y + 22 + (ph - 22 - 162) + 10;
         if (dsize.open) ui_drop_list(x + 180, ph, 140, &dsize);
         if (dwait.open) ui_drop_list(x + 420, ph, 80, &dwait);
+        if (dmenu.open) ui_drop_list(x + 180, ph + 30, 220, &dmenu);
     }
     if (page == PG_CONFIRM && dswap.open) ui_drop_list(x + 110 + 240, oy + confirm_fields_y, 110, &dswap);
 }
@@ -1146,6 +1184,7 @@ static void go_confirm() {
         host_caret = ustrlen(ch_host);
     }
     understood = 0;
+    if (!p_guest && built_v >= 0) vers_sync();     // the preset's ticks, drawn or not
     page = PG_CONFIRM;
     focus = erase() ? 0 : (p_guest ? 4 : 2);
     start_plan();
@@ -1206,9 +1245,10 @@ static void key_list(int code, int *sel, int n, int page_rows) {
 void installer_key(struct win *w, int code, int ch, int mods) {
     int r, k, c, v;
     if (job == J_INSTALL) { mark_win_dirty(w); return; }
-    if (dsize.open || dwait.open || dswap.open) {
+    if (dsize.open || dwait.open || dswap.open || dmenu.open) {
         if (dsize.open) { ui_drop_key(&dsize, code); ch_size = dsize.sel; }
         else if (dwait.open) { ui_drop_key(&dwait, code); ch_wait = dwait.sel; }
+        else if (dmenu.open) { ui_drop_key(&dmenu, code); ch_menu = dmenu.sel; }
         else { ui_drop_key(&dswap, code); if (!dswap.open) set_swap(dswap.sel); }
         mark_win_dirty(w);
         return;
@@ -1232,10 +1272,11 @@ void installer_key(struct win *w, int code, int ch, int mods) {
             msg[0] = 0;
         } else { key_list(code, &sel_c, nrow, 10); if (code == KEY_UP || code == KEY_DOWN) msg[0] = 0; }
     } else if (page == PG_BOOT) {
-        if (code == KEY_TAB) focus = (focus + 1) % 3;
+        if (code == KEY_TAB) focus = (focus + 1) % 4;
+        else if (focus == 3) { if (code == KEY_LEFT && ch_menu > 0) --ch_menu; if (code == KEY_RIGHT && ch_menu < M_TICKED) ++ch_menu; dmenu.sel = ch_menu; msg[0] = 0; }
         else if (focus == 1) { if (code == KEY_LEFT && ch_size > 0) --ch_size; if (code == KEY_RIGHT && ch_size < 11) ++ch_size; dsize.sel = ch_size; }
         else if (focus == 2) { if (code == KEY_LEFT && ch_wait > 0) --ch_wait; if (code == KEY_RIGHT && ch_wait < 4) ++ch_wait; dwait.sel = ch_wait; }
-        else if (ch == ' ') { v = vrow[sel_v]; if (v >= 0) { if (ver_needs(v)) cpy(msg, "That version cannot start here, or needs a component not ticked (its line says which).", LN); else { v_in[v] = !v_in[v]; msg[0] = 0; } } }
+        else if (ch == ' ') { v = vrow[sel_v]; if (v >= 0) { if (ver_needs(v)) cpy(msg, "That version cannot start here, or needs a component not ticked (its line says which).", LN); else { ch_menu = M_TICKED; v_in[v] = !v_in[v]; msg[0] = 0; } } }
         else if (ch == 'd' || ch == 'D') set_default(vrow[sel_v]);
         else {
             key_list(code, &sel_v, nvrow, 8);
@@ -1271,9 +1312,10 @@ void installer_mouse(struct win *w, int ev, int x, int y, int cw, int ch) {
     int px, py, pw, ph, r, lh, nr, k, by, ry, n;
     px = STEP_W + 16; py = 14; pw = cw - STEP_W - 30; ph = ch - BAR_H - 24;
     if (page == PG_BOOT) {
-        ry = py + 22 + (ph - 22 - 132) + 10;
-        if (dsize.open || ev == E_DOWN || ev == E_DBL) { k = ui_drop_mouse(ev, x, y, px + 180, ry, 140, &dsize); if (k == 2) ch_size = dsize.sel; if (k) { focus = 1; mark_win_dirty(w); return; } }
-        if (dwait.open || ev == E_DOWN || ev == E_DBL) { k = ui_drop_mouse(ev, x, y, px + 420, ry, 80, &dwait); if (k == 2) ch_wait = dwait.sel; if (k) { focus = 2; mark_win_dirty(w); return; } }
+        ry = py + 22 + (ph - 22 - 162) + 10;
+        if (dsize.open || ((ev == E_DOWN || ev == E_DBL) && !dwait.open && !dmenu.open)) { k = ui_drop_mouse(ev, x, y, px + 180, ry, 140, &dsize); if (k == 2) ch_size = dsize.sel; if (k) { focus = 1; mark_win_dirty(w); return; } }
+        if (dwait.open || ((ev == E_DOWN || ev == E_DBL) && !dmenu.open)) { k = ui_drop_mouse(ev, x, y, px + 420, ry, 80, &dwait); if (k == 2) ch_wait = dwait.sel; if (k) { focus = 2; mark_win_dirty(w); return; } }
+        if (dmenu.open || ev == E_DOWN || ev == E_DBL) { k = ui_drop_mouse(ev, x, y, px + 180, ry + 30, 220, &dmenu); if (k == 2) ch_menu = dmenu.sel; if (k) { focus = 3; mark_win_dirty(w); return; } }
     }
     if (page == PG_CONFIRM && dswap.open) {
         k = ui_drop_mouse(ev, x, y, px + 110 + 240, confirm_fields_y, 110, &dswap);
@@ -1397,9 +1439,9 @@ void installer_fast(struct win *w) {
     else if (c == '+') code = 187;
     installer_key(w, code, c, 0);
 }
-// asked to close (its close box, Cancel): not while install writes the disk
+// asked to close (its close box, Cancel): not while c4si writes the disk
 int installer_ask_close(struct win *w) {
-    if (job == J_INSTALL) { msgbox(w, "Install C4IX", "install is writing the disk: stopped part-way it would be half-written. Wait for it to finish.", 0, A_NONE); return 0; }
+    if (job == J_INSTALL) { msgbox(w, "Install C4IX", "c4si is writing the disk: stopped part-way it would be half-written. Wait for it to finish.", 0, A_NONE); return 0; }
     return 1;
 }
 void installer_close(struct win *w) {
@@ -1418,7 +1460,7 @@ int installer_before_power(char *cmd) {
 }
 
 // The window: one at a time. UP: an upgrade first (Go's Upgrade C4IX...).
-// DRY: install --dry-run writes nothing. KEYS: -k's, typed as each page waits;
+// DRY: c4si --dry-run writes nothing. KEYS: -k's, typed as each page waits;
 // the desktop ends when the window closes.
 int installer_start(int up, int dry_run, char *keys) {
     struct win *w;
@@ -1439,6 +1481,7 @@ int installer_start(int up, int dry_run, char *keys) {
     swapn[0] = "512 MB"; swapn[1] = "256 MB"; swapn[2] = "none";
     dsize.items = sizes; dsize.n = 12; dsize.sel = ch_size; dsize.open = 0;
     dwait.items = waitn; dwait.n = 5; dwait.sel = ch_wait; dwait.open = 0;
+    dmenu.items = menun; dmenu.n = 3; dmenu.sel = ch_menu; dmenu.open = 0;
     dswap.items = swapn; dswap.n = 3; dswap.sel = 0; dswap.open = 0; dswap.up = 1;
     gname[0] = "system"; gtitle[0] = "System";
     gname[1] = "desktop"; gtitle[1] = "Desktop";

@@ -120,7 +120,7 @@ void netmgr_key(struct win *w, int code, int ch, int mods);
 void netmgr_tick(struct win *w);
 void netmgr_answer(struct win *w, int action, int yes);
 
-// ---- installer.c: Install C4IX, the graphical installer (install runs it) ----
+// ---- installer.c: Install C4IX, the graphical installer (c4si does the work) ----
 int  installer_open(int up);              // up: an upgrade first (Go's Upgrade C4IX...)
 int  installer_start(int up, int dry, char *keys);   // desktop --install [-u] [-n] [-k KEYS]
 int  installer_before_power(char *cmd);   // Shut Down / Restart while it installs: 1 if it took it

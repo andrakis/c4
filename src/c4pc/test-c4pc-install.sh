@@ -5,31 +5,37 @@
 # with debugfs:
 #   hd0  1 GB, a partition table that is not C4IX's: never written
 #   hd1  2 GB, blank: the one installed onto
-#   1. the CD's 32-bit system: install --probe names both disks; answers
+#   1. the CD's 32-bit system: c4si --probe names both disks; answers
 #      that name hd1 wrongly (its size, its model) are refused; a dry run
-#      plans; then install -a installs some components (source=copy: from
+#      plans; then c4si -a installs some components (source=copy: from
 #      the running system, not the CD's packages), two versions, the
 #      SSH server on at boot, a hostname, the CD ejected; modes, a link and a FIFO as they
-#      are in the running system
+#      are in the running system; /bin/install is Busybox's (install -m,
+#      install -d), as on Linux
 #   2. hd1 booted ALONE (its number hd0 now: the root found by its uuid):
 #      the text entry its menu starts, the hostname, the components; a file
 #      of the person's in /home and root's password are kept by ...
-#   3. ... the 32-bit CD's install -u -y hd1: the upgrade keeps them, the
-#      menu's default, and adds nothing left out before; /etc/shadow and
+#   2b. hd1's recovery entry's boot (init --single): a root shell, /etc/rc
+#      and so SSH not run
+#   3. ... the 32-bit CD's c4si -u -y hd1: the upgrade keeps them, the
+#      menu's entries and default, and adds nothing left out before; /etc/shadow and
 #      /root left open by an older install are closed
 #      From the CD's packages: a disk that was copied gets their records, and
 #      an account, a file in a game's directory and one in /vm stay
-#   4. the CD's 64-bit system installs onto hd1 (reinstall: erased) its
-#      text entry; booted alone it is the 64-bit system
+#   4. the CD's 64-bit system installs onto hd1 (reinstall: erased), menu=all:
+#      every 64-bit entry offered, the text one first; booted alone it is the
+#      64-bit system
 #   5. setup, the text installer, its keys typed over COM1: hd1 (the
 #      64-bit C4IX: Reinstall), nothing but SSH (on at boot), vi and Doom,
-#      the text entry alone, the menu waiting 3 s, a hostname, hd1 typed
-#   6. setup -u: Upgrade hd1, its hostname and menu kept; SSH and Doom
+#      the short menu (the text entry, the desktop not ticked, and recovery),
+#      the menu waiting 3 s, a hostname, hd1 typed
+#   6. setup -u: Upgrade hd1, its hostname and menu (both entries) kept; SSH and Doom
 #      unticked: taken off it
 #   7. the desktop's installer (desktop --install, the display fitted), its
-#      keys typed as each page waits (-k): a dry run, then hd1 reinstalled
-#      with the desktop and Doom alone, the desktop entry first, the menu
-#      waiting 3 s, a hostname, "I understand" ticked
+#      keys typed as each page waits (-k): a dry run, Every entry in the
+#      menu, then hd1 reinstalled with the desktop and Doom alone, the short
+#      menu (the desktop entry and recovery), the menu waiting 3 s, a
+#      hostname, "I understand" ticked
 # hd0's bytes are the same at the end as at the start.
 # Needs c4pc.elf, c4pcw64.elf, c4pc.iso, .c4pc/kernel/c4ix32.c4r,
 # .c4pc/disk.tar, .c4pc/disk64/c4ix.c4r and .c4pc/disk64.tar (make
@@ -81,6 +87,7 @@ boot () {
              -drive file=c4pc.iso,media=cdrom,if=ide,index=2,readonly=on -kernel c4pc.elf
              -append "--gui 1024x768 --mmu --no-store -- --no-top" -initrd ".c4pc/kernel/c4ix32.c4r,.c4pc/disk.tar drive") ;;
     disk) k=(-drive file=$B,format=raw,if=ide,index=0 -boot c) ;;
+    rec) k=(-drive file=$B,format=raw,if=ide,index=0 -kernel c4pc.elf -append "--mmu -- --root hd0p1 --single" -initrd .c4pc/kernel/c4ix32.c4r) ;;
   esac
   rm -f $W/$n.sock $W/$n.txt
   timeout 1500 "$Q" -accel kvm -cpu host -smp 2 -m ${QEMU_MEM:-384} -machine pc,vmport=off -display none -no-reboot \
@@ -95,6 +102,27 @@ boot () {
 p1 () { python3 -c 'import sys,struct; b=open(sys.argv[1],"rb").read(512); print(struct.unpack("<I", b[446+8:446+12])[0])' $B; }
 dfs () { debugfs -R "$1" "$B?offset=$(( $(p1) * 512 ))" 2> /dev/null; }
 has () { dfs "stat $1" | grep -q "^Inode:"; }
+# a menu's entries (its grub.cfg), a title a line
+entries () { sed -n 's/^menuentry "\(.*\)" {$/\1/p' "$1"; }
+# versions.txt's titles (or ids: FIELD) of WORD whose stanza has KEY: VALUE
+# (offer: install ...), in its order, a line each; NOT a key it must not say yes to
+vers () { python3 - src/c4pc/pc/versions.txt "$@" <<'PYEOF'
+import sys
+f, field, word, key, value = sys.argv[1:6]
+nokey = sys.argv[6] if len(sys.argv) > 6 else None
+cur, out = {}, []
+for line in open(f).read().split('\n') + ['']:
+    if line.startswith('#'): continue
+    if not line.strip():
+        if cur.get('word') == word and cur.get(key) == value and (not nokey or cur.get(nokey) != 'yes'): out.append(cur[field])
+        cur = {}; continue
+    if line.startswith(' '): continue
+    k, _, v = line.partition(':'); cur[k] = v.strip()
+print('\n'.join(out))
+PYEOF
+}
+REC32=$(vers title 32 recovery yes); REC64=$(vers title 64 recovery yes)
+TEXT32="C4IX on c4pc, text (MMU)"; DESK32="C4IX desktop, every processor (with games)"
 # an answers file typed at the prompt, a line an echo
 answers () {
   local f=$1; shift
@@ -109,15 +137,16 @@ mapfile -t ANS < <(answers /tmp/a "mode=install" "disk=hd1" "components=desktop 
 mapfile -t BAD1 < <(answers /tmp/b1 "mode=install" "disk=hd1" "disk_sectors=1234")
 mapfile -t BAD2 < <(answers /tmp/b2 "mode=install" "disk=hd1" "disk_model=primary slave, NOT THIS ONE")
 boot i32 cd32 "expect:c4ix-sh" "sleep:2" "send:mount cdrom\\n" "sleep:2" \
-  "send:install --probe\\n" "expect:@version" "sleep:2" \
-  "${BAD1[@]}" "send:install -a /tmp/b1\\n" "expect:its size differs" "sleep:1" \
-  "${BAD2[@]}" "send:install -a /tmp/b2\\n" "expect:its model differs" "sleep:1" \
+  "send:c4si --probe\\n" "expect:@version" "sleep:2" \
+  "${BAD1[@]}" "send:c4si -a /tmp/b1\\n" "expect:its size differs" "sleep:1" \
+  "${BAD2[@]}" "send:c4si -a /tmp/b2\\n" "expect:its model differs" "sleep:1" \
+  "send:install -m 0750 /etc/passwd /etc/inst.txt\\n" "sleep:1" "send:install -d -m 0711 /etc/instdir/sub\\n" "sleep:1" \
   "send:echo m > /etc/six.txt\\n" "sleep:1" "send:chmod 640 /etc/six.txt\\n" "sleep:1" \
   "send:ln -s hostname /etc/alias\\n" "sleep:1" "send:mkfifo /etc/pipe\\n" "sleep:1" \
-  "send:privtest as setup\\n" "sleep:2" "send:privtest as install --probe\\n" "sleep:2" "send:privtest as eject\\n" "sleep:2" \
+  "send:privtest as setup\\n" "sleep:2" "send:privtest as c4si --probe\\n" "sleep:2" "send:privtest as eject\\n" "sleep:2" \
   "send:privtest as hostcp /a /b\\n" "sleep:2" "send:privtest as pkg install doom\\n" "sleep:2" "send:privtest as pkg list\\n" "sleep:2" \
-  "${ANS[@]}" "send:install -a /tmp/a --dry-run\\n" "expect:@plan install hd1" "sleep:1" \
-  "send:install -a /tmp/a --progress\\n" "expect:@done" "sleep:2" \
+  "${ANS[@]}" "send:c4si -a /tmp/a --dry-run\\n" "expect:@plan install hd1" "sleep:1" \
+  "send:c4si -a /tmp/a --progress\\n" "expect:@done" "sleep:2" \
   "send:shutdown\\n" "sleep:15"
 [ "$(cat $W/i32.st)" = 0 ] && ok "1: the 32-bit install ran to its end" || bad "1: a step's answer never came ($(tail -2 $W/i32-qser.out))"
 grep -aqE "^@disk hd0 2097152 rw,parts=2 other primary master, QEMU HARDDISK" $W/i32.lf && ok "1: --probe: hd0, its partitions not C4IX's" || bad "1: --probe's hd0: '$(grep -a '^@disk hd0' $W/i32.lf | head -1)'"
@@ -127,8 +156,8 @@ grep -aqE "^@progress [0-9]+ [0-9]+ [0-9]+ /" $W/i32.lf && ok "1: --progress: th
 grep -aqx "@eject ok" $W/i32.lf && has /bin/eject && has /bin/mkfifo && ok "1: the CD ejected at the end; hd1 has /bin's last names (eject, mkfifo)" \
   || bad "1: the eject: '$(grep -a '^@eject' $W/i32.lf)', or /bin/eject or mkfifo is not on hd1"
 grep -aq "^@error" $W/i32.lf && bad "1: an @error: '$(grep -a '^@error' $W/i32.lf | tail -1)'"
-n=0; for t in setup install eject hostcp pkg; do grep -aq "^$t: only root may " $W/i32.lf && n=$((n + 1)) || echo "        $t did not say so"; done
-[ $n = 5 ] && ! grep -aqiE 'page fault|killed by' $W/i32.lf && ok "1: setup, install, eject, hostcp and pkg tell a user that only root may" || bad "1: $n of 5 tools told a user only root may, or one faulted"
+n=0; for t in setup c4si eject hostcp pkg; do grep -aq "^$t: only root may " $W/i32.lf && n=$((n + 1)) || echo "        $t did not say so"; done
+[ $n = 5 ] && ! grep -aqiE 'page fault|killed by' $W/i32.lf && ok "1: setup, c4si, eject, hostcp and pkg tell a user that only root may" || bad "1: $n of 5 tools told a user only root may, or one faulted"
 [ "$(md5sum < $A)" = "$sum0" ] && ok "1: hd0 is as it was, byte for byte" || bad "1: hd0 was written to"
 has /bin/sh && has /usr/games/doom/doom.c4r && has /bin/vi && has /bin/dropbear && ok "1: hd1 has the system, Doom, vi and Dropbear" || bad "1: hd1 lacks one of /bin/sh, Doom, vi, Dropbear"
 has /usr/games/quake || has /usr/src || has /bin/c4exporter && bad "1: hd1 has what was left out (Quake, the sources or c4exporter)" || ok "1: hd1 has not Quake, the sources, c4exporter"
@@ -148,6 +177,8 @@ modes="$(mode /root) $(mode /etc/shadow) $(mode /tmp) $(mode /etc/six.txt) $(mod
 dfs "stat /etc/alias" | grep -q "Type: symlink" && dfs "stat /etc/alias" | grep -q 'Fast link dest: "hostname"' && dfs "stat /etc/pipe" | grep -q "Type: FIFO" \
   && ok "1: a symbolic link is a link, a FIFO a FIFO" || bad "1: /etc/alias '$(dfs 'stat /etc/alias' | head -1)', /etc/pipe '$(dfs 'stat /etc/pipe' | head -1)'"
 dfs "cat /etc/desktop.apps" | grep -q 'Games/Quake' && bad "1: the Go menu still has Quake" || ok "1: the Go menu has not Quake"
+[ "$(mode /etc/inst.txt) $(mode /etc/instdir) $(mode /etc/instdir/sub)" = "0750 0755 0711" ] && [ -n "$(dfs 'cat /etc/inst.txt')" ] \
+  && ok "1: /bin/install is Busybox's, as on Linux: install -m copies with a mode, install -d makes directories" || bad "1: install -m / -d: /etc/inst.txt, instdir, instdir/sub are $(mode /etc/inst.txt) $(mode /etc/instdir) $(mode /etc/instdir/sub)"
 
 # ---- 2: hd1 alone, the first disk now ----
 boot d32 disk "expect:c4ix-sh" "sleep:5" \
@@ -161,16 +192,26 @@ boot d32 disk "expect:c4ix-sh" "sleep:5" \
   "send:shutdown\\n" "sleep:15"
 [ "$(cat $W/d32.st)" = 0 ] && ok "2: hd1, booted alone as hd0, is its root (found by its uuid), with its hostname" || bad "2: a step's answer never came ($(tail -2 $W/d32-qser.out))"
 
+# ---- 2b: the recovery entry's boot: init --single ----
+boot r32 rec "expect:init: recovery (--single)" "expect:c4ix-sh" "sleep:5" \
+  "send:ps\\n" "sleep:2" "send:cat /etc/shadow\\n" "expect:root:" "sleep:1" \
+  "send:shutdown\\n" "sleep:15"
+[ "$(cat $W/r32.st)" = 0 ] && ok "2b: --single: the recovery boot says so, a root shell (it reads /etc/shadow)" || bad "2b: the recovery boot: ($(tail -2 $W/r32-qser.out))"
+grep -aq dropbear $W/r32.lf && bad "2b: /etc/rc ran in recovery (dropbear is running)" || ok "2b: /etc/rc not run: no SSH server"
+
 # ---- 3: the upgrade keeps what is the person's ----
 boot u32 cd32 "expect:c4ix-sh" "sleep:2" "send:mount cdrom\\n" "sleep:2" \
-  "send:install -u -y hd1\\n" "expect:install: upgraded" "sleep:2" \
+  "send:c4si -u -y hd1\\n" "expect:c4si: upgraded" "sleep:2" \
   "send:shutdown\\n" "sleep:15"
-[ "$(cat $W/u32.st)" = 0 ] && ok "3: install -u -y hd1 ran to its end" || bad "3: install -u stopped ($(tail -2 $W/u32-qser.out))"
+[ "$(cat $W/u32.st)" = 0 ] && ok "3: c4si -u -y hd1 ran to its end" || bad "3: c4si -u stopped ($(tail -2 $W/u32-qser.out))"
 dfs "cat /home/mine.txt" | grep -qx mine && ok "3: /home's file kept" || bad "3: /home/mine.txt is gone"
 modes="$(mode /root) $(mode /etc/shadow) $(mode /home/mine.txt)"
 [ "$modes" = "0700 0600 0600" ] && ok "3: /root and /etc/shadow closed again, /home's file's mode kept" || bad "3: /root, /etc/shadow, /home/mine.txt are $modes"
 dfs "cat /etc/hostname" | grep -qx instone && ok "3: /etc/hostname kept" || bad "3: /etc/hostname: '$(dfs 'cat /etc/hostname')'"
-dfs "cat /boot/grub/grub.cfg" | head -1 | grep -qxF 'set default="C4IX on c4pc, text (MMU)"' && ok "3: the menu's default kept" || bad "3: the upgraded menu starts '$(dfs 'cat /boot/grub/grub.cfg' | head -1)'"
+dfs "cat /boot/grub/grub.cfg" > $W/menu3.cfg
+head -1 $W/menu3.cfg | grep -qxF 'set default="C4IX on c4pc, text (MMU)"' && ok "3: the menu's default kept" || bad "3: the upgraded menu starts '$(head -1 $W/menu3.cfg)'"
+[ "$(entries $W/menu3.cfg)" = "$TEXT32
+$DESK32" ] && ok "3: the menu's entries kept (text, desktop: install.conf's)" || bad "3: the upgraded menu's entries: '$(entries $W/menu3.cfg | tr '\n' '|')'"
 dfs "cat /etc/passwd" | grep -q '^ann:x:1000' && dfs "cat /etc/passwd" | grep -q '^root:' && has /etc/shadow && has /etc/dropbear/dropbear_ed25519_host_key \
   && ok "3: the account added kept, /etc/shadow and the host key there" || bad "3: /etc/passwd: '$(dfs 'cat /etc/passwd' | tr '\n' ' ')', or /etc/shadow or the host key is gone"
 has /usr/games/doom/mine.wad && has /vm/mine && ok "3: a person's files among the system's kept, though the old records list them (as an upgrade by copying left them)" || bad "3: /usr/games/doom/mine.wad or /vm/mine is gone"
@@ -181,11 +222,14 @@ has /usr/games/quake && bad "3: the upgrade added Quake, left out before" || ok 
 [ "$(md5sum < $A)" = "$sum0" ] && ok "3: hd0 is as it was" || bad "3: hd0 was written to"
 
 # ---- 4: the 64-bit system over it ----
-mapfile -t ANS64 < <(answers /tmp/a "mode=reinstall" "disk=hd1" "components=all" "versions=text64" "swap=0")
+mapfile -t ANS64 < <(answers /tmp/a "mode=reinstall" "disk=hd1" "components=all" "menu=all" "default=text64" "swap=0")
 boot i64 cd64 "expect:c4ix-sh" "sleep:2" "send:mount cdrom\\n" "sleep:2" \
-  "${ANS64[@]}" "send:install -a /tmp/a --progress\\n" "expect:@done" "sleep:2" \
+  "${ANS64[@]}" "send:c4si -a /tmp/a --progress\\n" "expect:@done" "sleep:2" \
   "send:shutdown\\n" "sleep:15"
 [ "$(cat $W/i64.st)" = 0 ] && ok "4: the 64-bit install ran to its end" || bad "4: a step's answer never came ($(tail -2 $W/i64-qser.out))"
+dfs "cat /boot/grub/grub.cfg" > $W/menu4.cfg
+[ "$(entries $W/menu4.cfg)" = "$(vers title 64 offer install)" ] && head -1 $W/menu4.cfg | grep -qxF 'set default="C4IX 64-bit, text (MMU)"' \
+  && ok "4: menu=all: every 64-bit entry offered ($(entries $W/menu4.cfg | wc -l)), the text one first" || bad "4: menu=all's menu: '$(head -1 $W/menu4.cfg)', '$(entries $W/menu4.cfg | tr '\n' '|')'"
 boot d64 disk "expect:c4ix-sh" "sleep:5" "send:cat /proc/cpuinfo\\n" "expect:word size" "sleep:1" "send:shutdown\\n" "sleep:15"
 grep -aqE "word size[^:]*: 64" $W/d64.lf && ok "4: hd1 boots the 64-bit system" || bad "4: '$(grep -a 'word size' $W/d64.lf | head -1)'"
 dfs "cat /usr/lib/pkg/records/base-64.files" | grep -qE '^/bin/sh [0-9]+ [0-9a-f]{64}$' && ok "4: from the 64-bit packages" || bad "4: /usr/lib/pkg/records/base-64.files is not a package's"
@@ -214,7 +258,10 @@ grep -aqx "services=sshd" $W/s32.lf && grep -aqx "mode=reinstall" $W/s32.lf && o
 has /usr/games/doom/doom.c4r && has /bin/vi && has /bin/dropbear && ok "5: hd1 has Doom, vi, Dropbear" || bad "5: hd1 lacks Doom, vi or Dropbear"
 has /bin/desktop || has /usr/games/quake || has /usr/src && bad "5: hd1 has what was left out (the desktop, Quake, the sources)" || ok "5: hd1 has not the desktop, Quake, the sources"
 dfs "cat /boot/grub/grub.cfg" > $W/menu5.cfg
-[ "$(grep -c '^menuentry ' $W/menu5.cfg)" = 1 ] && head -1 $W/menu5.cfg | grep -qxF 'set default="C4IX on c4pc, text (MMU)"' && ok "5: the menu: the text entry alone" || bad "5: the menu: '$(head -1 $W/menu5.cfg)', $(grep -c '^menuentry ' $W/menu5.cfg) entries"
+[ "$(entries $W/menu5.cfg)" = "$TEXT32
+$REC32" ] && head -1 $W/menu5.cfg | grep -qxF 'set default="C4IX on c4pc, text (MMU)"' && ok "5: the short menu: the text entry (no desktop ticked) and recovery, exactly" || bad "5: the menu: '$(head -1 $W/menu5.cfg)', '$(entries $W/menu5.cfg | tr '\n' '|')'"
+grep -aqx "versions=text recovery" $W/s32.lf && ok "5: setup's answers: versions=text recovery" || bad "5: setup's versions: '$(grep -a '^versions=' $W/s32.lf | tail -1)'"
+grep -qE 'multiboot /boot/c4pc.elf --mmu -- --root UUID=[0-9a-f-]+ --single$' $W/menu5.cfg && ok "5: the recovery entry boots --single" || bad "5: the recovery entry: '$(grep -a single $W/menu5.cfg)'"
 grep -qx 'set timeout=3' $W/menu5.cfg && ok "5: the menu waits 3 s" || bad "5: the menu's timeout: '$(grep timeout $W/menu5.cfg)'"
 dfs "cat /etc/hostname" | grep -qx setupone && ok "5: the hostname typed" || bad "5: /etc/hostname: '$(dfs 'cat /etc/hostname')'"
 modes="$(mode /root) $(mode /etc/shadow) $(mode /tmp) $(mode /bin/sh) $(mode /etc/passwd)"
@@ -233,6 +280,8 @@ boot u6 cd32 "expect:c4ix-sh" "sleep:2" "send:mount cdrom\\n" "sleep:2" \
 dfs "cat /etc/hostname" | grep -qx setupone && ok "6: the hostname kept" || bad "6: /etc/hostname: '$(dfs 'cat /etc/hostname')'"
 dfs "cat /boot/grub/grub.cfg" > $W/menu6.cfg
 head -1 $W/menu6.cfg | grep -qxF 'set default="C4IX on c4pc, text (MMU)"' && grep -qx 'set timeout=3' $W/menu6.cfg && ok "6: the menu's default and wait kept" || bad "6: the menu: '$(head -2 $W/menu6.cfg | tr '\n' ' ')'"
+[ "$(entries $W/menu6.cfg)" = "$TEXT32
+$REC32" ] && ok "6: the menu's entries kept (text, recovery)" || bad "6: the upgraded menu's entries: '$(entries $W/menu6.cfg | tr '\n' '|')'"
 dfs "cat /etc/install.conf" | grep -qx 'mode=upgrade' && ok "6: /etc/install.conf says upgrade" || bad "6: /etc/install.conf"
 grep -aqx "remove=ssh doom" $W/u6.lf && ok "6: setup's answers take SSH and Doom off" || bad "6: setup's remove: '$(grep -a '^remove=' $W/u6.lf | tail -1)'"
 has /usr/games/doom/doom.c4r || has /usr/games/doom/doom1.wad || has /bin/dropbear || has /usr/lib/pkg/records/doom-32.pkg || has /usr/lib/pkg/records/doom-shareware.pkg && bad "6: Doom or Dropbear is on hd1 still" || ok "6: Doom, its data and Dropbear are off hd1"
@@ -248,21 +297,28 @@ has /usr/games/quake && bad "6: the upgrade added Quake" || ok "6: nothing added
 # wait, 3 s (Tab Tab Left); the hostname over the CD's; then the dry run's
 # Plan it, or Tab to "I understand" ticked and Install; Esc closes it
 # and, as -k asks, the desktop
+# The dry run's boot page also Tabs on to the menu's entries, Right: Every entry.
 K7='|}r|-dd sss{ d |~~<|############deskone'
+K7A='|}r|-dd sss{ d |~~<~>|############deskone'
 boot g7 cd32g "expect:c4ix-sh" "sleep:2" "send:privtest as desktop --install\\n" "expect:screen is another user" "sleep:2" "send:mount cdrom\\n" "sleep:2" \
-  "send:desktop --install -n -k '$K7|^'\\n" "expect:installer: planned on hd1" "expect:desktop: shut down" "sleep:2" \
+  "send:desktop --install -n -k '$K7A|^'\\n" "expect:installer: planned on hd1" "expect:desktop: shut down" "sleep:2" \
   "send:cat /tmp/installer.answers\\n" "sleep:2" \
   "send:desktop --install -k '$K7~~~ |^'\\n" "expect:installer: C4IX installed on hd1" "expect:desktop: shut down" "sleep:2" \
   "send:shutdown\\n" "sleep:15"
 [ "$(cat $W/g7.st)" = 0 ] && ok "7: the desktop's installer ran to its end, a dry run and an install" || bad "7: the desktop's installer did not finish ($(tail -2 $W/g7-qser.out))"
 grep -aqx "mode=reinstall" $W/g7.lf && grep -aqx "components=base desktop doom" $W/g7.lf && grep -aqx "default=desktop" $W/g7.lf && grep -aqx "timeout=3" $W/g7.lf \
   && ok "7: the dry run's answers: a reinstall, the desktop and Doom, the desktop first, 3 s" || bad "7: the answers: '$(grep -a '^mode=\|^components=\|^default=\|^timeout=' $W/g7.lf | tr '\n' ' ')'"
+ALL7="versions=$(vers id 32 offer install hv | tr '\n' ' ' | sed 's/ $//')"
+grep -aqxF "$ALL7" $W/g7.lf && ok "7: Every entry: $ALL7 (not the hypervisor's: its tools not ticked)" || bad "7: Every entry's answers: '$(grep -a '^versions=' $W/g7.lf | head -1)', not '$ALL7'"
 [ "$(md5sum < $A)" = "$sum0" ] && ok "7: hd0 is as it was" || bad "7: hd0 was written to"
 has /bin/desktop && has /usr/games/doom/doom.c4r && has /usr/lib/pkg/records/desktop-32.pkg && ok "7: hd1 has the desktop and Doom" || bad "7: hd1 lacks the desktop or Doom"
 has /bin/vi || has /bin/dropbear || has /usr/src || has /usr/games/quake && bad "7: hd1 has what was left out (vi, Dropbear, the sources, Quake)" || ok "7: hd1 has not vi, Dropbear, the sources, Quake"
 dfs "cat /etc/install.conf" > $W/conf7.txt
 grep -qx "components=base desktop doom" $W/conf7.txt && grep -qx "default=desktop" $W/conf7.txt && grep -qx "timeout=3" $W/conf7.txt \
   && ok "7: /etc/install.conf: the desktop and Doom, the desktop first, 3 s" || bad "7: /etc/install.conf: '$(tr '\n' ' ' < $W/conf7.txt)'"
+dfs "cat /boot/grub/grub.cfg" > $W/menu7.cfg
+[ "$(entries $W/menu7.cfg)" = "$DESK32
+$REC32" ] && head -1 $W/menu7.cfg | grep -qxF "set default=\"$DESK32\"" && ok "7: the short menu: the desktop entry and recovery, exactly" || bad "7: the menu: '$(head -1 $W/menu7.cfg)', '$(entries $W/menu7.cfg | tr '\n' '|')'"
 dfs "cat /etc/hostname" | grep -qx deskone && ok "7: the hostname typed" || bad "7: /etc/hostname: '$(dfs 'cat /etc/hostname')'"
 
 rm -f $A $B

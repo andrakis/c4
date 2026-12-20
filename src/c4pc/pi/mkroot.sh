@@ -1,6 +1,6 @@
 #!/bin/bash
 # mkroot.sh HOST KERNEL DISK.tar ISO OUT.img -- the Pi's root disk
-# (docs/c4ix-pi.md): C4IX's own `install -y -s 0` run in c4pc-host (on the
+# (docs/c4ix-pi.md): C4IX's own `c4si -y -m all -s 0` (its installer) run in c4pc-host (on the
 # build machine, where it is fast) onto a blank 1 GB image, from a boot
 # drive that is the 32-bit disk without the graphical games and the
 # desktop. The image is sparse. No key and no name are on it: c4ix-pi init
@@ -15,9 +15,9 @@ tar -xf "$TAR" -C "$W/boot"
 python3 "$(dirname "$0")/trim.py" "$W/boot" ace blood doom duke3d puzzles quake rott sbk sw tyrian wolf3d
 rm -f "$OUT.tmp"
 truncate -s 1G "$OUT.tmp"
-printf 'install -y -s 0 hd0\n' > "$W/in.txt"
+printf 'c4si -y -m all -s 0 hd0\n' > "$W/in.txt"
 "$HOST" -m 128 --mmu -d "$W/boot" --cdrom "$ISO" --disk "$OUT.tmp" "$KERNEL" < "$W/in.txt" > "$W/install.log" 2>&1 || true
-tr -d '\r' < "$W/install.log" | grep -q '^ *install: done' || { echo "mkroot: install did not finish:"; tail -20 "$W/install.log"; exit 1; }
+tr -d '\r' < "$W/install.log" | grep -q '^ *c4si: done' || { echo "mkroot: c4si did not finish:"; tail -20 "$W/install.log"; exit 1; }
 # partition 1's ext2, checked where e2fsck is
 if command -v e2fsck > /dev/null || [ -x /sbin/e2fsck ]; then
   dd if="$OUT.tmp" of="$W/p1.img" bs=1M skip=1 status=none conv=sparse

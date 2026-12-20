@@ -607,8 +607,16 @@
 			nil)
 		(if (= t g:I32)
 			(if (if (= f g:I32) true (g:narrow? f)) nil (g:sext! 32))
-		nil)))))))
+		;; an unsigned int made an int, on a 64-bit target: what a C with a
+		;; 32-bit int gives, the value's bit 31 its sign -- (int)4294967295u is
+		;; -1, and -u and the difference of two unsigneds can be below 0 once
+		;; made an int (c4lc-design 14.27). int is still the word: only the
+		;; 32-bit unsigned is read as C's int would read its bits.
+		(if (= t g:INT) (if (g:u2i? f) (g:sext! 32) nil)
+		nil))))))))
 	nil)))
+;; does a value of type f, made an int, take its sign from bit 31?
+(define g:u2i? (lambda (f) (if g:W64 (= f g:UINT) false)))
 ;; ... and the conversion an assignment, a ++ or a return makes. char
 ;; keeps c4's own rule -- the value of `c = 300` is 300, SC drops the
 ;; rest -- because changing it would change every program there is; the
@@ -623,7 +631,7 @@
 	(g:sconv!/2 f t)))))
 (define g:sconv!/2 (lambda (f t)
 	(if (= t g:CHAR) nil
-	(if (= t g:INT) nil
+	(if (= t g:INT) (if (g:u2i? f) (g:sext! 32) nil)
 	(if (= t g:ULONG) nil
 	(g:convert! f t))))))
 
@@ -2782,6 +2790,10 @@
 (define g:pusharg (lambda (args t pts pqs fname)
 	(begin
 		(g:iexpr (head args))
+		;; an unsigned int passed for an int parameter is converted as an
+		;; assignment converts it (g:u2i?)
+		(if (if (= pts nil) false (if (empty? pts) false (= (head pts) g:INT)))
+			(if (g:u2i? g:ty) (g:sext! 32) nil) nil)
 		(if (if (= pts nil) false (empty? pts)) nil
 		(if (= pts nil) nil
 		(if (g:isptr (head pts))
@@ -4568,6 +4580,8 @@
 					;; a long long's low word (32 bits), as an
 					;; assignment converts it -- not its address
 					(g:iexpr (g:second init))
+					;; an int from an unsigned int, as an assignment has it (g:u2i?)
+					(if (= (g:second d) g:INT) (if (g:u2i? g:ty) (g:sext! 32) nil) nil)
 					(if (g:isptr (g:second d))
 						(if (g:dropped? (g:nz (index d 5)) (g:qualof (g:second init)))
 							(g:qwarn "initialization") nil)

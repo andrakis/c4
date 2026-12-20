@@ -70,8 +70,7 @@ HELP-RESET
    h_umod  HUSED? IF h_umod  HRES H-UMOD THEN ;
 
 \ -- M4: loads, stores and conversions by type ----------------------------
-: MASK, ( m -- )  oPSH OP, oIMM OP2, oAND OP, ;
-: SEXT, ( n -- )  WBITS SWAP - DUP oPSH OP, oIMM OP2, oSHL OP, oPSH OP, oIMM OP2, oSHR OP, ;
+\ (MASK, and SEXT, are emit.f's, for inline.f too)
 : XMIN, ( -- )    oPSH OP, WMIN oIMM OP2, oXOR OP, ;
 
 \ A variable's symbol carries the LEA operand it was given: positive for
@@ -104,11 +103,15 @@ VARIABLE VUNUSED   0 VUNUSED !
    t t_short = IF f T-BYTE? f t_short = OR 0= IF 16 SEXT, THEN EXIT THEN
    t t_ushort = IF f t_uchar = f t_ushort = OR 0= IF 65535 MASK, THEN EXIT THEN
    t t_uint = W64? AND IF
-      f t_uchar = f t_ushort = OR f t_uint = OR 0= IF M32 MASK, THEN THEN ;
+      f t_uchar = f t_ushort = OR f t_uint = OR 0= IF M32 MASK, THEN EXIT THEN
+   \ an unsigned int made an int at 64 bits: bit 31 is its sign, as C's
+   \ 32-bit int reads it (c4lc's g:u2i?)
+   t t_int = IF f U2I? IF 32 SEXT, THEN THEN ;
 \ ... and the one an assignment, a ++ or a return makes. char keeps c4's
 \ own rule (SC drops the rest, the value stays); the new types get C's.
 : SCONV, ( f t -- ) {: f t -- :}
-   t t_char = t t_int = OR t t_ulong = OR IF EXIT THEN
+   t t_char = t t_ulong = OR IF EXIT THEN
+   t t_int = IF f U2I? IF 32 SEXT, THEN EXIT THEN
    f t CONVERT, ;
 
 \ -- M4: const --------------------------------------------------------------
@@ -680,6 +683,8 @@ VARIABLE TMAX   0 TMAX !
       a t STRUCT-PUSH EXIT
    THEN
    a GEN  f IF a i f ARGCHECK THEN
+   \ an unsigned int for an int parameter: converted as an assignment would
+   f IF t t_int = a CT U2I? AND IF 32 SEXT, THEN THEN
    oPSH OP,  1 ;
 
 \ __builtin_alloca (busybox-port.md section 9, O4), as c4lc-gen's
@@ -945,6 +950,8 @@ VARIABLE UFN   0 UFN !
       TCUR @                               \ (n_opasgn's temporaries: see there)
       n >expr @ ALLOCA-PRE/E
       off oLEA OP2,  oPSH OP,  n >expr @ GEN
+      \ an int from an unsigned int, as an assignment has it (U2I?)
+      y y.ct @ t_int = n >expr @ CT U2I? AND IF 32 SEXT, THEN
       y y.ct @ T-PTR? IF
          y y.q @  n >expr @ CQ  DROPPED? IF S" initialization" QWARN THEN THEN
       oSI OP,  TCUR !  EXIT THEN

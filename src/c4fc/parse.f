@@ -154,7 +154,9 @@ DEFER CADDR-UNARY ( -- n )              \ &X, defined with them
       TNEXT PARSE-TYPE TO s  Rparen WANT
       13 CEXPR TO v
       s T-STRUCT? IF ." c4fc: " TOK@ .WHERE ." : a constant was expected" CR ABORT THEN
-      s T-ARITH? IF s CTY !  v s CONVVAL EXIT THEN
+      s T-ARITH? IF
+         s t_int = CTY @ t_uint = AND W64? AND IF v 32 SEXT TO v THEN
+         s CTY !  v s CONVVAL EXIT THEN
       t_int CTY !  v EXIT THEN
    TK Lparen = IF TNEXT CONST-EXPR Rparen WANT EXIT THEN
    \ sizeof of a type, or of a string literal: its bytes and the NUL (M7b)

@@ -2116,6 +2116,86 @@ in test-c4lc plain, `-O` and `-minline`; the first in `C4FC_GEN_SWEEP` too.
 `src/tests/c4lc_edgaps.c` has each, its golden gcc's. (The wide constants and the variadics that glib's
 tests found are 14.24.)
 
+### 14.27 An `unsigned int` made an `int` at 64 bits (2026-12-20)
+
+At 64 bits `int` is the word and `unsigned int` keeps its values in
+[0, 2^32) (14.1). Converting one to the other emitted nothing, so the
+`int` held the unsigned value: `(int)4294967295u` was 4294967295, where
+every C with a 32-bit `int` gives -1. Nothing made of an unsigned could be
+below 0 as an `int`: not `-u`, not the difference of two unsigneds stored
+in an `int` or returned as one. Busybox's `isqrt` loops until
+`(int)shift >= 0` fails, so it looped forever, and `diff` hung on it; diff's
+`c[j] = -serial` and `line_compar`'s `return l0->serial - l1->serial` were
+wrong too (Busybox patches 0023 and 0024, now gone).
+
+**The rule:** at 64 bits an `unsigned int` made an `int` takes its sign
+from bit 31 -- the value C's 32-bit `int` would read from the same bits --
+by a sign-extension from bit 31 (`g:u2i?`, `g:sext! 32`). It is applied
+wherever a conversion to `int` is made:
+
+- a cast (`g:convert!`), and a cast in a constant (`p:convval/f`, from
+  `p:constcast` and `p:cfcast`): `case (int)0xFFFFFFFFu:` is `case -1:`;
+- an assignment, a compound assignment, a return and a bit-field store
+  (`g:sconv!`);
+- a local's initializer (`g:eminit/0`, which converts nothing else: the
+  narrow types are cut by their loads);
+- an argument for a parameter declared `int` (`g:pusharg`): the callee
+  sees what the assignment would have given it. Variadic arguments and
+  calls without a prototype are passed as they are, as before.
+- an inlined call (`-minline`): the tree pass casts an argument for an
+  `int` parameter to `int` at both sizes now (`t:cwrap`), as it did at 64
+  bits for a `long` (14.25). At 32 bits the cast generates nothing, but an
+  `unsigned` spliced into `int v` had kept its type there, so `v < 0`
+  compared unsigned (`neg(x - y)` was 0: wrong with the old compiler too).
+  c4fc's inliner, which stores each argument in a slot, converts it there
+  (`INL-ARGS`).
+
+**What it does to C4's own programs:** they get the 32-bit machine's
+answers. There `int` and `unsigned` are one word, so `(int)u`, `int i = u`
+and `f(u)` for `f(int)` already read bit 31 as the sign, and everything on
+the 64-bit disk is built for the 32-bit one too. libc says so already:
+`INT_MAX` is 2^31-1 at both sizes. That holds where libc writes `int` for
+C's `size_t` (`size_t` itself, unless `__C4IX_UNSIGNED_SIZE_T`, and
+`memcpy`, `malloc` and `snprintf`'s lengths): an `unsigned` of 2^31 or more
+passed there is negative at 64 bits now, as it always was at 32.
+
+**Why not a 32-bit `int`** (the other way to C's answers): `int` is the
+word in every program, image, libc and kernel c4 has, its loads, stores,
+pointer arithmetic and symbol records. A 32-bit `int` would change all of
+them, at 64 bits only, for the sake of the one conversion that was wrong.
+The rule here touches nothing but that conversion: an `int` made from an
+`int`, a `long`, a pointer, a `size_t` or an `unsigned long` is the word
+it was, and so is a literal (14.3: an unsuffixed literal up to 2^32-1 is an
+`int` at 64 bits, as before). The other direction already gave C's
+answers: an `int` made `unsigned` is cut to 32 bits, and `int` against
+`unsigned` meet in `unsigned`.
+
+Not done: a global's initializer is not converted (it never was, for any
+type), so `int g = 4294967295u;` at file scope is still 4294967295; a
+cast, `int g = (int)4294967295u;`, is -1.
+
+c4fc does the same (`U2I?`, gen.f's `CONVERT,`, `SCONV,`, `PUSH-ARG` and
+the local initializer; parse.f's constant cast) and writes the same bytes.
+
+What it changed: every unit of the 64-bit disk, the images and the CD
+compiled by the compiler before and after (1,814 at 64 bits; nothing at 32
+can change but under `-minline`, which no build uses). 400 units differ, each
+by the sign-extensions added. A compiler that names the line of each one
+showed what they are: Busybox, glib, vim, mc, PCRE2, ncurses, BearSSL,
+Dropbear and OpenSSH, ported C that is now given C's answers; and in C4's
+own code (libc, libc4ix, tls, sntp, winkit) and the float helpers c4lc
+splices in, conversions of values below 2^31 -- exponents, lengths, flags --
+which do not change. One idiom did: libc's `net.c` and `netdb.c` kept a
+host-order address positive in a word with `ntohl(x) & ALL32`, an
+`unsigned` then made an `int`. They write `(int)ntohl(x) & ALL32` now, the
+same value as before at both sizes. sntp's `s = (int)osec` is negative
+after 2038 at 64 bits now, as it always was at 32.
+
+Tests: `src/tests/c4lc_uint.c`, gcc's golden (the same at 32 and 64 bits),
+in test-c4lc-uint by the Lisp c4lc at 64 bits and lc64 and lc32, plain,
+`-O` and `-minline`; in `C4FC_GEN_SWEEP` and `C4SC_BACK_DIFF`. The old
+c4lc got 14 of its 47 lines wrong at 64 bits, and 2 at 32 under `-minline`.
+
 ## 15. Source maps: `-g` (track S, S0-S2, 2026-10-24)
 
 docs/c4-explorer.md §2 is the design. This section records what c4lc does.

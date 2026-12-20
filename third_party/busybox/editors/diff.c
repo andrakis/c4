@@ -376,7 +376,7 @@ static void equiv(struct line *a, int n, struct line *b, int m, int *c)
 	b[m + 1].value = 0;
 	j = 0;
 	while (++j <= m) {
-		c[j] = -(int)b[j].serial; /* c4lc: -unsigned wraps at 32 bits, an int is a word */
+		c[j] = -b[j].serial;
 		while (b[j + 1].value == b[j].value) {
 			j++;
 			c[j] = b[j].serial;
@@ -400,10 +400,10 @@ static int line_compar(const void *a, const void *b)
 {
 #define l0 ((const struct line*)a)
 #define l1 ((const struct line*)b)
-	/* not a difference made an int: c4lc's unsigned wraps at 32 bits, its int is a word */
-	if (l0->value != l1->value)
-		return l0->value < l1->value ? -1 : 1;
-	return l0->serial < l1->serial ? -1 : l0->serial > l1->serial;
+	int r = l0->value - l1->value;
+	if (r)
+		return r;
+	return l0->serial - l1->serial;
 #undef l0
 #undef l1
 }

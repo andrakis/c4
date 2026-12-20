@@ -1243,7 +1243,7 @@ C4SC_BACK_DIFF := c4_jailbreak factorial hello puts reverse \
                   tests c4lc_l2 global test_gcscan test-oisc test_printf \
                   c4lc_m4 c4lc_m4q c4lc_m4v c4lc_m7 c4lc_ll c4lc_m9 c4lc_m9lc \
                   c4lc_m10 c4lc_m10lc c4lc_m11lc c4lc_m12lc c4lc_m13lc \
-                  c4lc_linit c4lc_linitlc c4lc_h16 c4lc_u8 c4lc_u32
+                  c4lc_linit c4lc_linitlc c4lc_h16 c4lc_u8 c4lc_u32 c4lc_uint
 test-c4sc-back: c4sc-host c4sp $(C4RLINK) $(C4M)
 	@fail=0; for b in $(C4SC_BACK_DIFF); do \
 	   f=$(TESTS)/$$b.c; \
@@ -1914,7 +1914,7 @@ C4FC_GEN_SWEEP := hello puts reverse test_basic test_continue \
                   test_gcscan vararg2 test_vprintf c4_jailbreak \
                   c4lc_m4 c4lc_m4q c4lc_m4v c4lc_m4std c4lc_m7 c4lc_ll \
                   c4lc_m7fwd c4lc_m9 c4lc_m10 c4lc_linit c4lc_h16 c4lc_u8 \
-                  c4lc_u32 c4lc_long c4lc_size
+                  c4lc_u32 c4lc_long c4lc_size c4lc_uint
 
 test-c4fc: c4th c4th.c4r $(C4M) c4sp c4mp c4 c4l.c $(C4RDUMP)
 	# -D, -U and -I spaced and joined (-DNAME, -UNAME, -IDIR) in c4lc and
@@ -4717,6 +4717,32 @@ test-c4lc-land: $(LC32_BIN) $(LC64_BIN) c4m c4m32 $(C4CC)
 	@rm -f .land32.c4r .land64.c4r .landcc.c4r
 	@echo "test-c4lc-land: OK"
 PHONY += test-c4lc-land
+
+# an unsigned int made an int (src/tests/c4lc_uint.c, c4lc-design 14.27):
+# at 64 bits too its bit 31 is the sign, as C's 32-bit int has it, in a
+# cast, an assignment, an initializer, a return, an argument and a
+# constant. gcc's golden, the same at both sizes; the Lisp c4lc at 64
+# bits, lc64 and lc32, plain, -O and -minline; c4fc at 64 bits, its own
+# -O and -minline (and the bytes c4lc writes: C4FC_GEN_SWEEP; the compiled
+# c4lc's, C4SC_BACK_DIFF)
+test-c4lc-uint: c4sp $(LC32_BIN) $(LC64_BIN) c4m c4m32 c4th
+	@for f in "" "-O" "-minline"; do \
+	  ./c4sp src/c4sp/lisp/c4lc.lisp $$f $(TESTS)/c4lc_uint.c .uint_i.c4r > /dev/null && \
+	  ./c4m load-c4r.c -- .uint_i.c4r < /dev/null | cmp - src/c4sp/tests/expected/c4lc-uint.txt && \
+	  $(call lc64,) $$f $(TESTS)/c4lc_uint.c .uint64.c4r > /dev/null && \
+	  ./c4m load-c4r.c -- .uint64.c4r < /dev/null | cmp - src/c4sp/tests/expected/c4lc-uint.txt && \
+	  $(call lc32,) $$f $(TESTS)/c4lc_uint.c .uint32.c4r > /dev/null && \
+	  ./c4m32 load-c4r.c -- .uint32.c4r < /dev/null | cmp - src/c4sp/tests/expected/c4lc-uint.txt || \
+	  { echo "test-c4lc-uint: FAILED with '$$f'"; exit 1; }; \
+	  echo "  uint ok, gcc's answers at 32 and 64 bits: c4lc $$f"; done
+	@for m in "" "1 OPTIMIZE !" "-minline"; do \
+	  ./c4th $(C4FC_ALL) -e ": GO $$m S\" .uint_fc.c4r\" -o S\" $(TESTS)/c4lc_uint.c\" C4FC ; GO" > /dev/null 2>&1 && \
+	  ./c4m load-c4r.c -- .uint_fc.c4r < /dev/null | cmp - src/c4sp/tests/expected/c4lc-uint.txt || \
+	  { echo "test-c4lc-uint: c4fc FAILED with '$$m'"; exit 1; }; \
+	  echo "  uint ok, gcc's answers at 64 bits: c4fc $$m"; done
+	@rm -f .uint_i.c4r .uint64.c4r .uint32.c4r .uint_fc.c4r
+	@echo "test-c4lc-uint: OK"
+PHONY += test-c4lc-uint
 
 test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.c4r \
            $(LC32_BIN) $(LC64_BIN) c4m32 c4rlink32 $(C4RDUMP) c4mp $(FW_C4R)

@@ -30,7 +30,7 @@ unsigned long FAST_FUNC isqrt(unsigned long long N)
 		if ((unsigned long long)x * x > (N >> shift))
 			x--; /* whoops, that +1 was too much */
 		shift -= 2;
-	} while ((int32_t)shift >= 0); /* c4lc: an unsigned wraps at 32 bits, an int is a word */
+	} while ((int)shift >= 0);
 	return x;
 }
 

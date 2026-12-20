@@ -345,10 +345,11 @@ stays `/bin/sh` and the login shell.
   "working directory cannot be determined"), and a working `setjmp` and
   `longjmp` (§5), since every `exit`, subshell and error of ash's
   longjmps.
-- Patches `0015`-`0024` (§6). `0023` and `0024` are c4lc at 64 bits, whose
+- Patches `0015`-`0024` (§6). `0023` and `0024` were c4lc at 64 bits, whose
   `unsigned` wraps at 32 bits while its `int` is a word: an `unsigned` made
-  an `int` there is never below 0, and `diff` of two files that differ
-  hung.
+  an `int` there was never below 0, and `diff` of two files that differ
+  hung. c4lc gives C's answer now (c4lc-design 14.27, 2026-12-20), and the
+  two are gone.
 - `make test-c4ix-ash` (test-c4pc runs it too) runs one script of what
   configure asks for, under ash on C4IX and the host's `sh` here, and wants
   the same lines, at 32 and 64 bits.
@@ -722,8 +723,12 @@ Not needed after all: `memrchr`, `strverscmp`, `strsignal`, and
 | `0020-sort-month-no-strptime` | `sort -M` reads the month by a `strncasecmp` over the twelve names, not `strptime` (libc has none) |
 | `0021-sed-clean-up-if` | `sed.c` registers `sed_free_and_close_stuff` with `atexit` only where it is built (`FEATURE_CLEAN_UP`) |
 | `0022-test-setjmp-condition` | `test.c`'s `res = setjmp(leaving)` made a condition, as in `0016` |
-| `0023-isqrt-below-zero` | `isqrt`'s loop ends when `shift`, an `unsigned`, goes below 0 made an `int`. c4lc's `unsigned` wraps at 32 bits where its `int` is a word, so at 64 bits it never ended, and `diff` of two files that differ hung (`stone`'s bound). `(int32_t)`, as in `0014` |
-| `0024-diff-unsigned-to-int` | the same in `diff.c`: `equiv`'s `c[j] = -serial` was 4294967295 at 64 bits, not -1, and `line_compar`'s differences of two `unsigned`s were never below 0. Each made an `int` first, or compared |
+
+`0023-isqrt-below-zero` and `0024-diff-unsigned-to-int` (2026-12-20) were
+`isqrt`'s `(int)shift >= 0` and `diff.c`'s `c[j] = -serial` and
+`line_compar`'s differences of two `unsigned`s, each wrong at 64 bits until
+c4lc made an `unsigned` an `int` as C does (c4lc-design 14.27): removed
+the same day, diff as upstream has it.
 
 `make test-c4ix-tail` (2026-12-17; test-c4pc runs it too) holds `tail` against
 the host's at 32 and 64 bits: 90 answers, of files and of pipes; `ftpd

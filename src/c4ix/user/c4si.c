@@ -90,12 +90,17 @@
 // (VM 0): the disk's menu starts the hypervisor's entry by default, and
 // the systems vm create makes machines of are copied onto it too
 // (vm images, into its /vm/images). In a guest: no GRUB (the hypervisor
-// starts a guest's kernel itself), no CD, no swap; at its end c4si asks
-// the hypervisor (BOOTDEV, 36: the asker's own, nothing else) that the
-// machine boot from its disk with --root hd0p1 from its next start, which
-// the control's vm.cfg then says too (an older c4pc: the control's
-// Machines, its Options, Boots from: disk, by hand). --progress says which:
-// @boots disk, or @boots ask.
+// starts a guest's kernel itself), no CD, no swap. Put on the machine's
+// own disk (hd0), at its end c4si asks the hypervisor (BOOTDEV, 36: the
+// asker's own, nothing else) that the machine boot from it with --root
+// hd0p1 from its next start, which the control's vm.cfg then says too (an
+// older c4pc: the control's Machines, its Options, Boots from: disk, by
+// hand). --progress says which: @boots disk, ask (by hand) or other (not
+// its own disk). And as a guest has no CD unless one is given it, the
+// disk's /etc/pkg.conf asks the public repository first
+// (http://pkgs.jaithe.dev/), the CD's line kept only where this machine
+// has the CD; a pkg.conf the person changed (no stock CD line) is left
+// as it is. --progress: @repo URL.
 //
 // What is on the disk now is ERASED by an install: c4si says so, with
 // the disk's size, and goes on only when "yes" is typed (or the answers
@@ -1509,12 +1514,46 @@ static int write_records() {
     return 0;
 }
 
+// a guest's /etc/pkg.conf on the disk (above): the public repository's
+// line before the first repo line, the CD's line kept where CD. Only a
+// stock file is changed: one with the CD's line and not the public one.
+// 1 the public repository is its first now, 0 not
+static char *PUBREPO = "repo http://pkgs.jaithe.dev/";
+static int guest_pkgconf(int cd) {
+    char *p, *q, *o;
+    int n, put, has_cd, has_pub;
+    if ((n = uslurp("/mnt/install/etc/pkg.conf", text, sizeof text - 1)) <= 0) return 0;
+    text[n] = 0;
+    has_cd = 0; has_pub = 0;
+    p = text;
+    while (*p) {
+        if (line_is(p, "repo /mnt/c4pc/pkgs")) has_cd = 1;
+        if (line_is(p, PUBREPO)) has_pub = 1;
+        while (*p && *p != 10) ++p;
+        if (*p) ++p;
+    }
+    if (has_pub) return 1;
+    if (!has_cd) return 0;                                // the person's own: as it is
+    o = buf; put = 0; p = text;
+    while (*p) {
+        q = p; while (*q && *q != 10) ++q;
+        if (!put && !ustrncmp(p, "repo ", 5)) {
+            o = ustpcpy(o, "# the public repository (c4si: this machine is the hypervisor's, with no CD)\n");
+            o = ustpcpy(o, PUBREPO); *o = 10; ++o; put = 1;
+        }
+        if (!cd && line_is(p, "repo /mnt/c4pc/pkgs")) { p = *q ? q + 1 : q; continue; }
+        while (p < q) { *o = *p; ++o; ++p; }
+        if (*p) { *o = 10; ++o; ++p; }
+    }
+    return write_file("/mnt/install/etc/pkg.conf", buf, o - buf) >= 0;
+}
+
 // the system onto DEV1, mounted at /mnt/install: / as it is, but /proc,
 // /tmp and /mnt, and the components left out; /boot, the menu, and the
 // hypervisor's systems where its versions are chosen. 0, or 1
 static int put_system(char *disk, int d, int p1, char *dev1, int guest) {
     char *av[4], t[16];
-    int k, hv, asked;
+    int k, hv, asked, repo;
     ustrcpy(buf, "the system, "); ustrcat(buf, uitoa(kb_all / 1024, t)); ustrcat(buf, " MB ");
     if (bypkg) ustrcat(buf, "in packages");
     else { ustrcat(buf, "in "); ustrcat(buf, uitoa(files_all, t)); ustrcat(buf, " files"); }
@@ -1562,6 +1601,7 @@ static int put_system(char *disk, int d, int p1, char *dev1, int guest) {
     if (write_apps() < 0) warn("/etc/desktop.apps could not be written");
     if (a_hostname[0]) { k = ustrlen(a_hostname); a_hostname[k] = 10; write_file("/mnt/install/etc/hostname", a_hostname, k + 1); a_hostname[k] = 0; }
     if (write_conf(disk) < 0) warn("/etc/install.conf could not be written");
+    repo = guest && guest_pkgconf(boot_disc());
     if (!bypkg) write_records();
     step("finish", "writing everything out");
     ksys(SYS_SYNC, 0, 0, 0);
@@ -1572,14 +1612,16 @@ static int put_system(char *disk, int d, int p1, char *dev1, int guest) {
         k = run("/bin/eject", 1, av);
         if (progress) uprintf("@eject %s\n", k == 0 ? "ok" : "failed");
     }
-    // a guest: from its next start, its disk (the hypervisor asked)
+    // a guest, put on its own disk (hd0): from its next start, that disk,
+    // / on DEV1 (the hypervisor asked: its answer says)
     asked = 0;
-    if (guest) {
-        *(int *)R_A0 = 1; *(int *)R_A1 = 0; *(int *)R_A2 = 0; *(int *)R_A3 = 0;
+    if (guest && !ustrcmp(disk, "hd0")) {
+        *(int *)R_A0 = 1; *(int *)R_A1 = (int)dev1; *(int *)R_A2 = ustrlen(dev1); *(int *)R_A3 = 0;
         *(int *)R_CMD = C_BOOTDEV;
         asked = *(int *)R_RES >= 0;
         if (progress) uprintf("@boots %s\n", asked ? "disk" : "ask");
-    }
+    } else if (guest && progress) uprintf("@boots other\n");
+    if (repo && progress) uprintf("@repo http://pkgs.jaithe.dev/\n");
     if (progress) { uprintf("@done %d %d %s\n", kb_done, n_files, disk); return 0; }
     uprintf("\n");
     if (upgrade) uprintf("  c4si: upgraded: %d files written, %d directories, %d MB; your own files as they were", n_files, n_dirs, kb_done / 1024);
@@ -1587,7 +1629,11 @@ static int put_system(char *disk, int d, int p1, char *dev1, int guest) {
     if (n_bad) uprintf(" (%d left out: above)", n_bad);
     if (guest && asked) {
         uprintf(".\n  It boots from %s from its next start (the hypervisor was asked):\n", disk);
-        uprintf("  reboot. / is %s's, every change kept.\n", dev1);
+        uprintf("  reboot. / is %s's, every change kept. If the hypervisor restarts\n", dev1);
+        uprintf("  before this machine does, set Boots from: disk in Machines.\n");
+    } else if (guest && ustrcmp(disk, "hd0")) {
+        uprintf(".\n  %s is not this machine's own disk: the hypervisor boots its hd0. Give\n", disk);
+        uprintf("  it to a machine as its disk (Machines' Hardware) to boot it.\n");
     } else if (guest) {
         uprintf(".\n  Shut this machine down. In the control's Machines, its Options: Boots\n");
         uprintf("  from, disk. It starts from %s then: / is %s's, every change kept.\n", disk, dev1);
@@ -1595,6 +1641,7 @@ static int put_system(char *disk, int d, int p1, char *dev1, int guest) {
         uprintf(".\n  C4IX boots from %s now: take the CD out (or boot from the disk first,\n", disk);
         uprintf("  the VM's BIOS settings) and reboot. / is %s's: every change is kept.\n", dev1);
     }
+    if (repo) uprintf("  Packages: pkg asks http://pkgs.jaithe.dev/ first (/etc/pkg.conf).\n");
     uprintf("\n");
     return 0;
 }

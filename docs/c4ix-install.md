@@ -439,11 +439,16 @@ and copies the systems Machines makes machines of onto the
 disk's /vm/images (`vm images`, from the CD): the disk is then the
 hypervisor's, needing no CD. Run in a guest of the hypervisor, it writes
 no GRUB (the hypervisor starts the guest's kernel itself), needs no CD
-and makes no swap partition; at its end it asks the hypervisor that the
-machine boot from its disk with `--root hd0p1` from its next start
-(`vm boot disk`, BOOTDEV): a restart boots what it installed, and the
-control's vm.cfg says so too. On a c4pc before 2026-12-21 it says to set
-Machines' Options, Boots from: disk, by hand.
+and makes no swap partition. Put on the machine's own disk (hd0), at
+its end it asks the hypervisor that the machine boot from it, / on the
+partition it made (`--root hd0p1`), from its next start (`vm boot disk
+hd0p1`, BOOTDEV): a restart boots what it installed, and the control's
+vm.cfg says so too. If the hypervisor itself restarts before the machine
+does, the ask is lost: set Boots from: disk in Machines. On a c4pc before
+2026-12-21 it says to do that by hand. A guest has no CD unless one is
+given it, so the new disk's /etc/pkg.conf asks the public repository
+(`http://pkgs.jaithe.dev/`) first, the CD's line kept only where the
+machine has the C4PC CD (docs/c4ix-packages.md).
 docs/c4pc-hypervisor.md has the rest.
 
 ## Not yet

@@ -3622,6 +3622,17 @@ disk-pkgs: c4ix-pkgs
 # the names and menu lines against the disk's own, private files refused
 test-pkgs-build: c4ix-pkgs
 	python3 -I tools/test-mkpkg.py $(PKG_ARGS)
+# pkgs/base-symbols.list, the table mkpkg gives each package its needs-base:
+# from (tools/pkgabi.py; docs/c4ix-packages.md, "The base a package needs"):
+# each symbol base's libraries export, with the oldest base known to have it.
+# PKG_ABI_BASES: the base packages to learn from, the sets kept in ~/c4pkgs.
+# What the table has already is kept. Run after a publish, and commit it: a
+# symbol it has not is taken as new in the base being built, which is never
+# too little, only more than may be needed
+PKG_ABI_BASES ?= $(wildcard $(HOME)/c4pkgs/2*Z-*/ix*/base-*.pkg)
+pkg-abi-table:
+	python3 -I tools/pkgabi.py table --keep pkgs/base-symbols.list pkgs/base-symbols.list $(PKG_ABI_BASES)
+.PHONY: pkg-abi-table
 # pkg in C4IX (src/c4pc/test-pkg.sh): the packages on a disk, installed
 # into another with -R and onto the running system, refused where they
 # must be, removed; at 32 bits and at 64. The CD part and the QEMU part

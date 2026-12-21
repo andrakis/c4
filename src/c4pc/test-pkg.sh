@@ -1,5 +1,5 @@
 #!/bin/bash
-# test-pkg.sh [32|64|cd|qemu|desk|all] -- pkg, C4IX's packages (docs/c4ix-packages.md),
+# test-pkg.sh [32|64|base|cd|qemu|desk|all] -- pkg, C4IX's packages (docs/c4ix-packages.md),
 # in C4IX on c4pc-host: the 32-bit system (c4pc-host) and the 64-bit one
 # (c4pc-host64w). make test-pkg.
 #
@@ -36,6 +36,9 @@ fi
 rm -rf $W && mkdir -p $W/repo
 for d in INDEX INDEX.sig ix32 ix64 all; do [ -e $REPO/$d ] && cp -al $REPO/$d $W/repo/; done
 python3 -I $HERE/pkgcheck.py extra $REPO $W/repo/extra > /dev/null || { echo "test-pkg: pkgcheck extra failed"; exit 1; }
+for b in 32 64; do
+  python3 -I $HERE/pkgcheck.py basereq $W/repo/nb$b $b > /dev/null || { echo "test-pkg: pkgcheck basereq failed"; exit 1; }
+done
 cp .c4pc/bin/c4ix-pkg.c4r $W/repo/pkg32.c4r
 # the key the packages' INDEX may be signed with (PKG_SIGN), for /etc/pkg/keys
 cp src/c4ix/pkg-keys/c4pkg.pub $W/repo/c4pkg.pub
@@ -131,6 +134,54 @@ run64 () {
   grepo $o "i doom-shareware:all" && ok "doom-shareware, arch all: installed" || bad "doom-shareware at 64 bits"
   echo; for p in vi-64 btop-64 doom-shareware; do python3 -I $HERE/pkgcheck.py has $W/t64.img $(pk $p) || fail=1; done
   PATH=$PATH:/sbin e2fsck -fn $W/t64.img > $W/fsck64.txt 2>&1 && ok "e2fsck: the target is clean" || bad "e2fsck: $(tail -3 $W/fsck64.txt)"
+}
+
+# The base a package needs (needs-base:, pkg.c's base_first), at 32 and at
+# 64 bits, with small packages pkgcheck.py basereq makes: base-BITS 1-c4.1
+# into a blank target; nb-BITS, which needs base 1-c4.5, refused where no
+# repository has one, and where no one says yes; -n -P plans base first; -y
+# installs base 1-c4.5, then nb; base put back to 1-c4.1 with -f, and verify
+# says nb needs more; upgrade nb-BITS alone (to 1-c4.6), -y: base first again
+runbase () {
+  local b=$1 host disk kern
+  echo "  ---   the base a package needs, $b bits"
+  if [ $b = 32 ]; then host=./c4pc-host disk=$IMAGES/disk kern=$IMAGES/c4ix32.c4r
+  else host=./c4pc-host64w disk=.c4pc/disk64 kern=.c4pc/disk64/c4ix.c4r
+       [ -f $W/repo/pkg64.c4r ] || { bad "no .c4pc/disk64/c4ix-pkg.c4r"; return; }; fi
+  mke2fs -q -t ext2 -b 1024 $W/tb$b.img 16M
+  local r="/mnt/r/nb$b"
+  printf '%s\n' 'mount hd0 /mnt/r' 'mount hd1 /mnt/t' "cp /mnt/r/pkg$b.c4r /bin/pkg" \
+    "pkg -R /mnt/t --repo $r/old install base-$b" 'echo ==1' \
+    "pkg -R /mnt/t --repo $r/old --repo $r/app install nb" 'echo ==2' \
+    "pkg -R /mnt/t --repo $r/new install nb" 'n' 'echo ==3' \
+    "pkg -R /mnt/t --repo $r/new -n -P install nb" 'echo ==4' \
+    "pkg -R /mnt/t --repo $r/new -y install nb" 'pkg -R /mnt/t list' 'echo ==5' \
+    "pkg -R /mnt/t --repo $r/old -f install base-$b" 'pkg -R /mnt/t verify' 'echo ==6' \
+    "pkg -R /mnt/t --repo $r/newer -y upgrade nb-$b" 'pkg -R /mnt/t list' 'pkg -R /mnt/t verify' 'echo ==7' \
+    'cd /' 'umount /mnt/t' 'umount /mnt/r' 'exit' > $W/inb$b.txt
+  timeout 900 $host --mmu -m 192 -d $disk --disk $W/repo.img --disk $W/tb$b.img $kern < $W/inb$b.txt > $W/outb$b.txt 2>&1
+  local o=$W/outb$b.txt
+  tr -d '\r' < $o > $o.t && mv $o.t $o
+  sec () { awk -v a="==$1" -v b="==$2" '$0==a{on=1;next} $0==b{on=0} on' $o; }
+  local need="nb-$b: needs base 1-c4.5 or newer, and this system has base-$b 1-c4.1"
+  grep -qE "^(pkg: )?installing base-$b 1-c4.1 " $o && ok "base-$b 1-c4.1 into the blank target" || bad "the old base"
+  sec 1 2 | grep -qF "$need: no repository has a new enough one (the newest is 1-c4.1)" && ! sec 1 2 | grep -q "installing nb-" \
+    && ok "nb, needing base 1-c4.5, with no newer base anywhere: refused, both versions named" || bad "no newer base: $(sec 1 2 | grep -v '^$' | head -3)"
+  sec 2 3 | grep -qF "$need" && sec 2 3 | grep -qE "or -y to have it done first|pkg upgrade base-$b first" && ! sec 2 3 | grep -q "installing " \
+    && ok "... with one in the repository, no -y and no yes: refused, saying what to do" || bad "no -y: $(sec 2 3 | grep -v '^$' | head -3)"
+  sec 3 4 | grep -E "^@need " | head -2 | tr '\n' ' ' | grep -qE "^@need base-$b 1-c4.5 ix$b [0-9]+ @need nb-$b 1-c4.5 " \
+    && ok "-n -P: @need base-$b 1-c4.5 first, then nb-$b" || bad "-n -P: $(sec 3 4 | grep '^@' | head -3)"
+  sec 4 5 | grep -E "installing (base|nb)-" | tr '\n' ' ' | grep -qE "installing base-$b 1-c4.5 .*installing nb-$b 1-c4.5 " \
+    && sec 4 5 | grep -qE "^i base-$b:ix$b 1-c4.5 " && sec 4 5 | grep -qE "^i nb-$b:ix$b 1-c4.5 " \
+    && ok "-y: base-$b 1-c4.5 installed first, then nb-$b" || bad "-y: $(sec 4 5 | grep -v '^$' | head -4)"
+  sec 5 6 | grep -qF "nb-$b: needs base 1-c4.5 or newer, and base-$b is 1-c4.1" \
+    && ok "verify, base put back to 1-c4.1 with -f: nb-$b needs a newer one" || bad "verify: $(sec 5 6 | grep -v '^$' | tail -3)"
+  sec 6 7 | grep -qE "^i base-$b:ix$b 1-c4.5 " && sec 6 7 | grep -qE "^i nb-$b:ix$b 1-c4.6 " && sec 6 7 | grep -q "every file is as it was installed" \
+    && ok "upgrade nb-$b alone, -y: base-$b 1-c4.5 first, nb-$b 1-c4.6, verify clean" || bad "upgrade: $(sec 6 7 | grep -v '^$' | head -4)"
+  python3 -I $HERE/pkgcheck.py cat $W/tb$b.img /usr/share/nbtest/base.txt | grep -qx "base five" \
+    && python3 -I $HERE/pkgcheck.py cat $W/tb$b.img /usr/share/nbtest/nb.txt | grep -qx "nb six" \
+    && ok "the target holds base 1-c4.5's file and nb 1-c4.6's" || bad "the target's files"
+  PATH=$PATH:/sbin e2fsck -fn $W/tb$b.img > $W/fsckb$b.txt 2>&1 && ok "e2fsck: the target is clean" || bad "e2fsck: $(tail -3 $W/fsckb$b.txt)"
 }
 
 # The install CD (c4pc.iso, make c4pc.iso): its /pkgs, the public packages,
@@ -232,6 +283,7 @@ rundesk () {
     || ok "Go > Accessories after pkg remove vi-32, the desktop still running: btop, no vi"
 }
 
-case $WHICH in 32) run32 ;; 64) run64 ;; cd) runcd ;; qemu) runqemu ;; desk) rundesk ;; *) run32; run64; runcd; runqemu; rundesk ;; esac
+case $WHICH in 32) run32 ;; 64) run64 ;; base) runbase 32; runbase 64 ;; cd) runcd ;; qemu) runqemu ;; desk) rundesk ;;
+  *) run32; run64; runbase 32; runbase 64; runcd; runqemu; rundesk ;; esac
 [ $fail = 0 ] && [ -z "${C4_KEEP_SCRATCH:-}" ] && rm -rf "$W"   # passed: its scratch goes (failed, or C4_KEEP_SCRATCH=1: kept, for a look)
 [ $fail = 0 ] && echo "test-pkg: OK" || { echo "test-pkg: FAILED (logs in $W)"; exit 1; }

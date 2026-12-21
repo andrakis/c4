@@ -88,12 +88,14 @@ open(sys.argv[2], "wb").write(b)' $W/k1 $W/k0 || bad "$w: the older kernel"
   printf 'rm %s\nwrite %s %s\n' $K $W/k0 $K > $W/dbg; debugfs -w -f $W/dbg "$D?offset=$off" > $W/put.log 2>&1
   D0=$W/hd0-$w.img; cp --sparse=always $D $D0
   boot b$w disk "expect:c4ix-sh" "sleep:8" "cmd:echo ==V" "cmd:cat /proc/version" "cmd:mount hd1 /tmp/r" "cmd:echo ==U" \
-    "send:pkg --repo /tmp/r/r2 upgrade\\n" "expect:[y/N]" "cmd:n" "cmd:echo ==W" "cmd:cat /proc/version" "cmd:ls /boot" "cmd:echo ==S" \
-    "cmd:sh" "cmd:exit" "cmd:echo ==A" "cmd:pkg --repo /tmp/r/r2 upgrade" "cmd:echo ==T" \
-    "send:pkg --repo /tmp/r/r3 upgrade\\n" "expect:[y/N]" "send:y\\n" "expect:restarting the machine" "sleep:8"
+    "send:pkg --repo /tmp/r/r2 upgrade\\n" "expect:[Y/n]" "send:y\\n" "expect:[y/N]" "cmd:n" "cmd:echo ==W" "cmd:cat /proc/version" "cmd:ls /boot" "cmd:echo ==S" \
+    "cmd:sh" "cmd:exit" "cmd:echo ==A" "cmd:pkg --repo /tmp/r/r2 -y upgrade" "cmd:echo ==T" \
+    "send:pkg --repo /tmp/r/r3 upgrade\\n" "expect:[Y/n]" "send:\\n" "expect:[y/N]" "send:y\\n" "expect:restarting the machine" "sleep:8"
   sec b$w V U | grep -qx "release 0" || bad "$w: the older kernel is not the one that booted: $(sec b$w V U | tr '\n' ' ')"
   sec b$w U W | grep -q "^pkg: the new kernel first: base-$w needs it" && sec b$w U W | grep -q "^pkg: installing kernel-$w $k2 " && ! sec b$w U W | grep -q "installing base-" &&
     ok "$w: pkg upgrade puts in kernel $k2 and leaves the base until it runs" || bad "$w: the first upgrade: $(sec b$w U W | tail -8 | tr '\n' ' ')"
+  sec b$w U W | grep -q "^pkg: 1 package to upgrade:" && sec b$w U W | grep -qE "^  kernel-$w:ix$w [^ ]+ -> $k2 \([0-9]+ KB\)" && sec b$w U W | grep -q "more wait for the new kernel" &&
+    ok "$w: pkg upgrade at a terminal lists what it will upgrade and asks first [Y/n]" || bad "$w: the upgrade's question: $(sec b$w U W | head -6 | tr '\n' ' ')"
   sec b$w U W | grep -q "Not restarted" && sec b$w W S | grep -qx "release 0" && ok "$w: asked for a restart; \"n\" leaves it running" || bad "$w: after \"n\": $(sec b$w U S | tail -8 | tr '\n' ' ')"
   sec b$w W S | grep -qx "c4ix$w.c4r.old" && ok "$w: the old kernel is kept in /boot" || bad "$w: /boot: $(sec b$w W S | tr '\n' ' ')"
   sec b$w S A | grep -q "^A new kernel is installed" && ok "$w: a login says that a restart is wanted" || bad "$w: the login says nothing"
@@ -105,7 +107,7 @@ open(sys.argv[2], "wb").write(b)' $W/k1 $W/k0 || bad "$w: the older kernel"
   [ "$(grep -c '^submenu "The kernel before' $W/grub$w.cfg)" = 1 ] && [ "$(grep -c "module $K.old " $W/grub$w.cfg)" = "$(grep -c "^  module $K " $W/grub$w.cfg)" ] &&
     ok "$w: the menu has the old kernel once, with every entry" || bad "$w: grub.cfg: $(grep -n 'submenu\|module' $W/grub$w.cfg | tr '\n' ' ')"
   boot c$w disk "expect:c4ix-sh" "sleep:8" "cmd:echo ==V" "cmd:cat /proc/version" "cmd:mount hd1 /tmp/r" "cmd:echo ==U" \
-    "cmd:pkg --repo /tmp/r/r2 upgrade" "cmd:echo ==W" "cmd:sh" "cmd:exit" "cmd:echo ==L" "cmd:pkg list" "cmd:pkg verify" "cmd:echo ==M" "${END[@]}"
+    "cmd:pkg --repo /tmp/r/r2 -y upgrade" "cmd:echo ==W" "cmd:sh" "cmd:exit" "cmd:echo ==L" "cmd:pkg list" "cmd:pkg verify" "cmd:echo ==M" "${END[@]}"
   sec c$w V U | grep -qx "release 3" && sec c$w V U | grep -q "^calls [1-9]" && ok "$w: started again: the new kernel" || bad "$w: after the restart: $(sec c$w V U | tr '\n' ' ')"
   sec c$w U W | grep -q "^pkg: installing base-$w $b2 " && ! sec c$w U W | grep -qi "restart" && ok "$w: the base goes in now, and nothing is asked" || bad "$w: the second upgrade: $(sec c$w U W | tail -5 | tr '\n' ' ')"
   sec c$w U W | grep -o "^pkg: installing [a-z]*" | tr '\n' ' ' | grep -q "installing base .*installing busybox" && ok "$w: the base before busybox, which needs it" || bad "$w: the order: $(sec c$w U W | grep '^pkg: inst' | tr '\n' ' ')"

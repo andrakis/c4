@@ -10,7 +10,9 @@
 #  - tyrian holds none of Tyrian 2.1's data, and no menu line for it;
 #  - the packages' /usr/games/bin names are the disk manifest's, and
 #    their menu lines the disk's desktop.apps (less Tyrian 2.1's);
-#  - a planted private file stops the build: by name, and by SHA-256.
+#  - a planted private file stops the build: by name, and by SHA-256;
+#  - needs-base: (tools/pkgabi.py check): what each package imports from
+#    base is in the base it names, where that base is at hand.
 import gzip, hashlib, io, os, re, subprocess, sys, tarfile, tempfile
 
 argv = sys.argv[1:]
@@ -243,6 +245,25 @@ for arch, disk in (('ix32', DISK32), ('ix64', DISK64)):
     want_sys = [f'{n}-{w}' for n in ('base', 'busybox', 'desktop', 'ssh', 'devel', 'src')]
     check(all(n in names for n in want_sys), f'{arch}: the system packages {", ".join(want_sys)}'
           + ('' if all(n in names for n in want_sys) else f': not {[n for n in want_sys if n not in names]}'))
+
+    # needs-base: (tools/pkgabi.py): base and the kernel say none; mc's names
+    # a version, which no pkg-new needs more than (an old pkg installs it)
+    nb = {st['name']: st.get('needs-base') for st in idx if st['arch'] == arch}
+    check(not nb.get('base-' + w) and not nb.get('kernel-' + w), f'{arch}: base-{w} and kernel-{w} need no base')
+    if 'mc-' + w in nb:
+        check(bool(nb['mc-' + w]), f'{arch}: mc-{w} says the base it needs ({nb["mc-" + w]})')
+
+# the lint: each package's programs import from base only what the base its
+# needs-base: names exports; that base is at hand where it is this build's,
+# or one of the sets kept here (PKG_ABI_BASES, else ~/c4pkgs's)
+import glob
+bases = os.environ.get('PKG_ABI_BASES')
+bases = bases.split() if bases is not None else sorted(glob.glob(os.path.expanduser('~/c4pkgs/2*Z-*/ix*/base-*.pkg')))
+r = subprocess.run([sys.executable, '-I', os.path.join(os.path.dirname(__file__), 'pkgabi.py'), 'check', OUT] + bases,
+                   capture_output=True, text=True)
+print(r.stdout.strip())
+check(r.returncode == 0, f'every package imports from base only what the base it names has ({len(bases)} older bases at hand)'
+      + ('' if r.returncode == 0 else ': ' + r.stderr.strip()[-300:]))
 
 print(f'test-pkgs-build: {"FAILED " + str(len(fails)) if fails else "OK"}')
 sys.exit(1 if fails else 0)

@@ -309,7 +309,7 @@ static void build_comps() {
     while (c < ncomp) {
         c_shown[c] = c_here[c] && !is_yes(c_hidden[c]);
         c_had[c] = up_mode() && (!d_conf[ch_disk] || has_word(had, c_name[c]));
-        c_on[c] = is_yes(c_required[c]) || (up_mode() ? c_had[c] : c_default[c][0] != 'n');
+        c_on[c] = is_yes(c_required[c]) || (up_mode() ? c_had[c] : c_default[c][0] != 'n' || (p_hv && !ustrcmp(c_name[c], "hypervisor")));
         c_svc[c] = 0;
         ++c;
     }
@@ -533,7 +533,7 @@ static int write_answers() {
 static char plan[LN], plan_err[LN];
 static int plan_ok;
 static char *st_name[8], *st_label[8];
-static int nst, cur_st, done_kb, all_kb, files, n_warn, ejected, t0, t1, failed;
+static int nst, cur_st, done_kb, all_kb, files, n_warn, ejected, t0, t1, failed, booted_disk;
 static char cur_path[LN], cur_comp[64], warns[4 * 96], err[LN], done_disk[16], wait_note[LN];
 
 static int secs() { int t[2]; if (uclock(1, t) < 0) return 0; return t[0]; }
@@ -648,7 +648,7 @@ static void steps_init() {
 static void start_install() {
     char *av[5];
     steps_init();
-    done_kb = 0; all_kb = kb_chosen(); files = 0; n_warn = 0; ejected = 0 - 1; err[0] = 0; done_disk[0] = 0; failed = 0;
+    done_kb = 0; all_kb = kb_chosen(); files = 0; n_warn = 0; ejected = 0 - 1; booted_disk = 0; err[0] = 0; done_disk[0] = 0; failed = 0;
     cur_path[0] = 0; cur_comp[0] = 0; warns[0] = 0; warns[96] = 0; warns[192] = 0; warns[288] = 0;
     t0 = secs(); t1 = t0;
     page = PG_INSTALL;
@@ -679,6 +679,7 @@ static void install_line(char *pl) {
         out("warning: ", pl + 6);
     }
     else if (!ustrncmp(pl, "@eject ", 7)) ejected = !ustrcmp(pl + 7, "ok");
+    else if (!ustrncmp(pl, "@boots ", 7)) booted_disk = !ustrcmp(pl + 7, "disk");
     else if (!ustrncmp(pl, "@done ", 6)) {
         word_of(pl, 1, tmp, 32); done_kb = uatoi(tmp);
         word_of(pl, 2, tmp, 32); files = uatoi(tmp);
@@ -1022,7 +1023,7 @@ static void page_confirm(int x, int y, int w, int h, int foc) {
         while (r < nvrow) { if (vrow[r] >= 0 && v_in[vrow[r]]) { if (n) o = ustpcpy(o, ", "); o = ustpcpy(o, v_summary[vrow[r]]); if (vrow[r] == vdef) o = ustpcpy(o, " (starts)"); ++n; } ++r; }
         o = ustpcpy(o, "; "); o = ustpcpy(o, sizes[ch_size]); o = ustpcpy(o, "; waits "); o = num(o, waits[ch_wait]); o = ustpcpy(o, " s"); *o = 0;
         ry = ry + LINE * wrap(lx, ry, w - 110, 3, msg, C_DARK) + 3;
-    } else { d_text(x, ry, C_DARK, F_BOLD, "Boots:"); d_text(lx, ry, C_DARK, F_SANS, "by the hypervisor (no GRUB): Machines' Options, Boots from disk"); ry = ry + 18; }
+    } else { d_text(x, ry, C_DARK, F_BOLD, "Boots:"); d_text(lx, ry, C_DARK, F_SANS, "by the hypervisor (no GRUB): from its disk, once installed"); ry = ry + 18; }
     ry = ry + 8;
     d_rect(x, ry, w, 1, C_SHADOW);
     ry = ry + 10;
@@ -1103,7 +1104,7 @@ static void page_done(int x, int y, int w, int h) {
     *o = 0;
     ry = y + 26 + LINE * wrap(x, y + 26, w, 4, msg, C_DARK) + 12;
     if (dry) return;
-    if (p_guest) { wrap(x, ry, w, 4, "Shut this machine down. In the control's Machines, its Options: Boots from, disk. It starts from the disk then.", C_DARK); return; }
+    if (p_guest) { wrap(x, ry, w, 4, booted_disk ? "It boots from its disk from its next start (c4si asked the hypervisor): restart it. / is the disk's, every change kept." : "Shut this machine down. In the control's Machines, its Options: Boots from, disk. It starts from the disk then.", C_DARK); return; }
     if (ejected == 1) d_text(x, ry, C_OKG, F_SANS, "The CD has been ejected.");
     else if (ejected == 0) d_text(x, ry, C_RED, F_SANS, "The CD drive did not eject the disc: take the CD out.");
     else d_text(x, ry, C_DARK, F_SANS, "The CD is still in: take it out, or the PC may boot it again.");
@@ -1322,8 +1323,26 @@ void installer_mouse(struct win *w, int ev, int x, int y, int cw, int ch) {
         if (k == 2) set_swap(dswap.sel);
         if (k) { focus = 1; mark_win_dirty(w); return; }
     }
+    // the wheel scrolls the list as far as its last row at the bottom, no
+    // further (it went on to the last row at the top, the rest blank, the
+    // thumb under the track); the chosen row follows, kept in sight
     if (ev == E_WHEEL) {
-        if (page == PG_COMPS) { top_c = top_c + y * 3; if (top_c > nrow - 1) top_c = nrow - 1; if (top_c < 0) top_c = 0; if (sel_c < top_c) sel_c = top_c; }
+        if (page == PG_COMPS) {
+            nr = list_rows(ph - 22 - 98);
+            top_c = top_c + y * 3;
+            if (top_c > nrow - nr) top_c = nrow - nr;
+            if (top_c < 0) top_c = 0;
+            if (sel_c < top_c) sel_c = top_c;
+            if (sel_c >= top_c + nr) sel_c = top_c + nr - 1;
+        }
+        if (page == PG_BOOT) {
+            nr = list_rows(ph - 22 - 162);
+            top_v = top_v + y * 3;
+            if (top_v > nvrow - nr) top_v = nvrow - nr;
+            if (top_v < 0) top_v = 0;
+            if (sel_v < top_v) sel_v = top_v;
+            if (sel_v >= top_v + nr) sel_v = top_v + nr - 1;
+        }
         mark_win_dirty(w);
         return;
     }
@@ -1368,7 +1387,7 @@ void installer_mouse(struct win *w, int ev, int x, int y, int cw, int ch) {
             }
         }
     } else if (page == PG_BOOT) {
-        lh = ph - 22 - 132; nr = list_rows(lh);
+        lh = ph - 22 - 162; nr = list_rows(lh);         // as page_boot draws it
         if ((k = ui_scroll_click(x, y, px + pw - 18, py + 24, lh - 4, nvrow, nr, top_v)) >= 0) top_v = k;
         else if (ui_hit(x, y, px, py + 24, pw - 18, nr * RH)) {
             r = top_v + (y - py - 24) / RH;
@@ -1418,9 +1437,10 @@ void installer_tick(struct win *w) {
     if (any || job == J_INSTALL) mark_win_dirty(w);
 }
 // one key of -k's a tick (every 40 ms) while nothing runs: '|' Enter, '~'
-// Tab, '^' Esc, '<' '>' '{' '}' the arrows, '#' Backspace, the rest themselves
+// Tab, '^' Esc, '<' '>' '{' '}' the arrows, '#' Backspace, '_' the wheel down
+// a notch over the list (it says where the list is then), the rest themselves
 void installer_fast(struct win *w) {
-    int c, code;
+    int c, code, ph, nr, top, n;
     if (!feed || job != J_NONE || page == PG_PROBE) return;
     c = *feed;
     if (!c) { feed = 0; wk_timer(w->id, 2, 0); return; }
@@ -1434,6 +1454,18 @@ void installer_fast(struct win *w) {
     else if (c == '{') { code = KEY_UP; c = 0; }
     else if (c == '}') { code = KEY_DOWN; c = 0; }
     else if (c == '#') { code = KEY_BACK; c = 8; }
+    else if (c == '_' && (page == PG_COMPS || page == PG_BOOT)) {
+        // the wheel turned down a notch over the list, and where the list
+        // is then said: the rows shown of how many (test-c4pc-install's
+        // case 7: the last row at the bottom, not at the top)
+        installer_mouse(w, E_WHEEL, 0, 1, wk_client_w(w), wk_client_h(w));
+        ph = wk_client_h(w) - BAR_H - 24;
+        if (page == PG_COMPS) { nr = list_rows(ph - 22 - 98); top = top_c; n = nrow; }
+        else { nr = list_rows(ph - 22 - 162); top = top_v; n = nvrow; }
+        if (nr > n) nr = n;
+        printf("installer: wheel: rows %d to %d of %d\n", top + 1, top + nr, n);
+        return;
+    }
     else if (c >= 'a' && c <= 'z') code = c - 32;
     else if (c == '-') code = 189;
     else if (c == '+') code = 187;

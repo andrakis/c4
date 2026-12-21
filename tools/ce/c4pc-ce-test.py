@@ -18,8 +18,13 @@
 #   1. VM 0 makes two 64-bit guests, db and web (vm create ... bits=64:
 #      256 MB, a 1 GB disk), and up: each boots the 64-bit C4IX;
 #      c4si -a in each puts C4IX on its hd0 (components=base ce,
-#      services=ce, swap=0: a guest copies the running system); each then
-#      boots from its disk (boot -, args --root hd0p1).
+#      services=ce, swap=0: a guest copies the running system) and asks
+#      the hypervisor that it boot from its disk (BOOTDEV, "@boots disk").
+#      db is restarted from inside (reboot): it comes up from its disk (no
+#      archive unpacked), and its vm.cfg says boot -, args --root hd0p1,
+#      archive (the one it had) without being edited. web, stopped: vm boot
+#      web archive and vm boot web disk in VM 0 change its vm.cfg each way;
+#      vm up then boots it from its disk.
 #   2. The store to db: nc from VM 0 into db's /var/ce, tar x into
 #      /var/ce/db. db: ce on --roles db. web: ce on --roles api,web
 #      --cedb db:7070 (db by its name on the switch).
@@ -245,12 +250,33 @@ def main():
             out = pc.gcmd(g, 'c4si -a /tmp/a --progress', 1500)
             check(out is not None and re.search(r'^@done \d+ \d+ hd0', out, re.M), f'{g}: c4si -a: C4IX on its hd0 (base, ce; ce on at boot)',
                   f'{g}: c4si: {(out or "")[-800:]!r}')
+            check(out is not None and re.search(r'^@boots disk', out, re.M), f'{g}: c4si asked the hypervisor that it boot from its disk (@boots disk)',
+                  f'{g}: no "@boots disk" from c4si: {(out or "")[-400:]!r}')
             out = pc.gcmd(g, 'uname -m ; ls /bin/ce /bin/cedb /bin/c4sp', 60)
-            stop(pc, g)
-            cfg(pc, g, ['system c4ix-text', 'kernel /vm/images/c4ix64.c4r', 'boot -', 'mb 256', 'mmu yes', f'disk /vm/{g}/disk0.img', 'args --root hd0p1'])
-            with pc.lock: at = len(pc.buf)
-            out = pc.cmd(f'vm up {g}', 300)
-            if not boot_wait(pc, g, at, 'booted from its own disk (--root hd0p1)'): return
+            if g == 'db':
+                # restarted from inside, as a person would after an install
+                with pc.lock: at = len(pc.buf)
+                pc.cmd(f'vm send {g} reboot', 60)
+                if not check(pc.expect(rf'hv: vm\d+ {g} restarting', 300) is not None, f'{g}: reboot: the hypervisor restarts it', f'{g}: never restarted'): return
+                if not boot_wait(pc, g, at, 'restarted'): return
+                with pc.lock: since = bytes(pc.buf[at:])
+                check(not re.search(rb'vm\d+ ' + g.encode() + rb': .*unpacking \S+ in the background', since),
+                      f'{g}: came up from its disk (no boot archive unpacked)', f'{g}: unpacked its archive again after the restart')
+                out = pc.cmd(f'vm boots ; cat /vm/{g}/vm.cfg', 60)
+                check(out is not None and re.search(r'^boot -$', out, re.M) and re.search(r'^args --root hd0p1', out, re.M)
+                      and re.search(r'^archive /vm/images/c4ix64\.tar$', out, re.M),
+                      f'{g}: its vm.cfg says so by itself: boot -, args --root hd0p1, archive kept', f'{g}: vm.cfg: {out!r}')
+            else:
+                stop(pc, g)
+                out = pc.cmd(f'vm boot {g} archive ; cat /vm/{g}/vm.cfg', 60)
+                check(out is not None and re.search(r'^boot /vm/images/c4ix64\.tar$', out, re.M) and not re.search(r'^args .*--root', out, re.M),
+                      f'{g}: vm boot {g} archive: boot its archive again, --root gone', f'{g}: vm.cfg: {out!r}')
+                out = pc.cmd(f'vm boot {g} disk ; cat /vm/{g}/vm.cfg', 60)
+                check(out is not None and re.search(r'^boot -$', out, re.M) and re.search(r'^args --root hd0p1', out, re.M),
+                      f'{g}: vm boot {g} disk: boot -, args --root hd0p1', f'{g}: vm.cfg: {out!r}')
+                with pc.lock: at = len(pc.buf)
+                out = pc.cmd(f'vm up {g}', 300)
+                if not boot_wait(pc, g, at, 'booted from its own disk (--root hd0p1)'): return
         print(f'  ---   the guests made, installed and booted from their disks in {time.time() - t0:.0f} s', flush=True)
 
         # ---- 2. the store to db; the roles ----

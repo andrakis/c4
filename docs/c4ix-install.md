@@ -439,8 +439,11 @@ and copies the systems Machines makes machines of onto the
 disk's /vm/images (`vm images`, from the CD): the disk is then the
 hypervisor's, needing no CD. Run in a guest of the hypervisor, it writes
 no GRUB (the hypervisor starts the guest's kernel itself), needs no CD
-and makes no swap partition; the machine then boots from its disk with
-`--root hd0p1` (Machines: Options, Boots from: disk).
+and makes no swap partition; at its end it asks the hypervisor that the
+machine boot from its disk with `--root hd0p1` from its next start
+(`vm boot disk`, BOOTDEV): a restart boots what it installed, and the
+control's vm.cfg says so too. On a c4pc before 2026-12-21 it says to set
+Machines' Options, Boots from: disk, by hand.
 docs/c4pc-hypervisor.md has the rest.
 
 ## Not yet

@@ -1733,7 +1733,7 @@ static int kernel_calls() {
 // plan is then the kernel alone, and the rest is for after it. 0, or -1
 // where there is no kernel to put in first
 static int hold_back() {
-    char v[32], name[256], m[256], nb[16];
+    char v[32], name[256], m[256], nb[16], v2[256], held[LINEW];
     char *st, *f;
     int k, j, need, n;
     // a kernel goes in before all else: what comes after it may be made for
@@ -1769,6 +1769,14 @@ static int hold_back() {
         ++k;
     }
     if (!need || need <= kernel_calls()) return 0;
+    // what will wait, by name: what was asked for among it, after a yes to
+    // base first, is not installed by this run, and is said so
+    held[0] = 0;
+    k = 0;
+    while (k < nplan) {
+        if (!is_kernel(plan_st[k]) && ustrlen(held) < LINEW - 300) { field(plan_st[k], "name", v2, 256); ustrcat(held, " "); ustrcat(held, v2); }
+        ++k;
+    }
     k = j = 0;
     while (k < nplan) {
         if (is_kernel(plan_st[k])) { plan_st[j] = plan_st[k]; plan_file[j] = plan_file[k]; ++j; }
@@ -1790,7 +1798,10 @@ static int hold_back() {
     }
     nheld = nplan - j;
     nplan = j;
-    if (!progress && nheld) uprintf("%s: the new kernel first: %s needs it\n", me, name);
+    if (!progress && nheld) {
+        uprintf("%s: the new kernel first: %s needs it\n", me, name);
+        uprintf("%s: these wait for the restart, and are not installed now:%s\n", me, held);
+    }
     return 0;
 }
 
@@ -2309,10 +2320,31 @@ static int ask_yes() {
 
 // UP: the plan is an upgrade's (else an install's, of ARGV from I). 0 with
 // the plan as it should be, or -1 having said why not
+// a line for each package of the plan that needs a newer base than HAVE:
+// why base BNAME W goes first, or (-f) that it is installed without it
+static void base_why(char *bname, char *have, char *w) {
+    char v[256], n[256];
+    int k;
+    if (progress) return;
+    k = 0;
+    while (k < nplan) {
+        if (field(plan_st[k], "needs-base", v, 256) && v[0] && vercmp(v, have) > 0) {
+            field(plan_st[k], "name", n, 256);
+            if (force) uprintf("%s: warning: %s needs base %s or newer, and this system has %s %s: installed anyway (-f),\n"
+                               "  but its programs may not start until %s is upgraded (pkg upgrade %s)\n", me, n, v, bname, have, bname, bname);
+            else uprintf("%s: %s %s first: %s needs base %s (this system has %s)\n", me, bname, w, n, v, have);
+        }
+        ++k;
+    }
+}
+
 static int base_first(int up, int argc, char **argv, int i) {
     char need[256], who[256], bname[256], have[256], w[256], msg[LINEW];
     int k;
-    if (force || !plan_needs(need, who) || !base_will(bname, have) || vercmp(have, need) >= 0) return 0;
+    if (!plan_needs(need, who) || !base_will(bname, have) || vercmp(have, need) >= 0) return 0;
+    // -f: on anyway, as the install that showed the need was (mc on the base
+    // of 2026-12-16), but said
+    if (force) { base_why(bname, have, ""); return 0; }
     ustpcpy(ustpcpy(ustpcpy(ustpcpy(ustpcpy(msg, "needs base "), need), " or newer, and this system has "), bname), " ");
     ustrcat(msg, have);
     k = find(bname, want_arch);
@@ -2325,9 +2357,10 @@ static int base_first(int up, int argc, char **argv, int i) {
     // -y, -n and -P (the installer, the desktop: their -n plan shows base) go on
     if (!yes && !dry && !progress) {
         if (!someone()) { ustrcat(msg, ": pkg upgrade "); ustrcat(msg, bname); ustrcat(msg, " first, or -y to have it done first"); return fail(who, msg, " (-f to install it anyway)"); }
-        uprintf("%s: %s %s.\n  Upgrade %s to %s first (and what it needs, the kernel among them)? [Y/n] ", me, who, msg, bname, w);
+        base_why(bname, have, w);
+        uprintf("  Upgrade %s to %s first (and what it needs, the kernel among them)? [Y/n] ", bname, w);
         if (!ask_yes()) { ustrcat(msg, ": pkg upgrade "); ustrcat(msg, bname); ustrcat(msg, " first"); return fail(who, msg, " (-f to install it anyway)"); }
-    } else if (!progress) uprintf("%s: %s %s: %s %s first\n", me, who, msg, bname, w);
+    } else base_why(bname, have, w);
     // base and what it needs, then the plan again after them
     nplan = 0;
     nvisit = 0;

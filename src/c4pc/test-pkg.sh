@@ -158,8 +158,15 @@ runbase () {
     "pkg -R /mnt/t --repo $r/new -y install nb" 'pkg -R /mnt/t list' 'echo ==5' \
     "pkg -R /mnt/t --repo $r/old -f install base-$b" 'pkg -R /mnt/t verify' 'echo ==6' \
     "pkg -R /mnt/t --repo $r/newer -y upgrade nb-$b" 'pkg -R /mnt/t list' 'pkg -R /mnt/t verify' 'echo ==7' \
-    'cd /' 'umount /mnt/t' 'umount /mnt/r' 'exit' > $W/inb$b.txt
-  timeout 900 $host --mmu -m 192 -d $disk --disk $W/repo.img --disk $W/tb$b.img $kern < $W/inb$b.txt > $W/outb$b.txt 2>&1
+    'mkdir /mnt/u' 'mount hd2 /mnt/u' \
+    "pkg -R /mnt/u --repo $r/old --repo $r/new -P install base-$b nb" 'pkg -R /mnt/u list' 'echo ==8' \
+    "pkg -R /mnt/u --repo $r/old -f install base-$b" "pkg -R /mnt/u remove nb-$b" 'echo ==9' \
+    "pkg -R /mnt/u --repo $r/old --repo $r/new -P install nb" 'pkg -R /mnt/u list' 'echo ==10' \
+    "pkg -R /mnt/u --repo $r/old -f install base-$b" "pkg -R /mnt/u remove nb-$b" 'echo ==11' \
+    "pkg -R /mnt/u --repo $r/new -f install nb" 'pkg -R /mnt/u list' 'echo ==12' \
+    'cd /' 'umount /mnt/u' 'umount /mnt/t' 'umount /mnt/r' 'exit' > $W/inb$b.txt
+  mke2fs -q -t ext2 -b 1024 $W/tu$b.img 16M
+  timeout 900 $host --mmu -m 192 -d $disk --disk $W/repo.img --disk $W/tb$b.img --disk $W/tu$b.img $kern < $W/inb$b.txt > $W/outb$b.txt 2>&1
   local o=$W/outb$b.txt
   tr -d '\r' < $o > $o.t && mv $o.t $o
   sec () { awk -v a="==$1" -v b="==$2" '$0==a{on=1;next} $0==b{on=0} on' $o; }
@@ -178,6 +185,17 @@ runbase () {
     && ok "verify, base put back to 1-c4.1 with -f: nb-$b needs a newer one" || bad "verify: $(sec 5 6 | grep -v '^$' | tail -3)"
   sec 6 7 | grep -qE "^i base-$b:ix$b 1-c4.5 " && sec 6 7 | grep -qE "^i nb-$b:ix$b 1-c4.6 " && sec 6 7 | grep -q "every file is as it was installed" \
     && ok "upgrade nb-$b alone, -y: base-$b 1-c4.5 first, nb-$b 1-c4.6, verify clean" || bad "upgrade: $(sec 6 7 | grep -v '^$' | head -4)"
+  sec 4 5 | grep -qF "pkg: base-$b 1-c4.5 first: nb-$b needs base 1-c4.5 (this system has 1-c4.1)" \
+    && ok "-y: a line saying why base goes first, naming the package" || bad "-y: no line saying why: $(sec 4 5 | head -3 | tr '\n' ' ')"
+  # the installer's way (-P), as on a guest installed from an older CD with
+  # the newer network repository after it: base from the newer one, first
+  sec 7 8 | grep -E "^@done (base|nb)-" | tr '\n' ' ' | grep -qE "^@done base-$b @done nb-$b " && sec 7 8 | grep -qE "^i base-$b:ix$b 1-c4.5 " \
+    && ok "-P into a blank target, the old repository first: base 1-c4.5 from the newer one, before nb" || bad "-P blank: $(sec 7 8 | head -6 | tr '\n' ' ')"
+  sec 9 10 | grep -E "^@pkg (base|nb)-" | cut -d' ' -f2 | tr '\n' ' ' | grep -qx "base-$b nb-$b " && sec 9 10 | grep -qE "^i base-$b:ix$b 1-c4.5 " \
+    && ! sec 9 10 | grep -q "Y/n\|^@error" && ok "-P onto an installed old base: base upgraded first, nothing asked" || bad "-P installed: $(sec 9 10 | head -6 | tr '\n' ' ')"
+  sec 11 12 | grep -qF "pkg: warning: nb-$b needs base 1-c4.5 or newer, and this system has base-$b 1-c4.1: installed anyway (-f)," \
+    && sec 11 12 | grep -qE "^i nb-$b:ix$b 1-c4.5 " && sec 11 12 | grep -qE "^i base-$b:ix$b 1-c4.1 " \
+    && ok "-f: installed on the old base, with a warning naming the gap" || bad "-f: $(sec 11 12 | head -4 | tr '\n' ' ')"
   python3 -I $HERE/pkgcheck.py cat $W/tb$b.img /usr/share/nbtest/base.txt | grep -qx "base five" \
     && python3 -I $HERE/pkgcheck.py cat $W/tb$b.img /usr/share/nbtest/nb.txt | grep -qx "nb six" \
     && ok "the target holds base 1-c4.5's file and nb 1-c4.6's" || bad "the target's files"

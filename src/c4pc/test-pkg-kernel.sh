@@ -94,7 +94,7 @@ open(sys.argv[2], "wb").write(b)' $W/k1 $W/k0 || bad "$w: the older kernel"
   sec b$w V U | grep -qx "release 0" || bad "$w: the older kernel is not the one that booted: $(sec b$w V U | tr '\n' ' ')"
   sec b$w U W | grep -q "^pkg: the new kernel first: base-$w needs it" && sec b$w U W | grep -q "^pkg: installing kernel-$w $k2 " && ! sec b$w U W | grep -q "installing base-" &&
     ok "$w: pkg upgrade puts in kernel $k2 and leaves the base until it runs" || bad "$w: the first upgrade: $(sec b$w U W | tail -8 | tr '\n' ' ')"
-  sec b$w U W | grep -q "^pkg: 1 package to upgrade:" && sec b$w U W | grep -qE "^  kernel-$w:ix$w [^ ]+ -> $k2 \([0-9]+ KB\)" && sec b$w U W | grep -q "more wait for the new kernel" &&
+  sec b$w U W | grep -q "^pkg: 1 package to upgrade:" && sec b$w U W | grep -qE "^  kernel-$w:ix$w [^ ]+ -> $k2 \([0-9]+ KB\)" && sec b$w U W | grep -q "more wait for the new kernel" && sec b$w U W | grep -qE "^pkg: these wait for the restart, and are not installed now:.* base-$w( |$)" &&
     ok "$w: pkg upgrade at a terminal lists what it will upgrade and asks first [Y/n]" || bad "$w: the upgrade's question: $(sec b$w U W | head -6 | tr '\n' ' ')"
   sec b$w U W | grep -q "Not restarted" && sec b$w W S | grep -qx "release 0" && ok "$w: asked for a restart; \"n\" leaves it running" || bad "$w: after \"n\": $(sec b$w U S | tail -8 | tr '\n' ' ')"
   sec b$w W S | grep -qx "c4ix$w.c4r.old" && ok "$w: the old kernel is kept in /boot" || bad "$w: /boot: $(sec b$w W S | tr '\n' ' ')"

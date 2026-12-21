@@ -485,9 +485,15 @@ that is older:
 - a repository has a new enough base: pkg puts it in first, and what it
   depends on (the kernel). At a terminal it asks:
   ```
-  pkg: mc-32 needs base 1-c4.1901 or newer, and this system has base-32 1-c4.1674.
+  pkg: base-32 1-c4.1950 first: mc-32 needs base 1-c4.1901 (this system has 1-c4.1674)
     Upgrade base-32 to 1-c4.1950 first (and what it needs, the kernel among them)? [Y/n]
   ```
+  Before the question, and with `-y`, pkg says why, a line for each
+  package: `pkg: base-32 1-c4.1950 first: mc-32 needs base 1-c4.1901
+  (this system has 1-c4.1674)`. Where the new base needs a newer kernel,
+  the kernel alone goes in (below), and once it is in, pkg names what
+  waits for the restart: `These wait for the new kernel, and are not
+  installed yet: base-32 mc-32.`
   `-y` and `-P` (the installer, the desktop) go on without asking, and
   `-n` shows base in the plan. With no one at a terminal and no `-y`, pkg
   refuses: `pkg upgrade base-32 first, or -y to have it done first`.
@@ -496,7 +502,20 @@ that is older:
 
 The kernel then follows its own rule ("The kernel", below): it goes in
 first, and where base needs more system calls than the running kernel has,
-the rest waits for the restart. `-f` installs without looking at the base.
+the rest waits for the restart. `-f` installs without the newer base,
+which leaves the same broken program the check is there to stop, so pkg
+warns, naming the gap: `pkg: warning: mc-32 needs base 1-c4.1901 or newer,
+and this system has base-32 1-c4.1674: installed anyway (-f)`.
+
+The installer (`c4si`, `-P`) installs into a blank disk with `base` in its
+plan, and pkg takes the newest base any repository has: an older CD's and
+the network repository's together (a guest's pkg.conf, 2026-12-21) give the
+network's. test-pkg checks both that and a `-P` install onto a system with
+an older base.
+
+`make pkg-abi-table` only reads the base packages kept on the build host
+and writes the table. It is no part of a publish, which stays on the user's
+word.
 
 A system with no record of its base (the live CD, the libjs page, a blank
 `-R` target before base is in its plan) is not held: nothing says which

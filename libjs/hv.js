@@ -50,7 +50,7 @@ export const C = {
   NAME: 1, MB: 2, ARGS: 3, NEW: 4, START: 5, STOP: 6, ATTACH: 7, DETACH: 8, STATE: 9, INFO: 10, DELETE: 11,
   DISK: 12, ATTACHED: 13, CDROM: 14, SEND: 15, THUMB: 16, LOG: 17, PAUSE: 18, RESUME: 19, SWAP: 20, HOST: 21,
   PLACE: 22, FORWARD: 23, NETMODE: 24, BOOTMAP: 25, NETDEF: 26, NETDEL: 27, NETINFO: 28, HOSTSYS: 29,
-  MYNAME: 30, RENAME: 31, SETHOST: 32, INPUT: 33, VIEW: 34, VIEWREQ: 35,
+  MYNAME: 30, RENAME: 31, SETHOST: 32, INPUT: 33, VIEW: 34, VIEWREQ: 35, BOOTDEV: 36,
 };
 // the guest kernel's own, which may come between a task's command and its
 // read of RES: they leave RES as it was (hv.c hv_wr)
@@ -73,6 +73,7 @@ export const W = {
   ALIVE: 0, HALTED: 1, STATUS: 2, SCREEN: 3, NCPU: 4, CONHEAD: 5, THSEQ: 6, THW: 7, THH: 8,
   REQW: 9, REQH: 10, NBLK: 11, HASNET: 12, NETIP: 13, RUNID: 14,
   FRAMES: 24, GW: 25, GH: 26, LOCKED: 27, VIEWING: 28,
+  BOOTREQ: 29,   // BOOTDEV's ask, the guest's: 1 its disk, 2 its archive (VM 0 takes it: pump)
 };
 export const F = { CYC: 0, CYCLES: 8, HEAP: 9, HUSED: 10, SSLOTS: 11, SUSED: 12, BLK: 13, NET: 25, IDLE: 30, UP: 38 };
 // NAME: the guest's name, NUL-ended, in words 16 to 23 (MYNAME)
@@ -81,6 +82,13 @@ const WORDS = 0, F64 = 256, CON = 1024, CONLEN = 16384, THUMB = CON + CONLEN, TH
 export const SLOT = 1310720;               // THUMB + THMAX * 4, rounded up
 export const BLOCK_BYTES = HEADER + HV_MAX * SLOT;
 export const SCREEN = { NONE: 0, TEXT: 1, DISPLAY: 2 };
+// ARGS as a machine that boots from its disk has them (BOOTDEV, hv.c's
+// boot_args): --root hd0p1 first, any other --root and its word left out
+function bootArgs(args) {
+  const w = args.split(' ').filter(Boolean), out = ['--root', 'hd0p1'];
+  for (let k = 0; k < w.length; k++) { if (w[k] === '--root') { k++; continue; } out.push(w[k]); }
+  return out.join(' ');
+}
 // a guest's name into its slot, NUL-ended
 function setName(s, name) {
   const b = new Uint8Array(NAMELEN);
@@ -178,8 +186,19 @@ export class HvControl {
       }
       this.line[id] = line;
       this.conRead[id] = head;
+      const ask = Atomics.load(s.w, W.RUNID) === v.runId ? Atomics.exchange(s.w, W.BOOTREQ, 0) : 0;
+      if (ask === 1 || ask === 2) this.bootAsk(id, ask);
       if ((v.state === S.RUN || v.state === S.PAUSE) && Atomics.load(s.w, W.RUNID) === v.runId && Atomics.load(s.w, W.HALTED)) this.halted(id);
     }
+  }
+  // guest ID's BOOTDEV (hv.c): from its next start its disk (1) or its
+  // archive (2); VM 0 is told (BOOTDEV from it), by the name, for vm.cfg
+  bootAsk(id, dev) {
+    const v = this.vms[id];
+    v.bootdisk = dev === 1;
+    this.bootQ = (this.bootQ || []).filter(q => q.name !== v.name);
+    this.bootQ.push({ name: v.name, dev });
+    this.out(`c4pc: hv: vm${id} ${v.name} boots from its ${dev === 1 ? 'disk' : 'archive'} from its next start\n`);
   }
   // guest ID halted on its thread: status 82 (C4IX's reboot) starts it again
   halted(id) {
@@ -228,11 +247,11 @@ export class HvControl {
     setName(s, v.name);
     this.conRead[id] = 0; this.line[id] = '';
     // its arguments: the image's name, then the words of ARGS (hv.c start)
-    const argv = ['c4ix.c4r', ...v.args.split(' ').filter(Boolean)].slice(0, 23);
+    const argv = ['c4ix.c4r', ...(v.bootdisk ? bootArgs(v.args) : v.args).split(' ').filter(Boolean)].slice(0, 23);
     const mmu = v.mmu === 1 || (!v.mmu && this.opts.mmu);
     this.host.post({
       op: 'start', id, runId: v.runId, name: v.name, mb: v.mb, cpus: v.cpus, mmu, argv,
-      image: v.img || null, tar: v.tar || null, ksys: v.ksys || '', bsys: v.bsys || '',
+      image: v.img || null, tar: v.bootdisk ? null : v.tar || null, ksys: v.ksys || '', bsys: v.bsys || '',
       disk: v.disk || null, swap: v.swap || null, cd: v.cd || null,
       // its images' channel to the PC disk (pcdisk.js), its id's
       diskSab: this.disk ? this.disk.sab : null, diskSectors: this.disk ? this.disk.sectors : 0,
@@ -384,6 +403,16 @@ export class HvControl {
         this.host.post({ op: 'input', id: a[0], kind: a[1], a: a[2], b: a[3] });
         return 0;
       case C.VIEW: return this.view(a[0], a[1]);
+      // a guest's BOOTDEV ask, for vm.cfg: "NAME disk|archive" at A0 (A1
+      // bytes at most); A2 1 leaves it asked (hv.c)
+      case C.BOOTDEV: {
+        const q = (this.bootQ || [])[0];
+        if (!q) return 0;
+        const t = `${q.name} ${q.dev === 1 ? 'disk' : 'archive'}`;
+        if (a[1] <= t.length) return -1;
+        if (!a[2]) this.bootQ.shift();
+        return this.wrText(a[0], t, a[1]);
+      }
       case C.VIEWREQ: {
         if (a[1]) { this.viewReq = this.rdStr(a[0], 31); return 0; }
         const r = this.viewReq || '';
@@ -680,6 +709,11 @@ export class HvGuest {
           this.win[4] = 0;
         } else if (v === C.MYNAME) this.myName(this.win[0], this.win[1]);
         else if (v === C.SETHOST) this.setHost(this.win[0], this.win[1]);
+        else if (v === C.BOOTDEV) {
+          // its own boot device from its next start: VM 0's pump takes it
+          const d = this.win[0];
+          if (d === 1 || d === 2) { Atomics.store(this.s.w, W.BOOTREQ, d); this.win[4] = 0; } else this.win[4] = -1;
+        }
         else this.win[4] = v === C.ATTACHED ? Atomics.load(this.hdr, H_ATTACHED) : -1;
         return;
     }

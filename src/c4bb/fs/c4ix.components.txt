@@ -70,6 +70,7 @@ summary: Hypervisor tools (Machines)
 description: vm and vmd, which make and run the C4PC hypervisor's
  machines, and the desktop's Machines. The hypervisor's boot entries need
  them; the systems machines are made of are copied into /vm/images.
+default: no
 depends: desktop
 paths: /bin/vm /bin/vmd
 

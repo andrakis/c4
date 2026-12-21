@@ -26,7 +26,8 @@ are the plan.
   MMU's IOPM allows the devices. A command is its arguments (A0..A3),
   then CMD; RES answers. VM 0 alone makes, starts, stops and attaches;
   any machine may ask its id and name (MYNAME), say its hostname
-  (SETHOST) and detach.
+  (SETHOST), say how it boots from its next start (BOOTDEV: its own,
+  never another's) and detach.
 
 | CMD | | |
 |---|---|---|
@@ -40,6 +41,7 @@ are the plan.
 | 33 INPUT | keys and the mouse typed in Machines' view of running guest A0: A1 1 a key down, 2 up (A2 its code \| modifiers << 16, A3 its character), 3 the mouse at A2's x \| y << 16 with A3's buttons, 4 the wheel, 5 the locked mouse's motion, 6 the view has the keys (A2) or lets go (every key and button let go) | VM 0 |
 | 34 VIEW | guest A0's frame count (-1: not running), and at A1 its screen's width, height and flags (1 text, 2 the kept screen, 4 a program has its pointer, 8 paused) | VM 0 |
 | 35 VIEWREQ | `vm view NAME`'s ask (A1 1, the name at A0), and Machines' taking it (A1 0) | VM 0 |
+| 36 BOOTDEV | a guest: the asker's own boot device from its next start, A0 1 its disk (no boot archive, `--root hd0p1` in place of any `--root`), 2 its archive again; its restart has it at once. VM 0: the guests' asks not yet in their vm.cfg, "NAME disk" or "NAME archive" at A0 (A1 bytes at most), its length or 0; A2 1 leaves it asked | any (A0 1, 2: a guest's; else VM 0) |
 | 9 STATE, 10 INFO (text into A1, A2 bytes) | | VM 0 |
 | 12 DISK, 14 CDROM | extents (A1 the table, A2 how many, A3 sectors); CDROM with none: VM 0's CD drive | VM 0 |
 | 15 SEND | bytes (A1, A2) typed at a guest's console | VM 0 |
@@ -355,16 +357,23 @@ one: shown, its log and screen, not changed) and each machine, from
 /vm/NAME/vm.cfg and from what the hypervisor has made, its id and a
 monitor lit while it runs (amber, paused). For the one chosen a toolbar
 (Start, Shutdown, Stop, Restart, Pause or Resume, Attach, Delete) and
-seven tabs:
+eight tabs:
 
-- **Summary**: its state and settings, compact, with its instructions a
-  second and a minute of them beside; under them its screen, as large as
-  the window lets it (THUMB, once a second; the control C4IX's too). For
-  c4pc: its processor, processors, memory and disks (HOST, 21), the
-  machines, and CPU 0's time busy.
+- **Summary**: its screen, as large as the window lets it (THUMB, once a
+  second; the control C4IX's too), under one line of its state, memory,
+  CPUs and instructions a second, and the **Sharp** box (below). Its
+  state and settings in full are Status's (2026-12-21: the user found
+  the box above the screen took the room the screen needed). For c4pc:
+  its processor, processors, memory and disks (HOST, 21), the machines,
+  and CPU 0's time busy.
 - **Console**: its screen, live and as large as the window lets it, and
-  Full Screen (Attach, as the toolbar's, or a double-click in the tree).
-  "Machines' view", below, says how it is drawn and typed at.
+  Full Screen (Attach, as the toolbar's, or a double-click in the tree),
+  Sharp beside it. "Machines' view", below, says how it is drawn and
+  typed at.
+- **Status**: its state and settings, compact, in two columns (state,
+  id, memory, CPUs; system, hard disk, CD, start at boot), with its
+  instructions a second and a minute of them beside. For c4pc, as
+  Summary.
 - **Hardware** (memory, CPUs, MMU, hard disk, swap and CD images) and
   **Options** (boots from its archive or its disk, kernel, boot archive,
   arguments, start at boot): a form -- dropdowns for a choice, a field
@@ -407,8 +416,15 @@ each second.
 
 **Machines' view of a machine** (2026-12-11, the user's idea: as
 VirtualBox's or VMware's window shows a machine). A running guest's
-screen is drawn live in Summary and Console (and VMware's look), fitted
-to the space with its shape kept, black around it:
+screen is drawn live in Summary and Console (and VMware's look), its
+shape kept, black around it:
+
+- **Sharp** (ticked at first; 2026-12-21, the user: the screen stretched
+  "in strange ways", its text blurry): at the largest whole-number
+  scale that fits, each of its pixels n by n of the view's, centred. A
+  scale such as 0.9 drops rows and columns here and there, and text
+  looks smeared. A screen larger than the space is fitted still, as is
+  every screen with Sharp unticked.
 
 - **Drawn by the display itself.** The display's command GUEST (17,
   `gui_guest`, `d_guest`; the display says it has it with CAPS 64) draws
@@ -460,6 +476,20 @@ to the space with its shape kept, black around it:
   display is freed then). Machines saves it as /vm/NAME/screen.ppm,
   which it shows after a restart of c4pc, too. A paused machine's view is
   its screen held, "Paused: Resume goes on" across it.
+- **`vm boot disk|archive`**, in a guest (2026-12-21, the user: a guest
+  installed with c4si should boot what it installed without Options by
+  hand): how it boots from its next start (BOOTDEV). The hypervisor takes
+  the asker's own machine, so a guest can change no other's. Its restart
+  (reboot) starts it so at once, and the control's next `vm` (any of
+  them: each takes the asks first) or Machines' next second (`vm boots`)
+  writes it into its vm.cfg -- disk: `boot -`, `args --root hd0p1 ...`,
+  and `archive FILE`, the archive it had, kept; archive: `boot` that one
+  again, `--root` gone -- so a stop and a start boot it too. c4si runs it
+  itself at the end of an install in a guest (`@boots disk`). In VM 0,
+  **`vm boot NAME disk|archive`** changes NAME's vm.cfg so, as Options'
+  Boots from does, and **`vm boots`** only takes the asks. An ask made
+  while c4pc is restarted before VM 0 took it is lost: vm.cfg keeps what
+  it said.
 - **`vm view NAME`** has Machines show NAME's screen, its view holding the
   keys (VIEWREQ, taken at Machines' next second). **`vm keys ID TEXT`**
   types TEXT and Enter at ID's screen as the view does (INPUT).

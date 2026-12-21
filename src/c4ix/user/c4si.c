@@ -90,9 +90,12 @@
 // (VM 0): the disk's menu starts the hypervisor's entry by default, and
 // the systems vm create makes machines of are copied onto it too
 // (vm images, into its /vm/images). In a guest: no GRUB (the hypervisor
-// starts a guest's kernel itself), no CD, no swap; the machine then boots
-// from its disk with --root hd0p1 (the control's Machines: Options, Boots
-// from: disk).
+// starts a guest's kernel itself), no CD, no swap; at its end c4si asks
+// the hypervisor (BOOTDEV, 36: the asker's own, nothing else) that the
+// machine boot from its disk with --root hd0p1 from its next start, which
+// the control's vm.cfg then says too (an older c4pc: the control's
+// Machines, its Options, Boots from: disk, by hand). --progress says which:
+// @boots disk, or @boots ask.
 //
 // What is on the disk now is ERASED by an install: c4si says so, with
 // the disk's size, and goes on only when "yes" is typed (or the answers
@@ -641,7 +644,7 @@ static int read_all(char *name, char *to, int max) {
 // the control's network: 1 when it is on the LAN (bridged: GRUB's bridged
 // entry, --control-bridge, or `vm net control bridge`), from the
 // hypervisor's INFO for machine 0 ("netmode bridge ..."), as vm.c asks it
-enum { R_A0 = 0x564, R_A1 = 0x568, R_A2 = 0x56c, R_A3 = 0x570, R_CMD = 0x574, R_RES = 0x578, C_INFO = 10 };
+enum { R_A0 = 0x564, R_A1 = 0x568, R_A2 = 0x56c, R_A3 = 0x570, R_CMD = 0x574, R_RES = 0x578, C_INFO = 10, C_BOOTDEV = 36 };
 static char info_buf[1024];
 static int ctl_bridged() {
     char *q;
@@ -1511,7 +1514,7 @@ static int write_records() {
 // hypervisor's systems where its versions are chosen. 0, or 1
 static int put_system(char *disk, int d, int p1, char *dev1, int guest) {
     char *av[4], t[16];
-    int k, hv;
+    int k, hv, asked;
     ustrcpy(buf, "the system, "); ustrcat(buf, uitoa(kb_all / 1024, t)); ustrcat(buf, " MB ");
     if (bypkg) ustrcat(buf, "in packages");
     else { ustrcat(buf, "in "); ustrcat(buf, uitoa(files_all, t)); ustrcat(buf, " files"); }
@@ -1569,12 +1572,23 @@ static int put_system(char *disk, int d, int p1, char *dev1, int guest) {
         k = run("/bin/eject", 1, av);
         if (progress) uprintf("@eject %s\n", k == 0 ? "ok" : "failed");
     }
+    // a guest: from its next start, its disk (the hypervisor asked)
+    asked = 0;
+    if (guest) {
+        *(int *)R_A0 = 1; *(int *)R_A1 = 0; *(int *)R_A2 = 0; *(int *)R_A3 = 0;
+        *(int *)R_CMD = C_BOOTDEV;
+        asked = *(int *)R_RES >= 0;
+        if (progress) uprintf("@boots %s\n", asked ? "disk" : "ask");
+    }
     if (progress) { uprintf("@done %d %d %s\n", kb_done, n_files, disk); return 0; }
     uprintf("\n");
     if (upgrade) uprintf("  c4si: upgraded: %d files written, %d directories, %d MB; your own files as they were", n_files, n_dirs, kb_done / 1024);
     else uprintf("  c4si: done: %d files, %d directories, %d MB", n_files, n_dirs, kb_done / 1024);
     if (n_bad) uprintf(" (%d left out: above)", n_bad);
-    if (guest) {
+    if (guest && asked) {
+        uprintf(".\n  It boots from %s from its next start (the hypervisor was asked):\n", disk);
+        uprintf("  reboot. / is %s's, every change kept.\n", dev1);
+    } else if (guest) {
         uprintf(".\n  Shut this machine down. In the control's Machines, its Options: Boots\n");
         uprintf("  from, disk. It starts from %s then: / is %s's, every change kept.\n", disk, dev1);
     } else {

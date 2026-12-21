@@ -32,7 +32,9 @@
 #   6. setup -u: Upgrade hd1, its hostname and menu (both entries) kept; SSH and Doom
 #      unticked: taken off it
 #   7. the desktop's installer (desktop --install, the display fitted), its
-#      keys typed as each page waits (-k): a dry run, Every entry in the
+#      keys typed as each page waits (-k): a dry run of what it ticks
+#      first (the desktop, not the hypervisor's tools), the wheel turned
+#      past both lists' ends (they stop at their last rows); a dry run, Every entry in the
 #      menu, then hd1 reinstalled with the desktop and Doom alone, the short
 #      menu (the desktop entry and recovery), the menu waiting 3 s, a
 #      hostname, "I understand" ticked
@@ -300,7 +302,13 @@ has /usr/games/quake && bad "6: the upgrade added Quake" || ok "6: nothing added
 # The dry run's boot page also Tabs on to the menu's entries, Right: Every entry.
 K7='|}r|-dd sss{ d |~~<|############deskone'
 K7A='|}r|-dd sss{ d |~~<~>|############deskone'
+# A dry run first with the components as they come (the hypervisor's tools
+# not ticked: no hypervisor here), the wheel turned down past the end of
+# both lists, each notch saying where its list is then
+K7D='|}r|______________________________|_______|############deskdef'
 boot g7 cd32g "expect:c4ix-sh" "sleep:2" "send:privtest as desktop --install\\n" "expect:screen is another user" "sleep:2" "send:mount cdrom\\n" "sleep:2" \
+  "send:desktop --install -n -k '$K7D|^'\\n" "expect:installer: planned on hd1" "expect:desktop: shut down" "sleep:2" \
+  "send:echo ==def; cat /tmp/installer.answers; echo ==end\\n" "expect:==end" "sleep:1" \
   "send:desktop --install -n -k '$K7A|^'\\n" "expect:installer: planned on hd1" "expect:desktop: shut down" "sleep:2" \
   "send:cat /tmp/installer.answers\\n" "sleep:2" \
   "send:desktop --install -k '$K7~~~ |^'\\n" "expect:installer: C4IX installed on hd1" "expect:desktop: shut down" "sleep:2" \
@@ -308,6 +316,16 @@ boot g7 cd32g "expect:c4ix-sh" "sleep:2" "send:privtest as desktop --install\\n"
 [ "$(cat $W/g7.st)" = 0 ] && ok "7: the desktop's installer ran to its end, a dry run and an install" || bad "7: the desktop's installer did not finish ($(tail -2 $W/g7-qser.out))"
 grep -aqx "mode=reinstall" $W/g7.lf && grep -aqx "components=base desktop doom" $W/g7.lf && grep -aqx "default=desktop" $W/g7.lf && grep -aqx "timeout=3" $W/g7.lf \
   && ok "7: the dry run's answers: a reinstall, the desktop and Doom, the desktop first, 3 s" || bad "7: the answers: '$(grep -a '^mode=\|^components=\|^default=\|^timeout=' $W/g7.lf | tr '\n' ' ')'"
+# the wheel: never further than the last row at the list's bottom
+awk '/^installer: wheel: rows/ { n++; if ($6 > $8 || $4 < 1) bad++ } END { exit !(n >= 30 && !bad) }' $W/g7.lf \
+  && grep -a '^installer: wheel: rows' $W/g7.lf | sed -n 30p | awk '{ exit !($6 == $8) }' \
+  && grep -a '^installer: wheel: rows' $W/g7.lf | tail -1 | awk '{ exit !($6 == $8) }' \
+  && ok "7: the wheel stops with the lists' last rows at their bottoms ($(grep -a '^installer: wheel: rows' $W/g7.lf | sed -n 30p | cut -d' ' -f3-), $(grep -a '^installer: wheel: rows' $W/g7.lf | tail -1 | cut -d' ' -f3-))" \
+  || bad "7: the wheel scrolled past a list's end: '$(grep -a '^installer: wheel: rows' $W/g7.lf | sed -n '1p;30p;$p' | tr '\n' '|')'"
+sed -n '/^==def/,/^==end/p' $W/g7.lf > $W/def7.txt
+grep -qa '^components=.*desktop' $W/def7.txt && ! grep -qa '^components=.*hypervisor' $W/def7.txt \
+  && ok "7: by default the desktop, without the hypervisor's tools ($(grep -a '^components=' $W/def7.txt))" \
+  || bad "7: the default components: '$(grep -a '^components=' $W/def7.txt)'"
 ALL7="versions=$(vers id 32 offer install hv | tr '\n' ' ' | sed 's/ $//')"
 grep -aqxF "$ALL7" $W/g7.lf && ok "7: Every entry: $ALL7 (not the hypervisor's: its tools not ticked)" || bad "7: Every entry's answers: '$(grep -a '^versions=' $W/g7.lf | head -1)', not '$ALL7'"
 [ "$(md5sum < $A)" = "$sum0" ] && ok "7: hd0 is as it was" || bad "7: hd0 was written to"

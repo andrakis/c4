@@ -198,6 +198,7 @@ test-c4pc-sftp       full   needs=kvm,python,ssh with=ports
 test-c4pc-place      full   needs=kvm,python with=ports
 test-c4pc-view       full   needs=kvm,python with=ports
 test-c4pc-nicload    full   needs=kvm,python,m32 with=ports
+test-c4pc-longrtt    full   needs=kvm,python with=ports
 test-c4pc-install    full   needs=kvm,e2fsprogs,python,grub with=ports
 test-c4pc-instbr     full   needs=kvm,e2fsprogs,python,grub with=ports
 

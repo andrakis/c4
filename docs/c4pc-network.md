@@ -267,26 +267,31 @@ switch carry its segments as any frame. `make test-c4pc-net` has it, and
 passes on 4 processors and on 1.
 
 **What it does.** The handshake both ways (CONNECT; LISTEN with a backlog
-of up to 8 and ACCEPT), the MSS option on a SYN, both closes (SHUTSOCK, and
+of up to 32 and ACCEPT), the MSS option on a SYN, both closes (SHUTSOCK, and
 close() sending the FIN, or a RST when bytes came that were never read),
 TIME_WAIT (2 s), a RST for a port nobody listens on (`connection
-refused`). A window of 8 KB each way; what comes in order is taken, what
-comes out of order dropped and asked for again by the ACK. A
-retransmission timer from 200 ms doubling to 2 s, going back to the first
-byte unacknowledged; a shut window probed a byte at a time; a peer silent
+refused`). A retransmission timer from a round-trip estimate (RFC 6298:
+200 ms at least, doubling to 8 s), going back to the first byte
+unacknowledged; a shut window probed a byte at a time; a peer silent
 through 8 timeouts (5 for the handshake, about 5 s) gets a RST and the
 socket an error. Sequence numbers work on the 64-bit word too (`sdiff`).
 
-**What it leaves out**, for machines a switch apart: Nagle, delayed ACKs
-(each segment with data is ACKed), urgent data, window scaling, SACK, an
-RTT estimate (200 ms is far above the switch's 1-4 ms), simultaneous open,
-keepalives. A connection is 16 KB of the kernel's (its two rings), made the
-first time a slot is used and kept for the next; 64 sockets at most.
+*(As built in N3 the window was 8 KB each way, later 32 KB, and what came
+out of order was dropped. Since 2026-12-21 the rings grow, both ends
+scale the window, what comes out of order is held and SACKed, and the
+sender has a congestion window and fast retransmit: "Long round trips",
+below.)*
+
+**What it leaves out:** Nagle, delayed ACKs (each segment with data is
+ACKed), urgent data, timestamps, simultaneous open, keepalives. A
+connection is 64 KB of the kernel's to start with (its two rings of 32 KB,
+in its tcb), made the first time a slot is used and kept for the next; a
+ring that grew is given back when the slot is; 64 sockets at most.
 
 **Streams as fds.** read() waits as a pipe's reader does (the scheduler's
 poll queue) and says 0 at the end; write() waits a millisecond at a time
 for room (a TCP ack wakes nothing a blocked task sleeps on) and takes all
-of a write of up to 8 KB at once, so programs that never look for a short
+of a write of up to the send ring's size at once, so programs that never look for a short
 write (cat) are right; AVAIL is the bytes waiting, -1 at the end;
 SYS_EVWAIT's pipes include sockets (`sched_netgen`), so a program waiting
 for its stdin or a socket sleeps until either has something. So `nc -l -e
@@ -1322,6 +1327,101 @@ the PC's card (e1000): 812345 frames in, 40211 out; 0 missed, every buffer full 
     HTTP (busybox wget, `-T 60`);
   - checks: every copy is the CD's (crc32), every ping is answered after
     the flood, A and b ping B, and `vm network` has the counts.
+
+## Long round trips (2026-12-21)
+
+**What happened.** On the user's PC (VMware, bridged, e1000) a `pkg
+upgrade` fetching from `http://pkgs.jaithe.dev/` (lodestar, in Germany,
+376 ms away) ran at 68-100 KB/s. Nothing was lost: the card counted 0
+missed, 0 full, 0 dropped. TCP itself held it back: a window of 32 KB each
+way, no scaling, and 32 KB a round trip at 376 ms is 87 KB/s. Under it was
+a worse fault, which `make test-c4pc-longrtt` found:
+- **The timer never learnt the round trip.** RTO0 is 200 ms, so on a
+  path longer than that the SYN is always sent twice. Karn's rule then
+  throws its sample away. Each ACK of new data set the timeout back to
+  the 200 ms never measured, and each timeout threw the next sample away
+  too. So every round trip the timer ran out and the sender went back to
+  the first byte unacknowledged: 59 KB/s, not 87, on a clean path.
+  Since then the backed-off timeout stays until a sample comes (RFC 6298
+  5.7), and the timeout is the round trip plus at least RTO_MIN (200 ms),
+  as Linux has it: with only the clock's granularity added, a big window's
+  own queue ran the timer out over and over.
+
+**What TCP does now** (`src/c4ix/net.c`):
+- **Window scaling** (RFC 7323): a SYN offers a shift of 6 (`RWS`), and
+  both directions scale once both offered it. A peer without it gets
+  64 KB windows at most, as before.
+- **Rings that grow.** Each connection starts with its two rings of 32 KB
+  in its tcb, as before. One doubles, up to 2 MB (`TB_MAX`), when a round
+  trip carries half of it or more:
+  - the receive ring when that much came in one round trip and less than
+    half waits to be read, so a slow reader does not grow it. The reader
+    grows it, in `tcp_read`, and the new window goes out at once. Until
+    the connection has a round-trip sample, it measures over 1 s;
+  - the send ring when the peer's window and the congestion window take
+    half of it and a write finds no room. The writer grows it, in
+    `net_write`.
+
+  So a ring is about twice what a round trip carries, as Linux sizes its
+  own. Grown rings are malloc'd in a syscall, never in the trap. They are
+  given back when the slot is (`sock_free`). All of them together stay
+  within `tcp_budget()`: a sixteenth of the heap where the host says how
+  big it is (4 MB on a 64 MB Pi, 16 MB on a 256 MB guest), else 4 MB. A
+  ring never grows if that would put more than three quarters of the heap
+  in use. Connections round inside (loopback) keep 32 KB: loopback's
+  queue holds 24 datagrams. An httpd's many short connections never carry
+  enough in a round trip to grow.
+- **Out of order is held.** A segment past a hole goes into the receive
+  ring at its place, up to 16 runs (`NOOO`), and joins the rest when the
+  hole fills. Every ACK says which runs are held (SACK, RFC 2018, when
+  both offer it): the one the last segment went into first, 4 at most. A
+  FIN that comes early waits for the bytes before it.
+- **The sender** (RFC 5681, 6582, 6928):
+  - a congestion window starting at 10 segments: slow start (two
+    segments more at most an ACK), then congestion avoidance past
+    ssthresh;
+  - fast retransmit on 3 duplicate ACKs, then NewReno's recovery. The
+    holes the peer's SACK blocks leave go first, one a duplicate ACK and
+    one at each partial ACK. Without SACK, only the segment at una;
+  - a timeout: the window back to one segment, ssthresh half of what was
+    out, the SACK blocks forgotten, go-back-N from una. The receiver's
+    held runs make that cheap: its ACK jumps over them.
+
+  A window update is not a duplicate ACK; an ACK with SACK blocks is.
+  Loopback has no congestion window.
+- **The window never shrinks.** Rounded to the shift, it is never less
+  than what is left of the last one offered (RFC 7323).
+- **Counts.** `netstat` adds `N sent again early (fast retransmit), N held
+  out of order`: NETCTL 0 asked for 26 words (`NI_WORDS2`). An older
+  kernel gives 24, and netstat prints the line as before.
+
+**Tested** (`make test-c4pc-longrtt`, about 10 minutes):
+- Two PCs in QEMU with KVM, A and B, their e1000s joined by
+  `src/c4pc/rttrelay.py`. Without root there is no netem, so the relay
+  is a UDP wire between QEMU's socket netdevs. It holds each frame
+  188 ms each way (`LONGRTT_MS`, 376 ms round trip). Each way it has a
+  link of 2 MB/s (`LONGRTT_KBPS`, 16 Mbit/s) and a router's queue of
+  384 KB. Without that queue, bursts at the relay's speed overran
+  QEMU's socket, which drops frames where nobody counts them. It can
+  drop a share of the frames, and it writes a pcap of every frame's
+  headers to `.c4pc/longrtt/relay.pcap`.
+- B serves 8 MB of random bytes (httpd). A pings B, and A's guest b
+  (64 MB, as a Pi has) loads the file on 8 connections at once. Then A
+  loads it by hload and copies it by wget, crc32 the same as B's, first
+  with no loss and then with 1% lost each way.
+- Both ends are C4IX: B's side sends (scaling, the congestion window,
+  fast retransmit, SACK taken), A's receives (runs held, SACK given).
+
+| at 376 ms | before | after |
+|---|---|---|
+| no loss | 59 KB/s | 947 KB/s (1.6 MB/s once slow start is over; the link is 2 MB/s) |
+| 1% lost each way | 39 KB/s | 84 KB/s (Reno's share at 1%: MSS/RTT x 1.22/sqrt(p), ~47 KB/s) |
+| b, 64 MB, 8 at once | (not run) | 1093 KB/s together, none failed; largest free block after: 58 MB |
+
+What it leaves out: timestamps (one segment a round trip is timed, which
+is enough at these windows), CUBIC or any other congestion control, and
+pacing. A long-lived connection that once carried a bulk transfer keeps
+its grown rings until it closes.
 
 ## Trying it (the ISO)
 

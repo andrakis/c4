@@ -16,10 +16,13 @@ enum {
     // NETCTL 0's words: the card, its MAC's six bytes, address, mask, frames
     // and bytes in and out, dropped, round inside, malformed, to no port,
     // sockets open, TCP segments sent, TCP timeouts, RSTs sent; the
-    // gateway, the DNS server (0 none) and the MTU
+    // gateway, the DNS server (0 none) and the MTU; asked for NI_WORDS2,
+    // a kernel since 2026-12-21 also gives TCP's segments sent again before
+    // a timeout (fast retransmit) and those held out of order
     NI_UP = 0, NI_MAC = 1, NI_IP = 7, NI_MASK = 8, NI_RX = 9, NI_RXB = 10, NI_TX = 11, NI_TXB = 12,
     NI_DROP = 13, NI_LO = 14, NI_BAD = 15, NI_NOPORT = 16, NI_SOCKS = 17,
     NI_TSEG = 18, NI_TREX = 19, NI_TRST = 20, NI_GW = 21, NI_DNS = 22, NI_MTU = 23, NI_WORDS = 24,
+    NI_TFRX = 24, NI_TOOO = 25, NI_WORDS2 = 26,
     // NETCTL 4's words for each socket: kind, TCP state (TS_*), local port,
     // peer's address and port, bytes (datagrams) in, bytes to go, closing,
     // and the address it was bound to (0 any; S6). NETCTL 3 gives the first

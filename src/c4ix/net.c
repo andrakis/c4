@@ -29,21 +29,38 @@
 //
 // TCP (N3): a stream socket is read and written as a pipe is, so cat,
 // sh's redirections and a shell given one as its stdin work over a
-// connection. What it does, and leaves out, for machines a switch apart:
+// connection. What it does, and leaves out:
 //   - the handshake both ways (CONNECT, LISTEN with a backlog, ACCEPT),
 //     the MSS option on a SYN, the close both ways (SHUTDOWN, close),
 //     TIME_WAIT (2 s; with no slot free, the closed connection longest
 //     in it gives its slot up), RST for a port nobody listens on;
-//   - a window of TB (32 KB) bytes each way: what comes in order is taken,
-//     what comes out of order is dropped and the ACK asks again (the
-//     switch loses a frame only when a queue of 64 is full);
+//   - a ring of TB (32 KB) bytes each way to start with, in the tcb, that
+//     grows, doubling, to TB_MAX (2 MB) while one round trip carries half
+//     of it ("Long round trips", docs/c4pc-network.md): the receive ring
+//     as the bytes come (grown by the reader, tcp_read), the send ring as
+//     the windows open (grown by the writer, net_write). A grown ring is
+//     malloc'd, and given back when the slot is (sock_free); all of them
+//     together at most a sixteenth of the heap (tcp_budget). Connections
+//     round inside (loopback) keep TB: its queue holds LOQ datagrams;
+//   - window scaling (RFC 7323, a shift of RWS): offered on a SYN, used
+//     when both offer it; without it a window is 64 KB at most;
+//   - what comes out of order is held in the receive ring, NOOO runs of
+//     it, and the ACK says which (SACK, RFC 2018, when both offer it): the
+//     peer sends the holes again, not the window;
+//   - a congestion window (RFC 5681: slow start from 10 segments,
+//     congestion avoidance past ssthresh), fast retransmit on DUPTH
+//     duplicate ACKs and NewReno's recovery (RFC 6582), the holes the
+//     peer's SACK blocks leave sent first. Loopback has no congestion
+//     window;
 //   - a retransmission timer from a round-trip estimate (RFC 6298, Karn's
-//     rule; RTO0 before the first sample, at least RTO_MIN), doubling to
-//     RTO_MAX, go-back-N from the first byte unacknowledged; a shut window
-//     probed a byte at a time; a peer silent through TRIES timeouts
-//     (SYN_TRIES for the handshake) gets a RST and the socket an error;
+//     rule; RTO0 before the first sample, the round trip and at least
+//     RTO_MIN more), doubling to
+//     RTO_MAX: the congestion window one segment, go-back-N from the first
+//     byte unacknowledged; a shut window probed a byte at a time; a peer
+//     silent through TRIES timeouts (SYN_TRIES for the handshake) gets a
+//     RST and the socket an error;
 //   - no Nagle, no delayed ACKs (an ACK for every segment with data), no
-//     urgent data, no window scaling, no SACK, no congestion window.
+//     urgent data, no timestamps (one segment a round trip is timed).
 // A connection's last close sends a FIN (a RST if bytes came that were
 // never read); the slot stays the kernel's until the close is done
 // (orphan). Timers run in net_tick each TCP_TICK ms while a TCP socket is
@@ -75,7 +92,12 @@ enum {
     F_FIN = 1, F_SYN = 2, F_RST = 4, F_PSH = 8, F_ACK = 16,
     TB = 32768, MSS = 1460, RTO0 = 200, RTO_MIN = 200, RTO_MAX = 8000, TRIES = 8, SYN_TRIES = 5,
     TW_MS = 2000, FW2_MS = 10000, TCP_TICK = 10, BACKLOG = 32,
-    E_REFUSED = 1, E_TIMEDOUT = 2, E_RESET = 3
+    E_REFUSED = 1, E_TIMEDOUT = 2, E_RESET = 3,
+    // the rings' largest, the window's shift (2 MB / 64 KB rounded up),
+    // the out-of-order runs held, the peer's SACK runs kept, the duplicate
+    // ACKs that start a fast retransmit, the congestion window's largest
+    TB_MAX = 2097152, RWS = 6, NOOO = 16, NSK = 8, DUPTH = 3, CW_MAX = 16777216,
+    TCP_BUDGET0 = 4194304       // the rings' budget where the host says nothing of its heap
 };
 // An address is its 32 bits, in a word: on the 64-bit word the high half
 // is 0 (ALL is 2^32 - 1 there, -1 at 32 bits), so every address is masked
@@ -96,6 +118,8 @@ static int my_gw, my_dns, my_mtu;       // the router's (NCMD_ROUTE), or ifconfi
 static int ip_id;
 static int n_rx, n_rxb, n_tx, n_txb, n_drop, n_lo, n_bad, n_noport, n_echo;
 static int n_tseg, n_trex, n_trst;
+static int n_tfrx, n_tooo;      // TCP segments sent again before a timeout; held out of order
+static int tcp_ringbytes;       // grown rings' bytes (malloc'd), every connection's
 
 // loopback's queue: LOQ datagrams of MTU bytes (ip_out)
 static char *loq;
@@ -128,10 +152,16 @@ static int s_lip[NSOCK];            // the address bind named (0: any), getsockn
 static int s_next = EPHEM;
 
 // a TCP socket's connection. Sequence numbers are 32 bits, masked with
-// ALL, compared by sdiff. The send ring holds txn bytes from txs, the
-// first of them sequence number sbase (una, once the SYN is acknowledged);
-// nxt is the next to send (back to sbase on a timeout), hinxt the highest
-// sent. The receive ring holds rxn bytes from rxs, rnxt the next expected.
+// ALL, compared by sdiff. The send ring (tcap bytes) holds txn bytes from
+// txs, the first of them sequence number sbase (una, once the SYN is
+// acknowledged); nxt is the next to send (back to sbase on a timeout),
+// hinxt the highest sent. The receive ring (rcap bytes) holds rxn bytes
+// from rxs, rnxt the next expected; past them, at their distance from
+// rnxt, the runs held out of order (oos to ooe, in order; ofin the FIN's
+// place after them, if one came). swnd is the peer's window (shifted by
+// sws), cwnd and ssthresh the congestion window's; in a recovery (inrec,
+// till una passes recover) rxp is how far the holes have been sent again,
+// sks to ske the runs the peer's SACKs say it holds.
 struct tcb {
     int state, rip, rport, parent, child, backlog, accno, err, orphan, tried;
     int iss, una, nxt, hinxt, rnxt, swnd, mss, lastwnd;
@@ -139,6 +169,14 @@ struct tcb {
     int finq, finsent, finever, finseq, finrcvd;
     int rto, rtat, tries, twat;
     int rtob, srtt8, rttv4, rtn, rtt0, rtseq;
+    int rcap, tcap, wsok, sws, sackok, loop;
+    int cwnd, ssthresh, dupacks, recover, inrec, rxp;
+    int nooo, oolast, hasofin, ofin, nsk;
+    int rgot, rgat, growr, radv, advok, backoff;
+    int oos[NOOO];
+    int ooe[NOOO];
+    int sks[NSK];
+    int ske[NSK];
     char *rx;
     char *tx;
 };
@@ -416,6 +454,19 @@ static void udp_in(int src, int dst, char *u, int n) {
 // the first time, kept for the next. The slot, or -1
 static void sock_free(int s);
 
+// a connection's rings back to the two of TB in its tcb, a grown one given
+// back (the tcb's first use: both 0, and the tcb all 0)
+static void tcp_shrink(struct tcb *c) {
+    char *in;
+    in = (char *)c + sizeof(struct tcb);
+    if (c->rx && c->rx != in) { free(c->rx); tcp_ringbytes = tcp_ringbytes - c->rcap; }
+    if (c->tx && c->tx != in + TB) { free(c->tx); tcp_ringbytes = tcp_ringbytes - c->tcap; }
+    c->rx = in;
+    c->tx = in + TB;
+    c->rcap = TB;
+    c->tcap = TB;
+}
+
 // the closed connection (an orphan) longest in TIME_WAIT, or -1
 static int sock_twoldest() {
     int s, best;
@@ -450,17 +501,20 @@ static int sock_new(int kind) {
     if (kind == K_TCP) {
         if (!tcb[s]) {
             if (!(c = malloc(sizeof(struct tcb) + 2 * TB))) return 0 - 1;
+            memset((char *)c, 0, sizeof(struct tcb));
             tcb[s] = c;
         }
         c = tcb[s];
+        tcp_shrink(c);
         memset((char *)c, 0, sizeof(struct tcb));
-        c->rx = (char *)c + sizeof(struct tcb);
-        c->tx = c->rx + TB;
+        tcp_shrink(c);
         c->parent = 0 - 1;
         c->rto = RTO0;
         c->rtob = RTO0;
         c->mss = MSS;
         c->backlog = 1;
+        c->cwnd = CW_MAX;
+        c->ssthresh = CW_MAX;
         ++net_tcp;
     } else if (!s_q[s] && !(s_q[s] = malloc(SQ * QD))) return 0 - 1;
     s_kind[s] = kind;
@@ -474,7 +528,7 @@ static int sock_new(int kind) {
     return s;
 }
 static void sock_free(int s) {
-    if (s_kind[s] == K_TCP) { --net_tcp; tcb[s]->state = T_CLOSED; }
+    if (s_kind[s] == K_TCP) { --net_tcp; tcb[s]->state = T_CLOSED; tcp_shrink(tcb[s]); }
     s_kind[s] = 0;
     sched_netgen();
 }
@@ -491,7 +545,11 @@ static void tcp_arm(struct tcb *c) { if (!c->rtat) c->rtat = tnow(c->rto); }
 // the round trip (RFC 6298): one segment at a time is timed, from RTT0
 // until an ACK reaches RTSEQ, and never one sent again (Karn's rule).
 // SRTT8 is the smoothed time times 8, RTTV4 the variation times 4; the
-// timeout they give, RTOB, is what an ACK of new data sets RTO back to
+// timeout they give, RTOB, is what an ACK of new data sets RTO back to --
+// but not after a timeout (BACKOFF) until a new sample (Karn's algorithm,
+// RFC 6298 5.7): a path longer than RTO0 (a SYN sent again, its sample
+// thrown away) never had one, each timeout throwing the next away, and
+// went back to the first byte unacknowledged every 200 ms
 static void tcp_time(struct tcb *c, int end) {
     if (c->rtt0) return;
     c->rtt0 = tnow(0);
@@ -513,29 +571,118 @@ static void tcp_rtt(struct tcb *c, int ack) {
         c->rttv4 = c->rttv4 + d - c->rttv4 / 4;
     }
     c->rtn = c->rtn + 1;
-    d = c->rttv4 > TCP_TICK ? c->rttv4 : TCP_TICK;
+    c->backoff = 0;
+    // the round trip and at least RTO_MIN more, as Linux has it: with
+    // RFC 6298's clock granularity alone (TCP_TICK), a big window's own
+    // queue, the round trip growing a little as it fills, ran the timer
+    // out over and over on a steady 376 ms path (test-c4pc-longrtt)
+    d = c->rttv4 > RTO_MIN ? c->rttv4 : RTO_MIN;
     r = c->srtt8 / 8 + d;
     if (r < RTO_MIN) r = RTO_MIN;
     if (r > RTO_MAX) r = RTO_MAX;
     c->rtob = r;
 }
-// the window offered: the receive ring's room
-static int tcp_win(struct tcb *c) {
-    c->lastwnd = TB - c->rxn;
-    return c->lastwnd;
+// ---- the rings' sizes ----
+// A connection's rings start at TB, in its tcb. One grows, doubling, when
+// a round trip carries half of it or more: the receive ring when that
+// much came in one (tcp_rate) and the reader keeps up (less than half of
+// it waits to be read), grown as the reader next reads (tcp_read); the
+// send ring when the peer's window and the congestion window take half of
+// it or more and a write finds no room (net_write). So a ring is about
+// twice what one round trip carries, as Linux sizes its own. Grown rings
+// are malloc'd, by the reader or the writer (a syscall, never the trap),
+// all of them together at most tcp_budget() bytes: a sixteenth of the
+// heap where the host says how big it is (4 MB on a 64 MB Pi, 16 on a
+// 256 MB machine), else TCP_BUDGET0; and never so that more than three
+// quarters of the heap would be in use. A connection round inside keeps
+// TB; one with no window scaling grows to 64 KB at most.
+static int tcp_budget() {
+    if (!host_has(C4IX_I_C4MJS)) return TCP_BUDGET0;
+    return (*(int *)C4IX_HEAP_END - *(int *)C4IX_HEAP_BASE) / 16;
+}
+// the ring at *RING (CAP bytes, its first at *START) twice as big, its
+// bytes from 0: 1, or 0 (no room for it)
+static int tcp_double(char **ring, int *cap, int *start, int in) {
+    int nc, size;
+    char *n, *o;
+    nc = *cap * 2;
+    if (nc > TB_MAX || tcp_ringbytes + nc > tcp_budget()) return 0;
+    if (host_has(C4IX_I_C4MJS)) {
+        size = *(int *)C4IX_HEAP_END - *(int *)C4IX_HEAP_BASE;
+        if (*(int *)C4IX_HEAP_USED + nc > size - size / 4) return 0;
+    }
+    if (!(n = malloc(nc))) return 0;
+    o = *ring;
+    memcpy(n, o + *start, *cap - *start);
+    if (*start) memcpy(n + *cap - *start, o, *start);
+    if (!in) { free(o); tcp_ringbytes = tcp_ringbytes - *cap; }
+    tcp_ringbytes = tcp_ringbytes + nc;
+    *ring = n;
+    *cap = nc;
+    *start = 0;
+    return 1;
+}
+static int tcp_growrx(struct tcb *c) {
+    if (c->loop || (!c->wsok && c->rcap >= 65536)) return 0;
+    return tcp_double(&c->rx, &c->rcap, &c->rxs, c->rx == (char *)c + sizeof(struct tcb));
+}
+static int tcp_growtx(struct tcb *c) {
+    if (c->loop) return 0;
+    return tcp_double(&c->tx, &c->tcap, &c->txs, c->tx == (char *)c + sizeof(struct tcb) + TB);
+}
+// M bytes more come in order: a round trip's (srtt, TCP_TICK at least)
+// counted, and the receive ring asked to grow if they came to half of it
+static void tcp_rate(struct tcb *c, int m) {
+    int now, rtt;
+    if (c->loop || c->rcap >= TB_MAX) return;
+    now = __time();
+    if (!c->rgat) { c->rgat = now; c->rgot = 0; }
+    c->rgot = c->rgot + m;
+    // no round trip known yet (a SYN sent again leaves none: Karn): a second
+    rtt = c->rtn ? c->srtt8 / 8 : 1000;
+    if (rtt < TCP_TICK) rtt = TCP_TICK;
+    if (now - c->rgat < rtt) return;
+    if (c->rgot >= c->rcap / 2 && c->rxn < c->rcap / 2) c->growr = 1;
+    c->rgat = now;
+    c->rgot = 0;
+}
+
+// the window offered: the receive ring's room (what is held out of order
+// is past rxn, inside it), its field shifted once both offered scaling. A
+// SYN's is never shifted (RFC 7323), so 64 KB at most. LASTWND is the
+// room the field says
+static int tcp_win(struct tcb *c, int syn) {
+    int room, w, k;
+    room = c->rcap - c->rxn;
+    if (syn || !c->wsok) {
+        w = room > 65535 ? 65535 : room;
+        c->lastwnd = w;
+        return w;
+    }
+    // shifted, rounded down; but never less than what is left of the
+    // window last offered (RFC 7323: the right edge does not go back),
+    // rounded up (a few bytes past the room: the ring clips them)
+    w = room >> RWS;
+    k = c->advok ? sdiff(c->radv, c->rnxt) : 0;
+    if (k > 0 && (w << RWS) < k) w = (k + (1 << RWS) - 1) >> RWS;
+    if (w > 65535) w = 65535;
+    c->lastwnd = w << RWS;
+    c->radv = (c->rnxt + c->lastwnd) & ALL;
+    c->advok = 1;
+    return w;
 }
 
 // a segment from local port LP to RIP:RP -- SEQ, ACK (with F_ACK), FLAGS,
-// window WIN; the MSS option with a SYN; N1 bytes at D1 and N2 at D2 --
-// built at txf + 34 and sent. ip_out's answer (-1: no route)
-static int tcp_raw(int rip, int lp, int rp, int seq, int ack, int fl, int win, char *d1, int n1, char *d2, int n2) {
+// window WIN; OL bytes of options at O (a multiple of 4); N1 bytes at D1
+// and N2 at D2 -- built at txf + 34 and sent. ip_out's answer (-1: no route)
+static int tcp_raw(int rip, int lp, int rp, int seq, int ack, int fl, int win, char *o, int ol, char *d1, int n1, char *d2, int n2) {
     char *g;
     int hl, len;
     g = txf + 34;
-    hl = (fl & F_SYN) ? 24 : 20;
+    hl = 20 + ol;
     p16(g, lp); p16(g + 2, rp); p32(g + 4, seq); p32(g + 8, (fl & F_ACK) ? ack : 0);
     g[12] = (hl / 4) << 4; g[13] = fl; p16(g + 14, win); p16(g + 16, 0); p16(g + 18, 0);
-    if (fl & F_SYN) { g[20] = 2; g[21] = 4; p16(g + 22, MSS); }
+    if (ol > 0) memcpy(g + 20, o, ol);
     if (n1 > 0) memcpy(g + hl, d1, n1);
     if (n2 > 0) memcpy(g + hl + n1, d2, n2);
     len = hl + n1 + n2;
@@ -544,15 +691,54 @@ static int tcp_raw(int rip, int lp, int rp, int seq, int ack, int fl, int win, c
     if (fl & F_RST) ++n_trst;
     return ip_out(IP_TCP, rip, len);
 }
-// socket S's segment: FLAGS, SEQ, and N bytes of its send ring from OFF
+// a SYN's options into O: the MSS; window scaling and SACK offered (a
+// SYN-ACK: only those the peer's SYN offered). Their length
+static int tcp_synopts(struct tcb *c, char *o) {
+    int n;
+    o[0] = 2; o[1] = 4; p16(o + 2, MSS);
+    n = 4;
+    if (c->state == T_SYNSENT || c->wsok) { o[n] = 1; o[n + 1] = 3; o[n + 2] = 3; o[n + 3] = RWS; n = n + 4; }
+    if (c->state == T_SYNSENT || c->sackok) { o[n] = 1; o[n + 1] = 1; o[n + 2] = 4; o[n + 3] = 2; n = n + 4; }
+    return n;
+}
+// an ACK's SACK blocks into O (RFC 2018), when runs are held out of order:
+// the one the last segment went into first, then the others, 4 at most.
+// Their length, 0 none
+static int tcp_sackopts(struct tcb *c, char *o) {
+    int n, k, b, first;
+    if (!c->sackok || !c->nooo) return 0;
+    first = 0;
+    k = 0;
+    while (k < c->nooo) {
+        if (sdiff(c->oos[k], c->oolast) <= 0 && sdiff(c->ooe[k], c->oolast) > 0) first = k;
+        ++k;
+    }
+    o[0] = 1; o[1] = 1; o[2] = 5;
+    p32(o + 4, c->oos[first]); p32(o + 8, c->ooe[first]);
+    b = 1;
+    n = 12;
+    k = 0;
+    while (k < c->nooo && b < 4) {
+        if (k != first) { p32(o + n, c->oos[k]); p32(o + n + 4, c->ooe[k]); n = n + 8; ++b; }
+        ++k;
+    }
+    o[3] = 2 + 8 * b;
+    return n;
+}
+// socket S's segment: FLAGS, SEQ, and N bytes of its send ring from OFF;
+// a SYN with its options, an ACK with no bytes with its SACK blocks
 static int tcp_send(int s, int fl, int seq, int off, int n) {
     struct tcb *c;
-    int at, n1;
+    int at, n1, ol;
+    char o[40];
     c = tcb[s];
-    at = (c->txs + off) % TB;
+    at = (c->txs + off) % c->tcap;
     n1 = n;
-    if (at + n1 > TB) n1 = TB - at;
-    return tcp_raw(c->rip, s_port[s], c->rport, seq, c->rnxt, fl, tcp_win(c), c->tx + at, n1, c->tx, n - n1);
+    if (at + n1 > c->tcap) n1 = c->tcap - at;
+    ol = 0;
+    if (fl & F_SYN) ol = tcp_synopts(c, o);
+    else if (!n && !(fl & F_RST)) ol = tcp_sackopts(c, o);
+    return tcp_raw(c->rip, s_port[s], c->rport, seq, c->rnxt, fl, tcp_win(c, fl & F_SYN), o, ol, c->tx + at, n1, c->tx, n - n1);
 }
 static void tcp_ack(int s) { tcp_send(s, F_ACK, tcb[s]->nxt, 0, 0); }
 static void tcp_rst(int s) { tcp_send(s, F_RST | F_ACK, tcb[s]->nxt, 0, 0); }
@@ -573,22 +759,64 @@ static void tcp_start(struct tcb *c) {
     c->hinxt = c->nxt;
     c->sbase = c->nxt;
 }
-// the peer's MSS option (536 without one), at most ours
-static int tcp_mss(char *g, int hl) {
+// the peer's SYN (or SYN-ACK) options, of the header G of HL bytes: its MSS
+// (536 without one; at most ours), its window's shift (wsok: both use
+// scaling; at most 14), SACK permitted. A connection round inside has no
+// congestion window and keeps its rings (loopback's queue holds LOQ);
+// another's starts at 10 segments (RFC 6928)
+static void tcp_synin(struct tcb *c, char *g, int hl) {
     int k, m, l;
     m = 536;
+    c->wsok = 0;
+    c->sws = 0;
+    c->sackok = 0;
     k = 20;
     while (k < hl && g[k]) {
         if (g[k] == 1) l = 1;                                   // a NOP
         else {
-            if (k + 1 >= hl || (l = g[k + 1] & 255) < 2) return m > MSS ? MSS : m;
-            if (g[k] == 2 && l == 4 && k + 4 <= hl) m = g16(g + k + 2);
+            if (k + 1 >= hl || (l = g[k + 1] & 255) < 2) break;
+            if (k + l > hl) break;
+            if (g[k] == 2 && l == 4) m = g16(g + k + 2);
+            else if (g[k] == 3 && l == 3) { c->wsok = 1; c->sws = g[k + 2] & 255; if (c->sws > 14) c->sws = 14; }
+            else if (g[k] == 4 && l == 2) c->sackok = 1;
         }
         k = k + l;
     }
     if (m > MSS) m = MSS;
     if (m < 64) m = 64;
-    return m;
+    c->mss = m;
+    c->loop = is_loop(c->rip) || (my_ip && c->rip == my_ip);
+    c->cwnd = c->loop ? CW_MAX : 10 * m;
+    c->ssthresh = CW_MAX;
+    c->recover = c->iss;
+}
+// the peer's SACK blocks in an ACK (G, HL bytes of header) taken into the
+// runs it holds: each above una and not past what was sent. How many
+static int tcp_runadd(int *st, int *en, int *pn, int max, int s0, int e0);
+static int tcp_sackin(struct tcb *c, char *g, int hl) {
+    int k, l, b, s0, e0, n;
+    n = 0;
+    k = 20;
+    while (k < hl && g[k]) {
+        if (g[k] == 1) l = 1;
+        else {
+            if (k + 1 >= hl || (l = g[k + 1] & 255) < 2 || k + l > hl) return n;
+            if (g[k] == 5) {
+                b = k + 2;
+                while (b + 8 <= k + l) {
+                    s0 = g32(g + b) & ALL;
+                    e0 = g32(g + b + 4) & ALL;
+                    if (sdiff(e0, s0) > 0 && sdiff(s0, c->una) > 0 && sdiff(e0, c->hinxt) <= 0) {
+                        tcp_runadd(c->sks, c->ske, &c->nsk, NSK, s0, e0);
+                        ++n;
+                    }
+                    b = b + 8;
+                }
+            }
+        }
+        k = k + l;
+    }
+    return n;
 }
 
 // the connection's end: CLOSED, its timers off; an orphan's slot free
@@ -615,7 +843,8 @@ static void tcp_output(int s, int force) {
         if (off < 0) off = 0;
         left = c->txn - off;
         if (left <= 0) break;
-        room = c->swnd - off;
+        // the peer's window, and the congestion window
+        room = (c->swnd < c->cwnd ? c->swnd : c->cwnd) - off;
         if (room <= 0) {
             if (!force) break;
             room = 1;
@@ -662,15 +891,173 @@ static void tcp_rexmit(int s) {
         return;
     }
     c->rto = c->rto * 2;
+    c->backoff = 1;
     if (c->rto > RTO_MAX) c->rto = RTO_MAX;
     if (c->state == T_SYNSENT || c->state == T_SYNRCVD) {
         tcp_syn(s);
         tcp_arm(c);
         return;
     }
+    // a segment lost (not a shut window probed): the congestion window
+    // one segment, ssthresh half what was out (RFC 5681); what the peer's
+    // SACKs said it held forgotten (it may have let it go, RFC 2018), a
+    // recovery over, and none begun again by the duplicate ACKs of what
+    // was out before (recover, RFC 6582)
+    if (!c->loop && c->swnd > 0 && c->una != c->hinxt) {
+        c->ssthresh = sdiff(c->hinxt, c->una) / 2;
+        if (c->ssthresh < 2 * c->mss) c->ssthresh = 2 * c->mss;
+        c->cwnd = c->mss;
+    }
+    c->nsk = 0;
+    c->inrec = 0;
+    c->dupacks = 0;
+    c->recover = c->hinxt;
     c->nxt = c->sbase;
     if (c->state == T_FW1 || c->state == T_CLOSING || c->state == T_LASTACK) c->finsent = 0;
     tcp_output(s, 1);
+}
+
+// runs of sequence numbers, ST[k] to EN[k], *PN of them, in order and
+// apart: S0 to E0 put in, joined with those it touches. Past MAX, the
+// last is let go (the highest: what a receiver holds there, the peer
+// sends again). The run's index
+static int tcp_runadd(int *st, int *en, int *pn, int max, int s0, int e0) {
+    int i, j, k, n;
+    n = *pn;
+    i = 0;
+    while (i < n && sdiff(en[i], s0) < 0) ++i;             // those wholly before it
+    j = i;
+    while (j < n && sdiff(st[j], e0) <= 0) {               // those it touches
+        if (sdiff(st[j], s0) < 0) s0 = st[j];
+        if (sdiff(en[j], e0) > 0) e0 = en[j];
+        ++j;
+    }
+    if (j == i) {
+        // a run of its own at i, the others after it moved up
+        if (n == max) {
+            if (i == max) return 0 - 1;                     // past them all: not kept
+            n = n - 1;
+        }
+        k = n;
+        while (k > i) { st[k] = st[k - 1]; en[k] = en[k - 1]; --k; }
+        n = n + 1;
+    } else if (j > i + 1) {
+        // runs i to j-1 become one: those after moved down
+        k = i + 1;
+        while (j < n) { st[k] = st[j]; en[k] = en[j]; ++k; ++j; }
+        n = k;
+    }
+    st[i] = s0;
+    en[i] = e0;
+    *pn = n;
+    return i;
+}
+// the peer's SACK runs below una (acknowledged now) dropped, one across it cut
+static void tcp_skcut(struct tcb *c) {
+    int i, k;
+    i = 0;
+    while (i < c->nsk && sdiff(c->ske[i], c->una) <= 0) ++i;
+    if (i) {
+        k = 0;
+        while (i + k < c->nsk) { c->sks[k] = c->sks[i + k]; c->ske[k] = c->ske[i + k]; ++k; }
+        c->nsk = k;
+    }
+    if (c->nsk && sdiff(c->sks[0], c->una) < 0) c->sks[0] = c->una;
+}
+// in a recovery: the next hole sent again, from rxp (or una), up to the
+// next run the peer's SACKs say it holds; with no SACKs, the segment at
+// una alone (NewReno). 1 if one went
+static int tcp_hole(int s) {
+    struct tcb *c;
+    int p, i, lim, got, n, off;
+    c = tcb[s];
+    p = c->rxp;
+    if (sdiff(p, c->una) < 0) p = c->una;
+    i = 0;
+    while (i < c->nsk) {
+        if (sdiff(c->sks[i], p) <= 0 && sdiff(c->ske[i], p) > 0) p = c->ske[i];
+        ++i;
+    }
+    lim = 0;
+    if (c->nsk) {
+        // the hole ends where the next run held begins; none past the last
+        got = 0;
+        i = 0;
+        while (i < c->nsk && !got) { if (sdiff(c->sks[i], p) > 0) { lim = c->sks[i]; got = 1; } ++i; }
+        if (!got) return 0;
+    } else {
+        if (p != c->una) return 0;
+        lim = c->nxt;
+    }
+    if (sdiff(lim, c->nxt) > 0) lim = c->nxt;
+    n = sdiff(lim, p);
+    off = sdiff(p, c->sbase);
+    if (n <= 0 || off < 0 || off >= c->txn) return 0;
+    if (n > c->mss) n = c->mss;
+    if (n > c->txn - off) n = c->txn - off;
+    tcp_send(s, F_ACK | F_PSH, p, off, n);
+    c->rxp = (p + n) & ALL;
+    c->rtt0 = 0;                                            // Karn: what is timed may be among them
+    ++n_tfrx;
+    tcp_arm(c);
+    return 1;
+}
+// a duplicate ACK (nothing new acknowledged, no bytes, data out): the
+// DUPTH'th begins a recovery (fast retransmit, RFC 5681 and 6582) unless
+// one began since what is out now was sent; in one, each more lets a
+// segment more go (the window inflated) and the next hole goes
+static void tcp_dupack(int s) {
+    struct tcb *c;
+    int out;
+    c = tcb[s];
+    if (c->loop) return;
+    c->dupacks = c->dupacks + 1;
+    if (!c->inrec) {
+        if (c->dupacks != DUPTH || sdiff(c->una, c->recover) < 0) return;
+        out = sdiff(c->hinxt, c->una);
+        c->ssthresh = out / 2;
+        if (c->ssthresh < 2 * c->mss) c->ssthresh = 2 * c->mss;
+        c->cwnd = c->ssthresh + DUPTH * c->mss;
+        c->recover = c->hinxt;
+        c->inrec = 1;
+        c->rxp = c->una;
+        tcp_hole(s);
+        return;
+    }
+    if (c->cwnd < CW_MAX) c->cwnd = c->cwnd + c->mss;
+    tcp_hole(s);
+}
+// ACKED bytes newly acknowledged: in a recovery, its end once una passes
+// recover (the window ssthresh), else the next hole sent and the window
+// deflated by what left (NewReno's partial ACK); out of one, slow start
+// (a segment more for each acknowledged, two at most an ACK, RFC 3465)
+// below ssthresh, congestion avoidance (a segment more a round trip) above
+static void tcp_newack(int s, int acked) {
+    struct tcb *c;
+    int k;
+    c = tcb[s];
+    c->dupacks = 0;
+    if (c->loop) return;
+    if (c->inrec) {
+        if (sdiff(c->una, c->recover) >= 0) {
+            c->inrec = 0;
+            c->cwnd = c->ssthresh;
+            return;
+        }
+        if (acked < c->cwnd) c->cwnd = c->cwnd - acked; else c->cwnd = 0;
+        c->cwnd = c->cwnd + c->mss;
+        if (c->cwnd < c->mss) c->cwnd = c->mss;
+        tcp_hole(s);
+        return;
+    }
+    if (c->cwnd < c->ssthresh) {
+        k = acked < 2 * c->mss ? acked : 2 * c->mss;
+        c->cwnd = c->cwnd + k;
+    } else {
+        k = c->mss * c->mss / c->cwnd;
+        c->cwnd = c->cwnd + (k > 0 ? k : 1);
+    }
+    if (c->cwnd > CW_MAX) c->cwnd = CW_MAX;
 }
 
 static void tcp_timers(int now) {
@@ -733,9 +1120,9 @@ static int tcp_pending(int l) {
 
 // a segment for no connection, nobody listening: a RST back (RFC 793's)
 static void tcp_refuse(int src, int lp, int rp, int seq, int ack, int fl, int dlen) {
-    if (fl & F_ACK) tcp_raw(src, lp, rp, ack, 0, F_RST, 0, 0, 0, 0, 0);
+    if (fl & F_ACK) tcp_raw(src, lp, rp, ack, 0, F_RST, 0, 0, 0, 0, 0, 0, 0);
     else tcp_raw(src, lp, rp, 0, (seq + dlen + ((fl & F_SYN) ? 1 : 0) + ((fl & F_FIN) ? 1 : 0)) & ALL,
-                 F_RST | F_ACK, 0, 0, 0, 0, 0);
+                 F_RST | F_ACK, 0, 0, 0, 0, 0, 0, 0);
 }
 
 // a SYN for listener L from SRC:SP: a connection of its own, SYN_RCVD,
@@ -755,8 +1142,8 @@ static void tcp_child(int l, int src, int sp, int seq, int win, char *g, int hl)
     c->child = 1;
     c->rnxt = (seq + 1) & ALL;
     c->swnd = win;
-    c->mss = tcp_mss(g, hl);
     tcp_start(c);
+    tcp_synin(c, g, hl);
     c->state = T_SYNRCVD;
     tcp_syn(s);
     tcp_arm(c);
@@ -767,7 +1154,7 @@ static void tcp_synsent(int s, int src, int seq, int ack, int fl, int win, char 
     struct tcb *c;
     c = tcb[s];
     if ((fl & F_ACK) && ack != ((c->iss + 1) & ALL)) {
-        if (!(fl & F_RST)) tcp_raw(src, s_port[s], c->rport, ack, 0, F_RST, 0, 0, 0, 0, 0);
+        if (!(fl & F_RST)) tcp_raw(src, s_port[s], c->rport, ack, 0, F_RST, 0, 0, 0, 0, 0, 0, 0);
         return;
     }
     if (fl & F_RST) {
@@ -778,20 +1165,72 @@ static void tcp_synsent(int s, int src, int seq, int ack, int fl, int win, char 
     c->rnxt = (seq + 1) & ALL;
     c->una = ack;
     c->swnd = win;
-    c->mss = tcp_mss(g, hl);
+    tcp_synin(c, g, hl);
     c->state = T_EST;
     c->tries = 0;
     tcp_rtt(c, ack);
-    c->rto = c->rtob;
+    if (!c->backoff) c->rto = c->rtob;
     c->rtat = 0;
     tcp_ack(s);
     tcp_output(s, 0);
     sched_netgen();
 }
 
+// the FIN taken: no more bytes will come
+static void tcp_finin(int s) {
+    struct tcb *c;
+    c = tcb[s];
+    c->rnxt = (c->rnxt + 1) & ALL;
+    c->finrcvd = 1;
+    c->hasofin = 0;
+    c->nooo = 0;
+    sched_netgen();
+    if (c->state == T_EST) c->state = T_CLOSEWAIT;
+    else if (c->state == T_FW1) c->state = T_CLOSING;
+    else if (c->state == T_FW2) { c->state = T_TIMEWAIT; c->twat = tnow(TW_MS); }
+}
+// the runs held out of order that the bytes in order have reached: theirs too
+static void tcp_join(struct tcb *c) {
+    int k, add;
+    while (c->nooo && sdiff(c->oos[0], c->rnxt) <= 0) {
+        add = sdiff(c->ooe[0], c->rnxt);
+        if (add > 0) {
+            c->rxn = c->rxn + add;
+            c->rnxt = c->ooe[0];
+            tcp_rate(c, add);
+        }
+        k = 1;
+        while (k < c->nooo) { c->oos[k - 1] = c->oos[k]; c->ooe[k - 1] = c->ooe[k]; ++k; }
+        c->nooo = c->nooo - 1;
+    }
+}
+// DLEN bytes at D, sequence SEQ past rnxt (a hole before them): held at
+// their place in the receive ring, as far as its room goes, and their run
+// noted (oos, ooe; the SACK blocks say so). FIN: the FIN after them
+static void tcp_hold(struct tcb *c, int seq, char *d, int dlen, int fin) {
+    int off, room, m, at, n1;
+    off = sdiff(seq, c->rnxt);
+    room = c->rcap - c->rxn;
+    if (off >= room) return;
+    m = dlen;
+    if (off + m > room) m = room - off;
+    if (m > 0) {
+        at = (c->rxs + c->rxn + off) % c->rcap;
+        n1 = m;
+        if (at + n1 > c->rcap) n1 = c->rcap - at;
+        memcpy(c->rx + at, d, n1);
+        if (m > n1) memcpy(c->rx, d + n1, m - n1);
+        if (tcp_runadd(c->oos, c->ooe, &c->nooo, NOOO, seq, (seq + m) & ALL) >= 0) {
+            c->oolast = seq;
+            ++n_tooo;
+        }
+    }
+    if (fin && m == dlen) { c->hasofin = 1; c->ofin = (seq + dlen) & ALL; }
+}
+
 // a TCP segment, N bytes at G, from SRC to DST
 static void tcp_in(int src, int dst, char *g, int n) {
-    int sp, dp, seq, ack, hl, fl, win, dlen, s, k, m, at, n1, need;
+    int sp, dp, seq, ack, hl, fl, win, dlen, s, k, m, at, n1, need, acked, dup;
     struct tcb *c;
     char *d;
     if (n < 20 || psum(src, dst, IP_TCP, g, n) != 65535) { ++n_bad; return; }
@@ -816,7 +1255,7 @@ static void tcp_in(int src, int dst, char *g, int n) {
     if (fl & F_RST) {
         // in the window (a RST from the past is not taken)
         k = sdiff(seq, c->rnxt);
-        if (k < 0 || k > TB) return;
+        if (k < 0 || k > c->rcap) return;
         if (c->parent >= 0) { sock_free(s); return; }      // not accepted yet: gone
         c->err = E_RESET;
         tcp_closed(s);
@@ -830,7 +1269,7 @@ static void tcp_in(int src, int dst, char *g, int n) {
     }
     if (!(fl & F_ACK)) return;
     if (c->state == T_SYNRCVD) {
-        if (sdiff(ack, c->una) <= 0 || sdiff(ack, c->hinxt) > 0) { tcp_raw(src, dp, sp, ack, 0, F_RST, 0, 0, 0, 0, 0); return; }
+        if (sdiff(ack, c->una) <= 0 || sdiff(ack, c->hinxt) > 0) { tcp_raw(src, dp, sp, ack, 0, F_RST, 0, 0, 0, 0, 0, 0, 0); return; }
         c->state = T_EST;
         acc_no = acc_no + 1;
         c->accno = acc_no;
@@ -840,21 +1279,29 @@ static void tcp_in(int src, int dst, char *g, int n) {
     if (sdiff(ack, c->hinxt) > 0) { tcp_ack(s); return; }
     if (sdiff(ack, c->una) >= 0) {
         c->tries = 0;
-        c->swnd = win;
+        // a duplicate ACK says the window it said before (one that opens
+        // it is a window update, RFC 5681), or has SACK blocks
+        k = c->wsok ? win << c->sws : win;
+        dup = k == c->swnd;
+        c->swnd = k;
+        if (c->sackok && hl > 20 && tcp_sackin(c, g, hl)) dup = 1;
         if (sdiff(ack, c->una) > 0) {
+            acked = sdiff(ack, c->una);
             k = sdiff(ack, c->sbase);
             if (k > c->txn) k = c->txn;
             if (k > 0) {
-                c->txs = (c->txs + k) % TB;
+                c->txs = (c->txs + k) % c->tcap;
                 c->txn = c->txn - k;
                 c->sbase = (c->sbase + k) & ALL;
             }
             c->una = ack;
             if (sdiff(ack, c->nxt) > 0) c->nxt = ack;
+            tcp_skcut(c);
             tcp_rtt(c, ack);
-            c->rto = c->rtob;
+            if (!c->backoff) c->rto = c->rtob;
             c->rtat = 0;
             if (c->una != c->hinxt) tcp_arm(c);
+            tcp_newack(s, acked);
             sched_netgen();
             if (c->finever && sdiff(ack, c->finseq) > 0) {
                 // our FIN acknowledged
@@ -863,10 +1310,12 @@ static void tcp_in(int src, int dst, char *g, int n) {
                 else if (c->state == T_CLOSING) { c->state = T_TIMEWAIT; c->twat = tnow(TW_MS); }
                 else if (c->state == T_LASTACK) { tcp_closed(s); return; }
             }
-        }
+        } else if (dup && dlen == 0 && !(fl & (F_SYN | F_FIN)) && c->una != c->hinxt && c->state >= T_EST) tcp_dupack(s);
     }
-    // the bytes, if they are the next expected (a part already had is
-    // cut off), as many as the ring has room for; then the FIN after them
+    // the bytes: the next expected (a part already had cut off) as many
+    // as the ring has room for, and what was held out of order after
+    // them; bytes further on held at their place (tcp_hold); then the FIN
+    // after them, or once the bytes before it have come
     need = 0;
     if (dlen > 0 || (fl & F_FIN)) {
         need = 1;
@@ -876,26 +1325,22 @@ static void tcp_in(int src, int dst, char *g, int n) {
             dlen = dlen - k;
             m = 0;
             if (dlen > 0 && (c->state == T_EST || c->state == T_FW1 || c->state == T_FW2)) {
-                m = TB - c->rxn;
+                m = c->rcap - c->rxn;
                 if (m > dlen) m = dlen;
-                at = (c->rxs + c->rxn) % TB;
+                at = (c->rxs + c->rxn) % c->rcap;
                 n1 = m;
-                if (at + n1 > TB) n1 = TB - at;
+                if (at + n1 > c->rcap) n1 = c->rcap - at;
                 memcpy(c->rx + at, d, n1);
                 if (m > n1) memcpy(c->rx, d + n1, m - n1);
                 c->rxn = c->rxn + m;
                 c->rnxt = (c->rnxt + m) & ALL;
+                tcp_rate(c, m);
+                tcp_join(c);
                 if (m) sched_netgen();
             }
-            if ((fl & F_FIN) && m == dlen) {
-                c->rnxt = (c->rnxt + 1) & ALL;
-                c->finrcvd = 1;
-                sched_netgen();
-                if (c->state == T_EST) c->state = T_CLOSEWAIT;
-                else if (c->state == T_FW1) c->state = T_CLOSING;
-                else if (c->state == T_FW2) { c->state = T_TIMEWAIT; c->twat = tnow(TW_MS); }
-            }
-        }
+            if (((fl & F_FIN) && m == dlen) || (c->hasofin && c->rnxt == c->ofin)) tcp_finin(s);
+        } else if (k < 0 && !c->finrcvd && (c->state == T_EST || c->state == T_FW1 || c->state == T_FW2))
+            tcp_hold(c, seq, d, dlen, fl & F_FIN);
     }
     if (need) tcp_ack(s);
     tcp_output(s, 0);
@@ -1115,12 +1560,12 @@ int net_pollev(int s) {
     if (c->state == T_LISTEN) return tcp_pending(s) >= 0 ? POLL_IN : 0;
     if (c->state == T_SYNSENT || c->state == T_SYNRCVD) return 0;
     r = (c->rxn > 0 || tcp_eof(c)) ? POLL_IN : 0;
-    if ((c->state == T_EST || c->state == T_CLOSEWAIT) && !c->finq && c->txn < TB) r = r | POLL_OUT;
+    if ((c->state == T_EST || c->state == T_CLOSEWAIT) && !c->finq && c->txn < c->tcap) r = r | POLL_OUT;
     if (c->state == T_CLOSED || (c->finrcvd && c->finq)) r = r | POLL_HUP;
     if (c->err) r = r | POLL_ERR;
     return r;
 }
-int net_room(int s) { return is_tcp(s) ? TB - tcb[s]->txn : 0; }
+int net_room(int s) { return is_tcp(s) ? tcb[s]->tcap - tcb[s]->txn : 0; }
 
 // PORT taken among KIND's sockets: by any of them (ALL, choosing one), or
 // (binding) for TCP by a listener or a socket not a listener's
@@ -1210,6 +1655,7 @@ int net_connect(int s, int ip, int port) {
         c->rto = RTO0;
         c->rtob = RTO0;
         c->rtn = 0;
+        c->backoff = 0;
         c->rtt0 = 0;
         c->tries = 0;
         if (tcp_syn(s) < 0) { c->state = T_CLOSED; c->tried = 0; net_unlock(); return 0 - 1; }
@@ -1295,12 +1741,17 @@ int net_write(int s, char *buf, int len) {
     c = tcb[s];
     if ((c->state != T_EST && c->state != T_CLOSEWAIT) || c->finq) { net_unlock(); return 0 - 1; }
     if (len <= 0) { net_unlock(); return 0; }
-    if (TB - c->txn < (len < TB ? len : TB)) { net_unlock(); return NET_AGAIN; }
-    n = TB - c->txn;
+    // no room: the ring grown, if the windows take half of it (the round
+    // trip, not the ring, is what should hold the bytes back)
+    while (c->tcap - c->txn < (len < c->tcap ? len : c->tcap)) {
+        w[0] = c->swnd < c->cwnd ? c->swnd : c->cwnd;
+        if (w[0] < c->tcap / 2 || !tcp_growtx(c)) { net_unlock(); return NET_AGAIN; }
+    }
+    n = c->tcap - c->txn;
     if (n > len) n = len;
-    at = (c->txs + c->txn) % TB;
+    at = (c->txs + c->txn) % c->tcap;
     n1 = n;
-    if (at + n1 > TB) n1 = TB - at;
+    if (at + n1 > c->tcap) n1 = c->tcap - at;
     memcpy(c->tx + at, buf, n1);
     if (n > n1) memcpy(c->tx, buf + n1, n - n1);
     c->txn = c->txn + n;
@@ -1387,22 +1838,26 @@ int net_sockinfo(int s, int op, int *out) {
 }
 
 // read() on a connection: what the receive ring holds, LEN at most (0 at
-// its end); the window offered again once half the ring is free
+// its end); the ring grown if a round trip filled half of it (tcp_rate);
+// the window offered again once half the ring is free, or it has grown
 static int tcp_read(int s, char *buf, int len) {
     struct tcb *c;
-    int m, n1;
+    int m, n1, grew;
     klock_take(net_lk);
     c = tcb[s];
     m = c->rxn;
     if (m > len) m = len;
     if (m > 0) {
         n1 = m;
-        if (c->rxs + n1 > TB) n1 = TB - c->rxs;
+        if (c->rxs + n1 > c->rcap) n1 = c->rcap - c->rxs;
         memcpy(buf, c->rx + c->rxs, n1);
         if (m > n1) memcpy(buf + n1, c->rx, m - n1);
-        c->rxs = (c->rxs + m) % TB;
+        c->rxs = (c->rxs + m) % c->rcap;
         c->rxn = c->rxn - m;
-        if (!c->finrcvd && c->state >= T_EST && c->state != T_TIMEWAIT && c->lastwnd < TB / 2 && TB - c->rxn >= TB / 2)
+        grew = 0;
+        if (c->growr) { c->growr = 0; grew = tcp_growrx(c); }
+        if (!c->finrcvd && c->state >= T_EST && c->state != T_TIMEWAIT &&
+            (grew || (c->lastwnd < c->rcap / 2 && c->rcap - c->rxn >= c->rcap / 2)))
             tcp_ack(s);
     }
     net_unlock();
@@ -1420,7 +1875,9 @@ int net_read(int s, char *buf, int len) {
 
 // NETCTL: OP 0 the counts into A (B words: up -- 2 a card with no link --, MAC 0-5, ip, mask, rx, rx
 // bytes, tx, tx bytes, dropped, loopback, bad, no port, echoes answered,
-// sockets open, TCP segments sent, TCP timeouts, RSTs sent); 1 the
+// sockets open, TCP segments sent, TCP timeouts, RSTs sent, gateway, DNS,
+// MTU; then, asked for 26, TCP segments sent again before a timeout (fast
+// retransmit, the holes of a recovery) and segments held out of order); 1 the
 // address A, mask of B bits; 2 the address of the machine named at A (the
 // switch knows them), 0 none; 3 the sockets into A (B words at most), 8
 // words each -- kind, TCP state, local port, peer's address and port,
@@ -1480,7 +1937,7 @@ int net_dev_text(char *p) {
 }
 
 int net_ctl(int op, int a, int b) {
-    int *o, v[24], k, n, w;
+    int *o, v[26], k, n, w;
     char *s;
     struct tcb *c;
     if (op == 3 || op == 4) {
@@ -1518,9 +1975,9 @@ int net_ctl(int op, int a, int b) {
         while (k < NSOCK) { if (s_kind[k]) ++n; ++k; }
         v[17] = n;
         v[18] = n_tseg; v[19] = n_trex; v[20] = n_trst;
-        v[21] = my_gw; v[22] = my_dns; v[23] = my_mtu;
+        v[21] = my_gw; v[22] = my_dns; v[23] = my_mtu; v[24] = n_tfrx; v[25] = n_tooo;
         k = 0;
-        while (k < b && k < 24) { o[k] = v[k]; ++k; }
+        while (k < b && k < 26) { o[k] = v[k]; ++k; }
         return k;
     }
     if (op == 1) {

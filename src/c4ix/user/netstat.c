@@ -26,12 +26,12 @@ static char *ep(int ip, int port, char *out) {
 }
 
 int main(int argc, char **argv) {
-    int v[MAXS * NS_WORDS], info[NI_WORDS], n, k, me;
+    int v[MAXS * NS_WORDS], info[NI_WORDS2], n, k, me, ni;
     int *w;
     char l[32], r[32];
     char *proto, *st;
     states();
-    if (unetinfo(info) < NI_WORDS) { ufprintf(STDERR, "netstat: this kernel has no network (or not TCP's)\n"); return 1; }
+    if ((ni = nsys(SYS_NETCTL, 0, (int)info, NI_WORDS2)) < NI_WORDS) { ufprintf(STDERR, "netstat: this kernel has no network (or not TCP's)\n"); return 1; }
     me = info[NI_UP] ? info[NI_IP] : 0;
     n = unetsocks(v, MAXS * NS_WORDS);
     uprintf("Proto Recv-Q Send-Q Local Address          Foreign Address        State\n");
@@ -45,6 +45,8 @@ int main(int argc, char **argv) {
             ep(w[NS_RIP] & NET_ALL, w[NS_RPORT], r), st, w[NS_ORPHAN] ? " (closed)" : "");
         ++k;
     }
-    uprintf("tcp: %d segments sent, %d timeouts, %d resets sent\n", info[NI_TSEG], info[NI_TREX], info[NI_TRST]);
+    uprintf("tcp: %d segments sent, %d timeouts, %d resets sent", info[NI_TSEG], info[NI_TREX], info[NI_TRST]);
+    if (ni >= NI_WORDS2) uprintf(", %d sent again early (fast retransmit), %d held out of order", info[NI_TFRX], info[NI_TOOO]);
+    uprintf("\n");
     return 0;
 }

@@ -41,7 +41,7 @@ are the plan.
 | 33 INPUT | keys and the mouse typed in Machines' view of running guest A0: A1 1 a key down, 2 up (A2 its code \| modifiers << 16, A3 its character), 3 the mouse at A2's x \| y << 16 with A3's buttons, 4 the wheel, 5 the locked mouse's motion, 6 the view has the keys (A2) or lets go (every key and button let go) | VM 0 |
 | 34 VIEW | guest A0's frame count (-1: not running), and at A1 its screen's width, height and flags (1 text, 2 the kept screen, 4 a program has its pointer, 8 paused) | VM 0 |
 | 35 VIEWREQ | `vm view NAME`'s ask (A1 1, the name at A0), and Machines' taking it (A1 0) | VM 0 |
-| 36 BOOTDEV | a guest: the asker's own boot device from its next start, A0 1 its disk (no boot archive, `--root hd0p1` in place of any `--root`), 2 its archive again; its restart has it at once. VM 0: the guests' asks not yet in their vm.cfg, "NAME disk" or "NAME archive" at A0 (A1 bytes at most), its length or 0; A2 1 leaves it asked | any (A0 1, 2: a guest's; else VM 0) |
+| 36 BOOTDEV | a guest: the asker's own boot device from its next start (the machine is the one asking, whatever the arguments hold), A0 1 its disk (no boot archive, `--root ROOT` in place of any `--root`, every other argument kept; ROOT the A2 bytes at A1, letters and digits, or hd0p1 where A1 is 0), 2 its archive again; its restart has it at once. VM 0: the guests' asks not yet in their vm.cfg, "NAME disk ROOT" or "NAME archive" at A0 (A1 bytes at most), its length or 0; A2 1 leaves it asked | any (A0 1, 2: a guest's; else VM 0) |
 | 9 STATE, 10 INFO (text into A1, A2 bytes) | | VM 0 |
 | 12 DISK, 14 CDROM | extents (A1 the table, A2 how many, A3 sectors); CDROM with none: VM 0's CD drive | VM 0 |
 | 15 SEND | bytes (A1, A2) typed at a guest's console | VM 0 |
@@ -476,20 +476,26 @@ shape kept, black around it:
   display is freed then). Machines saves it as /vm/NAME/screen.ppm,
   which it shows after a restart of c4pc, too. A paused machine's view is
   its screen held, "Paused: Resume goes on" across it.
-- **`vm boot disk|archive`**, in a guest (2026-12-21, the user: a guest
+- **`vm boot disk [ROOT]|archive`**, in a guest (2026-12-21, the user: a guest
   installed with c4si should boot what it installed without Options by
   hand): how it boots from its next start (BOOTDEV). The hypervisor takes
   the asker's own machine, so a guest can change no other's. Its restart
   (reboot) starts it so at once, and the control's next `vm` (any of
   them: each takes the asks first) or Machines' next second (`vm boots`)
-  writes it into its vm.cfg -- disk: `boot -`, `args --root hd0p1 ...`,
-  and `archive FILE`, the archive it had, kept; archive: `boot` that one
-  again, `--root` gone -- so a stop and a start boot it too. c4si runs it
-  itself at the end of an install in a guest (`@boots disk`). In VM 0,
-  **`vm boot NAME disk|archive`** changes NAME's vm.cfg so, as Options'
-  Boots from does, and **`vm boots`** only takes the asks. An ask made
-  while c4pc is restarted before VM 0 took it is lost: vm.cfg keeps what
-  it said.
+  writes it into its vm.cfg -- disk: `boot -`, `args --root ROOT ...`
+  (every other argument as it was), and `archive FILE` and `archiveroot
+  DEV`, the archive and the `--root` it had (- none), kept; archive:
+  `boot` that one again, with its own `--root` back -- so a stop and a
+  start boot it too. c4si asks itself at the end of an install on the
+  machine's own disk (`@boots disk`, ROOT the partition it made). In VM
+  0, **`vm boot NAME disk [ROOT]|archive`** changes NAME's vm.cfg so, as
+  Options' Boots from does (which keeps archive and archiveroot too), and
+  **`vm boots`** only takes the asks. An ask is lost if c4pc restarts
+  before VM 0 took it: vm.cfg keeps what it said, and c4si's last words
+  say to set Boots from: disk in Machines then. test-c4pc-ce checks a
+  guest's asks (tools/ce/hvprobe.c: STOP and DELETE of another machine
+  refused, BOOTDEV with its id in every argument changes only the
+  asker).
 - **`vm view NAME`** has Machines show NAME's screen, its view holding the
   keys (VIEWREQ, taken at Machines' next second). **`vm keys ID TEXT`**
   types TEXT and Enter at ID's screen as the view does (INPUT).

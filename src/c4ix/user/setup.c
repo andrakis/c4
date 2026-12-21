@@ -1134,7 +1134,21 @@ static int screen_summary() {
 
 // ---- the install, and its end ----
 static char *st_name[12], *st_label[12];
-static int nst, cur_st, done_kb, all_kb, files, n_warn, ejected, t0, booted_disk;
+static int nst, cur_st, done_kb, all_kb, files, n_warn, ejected, t0, booted_disk, repo_pub;
+// a guest's last words (c4si's @boots and @repo): how it boots from now
+// on, and where pkg finds packages
+static char gdone[480];
+static char *guest_done() {
+    char *o;
+    o = gdone;
+    if (booted_disk == 1) o = ustpcpy(o, "It boots from its disk from its next start (c4si asked the hypervisor): restart it. / is the disk's, every change kept. If the hypervisor restarts before this machine does, set Boots from: disk in Machines.");
+    else if (booted_disk == 2) o = ustpcpy(o, "That disk is not this machine's own: the hypervisor boots its hd0. Give it to a machine as its disk (Machines' Hardware) to boot it.");
+    else o = ustpcpy(o, "Shut this machine down. In the control's Machines, its Options: Boots from, disk. It starts from the disk then.");
+    if (repo_pub) o = ustpcpy(o, " Packages: pkg asks http://pkgs.jaithe.dev/ first (/etc/pkg.conf).");
+    *o = 0;
+    return gdone;
+}
+
 static char cur_path[LN], cur_comp[64], warns[4 * 80], err[LN], done_disk[16];
 static void steps_init() {
     nst = 0;
@@ -1205,7 +1219,7 @@ static int run_install() {
     char *av[6];
     int r, i, k, last;
     steps_init();
-    done_kb = 0; all_kb = kb_chosen(); files = 0; n_warn = 0; ejected = 0 - 1; booted_disk = 0; err[0] = 0; done_disk[0] = 0;
+    done_kb = 0; all_kb = kb_chosen(); files = 0; n_warn = 0; ejected = 0 - 1; booted_disk = 0; repo_pub = 0; err[0] = 0; done_disk[0] = 0;
     cur_path[0] = 0; cur_comp[0] = 0; warns[0] = 0; warns[80] = 0; warns[160] = 0; warns[240] = 0;
     t0 = secs();
     av[0] = "c4si"; av[1] = "-a"; av[2] = answers_path; av[3] = "--progress"; av[4] = 0;
@@ -1235,7 +1249,8 @@ static int run_install() {
             ++n_warn;
         }
         else if (!ustrncmp(line, "@eject ", 7)) ejected = !ustrcmp(line + 7, "ok");
-        else if (!ustrncmp(line, "@boots ", 7)) booted_disk = !ustrcmp(line + 7, "disk");
+        else if (!ustrncmp(line, "@boots ", 7)) booted_disk = !ustrcmp(line + 7, "disk") ? 1 : !ustrcmp(line + 7, "other") ? 2 : 0;
+        else if (!ustrncmp(line, "@repo ", 6)) repo_pub = 1;
         else if (!ustrncmp(line, "@done ", 6)) {
             word_of(line, 1, tmp, 32); done_kb = uatoi(tmp);
             word_of(line, 2, tmp, 32); files = uatoi(tmp);
@@ -1288,7 +1303,7 @@ static int screen_done() {
             o = ustpcpy(o, done_disk); o = ustpcpy(o, " first in the BIOS's (the VM's) boot order.");
             *o = 0;
             wrap(3, 8, 72, 4, msg, A_WIN);
-        } else if (!dry) wrap(3, 6, 72, 4, booted_disk ? "It boots from its disk from its next start (c4si asked the hypervisor): restart it. / is the disk's, every change kept." : "Shut this machine down. In the control's Machines, its Options: Boots from, disk. It starts from the disk then.", A_WIN);
+        } else if (!dry) wrap(3, 6, 72, 6, guest_done(), A_WIN);
         buttons(SH - 4, names, dry || p_guest ? 1 : 2, sel, 0);
         tui_flush();
         k = tui_key();

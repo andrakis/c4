@@ -1530,6 +1530,7 @@ static int kern_new;              // a new kernel put in /boot by this run
 static int kern_other;            // ... or one put on a disk this machine's kernel does not come from
 static int kern_menu;             // ... and the old one in GRUB's menu
 static int nheld;                 // what waits for it (hold_back)
+static char held[LINEW];          // ... by name, each after a space
 
 static int is_kernel(char *st) { char v[16]; return field(st, "restart", v, 16) && !ustrcmp(v, "kernel"); }
 static int from_boot() { return !root[0] && (exists("/boot/grub/grub.cfg") || exists("/boot/loader")); }
@@ -1697,11 +1698,13 @@ static void restart_ask(int ask) {
         uprintf("\n%s: a new kernel package is installed, but this machine does not start its kernel from this disk\n"
                 "  (no /boot/grub/grub.cfg or /boot/loader): a guest gets its kernel from the control machine (vm images there).\n"
                 "  Restart it with a new kernel to have the programs that need one run.\n", me);
+    if (kern_other && !kern_new && !progress && nheld)
+        uprintf("  These wait for the new kernel, and are not installed yet:%s.\n  After the restart, run the same %s command again.\n", held, me);
     if (!kern_new) return;
     if (progress) { uprintf("@restart\n"); return; }
     uprintf("\n%s: a new kernel is installed. The old one runs until this machine is restarted.\n", me);
     if (kern_menu) uprintf("  The old one is still in the boot menu, under its last entry.\n");
-    if (nheld) uprintf("  %d more packages need the new kernel: after the restart, run the same %s command again.\n", nheld, me);
+    if (nheld) uprintf("  These wait for the new kernel, and are not installed yet:%s.\n  After the restart, run the same %s command again.\n", held, me);
     if (!ask || !someone()) { uprintf("  Restart it when it suits you: reboot\n"); return; }
     uprintf("  Restarting ends every program, login and virtual machine on it.\n  Restart now? [y/N] ");
     n = uread(STDIN, ln, 31);
@@ -1733,7 +1736,7 @@ static int kernel_calls() {
 // plan is then the kernel alone, and the rest is for after it. 0, or -1
 // where there is no kernel to put in first
 static int hold_back() {
-    char v[32], name[256], m[256], nb[16];
+    char v[32], name[256], m[256], nb[16], v2[256];
     char *st, *f;
     int k, j, need, n;
     // a kernel goes in before all else: what comes after it may be made for
@@ -1769,6 +1772,14 @@ static int hold_back() {
         ++k;
     }
     if (!need || need <= kernel_calls()) return 0;
+    // what will wait, by name: what was asked for among it, after a yes to
+    // base first, is not installed by this run, and is said so
+    held[0] = 0;
+    k = 0;
+    while (k < nplan) {
+        if (!is_kernel(plan_st[k]) && ustrlen(held) < LINEW - 300) { field(plan_st[k], "name", v2, 256); ustrcat(held, " "); ustrcat(held, v2); }
+        ++k;
+    }
     k = j = 0;
     while (k < nplan) {
         if (is_kernel(plan_st[k])) { plan_st[j] = plan_st[k]; plan_file[j] = plan_file[k]; ++j; }
@@ -2309,10 +2320,31 @@ static int ask_yes() {
 
 // UP: the plan is an upgrade's (else an install's, of ARGV from I). 0 with
 // the plan as it should be, or -1 having said why not
+// a line for each package of the plan that needs a newer base than HAVE:
+// why base BNAME W goes first, or (-f) that it is installed without it
+static void base_why(char *bname, char *have, char *w) {
+    char v[256], n[256];
+    int k;
+    if (progress) return;
+    k = 0;
+    while (k < nplan) {
+        if (field(plan_st[k], "needs-base", v, 256) && v[0] && vercmp(v, have) > 0) {
+            field(plan_st[k], "name", n, 256);
+            if (force) uprintf("%s: warning: %s needs base %s or newer, and this system has %s %s: installed anyway (-f),\n"
+                               "  but its programs may not start until %s is upgraded (pkg upgrade %s)\n", me, n, v, bname, have, bname, bname);
+            else uprintf("%s: %s %s first: %s needs base %s (this system has %s)\n", me, bname, w, n, v, have);
+        }
+        ++k;
+    }
+}
+
 static int base_first(int up, int argc, char **argv, int i) {
     char need[256], who[256], bname[256], have[256], w[256], msg[LINEW];
     int k;
-    if (force || !plan_needs(need, who) || !base_will(bname, have) || vercmp(have, need) >= 0) return 0;
+    if (!plan_needs(need, who) || !base_will(bname, have) || vercmp(have, need) >= 0) return 0;
+    // -f: on anyway, as the install that showed the need was (mc on the base
+    // of 2026-12-16), but said
+    if (force) { base_why(bname, have, ""); return 0; }
     ustpcpy(ustpcpy(ustpcpy(ustpcpy(ustpcpy(msg, "needs base "), need), " or newer, and this system has "), bname), " ");
     ustrcat(msg, have);
     k = find(bname, want_arch);
@@ -2325,9 +2357,10 @@ static int base_first(int up, int argc, char **argv, int i) {
     // -y, -n and -P (the installer, the desktop: their -n plan shows base) go on
     if (!yes && !dry && !progress) {
         if (!someone()) { ustrcat(msg, ": pkg upgrade "); ustrcat(msg, bname); ustrcat(msg, " first, or -y to have it done first"); return fail(who, msg, " (-f to install it anyway)"); }
-        uprintf("%s: %s %s.\n  Upgrade %s to %s first (and what it needs, the kernel among them)? [Y/n] ", me, who, msg, bname, w);
+        base_why(bname, have, w);
+        uprintf("  Upgrade %s to %s first (and what it needs, the kernel among them)? [Y/n] ", bname, w);
         if (!ask_yes()) { ustrcat(msg, ": pkg upgrade "); ustrcat(msg, bname); ustrcat(msg, " first"); return fail(who, msg, " (-f to install it anyway)"); }
-    } else if (!progress) uprintf("%s: %s %s: %s %s first\n", me, who, msg, bname, w);
+    } else base_why(bname, have, w);
     // base and what it needs, then the plan again after them
     nplan = 0;
     nvisit = 0;

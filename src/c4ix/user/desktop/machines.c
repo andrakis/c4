@@ -939,11 +939,17 @@ static void tab_fields(int tab, int *first, int *last) {
 }
 // "Boots from": DISK, boot - and --root hd0p1 first in args; or the system's
 // archive again, and no --root. Into the form's ARGS and ARCH
+// Options' Boots from: disk puts --root hd0p1 first; its archive again
+// puts back the --root it had then (vm.cfg's archiveroot, vm.c boot_set's),
+// and the archive kept (archive); every other argument stays as it is
 static void bootfrom_args(struct machines *t, int disk) {
-    char out[220], *p, sys[40];
+    char out[220], *p, sys[40], had[32], keep[128];
     int k, n0;
     out[0] = 0;
+    had[0] = 0; keep[0] = 0;
+    if (!disk && cfg_read(mname(t, t->form_row)) >= 0) { line_get(cfg, "archiveroot", had, 32); line_get(cfg, "archive", keep, 128); }
     if (disk) ui_cpy(out, "--root hd0p1");
+    else if (had[0] && !same(had, "-")) { ui_cpy(out, "--root "); ui_cat(out, had); }
     p = fv(t, F_ARGS);
     while (*p) {
         while (*p == ' ') ++p;
@@ -960,7 +966,8 @@ static void bootfrom_args(struct machines *t, int disk) {
     else {
         cfg_read(mname(t, t->form_row));
         line_get(cfg, "system", sys, 40);
-        if (!memcmp(fv(t, F_KERNEL), "host:", 5)) ui_cpy(fv(t, F_ARCH), same(sys, "c4dos") ? "host:c4dos" : "host:c4ix");
+        if (keep[0]) ui_cpy(fv(t, F_ARCH), keep);
+        else if (!memcmp(fv(t, F_KERNEL), "host:", 5)) ui_cpy(fv(t, F_ARCH), same(sys, "c4dos") ? "host:c4dos" : "host:c4ix");
         else ui_cpy(fv(t, F_ARCH), same(sys, "c4dos") ? "/vm/images/c4dos.tar" : sizeof(int) == 8 ? "/vm/images/c4ix64.tar" : "/vm/images/c4ix.tar");
     }
     t->fcaret[F_ARGS] = ui_len(fv(t, F_ARGS)); t->fcaret[F_ARCH] = ui_len(fv(t, F_ARCH));

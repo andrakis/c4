@@ -456,7 +456,17 @@ repo /mnt/c4pc/pkgs
 pkg mounts the disc at /mnt/c4pc when it is not there, as `c4si`
 does (the CD whose label is C4PC). On a machine booted from the CD,
 `pkg install doom` therefore needs no network, and the installer installs
-its components from there.
+its components from there. A machine of the hypervisor's has no CD
+unless one is given it, so `c4si` installing in one (2026-12-21, the
+user's ask) puts the public repository first in the new disk's
+pkg.conf, and keeps the CD's line only where the machine has the C4PC
+CD (vm.cfg `cdrom pc` or the ISO):
+```
+repo http://pkgs.jaithe.dev/
+repo /mnt/c4pc/pkgs
+```
+It changes only a stock pkg.conf (one with the CD's line): an upgrade
+keeps one the person edited. Installs on a PC are as before.
 
 **Signatures.** An `INDEX.sig` beside `INDEX` holds one line:
 ```
@@ -491,7 +501,8 @@ What pkg refuses:
 A machine without the crypto accelerators cannot check, and says so.
 
 **The public repository** is `http://pkgs.jaithe.dev/` on Lodestar
-(`~/gate/pkg/lodestar-setup.md`).
+(`~/gate/pkg/lodestar-setup.md`). A C4IX installed in a machine of the
+hypervisor's asks it first (above, the install CD).
 - Each publish happens only on the user's word, as a push does:
   `make pkg-publish DEST=c4pkgs@stargazer.onl:`.
 - That re-runs the licence checks, then sends the signed `publish: yes`

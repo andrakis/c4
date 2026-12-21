@@ -533,7 +533,21 @@ static int write_answers() {
 static char plan[LN], plan_err[LN];
 static int plan_ok;
 static char *st_name[8], *st_label[8];
-static int nst, cur_st, done_kb, all_kb, files, n_warn, ejected, t0, t1, failed, booted_disk;
+static int nst, cur_st, done_kb, all_kb, files, n_warn, ejected, t0, t1, failed, booted_disk, repo_pub;
+// a guest's last words (c4si's @boots and @repo): how it boots from now
+// on, and where pkg finds packages
+static char gdone[480];
+static char *guest_done() {
+    char *o;
+    o = gdone;
+    if (booted_disk == 1) o = ustpcpy(o, "It boots from its disk from its next start (c4si asked the hypervisor): restart it. / is the disk's, every change kept. If the hypervisor restarts before this machine does, set Boots from: disk in Machines.");
+    else if (booted_disk == 2) o = ustpcpy(o, "That disk is not this machine's own: the hypervisor boots its hd0. Give it to a machine as its disk (Machines' Hardware) to boot it.");
+    else o = ustpcpy(o, "Shut this machine down. In the control's Machines, its Options: Boots from, disk. It starts from the disk then.");
+    if (repo_pub) o = ustpcpy(o, " Packages: pkg asks http://pkgs.jaithe.dev/ first (/etc/pkg.conf).");
+    *o = 0;
+    return gdone;
+}
+
 static char cur_path[LN], cur_comp[64], warns[4 * 96], err[LN], done_disk[16], wait_note[LN];
 
 static int secs() { int t[2]; if (uclock(1, t) < 0) return 0; return t[0]; }
@@ -648,7 +662,7 @@ static void steps_init() {
 static void start_install() {
     char *av[5];
     steps_init();
-    done_kb = 0; all_kb = kb_chosen(); files = 0; n_warn = 0; ejected = 0 - 1; booted_disk = 0; err[0] = 0; done_disk[0] = 0; failed = 0;
+    done_kb = 0; all_kb = kb_chosen(); files = 0; n_warn = 0; ejected = 0 - 1; booted_disk = 0; repo_pub = 0; err[0] = 0; done_disk[0] = 0; failed = 0;
     cur_path[0] = 0; cur_comp[0] = 0; warns[0] = 0; warns[96] = 0; warns[192] = 0; warns[288] = 0;
     t0 = secs(); t1 = t0;
     page = PG_INSTALL;
@@ -679,7 +693,8 @@ static void install_line(char *pl) {
         out("warning: ", pl + 6);
     }
     else if (!ustrncmp(pl, "@eject ", 7)) ejected = !ustrcmp(pl + 7, "ok");
-    else if (!ustrncmp(pl, "@boots ", 7)) booted_disk = !ustrcmp(pl + 7, "disk");
+    else if (!ustrncmp(pl, "@boots ", 7)) booted_disk = !ustrcmp(pl + 7, "disk") ? 1 : !ustrcmp(pl + 7, "other") ? 2 : 0;
+    else if (!ustrncmp(pl, "@repo ", 6)) repo_pub = 1;
     else if (!ustrncmp(pl, "@done ", 6)) {
         word_of(pl, 1, tmp, 32); done_kb = uatoi(tmp);
         word_of(pl, 2, tmp, 32); files = uatoi(tmp);
@@ -1104,7 +1119,7 @@ static void page_done(int x, int y, int w, int h) {
     *o = 0;
     ry = y + 26 + LINE * wrap(x, y + 26, w, 4, msg, C_DARK) + 12;
     if (dry) return;
-    if (p_guest) { wrap(x, ry, w, 4, booted_disk ? "It boots from its disk from its next start (c4si asked the hypervisor): restart it. / is the disk's, every change kept." : "Shut this machine down. In the control's Machines, its Options: Boots from, disk. It starts from the disk then.", C_DARK); return; }
+    if (p_guest) { wrap(x, ry, w, 6, guest_done(), C_DARK); return; }
     if (ejected == 1) d_text(x, ry, C_OKG, F_SANS, "The CD has been ejected.");
     else if (ejected == 0) d_text(x, ry, C_RED, F_SANS, "The CD drive did not eject the disc: take the CD out.");
     else d_text(x, ry, C_DARK, F_SANS, "The CD is still in: take it out, or the PC may boot it again.");

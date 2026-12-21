@@ -1,0 +1,26 @@
+sum 30 count 5
+chars abcdefghijklmn 15
+still 5
+named 120 543 16
+Test wide string
+rounds 7998000
+continued 2248500
+again 4498500
+kept 8064
+nested 6384
+depth 3080
+grid 16206
+addr 33 1
+wide 4 4 105
+arrays 6 5 3 0
+joined 4 4
+escapes 9 65 255
+char 90
+global
+array
+sized
+in a global struct
+in a local struct
+local
+pad
+globals 6 0 7

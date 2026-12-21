@@ -1407,18 +1407,25 @@
 	(Mul mul 21) (Div div 21) (Mod mod 21)))
 
 ;; string literal with adjacent-literal concatenation (expressions only)
+;; A string literal, and those after it joined to it (C 6.4.5). L"..." is a
+;; wide one (WStr, c4lc-lex.lisp): with one wide among them the whole is
+;; (wstr S), an array of wchar_t (int: libc's wchar_t is the C locale's
+;; byte, one to a character), else (str S). c4lc-design 14.28.
+(define p:strtok? (lambda (k) (if (= k 'Str) true (= k 'WStr))))
 (define p:strlit (lambda ()
 	(begin
 		(define s (p:value))
+		(define w (= (p:kind) 'WStr))
 		(p:advance)
-		(next p:strlit/2 s))))
-(define p:strlit/2 (lambda (s)
-	(if (= (p:kind) 'Str)
+		(next p:strlit/2 s w))))
+(define p:strlit/2 (lambda (s w)
+	(if (p:strtok? (p:kind))
 		(begin
 			(define t (p:value))
+			(define w2 (if w true (= (p:kind) 'WStr)))
 			(p:advance)
-			(next p:strlit/2 (+ s t)))
-	(list 'str s))))
+			(next p:strlit/2 (+ s t) w2))
+	(list (if w 'wstr 'str) s))))
 
 ;; call argument list, after the open paren is consumed
 (define p:args (lambda (acc)
@@ -1457,7 +1464,7 @@
 					(list 'sizeof ty))))
 		(begin
 			(define e (p:expr 21))
-			(if (= (head e) 'var) (list 'sizeofa (p:second e))
+			(if (= (head e) 'var) (p:sizeofname (p:second e))
 			(list 'sizeofe e)))))))
 
 ;; parenthesized: cast, or (expr[, expr...]). A cast begins with a
@@ -1539,12 +1546,12 @@
 			(begin
 				(define un (p:numtok))
 				(list 'num (if (= p:ct p:UINT) (bit:and un p:M32) un) p:ct))
-		(if (= k 'Str) (p:strlit)
+		(if (p:strtok? k) (p:strlit)
 		(if (= k 'Sizeof) (p:sizeof)
 		(if (= k 'Id) (p:idexpr)
 		(if (= k 'Lparen) (p:parenexpr)
 		(if (= k 'Mul) (begin (p:advance) (list 'deref (p:expr 21)))
-		(if (= k 'And) (begin (p:advance) (list 'addr (p:expr 21)))
+		(if (= k 'And) (begin (p:advance) (p:addrof (p:expr 21)))
 		(if (= k 'Not) (begin (p:advance) (list 'lognot (p:expr 21)))
 		(if (= k 'Tilde) (begin (p:advance) (list 'bitnot (p:expr 21)))
 		(if (= k 'Add) (begin (p:advance) (p:expr 21))
@@ -1764,14 +1771,31 @@
 		(list 'dowhile s c))))
 
 ;; a block's names go with it: a typedef it declared, and a typedef
-;; hidden by a variable of that name (p:shadow)
+;; hidden by a variable of that name (p:shadow), and its VLAs (p:vlas)
 (define p:block (lambda ()
 	(begin
 		(p:advance)
 		(define tds p:typedefs)
+		(define vs p:vlas)
 		(define r (p:block/2 (list)))
 		(set! p:typedefs tds)
+		(set! p:vlas vs)
 		r)))
+;; sizeof NAME: a VLA's is its size local, read when the sizeof runs (C
+;; 6.5.3.4); any other name's is known here or in c4lc-gen (sizeofa)
+(define p:sizeofname (lambda (n)
+	(begin
+		(define v (p:assoc n p:vlas))
+		(if (if v (p:second v) false) (list 'var (p:second v))
+		(list 'sizeofa n)))))
+;; &NAME of a VLA is where its elements are, the pointer's value (C's &a
+;; is that address, as a pointer to the whole array)
+(define p:addrof (lambda (e)
+	(if (= (head e) 'var)
+		(begin
+			(define v (p:assoc (p:second e) p:vlas))
+			(if (if v (p:second v) false) e (list 'addr e)))
+	(list 'addr e))))
 (define p:block/2 (lambda (acc)
 	(if (= (p:kind) 'Rbrace)
 		(begin (set! p:rbrace (p:line)) (p:advance) (p:cons 'block (p:reverse acc)))
@@ -2002,13 +2026,65 @@
 			(if (= k 'Rparen) (if (= d 1) nil (next p:skipparens (- d 1)))
 			(next p:skipparens d))))))))
 
+;; ---- variable-length arrays (c4lc-design 14.28) ----
+;;
+;; A local array whose first size is no constant, `int a[n];`, is (vla E):
+;; p:localline/3 makes it a pointer to its first element, a local, set
+;; from __builtin_vla, which c4lc-gen allocates as __builtin_alloca does and
+;; gives back where C says (g:vlaseq), with its size in bytes in a second
+;; local that sizeof reads (p:vlas). Only a local's first size may vary,
+;; p:vlaok says when it may; a constant one parses as it always did, so a
+;; program without a VLA compiles to the same bytes. Whether the size is
+;; one is decided by its tokens, up to the ], as p:dynscan decides for a
+;; global's initializer: a name that is no constant (an enum's, a static
+;; const's), no type name and no member after . or -> makes it run-time.
+;; sizeof's operand is skipped: sizeof x is a constant.
+(define p:vlaok false)
+(define p:vlaseq 0)       ;; the unit's VLAs, numbered: vla.n.K and vla.m.K
+(define p:vlas (list))    ;; ((NAME SIZENAME) ...) in scope, innermost first
+(define p:vlamarks (list));; this function's mark locals, (local ...) nodes
+(define p:vlasize? (lambda (ts d after)
+	(begin
+		(define t (head ts))
+		(define k (head t))
+		(if (= k 'Eof) false
+		(if (if (= d 0) (= k 'Rbrak) false) false
+		(if (= k 'Sizeof) (next p:vlasize? (p:vlaskip (tail ts)) d false)
+		(if (if (= k 'Id)
+				(if after false
+				(if (p:declstart-tok? t) false
+				(= (p:constname? (p:second t)) false)))
+				false)
+			true
+		(next p:vlasize? (tail ts)
+			(if (if (= k 'Lparen) true (= k 'Brak)) (+ d 1)
+			(if (if (= k 'Rparen) true (= k 'Rbrak)) (- d 1) d))
+			(if (= k 'Dot) true (= k 'Arrow))))))))))
+
+;; sizeof's operand, to the token after it: a parenthesized type or
+;; expression, or a unary one -- prefix operators, a name, a string or a
+;; parenthesized expression, then [...], .m and ->m. COUNTOF(x), `sizeof(x)
+;; / sizeof *(x)`, is a constant (OpenTyrian's menus.c sizes an array so)
+(define p:vlaskip (lambda (ts)
+	(begin
+		(define k (head (head ts)))
+		(if (if (= k 'Mul) true (if (= k 'And) true (if (= k 'Sub) true
+				(if (= k 'Add) true (if (= k 'Not) true (= k 'Tilde))))))
+			(next p:vlaskip (tail ts))
+		(if (= k 'Lparen) (p:skippost (p:skipgroup ts 0))
+		(if (= k 'Id) (p:skippost (tail ts))
+		(if (p:strtok? k) (tail ts)
+		ts)))))))
+
 (define p:arraysize (lambda ()
 	(if (= (p:kind) 'Brak)
 		(begin
 			(p:advance)
 			(define s
 				(if (= (p:kind) 'Rbrak) 0
-				(p:const "array size")))
+				(if (if p:vlaok (p:vlasize? p:toks 0 false) false)
+					(list 'vla (p:expr 1))
+				(p:const "array size"))))
 			(p:expect 'Rbrak "] after array size")
 			(set! p:inner (p:innerdims (list)))
 			s)
@@ -2124,7 +2200,7 @@
 		(if (if p:inlocal false (p:foldleaf?)) (p:foldinit)
 		(if (p:fptok? k) (p:fplit false)
 		(if (if (= k 'Sub) (p:fptok? (head (head (tail p:toks)))) false) (begin (p:advance) (p:fplit true))
-		(if (= k 'Str) (p:strlit)
+		(if (p:strtok? k) (p:strlit)
 		(if (= k 'And)
 			(begin
 				(p:advance)
@@ -2162,7 +2238,7 @@
 		(set! p:inlocal was)
 		r)))
 (define p:exprleaf? (lambda ()
-	(if (= (p:kind) 'Str) false
+	(if (p:strtok? (p:kind)) false
 	(if (= (p:kind) 'And) true
 	(p:exprleaf?/2 p:toks 0)))))
 (define p:exprleaf?/2 (lambda (ts d)
@@ -2171,7 +2247,7 @@
 		(define k (head t))
 		(if (= k 'Eof) false
 		(if (if (= d 0) (if (= k 'Comma) true (if (= k 'Rbrace) true (= k 'Semi))) false) false
-		(if (if (= k 'Str) true (p:fptok? k)) true
+		(if (if (p:strtok? k) true (p:fptok? k)) true
 		(if (p:declstart-tok? t) true
 		(if (if (= k 'Id) (= (p:constname? (p:second t)) false) false) true
 		(next p:exprleaf?/2 (tail ts)
@@ -2255,7 +2331,13 @@
 	(if (= (head init) 'agg) (p:aggcount (p:second init) 0 0)
 	(if (if (= (head init) 'str) (p:bytety? elem) false)
 		(+ (length (p:second init)) 1)
-	(p:die (+ what ": cannot size array from this initializer"))))))))))
+	;; wchar_t w[] = L"...": a word to a character, and the nul
+	(if (if (= (head init) 'wstr) (p:wcharty? elem) false)
+		(+ (length (p:second init)) 1)
+	(p:die (+ what ": cannot size array from this initializer")))))))))))
+;; what an L"..." may initialize an array of: wchar_t, which is int, or an
+;; unsigned int
+(define p:wcharty? (lambda (t) (if (= t p:INT) true (= t p:UINT))))
 
 ;; ---- enum declaration ----
 
@@ -2498,7 +2580,39 @@
 		(define n (if fp (head fp) (p:value)))
 		(if fp nil (p:advance))
 		(p:shadow n)
+		(set! p:vlaok (if fp false true))
 		(define size (if fp (p:second fp) (p:arraysize/t ty)))
+		(set! p:vlaok false)
+		(if (if (= 'list (typeof size)) (= (head size) 'vla) false)
+			(next p:vladecl ty0 bt bq acc n q size)
+			(next p:localline/4 ty bt bq acc n q fp size)))))
+;; T a[E]: two locals, vla.n.K (E times the element's size, in bytes) and
+;; a, a pointer to the first element, from __builtin_vla (vla.n.K, vla.m.K),
+;; and the mark vla.m.K, a word among the function's first locals, 0 at
+;; its entry (p:function). No initializer: C allows none.
+(define p:vladecl (lambda (ty bt bq acc n q size)
+	(begin
+		(define elem (p:elemty ty))
+		(if (= (p:kind) 'Assign) (p:die (+ "a variable-length array cannot be initialized: " n)) nil)
+		(define k p:vlaseq)
+		(set! p:vlaseq (+ k 1))
+		(define sn (+ "vla.n." k))
+		(define mn (+ "vla.m." k))
+		(define pty (+ elem p:PTR))
+		(set! p:vlamarks (p:cons (list 'local p:INT mn nil (list 'einit (list 'num 0))) p:vlamarks))
+		(set! p:vlas (p:cons (list n sn) p:vlas))
+		(set! p:locals (p:cons n p:locals))
+		(set! p:lvars (p:cons (list n pty nil) (p:cons (list sn p:INT nil) p:lvars)))
+		(if (= (p:kind) 'Comma) (p:advance) nil)
+		(next p:localline/2 bt bq
+			(p:cons (p:qnode (list 'local pty n nil
+					(list 'einit (list 'call "__builtin_vla" (list 'var sn) (list 'var mn))))
+					(bit:shl q 2))
+				(p:cons (list 'local p:INT sn nil
+						(list 'einit (list 'mul (p:second size) (list 'sizeof elem))))
+					acc))))))
+(define p:localline/4 (lambda (ty bt bq acc n q fp size)
+	(begin
 		(define elem (if (= size nil) ty (p:elemty ty)))
 		(define ty2 (if (= size nil) ty (+ elem p:PTR)))
 		(define q2 (if (= size nil) q (bit:shl q 2)))
@@ -2519,6 +2633,8 @@
 			nil))		(define fsize (p:initsize size elem init "local"))
 		(set! p:locals (p:cons n p:locals))
 		(set! p:lvars (p:cons (list n ty2 fsize) p:lvars))
+		;; a name an outer VLA has is this one's now
+		(if (p:assoc n p:vlas) (set! p:vlas (p:cons (list n false) p:vlas)) nil)
 		(if (= (p:kind) 'Comma) (p:advance) nil)
 		(next p:localline/2 bt bq
 			(p:cons (p:qnode (list 'local ty2 n fsize init) q2) acc)))))
@@ -2676,10 +2792,14 @@
 				(set! p:lvars (list))
 				;; compound literals' hidden locals go with the others, and
 				;; keep the function from the inliner (attribute 128)
-				(define ls2 (if (empty? p:hiddens) ls (+ ls (p:reverse p:hiddens))))
+				(define ls1 (if (empty? p:hiddens) ls (+ ls (p:reverse p:hiddens))))
+				;; a VLA's mark, 0 before any declaration runs: first
+				(define ls2 (if (empty? p:vlamarks) ls1 (p:cons (head ls1) (+ (p:reverse p:vlamarks) (tail ls1)))))
 				(define a2d (p:deflinkage n a2))
-				(define a3 (if (empty? p:hiddens) a2d (bit:or a2d 128)))
+				(define a3 (if (if (empty? p:hiddens) (empty? p:vlamarks) false) a2d (bit:or a2d 128)))
 				(set! p:hiddens (list))
+				(set! p:vlamarks (list))
+				(set! p:vlas (list))
 			(p:qnode (list 'func ty n ps va a3 ls2 body) rq))))))
 ;; a function definition's linkage, as C has it: `extern` on a definition
 ;; changes nothing (chocolate-blood's a_asm.c writes `extern void f (...)
@@ -2780,7 +2900,7 @@
 	(begin
 		(define k (p:kind))
 		(define k2 (head (head (tail p:toks))))
-		(if (= k 'Str) false
+		(if (p:strtok? k) false
 		;; &a[k] is a + k, set at start-up (Doom's `boolean *mousebuttons =
 		;; &mousearray[1];`)
 		(if (= k 'And) (if (= k2 'Id) (if (p:endtok? (head (head (tail (tail p:toks))))) false true) true)
@@ -2800,7 +2920,7 @@
 				(if (= (head (head (tail ts))) 'Lparen) (p:skipgroup (tail ts) 0)
 				(p:skipunary (tail ts)))
 				d)
-		(if (if (= k 'Str) true (if (p:fptok? k) true (= k 'And))) true
+		(if (if (p:strtok? k) true (if (p:fptok? k) true (= k 'And))) true
 		(if (p:declstart-tok? t) true
 		(if (if (= k 'Id) (= (p:constname? (p:second t)) false) false) true
 		(next p:dynscan (tail ts)
@@ -3236,13 +3356,14 @@ static int *__c4ll_neg(int *d, int *a) {
 		(define k3 (if (p:ilend? k2) 'Comma (head (head (tail (tail p:toks))))))
 		(if (= k 'Lbrace) false
 		;; a string, or strings p:strlit joins; "abc" + 1 is folded
-		(if (if (= k 'Str) (if (= k2 'Str) true (p:ilend? k2)) false) false
+		(if (if (p:strtok? k) (if (p:strtok? k2) true (p:ilend? k2)) false) false
 		(if (if (= k 'Id) (p:ilend? k2) false) false
 		(if (if (p:fptok? k) (p:ilend? k2) false) false
 		(if (if (= k 'Sub) (if (p:fptok? k2) (p:ilend? k3) false) false) false
 		(if (if (= k 'And) (if (= k2 'Id) (p:ilend? k3) false) false) false
 		(if (= k 'Str) true
-		(p:foldscan p:toks 0)))))))))))
+		(if (= k 'WStr) (p:die "a wide string in a global's initializer: only by itself")
+		(p:foldscan p:toks 0))))))))))))
 ;; up to the element's end: a string, a float, an &, a type name or a name
 ;; that is no constant (a sizeof's operand aside, as in p:dynscan)
 (define p:foldscan (lambda (ts d)
@@ -3256,7 +3377,7 @@ static int *__c4ll_neg(int *d, int *a) {
 				(if (= (head (head (tail ts))) 'Lparen) (p:skipgroup (tail ts) 0)
 				(p:skipunary (tail ts)))
 				d)
-		(if (if (= k 'Str) true (if (p:fptok? k) true (= k 'And))) true
+		(if (if (p:strtok? k) true (if (p:fptok? k) true (= k 'And))) true
 		(if (p:declstart-tok? t) true
 		(if (if (= k 'Id) (= (p:constname? (p:second t)) false) false) true
 		(next p:foldscan (tail ts)

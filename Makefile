@@ -4328,6 +4328,12 @@ PHONY += test-c4pc-ftp
 test-c4pc-nicload: c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-nicload.sh
 PHONY += test-c4pc-nicload
+# TCP over a long round trip (docs/c4pc-network.md, "Long round trips"):
+# two PCs in QEMU joined by rttrelay.py, 376 ms apart, a file of 8 MB by
+# HTTP with no loss and with 1% lost each way: its rate and its crc32
+test-c4pc-longrtt: c4pc.elf c4pc.iso
+	bash $(C4PC_SRC)/test-c4pc-longrtt.sh
+PHONY += test-c4pc-longrtt
 
 # an installed disk boots the hypervisor bridged, and c4si -u keeps it so
 test-c4pc-instbr: c4pc.elf c4pc.iso

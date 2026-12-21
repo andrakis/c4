@@ -456,6 +456,8 @@ if not m:
     die('src/c4ix/c4ix.h: no SYS_TOP')
 CALLS = m.group(1)
 not_packaged = {}
+base_ex = {}        # arch -> what base's libraries (/lib/*.c4s) export, this build's
+pkgabi = _load(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pkgabi.py'), 'pkgabi')
 boot = {'ix32': args.boot32, 'ix64': args.boot64}
 if not args.no_system:
     c4ixtree = _load(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'c4ixtree.py'), 'c4ixtree')
@@ -510,6 +512,12 @@ if not args.no_system:
                 if tmodes.get(path, 0) & 0o6000:
                     pk.modes[path] = tmodes[path]
         not_packaged[arch] = left
+        base_ex[arch] = set()
+        for ipath, src in bypkg['base'].files.items():
+            if pkgabi.is_lib(ipath):
+                c = pkgabi.read(src_bytes(src))
+                if c:
+                    base_ex[arch] |= c.exports
         # a link to a file of base's goes with it, in base (busybox's su and
         # passwd name base's busybox-suid, U4). Both are upgraded, and a pkg
         # from before 2026-12-17 takes them in any order: busybox first, it
@@ -562,6 +570,28 @@ for g in groups_txt:
         pk = Pkg(st, 'all', f'1-c4.{c4count}', c4time)
         pkgs.append(pk)
 
+# ---- needs-base: the oldest base whose libraries have every name a package's
+# programs import from them (tools/pkgabi.py; docs/c4ix-packages.md, "The base a
+# package needs"): the newest version pkgs/base-symbols.list gives those names,
+# this build's base for a name it has not. pkg upgrades base first where the
+# installed one is older; a pkg from before it reads no such key, and installs
+# as it always did (depends: is left alone: an old pkg would take "base>=V"
+# for a package no repository has, and refuse every upgrade)
+ABI_TABLE = pkgabi.read_table(os.path.join(args.root, 'pkgs', 'base-symbols.list'))
+for p in pkgs:
+    if p.arch not in base_ex or p.st['package'] in ('base', 'kernel'):
+        continue
+    imps = set()
+    for src in p.files.values():
+        b = src_bytes(src)
+        if b[:3] == b'C4R':
+            c = pkgabi.read(b)
+            if c and c.needed:
+                imps |= c.imports
+    v = pkgabi.needs_base(imps, base_ex[p.arch], ABI_TABLE.get(p.arch), f'1-c4.{c4count}')
+    if v:
+        p.st['needs-base'] = v
+
 names = {GUARD} | {p.name for p in pkgs} | {w for p in pkgs for w in p.st.get('provides', '').split()}
 for p in pkgs:
     for k in ('depends', 'recommends'):
@@ -574,7 +604,7 @@ def apps_of(p):
     return [line for cond, line in p.apps if cond is None or cond in apps_paths]
 
 # ---- writing them ----
-KEYS = ['name', 'version', 'arch', 'group', 'summary', 'description', 'depends', 'recommends', 'provides',
+KEYS = ['name', 'version', 'arch', 'group', 'summary', 'description', 'depends', 'needs-base', 'recommends', 'provides',
         'restart', 'calls', 'size', 'licence', 'publish']
 
 def manifest(p, size):

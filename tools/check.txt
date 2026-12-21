@@ -56,6 +56,7 @@ test-oisc4-nested    hand   broken: oisc4-lc.c4r has MCPY, which plain c4 has no
 test-c4lc            quick
 test-c4lc-land       quick  && and || give an operand's value, not 1
 test-c4lc-uint       quick  an unsigned int made an int: bit 31 its sign at 64 bits too
+test-c4lc-vla        quick  VLAs, their words given back, and L"..." (c4fc: the wide strings)
 test-c4lc-opassign   in     of=test-c4lc
 test-c4fc            full
 test-c4sc            quick

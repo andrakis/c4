@@ -47,6 +47,7 @@ VARIABLE NFOLD   0 NFOLD !
 
 :M FOLD n_num     ;M
 :M FOLD n_str     ;M
+:M FOLD n_wstr    ;M
 :M FOLD n_var     ;M
 :M FOLD n_gvar    ;M
 :M FOLD n_fnref   ;M
@@ -321,6 +322,7 @@ VARIABLE DS-ON   0 DS-ON !                \ this function's counts hold
 
 :M REFS n_num     DROP ;M
 :M REFS n_str     DROP ;M
+:M REFS n_wstr    DROP ;M
 :M REFS n_case    DROP ;M
 :M REFS n_default DROP ;M
 :M REFS n_break   DROP ;M

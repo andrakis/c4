@@ -87,7 +87,7 @@
 	(begin
 		(define h (head e))
 		(if (= h 'num) e
-		(if (= h 'str) e
+		(if (if (= h 'str) true (= h 'wstr)) e
 		(if (= h 'var) e
 		(if (= h 'sizeofa) e
 		(if (= h 'sizeof)
@@ -644,7 +644,7 @@
 (define t:dupok? (lambda (e)
 	(if (= 'list (typeof e))
 		(if (= (head e) 'num) true
-		(if (= (head e) 'str) true
+		(if (if (= (head e) 'str) true (= (head e) 'wstr)) true
 		(if (= (head e) 'var) (not (t:member? (t:second e) t:vnames))
 		false)))
 	false)))

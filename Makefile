@@ -1243,7 +1243,8 @@ C4SC_BACK_DIFF := c4_jailbreak factorial hello puts reverse \
                   tests c4lc_l2 global test_gcscan test-oisc test_printf \
                   c4lc_m4 c4lc_m4q c4lc_m4v c4lc_m7 c4lc_ll c4lc_m9 c4lc_m9lc \
                   c4lc_m10 c4lc_m10lc c4lc_m11lc c4lc_m12lc c4lc_m13lc \
-                  c4lc_linit c4lc_linitlc c4lc_h16 c4lc_u8 c4lc_u32 c4lc_uint
+                  c4lc_linit c4lc_linitlc c4lc_h16 c4lc_u8 c4lc_u32 c4lc_uint \
+                  c4lc_vla c4lc_wstr
 test-c4sc-back: c4sc-host c4sp $(C4RLINK) $(C4M)
 	@fail=0; for b in $(C4SC_BACK_DIFF); do \
 	   f=$(TESTS)/$$b.c; \
@@ -1914,7 +1915,7 @@ C4FC_GEN_SWEEP := hello puts reverse test_basic test_continue \
                   test_gcscan vararg2 test_vprintf c4_jailbreak \
                   c4lc_m4 c4lc_m4q c4lc_m4v c4lc_m4std c4lc_m7 c4lc_ll \
                   c4lc_m7fwd c4lc_m9 c4lc_m10 c4lc_linit c4lc_h16 c4lc_u8 \
-                  c4lc_u32 c4lc_long c4lc_size c4lc_uint
+                  c4lc_u32 c4lc_long c4lc_size c4lc_uint c4lc_wstr
 
 test-c4fc: c4th c4th.c4r $(C4M) c4sp c4mp c4 c4l.c $(C4RDUMP)
 	# -D, -U and -I spaced and joined (-DNAME, -UNAME, -IDIR) in c4lc and
@@ -4749,6 +4750,38 @@ test-c4lc-uint: c4sp $(LC32_BIN) $(LC64_BIN) c4m c4m32 c4th
 	@rm -f .uint_i.c4r .uint64.c4r .uint32.c4r .uint_fc.c4r
 	@echo "test-c4lc-uint: OK"
 PHONY += test-c4lc-uint
+
+# variable-length arrays and wide strings (src/tests/c4lc_vla.c and
+# c4lc_wstr.c, c4lc-design 14.28): a VLA's size worked out when it is
+# declared, its sizeof, its words given back when its block ends or its
+# declaration runs again (thousands of loop rounds, continue, break, goto);
+# L"..." an array of int, wchar_t. gcc's golden, the same at both sizes; the
+# Lisp c4lc at 64 bits, lc64 and lc32, plain, -O and -minline. c4fc has the
+# wide strings and not VLAs (C89's declarations only): c4lc_wstr.c by its
+# own -O and -minline (and the bytes c4lc writes: C4FC_GEN_SWEEP), and a
+# VLA refused by name. The compiled c4lc's bytes: C4SC_BACK_DIFF.
+test-c4lc-vla: c4sp $(LC32_BIN) $(LC64_BIN) c4m c4m32 c4th
+	@for t in vla wstr; do for f in "" "-O" "-minline"; do \
+	  ./c4sp src/c4sp/lisp/c4lc.lisp $$f $(TESTS)/c4lc_$$t.c .vla_i.c4r > /dev/null && \
+	  ./c4m load-c4r.c -- .vla_i.c4r < /dev/null | cmp - src/c4sp/tests/expected/c4lc-$$t.txt && \
+	  $(call lc64,) $$f $(TESTS)/c4lc_$$t.c .vla64.c4r > /dev/null && \
+	  ./c4m load-c4r.c -- .vla64.c4r < /dev/null | cmp - src/c4sp/tests/expected/c4lc-$$t.txt && \
+	  $(call lc32,) $$f $(TESTS)/c4lc_$$t.c .vla32.c4r > /dev/null && \
+	  ./c4m32 load-c4r.c -- .vla32.c4r < /dev/null | cmp - src/c4sp/tests/expected/c4lc-$$t.txt || \
+	  { echo "test-c4lc-vla: c4lc_$$t FAILED with '$$f'"; exit 1; }; \
+	  echo "  $$t ok, gcc's answers at 32 and 64 bits: c4lc $$f"; done; done
+	@for m in "" "1 OPTIMIZE !" "-minline"; do \
+	  ./c4th $(C4FC_ALL) -e ": GO $$m S\" .vla_fc.c4r\" -o S\" $(TESTS)/c4lc_wstr.c\" C4FC ; GO" > /dev/null 2>&1 && \
+	  ./c4m load-c4r.c -- .vla_fc.c4r < /dev/null | cmp - src/c4sp/tests/expected/c4lc-wstr.txt || \
+	  { echo "test-c4lc-vla: c4fc FAILED with '$$m'"; exit 1; }; \
+	  echo "  wstr ok, gcc's answers at 64 bits: c4fc $$m"; done
+	@printf 'int f(int n) {\n  int a[n];\n  return a[0];\n}\n' > .vla_fc.c
+	@./c4th $(C4FC_ALL) -e ': GO S" .vla_fc.c4r" -o S" .vla_fc.c" C4FC ; GO' 2>&1 | grep -q 'c4fc: a variable-length array' \
+	  || { echo "test-c4lc-vla: c4fc took a VLA"; exit 1; }
+	@echo "  c4fc refuses a VLA, by name"
+	@rm -f .vla_i.c4r .vla64.c4r .vla32.c4r .vla_fc.c4r .vla_fc.c
+	@echo "test-c4lc-vla: OK"
+PHONY += test-c4lc-vla
 
 test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.c4r \
            $(LC32_BIN) $(LC64_BIN) c4m32 c4rlink32 $(C4RDUMP) c4mp $(FW_C4R)

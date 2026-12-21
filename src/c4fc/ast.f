@@ -115,6 +115,10 @@ NODE: n_linit  NFIELD: >expr NFIELD: >isym NFIELD: >ivals
 NODE: n_lagg   NFIELD: >lsym NFIELD: >lrecs NFIELD: >lbytes ;NODE
 NODE: n_expst  NFIELD: >expr                   ;NODE
 NODE: n_blk    NFIELD: >list NFIELD: >len      ;NODE
+\ L"...", a wide string (c4lc-design 14.28): n_str's fields, its BYTES,
+\ each a wchar_t (an int) in the data. Appended, so every kind keeps its
+\ number.
+NODE: n_wstr   NFIELD: >off  NFIELD: >slen     ;NODE
 
 \ Constructors for the one- and two-field shapes, which is most of them.
 : N1 ( v tag -- n )   2 CELLS NEW TUCK 1 CELLS + ! ;

@@ -1530,6 +1530,7 @@ static int kern_new;              // a new kernel put in /boot by this run
 static int kern_other;            // ... or one put on a disk this machine's kernel does not come from
 static int kern_menu;             // ... and the old one in GRUB's menu
 static int nheld;                 // what waits for it (hold_back)
+static char held[LINEW];          // ... by name, each after a space
 
 static int is_kernel(char *st) { char v[16]; return field(st, "restart", v, 16) && !ustrcmp(v, "kernel"); }
 static int from_boot() { return !root[0] && (exists("/boot/grub/grub.cfg") || exists("/boot/loader")); }
@@ -1697,11 +1698,13 @@ static void restart_ask(int ask) {
         uprintf("\n%s: a new kernel package is installed, but this machine does not start its kernel from this disk\n"
                 "  (no /boot/grub/grub.cfg or /boot/loader): a guest gets its kernel from the control machine (vm images there).\n"
                 "  Restart it with a new kernel to have the programs that need one run.\n", me);
+    if (kern_other && !kern_new && !progress && nheld)
+        uprintf("  These wait for the new kernel, and are not installed yet:%s.\n  After the restart, run the same %s command again.\n", held, me);
     if (!kern_new) return;
     if (progress) { uprintf("@restart\n"); return; }
     uprintf("\n%s: a new kernel is installed. The old one runs until this machine is restarted.\n", me);
     if (kern_menu) uprintf("  The old one is still in the boot menu, under its last entry.\n");
-    if (nheld) uprintf("  %d more packages need the new kernel: after the restart, run the same %s command again.\n", nheld, me);
+    if (nheld) uprintf("  These wait for the new kernel, and are not installed yet:%s.\n  After the restart, run the same %s command again.\n", held, me);
     if (!ask || !someone()) { uprintf("  Restart it when it suits you: reboot\n"); return; }
     uprintf("  Restarting ends every program, login and virtual machine on it.\n  Restart now? [y/N] ");
     n = uread(STDIN, ln, 31);
@@ -1733,7 +1736,7 @@ static int kernel_calls() {
 // plan is then the kernel alone, and the rest is for after it. 0, or -1
 // where there is no kernel to put in first
 static int hold_back() {
-    char v[32], name[256], m[256], nb[16], v2[256], held[LINEW];
+    char v[32], name[256], m[256], nb[16], v2[256];
     char *st, *f;
     int k, j, need, n;
     // a kernel goes in before all else: what comes after it may be made for
@@ -1798,10 +1801,7 @@ static int hold_back() {
     }
     nheld = nplan - j;
     nplan = j;
-    if (!progress && nheld) {
-        uprintf("%s: the new kernel first: %s needs it\n", me, name);
-        uprintf("%s: these wait for the restart, and are not installed now:%s\n", me, held);
-    }
+    if (!progress && nheld) uprintf("%s: the new kernel first: %s needs it\n", me, name);
     return 0;
 }
 

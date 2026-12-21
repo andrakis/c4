@@ -491,9 +491,9 @@ that is older:
   Before the question, and with `-y`, pkg says why, a line for each
   package: `pkg: base-32 1-c4.1950 first: mc-32 needs base 1-c4.1901
   (this system has 1-c4.1674)`. Where the new base needs a newer kernel,
-  the kernel alone goes in (below), and pkg names what waits for the
-  restart: `pkg: these wait for the restart, and are not installed now:
-  base-32 mc-32`.
+  the kernel alone goes in (below), and once it is in, pkg names what
+  waits for the restart: `These wait for the new kernel, and are not
+  installed yet: base-32 mc-32.`
   `-y` and `-P` (the installer, the desktop) go on without asking, and
   `-n` shows base in the plan. With no one at a terminal and no `-y`, pkg
   refuses: `pkg upgrade base-32 first, or -y to have it done first`.

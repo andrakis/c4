@@ -39,7 +39,7 @@ enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_A
        C_THUMB = 16, C_LOG = 17, C_PAUSE = 18, C_RESUME = 19, C_SWAP = 20, C_HOST = 21, C_PLACE = 22,
        C_FORWARD = 23, C_NETMODE = 24, C_BOOTMAP = 25, C_NETDEF = 26, C_NETDEL = 27, C_NETINFO = 28,
        C_MYNAME = 30,                   /* 29 is HOSTSYS, libjs's alone */
-       C_RENAME = 31, C_SETHOST = 32, C_INPUT = 33, C_VIEW = 34, C_VIEWREQ = 35 };
+       C_RENAME = 31, C_SETHOST = 32, C_INPUT = 33, C_VIEW = 34, C_VIEWREQ = 35, C_BOOTDEV = 36 };
 enum { S_FREE, S_MADE, S_RUN, S_HALT, S_PAUSE };
 static const char *STATE_NAME[] = { "free", "made", "running", "halted", "paused" };
 
@@ -59,6 +59,7 @@ typedef struct vm {
   char log[16384]; u32 logn;           /* its console, kept (LOG) */
   int mmu;                             /* 1 an MMU, 2 none, 0 as c4pc's --mmu says */
   int cpus;                            /* its CPUs, taking turns (smp.c): 1 to 8 */
+  int bootdisk;                        /* BOOTDEV: from its next start its disk's (--root hd0p1, no archive) */
   int cpu;                             /* the PC processor it runs on: one of the pool's, or 0 (hv_run) */
   volatile int on;                     /* the processor running its slice now, or -1: a move (hv_move)
                                         * takes effect between slices, never two processors at once */
@@ -363,6 +364,41 @@ static void place_attached(int id) {
   }
   rebalance();
 }
+/* ARGS as a machine that boots from its disk has them (BOOTDEV): --root
+ * hd0p1 first, any other --root and its word left out, into OUT (256) */
+static void boot_args(const char *args, char *out) {
+  int n = 0;
+  const char *r = "--root hd0p1";
+  while (*r) out[n++] = *r++;
+  for (const char *p = args; *p;) {
+    while (*p == ' ') p++;
+    if (!*p) break;
+    const char *w = p;
+    while (*p && *p != ' ') p++;
+    if (p - w == 6 && !memcmp(w, "--root", 6)) { while (*p == ' ') p++; while (*p && *p != ' ') p++; continue; }
+    if (n + 1 + (p - w) >= 255) break;
+    out[n++] = ' ';
+    while (w < p) out[n++] = *w++;
+  }
+  out[n] = 0;
+}
+/* the asks BOOTDEV has had that VM 0 has not taken yet (vm.cfg is its, on
+ * its disk): a machine's name and 1 its disk, 2 its archive. Kept by the
+ * name, so a machine deleted and made again (Machines' Start, vm up) is
+ * still asked for */
+enum { BOOTQ = 8 };
+static struct { char name[32]; int dev; } bootq[BOOTQ];
+static void bootq_put(const char *name, int dev) {
+  int k = 0, free_k = -1;
+  for (; k < BOOTQ; k++) {
+    if (bootq[k].dev && !strcmp(bootq[k].name, name)) break;
+    if (!bootq[k].dev && free_k < 0) free_k = k;
+  }
+  if (k == BOOTQ) k = free_k >= 0 ? free_k : 0;
+  memcpy(bootq[k].name, name, sizeof bootq[k].name);
+  bootq[k].dev = dev;
+}
+
 static int start(int id) {
   vm *v = &vms[id];
   if (v->state != S_MADE && v->state != S_HALT) return -1;
@@ -372,7 +408,7 @@ static int start(int id) {
   while (need < (v->mb << 20) && need < (1u << 31)) need <<= 1;
   if (pc_heap_free_bytes < (16u << 20) || !pc_room(need, 48u << 20)) { hv_out("c4pc: hv: no room for vm"); outn(id); hv_out("'s memory\n"); return -2; }
   v->drives[0] = drive_new(0);
-  if (v->tar) drive_add_tar(v->drives[0], v->tar, v->tar_len);
+  if (v->tar && !v->bootdisk) drive_add_tar(v->drives[0], v->tar, v->tar_len);
   v->drives[0]->kind = "boot";
   int nd = 1;
   if (v->cd || v->pc_cd) {
@@ -413,7 +449,8 @@ static int start(int id) {
   m->wall = 1; m->wall_base = plat_now_ms();
   /* its arguments: the image's name, then the words of ARGS */
   static char abuf[256]; static char *argv[24];
-  memcpy(abuf, v->args, sizeof abuf);
+  if (v->bootdisk) boot_args(v->args, abuf);
+  else memcpy(abuf, v->args, sizeof abuf);
   int argc = 0;
   argv[argc++] = "c4ix.c4r";
   for (char *p = abuf; *p && argc < 23;) {
@@ -785,6 +822,20 @@ static i32 command(machine *m, i32 c) {
     dhcp_rename(me, vms[me].host);
     return 0;
   }
+  /* the asker's own boot device from its next start (a guest's installer
+   * asks at its end, `vm boot disk` in it): A0 1 its disk (no boot archive,
+   * --root hd0p1), 2 its boot archive, as it was made. Only its own: the
+   * machine is the one asking, never one it names. Its restart (82) starts
+   * it so at once; VM 0 is told (BOOTDEV from it, below), to say it in
+   * vm.cfg for the starts after */
+  if (c == C_BOOTDEV && me != 0) {
+    if (a[0] != 1 && a[0] != 2) return -1;
+    vms[me].bootdisk = a[0] == 1;
+    bootq_put(vms[me].name, a[0]);
+    hv_out("c4pc: hv: vm"); outn(me); hv_out(" "); hv_out(vms[me].name);
+    hv_out(a[0] == 1 ? " boots from its disk from its next start\n" : " boots from its archive from its next start\n");
+    return 0;
+  }
   if (me != 0) return -1;              /* the rest are the control machine's */
   switch (c) {
     case C_NAME: ctl_string((u32)a[0], pend_name, sizeof pend_name); return 0;
@@ -1014,6 +1065,24 @@ static i32 command(machine *m, i32 c) {
     /* `vm view NAME` (A1 1: the name at A0) asks Machines to show a
      * machine; Machines takes the ask (A1 0: into A0, A2 bytes at most;
      * its length, 0 for none) */
+    /* a guest's BOOTDEV ask, for vm.cfg: "NAME disk" or "NAME archive",
+     * NUL and all, at A0 of VM 0's memory (A1 bytes at most): its length,
+     * or 0 none, -1 too small; A2 1 leaves it asked (Machines looks each
+     * second, and leaves it to vm boots), 0 takes it */
+    case C_BOOTDEV: {
+      int k = 0;
+      while (k < BOOTQ && !bootq[k].dev) k++;
+      if (k == BOOTQ) return 0;
+      char t[48]; u32 n = 0;
+      for (const char *q = bootq[k].name; *q && n < 31; q++) t[n++] = *q;
+      t[n++] = ' ';
+      for (const char *q = bootq[k].dev == 1 ? "disk" : "archive"; *q; q++) t[n++] = *q;
+      t[n] = 0;
+      if (a[1] <= (i32)n) return -1;
+      dev_dma_write(cm ? cm : ctl, (u32)a[0], (const u8 *)t, n + 1);
+      if (!a[2]) bootq[k].dev = 0;
+      return (i32)n;
+    }
     case C_VIEWREQ: {
       if (a[1]) { ctl_string((u32)a[0], view_req, sizeof view_req); return 0; }
       u32 n = 0;

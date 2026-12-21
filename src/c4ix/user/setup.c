@@ -613,7 +613,7 @@ static void build_comps() {
                 if (c_here[c] && !is_yes(c_hidden[c]) && !ustrcmp(c_group[c], gname[g])) {
                     cpy(c_size + c * 12, "", 12);
                     kbs(c_size + c * 12, c_kb[c]);
-                    st = is_yes(c_required[c]) || (up ? (!d_conf[ch_disk] || has_word(had, c_name[c])) : c_default[c][0] != 'n');
+                    st = is_yes(c_required[c]) || (up ? (!d_conf[ch_disk] || has_word(had, c_name[c])) : c_default[c][0] != 'n' || (p_hv && !ustrcmp(c_name[c], "hypervisor")));
                     row_set(r, c_summary[c], sub ? 2 : 1, st, 0, c_size + c * 12, c_desc[c]);
                     row_comp[r] = c; c_row[c] = r;
                     if (is_yes(c_required[c])) dim(cl_c, r, 1);
@@ -1052,7 +1052,7 @@ static int screen_summary() {
             while (r < nvrow) { if (row_ver[r] >= 0 && tui_cl_get(cl_v, TUI_CL_STATE, r)) { if (n) o = ustpcpy(o, ", "); o = ustpcpy(o, v_summary[row_ver[r]]); if (row_ver[r] == vdef) o = ustpcpy(o, " (default)"); ++n; } ++r; }
             o = ustpcpy(o, "; "); o = ustpcpy(o, sizes[ch_size]); o = ustpcpy(o, "; waits "); o = num(o, waits[ch_wait]); o = ustpcpy(o, " s"); *o = 0;
             wrap(17, y, 58, 2, msg, A_WIN); y = y + 2;
-        } else { at(3, y, "Boots:", A_HEAD); at(17, y, "by the hypervisor (no GRUB): Machines' Options, Boots from disk", A_WIN); ++y; }
+        } else { at(3, y, "Boots:", A_HEAD); at(17, y, "by the hypervisor (no GRUB): from its disk, once installed", A_WIN); ++y; }
         ++y;
         // the fields
         if (erase) {
@@ -1134,7 +1134,7 @@ static int screen_summary() {
 
 // ---- the install, and its end ----
 static char *st_name[12], *st_label[12];
-static int nst, cur_st, done_kb, all_kb, files, n_warn, ejected, t0;
+static int nst, cur_st, done_kb, all_kb, files, n_warn, ejected, t0, booted_disk;
 static char cur_path[LN], cur_comp[64], warns[4 * 80], err[LN], done_disk[16];
 static void steps_init() {
     nst = 0;
@@ -1205,7 +1205,7 @@ static int run_install() {
     char *av[6];
     int r, i, k, last;
     steps_init();
-    done_kb = 0; all_kb = kb_chosen(); files = 0; n_warn = 0; ejected = 0 - 1; err[0] = 0; done_disk[0] = 0;
+    done_kb = 0; all_kb = kb_chosen(); files = 0; n_warn = 0; ejected = 0 - 1; booted_disk = 0; err[0] = 0; done_disk[0] = 0;
     cur_path[0] = 0; cur_comp[0] = 0; warns[0] = 0; warns[80] = 0; warns[160] = 0; warns[240] = 0;
     t0 = secs();
     av[0] = "c4si"; av[1] = "-a"; av[2] = answers_path; av[3] = "--progress"; av[4] = 0;
@@ -1235,6 +1235,7 @@ static int run_install() {
             ++n_warn;
         }
         else if (!ustrncmp(line, "@eject ", 7)) ejected = !ustrcmp(line + 7, "ok");
+        else if (!ustrncmp(line, "@boots ", 7)) booted_disk = !ustrcmp(line + 7, "disk");
         else if (!ustrncmp(line, "@done ", 6)) {
             word_of(line, 1, tmp, 32); done_kb = uatoi(tmp);
             word_of(line, 2, tmp, 32); files = uatoi(tmp);
@@ -1287,7 +1288,7 @@ static int screen_done() {
             o = ustpcpy(o, done_disk); o = ustpcpy(o, " first in the BIOS's (the VM's) boot order.");
             *o = 0;
             wrap(3, 8, 72, 4, msg, A_WIN);
-        } else if (!dry) wrap(3, 6, 72, 4, "Shut this machine down. In the control's Machines, its Options: Boots from, disk. It starts from the disk then.", A_WIN);
+        } else if (!dry) wrap(3, 6, 72, 4, booted_disk ? "It boots from its disk from its next start (c4si asked the hypervisor): restart it. / is the disk's, every change kept." : "Shut this machine down. In the control's Machines, its Options: Boots from, disk. It starts from the disk then.", A_WIN);
         buttons(SH - 4, names, dry || p_guest ? 1 : 2, sel, 0);
         tui_flush();
         k = tui_key();

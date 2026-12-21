@@ -59,6 +59,10 @@ publish: yes
 - `size:` is in bytes: what the files take, installed.
 - A line that starts with a space continues the key before it.
 - `depends:` names packages that must be installed first.
+- `needs-base:` is the oldest `base` whose libraries have everything the
+  package's programs use from them, `needs-base: 1-c4.1901` ("The base a
+  package needs", below). The build writes it; base, the kernel and data
+  have none.
 - `recommends:` names packages that are installed with it unless asked
   not to be.
 - `provides:` names what it stands in for.
@@ -283,9 +287,15 @@ pkg verify [NAME]                   files changed or missing since they were ins
   the running system's.
 - `-P` (`--progress`): print only `@` lines, for a program to read.
 - `-n`: say what would be installed, and do nothing.
+- `-y`: ask nothing before installing. At a terminal, `pkg upgrade` lists
+  what it will upgrade (`NAME:ARCH OLD -> NEW (KB)`) and asks `Upgrade
+  them? [Y/n]`; `n` changes nothing. Where a package needs a newer `base`
+  than the system has, pkg asks to upgrade base first ("The base a package
+  needs"). `-y` answers both yes. With no one at a terminal (a script,
+  `ssh HOST pkg upgrade`) or `-P`, upgrade asks nothing, as before.
 - `-f`: remove what others need, install the same version again, and take
   files another package has. What you changed under `/etc` stays. Do not
-  hold the system back for a newer kernel.
+  hold the system back for a newer kernel, nor for a newer base.
 - `--no-recommends`: install only what is depended on.
 
 **Names.** `pkg install doom` installs `doom-32` on the 32-bit system,
@@ -318,6 +328,9 @@ C4IX has no TLS yet, so an https:// repository is out for now.
 6. Makes its links, and appends its menu lines to `/etc/desktop.apps`.
 7. Writes its records in `/usr/lib/pkg/records`: `NAME.pkg`, `.files`, `.links`
    and `.apps`, which are its own four members as they were.
+
+Before step 1, the whole plan is held against the base it needs ("The base
+a package needs", below), and the kernel and then base go first.
 
 Dependencies go in first. What a package recommends goes in after it:
 `zork`, which links to frotz-32's program, comes after the frotz-32 that
@@ -419,6 +432,104 @@ therefore newer. INDEX's `content:` is the SHA-256 of what is in a package
 but its version, and `pkg upgrade` passes over one whose content is what is
 installed already.
 
+### The base a package needs
+
+A program is linked against base's shared libraries (`/lib/*.c4s`: libc,
+libc4ix, libarc, libgui), and the kernel's loader finds each name it uses
+there when it starts. A base older than the program was built for may lack
+one, and then the program does not start:
+```
+sh: the kernel says: /bin/mc needs 'posix_memalign', which none of its libraries has
+```
+(mc-32 of 19 December on a system installed from the 16 December CD.)
+
+**What the build works out.** `tools/pkgabi.py` reads a program's C4R
+file: the libraries it needs (its `__c4_needed` symbols), the names it
+imports (each symbol reference left for the loader), and what a library
+exports (its functions and globals that are neither static nor extern), as
+the loader does. `pkgs/base-symbols.list` lists, for each arch, every name
+base's libraries export, with the oldest base known to have it:
+```
+arch ix32
+base 1-c4.1674
+base 1-c4.1731
+base 1-c4.1901
+posix_memalign 1-c4.1901
+...
+```
+For each package whose programs or libraries need libraries, mkpkg takes
+the names they import that this build's base exports, and writes the newest
+of their versions in the table as `needs-base:`. A name the table does not
+have is taken as new in this build's base. So the version is never too low,
+and at worst higher than it need be.
+
+`make pkg-abi-table` adds what the base packages kept on the build host
+(`~/c4pkgs/*/ix*/base-*.pkg`, `PKG_ABI_BASES`) have to the table, keeping
+what it has. Run it after a publish and commit the table. A line
+`floor VERSION` under an arch raises every package's need to at least that
+version: use it where base changed what a name does and kept the name,
+which symbols cannot show.
+
+**The check.** `make test-pkgs-build` runs `pkgabi.py check` over the
+repository. It fails where:
+- a package imports from base and says no `needs-base:`, or says less than
+  the rule gives;
+- the base it names is at hand (this build's, or one of `~/c4pkgs`'s) and
+  that base's libraries lack a name it imports;
+- a name it imports is exported by no library, of base or of any package.
+
+**What pkg does.** On `install` and `upgrade`, pkg takes the highest
+`needs-base:` in the plan and holds it against the base there will be: the
+one in the plan, else the installed one (with `-R`, the target's). Where
+that is older:
+- a repository has a new enough base: pkg puts it in first, and what it
+  depends on (the kernel). At a terminal it asks:
+  ```
+  pkg: base-32 1-c4.1950 first: mc-32 needs base 1-c4.1901 (this system has 1-c4.1674)
+    Upgrade base-32 to 1-c4.1950 first (and what it needs, the kernel among them)? [Y/n]
+  ```
+  Before the question, and with `-y`, pkg says why, a line for each
+  package: `pkg: base-32 1-c4.1950 first: mc-32 needs base 1-c4.1901
+  (this system has 1-c4.1674)`. Where the new base needs a newer kernel,
+  the kernel alone goes in (below), and once it is in, pkg names what
+  waits for the restart: `These wait for the new kernel, and are not
+  installed yet: base-32 mc-32.`
+  `-y` and `-P` (the installer, the desktop) go on without asking, and
+  `-n` shows base in the plan. With no one at a terminal and no `-y`, pkg
+  refuses: `pkg upgrade base-32 first, or -y to have it done first`.
+- no repository has a new enough one: pkg refuses, naming the version
+  needed, the one installed and the repositories' newest.
+
+The kernel then follows its own rule ("The kernel", below): it goes in
+first, and where base needs more system calls than the running kernel has,
+the rest waits for the restart. `-f` installs without the newer base,
+which leaves the same broken program the check is there to stop, so pkg
+warns, naming the gap: `pkg: warning: mc-32 needs base 1-c4.1901 or newer,
+and this system has base-32 1-c4.1674: installed anyway (-f)`.
+
+The installer (`c4si`, `-P`) installs into a blank disk with `base` in its
+plan, and pkg takes the newest base any repository has: an older CD's and
+the network repository's together (a guest's pkg.conf, 2026-12-21) give the
+network's. test-pkg checks both that and a `-P` install onto a system with
+an older base.
+
+`make pkg-abi-table` only reads the base packages kept on the build host
+and writes the table. It is no part of a publish, which stays on the user's
+word.
+
+A system with no record of its base (the live CD, the libjs page, a blank
+`-R` target before base is in its plan) is not held: nothing says which
+base it has. `pkg verify` also reports an installed package whose
+`needs-base:` is newer than the installed base (one installed with `-f`,
+or by an older pkg).
+
+**An older pkg** (before 2026-12-21) reads no `needs-base:` key, as it read
+no `calls:` before it knew it: it installs as it always did, and so can
+still put mc on an old base. `pkg upgrade` by it upgrades base with
+everything else, which puts it right. The key is not in `depends:` on
+purpose: an older pkg would take `base>=1-c4.1901` for a package no
+repository has, and refuse every upgrade.
+
 **The desktop's Go menu** reads `/etc/desktop.apps` again whenever its
 size or change count has moved since it last read it (shell.c,
 `apps_changed`). It checks each time Go is opened. So a game installed or
@@ -456,7 +567,17 @@ repo /mnt/c4pc/pkgs
 pkg mounts the disc at /mnt/c4pc when it is not there, as `c4si`
 does (the CD whose label is C4PC). On a machine booted from the CD,
 `pkg install doom` therefore needs no network, and the installer installs
-its components from there.
+its components from there. A machine of the hypervisor's has no CD
+unless one is given it, so `c4si` installing in one (2026-12-21, the
+user's ask) puts the public repository first in the new disk's
+pkg.conf, and keeps the CD's line only where the machine has the C4PC
+CD (vm.cfg `cdrom pc` or the ISO):
+```
+repo http://pkgs.jaithe.dev/
+repo /mnt/c4pc/pkgs
+```
+It changes only a stock pkg.conf (one with the CD's line): an upgrade
+keeps one the person edited. Installs on a PC are as before.
 
 **Signatures.** An `INDEX.sig` beside `INDEX` holds one line:
 ```
@@ -491,7 +612,8 @@ What pkg refuses:
 A machine without the crypto accelerators cannot check, and says so.
 
 **The public repository** is `http://pkgs.jaithe.dev/` on Lodestar
-(`~/gate/pkg/lodestar-setup.md`).
+(`~/gate/pkg/lodestar-setup.md`). A C4IX installed in a machine of the
+hypervisor's asks it first (above, the install CD).
 - Each publish happens only on the user's word, as a push does:
   `make pkg-publish DEST=c4pkgs@stargazer.onl:`.
 - That re-runs the licence checks, then sends the signed `publish: yes`
@@ -570,6 +692,20 @@ kernel is waiting: pkg leaves `/var/log/restart-needed`, which is in memory
 and so is gone at the next boot. A kernel package whose files are what
 `/boot` has already asks for nothing.
 
+Two cases where pkg cannot ask, and what is said instead:
+- **A machine whose kernel does not come from this disk** (no
+  `/boot/grub/grub.cfg` or `/boot/loader`: a hypervisor's guest, a live
+  disk). pkg says that a new kernel package is installed but this machine
+  does not start from it, and that a guest gets its kernel from the control
+  machine.
+- **The upgrade was made by a pkg older than 2026-12-17**, which puts the
+  kernel in and says nothing. The login shell says it then. It compares
+  how many system calls the installed base's programs know (`calls:` in
+  its record) with how many the running kernel has (`/proc/version`). Where
+  the kernel has fewer, each login shell says: `The kernel running is older
+  than this system's programs, which may need a newer one: restart this
+  machine (reboot) to run the one installed, or pkg upgrade if none is.`
+
 **The kernel before** stays, as `/boot/NAME.old`, and in GRUB's menu: the last
 entry, "The kernel before the last upgrade", has every entry of the menu
 again with the old files. If a new kernel does not start, pick it there,
@@ -594,7 +730,12 @@ So the system's packages say how many system calls their libraries know
 (`/proc/version`, `calls`). Where the packages know more, pkg installs the
 kernel alone, says how many packages wait, and asks for the restart. The
 same command again after it installs them. Before it, pkg says to restart
-first. `-f` goes on anyway. This sees new system calls only, not a change in
+first. `-f` goes on anyway. The refusal names both counts, `(it needs 302
+system calls; the running kernel has 296)`, or says that the running kernel
+gives none (one from before 2026-12-17). A hypervisor's guest runs the
+kernel its control machine gives it (`vm images` there), not the one its own
+kernel package puts in `/boot`, so a guest can be refused with an
+up-to-date kernel package installed. This sees new system calls only, not a change in
 what an old one does.
 
 **Machines whose kernel is not GRUB's:**

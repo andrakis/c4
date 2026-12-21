@@ -65,12 +65,13 @@
 
 enum { R_A0 = 0x564, R_A1 = 0x568, R_A2 = 0x56c, R_A3 = 0x570, R_CMD = 0x574, R_RES = 0x578, R_COUNT = 0x57c };
 enum { C_START = 5, C_STOP = 6, C_ATTACH = 7, C_STATE = 9, C_INFO = 10, C_DELETE = 11, C_ATTACHED = 13, C_THUMB = 16, C_LOG = 17,
-       C_PAUSE = 18, C_RESUME = 19, C_HOST = 21, C_NETINFO = 28, C_INPUT = 33, C_VIEW = 34, C_VIEWREQ = 35 };
+       C_PAUSE = 18, C_RESUME = 19, C_HOST = 21, C_NETINFO = 28, C_INPUT = 33, C_VIEW = 34, C_VIEWREQ = 35,
+       C_BOOTDEV = 36 };
 enum { S_FREE = 0, S_MADE = 1, S_RUN = 2, S_HALT = 3, S_PAUSE = 4, S_NONE = 9 };
 // the toolbar: Create VM, then seven buttons 74 wide, 78 apart, to the right
 enum { N_TB = 7, TB = 78, TBW = 74 };
 enum { MAXM = 16, NAMEW = 32, HIST = 60, MAXC = 8, TREE_W = 170, TOOL_H = 34, TAB_Y = 40, PAGE_Y = 62, ROW_H = 22,
-       SW_MAX = 640, SH_MAX = 504, STRIP = 36, IMG_ID = 300, N_TABS = 7, LOGW = 32768, LOG_MAX = 800, LROW = 14,
+       SW_MAX = 640, SH_MAX = 504, STRIP = 36, IMG_ID = 300, N_TABS = 8, LOGW = 32768, LOG_MAX = 800, LROW = 14,
        IMG_KEPT = 330, KEEP_MAX = 76800, C_EDGE = 0xd89a2b,
        CTL = 1,                                   // the control C4IX's row
        A_DEL = 45, A_BOOT = 46, A_BROWSE = 60, A_CBROWSE = 80,
@@ -80,7 +81,9 @@ enum { F_MB = 0, F_CPUS = 1, F_MMU = 2, F_DISK = 3, F_SWAP = 4, F_CD = 5, F_NET 
        F_ARCH = 10, F_ARGS = 11, F_AUTO = 12 };
 enum { CF_NAME = 0, CF_SYS = 1, CF_ISO = 2, CF_MB = 3, CF_CPUS = 4, CF_DISK = 5, CF_SWAP = 6, CF_AUTO = 7, N_CF = 8 };
 // the tabs, Load's own, and the counters' sizes: disks a machine, PC processors
-enum { T_SUM = 0, T_CON = 1, T_HW = 2, T_OPT = 3, T_LOAD = 4, T_TOP = 5, T_LOG = 6 };
+// (Status: the state, memory and CPU that Summary showed above the screen,
+// which needs the room; Summary keeps a line of it)
+enum { T_SUM = 0, T_CON = 1, T_STAT = 2, T_HW = 3, T_OPT = 4, T_LOAD = 5, T_TOP = 6, T_LOG = 7 };
 enum { L_CPU = 0, L_DISK = 1, L_MEM = 2, L_NET = 3, N_LTABS = 4, MAXB = 4, BNAME = 40, MAXP = 16 };
 // what a graph's numbers are: thousands of instructions a second, %, KB a second, bytes a second
 enum { G_KIPS = 0, G_PCT = 1, G_KBS = 2, G_BPS = 3 };
@@ -163,6 +166,11 @@ struct machines {
     // buttons held, the mouse locked to it; the 33 ms timer set; the machine
     // attached at the last look; vm view's: the keys at the next draw
     int vid, vx, vy, vw, vh, gw, gh, gflags, vseq;
+    // the view's scale: 0 (the default) whole-number, sharp: the largest
+    // whole multiple of its screen that fits, letterboxed, else fitted;
+    // 1 fitted at any scale, its shape kept. Where its check box was last
+    // drawn (Summary's line, Console's foot), -1 none
+    int anyscale, scx, scy;
     int grab, gid, vbtn, locked, fast, att, want_grab, lx, ly;
     // a stopped machine's kept screen: whose row, for what box, its size
     // there; where its Start is; each row running at the last look
@@ -927,15 +935,21 @@ static int field_ok(struct machines *t, int f) {
 }
 // the form's fields of tab TAB: the first and last
 static void tab_fields(int tab, int *first, int *last) {
-    if (tab == 2) { *first = F_MB; *last = F_NET; } else { *first = F_NAME; *last = F_AUTO; }
+    if (tab == T_HW) { *first = F_MB; *last = F_NET; } else { *first = F_NAME; *last = F_AUTO; }
 }
 // "Boots from": DISK, boot - and --root hd0p1 first in args; or the system's
 // archive again, and no --root. Into the form's ARGS and ARCH
+// Options' Boots from: disk puts --root hd0p1 first; its archive again
+// puts back the --root it had then (vm.cfg's archiveroot, vm.c boot_set's),
+// and the archive kept (archive); every other argument stays as it is
 static void bootfrom_args(struct machines *t, int disk) {
-    char out[220], *p, sys[40];
+    char out[220], *p, sys[40], had[32], keep[128];
     int k, n0;
     out[0] = 0;
+    had[0] = 0; keep[0] = 0;
+    if (!disk && cfg_read(mname(t, t->form_row)) >= 0) { line_get(cfg, "archiveroot", had, 32); line_get(cfg, "archive", keep, 128); }
     if (disk) ui_cpy(out, "--root hd0p1");
+    else if (had[0] && !same(had, "-")) { ui_cpy(out, "--root "); ui_cat(out, had); }
     p = fv(t, F_ARGS);
     while (*p) {
         while (*p == ' ') ++p;
@@ -952,7 +966,8 @@ static void bootfrom_args(struct machines *t, int disk) {
     else {
         cfg_read(mname(t, t->form_row));
         line_get(cfg, "system", sys, 40);
-        if (!memcmp(fv(t, F_KERNEL), "host:", 5)) ui_cpy(fv(t, F_ARCH), same(sys, "c4dos") ? "host:c4dos" : "host:c4ix");
+        if (keep[0]) ui_cpy(fv(t, F_ARCH), keep);
+        else if (!memcmp(fv(t, F_KERNEL), "host:", 5)) ui_cpy(fv(t, F_ARCH), same(sys, "c4dos") ? "host:c4dos" : "host:c4ix");
         else ui_cpy(fv(t, F_ARCH), same(sys, "c4dos") ? "/vm/images/c4dos.tar" : sizeof(int) == 8 ? "/vm/images/c4ix64.tar" : "/vm/images/c4ix.tar");
     }
     t->fcaret[F_ARGS] = ui_len(fv(t, F_ARGS)); t->fcaret[F_ARCH] = ui_len(fv(t, F_ARCH));
@@ -1207,6 +1222,18 @@ static void watch(struct win *w, struct machines *t) {
         ui_cpy(t->status, "Back from Full Screen: "); ui_cat(t->status, mname(t, k)); ui_cat(t->status, ". Click its screen to type to it.");
     }
     t->att = a > 0 ? a : 0;
+    // a machine's own ask to boot from its disk (BOOTDEV: c4si at its
+    // install's end, vm boot in it): `vm boots` puts it in its vm.cfg, for
+    // its starts from here (its restart has it already); said
+    if (hv(C_BOOTDEV, (int)buf, 48, 1, 0) > 0) {
+        if ((k = run_vm(t, "boots", 0)) >= 0) uwait(k);
+        k = 0; while (buf[k] && buf[k] != ' ') ++k;
+        if (buf[k]) {
+            buf[k] = 0;
+            ui_cpy(t->status, buf); ui_cat(t->status, " boots from its "); ui_cat(t->status, buf + k + 1); ui_cat(t->status, " now (it asked): its Options say so");
+            t->form_row = 0 - 1;
+        }
+    }
     if (hv(C_VIEWREQ, (int)buf, 0, 32, 0) > 0) {
         k = CTL + 1;
         while (k < t->n && !same(mname(t, k), buf)) ++k;
@@ -1423,7 +1450,8 @@ static void kept_box(struct machines *t, int k, int x, int y, int w, int h) {
 static void screen_box(struct machines *t, int x, int y, int w, int h) {
     int s, k, sw, sh, id;
     k = t->sel;
-    // a running machine's, live: c4pc draws it, fitted, its shape kept
+    // a running machine's, live: c4pc draws it, its shape kept, at a
+    // whole-number scale where one fits (Sharp), letterboxed
     if (guest(t, k) && up(t, k) && t->id[k] && has_guest()) {
         id = t->id[k];
         t->vseq = hv(C_VIEW, id, (int)vinfo, 0, 0);
@@ -1431,6 +1459,14 @@ static void screen_box(struct machines *t, int x, int y, int w, int h) {
         if (t->vseq >= 0 && t->gw > 0 && t->gh > 0) {
             sw = w; sh = w * t->gh / t->gw;
             if (sh > h) { sh = h; sw = h * t->gw / t->gh; }
+            // sharp: every pixel of its screen n x n of ours, where n >= 1
+            // fits (a scale such as 0.9 drops rows and columns unevenly,
+            // and its text looks smeared); a screen larger than the box
+            // is fitted still
+            if (!t->anyscale) {
+                s = w / t->gw; if (h / t->gh < s) s = h / t->gh;
+                if (s >= 1) { sw = t->gw * s; sh = t->gh * s; }
+            }
             d_rect(x, y, w, h, C_BLACK);
             t->vid = id; t->vx = x + (w - sw) / 2; t->vy = y + (h - sh) / 2; t->vw = sw; t->vh = sh;
             d_guest(id, t->vx, t->vy, sw, sh);
@@ -1486,11 +1522,18 @@ static void draw_host_summary(struct machines *t, int x, int y, int w, int h) {
     }
 }
 
-static void draw_summary(struct machines *t, int x, int y, int w, int h) {
-    int k, cx, sy, gw;
+// the view's scale's check box at X, Y (its place kept for the click)
+static int org_x, org_y;                 // the window's place on the screen, as draw_all last drew it
+static void scale_box(struct machines *t, int x, int y) {
+    ui_check(x, y, "Sharp: whole-number scale", !t->anyscale);
+    t->scx = x - org_x; t->scy = y - org_y;
+}
+
+// the state, memory and CPUs, in two columns; the CPU beside them (Status)
+static void draw_status(struct machines *t, int x, int y, int w, int h) {
+    int k, cx, gw, gh;
     k = t->sel;
     if (k == 0) { draw_host_summary(t, x, y, w, h); return; }
-    // the status, compact, two columns; the CPU beside it; the screen under
     gw = w / 3;
     ui_group(x, y, w - gw - 8, 112, "Status");
     state_text(t, k, buf); field(x + 10, y + 20, "State", buf);
@@ -1509,12 +1552,26 @@ static void draw_summary(struct machines *t, int x, int y, int w, int h) {
         line_get(cfg, "cdrom", buf, 60); field(cx, y + 60, "CD/DVD", !buf[0] ? "none" : same(buf, "pc") ? "the PC's drive" : ui_base(buf));
         line_get(cfg, "autostart", buf, 8); field(cx, y + 80, "Start at boot", same(buf, "yes") ? "yes" : "no");
     } else d_text(cx, y + 20, C_DARK, F_SANS, "made by vm new: no vm.cfg");
-    ui_group(x + w - gw, y, gw, 112, "CPU, a second");
+    gh = h > 260 ? 200 : 112;
+    ui_group(x + w - gw, y, gw, gh, "CPU, a second");
     rate_text(t, k, buf); d_text(x + w - gw + 8, y + 18, C_DARK, F_SANS, buf);
-    graph(t->hist + k * HIST, t->nhist[k], x + w - gw + 8, y + 34, gw - 16, 70, 0, G_KIPS);
-    sy = y + 120;
-    ui_group(x, sy, w, h - (sy - y), "Screen");
-    screen_box(t, x + 8, sy + 18, w - 16, h - (sy - y) - 26);
+    graph(t->hist + k * HIST, t->nhist[k], x + w - gw + 8, y + 34, gw - 16, gh - 42, 0, G_KIPS);
+}
+
+// a machine's screen, as large as the page has room for; above it a line
+// of its state (the rest on Status) and the scale's box
+static void draw_summary(struct machines *t, int x, int y, int w, int h) {
+    int k;
+    k = t->sel;
+    if (k == 0) { draw_host_summary(t, x, y, w, h); return; }
+    state_text(t, k, buf);
+    ui_cat(buf, "   "); ui_num(buf + ui_len(buf), t->mb[k]); ui_cat(buf, " MB, ");
+    ui_num(buf + ui_len(buf), t->ncpu[k]); ui_cat(buf, t->ncpu[k] == 1 ? " CPU   " : " CPUs   ");
+    rate_text(t, k, buf + ui_len(buf));
+    d_text(x, y + 2, C_DARK, F_SANS, buf);
+    scale_box(t, x + w - 190, y);
+    ui_group(x, y + 22, w, h - 22, "Screen");
+    screen_box(t, x + 8, y + 40, w - 16, h - 48);
 }
 
 static void draw_console(struct machines *t, int x, int y, int w, int h) {
@@ -1522,6 +1579,7 @@ static void draw_console(struct machines *t, int x, int y, int w, int h) {
     screen_box(t, x, y + 4, w, h - 70);
     if (t->sel == CTL) { d_text(x + (w - 300) / 2, y + h - 52, C_DARK, F_SANS, "The control C4IX's screen: the one you are at."); return; }
     ui_button(x + (w - 220) / 2, y + h - 58, 220, 26, "Full Screen (Attach)", 0, 1);
+    if (w >= 640) scale_box(t, x, y + h - 53);
     d_text(x + (w - 460) / 2, y + h - 24, C_DARK, F_SANS, "Click its screen to type to it. Ctrl+Alt+Home lets go, and comes back from Full Screen.");
 }
 
@@ -1581,7 +1639,7 @@ static void draw_form(struct machines *t, int x, int y, int w, int focused) {
     fy = y + 8 + r * FROW + 8;
     ui_button(x + FLX, fy, 90, 26, "Apply", 0, 1);
     ui_button(x + FLX + 100, fy, 90, 26, "Revert", 0, 0);
-    d_text(x + 8, fy + 36, C_DARK, F_SANS, t->tab == 2 ? "The machine has these at its next start. CD: an ISO file, pc (the PC's drive) or none. Networks: Go > Networks."
+    d_text(x + 8, fy + 36, C_DARK, F_SANS, t->tab == T_HW ? "The machine has these at its next start. CD: an ISO file, pc (the PC's drive) or none. Networks: Go > Networks."
                                                      : "Name: renames it and its folder, running or not. Boots from its disk: once c4si has put C4IX on its hd0.");
 }
 static void draw_form_lists(struct machines *t, int x, int y) {
@@ -1592,7 +1650,7 @@ static void draw_form_lists(struct machines *t, int x, int y) {
 }
 static void draw_cfgtab(struct machines *t, int x, int y, int w, int focused) {
     if (t->sel == 0) {
-        if (t->tab == 2) draw_host_hw(t, x, y, w);
+        if (t->tab == T_HW) draw_host_hw(t, x, y, w);
         else d_text(x + 8, y + 8, C_DARK, F_SANS, "c4pc's options are its GRUB entry's (the hypervisor's: --hv).");
         return;
     }
@@ -2018,7 +2076,7 @@ static void draw_create(struct machines *t, int x, int y, int w, int focused) {
     ui_button(x + CF_X + 110, fy, 100, 26, "Cancel", 0, 0);
     d_text(x + 8, fy + 44, C_DARK, F_BOLD, "Installing C4IX on its disk, once it is made");
     d_text(x + 8, fy + 64, C_DARK, F_SANS, "1. Start it, and in it (its Console) type c4si in a Terminal: C4IX goes onto its hard disk (hd0), erased.");
-    d_text(x + 8, fy + 82, C_DARK, F_SANS, "2. Shut it down; then its Options tab: Boots from: its disk, and Apply.");
+    d_text(x + 8, fy + 82, C_DARK, F_SANS, "2. Restart it: c4si has it boot from its disk from then on.");
     d_text(x + 8, fy + 100, C_DARK, F_SANS, "From then on it starts from its own disk, and every change made in it is kept.");
 }
 static void create_lists(struct machines *t, int x, int y) {
@@ -2350,8 +2408,9 @@ static void draw_all(struct win *w, int ox, int oy, int cw, int ch, int focused)
     struct machines *t;
     int k, y, rx, rw, bx;
     t = S(w);
-    tabs[0] = "Summary"; tabs[1] = "Console"; tabs[2] = "Hardware"; tabs[3] = "Options"; tabs[4] = "Load"; tabs[5] = "Overview"; tabs[6] = "Log";
+    tabs[0] = "Summary"; tabs[1] = "Console"; tabs[2] = "Status"; tabs[3] = "Hardware"; tabs[4] = "Options"; tabs[5] = "Load"; tabs[6] = "Overview"; tabs[7] = "Log";
     d_rect(ox, oy, cw, ch, C_FACE);
+    org_x = ox; org_y = oy; t->scx = 0 - 1;            // (scale_box sets it where it draws one)
     // the toolbar: the same buttons in both looks, VMware's words in its
     ui_button(ox + 6, oy + 5, 100, 24, t->view ? "New VM" : "Create VM", 0, 0);
     bx = ox + cw - 6 - N_TB * TB;
@@ -2404,6 +2463,7 @@ static void draw_all(struct win *w, int ox, int oy, int cw, int ch, int focused)
     ui_tabs(rx + 4, oy + TAB_Y, tabs, N_TABS, t->tab);
     if (t->tab == T_SUM) draw_summary(t, rx + 8, oy + PAGE_Y + 10, rw - 16, ch - PAGE_Y - 44);
     else if (t->tab == T_CON) draw_console(t, rx + 8, oy + PAGE_Y + 8, rw - 16, ch - PAGE_Y - 40);
+    else if (t->tab == T_STAT) draw_status(t, rx + 8, oy + PAGE_Y + 10, rw - 16, ch - PAGE_Y - 44);
     else if (t->tab == T_HW || t->tab == T_OPT) draw_cfgtab(t, rx + 8, oy + PAGE_Y + 10, rw - 16, focused);
     else if (t->tab == T_LOAD) draw_load(t, rx + 8, oy + PAGE_Y + 10, rw - 16, ch - PAGE_Y - 44);
     else if (t->tab == T_TOP) draw_top(t, rx + 8, oy + PAGE_Y + 10, rw - 16, ch - PAGE_Y - 44);
@@ -2649,6 +2709,11 @@ void machines_mouse(struct win *w, int ev, int x, int y, int cw, int ch) {
         ltabs[0] = "CPU"; ltabs[1] = "Disk"; ltabs[2] = "Memory"; ltabs[3] = "Network";
         k = ui_tab_hit(x, y, rx + 8, PAGE_Y + 10, ltabs, N_LTABS);
         if (k >= 0) { t->ltab = k; mark_win_dirty(w); return; }
+    }
+    if ((t->tab == T_SUM || t->tab == T_CON) && t->sel > 0 && t->scx >= 0 && ui_hit(x, y, t->scx, t->scy, 190, 16)) {
+        t->anyscale = !t->anyscale;
+        mark_win_dirty(w);
+        return;
     }
     if (t->tab == T_CON && guest(t, t->sel) && ui_hit(x, y, rx + 8 + (rw - 16 - 220) / 2, ch - 40 - 58 + 8, 220, 26)) {
         attach_one(t, t->sel);

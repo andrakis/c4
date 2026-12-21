@@ -18,8 +18,21 @@
 #   1. VM 0 makes two 64-bit guests, db and web (vm create ... bits=64:
 #      256 MB, a 1 GB disk), and up: each boots the 64-bit C4IX;
 #      c4si -a in each puts C4IX on its hd0 (components=base ce,
-#      services=ce, swap=0: a guest copies the running system); each then
-#      boots from its disk (boot -, args --root hd0p1).
+#      services=ce, swap=0: a guest copies the running system) and asks
+#      the hypervisor that it boot from its disk (BOOTDEV, "@boots disk",
+#      / on the partition c4si made, hd0p1); its /etc/pkg.conf asks the
+#      public repository first, and not the CD it has not ("@repo").
+#      Each has args --no-top in its vm.cfg, which every change keeps.
+#      Before that, hvprobe (tools/ce/hvprobe.c, built by cc in db) asks
+#      as db: STOP and DELETE of web refused; BOOTDEV with web's id in
+#      every argument changes only db (vm boots names db alone).
+#      db is restarted from inside (reboot): it comes up from its disk (no
+#      archive unpacked; c4pc says it starts with --root hd0p1 --no-top),
+#      its vm.cfg says boot -, args --root hd0p1 --no-top, archive and
+#      archiveroot - (the way back) without being edited. web, stopped: vm
+#      boot web archive, then with --root hd7p1 in its archive's args vm
+#      boot web disk hd0p1 and vm boot web archive (hd7p1 back), and vm
+#      boot web disk; vm up then boots it from its disk.
 #   2. The store to db: nc from VM 0 into db's /var/ce, tar x into
 #      /var/ce/db. db: ce on --roles db. web: ce on --roles api,web
 #      --cedb db:7070 (db by its name on the switch).
@@ -231,6 +244,11 @@ def main():
             out = pc.cmd(f'vm create {g} 256 1024 c4ix-text bits=64', 900)
             check(out is not None and 'C4IX 64-bit, its text console' in out, f'{g}: vm create {g} 256 1024 c4ix-text bits=64 (a 1 GB disk)',
                   f'{g}: vm create: {out!r}')
+            # an argument of its own, which the boot device's changes keep
+            cfg(pc, g, ['system c4ix-text', 'kernel /vm/images/c4ix64.c4r', 'boot /vm/images/c4ix64.tar', 'mb 256', 'mmu yes',
+                        f'disk /vm/{g}/disk0.img', 'args --no-top', 'autostart no'])
+            out = pc.cmd(f'cat /vm/{g}/vm.cfg', 60)
+            check(out is not None and re.search(r'^args --no-top$', out, re.M), f'{g}: args --no-top in its vm.cfg', f'{g}: vm.cfg: {out!r}')
             with pc.lock: at = len(pc.buf)
             out = pc.cmd(f'vm up {g}', 300)
             check(out is not None and f'{g} up' in out, f'{g}: vm up', f'{g}: vm up: {out!r}')
@@ -239,18 +257,84 @@ def main():
             m = pc.gwait(g, r'unpacking \S+ in the background as task (\d+)', at, 900)
             if not check(m is not None and boot_wait(pc, g, at, 'booted from the archive'), f'{g}: its system unpacking', f'{g}: never booted'): return
             pc.gcmd(g, f'wait {m.group(1)}', 900)
+
+        # ---- a guest asks for itself alone (hvprobe, built in db) ----
+        out = pc.cmd('vm info web', 60)
+        wid = re.search(r'^id (\d+)', out or '', re.M)
+        wid = wid.group(1) if wid else '0'
+        pc.cmd("vm send db 'nc -l 9001 > /tmp/hvprobe.c'", 60)
+        time.sleep(3)
+        pc.cmd('cat /mnt/s/hvprobe.c | nc db 9001', 120)
+        out = pc.gcmd('db', f'cc -o /tmp/hvprobe.c4r /tmp/hvprobe.c ; /tmp/hvprobe.c4r {wid}', 600) or ''
+        check(re.search(r'^hvprobe: stop other: -1$', out, re.M) and re.search(r'^hvprobe: delete other: -1$', out, re.M),
+              f'db: STOP and DELETE of web (id {wid}) refused: VM 0\'s alone', f'hvprobe: {out[-600:]!r}')
+        check(re.search(r'^hvprobe: bootdev 3: -1$', out, re.M) and re.search(r'^hvprobe: bootdev disk, other in A2-A3: 0$', out, re.M)
+              and re.search(r'^hvprobe: bootdev archive, other in A1-A3: 0$', out, re.M),
+              'db: BOOTDEV 3 refused; BOOTDEV disk and archive, web\'s id in the other arguments, taken', f'hvprobe: {out[-600:]!r}')
+        # last, web's id as the root's address too: refused, or hvprobe
+        # killed by db's kernel for the device's read of its address
+        check(re.search(r'^hvprobe: bootdev disk, other in A1-A3: -1$', out, re.M) or re.search(r'hvprobe\.c4r\): page fault: a device\'s read', out),
+              'db: BOOTDEV disk with web\'s id as the root\'s address: refused (or hvprobe killed in db)', f'hvprobe: {out[-600:]!r}')
+        out = pc.cmd('vm boots ; vm info web ; cat /vm/web/vm.cfg', 60) or ''
+        check('db boots from its archive' in out and not re.search(r'web boots|web asked', out)
+              and re.search(r'^state running', out, re.M) and re.search(r'^boot /vm/images/c4ix64\.tar$', out, re.M),
+              'whatever db gave, only db was asked for (vm boots: db, its archive last); web running, its vm.cfg as it was',
+              f'vm boots, web: {out!r}')
+
         for g in ('db', 'web'):
             for l in ('mode=install', 'disk=hd0', 'swap=0', 'components=base ce', 'services=ce', f'hostname={g}'):
                 pc.gcmd(g, f'echo {l} >> /tmp/a', 60)
             out = pc.gcmd(g, 'c4si -a /tmp/a --progress', 1500)
             check(out is not None and re.search(r'^@done \d+ \d+ hd0', out, re.M), f'{g}: c4si -a: C4IX on its hd0 (base, ce; ce on at boot)',
                   f'{g}: c4si: {(out or "")[-800:]!r}')
+            check(out is not None and re.search(r'^@boots disk', out, re.M), f'{g}: c4si asked the hypervisor that it boot from its disk (@boots disk)',
+                  f'{g}: no "@boots disk" from c4si: {(out or "")[-400:]!r}')
+            check(out is not None and re.search(r'^@repo http://pkgs\.jaithe\.dev/$', out, re.M), f'{g}: c4si: its pkg.conf asks the public repository (@repo)',
+                  f'{g}: no "@repo" from c4si: {(out or "")[-400:]!r}')
             out = pc.gcmd(g, 'uname -m ; ls /bin/ce /bin/cedb /bin/c4sp', 60)
-            stop(pc, g)
-            cfg(pc, g, ['system c4ix-text', 'kernel /vm/images/c4ix64.c4r', 'boot -', 'mb 256', 'mmu yes', f'disk /vm/{g}/disk0.img', 'args --root hd0p1'])
-            with pc.lock: at = len(pc.buf)
-            out = pc.cmd(f'vm up {g}', 300)
-            if not boot_wait(pc, g, at, 'booted from its own disk (--root hd0p1)'): return
+            if g == 'db':
+                # restarted from inside, as a person would after an install
+                with pc.lock: at = len(pc.buf)
+                pc.cmd(f'vm send {g} reboot', 60)
+                if not check(pc.expect(rf'hv: vm\d+ {g} restarting', 300) is not None, f'{g}: reboot: the hypervisor restarts it', f'{g}: never restarted'): return
+                if not boot_wait(pc, g, at, 'restarted'): return
+                with pc.lock: since = bytes(pc.buf[at:])
+                check(re.search(rb'vm\d+ ' + g.encode() + rb' starts from its disk: --root hd0p1 --no-top$', since, re.M),
+                      f'{g}: c4pc restarted it with --root hd0p1 --no-top (its own argument kept)',
+                      f'{g}: no "starts from its disk: --root hd0p1 --no-top" from c4pc')
+                check(not re.search(rb'vm\d+ ' + g.encode() + rb': .*unpacking \S+ in the background', since),
+                      f'{g}: came up from its disk (no boot archive unpacked)', f'{g}: unpacked its archive again after the restart')
+                out = pc.cmd(f'vm boots ; cat /vm/{g}/vm.cfg', 60)
+                check(out is not None and re.search(r'^boot -$', out, re.M) and re.search(r'^args --root hd0p1 --no-top$', out, re.M)
+                      and re.search(r'^archive /vm/images/c4ix64\.tar$', out, re.M) and re.search(r'^archiveroot -$', out, re.M),
+                      f'{g}: its vm.cfg says so by itself: boot -, args --root hd0p1 --no-top, archive and archiveroot - kept',
+                      f'{g}: vm.cfg: {out!r}')
+                out = pc.gcmd(g, 'cat /etc/pkg.conf', 60) or ''
+                repos = re.findall(r'^repo (\S+)', out, re.M)
+                check(repos[:1] == ['http://pkgs.jaithe.dev/'] and '/mnt/c4pc/pkgs' not in repos,
+                      f'{g}: /etc/pkg.conf on its disk: the public repository first, not the CD it has not ({repos})',
+                      f'{g}: /etc/pkg.conf: {out!r}')
+            else:
+                stop(pc, g)
+                out = pc.cmd(f'vm boot {g} archive ; cat /vm/{g}/vm.cfg', 60)
+                check(out is not None and re.search(r'^boot /vm/images/c4ix64\.tar$', out, re.M) and re.search(r'^args --no-top$', out, re.M),
+                      f'{g}: vm boot {g} archive: its archive again, args --no-top (no --root, as it had)', f'{g}: vm.cfg: {out!r}')
+                # an archive's own --root: the way back puts it back
+                cfg(pc, g, ['system c4ix-text', 'kernel /vm/images/c4ix64.c4r', 'boot /vm/images/c4ix64.tar', 'mb 256', 'mmu yes',
+                            f'disk /vm/{g}/disk0.img', 'args --root hd7p1 --no-top', 'autostart no'])
+                out = pc.cmd(f'vm boot {g} disk hd0p1 ; cat /vm/{g}/vm.cfg', 60)
+                check(out is not None and re.search(r'^boot -$', out, re.M) and re.search(r'^args --root hd0p1 --no-top$', out, re.M)
+                      and re.search(r'^archiveroot hd7p1$', out, re.M),
+                      f'{g}: vm boot {g} disk hd0p1: boot -, args --root hd0p1 --no-top, archiveroot hd7p1 kept', f'{g}: vm.cfg: {out!r}')
+                out = pc.cmd(f'vm boot {g} archive ; cat /vm/{g}/vm.cfg', 60)
+                check(out is not None and re.search(r'^boot /vm/images/c4ix64\.tar$', out, re.M) and re.search(r'^args --root hd7p1 --no-top$', out, re.M),
+                      f'{g}: vm boot {g} archive: its archive and its own --root hd7p1 back', f'{g}: vm.cfg: {out!r}')
+                out = pc.cmd(f'vm boot {g} disk ; cat /vm/{g}/vm.cfg', 60)
+                check(out is not None and re.search(r'^boot -$', out, re.M) and re.search(r'^args --root hd0p1 --no-top$', out, re.M),
+                      f'{g}: vm boot {g} disk: boot -, args --root hd0p1 --no-top', f'{g}: vm.cfg: {out!r}')
+                with pc.lock: at = len(pc.buf)
+                out = pc.cmd(f'vm up {g}', 300)
+                if not boot_wait(pc, g, at, 'booted from its own disk (--root hd0p1)'): return
         print(f'  ---   the guests made, installed and booted from their disks in {time.time() - t0:.0f} s', flush=True)
 
         # ---- 2. the store to db; the roles ----

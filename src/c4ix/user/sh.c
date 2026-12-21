@@ -4648,6 +4648,36 @@ static void sh_loop() {
     }
 }
 
+// The value of KEY (a "KEY N" or "KEY: N" line) in the file PATH, 0 where
+// there is none
+static int sh_numof(char *path, char *key) {
+    char b[4096], *p;
+    int n, k;
+    if ((n = uslurp(path, b, 4095)) <= 0) return 0;
+    b[n] = 0;
+    k = ustrlen(key);
+    p = b;
+    while (*p) {
+        if (!ustrncmp(p, key, k)) return uatoi(p + k);
+        while (*p && *p != 10) ++p;
+        if (*p) ++p;
+    }
+    return 0;
+}
+
+// Does the running kernel have fewer system calls than the installed base's
+// programs know? base's record says how many they know (calls:, pkg.c's
+// hold_back) and /proc/version how many the kernel has: a kernel from before
+// 2026-12-17 does not say, and has fewer. So the new kernel is not running
+// yet, though pkg said nothing: a pkg from before 2026-12-17 upgraded it, or
+// this machine's kernel comes from elsewhere (a guest's, from the control
+// machine). No record (a live disk): nothing to say
+static int sh_kernel_behind() {
+    int want;
+    want = sh_numof(sizeof(int) == 8 ? "/usr/lib/pkg/records/base-64.pkg" : "/usr/lib/pkg/records/base-32.pkg", "calls: ");
+    return want && sh_numof("/proc/version", "calls ") < want;
+}
+
 int main(int argc, char **argv) {
     int i, first, note[4];
 
@@ -4702,6 +4732,9 @@ int main(int argc, char **argv) {
         // (pkg.c, NOTE). Not looked for on native c4m: x5-c4m.txt counts the calls
         if (inline_prompt && ustat("/var/log/restart-needed", note) >= 0)
             uprintf("A new kernel is installed: it runs once this machine is restarted (reboot).\n");
+        else if (inline_prompt && sh_kernel_behind())
+            uprintf("The kernel running is older than this system's programs, which may need a newer one:\n"
+                    "restart this machine (reboot) to run the one installed, or pkg upgrade if none is.\n");
     }
     i = first;
     while (i + 1 < argc && !ustrcmp(argv[i], "-e") && !sh_exiting) {

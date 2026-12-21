@@ -141,7 +141,7 @@ enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_A
        C_STATE = 9, C_INFO = 10, C_DELETE = 11, C_DISK = 12, C_ATTACHED = 13, C_CDROM = 14, C_SEND = 15,
        C_LOG = 17, C_PAUSE = 18, C_RESUME = 19, C_SWAP = 20, C_HOST = 21, C_PLACE = 22,
        C_FORWARD = 23, C_NETMODE = 24, C_BOOTMAP = 25, C_NETDEF = 26, C_NETDEL = 27, C_NETINFO = 28,
-       C_HOSTSYS = 29, C_RENAME = 31, C_INPUT = 33, C_VIEWREQ = 35 };
+       C_HOSTSYS = 29, C_RENAME = 31, C_INPUT = 33, C_VIEWREQ = 35, C_BOOTDEV = 36 };
 enum { NET_NONE = 255 };
 enum { S_RUN = 2, S_PAUSE = 4 };
 enum { DISK_COUNT = 0x188, N_SYS = 5, N_IMG = 7, LOGW = 32768 };
@@ -1202,7 +1202,7 @@ static int rename_machine(char *old, char *new) {
 static int usage() {
     ufprintf(STDERR, "usage: vm [new NAME KERNEL BOOT.tar MB [ARGS...] | disk ID IMAGE | cdrom ID ISO |\n");
     ufprintf(STDERR, "          start ID | stop ID [-f] | pause ID | resume ID | attach ID | detach | view NAME | delete NAME [-y] |\n");
-    ufprintf(STDERR, "          rename OLD NEW |\n");
+    ufprintf(STDERR, "          rename OLD NEW | boot NAME disk [ROOT] | boot NAME archive | boots |\n");
     ufprintf(STDERR, "          info ID | send ID TEXT | keys ID TEXT | place ID PROCESSOR | place auto|off |\n");
     ufprintf(STDERR, "          forward [tcp|udp PORT ID:PORT2] | forward -d tcp|udp PORT |\n");
     ufprintf(STDERR, "          net [ID nat|none|NETWORK | ID lan [A.B.C.D/N[,GW[,DNS]]]] |\n");
@@ -1361,6 +1361,91 @@ static int cfg_put(char *name, char *key, char *value) {
     write(fd, out, ustrlen(out));
     uclose(fd);
     return 0;
+}
+
+// a root device's name as vm boot takes it: letters and digits, 1 to 15 (hd0p1)
+static int root_ok(char *r) {
+    int n;
+    n = 0;
+    while (r[n]) { if (n >= 15 || !((r[n] >= 'a' && r[n] <= 'z') || (r[n] >= '0' && r[n] <= '9'))) return 0; ++n; }
+    return n > 0;
+}
+// /vm/NAME/vm.cfg made to boot from its disk (DISK 1: boot -, args --root
+// ROOT and the rest as they were; the archive and the --root it had kept
+// as "archive FILE" and "archiveroot DEV", - for none) or from its archive
+// again (DISK 0: the one kept, else its system's, and the --root it had,
+// or none), as Machines' Options' "Boots from" does: 0; 1 no such vm.cfg
+static int boot_set(char *name, int disk, char *root) {
+    char boot[128], keep[128], args[ARGW], out[ARGW], sys[40], kernel[128], had[32], cur[32], *p;
+    int k, n, j;
+    upathjoin(path_buf, 256, "/vm", name);
+    upathjoin(path_buf, 256, path_buf, "vm.cfg");
+    if ((k = uslurp(path_buf, cfg, sizeof cfg - 1)) <= 0) return 1;
+    cfg[k] = 0;
+    if (!cfg_get("boot", boot, 128)) ustrcpy(boot, "-");
+    if (!disk && ustrcmp(boot, "-")) return 0;            // its archive's already: as it is
+    if (!cfg_get("archive", keep, 128)) keep[0] = 0;
+    if (!cfg_get("archiveroot", had, 32)) had[0] = 0;
+    if (!cfg_get("args", args, ARGW)) ustrcpy(args, "--desktop --no-top");
+    if (!cfg_get("system", sys, 40)) sys[0] = 0;
+    if (!cfg_get("kernel", kernel, 128)) kernel[0] = 0;
+    // the args: --root's word taken out (CUR, - none), every other kept
+    ustrcpy(cur, "-");
+    out[0] = 0;
+    if (disk) { ustrcpy(out, "--root "); ustrcat(out, root); }
+    else if (had[0] && ustrcmp(had, "-")) { ustrcpy(out, "--root "); ustrcat(out, had); }
+    p = args;
+    while (*p) {
+        while (*p == ' ') ++p;
+        if (!*p) break;
+        k = 0; while (p[k] && p[k] != ' ') ++k;
+        if (k == 6 && !ustrncmp(p, "--root", 6)) {
+            p = p + k; while (*p == ' ') ++p;
+            j = 0; while (*p && *p != ' ') { if (j < 31) { cur[j] = *p; ++j; } ++p; }
+            if (j) cur[j] = 0;
+            continue;
+        }
+        n = ustrlen(out);
+        if (n + k + 2 < ARGW) {
+            if (n) { out[n] = ' '; ++n; }
+            while (k > 0) { out[n] = *p; ++n; ++p; --k; }
+            out[n] = 0;
+        }
+        p = p + k;
+    }
+    if (cfg_put(name, "args", out)) return 1;
+    if (disk) {
+        if (ustrcmp(boot, "-")) {                         // from its archive: kept, for the way back
+            if (cfg_put(name, "archive", boot) || cfg_put(name, "archiveroot", cur)) return 1;
+        }
+        return cfg_put(name, "boot", "-");
+    }
+    if (!keep[0]) {
+        if (!ustrncmp(kernel, "host:", 5)) ustrcpy(keep, !ustrcmp(sys, "c4dos") ? "host:c4dos" : "host:c4ix");
+        else ustrcpy(keep, !ustrcmp(sys, "c4dos") ? "/vm/images/c4dos.tar" : hv_bits() == 64 ? "/vm/images/c4ix64.tar" : "/vm/images/c4ix.tar");
+    }
+    return cfg_put(name, "boot", keep);
+}
+// the machines' own asks (BOOTDEV: c4si at an install's end in one, or
+// vm boot in it), "NAME disk ROOT" or "NAME archive", into their vm.cfg,
+// each said: at every vm run in the control, and Machines runs vm boots
+// when it sees one
+static void boots_take() {
+    char t[64], *w, *r;
+    int n, disk;
+    while ((n = hv(C_BOOTDEV, (int)t, sizeof t, 0, 0)) > 0) {
+        t[n] = 0;
+        w = t; while (*w && *w != ' ') ++w;
+        if (!*w) continue;
+        *w = 0; ++w;
+        r = w; while (*r && *r != ' ') ++r;
+        if (*r) { *r = 0; ++r; }
+        disk = !ustrcmp(w, "disk");
+        if (disk && !root_ok(r)) r = "hd0p1";
+        if (boot_set(t, disk, r)) ufprintf(STDERR, "vm: %s asked to boot from its %s, and has no /vm/%s/vm.cfg\n", t, w, t);
+        else if (disk) ufprintf(STDERR, "vm: %s boots from its disk, --root %s (it asked): its vm.cfg says so\n", t, r);
+        else ufprintf(STDERR, "vm: %s boots from its archive (it asked): its vm.cfg says so\n", t);
+    }
 }
 
 // vm net: each machine's port on the switch -- inside, behind the
@@ -1740,9 +1825,32 @@ int main(int argc, char **argv) {
     if (argc > 1 && !ustrcmp(argv[1], "mkswap")) return argc == 4 ? mkswap(argv[2], uatoi(argv[3])) : usage();
     // a guest's own: detach (c4pc's C4I_HVG)
     if (argc > 1 && !ustrcmp(argv[1], "detach") && (__c4_info() & 0x800000)) { hv(C_DETACH, 0, 0, 0, 0); return 0; }
+    // a guest's own: how it starts from its next start (BOOTDEV; only its
+    // own: the hypervisor takes the asker's)
+    if (argc > 1 && !ustrcmp(argv[1], "boot") && (__c4_info() & 0x800000)) {
+        if (argc < 3 || argc > 4 || (ustrcmp(argv[2], "disk") && ustrcmp(argv[2], "archive")) || (argc == 4 && (argv[2][0] != 'd' || !root_ok(argv[3])))) {
+            ufprintf(STDERR, "usage: vm boot disk [ROOT] | vm boot archive   (this machine of the hypervisor's, from its next start: its disk, / on ROOT (hd0p1), or its boot archive)\n");
+            return 2;
+        }
+        if (hv(C_BOOTDEV, argv[2][0] == 'd' ? 1 : 2, argc == 4 ? (int)argv[3] : 0, argc == 4 ? ustrlen(argv[3]) : 0, 0) < 0) {
+            ufprintf(STDERR, "vm: boot: the hypervisor did not take it (an older c4pc): in the control's Machines, its Options, Boots from\n");
+            return 1;
+        }
+        if (argv[2][0] == 'd') uprintf("vm: this machine boots from its disk (/ on %s) from its next start\n", argc == 4 ? argv[3] : "hd0p1");
+        else uprintf("vm: this machine boots from its archive from its next start\n");
+        return 0;
+    }
     if (!there()) { ufprintf(STDERR, "vm: no hypervisor (c4pc --hv: GRUB's \"C4PC hypervisor\")\n"); return 1; }
+    boots_take();
     if (argc < 2) { list(); return 0; }
     cmd = argv[1];
+    if (!ustrcmp(cmd, "boots")) return 0;
+    if (!ustrcmp(cmd, "boot")) {
+        if (argc < 4 || argc > 5 || (ustrcmp(argv[3], "disk") && ustrcmp(argv[3], "archive")) || (argc == 5 && (argv[3][0] != 'd' || !root_ok(argv[4])))) return usage();
+        if (boot_set(argv[2], argv[3][0] == 'd', argc == 5 ? argv[4] : "hd0p1")) { ufprintf(STDERR, "vm: no /vm/%s/vm.cfg\n", argv[2]); return 1; }
+        uprintf("vm: %s boots from its %s from its next start (vm.cfg)\n", argv[2], argv[3]);
+        return 0;
+    }
     if (!ustrcmp(cmd, "detach")) { hv(C_DETACH, 0, 0, 0, 0); return 0; }
     if (!ustrcmp(cmd, "autostart")) return autostart();
     if (!ustrcmp(cmd, "log")) return show_log();

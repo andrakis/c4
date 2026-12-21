@@ -272,6 +272,22 @@
 	(begin
 		(string:byte! g:data (+ at i) (string:byte s i))
 		(next g:dstr/2 s (+ i 1) at)))))
+;; L"..." (c4lc-design 14.28): a wchar_t, a word, for each byte, and a 0
+;; one, aligned as a word is; returns the start offset
+(define g:dwstr (lambda (s)
+	(begin
+		(g:dalign)
+		(define at g:dlen)
+		(define nb (* (+ (length s) 1) g:WORD))
+		(if (> (+ at nb) g:DMAX) (g:die "data segment full") nil)
+		(g:dwstr/2 s 0 at)
+		(set! g:dlen (+ at nb))
+		at)))
+(define g:dwstr/2 (lambda (s i at)
+	(if (>= i (length s)) (string:word! g:data (+ at (* i g:WORD)) 0)
+	(begin
+		(string:word! g:data (+ at (* i g:WORD)) (string:byte s i))
+		(next g:dwstr/2 s (+ i 1) at)))))
 
 (define g:dpatches nil)   ;; (dcode BYTEOFF LABEL) / (ddata BYTEOFF VALOFF) /
                           ;; (dsym BYTEOFF K): extern K's address (M7b)
@@ -330,7 +346,9 @@
 	("__c4_termraw" TRAW)
 	;; __builtin_alloca(n): no opcode, but frame words and code of its own
 	;; (g:alloca); listed so that it is known, as an int, everywhere
-	("__builtin_alloca" ALCA)))
+	("__builtin_alloca" ALCA)
+	;; a VLA's words (c4lc-design 14.28): alloca's, with its mark first
+	("__builtin_vla" ALCA)))
 ;; -fno-builtin (gen:nobuiltin): c4cc's library names are not opcodes but
 ;; ordinary identifiers, so a C library can define them and its callers
 ;; call them. Everything from install_trap_handler on stays a builtin:
@@ -729,11 +747,12 @@
 	(begin
 		(define h (head x))
 		(if (= h 'str) (+ (length (g:second x)) 1)
+		(if (= h 'wstr) (* (+ (length (g:second x)) 1) g:WORD)
 		;; an element or what a pointer points at, before a row decays
 		(if (if (= h 'index) true (= h 'deref)) (g:tysize (g:lvtype x))
 		(if (= h 'member) (g:membsize (g:typeof (g:second x)) (g:third x))
 		(if (= h 'arrow) (g:membsize (- (g:typeof (g:second x)) g:PTR) (g:third x))
-		(g:tysize (g:typeof x)))))))))
+		(g:tysize (g:typeof x))))))))))
 ;; a member record is (NAME OFF TYPE BYTES Q); BYTES is set for an array
 ;; member (and a struct one, whose size it equals)
 (define g:membsize (lambda (sty n)
@@ -1026,7 +1045,7 @@
 (define g:bfstores? (lambda (e)
 	(begin
 		(define h (head e))
-		(if (if (= h 'num) true (if (= h 'llnum) true (if (= h 'str) true (if (= h 'var) true
+		(if (if (= h 'num) true (if (= h 'llnum) true (if (if (= h 'str) true (= h 'wstr)) true (if (= h 'var) true
 			(if (= h 'bftemp) true (if (= h 'sizeof) true (if (= h 'sizeofa) true (= h 'sizeofe)))))))) false
 		(if (if (= h 'member) true (if (= h 'arrow) true (if (= h 'deref) true (if (= h 'addr) true
 			(if (= h 'neg) true (if (= h 'bitnot) true (= h 'lognot)))))))
@@ -2028,6 +2047,7 @@
 		(if (= h 'num) (if (= (index e 2) nil) g:INT (index e 2))
 		(if (= h 'llnum) (index e 3)
 		(if (= h 'str) (if gen:uchar g:USTR g:PTR)
+		(if (= h 'wstr) (+ g:INT g:PTR)
 		(if (= h 'var) (g:vartype (g:find (g:second e)))
 		(if (if (= h 'call) true (= h 'cmpd)) (if (= h 'call) (g:callty (g:find (g:second e))) (index e 2))
 		(if (= h 'calle) (g:tgtret (g:calltgt (g:second e)))
@@ -2043,7 +2063,7 @@
 		(if (= h 'cond) (g:condtype e)
 		(if (if (= h 'land) true (= h 'lor)) g:INT
 		(if (= h 'comma) (g:typeof (g:last (tail e)))
-		(g:bintype e))))))))))))))))))))))
+		(g:bintype e)))))))))))))))))))))))
 ;;
 ;; Each operand is typed once, and its type handed down: typing one
 ;; twice per level, as this did, takes 2^N steps on a chain of N
@@ -2473,8 +2493,120 @@
 (define g:allocacall? (lambda (x)
 	(if (= 'list (typeof x))
 		(if (empty? x) false
-		(if (= (head x) 'call) (= (g:second x) "__builtin_alloca") false))
+		(if (= (head x) 'call)
+			(if (= (g:second x) "__builtin_alloca") true (= (g:second x) "__builtin_vla"))
+			false))
 	false)))
+
+;; ---- variable-length arrays (c4lc-design 14.28) ----
+;; c4lc-parse makes `T a[E];` two locals: vla.n.K, E times T's size, and
+;; a, set from (call "__builtin_vla" (var vla.n.K) (var vla.m.K)). That
+;; call is an alloca of vla.n.K bytes (g:allocaseq), ahead of the
+;; declaration, with a MARK first: vla.m.K, a word 0 at the function's
+;; entry, is S before the array's words. The declaration run again (a
+;; loop, a goto back) gives back to its mark what it and everything after
+;; it took (g:vlaback), and so takes no more each time. Then the marks of
+;; the VLAs declared after it in its block, nested blocks too, are 0
+;; again: what they marked is gone, or is about to be (g:vlarest). A
+;; block's end gives back to the highest mark of its VLAs that is set,
+;; and zeroes them (g:vlaend): a block left by break, continue or goto
+;; gives its words back when its declaration runs again or an enclosing
+;; block ends, and the return gives back the rest. So a give-back never
+;; frees an array in scope: one declared before the mark in an enclosing
+;; block was there before it, and one declared again since has zeroed it.
+(define g:hasvla false)       ;; this function declares one
+(define g:vlarest (list))     ;; the marks to zero at the declaration at hand
+(define g:vlacall? (lambda (x)
+	(if (g:allocacall? x) (= (g:second x) "__builtin_vla") false)))
+;; the marks of the VLAs declared in x, in the order written
+(define g:vlamarks (lambda (x) (g:reverse (g:vlamarks/2 x (list)))))
+(define g:vlamarks/2 (lambda (x acc)
+	(if (= 'list (typeof x))
+		(if (empty? x) acc
+		(if (g:vlacall? x) (g:cons (g:second (index x 3)) acc)
+		(g:vlamarks/l x acc)))
+	acc)))
+(define g:vlamarks/l (lambda (l acc)
+	(if (empty? l) acc
+	(if (= 'list (typeof l))
+		(next g:vlamarks/l (tail l) (g:vlamarks/2 (head l) acc))
+	acc))))
+(define g:mlea (lambda (n) (g:emit (list 'LEA (- g:loc (index (g:find n) 3))))))
+;; S and sp back to mark M's value: sp moves (M - S) / W words (_ADJ adds
+;; the word it is given, less one, to sp: as g:allocaseq's)
+(define g:vlaback (lambda (m)
+	(begin
+		(g:mlea m) (g:emit '(LI)) (g:emit '(PSH))
+		(g:emit (list 'LEA g:allocas)) (g:emit '(LI)) (g:emit '(SUB))
+		(g:emit '(PSH)) (g:emit (list 'IMM g:WORD)) (g:emit '(DIV))
+		(g:emit '(PSH)) (g:emit '(IMM 1)) (g:emit '(ADD))
+		(g:emit '(PSH)) (g:emit '(_ADJ))
+		(g:emit (list 'LEA g:allocas)) (g:emit '(PSH))
+		(g:mlea m) (g:emit '(LI))
+		(g:emit '(SI)))))
+(define g:vlazero (lambda (ms)
+	(if (empty? ms) nil
+	(begin
+		(g:mlea (head ms)) (g:emit '(PSH)) (g:emit '(IMM 0)) (g:emit '(SI))
+		(next g:vlazero (tail ms))))))
+;; the declaration's mark: given back to if set, else set to S; then the
+;; marks after it zeroed
+(define g:vlamark (lambda (c)
+	(begin
+		(define m (g:second (index c 3)))
+		(define lset (g:newlabel))
+		(define ldone (g:newlabel))
+		(g:mlea m) (g:emit '(LI))
+		(g:emit (list 'BZ (list 'code lset)))
+		(g:vlaback m)
+		(g:emit (list 'JMP (list 'code ldone)))
+		(g:label! lset)
+		(g:mlea m) (g:emit '(PSH))
+		(g:emit (list 'LEA g:allocas)) (g:emit '(LI))
+		(g:emit '(SI))
+		(g:label! ldone)
+		(g:vlazero g:vlarest))))
+;; a block's end: back to the highest of its VLAs' marks that is set (the
+;; one taken first), kept in a temporary while they are compared; then
+;; all of them 0
+(define g:vlaend (lambda (ms)
+	(begin
+		(define ts g:tcur)
+		(define t (g:ltempw 1))
+		(g:emit (list 'LEA t)) (g:emit '(PSH)) (g:emit '(IMM 0)) (g:emit '(SI))
+		(g:vlamax ms t)
+		(define lnone (g:newlabel))
+		(g:emit (list 'LEA t)) (g:emit '(LI))
+		(g:emit (list 'BZ (list 'code lnone)))
+		(g:emit (list 'LEA t)) (g:emit '(LI)) (g:emit '(PSH))
+		(g:emit (list 'LEA g:allocas)) (g:emit '(LI)) (g:emit '(SUB))
+		(g:emit '(PSH)) (g:emit (list 'IMM g:WORD)) (g:emit '(DIV))
+		(g:emit '(PSH)) (g:emit '(IMM 1)) (g:emit '(ADD))
+		(g:emit '(PSH)) (g:emit '(_ADJ))
+		(g:emit (list 'LEA g:allocas)) (g:emit '(PSH))
+		(g:emit (list 'LEA t)) (g:emit '(LI))
+		(g:emit '(SI))
+		(g:label! lnone)
+		(g:vlazero ms)
+		(set! g:tcur ts))))
+;; t = the highest set mark of ms (0 if none): if (m > t) t = m, each m,
+;; compared as unsigned addresses are (each with its top bit flipped, so
+;; 0, unset, is the least)
+(define g:vlamax (lambda (ms t)
+	(if (empty? ms) nil
+	(begin
+		(define lskip (g:newlabel))
+		(g:mlea (head ms)) (g:emit '(LI)) (g:emit '(PSH))
+		(g:emit (list 'IMM g:MIN)) (g:emit '(XOR)) (g:emit '(PSH))
+		(g:emit (list 'LEA t)) (g:emit '(LI)) (g:emit '(PSH))
+		(g:emit (list 'IMM g:MIN)) (g:emit '(XOR))
+		(g:emit '(GT))
+		(g:emit (list 'BZ (list 'code lskip)))
+		(g:emit (list 'LEA t)) (g:emit '(PSH))
+		(g:mlea (head ms)) (g:emit '(LI))
+		(g:emit '(SI))
+		(g:label! lskip)
+		(next g:vlamax (tail ms) t)))))
 ;; the calls to it in x that may go ahead of x: not under ?:, && or ||,
 ;; a comma, sizeof or a compound literal (c4fc's ALLOCA-WALK goes where
 ;; this does)
@@ -2508,7 +2640,9 @@
 (define g:allocaseq (lambda (c)
 	(begin
 		(if (= g:allocas 0) (g:die "__builtin_alloca: no frame words for it") nil)
-		(if (= 3 (length c)) nil (g:die "__builtin_alloca takes one argument"))
+		;; a VLA's: its mark first (g:vlamark), then its size's words
+		(if (g:vlacall? c) (g:vlamark c)
+		(if (= 3 (length c)) nil (g:die "__builtin_alloca takes one argument")))
 		(define S g:allocas)
 		(define T (- g:allocas 1))
 		(define W g:WORD)
@@ -2596,7 +2730,7 @@
 	(if (= 'list (typeof e))
 		(begin
 			(define h (head e))
-			(if (if (= h 'num) true (if (= h 'var) true (if (= h 'str) true (g:sizeofnode? h)))) true
+			(if (if (= h 'num) true (if (= h 'var) true (if (if (= h 'str) true (= h 'wstr)) true (g:sizeofnode? h)))) true
 			(if (= h 'cast) (g:allocapure? (g:third e))
 			(if (if (= h 'neg) true (if (= h 'bitnot) true (= h 'lognot))) (g:allocapure? (g:second e))
 			(if (= h 'cond)
@@ -2828,7 +2962,7 @@
 (define g:drop? (lambda (e)
 	(begin
 		(define h (head e))
-		(if (if (= h 'num) true (if (= h 'str) true
+		(if (if (= h 'num) true (if (if (= h 'str) true (= h 'wstr)) true
 				(if (= h 'sizeof) true (if (= h 'sizeofa) true (= h 'sizeofe)))))
 			true
 		(if (= h 'var) (g:dropvar? (g:find (g:second e)))
@@ -2979,10 +3113,15 @@
 			(begin
 				(g:emit (list 'IMM (g:second e)))
 				(set! g:ty (if (= (index e 2) nil) g:INT (index e 2))))
-		(if (= h 'str)
+		(if (if (= h 'str) true (= h 'wstr))
+			(if (= h 'str)
+				(begin
+					(g:emit (list 'IMM (list 'data (g:dstr (g:second e)))))
+					(set! g:ty (if gen:uchar g:USTR g:PTR)))
+			;; L"...": its wchar_t words, an int *
 			(begin
-				(g:emit (list 'IMM (list 'data (g:dstr (g:second e)))))
-				(set! g:ty (if gen:uchar g:USTR g:PTR)))
+				(g:emit (list 'IMM (list 'data (g:dwstr (g:second e)))))
+				(set! g:ty (+ g:INT g:PTR))))
 		(if (= h 'var) (g:varexpr (g:second e))
 		(if (if (= h 'call) true (= h 'cmpd)) (if (= h 'call) (g:call e) (g:cmpd e))
 		(if (if (= h 'assign) (g:svalue? (g:lvtype (g:second e))) false)
@@ -3237,9 +3376,12 @@
 				(g:stmt (g:third s)))
 		(if (= h 'block)
 			(begin
-				;; block scope: declarations inside vanish at the brace
+				;; block scope: declarations inside vanish at the brace,
+				;; and its VLAs' words with them (g:vlaend)
 				(define scope g:syms)
+				(define vms (if g:hasvla (g:vlamarks (tail s)) (list)))
 				(g:stmts (tail s))
+				(if (empty? vms) nil (g:vlaend vms))
 				(set! g:syms scope))
 		(if (= h 'expr)
 			(begin
@@ -3300,6 +3442,9 @@
 (define g:stmts (lambda (l)
 	(if (empty? l) nil
 	(begin
+		;; a VLA's declaration zeroes the marks of those after it in its
+		;; block (g:vlamark)
+		(if g:hasvla (set! g:vlarest (g:vlamarks (tail l))) nil)
 		(g:stmt (head l))
 		(next g:stmts (tail l))))))
 
@@ -3320,18 +3465,59 @@
 (define g:label-jumped! (lambda (l)
 	(if (g:jumped? l g:jumped) (g:label! l) nil)))
 
+;; `if (setjmp(b))` in a function with alloca's or a VLA's words (c4lc-
+;; design 14.28): S kept before the call and put back first in each branch.
+;; longjmp comes back with sp as the setjmp left it, and S as the code since
+;; left it, lower: with S kept, the two agree again, and an alloca after
+;; does not take words sp has given back. setjmp is only ever a whole
+;; condition (C4IX's setjmp.h), and libc's is __c4ix_setjmp.
+(define g:sjcall? (lambda (e)
+	(if (= 'list (typeof e))
+		(if (empty? e) false
+		(begin
+			(define h (head e))
+			(if (= h 'call) (= (g:second e) "__c4ix_setjmp")
+			(if (= h 'lognot) (g:sjcall? (g:second e))
+			(if (= h 'cast) (g:sjcall? (g:third e))
+			(if (if (= h 'eq) true (= h 'ne))
+				(if (g:sjcall? (g:second e)) true (g:sjcall? (g:third e)))
+			false))))))
+	false)))
+(define g:sjkeep (lambda (t)
+	(begin
+		(g:emit (list 'LEA t)) (g:emit '(PSH))
+		(g:emit (list 'LEA g:allocas)) (g:emit '(LI))
+		(g:emit '(SI)))))
+(define g:sjback (lambda (t)
+	(if (= t 0) nil
+	(begin
+		(g:emit (list 'LEA g:allocas)) (g:emit '(PSH))
+		(g:emit (list 'LEA t)) (g:emit '(LI))
+		(g:emit '(SI))))))
 (define g:ifstmt (lambda (s)
 	(begin
+		(define sj (if (= g:allocas 0) 0 (if (g:sjcall? (g:second s)) (g:ltempw 1) 0)))
+		(if (= sj 0) nil (g:sjkeep sj))
 		(g:texpr (g:second s))
 		(define l1 (g:newlabel))
 		(g:emit (list 'BZ (list 'code l1)))
+		(g:sjback sj)
 		(g:stmt (g:third s))
 		(if (= (index s 3) nil)
-			(g:label! l1)
+			(begin
+				(if (= sj 0) (g:label! l1)
+				(begin
+					;; the branch not taken puts S back too
+					(define l3 (g:newlabel))
+					(g:emit (list 'JMP (list 'code l3)))
+					(g:label! l1)
+					(g:sjback sj)
+					(g:label! l3))))
 		(begin
 			(define l2 (g:newlabel))
 			(g:emit (list 'JMP (list 'code l2)))
 			(g:label! l1)
+			(g:sjback sj)
 			(g:stmt (index s 3))
 			(g:label! l2))))))
 
@@ -3846,9 +4032,9 @@
 					(g:dword (g:third init))
 					lo2)
 			(if (= (head init) 'num) (g:dword (g:second init))
-			(if (= (head init) 'str)
+			(if (if (= (head init) 'str) true (= (head init) 'wstr))
 				(begin
-					(define soff (g:dstr (g:second init)))
+					(define soff (if (= (head init) 'str) (g:dstr (g:second init)) (g:dwstr (g:second init))))
 					(define slot (g:dword 0))
 					(set! g:dpatches (g:cons (list 'ddata slot soff) g:dpatches))
 					slot)
@@ -3903,8 +4089,16 @@
 					(g:die (+ "string does not fit the array " n)) nil)
 				(g:dstrbytes (g:second init) 0)
 				(g:dzero (- s (length (g:second init)))))
-		(g:die (+ "unsupported array initializer for " n))))
+		;; wchar_t w[] = L"...": a word a character, as braces of them
+		(if (if (= (head init) 'wstr) (g:wcharty? elem) false)
+			(begin
+				(if (< s (length (g:second init)))
+					(g:die (+ "string does not fit the array " n)) nil)
+				(g:delems (g:strbytes (g:second init) 0 (list)) s false))
+		(g:die (+ "unsupported array initializer for " n)))))
 		(set! g:syms (g:cons (list n 'glo ty at bytes gattrs g:gq) g:syms)))))
+;; what an L"..." may initialize an array of: wchar_t (int), or unsigned
+(define g:wcharty? (lambda (t) (if (= t g:INT) true (= t g:UINT))))
 (define g:dstrbytes (lambda (str i)
 	(if (>= i (length str)) nil
 	(begin
@@ -3976,10 +4170,13 @@
 			(begin (g:ifillagg ety cnt off (g:items it) true) (tail cur))
 		(if (if (= h 'str) (if (= cnt nil) false (g:bytety? ety)) false)
 			(begin (g:istrfill cnt off (g:second it)) (tail cur))
+		;; L"..." for an array of wchar_t: a word a character
+		(if (if (= h 'wstr) (if (= cnt nil) false (g:wcharty? ety)) false)
+			(begin (g:iwstrfill cnt off (g:second it)) (tail cur))
 		;; a whole struct, not its first member: its bytes
 		(if (if (= cnt nil) (if (= h 'expr) (= (g:typeof (g:second it)) ety) false) false)
 			(begin (g:lstruct ety off (g:second it)) (tail cur))
-		(g:ifillagg ety cnt off cur false)))))))))
+		(g:ifillagg ety cnt off cur false))))))))))
 ;; a brace list that is one string, its 'str item; else false
 (define g:strbraced (lambda (it)
 	(begin
@@ -4059,6 +4256,18 @@
 	(begin
 		(string:byte! g:data (+ off i) (string:byte s i))
 		(next g:istrfill/2 s (+ i 1) off)))))
+;; a wchar_t array's L"...": a word a character; the rest stays zero
+(define g:iwstrfill (lambda (cnt off s)
+	(begin
+		(if (> (length s) cnt) (g:die "a string does not fit its array") nil)
+		(g:iwstrfill/2 s 0 off))))
+(define g:iwstrfill/2 (lambda (s i off)
+	(if (>= i (length s)) nil
+	(begin
+		(define at (+ off (* i g:WORD)))
+		(if (= g:imode 'put) (string:word! g:data at (string:byte s i))
+		(if (= g:imode 'local) (g:lstore g:INT at (list 'num (string:byte s i))) nil))
+		(next g:iwstrfill/2 s (+ i 1) off)))))
 (define g:iscalar (lambda (ty off it)
 	(if (= g:imode 'local) (g:lstore ty off it)
 	(g:iscalar/g ty off it))))
@@ -4079,9 +4288,9 @@
 					(string:word! g:data (+ off g:WORD) (g:third it)))
 			nil)
 		(if (= h 'num) (if (= g:imode 'put) (g:iput ty off (g:second it)) nil)
-		(if (= h 'str)
+		(if (if (= h 'str) true (= h 'wstr))
 			(if (= g:imode 'str)
-				(set! g:istrs (g:cons (g:dstr (g:second it)) g:istrs))
+				(set! g:istrs (g:cons (if (= h 'str) (g:dstr (g:second it)) (g:dwstr (g:second it))) g:istrs))
 			(begin
 				(set! g:dpatches (g:cons (list 'ddata off (head g:istrs)) g:dpatches))
 				(set! g:istrs (tail g:istrs))))
@@ -4367,7 +4576,7 @@
 		(g:laddr off)
 		(g:emit '(PSH))
 		(if (= h 'num) (g:emit (list 'IMM (g:second it)))
-		(if (= h 'str) (g:expr it)
+		(if (if (= h 'str) true (= h 'wstr)) (g:expr it)
 		(if (= h 'expr) (g:expr (g:second it))
 		(g:die "unsupported initializer element"))))
 		(if (if (= h 'num) false (g:svalue? g:ty))
@@ -4598,17 +4807,27 @@
 			(begin				(if (< size (length (g:second init)))
 					(g:die (+ "string does not fit the array " (g:third d))) nil)
 				(g:linitarr d val (g:strbytes (g:second init) 0 (list)) size true))
-		(if (if (= (head init) 'agg) true (= (head init) 'braces)) (g:localaggr d val)		(g:die (+ "unsupported array initializer for " (g:third d))))))))))))
+		;; wchar_t w[] = L"...": its characters as braces of them
+		(if (if (= (head init) 'wstr) (g:wcharty? (- (g:second d) g:PTR)) false)
+			(begin
+				(if (< size (length (g:second init)))
+					(g:die (+ "string does not fit the array " (g:third d))) nil)
+				(g:linitarr d val (g:strbytes (g:second init) 0 (list)) size false))
+		(if (if (= (head init) 'agg) true (= (head init) 'braces)) (g:localaggr d val)		(g:die (+ "unsupported array initializer for " (g:third d)))))))))))))
 
 (define g:localinits (lambda (ls)
 	(if (empty? ls) nil
 	(begin
 		(define d (head ls))
+		;; after a VLA among the first locals: the later ones' and the
+		;; body's (g:vlabody, set by g:function)
+		(if g:hasvla (set! g:vlarest (+ (g:vlamarks (tail ls)) g:vlabody)) nil)
 		(if (= (index d 4) nil) nil
 			(begin
 				(g:declline (g:third d))
 				(g:eminit d (index (g:find (g:third d)) 3))))
 		(next g:localinits (tail ls))))))
+(define g:vlabody (list))
 ;; -g: an initializer's code is its declaration's line (p:fnlocs' DECLS)
 (define g:dlocs (list))
 (define g:declline (lambda (n)
@@ -4620,6 +4839,11 @@
 ;; register (block scope handles removal), run the initializer HERE --
 ;; a block declaration initializes when reached, as C requires
 (define g:declstmts (lambda (ls)
+	(begin
+		;; the block's VLAs after this statement (g:stmts set them)
+		(define after g:vlarest)
+		(g:declstmts/2 ls after))))
+(define g:declstmts/2 (lambda (ls after)
 	(if (empty? ls) nil
 	(begin
 		(define d (head ls))
@@ -4627,8 +4851,10 @@
 		(set! g:syms (g:cons
 			(list (g:third d) 'loc (g:second d) g:lcur (g:lbytes d) (g:nz (index d 5)))
 			g:syms))
+		;; ... and the line's own after this one: `int a[n], b[n];`
+		(if g:hasvla (set! g:vlarest (+ (g:vlamarks (tail ls)) after)) nil)
 		(g:eminit d g:lcur)
-		(next g:declstmts (tail ls))))))
+		(next g:declstmts/2 (tail ls) after)))))
 
 (define g:dowhilestmt (lambda (s)
 	(begin
@@ -4683,6 +4909,11 @@
 		(define extra (if al (+ extra0 2) extra0))
 		(set! g:allocas (if al (- g:loc (+ fini (+ extra0 1))) 0))
 		(set! g:allocaready false)
+		;; its VLAs (c4lc-design 14.28): the body's marks, for those
+		;; among the first locals to zero
+		(set! g:vlabody (if al (g:vlamarks body) (list)))
+		(set! g:hasvla (if al (if (empty? g:vlabody) (not (empty? (g:vlamarks ls))) true) false))
+		(set! g:vlarest (list))
 		(set! g:lcur fini)
 		;; -g: the function's entry in the map's function table and its
 		;; first row, at the line of its name; both size 0, ahead of the

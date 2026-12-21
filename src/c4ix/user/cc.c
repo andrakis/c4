@@ -72,9 +72,10 @@
 //   name nothing more. A library not found fails the link.
 // - Sources are compiled -conforming -fno-builtin (C's rules for
 //   constants; libc's functions, not c4's), with __C4IX__, __c4ix__,
-//   __unix__, __unix, __STDC__ (1) and __STDC_VERSION__ (199409L: c4lc
-//   has C90 and only some of C99) defined. Not __GNUC__: c4lc has none of
-//   gcc's extensions.
+//   __unix__, __unix, __STDC__ (1) and __STDC_VERSION__ (199901L: what
+//   autoconf's C99 program asks for c4lc has, VLAs and L"..." since
+//   c4lc-design 14.28; not C11's _Alignas and the like) defined. Not
+//   __GNUC__: c4lc has none of gcc's extensions.
 // - gcc's flags that have nothing to do here are taken and ignored: -W...,
 //   -w, -std=..., -ansi, -pedantic..., -pipe, -pthread, -f... (but
 //   -fno-builtin, -funsigned-char and -fshort-enums), -m... (but c4lc's
@@ -364,7 +365,7 @@ static int gargs(char **av, char *mode, char *src, char *out, int obj) {
     av[n] = "-D"; ++n; av[n] = "__unix__=1"; ++n;
     av[n] = "-D"; ++n; av[n] = "__unix=1"; ++n;
     av[n] = "-D"; ++n; av[n] = "__STDC__=1"; ++n;
-    av[n] = "-D"; ++n; av[n] = "__STDC_VERSION__=199409L"; ++n;
+    av[n] = "-D"; ++n; av[n] = "__STDC_VERSION__=199901L"; ++n;
     i = 0;
     while (i < gnfl) { av[n] = gfl[i]; ++n; ++i; }
     if (ustat("/usr/local/include", st) == 0 && st[0] == 1) { av[n] = "-I"; ++n; av[n] = "/usr/local/include"; ++n; }

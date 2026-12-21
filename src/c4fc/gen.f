@@ -7,6 +7,8 @@
 
 :M GEN n_num   >val @ oIMM OP2, ;M
 :M GEN n_str   {: n -- :}  n >off @ n >slen @ D-STR, IMMD, ;M
+\ L"...": its words, as c4lc-gen's g:dwstr (c4lc-design 14.28)
+:M GEN n_wstr  {: n -- :}  n >off @ n >slen @ D-WSTR, IMMD, ;M
 
 \ -- M4: the helpers -----------------------------------------------------
 \ Two small routines called where the VM has no opcode: unsigned word
@@ -180,6 +182,7 @@ VARIABLE VUNUSED   0 VUNUSED !
 
 :M CT n_num  >nty @ ;M
 :M CT n_str  DROP UCHAR @ IF t_uchar 2 + ELSE 2 THEN ;M   \ char *, or unsigned char *
+:M CT n_wstr DROP t_int 2 + ;M                               \ int *: wchar_t is int
 :M CT n_var  >sym @ y.ct @ ;M
 :M CT n_gvar >sym @ y.ct @ ;M
 \ c4lc's g:typeof, rule for rule: c4 gives + and - the left operand's
@@ -217,6 +220,7 @@ VARIABLE VUNUSED   0 VUNUSED !
 \ pointer level, level 0 the object the expression designates.
 :M CQ n_num  DROP 0 ;M
 :M CQ n_str  DROP 0 ;M
+:M CQ n_wstr DROP 0 ;M
 :M CQ n_bin  DROP 0 ;M
 :M CQ n_var  >sym @ y.q @ ;M
 :M CQ n_gvar >sym @ y.q @ ;M
@@ -316,7 +320,7 @@ DEFER BF-ASGN ( lhs rhs -- )
    o oAND = OR o oOR = OR o oXOR = OR o CMPOP? OR ;
 : DROP? ( x -- f ) {: x | k v -- f :}
    x >TAG TO k
-   k n_num = k n_str = OR k n_fnref = OR IF -1 EXIT THEN
+   k n_num = k n_str = OR k n_wstr = OR k n_fnref = OR IF -1 EXIT THEN
    k n_var = k n_gvar = OR IF x >sym @ y.q @ DROP-VBITS AND 0= EXIT THEN
    k n_cast = IF x >expr @ RECURSE EXIT THEN
    k n_not = k n_bnot = OR k n_neg = OR IF x >opnd @ RECURSE EXIT THEN
@@ -575,7 +579,7 @@ VARIABLE TMAX   0 TMAX !
 \ g:bfstores?.
 : BF-STORES? ( n -- f ) {: n | k -- f :}
    n >TAG TO k
-   k n_num = k n_str = OR k n_var = OR k n_gvar = OR k n_fnref = OR k n_bftemp = OR
+   k n_num = k n_str = OR k n_wstr = OR k n_var = OR k n_gvar = OR k n_fnref = OR k n_bftemp = OR
    IF 0 EXIT THEN
    k n_member = IF n >lhs @ RECURSE EXIT THEN
    k n_deref = k n_addr = OR k n_neg = OR k n_bnot = OR k n_not = OR

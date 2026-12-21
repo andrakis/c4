@@ -1,0 +1,13 @@
+wide 4 4 105
+arrays 6 5 3 0
+joined 4 4
+escapes 9 65 255
+char 90
+global
+array
+sized
+in a global struct
+in a local struct
+local
+pad
+globals 6 0 7 3

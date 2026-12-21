@@ -76,6 +76,9 @@ KIND: Pack
 KIND: PpNum
 \ 10L and 10LL on a 64-bit host: a long, not an int (c4lc-design 14.23)
 KIND: NumL
+\ L"...", a wide string (c4lc-design 14.28): its bytes, as a Str's, each a
+\ wchar_t to the parser (n_wstr). Appended, like the others.
+KIND: WStr
 
 \ -- the keyword table --------------------------------------------------
 \   KEYWORD <text> <kind>       one row per C keyword
@@ -382,6 +385,15 @@ VARIABLE T-SU   0 T-SU !
 \ L'x', a wide character constant: the character's value, as 'x' (libc's
 \ wchar_t is the C locale's byte: wchar.c), spelled with its L, as c4lc
 : T-WCHAR  POS @  1 POS +!  T-CHAR-FROM ;
+\ L"...", a wide string: WStr, its bytes as T-STR decodes them, spelled
+\ with its L, as c4lc-lex.lisp's
+: T-WSTR {: | s end dst n -- :}
+   POS @ TO s  2 POS +!
+   34 STR-END TO end
+   end POS @ - 1+ ALLOT: TO dst
+   end dst DECODE TO n
+   end 1+ POS !  s SPELLED
+   WStr dst n TOK, ;
 
 : T-SLASH {: | d -- :}
    POS @ 1+ PEEK TO d
@@ -429,6 +441,7 @@ VARIABLE T-SU   0 T-SU !
    c 35 = IF T-HASH EXIT THEN
    WANT-HDR @ c 60 = AND IF T-HEADER EXIT THEN
    c 76 = POS @ 1+ PEEK 39 = AND IF T-WCHAR EXIT THEN
+   c 76 = POS @ 1+ PEEK 34 = AND IF T-WSTR EXIT THEN
    c ID1? IF T-IDENT EXIT THEN
    c DIG? IF T-NUM   EXIT THEN
    c 46 = PPMODE @ 0<> AND POS @ 1+ PEEK DIG? AND IF POS @ T-PPNUM EXIT THEN
@@ -524,7 +537,7 @@ CREATE NBUF 24 ALLOT   VARIABLE NBP
    t t.kind @ KNAME OB-T  32 OB-C
    t t.kind @ NUMK? IF t t.val @ OB-N ELSE
    t t.kind @ Id  = IF t t.val @ t t.len @ OB-T ELSE
-   t t.kind @ Str = IF t t.val @ t t.len @ OB-T ELSE
+   t t.kind @ DUP Str = SWAP WStr = OR IF t t.val @ t t.len @ OB-T ELSE
    48 OB-C THEN THEN THEN
    32 OB-C  t t.line @ OB-N
    [CHAR] ) OB-C

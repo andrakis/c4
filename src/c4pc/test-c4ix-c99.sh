@@ -12,7 +12,9 @@
 # did not, with cc's one-source programs), headers there and not there,
 # errors on stderr and silence on success, gcc's flags taken, an unknown
 # one refused, -E (autoconf's $CPP) with -D and stdin, -l and -L, and ar's
-# archives, whose unwanted members stay out of the link. ash runs it on
+# archives, whose unwanted members stay out of the link; a VLA, L"...",
+# a VLA longjmp comes back over and __STDC_VERSION__ (C99, configure step
+# 3). ash runs it on
 # C4IX with CC=c99 and the host's sh with CC=gcc: the two outputs must be
 # the same, line for line.
 #
@@ -100,6 +102,34 @@ mkdir -p lib && cp libt.a lib/
 $CC -o ar1 am.o -Llib -lt && ./ar1
 $CC -o ar2 am.o libt.a && ./ar2
 $CC -s -o st hello.c && ./st
+# C99 (c4lc-design 14.28): a VLA and L"...", and a VLA declared after a
+# setjmp that 2000 longjmps come back over, each giving its words back
+cat > vj.c << 'EOT'
+#include <stdio.h>
+#include <stddef.h>
+#include <setjmp.h>
+static jmp_buf jb;
+static void bounce(int r) { longjmp(jb, r + 1); }
+int main(void) {
+  volatile int r = 0;
+  volatile long t = 0;
+  int n = 200;
+  wchar_t *w = L"wide";
+  if (setjmp(jb)) { }
+  if (r < 2000) {
+    int v[n + r % 5];
+    v[0] = r; v[n - 1] = 2;
+    t += v[0] + v[n - 1] + (int)(sizeof v / sizeof v[0]) - n;
+    r++;
+    bounce(r);
+  }
+  printf("vla %ld %d %d\n", (long)t, (int)w[3], (int)(sizeof L"ab" / sizeof(wchar_t)));
+  return 0;
+}
+EOT
+$CC -o vj vj.c && ./vj
+printf '#if __STDC_VERSION__ >= 199901L\nint c99 = 1;\n#else\n#error "no C99"\n#endif\n' > sv.c
+$CC -c sv.c > /dev/null 2>&1 && echo "__STDC_VERSION__ says C99"
 echo "done"
 EOF
 mke2fs -q -t ext2 -b 1024 -d $W/src $W/disk.img 4M

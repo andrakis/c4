@@ -2196,6 +2196,117 @@ in test-c4lc-uint by the Lisp c4lc at 64 bits and lc64 and lc32, plain,
 `-O` and `-minline`; in `C4FC_GEN_SWEEP` and `C4SC_BACK_DIFF`. The old
 c4lc got 14 of its 47 lines wrong at 64 bits, and 2 at 32 under `-minline`.
 
+### 14.28 Variable-length arrays and wide strings (2026-12-21)
+
+Autoconf's C99 test, which a configure script runs to choose its compiler
+(pcre2's insists on C99), had two things c4lc refused: a variable-length
+array, `int dynamic_array[ni.number];`, and a wide string, `.name =
+L"Test wide string"`. Everything else it asks of C99 (`_Bool`, `restrict`,
+variadic macros, flexible array members, designated initializers, `long
+long`, `for (int i ...)`, declarations after statements) c4lc already had.
+With both, C4IX's `c99` defines `__STDC_VERSION__` as 199901L (C11's
+`_Alignas` and `_Alignof` are still missing).
+
+**Wide strings.** `L"..."` is a token of its own, WStr (`c4lc-lex.lisp`),
+holding its bytes as a Str does; to the parser it is `(wstr S)`, and a
+string joined to one is wide too (`p:strlit`). Its type is `int *`, an
+array of `wchar_t`, which is `int` (libc's `wchar.c`: the C locale, a
+character a byte). Each byte is one `wchar_t`, so the data holds a word a
+byte and a 0 word (`g:dwstr`, aligned). It may stand where a string may:
+an expression, `sizeof` (its words), a pointer's initializer, global or
+local or in a struct, and an array of `wchar_t` (`wchar_t w[] = L"..."`,
+sized from it as `char c[] = "..."` is). gcc reads a source's UTF-8 as
+characters and an `\x` escape up to the width of `wchar_t`; c4lc gives a
+byte each, as `L'x'` already did, so only ASCII and escapes below 256 are
+the same.
+
+**VLAs.** A local's first array size that is no constant, `T a[E];`, makes
+a VLA (`p:vlasize?` decides from the tokens up to the `]`: a name that is
+no constant, no type name and no member after `.` or `->` makes it one;
+`sizeof`'s operand is skipped). A size that is a constant parses as it
+always did, so a program without a VLA compiles to the bytes it did. The
+parser makes it two locals (`p:vladecl`):
+
+- `vla.n.K`, an `int`, `E * sizeof(T)` -- worked out once, when the
+  declaration runs; `sizeof a` reads it (`p:sizeofname`), and keeps the
+  declaration's size whatever happens to `E` after;
+- `a`, a pointer to the first element, set from
+  `__builtin_vla(vla.n.K, vla.m.K)`; `a[i]` indexes it, it decays as an
+  array would, and `&a` is its value (C's `&a` is that address).
+
+and a third, `vla.m.K`, the declaration's **mark**, among the function's
+first locals with an initializer of 0. A function with one is never
+inlined (attribute 128, as a compound literal's). Only the first size may
+vary: `int g[n][3]` is a VLA of rows; `int g[3][n]` is an error, as is an
+initializer.
+
+`__builtin_vla` is `__builtin_alloca` (busybox-port.md 9): the same frame
+words S and T, the same code ahead of the statement, and its words are the
+frame's. What it adds is giving them back. C frees a VLA when its block
+ends, and when a jump goes back over its declaration; alloca keeps its
+words to the return, so a loop that declared a VLA would take more stack
+each time round. So (`g:vlamark`, `g:vlaend`):
+
+- **When the declaration runs**, its mark, if set, says where S was before
+  it last ran: S and sp go back there (`g:vlaback`), giving back what it
+  and everything after it took. If not set, it is set to S. Then the marks
+  of the VLAs declared after it in its block, nested blocks too, are
+  zeroed: what they marked has just been given back, or is about to be
+  taken again (`g:vlarest`, from `g:stmts`, `g:declstmts` and
+  `g:localinits`). Then its words are taken.
+- **When its block ends**, S and sp go back to the highest set mark of the
+  block's VLAs, nested ones too, the one taken first; all of them are
+  zeroed.
+- **A block left by break, continue or goto** keeps its words until its
+  declaration runs again (the next time round) or an enclosing block ends;
+  the return gives back the rest. So a loop takes no more each time round
+  however it is left, and nothing in scope is given back: a VLA declared
+  before a mark in an enclosing block was there first, and one declared
+  again since the mark was set has zeroed it.
+
+Marks are addresses in one frame, compared as unsigned (each with its top
+bit flipped), so an unset one, 0, is the least.
+
+**setjmp.** A longjmp comes back with sp as the setjmp left it, and S, a
+frame word, as the code since left it -- lower, if anything was allocated
+after the setjmp. An allocation after that would take words below S that
+sp has given back. So in a function with alloca's or a VLA's words, `if
+(setjmp(b))` (setjmp is only ever a whole condition, C4IX's setjmp.h, and
+libc's is `__c4ix_setjmp`) keeps S in a temporary before the call and puts
+it back first thing in each branch (`g:sjcall?`, `g:ifstmt`). Marks set
+since stay set, and are given back to when their declarations run again:
+below S, that only takes words, never gives back any in use.
+
+What it changed: every unit of the 64-bit disk, the images and the CD,
+compiled by the compiler before and after at both sizes: 5,791 units
+(3,943 at 32 bits, 1,848 at 64), all the same bytes. Nothing there
+declares a VLA or writes `L"..."`, and no function has alloca's words and
+an `if (setjmp(...))` both. The first run found the size scan taking
+OpenTyrian's `int wMenuItem[COUNTOF(gameplay_name) - 1] = { 0 };` for a
+VLA: COUNTOF's `sizeof *(x)` was not skipped whole. `p:vlaskip` skips
+sizeof's operand now, prefix operators, a name or a parenthesized
+expression, and what follows it.
+
+**c4fc** has the wide strings (lex.f's WStr, `n_wstr`, emit.f's `D-WSTR,`
+and `ID-WSTR,`, the initializers' kind 8) and writes c4lc's bytes for them.
+It has no VLAs, and refuses one by name (parse.f's `VLA-AT?`): c4fc takes
+C89's declarations, at the top of a block, with no `for (int ...)` and no
+typedef, so the C99 programs a configure script tries were never its to
+compile, and `c99` is c4lc.
+
+Tests: `src/tests/c4lc_vla.c` and `c4lc_wstr.c`, gcc's golden (the same at
+32 and 64 bits, counts rather than bytes), in test-c4lc-vla by the Lisp
+c4lc and lc64 and lc32, plain, `-O` and `-minline`, and in
+`C4SC_BACK_DIFF`. c4lc_vla.c: sizes, `sizeof` after the size has changed,
+a struct member as the size (the C99 test's way), rows, recursion, 4,000
+rounds of a thousand-word VLA, continue, break and goto back over one, an
+outer VLA's values kept while inner ones come and go, and wide strings.
+c4lc_wstr.c, the wide strings in every place above in C89's form: c4fc
+too, plain, `-O` and `-minline`, and in `C4FC_GEN_SWEEP`. test-c4lc-vla
+also has c4fc refuse a VLA. test-c4ix-c99 has a VLA declared after a
+setjmp that 2,000 longjmps come back over, and `__STDC_VERSION__`, run by
+`c99` on C4IX against gcc.
+
 ## 15. Source maps: `-g` (track S, S0-S2, 2026-10-24)
 
 docs/c4-explorer.md §2 is the design. This section records what c4lc does.

@@ -1021,7 +1021,7 @@ DIRECTIVE  error   D-ERROR
       t t.kind @ KNAME OB-T  32 OB-C
       t t.kind @ NUMK? IF t t.val @ OB-N ELSE
       t t.kind @ Id  = IF t t.val @ t t.len @ OB-T ELSE
-      t t.kind @ Str = IF t t.val @ t t.len @ OB-T ELSE
+      t t.kind @ DUP Str = SWAP WStr = OR IF t t.val @ t t.len @ OB-T ELSE
       48 OB-C THEN THEN THEN
       OB-FLUSH
    LOOP ;

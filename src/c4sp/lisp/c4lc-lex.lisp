@@ -942,6 +942,17 @@
 				(next lex:go (+ e 1) line (lex:emit
 					(list 'Num (lex:charval buf n) line)
 					(lex:text i (+ e 1)) acc)))
+		;; L"...", a wide string: WStr, its bytes as a Str's are (one
+		;; wchar_t a byte, c4lc-parse's p:strlit), spelled with its L
+		;; (c4lc-design 14.28). c4fc's lex.f T-WSTR the same.
+		(if (if (= c 76) (= (lex:peek j) 34) false)
+			(begin
+				(define e (lex:strend (+ j 1) 34))
+				(define buf (string:alloc (- e (+ j 1))))
+				(define n (lex:strdecode (+ j 1) e buf 0))
+				(next lex:go (+ e 1) line (lex:emit
+					(list 'WStr (string:substr buf 0 n) line)
+					(lex:text i (+ e 1)) acc)))
 		(if (lex:identstart? c)
 			(begin
 				(define e (lex:identend j))
@@ -1019,7 +1030,7 @@
 			(if k
 				(next lex:go (+ i lex:oplen) line
 					(lex:emit (list k 0 line) false acc))
-			(next lex:go j line acc)))))))))))))))))))  ;; unknown byte: skip, as c4cc
+			(next lex:go j line acc))))))))))))))))))))  ;; unknown byte: skip, as c4cc
 
 ;; ---- entry points ----
 

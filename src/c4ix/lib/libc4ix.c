@@ -60,13 +60,22 @@ static int __c4ix_syscall4(int num, int a, int b, int c, int d) {
 // from a constructor), so that a full socket or terminal with O_NONBLOCK says
 // EAGAIN, as read's nothing yet does; a program of libc4ix alone has no errno
 void (*__c4ix_write_err)(int fd);
+// The last read or write was handed memory that is not the caller's (the
+// kernel's -14): -1 as for any failure, and libc's errno is EFAULT (net.c)
+int __c4ix_efault;
 int write(int fd, char *buf, int len) {
     int r;
     r = __c4ix_syscall(SYS_WRITE, fd, (int)buf, len);
+    if (r == 0 - 14) { __c4ix_efault = 1; r = 0 - 1; }
     if (r < 0 && __c4ix_write_err) __c4ix_write_err(fd);
     return r;
 }
-int uread(int fd, char *buf, int len) { return __c4ix_syscall(SYS_READ, fd, (int)buf, len); }
+int uread(int fd, char *buf, int len) {
+    int r;
+    r = __c4ix_syscall(SYS_READ, fd, (int)buf, len);
+    if (r == 0 - 14) { __c4ix_efault = 1; r = 0 - 1; }
+    return r;
+}
 int uopen(char *path, int flags)      { return __c4ix_syscall(SYS_OPEN, (int)path, flags, 0); }
 int uclose(int fd)                    { return __c4ix_syscall(SYS_CLOSE, fd, 0, 0); }
 int uexit(int code)                   { return __c4ix_syscall(SYS_EXIT, code, 0, 0); }

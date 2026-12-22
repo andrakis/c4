@@ -1,11 +1,11 @@
 boundtest: start
 alice: 432 bad pointers in the system's calls: 432 refused
 alice: a write of 4 from a block's last 4 bytes: 4
-alice: ... of 8: -1
-alice: ... a read of 8: -1
+alice: ... of 8: -14
+alice: ... a read of 8: -14
 alice: ... a path that runs off it: -1
-alice: read of -1, a file: -1
-alice: write of -1, a file: -1
+alice: read of -1, a file: -14
+alice: write of -1, a file: -14
 alice: ... its position: 4
 alice: write of -4 to a pipe: -1
 alice: getcwd of -1 at 64: -1

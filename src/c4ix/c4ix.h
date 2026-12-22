@@ -1693,6 +1693,8 @@ void mm_pgfill(struct task *t, int va, char *f);
 int  mm_prefork(struct task *t);
 int  mmu_window();
 int  mmu_mapregion(struct task *t, int n);
+int  mmu_objregion(int n);
+void mmu_objfree(int va);
 int  mmu_mapkern(struct task *t, int va);
 int  mmu_mapstate(struct task *t, int va);
 int  mmu_mapdrop(struct task *t, int va, int n);

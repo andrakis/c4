@@ -695,7 +695,7 @@ static void mmu_frames_release(struct urgn *r);
 static void mmu_release(struct urgn *r);
 static int mmu_cnew(int raw, int base, int np, int used);
 static int mmu_mapfault(struct task *t, struct urgn *r, int va, int info);
-static int mmu_mapin(struct urgn *r, int va, int fl);
+static int mmu_mapin(struct task *t, struct urgn *r, int va, int fl, int *d);
 static int mmu_mapfl(struct urgn *r, int va);
 
 int mmu_mapfrom(struct task *t, int va, int n) {
@@ -1706,7 +1706,7 @@ void mmu_fault(struct task *t, int va) {
     // A map's page (mmap.c): made, brought back or mapped as its map says, or,
     // where the map says no -- a hole munmap left, PROT_NONE, a store to a page
     // not to be written -- the task is killed below, as for any fault
-    if (r && r->map && r->owner == root && !(info & MMU_FK_DMA)) {
+    if (r && r->map && (r->owner == root || r->map == 2) && !(info & MMU_FK_DMA)) {
         if ((k = mmu_mapfault(t, r, va, info)) > 0) return;
         if (k < 0) {
             kprintf("c4ix: task %d (%s): no memory for its map's page at 0x%08x; killed\n", t->id, t->name, va);
@@ -2279,50 +2279,71 @@ static int mmu_bringall(struct urgn *r) {
 // map's page, made or brought back as its map says (none: a hole, PROT_NONE)
 static int mmu_fetch(struct task *t, int va) {
     struct urgn *r;
+    struct task *root;
     int fl;
-    if ((r = mmu_rgn_in(va, t)) && r->map && r->owner == mmu_root(t))
-        return (fl = mmu_mapfl(r, va & ~(MMU_PAGE - 1))) && mmu_mapin(r, va & ~(MMU_PAGE - 1), fl);
-    if (!r || r->owner != mmu_root(t) || r->kd || !mmu_isout(va)) return 0;
+    root = mmu_root(t);
+    if ((r = mmu_rgn_in(va, t)) && r->map && (r->owner == root || r->map == 2)) {
+        va = va & ~(MMU_PAGE - 1);
+        return (fl = mm_pgflags(root, va)) > 0 && mmu_mapin(root, r, va, fl, r->map == 2 ? mmu_dir_of(root) : r->dir);
+    }
+    if (!r || r->owner != root || r->kd || !mmu_isout(va)) return 0;
     return mmu_bringin(r, va);
 }
 
-// ---- mmap's pages (mmap.c; plan-mmap.md M2) ----
+// ---- mmap's pages (mmap.c; plan-mmap.md M2, M3) ----
 //
 // Under the window a map is a region of its own: user addresses, no memory,
 // and in the kernel's map an empty entry for each page, neither present nor
 // out. Nothing is made until a page is touched. Then -- a fault, or a
-// syscall's pointer into it (mmu_fetch) -- mmap.c says what the page is
-// (mm_pgflags: its PROT as the entry's bits, 0 for PROT_NONE, -1 for none at
-// all: a hole) and fills a frame for it (mm_pgfill: zeros, or the file's
-// bytes), and from then on it is the task's page as a heap block's is: it goes
-// out to swap and comes back, and moves. The entry in the task's space has the
-// page's PROT, so a store to a read-only page faults, and the fault is
-// refused; a page a munmap took is empty again, and so is one MAP_FIXED or
-// MADV_DONTNEED made anew. A fork copies a map as it copies the rest
-// (mmu_copy): a hole stays a hole, and a page not touched yet is zeros in the
-// child -- so before it, a map of a file has its pages read in (mm_prefork).
+// syscall's pointer into it (mmu_fetch) -- mmap.c says what the page is to
+// the task that touched it (mm_pgflags: its PROT as the entry's bits, 0 for
+// PROT_NONE, -1 for none at all: a hole) and fills a frame for it (mm_pgfill:
+// zeros, or the file's bytes). The entry in the task's space has the page's
+// PROT, so a store to a read-only page faults, and the fault is refused.
+//
+// A private map's region is its task's (map 1): its pages go out to swap and
+// come back, and move, as a heap block's do; a page a munmap took is empty
+// again, and so is one MAP_FIXED or MADV_DONTNEED made anew. A fork copies it
+// as it copies the rest (mmu_copy): a hole stays a hole, and a page not
+// touched yet is zeros in the child -- so before it, a map of a file has its
+// pages read in (mm_prefork).
+//
+// A shared map's region is nobody's (map 2: mmap.c's object, one for each
+// file mapped shared, or for each MAP_SHARED|MAP_ANONYMOUS map): its frames
+// are in the kernel's map once, and each task that maps it -- the maps are
+// its views -- has them mapped in its own space as it touches them, at the
+// same addresses, with its own view's PROT. So every process sees every
+// other's stores at once, as on Linux, and a fork's child has the parent's
+// views, not copies. Its pages neither go out nor move: every space that has
+// one would have to be told (plan-mmap.md, "Going out").
 int mmu_window() { return mmu_on && mmu_uoff; }
 
-// A map's region of N bytes, T's (its root's): its address, or 0
-int mmu_mapregion(struct task *t, int n) {
+// A map's region of N bytes: T's (its root's), or nobody's (T 0: a shared
+// map's object). Its address, or 0
+static int mmu_mapnew(struct task *t, int n) {
     struct urgn *r;
     int np;
     if (!mmu_on || !mmu_uoff) return 0;
-    t = mmu_root(t);
     np = (n + MMU_PAGE - 1) / MMU_PAGE;
     if (np < 1 || np > MMU_WINPAGES || !(r = (struct urgn *)sl4b_alloc(mmu_rcache))) return 0;
     r->kind = UR_BLOCK;
     r->npages = np;
     r->lazy = 1;
-    r->map = 1;
+    r->map = t ? 1 : 2;
     klock_take(mmu_ulock);
     if (!(r->va = mmu_valloc(np))) { klock_drop(mmu_ulock); sl4b_free(mmu_rcache, (char *)r); return 0; }
     mmu_setvpg(r->va, np, r);
     klock_drop(mmu_ulock);
-    // what the task asked for: its pages may go out, and it goes with its heap
-    r->heap = 1;
-    mmu_give(r, t, PTE_P | PTE_U | PTE_W);
+    // a task's: what it asked for, its pages may go out, and it goes with its heap
+    if (t) { r->heap = 1; mmu_give(r, mmu_root(t), PTE_P | PTE_U | PTE_W); }
     return r->va;
+}
+int mmu_mapregion(struct task *t, int n) { return t ? mmu_mapnew(t, n) : 0; }
+int mmu_objregion(int n) { return mmu_mapnew(0, n); }
+// ... an object's let go of: every view of it gone, out of every space
+void mmu_objfree(int va) {
+    struct urgn *r;
+    if ((r = mmu_rgn_in(va, 0)) && r->map == 2) mmu_release(r);
 }
 
 // The entry bits R's page at VA has (mm_pgflags), 0 for none: not to be mapped
@@ -2332,9 +2353,10 @@ static int mmu_mapfl(struct urgn *r, int va) {
     return fl > 0 ? fl : 0;
 }
 
-// R's page at VA in its space with FL (0: in the kernel's map, not mapped in
-// R's space), made where it has nothing yet: 0 if there is not the memory
-static int mmu_mapin(struct urgn *r, int va, int fl) {
+// R's page at VA mapped in the space D with FL (D 0, or FL 0: in the kernel's
+// map, not in a task's), made where it has nothing yet as T's map has it: 0
+// if there is not the memory
+static int mmu_mapin(struct task *t, struct urgn *r, int va, int fl, int *d) {
     int *e, *u;
     int f;
     if (r->kd) {
@@ -2342,7 +2364,7 @@ static int mmu_mapin(struct urgn *r, int va, int fl) {
         if (!(u = mmu_pte_out(r->dir, va))) return 0;
         if (!(f = *u & ~(MMU_PAGE - 1))) {
             if (!(f = mmu_fget(va, va, 1))) return 0;
-            mm_pgfill(r->owner, va, (char *)f);
+            mm_pgfill(t, va, (char *)f);
             u = mmu_pte(r->dir, va, 0);
         }
         *u = fl ? f | fl | PTE_A : f;
@@ -2353,20 +2375,16 @@ static int mmu_mapin(struct urgn *r, int va, int fl) {
     // the tables first, where making one may put pages out; then its frame
     // (as mmu_pagein)
     if (!mmu_pte(mmu_kdir, va, 1)) return 0;
-    u = 0;
-    if (r->dir && !(u = mmu_pte_out(r->dir, va))) return 0;
+    if (d && fl && !mmu_pte_out(d, va)) return 0;
     e = mmu_pte(mmu_kdir, va, 0);
     if (!(*e & (PTE_P | PTE_SWAP))) {
         if (!(f = mmu_fget(va, va, 1))) return 0;
-        mm_pgfill(r->owner, va, (char *)f);
+        mm_pgfill(t, va, (char *)f);
         e = mmu_pte(mmu_kdir, va, 0);
         *e = f | PTE_P | PTE_U | PTE_W | (*e & PTE_ALIAS);
     }
     else if (!(*e & PTE_P)) return mmu_bringin(r, va);
-    if (r->dir) {
-        u = mmu_pte(r->dir, va, 0);
-        *u = fl ? (*e & ~(MMU_PAGE - 1)) | fl | PTE_A : 0;
-    }
+    if (d && (u = fl ? mmu_pte(d, va, 0) : MMU_PTE0(d, va))) *u = fl ? (*e & ~(MMU_PAGE - 1)) | fl | PTE_A : 0;
     *(int *)MMU_INVLPG = va;
     return 1;
 }
@@ -2374,31 +2392,39 @@ static int mmu_mapin(struct urgn *r, int va, int fl) {
 // T's fault at VA in R, a map's region: 1, it may run again; 0, refused (a
 // hole, PROT_NONE, a store to a page not to be written, a jump); -1, no memory
 static int mmu_mapfault(struct task *t, struct urgn *r, int va, int info) {
+    struct task *root;
     int fl;
     va = va & ~(MMU_PAGE - 1);
-    fl = mm_pgflags(r->owner, va);
+    root = mmu_root(t);
+    fl = mm_pgflags(root, va);
     if (fl <= 0 || ((info & MMU_FK_WRITE) && !(fl & PTE_W)) || (info & MMU_FK_FETCH)) return 0;
-    return mmu_mapin(r, va, fl) ? 1 : 0 - 1;
+    return mmu_mapin(root, r, va, fl, r->map == 2 ? mmu_dir_of(root) : r->dir) ? 1 : 0 - 1;
 }
 
-// The page at VA of T's map where the kernel can reach it, through its map:
+// The page at VA of a map where the kernel can reach it, through its map:
 // made, or brought back, whatever its PROT (mmap.c's own reads and writes of
-// it). 0: it cannot be (a hole, no memory, a fork's copy's PROT_NONE page)
+// it). T's map; or an object's page (T 0, or T's view of it). 0: it cannot be
+// (a hole, no memory, a fork's copy's PROT_NONE page)
 int mmu_mapkern(struct task *t, int va) {
     struct urgn *r;
     int *e, fl;
     va = va & ~(MMU_PAGE - 1);
-    if (!(r = mmu_rgn_in(va, t)) || !r->map || r->owner != mmu_root(t) || (fl = mm_pgflags(r->owner, va)) < 0) return 0;
+    if (!(r = mmu_rgn_in(va, t)) || !r->map) return 0;
+    if (r->map == 2) {
+        if ((e = MMU_PTE0(mmu_kdir, va)) && (*e & PTE_P)) return 1;
+        return mmu_mapin(t, r, va, 0, 0);
+    }
+    if (r->owner != mmu_root(t) || (fl = mm_pgflags(r->owner, va)) < 0) return 0;
     // where a fork's copies share the address, the kernel's reach is the
     // running task's copy (TDIR): another's is not to be had from here
     if ((r->alias || r->kd) && mmu_root(sched_current()) != r->owner) return 0;
-    if (r->kd) return fl > 0 && mmu_mapin(r, va, fl);
+    if (r->kd) return fl > 0 && mmu_mapin(r->owner, r, va, fl, r->dir);
     if ((e = MMU_PTE0(mmu_kdir, va)) && (*e & PTE_P)) return 1;
-    return mmu_mapin(r, va, fl);
+    return mmu_mapin(r->owner, r, va, fl, r->dir);
 }
 
-// Has T's map's page at VA anything in it: a frame, or a slot (0: never made,
-// or made empty again)
+// Has the map's page at VA anything in it: a frame, or a slot (0: never made,
+// or made empty again). T's map, or an object's (T may be 0)
 int mmu_mapstate(struct task *t, int va) {
     struct urgn *r;
     int *e;
@@ -2407,15 +2433,15 @@ int mmu_mapstate(struct task *t, int va) {
     return (e = MMU_PTE0(mmu_kdir, va)) && (*e & (PTE_P | PTE_SWAP));
 }
 
-// N bytes of T's map at VA made empty again, as never touched: out of its
-// space, their frames and slots back (munmap, MAP_FIXED, MADV_DONTNEED). Not
-// where a fork's copies share the addresses (each names its own frames): 0,
-// and mmap.c does without
+// N bytes of T's private map at VA made empty again, as never touched: out of
+// its space, their frames and slots back (munmap, MAP_FIXED, MADV_DONTNEED).
+// Not where a fork's copies share the addresses (each names its own frames),
+// nor an object's: 0, and mmap.c does without
 int mmu_mapdrop(struct task *t, int va, int n) {
     struct urgn *r;
     int *e, *u;
     int k, s;
-    if (!(r = mmu_rgn_in(va, t)) || !r->map || r->alias || r->kd) return 0;
+    if (!(r = mmu_rgn_in(va, t)) || r->map != 1 || r->alias || r->kd) return 0;
     k = va;
     while (k < va + n) {
         if (r->dir && (u = MMU_PTE0(r->dir, k))) *u = 0;
@@ -2441,17 +2467,19 @@ int mmu_mapdrop(struct task *t, int va, int n) {
     return 1;
 }
 
-// T's map's pages at VA, N bytes, mapped with FL from now (mprotect; 0, not
-// at all: PROT_NONE, or a hole where a fork's copies share the addresses).
+// T's map's pages at VA, N bytes, mapped in its space with FL from now
+// (mprotect; 0, not at all: PROT_NONE, a hole, or an object's view gone).
 // Pages not in its space yet take it when they come (mmu_mapin)
 void mmu_mapprot(struct task *t, int va, int n, int fl) {
     struct urgn *r;
-    int *u;
+    int *u, *d;
     int k, f;
-    if (!(r = mmu_rgn_in(va, t)) || !r->map || !r->dir) return;
+    if (!(r = mmu_rgn_in(va, t)) || !r->map) return;
+    d = r->map == 2 ? mmu_dir_of(t) : r->dir;
+    if (!d || d == mmu_dir) return;
     k = va;
     while (k < va + n) {
-        if ((u = MMU_PTE0(r->dir, k)) && (f = *u & ~(MMU_PAGE - 1))) {
+        if ((u = MMU_PTE0(d, k)) && (f = *u & ~(MMU_PAGE - 1))) {
             // a copy's entry keeps naming its frame
             if (fl) *u = f | fl | (*u & (PTE_A | PTE_D));
             else *u = r->kd ? f : 0;
@@ -2459,7 +2487,7 @@ void mmu_mapprot(struct task *t, int va, int n, int fl) {
         }
         k = k + MMU_PAGE;
     }
-    mmu_shootdown((int)r->dir);
+    mmu_shootdown((int)d);
     ++mmu_gen;
 }
 
@@ -2566,6 +2594,8 @@ static int mmu_clock(int keep, int want) {
 static int mmu_move(struct urgn *r, int va, struct fchunk *from, int out) {
     int *e, *u, *d;
     int f, g, old;
+    // (not a shared map's object's: every space that has the page names it)
+    if (r->map == 2) return 0;
     if (!(e = MMU_PTE0(mmu_kdir, va)) || !(*e & PTE_P) || (*e & (PTE_PIN | PTE_ALIAS))) return 0;
     if (!(g = mmu_ftake(va, from, 1)) && (!out || !(g = mmu_ftake(va, from, 0)))) return out && mmu_canout(r) ? mmu_out(r, va) : 0;
     f = *e & ~(MMU_PAGE - 1);

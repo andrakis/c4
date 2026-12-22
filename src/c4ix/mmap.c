@@ -45,7 +45,10 @@ enum { E_IO = 5, E_BADF = 9, E_NOMEM = 12, E_ACCES = 13, E_EXIST = 17, E_NODEV =
        E_OVERFLOW = 75, E_NOTSUP = 95 };
 
 // an mmap's memory: the block, where its pages start, how many pieces
-// still use it, and the sums of its pages (0: no write-back for it)
+// still use it, and the sums of its pages (0: no write-back for it). Under the
+// window a shared map's is an object (OBJ): every task's pieces of it, its
+// views, use it, at its addresses, and it goes with the last of them
+struct umap;
 struct mblk {
     int raw;                 // what task_ualloc gave (or vfs_malloc: KFREE)
     int base;                // its first page
@@ -53,6 +56,10 @@ struct mblk {
     int refs;
     int kfree;               // 1: the kernel's, freed here; 0: the task's, freed with it too
     int *sum;
+    int obj;
+    struct vnode *vn;        // an object's file, 0 anonymous
+    struct umap *whole;      // ... the whole of it as one piece, nobody's (the hooks' and write-back's)
+    struct mblk *onext;      // the objects
 };
 // a piece: N pages at ADDR, of block B
 struct umap {
@@ -63,8 +70,13 @@ struct umap {
     c4off off;               // the file's offset at addr
     int flags;               // UM_*
     int prot;                // PROT_*
+    int dup;                 // an object's view mapped again as it is: munmaps it takes before it goes
 };
-enum { UM_SHARED = 1, UM_RDWR = 2 };
+enum { UM_SHARED = 1, UM_RDWR = 2, UM_OBJ = 4 };
+static struct mblk *mm_objs;
+// a shared file's object takes window addresses for the whole file, and past
+// it as far as a map asks, a MB at a time (plan-mmap.md 4.3)
+enum { MM_OBJROUND = 1048576 };
 
 static struct task *mm_root(struct task *t) {
     while (t && t->vfparent) t = (struct task *)t->vfparent;
@@ -109,7 +121,8 @@ static void mm_resum(struct umap *m, int a, int n) {
 static int mm_pte(int prot) { return !prot ? 0 : PTE_P | PTE_U | ((prot & PROT_WRITE) ? PTE_W : 0); }
 
 // may M be written back: a shared map of a file opened to write
-#define MM_WB(m) ((m)->f && ((m)->flags & (UM_SHARED | UM_RDWR)) == (UM_SHARED | UM_RDWR))
+// (an object's view, read-only or not: what was stored through any view of it)
+#define MM_WB(m) ((m)->f && ((m)->flags & UM_SHARED) && ((m)->flags & (UM_RDWR | UM_OBJ)))
 
 // M's changed pages from A, N bytes, written to its file: those inside the
 // file's end, as far as it goes (a map does not grow its file), each run of
@@ -175,8 +188,10 @@ static void mm_unfile(struct umap *m) {
     vfs_fclose(m->f);
     m->f = 0;
 }
+static void mm_ofree(struct mblk *o);
 static void mm_unblock(struct mblk *b, int give) {
     if (--b->refs > 0) return;
+    if (b->obj) { mm_ofree(b); return; }
     if (b->kfree) free((char *)b->raw);
     else if (give) task_ufree(b->raw);
     if (b->sum) free((char *)b->sum);
@@ -226,6 +241,107 @@ static void mm_link(struct task *r, struct umap *n) {
     *pp = n;
 }
 
+// ---- shared maps under the window: one object a file (mmu.c, map 2) ----
+
+// the object VA is in, or 0
+static struct mblk *mm_objat(int va) {
+    struct mblk *o;
+    o = mm_objs;
+    while (o && !(va >= o->base && va < o->base + o->npages * MM_PAGE)) o = o->onext;
+    return o;
+}
+
+// VN's object (VN 0: a new one, for MAP_SHARED|MAP_ANONYMOUS), covering its
+// first NEED bytes: found, or made. 0: the window has not the addresses, or
+// its object covers less (an object cannot grow while it has views: the
+// addresses after it may be another's)
+static struct mblk *mm_obj(struct vnode *vn, c4off need) {
+    struct mblk *o;
+    struct umap *w;
+    c4off size;
+    int n;
+    if (vn) {
+        o = mm_objs;
+        while (o && o->vn != vn) o = o->onext;
+        if (o) return need <= (c4off)o->npages * MM_PAGE ? o : 0;
+        size = VN_END(vn) > need ? VN_END(vn) : need;
+        size = (size + MM_OBJROUND - 1) / MM_OBJROUND * MM_OBJROUND;
+    } else size = need;
+    if (size <= 0 || size > 0x7FFFFFFF - MM_OBJROUND) return 0;
+    n = (int)size;
+    o = (struct mblk *)vfs_malloc(sizeof(struct mblk));
+    w = (struct umap *)vfs_malloc(sizeof(struct umap));
+    if (!o || !w) { if (o) free((char *)o); if (w) free((char *)w); return 0; }
+    memset((char *)o, 0, sizeof(struct mblk));
+    memset((char *)w, 0, sizeof(struct umap));
+    if (vn && (!(o->sum = (int *)vfs_malloc((n / MM_PAGE) * sizeof(int))) || !(w->f = vfs_fopen(vn, C4IX_O_RDONLY)))) {
+        if (o->sum) free((char *)o->sum);
+        free((char *)o); free((char *)w);
+        return 0;
+    }
+    if (!(o->base = mmu_objregion(n))) {
+        if (w->f) vfs_fclose(w->f);
+        if (o->sum) free((char *)o->sum);
+        free((char *)o); free((char *)w);
+        klog("mmap: no room in the window for %d KB of a shared map (docs/c4ix-mmu.md, \"mmap\")\n", n / 1024);
+        return 0;
+    }
+    if (o->sum) memset((char *)o->sum, 0, (n / MM_PAGE) * sizeof(int));
+    o->raw = o->base;
+    o->npages = n / MM_PAGE;
+    o->obj = 1;
+    o->vn = vn;
+    o->whole = w;
+    w->addr = o->base;
+    w->len = n;
+    w->b = o;
+    w->flags = UM_SHARED | UM_OBJ;
+    w->prot = PROT_READ | PROT_WRITE;
+    o->onext = mm_objs;
+    mm_objs = o;
+    return o;
+}
+
+// an object's last view gone: its changes written to its file, and it goes
+static void mm_ofree(struct mblk *o) {
+    struct mblk **pp;
+    if (o->vn && mm_wb(0, o->whole, o->base, o->npages * MM_PAGE))
+        klog("mmap: a shared map's changes not all written back\n");
+    pp = &mm_objs;
+    while (*pp && *pp != o) pp = &(*pp)->onext;
+    if (*pp) *pp = o->onext;
+    if (o->whole->f) vfs_fclose(o->whole->f);
+    mmu_objfree(o->base);
+    if (o->sum) free((char *)o->sum);
+    free((char *)o->whole);
+    free((char *)o);
+}
+
+// R's view of VN's object (VN 0: a new anonymous one), N bytes from OFF:
+// its address, or -errno. The same range of a file mapped twice is one view,
+// counted (DUP), at one address
+static int mm_view(struct task *r, struct vnode *vn, c4off off, int n, int prot, int rdwr) {
+    struct mblk *o;
+    struct umap *m;
+    if (!vn) off = 0;
+    if (!(o = mm_obj(vn, off + n))) return 0 - E_NOMEM;
+    m = (struct umap *)r->umaps;
+    while (m && !(m->b == o && m->off == off && m->len == n && m->prot == prot && (m->flags & UM_RDWR) == (rdwr ? UM_RDWR : 0))) m = m->next;
+    if (m) { ++m->dup; return m->addr; }
+    if (!(m = (struct umap *)vfs_malloc(sizeof(struct umap)))) { if (!o->refs) mm_ofree(o); return 0 - E_NOMEM; }
+    memset((char *)m, 0, sizeof(struct umap));
+    m->addr = o->base + (int)off;
+    m->len = n;
+    m->b = o;
+    m->off = off;
+    m->flags = UM_SHARED | UM_OBJ | (rdwr ? UM_RDWR : 0);
+    m->prot = prot;
+    if (vn) { m->f = o->whole->f; vfs_fref(m->f); ++vn->mmaps; }
+    ++o->refs;
+    mm_link(r, m);
+    return m->addr;
+}
+
 // ---- the calls ----
 
 // W: {addr, len, prot, flags, fd, off}
@@ -260,6 +376,12 @@ static int mm_map(struct task *t, int *w) {
             if (off + n < off || (sizeof(int) == 4 && off + n > 0x7FFFFFFF)) return 0 - E_OVERFLOW;
         }
     }
+    // under the window, a shared map is a view of its file's object (or of
+    // an anonymous one), at the object's addresses: not at one asked for
+    if (mmu_window() && sh == MAP_SHARED) {
+        if (flags & (MAP_FIXED | MAP_FIXED_NOREPLACE)) return 0 - E_INVAL;
+        return mm_view(r, vn, off, n, prot, rdwr);
+    }
     if (flags & (MAP_FIXED | MAP_FIXED_NOREPLACE)) {
         if (addr & (MM_PAGE - 1)) return 0 - E_INVAL;
         // eager maps are made in the task's memory: MAP_FIXED only over its
@@ -268,6 +390,9 @@ static int mm_map(struct task *t, int *w) {
         while (x && !(x->addr < addr + n && addr < x->addr + x->len)) x = x->next;
         if (flags & MAP_FIXED_NOREPLACE) return x ? 0 - E_EXIST : 0 - E_INVAL;
         if (!(m = mm_range(r, addr, n))) return 0 - E_INVAL;
+        // (not over a view of an object: its addresses are the object's)
+        x = m;
+        while (x && x->addr < addr + n) { if (x->b->obj) return 0 - E_INVAL; x = x->next; }
         while (m && m->addr < addr + n) {
             mm_wb(t, m, m->addr, m->len);
             mm_unfile(m);
@@ -299,6 +424,8 @@ static int mm_map(struct task *t, int *w) {
     m = (struct umap *)vfs_malloc(sizeof(struct umap));
     raw = !b || !m ? 0 : mmu_window() ? mmu_mapregion(r, n) : task_ualloc(r, mmu_on ? n : n + MM_PAGE);
     if (!raw) { if (b) free((char *)b); if (m) free((char *)m); return 0 - E_NOMEM; }
+    memset((char *)b, 0, sizeof(struct mblk));
+    memset((char *)m, 0, sizeof(struct umap));
     b->raw = raw;
     b->base = (raw + MM_PAGE - 1) & ~(MM_PAGE - 1);
     b->npages = n / MM_PAGE;
@@ -334,14 +461,18 @@ static void mm_unmap(struct task *t, struct task *r, int a, int n) {
     pp = (struct umap **)&r->umaps;
     while ((m = *pp)) {
         if (m->addr >= a && m->addr + m->len <= a + n) {
+            // a view mapped twice: the first munmap takes the second
+            if (m->dup) { --m->dup; pp = &m->next; continue; }
             // written back while it is still on the list: under the window its
             // pages are reached as its map says (mm_pgflags)
             mm_wb(t, m, m->addr, m->len);
             *pp = m->next;
             mm_unfile(m);
+            // a view: out of the task's space, the object's pages kept
+            if (m->b->obj) mmu_mapprot(t, m->addr, m->len, 0);
             // a hole, under the window: its pages gone, and a touch refused
             // (the last piece takes its whole region with it)
-            if (mmu_window() && m->b->refs > 1 && !mmu_mapdrop(t, m->addr, m->len)) mmu_mapprot(t, m->addr, m->len, 0);
+            else if (mmu_window() && m->b->refs > 1 && !mmu_mapdrop(t, m->addr, m->len)) mmu_mapprot(t, m->addr, m->len, 0);
             mm_unblock(m->b, 1);
             free((char *)m);
             continue;
@@ -399,7 +530,7 @@ static int mm_call(struct task *t, int op, int *w) {
         if (w[2] == MADV_DONTNEED) {
             while (m && m->addr < a + n) {
                 // (under the window, as never touched: made again when they are)
-                if (m->flags & UM_SHARED) { if (mmu_window() && !mm_wb(t, m, m->addr, m->len)) mmu_mapdrop(t, m->addr, m->len); }
+                if (m->flags & UM_SHARED) { if (mmu_window() && !m->b->obj && !mm_wb(t, m, m->addr, m->len)) mmu_mapdrop(t, m->addr, m->len); }
                 else if ((!mmu_window() || !mmu_mapdrop(t, m->addr, m->len)) && mm_reach(t, m->addr, m->len, 1)) mm_fill(m, m->addr, m->len);
                 m = m->next;
             }
@@ -437,6 +568,8 @@ void mm_drop(struct task *t, int wb) {
     while (m) {
         n = m->next;
         mm_unfile(m);
+        // a view: out of its space (execve keeps the space)
+        if (m->b->obj) mmu_mapprot(t, m->addr, m->len, 0);
         mm_unblock(m->b, 0);
         free((char *)m);
         m = n;
@@ -445,7 +578,8 @@ void mm_drop(struct task *t, int wb) {
 }
 
 // fork (under the MMU): C's memory is a copy of P's, at the same addresses,
-// so C has P's maps too, in blocks of its own. 0: no memory for them
+// so C has P's private maps too, in blocks of its own, and views of the same
+// objects. 0: no memory for them
 int mm_fork(struct task *p, struct task *c) {
     struct umap *m, *n, *x;
     struct mblk *b;
@@ -455,10 +589,12 @@ int mm_fork(struct task *p, struct task *c) {
     while (m) {
         if (!(n = (struct umap *)vfs_malloc(sizeof(struct umap)))) return 0;
         memcpy((char *)n, (char *)m, sizeof(struct umap));
+        // a view: the child's is of the same object (mmu_fork copies none of it)
         // the block's copy: one per block, shared by its pieces as P's are
         x = (struct umap *)c->umaps;
         while (x && x->b->raw != m->b->raw) x = x->next;
-        if (x) { b = x->b; ++b->refs; }
+        if (m->b->obj) { b = m->b; ++b->refs; }
+        else if (x) { b = x->b; ++b->refs; }
         else {
             if (!(b = (struct mblk *)vfs_malloc(sizeof(struct mblk)))) { free((char *)n); return 0; }
             memcpy((char *)b, (char *)m->b, sizeof(struct mblk));
@@ -498,18 +634,20 @@ int mm_pgflags(struct task *t, int va) {
 // sum taken, where it is to be written back. (The file is read here, at the
 // fault, with the kernel lock held: plan-mmap.md's risk 2.)
 void mm_pgfill(struct task *t, int va, char *f) {
+    struct mblk *o;
     struct umap *m;
     c4off at, end;
     int k;
     memset(f, 0, MM_PAGE);
-    if (!(m = mm_at(t, va))) return;
+    if ((o = mm_objat(va))) m = o->whole;
+    else if (!(m = mm_at(t, va))) return;
     if (m->f) {
         at = m->off + (va - m->addr);
         end = VN_END(m->f->vn);
         if (at < end) {
             k = end - at < MM_PAGE ? (int)(end - at) : MM_PAGE;
             if (vfs_pread(m->f->vn, f, at, k) < 0)
-                klog("mmap: task %d (%s): its map's page at 0x%08x could not be read from its file\n", t->id, t->name, va);
+                klog("mmap: a map's page at 0x%08x could not be read from its file\n", va);
         }
     }
     if (m->b->sum) m->b->sum[(va - m->b->base) / MM_PAGE] = mm_sum((int *)f);
@@ -523,7 +661,7 @@ int mm_prefork(struct task *t) {
     if (!mmu_window() || !(t = mm_root(t))) return 1;
     m = (struct umap *)t->umaps;
     while (m) {
-        if (m->f) {
+        if (m->f && !m->b->obj) {
             a = m->addr;
             while (a < m->addr + m->len) { if (!mmu_mapstate(t, a) && !mmu_mapkern(t, a)) return 0; a = a + MM_PAGE; }
         }
@@ -531,12 +669,6 @@ int mm_prefork(struct task *t) {
     }
     return 1;
 }
-
-// The tasks whose maps a file's reads and writes look at: every one, where
-// there is no MMU and every task's memory is the kernel's to reach; under
-// it, the running one's
-static struct task *mm_first() { return mmu_on ? mm_root(sched_current()) : task_head; }
-static struct task *mm_after(struct task *t) { return mmu_on ? 0 : t->next; }
 
 // N bytes from SRC (0: zeros) into M's pages at D, a page at a time: those
 // made, each reached and its sum taken again (one not made yet will be read
@@ -556,25 +688,41 @@ static void mm_put(struct task *t, struct umap *m, int d, char *src, int n) {
     }
 }
 
+// What a file's reads, writes, cuts and syncs look at: under the window, its
+// objects, each whole (a private map is a copy of its own); without, the
+// shared maps of every task, where every task's memory is the kernel's to
+// reach, or of the running one under an MMU without a window. The next of
+// them after M (0: the first), whose task is *TP
+static struct umap *mm_hnext(struct task **tp, struct umap *m) {
+    struct mblk *o;
+    if (mmu_window()) {
+        *tp = 0;
+        o = m ? m->b->onext : mm_objs;
+        return o ? o->whole : 0;
+    }
+    if (m && m->next) return m->next;
+    if (!m) *tp = mmu_on ? mm_root(sched_current()) : task_head;
+    else *tp = mmu_on ? 0 : (*tp)->next;
+    while (*tp && !(*tp)->umaps) *tp = mmu_on ? 0 : (*tp)->next;
+    return *tp ? (struct umap *)(*tp)->umaps : 0;
+}
+
 // a write() of N bytes at POS to VN, from BUF: put into the shared maps of it
 void mm_wrote(struct vnode *vn, c4off pos, char *buf, int n) {
     struct task *t;
     struct umap *m;
     c4off s, e;
     int d;
-    t = mm_first();
-    while (t) {
-        m = (struct umap *)t->umaps;
-        while (m) {
-            if (m->f && m->f->vn == vn && (m->flags & UM_SHARED)) {
-                s = pos > m->off ? pos : m->off;
-                e = pos + n < m->off + m->len ? pos + n : m->off + m->len;
-                d = m->addr + (int)(s - m->off);
-                if (s < e && (char *)d != buf + (int)(s - pos)) mm_put(t, m, d, buf + (int)(s - pos), (int)(e - s));
-            }
-            m = m->next;
+    t = 0;
+    m = mm_hnext(&t, 0);
+    while (m) {
+        if (m->f && m->f->vn == vn && (m->flags & UM_SHARED)) {
+            s = pos > m->off ? pos : m->off;
+            e = pos + n < m->off + m->len ? pos + n : m->off + m->len;
+            d = m->addr + (int)(s - m->off);
+            if (s < e && (char *)d != buf + (int)(s - pos)) mm_put(t, m, d, buf + (int)(s - pos), (int)(e - s));
         }
-        t = mm_after(t);
+        m = mm_hnext(&t, m);
     }
 }
 
@@ -585,21 +733,18 @@ void mm_reading(struct vnode *vn, c4off pos, int n) {
     struct umap *m;
     c4off s, e;
     int d;
-    t = mm_first();
-    while (t) {
-        m = (struct umap *)t->umaps;
-        while (m) {
-            if (m->f && m->f->vn == vn && MM_WB(m)) {
-                s = pos > m->off ? pos : m->off;
-                e = pos + n < m->off + m->len ? pos + n : m->off + m->len;
-                if (s < e) {
-                    d = (m->addr + (int)(s - m->off)) & ~(MM_PAGE - 1);
-                    mm_wb(t, m, d, ((m->addr + (int)(e - m->off) + MM_PAGE - 1) & ~(MM_PAGE - 1)) - d);
-                }
+    t = 0;
+    m = mm_hnext(&t, 0);
+    while (m) {
+        if (m->f && m->f->vn == vn && MM_WB(m)) {
+            s = pos > m->off ? pos : m->off;
+            e = pos + n < m->off + m->len ? pos + n : m->off + m->len;
+            if (s < e) {
+                d = (m->addr + (int)(s - m->off)) & ~(MM_PAGE - 1);
+                mm_wb(t, m, d, ((m->addr + (int)(e - m->off) + MM_PAGE - 1) & ~(MM_PAGE - 1)) - d);
             }
-            m = m->next;
         }
-        t = mm_after(t);
+        m = mm_hnext(&t, m);
     }
 }
 
@@ -608,18 +753,15 @@ void mm_truncated(struct vnode *vn, c4off len) {
     struct task *t;
     struct umap *m;
     int d, k;
-    t = mm_first();
-    while (t) {
-        m = (struct umap *)t->umaps;
-        while (m) {
-            if (m->f && m->f->vn == vn && (m->flags & UM_SHARED) && len < m->off + m->len) {
-                d = len > m->off ? m->addr + (int)(len - m->off) : m->addr;
-                k = m->addr + m->len - d;
-                mm_put(t, m, d, 0, k);
-            }
-            m = m->next;
+    t = 0;
+    m = mm_hnext(&t, 0);
+    while (m) {
+        if (m->f && m->f->vn == vn && (m->flags & UM_SHARED) && len < m->off + m->len) {
+            d = len > m->off ? m->addr + (int)(len - m->off) : m->addr;
+            k = m->addr + m->len - d;
+            mm_put(t, m, d, 0, k);
         }
-        t = mm_after(t);
+        m = mm_hnext(&t, m);
     }
 }
 
@@ -629,11 +771,11 @@ int mm_sync() {
     struct umap *m;
     int r;
     r = 0;
-    t = mm_first();
-    while (t) {
-        m = (struct umap *)t->umaps;
-        while (m) { if (MM_WB(m) && mm_wb(t, m, m->addr, m->len)) r = 0 - E_IO; m = m->next; }
-        t = mm_after(t);
+    t = 0;
+    m = mm_hnext(&t, 0);
+    while (m) {
+        if (MM_WB(m) && mm_wb(t, m, m->addr, m->len)) r = 0 - E_IO;
+        m = mm_hnext(&t, m);
     }
     return r;
 }

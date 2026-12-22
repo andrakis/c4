@@ -1817,7 +1817,7 @@ C4TH_OS_PROG := src/c4th/forth/core.f src/c4th/tests/self1.f src/c4th/tests/run-
 # The kernels announce themselves; only the program's own output is
 # being compared.
 C4TH_KE_FILTER := grep -v "^c4ke\|^lc4r\|^ \|^$$\|Have a nice"
-C4TH_IX_MASK := sed -E -e 's/[0-9]+ cycles/N cycles/g' -e 's/info 0x[0-9a-f]+/info 0xHH/'
+C4TH_IX_MASK := sed -E -e 's/[0-9]+ cycles/N cycles/g' -e 's/info 0x[0-9a-f]+/info 0xHH/' -e 's/^(c4ix: C4IX )[0-9]+\.[0-9]+\.[0-9]+, [0-9]+-bit, [0-9]+ calls/\1V, N-bit, N calls/'
 
 c4dos-c4th: c4dos-clock.c4r c4th.c4r $(SRCS)/c4dos/fs/CONFIG.SYS
 	@mkdir -p c4dos-c4th
@@ -3752,7 +3752,7 @@ C4PC.COM: $(C4PC_SRC)/dos/start.S $(C4PC_SRC)/dos/c4pcload.c $(C4PC_SRC)/dos/com
 # C4IX's programs this tree has that a C4PC_IMAGES built from another may
 # not (mount, umount, df, cp: the CD's), built as build-images.sh builds
 # them, and laid on the boot disk over its own, named in its manifest's BIN_ALL
-C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot c4si setup cc nice pin hostcp top vm detach eject ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter ln ls touch sntp mkfifo
+C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot c4si setup cc nice pin hostcp top vm detach eject ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter ln ls touch sntp mkfifo c4configure
 # What these are built with, by what it is and not by its date: a compiler or
 # a linker made again and different makes every program of .c4pc/bin and
 # .c4pc/lib again. Until 2026-12-18 none of them named it, and an ISO for
@@ -3925,12 +3925,39 @@ C4PC_DOS ?= $(abspath $(C4PC_IMAGES)/../../../libjs/images/dos)
 	tar --format=ustar -C $(C4PC_DOS) --exclude=./index.json --exclude=./manifest.json -cf .c4pc/c4dos-raw.tar .
 	python3 $(C4PC_SRC)/pc/packdisk.py .c4pc/c4dos-raw.tar $@
 	rm -f .c4pc/c4dos-raw.tar
+# ... and the 64-bit hypervisor's (c4pcw64.elf), C4KE and C4DOS of 64-bit
+# words, their kernels c4ke.c4r and c4dos-clock.c4r. C4KE's root is laid
+# out as build-images.sh lays out the 32-bit one on disk.tar: its userland
+# (BIN, vfsload, eshell), c4ke.vfs.txt and the sources that names. C4DOS's
+# is its 64-bit BUILD floppy (c4dos-build: the ladder, BUILD and LADDER,
+# mandel, rps, raycast, c4, c4m). Grin and the games are 32-bit only.
+C4KE64_SRC := c4.c c4m.c load-c4r.c $(SRCS)/c4cc/c4cc.c $(SRCS)/c4ke/c4ke.c \
+              $(addprefix $(SRCS)/bench/,bench.c benchtop.c innerbench.c) \
+              $(addprefix $(BIN_D)/,c4rdump.c c4rlink.c type.c xxd.c top.c ls.c ps.c echo.c cat.c kill.c spin.c c4le.c vfsload.c eshell.c) \
+              $(SRCS)/c4ke/services/c4ke.vfs.c $(SRCS)/c4ke/services/init.c $(SRCS)/c4sh/c4sh.c \
+              $(wildcard $(addprefix $(TESTS)/,hello.c tests.c factorial.c multifun.c test-order.c test-ptrs.c test_continue.c \
+                test_args.c test_exit.c test_printloop.c test_basic.c test_malloc.c test_float.c mandel.c rps.c raycast.c clock.c)) \
+              include/c4.h include/c4ke.h include/c4m.h $(SERVICE_H)
+.c4pc/c4ke64.tar: $(BIN) vfsload.c4r $(C4CC) $(ESHELL_C) $(PS_C) $(C4KE64_SRC) $(SRCS)/c4bb/fs/c4ke.vfs.txt $(C4PC_SRC)/pc/packdisk.py
+	rm -rf .c4pc/c4ke64 && mkdir -p .c4pc/c4ke64/src/c4ke
+	cp $(BIN) vfsload.c4r $(C4KE64_SRC) $(SRCS)/c4bb/fs/c4ke.vfs.txt .c4pc/c4ke64/
+	$(C4CC) -o .c4pc/c4ke64/eshell.c4r $(U0) $(PS_C) $(ESHELL_C) > /dev/null
+	cp $(SRCS)/c4ke/c4ke.c .c4pc/c4ke64/src/c4ke/
+	tar --format=ustar -C .c4pc/c4ke64 -cf .c4pc/c4ke64-raw.tar .
+	python3 $(C4PC_SRC)/pc/packdisk.py .c4pc/c4ke64-raw.tar $@
+	rm -rf .c4pc/c4ke64 .c4pc/c4ke64-raw.tar
+.c4pc/c4dos64.tar: $(C4DOS_BUILD_DISK) $(C4PC_SRC)/pc/packdisk.py
+	mkdir -p .c4pc
+	tar --format=ustar -C $(C4DOS_BUILD_DISK) -cf .c4pc/c4dos64-raw.tar .
+	python3 $(C4PC_SRC)/pc/packdisk.py .c4pc/c4dos64-raw.tar $@
+	rm -f .c4pc/c4dos64-raw.tar
 # A GRUB ISO of C4IX on c4pc, the whole disk: for VirtualBox, VMware,
 # Hyper-V (generation 1) and real PCs with a BIOS. GRUB_MKRESCUE: one
 # with the i386-pc modules (~/opt/pctools/bin/grub-mkrescue-pc on helios).
 GRUB_MKRESCUE ?= $(shell command -v grub-mkrescue-pc || echo grub-mkrescue)
 c4pc.iso: c4pc.elf c4pc64.elf .c4pc/diskz.tar .c4pc/kernel/c4ix32.c4r $(C4PC_IMAGES_DEP) $(C4PC_SRC)/pc/grub.cfg tools/mkpkg.py $(wildcard pkgs/*.txt) \
-          .c4pc/grub/c4pc-core.img $(C4PC_SRC)/pc/grub-disk.cfg $(C4PC_ISO64) .c4pc/c4dos.tar | c4ix-pkgs
+          .c4pc/grub/c4pc-core.img $(C4PC_SRC)/pc/grub-disk.cfg $(C4PC_ISO64) .c4pc/c4dos.tar \
+          c4ke.c4r c4dos-clock.c4r .c4pc/c4ke64.tar .c4pc/c4dos64.tar | c4ix-pkgs
 	rm -rf .c4pc/iso && mkdir -p .c4pc/iso/boot/grub .c4pc/iso/boot/images
 	cp c4pc.elf c4pc64.elf .c4pc/kernel/c4ix32.c4r .c4pc/iso/boot/
 	cp .c4pc/diskz.tar .c4pc/iso/boot/disk.tar
@@ -3954,6 +3981,9 @@ c4pc.iso: c4pc.elf c4pc64.elf .c4pc/diskz.tar .c4pc/kernel/c4ix32.c4r $(C4PC_IMA
 	python3 $(C4PC_SRC)/pc/versions.py check $(C4PC_SRC)/pc/versions.txt $(C4PC_SRC)/pc/grub-disk.cfg $(C4PC_SRC)/pc/grub-disk64.cfg
 	@# the hypervisor's systems (vm images): C4KE, and C4DOS with its disk
 	cp $(C4PC_IMAGES)/c4ke32.c4r $(C4PC_DOS)/c4dos32.c4r .c4pc/c4dos.tar .c4pc/iso/boot/images/
+	@# ... and the 64-bit hypervisor's: C4KE and C4DOS of 64-bit words
+	cp c4ke.c4r .c4pc/iso/boot/images/c4ke64.c4r && cp c4dos-clock.c4r .c4pc/iso/boot/images/c4dos64.c4r
+	cp .c4pc/c4ke64.tar .c4pc/c4dos64.tar .c4pc/iso/boot/images/
 	$(GRUB_MKRESCUE) -o $@ .c4pc/iso -volid C4PC
 # GRUB for a disk C4IX is installed on (src/c4ix/user/c4si.c,
 # docs/c4ix-install.md), on the ISO for c4si to write: boot.img for
@@ -4077,7 +4107,7 @@ PHONY += test-ce-hostnet
 # KVM, two 64-bit guests installed onto disks of their own (c4si -a),
 # db serving web's ceapi, asked through vm forward; both started again
 # (tools/ce/c4pc-ce-test.py)
-test-c4pc-ce: c4pcw64.elf .c4pc/disk64.tar
+test-c4pc-ce: c4pcw64.elf .c4pc/disk64.tar c4ke.c4r c4dos-clock.c4r .c4pc/c4ke64.tar .c4pc/c4dos64.tar
 	bash tools/ce/test-c4pc-ce.sh
 PHONY += test-c4pc-ce
 # M1.2: cedb, the code engine's database server, in 64-bit C4IX on
@@ -4173,6 +4203,12 @@ PHONY += test-c4ix-ash
 test-c4ix-c99: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-c99.sh
 PHONY += test-c4ix-c99
+# configure step 4 (test-c4ix-configure.sh, which test-c4pc runs too):
+# uname, config.guess and config.sub saying c4m32/c4m64-unknown-c4ix, and
+# c4configure putting them in a package and running its configure under ash
+test-c4ix-configure: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-configure.sh
+PHONY += test-c4ix-configure
 # modes and owners, stored and said (test-c4ix-modes.sh, which test-c4pc
 # runs too; docs/c4ix-files.md F3): umask, chmod's twelve bits, chown, on a
 # disk and in the RAM, 32 and 64 bits; debugfs and e2fsck check the disk
@@ -4522,7 +4558,7 @@ C4IX_PROGS := c4ix-hello.c4r c4ix-uhello.c4r c4ix-echo.c4r c4ix-wc.c4r \
               c4ix-spin.c4r c4ix-pin.c4r c4ix-nice.c4r c4ix-fmt.c4r c4ix-gui.c4r c4ix-desktop.c4r \
               c4ix-b4ke.c4r c4ix-cc.c4r c4ix-dmesg.c4r c4ix-free.c4r c4ix-mount.c4r c4ix-umount.c4r \
               c4ix-df.c4r c4ix-cp.c4r c4ix-mkfs.c4r c4ix-chmod.c4r \
-              c4ix-shutdown.c4r c4ix-reboot.c4r c4ix-c4si.c4r c4ix-hostname.c4r c4ix-stty.c4r c4ix-ln.c4r c4ix-touch.c4r c4ix-sntp.c4r c4ix-mkfifo.c4r $(C4IX_ARC_PROGS)
+              c4ix-shutdown.c4r c4ix-reboot.c4r c4ix-c4si.c4r c4ix-hostname.c4r c4ix-stty.c4r c4ix-ln.c4r c4ix-touch.c4r c4ix-sntp.c4r c4ix-mkfifo.c4r c4ix-c4configure.c4r $(C4IX_ARC_PROGS)
 # test-c4pc64.sh's (c4pc64-test-deps, above): the programs, and the
 # library ls loads beside them
 c4pc64-progs: $(C4IX_PROGS) libc4ix.c4s
@@ -4540,7 +4576,9 @@ C4IX_ARGS := --demo c4ix-hello.c4r c4ix-uhello.c4r c4ix-echo.c4r c4ix-wc.c4r \
 # native c4m reports 0xf2, c4m interpreted by plain c4 reports 0x83
 # (no high-resolution timer, signals or floating point down there).
 # The line below it says in words what actually matters.
-C4IX_MASK := sed -E -e 's/[0-9]+ cycles/N cycles/g' -e 's/info 0x[0-9a-f]+/info 0xHH/'
+# (the boot's version line: c4ix.h's C4IX_VERSION and SYS_TOP masked, so
+# that a bump of either changes no transcript)
+C4IX_MASK := sed -E -e 's/[0-9]+ cycles/N cycles/g' -e 's/info 0x[0-9a-f]+/info 0xHH/' -e 's/^(c4ix: C4IX )[0-9]+\.[0-9]+\.[0-9]+, [0-9]+-bit, [0-9]+ calls/\1V, N-bit, N calls/'
 # C4IX targets c4m. It is not a plain-c4 program and does not try to
 # be: its images use the extended opcodes (C4CY, PUTC) and indirect
 # calls (JSRI/JSRS) that the base VM does not have. c4m is the layer

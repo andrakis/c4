@@ -195,6 +195,9 @@ int main(int argc, char **argv) {
         ++k;
     }
     kprintf("C4IX booting, %d cycles spent loading the kernel image\n", __c4_cycles());
+    // which kernel this is, in the log (dmesg, /var/log/kernel) as on the
+    // console: its version (c4ix.h), word size and system calls
+    kprintf("c4ix: C4IX %s, %d-bit, %d calls\n", C4IX_VERSION, (int)sizeof(int) * 8, SYS_TOP);
     info = host_detect();
     kprintf("c4ix: host %s, info 0x%x\n", host_name(), info);
     // What the boot finds on the console as it goes, as Linux's says it,

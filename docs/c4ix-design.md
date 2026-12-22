@@ -655,6 +655,18 @@ with nothing shown). On one CPU, a spinner at -3 beside one at 0 gets
   flags and what each means are at the top of `cc.c`; `make
   test-c4ix-c99` holds its answers to gcc's.
 
+- **`c4configure`** (2026-12-22, configure step 4): runs a package's
+  `./configure` as C4IX runs one. The package's `config.guess` and
+  `config.sub`, here or a directory down, are made `/usr/share/misc`'s,
+  upstream's with C4IX taught to them (`src/c4ix/misc`): the target is
+  `c4m32-unknown-c4ix` or `c4m64-unknown-c4ix`, the C4 VM's word size, since
+  the programs are the VM's on every host. `CONFIG_SHELL` and `SHELL` are
+  `/bin/ash` (configure runs `config.guess`, `config.status` and libtool with
+  `$SHELL`, and `/bin/sh` is C4IX's own), Busybox's tools come first on
+  `PATH` while it runs, and `CC` is `c99`. `uname` is Busybox's, in both
+  builds (`/bin/uname`): `-s` C4IX, `-m` c4m32 or c4m64, `-r` the kernel's
+  version, `-o` C4IX. `make test-c4ix-configure` holds them.
+
 - **c4m inside C4IX** (409e8c0, 2026-10-21): `/bin/c4m` is c4m.c built
   for the VM, lending its guest the outer machine's `FLT`, and the disk
   carries C4KE's kernel as `/usr/lib/c4ke.c4r`, so `cd /usr; c4m

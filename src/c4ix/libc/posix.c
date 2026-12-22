@@ -1567,13 +1567,50 @@ char *asctime(struct tm *tm) {
 }
 char *ctime(time_t *t) { return asctime(localtime(t)); }
 
+// The system's names. The release is the kernel's: /proc/version's
+// version line (1.0.0), or, from a kernel without one, its release line
+// ("1"); the version what its first line says after "C4IX version ",
+// "1.0.0 (64-bit, 302 calls)", or C4IX.
+// The machine is the C4 VM's word size, c4m32 or c4m64: C4IX's programs
+// are the VM's on every host (x86 in c4pc, ARM on the Pi, a browser), so
+// configure's config.guess says c4m32-unknown-c4ix or c4m64-unknown-c4ix
+// (configure-investigation, step 4).
+static int uname_line(char *b, char *key, char *out) {
+    char *p;
+    int n, k;
+    n = strlen(key);
+    p = b;
+    while (*p) {
+        if (!strncmp(p, key, n)) {
+            k = 0;
+            p = p + n;
+            while (p[k] && p[k] != 10 && k < 64) { out[k] = p[k]; ++k; }
+            out[k] = 0;
+            return k > 0;
+        }
+        while (*p && *p != 10) ++p;
+        if (*p) ++p;
+    }
+    return 0;
+}
 int uname(struct utsname *u) {
+    char b[512];
+    int fd, n;
     memset((char *)u, 0, sizeof(struct utsname));
     strcpy(u->sysname, "C4IX");
     if (gethostname(u->nodename, 64) < 0) strcpy(u->nodename, "c4ix");
     strcpy(u->release, "1");
     strcpy(u->version, "C4IX");
-    strcpy(u->machine, "c4");
+    if ((fd = open("/proc/version", O_RDONLY)) >= 0) {
+        n = read(fd, b, 511);
+        close(fd);
+        if (n > 0) {
+            b[n] = 0;
+            if (!uname_line(b, "version ", u->release)) uname_line(b, "release ", u->release);
+            uname_line(b, "C4IX version ", u->version);
+        }
+    }
+    strcpy(u->machine, sizeof(int) == 8 ? "c4m64" : "c4m32");
     return 0;
 }
 

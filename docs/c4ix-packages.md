@@ -760,6 +760,35 @@ restart, the rest of the system after it, the old kernel from GRUB's menu,
 no terminal, a full disk, and `/boot` after every single write the upgrade
 makes to the disk, as a power cut there would leave it.
 
+
+### The kernel's version (2026-12-22)
+
+The kernel has a version, MAJOR.MINOR.PATCH, starting at 1.0.0: `#define
+C4IX_VERSION` in `src/c4ix/c4ix.h`, the one line to change. It is bumped by
+hand in the commit that changes a kernel that is published: PATCH for a
+fix, MINOR when the system calls grow (`SYS_TOP`, what pkg compares) or a
+program can see the change, MAJOR for one that breaks programs.
+
+- The boot says it, on the console and in `/var/log/kernel` (dmesg):
+  `c4ix: C4IX 1.0.0, 64-bit, 302 calls`.
+- `/proc/version` starts with a line as Linux's does, `C4IX version 1.0.0
+  (64-bit, 302 calls)`, then its "name value" lines as before (`release 1`,
+  `bits`, `image`, `calls`) and `version 1.0.0`. What read it before reads
+  it still: pkg and sh look for `calls`, setup and the desktop's installer
+  for `release`.
+- libc's `uname()` takes the version (`uname -r`: 1.0.0; `-v`: `1.0.0
+  (64-bit, 302 calls)`; from a kernel before versions, 1 and C4IX).
+- The kernel packages say it, `kernel-version:`, and their image's SHA-256,
+  `kernel-image:`. pkg names both kernels when it has put a new one in:
+  "The new one is 1.0.1; this machine runs 1.0.0."
+- `mkpkg.py --published DIR` (the publish step gives it the repository
+  that is out) refuses a kernel whose image is not the one published under
+  the same version: a change with no bump cannot go out. A published
+  repository from before has no `kernel-image:`, and nothing is compared.
+
+Compatibility stays with `calls:` (above): a kernel older than versions has
+no version line, and pkg and sh go on as they did.
+
 ### Why the running kernel is not replaced
 
 It was looked at (2026-12-17), and a restart is the better choice.

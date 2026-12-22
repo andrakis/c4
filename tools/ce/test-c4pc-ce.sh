@@ -34,6 +34,9 @@ fi
 tar --format=ustar -cf $W/stage/store.tar -C $W/store MANIFEST snap
 cp .c4pc/disk64/c4ix.c4r $W/stage/c4ix64.c4r
 cp .c4pc/disk64.tar $W/stage/disk64.tar
+# the 64-bit C4KE and C4DOS vm create makes in step 0 (the ISO's boot/images)
+cp c4ke.c4r $W/stage/c4ke64.c4r; cp c4dos-clock.c4r $W/stage/c4dos64.c4r
+cp .c4pc/c4ke64.tar .c4pc/c4dos64.tar $W/stage/
 cp tools/ce/hvprobe.c $W/stage/hvprobe.c     # what a guest may ask the hypervisor (c4pc-ce-test.py)
 mb=$(( $(du -sm $W/stage | cut -f1) * 13 / 10 + 32 ))
 mke2fs -q -F -t ext2 -b 4096 -d $W/stage $W/stage.img ${mb}M

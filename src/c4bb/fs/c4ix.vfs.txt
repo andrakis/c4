@@ -16,7 +16,7 @@
 # (built and named plainly as vfsload.c4r, not the c4ix-NAME.c4r
 # convention every other user program follows), not a typical app.
 # c4m is c4m.c built for C4IX (build-images.sh), not a src/c4ix/user program
-BIN_ALL = hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui desktop tar gunzip crc32 splash b4ke cc c4m persist dmesg free mount umount df cp mkfs chmod shutdown reboot c4si setup ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter cedb threadtest busybox busybox-mmu dropbearmulti sftp-server fetch vm vmd detach pkg ln touch sntp mkfifo
+BIN_ALL = hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui desktop tar gunzip crc32 splash b4ke cc c4m persist dmesg free mount umount df cp mkfs chmod shutdown reboot c4si setup ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter cedb threadtest busybox busybox-mmu dropbearmulti sftp-server fetch vm vmd detach pkg ln touch sntp mkfifo c4configure
 # The toolchain (docs/c4ix-desktop.md, part three): C4KE programs, which
 # run here through the compatibility layer, and write what they build
 # through its OP_VFS_PUT. In /bin only, under their own names.
@@ -32,13 +32,13 @@ TOOLS = c4cc c4rlink c4rdump cpp c4sp c4th c4sc
 # setuid program (docs/c4ix-users.md, U4): its names are in /bin, and in
 # /usr/busybox/bin. USERS' names are in /bin too: C4IX has none of its own.
 USERS = addgroup adduser chpasswd delgroup deluser false groups id login true whoami
-BUSYBOX = addgroup adduser cat chgrp chmod chown chpasswd cp cryptpw delgroup deluser echo false flock ftpd ftpget ftpput grep groups head httpd hush id ln login ls mkdir mkfifo mv nc nslookup pgrep pidof ping pkill ps readlink realpath rm stat tail tcpsvd telnet touch true udpsvd wc wget whoami
+BUSYBOX = addgroup adduser cat chgrp chmod chown chpasswd cp cryptpw delgroup deluser echo false flock ftpd ftpget ftpput grep groups head httpd hush id ln login ls mkdir mkfifo mv nc nslookup pgrep pidof ping pkill ps readlink realpath rm stat tail tcpsvd telnet touch true udpsvd uname wc wget whoami
 # ... and busybox-mmu's alone: ash, which forks, and the tools a
 # ./configure script runs (docs/busybox-port.md). With
 # PATH=/usr/busybox/mmu/bin:$PATH first, configure finds them before
 # C4IX's own. ash is /bin/ash too, and /bin/ksh, where autoconf looks for
 # a POSIX shell: /bin/sh stays C4IX's
-BUSYBOX_MMU = ar ash awk basename cmp comm cut diff dirname egrep env expr fgrep find install mktemp od printf rmdir sed sleep sort tee tr uname uniq xargs
+BUSYBOX_MMU = ar ash awk basename cmp comm cut diff dirname egrep env expr fgrep find install mktemp od printf rmdir sed sleep sort tee tr uniq xargs
 # Unpacked over / after everything above, by c4ix-persist (which then
 # lays the last session's saved changes over it): in the background
 # at the console's boot (vfsload prints the task; "wait ID" blocks on it),
@@ -73,6 +73,9 @@ DEV_ARCHIVES = c4ix-dev.tgz
 		# forks, so it runs with the MMU on
 		ash: ilink(/bin/busybox-mmu)
 		ksh: ilink(/bin/busybox-mmu)
+		# uname, Busybox's (both builds): C4IX, c4m32 or c4m64, the kernel's
+		# version (/proc/version), what configure's config.guess asks
+		uname: ilink(/bin/busybox)
 		# c99 is cc driven as gcc and POSIX's c99 are, against libc
 		# (src/c4ix/user/cc.c): the compiler configure scripts are given
 		c99: ilink(/bin/cc)
@@ -181,6 +184,11 @@ DEV_ARCHIVES = c4ix-dev.tgz
 		# cannot be in the archive (src/c4ix/art): 4:3, and 16:9 for a wide
 		# screen; the C4PC hypervisor's control C4IX's own (hv)
 		share/
+			# configure's config.guess and config.sub, which know C4IX
+			# (src/c4ix/misc): c4configure puts them in a package
+			misc/:
+				config.guess: c4ix-config.guess mode(755)
+				config.sub: c4ix-config.sub mode(755)
 			splash/:
 				c4ix.c4p.gz: c4ix-splash.c4p.gz
 				c4ix-wide.c4p.gz: c4ix-splash-wide.c4p.gz

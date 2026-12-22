@@ -229,7 +229,7 @@ struct task *task_fork(struct task *p, int bp) {
     t->privs = PRIV_USER;
     TF_PUT(t, TF_USER, 1);
     TF_PUT(t, TF_NOCLDWAIT, p->tflags & TF_NOCLDWAIT);   // SIGCHLD's disposition, as fork keeps it
-    if ((p->img_libs && p->img_nlibs && !l) || (p->ck_sigh && !s) || (p->exe && !x) || !mmu_fork(p, t) || !mm_fork(p, t)) {
+    if ((p->img_libs && p->img_nlibs && !l) || (p->ck_sigh && !s) || (p->exe && !x) || !mm_prefork(p) || !mmu_fork(p, t) || !mm_fork(p, t)) {
         mm_drop(t, 0);
         umem_free_all(t, 1);
         mmu_task_done(t);

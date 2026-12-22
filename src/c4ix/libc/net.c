@@ -105,7 +105,9 @@ static int regular(int fd) {
     struct stat a;
     return fstat(fd, &a) == 0 && S_ISREG(a.st_mode);
 }
+extern int __c4ix_efault;      // libc4ix's: the kernel said the buffer was not the caller's
 static int io_errno(int fd, int wr) {
+    if (__c4ix_efault) { __c4ix_efault = 0; return EFAULT; }
     if (__libc_eintr()) return EINTR;
     if (wrong_way(fd, wr)) return EBADF;
     if (devfull(fd)) return ENOSPC;

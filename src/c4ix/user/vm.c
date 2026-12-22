@@ -915,7 +915,7 @@ static int create(char *name, int mb, int dmb, char *system, int cpus, int autos
     s = 0; iso = 0;
     if (!bits) bits = hv_bits();
     if (bits != hv_bits()) {
-        if (bits == 64) ufprintf(STDERR, "vm: bits=64: this hypervisor runs 32-bit machines; a 64-bit one needs the 64-bit hypervisor (GRUB's \"C4IX 64-bit: C4PC hypervisor\", c4pcw64.elf)\n");
+        if (bits == 64) ufprintf(STDERR, "vm: bits=64: this hypervisor runs 32-bit machines; a 64-bit one needs the 64-bit hypervisor (GRUB's \"64-bit hypervisor\" entries, c4pcw64.elf)\n");
         else ufprintf(STDERR, "vm: bits=32: this hypervisor (the 64-bit one, c4pcw64.elf) runs 64-bit machines; a 32-bit one needs c4pc.elf's or c4pc64.elf's\n");
         return 1;
     }

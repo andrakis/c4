@@ -24,7 +24,9 @@
 #                "more"), or no
 #   hv           yes: the hypervisor's control (install from the
 #                hypervisor ticks these, as it made them first before)
-#   bridged      yes: its control is on the LAN
+#   bridged      yes: its control is on the LAN (--control-bridge); each
+#                hypervisor has a NAT and a bridged version, the same but
+#                for that, which the installers' Network choice swaps
 #   recovery     yes: the recovery entry, which a short menu (the
 #                installers' first choice: c4si -m short) has beside the
 #                one it starts. It boots init --single: a root shell on the
@@ -216,6 +218,23 @@ summary: 64-bit hypervisor (machines in /vm)
 description: The C4PC hypervisor of the 64-bit C4IX: it is the control
  machine (VM 0), with the desktop and Machines, its machines 64-bit too,
  and those in /vm start with it (vmd). Needs a CPU with long mode.
+
+id: hv64-bridged
+title: C4IX 64-bit: C4PC hypervisor, the control on the LAN (bridged): the machines in /vm
+word: 64
+machine: c4pcw64.elf
+longmode: yes
+screen: yes
+args: --hv --mmu --control-bridge -- --root @ROOT@ --desktop --no-top -e vmd
+module: c4ix64.c4r
+offer: install
+hv: yes
+bridged: yes
+summary: 64-bit hypervisor, the control on the LAN (bridged)
+description: The 64-bit hypervisor with its control machine on the PC's own
+ LAN, its own address from the LAN's DHCP; machines join the LAN with vm
+ net NAME bridge. Needs a CPU with long mode, and a wired adapter that
+ passes other MACs (VirtualBox: Promiscuous Mode "Allow All").
 
 id: recovery64
 title: C4IX 64-bit recovery: text console, no boot script (/etc/rc)

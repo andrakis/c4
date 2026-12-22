@@ -3,6 +3,9 @@
 # (make test-c4pc-instbr; docs/c4ix-install.md "On the hypervisor",
 # docs/c4pc-network.md "Bridged"). One PC in QEMU with KVM on QEMU's user
 # network (slirp leases each MAC its own address), driven over COM1:
+#   0. the CD's menu (no boot): five lines at the top, its hypervisor
+#      submenu every machine NAT and bridged (the x86-64 host's and the
+#      64-bit system's bridged among them), as GRUB reads it
 #   1. booted as the CD's bridged entry is (--hv --control-bridge), the
 #      control installs C4IX onto the IDE disk (c4si -y -m all hd0): the
 #      disk's menu has the bridged hypervisor entries and starts the bridged one
@@ -11,6 +14,8 @@
 #   3. booted as the CD's plain hypervisor entry (NAT), c4si -u -y -m short
 #      hd0 upgrades the disk and keeps its menu's bridged default, the menu
 #      made short: that entry and recovery
+#   4. booted as the CD's bridged entry again, c4si -y -n nat -m short hd0:
+#      -n says the NAT hypervisor, though the control is bridged
 # Needs c4pc.elf, c4pc.iso, .c4pc/kernel/c4ix32.c4r and .c4pc/disk.tar
 # (make c4pc.iso), QEMU with KVM (~/opt/pctools), python3 and debugfs.
 #   QEMU=path    the emulator
@@ -62,6 +67,15 @@ menu () {
   debugfs -R "cat /boot/grub/grub.cfg" "$D?offset=$((lba * 512))" 2> /dev/null
 }
 
+# ---- 0: the CD's menu ----
+G=src/c4pc/pc/grub.cfg
+[ "$(grep -cE '^(menuentry|submenu) ' $G)" = 5 ] && ok "0: the CD's menu: five lines at the top" || bad "0: $(grep -cE '^(menuentry|submenu) ' $G) lines at the top: $(grep -E '^(menuentry|submenu) ' $G | tr '\n' '|')"
+head -40 $G | grep -m1 -E '^(menuentry|submenu) ' | grep -qF 'menuentry "Start C4IX' && ok "0: ... the first, the one it starts, C4IX's desktop" || bad "0: the first: $(grep -m1 -E '^(menuentry|submenu) ' $G)"
+hv=$(sed -n '/^submenu "C4PC hypervisor/,/^}/p' $G | sed -n 's/^ *multiboot \/boot\/\(c4pc[a-z0-9]*\.elf\) .*--hv --mmu\( --control-bridge\)\? --.*/\1\2/p' | tr '\n' '|')
+[ "$hv" = "c4pc.elf|c4pc.elf --control-bridge|c4pc64.elf|c4pc64.elf --control-bridge|c4pcw64.elf|c4pcw64.elf --control-bridge|" ] \
+  && ok "0: the hypervisor submenu: each machine NAT and bridged (x86-64 and 64-bit bridged too)" || bad "0: the hypervisor submenu's machines: '$hv'"
+if command -v grub-script-check > /dev/null; then grub-script-check $G 2> $W/gsc && ok "0: GRUB can read it" || bad "0: grub.cfg: $(head -2 $W/gsc)"; fi
+
 # ---- 1: install from the bridged hypervisor ----
 boot install cd-bridged "expect:c4ix-sh" "sleep:2" "send:mount cdrom\\n" "sleep:2" \
   "send:c4si -y -m all hd0\\n" "expect:c4si: done" "sleep:2" \
@@ -97,6 +111,15 @@ head -1 $W/menu3.cfg | grep -qxF 'set default="C4PC hypervisor, the control on t
   && ok "3: the upgrade kept the bridged default" || bad "3: the upgraded menu starts '$(head -1 $W/menu3.cfg)'"
 [ "$(sed -n 's/^menuentry "\(.*\)" {$/\1/p' $W/menu3.cfg | tr '\n' '|')" = "C4PC hypervisor, the control on the LAN (bridged): the machines in /vm|C4IX recovery: text console, no boot script (/etc/rc)|" ] \
   && ok "3: -m short: the bridged entry and recovery, exactly" || bad "3: -m short's entries: '$(sed -n 's/^menuentry "\(.*\)" {$/\1/p' $W/menu3.cfg | tr '\n' '|')'"
+
+# ---- 4: -n nat from the bridged hypervisor ----
+boot natinst cd-bridged "expect:c4ix-sh" "sleep:2" "send:mount cdrom\\n" "sleep:2" \
+  "send:c4si -y -n nat -m short hd0\\n" "expect:c4si: done" "sleep:2" \
+  "send:shutdown\\n" "sleep:15"
+[ "$(cat $W/natinst.st)" = 0 ] && ok "4: c4si -y -n nat -m short hd0 ran to its end" || bad "4: c4si stopped ($(cat $W/natinst-qser.out | tail -2))"
+menu > $W/menu4.cfg
+[ "$(head -1 $W/menu4.cfg)|$(sed -n 's/^menuentry "\(.*\)" {$/\1/p' $W/menu4.cfg | tr '\n' '|')" = 'set default="C4PC hypervisor: the machines in /vm (vm, vmd)"|C4PC hypervisor: the machines in /vm (vm, vmd)|C4IX recovery: text console, no boot script (/etc/rc)|' ] \
+  && ok "4: -n nat: the NAT hypervisor first, and recovery, exactly" || bad "4: the menu: '$(head -1 $W/menu4.cfg)', '$(sed -n 's/^menuentry "\(.*\)" {$/\1/p' $W/menu4.cfg | tr '\n' '|')'"
 
 rm -f $D
 [ $fail = 0 ] && echo "test-c4pc-instbr: passed" || { echo "test-c4pc-instbr: FAILED (logs in $W)"; exit 1; }

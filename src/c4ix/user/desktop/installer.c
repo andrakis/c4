@@ -142,7 +142,7 @@ static int wrap(int x, int y, int w, int maxl, char *s, int rgb) {
 }
 
 // ---- what c4si --probe says ----
-static int p_word, p_lm, p_hv, p_guest, p_cd, p_pkgs, probed;
+static int p_word, p_lm, p_hv, p_bridged, p_guest, p_cd, p_pkgs, probed;
 static int nd;
 static char d_name[MAXD * 8], d_sys[MAXD * 16], d_model[MAXD * 72], d_date[MAXD * 16];
 static int d_sect[MAXD], d_ro[MAXD], d_busy[MAXD], d_store[MAXD], d_parts[MAXD], d_conf[MAXD];
@@ -260,6 +260,10 @@ static int vdef = 0 - 1, src_touched, built_c = 0 - 1, built_v = 0 - 1, understo
 enum { M_SHORT = 0, M_ALL = 1, M_TICKED = 2 };
 static int ch_menu;
 static char *menun[3] = { "The default and recovery", "Every entry", "As ticked" };
+// the hypervisor's network, as setup.c's: 0 NAT only, 1 bridged (the
+// control on the LAN); shown where the one it starts is a hypervisor's
+static int ch_net;
+static char *netn[2] = { "NAT only", "Bridged" };
 static char *sizes[12], *waitn[5], *swapn[3];
 static int waits[5], swaps[3];
 static char *gname[10], *gtitle[10];
@@ -270,7 +274,7 @@ static char *rlabel[MAXROW];
 static int sel_c, top_c, sel_d, top_d;
 static int nvrow, vrow[MAXV + 2], sel_v, top_v;
 static int focus;                      // the part of a page with the keys
-static struct ui_drop dsize, dwait, dswap, dmenu;
+static struct ui_drop dsize, dwait, dswap, dmenu, dnet;
 static char row_right[MAXC * 12];
 
 static int up_mode() { return ch_mode == M_UPGRADE; }
@@ -407,16 +411,34 @@ static int ver_needs(int v) {
     return 0;
 }
 static int more_v(int v) { return ustrcmp(v_offer[v], "install") && ustrcmp(v_offer[v], "no"); }
-// the one the menu starts where nothing says: the hypervisor's, the desktop
-// (where it is ticked), else the text console
+// the one the menu starts where nothing says: the hypervisor's (NAT or
+// bridged, as ch_net), the desktop (where it is ticked), else the text console
 static int def_pick() {
     int v, c;
-    if (p_hv) { v = 0; while (v < nver && !(v_here[v] && is_yes(v_hv[v]) && !is_yes(v_bridged[v]) && (p_word == 64 || !is_yes(v_longmode[v])))) ++v; if (v < nver && !ver_needs(v)) return v; }
+    if (p_hv) { v = 0; while (v < nver && !(v_here[v] && is_yes(v_hv[v]) && is_yes(v_bridged[v]) == ch_net && (p_word == 64 || !is_yes(v_longmode[v])))) ++v; if (v < nver && !ver_needs(v)) return v; }
     c = comp_of("desktop"); v = ver_of(p_word == 64 ? "desktop64" : "desktop");
     if (v >= 0 && v_here[v] && c >= 0 && c_on[c] && !ver_needs(v)) return v;
     v = ver_of(p_word == 64 ? "text64" : "text");
     return v >= 0 && v_here[v] ? v : 0 - 1;
 }
+// hypervisor version V's twin, bridged B: the same system and machine, its
+// control NAT or on the LAN (versions.py checks each has one), or -1
+static int twin(int v, int b) {
+    int t;
+    t = 0;
+    while (t < nver && !(v_here[t] && is_yes(v_hv[t]) && is_yes(v_bridged[t]) == b && !ustrcmp(v_word[t], v_word[v]) && is_yes(v_longmode[t]) == is_yes(v_longmode[v]))) ++t;
+    return t < nver ? t : 0 - 1;
+}
+// Network: B. The default, a hypervisor's, becomes its twin; as ticked, the
+// twin takes its place in the menu (Every entry has both)
+static void set_net(int b) {
+    int t;
+    ch_net = b; dnet.sel = b;
+    if (vdef < 0 || !is_yes(v_hv[vdef]) || (t = twin(vdef, b)) < 0 || t == vdef || ver_needs(t)) return;
+    if (ch_menu == M_TICKED) { v_in[vdef] = 0; v_in[t] = 1; }
+    vdef = t;
+}
+static int hv_default() { return vdef >= 0 && is_yes(v_hv[vdef]); }
 // this system's recovery entry (versions.txt's recovery: yes), or -1
 static int rec_ver() { int v; v = 0; while (v < nver && !(v_here[v] && is_yes(v_recovery[v]))) ++v; return v < nver ? v : 0 - 1; }
 static void build_vers() {
@@ -445,8 +467,10 @@ static void build_vers() {
     // the default: the disk's, else def_pick's; the menu: the disk's own on
     // an upgrade, else the short one
     vdef = 0 - 1;
+    ch_net = p_bridged != 0;
     if (up && d_def[ch_disk * 32]) vdef = ver_of(d_def + ch_disk * 32);
     if (vdef < 0) vdef = def_pick();
+    if (vdef >= 0 && is_yes(v_hv[vdef])) ch_net = is_yes(v_bridged[vdef]);
     ch_menu = up && had[0] ? M_TICKED : M_SHORT;
     if (up && d_screen[ch_disk * 16]) {
         v = 0;
@@ -458,7 +482,7 @@ static void build_vers() {
         }
     }
     if (up && d_timeout[ch_disk] >= 0) { v = 0; while (v < 5) { if (waits[v] == d_timeout[ch_disk]) ch_wait = v; ++v; } }
-    dsize.sel = ch_size; dwait.sel = ch_wait; dmenu.sel = ch_menu;
+    dsize.sel = ch_size; dwait.sel = ch_wait; dmenu.sel = ch_menu; dnet.sel = ch_net;
     sel_v = 1; top_v = 0;
     built_v = built_c;
 }
@@ -564,6 +588,7 @@ static void probe_line(char *pl) {
     if (!ustrncmp(pl, "@word ", 6)) p_word = uatoi(pl + 6);
     else if (!ustrncmp(pl, "@lm ", 4)) p_lm = uatoi(pl + 4);
     else if (!ustrncmp(pl, "@hv ", 4)) p_hv = uatoi(pl + 4);
+    else if (!ustrncmp(pl, "@bridged ", 9)) p_bridged = uatoi(pl + 9);
     else if (!ustrncmp(pl, "@guest ", 7)) p_guest = uatoi(pl + 7);
     else if (!ustrncmp(pl, "@cd ", 4)) p_cd = uatoi(pl + 4);
     else if (!ustrncmp(pl, "@pkgs ", 6)) p_pkgs = uatoi(pl + 6);
@@ -956,10 +981,16 @@ static void page_boot(int x, int y, int w, int h, int foc) {
     d_text(x, ry + 34, C_DARK, foc == 3 ? F_BOLD : F_SANS, "Menu entries:");
     dmenu.sel = ch_menu;
     ui_drop(x + 180, ry + 30, 220, &dmenu);
+    if (hv_default()) {
+        d_text(x + 412, ry + 34, C_DARK, foc == 4 ? F_BOLD : F_SANS, "Network:");
+        dnet.sel = ch_net;
+        ui_drop(x + 470, ry + 30, 110, &dnet);
+    }
     ry = ry + 64;
     if (msg[0]) { wrap(x, ry, w, 1, msg, C_RED); ry = ry + LINE + 2; }
     if (foc == 1) wrap(x, ry, w, 4, "The desktop's screen size, for the menu's desktop entries; the menu's own Screen size entry changes it at a boot.", C_DARK);
     else if (foc == 2) wrap(x, ry, w, 4, "How long the menu waits before it starts its default. 0: at once (Shift or Esc at the start still shows it).", C_DARK);
+    else if (foc == 4) wrap(x, ry, w, 4, "Network for the machines. NAT only: the control and the machines behind the hypervisor's router, reaching your LAN through it. Bridged: the control on your LAN with its own address from its DHCP, and machines join it (vm net NAME bridge). Bridged needs a wired adapter that passes other MACs (VirtualBox: Promiscuous Mode Allow All); not over Wi-Fi.", C_DARK);
     else if (foc == 3) wrap(x, ry, w, 4, "Which entries the menu has: the one it starts and the recovery entry (a root shell, /etc/rc not run: for when the system does not come up), every entry in the list, or as ticked. Ticking a line by hand makes it As ticked.", C_DARK);
     else wrap(x, ry, w, msg[0] ? 3 : 4, sel_v < nvrow && vrow[sel_v] >= 0 ? v_desc[vrow[sel_v]] : "Each ticked version is an entry in the disk's GRUB menu; the dot is the one it starts by itself.", C_DARK);
     d_text(x, y + h - 14, C_SHADOW, F_SANS, "Space: in the menu   D: the one it starts   Tab: the settings   Left/Right: change");
@@ -1183,6 +1214,7 @@ void installer_draw(struct win *w, int ox, int oy, int cw, int ch, int focused) 
         if (dsize.open) ui_drop_list(x + 180, ph, 140, &dsize);
         if (dwait.open) ui_drop_list(x + 420, ph, 80, &dwait);
         if (dmenu.open) ui_drop_list(x + 180, ph + 30, 220, &dmenu);
+        if (dnet.open) ui_drop_list(x + 470, ph + 30, 110, &dnet);
     }
     if (page == PG_CONFIRM && dswap.open) ui_drop_list(x + 110 + 240, oy + confirm_fields_y, 110, &dswap);
 }
@@ -1247,6 +1279,7 @@ static void set_default(int v) {
     if (v < 0) return;
     if (ver_needs(v)) { cpy(msg, "That version cannot be the one it starts: it cannot start here (its line says why).", LN); return; }
     vdef = v; v_in[v] = 1; msg[0] = 0;
+    if (is_yes(v_hv[v])) { ch_net = is_yes(v_bridged[v]); dnet.sel = ch_net; }
 }
 
 // ---- input ----
@@ -1261,8 +1294,9 @@ static void key_list(int code, int *sel, int n, int page_rows) {
 void installer_key(struct win *w, int code, int ch, int mods) {
     int r, k, c, v;
     if (job == J_INSTALL) { mark_win_dirty(w); return; }
-    if (dsize.open || dwait.open || dswap.open || dmenu.open) {
+    if (dsize.open || dwait.open || dswap.open || dmenu.open || dnet.open) {
         if (dsize.open) { ui_drop_key(&dsize, code); ch_size = dsize.sel; }
+        else if (dnet.open) { ui_drop_key(&dnet, code); set_net(dnet.sel); }
         else if (dwait.open) { ui_drop_key(&dwait, code); ch_wait = dwait.sel; }
         else if (dmenu.open) { ui_drop_key(&dmenu, code); ch_menu = dmenu.sel; }
         else { ui_drop_key(&dswap, code); if (!dswap.open) set_swap(dswap.sel); }
@@ -1288,7 +1322,9 @@ void installer_key(struct win *w, int code, int ch, int mods) {
             msg[0] = 0;
         } else { key_list(code, &sel_c, nrow, 10); if (code == KEY_UP || code == KEY_DOWN) msg[0] = 0; }
     } else if (page == PG_BOOT) {
-        if (code == KEY_TAB) focus = (focus + 1) % 4;
+        if (focus == 4 && !hv_default()) focus = 0;
+        if (code == KEY_TAB) focus = (focus + 1) % (hv_default() ? 5 : 4);
+        else if (focus == 4) { if (code == KEY_LEFT || code == KEY_RIGHT) set_net(code == KEY_RIGHT); msg[0] = 0; }
         else if (focus == 3) { if (code == KEY_LEFT && ch_menu > 0) --ch_menu; if (code == KEY_RIGHT && ch_menu < M_TICKED) ++ch_menu; dmenu.sel = ch_menu; msg[0] = 0; }
         else if (focus == 1) { if (code == KEY_LEFT && ch_size > 0) --ch_size; if (code == KEY_RIGHT && ch_size < 11) ++ch_size; dsize.sel = ch_size; }
         else if (focus == 2) { if (code == KEY_LEFT && ch_wait > 0) --ch_wait; if (code == KEY_RIGHT && ch_wait < 4) ++ch_wait; dwait.sel = ch_wait; }
@@ -1329,6 +1365,7 @@ void installer_mouse(struct win *w, int ev, int x, int y, int cw, int ch) {
     px = STEP_W + 16; py = 14; pw = cw - STEP_W - 30; ph = ch - BAR_H - 24;
     if (page == PG_BOOT) {
         ry = py + 22 + (ph - 22 - 162) + 10;
+        if (hv_default() && (dnet.open || ((ev == E_DOWN || ev == E_DBL) && !dsize.open && !dwait.open && !dmenu.open))) { k = ui_drop_mouse(ev, x, y, px + 470, ry + 30, 110, &dnet); if (k == 2) set_net(dnet.sel); if (k) { focus = 4; mark_win_dirty(w); return; } }
         if (dsize.open || ((ev == E_DOWN || ev == E_DBL) && !dwait.open && !dmenu.open)) { k = ui_drop_mouse(ev, x, y, px + 180, ry, 140, &dsize); if (k == 2) ch_size = dsize.sel; if (k) { focus = 1; mark_win_dirty(w); return; } }
         if (dwait.open || ((ev == E_DOWN || ev == E_DBL) && !dmenu.open)) { k = ui_drop_mouse(ev, x, y, px + 420, ry, 80, &dwait); if (k == 2) ch_wait = dwait.sel; if (k) { focus = 2; mark_win_dirty(w); return; } }
         if (dmenu.open || ev == E_DOWN || ev == E_DBL) { k = ui_drop_mouse(ev, x, y, px + 180, ry + 30, 220, &dmenu); if (k == 2) ch_menu = dmenu.sel; if (k) { focus = 3; mark_win_dirty(w); return; } }
@@ -1529,6 +1566,7 @@ int installer_start(int up, int dry_run, char *keys) {
     dsize.items = sizes; dsize.n = 12; dsize.sel = ch_size; dsize.open = 0;
     dwait.items = waitn; dwait.n = 5; dwait.sel = ch_wait; dwait.open = 0;
     dmenu.items = menun; dmenu.n = 3; dmenu.sel = ch_menu; dmenu.open = 0;
+    dnet.items = netn; dnet.n = 2; dnet.sel = ch_net; dnet.open = 0;
     dswap.items = swapn; dswap.n = 3; dswap.sel = 0; dswap.open = 0; dswap.up = 1;
     gname[0] = "system"; gtitle[0] = "System";
     gname[1] = "desktop"; gtitle[1] = "Desktop";
@@ -1541,7 +1579,7 @@ int installer_start(int up, int dry_run, char *keys) {
     gname[8] = "games-text"; gtitle[8] = "Text";
     // what there was before, from the start
     ch_disk = 0 - 1; built_c = 0 - 1; built_v = 0 - 1; ch_swap = 0 - 1; ch_host[0] = 0; ch_eject = 1;
-    p_word = 0; p_lm = 0; p_hv = 0; p_guest = 0; p_cd = 0; p_pkgs = 0; probed = 0; perr[0] = 0; nd = 0;
+    p_word = 0; p_lm = 0; p_hv = 0; p_bridged = 0; p_guest = 0; p_cd = 0; p_pkgs = 0; probed = 0; perr[0] = 0; nd = 0;
     page = PG_PROBE; job = J_NONE; failed = 0; msg[0] = 0;
     lists_ok = load_lists();
     if (!lists_ok) { page = PG_WELCOME; out("no lists: ", "/usr/share/install"); }

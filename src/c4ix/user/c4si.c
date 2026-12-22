@@ -3,10 +3,13 @@
 // Busybox's install now, which copies files and sets their modes, as on
 // Linux: c4ix.vfs.txt.)
 //
-//   c4si [-y] [-h] [-m short|all] [-s 0|256|512] [hdN]
+//   c4si [-y] [-h] [-n nat|bridged] [-m short|all] [-s 0|256|512] [hdN]
 //                         hd0 by default; -y does not ask first; -h boots
 //                         the C4PC hypervisor first (it does when c4si
-//                         runs in the hypervisor's control C4IX); -m the
+//                         runs in the hypervisor's control C4IX); -n its
+//                         network: NAT (the control and the machines
+//                         behind its router) or bridged (the control on
+//                         the LAN), as the control runs now if not said; -m the
 //                         GRUB menu: short (the default) is the entry it
 //                         starts and the recovery entry, all is every
 //                         entry offered (as the menus before 2026-12-20)
@@ -40,6 +43,8 @@
 //                                     starts and the recovery entry (the
 //                                     default); all, every one offered
 //   default=ID                        the one it starts
+//   net=nat|bridged                   without default=: the hypervisor's
+//                                     entry it starts, NAT or bridged (-n)
 //   screen=WxH  timeout=S  hostname=NAME  eject=0|1
 // Components and versions are the system's own lists, in /usr/share/install
 // (components.txt, versions.txt: docs/c4ix-install.md).
@@ -51,7 +56,7 @@
 //   @warn TEXT                something left out, the install going on
 //   @done KB FILES DISK       finished
 //   @error TEXT               stopped: the disk is as TEXT says
-// --probe prints @pkgs (1: the components come from the CD's packages), @word, @lm, @hv, @guest, @cd, then a line a disk:
+// --probe prints @pkgs (1: the components come from the CD's packages), @word, @lm, @hv, @bridged (the control on the LAN), @guest, @cd, then a line a disk:
 //   @disk NAME SECTORS FLAGS SYSTEM MODEL...
 // FLAGS a comma list of rw/ro, busy (mounted), store (persist's, given up
 // when installed onto), parts=N; SYSTEM none, c4ix32, c4ix64 or other (a
@@ -486,6 +491,7 @@ static char a_remove[1024];
 static int a_copy, c_rm[MAXC];           // source=copy, --copy; the components an upgrade takes off
 static int a_mode, a_swap = 0 - 1, a_sectors = 0 - 1, a_timeout = 5, a_eject;
 static int a_menu = 0 - 1;              // menu=, -m: 0 short, 1 all; -1 not said
+static int a_net = 0 - 1;               // net=, -n: 0 NAT, 1 bridged; -1 not said (as the control runs)
 static char a_disk[8], a_model[64], a_screen[16], a_hostname[64], a_default[32];
 static char a_comps[1024], a_svcs[256], a_vers[512];
 static char ansbuf[4096];
@@ -528,6 +534,12 @@ static int read_answers(char *path) {
                 if (!ustrcmp(v, "short")) a_menu = 0;
                 else if (!ustrcmp(v, "all")) a_menu = 1;
                 else return fail("menu= is short or all");
+            }
+            else if (!ustrncmp(p, "net=", 4)) {
+                val(p + 4, v, 32);
+                if (!ustrcmp(v, "nat")) a_net = 0;
+                else if (!ustrcmp(v, "bridged")) a_net = 1;
+                else return fail("net= is nat or bridged");
             }
             else if (!ustrncmp(p, "screen=", 7)) val(p + 7, a_screen, 16);
             else if (!ustrncmp(p, "timeout=", 8)) a_timeout = uatoi(p + 8);
@@ -668,8 +680,8 @@ static int ctl_bridged() {
 }
 // the versions an install without answers puts in the menu (as the disk's
 // menus before the installer had them: every one of this word offered),
-// and its first: the hypervisor's (the bridged one where the control is on
-// the LAN) when HVDEF, else KEEP's (an upgrade's: the disk's default, by
+// and its first: the hypervisor's (the bridged one where net= or -n says
+// bridged, or, not said, where the control is on the LAN) when HVDEF, else KEEP's (an upgrade's: the disk's default, by
 // its title) where it is among them
 static char kept_default[128];
 static void legacy_versions(int hvdef) {
@@ -679,7 +691,7 @@ static void legacy_versions(int hvdef) {
     while (v < nver) { if (uatoi(v_word[v]) == word && !ustrcmp(v_offer[v], "install")) v_order[nchosen++] = v; ++v; }
     vdef = nchosen ? v_order[0] : 0 - 1;
     if (hvdef) {
-        b = ctl_bridged();
+        b = a_net >= 0 ? a_net : ctl_bridged();
         v = 0;
         // (at 32 bits the one any PC starts, not the x86-64 host's; every
         // 64-bit one needs long mode)
@@ -1806,8 +1818,8 @@ static int probe() {
     char nm[8], model[64], sys[16], fl[64], t[16];
     int k, n, ro, sectors, parts, t1, d, st, size, hadn;
     n = ndisks();
-    uprintf("@word %d\n@lm %d\n@hv %d\n@guest %d\n@cd %d\n", word, (__c4_info() & C4I_LM) != 0,
-        (__c4_info() & C4I_HV) != 0, (__c4_info() & C4I_HVG) != 0, boot_disc());
+    uprintf("@word %d\n@lm %d\n@hv %d\n@bridged %d\n@guest %d\n@cd %d\n", word, (__c4_info() & C4I_LM) != 0,
+        (__c4_info() & C4I_HV) != 0, ctl_bridged(), (__c4_info() & C4I_HVG) != 0, boot_disc());
     d = 0;
     while (d < n) {
         nm[0] = 'h'; nm[1] = 'd'; nm[2] = '0' + d; nm[3] = 0;
@@ -1876,6 +1888,7 @@ int main(int argc, char **argv) {
         else if (!ustrcmp(argv[k], "-h")) hvdef = 1;
         else if (!ustrcmp(argv[k], "-u")) upgrade = 1;
         else if (!ustrcmp(argv[k], "-s") && k + 1 < argc) { ++k; swmb = uatoi(argv[k]); }
+        else if (!ustrcmp(argv[k], "-n") && k + 1 < argc && (!ustrcmp(argv[k + 1], "nat") || !ustrcmp(argv[k + 1], "bridged"))) { ++k; a_net = !ustrcmp(argv[k], "bridged"); }
         else if (!ustrcmp(argv[k], "-m") && k + 1 < argc && (!ustrcmp(argv[k + 1], "short") || !ustrcmp(argv[k + 1], "all"))) { ++k; a_menu = !ustrcmp(argv[k], "all"); }
         else if (!ustrcmp(argv[k], "-a") && k + 1 < argc) { ++k; ans = argv[k]; }
         else if (!ustrcmp(argv[k], "--progress")) progress = 1;
@@ -1884,7 +1897,8 @@ int main(int argc, char **argv) {
         else if (!ustrcmp(argv[k], "--copy")) a_copy = 1;
         else if (argv[k][0] == 'h' && argv[k][1] == 'd' && argv[k][2] >= '0' && argv[k][2] <= '7' && !argv[k][3]) disk = argv[k];
         else {
-            ufprintf(STDERR, "usage: c4si [-y] [-h] [-m short|all] [-s 0|256|512] [hdN]   (hd0 by default: cat /proc/diskinfo; -h the hypervisor first;\n"
+            ufprintf(STDERR, "usage: c4si [-y] [-h] [-n nat|bridged] [-m short|all] [-s 0|256|512] [hdN]   (hd0 by default: cat /proc/diskinfo; -h the hypervisor first;\n"
+                             "              -n its network: NAT (behind its router) or bridged (the control on your LAN);\n"
                              "              -m the boot menu: short, the default and recovery entries, or all; -s the swap partition's MB)\n"
                              "       c4si -u [-y] [-h] [-m short|all] [hdN]   (upgrade an installed C4IX: your files kept, nothing erased)\n"
                              "       c4si -a ANSWERS [--progress] [--dry-run]   (as the installers do: src/c4ix/user/c4si.c says how)\n"

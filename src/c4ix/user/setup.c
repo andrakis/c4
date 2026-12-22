@@ -135,7 +135,7 @@ static int has_word(char *list, char *w) {
 static int is_yes(char *s) { return s && s[0] == 'y'; }
 
 // ---- what c4si --probe says ----
-static int p_word, p_lm, p_hv, p_guest, p_cd, p_pkgs, probed;
+static int p_word, p_lm, p_hv, p_bridged, p_guest, p_cd, p_pkgs, probed;
 static int nd;
 static char d_name[MAXD * 8], d_sys[MAXD * 16], d_model[MAXD * 72], d_date[MAXD * 16];
 static int d_sect[MAXD], d_ro[MAXD], d_busy[MAXD], d_store[MAXD], d_parts[MAXD], d_conf[MAXD];
@@ -245,6 +245,11 @@ static int ch_size = 1, ch_wait = 2;
 enum { M_SHORT = 0, M_ALL = 1, M_TICKED = 2 };
 static int ch_menu;
 static char *menus[3] = { "The default and recovery", "Every entry", "As ticked" };
+// the hypervisor's network, where the one it starts is a hypervisor's: 0
+// NAT only (behind its router), 1 bridged (the control on the LAN). Its
+// first: as the control runs now (@bridged), or the disk's default's
+static int ch_net;
+static char *nets[2] = { "NAT only", "Bridged" };
 static char ch_host[40];
 static int vdef = 0 - 1;               // the version the menu starts
 static int src_touched;                // the sources follow the desktop until ticked by hand
@@ -348,6 +353,7 @@ static int probe() {
         if (!ustrncmp(plines, "@word ", 6)) p_word = uatoi(plines + 6);
         else if (!ustrncmp(plines, "@lm ", 4)) p_lm = uatoi(plines + 4);
         else if (!ustrncmp(plines, "@hv ", 4)) p_hv = uatoi(plines + 4);
+        else if (!ustrncmp(plines, "@bridged ", 9)) p_bridged = uatoi(plines + 9);
         else if (!ustrncmp(plines, "@guest ", 7)) p_guest = uatoi(plines + 7);
         else if (!ustrncmp(plines, "@cd ", 4)) p_cd = uatoi(plines + 4);
         else if (!ustrncmp(plines, "@pkgs ", 6)) p_pkgs = uatoi(plines + 6);
@@ -757,15 +763,32 @@ static int ver_needs(int v) {
     if (is_yes(v_screen[v])) { c = comp_of("desktop"); if (c >= 0 && c_row[c] >= 0 && !on(c)) return 2; }
     return 0;
 }
-// the one the menu starts where nothing says: the hypervisor's, the desktop
-// (where it is ticked), else the text console
+// the one the menu starts where nothing says: the hypervisor's (NAT or
+// bridged, as ch_net), the desktop (where it is ticked), else the text console
 static int def_pick() {
     int v, c;
-    if (p_hv) { v = 0; while (v < nver && !(v_here[v] && is_yes(v_hv[v]) && !is_yes(v_bridged[v]) && (p_word == 64 || !is_yes(v_longmode[v])))) ++v; if (v < nver && !ver_needs(v)) return v; }
+    if (p_hv) { v = 0; while (v < nver && !(v_here[v] && is_yes(v_hv[v]) && is_yes(v_bridged[v]) == ch_net && (p_word == 64 || !is_yes(v_longmode[v])))) ++v; if (v < nver && !ver_needs(v)) return v; }
     c = comp_of("desktop"); v = ver_of(p_word == 64 ? "desktop64" : "desktop");
     if (v >= 0 && v_here[v] && c >= 0 && on(c) && !ver_needs(v)) return v;
     v = ver_of(p_word == 64 ? "text64" : "text");
     return v >= 0 && v_here[v] ? v : 0 - 1;
+}
+// hypervisor version V's twin, bridged B: the same system and machine, its
+// control NAT or on the LAN (versions.py checks each has one), or -1
+static int twin(int v, int b) {
+    int t;
+    t = 0;
+    while (t < nver && !(v_here[t] && is_yes(v_hv[t]) && is_yes(v_bridged[t]) == b && !ustrcmp(v_word[t], v_word[v]) && is_yes(v_longmode[t]) == is_yes(v_longmode[v]))) ++t;
+    return t < nver ? t : 0 - 1;
+}
+// Network: B. The default, a hypervisor's, becomes its twin; as ticked, the
+// twin takes its place in the menu (Every entry has both)
+static void set_net(int b) {
+    int t;
+    ch_net = b;
+    if (vdef < 0 || !is_yes(v_hv[vdef]) || (t = twin(vdef, b)) < 0 || t == vdef || ver_needs(t)) return;
+    if (ch_menu == M_TICKED) { tui_cl_put(cl_v, TUI_CL_STATE, v_row[vdef], 0); tui_cl_put(cl_v, TUI_CL_STATE, v_row[t], 1); }
+    vdef = t;
 }
 // this system's recovery entry (versions.txt's recovery: yes), or -1
 static int rec_ver() { int v; v = 0; while (v < nver && !(v_here[v] && is_yes(v_recovery[v]))) ++v; return v < nver ? v : 0 - 1; }
@@ -802,8 +825,10 @@ static void build_vers() {
     // the default: the disk's, else def_pick's; the menu: the disk's own on
     // an upgrade, else the short one
     vdef = 0 - 1;
+    ch_net = p_bridged != 0;
     if (up && d_def[ch_disk * 32]) vdef = ver_of(d_def + ch_disk * 32);
     if (vdef < 0) vdef = def_pick();
+    if (vdef >= 0 && is_yes(v_hv[vdef])) ch_net = is_yes(v_bridged[vdef]);
     ch_menu = up && had[0] ? M_TICKED : M_SHORT;
     // the disk's screen size and wait
     if (up && d_screen[ch_disk * 16]) {
@@ -855,13 +880,15 @@ static void vers_sync() {
     tui_cl_marks(cl_v, vdef >= 0 ? v_row[vdef] : 0 - 1);
 }
 static int screen_vers() {
-    int k, r, sel, focus, v, n;
+    int k, r, sel, focus, v, n, hvd;
     char *o;
     if (p_guest) return GO_NEXT;               // a guest has no GRUB: the hypervisor starts it
     if (!cl_v) build_vers();
     focus = 0; msg[0] = 0;
     while (1) {
         vers_sync();
+        hvd = vdef >= 0 && is_yes(v_hv[vdef]);   // Network: only where it starts the hypervisor
+        if (!hvd && focus == 4) focus = 0;
         frame("3. How it boots (GRUB's menu)", "Space: in the menu   D: the default   Tab: settings   Left/Right: change   Enter: next");
         tui_cl_draw(cl_v, ox + SX + 1, oy + SY + 1, SW - 2, 10, focus == 0, A_WIN, A_SEL, A_DIM);
         at(3, 13, "Screen size for the desktop:", A_WIN);
@@ -871,19 +898,24 @@ static int screen_vers() {
         tui_choice(ox + SX + 63, oy + SY + 13, 10, tmp, focus == 2 ? A_SEL : A_WIN);
         at(3, 12, "Menu:", A_WIN);
         tui_choice(ox + SX + 32, oy + SY + 12, 28, menus[ch_menu], focus == 3 ? A_SEL : A_WIN);
+        if (hvd) {
+            at(3, 11, "Network for the machines:", A_WIN);
+            tui_choice(ox + SX + 32, oy + SY + 11, 28, nets[ch_net], focus == 4 ? A_SEL : A_WIN);
+        }
         rule(14);
         sel = ((int *)cl_v)[TUI_CL_SEL];
         if (msg[0]) wrap(3, 15, 72, 1, msg, A_WARN);
         v = row_ver[sel];
         if (focus == 1) wrap(3, msg[0] ? 16 : 15, 72, 4, "The desktop's screen size, for the menu's desktop entries; the menu's own Screen size entry changes it at a boot.", A_WIN);
         else if (focus == 2) wrap(3, msg[0] ? 16 : 15, 72, 4, "How long the menu waits before it starts its default. 0: at once (Shift or Esc at the start still shows it).", A_WIN);
+        else if (focus == 4) wrap(3, msg[0] ? 16 : 15, 72, 4, "NAT only: the machines behind the hypervisor's router, reaching your LAN through it. Bridged: the control on your LAN with its own address, machines joining it by vm net NAME bridge. Bridged needs a wired adapter that passes other MACs (VirtualBox: Promiscuous Allow All); not Wi-Fi.", A_WIN);
         else if (focus == 3) wrap(3, msg[0] ? 16 : 15, 72, 4, "Which entries the menu has: the one it starts and the recovery entry (a root shell, /etc/rc not run: for when the system does not come up), every entry in the list, or as ticked. Ticking a line by hand makes it As ticked.", A_WIN);
         else wrap(3, msg[0] ? 16 : 15, 72, msg[0] ? 4 : 5, v >= 0 ? v_desc[v] : "Each ticked version is an entry in the disk's GRUB menu. (*) is the one it starts by itself.", A_WIN);
         tui_flush();
         k = tui_key();
         if (k == TUI_ESC) return GO_BACK;
-        if (k == TUI_F1) { help("Up and Down move; Space puts a version in the menu or takes it out; D makes it the one the menu starts (and puts it in). Tab moves to the screen size, the wait and the menu's entries (the default and recovery, every entry, or as ticked), which Left and Right change. A dimmed version cannot start on this PC, or needs a component not ticked. Enter goes on; Esc goes back."); continue; }
-        if (k == TUI_TAB) { focus = (focus + 1) % 4; continue; }
+        if (k == TUI_F1) { help("Up and Down move; Space puts a version in the menu or takes it out; D makes it the one the menu starts (and puts it in). Tab moves to the screen size, the wait, the menu's entries (the default and recovery, every entry, or as ticked) and, where it starts the hypervisor, its network (NAT only or bridged), which Left and Right change. A dimmed version cannot start on this PC, or needs a component not ticked. Enter goes on; Esc goes back."); continue; }
+        if (k == TUI_TAB) { focus = (focus + 1) % (hvd ? 5 : 4); continue; }
         if (tui_isenter(k)) {
             n = 0; r = 0; while (r < nvrow) { if (row_ver[r] >= 0 && tui_cl_get(cl_v, TUI_CL_STATE, r)) ++n; ++r; }
             if (!n) { cpy(msg, "Tick at least one version: the menu needs an entry.", LN); continue; }
@@ -892,9 +924,10 @@ static int screen_vers() {
         if (focus == 1) { if (k == TUI_LEFT && ch_size > 0) --ch_size; if (k == TUI_RIGHT && ch_size < nsizes - 1) ++ch_size; continue; }
         if (focus == 2) { if (k == TUI_LEFT && ch_wait > 0) --ch_wait; if (k == TUI_RIGHT && ch_wait < nwaits - 1) ++ch_wait; continue; }
         if (focus == 3) { if (k == TUI_LEFT && ch_menu > 0) --ch_menu; if (k == TUI_RIGHT && ch_menu < M_TICKED) ++ch_menu; msg[0] = 0; continue; }
+        if (focus == 4) { if (k == TUI_LEFT || k == TUI_RIGHT) set_net(k == TUI_RIGHT); msg[0] = 0; continue; }
         if (k == 'd' || k == 'D') {
             v = row_ver[sel];
-            if (v >= 0 && !ver_needs(v)) { vdef = v; tui_cl_put(cl_v, TUI_CL_STATE, sel, 1); msg[0] = 0; }
+            if (v >= 0 && !ver_needs(v)) { vdef = v; if (is_yes(v_hv[v])) ch_net = is_yes(v_bridged[v]); tui_cl_put(cl_v, TUI_CL_STATE, sel, 1); msg[0] = 0; }
             else if (v >= 0) cpy(msg, "That version cannot be the default: it cannot start here (its line says why).", LN);
             continue;
         }

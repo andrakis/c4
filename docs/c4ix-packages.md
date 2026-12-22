@@ -794,7 +794,7 @@ What each version added:
 | version | date | what programs can see |
 |---|---|---|
 | 1.0.0 | 2026-12-22 | the first: the version itself, in the boot line, `/proc/version` and `uname -r` |
-| 1.1.0 | 2026-12-23 | `#!` scripts: execve and spawn of a file that begins `#!` run the interpreter its first line names, as Linux's do (docs/c4ix-design.md, "#! scripts"). MINOR: a program sees it, and a script run by ash now runs the interpreter it names, not ash |
+| 1.1.0 | 2026-12-23 | `#!` scripts: execve and spawn of a file that begins `#!` run the interpreter its first line names, as Linux's do (docs/c4ix-design.md, "#! scripts"); and mmap, `SYS_MMAN` (mmap, munmap, mprotect, msync, madvise: src/c4ix/mmap.c, docs/c4ix-mmu.md), so 303 calls. MINOR: the calls grew, and a script run by ash now runs the interpreter it names, not ash |
 
 ### Why the running kernel is not replaced
 

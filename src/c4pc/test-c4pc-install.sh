@@ -23,8 +23,8 @@
 #      From the CD's packages: a disk that was copied gets their records, and
 #      an account, a file in a game's directory and one in /vm stay
 #   4. the CD's 64-bit system installs onto hd1 (reinstall: erased), menu=all:
-#      every 64-bit entry offered, the text one first; booted alone it is the
-#      64-bit system
+#      every 64-bit entry offered, the text one first, the 64-bit hypervisor
+#      both NAT and bridged; booted alone it is the 64-bit system
 #   5. setup, the text installer, its keys typed over COM1: hd1 (the
 #      64-bit C4IX: Reinstall), nothing but SSH (on at boot), vi and Doom,
 #      the short menu (the text entry, the desktop not ticked, and recovery),
@@ -232,6 +232,9 @@ boot i64 cd64 "expect:c4ix-sh" "sleep:2" "send:mount cdrom\\n" "sleep:2" \
 dfs "cat /boot/grub/grub.cfg" > $W/menu4.cfg
 [ "$(entries $W/menu4.cfg)" = "$(vers title 64 offer install)" ] && head -1 $W/menu4.cfg | grep -qxF 'set default="C4IX 64-bit, text (MMU)"' \
   && ok "4: menu=all: every 64-bit entry offered ($(entries $W/menu4.cfg | wc -l)), the text one first" || bad "4: menu=all's menu: '$(head -1 $W/menu4.cfg)', '$(entries $W/menu4.cfg | tr '\n' '|')'"
+grep -qxF 'menuentry "C4IX 64-bit: C4PC hypervisor, the control on the LAN (bridged): the machines in /vm" {' $W/menu4.cfg &&
+  grep -qE '^  multiboot /boot/c4pcw64.elf --gui \$c4pc_gui --hv --mmu --control-bridge -- --root UUID=[0-9a-f-]{36} --desktop --no-top -e vmd$' $W/menu4.cfg \
+  && ok "4: ... the 64-bit bridged hypervisor among them (c4pcw64.elf --control-bridge)" || bad "4: no 64-bit bridged hypervisor entry"
 boot d64 disk "expect:c4ix-sh" "sleep:5" "send:cat /proc/cpuinfo\\n" "expect:word size" "sleep:1" "send:shutdown\\n" "sleep:15"
 grep -aqE "word size[^:]*: 64" $W/d64.lf && ok "4: hd1 boots the 64-bit system" || bad "4: '$(grep -a 'word size' $W/d64.lf | head -1)'"
 dfs "cat /usr/lib/pkg/records/base-64.files" | grep -qE '^/bin/sh [0-9]+ [0-9a-f]{64}$' && ok "4: from the 64-bit packages" || bad "4: /usr/lib/pkg/records/base-64.files is not a package's"

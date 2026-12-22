@@ -11,10 +11,10 @@
 # what a child's maps are. At 32 bits and at 64:
 #   - without the MMU, where a map is made at the call and fork is ENOSYS:
 #     every line but the cases that need a child (prot:, fork:, procs:);
-#   - with it, on one processor and on two: maps made a page at a time as
-#     they are touched, PROT kept to, munmap's holes refused, a fork's child
-#     with copies of its parent's maps. Every line but those where two
-#     processes share what they map (noshare: plan-mmap.md M3 to come).
+#   - with it, on one processor and on two: every line. Maps made a page at
+#     a time as they are touched, PROT kept to, munmap's holes refused; a
+#     shared map one object of its file's that every process maps, so a
+#     fork's child and another program see each other's stores at once.
 # A child killed for a fault, as mmaptest's are meant to be, has the kernel
 # say so on the console: those lines are not mmaptest's.
 #   MMAP_BITS=32   that size alone
@@ -35,9 +35,8 @@ same () {   # same OUT WANT WHAT
 rm -rf $W && mkdir -p $W
 echo "  ---   mmap"
 grep -v -E '^(prot|fork|procs):' $EXP > $W/want-nofork.txt
-grep -v -E "^fork: MAP_SHARED\|MAP_ANONYMOUS|^fork: \.\.\. and the parent.s: [0-9]|^fork: a shared file map|^fork: \.\.\. the child.s store is the parent.s|^fork: \.\.\. and read\(\).s|^fork: a child maps the file itself|^fork: \.\.\. read\(\) has its store|^fork: \.\.\. and the parent.s map|^procs:" $EXP > $W/want-noshare.txt
 printf '%s\n' 'wait 4' 'mmaptest /tmp/mm nofork' 'exit' > $W/in-nofork.txt
-printf '%s\n' 'wait 4' 'mmaptest /tmp/mm noshare' 'exit' > $W/in-noshare.txt
+printf '%s\n' 'wait 4' 'mmaptest /tmp/mm' 'exit' > $W/in.txt
 run () {   # run BITS IN OUT ARGS...: a session
   local bits=$1 in=$2 out=$3; shift 3
   if [ $bits = 64 ]; then timeout 900 ./c4pc-host64w -s -m 128 -c 8000000000 -d $D64 "$@" $D64/c4ix.c4r < $in > $out 2>&1
@@ -50,8 +49,8 @@ for bits in ${MMAP_BITS:-32 64}; do
   same $W/s$bits-nommu.out $W/want-nofork.txt "$bits bits, no MMU: made at the call"
   for cpus in 1 2; do
     c=""; [ $cpus = 2 ] && c="--cpus 2 --parallel"
-    run $bits $W/in-noshare.txt $W/s$bits-mmu$cpus.out --mmu $c
-    same $W/s$bits-mmu$cpus.out $W/want-noshare.txt "$bits bits, the MMU, $cpus processor$([ $cpus = 2 ] && echo s): a page at a time, PROT, holes, fork"
+    run $bits $W/in.txt $W/s$bits-mmu$cpus.out --mmu $c
+    same $W/s$bits-mmu$cpus.out $EXP "$bits bits, the MMU, $cpus processor$([ $cpus = 2 ] && echo s): every case"
   done
 done
 [ $fail = 0 ] && [ -z "${C4_KEEP_SCRATCH:-}" ] && rm -rf "$W"   # passed: its scratch goes (failed, or C4_KEEP_SCRATCH=1: kept, for a look)

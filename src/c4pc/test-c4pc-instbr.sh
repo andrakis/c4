@@ -14,11 +14,13 @@
 #   3. booted as the CD's plain hypervisor entry (NAT), c4si -u -y -m short
 #      hd0 upgrades the disk and keeps its menu's bridged default, the menu
 #      made short: that entry and recovery
-#   4. booted as the CD's bridged entry again, c4si -y -n nat -m short hd0:
-#      -n says the NAT hypervisor, though the control is bridged
+#   4. booted as the CD's bridged entry again, the disk blank, c4si -y -n
+#      nat -m short hd0: -n says the NAT hypervisor, though the control is bridged
 # Needs c4pc.elf, c4pc.iso, .c4pc/kernel/c4ix32.c4r and .c4pc/disk.tar
 # (make c4pc.iso), QEMU with KVM (~/opt/pctools), python3 and debugfs.
 #   QEMU=path    the emulator
+#   QEMU_MEM=MB  the PC's memory, 768 if not said (at 384 a package's
+#                unpack failed now and then: "build-32 could not be unpacked")
 set -u
 cd "$(dirname "$0")/../.."
 [ -f ~/opt/pctools/env.sh ] && . ~/opt/pctools/env.sh
@@ -51,7 +53,7 @@ boot () {
     disk) k=(-boot c) ;;
   esac
   rm -f $W/$n.sock $W/$n.txt
-  timeout 1500 "$Q" -accel kvm -cpu host -smp 2 -m ${QEMU_MEM:-384} -machine pc,vmport=off -display none -no-reboot \
+  timeout 1500 "$Q" -accel kvm -cpu host -smp 2 -m ${QEMU_MEM:-768} -machine pc,vmport=off -display none -no-reboot \
     -nic user,model=e1000 -serial unix:$W/$n.sock,server=on,wait=off \
     -drive file=$D,format=raw,if=ide,index=0 "${k[@]}" 2> $W/$n-qemu.err &
   local q=$!
@@ -113,6 +115,8 @@ head -1 $W/menu3.cfg | grep -qxF 'set default="C4PC hypervisor, the control on t
   && ok "3: -m short: the bridged entry and recovery, exactly" || bad "3: -m short's entries: '$(sed -n 's/^menuentry "\(.*\)" {$/\1/p' $W/menu3.cfg | tr '\n' '|')'"
 
 # ---- 4: -n nat from the bridged hypervisor ----
+# onto a blank disk, as 1 (the installed one's swap partition not in use)
+rm -f $D; truncate -s 2G $D
 boot natinst cd-bridged "expect:c4ix-sh" "sleep:2" "send:mount cdrom\\n" "sleep:2" \
   "send:c4si -y -n nat -m short hd0\\n" "expect:c4si: done" "sleep:2" \
   "send:shutdown\\n" "sleep:15"

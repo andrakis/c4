@@ -204,12 +204,14 @@ static char *sys_items[N_SYSI] = { "C4IX, its desktop", "C4IX, its text console"
 static char *sys_names[N_SYSI] = { "c4ix", "c4ix-text", "c4ke", "c4dos", "linux-openrisc1000", "iso" };
 static int sys_mb[N_SYSI] = { 256, 128, 128, 256, 64, 256 };
 // ... and on the 64-bit hypervisor (c4pcw64.elf: this desktop 64-bit too),
-// C4IX's 64-bit system alone: vm create makes a machine of its hypervisor's
-// word (bits=64 there), and has no 64-bit C4KE, C4DOS or OpenRISC
-enum { N_SYSI64 = 3 };
-static char *sys_items64[N_SYSI64] = { "C4IX 64-bit, its desktop", "C4IX 64-bit, its text console", "C4IX 64-bit, an ISO file as its CD" };
-static char *sys_names64[N_SYSI64] = { "c4ix", "c4ix-text", "iso" };
-static int sys_mb64[N_SYSI64] = { 256, 128, 256 };
+// the systems of 64-bit words: vm create makes a machine of its hypervisor's
+// word (bits=64 there); C4DOS's is its BUILD floppy (grin and the games are
+// 32-bit only), and OpenRISC is libjs's alone
+enum { N_SYSI64 = 5 };
+static char *sys_items64[N_SYSI64] = { "C4IX 64-bit, its desktop", "C4IX 64-bit, its text console", "C4KE 64-bit, at its shell",
+                                       "C4DOS 64-bit, its BUILD floppy", "C4IX 64-bit, an ISO file as its CD" };
+static char *sys_names64[N_SYSI64] = { "c4ix", "c4ix-text", "c4ke", "c4dos", "iso" };
+static int sys_mb64[N_SYSI64] = { 256, 128, 128, 256, 256 };
 // the list Create VM offers: this word's (sys_pick)
 static char **sysv_items, **sysv_names;
 static int *sysv_mb, sysv_n, sysv_iso = SYS_ISO;
@@ -968,7 +970,9 @@ static void bootfrom_args(struct machines *t, int disk) {
         line_get(cfg, "system", sys, 40);
         if (keep[0]) ui_cpy(fv(t, F_ARCH), keep);
         else if (!memcmp(fv(t, F_KERNEL), "host:", 5)) ui_cpy(fv(t, F_ARCH), same(sys, "c4dos") ? "host:c4dos" : "host:c4ix");
-        else ui_cpy(fv(t, F_ARCH), same(sys, "c4dos") ? "/vm/images/c4dos.tar" : sizeof(int) == 8 ? "/vm/images/c4ix64.tar" : "/vm/images/c4ix.tar");
+        else if (sizeof(int) == 8)
+            ui_cpy(fv(t, F_ARCH), same(sys, "c4dos") ? "/vm/images/c4dos64.tar" : same(sys, "c4ke") ? "/vm/images/c4ke64.tar" : "/vm/images/c4ix64.tar");
+        else ui_cpy(fv(t, F_ARCH), same(sys, "c4dos") ? "/vm/images/c4dos.tar" : "/vm/images/c4ix.tar");
     }
     t->fcaret[F_ARGS] = ui_len(fv(t, F_ARGS)); t->fcaret[F_ARCH] = ui_len(fv(t, F_ARCH));
 }

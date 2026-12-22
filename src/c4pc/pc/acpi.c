@@ -26,7 +26,8 @@
  *
  * Restart: the FADT's RESET_REG where it has one in I/O space, then the
  * chipset's reset control at 0xCF9, then the keyboard controller's pulse
- * (0xFE to 0x64), then a triple fault.
+ * (0xFE to 0x64), then a triple fault, half a second apart, with the
+ * other processors parked and the devices stopped first (pc.c power_off).
  */
 #include "../c4pc.h"
 #include "../clib.h"
@@ -230,14 +231,27 @@ void acpi_off(void) {
   for (volatile int i = 0; i < 10000000; i++) ;
 }
 
+/* us microseconds, roughly: a read of port 80h is about one, wherever
+ * (a VM's exit, the ISA bus's), and needs no clock or interrupt */
+static void udelay(u32 us) { for (u32 i = 0; i < us; i++) (void)inb(0x80); }
+/* the serial line's word on which way is being tried: a hang shows where */
+static void say(const char *s) {
+  while (*s) { for (int i = 0; i < 10000 && !(inb(0x3FD) & 0x20); i++) ; outb(0x3F8, (u8)*s++); }
+}
+/* Each way given half a second before the next: they were a few ms
+ * apart, and a second reset (and at last a triple fault) arrived while
+ * VMware was still doing the first. Called with interrupts off and the
+ * other processors parked (pc.c power_off) */
 void acpi_reset(void) {
-  if (reset_ok) outb(reset_port, reset_val);
-  for (volatile int i = 0; i < 1000000; i++) ;
-  outb(0xCF9, 0x02); for (volatile int i = 0; i < 1000; i++) ; outb(0xCF9, 0x06);
-  for (volatile int i = 0; i < 1000000; i++) ;
-  for (int i = 0; i < 100000 && (inb(0x64) & 2); i++) ;
+  if (reset_ok) { say("c4pc: restart: ACPI reset register\r\n"); outb(reset_port, reset_val); udelay(500000); }
+  say("c4pc: restart: 0xCF9\r\n");
+  outb(0xCF9, 0x02); udelay(10); outb(0xCF9, 0x06);
+  udelay(500000);
+  say("c4pc: restart: the keyboard controller\r\n");
+  for (int i = 0; i < 100000 && (inb(0x64) & 2); i++) udelay(1);
   outb(0x64, 0xFE);
-  for (volatile int i = 0; i < 1000000; i++) ;
+  udelay(500000);
+  say("c4pc: restart: a triple fault\r\n");
   /* a triple fault: no IDT at all, then an interrupt */
   static const struct { uint16_t lim; uintptr_t base; } __attribute__((packed)) none = { 0, 0 };
   __asm__ volatile("lidt %0; int3" : : "m"(none));

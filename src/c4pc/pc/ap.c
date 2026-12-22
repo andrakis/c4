@@ -249,6 +249,35 @@ void plat_kick(int k, volatile int *kick) {
   /* only one that waits: an IPI to a running processor is a VM exit for nothing */
   if (__atomic_load_n(&sleeping[k], __ATOMIC_SEQ_CST)) send((u32)apic_id[k], 0x4000 | WAKE_VEC);
 }
+/* ---- the PC stopping: every other processor parked (pc.c power_off) ----
+ * Before a restart: a reset written while other processors run (the
+ * engine's loops, a hlt with interrupts on that the tick's IPIs end)
+ * hung VMware Workstation's process itself. Each is sent an NMI, which
+ * no cli holds back; its handler (pc.c isr, vector 2) counts itself and
+ * stays in cli; hlt, where no interrupt but another NMI, INIT or SMI
+ * ends it, and the NMI it is in holds off another until an iret it
+ * never does. Then INIT puts them in wait-for-SIPI, as a reset leaves
+ * them. How many answered; ncpu - 1 is every one */
+static volatile int parking, parked;
+int ap_parking(void) { return parking; }
+void ap_park_here(void) {
+  __atomic_add_fetch(&parked, 1, __ATOMIC_SEQ_CST);
+  for (;;) __asm__ volatile("cli; hlt");
+}
+int ap_park_all(void) {
+  if (ncpu < 2 || !lapic) return 0;
+  __atomic_store_n(&parking, 1, __ATOMIC_SEQ_CST);
+  send(0, 0x000C4400);                            /* NMI, to all but this one */
+  for (u32 n = 0; n < 200000 && __atomic_load_n(&parked, __ATOMIC_SEQ_CST) < ncpu - 1; n++) {
+    __asm__ volatile("inb $0x80, %%al" : : : "eax");   /* ~1 us each: no clock needed, interrupts off */
+  }
+  int got = __atomic_load_n(&parked, __ATOMIC_SEQ_CST);
+  send(0, 0x000C4500);                            /* INIT, to all but this one */
+  for (u32 n = 0; n < 10000; n++) __asm__ volatile("inb $0x80, %%al" : : : "eax");
+  return got;
+}
+int ap_count(void) { return ncpu; }
+
 /* the boot processor's tick: a processor whose wait has come to its end, woken */
 void ap_tick(void) {
   if (ncpu < 2) return;

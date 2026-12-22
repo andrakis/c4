@@ -1,12 +1,12 @@
 /* This is a generated file, don't edit */
 
-#define NUM_APPLETS 50
+#define NUM_APPLETS 51
 #define KNOWN_APPNAME_OFFSETS 4
 
 const uint16_t applet_nameofs[] ALIGN2 = {
 81,
 152,
-216,
+225,
 };
 
 const char applet_names[] ALIGN1 = ""
@@ -57,6 +57,7 @@ const char applet_names[] ALIGN1 = ""
 "touch" "\0"
 "true" "\0"
 "udpsvd" "\0"
+"uname" "\0"
 "wc" "\0"
 "wget" "\0"
 "whoami" "\0"
@@ -109,9 +110,10 @@ const char applet_names[] ALIGN1 = ""
 #define APPLET_NO_touch 44
 #define APPLET_NO_true 45
 #define APPLET_NO_udpsvd 46
-#define APPLET_NO_wc 47
-#define APPLET_NO_wget 48
-#define APPLET_NO_whoami 49
+#define APPLET_NO_uname 47
+#define APPLET_NO_wc 48
+#define APPLET_NO_wget 49
+#define APPLET_NO_whoami 50
 
 #ifndef SKIP_applet_main
 int (*const applet_main[])(int argc, char **argv) = {
@@ -162,6 +164,7 @@ telnet_main,
 touch_main,
 true_main,
 tcpudpsvd_main,
+uname_main,
 wc_main,
 wget_main,
 whoami_main,
@@ -192,6 +195,7 @@ const uint8_t applet_install_loc[] ALIGN1 = {
 0x31,
 0x33,
 0x11,
+0x13,
 0x33,
-0x33,
+0x03,
 };

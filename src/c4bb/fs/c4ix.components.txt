@@ -54,7 +54,7 @@ description: Busybox's tools beside C4IX's own: grep, head, tail, mv, rm,
  server the FTP component runs; with the MMU, ash (/bin/ash), install
  (/bin/install, as on Linux) and the tools a ./configure script runs (sed,
  awk, sort, find and the rest).
-paths: /bin/busybox /bin/busybox-mmu /usr/busybox/ /bin/ash /bin/ksh /bin/install /bin/addgroup /bin/adduser /bin/chpasswd /bin/delgroup /bin/deluser /bin/false /bin/groups /bin/id /bin/login /bin/true /bin/whoami
+paths: /bin/busybox /bin/busybox-mmu /usr/busybox/ /bin/ash /bin/ksh /bin/install /bin/uname /bin/addgroup /bin/adduser /bin/chpasswd /bin/delgroup /bin/deluser /bin/false /bin/groups /bin/id /bin/login /bin/true /bin/whoami
 
 name: desktop
 group: desktop
@@ -196,7 +196,7 @@ description: The C compilers (c4cc, cc, c4sc, and c99: cc driven as gcc
  is), the linker (c4rlink, also ld) and tools (c4rdump, cpp), c4sp, c4th,
  c4m and C4KE's kernel, with the headers and libraries to build C4IX's
  programs on C4IX.
-paths: /bin/c4cc /bin/c4rlink /bin/ld /bin/c4rdump /bin/cpp /bin/c4sp /bin/c4th /bin/c4sc /bin/cc /bin/c99 /bin/c4m /usr/include/ /usr/lib/ /usr/c4ke.c4r
+paths: /bin/c4cc /bin/c4rlink /bin/ld /bin/c4rdump /bin/cpp /bin/c4sp /bin/c4th /bin/c4sc /bin/cc /bin/c99 /bin/c4configure /usr/share/misc/ /bin/c4m /usr/include/ /usr/lib/ /usr/c4ke.c4r
 
 name: src
 group: development

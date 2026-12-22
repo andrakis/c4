@@ -193,18 +193,27 @@ static void vfs_proc(struct vnode *vn) {
         vn->size = blk_stat_text(vn->data);
         return;
     }
-    // /proc/version: what this kernel is, "name value" a line: C4IX, its
-    // release, its word size, its image's size and id (vfs_imgsum), and its
-    // system calls
+    // /proc/version: what this kernel is. First a line as Linux's says it,
+    // "C4IX version 1.0.0 (64-bit, 302 calls)", then "name value" a line:
+    // C4IX, its release (1, as since 2026-12-17, which setup, the desktop's
+    // installer, c4exporter and the tests read), its word size, its image's
+    // size and id (vfs_imgsum), its version (C4IX_VERSION: libc's uname -r)
+    // and its system calls (what pkg and sh compare, older ones too)
     if (vn->name[0] == 'v') {
-        if (!vn_grow(vn, 160)) return;
+        if (!vn_grow(vn, 256)) return;
         vfs_imgsum();
-        n = vfs_puts(vn->data, 0, "sysname C4IX\nrelease 1\nbits ");
+        n = vfs_puts(vn->data, 0, "C4IX version " C4IX_VERSION " (");
+        n = n + vfs_dec(vn->data + n, (int)sizeof(int) * 8);
+        n = vfs_puts(vn->data, n, "-bit, ");
+        n = n + vfs_dec(vn->data + n, SYS_TOP);
+        n = vfs_puts(vn->data, n, " calls)\n");
+        n = vfs_puts(vn->data, n, "sysname C4IX\nrelease 1\nbits ");
         n = n + vfs_dec(vn->data + n, (int)sizeof(int) * 8);
         n = vfs_puts(vn->data, n, "\nimage ");
         n = n + vfs_dec(vn->data + n, vfs_imgkb);
         vn->data[n++] = ' ';
         n = n + vfs_hex8(vn->data + n, vfs_imgid);
+        n = vfs_puts(vn->data, n, "\nversion " C4IX_VERSION);
         // one past its last system call (SYS_TOP): what pkg holds a newer
         // system's packages to (pkg.c, hold_back)
         n = vfs_puts(vn->data, n, "\ncalls ");

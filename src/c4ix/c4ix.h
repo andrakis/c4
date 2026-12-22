@@ -1684,6 +1684,21 @@ void mm_reading(struct vnode *vn, c4off pos, int n);
 void mm_truncated(struct vnode *vn, c4off len);
 int  mm_sync();
 int  mm_maps_text(struct task *t, char *d, int cap);
+// ... under the window (plan-mmap.md M2): a page's entry bits from its map
+// (0 PROT_NONE, -1 none: a hole), its frame filled at its first use, and a
+// map of a file's pages made before a fork; and mmu.c's side: a map's region,
+// a page reached by the kernel, made at all, made empty again, its PROT
+int  mm_pgflags(struct task *t, int va);
+void mm_pgfill(struct task *t, int va, char *f);
+int  mm_prefork(struct task *t);
+int  mmu_window();
+int  mmu_mapregion(struct task *t, int n);
+int  mmu_objregion(int n);
+void mmu_objfree(int va);
+int  mmu_mapkern(struct task *t, int va);
+int  mmu_mapstate(struct task *t, int va);
+int  mmu_mapdrop(struct task *t, int va, int n);
+void mmu_mapprot(struct task *t, int va, int n, int fl);
 // A user task's memory. Without the MMU these are malloc and free.
 // umalloc: whole pages, the kernel's until mmu_adopt gives them to the
 // task they were made for (its stack, image, arguments); ufree gives such

@@ -9,6 +9,7 @@
 //
 //   mmaptest DIR          the test, its files in DIR
 //   mmaptest DIR nofork   ... the cases that need a child left out
+//   mmaptest DIR noshare  ... those where two processes share a map left out
 //   mmaptest peer FILE    what the "procs" case runs: another program with
 //                         FILE mapped, which waits for the first's store
 //                         and answers it
@@ -36,6 +37,7 @@ char *tdir;                      // DIR
 static char path[256];
 static char buf[4 * 4096];
 int forks;                       // fork works
+int shares = 1;                  // and two processes share what they map shared
 
 static char *ename(int e) {
     static char other[32];
@@ -329,16 +331,18 @@ static void forked(char *dir) {
     int fd, pid, st, i, a[2], b[2];
     char c;
     // MAP_SHARED|MAP_ANONYMOUS: one counter
-    n = (int *)mmap(0, PG, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
-    if ((char *)n == MAP_FAILED) { say("fork: a shared anonymous page", 0); return; }
-    *n = 0;
-    fflush(stdout);
-    if ((pid = fork()) == 0) { i = 0; while (i < 1000) { *n = *n + 1; ++i; } _exit(0); }
-    waitpid(pid, &st, 0);
-    printf("fork: MAP_SHARED|MAP_ANONYMOUS: the child's 1000: %d\n", *n);
-    i = 0; while (i < 1000) { *n = *n + 1; ++i; }
-    printf("fork: ... and the parent's: %d\n", *n);
-    munmap((char *)n, PG);
+    if (shares) {
+        n = (int *)mmap(0, PG, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+        if ((char *)n == MAP_FAILED) { say("fork: a shared anonymous page", 0); return; }
+        *n = 0;
+        fflush(stdout);
+        if ((pid = fork()) == 0) { i = 0; while (i < 1000) { *n = *n + 1; ++i; } _exit(0); }
+        waitpid(pid, &st, 0);
+        printf("fork: MAP_SHARED|MAP_ANONYMOUS: the child's 1000: %d\n", *n);
+        i = 0; while (i < 1000) { *n = *n + 1; ++i; }
+        printf("fork: ... and the parent's: %d\n", *n);
+        munmap((char *)n, PG);
+    }
     // MAP_PRIVATE, both ways
     p = mmap(0, PG, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     p[0] = 'P';
@@ -384,6 +388,7 @@ static void forked(char *dir) {
     close(a[0]); close(a[1]); close(b[0]); close(b[1]);
     munmap(p, 3 * PG);
     close(fd);
+    if (!shares) { unlink(path); return; }
     // a shared file map, the parent's and the child's
     mkfile(path, 2 * PG);
     fd = open(path, O_RDWR);
@@ -589,7 +594,8 @@ int main(int argc, char **argv) {
     char *dir;
     int pid, st;
     if (argc == 3 && !strcmp(argv[1], "peer")) return peer(argv[2]);
-    if (argc != 2 && !(argc == 3 && !strcmp(argv[2], "nofork"))) { printf("usage: mmaptest DIR [nofork]\n"); return 2; }
+    if (argc != 2 && !(argc == 3 && (!strcmp(argv[2], "nofork") || !strcmp(argv[2], "noshare")))) { printf("usage: mmaptest DIR [nofork | noshare]\n"); return 2; }
+    if (argc == 3 && !strcmp(argv[2], "noshare")) shares = 0;
     dir = argv[1];
     tdir = dir;
     // self: the program, for exec
@@ -598,7 +604,7 @@ int main(int argc, char **argv) {
     mkdir(dir, 0755);
     fflush(stdout);
     if ((pid = fork()) == 0) _exit(0);
-    forks = pid > 0 && argc == 2;
+    forks = pid > 0 && (argc == 2 || !shares);
     if (pid > 0) waitpid(pid, &st, 0);
     printf("mmaptest: start\n");
     anon();
@@ -608,7 +614,7 @@ int main(int argc, char **argv) {
     shared(dir);
     preads(dir);
     if (forks) forked(dir);
-    if (forks) procs(dir);
+    if (forks && shares) procs(dir);
     zero();
     fixed(dir);
     advise();

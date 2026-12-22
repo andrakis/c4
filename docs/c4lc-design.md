@@ -2307,6 +2307,56 @@ also has c4fc refuse a VLA. test-c4ix-c99 has a VLA declared after a
 setjmp that 2,000 longjmps come back over, and `__STDC_VERSION__`, run by
 `c99` on C4IX against gcc.
 
+### 14.29 Faster compiles: headers read once, small integers, a macro table (2026-12-23)
+
+`./configure` on C4IX was 91% compiling (helios
+`~/gate/plans/compiler-speed-investigation.md`): a run of pcre2's that
+answered its checks from `config.cache` cost 9% of the first. A check
+with autoconf's usual includes cost 3,019 M instructions in C4IX, 82% of
+them preprocessing. Every C4IX header is a stub that includes `libc.h`
+(36 KB), and the preprocessor lexed each `#include` in full: 21 includes
+read libc.h about ten times. Profiled natively (`c4sc-host32` under
+callgrind), three things made the cost:
+
+- **A header read once is not lexed again** (`pp:include`, c4lc-pp.lisp).
+  When a file's tokens are all one `#ifndef G` ... `#endif`, with nothing
+  after it but the rest of the `#endif`'s line and no `#else` or `#elif` of
+  its own, its text and G go in `pp:guards`. A later `#include` that reads
+  the same text while G is defined would give nothing, and is skipped:
+  GCC's multiple-include optimisation. It's keyed by the text, not the path,
+  so `sys/../libc.h` is `libc.h`, and no link can fool it. The file is
+  still read and numbered (`lex:fileno`) as `lex:file` did, so messages and
+  `-g`'s file table are as they were.
+- **Small integers are made once** (`gc_ints`, c4sp's gc.h and cells.h).
+  Every integer was a heap cell, and integers were 57% of the cells a
+  compile made, mostly the lexer's positions and characters. -16 to 4095
+  are now 4,112 cells made by `gc_init`, outside the arena, so the collector
+  never marks or sweeps them. `mk_int` hands out the one cell for a value,
+  and nothing writes into an integer cell once made.
+- **The macros are a table** (`table:`, c4sp-design 7). `pp:find` searched
+  a list name by name, and `pp:define!` rebuilt the whole list to undefine
+  first, about a third of a compile between them. `pp:macros` is now a
+  hashed table.
+
+The compiler's output is unchanged: 4,772 units of the 64-bit disk, the
+images and the CD, each compiled by the new compiler and the old one
+(2,919 at 32 bits, 1,853 at 64), came out byte for byte the same, as did
+the probe files with and without `-g -O` at both sizes. c4fc needs no
+change: its bytes are still c4lc's (`C4FC_GEN_SWEEP`).
+
+| | before | after |
+|---|---:|---:|
+| the check, natively (x86 instructions) | 1,071 M | 249 M |
+| the check in C4IX (`c99 -c`) | 3,019 M | 728 M |
+| preprocessing it (`c99 -E`) | 2,482 M | 269 M |
+| the check with configure's `-g -O2` | 3,668 M | 1,255 M |
+| pcre2's whole configure in C4IX | 110 G | 52 G |
+| ... its wall time (c4pc-host on helios) | 545 s | 308 s |
+
+With `-g -O2`, c4sc's optimiser (`-O`) and the source map are now about
+40% of a check. They're also the package's build flags, so configure keeps
+them.
+
 ## 15. Source maps: `-g` (track S, S0-S2, 2026-10-24)
 
 docs/c4-explorer.md §2 is the design. This section records what c4lc does.

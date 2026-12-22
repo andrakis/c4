@@ -993,6 +993,8 @@ with nothing shown). On one CPU, a spinner at -3 beside one at 0 gets
     directory. The trap resumes it from a freshly forged frame
     (`sched_reload`) rather than from its trap registers, and the old
     stack, which the handler is standing on, is freed at the next trap.
+    Since kernel 1.1.0 (2026-12-23) a `#!` script runs its interpreter
+    (6.1, "#! scripts").
   - *`SYS_ENVIRON`*. The kernel keeps the environment execve passed
     (`env_vec`), and a spawned task gets a copy of its spawner's. libc's
     `getenv` reads it in on first use.
@@ -2290,6 +2292,76 @@ an empty word); shlang goes through the language above, a section at a
 time. `make test-ssh` checks the same through an SSH login: `ssh
 root@HOST 'echo "a  b" c'` prints `a  b c`, and a quoted `sshd add` line
 arrives whole.
+
+### #! scripts (2026-12-23, kernel 1.1.0)
+
+A file that begins `#!` is a script, and running it runs the interpreter its
+first line names, as Linux's `binfmt_script` does. Both ways of running a
+program do it: `SYS_EXECVE` (ash, Busybox, libc's `execv*`, an SSH login)
+and `SYS_SPAWN` (C4IX's `sh`, libc4ix's `spawn`). `loader_shebang`
+(`loader.c`) looks before `c4r_load` does, and hands it the interpreter
+instead. What the kernel starts itself (init's programs, `task_spawn`) is
+a program, never a script.
+
+- **The line** is in the file's first 128 bytes: `#!`, maybe blanks (spaces
+  and tabs), the interpreter's path, then after blanks one argument, the rest
+  of the line less the blanks that end it. So `#!/usr/busybox/mmu/bin/sed -f`
+  gives sed `-f`, and `#!/bin/x -a -b` gives one argument, `-a -b`, as on
+  Linux. A carriage return is part of the line, as on Linux too.
+- **The arguments** are `INTERP [ARG] PATH ARGV[1] ...`: PATH is the script
+  as the caller named it, and the caller's own `argv[0]` goes. `./t.sh x`
+  under `#! /bin/ash -e` is `/bin/ash -e ./t.sh x`.
+- **An interpreter may be a script itself.** The rewrite is done again on
+  the new argv, up to four scripts deep. A fifth is refused with ELOOP, so a
+  script that names itself, or two that name each other, stop at once.
+- **Who may run it.** The script needs an x bit for the caller (EACCES
+  otherwise; root needs one too, as for a program with a mode). The
+  interpreter is then loaded as any program is, its own x bit checked. Its
+  setuid and setgid bits count, the script's do not, as on Linux.
+- **The task** is named for the script, as Linux names it (`ps` shows
+  `t.sh`, not `ash`). Its `/proc/self/exe` is the interpreter's.
+- **What fails, and how**:
+
+  | case | execve's errno | spawn's answer (C4IX's `sh`) |
+  |---|---|---|
+  | the interpreter is not there | ENOENT | SPAWN_BAD: "cannot load", and the kernel's line "SCRIPT: its interpreter X is not there" |
+  | more than four scripts deep | ELOOP | SPAWN_BAD: "SCRIPT: scripts more than 4 deep" |
+  | no x bit on the script | EACCES | SPAWN_ACCES: "permission denied" |
+  | `#!` with no interpreter, or one past the 128 bytes | ENOEXEC | SPAWN_BAD: "no interpreter on its #! line" |
+  | the interpreter is no program | ENOEXEC (libc: the file is there) | SPAWN_BAD, the loader's own reason |
+
+  Spawn says SPAWN_BAD rather than SPAWN_NOENT for a missing interpreter:
+  `sh` would read SPAWN_NOENT as "no such command" and try its next
+  candidate name, when the script is there. The kernel logs why, and `sh`
+  prints the log's line ("sh: the kernel says: ...").
+- **Before 1.1.0** a script with `#!` was "not a .c4r" like any text. ash
+  then ran it itself (execve's ENOEXEC: a shell runs such a file as its own
+  script), whatever its line said, and C4IX's `sh` said "cannot load". Now
+  the line decides. A file without `#!` is as before: ash runs it, and
+  `sh` cannot.
+
+**configure still needs `c4configure`** (checked 2026-12-23 with pcre2's,
+autoconf 2.72). An autoconf script begins `#! /bin/sh`, and C4IX's
+`/bin/sh` is its own shell, which has no `exec` builtin. Run directly,
+`./configure --version` now runs under that shell and stops in autoconf's
+first lines, where the script runs itself again in a better shell (`exec
+$CONFIG_SHELL "$as_myself"`): "sh: cannot find exec", status 255. It does so
+from ash and from `sh`, with CONFIG_SHELL set or not. `ash ./configure
+--version` works. Before 1.1.0, ash ran `./configure` itself (the ENOEXEC
+fallback above), so from ash a direct run got past this point. It still
+needed what `c4configure` gives (C4IX's config.guess and config.sub, Busybox
+first on PATH, CC=c99). So `c4configure`, unchanged, which runs `ash
+./configure`, is the way to run configure. An `exec` builtin in C4IX's `sh`
+is what a direct run would need first; what autoconf would then pick as its
+shell is untested.
+
+**The test:** `make test-c4ix-shebang` (`src/c4pc/test-c4ix-shebang.sh`, in
+test-c4pc), at 32 and 64 bits. From ash and from C4IX's `sh` it runs a
+`#! /bin/ash -e` script with arguments, a `#!/usr/busybox/mmu/bin/sed -f`
+one on stdin and on a file, a script that runs both, and one whose
+interpreter is a script given an argument. Busybox's `env` then says each
+refusal's errno: a missing interpreter, a script that names itself, one with
+no x bit, an empty `#!` line and an interpreter past 128 bytes.
 
 ## 6.2 The C4KE compatibility layer (2026-08-05)
 

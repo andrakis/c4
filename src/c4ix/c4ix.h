@@ -18,8 +18,8 @@
 // (tools/mkpkg.py reads it here; its --published refuses a kernel image
 // that changed under a version already out) say it. 1.0.0 is the first:
 // /proc/version had said release 1 since 2026-12-17, and the packages are
-// 1-c4.N.
-#define C4IX_VERSION "1.0.0"
+// 1-c4.N. 1.1.0 (2026-12-23): #! scripts run (loader.c, loader_shebang).
+#define C4IX_VERSION "1.1.0"
 
 // ---- host detection (host.c) ----
 // __c4_info() bit values, mirroring c4m.c's C4I_* enum. boot.c refuses
@@ -1562,6 +1562,7 @@ struct c4r_image {
 };
 
 int          c4r_load(char *path, struct c4r_image *img);
+int          loader_shebang(char **path, int *argc, char ***argv, char **blk);   // a #! script's interpreter and arguments (loader.c)
 void         c4r_unload(struct c4r_image *img);   // free all of it
 void         loader_switch(struct task *t);       // point -fpic libraries at t's data
 struct task *task_spawn(char *path, int argc, int argv);

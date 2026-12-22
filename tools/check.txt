@@ -166,6 +166,7 @@ test-c4ix-tail       in     of=test-c4pc
 test-c4ix-ash        in     of=test-c4pc
 test-c4ix-c99        in     of=test-c4pc
 test-c4ix-configure  in     of=test-c4pc
+test-c4ix-shebang    in     of=test-c4pc
 test-c4ix-times      in     of=test-c4pc
 test-c4ix-users      in     of=test-c4pc
 test-c4ix-diskload   full   needs=e2fsprogs

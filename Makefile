@@ -1817,7 +1817,7 @@ C4TH_OS_PROG := src/c4th/forth/core.f src/c4th/tests/self1.f src/c4th/tests/run-
 # The kernels announce themselves; only the program's own output is
 # being compared.
 C4TH_KE_FILTER := grep -v "^c4ke\|^lc4r\|^ \|^$$\|Have a nice"
-C4TH_IX_MASK := sed -E -e 's/[0-9]+ cycles/N cycles/g' -e 's/info 0x[0-9a-f]+/info 0xHH/'
+C4TH_IX_MASK := sed -E -e 's/[0-9]+ cycles/N cycles/g' -e 's/info 0x[0-9a-f]+/info 0xHH/' -e 's/^(c4ix: C4IX )[0-9]+\.[0-9]+\.[0-9]+, [0-9]+-bit, [0-9]+ calls/\1V, N-bit, N calls/'
 
 c4dos-c4th: c4dos-clock.c4r c4th.c4r $(SRCS)/c4dos/fs/CONFIG.SYS
 	@mkdir -p c4dos-c4th
@@ -3752,7 +3752,7 @@ C4PC.COM: $(C4PC_SRC)/dos/start.S $(C4PC_SRC)/dos/c4pcload.c $(C4PC_SRC)/dos/com
 # C4IX's programs this tree has that a C4PC_IMAGES built from another may
 # not (mount, umount, df, cp: the CD's), built as build-images.sh builds
 # them, and laid on the boot disk over its own, named in its manifest's BIN_ALL
-C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot c4si setup cc nice pin hostcp top vm detach eject ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter ln ls touch sntp mkfifo
+C4PC_IX_NEW := mount umount df cp mkfs chmod shutdown reboot c4si setup cc nice pin hostcp top vm detach eject ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter ln ls touch sntp mkfifo c4configure
 # What these are built with, by what it is and not by its date: a compiler or
 # a linker made again and different makes every program of .c4pc/bin and
 # .c4pc/lib again. Until 2026-12-18 none of them named it, and an ISO for
@@ -4203,6 +4203,12 @@ PHONY += test-c4ix-ash
 test-c4ix-c99: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-c99.sh
 PHONY += test-c4ix-c99
+# configure step 4 (test-c4ix-configure.sh, which test-c4pc runs too):
+# uname, config.guess and config.sub saying c4m32/c4m64-unknown-c4ix, and
+# c4configure putting them in a package and running its configure under ash
+test-c4ix-configure: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-configure.sh
+PHONY += test-c4ix-configure
 # modes and owners, stored and said (test-c4ix-modes.sh, which test-c4pc
 # runs too; docs/c4ix-files.md F3): umask, chmod's twelve bits, chown, on a
 # disk and in the RAM, 32 and 64 bits; debugfs and e2fsck check the disk
@@ -4552,7 +4558,7 @@ C4IX_PROGS := c4ix-hello.c4r c4ix-uhello.c4r c4ix-echo.c4r c4ix-wc.c4r \
               c4ix-spin.c4r c4ix-pin.c4r c4ix-nice.c4r c4ix-fmt.c4r c4ix-gui.c4r c4ix-desktop.c4r \
               c4ix-b4ke.c4r c4ix-cc.c4r c4ix-dmesg.c4r c4ix-free.c4r c4ix-mount.c4r c4ix-umount.c4r \
               c4ix-df.c4r c4ix-cp.c4r c4ix-mkfs.c4r c4ix-chmod.c4r \
-              c4ix-shutdown.c4r c4ix-reboot.c4r c4ix-c4si.c4r c4ix-hostname.c4r c4ix-stty.c4r c4ix-ln.c4r c4ix-touch.c4r c4ix-sntp.c4r c4ix-mkfifo.c4r $(C4IX_ARC_PROGS)
+              c4ix-shutdown.c4r c4ix-reboot.c4r c4ix-c4si.c4r c4ix-hostname.c4r c4ix-stty.c4r c4ix-ln.c4r c4ix-touch.c4r c4ix-sntp.c4r c4ix-mkfifo.c4r c4ix-c4configure.c4r $(C4IX_ARC_PROGS)
 # test-c4pc64.sh's (c4pc64-test-deps, above): the programs, and the
 # library ls loads beside them
 c4pc64-progs: $(C4IX_PROGS) libc4ix.c4s
@@ -4570,7 +4576,9 @@ C4IX_ARGS := --demo c4ix-hello.c4r c4ix-uhello.c4r c4ix-echo.c4r c4ix-wc.c4r \
 # native c4m reports 0xf2, c4m interpreted by plain c4 reports 0x83
 # (no high-resolution timer, signals or floating point down there).
 # The line below it says in words what actually matters.
-C4IX_MASK := sed -E -e 's/[0-9]+ cycles/N cycles/g' -e 's/info 0x[0-9a-f]+/info 0xHH/'
+# (the boot's version line: c4ix.h's C4IX_VERSION and SYS_TOP masked, so
+# that a bump of either changes no transcript)
+C4IX_MASK := sed -E -e 's/[0-9]+ cycles/N cycles/g' -e 's/info 0x[0-9a-f]+/info 0xHH/' -e 's/^(c4ix: C4IX )[0-9]+\.[0-9]+\.[0-9]+, [0-9]+-bit, [0-9]+ calls/\1V, N-bit, N calls/'
 # C4IX targets c4m. It is not a plain-c4 program and does not try to
 # be: its images use the extended opcodes (C4CY, PUTC) and indirect
 # calls (JSRI/JSRS) that the base VM does not have. c4m is the layer

@@ -2,7 +2,7 @@
  * Automatically generated C config: don't edit
  * Busybox version: 1.37.0
  */
-#define AUTOCONF_TIMESTAMP "2026-12-16 07:26:51 UTC"
+#define AUTOCONF_TIMESTAMP "2026-12-22 07:31:08 UTC"
 
 #define CONFIG_HAVE_DOT_CONFIG 1
 #define ENABLE_HAVE_DOT_CONFIG 1
@@ -1488,11 +1488,15 @@
 #define ENABLE_TTY 0
 #define IF_TTY(...)
 #define IF_NOT_TTY(...) __VA_ARGS__
-#undef CONFIG_UNAME
-#define ENABLE_UNAME 0
-#define IF_UNAME(...)
-#define IF_NOT_UNAME(...) __VA_ARGS__
-#define CONFIG_UNAME_OSNAME ""
+#define CONFIG_UNAME 1
+#define ENABLE_UNAME 1
+#ifdef MAKE_SUID
+# define IF_UNAME(...) __VA_ARGS__ "CONFIG_UNAME"
+#else
+# define IF_UNAME(...) __VA_ARGS__
+#endif
+#define IF_NOT_UNAME(...)
+#define CONFIG_UNAME_OSNAME "C4IX"
 #define ENABLE_UNAME_OSNAME 1
 #ifdef MAKE_SUID
 # define IF_UNAME_OSNAME(...) __VA_ARGS__ "CONFIG_UNAME_OSNAME"

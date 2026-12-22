@@ -1,5 +1,6 @@
 // sys/utsname.h -- the system's names (uname, posix.c): C4IX, the host's
-// name (gethostname), and the machine, c4
+// name (gethostname), the kernel's version (/proc/version), and the
+// machine, the C4 VM's word size: c4m32 or c4m64
 
 #ifndef __C4IX_SYS_UTSNAME_H
 #define __C4IX_SYS_UTSNAME_H 1

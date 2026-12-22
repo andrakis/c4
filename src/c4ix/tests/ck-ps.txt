@@ -1,4 +1,5 @@
 C4IX booting, N cycles spent loading the kernel image
+c4ix: C4IX N.N.N, N-bit, N calls
 c4ix: host c4m, info Nx1Nf2
 c4ix: protected mode on for user tasks, preemption on
 c4ix: N processor

@@ -47,6 +47,8 @@ ap.add_argument('--boot64', action='append', default=[], metavar='FILE[=NAME]', 
 ap.add_argument('--no-system', action='store_true', help='no system packages (base, busybox, desktop ...)')
 ap.add_argument('--disk-repo', help='a repository of the packages --disk-repo-names names, for the libjs disk')
 ap.add_argument('--disk-repo-names', default='build src devel libc-tests')
+ap.add_argument('--published', metavar='DIR', help='a published repository (its INDEX): a kernel whose image differs'
+                ' from the one published under the same version is refused (c4ix.h C4IX_VERSION: bump it)')
 ap.add_argument('descs', nargs='+')
 args = ap.parse_args()
 
@@ -455,6 +457,28 @@ m = re.search(r'^\s*SYS_TOP\s*=\s*(\d+)', open(os.path.join(args.root, 'src', 'c
 if not m:
     die('src/c4ix/c4ix.h: no SYS_TOP')
 CALLS = m.group(1)
+# the kernel's version (c4ix.h's C4IX_VERSION, bumped by hand): the kernel
+# packages say it (kernel-version), and the SHA-256 of their kernel image
+# (kernel-image), which --published checks against a published repository's
+m = re.search(r'^#define C4IX_VERSION "([0-9]+\.[0-9]+\.[0-9]+)"', open(os.path.join(args.root, 'src', 'c4ix', 'c4ix.h')).read(), re.M)
+if not m:
+    die('src/c4ix/c4ix.h: no C4IX_VERSION')
+KVERSION = m.group(1)
+# a published repository's kernels, by name: their INDEX stanzas' fields
+_published = {}
+def published_kernels(d):
+    if d not in _published:
+        try:
+            text = open(os.path.join(d, 'INDEX')).read()
+        except OSError:
+            die(f'--published {d}: no INDEX there')
+        out = {}
+        for stz in text.split('\n\n'):
+            f = dict(l.split(': ', 1) for l in stz.splitlines() if ': ' in l and not l.startswith(' '))
+            if f.get('name', '').startswith('kernel-'):
+                out[f['name']] = f
+        _published[d] = out
+    return _published[d]
 not_packaged = {}
 base_ex = {}        # arch -> what base's libraries (/lib/*.c4s) export, this build's
 pkgabi = _load(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pkgabi.py'), 'pkgabi')
@@ -546,6 +570,17 @@ if not args.no_system:
                 if not os.path.isfile(src):
                     die(f'{src} is not there, for kernel-{arch[2:]}')
                 kn.files['/boot/' + (name or os.path.basename(src))] = src
+            kn.st['kernel-version'] = KVERSION
+            for ipath, src in kn.files.items():
+                if re.search(r'/c4ix(32|64)\.c4r$', ipath):
+                    kn.st['kernel-image'] = hashlib.sha256(open(src, 'rb').read()).hexdigest()
+            # a kernel changed under a version already published: refused
+            if args.published:
+                pub = published_kernels(args.published).get(f'kernel-{arch[2:]}', {})
+                if pub.get('kernel-version') == KVERSION and pub.get('kernel-image') \
+                        and pub['kernel-image'] != kn.st.get('kernel-image'):
+                    die(f'kernel-{arch[2:]}: its image is not the one {args.published} has as {KVERSION}:'
+                        f' bump C4IX_VERSION in src/c4ix/c4ix.h')
         for pk in bypkg.values():
             for ipath in list(pk.links):
                 t, seen_t = pk.links[ipath], set()
@@ -605,7 +640,7 @@ def apps_of(p):
 
 # ---- writing them ----
 KEYS = ['name', 'version', 'arch', 'group', 'summary', 'description', 'depends', 'needs-base', 'recommends', 'provides',
-        'restart', 'calls', 'size', 'licence', 'publish']
+        'restart', 'kernel-version', 'kernel-image', 'calls', 'size', 'licence', 'publish']
 
 def manifest(p, size):
     st = dict(p.st)

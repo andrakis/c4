@@ -1530,6 +1530,7 @@ static int kern_new;              // a new kernel put in /boot by this run
 static int kern_other;            // ... or one put on a disk this machine's kernel does not come from
 static int kern_menu;             // ... and the old one in GRUB's menu
 static int nheld;                 // what waits for it (hold_back)
+static char kern_ver[32];         // its version (the package's kernel-version), "" where it says none
 static char held[LINEW];          // ... by name, each after a space
 
 static int is_kernel(char *st) { char v[16]; return field(st, "restart", v, 16) && !ustrcmp(v, "kernel"); }
@@ -1690,19 +1691,23 @@ static int someone() {
 // the last thing this run says, where it put a new kernel in place. ASK: the
 // rest went well
 static void restart_ask(int ask) {
-    char ln[32], *av[2], *p;
+    char ln[32], rv[32], *av[2], *p;
     int n, pid;
+    kernel_version(rv, 32);
     // a kernel whose files are on the disk and not what this machine starts:
     // a hypervisor's guest (vm images on the control machine), a live disk
-    if (kern_other && !kern_new && !progress)
+    if (kern_other && !kern_new && !progress) {
         uprintf("\n%s: a new kernel package is installed, but this machine does not start its kernel from this disk\n"
                 "  (no /boot/grub/grub.cfg or /boot/loader): a guest gets its kernel from the control machine (vm images there).\n"
                 "  Restart it with a new kernel to have the programs that need one run.\n", me);
+        kernel_versions(rv);
+    }
     if (kern_other && !kern_new && !progress && nheld)
         uprintf("  These wait for the new kernel, and are not installed yet:%s.\n  After the restart, run the same %s command again.\n", held, me);
     if (!kern_new) return;
     if (progress) { uprintf("@restart\n"); return; }
     uprintf("\n%s: a new kernel is installed. The old one runs until this machine is restarted.\n", me);
+    kernel_versions(rv);
     if (kern_menu) uprintf("  The old one is still in the boot menu, under its last entry.\n");
     if (nheld) uprintf("  These wait for the new kernel, and are not installed yet:%s.\n  After the restart, run the same %s command again.\n", held, me);
     if (!ask || !someone()) { uprintf("  Restart it when it suits you: reboot\n"); return; }
@@ -1728,6 +1733,33 @@ static int kernel_calls() {
     p = b;
     while (*p) { if (ustarts(p, "calls ")) return uatoi(p + 6); p = next_line(p); }
     return 0;
+}
+// the running kernel's version (/proc/version's version line, c4ix.h's
+// C4IX_VERSION) in V, as " 1.0.0"; "" from one before versions (2026-12-22)
+static char *kernel_version(char *v, int vn) {
+    char b[512], *p;
+    int n, k;
+    v[0] = 0;
+    if ((n = uslurp("/proc/version", b, 511)) <= 0) return v;
+    b[n] = 0;
+    p = b;
+    while (*p) {
+        if (ustarts(p, "version ")) {
+            v[0] = ' '; k = 1; p = p + 8;
+            while (*p && *p != 10 && k < vn - 1) { v[k] = *p; ++k; ++p; }
+            v[k] = 0;
+            return v;
+        }
+        p = next_line(p);
+    }
+    return v;
+}
+// after "a new kernel is installed": which, and which runs (RV, from
+// kernel_version): "  The new one is 1.0.1; this machine runs 1.0.0."
+static void kernel_versions(char *rv) {
+    if (!kern_ver[0] && !rv[0]) return;
+    uprintf("  The new one is %s; this machine runs %s.\n", kern_ver[0] ? kern_ver : "a kernel from before versions",
+            rv[0] ? rv + 1 : "one from before versions (2026-12-22)");
 }
 
 // The system's packages say how many system calls their libraries know
@@ -1789,6 +1821,7 @@ static int hold_back() {
         // the two counts, so that what was compared can be seen
         n = kernel_calls();
         ustpcpy(ustpcpy(ustpcpy(m, " (it needs "), uitoa(need, nb)), " system calls; the running kernel ");
+        if (kernel_version(v, 32)[0]) { ustrcat(m, v + 1); ustrcat(m, " "); }    // its version too
         if (n) ustpcpy(ustpcpy(ustpcpy(m + ustrlen(m), "has "), uitoa(n, nb)), ")");
         else ustrcat(m, "does not say how many in /proc/version: one from before 2026-12-17)");
         if (exists(NOTE)) return fail(name, "needs the new kernel, which is installed and not running yet: reboot first", m);
@@ -1847,6 +1880,7 @@ static int install_one(int k) {
     old = slurp(db(path, name, "files"), 0);
     // (a kernel the machine boots from: what it has now is kept beside it)
     kern = is_kernel(m_pkg);
+    if (kern && !field(m_pkg, "kernel-version", kern_ver, 32)) kern_ver[0] = 0;
     if (kern) {
         disk_sync();
         if (from_boot()) { if (kern_keep()) kern_new = 1; }

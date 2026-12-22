@@ -111,6 +111,7 @@ DEV_ARCHIVES = c4ix-dev.tgz
 		permtest: c4ix-permtest.c4r
 		privtest: c4ix-privtest.c4r
 		fdtest: c4ix-fdtest.c4r
+		mmaptest: c4ix-mmaptest.c4r
 		boundtest: c4ix-boundtest.c4r
 		getpasstest: c4ix-getpasstest.c4r
 	# the person's own files: the web page's Uploads, each on drive 0 as

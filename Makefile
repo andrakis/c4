@@ -482,7 +482,7 @@ C4KE_KIT_SRCS := $(foreach p,$(C4KE_KIT),$(firstword $(subst :, ,$(p))))
 # kit onto C4DOS's RAM disk, which holds 64 files: the sources and the
 # objects stopped fitting there at the twelfth object (2026-12-07).
 # `make c4dos-c4ix32` checks the modules against C4IX_MODS.
-C4IX_KIT := $(foreach m,boot console va host sl4b task sched vfs sys c4ke loader mmu blk ext2 net init,\
+C4IX_KIT := $(foreach m,boot console va host sl4b task sched vfs sys c4ke loader mmu mmap blk ext2 net init,\
               src/c4ix/$(m).c:src/c4ix/$(m).c) \
             src/c4ix/c4ix.h:src/c4ix/c4ix.h
 C4IX_KIT_SRCS := $(foreach p,$(C4IX_KIT),$(firstword $(subst :, ,$(p))))
@@ -3850,7 +3850,7 @@ BB_SRCS := third_party/busybox/FILES $(wildcard third_party/busybox/*/*.[ch] thi
 # C4IX's kernel as this tree has it (its disks: blk.c, ext2.c), built as
 # build-images.sh builds it, for the ISO (test-c4pc holds C4PC_IMAGES's
 # against libjs)
-C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu blk ext2 net init
+C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu mmap blk ext2 net init
 .c4pc/kernel/c4ix32.c4r: .c4pc/cc32.id $(patsubst %,$(SRCS)/c4ix/%.c,$(C4PC_IX_MODS)) $(SRCS)/c4ix/c4ix.h
 	mkdir -p .c4pc/kernel
 	for m in $(C4PC_IX_MODS); do ./c4sc-host32 -c 400000 compile -O -c -I $(SRCS)/c4ix $(SRCS)/c4ix/$$m.c .c4pc/kernel/$$m.c4o > /dev/null || exit 1; done
@@ -4215,6 +4215,15 @@ PHONY += test-c4ix-bound
 test-c4ix-bound32: c4pc-host c4bb-images
 	BOUND_BITS=32 bash $(C4PC_SRC)/test-c4ix-bound.sh
 PHONY += test-c4ix-bound32
+# mmap (test-c4ix-mmap.sh, which test-c4pc runs too; plan-mmap.md): mmaptest
+# against what it prints under Linux, without the MMU and with it, one
+# processor and two, 32 and 64 bits; test-c4ix-mmap32 at 32 alone
+test-c4ix-mmap: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-mmap.sh
+PHONY += test-c4ix-mmap
+test-c4ix-mmap32: c4pc-host c4bb-images
+	MMAP_BITS=32 bash $(C4PC_SRC)/test-c4ix-mmap.sh
+PHONY += test-c4ix-mmap32
 # the loader's relocation by the host (CX_RELOC) held to its C, at each
 # load, with --relocheck; a damaged image, a library copied over (test-c4ix-
 # reloc.sh, which test-c4pc runs too; ~/gate/plans/plan-noreloc.md). 32 and
@@ -4361,7 +4370,7 @@ PHONY += test-c4pc-install
 # preprocessed, compiled to a .c4o object with full optimization, and
 # the kernel image is linked by c4rlink.
 C4IX_SRC  := src/c4ix
-C4IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu blk ext2 net init
+C4IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu mmap blk ext2 net init
 # C4IX_LFS: 64-bit file positions, which on the 64-bit word cost nothing
 # (long long is the word: docs/c4ix-lfs.md). Every compile of the kernel
 # that must match c4ix.c4r uses these (test-c4sc-back, test-c4fc).

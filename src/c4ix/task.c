@@ -229,7 +229,8 @@ struct task *task_fork(struct task *p, int bp) {
     t->privs = PRIV_USER;
     TF_PUT(t, TF_USER, 1);
     TF_PUT(t, TF_NOCLDWAIT, p->tflags & TF_NOCLDWAIT);   // SIGCHLD's disposition, as fork keeps it
-    if ((p->img_libs && p->img_nlibs && !l) || (p->ck_sigh && !s) || (p->exe && !x) || !mmu_fork(p, t)) {
+    if ((p->img_libs && p->img_nlibs && !l) || (p->ck_sigh && !s) || (p->exe && !x) || !mmu_fork(p, t) || !mm_fork(p, t)) {
+        mm_drop(t, 0);
         umem_free_all(t, 1);
         mmu_task_done(t);
         if (l) free((char *)l);
@@ -655,6 +656,8 @@ static void task_destroy(struct task *t) {
 void task_drop_image(struct task *t) {
     int i;
     task_unborrow(t);
+    // its maps written back while their memory is there (mmap.c)
+    mm_drop(t, 1);
     task_ufree_all(t);
     if (t->img_code) utfree(t, t->img_code);
     if (t->img_data) utfree(t, t->img_data);

@@ -556,8 +556,9 @@ image(image, off, buf, n)   close()
 
 **CES1's backend** (`ce_ces1.c`) reads nothing whole. A record is read
 where it lies, with `lseek` and `read`, through a block cache (`-c`, 4 MB
-by default). C4IX has no `mmap` or `pread`, but a disk's file is read a
-span at a time (vfs.c `vfs_pread`), so a seek is cheap. Each file's
+by default). It needs neither `mmap` nor `pread` (C4IX's mmap of a file is made
+whole at the call: docs/c4ix-mmu.md), and a disk's file is read a span at
+a time (vfs.c `vfs_pread`), so a seek is cheap. Each file's
 header is checked when a build is first used. The CRCs are not: run
 `ce-check` before a store is copied anywhere.
 

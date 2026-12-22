@@ -1043,6 +1043,63 @@ at the same address. libc's `fork` returns -1 with errno set. `forktest`
 grandchildren, a block freed on one side and kept on the other, and 200
 forks that leak nothing.
 
+### mmap
+
+`mmap`, `munmap`, `mprotect`, `msync` and `madvise` are one call,
+`SYS_MMAN` (302: `src/c4ix/mmap.c`, plan-mmap.md), with an operation and
+a record of six words. libc's are Linux's (`sys/mman.h`, Linux's numbers),
+and so is what they do, but for these:
+
+- **Made at the call.** A map is a block of the task's memory, whole
+  pages from a page, filled when it is made: zeros, or the file's bytes
+  read in (`vfs_pread`), and past the file's end zeros (no SIGBUS). Without
+  the MMU that is a heap block (`task_ualloc`); with it, a block of the
+  task's heap, whose pages are memory on demand like any big block's
+  (`mmu_lazy`), though filling it touches every one. So a map costs its
+  whole length at once, and one bigger than the memory there is fails
+  with ENOMEM. Under the MMU's window, maps made a page at a time as they
+  are touched, and shared files as one object for every process, are the
+  plan's next steps (plan-mmap.md M2 and M3).
+- **Shared maps of a file** opened to write have their changed pages
+  written back: at `msync`, `munmap`, exit (`task_zombify`), `execve`,
+  `fsync` and `sync` (`vfs_sync`), and before a `read()` of the file reads
+  them. A page's sum of its words, taken when it was filled or last
+  written, says whether it changed; only those are written, a run at a
+  time through a description made for it (one kept open to write would
+  hold a disk's file in RAM for as long as the map lasts). A `write()` of
+  the file puts what it wrote into its shared maps, so a map reads what
+  `read()` would; an `ftruncate` makes what its maps had past the new end
+  zeros. Without the MMU those hooks look at every task's maps; with it,
+  at the running task's alone, as its pages are the ones that are surely
+  there. Two processes see each other's stores once they are written
+  back and read: there is one copy per process. A fork's child (under the
+  MMU) has copies of its parent's maps, as it has of the rest of its
+  memory.
+- **MAP_FIXED** only over the caller's own maps, which it replaces; a hint
+  without it is not followed; `MAP_FIXED_NOREPLACE` is EEXIST over a map
+  of its own, EINVAL elsewhere. munmap of pages that are not the
+  caller's maps is EINVAL (Linux ignores them). `PROT_EXEC` is ENOTSUP. A
+  map of a pipe, a socket, a terminal, `/proc` or a host file is ENODEV;
+  `/dev/zero` is an anonymous map.
+- **PROT is kept, not enforced**: `mprotect` says 0, and `/proc/N/maps`
+  shows it, but a store to a page made read-only lands. EACCES still
+  refuses a shared map of a file not opened to write made writable.
+  `madvise(MADV_DONTNEED)` makes a private map's pages as they were made
+  again (zeros, or the file's); the other advice is taken and does
+  nothing; `mlock` and `munlock` are 0.
+
+A map is a run of pages with one file, one offset and one PROT; munmap,
+mprotect and MAP_FIXED split them where their ranges start and end, and
+the pieces of one mmap share its block, which goes back with the last of
+them. They are the root task's (a thread's maps are its leader's, a
+vfork child's its parent's), on `t->umaps` in address order, and
+`/proc/N/maps` lists them in Linux's form (the maps alone: not the image,
+the heap or the stack). `pread` and `pwrite` are libc's: an `lseek` there
+and back. `mmaptest` (`src/c4ix/libc/tests/mmaptest.c`) prints what
+Linux's mmap does (`mmaptest.txt`, made with gcc); `make test-c4ix-mmap`
+holds C4IX to it at 32 and 64 bits, without the MMU and with it, on one
+processor and two, the cases with a child left out.
+
 ## 12. Measurements
 
 Everything here was measured on helios (node v26.5.0), under the build

@@ -11,7 +11,8 @@ shown but not yet enforced; 6 and 7 are to come.
 | *measured* | a disk Linux's mke2fs made (1 KB and 4 KB blocks) and one C4IX's mkfs made: listed, read, written (mkdir, cp, cp -r, mv, rm, chmod) and unmounted, and `e2fsck -fn` finds nothing wrong with any; debugfs reads the copies back byte for byte. On c4pc-host with and without the MMU and on 4 threads, on libjs's cli.js, and on c4pc64.elf in QEMU with an IDE disk |
 | done | MBR partitions as devices (blk.c: hd0p1 ...), and `c4si`, the installer (docs/c4ix-install.md; `install` until 2026-12-20): the system on the disk, / its ext2 (`--root`) |
 | done | a disk's file past 1 MB written to the disk as it is written (vfs.c `e2_spill`, `e2_write_through`; ext2.c `ext2_pwrite`), so one bigger than the memory can be: an 18 MB copy on a 64 MB machine |
-| not yet | modes enforced (read-only, execute bits), `ls -l`; /dev/hdN; the page's disk; / on the disk (6); mmap (7) |
+| done | mmap of a disk's file (7), made at the call: plan-mmap.md M1, docs/c4ix-mmu.md "mmap" |
+| not yet | modes enforced (read-only, execute bits), `ls -l`; /dev/hdN; the page's disk; / on the disk (6) |
 
 
 C4IX's files are RAM (src/c4ix/vfs.c). What lasts is persist's tars on
@@ -219,10 +220,13 @@ then for the CD boot and the browser only.
 
 ## 7. Files mapped into memory
 
-mmap of a file (later): under the MMU a task's pages are the kernel's to
-place (mmu.c), so a file's pages can be its cache's: mapped read-only and
-shared, or private and copied on write; MAP_SHARED written back at
-msync and munmap. Without the MMU, a copy.
+mmap of a file (mmap.c; docs/c4ix-mmu.md, "mmap"): the file's bytes read
+into the map with `vfs_pread` when it is made, a disk's file's from the
+disk where it is not in RAM; a shared map's changed pages written back
+with `vfs_write`, as a write is, so a disk's big file is written through
+(`e2_write_through`) and a small one when the description made for the
+write-back closes. Under the MMU's window a page at a time, as it is
+touched, is the plan's next step (plan-mmap.md M2, M3).
 
 ## Order
 

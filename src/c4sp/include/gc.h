@@ -200,12 +200,33 @@ void gc_shutdown () {
 
 // Initialize the arena and thread the free list. Returns 0 on success.
 // NCELLS is the first block; the rest arrive as they are needed.
+// Small integers, -16 to 4095, made once outside the arena: mk_int hands
+// out the same cell for a value rather than a new one each time, and most
+// of the integers the compiler's lexer and parser make are these
+// (positions, characters, counts: about half of all the cells a compile
+// made). The collector never marks or sweeps them, as gc_cellidx finds no
+// block for them, and nothing writes into an integer cell once made.
+enum { GC_INT_LO = -16, GC_INT_N = 4112 };
+int *gc_ints;
+
 int gc_init (int ncells) {
 	int n;
 	gc_nextra = 0;
 	if (!(gc_extra = malloc(GC_EXTRA_MAX * sizeof(int)))) {
 		printf("c4sp: cannot allocate the root table\n");
 		return 1;
+	}
+	if (!(gc_ints = malloc(GC_INT_N * CELL__Sz * sizeof(int)))) {
+		printf("c4sp: cannot allocate the small integers\n");
+		return 1;
+	}
+	n = 0;
+	while (n < GC_INT_N) {
+		gc_ints[n * CELL__Sz + CELL_TYPE] = T_INT;
+		gc_ints[n * CELL__Sz + CELL_A] = n + GC_INT_LO;
+		gc_ints[n * CELL__Sz + CELL_B] = 0;
+		gc_ints[n * CELL__Sz + CELL_C] = 0;
+		++n;
 	}
 	gc_nblocks = 0;
 	gc_ncells = 0;

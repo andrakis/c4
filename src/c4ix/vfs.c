@@ -162,6 +162,7 @@ static void vfs_proc(struct vnode *vn) {
     int ms, n, size, k, r[2], c[12];
     // a process's own (F8): /proc/N/stat, status, cmdline
     if (vn->procx >= PX_STAT && vn->procx <= PX_CMDLINE) { proc_pid_text(vn); return; }
+    if (vn->procx == PX_MAPS) { proc_maps_text(vn); return; }
     // /proc/net/dev: the network's counts, Linux's form (net.c)
     if (vn->name[0] == 'd' && vn->name[1] == 'e' && vn->name[2] == 'v' && !vn->name[3]) {
         if (!vn_grow(vn, NET_DEV_MAX)) return;
@@ -563,6 +564,7 @@ static int proc_live(struct vnode *vn);
 static void proc_link_fill(struct vnode *vn);
 static int proc_linkok(struct task *c, struct vnode *vn);
 static void proc_pid_text(struct vnode *vn);
+static void proc_maps_text(struct vnode *vn);
 // A program that lists a directory asks for its files in the same order, and
 // a search of its entries from the first, each time, is the square of them:
 // half of what it cost mc to open 1,000. So a search of some length leaves
@@ -1888,13 +1890,13 @@ static void proc_own(struct vnode *vn) {
     struct task *t;
     int px, shut;
     px = vn->procx;
-    if (px < PX_PIDDIR || px > PX_FD || !(t = proc_task(vn->host))) return;
+    if (px < PX_PIDDIR || (px > PX_FD && px != PX_MAPS) || !(t = proc_task(vn->host))) return;
     shut = (t->tflags & TF_NODUMP) != 0;
     vn->uid = shut || t->ruid != t->euid ? 0 : t->ruid;
     vn->gid = shut || t->ruid != t->euid ? 0 : t->rgid;
     if (px == PX_FDDIR) vn->mode = 320 | 4096;                               // 0500
     else if (px == PX_PIDDIR) vn->mode = (shut ? 320 : 365) | 4096;          // 0500, 0555
-    else if (px <= PX_CMDLINE) vn->mode = (shut ? 256 : 292) | 4096;         // 0400, 0444
+    else if (px <= PX_CMDLINE || px == PX_MAPS) vn->mode = (shut ? 256 : 292) | 4096;   // 0400, 0444
 }
 // may C (0: the kernel) know what VN, one of /proc's links, names
 static int proc_linkok(struct task *c, struct vnode *vn) {
@@ -2030,6 +2032,7 @@ static void proc_fill(struct vnode *dir) {
                     proc_mk(d, "stat", VN_PROC, PX_STAT, t->id);
                     proc_mk(d, "status", VN_PROC, PX_STATUS, t->id);
                     proc_mk(d, "cmdline", VN_PROC, PX_CMDLINE, t->id);
+                    proc_mk(d, "maps", VN_PROC, PX_MAPS, t->id);
                     proc_mk(d, "exe", VN_SYMLINK, PX_EXE, t->id);
                     proc_mk(d, "cwd", VN_SYMLINK, PX_CWD, t->id);
                     proc_mk(d, "fd", VN_DIR, PX_FDDIR, t->id);
@@ -2092,6 +2095,18 @@ static int proc_state(struct task *t) {
     if (t->state == TS_ZOMBIE) return 'Z';
     if (t->state == TS_VFORK) return 'D';
     return 'S';
+}
+// /proc/N/maps: its maps (mmap.c), in Linux's form
+static void proc_maps_text(struct vnode *vn) {
+    struct task *t;
+    int n, k;
+    vn->size = 0;
+    if (!(t = proc_task(vn->host))) return;
+    k = 1024;
+    while (vn_grow(vn, k)) {
+        if ((n = mm_maps_text(t, vn->data, k)) <= k) { vn->size = n; return; }
+        k = n;
+    }
 }
 // the text of /proc/N/stat, status or cmdline, in Linux's forms
 static void proc_pid_text(struct vnode *vn) {
@@ -2434,6 +2449,8 @@ int vfs_truncate(struct vnode *vn, int len) {
     vn->size = len;
     vfs_touch(vn);
     sched_unlock();
+    // its shared maps: what they had past LEN reads as zeros (mmap.c)
+    if (vn->mmaps) mm_truncated(vn, len);
     return 0;
 }
 
@@ -2999,8 +3016,9 @@ int vfs_statfs(char *path, int *out) {
 // superblock and cache: how many files could not be
 int vfs_sync() {
     int i, bad;
+    // what the maps changed, written to their files first (mmap.c)
+    bad = mm_sync() ? 1 : 0;
     sched_lock();
-    bad = 0;
     i = 0;
     while (i < VFS_MOUNTS) {
         if (vfs_mpt[i]) { bad = bad + e2_flush_tree(vfs_mpt[i]); ext2_sync(vfs_mfs[i]); }
@@ -3212,6 +3230,8 @@ int vfs_read(struct file *f, char *buf, int len) {
     int n, i, p;
 
     if (!vfs_fmay(f, 0)) return -1;
+    // its shared maps' changes, written to it first (mmap.c)
+    if (f->vn->mmaps) mm_reading(f->vn, f->pos, len);
     sched_lock();
     vn = f->vn;
     if (vn->type == VN_CONSOLE) { sched_unlock(); return con_read(buf, len); }
@@ -3288,6 +3308,7 @@ int vfs_aread(struct file *f, char *buf, int len, int *slot) {
     int n;
     *slot = 0 - 1;
     if (!vfs_fmay(f, 0)) return -1;
+    if (f->vn->mmaps) mm_reading(f->vn, f->pos, len);
     sched_lock();
     vn = f->vn;
     if (!vn->lazy || !vn->e2 || f->pos >= VN_END(vn)) { sched_unlock(); return 0; }
@@ -3336,7 +3357,17 @@ static int e2_spill(struct vnode *vn) {
     return 0;
 }
 
+static int vfs_write1(struct file *f, char *buf, int len);
+// ... and what was written put into the file's shared maps too (mmap.c):
+// they read what read() would. F's position is past what it wrote, in a
+// file at its end too (O_APPEND)
 int vfs_write(struct file *f, char *buf, int len) {
+    int n;
+    n = vfs_write1(f, buf, len);
+    if (n > 0 && f->vn->mmaps) mm_wrote(f->vn, f->pos - n, buf, n);
+    return n;
+}
+static int vfs_write1(struct file *f, char *buf, int len) {
     struct vnode *vn;
     int i, end;
 
@@ -3475,6 +3506,12 @@ static int file_unref(struct file *f) {
     sched_unlock();
     return r;
 }
+
+// descriptions the kernel holds itself, not in a task's table: a map's file
+// (mmap.c), and the one it writes back through
+struct file *vfs_fopen(struct vnode *vn, int flags) { return file_alloc(vn, flags); }
+void vfs_fref(struct file *f) { sched_lock(); ++f->refs; sched_unlock(); }
+int vfs_fclose(struct file *f) { return file_unref(f); }
 
 // ---- per-task descriptor tables ----
 

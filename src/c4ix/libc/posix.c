@@ -1127,10 +1127,39 @@ char *strsignal(int sig) {
     return other;
 }
 
+// ---- mmap (the kernel's SYS_MMAN: src/c4ix/mmap.c) ----
+//
+// One call, an operation and a record: the map's address or -errno, and 0
+// or -errno for the rest. A kernel without it says -1 for an unknown call:
+// ENOMEM there, so callers take their other path as they did before it.
+enum { KS_MMAN = 302, KM_MAP = 0, KM_UNMAP = 1, KM_PROTECT = 2, KM_SYNC = 3, KM_ADVISE = 4 };
+static int mman(int op, long a, long n, long c, long d, long e, long f) {
+    long w[6];
+    int r;
+    w[0] = a; w[1] = n; w[2] = c; w[3] = d; w[4] = e; w[5] = f;
+    r = __c4ix_sys(KS_MMAN, op, (int)w, 0);
+    if (r == -1) { errno = op == KM_MAP ? ENOMEM : EINVAL; return -1; }
+    if (r < 0 && r > -4096) { errno = 0 - r; return -1; }
+    return r;
+}
+void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off) {
+    int r;
+    r = mman(KM_MAP, (long)addr, (long)len, prot, flags, fd, off);
+    return r == -1 ? MAP_FAILED : (void *)r;
+}
+int munmap(void *addr, size_t len) { return mman(KM_UNMAP, (long)addr, (long)len, 0, 0, 0, 0) < 0 ? -1 : 0; }
+int mprotect(void *addr, size_t len, int prot) { return mman(KM_PROTECT, (long)addr, (long)len, prot, 0, 0, 0) < 0 ? -1 : 0; }
+int msync(void *addr, size_t len, int flags) { return mman(KM_SYNC, (long)addr, (long)len, flags, 0, 0, 0) < 0 ? -1 : 0; }
+int madvise(void *addr, size_t len, int advice) { return mman(KM_ADVISE, (long)addr, (long)len, advice, 0, 0, 0) < 0 ? -1 : 0; }
+// ... its error, not errno
+int posix_madvise(void *addr, size_t len, int advice) { return madvise(addr, len, advice) < 0 ? errno : 0; }
+int mlock(void *addr, size_t len) { return 0; }
+int munlock(void *addr, size_t len) { return 0; }
+int mlockall(int flags) { return 0; }
+int munlockall() { return 0; }
+
 // ---- memory and the rest, which C4IX does without ----
 
-char *mmap(char *addr, int len, int prot, int flags, int fd, int off) { errno = ENOMEM; return MAP_FAILED; }
-int munmap(char *addr, int len) { errno = EINVAL; return -1; }
 int mallopt(int param, int value) { return 1; }
 int prctl(int option, ...) { return 0; }
 

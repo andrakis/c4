@@ -22,7 +22,7 @@ boots C4KE as a C4IX task (docs/c4-float.md).
 
 | target | produces |
 |---|---|
-| `make c4ix.c4r` | the kernel: the sixteen modules compiled in parallel by c4lc `-O` (its own preprocessor, no gcc), then `c4rlink` |
+| `make c4ix.c4r` | the kernel: the seventeen modules compiled in parallel by c4lc `-O` (its own preprocessor, no gcc), then `c4rlink` |
 | `make libc4ix.c4l` | the userland C library, as a c4rlink library |
 | `make libarc.c4l` | gzip (inflate, CRC-32) and tar, for `c4ix-tar.c4r` and `c4ix-gunzip.c4r`, which link it as well |
 | `make c4ix-NAME.c4r` | `user/NAME.c` compiled with c4lc and linked with `libc4ix.c4l` (e.g. `c4ix-sh.c4r`, `c4ix-ls.c4r`) |
@@ -149,6 +149,7 @@ target.
 | `c4ke.c` | the C4KE compatibility layer: answers `u0.h`'s custom opcodes, including the RAM-filesystem ones |
 | `loader.c` | the `.c4r` loader; prefers a RAM file to the host file of the same name |
 | `mmu.c` | the MMU, where libjs fits one (`cli.js --mmu`, the page's `?mmu=1`): user mode translated, page tables in the i386's shape ([docs/c4ix-mmu.md](../../docs/c4ix-mmu.md)) |
+| `mmap.c` | `mmap`, `munmap`, `mprotect`, `msync`, `madvise` (`SYS_MMAN`): a task's maps, a shared file's object, the pages the MMU asks it for, and what a mapped file's reads, writes and syncs do with its maps ([docs/c4ix-mmu.md](../../docs/c4ix-mmu.md), "mmap") |
 | `init.c` | the first task and the kernel command line (`--demo`, `--help`) |
 | `include/c4ix_user.h` | the userland API (syscalls, `uprintf`, …) |
 | `include/window.h`, `include/window.c` | lets a program in a desktop Terminal use that window as a canvas |

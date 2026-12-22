@@ -160,6 +160,16 @@ int *sc_str_substr (int *s, int *a, int *b) {
 // The .c4r writer's word access; cold next to string:byte, so these stay
 // delegated rather than duplicating the host-byte-order care in stdlib.h.
 int *sc_str_alloc (int *n) { return builtin_call(B_STR_ALLOC, cons(n, 0), 0); }
+// table: (stdlib.h), called straight: no argument list made
+int *sc_table_new () { return table_tree(8); }
+int *sc_table_get (int *t, int *k) {
+	int *v;
+	v = table_get(t, k);
+	if (v) return v;
+	return sc_bool(0);
+}
+int *sc_table_set (int *t, int *k, int *v) { table_set(t, k, v); return t; }
+int *sc_table_del (int *t, int *k) { table_del(t, k); return t; }
 int *sc_str_word (int *s, int *i) { return builtin_call(B_STR_WORD, cons(s, cons(i, 0)), 0); }
 int *sc_str_setword (int *s, int *i, int *v) {
 	return builtin_call(B_STR_SETWORD, cons(s, cons(i, cons(v, 0))), 0);

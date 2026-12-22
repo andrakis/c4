@@ -37,6 +37,8 @@ int *cell_new (int type) {
 
 int *mk_int (int v) {
 	int *c;
+	// -16 to 4095: the one cell made for it (gc.h, gc_ints)
+	if (v >= GC_INT_LO && v < GC_INT_LO + GC_INT_N) return gc_ints + (v - GC_INT_LO) * CELL__Sz;
 	c = cell_new(T_INT);
 	c[CELL_A] = v;
 	return c;

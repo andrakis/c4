@@ -33,7 +33,7 @@
 
 (begin
 
-(define pp:macros nil)      ;; (NAME PARAMS BODY VARIADIC), PARAMS false = object-like
+(define pp:macros (table:new)) ;; NAME -> (NAME PARAMS BODY VARIADIC), PARAMS false = object-like
 (define pp:busy nil)        ;; names of macros whose expansion is being rescanned
 (define pp:vaname false)    ;; the variadic parameter of the macro pp:subst is filling
 (define pp:paths nil)       ;; -I directories, searched in order
@@ -84,17 +84,15 @@
 
 ;; ---- the macro table ----
 
-(define pp:find (lambda (n l)
-	(if (empty? l) false
-	(if (= (head (head l)) n) (head l)
-	(next pp:find n (tail l))))))
+;; The macros are a table: (pp:find NAME pp:macros) is NAME's
+;; (NAME PARAMS BODY VARIADIC), or false
+(define pp:find (lambda (n l) (table:get l n)))
 
 (define pp:defined? (lambda (n) (if (pp:find n pp:macros) true false)))
 
 (define pp:define! (lambda (n params body var)
 	(begin
-		(pp:undef! n)
-		(set! pp:macros (pp:cons (list n params body var) pp:macros)))))
+		(table:set! pp:macros n (list n params body var)))))
 
 ;; ---- blue paint ----
 ;;
@@ -142,12 +140,7 @@
 			(tail (tail (tail (tail t)))))
 		(list (pp:kind t) (pp:val t) (pp:line t) 4))))
 
-(define pp:undef! (lambda (n)
-	(set! pp:macros (pp:undef/2 n pp:macros nil))))
-(define pp:undef/2 (lambda (n l acc)
-	(if (empty? l) (pp:reverse acc)
-	(if (= (head (head l)) n) (next pp:undef/2 n (tail l) acc)
-	(next pp:undef/2 n (tail l) (pp:cons (head l) acc))))))
+(define pp:undef! (lambda (n) (table:del! pp:macros n)))
 
 ;; ---- splitting a directive off the front of the stream ----
 ;;
@@ -278,16 +271,79 @@
 ;; it reaches a nested "..." include. Their line, -1, is no real line, so
 ;; a directive's pp:takeline always stops at one -- which also ends a
 ;; header's last directive at the end of the header.
+;;
+;; A header read once is not lexed again while its guard is defined:
+;; GCC's multiple-include optimisation. When a file's tokens are all one
+;; #ifndef G ... #endif, its text and G go in pp:guards; a later #include
+;; of the same text, with G defined then, would give nothing, and is
+;; skipped. Keyed by the text, not the path, so sys/../libc.h is libc.h
+;; and no link can fool it. The file is still read (file:read) and
+;; numbered (lex:fileno) as lex:file does, so messages and -g's source map
+;; are as they were. C4IX's headers are stubs that include libc.h, 36 KB:
+;; a check of configure's read it ten times (helios
+;; ~/gate/plans/compiler-speed-investigation.md).
+(define pp:guards nil)       ;; (SRC G): a header read, its tokens one #ifndef G
+(define pp:guardof (lambda (src l)
+	(if (empty? l) false
+	(if (= (head (head l)) src) (head (tail (head l)))
+	(next pp:guardof src (tail l))))))
+;; G where TOKS, a file's to its Eof, are one #ifndef G ... #endif with
+;; nothing after; false otherwise. A directive's # is the first token on
+;; its line: one on the line before it is a stringizing # in a #define.
+(define pp:guard (lambda (toks)
+	(if (if (empty? toks) true (empty? (tail toks))) false
+	(if (not (= (pp:kind (head toks)) 'Hash)) false
+	(if (not (= (pp:val (head (tail toks))) "ifndef")) false
+	(if (empty? (tail (tail toks))) false
+	(if (not (= (pp:kind (head (tail (tail toks)))) 'Id)) false
+	(pp:guardwalk toks -2 0 (pp:val (head (tail (tail toks))))))))))))
+(define pp:guardwalk (lambda (toks prev d g)
+	(if (empty? toks) false
+	(if (= (pp:kind (head toks)) 'Eof) false
+	(begin
+		(define t (head toks))
+		(if (if (= (pp:kind t) 'Hash) (if (= (pp:line t) prev) false (not (empty? (tail toks)))) false)
+			(begin
+				(define v (pp:val (head (tail toks))))
+				(if (if (= v "if") true (if (= v "ifdef") true (= v "ifndef")))
+					(next pp:guardwalk (tail toks) (pp:line t) (+ d 1) g)
+				;; an #else or #elif of the guard's own would be kept
+				(if (if (= d 1) (if (= v "else") true (= v "elif")) false) false
+				(if (= v "endif")
+					(if (= d 1) (pp:guardend (tail (tail toks)) (pp:line t) g)
+					(next pp:guardwalk (tail toks) (pp:line t) (- d 1) g))
+				;; any other directive at the top, outside the #ifndef
+				(if (= d 0) false
+				(next pp:guardwalk (tail toks) (pp:line t) d g))))))
+		(next pp:guardwalk (tail toks) (pp:line t) d g)))))))
+;; after the #endif that closes the guard: nothing more, but the rest of
+;; its own line
+(define pp:guardend (lambda (toks line g)
+	(if (empty? toks) g
+	(if (= (pp:kind (head toks)) 'Eof) g
+	(if (= (pp:line (head toks)) line) (next pp:guardend (tail toks) line g)
+	false)))))
 (define pp:include (lambda (name angle rest)
 	(begin
 		(if (> pp:depth pp:MAXDEPTH) (pp:die "#include nested too deeply") nil)
 		(define path (pp:resolve name angle))
-		(set! pp:depth (+ pp:depth 1))
-		(define toks (lex:file path))
-		(set! pp:depth (- pp:depth 1))
-		(pp:cons (list 'PPDir (pp:dirname path) -1 path)
-			(pp:append (pp:dropeof toks nil)
-				(pp:cons (list 'PPDir pp:curdir -1 pp:curfile) rest))))))
+		(define src (file:read (file:path path)))
+		(define g (pp:guardof src pp:guards))
+		(if (if g (pp:defined? g) false)
+			(begin
+				(if lex:locs (lex:fileno (+ "" path) src) nil)
+				rest)
+		(begin
+			(set! pp:depth (+ pp:depth 1))
+			(define toks (lex:string-at src (if lex:locs (* lex:LOCF (lex:fileno (+ "" path) src)) 0)))
+			(set! pp:depth (- pp:depth 1))
+			(if g nil
+				(begin
+					(define gg (pp:guard toks))
+					(if gg (set! pp:guards (pp:cons (list src gg) pp:guards)) nil)))
+			(pp:cons (list 'PPDir (pp:dirname path) -1 path)
+				(pp:append (pp:dropeof toks nil)
+					(pp:cons (list 'PPDir pp:curdir -1 pp:curfile) rest))))))))
 
 ;; __LINE__ and __FILE__ (M7b), unless a #define has taken the names: the
 ;; token's line, and the name the file was opened by -- c4fc's PP-BUILTIN
@@ -977,7 +1033,8 @@
 
 (define pp:reset (lambda ()
 	(begin
-		(set! pp:macros nil)
+		(set! pp:macros (table:new))
+		(set! pp:guards nil)
 		(set! pp:busy nil)
 		(set! pp:depth 0)
 		(pp:builtins))))

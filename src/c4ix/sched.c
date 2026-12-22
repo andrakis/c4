@@ -1226,6 +1226,10 @@ void task_zombify(struct task *t, int code) {
     // for both after, forktest's pipes. Only from its own context (exit,
     // its own fault or signal): one killed while it runs on another CPU
     // may be in a syscall on one of them, and closes them when released.
+    // ... and its maps written back to their files now, from its memory, as
+    // Linux's are at exit (mmap.c): the parent's read after its wait has them.
+    // (A leader a thread's death takes: the thread is in its memory too.)
+    mm_drop(t, 1);
     if (t == sched_current()) fd_closeall(t);
     sys_display_drop(t->id);      // the desktop has the display back
     con_task_gone(t->id);         // ... and the console its line, should it have asked for raw keys

@@ -273,6 +273,8 @@ int  close(int fd);
 ssize_t read(int fd, char *buf, int n);
 ssize_t write(int fd, char *buf, int n);     // libc4ix's
 off_t lseek(int fd, off_t off, int whence);
+ssize_t pread(int fd, void *buf, size_t n, off_t off);     // at OFF, the position kept (lseek and back)
+ssize_t pwrite(int fd, void *buf, size_t n, off_t off);
 int  dup(int fd);
 int  dup2(int fd, int to);
 int  pipe(int *fds);

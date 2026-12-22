@@ -7,7 +7,7 @@ alice: ... a path that runs off it: -1
 alice: read of -1, a file: -14
 alice: write of -1, a file: -14
 alice: ... its position: 4
-alice: write of -4 to a pipe: -1
+alice: write of -4 to a pipe: -14
 alice: getcwd of -1 at 64: -1
 alice: getcwd of 0 at 64: -1
 alice: stat of -1 words at 64: -1

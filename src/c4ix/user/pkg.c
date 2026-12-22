@@ -919,6 +919,7 @@ static int octal(char *p, int n) {
 }
 
 static char x_head[4];                // the file's first bytes: is it a program
+static int x_wr;                      // what the write that failed gave
 static int x_hn;
 
 static int member_start() {
@@ -998,7 +999,7 @@ static int tar_put(char *buf, int len) {
             if (m_cur) { memcpy(m_cur + m_cur_n, buf + k, n); m_cur_n = m_cur_n + n; }
             else if (x_fd >= 0) {
                 for (i = 0; x_hn < 4 && i < n; ++i) x_head[x_hn++] = buf[k + i];
-                if (write(x_fd, buf + k, n) != n) { t_bad = 5; return 0 - 1; }
+                if ((x_wr = write(x_fd, buf + k, n)) != n) { t_bad = 5; return 0 - 1; }
                 sh_add(buf + k, n);
             }
             t_left = t_left - n; k = k + n;
@@ -1838,9 +1839,17 @@ static int hold_back() {
     return 0;
 }
 
+// a write into PATH.pkgnew gave less than it was given: which, and what
+static char *write_why(char *v) {
+    char nb[16];
+    ustpcpy(ustpcpy(ustpcpy(ustpcpy(v, ": writing "), x_path), " gave "), uitoa(x_wr, nb));
+    ustrcat(v, x_wr < 0 ? " (an error)" : " (short: the disk full?)");
+    return v;
+}
+
 static int install_one(int k) {
     char file[PATHW], name[256], ver[256], arch[16], v[LINEW], path[PATHW], path2[PATHW], *old, *who, *p, w[PATHW], u[PATHW], hex[72];
-    int i, kb, r, copied, kern;
+    int i, kb, r, copied, kern, g;
     field(plan_st[k], "name", name, 256);
     if (!plan_path(k, file)) return fail(name, "could not be fetched", 0);
     field(plan_st[k], "version", ver, 256);
@@ -1865,15 +1874,20 @@ static int install_one(int k) {
     // pass two: every file into PATH.pkgnew
     x_on = 1;
     read_reset();
-    arc_gunzip_file(file, (int)&tar_put);
+    // the inflater's own failure (out of memory, a short read, a CRC that
+    // differs) is said, not only that files were missing after it
+    arc_error = 0;
+    g = arc_gunzip_file(file, (int)&tar_put);
     r = t_bad;
     i = 0;
     while (!r && i < f_n) { if (!f_seen[i]) r = 6; ++i; }
+    if (!r && g < 0) r = 7;
     if (r) {
         i = 0;
         while (i < f_n) { ustrcat(at(path, f_path[i]), ".pkgnew"); uunlink(path); ++i; }
         if (r == 4) return fail(name, "a file's SHA-256 is not what +FILES says: the package is damaged", 0);
-        return fail(name, "could not be unpacked", r == 3 ? ": cannot write under the root" : 0);
+        if (g < 0 && arc_error && !t_bad) { ustpcpy(ustpcpy(v, ": "), arc_error); return fail(name, "could not be unpacked", v); }
+        return fail(name, "could not be unpacked", r == 3 ? ": cannot write under the root" : (r == 5 ? write_why(v) : 0));
     }
     // ... and only then over PATH, but a person's under /etc
     copied = by_copy(name);

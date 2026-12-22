@@ -9,6 +9,18 @@
 #ifndef __C4IX_H
 #define __C4IX_H 1
 
+// ---- the kernel's version (configure step 4, 2026-12-22) ----
+// MAJOR.MINOR.PATCH, bumped by hand in the commit that changes a kernel
+// that is published: PATCH for a fix, MINOR when the system calls grow
+// (SYS_TOP: what pkg compares, /proc/version's calls) or programs can see a
+// change, MAJOR for what breaks them. The boot's first lines, /proc/version
+// (its first line, and version), uname -r and the kernel package's record
+// (tools/mkpkg.py reads it here; its --published refuses a kernel image
+// that changed under a version already out) say it. 1.0.0 is the first:
+// /proc/version had said release 1 since 2026-12-17, and the packages are
+// 1-c4.N.
+#define C4IX_VERSION "1.0.0"
+
 // ---- host detection (host.c) ----
 // __c4_info() bit values, mirroring c4m.c's C4I_* enum. boot.c refuses
 // a host without C4IX_I_C4M. (Plain c4 has no INFO opcode at all -- the

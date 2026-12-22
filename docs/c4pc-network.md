@@ -887,10 +887,12 @@ had. With no lease after a minute the console says so once.
   create` made keeps it in its vm.cfg (`net bridge`), and every `vm up`
   gives it the hypervisor before the machine starts.
 - The control: `vm net control bridge`, or from the start, c4pc's
-  `--control-bridge[=A.B.C.D/N,GW,DNS]`: GRUB's "C4PC hypervisor, the
-  control on the LAN (bridged)" (and its x86-64 twin), on the CD and,
-  since 2026-12-07, on an installed disk's menu too, which install makes
-  the first when the control it runs on is bridged.
+  `--control-bridge[=A.B.C.D/N,GW,DNS]`: GRUB's bridged hypervisor
+  entries (any PC, an x86-64 PC and, since 2026-12-22, the 64-bit
+  system's), on the CD (its hypervisor submenu) and, since 2026-12-07, on
+  an installed disk's menu too, which install makes the first when the
+  control it runs on is bridged, or the installers' Network says Bridged
+  (docs/c4ix-install.md, "The boot menu").
 - Machines' Network tab says where each one is ("192.168.1.23/24 on the
   LAN (leased)", "10.4.0.3, inside (NAT)") and, for the control, the
   router's outside address; `ifconfig` says "bridged onto the PC's LAN"
@@ -1428,8 +1430,13 @@ its grown rings until it closes.
 *(the ISO's path, md5 and time are in the report; the steps:)*
 
 1. Boot `c4pc.iso` in VMware or VirtualBox: 2 or more processors, 2 GB of
-   memory, no hard disk needed. In GRUB choose **"C4PC hypervisor: this
-   CD's C4IX runs the machines (vm)"** (the second entry).
+   memory, no hard disk needed. In GRUB open **"C4PC hypervisor: run
+   virtual machines (NAT or bridged)"** (the second line) and choose
+   **"Hypervisor, NAT: the machines behind its router (any PC)"**; on an
+   x86-64 PC "Hypervisor on an x86-64 PC, NAT" is faster. The bridged
+   ones put the control on your LAN (step 11): they want a wired adapter
+   that passes other MACs (VirtualBox: Promiscuous Mode "Allow All";
+   VMware: bridged on a wired adapter, e1000), not Wi-Fi.
 2. On the control C4IX's desktop (dark, with Machines open), open a
    Terminal and make two guests -- C4IX at its text console starts in a
    couple of seconds:
@@ -1489,8 +1496,9 @@ its grown rings until it closes.
    then `vm net b bridge` and `vm up b` (or `vm net` on a running one):
    the console's `c4pc: net: DHCP for vm1 b: ...` line is b's own address
    on the LAN, and a browser on another PC of the LAN reaches b's httpd
-   there directly. GRUB's "the control on the LAN (bridged)" entry puts
-   the control there from the start; `vm net` lists them all.
+   there directly. GRUB's bridged hypervisor entries ("Hypervisor,
+   bridged", on an x86-64 PC, and the 64-bit one) put the control there
+   from the start; `vm net` lists them all.
 12. Networks ("Networks", above): Go > Networks. New network makes `lab`
    (10.3.0.0/24, its way out on); a's Move to... on nat's page puts a on
    it (a pings 10.3.0.254, and b at 10.4.0.3 no longer). Another, `iso`,

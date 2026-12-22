@@ -84,9 +84,11 @@
 //                                      hypervisor's own if not said (one
 //                                      hypervisor runs one word: c4pc.elf and
 //                                      c4pc64.elf 32, c4pcw64.elf 64, so the
-//                                      other is refused). At 64: c4ix and
-//                                      c4ix-text alone, of the 64-bit kernel
-//                                      and disk (c4ix64.c4r, c4ix64.tar)
+//                                      other is refused). At 64: each of
+//                                      64-bit words (c4ix64, c4ke64 and
+//                                      c4dos64's .c4r and .tar), c4dos with
+//                                      its BUILD floppy (grin and the games
+//                                      are 32-bit only); not OpenRISC
 //   vm images [DIR]                    the systems of this hypervisor's word
 //                                      into /vm/images (DIR) from the C4PC
 //                                      disc (vm create does, the first time;
@@ -119,7 +121,9 @@
 // /vm/images is where the systems' kernels and boot archives are, copied
 // once from the C4PC disc, so that a machine starts with no CD in the drive:
 // c4ix32.c4r and c4ix.tar (the disc's /boot/disk.tar, which C4KE boots
-// from too), c4ke32.c4r, c4dos32.c4r and c4dos.tar (its /boot/images').
+// from too), c4ke32.c4r, c4dos32.c4r and c4dos.tar (its /boot/images'); on
+// the 64-bit hypervisor c4ix64.c4r and c4ix64.tar (/boot/c4ix64.c4r and
+// /boot/disk64.tar), c4ke64.c4r, c4ke64.tar, c4dos64.c4r and c4dos64.tar.
 //
 // Only the control machine (VM 0) may make, start, stop and attach; any may
 // detach. A guest's disk or CD is its file's blocks as this disk keeps them
@@ -144,7 +148,7 @@ enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_A
        C_HOSTSYS = 29, C_RENAME = 31, C_INPUT = 33, C_VIEWREQ = 35, C_BOOTDEV = 36 };
 enum { NET_NONE = 255 };
 enum { S_RUN = 2, S_PAUSE = 4 };
-enum { DISK_COUNT = 0x188, N_SYS = 5, N_IMG = 7, LOGW = 32768 };
+enum { DISK_COUNT = 0x188, N_SYS = 5, N_IMG = 11, LOGW = 32768 };
 // Linux on OpenRISC 1000: jor1k's machine, not c4m's (libjs/or1k.js), which
 // only libjs's hypervisor has: its kernel and files are the host's
 enum { SYS_OR1K = 4 };
@@ -170,20 +174,25 @@ static char *sys_kernel[N_SYS] = { "c4ix32.c4r", "c4ix32.c4r", "c4ke32.c4r", "c4
 static char *sys_boot[N_SYS] = { "c4ix.tar", "c4ix.tar", "c4ix.tar", "c4dos.tar", "-" };
 static char *sys_args[N_SYS] = { "--desktop --no-top", "", "", "", "" };
 static int sys_mb[N_SYS] = { 256, 128, 128, 256, 64 };
-// ... and on the 64-bit hypervisor (c4pcw64.elf), C4IX's 64-bit system, the
-// others having none (vm create refuses them there)
-static char *sys_label64[2] = { "C4IX 64-bit, its desktop", "C4IX 64-bit, its text console" };
-static char *sys_kernel64 = "c4ix64.c4r";
-static char *sys_boot64 = "c4ix64.tar";
+// ... and on the 64-bit hypervisor (c4pcw64.elf), the systems of 64-bit
+// words: C4KE with its own root (C4IX's 64-bit disk has none of it), C4DOS
+// with its BUILD floppy (grin and the games are 32-bit only); OpenRISC is
+// libjs's alone
+static char *sys_label64[N_SYS] = { "C4IX 64-bit, its desktop", "C4IX 64-bit, its text console", "C4KE 64-bit, at its shell",
+                                    "C4DOS 64-bit, its BUILD floppy (grin and the games are 32-bit)", "Linux on OpenRISC 1000 (jor1k)" };
+static char *sys_kernel64[N_SYS] = { "c4ix64.c4r", "c4ix64.c4r", "c4ke64.c4r", "c4dos64.c4r", "-" };
+static char *sys_boot64[N_SYS] = { "c4ix64.tar", "c4ix64.tar", "c4ke64.tar", "c4dos64.tar", "-" };
 // ... and the host's systems they are, where it has its own (host_images)
 static char *sys_hostk[N_SYS] = { "c4ix", "c4ix", "c4ke", "c4dos", "linux-openrisc1000" };
 static char *sys_hostb[N_SYS] = { "c4ix", "c4ix", "c4ix", "c4dos", "linux-openrisc1000" };
 // /vm/images' files, and where each is on the C4PC disc
-static char *img_name[N_IMG] = { "c4ix32.c4r", "c4ix.tar", "c4ke32.c4r", "c4dos32.c4r", "c4dos.tar", "c4ix64.c4r", "c4ix64.tar" };
+static char *img_name[N_IMG] = { "c4ix32.c4r", "c4ix.tar", "c4ke32.c4r", "c4dos32.c4r", "c4dos.tar", "c4ix64.c4r", "c4ix64.tar",
+                                 "c4ke64.c4r", "c4ke64.tar", "c4dos64.c4r", "c4dos64.tar" };
 static char *img_disc[N_IMG] = { "boot/c4ix32.c4r", "boot/disk.tar", "boot/images/c4ke32.c4r", "boot/images/c4dos32.c4r", "boot/images/c4dos.tar",
-                                 "boot/c4ix64.c4r", "boot/disk64.tar" };
+                                 "boot/c4ix64.c4r", "boot/disk64.tar", "boot/images/c4ke64.c4r", "boot/images/c4ke64.tar",
+                                 "boot/images/c4dos64.c4r", "boot/images/c4dos64.tar" };
 // each one's word: vm images copies its hypervisor's own
-static int img_bits[N_IMG] = { 32, 32, 32, 32, 32, 64, 64 };
+static int img_bits[N_IMG] = { 32, 32, 32, 32, 32, 64, 64, 64, 64, 64, 64 };
 static int images();
 static int is_image(char *name);
 
@@ -845,6 +854,17 @@ static int copy_file(char *from, char *to) {
 // libjs's, the host's, 32)
 static int hv_bits() { return sizeof(int) == 8 ? 64 : 32; }
 
+// SYS's own boot archive in /vm/images at this hypervisor's word, into OUT
+// (C4IX's for a system not known)
+static void sys_archive(char *sys, char *out) {
+    int s;
+    s = 0;
+    while (s < N_SYS && ustrcmp(sys, sys_name[s])) ++s;
+    if (s == N_SYS || s == SYS_OR1K) s = 0;
+    ustrcpy(out, "/vm/images/");
+    ustrcat(out, hv_bits() == 64 ? sys_boot64[s] : sys_boot[s]);
+}
+
 // the systems' files of this hypervisor's word into DIR (/vm/images) from
 // the C4PC disc, each that is not there with its size already: 0, or 1.
 // Also c4si's, onto a disk
@@ -915,7 +935,7 @@ static int create(char *name, int mb, int dmb, char *system, int cpus, int autos
     s = 0; iso = 0;
     if (!bits) bits = hv_bits();
     if (bits != hv_bits()) {
-        if (bits == 64) ufprintf(STDERR, "vm: bits=64: this hypervisor runs 32-bit machines; a 64-bit one needs the 64-bit hypervisor (GRUB's \"C4IX 64-bit: C4PC hypervisor\", c4pcw64.elf)\n");
+        if (bits == 64) ufprintf(STDERR, "vm: bits=64: this hypervisor runs 32-bit machines; a 64-bit one needs the 64-bit hypervisor (GRUB's \"64-bit hypervisor\" entries, c4pcw64.elf)\n");
         else ufprintf(STDERR, "vm: bits=32: this hypervisor (the 64-bit one, c4pcw64.elf) runs 64-bit machines; a 32-bit one needs c4pc.elf's or c4pc64.elf's\n");
         return 1;
     }
@@ -934,9 +954,8 @@ static int create(char *name, int mb, int dmb, char *system, int cpus, int autos
             iso = system; s = 0;
         }
     }
-    if (bits == 64 && s >= 2) { ufprintf(STDERR, "vm: %s has no 64-bit system: the 64-bit hypervisor runs c4ix and c4ix-text (and an ISO's C4IX)\n", sys_name[s]); return 1; }
-    kern = bits == 64 ? sys_kernel64 : sys_kernel[s];
-    boot = bits == 64 ? sys_boot64 : sys_boot[s];
+    kern = bits == 64 ? sys_kernel64[s] : sys_kernel[s];
+    boot = bits == 64 ? sys_boot64[s] : sys_boot[s];
     label = bits == 64 ? sys_label64[s] : sys_label[s];
     if (mb <= 0) mb = sys_mb[s];
     // Linux on OpenRISC 1000: the host's (libjs's) alone, its files in memory
@@ -1422,7 +1441,7 @@ static int boot_set(char *name, int disk, char *root) {
     }
     if (!keep[0]) {
         if (!ustrncmp(kernel, "host:", 5)) ustrcpy(keep, !ustrcmp(sys, "c4dos") ? "host:c4dos" : "host:c4ix");
-        else ustrcpy(keep, !ustrcmp(sys, "c4dos") ? "/vm/images/c4dos.tar" : hv_bits() == 64 ? "/vm/images/c4ix64.tar" : "/vm/images/c4ix.tar");
+        else sys_archive(sys, keep);
     }
     return cfg_put(name, "boot", keep);
 }

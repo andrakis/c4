@@ -45,7 +45,6 @@ mmu coreutils/sleep.c
 mmu coreutils/sort.c
 mmu coreutils/tee.c
 mmu coreutils/tr.c
-mmu coreutils/uname.c
 mmu coreutils/uniq.c
 mmu editors/awk.c
 mmu editors/cmp.c
@@ -148,6 +147,7 @@ unit coreutils/test.c
 unit coreutils/test_ptr_hack.c
 unit coreutils/touch.c
 unit coreutils/true.c
+unit coreutils/uname.c
 unit coreutils/wc.c
 unit coreutils/whoami.c
 unit findutils/grep.c

@@ -16,17 +16,39 @@ It is in the busybox component, and needs the MMU, as Busybox's ash does.)
 name is typed; `c4si` says so, with the disk's size, and goes on only
 when `yes` is typed.
 
+## The CD's menu
+
+Since 2026-12-22 the ISO's GRUB menu has five lines at the top, the first
+the one it starts:
+
+- **Start C4IX (the desktop, every processor, with games)**
+- **C4PC hypervisor: run virtual machines (NAT or bridged)**: the
+  hypervisor on any PC, on an x86-64 PC (faster), and the 64-bit system's,
+  each **NAT** (the control and its machines behind the hypervisor's
+  router) or **bridged** (the control on your LAN with its own address:
+  docs/c4pc-network.md, "Bridged")
+- **Install or upgrade C4IX on a disk**: the text installer, the graphical
+  one, the 64-bit system's, and Upgrade (keeps your files)
+- **Other ways to start C4IX (x86-64, 64-bit, text console)**: the desktop
+  on an x86-64 PC, the 64-bit desktop and text console, and the 32-bit text
+  console with the MMU, without it, or with statistics at the end
+- **Screen size** for the desktop entries
+
+Each is a submenu (Enter opens it, Esc comes back). An installed disk's
+menu is c4si's ("The boot menu", below).
+
 ## Doing it
 
-Boot the ISO and pick "Install C4IX (choose the disk, what to install,
-how it boots)": that is `setup`, below. Or at any C4IX prompt booted from
-the ISO:
+Boot the ISO and pick "Install or upgrade C4IX on a disk", then "Install
+C4IX (text: choose the disk, what to install, how it boots)": that is
+`setup`, below. Or at any C4IX prompt booted from the ISO:
 
     setup            # the text installer: the disk, what, how; then it asks
     c4si             # the command line's: hd0, all of it; c4si hd1 for the
                      # second disk; -y asks nothing; -m all every boot
                      # entry in the menu (short, the default: the one it
-                     # starts and recovery: "The boot menu", below)
+                     # starts and recovery: "The boot menu", below);
+                     # -n nat|bridged the hypervisor's network
 
 It installs the system that is running: the one the ISO's menu started.
 It waits for the boot to finish unpacking the root archive, then writes
@@ -171,6 +193,25 @@ C4IX can boot. Both installers start with a short menu, and so does
 - **As ticked**: the installers' own list. Ticking or unticking a line
   makes the choice this.
 
+**Network for the machines** (2026-12-22): where the entry it starts is
+the hypervisor's, both installers ask NAT only or Bridged beside the
+menu's entries:
+
+- **NAT only**: the control and its machines behind the hypervisor's
+  router (10.4.0.x), reaching your LAN through it (`vm forward` for what
+  comes in).
+- **Bridged**: the control on your LAN with its own address from the LAN's
+  DHCP; a machine joins it with `vm net NAME bridge`. It needs a wired
+  adapter that passes other MACs: VirtualBox's bridged adapter with
+  Promiscuous Mode "Allow All", VMware's bridged on a wired adapter; not
+  over Wi-Fi (docs/c4pc-network.md, "The VM's adapter").
+
+Its first answer is how the control runs now. The entry it starts becomes
+that network's (each hypervisor has the two in versions.txt, `bridged:
+yes` the LAN's, which versions.py checks): the short menu has only that
+one, Every entry both. `c4si -n nat|bridged` (`net=` in answers) says it
+on the command line; without it, as the control runs.
+
 The **recovery entry** ("C4IX recovery: text console, no boot script
 (/etc/rc)"; "C4IX 64-bit recovery: ..." on the 64-bit system) is for a
 system that does not come up: init's `--single` (init.c) gives a root
@@ -237,8 +278,8 @@ and sizes, in the package system's own form (docs/c4ix-packages.md), so
 ## Upgrading
 
 A disk install brought up to a newer CD's system, keeping what is yours:
-boot the new ISO and pick "Upgrade C4IX on a disk (keeps your files)",
-which is `setup -u` (the disk with C4IX on it chosen, Upgrade its
+boot the new ISO and pick "Install or upgrade C4IX on a disk", then
+"Upgrade C4IX on a disk (keeps your files)", which is `setup -u` (the disk with C4IX on it chosen, Upgrade its
 choice), or at a C4IX prompt booted from it:
 
     setup -u
@@ -434,7 +475,8 @@ the hypervisor's entry first (`set default="C4PC hypervisor..."`, by
 its title) -- the bridged one, "C4PC hypervisor, the control on the LAN
 (bridged): the machines in /vm", when the control c4si runs on is on
 the LAN (GRUB's bridged entry, `--control-bridge` or `vm net control
-bridge`; before 2026-12-07 an installed disk had no bridged entry) --
+bridge`; before 2026-12-07 an installed disk had no bridged entry), or as
+`-n` or `net=` says (the installers' Network: "The boot menu") --
 and copies the systems Machines makes machines of onto the
 disk's /vm/images (`vm images`, from the CD): the disk is then the
 hypervisor's, needing no CD. Run in a guest of the hypervisor, it writes

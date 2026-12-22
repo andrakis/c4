@@ -196,7 +196,9 @@ are the plan.
   is a key of VM 0's (Machines lets go of a machine's view with it).
   Ctrl+Alt+F1/F2 and the rest are the PC's keys as before.
 - **Sound (Q6)**: VM 0's alone for now (the guests have no card).
-- **Boot and settings (Q7)**: GRUB's "C4PC hypervisor" entries -- on the
+- **Boot and settings (Q7)**: GRUB's "C4PC hypervisor" entries (on the
+  ISO since 2026-12-22 a submenu: any PC, an x86-64 PC, and the 64-bit
+  system's, each NAT or bridged; docs/c4ix-install.md, "The CD's menu") -- on the
   ISO, VM 0 from the CD; on an installed disk, VM 0 from the disk, and
   `-e vmd`. /vm/NAME/vm.cfg, a line each: kernel FILE, boot FILE (- for
   none: a machine that boots from its own disk, `args --root hd0p1`),
@@ -204,22 +206,26 @@ are the plan.
   args ... (none: the text console), autostart yes|no, system NAME.
   `vmd` (vm under another name) starts every machine whose vm.cfg says
   autostart.
-- **The 64-bit hypervisor (2026-12-20)**: GRUB's "C4IX 64-bit: C4PC
-  hypervisor" entry boots c4pcw64.elf `--hv` with the 64-bit kernel and
+- **The 64-bit hypervisor (2026-12-20)**: GRUB's "64-bit hypervisor, NAT"
+  and (since 2026-12-22) "64-bit hypervisor, bridged" entries boot c4pcw64.elf `--hv` with the 64-bit kernel and
   disk (`c4ix64.c4r`, `disk64.tar`). VM 0 is then the 64-bit C4IX, with
   `vm`, `vmd` and `detach` on its disk, and its machines are 64-bit too:
   one hypervisor runs machines of one word. `vm create ... bits=32|64`
   says the machine's word; without it, the hypervisor's own, which is the
   only one it can start (the other is refused, saying which hypervisor
-  runs it). At 64 bits `vm create` makes C4IX (c4ix, c4ix-text, or an
-  ISO's C4IX) of `/vm/images/c4ix64.c4r` and `c4ix64.tar`, which `vm
-  images` copies from the disc's `/boot/c4ix64.c4r` and `/boot/disk64.tar`
-  (it copies only the systems of its hypervisor's word); C4KE, C4DOS and
-  OpenRISC have no 64-bit system and are refused. Machines' Create VM
-  offers the 64-bit systems there. Installed, a 64-bit machine boots from
+  runs it). At 64 bits `vm create` makes each system of 64-bit words
+  (the table below): C4IX (c4ix, c4ix-text, or an ISO's C4IX) of
+  `/vm/images/c4ix64.c4r` and `c4ix64.tar`, which `vm images` copies from
+  the disc's `/boot/c4ix64.c4r` and `/boot/disk64.tar`, and C4KE and C4DOS
+  of `c4ke64` and `c4dos64` (2026-12-22), from its `/boot/images` (it
+  copies only the systems of its hypervisor's word). C4KE's 64-bit root
+  is its own archive, laid out as disk.tar carries the 32-bit one;
+  C4DOS's is its 64-bit BUILD floppy (c4dos-build), with no grin or games,
+  which are 32-bit only. OpenRISC is libjs's alone, at either word.
+  Machines' Create VM offers the 64-bit systems there. Installed, a 64-bit machine boots from
   its disk as a 32-bit one does (`boot -`, `args --root hd0p1`). An
-  installed 64-bit disk's menu can have the hypervisor as `hv64`
-  (versions.txt): the installer makes it the first when it runs in the
+  installed 64-bit disk's menu can have the hypervisor as `hv64`, or
+  `hv64-bridged` with the control on the LAN (versions.txt): the installer makes it the first when it runs in the
   64-bit hypervisor. `--hv` needs `--gui` (the entries give it): c4pc
   starts the hypervisor with the display. make test-c4pc-ce makes two
   64-bit machines with `vm create ... bits=64`, installs them and runs the
@@ -257,6 +263,16 @@ default; lan; none; or one of `vm network`'s), as `vm net` would:
 | c4ke | C4KE, at c4sh | c4ke32.c4r, c4ix.tar | 128 MB |
 | c4dos | C4DOS: grin, and the games in \GAMES | c4dos32.c4r, c4dos.tar | 256 MB |
 
+On the 64-bit hypervisor (c4pcw64.elf), the same systems of 64-bit
+words:
+
+| SYSTEM | what it is | its files | memory |
+|---|---|---|---|
+| c4ix (the default) | C4IX 64-bit's desktop | c4ix64.c4r, c4ix64.tar | 256 MB |
+| c4ix-text | C4IX 64-bit at its text console | c4ix64.c4r, c4ix64.tar | 128 MB |
+| c4ke | C4KE 64-bit, at c4sh (its userland, sources and vfsload) | c4ke64.c4r, c4ke64.tar | 128 MB |
+| c4dos | C4DOS 64-bit: its BUILD floppy (BUILD, LADDER, mandel, rps, raycast, c4, c4m) | c4dos64.c4r, c4dos64.tar | 256 MB |
+
 or an ISO file: C4IX's desktop with that ISO as its CD. /vm/images comes
 from the C4PC disc (its /boot/c4ix32.c4r and disk.tar, and its
 /boot/images: C4KE's kernel, C4DOS's kernel and its page's disk with
@@ -273,10 +289,11 @@ Machines shows it, and attached, the PC's screen is it and the keyboard
 types to it, as a terminal (echo, backspace, ^C, ^D).
 
 **Installing the hypervisor** is c4si (the installer), run in the hypervisor's
-control C4IX (GRUB's "C4PC hypervisor" entry on the CD, then the Install
+control C4IX (the CD's "C4PC hypervisor" submenu, then the Install
 C4IX icon, or `c4si` in a Terminal). Run there, c4si makes the
 disk's menu start the hypervisor's entry by default (GRUB's `set
-default` by its title) and copies /vm/images onto the disk (`vm images
+default` by its title; NAT or bridged as the installers' Network says,
+docs/c4ix-install.md, "The boot menu") and copies /vm/images onto the disk (`vm images
 /mnt/install/vm/images`); `c4si -h` does so from any entry. The disk
 then boots the control C4IX from itself, vmd starting the machines that
 say autostart, and needs the CD no more. Run in a guest, c4si puts C4IX
@@ -542,8 +559,9 @@ disk once it is made (install in it, then Options, Boots from: its
 disk). A name a machine has is refused there, edged in red. It runs
 `vm create NAME MB DISK SYSTEM [cpus=N] [swap=MB] net=NET [autostart]`
 in a Terminal, which shows the images being written. On the 64-bit
-hypervisor the dropdown is C4IX 64-bit's desktop, text console, or with
-an ISO as its CD (vm create's machines are of its word there).
+hypervisor the dropdown is C4IX 64-bit's desktop or text console, C4KE
+64-bit, C4DOS 64-bit, or C4IX with an ISO as its CD (vm create's
+machines are of its word there).
 
 A machine that halts with status 82 (C4IX's reboot, C4DOS's REBOOT,
 c4sh's reboot) starts again; one halted gives its arena and screen back

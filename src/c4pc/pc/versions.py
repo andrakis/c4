@@ -89,6 +89,23 @@ def main():
             bad.append(f'{name}: two versions of that title')
         ids.add(name)
         titles.add(v.get('title'))
+    # each hypervisor version has its twin, NAT and bridged, the same but
+    # for --control-bridge: the installers' Network choice swaps one for
+    # the other (c4si's twin(), setup's and the desktop installer's)
+    def plain(v):
+        return (v.get('word'), v.get('machine'), v.get('module'), v.get('screen'),
+                ' '.join(a for a in v.get('args', '').split() if a != '--control-bridge'))
+    for v in vs:
+        if v.get('hv') != 'yes':
+            if v.get('bridged') == 'yes':
+                bad.append(f'{v.get("id")}: bridged: yes but no hv: yes')
+            continue
+        b = v.get('bridged') == 'yes'
+        if b != ('--control-bridge' in v.get('args', '').split()):
+            bad.append(f'{v.get("id")}: bridged: says {"yes" if b else "no"}, its args {"lack" if b else "have"} --control-bridge')
+        tw = [w for w in vs if w is not v and w.get('hv') == 'yes' and (w.get('bridged') == 'yes') != b and plain(w) == plain(v)]
+        if len(tw) != 1:
+            bad.append(f'{v.get("id")}: {len(tw)} {"NAT" if b else "bridged"} twins, not one')
     # a short menu (c4si -m short) is the one it starts and the word's
     # recovery entry: one each, offered, and booting init --single
     for word in ('32', '64'):

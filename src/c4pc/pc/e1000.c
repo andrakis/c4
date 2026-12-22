@@ -138,6 +138,27 @@ static void rings(void) {
   R32(TIPG) = 0x0060200Au;
 }
 
+static u32 card_bus, card_dev, card_fn;
+
+/* the PC stopping (pc.c power_off): nothing more sent, received or
+ * interrupted with, the card reset and no longer a bus master -- no DMA
+ * into memory while the PC restarts (a bridged card's receive ring fills
+ * from the LAN at any moment) */
+void e1000_stop(void) {
+  if (!e1000_on) return;
+  e1000_on = 0;
+  R32(IMC) = 0xffffffffu;
+  R32(RCTL) = 0;
+  for (u32 n = 0; n < 2000 && R32(TDH) != R32(TDT); n++) udelay(1);   /* the frame being sent, ended */
+  R32(TCTL) = 0;
+  R32(CTRL) = R32(CTRL) | (1u << 26);
+  udelay(1000);
+  for (u32 n = 0; n < 10000 && (R32(CTRL) & (1u << 26)); n++) udelay(1);
+  R32(IMC) = 0xffffffffu;
+  (void)R32(ICR);
+  pci_wr(card_bus, card_dev, card_fn, 4, pci_rd(card_bus, card_dev, card_fn, 4) & ~4u);
+}
+
 const char *e1000_init(void) {
   static char desc[80];
   u32 bus, dev, fn, found = 0, did = 0;
@@ -153,6 +174,7 @@ const char *e1000_init(void) {
       }
   if (!found) return 0;
   bus--; dev--;
+  card_bus = bus; card_dev = dev; card_fn = fn;
   e1000_why = "e1000: its registers are not memory below 4 GB";
   u32 bar = pci_rd(bus, dev, fn, 0x10);
   if (bar & 1) return 0;

@@ -13,8 +13,9 @@
 # 127.0.0.1:PORT to the PC's 8080.
 #
 #   0. vm create on the 64-bit hypervisor: a machine of its word unless
-#      bits= says (its vm.cfg the 64-bit kernel and disk); bits=32 and
-#      C4DOS (no 64-bit system) refused.
+#      bits= says (its vm.cfg the 64-bit kernel and disk); bits=32
+#      refused. C4KE and C4DOS of 64-bit words made (c4ke64, c4dos64)
+#      and up: C4KE's shell runs hello, C4DOS's prompt RUN mandel.c4r.
 #   1. VM 0 makes two 64-bit guests, db and web (vm create ... bits=64:
 #      256 MB, a 1 GB disk), and up: each boots the 64-bit C4IX;
 #      c4si -a in each puts C4IX on its hd0 (components=base ce,
@@ -229,14 +230,30 @@ def main():
         # /vm/images: the systems vm create's machines are made of, here
         # from hd1 (vm images copies them from the C4PC disc, which this PC has not)
         pc.cmd('mkdir /vm/images ; cp /mnt/s/c4ix64.c4r /vm/images/c4ix64.c4r ; cp /mnt/s/disk64.tar /vm/images/c4ix64.tar', 600)
+        pc.cmd('cp /mnt/s/c4ke64.c4r /mnt/s/c4ke64.tar /mnt/s/c4dos64.c4r /mnt/s/c4dos64.tar /vm/images', 300)
         out = pc.cmd('vm create x 0 0 c4ix-text ; cat /vm/x/vm.cfg', 120)
         check(out is not None and 'C4IX 64-bit, its text console' in out and 'kernel /vm/images/c4ix64.c4r' in out and 'boot /vm/images/c4ix64.tar' in out,
               'vm create with no bits=: a 64-bit machine on the 64-bit hypervisor (c4ix64.c4r, c4ix64.tar)', f'vm create x: {out!r}')
         pc.cmd('vm delete x -y', 60)
-        out = pc.cmd('vm create y 0 0 c4ix-text bits=32 ; vm create z 0 0 c4dos ; ls /vm', 120)
-        check(out is not None and 'bits=32: this hypervisor (the 64-bit one' in out and 'c4dos has no 64-bit system' in out
-              and not re.search(r'^[yz]/?$', out, re.M),
-              'vm create refuses bits=32 and C4DOS on the 64-bit hypervisor, making nothing', f'vm create y, z: {out!r}')
+        out = pc.cmd('vm create y 0 0 c4ix-text bits=32 ; ls /vm', 120)
+        check(out is not None and 'bits=32: this hypervisor (the 64-bit one' in out and not re.search(r'^y/?$', out, re.M),
+              'vm create refuses bits=32 on the 64-bit hypervisor, making nothing', f'vm create y: {out!r}')
+        # C4KE and C4DOS of 64-bit words: made, up, a program run in each
+        for g, system, kern, boot, ready, line, said in (
+                ('k', 'c4ke', 'c4ke64.c4r', 'c4ke64.tar', r'c4sh>', 'hello', r'yello'),
+                ('d', 'c4dos', 'c4dos64.c4r', 'c4dos64.tar', r'A:\\>', 'RUN mandel.c4r', r'Mandelbrot rendered in')):
+            out = pc.cmd(f'vm create {g} 0 0 {system} ; cat /vm/{g}/vm.cfg', 120)
+            check(out is not None and f'kernel /vm/images/{kern}' in out and f'boot /vm/images/{boot}' in out and '64-bit' in out,
+                  f'vm create {g} 0 0 {system}: its 64-bit system ({kern}, {boot})', f'vm create {g}: {out!r}')
+            with pc.lock: at = len(pc.buf)
+            out = pc.cmd(f'vm up {g}', 300)
+            if not check(pc.gwait(g, ready, at, 300) is not None, f'{g}: the 64-bit {system} up, at its prompt', f'{g}: no prompt ({ready})'): continue
+            time.sleep(2)
+            with pc.lock: at = len(pc.buf)
+            pc.cmd(f"vm send {g} '{line}'", 60)
+            check(pc.gwait(g, said, at, 300) is not None, f'{g}: {line} in it ("{said}")', f'{g}: {line}: no "{said}"')
+            stop(pc, g)
+            pc.cmd(f'vm delete {g} -y', 60)
 
         # ---- 1. the guests: made, installed, booted from their disks ----
         t0 = time.time()

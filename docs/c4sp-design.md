@@ -255,6 +255,14 @@ conservative false positive delays that free by one cycle; nothing worse.
   watched rather than guessed at.
 * A larger task stack makes GC slower, because the scan is proportional to it.
 
+**Small integers are made once (2026-12-23).** `mk_int` made a cell for
+every integer, and in c4lc's compiles integers were 57% of the cells made.
+`gc_init` now makes one cell each for -16 to 4095 (`gc_ints`, 4,112 cells),
+outside the arena, so the collector never marks or sweeps them
+(`gc_cellidx` finds no block for them). `mk_int` hands out the one cell for
+a value. Nothing writes into an integer cell once made, and `=` compares
+integers by value, so no program can tell (c4lc-design 14.29).
+
 **The arena grows (2026-08-26).** It was one fixed block for its first three
 weeks, so `-c` had to be guessed: too high and a job needing 18 MB held
 500 MB and spent its time faulting in untouched arena; too low and the
@@ -434,6 +442,23 @@ env:define env:defined env:new env:capture env:recapture`, `cell:lambda
 cell:macro cell:lambda_args cell:lambda_body cell:lambda_env`, `file:read
 file:exists file:path`, `string:split string:join string:substr length`,
 `debug:parse`, and `gc` / `gc:stats`.
+
+**Tables** (2026-12-23, c4lc-design 14.29):
+
+| builtin | what it does |
+|---|---|
+| `table:new` | an empty table |
+| `table:get T KEY` | KEY's value, or false |
+| `table:set! T KEY VALUE` | KEY's value set, a new key added; T |
+| `table:del! T KEY` | KEY gone; T |
+
+A key is a string: `table:get` of anything else is false, `table:del!`
+of it does nothing, and `table:set!` of it is an error. A table is 256
+buckets, association lists of (KEY . VALUE), at the leaves of a tree of
+conses 8 deep, so the collector follows it as it does any list, and only
+these change it in place. Nothing walks a table, so its hash never shows.
+Compiled code calls the C straight (`scrt.h`, `sc_table_*`), with no
+argument list made. c4lc's macros are one (`pp:macros`).
 
 **For Lisp that serves** (`src/c4sp/include/sysio.h`, docs/codeengine.md
 M1.3): only the native build and C4IX's `/bin/c4sp` have these, not the

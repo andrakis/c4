@@ -410,7 +410,7 @@ static int sys_steps(struct task *t, int *args, int *u, int wr) {
         return d + r;
     }
     // served whole: the rest of the buffer checked too (sys_argsin checked a step's)
-    if (n > SYS_STEP && !uaccess(args[1] + SYS_STEP, n - SYS_STEP, !wr)) r = 0 - 1;
+    if (n > SYS_STEP && !uaccess(args[1] + SYS_STEP, n - SYS_STEP, !wr)) r = 0 - 14;
     else r = wr ? sys_write(args[0], (char *)args[1], n) : sys_read(args[0], (char *)args[1], n);
     if (t && t->stepdone) {
         // a chain's last: its commands waited for
@@ -1836,8 +1836,9 @@ static int sys_argsin(int num, int *u, int *k) {
     // a read or write's first step only: each step is checked as it comes
     // (sys_steps), and one served whole has the rest checked there. Checked
     // whole at each step, a read of 53 MB walked its 13,000 pages 416 times
-    case SYS_WRITE:    return UOK(uaccess(k[1], k[2] > SYS_STEP ? SYS_STEP : k[2], 0));
-    case SYS_READ:     return UOK(uaccess(k[1], k[2] > SYS_STEP ? SYS_STEP : k[2], 1));
+    // (-14, EFAULT: libc4ix's read and write say -1, and libc's errno says why)
+    case SYS_WRITE:    return uaccess(k[1], k[2] > SYS_STEP ? SYS_STEP : k[2], 0) ? 0 : 0 - 14;
+    case SYS_READ:     return uaccess(k[1], k[2] > SYS_STEP ? SYS_STEP : k[2], 1) ? 0 : 0 - 14;
     case SYS_FUTEX:    return k[0] == 2 ? 0 : UOK(uaccess(k[1], sizeof(int), 0));
     // a path
     case SYS_OPEN: case SYS_MKNOD: case SYS_CHDIR: case SYS_MKDIR: case SYS_UNLINK: case SYS_CHROOT: case SYS_UMOUNT:
@@ -1901,6 +1902,9 @@ static int sys_argsin(int num, int *u, int *k) {
     case SYS_SENDTO:   return (r = uarg_rec(k + 1, 4)) ? r : UOK(uaccess(sys_urec[0], sys_urec[1], 0));
     case SYS_RECVFROM: return (r = uarg_rec(k + 1, 5)) ? r : UOK(uaccess(sys_urecat, 5 * sizeof(int), 1) && uaccess(sys_urec[0], sys_urec[1], 1));
     case SYS_CRED:     return cred_argsin(k);
+    // mmap's (mmap.c): its record copied. The addresses in it are looked up
+    // among the task's own maps, and only those are touched
+    case SYS_MMAN:     return uarg_rec(k + 1, 6);
     }
     kprintf("c4ix: unknown syscall %d from task %d\n", num, sched_current() ? sched_current()->id : -1);
     return 0 - 1;
@@ -2061,6 +2065,7 @@ int sys_dispatch(int num, int *u) {
     case SYS_TTY:      return tty_sys(t, args[0], args[1], args[2]);
     case SYS_TASKARGS: return sys_taskargs(args[0], (char *)args[1], args[2]);
     case SYS_CRED:     return sys_cred(t, args[0], args[1], args[2]);
+    case SYS_MMAN:     return mm_sys(t, args[0], (int *)args[1]);
     // may the task get at a file, as access(2) asks (U2, vfs_access):
     // args[2] ACC_EFFECTIVE for the effective ids
     case SYS_ACCESS:   return vfs_access((char *)args[0], (args[1] & 7) | (args[2] & ACC_EFFECTIVE));

@@ -29,6 +29,7 @@ The filesystems involved:
 | advisory locks: `fcntl` record locks, `flock`, `lockf` | the kernel's (below) | F7, done |
 | `/proc/N` (`stat`, `status`, `cmdline`, `exe`, `cwd`, `fd/`), `/proc/self` | made as they are looked at (below) | F8, done |
 | `truncate`, `ftruncate`, `fsync`, `rename`, `getcwd`, `dup2`, sessions | there | — |
+| `mmap` of files, `msync`, `pread`, `pwrite`; a map's changes in what `read()` reads, and `write()`'s in the map; `/proc/N/maps` | under the MMU's window a page at a time, a shared file one object for every process; else made at the call (docs/c4ix-mmu.md, "mmap") | plan-mmap M1-M3 |
 
 ## /proc/N (F8, 2026-12-13)
 

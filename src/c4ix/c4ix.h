@@ -322,8 +322,15 @@ enum {
     // ids, not the real ones (access's, which a setuid program asks with).
     // 0, or -errno (EACCES, ENOENT ...)
     SYS_ACCESS = 301,
-    SYS_TOP = 302          // one past the last: sched_trap's range check
+    // mmap and the calls that go with it (mmap.c, plan-mmap.md): args[0] an
+    // MM_*, args[1] a record of six words, {addr, len, prot, flags, fd, off}
+    // for MM_MAP, {addr, len, prot or flags or advice} for the rest, as
+    // libc's mmap, munmap, mprotect, msync and madvise have them (Linux's
+    // numbers). MM_MAP: the map's address, or -errno; the rest 0 or -errno
+    SYS_MMAN = 302,
+    SYS_TOP = 303          // one past the last: sched_trap's range check
 };
+enum { MM_MAP = 0, MM_UNMAP = 1, MM_PROTECT = 2, MM_SYNC = 3, MM_ADVISE = 4 };
 enum { ACC_X = 1, ACC_W = 2, ACC_R = 4, ACC_EFFECTIVE = 512 };
 enum { CR_ID = 0, CR_GET = 1, CR_SETRESUID = 2, CR_SETRESGID = 3, CR_GETGROUPS = 4, CR_SETGROUPS = 5, CR_SEAT = 6,
        CR_NGROUPS = 32 };
@@ -593,9 +600,10 @@ struct vnode {
     // /proc's per-process entries (F8, vfs.c "/proc/N"): what it is (PX_*),
     // with host the process's id (and rpos an fd/N's N); 0 anything else
     int procx;
+    int mmaps;                  // shared maps of it (mmap.c): its reads and writes look at them
 };
 enum { PX_PIDDIR = 1, PX_FDDIR = 2, PX_STAT = 3, PX_STATUS = 4, PX_CMDLINE = 5,
-       PX_EXE = 6, PX_CWD = 7, PX_FD = 8, PX_SELF = 9 };
+       PX_EXE = 6, PX_CWD = 7, PX_FD = 8, PX_SELF = 9, PX_MAPS = 10 };
 
 struct file {
     struct vnode *vn;
@@ -712,6 +720,12 @@ struct vnode *vn_hostfile(int host);
 int          vfs_fmay(struct file *f, int wr);                       // was it opened to be read, or written
 int          vfs_read(struct file *f, char *buf, int len);
 int          vfs_write(struct file *f, char *buf, int len);
+// a description of VN made, and one more reference to one, and one let go
+// of, for what the kernel keeps open itself (a map's file: mmap.c). vfs_fclose
+// is -1 where a disk's file it wrote could not be written back
+struct file *vfs_fopen(struct vnode *vn, int flags);
+void         vfs_fref(struct file *f);
+int          vfs_fclose(struct file *f);
 // A file on a disk (an ext2 one): its writes may go to the disk; and
 // those writes' metadata not committed while this is set (sys.c's steps
 // of one write but the last), then committed
@@ -1103,6 +1117,7 @@ struct task {
     int  argv_vec;             // char ** owned by this task, 0 if not owned
     int  argv_data;            // char *  backing store for the above
     int  ublocks;              // int * : its SYS_SBRK / malloc blocks (task_ualloc), freed with it
+    int  umaps;                // struct umap * : its maps (mmap.c), a root task's: a thread's are its leader's
     // The environment SYS_EXECVE gave it, "NAME=VALUE" strings ending in
     // 0, the kernel's copy (SYS_ENVIRON); a spawned child gets a copy.
     int  env_vec;
@@ -1658,6 +1673,33 @@ int  umalloc_stack(int n);             // umalloc, and a guard page below it
 int  mmu_ioperm(struct task *t, int bits);   // SYS_IOPERM
 void mmu_iopm(struct task *t);         // page 0 as T's ids have it now, on this CPU (U3)
 int  mmu_mapfrom(struct task *t, int va, int n);   // SYS_MAPFROM
+// mmap (mmap.c): SYS_MMAN's calls; T's maps written back where WB and they can
+// be, and let go of (its exit, execve, reaping); a fork's child given its
+// parent's (0: no memory); what a write of VN puts in its shared maps, and
+// what a read of it, a cut or a sync has written from them first; /proc/N/maps
+int  mm_sys(struct task *t, int op, int *w);
+void mm_drop(struct task *t, int wb);
+int  mm_fork(struct task *p, struct task *c);
+void mm_wrote(struct vnode *vn, c4off pos, char *buf, int n);
+void mm_reading(struct vnode *vn, c4off pos, int n);
+void mm_truncated(struct vnode *vn, c4off len);
+int  mm_sync();
+int  mm_maps_text(struct task *t, char *d, int cap);
+// ... under the window (plan-mmap.md M2): a page's entry bits from its map
+// (0 PROT_NONE, -1 none: a hole), its frame filled at its first use, and a
+// map of a file's pages made before a fork; and mmu.c's side: a map's region,
+// a page reached by the kernel, made at all, made empty again, its PROT
+int  mm_pgflags(struct task *t, int va);
+void mm_pgfill(struct task *t, int va, char *f);
+int  mm_prefork(struct task *t);
+int  mmu_window();
+int  mmu_mapregion(struct task *t, int n);
+int  mmu_objregion(int n);
+void mmu_objfree(int va);
+int  mmu_mapkern(struct task *t, int va);
+int  mmu_mapstate(struct task *t, int va);
+int  mmu_mapdrop(struct task *t, int va, int n);
+void mmu_mapprot(struct task *t, int va, int n, int fl);
 // A user task's memory. Without the MMU these are malloc and free.
 // umalloc: whole pages, the kernel's until mmu_adopt gives them to the
 // task they were made for (its stack, image, arguments); ufree gives such

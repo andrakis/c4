@@ -11,7 +11,7 @@
 #     reboot 0                  floppy OUT, restart
 #                     BIOS boots drive 1 (C4KE -- the kernel C4DOS compiled)
 #     tar x c4ix-src.tar        the sources the medium was carrying
-#     b4ke -f c4ix.b4k <share>  its share of the sixteen modules
+#     b4ke -f c4ix.b4k <share>  its share of the seventeen modules
 #     tar c objs.tar <share>    the objects it compiled...
 #     save 2: objs.tar          ...onto its own blank medium
 #
@@ -24,7 +24,7 @@
 #                     and the four object media in drives 2 to 5
 #                     BIOS boots drive 0 (C4KE)
 #     tar x 2:objs.tar ...      every object, off the medium it came on
-#     b4ke -f c4ix.b4k          sixteen already here, skipped; the link
+#     b4ke -f c4ix.b4k          seventeen already here, skipped; the link
 #     kinstall B:               writes the C4IX medium, from c4ix.lst
 #     reboot 0                  C4KE's medium OUT, restart
 #                     BIOS boots drive 1 (C4IX -- the kernel C4KE compiled)
@@ -70,7 +70,8 @@ cd "$(dirname "$0")/../../.."
 #   console 157  task 145  sl4b 109  boot 94  init 81  va 54  host 45
 #
 # and blk, ext2 and net, which came later, estimated from their size at
-# the others' seconds a line (2026-12-07): ext2 240  net 220  blk 55.
+# the others' seconds a line (2026-12-07): ext2 240  net 220  blk 55;
+# and mmap (2026-12-23) 60.
 #
 # Four at once, each share takes about 1.3 times its sum (mmu and va
 # together took 776 s). Every module of c4ix.b4k must be in a share.
@@ -78,7 +79,7 @@ SHARES=(
     "mmu.c4o net.c4o"                                        # 738
     "vfs.c4o sys.c4o c4ke.c4o"                               # 774
     "sched.c4o ext2.c4o sl4b.c4o va.c4o"                     # 750
-    "loader.c4o console.c4o task.c4o boot.c4o init.c4o host.c4o blk.c4o"  # 736
+    "loader.c4o console.c4o task.c4o boot.c4o init.c4o host.c4o blk.c4o mmap.c4o"  # 796
 )
 
 T=.bbclimb

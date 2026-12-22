@@ -183,6 +183,33 @@ off_t lseek(int fd, off_t off, int whence) {
     return fail(st[ST_TYPE] == 2 ? EINVAL : ESPIPE);
 }
 
+// N bytes at OFF, the descriptor's own position left where it was: seeked
+// there and back (a pipe, a terminal or a socket: ESPIPE, as lseek says)
+ssize_t pread(int fd, void *buf, size_t n, off_t off) {
+    off_t at;
+    ssize_t r;
+    int e;
+    if (off < 0) return fail(EINVAL);
+    if ((at = lseek(fd, 0, SEEK_CUR)) < 0 || lseek(fd, off, SEEK_SET) < 0) return -1;
+    r = read(fd, buf, n);
+    e = errno;
+    lseek(fd, at, SEEK_SET);
+    errno = e;
+    return r;
+}
+ssize_t pwrite(int fd, void *buf, size_t n, off_t off) {
+    off_t at;
+    ssize_t r;
+    int e;
+    if (off < 0) return fail(EINVAL);
+    if ((at = lseek(fd, 0, SEEK_CUR)) < 0 || lseek(fd, off, SEEK_SET) < 0) return -1;
+    r = write(fd, buf, n);
+    e = errno;
+    lseek(fd, at, SEEK_SET);
+    errno = e;
+    return r;
+}
+
 // the kernel says why (ENOENT, EEXIST, EACCES, EXDEV ...); its -1 is EPERM:
 // not a file, or not the caller's to link (U2's protected hard links)
 int link(char *path, char *newpath) {

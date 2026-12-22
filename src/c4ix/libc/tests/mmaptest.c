@@ -1,0 +1,625 @@
+// mmaptest -- mmap, munmap, mprotect, msync and madvise (plan-mmap.md;
+// docs/c4ix-mmu.md, "mmap"). Its output is compared with mmaptest.txt
+// (src/c4pc/test-c4ix-mmap.sh), which is what it prints under Linux: every
+// line says what it checks, and the same program built with gcc prints the
+// same file. Where C4IX's mmap differs from Linux's (two maps of one range
+// of a file at one address, EINVAL for pages not mapped, MAP_FIXED only
+// over the caller's own maps, zeros and no SIGBUS past a file's end, no
+// PROT_EXEC), boundtest has the cases, not this.
+//
+//   mmaptest DIR          the test, its files in DIR
+//   mmaptest DIR nofork   ... the cases that need a child left out
+//   mmaptest DIR noshare  ... those where two processes share a map left out
+//   mmaptest peer FILE    what the "procs" case runs: another program with
+//                         FILE mapped, which waits for the first's store
+//                         and answers it
+//
+// Without fork (C4IX without the MMU, or an MMU without a window: mmap
+// copies in and writes back, plan-mmap.md section 5), the cases that need
+// a child -- every line starting "prot:", "fork:" or "procs:" -- are left
+// out, and the test compares the rest. Before each fork stdout is flushed:
+// the child has a copy of its buffer.
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <errno.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+
+enum { PG = 4096 };
+char *self;
+char *tdir;                      // DIR
+static char path[256];
+static char buf[4 * 4096];
+int forks;                       // fork works
+int shares = 1;                  // and two processes share what they map shared
+
+static char *ename(int e) {
+    static char other[32];
+    if (e == EINVAL) return "EINVAL";
+    if (e == EBADF) return "EBADF";
+    if (e == EACCES) return "EACCES";
+    if (e == ENODEV) return "ENODEV";
+    if (e == ENOMEM) return "ENOMEM";
+    if (e == EFAULT) return "EFAULT";
+    if (e == EEXIST) return "EEXIST";
+    if (e == ESPIPE) return "ESPIPE";
+    if (e == ENOSYS) return "ENOSYS";
+    if (e == EIO) return "EIO";
+    sprintf(other, "errno %d", e);
+    return other;
+}
+
+// a child's end, as waitpid says it
+static char *how(int st) {
+    static char s[48];
+    if (WIFSIGNALED(st)) {
+        if (WTERMSIG(st) == SIGSEGV) return "killed by SIGSEGV";
+        if (WTERMSIG(st) == SIGBUS) return "killed by SIGBUS";
+        sprintf(s, "killed by signal %d", WTERMSIG(st));
+        return s;
+    }
+    sprintf(s, "exit %d", WEXITSTATUS(st));
+    return s;
+}
+
+static void say(char *what, int ok) { printf("%s: %s\n", what, ok ? "yes" : "NO"); }
+// R is -1 and errno, or it isn't
+static void sayerr(char *what, long r) {
+    if (r == -1) printf("%s: %s\n", what, ename(errno));
+    else printf("%s: no error\n", what);
+}
+static void saymap(char *what, char *p) {
+    if (p == MAP_FAILED) printf("%s: %s\n", what, ename(errno));
+    else printf("%s: no error\n", what);
+    if (p != MAP_FAILED) munmap(p, PG);
+}
+
+// the test file's byte at I
+static int pat(long i) { return 'a' + (int)((i + i / PG) % 26); }
+
+// every byte of N at P is C
+static int all(char *p, long n, int c) {
+    long i;
+    i = 0;
+    while (i < n) { if ((p[i] & 255) != c) return 0; ++i; }
+    return 1;
+}
+// N bytes at P are the test file's from OFF
+static int same(char *p, long off, long n) {
+    long i;
+    i = 0;
+    while (i < n) { if ((p[i] & 255) != pat(off + i)) return 0; ++i; }
+    return 1;
+}
+
+// the test file, N bytes of pat
+static void mkfile(char *name, long n) {
+    long i, j, k;
+    int fd;
+    unlink(name);
+    if ((fd = open(name, O_CREAT | O_TRUNC | O_RDWR, 0644)) < 0) { printf("mmaptest: cannot make %s\n", name); exit(1); }
+    i = 0;
+    while (i < n) {
+        k = n - i < (long)sizeof(buf) ? n - i : (long)sizeof(buf);
+        j = 0;
+        while (j < k) { buf[j] = (char)pat(i + j); ++j; }
+        if (write(fd, buf, k) != k) { printf("mmaptest: cannot write %s\n", name); exit(1); }
+        i = i + k;
+    }
+    close(fd);
+}
+
+// the byte of the file at OFF, by pread on FD
+static int fbyte(int fd, long off) {
+    char c;
+    if (pread(fd, &c, 1, off) != 1) return -1;
+    return c & 255;
+}
+
+// what a child does: 1 a load at P, 2 a store at P
+enum { K_LOAD = 1, K_STORE = 2 };
+static int sink;
+static char *kid(int what, char *p) {
+    int pid, st;
+    fflush(stdout);
+    if ((pid = fork()) == 0) {
+        if (what == K_LOAD) sink = p[0];
+        if (what == K_STORE) p[0] = 'z';
+        _exit(0);
+    }
+    if (pid < 0) return "fork failed";
+    if (waitpid(pid, &st, 0) != pid) return "waitpid failed";
+    return how(st);
+}
+
+static void anon() {
+    char *p;
+    long i, ok;
+    p = mmap(0, 3 * PG, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    say("anon: 3 pages mapped", p != MAP_FAILED);
+    if (p == MAP_FAILED) return;
+    say("anon: on a page", ((long)p & (PG - 1)) == 0);
+    say("anon: zeros", all(p, 3 * PG, 0));
+    memset(p, 'x', 3 * PG);
+    say("anon: written and read back", all(p, 3 * PG, 'x'));
+    say("anon: munmap", munmap(p, 3 * PG) == 0);
+    // a megabyte, each page its own
+    p = mmap(0, 256 * PG, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED) { say("anon: 1 MB, each page its own", 0); return; }
+    i = 0;
+    while (i < 256) { p[i * PG + i % PG] = (char)(i + 1); ++i; }
+    ok = 1;
+    i = 0;
+    while (i < 256) { if (p[i * PG + i % PG] != (char)(i + 1) || p[i * PG + (i + 1) % PG] != 0) ok = 0; ++i; }
+    say("anon: 1 MB, each page its own", ok);
+    munmap(p, 256 * PG);
+    p = mmap(0, 2 * PG, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    say("anon: MAP_SHARED|MAP_ANONYMOUS mapped", p != MAP_FAILED);
+    if (p == MAP_FAILED) return;
+    say("anon: ... zeros", all(p, 2 * PG, 0));
+    memset(p + PG, 's', PG);
+    say("anon: ... written and read back", all(p + PG, PG, 's') && all(p, PG, 0));
+    munmap(p, 2 * PG);
+}
+
+static void unmap() {
+    char *p;
+    int i;
+    p = mmap(0, 5 * PG, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED) { say("unmap: 5 pages mapped", 0); return; }
+    i = 0;
+    while (i < 5) { memset(p + i * PG, '0' + i, PG); ++i; }
+    say("unmap: the first page", munmap(p, PG) == 0);
+    say("unmap: the last page", munmap(p + 4 * PG, PG) == 0);
+    say("unmap: the middle page", munmap(p + 2 * PG, PG) == 0);
+    say("unmap: pages 1 and 3 kept", all(p + PG, PG, '1') && all(p + 3 * PG, PG, '3'));
+    sayerr("unmap: an address not on a page", munmap(p + PG + 1, PG));
+    say("unmap: page 1", munmap(p + PG, PG) == 0);
+    say("unmap: page 3, the last of them", munmap(p + 3 * PG, PG) == 0);
+}
+
+static void prot() {
+    char *p, *q;
+    int fd;
+    p = mmap(0, 2 * PG, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED) { say("prot: 2 pages mapped", 0); return; }
+    memset(p, 'r', 2 * PG);
+    say("prot: the first page read-only", mprotect(p, PG, PROT_READ) == 0);
+    say("prot: ... it reads", p[0] == 'r' && p[PG - 1] == 'r');
+    printf("prot: a store to it, in a child: %s\n", kid(K_STORE, p));
+    printf("prot: a store to the page beside it, in a child: %s\n", kid(K_STORE, p + PG));
+    say("prot: the first page PROT_NONE", mprotect(p, PG, PROT_NONE) == 0);
+    printf("prot: a load from it, in a child: %s\n", kid(K_LOAD, p));
+    sprintf(path, "%s/mt-prot", tdir);
+    fd = open(path, O_CREAT | O_TRUNC | O_RDWR, 0644);
+    sayerr("prot: write() from it", write(fd, p, 10));
+    close(fd);
+    unlink(path);
+    say("prot: read-write again", mprotect(p, 2 * PG, PROT_READ | PROT_WRITE) == 0);
+    say("prot: ... its bytes kept", all(p, 2 * PG, 'r'));
+    p[0] = 'w';
+    say("prot: ... a store", p[0] == 'w');
+    munmap(p, 2 * PG);
+    q = mmap(0, 3 * PG, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (q == MAP_FAILED) { say("prot: 3 pages mapped", 0); return; }
+    munmap(q + PG, PG);
+    printf("prot: a load from an unmapped page in the middle, in a child: %s\n", kid(K_LOAD, q + PG));
+    printf("prot: a load from the page before it, in a child: %s\n", kid(K_LOAD, q));
+    munmap(q, PG);
+    munmap(q + 2 * PG, PG);
+}
+
+static void private(char *dir) {
+    char *p, *q;
+    int fd;
+    sprintf(path, "%s/mt-private", dir);
+    mkfile(path, 3 * PG + 100);
+    fd = open(path, O_RDONLY);
+    p = mmap(0, 4 * PG, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+    say("private: 3 pages and 100 bytes mapped, read-write, from a read-only fd", p != MAP_FAILED);
+    if (p == MAP_FAILED) { close(fd); return; }
+    say("private: the file's bytes", same(p, 0, 3 * PG + 100));
+    say("private: the rest of the last page is zeros", all(p + 3 * PG + 100, PG - 100, 0));
+    q = mmap(0, PG, PROT_READ, MAP_PRIVATE, fd, 2 * PG);
+    say("private: at offset 8192, the file's bytes there", q != MAP_FAILED && same(q, 2 * PG, PG));
+    if (q != MAP_FAILED) munmap(q, PG);
+    p[5] = '#';
+    p[2 * PG + 5] = '#';
+    say("private: a store is the map's", p[5] == '#');
+    say("private: ... and not the file's", fbyte(fd, 5) == pat(5) && fbyte(fd, 2 * PG + 5) == pat(2 * PG + 5));
+    q = mmap(0, PG, PROT_READ, MAP_PRIVATE, fd, 0);
+    say("private: ... and not another map's", q != MAP_FAILED && same(q, 0, PG));
+    if (q != MAP_FAILED) munmap(q, PG);
+    munmap(p, 4 * PG);
+    close(fd);
+    unlink(path);
+}
+
+static void shared(char *dir) {
+    char *p;
+    int fd;
+    sprintf(path, "%s/mt-shared", dir);
+    mkfile(path, 4 * PG);
+    fd = open(path, O_RDWR);
+    p = mmap(0, 4 * PG, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    say("shared: 4 pages mapped", p != MAP_FAILED);
+    if (p == MAP_FAILED) { close(fd); return; }
+    say("shared: the file's bytes", same(p, 0, 4 * PG));
+    p[10] = 'S';
+    say("shared: msync", msync(p, 4 * PG, MS_SYNC) == 0);
+    say("shared: a store, msync, and read() has it", fbyte(fd, 10) == 'S');
+    p[PG + 10] = 'T';
+    say("shared: a store, no msync, and read() has it", fbyte(fd, PG + 10) == 'T');
+    pwrite(fd, "W", 1, 2 * PG + 10);
+    say("shared: pwrite(), and the map has it", p[2 * PG + 10] == 'W');
+    lseek(fd, 3 * PG + 5, SEEK_SET);
+    write(fd, "V", 1);
+    say("shared: write(), and the map has it", p[3 * PG + 5] == 'V');
+    say("shared: MS_ASYNC", msync(p, PG, MS_ASYNC) == 0);
+    say("shared: MS_INVALIDATE", msync(p, PG, MS_INVALIDATE) == 0);
+    p[3 * PG + 20] = 'U';
+    say("shared: munmap", munmap(p, 4 * PG) == 0);
+    say("shared: a store, munmap, and the file has it", fbyte(fd, 3 * PG + 20) == 'U');
+    // the fd closed
+    p = mmap(0, 4 * PG, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    close(fd);
+    if (p == MAP_FAILED) { say("shared: mapped again", 0); return; }
+    p[30] = 'C';
+    say("shared: the fd closed, the map works", p[30] == 'C' && p[10] == 'S' && p[3 * PG + 20] == 'U');
+    munmap(p, 4 * PG);
+    fd = open(path, O_RDWR);
+    say("shared: ... and its store reached the file", fbyte(fd, 30) == 'C');
+    // the file unlinked
+    p = mmap(0, 4 * PG, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    unlink(path);
+    if (p == MAP_FAILED) { say("shared: mapped again", 0); close(fd); return; }
+    p[40] = 'D';
+    say("shared: the file unlinked, the map works", p[40] == 'D' && p[30] == 'C');
+    say("shared: ... and read() on its fd has the store", fbyte(fd, 40) == 'D');
+    munmap(p, 4 * PG);
+    close(fd);
+    // ftruncate
+    mkfile(path, 2 * PG);
+    fd = open(path, O_RDWR);
+    p = mmap(0, 2 * PG, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (p == MAP_FAILED) { say("shared: mapped again", 0); close(fd); return; }
+    say("shared: ftruncate to 4196", ftruncate(fd, PG + 100) == 0);
+    say("shared: ... the first page kept", same(p, 0, PG));
+    say("shared: ... 100 bytes of the second kept", same(p + PG, PG, 100));
+    say("shared: ... the rest of the second page reads as zeros", all(p + PG + 100, PG - 100, 0));
+    p[50] = 'F';
+    say("shared: fsync", fsync(fd) == 0);
+    munmap(p, 2 * PG);
+    close(fd);
+    unlink(path);
+}
+
+static void preads(char *dir) {
+    int fd, fds[2];
+    char b[8];
+    sprintf(path, "%s/mt-pread", dir);
+    mkfile(path, 4 * PG);
+    fd = open(path, O_RDWR);
+    lseek(fd, 100, SEEK_SET);
+    say("pread: 5 bytes at 200", pread(fd, b, 5, 200) == 5 && same(b, 200, 5));
+    say("pread: ... the position stays at 100", lseek(fd, 0, SEEK_CUR) == 100);
+    say("pwrite: 5 bytes at 300", pwrite(fd, "hello", 5, 300) == 5);
+    say("pwrite: ... the position stays at 100", lseek(fd, 0, SEEK_CUR) == 100);
+    say("pwrite: ... and they are there", pread(fd, b, 5, 300) == 5 && !memcmp(b, "hello", 5));
+    say("pread: at the end: 0", pread(fd, b, 5, 4 * PG) == 0);
+    say("pread: 5 bytes from 2 before the end: 2", pread(fd, b, 5, 4 * PG - 2) == 2);
+    sayerr("pread: at -1", pread(fd, b, 5, -1));
+    close(fd);
+    unlink(path);
+    pipe(fds);
+    write(fds[1], "abc", 3);
+    sayerr("pread: a pipe", pread(fds[0], b, 1, 0));
+    sayerr("pwrite: a pipe", pwrite(fds[1], b, 1, 0));
+    close(fds[0]);
+    close(fds[1]);
+}
+
+static void forked(char *dir) {
+    char *p;
+    int *n;
+    int fd, pid, st, i, a[2], b[2];
+    char c;
+    // MAP_SHARED|MAP_ANONYMOUS: one counter
+    if (shares) {
+        n = (int *)mmap(0, PG, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+        if ((char *)n == MAP_FAILED) { say("fork: a shared anonymous page", 0); return; }
+        *n = 0;
+        fflush(stdout);
+        if ((pid = fork()) == 0) { i = 0; while (i < 1000) { *n = *n + 1; ++i; } _exit(0); }
+        waitpid(pid, &st, 0);
+        printf("fork: MAP_SHARED|MAP_ANONYMOUS: the child's 1000: %d\n", *n);
+        i = 0; while (i < 1000) { *n = *n + 1; ++i; }
+        printf("fork: ... and the parent's: %d\n", *n);
+        munmap((char *)n, PG);
+    }
+    // MAP_PRIVATE, both ways
+    p = mmap(0, PG, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    p[0] = 'P';
+    pipe(a);
+    fflush(stdout);
+    if ((pid = fork()) == 0) {
+        read(a[0], &c, 1);
+        st = p[1] == 0 && p[0] == 'P';
+        p[0] = 'c';
+        _exit(st ? 0 : 1);
+    }
+    p[1] = 'q';
+    write(a[1], "g", 1);
+    waitpid(pid, &st, 0);
+    printf("fork: MAP_PRIVATE: the parent's store isn't the child's: %s\n", how(st));
+    say("fork: MAP_PRIVATE: the child's store isn't the parent's", p[0] == 'P' && p[1] == 'q');
+    close(a[0]); close(a[1]);
+    munmap(p, PG);
+    // a private file map's pages not read before the fork
+    sprintf(path, "%s/mt-fork", dir);
+    mkfile(path, 3 * PG);
+    fd = open(path, O_RDONLY);
+    p = mmap(0, 3 * PG, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+    if (p == MAP_FAILED) { say("fork: a private file map", 0); close(fd); return; }
+    sink = p[0];
+    pipe(a); pipe(b);
+    fflush(stdout);
+    if ((pid = fork()) == 0) {
+        st = same(p + PG, PG, PG) ? 0 : 1;
+        write(a[1], "1", 1);
+        read(b[0], &c, 1);
+        if (!same(p + 2 * PG, 2 * PG, PG)) st = st | 2;
+        _exit(st);
+    }
+    read(a[0], &c, 1);
+    say("fork: an unread page, the parent first: the file's, in the parent", same(p + 2 * PG, 2 * PG, PG));
+    write(b[1], "2", 1);
+    waitpid(pid, &st, 0);
+    say("fork: ... then the child: the file's", WIFEXITED(st) && !(WEXITSTATUS(st) & 2));
+    say("fork: an unread page, the child first: the file's, in the child", WIFEXITED(st) && !(WEXITSTATUS(st) & 1));
+    say("fork: ... then the parent: the file's", same(p + PG, PG, PG));
+    say("fork: the page read before it", same(p, 0, PG));
+    close(a[0]); close(a[1]); close(b[0]); close(b[1]);
+    munmap(p, 3 * PG);
+    close(fd);
+    if (!shares) { unlink(path); return; }
+    // a shared file map, the parent's and the child's
+    mkfile(path, 2 * PG);
+    fd = open(path, O_RDWR);
+    p = mmap(0, 2 * PG, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (p == MAP_FAILED) { say("fork: a shared file map", 0); close(fd); return; }
+    fflush(stdout);
+    if ((pid = fork()) == 0) { p[PG + 7] = 'K'; _exit(same(p, 0, PG) ? 0 : 1); }
+    waitpid(pid, &st, 0);
+    printf("fork: a shared file map: the child has the file's bytes: %s\n", how(st));
+    say("fork: ... the child's store is the parent's", p[PG + 7] == 'K');
+    say("fork: ... and read()'s", fbyte(fd, PG + 7) == 'K');
+    // a child's own shared map, then _exit
+    fflush(stdout);
+    if ((pid = fork()) == 0) {
+        char *q;
+        q = mmap(0, PG, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        if (q == MAP_FAILED) _exit(1);
+        q[9] = 'E';
+        _exit(0);
+    }
+    waitpid(pid, &st, 0);
+    printf("fork: a child maps the file itself, stores and exits: %s\n", how(st));
+    say("fork: ... read() has its store", fbyte(fd, 9) == 'E');
+    say("fork: ... and the parent's map", p[9] == 'E');
+    munmap(p, 2 * PG);
+    close(fd);
+    unlink(path);
+}
+
+// "mmaptest peer FILE": FILE's first page mapped shared; the first program's
+// store of 'b' at 0 awaited, then 'c' stored at 1
+static int peer(char *name) {
+    char *p;
+    int fd, i;
+    if ((fd = open(name, O_RDWR)) < 0) return 4;
+    p = mmap(0, PG, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (p == MAP_FAILED) return 5;
+    i = 0;
+    while (p[0] != 'b' && i < 6000) { usleep(10000); ++i; }
+    if (p[0] != 'b') return 3;
+    p[1] = 'c';
+    munmap(p, PG);
+    close(fd);
+    return 0;
+}
+
+static void procs(char *dir) {
+    char *p, *argv[4];
+    int fd, pid, st, i;
+    sprintf(path, "%s/mt-procs", dir);
+    mkfile(path, PG);
+    fd = open(path, O_RDWR);
+    p = mmap(0, PG, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (p == MAP_FAILED) { say("procs: a shared file map", 0); close(fd); return; }
+    fflush(stdout);
+    if ((pid = fork()) == 0) {
+        argv[0] = self; argv[1] = "peer"; argv[2] = path; argv[3] = 0;
+        execv(self, argv);
+        _exit(6);
+    }
+    p[0] = 'b';
+    i = 0;
+    while (p[1] != 'c' && i < 6000) { usleep(10000); ++i; }
+    say("procs: another program's store, seen through the map", p[1] == 'c');
+    waitpid(pid, &st, 0);
+    printf("procs: ... and it saw ours: %s\n", how(st));
+    munmap(p, PG);
+    close(fd);
+    unlink(path);
+}
+
+static void zero() {
+    char *p;
+    int fd;
+    fd = open("/dev/zero", O_RDWR);
+    p = mmap(0, 2 * PG, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+    close(fd);
+    say("zero: /dev/zero mapped", p != MAP_FAILED);
+    if (p == MAP_FAILED) return;
+    say("zero: ... zeros", all(p, 2 * PG, 0));
+    memset(p, 'z', 2 * PG);
+    say("zero: ... written and read back", all(p, 2 * PG, 'z'));
+    munmap(p, 2 * PG);
+}
+
+static void fixed(char *dir) {
+    char *p, *q;
+    int fd;
+    p = mmap(0, 4 * PG, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED) { say("fixed: 4 pages mapped", 0); return; }
+    memset(p, 'x', 4 * PG);
+    q = mmap(p + PG, PG, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+    say("fixed: MAP_FIXED over a page of its own map: at that address", q == p + PG);
+    say("fixed: ... the new page is zeros", all(p + PG, PG, 0));
+    say("fixed: ... the pages beside it kept", all(p, PG, 'x') && all(p + 2 * PG, 2 * PG, 'x'));
+    sprintf(path, "%s/mt-fixed", dir);
+    mkfile(path, 2 * PG);
+    fd = open(path, O_RDONLY);
+    q = mmap(p + 2 * PG, 2 * PG, PROT_READ, MAP_PRIVATE | MAP_FIXED, fd, 0);
+    close(fd);
+    unlink(path);
+    say("fixed: a file over its last 2 pages: at that address", q == p + 2 * PG);
+    say("fixed: ... the file's bytes", same(p + 2 * PG, 0, 2 * PG));
+    say("fixed: ... the first page kept", all(p, PG, 'x'));
+    say("fixed: munmap of all 4", munmap(p, 4 * PG) == 0);
+}
+
+static void advise() {
+    char *p;
+    p = mmap(0, 2 * PG, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED) { say("advise: 2 pages mapped", 0); return; }
+    memset(p, 'm', 2 * PG);
+    say("advise: MADV_DONTNEED", madvise(p, PG, MADV_DONTNEED) == 0);
+    say("advise: ... the page reads as zeros", all(p, PG, 0));
+    say("advise: ... the other kept", all(p + PG, PG, 'm'));
+    say("advise: MADV_WILLNEED", madvise(p, 2 * PG, MADV_WILLNEED) == 0);
+    say("advise: MADV_SEQUENTIAL", madvise(p, 2 * PG, MADV_SEQUENTIAL) == 0);
+    say("advise: posix_madvise", posix_madvise(p, 2 * PG, POSIX_MADV_NORMAL) == 0);
+    say("advise: mlock", mlock(p, PG) == 0);
+    say("advise: munlock", munlock(p, PG) == 0);
+    munmap(p, 2 * PG);
+}
+
+static void errors(char *dir) {
+    char *p;
+    int fd, fds[2];
+    saymap("errors: length 0", mmap(0, 0, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+    saymap("errors: neither MAP_SHARED nor MAP_PRIVATE", mmap(0, PG, PROT_READ, MAP_ANONYMOUS, -1, 0));
+    saymap("errors: no fd", mmap(0, PG, PROT_READ, MAP_PRIVATE, -1, 0));
+    sprintf(path, "%s/mt-errors", dir);
+    mkfile(path, 2 * PG);
+    fd = open(path, O_RDONLY);
+    saymap("errors: an offset not on a page", mmap(0, PG, PROT_READ, MAP_PRIVATE, fd, 100));
+    saymap("errors: MAP_SHARED and PROT_WRITE, the fd read-only", mmap(0, PG, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0));
+    p = mmap(0, PG, PROT_READ, MAP_SHARED, fd, 0);
+    say("errors: MAP_SHARED and PROT_READ, the fd read-only", p != MAP_FAILED);
+    if (p != MAP_FAILED) {
+        sayerr("errors: ... mprotect to write", mprotect(p, PG, PROT_READ | PROT_WRITE));
+        sayerr("errors: mprotect, an address not on a page", mprotect(p + 1, PG, PROT_READ));
+        sayerr("errors: msync, an address not on a page", msync(p + 1, PG, MS_SYNC));
+        munmap(p, PG);
+    }
+    close(fd);
+    fd = open(path, O_WRONLY);
+    saymap("errors: the fd write-only", mmap(0, PG, PROT_READ, MAP_PRIVATE, fd, 0));
+    close(fd);
+    unlink(path);
+    pipe(fds);
+    saymap("errors: a pipe", mmap(0, PG, PROT_READ, MAP_PRIVATE, fds[0], 0));
+    close(fds[0]);
+    close(fds[1]);
+}
+
+// /proc/self/maps has a line for the map at P, its start-end around P,
+// and NAME on it if NAME
+static int listed(char *p, char *name) {
+    static char m[16384];
+    int fd, n, k;
+    char *s, *e;
+    unsigned long a, z;
+    if ((fd = open("/proc/self/maps", O_RDONLY)) < 0) return 0;
+    n = 0;
+    while (n < (int)sizeof(m) - 1 && (k = read(fd, m + n, sizeof(m) - 1 - n)) > 0) n = n + k;
+    close(fd);
+    m[n] = 0;
+    s = m;
+    while (*s) {
+        e = s;
+        while (*e && *e != '\n') ++e;
+        a = strtoul(s, 0, 16);
+        k = 0;
+        while (s + k < e && s[k] != '-') ++k;
+        z = strtoul(s + k + 1, 0, 16);
+        if (a <= (unsigned long)p && (unsigned long)p < z) {
+            if (!name) return 1;
+            k = strlen(name);
+            while (s + k <= e) { if (!strncmp(s, name, k)) return 1; ++s; }
+            return 0;
+        }
+        s = *e ? e + 1 : e;
+    }
+    return 0;
+}
+
+static void maps(char *dir) {
+    char *p, *q;
+    int fd;
+    sprintf(path, "%s/mt-maps", dir);
+    mkfile(path, PG);
+    fd = open(path, O_RDONLY);
+    p = mmap(0, PG, PROT_READ, MAP_SHARED, fd, 0);
+    q = mmap(0, 2 * PG, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    close(fd);
+    say("maps: /proc/self/maps has the file's map, with its name", p != MAP_FAILED && listed(p, path));
+    say("maps: ... and the anonymous one", q != MAP_FAILED && listed(q, 0));
+    if (p != MAP_FAILED) munmap(p, PG);
+    if (q != MAP_FAILED) munmap(q, 2 * PG);
+    unlink(path);
+}
+
+static char selfbuf[512];
+int main(int argc, char **argv) {
+    char *dir;
+    int pid, st;
+    if (argc == 3 && !strcmp(argv[1], "peer")) return peer(argv[2]);
+    if (argc != 2 && !(argc == 3 && (!strcmp(argv[2], "nofork") || !strcmp(argv[2], "noshare")))) { printf("usage: mmaptest DIR [nofork | noshare]\n"); return 2; }
+    if (argc == 3 && !strcmp(argv[2], "noshare")) shares = 0;
+    dir = argv[1];
+    tdir = dir;
+    // self: the program, for exec
+    if (strchr(argv[0], '/')) sprintf(selfbuf, "%s", argv[0]); else sprintf(selfbuf, "/bin/%s", argv[0]);
+    self = selfbuf;
+    mkdir(dir, 0755);
+    fflush(stdout);
+    if ((pid = fork()) == 0) _exit(0);
+    forks = pid > 0 && (argc == 2 || !shares);
+    if (pid > 0) waitpid(pid, &st, 0);
+    printf("mmaptest: start\n");
+    anon();
+    unmap();
+    if (forks) prot();
+    private(dir);
+    shared(dir);
+    preads(dir);
+    if (forks) forked(dir);
+    if (forks && shares) procs(dir);
+    zero();
+    fixed(dir);
+    advise();
+    errors(dir);
+    maps(dir);
+    printf("mmaptest: done\n");
+    return 0;
+}

@@ -12,8 +12,16 @@
 //
 // Numbers are hex, as gdb's are. Threads are CPUs, numbered from 1 (gdb
 // keeps 0 for "any").
+//
+// D5: a stop's reply says what stopped it -- reason:bp, watch (with the
+// address, the access, the writer's pc, the old and new bytes and what
+// wrote, hex), catch (which one, and where) -- and a tracepoint's hit is
+// an O packet while the machine runs: Oc4log;FIELDS. A client that comes
+// (qSupported) has the machine's halts caught until it says otherwise.
 
 import { STOP } from './c4m.js';
+import { howText } from './dbg.js';
+import { CATCHES } from './dbg-share.js';
 
 const hex = v => (v >>> 0).toString(16);
 const hexBig = v => Math.max(0, Math.floor(v)).toString(16);
@@ -68,6 +76,7 @@ export class DbgServer {
     this.cpu = 0;                             // Hg: whose registers, whose step
     this.waiters = [];
     this.ended = null;                        // the exit's reply, once the machine has ended
+    dbg.onLog = info => this.sendRaw(frame('Oc4log;' + logText(info)));
   }
   feed(s) { this.framer.feed(s); }
   reply(p) { this.sendRaw(frame(p)); }
@@ -90,8 +99,7 @@ export class DbgServer {
       p = `T02thread:${hex(this.cpu + 1)};reason:pause;cycle:${hexBig(this.machine().cycle)};`;
     } else {
       this.cpu = st.cpu;
-      p = `T05thread:${hex(st.cpu + 1)};reason:${st.reason};` + (st.id ? `id:${hex(st.id)};` : '') +
-          `cycle:${hexBig(st.cycle)};`;
+      p = stopText(st);
     }
     this.pauseReq = false;
     this.state = 'stopped';
@@ -124,7 +132,7 @@ export class DbgServer {
       if (this.running) { this.pendingStop = true; this.pauseReq = true; return null; }
       return this.last || 'S05';
     }
-    if (p.startsWith('qSupported')) return 'PacketSize=4000;QStartNoAckMode+;qC4+';
+    if (p.startsWith('qSupported')) { d.setCatches(DEFAULT_CATCHES); return 'PacketSize=4000;QStartNoAckMode+;qC4+'; }
     if (p === 'QStartNoAckMode') { this.reply('OK'); this.framer.acks = false; return null; }
     if (p === 'qfThreadInfo') return 'm' + d.machines.map((_, i) => hex(i + 1)).join(',');
     if (p === 'qsThreadInfo') return 'l';
@@ -150,6 +158,26 @@ export class DbgServer {
     if (p === 'qC4.Breaks') return d.breakpoints().map(b => `${hex(b.id)},${hex(b.addr)},${hex(b.hits)}`).join(';') || 'l';
     if (p.startsWith('qC4.Break:')) return hex(d.addBreak(parseBreak(p.slice(10))));
     if (p.startsWith('qC4.Delete:')) return d.removeBreak(parseInt(p.slice(11), 16)) ? 'OK' : 'E02';
+    // watchpoints: qC4.Watch:ADDR,LEN,w|r|a[;cpu=N;task=N;ignore=N;log=1], on physical addresses
+    if (p.startsWith('qC4.Watch:')) return hex(d.addWatch(parseWatch(p.slice(10))));
+    if (p === 'qC4.Watches') return d.watches().map(w => `${hex(w.id)},${hex(w.addr)},${hex(w.len)},${'wra'[w.acc - 1]},${hex(w.hits)}`).join(';') || 'l';
+    // the catches: qC4.Catch:NAME,NAME (none: empty); qC4.Catches lists them
+    if (p.startsWith('qC4.Catch:')) {
+      const names = p.slice(10).split(',').filter(Boolean);
+      for (const n of names) if (!CATCHES.includes(n)) throw new Error(`no catch ${n}`);
+      d.setCatches(names);
+      return 'OK';
+    }
+    if (p === 'qC4.Catches') return [...d.catches].join(',');
+    // the ring of the current CPU, newest first: FROM,TO;...; qC4.RingOn:1 keeps it with nothing set
+    if (p === 'qC4.Ring') return d.ring(this.machine()).map(e => `${hex(e.from)},${hex(e.to)}`).join(';') || 'l';
+    if (p.startsWith('qC4.RingOn:')) { d.setRing(p.slice(11) !== '0'); return 'OK'; }
+    // a virtual address's physical one through a directory: qC4.Phys:DIR,ADDR, or E01
+    if (p.startsWith('qC4.Phys:')) {
+      const [dir, a] = p.slice(9).split(',').map(x => parseInt(x, 16));
+      const pa = d.vphys(dir, a);
+      return pa < 0 ? 'E01' : hex(pa);
+    }
     // where the running task is: qC4.TaskAt:CUR,OFF (the word pointing at it, the id's offset in it)
     if (p.startsWith('qC4.TaskAt:')) {
       const [cur, off] = p.slice(11).split(',').map(x => parseInt(x, 16));
@@ -163,12 +191,18 @@ export class DbgServer {
     }
     if (p[0] === 'Z' || p[0] === 'z') {
       const [kind, addr] = p.slice(1).split(',').map(x => parseInt(x, 16));
-      if (kind !== 0 && kind !== 1) return '';                       // watchpoints: D5
+      if (kind > 4) return '';
+      if (kind >= 2) {                                                  // gdb's watchpoints: write, read, access
+        const len = parseInt(p.split(',')[2], 16) || 4, acc = kind === 2 ? 1 : kind === 3 ? 2 : 3;
+        if (p[0] === 'Z') { d.addWatch({ addr, len, acc }); return 'OK'; }
+        for (const w of d.watches()) if (w.addr === addr >>> 0 && w.acc === acc && !Object.keys(w.cond).length) d.removeWatch(w.id);
+        return 'OK';
+      }
       if (p[0] === 'Z') { d.addBreak({ addr }); return 'OK'; }
       for (const b of d.breakpoints()) if (b.addr === (addr | 0) && !b.temp && !Object.keys(b.cond).length) d.removeBreak(b.id);
       return 'OK';
     }
-    if (p === 'D') { for (const b of d.breakpoints()) d.removeBreak(b.id); this.resumeAll(); return 'OK'; }
+    if (p === 'D') { d.clearAll(); this.resumeAll(); return 'OK'; }
     if (p === 'k') { d.m0.dev.halted = true; d.m0.dev.status = 137; this.resumeAll(); return null; }
     if (this.ended && /^[cgsmMpP]/.test(p)) return 'E03';
     if (p === 'g') {
@@ -204,8 +238,7 @@ export class DbgServer {
       const s = d.step(m);
       if (s === STOP.HALT || m.dev.halted) { this.exited(m.dev.status | 0); this.go(); return this.ended; }
       const st = d.stopped;
-      this.last = st ? `T05thread:${hex(st.cpu + 1)};reason:${st.reason};` + (st.id ? `id:${hex(st.id)};` : '') + `cycle:${hexBig(st.cycle)};`
-                     : `T05thread:${hex(this.cpu + 1)};reason:step;cycle:${hexBig(m.cycle)};`;
+      this.last = st ? stopText(st) : `T05thread:${hex(this.cpu + 1)};reason:step;cycle:${hexBig(m.cycle)};`;
       return this.last;
     }
     if (p === 'vCont?') return 'vCont;c;s';
@@ -217,7 +250,47 @@ export class DbgServer {
   }
 }
 
-// qC4.Break:ADDR[;cpu=N;mode=N;bpmin=X;ignore=N;temp=1]
+// the catches a client has when it comes: the machine's halts (not DBG,
+// which is the guest's own debugger's unless asked for)
+const DEFAULT_CATCHES = ['wild', 'guard', 'tlev', 'rom'];
+
+const textHex = s => bytesHex(new TextEncoder().encode(s));
+// a watchpoint's or a catch's fields, after the stop's own (dbg.c the same)
+function whatText(st) {
+  if (st.reason === 'watch')
+    return `addr:${hex(st.addr)};len:${hex(st.len)};acc:${st.acc === 2 ? 'r' : 'w'};wpc:${hex(st.wpc)};` +
+           `old:${bytesHex(st.old)};new:${bytesHex(st.now)};` + (st.how ? `how:${textHex(howText(st.how, st.howArg))};` : '');
+  if (st.reason === 'catch') return `catch:${st.catch};addr:${hex(st.addr)};wpc:${hex(st.wpc)};`;
+  return '';
+}
+function stopText(st) {
+  return `T05thread:${hex(st.cpu + 1)};reason:${st.reason};` + (st.id ? `id:${hex(st.id)};` : '') + `cycle:${hexBig(st.cycle)};` + whatText(st);
+}
+// a tracepoint's hit: Oc4log; then these
+function logText(x) {
+  return `id:${hex(x.id)};cpu:${hex(x.cpu)};task:${hex(x.task === undefined ? -1 : x.task)};cycle:${hexBig(x.cycle)};pc:${hex(x.pc)};` +
+         (x.reason === 'watch' ? whatText(x) : '') + `bt:${(x.bt || []).map(hex).join(',')};`;
+}
+
+// qC4.Watch:ADDR,LEN,KIND[;cpu=N;task=N;ignore=N;log=1]
+function parseWatch(s) {
+  const [head, ...kv] = s.split(';');
+  const [a, n, k] = head.split(',');
+  if (!/^[wra]$/.test(k || '')) throw new Error('a watchpoint is w, r or a');
+  const w = { addr: parseInt(a, 16), len: parseInt(n, 16), kind: k, cond: {} };
+  for (const x of kv) {
+    if (!x) continue;
+    const [key, v] = x.split('='), num = parseInt(v, 16);
+    if (key === 'cpu') w.cond.cpu = num;
+    else if (key === 'task') w.cond.task = num | 0;
+    else if (key === 'ignore') w.ignore = num;
+    else if (key === 'log') w.log = num !== 0 ? true : null;
+    else throw new Error(`no condition ${key}`);
+  }
+  return w;
+}
+
+// qC4.Break:ADDR[;cpu=N;mode=N;bpmin=X;ignore=N;temp=1;log=1]
 function parseBreak(s) {
   const [a, ...kv] = s.split(';');
   const b = { addr: parseInt(a, 16), cond: {} };
@@ -232,6 +305,7 @@ function parseBreak(s) {
     else if (k === 'bpmin') b.cond.bpMin = n | 0;
     else if (k === 'ignore') b.ignore = n;
     else if (k === 'temp') b.temp = n !== 0;
+    else if (k === 'log') b.log = n !== 0 ? true : null;
     else throw new Error(`no condition ${k}`);
   }
   return b;

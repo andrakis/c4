@@ -31,9 +31,11 @@ export class Wire {
     this.waiting = [];
     this.framer = new Framer(p => this.onPacket(p), () => {}, sendRaw);
     this.onAsync = null;
+    this.onLog = null;               // a tracepoint's hit (Oc4log;...), while the machine runs
   }
   feed(s) { this.framer.feed(s); }
   onPacket(p) {
+    if (p.startsWith('Oc4log;')) { if (this.onLog) this.onLog(parseLog(p.slice(7))); return; }
     const w = this.waiting.shift();
     if (w) w(p); else if (this.onAsync) this.onAsync(p);
   }
@@ -56,15 +58,40 @@ const leWord = (b, i, w) => {
   return hi * 4294967296 + (lo >>> 0);
 };
 
+// a watchpoint's or a catch's fields (dbg-server.js whatText), into st
+function what(st, f) {
+  if (f.addr !== undefined) st.addr = parseInt(f.addr, 16) | 0;
+  if (f.len !== undefined) st.len = parseInt(f.len, 16);
+  if (f.acc !== undefined) st.acc = f.acc;
+  if (f.wpc !== undefined) st.wpc = parseInt(f.wpc, 16) | 0;
+  if (f.old !== undefined) st.old = hexBytes(f.old);
+  if (f.new !== undefined) st.now = hexBytes(f.new);
+  if (f.how !== undefined) st.how = new TextDecoder().decode(hexBytes(f.how));
+  if (f.catch !== undefined) st.catch = f.catch;
+  return st;
+}
 export function parseStop(p) {
   if (p[0] === 'W') return { exited: true, status: parseInt(p.slice(1), 16) };
   if (p[0] === 'S') return { signal: parseInt(p.slice(1, 3), 16), reason: 'stopped' };
   if (p[0] === 'T') {
     const f = kv(p.slice(3));
-    return { signal: parseInt(p.slice(1, 3), 16), cpu: parseInt(f.thread || '1', 16) - 1, reason: f.reason || 'stopped',
-             id: f.id ? parseInt(f.id, 16) : 0, cycle: f.cycle ? parseInt(f.cycle, 16) : 0 };
+    return what({ signal: parseInt(p.slice(1, 3), 16), cpu: parseInt(f.thread || '1', 16) - 1, reason: f.reason || 'stopped',
+                  id: f.id ? parseInt(f.id, 16) : 0, cycle: f.cycle ? parseInt(f.cycle, 16) : 0 }, f);
   }
   throw new Error(`debugger: the target answered "${p}"`);
+}
+// a tracepoint's hit: id, cpu, task, cycle, pc, a watchpoint's fields, bt
+export function parseLog(s) {
+  const f = kv(s);
+  return what({ id: parseInt(f.id, 16), cpu: parseInt(f.cpu, 16), task: parseInt(f.task, 16) | 0, cycle: parseInt(f.cycle, 16),
+                pc: parseInt(f.pc, 16) | 0, bt: f.bt ? f.bt.split(',').filter(Boolean).map(x => parseInt(x, 16) | 0) : [] }, f);
+}
+// up to 8 bytes, low first, as a number's hex: 0x0000002a
+export function valueHex(b) {
+  if (!b || !b.length) return '?';
+  let s = '';
+  for (let i = b.length - 1; i >= 0; i--) s += b[i].toString(16).padStart(2, '0');
+  return '0x' + s;
 }
 
 // ---- the target -----------------------------------------------------
@@ -76,6 +103,9 @@ export class Target {
     return r;
   }
   async init() {
+    // as gdb begins: what the server has, which also has it catch the
+    // machine's halts for this client (dbg-server.js, D5)
+    this.supported = await this.w.request('qSupported:qC4+');
     await this.w.request('QStartNoAckMode');
     this.w.framer.acks = false;
     this.info = kv(await this.req('qC4.Info'));
@@ -116,6 +146,27 @@ export class Target {
     return parseInt(await this.req(p), 16);
   }
   async del(id) { try { await this.req(`qC4.Delete:${id.toString(16)}`); return true; } catch { return false; } }
+  // a watchpoint on physical memory: kind w, r or a; cond { cpu, task, ignore, log }
+  async watchAt(addr, len, kind, cond = {}) {
+    let p = `qC4.Watch:${(addr >>> 0).toString(16)},${len.toString(16)},${kind}`;
+    for (const [k, v] of Object.entries(cond)) p += `;${k}=${(v >>> 0).toString(16)}`;
+    return parseInt(await this.req(p), 16);
+  }
+  async watches() {
+    const r = await this.req('qC4.Watches');
+    if (r === 'l') return [];
+    return r.split(';').map(x => { const [id, addr, len, kind, hits] = x.split(','); return { id: parseInt(id, 16), addr: parseInt(addr, 16) | 0, len: parseInt(len, 16), kind, hits: parseInt(hits, 16) }; });
+  }
+  async setCatches(names) { await this.req(`qC4.Catch:${names.join(',')}`); }
+  async catches() { const r = await this.req('qC4.Catches'); return r ? r.split(',') : []; }
+  // the current CPU's ring, newest first: [{ from, to }]
+  async ring() {
+    const r = await this.req('qC4.Ring');
+    if (r === 'l') return [];
+    return r.split(';').map(x => { const [a, b] = x.split(',').map(y => parseInt(y, 16) | 0); return { from: a, to: b }; });
+  }
+  // a task's virtual address's physical one, through its directory; -1 if none
+  async phys(dir, va) { try { return parseInt(await this.req(`qC4.Phys:${(dir >>> 0).toString(16)},${(va >>> 0).toString(16)}`), 16) | 0; } catch { return -1; } }
   async breaks() {
     const r = await this.req('qC4.Breaks');
     if (r === 'l') return [];
@@ -201,6 +252,9 @@ export class Session {
     this.lastFunc = null;
     this.listAt = null;
     this.hooks = new Map();          // server id -> what a stop there means (C4IX's c4ix_dbg_loaded)
+    this.watchNo = new Map();        // server id of a watchpoint -> our number
+    this.logs = [];                  // tracepoints' hits, printed as they come
+    target.w.onLog = x => { this.logs.push(x); this.printLog(x); };
   }
 
   // ---- C4IX: the hooks, set once the kernel is known -------------------
@@ -235,7 +289,22 @@ export class Session {
       const st = await this.t.cont();
       if (this.os && !st.exited) await this.os.refresh();
       if (st.reason === 'bp' && this.hooks.has(st.id)) { await this.onHook(this.hooks.get(st.id)); continue; }
+      if (!st.exited) await this.moved();
       return st;
+    }
+  }
+  // a watchpoint set on a task's address: is its page still where it was?
+  // Watchpoints stay on the physical word (plan 2.5); swap may have moved
+  // the task's page meanwhile, and then this says so
+  async moved() {
+    for (const [no, b] of this.names) {
+      const w = b.watch;
+      if (!w || w.va === undefined) continue;
+      const pa = await this.t.phys(w.dir, w.va);
+      if (pa === w.pa || pa === w.moved) continue;
+      w.moved = pa;
+      this.print(pa < 0 ? `[watchpoint ${no}: task ${w.task}'s ${hx(w.va)} is out of memory now (swapped out); still watching ${hx(w.pa)}]`
+                        : `[watchpoint ${no}: task ${w.task}'s ${hx(w.va)} has moved to ${hx(pa)}; still watching ${hx(w.pa)}]`);
     }
   }
   async stepi() {
@@ -331,11 +400,50 @@ export class Session {
     return `${w.func.name} () at ${w.file || '??'}:${w.line}`;
   }
 
+  // what wrote (or read) at a watchpoint, or did what a catch caught: an
+  // instruction, named, where it is; or what the server says it was
+  async writer(st) {
+    const r = await this.t.regs();
+    const c = await this.at(st.wpc, r.mode, r);
+    const op = this.opAt(c.prog, st.wpc);
+    const name = st.how || (op >= 0 ? opName(op) : 'the instruction');
+    return `${name} at ${hx(st.wpc)}${c.w.func ? ` in ${c.w.func.name} () at ${c.w.file || '??'}:${c.w.line}` : ''}`;
+  }
+  async printLog(x) {
+    const no = this.watchNo.get(x.id) || [...this.names].find(([, b]) => b.locs && b.locs.some(l => l.id === x.id))?.[0] || '?';
+    const where = x.addr !== undefined ? `${x.acc === 'r' ? 'read' : 'wrote'} ${hx(x.addr)}: ${valueHex(x.old)} -> ${valueHex(x.now)}` : `at ${hx(x.pc)}`;
+    // the callers, as backtrace names them, to main
+    const names = [];
+    for (const a of x.bt) {
+      const w = this.p.where(a - this.t.W);
+      names.push(w.func ? w.func.name : hx(a));
+      if (!w.func || w.func.name === 'main') break;
+    }
+    const bt = names.join(' < ');
+    this.print(`[trace ${no}] cpu ${x.cpu}${x.task >= 0 ? ` task ${x.task}` : ''} cycle ${x.cycle}: ${where}${bt ? `  (${bt})` : ''}`);
+  }
   async showStop(st, why = '') {
     if (st.exited) { this.print(`[the machine ended, status ${st.status}]`); return; }
     const { r, prog, w } = await this.here();
     let head = '';
-    if (st.reason === 'bp' && st.id) {
+    if (st.reason === 'watch') {
+      const no = this.watchNo.get(st.id) || '?';
+      const n = st.len <= 8 ? `${st.len} bytes` : `${st.len} bytes, the first 8 shown`;
+      this.print(`\nWatchpoint ${no}: ${hx(st.addr)} (${n}) ${st.acc === 'r' ? 'read' : 'written'} by ${await this.writer(st)}`);
+      this.print(st.acc === 'r' ? `Value = ${valueHex(st.now)}` : `Old value = ${valueHex(st.old)}\nNew value = ${valueHex(st.now)}`);
+      head = '';
+    } else if (st.reason === 'catch') {
+      const ring = await this.t.ring();
+      const from = ring.length ? ring[0].from : st.wpc;
+      const text = {
+        wild: async () => `a jump to ${hx(st.addr)}, the null guard, from ${await this.writer({ wpc: from })}`,
+        guard: async () => `the boot stack's guard: ${hx(st.addr)}, by ${await this.writer(st)}`,
+        tlev: async () => `a TLEV at ${hx(st.addr)} that restores its own address`,
+        rom: async () => `a store to ROM ${hx(st.addr)} by ${await this.writer(st)}`,
+        dbg: async () => `DBG at ${hx(st.addr)}`,
+      }[st.catch];
+      this.print(`\nCaught ${text ? await text() : st.catch}.`);
+    } else if (st.reason === 'bp' && st.id) {
       const no = [...this.names].find(([, b]) => b.locs && b.locs.some(l => l.id === st.id));
       head = `\n${no ? 'Breakpoint ' + no[0] : 'Stopped'}, `;
     } else if (st.reason === 'pause') head = '\nPaused, ';
@@ -519,7 +627,75 @@ export class Session {
       }
       case 'd': case 'delete': {
         const nos = arg ? arg.split(/\s+/).map(Number) : [...this.names.keys()];
-        for (const no of nos) { const b = this.names.get(no); if (b) for (const l of b.locs) await this.t.del(l.id); this.names.delete(no); }
+        for (const no of nos) {
+          const b = this.names.get(no);
+          if (b) for (const l of b.locs) await this.t.del(l.id);
+          if (b && b.watch) this.watchNo.delete(b.watch.id);
+          this.names.delete(no);
+        }
+        return true;
+      }
+      // watch EXPR [len N] [task N] [cpu N] [phys] [log]: a word (or N bytes)
+      // of memory; in user mode the stopped task's address, else physical
+      case 'watch': case 'rwatch': case 'awatch': {
+        const words = arg.split(/\s+/).filter(Boolean);
+        let len = this.t.W, phys = false, log = false;
+        const cond = {}, expr = [];
+        for (let i = 0; i < words.length; i++) {
+          const k = words[i];
+          if (k === 'len' && i + 1 < words.length) len = Number(words[++i]);
+          else if (k === 'task' && i + 1 < words.length) cond.task = await this.value(words[++i]);
+          else if (k === 'cpu' && i + 1 < words.length) cond.cpu = Number(words[++i]);
+          else if (k === 'phys') phys = true;
+          else if (k === 'log') log = true;
+          else expr.push(k);
+        }
+        if (!expr.length) throw new Error(`${cmd} what?`);
+        let addr = await this.value(expr.join(' ').replace(/^\*/, ''));
+        const r = await this.t.regs();
+        let note = '', va;
+        if (!phys && this.os && r.mode && r.ptbr) {
+          const pa = await this.t.phys(r.ptbr, addr);
+          if (pa < 0) throw new Error(`${hx(addr)} is not in memory in this task (swapped out, or not mapped)`);
+          note = ` (task ${r.task}'s ${hx(addr)})`;
+          va = addr;
+          addr = pa;
+        }
+        if (log) cond.log = 1;
+        const kind = cmd === 'rwatch' ? 'r' : cmd === 'awatch' ? 'a' : 'w';
+        const id = await this.t.watchAt(addr, len, kind, cond);
+        const no = this.nextNo++;
+        this.names.set(no, { locs: [{ id, addr, prog: null, space: 'p' }],
+                             watch: { id, kind, len, ...(va !== undefined ? { va, dir: r.ptbr, task: r.task, pa: addr } : {}) } });
+        this.watchNo.set(id, no);
+        this.print(`${log ? 'Tracepoint' : { w: 'Watchpoint', r: 'Read watchpoint', a: 'Access watchpoint' }[kind]} ${no}: ${hx(addr)}, ${len} bytes${note}`);
+        return true;
+      }
+      // trace LOC: a breakpoint that logs each hit and never stops
+      case 'trace': {
+        if (!arg) throw new Error('trace where?');
+        const locs = await this.locate(arg);
+        if (!locs.length) throw new Error(`no code at ${arg}`);
+        const no = this.nextNo++;
+        const b = { locs: [] };
+        this.names.set(no, b);
+        for (const l of locs) {
+          b.locs.push({ id: await this.t.breakAt(l.addr, { log: 1, ...(l.space === 'u' ? { space: 1 } : {}) }), addr: l.addr, prog: l.prog, space: l.space });
+          this.print(`Tracepoint ${no} at ${hx(l.addr)}: ${this.describe(l.addr, l.prog)}`);
+        }
+        return true;
+      }
+      // catch [wild guard tlev rom dbg | all | none]: which of the machine's
+      // halts (and DBG) stop instead
+      case 'catch': {
+        const all = ['wild', 'guard', 'tlev', 'rom', 'dbg'];
+        if (rest.length) {
+          const names = rest[0] === 'all' ? all : rest[0] === 'none' ? [] : rest;
+          for (const n of names) if (!all.includes(n)) throw new Error(`no catch ${n} (${all.join(' ')})`);
+          await this.t.setCatches(names);
+        }
+        const now = await this.t.catches();
+        this.print(`Catching: ${now.length ? now.join(' ') : 'nothing'}`);
         return true;
       }
       case 'c': case 'continue': case 'r': case 'run': await this.showStop(await this.cont()); return true;
@@ -568,15 +744,28 @@ export class Session {
         if (/^r(eg(isters)?)?$/.test(what)) {
           const r = await this.t.regs();
           for (const n of this.t.regNames) this.print(`${n.padEnd(10)}${n === 'cycle' ? r[n] : `${hx(r[n])}  ${r[n]}`}`);
-        } else if (/^b(reak(points)?)?$/.test(what)) {
+        } else if (/^(b(reak(points)?)?|w(atch(points)?)?)$/.test(what)) {
           const live = new Map((await this.t.breaks()).map(b => [b.id, b]));
+          for (const w of await this.t.watches()) live.set(w.id, w);
           this.print('Num  Address     Hits  What');
           for (const [no, b] of this.names) {
             if (b.pending && !b.locs.length) this.print(`${String(no).padEnd(5)}<pending>         ${b.pending.spec}`);
             for (const l of b.locs) {
               const x = live.get(l.id);
-              if (x) this.print(`${String(no).padEnd(5)}${hx(x.addr)}  ${String(x.hits).padEnd(5)} ${this.describe(x.addr, l.prog)}`);
+              if (!x) continue;
+              const desc = b.watch ? `${{ w: 'watch', r: 'read watch', a: 'access watch' }[b.watch.kind]}, ${b.watch.len} bytes (physical)` : this.describe(x.addr, l.prog);
+              this.print(`${String(no).padEnd(5)}${hx(x.addr)}  ${String(x.hits).padEnd(5)} ${desc}`);
             }
+          }
+        } else if (/^ring$/.test(what)) {
+          const n = Number(rest[1]) || 16, ring = (await this.t.ring()).slice(0, n);
+          const r = await this.t.regs();
+          this.print(`The last ${ring.length} control transfers on CPU ${this.t.cpu}, newest first:`);
+          for (let i = 0; i < ring.length; i++) {
+            const e = ring[i], c = await this.at(e.from, r.mode, r), op = this.opAt(c.prog, e.from);
+            const to = await this.at(e.to, r.mode, r);
+            this.print(`#${String(i).padEnd(3)}${hx(e.from)} ${(op >= 0 ? opName(op) : '?').padEnd(5)} -> ${hx(e.to)}   ` +
+              `${c.w.func ? c.w.func.name : '??'} -> ${to.w.func ? `${to.w.func.name}${to.w.line ? ` (${to.w.file}:${to.w.line})` : ''}` : '??'}`);
           }
         } else if (/^th(reads)?$/.test(what)) {
           const cur = this.t.cpu, states = await this.t.cpuStates();
@@ -666,7 +855,7 @@ export class Session {
       }
       case 'disas': case 'disassemble': await this.disas(arg); return true;
       case 'q': case 'quit': return false;
-      default: throw new Error(`"${cmd}": not a command (break tbreak delete continue step next stepi nexti finish bt info x print set list disas thread quit)`);
+      default: throw new Error(`"${cmd}": not a command (break tbreak trace watch rwatch awatch catch delete continue step next stepi nexti finish bt info x print set list disas thread quit)`);
     }
   }
 }

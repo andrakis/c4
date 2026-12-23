@@ -3,13 +3,15 @@
 A debugger built into the engines: libjs (node, and later the page) and
 c4pc (c4pc-host, and later the bare PC). One debugger sees the C4IX
 kernel, every task, every CPU and the devices, and needs nothing from the
-guest to stop it. The plan, with what is still to come (watchpoints, the
-page's panel, VS Code, COM2 on the bare PC, variable names), is
-`~/gate/plans/plan-debugger.md` on helios.
+guest to stop it. The plan, with what is still to come (time while
+paused, the page's panel, VS Code, COM2 on the bare PC, variable names),
+is `~/gate/plans/plan-debugger.md` on helios.
 
-What is built (D0-D3): breakpoints, stepping by instruction and by source
-line, finish, backtraces, registers and memory, on both engines, and
-C4IX's tasks, programs and shared libraries under its MMU.
+What is built (D0-D5): breakpoints, stepping by instruction and by source
+line, finish, backtraces, registers and memory, on both engines; C4IX's
+tasks, programs and shared libraries under its MMU; several CPUs; and
+watchpoints, tracepoints, the machine's halts caught, and the ring of the
+last branches.
 
 ## Using it
 
@@ -35,7 +37,40 @@ LINE, *ADDR), `delete`, `continue`/`c`, `step`/`s`, `next`/`n`,
 `stepi`/`si`, `nexti`/`ni`, `finish`, `backtrace`/`bt`, `info
 registers|breakpoints|threads|tasks|sharedlibrary|line`, `x/Nx|d|b|s`,
 `print`/`p` (`/x`), `set $reg = v`, `list`, `disassemble`, `thread N`,
-`quit`. Ctrl-C stops a running machine.
+`quit`; and `watch`, `rwatch`, `awatch`, `trace`, `catch`, `info ring`
+(below). Ctrl-C stops a running machine.
+
+### Watchpoints, tracepoints, catches, the ring
+
+- `watch EXPR` stops after a write to the word there (`rwatch` a read,
+  `awatch` either), and says what wrote it and where: an instruction
+  (`SI at 0x... in main () at x.c:33`), a block opcode (`MCPY`), a device
+  (`READ (disk DMA)`, `disk DMA (block device)`, `network DMA`, `swap
+  in`), an accelerator (`accelerator os/c4ix op 0`), an atomic; and the
+  old and new values. `len N` watches N bytes, `task N` and `cpu N` only
+  that task's or CPU's accesses.
+- Watchpoints are on physical memory. In user mode under C4IX the address
+  is the stopped task's, made physical when it is set (`phys`: take it as
+  physical); a page that is not in memory then cannot be watched. Kernel
+  races are about physical words.
+- Not watched: pushes and the stack words the loops keep to themselves
+  (`PSH`, `ENT`, `JSR`, the fused `STL`, a trap's frame), a double's
+  operands, and what a device reads.
+- `trace LOC` is a breakpoint that logs each hit and goes on; `watch ...
+  log` a watchpoint that does. A hit is a line: `[trace 3] cpu 0 cycle N:
+  wrote 0x...: 0x0 -> 0x1  (bump < main)`, with the callers.
+- `catch` lists what is caught; `catch wild guard tlev rom dbg` (or `all`,
+  `none`) chooses. Caught, the machine stops where it would have halted:
+  a jump into the null guard (`wild`), the boot stack's guard (`guard`), a
+  TLEV that restores its own address (`tlev`), a store into the ROM
+  (`rom`, which does not halt, and is dropped), the DBG opcode (`dbg`,
+  which then does not trap into the guest's own debugger). A client has
+  the first four caught from when it comes. `continue` after a halt that
+  was caught halts, with its message.
+- `info ring [N]` shows the current CPU's last N control transfers, newest
+  first: the jumps, calls, returns, taken branches and traps the debug
+  loops saw (64 kept a CPU). After a wild jump it goes back to the bad
+  call. The ring is kept while anything is set, a catch included.
 
 ### C4IX
 
@@ -114,6 +149,20 @@ A stop leaves the CPU before the instruction at its pc. Its next run runs
 that instruction without looking (the skip), as gdb steps over the
 breakpoint it stopped at.
 
+**Watchpoints look on the slow paths.** A byte a 4 KB page of physical
+memory says a page is watched for writes, another for reads. Every way
+memory changes that is already slow looks there: the machine's slow
+loads and stores, the kernel's through the user window, the MMU's, the
+block opcodes, the devices' DMA, the accelerators' kit, the atomics on
+threads. The debug loops send a watched page's loads and stores the slow
+way instead of doing them inline, and the MMU keeps a watched frame out of
+its arrays, so the user loops do too. With no watchpoint each of those
+paths costs one test of a null pointer more. A watched access is noted
+with the value before it, and the CPU stops at its next look, after the
+instruction: one byte more each look (`wst`, which a catch sets too). The
+debug loops also keep the ring at each fetch: a pc that is not the last
+instruction's next is a transfer.
+
 On threads each CPU past 0 has its own debugger state in its worker
 (libjs) or shares CPU 0's under a lock (c4pc). In libjs the breakpoints,
 their counts, the stop word and each CPU's registers are in a small
@@ -140,14 +189,25 @@ own (`qC4.*`) where none does. Numbers are hex. Threads are CPUs, from 1.
 | `m A,N`, `M A,N:HEX` | physical memory |
 | `qC4.Vm:DIR,A,N` | memory through a page directory, `--` a byte not there |
 | `qC4.Break:A[;cpu=N;mode=N;bpmin=X;ignore=N;temp=1;space=1;task=N]` | a breakpoint's id; space 1 a task's virtual address |
-| `qC4.Delete:ID`, `qC4.Breaks` | delete; list `id,addr,hits;...` |
+| `qC4.Delete:ID`, `qC4.Breaks` | delete (a breakpoint or a watchpoint); list `id,addr,hits;...` |
 | `Z0,A,K`, `z0,A,K` | gdb's breakpoints, no conditions |
+| `qC4.Watch:A,N,w|r|a[;cpu=N;task=N;ignore=N;log=1]` | a watchpoint's id, on N bytes of physical memory |
+| `qC4.Watches` | `id,addr,len,w|r|a,hits;...` |
+| `Z2`/`Z3`/`Z4,A,N`, `z2`... | gdb's write, read and access watchpoints |
+| `qC4.Phys:DIR,A` | a virtual address's physical one through a page directory, `E01` if not there |
+| `qC4.Catch:NAME,...`, `qC4.Catches` | the catches (`wild,guard,tlev,rom,dbg`); `qSupported` sets the first four |
+| `qC4.Ring`, `qC4.RingOn:0|1` | the current CPU's ring, `from,to;...` newest first; keep the ring with nothing set |
 | `qC4.TaskAt:CUR,OFF` | where the running task's id is (the word pointing at it, as the CPU sees it, and the id's offset) |
 | `c`, `s`, `vCont;c`, `vCont;s` | continue (the answer is the next stop), one instruction |
 | `D`, `k` | detach (breakpoints go, the machine runs on), kill |
 
 A stop is `T05thread:N;reason:bp|step;id:ID;cycle:C;`, `T02...reason:pause`
-for ^C, `W00` the machine ended with that status.
+for ^C, `W00` the machine ended with that status. A watchpoint's adds
+`addr:A;len:N;acc:w|r;wpc:PC;old:HEX;new:HEX;how:HEX;` (the writer's pc;
+the bytes, low first; what wrote, hex text, if not an instruction); a
+catch's `reason:catch;catch:NAME;addr:A;wpc:PC;`. A tracepoint's hit,
+while the machine runs, is an `Oc4log;id:..;cpu:..;task:..;cycle:..;pc:..;`
+packet with the watchpoint's fields and `bt:RET,...;`.
 
 ## Tests
 
@@ -162,3 +222,11 @@ for ^C, `W00` the machine ended with that status.
 - `test-dbg-smp`: C4IX on 4 CPUs: stops, steps and the same run on the
   round robin, in process; a session on both engines, round robin (the
   same transcript) and on threads.
+- `test-dbg-watch`: watchpoints, catches, tracepoints and the ring
+  (`src/tests/dbgwatch.c`): a global written by a store, memcpy and
+  read(), each writer named; a store to the ROM and DBG caught; five hits
+  logged by a tracepoint and by a watchpoint; a wild jump, a TLEV wedge
+  and the boot stack's guard caught, `info ring` back to the cause. Then
+  C4IX: a kernel word's one writer, and crc32's buffer read by the CRC
+  accelerator and written by the kernel's read through the user window.
+  On both engines, the transcripts the same.

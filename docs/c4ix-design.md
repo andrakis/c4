@@ -2228,9 +2228,16 @@ turns wildcards off.
 (execve's: an SSH login's `HOME`, `TERM` ...; `TERM=c4ix` from init) is its
 exported variables, and `export` adds to them. A program the shell starts
 gets the exported variables, and the `NAME=VALUE` words before its name
-(`uenviron_set` before `spawn`). `PATH` is where commands are looked for;
-the shell starts it at `/bin:/usr/bin:/usr/games/bin` whatever it was
-given.
+(`uenviron_set` before `spawn`). `PATH` is where commands are looked for.
+At the prompt, and in a login shell (its name starts with `-`), the shell
+starts it at `/bin:/usr/bin:/usr/games/bin` whatever it was given. A script
+and `sh -c` keep the `PATH` they were given, as POSIX's shell does
+(2026-12-23, the user's choice), so a `./configure` run with Busybox's tools
+first on `PATH` still has them in the shell it runs itself again in; one
+given no `PATH` starts at the default too. So `ssh host 'cmd'`, which
+Dropbear runs as `sh -c cmd`, has Dropbear's `PATH`: `/usr/bin:/bin`, or
+`/usr/sbin:/usr/bin:/sbin:/bin` for root. `/usr/games/bin` is not on it,
+while an `ssh host` login's prompt has it.
 
 **`PROMPT_COMMAND`** (2026-12-17), when it is set, is run before each prompt,
 as bash does, and `$?` is afterwards what it was. Midnight Commander's
@@ -2265,7 +2272,31 @@ runs in a shell of its own, `sh -c` with its text, which has the exported
 variables but not the rest, nor the functions. A builtin or function in a
 background pipeline runs in the foreground, as builtins always did.
 
-**Not there:** `$'...'`, `exec`, `trap`, `alias`, `readonly`, `getopts`,
+**`exec`** (2026-12-23), as POSIX has it, for autoconf's configure above all
+(`exec 5>>config.log`, `exec 6>&1`, `exec 7<&0 </dev/null`, and `exec
+$CONFIG_SHELL "$as_myself" "$@"` to run itself again in a better shell):
+
+- `exec` with only redirections makes them the shell's own descriptors from
+  then on: the copies saved to put them back are closed instead
+  (`rd_keep`). `NAME=VALUE` before it sets the shell's variable. In a `(
+  ... )` or `$(...)` they last to its end and are then put back, since that
+  runs in this shell and a forked subshell's would have gone with it. A
+  script's own descriptor is moved to the highest free one, 63 down, out of
+  the way of the 3 to 9 a script names for itself (configure's `(exec
+  3>&0)` probe), as bash keeps its at 255.
+- `exec CMD ARG...` replaces the shell (`SYS_EXECVE`). CMD is found as any
+  program is, and has the exported variables, the `NAME=VALUE` words
+  before `exec` and the redirections. The descriptors an earlier `exec`
+  kept go with it. In a `( ... )` or `$(...)`, CMD is run and that ends
+  there with CMD's status: exec there would otherwise replace the whole
+  shell, which it is part of. In a pipeline's stage or the background, CMD
+  is that stage.
+- When CMD is not there, it is "sh: exec: CMD: not found", status 127; when
+  it is there but will not run, 126 (EACCES says "permission denied", the
+  rest give the kernel's reason). A script ends with that status, as
+  POSIX's shell does; at the prompt the shell goes on.
+
+**Not there:** `$'...'`, `trap`, `alias`, `readonly`, `getopts`,
 `printf`, `command`, `type`, `ulimit`, `umask`, `times`, `fc`, job control
 (`fg`, `bg`, `%`-forms besides `kill`'s), `set -o`, `[[ ]]`,
 `[:alpha:]` classes, `$((x++))`, arrays, `$LINENO`, `PS1`. The shell's own
@@ -2340,20 +2371,21 @@ a program, never a script.
   the line decides. A file without `#!` is as before: ash runs it, and
   `sh` cannot.
 
-**configure still needs `c4configure`** (checked 2026-12-23 with pcre2's,
-autoconf 2.72). An autoconf script begins `#! /bin/sh`, and C4IX's
-`/bin/sh` is its own shell, which has no `exec` builtin. Run directly,
-`./configure --version` now runs under that shell and stops in autoconf's
-first lines, where the script runs itself again in a better shell (`exec
-$CONFIG_SHELL "$as_myself"`): "sh: cannot find exec", status 255. It does so
-from ash and from `sh`, with CONFIG_SHELL set or not. `ash ./configure
---version` works. Before 1.1.0, ash ran `./configure` itself (the ENOEXEC
-fallback above), so from ash a direct run got past this point. It still
-needed what `c4configure` gives (C4IX's config.guess and config.sub, Busybox
-first on PATH, CC=c99). So `c4configure`, unchanged, which runs `ash
-./configure`, is the way to run configure. An `exec` builtin in C4IX's `sh`
-is what a direct run would need first; what autoconf would then pick as its
-shell is untested.
+**configure runs directly** (2026-12-23). An autoconf script begins `#!
+/bin/sh`, and C4IX's `/bin/sh` is its own shell. Run directly, configure
+starts there, fails autoconf's POSIX probe (`$as_required`), looks along
+`/bin:/usr/bin:$PATH` for a better shell, finds `/bin/ksh` (Busybox's ash),
+and runs itself again in it with `exec $CONFIG_SHELL "$as_myself" "$@"`. From
+then on it is ash's, as under `c4configure`: `SHELL='/bin/ksh'` in
+config.log. Before `sh` had `exec` (6.1, "exec"), that exec was "sh: cannot
+find exec" and status 255. Before `#!` (1.1.0) ash ran a `./configure` itself,
+by its ENOEXEC fallback. So `export
+PATH=/usr/busybox/mmu/bin:/usr/busybox/bin:/bin; CC=c99 ./configure` in a
+package whose config.guess and config.sub know C4IX goes to the end, as
+`make test-c4ix-shexec` has pcre2's do. The `PATH` reaches ash because a
+script keeps the `PATH` it was given. `c4configure` is unchanged and still
+the short way: it puts C4IX's config.guess and config.sub in, sets `PATH`,
+`CC=c99` and `--disable-dependency-tracking`, and runs ash itself.
 
 **The test:** `make test-c4ix-shebang` (`src/c4pc/test-c4ix-shebang.sh`, in
 test-c4pc), at 32 and 64 bits. From ash and from C4IX's `sh` it runs a

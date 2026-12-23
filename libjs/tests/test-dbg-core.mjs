@@ -225,5 +225,25 @@ check(pt.length > 0, `C4IX ran ${CYCLES / 1e6}M cycles plainly (${plain.ms} ms),
     `${JSON.stringify(regsOf(r.vm))} against ${JSON.stringify(mr)}`);
 }
 
+// ---- D5: a watchpoint never hit, the catches and the ring: the same run ----
+{
+  const mp = c4ix(null, true);
+  const mr = regsOf(mp.vm), mt = text(mp.out);
+  let ring = 0, hits = -1;
+  const r = c4ix(vm => {
+    const d = new Debug().attach(vm);
+    // a word at 48 MB, which the boot does not reach: watched for writes
+    // and reads, its page kept out of the MMU's arrays, the slow paths looking
+    d.addWatch({ addr: 0x3000000, len: 4, kind: 'a' });
+    d.setCatches(['wild', 'guard', 'tlev', 'rom']);
+    return d;
+  }, true);
+  ring = r.vm.ring ? r.vm.ring[129] : 0;
+  hits = r.d.watches()[0].hits;
+  check(ring === 64 && hits === 0 && same(regsOf(r.vm), mr) && text(r.out) === mt,
+    `with the MMU, a watchpoint never hit (${hits}), the catches on and the ring kept (${ring}): the same run (${r.ms} ms)`,
+    `${JSON.stringify(regsOf(r.vm))} against ${JSON.stringify(mr)}`);
+}
+
 console.log(fail ? 'test-dbg-core: FAILED' : 'test-dbg-core: all OK');
 process.exit(fail);

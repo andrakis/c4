@@ -14,6 +14,12 @@
 // A copy counts cycles exactly as its loop does, so a run with a
 // breakpoint that never stops it is the same run, to the cycle.
 //
+// The copies also (plan D5): look when an access to a watched word or a
+// catch is due (dbg.js wst), whatever the page; keep the branch ring, a
+// (from, to) for each control transfer, at each fetch; and send a load or
+// store to a watched page the slow way (c4m.js ld32, st32, ...), which
+// tells the debugger, instead of doing it inline.
+//
 // Each edit names the text it expects. If a loop's text changes so that
 // one no longer matches, or the copy uses a name this file does not
 // supply, making it throws here, at load, rather than debugging wrongly.
@@ -106,18 +112,18 @@ export function freeNames(src) {
   return [...free];
 }
 
-// A copy of method fn of the class, renamed, with each [from, to] edit
-// made exactly once
+// A copy of method fn of the class, renamed, with each [from, to, n] edit
+// made where its text is, which must be n times (once if n is not given)
 export function loopCopy(fn, name, edits, extra = {}) {
   const scope = { ...SCOPE, ...extra };
   let src = fn.toString();
   const at = src.indexOf('(');
   if (at < 0) throw new Error(`dbg-loops: ${name}: not a method's text`);
   src = 'function ' + name + src.slice(at);
-  for (const [from, to] of edits) {
+  for (const [from, to, want = 1] of edits) {
     const n = src.split(from).length - 1;
-    if (n !== 1) throw new Error(`dbg-loops: ${name}: the loop has ${n} copies of "${from.trim()}", not one; dbg-loops.js needs updating`);
-    src = src.replace(from, () => to);
+    if (n !== want) throw new Error(`dbg-loops: ${name}: the loop has ${n} copies of "${from.trim()}", not ${want}; dbg-loops.js needs updating`);
+    src = src.split(from).join(to);
   }
   const free = freeNames(src).filter(n => !(n in extra));
   if (free.length) throw new Error(`dbg-loops: ${name} uses ${free.join(', ')}, which dbg-loops.js does not supply`);
@@ -129,26 +135,68 @@ export function loopCopy(fn, name, edits, extra = {}) {
   }
 }
 
-// The look before each instruction: a byte of the page table, then the
-// debugger's own check of the address (dbg.js atK), handed the loop's
-// registers. Before the cycle is counted and before boundary(), so a stop
-// leaves the machine exactly as a run that ended there on its budget.
-const LOOK_K = '\n      if (bpk[pc >>> 12] !== 0 && dbg.atK(this, pc, sp, bp, a, cycle)) { stop = STOP.DEBUG; break loop; }';
+// The look before each instruction: a byte of the page table, or the byte
+// that says an access or a catch is due (dbg.js wst), then the debugger's
+// own check (dbg.js atK), handed the loop's registers and where the last
+// instruction began. Before the cycle is counted and before boundary(), so
+// a stop leaves the machine exactly as a run that ended there on its
+// budget.
+const LOOK_K = '\n      if ((bpk[pc >>> 12] | wst[0]) !== 0 && dbg.atK(this, pc, sp, bp, a, cycle, ipc)) { stop = STOP.DEBUG; break loop; }';
 
-// Machine.runPlain: every guest's loop, and C4IX's kernel mode
+// The ring (plan D5), at each fetch: a pc that is not the last
+// instruction's next, nor where it was (a loop that ended on its budget
+// and goes on), is a control transfer -- a jump, a call, a return, a
+// taken branch, a trap -- and its (from, to) goes in. After boundary(), so
+// an interrupt's entry is from the instruction before it to the handler.
+// The ring's word 130 keeps the last instruction's pc between runs.
+const RING_AT = (fetch) => [fetch,
+  '      rx = pc - ipc;\n' +
+  '      if (rx !== 4 && rx !== 8 && rx !== 0) { rx = rg[128]; rg[rx] = ipc; rg[rx + 1] = pc; rg[128] = (rx + 2) & 127; if (rg[129] < 64) rg[129]++; }\n' +
+  '      ipc = pc;\n' + fetch];
+const LOCALS = 'const wst = dbg.wst, wpw = dbg.wpageW, wpr = dbg.wpageR, rg = RG; let ipc = rg[130], rx = 0;';
+
+// Machine.runPlain: every guest's loop, and C4IX's kernel mode. A load or
+// store to a watched page takes the slow way (c4m.js ld32, st32, ...),
+// which looks at the watchpoints.
+const notW = v => ` && wpw[${v} >>> 12] === 0`, notR = v => ` && wpr[${v} >>> 12] === 0`;
 export const runPlainDbg = loopCopy(Machine.prototype.runPlain, 'runPlainDbg', [
-  ['    let glo = this.guardLo();', '    let glo = this.guardLo();\n    const dbg = this.dbg, bpk = dbg.bpageK;'],
+  ['    let glo = this.guardLo();', '    let glo = this.guardLo();\n    const dbg = this.dbg, bpk = dbg.bpageK; ' + LOCALS.replace('RG', 'this.ring')],
   ['    loop: for (;;) {', '    loop: for (;;) {' + LOOK_K],
+  RING_AT('      op = i32[pc >> 2];\n      pc += 4;\n'),
+  ['    this.pc = pc; this.sp = sp; this.bp = bp; this.a = a; this.cycle = cycle;\n    if (dev.halted) stop = STOP.HALT;',
+   '    rg[130] = ipc;\n    this.pc = pc; this.sp = sp; this.bp = bp; this.a = a; this.cycle = cycle;\n    if (dev.halted) stop = STOP.HALT;'],
+  // stores
+  ['if ((x & 3) === 0 && x >= 0x1000 && x < glo) i32[x >> 2] = a;', `if ((x & 3) === 0 && x >= 0x1000 && x < glo${notW('x')}) i32[x >> 2] = a;`],
+  ['if (x >= 0x1000 && x < glo) u8[x] = a;', `if (x >= 0x1000 && x < glo${notW('x')}) u8[x] = a;`],
+  ['if (x >= 0x1000 && x < glo - 1) { u8[x] = a; u8[x + 1] = a >> 8; }',
+   `if (x >= 0x1000 && x < glo - 1${notW('x')}${notW('(x + 1)')}) { u8[x] = a; u8[x + 1] = a >> 8; }`],
+  // loads: LI and LIP, LC, LH, LHU, LCU, ADDL, LDG and PSHG
+  ['if ((a & 3) === 0 && a >= 0x1000 && a < glo) a = i32[a >> 2] | 0;', `if ((a & 3) === 0 && a >= 0x1000 && a < glo${notR('a')}) a = i32[a >> 2] | 0;`, 2],
+  ['if (a >= 0x1000 && a < glo) a = (u8[a] << 24) >> 24;', `if (a >= 0x1000 && a < glo${notR('a')}) a = (u8[a] << 24) >> 24;`],
+  ['if (a >= 0x1000 && a < glo - 1) a = ((u8[a] | (u8[a + 1] << 8)) << 16) >> 16;',
+   `if (a >= 0x1000 && a < glo - 1${notR('a')}${notR('(a + 1)')}) a = ((u8[a] | (u8[a + 1] << 8)) << 16) >> 16;`],
+  ['if (a >= 0x1000 && a < glo - 1) a = u8[a] | (u8[a + 1] << 8);',
+   `if (a >= 0x1000 && a < glo - 1${notR('a')}${notR('(a + 1)')}) a = u8[a] | (u8[a + 1] << 8);`],
+  ['if (a >= 0x1000 && a < glo) a = u8[a];', `if (a >= 0x1000 && a < glo${notR('a')}) a = u8[a];`],
+  ['if ((x & 3) === 0 && x >= 0x1000 && x < glo) a = i32[x >> 2] | 0;', `if ((x & 3) === 0 && x >= 0x1000 && x < glo${notR('x')}) a = i32[x >> 2] | 0;`],
+  ['a = ((x & 3) === 0 && x >= 0x1000) ? i32[x >> 2] | 0 : (this.cycle = cycle, this.ld32(x));',
+   `a = ((x & 3) === 0 && x >= 0x1000${notR('x')}) ? i32[x >> 2] | 0 : (this.cycle = cycle, this.ld32(x));`, 2],
 ]);
 
 // User mode under the MMU (mmu.js): runUser, and runUserId, its copy for
-// an identity map, each with the look; their addresses are the task's
-// virtual ones, and their breakpoints the user page table's (dbg.js atU)
-const LOOK_U = '\n      if (bpu[pc >>> 12] !== 0 && dbg.atU(m, pc, sp, bp, a, cycle)) { stop = STOP.DEBUG; break loop; }';
-const userEdits = [['    m.vm = true;\n\n    loop: for (;;) {',
-  '    m.vm = true;\n    const dbg = m.dbg, bpu = dbg.bpageU;\n\n    loop: for (;;) {' + LOOK_U]];
-export const runUserDbg = runPlainDbg && loopCopy(Mmu.prototype.runUser, 'runUserDbg', userEdits);
-export const runUserIdDbg = runPlainDbg && runUserId ? loopCopy(runUserId, 'runUserIdDbg', userEdits) : null;
+// an identity map, each with the look and the ring; their addresses are
+// the task's virtual ones, and their breakpoints the user page table's
+// (dbg.js atU). A watched frame is never in the MMU's arrays (mmu.js
+// xlate), so its loads and stores take the slow way here already.
+const LOOK_U = '\n      if ((bpu[pc >>> 12] | wst[0]) !== 0 && dbg.atU(m, pc, sp, bp, a, cycle, ipc)) { stop = STOP.DEBUG; break loop; }';
+const userEdits = fetch => [
+  ['    m.vm = true;\n\n    loop: for (;;) {',
+   '    m.vm = true;\n    const dbg = m.dbg, bpu = dbg.bpageU; ' + LOCALS.replace('RG', 'm.ring') + '\n\n    loop: for (;;) {' + LOOK_U],
+  RING_AT(fetch),
+  ['    m.cycle = cycle;\n    this.sLo = sLo;', '    rg[130] = ipc;\n    m.cycle = cycle;\n    this.sLo = sLo;'],
+];
+export const runUserDbg = runPlainDbg && loopCopy(Mmu.prototype.runUser, 'runUserDbg', userEdits('      op = i32[(pc + cOff) >> 2];\n      pc += 4;\n'));
+export const runUserIdDbg = runPlainDbg && runUserId ? loopCopy(runUserId, 'runUserIdDbg', userEdits('      op = i32[pc >> 2];\n      pc += 4;\n')) : null;
 
 // Mmu.run, the dispatcher between the loops, calling the copies: made from
 // its text too, so that it hands over between them exactly as it does

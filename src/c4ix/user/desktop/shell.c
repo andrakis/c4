@@ -1487,6 +1487,7 @@ int main(int argc, char **argv) {
             secs = wk_next_timer();
             if (secs >= 0 && secs < k) k = secs;
             if (!second_draw && k > 100) k = 100;   // the half-second first-frame redraw
+            if (term_queued && k > 50) k = 50;      // a Terminal's input waiting for room in its pipe (term.c)
             if (k < 1) k = 1;
             uevwait(k, gui_events_ring(), !wk_dirty());
         }

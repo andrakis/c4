@@ -132,6 +132,7 @@ test-dbg-cli         quick  the debugger's wire and tools/c4dbg.mjs: a scripted 
 test-dbg-c4pc        quick  the debugger in c4pc: the same session as libjs's, both engines stepped side by side (D2)
 test-dbg-c4ix        quick  the debugger on C4IX with its MMU: tasks, a breakpoint waiting for a program, bt through traps, on both engines (D3)
 test-dbg-smp         quick  the debugger on 4 CPUs: all stop together, a step moves one, round robin and threads, on both engines (D4)
+test-dbg-watch       quick  the debugger's watchpoints (store, memcpy, DMA, accelerator, the user window), catches, tracepoints, the ring (D5)
 test-libjs-web       hand   a browser on CDP_URL, and a server
 test-quick           hand   what `git diff` touches, for the edits before a merge
 test-lazy-root       in     of=test-libjs
@@ -145,6 +146,8 @@ test-vt              quick
 test-c4ix-bound32    quick
 test-c4ix-mmap32     quick
 test-c4ix-mmapjs     full   mmaptest under libjs's MMU
+test-c4ix-pipe32     quick
+test-c4ix-pipejs     full   pipetest under libjs's cli.js
 test-c4ix-reloc32    quick  the loader's relocation, the host's against its C
 test-c4ix-bigtgz     in     of=test-c4pc
 test-c4ix-bound      in     of=test-c4pc
@@ -158,6 +161,7 @@ test-c4ix-dropped    in     of=test-c4pc
 test-c4ix-fd         in     of=test-c4pc
 test-c4ix-acceptfd   in     of=test-c4pc
 test-c4ix-fifo       in     of=test-c4pc
+test-c4ix-pipe       in     of=test-c4pc
 test-c4ix-forkrun    in     of=test-c4pc
 test-c4ix-kdeath     in     of=test-c4pc
 test-c4ix-links      in     of=test-c4pc
@@ -172,6 +176,7 @@ test-c4ix-ash        in     of=test-c4pc
 test-c4ix-c99        in     of=test-c4pc
 test-c4ix-configure  in     of=test-c4pc
 test-c4ix-shebang    in     of=test-c4pc
+test-c4ix-shexec     in     of=test-c4pc
 test-c4ix-times      in     of=test-c4pc
 test-c4ix-users      in     of=test-c4pc
 test-c4ix-diskload   full   needs=e2fsprogs

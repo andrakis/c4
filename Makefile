@@ -3157,6 +3157,20 @@ test-dbg-c4ix: c4bb-images c4pc-host
 test-dbg-smp: c4bb-images c4pc-host
 	node libjs/tests/test-dbg-smp.mjs
 
+# ... watchpoints, catches, tracepoints and the branch ring (D5). A bare
+# program (src/tests/dbgwatch.c) writes one global by a store, memcpy and
+# read() (the disk's DMA), each writer named; a store to the ROM and a DBG
+# caught; a tracepoint and a logging watchpoint that never stop; a wild
+# jump, a TLEV that restores itself and the boot stack's guard caught
+# instead of halting, the ring back to how each got there. Then C4IX with
+# its MMU: a kernel word's one writer, and crc32's buffer read by C4IX's
+# CRC accelerator and written by the kernel through the user window. On
+# libjs and c4pc-host, the transcripts the same
+test-dbg-watch: c4bb-images $(LC32_BIN) c4pc-host
+	mkdir -p .dbg
+	$(call lc32,) -g src/tests/dbgwatch.c .dbg/watch32.c4r > /dev/null
+	node libjs/tests/test-dbg-watch.mjs .dbg/watch32.c4r
+
 # C4IX on several processors (docs/c4ix-smp.md S3): test-libjs's C4IX
 # checks that say whether the kernel holds together with several CPUs in
 # it, at 1, 2 and 4 CPUs on the simulated engine (side by side, up to
@@ -4222,6 +4236,12 @@ PHONY += test-c4ix-configure
 test-c4ix-shebang: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-shebang.sh
 PHONY += test-c4ix-shebang
+# sh's exec (test-c4ix-shexec.sh, which test-c4pc runs too): redirections the
+# shell's own, CMD in its place; pcre2's ./configure run by sh to the end;
+# 32 and 64 bits (configure at 32)
+test-c4ix-shexec: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-shexec.sh
+PHONY += test-c4ix-shexec
 # modes and owners, stored and said (test-c4ix-modes.sh, which test-c4pc
 # runs too; docs/c4ix-files.md F3): umask, chmod's twelve bits, chown, on a
 # disk and in the RAM, 32 and 64 bits; debugfs and e2fsck check the disk
@@ -4308,6 +4328,20 @@ PHONY += test-c4ix-libc64
 test-c4ix-users: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-users.sh
 PHONY += test-c4ix-users
+# pipes' bound (test-c4ix-pipe.sh, which test-c4pc runs too; docs/c4ix-files.md
+# "Pipes"): pipetest against what it prints under Linux -- 64 KB held, EAGAIN,
+# EPIPE, a writer far ahead of a slow reader, PIPE_BUF whole between two
+# writers -- without the MMU and with it, one processor and two, 32 and 64
+# bits; test-c4ix-pipe32 at 32 alone, test-c4ix-pipejs under libjs's cli.js
+test-c4ix-pipe: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-pipe.sh
+PHONY += test-c4ix-pipe
+test-c4ix-pipe32: c4pc-host c4bb-images
+	PIPE_BITS=32 bash $(C4PC_SRC)/test-c4ix-pipe.sh
+PHONY += test-c4ix-pipe32
+test-c4ix-pipejs: c4bb-images
+	PIPE_JS=1 bash $(C4PC_SRC)/test-c4ix-pipe.sh
+PHONY += test-c4ix-pipejs
 # FIFOs (test-c4ix-fifo.sh, which test-c4pc runs too; docs/c4ix-files.md F6):
 # a reader and a writer through one, on a disk and in the RAM, 32 and 64 bits
 test-c4ix-fifo: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
@@ -5570,7 +5604,7 @@ c4rs: pre
 
 # Marking the below rules as PHONY using singular .PHONY rule
 PHONY  = pre all clean-c4rs clean
-PHONY += test-libjs test-quick test-libjs-ladder test-dbg-core test-dbg-cli test-dbg-c4pc test-dbg-c4ix test-dbg-smp test-c4ix-smp serve-libjs pages test-libjs-web test-c4tui test-c4th-bb run-c4dos-c4fc test-c4dos-c4fc
+PHONY += test-libjs test-quick test-libjs-ladder test-dbg-core test-dbg-cli test-dbg-c4pc test-dbg-c4ix test-dbg-smp test-dbg-watch test-c4ix-smp serve-libjs pages test-libjs-web test-c4tui test-c4th-bb run-c4dos-c4fc test-c4dos-c4fc
 PHONY += run-c4dos-build32 test-c4dos-build32 run-c4dos-c4ix32 test-c4dos-c4ix32 test-c4cc-for test-respfile test-b4ke test-c4bb-storage test-c4bb-baseops test-c4bb-rungs test-c4bb-install test-c4bb-climb test-c4bb-web test-c4bb-firmware
 PHONY += test-c4sc test-c4sc-run test-c4sc-lex test-c4sc-front test-c4sc-back test-c4sc-chain
 PHONY += test-c4sc-image test-c4sc-self test-c4sc-board

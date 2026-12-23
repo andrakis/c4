@@ -90,13 +90,14 @@ static u32 dma_write(machine *m, u32 addr, const u8 *b, u32 len) {
   if (dma_plain(m, addr)) {
     if (addr >= m->size) return 0;
     if (len > m->size - addr) len = m->size - addr;
+    if (m->dbg_wpw) dbg_wrange(m, addr, len, 1, DBG_HOW_DEV);    /* the debugger's (dbg.c) */
     memcpy(m->u8 + addr, b, len);
     return len;
   }
   for (u32 k = 0; k < len;) {
     u32 va = addr + k, r = len - k < 4096 - (va & 4095) ? len - k : 4096 - (va & 4095);
     i64 p = dma(m, va, (i32)r, 1, 0);
-    if (p >= 0 && p + r <= m->size) memcpy(m->u8 + p, b + k, r);
+    if (p >= 0 && p + r <= m->size) { if (m->dbg_wpw) dbg_wrange(m, (uword)p, r, 1, DBG_HOW_DEV); memcpy(m->u8 + p, b + k, r); }
     else {
       u8 *pg;
       if (!dma_swapped(m, va, 1, &pg)) return k;
@@ -126,6 +127,7 @@ u32 dma_cstring(machine *m, u32 addr, char *out, u32 max) {
 /* arena.js write8: a byte into the device window is a register write */
 static void arena_write8(machine *m, u32 a, int v) {
   if (a >= DEV_BASE && a < DEV_END) { dev_write32(m, a & ~3u, v & 0xff); return; }
+  if (a < m->size && m->dbg_wpw) dbg_wacc(m, a, 1, 1, DBG_HOW_DEV);
   if (a < m->size) m->u8[a] = (u8)v;
 }
 
@@ -272,6 +274,7 @@ static i32 swap_op(machine *m, i32 v) {
     return 0;
   }
   if (op == 2) {
+    if (m->dbg_wpw) dbg_wrange(m, a, SWAP_PAGE, 1, DBG_HOW_SWAP);    /* the debugger's (dbg.c) */
     u8 *p = imap_del(m->dv->swap_pages, slot);
     if (p) { memcpy(m->u8 + a, p, SWAP_PAGE); xfree(p); }
     else if (sw_on(m, slot)) { if (sw_disk_rw(m, 0, slot, m->u8 + a)) return -1; }
@@ -894,11 +897,14 @@ static void bq_status(machine *m, int wait, int drop) {
   blk_drop();
   /* a read's sectors put where it asked, outside the lock: the memory may
    * be out, and swap_page takes it to bring it in */
+  int how0 = m->dbg_how;
+  if (m->dbgp) m->dbg_how = DBG_HOW_DISK;         /* what a watchpoint sees write (dbg.c) */
   for (int k = 0; k < nd; k++) {
     bq *q = &d->bq[done[k]];
     if (q->r || (!drop && !q->write && dma_write(m, q->addr, q->buf, q->n * 512) != q->n * 512)) bad |= 1 << done[k];
     q->state = BQ_FREE;
   }
+  m->dbg_how = how0;
   d->blk_result = busy | bad << 8;
 }
 void dev_blk_forget(machine *m) {
@@ -971,7 +977,11 @@ void blk_write32(machine *m, u32 a, i32 v) {
   if (v == 1) {
     blk_take(); int r = b->rw(b, 0, lba, n, buf); blk_drop();
     if (r) return;
-    if (dma_write(m, addr, buf, n * 512) != n * 512) return;
+    int how0 = m->dbg_how;
+    if (m->dbgp) m->dbg_how = DBG_HOW_DISK;       /* what a watchpoint sees write (dbg.c) */
+    u32 put = dma_write(m, addr, buf, n * 512);
+    m->dbg_how = how0;
+    if (put != n * 512) return;
   } else {
     if (dma_read(m, addr, n * 512, buf) != n * 512) return;
     blk_take(); int r = b->rw(b, 1, lba, n, buf); blk_drop();

@@ -39,7 +39,7 @@ void acc_args(machine *m, int n, word *a) {
 }
 #if WB == 4                            /* the games' kit: the 32-bit machine's */
 u8 *acc_span(machine *m, i32 addr, i32 len, int write) {
-  if (len <= 0) return 0;
+  if (len <= 0 || m->dbg_wpw || m->dbg_wpr) return 0;
   if (m->vm) {
     if (((u32)addr >> 12) == 0 || (((u32)addr ^ ((u32)addr + (u32)len - 1)) & ~4095u) != 0) return 0;
     u32 p = (u32)mmu_frame(m->mmu, addr, write);
@@ -346,6 +346,30 @@ static const module MODS[] = {
 };
 #define NMODS (int)(sizeof MODS / sizeof MODS[0])
 
+/* an operation's name for the debugger, as libjs's accelOpName: "os/c4ix op 3" */
+int accel_op_name(word op, char *out, int max) {
+  word r = op - ACC_BASE - ACC_SLOT;
+  const char *nm = r >= 0 && (r >> 8) < NMODS ? MODS[r >> 8].name : 0;
+  int n = 0;
+  #define PUT(c) do { if (n < max - 1) out[n++] = (c); } while (0)
+  if (!nm) {
+    static const char hx[] = "0123456789abcdef";
+    char t[20]; int k = 0; uword v = (uword)op;
+    do { t[k++] = hx[v & 15]; v >>= 4; } while (v);
+    PUT('0'); PUT('x'); while (k) PUT(t[--k]);
+  } else {
+    if (MODS[r >> 8].os) { PUT('o'); PUT('s'); PUT('/'); }
+    for (const char *s = nm; *s; s++) PUT(*s);
+    const char *op_ = " op "; for (const char *s = op_; *s; s++) PUT(*s);
+    int i = (int)(r & 255); char t[4]; int k = 0;
+    do { t[k++] = (char)('0' + i % 10); i /= 10; } while (i);
+    while (k) PUT(t[--k]);
+  }
+  #undef PUT
+  out[n] = 0;
+  return n;
+}
+
 /* the way out of an operation that has spent its loads and stores: a
  * processor's each (accel.h ACC_SPEND) */
 void acc_over(machine *m) { c4_longjmp(over_jb[m->acc_k & 31], 1); }
@@ -376,10 +400,13 @@ int accel_op(machine *m, word op) {
   const module *mod = &MODS[r >> 8];
   int nops = mod->n ? *mod->n : (int)(sizeof acc_c4ix / sizeof acc_c4ix[0]);
   if ((r & 255) >= nops) return -1;
+  /* what a watchpoint sees it write is the accelerator's (dbg.c) */
+  if (m->dbgp) { m->dbg_how = DBG_HOW_ACCEL; m->dbg_howarg = op; }
   if (c4_setjmp(over_jb[m->acc_k & 31])) {
     machine_emits(m, "c4pc: an accelerator's operation went on too long, and was ended\n");
     m->a = 0;
   }
   else m->a = mod->ops[r & 255](m);
+  m->dbg_how = 0;
   return STOP_BUDGET;
 }

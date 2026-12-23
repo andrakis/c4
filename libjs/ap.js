@@ -19,7 +19,7 @@ import { SharedSwap } from './sswap.js';
 import { Devices } from '../src/c4bb/sim/devices.js';
 import { World, WORLD_BASE, WORLD_END } from './world.js';
 import { Debug } from './dbg.js';
-import { DH, DC, CMD, SETTABLE, cpuWord, putRegs } from './dbg-share.js';
+import { DH, DC, CMD, SETTABLE, cpuWord, putRegs, putStop } from './dbg-share.js';
 
 const word = (k, f) => C.CPU0 + k * C.STRIDE + f;
 // the swap's registers (src/c4bb/sim/devices.js): this CPU's own (ApBus)
@@ -271,10 +271,8 @@ function main(msg) {
   const dbgPark = hit => {
     const d = debug(), c = cpuWord(id, 0);
     if (hit) {
-      const s = d.stopped, cy = s.cycle;
-      dsh[c + DC.SPC] = s.pc; dsh[c + DC.SSP] = s.sp; dsh[c + DC.SBP] = s.bp; dsh[c + DC.SA] = s.a; dsh[c + DC.SMODE] = s.mode | 0;
-      dsh[c + DC.SCYLO] = cy % 4294967296 | 0; dsh[c + DC.SCYHI] = Math.floor(cy / 4294967296) | 0;
-      dsh[c + DC.BPID] = s.id; dsh[c + DC.WHY] = 1;
+      putStop(dsh, id, d.stopped);     // a breakpoint's, a watchpoint's or a catch's
+      dsh[c + DC.WHY] = 1;
       Atomics.compareExchange(dsh, DH.FIRST, -1, id);
       Atomics.store(dsh, DH.STOP, 1);
     }
@@ -299,6 +297,7 @@ function main(msg) {
             res = STOP.BUDGET;
           }
           if (res === STOP.CPUHALT) r = res;
+          if (res === STOP.DEBUG) putStop(dsh, id, d.stopped);    // a watchpoint's or a catch's, in the step
           m.flushPosted();
         } else if (cmd === CMD.SET) d.setReg(m, SETTABLE[dsh[c + DC.ARG0]], dsh[c + DC.ARG1]);
         putRegs(dsh, id, m, d.taskId(m));

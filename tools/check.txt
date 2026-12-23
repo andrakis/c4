@@ -99,6 +99,7 @@ test-c4dos-c4ix32    full   the longest there is
 test-c4dos-build32   full
 test-c4dos-ladder32  full
 test-grin            full
+test-grin-net        full   grin's network windows, with a second C4DOS on an in-process cable; needs c4bb-images
 
 # ---- C4IX on c4m ----
 test-c4ix            quick

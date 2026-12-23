@@ -85,6 +85,9 @@ card when it changes (STATUS's 4). `DHCP` shows it and takes it again.
   1 MB each way with C4DOS under `c4pc-host` (`./c4pc-host`, or
   `C4PC_HOST`). Measured: ~240-640 KB/s under `cli.js`, 2.4-3.9 MB/s
   under `c4pc-host`.
+- **grin** (`make test-grin-net`, `libjs/tests/test-grin-net.mjs`): Control
+  Panel's Network, Network Status, Ping and Download, with a second C4DOS
+  on an in-process cable (docs/grin.md 3.7b).
 - **FETCH and FTP:** FETCH from C4IX's `httpd` (1 MB, its cksum, a 404,
   `-I`); FTP between two C4DOS machines (ls, dir, get with its cksum, a
   read-only FTPD refusing a put, FTPD `-w` taking one).

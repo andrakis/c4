@@ -223,6 +223,29 @@ ran in a window, now full screen), and every default item it lacks is
 added to its group. The person's own items and groups are left as they
 are, and the file is written back.
 
+### 3.7b The network
+
+With C4DOS's NET.SYS loaded (`DEVICE=NET.SYS`, `src/c4dos/net/README.md`),
+grin has (plan-c4dos-net.md N5):
+- **Control Panel's Network** (`netcfg.c`), a fifth item: the card (its
+  MAC, its link), the address in use and where it came from, and a
+  choice. The choice is the card's address (its lease, or the switch's),
+  or one of its own: address and prefix, gateway, DNS. Renew takes the
+  card's again. OK applies it and keeps it in GRIN.INI (`netfixed`,
+  `netip` and the rest, addresses written dotted), and grin applies a
+  kept address when it starts. With no NET.SYS, it says how to load one.
+- **Program Manager's Network group** (PROGMAN.INI version 5): Network
+  Status (`NSTATUS`: the card, the address, frames and bytes each way with
+  their rates, the sockets), Ping (`NPING HOST`) and Download (`NDOWN URL
+  [FILE]`: http:// to the home drive, with its progress). Its items are
+  shown only where NET.SYS is loaded (pm_hide).
+- Each is a grin application linked with `dosnet.c`. None waits: a timer
+  takes each step, so grin's loop goes on. grin runs NET.SYS's idle hook
+  once a pass (`gd_idle`).
+
+`make test-grin-net` (`libjs/tests/test-grin-net.mjs`) drives them, with
+a second C4DOS on an in-process cable.
+
 ### 3.8 The clipboard
 
 One for every window (the kit's `wk_clip_set` and `wk_clip_get`), grin's

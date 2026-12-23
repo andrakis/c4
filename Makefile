@@ -2987,10 +2987,10 @@ PHONY += libc-bare-objs
 # the desktop's are; grin's own with it, so that its files go through
 # libc and bare.c to C4DOS. build-images.sh links it onto the page's
 # C4DOS disk, libjs/images/dos, which boots into it. test-grin drives it.
-GRIN       := grin apps progman tasklist control filemgr disk dosprmpt fwin
+GRIN       := grin apps progman tasklist control filemgr disk dosprmpt fwin netcfg
 GRIN_KIT   := draw ui wmcore dialog look95 look31 savers textgrid
 GRIN_HDRS  := $(wildcard src/grin/*.h src/winkit/*.h) libjs/guest/gui.h libjs/guest/gui.c libjs/guest/snd.h libjs/guest/snd.c
-GRIN_CC    := $(call lc32,-c 400000) -O $(IMG_G) -c -I src/winkit -I .
+GRIN_CC    := $(call lc32,-c 400000) -O $(IMG_G) -c -I src/winkit -I . -I src/c4dos/net
 grin-objs: $(GRIN:%=.grin/%.c4o) $(GRIN_KIT:%=.grin/wk-%.c4o)
 .grin/wk-%.c4o: src/winkit/%.c $(GRIN_HDRS) $(C4LC_LISP) .img_g | $(LC32_BIN)
 	@mkdir -p .grin
@@ -3006,7 +3006,7 @@ PHONY += grin-objs
 # winkit.h's wk grin's (import.c), and kept apart from grin's own objects.
 # askline is test-grin's DOS program, not an application: build-images.sh
 # links it with the bare libc alone.
-GRIN_APPS  := clock calc exitkey notepad askline
+GRIN_APPS  := clock calc exitkey notepad askline nstatus nping ndown
 GRIN_APPKIT := clock calc notepad
 grin-apps: $(GRIN_APPS:%=.grinapp/%.c4o) $(GRIN_APPKIT:%=.grinapp/wk-%.c4o) .grinapp/import.c4o
 .grinapp/wk-%.c4o: src/winkit/%.c $(GRIN_HDRS) $(C4LC_LISP) .img_g | $(LC32_BIN)
@@ -3019,6 +3019,19 @@ grin-apps: $(GRIN_APPS:%=.grinapp/%.c4o) $(GRIN_APPKIT:%=.grinapp/wk-%.c4o) .gri
 	@mkdir -p .grinapp
 	$(GRIN_CC) -D WK_IMPORT -fno-builtin -I src/c4ix/libc/include -I src/grin $< $@ > /dev/null
 PHONY += grin-apps
+# grin's network windows (plan-c4dos-net.md N5): applications that link
+# dosnet.c (NET.SYS for a program) beside import.c. test-grin-net lays them
+# over the page's disk with NET.SYS; the disk gets them in N6.
+GRIN_NETAPPS := nstatus nping ndown
+grin-netapps: $(GRIN_NETAPPS:%=.grinapp/%.c4r)
+$(GRIN_NETAPPS:%=.grinapp/%.c4r): .grinapp/%.c4r: .grinapp/%.c4o .grinapp/import.c4o .dosnet/dosnet.c4o libc-bare-objs c4rlink32
+	./c4rlink32 $< .grinapp/import.c4o .dosnet/dosnet.c4o --start-lib .libc-bare/libc-*.c4o -o $@ > /dev/null
+PHONY += grin-netapps
+# test-grin-net: grin's network windows, headless, with a second machine on
+# the cable (libjs/tests/test-grin-net.mjs)
+test-grin-net: c4bb-images grin-netapps dosnet32
+	node libjs/tests/test-grin-net.mjs
+PHONY += test-grin-net
 test-grin: c4bb-images
 	node libjs/tests/test-grin.mjs
 PHONY += test-grin

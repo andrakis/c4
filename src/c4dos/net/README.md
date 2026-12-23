@@ -89,6 +89,10 @@ card when it changes (STATUS's 4). `DHCP` shows it and takes it again.
 - **grin** (`make test-grin-net`, `libjs/tests/test-grin-net.mjs`): Control
   Panel's Network, Network Status, Ping, Download, File Transfer and FTP
   Server, with a second C4DOS on an in-process cable (docs/grin.md 3.7b).
+- `make dosnet64` builds NET.SYS and the programs at 64 bits
+  (`.dosnet64`), for 64-bit C4DOS; `make test-grin64` runs them at the
+  prompt of c4pc-host64w, and grin's network windows on its display,
+  against a 32-bit C4DOS under cli.js.
 - **FETCH and FTP:** FETCH from C4IX's `httpd` (1 MB, its cksum, a 404,
   `-I`); FTP between two C4DOS machines (ls, dir, get with its cksum, a
   read-only FTPD refusing a put, FTPD `-w` taking one).

@@ -100,6 +100,7 @@ test-c4dos-build32   full
 test-c4dos-ladder32  full
 test-grin            full
 test-grin-net        full   grin's network windows, with a second C4DOS on an in-process cable; needs c4bb-images
+test-grin64          full   grin, its applications and C4DOS's network at 64 bits: c4pc-host64w's display, scripted by what it draws, and a 32-bit C4DOS under cli.js on a localhost UDP cable; minutes
 
 # ---- C4IX on c4m ----
 test-c4ix            quick

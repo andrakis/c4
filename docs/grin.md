@@ -243,6 +243,11 @@ grin has (plan-c4dos-net.md N5):
   serving the home drive, read-only unless its box is ticked, with Start,
   Stop and a log). Its items are shown only where NET.SYS is loaded
   (pm_hide).
+- At 64 bits: grin, its applications, the bare libc and NET.SYS and its
+  programs build for 64-bit C4DOS (`make grin64 dosnet64`: `.grin64`,
+  `.grinapp64`, `.libc-bare64`, `.dosnet64`; c4lc at 64, c4rlink), the
+  same sources as at 32. `make test-grin64` runs them on c4pc-host64w's
+  display, against a 32-bit C4DOS on the cable. The games stay 32-bit.
 - Each is a grin application linked with `dosnet.c`. None waits: a timer
   takes each step, so grin's loop goes on. grin runs NET.SYS's idle hook
   once a pass (`gd_idle`).

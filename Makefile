@@ -3038,6 +3038,7 @@ test-grin: c4bb-images
 	node libjs/tests/test-grin.mjs
 PHONY += test-grin
 
+
 # C4DOS's network (plan-c4dos-net.md): NET.SYS, the driver CONFIG.SYS's
 # DEVICE=NET.SYS loads (C4DOS 1.1, API v9), and the programs that use it,
 # each a C4DOS program linked with the bare libc. 32 bits for now (the
@@ -3060,6 +3061,67 @@ $(DOSNET_DN:%=.dosnet/%.c4r): .dosnet/%.c4r: .dosnet/%.c4o .dosnet/dosnet.c4o li
 	./c4rlink32 $< .dosnet/ftpdcore.c4o .dosnet/dosnet.c4o --start-lib .libc-bare/libc-*.c4o -o $@ > /dev/null
 dosnet32: .dosnet/NET.SYS $(filter-out .dosnet/netsys.c4r,$(DOSNET:%=.dosnet/%.c4r))
 PHONY += dosnet32
+# ---- grin, its applications, the bare libc and C4DOS's network at 64 bits
+# (plan-c4dos-net.md N5b, the user's D7): the same sources, compiled by c4lc
+# at 64 (lc64) and linked by c4rlink, for 64-bit C4DOS (c4dos-clock.c4r) on
+# c4pc's 64-bit hypervisor and c4pc-host64w. The games stay 32-bit.
+LIBC_BARE64CC := $(call lc64,-c 400000) -O $(IMG_G) -c -I src/c4ix/libc/include -I src/c4ix/libc
+libc-bare64-objs: $(LIBC_BARE:%=.libc-bare64/libc-%.c4o) .libc-bare64/libc-opcodes.c4o .libc-bare64/libc-bare.c4o
+.libc-bare64/libc-opcodes.c4o .libc-bare64/libc-bare.c4o: .libc-bare64/libc-%.c4o: src/c4ix/libc/%.c $(C4LC_LISP) .img_g | $(LC64_BIN)
+	@mkdir -p .libc-bare64
+	$(LIBC_BARE64CC) $< $@ > /dev/null
+.libc-bare64/libc-%.c4o: src/c4ix/libc/%.c $(wildcard src/c4ix/libc/*.h src/c4ix/libc/include/*.h) $(C4LC_LISP) .img_g | $(LC64_BIN)
+	@mkdir -p .libc-bare64
+	$(LIBC_BARE64CC) -fno-builtin $< $@ > /dev/null
+PHONY += libc-bare64-objs
+GRIN_CC64  := $(call lc64,-c 400000) -O $(IMG_G) -c -I src/winkit -I . -I src/c4dos/net
+.grin64/wk-%.c4o: src/winkit/%.c $(GRIN_HDRS) $(C4LC_LISP) .img_g | $(LC64_BIN)
+	@mkdir -p .grin64
+	$(GRIN_CC64) $< $@ > /dev/null
+.grin64/%.c4o: src/grin/%.c $(GRIN_HDRS) $(wildcard src/c4ix/libc/include/*.h) $(C4LC_LISP) .img_g | $(LC64_BIN)
+	@mkdir -p .grin64
+	$(GRIN_CC64) -fno-builtin -I src/c4ix/libc/include $< $@ > /dev/null
+.grin64/grin.c4r: $(GRIN:%=.grin64/%.c4o) $(GRIN_KIT:%=.grin64/wk-%.c4o) libc-bare64-objs $(C4RLINK)
+	$(C4RLINK) $(GRIN:%=.grin64/%.c4o) $(GRIN_KIT:%=.grin64/wk-%.c4o) --start-lib .libc-bare64/libc-*.c4o -o $@ > /dev/null
+.grinapp64/wk-%.c4o: src/winkit/%.c $(GRIN_HDRS) $(C4LC_LISP) .img_g | $(LC64_BIN)
+	@mkdir -p .grinapp64
+	$(GRIN_CC64) -D WK_IMPORT $< $@ > /dev/null
+.grinapp64/import.c4o: src/grin/import.c $(GRIN_HDRS) $(wildcard src/c4ix/libc/include/*.h) $(C4LC_LISP) .img_g | $(LC64_BIN)
+	@mkdir -p .grinapp64
+	$(GRIN_CC64) -D WK_IMPORT -fno-builtin -I src/c4ix/libc/include -I src/grin $< $@ > /dev/null
+.grinapp64/%.c4o: src/grin/apps/%.c $(GRIN_HDRS) $(wildcard src/c4ix/libc/include/*.h) $(C4LC_LISP) .img_g | $(LC64_BIN)
+	@mkdir -p .grinapp64
+	$(GRIN_CC64) -D WK_IMPORT -fno-builtin -I src/c4ix/libc/include -I src/grin $< $@ > /dev/null
+$(GRIN_APPKIT:%=.grinapp64/%.c4r): .grinapp64/%.c4r: .grinapp64/%.c4o .grinapp64/wk-%.c4o .grinapp64/import.c4o libc-bare64-objs $(C4RLINK)
+	$(C4RLINK) $< .grinapp64/wk-$*.c4o .grinapp64/import.c4o --start-lib .libc-bare64/libc-*.c4o -o $@ > /dev/null
+.grinapp64/exitkey.c4r: .grinapp64/exitkey.c4o .grinapp64/import.c4o libc-bare64-objs $(C4RLINK)
+	$(C4RLINK) $< .grinapp64/import.c4o --start-lib .libc-bare64/libc-*.c4o -o $@ > /dev/null
+# C4DOS's network at 64 bits: NET.SYS and its programs, as dosnet32's
+DOSNET_CC64 := $(call lc64,-c 400000) -O $(IMG_G) -c -fno-builtin -I src/c4ix/libc/include -I src/c4dos/net
+.dosnet64/%.c4o: src/c4dos/net/%.c $(wildcard src/c4dos/net/*.h) $(wildcard src/c4ix/libc/include/*.h) $(C4LC_LISP) .img_g | $(LC64_BIN)
+	@mkdir -p .dosnet64
+	$(DOSNET_CC64) $< $@ > /dev/null
+.dosnet64/NET.SYS: .dosnet64/netsys.c4o libc-bare64-objs $(C4RLINK)
+	$(C4RLINK) $< --start-lib .libc-bare64/libc-*.c4o -o $@ > /dev/null
+.dosnet64/ifconfig.c4r .dosnet64/ipconfig.c4r: .dosnet64/%.c4r: .dosnet64/%.c4o libc-bare64-objs $(C4RLINK)
+	$(C4RLINK) $< --start-lib .libc-bare64/libc-*.c4o -o $@ > /dev/null
+$(DOSNET_DN:%=.dosnet64/%.c4r): .dosnet64/%.c4r: .dosnet64/%.c4o .dosnet64/dosnet.c4o libc-bare64-objs $(C4RLINK)
+	$(C4RLINK) $< .dosnet64/dosnet.c4o --start-lib .libc-bare64/libc-*.c4o -o $@ > /dev/null
+.dosnet64/ftpd.c4r: .dosnet64/ftpd.c4o .dosnet64/ftpdcore.c4o .dosnet64/dosnet.c4o libc-bare64-objs $(C4RLINK)
+	$(C4RLINK) $< .dosnet64/ftpdcore.c4o .dosnet64/dosnet.c4o --start-lib .libc-bare64/libc-*.c4o -o $@ > /dev/null
+$(filter-out .grinapp64/nftpd.c4r,$(GRIN_NETAPPS:%=.grinapp64/%.c4r)): .grinapp64/%.c4r: .grinapp64/%.c4o .grinapp64/import.c4o .dosnet64/dosnet.c4o libc-bare64-objs $(C4RLINK)
+	$(C4RLINK) $< .grinapp64/import.c4o .dosnet64/dosnet.c4o --start-lib .libc-bare64/libc-*.c4o -o $@ > /dev/null
+.grinapp64/nftpd.c4r: .grinapp64/nftpd.c4o .grinapp64/import.c4o .dosnet64/ftpdcore.c4o .dosnet64/dosnet.c4o libc-bare64-objs $(C4RLINK)
+	$(C4RLINK) $< .grinapp64/import.c4o .dosnet64/ftpdcore.c4o .dosnet64/dosnet.c4o --start-lib .libc-bare64/libc-*.c4o -o $@ > /dev/null
+grin64: .grin64/grin.c4r $(GRIN_APPKIT:%=.grinapp64/%.c4r) .grinapp64/exitkey.c4r $(GRIN_NETAPPS:%=.grinapp64/%.c4r)
+dosnet64: .dosnet64/NET.SYS $(patsubst %,.dosnet64/%.c4r,$(filter-out netsys,$(DOSNET)))
+PHONY += grin64 dosnet64
+# test-grin64: 64-bit C4DOS's network at the prompt, and grin on
+# c4pc-host64w's display, against a 32-bit C4DOS under cli.js on the cable
+# (src/grin/tests/test-grin64.sh)
+test-grin64: c4dos-clock.c4r c4dos32.c4r grin64 dosnet64 dosnet32 c4pc-host64w
+	bash src/grin/tests/test-grin64.sh
+PHONY += test-grin64
 # test-c4dos-net: N0 to N3 on libjs (cli.js): C4DOS 1.1's banner, drivers
 # that load, NET.SYS's refusals (no clock, no card, no file), its card through
 # --net udp:, IFCONFIG and IPCONFIG, the prompt on the nonblocking console;

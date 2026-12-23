@@ -287,7 +287,7 @@ static void vfs_proc(struct vnode *vn) {
         return;
     }
     if (vn->name[0] == 'm') {
-        if (!vn_grow(vn, 640)) return;
+        if (!vn_grow(vn, 704)) return;
         r[0] = 0; r[1] = 0;
         vfs_ramuse(rootdir, r);
         mmu_counts(c);
@@ -320,6 +320,10 @@ static void vfs_proc(struct vnode *vn) {
             n = vfs_kv(vn->data, n, "swapins ", c[4]);
             n = vfs_kv(vn->data, n, "held ", c[10]);
             n = vfs_kv(vn->data, n, "moves ", c[11]);
+        }
+        if (mmu_on) {
+            n = vfs_kv(vn->data, n, "mapdrops ", mm_drops);
+            n = vfs_kv(vn->data, n, "mapreads ", mm_reads);
         }
         n = vfs_kv(vn->data, n, "spilled ", sl4b_spilled());
         n = vfs_kv(vn->data, n, "rqlost ", sched_rqlost);

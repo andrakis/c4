@@ -11,7 +11,8 @@
 //   mmaptest DIR nofork   ... the cases that need a child left out
 //   mmaptest DIR noshare  ... those where two processes share a map left out
 //   mmaptest bigpriv FILE, bigshared FILE, bigreaders FILE, bigwrite FILE,
-//   bigviews FILE         maps of a file bigger than the memory
+//   bigviews FILE, bigrace FILE
+//                         maps of a file bigger than the memory
 //                         (test-c4ix-mmapswap.sh): each says one line
 //   mmaptest peer FILE    what the "procs" case runs: another program with
 //                         FILE mapped, which waits for the first's store
@@ -499,6 +500,56 @@ static void fixed(char *dir) {
     say("fixed: munmap of all 4", munmap(p, 4 * PG) == 0);
 }
 
+// MAP_FIXED of shared maps into a PROT_NONE reservation of the caller's
+static void fixshared(char *dir) {
+    char *res, *p;
+    int fd;
+    sprintf(path, "%s/mt-fixsh", dir);
+    mkfile(path, 2 * PG);
+    fd = open(path, O_RDWR);
+    res = mmap(0, 8 * PG, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (res == MAP_FAILED) { say("fixed: a PROT_NONE reservation of 8 pages", 0); close(fd); return; }
+    p = mmap(res + 2 * PG, 2 * PG, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, 0);
+    say("fixed: a shared file map into a reservation, MAP_FIXED: at that address", p == res + 2 * PG);
+    if (p == res + 2 * PG) {
+        say("fixed: ... the file's bytes", same(p, 0, 2 * PG));
+        p[PG + 3] = 'F';
+        say("fixed: ... a store, msync, and read() has it", msync(p, 2 * PG, MS_SYNC) == 0 && fbyte(fd, PG + 3) == 'F');
+    }
+    say("fixed: ... the reservation beside it its own still", mprotect(res, 2 * PG, PROT_READ) == 0 && mprotect(res + 4 * PG, 4 * PG, PROT_READ) == 0 &&
+        res[0] == 0 && res[4 * PG] == 0);
+    p = mmap(res + 6 * PG, PG, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+    say("fixed: a shared anonymous map into it too: at that address, zeros", p == res + 6 * PG && all(p, PG, 0));
+    say("fixed: munmap of all 8 pages", munmap(res, 8 * PG) == 0);
+    close(fd);
+    unlink(path);
+}
+
+// a shared map of a file that has grown, longer than the first
+static void grow(char *dir) {
+    char *p, *q;
+    int fd;
+    long mb3;
+    mb3 = 3 * 1048576;
+    sprintf(path, "%s/mt-grow", dir);
+    mkfile(path, 4 * PG);
+    fd = open(path, O_RDWR);
+    p = mmap(0, 4 * PG, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (p == MAP_FAILED) { say("grow: a shared map of 4 pages", 0); close(fd); return; }
+    pwrite(fd, "M", 1, mb3 - 7);
+    q = mmap(0, mb3, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    say("grow: the file grown to 3 MB, mapped whole while the first map is there", q != MAP_FAILED);
+    if (q != MAP_FAILED) {
+        say("grow: ... its first bytes, and what was written at its end", same(q, 0, 4 * PG) && q[mb3 - 7] == 'M');
+        q[5] = 'g';
+        if (forks) say("share: ... a store through it is the first map's", p[5] == 'g');
+        munmap(q, mb3);
+    }
+    munmap(p, 4 * PG);
+    close(fd);
+    unlink(path);
+}
+
 static void advise() {
     char *p;
     p = mmap(0, 2 * PG, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -612,6 +663,27 @@ static int readsum(char *name) {
     close(fd);
     return h;
 }
+// ... a byte at a time, for what comes through a pipe in any sizes
+static int bsum(int h, char *p, long n) {
+    long i;
+    i = 0;
+    while (i < n) { h = h * 31 + (p[i] & 255); ++i; }
+    return h;
+}
+// FILE's bytes twice over, as read() has them
+static int readbsum2(char *name) {
+    int fd, h, k2;
+    long k;
+    h = 0;
+    k2 = 0;
+    while (k2 < 2) {
+        if ((fd = open(name, O_RDONLY)) < 0) return 0;
+        while ((k = read(fd, buf, sizeof(buf))) > 0) h = bsum(h, buf, k);
+        close(fd);
+        ++k2;
+    }
+    return h;
+}
 // N bytes of a private anonymous map, every page written: the pages others' go out for
 static void squeeze(long n) {
     char *q;
@@ -622,11 +694,12 @@ static void squeeze(long n) {
     while (i < n) { q[i] = (char)(i >> 12); i = i + PG; }
     munmap(q, n);
 }
+static char fb[16384];
 static int big(char *mode, char *name) {
     struct stat st;
     char *p;
-    int fd, want, a, b, pid, st1, st2, k, ok, pa[2], pb[2];
-    long n, i;
+    int fd, want, a, b, pid, st1, st2, k, ok, pa[2], pb[2], ffd;
+    long n, i, j, at, bad, nbad, m;
     char c;
     if ((fd = open(name, O_RDWR)) < 0 || fstat(fd, &st) < 0) { printf("bigmap: no %s\n", name); return 1; }
     n = st.st_size;
@@ -696,6 +769,64 @@ static int big(char *mode, char *name) {
         write(pb[1], "2", 1);
         waitpid(pid, &a, 0);
         printf("bigmap: stores through one view, out while memory fills, msync from another: %s, the file has them: %s\n", how(b), ok ? "yes" : "NO");
+    } else if (!strcmp(mode, "bigrace")) {
+        // the kernel's copies from a shared map (write() to a pipe), the
+        // whole of it twice, while its pages go out or are dropped; what a
+        // second process reads from the pipe as read() has the file. A 64 KB
+        // chunk at a time, the reader saying when it has each (pb): a pipe
+        // holds what it is given (C4IX's do not stop a writer at 64 KB, as
+        // Linux's do), and a writer running ahead of its reader fills memory
+        want = readbsum2(name);
+        p = mmap(0, n, PROT_READ, MAP_SHARED, fd, 0);
+        if (p == MAP_FAILED) { printf("bigmap: %s: %s\n", mode, ename(errno)); return 1; }
+        pipe(pa); pipe(pb);
+        fflush(stdout);
+        if ((pid = fork()) < 0) { printf("bigmap: write() from a shared map: fork: %s\n", ename(errno)); return 1; }
+        if (pid == 0) {
+            // (and the first byte that is not the file's, where one is not)
+            close(pa[1]);
+            ffd = open(name, O_RDONLY);
+            a = 0;
+            i = 0;
+            at = 0; bad = -1; nbad = 0;
+            while ((k = read(pa[0], buf, sizeof(buf))) > 0) {
+                a = bsum(a, buf, k);
+                if (pread(ffd, fb, k, at % n) == k) {
+                    m = 0;
+                    while (m < k) { if (buf[m] != fb[m]) { if (bad < 0) bad = at + m; ++nbad; } ++m; }
+                }
+                at = at + k;
+                i = i + k;
+                if (i >= 65536) { i = i - 65536; write(pb[1], "a", 1); }
+            }
+            if (bad >= 0) printf("bigmap: (the pipe's bytes not the file's from %ld KB of pass %ld, %ld of them)\n", (bad % n) >> 10, bad / n, nbad);
+            write(pb[1], (char *)&a, sizeof(int));
+            _exit(0);
+        }
+        close(pa[0]);
+        ok = 1;
+        k = 0;
+        while (ok && k < 2) {
+            i = 0;
+            while (ok && i < n) {
+                // (n is a multiple of 64 KB: every chunk a whole one)
+                j = 0;
+                while (ok && j < 65536) {
+                    b = write(pa[1], p + i + j, (int)(65536 - j));
+                    if (b <= 0) { ok = 0; printf("bigmap: write() at %ld KB of pass %d: %d, %s\n", (i + j) >> 10, k, b, ename(errno)); }
+                    else j = j + b;
+                }
+                if (ok && read(pb[0], &c, 1) != 1) { ok = 0; printf("bigmap: no word from the reader at %ld KB of pass %d\n", i >> 10, k); }
+                i = i + 65536;
+            }
+            ++k;
+        }
+        close(pa[1]);
+        a = 0;
+        if (read(pb[0], (char *)&a, sizeof(int)) != sizeof(int)) ok = 0;
+        waitpid(pid, &st1, 0);
+        printf("bigmap: write() from a shared map of %ld MB to a pipe, twice: as read() has it: %s\n", n >> 20, ok && a == want ? "yes" : "NO");
+        munmap(p, n);
     } else { printf("bigmap: no mode %s\n", mode); return 2; }
     close(fd);
     return 0;
@@ -730,6 +861,8 @@ int main(int argc, char **argv) {
     if (forks && shares) procs(dir);
     zero();
     fixed(dir);
+    fixshared(dir);
+    grow(dir);
     advise();
     errors(dir);
     maps(dir);

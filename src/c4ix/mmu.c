@@ -320,6 +320,18 @@ static int mmu_valloc(int np) {
     return 0;
 }
 
+// ... the NP pages from VA, if every one of them is free: taken, 1; else 0
+static int mmu_vtake(int va, int np) {
+    int i, k;
+    i = (va - mmu_uoff) >> 12;
+    if (va < mmu_uoff + MMU_PAGE || (va & (MMU_PAGE - 1)) || np < 1 || i + np > MMU_WINPAGES) return 0;
+    k = 0;
+    while (k < np) { if (mmu_vbits[(i + k) >> 5] & (1 << ((i + k) & 31))) return 0; ++k; }
+    k = 0;
+    while (k < np) { mmu_vbits[(i + k) >> 5] = mmu_vbits[(i + k) >> 5] | (1 << ((i + k) & 31)); ++k; }
+    return 1;
+}
+
 static void mmu_vfree(int va, int np) {
     int i;
     i = (va - mmu_uoff) >> 12;
@@ -1711,7 +1723,9 @@ void mmu_fault(struct task *t, int va) {
     // A map's page (mmap.c): made, brought back or mapped as its map says, or,
     // where the map says no -- a hole munmap left, PROT_NONE, a store to a page
     // not to be written -- the task is killed below, as for any fault
-    if (r && r->map && (r->owner == root || r->map == 2) && !(info & MMU_FK_DMA)) {
+    // (a device's touch of a map's page that is not there too: made, or
+    // brought back, as for the task)
+    if (r && r->map && (r->owner == root || r->map == 2) && !((info & MMU_FK_DMA) && (info & MMU_FK_PRESENT))) {
         if ((k = mmu_mapfault(t, r, va, info)) > 0) return;
         if (k < 0) {
             kprintf("c4ix: task %d (%s): no memory for its map's page at 0x%08x; killed\n", t->id, t->name, va);
@@ -2324,8 +2338,12 @@ static int mmu_fetch(struct task *t, int va) {
 int mmu_window() { return mmu_on && mmu_uoff; }
 
 // A map's region of N bytes: T's (its root's), or nobody's (T 0: a shared
-// map's object). Its address, or 0
-static int mmu_mapnew(struct task *t, int n) {
+// map's object); at AT, where those addresses are free (MAP_FIXED), or
+// anywhere (AT 0). Its address, or 0. An object made anywhere leaves the
+// window's next addresses after it alone for a while (MMU_OBJGAP: the next
+// region is put past them), so that it has room to grow into (mmu_objgrow)
+enum { MMU_OBJGAP = 4096 };
+static int mmu_mapnew(struct task *t, int n, int at) {
     struct urgn *r;
     int np;
     if (!mmu_on || !mmu_uoff) return 0;
@@ -2336,7 +2354,9 @@ static int mmu_mapnew(struct task *t, int n) {
     r->lazy = 1;
     r->map = t ? 1 : 2;
     klock_take(mmu_ulock);
-    if (!(r->va = mmu_valloc(np))) { klock_drop(mmu_ulock); sl4b_free(mmu_rcache, (char *)r); return 0; }
+    if (at) r->va = mmu_vtake(at, np) ? at : 0;
+    else if ((r->va = mmu_valloc(np)) && !t && mmu_vnext + MMU_OBJGAP < MMU_WINPAGES) mmu_vnext = mmu_vnext + MMU_OBJGAP;
+    if (!r->va) { klock_drop(mmu_ulock); sl4b_free(mmu_rcache, (char *)r); return 0; }
     mmu_setvpg(r->va, np, r);
     klock_drop(mmu_ulock);
     // a task's: what it asked for, its pages may go out, and it goes with its heap
@@ -2345,8 +2365,54 @@ static int mmu_mapnew(struct task *t, int n) {
     else { r->canout = 1; r->canmove = 1; }
     return r->va;
 }
-int mmu_mapregion(struct task *t, int n) { return t ? mmu_mapnew(t, n) : 0; }
-int mmu_objregion(int n) { return mmu_mapnew(0, n); }
+int mmu_mapregion(struct task *t, int n) { return t ? mmu_mapnew(t, n, 0) : 0; }
+int mmu_objregion(int n, int at) { return mmu_mapnew(0, n, at); }
+// An object's region at VA grown to NP pages, into the addresses after it,
+// where they are free: 1, else 0 (its views' addresses stay where they are)
+int mmu_objgrow(int va, int np) {
+    struct urgn *r;
+    int k;
+    if (!(r = mmu_rgn_in(va, 0)) || r->map != 2 || r->va != va || np > MMU_WINPAGES) return 0;
+    if (np <= r->npages) return 1;
+    k = np - r->npages;
+    klock_take(mmu_ulock);
+    if (!mmu_vtake(r->va + r->npages * MMU_PAGE, k)) { klock_drop(mmu_ulock); return 0; }
+    mmu_setvpg(r->va + r->npages * MMU_PAGE, k, r);
+    r->npages = np;
+    klock_drop(mmu_ulock);
+    return 1;
+}
+// T's private map's region split at VA, its pages from there a region of
+// their own (MAP_FIXED of a shared map into part of it: mmap.c): 1, or 0
+// where it cannot be (a fork's copies share it, it is lent, or not T's)
+int mmu_mapsplit(struct task *t, int va) {
+    struct urgn *r, *n;
+    int *e;
+    int k, out;
+    if (!(r = mmu_rgn_in(va, t)) || r->map != 1 || r->owner != mmu_root(t) || r->alias || r->kd || r->peer[0] || r->peer[1]) return 0;
+    if (va == r->va) return 1;
+    if (!(n = (struct urgn *)sl4b_alloc(mmu_rcache))) return 0;
+    memcpy((char *)n, (char *)r, sizeof(struct urgn));
+    n->va = va;
+    n->npages = (r->va + r->npages * MMU_PAGE - va) / MMU_PAGE;
+    // its pages out on swap, the tail's own count
+    out = 0;
+    k = 0;
+    while (k < n->npages) {
+        if ((e = MMU_PTE0(mmu_kdir, va + k * MMU_PAGE)) && !(*e & PTE_P) && (*e & PTE_SWAP)) ++out;
+        ++k;
+    }
+    n->swapped = out;
+    klock_take(mmu_ulock);
+    r->npages = r->npages - n->npages;
+    r->swapped = r->swapped - out;
+    n->next = r->next;
+    r->next = n;
+    mmu_setvpg(n->va, n->npages, n);
+    klock_drop(mmu_ulock);
+    MMU_RCAN(n);
+    return 1;
+}
 // ... an object's let go of: every view of it gone, out of every space
 void mmu_objfree(int va) {
     struct urgn *r;
@@ -2419,6 +2485,8 @@ static int mmu_mapfault(struct task *t, struct urgn *r, int va, int info) {
     root = mmu_root(t);
     fl = mm_pgflags(root, va);
     if (fl <= 0 || ((info & MMU_FK_WRITE) && !(fl & PTE_W)) || (info & MMU_FK_FETCH)) return 0;
+    // a device's: the page in the kernel's map, as the device reads it there
+    if (info & MMU_FK_DMA) return mmu_mapkern(t, va) ? 1 : 0 - 1;
     return mmu_mapin(root, r, va, fl, r->map == 2 ? mmu_dir_of(root) : r->dir) ? 1 : 0 - 1;
 }
 
@@ -2612,6 +2680,46 @@ static int mmu_objout(struct urgn *r, int va) {
     *e = (s << 12) | PTE_SWAP;
     ++r->swapped;
     ++mmu_swapouts;
+    mmu_fput(f);
+    return 1;
+}
+
+// Is swap short: under a quarter of its slots free (mm_shed)
+int mmu_swapshort() { return mmu_swapok && mmu_sfree < mmu_swapslots / 4; }
+
+// The object page at VA given back where nobody has used it since the last
+// look (PTE_A, cleared in every view as it goes) and it is as its file has
+// it (mm_pgclean): every view's entry emptied and its space shot down first,
+// so that no store lands between the look and the drop; then its frame back,
+// and the kernel's entry empty, to be read from the file again at its next
+// touch. Only from mm_shed, at a trap's start: the kernel reaches a page that
+// is out through the host's copy, but one dropped has none, so it must not
+// go where a syscall has a pointer into it in hand. 1 if it went
+int mmu_objdrop(int va) {
+    int *d[MMU_OBJVIEWS];
+    int old[MMU_OBJVIEWS];
+    struct urgn *r;
+    int *e, *u;
+    int n, k, used, f;
+    if (!(r = mmu_rgn_in(va, 0)) || r->map != 2) return 0;
+    if (!(e = MMU_PTE0(mmu_kdir, va)) || !(*e & PTE_P) || (*e & (PTE_PIN | PTE_ALIAS))) return 0;
+    if ((n = mmu_objviews(va, d)) < 0) return 0;
+    used = 0;
+    k = 0;
+    while (k < n) {
+        if ((u = MMU_PTE0(d[k], va)) && (*u & PTE_A)) { *u = *u & ~PTE_A; used = 1; }
+        ++k;
+    }
+    if (used) { *(int *)MMU_INVLPG = va; return 0; }
+    f = *e & ~(MMU_PAGE - 1);
+    if (!mmu_objunmap(va, d, n, old)) return 0;
+    if (!mm_pgclean(va, (char *)f)) {
+        k = 0;
+        while (k < n) { if ((u = MMU_PTE0(d[k], va))) *u = old[k]; ++k; }
+        return 0;
+    }
+    *e = 0;
+    ++mmu_gen;
     mmu_fput(f);
     return 1;
 }

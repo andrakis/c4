@@ -79,10 +79,6 @@ export class Oracle {
     if (!a) {
       const bytes = readFileSync(join(s.dir, 'img', `${String(image).padStart(4, '0')}.c4r`));
       a = analyse(readC4r(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.length)));
-      // code word J whole: c4r.js keeps a word's low 32 bits, through a
-      // Number, so a 64-bit constant past 2^53 or 32 bits shows wrong there
-      const W = a.img.wordBits / 8, base = 13 + 8 * W;
-      a.exact = j => (W === 8 ? bytes.readBigInt64LE(base + j * W) : BigInt(bytes.readInt32LE(base + j * W)));
       s.analysed.set(image, a);
     }
     return a;
@@ -204,9 +200,6 @@ export class Oracle {
         for (let k = im.ref0; k < im.ref0 + im.nref; k++) if (T.refs[k].from === id) byAt.set(T.refs[k].at, T.refs[k]);
         const insns = insnsOf(f).map(({ ins, fn, a }) => {
           const o = { off: ins.off, op: ins.filler ? '.word' : ins.name, text: insnText(a, ins, fn) };
-          // a number is the whole word, where insnText has c4r.js's 32 bits of it
-          if (ins.filler) o.text = `.word ${a.exact(ins.off)}`;
-          else if ('arg' in ins && !ins.ref) o.text = `${ins.name.padEnd(5)}${a.exact(ins.off + 1)}`;
           const r = byAt.get(ins.off);
           if (r) { o.kind = r.kind; o.target = nul(r.target); o.delta = sgn(r.delta); }
           else if (ins.ref && ins.ref.kind === 'label') o.label = ins.ref.off;

@@ -898,11 +898,27 @@ static int sys_taskargs(int id, char *buf, int len) {
     return n;
 }
 
-static int sys_execve(char *path, char **argv, char **envp) {
-    struct c4r_image img;
-    struct task *t;
+// T's name: the last part of PATH, as much as there is room for
+static void sys_task_name(struct task *t, char *path) {
     char *name;
-    int argc, av, ad, ev, ed, ostack, ok, i, uva, xm, xu, xg;
+    int i;
+    name = path;
+    i = 0;
+    while (path[i]) { if (path[i] == '/') name = path + i + 1; ++i; }
+    i = 0;
+    while (name[i] && i < TASK_NAME_MAX - 1) { t->name[i] = name[i]; ++i; }
+    t->name[i] = 0;
+}
+
+// sys_execve's, once PATH is the program to load (a #! script's
+// interpreter, loader_shebang): the task L's program T takes over is
+// PATH's, named for NAMED (the script, as Linux names it)
+static int sys_execimg(struct task *t, struct task *l, char *path, char *named, char **argv, char **envp);
+
+static int sys_execve(char *path, char **argv, char **envp) {
+    struct task *t;
+    char *name, *script, *sb;
+    int argc, r;
     struct task *l;
 
     t = sched_current();
@@ -919,6 +935,22 @@ static int sys_execve(char *path, char **argv, char **envp) {
         sys_restart = 1;
         return 0;
     }
+    // a #! script: its interpreter loads, given the script's path
+    // (loader.c); ENOENT, ENOEXEC, ELOOP ... as Linux's execve says them
+    script = path;
+    argc = 0;
+    while (argv && argv[argc]) ++argc;
+    if ((r = loader_shebang(&path, &argc, &argv, &sb)) < 0) return r;
+    r = sys_execimg(t, l, path, script, argv, envp);
+    if (sb) free(sb);
+    return r;
+}
+
+static int sys_execimg(struct task *t, struct task *l, char *path, char *named, char **argv, char **envp) {
+    struct c4r_image img;
+    char *name;
+    int argc, av, ad, ev, ed, ostack, ok, uva, xm, xu, xg;
+
     uva = loader_uva;              // (loader.c: a load may be inside another)
     loader_uva = mmu_on;
     ok = c4r_load(path, &img);
@@ -948,12 +980,7 @@ static int sys_execve(char *path, char **argv, char **envp) {
         c4r_unload(&img);
         return -1;
     }
-    name = path;
-    i = 0;
-    while (path[i]) { if (path[i] == '/') name = path + i + 1; ++i; }
-    i = 0;
-    while (name[i] && i < TASK_NAME_MAX - 1) { t->name[i] = name[i]; ++i; }
-    t->name[i] = 0;
+    sys_task_name(t, named);
     // its image now, for /proc/self/exe (copied before the old goes: PATH
     // may be it)
     if ((name = sys_abspath(path))) {
@@ -1910,6 +1937,40 @@ static int sys_refused(struct task *t, int num, int *args) {
     return 0;
 }
 
+// SYS_SPAWN: PATH run as a task of T's with ARGC strings at ARGV -- a #!
+// script's interpreter, given the script's path (loader_shebang), the task
+// named for the script. Its id, or SPAWN_NOENT, SPAWN_NOMEM, SPAWN_BAD
+// (it will not load; a script whose interpreter is not there, or scripts
+// too deep: the kernel's log says which), SPAWN_ACCES
+static int sys_spawn(struct task *t, char *path, int argc, char **argv) {
+    struct task *s;
+    char *script, *sb;
+    int r;
+    script = path;
+    if ((r = loader_shebang(&path, &argc, &argv, &sb)) < 0) {
+        uvec_free();
+        return r == 0 - 13 ? SPAWN_ACCES : r == 0 - 12 ? SPAWN_NOMEM : SPAWN_BAD;
+    }
+    sched_next_stack_words = (t && t->spawn_stack) ? t->spawn_stack / sizeof(int) : 0;
+    s = task_spawn(path, argc, (int)argv);
+    sched_next_stack_words = 0;
+    // not there, out of memory, or it will not load (loader.c)
+    if (!s) { uvec_free(); if (sb) free(sb); return loader_err < 0 ? loader_err : SPAWN_BAD; }
+    // the child gets its own argv: the parent's may be gone, or
+    // rewritten, by the time the child reads it
+    // (under the MMU task_spawn has, into the child's own memory)
+    if (!mmu_on && ck_argv_copy(s, argc, argv)) sched_forge_argv(s, s->argv_vec);
+    uvec_free();
+    if (sb) { sys_task_name(s, script); free(sb); }
+    // Loading the image is a long stay in the kernel, which the slice
+    // would count against the parent: a shell that spawns and then
+    // waits would reach its wait or not by where the slice happened
+    // to end, and a ps its child runs would see it either way. A
+    // fresh slice, and it always gets there.
+    sched_new_slice();
+    return s->id;
+}
+
 // U: the call's arguments where the program has them
 int sys_dispatch(int num, int *u) {
     struct task *t, *s;
@@ -2324,24 +2385,7 @@ int sys_dispatch(int num, int *u) {
         if (args[0] == 6) return loader_tls_slot();     // where user mode reads its tls
         return -1;
     case SYS_FUTEX: return sys_futex(t, args[0], args[1], args[2]);
-    case SYS_SPAWN:
-        sched_next_stack_words = (t && t->spawn_stack) ? t->spawn_stack / sizeof(int) : 0;
-        s = task_spawn((char *)args[0], args[1], args[2]);
-        sched_next_stack_words = 0;
-        // not there, out of memory, or it will not load (loader.c)
-        if (!s) { uvec_free(); return loader_err < 0 ? loader_err : SPAWN_BAD; }
-        // the child gets its own argv: the parent's may be gone, or
-        // rewritten, by the time the child reads it
-        // (under the MMU task_spawn has, into the child's own memory)
-        if (!mmu_on && ck_argv_copy(s, args[1], (char **)args[2])) sched_forge_argv(s, s->argv_vec);
-        uvec_free();
-        // Loading the image is a long stay in the kernel, which the slice
-        // would count against the parent: a shell that spawns and then
-        // waits would reach its wait or not by where the slice happened
-        // to end, and a ps its child runs would see it either way. A
-        // fresh slice, and it always gets there.
-        sched_new_slice();
-        return s->id;
+    case SYS_SPAWN:    return sys_spawn(t, (char *)args[0], args[1], (char **)args[2]);
     case SYS_WAIT:
         // The target may have been swept by the idle reaper before the
         // parent got round to waiting; its exit code outlives it.

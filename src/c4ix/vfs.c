@@ -3423,7 +3423,15 @@ static int vfs_write1(struct file *f, char *buf, int len) {
     }
     // one held in RAM grows only as far as the disk has room for it
     if (vn->e2 && end > vn->size && !ext2_room(vn->e2, vn->e2ino, end)) { sched_unlock(); return -1; }
-    if (!vn_grow(vn, end)) { sched_unlock(); return -1; }
+    if (!vn_grow(vn, end)) {
+        // no piece of memory that big for it (a big root archive in a small
+        // PC: a 946 KB file, pkg's, failed so in 25 MB free, 2026-12-23): a
+        // disk's file is the disk's from here on, as past E2_SPILL
+        if (vn->e2) i = e2_spill(vn) < 0 ? 0 - 1 : e2_write_through(vn, f, buf, len);
+        else i = 0 - 1;
+        sched_unlock();
+        return i;
+    }
     // past the end (lseek): the gap reads as zeros, whatever a truncate left in the buffer
     if (i > vn->size) memset(vn->data + vn->size, 0, i - vn->size);
     memcpy(vn->data + i, buf, len);

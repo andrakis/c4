@@ -575,15 +575,24 @@ int ext2_awrite;
 // there were none -- a part of one the rest zeros -- and its size grown to
 // the end of them if that is past it. BUF may be a user task's (under the
 // MMU, not memory's), so the disk is written from the kernel's own buffer,
-// a run of up to 16 adjacent blocks at a time. The count, or -1.
+// a run of up to 16 adjacent blocks at a time. That buffer is 128 KB, or
+// less where the kernel has not so much in one piece -- half, and half
+// again, down to one block -- as with a big root archive in a small PC
+// (384 MB, 25 of it free): a write of a MB stepped at 128 KB (sys.c) failed
+// at its second step, and pkg's unpack with it (2026-12-23). The count, or -1.
 int ext2_pwrite(struct e2fs *fs, int ino, char *buf, c4off pos, int len) {
     char ib[256];
     char *blk;
     c4off end;
-    int done, lbn, off, n, b, run, b0, had;
+    int done, lbn, off, n, b, run, b0, had, cap;
     if (fs->ro || len < 0) return 0 - 1;
     if (iget(fs, ino, ib) < 0) return 0 - 1;
-    if (!(blk = vfs_malloc(E2_RUN_BYTES))) return 0 - 1;
+    cap = E2_RUN_BYTES;
+    while (!(blk = vfs_malloc(cap))) {
+        if (cap <= fs->bsize) return 0 - 1;
+        cap = cap / 2;
+        if (cap < fs->bsize) cap = fs->bsize;
+    }
     done = 0;
     while (done < len) {
         lbn = (int)((pos + done) / fs->bsize);
@@ -594,7 +603,7 @@ int ext2_pwrite(struct e2fs *fs, int ino, char *buf, c4off pos, int len) {
             // whole blocks: a run of them, where the disk has them side by side
             if (!(b0 = bmap(fs, ino, ib, lbn, 1))) break;
             run = 1;
-            while (run < E2_RUN_BYTES / fs->bsize && done + (run + 1) * fs->bsize <= len && bmap(fs, ino, ib, lbn + run, 1) == b0 + run) ++run;
+            while (run < cap / fs->bsize && done + (run + 1) * fs->bsize <= len && bmap(fs, ino, ib, lbn + run, 1) == b0 + run) ++run;
             memcpy(blk, buf + done, run * fs->bsize);
             if (!(ext2_awrite && !fs->ro && blk_astart(fs->dev, b0 * fs->spb, run * fs->spb, blk, 1, 2) >= 0) &&
                 bwrite_from(fs, b0, run, blk) < 0) break;

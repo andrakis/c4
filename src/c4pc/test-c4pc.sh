@@ -277,6 +277,8 @@ bash src/c4pc/test-c4ix-ash.sh || fail=1
 bash src/c4pc/test-c4ix-c99.sh || fail=1
 # uname, config.guess, config.sub and c4configure (test-c4ix-configure.sh)
 bash src/c4pc/test-c4ix-configure.sh || fail=1
+# #! scripts: interpreters, from execve and spawn (test-c4ix-shebang.sh)
+bash src/c4pc/test-c4ix-shebang.sh || fail=1
 # Modes and owners, stored and said (test-c4ix-modes.sh): 32 and 64 bits
 bash src/c4pc/test-c4ix-modes.sh || fail=1
 # File permissions, as root and two users (test-c4ix-perm.sh, plan-users.md U2)

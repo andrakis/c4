@@ -465,6 +465,12 @@ one request to UDP port 123, three tries of 2 s, and the answer taken half
 the round trip later than it says.
 - `sntp SERVER` says the server's time and how far this machine's is from
   it. `sntp -s` sets the date from it.
+- Dates run to 2106 (2026-12-23): NTP's seconds less 1970's, unsigned,
+  count on through NTP's era rollover in 2036, and are held in a `long`,
+  positive past 2038 at 64 bits (an `int` of them took its sign from bit
+  31 there: c4lc-design 14.27). At 32 bits the clock is a 32-bit word and
+  ends in 2038. `sntp -t NTPSECONDS [-s]` takes NTPSECONDS for a server's
+  answer, with no network: a check of the arithmetic.
 - The server comes from `/etc/ntp.conf`'s `server NAME[:PORT]` line, or is
   `pool.ntp.org`.
 - **At boot:** init runs `sntp -b` on a machine that has a network but no
@@ -510,6 +516,9 @@ the round trip later than it says.
   server on the host, which answers with a fixed date: `sntp` says it,
   `sntp -s` sets it, and `sntp -b` with `always` in `/etc/ntp.conf` does
   too.
+- **test-c4ix-tail** runs `sntp -t` at 32 and 64 bits: 2024, 2038-01-19
+  03:14:08, 2040 and 2100 said, and `sntp -t -s` setting 2040 at 64 bits
+  (2030 at 32), which `date +%s` gives back.
 - **test-lazy-root:** `persist` keeps a file's time across a boot.
 
 ## Symbolic links (F1, 2026-12-13)

@@ -720,7 +720,6 @@ Not needed after all: `memrchr`, `strverscmp`, `strsignal`, and
 | `0011-users-want-the-mmu` | without the MMU, `su` and `login` to anyone but root refuse, and `id` says "(no memory protection)" (U4) |
 | `0012-login-no-elvis` | `login.c`: GNU C's `?:`, and a call of `run_login_script`, not built, under a constant condition |
 | `0013-utoa-any-word` | `utoa` picks its first power of ten by `UINT_MAX`, which libc gives as 32 bits where `unsigned` is 64: it was never set there, and `adduser` made a group 563 for user 1000 |
-| `0014-difference-below-zero` | two `unsigned`s' difference made an `int` to see it go below 0, which takes an `int` of 32 bits; C4's is a word. At 64 bits `tail -c +N` with N past the first read was a write error, `ftpd` cut off a transfer longer than `-t`, `ping -w` stopped at once, and the shells' `read -t` (in none of the configurations yet) would have waited on when its deadline had just gone by. `(int32_t)` is right at both sizes |
 | `0015-ksh-is-ash` | the name `ksh` runs ash (configure-investigation decision 1): `find_applet_by_name` maps it, since ash is no `ksh` applet in 1.37.0 |
 | `0016-ash-c4lc` | `ash.c`: four `?:` spelled out, `cvtnum`'s variable-length buffer given its largest size, and six `x = setjmp(b)` made `x = 0; if (setjmp(b)) x = 1;` (every longjmp of ash's gives 1; §5's setjmp) |
 | `0017-xargs-no-statement-expression` | `xargs.c`'s `ISSPACE` as a static function |
@@ -738,10 +737,18 @@ c4lc made an `unsigned` an `int` as C does (c4lc-design 14.27): removed
 the same day, diff as upstream has it. `0025` keeps its number, so no
 number means two patches.
 
+`0014-difference-below-zero` went too (2026-12-23): each of its `(int32_t)`
+casts is an `unsigned int` made an `int` (`tail`'s `nwrite -= count - seen`,
+`process_escape_sequence`'s `(int)d`, `progress`'s `(int)elapsed`, `ftpd`'s
+`(int)(monotonic_sec() - end_time)`, `ping`'s `(int)n`, `read -t`'s
+`timeout = end_ms - ...`), which c4lc now gives C's answer at 64 bits.
+Re-vendored without it; test-c4ix-tail holds `tail -c +N`, `ftpd -t 1`,
+`ping -w 2` and `echo -e '\x4@'` at 32 and 64 bits.
+
 `make test-c4ix-tail` (2026-12-17; test-c4pc runs it too) holds `tail` against
 the host's at 32 and 64 bits: 90 answers, of files and of pipes; `ftpd
 -t 1` through a transfer of some seconds; and `ping -w 2`. At 64 bits
-20 of the 90 had been wrong: `0014`'s `-c +N`, and every `tail` by lines of a
+20 of the 90 had been wrong: `-c +N` (patch `0014`'s, since gone), and every `tail` by lines of a
 file, or by more bytes than it has (libc's `off_t` was an `int`:
 src/c4ix/libc/README.md).
 

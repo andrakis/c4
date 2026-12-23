@@ -67,6 +67,12 @@ open(os.path.join(disk, 'c4ix-passwd'), 'w').write('root:x:0:0:root:/root:/bin/s
 # will let act as root (U5)
 open(os.path.join(disk, 'c4ix-group'), 'w').write(
     'root:x:0:\nadm:x:4:\ntty:x:5:\nwheel:x:10:root\nusers:x:100:\nnogroup:x:65534:\n')
+# /etc/doas.conf: doas lets the wheel group act as root after they give
+# their own password (plan-users.md U5, OpenDoas)
+open(os.path.join(disk, 'c4ix-doas.conf'), 'w').write(
+    '# /etc/doas.conf (man doas.conf): by default the wheel group may\n'
+    '# act as anyone, after giving their own password (U5).\n'
+    'permit :wheel\n')
 # /etc/pkg.conf: pkg's repositories (docs/c4ix-packages.md), the install
 # CD's packages, which pkg mounts at /mnt/c4pc when it is not
 open(os.path.join(disk, 'c4ix-pkg.conf'), 'w').write(
@@ -126,6 +132,7 @@ for line in open(src).read().split('\n'):
         lines.append(f'{pad}\tpasswd: c4ix-passwd')
         lines.append(f'{pad}\tgroup: c4ix-group')
         lines.append(f'{pad}\tshadow: c4ix-shadow mode(0600)')
+        lines.append(f'{pad}\tdoas.conf: c4ix-doas.conf mode(0600)')
         lines.append(f'{pad}\tpkg.conf: c4ix-pkg.conf')
         lines.append(f'{pad}\tpkg/:')
         lines.append(f'{pad}\t\tkeys/:')

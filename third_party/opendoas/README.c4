@@ -1,0 +1,57 @@
+OpenDoas 6.8.2, for C4IX
+========================
+
+This directory is OpenDoas 6.8.2 (https://github.com/Duncaen/OpenDoas),
+ISC licence (LICENSE), vendored for plan-users.md U5 (docs/c4ix-users.md).
+`doas` lets a permitted user run a command as another user (root by
+default) after giving their own password; /etc/doas.conf (man doas.conf)
+says who may, and the wheel group (/etc/group, U4) is who it lets act as
+root by default (`permit :wheel`).
+
+Upstream release
+----------------
+- opendoas-6.8.2.tar.gz, from
+  https://github.com/Duncaen/OpenDoas/releases/download/v6.8.2/opendoas-6.8.2.tar.gz
+- sha256 28dca29adec5f4336465812d9e2243f599e62a78903de71c24f0cd6fe667edac
+
+Configured as `--without-pam --with-shadow --without-timestamp`: shadow
+authentication (c4ix libc's getspnam + crypt), no PAM, and no timestamp
+files -- doas never caches a login, because OpenDoas's timestamps need the
+/proc/self/stat session fields C4IX does not keep. So pam.c and
+timestamp.c are not vendored, nor libopenbsd/bsd-setres_id.c (c4ix libc
+already has setresuid/setresgid, plan-users.md U1).
+
+parse.c is generated from parse.y once, with byacc, and committed (as
+Dropbear commits its generated sources):
+
+    byacc -d -o parse.c parse.y
+
+What is C4IX's here
+-------------------
+- config.h is hand-written in place of ./configure's output (USE_SHADOW,
+  DOAS_CONF, and the HAVE_* / small-constant defines c4ix libc needs:
+  UID_MAX/GID_MAX, LINE_MAX, NGROUPS_MAX, u_int, bcopy).
+- c4ix/err.c and c4ix/err.h are the BSD err(3) family (err, errx, warn,
+  warnx and the v*/err*c forms): c4ix libc has no <err.h>.  They are
+  reached as <err.h> through the c4ix/ directory on the include path.
+- FILES lists the units tools/doas-build.sh compiles into /bin/doas
+  (c4ix-doas.c4r), installed 4755 root.
+- /etc/doas.conf ships `permit :wheel` at mode 0600
+  (src/c4bb/tests/vfs-games.py).
+
+One edit to the vendored C
+--------------------------
+- env.c: `RB_HEAD(envtree, envnode);` is predeclared and the member
+  written `struct envtree root;` -- c4lc will not take an inline struct
+  definition as a member's type.  Everything else (doas.c, shadow.c,
+  parse.y, env.c's logic, libopenbsd) is upstream.  In particular doas
+  reads the password only from the terminal (readpassphrase with
+  RPP_REQUIRE_TTY): /dev/tty works on a C4IX console and over a pty, so a
+  script cannot pipe a password in.
+
+To vendor again (a new release)
+-------------------------------
+- download the release tarball, check its sha256, unpack it here;
+- regenerate parse.c with byacc as above;
+- keep config.h, c4ix/, FILES and this file; re-apply the env.c edit if
+  the upstream line changed.

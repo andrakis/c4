@@ -1,0 +1,21 @@
+# third_party/opendoas/FILES -- the units tools/doas-build.sh compiles into
+# c4ix-doas.c4r (plan-users.md U5).  One source path per line, relative to
+# third_party/opendoas.  Lines starting with # are comments.
+#
+# OpenDoas 6.8.2 (Duncaen/OpenDoas, ISC), configured --without-pam
+# --with-shadow --without-timestamp.  pam.c and timestamp.c are left out;
+# libopenbsd/bsd-setres_id.c too (c4ix libc has setresuid/setresgid).
+doas.c
+env.c
+parse.c
+shadow.c
+libopenbsd/closefrom.c
+libopenbsd/execvpe.c
+libopenbsd/explicit_bzero.c
+libopenbsd/progname.c
+libopenbsd/readpassphrase.c
+libopenbsd/reallocarray.c
+libopenbsd/strlcat.c
+libopenbsd/strlcpy.c
+libopenbsd/strtonum.c
+c4ix/err.c

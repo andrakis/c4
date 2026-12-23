@@ -243,11 +243,39 @@ VARIABLE TAB-OFF   0 TAB-OFF !
 : TAB-SAME ( a -- a ) ;
 DEFER TAB-MAP ( codeaddr -- codeaddr' )
 ' TAB-SAME IS TAB-MAP
+\ Region 2 starts where region 1 ends, on a word or not: c4lc lays out
+\ every global first (g:datapass) and the functions' strings and tables
+\ then follow in the same buffer, a string unaligned (g:dstr) and a
+\ table or an L"..." on the next ABSOLUTE word (g:dalign). c4fc lays
+\ region 2 out before region 1's length is known, its pads as if it
+\ started on a word; each aligned item is noted here, the cursor before
+\ its pad, and R2-PLACE redoes the pads once the start is known. After
+\ `char d[17] = "...";` and a "lit" in a function, the bytes of "lit"
+\ follow d's seventeenth, as in c4lc's object.
+8192 CONSTANT R2MAX
+CREATE R2C R2MAX CELLS ALLOT            \ the cursor before the pad
+CREATE R2S R2MAX CELLS ALLOT            \ the item's start, as laid out
+CREATE R2D R2MAX CELLS ALLOT            \ how far R2-PLACE moved it
+VARIABLE R2N   0 R2N !
+: R2-NOTE ( c -- ) {: c -- :}
+   R2N @ R2MAX < 0= IF ." c4fc: too many aligned data items" CR ABORT THEN
+   c R2C R2N @ CELLS + !
+   c NEGATE 1 CELLS 1- AND c +  R2S R2N @ CELLS + !
+   0 R2D R2N @ CELLS + !   1 R2N +! ;
+\ where a region 2 offset, as laid out, is after R2-PLACE: moved as the
+\ last aligned item at or below it was
+: R2 ( rel -- rel' ) {: r | d -- rel' :}
+   0 TO d
+   R2N @ 0 ?DO
+      R2S I CELLS + @ r > IF LEAVE THEN
+      R2D I CELLS + @ TO d
+   LOOP
+   r d + ;
 : EMIT-TABPATS ( base -- ) {: b | f ty -- :}
    TABN @ 0 ?DO
       TABB I CELLS + @ TO f   TABT I CELLS + @ TO ty
-      TABD I CELLS + @  f 1 AND IF b + THEN
-      TABC I CELLS + @  ty -3 = IF TAB-MAP ELSE f 2 AND IF b + THEN
+      TABD I CELLS + @  f 1 AND IF R2 b + THEN
+      TABC I CELLS + @  ty -3 = IF TAB-MAP ELSE f 2 AND IF R2 b + THEN
          f 4 AND IF CELLS GOFF + @ THEN  TABX I CELLS + @ + THEN
       ty  ROT ROT PAT,
    LOOP ;
@@ -335,7 +363,7 @@ CREATE GPL GPMAX CELLS ALLOT   VARIABLE GPN   0 GPN !
 : FIX-REGION2 ( base -- ) {: b | p -- :}   \ shift every region 2 reference
    DSN @ 0 ?DO
       DSL I CELLS + @ 3 * CELLS PATCH @ + 2 CELLS + TO p
-      p @ b + p !
+      p @ R2 b + p !
    LOOP ;
 : GOP, ( op slot -- ) {: op slot -- :}
    op OP,  -2 CHERE slot PAT,  0 C,
@@ -478,7 +506,7 @@ VARIABLE FTY                             \ the type TFOLD's result has
 
 \ -- data ---------------------------------------------------------------
 
-: D-ALIGN  DN @ 1 CELLS 1- + 1 CELLS 1- INVERT AND DN ! ;
+: D-ALIGN  DN @ R2-NOTE  DN @ 1 CELLS 1- + 1 CELLS 1- INVERT AND DN ! ;
 : D-ALLOT ( n -- off ) {: n | off -- off :}
    DN @ TO off
    BEGIN off n + DMAX @ > WHILE DATA DMAX DGROW REPEAT
@@ -491,12 +519,37 @@ VARIABLE FTY                             \ the type TFOLD's result has
 \ L"..." (c4lc-design 14.28): on a word, a word a byte and a 0 word, the
 \ padding written as zeros (c4lc-gen's g:dwstr)
 : D-WSTR, ( a u -- off ) {: a u | s p off -- off :}
-   DN @ TO s   s NEGATE 1 CELLS 1- AND TO p
+   DN @ TO s   s NEGATE 1 CELLS 1- AND TO p   s R2-NOTE
    p u 1+ CELLS + D-ALLOT DROP   s p + TO off
    p 0 ?DO  0  DATA @ s + I +  C!  LOOP
    u 0 ?DO  a I + C@ 255 AND  DATA @ off + I CELLS + !  LOOP
    0  DATA @ off + u CELLS + !
    off ;
+\ Region 2 at DB2, which is region 1's end and may be off a word: each
+\ aligned item gets the pad that puts it on an absolute word, and what
+\ follows it up to the next moves with it. Every shift is -m or W-m for
+\ m = DB2 mod W, so the bytes of an item never cross another's. On a
+\ word nothing moves.
+: R2-PLACE {: | d c ns old new e -- :}
+   DB2 @ 1 CELLS 1- AND 0=  R2N @ 0=  OR IF EXIT THEN
+   0 TO d
+   R2N @ 0 ?DO
+      R2C I CELLS + @ d + TO c
+      DB2 @ c + NEGATE 1 CELLS 1- AND c + TO ns
+      ns R2S I CELLS + @ - TO d
+      d R2D I CELLS + !
+   LOOP
+   DATA @ TO old
+   DMAX @ 1 CELLS + ALLOCATE TO new
+   new DMAX @ 1 CELLS + 0 FILL
+   old new  R2C @ MOVE                  \ before the first item: in place
+   R2N @ 0 ?DO
+      I 1+ R2N @ < IF R2C I 1+ CELLS + @ ELSE DN @ THEN TO e
+      old R2S I CELLS + @ +
+      new R2S I CELLS + @ + R2D I CELLS + @ +
+      e R2S I CELLS + @ - 0 MAX MOVE
+   LOOP
+   new DATA !   DMAX @ 1 CELLS + DMAX !   d DN +! ;
 
 : FIX-GLOBALS ( map -- ) {: map | p -- :}
    GPN @ 0 ?DO
@@ -634,4 +687,4 @@ VARIABLE RETT  1 RETT !  VARIABLE RETQ  0 RETQ !
 \ tables are; -O compiles a unit twice and both passes start clean.
 : EMIT-RESET ( -- )
    EMIT-INIT
-   0 DSN !  0 TABN !  0 FWN !  0 GPN !  -1 LABMAX ! ;
+   0 DSN !  0 R2N !  0 TABN !  0 FWN !  0 GPN !  -1 LABMAX ! ;

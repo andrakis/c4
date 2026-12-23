@@ -409,6 +409,9 @@ struct machine {
   int wall; i64 wall_base, nap_until;
   u32 cycles_per_ms;
   i64 t0;
+  /* the debugger's pauses (dbg.c), left out of the real-time clocks:
+   * their ms summed, and when the one now on began (pausing) */
+  i64 paused_ms, pause_at; int pausing;
   i32 pit_ms, pit_armed; i64 pit_next;
   i32 mbox_irq;
   /* drives */
@@ -712,6 +715,12 @@ int drive_add_tar(drive *d, u8 *tar, u32 len);
 /* ---- what the platform gives ---- */
 i64 plat_now_ms(void);                 /* a real millisecond clock */
 double plat_now_us(void);              /* ... and in microseconds, for the sound card */
+/* the machine's real-time clocks (wall-clock TIME, RTC_MS, the PIT, the
+ * display's TICKS, the sound's clock): the platform's, less the debugger's
+ * pauses, and standing still in one (dev.c, plan-debugger D6) */
+i64 guest_now_ms(machine *m);
+double guest_now_us(machine *m);
+void guest_pause(machine *m, int on);
 i32 plat_clock_secs(void);             /* the local time of day, in seconds since midnight */
 u32 plat_wall(u32 *ms);                /* the date: seconds since 1970 UTC (0: none), *ms past it */
 int plat_longmode(void);               /* 1: the CPU has long mode (C4I_LM) */

@@ -2154,6 +2154,22 @@ test-c4fc: c4th c4th.c4r $(C4M) c4sp c4mp c4 c4l.c $(C4RDUMP)
 	./c4th $(C4FC_ALL) -e ': GO S" $(TESTS)/c4fc_dyninit.c" C4FC ; GO' > .c4fc_fc.c4r
 	$(C4M) load-c4r.c -- .c4fc_fc.c4r 2>&1 | grep -q "^dyninit 30 7 9 5 4 12 1 3 8 10 2 11 60 22 7 40$$"
 	@rm -f .c4fc_lc.c4o .c4fc_fc.c4o .c4fc_fc.c4r
+	# Data after odd-sized objects (char[17], char[3], a 5-byte struct):
+	# the functions' strings follow the last global unaligned, a switch
+	# table, a local array's template and an L"..." on the next absolute
+	# word (emit.f, R2-PLACE) -- c4lc's -c and -O -c byte for byte, and
+	# c4lc's image, which must print its line.
+	@for o in "" "-O"; do \
+	   ./c4sp src/c4sp/lisp/c4lc.lisp $$o -c $(TESTS)/c4fc_oddalign.c .c4fc_lc.c4o >/dev/null 2>&1; \
+	   ./c4th $(C4FC_ALL) -e ": GO `echo $$o | sed 's/-O/1 OPTIMIZE !/'` -c S\" $(TESTS)/c4fc_oddalign.c\" C4FC ; GO" > .c4fc_fc.c4o 2>&1; \
+	   cmp -s .c4fc_lc.c4o .c4fc_fc.c4o \
+	     || { echo "test-c4fc: c4fc_oddalign.c4o differs from c4lc $$o -c"; exit 1; }; \
+	done; echo "  odd-size obj ok: c4fc_oddalign"
+	./c4sp src/c4sp/lisp/c4lc.lisp $(TESTS)/c4fc_oddalign.c .c4fc_lc.c4r > /dev/null
+	./c4th $(C4FC_ALL) -e ': GO S" $(TESTS)/c4fc_oddalign.c" C4FC ; GO' > .c4fc_fc.c4r
+	cmp .c4fc_lc.c4r .c4fc_fc.c4r
+	$(C4M) load-c4r.c -- .c4fc_fc.c4r 2>&1 | grep -q "^oddalign 0123456789abcdef xy 5 abcd 7 lit 3 9 w 36 hi 17 3 5 2$$"
+	@rm -f .c4fc_lc.c4o .c4fc_fc.c4o .c4fc_lc.c4r .c4fc_fc.c4r
 	# M4 qualifiers, c4fc's half. The const battery must draw from c4fc
 	# exactly the lines it draws from c4lc -- the same golden files
 	# test-c4lc holds c4lc to -- and the image must be c4lc's. A warning

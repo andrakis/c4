@@ -294,7 +294,9 @@ static int smp_idlefor(struct task *n) {
 //   Q_POLL   what nothing says has arrived, because the host writes it: an event in
 //            a window's ring (SYS_EVWAIT), the console's input. Looked at each ms.
 //   Q_PIPE   blocked reading a pipe, on the pipe's own list: woken by a write, and by
-//            the last writer's close (sched_pipewake).
+//            the last writer's close (sched_pipewake); or blocked writing one that is
+//            full (block_pos PIPE_WRITER), woken by the read that makes room, and by
+//            the last reader's close (vfs.c, "a pipe's bytes").
 //
 // Every change of state comes through task_state, under the lock. And the walk that
 // used to find the ready is kept, each 16 ms, as a watch (sched_tick): a task its state
@@ -407,8 +409,9 @@ static void sched_pollkick() {
     if (sched_napto && pl_head && cpu_self->id) { sched_napto = 0; __c4_ipi(0); }
 }
 
-// Data has come to a pipe, or its last writer has gone. Their reads run again,
-// and whoever is too late blocks again.
+// Data has come to a pipe, or its last writer has gone; or room has, or its
+// last reader has gone. Their reads and writes run again, and whoever is too
+// late blocks again.
 // ... and to a socket, or it changed (net.c): SYS_EVWAIT's sleepers look
 // again. Its readers are on the poll queue, looked at each ms.
 void sched_netgen() {
@@ -569,7 +572,7 @@ static void sched_tick(int now) {
             task_state(n, s);
             sched_wake = 1;
         } else if (n->q == Q_PIPE && vfs_readable(n->block_vn, n->block_pos)) {
-            if (!sched_rqlost) klog("sched: task %d (%s) was left waiting for a pipe that has data\n", n->id, n->name);
+            if (!sched_rqlost) klog("sched: task %d (%s) was left waiting for a pipe that is ready\n", n->id, n->name);
             ++sched_rqlost;
             sched_wakeup(n);
         } else if (n->q == Q_POLL && n->state == TS_SLEEPING && (n->ev_wait & 2) && n->evgen == sched_pipegen &&

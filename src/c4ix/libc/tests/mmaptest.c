@@ -772,10 +772,11 @@ static int big(char *mode, char *name) {
     } else if (!strcmp(mode, "bigrace")) {
         // the kernel's copies from a shared map (write() to a pipe), the
         // whole of it twice, while its pages go out or are dropped; what a
-        // second process reads from the pipe as read() has the file. A 64 KB
-        // chunk at a time, the reader saying when it has each (pb): a pipe
-        // holds what it is given (C4IX's do not stop a writer at 64 KB, as
-        // Linux's do), and a writer running ahead of its reader fills memory
+        // second process reads from the pipe as read() has the file. As fast
+        // as it goes: the pipe stops the writer at 64 KB, as Linux's does
+        // (docs/c4ix-files.md, "Pipes"). Until 2026-12-23 C4IX's did not,
+        // and the writer, ahead of its reader, filled a 32 MB machine's
+        // memory, so the reader said when it had each 64 KB
         want = readbsum2(name);
         p = mmap(0, n, PROT_READ, MAP_SHARED, fd, 0);
         if (p == MAP_FAILED) { printf("bigmap: %s: %s\n", mode, ename(errno)); return 1; }
@@ -796,8 +797,6 @@ static int big(char *mode, char *name) {
                     while (m < k) { if (buf[m] != fb[m]) { if (bad < 0) bad = at + m; ++nbad; } ++m; }
                 }
                 at = at + k;
-                i = i + k;
-                if (i >= 65536) { i = i - 65536; write(pb[1], "a", 1); }
             }
             if (bad >= 0) printf("bigmap: (the pipe's bytes not the file's from %ld KB of pass %ld, %ld of them)\n", (bad % n) >> 10, bad / n, nbad);
             write(pb[1], (char *)&a, sizeof(int));
@@ -816,7 +815,6 @@ static int big(char *mode, char *name) {
                     if (b <= 0) { ok = 0; printf("bigmap: write() at %ld KB of pass %d: %d, %s\n", (i + j) >> 10, k, b, ename(errno)); }
                     else j = j + b;
                 }
-                if (ok && read(pb[0], &c, 1) != 1) { ok = 0; printf("bigmap: no word from the reader at %ld KB of pass %d\n", i >> 10, k); }
                 i = i + 65536;
             }
             ++k;

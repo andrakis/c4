@@ -541,9 +541,9 @@ struct vnode {
     int size;                  // bytes of data valid
     c4off e2size;              // a disk's file's whole size (ext2): size is what a word holds of it
     int cap;                   // bytes allocated
-    int rpos;                  // PIPE: read cursor into data
+    int rpos;                  // PIPE: where the next read starts (data a ring: vfs.c, "a pipe's bytes")
     int host;                  // HOSTFILE: the host descriptor
-    int waiters;               // PIPE: the first task blocked reading it (struct task *: sched_pipewake)
+    int waiters;               // PIPE: the first task blocked reading it, or writing it (struct task *: sched_pipewake)
     int writers;               // descriptions still open for write (a PIPE's end of file)
     struct vnode *next;        // sibling in the parent directory
     struct vnode *child;        // VN_DIR: first entry
@@ -716,6 +716,14 @@ int          vfs_isdir(struct vnode *vn);
 // gets a stable interface without seeing kernel pointers.
 int          vfs_direntry(struct vnode *dir, int index, char *name, int *isdir);
 struct vnode *vfs_pipe();
+// A pipe holds PIPE_CAP bytes at most, Linux's 64 KB; a write of PIPE_ATOM
+// (PIPE_BUF) or fewer goes in whole. A writer waiting for room is blocked
+// on the pipe with block_pos PIPE_WRITER (vfs.c, "a pipe's bytes")
+enum { PIPE_CAP = 65536, PIPE_ATOM = 4096, PIPE_WRITER = -1 };
+int          vfs_pipewrite(struct file *f, char *buf, int len, int over);   // bytes taken; 0 no room; -1 no reader
+int          vfs_pipereaders(struct vnode *vn);       // has it a reader
+int          vfs_piperoom(struct vnode *vn);          // bytes it has room for
+int          vfs_pipeok(struct vnode *vn);            // a writer waiting goes on: PIPE_ATOM of room, or no reader
 struct vnode *vn_hostfile(int host);
 int          vfs_fmay(struct file *f, int wr);                       // was it opened to be read, or written
 int          vfs_read(struct file *f, char *buf, int len);

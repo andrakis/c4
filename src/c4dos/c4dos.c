@@ -88,7 +88,7 @@ enum { ARGVMAX  = 16 };
 enum { BATDEPTH = 4 };
 enum { DRVMAX   = 26 };      // A: to Z:, each with a current directory
 
-enum { VER_MAJOR = 0, VER_MINOR = 1 };
+enum { VER_MAJOR = 1, VER_MINOR = 0 };
 
 // ---- state (single-word globals only) ------------------------------------
 

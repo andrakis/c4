@@ -526,21 +526,21 @@ loading a kernel must not be the thing that demands a better CPU.
   version, then lines under it saying what it did -- or why it did not.
   The ladder disk boots like this:
 
-      C4DOS version 0.1
+      C4DOS version 1.0
       C4DOS, made possible by Robert Swierczek's c4
-      CLOCK.SYS    clock driver, C4DOS 0.1
+      CLOCK.SYS    clock driver, C4DOS 1.0
                    installed: TIME, and the clock for programs (API slot 15)
                    the machine has been on 0.000 s
-      RAMDISK.SYS  RAM disk, C4DOS 0.1
+      RAMDISK.SYS  RAM disk, C4DOS 1.0
                    installed: 33554432 bytes, room for 64 files, over every drive
-      CONSOLE.SYS  console driver, C4DOS 0.1
+      CONSOLE.SYS  console driver, C4DOS 1.0
                    installed: FLUSH, the prompt and what is typed share a line
-      DRIVES.SYS   drive driver, C4DOS 0.1
+      DRIVES.SYS   drive driver, C4DOS 1.0
                    installed: 2 drive(s): A: read-only, B: can be written
-      HEAP.SYS     heap generations, C4DOS 0.1
+      HEAP.SYS     heap generations, C4DOS 1.0
                    installed: each program's memory is freed when it ends
                    heap: 128799937 bytes free of 133033984
-      REDIR.SYS    redirection, C4DOS 0.1
+      REDIR.SYS    redirection, C4DOS 1.0
                    installed: > >> < and |, with the console tap
 
   A driver that cannot do its job says `not installed:` and why (the

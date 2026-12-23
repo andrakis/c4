@@ -7,7 +7,7 @@
 # Writes OUTDIR/c4ix-doas.c4r.  BITS 32 compiles with c4sc-host32 and
 # links with c4rlink32; 64 with c4sc-host and c4rlink, as tools/db-build.sh
 # does.  LIBC is the shared libc.c4s to link against, OBJDIR where the
-# objects are kept.  JOBS compiles at once (default 3).
+# objects are kept.  JOBS compiles at once (default 3); G a -g flag.
 #
 # Compiles again only when the vendored tree, libc's headers or the
 # compiler changed since it did (OBJDIR/stamp); links again when a unit

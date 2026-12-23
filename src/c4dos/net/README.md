@@ -58,7 +58,7 @@ unload hook closes it when the program goes.
 | `NETSTAT` | the sockets (TCP's state, queues, peers) and the counts |
 | `NC [-v] [-w S] [-d] [-f FILE] [-c] HOST PORT`, `NC ... -l PORT`, `NC -u ...` | netcat: a TCP connection or one listened for, or UDP; `-f` sends a file, `-c` counts what comes (with `-v`, its POSIX cksum) |
 | `FETCH [-o FILE] [-q] [-I] [-v] [-w S] URL` | an http:// URL's body (redirects followed, chunked bodies put together); `-I` the headers; `-v` the bytes, the rate and the cksum |
-| `FTP [-s:FILE] [-n] [-v] [HOST [PORT]]` | DOS's and Windows' ftp: open, user, ls, dir, cd, lcd, get, put, delete, mkdir, size, cksum, bye; passive mode |
+| `FTP [-s:FILE] [-r:S] [-n] [-v] [HOST [PORT]]` | DOS's and Windows' ftp: open, user, ls, dir, cd, lcd, get, put, delete, mkdir, size, cksum, quote, bye; passive mode; -r:S keeps trying a refused connection for S seconds |
 | `FTPD [-p PORT] [-w] [-u USER:PASS] [-n COUNT] [-v] [DIR]` | DIR over FTP, one session at a time: anonymous and read-only unless `-u` and `-w`; passive mode |
 
 **DHCP.** Every host already gives the card its address:

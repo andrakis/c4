@@ -78,8 +78,9 @@ const bFiles = new Map([
   ['BFTP.TXT', enc('open 10.4.0.6\r\nanonymous\r\nguest\r\nls\r\nget GOT.BIN\r\nput HELLO.TXT\r\nbye\r\n')],
   ['config.sys', enc('DEVICE=CLOCK.SYS\r\nDEVICE=CONSOLE.SYS FLUSH\r\nDEVICE=RAMDISK.SYS SIZE=1048576\r\nDEVICE=NET.SYS\r\n')],
   // the HTTP answer for Download; FTPD for File Transfer; then FTP to A's FTP
-  // Server window, once A has had the time to start it
-  ['autoexec.bat', enc('@ECHO OFF\r\nNC -v -l -f RESP.TXT 80\r\nFTPD -w -n 1\r\nPING -c 4 -i 1000 10.4.0.6\r\nFTP -s:BFTP.TXT\r\n')],
+  // Server window, which it keeps trying (-r:30, once a second) until A's
+  // window has started and listens
+  ['autoexec.bat', enc('@ECHO OFF\r\nNC -v -l -f RESP.TXT 80\r\nFTPD -w -n 1\r\nFTP -r:30 -s:BFTP.TXT\r\n')],
   ['c4dos.dir', enc('c4dos32.c4r\nNET.SYS\nnc.c4r\nftpd.c4r\nftp.c4r\nping.c4r\nRESP.TXT\nSERVE.TXT\nHELLO.TXT\nBFTP.TXT\nconfig.sys\nautoexec.bat\nc4dos.dir\n')],
 ]);
 

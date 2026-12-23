@@ -1,7 +1,7 @@
 // ftp.c -- FTP: a file transfer client, as DOS's and Windows' ftp were
 // (plan-c4dos-net.md 3.6). Passive mode only, which works through NAT.
 //
-//   FTP [-s:FILE] [-n] [-v] [HOST [PORT]]
+//   FTP [-s:FILE] [-r:SECONDS] [-n] [-v] [HOST [PORT]]
 //
 // Commands, typed at "ftp>" or one a line in FILE (-s:):
 //   open HOST [PORT]     connect, then the name and password are asked
@@ -17,6 +17,8 @@
 //   cksum LOCAL          a local file's POSIX cksum (cksum(1)'s)
 //   quote CMD [ARGS]     a command to the server as it is (literal too)
 //   close, bye (quit), help
+// -r:SECONDS keeps trying a connection that is refused (nobody listening
+// yet: a server about to start), once a second, for SECONDS.
 // Exits 0, or 1 when a command failed (the last one, or any with -s:).
 
 #include <stdio.h>
@@ -30,7 +32,7 @@ enum { D_VERSION = 5, D_CHDIR = 31, D_GETCWD = 32 };
 enum { LINE = 600, BUF = 4096, WAIT = 30000 };
 
 static char line[LINE], cmdline[LINE], rbuf[LINE], buf[BUF];
-static int ctl = -1, server_ip, verbose, failed, nologin;
+static int ctl = -1, server_ip, verbose, failed, nologin, retry;
 static struct dn_rd rd;
 static FILE *script;
 
@@ -93,11 +95,13 @@ static int login(char *name, char *pw) {
 }
 
 static int do_open(char *host, char *port) {
-    int ip, s;
+    int ip, s, k;
     char a[20];
     if (ctl >= 0) { printf("Already connected; close first.\n"); return -1; }
     if (!(ip = dn_resolve(host))) { printf("Unknown host %s.\n", host); return -1; }
     s = dn_connect(ip, port ? atoi(port) : 21, WAIT);
+    // -r: a refused connection tried again, once a second
+    for (k = 0; s == NET_REFUSED && k < retry; k++) { dn_sleep(1000); s = dn_connect(ip, port ? atoi(port) : 21, WAIT); }
     if (s == NET_REFUSED) { printf("ftp: connect: refused\n"); return -1; }
     if (s < 0) { printf("ftp: connect: %s\n", s == NET_TIMEDOUT ? "timed out" : "no route"); return -1; }
     printf("Connected to %s.\n", dn_ipstr(ip, a));
@@ -240,9 +244,10 @@ int main(int argc, char **argv) {
     for (k = 1; k < argc; k++) {
         if (!strncasecmp(argv[k], "-s:", 3) || !strncasecmp(argv[k], "/s:", 3)) {
             if (!(script = fopen(argv[k] + 3, "r"))) { printf("ftp: cannot open %s\n", argv[k] + 3); return 1; }
-        } else if (!strcmp(argv[k], "-n") || !strcasecmp(argv[k], "/N")) nologin = 1;
+        } else if (!strncasecmp(argv[k], "-r:", 3) || !strncasecmp(argv[k], "/r:", 3)) retry = atoi(argv[k] + 3);
+        else if (!strcmp(argv[k], "-n") || !strcasecmp(argv[k], "/N")) nologin = 1;
         else if (!strcmp(argv[k], "-v") || !strcasecmp(argv[k], "/V")) verbose = 1;
-        else if (argv[k][0] == '-') { printf("usage: FTP [-s:FILE] [-n] [-v] [HOST [PORT]]\n"); return 2; }
+        else if (argv[k][0] == '-') { printf("usage: FTP [-s:FILE] [-r:SECONDS] [-n] [-v] [HOST [PORT]]\n"); return 2; }
         else if (!host) host = argv[k];
         else port = argv[k];
     }

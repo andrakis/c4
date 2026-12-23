@@ -293,7 +293,7 @@ export class ParHost extends ParCore {
         const before = m0.cycle;
         r = m0.run(Math.min(left, 16384));
         left -= Math.max(1, m0.cycle - before);
-        if (r === STOP.SLEEP) { this.napFrom = this.dev.simMs() - this.dev.napMs; this.napT0 = Date.now(); }
+        if (r === STOP.SLEEP) { this.napFrom = this.dev.simMs() - this.dev.napMs; this.napT0 = this.dev.hostNow(); }
         this.poll(m0);
         if (r !== STOP.BUDGET || m0.dev.halted) break;
         if (Atomics.load(this.dsh, DH.STOP)) { r = STOP.DEBUG; break; }
@@ -308,9 +308,11 @@ export class ParHost extends ParCore {
   // start and the real time since. Shown its end, CPU 1 set a 3 ms sleep
   // from there, so it asked CPU 0 for nothing, and slept out the nap: 100
   // ms for each 3 (test-c4ix-pipewake's writer, on threads).
+  // (The devices' clock, hostNow: a pause for the debugger is not time
+  // the nap went on.)
   timeMs() {
     const t = this.dev.simMs();
-    return this.napT0 ? Math.min(t, this.napFrom + (Date.now() - this.napT0)) : t;
+    return this.napT0 ? Math.min(t, this.napFrom + (this.dev.hostNow() - this.napT0)) : t;
   }
 
   // between CPU 0's slices: answer anyone waiting, and apply what was

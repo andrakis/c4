@@ -190,7 +190,8 @@
 	(if (= F 'table:get)    "sc_table_get"
 	(if (= F 'table:set!)   "sc_table_set"
 	(if (= F 'table:del!)   "sc_table_del"
-		false)))))))))))))))))))))))))))))))))))))
+	(if (= F 'string:crc32) "sc_str_crc32"
+		false))))))))))))))))))))))))))))))))))))))
 
 ;; The arithmetic ones nest: (+ a b c) is sc_add(sc_add(a,b),c).
 (define sc:arith (lambda (F)
@@ -655,6 +656,7 @@
 (sc:proto "int *sc_table_get (int *t, int *k);")
 (sc:proto "int *sc_table_set (int *t, int *k, int *v);")
 (sc:proto "int *sc_table_del (int *t, int *k);")
+(sc:proto "int *sc_str_crc32 (int *s);")
 (sc:proto "int *sc_str_byte (int *s, int *i);")
 (sc:proto "int *sc_str_setbyte (int *s, int *i, int *v);")
 (sc:proto "int *sc_str_word (int *s, int *i);")

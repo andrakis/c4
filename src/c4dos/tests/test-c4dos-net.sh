@@ -34,6 +34,10 @@
 #     checked at C4DOS's end). C4DOS listens both times, so it waits for
 #     C4IX, which takes some seconds to boot;
 #   - C4IX pings C4DOS (between the two, while C4DOS waits at its prompt).
+# N3 on c4pc-host (c4pc's own engine: its card, dev.c's console), when
+# C4PC_HOST names a c4pc-host (32-bit words; skipped without): C4DOS there
+# (10.4.0.7) and C4DOS under cli.js (10.4.0.6) on one cable -- NET.SYS's
+# banner, PING, 1 MB each way with the cksum checked at both ends.
 # make test-c4dos-net builds c4dos32.c4r and .dosnet first.
 set -u
 cd "$(dirname "$0")/../../.."
@@ -204,6 +208,43 @@ $x"
   has "$x" "3 packets transmitted, 3 received" && ok "C4IX pings C4DOS" || bad "C4IX pings C4DOS" "$x"
 else
   echo "test-c4dos-net: SKIP the C4IX leg (C4IX_IMAGES: a folder with c4ix32.c4r and disk/)"
+fi
+
+# 10. N3 on c4pc-host: C4DOS there is 10.4.0.7, C4DOS under cli.js 10.4.0.6
+H=${C4PC_HOST:-}
+if [ -n "$H" ] && [ -x "$H" ]; then
+  read P1 P2 < <(ports)
+  disk n3h1 "${CLK}DEVICE=NET.SYS\r\n"
+  disk n3h2 "${CLK}DEVICE=NET.SYS\r\n"
+  head -c 1048576 /dev/urandom > "$T/n3h2/BIG.BIN"
+  head -c 1048576 /dev/urandom > "$T/n3h1/BACK.BIN"
+  (cd "$T/n3h1" && ls -1) > "$T/n3h1/c4dos.dir"
+  (cd "$T/n3h2" && ls -1) > "$T/n3h2/c4dos.dir"
+  up=$(printf '%08x' "$(cksum < "$T/n3h2/BIG.BIN" | cut -d' ' -f1)")
+  down=$(printf '%08x' "$(cksum < "$T/n3h1/BACK.BIN" | cut -d' ' -f1)")
+  # cli.js listens for c4pc-host's 1 MB, then sends its own to it
+  ( { printf 'NC -v -d -c -l 7000\nNC -v -f BACK.BIN -l 7001\n'; sleep 90; printf 'EXIT\n'; } \
+    | timeout 200 node libjs/cli.js -d "$T/n3h1" --net udp:$P1:127.0.0.1:$P2 --net-id 5 "$T/n3h1/c4dos32.c4r" > "$T/n3h1.out" 2>&1 ) &
+  D=$!
+  sleep 1
+  h=$(printf 'PING -c 3 10.4.0.6\nNC -v -f BIG.BIN 10.4.0.6 7000\nPING -c 2 10.4.0.6\nNC -v -d -c 10.4.0.6 7001\nNETSTAT\nEXIT\n' \
+    | timeout 200 "$H" -hz 200 -d "$T/n3h2" --net udp:$P2:127.0.0.1:$P1 --net-id 6 "$T/n3h2/c4dos32.c4r" 2>&1)
+  kill $D 2>/dev/null; wait $D 2>/dev/null
+  c=$(cat "$T/n3h1.out")
+  has "$h" "installed: 52:54:00:c4:00:06  10.4.0.7/24" && ok "c4pc-host: NET.SYS finds the card" || bad "c4pc-host: NET.SYS's card" "$h"
+  has "$h" "3 packets transmitted, 3 received" && ok "c4pc-host: PING across the cable" || bad "c4pc-host: PING" "$h"
+  has "$c" "cksum of what came: $up 1048576" && ok "c4pc-host: 1 MB to cli.js, its cksum the file's" || bad "c4pc-host: 1 MB to cli.js ($up)" "$c
+--- c4pc-host:
+$h"
+  has "$h" "cksum of what came: $down 1048576" && ok "c4pc-host: 1 MB from cli.js, its cksum the file's" || bad "c4pc-host: 1 MB from cli.js ($down)" "$h
+--- cli.js:
+$c"
+  rate=$(grep -o "1048576 bytes sent, 0 received in [0-9]* ms ([0-9]* KB/s)" <<<"$h" | head -1)
+  [ -n "$rate" ] && echo "test-c4dos-net: (c4pc-host to cli.js, 1 MB: $rate)"
+  rate=$(grep -o "0 bytes sent, 1048576 received in [0-9]* ms ([0-9]* KB/s)" <<<"$h" | head -1)
+  [ -n "$rate" ] && echo "test-c4dos-net: (cli.js to c4pc-host, 1 MB: $rate)"
+else
+  echo "test-c4dos-net: SKIP the c4pc-host leg (C4PC_HOST: a c4pc-host of 32-bit words)"
 fi
 
 [ $fail = 0 ] && echo "test-c4dos-net: all passed" || echo "test-c4dos-net: FAILED"

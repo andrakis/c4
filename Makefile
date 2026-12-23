@@ -3006,7 +3006,7 @@ PHONY += grin-objs
 # winkit.h's wk grin's (import.c), and kept apart from grin's own objects.
 # askline is test-grin's DOS program, not an application: build-images.sh
 # links it with the bare libc alone.
-GRIN_APPS  := clock calc exitkey notepad askline nstatus nping ndown
+GRIN_APPS  := clock calc exitkey notepad askline nstatus nping ndown nftp nftpd
 GRIN_APPKIT := clock calc notepad
 grin-apps: $(GRIN_APPS:%=.grinapp/%.c4o) $(GRIN_APPKIT:%=.grinapp/wk-%.c4o) .grinapp/import.c4o
 .grinapp/wk-%.c4o: src/winkit/%.c $(GRIN_HDRS) $(C4LC_LISP) .img_g | $(LC32_BIN)
@@ -3022,10 +3022,12 @@ PHONY += grin-apps
 # grin's network windows (plan-c4dos-net.md N5): applications that link
 # dosnet.c (NET.SYS for a program) beside import.c. test-grin-net lays them
 # over the page's disk with NET.SYS; the disk gets them in N6.
-GRIN_NETAPPS := nstatus nping ndown
+GRIN_NETAPPS := nstatus nping ndown nftp nftpd
 grin-netapps: $(GRIN_NETAPPS:%=.grinapp/%.c4r)
-$(GRIN_NETAPPS:%=.grinapp/%.c4r): .grinapp/%.c4r: .grinapp/%.c4o .grinapp/import.c4o .dosnet/dosnet.c4o libc-bare-objs c4rlink32
+$(filter-out .grinapp/nftpd.c4r,$(GRIN_NETAPPS:%=.grinapp/%.c4r)): .grinapp/%.c4r: .grinapp/%.c4o .grinapp/import.c4o .dosnet/dosnet.c4o libc-bare-objs c4rlink32
 	./c4rlink32 $< .grinapp/import.c4o .dosnet/dosnet.c4o --start-lib .libc-bare/libc-*.c4o -o $@ > /dev/null
+.grinapp/nftpd.c4r: .grinapp/nftpd.c4o .grinapp/import.c4o .dosnet/ftpdcore.c4o .dosnet/dosnet.c4o libc-bare-objs c4rlink32
+	./c4rlink32 $< .grinapp/import.c4o .dosnet/ftpdcore.c4o .dosnet/dosnet.c4o --start-lib .libc-bare/libc-*.c4o -o $@ > /dev/null
 PHONY += grin-netapps
 # test-grin-net: grin's network windows, headless, with a second machine on
 # the cable (libjs/tests/test-grin-net.mjs)
@@ -3042,7 +3044,7 @@ PHONY += test-grin
 # page, c4pc's C4DOS guest); the bare libc is 32-bit only so far.
 DOSNET      := netsys ifconfig ipconfig ping nslookup dhcp nc netstat fetch ftp ftpd
 DOSNET_CC   := $(call lc32,-c 400000) -O $(IMG_G) -c -fno-builtin -I src/c4ix/libc/include -I src/c4dos/net
-.dosnet/%.c4o: src/c4dos/net/%.c src/c4dos/net/dosnet.h src/c4dos/net/dosnetc.h $(wildcard src/c4ix/libc/include/*.h) $(C4LC_LISP) .img_g | $(LC32_BIN)
+.dosnet/%.c4o: src/c4dos/net/%.c $(wildcard src/c4dos/net/*.h) $(wildcard src/c4ix/libc/include/*.h) $(C4LC_LISP) .img_g | $(LC32_BIN)
 	@mkdir -p .dosnet
 	$(DOSNET_CC) $< $@ > /dev/null
 .dosnet/NET.SYS: .dosnet/netsys.c4o libc-bare-objs c4rlink32
@@ -3050,9 +3052,12 @@ DOSNET_CC   := $(call lc32,-c 400000) -O $(IMG_G) -c -fno-builtin -I src/c4ix/li
 .dosnet/%.c4r: .dosnet/%.c4o libc-bare-objs c4rlink32
 	./c4rlink32 $< --start-lib .libc-bare/libc-*.c4o -o $@ > /dev/null
 # the programs that wait, resolve names or spell addresses link dosnet.c too
-DOSNET_DN   := ping nslookup dhcp nc netstat fetch ftp ftpd
+DOSNET_DN   := ping nslookup dhcp nc netstat fetch ftp
 $(DOSNET_DN:%=.dosnet/%.c4r): .dosnet/%.c4r: .dosnet/%.c4o .dosnet/dosnet.c4o libc-bare-objs c4rlink32
 	./c4rlink32 $< .dosnet/dosnet.c4o --start-lib .libc-bare/libc-*.c4o -o $@ > /dev/null
+# FTPD's server is ftpdcore.c, which grin's FTP Server window runs too
+.dosnet/ftpd.c4r: .dosnet/ftpd.c4o .dosnet/ftpdcore.c4o .dosnet/dosnet.c4o libc-bare-objs c4rlink32
+	./c4rlink32 $< .dosnet/ftpdcore.c4o .dosnet/dosnet.c4o --start-lib .libc-bare/libc-*.c4o -o $@ > /dev/null
 dosnet32: .dosnet/NET.SYS $(filter-out .dosnet/netsys.c4r,$(DOSNET:%=.dosnet/%.c4r))
 PHONY += dosnet32
 # test-c4dos-net: N0 to N3 on libjs (cli.js): C4DOS 1.1's banner, drivers

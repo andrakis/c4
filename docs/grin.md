@@ -236,9 +236,13 @@ grin has (plan-c4dos-net.md N5):
   kept address when it starts. With no NET.SYS, it says how to load one.
 - **Program Manager's Network group** (PROGMAN.INI version 5): Network
   Status (`NSTATUS`: the card, the address, frames and bytes each way with
-  their rates, the sockets), Ping (`NPING HOST`) and Download (`NDOWN URL
-  [FILE]`: http:// to the home drive, with its progress). Its items are
-  shown only where NET.SYS is loaded (pm_hide).
+  their rates, the sockets), Ping (`NPING HOST`), Download (`NDOWN URL
+  [FILE]`: http:// to the home drive, with its progress), File Transfer
+  (`NFTP [HOST]`: an FTP client, the server's files in a list, Get and
+  Put) and FTP Server (`NFTPD [DIR]`: FTPD's own server, `ftpdcore.c`,
+  serving the home drive, read-only unless its box is ticked, with Start,
+  Stop and a log). Its items are shown only where NET.SYS is loaded
+  (pm_hide).
 - Each is a grin application linked with `dosnet.c`. None waits: a timer
   takes each step, so grin's loop goes on. grin runs NET.SYS's idle hook
   once a pass (`gd_idle`).

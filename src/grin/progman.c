@@ -86,6 +86,8 @@ static char *defaults[80] = {
     "Network Status=NSTATUS,net,app",
     "Ping=NPING,net,app",
     "Download=NDOWN,net,app",
+    "File Transfer=NFTP,net,app",
+    "FTP Server=NFTPD,net,app",
     "[Action Games]",
     "Doom=\\GAMES\\DOOM\\DOOM,game,full",
     "Duke Nukem 3D=\\GAMES\\DUKE3D\\DUKE3D,game,full",

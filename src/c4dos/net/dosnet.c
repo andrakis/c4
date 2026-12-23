@@ -241,7 +241,7 @@ int dn_drain(int s, int ms) {
 // ---- a connection read a line at a time (N4: HTTP, FTP) ----
 
 // R reads connection S from now on
-void dn_rd_init(struct dn_rd *r, int s) { r->s = s; r->pos = 0; r->len = 0; r->end = 0; }
+void dn_rd_init(struct dn_rd *r, int s) { r->s = s; r->pos = 0; r->len = 0; r->end = 0; r->ln = 0; }
 // more bytes into R's buffer: 1, 0 at the end, NET_TIMEDOUT, -1
 static int rd_fill(struct dn_rd *r, int deadline) {
     int n;
@@ -329,4 +329,34 @@ int dn_cksum_file(char *name, int *sum, int *len) {
     *sum = dn_cksum_end(&crc, total);
     *len = total;
     return 0;
+}
+
+// the next whole line, without waiting (a program run from a timer: grin's
+// windows, FTPD's core): its length, with the line in LINE (MAX bytes with
+// its 0); NET_AGAIN while it is not all there yet (what has come is kept
+// in R, for the next call); -1 at the end; -3 too long (and let go)
+int dn_rd_poll(struct dn_rd *r, char *line, int max) {
+    int c, n;
+    while (1) {
+        if (r->pos == r->len) {
+            if (r->end) return -1;
+            n = dn_recv(r->s, r->b, DN_RDBUF);
+            if (n == NET_AGAIN) return NET_AGAIN;
+            if (n <= 0) { r->end = 1; return -1; }
+            r->pos = 0;
+            r->len = n;
+        }
+        c = r->b[r->pos++] & 255;
+        if (c == '\n') {
+            n = r->ln;
+            if (n > 0 && r->l[n - 1] == '\r') --n;
+            r->ln = 0;
+            if (n >= max) return -3;
+            memcpy(line, r->l, n);
+            line[n] = 0;
+            return n;
+        }
+        if (r->ln < DN_LINE - 1) r->l[r->ln++] = c;
+        else { r->ln = 0; while (r->pos < r->len && r->b[r->pos] != '\n') ++r->pos; if (r->pos < r->len) { ++r->pos; return -3; } }
+    }
 }

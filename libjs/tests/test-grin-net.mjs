@@ -13,7 +13,9 @@
 //   - Ping pings B, and its replies come;
 //   - Download fetches B's 64 KB onto B: (the home drive), every byte;
 //   - Control Panel's Network: an address of one's own, kept in GRIN.INI and
-//     applied (the dialog's Now: line says so); Renew, the card's again.
+//     applied (the dialog's Now: line says so); Renew, the card's again;
+//   - File Transfer: logged in to B's FTPD, a file got, the 64 KB put back;
+//   - FTP Server: grin serving B: (writable), B's FTP getting and putting.
 //
 //   node libjs/tests/test-grin-net.mjs    (make test-grin-net builds what it needs)
 
@@ -28,7 +30,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const DISK = join(ROOT, 'libjs/images/dos');
 const DOSNET = join(ROOT, '.dosnet'), APPS = join(ROOT, '.grinapp');
-const NETAPPS = ['nstatus', 'nping', 'ndown'];
+const NETAPPS = ['nstatus', 'nping', 'ndown', 'nftp', 'nftpd'];
 let fail = 0;
 const check = (cond, what, extra = '') => {
   console.log(`test-grin-net: ${what} ${cond ? 'OK' : 'FAILED'}${!cond && extra ? '\n  ' + String(extra).slice(-1500) : ''}`);
@@ -67,13 +69,18 @@ files.set('autoexec.bat', enc(dec(files.get('autoexec.bat')).replace(/PATH \\GRI
 // ---- B's: C4DOS, NET.SYS, NC, and the HTTP answer it serves ----------------------------
 const body = new Uint8Array(65536);
 for (let k = 0; k < body.length; k++) body[k] = (k * 7 + (k >> 9)) & 255;
+const serve = enc('a file B serves over FTP\r\n'.repeat(200));
 const resp = new Uint8Array([...enc(`HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n`), ...body]);
 const bFiles = new Map([
   ['c4dos32.c4r', files.get('c4dos32.c4r')], ['NET.SYS', files.get('NET/NET.SYS')], ['nc.c4r', files.get('NET/nc.c4r')],
-  ['RESP.TXT', resp],
-  ['config.sys', enc('DEVICE=CLOCK.SYS\r\nDEVICE=CONSOLE.SYS FLUSH\r\nDEVICE=NET.SYS\r\n')],
-  ['autoexec.bat', enc('@ECHO OFF\r\nNC -v -l -f RESP.TXT 80\r\n')],
-  ['c4dos.dir', enc('c4dos32.c4r\nNET.SYS\nnc.c4r\nRESP.TXT\nconfig.sys\nautoexec.bat\nc4dos.dir\n')],
+  ['ftpd.c4r', files.get('NET/ftpd.c4r')], ['ftp.c4r', files.get('NET/ftp.c4r')], ['ping.c4r', files.get('NET/ping.c4r')],
+  ['RESP.TXT', resp], ['SERVE.TXT', serve], ['HELLO.TXT', enc('hello over ftp\r\n')],
+  ['BFTP.TXT', enc('open 10.4.0.6\r\nanonymous\r\nguest\r\nls\r\nget GOT.BIN\r\nput HELLO.TXT\r\nbye\r\n')],
+  ['config.sys', enc('DEVICE=CLOCK.SYS\r\nDEVICE=CONSOLE.SYS FLUSH\r\nDEVICE=RAMDISK.SYS SIZE=1048576\r\nDEVICE=NET.SYS\r\n')],
+  // the HTTP answer for Download; FTPD for File Transfer; then FTP to A's FTP
+  // Server window, once A has had the time to start it
+  ['autoexec.bat', enc('@ECHO OFF\r\nNC -v -l -f RESP.TXT 80\r\nFTPD -w -n 1\r\nPING -c 4 -i 1000 10.4.0.6\r\nFTP -s:BFTP.TXT\r\n')],
+  ['c4dos.dir', enc('c4dos32.c4r\nNET.SYS\nnc.c4r\nftpd.c4r\nftp.c4r\nping.c4r\nRESP.TXT\nSERVE.TXT\nHELLO.TXT\nBFTP.TXT\nconfig.sys\nautoexec.bat\nc4dos.dir\n')],
 ]);
 
 // ---- the cable ---------------------------------------------------------------------------
@@ -219,6 +226,35 @@ check(until(() => has(/^Now: 10\.4\.0\.6\/24 \(the card's\)/)), "... Renew: the 
 const ini2 = store.get('GRIN.INI') || store.get('grin.ini');
 check(ini2 && /netfixed=0/.test(dec(ini2)), '... and GRIN.INI says so', ini2 ? dec(ini2) : 'none');
 clickText('Cancel');
+
+// File Transfer: B's FTPD, a file got from it, the downloaded 64 KB put to it
+const same = (a, b) => a && b && a.length === b.length && a.every((v, k) => v === b[k]);
+runCmd('NFTP 10.4.0.7');
+check(until(() => has('Connect')), 'File Transfer opens');
+clickText('Connect');
+check(until(() => has('SERVE.TXT') && has(/^10\.4\.0\.7: \d+ files\./), 4000), "File Transfer: logged in to B's FTPD, its files listed", screen() + '\n--- B:\n' + btext());
+clickText('SERVE.TXT');
+clickText('Get');
+check(until(() => has(/^Got SERVE\.TXT: 5200 bytes/), 3000) && same(store.get('SERVE.TXT'), serve), '... Get: SERVE.TXT onto B:, every byte', screen());
+const putf = at('Put file:');
+click(putf.x + 100, putf.y + 5); settle();
+typeRaw('B:GOT.BIN');
+clickText('Put');
+check(until(() => has(/^Put GOT\.BIN: 65536 bytes/), 4000) && /FTPD: received \/GOT\.BIN, 65536 bytes/.test(btext()), "... Put: the downloaded 64 KB to B's FTPD", screen() + '\n--- B:\n' + btext());
+clickText('Disconnect');
+closeWin('File Transfer');
+
+// FTP Server: grin serving B:, writable; B's FTP gets GOT.BIN and puts HELLO.TXT
+runCmd('NFTPD');
+check(until(() => has('Start')), 'FTP Server opens');
+clickText('Let clients write here (upload, delete)');
+clickText('Start');
+check(until(() => has(/^Serving B:\/ at ftp:\/\/10\.4\.0\.6\/, uploads allowed/)), 'FTP Server: serving B:, writable', screen());
+check(until(() => /ftp: 65536 bytes received/.test(btext()) && store.has('HELLO.TXT'), 8000), "... B's FTP gets GOT.BIN from it, and puts HELLO.TXT", btext());
+check(same(store.get('HELLO.TXT'), enc('hello over ftp\r\n')), '... HELLO.TXT onto B:, every byte', store.get('HELLO.TXT') ? dec(store.get('HELLO.TXT')) : 'none');
+check(until(() => has(/^received \/HELLO\.TXT, 16 bytes/)), "... and the window's log says so", screen());
+clickText('Stop');
+check(until(() => has('Stopped.')), '... Stop');
 
 console.log(fail ? 'test-grin-net: FAILED' : 'test-grin-net: all passed');
 process.exit(fail);

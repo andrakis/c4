@@ -27,7 +27,8 @@ DEVICE=NET.SYS [IP=a.b.c.d/n] [GW=a.b.c.d] [DNS=a.b.c.d] [SOCKETS=n] [WIN=n] [QU
 |---|---|
 | `netsys.c` | the driver: the card, ARP, IPv4, ICMP echo (answered here), UDP, TCP, loopback, and sockets. The protocol code is C4IX's (`src/c4ix/net.c`), with the same names; TCP cut down for windows of `WIN` bytes (8 KB): no window scaling, SACK or segments held out of order |
 | `dosnet.h` | its table, as a program sees it: `drv_get("NET")` (DOS's API v9, slot 37) |
-| `dosnet.c`, `dosnetc.h` | linked into the programs that wait: deadline receives, sleeps that keep the stack going, DNS, a name's address, TCP's waits, a connection read a line at a time, POSIX cksum |
+| `dosnet.c`, `dosnetc.h` | linked into the programs that wait: deadline receives, sleeps that keep the stack going, DNS, a name's address, TCP's waits, a connection read a line at a time (waiting, or not: `dn_rd_poll`), POSIX cksum |
+| `ftpdcore.c`, `ftpdcore.h` | FTPD's server, a step at a time (`ftpd_poll`): what FTPD runs in a loop, and grin's FTP Server window from a timer |
 
 **Cooperative.** Nothing interrupts. The stack runs when a program calls
 it (every call looks at the card first), when DOS waits at the prompt
@@ -86,8 +87,8 @@ card when it changes (STATUS's 4). `DHCP` shows it and takes it again.
   `C4PC_HOST`). Measured: ~240-640 KB/s under `cli.js`, 2.4-3.9 MB/s
   under `c4pc-host`.
 - **grin** (`make test-grin-net`, `libjs/tests/test-grin-net.mjs`): Control
-  Panel's Network, Network Status, Ping and Download, with a second C4DOS
-  on an in-process cable (docs/grin.md 3.7b).
+  Panel's Network, Network Status, Ping, Download, File Transfer and FTP
+  Server, with a second C4DOS on an in-process cable (docs/grin.md 3.7b).
 - **FETCH and FTP:** FETCH from C4IX's `httpd` (1 MB, its cksum, a 404,
   `-I`); FTP between two C4DOS machines (ls, dir, get with its cksum, a
   read-only FTPD refusing a put, FTPD `-w` taking one).

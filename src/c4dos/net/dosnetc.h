@@ -28,11 +28,12 @@ int dn_shutdown(int s);
 int dn_state(int s, int *out);                     // NETST_WORDS
 int dn_drain(int s, int ms);
 // a connection read a line at a time (N4)
-enum { DN_RDBUF = 2048 };
-struct dn_rd { int s, pos, len, end; char b[DN_RDBUF]; };
+enum { DN_RDBUF = 2048, DN_LINE = 600 };
+struct dn_rd { int s, pos, len, end, ln; char b[DN_RDBUF]; char l[DN_LINE]; };
 void dn_rd_init(struct dn_rd *r, int s);
 int dn_rd_line(struct dn_rd *r, char *line, int max, int deadline);   // length; -1 end, NET_TIMEDOUT, -3 too long
 int dn_rd_read(struct dn_rd *r, char *buf, int len, int deadline);    // bytes, 0 end, NET_TIMEDOUT, -1
+int dn_rd_poll(struct dn_rd *r, char *line, int max);   // never waits: a whole line's length, NET_AGAIN (a part kept), -1 end, -3 too long
 // POSIX cksum
 void dn_cksum_init(int *crc);
 void dn_cksum_add(int *crc, char *p, int n);

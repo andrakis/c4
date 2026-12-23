@@ -325,6 +325,8 @@ int  setresgid(int r, int e, int s);
 int  getresuid(int *r, int *e, int *s);
 int  getresgid(int *r, int *e, int *s);
 int  setgroups(int n, int *list);      // root's
+int  setseat(int uid);                 // the seat's owner (U7): root only
+int  getseat(void);                    // whose the display and sound are
 int  initgroups(char *user, int group);
 int  setsid();
 int  getsid(int pid);

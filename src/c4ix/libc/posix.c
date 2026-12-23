@@ -758,7 +758,7 @@ int getpgid(int pid) {
 // Who the task is: the kernel's ids (SYS_CRED, plan-users.md U1), a
 // child's its parent's. Root is an effective user id of 0.
 enum { KS_CRED = 300, KC_ID = 0, KC_GET = 1, KC_SETRESUID = 2, KC_SETRESGID = 3, KC_GETGROUPS = 4,
-       KC_SETGROUPS = 5, KC_NGROUPS = 32 };
+       KC_SETGROUPS = 5, KC_SEAT = 6, KC_NGROUPS = 32 };
 int getuid() { return __c4ix_sys(KS_CRED, KC_ID, 0, 0); }
 int geteuid() { return __c4ix_sys(KS_CRED, KC_ID, 1, 0); }
 int getgid() { return __c4ix_sys(KS_CRED, KC_ID, 3, 0); }
@@ -850,6 +850,15 @@ static int cred_set(int op, int r, int e, int s) {
 static void cred_get(int *w) { __c4ix_sys(KS_CRED, KC_GET, (int)w, 0); }
 int setresuid(uid_t r, uid_t e, uid_t s) { return cred_set(KC_SETRESUID, r, e, s); }
 int setresgid(gid_t r, gid_t e, gid_t s) { return cred_set(KC_SETRESGID, r, e, s); }
+// The seat (plan-users.md U7): whose the display, sound card and raw keys
+// are.  getseat() reads it; setseat() sets it and is root only, as login
+// does to the user it logs in on the console, and init does to root again
+// when that session ends.
+int getseat(void) { return __c4ix_sys(KS_CRED, KC_SEAT, 0 - 1, 0); }
+int setseat(int uid) {
+    int k = __c4ix_sys(KS_CRED, KC_SEAT, uid, 0);
+    return k < 0 ? cred_fail(k) : 0;
+}
 int getresuid(uid_t *r, uid_t *e, uid_t *s) {
     int w[6];
     cred_get(w);

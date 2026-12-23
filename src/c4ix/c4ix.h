@@ -1692,10 +1692,13 @@ int  mm_maps_text(struct task *t, char *d, int cap);
 int  mm_pgflags(struct task *t, int va);
 void mm_pgfill(struct task *t, int va, char *f);
 int  mm_prefork(struct task *t);
+void mm_pgout(int va, char *f);                // ... one of them going out from frame F
+int  mm_objspaces(int va, int **d, int max);   // the spaces an object's page may be in (mmu.c's swap and movers)
 int  mmu_window();
 int  mmu_mapregion(struct task *t, int n);
 int  mmu_objregion(int n);
 void mmu_objfree(int va);
+void mmu_mapfree(struct task *t, int va);
 int  mmu_mapkern(struct task *t, int va);
 int  mmu_mapstate(struct task *t, int va);
 int  mmu_mapdrop(struct task *t, int va, int n);

@@ -10,6 +10,9 @@
 //   mmaptest DIR          the test, its files in DIR
 //   mmaptest DIR nofork   ... the cases that need a child left out
 //   mmaptest DIR noshare  ... those where two processes share a map left out
+//   mmaptest bigpriv FILE, bigshared FILE, bigreaders FILE, bigwrite FILE,
+//   bigviews FILE         maps of a file bigger than the memory
+//                         (test-c4ix-mmapswap.sh): each says one line
 //   mmaptest peer FILE    what the "procs" case runs: another program with
 //                         FILE mapped, which waits for the first's store
 //                         and answers it
@@ -589,11 +592,121 @@ static void maps(char *dir) {
     unlink(path);
 }
 
+// ---- maps bigger than the memory (test-c4ix-mmapswap.sh) ----
+
+static int msum(int h, char *p, long n) {
+    int *w;
+    long i;
+    w = (int *)p;
+    i = 0;
+    while (i < n / (long)sizeof(int)) { h = h * 31 + w[i]; ++i; }
+    return h;
+}
+// FILE's sum as read() has it
+static int readsum(char *name) {
+    int fd, h;
+    long k;
+    h = 0;
+    if ((fd = open(name, O_RDONLY)) < 0) return 0;
+    while ((k = read(fd, buf, sizeof(buf))) > 0) h = msum(h, buf, k);
+    close(fd);
+    return h;
+}
+// N bytes of a private anonymous map, every page written: the pages others' go out for
+static void squeeze(long n) {
+    char *q;
+    long i;
+    q = mmap(0, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (q == MAP_FAILED) { printf("bigmap: squeeze: no map\n"); return; }
+    i = 0;
+    while (i < n) { q[i] = (char)(i >> 12); i = i + PG; }
+    munmap(q, n);
+}
+static int big(char *mode, char *name) {
+    struct stat st;
+    char *p;
+    int fd, want, a, b, pid, st1, st2, k, ok, pa[2], pb[2];
+    long n, i;
+    char c;
+    if ((fd = open(name, O_RDWR)) < 0 || fstat(fd, &st) < 0) { printf("bigmap: no %s\n", name); return 1; }
+    n = st.st_size;
+    if (!strcmp(mode, "bigpriv") || !strcmp(mode, "bigshared")) {
+        want = readsum(name);
+        p = mmap(0, n, PROT_READ, !strcmp(mode, "bigpriv") ? MAP_PRIVATE : MAP_SHARED, fd, 0);
+        if (p == MAP_FAILED) { printf("bigmap: %s: %s\n", mode, ename(errno)); return 1; }
+        a = msum(0, p, n); b = msum(0, p, n);
+        printf("bigmap: a %s map of %ld MB: as read() has it, twice: %s\n", !strcmp(mode, "bigpriv") ? "private" : "shared", n >> 20, a == want && b == want ? "yes" : "NO");
+        munmap(p, n);
+    } else if (!strcmp(mode, "bigreaders")) {
+        // two readers of one shared map, while the third fills memory
+        want = readsum(name);
+        fflush(stdout);
+        k = 0; pid = 0;
+        while (k < 2) {
+            if ((pid = fork()) == 0) {
+                p = mmap(0, n, PROT_READ, MAP_SHARED, fd, 0);
+                if (p == MAP_FAILED) _exit(2);
+                _exit(msum(0, p, n) == want && msum(0, p, n) == want ? 0 : 1);
+            }
+            if (pid < 0) { printf("bigmap: two readers: fork: %s\n", ename(errno)); return 1; }
+            if (!k) st1 = pid;
+            ++k;
+        }
+        squeeze(n / 2);
+        waitpid(st1, &a, 0);
+        waitpid(pid, &b, 0);
+        printf("bigmap: two readers of a shared map of %ld MB while memory fills: %s, %s\n", n >> 20, how(a), how(b));
+    } else if (!strcmp(mode, "bigwrite")) {
+        p = mmap(0, n, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        if (p == MAP_FAILED) { printf("bigmap: %s: %s\n", mode, ename(errno)); return 1; }
+        i = 0;
+        while (i < n / (long)sizeof(int)) { ((int *)p)[i] = (int)(i * 7 + 1); ++i; }
+        want = msum(0, p, n);
+        ok = msync(p, n, MS_SYNC) == 0;
+        munmap(p, n);
+        printf("bigmap: a shared map of %ld MB written whole, msync: %s, read() has it: %s\n", n >> 20, ok ? "yes" : "NO", readsum(name) == want ? "yes" : "NO");
+    } else if (!strcmp(mode, "bigviews")) {
+        // a store through one process's view; its page put out while memory
+        // fills; msync from another process's; the file has the store
+        pipe(pa); pipe(pb);
+        fflush(stdout);
+        if ((pid = fork()) < 0) { printf("bigmap: stores through one view: fork: %s\n", ename(errno)); return 1; }
+        if (pid == 0) {
+            p = mmap(0, n, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+            if (p == MAP_FAILED) _exit(2);
+            k = 0;
+            while (k < 8) { p[(long)k * (n / 8) + 5] = (char)('P' + k); ++k; }
+            write(pa[1], "1", 1);
+            read(pb[0], &c, 1);
+            _exit(0);
+        }
+        read(pa[0], &c, 1);
+        squeeze(n + n / 2);
+        fflush(stdout);
+        if ((st2 = fork()) < 0) { printf("bigmap: msync from another view: fork: %s\n", ename(errno)); write(pb[1], "2", 1); return 1; }
+        if (st2 == 0) {
+            p = mmap(0, n, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+            if (p == MAP_FAILED) _exit(2);
+            _exit(msync(p, n, MS_SYNC) == 0 ? 0 : 1);
+        }
+        waitpid(st2, &b, 0);
+        ok = 1;
+        k = 0;
+        while (k < 8) { if (pread(fd, &c, 1, (long)k * (n / 8) + 5) != 1 || c != (char)('P' + k)) ok = 0; ++k; }
+        write(pb[1], "2", 1);
+        waitpid(pid, &a, 0);
+        printf("bigmap: stores through one view, out while memory fills, msync from another: %s, the file has them: %s\n", how(b), ok ? "yes" : "NO");
+    } else { printf("bigmap: no mode %s\n", mode); return 2; }
+    close(fd);
+    return 0;
+}
+
 static char selfbuf[512];
 int main(int argc, char **argv) {
     char *dir;
     int pid, st;
     if (argc == 3 && !strcmp(argv[1], "peer")) return peer(argv[2]);
+    if (argc == 3 && !strncmp(argv[1], "big", 3)) return big(argv[1], argv[2]);
     if (argc != 2 && !(argc == 3 && (!strcmp(argv[2], "nofork") || !strcmp(argv[2], "noshare")))) { printf("usage: mmaptest DIR [nofork | noshare]\n"); return 2; }
     if (argc == 3 && !strcmp(argv[2], "noshare")) shares = 0;
     dir = argv[1];

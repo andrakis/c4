@@ -144,10 +144,13 @@ test-c4pc-fuzz       quick  needs=iso  its discs are made by one
 test-vt              quick
 test-c4ix-bound32    quick
 test-c4ix-mmap32     quick
+test-c4ix-mmapjs     full   mmaptest under libjs's MMU
 test-c4ix-reloc32    quick  the loader's relocation, the host's against its C
 test-c4ix-bigtgz     in     of=test-c4pc
 test-c4ix-bound      in     of=test-c4pc
 test-c4ix-mmap       in     of=test-c4pc
+test-c4ix-mmapswap   in     of=test-c4pc
+test-c4ix-mmapswap32 hand   its 32-bit half alone, for trying a change (test-c4ix-mmapswap has both)
 test-c4ix-reloc      in     of=test-c4pc
 test-c4pc            full   needs=kvm,e2fsprogs,openssl,python with=c4pc,ports
 test-c4pc64          in     of=test-c4pc

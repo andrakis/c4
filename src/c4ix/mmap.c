@@ -60,6 +60,8 @@ struct mblk {
     struct vnode *vn;        // an object's file, 0 anonymous
     struct umap *whole;      // ... the whole of it as one piece, nobody's (the hooks' and write-back's)
     struct mblk *onext;      // the objects
+    struct umap *views;      // ... its views, every task's (umap.vnext): whose spaces have its pages
+    char *outok;             // ... a byte a page: it went out with its sum as it was, unchanged (mm_pgout)
 };
 // a piece: N pages at ADDR, of block B
 struct umap {
@@ -71,6 +73,8 @@ struct umap {
     int flags;               // UM_*
     int prot;                // PROT_*
     int dup;                 // an object's view mapped again as it is: munmaps it takes before it goes
+    struct umap *vnext;      // a view: the next of its object's (mblk.views)
+    struct task *vtask;      // ... and the task whose it is (a root)
 };
 enum { UM_SHARED = 1, UM_RDWR = 2, UM_OBJ = 4 };
 static struct mblk *mm_objs;
@@ -81,6 +85,24 @@ enum { MM_OBJROUND = 1048576 };
 static struct task *mm_root(struct task *t) {
     while (t && t->vfparent) t = (struct task *)t->vfparent;
     return t;
+}
+
+// An object's views, kept as views are made and go (mm_view, mm_split,
+// mm_fork, mm_unmap, mm_drop), all with the kernel lock held: what mmu.c
+// walks when one of its pages goes out or moves (mm_objspaces)
+static void mm_vadd(struct umap *m, struct task *t) {
+    if (!m->b->obj) return;
+    m->vtask = mm_root(t);
+    m->vnext = m->b->views;
+    m->b->views = m;
+}
+static void mm_vdel(struct umap *m) {
+    struct umap **pp;
+    if (!m->b->obj) return;
+    pp = &m->b->views;
+    while (*pp && *pp != m) pp = &(*pp)->vnext;
+    if (*pp) *pp = m->vnext;
+    m->vnext = 0;
 }
 
 // T's N bytes at P there for the kernel to read, or write (W): under the
@@ -144,6 +166,9 @@ static int mm_wb(struct task *t, struct umap *m, int a, int n) {
         while (q < a + n && m->off + (q - m->addr) < end) {
             k = (q - m->b->base) / MM_PAGE;
             if (!mm_made(t, q)) break;
+            // out, and unchanged when it went (mm_pgout): as its file has it,
+            // and not brought back to be looked at
+            if (m->b->outok && m->b->outok[k] && mmu_mapstate(t, q) == 2) break;
             if (!mm_reach(t, q, MM_PAGE, 0)) { r = 0 - E_IO; break; }
             h = mm_sum((int *)q);
             if (s[k] == h) break;
@@ -193,6 +218,9 @@ static void mm_unblock(struct mblk *b, int give) {
     if (--b->refs > 0) return;
     if (b->obj) { mm_ofree(b); return; }
     if (b->kfree) free((char *)b->raw);
+    // (under the window a map's region is mmap.c's to give back: free(),
+    // and so task_ufree, leaves it)
+    else if (give && mmu_window()) mmu_mapfree(sched_current(), b->raw);
     else if (give) task_ufree(b->raw);
     if (b->sum) free((char *)b->sum);
     free((char *)b);
@@ -215,6 +243,7 @@ static struct umap *mm_split(struct task *r, int a) {
     m->next = n;
     ++m->b->refs;
     if (n->f) { vfs_fref(n->f); if (n->flags & UM_SHARED) ++n->f->vn->mmaps; }
+    mm_vadd(n, r);
     return n;
 }
 
@@ -287,6 +316,7 @@ static struct mblk *mm_obj(struct vnode *vn, c4off need) {
         return 0;
     }
     if (o->sum) memset((char *)o->sum, 0, (n / MM_PAGE) * sizeof(int));
+    if (o->sum && (o->outok = vfs_malloc(n / MM_PAGE))) memset(o->outok, 0, n / MM_PAGE);
     o->raw = o->base;
     o->npages = n / MM_PAGE;
     o->obj = 1;
@@ -313,6 +343,7 @@ static void mm_ofree(struct mblk *o) {
     if (o->whole->f) vfs_fclose(o->whole->f);
     mmu_objfree(o->base);
     if (o->sum) free((char *)o->sum);
+    if (o->outok) free(o->outok);
     free((char *)o->whole);
     free((char *)o);
 }
@@ -339,7 +370,31 @@ static int mm_view(struct task *r, struct vnode *vn, c4off off, int n, int prot,
     if (vn) { m->f = o->whole->f; vfs_fref(m->f); ++vn->mmaps; }
     ++o->refs;
     mm_link(r, m);
+    mm_vadd(m, r);
     return m->addr;
+}
+
+// The spaces of the tasks whose views the object at VA has, each once, into
+// D, MAX at most: how many; -1 where there are more, or one of them may not
+// page now (TF_PAGEOK). A space a view of another range of the object has
+// no entry for VA, and is no harm (mmu.c's swap and movers)
+int mm_objspaces(int va, int **d, int max) {
+    struct mblk *o;
+    struct umap *m;
+    int n, k;
+    if (!(o = mm_objat(va))) return 0;
+    n = 0;
+    m = o->views;
+    while (m) {
+        if (!TF_PAGEOK(m->vtask)) return 0 - 1;
+        if (m->vtask->mmdir) {
+            k = 0;
+            while (k < n && d[k] != (int *)m->vtask->mmdir) ++k;
+            if (k == n) { if (n == max) return 0 - 1; d[n++] = (int *)m->vtask->mmdir; }
+        }
+        m = m->vnext;
+    }
+    return n;
 }
 
 // ---- the calls ----
@@ -468,8 +523,9 @@ static void mm_unmap(struct task *t, struct task *r, int a, int n) {
             mm_wb(t, m, m->addr, m->len);
             *pp = m->next;
             mm_unfile(m);
-            // a view: out of the task's space, the object's pages kept
-            if (m->b->obj) mmu_mapprot(t, m->addr, m->len, 0);
+            // a view: off its object's list, out of the task's space, the
+            // object's pages kept
+            if (m->b->obj) { mm_vdel(m); mmu_mapprot(t, m->addr, m->len, 0); }
             // a hole, under the window: its pages gone, and a touch refused
             // (the last piece takes its whole region with it)
             else if (mmu_window() && m->b->refs > 1 && !mmu_mapdrop(t, m->addr, m->len)) mmu_mapprot(t, m->addr, m->len, 0);
@@ -568,8 +624,8 @@ void mm_drop(struct task *t, int wb) {
     while (m) {
         n = m->next;
         mm_unfile(m);
-        // a view: out of its space (execve keeps the space)
-        if (m->b->obj) mmu_mapprot(t, m->addr, m->len, 0);
+        // a view: off its object's list, out of its space (execve keeps the space)
+        if (m->b->obj) { mm_vdel(m); mmu_mapprot(t, m->addr, m->len, 0); }
         mm_unblock(m->b, 0);
         free((char *)m);
         m = n;
@@ -609,7 +665,9 @@ int mm_fork(struct task *p, struct task *c) {
         n->b = b;
         if (n->f) { vfs_fref(n->f); if (n->flags & UM_SHARED) ++n->f->vn->mmaps; }
         n->next = 0;
+        n->vnext = 0;
         mm_link(c, n);
+        mm_vadd(n, c);
         m = m->next;
     }
     return 1;
@@ -651,6 +709,15 @@ void mm_pgfill(struct task *t, int va, char *f) {
         }
     }
     if (m->b->sum) m->b->sum[(va - m->b->base) / MM_PAGE] = mm_sum((int *)f);
+}
+// An object's page at VA going out from frame F (mmu_objout): whether it is
+// as its sum says, so that write-back need not bring it back to look
+void mm_pgout(int va, char *f) {
+    struct mblk *o;
+    int k;
+    if (!(o = mm_objat(va)) || !o->sum || !o->outok) return;
+    k = (va - o->base) / MM_PAGE;
+    o->outok[k] = o->sum[k] == mm_sum((int *)f);
 }
 // before a fork (under the window): every page of T's maps of files made, as
 // the child's copy of a page not made yet would be zeros (mmu_copy). 0: no

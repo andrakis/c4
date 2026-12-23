@@ -1,9 +1,11 @@
 boundtest: start
-alice: 432 bad pointers in the system's calls: 432 refused
+alice: 462 bad pointers in the system's calls: 462 refused
 alice: a write of 4 from a block's last 4 bytes: 4
 alice: ... of 8: -14
 alice: ... a read of 8: -14
 alice: ... a path that runs off it: -1
+alice: mmap's calls over what is not her maps: 40 of 40 refused
+alice: a map of her own after them: made, used, free() of it nothing, unmapped
 alice: read of -1, a file: -14
 alice: write of -1, a file: -14
 alice: ... its position: 4

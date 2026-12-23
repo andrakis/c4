@@ -17,12 +17,14 @@
 #     fork's child and another program see each other's stores at once.
 # A child killed for a fault, as mmaptest's are meant to be, has the kernel
 # say so on the console: those lines are not mmaptest's.
+# MMAP_JS=1 (make test-c4ix-mmapjs): the same under libjs's cli.js instead,
+# the other host's MMU, at 32 bits: with the MMU every case, and without.
 #   MMAP_BITS=32   that size alone
 set -u
 IMAGES=${MMAP_IMAGES:-src/c4bb/images}
 D64=${MMAP_DISK64:-.c4pc/disk64}
 K32=${MMAP_K32:-$IMAGES/c4ix32.c4r}
-W=.c4pc/mmap
+W=.c4pc/mmap${MMAP_JS:+js}      # (the libjs runs' apart: make -j may run both at once)
 EXP=src/c4ix/libc/tests/mmaptest.txt
 fail=0
 ok () { echo "  ok    $*"; }
@@ -42,6 +44,17 @@ run () {   # run BITS IN OUT ARGS...: a session
   if [ $bits = 64 ]; then timeout 900 ./c4pc-host64w -s -m 128 -c 8000000000 -d $D64 "$@" $D64/c4ix.c4r < $in > $out 2>&1
   else timeout 900 ./c4pc-host -s -m 64 -c 8000000000 -d $IMAGES/disk "$@" $K32 < $in > $out 2>&1; fi
 }
+if [ -n "${MMAP_JS:-}" ]; then
+  p=$IMAGES/disk/c4ix-mmaptest.c4r
+  [ -f $p ] || bad "no $p"
+  timeout 1200 node libjs/cli.js --mmu -m 64 -c 8000000000 -d $IMAGES/disk $K32 < $W/in.txt > $W/js-mmu.out 2>&1
+  same $W/js-mmu.out $EXP "libjs, the MMU: every case"
+  timeout 1200 node libjs/cli.js -m 64 -c 8000000000 -d $IMAGES/disk $K32 < $W/in-nofork.txt > $W/js-nommu.out 2>&1
+  same $W/js-nommu.out $W/want-nofork.txt "libjs, no MMU: made at the call"
+  [ $fail = 0 ] && [ -z "${C4_KEEP_SCRATCH:-}" ] && rm -rf "$W"
+  [ $fail = 0 ] || { echo "  (C4IX's sessions: $W/*.out)"; exit 1; }
+  exit 0
+fi
 for bits in ${MMAP_BITS:-32 64}; do
   if [ $bits = 32 ]; then p=$IMAGES/disk/c4ix-mmaptest.c4r; else p=$D64/c4ix-mmaptest.c4r; fi
   if [ ! -f $p ]; then bad "$bits bits: no $p"; continue; fi

@@ -294,6 +294,8 @@ bash src/c4pc/test-c4ix-acceptfd.sh || fail=1
 bash src/c4pc/test-c4ix-bound.sh || fail=1
 # mmap (test-c4ix-mmap.sh): 32 and 64 bits, without the MMU and with it
 bash src/c4pc/test-c4ix-mmap.sh || fail=1
+# maps of a file bigger than the memory (test-c4ix-mmapswap.sh): 32 and 64 bits
+bash src/c4pc/test-c4ix-mmapswap.sh || fail=1
 # The loader's relocation by the host held to its C at each load, a damaged
 # image, a library copied over (test-c4ix-reloc.sh): 32 and 64 bits
 bash src/c4pc/test-c4ix-reloc.sh || fail=1

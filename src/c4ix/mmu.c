@@ -400,8 +400,9 @@ struct urgn {
 #define MMU_RCAN(r) ((r)->canout = (r)->kind == UR_BLOCK && (r)->heap && !(r)->shared && !(r)->guard && !(r)->code && (!((r)->flags & PTE_X) || (r)->npages == 1) && (r)->dir && (r)->owner && !(r)->alias, (r)->canmove = ((r)->kind == UR_BLOCK || (r)->kind == UR_CHUNK) && !(r)->shared && (r)->dir && (r)->owner && !(r)->alias)
 // The map that says where R's pages are: the kernel's, or a copy's own space's
 #define MMU_KD(r) ((r)->kd ? (r)->kd : mmu_kdir)
-#define mmu_canout(r) ((r) && (r)->canout && TF_PAGEOK((r)->owner))
-#define mmu_canmove(r) ((r) && (r)->canmove && (!MMU_WHOLE(r) || (r)->npages == 1) && TF_PAGEOK((r)->owner))
+// (a shared map's object has no owner: each of its views' tasks is asked, mmu_objviews)
+#define mmu_canout(r) ((r) && (r)->canout && ((r)->map == 2 || TF_PAGEOK((r)->owner)))
+#define mmu_canmove(r) ((r) && (r)->canmove && (!MMU_WHOLE(r) || (r)->npages == 1) && ((r)->map == 2 || TF_PAGEOK((r)->owner)))
 static struct urgn *mmu_lastin;   // the block whose pages last came back (swap, mmu_bringin's log)
 static struct urgn *mmu_runr;     // ... and the one whose pages are going out (mmu_out's log)
 static int mmu_runn, mmu_runva, mmu_runshot, mmu_runlater, mmu_runon;
@@ -697,6 +698,9 @@ static int mmu_cnew(int raw, int base, int np, int used);
 static int mmu_mapfault(struct task *t, struct urgn *r, int va, int info);
 static int mmu_mapin(struct task *t, struct urgn *r, int va, int fl, int *d);
 static int mmu_mapfl(struct urgn *r, int va);
+static int mmu_objout(struct urgn *r, int va);
+static void mmu_objaround(struct task *t, struct urgn *r, int va, int *d);
+static int mmu_objmove(struct urgn *r, int va, struct fchunk *from, int out);
 
 int mmu_mapfrom(struct task *t, int va, int n) {
     struct urgn *r;
@@ -1206,7 +1210,8 @@ void umem_free(struct task *t, int p) {
     struct urgn *r;
     int i;
     t = mmu_root(t);
-    if (!p || !(r = mmu_rgn(p)) || r->owner != t) return;
+    // (a map's region is mmap.c's to give back: free() of a map does nothing)
+    if (!p || !(r = mmu_rgn(p)) || r->owner != t || r->map) return;
     if (r->kind == UR_SLAB) {
         i = mmu_off(r, p) / r->size;
         if (i * r->size != mmu_off(r, p)) return;
@@ -1228,7 +1233,7 @@ int umem_size(struct task *t, int p) {
     struct urgn *r;
     int i, n;
     t = mmu_root(t);
-    if (!p || !(r = mmu_rgn(p)) || r->owner != t || !r->heap) return -1;
+    if (!p || !(r = mmu_rgn(p)) || r->owner != t || !r->heap || r->map) return -1;
     if (r->kind == UR_SLAB) {
         i = mmu_off(r, p) / r->size;
         if (i * r->size != mmu_off(r, p)) return -1;
@@ -2258,7 +2263,7 @@ static int mmu_bringin(struct urgn *r, int va) {
     else if (r != mmu_lastin) {
         if (mmu_say())
             klog("swap: %d KB of task %d (%s) at 0x%08x back in, the rest of its block as it is touched\n",
-                n * 4, r->owner->id, r->owner->name, va);
+                n * 4, r->owner ? r->owner->id : 0, r->owner ? r->owner->name : "a shared map", va);
         mmu_lastin = r;
     }
     return 1;
@@ -2336,6 +2341,8 @@ static int mmu_mapnew(struct task *t, int n) {
     klock_drop(mmu_ulock);
     // a task's: what it asked for, its pages may go out, and it goes with its heap
     if (t) { r->heap = 1; mmu_give(r, mmu_root(t), PTE_P | PTE_U | PTE_W); }
+    // an object's: its pages go out and move, every view's space told (mmu_objout)
+    else { r->canout = 1; r->canmove = 1; }
     return r->va;
 }
 int mmu_mapregion(struct task *t, int n) { return t ? mmu_mapnew(t, n) : 0; }
@@ -2344,6 +2351,12 @@ int mmu_objregion(int n) { return mmu_mapnew(0, n); }
 void mmu_objfree(int va) {
     struct urgn *r;
     if ((r = mmu_rgn_in(va, 0)) && r->map == 2) mmu_release(r);
+}
+// ... T's private map's, its last page unmapped (mmap.c; free() of a map
+// leaves it: umem_free)
+void mmu_mapfree(struct task *t, int va) {
+    struct urgn *r;
+    if ((r = mmu_rgn_in(va, t)) && r->map == 1 && r->owner == mmu_root(t) && r->va == va) mmu_release(r);
 }
 
 // The entry bits R's page at VA has (mm_pgflags), 0 for none: not to be mapped
@@ -2371,7 +2384,9 @@ static int mmu_mapin(struct task *t, struct urgn *r, int va, int fl, int *d) {
         *(int *)MMU_INVLPG = va;
         return 1;
     }
-    if (mmu_isout(va)) return mmu_bringin(r, va);
+    // out: back first (into R's own space, where it has one; an object's,
+    // into the space D below)
+    if (mmu_isout(va) && !mmu_bringin(r, va)) return 0;
     // the tables first, where making one may put pages out; then its frame
     // (as mmu_pagein)
     if (!mmu_pte(mmu_kdir, va, 1)) return 0;
@@ -2383,9 +2398,15 @@ static int mmu_mapin(struct task *t, struct urgn *r, int va, int fl, int *d) {
         e = mmu_pte(mmu_kdir, va, 0);
         *e = f | PTE_P | PTE_U | PTE_W | (*e & PTE_ALIAS);
     }
-    else if (!(*e & PTE_P)) return mmu_bringin(r, va);
+    // (put out again while a table was made)
+    else if (!(*e & PTE_P)) { if (!mmu_bringin(r, va)) return 0; e = mmu_pte(mmu_kdir, va, 0); }
     if (d && (u = fl ? mmu_pte(d, va, 0) : MMU_PTE0(d, va))) *u = fl ? (*e & ~(MMU_PAGE - 1)) | fl | PTE_A : 0;
     *(int *)MMU_INVLPG = va;
+    // an object's: the pages after it that are in memory mapped in this space
+    // too, as its view has them (not marked used: the clock may still take
+    // them), so that a task reading through a shared map does not fault on
+    // every page another brought in
+    if (r->map == 2 && d && fl) mmu_objaround(t, r, va, d);
     return 1;
 }
 
@@ -2423,14 +2444,16 @@ int mmu_mapkern(struct task *t, int va) {
     return mmu_mapin(r->owner, r, va, fl, r->dir);
 }
 
-// Has the map's page at VA anything in it: a frame, or a slot (0: never made,
-// or made empty again). T's map, or an object's (T may be 0)
+// Has the map's page at VA anything in it: 1 a frame, 2 a slot (it is out),
+// 0 nothing (never made, or made empty again). T's map, or an object's (T
+// may be 0)
 int mmu_mapstate(struct task *t, int va) {
     struct urgn *r;
     int *e;
     if (!(r = mmu_rgn_in(va, t)) || !r->map) return 0;
     if (r->kd) return (e = MMU_PTE0(r->dir, va)) && (*e & ~(MMU_PAGE - 1));
-    return (e = MMU_PTE0(mmu_kdir, va)) && (*e & (PTE_P | PTE_SWAP));
+    if (!(e = MMU_PTE0(mmu_kdir, va))) return 0;
+    return (*e & PTE_P) ? 1 : (*e & PTE_SWAP) ? 2 : 0;
 }
 
 // N bytes of T's private map at VA made empty again, as never touched: out of
@@ -2489,6 +2512,134 @@ void mmu_mapprot(struct task *t, int va, int n, int fl) {
     }
     mmu_shootdown((int)d);
     ++mmu_gen;
+}
+
+// ---- a shared map's object's pages, out and moved (plan-mmap.md M4) ----
+//
+// An object's page is in every space of its views that has touched it. So it
+// goes out, or moves, as one task's does, but with every one of those spaces
+// told: their entries saved and emptied, each space shot down (a CPU running
+// it forgets the page before its frame changes), then the frame put out or
+// copied, and a moved page's entries written again with its new frame. The
+// spaces are its views' tasks', from mmap.c's list of them (mm_objspaces),
+// which only changes with the kernel lock held, as this runs. A page with
+// more than MMU_OBJVIEWS spaces, or one of a view whose task may not page
+// now (TF_PAGEOK), stays where it is. What changed in a page is its sum's to
+// say (mmap.c), not its D bits: a page that went out and came back is
+// written back as one that did not.
+enum { MMU_OBJVIEWS = 32 };
+static int mmu_objkept;        // pages that stayed for having more spaces than that
+
+// The spaces with VA in them (up to MMU_OBJVIEWS) into D: how many, or -1
+// where it may not go now (more of them, or a view's task that may not page)
+static int mmu_objviews(int va, int **d) {
+    int n;
+    if ((n = mm_objspaces(va, d, MMU_OBJVIEWS)) < 0 && !(mmu_objkept++ & 1023) && mmu_say())
+        klog("mmu: shared map pages kept in memory: more than %d spaces map them, or one may not page now (%d so far)\n", MMU_OBJVIEWS, mmu_objkept);
+    return n;
+}
+
+// Its views' entries for VA saved in OLD and emptied, and every space shot
+// down: 1; or all put back, 0
+static int mmu_objunmap(int va, int **d, int n, int *old) {
+    int *u;
+    int k;
+    k = 0;
+    while (k < n) {
+        u = MMU_PTE0(d[k], va);
+        old[k] = u ? *u : 0;
+        if (u) *u = 0;
+        ++k;
+    }
+    *(int *)MMU_INVLPG = va;
+    k = 0;
+    while (k < n && mmu_shootdown((int)d[k])) ++k;
+    if (k == n) { ++mmu_gen; return 1; }
+    k = 0;
+    while (k < n) { if ((u = MMU_PTE0(d[k], va))) *u = old[k]; ++k; }
+    return 0;
+}
+
+// Up to MMU_AROUND pages of R after VA, in memory and not in the space D
+// yet, mapped there as T's view of them says
+enum { MMU_AROUND = 15 };
+static void mmu_objaround(struct task *t, struct urgn *r, int va, int *d) {
+    int *e, *u;
+    int k, a, fl;
+    k = 1;
+    while (k <= MMU_AROUND) {
+        a = va + k * MMU_PAGE;
+        if (a >= r->va + r->npages * MMU_PAGE || !(e = MMU_PTE0(mmu_kdir, a)) || !(*e & PTE_P) || (*e & PTE_PIN)) return;
+        if (!(u = MMU_PTE0(d, a))) return;
+        if (!(*u & PTE_P)) {
+            if ((fl = mm_pgflags(t, a)) <= 0) return;
+            *u = (*e & ~(MMU_PAGE - 1)) | fl;
+        }
+        ++k;
+    }
+}
+
+// The object page at VA of R out to the host, if nobody has used it since
+// the clock's hand last passed (PTE_A in any view's entry: cleared in all,
+// and it stays): 1 if it went
+static int mmu_objout(struct urgn *r, int va) {
+    int *d[MMU_OBJVIEWS];
+    int old[MMU_OBJVIEWS];
+    int *e, *u;
+    int n, k, used, f, s;
+    if (!(e = MMU_PTE0(mmu_kdir, va)) || !(*e & PTE_P) || (*e & (PTE_PIN | PTE_ALIAS)) || mmu_sfree < 1) return 0;
+    if ((n = mmu_objviews(va, d)) < 0) return 0;
+    used = 0;
+    k = 0;
+    while (k < n) {
+        if ((u = MMU_PTE0(d[k], va)) && (*u & PTE_A)) { *u = *u & ~PTE_A; used = 1; }
+        ++k;
+    }
+    if (used) { *(int *)MMU_INVLPG = va; return 0; }
+    f = *e & ~(MMU_PAGE - 1);
+    if ((s = mmu_salloc()) < 0) return 0;
+    if (!mmu_objunmap(va, d, n, old)) { mmu_sput(s); return 0; }
+    // (whether it goes out as it was: write-back need not bring it back)
+    mm_pgout(va, (char *)f);
+    if (mmu_sop(SWAP_OUT, s, f) < 0) {
+        k = 0;
+        while (k < n) { if ((u = MMU_PTE0(d[k], va))) *u = old[k]; ++k; }
+        mmu_sput(s);
+        klog("swap: the host would not keep a page; swap off\n");
+        mmu_swapok = 0;
+        return 0;
+    }
+    *e = (s << 12) | PTE_SWAP;
+    ++r->swapped;
+    ++mmu_swapouts;
+    mmu_fput(f);
+    return 1;
+}
+
+// The object page at VA of R into a free frame of another block than FROM,
+// every view's entry written again with it; or, with none free and OUT, out
+// (mmu_move's, for an object's page): 0 if neither
+static int mmu_objmove(struct urgn *r, int va, struct fchunk *from, int out) {
+    int *d[MMU_OBJVIEWS];
+    int old[MMU_OBJVIEWS];
+    int *e, *u;
+    int n, k, f, g;
+    if (!(e = MMU_PTE0(mmu_kdir, va)) || !(*e & PTE_P) || (*e & (PTE_PIN | PTE_ALIAS))) return 0;
+    if (!(g = mmu_ftake(va, from, 1)) && (!out || !(g = mmu_ftake(va, from, 0)))) return out ? mmu_objout(r, va) : 0;
+    if ((n = mmu_objviews(va, d)) < 0 || !mmu_objunmap(va, d, n, old)) { mmu_fput(g); return 0; }
+    f = *e & ~(MMU_PAGE - 1);
+    memcpy((char *)g, (char *)f, MMU_PAGE);
+    *e = g | (*e & (MMU_PAGE - 1));
+    k = 0;
+    while (k < n) {
+        if (old[k] && (u = MMU_PTE0(d[k], va))) *u = g | (old[k] & (MMU_PAGE - 1));
+        ++k;
+    }
+    *(int *)MMU_INVLPG = va;
+    ++mmu_gen;
+    ++mmu_moves;
+    mmu_fput(f);
+    return 1;
 }
 
 // What went out of one block, said once for up to a MB of it, and when
@@ -2566,12 +2717,14 @@ static int mmu_clock(int keep, int want) {
         kt = 0;
         while (i < end && n < want) {
             k = (va >> 12) & (MMU_PTES - 1);
-            if (!kt || !k) { kt = MMU_TBL(mmu_kdir, va); ut = MMU_TBL(r->dir, va); }
+            if (!kt || !k) { kt = MMU_TBL(mmu_kdir, va); ut = r->dir ? MMU_TBL(r->dir, va) : 0; }
             mmu_hand = ++i;
             ++seen;
             if (kt && !(va >= keep && va < keep + SWAP_AHEAD * MMU_PAGE)) {
                 e = kt + k;
-                if ((*e & PTE_P) && !(*e & (PTE_PIN | PTE_ALIAS))) {
+                // a shared map's page: mapped in each of its views' spaces
+                if (r->map == 2) { if ((*e & PTE_P) && !(*e & (PTE_PIN | PTE_ALIAS)) && mmu_objout(r, va)) ++n; }
+                else if ((*e & PTE_P) && !(*e & (PTE_PIN | PTE_ALIAS))) {
                     u = ut ? ut + k : 0;
                     if (u && (*u & PTE_A)) {
                         *u = *u & ~PTE_A;
@@ -2594,8 +2747,8 @@ static int mmu_clock(int keep, int want) {
 static int mmu_move(struct urgn *r, int va, struct fchunk *from, int out) {
     int *e, *u, *d;
     int f, g, old;
-    // (not a shared map's object's: every space that has the page names it)
-    if (r->map == 2) return 0;
+    // a shared map's object's: every space that has the page names it
+    if (r->map == 2) return mmu_objmove(r, va, from, out);
     if (!(e = MMU_PTE0(mmu_kdir, va)) || !(*e & PTE_P) || (*e & (PTE_PIN | PTE_ALIAS))) return 0;
     if (!(g = mmu_ftake(va, from, 1)) && (!out || !(g = mmu_ftake(va, from, 0)))) return out && mmu_canout(r) ? mmu_out(r, va) : 0;
     f = *e & ~(MMU_PAGE - 1);

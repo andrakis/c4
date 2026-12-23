@@ -4266,6 +4266,19 @@ PHONY += test-c4ix-mmap
 test-c4ix-mmap32: c4pc-host c4bb-images
 	MMAP_BITS=32 bash $(C4PC_SRC)/test-c4ix-mmap.sh
 PHONY += test-c4ix-mmap32
+# ... under libjs's cli.js, the other host's MMU: with it and without
+test-c4ix-mmapjs: c4bb-images
+	MMAP_JS=1 bash $(C4PC_SRC)/test-c4ix-mmap.sh
+PHONY += test-c4ix-mmapjs
+# maps of a disk's file bigger than the memory (test-c4ix-mmapswap.sh, which
+# test-c4pc runs too): private and shared maps' pages out to swap and back,
+# every view told, at 32 and 64 bits, one processor and two
+test-c4ix-mmapswap: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-mmapswap.sh
+PHONY += test-c4ix-mmapswap
+test-c4ix-mmapswap32: c4pc-host c4bb-images
+	MMAP_BITS=32 bash $(C4PC_SRC)/test-c4ix-mmapswap.sh
+PHONY += test-c4ix-mmapswap32
 # the loader's relocation by the host (CX_RELOC) held to its C, at each
 # load, with --relocheck; a damaged image, a library copied over (test-c4ix-
 # reloc.sh, which test-c4pc runs too; ~/gate/plans/plan-noreloc.md). 32 and

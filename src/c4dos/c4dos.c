@@ -1241,10 +1241,13 @@ enum { INBUFMAX = 4096 };
 // without blocking and runs the hooks between looks; a shell that keeps the
 // console itself (grin) runs them by calling idle() (slot 39) from its loop.
 // Each hook is called as its own image, in its own generation, with its
-// ctx, and answers how many ms it can wait before it wants another turn;
-// DOS naps for the least of those, IDLE_NAP at most, so a key is seen within
-// that. Hooks never run inside a hook (g_idling): a hook that waits for
-// something by calling idle() itself gets nothing.
+// ctx, and answers how many ms it can wait before it wants another turn
+// (-1: it does not mind). idle() (slot 39) answers the least of those, -1
+// when no hook minds or there are none, so a shell that calls it each pass
+// (grin) naps as it would without drivers. At DOS's own prompt the nap is
+// that least, and IDLE_NAP at most, so a key is seen within IDLE_NAP.
+// Hooks never run inside a hook (g_idling): a hook that waits for
+// something by calling idle() itself gets -1.
 //
 // The nonblocking console is /dev/stdin opened with O_NONBLOCK (the disk
 // controller's DISK_FLAGS, libjs's devices.js and c4pc's dev.c alike): the
@@ -1261,10 +1264,11 @@ int g_idle_n;            // hooks registered
 int g_idling;            // the hooks are running
 int g_confd;             // the nonblocking console, -1 until a hook wants it
 
-// Run every hook once. Returns how long DOS may nap before the next round.
+// Run every hook once. Returns the least ms they can wait, -1 when none
+// minds (or none is there, or the hooks are running already).
 int idle_run () {
   int i, r, best, oldimg, oldgen;
-  best = IDLE_NAP;
+  best = 0 - 1;
   if (g_idling || !g_idle_n) return best;
   g_idling = 1;
   i = 0;
@@ -1277,7 +1281,7 @@ int idle_run () {
       r = invoke1((int *)g_idle_fn[i], g_idle_ctx[i]);
       g_cur_img = oldimg;
       gen_set(oldgen);
-      if (r >= 0 && r < best) best = r;
+      if (r >= 0 && (best < 0 || r < best)) best = r;
     }
     ++i;
   }
@@ -1296,6 +1300,7 @@ int con_read (char *buf, int n) {
       k = read(g_confd, buf, n);
       if (k == 0 - 1) {
         ms = idle_run();
+        if (ms < 0 || ms > IDLE_NAP) ms = IDLE_NAP;   // the keys: seen within IDLE_NAP
         if (ms > 0) __c4_usleep(ms * 1000);
       }
     }

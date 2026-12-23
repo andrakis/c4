@@ -84,7 +84,7 @@ static void conf(void) {
 static int net_poll(void) {
     ++info[NETI_POLLS];
     if (*(int *)NET_STATUS & NST_CHANGED) { *(int *)NET_CMD = NCMD_ACK; conf(); }
-    return 50;                          // nothing of its own due (N0 has no timers): DOS and grin nap as they would
+    return -1;                          // nothing of its own due (N0 has no timers): DOS and grin nap as they would
 }
 static int net_idle(int ctx) { return net_poll(); }
 static int net_unloaded(int h) { ++info[NETI_UNLOADS]; return 0; }

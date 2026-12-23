@@ -336,8 +336,8 @@ words.
 |---|---|---|
 | 36 | `drv_set(name, table)` | 0, or -1: a driver's table, offered by name (8 at most); table 0 takes it away |
 | 37 | `drv_get(name)` | the table, or 0: `drv_get("NET")` is NET.SYS's |
-| 38 | `idle_add(fn, ctx)` | 0, or -1: `fn(ctx)` is called whenever DOS waits (4 at most), and answers the ms it can wait |
-| 39 | `idle()` | every idle hook run once; the least ms they can wait |
+| 38 | `idle_add(fn, ctx)` | 0, or -1: `fn(ctx)` is called whenever DOS waits (4 at most), and answers the ms it can wait, -1 if it does not mind |
+| 39 | `idle()` | every idle hook run once; the least ms they can wait, -1 when none minds or there are none (so grin naps as it would with no driver) |
 | 40 | `unload_add(fn)` | 0, or -1: `fn(handle)` before any other image is unloaded (4 at most) |
 | 41, 42 | *data* | C4DOS's own version: 1 and 1 |
 

@@ -479,15 +479,18 @@ int dos_image (int h) {
 // calls it registers an idle hook, which DOS calls while it waits for the
 // console and which a shell with a loop of its own (grin) runs by calling
 // dos_idle() each pass; an unload hook is told of every image that goes,
-// so a driver can let go of what it held for it (docs/c4dos-design.md,
+// so a driver can let go of what it held for it. idle() answers the hooks'
+// least wait and -1 when there are none, so a shell naps as it would with
+// no driver; DOS's own prompt naps that least, 10 ms at most, for the keys
+// (docs/c4dos-design.md,
 // "Drivers that load"). Slots 41 and 42 are data: C4DOS's own version,
 // 1.1 for this one (slot 5 is the API's).
 enum { C4DOS_API_V9 = 9 };
 enum {
   C4DOS_SLOT_DRVSET    = 36,  // drv_set(name, table) -> 0, or -1: table 0 takes it away
   C4DOS_SLOT_DRVGET    = 37,  // drv_get(name) -> the table, or 0
-  C4DOS_SLOT_IDLEADD   = 38,  // idle_add(fn, ctx) -> 0, or -1: fn(ctx) answers the ms it can wait
-  C4DOS_SLOT_IDLE      = 39,  // idle() -> the ms the hooks can wait: every hook run once
+  C4DOS_SLOT_IDLEADD   = 38,  // idle_add(fn, ctx) -> 0, or -1: fn(ctx) answers the ms it can wait, -1 if it does not mind
+  C4DOS_SLOT_IDLE      = 39,  // idle() -> every hook run once: the least ms they can wait, -1 when none minds or there are none
   C4DOS_SLOT_UNLOADADD = 40,  // unload_add(fn) -> 0, or -1: fn(handle) before any image is unloaded
   C4DOS_SLOT_VERMAJOR  = 41,  // data: C4DOS's version, major
   C4DOS_SLOT_VERMINOR  = 42   // ... and minor

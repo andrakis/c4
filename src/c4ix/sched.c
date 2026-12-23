@@ -1513,6 +1513,9 @@ static void sched_trap(int interval, int trap, int param, int mode, int a, int b
     if (mmu_swapok && d - mmu_lwin >= MMU_LOAD_MS) mmu_balance();
     // the kernel's own memory, tidied now and then once a task has gone
     if (mmu_tidying && d - mmu_tidywhen >= MMU_TIDY_MS) mmu_tidy();
+    // shared file maps' clean pages given back where swap is short (mmap.c):
+    // here, where no syscall of this CPU's has a pointer it checked in hand
+    if (mm_shedding && d - mm_shedwhen >= MM_SHED_MS) mm_shed(d);
     // the network card's frames, each ms (net.c): before the queues are
     // looked at, so that a task waiting for the datagram one brought is
     // woken now -- after, it waited for the next look, and the idle task's

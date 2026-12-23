@@ -1078,8 +1078,9 @@ c4pc, the ISO, the page):
   (`mmu_mapdrop`: its frame and slot back), and a touch of it is refused.
   The region goes with its last page. MAP_FIXED and MADV_DONTNEED make
   their pages anew. munmap of pages that are not the caller's maps is
-  EINVAL (Linux ignores them); MAP_FIXED is only over the caller's own
-  private maps, which it replaces, and a hint without it is not followed.
+  EINVAL (Linux ignores them); a private MAP_FIXED is only over the
+  caller's own private maps, which it replaces, and a hint without it is
+  not followed.
 - **A private map's pages are the task's**, as a heap block's: they go out
   to swap and come back (`mmu_pagein` maps them with their PROT), and
   move. fork copies them (`mmu_copy`: a frame a page, a hole none, each
@@ -1099,10 +1100,22 @@ c4pc, the ISO, the page):
   objects (not copies), and `read()`, `write()`, `ftruncate`, `fsync` and
   `sync` see and change the object itself, whoever maps it. An object
   goes with its last view, its changed pages written to its file first.
-  An object cannot grow while it has views (the addresses after it may be
-  another's): a view past its end is ENOMEM, and so is one the window has
-  no addresses for -- the window is every task's memory and swap
-  together, 256 MB. MAP_FIXED with MAP_SHARED is EINVAL.
+  An object holds a run of its file's pages (`mblk.off0` on): most from
+  the file's start, but a file may have more than one, never two holding
+  the same page, so each page of a file still has one address. A view past
+  an object's end grows it, into the addresses after it where they are
+  free (`mmu_objgrow`; a new object leaves 16 MB of the window's next
+  addresses alone after it, `MMU_OBJGAP`, so that there usually are); where
+  they are another's, or another object of the file is in the way, the
+  map is ENOMEM, and so is one the window has no addresses for -- the
+  window is every task's memory and swap together, 256 MB.
+- **MAP_FIXED with MAP_SHARED** makes the object at the addresses asked
+  for: at free window addresses, or over the caller's own private maps,
+  which go (a region split where the range starts and ends,
+  `mmu_mapsplit`: a shared file mapped into part of a PROT_NONE
+  reservation). At the file's pages' own address it is a view of them.
+  EINVAL where the file's pages are at another address already, where the
+  addresses are another's, or where a fork's copies share them.
 - **An object's pages go out and move** as a task's do, with every space
   that has one told. The object keeps a list of its views (each task's
   pieces of it, `mblk.views`, kept as views are made and go, with the
@@ -1118,9 +1131,28 @@ c4pc, the ISO, the page):
   may not page now (TF_PAGEOK), stays in memory, and dmesg counts the
   first (once a thousand). What changed in a page is its sum's to say, not
   its D bits, so a page that went out and came back is written back as one
-  that did not. A file's clean pages go to swap like the rest; dropping
-  them and reading them from the file again would save the slots, and is
-  for later.
+  that did not. A file's clean pages go to swap like the rest, but
+  where swap is short (under a quarter of its slots free,
+  `mmu_swapshort`) they are given back instead: `mm_shed`, at a trap's
+  start at most every 10 ms, 64 at a time, a hand going round the objects'
+  pages. A page no view has used since the hand last passed, and that is
+  as its file has it, has every view's entry emptied and its space shot
+  down, is looked at once more (a store between the two would show), and
+  goes; the kernel's entry is empty, and its next touch reads it from the
+  file. Only there: the kernel reaches a page that is out through the
+  host's copy, but a dropped page has none, so it must not go where a
+  syscall has a pointer into it in hand -- and no syscall does at a
+  trap's start (every syscall holds the kernel lock for its trap, one that
+  waits is run again and checks its pointers again, a read or write's
+  steps check each step, and the light path's malloc and free never touch
+  a map). Not where swap has room: bringing a page back from swap is a
+  copy in the host's memory, reading it from the file a disk's read.
+  `/proc/meminfo` counts them (`mapdrops`; `mapreads`, the pages of shared
+  file maps read from their files), and c4pc-host's `--swap MB` makes a
+  machine's swap small enough to see it (`make test-c4ix-mmapswap`).
+- **A device's touch** of a map's page that is not there (a blit from a
+  mapped buffer) is a fault like the task's: the page is made, or brought
+  back, in the kernel's map.
 
 **Without the MMU, or with no window**, a map is made at the call: a block
 of the task's memory, whole pages from a page, filled when it is made --

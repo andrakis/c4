@@ -383,7 +383,7 @@ static FILE *texts;
 static void text_hook(int x, int y, const char *s, int n) { fprintf(texts, "%d %d %.*s\n", x, y, n, s); }
 
 static void usage(void) {
-  fprintf(stderr, "usage: c4pc-host [-m MB] [-c cycles] [-s] [-d dir] [-w dir] [-i] [-hz MHz] [--no-fpu] [--mmu] [--cpus N [-q N] [--parallel]] [--cdrom FILE.iso] [--disk FILE.img] [--tar FILE.tar] [--no-accel] [--no-osaccel] [--debug PORT [--debug-wait]] [--wav FILE] [--gui WxH [--events FILE] [--shot FILE.png] [--texts FILE]] [--c4m] [--net udp:LPORT:[HOST:]PPORT [--net-id N]] [--net lan:IFACE[=A.B.C.D/N[,GW[,DNS]]] [--net-id N] [--net-name NAME]] [--vt FILE | --vt-live FILE] program.c4r [args...]\n");
+  fprintf(stderr, "usage: c4pc-host [-m MB] [-c cycles] [-s] [-d dir] [-w dir] [-i] [-hz MHz] [--no-fpu] [--mmu [--swap MB]] [--cpus N [-q N] [--parallel]] [--cdrom FILE.iso] [--disk FILE.img] [--tar FILE.tar] [--no-accel] [--no-osaccel] [--debug PORT [--debug-wait]] [--wav FILE] [--gui WxH [--events FILE] [--shot FILE.png] [--texts FILE]] [--c4m] [--net udp:LPORT:[HOST:]PPORT [--net-id N]] [--net lan:IFACE[=A.B.C.D/N[,GW[,DNS]]] [--net-id N] [--net-name NAME]] [--vt FILE | --vt-live FILE] program.c4r [args...]\n");
   exit(1);
 }
 
@@ -702,7 +702,7 @@ static void keys_in(machine *m) {
 }
 
 int main(int argc, char **argv) {
-  u32 mb = 32; double maxc = -1, mhz = 20; int cpus = 0, quantum = 0, parallel = 0, stats = 0, inter = 0, nofpu = 0, mmu_on = 0, noaccel = 0, noosaccel = 0, gw = 0, gh = 0, c4m_info = 0, dbg_port = -1, dbg_wait = 0;
+  u32 mb = 32; int swapmb = -1; double maxc = -1, mhz = 20; int cpus = 0, quantum = 0, parallel = 0, stats = 0, inter = 0, nofpu = 0, mmu_on = 0, noaccel = 0, noosaccel = 0, gw = 0, gh = 0, c4m_info = 0, dbg_port = -1, dbg_wait = 0;
   const char *shot = 0, *wav = 0;
   int modes = 0;
   const char *net = 0, *net_name = "c4ix"; int net_id = 1;
@@ -760,6 +760,7 @@ int main(int argc, char **argv) {
       gui_text_hook = text_hook;
     }
     else if (!strcmp(f, "--no-mmu")) mmu_on = 0;
+    else if (!strcmp(f, "--swap") && i + 1 < argc) swapmb = atoi(argv[++i]);   /* the pages the host keeps for swap, MB (256) */
     /* random numbers from the clocks' bits, as a PC's without RDSEED or
      * RDRAND: WCAPS says weak (sshd on must refuse, test-sshd) */
     else if (!strcmp(f, "--weak-random")) weak_random = 1;
@@ -793,6 +794,7 @@ int main(int argc, char **argv) {
   if (!img) { fprintf(stderr, "c4pc: cannot read %s\n", argv[i]); return 1; }
 
   machine *m = machine_new(mb * 1024 * 1024, drives, nd, mhz);
+  if (swapmb >= 0 && swapmb < 256) m->dv->swap_slots = (u32)swapmb * 256;
   m->on_byte = on_byte;
   m->no_fpu = nofpu;
   m->c4m_info = c4m_info;

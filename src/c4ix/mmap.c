@@ -62,6 +62,7 @@ struct mblk {
     struct mblk *onext;      // the objects
     struct umap *views;      // ... its views, every task's (umap.vnext): whose spaces have its pages
     char *outok;             // ... a byte a page: it went out with its sum as it was, unchanged (mm_pgout)
+    c4off off0;              // ... the file's offset at its first page
 };
 // a piece: N pages at ADDR, of block B
 struct umap {
@@ -270,7 +271,14 @@ static void mm_link(struct task *r, struct umap *n) {
     *pp = n;
 }
 
-// ---- shared maps under the window: one object a file (mmu.c, map 2) ----
+// ---- shared maps under the window: objects (mmu.c, map 2) ----
+//
+// A file's object holds a run of its pages, from OFF0, at one run of window
+// addresses. Most files have one, from their start; a map at an address of
+// its own (MAP_FIXED) may make another of the same file, from where it maps.
+// Two objects of one file never hold the same page, so each page of a file
+// has one address in the whole machine, and the hooks see every object of a
+// file as they would one (mm_hnext).
 
 // the object VA is in, or 0
 static struct mblk *mm_objat(int va) {
@@ -279,25 +287,73 @@ static struct mblk *mm_objat(int va) {
     while (o && !(va >= o->base && va < o->base + o->npages * MM_PAGE)) o = o->onext;
     return o;
 }
+#define MM_OEND(o) ((o)->off0 + (c4off)(o)->npages * MM_PAGE)
 
-// VN's object (VN 0: a new one, for MAP_SHARED|MAP_ANONYMOUS), covering its
-// first NEED bytes: found, or made. 0: the window has not the addresses, or
-// its object covers less (an object cannot grow while it has views: the
-// addresses after it may be another's)
-static struct mblk *mm_obj(struct vnode *vn, c4off need) {
+// Does an object of VN other than BUT hold any of the file from LO to HI
+static struct mblk *mm_objclash(struct vnode *vn, struct mblk *but, c4off lo, c4off hi) {
     struct mblk *o;
+    o = mm_objs;
+    while (o && !(o != but && o->vn == vn && o->off0 < hi && lo < MM_OEND(o))) o = o->onext;
+    return o;
+}
+
+// O grown to NP pages, its addresses after it taken (mmu_objgrow) and its
+// sums with them: 1, or 0 where the addresses are another's or there is no memory
+static int mm_objgrow(struct mblk *o, int np) {
+    int *sum;
+    char *ok;
+    sum = 0; ok = 0;
+    if (o->sum) {
+        if (!(sum = (int *)vfs_malloc(np * sizeof(int))) || !(ok = vfs_malloc(np))) { if (sum) free((char *)sum); return 0; }
+        memset((char *)sum, 0, np * sizeof(int));
+        memset(ok, 0, np);
+        memcpy((char *)sum, (char *)o->sum, o->npages * sizeof(int));
+        if (o->outok) memcpy(ok, o->outok, o->npages);
+    }
+    if (!mmu_objgrow(o->base, np)) { if (sum) free((char *)sum); if (ok) free(ok); return 0; }
+    if (sum) { free((char *)o->sum); o->sum = sum; if (o->outok) free(o->outok); o->outok = ok; }
+    o->npages = np;
+    o->whole->len = np * MM_PAGE;
+    return 1;
+}
+
+// VN's object (VN 0: a new one, for MAP_SHARED|MAP_ANONYMOUS) with the file
+// from OFF to END in it: one that has OFF, grown to END where it is short
+// and the addresses after it are free; or a new one -- from the file's start
+// to its end or END, a MB at a time, short of another object of it; from
+// OFF, where another holds the file before it; at AT, from OFF, for MAP_FIXED
+// (AT 0: anywhere). 0: none (another object of VN in the way, the window
+// without the addresses: dmesg says that, or no memory)
+static struct mblk *mm_obj(struct vnode *vn, c4off off, c4off end, int at) {
+    struct mblk *o, *x;
     struct umap *w;
-    c4off size;
+    c4off lo, hi;
     int n;
+    end = (end + MM_PAGE - 1) & ~(c4off)(MM_PAGE - 1);
     if (vn) {
         o = mm_objs;
-        while (o && o->vn != vn) o = o->onext;
-        if (o) return need <= (c4off)o->npages * MM_PAGE ? o : 0;
-        size = VN_END(vn) > need ? VN_END(vn) : need;
-        size = (size + MM_OBJROUND - 1) / MM_OBJROUND * MM_OBJROUND;
-    } else size = need;
-    if (size <= 0 || size > 0x7FFFFFFF - MM_OBJROUND) return 0;
-    n = (int)size;
+        while (o && !(o->vn == vn && off >= o->off0 && off < MM_OEND(o))) o = o->onext;
+        if (o) {
+            if (at && o->base + (int)(off - o->off0) != at) return 0;
+            if (end <= MM_OEND(o)) return o;
+            if (mm_objclash(vn, o, MM_OEND(o), end) || !mm_objgrow(o, (int)((end - o->off0) / MM_PAGE))) {
+                klog("mmap: a shared map past the end of its file's object, and no room to grow it (docs/c4ix-mmu.md, \"mmap\")\n");
+                return 0;
+            }
+            return o;
+        }
+        if (at || mm_objclash(vn, 0, 0, end)) { lo = off; hi = end; }
+        else { lo = 0; hi = VN_END(vn) > end ? VN_END(vn) : end; }
+        if (!at) {
+            hi = lo + (hi - lo + MM_OBJROUND - 1) / MM_OBJROUND * MM_OBJROUND;
+            // short of the next object of the file
+            x = mm_objs;
+            while (x) { if (x->vn == vn && x->off0 >= end && x->off0 < hi) hi = x->off0; x = x->onext; }
+        }
+        if (mm_objclash(vn, 0, lo, hi)) return 0;
+    } else { lo = 0; hi = end; }
+    if (hi - lo <= 0 || hi - lo > 0x7FFFFFFF - MM_OBJROUND) return 0;
+    n = (int)(hi - lo);
     o = (struct mblk *)vfs_malloc(sizeof(struct mblk));
     w = (struct umap *)vfs_malloc(sizeof(struct umap));
     if (!o || !w) { if (o) free((char *)o); if (w) free((char *)w); return 0; }
@@ -308,11 +364,11 @@ static struct mblk *mm_obj(struct vnode *vn, c4off need) {
         free((char *)o); free((char *)w);
         return 0;
     }
-    if (!(o->base = mmu_objregion(n))) {
+    if (!(o->base = mmu_objregion(n, at))) {
         if (w->f) vfs_fclose(w->f);
         if (o->sum) free((char *)o->sum);
         free((char *)o); free((char *)w);
-        klog("mmap: no room in the window for %d KB of a shared map (docs/c4ix-mmu.md, \"mmap\")\n", n / 1024);
+        if (!at) klog("mmap: no room in the window for %d KB of a shared map (docs/c4ix-mmu.md, \"mmap\")\n", n / 1024);
         return 0;
     }
     if (o->sum) memset((char *)o->sum, 0, (n / MM_PAGE) * sizeof(int));
@@ -321,14 +377,17 @@ static struct mblk *mm_obj(struct vnode *vn, c4off need) {
     o->npages = n / MM_PAGE;
     o->obj = 1;
     o->vn = vn;
+    o->off0 = lo;
     o->whole = w;
     w->addr = o->base;
     w->len = n;
+    w->off = lo;
     w->b = o;
     w->flags = UM_SHARED | UM_OBJ;
     w->prot = PROT_READ | PROT_WRITE;
     o->onext = mm_objs;
     mm_objs = o;
+    if (vn) ++mm_shedding;
     return o;
 }
 
@@ -340,6 +399,8 @@ static void mm_ofree(struct mblk *o) {
     pp = &mm_objs;
     while (*pp && *pp != o) pp = &(*pp)->onext;
     if (*pp) *pp = o->onext;
+    if (o == mm_shedo) { mm_shedo = 0; mm_shedk = 0; }
+    if (o->vn) --mm_shedding;
     if (o->whole->f) vfs_fclose(o->whole->f);
     mmu_objfree(o->base);
     if (o->sum) free((char *)o->sum);
@@ -348,20 +409,21 @@ static void mm_ofree(struct mblk *o) {
     free((char *)o);
 }
 
-// R's view of VN's object (VN 0: a new anonymous one), N bytes from OFF:
-// its address, or -errno. The same range of a file mapped twice is one view,
-// counted (DUP), at one address
-static int mm_view(struct task *r, struct vnode *vn, c4off off, int n, int prot, int rdwr) {
+// R's view of VN's object (VN 0: a new anonymous one), N bytes from OFF, at
+// AT (MAP_FIXED; 0, wherever the object has them): its address, or -errno.
+// The same range of a file mapped twice is one view, counted (DUP), at one
+// address
+static int mm_view(struct task *r, struct vnode *vn, c4off off, int n, int prot, int rdwr, int at) {
     struct mblk *o;
     struct umap *m;
     if (!vn) off = 0;
-    if (!(o = mm_obj(vn, off + n))) return 0 - E_NOMEM;
+    if (!(o = mm_obj(vn, off, off + n, at))) return at ? 0 - E_INVAL : 0 - E_NOMEM;
     m = (struct umap *)r->umaps;
     while (m && !(m->b == o && m->off == off && m->len == n && m->prot == prot && (m->flags & UM_RDWR) == (rdwr ? UM_RDWR : 0))) m = m->next;
     if (m) { ++m->dup; return m->addr; }
     if (!(m = (struct umap *)vfs_malloc(sizeof(struct umap)))) { if (!o->refs) mm_ofree(o); return 0 - E_NOMEM; }
     memset((char *)m, 0, sizeof(struct umap));
-    m->addr = o->base + (int)off;
+    m->addr = o->base + (int)(off - o->off0);
     m->len = n;
     m->b = o;
     m->off = off;
@@ -399,6 +461,8 @@ int mm_objspaces(int va, int **d, int max) {
 
 // ---- the calls ----
 
+static int mm_fixview(struct task *t, struct task *r, struct vnode *vn, c4off off, int n, int prot, int rdwr, int at, int noreplace);
+
 // W: {addr, len, prot, flags, fd, off}
 static int mm_map(struct task *t, int *w) {
     struct task *r;
@@ -432,10 +496,12 @@ static int mm_map(struct task *t, int *w) {
         }
     }
     // under the window, a shared map is a view of its file's object (or of
-    // an anonymous one), at the object's addresses: not at one asked for
+    // an anonymous one), at the object's addresses; with MAP_FIXED, an object
+    // made at the addresses asked for (mm_fixview)
     if (mmu_window() && sh == MAP_SHARED) {
-        if (flags & (MAP_FIXED | MAP_FIXED_NOREPLACE)) return 0 - E_INVAL;
-        return mm_view(r, vn, off, n, prot, rdwr);
+        if (!(flags & (MAP_FIXED | MAP_FIXED_NOREPLACE))) return mm_view(r, vn, off, n, prot, rdwr, 0);
+        if (addr & (MM_PAGE - 1)) return 0 - E_INVAL;
+        return mm_fixview(t, r, vn, off, n, prot, rdwr, addr, (flags & MAP_FIXED_NOREPLACE) != 0);
     }
     if (flags & (MAP_FIXED | MAP_FIXED_NOREPLACE)) {
         if (addr & (MM_PAGE - 1)) return 0 - E_INVAL;
@@ -535,6 +601,96 @@ static void mm_unmap(struct task *t, struct task *r, int a, int n) {
         }
         pp = &m->next;
     }
+}
+
+// R's private map's block B split at VA, as its region is (mmu_mapsplit): the
+// pieces from VA on a block of their own. 0: no memory
+static int mm_blksplit(struct task *r, struct mblk *b, int va) {
+    struct mblk *nb;
+    struct umap *m;
+    int k;
+    if (va <= b->base || va >= b->base + b->npages * MM_PAGE) return 1;
+    if (!(nb = (struct mblk *)vfs_malloc(sizeof(struct mblk)))) return 0;
+    memcpy((char *)nb, (char *)b, sizeof(struct mblk));
+    nb->raw = va;
+    nb->base = va;
+    nb->npages = (b->base + b->npages * MM_PAGE - va) / MM_PAGE;
+    nb->refs = 0;
+    nb->sum = 0;
+    if (b->sum) {
+        if (!(nb->sum = (int *)vfs_malloc(nb->npages * sizeof(int)))) { free((char *)nb); return 0; }
+        memcpy((char *)nb->sum, (char *)(b->sum + (va - b->base) / MM_PAGE), nb->npages * sizeof(int));
+    }
+    b->npages = (va - b->base) / MM_PAGE;
+    k = 0;
+    m = (struct umap *)r->umaps;
+    while (m) { if (m->b == b && m->addr >= va) { m->b = nb; ++k; } m = m->next; }
+    b->refs = b->refs - k;
+    nb->refs = k;
+    return 1;
+}
+
+// A shared map at AT, MAP_FIXED, under the window: a view there of VN's
+// object (VN 0: a new anonymous one) -- the one that has the file's pages
+// there already, or a new one made at AT. What of the caller's is there goes
+// first, as MAP_FIXED has it: views of that same object stay, private maps
+// are taken out (their regions split where the range starts and ends,
+// mmu_mapsplit). EINVAL where the file's pages are at another address, the
+// addresses are another's, or a fork's copies share them; EEXIST with
+// NOREPLACE where anything of the caller's is there
+static int mm_fixview(struct task *t, struct task *r, struct vnode *vn, c4off off, int n, int prot, int rdwr, int at, int noreplace) {
+    struct mblk *o;
+    struct umap *m;
+    int k, s;
+    if (vn) {
+        o = mm_objs;
+        while (o && !(o->vn == vn && off >= o->off0 && off < MM_OEND(o))) o = o->onext;
+        if (o && o->base + (int)(off - o->off0) != at) return 0 - E_INVAL;
+    }
+    // the caller's there
+    m = (struct umap *)r->umaps;
+    while (m && !(m->addr < at + n && at < m->addr + m->len)) m = m->next;
+    if (m && noreplace) return 0 - E_EXIST;
+    if (m) {
+        if (!mm_range(r, at, n)) return 0 - E_INVAL;
+        // views of the file's own object at their place stay; anything else
+        // that is an object's is not hers to replace
+        m = (struct umap *)r->umaps;
+        k = 0;
+        while (m) {
+            if (m->addr < at + n && at < m->addr + m->len) {
+                if (m->b->obj && !(vn && m->b->vn == vn && m->b->base + (int)(off - m->b->off0) == at)) return 0 - E_INVAL;
+                if (!m->b->obj) k = 1;
+            }
+            m = m->next;
+        }
+        if (k) {
+            // the private maps there, their regions split at both ends, go
+            k = 0;
+            while (k < 2) {
+                s = k ? at + n : at;
+                m = (struct umap *)r->umaps;
+                while (m && !(m->addr <= s && s < m->addr + m->len)) m = m->next;
+                if (!m) {
+                    // (the range's end at a piece's end: the piece before it)
+                    m = (struct umap *)r->umaps;
+                    while (m && m->addr + m->len != s) m = m->next;
+                }
+                if (m && !m->b->obj && s > m->b->base && s < m->b->base + m->b->npages * MM_PAGE) {
+                    if (!mmu_mapsplit(t, s)) return 0 - E_INVAL;
+                    if (!mm_blksplit(r, m->b, s)) return 0 - E_NOMEM;
+                }
+                ++k;
+            }
+            m = (struct umap *)r->umaps;
+            while (m) {
+                if (m->addr < at + n && at < m->addr + m->len && !m->b->obj) break;
+                m = m->next;
+            }
+            if (m) mm_unmap(t, r, at, n);
+        }
+    }
+    return mm_view(r, vn, off, n, prot, rdwr, at);
 }
 
 static int mm_call(struct task *t, int op, int *w) {
@@ -697,7 +853,7 @@ void mm_pgfill(struct task *t, int va, char *f) {
     c4off at, end;
     int k;
     memset(f, 0, MM_PAGE);
-    if ((o = mm_objat(va))) m = o->whole;
+    if ((o = mm_objat(va))) { m = o->whole; if (o->vn) ++mm_reads; }
     else if (!(m = mm_at(t, va))) return;
     if (m->f) {
         at = m->off + (va - m->addr);
@@ -719,6 +875,58 @@ void mm_pgout(int va, char *f) {
     k = (va - o->base) / MM_PAGE;
     o->outok[k] = o->sum[k] == mm_sum((int *)f);
 }
+// Is the object page at VA, in frame F, as its file has it (its sum as it
+// was): mmu_objdrop's look, a file's page that may be read again
+int mm_pgclean(int va, char *f) {
+    struct mblk *o;
+    int k;
+    if (!(o = mm_objat(va)) || !o->vn || !o->sum) return 0;
+    k = (va - o->base) / MM_PAGE;
+    return o->sum[k] == mm_sum((int *)f);
+}
+
+// ---- a file's clean pages given back where swap is short ----
+//
+// At a trap's start (sched.c), with the kernel lock and nothing of a
+// syscall's in hand: every syscall holds the lock for its whole trap, a
+// syscall that waits is run again and checks its pointers again, a read or
+// write's steps check each step as it comes, and the light path (malloc and
+// free) never touches a map. So a page dropped here is not one a call is
+// in the middle of using; the next look at it fills it from the file
+// (mm_pgfill, or mmu_mapkern for the kernel's own). Only where swap is short
+// (mmu_swapshort): bringing a page back from swap is a copy in the host's
+// memory, and reading it from the file a disk's read. A hand goes round the
+// objects' pages, MM_SHED of them dropped a time at most; a page used since
+// it last passed is passed over (mmu_objdrop); 4 * MM_SHED pages looked at a
+// time at most, so that a look costs a few tens of thousands of instructions.
+int mm_shedding, mm_shedwhen, mm_drops, mm_reads;
+static struct mblk *mm_shedo;
+static int mm_shedk;
+void mm_shed(int now) {
+    struct mblk *o, *x;
+    int n, seen, a;
+    mm_shedwhen = now;
+    if (!mmu_swapshort()) return;
+    n = 0; seen = 0;
+    o = mm_shedo;
+    // (the hand's object still there, or the first)
+    if (o) { x = mm_objs; while (x && x != o) x = x->onext; if (!x) { o = 0; mm_shedk = 0; } }
+    if (!o) { o = mm_objs; mm_shedk = 0; }
+    while (o && n < MM_SHED && seen < 4 * MM_SHED) {
+        if (!o->vn || !o->sum || mm_shedk >= o->npages) {
+            o = o->onext ? o->onext : mm_objs;
+            mm_shedk = 0;
+            ++seen;
+            continue;
+        }
+        a = o->base + mm_shedk * MM_PAGE;
+        ++mm_shedk;
+        ++seen;
+        if (mmu_mapstate(0, a) == 1 && mmu_objdrop(a)) { ++n; ++mm_drops; }
+    }
+    mm_shedo = o;
+}
+
 // before a fork (under the window): every page of T's maps of files made, as
 // the child's copy of a page not made yet would be zeros (mmu_copy). 0: no
 // memory for them

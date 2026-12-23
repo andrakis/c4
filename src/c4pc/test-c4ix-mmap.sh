@@ -10,7 +10,8 @@
 # /dev/zero, MAP_FIXED, madvise, the errors, /proc/self/maps; and with fork,
 # what a child's maps are. At 32 bits and at 64:
 #   - without the MMU, where a map is made at the call and fork is ENOSYS:
-#     every line but the cases that need a child (prot:, fork:, procs:);
+#     every line but the cases that need a child (prot:, fork:, procs:), or
+#     two maps of a file to share their pages (share:);
 #   - with it, on one processor and on two: every line. Maps made a page at
 #     a time as they are touched, PROT kept to, munmap's holes refused; a
 #     shared map one object of its file's that every process maps, so a
@@ -36,7 +37,7 @@ same () {   # same OUT WANT WHAT
 }
 rm -rf $W && mkdir -p $W
 echo "  ---   mmap"
-grep -v -E '^(prot|fork|procs):' $EXP > $W/want-nofork.txt
+grep -v -E '^(prot|fork|procs|share):' $EXP > $W/want-nofork.txt
 printf '%s\n' 'wait 4' 'mmaptest /tmp/mm nofork' 'exit' > $W/in-nofork.txt
 printf '%s\n' 'wait 4' 'mmaptest /tmp/mm' 'exit' > $W/in.txt
 run () {   # run BITS IN OUT ARGS...: a session

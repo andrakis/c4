@@ -1693,10 +1693,21 @@ int  mm_pgflags(struct task *t, int va);
 void mm_pgfill(struct task *t, int va, char *f);
 int  mm_prefork(struct task *t);
 void mm_pgout(int va, char *f);                // ... one of them going out from frame F
-int  mm_objspaces(int va, int **d, int max);   // the spaces an object's page may be in (mmu.c's swap and movers)
+int  mm_objspaces(int va, int **d, int max);
+// ... and a file's clean pages given back where swap is short, at a trap's
+// start (sched.c), at most each MM_SHED_MS: MM_SHED a time, read from the
+// file again as they are touched. mmu.c's side: one dropped, its views told
+enum { MM_SHED_MS = 10, MM_SHED = 64 };
+extern int mm_shedding, mm_shedwhen, mm_drops, mm_reads;
+void mm_shed(int now);
+int  mm_pgclean(int va, char *f);
+int  mmu_objdrop(int va);
+int  mmu_swapshort();   // the spaces an object's page may be in (mmu.c's swap and movers)
 int  mmu_window();
 int  mmu_mapregion(struct task *t, int n);
-int  mmu_objregion(int n);
+int  mmu_objregion(int n, int at);
+int  mmu_objgrow(int va, int np);
+int  mmu_mapsplit(struct task *t, int va);
 void mmu_objfree(int va);
 void mmu_mapfree(struct task *t, int va);
 int  mmu_mapkern(struct task *t, int va);

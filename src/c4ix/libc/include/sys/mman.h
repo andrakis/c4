@@ -2,8 +2,9 @@
 // SYS_MMAN: src/c4ix/mmap.c, plan-mmap.md). Linux's numbers.
 //
 // Where C4IX's differ from Linux's: MAP_FIXED only over the caller's own
-// maps (an address is the whole machine's, under the MMU's window), and a
-// hint without it is not followed; PROT_EXEC is ENOTSUP; past a file's end
+// maps or free addresses (an address is the whole machine's, under the
+// MMU's window), a shared map of a file at the one address its pages have,
+// and a hint without it is not followed; PROT_EXEC is ENOTSUP; past a file's end
 // reads as zeros, not SIGBUS. Without the MMU, or with no window, a map is
 // made whole at the call and what is stored in a shared one reaches the file
 // at msync, munmap, exit, fsync and before a read() of it: another process

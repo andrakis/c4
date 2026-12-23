@@ -91,6 +91,15 @@ fixed: a file over its last 2 pages: at that address: yes
 fixed: ... the file's bytes: yes
 fixed: ... the first page kept: yes
 fixed: munmap of all 4: yes
+fixed: a shared file map into a reservation, MAP_FIXED: at that address: yes
+fixed: ... the file's bytes: yes
+fixed: ... a store, msync, and read() has it: yes
+fixed: ... the reservation beside it its own still: yes
+fixed: a shared anonymous map into it too: at that address, zeros: yes
+fixed: munmap of all 8 pages: yes
+grow: the file grown to 3 MB, mapped whole while the first map is there: yes
+grow: ... its first bytes, and what was written at its end: yes
+share: ... a store through it is the first map's: yes
 advise: MADV_DONTNEED: yes
 advise: ... the page reads as zeros: yes
 advise: ... the other kept: yes

@@ -31,7 +31,7 @@ int *dn_open(char *prog) {
     drvget = (int *(*)(char *))__c4dos_api[D_DRVGET];
     if (!(net = drvget("NET")) || net[NETT_MAGIC] != NETT_MAGIC_V) {
         net = 0;
-        printf("%s: no network: add DEVICE=NET.SYS to CONFIG.SYS\n", prog);
+        printf("%s: no network: NET.SYS is not loaded (no network card, or no DEVICE=NET.SYS in CONFIG.SYS)\n", prog);
         return 0;
     }
     if (net[NETT_VERSION] < 2) {

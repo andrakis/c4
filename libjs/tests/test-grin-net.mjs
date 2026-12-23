@@ -63,8 +63,11 @@ files.set('NET/c4dos.dir', enc([...netFiles, 'c4dos.dir'].join('\n') + '\n'));
 for (const a of NETAPPS) files.set(`GRIN/${a}.c4r`, new Uint8Array(readFileSync(join(APPS, a + '.c4r'))));
 files.set('GRIN/c4dos.dir', enc(dec(files.get('GRIN/c4dos.dir')).replace(/\n?$/, '\n') + NETAPPS.map(a => a + '.c4r').join('\n') + '\n'));
 files.set('c4dos.dir', enc(dec(files.get('c4dos.dir')).replace(/\n?$/, '\n') + 'NET/\n'));
-files.set('config.sys', enc(dec(files.get('config.sys')).replace(/(DEVICE=CLOCK\.SYS[^\n]*\n)/i, '$1DEVICE=\\NET\\NET.SYS\n')));
-files.set('autoexec.bat', enc(dec(files.get('autoexec.bat')).replace(/PATH \\GRIN;\\BIN/i, 'PATH \\GRIN;\\BIN;\\NET')));
+// (the page's disk has had them since N6; a disk from before, not)
+if (!/NET\.SYS/i.test(dec(files.get('config.sys'))))
+  files.set('config.sys', enc(dec(files.get('config.sys')).replace(/(DEVICE=CLOCK\.SYS[^\n]*\n)/i, '$1DEVICE=\\NET\\NET.SYS\n')));
+if (!/PATH [^\n]*\\NET/i.test(dec(files.get('autoexec.bat'))))
+  files.set('autoexec.bat', enc(dec(files.get('autoexec.bat')).replace(/PATH \\GRIN;\\BIN/i, 'PATH \\GRIN;\\BIN;\\NET')));
 
 // ---- B's: C4DOS, NET.SYS, NC, and the HTTP answer it serves ----------------------------
 const body = new Uint8Array(65536);

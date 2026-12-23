@@ -105,8 +105,8 @@ static void nd_draw(int w, int cw, int ch, int focused) {
     d = (struct netdlg *)wk_state(w);
     d_rect(0, 0, cw, ch, C_FACE);
     if (!(t = grin_net())) {
-        d_text(12, 14, C_DARK, F_SANS, "No network: add DEVICE=NET.SYS to CONFIG.SYS,");
-        d_text(12, 32, C_DARK, F_SANS, "below DEVICE=CLOCK.SYS, and start the machine again.");
+        d_text(12, 14, C_DARK, F_SANS, "No network: NET.SYS is not loaded. It needs a card,");
+        d_text(12, 32, C_DARK, F_SANS, "and DEVICE=NET.SYS in CONFIG.SYS below CLOCK.SYS.");
         ui_button(cw / 2 - NBTN_W / 2, ch - 34, NBTN_W, NBTN_H, "OK", 0, 1);
         return;
     }

@@ -3027,20 +3027,26 @@ PHONY += test-grin
 # DEVICE=NET.SYS loads (C4DOS 1.1, API v9), and the programs that use it,
 # each a C4DOS program linked with the bare libc. 32 bits for now (the
 # page, c4pc's C4DOS guest); the bare libc is 32-bit only so far.
-DOSNET      := netsys ifconfig ipconfig
+DOSNET      := netsys ifconfig ipconfig ping nslookup
 DOSNET_CC   := $(call lc32,-c 400000) -O $(IMG_G) -c -fno-builtin -I src/c4ix/libc/include -I src/c4dos/net
-.dosnet/%.c4o: src/c4dos/net/%.c src/c4dos/net/dosnet.h $(wildcard src/c4ix/libc/include/*.h) $(C4LC_LISP) .img_g | $(LC32_BIN)
+.dosnet/%.c4o: src/c4dos/net/%.c src/c4dos/net/dosnet.h src/c4dos/net/dosnetc.h $(wildcard src/c4ix/libc/include/*.h) $(C4LC_LISP) .img_g | $(LC32_BIN)
 	@mkdir -p .dosnet
 	$(DOSNET_CC) $< $@ > /dev/null
 .dosnet/NET.SYS: .dosnet/netsys.c4o libc-bare-objs c4rlink32
 	./c4rlink32 $< --start-lib .libc-bare/libc-*.c4o -o $@ > /dev/null
 .dosnet/%.c4r: .dosnet/%.c4o libc-bare-objs c4rlink32
 	./c4rlink32 $< --start-lib .libc-bare/libc-*.c4o -o $@ > /dev/null
-dosnet32: .dosnet/NET.SYS .dosnet/ifconfig.c4r .dosnet/ipconfig.c4r
+# the programs that wait, resolve names or spell addresses link dosnet.c too
+DOSNET_DN   := ping nslookup
+$(DOSNET_DN:%=.dosnet/%.c4r): .dosnet/%.c4r: .dosnet/%.c4o .dosnet/dosnet.c4o libc-bare-objs c4rlink32
+	./c4rlink32 $< .dosnet/dosnet.c4o --start-lib .libc-bare/libc-*.c4o -o $@ > /dev/null
+dosnet32: .dosnet/NET.SYS $(filter-out .dosnet/netsys.c4r,$(DOSNET:%=.dosnet/%.c4r))
 PHONY += dosnet32
-# test-c4dos-net: N0 on libjs (cli.js): C4DOS 1.1's banner, drivers that
-# load, NET.SYS's refusals (no clock, no card, no file), its card through
-# --net udp:, IFCONFIG and IPCONFIG, the prompt on the nonblocking console
+# test-c4dos-net: N0 and N1 on libjs (cli.js): C4DOS 1.1's banner, drivers
+# that load, NET.SYS's refusals (no clock, no card, no file), its card through
+# --net udp:, IFCONFIG and IPCONFIG, the prompt on the nonblocking console;
+# PING and NSLOOKUP against a peer on the cable (dosnet-peer.mjs), and the
+# peer's pings answered at the prompt
 test-c4dos-net: c4dos32.c4r dosnet32
 	bash src/c4dos/tests/test-c4dos-net.sh
 PHONY += test-c4dos-net

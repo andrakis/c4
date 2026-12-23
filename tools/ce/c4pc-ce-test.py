@@ -306,7 +306,7 @@ def main():
                   f'{g}: c4si: {(out or "")[-800:]!r}')
             check(out is not None and re.search(r'^@boots disk', out, re.M), f'{g}: c4si asked the hypervisor that it boot from its disk (@boots disk)',
                   f'{g}: no "@boots disk" from c4si: {(out or "")[-400:]!r}')
-            check(out is not None and re.search(r'^@repo http://pkgs\.jaithe\.dev/$', out, re.M), f'{g}: c4si: its pkg.conf asks the public repository (@repo)',
+            check(out is not None and re.search(r'^@repo https://pkgs\.jaithe\.dev/$', out, re.M), f'{g}: c4si: its pkg.conf asks the public repository (@repo)',
                   f'{g}: no "@repo" from c4si: {(out or "")[-400:]!r}')
             out = pc.gcmd(g, 'uname -m ; ls /bin/ce /bin/cedb /bin/c4sp', 60)
             if g == 'db':
@@ -328,7 +328,7 @@ def main():
                       f'{g}: vm.cfg: {out!r}')
                 out = pc.gcmd(g, 'cat /etc/pkg.conf', 60) or ''
                 repos = re.findall(r'^repo (\S+)', out, re.M)
-                check(repos[:1] == ['http://pkgs.jaithe.dev/'] and '/mnt/c4pc/pkgs' not in repos,
+                check(repos[:1] == ['https://pkgs.jaithe.dev/'] and '/mnt/c4pc/pkgs' not in repos,
                       f'{g}: /etc/pkg.conf on its disk: the public repository first, not the CD it has not ({repos})',
                       f'{g}: /etc/pkg.conf: {out!r}')
             else:

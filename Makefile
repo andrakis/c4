@@ -3027,7 +3027,7 @@ PHONY += test-grin
 # DEVICE=NET.SYS loads (C4DOS 1.1, API v9), and the programs that use it,
 # each a C4DOS program linked with the bare libc. 32 bits for now (the
 # page, c4pc's C4DOS guest); the bare libc is 32-bit only so far.
-DOSNET      := netsys ifconfig ipconfig ping nslookup dhcp
+DOSNET      := netsys ifconfig ipconfig ping nslookup dhcp nc netstat fetch ftp ftpd
 DOSNET_CC   := $(call lc32,-c 400000) -O $(IMG_G) -c -fno-builtin -I src/c4ix/libc/include -I src/c4dos/net
 .dosnet/%.c4o: src/c4dos/net/%.c src/c4dos/net/dosnet.h src/c4dos/net/dosnetc.h $(wildcard src/c4ix/libc/include/*.h) $(C4LC_LISP) .img_g | $(LC32_BIN)
 	@mkdir -p .dosnet
@@ -3037,17 +3037,19 @@ DOSNET_CC   := $(call lc32,-c 400000) -O $(IMG_G) -c -fno-builtin -I src/c4ix/li
 .dosnet/%.c4r: .dosnet/%.c4o libc-bare-objs c4rlink32
 	./c4rlink32 $< --start-lib .libc-bare/libc-*.c4o -o $@ > /dev/null
 # the programs that wait, resolve names or spell addresses link dosnet.c too
-DOSNET_DN   := ping nslookup dhcp
+DOSNET_DN   := ping nslookup dhcp nc netstat fetch ftp ftpd
 $(DOSNET_DN:%=.dosnet/%.c4r): .dosnet/%.c4r: .dosnet/%.c4o .dosnet/dosnet.c4o libc-bare-objs c4rlink32
 	./c4rlink32 $< .dosnet/dosnet.c4o --start-lib .libc-bare/libc-*.c4o -o $@ > /dev/null
 dosnet32: .dosnet/NET.SYS $(filter-out .dosnet/netsys.c4r,$(DOSNET:%=.dosnet/%.c4r))
 PHONY += dosnet32
-# test-c4dos-net: N0 and N1 on libjs (cli.js): C4DOS 1.1's banner, drivers
+# test-c4dos-net: N0 to N3 on libjs (cli.js): C4DOS 1.1's banner, drivers
 # that load, NET.SYS's refusals (no clock, no card, no file), its card through
 # --net udp:, IFCONFIG and IPCONFIG, the prompt on the nonblocking console;
-# PING and NSLOOKUP against a peer on the cable (dosnet-peer.mjs), and the
-# peer's pings answered at the prompt
-test-c4dos-net: c4dos32.c4r dosnet32
+# PING and NSLOOKUP against a peer on the cable (dosnet-peer.mjs), the peer's
+# pings answered at the prompt; DHCP on test-wsnet's relay; TCP between two
+# C4DOS machines, with C4IX (the images c4bb-images makes) and from
+# c4pc-host (32-bit words)
+test-c4dos-net: c4dos32.c4r dosnet32 c4bb-images c4pc-host
 	bash src/c4dos/tests/test-c4dos-net.sh
 PHONY += test-c4dos-net
 # test-persist: the saves that outlast the page (docs/grin-plan.md 3.8):
@@ -3826,6 +3828,12 @@ DB_SRCS := third_party/dropbear/FILES third_party/dropbear/localoptions.h third_
 	$(shell find third_party/dropbear/libtomcrypt third_party/dropbear/libtommath -name "*.[ch]")
 # OpenDoas (plan-users.md U5): its vendored tree is one program
 DOAS_SRCS := third_party/opendoas/FILES $(wildcard third_party/opendoas/*.[ch] third_party/opendoas/libopenbsd/*.[ch] third_party/opendoas/c4ix/*.[ch])
+# OpenDoas's parse.c is committed (byacc-generated); make's built-in yacc
+# rule must never regenerate it from parse.y -- penguin's yacc is bison,
+# which rewrites it, and copying the tree can leave parse.y looking newer
+# than parse.c (plan-users.md U6).  The empty recipe cancels the implicit
+# rule for this one file; other .y files, if any, still use yacc.
+third_party/opendoas/parse.c: ;
 # ... and OpenSSH's sftp-server's (S7)
 SFTP_SRCS := third_party/openssh/FILES $(shell find third_party/openssh -name "*.[ch]")
 # ... and fetch, with the TLS under it (docs/c4ix-tls.md): BearSSL, libtls,
@@ -4173,14 +4181,14 @@ PHONY += ca-refresh
 # terminal with Ctrl+C, a file through sftp (S7), a wrong password, root
 # locked. Needs ssh, sftp, ssh-keygen,
 # openssl, python3 and qemu-system-x86_64 (~/opt/pctools/env.sh on helios)
-test-ssh: c4pc-host c4pc-host64w .c4pc/disk64.tar
+test-ssh: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-ssh.sh
 PHONY += test-ssh
 # sshd on, off and key (docs/c4ix-ssh.md, S3): a machine's own host key,
 # made when sshd is turned on and kept on its drive 1 across boots, root's
 # authorized keys, keys only (-s), a weak random source refused; at 32 and
 # 64 bits, from the images as they are (src/c4pc/sshd-test.py)
-test-sshd: c4pc-host c4pc-host64w .c4pc/disk64.tar
+test-sshd: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-sshd.sh
 PHONY += test-sshd
 # c4exporter, C4IX's metrics for Prometheus (docs/c4ix-metrics.md): off on

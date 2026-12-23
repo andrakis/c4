@@ -7,7 +7,7 @@
 # Writes OUTDIR/c4ix-doas.c4r.  BITS 32 compiles with c4sc-host32 and
 # links with c4rlink32; 64 with c4sc-host and c4rlink, as tools/db-build.sh
 # does.  LIBC is the shared libc.c4s to link against, OBJDIR where the
-# objects are kept.  JOBS compiles at once (default 3).
+# objects are kept.  JOBS compiles at once (default 3); G a -g flag.
 #
 # Compiles again only when the vendored tree, libc's headers or the
 # compiler changed since it did (OBJDIR/stamp); links again when a unit
@@ -15,6 +15,7 @@
 set -eu
 BITS=$1 LIBC=$2 OUT=$3 O=$4
 JOBS=${JOBS:-3}
+G=${G-}
 OD=third_party/opendoas
 INC=src/c4ix/libc/include
 case $BITS in
@@ -27,7 +28,7 @@ esac
 units() { grep -v '^#' $OD/FILES; }
 mkdir -p "$O/n" "$OUT"
 
-if [ ! -f "$O/stamp" ] || [ "$(cat "$O/stamp")" != "$BITS $COMP" ] || \
+if [ ! -f "$O/stamp" ] || [ "$(cat "$O/stamp")" != "$BITS $G $COMP" ] || \
    [ -n "$(find $OD $INC $COMP src/c4sp/lisp/c4lc*.lisp -newer "$O/stamp" -type f -print -quit)" ]; then
     echo "doas-build: compiling OpenDoas at $BITS bits"
     rm -f "$O"/n/* "$O/stamp"
@@ -35,7 +36,7 @@ if [ ! -f "$O/stamp" ] || [ "$(cat "$O/stamp")" != "$BITS $COMP" ] || \
         local p=$1 n
         n=$(echo $p | tr / _ | sed 's/\.c$//')
         # -I .../c4ix first, so <err.h> resolves to our shim
-        $CC -O -conforming -fno-builtin -c \
+        $CC -O $G -conforming -fno-builtin -c \
             -D __c4__ \
             -I $OD/c4ix -I $OD -I $OD/libopenbsd -I $INC -I src/c4ix/include -I . \
             "$OD/$p" "$O/n/$n.c4o" > "$O/n/$n.log" 2>&1 || touch "$O/n/$n.bad"
@@ -53,7 +54,7 @@ if [ ! -f "$O/stamp" ] || [ "$(cat "$O/stamp")" != "$BITS $COMP" ] || \
         done
         exit 1
     fi
-    echo "$BITS $COMP" > "$O/stamp"
+    echo "$BITS $G $COMP" > "$O/stamp"
 fi
 
 out="$OUT/c4ix-doas.c4r"

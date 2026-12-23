@@ -66,7 +66,7 @@ int main(int argc, char **argv) {
         ++sent;
         deadline = t0 + wait;
         while (1) {
-            n = dn_recv_until(s, in, sizeof in, &from, &ttl, deadline);
+            n = dn_recvfrom_until(s, in, sizeof in, &from, &ttl, deadline);
             if (n < 0) break;
             if (n < 8 || in[0] != 0 || get16(in + 4) != ident || get16(in + 6) != seq) continue;
             t = dn_now() - t0;

@@ -1038,7 +1038,7 @@ static int sched_pipesready(struct task *t) {
     fd = 0;
     while (fd < FDT(t)->fdtop) {
         f = (struct file *)FDT(t)->fds[fd];
-        if (f && f->vn->type == VN_PIPE && (f->flags & 3) == C4IX_O_RDONLY
+        if (f && f->vn->type == VN_PIPE && ((f->flags & 3) == C4IX_O_RDONLY || f->vn->spair)
             && (f->vn->size > f->vn->rpos || !f->vn->writers)) return 1;
         if (f && f->vn->type == VN_SOCK && net_readable(f->vn->host)) return 1;
         if (f && (f->vn->type == VN_PTM || f->vn->type == VN_PTS) && tty_readable(f->vn, 0)) return 1;

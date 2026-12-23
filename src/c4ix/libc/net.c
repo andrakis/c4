@@ -2,6 +2,11 @@
 // sys/socket.h, netinet/in.h, arpa/inet.h, poll.h, sys/select.h, and
 // fcntl, ioctl and gettimeofday. netdb.c has the names.
 //
+// socketpair (AF_UNIX SOCK_STREAM, plan-socketpair) is the kernel's two
+// pipes (vfs.c, "a socketpair"): send and recv on one are write and read,
+// with MSG_DONTWAIT and SO_RCVTIMEO/SO_SNDTIMEO; shutdown(SHUT_WR) its
+// write side shut; its addresses AF_UNIX's with no name.
+//
 // The kernel's calls (src/c4ix/net.c, syscalls 258-270) take addresses as
 // host-order ints, a.b.c.d being 0x0a0b0c0d; a struct sockaddr_in holds
 // them in network order, as BSD has it, and this file converts at the
@@ -27,8 +32,10 @@
 // the kernel's (c4ix.h): its syscalls, socket kinds and answers
 enum { KS_SOCKET = 258, KS_BIND = 259, KS_SENDTO = 260, KS_RECVFROM = 261, KS_NETCTL = 262,
        KS_CONNECT = 263, KS_LISTEN = 264, KS_ACCEPT = 265, KS_SHUTSOCK = 266, KS_POLL = 267,
-       KS_FCNTL = 269, KS_SOCKINFO = 270, KS_WINSZ = 280 };
-enum { KK_UDP = 1, KK_ICMP = 2, KK_TCP = 3 };
+       KS_FCNTL = 269, KS_SOCKINFO = 270, KS_WINSZ = 280, KS_SOCKPAIR = 303 };
+// KK_PAIR: libc's own, a socketpair's end (KS_SOCKPAIR's SP_IS: 1, or 2 shut for writing)
+enum { KK_UDP = 1, KK_ICMP = 2, KK_TCP = 3, KK_PAIR = 16 };
+enum { KSP_MAKE = 0, KSP_SHUT = 1, KSP_IS = 2 };
 enum { KN_NOWAIT = -1, KN_TIMEDOUT = -2, KN_REFUSED = -4, KN_INPROGRESS = -5, KN_RESET = -6 };
 enum { KNI_IP = 7, KNI_WORDS = 24, KO_NONBLOCK = 2048, K_UDP_MAX = 1472, K_ICMP_MAX = 1480,
        K_RING = 32768, NFD = 64 };
@@ -83,6 +90,7 @@ static int kind_of(int fd) {
     int k;
     if (fd < 0 || fd >= NFD) return fail(EBADF);
     if ((k = __c4ix_sys(KS_SOCKINFO, fd, 2, 0)) > 0) return k;
+    if (__c4ix_sys(KS_SOCKPAIR, KSP_IS, fd, 0) > 0) return KK_PAIR;
     return fail(__c4ix_sys(KS_FCNTL, fd, 3, 0) < 0 ? EBADF : ENOTSOCK);
 }
 static int nonblocking(int fd) { int f; f = __c4ix_sys(KS_FCNTL, fd, 3, 0); return f >= 0 && (f & KO_NONBLOCK); }
@@ -110,6 +118,16 @@ static int broken(int fd) {
     p.fd = fd; p.events = POLLOUT; p.revents = 0;
     return poll(&p, 1, 0) == 1 && (p.revents & POLLERR) != 0;
 }
+// FD a socketpair's end that can write no more: shut for writing, or its
+// peer gone (poll's POLLERR, as a pipe's)
+static int pair_broken(int fd) {
+    struct pollfd p;
+    int s;
+    if ((s = __c4ix_sys(KS_SOCKPAIR, KSP_IS, fd, 0)) <= 0) return 0;
+    if (s == 2) return 1;
+    p.fd = fd; p.events = POLLOUT; p.revents = 0;
+    return poll(&p, 1, 0) == 1 && (p.revents & POLLERR) != 0;
+}
 // FD a file (not a device, pipe or socket)
 static int regular(int fd) {
     struct stat a;
@@ -127,6 +145,7 @@ static int io_errno(int fd, int wr) {
     // descriptor" when a 43 MB file outgrew a 160 MB machine's memory
     if (wr && regular(fd)) return ENOSPC;
     if (wr && broken(fd)) return EPIPE;
+    if (wr && pair_broken(fd)) return EPIPE;
     return nonblocking(fd) ? EAGAIN : EBADF;
 }
 int __libc_io_errno(int fd) { return io_errno(fd, 0); }
@@ -223,8 +242,10 @@ int socket(int domain, int type, int proto) {
 // The kernel binds a port (an ICMP socket's ident); the address may be any,
 // loopback or this machine's own
 int bind(int fd, struct sockaddr *sa, socklen_t len) {
-    int ip, port, w[2], r;
-    if (kind_of(fd) < 0 || get_in(sa, len, &ip, &port) < 0) return 0 - 1;
+    int ip, port, w[2], r, k;
+    if ((k = kind_of(fd)) < 0) return 0 - 1;
+    if (k == KK_PAIR) return fail(EINVAL);         // a pair's ends have no names to take
+    if (get_in(sa, len, &ip, &port) < 0) return 0 - 1;
     if (ip && ((ip >> 24) & 255) != 127 && ip != own_ip()) return fail(EADDRNOTAVAIL);
     if (__c4ix_sys(KS_SOCKINFO, fd, 0, (int)w) >= 0 && w[1]) return fail(EINVAL);   // bound already
     // a port below 1024 is root's: EACCES (plan-users' U3)
@@ -275,6 +296,7 @@ static int connected(int r) {
 int connect(int fd, struct sockaddr *sa, socklen_t len) {
     int k, ip, port, st, r, w[2];
     if ((k = kind_of(fd)) < 0) return 0 - 1;
+    if (k == KK_PAIR) return fail(EISCONN);        // connected to its peer from the start
     // AF_UNSPEC: a UDP socket's peer forgotten
     if (sa && len >= 2 && ((struct sockaddr_in *)sa)->sin_family == AF_UNSPEC) {
         if (k != KK_UDP) return fail(EAFNOSUPPORT);
@@ -303,10 +325,60 @@ int connect(int fd, struct sockaddr *sa, socklen_t len) {
     return connected(__c4ix_sys(KS_CONNECT, fd, ip, port));
 }
 
+// ---- socketpair: AF_UNIX SOCK_STREAM, the kernel's two pipes ----
+
+int socketpair(int domain, int type, int proto, int *sv) {
+    int base, fds[2];
+    // AF_INET has no pairs on Linux either: EOPNOTSUPP there too
+    if (domain == AF_INET) return fail(EOPNOTSUPP);
+    if (domain != AF_UNIX) return fail(EAFNOSUPPORT);
+    if (type & ~(15 | SOCK_NONBLOCK | SOCK_CLOEXEC)) return fail(EINVAL);
+    base = type & 15;
+    // datagram and packet pairs are Linux's, not here yet
+    if (base == SOCK_DGRAM || base == SOCK_SEQPACKET) return fail(EOPNOTSUPP);
+    if (base != SOCK_STREAM) return fail(ESOCKTNOSUPPORT);
+    if (proto != 0) return fail(EPROTONOSUPPORT);
+    if (!sv) return fail(EFAULT);
+    if (__c4ix_sys(KS_SOCKPAIR, KSP_MAKE, (int)fds, type & (SOCK_NONBLOCK | SOCK_CLOEXEC)) < 0) return fail(EMFILE);
+    fresh(fds[0], 0);
+    fresh(fds[1], 0);
+    sv[0] = fds[0];
+    sv[1] = fds[1];
+    return 0;
+}
+
+// AF_UNIX's address with no name: its family alone (Linux's length, 2)
+static void put_unix(struct sockaddr *sa, socklen_t *len) {
+    if (!sa || !len) return;
+    if (*len >= (int)sizeof(sa_family_t)) sa->sa_family = AF_UNIX;
+    *len = sizeof(sa_family_t);
+}
+
+// a pair's send and recv: write and read, MSG_DONTWAIT for this call alone,
+// SO_SNDTIMEO and SO_RCVTIMEO as a TCP socket's wait
+static int pair_io(int fd, char *buf, int n, int flags, int wr) {
+    int nb, was, r, ms;
+    was = nonblocking(fd);
+    nb = was || (flags & MSG_DONTWAIT);
+    ms = wr ? o_sndto[fd] : o_rcvto[fd];
+    if (!nb && ms && !wait_fd(fd, wr ? POLLOUT : POLLIN, ms)) return fail(EAGAIN);
+    if (nb && !was) set_nonblocking(fd, 1);
+    r = wr ? write(fd, buf, n) : read(fd, buf, n);
+    if (nb && !was) set_nonblocking(fd, 0);
+    return r;
+}
+
 int shutdown(int fd, int how) {
     int k;
     if ((k = kind_of(fd)) < 0) return 0 - 1;
     if (how < SHUT_RD || how > SHUT_RDWR) return fail(EINVAL);
+    // a pair: SHUT_WR shuts its write side (the peer reads end of file);
+    // SHUT_RD leaves what comes to be read, as a TCP socket's does here
+    if (k == KK_PAIR) {
+        if (how != SHUT_RD && __c4ix_sys(KS_SOCKPAIR, KSP_SHUT, fd, 0) < 0) return fail(ENOTCONN);
+        if (how != SHUT_RD) o_bits[fd] = o_bits[fd] | OB_SHUTWR;
+        return 0;
+    }
     if (k != KK_TCP) return fail(ENOTCONN);
     if (how == SHUT_RD) return 0;               // what comes is still taken; reading it is the caller's choice
     if (__c4ix_sys(KS_SHUTSOCK, fd, 0, 0) < 0) return fail(ENOTCONN);
@@ -315,18 +387,20 @@ int shutdown(int fd, int how) {
 }
 
 int getsockname(int fd, struct sockaddr *sa, socklen_t *len) {
-    int w[2];
-    if (kind_of(fd) < 0) return 0 - 1;
+    int w[2], k;
+    if ((k = kind_of(fd)) < 0) return 0 - 1;
     if (!sa || !len || *len < 0) return fail(EINVAL);
+    if (k == KK_PAIR) { put_unix(sa, len); return 0; }
     if (__c4ix_sys(KS_SOCKINFO, fd, 0, (int)w) < 0) return fail(EBADF);
     put_in(sa, len, w[0] & ALL32, w[1]);
     return 0;
 }
 
 int getpeername(int fd, struct sockaddr *sa, socklen_t *len) {
-    int ip, port;
-    if (kind_of(fd) < 0) return 0 - 1;
+    int ip, port, k;
+    if ((k = kind_of(fd)) < 0) return 0 - 1;
     if (!sa || !len || *len < 0) return fail(EINVAL);
+    if (k == KK_PAIR) { put_unix(sa, len); return 0; }
     if (peer_of(fd, &ip, &port) < 0) return fail(ENOTCONN);
     put_in(sa, len, ip, port);
     return 0;
@@ -413,6 +487,7 @@ ssize_t sendto(int fd, void *buf, size_t n, int flags, struct sockaddr *to, sock
     if ((k = kind_of(fd)) < 0) return 0 - 1;
     if (flags & MSG_OOB) return fail(EOPNOTSUPP);
     if (k == KK_TCP) return tcp_send(fd, (char *)buf, n, flags);
+    if (k == KK_PAIR) return to ? fail(EISCONN) : pair_io(fd, (char *)buf, n, flags, 1);
     if (to) {
         if (get_in(to, tolen, &ip, &port) < 0) return 0 - 1;
         if (!ip) ip = LOOPBACK;
@@ -446,6 +521,11 @@ ssize_t recvfrom(int fd, void *buf, size_t n, int flags, struct sockaddr *from, 
     if ((k = kind_of(fd)) < 0) return 0 - 1;
     if (flags & (MSG_PEEK | MSG_OOB)) return fail(EOPNOTSUPP);
     if (n < 0) return fail(EINVAL);
+    if (k == KK_PAIR) {
+        r = pair_io(fd, (char *)buf, n, flags, 0);
+        if (r >= 0) put_unix(from, fromlen);
+        return r;
+    }
     if (k == KK_TCP) {
         r = tcp_recv(fd, (char *)buf, n, flags);
         if (r >= 0 && from && fromlen && peer_of(fd, &ip, &port) == 0) put_in(from, fromlen, ip, port);
@@ -613,7 +693,7 @@ int getsockopt(int fd, int level, int opt, void *val, socklen_t *len) {
                 else if (st == KN_RESET) v = ECONNRESET;
                 if (v) __c4ix_sys(KS_CONNECT, fd, 0, 0);
             }
-        } else if (opt == SO_TYPE) v = k == KK_TCP ? SOCK_STREAM : (o_bits[fd] & OB_RAW) ? SOCK_RAW : SOCK_DGRAM;
+        } else if (opt == SO_TYPE) v = k == KK_TCP || k == KK_PAIR ? SOCK_STREAM : (o_bits[fd] & OB_RAW) ? SOCK_RAW : SOCK_DGRAM;
         else if (opt == SO_ACCEPTCONN) v = (o_bits[fd] & OB_LISTEN) != 0;
         else if (opt == SO_RCVBUF) v = o_rcvbuf[fd];
         else if (opt == SO_SNDBUF) v = o_sndbuf[fd];

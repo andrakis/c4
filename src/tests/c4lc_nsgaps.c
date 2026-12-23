@@ -3,7 +3,8 @@
 // (utils/idna_props.h), a VLA whose inner size varies (desktop/frames.c),
 // a parameter of function type (libnsfb's plot/generic.c), an attribute
 // after a function's declarator (libnsfb's NSFB_SURFACE_DEF) and data past
-// the 256 KB c4lc's buffer once held (libutf8proc's tables). gcc wrote the
+// the 256 KB c4lc's buffer once held (libutf8proc's tables); and __func__
+// in a static local's initializer (libnslog's NSLOG). gcc wrote the
 // golden (c4lc-nsgaps.txt); the same at any word size: counts are printed,
 // not bytes, since c4's int is the word.
 
@@ -84,6 +85,17 @@ int loops(int n) {
   return s;
 }
 
+// ---- __func__ in a static local's initializer ----
+struct logctx { char *fn; int fnlen; int line; };
+int logged(void) {
+  static struct logctx c = { __PRETTY_FUNCTION__, sizeof(__PRETTY_FUNCTION__) - 1, 3 };
+  static char *name = __func__;
+  static char *other = __FUNCTION__;
+  printf("logged: %s %d %d, ", c.fn, c.fnlen, c.line);
+  printf("%s %s\n", name, other);
+  return c.fnlen;
+}
+
 int main() {
   int i, s = 0, acc = 0;
   printf("data: %d %d %d %d, ", before[0], before[1], before[2], before[3]);
@@ -103,5 +115,6 @@ int main() {
   printf("last %d\n", frames(2, 7));
   printf("fixedrows %d\n", fixedrows(5));
   printf("loops %d\n", loops(3000));
+  printf("logged %d\n", logged());
   return 0;
 }

@@ -4633,6 +4633,62 @@ static int __c4fp_hw() {
 			(set! lex:cnums cn)
 			(+ (p:droplast tokens (list)) hs))
 	tokens)))
+;; ---- the helpers a unit's code needs (2026-12-23) ----
+;;
+;; C4IX's headers say double and long long (prototypes, typedefs), so every
+;; unit that included them had softfp.c's 95 helpers spliced in, and the
+;; long long ones at 32 bits: lexed, parsed and, under -O, walked by the
+;; tree passes in every compile, though the generator compiles only the
+;; helpers a unit calls (helios ~/gate/plans/compiler-speed-investigation.md,
+;; section 9). Now when only the headers say so -- no token of the unit's
+;; own files (any not included with <...>) does -- this first pass leaves
+;; them out, still
+;; numbering their files as the splice did; the generator sets
+;; gen:needhelp if it wants one anyway, and the drivers (c4lc.lisp,
+;; c4sc's body.h) then compile the unit again as before, parse:lean false.
+;; The objects are what the splice made, but for the two static locals of
+;; softfp's __c4fp_hw (asked, has), which every one of them carried unused.
+(define parse:lean true)       ;; the drivers clear it for a second pass
+(define parse:leanfp false)    ;; this pass left out the float helpers
+(define parse:leanll false)    ;; ... the long long ones
+(define p:memnum? (lambda (n l)
+	(if (empty? l) false (if (= (head l) n) true (next p:memnum? n (tail l))))))
+;; a token of the unit's own, not a system header's: the unit's file, or
+;; one it includes as "..." (Busybox's units are a wrapper that does)
+(define p:own? (lambda (t)
+	(if (= (index t 2) nil) false
+	(not (p:memnum? (lex:file-of (index t 2)) lex:sysfiles)))))
+(define p:ownfp? (lambda (ts)
+	(if (empty? ts) false
+	(begin
+		(define k (head (head ts)))
+		(if (if (if (= k 'Float) true (if (= k 'Double) true (p:fptok? k))) (p:own? (head ts)) false) true
+		(next p:ownfp? (tail ts)))))))
+(define p:ownll? (lambda (ts)
+	(if (empty? ts) false
+	(if (if (p:lltok? (head (head ts))) (p:own? (head ts)) false) true
+	(if (empty? (tail ts)) false
+	(if (if (= (head (head ts)) 'Long)
+			(if (= (head (head (tail ts))) 'Long) (p:own? (head ts)) false) false) true
+	(next p:ownll? (tail ts))))))))
+;; the unit's tokens and the helpers it may need: those that say float
+;; splice softfp's, and at 32 bits long long's (which softfp's say too),
+;; unless only the headers say so
+(define p:withhelpers (lambda (tokens)
+	(begin
+		(define fp (p:saysfp? tokens))
+		;; only where the compile drivers number the files (lex:locs): the
+		;; tools that parse alone (c4lc-ast, c4lc-eq) have no generator
+		(define ok (if parse:lean lex:locs false))
+		;; not under -mfpu: float code there calls no helper at 32 bits, so the
+		;; generator could not say that a unit using floats wanted them
+		(set! parse:leanfp (if ok (if fp (if gen:fpu false (not (p:ownfp? tokens))) false) false))
+		(define t1 (if parse:leanfp (begin (p:helperbase "<c4lc softfp>") tokens) (p:withfp tokens)))
+		(define llold (if (= p:WORD 4) (if fp true (p:saysll? tokens)) false))
+		(set! parse:leanll (if ok
+			(if llold (if (if fp parse:leanfp true) (not (p:ownll? tokens)) false) false) false))
+		(if parse:leanll (begin (p:helperbase "<c4lc long long>") t1) (p:withll t1)))))
+
 ;; the tokens without their Eof
 (define p:droplast (lambda (ts acc)
 	(if (empty? (tail ts)) (p:reverse acc)
@@ -4640,7 +4696,7 @@ static int __c4fp_hw() {
 
 (define parse:program (lambda (tokens)
 	(begin
-		(set! p:toks (p:untag (p:withll (p:withfp tokens)) (list)))
+		(set! p:toks (p:untag (p:withhelpers tokens) (list)))
 		(set! p:enums (list))
 		(set! p:enumtags (list))
 		(set! p:staticfns (list))

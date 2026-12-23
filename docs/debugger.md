@@ -286,8 +286,10 @@ packet with the watchpoint's fields and `bt:RET,...;`.
   5 s at a breakpoint, a bare program's RTC_MS moves on less than 100 ms
   and the PIT then ticks every 10 ms; C4IX on the real clock (`--net`)
   reads /proc/uptime less than 100 ms apart across a 5 s stop, and a 4 s
-  wait after it (`top -b -n 2 -d 2`) takes 4 real seconds. On both
-  engines.
+  wait after it (`top -b -n 2 -d 2`) takes 4 real seconds, less only
+  what the machine was behind the real clock before the stop (a start
+  slowed by a busy host, which libjs's pacing makes up; a wait before the
+  stop lets it make up most of that first). On both engines.
 - `test-dbg-bare` (needs KVM): the bare PC. test-dbg-c4ix's session on
   c4pc-host and on c4pc.elf in QEMU, its debugger on COM2 as a TCP port;
   at the end a stop in the kernel, a watchpoint there on its `sched_wake`,

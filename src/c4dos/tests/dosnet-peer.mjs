@@ -7,7 +7,7 @@
 //   - DNS on UDP 53: example.test is 192.0.2.7, anything else NXDOMAIN;
 //   - UDP echo on port 7;
 //   - from --ping-after MS on, it pings --target (10.4.0.6) once a second,
-//     --pings times, and logs each reply: "peer: reply from A seq N".
+//     --pings times, and logs each reply: "peer: reply from A seq N in T ms".
 // Everything it does goes to stdout, a line each.
 //
 //   node dosnet-peer.mjs --port PPORT --to LPORT [--ping-after MS] [--pings N] [--target A.B.C.D]
@@ -23,6 +23,7 @@ const ME = ipn('10.4.0.254'), TARGET = ipn(arg('--target', '10.4.0.6'));
 const MAC = Buffer.from([0x52, 0x54, 0x00, 0xc4, 0x00, 0xfe]);
 const BC = Buffer.alloc(6, 0xff);
 const macs = new Map();          // ip -> mac
+const sentAt = new Map();        // our echo request's seq -> when it went
 const log = s => console.log('peer: ' + s);
 
 const sock = dgram.createSocket('udp4');
@@ -104,7 +105,10 @@ sock.on('message', f => {
       const r = Buffer.from(m); r[0] = 0; r.writeUInt16BE(0, 2); r.writeUInt16BE(~csum(r) & 0xffff, 2);
       log(`echo request from ${ips(src)} seq ${m.readUInt16BE(6)}`);
       ipOut(src, 1, r);
-    } else if (m[0] === 0) log(`reply from ${ips(src)} seq ${m.readUInt16BE(6)}`);
+    } else if (m[0] === 0) {
+      const seq = m.readUInt16BE(6), at = sentAt.get(seq);
+      log(`reply from ${ips(src)} seq ${seq}${at ? ` in ${Date.now() - at} ms` : ''}`);
+    }
     return;
   }
   if (proto === 17 && m.length >= 8) {
@@ -122,7 +126,7 @@ if (PINGS > 0) setTimeout(() => {
     if (!macs.get(TARGET)) { arp(1, TARGET); log(`arp for ${ips(TARGET)}`); }
     const e = Buffer.alloc(16); e[0] = 8; e.writeUInt16BE(0x77, 4); e.writeUInt16BE(seq, 6);
     e.writeUInt16BE(~csum(e) & 0xffff, 2);
-    if (ipOut(TARGET, 1, e)) log(`echo request to ${ips(TARGET)} seq ${seq}`);
+    if (ipOut(TARGET, 1, e)) { sentAt.set(seq, Date.now()); log(`echo request to ${ips(TARGET)} seq ${seq}`); }
   }, 1000);
 }, PING_AFTER);
 process.on('SIGTERM', () => process.exit(0));

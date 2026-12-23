@@ -71,7 +71,7 @@ C4DOS takes no command-line options; it is configured by `CONFIG.SYS`:
 | `DEVICE=HEAP.SYS` | each program gets a heap generation of its own, released when it is unloaded (libjs's heap) |
 | `DEVICE=REDIR.SYS [TAP]` | `>`, `>>`, `<` and `|` at the prompt; `TAP` also catches what a program prints for itself, where the machine has a console tap |
 
-Any other `DEVICE=NAME [ARGS]` line loads NAME, a `.c4r` driver of its own, which stays resident (API v9, C4DOS 1.1: `docs/c4dos-design.md`); `DEVICE=NET.SYS` is the network (`src/c4dos/net/`). A name that is no file gets DOS 6's "Bad or missing".
+Any other `DEVICE=NAME [ARGS]` line loads NAME, a `.c4r` driver of its own, which stays resident (API v9, C4DOS 1.1: `docs/c4dos-design.md`); `DEVICE=NET.SYS` is the network (`src/c4dos/net/`, its README). A name that is no file gets DOS 6's "Bad or missing".
 
 Commands at the prompt: `DIR [/P]`, `TYPE`, `COPY`, `DEL`/`ERASE`,
 `CD`/`CHDIR`, `MD`/`MKDIR`, `RD`/`RMDIR`, `PATH`, `APPEND`, `RUN

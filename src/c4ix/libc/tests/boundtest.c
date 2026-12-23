@@ -43,7 +43,7 @@ enum { K_WRITE = 200, K_READ = 201, K_OPEN = 202, K_SPAWN = 206, K_WAIT = 207, K
        K_STATFS = 251, K_CHMOD = 253, K_LSEEK64 = 256, K_SENDTO = 260, K_RECVFROM = 261, K_NETCTL = 262, K_ACCEPT = 265,
        K_POLL = 267, K_FUTEX = 268, K_FCNTL = 269, K_SOCKINFO = 270, K_ALARM = 271, K_READLINK = 272, K_CHROOT = 276,
        K_HOSTNAME = 277, K_GETRANDOM = 278, K_CLOCK = 279, K_TTY = 281, K_TASKARGS = 282, K_SYMLINK = 284, K_LSTAT = 285,
-       K_REALPATH = 286, K_UTIME = 287, K_FDPATH = 290, K_MKNOD = 291, K_CRED = 300, K_ACCESS = 301,
+       K_REALPATH = 286, K_UTIME = 287, K_FDPATH = 290, K_MKNOD = 291, K_CRED = 300, K_ACCESS = 301, K_MMAN = 302,
        C_SYMBOL = 128, C_AWAIT = 133, C_EXPORT_UPDATE = 135, C_START = 138, C_NAME = 150,
        C_PUT = 156, C_GET = 157, C_UNLINK = 158 };
 enum { W = sizeof(int), NBAD = 8, BLOCK = 12288 };
@@ -143,6 +143,49 @@ static void ptrin(char *name, int num, int a, int n, int wr) {
     rec[n] = was;
 }
 
+// mmap's calls over what is not her maps (src/c4ix/mmap.c): the kernel's
+// memory, memory given back, her own code, her stack, her heap -- a fixed
+// map there, or an unmap, a protect, a sync or an advice of it: each refused,
+// and nothing of hers changed (she runs on)
+static void maps() {
+    int w[6], k, op, n, no, r, at[8], na;
+    char *p;
+    na = 0;
+    k = 0;
+    while (k < nwrite && na < 6) { at[na++] = bad[k] & ~4095; ++k; }
+    at[na++] = (int)&k & ~4095;                     // her stack
+    at[na++] = edge & ~4095;                        // her heap (sbrk's blocks)
+    n = 0; no = 0;
+    op = 0;
+    while (op < 5) {
+        k = 0;
+        while (k < na) {
+            w[0] = at[k]; w[1] = 4096; w[2] = op == 3 ? 4 : op == 4 ? 4 : 3;
+            w[3] = op == 0 ? 2 | 16 | 32 : 0; w[4] = -1; w[5] = 0;
+            r = __c4ix_sys(K_MMAN, op, (int)w, 0);
+            ++n;
+            if (r < 0) ++no;
+            else { printf("%s: mmap's operation %d over address %d: %d\n", me, op, k, r); fflush(stdout); }
+            ++k;
+        }
+        ++op;
+    }
+    printf("%s: mmap's calls over what is not her maps: %d of %d refused\n", me, no, n);
+    // ... and a map of her own after them, which works
+    w[0] = 0; w[1] = 8192; w[2] = 3; w[3] = 2 | 32; w[4] = -1; w[5] = 0;
+    p = (char *)__c4ix_sys(K_MMAN, 0, (int)w, 0);
+    if ((int)p < 0 && (int)p > -4096) says("a map of her own after them", "refused");
+    else {
+        p[0] = 1; p[8191] = 2;
+        // free() of a map does nothing: it is mmap.c's, not the heap's
+        op_free((int)p);
+        p[4096] = 3;
+        w[0] = (int)p;
+        says("a map of her own after them", p[0] == 1 && p[8191] == 2 && p[4096] == 3 && __c4ix_sys(K_MMAN, 1, (int)w, 0) == 0 ?
+            "made, used, free() of it nothing, unmapped" : "not as it should be");
+    }
+}
+
 static void pointers() {
     char *vec[3];
     int k, r, pid, st;
@@ -208,6 +251,9 @@ static void pointers() {
     ptr("cred, get", K_CRED, 1, 0, 0, 1, 1);
     ptr("cred, setresuid", K_CRED, 2, 0, 0, 1, 0);
     ptr("cred, getgroups", K_CRED, 4, 0, 32, 1, 1);
+    // mmap's record (src/c4ix/mmap.c): each operation's
+    k = 0;
+    while (k < 5) { ptr("mman", K_MMAN, k, 0, 0, 1, 0); ++k; }
     // a program's name, its arguments, and each of them
     ptr("spawn", K_SPAWN, 0, 0, 0, 0, 0);
     ptr("spawn", K_SPAWN, (int)"/bin/uhello", 1, 0, 2, 0);
@@ -544,6 +590,7 @@ static void user(char *part) {
     openpty(&m, &fd_pty, 0, 0, 0);
     pipe(p); fd_pipe = p[1];
     if (!part || !strcmp(part, "pointers")) pointers();
+    if (!part || !strcmp(part, "maps")) maps();
     if (!part || !strcmp(part, "lengths")) lengths();
     if (!part || !strcmp(part, "formats")) formats();
     if (!part || !strcmp(part, "images")) images();

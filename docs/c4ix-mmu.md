@@ -1102,9 +1102,25 @@ c4pc, the ISO, the page):
   An object cannot grow while it has views (the addresses after it may be
   another's): a view past its end is ENOMEM, and so is one the window has
   no addresses for -- the window is every task's memory and swap
-  together, 256 MB. MAP_FIXED with MAP_SHARED is EINVAL. An object's pages
-  neither go out nor move: every space that has one would have to be
-  told first.
+  together, 256 MB. MAP_FIXED with MAP_SHARED is EINVAL.
+- **An object's pages go out and move** as a task's do, with every space
+  that has one told. The object keeps a list of its views (each task's
+  pieces of it, `mblk.views`, kept as views are made and go, with the
+  kernel lock held), and the clock and the movers, which run with it held
+  too, walk it (`mm_viewtask`, `mmu_objviews`): a page used in any view
+  since the hand last passed stays, its PTE_A cleared in all; else every
+  view's entry is saved and emptied, each space shot down, and then the
+  frame is put out (`mmu_objout`) or copied, and a moved page's entries
+  written again with its new frame (`mmu_objmove`). A shootdown that fails
+  puts every entry back, and the page stays. A fault in any view brings
+  it back and maps it there; the others map it as they touch it. A page
+  mapped in more than `MMU_OBJVIEWS` (32) spaces, or in one of a task that
+  may not page now (TF_PAGEOK), stays in memory, and dmesg counts the
+  first (once a thousand). What changed in a page is its sum's to say, not
+  its D bits, so a page that went out and came back is written back as one
+  that did not. A file's clean pages go to swap like the rest; dropping
+  them and reading them from the file again would save the slots, and is
+  for later.
 
 **Without the MMU, or with no window**, a map is made at the call: a block
 of the task's memory, whole pages from a page, filled when it is made --
@@ -1125,6 +1141,8 @@ shared maps, and `ftruncate` makes what they had past the new end zeros.
 Past a file's end a map reads zeros (no SIGBUS), and nothing past it is
 written back.
 
+`free()` of a map does nothing: its region is mmap.c's, not the heap's
+(`umem_free` leaves it), and `munmap` still takes it back.
 A map of a pipe, a socket, a terminal, `/proc` or a host file is ENODEV;
 `/dev/zero` is an anonymous map. `madvise(MADV_DONTNEED)` makes a private
 map's pages as they were made again; the other advice is taken and does
@@ -1136,7 +1154,12 @@ libc's: an `lseek` there and back.
 `mmaptest` (`src/c4ix/libc/tests/mmaptest.c`) prints what Linux's mmap
 does (`mmaptest.txt`, made with gcc); `make test-c4ix-mmap` holds C4IX to
 it at 32 and 64 bits: without the MMU (the cases with a child left out),
-and with it on one processor and two, every case.
+and with it on one processor and two, every case; `make test-c4ix-mmapjs`
+under libjs's cli.js, with the MMU and without. `make test-c4ix-mmapswap`
+maps a disk's file bigger than the memory (48 MB on a 32 MB machine at 32
+bits, 80 MB on 64 MB at 64), on one processor and two: private, shared,
+two readers while a third fills memory, written whole and synced, and a
+view's stores put out and synced from another process's view.
 
 ## 12. Measurements
 

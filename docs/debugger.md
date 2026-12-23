@@ -1,17 +1,18 @@
 # The debugger
 
 A debugger built into the engines: libjs (node, and later the page) and
-c4pc (c4pc-host, and later the bare PC). One debugger sees the C4IX
+c4pc (c4pc-host, and c4pc.elf on the bare PC). One debugger sees the C4IX
 kernel, every task, every CPU and the devices, and needs nothing from the
-guest to stop it. The plan, with what is still to come (time while
-paused, the page's panel, VS Code, COM2 on the bare PC, variable names),
-is `~/gate/plans/plan-debugger.md` on helios.
+guest to stop it. The plan, with what is still to come (the page's
+panel, VS Code, variable names), is `~/gate/plans/plan-debugger.md` on
+helios.
 
-What is built (D0-D5): breakpoints, stepping by instruction and by source
+What is built (D0-D7): breakpoints, stepping by instruction and by source
 line, finish, backtraces, registers and memory, on both engines; C4IX's
-tasks, programs and shared libraries under its MMU; several CPUs; and
+tasks, programs and shared libraries under its MMU; several CPUs;
 watchpoints, tracepoints, the machine's halts caught, and the ring of the
-last branches.
+last branches; time that stands still while the machine is stopped; and
+the bare PC, its debugger on COM2.
 
 ## Using it
 
@@ -117,6 +118,32 @@ they all do.
   asleep, halted, off, or (on threads) not parked in time.
 - `break LOC cpu N` stops only on CPU N.
 
+### The bare PC
+
+c4pc.elf's debugger is on COM2 (COM1 is the console), at 115200:
+`--debug com2` on its command line, `--debug-wait` as above. In QEMU,
+COM2 can be a TCP port, which c4dbg attaches to as to c4pc-host's:
+
+    qemu-system-i386 -accel kvm -cpu host -m 512 -display none \
+      -serial file:com1.txt -serial tcp:127.0.0.1:4444,server=on,wait=on \
+      -kernel c4pc.elf -append "--mmu -m 64 --debug com2 --debug-wait" \
+      -initrd "src/c4bb/images/c4ix32.c4r,disk.tar drive"
+    node tools/c4dbg.mjs --port 4444
+
+- `wait=on` starts the PC when c4dbg comes, so nothing it sends is lost
+  to a PC not yet listening. VirtualBox's and VMware's COM2 can be a TCP
+  server or a pipe too; a real PC's is a cable, to a host's serial port
+  (`socat TCP-LISTEN:4444 /dev/ttyS0,raw,b115200` makes it a port).
+- On GRUB's ISO the image's path is GRUB's (`/boot/...`): give c4dbg
+  `--image` with the host's copy.
+- A line has no client coming or going. c4dbg says `D` (detach) when it
+  quits, so the machine runs on with nothing set; a client that comes,
+  after one that died without saying so, starts clean (`qSupported`).
+- The hypervisor's guests wait while VM 0 is stopped. The debugger sees
+  VM 0 alone (D12, guest machines, is still to come).
+- Memory comes at 11 KB a second: `x` of a large range, or a first `bt`
+  under C4IX (its tasks' tables), takes a moment.
+
 ### Time while stopped
 
 A stopped machine's clocks stand still, as if no time had passed: when it
@@ -204,7 +231,7 @@ own (`qC4.*`) where none does. Numbers are hex. Threads are CPUs, from 1.
 | packet | answer |
 |---|---|
 | `?` | the last stop; of a running machine, it stops it and answers when stopped |
-| `qSupported`, `QStartNoAckMode` | as gdb's |
+| `qSupported`, `QStartNoAckMode` | as gdb's; `qSupported` is a client beginning: what one before it set goes |
 | `qfThreadInfo`, `qsThreadInfo`, `qC`, `Hg N` | the CPUs, the current one, choose one |
 | `qC4.Info` | `engine:libjs|c4pc;word:4|8;cpus:N;mmu:0|1;loops:0|1;` |
 | `qC4.Regs` | the names, in `g`'s order: `pc,sp,bp,a,mode,cpu,cycle,traph,interval,ptbr,udir,task` |
@@ -261,3 +288,9 @@ packet with the watchpoint's fields and `bt:RET,...;`.
   reads /proc/uptime less than 100 ms apart across a 5 s stop, and a 4 s
   wait after it (`top -b -n 2 -d 2`) takes 4 real seconds. On both
   engines.
+- `test-dbg-bare` (needs KVM): the bare PC. test-dbg-c4ix's session on
+  c4pc-host and on c4pc.elf in QEMU, its debugger on COM2 as a TCP port;
+  at the end a stop in the kernel, a watchpoint there on its `sched_wake`,
+  which the scheduler writes on the way back to cat, `bt` and `stepi`
+  there, and the machine off. Both on the machine's own clock, the
+  transcripts the same.

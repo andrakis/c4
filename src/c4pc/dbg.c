@@ -675,7 +675,10 @@ static void packet(dbgst *d, char *p) {
     if (d->running) { d->pending = 1; d->pause_req = 1; return; }
     reply(d, d->last[0] ? d->last : "S05"); return;
   }
-  if (starts(p, "qSupported")) { d->catches = DEFAULT_CATCHES; reply(d, "PacketSize=4000;QStartNoAckMode+;qC4+"); return; }
+  /* a client beginning: what one before it set goes (on a socket its going
+   * did that already; on a serial line, as c4pc.elf's, nothing says one
+   * went: pc.c), and the machine's halts are caught for it */
+  if (starts(p, "qSupported")) { clear_all(d); d->catches = DEFAULT_CATCHES; reply(d, "PacketSize=4000;QStartNoAckMode+;qC4+"); return; }
   if (!strcmp(p, "QStartNoAckMode")) { reply(d, "OK"); d->acks = 0; return; }
   if (!strcmp(p, "qfThreadInfo")) {
     out_c(d, 'm');

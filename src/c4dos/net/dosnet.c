@@ -10,6 +10,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <unistd.h>
 #include "dosnet.h"
 #include "dosnetc.h"
@@ -154,9 +155,37 @@ int dn_dnsq(char *name, int server) {
 
 // HOST's address: a dotted one, localhost, a machine the switch knows, or
 // DNS's, asked of the card's (or IFCONFIG's) server; 0 none
+// NAME in a HOSTS file, as Windows' and /etc/hosts: a line each, an
+// address and its names, # a comment. \NET\HOSTS, then the current
+// directory's. 0 not there
+static int hosts(char *name) {
+    char l[256], *p, *w, *ip;
+    FILE *f;
+    int k, a;
+    for (k = 0; k < 2; k++) {
+        if (!(f = fopen(k ? "HOSTS" : "\\NET\\HOSTS", "r"))) continue;
+        while (fgets(l, sizeof l, f)) {
+            if ((p = strchr(l, '#'))) *p = 0;
+            ip = 0;
+            p = l;
+            while (1) {
+                while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
+                if (!*p) break;
+                w = p;
+                while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') ++p;
+                if (*p) *p++ = 0;
+                if (!ip) ip = w;
+                else if (!strcasecmp(w, name) && (a = ((int (*)(char *))net[NETT_RESOLVE])(ip))) { fclose(f); return a; }
+            }
+        }
+        fclose(f);
+    }
+    return 0;
+}
 int dn_resolve(char *name) {
     int a, v[NETI_WORDS];
     if ((a = ((int (*)(char *))net[NETT_RESOLVE])(name))) return a;
+    if ((a = hosts(name))) return a;
     if (dn_ifinfo(v, NETI_WORDS) < NETI_WORDS || !v[NETI_DNS]) return 0;
     return dn_dnsq(name, v[NETI_DNS]);
 }
@@ -241,12 +270,16 @@ int dn_drain(int s, int ms) {
 // ---- a connection read a line at a time (N4: HTTP, FTP) ----
 
 // R reads connection S from now on
-void dn_rd_init(struct dn_rd *r, int s) { r->s = s; r->pos = 0; r->len = 0; r->end = 0; r->ln = 0; }
+void dn_rd_init(struct dn_rd *r, int s) { r->s = s; r->pos = 0; r->len = 0; r->end = 0; r->ln = 0; r->rx = 0; r->ctx = 0; }
+// ... and its bytes from RX(CTX, ...) from now on (FETCH's TLS), what R
+// holds already kept
+void dn_rd_from(struct dn_rd *r, int (*rx)(void *, char *, int, int), void *ctx) { r->rx = rx; r->ctx = ctx; }
 // more bytes into R's buffer: 1, 0 at the end, NET_TIMEDOUT, -1
 static int rd_fill(struct dn_rd *r, int deadline) {
     int n;
     if (r->end) return 0;
-    n = dn_recv_until(r->s, r->b, DN_RDBUF, deadline);
+    if (r->rx) n = r->rx(r->ctx, r->b, DN_RDBUF, deadline);
+    else n = dn_recv_until(r->s, r->b, DN_RDBUF, deadline);
     if (n == 0) { r->end = 1; return 0; }
     if (n < 0) return n;
     r->pos = 0;

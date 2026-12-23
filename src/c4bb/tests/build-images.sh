@@ -936,6 +936,9 @@ if ls .grin/*.c4o > /dev/null 2>&1 && ls .libc-bare/*.c4o > /dev/null 2>&1 && [ 
         for p in ifconfig ipconfig ping nslookup dhcp nc netstat fetch ftp ftpd; do
             [ -f .dosnet/$p.c4r ] && cp .dosnet/$p.c4r $LJDOS/NET/
         done
+        # the roots FETCH's https trusts (N7): the same bundle as C4IX's
+        # /etc/ssl/certs (third_party/ca-certificates)
+        cp third_party/ca-certificates/ca-certificates.crt $LJDOS/NET/CACERTS.CRT
         for app in nstatus nping ndown nftp nftpd; do
             [ -f .grinapp/$app.c4r ] && cp .grinapp/$app.c4r $LJDOS/GRIN/
         done

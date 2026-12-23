@@ -3053,12 +3053,29 @@ DOSNET_CC   := $(call lc32,-c 400000) -O $(IMG_G) -c -fno-builtin -I src/c4ix/li
 .dosnet/%.c4r: .dosnet/%.c4o libc-bare-objs c4rlink32
 	./c4rlink32 $< --start-lib .libc-bare/libc-*.c4o -o $@ > /dev/null
 # the programs that wait, resolve names or spell addresses link dosnet.c too
-DOSNET_DN   := ping nslookup dhcp nc netstat fetch ftp
+DOSNET_DN   := ping nslookup dhcp nc netstat ftp
 $(DOSNET_DN:%=.dosnet/%.c4r): .dosnet/%.c4r: .dosnet/%.c4o .dosnet/dosnet.c4o libc-bare-objs c4rlink32
 	./c4rlink32 $< .dosnet/dosnet.c4o --start-lib .libc-bare/libc-*.c4o -o $@ > /dev/null
 # FTPD's server is ftpdcore.c, which grin's FTP Server window runs too
 .dosnet/ftpd.c4r: .dosnet/ftpd.c4o .dosnet/ftpdcore.c4o .dosnet/dosnet.c4o libc-bare-objs c4rlink32
 	./c4rlink32 $< .dosnet/ftpdcore.c4o .dosnet/dosnet.c4o --start-lib .libc-bare/libc-*.c4o -o $@ > /dev/null
+# FETCH speaks https (N7): C4IX's libtls (src/c4ix/tls/tls.c, built with
+# -D TLS_C4DOS) over dosnet (dostls.c), and BearSSL, whose units
+# tools/br-build.sh compiles (no programs linked: BR_LINK=none) and FETCH
+# links as library members, as C4IX's fetch does
+DOSNET_BR    := $(shell sed -n 's/^lib //p' third_party/bearssl/FILES 2> /dev/null)
+DOSNET_BRSRC := $(shell find third_party/bearssl/src third_party/bearssl/inc -name '*.[ch]' 2> /dev/null) src/c4ix/tls/tlsaccel.c src/c4ix/tls/tlsaccel.h
+DOSNET_TLSCC = -O $(IMG_G) -conforming -fno-builtin -c -D __c4__ -D TLS_C4DOS -I third_party/bearssl/inc -I third_party/bearssl/src \
+               -I src/c4ix/libc/include -I src/c4ix/include -I src/c4ix/tls -I src/c4dos/net -I .
+.dosnet/br32/stamp: $(DOSNET_BRSRC) | c4sc-host32 c4rlink32
+	JOBS=$${ARGUS_CORES:-3} BR_LINK=none bash tools/br-build.sh 32 /dev/null .dosnet/br32out .dosnet/br32
+	@touch $@
+.dosnet/tls.c4o: src/c4ix/tls/tls.c src/c4ix/libc/include/tls.h src/c4dos/net/dostls.h $(C4LC_LISP) .img_g | $(LC32_BIN)
+	@mkdir -p .dosnet
+	$(call lc32,-c 400000) $(DOSNET_TLSCC) $< $@ > /dev/null
+.dosnet/fetch.c4r: .dosnet/fetch.c4o .dosnet/dostls.c4o .dosnet/tls.c4o .dosnet/dosnet.c4o .dosnet/br32/stamp libc-bare-objs c4rlink32
+	./c4rlink32 $< .dosnet/dostls.c4o .dosnet/tls.c4o .dosnet/br32/src_c4ix_tls_tlsaccel.c4o .dosnet/dosnet.c4o \
+	  --start-lib $(foreach p,$(DOSNET_BR),.dosnet/br32/$(subst /,_,third_party/bearssl/$(p:.c=)).c4o) .libc-bare/libc-*.c4o -o $@ > /dev/null
 dosnet32: .dosnet/NET.SYS $(filter-out .dosnet/netsys.c4r,$(DOSNET:%=.dosnet/%.c4r))
 PHONY += dosnet32
 # ---- grin, its applications, the bare libc and C4DOS's network at 64 bits
@@ -3109,6 +3126,15 @@ $(DOSNET_DN:%=.dosnet64/%.c4r): .dosnet64/%.c4r: .dosnet64/%.c4o .dosnet64/dosne
 	$(C4RLINK) $< .dosnet64/dosnet.c4o --start-lib .libc-bare64/libc-*.c4o -o $@ > /dev/null
 .dosnet64/ftpd.c4r: .dosnet64/ftpd.c4o .dosnet64/ftpdcore.c4o .dosnet64/dosnet.c4o libc-bare64-objs $(C4RLINK)
 	$(C4RLINK) $< .dosnet64/ftpdcore.c4o .dosnet64/dosnet.c4o --start-lib .libc-bare64/libc-*.c4o -o $@ > /dev/null
+.dosnet64/br64/stamp: $(DOSNET_BRSRC) | c4sc-host $(C4RLINK)
+	JOBS=$${ARGUS_CORES:-3} BR_LINK=none bash tools/br-build.sh 64 /dev/null .dosnet64/br64out .dosnet64/br64
+	@touch $@
+.dosnet64/tls.c4o: src/c4ix/tls/tls.c src/c4ix/libc/include/tls.h src/c4dos/net/dostls.h $(C4LC_LISP) .img_g | $(LC64_BIN)
+	@mkdir -p .dosnet64
+	$(call lc64,-c 400000) $(DOSNET_TLSCC) $< $@ > /dev/null
+.dosnet64/fetch.c4r: .dosnet64/fetch.c4o .dosnet64/dostls.c4o .dosnet64/tls.c4o .dosnet64/dosnet.c4o .dosnet64/br64/stamp libc-bare64-objs $(C4RLINK)
+	$(C4RLINK) $< .dosnet64/dostls.c4o .dosnet64/tls.c4o .dosnet64/br64/src_c4ix_tls_tlsaccel.c4o .dosnet64/dosnet.c4o \
+	  --start-lib $(foreach p,$(DOSNET_BR),.dosnet64/br64/$(subst /,_,third_party/bearssl/$(p:.c=)).c4o) .libc-bare64/libc-*.c4o -o $@ > /dev/null
 $(filter-out .grinapp64/nftpd.c4r,$(GRIN_NETAPPS:%=.grinapp64/%.c4r)): .grinapp64/%.c4r: .grinapp64/%.c4o .grinapp64/import.c4o .dosnet64/dosnet.c4o libc-bare64-objs $(C4RLINK)
 	$(C4RLINK) $< .grinapp64/import.c4o .dosnet64/dosnet.c4o --start-lib .libc-bare64/libc-*.c4o -o $@ > /dev/null
 .grinapp64/nftpd.c4r: .grinapp64/nftpd.c4o .grinapp64/import.c4o .dosnet64/ftpdcore.c4o .dosnet64/dosnet.c4o libc-bare64-objs $(C4RLINK)
@@ -3132,6 +3158,12 @@ PHONY += test-grin64
 test-c4dos-net: c4dos32.c4r dosnet32 c4bb-images c4pc-host
 	bash src/c4dos/tests/test-c4dos-net.sh
 PHONY += test-c4dos-net
+# test-c4dos-tls: FETCH over https (N7) at 32 and 64 bits, against
+# test-tls's servers and test CA, through a QEMU's user network; the
+# accelerators on and off; no random numbers refused
+test-c4dos-tls: c4dos32.c4r c4dos-clock.c4r dosnet32 dosnet64 c4pc-host c4pc-host64w
+	bash src/c4dos/tests/test-c4dos-tls.sh
+PHONY += test-c4dos-tls
 # test-persist: the saves that outlast the page (docs/grin-plan.md 3.8):
 # Doom on the bare machine saves to drive 1 and loads it back on the next
 # boot; Doom under C4DOS saves to B: (HOME=B:), and the stores stay apart

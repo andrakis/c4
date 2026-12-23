@@ -28,6 +28,7 @@ DEVICE=NET.SYS [IP=a.b.c.d/n] [GW=a.b.c.d] [DNS=a.b.c.d] [SOCKETS=n] [WIN=n] [QU
 | `netsys.c` | the driver: the card, ARP, IPv4, ICMP echo (answered here), UDP, TCP, loopback, and sockets. The protocol code is C4IX's (`src/c4ix/net.c`), with the same names; TCP cut down for windows of `WIN` bytes (8 KB): no window scaling, SACK or segments held out of order |
 | `dosnet.h` | its table, as a program sees it: `drv_get("NET")` (DOS's API v9, slot 37) |
 | `dosnet.c`, `dosnetc.h` | linked into the programs that wait: deadline receives, sleeps that keep the stack going, DNS, a name's address, TCP's waits, a connection read a line at a time (waiting, or not: `dn_rd_poll`), POSIX cksum |
+| `dostls.c`, `dostls.h` | (N7) what C4IX's `tls.c`, built with `-D TLS_C4DOS`, asks of the machine: NET.SYS's socket through dosnet, a name to dial, the world window's random numbers' strength; FETCH's reader over TLS |
 | `ftpdcore.c`, `ftpdcore.h` | FTPD's server, a step at a time (`ftpd_poll`): what FTPD runs in a loop, and grin's FTP Server window from a timer |
 
 **Cooperative.** Nothing interrupts. The stack runs when a program calls

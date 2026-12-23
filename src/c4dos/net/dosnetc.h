@@ -13,7 +13,7 @@ int dn_now(void);               // the machine's ms
 void dn_sleep(int ms);          // the stack looked at meanwhile
 char *dn_ipstr(int a, char *out);
 int dn_dnsq(char *name, int server);
-int dn_resolve(char *name);     // dotted, localhost, the switch's machines, DNS; 0 none
+int dn_resolve(char *name);     // dotted, localhost, HOSTS (\NET\HOSTS, then the current directory's), the switch's machines, DNS; 0 none
 // TCP (N3)
 int dn_connect(int ip, int port, int ms);          // the socket, NET_REFUSED, NET_TIMEDOUT, -1
 int dn_tcp_listen(int port, int backlog);          // the listener, -1
@@ -29,8 +29,11 @@ int dn_state(int s, int *out);                     // NETST_WORDS
 int dn_drain(int s, int ms);
 // a connection read a line at a time (N4)
 enum { DN_RDBUF = 2048, DN_LINE = 600 };
-struct dn_rd { int s, pos, len, end, ln; char b[DN_RDBUF]; char l[DN_LINE]; };
+// rx: where the bytes come from, if not the socket's receive (FETCH's TLS:
+// tls_read); it answers as dn_recv_until does. dn_rd_poll reads the socket.
+struct dn_rd { int s, pos, len, end, ln; int (*rx)(void *ctx, char *buf, int len, int deadline); void *ctx; char b[DN_RDBUF]; char l[DN_LINE]; };
 void dn_rd_init(struct dn_rd *r, int s);
+void dn_rd_from(struct dn_rd *r, int (*rx)(void *, char *, int, int), void *ctx);
 int dn_rd_line(struct dn_rd *r, char *line, int max, int deadline);   // length; -1 end, NET_TIMEDOUT, -3 too long
 int dn_rd_read(struct dn_rd *r, char *buf, int len, int deadline);    // bytes, 0 end, NET_TIMEDOUT, -1
 int dn_rd_poll(struct dn_rd *r, char *line, int max);   // never waits: a whole line's length, NET_AGAIN (a part kept), -1 end, -3 too long

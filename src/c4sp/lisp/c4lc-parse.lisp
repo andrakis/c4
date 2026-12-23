@@ -2224,6 +2224,12 @@
 	(begin
 		(define k (p:kind))
 		(if (= k 'Lbrace) (p:braceinit)
+		;; __func__ alone in a global's or a static local's initializer: the
+		;; function's name, a string, as it is in an expression (p:idexpr).
+		;; libnslog's NSLOG has a static local whose initializer holds
+		;; __PRETTY_FUNCTION__ and its sizeof (NetSurf, plan-netsurf)
+		(if (if (= k 'Id) (if p:inlocal false (if (p:funcname? (p:value)) (not (= p:curfn "")) false)) false)
+			(begin (p:advance) (list 'str p:curfn))
 		(if (if (p:lltok? k) (p:ilend? (head (head (tail p:toks)))) false) (p:llnumtok)
 		(if (if p:inlocal (p:exprleaf?) false) (list 'expr (p:expr 1))
 		(if (if p:inlocal false (p:foldleaf?)) (p:foldinit)
@@ -2246,7 +2252,7 @@
 				(define fn (p:srename (p:value)))
 				(p:advance)
 				(list 'name fn))
-		(p:initconst)))))))))))))
+		(p:initconst))))))))))))))
 ;; A local's brace list (M7b): as a global's, but a leaf that is no
 ;; constant is (expr E), which c4lc-gen's g:localaggr stores when the
 ;; declaration runs. A leaf is an expression when it starts with &, or

@@ -1244,7 +1244,7 @@ C4SC_BACK_DIFF := c4_jailbreak factorial hello puts reverse \
                   c4lc_m4 c4lc_m4q c4lc_m4v c4lc_m7 c4lc_ll c4lc_m9 c4lc_m9lc \
                   c4lc_m10 c4lc_m10lc c4lc_m11lc c4lc_m12lc c4lc_m13lc \
                   c4lc_linit c4lc_linitlc c4lc_h16 c4lc_u8 c4lc_u32 c4lc_uint \
-                  c4lc_vla c4lc_wstr
+                  c4lc_vla c4lc_wstr c4lc_nsgaps
 test-c4sc-back: c4sc-host c4sp $(C4RLINK) $(C4M)
 	@fail=0; for b in $(C4SC_BACK_DIFF); do \
 	   f=$(TESTS)/$$b.c; \
@@ -4899,6 +4899,32 @@ test-c4lc-vla: c4sp $(LC32_BIN) $(LC64_BIN) c4m c4m32 c4th
 	@rm -f .vla_i.c4r .vla64.c4r .vla32.c4r .vla_fc.c4r .vla_fc.c
 	@echo "test-c4lc-vla: OK"
 PHONY += test-c4lc-vla
+
+# what NetSurf's sources asked of c4lc (src/tests/c4lc_nsgaps.c,
+# plan-netsurf): a chain of designators, `.p.q = X`; a local VLA whose
+# inner size varies, `int w[cols][rows]`; a parameter of function type,
+# `void (fn)(int)`; an attribute after a function's declarator, on a
+# prototype only; data past 256 KB. gcc's golden, the same at both sizes;
+# the Lisp c4lc at 64 bits, lc64 and lc32, plain, -O and -minline. A value
+# after a chain, `.a.x = 1, 2`, is refused by name: c4lc cannot say where
+# C puts it.
+test-c4lc-nsgaps: c4sp $(LC32_BIN) $(LC64_BIN) c4m c4m32
+	@for f in "" "-O" "-minline"; do \
+	  ./c4sp src/c4sp/lisp/c4lc.lisp $$f $(TESTS)/c4lc_nsgaps.c .nsg_i.c4r > /dev/null && \
+	  ./c4m load-c4r.c -- .nsg_i.c4r < /dev/null | cmp - src/c4sp/tests/expected/c4lc-nsgaps.txt && \
+	  $(call lc64,) $$f $(TESTS)/c4lc_nsgaps.c .nsg64.c4r > /dev/null && \
+	  ./c4m load-c4r.c -- .nsg64.c4r < /dev/null | cmp - src/c4sp/tests/expected/c4lc-nsgaps.txt && \
+	  $(call lc32,) $$f $(TESTS)/c4lc_nsgaps.c .nsg32.c4r > /dev/null && \
+	  ./c4m32 load-c4r.c -- .nsg32.c4r < /dev/null | cmp - src/c4sp/tests/expected/c4lc-nsgaps.txt || \
+	  { echo "test-c4lc-nsgaps: FAILED with '$$f'"; exit 1; }; \
+	  echo "  nsgaps ok, gcc's answers at 32 and 64 bits: c4lc $$f"; done
+	@printf 'struct p { int x, y; };\nstruct b { struct p a; int t; } v = { .a.x = 1, 2 };\n' > .nsg_r.c
+	@$(call lc32,) .nsg_r.c .nsg_r.c4r 2>&1 | grep -q 'a value after a chain of designators' \
+	  || { echo "test-c4lc-nsgaps: c4lc took a value after a chain"; exit 1; }
+	@echo "  a value after a chain of designators refused, by name"
+	@rm -f .nsg_i.c4r .nsg64.c4r .nsg32.c4r .nsg_r.c .nsg_r.c4r
+	@echo "test-c4lc-nsgaps: OK"
+PHONY += test-c4lc-nsgaps
 
 test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.c4r \
            $(LC32_BIN) $(LC64_BIN) c4m32 c4rlink32 $(C4RDUMP) c4mp $(FW_C4R)

@@ -1465,7 +1465,9 @@
 		(begin
 			(define e (p:expr 21))
 			(if (= (head e) 'var) (p:sizeofname (p:second e))
-			(list 'sizeofe e)))))))
+			(begin
+				(define rs (p:vlarowsize e))
+				(if rs rs (list 'sizeofe e)))))))))
 
 ;; parenthesized: cast, or (expr[, expr...]). A cast begins with a
 ;; type keyword or a typedef name -- the registries disambiguate
@@ -1643,7 +1645,7 @@
 				(p:advance)
 				(define i (p:expr 1))
 				(p:expect 'Rbrak "close bracket")
-				(next p:climb (list 'index lhs i) lev))
+				(next p:climb (p:vlaindex lhs i) lev))
 		(if (= k 'Dot)
 			(begin
 				(p:advance)
@@ -1965,6 +1967,29 @@
 		(set! p:inner nil)
 		(set! p:fnty (+ stars ft))
 		(list n size))))
+;; A parameter of function type is a pointer to one (C 6.7.6.3): `int
+;; f(int g(int))`, and with its name in parentheses, `void (fn)(int)`
+;; (NetSurf's libnsfb, plot/generic.c), as `T (*fn)(...)` is.
+(define p:fnparam? (lambda ()
+	(begin
+		(define t1 (head (tail p:toks)))
+		(if (= (p:kind) 'Id) (= (head t1) 'Lparen)
+		(if (= (p:kind) 'Lparen)
+			(if (= (head t1) 'Id)
+				(if (= (head (head (tail (tail p:toks)))) 'Rparen)
+					(= (head (head (tail (tail (tail p:toks))))) 'Lparen)
+					false)
+				false)
+			false)))))
+(define p:fnparamdecl (lambda ()
+	(begin
+		(define rt (p:fnrty p:lastty))
+		(define wrap (= (p:kind) 'Lparen))
+		(if wrap (p:advance) nil)
+		(define n (p:value))
+		(p:advance)
+		(if wrap (p:advance) nil)
+		(p:fnptrdecl/2 n nil 0 rt))))
 ;; what a call through a pointer to a function returning T is typed as: T,
 ;; but a word for an int, and for a char (and void), as a call has always
 ;; given; a struct comes back through the caller's pointer (g:callexpr)
@@ -2105,7 +2130,11 @@
 	(if (= (p:kind) 'Brak)
 		(begin
 			(p:advance)
-			(define s (p:const "array size"))
+			;; a local's inner size may vary too (p:vla2decl)
+			(define s
+				(if (if p:vlaok (p:vlasize? p:toks 0 false) false)
+					(list 'vla (p:expr 1))
+				(p:const "array size")))
 			(p:expect 'Rbrak "] after array size")
 			(next p:innerdims (p:cons s acc)))
 	(p:reverse acc))))
@@ -2269,30 +2298,102 @@
 (define p:braceinit (lambda ()
 	(begin
 		(p:advance)
-		(next p:braceinit/2 (list)))))
-(define p:braceinit/2 (lambda (acc)
+		(next p:braceinit/2 (list) false))))
+;; PCH: the item before was a chain of designators (p:initem)
+(define p:braceinit/2 (lambda (acc pch)
 	(if (= (p:kind) 'Rbrace)
 		(begin (p:advance) (p:bracelist (p:reverse acc)))
 	(begin
+		(define ch (p:deepdesig?))
+		;; C puts it in the chain's innermost subobject, after the member the
+		;; chain named, and on past that subobject's end: no layout is known
+		;; here to say which, so it is refused rather than put wrong
+		(if (if pch (if (= (p:kind) 'Brak) false
+				(if (= (p:kind) 'Dot) (not (= (head (head (tail p:toks))) 'Id)) true)) false)
+			(p:die "a value after a chain of designators (.a.b = X, Y): name the member Y is for")
+			nil)
 		(define v (p:initem))
 		(if (= (p:kind) 'Comma) (p:advance) nil)
-		(next p:braceinit/2 (p:cons v acc))))))
+		(next p:braceinit/2
+			(if (if ch (if pch (p:dsame? (head acc) v) false) false)
+				(p:cons (p:dmerge (head acc) v) (tail acc))
+				(p:cons v acc))
+			ch)))))
 (define p:initem (lambda ()
 	(if (= (p:kind) 'Brak)
 		(begin
 			(p:advance)
 			(define c (p:const "array designator"))
 			(p:expect 'Rbrak "] in a designator")
-			(p:expect 'Assign "= after a designator")
-			(list 'desig c (p:init)))
+			(list 'desig c (p:desigrest)))
 	(if (if (= (p:kind) 'Dot) (= (head (head (tail p:toks))) 'Id) false)
 		(begin
 			(p:advance)
 			(define m (p:value))
 			(p:advance)
-			(p:expect 'Assign "= after a designator")
-			(list 'mdesig m (p:init)))
+			(list 'mdesig m (p:desigrest)))
 	(p:init)))))
+;; A chain of designators (NetSurf's utils/idna_props.h): `.p.q = X`,
+;; `[2].m = X`, `.a[1] = X` is the first one's subobject braced, `.p = {
+;; .q = X }`. One chain after another into the same subobject, `.p.q = 1,
+;; .p.r = 2`, sets both members, as C has it (6.7.9): the two merge into
+;; `.p = { .q = 1, .r = 2 }` (p:dmerge) where a braced `.p = { ... }`
+;; would start p afresh. Only chains that follow one another merge.
+(define p:desigrest (lambda ()
+	(if (= (p:kind) 'Brak)
+		(begin
+			(p:advance)
+			(define c (p:const "array designator"))
+			(p:expect 'Rbrak "] in a designator")
+			(list 'agg (list (list 'desig c (p:desigrest)))))
+	(if (if (= (p:kind) 'Dot) (= (head (head (tail p:toks))) 'Id) false)
+		(begin
+			(p:advance)
+			(define m (p:value))
+			(p:advance)
+			(list 'agg (list (list 'mdesig m (p:desigrest)))))
+	(begin
+		(p:expect 'Assign "= after a designator")
+		(p:init))))))
+;; does the item here start with two designators or more?
+(define p:deepdesig? (lambda ()
+	(begin
+		(define ts p:toks)
+		(define k (head (head ts)))
+		(define after
+			(if (= k 'Dot) (if (= (head (head (tail ts))) 'Id) (tail (tail ts)) false)
+			(if (= k 'Brak) (p:pastbrak (tail ts) 0) false)))
+		(if after
+			(if (= (head (head after)) 'Brak) true
+			(if (= (head (head after)) 'Dot) true false))
+			false))))
+;; the tokens after the ] that closes a [ (its tokens from after the [)
+(define p:pastbrak (lambda (ts d)
+	(begin
+		(define k (head (head ts)))
+		(if (= k 'Eof) false
+		(if (if (= k 'Rbrak) (= d 0) false) (tail ts)
+		(next p:pastbrak (tail ts)
+			(if (= k 'Brak) (+ d 1) (if (= k 'Rbrak) (- d 1) d))))))))
+;; two designated items of one subobject, each a braced chain
+(define p:dsame? (lambda (a b)
+	(if (if (= (head a) 'desig) true (= (head a) 'mdesig))
+		(if (= (head a) (head b))
+			(if (= (p:second a) (p:second b))
+				(if (= (head (index a 2)) 'agg) (= (head (index b 2)) 'agg) false)
+				false)
+			false)
+		false)))
+(define p:dmerge (lambda (a b)
+	(list (head a) (p:second a)
+		(list 'agg (p:dmergel (p:second (index a 2)) (p:second (index b 2)))))))
+;; L1's last item and L2's first merge when they are one subobject's
+(define p:dmergel (lambda (l1 l2)
+	(begin
+		(define r1 (p:reverse l1))
+		(if (if (empty? l2) false (if (empty? r1) false (p:dsame? (head r1) (head l2))))
+			(+ (p:reverse (p:cons (p:dmerge (head r1) (head l2)) (tail r1))) (tail l2))
+			(+ l1 l2)))))
 (define p:bracelist (lambda (items)
 	(if (p:allnum? items) (list 'braces (p:nums items (list))) (list 'agg items))))
 (define p:allnum? (lambda (l)
@@ -2436,7 +2537,7 @@
 			(if (= k 'Static) (p:die "parameters cannot be marked static") nil)
 			(define bt (p:basetype p:INT))
 			(define ty0 (p:stars bt p:bq))
-			(define fp (if (p:fnptr?) (p:fnptrdecl) false))
+			(define fp (if (p:fnptr?) (p:fnptrdecl) (if (p:fnparam?) (p:fnparamdecl) false)))
 			(define ty1 (if fp p:fnty ty0))
 			(define q1 (if fp 0 p:sq))
 			(define named (if fp (if (head fp) true false) (= (p:kind) 'Id)))
@@ -2583,9 +2684,53 @@
 		(set! p:vlaok (if fp false true))
 		(define size (if fp (p:second fp) (p:arraysize/t ty)))
 		(set! p:vlaok false)
+		(if (if (= size nil) false (p:vladims? p:inner))
+			(next p:vla2decl ty0 bt bq acc n q size)
 		(if (if (= 'list (typeof size)) (= (head size) 'vla) false)
 			(next p:vladecl ty0 bt bq acc n q size)
-			(next p:localline/4 ty bt bq acc n q fp size)))))
+			(next p:localline/4 ty bt bq acc n q fp size))))))
+;; T a[E1][E2] whose inner size E2 varies (NetSurf's desktop/frames.c, `int
+;; widths[bw->cols][bw->rows]`): a VLA of E1 times E2 T's, its row length
+;; E2 kept in a third local, vla.r.K, worked out first. a[i] is the
+;; address of row i, a + i * vla.r.K, a pointer to T, so a[i][j] is that
+;; pointer indexed (p:climb), and sizeof a[i] is vla.r.K T's (p:sizeof).
+;; Only two dimensions: a third would need a row of rows.
+(define p:vladims? (lambda (ds)
+	(if (empty? ds) false
+	(if (if (= 'list (typeof (head ds))) (= (head (head ds)) 'vla) false) true
+	(next p:vladims? (tail ds))))))
+(define p:vla2decl (lambda (ty bt bq acc n q size)
+	(begin
+		(if (= (length p:inner) 1) nil
+			(p:die (+ "a variable-length array's inner size may vary only in two dimensions: " n)))
+		(define e2 (p:second (head p:inner)))
+		(set! p:inner nil)
+		(set! p:rowelem nil)
+		(define rn (+ "vla.r." p:vlaseq))
+		(define e1 (if (= 'list (typeof size)) (p:second size) (list 'num size)))
+		(set! p:lvars (p:cons (list rn p:INT nil) p:lvars))
+		(set! p:vlarow (list rn ty))
+		(next p:vladecl ty bt bq (p:cons (list 'local p:INT rn nil (list 'einit e2)) acc)
+			n q (list 'vla (list 'mul e1 (list 'var rn)))))))
+(define p:vlarow nil)   ;; (ROWNAME ELEM) for the VLA p:vladecl makes next
+;; a[i] of a two-dimensional VLA: row i's address; anything else, (index)
+(define p:vlaindex (lambda (lhs i)
+	(begin
+		(define v (if (= (head lhs) 'var) (p:assoc (p:second lhs) p:vlas) false))
+		(if (if v (> (length v) 2) false)
+			(list 'add lhs (list 'mul i (list 'var (index v 2))))
+			(list 'index lhs i)))))
+;; sizeof a[i] of one: its row's bytes
+(define p:vlarowsize (lambda (e)
+	(if (if (= (head e) 'add) (if (= (head (p:second e)) 'var) (= (head (index e 2)) 'mul) false) false)
+		(begin
+			(define v (p:assoc (p:second (p:second e)) p:vlas))
+			(define m (index e 2))
+			(if (if v (if (> (length v) 2)
+					(if (= (head (index m 2)) 'var) (= (p:second (index m 2)) (index v 2)) false) false) false)
+				(list 'mul (index m 2) (list 'sizeof (index v 3)))
+				false))
+		false)))
 ;; T a[E]: two locals, vla.n.K (E times the element's size, in bytes) and
 ;; a, a pointer to the first element, from __builtin_vla (vla.n.K, vla.m.K),
 ;; and the mark vla.m.K, a word among the function's first locals, 0 at
@@ -2600,7 +2745,8 @@
 		(define mn (+ "vla.m." k))
 		(define pty (+ elem p:PTR))
 		(set! p:vlamarks (p:cons (list 'local p:INT mn nil (list 'einit (list 'num 0))) p:vlamarks))
-		(set! p:vlas (p:cons (list n sn) p:vlas))
+		(set! p:vlas (p:cons (if p:vlarow (+ (list n sn) p:vlarow) (list n sn)) p:vlas))
+		(set! p:vlarow nil)
 		(set! p:locals (p:cons n p:locals))
 		(set! p:lvars (p:cons (list n pty nil) (p:cons (list sn p:INT nil) p:lvars)))
 		(if (= (p:kind) 'Comma) (p:advance) nil)
@@ -2755,9 +2901,12 @@
 		(set! p:nameloc 0)
 		(p:advance)
 		(define pv (p:params (list)))
+		;; `void f(void) __attribute__((constructor));`, after the
+		;; declarator, as libnsfb's NSFB_SURFACE_DEF writes it
+		(define attr1 (p:tailattrs attr))
 		(define ps (p:krdecls (head pv)))
 		(define va (p:second pv))
-		(define a2 (if va (+ attr 32) attr))
+		(define a2 (if va (+ attr1 32) attr1))
 		(if (if (= (p:kind) 'Semi) true (= (p:kind) 'Comma))
 			;; prototype: extern, parameter types only; the ';' (or the
 			;; ',' before the next declarator, as in `void A(void),
@@ -2766,6 +2915,8 @@
 			;; any, follow.
 			(begin
 				(if (= 8 (bit:and attr 8)) (set! p:staticfns (p:cons n p:staticfns)) nil)
+				(if (= 0 (bit:and attr1 3)) nil
+					(set! p:ctorfns (p:cons (list n (bit:and attr1 3)) p:ctorfns)))
 				(define pq (p:pquals ps (list)))
 				(define pn (list 'proto ty n (p:ptypes ps (list)) va (+ a2 16)))
 				(if (if (= rq 0) (p:allzero? pq) false) pn
@@ -2810,7 +2961,15 @@
 (define p:deflinkage (lambda (n a)
 	(begin
 		(define a1 (if (= 16 (bit:and a 16)) (- a 16) a))
-		(if (p:member? n p:staticfns) (bit:or a1 8) a1))))
+		;; a prototype's constructor or destructor is its definition's
+		(define c (p:assoc n p:ctorfns))
+		(define a0 (if c (bit:or a1 (p:second c)) a1))
+		(if (p:member? n p:staticfns) (bit:or a0 8) a0))))
+(define p:ctorfns nil)   ;; ((NAME BITS) ...): constructor 1, destructor 2
+;; attributes after a function's parameter list (p:untag leaves only
+;; constructor and destructor)
+(define p:tailattrs (lambda (a)
+	(if (= (p:kind) 'Attribute) (next p:tailattrs (bit:or a (p:attribute))) a)))
 (define p:ptypes (lambda (ps acc)
 	(if (empty? ps) (p:reverse acc)
 	(next p:ptypes (tail ps) (p:cons (head (head ps)) acc)))))
@@ -4479,6 +4638,7 @@ static int __c4fp_hw() {
 		(set! p:enums (list))
 		(set! p:enumtags (list))
 		(set! p:staticfns (list))
+		(set! p:ctorfns (list))
 		(set! p:sconsts (list))
 		(set! p:locals (list))
 		(set! p:structs (list))

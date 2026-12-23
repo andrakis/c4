@@ -203,14 +203,17 @@ void fmt_format(obuf *out, const u8 *fmt, u32 n, const word *args, int nargs,
       else if (f == '0') zero = 1; else if (f == '#') alt = 1; else break;
       i++;
     }
+    /* AT() names its argument twice: the digit read with AT(i), i moved on
+     * after it (AT(i++) took the digit after it and moved two: %5d was
+     * %, a width of 'd' - '0' and the next character as the conversion) */
     i32 width = 0;
     if (AT(i) == '*') { width = (i32)NEXT(); i++; if (width < 0) { left = 1; width = -width; } }
-    else while (AT(i) >= '0' && AT(i) <= '9') width = width * 10 + (AT(i++) - '0');
+    else while (AT(i) >= '0' && AT(i) <= '9') { width = width * 10 + (AT(i) - '0'); i++; }
     i32 prec = -1;
     if (AT(i) == '.') {
       i++; prec = 0;
       if (AT(i) == '*') { prec = (i32)NEXT(); i++; if (prec < 0) prec = -1; }
-      else while (AT(i) >= '0' && AT(i) <= '9') prec = prec * 10 + (AT(i++) - '0');
+      else while (AT(i) >= '0' && AT(i) <= '9') { prec = prec * 10 + (AT(i) - '0'); i++; }
     }
     int len = 0, lng = 0;
     for (;;) {

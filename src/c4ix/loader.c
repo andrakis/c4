@@ -1035,6 +1035,156 @@ static void mod_trim(struct c4r_mod *m) {
     free(ob);
 }
 
+// ---- #! scripts ----
+//
+// A file that begins "#!" is a script (docs/c4ix-design.md, exec), as
+// Linux's binfmt_script has it: what runs is the interpreter its first
+// line names. The line, in the file's first SB_LINE bytes, is "#!",
+// maybe blanks, the interpreter's path, and after blanks one argument,
+// the rest of the line less the blanks that end it ("-f x" is one
+// argument, as Linux gives it). The interpreter runs with
+//
+//   INTERP [ARG] PATH ARGV[1] ...
+//
+// PATH as the caller named the script. An interpreter may be a script
+// itself, SB_DEPTH scripts in all, then ELOOP: a script that names itself
+// is refused, not run for ever.
+enum { SB_LINE = 128, SB_DEPTH = 4 };
+
+static int sb_blank(int c) { return c == 32 || c == 9; }
+
+// PATH's first bytes, found as mod_read finds a program, into BUF, N at
+// most: how many; -1 if there is no such file, -13 if a directory on the
+// way could not be searched. *PVN its vnode, 0 for a host file.
+static int sb_peek(char *path, char *buf, int n, struct vnode **pvn) {
+    struct vnode *vn;
+    char alias[72];
+    int fd, werr, got, k;
+    *pvn = 0;
+    vn = vfs_lookup(path);
+    werr = vfs_walkerr();
+    if (vn && vn->type != VN_RAMFILE) vn = 0;
+    if (!vn && vfs_rootdev >= 0 && loader_alias(path, alias)) {
+        vn = vfs_lookup(alias);
+        if (vn && vn->type != VN_RAMFILE) vn = 0;
+    }
+    if (vn) {
+        *pvn = vn;
+        if (n > vn->size) n = vn->size;
+        if (n <= 0) return 0;
+        return vfs_pread(vn, buf, 0, n) == n ? n : 0;
+    }
+    if (werr == 13) return 0 - 13;
+    if ((fd = open(path, 0)) < 0) return 0 - 1;
+    got = 0;
+    while (got < n && (k = read(fd, buf + got, n - got)) > 0) got = got + k;
+    close(fd);
+    return got;
+}
+
+// PATH, to run with *ARGC strings at *ARGV (0 or fewer: none): when it is
+// a #! script, *PATH, *ARGC and *ARGV made its interpreter's and the
+// arguments that runs with, all in one kernel allocation, *BLK, for the
+// caller to free once the program is loaded (*BLK 0: no script, nothing
+// changed). 0, or -errno: EACCES (a script the caller may not run),
+// ENOENT (its interpreter is not there), ENOEXEC (no interpreter named,
+// or one the SB_LINE bytes cut off), ELOOP (scripts more than SB_DEPTH
+// deep), ENOMEM. Not a script, or not there: 0, and c4r_load says why.
+int loader_shebang(char **path, int *argc, char ***argv, char **blk) {
+    char line[SB_LINE + 1];
+    struct vnode *vn;
+    char *ip, *ap, *p, *nb, *s, *sc;
+    char **nv, **ov;
+    int n, i, il, al, ie, depth, oc, nc, bytes, k, j;
+
+    *blk = 0;
+    sc = *path;
+    depth = 0;
+    while (1) {
+        n = sb_peek(*path, line, SB_LINE, &vn);
+        if (n < 2 || line[0] != '#' || line[1] != '!') {
+            if (!depth || n >= 0) return 0;
+            // the interpreter a script names is not there (or is behind
+            // a directory the caller may not search: EACCES)
+            if (n != 0 - 13) kprintf("c4ix: loader: %s: its interpreter %s is not there\n", sc, *path);
+            free(*blk); *blk = 0;
+            return n == 0 - 13 ? 0 - 13 : 0 - 2;
+        }
+        if (depth == SB_DEPTH) {
+            kprintf("c4ix: loader: %s: scripts more than %d deep\n", *path, SB_DEPTH);
+            free(*blk); *blk = 0;
+            return 0 - 40;
+        }
+        // the caller's to run: an x bit for it, as a program's (mod_read)
+        if (vn && !vfs_may(vn, ACC_X)) { free(*blk); *blk = 0; return 0 - 13; }
+        line[n] = 0;
+        i = 2;
+        while (i < n && sb_blank(line[i])) ++i;
+        ip = line + i;
+        while (i < n && line[i] && line[i] != 10 && !sb_blank(line[i])) ++i;
+        il = line + i - ip;
+        ie = i;
+        // no interpreter, or one that goes on past the bytes read
+        if (!il || (i == n && n == SB_LINE)) {
+            kprintf("c4ix: loader: %s: no interpreter on its #! line\n", *path);
+            free(*blk); *blk = 0;
+            return 0 - 8;
+        }
+        while (i < n && sb_blank(line[i])) ++i;
+        ap = line + i;
+        while (i < n && line[i] && line[i] != 10) ++i;
+        j = i;
+        while (line + j > ap && sb_blank(line[j - 1])) --j;
+        al = line + j - ap;
+        line[ie] = 0;
+        ap[al] = 0;
+        // the arguments: INTERP [ARG] PATH, then the caller's but its first
+        ov = *argv;
+        oc = ov ? *argc : 0;
+        if (oc < 0) oc = 0;
+        nc = 2 + (al > 0) + (oc > 1 ? oc - 1 : 0);
+        bytes = (nc + 1) * sizeof(int) + il + 1 + al + 1;
+        k = 0; while ((*path)[k]) ++k;
+        bytes = bytes + k + 1;
+        i = 1;
+        while (i < oc) {
+            k = 0;
+            if ((s = ov[i])) while (s[k]) ++k;
+            bytes = bytes + k + 1;
+            ++i;
+        }
+        if (!(nb = (char *)malloc(bytes))) {
+            kprintf("c4ix: loader: out of memory running %s\n", *path);
+            free(*blk); *blk = 0;
+            return 0 - 12;
+        }
+        nv = (char **)nb;
+        p = nb + (nc + 1) * sizeof(int);
+        k = 0;
+        nv[k] = p; ++k; memcpy(p, ip, il + 1); p = p + il + 1;
+        if (al > 0) { nv[k] = p; ++k; memcpy(p, ap, al + 1); p = p + al + 1; }
+        nv[k] = p; ++k;
+        sc = p;
+        s = *path; while (*s) { *p = *s; ++p; ++s; } *p = 0; ++p;
+        i = 1;
+        while (i < oc) {
+            nv[k] = p; ++k;
+            if ((s = ov[i])) while (*s) { *p = *s; ++p; ++s; }
+            *p = 0; ++p;
+            ++i;
+        }
+        nv[k] = 0;
+        // what came before (a script's script) is copied, and goes
+        if (*blk) free(*blk);
+        *blk = nb;
+        *path = nv[0];
+        *argc = nc;
+        *argv = nv;
+        ++depth;
+    }
+    return 0;
+}
+
 // Load and relocate, with any libraries. Returns 1 and fills img on success.
 int c4r_load(char *path, struct c4r_image *img) {
     struct c4r_mod *mods;

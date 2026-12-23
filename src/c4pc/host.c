@@ -939,8 +939,8 @@ int main(int argc, char **argv) {
      * with a frame already waiting for the card (hv.c's guests' rule) */
     if (net && r == STOP_SLEEP) {
       net_drain();
-      i64 w = m->dv->wall_base + m->dv->nap_until - plat_now_ms();
-      if (m->pit_ms && m->pit_next - plat_now_ms() < w) w = m->pit_next - plat_now_ms();
+      i64 now = guest_now_ms(m), w = m->dv->wall_base + m->dv->nap_until - now;
+      if (m->pit_ms && m->pit_next - now < w) w = m->pit_next - now;
       if (w > 100) w = 100;
       if (w > 0 && !net_waiting(m)) { struct pollfd nf = { net_fd, POLLIN, 0 }; poll(&nf, 1, (int)w); }
       net_drain();
@@ -949,7 +949,7 @@ int main(int argc, char **argv) {
     if (r == STOP_INPUT) {
       if (!inter && !piped) { fprintf(stderr, "libjs: blocked on input with nothing left to read\n"); status = 8; break; }
       int wait = 100;
-      if (m->pit_ms) { i64 w = m->pit_next - plat_now_ms(); wait = w < 1 ? 1 : (int)w; }
+      if (m->pit_ms) { i64 w = m->pit_next - guest_now_ms(m); wait = w < 1 ? 1 : (int)w; }
       if (piped) { piped_in(m, wait, 1 << 20); continue; }   /* a blocking read: for the pipe's next bytes */
       struct pollfd pfs[2] = { { 0, POLLIN, 0 }, { net_fd, POLLIN, 0 } };
       if (poll(pfs, net_fd >= 0 ? 2 : 1, wait) > 0 && (pfs[0].revents & (POLLIN | POLLHUP))) keys_in(m);

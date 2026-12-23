@@ -265,7 +265,7 @@ if ok:
     key = os.environ.get('C4_KEYLINE', '').encode()
     if key:
         send(b"sshd add '" + key + b"'\r")
-        step("sshd add 'LINE', pasted: the key is added", expect(rb"root's key added", 120), 'not added')
+        step("sshd add 'LINE', pasted: the key is added", expect(rb"the key is added", 120), 'not added')
         expect(PROMPT, 30)
         send(b'cat /root/.ssh/authorized_keys\r')
         ok = expect(PROMPT, 60)

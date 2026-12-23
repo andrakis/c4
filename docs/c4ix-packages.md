@@ -735,8 +735,12 @@ and with old sets on the servers, an old INDEX is easy to come by. So:
   `URL: its INDEX is older than one seen before (A < B): a replay, or a
   mirror behind`. Going back is for `pkg revert`, which asks for an old set
   by name (plan-pkghistory.md H3, when it is needed).
-- An INDEX with no serial (any made before) is taken as before, and changes
-  nothing kept. A directory's (the CD, a disk) is never compared.
+- An INDEX with no serial (any made before) is taken from a repository pkg
+  has kept no serial for, as before, and changes nothing. From one it has
+  kept a serial for, it is refused (`URL: its INDEX has no serial, but one
+  from STAMP was seen before: a replay, or a mirror behind`): the sets made
+  before serials are signed too, and would otherwise be a replay nothing
+  catches. A directory's (the CD, a disk) is never compared.
 - The serial is in the first package's stanza, where a pkg from before
   serials reads it as a key it never asks for. The one thing such a pkg
   shows of it: `pkg info` of the first package, not installed, prints the
@@ -788,7 +792,9 @@ at 32 bits and at 64:
    layout: the newer set's version arrives.
 2. Has a repository serve the newer INDEX, then the older one, as a replay
    would: the first is taken, the second refused, by update and upgrade.
-3. Takes an INDEX with no serial, and checks `/usr/lib/pkg/serials`.
+3. Refuses there, after the newer one, an INDEX with no serial (signed, as
+   the sets made before serials are); takes one from a repository with no
+   serial kept; and checks `/usr/lib/pkg/serials`.
 4. At 32 bits, runs each older pkg at hand (`PKG_OLD_BASES`: the base
    packages of the sets kept in `~/c4pkgs`) against the new INDEX: it counts
    and lists the packages, and installs and upgrades as this pkg does.

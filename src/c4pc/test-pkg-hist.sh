@@ -12,8 +12,9 @@
 #  - the package from A (a/: A's INDEX over the same pool), then upgraded
 #    from repo/ to B's: the layout is a repository as pkg has always read;
 #  - replay/ serves B's INDEX, then A's (as a replay would): B's taken, A's
-#    refused ("older than one seen before"), and so stays refused;
-#  - an INDEX with no serial (as before 2026-12-24) is taken;
+#    refused ("older than one seen before"), and so stays refused; then an
+#    INDEX with no serial (as the signed sets before 2026-12-24 are): refused;
+#  - noserial/, with no serial kept for it: an INDEX with no serial taken;
 #  - /usr/lib/pkg/serials keeps the highest of each repository;
 #  - info shows no serial line.
 # And at 32 bits, each older pkg PKG_OLD_BASES has (their base packages'
@@ -89,14 +90,15 @@ for b in ${PKG_OLD_BASES:-}; do
 done
 cat > $W/serve.py << 'EOF'
 # the test's web server: www/ as it is, and replay/: repo/'s INDEX, or a/'s
-# after a GET of /flip-a (/flip-b: repo/'s again)
+# after a GET of /flip-a, noserial/'s after /flip-n (/flip-b: repo/'s again)
 import http.server, os, sys
 state = {'replay': 'repo'}
+flips = {'/flip-a': 'a', '/flip-b': 'repo', '/flip-n': 'noserial'}
 class H(http.server.SimpleHTTPRequestHandler):
     def translate_path(self, path):
         p = path.split('?', 1)[0]
-        if p in ('/flip-a', '/flip-b'):
-            state['replay'] = 'a' if p == '/flip-a' else 'repo'
+        if p in flips:
+            state['replay'] = flips[p]
             p = '/test.pub'
         elif p.startswith('/replay/'):
             p = '/' + state['replay'] + p[len('/replay'):]
@@ -130,6 +132,7 @@ for w in 32 64; do
       'echo ==serials1' "cat $T/usr/lib/pkg/serials" 'echo ==end' \
       "pkg -R $T --repo $U/replay update" "busybox wget -q -O /dev/null $U/flip-a" \
       "pkg -R $T --repo $U/replay update" "pkg -R $T --repo $U/replay upgrade" \
+      "busybox wget -q -O /dev/null $U/flip-n" "pkg -R $T --repo $U/replay update" \
       "pkg -R $T --repo $U/noserial update" \
       'echo ==serials2' "cat $T/usr/lib/pkg/serials" 'echo ==end' \
       'echo ==info' "pkg -R $T --repo $U/repo info $first" 'echo ==end' 'echo ==newend'
@@ -166,10 +169,13 @@ for w in 32 64; do
   grep -qE "^pkg: $total packages in 1 repositories$" $o.new && ok "replay/: B's INDEX taken ($total packages)" || bad "replay/ update"
   [ "$(grep -c "^pkg: $U/replay: its INDEX is older than one seen before ($SA < $SB): a replay, or a mirror behind$" $o.new)" = 2 ] &&
     ok "replay/: A's INDEX after B's refused, by update and by upgrade" || bad "the replay: $(grep "replay:" $o.new | head -3)"
+  grep -qx "pkg: $U/replay: its INDEX has no serial, but one from $SB was seen before: a replay, or a mirror behind" $o.new &&
+    ok "replay/: an INDEX with no serial (signed, as the sets before serials are) after B's: refused" ||
+    bad "the replay with no serial: $(grep "replay:" $o.new | tail -2)"
   s2=$(sec serials2 end)
   echo "$s2" | grep -qx "$SB $U/replay" && ! echo "$s2" | grep -q "noserial" && [ $(echo "$s2" | wc -l) = 3 ] &&
     ok "serials: replay/ stays at $SB, an INDEX with no serial keeps none" || bad "serials at the end: $(echo $s2)"
-  [ "$(grep -c "^pkg: $total packages in 1 repositories$" $o.new)" = 2 ] && ok "noserial/: an INDEX with no serial taken" ||
+  [ "$(grep -c "^pkg: $total packages in 1 repositories$" $o.new)" = 2 ] && ok "noserial/, with no serial kept for it: an INDEX with no serial taken" ||
     bad "noserial/ update"
   inf=$(sec info end)
   echo "$inf" | head -1 | grep -qx "name: $first" && ! echo "$inf" | grep -q '^serial:' &&

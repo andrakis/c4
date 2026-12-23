@@ -826,8 +826,10 @@ static int fetch(int r, char *rel, char *o) {
 // once and replays, or a mirror that is behind, cannot take the machine back
 // to older packages. Going back is for pkg revert, which asks for an old set
 // by name (plan-pkghistory.md H3). An INDEX with no serial (made before; a
-// CD's from before) is taken as before and changes nothing kept; a
-// directory's (the CD, a disk) is never compared.
+// CD's from before) is taken from a repository that has none kept, and
+// changes nothing; from one that has, it is refused: the sets made before
+// serials are signed too, and would otherwise be a replay with no serial to
+// catch. A directory's (the CD, a disk) is never compared.
 enum { SERIALW = 16 };
 static int may_keep;              // root, or -R: the serials file may be written (main)
 
@@ -905,6 +907,16 @@ static int serial_ok(int r, char *serial) {
     return 0;
 }
 
+// repository R's INDEX has no serial: 0 taken (nothing kept for R), -1
+// refused (one was: said why)
+static int serial_none_ok(int r) {
+    char seen[32], msg[128];
+    serial_seen(repos[r], seen);
+    if (!seen[0]) return 0;
+    ustpcpy(ustpcpy(msg, seen), " was seen before: a replay, or a mirror behind");
+    return fail(repos[r], "its INDEX has no serial, but one from ", msg);
+}
+
 static void read_index() {
     char path[PATHW], sig[PATHW], ser[32], *b, *p, *s;
     int r, k;
@@ -942,7 +954,7 @@ static void read_index() {
             ser[k] = 0;
             p = next_line(p);
             if (is_http(repos[r]) && serial_ok(r, ser) < 0) { free(b); ++r; continue; }
-        }
+        } else if (is_http(repos[r]) && serial_none_ok(r) < 0) { free(b); ++r; continue; }
         while (*p && nidx < MAXIDX) {
             s = p;
             // a stanza ends at a blank line

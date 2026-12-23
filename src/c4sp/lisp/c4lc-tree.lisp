@@ -51,6 +51,16 @@
 (define t:helper? (lambda (n)
 	(if (t:pfx? n "__c4ll_") true (if (t:pfx? n "__c4f_") true
 	(if (t:pfx? n "__c4d_") true (t:pfx? n "__c4fp_"))))))
+;; a function c4lc spliced in itself: a helper's name, and static, as
+;; c4lc-gen's g:helperdef? has it. They are T2's roots whatever they say
+;; (t:roots), they call only each other, and declare nothing volatile, so
+;; the volatile scan and the dead-function table pass them by: about 95
+;; of them come with every unit whose headers say double, and the two
+;; walks over them were most of -O's cost in a check of configure's
+(define t:spliced? (lambda (d)
+	(if (= (head d) 'func)
+		(if (t:helper? (t:third d)) (> (bit:and (index d 5) 8) 0) false)
+	false)))
 
 ;; ---- T1: constant folding ----
 
@@ -370,7 +380,7 @@
 	(begin
 		(define d (head ds))
 		(next t:funtable (tail ds)
-			(if (= (head d) 'func)
+			(if (if (= (head d) 'func) (not (t:spliced? d)) false)
 				(t:cons (t:cons (t:third d)
 					(t:refs (index d 7)
 						(t:initrefs (tail (index d 6)) (list))))
@@ -570,7 +580,7 @@
 			(if (t:vmembers (index d 4))
 				(set! t:vstructs (t:cons (index d 2) t:vstructs)) nil)
 		(if (= h 'global) (t:vnote (t:third d) (t:second d) (index d 6))
-		(if (= h 'func)
+		(if (if (= h 'func) (not (t:spliced? d)) false)
 			(begin
 				(t:vparams (index d 3))
 				(t:vlocals (tail (index d 6)))
@@ -1500,9 +1510,10 @@
 ;; passes compound, and that ordering is why T3 sits where it does.
 ;; does the unit use floats? Then c4lc spliced softfp.c in, __c4f_add first among them
 (define t:hasfp? (lambda (ds)
+	(if parse:leanfp true
 	(if (empty? ds) false
 	(if (if (= (head (head ds)) (quote func)) (= (t:third (head ds)) "__c4f_add") false) true
-	(next t:hasfp? (tail ds))))))
+	(next t:hasfp? (tail ds)))))))
 
 (define tree:optimize (lambda (ast)
 	(begin

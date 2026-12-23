@@ -28,7 +28,7 @@ enum {
 	B_FILE_WRITE, B_SYS_WORDSIZE,
 	B_BITAND, B_BITOR, B_BITXOR, B_BITSHL, B_BITSHR,
 	B_CALLCC,
-	B_TABLE_NEW, B_TABLE_GET, B_TABLE_SET, B_TABLE_DEL,
+	B_TABLE_NEW, B_TABLE_GET, B_TABLE_SET, B_TABLE_DEL, B_STR_CRC32,
 #if C4SP_SYSIO
 	// io:, net: and json: (sysio.h): the native build and /bin/c4sp
 	B_IO_READLINE, B_IO_READ, B_IO_WRITE, B_IO_GETENV, B_IO_EXIT,
@@ -494,6 +494,47 @@ void table_del (int *t, int *k) {
 	}
 }
 
+// ---- string:crc32 ----------------------------------------------------
+// (string:crc32 S): the IEEE CRC-32 (gzip's, libarc's) of S's bytes, the
+// one -g's source map gives each file read (c4lc's lex:crc, which worked
+// it out a byte at a time in Lisp: a fifth of a compile under -g). The
+// same value as that did: all 32 bits in an int, never negative at a
+// 64-bit word, the top one the sign at a 32-bit one. The constants are
+// made by multiplying, which -fwrapv defines, not by shifting.
+int *str_crctab;
+int str_crc32 (int *s) {
+	int c, k, n, i, m, poly;
+	char *p;
+	m = 65535;
+	m = m * 65536 + 65535;
+	if (!str_crctab) {
+		str_crctab = malloc(256 * sizeof(int));
+		poly = 60856;
+		poly = poly * 65536 + 33568;
+		n = 0;
+		while (n < 256) {
+			c = n;
+			k = 8;
+			while (k) {
+				if (c & 1) c = poly ^ ((c >> 1) & 2147483647);
+				else c = (c >> 1) & 2147483647;
+				--k;
+			}
+			str_crctab[n] = c;
+			++n;
+		}
+	}
+	p = (char *)s[CELL_A];
+	n = s[CELL_B];
+	c = m;
+	i = 0;
+	while (i < n) {
+		c = m & (str_crctab[(c ^ (p[i] & 255)) & 255] ^ ((c >> 8) & 16777215));
+		++i;
+	}
+	return m & (m ^ c);
+}
+
 int *builtin_call (int id, int *args, int *env) {
 	int *a0, *a1, *a2, *x, *e;
 	int  n, len;
@@ -698,6 +739,10 @@ int *builtin_call (int id, int *args, int *env) {
 		*(int *)((char *)a0[CELL_A] + n) = a2[CELL_A];
 		return a0;
 	}
+	if (id == B_STR_CRC32) {
+		if (cell_type(a0) != T_STRING) { c4sp_error("string:crc32 needs a string"); return 0; }
+		return mk_int(str_crc32(a0));
+	}
 	if (id == B_TABLE_NEW) return table_tree(8);
 	if (id == B_TABLE_GET) { x = table_get(a0, a1); return x ? x : bool_cell(0); }
 	if (id == B_TABLE_SET) { table_set(a0, a1, a2); return a0; }
@@ -848,6 +893,7 @@ void stdlib_init (int *env) {
 	stdlib_bind(env, "table:get", T_PROC, B_TABLE_GET);
 	stdlib_bind(env, "table:set!", T_PROC, B_TABLE_SET);
 	stdlib_bind(env, "table:del!", T_PROC, B_TABLE_DEL);
+	stdlib_bind(env, "string:crc32", T_PROC, B_STR_CRC32);
 #if C4SP_SYSIO
 	sysio_init(env);
 #endif

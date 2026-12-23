@@ -460,6 +460,11 @@ these change it in place. Nothing walks a table, so its hash never shows.
 Compiled code calls the C straight (`scrt.h`, `sc_table_*`), with no
 argument list made. c4lc's macros are one (`pp:macros`).
 
+**A checksum** (2026-12-24, c4lc-design 14.31): `string:crc32 S` is S's
+CRC-32 (polynomial 0xEDB88320, as zlib's), the sum `-g`'s file table
+gives each file. It's the C of `lex:crc`'s old Lisp loop, the same sums,
+and compiled code calls it straight (`scrt.h`, `sc_str_crc32`).
+
 **For Lisp that serves** (`src/c4sp/include/sysio.h`, docs/codeengine.md
 M1.3): only the native build and C4IX's `/bin/c4sp` have these, not the
 DOS image `c4sp.c4r`.

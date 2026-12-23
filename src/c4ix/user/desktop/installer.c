@@ -275,10 +275,10 @@ static char *netn[2] = { "NAT only", "Bridged" };
 // where the packages come from: the CD, the internet repository, both
 // (Both first: setup.c says why)
 enum { S_CD = 0, S_BOTH = 1, S_NET = 2 };
-static int ch_src, want_src, net_ok, net_pkgs;
+static int ch_src, want_src, net_ok, net_pkgs, net_newer;
 static char *srcn[3] = { "This CD", "Both: the newer of each", "The internet repository" };
 static char *srcw[3] = { "cd", "both", "net" };
-static char src_note[LN], repo_said[200];
+static char src_note[LN], src_was[LN], repo_said[200];
 static int src_shown() { return p_pkgs && !p_guest; }
 static int src_h() { return src_shown() ? 30 : 0; }       // the row it takes above the list
 static char *sizes[12], *waitn[5], *swapn[3];
@@ -786,9 +786,10 @@ static void start_net(int s) {
     msg[0] = 0;
     if (s == S_CD) { ch_src = S_CD; dsrc.sel = S_CD; src_note[0] = 0; k = 0; while (k < ncomp) { c_kb[k] = c_cdkb[k]; ++k; } return; }
     av[0] = "c4si"; av[1] = "--probe-source"; av[2] = srcw[s]; av[3] = 0;
-    want_src = s; net_ok = 0; net_pkgs = 0;
+    want_src = s; net_ok = 0; net_pkgs = 0; net_newer = 0;
     k = 0; while (k < ncomp) { c_netkb[k] = c_cdkb[k]; ++k; }
     if (child_start(av, 3) < 0) { cpy(msg, "/bin/c4si could not be started", LN); dsrc.sel = ch_src; return; }
+    cpy(src_was, src_note, LN);
     cpy(src_note, "Checking the network and the repository ...", LN);
     job = J_NET;
 }
@@ -798,6 +799,7 @@ static void net_line(char *pl) {
     if (!ustrncmp(pl, "@net ok", 7)) net_ok = 1;
     else if (!ustrncmp(pl, "@net error ", 11)) cpy(msg, pl + 11, LN);
     else if (!ustrncmp(pl, "@net index ", 11)) { word_of(pl, 2, t, 32); net_pkgs = uatoi(t); }
+    else if (!ustrncmp(pl, "@net newer ", 11)) { word_of(pl, 2, t, 32); net_newer = uatoi(t); }
     else if (!ustrncmp(pl, "@comp ", 6)) {
         word_of(pl, 1, tmp, LN);
         if ((k = comp_of(tmp)) >= 0) { word_of(pl, 2, t, 32); c_netkb[k] = uatoi(t); }
@@ -811,14 +813,16 @@ static void net_end(int st) {
         cpy(tmp, msg, LN);
         o = msg; o = ustpcpy(o, ch_src == S_CD ? "The repository cannot be used, the packages come from this CD: " : "The repository alone cannot be used, the choice stays as it was: "); cpy(o, tmp, LN - 80);
         if (ch_src == S_CD) src_note[0] = 0;
-        else { o = src_note; o = num(o, net_pkgs); o = ustpcpy(o, " packages there, the INDEX signed"); *o = 0; }
+        else cpy(src_note, src_was, LN);       // the choice kept, and what its check found
         dsrc.sel = ch_src;
         out("source: ", msg);
         return;
     }
     ch_src = want_src; dsrc.sel = ch_src;
     k = 0; while (k < ncomp) { c_kb[k] = c_netkb[k]; ++k; }
-    o = src_note; o = num(o, net_pkgs); o = ustpcpy(o, " packages there, the INDEX signed"); *o = 0;
+    o = src_note; o = num(o, net_pkgs); o = ustpcpy(o, " packages there, the INDEX signed");
+    if (ch_src == S_BOTH) { o = ustpcpy(o, ", "); o = num(o, net_newer); o = ustpcpy(o, " newer"); }
+    *o = 0;
     out("source: ", srcw[ch_src]);
 }
 

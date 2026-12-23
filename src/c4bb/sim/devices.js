@@ -417,7 +417,7 @@ export class Devices {
       // a slot never written is a page never touched: zeros (C4IX hands
       // out memory before it is used, docs/c4ix-mmu.md 11)
       const p = this.swapPages.get(slot);
-      if (this.arena.watch !== null) this.arena.watch.wdev(a, SWAP_PAGE, 8);    // the debugger's (libjs/dbg.js)
+      if (this.arena.watch) this.arena.watch.wdev(a, SWAP_PAGE, 8);    // the debugger's (libjs/dbg.js)
       if (!p) { this.arena.u8.fill(0, a, a + SWAP_PAGE); return 0; }
       this.arena.u8.set(p, a);
       this.swapPages.delete(slot);

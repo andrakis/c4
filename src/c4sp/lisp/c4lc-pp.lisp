@@ -40,6 +40,9 @@
 (define pp:depth 0)         ;; include nesting, guards runaway recursion
 (define pp:curdir "")       ;; directory of the file being read, with its '/'
 (define pp:curfile "")      ;; ... and its name, for __FILE__
+;; ... and whether it is a system header (reached by an <...> include, or
+;; from one): their file numbers go in the lexer's lex:sysfiles
+(define pp:cursys false)
 (define pp:MAXDEPTH 24)
 (define pp:MAXEXPAND 64)    ;; rescan limit per token position
 
@@ -329,21 +332,22 @@
 		(define path (pp:resolve name angle))
 		(define src (file:read (file:path path)))
 		(define g (pp:guardof src pp:guards))
+		(define sys (if angle true pp:cursys))
+		(define fno (if lex:locs (lex:fileno (+ "" path) src) -1))
+		(if (if sys (>= fno 0) false) (set! lex:sysfiles (pp:cons fno lex:sysfiles)) nil)
 		(if (if g (pp:defined? g) false)
-			(begin
-				(if lex:locs (lex:fileno (+ "" path) src) nil)
-				rest)
+			rest
 		(begin
 			(set! pp:depth (+ pp:depth 1))
-			(define toks (lex:string-at src (if lex:locs (* lex:LOCF (lex:fileno (+ "" path) src)) 0)))
+			(define toks (lex:string-at src (if lex:locs (* lex:LOCF fno) 0)))
 			(set! pp:depth (- pp:depth 1))
 			(if g nil
 				(begin
 					(define gg (pp:guard toks))
 					(if gg (set! pp:guards (pp:cons (list src gg) pp:guards)) nil)))
-			(pp:cons (list 'PPDir (pp:dirname path) -1 path)
+			(pp:cons (list 'PPDir (pp:dirname path) -1 path sys)
 				(pp:append (pp:dropeof toks nil)
-					(pp:cons (list 'PPDir pp:curdir -1 pp:curfile) rest))))))))
+					(pp:cons (list 'PPDir pp:curdir -1 pp:curfile pp:cursys) rest))))))))
 
 ;; __LINE__ and __FILE__ (M7b), unless a #define has taken the names: the
 ;; token's line, and the name the file was opened by -- c4fc's PP-BUILTIN
@@ -996,6 +1000,7 @@
 			(begin
 				(set! pp:curdir (pp:val t))
 				(set! pp:curfile (index t 3))
+				(set! pp:cursys (if (= (index t 4) true) true false))
 				(next pp:go (tail toks) skip acc))
 		;; the end of a macro's expansion: it may expand again
 		(if (pp:endmac? t)
@@ -1116,6 +1121,8 @@
 		;; (+ "" ...): a path from argv is not yet a string string:byte can read
 		(set! pp:curdir (pp:dirname (+ "" path)))
 		(set! pp:curfile (+ "" path))
+		(set! pp:cursys false)
+		(set! lex:sysfiles nil)
 		(define toks (lex:file path))
 		(pp:kwfix (pp:go toks nil nil) nil))))
 

@@ -75,6 +75,7 @@ extern int *L_p_58lines;                // -g: the parser puts the lines in
 extern int *L_p_58msbf;                 // -mms-bitfields: MS bit-field layout
 extern int *L_p_58uchar;                // -funsigned-char: plain char unsigned
 extern int *L_p_58shortenums;           // -fshort-enums: an enum as small as its values
+extern int *L_parse_58lean;             // the first pass may leave helpers out
 int *L_parse_58program (int *a0);
 extern int *L_c4r_58v3;
 extern int *L_c4r_58bss_45extra;
@@ -97,6 +98,7 @@ extern int *L_gen_58uchar;              // -funsigned-char: a string literal is 
 extern int *L_gen_58opt;
 extern int *L_gen_58bssextra;
 extern int *L_gen_58bsssize;
+extern int *L_gen_58needhelp;           // ... and wanted one: compile again
 int *L_gen_58module (int *a0);
 extern int *L_opt_58fuse_45on;
 int *L_c4opt_58optimize (int *a0);

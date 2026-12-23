@@ -12,7 +12,12 @@
 //   /proc/uptime twice, stopped between the two for 5 s, sees them less
 //   than 100 ms apart; and the 4 s wait after (top's, 2 s after each of
 //   its two screens: the base system has no sleep) takes 4 real seconds,
-//   not the moment a clock catching up the pause would make of it.
+//   not the moment a clock catching up the pause would make of it. Less
+//   only by what the machine was behind the real clock before the stop
+//   (a start slowed by a busy host, which libjs's pacing makes up after
+//   at full speed): that is no catching up of the stop. A wait before the
+//   stop (top's again) lets it make up most of that first, so that even a
+//   busy host leaves the check something to tell.
 import { spawn } from 'node:child_process';
 import { writeFileSync, mkdirSync, readFileSync, existsSync } from 'node:fs';
 import { join, isAbsolute, dirname, basename } from 'node:path';
@@ -116,8 +121,10 @@ for (const [name, runner] of runs) {
     const net = `udp:${port}:${port + 1}`;
     port += 2;
     const d = await attach(runner, ['--mmu', '-m', '64', '-hz', '100', '--net', net, '-d', IMG + 'disk', IMG + 'c4ix32.c4r'],
-      'cat /proc/uptime /proc/uptime\ntop -b -n 2 -d 2\ncat /proc/uptime\n');
-    for (const c of ['break cat.c:34', 'continue']) await d.cmd(c);
+      'top -b -n 2 -d 2\ncat /proc/uptime /proc/uptime\ntop -b -n 2 -d 2\ncat /proc/uptime\n');
+    await d.cmd('break cat.c:34');
+    const go = Date.now();   // the machine's clock starts: it waited for us till now
+    await d.cmd('continue');
     await sleep(PAUSE);
     for (const c of ['delete', 'continue']) await d.cmd(c);
     const t = d.text(), { status, out } = await d.end();
@@ -130,8 +137,18 @@ for (const [name, runner] of runs) {
       const [u1, u2, u3] = ups.map(x => +x[1]);
       check(name, u2 - u1 >= 0 && u2 - u1 < 0.1, `/proc/uptime across the ${PAUSE / 1000} s stop: ${(u2 - u1).toFixed(2)} s, under 0.1`);
       check(name, u3 - u2 >= 3.9 && u3 - u2 < 5, `then top's 4 s wait: ${(u3 - u2).toFixed(2)} s of uptime`);
-      const real = (d.when(ups[2].index + ups[2][0].length) - d.when(ups[1].index + ups[1][0].length)) / 1000;
-      check(name, real >= 3, `... in ${real.toFixed(2)} real s, not hurried to catch up the stop`);
+      const at = i => d.when(ups[i].index + ups[i][0].length);
+      const real = (at(2) - at(1)) / 1000;
+      // what the machine was behind the real clock when it printed the
+      // first: it may make that up in the wait, the stop it may not (0.5 s
+      // for the stamps and uptime's hundredths). Caught up, the stop would
+      // leave the wait next to no real time.
+      const behind = Math.max(0, (at(0) - go) / 1000 - u1);
+      const hurried = (u3 - u2) - real;
+      const tells = behind + 1 < u3 - u2;
+      check(name, hurried <= behind + 0.5, `... in ${real.toFixed(2)} real s: hurried ${hurried.toFixed(2)} s, `
+        + `no more than the ${behind.toFixed(2)} s it was behind before the stop, not to catch up the stop`
+        + (tells ? '' : " (this run can't tell: it was behind by most of the wait)"));
     }
   }
 }

@@ -489,8 +489,10 @@ vm.cfg says so too. If the hypervisor itself restarts before the machine
 does, the ask is lost: set Boots from: disk in Machines. On a c4pc before
 2026-12-21 it says to do that by hand. A guest has no CD unless one is
 given it, so the new disk's /etc/pkg.conf asks the public repository
-(`http://pkgs.jaithe.dev/`) first, the CD's line kept only where the
-machine has the C4PC CD (docs/c4ix-packages.md).
+(`https://pkgs.jaithe.dev/`) first, the CD's line kept only where the
+machine has the C4PC CD (docs/c4ix-packages.md). Until 2026-12-23 it wrote
+`http://`, which Lodestar still serves for older machines; c4si makes
+such a line https when it meets it.
 docs/c4pc-hypervisor.md has the rest.
 
 ## Not yet

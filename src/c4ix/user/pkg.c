@@ -21,8 +21,11 @@
 //                 installer is filling): its records, its /etc/desktop.apps
 //   --repo DIR|URL  that repository only, not /etc/pkg.conf's (more than one
 //                 may be given): a directory with INDEX, ix32/, ix64/ and all/,
-//                 or the same over HTTP (http://HOST[:PORT]/PATH), fetched
-//                 into /var/lib/pkg/index and /var/cache/pkg under ROOT
+//                 or the same over HTTP or HTTPS (http[s]://HOST[:PORT]/PATH),
+//                 fetched into /var/lib/pkg/index and /var/cache/pkg under ROOT;
+//                 https:// by /bin/fetch, its certificate checked (HTTPS below)
+//   --ca FILE     an https repository's certificate leads to a root in FILE,
+//                 not /etc/ssl/certs (pkg.conf: ca FILE)
 //   --arch A      ix32 or ix64 for NAME without :ARCH (the running system's
 //                 word size otherwise)
 //   -P, --progress  only @ lines on stdout, for a program to read:
@@ -555,26 +558,105 @@ static char *idx_st[MAXIDX];      // every stanza of every repository's INDEX
 static int idx_repo[MAXIDX];
 static int nidx;
 
+static char *ca_file;             // --ca, else pkg.conf's ca FILE: the roots an https repository's certificate must lead to
+
+// /etc/pkg.conf: "repo DIR|URL" lines, in order, and "ca FILE" (the roots
+// for https://, in place of /etc/ssl/certs: a LAN repository with a CA of
+// its own). --repo leaves its repo lines unread, and --ca its ca line
+static int conf_read;
 static void read_conf() {
-    char path[PATHW], *b, *p, w[PATHW];
-    if (nrepo) return;
+    char path[PATHW], *b, *p, w[PATHW], c[PATHW];
+    int fromroot, nrepo_given;
+    if (conf_read) return;
+    conf_read = 1;
+    nrepo_given = nrepo;
     // a target with none of its own (a blank disk) has the running system's
     at(path, "/etc/pkg.conf");
-    if (!(b = slurp(path, 0)) && !(b = slurp("/etc/pkg.conf", 0))) return;
+    fromroot = 1;
+    if (!(b = slurp(path, 0))) { fromroot = 0; if (!(b = slurp("/etc/pkg.conf", 0))) return; }
     p = b;
     while (*p) {
-        if (word(&p, w, PATHW) && !ustrcmp(w, "repo") && word(&p, w, PATHW) && nrepo < MAXREPO) repos[nrepo++] = dup(w);
+        if (word(&p, w, PATHW)) {
+            if (!ustrcmp(w, "repo") && !nrepo_given && word(&p, w, PATHW) && nrepo < MAXREPO) repos[nrepo++] = dup(w);
+            // the target's own file names its own CA: under ROOT, where it is there
+            else if (!ustrcmp(w, "ca") && !ca_file && word(&p, w, PATHW)) ca_file = dup(fromroot && exists(at(c, w)) ? c : w);
+        }
         p = next_line(p);
     }
 }
 
 // ---------------------------------------------------------------- HTTP
 
-enum { HTTP_WAIT = 30000 };
+enum { HTTP_WAIT = 30000, DATE_FLOOR = 1795996800 };
 
-// URL (http://HOST[:PORT]/PATH) into the file OUT: 0, or -1 and said why
+// ---------------------------------------------------------------- HTTPS
+//
+// pkg has no TLS of its own: /bin/fetch (docs/c4ix-tls.md) gets an https://
+// file. The certificate must lead to a root in /etc/ssl/certs, or in the
+// ca FILE pkg.conf (or --ca) names. Each file is a connection and a
+// handshake of its own, a fifth of a second with the accelerators, which
+// pkg cannot do without anyway (the INDEX's Ed25519 signature). That
+// signature is still required: TLS says which host answered, the
+// signature whose packages they are. A machine with no date (or one before
+// libtls's floor, TLS_DATE_FLOOR) skips the certificates' dates only, and
+// is told so once. A /bin/fetch from before 2026-12-23 knows no -e (its
+// reason in a file): asked again without it.
+static int nodate_said;
+static int fetch_has_e = 1;
+static int https_get(char *url, char *out) {
+    char tmp[PATHW], why[PATHW], more[320], *av[20], *w, *e;
+    int ac, pid, st, t[2], nodate, n;
+    if (!exists("/bin/fetch"))
+        return fail(url, "needs /bin/fetch, which this system has not: upgrade base first from the CD or an http:// repository", 0);
+    nodate = uclock(0, t) < 0 || t[0] < DATE_FLOOR;
+    if (nodate && !nodate_said) {
+        nodate_said = 1;
+        if (!progress) ufprintf(STDERR, "%s: this machine has no date (sntp -s sets it): https certificates' dates are not checked, the rest of them is, and the INDEX's signature\n", me);
+    }
+    ustpcpy(ustpcpy(tmp, out), ".part");
+    ustpcpy(ustpcpy(why, out), ".why");
+    while (1) {
+        ac = 0;
+        av[ac++] = "fetch"; av[ac++] = "-q"; av[ac++] = "-t"; av[ac++] = "30";
+        if (fetch_has_e) { av[ac++] = "-e"; av[ac++] = why; }
+        av[ac++] = "-o"; av[ac++] = tmp;
+        if (ca_file) { av[ac++] = "--ca"; av[ac++] = ca_file; }
+        if (nodate) av[ac++] = "-T";
+        av[ac++] = url; av[ac] = 0;
+        uunlink(why);
+        if ((pid = spawn("/bin/fetch", ac, av)) < 0) return fail(url, "cannot be fetched: /bin/fetch did not start", 0);
+        st = uwait(pid);
+        if (st == 4 && fetch_has_e) { fetch_has_e = 0; continue; }    // an older fetch
+        break;
+    }
+    if (st) {
+        uunlink(tmp);
+        // fetch's reason (its one line), after ": "
+        more[0] = 0;
+        if (fetch_has_e && (w = slurp(why, 0))) {
+            e = w; while (*e && *e != 10) ++e; *e = 0;
+            n = ustrlen(w); if (n > 300) w[300] = 0;
+            if (*w) ustpcpy(ustpcpy(more, ": "), w);
+            free(w);
+        }
+        uunlink(why);
+        if (st == 3) return fail(url, "its certificate was refused", more);
+        if (st == 2) return fail(url, "the server says no", more);
+        if (st == 1) return fail(url, "could not be fetched", more);
+        return fail(url, "could not be fetched by /bin/fetch", more);
+    }
+    uunlink(why);
+    uunlink(out);
+    if (urename(tmp, out) < 0) { uunlink(tmp); return fail(out, "cannot be written", 0); }
+    return 0;
+}
+
+// URL (http://HOST[:PORT]/PATH) into the file OUT: 0, or -1 and said why.
+// An answer that sends it to https:// (a server that has moved to https)
+// is followed there, by https_get; any other redirect is a failure, as before
+static int redirect_said;
 static int http_get(char *url, char *out) {
-    char host[256], req[PATHW + 300], *p, *q, *buf, tmp[PATHW];
+    char host[256], req[PATHW + 300], *p, *q, *buf, tmp[PATHW], loc[PATHW];
     int port, ip, fd, n, k, got, fo, code, head, pl[3];
     if (ustrncmp(url, "http://", 7)) return fail(url, "is not an http:// address", 0);
     p = url + 7;
@@ -627,7 +709,31 @@ static int http_get(char *url, char *out) {
     }
     uclose(fd);
     uclose(fo);
+    // a redirect (301 302 307 308) to https://: its Location, the head's
+    // line (buf ends the head with a 0 where it was read whole)
+    loc[0] = 0;
+    if (code == 301 || code == 302 || code == 307 || code == 308) {
+        p = buf;
+        q = "location:";
+        while (*p) {
+            k = 0;
+            if (*p == 10) while (k < 9 && p[1 + k] && utolower(p[1 + k]) == q[k]) ++k;
+            if (k == 9) {
+                p = p + 10; while (*p == ' ') ++p;
+                k = 0; while (*p && *p != 13 && *p != 10 && k < PATHW - 1) loc[k++] = *p++;
+                loc[k] = 0;
+                break;
+            }
+            ++p;
+        }
+    }
     free(buf);
+    if (code != 200 && !ustrncmp(loc, "https://", 8)) {
+        uunlink(tmp);
+        if (!progress && !redirect_said) ufprintf(STDERR, "%s: %s sends pkg to %s: an https:// line in /etc/pkg.conf goes there at once\n", me, url, loc);
+        redirect_said = 1;
+        return https_get(loc, out);
+    }
     if (code != 200) {
         uunlink(tmp);
         if (code == -1) return fail(url, "no answer", 0);
@@ -640,7 +746,9 @@ static int http_get(char *url, char *out) {
     return 0;
 }
 
-static int is_http(char *r) { return !ustrncmp(r, "http://", 7); }
+// a repository over the network, http:// or https:// (its INDEX must be signed)
+static int is_https(char *r) { return !ustrncmp(r, "https://", 8); }
+static int is_http(char *r) { return !ustrncmp(r, "http://", 7) || is_https(r); }
 
 // c4pc's boot disc at /mnt/c4pc, as c4si finds it (c4si.c boot_disc):
 // there already, or the CD whose label is C4PC (N:.c4pc-drive) mounted now
@@ -699,7 +807,7 @@ static int fetch(int r, char *rel, char *o) {
         while (b > rel && b[-1] != '/') --b;
         upathjoin(o, PATHW, d, b);
     }
-    return http_get(url, o);
+    return is_https(url) ? https_get(url, o) : http_get(url, o);
 }
 
 static void read_index() {
@@ -2475,7 +2583,7 @@ static int am_root() {
 }
 
 static int usage() {
-    err("usage: pkg [-R ROOT] [--repo DIR]... [--arch ix32|ix64] [-P] [-n] [-y] [-f] [--no-recommends] COMMAND ...\n"
+    err("usage: pkg [-R ROOT] [--repo DIR|URL]... [--ca FILE] [--arch ix32|ix64] [-P] [-n] [-y] [-f] [--no-recommends] COMMAND ...\n"
         "  install|add NAME[:ARCH]|FILE.pkg...   remove|del NAME...   upgrade [NAME...]   repair\n"
         "  list [-a]   search WORD   info NAME|FILE.pkg   files NAME   owner PATH   verify [NAME]\n");
     return 2;
@@ -2497,6 +2605,7 @@ int main(int argc, char **argv) {
             while (r > 0 && root[r - 1] == '/') root[--r] = 0;
         }
         else if (!ustrcmp(argv[i], "--repo") && i + 1 < argc && nrepo < MAXREPO) repos[nrepo++] = argv[++i];
+        else if (!ustrcmp(argv[i], "--ca") && i + 1 < argc) ca_file = argv[++i];
         else if (!ustrcmp(argv[i], "--arch") && i + 1 < argc) ustrcpy(want_arch, argv[++i]);
         else if (!ustrcmp(argv[i], "-P") || !ustrcmp(argv[i], "--progress")) progress = 1;
         else if (!ustrcmp(argv[i], "-n")) dry = 1;

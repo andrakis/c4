@@ -8,9 +8,22 @@ int dn_bind(int s, int port);
 int dn_close(int s);
 int dn_sendto(int s, char *buf, int len, int ip, int port);
 int dn_recvfrom(int s, char *buf, int len, int *ip, int *port);   // NET_AGAIN: none yet
-int dn_recv_until(int s, char *buf, int len, int *ip, int *port, int deadline);  // NET_TIMEDOUT
+int dn_recvfrom_until(int s, char *buf, int len, int *ip, int *port, int deadline);  // NET_TIMEDOUT
 int dn_now(void);               // the machine's ms
 void dn_sleep(int ms);          // the stack looked at meanwhile
 char *dn_ipstr(int a, char *out);
 int dn_dnsq(char *name, int server);
 int dn_resolve(char *name);     // dotted, localhost, the switch's machines, DNS; 0 none
+// TCP (N3)
+int dn_connect(int ip, int port, int ms);          // the socket, NET_REFUSED, NET_TIMEDOUT, -1
+int dn_tcp_listen(int port, int backlog);          // the listener, -1
+int dn_listen(int s, int backlog);
+int dn_accept(int s, int *peer);                   // NET_AGAIN: none yet
+int dn_accept_until(int l, int *peer, int deadline);
+int dn_send(int s, char *buf, int len);            // bytes taken, 0 no room
+int dn_send_all(int s, char *buf, int len);
+int dn_recv(int s, char *buf, int len);            // NET_AGAIN none yet, 0 the end
+int dn_recv_until(int s, char *buf, int len, int deadline);   // deadline 0: none
+int dn_shutdown(int s);
+int dn_state(int s, int *out);                     // NETST_WORDS
+int dn_drain(int s, int ms);

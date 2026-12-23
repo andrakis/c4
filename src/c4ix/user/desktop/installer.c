@@ -567,7 +567,7 @@ static char *guest_done() {
     if (booted_disk == 1) o = ustpcpy(o, "It boots from its disk from its next start (c4si asked the hypervisor): restart it. / is the disk's, every change kept. If the hypervisor restarts before this machine does, set Boots from: disk in Machines.");
     else if (booted_disk == 2) o = ustpcpy(o, "That disk is not this machine's own: the hypervisor boots its hd0. Give it to a machine as its disk (Machines' Hardware) to boot it.");
     else o = ustpcpy(o, "Shut this machine down. In the control's Machines, its Options: Boots from, disk. It starts from the disk then.");
-    if (repo_pub) o = ustpcpy(o, " Packages: pkg asks http://pkgs.jaithe.dev/ first (/etc/pkg.conf).");
+    if (repo_pub) o = ustpcpy(o, " Packages: pkg asks https://pkgs.jaithe.dev/ first (/etc/pkg.conf).");
     *o = 0;
     return gdone;
 }

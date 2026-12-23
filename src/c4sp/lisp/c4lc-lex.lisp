@@ -380,6 +380,10 @@
 (define lex:locs false)
 (define lex:srcmap false)
 (define lex:files (list))    ;; (PATH SIZE CRC) by file number, under lex:locs
+;; the numbers of the files that are system headers (c4lc-pp's pp:include:
+;; reached by an <...> include, or included from one): c4lc-parse leaves
+;; out the helpers when only these say double or long long
+(define lex:sysfiles nil)
 (define lex:splice 0)        ;; backslash-newlines in the current logical line
 (define lex:line-of (lambda (loc) (bit:and loc 1048575)))
 (define lex:file-of (lambda (loc) (bit:shr loc 20)))
@@ -400,30 +404,9 @@
 ;; reader can tell a source that changed since from the one compiled.
 ;; Masked to 32 bits, so a 64-bit c4sp computes what a 32-bit one does.
 (define lex:M32 (bit:or (bit:shl 65535 16) 65535))
-(define lex:crctab false)
-(define lex:crcbit (lambda (c k)
-	(if (= k 0) c
-	(next lex:crcbit
-		(if (= 1 (bit:and c 1))
-			(bit:xor (bit:or (bit:shl 60856 16) 33568) (bit:and (bit:shr c 1) 2147483647))
-			(bit:and (bit:shr c 1) 2147483647))
-		(- k 1)))))
-(define lex:crcfill (lambda (t n)
-	(if (= n 256) t
-	(begin
-		(string:word! t (* (sys:wordsize) n) (lex:crcbit n 8))
-		(next lex:crcfill t (+ n 1))))))
-(define lex:crc (lambda (s)
-	(begin
-		(if lex:crctab nil (set! lex:crctab (lex:crcfill (string:alloc (* 256 (sys:wordsize))) 0)))
-		(bit:and lex:M32 (bit:xor lex:M32 (lex:crc/2 s 0 (length s) lex:M32 (sys:wordsize)))))))
-(define lex:crc/2 (lambda (s i n c w)
-	(if (>= i n) c
-	(next lex:crc/2 s (+ i 1) n
-		(bit:and lex:M32
-			(bit:xor (string:word lex:crctab (* w (bit:and (bit:xor c (string:byte s i)) 255)))
-				(bit:and (bit:shr c 8) 16777215)))
-		w))))
+;; the C runtime's (string:crc32, c4sp's stdlib.h): this was a Lisp loop
+;; over the bytes, a fifth of a compile under -g, and gives the same value
+(define lex:crc (lambda (s) (string:crc32 s)))
 
 ;; `# N "file"` (gcc -E) or `#line N "file"`, from just after the '#':
 ;; the location of the line before the next one, which the newline that

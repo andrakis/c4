@@ -75,6 +75,7 @@ struct netdlg {
     char f[NF][FMAX];
     int caret[NF];
     int focus, bad;                   // the field with the keys; one OK would not take (1 up)
+    char why[64];                     // ... and why
 };
 static int fx[NF] = { 120, 260, 120, 120 };
 static int fw[NF] = { 130, 34, 130, 130 };
@@ -134,9 +135,18 @@ static void nd_draw(int w, int cw, int ch, int focused) {
         ui_field(fx[k], fy[k], fw[k], d->f[k], d->caret[k], focused && d->focus == k);
         if (d->bad == k + 1) ui_field_bad(fx[k], fy[k], fw[k]);
     }
+    if (d->bad) d_text(32, fy[F_DNS] + 30, 0xc02020, F_SANS, d->why);
     ui_button(12, ch - 34, NBTN_W, NBTN_H, "Renew", 0, 0);
     ui_button(cw - 2 * NBTN_W - 18, ch - 34, NBTN_W, NBTN_H, "OK", 0, 1);
     ui_button(cw - NBTN_W - 12, ch - 34, NBTN_W, NBTN_H, "Cancel", 0, 0);
+}
+
+// field K refused by OK, and why
+static void nd_bad(int w, struct netdlg *d, int k, char *why) {
+    d->bad = k + 1;
+    d->focus = k;
+    ui_ncpy(d->why, why, 64);
+    wk_invalidate(w, 0, 0, 0, 0);
 }
 
 static void nd_ok(int w) {
@@ -152,10 +162,10 @@ static void nd_ok(int w) {
         bits = ui_num_ok(d->f[F_BITS], 8, 30) ? ini_number(d->f[F_BITS]) : 0;
         gw = d->f[F_GW][0] ? grin_ip_parse(d->f[F_GW]) : 0;
         dns = d->f[F_DNS][0] ? grin_ip_parse(d->f[F_DNS]) : 0;
-        if (!ip) { d->bad = F_IP + 1; d->focus = F_IP; wk_invalidate(w, 0, 0, 0, 0); return; }
-        if (!bits) { d->bad = F_BITS + 1; d->focus = F_BITS; wk_invalidate(w, 0, 0, 0, 0); return; }
-        if (d->f[F_GW][0] && !gw) { d->bad = F_GW + 1; d->focus = F_GW; wk_invalidate(w, 0, 0, 0, 0); return; }
-        if (d->f[F_DNS][0] && !dns) { d->bad = F_DNS + 1; d->focus = F_DNS; wk_invalidate(w, 0, 0, 0, 0); return; }
+        if (!ip) { nd_bad(w, d, F_IP, "The address is a.b.c.d, each 0 to 255."); return; }
+        if (!bits) { nd_bad(w, d, F_BITS, "The prefix is 8 to 30 (24 for 255.255.255.0)."); return; }
+        if (d->f[F_GW][0] && !gw) { nd_bad(w, d, F_GW, "The gateway is a.b.c.d, or nothing."); return; }
+        if (d->f[F_DNS][0] && !dns) { nd_bad(w, d, F_DNS, "The DNS server is a.b.c.d, or nothing."); return; }
         net_set(t, NETS_ADDR, ip, bits);
         net_set(t, NETS_GW, gw, 0);
         net_set(t, NETS_DNS, dns, 0);

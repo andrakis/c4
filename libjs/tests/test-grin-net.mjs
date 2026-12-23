@@ -194,6 +194,16 @@ clickText('Settings'); until(() => has('Network...'));
 clickText('Network...');
 check(until(() => has('Use this address:') && has(/^Card: 52:54:00:c4:00:05, link up/)), "Control Panel's Network: the card, and the choice", screen());
 clickText('Use this address:');
+// a prefix NET.SYS would not take: refused, and said why
+const pre = at('/');
+click(pre.x + 20, pre.y + 5); settle();
+key(35); for (let k = 0; k < 4; k++) key(8);
+typeRaw('31');
+clickText('OK');
+check(until(() => has(/^The prefix is 8 to 30/)) && has('Use this address:'), '... OK refuses a prefix of 31, and says why', screen());
+click(pre.x + 20, pre.y + 5); settle();
+key(35); for (let k = 0; k < 4; k++) key(8);
+typeRaw('24');
 const addr = at('Address:');
 click(addr.x + 100, addr.y + 5); settle();
 key(35); for (let k = 0; k < 20; k++) key(8);

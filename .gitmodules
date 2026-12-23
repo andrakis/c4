@@ -113,3 +113,8 @@
 	url = git@github.com:andrakis/c4-vim.git
 	branch = c4
 	update = none
+[submodule "zlib"]
+	path = ports/zlib
+	url = git@github.com:andrakis/c4-zlib.git
+	branch = c4
+	update = none

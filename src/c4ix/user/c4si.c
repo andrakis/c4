@@ -103,9 +103,11 @@
 // hand). --progress says which: @boots disk, ask (by hand) or other (not
 // its own disk). And as a guest has no CD unless one is given it, the
 // disk's /etc/pkg.conf asks the public repository first
-// (http://pkgs.jaithe.dev/), the CD's line kept only where this machine
+// (https://pkgs.jaithe.dev/), the CD's line kept only where this machine
 // has the CD; a pkg.conf the person changed (no stock CD line) is left
-// as it is. --progress: @repo URL.
+// as it is, but for the public repository's http:// line of before
+// 2026-12-23, which is made https:// (the user: "move it over to https";
+// Lodestar still answers http, for the pkgs of before). --progress: @repo URL.
 //
 // What is on the disk now is ERASED by an install: c4si says so, with
 // the disk's size, and goes on only when "yes" is typed (or the answers
@@ -1530,26 +1532,35 @@ static int write_records() {
 // line before the first repo line, the CD's line kept where CD. Only a
 // stock file is changed: one with the CD's line and not the public one.
 // 1 the public repository is its first now, 0 not
-static char *PUBREPO = "repo http://pkgs.jaithe.dev/";
+static char *PUBREPO = "repo https://pkgs.jaithe.dev/";
+static char *OLDPUB = "repo http://pkgs.jaithe.dev/";
 static int guest_pkgconf(int cd) {
     char *p, *q, *o;
-    int n, put, has_cd, has_pub;
+    int n, put, has_cd, has_pub, has_old;
     if ((n = uslurp("/mnt/install/etc/pkg.conf", text, sizeof text - 1)) <= 0) return 0;
     text[n] = 0;
-    has_cd = 0; has_pub = 0;
+    has_cd = 0; has_pub = 0; has_old = 0;
     p = text;
     while (*p) {
         if (line_is(p, "repo /mnt/c4pc/pkgs")) has_cd = 1;
         if (line_is(p, PUBREPO)) has_pub = 1;
+        if (line_is(p, OLDPUB)) has_old = 1;
         while (*p && *p != 10) ++p;
         if (*p) ++p;
     }
-    if (has_pub) return 1;
-    if (!has_cd) return 0;                                // the person's own: as it is
+    if (has_pub && !has_old) return 1;
+    if (!has_cd && !has_old) return 0;                    // the person's own: as it is
     o = buf; put = 0; p = text;
     while (*p) {
         q = p; while (*q && *q != 10) ++q;
-        if (!put && !ustrncmp(p, "repo ", 5)) {
+        // the old http line: the https one in its place (or none, where
+        // the file has that already)
+        if (line_is(p, OLDPUB)) {
+            if (!has_pub) { o = ustpcpy(o, PUBREPO); *o = 10; ++o; }
+            p = *q ? q + 1 : q;
+            continue;
+        }
+        if (!put && !has_pub && !has_old && !ustrncmp(p, "repo ", 5)) {
             o = ustpcpy(o, "# the public repository (c4si: this machine is the hypervisor's, with no CD)\n");
             o = ustpcpy(o, PUBREPO); *o = 10; ++o; put = 1;
         }
@@ -1557,7 +1568,12 @@ static int guest_pkgconf(int cd) {
         while (p < q) { *o = *p; ++o; ++p; }
         if (*p) { *o = 10; ++o; ++p; }
     }
-    return write_file("/mnt/install/etc/pkg.conf", buf, o - buf) >= 0;
+    *o = 0;
+    if (write_file("/mnt/install/etc/pkg.conf", buf, o - buf) < 0) return 0;
+    // first, as it says, only where its first repo line is the public one
+    p = buf;
+    while (*p && ustrncmp(p, "repo ", 5)) { while (*p && *p != 10) ++p; if (*p) ++p; }
+    return line_is(p, PUBREPO);
 }
 
 // the system onto DEV1, mounted at /mnt/install: / as it is, but /proc,
@@ -1641,7 +1657,7 @@ static int put_system1(char *disk, int d, int p1, char *dev1, int guest) {
         asked = *(int *)R_RES >= 0;
         if (progress) uprintf("@boots %s\n", asked ? "disk" : "ask");
     } else if (guest && progress) uprintf("@boots other\n");
-    if (repo && progress) uprintf("@repo http://pkgs.jaithe.dev/\n");
+    if (repo && progress) uprintf("@repo %s\n", PUBREPO + 5);
     if (progress) { uprintf("@done %d %d %s\n", kb_done, n_files, disk); return 0; }
     uprintf("\n");
     if (upgrade) uprintf("  c4si: upgraded: %d files written, %d directories, %d MB; your own files as they were", n_files, n_dirs, kb_done / 1024);
@@ -1661,7 +1677,7 @@ static int put_system1(char *disk, int d, int p1, char *dev1, int guest) {
         uprintf(".\n  C4IX boots from %s now: take the CD out (or boot from the disk first,\n", disk);
         uprintf("  the VM's BIOS settings) and reboot. / is %s's: every change is kept.\n", dev1);
     }
-    if (repo) uprintf("  Packages: pkg asks http://pkgs.jaithe.dev/ first (/etc/pkg.conf).\n");
+    if (repo) uprintf("  Packages: pkg asks %s first (/etc/pkg.conf).\n", PUBREPO + 5);
     uprintf("\n");
     return 0;
 }

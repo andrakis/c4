@@ -1,6 +1,6 @@
 // fetch -- download over http or https (docs/c4ix-tls.md)
 //
-//   fetch [-o FILE | -O] [-q] [-v] [-T] [-k] [--ca FILE] [-H 'Name: value'] [-r N] URL...
+//   fetch [-o FILE | -O] [-q] [-v] [-T] [-k] [--ca FILE] [-H 'Name: value'] [-r N] [-e FILE] URL...
 //     -o FILE   write there (- for stdout; the default with one URL and no -O)
 //     -O        write each URL to its last path part, as wget does
 //     -q        no progress or summary lines
@@ -12,6 +12,8 @@
 //     -H LINE   one more request header
 //     -r N      follow at most N redirects (5)
 //     -t S      seconds a connect or read may wait (60)
+//     -e FILE   the reason a URL failed, its line without "fetch: ", also
+//               written to FILE (pkg reads it: docs/c4ix-packages.md)
 //
 // Exit status: 0 every URL fetched; 1 a network error; 2 an HTTP error
 // (a status other than 2xx, or too many redirects); 3 a certificate
@@ -29,9 +31,17 @@
 enum { MAXH = 16, BUF = 16384 };
 
 static int quiet, verbose;
+static const char *errfile;
+
+// a failure's reason: on stderr, and with -e into its file
+static void oops(const char *msg) {
+    FILE *e;
+    fprintf(stderr, "fetch: %s\n", msg);
+    if (errfile && (e = fopen(errfile, "w"))) { fprintf(e, "%s\n", msg); fclose(e); }
+}
 
 static void usage(void) {
-    fprintf(stderr, "usage: fetch [-o FILE | -O] [-q] [-v] [-T] [-k] [--ca FILE] [-H 'Name: value'] [-r N] [-t S] URL...\n");
+    fprintf(stderr, "usage: fetch [-o FILE | -O] [-q] [-v] [-T] [-k] [--ca FILE] [-H 'Name: value'] [-r N] [-t S] [-e FILE] URL...\n");
     exit(FETCH_USAGE);
 }
 
@@ -46,6 +56,7 @@ static void help(void) {
            "  -r N       follow at most N redirects (5)\n"
            "  -t S       wait at most S seconds to connect or read (60)\n"
            "  --ca FILE  trust only the roots in FILE\n"
+           "  -e FILE    also write a failure's reason to FILE\n"
            "  -T         don't check certificates' dates\n"
            "  -k         don't check certificates at all (insecure)\n\n");
     printf("An https server's certificate must lead to a root in\n"
@@ -87,7 +98,7 @@ static int get(const char *url, const char *outname, struct fetch_opts *o) {
     if (o->insecure) fprintf(stderr, "fetch: -k: the certificate is NOT checked: anyone on the path could be answering\n");
     if (!(f = fetch_open(url, o, err, sizeof err))) {
         int k = fetch_failure();
-        fprintf(stderr, "fetch: %s\n", err);
+        oops(err);
         if (k == FETCH_CERT && fetch_refusal() && strcmp(fetch_refusal(), "no-date") == 0)
             fprintf(stderr, "fetch: set the date (sntp -s), or use -T to skip the date checks\n");
         return k ? k : FETCH_NET;
@@ -97,7 +108,8 @@ static int get(const char *url, const char *outname, struct fetch_opts *o) {
     if (!outname) outname = basename_of(fetch_url(f), name, sizeof name);
     if (strcmp(outname, "-") == 0) fd = 1;
     else if ((fd = open(outname, O_WRONLY | O_CREAT | O_TRUNC, 0644)) < 0) {
-        fprintf(stderr, "fetch: can't write %s: %s\n", outname, strerror(errno));
+        snprintf(err, sizeof err, "can't write %s: %s", outname, strerror(errno));
+        oops(err);
         fetch_close(f);
         return FETCH_NET;
     }
@@ -108,7 +120,8 @@ static int get(const char *url, const char *outname, struct fetch_opts *o) {
         while (left > 0) {
             ssize_t w = write(fd, p, left);
             if (w <= 0) {
-                fprintf(stderr, "fetch: writing %s: %s\n", outname, strerror(errno));
+                snprintf(err, sizeof err, "writing %s: %s", outname, strerror(errno));
+                oops(err);
                 free(buf); fetch_close(f);
                 if (fd != 1) close(fd);
                 return FETCH_NET;
@@ -127,7 +140,8 @@ static int get(const char *url, const char *outname, struct fetch_opts *o) {
     if (fd != 1) close(fd);
     if (tty && shown) fprintf(stderr, "\n");
     if (n < 0) {
-        fprintf(stderr, "fetch: %s: the connection failed after %ld bytes\n", fetch_url(f), total);
+        snprintf(err, sizeof err, "%.200s: the connection failed after %ld bytes", fetch_url(f), total);
+        oops(err);
         fetch_close(f);
         return FETCH_NET;
     }
@@ -158,6 +172,7 @@ int main(int argc, char **argv) {
         else if (strcmp(a, "-H") == 0 && i + 1 < argc && o.nheaders < MAXH) headers[o.nheaders++] = argv[++i];
         else if (strcmp(a, "-r") == 0 && i + 1 < argc) { o.max_redirects = atoi(argv[++i]); if (o.max_redirects == 0) o.max_redirects = -1; }
         else if (strcmp(a, "-t") == 0 && i + 1 < argc) o.timeout = atoi(argv[++i]);
+        else if (strcmp(a, "-e") == 0 && i + 1 < argc) errfile = argv[++i];
         else usage();
     }
     nurl = argc - i;

@@ -2404,6 +2404,16 @@ carries `static`).
 256 KB and doubles when a write would pass its end (`g:dneed`), up to
 64 MB, past which "data segment full" still stops the compile.
 
+**`__func__` in a static local's initializer** (2026-12-24). libnslog's
+`NSLOG` writes `static nslog_entry_context_t _nslog_ctx = { ...,
+__PRETTY_FUNCTION__, sizeof(__PRETTY_FUNCTION__) - 1, ... }` in every
+function that logs. In an expression, `__func__`, `__FUNCTION__` and
+`__PRETTY_FUNCTION__` were already the function's name (`p:idexpr`). In a
+global's or a static local's initializer, the name alone was read as a
+function or global it must name. It is the name, a string, there too
+(`p:init`). A program without one compiles as it did: a bare
+`__PRETTY_FUNCTION__` in an initializer was an error before.
+
 A program that uses none of these compiles to the bytes it did. The old
 compiler and the new one each compiled the tree's C files that compile
 alone (143, at both sizes, with and without `-O`) and 595 of NetSurf's
@@ -2411,6 +2421,79 @@ alone (143, at both sizes, with and without `-O`) and 595 of NetSurf's
 for byte, and the new compiler refused nothing the old one took (helios
 `~/gate/netsurf/cmp.sh`). c4fc has none of the five: NetSurf is built by
 c4lc.
+
+### 14.31 Cheaper `-g` and `-O`: a native CRC, helpers only where used (2026-12-24)
+
+After 14.29, configure's `-g -O2` cost a check 1,255 M instructions in C4IX
+against 728 M without. Profiled natively (`c4sc-host` under callgrind, the
+check with autoconf's usual includes: 250 M plain, 339 M `-g`, 372 M
+`-O`, 489 M both), two things made most of it, and a third weighed on
+every compile:
+
+- **The source map's checksums** (`-g`). `-g`'s file table gives each
+  file's CRC-32 (section 15), and `lex:crc` summed it in Lisp, a bit at a
+  time over a table: 70 M for libc.h and its stubs. It's now a builtin,
+  `string:crc32` (c4sp-design 7), with the same sums.
+- **The tree passes over the spliced helpers** (`-O`). C4IX's headers say
+  `double` and `long long`, so every unit that included them had
+  softfp.c's 95 helpers spliced in (`p:withfp`), and at 32 bits the long
+  long ones (`p:withll`). The generator compiles only the helpers a unit
+  calls, but the tree passes walked them all, 120 M of a check (funtable,
+  folddecls, vcollect, close). Spliced helpers (`t:spliced?`, c4lc-tree)
+  are now skipped by `t:vcollect` and `t:funtable`.
+- **The splice itself**. Lexing, parsing and keeping the helpers cost even
+  a plain compile about half of it: without them the check is 120 M, not
+  250 M. So a unit whose own files don't say float or long long is now
+  parsed without them (`parse:lean`, c4lc-parse `p:withhelpers`). "Its
+  own" is any file not included with `<...>`, or by a file that was (the
+  preprocessor keeps them in `lex:sysfiles`). Busybox's units are a
+  wrapper `.c` that includes the real one with `"..."`. The helpers' files
+  are still numbered (`p:helperbase`), so later file numbers and `-g`'s
+  table are as they were.
+
+A lean unit may still want a helper: a call of `atof`, or a `double` it
+got from a header's macro. The generator then sets `gen:needhelp`, emits no
+call for it (`g:fpcall`) and goes on, so that the pass ends. The drivers
+(c4lc.lisp, and c4sc's `body.h` for c4sc-host and c4sc.c4r) then throw the
+module away and compile the unit again from its tokens, as before:
+`parse:lean` false, parser, tree passes and generator freshly loaded (or
+`sc_init_*`'d) with their switches set again. Lean is off under `-mfpu`,
+where float code calls no helper at 32 bits, and in the tools that only
+parse (c4lc-ast, c4lc-eq), which have no generator to ask.
+
+A unit compiled lean is what the splice made, except for one thing:
+softfp's `__c4fp_hw` has two static locals, `asked` and `has`, that every
+unit carried whether or not it called it. A unit with no float code now has
+neither: two words less BSS and two symbols fewer, so the later symbols are
+renumbered. Units with float code are unchanged, byte for byte (the user's
+choice, 2026-12-23).
+
+Checked on 5,766 units of the 64-bit disk, the images and the CD, each
+compiled by the new compiler and the old one (3,936 at 32 bits, 1,830 at 64),
+and again with `-g` and `-O` taken out. A structural compare
+(helios `~/gate/configure/op/objcmp2.py`) found every pair the same, or
+different only by those two statics. With the flags as built, 4,147 were
+identical and 1,619 differed only so. Without the flags, 4,243 were
+identical, 1,509 differed only so, and 14 were refused by both compilers
+alike: dropbear's mlkem768.c needs `-O` to drop an unused
+`__builtin_popcount`, and temporaries the build had removed. After merging
+c4pc 564abba5, all 11,532 compiles again (as built and without the flags,
+by both compilers built afresh): 8,382 identical, 3,128 only the statics,
+22 refused by both for the same two reasons.
+
+| | before | after |
+|---|---:|---:|
+| the check, natively | 250 M | 125 M |
+| ... with `-g -O` | 489 M | 128 M |
+| a unit with float code of its own, `-g -O` | 1,003 M | 844 M |
+| a unit compiled twice (`atof` only), plain | 280 M | 320 M |
+| the check in C4IX (`c99 -c`) | 728 M | 368 M |
+| ... with configure's `-g -O2` | 1,255 M | 379 M |
+| pcre2's whole configure in C4IX | 52 G | 42 G |
+| ... its wall time (c4pc-host on helios) | 308 s | 275 s |
+
+The unit compiled twice is the cost of the scheme: about 15% more for a
+plain compile, still less than before for `-g -O`.
 
 ## 15. Source maps: `-g` (track S, S0-S2, 2026-10-24)
 

@@ -14,7 +14,11 @@
 //   - the relay drops a card's socket: it opens again and keeps its
 //     address (INIT-REBOOT);
 //   - with --c4ix (test-libjs.sh's units run it): C4IX under cli.js
-//     --net relay:ws://... boots, leases, and pings the gateway.
+//     --net relay:ws://... boots, leases, and pings the gateway;
+//   - with --c4dos DIR (test-c4dos-net.sh runs it, DIR its C4DOS disk with
+//     NET.SYS): C4DOS 1.1 takes the lease through NET.SYS, DHCP shows it
+//     (and keeps it as its own with /OFF, the card's again with /ON), and
+//     PING reaches the gateway (plan-c4dos-net.md N2).
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -205,6 +209,24 @@ if (process.argv.includes('--c4ix')) {
   ok(/net0: c4net, MAC 02:c4:[0-9a-f:]+, 10\.5\.0\.\d+\/16/.test(out) && /net0: gateway 10\.5\.0\.1, DNS 10\.5\.0\.1/.test(out),
     'C4IX takes the lease (at boot, or when it comes): its address /16, the gateway and DNS', out);
   ok(/bytes from 10\.5\.0\.1: icmp_seq=1/.test(out) && /2 packets transmitted, 2 received/.test(out), 'C4IX pings the gateway through the relay', out);
+}
+// ---- C4DOS on it (NET.SYS, plan-c4dos-net.md N2) ------------------------------------
+if (process.argv.includes('--c4dos')) {
+  const dir = process.argv[process.argv.indexOf('--c4dos') + 1];
+  const input = 'DHCP /RENEW /W 10\nPING -c 2 10.5.0.1\nDHCP /OFF\nIFCONFIG\nDHCP /ON\nDHCP\nEXIT\n';
+  const out = await new Promise(res => {
+    const p = spawn(process.execPath, ['libjs/cli.js', '--net', `relay:${URL}`, '-d', dir, `${dir}/c4dos32.c4r`], { stdio: ['pipe', 'pipe', 'pipe'] });
+    let t = '';
+    p.stdout.on('data', d => { t += d; }); p.stderr.on('data', d => { t += d; });
+    const kill = setTimeout(() => p.kill('SIGKILL'), 120000);
+    p.on('exit', () => { clearTimeout(kill); res(t); });
+    p.stdin.end(input);
+  });
+  ok(/libjs: net: leased 10\.5\.0\.\d+\/16, gateway 10\.5\.0\.1, DNS 10\.5\.0\.1/.test(out), 'C4DOS: the card leases its address', out);
+  ok(/net0: 10\.5\.0\.\d+\/16, the card's/.test(out) && /gateway 10\.5\.0\.1, DNS 10\.5\.0\.1/.test(out), 'C4DOS: DHCP shows the lease, its gateway and DNS', out);
+  ok(/bytes from 10\.5\.0\.1: icmp_seq=2/.test(out) && /2 packets transmitted, 2 received/.test(out), 'C4DOS: PING reaches the gateway through the relay', out);
+  ok(/an address of its own \(IFCONFIG, IP=, DHCP \/OFF\)/.test(out) && /inet 10\.5\.0\.\d+\/16 \(mask 255\.255\.0\.0\), fixed/.test(out), 'C4DOS: DHCP /OFF keeps it as its own', out);
+  ok((out.match(/net0: 10\.5\.0\.\d+\/16, the card's/g) || []).length >= 3, 'C4DOS: DHCP /ON, the card\'s again', out);
 }
 server.close();
 process.exit(process.exitCode || 0);

@@ -39,8 +39,8 @@ enum { C4DOS_MAGIC = 4404292 };
 // API table slots. Slots 0-8 are v1; 9-14 are v2 and MUST be gated on
 // dos_version() >= 2, because a v1 DOS allocated a 16-word table and
 // filled only the first nine -- the rest was uninitialised heap. 15 is
-// v3 (the clock), 16-27 v4, 28-29 v5, 30 v6 and 31-34 v7 (below); the
-// table is 40 words (32 before v7).
+// v3 (the clock), 16-27 v4, 28-29 v5, 30 v6, 31-34 v7, 35 v8 and 36-42 v9
+// (below); the table is 48 words (40 before v9, 32 before v7).
 enum {
   C4DOS_SLOT_MAGIC   = 0,
   C4DOS_SLOT_EXIT    = 1,   // dos_exit(status): return to the prompt
@@ -468,4 +468,61 @@ enum { C4DOS_SLOT_IMAGE = 35 };   // image(h) -> the image that was running (h =
 int dos_image (int h) {
   if (dos_version() < C4DOS_API_V8 || !__c4dos_api[C4DOS_SLOT_IMAGE] || !__c4dos_arm()) return 0;
   return __c4dos_call1((int *)__c4dos_api[C4DOS_SLOT_IMAGE], h);
+}
+
+// ---- v9 (C4DOS 1.1): drivers, idle and unload hooks, the version ----------
+//
+// A driver that loads from CONFIG.SYS (DEVICE=NET.SYS: a .c4r image that
+// stays resident) offers a table of its own by name; a program asks for it
+// by that name: drv_get("NET") is the network driver's table, 0 when the
+// driver is not loaded. A driver that has work of its own while nobody
+// calls it registers an idle hook, which DOS calls while it waits for the
+// console and which a shell with a loop of its own (grin) runs by calling
+// dos_idle() each pass; an unload hook is told of every image that goes,
+// so a driver can let go of what it held for it (docs/c4dos-design.md,
+// "Drivers that load"). Slots 41 and 42 are data: C4DOS's own version,
+// 1.1 for this one (slot 5 is the API's).
+enum { C4DOS_API_V9 = 9 };
+enum {
+  C4DOS_SLOT_DRVSET    = 36,  // drv_set(name, table) -> 0, or -1: table 0 takes it away
+  C4DOS_SLOT_DRVGET    = 37,  // drv_get(name) -> the table, or 0
+  C4DOS_SLOT_IDLEADD   = 38,  // idle_add(fn, ctx) -> 0, or -1: fn(ctx) answers the ms it can wait
+  C4DOS_SLOT_IDLE      = 39,  // idle() -> the ms the hooks can wait: every hook run once
+  C4DOS_SLOT_UNLOADADD = 40,  // unload_add(fn) -> 0, or -1: fn(handle) before any image is unloaded
+  C4DOS_SLOT_VERMAJOR  = 41,  // data: C4DOS's version, major
+  C4DOS_SLOT_VERMINOR  = 42   // ... and minor
+};
+int dos_v9 (int slot) {
+  if (dos_version() < C4DOS_API_V9) return 0;
+  return __c4dos_api[slot] != 0 && __c4dos_arm();
+}
+int dos_drv_set (char *name, int *table) {
+  if (!dos_v9(C4DOS_SLOT_DRVSET)) return 0 - 1;
+  return __c4dos_call2((int *)__c4dos_api[C4DOS_SLOT_DRVSET], (int)name, (int)table);
+}
+int *dos_drv_get (char *name) {
+  if (!dos_v9(C4DOS_SLOT_DRVGET)) return 0;
+  return (int *)__c4dos_call1((int *)__c4dos_api[C4DOS_SLOT_DRVGET], (int)name);
+}
+int dos_idle_add (int *fn, int ctx) {
+  if (!dos_v9(C4DOS_SLOT_IDLEADD)) return 0 - 1;
+  return __c4dos_call2((int *)__c4dos_api[C4DOS_SLOT_IDLEADD], (int)fn, ctx);
+}
+int dos_idle () {
+  if (!dos_v9(C4DOS_SLOT_IDLE)) return 0 - 1;
+  return __c4dos_call1((int *)__c4dos_api[C4DOS_SLOT_IDLE], 0);
+}
+int dos_unload_add (int *fn) {
+  if (!dos_v9(C4DOS_SLOT_UNLOADADD)) return 0 - 1;
+  return __c4dos_call1((int *)__c4dos_api[C4DOS_SLOT_UNLOADADD], (int)fn);
+}
+// C4DOS's own version, e.g. 1 and 1 for 1.1; 1 and 0 before v9, which was 1.0
+int dos_ver_major () {
+  if (!dos_present()) return 0;
+  if (dos_version() < C4DOS_API_V9) return 1;
+  return __c4dos_api[C4DOS_SLOT_VERMAJOR];
+}
+int dos_ver_minor () {
+  if (!dos_present() || dos_version() < C4DOS_API_V9) return 0;
+  return __c4dos_api[C4DOS_SLOT_VERMINOR];
 }

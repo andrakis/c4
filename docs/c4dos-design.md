@@ -243,8 +243,8 @@ c4sc at the DOS prompt.
 
 ### API versions
 
-The table is 40 words (32 before v7), zeroed at boot. Slot 5 is the
-version, 8 since 2026-10-27 (7 from 2026-10-26, 6 earlier that day, 5 from 2026-10-25, 4
+The table is 48 words (40 before v9, 32 before v7), zeroed at boot. Slot 5 is the
+version, 9 since 2026-12-24 (C4DOS 1.1), 8 from 2026-10-27 (7 from 2026-10-26, 6 earlier that day, 5 from 2026-10-25, 4
 from 2026-10-24).
 
 | slot | v1 | | slot | v2 / v3 |
@@ -327,6 +327,67 @@ grin's. So the poll says `image(grin's own handle)` and gives the game's
 back after, as it says `setgen` for the heap. `include/c4dos.h` has
 `dos_image()`; `dosexec image` (test-c4dos-heap) checks that a load made
 while another image is named is that image's child and goes with it.
+
+**v9** (2026-12-24, **C4DOS 1.1**: drivers that load; the networking
+plan's first step, `~/gate/plans/plan-c4dos-net.md` N0). The table is 48
+words.
+
+| slot | call | returns |
+|---|---|---|
+| 36 | `drv_set(name, table)` | 0, or -1: a driver's table, offered by name (8 at most); table 0 takes it away |
+| 37 | `drv_get(name)` | the table, or 0: `drv_get("NET")` is NET.SYS's |
+| 38 | `idle_add(fn, ctx)` | 0, or -1: `fn(ctx)` is called whenever DOS waits (4 at most), and answers the ms it can wait |
+| 39 | `idle()` | every idle hook run once; the least ms they can wait |
+| 40 | `unload_add(fn)` | 0, or -1: `fn(handle)` before any other image is unloaded (4 at most) |
+| 41, 42 | *data* | C4DOS's own version: 1 and 1 |
+
+**Drivers that load.** A `DEVICE=` line naming none of the built-in
+drivers names a file: a `.c4r` image, as DOS 6's `DEVICE=C:\DOS\HIMEM.SYS`
+named one (`dev_file`).
+- DOS loads it as any program, DOS itself its parent, so nothing unloads
+  it.
+- Its `main` is called with the line's words, the name first. 0 says it
+  is installed and stays; anything else says it is not, and it is
+  unloaded. Either way it says so itself, with a banner as the built-in
+  drivers' (`NET.SYS      c4net driver, C4DOS 1.1`, then `installed: ...`
+  or `not installed: ...` under it).
+- The words are in DOS's own memory, never given back, so a driver may
+  keep them.
+- No such file gets "Bad or missing" and the line's number, as before.
+
+A driver says what it offers through slot 36, by name, and a program finds
+it with slot 37. Whatever an image registered (a table, an idle or unload
+hook) goes when the image does, so a driver that refuses leaves nothing
+behind.
+
+**Idle hooks, and the console that does not block.** DOS waits in one
+place, the console.
+- With an idle hook registered, the prompt (and `conread`) read it through
+  `/dev/stdin` opened with `O_NONBLOCK` (the disk controller's
+  `DISK_FLAGS`, 0x138, on libjs, c4bb and c4pc alike). That is the same
+  keyboard queue and line discipline as fd 0, but with no line yet a read
+  answers -1 at once, and the end of input still answers 0.
+- Between looks DOS runs the hooks, each as its own image in its own
+  generation, and naps (`USLP`) for the least they can wait, 10 ms at
+  most. So a key is seen within 10 ms and NET.SYS answers a ping while
+  `A:\>` waits.
+- Hooks never run inside a hook.
+- The nap is the clock builds', so the clockless build has no idle loop.
+  It reads fd 0 as it always did, and is still pure (opcodes up to `EXIT`).
+- Without a hook, nothing changes: `read(0)`.
+
+Registering a hook says the machine has `DISK_FLAGS`, as every machine a
+driver of devices runs on does. Native c4m has none, and no such driver
+either. grin, which keeps the console itself, runs the hooks once each
+pass (`gd_idle`) and naps no longer than they can wait.
+
+**Unload hooks** are told of every image before its destructors run, so a
+driver can let go of what it held for it (NET.SYS's sockets, from N3 on).
+
+`include/c4dos.h` has `dos_drv_set()`, `dos_drv_get()`, `dos_idle_add()`,
+`dos_idle()`, `dos_unload_add()`, `dos_ver_major()` and `dos_ver_minor()`.
+`make test-c4dos-net` checks all of it on libjs, with NET.SYS
+(`src/c4dos/net/`).
 
 v5's `create`, `write`, `close` (2-4) and `unlink` (18) reach drives:
 "The home drive", below. `include/c4dos.h` has `dos_home()` and

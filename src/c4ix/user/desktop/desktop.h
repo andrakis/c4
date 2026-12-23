@@ -72,6 +72,7 @@ void term_key(struct win *w, int code, int ch, int mods);
 void term_keyup(struct win *w, int code, int ch, int mods);
 void term_drawn(struct win *w);
 void term_tick(struct win *w);
+extern int term_queued;           // bytes a Terminal's program has not had room for yet (term.c, put)
 void term_close(struct win *w);
 void term_mouse(struct win *w, int ev, int x, int y, int cw, int ch);
 int  term_pointer(struct win *w, int x, int y, int cw, int ch);   // PTR_LOCK over a canvas that asked (L 1)
@@ -120,7 +121,7 @@ void netmgr_key(struct win *w, int code, int ch, int mods);
 void netmgr_tick(struct win *w);
 void netmgr_answer(struct win *w, int action, int yes);
 
-// ---- installer.c: Install C4IX, the graphical installer (install runs it) ----
+// ---- installer.c: Install C4IX, the graphical installer (c4si does the work) ----
 int  installer_open(int up);              // up: an upgrade first (Go's Upgrade C4IX...)
 int  installer_start(int up, int dry, char *keys);   // desktop --install [-u] [-n] [-k KEYS]
 int  installer_before_power(char *cmd);   // Shut Down / Restart while it installs: 1 if it took it

@@ -3,8 +3,7 @@
 // setitimer, kill and raise; termios over the console's raw mode;
 // execvp, and the session, identity and file calls C4IX answers simply;
 // realpath, mkstemp and readlink; readv and writev; statvfs; nanosleep and strftime; syslog, on
-// standard error; and setjmp, which only stops the program if longjmp is
-// ever called. Users and groups are users.c's.
+// standard error; and setjmp and longjmp. Users and groups are users.c's.
 
 #include "sys.h"
 #include "libc.h"
@@ -1028,6 +1027,31 @@ int mkstemps(char *tmpl, int suffixlen) { return tmp_make(tmpl, suffixlen, 0, 0)
 int mkstemp(char *tmpl) { return tmp_make(tmpl, 0, 0, 0); }
 int mkostemp(char *tmpl, int flags) { return tmp_make(tmpl, 0, flags & (O_APPEND | O_CLOEXEC | O_NONBLOCK), 0); }
 char *mkdtemp(char *tmpl) { return tmp_make(tmpl, 0, 0, 1) < 0 ? 0 : tmpl; }
+// mktemp: only the name, as mkstemp would pick it, of nothing there now
+// (racy by its nature; Busybox's mktemp -u, configure scripts); on failure
+// TMPL is "" (errno EINVAL or EEXIST)
+char *mktemp(char *tmpl) {
+    struct stat st;
+    char *x, *digits;
+    unsigned int v;
+    int n, i, tries;
+    n = strlen(tmpl);
+    if (n < 6 || strcmp(tmpl + n - 6, "XXXXXX")) { errno = EINVAL; tmpl[0] = 0; return tmpl; }
+    x = tmpl + n - 6;
+    digits = "abcdefghijklmnopqrstuvwxyz0123456789";
+    tries = 0;
+    while (tries < 100) {
+        ++tmp_seq;
+        v = getpid() * 7919 + tmp_seq * 104729 + time(0);
+        i = 0;
+        while (i < 6) { x[i] = digits[v % 36]; v = v / 36; ++i; }
+        if (lstat(tmpl, &st) < 0) return tmpl;
+        ++tries;
+    }
+    errno = EEXIST;
+    tmpl[0] = 0;
+    return tmpl;
+}
 
 // popen: CMD's shell, by vfork (so without the MMU too), and its end of the
 // pipe its stdin or stdout. Ours is closed at exec, so that a later one's
@@ -1103,10 +1127,39 @@ char *strsignal(int sig) {
     return other;
 }
 
+// ---- mmap (the kernel's SYS_MMAN: src/c4ix/mmap.c) ----
+//
+// One call, an operation and a record: the map's address or -errno, and 0
+// or -errno for the rest. A kernel without it says -1 for an unknown call:
+// ENOMEM there, so callers take their other path as they did before it.
+enum { KS_MMAN = 302, KM_MAP = 0, KM_UNMAP = 1, KM_PROTECT = 2, KM_SYNC = 3, KM_ADVISE = 4 };
+static int mman(int op, long a, long n, long c, long d, long e, long f) {
+    long w[6];
+    int r;
+    w[0] = a; w[1] = n; w[2] = c; w[3] = d; w[4] = e; w[5] = f;
+    r = __c4ix_sys(KS_MMAN, op, (int)w, 0);
+    if (r == -1) { errno = op == KM_MAP ? ENOMEM : EINVAL; return -1; }
+    if (r < 0 && r > -4096) { errno = 0 - r; return -1; }
+    return r;
+}
+void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off) {
+    int r;
+    r = mman(KM_MAP, (long)addr, (long)len, prot, flags, fd, off);
+    return r == -1 ? MAP_FAILED : (void *)r;
+}
+int munmap(void *addr, size_t len) { return mman(KM_UNMAP, (long)addr, (long)len, 0, 0, 0, 0) < 0 ? -1 : 0; }
+int mprotect(void *addr, size_t len, int prot) { return mman(KM_PROTECT, (long)addr, (long)len, prot, 0, 0, 0) < 0 ? -1 : 0; }
+int msync(void *addr, size_t len, int flags) { return mman(KM_SYNC, (long)addr, (long)len, flags, 0, 0, 0) < 0 ? -1 : 0; }
+int madvise(void *addr, size_t len, int advice) { return mman(KM_ADVISE, (long)addr, (long)len, advice, 0, 0, 0) < 0 ? -1 : 0; }
+// ... its error, not errno
+int posix_madvise(void *addr, size_t len, int advice) { return madvise(addr, len, advice) < 0 ? errno : 0; }
+int mlock(void *addr, size_t len) { return 0; }
+int munlock(void *addr, size_t len) { return 0; }
+int mlockall(int flags) { return 0; }
+int munlockall() { return 0; }
+
 // ---- memory and the rest, which C4IX does without ----
 
-char *mmap(char *addr, int len, int prot, int flags, int fd, int off) { errno = ENOMEM; return MAP_FAILED; }
-int munmap(char *addr, int len) { errno = EINVAL; return -1; }
 int mallopt(int param, int value) { return 1; }
 int prctl(int option, ...) { return 0; }
 
@@ -1124,17 +1177,57 @@ char *if_indextoname(int i, char *name) {
     return 0;
 }
 
-// ---- setjmp: not yet ----
+// ---- setjmp and longjmp ----
 //
-// A real one restores the machine's pc, sp and bp, which is a kernel
-// trap's work (docs/busybox-port.md 5). Busybox links it but its
-// network applets never jump; a program that does is stopped, saying so.
-int __c4ix_setjmp(jmp_buf *b) { return 0; }
+// On the c4 VM, which has no opcode to set bp, by two LEVs (Quake's
+// games/quake/source/qg-jmp.c, where it was first). A frame is bp[0] the
+// caller's bp and bp[1] the return pc, and a lone parameter sits at bp+2.
+// LEV is sp = bp, bp = *sp++, pc = *sp++, and leaves A alone, so two in a
+// row can put every register back:
+//   setjmp keeps its own frame's address and what is in it: where it
+//   returns to, and the bp to return with;
+//   longjmp writes those back into that frame, then points its own frame at
+//   it, with an LEV for a return address. Its LEV loads bp with setjmp's
+//   frame and goes to the other LEV, setjmp's own return: to the same pc
+//   with the same bp and sp, and A the value given. The frames between are
+//   left behind.
+// long is the word at 32 and 64 bits, as intptr_t is (stdint.h).
+// The frame that called setjmp must still be live, as C requires. Its
+// locals changed since are as they were last stored: the VM keeps them all
+// in memory. Only where C allows it (setjmp.h): the whole condition of an
+// if, a while or a switch, or one side of a comparison with a constant. In
+// `r = setjmp(b)` the VM has r's address on its stack across the call, and
+// what ran since has written over it.
+int __c4ix_setjmp(jmp_buf *b) {
+    long *f, *w;
+    f = (long *)&b - 2;
+    w = (long *)b;
+    w[0] = f[0];
+    w[1] = f[1];
+    w[2] = (long)f;
+    return 0;
+}
+
+// nothing but ENT and an LEV: its LEV is the one longjmp returns through
+static void sj_lev() { }
+
+// its frame is below longjmp's, so writing setjmp's frame cannot overwrite it
+static int sj_jump(jmp_buf *b, int v) {
+    long *me, *f, *p, *w;
+    me = (long *)&b - 3;
+    p = (long *)&sj_lev;
+    while (*p != 8) ++p;        // LEV
+    w = (long *)b;
+    f = (long *)w[2];
+    f[0] = w[0];
+    f[1] = w[1];
+    me[0] = (long)f;
+    me[1] = (long)p;
+    return v;
+}
+
 void __c4ix_longjmp(jmp_buf *b, int v) {
-    char *m;
-    m = "longjmp: C4IX's libc has no longjmp yet\n";
-    write(2, m, strlen(m));
-    abort();
+    sj_jump(b, v ? v : 1);
 }
 
 // ---- time ----
@@ -1503,13 +1596,50 @@ char *asctime(struct tm *tm) {
 }
 char *ctime(time_t *t) { return asctime(localtime(t)); }
 
+// The system's names. The release is the kernel's: /proc/version's
+// version line (1.0.0), or, from a kernel without one, its release line
+// ("1"); the version what its first line says after "C4IX version ",
+// "1.0.0 (64-bit, 302 calls)", or C4IX.
+// The machine is the C4 VM's word size, c4m32 or c4m64: C4IX's programs
+// are the VM's on every host (x86 in c4pc, ARM on the Pi, a browser), so
+// configure's config.guess says c4m32-unknown-c4ix or c4m64-unknown-c4ix
+// (configure-investigation, step 4).
+static int uname_line(char *b, char *key, char *out) {
+    char *p;
+    int n, k;
+    n = strlen(key);
+    p = b;
+    while (*p) {
+        if (!strncmp(p, key, n)) {
+            k = 0;
+            p = p + n;
+            while (p[k] && p[k] != 10 && k < 64) { out[k] = p[k]; ++k; }
+            out[k] = 0;
+            return k > 0;
+        }
+        while (*p && *p != 10) ++p;
+        if (*p) ++p;
+    }
+    return 0;
+}
 int uname(struct utsname *u) {
+    char b[512];
+    int fd, n;
     memset((char *)u, 0, sizeof(struct utsname));
     strcpy(u->sysname, "C4IX");
     if (gethostname(u->nodename, 64) < 0) strcpy(u->nodename, "c4ix");
     strcpy(u->release, "1");
     strcpy(u->version, "C4IX");
-    strcpy(u->machine, "c4");
+    if ((fd = open("/proc/version", O_RDONLY)) >= 0) {
+        n = read(fd, b, 511);
+        close(fd);
+        if (n > 0) {
+            b[n] = 0;
+            if (!uname_line(b, "version ", u->release)) uname_line(b, "release ", u->release);
+            uname_line(b, "C4IX version ", u->version);
+        }
+    }
+    strcpy(u->machine, sizeof(int) == 8 ? "c4m64" : "c4m32");
     return 0;
 }
 

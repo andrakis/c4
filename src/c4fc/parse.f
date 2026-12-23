@@ -154,7 +154,9 @@ DEFER CADDR-UNARY ( -- n )              \ &X, defined with them
       TNEXT PARSE-TYPE TO s  Rparen WANT
       13 CEXPR TO v
       s T-STRUCT? IF ." c4fc: " TOK@ .WHERE ." : a constant was expected" CR ABORT THEN
-      s T-ARITH? IF s CTY !  v s CONVVAL EXIT THEN
+      s T-ARITH? IF
+         s t_int = CTY @ t_uint = AND W64? AND IF v 32 SEXT TO v THEN
+         s CTY !  v s CONVVAL EXIT THEN
       t_int CTY !  v EXIT THEN
    TK Lparen = IF TNEXT CONST-EXPR Rparen WANT EXIT THEN
    \ sizeof of a type, or of a string literal: its bytes and the NUL (M7b)
@@ -614,9 +616,14 @@ VARIABLE #ETAGS   0 #ETAGS !
 \ generation and the tree passes run before that: a string inside
 \ `if (0)` costs nothing in c4lc's image and must cost nothing here.
 CREATE SLBUF 8192 ALLOT
+\ a string, or L"...", a wide one (c4lc-design 14.28); STR-LIT sets
+\ SL-WIDE when one of those it joins is wide, as c4lc-parse's p:strlit
+: STRK? ( k -- f )  DUP Str = SWAP WStr = OR ;
+VARIABLE SL-WIDE   0 SL-WIDE !
 : STR-LIT ( -- a u ) {: | n d -- a u :}
-   0 TO n
-   BEGIN TK Str = WHILE
+   0 TO n   0 SL-WIDE !
+   BEGIN TK STRK? WHILE
+      TK WStr = IF -1 SL-WIDE ! THEN
       n TL + 8192 > IF ." c4fc: string literal too long" .AT CR ABORT THEN
       TV SLBUF n + TL MOVE   n TL + TO n   TNEXT
    REPEAT
@@ -629,6 +636,7 @@ CREATE SLBUF 8192 ALLOT
 : SIZEOF-NODE ( nd -- n ) {: nd | k s -- n :}
    nd @ TO k
    k n_str = IF nd >slen @ 1+ EXIT THEN
+   k n_wstr = IF nd >slen @ 1+ CELLS EXIT THEN
    k n_var = k n_gvar = OR IF
       nd >sym @ TO s
       s y.agg @ IF s y.sz @ ELSE s y.ct @ T-SIZE THEN EXIT
@@ -646,7 +654,7 @@ CREATE SLBUF 8192 ALLOT
    TK NUMK? IF
       TV TK LIT-TYPE TO ct
       TV  ct t_uint = IF M32 AND THEN  ct NUM-OF  TNEXT EXIT THEN
-   TK Str = IF STR-LIT n_str N2 EXIT THEN
+   TK STRK? IF STR-LIT  SL-WIDE @ IF n_wstr ELSE n_str THEN  N2 EXIT THEN
    \ sizeof folds to a constant here, at parse time (M7b: of any
    \ expression, c4lc's sizeofa and sizeofe). A type in parentheses is a
    \ type; `sizeof(T[n])` is sizeof(T) * n, which is how Busybox writes
@@ -878,6 +886,28 @@ DEFER CADDR ( nd -- n )
 : (CADDR-UNARY) ( -- n )  13 EXPR CADDR ;
 ' (CADDR-UNARY) IS CADDR-UNARY
 
+\ A variable-length array, `int a[n];` (c4lc-design 14.28): c4lc has them,
+\ c4fc not. c4fc takes C89's declarations only, at the top of a block, so
+\ the C99 programs a configure script tries were never its to compile. An
+\ array size naming a local (a parameter, a variable), outside a sizeof, is
+\ one: refused here, by name, rather than as "not a constant".
+: VLA-AT? ( -- f ) {: | i d k tk y -- f :}
+   TP @ TO i   0 TO d
+   BEGIN
+      i TOKS V@ TO tk   tk t.kind @ TO k
+      k Eof = IF 0 EXIT THEN
+      d 0= k Rbrak = AND IF 0 EXIT THEN
+      k Sizeof = IF 0 EXIT THEN
+      k Id = IF
+         tk t.val @ tk t.len @ ST-FIND TO y
+         y IF y y.class @ c_loc = IF -1 EXIT THEN THEN
+      THEN
+      k Lparen = k Brak = OR IF d 1+ TO d THEN
+      k Rparen = k Rbrak = OR IF d 1- TO d THEN
+      i 1+ TO i
+   AGAIN ;
+: VLA-REFUSE ( -- )
+   ." c4fc: a variable-length array: c4fc takes constant sizes only (c4lc has VLAs)" .AT CR ABORT ;
 : LOCAL-DECLS ( v -- ) {: v | ct dt t a u sz ag na iv ivn y nd nn bq q fn ai -- :}
    BEGIN TYPE? TK Static = OR TK Extern = OR WHILE
       TK Static = IF STATIC-DECL ELSE
@@ -895,7 +925,7 @@ DEFER CADDR ( nd -- n )
          fn -2 = IF TK Brak = ELSE fn 0< 0= THEN IF
             fn -2 = IF
                TNEXT
-               TK Rbrak = IF -1 TO na ELSE CONST-EXPR TO na THEN
+               TK Rbrak = IF -1 TO na ELSE VLA-AT? IF VLA-REFUSE THEN CONST-EXPR TO na THEN
                Rbrak WANT   dt MORE-DIMS TO dt
             ELSE fn TO na THEN
             1 TO ag   dt 2 + TO t   q 2 LSHIFT TO q
@@ -909,9 +939,9 @@ DEFER CADDR ( nd -- n )
             TK Lbrace =  ag dt T-STRUCT? OR  AND IF
                dt LB-ELEM !  ag na LOCAL-BRACES TO na TO ivn TO iv TO ai
             ELSE ag IF
-               TK Str = IF
+               TK STRK? IF
                   TL TO ivn   ivn CELLS ALLOT: TO iv
-                  ivn 0 ?DO TV I + C@ iv I CELLS + ! LOOP
+                  ivn 0 ?DO TV I + C@  TK WStr = IF 255 AND THEN  iv I CELLS + ! LOOP
                   na 0< IF ivn 1+ TO na THEN
                   TNEXT
                ELSE
@@ -1373,14 +1403,14 @@ CREATE IVAL IVMAX CELLS ALLOT
 \ before the next , or }, is an expression; a string to start is a string
 VARIABLE LOCAL-INIT   0 LOCAL-INIT !
 : EXPR-LEAF? ( -- f ) {: | i k d y tk -- f :}
-   TK Str = IF 0 EXIT THEN
+   TK STRK? IF 0 EXIT THEN
    TK And = IF -1 EXIT THEN
    TP @ TO i   0 TO d
    BEGIN
       i TOKS V@ TO tk   tk t.kind @ TO k
       k Eof = IF 0 EXIT THEN
       d 0=  k Comma = k Rbrace = OR k Semi = OR  AND IF 0 EXIT THEN
-      k Str = IF -1 EXIT THEN
+      k STRK? IF -1 EXIT THEN
       k KIND-TYPE? IF -1 EXIT THEN
       k Id = IF
          tk t.val @ tk t.len @ ST-FIND TO y
@@ -1439,7 +1469,7 @@ DEFER INIT-ITEM
    7 a u off INIT-NODE ;
 : ADDR-LEAF ( -- node ) {: | a u amp -- n :}
    BEGIN TP @ CAST-AT? WHILE TP @ CAST-END TP ! REPEAT
-   TK Str = IF STR-LIT TO u TO a  1 a u 0 INIT-NODE EXIT THEN
+   TK STRK? IF STR-LIT TO u TO a  SL-WIDE @ IF 8 ELSE 1 THEN a u 0 INIT-NODE EXIT THEN
    0 TO amp   TK And = IF TNEXT -1 TO amp THEN
    TK Id <> IF ." c4fc: & initialiser requires a function name" .AT CR ABORT THEN
    TV TO a  TL TO u  TNEXT
@@ -1451,13 +1481,13 @@ DEFER INIT-ITEM
    TP @ TO i   0 TO c
    BEGIN i CAST-AT? WHILE i CAST-END TO i  -1 TO c REPEAT
    i TOKS V@ t.kind @ TO k
-   c IF  k Str = k And = OR i NONCONST-AT? OR EXIT THEN
+   c IF  k STRK? k And = OR i NONCONST-AT? OR EXIT THEN
    i NONCONST-AT? i 1+ TOKS V@ t.kind @ Brak = AND ;
 : INIT-LEAF ( -- node ) {: | a u -- n :}
    TK Lbrace = IF INIT-BRACES EXIT THEN
    LOCAL-INIT @ IF EXPR-LEAF? IF 6 1 EXPR 0 0 INIT-NODE EXIT THEN THEN
    ADDR-LEAF? IF ADDR-LEAF EXIT THEN
-   TK Str = IF STR-LIT TO u TO a  1 a u 0 INIT-NODE EXIT THEN
+   TK STRK? IF STR-LIT TO u TO a  SL-WIDE @ IF 8 ELSE 1 THEN a u 0 INIT-NODE EXIT THEN
    TK And = IF ADDR-LEAF EXIT THEN
    INIT-NAME? IF TV TO a  TL TO u  TNEXT  2 a u 0 INIT-NODE EXIT THEN
    0 CONST-EXPR 0 0 INIT-NODE ;
@@ -1530,6 +1560,7 @@ VARIABLE LREC
    AMODE @ 2 = IF
       k 0 = IF  o t 0 nd CELL+ @ LREC,  EXIT THEN
       k 1 = IF  o t  nd CELL+ @ nd 2 CELLS + @ n_str N2  0 LREC,  EXIT THEN
+      k 8 = IF  o t  nd CELL+ @ nd 2 CELLS + @ n_wstr N2  0 LREC,  EXIT THEN
       k 6 = IF  o t  nd CELL+ @  0 LREC,  EXIT THEN
       ." c4fc: unsupported initializer element" .AT CR ABORT THEN
    k 7 = IF
@@ -1539,6 +1570,9 @@ VARIABLE LREC
          nd CELL+ @ nd 2 CELLS + @ TYPE .AT CR ABORT THEN
       o y nd 3 CELLS + @ GLOBAL-PAT+  EXIT THEN
    k 0 = IF AMODE @ IF nd CELL+ @ t o AGG-PUT THEN EXIT THEN
+   k 8 = IF                              \ L"...": its words (c4lc-design 14.28)
+      AMODE @ 0= IF nd CELL+ @ nd 2 CELLS + @ ID-WSTR, SQ,
+      ELSE o SQ> STRPAT, THEN EXIT THEN
    k 1 = IF
       AMODE @ 0= IF nd CELL+ @ nd 2 CELLS + @ ID-STR, SQ,
       ELSE o SQ> STRPAT, THEN EXIT THEN
@@ -1569,6 +1603,13 @@ VARIABLE LREC
    AMODE @ 2 = IF
       nd 2 CELLS + @ 0 ?DO  o I + t_char 0 nd CELL+ @ I + C@ LREC,  LOOP EXIT THEN
    AMODE @ IF nd 2 CELLS + @ 0 ?DO nd CELL+ @ I + C@ o I + ID-C! LOOP THEN ;
+\ ... and a wchar_t array's L"...": a word a byte (c4lc-gen's g:iwstrfill)
+: WCHAR-T? ( t -- f )  DUP t_int = SWAP t_uint = OR ;
+: AGG-WSTRFILL ( cnt off node -- ) {: c o nd -- :}
+   nd 2 CELLS + @ c > IF ." c4fc: a string does not fit its array" .AT CR ABORT THEN
+   AMODE @ 2 = IF
+      nd 2 CELLS + @ 0 ?DO  o I CELLS + t_int 0 nd CELL+ @ I + C@ 255 AND LREC,  LOOP EXIT THEN
+   AMODE @ IF nd 2 CELLS + @ 0 ?DO nd CELL+ @ I + C@ 255 AND o I CELLS + ID-! LOOP THEN ;
 
 DEFER AGG-FILL ( ety cnt off v i -- i' )
 \ an array's elements from V at I; BR is false when they come from an
@@ -1659,6 +1700,7 @@ DEFER AGG-FILL ( ety cnt off v i -- i' )
    c 0< et T-STRUCT? 0= AND IF  et o nd AGG-UNWRAP AGG-SCALAR  i 1+ EXIT THEN
    k 3 = IF  et c o nd CELL+ @ 0 -1 AGG-LIST DROP  i 1+ EXIT THEN
    k 1 = c 0< 0= AND et T-BYTE? AND IF  c o nd AGG-STRFILL  i 1+ EXIT THEN
+   k 8 = c 0< 0= AND et WCHAR-T? AND IF  c o nd AGG-WSTRFILL  i 1+ EXIT THEN
    et c o v i 0 AGG-LIST ;
 ' (AGG-FILL) IS AGG-FILL
 \ a global's whole brace list, at OFF
@@ -1748,7 +1790,7 @@ VARIABLE DYNV
       k Sizeof = IF
          i 1+ TOKK Lparen = IF i 1+ DYN-GROUP ELSE i 1+ DYN-UNARY THEN TO i
       ELSE
-         k Str = k And = OR IF -1 EXIT THEN
+         k STRK? k And = OR IF -1 EXIT THEN
          k KIND-TYPE? IF -1 EXIT THEN
          k Id = IF i NONCONST-AT? IF -1 EXIT THEN THEN
          k Lparen = k Brak = OR IF d 1+ TO d THEN
@@ -1760,7 +1802,7 @@ VARIABLE DYNV
 \ alone, a brace list or a NAME alone (p:dyninit?)
 : DYN-AT? ( i -- f ) {: i | k k2 -- f :}
    i TOKK TO k   i 1+ TOKK TO k2
-   k Str = IF 0 EXIT THEN
+   k STRK? IF 0 EXIT THEN
    k And = IF  k2 Id = IF i 2 + TOKK DYN-END? 0= EXIT THEN  -1 EXIT THEN
    k Lbrace = IF 0 EXIT THEN
    k Id = k2 DYN-END? AND IF 0 EXIT THEN
@@ -1848,16 +1890,17 @@ VARIABLE DYN-Z
             fa fu INIT-ADDR TO gy TO fk TO fr
             0 IVAL !  1 TO ivn
          ELSE
-         TK Str = IF
+         TK STRK? IF
             STR-LIT TO su TO sa                   \ "a" "b" is one string
             ag IF
                su 1+ TO ivn                       \ the nul counts
-               su 0 ?DO sa I + C@ IVAL I CELLS + ! LOOP
+               su 0 ?DO sa I + C@  SL-WIDE @ IF 255 AND THEN  IVAL I CELLS + ! LOOP
                0 IVAL ivn 1- CELLS + !
             ELSE
                \ char *s = "..." is a POINTER: the bytes go to region 2
                \ and the global's own word is a data-to-data patch.
-               sa su ID-STR, TO fs   0 IVAL !  1 TO ivn
+               \ ... an L"..." its words (c4lc-design 14.28)
+               sa su  SL-WIDE @ IF ID-WSTR, ELSE ID-STR, THEN  TO fs   0 IVAL !  1 TO ivn
             THEN
          ELSE INIT-NAME? IF                       \ int (*fp)(int) = twice;
             TV TO fa  TL TO fu  TNEXT

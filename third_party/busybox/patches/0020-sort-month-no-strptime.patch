@@ -1,0 +1,29 @@
+C4IX's libc has no strptime: sort -M reads the month names itself.
+
+--- a/coreutils/sort.c
++++ b/coreutils/sort.c
+@@ -274,6 +274,24 @@
+ }
+ #endif
+ 
++#if defined(__c4__) && ENABLE_FEATURE_SORT_BIG
++/* C4IX's libc has no strptime: -M's month names, as "%b" reads them
++ * in the C locale (three letters, any case) */
++static char *sort_month(char *s, struct tm *t)
++{
++	static const char m[] = "janfebmaraprmayjunjulaugsepoctnovdec";
++	int i;
++
++	for (i = 0; i < 12; i++)
++		if (strncasecmp(s, m + 3 * i, 3) == 0) {
++			t->tm_mon = i;
++			return s + 3;
++		}
++	return NULL;
++}
++#define strptime(s, fmt, t) sort_month(s, t)
++#endif
++
+ /* Iterate through keys list and perform comparisons */
+ static int compare_keys(const void *xarg, const void *yarg)
+ {

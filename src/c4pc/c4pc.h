@@ -96,7 +96,8 @@ extern const char OPNAMES[];   /* 5 bytes an opcode, the ROM at 0x200 */
 /* ---- why run() stopped (c4m.js STOP). PARK and CPUHALT are SMP's
  * (smp.c): one CPU waits on a word, or has stopped; SWITCH is the MMU's: the mode changed, and with it
  * the loop to run (mmu.c run). A host that sees it runs on. ---- */
-enum { STOP_BUDGET, STOP_HALT, STOP_INPUT, STOP_SLEEP, STOP_PARK, STOP_CPUHALT, STOP_SWITCH };
+enum { STOP_BUDGET, STOP_HALT, STOP_INPUT, STOP_SLEEP, STOP_PARK, STOP_CPUHALT, STOP_SWITCH,
+       STOP_DEBUG /* the debugger's (dbg.c): a breakpoint, before the instruction at pc */ };
 
 enum { TRAP_ILLOP, TRAP_HARD_IRQ, TRAP_SOFT_IRQ, TRAP_SIGNAL, TRAP_SEGV, TRAP_OPV, TRAP_PM, TRAP_DEBUG };
 
@@ -148,7 +149,7 @@ enum { TRAP_ILLOP, TRAP_HARD_IRQ, TRAP_SOFT_IRQ, TRAP_SIGNAL, TRAP_SEGV, TRAP_OP
 #define C4I_TTY    0x4000000
 /* the PC's processor has long mode (CPUID 80000001h EDX bit 29): it can
  * run c4pc64 and c4pcw64, the x86-64 entries (plat_longmode). The
- * installer offers those entries only where it is set (install.c) */
+ * installer offers those entries only where it is set (c4si.c) */
 #define C4I_LM     0x8000000
 enum { WALL_S = 0x5a0, WALL_MS = 0x5a4, WRANDOM = 0x5a8, WCAPS = 0x5ac };
 enum { WC_CLOCK = 1, WC_RANDOM = 2, WC_STRONG = 4 };
@@ -465,6 +466,20 @@ struct machine {
    * for the devices and takes none of their interrupts; and serving,
    * while CPU 0 runs its request on this machine */
   int par_ap, serving;
+  /* the debugger (dbg.c), while one is attached: its state, its
+   * breakpoints' page table (a byte a 4 KB page), and the pc this CPU
+   * runs once without looking (the breakpoint it stopped at). Last, so
+   * that no field the loops use moves */
+  struct dbgst *dbgp; const u8 *dbg_bpk, *dbg_bpu; word dbg_skip; int dbg_skip_on;
+  /* its watchpoints (plan D5): the page tables of the pages watched for
+   * writes and for reads while there are any (else 0: the slow paths'
+   * one test), the same always (the debug loops'), a byte that says an
+   * access or a catch waits for the next look, what is writing now if not
+   * an instruction (DBG_HOW_*), and the branch ring (DBG_RING words) */
+  const u8 *dbg_wpw, *dbg_wpr, *dbg_wtw, *dbg_wtr;
+  volatile u8 dbg_wst;
+  int dbg_how; word dbg_howarg;
+  word *dbg_ring;
 };
 
 /* the swap's lock: its pages, and its registers, are every CPU's own to
@@ -489,6 +504,10 @@ typedef struct smp {
   int running;
   struct par *par;                     /* the parallel engine (par.c), or 0: simulated */
   volatile i32 time_ms;                /* par: the machine's time as CPU 0 last published it */
+  /* a round the debugger stopped (dbg.c), to go on with: its CPU, where
+   * that CPU's quantum began, and the round's sums so far (smp_run) */
+  int kept, kept_k, kept_ran, kept_waiting, kept_inputs, kept_sleepers, kept_sleep;
+  i64 kept_most, kept_before;
 } smp;
 typedef struct par par;
 /* n CPUs on m0's machine, a quantum of instructions each in turn */
@@ -601,6 +620,49 @@ i64 eng_boundary(machine *m, i64 cycle, i64 next_irq);
 int eng_need_checks(machine *m);
 void eng_opv_trap(machine *m, word op);
 int eng_run_plain(machine *m, i64 max_cycles);
+int eng_run_plain_dbg(machine *m, i64 max_cycles);   /* ... with the debugger's looks (dbg.c) */
+/* ---- the debugger (dbg.c: libjs/dbg.js and dbg-server.js) ---- */
+typedef struct dbgst dbgst;
+dbgst *dbg_attach(machine *m, void (*send)(void *ctx, const char *s, u32 n), void *ctx, int wait, const char *path);
+int  dbg_run(machine *m, i64 max_cycles);
+int  dbg_at_k(machine *m, word pc, word sp, word bp, word a, i64 cycle, word ipc);
+int  dbg_at_u(machine *m, word pc, word sp, word bp, word a, i64 cycle, word ipc);   /* ... a task's virtual pc (mmu.c) */
+void mmu_forget(mmu *u);                 /* the arrays emptied: a watchpoint's frames go the slow way (dbg.c) */
+int  mmu_run_dbg(mmu *u, i64 max_cycles);
+void dbg_feed(dbgst *d, const u8 *b, u32 n);
+int  dbg_running(dbgst *d);            /* the host's loop may run the machine */
+int  dbg_pause_req(dbgst *d);          /* ... and, between runs: the client asked it to stop */
+void dbg_stopped(dbgst *d, int pause); /* a run ended STOP_DEBUG (0), or the host stopped it for pause (1) */
+void dbg_exited(dbgst *d, int status);
+void dbg_client_new(dbgst *d);
+void dbg_client_gone(dbgst *d);
+/* watchpoints (D5): CPU m is about to read (acc 2) or write (acc 1) n
+ * bytes at physical pa -- a word or less (dbg_wacc), any run
+ * (dbg_wrange); how: what does it, past an instruction's own access */
+enum { DBG_HOW_INSN, DBG_HOW_MSET, DBG_HOW_MCPY, DBG_HOW_MCMP, DBG_HOW_READ, DBG_HOW_DISK, DBG_HOW_NET, DBG_HOW_DEV,
+       DBG_HOW_SWAP, DBG_HOW_ACCEL, DBG_HOW_ATOMIC };
+void dbg_wacc(machine *m, uword pa, u32 n, int acc, int how);
+void dbg_wrange(machine *m, uword pa, uword n, int acc, int how);
+/* catches (D5): one of the machine's halts, or DBG, stopped at instead.
+ * dbg_catching: does the debugger want this one; dbg_caught: it is the
+ * stop at m's next look, and what it held back (DBG_AFTER_*, with its
+ * arguments) is done at m's next run (eng_after) */
+enum { DBG_C_WILD, DBG_C_GUARD, DBG_C_TLEV, DBG_C_ROM, DBG_C_DBG, DBG_NCATCH };
+enum { DBG_AFTER_NONE, DBG_AFTER_WILD, DBG_AFTER_GUARD, DBG_AFTER_TLEV };
+int  dbg_catching(machine *m, int what);
+void dbg_caught(machine *m, int what, word addr, int after, const word *args, int nargs);
+int  eng_after(machine *m, int kind, const word *args);
+#define DBG_RING 131                     /* 64 (from, to), the next pair's word, how many, the last pc */
+int  accel_op_name(word op, char *out, int max);   /* "os/c4ix op 3", for the debugger */
+/* the parallel engine's side (par.c, plan-debugger.md 3.4) */
+int  dbg_step_cpu(machine *m);           /* one instruction on m, on its own thread */
+void dbg_resume_cpu(machine *m);         /* m runs its first instruction without a look */
+int  par_dbg_stopping(smp *s);           /* a CPU stopped: every CPU is to park */
+int  par_dbg_stop_all(smp *s, int *late, int nlate);   /* ... and wait until they have; how many did not */
+void par_dbg_go(smp *s);
+int  par_dbg_step(smp *s, int k, int *res);           /* 0: done on CPU k's thread, its STOP in *res; -1 not parked, -2 not running, -3 no answer */
+int  par_dbg_state(smp *s, int k);       /* 0 off, 1 run, 2 wait, 3 halt, 4 busy (not parked) */
+void par_dbg_unpark0(smp *s);
 void eng_rom_store(machine *m, word x, word v);
 word eng_bus_rd32(machine *m, u32 a);
 i32 eng_bus_rd8s(machine *m, u32 a);

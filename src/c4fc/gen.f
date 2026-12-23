@@ -7,6 +7,8 @@
 
 :M GEN n_num   >val @ oIMM OP2, ;M
 :M GEN n_str   {: n -- :}  n >off @ n >slen @ D-STR, IMMD, ;M
+\ L"...": its words, as c4lc-gen's g:dwstr (c4lc-design 14.28)
+:M GEN n_wstr  {: n -- :}  n >off @ n >slen @ D-WSTR, IMMD, ;M
 
 \ -- M4: the helpers -----------------------------------------------------
 \ Two small routines called where the VM has no opcode: unsigned word
@@ -70,8 +72,7 @@ HELP-RESET
    h_umod  HUSED? IF h_umod  HRES H-UMOD THEN ;
 
 \ -- M4: loads, stores and conversions by type ----------------------------
-: MASK, ( m -- )  oPSH OP, oIMM OP2, oAND OP, ;
-: SEXT, ( n -- )  WBITS SWAP - DUP oPSH OP, oIMM OP2, oSHL OP, oPSH OP, oIMM OP2, oSHR OP, ;
+\ (MASK, and SEXT, are emit.f's, for inline.f too)
 : XMIN, ( -- )    oPSH OP, WMIN oIMM OP2, oXOR OP, ;
 
 \ A variable's symbol carries the LEA operand it was given: positive for
@@ -104,11 +105,15 @@ VARIABLE VUNUSED   0 VUNUSED !
    t t_short = IF f T-BYTE? f t_short = OR 0= IF 16 SEXT, THEN EXIT THEN
    t t_ushort = IF f t_uchar = f t_ushort = OR 0= IF 65535 MASK, THEN EXIT THEN
    t t_uint = W64? AND IF
-      f t_uchar = f t_ushort = OR f t_uint = OR 0= IF M32 MASK, THEN THEN ;
+      f t_uchar = f t_ushort = OR f t_uint = OR 0= IF M32 MASK, THEN EXIT THEN
+   \ an unsigned int made an int at 64 bits: bit 31 is its sign, as C's
+   \ 32-bit int reads it (c4lc's g:u2i?)
+   t t_int = IF f U2I? IF 32 SEXT, THEN THEN ;
 \ ... and the one an assignment, a ++ or a return makes. char keeps c4's
 \ own rule (SC drops the rest, the value stays); the new types get C's.
 : SCONV, ( f t -- ) {: f t -- :}
-   t t_char = t t_int = OR t t_ulong = OR IF EXIT THEN
+   t t_char = t t_ulong = OR IF EXIT THEN
+   t t_int = IF f U2I? IF 32 SEXT, THEN EXIT THEN
    f t CONVERT, ;
 
 \ -- M4: const --------------------------------------------------------------
@@ -177,6 +182,7 @@ VARIABLE VUNUSED   0 VUNUSED !
 
 :M CT n_num  >nty @ ;M
 :M CT n_str  DROP UCHAR @ IF t_uchar 2 + ELSE 2 THEN ;M   \ char *, or unsigned char *
+:M CT n_wstr DROP t_int 2 + ;M                               \ int *: wchar_t is int
 :M CT n_var  >sym @ y.ct @ ;M
 :M CT n_gvar >sym @ y.ct @ ;M
 \ c4lc's g:typeof, rule for rule: c4 gives + and - the left operand's
@@ -214,6 +220,7 @@ VARIABLE VUNUSED   0 VUNUSED !
 \ pointer level, level 0 the object the expression designates.
 :M CQ n_num  DROP 0 ;M
 :M CQ n_str  DROP 0 ;M
+:M CQ n_wstr DROP 0 ;M
 :M CQ n_bin  DROP 0 ;M
 :M CQ n_var  >sym @ y.q @ ;M
 :M CQ n_gvar >sym @ y.q @ ;M
@@ -313,7 +320,7 @@ DEFER BF-ASGN ( lhs rhs -- )
    o oAND = OR o oOR = OR o oXOR = OR o CMPOP? OR ;
 : DROP? ( x -- f ) {: x | k v -- f :}
    x >TAG TO k
-   k n_num = k n_str = OR k n_fnref = OR IF -1 EXIT THEN
+   k n_num = k n_str = OR k n_wstr = OR k n_fnref = OR IF -1 EXIT THEN
    k n_var = k n_gvar = OR IF x >sym @ y.q @ DROP-VBITS AND 0= EXIT THEN
    k n_cast = IF x >expr @ RECURSE EXIT THEN
    k n_not = k n_bnot = OR k n_neg = OR IF x >opnd @ RECURSE EXIT THEN
@@ -572,7 +579,7 @@ VARIABLE TMAX   0 TMAX !
 \ g:bfstores?.
 : BF-STORES? ( n -- f ) {: n | k -- f :}
    n >TAG TO k
-   k n_num = k n_str = OR k n_var = OR k n_gvar = OR k n_fnref = OR k n_bftemp = OR
+   k n_num = k n_str = OR k n_wstr = OR k n_var = OR k n_gvar = OR k n_fnref = OR k n_bftemp = OR
    IF 0 EXIT THEN
    k n_member = IF n >lhs @ RECURSE EXIT THEN
    k n_deref = k n_addr = OR k n_neg = OR k n_bnot = OR k n_not = OR
@@ -680,6 +687,8 @@ VARIABLE TMAX   0 TMAX !
       a t STRUCT-PUSH EXIT
    THEN
    a GEN  f IF a i f ARGCHECK THEN
+   \ an unsigned int for an int parameter: converted as an assignment would
+   f IF t t_int = a CT U2I? AND IF 32 SEXT, THEN THEN
    oPSH OP,  1 ;
 
 \ __builtin_alloca (busybox-port.md section 9, O4), as c4lc-gen's
@@ -945,6 +954,8 @@ VARIABLE UFN   0 UFN !
       TCUR @                               \ (n_opasgn's temporaries: see there)
       n >expr @ ALLOCA-PRE/E
       off oLEA OP2,  oPSH OP,  n >expr @ GEN
+      \ an int from an unsigned int, as an assignment has it (U2I?)
+      y y.ct @ t_int = n >expr @ CT U2I? AND IF 32 SEXT, THEN
       y y.ct @ T-PTR? IF
          y y.q @  n >expr @ CQ  DROPPED? IF S" initialization" QWARN THEN THEN
       oSI OP,  TCUR !  EXIT THEN

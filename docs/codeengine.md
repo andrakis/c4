@@ -1,0 +1,580 @@
+# The code engine
+
+The Code Explorer's data in a database of our own, behind a small JSON
+API, served by C4IX machines on the C4 hypervisor. The plan is
+`~/gate/plans/plan-codeengine.md` (helios), and the findings it rests on
+are in `codeengine-investigation.md` beside it.
+
+**Where it stands** (2026-12-20):
+- **M1.1** is built: this format, the host importer
+  (`tools/ce/ce-import.mjs`) and the checker (`tools/ce/ce-check.mjs`),
+  with `make test-ce-import`.
+- **M1.2** is built: **cedb** in C4IX (`/bin/cedb`, `src/c4ix/ce/`), which
+  answers requests about a store in JSON, with `make test-ce-db`.
+- **M1.3** is built: **c4sp in C4IX** (`/bin/c4sp` on the 64-bit disk),
+  string escapes in c4sp's reader, and the builtins ceapi needs: `io:`,
+  `net:` and `json:` (docs/c4sp-design.md 5 and 7), with
+  `make test-ce-lisp`.
+- **M1.4** is built: **ceapi** (`src/c4ix/ce/api.lisp`), the JSON API,
+  run by c4sp, tested by test-ce-lisp (its routes) and test-ce-db (against
+  cedb, on this host and in C4IX).
+- **M1.5** is built: **httpd's upstreams** (`httpd -A`), which pass a
+  path's requests to a program through pipes or TCP, with
+  `make test-c4ix-apidispatch`.
+- **M1.6** is built: **the page** (`src/c4ix/ce/www`, at `/ce/`), **`ce`**,
+  which runs cedb and an httpd for the page and the API, and the **`ce`
+  component** of the 64-bit installer, with `make test-codeengine`. That is
+  M1, one 64-bit machine with all three.
+- **M2.1** is built: **ceimport**, the importer in C (`/bin/ceimport`,
+  `ce import`), which writes in C4IX the snapshot the host importer
+  writes, byte for byte, with `make test-ce-importc`.
+- **M2.2** is built: **build 2**, the 32-bit disk's programs, beside build
+  1 in one store. test-codeengine imports it in the machine with `ce
+  import` and asks the API about both builds. The page's build picker
+  chooses between them.
+- **M2.3** is built: **roles**. `ce on --roles db` runs cedb alone, and
+  `ce on --roles api,web --cedb HOST:PORT` runs the page and ceapi asking
+  that cedb. `make test-ce-hostnet` runs two machines on a cable.
+
+- **M2.4** is built: the code engine on **c4pc's hypervisor**, as it
+  will run there. Two 64-bit guests are made with `vm create ... bits=64`
+  on the 64-bit hypervisor, installed with the `ce` component, and given
+  the roles. They are reached through `vm forward`. `make test-c4pc-ce`.
+
+M3 comes next: several API machines, and the libjs page's hypervisor.
+
+## The parts
+
+```
+ browser --HTTP--> httpd --/api/, CE1 frames--> ceapi (c4sp, api.lisp) --CE1, TCP--> cedb --> backend (CES1)
+```
+
+- **The store.** Builds of compiled images, each written once and never
+  changed, in **CES1**, the format below. It lives in `/var/ce/db`.
+- **cedb.** It answers CE1 requests from a store. It is a protocol and
+  JSON layer over a **backend interface**. CES1 is the first backend, and
+  another database (SQLite, or the build-tracking database to come) is
+  another backend behind the same interface.
+- **ceapi.** The JSON API, in Lisp, run by c4sp (below).
+- **httpd.** It serves the page and passes `/api/` on, over pipes or TCP.
+
+`ce on` joins them up on one machine (below, "ce").
+
+## Importing a build
+
+```
+node tools/ce/ce-import.mjs --images .c4pc/disk64 --db DB --id 1 --skip-games
+node tools/ce/ce-check.mjs DB --images .c4pc/disk64
+```
+
+**What the importer reads.** It reads every `.c4r`, `.c4s` and `.c4l`
+below `--images` with `libjs/c4r.js`, the static explorer's reader, so a
+build says what the explorer shows. Each source file a map names is read
+from `--src`, the tree (default `.`), and stored only if its CRC-32 is the
+map's.
+
+**What it skips, always with a line:**
+- an image with no source map;
+- an image that cannot be read.
+
+**What it refuses.** These are refused unless `--skip-games` is given,
+and then each is skipped with a line:
+- an image whose map names a path under `games/`;
+- a private game's image (registered Blood and ROTT, by name).
+
+No private game's data is ever stored.
+
+**Build ids** are given (`--id`) and never reused. A build already in
+`MANIFEST` is refused.
+
+**What `build.txt` records.** The tree's git commit and its time,
+`.img_g` and the word sizes. Nothing reads a clock, so the same images
+and tree always give the same bytes.
+
+### In C4IX: ceimport
+
+```
+ceimport --images DIR --db DB --id N [--src TREE] [--skip-games]
+         [--rev REV] [--made TIME] [--img-g FLAG] [-q]
+ceimport --gc --db DB
+ce import --images DIR --id N ...      (ceimport --db /var/ce/db ...)
+```
+
+`/bin/ceimport` (`src/c4ix/ce/ceimport.c`, on the 64-bit disk) is the
+host importer in C. It reads, analyses and stores as `c4r.js` and
+`ce-tables.mjs` do, in the same order and with the same ids. Given the
+same images, sources, `--rev`, `--made` and `--img-g`, it writes the same
+files byte for byte. Only `build.txt`'s `source` line (the directory
+given) and `tool` line (`ceimport 1`) differ.
+- **`--src`** defaults to `/usr`, where the root archive keeps the repo's
+  files. Ports' sources are not there, so a build made from `/usr` has
+  them missing.
+- **C4IX has no git.** `rev` and `made` are `unknown` unless given;
+  `img_g` is `TREE/.img_g`'s.
+- **Memory and time.** It holds the build's tables and text in memory, as
+  the bytes they are written as, and reads one image at a time. The 64-bit
+  disk's programs (96 images, 134 MB of snapshot) take about a minute in a
+  256 MB machine at 200 MHz (test-ce-importc).
+- **The lock** is `DB/LOCK`, a directory it makes. If an importer was
+  stopped mid-write, remove it by hand.
+- **`--gc`** removes the build directories under `snap/` that no manifest
+  line names.
+- **`ce import`** mounts the store's disk first, if ce.conf names one.
+  cedb sees the new build at its next request.
+- **64-bit C4IX only.**
+
+## A store
+
+```
+DB/MANIFEST          "CES1", then a line per live build: "build ID snap/ID"
+DB/LOCK              fcntl write lock, held by an importer in C4IX for its whole write
+DB/LOCK.host         the host importer's lock (created exclusively, removed at the end)
+DB/snap/ID/          one build
+    build.txt        id, rev, made, img_g, bits, source, tool, images: "key: value" lines
+    images.rec  files.rec  imgfiles.rec  funcs.rec  syms.rec  rows.rec  refs.rec  patch.rec  locals.rec
+    rows-line.idx  refs-to.idx  names.idx
+    str.dat  text.dat  lines.idx
+    img/NNNN.c4r     each image, whole, byte for byte (NNNN its id)
+```
+
+**Writing a build:**
+1. Take the lock.
+2. Write `snap/ID.tmp/`, fsyncing each file.
+3. Rename it to `snap/ID`.
+4. Write `MANIFEST.tmp`, fsync it, and rename it over `MANIFEST`.
+
+A directory the manifest does not name is not a build. It is what is
+left of a write that was cut short, and readers ignore it.
+
+## The files
+
+Every file but `build.txt` and the images starts with a 32-byte header,
+eight little-endian u32 words:
+
+| bytes | field |
+|---|---|
+| 0-3 | `CES1` |
+| 4-7 | tag (4 letters) |
+| 8 | version (1) |
+| 12 | bytes per item |
+| 16 | items |
+| 20 | CRC-32 (IEEE, as libarc's) of the payload, the bytes after the header |
+| 24 | fields per record (0 for blobs) |
+| 28 | 0 |
+
+The payload is exactly items × bytes per item.
+
+**Every number is a u32**, read byte by byte, little-endian. So a store
+reads the same on 32- and 64-bit C4IX and in Node. `NONE` is
+`0xffffffff`. Signed values (a patch's type, a symbol's value) are stored
+as their two's-complement bits. A 64-bit symbol value is split into
+`value` and `valuehi`.
+
+**Strings.** `str.dat` holds every name and path of the build, each once,
+NUL-ended, **sorted by their bytes**. A string is its byte offset there,
+so comparing offsets compares names, and offset 0 is the empty string.
+
+### Records
+
+Each record is its fields in this order, 4 bytes each. **An id is the
+record's position in its file**, and each file is sorted by the key
+shown. So ids follow from the build alone, and any backend that sorts the
+same way gives the same ids.
+
+| file (tag) | fields | sorted by |
+|---|---|---|
+| images.rec (IMGS) | id, path, size, crc, bits, code, data, memsz, entry, func0, nfunc, row0, nrow, sym0, nsym, ref0, nref, patch0, npatch, nfiles | path bytes |
+| files.rec (FILE) | id, path, size, crc, flags, text, textlen, line0, nlines | (path bytes, crc) |
+| imgfiles.rec (IMGF) | image, file | (image, file) |
+| funcs.rec (FUNC) | id, image, start, words, name, file, line, endline, flags, nth | (image, start) |
+| syms.rec (SYMS) | id, image, name, cls, attrs, type, value, valuehi | (image, name, valuehi, value, cls, attrs, type) |
+| rows.rec (ROWS) | image, off, file, line | (image, off, file, line) |
+| refs.rec (REFS) | image, from, fromsym, at, kind, target, delta | (image, from, fromsym, at, kind, target, delta) |
+| patch.rec (PTCH) | image, addr, type, val | (image, addr, type, val) |
+| locals.rec (LOCL) | func, name, bpoff, type | (func, bpoff); reserved for the debugger's D10 `SVAR`, empty until then |
+
+**images.** One per image.
+- `size` and `crc` are the file's.
+- `code` is in words; `data` and `memsz` are in bytes.
+- `func0`/`nfunc`, `row0`/`nrow`, `sym0`/`nsym`, `ref0`/`nref` and `patch0`/`npatch` are the image's run in each table.
+- `nfiles` counts its entries in imgfiles.
+
+**files.** One per (path, CRC) any map names.
+- `flags`:
+  - 1: text stored;
+  - 2: a compiler pseudo-file (`<c4lc softfp>`);
+  - 4: not in the tree;
+  - 8: changed since it was compiled.
+
+  Its text is stored only when the CRC is the map's.
+- `text`/`textlen` are its bytes in `text.dat`.
+- `line0`/`nlines` are its line starts in `lines.idx`: u32 offsets from the file's first byte.
+
+**funcs.** analyse's functions (libjs/c4r.js):
+- the symbol table's;
+- the map's helpers;
+- any body an `ENT` starts;
+- the entry and `<filler>`.
+
+`start` and `words` are in code words.
+- `file` and `line` are the map's for the function, else the first row with a line.
+- `endline` is the last line of that file among the function's rows.
+- `flags`:
+  - 1: made by the compiler (no symbol);
+  - 2: static;
+  - 4: in the map's function table.
+- `nth` is which of several same-named functions in one image (from 1), or 0 if the name is unique there.
+
+**rows.** The source map's rows: the code from `off` to the next row's offset came from `file`:`line`. Line 0 means compiler-made code.
+
+**refs.** Each operand that names something, and each pointer in initialised data:
+
+| kind | from | target | delta |
+|---|---|---|---|
+| 1 call | the function at `at` | function id | 0 |
+| 2 taken (a function's address) | " | function id | 0 |
+| 3 global | " | symbol id | offset into it |
+| 4 string | " | data offset | 0 |
+| 5 extern | " | name (string offset) | the patch's value |
+| 6 data (other data) | " | data offset | 0 |
+| 7 code (into a function, not at its start) | " | function id or NONE | offset from its start |
+| 8 dfunc | `fromsym`: the global holding the pointer (`from` is NONE); `at` its data address | function id | offset from its start |
+| 9 ddata | " | data offset | 0 |
+| 10 dextern | " | name | 0 |
+
+A branch inside a function is not a reference.
+
+**patch.** The image's patch table, so that code decoded on request can name its operands as `insnText` does.
+
+### Indexes
+
+| file (tag) | entries | order |
+|---|---|---|
+| rows-line.idx (RLIX) | a row's position | rows by (file, line, image, off): a source line to its code |
+| refs-to.idx (RTIX) | a reference's position | refs by (kind, target, image, from, fromsym, at): who refers to something |
+| names.idx (NAME) | name (string offset), what = kind << 28 \| id | (name, what); kinds: 1 image (its path), 2 file (its path), 3 function, 4 global |
+
+### Blobs
+
+| file (tag) | items |
+|---|---|
+| str.dat (STRS) | bytes: the strings |
+| text.dat (TEXT) | bytes: the files' text, in file order |
+| lines.idx (LINE) | u32: each file's line starts, in file order |
+
+## cedb
+
+```
+cedb on [OPTIONS]      serve now and at every boot (its line in /etc/rc)
+cedb off               stop, and not at boot
+cedb                   whether it is on, and running
+cedb -d|-f [OPTIONS]   serve in the background, or the foreground
+cedb -1 [OPTIONS] REQUEST...   each request answered on standard output
+OPTIONS: -p PORT (7070)  -D DIR (the store, /var/ce/db)  -b BACKEND (ces1)  -c KB (block cache, 4096)
+```
+
+It is off until turned on, as c4exporter and sshd are. It serves anyone
+who reaches the port what the store holds, so keep it on a network you
+trust.
+
+### CE1
+
+```
+request:   VERB SP key=value SP ... LF        (values %-escaped)
+answer:    STATUS SP LENGTH LF  then LENGTH bytes of JSON
+```
+
+- A connection carries one request after another. cedb serves up to 16
+  connections at once, a request at a time.
+- STATUS is HTTP's:
+  - 200;
+  - 400 for a request it cannot take (an unknown verb or key, a number
+    that is not one, `count` over 500, a line over 4096 bytes, which also
+    ends the connection);
+  - 404 for a build, image, file or function there is not;
+  - 500 for a store it cannot read, or an answer over 8 MB.
+- An error's body is `{"error": "..."}`.
+- `build=N` picks a live build; the default is the newest.
+- Lists take `start` (0) and `count` (50, at most 500), and give `total`.
+- `q` filters names: `^abc` a prefix, otherwise a part anywhere.
+- A field that is `NONE` in the store is `null`.
+
+### The requests
+
+| request | answer |
+|---|---|
+| `PING` | `{cedb, backend, build}`: the newest build |
+| `BUILDS` | `{builds: [{id, ...build.txt's keys as strings}]}` |
+| `IMAGES [q]` | `{build, total, start, items: [{id, path, size, crc, bits, code, data, memsz, entry, funcs, rows, syms, refs, patches, files}]}` |
+| `FILES image=` | `{build, image, items: [{id, path, size, crc, flags, lines}]}` |
+| `FUNCS image= [q] [sort=addr\|name\|size]` | `{build, image, total, start, items: [FUNC]}`; FUNC is `{id, name, start, words, file, line, endline, flags, nth}`. The orders are by id, by name, and biggest first; ties go by id |
+| `FUNC id= [start] [count]` | FUNC with `build`, `image`, `insns: [{off, op, text, kind, target, delta \| label}]` and `rows: [{off, file, line}]`. With `start` or `count`, a page of the listing: `count` instructions (50, at most 500) from the `start`th, with `total` (all its instructions) and `first` (the page's first, as `start` asked: the function's own `start` is its code's), and the rows from the page's first instruction to the next page's |
+| `SOURCE file= [start=1] [count=500]` | `{build, file, path, lines, start, text: [...]}`: lines from 1, without their newlines. 404 if the text was not stored |
+| `LINE file= line= [image=]` | `{build, file, line, items: [{image, func, from, to}]}`: each row of that line, from its offset to the next row's |
+| `AT image= off=` | `{build, image, off, func, row: {off, file, line}}`: the function and the row at a code offset |
+| `REFS func=` | `{build, func, out: [REF], in: [REF]}`. `out` is the function's own references. `in` is calls, then addresses taken, then jumps into it, then pointers to it in data. REF is `{image, from, fromsym, at, kind, target, delta}` |
+| `XREF kind= target=` | `{build, kind, target, total, start, items: [REF]}`, in refs-to.idx's order |
+| `SEARCH [q] [kind=image\|file\|func\|global]` | `{build, total, start, items: [{kind, id, name}]}`, in names.idx's order |
+| `STATS func=` | `{build, func, lines: [{file, line, insns}]}`: each source line's instructions in the function |
+| `STATS image=` | `{build, image, funcs: [{func, insns}]}` |
+
+**FUNC's listing.** Instructions are decoded from the image kept in the
+build (`src/c4ix/ce/c4rx.c`). Decoding starts at the function's first
+word, as `analyse` in libjs/c4r.js does. An operand cut off at the
+function's end is a `.word`, and so is all of `<filler>`.
+
+`text` is the line as c4r.js's `insnText` writes it (`JSR  printf`,
+`IMM  &main+4`, `BZ   L2`, `LEA  [bp-3]`), with one difference. A plain
+number (an `IMM` of a constant, or a `.word`) is the whole word. c4r.js
+keeps 32 bits of a word, through a JavaScript Number, so it shows a 64-bit
+constant wrong (`IMM  0` for 2^32). What an operand names comes from the
+store:
+- the function's references give `kind`, `target` and `delta`;
+- a branch inside the function gives `label`, the code offset its patch
+  holds;
+- a string literal's text is read from the image's data.
+
+The opcodes are the machine's own (`src/c4ix/ce/ce_ops.h`, written by
+`tools/ce/ce-ops.mjs` from devices.js and c4m.js).
+
+## ceapi
+
+```
+c4sp api.lisp          CE1 requests on standard input, their answers on standard output
+CEDB=HOST:PORT         where cedb is (127.0.0.1:7070)
+```
+
+`src/c4ix/ce/api.lisp`, which the `ce` component installs as
+`/var/ce/lib/api.lisp`. httpd passes `/api/` requests on to it as CE1
+lines (M1.5):
+
+```
+request:   GET SP PATH[?QUERY] LF
+answer:    STATUS SP LENGTH LF  then LENGTH bytes of JSON
+```
+
+- **The endpoints are cedb's requests.** `/api/NAME` is the request NAME
+  in upper case, and the query's parameters are its keys:
+  `/api/funcs?image=3&q=main` asks cedb `FUNCS image=3 q=main`. cedb's
+  answer, status and JSON, is passed on as it is, so the endpoints are
+  the table under "The requests", and so are their errors.
+- **The endpoints:** `ping`, `builds`, `images`, `files`, `funcs`,
+  `func`, `source`, `line`, `at`, `refs`, `xref`, `search` and `stats`.
+  `/api` and `/api/` answer `{"api":1,"endpoints":[...]}`.
+- **A value** keeps its %-escapes, and a `+` is a space (`%20`).
+- **What ceapi answers itself:**
+  - 404 for another path;
+  - 405 for a method that is not GET;
+  - 400 for a parameter that is not `key=value`, a key that is not
+    `a`-`z`, or a value holding a space or a control byte;
+  - 502 when cedb is not answering.
+- **One connection to cedb** is kept from request to request. If it ends,
+  the request is asked again on a new one.
+- **Its cost**, measured by test-ce-db in 64-bit C4IX (2026-12-20,
+  ceapi and cedb together, per request):
+  - `/api/funcs`, a page of 50 functions: 18 M cycles (about 0.1 s at
+    200 MHz);
+  - `/api/func` of the largest function: 1,025 M cycles. Its answer is
+    2.4 MB of JSON, about 420 cycles a byte from end to end: cedb's
+    decoding, the loopback TCP, and c4sp's copies;
+  - c4sp starting with api.lisp: 14 M cycles, once per process.
+
+  All the JSON is cedb's, so ceapi only routes. The page asks for a
+  function's listing 500 instructions at a time (FUNC's `start` and
+  `count`).
+
+## httpd's upstreams
+
+```
+httpd -A PREFIX=pipe:PROG[,ARG...][*N]   N copies of PROG (1): requests on their standard input
+httpd -A PREFIX=tcp:HOST:PORT[*N]        N connections to HOST:PORT (1), made when wanted
+httpd -Q N                               N requests waiting for each PREFIX at most (32)
+```
+
+- **What is passed on.** A request whose path begins PREFIX, or is
+  PREFIX without its last `/`, goes to an upstream as a CE1 line: `GET`,
+  the path and query as they came, and a newline. The upstream answers
+  `STATUS LENGTH [TYPE]` and a newline, then LENGTH bytes; TYPE is
+  `application/json` if not given. httpd sends it on with its own head and
+  a length, so the client's connection may be kept.
+- **One request at a time** for each upstream. The oldest waiting goes to
+  the next one free. Past `-Q`, a request gets 503.
+- **Pipes.** Each child is started with httpd, and again when it ends: at
+  once if it ran a second or more, else a second after it started.
+- **TCP.** A connection is made when a request wants it, and kept. One
+  that will not connect is let be for 5 s.
+- **Failures**, as JSON (`{"error": "..."}`):
+  - 502: no upstream can be reached, or it ended before answering;
+  - 504: nothing waited 5 s for an upstream, or an upstream 5 s without
+    beginning its answer. That upstream is let go: a pipe's child is
+    killed, and started again.
+  - Only GET is passed on: HEAD and the rest get 405.
+- **fds.** Each upstream takes two of httpd's fds, so httpd takes two
+  fewer connections at once for each. Its first line says how many:
+  `httpd: serving DIR on TCP port P, N connections at once`.
+- Children are started as `nobody`, as httpd runs, and inherit none of
+  httpd's own fds.
+
+## ce
+
+```
+ce                         whether it is on and running, and the store's builds
+ce init                    /var/ce's directories, ce.conf, an empty store, /var/www/ce -> /var/ce/www
+ce on [--disk hdN] [-p PORT] [--roles db,api,web] [--cedb HOST:PORT]
+                           started now and at every boot
+ce off                     stopped, and not at boot
+ce start | stop            now only (ce start is /etc/rc's line)
+ce import ARGS             ceimport --db /var/ce/db ARGS (above)
+```
+
+`/bin/ce` (`src/c4ix/ce/ce.c`, on the 64-bit disk) runs the code engine
+on one machine (M1):
+- **`ce start`** mounts the store's disk at `/var/ce/db`, if ce.conf names
+  one, and runs `ce init`'s steps quietly. Then it starts cedb
+  (`cedb -d -c CACHE`) and an httpd of its own:
+  `httpd -q -p PORT -A /api/=pipe:/bin/c4sp,/var/ce/lib/api.lisp /var/www`.
+  That httpd serves `/var/www` as the plain one does, `/ce/` (the page,
+  through `/var/www/ce`) and `/api/`. Each server is seen running before
+  ce goes on, and started again for up to 8 s if it stopped at once: a
+  cedb or httpd that `ce on` has just stopped (the ones `/etc/rc` started)
+  may hold its port a moment after it is gone, and `cedb -d` says it
+  serves before its task has the port.
+- **`ce on`** writes `/etc/rc`'s line, `ce start`, and takes out cedb's
+  and httpd's own lines, since ce starts both; the httpd line it took is
+  kept in ce.conf. It stops the httpd that line started, and starts its own:
+  it stops every task named httpd, so an httpd started by hand on another
+  port stops too. It reads `/etc/rc` whole, whatever its size, and leaves it
+  as it is if it cannot.
+- **`ce off`** stops both, takes its line out, and puts httpd's line back
+  (for the next boot).
+- **`ce import`** runs ceimport into `/var/ce/db` (above, "In C4IX"),
+  the store's disk mounted first. A store imported on the host
+  (`tools/ce/ce-import.mjs`) can still be copied to `/var/ce/db`, or put
+  on a disk that `--disk` mounts.
+
+**Roles.** A machine runs any of three:
+- **db**: cedb and the store, with the store's disk mounted;
+- **api**: ceapi, as httpd's `/api/` upstream;
+- **web**: the page, httpd serving `/var/www`.
+
+`ce on --roles LIST` picks them (comma-separated); all three is the
+default. ceapi asks the cedb at `--cedb HOST:PORT`, or this machine's
+(127.0.0.1:7070). A machine without db must be given `--cedb`. ce hands
+the address to httpd's children as `CEDB` in their environment. A name is
+looked for as `uresolve` looks: a machine on the cable or switch (`vmN`,
+or its name on the hypervisor's switch), then DNS. A db-only machine's
+`/etc/rc` keeps any `httpd` line it had; only machines that run httpd have
+ce take it out. While the cedb is down, ceapi answers 502. It connects
+again at the next request once cedb is back.
+
+`/var/ce/ce.conf` is `key = value` lines: `port` (httpd's, 80), `cache`
+(cedb's block cache in KB, 4096), `disk` (`hdN`, or empty for the store
+on `/`'s own disk), `httpd` (the line ce on took out), `roles`
+(`db,api,web`) and `cedb` (`HOST:PORT`, or empty for this machine's). cedb's pid is
+`/tmp/cedb.pid`, its own; ce's httpd's is `/tmp/ce-httpd.pid`.
+
+**Installed.** `ce` is a component of the 64-bit installer (`group:
+services`, `word: 64`, `paths: /bin/ce /bin/ceimport /var/ce/`, depending on `httpd`
+and `devel`, which has `/bin/c4sp`), and `services=ce` writes `ce start`
+in `/etc/rc`. With `ce` on, the installer writes no `httpd` line, as ce's
+httpd serves `/var/www`. The store starts empty: `ce start` makes
+`/var/ce/db/MANIFEST` with no builds, and `/api/builds` says so.
+
+**On the disk.** disk64.sh copies the page to `/var/ce/www` and api.lisp
+to `/var/ce/lib` (the manifest's `#@ce`, which the 32-bit disk leaves a
+comment). The manifest cannot make a symbolic link, so `ce init` (and `ce
+start`) makes `/var/www/ce`.
+
+### On the hypervisor
+
+The 64-bit system's machines are the 64-bit hypervisor's
+(docs/c4pc-hypervisor.md, "The 64-bit hypervisor": GRUB's "C4IX 64-bit:
+C4PC hypervisor" entry, c4pcw64.elf `--hv`). On it, at VM 0:
+
+```
+vm create db 256 1024 c4ix-text bits=64     # bits=64 is its own word there, and may be left out
+vm up db                                    # then in db: c4si -a with components=base ce, services=ce
+                                            # (a guest copies the running system); its vm.cfg: boot -,
+                                            # args --root hd0p1; vm up db again, from its disk
+vm forward tcp 8080 web:80                  # the page and the API from outside, through VM 0
+```
+
+In db, `ce on --roles db` and the store in `/var/ce/db`: `ce import`, or a
+store's tar sent over the switch (test-c4pc-ce: `nc -l 9000 >
+/var/ce/s.tar` there, `cat store.tar | nc db 9000` at VM 0, then `tar x -C
+/var/ce/db`). In web, `ce on --roles api,web --cedb db:7070`: db by its
+name on the hypervisor's switch. Both start so again at their next boot
+(`/etc/rc`'s `ce start`, ce.conf's roles).
+
+## The page
+
+`src/c4ix/ce/www`: `index.html`, `ce.js`, `ce-lib.js` and `ce.css`,
+served at `/ce/`, on `/api/` of the same server (or `?api=URL`). It shows
+what libjs's Code Explorer (`libjs/web/explore.html`) shows, from the API
+alone:
+- **a build and an image** (`/api/builds`, `/api/images`);
+- **the image's functions** (all of them, 500 a request, then filtered and
+  sorted in the page), **its source files**, and **a search** of the
+  build's names (`/api/search`): functions, globals, files and images;
+- **a function's code** (`/api/func`, 500 instructions a request, more as
+  it scrolls), each operand that names something a link: calls and
+  addresses to their functions, a jump into one to its place, globals to
+  who uses them (`/api/xref`), branches to their labels. A string is its
+  text, an extern is said to be unresolved, and a source line's rows are
+  coloured bands with the line itself as a heading, as `objdump -S` has
+  it;
+- **its source** beside it (`/api/source`, `/api/stats`: each line's
+  instructions counted), a line's number a link to the code it made
+  (`/api/line`), here or in the function it is in, and the names of the
+  image's functions links;
+- **its references** (`/api/refs`): who calls it and from where, pointers
+  to it in data, what it calls, the globals and strings it uses;
+- **go to** a name or a code offset (`/api/at`), back and forward
+  (Alt+Left, Alt+Right), and the place in the address (`#b=&i=&f=&at=`).
+
+`ce-lib.js` makes the HTML and nothing else, so `tools/ce/ce-page.mjs`
+checks it in Node (test-ce-lisp). How it looks is checked by hand, in a
+browser.
+
+## The backend interface
+
+cedb's requests are written once, over a store's tables (`struct ce_be`,
+`src/c4ix/ce/ce_backend.h`). A backend gives:
+
+```
+open(db)                    builds(ids, max)             info(build, buf, max)   (build.txt)
+use(build)                  count(table)                 rec(table, i, fields)
+str(s, buf, max)            text(off, buf, n)            line(i)
+image(image, off, buf, n)   close()
+```
+
+- Each table is in the order above, with its records' ids as positions.
+- Every field is a u32.
+- The filters, sorts, binary searches and decoding are cedb's, so another
+  database's backend is one more file beside `ce_ces1.c`.
+- test-ce-db runs against any backend (`cedb -b NAME`).
+
+**CES1's backend** (`ce_ces1.c`) reads nothing whole. A record is read
+where it lies, with `lseek` and `read`, through a block cache (`-c`, 4 MB
+by default). It needs neither `mmap` nor `pread` (C4IX's mmap of a file is made
+whole at the call: docs/c4ix-mmu.md), and a disk's file is read a span at
+a time (vfs.c `vfs_pread`), so a seek is cheap. Each file's
+header is checked when a build is first used. The CRCs are not: run
+`ce-check` before a store is copied anywhere.
+
+The importers keep the same split. They make tables first
+(`tools/ce/ce-tables.mjs`; in C4IX `ceimport.c`), and then a writer
+stores them (`ce-write-ces1.mjs`; `ces1_write.c`).
+
+## Tests
+
+| test | tier | what |
+|---|---|---|
+| test-ce-import | full | 64-bit disk's programs imported twice, byte-identical; ce-check's rules and every image against c4r.js; games, private games and rewrites refused |
+| test-ce-importc | full | ceimport in 64-bit C4IX (c4pc-host64w, 256 MB): the 64-bit disk's programs and the sources the host's import read, on an ext2 hd0, imported by ceimport, and by the host importer here with the same `--rev`, `--made` and `--img-g`; the machine's snapshot, read back with debugfs, the host's file for file (`build.txt` but its source and tool lines), and its `MANIFEST`. In the machine: a build again refused, a game refused, a private game never stored, `--gc` removing a stray build directory, no `LOCK` left (`tools/ce/ce-importc-test.py`) |
+| test-ce-db | full | `ce_ops.h` against the machine's opcodes. The store on an ext2 disk in 64-bit C4IX (c4pc-host64w), with cedb serving it. Every answer is compared with `tools/ce/ce-oracle.mjs`'s, which works it out from the store in JavaScript with c4r.js: every image's files and functions in every order; 2,000 functions decoded (`CE_ALL=1`: all) and the largest, and pages of listings; source, lines, offsets, references, names and counts; the requests that must fail. Then booted again: `cedb on`, the quick comparison, `cedb off`. In the first boot, `/bin/c4sp` also runs test-ce-lisp's probe against cedb, to the same `probe-ce.txt`. Then ceapi: about 450 requests (`tools/ce/ce-requests.mjs`'s quick list, as endpoints) by this host's c4sp through the forwarded port, every answer the oracle's; by `/bin/c4sp` in the machine, the same bytes (crc32); and timed there in the machine's cycles (`cycles`) |
+| test-c4ix-apidispatch | full | httpd in 64-bit C4IX with two upstreams, `tools/ce/ce1-echo.lisp` (a CE1 echo in c4sp) as a pipe child and on a TCP port, asked from this host (`tools/ce/apidispatch-test.py`): static files still served; pipe and TCP; one connection kept across both and a file; an upstream's type and a 200 KB answer; HEAD 405; 502 when the pipe's child ends, and a new child; 503 past `-Q 1`; 504 after 5 s, and a new child; 502 when the TCP upstream ends, and at once after; two fewer connections for two upstreams |
+| test-codeengine | full | M1's gate: the 64-bit disk's store on hd0, the machine booted from the root archive in 64-bit C4IX (c4pc-host64w), asked from this host (`tools/ce/codeengine-test.py`). `ce on --disk hd0` and `/etc/rc`'s line; the page's files through `/var/www/ce`; every request of `tools/ce/ce-requests.mjs`'s quick list as an endpoint through httpd, each answer the oracle's (`ce-apitest.mjs http`); the machine's memory after 500 and after 3,000 requests, under 1 MB more; `hload` 8 at once from 4 threads on a list and a function, and a sample again. `/etc/rc` made longer than 4 KB first, and every other line of it still there after `ce on` and `ce off`. Build 2 (the 32-bit disk's programs, none a private game's, and the sources the host's import of them read, staged on hd0) imported in the machine with `ce import`, build 1's files the same CRCs before and after; the oracle has build 2 as the host imported it. The quick list asked of build 2 and a third of it of build 1 (`--build 1`). The machine has 256 MB. Booted again: `ce start` from `/etc/rc`, a sample of each build; `ce off` and nothing on port 80 |
+| test-c4pc-ce | full | The code engine on c4pc's hypervisor, in QEMU with KVM: c4pcw64.elf `--hv` (VM 0 the 64-bit C4IX, driven over COM1), its hd1 the 64-bit kernel and disk and a store of a dozen programs (the oracle's). `vm create` on it: 64-bit unless `bits=` says, `bits=32` refused; C4KE and C4DOS of 64-bit words made and up, hello run at C4KE's shell and mandel at C4DOS's prompt. Two guests, db and web, made with `vm create ... bits=64` (each boots saying "64-bit words"), `c4si -a` in each (base and ce, ce on at boot) and booted from their disks; the store sent to db with nc; db `ce on --roles db`, web `--roles api,web --cedb db:7070`; `vm forward tcp 8080 web:80`, and from this host the page and every request of the quick list, each answer the oracle's. Both stopped and started again: ce from `/etc/rc`, the answers again (`tools/ce/c4pc-ce-test.py`) |
+| test-ce-hostnet | full | Two 64-bit machines (c4pc-host64w) on UDP cables to a learning switch in the test, whose third port is a QEMU with no machine (`-M none`) for its user network (QEMU's hub alone gives slirp every frame, and slirp reset web's connections to db): db (`ce on --disk hd0 --roles db`, cedb alone) and web (`ce on --roles api,web --cedb vm2:7070`). From this host through web: the page, and a third of the quick list, each answer the oracle's. db's cedb stopped: `/api/` answers 502 and the page 200. Started again: answers again, a sample compared. `ce off` on both (`tools/ce/ce-hostnet-test.py`) |
+| test-ce-lisp | quick | `tools/ce/probe-ce.lisp` with the native c4sp, talking CE1 to `tools/ce/fake-cedb.mjs`, prints `probe-ce.txt` exactly: every escape, `io:`, `net:` and `json:`. Its written form (`c4sp -p`) is a fixed point and runs the same. ceapi's routes: each request of `tools/ce/api-cases.txt` to `fake-cedb.mjs --echo`, the request it made of cedb or the status it answered itself, and 502 with no cedb (`tools/ce/ce-apitest.mjs`). The page: its HTML from answers shaped as cedb's, every kind of operand, a listing in pages, source and references, and ce.js against ce-lib.js and index.html (`tools/ce/ce-page.mjs`) |

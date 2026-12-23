@@ -26,7 +26,8 @@ are the plan.
   MMU's IOPM allows the devices. A command is its arguments (A0..A3),
   then CMD; RES answers. VM 0 alone makes, starts, stops and attaches;
   any machine may ask its id and name (MYNAME), say its hostname
-  (SETHOST) and detach.
+  (SETHOST), say how it boots from its next start (BOOTDEV: its own,
+  never another's) and detach.
 
 | CMD | | |
 |---|---|---|
@@ -40,6 +41,7 @@ are the plan.
 | 33 INPUT | keys and the mouse typed in Machines' view of running guest A0: A1 1 a key down, 2 up (A2 its code \| modifiers << 16, A3 its character), 3 the mouse at A2's x \| y << 16 with A3's buttons, 4 the wheel, 5 the locked mouse's motion, 6 the view has the keys (A2) or lets go (every key and button let go) | VM 0 |
 | 34 VIEW | guest A0's frame count (-1: not running), and at A1 its screen's width, height and flags (1 text, 2 the kept screen, 4 a program has its pointer, 8 paused) | VM 0 |
 | 35 VIEWREQ | `vm view NAME`'s ask (A1 1, the name at A0), and Machines' taking it (A1 0) | VM 0 |
+| 36 BOOTDEV | a guest: the asker's own boot device from its next start (the machine is the one asking, whatever the arguments hold), A0 1 its disk (no boot archive, `--root ROOT` in place of any `--root`, every other argument kept; ROOT the A2 bytes at A1, letters and digits, or hd0p1 where A1 is 0), 2 its archive again; its restart has it at once. VM 0: the guests' asks not yet in their vm.cfg, "NAME disk ROOT" or "NAME archive" at A0 (A1 bytes at most), its length or 0; A2 1 leaves it asked | any (A0 1, 2: a guest's; else VM 0) |
 | 9 STATE, 10 INFO (text into A1, A2 bytes) | | VM 0 |
 | 12 DISK, 14 CDROM | extents (A1 the table, A2 how many, A3 sectors); CDROM with none: VM 0's CD drive | VM 0 |
 | 15 SEND | bytes (A1, A2) typed at a guest's console | VM 0 |
@@ -174,7 +176,10 @@ are the plan.
   writes the PC's disk directly -- no turn of VM 0's, no copy. The image
   must have all its blocks (`vm mkdisk` writes them) and VM 0 must leave
   it alone while the guest runs. An ISO file can be a guest's CD the same
-  way, or VM 0's own CD drive is shared (`cdrom pc`). IDE disks are
+  way, or VM 0's own CD drive is shared (`cdrom pc`): a guest booted from
+  VM 0's archive has the minimal root archive (headers and libraries,
+  docs/c4ix-design.md, 2026-12-18), and installs `src`, `build` and the
+  rest from that CD with pkg, as the PC does. IDE disks are
   LBA48 to 2 TB in c4pc (ata.c) and C4IX counts sectors in an int (1
   TB); an image's size is an int at the 32-bit word (2 GB) until `vm`
   is built with C4IX_LFS. SCSI is a much later goal.
@@ -191,7 +196,9 @@ are the plan.
   is a key of VM 0's (Machines lets go of a machine's view with it).
   Ctrl+Alt+F1/F2 and the rest are the PC's keys as before.
 - **Sound (Q6)**: VM 0's alone for now (the guests have no card).
-- **Boot and settings (Q7)**: GRUB's "C4PC hypervisor" entries -- on the
+- **Boot and settings (Q7)**: GRUB's "C4PC hypervisor" entries (on the
+  ISO since 2026-12-22 a submenu: any PC, an x86-64 PC, and the 64-bit
+  system's, each NAT or bridged; docs/c4ix-install.md, "The CD's menu") -- on the
   ISO, VM 0 from the CD; on an installed disk, VM 0 from the disk, and
   `-e vmd`. /vm/NAME/vm.cfg, a line each: kernel FILE, boot FILE (- for
   none: a machine that boots from its own disk, `args --root hd0p1`),
@@ -199,6 +206,30 @@ are the plan.
   args ... (none: the text console), autostart yes|no, system NAME.
   `vmd` (vm under another name) starts every machine whose vm.cfg says
   autostart.
+- **The 64-bit hypervisor (2026-12-20)**: GRUB's "64-bit hypervisor, NAT"
+  and (since 2026-12-22) "64-bit hypervisor, bridged" entries boot c4pcw64.elf `--hv` with the 64-bit kernel and
+  disk (`c4ix64.c4r`, `disk64.tar`). VM 0 is then the 64-bit C4IX, with
+  `vm`, `vmd` and `detach` on its disk, and its machines are 64-bit too:
+  one hypervisor runs machines of one word. `vm create ... bits=32|64`
+  says the machine's word; without it, the hypervisor's own, which is the
+  only one it can start (the other is refused, saying which hypervisor
+  runs it). At 64 bits `vm create` makes each system of 64-bit words
+  (the table below): C4IX (c4ix, c4ix-text, or an ISO's C4IX) of
+  `/vm/images/c4ix64.c4r` and `c4ix64.tar`, which `vm images` copies from
+  the disc's `/boot/c4ix64.c4r` and `/boot/disk64.tar`, and C4KE and C4DOS
+  of `c4ke64` and `c4dos64` (2026-12-22), from its `/boot/images` (it
+  copies only the systems of its hypervisor's word). C4KE's 64-bit root
+  is its own archive, laid out as disk.tar carries the 32-bit one;
+  C4DOS's is its 64-bit BUILD floppy (c4dos-build), with no grin or games,
+  which are 32-bit only. OpenRISC is libjs's alone, at either word.
+  Machines' Create VM offers the 64-bit systems there. Installed, a 64-bit machine boots from
+  its disk as a 32-bit one does (`boot -`, `args --root hd0p1`). An
+  installed 64-bit disk's menu can have the hypervisor as `hv64`, or
+  `hv64-bridged` with the control on the LAN (versions.txt): the installer makes it the first when it runs in the
+  64-bit hypervisor. `--hv` needs `--gui` (the entries give it): c4pc
+  starts the hypervisor with the display. make test-c4pc-ce makes two
+  64-bit machines with `vm create ... bits=64`, installs them and runs the
+  code engine on them, in QEMU (docs/codeengine.md).
 - **Starting (2026-12-06)**: `vm up` reads the machine's kernel (1 MB)
   and maps its disk, swap and boot archive where their files lie, with
   SYS_FMAP's runs: a call a run of blocks one after another on the disk
@@ -232,6 +263,16 @@ default; lan; none; or one of `vm network`'s), as `vm net` would:
 | c4ke | C4KE, at c4sh | c4ke32.c4r, c4ix.tar | 128 MB |
 | c4dos | C4DOS: grin, and the games in \GAMES | c4dos32.c4r, c4dos.tar | 256 MB |
 
+On the 64-bit hypervisor (c4pcw64.elf), the same systems of 64-bit
+words:
+
+| SYSTEM | what it is | its files | memory |
+|---|---|---|---|
+| c4ix (the default) | C4IX 64-bit's desktop | c4ix64.c4r, c4ix64.tar | 256 MB |
+| c4ix-text | C4IX 64-bit at its text console | c4ix64.c4r, c4ix64.tar | 128 MB |
+| c4ke | C4KE 64-bit, at c4sh (its userland, sources and vfsload) | c4ke64.c4r, c4ke64.tar | 128 MB |
+| c4dos | C4DOS 64-bit: its BUILD floppy (BUILD, LADDER, mandel, rps, raycast, c4, c4m) | c4dos64.c4r, c4dos64.tar | 256 MB |
+
 or an ISO file: C4IX's desktop with that ISO as its CD. /vm/images comes
 from the C4PC disc (its /boot/c4ix32.c4r and disk.tar, and its
 /boot/images: C4KE's kernel, C4DOS's kernel and its page's disk with
@@ -247,14 +288,15 @@ grin) has a text screen of its own (pc/vterm.h, as the PC's console):
 Machines shows it, and attached, the PC's screen is it and the keyboard
 types to it, as a terminal (echo, backspace, ^C, ^D).
 
-**Installing the hypervisor** is install, run in the hypervisor's
-control C4IX (GRUB's "C4PC hypervisor" entry on the CD, then the Install
-C4IX icon, or `install` in a Terminal). Run there, install makes the
+**Installing the hypervisor** is c4si (the installer), run in the hypervisor's
+control C4IX (the CD's "C4PC hypervisor" submenu, then the Install
+C4IX icon, or `c4si` in a Terminal). Run there, c4si makes the
 disk's menu start the hypervisor's entry by default (GRUB's `set
-default` by its title) and copies /vm/images onto the disk (`vm images
-/mnt/install/vm/images`); `install -h` does so from any entry. The disk
+default` by its title; NAT or bridged as the installers' Network says,
+docs/c4ix-install.md, "The boot menu") and copies /vm/images onto the disk (`vm images
+/mnt/install/vm/images`); `c4si -h` does so from any entry. The disk
 then boots the control C4IX from itself, vmd starting the machines that
-say autostart, and needs the CD no more. Run in a guest, install puts C4IX
+say autostart, and needs the CD no more. Run in a guest, c4si puts C4IX
 on the guest's hd0 with no GRUB and no CD (the hypervisor starts a
 guest's kernel itself); then the machine's Options, Boots from: disk
 (boot -, args --root hd0p1 ...) and it starts from its own disk, every
@@ -332,16 +374,23 @@ one: shown, its log and screen, not changed) and each machine, from
 /vm/NAME/vm.cfg and from what the hypervisor has made, its id and a
 monitor lit while it runs (amber, paused). For the one chosen a toolbar
 (Start, Shutdown, Stop, Restart, Pause or Resume, Attach, Delete) and
-seven tabs:
+eight tabs:
 
-- **Summary**: its state and settings, compact, with its instructions a
-  second and a minute of them beside; under them its screen, as large as
-  the window lets it (THUMB, once a second; the control C4IX's too). For
-  c4pc: its processor, processors, memory and disks (HOST, 21), the
-  machines, and CPU 0's time busy.
+- **Summary**: its screen, as large as the window lets it (THUMB, once a
+  second; the control C4IX's too), under one line of its state, memory,
+  CPUs and instructions a second, and the **Sharp** box (below). Its
+  state and settings in full are Status's (2026-12-21: the user found
+  the box above the screen took the room the screen needed). For c4pc:
+  its processor, processors, memory and disks (HOST, 21), the machines,
+  and CPU 0's time busy.
 - **Console**: its screen, live and as large as the window lets it, and
-  Full Screen (Attach, as the toolbar's, or a double-click in the tree).
-  "Machines' view", below, says how it is drawn and typed at.
+  Full Screen (Attach, as the toolbar's, or a double-click in the tree),
+  Sharp beside it. "Machines' view", below, says how it is drawn and
+  typed at.
+- **Status**: its state and settings, compact, in two columns (state,
+  id, memory, CPUs; system, hard disk, CD, start at boot), with its
+  instructions a second and a minute of them beside. For c4pc, as
+  Summary.
 - **Hardware** (memory, CPUs, MMU, hard disk, swap and CD images) and
   **Options** (boots from its archive or its disk, kernel, boot archive,
   arguments, start at boot): a form -- dropdowns for a choice, a field
@@ -384,8 +433,15 @@ each second.
 
 **Machines' view of a machine** (2026-12-11, the user's idea: as
 VirtualBox's or VMware's window shows a machine). A running guest's
-screen is drawn live in Summary and Console (and VMware's look), fitted
-to the space with its shape kept, black around it:
+screen is drawn live in Summary and Console (and VMware's look), its
+shape kept, black around it:
+
+- **Sharp** (ticked at first; 2026-12-21, the user: the screen stretched
+  "in strange ways", its text blurry): at the largest whole-number
+  scale that fits, each of its pixels n by n of the view's, centred. A
+  scale such as 0.9 drops rows and columns here and there, and text
+  looks smeared. A screen larger than the space is fitted still, as is
+  every screen with Sharp unticked.
 
 - **Drawn by the display itself.** The display's command GUEST (17,
   `gui_guest`, `d_guest`; the display says it has it with CAPS 64) draws
@@ -437,6 +493,26 @@ to the space with its shape kept, black around it:
   display is freed then). Machines saves it as /vm/NAME/screen.ppm,
   which it shows after a restart of c4pc, too. A paused machine's view is
   its screen held, "Paused: Resume goes on" across it.
+- **`vm boot disk [ROOT]|archive`**, in a guest (2026-12-21, the user: a guest
+  installed with c4si should boot what it installed without Options by
+  hand): how it boots from its next start (BOOTDEV). The hypervisor takes
+  the asker's own machine, so a guest can change no other's. Its restart
+  (reboot) starts it so at once, and the control's next `vm` (any of
+  them: each takes the asks first) or Machines' next second (`vm boots`)
+  writes it into its vm.cfg -- disk: `boot -`, `args --root ROOT ...`
+  (every other argument as it was), and `archive FILE` and `archiveroot
+  DEV`, the archive and the `--root` it had (- none), kept; archive:
+  `boot` that one again, with its own `--root` back -- so a stop and a
+  start boot it too. c4si asks itself at the end of an install on the
+  machine's own disk (`@boots disk`, ROOT the partition it made). In VM
+  0, **`vm boot NAME disk [ROOT]|archive`** changes NAME's vm.cfg so, as
+  Options' Boots from does (which keeps archive and archiveroot too), and
+  **`vm boots`** only takes the asks. An ask is lost if c4pc restarts
+  before VM 0 took it: vm.cfg keeps what it said, and c4si's last words
+  say to set Boots from: disk in Machines then. test-c4pc-ce checks a
+  guest's asks (tools/ce/hvprobe.c: STOP and DELETE of another machine
+  refused, BOOTDEV with its id in every argument changes only the
+  asker).
 - **`vm view NAME`** has Machines show NAME's screen, its view holding the
   keys (VIEWREQ, taken at Machines' next second). **`vm keys ID TEXT`**
   types TEXT and Enter at ID's screen as the view does (INPUT).
@@ -482,7 +558,10 @@ beside it, and under the buttons how to install C4IX on the machine's
 disk once it is made (install in it, then Options, Boots from: its
 disk). A name a machine has is refused there, edged in red. It runs
 `vm create NAME MB DISK SYSTEM [cpus=N] [swap=MB] net=NET [autostart]`
-in a Terminal, which shows the images being written.
+in a Terminal, which shows the images being written. On the 64-bit
+hypervisor the dropdown is C4IX 64-bit's desktop or text console, C4KE
+64-bit, C4DOS 64-bit, or C4IX with an ISO as its CD (vm create's
+machines are of its word there).
 
 A machine that halts with status 82 (C4IX's reboot, C4DOS's REBOOT,
 c4sh's reboot) starts again; one halted gives its arena and screen back
@@ -615,4 +694,6 @@ a cap on each machine's; the switch and the way out.
 5. Guests on their own processors (a second smp per machine in par.c),
    sound for the attached guest, pause/save, raw partitions.
 6. 32-bit and 64-bit machines side by side: the engine built twice into
-   one c4pc (C4PC_W64's sources under other names).
+   one c4pc (C4PC_W64's sources under other names). Each word's own
+   hypervisor runs today: c4pc.elf and c4pc64.elf 32-bit machines,
+   c4pcw64.elf 64-bit ones (above, "The 64-bit hypervisor").

@@ -87,7 +87,7 @@
 	(begin
 		(define h (head e))
 		(if (= h 'num) e
-		(if (= h 'str) e
+		(if (if (= h 'str) true (= h 'wstr)) e
 		(if (= h 'var) e
 		(if (= h 'sizeofa) e
 		(if (= h 'sizeof)
@@ -592,12 +592,14 @@
 	(if (= ty 1024960) true
 	;; a long long parameter (M8): an int argument must be widened
 	(if (= ty 896) true (if (= ty 960) true (t:fpty? ty))))))))))))
-;; an int one too, at 64 bits, whose argument may be a long or a size
-;; (14.25): it is an int to the body, so a literal loses the type it had
-;; and anything else that may have one is cast, which generates nothing
+;; an int one too, whose argument may be a long or a size at 64 bits
+;; (14.25), or an unsigned at either size (14.27): it is an int to the
+;; body, so a literal loses the type it had and anything else that may
+;; have one is cast -- which generates nothing, but for the sign an
+;; unsigned takes at 64 bits, and orders and divides as an int
 (define t:cwrap (lambda (ty x)
 	(if (t:convty? ty) (list 'cast ty x)
-	(if (if (= ty 1) (= (sys:wordsize) 8) false) (t:asint x)
+	(if (= ty 1) (t:asint x)
 	x))))
 (define t:asint (lambda (x)
 	(if (t:num? x)
@@ -642,7 +644,7 @@
 (define t:dupok? (lambda (e)
 	(if (= 'list (typeof e))
 		(if (= (head e) 'num) true
-		(if (= (head e) 'str) true
+		(if (if (= (head e) 'str) true (= (head e) 'wstr)) true
 		(if (= (head e) 'var) (not (t:member? (t:second e) t:vnames))
 		false)))
 	false)))

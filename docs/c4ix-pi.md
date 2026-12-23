@@ -34,7 +34,7 @@ Branch `c4pc-pi` (helios `~/git/c4-pi`, from c4pc 54790d13), 2026-12-12.
 - **Its disk** is `root.img`, an MBR disk with one ext2 partition holding
   the whole of `/`, booted with the kernel's `--root hd0p1`
   (docs/c4ix-install.md). Nothing is unpacked at boot, and every change is
-  kept. It is made on the build machine (below) by C4IX's own `install`,
+  kept. It is made on the build machine (below) by C4IX's own installer, `c4si`,
   from the 32-bit disk without the graphical games and the desktop; the
   text games (BSD games, frotz, Open Adventure, PDCurses' demos), the
   compilers, the headers and Busybox are all there.
@@ -284,7 +284,11 @@ A faster compile on the Pi is c4lc's to make (a header read once, not at
 every compile), not c4pc-host's.
 
 The root disk: 1 GB, sparse, 150 MB used: 4,212 files (the system without
-the graphical games: 122 MB). The bundle: 34 MB.
+the graphical games: 122 MB). The bundle: 34 MB. Since the minimal root
+archive (2026-12-18) `base` no longer holds `/build` (16 MB) and mkroot.sh's
+install does not tick the `build` package: a Pi that wants it runs `pkg
+install build`. Upgrading an older Pi's base takes its `/build` away the
+same way (docs/c4ix-packages.md).
 
 ## Files
 

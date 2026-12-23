@@ -129,6 +129,10 @@ void ui_scrollbar(int x, int y, int h, int total, int visible, int top) {
     if (total <= visible || track < 8) return;
     th = (track * visible) / total;
     if (th < 10) th = 10;
+    // a top past the end (a list scrolled further than it goes) keeps the
+    // thumb at the track's end, never below it
+    if (top > total - visible) top = total - visible;
+    if (top < 0) top = 0;
     ty = y + 16 + ((track - th) * top) / (total - visible);
     if (ui_style == S_FLAT) { d_rect(x + 4, ty + 1, 8, th - 2, thumb_rgb()); return; }
     d_rect(x, ty, 16, th, C_FACE);
@@ -179,6 +183,8 @@ void ui_hscrollbar(int x, int y, int w, int total, int visible, int left) {
     if (total <= visible || track < 8) return;
     tw = (track * visible) / total;
     if (tw < 10) tw = 10;
+    if (left > total - visible) left = total - visible;
+    if (left < 0) left = 0;
     tx = x + 16 + ((track - tw) * left) / (total - visible);
     if (ui_style == S_FLAT) { d_rect(tx + 1, y + 4, tw - 2, 8, thumb_rgb()); return; }
     d_rect(tx, y, tw, 16, C_FACE);
@@ -498,8 +504,11 @@ void ui_field_bad(int x, int y, int w) {
     d_recto(x, y, w, 22, 0xd03030);
     d_recto(x + 1, y + 1, w - 2, 20, 0xd03030);
 }
+// Only a printable character that is no digit is refused: the PC's
+// keyboard gives Backspace as DEL (127, as an xterm's), which is the
+// field's to take a character back with (ui_field_key's KEY_BACK)
 int ui_numfield_key(char *text, int max, int *caret, int code, int ch, int mods) {
-    if (ch >= 32 && (ch < '0' || ch > '9') && !(mods & M_CTRL)) return 0;
+    if (ch >= 32 && ch <= 126 && (ch < '0' || ch > '9') && !(mods & M_CTRL)) return 0;
     return ui_field_key(text, max, caret, code, ch, mods);
 }
 int ui_num_ok(char *text, int lo, int hi) {

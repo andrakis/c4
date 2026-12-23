@@ -183,6 +183,33 @@ off_t lseek(int fd, off_t off, int whence) {
     return fail(st[ST_TYPE] == 2 ? EINVAL : ESPIPE);
 }
 
+// N bytes at OFF, the descriptor's own position left where it was: seeked
+// there and back (a pipe, a terminal or a socket: ESPIPE, as lseek says)
+ssize_t pread(int fd, void *buf, size_t n, off_t off) {
+    off_t at;
+    ssize_t r;
+    int e;
+    if (off < 0) return fail(EINVAL);
+    if ((at = lseek(fd, 0, SEEK_CUR)) < 0 || lseek(fd, off, SEEK_SET) < 0) return -1;
+    r = read(fd, buf, n);
+    e = errno;
+    lseek(fd, at, SEEK_SET);
+    errno = e;
+    return r;
+}
+ssize_t pwrite(int fd, void *buf, size_t n, off_t off) {
+    off_t at;
+    ssize_t r;
+    int e;
+    if (off < 0) return fail(EINVAL);
+    if ((at = lseek(fd, 0, SEEK_CUR)) < 0 || lseek(fd, off, SEEK_SET) < 0) return -1;
+    r = write(fd, buf, n);
+    e = errno;
+    lseek(fd, at, SEEK_SET);
+    errno = e;
+    return r;
+}
+
 // the kernel says why (ENOENT, EEXIST, EACCES, EXDEV ...); its -1 is EPERM:
 // not a file, or not the caller's to link (U2's protected hard links)
 int link(char *path, char *newpath) {
@@ -295,7 +322,16 @@ int chdir(char *path) {
     if ((r = uchdir(path)) >= 0) return 0;
     return fail(r < -1 ? 0 - r : ENOENT);
 }
-char *getcwd(char *buf, int n) { if (ugetcwd(buf, n) < 0) { errno = ERANGE; return 0; } return buf; }
+// getcwd(NULL, N) allocates the buffer, N bytes or (N 0) as many as the
+// path takes, as glibc and musl do: Busybox's ash asks so at its start
+char *getcwd(char *buf, int n) {
+    char *b, *r;
+    if (buf) { if (ugetcwd(buf, n) < 0) { errno = ERANGE; return 0; } return buf; }
+    if (!(b = malloc(n > 0 ? n : PATH_MAX))) { errno = ENOMEM; return 0; }
+    if (ugetcwd(b, n > 0 ? n : PATH_MAX) < 0) { free(b); errno = ERANGE; return 0; }
+    if (n <= 0 && (r = realloc(b, strlen(b) + 1))) b = r;
+    return b;
+}
 // 0 to 2 are the console's or a Terminal's (what they are is not asked);
 // past them, a pty's slave or master (posix.c's; the bare machine's has none, bareu.c)
 int __libc_ptykind(int fd);

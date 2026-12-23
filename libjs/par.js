@@ -40,6 +40,7 @@ import { OP, STOP, Machine } from './c4m.js';
 import { DmaSpace, FAULT } from './mmu.js';
 import { accelNames, accelSwitch } from './accel.js';
 import { SharedSwap, sharedSwapOk } from './sswap.js';
+import { DH, DC, CMD, SETTABLE, newShared, cpuWord, getRegs } from './dbg-share.js';
 
 // the control block, in words
 export const C = {
@@ -113,19 +114,23 @@ export class ParCore {
       case OP.CAS: {
         // in user mode the word's address is virtual: its frame's, from the MMU
         const t = m.ld32(sp + 8), e = m.ld32(sp + 4), v = m.ld32(sp), pa = m.vm ? m.mmu.phys32(t) : t;
-        if (pa >= 0 && aligned(pa)) m.a = Atomics.compareExchange(i32, pa >> 2, e, v);
+        if (pa >= 0 && aligned(pa)) {
+          // a watched word (dbg.js): the write it is about to make, if it will
+          if (m.wpw !== null && Atomics.load(i32, pa >> 2) === e) m.dbg.wacc(m, pa, 4, 1, 10);
+          m.a = Atomics.compareExchange(i32, pa >> 2, e, v);
+        }
         else { const o = m.ld32(t); if (o === e) m.st32(t, v); m.a = o; }
         return STOP.BUDGET;
       }
       case OP.XCHG: {
         const t = m.ld32(sp + 4), v = m.ld32(sp), pa = m.vm ? m.mmu.phys32(t) : t;
-        if (pa >= 0 && aligned(pa)) m.a = Atomics.exchange(i32, pa >> 2, v);
+        if (pa >= 0 && aligned(pa)) { if (m.wpw !== null) m.dbg.wacc(m, pa, 4, 1, 10); m.a = Atomics.exchange(i32, pa >> 2, v); }
         else { const o = m.ld32(t); m.st32(t, v); m.a = o; }
         return STOP.BUDGET;
       }
       case OP.FADD: {
         const t = m.ld32(sp + 4), d = m.ld32(sp), pa = m.vm ? m.mmu.phys32(t) : t;
-        if (pa >= 0 && aligned(pa)) m.a = Atomics.add(i32, pa >> 2, d);
+        if (pa >= 0 && aligned(pa)) { if (m.wpw !== null) m.dbg.wacc(m, pa, 4, 1, 10); m.a = Atomics.add(i32, pa >> 2, d); }
         else { const o = m.ld32(t); m.st32(t, (o + d) | 0); m.a = o; }
         return STOP.BUDGET;
       }
@@ -219,6 +224,7 @@ export class ParHost extends ParCore {
     m0.ipiPending = 0; m0.waitAddr = 0; m0.waitVal = 0; m0.cpuStatus = 0;
     Atomics.store(ctl, word(0, K.STATE), S.RUN);
     this.dev.timeSource = this;
+    this.dsh = newShared();         // the debugger's words, every CPU's (dbg-share.js)
     this.idleCycles = 0;            // machine time that passed while CPU 0 was parked
     this.seenDoor = 0;
     this.shadows = [];
@@ -243,7 +249,7 @@ export class ParHost extends ParCore {
       this.shadows[k] = s;
       const w = spawn(new URL('./ap.js', import.meta.url));
       w.postMessage({
-        type: 'init', arena: m0.arena.buf, ctl: ctl.buffer, pq: this.pq.buffer, heap: m0.heap.books, id: k, n,
+        type: 'init', arena: m0.arena.buf, ctl: ctl.buffer, pq: this.pq.buffer, heap: m0.heap.books, id: k, n, dbg: this.dsh.buffer,
         swap: swap ? swap.bufs : null, swapSlots: swap ? swap.slots : 0,
         info: m0.info(), cyclesPerMs: m0.dev.cyclesPerMs, noFpu: !!m0.noFpu,
         accelNames: m0.accel ? accelNames() : [], accelSwitch: accelSwitch(),
@@ -278,6 +284,8 @@ export class ParHost extends ParCore {
   run(maxCycles) {
     const m0 = this.m0;
     let left = maxCycles, r = STOP.BUDGET;
+    // another CPU stopped for the debugger: CPU 0 stops too, before it runs
+    if (Atomics.load(this.dsh, DH.STOP)) return STOP.DEBUG;
     this.running = true;
     this.napT0 = 0;
     try {
@@ -288,6 +296,7 @@ export class ParHost extends ParCore {
         if (r === STOP.SLEEP) { this.napFrom = this.dev.simMs() - this.dev.napMs; this.napT0 = Date.now(); }
         this.poll(m0);
         if (r !== STOP.BUDGET || m0.dev.halted) break;
+        if (Atomics.load(this.dsh, DH.STOP)) { r = STOP.DEBUG; break; }
       }
     } finally { this.running = false; }
     return m0.dev.halted ? STOP.HALT : r;
@@ -441,7 +450,7 @@ export class ParHost extends ParCore {
     const ctl = this.ctl, t0 = Date.now(), end = Math.min(ms, most);
     for (;;) {
       const left = end - (Date.now() - t0);
-      if (left <= 0 || this.ipiFor0() || Atomics.load(ctl, C.HALT)) break;
+      if (left <= 0 || this.ipiFor0() || Atomics.load(ctl, C.HALT) || this.dbgStopping()) break;
       Atomics.wait(ctl, C.DOOR, this.seenDoor, left);
       this.service();
     }
@@ -467,7 +476,7 @@ export class ParHost extends ParCore {
   parkSync(ms = 10) {
     const m0 = this.m0, ctl = this.ctl, i32 = this.ai32, t0 = Date.now(), wk = word(0, K.WOKE);
     const woken = () => Atomics.load(ctl, wk) !== 0 || Atomics.load(ctl, word(0, K.IPI)) !== 0 ||
-      Atomics.load(ctl, C.HALT) !== 0 ||
+      Atomics.load(ctl, C.HALT) !== 0 || this.dbgStopping() ||
       (m0.cpuState === 'wait' && Atomics.load(i32, m0.waitAddr >> 2) !== m0.waitVal);
     let w = false;
     for (;;) {
@@ -531,6 +540,80 @@ export class ParHost extends ParCore {
     this.dev.status = -1;
   }
 
+  // ---- the debugger's (dbg.js, plan-debugger.md 3.4) ----
+  // CPU 0's Machine and a stand-in for each other CPU
+  dbgCpus() {
+    const out = [this.m0];
+    for (let k = 1; k < this.n; k++) out.push(new RemoteCpu(this, k));
+    return out;
+  }
+  // a CPU has stopped, or the debugger asked: every CPU is to park
+  dbgStopping() { return Atomics.load(this.dsh, DH.STOP) !== 0; }
+  // CPU 0 parked in CWAI: woken, its caller to look again
+  unpark0() {
+    const m0 = this.m0;
+    if (m0.cpuState !== 'wait') return;
+    m0.cpuState = 'run';
+    Atomics.store(this.ctl, word(0, K.WAITADDR), 0);
+    Atomics.store(this.ctl, word(0, K.STATE), S.RUN);
+  }
+  // Every other CPU parked: each one running parks at its next slice; one
+  // parked in CWAI or asleep is woken to, as an IPI wakes it (its CWAI
+  // returns, its caller looks again; its sleep ends early). Their requests
+  // are answered meanwhile. The CPUs that did not park within 5 s.
+  dbgStopAll() {
+    const sh = this.dsh, ctl = this.ctl;
+    Atomics.store(sh, DH.STOP, 1);
+    this.unpark0();
+    for (let k = 1; k < this.n; k++) {
+      Atomics.notify(ctl, word(k, K.SLEEP));
+      const wa = Atomics.load(ctl, word(k, K.WAITADDR));
+      if (wa) Atomics.notify(this.ai32, wa >> 2);
+    }
+    const t0 = Date.now(), out = () => {
+      const late = [];
+      for (let k = 1; k < this.n; k++) {
+        const s = this.state(k);
+        if ((s === S.RUN || s === S.WAIT) && !Atomics.load(sh, cpuWord(k, DC.PARK))) late.push(k);
+      }
+      return late;
+    };
+    for (;;) {
+      this.service();
+      const late = out();
+      if (!late.length || Date.now() - t0 >= 5000) return late;
+      Atomics.wait(ctl, C.DOOR, this.seenDoor, 5);
+    }
+  }
+  // the debugger says go: every CPU runs on
+  dbgGo() {
+    const sh = this.dsh;
+    Atomics.store(sh, DH.FIRST, -1);
+    Atomics.store(sh, DH.STOP, 0);
+    Atomics.add(sh, DH.EPOCH, 1);
+    for (let k = 1; k < this.n; k++) Atomics.notify(sh, cpuWord(k, DC.CMD));
+  }
+  // a command for parked CPU k, done on its thread; the others' requests
+  // answered while it runs. Its result.
+  dbgCmd(k, cmd, a0 = 0, a1 = 0) {
+    const sh = this.dsh, c = cpuWord(k, 0);
+    // (the words dbg.c's replies use)
+    if (!Atomics.load(sh, c + DC.PARK)) throw new Error('that CPU has not stopped');
+    if (this.state(k) !== S.RUN) throw new Error('that CPU is not running (halted, off or parked)');
+    sh[c + DC.ARG0] = a0; sh[c + DC.ARG1] = a1;
+    Atomics.store(sh, c + DC.CMD, cmd);
+    Atomics.notify(sh, c + DC.CMD);
+    const t0 = Date.now();
+    while (Atomics.load(sh, c + DC.CMD) !== CMD.NONE) {
+      if (Date.now() - t0 >= 10000) throw new Error('that CPU did not answer');
+      this.service();
+      Atomics.wait(this.ctl, C.DOOR, this.seenDoor, 5);
+    }
+    return sh[c + DC.RES];
+  }
+  dbgStep(k) { return this.dbgCmd(k, CMD.STEP); }
+  dbgSetReg(k, name, v) { this.dbgCmd(k, CMD.SET, SETTABLE.indexOf(name), v); }
+
   // The machine stopped: every CPU's thread leaves
   shutdown() {
     const ctl = this.ctl;
@@ -543,5 +626,23 @@ export class ParHost extends ParCore {
       if (wa) Atomics.notify(this.ai32, wa >> 2);
     }
     setTimeout(() => { for (const w of this.workers) try { w.terminate(); } catch { /* gone */ } }, 50);
+  }
+}
+
+// Another CPU as CPU 0's debugger sees it (dbg.js): the registers its
+// thread left in the shared words as it parked, or after a step
+export class RemoteCpu {
+  constructor(host, k) { this.host = host; this.cpuId = k; this.remote = true; this.dev = host.dev; }
+  regs() { return getRegs(this.host.dsh, this.cpuId); }
+  get pc() { return this.regs().pc; }
+  get mode() { return this.regs().mode; }
+  get cycle() { return this.regs().cycle; }
+  // run, wait, halt, off; busy: running, and not parked for the debugger
+  state() {
+    const s = this.host.state(this.cpuId);
+    if (s === S.OFF) return 'off';
+    if (s === S.HALT) return 'halt';
+    if (!Atomics.load(this.host.dsh, cpuWord(this.cpuId, DC.PARK))) return 'busy';
+    return s === S.WAIT ? 'wait' : 'run';
   }
 }

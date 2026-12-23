@@ -162,6 +162,7 @@ static void vfs_proc(struct vnode *vn) {
     int ms, n, size, k, r[2], c[12];
     // a process's own (F8): /proc/N/stat, status, cmdline
     if (vn->procx >= PX_STAT && vn->procx <= PX_CMDLINE) { proc_pid_text(vn); return; }
+    if (vn->procx == PX_MAPS) { proc_maps_text(vn); return; }
     // /proc/net/dev: the network's counts, Linux's form (net.c)
     if (vn->name[0] == 'd' && vn->name[1] == 'e' && vn->name[2] == 'v' && !vn->name[3]) {
         if (!vn_grow(vn, NET_DEV_MAX)) return;
@@ -193,18 +194,27 @@ static void vfs_proc(struct vnode *vn) {
         vn->size = blk_stat_text(vn->data);
         return;
     }
-    // /proc/version: what this kernel is, "name value" a line: C4IX, its
-    // release, its word size, its image's size and id (vfs_imgsum), and its
-    // system calls
+    // /proc/version: what this kernel is. First a line as Linux's says it,
+    // "C4IX version 1.0.0 (64-bit, 302 calls)", then "name value" a line:
+    // C4IX, its release (1, as since 2026-12-17, which setup, the desktop's
+    // installer, c4exporter and the tests read), its word size, its image's
+    // size and id (vfs_imgsum), its version (C4IX_VERSION: libc's uname -r)
+    // and its system calls (what pkg and sh compare, older ones too)
     if (vn->name[0] == 'v') {
-        if (!vn_grow(vn, 160)) return;
+        if (!vn_grow(vn, 256)) return;
         vfs_imgsum();
-        n = vfs_puts(vn->data, 0, "sysname C4IX\nrelease 1\nbits ");
+        n = vfs_puts(vn->data, 0, "C4IX version " C4IX_VERSION " (");
+        n = n + vfs_dec(vn->data + n, (int)sizeof(int) * 8);
+        n = vfs_puts(vn->data, n, "-bit, ");
+        n = n + vfs_dec(vn->data + n, SYS_TOP);
+        n = vfs_puts(vn->data, n, " calls)\n");
+        n = vfs_puts(vn->data, n, "sysname C4IX\nrelease 1\nbits ");
         n = n + vfs_dec(vn->data + n, (int)sizeof(int) * 8);
         n = vfs_puts(vn->data, n, "\nimage ");
         n = n + vfs_dec(vn->data + n, vfs_imgkb);
         vn->data[n++] = ' ';
         n = n + vfs_hex8(vn->data + n, vfs_imgid);
+        n = vfs_puts(vn->data, n, "\nversion " C4IX_VERSION);
         // one past its last system call (SYS_TOP): what pkg holds a newer
         // system's packages to (pkg.c, hold_back)
         n = vfs_puts(vn->data, n, "\ncalls ");
@@ -277,7 +287,7 @@ static void vfs_proc(struct vnode *vn) {
         return;
     }
     if (vn->name[0] == 'm') {
-        if (!vn_grow(vn, 640)) return;
+        if (!vn_grow(vn, 704)) return;
         r[0] = 0; r[1] = 0;
         vfs_ramuse(rootdir, r);
         mmu_counts(c);
@@ -310,6 +320,10 @@ static void vfs_proc(struct vnode *vn) {
             n = vfs_kv(vn->data, n, "swapins ", c[4]);
             n = vfs_kv(vn->data, n, "held ", c[10]);
             n = vfs_kv(vn->data, n, "moves ", c[11]);
+        }
+        if (mmu_on) {
+            n = vfs_kv(vn->data, n, "mapdrops ", mm_drops);
+            n = vfs_kv(vn->data, n, "mapreads ", mm_reads);
         }
         n = vfs_kv(vn->data, n, "spilled ", sl4b_spilled());
         n = vfs_kv(vn->data, n, "rqlost ", sched_rqlost);
@@ -554,6 +568,7 @@ static int proc_live(struct vnode *vn);
 static void proc_link_fill(struct vnode *vn);
 static int proc_linkok(struct task *c, struct vnode *vn);
 static void proc_pid_text(struct vnode *vn);
+static void proc_maps_text(struct vnode *vn);
 // A program that lists a directory asks for its files in the same order, and
 // a search of its entries from the first, each time, is the square of them:
 // half of what it cost mc to open 1,000. So a search of some length leaves
@@ -1102,6 +1117,9 @@ static int vn_grow(struct vnode *vn, int need) {
     int cap;
 
     if (vn->cap >= need) return 1;
+    // more than the whole heap: no room, at once, not after the file cache
+    // is dropped and pages put out looking for it (vfs_malloc, mmu_kalloc)
+    if (vfs_heapinfo && need > *(int *)C4IX_HEAP_END - *(int *)C4IX_HEAP_BASE) return 0;
     if (vn->backed) vn_unback(vn);
     cap = vn->cap ? vn->cap : 64;
     if (!vn->cap) { if (cap < need) cap = need; }
@@ -1876,13 +1894,13 @@ static void proc_own(struct vnode *vn) {
     struct task *t;
     int px, shut;
     px = vn->procx;
-    if (px < PX_PIDDIR || px > PX_FD || !(t = proc_task(vn->host))) return;
+    if (px < PX_PIDDIR || (px > PX_FD && px != PX_MAPS) || !(t = proc_task(vn->host))) return;
     shut = (t->tflags & TF_NODUMP) != 0;
     vn->uid = shut || t->ruid != t->euid ? 0 : t->ruid;
     vn->gid = shut || t->ruid != t->euid ? 0 : t->rgid;
     if (px == PX_FDDIR) vn->mode = 320 | 4096;                               // 0500
     else if (px == PX_PIDDIR) vn->mode = (shut ? 320 : 365) | 4096;          // 0500, 0555
-    else if (px <= PX_CMDLINE) vn->mode = (shut ? 256 : 292) | 4096;         // 0400, 0444
+    else if (px <= PX_CMDLINE || px == PX_MAPS) vn->mode = (shut ? 256 : 292) | 4096;   // 0400, 0444
 }
 // may C (0: the kernel) know what VN, one of /proc's links, names
 static int proc_linkok(struct task *c, struct vnode *vn) {
@@ -2018,6 +2036,7 @@ static void proc_fill(struct vnode *dir) {
                     proc_mk(d, "stat", VN_PROC, PX_STAT, t->id);
                     proc_mk(d, "status", VN_PROC, PX_STATUS, t->id);
                     proc_mk(d, "cmdline", VN_PROC, PX_CMDLINE, t->id);
+                    proc_mk(d, "maps", VN_PROC, PX_MAPS, t->id);
                     proc_mk(d, "exe", VN_SYMLINK, PX_EXE, t->id);
                     proc_mk(d, "cwd", VN_SYMLINK, PX_CWD, t->id);
                     proc_mk(d, "fd", VN_DIR, PX_FDDIR, t->id);
@@ -2080,6 +2099,18 @@ static int proc_state(struct task *t) {
     if (t->state == TS_ZOMBIE) return 'Z';
     if (t->state == TS_VFORK) return 'D';
     return 'S';
+}
+// /proc/N/maps: its maps (mmap.c), in Linux's form
+static void proc_maps_text(struct vnode *vn) {
+    struct task *t;
+    int n, k;
+    vn->size = 0;
+    if (!(t = proc_task(vn->host))) return;
+    k = 1024;
+    while (vn_grow(vn, k)) {
+        if ((n = mm_maps_text(t, vn->data, k)) <= k) { vn->size = n; return; }
+        k = n;
+    }
 }
 // the text of /proc/N/stat, status or cmdline, in Linux's forms
 static void proc_pid_text(struct vnode *vn) {
@@ -2422,6 +2453,8 @@ int vfs_truncate(struct vnode *vn, int len) {
     vn->size = len;
     vfs_touch(vn);
     sched_unlock();
+    // its shared maps: what they had past LEN reads as zeros (mmap.c)
+    if (vn->mmaps) mm_truncated(vn, len);
     return 0;
 }
 
@@ -2987,8 +3020,9 @@ int vfs_statfs(char *path, int *out) {
 // superblock and cache: how many files could not be
 int vfs_sync() {
     int i, bad;
+    // what the maps changed, written to their files first (mmap.c)
+    bad = mm_sync() ? 1 : 0;
     sched_lock();
-    bad = 0;
     i = 0;
     while (i < VFS_MOUNTS) {
         if (vfs_mpt[i]) { bad = bad + e2_flush_tree(vfs_mpt[i]); ext2_sync(vfs_mfs[i]); }
@@ -3145,6 +3179,101 @@ struct vnode *vn_hostfile(int host) {
     return vn;
 }
 
+// ---- a pipe's bytes ----
+//
+// A pipe holds PIPE_CAP bytes at most (c4ix.h), Linux's 64 KB. A writer
+// ahead of its reader waits for room (sys.c: sys_pipesteps, sys_pipewrite,
+// sys_outroom), or with O_NONBLOCK is told EAGAIN; with no reader left it is
+// told EPIPE. A write of PIPE_ATOM bytes (PIPE_BUF) or fewer goes in whole or
+// not at all, so two writers' lines do not mix; a bigger one goes in as room
+// comes. Until 2026-12-23 a pipe grew with every write: a writer that outran
+// its reader -- mmaptest bigrace's 48 MB map, a cat into a slow filter --
+// filled a 32 MB machine, and then its write failed.
+//
+// The bytes are a ring. Its cap is a power of two, grown by doubling as the
+// bytes need it (most pipes carry a line or two), and they are laid out from
+// the start again as it grows. rpos is where the next read starts and size
+// where the next write goes, each modulo cap, and size - rpos is what it
+// holds; both go back to 0 when it is drained, and down by cap when rpos
+// passes it, so that size > rpos still says there is something to read
+// (vfs_readable, SYS_AVAIL, sched_pipesready).
+//
+// A writer that waits is on the pipe's list, as a reader is, with block_pos
+// PIPE_WRITER. It runs again once PIPE_ATOM of room has come or the last
+// reader has gone (vfs_pipeok): the read or discard that makes the room, and
+// the last reader's close, wake the list, as a write wakes it for readers.
+// Every writer waits only with less than PIPE_ATOM of room, so that crossing
+// is the one wake it needs, and the watch (sched_tick) sees no other.
+
+// its readers: its descriptions not open for write (file_alloc)
+int vfs_pipereaders(struct vnode *vn) { return vn->refs > vn->writers; }
+int vfs_piperoom(struct vnode *vn) {
+    int r;
+    r = PIPE_CAP - (vn->size - vn->rpos);
+    return r > 0 ? r : 0;
+}
+int vfs_pipeok(struct vnode *vn) { return !vfs_pipereaders(vn) || vfs_piperoom(vn) >= PIPE_ATOM; }
+
+// room in VN's ring for N bytes more: 1, or 0 with no memory for it
+static int pipe_fit(struct vnode *vn, int n) {
+    char *nd;
+    int held, cap, at, k;
+    held = vn->size - vn->rpos;
+    if (held + n <= vn->cap) return 1;
+    if (n > 1073741824 - held) return 0;
+    cap = vn->cap ? vn->cap : 256;
+    while (cap < held + n) cap = cap * 2;
+    if (!(nd = vfs_malloc(cap))) return 0;
+    if (held) {
+        at = vn->rpos & (vn->cap - 1);
+        k = vn->cap - at;
+        if (k > held) k = held;
+        memcpy(nd, vn->data + at, k);
+        if (held > k) memcpy(nd + k, vn->data, held - k);
+    }
+    if (vn->data) free(vn->data);
+    vn->data = nd;
+    vn->cap = cap;
+    vn->rpos = 0;
+    vn->size = held;
+    return 1;
+}
+
+// LEN bytes of BUF into pipe VN, under the lock: as many as there is room for
+// under PIPE_CAP, and all of them or none when they are PIPE_ATOM or fewer;
+// with OVER all of them, whatever it holds (a host opcode's: sys.c,
+// sys_pipewrite). The bytes taken: 0 none, for want of room (the caller
+// waits, or says EAGAIN); -1 no reader left (EPIPE), or no memory
+static int lk_pipeput(struct vnode *vn, char *buf, int len, int over) {
+    int room, at, k;
+    if (!vfs_pipereaders(vn)) return 0 - 1;
+    if (len <= 0) return 0;
+    if (!over) {
+        room = vfs_piperoom(vn);
+        if (len <= PIPE_ATOM ? room < len : !room) return 0;
+        if (len > room) len = room;
+    }
+    if (!pipe_fit(vn, len)) return 0 - 1;
+    at = vn->size & (vn->cap - 1);
+    k = vn->cap - at;
+    if (k > len) k = len;
+    memcpy(vn->data + at, buf, k);
+    if (len > k) memcpy(vn->data, buf + k, len - k);
+    vn->size = vn->size + len;
+    sched_wake = 1;
+    sched_pipewake(vn);
+    return len;
+}
+
+int vfs_pipewrite(struct file *f, char *buf, int len, int over) {
+    int r;
+    if (!vfs_fmay(f, 1)) return 0 - 1;
+    sched_lock();
+    r = lk_pipeput(f->vn, buf, len, over);
+    sched_unlock();
+    return r;
+}
+
 // ---- reading and writing through a description ----
 
 // A pipe read blocks when the buffer is drained and a writer is
@@ -3160,6 +3289,8 @@ int vfs_readable(struct vnode *vn, int pos) {
     // a socket: a datagram waiting, or the deadline POS (net.c, SYS_RECVFROM) passed
     if (vn->type == VN_SOCK) return net_readable(vn->host) || (pos && __time() - pos >= 0);
     if (vn->type != VN_PIPE) return 1;
+    // a writer waiting for room (sys.c): PIPE_ATOM of it, or nobody to read
+    if (pos == PIPE_WRITER) return vfs_pipeok(vn);
     if (vn->size > vn->rpos) return 1;
     // a FIFO's pipe that no writer has opened yet: its reader waits (F6)
     if (vn->target && !vn->fifow) return 0;
@@ -3167,7 +3298,7 @@ int vfs_readable(struct vnode *vn, int pos) {
 }
 
 // What SYS_POLL asks of an open file: POLL_IN when a read would not wait,
-// POLL_OUT when a write would not (a pipe grows as it is written), POLL_HUP
+// POLL_OUT when a write would not (a pipe: PIPE_ATOM of room), POLL_HUP
 // a pipe with no writers left or a connection over. A file, or a device
 // but the console, is always both.
 int vfs_pollev(struct file *f) {
@@ -3182,7 +3313,10 @@ int vfs_pollev(struct file *f) {
     // (a program feeding a child's stdin learns so that the child has gone).
     // Its readers are its descriptions not open for write: only file_alloc
     // and vn_release count a pipe's refs.
-    if ((f->flags & 3) != C4IX_O_RDONLY) return vn->refs > vn->writers ? POLL_OUT : POLL_OUT | POLL_ERR;
+    if ((f->flags & 3) != C4IX_O_RDONLY) {
+        if (!vfs_pipereaders(vn)) return POLL_OUT | POLL_ERR;
+        return vfs_piperoom(vn) >= PIPE_ATOM ? POLL_OUT : 0;
+    }
     r = vn->size > vn->rpos ? POLL_IN : 0;
     if (!vn->writers && !(vn->target && !vn->fifow)) r = r | POLL_HUP;
     return r;
@@ -3197,9 +3331,11 @@ int vfs_fmay(struct file *f, int wr) { return (f->flags & 3) != (wr ? C4IX_O_RDO
 
 int vfs_read(struct file *f, char *buf, int len) {
     struct vnode *vn;
-    int n, i, p;
+    int n, i, p, at, k, was;
 
     if (!vfs_fmay(f, 0)) return -1;
+    // its shared maps' changes, written to it first (mmap.c)
+    if (f->vn->mmaps) mm_reading(f->vn, f->pos, len);
     sched_lock();
     vn = f->vn;
     if (vn->type == VN_CONSOLE) { sched_unlock(); return con_read(buf, len); }
@@ -3211,9 +3347,24 @@ int vfs_read(struct file *f, char *buf, int len) {
         n = vn->size - vn->rpos;
         if (n <= 0) { sched_unlock(); return 0; }   // caller checked readable
         if (n > len) n = len;
-        memcpy(buf, vn->data + vn->rpos, n);
+        was = vfs_piperoom(vn);
+        at = vn->rpos & (vn->cap - 1);
+        k = vn->cap - at;
+        if (k > n) k = n;
+        memcpy(buf, vn->data + at, k);
+        if (n > k) memcpy(buf + k, vn->data, n - k);
         vn->rpos = vn->rpos + n;
-        if (vn->rpos == vn->size) { vn->rpos = 0; vn->size = 0; }
+        if (vn->rpos == vn->size) {
+            vn->rpos = 0;
+            vn->size = 0;
+            // a ring grown past PIPE_CAP by a host opcode's output, given back
+            if (vn->cap > PIPE_CAP) { free(vn->data); vn->data = 0; vn->cap = 0; }
+        } else if (vn->rpos >= vn->cap) {
+            vn->rpos = vn->rpos - vn->cap;
+            vn->size = vn->size - vn->cap;
+        }
+        // room come for a writer waiting: it runs again, and a poll looks
+        if (was < PIPE_ATOM && vfs_piperoom(vn) >= PIPE_ATOM) sched_pipewake(vn);
         sched_unlock();
         return n;
     }
@@ -3276,6 +3427,7 @@ int vfs_aread(struct file *f, char *buf, int len, int *slot) {
     int n;
     *slot = 0 - 1;
     if (!vfs_fmay(f, 0)) return -1;
+    if (f->vn->mmaps) mm_reading(f->vn, f->pos, len);
     sched_lock();
     vn = f->vn;
     if (!vn->lazy || !vn->e2 || f->pos >= VN_END(vn)) { sched_unlock(); return 0; }
@@ -3324,7 +3476,17 @@ static int e2_spill(struct vnode *vn) {
     return 0;
 }
 
+static int vfs_write1(struct file *f, char *buf, int len);
+// ... and what was written put into the file's shared maps too (mmap.c):
+// they read what read() would. F's position is past what it wrote, in a
+// file at its end too (O_APPEND)
 int vfs_write(struct file *f, char *buf, int len) {
+    int n;
+    n = vfs_write1(f, buf, len);
+    if (n > 0 && f->vn->mmaps) mm_wrote(f->vn, f->pos - n, buf, n);
+    return n;
+}
+static int vfs_write1(struct file *f, char *buf, int len) {
     struct vnode *vn;
     int i, end;
 
@@ -3343,18 +3505,8 @@ int vfs_write(struct file *f, char *buf, int len) {
     if (vn->type == VN_NULL || vn->type == VN_RANDOM || vn->type == VN_ZERO) { sched_unlock(); return len; }
     if (vn->type == VN_FULL) { sched_unlock(); return -1; }   // no room, ever: libc's ENOSPC
 
-    if (vn->type == VN_PIPE) {
-        // Compact first: a drained pipe reuses its buffer instead of
-        // growing forever under a steady producer.
-        if (vn->rpos && vn->rpos == vn->size) { vn->rpos = 0; vn->size = 0; }
-        if (!vn_grow(vn, vn->size + len)) { sched_unlock(); return -1; }
-        memcpy(vn->data + vn->size, buf, len);
-        vn->size = vn->size + len;
-        sched_wake = 1;
-        sched_pipewake(vn);
-        sched_unlock();
-        return len;
-    }
+    // a pipe: what there is room for (0: none), without waiting (sys.c waits)
+    if (vn->type == VN_PIPE) { i = lk_pipeput(vn, buf, len, 0); sched_unlock(); return i; }
 
     // a setuid program written by anyone but root is not one any more (U2)
     if ((vn->mode & 3072) && cred_uid(vfs_cred())) vn_killsuid(vn);
@@ -3380,7 +3532,15 @@ int vfs_write(struct file *f, char *buf, int len) {
     }
     // one held in RAM grows only as far as the disk has room for it
     if (vn->e2 && end > vn->size && !ext2_room(vn->e2, vn->e2ino, end)) { sched_unlock(); return -1; }
-    if (!vn_grow(vn, end)) { sched_unlock(); return -1; }
+    if (!vn_grow(vn, end)) {
+        // no piece of memory that big for it (a big root archive in a small
+        // PC: a 946 KB file, pkg's, failed so in 25 MB free, 2026-12-23): a
+        // disk's file is the disk's from here on, as past E2_SPILL
+        if (vn->e2) i = e2_spill(vn) < 0 ? 0 - 1 : e2_write_through(vn, f, buf, len);
+        else i = 0 - 1;
+        sched_unlock();
+        return i;
+    }
     // past the end (lseek): the gap reads as zeros, whatever a truncate left in the buffer
     if (i > vn->size) memset(vn->data + vn->size, 0, i - vn->size);
     memcpy(vn->data + i, buf, len);
@@ -3447,14 +3607,20 @@ static int file_unref(struct file *f) {
         // this was the last description of it (vn_trim)
         if (!f->vn->writers && f->vn->refs == 1) vn_trim(f->vn);
     }
-    // a pipe's last reader gone: its writers polling look again, and see
-    // POLL_ERR (sched_netgen: there is no reader for sched_pipewake to wake)
-    else if (f->vn->type == VN_PIPE && f->vn->refs == f->vn->writers + 1) sched_netgen();
+    // a pipe's last reader gone: its writers waiting for room run again, to
+    // be told EPIPE, and those polling look again and see POLL_ERR
+    else if (f->vn->type == VN_PIPE && f->vn->refs == f->vn->writers + 1) sched_pipewake(f->vn);
     vn_release(f->vn);
     sl4b_free(file_cache, (char *)f);
     sched_unlock();
     return r;
 }
+
+// descriptions the kernel holds itself, not in a task's table: a map's file
+// (mmap.c), and the one it writes back through
+struct file *vfs_fopen(struct vnode *vn, int flags) { return file_alloc(vn, flags); }
+void vfs_fref(struct file *f) { sched_lock(); ++f->refs; sched_unlock(); }
+int vfs_fclose(struct file *f) { return file_unref(f); }
 
 // ---- per-task descriptor tables ----
 

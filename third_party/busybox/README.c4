@@ -18,7 +18,13 @@ The configuration is src/tests/bbport/bb-config.sh's. Its applets:
   deluser, addgroup, delgroup and chpasswd;
 - the basics plan's (docs/c4ix-files.md): ln, readlink and realpath,
   for symbolic links (F1); touch and stat, for file times (F2); chmod,
-  chown and chgrp, for modes and owners (F3).
+  chown and chgrp, for modes and owners (F3);
+- in the MMU build alone (configure-investigation, 2026-12-20): ash
+  (/bin/ash, and /bin/ksh), and the tools configure scripts call: sed,
+  awk, tr, sort, uniq, expr, cmp, diff, cut, basename, dirname, uname,
+  mktemp, printf, env, sleep, tee, find, xargs, install, od, rmdir, comm,
+  egrep and fgrep; and ar, for the archives a package builds (c99 links
+  them). ash forks, so it is no NOMMU applet.
 It is built three times:
 - /bin/busybox is NOMMU: vfork, and re-exec through /proc/self/exe.
 - /bin/busybox-mmu (MMU=1, CONFIG_NOMMU off) forks, as C4IX's MMU allows.
@@ -27,7 +33,8 @@ It is built three times:
 tools/bb-build.sh's last argument picks one (nommu, mmu, suid), and with it
 the generated headers on the include path. Their names are in
 /usr/busybox/bin and /usr/busybox/mmu/bin, off PATH: C4IX's own tools
-keep theirs. docs/busybox-port.md says how it was measured and what C4IX
+keep theirs. Only /bin/ash and /bin/ksh are on it (/bin/sh stays C4IX's
+own shell). docs/busybox-port.md says how it was measured and what C4IX
 gained for it.
 
 patches/NNNN-*.patch are applied by tools/bb-vendor.sh in order, after

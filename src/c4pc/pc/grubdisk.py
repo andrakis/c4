@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # grubdisk.py BOOT.IMG CORE.IMG OUTDIR -- GRUB's two images for a disk C4IX
-# is installed on (src/c4ix/user/install.c), set as grub-bios-setup sets
+# is installed on (src/c4ix/user/c4si.c), set as grub-bios-setup sets
 # them for core.img in the sectors from 1 (docs/c4ix-install.md):
 #
 #   c4pc-boot.img  boot.img, its boot-drive check made two NOPs (a hard
 #                  disk: the BIOS's DL is trusted, as grub-bios-setup does
-#                  for one); its kernel sector is 1 already. install.c
+#                  for one); its kernel sector is 1 already. c4si.c
 #                  takes its first 440 bytes and adds the partition table.
 #   c4pc-core.img  core.img, diskboot's block list (the rest of core.img,
 #                  from sector 2) given its length in sectors.

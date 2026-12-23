@@ -178,6 +178,26 @@ static void power_off(int status) {
    * guests shut down after it, and wrote as they did */
   if (host_nblk && dev_blk_flush(host_blks, host_nblk)) con_puts("c4pc: a disk could not be flushed\n");
   con_flush();
+  /* Nothing left moving when the PC restarts or goes off: a restart
+   * written while the network card still received into memory and the
+   * other processors still ran (VM 0's engine loops, hlt with interrupts
+   * on) hung VMware Workstation itself, which then took no power
+   * command. The card stopped; the other processors parked (ap.c); this
+   * one's interrupts off, the PICs masked */
+  { extern void e1000_stop(void); e1000_stop(); }
+  {
+    extern int ap_park_all(void), ap_count(void);
+    int n = ap_count();
+    extern int plat_self(void);
+    if (n > 1 && plat_self() == 0) {        /* (from another processor's fault: as it was) */
+      __asm__ volatile("cli");
+      int got = ap_park_all();
+      eng_lock_fn = 0;                   /* a parked one may have held it: con_puts takes it no more */
+      con_puts("c4pc: "); con_dec(got); con_puts(" of "); con_dec(n - 1); con_puts(" other processors parked\n");
+    }
+  }
+  __asm__ volatile("cli");
+  outb(0x21, 0xFF); outb(0xA1, 0xFF);
   if (status == STATUS_REBOOT) { con_puts("c4pc: restarting the PC\n"); con_flush(); acpi_reset(); }
   outb(0xF4, (u8)(status & 0x7f));   /* QEMU's isa-debug-exit: exits (v << 1) | 1 */
   acpi_off();                        /* S5, by the FADT and the DSDT (acpi.c) */
@@ -737,6 +757,8 @@ static u32 idt[256 * GATE_WORDS];
 static void pic_eoi(u32 irq) { if (irq >= 8) outb(0xA0, 0x20); outb(0x20, 0x20); }
 
 void isr(struct regs *r) {
+  /* the PC stopping: another processor's NMI is its park (ap.c ap_park_all) */
+  if (r->vec == 2) { extern int ap_parking(void), plat_self(void); extern void ap_park_here(void); if (ap_parking()) { if (plat_self()) ap_park_here(); return; } }
   if (r->vec < 32) {
     static const char *names[] = { "divide error", "debug", "NMI", "breakpoint", "overflow", "bound", "invalid opcode",
       "no FPU", "double fault", "FPU segment", "bad TSS", "no segment", "stack fault", "general protection",
@@ -892,7 +914,7 @@ static void on_byte(machine *m, int b) { (void)m; if (eng_lock_fn) eng_lock_fn(1
 
 /* the command line's words; one in double quotes may have spaces, and
  * \" \' \\ are " ' \ (GRUB's multiboot writes an argument with a space
- * so, and escapes those three: grub.cfg's -e "install -u") */
+ * so, and escapes those three: grub.cfg's -e "setup -u") */
 static int split_args(char *s, char **argv, int max) {
   int n = 0;
   while (*s && n < max) {
@@ -1167,7 +1189,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
   if (mmu_on) mmu_new(m);
   for (int i = 0; i < nblk; i++) m->blk[m->nblk++] = blks[i];
   host_blks = blks; host_nblk = nblk;
-  /* swap: the first IDE disk's partition of type 82h (install makes one),
+  /* swap: the first IDE disk's partition of type 82h (c4si makes one),
    * else the host's memory, 256 MB of it, or with all the memory
    * C4IX's, as much as c4pc can spare */
   {
@@ -1523,6 +1545,14 @@ void pc_main(u32 magic, struct mb_info *mb) {
     }
   }
   if (reboot_after && status == 0) status = STATUS_REBOOT;
+  /* VM 0's own other CPUs leave their processors first, a second at most
+   * (as hv.c's guests'); those that do not are parked by power_off */
+  if (par && m->smp) {
+    par_shutdown(m->smp);
+    i64 t2 = plat_now_ms();
+    while (par_aps(m->smp) && plat_now_ms() - t2 < 1000) __builtin_ia32_pause();
+    if (par_aps(m->smp)) con_puts("c4pc: VM 0's other CPUs did not stop: parked\n");
+  }
   power_off(status);
 }
 

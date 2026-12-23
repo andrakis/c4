@@ -165,12 +165,17 @@ VARIABLE INLMARKS
 \ -- addressed by NUMBER, since y.val is not bound yet. That is what
 \ makes this safe where c4lc's substitution needed purity rules: an
 \ argument here may call, assign and increment freely.
-: INL-ARGS ( n i first -- ) {: n i f | k -- :}
+\ An unsigned int for an int parameter is converted as a call would
+\ (gen.f's U2I?); the narrow types are cut by the body's loads.
+: INL-ARGS ( n i first -- ) {: n i f | k b a -- :}
    n >argn @ TO k
+   IC-SB i IC[] @ TO b
    k 0 ?DO
       f I + NEGATE oLEA OP2,
       oPSH OP,
-      n >args @ I CELLS + @ GEN
+      n >args @ I CELLS + @ TO a
+      a GEN
+      b I + ST[] y.ct @ t_int = a CT U2I? AND IF 32 SEXT, THEN
       oSI OP,
    LOOP ;
 

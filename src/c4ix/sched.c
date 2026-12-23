@@ -294,7 +294,9 @@ static int smp_idlefor(struct task *n) {
 //   Q_POLL   what nothing says has arrived, because the host writes it: an event in
 //            a window's ring (SYS_EVWAIT), the console's input. Looked at each ms.
 //   Q_PIPE   blocked reading a pipe, on the pipe's own list: woken by a write, and by
-//            the last writer's close (sched_pipewake).
+//            the last writer's close (sched_pipewake); or blocked writing one that is
+//            full (block_pos PIPE_WRITER), woken by the read that makes room, and by
+//            the last reader's close (vfs.c, "a pipe's bytes").
 //
 // Every change of state comes through task_state, under the lock. And the walk that
 // used to find the ready is kept, each 16 ms, as a watch (sched_tick): a task its state
@@ -407,8 +409,9 @@ static void sched_pollkick() {
     if (sched_napto && pl_head && cpu_self->id) { sched_napto = 0; __c4_ipi(0); }
 }
 
-// Data has come to a pipe, or its last writer has gone. Their reads run again,
-// and whoever is too late blocks again.
+// Data has come to a pipe, or its last writer has gone; or room has, or its
+// last reader has gone. Their reads and writes run again, and whoever is too
+// late blocks again.
 // ... and to a socket, or it changed (net.c): SYS_EVWAIT's sleepers look
 // again. Its readers are on the poll queue, looked at each ms.
 void sched_netgen() {
@@ -569,7 +572,7 @@ static void sched_tick(int now) {
             task_state(n, s);
             sched_wake = 1;
         } else if (n->q == Q_PIPE && vfs_readable(n->block_vn, n->block_pos)) {
-            if (!sched_rqlost) klog("sched: task %d (%s) was left waiting for a pipe that has data\n", n->id, n->name);
+            if (!sched_rqlost) klog("sched: task %d (%s) was left waiting for a pipe that is ready\n", n->id, n->name);
             ++sched_rqlost;
             sched_wakeup(n);
         } else if (n->q == Q_POLL && n->state == TS_SLEEPING && (n->ev_wait & 2) && n->evgen == sched_pipegen &&
@@ -1192,6 +1195,7 @@ void task_zombify(struct task *t, int code) {
     struct task *w;
     int was, ppid;
     if (t->state == TS_ZOMBIE) return;
+    c4ix_dbg_gone(t);
     // The kernel task waits for the last program's end, to shut the machine
     // down (sched_run): without it nothing would, and the machine would run
     // on with nothing in it, or spin. It ends only by a fault of its own,
@@ -1225,6 +1229,10 @@ void task_zombify(struct task *t, int code) {
     // for both after, forktest's pipes. Only from its own context (exit,
     // its own fault or signal): one killed while it runs on another CPU
     // may be in a syscall on one of them, and closes them when released.
+    // ... and its maps written back to their files now, from its memory, as
+    // Linux's are at exit (mmap.c): the parent's read after its wait has them.
+    // (A leader a thread's death takes: the thread is in its memory too.)
+    mm_drop(t, 1);
     if (t == sched_current()) fd_closeall(t);
     sys_display_drop(t->id);      // the desktop has the display back
     con_task_gone(t->id);         // ... and the console its line, should it have asked for raw keys
@@ -1508,6 +1516,9 @@ static void sched_trap(int interval, int trap, int param, int mode, int a, int b
     if (mmu_swapok && d - mmu_lwin >= MMU_LOAD_MS) mmu_balance();
     // the kernel's own memory, tidied now and then once a task has gone
     if (mmu_tidying && d - mmu_tidywhen >= MMU_TIDY_MS) mmu_tidy();
+    // shared file maps' clean pages given back where swap is short (mmap.c):
+    // here, where no syscall of this CPU's has a pointer it checked in hand
+    if (mm_shedding && d - mm_shedwhen >= MM_SHED_MS) mm_shed(d);
     // the network card's frames, each ms (net.c): before the queues are
     // looked at, so that a task waiting for the datagram one brought is
     // woken now -- after, it waited for the next look, and the idle task's

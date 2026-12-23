@@ -38,7 +38,7 @@ export const IOPM = { ROM: 1, DEV: 2, GUI: 4, SND: 8, LOCAL: 16, LOCALW: 32, ALL
 
 // Virtual pages the arrays cache: 512 MB, the user window (UWIN, at 256
 // MB) and memory below it. Above it every access walks.
-const LIMIT = 131072;
+export const LIMIT = 131072;
 // Pages the stack window grows by, each way, when it is made, and the code
 // window: a program's whole text, so that its calls stay inside it
 const STACK_GROW = 16, CODE_GROW = 256;
@@ -52,7 +52,7 @@ export const FAULT = { fault: true };
 
 // The page table entry for va in the space at ptbr, from the tables in
 // i32 (an arena of size bytes): 0 when there is none
-function pteOf(i32, size, ptbr, va) {
+export function pteOf(i32, size, ptbr, va) {
   if (!ptbr) return 0;
   const pde = i32[(ptbr >>> 2) + (va >>> 22)] | 0;
   if (!(pde & 1)) return 0;
@@ -225,10 +225,15 @@ export class Mmu {
     this.misses++;
     const v = va >>> 12;
     if (v < LIMIT) {
-      if (this.rd[v] < 0 && this.wr[v] < 0 && this.ex[v] < 0 && !this.nx[v]) this.logv(v);
-      this.rd[v] = frame;
+      // a frame the debugger watches is kept out (dbg.js wmark): its loads
+      // or stores take the slow way, which looks
+      const m = this.m, f = frame >>> 12;
+      const setR = m.wpr === null || m.wpr[f] === 0;
       // written to only once it is dirty, so the first store sets D
-      if ((npte & (PTE.W | PTE.D)) === (PTE.W | PTE.D)) this.wr[v] = frame;
+      const setW = (npte & (PTE.W | PTE.D)) === (PTE.W | PTE.D) && (m.wpw === null || m.wpw[f] === 0);
+      if ((setR || setW || (npte & PTE.X)) && this.rd[v] < 0 && this.wr[v] < 0 && this.ex[v] < 0 && !this.nx[v]) this.logv(v);
+      if (setR) this.rd[v] = frame;
+      if (setW) this.wr[v] = frame;
       if (npte & PTE.X) this.ex[v] = frame;
     }
     return frame;
@@ -381,6 +386,7 @@ export class Mmu {
     if (x & 3) return (this.ld8(x) & 255) | ((this.ld8(x + 1) & 255) << 8) | ((this.ld8(x + 2) & 255) << 16) | (this.ld8(x + 3) << 24);
     const p = this.page(x, FK.READ);
     if (p < 0) throw FAULT;
+    if (this.m.wpr !== null) this.m.dbg.wacc(this.m, p | (x & 4095), 4, 2, 0);
     return this.m.i32[(p | (x & 4095)) >> 2] | 0;
   }
   ld8(x) {
@@ -391,6 +397,7 @@ export class Mmu {
     }
     const p = this.page(x, FK.READ);
     if (p < 0) throw FAULT;
+    if (this.m.wpr !== null) this.m.dbg.wacc(this.m, p | (x & 4095), 1, 2, 0);
     return (this.m.u8[p | (x & 4095)] << 24) >> 24;
   }
   st32(x, v) {
@@ -406,6 +413,7 @@ export class Mmu {
     if (x & 3) { for (let k = 0; k < 4; k++) this.st8(x + k, v >> (8 * k)); return; }
     const p = this.page(x, FK.WRITE);
     if (p < 0) throw FAULT;
+    if (m.wpw !== null) m.dbg.wacc(m, p | (x & 4095), 4, 1, 0);
     m.i32[(p | (x & 4095)) >> 2] = v;
   }
   st8(x, v) {
@@ -420,6 +428,7 @@ export class Mmu {
     }
     const p = this.page(x, FK.WRITE);
     if (p < 0) throw FAULT;
+    if (m.wpw !== null) m.dbg.wacc(m, p | (x & 4095), 1, 1, 0);
     m.u8[p | (x & 4095)] = v;
   }
 
@@ -460,6 +469,7 @@ export class Mmu {
         const run = Math.min(n - k, 4096 - (x & 4095));
         const p = this.page(x, FK.WRITE);
         if (p < 0) throw at(k);
+        if (m.wpw !== null) m.dbg.wrange(m, p | (x & 4095), run, 1, 1);
         u8.fill(v, p | (x & 4095), (p | (x & 4095)) + run);
         k += run;
       }
@@ -496,6 +506,8 @@ export class Mmu {
           if (ps < 0) throw at(k);
           const pd = this.page(x, FK.WRITE);
           if (pd < 0) throw at(k);
+          if (m.wpw !== null) m.dbg.wrange(m, pd | (x & 4095), run, 1, 2);
+          if (m.wpr !== null) m.dbg.wrange(m, ps | (y & 4095), run, 2, 2);
           u8.copyWithin(pd | (x & 4095), ps | (y & 4095), (ps | (y & 4095)) + run);
           k += run;
         }
@@ -1197,4 +1209,4 @@ function identityLoop() {
     return null;
   }
 }
-const runUserId = identityLoop();
+export const runUserId = identityLoop();

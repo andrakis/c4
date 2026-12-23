@@ -269,6 +269,18 @@ bash src/c4pc/test-c4ix-times.sh || fail=1
 # Busybox's tail, against the host's, ftpd's timeout and ping's
 # (test-c4ix-tail.sh): 32 and 64 bits
 bash src/c4pc/test-c4ix-tail.sh || fail=1
+# Busybox's ash and configure's tools, against the host's sh
+# (test-c4ix-ash.sh): 32 and 64 bits
+bash src/c4pc/test-c4ix-ash.sh || fail=1
+# c99, cc driven as gcc is, and ar: autoconf's compiler probes held to gcc's
+# answers (test-c4ix-c99.sh): 32 and 64 bits
+bash src/c4pc/test-c4ix-c99.sh || fail=1
+# uname, config.guess, config.sub and c4configure (test-c4ix-configure.sh)
+bash src/c4pc/test-c4ix-configure.sh || fail=1
+# #! scripts: interpreters, from execve and spawn (test-c4ix-shebang.sh)
+bash src/c4pc/test-c4ix-shebang.sh || fail=1
+# sh's exec, and a ./configure that sh runs (test-c4ix-shexec.sh)
+bash src/c4pc/test-c4ix-shexec.sh || fail=1
 # Modes and owners, stored and said (test-c4ix-modes.sh): 32 and 64 bits
 bash src/c4pc/test-c4ix-modes.sh || fail=1
 # File permissions, as root and two users (test-c4ix-perm.sh, plan-users.md U2)
@@ -282,10 +294,19 @@ bash src/c4pc/test-c4ix-fd.sh || fail=1
 bash src/c4pc/test-c4ix-acceptfd.sh || fail=1
 # What a program may not hand the kernel (test-c4ix-bound.sh): 32 and 64 bits
 bash src/c4pc/test-c4ix-bound.sh || fail=1
+# mmap (test-c4ix-mmap.sh): 32 and 64 bits, without the MMU and with it
+bash src/c4pc/test-c4ix-mmap.sh || fail=1
+# maps of a file bigger than the memory (test-c4ix-mmapswap.sh): 32 and 64 bits
+bash src/c4pc/test-c4ix-mmapswap.sh || fail=1
+# The loader's relocation by the host held to its C at each load, a damaged
+# image, a library copied over (test-c4ix-reloc.sh): 32 and 64 bits
+bash src/c4pc/test-c4ix-reloc.sh || fail=1
 # Users: adduser, su, passwd, login (test-c4ix-users.sh, plan-users.md U4)
 bash src/c4pc/test-c4ix-users.sh || fail=1
 # FIFOs (test-c4ix-fifo.sh): 32 and 64 bits
 bash src/c4pc/test-c4ix-fifo.sh || fail=1
+# Pipes' bound: 64 KB, EAGAIN, EPIPE, PIPE_BUF (test-c4ix-pipe.sh): 32 and 64 bits
+bash src/c4pc/test-c4ix-pipe.sh || fail=1
 # A disk's files, changed and then dropped from the cache
 # (test-c4ix-dropped.sh): 32 and 64 bits
 bash src/c4pc/test-c4ix-dropped.sh || fail=1

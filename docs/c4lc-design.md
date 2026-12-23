@@ -2116,6 +2116,247 @@ in test-c4lc plain, `-O` and `-minline`; the first in `C4FC_GEN_SWEEP` too.
 `src/tests/c4lc_edgaps.c` has each, its golden gcc's. (The wide constants and the variadics that glib's
 tests found are 14.24.)
 
+### 14.27 An `unsigned int` made an `int` at 64 bits (2026-12-20)
+
+At 64 bits `int` is the word and `unsigned int` keeps its values in
+[0, 2^32) (14.1). Converting one to the other emitted nothing, so the
+`int` held the unsigned value: `(int)4294967295u` was 4294967295, where
+every C with a 32-bit `int` gives -1. Nothing made of an unsigned could be
+below 0 as an `int`: not `-u`, not the difference of two unsigneds stored
+in an `int` or returned as one. Busybox's `isqrt` loops until
+`(int)shift >= 0` fails, so it looped forever, and `diff` hung on it; diff's
+`c[j] = -serial` and `line_compar`'s `return l0->serial - l1->serial` were
+wrong too (Busybox patches 0023 and 0024, now gone).
+
+**The rule:** at 64 bits an `unsigned int` made an `int` takes its sign
+from bit 31 -- the value C's 32-bit `int` would read from the same bits --
+by a sign-extension from bit 31 (`g:u2i?`, `g:sext! 32`). It is applied
+wherever a conversion to `int` is made:
+
+- a cast (`g:convert!`), and a cast in a constant (`p:convval/f`, from
+  `p:constcast` and `p:cfcast`): `case (int)0xFFFFFFFFu:` is `case -1:`;
+- an assignment, a compound assignment, a return and a bit-field store
+  (`g:sconv!`);
+- a local's initializer (`g:eminit/0`, which converts nothing else: the
+  narrow types are cut by their loads);
+- an argument for a parameter declared `int` (`g:pusharg`): the callee
+  sees what the assignment would have given it. Variadic arguments and
+  calls without a prototype are passed as they are, as before.
+- an inlined call (`-minline`): the tree pass casts an argument for an
+  `int` parameter to `int` at both sizes now (`t:cwrap`), as it did at 64
+  bits for a `long` (14.25). At 32 bits the cast generates nothing, but an
+  `unsigned` spliced into `int v` had kept its type there, so `v < 0`
+  compared unsigned (`neg(x - y)` was 0: wrong with the old compiler too).
+  c4fc's inliner, which stores each argument in a slot, converts it there
+  (`INL-ARGS`).
+
+**What it does to C4's own programs:** they get the 32-bit machine's
+answers. There `int` and `unsigned` are one word, so `(int)u`, `int i = u`
+and `f(u)` for `f(int)` already read bit 31 as the sign, and everything on
+the 64-bit disk is built for the 32-bit one too. libc says so already:
+`INT_MAX` is 2^31-1 at both sizes. That holds where libc writes `int` for
+C's `size_t` (`size_t` itself, unless `__C4IX_UNSIGNED_SIZE_T`, and
+`memcpy`, `malloc` and `snprintf`'s lengths): an `unsigned` of 2^31 or more
+passed there is negative at 64 bits now, as it always was at 32.
+
+**Why not a 32-bit `int`** (the other way to C's answers): `int` is the
+word in every program, image, libc and kernel c4 has, its loads, stores,
+pointer arithmetic and symbol records. A 32-bit `int` would change all of
+them, at 64 bits only, for the sake of the one conversion that was wrong.
+The rule here touches nothing but that conversion: an `int` made from an
+`int`, a `long`, a pointer, a `size_t` or an `unsigned long` is the word
+it was, and so is a literal (14.3: an unsuffixed literal up to 2^32-1 is an
+`int` at 64 bits, as before). The other direction already gave C's
+answers: an `int` made `unsigned` is cut to 32 bits, and `int` against
+`unsigned` meet in `unsigned`.
+
+Not done: a global's initializer is not converted (it never was, for any
+type), so `int g = 4294967295u;` at file scope is still 4294967295; a
+cast, `int g = (int)4294967295u;`, is -1.
+
+c4fc does the same (`U2I?`, gen.f's `CONVERT,`, `SCONV,`, `PUSH-ARG` and
+the local initializer; parse.f's constant cast) and writes the same bytes.
+
+What it changed: every unit of the 64-bit disk, the images and the CD
+compiled by the compiler before and after (1,814 at 64 bits; nothing at 32
+can change but under `-minline`, which no build uses). 400 units differ, each
+by the sign-extensions added. A compiler that names the line of each one
+showed what they are: Busybox, glib, vim, mc, PCRE2, ncurses, BearSSL,
+Dropbear and OpenSSH, ported C that is now given C's answers; and in C4's
+own code (libc, libc4ix, tls, sntp, winkit) and the float helpers c4lc
+splices in, conversions of values below 2^31 -- exponents, lengths, flags --
+which do not change. One idiom did: libc's `net.c` and `netdb.c` kept a
+host-order address positive in a word with `ntohl(x) & ALL32`, an
+`unsigned` then made an `int`. They write `(int)ntohl(x) & ALL32` now, the
+same value as before at both sizes. sntp's `s = (int)osec` is negative
+after 2038 at 64 bits now, as it always was at 32.
+
+Tests: `src/tests/c4lc_uint.c`, gcc's golden (the same at 32 and 64 bits),
+in test-c4lc-uint by the Lisp c4lc at 64 bits and lc64 and lc32, plain,
+`-O` and `-minline`; in `C4FC_GEN_SWEEP` and `C4SC_BACK_DIFF`. The old
+c4lc got 14 of its 47 lines wrong at 64 bits, and 2 at 32 under `-minline`.
+
+### 14.28 Variable-length arrays and wide strings (2026-12-21)
+
+Autoconf's C99 test, which a configure script runs to choose its compiler
+(pcre2's insists on C99), had two things c4lc refused: a variable-length
+array, `int dynamic_array[ni.number];`, and a wide string, `.name =
+L"Test wide string"`. Everything else it asks of C99 (`_Bool`, `restrict`,
+variadic macros, flexible array members, designated initializers, `long
+long`, `for (int i ...)`, declarations after statements) c4lc already had.
+With both, C4IX's `c99` defines `__STDC_VERSION__` as 199901L (C11's
+`_Alignas` and `_Alignof` are still missing).
+
+**Wide strings.** `L"..."` is a token of its own, WStr (`c4lc-lex.lisp`),
+holding its bytes as a Str does; to the parser it is `(wstr S)`, and a
+string joined to one is wide too (`p:strlit`). Its type is `int *`, an
+array of `wchar_t`, which is `int` (libc's `wchar.c`: the C locale, a
+character a byte). Each byte is one `wchar_t`, so the data holds a word a
+byte and a 0 word (`g:dwstr`, aligned). It may stand where a string may:
+an expression, `sizeof` (its words), a pointer's initializer, global or
+local or in a struct, and an array of `wchar_t` (`wchar_t w[] = L"..."`,
+sized from it as `char c[] = "..."` is). gcc reads a source's UTF-8 as
+characters and an `\x` escape up to the width of `wchar_t`; c4lc gives a
+byte each, as `L'x'` already did, so only ASCII and escapes below 256 are
+the same.
+
+**VLAs.** A local's first array size that is no constant, `T a[E];`, makes
+a VLA (`p:vlasize?` decides from the tokens up to the `]`: a name that is
+no constant, no type name and no member after `.` or `->` makes it one;
+`sizeof`'s operand is skipped). A size that is a constant parses as it
+always did, so a program without a VLA compiles to the bytes it did. The
+parser makes it two locals (`p:vladecl`):
+
+- `vla.n.K`, an `int`, `E * sizeof(T)` -- worked out once, when the
+  declaration runs; `sizeof a` reads it (`p:sizeofname`), and keeps the
+  declaration's size whatever happens to `E` after;
+- `a`, a pointer to the first element, set from
+  `__builtin_vla(vla.n.K, vla.m.K)`; `a[i]` indexes it, it decays as an
+  array would, and `&a` is its value (C's `&a` is that address).
+
+and a third, `vla.m.K`, the declaration's **mark**, among the function's
+first locals with an initializer of 0. A function with one is never
+inlined (attribute 128, as a compound literal's). Only the first size may
+vary: `int g[n][3]` is a VLA of rows; `int g[3][n]` is an error, as is an
+initializer.
+
+`__builtin_vla` is `__builtin_alloca` (busybox-port.md 9): the same frame
+words S and T, the same code ahead of the statement, and its words are the
+frame's. What it adds is giving them back. C frees a VLA when its block
+ends, and when a jump goes back over its declaration; alloca keeps its
+words to the return, so a loop that declared a VLA would take more stack
+each time round. So (`g:vlamark`, `g:vlaend`):
+
+- **When the declaration runs**, its mark, if set, says where S was before
+  it last ran: S and sp go back there (`g:vlaback`), giving back what it
+  and everything after it took. If not set, it is set to S. Then the marks
+  of the VLAs declared after it in its block, nested blocks too, are
+  zeroed: what they marked has just been given back, or is about to be
+  taken again (`g:vlarest`, from `g:stmts`, `g:declstmts` and
+  `g:localinits`). Then its words are taken.
+- **When its block ends**, S and sp go back to the highest set mark of the
+  block's VLAs, nested ones too, the one taken first; all of them are
+  zeroed.
+- **A block left by break, continue or goto** keeps its words until its
+  declaration runs again (the next time round) or an enclosing block ends;
+  the return gives back the rest. So a loop takes no more each time round
+  however it is left, and nothing in scope is given back: a VLA declared
+  before a mark in an enclosing block was there first, and one declared
+  again since the mark was set has zeroed it.
+
+Marks are addresses in one frame, compared as unsigned (each with its top
+bit flipped), so an unset one, 0, is the least.
+
+**setjmp.** A longjmp comes back with sp as the setjmp left it, and S, a
+frame word, as the code since left it -- lower, if anything was allocated
+after the setjmp. An allocation after that would take words below S that
+sp has given back. So in a function with alloca's or a VLA's words, `if
+(setjmp(b))` (setjmp is only ever a whole condition, C4IX's setjmp.h, and
+libc's is `__c4ix_setjmp`) keeps S in a temporary before the call and puts
+it back first thing in each branch (`g:sjcall?`, `g:ifstmt`). Marks set
+since stay set, and are given back to when their declarations run again:
+below S, that only takes words, never gives back any in use.
+
+What it changed: every unit of the 64-bit disk, the images and the CD,
+compiled by the compiler before and after at both sizes: 5,791 units
+(3,943 at 32 bits, 1,848 at 64), all the same bytes. Nothing there
+declares a VLA or writes `L"..."`, and no function has alloca's words and
+an `if (setjmp(...))` both. The first run found the size scan taking
+OpenTyrian's `int wMenuItem[COUNTOF(gameplay_name) - 1] = { 0 };` for a
+VLA: COUNTOF's `sizeof *(x)` was not skipped whole. `p:vlaskip` skips
+sizeof's operand now, prefix operators, a name or a parenthesized
+expression, and what follows it.
+
+**c4fc** has the wide strings (lex.f's WStr, `n_wstr`, emit.f's `D-WSTR,`
+and `ID-WSTR,`, the initializers' kind 8) and writes c4lc's bytes for them.
+It has no VLAs, and refuses one by name (parse.f's `VLA-AT?`): c4fc takes
+C89's declarations, at the top of a block, with no `for (int ...)` and no
+typedef, so the C99 programs a configure script tries were never its to
+compile, and `c99` is c4lc.
+
+Tests: `src/tests/c4lc_vla.c` and `c4lc_wstr.c`, gcc's golden (the same at
+32 and 64 bits, counts rather than bytes), in test-c4lc-vla by the Lisp
+c4lc and lc64 and lc32, plain, `-O` and `-minline`, and in
+`C4SC_BACK_DIFF`. c4lc_vla.c: sizes, `sizeof` after the size has changed,
+a struct member as the size (the C99 test's way), rows, recursion, 4,000
+rounds of a thousand-word VLA, continue, break and goto back over one, an
+outer VLA's values kept while inner ones come and go, and wide strings.
+c4lc_wstr.c, the wide strings in every place above in C89's form: c4fc
+too, plain, `-O` and `-minline`, and in `C4FC_GEN_SWEEP`. test-c4lc-vla
+also has c4fc refuse a VLA. test-c4ix-c99 has a VLA declared after a
+setjmp that 2,000 longjmps come back over, and `__STDC_VERSION__`, run by
+`c99` on C4IX against gcc.
+
+### 14.29 Faster compiles: headers read once, small integers, a macro table (2026-12-23)
+
+`./configure` on C4IX was 91% compiling (helios
+`~/gate/plans/compiler-speed-investigation.md`): a run of pcre2's that
+answered its checks from `config.cache` cost 9% of the first. A check
+with autoconf's usual includes cost 3,019 M instructions in C4IX, 82% of
+them preprocessing. Every C4IX header is a stub that includes `libc.h`
+(36 KB), and the preprocessor lexed each `#include` in full: 21 includes
+read libc.h about ten times. Profiled natively (`c4sc-host32` under
+callgrind), three things made the cost:
+
+- **A header read once is not lexed again** (`pp:include`, c4lc-pp.lisp).
+  When a file's tokens are all one `#ifndef G` ... `#endif`, with nothing
+  after it but the rest of the `#endif`'s line and no `#else` or `#elif` of
+  its own, its text and G go in `pp:guards`. A later `#include` that reads
+  the same text while G is defined would give nothing, and is skipped:
+  GCC's multiple-include optimisation. It's keyed by the text, not the path,
+  so `sys/../libc.h` is `libc.h`, and no link can fool it. The file is
+  still read and numbered (`lex:fileno`) as `lex:file` did, so messages and
+  `-g`'s file table are as they were.
+- **Small integers are made once** (`gc_ints`, c4sp's gc.h and cells.h).
+  Every integer was a heap cell, and integers were 57% of the cells a
+  compile made, mostly the lexer's positions and characters. -16 to 4095
+  are now 4,112 cells made by `gc_init`, outside the arena, so the collector
+  never marks or sweeps them. `mk_int` hands out the one cell for a value,
+  and nothing writes into an integer cell once made.
+- **The macros are a table** (`table:`, c4sp-design 7). `pp:find` searched
+  a list name by name, and `pp:define!` rebuilt the whole list to undefine
+  first, about a third of a compile between them. `pp:macros` is now a
+  hashed table.
+
+The compiler's output is unchanged: 4,772 units of the 64-bit disk, the
+images and the CD, each compiled by the new compiler and the old one
+(2,919 at 32 bits, 1,853 at 64), came out byte for byte the same, as did
+the probe files with and without `-g -O` at both sizes. c4fc needs no
+change: its bytes are still c4lc's (`C4FC_GEN_SWEEP`).
+
+| | before | after |
+|---|---:|---:|
+| the check, natively (x86 instructions) | 1,071 M | 249 M |
+| the check in C4IX (`c99 -c`) | 3,019 M | 728 M |
+| preprocessing it (`c99 -E`) | 2,482 M | 269 M |
+| the check with configure's `-g -O2` | 3,668 M | 1,255 M |
+| pcre2's whole configure in C4IX | 110 G | 52 G |
+| ... its wall time (c4pc-host on helios) | 545 s | 308 s |
+
+With `-g -O2`, c4sc's optimiser (`-O`) and the source map are now about
+40% of a check. They're also the package's build flags, so configure keeps
+them.
+
 ## 15. Source maps: `-g` (track S, S0-S2, 2026-10-24)
 
 docs/c4-explorer.md §2 is the design. This section records what c4lc does.

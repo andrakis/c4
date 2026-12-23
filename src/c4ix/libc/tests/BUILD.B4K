@@ -76,6 +76,16 @@ DEPS $(OUT)/libc/fdtest.c4o : src/c4ix/libc/tests/fdtest.c $(H)
 RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/fdtest.c $(OUT)/libc/fdtest.c4o
 DEPS $(OUT)/bin/c4ix-fdtest.c4r : $(OUT)/libc/fdtest.c4o $(OUT)/lib/libc.c4s
 RUN c4rlink $(OUT)/libc/fdtest.c4o -l $(OUT)/lib/libc.c4s -o $(OUT)/bin/c4ix-fdtest.c4r
+# mmaptest: mmap, munmap, mprotect, msync, madvise (plan-mmap.md)
+DEPS $(OUT)/libc/mmaptest.c4o : src/c4ix/libc/tests/mmaptest.c $(H)
+RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/mmaptest.c $(OUT)/libc/mmaptest.c4o
+DEPS $(OUT)/bin/c4ix-mmaptest.c4r : $(OUT)/libc/mmaptest.c4o $(OUT)/lib/libc.c4s
+RUN c4rlink $(OUT)/libc/mmaptest.c4o -l $(OUT)/lib/libc.c4s -o $(OUT)/bin/c4ix-mmaptest.c4r
+# pipetest: a pipe's 64 KB, EAGAIN, EPIPE and PIPE_BUF (docs/c4ix-files.md)
+DEPS $(OUT)/libc/pipetest.c4o : src/c4ix/libc/tests/pipetest.c $(H)
+RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/pipetest.c $(OUT)/libc/pipetest.c4o
+DEPS $(OUT)/bin/c4ix-pipetest.c4r : $(OUT)/libc/pipetest.c4o $(OUT)/lib/libc.c4s
+RUN c4rlink $(OUT)/libc/pipetest.c4o -l $(OUT)/lib/libc.c4s -o $(OUT)/bin/c4ix-pipetest.c4r
 # boundtest: what a program may not hand the kernel (docs/c4ix-users.md)
 DEPS $(OUT)/libc/boundtest.c4o : src/c4ix/libc/tests/boundtest.c $(H)
 RUN $(LC) -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/boundtest.c $(OUT)/libc/boundtest.c4o

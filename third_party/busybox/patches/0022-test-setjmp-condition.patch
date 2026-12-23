@@ -1,0 +1,21 @@
+setjmp only as a whole condition (C4IX's setjmp.h, as 0016's ash): test's
+res = setjmp(leaving) is res = 0; if (setjmp(leaving)) res = 2, the one
+value its longjmps give.
+
+--- a/coreutils/test.c
++++ b/coreutils/test.c
+@@ -929,7 +929,14 @@
+ 	bash_test2 = bt2;
+ #endif
+ 
++#ifdef __c4__
++	/* c4lc: setjmp only as a whole condition (C4IX's setjmp.h); test's longjmps give 2 */
++	res = 0;
++	if (setjmp(leaving))
++		res = 2;
++#else
+ 	res = setjmp(leaving);
++#endif
+ 	if (res)
+ 		goto ret;
+ 

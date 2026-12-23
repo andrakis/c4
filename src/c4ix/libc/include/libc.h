@@ -273,6 +273,8 @@ int  close(int fd);
 ssize_t read(int fd, char *buf, int n);
 ssize_t write(int fd, char *buf, int n);     // libc4ix's
 off_t lseek(int fd, off_t off, int whence);
+ssize_t pread(int fd, void *buf, size_t n, off_t off);     // at OFF, the position kept (lseek and back)
+ssize_t pwrite(int fd, void *buf, size_t n, off_t off);
 int  dup(int fd);
 int  dup2(int fd, int to);
 int  pipe(int *fds);
@@ -419,6 +421,8 @@ int  wait(int *status);
 #define WIFSIGNALED(s) (WTERMSIG(s) != 0)
 #define WIFSTOPPED(s)  0
 #define WSTOPSIG(s)    WEXITSTATUS(s)      // (nothing stops here: WIFSTOPPED is 0)
+#define WCOREDUMP(s)   0                   // C4IX writes no core files
+#define WIFCONTINUED(s) 0
 
 // a time to the nanosecond (time.h's; struct stat's times are these)
 struct timespec { time_t tv_sec; long tv_nsec; };
@@ -677,6 +681,7 @@ int   mkstemp(char *tmpl);
 int  mkostemp(char *tmpl, int flags);    // ... opened with FLAGS too (O_APPEND, O_CLOEXEC)
 char *mkdtemp(char *tmpl);               // a directory, mode 0700: TMPL, or 0
 int   mkstemps(char *tmpl, int suffixlen);   // its XXXXXX before SUFFIXLEN bytes
+char *mktemp(char *tmpl);                // a name nobody has, made nothing: TMPL ("" if none)
 int   mallopt(int param, int value);       // accepted, and nothing done
 
 // ---- stdio ----
@@ -733,6 +738,7 @@ int   ferror(FILE *f);
 void  clearerr(FILE *f);
 int   fileno(FILE *f);
 int   setvbuf(FILE *f, char *buf, int mode, int size);
+void  setbuf(FILE *f, char *buf);         // BUF (BUFSIZ bytes) fully buffers it; 0: none
 #define _IOFBF       0
 #define _IOLBF       1
 #define _IONBF       2

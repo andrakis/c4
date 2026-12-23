@@ -318,6 +318,14 @@ VARIABLE FWN   0 FWN !
    off ;
 : ID-C! ( c off -- )  IDATA @ + C! ;
 : ID-! ( v off -- )   IDATA @ + ! ;
+\ ... and a global initializer's L"...", the same way
+: ID-WSTR, ( a u -- off ) {: a u | s p off -- off :}
+   IDN @ TO s   s NEGATE 1 CELLS 1- AND TO p
+   p u 1+ CELLS + ID-BYTES DROP   s p + TO off
+   p 0 ?DO  0 s I + ID-C!  LOOP
+   u 0 ?DO  a I + C@ 255 AND  off I CELLS + ID-!  LOOP
+   0  off u CELLS + ID-!
+   off ;
 
 \ A global's address is not known until every string literal has been
 \ seen, because c4lc lays the globals out AFTER them -- so the patch is
@@ -424,6 +432,12 @@ VARIABLE FTY                             \ the type TFOLD's result has
 1 CELLS 8 = CONSTANT W64?
 : (M32) ( -- m )  W64? IF 1 32 LSHIFT 1- ELSE -1 THEN ;
 (M32) CONSTANT M32
+\ a := a & m, and a sign-extended from its low n bits (gen.f's conversions)
+: MASK, ( m -- )  oPSH OP, oIMM OP2, oAND OP, ;
+: SEXT, ( n -- )  WBITS SWAP - DUP oPSH OP, oIMM OP2, oSHL OP, oPSH OP, oIMM OP2, oSHR OP, ;
+\ does a value of type f, made an int, take its sign from bit 31? At 64
+\ bits an unsigned int does (c4lc-design 14.27, c4lc-gen's g:u2i?)
+: U2I? ( f -- flag )  t_uint = W64? AND ;
 : ULT ( a b -- f )  WMIN XOR SWAP WMIN XOR SWAP < ;
 : UDIV ( a b -- q ) {: a b | q -- q :}
    b 0< IF a b ULT IF 0 ELSE 1 THEN EXIT THEN
@@ -473,6 +487,15 @@ VARIABLE FTY                             \ the type TFOLD's result has
    DN @ TO off
    a  DATA @ off +  u MOVE
    u 1+ DN +!                           \ the nul is part of the string
+   off ;
+\ L"..." (c4lc-design 14.28): on a word, a word a byte and a 0 word, the
+\ padding written as zeros (c4lc-gen's g:dwstr)
+: D-WSTR, ( a u -- off ) {: a u | s p off -- off :}
+   DN @ TO s   s NEGATE 1 CELLS 1- AND TO p
+   p u 1+ CELLS + D-ALLOT DROP   s p + TO off
+   p 0 ?DO  0  DATA @ s + I +  C!  LOOP
+   u 0 ?DO  a I + C@ 255 AND  DATA @ off + I CELLS + !  LOOP
+   0  DATA @ off + u CELLS + !
    off ;
 
 : FIX-GLOBALS ( map -- ) {: map | p -- :}

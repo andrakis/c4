@@ -38,12 +38,12 @@ the same compiler interpreted) and `-I src/c4ix/libc/include`.
 | `sys.h` | private: the libc4ix functions the library is built on |
 | `string.c` | string.h and ctype.h |
 | `stdlib.c` | `malloc` (a size word ahead of each block), `realloc`, `exit` and `atexit`, `strtol`, `qsort`, the environment: `environ` as POSIX has it, a real variable (`extern char **environ;`), libc's copy of the kernel's vector that `execve` set, made before `main`; `getenv`, `setenv`, `unsetenv` and `putenv` (the caller's string, kept) work on whatever `environ` is, a vector of the program's own too, which `setenv` copies before it changes it; `rand` |
-| `stdio.c` | `FILE`s, `fopen` and the rest, `fseek`/`ftell`/`rewind`, `fread` straight into the caller's memory for large reads, `printf` with flags, widths, precisions and every conversion but `%a`, and `scanf`/`sscanf`/`fscanf`: `d i u o x X p n c s [set] f e g a`, widths, `*`, `h hh l ll` |
+| `stdio.c` | `FILE`s, `fopen` and the rest, `fseek`/`ftell`/`rewind`, `fread` straight into the caller's memory for large reads, `printf` with flags, widths, precisions and every conversion but `%a`, and `scanf`/`sscanf`/`fscanf`: `d i u o x X p n c s [set] f e g a`, widths, `*`, `h hh l ll`; `setbuf` |
 | `fp.c` | `printf`'s `%f %e %g` digits and `strtod`/`strtof`/`atof`, exact both ways (glibc's answers) |
 | `math.c` | `<math.h>`, after fdlibm: within an ulp or two of glibc, the bit-exact ones exact |
 | `unix.c` | `open` … `rename`, `lseek`, `stat` and `fstat`, `link`, `truncate`, `execve` and `waitpid`, `opendir` (which reads a directory's names at once, so `rm -r` skips none), `dirfd`, `scandir` and `alphasort`, `getopt`, `errno` and `strerror`, `time`, `gmtime_r`, and `timegm` (which `mktime` is: the time zone is UTC). `vfork` is libc4ix's, since it must execute the syscall itself (`src/c4ix/sched.c`) |
 | `net.c` | BSD sockets over C4IX's network (docs/c4pc-network.md, N5): `socket` … `getsockopt`, `poll`, `select`, `fcntl`, `ioctl`, `gettimeofday`, `inet_*` and the byte order. A socket's options are kept by fd, and `dup`, `dup2` and `F_DUPFD` copy them |
-| `posix.c` | what Busybox's network applets asked for (docs/busybox-port.md §5): signals (`sigaction` … `setitimer`, a handler run on the task's stack), termios over the console's raw mode and its lines not echoed, `getpass`, a read a handler without `SA_RESTART` interrupts giving `EINTR`, `execvp`, `execl`, `execlp`, `execle`, `getppid`, `readlink`, `realpath`, `mkstemp`, `strftime`; for the editors (vi, ncurses, nano: the E2 of helios `~/gate/plans/plan-editors.md`): `popen`, `pclose`, `mkdtemp`, `mkostemp`, `strsignal`, and `mntent.h`'s `getmntent` over `/proc/mounts` (E6); `mkstemps`, `utime`, `utimensat`, `futimens` (which, as `utimes`, set nothing: C4IX keeps no time a program may set), `flock`, `killpg`, `getlogin`, `sysconf`, `pathconf`, `fdopendir`, `tzset` and UTC's `tzname`; stubs for identities, `chroot`, `symlink`, `mmap`, `setjmp`/`longjmp` (`longjmp` aborts); for the full Busybox: `chmod`, `umask`, `chown`, `mknod` (ENOSYS), `utimes`, root's `getpwnam`/`getpwuid`, `getgroups`, `getrlimit`, `times`, `uname`, `ctime` |
+| `posix.c` | what Busybox's network applets asked for (docs/busybox-port.md §5): signals (`sigaction` … `setitimer`, a handler run on the task's stack), termios over the console's raw mode and its lines not echoed, `getpass`, a read a handler without `SA_RESTART` interrupts giving `EINTR`, `execvp`, `execl`, `execlp`, `execle`, `getppid`, `readlink`, `realpath`, `mkstemp`, `strftime`; for the editors (vi, ncurses, nano: the E2 of helios `~/gate/plans/plan-editors.md`): `popen`, `pclose`, `mkdtemp`, `mkostemp`, `strsignal`, and `mntent.h`'s `getmntent` over `/proc/mounts` (E6); `mkstemps`, `utime`, `utimensat`, `futimens` (which, as `utimes`, set nothing: C4IX keeps no time a program may set), `flock`, `killpg`, `getlogin`, `sysconf`, `pathconf`, `fdopendir`, `tzset` and UTC's `tzname`; stubs for identities, `chroot`, `symlink`, `mmap`; for the full Busybox: `chmod`, `umask`, `chown`, `mknod` (ENOSYS), `utimes`, root's `getpwnam`/`getpwuid`, `getgroups`, `getrlimit`, `times`, `uname`, `ctime`; for the MMU Busybox's ash and configure tools: `setjmp` and `longjmp` (by two LEVs, after `games/quake/source/qg-jmp.c`), `mktemp` |
 | `wchar.c` | wide characters in the C locale, a byte each: `mbtowc` and the rest, the `isw*` classes, `wctype`/`iswctype`, `towupper`/`towlower`; and the locale, C's alone: `setlocale` ("C", "POSIX" and ""), `localeconv`, `nl_langinfo` (`locale.h`, `langinfo.h`) |
 | `musl.c` | the rest of musl's that libc takes as it is: `tsearch`, `tfind`, `tdelete`, `twalk`, `tdestroy` (`search.h`), `wcwidth` and `wcswidth` (128 to 255 as glibc's C locale has them, past 255 Unicode's widths), `strverscmp` |
 | `regcomp.c`, `regexec.c`, `tremem.c`, `fnmatch.c` | musl 1.2.5's `regcomp`, `regexec` (with glibc's `REG_STARTEND`, a patch of ours), `regerror`, `fnmatch`, `glob` (TRE, MIT and BSD), each including its file in `musl/` (its README and COPYRIGHT). They see `size_t` unsigned, as musl does |
@@ -61,7 +61,7 @@ the same compiler interpreted) and `-I src/c4ix/libc/include`.
 | `tests/iconvtest.c` | `iconv` between the encodings and every byte of 15 code pages, and what else glib and Midnight Commander asked for (E6): `popen`, `posix_memalign`, `mkdtemp`, `freopen`, `strsignal`; `tests/iconvtest.txt` is its output, which glibc prints too |
 | `tests/nettest.c` | the sockets over loopback (TCP, UDP, ICMP, poll, select, the options, fcntl) and the names; `tests/nettest.txt` is its output (`make test-libjs`). `nettest get HOST PORT PATH` fetches a file over HTTP |
 | `BUILD.B4K` | rebuilds `libc.c4s` inside C4IX (`b4ke -C /usr` runs it) |
-| `tests/BUILD.B4K` | rebuilds the tests, `libctest`, `unixtest`, `boundtest` and the rest, inside C4IX: `b4ke -C /usr/src/c4ix/libc/tests`. Not in `/usr`'s: the root archive's `/build` does not carry them (the disk's `/bin` has them) |
+| `tests/BUILD.B4K` | rebuilds the tests, `libctest`, `unixtest`, `boundtest` and the rest, inside C4IX: `b4ke -C /usr/src/c4ix/libc/tests`. Not in `/usr`'s: `/build` (the `build` package, `c4ix-dev.tgz`) does not carry them; the disk's `/bin` has them, and the `libc-tests` package |
 
 ## Without C4IX
 
@@ -100,9 +100,15 @@ for `ftell`).
 - `fseek` on a stream C4IX cannot seek (a pipe, the console, a host
   file) fails and keeps what it had read ahead.
 - One locale, C's: a character is a byte, and `setlocale` refuses any other
-  (UTF-8 comes later). `setjmp` returns 0 and `longjmp` aborts.
+  (UTF-8 comes later).
   Signal handlers run (posix.c); SIGALRM without one is ignored, and
   SIGPIPE is never sent.
+- `setjmp` and `longjmp` work (2026-12-20, for the MMU Busybox's ash),
+  but `setjmp` only as a whole condition (`if (setjmp(b))`), not as
+  `r = setjmp(b)`: `include/setjmp.h` says why. Locals are as they were
+  last stored.
+- `getcwd(NULL, n)` allocates, as glibc and musl do (2026-12-20): ash
+  asks so at its start, and its `pwd` had been empty.
 - `read`'s -1 is `EAGAIN` on a descriptor with `O_NONBLOCK` and `EBADF`
   otherwise: the kernel says no more. `write` is libc4ix's and sets no
   `errno`.

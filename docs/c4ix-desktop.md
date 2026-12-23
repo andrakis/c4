@@ -548,8 +548,9 @@ it lacked was somewhere to edit and build in one place.
       on a task's default stack, linking with c4rlink when given `-l` or several
       sources. src/c4tui/demo.c takes 18 machine-seconds this way and 344
       with `c4sp c4lc.lisp`, for the same image.
-- [x] **Builds start built**: the root archive carries `/build`
-      (docs/c4ix-design.md, "Already built"), so the IDE's `:make` on a
+- [x] **Builds start built**: `/build` (docs/c4ix-design.md, "Already
+      built"; since 2026-12-18 the `build` package, or init `--dev`:
+      "The minimal root archive"), so the IDE's `:make` on a
       file under `/usr` compiles that file and links its program, not
       the libraries first.
 - [x] **The repo is /usr, builds go to /build, no /ram**

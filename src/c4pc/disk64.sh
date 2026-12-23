@@ -71,9 +71,10 @@ $LINK -r $T/iconv.c4o -o $T/lib/libiconv.c4l > /dev/null
 for m in libc4ix libarc libgui libc; do cp $T/lib/$m.c4s "$OUT/c4ix-$m.c4s"; done
 
 # ---- the programs (build-images.sh's C4IX_USER and C4IX_ARC_USER) ----
-# (and the 32-bit disk's C4PC_IX_NEW, the Makefile's, less the hypervisor's
-# vm, vmd and detach: no GRUB entry makes the 64-bit system a control machine)
-C4IX_USER="hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui b4ke cc dmesg free mount umount df cp mkfs chmod shutdown reboot install setup eject hostcp ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter ln touch sntp mkfifo"
+# (and the 32-bit disk's C4PC_IX_NEW, the Makefile's). The hypervisor's vm,
+# vmd (vm under another name) and detach too: c4pcw64.elf --hv makes the
+# 64-bit system the control, its guests 64-bit (test-c4pc-ce)
+C4IX_USER="hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui b4ke cc dmesg free mount umount df cp mkfs chmod shutdown reboot c4si setup eject hostcp ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter ln touch sntp mkfifo c4configure vm detach"
 C4IX_ARC_USER="tar gunzip crc32 splash persist pkg"
 say "programs: $C4IX_USER $C4IX_ARC_USER"
 par "-c -D C4IX_SHARED -I src/c4ix/include" u_ src/c4ix/user $C4IX_USER $(echo $C4IX_ARC_USER | sed 's/splash//')
@@ -88,10 +89,29 @@ for u in $C4IX_ARC_USER; do
     if [ $u = splash ]; then $LINK $T/u_$u.c4o $T/libarc.c4l $T/libc4ix.c4l -o "$OUT/c4ix-$u.c4r" > /dev/null
     else $LINK $T/u_$u.c4o -l $T/lib/libarc.c4s -l $T/lib/libc4ix.c4s -o "$OUT/c4ix-$u.c4r" > /dev/null; fi
 done
+# cedb, the code engine's database server (docs/codeengine.md): src/c4ix/ce's
+# three modules, linked together (src/c4ix/user/BUILD.B4K)
+say "cedb"
+par "-c -D C4IX_SHARED -I src/c4ix/include" ce_ src/c4ix/ce ce_ces1 c4rx cedb ce ceimport
+$LINK $T/ce_ce_ces1.c4o $T/ce_c4rx.c4o $T/ce_cedb.c4o -l $T/lib/libc4ix.c4s -o "$OUT/c4ix-cedb.c4r" > /dev/null
+# ... and ce, which runs it and httpd for the page (M1.6), and the page and
+# ceapi themselves, for the manifest's /var/ce (#@ce, below)
+$LINK $T/ce_ce.c4o -l $T/lib/libc4ix.c4s -o "$OUT/c4ix-ce.c4r" > /dev/null
+cp "$OUT/c4ix-vm.c4r" "$OUT/c4ix-vmd.c4r"
+# ... and ceimport, a build's images into the store here (M2.1; libarc's CRC)
+$LINK $T/ce_ceimport.c4o -l $T/lib/libarc.c4s -l $T/lib/libc4ix.c4s -o "$OUT/c4ix-ceimport.c4r" > /dev/null
+for f in index.html ce.js ce-lib.js ce.css; do cp src/c4ix/ce/www/$f "$OUT/c4ix-ce-$f"; done
+cp src/c4ix/ce/api.lisp "$OUT/c4ix-ce-api.lisp"
+# /bin/c4sp, the Lisp for C4IX itself (docs/codeengine.md M1.3): c4sp.c with
+# C4IX's own files and its io:, net: and json: over libc4ix. (The 32-bit
+# disk's /bin/c4sp is still the C4KE image, c4sp.c4r, in TOOLS.)
+say "c4sp"
+$LC -c -D C4SP_C4IX=1 -D C4IX_SHARED -D __c4cc__=1 -D C4CC=1 -I include -I . -I src/c4ix/include src/c4sp/c4sp.c $T/u_c4sp.c4o > /dev/null
+$LINK $T/u_c4sp.c4o -l $T/lib/libc4ix.c4s -o "$OUT/c4ix-c4sp.c4r" > /dev/null
 # libc's tests of who may do what: files, root's calls, descriptors
 # and what a program hands the kernel (test-c4ix-perm, -priv, -fd and
 # -bound run them at both sizes), and of libc itself (test-c4ix-libc64)
-LIBC_TESTS="permtest privtest fdtest libctest pictest unixtest forktest regextest nettest pthreadtest randtest ptytest credtest getpasstest"
+LIBC_TESTS="permtest privtest fdtest mmaptest pipetest libctest pictest unixtest forktest regextest nettest pthreadtest randtest ptytest credtest getpasstest"
 say "libc's tests: boundtest iconvtest $LIBC_TESTS"
 par "-fno-builtin -c -I src/c4ix/libc/include" t_ src/c4ix/libc/tests boundtest $LIBC_TESTS
 par "-conforming -fno-builtin -c -I src/c4ix/libc/include" t_ src/c4ix/libc/tests iconvtest
@@ -158,8 +178,9 @@ cp c4ke.c4r "$OUT/c4ke.c4r"
 
 # ---- the manifest: the 32-bit disk's, less what this disk has not ----
 say "the manifest (c4ix.vfs.txt)"
-sed -e 's/^BIN_ALL = .*/BIN_ALL = '"$(echo $C4IX_USER $C4IX_ARC_USER desktop c4m busybox busybox-mmu dropbearmulti sftp-server fetch | tr -s ' ')"'/' \
+sed -e 's/^BIN_ALL = .*/BIN_ALL = '"$(echo $C4IX_USER $C4IX_ARC_USER vmd cedb ce ceimport c4sp desktop c4m busybox busybox-mmu dropbearmulti sftp-server fetch | tr -s ' ')"'/' \
     -e 's/^TOOLS = .*/TOOLS = c4cc c4rlink c4rdump cpp c4sc/' \
+    -e 's|^\t#@ce$|\tvar/:\n\t\tce/:\n\t\t\twww/:\n\t\t\t\tindex.html: c4ix-ce-index.html\n\t\t\t\tce.js: c4ix-ce-ce.js\n\t\t\t\tce-lib.js: c4ix-ce-ce-lib.js\n\t\t\t\tce.css: c4ix-ce-ce.css\n\t\t\tlib/:\n\t\t\t\tapi.lisp: c4ix-ce-api.lisp|' \
     src/c4bb/fs/c4ix.vfs.txt > $T/c4ix.vfs.in
 C4IX_WORD=64 python3 -I src/c4bb/tests/vfs-games.py $T/c4ix.vfs.in "$OUT/c4ix.vfs.txt" \
     $(for p in $PORTS; do if ls "$OUT"/c4ix-$(basename $p)*.c4r > /dev/null 2>&1; then echo $p; fi; done)
@@ -167,6 +188,8 @@ C4IX_WORD=64 python3 -I src/c4bb/tests/vfs-games.py $T/c4ix.vfs.in "$OUT/c4ix.vf
 cp src/c4pc/pc/versions.txt "$OUT/c4ix-versions.txt"
 cp src/c4ix/art/c4ix.c4p.gz "$OUT/c4ix-splash.c4p.gz"
 cp src/c4ix/include/window.h "$OUT/c4ix-window.h"
+cp src/c4ix/misc/config.guess "$OUT/c4ix-config.guess"
+cp src/c4ix/misc/config.sub "$OUT/c4ix-config.sub"
 cp src/c4ix/include/c4ix_user.h "$OUT/c4ix_user.h"
 cp src/c4ix/c4ix.h "$OUT/c4ix.h"
 cp src/c4ix/include/c4ix_accel.h "$OUT/c4ix_accel.h"
@@ -199,9 +222,23 @@ cp -r src/c4ix/libc/include/. $ROOT/usr/include/libc/
 # and vfsload gives c4ix-root.tgz.date to the kernel (SYS_CLOCK 3), which
 # dates the system's lazy files by it: they have no time of their own.
 IMAGE_DATE=$(bash src/c4bb/tests/image-date.sh)
-tar --format=ustar --sort=name --mtime=@$IMAGE_DATE --owner=0 --group=0 --numeric-owner -C $ROOT -cf - usr | gzip -9n > "$OUT/c4ix-root.tgz"
-echo $IMAGE_DATE > "$OUT/c4ix-root.tgz.date"
-sha256sum "$OUT/c4ix-root.tgz" | cut -c1-16 > "$OUT/c4ix-root.tgz.id"
+# c4ix-dev.tgz the whole tree (init --dev), c4ix-root.tgz its minimal part:
+# what cc needs, README, LICENSE and the examples (build-images.sh's two)
+tar --format=ustar --sort=name --mtime=@$IMAGE_DATE --owner=0 --group=0 --numeric-owner -C $ROOT -cf - usr | gzip -9n > "$OUT/c4ix-dev.tgz"
+MINDIRS=usr
+MINALL="usr/include usr/lib"
+for m in usr/README.md usr/LICENSE; do [ -f $ROOT/$m ] && MINALL="$MINALL $m"; done
+[ -d $ROOT/usr/src/c4ix/examples ] && { MINDIRS="$MINDIRS usr/src usr/src/c4ix"; MINALL="$MINALL usr/src/c4ix/examples"; }
+tar --format=ustar --sort=name --mtime=@$IMAGE_DATE --owner=0 --group=0 --numeric-owner \
+    -C $ROOT -cf - --no-recursion $MINDIRS --recursion $MINALL | gzip -9n > "$OUT/c4ix-root.tgz"
+for a in c4ix-root c4ix-dev; do
+    echo $IMAGE_DATE > "$OUT/$a.tgz.date"
+    sha256sum "$OUT/$a.tgz" | cut -c1-16 > "$OUT/$a.tgz.id"
+done
+# what a boot of this disk is made of, as packages (pkg.c, provided;
+# build-images.sh's): not src, whose files this disk has not as lazy ones
+{ echo "# c4ix-provides.txt: the packages a boot of this disk is made of (pkg.c, provided)"
+  awk '/^name: /{print $2}' "$OUT/c4ix-components.txt" | grep -vx 'build\|src'; } > "$OUT/c4ix-provides.txt"
 rm -rf $ROOT
 
 # ---- the host directories' listings, and the sizes (build-images.sh's):

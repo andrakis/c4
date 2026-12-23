@@ -5,22 +5,22 @@
 //   setup [-u] [-n] [-k KEYS] [-o ANSWERS]
 //     -u   upgrade: the disk with this system's C4IX on it chosen first,
 //          Upgrade its choice (the CD's Upgrade entry runs setup -u)
-//     -n   a dry run: install plans it all and writes nothing
+//     -n   a dry run: c4si plans it all and writes nothing
 //     -k   the keys as if typed, '^' ESC, '|' Enter, '~' Tab (c4tui's
 //          tui_feed): the terminal is left as it is
 //     -o   where the answers go (/tmp/setup.answers)
 //
-// setup only asks: install does it. setup reads what there is to install
-// onto and from in install --probe's lines, the components' and versions'
+// setup only asks: c4si, the engine, does it. setup reads what there is to install
+// onto and from in c4si --probe's lines, the components' and versions'
 // words in /usr/share/install, then writes an answers file and runs
-// install -a FILE --progress, drawing what it says (install.c says the
+// c4si -a FILE --progress, drawing what it says (c4si.c says the
 // protocol). So the text installer, the desktop's and the tests all run
-// the same engine, and nothing but install writes a disk.
+// the same engine, and nothing but c4si writes a disk.
 //
 // The screens: Welcome; 1 the disk (Upgrade or Reinstall where C4IX is
 // there already); 2 what to install, and the servers on at boot; 3 the
 // boot menu's entries, its default, the desktop's screen size and how long
-// the menu waits; 4 a summary, checked by install --dry-run, where the
+// the menu waits; 4 a summary, checked by c4si --dry-run, where the
 // disk's name is typed before an install erases it; the progress; the end,
 // with the CD ejected, and Reboot now. Esc goes back a screen; on the first
 // it quits, nothing written.
@@ -54,7 +54,7 @@ static int child_start(char **av, int n) {
     s1 = udup(1); s2 = udup(2);
     ucloexec(s1, 1); ucloexec(s2, 1);
     udup2(p[1], 1); udup2(p[1], 2); uclose(p[1]);
-    cpid = spawn("/bin/install", n, av);
+    cpid = spawn("/bin/c4si", n, av);
     udup2(s1, 1); udup2(s2, 2); uclose(s1); uclose(s2);
     if (cpid < 0) { uclose(p[0]); return 0 - 1; }
     cfd = p[0]; ceof = 0; clen = 0;
@@ -134,8 +134,8 @@ static int has_word(char *list, char *w) {
 }
 static int is_yes(char *s) { return s && s[0] == 'y'; }
 
-// ---- what install --probe says ----
-static int p_word, p_lm, p_hv, p_guest, p_cd, p_pkgs, probed;
+// ---- what c4si --probe says ----
+static int p_word, p_lm, p_hv, p_bridged, p_guest, p_cd, p_pkgs, probed;
 static int nd;
 static char d_name[MAXD * 8], d_sys[MAXD * 16], d_model[MAXD * 72], d_date[MAXD * 16];
 static int d_sect[MAXD], d_ro[MAXD], d_busy[MAXD], d_store[MAXD], d_parts[MAXD], d_conf[MAXD];
@@ -157,6 +157,7 @@ static int c_kb[MAXC], c_here[MAXC], c_row[MAXC], c_svcrow[MAXC];
 static char c_size[MAXC * 12];
 static char *v_id[MAXV], *v_title[MAXV], *v_word[MAXV], *v_longmode[MAXV], *v_screen[MAXV];
 static char *v_offer[MAXV], *v_hv[MAXV], *v_bridged[MAXV], *v_summary[MAXV], *v_desc[MAXV];
+static char *v_recovery[MAXV];
 static int v_ok[MAXV], v_here[MAXV], v_row[MAXV];
 
 static void assign(int kind, char *k, char *v) {
@@ -182,11 +183,12 @@ static void assign(int kind, char *k, char *v) {
         else if (!ustrcmp(k, "offer")) v_offer[i] = v;
         else if (!ustrcmp(k, "hv")) v_hv[i] = v;
         else if (!ustrcmp(k, "bridged")) v_bridged[i] = v;
+        else if (!ustrcmp(k, "recovery")) v_recovery[i] = v;
         else if (!ustrcmp(k, "summary")) v_summary[i] = v;
         else if (!ustrcmp(k, "description")) v_desc[i] = v;
     }
 }
-// T's stanzas, in place (install.c's reading of the same files)
+// T's stanzas, in place (c4si.c's reading of the same files)
 static void stanzas(char *t, int kind) {
     char *p, *ln, *v, *e;
     int open;
@@ -215,7 +217,7 @@ static void stanzas(char *t, int kind) {
                 if (nver >= MAXV) return;
                 v_id[nver] = ""; v_title[nver] = ""; v_word[nver] = ""; v_longmode[nver] = ""; v_screen[nver] = "";
                 v_offer[nver] = ""; v_hv[nver] = ""; v_bridged[nver] = ""; v_summary[nver] = ""; v_desc[nver] = "";
-                v_ok[nver] = 0; v_here[nver] = 0;
+                v_recovery[nver] = ""; v_ok[nver] = 0; v_here[nver] = 0;
                 ++nver;
             }
             open = 1;
@@ -237,6 +239,17 @@ static int load_lists() {
 // ---- the choices ----
 static int ch_disk = 0 - 1, ch_mode, ch_eject = 1, ch_swap = 0 - 1;
 static int ch_size = 1, ch_wait = 2;
+// the menu's entries: M_SHORT the one it starts and the recovery entry (the
+// first choice), M_ALL every one in the list (not More's), M_TICKED as
+// ticked (an upgrade's, the disk's own; and once a line is ticked by hand)
+enum { M_SHORT = 0, M_ALL = 1, M_TICKED = 2 };
+static int ch_menu;
+static char *menus[3] = { "The default and recovery", "Every entry", "As ticked" };
+// the hypervisor's network, where the one it starts is a hypervisor's: 0
+// NAT only (behind its router), 1 bridged (the control on the LAN). Its
+// first: as the control runs now (@bridged), or the disk's default's
+static int ch_net;
+static char *nets[2] = { "NAT only", "Bridged" };
 static char ch_host[40];
 static int vdef = 0 - 1;               // the version the menu starts
 static int src_touched;                // the sources follow the desktop until ticked by hand
@@ -321,7 +334,7 @@ static void buttons(int y, int *names, int n, int sel, int disabled) {
     }
 }
 
-// ---- running install --probe ----
+// ---- running c4si --probe ----
 static char plines[LN];
 static int probe() {
     char *av[3], t[32], *v;
@@ -329,8 +342,8 @@ static int probe() {
     frame("Install C4IX", "");
     at(4, 3, "Looking at this PC: its disks, and what there is to install...", A_WIN);
     tui_flush();
-    av[0] = "install"; av[1] = "--probe"; av[2] = 0;
-    if (child_start(av, 2) < 0) { cpy(msg, "/bin/install could not be started", LN); return 0; }
+    av[0] = "c4si"; av[1] = "--probe"; av[2] = 0;
+    if (child_start(av, 2) < 0) { cpy(msg, "/bin/c4si could not be started", LN); return 0; }
     msg[0] = 0;
     nd = 0;
     while (1) {
@@ -340,6 +353,7 @@ static int probe() {
         if (!ustrncmp(plines, "@word ", 6)) p_word = uatoi(plines + 6);
         else if (!ustrncmp(plines, "@lm ", 4)) p_lm = uatoi(plines + 4);
         else if (!ustrncmp(plines, "@hv ", 4)) p_hv = uatoi(plines + 4);
+        else if (!ustrncmp(plines, "@bridged ", 9)) p_bridged = uatoi(plines + 9);
         else if (!ustrncmp(plines, "@guest ", 7)) p_guest = uatoi(plines + 7);
         else if (!ustrncmp(plines, "@cd ", 4)) p_cd = uatoi(plines + 4);
         else if (!ustrncmp(plines, "@pkgs ", 6)) p_pkgs = uatoi(plines + 6);
@@ -391,10 +405,10 @@ static int probe() {
             if ((k = ver_of(line)) >= 0) { word_of(plines, 2, t, 32); v_ok[k] = uatoi(t); v_here[k] = 1; }
         }
         else if (!ustrncmp(plines, "@error ", 7)) cpy(msg, plines + 7, LN);
-        else if (!ustrncmp(plines, "install: ", 9) && !msg[0]) cpy(msg, plines + 9, LN);
+        else if (!ustrncmp(plines, "c4si: ", 6) && !msg[0]) cpy(msg, plines + 6, LN);
     }
     k = child_end();
-    if (k != 0 && !msg[0]) cpy(msg, "install --probe failed", LN);
+    if (k != 0 && !msg[0]) cpy(msg, "c4si --probe failed", LN);
     probed = k == 0;
     return probed;
 }
@@ -443,7 +457,7 @@ static int screen_welcome() {
         at(3, 10, "Disks:", A_HEAD);
         o = msg; o = num(o, nd); o = ustpcpy(o, nd == 1 ? " found" : " found");
         at(17, 10, nd ? msg : "none found", nd ? A_WIN : A_WARN);
-        if (!p_cd && !p_guest) wrap(3, 12, 72, 3, "c4pc's boot disc is not in a drive: install copies GRUB and the system from it. Boot from the CD to install.", A_WARN);
+        if (!p_cd && !p_guest) wrap(3, 12, 72, 3, "c4pc's boot disc is not in a drive: c4si copies GRUB and the system from it. Boot from the CD to install.", A_WARN);
         if (!probed) wrap(3, 15, 72, 3, perr, A_WARN);
         buttons(18, names, 2, sel, 0);
         tui_flush();
@@ -605,7 +619,7 @@ static void build_comps() {
                 if (c_here[c] && !is_yes(c_hidden[c]) && !ustrcmp(c_group[c], gname[g])) {
                     cpy(c_size + c * 12, "", 12);
                     kbs(c_size + c * 12, c_kb[c]);
-                    st = is_yes(c_required[c]) || (up ? (!d_conf[ch_disk] || has_word(had, c_name[c])) : c_default[c][0] != 'n');
+                    st = is_yes(c_required[c]) || (up ? (!d_conf[ch_disk] || has_word(had, c_name[c])) : c_default[c][0] != 'n' || (p_hv && !ustrcmp(c_name[c], "hypervisor")));
                     row_set(r, c_summary[c], sub ? 2 : 1, st, 0, c_size + c * 12, c_desc[c]);
                     row_comp[r] = c; c_row[c] = r;
                     if (is_yes(c_required[c])) dim(cl_c, r, 1);
@@ -749,8 +763,37 @@ static int ver_needs(int v) {
     if (is_yes(v_screen[v])) { c = comp_of("desktop"); if (c >= 0 && c_row[c] >= 0 && !on(c)) return 2; }
     return 0;
 }
+// the one the menu starts where nothing says: the hypervisor's (NAT or
+// bridged, as ch_net), the desktop (where it is ticked), else the text console
+static int def_pick() {
+    int v, c;
+    if (p_hv) { v = 0; while (v < nver && !(v_here[v] && is_yes(v_hv[v]) && is_yes(v_bridged[v]) == ch_net && (p_word == 64 || !is_yes(v_longmode[v])))) ++v; if (v < nver && !ver_needs(v)) return v; }
+    c = comp_of("desktop"); v = ver_of(p_word == 64 ? "desktop64" : "desktop");
+    if (v >= 0 && v_here[v] && c >= 0 && on(c) && !ver_needs(v)) return v;
+    v = ver_of(p_word == 64 ? "text64" : "text");
+    return v >= 0 && v_here[v] ? v : 0 - 1;
+}
+// hypervisor version V's twin, bridged B: the same system and machine, its
+// control NAT or on the LAN (versions.py checks each has one), or -1
+static int twin(int v, int b) {
+    int t;
+    t = 0;
+    while (t < nver && !(v_here[t] && is_yes(v_hv[t]) && is_yes(v_bridged[t]) == b && !ustrcmp(v_word[t], v_word[v]) && is_yes(v_longmode[t]) == is_yes(v_longmode[v]))) ++t;
+    return t < nver ? t : 0 - 1;
+}
+// Network: B. The default, a hypervisor's, becomes its twin; as ticked, the
+// twin takes its place in the menu (Every entry has both)
+static void set_net(int b) {
+    int t;
+    ch_net = b;
+    if (vdef < 0 || !is_yes(v_hv[vdef]) || (t = twin(vdef, b)) < 0 || t == vdef || ver_needs(t)) return;
+    if (ch_menu == M_TICKED) { tui_cl_put(cl_v, TUI_CL_STATE, v_row[vdef], 0); tui_cl_put(cl_v, TUI_CL_STATE, v_row[t], 1); }
+    vdef = t;
+}
+// this system's recovery entry (versions.txt's recovery: yes), or -1
+static int rec_ver() { int v; v = 0; while (v < nver && !(v_here[v] && is_yes(v_recovery[v]))) ++v; return v < nver ? v : 0 - 1; }
 static void build_vers() {
-    int v, r, n, adv, up, st, c;
+    int v, r, n, adv, up, st;
     char *had, *s, *q;
     up = ch_mode == M_UPGRADE;
     had = d_vers + ch_disk * 256;
@@ -768,9 +811,7 @@ static void build_vers() {
         v = 0;
         while (v < nver) {
             if (v_here[v] && (adv ? (ustrcmp(v_offer[v], "install") && ustrcmp(v_offer[v], "no")) : !ustrcmp(v_offer[v], "install"))) {
-                if (up && had[0]) st = has_word(had, v_id[v]);
-                else if (p_hv) st = is_yes(v_hv[v]) && !is_yes(v_bridged[v]);
-                else st = !adv && !is_yes(v_hv[v]) && ustrcmp(v_id[v], "text-nommu");
+                st = up && had[0] && has_word(had, v_id[v]);
                 tui_cl_set(cl_v, r, v_summary[v], 1, st, 0, 0);
                 row_ver[r] = v; v_row[v] = r;
                 ++r;
@@ -781,12 +822,14 @@ static void build_vers() {
     }
     ((int *)cl_v)[TUI_CL_N] = r;
     nvrow = r;
-    // the default: the disk's, the hypervisor's, the desktop, else the first
+    // the default: the disk's, else def_pick's; the menu: the disk's own on
+    // an upgrade, else the short one
     vdef = 0 - 1;
+    ch_net = p_bridged != 0;
     if (up && d_def[ch_disk * 32]) vdef = ver_of(d_def + ch_disk * 32);
-    if (vdef < 0 && p_hv) { v = 0; while (v < nver && !(v_here[v] && is_yes(v_hv[v]) && !is_yes(v_bridged[v]) && !is_yes(v_longmode[v]))) ++v; if (v < nver) vdef = v; }
-    if (vdef < 0) { c = comp_of("desktop"); v = ver_of(p_word == 64 ? "desktop64" : "desktop"); if (v >= 0 && v_here[v] && c >= 0 && on(c)) vdef = v; }
-    if (vdef < 0) { v = ver_of(p_word == 64 ? "text64" : "text"); if (v >= 0 && v_here[v]) vdef = v; }
+    if (vdef < 0) vdef = def_pick();
+    if (vdef >= 0 && is_yes(v_hv[vdef])) ch_net = is_yes(v_bridged[vdef]);
+    ch_menu = up && had[0] ? M_TICKED : M_SHORT;
     // the disk's screen size and wait
     if (up && d_screen[ch_disk * 16]) {
         v = 0;
@@ -819,37 +862,60 @@ static void vers_sync() {
         }
         ++r;
     }
+    // a preset ticks its lines: the one it starts and the recovery entry,
+    // or every one in the list (and the one it starts, where that is More's)
+    if (ch_menu != M_TICKED) {
+        if (vdef >= 0 && ver_needs(vdef)) vdef = 0 - 1;
+        if (vdef < 0) vdef = def_pick();
+        if (vdef >= 0 && ver_needs(vdef)) vdef = 0 - 1;
+        r = 0;
+        while (r < nvrow) {
+            v = row_ver[r];
+            if (v >= 0) tui_cl_put(cl_v, TUI_CL_STATE, r, !ver_needs(v) && (v == vdef || (ch_menu == M_SHORT ? v == rec_ver() : !ustrcmp(v_offer[v], "install"))));
+            ++r;
+        }
+    }
     if (vdef >= 0 && (ver_needs(vdef) || !tui_cl_get(cl_v, TUI_CL_STATE, v_row[vdef]))) vdef = 0 - 1;
     if (vdef < 0) { r = 0; while (r < nvrow && !(row_ver[r] >= 0 && tui_cl_get(cl_v, TUI_CL_STATE, r))) ++r; if (r < nvrow) vdef = row_ver[r]; }
     tui_cl_marks(cl_v, vdef >= 0 ? v_row[vdef] : 0 - 1);
 }
 static int screen_vers() {
-    int k, r, sel, focus, v, n;
+    int k, r, sel, focus, v, n, hvd;
     char *o;
     if (p_guest) return GO_NEXT;               // a guest has no GRUB: the hypervisor starts it
     if (!cl_v) build_vers();
     focus = 0; msg[0] = 0;
     while (1) {
         vers_sync();
+        hvd = vdef >= 0 && is_yes(v_hv[vdef]);   // Network: only where it starts the hypervisor
+        if (!hvd && focus == 4) focus = 0;
         frame("3. How it boots (GRUB's menu)", "Space: in the menu   D: the default   Tab: settings   Left/Right: change   Enter: next");
-        tui_cl_draw(cl_v, ox + SX + 1, oy + SY + 1, SW - 2, 11, focus == 0, A_WIN, A_SEL, A_DIM);
+        tui_cl_draw(cl_v, ox + SX + 1, oy + SY + 1, SW - 2, 10, focus == 0, A_WIN, A_SEL, A_DIM);
         at(3, 13, "Screen size for the desktop:", A_WIN);
         tui_choice(ox + SX + 32, oy + SY + 13, 16, sizes[ch_size], focus == 1 ? A_SEL : A_WIN);
         at(51, 13, "Menu waits:", A_WIN);
         o = tmp; o = num(o, waits[ch_wait]); o = ustpcpy(o, " s"); *o = 0;
         tui_choice(ox + SX + 63, oy + SY + 13, 10, tmp, focus == 2 ? A_SEL : A_WIN);
+        at(3, 12, "Menu:", A_WIN);
+        tui_choice(ox + SX + 32, oy + SY + 12, 28, menus[ch_menu], focus == 3 ? A_SEL : A_WIN);
+        if (hvd) {
+            at(3, 11, "Network for the machines:", A_WIN);
+            tui_choice(ox + SX + 32, oy + SY + 11, 28, nets[ch_net], focus == 4 ? A_SEL : A_WIN);
+        }
         rule(14);
         sel = ((int *)cl_v)[TUI_CL_SEL];
         if (msg[0]) wrap(3, 15, 72, 1, msg, A_WARN);
         v = row_ver[sel];
         if (focus == 1) wrap(3, msg[0] ? 16 : 15, 72, 4, "The desktop's screen size, for the menu's desktop entries; the menu's own Screen size entry changes it at a boot.", A_WIN);
         else if (focus == 2) wrap(3, msg[0] ? 16 : 15, 72, 4, "How long the menu waits before it starts its default. 0: at once (Shift or Esc at the start still shows it).", A_WIN);
+        else if (focus == 4) wrap(3, msg[0] ? 16 : 15, 72, 4, "NAT only: the machines behind the hypervisor's router, reaching your LAN through it. Bridged: the control on your LAN with its own address, machines joining it by vm net NAME bridge. Bridged needs a wired adapter that passes other MACs (VirtualBox: Promiscuous Allow All); not Wi-Fi.", A_WIN);
+        else if (focus == 3) wrap(3, msg[0] ? 16 : 15, 72, 4, "Which entries the menu has: the one it starts and the recovery entry (a root shell, /etc/rc not run: for when the system does not come up), every entry in the list, or as ticked. Ticking a line by hand makes it As ticked.", A_WIN);
         else wrap(3, msg[0] ? 16 : 15, 72, msg[0] ? 4 : 5, v >= 0 ? v_desc[v] : "Each ticked version is an entry in the disk's GRUB menu. (*) is the one it starts by itself.", A_WIN);
         tui_flush();
         k = tui_key();
         if (k == TUI_ESC) return GO_BACK;
-        if (k == TUI_F1) { help("Up and Down move; Space puts a version in the menu or takes it out; D makes it the one the menu starts (and puts it in). Tab moves to the screen size and the wait, which Left and Right change. A dimmed version cannot start on this PC, or needs a component not ticked. Enter goes on; Esc goes back."); continue; }
-        if (k == TUI_TAB) { focus = (focus + 1) % 3; continue; }
+        if (k == TUI_F1) { help("Up and Down move; Space puts a version in the menu or takes it out; D makes it the one the menu starts (and puts it in). Tab moves to the screen size, the wait, the menu's entries (the default and recovery, every entry, or as ticked) and, where it starts the hypervisor, its network (NAT only or bridged), which Left and Right change. A dimmed version cannot start on this PC, or needs a component not ticked. Enter goes on; Esc goes back."); continue; }
+        if (k == TUI_TAB) { focus = (focus + 1) % (hvd ? 5 : 4); continue; }
         if (tui_isenter(k)) {
             n = 0; r = 0; while (r < nvrow) { if (row_ver[r] >= 0 && tui_cl_get(cl_v, TUI_CL_STATE, r)) ++n; ++r; }
             if (!n) { cpy(msg, "Tick at least one version: the menu needs an entry.", LN); continue; }
@@ -857,13 +923,16 @@ static int screen_vers() {
         }
         if (focus == 1) { if (k == TUI_LEFT && ch_size > 0) --ch_size; if (k == TUI_RIGHT && ch_size < nsizes - 1) ++ch_size; continue; }
         if (focus == 2) { if (k == TUI_LEFT && ch_wait > 0) --ch_wait; if (k == TUI_RIGHT && ch_wait < nwaits - 1) ++ch_wait; continue; }
+        if (focus == 3) { if (k == TUI_LEFT && ch_menu > 0) --ch_menu; if (k == TUI_RIGHT && ch_menu < M_TICKED) ++ch_menu; msg[0] = 0; continue; }
+        if (focus == 4) { if (k == TUI_LEFT || k == TUI_RIGHT) set_net(k == TUI_RIGHT); msg[0] = 0; continue; }
         if (k == 'd' || k == 'D') {
             v = row_ver[sel];
-            if (v >= 0 && !ver_needs(v)) { vdef = v; tui_cl_put(cl_v, TUI_CL_STATE, sel, 1); msg[0] = 0; }
+            if (v >= 0 && !ver_needs(v)) { vdef = v; if (is_yes(v_hv[v])) ch_net = is_yes(v_bridged[v]); tui_cl_put(cl_v, TUI_CL_STATE, sel, 1); msg[0] = 0; }
             else if (v >= 0) cpy(msg, "That version cannot be the default: it cannot start here (its line says why).", LN);
             continue;
         }
-        r = tui_cl_key(cl_v, k, 11);
+        if (k == ' ' && row_ver[sel] >= 0) ch_menu = M_TICKED;     // by hand now
+        r = tui_cl_key(cl_v, k, 10);
         if (r != TUI_CL_NOTMINE) msg[0] = 0;
     }
 }
@@ -874,7 +943,7 @@ static int write_answers(int fsize) {
     char *o, t[32];
     int c, r, fd, n, first;
     o = ans;
-    o = ustpcpy(o, "# setup's answers (src/c4ix/user/setup.c): install -a runs them\n");
+    o = ustpcpy(o, "# setup's answers (src/c4ix/user/setup.c): c4si -a runs them\n");
     o = ustpcpy(o, "mode="); o = ustpcpy(o, ch_mode == M_UPGRADE ? "upgrade" : (ch_mode == M_REINSTALL ? "reinstall" : "install"));
     o = ustpcpy(o, "\ndisk="); o = ustpcpy(o, dn(ch_disk));
     if (!d_store[ch_disk]) {
@@ -915,25 +984,25 @@ static int write_answers(int fsize) {
 // ---- 4: the summary ----
 static char plan[LN], plan_err[LN];
 static int plan_ok;
-// install -a ANSWERS --dry-run: whether it fits, and how it is laid out
+// c4si -a ANSWERS --dry-run: whether it fits, and how it is laid out
 static void check_plan() {
     char *av[5];
     int r;
     plan[0] = 0; plan_err[0] = 0; plan_ok = 0;
     if (write_answers(0) < 0) { cpy(plan_err, "the answers could not be written to ", LN); ustrcat(plan_err, answers_path); return; }
-    av[0] = "install"; av[1] = "-a"; av[2] = answers_path; av[3] = "--dry-run"; av[4] = 0;
-    if (child_start(av, 4) < 0) { cpy(plan_err, "/bin/install could not be started", LN); return; }
+    av[0] = "c4si"; av[1] = "-a"; av[2] = answers_path; av[3] = "--dry-run"; av[4] = 0;
+    if (child_start(av, 4) < 0) { cpy(plan_err, "/bin/c4si could not be started", LN); return; }
     while (1) {
         r = child_line(line, LN);
         if (r < 0) break;
         if (r == 0) { tui_idle(); continue; }
         if (!ustrncmp(line, "@plan ", 6)) cpy(plan, line + 6, LN);
         else if (!ustrncmp(line, "@error ", 7)) cpy(plan_err, line + 7, LN);
-        else if (!ustrncmp(line, "install: ", 9) && !plan_err[0] && !plan[0]) cpy(plan_err, line + 9, LN);
+        else if (!ustrncmp(line, "c4si: ", 6) && !plan_err[0] && !plan[0]) cpy(plan_err, line + 6, LN);
     }
     r = child_end();
     plan_ok = r == 0 && plan[0] && !plan_err[0];
-    if (!plan_ok && !plan_err[0]) cpy(plan_err, "install's dry run did not say it fits", LN);
+    if (!plan_ok && !plan_err[0]) cpy(plan_err, "c4si's dry run did not say it fits", LN);
 }
 // "a, b and c" of the components ticked (or the servers on, SVC), into O
 static char *list_of(char *o, int svc, int max) {
@@ -967,7 +1036,7 @@ static int screen_summary() {
     if (p_guest) ch_swap = 0;
     if (!ch_host[0]) { if ((n = uslurp("/etc/hostname", ch_host, 39)) > 0) { ch_host[n] = 0; k = 0; while (ch_host[k] && ch_host[k] != 10 && ch_host[k] != ' ') ++k; ch_host[k] = 0; } else cpy(ch_host, "c4ix", 40); }
     frame("4. Ready?", "");
-    at(3, 3, "Checking it: install --dry-run ...", A_WIN);
+    at(3, 3, "Checking it: c4si --dry-run ...", A_WIN);
     tui_flush();
     check_plan();
     // the fields: 0 hostname, 1 swap, 2 eject, 3 the disk's name typed, 4 the buttons
@@ -1016,7 +1085,7 @@ static int screen_summary() {
             while (r < nvrow) { if (row_ver[r] >= 0 && tui_cl_get(cl_v, TUI_CL_STATE, r)) { if (n) o = ustpcpy(o, ", "); o = ustpcpy(o, v_summary[row_ver[r]]); if (row_ver[r] == vdef) o = ustpcpy(o, " (default)"); ++n; } ++r; }
             o = ustpcpy(o, "; "); o = ustpcpy(o, sizes[ch_size]); o = ustpcpy(o, "; waits "); o = num(o, waits[ch_wait]); o = ustpcpy(o, " s"); *o = 0;
             wrap(17, y, 58, 2, msg, A_WIN); y = y + 2;
-        } else { at(3, y, "Boots:", A_HEAD); at(17, y, "by the hypervisor (no GRUB): Machines' Options, Boots from disk", A_WIN); ++y; }
+        } else { at(3, y, "Boots:", A_HEAD); at(17, y, "by the hypervisor (no GRUB): from its disk, once installed", A_WIN); ++y; }
         ++y;
         // the fields
         if (erase) {
@@ -1098,7 +1167,21 @@ static int screen_summary() {
 
 // ---- the install, and its end ----
 static char *st_name[12], *st_label[12];
-static int nst, cur_st, done_kb, all_kb, files, n_warn, ejected, t0;
+static int nst, cur_st, done_kb, all_kb, files, n_warn, ejected, t0, booted_disk, repo_pub;
+// a guest's last words (c4si's @boots and @repo): how it boots from now
+// on, and where pkg finds packages
+static char gdone[480];
+static char *guest_done() {
+    char *o;
+    o = gdone;
+    if (booted_disk == 1) o = ustpcpy(o, "It boots from its disk from its next start (c4si asked the hypervisor): restart it. / is the disk's, every change kept. If the hypervisor restarts before this machine does, set Boots from: disk in Machines.");
+    else if (booted_disk == 2) o = ustpcpy(o, "That disk is not this machine's own: the hypervisor boots its hd0. Give it to a machine as its disk (Machines' Hardware) to boot it.");
+    else o = ustpcpy(o, "Shut this machine down. In the control's Machines, its Options: Boots from, disk. It starts from the disk then.");
+    if (repo_pub) o = ustpcpy(o, " Packages: pkg asks http://pkgs.jaithe.dev/ first (/etc/pkg.conf).");
+    *o = 0;
+    return gdone;
+}
+
 static char cur_path[LN], cur_comp[64], warns[4 * 80], err[LN], done_disk[16];
 static void steps_init() {
     nst = 0;
@@ -1169,12 +1252,12 @@ static int run_install() {
     char *av[6];
     int r, i, k, last;
     steps_init();
-    done_kb = 0; all_kb = kb_chosen(); files = 0; n_warn = 0; ejected = 0 - 1; err[0] = 0; done_disk[0] = 0;
+    done_kb = 0; all_kb = kb_chosen(); files = 0; n_warn = 0; ejected = 0 - 1; booted_disk = 0; repo_pub = 0; err[0] = 0; done_disk[0] = 0;
     cur_path[0] = 0; cur_comp[0] = 0; warns[0] = 0; warns[80] = 0; warns[160] = 0; warns[240] = 0;
     t0 = secs();
-    av[0] = "install"; av[1] = "-a"; av[2] = answers_path; av[3] = "--progress"; av[4] = 0;
+    av[0] = "c4si"; av[1] = "-a"; av[2] = answers_path; av[3] = "--progress"; av[4] = 0;
     if (dry) { av[3] = "--dry-run"; }
-    if (child_start(av, 4) < 0) { cpy(err, "/bin/install could not be started.", LN); draw_progress(1); tui_flush(); tui_key(); return 0; }
+    if (child_start(av, 4) < 0) { cpy(err, "/bin/c4si could not be started.", LN); draw_progress(1); tui_flush(); tui_key(); return 0; }
     last = 0 - 1;
     draw_progress(0); tui_flush();
     while (1) {
@@ -1199,6 +1282,8 @@ static int run_install() {
             ++n_warn;
         }
         else if (!ustrncmp(line, "@eject ", 7)) ejected = !ustrcmp(line + 7, "ok");
+        else if (!ustrncmp(line, "@boots ", 7)) booted_disk = !ustrcmp(line + 7, "disk") ? 1 : !ustrcmp(line + 7, "other") ? 2 : 0;
+        else if (!ustrncmp(line, "@repo ", 6)) repo_pub = 1;
         else if (!ustrncmp(line, "@done ", 6)) {
             word_of(line, 1, tmp, 32); done_kb = uatoi(tmp);
             word_of(line, 2, tmp, 32); files = uatoi(tmp);
@@ -1212,7 +1297,7 @@ static int run_install() {
     }
     r = child_end();
     if (r != 0 || err[0] || !done_disk[0]) {
-        if (!err[0]) cpy(err, "install stopped without saying why.", LN);
+        if (!err[0]) cpy(err, "c4si stopped without saying why.", LN);
         o_state();
         draw_progress(1); tui_flush();
         while (1) { k = tui_key(); if (tui_isenter(k) || k == TUI_ESC) break; }
@@ -1229,7 +1314,7 @@ static int screen_done() {
     while (1) {
         frame("Done", "Enter: choose   Tab, Left/Right: the buttons   Esc: back to the shell");
         o = msg;
-        if (dry) { o = ustpcpy(o, "A dry run: nothing was written. install planned: "); o = ustpcpy(o, plan); }
+        if (dry) { o = ustpcpy(o, "A dry run: nothing was written. c4si planned: "); o = ustpcpy(o, plan); }
         else {
             o = ustpcpy(o, "C4IX is "); o = ustpcpy(o, ch_mode == M_UPGRADE ? "upgraded" : "installed"); o = ustpcpy(o, " on "); o = ustpcpy(o, done_disk);
             o = ustpcpy(o, ": "); o = num(o, files); o = ustpcpy(o, " files, "); o = kbs(o, done_kb); o = ustpcpy(o, ", in ");
@@ -1251,7 +1336,7 @@ static int screen_done() {
             o = ustpcpy(o, done_disk); o = ustpcpy(o, " first in the BIOS's (the VM's) boot order.");
             *o = 0;
             wrap(3, 8, 72, 4, msg, A_WIN);
-        } else if (!dry) wrap(3, 6, 72, 4, "Shut this machine down. In the control's Machines, its Options: Boots from, disk. It starts from the disk then.", A_WIN);
+        } else if (!dry) wrap(3, 6, 72, 6, guest_done(), A_WIN);
         buttons(SH - 4, names, dry || p_guest ? 1 : 2, sel, 0);
         tui_flush();
         k = tui_key();

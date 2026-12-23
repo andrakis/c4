@@ -33,6 +33,9 @@ enum { KN_NOWAIT = -1, KN_TIMEDOUT = -2, KN_REFUSED = -4, KN_INPROGRESS = -5, KN
 enum { KNI_IP = 7, KNI_WORDS = 24, KO_NONBLOCK = 2048, K_UDP_MAX = 1472, K_ICMP_MAX = 1480,
        K_RING = 32768, NFD = 64 };
 #define LOOPBACK 2130706433
+// an address in host order, 0 to 2^32 - 1 in a word (-1 at 32 bits): an
+// unsigned made an int takes its sign from bit 31 (c4lc-design 14.27), so
+// ntohl(x) is made an int first and then masked: (int)ntohl(x) & ALL32
 #define ALL32 0xffffffff
 
 static int fail(int e) { errno = e; return -1; }
@@ -97,10 +100,33 @@ static int wrong_way(int fd, int wr) {
     f = __c4ix_sys(KS_FCNTL, fd, 3, 0);
     return f >= 0 && (f & O_ACCMODE) == (wr ? O_RDONLY : O_WRONLY);
 }
+// FD a pipe or FIFO that nobody reads any more: its write is EPIPE, as
+// Linux's (which sends SIGPIPE too; C4IX does not). The kernel says -1 at
+// once, and poll says POLLERR (vfs.c, vfs_pollev)
+static int broken(int fd) {
+    struct stat a;
+    struct pollfd p;
+    if (fstat(fd, &a) != 0 || !S_ISFIFO(a.st_mode)) return 0;
+    p.fd = fd; p.events = POLLOUT; p.revents = 0;
+    return poll(&p, 1, 0) == 1 && (p.revents & POLLERR) != 0;
+}
+// FD a file (not a device, pipe or socket)
+static int regular(int fd) {
+    struct stat a;
+    return fstat(fd, &a) == 0 && S_ISREG(a.st_mode);
+}
+extern int __c4ix_efault;      // libc4ix's: the kernel said the buffer was not the caller's
 static int io_errno(int fd, int wr) {
+    if (__c4ix_efault) { __c4ix_efault = 0; return EFAULT; }
     if (__libc_eintr()) return EINTR;
     if (wrong_way(fd, wr)) return EBADF;
     if (devfull(fd)) return ENOSPC;
+    // a write to a file that found no room: memory for one kept there, or
+    // blocks for one on an ext2 disk, or past the most a file may be
+    // (vfs.c, vfs_write). It was EBADF: wget's "write error: Bad file
+    // descriptor" when a 43 MB file outgrew a 160 MB machine's memory
+    if (wr && regular(fd)) return ENOSPC;
+    if (wr && broken(fd)) return EPIPE;
     return nonblocking(fd) ? EAGAIN : EBADF;
 }
 int __libc_io_errno(int fd) { return io_errno(fd, 0); }
@@ -159,7 +185,7 @@ static int get_in(struct sockaddr *sa, socklen_t len, int *ip, int *port) {
     if (!sa || len < (int)sizeof(struct sockaddr_in)) return fail(EINVAL);
     in = (struct sockaddr_in *)sa;
     if (in->sin_family != AF_INET) return fail(EAFNOSUPPORT);
-    *ip = ntohl(in->sin_addr.s_addr) & ALL32;
+    *ip = (int)ntohl(in->sin_addr.s_addr) & ALL32;
     *port = ntohs(in->sin_port);
     return 0;
 }

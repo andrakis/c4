@@ -354,6 +354,13 @@ int main(int argc, char **argv) {
             printf("sscanf: ll %llu %lld\n", su, sn);
         }
         {
+            // %lln stores one long long, and leaves the next alone
+            long long nn[2];
+            nn[0] = -1; nn[1] = 77;
+            sscanf("abc", "abc%lln", &nn[0]);
+            printf("sscanf: lln %lld %lld\n", nn[0], nn[1]);
+        }
+        {
             // /proc/net/dev (B2): Linux's form, its first line's start
             char nd[16];
             int fd, k;

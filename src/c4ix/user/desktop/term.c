@@ -89,6 +89,8 @@ enum { MENUS = 4, MITEMS = 40, MTEXT = 2048 };
 struct term {
     int win;                      // its window's number
     int pid, in_w, out_r, ended;
+    char *q;                      // what the program's stdin had no room for yet (put)
+    int qh, nq, qcap;             // ... from q[qh] to q[nq], in a buffer of qcap
     int bare;                     // the program's own window: no shell (term_run)
     int adopted;                  // ... and the program a Terminal's job (term_adopt): not ours to wait for
     struct tgrid *g;              // the text
@@ -121,9 +123,83 @@ enum { T_COPY = 0, T_PASTE = 1, T_ALL = 3, T_COPYALL = 4 };
 
 static struct term *T(struct win *w) { return (struct term *)w->st; }
 
+// ---- the program's stdin ------------------------------------------------------------
+//
+// A pipe holds 64 KB (docs/c4ix-files.md, "Pipes"), and a write to a full one
+// waits. This end does not (O_NONBLOCK, nonblock): a program that does not read
+// its input -- a game busy with a frame, a shell running sleep while a paste
+// comes -- would otherwise stop the whole desktop. What the pipe has no room
+// for waits here, in order, and goes as the program reads (term_tick, which
+// the desktop's sleep comes back for every 50 ms while any is waiting:
+// term_queued); past TQ_MAX it is let go, as keys typed at a terminal nobody
+// reads are.
+enum { TQ_MAX = 1048576, T_FCNTL = 269, T_GETFL = 3, T_SETFL = 4, T_NONBLOCK = 2048 };
+int __c4ix_sys(int num, int a, int b, int c);
+int term_queued;                  // bytes waiting in every Terminal's queue
+
+static void nonblock(int fd) {
+    int f;
+    if ((f = __c4ix_sys(T_FCNTL, fd, T_GETFL, 0)) >= 0) __c4ix_sys(T_FCNTL, fd, T_SETFL, f | T_NONBLOCK);
+}
+
+static void q_drop(struct term *t) {
+    term_queued = term_queued - (t->nq - t->qh);
+    t->qh = 0;
+    t->nq = 0;
+}
+static void q_free(struct term *t) {
+    q_drop(t);
+    if (t->q) { wk_free(t->q); t->q = 0; }
+    t->qcap = 0;
+}
+
+// what is waiting, as much as there is room for
+static void q_flush(struct term *t) {
+    int r;
+    if (t->nq == t->qh || t->ended) return;
+    if ((r = write(t->in_w, t->q + t->qh, t->nq - t->qh)) <= 0) return;
+    t->qh = t->qh + r;
+    term_queued = term_queued - r;
+    if (t->qh == t->nq) { t->qh = 0; t->nq = 0; }
+}
+
+static void put(struct term *t, char *s, int n) {
+    char *nq;
+    int r, live, k;
+    if (t->ended || n <= 0) return;
+    if (t->nq > t->qh) q_flush(t);
+    r = 0;
+    if (t->nq == t->qh && (r = write(t->in_w, s, n)) < 0) r = 0;
+    if (r >= n) return;
+    s = s + r;
+    n = n - r;
+    live = t->nq - t->qh;
+    if (live + n > TQ_MAX) return;
+    if (t->nq + n > t->qcap) {
+        k = t->qcap ? t->qcap : 4096;
+        while (k < live + n) k = k * 2;
+        if (!(nq = wk_alloc(k))) return;
+        if (live) memcpy(nq, t->q + t->qh, live);
+        if (t->q) wk_free(t->q);
+        t->q = nq;
+        t->qcap = k;
+        t->qh = 0;
+        t->nq = live;
+    }
+    memcpy(t->q + t->nq, s, n);
+    t->nq = t->nq + n;
+    term_queued = term_queued + n;
+}
+
+// what was sent and not read, dropped: in the pipe, and here
+static void discard(struct term *t) {
+    udiscard(t->in_w);
+    q_drop(t);
+}
+
 // ---- graphics mode ------------------------------------------------------------------
 
-static void send(struct term *t, char *s) { write(t->in_w, s, ui_len(s)); }
+static void send(struct term *t, char *s) { put(t, s, ui_len(s)); }
 
 // An event down the program's stdin: ESC E kind a,b,c newline.
 static void event(struct term *t, int kind, int a, int b, int c) {
@@ -257,7 +333,7 @@ static void term_adopt(int pid, char *title);
 static void term_answer(char *ctx, char *s, int n) {
     struct term *t;
     t = (struct term *)ctx;
-    if (!t->ended) write(t->in_w, s, n);
+    if (!t->ended) put(t, s, n);
 }
 
 // One command, ESC _ and ESC \ already stripped: G, the op, numbers
@@ -432,6 +508,7 @@ static int start(struct term *t, char *path, int argc, char **argv) {
     if (t->pid < 0) { uclose(pin[1]); uclose(pout[0]); return 0; }
     t->in_w = pin[1];
     t->out_r = pout[0];
+    nonblock(t->in_w);
     return 1;
 }
 
@@ -546,7 +623,7 @@ static void term_adopt(int pid, char *title) {
             else uclose(pout[0]);
         }
         uclose(pin[0]);
-        if (ok) t->in_w = pin[1];
+        if (ok) { t->in_w = pin[1]; nonblock(t->in_w); }
         else uclose(pin[1]);
     }
     // no pipes, or not a task of ours: its win_open gives up waiting
@@ -559,6 +636,7 @@ void term_close(struct win *w) {
     struct term *t;
     t = T(w);
     lk_drop(t);
+    q_free(t);
     if (t->g) { tg_free(t->g); t->g = 0; }
     if (t->ended) return;
     uintr(t->pid);
@@ -590,6 +668,7 @@ void term_tick(struct win *w) {
     if (!t->bare && t->g) regrid(t, w);
     if (t->ended) return;
     if (t->gfx && t->fit) follow(t, w);
+    q_flush(t);
     n = uavail(t->out_r);
     got = 0;
     // Take everything the program has written before drawing: a full-screen
@@ -606,14 +685,14 @@ void term_tick(struct win *w) {
         // the keys, has ended. What was sent to it and not read -- a frame
         // ack, a key let go -- goes with it, as on a Ctrl-C: the shell
         // would read it next.
-        if (t->gfx && prompt) { gfx_mode(t, 0); udiscard(t->in_w); }
+        if (t->gfx && prompt) { gfx_mode(t, 0); discard(t); }
         if (prompt) { t->raw = 0; t->noecho = 0; t->npw = 0; }
         // ... and time to type a waiting command
         if (t->pending[0] && prompt) {
             k = ui_len(t->pending);
             tg_say(t->g, t->pending);
             t->pending[k] = 10;
-            write(t->in_w, t->pending, k + 1);
+            put(t, t->pending, k + 1);
             tg_echo(t->g, 10);
             t->pending[0] = 0;
         }
@@ -621,6 +700,7 @@ void term_tick(struct win *w) {
     }
     if (n < 0) {
         // every writer is gone: the shell exited
+        q_free(t);
         uclose(t->in_w);
         uclose(t->out_r);
         if (!t->adopted) uwait(t->pid);
@@ -654,7 +734,7 @@ void term_drawn(struct win *w) {
 static void pw_key(struct term *t, int code, int ch, int mods) {
     if (code == KEY_ENTER || ch == 10 || ch == 13) {
         t->pw[t->npw] = 10;
-        write(t->in_w, t->pw, t->npw + 1);
+        put(t, t->pw, t->npw + 1);
         t->npw = 0;
         return;
     }
@@ -674,9 +754,9 @@ static void paste(struct win *w, struct term *t) {
         c = s[k] & 255;
         if (c == 9) c = ' ';
         if (t->gfx) { if (c == 10) event(t, 'k', KEY_ENTER, 13, 0); else if (c >= 32 && c < 127) event(t, 'k', 0, c, 0); }
-        else if (t->raw) { tmp[0] = c == 10 ? 13 : c; if (c == 10 || (c >= 32 && c < 127)) write(t->in_w, tmp, 1); }
+        else if (t->raw) { tmp[0] = c == 10 ? 13 : c; if (c == 10 || (c >= 32 && c < 127)) put(t, tmp, 1); }
         else if (t->noecho) pw_key(t, c == 10 ? KEY_ENTER : 0, c == 10 ? 0 : c, 0);
-        else if (c == 10) { if ((c = tg_key(t->g, KEY_ENTER, 0, 0)) > 0) write(t->in_w, t->g->line, c); }
+        else if (c == 10) { if ((c = tg_key(t->g, KEY_ENTER, 0, 0)) > 0) put(t, t->g->line, c); }
         else if (c >= 32 && c < 127) tg_key(t->g, 0, c, 0);
         ++k;
     }
@@ -737,7 +817,7 @@ static void raw_key(struct term *t, int code, int ch, int mods) {
     if (!ch && (s = raw_tail(code, t->g->appcur))) {
         b[0] = 27; n = 1;
         while (*s && n < 7) { b[n] = *s; ++n; ++s; }
-        write(t->in_w, b, n);
+        put(t, b, n);
         return;
     }
     c = ch;
@@ -751,7 +831,7 @@ static void raw_key(struct term *t, int code, int ch, int mods) {
     if (c <= 0 || c > 255) return;
     if (mods & M_ALT) { b[n] = 27; ++n; }
     b[n] = c; ++n;
-    write(t->in_w, b, n);
+    put(t, b, n);
 }
 
 // the letter key, with Ctrl and Shift held
@@ -786,9 +866,9 @@ void term_key(struct win *w, int code, int ch, int mods) {
         // Lines typed at the job and not read by it go with it, as a tty
         // flushes its input on an interrupt: left in the pipe, the shell
         // would read them next and run them as commands of its own.
-        udiscard(t->in_w);
+        discard(t);
         // nothing running under the shell: an empty line brings a fresh prompt
-        if (uintr(t->pid) <= 0) write(t->in_w, "\n", 1);
+        if (uintr(t->pid) <= 0) put(t, "\n", 1);
         return;
     }
     // raw keys: all of them the program's, Ctrl-L too; the screen, not the scrollback
@@ -797,7 +877,7 @@ void term_key(struct win *w, int code, int ch, int mods) {
     if (t->noecho && !t->gfx && !(!ch && (code == KEY_PGUP || code == KEY_PGDN))) { pw_key(t, code, ch, mods); return; }
     if ((mods & M_CTRL) && (ch == 'l' || ch == 'L' || code == 'L')) { tg_clear_screen(t->g); return; }
     if (t->gfx) { event(t, 'k', code, ch, mods); return; }
-    if ((n = tg_key(t->g, code, ch, mods)) > 0) write(t->in_w, t->g->line, n);
+    if ((n = tg_key(t->g, code, ch, mods)) > 0) put(t, t->g->line, n);
 }
 
 void term_mouse(struct win *w, int ev, int x, int y, int cw, int ch) {

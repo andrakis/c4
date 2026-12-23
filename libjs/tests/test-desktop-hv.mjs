@@ -6,9 +6,13 @@
 // opens Machines when the hypervisor is there. Its Create VM form: the
 // Name box as long as the number boxes, what each field takes beside it,
 // a Network list (nat and lan, each said what it is), and how to install
-// C4IX once the machine is made under the buttons. A machine made from it
+// C4IX once the machine is made under the buttons (c4si, then a restart:
+// c4si has it boot from its disk). A machine made from it
 // on lan (vm create ... net=lan, in a Terminal), then its name given again:
-// refused, in red beside the Name and in the status line.
+// refused, in red beside the Name and in the status line. Backspace, as
+// the PC's keyboard gives it (DEL), takes a digit back in Memory. Summary
+// is the machine's screen under a line of its state and the Sharp box; the
+// Status box is on its own tab.
 // The screen is read back as test-desktop.mjs reads it: the strings of the
 // last frame presented, clicked by the text drawn on them.
 //
@@ -142,8 +146,8 @@ check(memL && memH && Math.abs(memH.y - memL.y) < 4 && diskH && one(/^0 to 2048 
 const nat = () => one(/^nat: behind c4pc's router/), lan = () => one(/^lan: on the PC's own LAN/);
 check(label('Network') && nat() && lan() && nat().font !== lan().font,
   'a Network list, nat chosen, nat and lan each said what it is (the chosen one bold)', screen());
-check(has(/^1\. Start it, .*type install in a Terminal/) && has(/^2\. Shut it down; then its Options tab: Boots from: its disk, and Apply\.$/),
-  'under the buttons: install in it, then Options, Boots from: its disk', screen());
+check(has(/^1\. Start it, .*type c4si in a Terminal/) && has(/^2\. Restart it: c4si has it boot from its disk from then on\.$/),
+  'under the buttons: c4si in it, then a restart (c4si has it boot from its disk)', screen());
 check(!has(/^A name of letters, digits/), 'the old words at the bottom are gone');
 
 // lan, from the list; then a name, and Create
@@ -172,6 +176,29 @@ check(has(/^Not made: there is a machine web already\. Choose another name\.$/) 
   'Create: not made, the status line says why, the form stays', screen());
 key('ESC', 27);
 settle();
+
+// Backspace in a number field: the PC's keyboard gives it as DEL (127),
+// which the number fields refused as a character that is no digit
+check(clickText('Create VM') && until(() => has('Installing C4IX on its disk, once it is made')), 'Create VM a third time', screen());
+const memNow = () => {
+  const h = one(/^16 to 1024 MB$/);
+  return h && frame.filter(t => /^\d+$/.test(t.s.trimEnd()) && Math.abs(t.y - h.y) < 6 && t.x < h.x).pop();
+};
+const m0 = memNow();
+const typed = m0 && (click(m0.x + 2, m0.y + 5), ev({ kind: 'keydown', code: 35, char: 0, mods: 0 }), key('7'), settle(), memNow());
+const back = typed && (ev({ kind: 'keydown', code: 8, char: 127, mods: 0 }), settle(), memNow());
+check(m0 && typed && back && typed.s.trimEnd() === m0.s.trimEnd() + '7' && back.s.trimEnd() === m0.s.trimEnd(),
+  'Memory: a 7 typed, then Backspace (DEL, as the PC\'s keyboard gives it) takes it back',
+  JSON.stringify({ m0: m0 && m0.s, typed: typed && typed.s, back: back && back.s }));
+key('ESC', 27);
+settle();
+
+// Summary: the machine's screen with a line of its state and the scale's
+// box over it; the Status box on a tab of its own
+check(until(() => has('web')) && clickText('web') && settle() && has('Sharp: whole-number scale') && !has('Start at boot'),
+  'Summary: a line of web\'s state, Sharp, the screen; not the Status box', screen());
+check(clickText('Status') && settle() && has('Start at boot') && has('CPU, a second') && !has('Sharp: whole-number scale'),
+  'the Status tab: the Status box and the CPU', screen());
 
 console.log(fail ? 'test-desktop-hv: FAILURES' : 'test-desktop-hv: all OK');
 process.exit(fail);

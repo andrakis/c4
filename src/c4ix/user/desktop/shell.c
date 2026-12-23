@@ -352,7 +352,7 @@ static void vmw_clip_init() {
     wk_clip_host.pull = vmw_pull;
 }
 
-// / on a disk (booted from an install): nothing to install or upgrade
+// / on a disk (booted from an install c4si made): nothing to install or upgrade
 static int root_on_disk() {
     char buf[512];
     int k, n;
@@ -392,16 +392,16 @@ static int upgradable() {
     return (__c4_info() & 0x800000) || on_disc();
 }
 // Booted from c4pc's disc (a CD drive whose label is C4PC: N:.c4pc-drive),
-// and / not on a disk already: install (src/c4ix/user/install.c) can be run
+// and / not on a disk already: c4si (src/c4ix/user/c4si.c) can be run
 static int installable() {
     char buf[512];
     int k, n;
     if (root_on_disk()) return 0;
-    // a guest of c4pc's hypervisor with a disk: install needs no CD there
+    // a guest of c4pc's hypervisor with a disk: c4si needs no CD there
     // (the hypervisor's window is a device's: uioperm first, under the MMU)
     if ((__c4_info() & 0x800000) && (n = uslurp("/proc/disks", buf, 511)) > 0) {
         buf[n] = 0;
-        // a disk with a partition already has it: install has been
+        // a disk with a partition already has it: c4si has been
         k = 0;
         while (k + 6 < n) { if (!memcmp(buf + k, "hd0p1 ", 6)) return 0; ++k; }
         if (!memcmp(buf, "hd0 ", 4)) return 1;
@@ -1487,6 +1487,7 @@ int main(int argc, char **argv) {
             secs = wk_next_timer();
             if (secs >= 0 && secs < k) k = secs;
             if (!second_draw && k > 100) k = 100;   // the half-second first-frame redraw
+            if (term_queued && k > 50) k = 50;      // a Terminal's input waiting for room in its pipe (term.c)
             if (k < 1) k = 1;
             uevwait(k, gui_events_ring(), !wk_dirty());
         }

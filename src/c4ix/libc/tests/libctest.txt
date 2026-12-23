@@ -55,6 +55,7 @@ fchdir: 1 0 cwd /tmp file 1 1 setlk 0 getlk 0 1 fsync 0
 loader: &optind + 1 is 1 on
 statvfs: / 0 getloadavg 3 lld -5000000000 17179869184 -3 400000000 17179869185
 sscanf: ll 17179869184 -5000000000
+sscanf: lln 3 77
 procnetdev: Inter-
 chroot: 0 cwd /sub in 1 out 1 up / dotdot 1
 libctest: done

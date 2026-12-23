@@ -1,0 +1,124 @@
+mmaptest: start
+anon: 3 pages mapped: yes
+anon: on a page: yes
+anon: zeros: yes
+anon: written and read back: yes
+anon: munmap: yes
+anon: 1 MB, each page its own: yes
+anon: MAP_SHARED|MAP_ANONYMOUS mapped: yes
+anon: ... zeros: yes
+anon: ... written and read back: yes
+unmap: the first page: yes
+unmap: the last page: yes
+unmap: the middle page: yes
+unmap: pages 1 and 3 kept: yes
+unmap: an address not on a page: EINVAL
+unmap: page 1: yes
+unmap: page 3, the last of them: yes
+prot: the first page read-only: yes
+prot: ... it reads: yes
+prot: a store to it, in a child: killed by SIGSEGV
+prot: a store to the page beside it, in a child: exit 0
+prot: the first page PROT_NONE: yes
+prot: a load from it, in a child: killed by SIGSEGV
+prot: write() from it: EFAULT
+prot: read-write again: yes
+prot: ... its bytes kept: yes
+prot: ... a store: yes
+prot: a load from an unmapped page in the middle, in a child: killed by SIGSEGV
+prot: a load from the page before it, in a child: exit 0
+private: 3 pages and 100 bytes mapped, read-write, from a read-only fd: yes
+private: the file's bytes: yes
+private: the rest of the last page is zeros: yes
+private: at offset 8192, the file's bytes there: yes
+private: a store is the map's: yes
+private: ... and not the file's: yes
+private: ... and not another map's: yes
+shared: 4 pages mapped: yes
+shared: the file's bytes: yes
+shared: msync: yes
+shared: a store, msync, and read() has it: yes
+shared: a store, no msync, and read() has it: yes
+shared: pwrite(), and the map has it: yes
+shared: write(), and the map has it: yes
+shared: MS_ASYNC: yes
+shared: MS_INVALIDATE: yes
+shared: munmap: yes
+shared: a store, munmap, and the file has it: yes
+shared: the fd closed, the map works: yes
+shared: ... and its store reached the file: yes
+shared: the file unlinked, the map works: yes
+shared: ... and read() on its fd has the store: yes
+shared: ftruncate to 4196: yes
+shared: ... the first page kept: yes
+shared: ... 100 bytes of the second kept: yes
+shared: ... the rest of the second page reads as zeros: yes
+shared: fsync: yes
+pread: 5 bytes at 200: yes
+pread: ... the position stays at 100: yes
+pwrite: 5 bytes at 300: yes
+pwrite: ... the position stays at 100: yes
+pwrite: ... and they are there: yes
+pread: at the end: 0: yes
+pread: 5 bytes from 2 before the end: 2: yes
+pread: at -1: EINVAL
+pread: a pipe: ESPIPE
+pwrite: a pipe: ESPIPE
+fork: MAP_SHARED|MAP_ANONYMOUS: the child's 1000: 1000
+fork: ... and the parent's: 2000
+fork: MAP_PRIVATE: the parent's store isn't the child's: exit 0
+fork: MAP_PRIVATE: the child's store isn't the parent's: yes
+fork: an unread page, the parent first: the file's, in the parent: yes
+fork: ... then the child: the file's: yes
+fork: an unread page, the child first: the file's, in the child: yes
+fork: ... then the parent: the file's: yes
+fork: the page read before it: yes
+fork: a shared file map: the child has the file's bytes: exit 0
+fork: ... the child's store is the parent's: yes
+fork: ... and read()'s: yes
+fork: a child maps the file itself, stores and exits: exit 0
+fork: ... read() has its store: yes
+fork: ... and the parent's map: yes
+procs: another program's store, seen through the map: yes
+procs: ... and it saw ours: exit 0
+zero: /dev/zero mapped: yes
+zero: ... zeros: yes
+zero: ... written and read back: yes
+fixed: MAP_FIXED over a page of its own map: at that address: yes
+fixed: ... the new page is zeros: yes
+fixed: ... the pages beside it kept: yes
+fixed: a file over its last 2 pages: at that address: yes
+fixed: ... the file's bytes: yes
+fixed: ... the first page kept: yes
+fixed: munmap of all 4: yes
+fixed: a shared file map into a reservation, MAP_FIXED: at that address: yes
+fixed: ... the file's bytes: yes
+fixed: ... a store, msync, and read() has it: yes
+fixed: ... the reservation beside it its own still: yes
+fixed: a shared anonymous map into it too: at that address, zeros: yes
+fixed: munmap of all 8 pages: yes
+grow: the file grown to 3 MB, mapped whole while the first map is there: yes
+grow: ... its first bytes, and what was written at its end: yes
+share: ... a store through it is the first map's: yes
+advise: MADV_DONTNEED: yes
+advise: ... the page reads as zeros: yes
+advise: ... the other kept: yes
+advise: MADV_WILLNEED: yes
+advise: MADV_SEQUENTIAL: yes
+advise: posix_madvise: yes
+advise: mlock: yes
+advise: munlock: yes
+errors: length 0: EINVAL
+errors: neither MAP_SHARED nor MAP_PRIVATE: EINVAL
+errors: no fd: EBADF
+errors: an offset not on a page: EINVAL
+errors: MAP_SHARED and PROT_WRITE, the fd read-only: EACCES
+errors: MAP_SHARED and PROT_READ, the fd read-only: yes
+errors: ... mprotect to write: EACCES
+errors: mprotect, an address not on a page: EINVAL
+errors: msync, an address not on a page: EINVAL
+errors: the fd write-only: EACCES
+errors: a pipe: ENODEV
+maps: /proc/self/maps has the file's map, with its name: yes
+maps: ... and the anonymous one: yes
+mmaptest: done

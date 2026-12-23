@@ -29,8 +29,17 @@
 //                 @pkg NAME KB, @progress KB_DONE KB_TOTAL PATH, @done NAME,
 //                 @error NAME TEXT; with -n @need NAME VERSION ARCH KB, @total KB;
 //                 @restart last, where a new kernel waits for one
+//   -y            a package needs a newer base than the system has: upgrade
+//                 base first without asking (as -P does; at a terminal pkg
+//                 asks, and with no one there it refuses without -y)
 //   -f            remove what others depend on; overwrite changed files; do
-//                 not wait for a newer kernel
+//                 not wait for a newer kernel, nor upgrade base first
+//
+// A package's needs-base: VERSION (tools/pkgabi.py) is the oldest base whose
+// libraries export every name its programs import from them. Installing or
+// upgrading it onto an older base puts the newer base (and the kernel it
+// depends on) in first, or refuses, naming the version (base_first). A pkg
+// from before it reads no such key and installs as it always did.
 //   --no-recommends   only what is depended on
 //
 // A package (NAME_VERSION_ARCH.pkg) is a gzipped ustar: +PKG, +FILES,
@@ -55,8 +64,8 @@
 //   /etc/passwd with an account added is one. -f keeps it too.
 // - what an older version had and the new one has not goes only as it was
 //   installed, and never from /etc, /home or /root.
-// - records install wrote when it copied a system onto a disk
-//   (installed-by: install) list all that was there, a person's files too:
+// - records the installer (c4si) wrote when it copied a system onto a disk
+//   (installed-by: install, its name until 2026-12-20) list all that was there, a person's files too:
 //   nothing goes for being in one, and remove refuses it without -f.
 // A program's mode is made 0755, whatever the package's says: until
 // 2026-12-16 pkg left it 0644, which no user may run, nor root one read
@@ -97,7 +106,7 @@ static char *recdir = "/usr/lib/pkg/records";  // the records, under ROOT (find_
 static char root[PATHW];          // -R, "" for this system
 static char *repos[MAXREPO];      // --repo, else /etc/pkg.conf's
 static int nrepo;
-static int progress, dry, force, norec;
+static int progress, dry, force, norec, yes;
 static char want_arch[8];         // ix32 or ix64
 
 // ---------------------------------------------------------------- small things
@@ -633,7 +642,7 @@ static int http_get(char *url, char *out) {
 
 static int is_http(char *r) { return !ustrncmp(r, "http://", 7); }
 
-// c4pc's boot disc at /mnt/c4pc, as install finds it (install.c boot_disc):
+// c4pc's boot disc at /mnt/c4pc, as c4si finds it (c4si.c boot_disc):
 // there already, or the CD whose label is C4PC (N:.c4pc-drive) mounted now
 // (drives 1 to 9 each looked at: the count is a device register, which a
 // task under the MMU may not read, and a drive that is not there has no
@@ -701,7 +710,10 @@ static void read_index() {
     r = 0;
     while (r < nrepo) {
         if (fetch(r, "INDEX", path) < 0 || !(b = slurp(path, 0))) {
-            if (!progress) ufprintf(STDERR, "%s: no INDEX from %s\n", me, repos[r]);
+            // the boot disk's own (/usr/share/pkgs: the page's, cli.js's) is
+            // empty on a disk made without it, c4pc's and an installed one's:
+            // no repository there, and nothing to say
+            if (!progress && ustrcmp(repos[r], "/usr/share/pkgs")) ufprintf(STDERR, "%s: no INDEX from %s\n", me, repos[r]);
             ++r;
             continue;
         }
@@ -786,10 +798,32 @@ static int installed_all(char **names) {
 }
 
 // is NAME installed, or something that provides it
+// A system booted from a disk that is not installed -- the libjs page,
+// cli.js, c4pc from its CD -- has no records, but its disk is made of the
+// system's packages: c4ix-provides.txt on the boot drive names them, a name
+// a line (build-images.sh, disk64.sh). Each counts as installed when
+// something depends on it, so that `pkg install build` there installs
+// build, and not base and the kernel over the running system. Not with -R:
+// that is another system's. An installed system has no such file.
+static char *prov;
+static int prov_read;
+static int provided(char *name) {
+    char *p, w[256];
+    if (root[0]) return 0;
+    if (!prov_read) { prov_read = 1; prov = slurp("c4ix-provides.txt", 0); }
+    p = prov;
+    while (p && *p) {
+        if (word(&p, w, 256) && !ustrcmp(w, name)) return 1;
+        p = next_line(p);
+    }
+    return 0;
+}
+
 static int have(char *name) {
     char *names[MAXPKG], *s, v[256];
     int n, k;
     if ((s = installed(name))) { free(s); return 1; }
+    if (provided(name)) return 1;
     n = installed_all(names);
     k = 0;
     while (k < n) {
@@ -885,6 +919,7 @@ static int octal(char *p, int n) {
 }
 
 static char x_head[4];                // the file's first bytes: is it a program
+static int x_wr;                      // what the write that failed gave
 static int x_hn;
 
 static int member_start() {
@@ -964,7 +999,7 @@ static int tar_put(char *buf, int len) {
             if (m_cur) { memcpy(m_cur + m_cur_n, buf + k, n); m_cur_n = m_cur_n + n; }
             else if (x_fd >= 0) {
                 for (i = 0; x_hn < 4 && i < n; ++i) x_head[x_hn++] = buf[k + i];
-                if (write(x_fd, buf + k, n) != n) { t_bad = 5; return 0 - 1; }
+                if ((x_wr = write(x_fd, buf + k, n)) != n) { t_bad = 5; return 0 - 1; }
                 sh_add(buf + k, n);
             }
             t_left = t_left - n; k = k + n;
@@ -1493,8 +1528,11 @@ static char *NOTE = "/var/log/restart-needed";
 static char *OLD_ON = "# pkg: the kernel before the last upgrade";
 static char *OLD_OFF = "# pkg: end of it";
 static int kern_new;              // a new kernel put in /boot by this run
+static int kern_other;            // ... or one put on a disk this machine's kernel does not come from
 static int kern_menu;             // ... and the old one in GRUB's menu
 static int nheld;                 // what waits for it (hold_back)
+static char kern_ver[32];         // its version (the package's kernel-version), "" where it says none
+static char held[LINEW];          // ... by name, each after a space
 
 static int is_kernel(char *st) { char v[16]; return field(st, "restart", v, 16) && !ustrcmp(v, "kernel"); }
 static int from_boot() { return !root[0] && (exists("/boot/grub/grub.cfg") || exists("/boot/loader")); }
@@ -1654,13 +1692,25 @@ static int someone() {
 // the last thing this run says, where it put a new kernel in place. ASK: the
 // rest went well
 static void restart_ask(int ask) {
-    char ln[32], *av[2], *p;
+    char ln[32], rv[32], *av[2], *p;
     int n, pid;
+    kernel_version(rv, 32);
+    // a kernel whose files are on the disk and not what this machine starts:
+    // a hypervisor's guest (vm images on the control machine), a live disk
+    if (kern_other && !kern_new && !progress) {
+        uprintf("\n%s: a new kernel package is installed, but this machine does not start its kernel from this disk\n"
+                "  (no /boot/grub/grub.cfg or /boot/loader): a guest gets its kernel from the control machine (vm images there).\n"
+                "  Restart it with a new kernel to have the programs that need one run.\n", me);
+        kernel_versions(rv);
+    }
+    if (kern_other && !kern_new && !progress && nheld)
+        uprintf("  These wait for the new kernel, and are not installed yet:%s.\n  After the restart, run the same %s command again.\n", held, me);
     if (!kern_new) return;
     if (progress) { uprintf("@restart\n"); return; }
     uprintf("\n%s: a new kernel is installed. The old one runs until this machine is restarted.\n", me);
+    kernel_versions(rv);
     if (kern_menu) uprintf("  The old one is still in the boot menu, under its last entry.\n");
-    if (nheld) uprintf("  %d more packages need the new kernel: after the restart, run the same %s command again.\n", nheld, me);
+    if (nheld) uprintf("  These wait for the new kernel, and are not installed yet:%s.\n  After the restart, run the same %s command again.\n", held, me);
     if (!ask || !someone()) { uprintf("  Restart it when it suits you: reboot\n"); return; }
     uprintf("  Restarting ends every program, login and virtual machine on it.\n  Restart now? [y/N] ");
     n = uread(STDIN, ln, 31);
@@ -1685,6 +1735,33 @@ static int kernel_calls() {
     while (*p) { if (ustarts(p, "calls ")) return uatoi(p + 6); p = next_line(p); }
     return 0;
 }
+// the running kernel's version (/proc/version's version line, c4ix.h's
+// C4IX_VERSION) in V, as " 1.0.0"; "" from one before versions (2026-12-22)
+static char *kernel_version(char *v, int vn) {
+    char b[512], *p;
+    int n, k;
+    v[0] = 0;
+    if ((n = uslurp("/proc/version", b, 511)) <= 0) return v;
+    b[n] = 0;
+    p = b;
+    while (*p) {
+        if (ustarts(p, "version ")) {
+            v[0] = ' '; k = 1; p = p + 8;
+            while (*p && *p != 10 && k < vn - 1) { v[k] = *p; ++k; ++p; }
+            v[k] = 0;
+            return v;
+        }
+        p = next_line(p);
+    }
+    return v;
+}
+// after "a new kernel is installed": which, and which runs (RV, from
+// kernel_version): "  The new one is 1.0.1; this machine runs 1.0.0."
+static void kernel_versions(char *rv) {
+    if (!kern_ver[0] && !rv[0]) return;
+    uprintf("  The new one is %s; this machine runs %s.\n", kern_ver[0] ? kern_ver : "a kernel from before versions",
+            rv[0] ? rv + 1 : "one from before versions (2026-12-22)");
+}
 
 // The system's packages say how many system calls their libraries know
 // (+PKG, calls:). Where that is more than the running kernel has, their
@@ -1692,10 +1769,22 @@ static int kernel_calls() {
 // plan is then the kernel alone, and the rest is for after it. 0, or -1
 // where there is no kernel to put in first
 static int hold_back() {
-    char v[32], name[256];
+    char v[32], name[256], m[256], nb[16], v2[256];
     char *st, *f;
     int k, j, need, n;
-    // a kernel goes in before all else: what comes after it may be made for it
+    // a kernel goes in before all else: what comes after it may be made for
+    // it; then base, whose libraries the rest may need (needs-base:)
+    k = 0;
+    while (k < nplan) {
+        field(plan_st[k], "provides", name, 256);
+        if (in_list(name, "base")) {
+            st = plan_st[k]; f = plan_file[k];
+            j = k;
+            while (j > 0) { plan_st[j] = plan_st[j - 1]; plan_file[j] = plan_file[j - 1]; --j; }
+            plan_st[0] = st; plan_file[0] = f;
+        }
+        ++k;
+    }
     k = 0;
     while (k < nplan) {
         if (is_kernel(plan_st[k])) {
@@ -1716,17 +1805,33 @@ static int hold_back() {
         ++k;
     }
     if (!need || need <= kernel_calls()) return 0;
+    // what will wait, by name: what was asked for among it, after a yes to
+    // base first, is not installed by this run, and is said so
+    held[0] = 0;
+    k = 0;
+    while (k < nplan) {
+        if (!is_kernel(plan_st[k]) && ustrlen(held) < LINEW - 300) { field(plan_st[k], "name", v2, 256); ustrcat(held, " "); ustrcat(held, v2); }
+        ++k;
+    }
     k = j = 0;
     while (k < nplan) {
         if (is_kernel(plan_st[k])) { plan_st[j] = plan_st[k]; plan_file[j] = plan_file[k]; ++j; }
         ++k;
     }
     if (!j) {
-        if (exists(NOTE)) return fail(name, "needs the new kernel, which is installed and not running yet: reboot first", 0);
+        // the two counts, so that what was compared can be seen
+        n = kernel_calls();
+        ustpcpy(ustpcpy(ustpcpy(m, " (it needs "), uitoa(need, nb)), " system calls; the running kernel ");
+        if (kernel_version(v, 32)[0]) { ustrcat(m, v + 1); ustrcat(m, " "); }    // its version too
+        if (n) ustpcpy(ustpcpy(ustpcpy(m + ustrlen(m), "has "), uitoa(n, nb)), ")");
+        else ustrcat(m, "does not say how many in /proc/version: one from before 2026-12-17)");
+        if (exists(NOTE)) return fail(name, "needs the new kernel, which is installed and not running yet: reboot first", m);
         // (no NOTE is no proof: the pkg of before 2026-12-17 puts a kernel in
         // and leaves none)
-        if (from_boot()) return fail(name, "needs a newer kernel than the one running: reboot if one was just installed, or else pkg upgrade brings it", " (-f to go on anyway)");
-        return fail(name, "needs a newer kernel than the one running, and this machine's does not come from its disk", " (-f to go on anyway)");
+        ustrcat(m, "; -f to go on anyway");
+        if (from_boot()) return fail(name, "needs a newer kernel than the one running: reboot if one was just installed, or else pkg upgrade brings it", m);
+        return fail(name, "needs a newer kernel than the one running, and this machine's does not come from its disk"
+                    " (a guest's comes from its control machine: vm images there)", m);
     }
     nheld = nplan - j;
     nplan = j;
@@ -1734,9 +1839,17 @@ static int hold_back() {
     return 0;
 }
 
+// a write into PATH.pkgnew gave less than it was given: which, and what
+static char *write_why(char *v) {
+    char nb[16];
+    ustpcpy(ustpcpy(ustpcpy(ustpcpy(v, ": writing "), x_path), " gave "), uitoa(x_wr, nb));
+    ustrcat(v, x_wr < 0 ? " (an error)" : " (short: the disk full?)");
+    return v;
+}
+
 static int install_one(int k) {
     char file[PATHW], name[256], ver[256], arch[16], v[LINEW], path[PATHW], path2[PATHW], *old, *who, *p, w[PATHW], u[PATHW], hex[72];
-    int i, kb, r, copied, kern;
+    int i, kb, r, copied, kern, g;
     field(plan_st[k], "name", name, 256);
     if (!plan_path(k, file)) return fail(name, "could not be fetched", 0);
     field(plan_st[k], "version", ver, 256);
@@ -1761,24 +1874,31 @@ static int install_one(int k) {
     // pass two: every file into PATH.pkgnew
     x_on = 1;
     read_reset();
-    arc_gunzip_file(file, (int)&tar_put);
+    // the inflater's own failure (out of memory, a short read, a CRC that
+    // differs) is said, not only that files were missing after it
+    arc_error = 0;
+    g = arc_gunzip_file(file, (int)&tar_put);
     r = t_bad;
     i = 0;
     while (!r && i < f_n) { if (!f_seen[i]) r = 6; ++i; }
+    if (!r && g < 0) r = 7;
     if (r) {
         i = 0;
         while (i < f_n) { ustrcat(at(path, f_path[i]), ".pkgnew"); uunlink(path); ++i; }
         if (r == 4) return fail(name, "a file's SHA-256 is not what +FILES says: the package is damaged", 0);
-        return fail(name, "could not be unpacked", r == 3 ? ": cannot write under the root" : 0);
+        if (g < 0 && arc_error && !t_bad) { ustpcpy(ustpcpy(v, ": "), arc_error); return fail(name, "could not be unpacked", v); }
+        return fail(name, "could not be unpacked", r == 3 ? ": cannot write under the root" : (r == 5 ? write_why(v) : 0));
     }
     // ... and only then over PATH, but a person's under /etc
     copied = by_copy(name);
     old = slurp(db(path, name, "files"), 0);
     // (a kernel the machine boots from: what it has now is kept beside it)
     kern = is_kernel(m_pkg);
+    if (kern && !field(m_pkg, "kernel-version", kern_ver, 32)) kern_ver[0] = 0;
     if (kern) {
         disk_sync();
-        if (from_boot() && kern_keep()) kern_new = 1;
+        if (from_boot()) { if (kern_keep()) kern_new = 1; }
+        else if (!root[0]) kern_other = 1;
         r = 0;
         i = 0;
         while (i < f_n) { if (hold_name(at(path, f_path[i])) < 0) r = 1; ++i; }
@@ -1845,19 +1965,30 @@ static void keep() {
     if ((pid = spawn("/bin/sync", 1, av)) >= 0) uwait(pid);
 }
 
-static int install(int argc, char **argv, int i) {
-    char *st, name[256], ver[256], arch[16];
-    int k, n, total;
-    nplan = 0;
+// the plan for install NAME|FILE.pkg ...: 0, or -1 having said why
+static int plan_install(int argc, char **argv, int i) {
+    char *st;
+    int n;
     while (i < argc) {
         n = ustrlen(argv[i]);
         if (n > 4 && !ustrcmp(argv[i] + n - 4, ".pkg")) {
             if (read_meta(argv[i]) < 0) return fail(argv[i], "is not a package", 0);
-            st = m_pkg;
-            if (add_plan(st, dup(argv[i]), 1) < 0) return 1;
-        } else if (want(argv[i], 1, 0) < 0) return 1;
+            st = dup(m_pkg);
+            if (add_plan(st, dup(argv[i]), 1) < 0) return 0 - 1;
+        } else if (want(argv[i], 1, 0) < 0) return 0 - 1;
         ++i;
     }
+    return 0;
+}
+
+static int base_first(int up, int argc, char **argv, int i);
+
+static int install(int argc, char **argv, int i) {
+    char name[256], ver[256], arch[16];
+    int k, total;
+    nplan = 0;
+    if (plan_install(argc, argv, i) < 0) return 1;
+    if (base_first(0, argc, argv, i) < 0) return 1;
     total = 0;
     k = 0;
     while (k < nplan) { total = total + kb_of(plan_st[k]); ++k; }
@@ -1891,7 +2022,7 @@ static int remove_one(char *name) {
     int n, k, kept, sz;
     if (!(s = installed(name))) return fail(name, "is not installed", 0);
     if (!force && by_copy(name))
-        return fail(name, "was copied here by install, whose list of its files can have yours in it: pkg install it first, then remove it", " (-f removes every file listed)");
+        return fail(name, "was copied here by the installer (c4si), whose list of its files can have yours in it: pkg install it first, then remove it", " (-f removes every file listed)");
     // nothing installed depends on it: on its name, or on one it provides
     // (zork depends on frotz, which frotz-32 provides)
     field(s, "provides", u, PATHW);
@@ -2065,8 +2196,10 @@ static int owner(char *want_path) {
     return fail(want_path, "belongs to no package", 0);
 }
 
+static int base_will(char *name, char *v);
+
 static int verify(char *only) {
-    char *names[MAXPKG], path[PATHW], *s, *p, w[PATHW], u[PATHW], hex[72];
+    char *names[MAXPKG], path[PATHW], *s, *p, w[PATHW], u[PATHW], hex[72], bn[256], bv[256];
     int n, k, sz, bad, got, st[4];
     n = installed_all(names);
     bad = 0;
@@ -2088,6 +2221,22 @@ static int verify(char *only) {
             }
         }
         ++k;
+    }
+    // ... and none needs a newer base than the one installed (needs-base:;
+    // one installed with -f, or by a pkg from before it)
+    nplan = 0;
+    if (base_will(bn, bv)) {
+        k = 0;
+        while (k < n) {
+            if ((!only || !ustrcmp(only, names[k])) && (s = installed(names[k]))) {
+                if (field(s, "needs-base", w, PATHW) && w[0] && vercmp(bv, w) < 0) {
+                    uprintf("%s: needs base %s or newer, and %s is %s: pkg upgrade %s\n", names[k], w, bn, bv, bn);
+                    ++bad;
+                }
+                free(s);
+            }
+            ++k;
+        }
     }
     if (!bad && !progress) uprintf("%s: every file is as it was installed\n", me);
     return bad ? 1 : 0;
@@ -2152,13 +2301,130 @@ static void up_add(char *name, int nonly, char **only, int deep) {
     add_plan(idx_st[j], 0, 0);
 }
 
-static int upgrade(int argc, char **argv, int i) {
-    char *names[MAXPKG], v[256], w[256], a[16];
+static void plan_upgrade(int argc, char **argv, int i) {
+    char *names[MAXPKG];
     int n, k;
-    nplan = 0;
     n = installed_all(names);
     k = 0;
     while (k < n) { up_add(names[k], argc - i, argv + i, 0); ++k; }
+}
+
+// ---------------------------------------------------------------- the base a package needs
+
+// A package's programs import names from base's libraries (/lib/*.c4s),
+// and a base older than they were built for may not have them: the loader
+// then refuses the program ("needs 'posix_memalign', which none of its
+// libraries has"). So a package says the oldest base that has all it
+// imports (needs-base:, tools/pkgabi.py), and the plan is held against the
+// base there will be: the one in the plan, else the one installed (under
+// ROOT). Too old, a newer base and what it needs (the kernel) go first.
+// A system with no record of its base -- a live disk, a blank target -- is
+// not held: nothing says which base it has.
+
+// the highest needs-base: of the plan into NEED, and whose into WHO: 1 if any
+static int plan_needs(char *need, char *who) {
+    char v[256];
+    int k;
+    need[0] = 0;
+    k = 0;
+    while (k < nplan) {
+        if (field(plan_st[k], "needs-base", v, 256) && v[0] && (!need[0] || vercmp(v, need) > 0)) {
+            ustrcpy(need, v);
+            field(plan_st[k], "name", who, 256);
+        }
+        ++k;
+    }
+    return need[0] != 0;
+}
+
+// the base there will be: the plan's, else the installed one. Its name into
+// NAME and version into V; 0 where there is none
+static int base_will(char *name, char *v) {
+    char p[256], *s;
+    int k;
+    k = 0;
+    while (k < nplan) {
+        field(plan_st[k], "provides", p, 256);
+        if (in_list(p, "base")) { field(plan_st[k], "name", name, 256); field(plan_st[k], "version", v, 256); return 1; }
+        ++k;
+    }
+    if (!installed_as("base", name) || !(s = installed(name))) return 0;
+    field(s, "version", v, 256);
+    free(s);
+    return v[0] != 0;
+}
+
+// is the answer to a [Y/n] question yes
+static int ask_yes() {
+    char ln[32], *p;
+    int n;
+    n = uread(STDIN, ln, 31);
+    if (n < 0) n = 0;
+    ln[n] = 0;
+    p = ln;
+    while (*p == ' ') ++p;
+    return *p != 'n' && *p != 'N';
+}
+
+// UP: the plan is an upgrade's (else an install's, of ARGV from I). 0 with
+// the plan as it should be, or -1 having said why not
+// a line for each package of the plan that needs a newer base than HAVE:
+// why base BNAME W goes first, or (-f) that it is installed without it
+static void base_why(char *bname, char *have, char *w) {
+    char v[256], n[256];
+    int k;
+    if (progress) return;
+    k = 0;
+    while (k < nplan) {
+        if (field(plan_st[k], "needs-base", v, 256) && v[0] && vercmp(v, have) > 0) {
+            field(plan_st[k], "name", n, 256);
+            if (force) uprintf("%s: warning: %s needs base %s or newer, and this system has %s %s: installed anyway (-f),\n"
+                               "  but its programs may not start until %s is upgraded (pkg upgrade %s)\n", me, n, v, bname, have, bname, bname);
+            else uprintf("%s: %s %s first: %s needs base %s (this system has %s)\n", me, bname, w, n, v, have);
+        }
+        ++k;
+    }
+}
+
+static int base_first(int up, int argc, char **argv, int i) {
+    char need[256], who[256], bname[256], have[256], w[256], msg[LINEW];
+    int k;
+    if (!plan_needs(need, who) || !base_will(bname, have) || vercmp(have, need) >= 0) return 0;
+    // -f: on anyway, as the install that showed the need was (mc on the base
+    // of 2026-12-16), but said
+    if (force) { base_why(bname, have, ""); return 0; }
+    ustpcpy(ustpcpy(ustpcpy(ustpcpy(ustpcpy(msg, "needs base "), need), " or newer, and this system has "), bname), " ");
+    ustrcat(msg, have);
+    k = find(bname, want_arch);
+    if (k >= 0) field(idx_st[k], "version", w, 256);
+    if (k < 0 || vercmp(w, need) < 0) {
+        ustrcat(msg, ": no repository has a new enough one");
+        if (k >= 0) { ustrcat(msg, " (the newest is "); ustrcat(msg, w); ustrcat(msg, ")"); }
+        return fail(who, msg, " (-f to install it anyway)");
+    }
+    // -y, -n and -P (the installer, the desktop: their -n plan shows base) go on
+    if (!yes && !dry && !progress) {
+        if (!someone()) { ustrcat(msg, ": pkg upgrade "); ustrcat(msg, bname); ustrcat(msg, " first, or -y to have it done first"); return fail(who, msg, " (-f to install it anyway)"); }
+        base_why(bname, have, w);
+        uprintf("  Upgrade %s to %s first (and what it needs, the kernel among them)? [Y/n] ", bname, w);
+        if (!ask_yes()) { ustrcat(msg, ": pkg upgrade "); ustrcat(msg, bname); ustrcat(msg, " first"); return fail(who, msg, " (-f to install it anyway)"); }
+    } else base_why(bname, have, w);
+    // base and what it needs, then the plan again after them
+    nplan = 0;
+    nvisit = 0;
+    up_add(bname, 0, 0, 0);
+    if (!base_will(bname, have) || vercmp(have, need) < 0) return fail(who, msg, ": base could not be planned before it");
+    if (up) plan_upgrade(argc, argv, i);
+    else if (plan_install(argc, argv, i) < 0) return 0 - 1;
+    return 0;
+}
+
+static int upgrade(int argc, char **argv, int i) {
+    char v[256], w[256], a[16], old[256], *s;
+    int k;
+    nplan = 0;
+    plan_upgrade(argc, argv, i);
+    if (base_first(1, argc, argv, i) < 0) return 1;
     if (!nplan) { if (!dry) fix_once(); if (!progress) uprintf("%s: nothing to upgrade\n", me); return 0; }
     if (dry) {
         k = 0;
@@ -2170,6 +2436,21 @@ static int upgrade(int argc, char **argv, int i) {
         return 0;
     }
     if (hold_back() < 0) return 1;
+    // at a terminal: what will be upgraded, and a yes first (-y: none asked;
+    // a script, ssh HOST pkg upgrade, -P: as before, on with no question)
+    if (!yes && !progress && someone()) {
+        uprintf("%s: %d package%s to upgrade:\n", me, nplan, nplan == 1 ? "" : "s");
+        k = 0;
+        while (k < nplan) {
+            field(plan_st[k], "name", v, 256); field(plan_st[k], "version", w, 256); field(plan_st[k], "arch", a, 16);
+            if ((s = installed(v))) { field(s, "version", old, 256); free(s); } else ustrcpy(old, "(new)");
+            uprintf("  %s:%s %s -> %s (%d KB)\n", v, a, old, w, kb_of(plan_st[k]));
+            ++k;
+        }
+        if (nheld) uprintf("  (%d more wait for the new kernel: after the restart, pkg upgrade again)\n", nheld);
+        uprintf("Upgrade %s? [Y/n] ", nplan == 1 ? "it" : "them");
+        if (!ask_yes()) { uprintf("%s: nothing upgraded\n", me); nheld = 0; return 0; }
+    }
     fix_once();
     kb_total = 0; kb_done = bytes_done = 0;
     k = 0;
@@ -2194,7 +2475,7 @@ static int am_root() {
 }
 
 static int usage() {
-    err("usage: pkg [-R ROOT] [--repo DIR]... [--arch ix32|ix64] [-P] [-n] [-f] [--no-recommends] COMMAND ...\n"
+    err("usage: pkg [-R ROOT] [--repo DIR]... [--arch ix32|ix64] [-P] [-n] [-y] [-f] [--no-recommends] COMMAND ...\n"
         "  install|add NAME[:ARCH]|FILE.pkg...   remove|del NAME...   upgrade [NAME...]   repair\n"
         "  list [-a]   search WORD   info NAME|FILE.pkg   files NAME   owner PATH   verify [NAME]\n");
     return 2;
@@ -2219,6 +2500,7 @@ int main(int argc, char **argv) {
         else if (!ustrcmp(argv[i], "--arch") && i + 1 < argc) ustrcpy(want_arch, argv[++i]);
         else if (!ustrcmp(argv[i], "-P") || !ustrcmp(argv[i], "--progress")) progress = 1;
         else if (!ustrcmp(argv[i], "-n")) dry = 1;
+        else if (!ustrcmp(argv[i], "-y")) yes = 1;
         else if (!ustrcmp(argv[i], "-f")) force = 1;
         else if (!ustrcmp(argv[i], "--no-recommends")) norec = 1;
         else return usage();

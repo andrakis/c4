@@ -325,10 +325,10 @@ cp src/c4ke/include/service.h $DISK/
 # ---- C4IX and its userland ------------------------------------------
 # modules compiled by 32-bit c4lc (its own preprocessor), linked by
 # the 32-bit c4rlink; userland links against libc4ix
-C4IX_MODS="boot console va host sl4b task sched vfs sys c4ke loader mmu blk ext2 net init"
+C4IX_MODS="boot console va host sl4b task sched vfs sys c4ke loader mmu mmap blk ext2 net init"
 # (vm and detach: the hypervisor's, which the page has too: its "C4PC
 # hypervisor" system, libjs/hv.js; vmd is vm under another name)
-C4IX_USER="hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui b4ke cc dmesg free mount umount df cp mkfs chmod shutdown reboot install setup ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter threadtest vm detach ln touch sntp mkfifo"
+C4IX_USER="hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui b4ke cc dmesg free mount umount df cp mkfs chmod shutdown reboot c4si setup ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter threadtest vm detach ln touch sntp mkfifo c4configure"
 # userland that also links libarc (gzip and tar): the root archive's unpacker
 C4IX_ARC_USER="tar gunzip crc32 splash persist pkg"
 # c4sp arena, in cells. 8000000 was a guess with no measurement behind
@@ -462,7 +462,7 @@ if [ ! -f $OUT/c4ix32.c4r ] || [ ! -f $PB/c4ix.c4r ] || \
     ./c4rlink32 -r .c4bb_ix_libc_iconv.c4o -o .c4bb_lib/libiconv.c4l > /dev/null
     keep .c4bb_ix_libc_iconv.c4o libc/iconv.c4o
     keep .c4bb_lib/libiconv.c4l lib/libiconv.c4l
-    say "libc's tests: libctest, pictest, unixtest, forktest, regextest, iconvtest, pthreadtest, nettest, randtest, ptytest, credtest, permtest, privtest, fdtest, boundtest, getpasstest"
+    say "libc's tests: libctest, pictest, unixtest, forktest, regextest, iconvtest, pthreadtest, nettest, randtest, ptytest, credtest, permtest, privtest, fdtest, mmaptest, pipetest, boundtest, getpasstest"
     # libctest exercises it (libjs/tests/test-libjs.sh compares its output)
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/libctest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-libctest.c4r > /dev/null
@@ -505,6 +505,12 @@ if [ ! -f $OUT/c4ix32.c4r ] || [ ! -f $PB/c4ix.c4r ] || \
     # fdtest: what each descriptor was opened for (docs/c4ix-users.md)
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/fdtest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-fdtest.c4r > /dev/null
+    # mmaptest: mmap, munmap, mprotect, msync, madvise (plan-mmap.md)
+    lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/mmaptest.c .c4bb_ix_u.c4o > /dev/null
+    ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-mmaptest.c4r > /dev/null
+    # pipetest: a pipe's 64 KB, EAGAIN, EPIPE and PIPE_BUF (docs/c4ix-files.md)
+    lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/pipetest.c .c4bb_ix_u.c4o > /dev/null
+    ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-pipetest.c4r > /dev/null
     # boundtest: what a program may not hand the kernel (docs/c4ix-users.md);
     # boundops.c has the VM's own opcodes, so no -fno-builtin
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/boundtest.c .c4bb_ix_u.c4o > /dev/null
@@ -526,6 +532,16 @@ if [ ! -f $OUT/c4ix32.c4r ] || [ ! -f $PB/c4ix.c4r ] || \
         keep .c4bb_ix_u.c4o user/$u.c4o
         keep $DISK/c4ix-$u.c4r bin/c4ix-$u.c4r
     done
+    # cedb, the code engine's database server (docs/codeengine.md): src/c4ix/ce's
+    # three modules, linked together (BUILD.B4K's names for their objects)
+    item cedb
+    for m in ce_ces1:ce_ces1 c4rx:ce_c4rx cedb:cedb; do
+        lc32 -c $C4IX_CELLS -O $G -c -D C4IX_SHARED -I src/c4ix/include src/c4ix/ce/${m%%:*}.c .c4bb_ix_${m##*:}.c4o > /dev/null
+        keep .c4bb_ix_${m##*:}.c4o user/${m##*:}.c4o
+    done
+    ./c4rlink32 .c4bb_ix_ce_ces1.c4o .c4bb_ix_ce_c4rx.c4o .c4bb_ix_cedb.c4o -l .c4bb_lib/libc4ix.c4s -o $DISK/c4ix-cedb.c4r > /dev/null
+    keep $DISK/c4ix-cedb.c4r bin/c4ix-cedb.c4r
+    rm -f .c4bb_ix_ce_ces1.c4o .c4bb_ix_ce_c4rx.c4o .c4bb_ix_cedb.c4o
     # vmd is vm, its argv[0] saying autostart (src/c4ix/user/vm.c)
     cp $DISK/c4ix-vm.c4r $DISK/c4ix-vmd.c4r
     keep $DISK/c4ix-vmd.c4r bin/c4ix-vmd.c4r
@@ -740,6 +756,9 @@ cp src/c4ix/include/c4ix_accel.h $DISK/c4ix_accel.h
 lc32 -c $C4IX_CELLS -O $G -P -I src/c4ix/include -I include -I . -D C4CC=1 -D __c4cc__=1 c4m.c $DISK/c4ix-c4m.c4r > /dev/null
 # what C4IX's own compilers are for (docs/c4ix-desktop.md, part three)
 cp src/c4ix/include/window.h $DISK/c4ix-window.h
+# configure's config.guess and config.sub (/usr/share/misc: c4configure)
+cp src/c4ix/misc/config.guess $DISK/c4ix-config.guess
+cp src/c4ix/misc/config.sub $DISK/c4ix-config.sub
 for f in README.txt hello.c bounce.c mouselock.c; do cp src/c4ix/examples/$f $DISK/c4ix-examples-$f; done
 # c4th, the Forth that compiles images to stdout (the C4IX shell's
 # redirection is its file write), with the sources it reads.
@@ -962,7 +981,7 @@ fi
 # these come after every source, objects before the libraries made from
 # them, and libraries before what links them. (In the same archive, not
 # a second one: vfsload unpacks each archive in its own task, at once.)
-say "the C4IX root archive, c4ix-root.tgz"
+say "the C4IX root archives, c4ix-root.tgz (minimal) and c4ix-dev.tgz (the whole tree)"
 ROOT=.c4bb_ix_root
 rm -rf $ROOT
 mkdir -p $ROOT/usr/lib $ROOT/usr/include
@@ -1000,14 +1019,63 @@ BUILT=$(cd $ROOT && {
 # and vfsload gives c4ix-root.tgz.date to the kernel (SYS_CLOCK 3), which
 # dates the system's lazy files by it: they have no time of their own.
 IMAGE_DATE=$(bash src/c4bb/tests/image-date.sh)
+# Two archives of this tree (plan-minroot). c4ix-dev.tgz is all of it, as
+# the one root archive was until 2026-12-18: init --dev boots with it
+# (DEV_ARCHIVES), and tools/c4ixtree.py cuts the src, devel and build
+# packages from it. c4ix-root.tgz, what every other boot unpacks, is the
+# minimal part: what cc needs (/usr/include, /usr/lib's static libraries),
+# /usr's README.md and LICENSE, and the examples the headers name -- half
+# a megabyte, where the whole is 33, which a 64 MB machine with no MMU and
+# no drive 1 could not hold. Its directories by name (--no-recursion), then
+# what is under each.
 tar --format=ustar --sort=name --mtime=@$IMAGE_DATE --owner=0 --group=0 --numeric-owner \
-    -C $ROOT -cf - usr --no-recursion $BUILT | gzip -9n > $DISK/c4ix-root.tgz
-echo $IMAGE_DATE > $DISK/c4ix-root.tgz.date
-# Its id, which C4IX's persist keeps with its unpacked copy on drive 1:
-# a boot whose archive has the same id unpacks that copy, not this
-# (src/c4ix/user/persist.c)
-sha256sum $DISK/c4ix-root.tgz | cut -c1-16 > $DISK/c4ix-root.tgz.id
+    -C $ROOT -cf - usr --no-recursion $BUILT | gzip -9n > $DISK/c4ix-dev.tgz
+MINDIRS=usr
+MINALL="usr/include usr/lib"
+for m in usr/README.md usr/LICENSE; do [ -f $ROOT/$m ] && MINALL="$MINALL $m"; done
+[ -d $ROOT/usr/src/c4ix/examples ] && { MINDIRS="$MINDIRS usr/src usr/src/c4ix"; MINALL="$MINALL usr/src/c4ix/examples"; }
+tar --format=ustar --sort=name --mtime=@$IMAGE_DATE --owner=0 --group=0 --numeric-owner \
+    -C $ROOT -cf - --no-recursion $MINDIRS --recursion $MINALL | gzip -9n > $DISK/c4ix-root.tgz
+# Each one's id, which C4IX's persist keeps with its unpacked copy on
+# drive 1: a boot whose archive has the same id unpacks that copy, not this
+# (src/c4ix/user/persist.c); and its date, the image's, which vfsload gives
+# the kernel from whichever of the two it unpacks
+for a in c4ix-root c4ix-dev; do
+    echo $IMAGE_DATE > $DISK/$a.tgz.date
+    sha256sum $DISK/$a.tgz | cut -c1-16 > $DISK/$a.tgz.id
+done
+# ... and /usr's sources, docs and top files as lazy files on the disk too
+# (c4ix.vfs.txt's usr/: hostdir(usr/)), as the games' and Busybox's are: the
+# IDE's Code tab, cat and cc find them on a boot of the minimal archive, and
+# nothing is read until it is opened. Not include/ and lib/, which the
+# archive has. A host's lazy file is stamped 0 (vfs.c), older than anything
+# made since the boot: a /build installed later (pkg install build) is newer
+# than these, and b4ke finds it up to date. c4pc's disk.tar leaves them out
+# (Makefile): a PC holds all of disk.tar in memory, and its CD has `src`
+rm -rf $DISK/usr
+mkdir -p $DISK/usr
+cp -a $ROOT/usr/. $DISK/usr/
+rm -rf $DISK/usr/include $DISK/usr/lib
 rm -rf $ROOT
+# What a boot of this disk is made of, as packages: every component the
+# installer offers here (c4ix-components.txt) but build, which only
+# c4ix-dev.tgz has. pkg counts each as installed when something depends on
+# it (pkg.c, provided): `pkg install build` installs build, not base and the
+# kernel again. c4pc's disk.tar has no usr/, and says src no more (Makefile)
+{ echo "# c4ix-provides.txt: the packages a boot of this disk is made of (pkg.c, provided)"
+  awk '/^name: /{print $2}' $DISK/c4ix-components.txt | grep -vx build; } > $DISK/c4ix-provides.txt
+
+# The disk's own package repository, /usr/share/pkgs (c4ix.vfs.txt's
+# hostdir(pkgs/), /etc/pkg.conf's first line): what `make disk-pkgs` put in
+# .c4pc/pkgs-disk (tools/mkpkg.py --disk-repo), the system's packages this
+# disk leaves out -- build, and src, devel and libc-tests for a system to
+# install -- so that pkg installs them on the page and under cli.js with no
+# network. None until that has run: pkg then says no repository has them
+rm -rf $DISK/pkgs
+if [ -f .c4pc/pkgs-disk/INDEX ]; then
+    mkdir -p $DISK/pkgs
+    cp -a .c4pc/pkgs-disk/. $DISK/pkgs/
+fi
 
 say "the games' sources, for the IDE's Code tab"
 # Each game on the disk brings its repository's text files (not data/),
@@ -1059,7 +1127,7 @@ say "the disk's manifest, sizes and index"
 # manifest for the web app's disk loader (recursive: some entries,
 # like src/c4ke/c4ke.c, are real subdirectories on purpose - see the
 # innerbench comment above); not the games' sources, which are lazy only
-(cd $DISK && find . -type f -not -name manifest.json -not -path './games/*' -not -path './ports/*' -not -path './third_party/*' | sed 's|^\./||') | \
+(cd $DISK && find . -type f -not -name manifest.json -not -path './games/*' -not -path './ports/*' -not -path './third_party/*' -not -path './usr/*' -not -path './pkgs/*' | sed 's|^\./||') | \
     awk 'BEGIN{printf "["} NR>1{printf ","} {printf "\"%s\"", $0} END{print "]"}' > $DISK/manifest.json
 
 # LAZY LOADING (docs/c4ix-desktop.md, part three). c4ix.sizes is a
@@ -1079,11 +1147,13 @@ say "the disk's manifest, sizes and index"
 # disk, after its own files and before the games' sources.
 UNPACKED=$(python3 -I src/c4bb/tests/unpacked.py sizes $DISK)
 (cd $DISK && { find . -type f -not -name manifest.json -not -name c4ix.sizes -not -name index.json -not -name c4ix.sizes.tmp \
-    -not -path './games/*' -not -path './ports/*' -not -path './third_party/*' -printf '%s %P\n' | sort -k2
+    -not -path './games/*' -not -path './ports/*' -not -path './third_party/*' -not -path './usr/*' -not -path './pkgs/*' -printf '%s %P\n' | sort -k2
     if [ -n "$UNPACKED" ]; then echo "$UNPACKED"; fi
     if [ -d games ]; then find games -type f -printf '%s %p\n' | sort -k2; fi
     if [ -d ports ]; then find ports -type f -printf '%s %p\n' | sort -k2; fi
-    if [ -d third_party ]; then find third_party -type f -printf '%s %p\n' | sort -k2; fi; }) > $OUT/.disk-sizes
+    if [ -d third_party ]; then find third_party -type f -printf '%s %p\n' | sort -k2; fi
+    if [ -d usr ]; then find usr -type f -printf '%s %p\n' | sort -k2; fi
+    if [ -d pkgs ]; then find pkgs -type f -printf '%s %p\n' | sort -k2; fi; }) > $OUT/.disk-sizes
 awk -v pfx="$HOSTDIRS" 'BEGIN { n = split(pfx, p, " ") }
     { name = substr($0, index($0, " ") + 1)
       for (i = 1; i <= n; i++) if (name == p[i] ".c4ix-dir") { print; next }   # one PREFIX in another too: ports/nano/syntax/
@@ -1093,10 +1163,10 @@ mv $DISK/c4ix.sizes.tmp $DISK/c4ix.sizes
 # index.json lists every file, and c4ix.sizes -- a lazy disk serves only
 # what its index names, and without the table vfsload falls back to
 # copying all. The games' sources have their hashes in it.
-python3 -I src/c4bb/tests/lazy-index.py $DISK $OUT/.disk-sizes games/ ports/ third_party/
+python3 -I src/c4bb/tests/lazy-index.py $DISK $OUT/.disk-sizes games/ ports/ third_party/ usr/ pkgs/
 python3 -I src/c4bb/tests/unpacked.py index $DISK
 # and the manifest again, so the eager loader sees c4ix.sizes too
-(cd $DISK && find . -type f -not -name manifest.json -not -path './games/*' -not -path './ports/*' -not -path './third_party/*' | sed 's|^\./||') | \
+(cd $DISK && find . -type f -not -name manifest.json -not -path './games/*' -not -path './ports/*' -not -path './third_party/*' -not -path './usr/*' -not -path './pkgs/*' | sed 's|^\./||') | \
     awk 'BEGIN{printf "["} NR>1{printf ","} {printf "\"%s\"", $0} END{print "]"}' > $DISK/manifest.json
 
 # ---- per-system disks -----------------------------------------------

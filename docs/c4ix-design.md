@@ -642,6 +642,31 @@ with nothing shown). On one CPU, a spinner at -3 beside one at 0 gets
   none names. Since c4lc has `float` and `double` (docs/c4-float.md),
   so has cc.
 
+- **`c99`** (2026-12-20, for `./configure` on C4IX: helios
+  `~/gate/plans/configure-investigation.md`): `cc` run as `/bin/c99` is
+  driven as gcc and POSIX's c99 are, and builds against libc: `a.out`
+  and `NAME.o`, inputs known by their suffix, `-E` (c4sc's `cpp` mode),
+  `-L`/`-l`, ar's archives (linked member by member, through c4rlink's
+  `--start-lib`), gcc's other flags taken and ignored, messages on stderr
+  and silence on success, and every program linked against
+  `/lib/libc.c4s` by c4rlink, so a call nothing defines fails the link, as
+  autoconf's function checks need. `/bin/ld` is c4rlink, where libtool
+  looks for a linker; `ar` is Busybox's (docs/busybox-port.md 2.8). The
+  flags and what each means are at the top of `cc.c`; `make
+  test-c4ix-c99` holds its answers to gcc's.
+
+- **`c4configure`** (2026-12-22, configure step 4): runs a package's
+  `./configure` as C4IX runs one. The package's `config.guess` and
+  `config.sub`, here or a directory down, are made `/usr/share/misc`'s,
+  upstream's with C4IX taught to them (`src/c4ix/misc`): the target is
+  `c4m32-unknown-c4ix` or `c4m64-unknown-c4ix`, the C4 VM's word size, since
+  the programs are the VM's on every host. `CONFIG_SHELL` and `SHELL` are
+  `/bin/ash` (configure runs `config.guess`, `config.status` and libtool with
+  `$SHELL`, and `/bin/sh` is C4IX's own), Busybox's tools come first on
+  `PATH` while it runs, and `CC` is `c99`. `uname` is Busybox's, in both
+  builds (`/bin/uname`): `-s` C4IX, `-m` c4m32 or c4m64, `-r` the kernel's
+  version, `-o` C4IX. `make test-c4ix-configure` holds them.
+
 - **c4m inside C4IX** (409e8c0, 2026-10-21): `/bin/c4m` is c4m.c built
   for the VM, lending its guest the outer machine's `FLT`, and the disk
   carries C4KE's kernel as `/usr/lib/c4ke.c4r`, so `cd /usr; c4m
@@ -684,11 +709,30 @@ with nothing shown). On one CPU, a spinner at -3 beside one at 0 gets
     patch that names a symbol, the program's table was scanned for its id and
     then each library's for its name. The loader now makes a table of the
     program's symbols by id, where a symbol's address is kept once found, and
-    each library has its exports in a hash by name, which a cached library
-    keeps (`mod_hash`). With no memory for either it scans as before. The
-    loops over the patches read them as words, with the segment's address
-    worked out once. The same load takes 24M cycles, and C4IX's own start to
-    its first command 46M, from 116M.
+    each library has its exports in a hash by name. With no memory for
+    either it scans as before. The loops over the patches read them as words,
+    with the segment's address worked out once. The same load takes 24M
+    cycles, and C4IX's own start to its first command 46M, from 116M.
+  - *Loads without the relocation* (2026-12-20, ~/gate/plans/plan-noreloc.md).
+    What was left of a big load was the relocation pass (vim: 22 M of its
+    36 M instructions) and the loader looking again at what it had seen.
+    - The pass is the host's where it can be: `CX_RELOC`, an op of C4IX's
+      accelerators (docs/accel.md 7), with the same loop in C (`reloc_c`)
+      where there are none. `--relocheck` (init) makes each pass both
+      ways and compares them.
+    - A library going into the cache keeps its exports' hash and its
+      data's patches apart (`mod_keep`): each task's copy of libc's data is
+      relocated from 760 patches, not a look at its 14,023.
+    - The pass notes where the symbol patches are, and the link goes to
+      them, not over every patch again.
+    - `mod_read` walks the symbols once (`mod_symwalk`): the table by id,
+      whether the image is `-fpic`, and its `__c4_needed` symbols, each
+      name told apart by its length first.
+    - vim now loads in 5.6 M (36 M before), Busybox 1.0 M (3.6 M), ls 0.14 M
+      (0.32 M), at 32 bits with the MMU; on the Pi's 7-10 M a second, vim
+      starts in well under a second. What is left is reading the code, the
+      symbol walk, the link's own work and the MMU's mapping. The kept
+      tables cost the kernel about 75 KB with four libraries cached.
   - *malloc* (2026-12-17). Every `malloc` was a trap into the kernel, and
     programs like glib's ask for thousands of small blocks. libc now takes
     chunks from the kernel (4 KB, doubling to 32) and gives blocks of up to
@@ -949,6 +993,8 @@ with nothing shown). On one CPU, a spinner at -3 beside one at 0 gets
     directory. The trap resumes it from a freshly forged frame
     (`sched_reload`) rather than from its trap registers, and the old
     stack, which the handler is standing on, is freed at the next trap.
+    Since kernel 1.1.0 (2026-12-23) a `#!` script runs its interpreter
+    (6.1, "#! scripts").
   - *`SYS_ENVIRON`*. The kernel keeps the environment execve passed
     (`env_vec`), and a spawned task gets a copy of its spawner's. libc's
     `getenv` reads it in on first use.
@@ -1361,10 +1407,10 @@ log was `/log/kernel`. `pin` and `nice` look where the shell does.
 |---|---|
 | `/bin` | the programs, `c4ix-NAME.c4r` as `NAME`; the toolchain; `sync` |
 | `/lib` | the shared libraries a program links with `-l` |
-| `/usr` | the repository, from the root archive: `/usr/src`, `/usr/include`, `/usr/lib` |
+| `/usr` | the repository: `/usr/include` and `/usr/lib` from the minimal root archive; `/usr/src`, `/usr/docs`, `/usr/libjs` lazy files on the libjs disk, or the `src` package (below, "The minimal root archive") |
 | `/usr/games/NAME` | each game, its data, and its settings and saved games (Doom, ROTT and Wolf3D change to it; Tyrian names it, `tyr-c4ix.c`) |
 | `/usr/games/bin` | each game's programs by name, ilinks into those directories, so `doom` runs from anywhere |
-| `/build` | what `b4ke -C /usr` makes, already made |
+| `/build` | what `b4ke -C /usr` makes, already made: the `build` package, or `--dev` |
 | `/etc` | the desktop's settings, `desktop.cfg`, `ide.cfg` and `notepad.cfg`; `desktop.apps`, the games' lines for Go > Games |
 | `/var/log/kernel` | the console, logged (`console.c`) |
 | `/var/persist` | persist's list of the tree as it booted |
@@ -1375,6 +1421,54 @@ there, in `/home` or in a game's folder (`/home/doom`, `/home/duke3d`,
 `/home/quake`, `/home/rott`, `/home/wolf3d`), where that game looks
 first (`libjs/uploads.js`, 2026-11-11; docs/c4ix-desktop.md part
 sixteen).
+
+### The minimal root archive (2026-12-18)
+
+Asked for (the user, 2026-12-18): "a minimal viable root archive -- just the
+essentials, along with the package manager for installing whatever else the
+user wants". Plan: helios ~/gate/plans/plan-minroot.md.
+
+The root archive was the repository and `/build`: 33 MB unpacked (8.4 MB
+gzipped), when the programs, /etc, the desktop and pkg itself were manifest
+entries already, lazy files read from the disk when first used. On a
+machine with no drive 1 -- `cli.js` without `-w`, c4pc from its CD, a
+hypervisor guest -- persist unpacks it into RAM, holding the gzip and the
+files at once, and a 64 MB machine with no MMU had stopped fitting it: the
+game tests printed "c4ix-root.tgz does not fit in this machine's 61 MB of
+heap" in what they compared.
+
+- **`c4ix-root.tgz` is what `cc` needs**: `/usr/include`, `/usr/lib`'s
+  `libc4ix.c4l` and `libarc.c4l`, `/usr/README.md`, `/usr/LICENSE` and
+  `/usr/src/c4ix/examples` -- 0.50 MB unpacked, 157 KB gzipped, at 32 bits
+  and 64. A 64 MB machine with no MMU and no drive has 2.3 MB of its heap in
+  use after the boot, where it ran out before; 32 MB boots too.
+- **`c4ix-dev.tgz` is the whole tree**, as the root archive was: the
+  minimal archive's files, the sources, docs and libjs under `/usr`, and
+  (32 bits) `/build`. The manifest names it as `DEV_ARCHIVES`; `init --dev`
+  (vfsload `-d`) unpacks it instead of `ARCHIVES`. One archive either way,
+  so that a drive 1 keeps it and reads it from there. The tests that
+  rebuild C4IX inside itself boot with it (test-c4ix-rebuild,
+  test-c4ix-smp, test-libjs's ixbuild, test-lazy-root). c4pc's `disk.tar`
+  and `disk64.tar` leave it out: a PC holds them whole in memory.
+- **`/usr`'s sources are lazy files on the libjs disk**: build-images.sh
+  copies them to the disk's `usr/`, and the manifest's `usr/:
+  hostdir(usr/)` lists them, as the games', the ports' and Busybox's are --
+  nothing is read until it is opened, and the IDE's Code tab, `cat` and
+  `cc` find them with no package. A host's lazy file is stamped 0, older
+  than anything made since the boot, so a `/build` installed later is
+  newer than its sources and b4ke finds it up to date. c4pc's disk.tar
+  leaves them out (17 MB of the PC's memory); there they are `pkg install
+  src`, from the CD.
+- **The rest is packages** (docs/c4ix-packages.md): `build` (/build, 32
+  bits), `libc-tests`, with `src` and `devel` as they were; `base` no
+  longer holds /build (21 MB unpacked before, 4.4 MB after).
+- **The libjs disk carries its own repository**, `/usr/share/pkgs`
+  (`make disk-pkgs`, hostdir(pkgs/)): build, src, devel and libc-tests,
+  so `pkg install build` needs no network on the page or under cli.js.
+  `c4ix-provides.txt` on the boot disk names the packages a boot of it is
+  made of, which pkg counts as installed when something depends on them:
+  `pkg install build` installs build alone, not base and the kernel over
+  the running system.
 
 ### Memory given back when tasks have gone (2026-11-05)
 
@@ -1935,6 +2029,8 @@ What the profiles found that is not cheap, or not low in risk:
       --desktop          the web page's boot: the root archive unpacks first,
                          with a loading screen, then the shell runs
                          "desktop &" and "top", as if they were typed
+      --dev              the whole tree (c4ix-dev.tgz: the sources and
+                         /build), not the minimal root archive
       -e CMD             the shell runs CMD first, as if it were typed
                          (up to four, after --desktop's own if both are given)
 
@@ -2132,9 +2228,16 @@ turns wildcards off.
 (execve's: an SSH login's `HOME`, `TERM` ...; `TERM=c4ix` from init) is its
 exported variables, and `export` adds to them. A program the shell starts
 gets the exported variables, and the `NAME=VALUE` words before its name
-(`uenviron_set` before `spawn`). `PATH` is where commands are looked for;
-the shell starts it at `/bin:/usr/bin:/usr/games/bin` whatever it was
-given.
+(`uenviron_set` before `spawn`). `PATH` is where commands are looked for.
+At the prompt, and in a login shell (its name starts with `-`), the shell
+starts it at `/bin:/usr/bin:/usr/games/bin` whatever it was given. A script
+and `sh -c` keep the `PATH` they were given, as POSIX's shell does
+(2026-12-23, the user's choice), so a `./configure` run with Busybox's tools
+first on `PATH` still has them in the shell it runs itself again in; one
+given no `PATH` starts at the default too. So `ssh host 'cmd'`, which
+Dropbear runs as `sh -c cmd`, has Dropbear's `PATH`: `/usr/bin:/bin`, or
+`/usr/sbin:/usr/bin:/sbin:/bin` for root. `/usr/games/bin` is not on it,
+while an `ssh host` login's prompt has it.
 
 **`PROMPT_COMMAND`** (2026-12-17), when it is set, is run before each prompt,
 as bash does, and `$?` is afterwards what it was. Midnight Commander's
@@ -2169,7 +2272,31 @@ runs in a shell of its own, `sh -c` with its text, which has the exported
 variables but not the rest, nor the functions. A builtin or function in a
 background pipeline runs in the foreground, as builtins always did.
 
-**Not there:** `$'...'`, `exec`, `trap`, `alias`, `readonly`, `getopts`,
+**`exec`** (2026-12-23), as POSIX has it, for autoconf's configure above all
+(`exec 5>>config.log`, `exec 6>&1`, `exec 7<&0 </dev/null`, and `exec
+$CONFIG_SHELL "$as_myself" "$@"` to run itself again in a better shell):
+
+- `exec` with only redirections makes them the shell's own descriptors from
+  then on: the copies saved to put them back are closed instead
+  (`rd_keep`). `NAME=VALUE` before it sets the shell's variable. In a `(
+  ... )` or `$(...)` they last to its end and are then put back, since that
+  runs in this shell and a forked subshell's would have gone with it. A
+  script's own descriptor is moved to the highest free one, 63 down, out of
+  the way of the 3 to 9 a script names for itself (configure's `(exec
+  3>&0)` probe), as bash keeps its at 255.
+- `exec CMD ARG...` replaces the shell (`SYS_EXECVE`). CMD is found as any
+  program is, and has the exported variables, the `NAME=VALUE` words
+  before `exec` and the redirections. The descriptors an earlier `exec`
+  kept go with it. In a `( ... )` or `$(...)`, CMD is run and that ends
+  there with CMD's status: exec there would otherwise replace the whole
+  shell, which it is part of. In a pipeline's stage or the background, CMD
+  is that stage.
+- When CMD is not there, it is "sh: exec: CMD: not found", status 127; when
+  it is there but will not run, 126 (EACCES says "permission denied", the
+  rest give the kernel's reason). A script ends with that status, as
+  POSIX's shell does; at the prompt the shell goes on.
+
+**Not there:** `$'...'`, `trap`, `alias`, `readonly`, `getopts`,
 `printf`, `command`, `type`, `ulimit`, `umask`, `times`, `fc`, job control
 (`fg`, `bg`, `%`-forms besides `kill`'s), `set -o`, `[[ ]]`,
 `[:alpha:]` classes, `$((x++))`, arrays, `$LINENO`, `PS1`. The shell's own
@@ -2196,6 +2323,77 @@ an empty word); shlang goes through the language above, a section at a
 time. `make test-ssh` checks the same through an SSH login: `ssh
 root@HOST 'echo "a  b" c'` prints `a  b c`, and a quoted `sshd add` line
 arrives whole.
+
+### #! scripts (2026-12-23, kernel 1.1.0)
+
+A file that begins `#!` is a script, and running it runs the interpreter its
+first line names, as Linux's `binfmt_script` does. Both ways of running a
+program do it: `SYS_EXECVE` (ash, Busybox, libc's `execv*`, an SSH login)
+and `SYS_SPAWN` (C4IX's `sh`, libc4ix's `spawn`). `loader_shebang`
+(`loader.c`) looks before `c4r_load` does, and hands it the interpreter
+instead. What the kernel starts itself (init's programs, `task_spawn`) is
+a program, never a script.
+
+- **The line** is in the file's first 128 bytes: `#!`, maybe blanks (spaces
+  and tabs), the interpreter's path, then after blanks one argument, the rest
+  of the line less the blanks that end it. So `#!/usr/busybox/mmu/bin/sed -f`
+  gives sed `-f`, and `#!/bin/x -a -b` gives one argument, `-a -b`, as on
+  Linux. A carriage return is part of the line, as on Linux too.
+- **The arguments** are `INTERP [ARG] PATH ARGV[1] ...`: PATH is the script
+  as the caller named it, and the caller's own `argv[0]` goes. `./t.sh x`
+  under `#! /bin/ash -e` is `/bin/ash -e ./t.sh x`.
+- **An interpreter may be a script itself.** The rewrite is done again on
+  the new argv, up to four scripts deep. A fifth is refused with ELOOP, so a
+  script that names itself, or two that name each other, stop at once.
+- **Who may run it.** The script needs an x bit for the caller (EACCES
+  otherwise; root needs one too, as for a program with a mode). The
+  interpreter is then loaded as any program is, its own x bit checked. Its
+  setuid and setgid bits count, the script's do not, as on Linux.
+- **The task** is named for the script, as Linux names it (`ps` shows
+  `t.sh`, not `ash`). Its `/proc/self/exe` is the interpreter's.
+- **What fails, and how**:
+
+  | case | execve's errno | spawn's answer (C4IX's `sh`) |
+  |---|---|---|
+  | the interpreter is not there | ENOENT | SPAWN_BAD: "cannot load", and the kernel's line "SCRIPT: its interpreter X is not there" |
+  | more than four scripts deep | ELOOP | SPAWN_BAD: "SCRIPT: scripts more than 4 deep" |
+  | no x bit on the script | EACCES | SPAWN_ACCES: "permission denied" |
+  | `#!` with no interpreter, or one past the 128 bytes | ENOEXEC | SPAWN_BAD: "no interpreter on its #! line" |
+  | the interpreter is no program | ENOEXEC (libc: the file is there) | SPAWN_BAD, the loader's own reason |
+
+  Spawn says SPAWN_BAD rather than SPAWN_NOENT for a missing interpreter:
+  `sh` would read SPAWN_NOENT as "no such command" and try its next
+  candidate name, when the script is there. The kernel logs why, and `sh`
+  prints the log's line ("sh: the kernel says: ...").
+- **Before 1.1.0** a script with `#!` was "not a .c4r" like any text. ash
+  then ran it itself (execve's ENOEXEC: a shell runs such a file as its own
+  script), whatever its line said, and C4IX's `sh` said "cannot load". Now
+  the line decides. A file without `#!` is as before: ash runs it, and
+  `sh` cannot.
+
+**configure runs directly** (2026-12-23). An autoconf script begins `#!
+/bin/sh`, and C4IX's `/bin/sh` is its own shell. Run directly, configure
+starts there, fails autoconf's POSIX probe (`$as_required`), looks along
+`/bin:/usr/bin:$PATH` for a better shell, finds `/bin/ksh` (Busybox's ash),
+and runs itself again in it with `exec $CONFIG_SHELL "$as_myself" "$@"`. From
+then on it is ash's, as under `c4configure`: `SHELL='/bin/ksh'` in
+config.log. Before `sh` had `exec` (6.1, "exec"), that exec was "sh: cannot
+find exec" and status 255. Before `#!` (1.1.0) ash ran a `./configure` itself,
+by its ENOEXEC fallback. So `export
+PATH=/usr/busybox/mmu/bin:/usr/busybox/bin:/bin; CC=c99 ./configure` in a
+package whose config.guess and config.sub know C4IX goes to the end, as
+`make test-c4ix-shexec` has pcre2's do. The `PATH` reaches ash because a
+script keeps the `PATH` it was given. `c4configure` is unchanged and still
+the short way: it puts C4IX's config.guess and config.sub in, sets `PATH`,
+`CC=c99` and `--disable-dependency-tracking`, and runs ash itself.
+
+**The test:** `make test-c4ix-shebang` (`src/c4pc/test-c4ix-shebang.sh`, in
+test-c4pc), at 32 and 64 bits. From ash and from C4IX's `sh` it runs a
+`#! /bin/ash -e` script with arguments, a `#!/usr/busybox/mmu/bin/sed -f`
+one on stdin and on a file, a script that runs both, and one whose
+interpreter is a script given an argument. Busybox's `env` then says each
+refusal's errno: a missing interpreter, a script that names itself, one with
+no x bit, an empty `#!` line and an interpreter past 128 bytes.
 
 ## 6.2 The C4KE compatibility layer (2026-08-05)
 

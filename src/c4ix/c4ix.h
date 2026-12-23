@@ -9,6 +9,18 @@
 #ifndef __C4IX_H
 #define __C4IX_H 1
 
+// ---- the kernel's version (configure step 4, 2026-12-22) ----
+// MAJOR.MINOR.PATCH, bumped by hand in the commit that changes a kernel
+// that is published: PATCH for a fix, MINOR when the system calls grow
+// (SYS_TOP: what pkg compares, /proc/version's calls) or programs can see a
+// change, MAJOR for what breaks them. The boot's first lines, /proc/version
+// (its first line, and version), uname -r and the kernel package's record
+// (tools/mkpkg.py reads it here; its --published refuses a kernel image
+// that changed under a version already out) say it. 1.0.0 is the first:
+// /proc/version had said release 1 since 2026-12-17, and the packages are
+// 1-c4.N. 1.1.0 (2026-12-23): #! scripts run (loader.c, loader_shebang).
+#define C4IX_VERSION "1.1.0"
+
 // ---- host detection (host.c) ----
 // __c4_info() bit values, mirroring c4m.c's C4I_* enum. boot.c refuses
 // a host without C4IX_I_C4M. (Plain c4 has no INFO opcode at all -- the
@@ -310,8 +322,15 @@ enum {
     // ids, not the real ones (access's, which a setuid program asks with).
     // 0, or -errno (EACCES, ENOENT ...)
     SYS_ACCESS = 301,
-    SYS_TOP = 302          // one past the last: sched_trap's range check
+    // mmap and the calls that go with it (mmap.c, plan-mmap.md): args[0] an
+    // MM_*, args[1] a record of six words, {addr, len, prot, flags, fd, off}
+    // for MM_MAP, {addr, len, prot or flags or advice} for the rest, as
+    // libc's mmap, munmap, mprotect, msync and madvise have them (Linux's
+    // numbers). MM_MAP: the map's address, or -errno; the rest 0 or -errno
+    SYS_MMAN = 302,
+    SYS_TOP = 303          // one past the last: sched_trap's range check
 };
+enum { MM_MAP = 0, MM_UNMAP = 1, MM_PROTECT = 2, MM_SYNC = 3, MM_ADVISE = 4 };
 enum { ACC_X = 1, ACC_W = 2, ACC_R = 4, ACC_EFFECTIVE = 512 };
 enum { CR_ID = 0, CR_GET = 1, CR_SETRESUID = 2, CR_SETRESGID = 3, CR_GETGROUPS = 4, CR_SETGROUPS = 5, CR_SEAT = 6,
        CR_NGROUPS = 32 };
@@ -522,9 +541,9 @@ struct vnode {
     int size;                  // bytes of data valid
     c4off e2size;              // a disk's file's whole size (ext2): size is what a word holds of it
     int cap;                   // bytes allocated
-    int rpos;                  // PIPE: read cursor into data
+    int rpos;                  // PIPE: where the next read starts (data a ring: vfs.c, "a pipe's bytes")
     int host;                  // HOSTFILE: the host descriptor
-    int waiters;               // PIPE: the first task blocked reading it (struct task *: sched_pipewake)
+    int waiters;               // PIPE: the first task blocked reading it, or writing it (struct task *: sched_pipewake)
     int writers;               // descriptions still open for write (a PIPE's end of file)
     struct vnode *next;        // sibling in the parent directory
     struct vnode *child;        // VN_DIR: first entry
@@ -581,9 +600,10 @@ struct vnode {
     // /proc's per-process entries (F8, vfs.c "/proc/N"): what it is (PX_*),
     // with host the process's id (and rpos an fd/N's N); 0 anything else
     int procx;
+    int mmaps;                  // shared maps of it (mmap.c): its reads and writes look at them
 };
 enum { PX_PIDDIR = 1, PX_FDDIR = 2, PX_STAT = 3, PX_STATUS = 4, PX_CMDLINE = 5,
-       PX_EXE = 6, PX_CWD = 7, PX_FD = 8, PX_SELF = 9 };
+       PX_EXE = 6, PX_CWD = 7, PX_FD = 8, PX_SELF = 9, PX_MAPS = 10 };
 
 struct file {
     struct vnode *vn;
@@ -696,10 +716,24 @@ int          vfs_isdir(struct vnode *vn);
 // gets a stable interface without seeing kernel pointers.
 int          vfs_direntry(struct vnode *dir, int index, char *name, int *isdir);
 struct vnode *vfs_pipe();
+// A pipe holds PIPE_CAP bytes at most, Linux's 64 KB; a write of PIPE_ATOM
+// (PIPE_BUF) or fewer goes in whole. A writer waiting for room is blocked
+// on the pipe with block_pos PIPE_WRITER (vfs.c, "a pipe's bytes")
+enum { PIPE_CAP = 65536, PIPE_ATOM = 4096, PIPE_WRITER = -1 };
+int          vfs_pipewrite(struct file *f, char *buf, int len, int over);   // bytes taken; 0 no room; -1 no reader
+int          vfs_pipereaders(struct vnode *vn);       // has it a reader
+int          vfs_piperoom(struct vnode *vn);          // bytes it has room for
+int          vfs_pipeok(struct vnode *vn);            // a writer waiting goes on: PIPE_ATOM of room, or no reader
 struct vnode *vn_hostfile(int host);
 int          vfs_fmay(struct file *f, int wr);                       // was it opened to be read, or written
 int          vfs_read(struct file *f, char *buf, int len);
 int          vfs_write(struct file *f, char *buf, int len);
+// a description of VN made, and one more reference to one, and one let go
+// of, for what the kernel keeps open itself (a map's file: mmap.c). vfs_fclose
+// is -1 where a disk's file it wrote could not be written back
+struct file *vfs_fopen(struct vnode *vn, int flags);
+void         vfs_fref(struct file *f);
+int          vfs_fclose(struct file *f);
 // A file on a disk (an ext2 one): its writes may go to the disk; and
 // those writes' metadata not committed while this is set (sys.c's steps
 // of one write but the last), then committed
@@ -1091,6 +1125,7 @@ struct task {
     int  argv_vec;             // char ** owned by this task, 0 if not owned
     int  argv_data;            // char *  backing store for the above
     int  ublocks;              // int * : its SYS_SBRK / malloc blocks (task_ualloc), freed with it
+    int  umaps;                // struct umap * : its maps (mmap.c), a root task's: a thread's are its leader's
     // The environment SYS_EXECVE gave it, "NAME=VALUE" strings ending in
     // 0, the kernel's copy (SYS_ENVIRON); a spawned child gets a copy.
     int  env_vec;
@@ -1550,6 +1585,7 @@ struct c4r_image {
 };
 
 int          c4r_load(char *path, struct c4r_image *img);
+int          loader_shebang(char **path, int *argc, char ***argv, char **blk);   // a #! script's interpreter and arguments (loader.c)
 void         c4r_unload(struct c4r_image *img);   // free all of it
 void         loader_switch(struct task *t);       // point -fpic libraries at t's data
 struct task *task_spawn(char *path, int argc, int argv);
@@ -1598,6 +1634,18 @@ enum { MMU_FK_READ = 1, MMU_FK_WRITE = 2, MMU_FK_FETCH = 4, MMU_FK_PRESENT = 8, 
 enum { C4IX_SIGSEGV = 11 };
 extern int mmu_on;
 extern int mmu_uoff;                   // the user window's base, or 0: user addresses are physical
+// The debugger's (loader.c): c4ix_dbg's words, filled by c4ix_dbg_init at
+// boot, and the functions a debugger stops at when a task's image is in
+// place and when a task dies (libjs/dbg-client.mjs)
+enum { DBG_MAGIC, DBG_VERSION, DBG_WORD, DBG_CPU_SELF, DBG_CPU_CUR, DBG_CPU_INTRAP, DBG_CPU_ID,
+       DBG_TASK_HEAD, DBG_T_NEXT, DBG_T_ID, DBG_T_STATE, DBG_T_NAME, DBG_T_EXE, DBG_T_MMDIR,
+       DBG_T_IMG_CODE, DBG_T_IMG_LIBS, DBG_T_IMG_NLIBS, DBG_T_PARENT, DBG_SHLIBS, DBG_SH_PATH,
+       DBG_SH_MOD, DBG_SH_NEXT, DBG_MOD_CODE, DBG_MOD_CODELEN, DBG_UOFF, DBG_T_VFPARENT,
+       DBG_LOADED, DBG_GONE, DBG_WORDS };                // the task the hook last had
+extern int c4ix_dbg[];
+void c4ix_dbg_init();
+void c4ix_dbg_loaded(struct task *t);
+void c4ix_dbg_gone(struct task *t);
 int  mmu_uva(int p);                   // a user region's memory as user mode sees it (else P)
 int  mmu_phys(int p);                  // ... and as it is in memory
 void mmu_init();                       // at boot: tables, and on
@@ -1633,6 +1681,47 @@ int  umalloc_stack(int n);             // umalloc, and a guard page below it
 int  mmu_ioperm(struct task *t, int bits);   // SYS_IOPERM
 void mmu_iopm(struct task *t);         // page 0 as T's ids have it now, on this CPU (U3)
 int  mmu_mapfrom(struct task *t, int va, int n);   // SYS_MAPFROM
+// mmap (mmap.c): SYS_MMAN's calls; T's maps written back where WB and they can
+// be, and let go of (its exit, execve, reaping); a fork's child given its
+// parent's (0: no memory); what a write of VN puts in its shared maps, and
+// what a read of it, a cut or a sync has written from them first; /proc/N/maps
+int  mm_sys(struct task *t, int op, int *w);
+void mm_drop(struct task *t, int wb);
+int  mm_fork(struct task *p, struct task *c);
+void mm_wrote(struct vnode *vn, c4off pos, char *buf, int n);
+void mm_reading(struct vnode *vn, c4off pos, int n);
+void mm_truncated(struct vnode *vn, c4off len);
+int  mm_sync();
+int  mm_maps_text(struct task *t, char *d, int cap);
+// ... under the window (plan-mmap.md M2): a page's entry bits from its map
+// (0 PROT_NONE, -1 none: a hole), its frame filled at its first use, and a
+// map of a file's pages made before a fork; and mmu.c's side: a map's region,
+// a page reached by the kernel, made at all, made empty again, its PROT
+int  mm_pgflags(struct task *t, int va);
+void mm_pgfill(struct task *t, int va, char *f);
+int  mm_prefork(struct task *t);
+void mm_pgout(int va, char *f);                // ... one of them going out from frame F
+int  mm_objspaces(int va, int **d, int max);
+// ... and a file's clean pages given back where swap is short, at a trap's
+// start (sched.c), at most each MM_SHED_MS: MM_SHED a time, read from the
+// file again as they are touched. mmu.c's side: one dropped, its views told
+enum { MM_SHED_MS = 10, MM_SHED = 64 };
+extern int mm_shedding, mm_shedwhen, mm_drops, mm_reads;
+void mm_shed(int now);
+int  mm_pgclean(int va, char *f);
+int  mmu_objdrop(int va);
+int  mmu_swapshort();   // the spaces an object's page may be in (mmu.c's swap and movers)
+int  mmu_window();
+int  mmu_mapregion(struct task *t, int n);
+int  mmu_objregion(int n, int at);
+int  mmu_objgrow(int va, int np);
+int  mmu_mapsplit(struct task *t, int va);
+void mmu_objfree(int va);
+void mmu_mapfree(struct task *t, int va);
+int  mmu_mapkern(struct task *t, int va);
+int  mmu_mapstate(struct task *t, int va);
+int  mmu_mapdrop(struct task *t, int va, int n);
+void mmu_mapprot(struct task *t, int va, int n, int fl);
 // A user task's memory. Without the MMU these are malloc and free.
 // umalloc: whole pages, the kernel's until mmu_adopt gives them to the
 // task they were made for (its stack, image, arguments); ufree gives such
@@ -1644,6 +1733,7 @@ int  mmu_mapfrom(struct task *t, int va, int n);   // SYS_MAPFROM
 // loader.c: the image being loaded is a user task's, relocated to the
 // addresses user mode sees (mmu_uva)
 extern int loader_uva;
+extern int loader_check;   // --relocheck: the host's relocation held to the C's (loader.c reloc_run)
 int  umalloc(int n);
 void ufree(int p);
 // ... T's region at P (where a fork's copies share the address, the one

@@ -26,6 +26,10 @@
 # the installer. --boot32, --boot64: what an installed disk's /boot holds for
 # GRUB to load, c4pc and the kernel, which make kernel-32 and kernel-64; base
 # depends on them, so pkg upgrade brings a new kernel (pkg.c, "the kernel").
+# --disk-repo DIR: the same again for the packages --disk-repo-names names
+# (each name's 32-bit package, and an arch all one of that name), the
+# repository the libjs disk carries as /usr/share/pkgs (build-images.sh,
+# make disk-pkgs, plan-minroot): what a boot of that disk leaves out.
 import argparse, fnmatch, gzip, hashlib, io, os, re, shutil, subprocess, sys, tarfile
 
 ap = argparse.ArgumentParser()
@@ -41,6 +45,10 @@ ap.add_argument('--root', default='.', help='the c4 tree (for games/NAME, ports/
 ap.add_argument('--boot32', action='append', default=[], metavar='FILE[=NAME]', help='a file of /boot, for kernel-32')
 ap.add_argument('--boot64', action='append', default=[], metavar='FILE[=NAME]', help='... and for kernel-64')
 ap.add_argument('--no-system', action='store_true', help='no system packages (base, busybox, desktop ...)')
+ap.add_argument('--disk-repo', help='a repository of the packages --disk-repo-names names, for the libjs disk')
+ap.add_argument('--disk-repo-names', default='build src devel libc-tests')
+ap.add_argument('--published', metavar='DIR', help='a published repository (its INDEX): a kernel whose image differs'
+                ' from the one published under the same version is refused (c4ix.h C4IX_VERSION: bump it)')
 ap.add_argument('descs', nargs='+')
 args = ap.parse_args()
 
@@ -227,7 +235,9 @@ def resolve(disk, kind, what, inpath, out):
 # package's; /var/lib/pkg); a path or a directory (ending in /)
 # (/etc/shadow: the passwords are the machine's, never a package's. Until
 # 2026-12-16 base had it by accident, root locked)
-never = {'/home/', '/root/', '/tmp/', '/proc/', '/mnt/', '/var/lib/pkg/', '/usr/lib/pkg/records/', '/etc/desktop.apps', '/etc/shadow'}
+never = {'/home/', '/root/', '/tmp/', '/proc/', '/mnt/', '/var/lib/pkg/', '/usr/lib/pkg/records/', '/etc/desktop.apps', '/etc/shadow',
+         # the disk's own repository (hostdir(pkgs/), plan-minroot): packages, never in one
+         '/usr/share/pkgs/'}
 def is_never(path):
     return any(path == n or (n.endswith('/') and path.startswith(n)) for n in never)
 
@@ -447,7 +457,31 @@ m = re.search(r'^\s*SYS_TOP\s*=\s*(\d+)', open(os.path.join(args.root, 'src', 'c
 if not m:
     die('src/c4ix/c4ix.h: no SYS_TOP')
 CALLS = m.group(1)
+# the kernel's version (c4ix.h's C4IX_VERSION, bumped by hand): the kernel
+# packages say it (kernel-version), and the SHA-256 of their kernel image
+# (kernel-image), which --published checks against a published repository's
+m = re.search(r'^#define C4IX_VERSION "([0-9]+\.[0-9]+\.[0-9]+)"', open(os.path.join(args.root, 'src', 'c4ix', 'c4ix.h')).read(), re.M)
+if not m:
+    die('src/c4ix/c4ix.h: no C4IX_VERSION')
+KVERSION = m.group(1)
+# a published repository's kernels, by name: their INDEX stanzas' fields
+_published = {}
+def published_kernels(d):
+    if d not in _published:
+        try:
+            text = open(os.path.join(d, 'INDEX')).read()
+        except OSError:
+            die(f'--published {d}: no INDEX there')
+        out = {}
+        for stz in text.split('\n\n'):
+            f = dict(l.split(': ', 1) for l in stz.splitlines() if ': ' in l and not l.startswith(' '))
+            if f.get('name', '').startswith('kernel-'):
+                out[f['name']] = f
+        _published[d] = out
+    return _published[d]
 not_packaged = {}
+base_ex = {}        # arch -> what base's libraries (/lib/*.c4s) export, this build's
+pkgabi = _load(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pkgabi.py'), 'pkgabi')
 boot = {'ix32': args.boot32, 'ix64': args.boot64}
 if not args.no_system:
     c4ixtree = _load(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'c4ixtree.py'), 'c4ixtree')
@@ -502,6 +536,12 @@ if not args.no_system:
                 if tmodes.get(path, 0) & 0o6000:
                     pk.modes[path] = tmodes[path]
         not_packaged[arch] = left
+        base_ex[arch] = set()
+        for ipath, src in bypkg['base'].files.items():
+            if pkgabi.is_lib(ipath):
+                c = pkgabi.read(src_bytes(src))
+                if c:
+                    base_ex[arch] |= c.exports
         # a link to a file of base's goes with it, in base (busybox's su and
         # passwd name base's busybox-suid, U4). Both are upgraded, and a pkg
         # from before 2026-12-17 takes them in any order: busybox first, it
@@ -530,6 +570,17 @@ if not args.no_system:
                 if not os.path.isfile(src):
                     die(f'{src} is not there, for kernel-{arch[2:]}')
                 kn.files['/boot/' + (name or os.path.basename(src))] = src
+            kn.st['kernel-version'] = KVERSION
+            for ipath, src in kn.files.items():
+                if re.search(r'/c4ix(32|64)\.c4r$', ipath):
+                    kn.st['kernel-image'] = hashlib.sha256(open(src, 'rb').read()).hexdigest()
+            # a kernel changed under a version already published: refused
+            if args.published:
+                pub = published_kernels(args.published).get(f'kernel-{arch[2:]}', {})
+                if pub.get('kernel-version') == KVERSION and pub.get('kernel-image') \
+                        and pub['kernel-image'] != kn.st.get('kernel-image'):
+                    die(f'kernel-{arch[2:]}: its image is not the one {args.published} has as {KVERSION}:'
+                        f' bump C4IX_VERSION in src/c4ix/c4ix.h')
         for pk in bypkg.values():
             for ipath in list(pk.links):
                 t, seen_t = pk.links[ipath], set()
@@ -554,6 +605,28 @@ for g in groups_txt:
         pk = Pkg(st, 'all', f'1-c4.{c4count}', c4time)
         pkgs.append(pk)
 
+# ---- needs-base: the oldest base whose libraries have every name a package's
+# programs import from them (tools/pkgabi.py; docs/c4ix-packages.md, "The base a
+# package needs"): the newest version pkgs/base-symbols.list gives those names,
+# this build's base for a name it has not. pkg upgrades base first where the
+# installed one is older; a pkg from before it reads no such key, and installs
+# as it always did (depends: is left alone: an old pkg would take "base>=V"
+# for a package no repository has, and refuse every upgrade)
+ABI_TABLE = pkgabi.read_table(os.path.join(args.root, 'pkgs', 'base-symbols.list'))
+for p in pkgs:
+    if p.arch not in base_ex or p.st['package'] in ('base', 'kernel'):
+        continue
+    imps = set()
+    for src in p.files.values():
+        b = src_bytes(src)
+        if b[:3] == b'C4R':
+            c = pkgabi.read(b)
+            if c and c.needed:
+                imps |= c.imports
+    v = pkgabi.needs_base(imps, base_ex[p.arch], ABI_TABLE.get(p.arch), f'1-c4.{c4count}')
+    if v:
+        p.st['needs-base'] = v
+
 names = {GUARD} | {p.name for p in pkgs} | {w for p in pkgs for w in p.st.get('provides', '').split()}
 for p in pkgs:
     for k in ('depends', 'recommends'):
@@ -566,8 +639,8 @@ def apps_of(p):
     return [line for cond, line in p.apps if cond is None or cond in apps_paths]
 
 # ---- writing them ----
-KEYS = ['name', 'version', 'arch', 'group', 'summary', 'description', 'depends', 'recommends', 'provides',
-        'restart', 'calls', 'size', 'licence', 'publish']
+KEYS = ['name', 'version', 'arch', 'group', 'summary', 'description', 'depends', 'needs-base', 'recommends', 'provides',
+        'restart', 'kernel-version', 'kernel-image', 'calls', 'size', 'licence', 'publish']
 
 def manifest(p, size):
     st = dict(p.st)
@@ -688,3 +761,10 @@ for arch, left in not_packaged.items():
         f.write(''.join(esc(x) + '\n' for x in left))
 if args.public:
     write_repo(args.public, [p for p in pkgs if p.st.get('publish', 'yes') == 'yes'])
+if args.disk_repo:
+    want = args.disk_repo_names.split()
+    sel = [p for p in pkgs if p.arch in ('ix32', 'all') and (p.name in want or p.name.rsplit('-', 1)[0] in want and p.arch == 'ix32')]
+    missing = [w for w in want if not any(p.name == w or p.name == w + '-32' for p in sel)]
+    if missing:
+        die(f'--disk-repo: no 32-bit package for {" ".join(missing)}')
+    write_repo(args.disk_repo, sel)

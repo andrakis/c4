@@ -371,6 +371,7 @@ int __c4ix_scanfp(char *text, int *dst, int isdouble);
 static void scan_store(int *dst, int size, unsigned int v) {
     if (size == 1) *(short *)dst = v;
     else if (size == 2) *(char *)dst = v;
+    else if (size == 3 && sizeof(int) == 8) *dst = v;   // ll: a word at 64 bits
     else if (size == 3) { dst[0] = v; dst[1] = (int)v < 0 ? -1 : 0; }
     else *dst = v;
 }
@@ -1108,6 +1109,10 @@ int setvbuf(FILE *f, char *buf, int mode, int size) {
     r = setvbuf__u(f, buf, mode, size);
     stdio_unlock(f);
     return r;
+}
+
+void setbuf(FILE *f, char *buf) {
+    setvbuf(f, buf, buf ? _IOFBF : _IONBF, BUFSIZ);
 }
 
 int fclose(FILE *f) {

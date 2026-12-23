@@ -10,7 +10,9 @@
 #  - tyrian holds none of Tyrian 2.1's data, and no menu line for it;
 #  - the packages' /usr/games/bin names are the disk manifest's, and
 #    their menu lines the disk's desktop.apps (less Tyrian 2.1's);
-#  - a planted private file stops the build: by name, and by SHA-256.
+#  - a planted private file stops the build: by name, and by SHA-256;
+#  - needs-base: (tools/pkgabi.py check): what each package imports from
+#    base is in the base it names, where that base is at hand.
 import gzip, hashlib, io, os, re, subprocess, sys, tarfile, tempfile
 
 argv = sys.argv[1:]
@@ -30,6 +32,8 @@ def run(extra_out, extra_pub, more=()):
         a[a.index('--public') + 1] = extra_pub
     if '--list' in a:
         i = a.index('--list'); del a[i:i + 2]
+    if '--disk-repo' in a:
+        i = a.index('--disk-repo'); del a[i:i + 2]
     # options after the descriptions: a later --deny-names wins over make's
     return subprocess.run([sys.executable, '-I', os.path.join(os.path.dirname(__file__), 'mkpkg.py')] + a + list(more),
                           capture_output=True, text=True)
@@ -170,7 +174,7 @@ sys.dont_write_bytecode = True   # no __pycache__ beside c4ixtree.py
 spec = importlib.util.spec_from_file_location('c4ixtree', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'c4ixtree.py'))
 c4ixtree = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(c4ixtree)
-NEVER = re.compile(r'^(/home/|/root/|/tmp/|/proc/|/mnt/|/var/lib/pkg/|/etc/desktop\.apps$|/etc/shadow$|/usr/games/sbk/|/usr/games/bin/sbk$|/usr/games/tyrian/data/|/usr/games/sbk$)')
+NEVER = re.compile(r'^(/home/|/root/|/tmp/|/proc/|/mnt/|/var/lib/pkg/|/etc/desktop\.apps$|/etc/shadow$|/usr/games/sbk/|/usr/games/bin/sbk$|/usr/games/tyrian/data/|/usr/games/sbk$|/usr/share/pkgs/)')
 DISK64 = opt('--disk64')
 for arch, disk in (('ix32', DISK32), ('ix64', DISK64)):
     if not disk or '--no-system' in argv:
@@ -225,7 +229,7 @@ for arch, disk in (('ix32', DISK32), ('ix64', DISK64)):
     check(not miss, f'{arch}: every one of the {len(tree)} paths the disk gives C4IX is in a package, or kept out'
           + (f': not {miss[:5]}' if miss else ''))
     badleft = sorted(x for x in left if not NEVER.match(x))
-    check(not badleft, f'{arch}: what no package has ({len(left)}) is only the person\'s, sbk\'s, Tyrian 2.1\'s data, /etc/shadow and /etc/desktop.apps'
+    check(not badleft, f'{arch}: what no package has ({len(left)}) is only the person\'s, sbk\'s, Tyrian 2.1\'s data, the disk\'s own repository, /etc/shadow and /etc/desktop.apps'
           + (f': not {badleft[:5]}' if badleft else ''))
     names = {st['name'] for st in idx}
     w = arch[2:]
@@ -241,6 +245,25 @@ for arch, disk in (('ix32', DISK32), ('ix64', DISK64)):
     want_sys = [f'{n}-{w}' for n in ('base', 'busybox', 'desktop', 'ssh', 'devel', 'src')]
     check(all(n in names for n in want_sys), f'{arch}: the system packages {", ".join(want_sys)}'
           + ('' if all(n in names for n in want_sys) else f': not {[n for n in want_sys if n not in names]}'))
+
+    # needs-base: (tools/pkgabi.py): base and the kernel say none; mc's names
+    # a version, which no pkg-new needs more than (an old pkg installs it)
+    nb = {st['name']: st.get('needs-base') for st in idx if st['arch'] == arch}
+    check(not nb.get('base-' + w) and not nb.get('kernel-' + w), f'{arch}: base-{w} and kernel-{w} need no base')
+    if 'mc-' + w in nb:
+        check(bool(nb['mc-' + w]), f'{arch}: mc-{w} says the base it needs ({nb["mc-" + w]})')
+
+# the lint: each package's programs import from base only what the base its
+# needs-base: names exports; that base is at hand where it is this build's,
+# or one of the sets kept here (PKG_ABI_BASES, else ~/c4pkgs's)
+import glob
+bases = os.environ.get('PKG_ABI_BASES')
+bases = bases.split() if bases is not None else sorted(glob.glob(os.path.expanduser('~/c4pkgs/2*Z-*/ix*/base-*.pkg')))
+r = subprocess.run([sys.executable, '-I', os.path.join(os.path.dirname(__file__), 'pkgabi.py'), 'check', OUT] + bases,
+                   capture_output=True, text=True)
+print(r.stdout.strip())
+check(r.returncode == 0, f'every package imports from base only what the base it names has ({len(bases)} older bases at hand)'
+      + ('' if r.returncode == 0 else ': ' + r.stderr.strip()[-300:]))
 
 print(f'test-pkgs-build: {"FAILED " + str(len(fails)) if fails else "OK"}')
 sys.exit(1 if fails else 0)

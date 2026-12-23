@@ -28,6 +28,13 @@ enum {
 	B_FILE_WRITE, B_SYS_WORDSIZE,
 	B_BITAND, B_BITOR, B_BITXOR, B_BITSHL, B_BITSHR,
 	B_CALLCC,
+	B_TABLE_NEW, B_TABLE_GET, B_TABLE_SET, B_TABLE_DEL,
+#if C4SP_SYSIO
+	// io:, net: and json: (sysio.h): the native build and /bin/c4sp
+	B_IO_READLINE, B_IO_READ, B_IO_WRITE, B_IO_GETENV, B_IO_EXIT,
+	B_NET_CONNECT, B_NET_SEND, B_NET_RECVLINE, B_NET_RECV, B_NET_CLOSE, B_JSON_QUOTE,
+	B_NET_LISTEN, B_NET_ACCEPT, B_IO_SLEEP,
+#endif
 	B__COUNT
 };
 
@@ -384,9 +391,109 @@ int *c4sp_load (int *form) {
 	return x;
 }
 
+#if C4SP_SYSIO
+void stdlib_bind (int *env, char *name, int type, int id);
+#include "src/c4sp/include/sysio.h"
+#endif
+
 // The builtin dispatcher. args is a cons list of evaluated arguments
 // (unevaluated for macros, but macros never reach here); env is the
 // caller's environment, used by the PROC_ENV builtins.
+// ---- table: ---------------------------------------------------------
+// (table:new), (table:get T KEY) -> the value or false, (table:set! T KEY
+// VALUE), (table:del! T KEY): a hashed table of string keys. c4lc's macros
+// are one (pp:macros): searched name by name in a list they were a third
+// of a compile of one of configure's checks (helios
+// ~/gate/plans/compiler-speed-investigation.md). A table is 256 buckets,
+// association lists of (KEY . VALUE), at the leaves of a tree of conses 8
+// deep, so the collector follows it as any list and only these functions
+// change it. A key is a string: table:get of anything else is false,
+// table:del! of it does nothing, table:set! of it is an error. A value of
+// nil reads as none. Nothing walks a table, so its hash never shows.
+int *table_tree (int d) {
+	int *l, *r;
+	if (!d) return 0;
+	l = table_tree(d - 1);
+	r = table_tree(d - 1);
+	return cons(l, r);
+}
+
+// the slot of KEY's bucket in T: 8 bits of its hash, 7 to go down by and
+// the last to pick A or B
+int *table_slot (int *t, int *k) {
+	char *s;
+	int h, i, n, d;
+	s = (char *)k[CELL_A];
+	n = k[CELL_B];
+	h = 5381;
+	i = 0;
+	while (i < n) { h = h * 33 + (s[i] & 255); ++i; }
+	h = (h ^ (h >> 8) ^ (h >> 16)) & 255;
+	d = 7;
+	while (d) {
+		if ((h >> d) & 1) t = (int *)t[CELL_B];
+		else t = (int *)t[CELL_A];
+		--d;
+	}
+	if (h & 1) return t + CELL_B;
+	return t + CELL_A;
+}
+
+int table_ok (int *t, int *k) { return cell_type(t) == T_CONS && cell_type(k) == T_STRING; }
+
+// whether string cell A holds the same bytes as string cell K
+int table_same (int *a, int *k) {
+	return a[CELL_B] == k[CELL_B] && !memcmp((char *)a[CELL_A], (char *)k[CELL_A], k[CELL_B]);
+}
+
+// KEY's (KEY . VALUE) in T, or 0
+int *table_pair (int *t, int *k) {
+	int *b, *p;
+	b = (int *)*table_slot(t, k);
+	while (b) {
+		p = (int *)b[CELL_A];
+		if (table_same((int *)p[CELL_A], k)) return p;
+		b = (int *)b[CELL_B];
+	}
+	return 0;
+}
+
+int *table_get (int *t, int *k) {
+	int *p;
+	if (!table_ok(t, k)) return 0;
+	p = table_pair(t, k);
+	if (p) return (int *)p[CELL_B];
+	return 0;
+}
+
+void table_set (int *t, int *k, int *v) {
+	int *p, *s;
+	if (!table_ok(t, k)) { c4sp_error("table:set! needs a table and a string"); return; }
+	p = table_pair(t, k);
+	if (p) { p[CELL_B] = (int)v; return; }
+	p = cons(k, v);
+	s = table_slot(t, k);
+	*s = (int)cons(p, (int *)*s);
+}
+
+void table_del (int *t, int *k) {
+	int *s, *b, *prev, *p;
+	if (!table_ok(t, k)) return;
+	s = table_slot(t, k);
+	b = (int *)*s;
+	prev = 0;
+	while (b) {
+		p = (int *)b[CELL_A];
+		if (table_same((int *)p[CELL_A], k)) {
+			if (prev) prev[CELL_B] = b[CELL_B];
+			else *s = b[CELL_B];
+			return;
+		}
+		prev = b;
+		b = (int *)b[CELL_B];
+	}
+}
+
 int *builtin_call (int id, int *args, int *env) {
 	int *a0, *a1, *a2, *x, *e;
 	int  n, len;
@@ -591,6 +698,10 @@ int *builtin_call (int id, int *args, int *env) {
 		*(int *)((char *)a0[CELL_A] + n) = a2[CELL_A];
 		return a0;
 	}
+	if (id == B_TABLE_NEW) return table_tree(8);
+	if (id == B_TABLE_GET) { x = table_get(a0, a1); return x ? x : bool_cell(0); }
+	if (id == B_TABLE_SET) { table_set(a0, a1, a2); return a0; }
+	if (id == B_TABLE_DEL) { table_del(a0, a1); return a0; }
 	if (id == B_STR_ALLOC) {  // (string:alloc n) -> n nul bytes
 		if (cell_type(a0) != T_INT || a0[CELL_A] < 0) { c4sp_error("string:alloc needs a size"); return 0; }
 		n = a0[CELL_A];
@@ -606,6 +717,14 @@ int *builtin_call (int id, int *args, int *env) {
 		if (n < 0) return cell_false;
 		len = write(n, (char *)a1[CELL_A], a1[CELL_B]);
 		close(n);
+		return bool_cell(len == a1[CELL_B]);
+#elif C4SP_C4IX
+		// /bin/c4sp: C4IX's own files, through libc4ix
+		pr_reset(); cell_write(a0, 0);
+		n = uopen(pr_term(), O_WR | O_CREATE | O_TRUNCATE);
+		if (n < 0) return cell_false;
+		len = write(n, (char *)a1[CELL_A], a1[CELL_B]);
+		uclose(n);
 		return bool_cell(len == a1[CELL_B]);
 #else
 		// The C4 VM has no write syscall, but under C4KE the kernel RAM
@@ -639,6 +758,9 @@ int *builtin_call (int id, int *args, int *env) {
 		c4sp_error("call/cc requires the CEK machine (not -R)");
 		return 0;
 	}
+#if C4SP_SYSIO
+	if (id >= B_IO_READLINE && id < B__COUNT) return sysio_call(id, args);
+#endif
 
 	c4sp_error("unknown builtin");
 	return 0;
@@ -722,4 +844,11 @@ void stdlib_init (int *env) {
 	stdlib_bind(env, "bit:shl", T_PROC, B_BITSHL);
 	stdlib_bind(env, "bit:shr", T_PROC, B_BITSHR);
 	stdlib_bind(env, "call/cc", T_PROC, B_CALLCC);
+	stdlib_bind(env, "table:new", T_PROC, B_TABLE_NEW);
+	stdlib_bind(env, "table:get", T_PROC, B_TABLE_GET);
+	stdlib_bind(env, "table:set!", T_PROC, B_TABLE_SET);
+	stdlib_bind(env, "table:del!", T_PROC, B_TABLE_DEL);
+#if C4SP_SYSIO
+	sysio_init(env);
+#endif
 }

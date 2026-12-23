@@ -306,8 +306,8 @@ int sc_ast (int argc, char **argv) {
 // adds the SMAP trailer (docs/c4-explorer.md 2.2). The code is the same
 // either way. -g0, no map, is the default.
 int sc_compile (int argc, char **argv) {
-	int *paths, *predefs, *ptail, *dtail, *e, *ast, *m, *out, *r;
-	int  opt, obj, usepp, cisc, fuse, fpu, inl, inlrep, conf, nobuiltin, pic, lines, msbf, uchar, senum;
+	int *paths, *predefs, *ptail, *dtail, *e, *ast, *m, *out, *r, *toks;
+	int  pass, opt, obj, usepp, cisc, fuse, fpu, inl, inlrep, conf, nobuiltin, pic, lines, msbf, uchar, senum;
 	char *in, *outname;
 
 	opt = obj = usepp = cisc = fuse = fpu = inl = inlrep = conf = nobuiltin = pic = lines = msbf = uchar = senum = 0;
@@ -398,23 +398,47 @@ int sc_compile (int argc, char **argv) {
 		L_pp_58paths = paths;
 		L_pp_58predefines(predefs);
 		if (c4sp_err) { printf("c4sc-host: %s\n", c4sp_err_msg); return 1; }
-		ast = L_pp_58file(mk_string(in));
+		toks = L_pp_58file(mk_string(in));
 	} else {
-		ast = L_lex_58file(mk_string(in));
+		toks = L_lex_58file(mk_string(in));
 	}
 	if (c4sp_err) { printf("c4sc-host: %s\n", c4sp_err_msg); return 1; }
-	ast = L_parse_58program(ast);
-	if (c4sp_err) { printf("c4sc-host: %s\n", c4sp_err_msg); return 1; }
-
-	if (opt) {
-		L_tree_58objmode = obj ? cell_true : cell_false;
-		L_tree_58inlining = inl ? cell_true : cell_false;
-		L_tree_58inlinereport = inlrep ? cell_true : cell_false;
-		ast = L_tree_58optimize(ast);
+	// twice when the first pass wanted a helper the parse left out, as
+	// only the unit's headers said double or long long (c4lc-parse's
+	// parse:lean): the second as before, the parser, the tree passes and
+	// the generator afresh, their switches set again (c4lc.lisp the same)
+	pass = 0;
+	while (1) {
+		ast = L_parse_58program(toks);
 		if (c4sp_err) { printf("c4sc-host: %s\n", c4sp_err_msg); return 1; }
+		if (opt) {
+			L_tree_58objmode = obj ? cell_true : cell_false;
+			L_tree_58inlining = inl ? cell_true : cell_false;
+			L_tree_58inlinereport = inlrep ? cell_true : cell_false;
+			ast = L_tree_58optimize(ast);
+			if (c4sp_err) { printf("c4sc-host: %s\n", c4sp_err_msg); return 1; }
+		}
+		m = L_gen_58module(ast);
+		if (c4sp_err) { printf("c4sc-host: %s\n", c4sp_err_msg); return 1; }
+		if (pass || !sc_true(L_gen_58needhelp)) break;
+		pass = 1;
+		sc_init_parse();
+		sc_init_tree();
+		sc_init_gen();
+		L_parse_58lean = cell_false;
+		L_gen_58objmode = obj ? cell_true : cell_false;
+		L_gen_58cisc = cisc ? cell_true : cell_false;
+		L_gen_58fuse = fuse ? cell_true : cell_false;
+		L_gen_58fpu = fpu ? cell_true : cell_false;
+		L_gen_58nobuiltin = nobuiltin ? cell_true : cell_false;
+		L_gen_58pic = pic ? cell_true : cell_false;
+		L_gen_58opt = opt ? cell_true : cell_false;
+		L_gen_58uchar = uchar ? cell_true : cell_false;
+		L_p_58lines = lines ? cell_true : cell_false;
+		L_p_58msbf = msbf ? cell_true : cell_false;
+		L_p_58uchar = uchar ? cell_true : cell_false;
+		L_p_58shortenums = senum ? cell_true : cell_false;
 	}
-	m = L_gen_58module(ast);
-	if (c4sp_err) { printf("c4sc-host: %s\n", c4sp_err_msg); return 1; }
 	if (opt) {
 		L_opt_58fuse_45on = fuse ? cell_true : cell_false;
 		m = L_c4opt_58optimize(m);

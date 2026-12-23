@@ -261,8 +261,11 @@ def main():
         out = m.cmd('sshd')
         check(out is not None and 'off at boot; not running' in out and 'no host key yet' in out,
               'sshd: off, no host key', f'sshd: {out!r}')
-        out, t_on, t_all = sshd_on(m, '', pw=PW)
-        if not check(out is not None, f'sshd on: asked for root\'s password (locked, no key), then on '
+        out = m.cmd('sshd on')
+        check(out is not None and 'no one could log in' in out and "root's password logins are off" in out,
+              'sshd on (default): root is keys-only, so it refuses when root has no key (decision 3)', f'sshd on: {out!r}')
+        out, t_on, t_all = sshd_on(m, ' --root-password', pw=PW)
+        if not check(out is not None, f'sshd on --root-password: asked for root\'s password (locked, no key), then on '
                      f'({t_on:.1f} s to "sshd: on", {t_all:.1f} s with its sync)', f'sshd on: {m.buf[-600:]!r}'):
             return
         times['on (password asked)'] = (t_on, t_all)
@@ -297,6 +300,43 @@ def main():
         out = m.cmd('cat /var/log/dropbear')
         check(out is not None and "Pubkey auth succeeded for 'root'" in out and "Password auth succeeded for 'root'" in out,
               '/var/log/dropbear has the password login and the key login', f'the log: {out!r}')
+        # sshd add -u USER (plan-users.md U6): a key goes to that user's
+        # own authorized_keys, owned by them, 0600; and a user may not add
+        # another user's key
+        m.cmd('adduser -D alice')
+        out = m.cmd(f'sshd add -u alice {PUB}')
+        check(out is not None and 'added to /home/alice/.ssh/authorized_keys' in out,
+              'sshd add -u alice: the key is added to her authorized_keys', f'add -u: {out!r}')
+        out = m.cmd('busybox ls -l /home/alice/.ssh/authorized_keys')
+        check(out is not None and re.search(r'^-rw-------\s+\d+\s+alice\s+alice\b', out, re.M),
+              '... owned by alice, 0600', f'ls -l: {out!r}')
+        out = m.cmd(f'su alice -c "sshd add -u root {PUB}"')
+        check(out is not None and 'only root' in out,
+              'sshd add -u root as alice: refused', f'add -u root: {out!r}')
+        # add -u must do the file work AS the target user: a symlink alice
+        # owns must not let root rewrite or hand her a file root can reach
+        # but she cannot (plan-users.md U6).
+        m.cmd('su alice -c "rm -f /home/alice/.ssh/authorized_keys; busybox ln -s /etc/shadow /home/alice/.ssh/authorized_keys"')
+        before = m.cmd('busybox ls -l /etc/shadow')
+        out = m.cmd(f'sshd add -u alice {PUB}')
+        check(out is not None and 'added' not in out,
+              'add -u alice, authorized_keys -> /etc/shadow: refused', f'symlink add: {out!r}')
+        after = m.cmd('busybox ls -l /etc/shadow; busybox grep -c ssh-ed25519 /etc/shadow')
+        check(before is not None and after is not None
+              and re.search(r'\broot\s+root\b', after) and '-rw-------' in after
+              and re.search(r'^0$', after, re.M),
+              '... /etc/shadow unchanged: root root 0600, no key written', f'before={before!r} after={after!r}')
+        m.cmd('su alice -c "rm -f /home/alice/.ssh/authorized_keys"')
+        # and ~/.ssh itself a symlink to /etc: add -u must not chmod it or
+        # plant a file there (plan-users.md U6, ~/.ssh -> /etc).
+        before2 = m.cmd('busybox ls -ld /etc')
+        m.cmd('su alice -c "rm -rf /home/alice/.ssh; busybox ln -s /etc /home/alice/.ssh"')
+        out = m.cmd(f'sshd add -u alice {PUB}')
+        after2 = m.cmd('busybox ls -ld /etc')
+        check(before2 is not None and after2 is not None and before2.strip() == after2.strip()
+              and 'added' not in (out or ''),
+              'add -u alice, ~/.ssh -> /etc: refused, /etc owner and mode unchanged', f'before={before2!r} after={after2!r} out={out!r}')
+        m.cmd('su alice -c "rm -f /home/alice/.ssh"')
     finally:
         m.off()
 

@@ -72,6 +72,7 @@ echo "  ---   the host key and root's password, for this test"
 ssh-keygen -q -t ed25519 -N '' -C c4ix-test-ssh -f $W/hostkey || bad "ssh-keygen"
 python3 $HERE/ssh-hostkey.py $W/hostkey $W/c4ix-sshkey && ok "host key $(ssh-keygen -lf $W/hostkey.pub | cut -d' ' -f2), in Dropbear's format" || bad "the key's conversion"
 PW=$(head -c 12 /dev/urandom | base64 | tr -d '/+=' | cut -c1-12)
+ALPW=Alice-$(head -c 9 /dev/urandom | base64 | tr -d '/+=' | cut -c1-9)
 printf 'root:%s:::::::\n' "$(openssl passwd -5 "$PW")" > $W/c4ix-shadow
 printf 'root:*:::::::\n' > $W/c4ix-shadow-locked
 cat > $W/askpass.sh <<EOF
@@ -302,12 +303,84 @@ nommu () {
     ok "no MMU: dropbear says it needs the MMU, and ends" || { bad "no MMU: $(grep -a -i 'fork\|dropbear' $m/console.txt | head -3)"; }
 }
 
+
+# non-root logins (plan-users.md U6): alice is made at the console, the
+# server runs with -g (root by key only), and she logs in by password and
+# by key as uid 1000, her pty is hers (0620), she cannot read /etc/shadow
+# or run vm, root's password is refused, and a group-writable
+# authorized_keys is refused.
+users () {
+  local bits=$1 run=$2 k=$3 base=$4 udp=$5 tcp=$6
+  local m=$W/users$bits guest qemu n st out apub
+  mkdir -p $m
+  echo "  ---   C4IX on $run ($bits-bit), non-root SSH logins (U6), ssh to 127.0.0.1:$tcp"
+  mkdrive $base $m/disk
+  ssh-keygen -q -t ed25519 -N '' -C c4ix-test-alice -f $m/aliceclient || { bad "$bits: alice's key"; return; }
+  apub="$(cat $m/aliceclient.pub)"
+  cat > $m/in.txt <<EOF
+adduser -D alice
+echo alice:$ALPW | chpasswd
+busybox mkdir -p /home/alice/.ssh
+echo $apub > /home/alice/.ssh/authorized_keys
+busybox chown -R alice:alice /home/alice/.ssh
+chmod 700 /home/alice/.ssh
+chmod 600 /home/alice/.ssh/authorized_keys
+dropbear -F -E -p 22 -g
+echo sshd-ended
+exit
+EOF
+  echo "[127.0.0.1]:$tcp $(cut -d' ' -f1,2 $W/hostkey.pub)" > $m/known_hosts
+  qemu-system-x86_64 -M none -nodefaults -display none \
+    -netdev user,id=u,net=10.4.0.0/24,host=10.4.0.254,dhcpstart=10.4.0.100,restrict=on,hostfwd=tcp:127.0.0.1:$tcp-10.4.0.2:22 \
+    -netdev dgram,id=c,local.type=inet,local.host=127.0.0.1,local.port=$((udp + 1)),remote.type=inet,remote.host=127.0.0.1,remote.port=$udp \
+    -netdev hubport,id=h0,hubid=0,netdev=u -netdev hubport,id=h1,hubid=0,netdev=c > $m/qemu.log 2>&1 &
+  qemu=$!
+  timeout -k 30 1800 $run -s --mmu -hz 200 -m 64 --net udp:$udp:$((udp + 1)) --net-id 1 -d $m/disk $k --dev < $m/in.txt > $m/console.out 2> $m/console.err &
+  guest=$!
+  n=0
+  while [ $n -lt 300 ] && kill -0 $guest 2> /dev/null && ! grep -qa "Not backgrounding" $m/console.out; do sleep 1; n=$((n + 1)); done
+  if ! grep -qa "Not backgrounding" $m/console.out; then bad "$bits: dropbear -g never listened (users)"; tail -5 $m/console.out; kill $guest $qemu 2> /dev/null; wait $guest $qemu 2> /dev/null; return; fi
+  ok "$bits: dropbear -g listens (root by key only)"
+
+  local C=(-F /dev/null -p $tcp -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$m/known_hosts
+           -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=120 -o LogLevel=ERROR)
+  local PWO=("${C[@]}" -o NumberOfPasswordPrompts=1 -o PreferredAuthentications=password -o PubkeyAuthentication=no)
+  local KYO=("${C[@]}" -o PreferredAuthentications=publickey -o PasswordAuthentication=no -i $m/aliceclient)
+  export SSH_ASKPASS=$PWD/$W/askpass.sh SSH_ASKPASS_REQUIRE=force C4_TRIES C4_PW
+  unset SSH_AUTH_SOCK DISPLAY
+
+  C4_TRIES=$m/t-apw C4_PW=$ALPW
+  out=$(ssh "${PWO[@]}" alice@127.0.0.1 id < /dev/null 2> $m/apw.err | tr -d '\r')
+  echo "$out" | grep -q 'uid=1000(alice)' && ok "$bits: alice logs in by password, uid 1000" || { bad "$bits: alice's password login: ${out:-$(head -1 $m/apw.err)}"; }
+  out=$(ssh "${KYO[@]}" alice@127.0.0.1 id < /dev/null 2> $m/aky.err | tr -d '\r')
+  echo "$out" | grep -q 'uid=1000(alice)' && ok "$bits: alice logs in by key, uid 1000" || { bad "$bits: alice's key login: ${out:-$(head -1 $m/aky.err)}"; }
+  out=$(script -qec "ssh -tt -F /dev/null -p $tcp -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$m/known_hosts -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=120 -o LogLevel=ERROR -o PreferredAuthentications=publickey -o PasswordAuthentication=no -i $m/aliceclient alice@127.0.0.1 'ls -l /dev/pts/; exit'" /dev/null 2> /dev/null | tr -d '\r')
+  echo "$out" | grep -qE 'crw--w---- +1 alice +tty ' && ok "$bits: alice's pty is hers, 0620" || bad "$bits: alice's pty: $(echo "$out" | grep -E '/dev/pts|pts/' | head -1)"
+  out=$(ssh "${KYO[@]}" alice@127.0.0.1 'busybox cat /etc/shadow 2>&1' < /dev/null | tr -d '\r')
+  echo "$out" | grep -qi 'permission denied' && ok "$bits: alice cannot read /etc/shadow" || bad "$bits: alice read shadow: $out"
+  out=$(ssh "${KYO[@]}" alice@127.0.0.1 'vm list 2>&1' < /dev/null | tr -d '\r')
+  echo "$out" | grep -qiE 'permitted|only root|must be root|root' && ok "$bits: alice cannot run vm" || bad "$bits: alice vm: $out"
+  C4_TRIES=$m/t-rpw C4_PW=$PW
+  ssh "${PWO[@]}" root@127.0.0.1 id < /dev/null > $m/root.out 2> $m/root.err; st=$?
+  { [ $st != 0 ] && ! grep -q 'uid=0' $m/root.out; } && ok "$bits: root's password is refused (dropbear -g)" || bad "$bits: root logged in by password despite -g: $(cat $m/root.out)"
+  # a group/other-writable authorized_keys: Dropbear refuses it
+  ssh "${KYO[@]}" alice@127.0.0.1 'chmod 666 /home/alice/.ssh/authorized_keys' < /dev/null 2> /dev/null
+  ssh "${KYO[@]}" alice@127.0.0.1 id < /dev/null > $m/gw.out 2> $m/gw.err; st=$?
+  { [ $st != 0 ] && ! grep -q 'uid=1000' $m/gw.out; } && ok "$bits: a group-writable authorized_keys is refused" || bad "$bits: writable keys still logged in: $(cat $m/gw.out)"
+
+  kill $guest 2> /dev/null
+  n=0; while [ $n -lt 20 ] && kill -0 $guest 2> /dev/null; do sleep 1; n=$((n + 1)); done
+  kill -9 $guest 2> /dev/null; kill $qemu 2> /dev/null; wait $guest $qemu 2> /dev/null
+}
+
 rm -f $W/login-times.txt $W/kex-times.txt
 for b in ${SSH_BITS:-32 64}; do
   case $b in
   32) [ "${SSH_ONLY:-}" = leave ] || { machine 32 ./c4pc-host $IMAGES/c4ix32.c4r $IMAGES/disk 7431 7430; nommu; }
+      [ "${SSH_ONLY:-}" = leave ] || users 32 ./c4pc-host $IMAGES/c4ix32.c4r $IMAGES/disk 7435 7436
       leavers 32 ./c4pc-host $IMAGES/c4ix32.c4r $IMAGES/disk 7433 ;;
   64) [ "${SSH_ONLY:-}" = leave ] || machine 64 ./c4pc-host64w .c4pc/disk64/c4ix.c4r .c4pc/disk64 7441 7440
+      [ "${SSH_ONLY:-}" = leave ] || users 64 ./c4pc-host64w .c4pc/disk64/c4ix.c4r .c4pc/disk64 7445 7446
       leavers 64 ./c4pc-host64w .c4pc/disk64/c4ix.c4r .c4pc/disk64 7443 ;;
   esac
 done

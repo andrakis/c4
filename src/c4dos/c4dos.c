@@ -1249,13 +1249,15 @@ enum { INBUFMAX = 4096 };
 // Hooks never run inside a hook (g_idling): a hook that waits for
 // something by calling idle() itself gets -1.
 //
-// The nonblocking console is /dev/stdin opened with O_NONBLOCK (the disk
-// controller's DISK_FLAGS, libjs's devices.js and c4pc's dev.c alike): the
-// same keyboard queue and line discipline as fd 0, but a read with no line
-// yet answers -1 at once, and the end of input still answers 0. It needs
-// the clock (the nap, USLP, is the clock builds'), so the clockless build
-// has no idle loop at all, and registering a hook there changes nothing.
-enum { BB_FLAGS = 0x138, BB_NONBLOCK = 2048 };
+// The nonblocking console is /dev/stdin opened with O_NONBLOCK, OPEN's own
+// mode argument (the OPEN opcode puts it in the disk controller's
+// DISK_FLAGS itself, on libjs's c4m.js and c4pc's engine.c alike, as
+// C4IX's console.c opens it): the same keyboard queue and line discipline
+// as fd 0, but a read with no line yet answers -1 at once, and the end of
+// input still answers 0. It needs the clock (the nap, USLP, is the clock
+// builds'), so the clockless build has no idle loop at all, and
+// registering a hook there changes nothing.
+enum { BB_NONBLOCK = 2048 };
 int *g_idle_fn;          // code address per hook, 0 free
 int *g_idle_ctx;         // ... its argument
 int *g_idle_img;         // ... the image that registered it
@@ -1772,9 +1774,7 @@ int dos_api_idleadd (int fn, int ctx) {
   ++g_idle_n;
 #if C4DOS_CLOCK
   if (g_confd < 0) {
-    *(int *)BB_FLAGS = BB_NONBLOCK;
-    g_confd = open("/dev/stdin", 0);
-    *(int *)BB_FLAGS = 0;
+    g_confd = open("/dev/stdin", BB_NONBLOCK);
     if (g_confd < 0) g_confd = 0 - 1;
   }
 #endif

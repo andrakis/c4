@@ -344,7 +344,16 @@
 			(begin
 				(define hd (g:lookup n g:llsrc))
 				(if hd (g:llreg (g:second hd))
-				(g:die (+ "undefined identifier: " n))))))))))
+				;; a helper the first pass left out (c4lc-parse's
+				;; parse:lean): say so, and go on with it as an undefined
+				;; function, a variadic prototype, so that the pass ends;
+				;; the drivers throw this module away and compile again
+				(if (if (g:llname? n) (if parse:leanfp true parse:leanll) false)
+					(begin
+						(set! gen:needhelp true)
+						(g:protopass (list (list 'proto g:INT n (list) true nil nil nil)))
+						(g:lookup n g:syms))
+				(g:die (+ "undefined identifier: " n)))))))))))
 
 ;; c4cc's full library table: keyword order maps onto opcodes OPEN..FLT
 (define g:syscalls '(
@@ -1562,7 +1571,12 @@
 ;; a helper called with ARGS; its value is of type ty
 (define g:fpcall (lambda (name args ty)
 	(begin
-		(g:call (+ (list 'call name) args))
+		;; a helper the lean first pass left out (c4lc-parse's
+		;; parse:leanfp): no call, which would need its types, only the
+		;; word that the unit is to be compiled again; the type is the call's
+		(if (if parse:leanfp (if (g:lookup name g:syms) false (not (g:lookup name g:llsrc))) false)
+			(set! gen:needhelp true)
+			(g:call (+ (list 'call name) args)))
 		(set! g:ty ty))))
 
 ;; -mfpu: the opcode a helper would have reached, without the helper. Each of them is a
@@ -2010,6 +2024,9 @@
 ;; helpers in (g:prepass sees __c4f_add); a unit without them never asks
 ;; what type an expression is on their account
 (define g:fpon false)
+;; this pass wanted a helper c4lc-parse left out (parse:lean): the drivers
+;; compile the unit again with the helpers spliced in
+(define gen:needhelp false)
 ;; a return statement, its value converted to the function's type
 (define g:fpstmt (lambda (s)
 	(if (if (= (head s) 'return) (if (= (g:second s) nil) false true) false)
@@ -5193,6 +5210,7 @@
 		(set! g:llsrc (list))
 		(set! g:llsyms (list))
 		(set! g:fpon false)
+		(set! gen:needhelp false)
 		(set! g:rows (list))
 		(set! g:frames (list))
 		(set! g:fid 0)
@@ -5201,6 +5219,9 @@
 		(g:sysinit g:syscalls)
 		(g:structpass (tail ast))
 		(g:prepass (tail ast))
+		;; the float helpers left out (parse:leanfp): float code as it was
+		;; with them there, their calls, not FPU opcodes of its own
+		(if parse:leanfp (set! g:fpon true) nil)
 		(g:protopass (tail ast))
 		(g:datapass (tail ast) (list))
 		(g:decls (tail ast))

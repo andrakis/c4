@@ -40,11 +40,17 @@
 #define DROPBEAR_SFTPSERVER 1
 #define SFTPSERVER_PATH "/bin/sftp-server"
 
-/* Every login is root: C4IX's kernel has no users (plan-ssh.md section 5,
- * until U). Dropbear then logs in only as the user it runs as, and has no
- * privileges to drop (DROPBEAR_SVR_DROP_PRIVS follows this; it would want
- * setresgid, which C4IX's libc has not). */
-#define DROPBEAR_SVR_MULTIUSER 0
+/* Users log in as themselves (plan-users.md U6): C4IX now has users
+ * (U1-U4), so Dropbear's server, running as root, switches to the user it
+ * authenticates -- svr-auth.c's svr_switch_user does setgid, initgroups and
+ * setuid after the fork, in multiuser mode, whatever DROP_PRIVS is.  We keep
+ * upstream's DROP_PRIVS (defaults to MULTIUSER, so on): it needs setresgid,
+ * which U1's libc has (HAVE_SETRESGID below).  Its one extra job -- keeping a
+ * utmp/wtmp group to write login records -- is dormant: C4IX has no "utmp"
+ * group or wtmp yet (plan-users.md U8), so getgrnam("utmp") returns NULL and
+ * Dropbear carries on without it. */
+#define DROPBEAR_SVR_MULTIUSER 1
+#define HAVE_SETRESGID 1
 
 /* Host and user keys: ed25519 only */
 #define DROPBEAR_RSA 0

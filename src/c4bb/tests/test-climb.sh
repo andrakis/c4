@@ -38,7 +38,7 @@
 # nothing: on a medium, written by the system that made them (`tar c`,
 # `save`) and read by the one that links them (`tar x 2:objs.tar`). The
 # host packs nothing; it only puts disks in drives. And the link
-# machine's b4ke runs the WHOLE c4ix.b4k, so "16 skipped" is the check
+# machine's b4ke runs the WHOLE c4ix.b4k, so "N skipped" (N: SHARES' modules) is the check
 # that every module arrived -- one left out of every share would be
 # compiled there instead, and fail that count.
 #

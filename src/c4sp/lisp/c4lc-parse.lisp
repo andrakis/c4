@@ -4641,7 +4641,8 @@ static int __c4fp_hw() {
 ;; tree passes in every compile, though the generator compiles only the
 ;; helpers a unit calls (helios ~/gate/plans/compiler-speed-investigation.md,
 ;; section 9). Now when only the headers say so -- no token of the unit's
-;; own file (file 0) does -- this first pass leaves them out, still
+;; own files (any not included with <...>) does -- this first pass leaves
+;; them out, still
 ;; numbering their files as the splice did; the generator sets
 ;; gen:needhelp if it wants one anyway, and the drivers (c4lc.lisp,
 ;; c4sc's body.h) then compile the unit again as before, parse:lean false.

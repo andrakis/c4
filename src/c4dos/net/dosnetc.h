@@ -27,3 +27,14 @@ int dn_recv_until(int s, char *buf, int len, int deadline);   // deadline 0: non
 int dn_shutdown(int s);
 int dn_state(int s, int *out);                     // NETST_WORDS
 int dn_drain(int s, int ms);
+// a connection read a line at a time (N4)
+enum { DN_RDBUF = 2048 };
+struct dn_rd { int s, pos, len, end; char b[DN_RDBUF]; };
+void dn_rd_init(struct dn_rd *r, int s);
+int dn_rd_line(struct dn_rd *r, char *line, int max, int deadline);   // length; -1 end, NET_TIMEDOUT, -3 too long
+int dn_rd_read(struct dn_rd *r, char *buf, int len, int deadline);    // bytes, 0 end, NET_TIMEDOUT, -1
+// POSIX cksum
+void dn_cksum_init(int *crc);
+void dn_cksum_add(int *crc, char *p, int n);
+int dn_cksum_end(int *crc, int len);
+int dn_cksum_file(char *name, int *sum, int *len);

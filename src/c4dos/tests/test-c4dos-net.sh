@@ -39,6 +39,12 @@
 # tree's ./c4pc-host (32-bit words: make c4pc-host), or C4PC_HOST: C4DOS there
 # (10.4.0.7) and C4DOS under cli.js (10.4.0.6) on one cable -- NET.SYS's
 # banner, PING, 1 MB each way with the cksum checked at both ends.
+# N4, FTP between two C4DOS machines (10.4.0.6 serves, 10.4.0.7 asks):
+#   - FTPD as it starts, read-only and anonymous: ls, dir, get of 1 MB (its
+#     cksum the file's), and a put refused;
+#   - FTPD -w: a put that comes (to its RAM disk), and ls and size of it;
+#   and FETCH from C4IX's httpd in the C4IX leg (its 1 MB's cksum, a 404,
+#   -I's headers).
 # make test-c4dos-net builds c4dos32.c4r and .dosnet first.
 set -u
 cd "$(dirname "$0")/../../.."
@@ -49,7 +55,7 @@ ok()  { echo "test-c4dos-net: $1 OK"; }
 bad() { echo "test-c4dos-net: $1 FAILED"; [ -n "${2:-}" ] && printf '%s\n' "$2" | tail -25 | sed 's/^/  /'; fail=1; }
 has() { grep -qF -- "$2" <<<"$1"; }
 
-for f in c4dos32.c4r .dosnet/NET.SYS .dosnet/ifconfig.c4r .dosnet/ipconfig.c4r .dosnet/ping.c4r .dosnet/nslookup.c4r .dosnet/dhcp.c4r .dosnet/nc.c4r .dosnet/netstat.c4r; do
+for f in c4dos32.c4r .dosnet/NET.SYS .dosnet/ifconfig.c4r .dosnet/ipconfig.c4r .dosnet/ping.c4r .dosnet/nslookup.c4r .dosnet/dhcp.c4r .dosnet/nc.c4r .dosnet/netstat.c4r .dosnet/fetch.c4r .dosnet/ftp.c4r .dosnet/ftpd.c4r; do
   [ -f "$f" ] || { echo "test-c4dos-net: $f is missing (make test-c4dos-net builds it)"; exit 1; }
 done
 
@@ -188,10 +194,10 @@ if [ -n "$I" ] && [ -f "$I/c4ix32.c4r" ] && [ -d "$I/disk" ]; then
   sum=$(printf '%08x' "$(cksum < "$T/n3x/BIG.BIN" | cut -d' ' -f1)")
   # C4DOS listens with the file, then for it back; C4IX fetches it, pings
   # (C4DOS at its prompt meanwhile, then listening again), sends it back
-  ( { printf 'NC -v -f BIG.BIN -l 7000\nNC -v -d -c -l 7001\nNETSTAT\n'; sleep 150; printf 'EXIT\n'; } \
+  ( { printf 'NC -v -f BIG.BIN -l 7000\nNC -v -d -c -l 7001\nPING -c 3 10.4.0.7\nFETCH -q -v http://10.4.0.7:8080/in.bin\nFETCH http://10.4.0.7:8080/nope\nFETCH -I http://10.4.0.7:8080/in.bin\nNETSTAT\n'; sleep 150; printf 'EXIT\n'; } \
     | timeout 300 node libjs/cli.js -d "$T/n3x" --net udp:$P1:127.0.0.1:$P2 --net-id 5 "$T/n3x/c4dos32.c4r" > "$T/n3x.out" 2>&1 ) &
   D=$!
-  x=$(printf 'nc 10.4.0.6 7000 > /tmp/in.bin < /dev/null\nping -c 3 10.4.0.6\nnc 10.4.0.6 7001 < /tmp/in.bin\nexit\n' \
+  x=$(printf 'nc 10.4.0.6 7000 > /tmp/in.bin < /dev/null\nping -c 3 10.4.0.6\nnc 10.4.0.6 7001 < /tmp/in.bin\nhttpd -p 8080 -d /tmp\nping -c 20 10.4.0.6\nexit\n' \
     | timeout 300 node libjs/cli.js --mmu -d "$I/disk" --net udp:$P2:127.0.0.1:$P1 --net-id 6 "$I/c4ix32.c4r" 2>&1)
   kill $D 2>/dev/null; wait $D 2>/dev/null
   d=$(cat "$T/n3x.out")
@@ -207,6 +213,11 @@ $x"
   rate=$(grep -o "0 bytes sent, 1048576 received in [0-9]* ms ([0-9]* KB/s)" <<<"$d" | head -1)
   [ -n "$rate" ] && echo "test-c4dos-net: (C4IX to C4DOS, 1 MB: $rate)"
   has "$x" "3 packets transmitted, 3 received" && ok "C4IX pings C4DOS" || bad "C4IX pings C4DOS" "$x"
+  has "$d" "FETCH: 1048576 bytes in" && has "$d" "cksum $sum 1048576" && ok "FETCH: 1 MB from C4IX's httpd, its cksum the file's" || bad "FETCH from C4IX's httpd ($sum)" "$d"
+  rate=$(grep -o "FETCH: 1048576 bytes in [0-9]* ms ([0-9]* KB/s)" <<<"$d" | head -1)
+  [ -n "$rate" ] && echo "test-c4dos-net: ($rate)"
+  has "$d" "/nope: HTTP 404" && ok "FETCH: a 404 said so" || bad "FETCH: a 404" "$d"
+  has "$d" "Content-Length: 1048576" && ok "FETCH -I: the headers" || bad "FETCH -I" "$d"
 else
   echo "test-c4dos-net: SKIP the C4IX leg (no $I/c4ix32.c4r and $I/disk: make c4bb-images, or C4IX_IMAGES)"
 fi
@@ -247,6 +258,43 @@ $c"
 else
   echo "test-c4dos-net: SKIP the c4pc-host leg (no $H: make c4pc-host, or C4PC_HOST)"
 fi
+
+# 11. N4: FTP between two C4DOS machines. A serves twice (read-only, then
+# -w); B logs in twice, from scripts, PINGing between.
+read P1 P2 < <(ports)
+RAM='DEVICE=RAMDISK.SYS SIZE=4194304\r\n'
+disk n4a "${CLK}${RAM}DEVICE=NET.SYS\r\n"
+disk n4b "${CLK}${RAM}DEVICE=NET.SYS\r\n"
+head -c 1048576 /dev/urandom > "$T/n4a/BIG.BIN"
+printf 'hello over ftp\r\n' > "$T/n4b/HELLO.TXT"
+printf 'open 10.4.0.6\r\nanonymous\r\nguest\r\nls\r\ndir\r\nget BIG.BIN\r\ncksum BIG.BIN\r\nput HELLO.TXT\r\nbye\r\n' > "$T/n4b/FTP1.TXT"
+printf 'open 10.4.0.6\r\nanonymous\r\nguest\r\nput HELLO.TXT\r\nls\r\nsize HELLO.TXT\r\nbye\r\n' > "$T/n4b/FTP2.TXT"
+(cd "$T/n4a" && ls -1) > "$T/n4a/c4dos.dir"
+(cd "$T/n4b" && ls -1) > "$T/n4b/c4dos.dir"
+sum4=$(printf '%08x' "$(cksum < "$T/n4a/BIG.BIN" | cut -d' ' -f1)")
+( { printf 'FTPD -n 1\nFTPD -w -n 1\n'; sleep 60; printf 'EXIT\n'; } \
+  | timeout 150 node libjs/cli.js -d "$T/n4a" --net udp:$P1:127.0.0.1:$P2 --net-id 5 "$T/n4a/c4dos32.c4r" > "$T/n4a.out" 2>&1 ) &
+A=$!
+sleep 1
+f=$(printf 'FTP -s:FTP1.TXT\nPING -c 3 10.4.0.6\nFTP -s:FTP2.TXT\nEXIT\n' \
+  | timeout 150 node libjs/cli.js -d "$T/n4b" --net udp:$P2:127.0.0.1:$P1 --net-id 6 "$T/n4b/c4dos32.c4r" 2>&1)
+kill $A 2>/dev/null; wait $A 2>/dev/null
+a=$(cat "$T/n4a.out")
+has "$a" "anyone may log in (anonymous), read-only" && ok "FTPD: anonymous and read-only as it starts" || bad "FTPD's start" "$a"
+has "$f" "230 Login successful." && ok "FTP: an anonymous login" || bad "FTP's login" "$f
+--- FTPD:
+$a"
+grep -qx "BIG.BIN" <<<"$(tr -d '\r' <<<"$f")" && has "$f" "-rw-r--r-- 1 dos dos" && ok "FTP: ls and dir" || bad "FTP: ls and dir" "$f"
+has "$f" "ftp: 1048576 bytes received" && has "$f" "cksum $sum4 1048576 BIG.BIN" && ok "FTP: get of 1 MB, its cksum the file's" || bad "FTP: get ($sum4)" "$f
+--- FTPD:
+$a"
+rate=$(grep -o "ftp: 1048576 bytes received in [0-9]* ms ([0-9]* KB/s)" <<<"$f" | head -1)
+[ -n "$rate" ] && echo "test-c4dos-net: ($rate)"
+has "$f" "550 Permission denied" && ok "FTP: put refused by a read-only FTPD" || bad "FTP: the read-only put" "$f"
+has "$f" "ftp: 16 bytes sent" && has "$a" "FTPD: received /HELLO.TXT, 16 bytes" && ok "FTP: put to FTPD -w" || bad "FTP: put" "$f
+--- FTPD:
+$a"
+grep -qx "HELLO.TXT" <<<"$(tr -d '\r' <<<"$f")" && has "$f" "213 16" && ok "FTP: ls and size see it" || bad "FTP: ls and size of the put" "$f"
 
 [ $fail = 0 ] && echo "test-c4dos-net: all passed" || echo "test-c4dos-net: FAILED"
 exit $fail

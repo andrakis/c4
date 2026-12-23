@@ -237,3 +237,96 @@ int dn_drain(int s, int ms) {
     }
     return 0;
 }
+
+// ---- a connection read a line at a time (N4: HTTP, FTP) ----
+
+// R reads connection S from now on
+void dn_rd_init(struct dn_rd *r, int s) { r->s = s; r->pos = 0; r->len = 0; r->end = 0; }
+// more bytes into R's buffer: 1, 0 at the end, NET_TIMEDOUT, -1
+static int rd_fill(struct dn_rd *r, int deadline) {
+    int n;
+    if (r->end) return 0;
+    n = dn_recv_until(r->s, r->b, DN_RDBUF, deadline);
+    if (n == 0) { r->end = 1; return 0; }
+    if (n < 0) return n;
+    r->pos = 0;
+    r->len = n;
+    return 1;
+}
+// a line without its CR LF into LINE (MAX bytes with its 0): its length;
+// -1 the end (or an error) before one, NET_TIMEDOUT, -3 too long
+int dn_rd_line(struct dn_rd *r, char *line, int max, int deadline) {
+    int n, c, k;
+    n = 0;
+    while (1) {
+        if (r->pos == r->len) {
+            k = rd_fill(r, deadline);
+            if (k == NET_TIMEDOUT) return k;
+            if (k <= 0) { if (n) { line[n] = 0; return n; } return -1; }
+        }
+        c = r->b[r->pos++] & 255;
+        if (c == '\n') {
+            if (n > 0 && line[n - 1] == '\r') --n;
+            line[n] = 0;
+            return n;
+        }
+        if (n >= max - 1) return -3;
+        line[n++] = c;
+    }
+}
+// up to LEN bytes: what the buffer holds first, then the connection's;
+// 0 at the end, NET_TIMEDOUT, -1
+int dn_rd_read(struct dn_rd *r, char *buf, int len, int deadline) {
+    int n, k;
+    if (r->pos == r->len) {
+        k = rd_fill(r, deadline);
+        if (k <= 0) return k;
+    }
+    n = r->len - r->pos;
+    if (n > len) n = len;
+    memcpy(buf, r->b + r->pos, n);
+    r->pos = r->pos + n;
+    return n;
+}
+
+// ---- POSIX cksum (cksum(1)): CRC-32 0x04C11DB7, MSB first, the length's
+// bytes after the data's, complemented ----
+
+static int crctab[256], crcready;
+void dn_cksum_init(int *crc) {
+    int i, k, c;
+    if (!crcready) {
+        for (i = 0; i < 256; i++) {
+            c = (i << 24) & ALL;
+            for (k = 0; k < 8; k++) c = (c & 0x80000000) ? ((c << 1) ^ 0x04c11db7) & ALL : (c << 1) & ALL;
+            crctab[i] = c;
+        }
+        crcready = 1;
+    }
+    *crc = 0;
+}
+void dn_cksum_add(int *crc, char *p, int n) {
+    int i, c;
+    c = *crc;
+    for (i = 0; i < n; i++) c = ((c << 8) ^ crctab[((c >> 24) ^ p[i]) & 255]) & ALL;
+    *crc = c;
+}
+int dn_cksum_end(int *crc, int len) {
+    char b[1];
+    while (len) { b[0] = len & 255; dn_cksum_add(crc, b, 1); len = (len >> 8) & 0xffffff; }
+    return (*crc ^ ALL) & ALL;
+}
+// FILE's cksum into *SUM and its length into *LEN: 0, or -1 (no such file)
+int dn_cksum_file(char *name, int *sum, int *len) {
+    FILE *f;
+    char b[2048];
+    int n, crc, total;
+    if (!(f = fopen(name, "rb"))) return -1;
+    dn_cksum_init(&crc);
+    total = 0;
+    while ((n = fread(b, 1, sizeof b, f)) > 0) { dn_cksum_add(&crc, b, n); total = total + n; }
+    fclose(f);
+    *sum = dn_cksum_end(&crc, total);
+    *len = total;
+    return 0;
+}

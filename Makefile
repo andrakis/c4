@@ -3027,7 +3027,7 @@ PHONY += test-grin
 # DEVICE=NET.SYS loads (C4DOS 1.1, API v9), and the programs that use it,
 # each a C4DOS program linked with the bare libc. 32 bits for now (the
 # page, c4pc's C4DOS guest); the bare libc is 32-bit only so far.
-DOSNET      := netsys ifconfig ipconfig ping nslookup dhcp nc netstat
+DOSNET      := netsys ifconfig ipconfig ping nslookup dhcp nc netstat fetch ftp ftpd
 DOSNET_CC   := $(call lc32,-c 400000) -O $(IMG_G) -c -fno-builtin -I src/c4ix/libc/include -I src/c4dos/net
 .dosnet/%.c4o: src/c4dos/net/%.c src/c4dos/net/dosnet.h src/c4dos/net/dosnetc.h $(wildcard src/c4ix/libc/include/*.h) $(C4LC_LISP) .img_g | $(LC32_BIN)
 	@mkdir -p .dosnet
@@ -3037,7 +3037,7 @@ DOSNET_CC   := $(call lc32,-c 400000) -O $(IMG_G) -c -fno-builtin -I src/c4ix/li
 .dosnet/%.c4r: .dosnet/%.c4o libc-bare-objs c4rlink32
 	./c4rlink32 $< --start-lib .libc-bare/libc-*.c4o -o $@ > /dev/null
 # the programs that wait, resolve names or spell addresses link dosnet.c too
-DOSNET_DN   := ping nslookup dhcp nc netstat
+DOSNET_DN   := ping nslookup dhcp nc netstat fetch ftp ftpd
 $(DOSNET_DN:%=.dosnet/%.c4r): .dosnet/%.c4r: .dosnet/%.c4o .dosnet/dosnet.c4o libc-bare-objs c4rlink32
 	./c4rlink32 $< .dosnet/dosnet.c4o --start-lib .libc-bare/libc-*.c4o -o $@ > /dev/null
 dosnet32: .dosnet/NET.SYS $(filter-out .dosnet/netsys.c4r,$(DOSNET:%=.dosnet/%.c4r))

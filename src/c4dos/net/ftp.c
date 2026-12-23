@@ -15,6 +15,7 @@
 //   delete NAME, mkdir NAME, rmdir NAME, size NAME
 //   binary, ascii        what is asked for (every file goes as it is)
 //   cksum LOCAL          a local file's POSIX cksum (cksum(1)'s)
+//   quote CMD [ARGS]     a command to the server as it is (literal too)
 //   close, bye (quit), help
 // Exits 0, or 1 when a command failed (the last one, or any with -s:).
 
@@ -176,7 +177,7 @@ static char *word(char **p) {
 }
 
 static void help(void) {
-    printf("Commands: open user ls dir cd cdup pwd lcd get put delete mkdir rmdir size binary ascii cksum close bye help\n");
+    printf("Commands: open user ls dir cd cdup pwd lcd get put delete mkdir rmdir size binary ascii cksum quote close bye help\n");
 }
 
 // one command line; 1 to end
@@ -185,6 +186,13 @@ static int run(char *l) {
     int r, sum, len;
     p = l;
     if (!(c = word(&p))) return 0;
+    if (!strcasecmp(c, "quote") || !strcasecmp(c, "literal")) {
+        // the rest of the line to the server as it is
+        while (*p == ' ') ++p;
+        if (!*p) { printf("usage: quote COMMAND [ARGS]\n"); failed = 1; return 0; }
+        if (send_cmd(p, 0) >= 400) failed = 1;
+        return 0;
+    }
     a = word(&p);
     b = word(&p);
     r = 0;

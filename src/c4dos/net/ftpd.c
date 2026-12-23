@@ -54,12 +54,24 @@ static int sayn(char *fmt, int a) { snprintf(sayb, LINE, fmt, a); return say0(sa
 static int says(char *fmt, char *b) { snprintf(sayb, LINE, fmt, b); return say0(sayb); }
 
 // the client's path P (absolute, or from cwd) made absolute and tidy into
-// OUT ("/" or "/A/B"), never above DIR's root: -1 if it would be
+// OUT ("/" or "/A/B"), never above DIR's root: -1 if it would be. Refused
+// too: a path that does not fit (P, cwd and P, or DOS's name for it --
+// never cut short, which would make it another path), and a part with a
+// ':' in it ("C:" would be another drive, outside DIR) or a control
+// character
 static int clean(char *p, char *out) {
     char *src, *q;
-    int n, k;
-    if (*p == '/' || *p == '\\') { strcpy(tmp, p); }
-    else { snprintf(tmp, PATHMAX, "%s/%s", strcmp(cwd, "/") ? cwd : "", p); }
+    int n, k, i;
+    k = strlen(p);
+    if (k >= PATHMAX - 2) return -1;
+    if (*p == '/' || *p == '\\') strcpy(tmp, p);
+    else {
+        if (strlen(cwd) + 1 + k >= PATHMAX - 2) return -1;
+        strcpy(tmp, strcmp(cwd, "/") ? cwd : "");
+        strcat(tmp, "/");
+        strcat(tmp, p);
+    }
+    for (i = 0; tmp[i]; i++) if (tmp[i] == ':' || (tmp[i] & 255) < 32 || tmp[i] == 127) return -1;
     n = 0;
     out[n++] = '/';
     src = tmp;
@@ -84,6 +96,7 @@ static int clean(char *p, char *out) {
         src = q;
     }
     out[n] = 0;
+    if (strlen(root) + n + 12 >= PATHMAX) return -1;     // DOS's name for it, and its c4dos.dir's, must fit
     return 0;
 }
 // the absolute path A (clean's) as DOS names it: DIR's root, then A
@@ -251,6 +264,13 @@ static void session(int c) {
     quit = 0;
     while (!quit) {
         n = dn_rd_line(&rd, line, LINE, dn_now() + 300000);
+        if (n == -3) {
+            // a line longer than any command: the rest of it let go, and said so
+            while ((n = dn_rd_line(&rd, line, LINE, dn_now() + 30000)) == -3) ;
+            if (n < 0) break;
+            say0("500 The line is too long.");
+            continue;
+        }
         if (n < 0) break;
         if (verbose) printf("FTPD: < %s\n", strncasecmp(line, "PASS", 4) ? line : "PASS ...");
         arg = arg_of(line);

@@ -43,6 +43,7 @@
 #   - FTPD as it starts, read-only and anonymous: ls, dir, get of 1 MB (its
 #     cksum the file's), and a put refused;
 #   - FTPD -w: a put that comes (to its RAM disk), and ls and size of it;
+#     a 580-byte path, and another drive (B:) read and written, refused with 550;
 #   and FETCH from C4IX's httpd in the C4IX leg (its 1 MB's cksum, a 404,
 #   -I's headers).
 # make test-c4dos-net builds c4dos32.c4r and .dosnet first.
@@ -263,17 +264,25 @@ fi
 # -w); B logs in twice, from scripts, PINGing between.
 read P1 P2 < <(ports)
 RAM='DEVICE=RAMDISK.SYS SIZE=4194304\r\n'
-disk n4a "${CLK}${RAM}DEVICE=NET.SYS\r\n"
+# A has a second drive, B: (writable, cli.js's -w), with a file on it:
+# FTPD serves A:'s root, and must not reach B:
+disk n4a "${CLK}${RAM}DEVICE=DRIVES.SYS\r\nDEVICE=NET.SYS\r\n"
+mkdir -p "$T/n4home"
+printf 'secret on B:\r\n' > "$T/n4home/SECRET.TXT"
+printf 'SECRET.TXT\nc4dos.dir\n' > "$T/n4home/c4dos.dir"
 disk n4b "${CLK}${RAM}DEVICE=NET.SYS\r\n"
 head -c 1048576 /dev/urandom > "$T/n4a/BIG.BIN"
 printf 'hello over ftp\r\n' > "$T/n4b/HELLO.TXT"
 printf 'open 10.4.0.6\r\nanonymous\r\nguest\r\nls\r\ndir\r\nget BIG.BIN\r\ncksum BIG.BIN\r\nput HELLO.TXT\r\nbye\r\n' > "$T/n4b/FTP1.TXT"
-printf 'open 10.4.0.6\r\nanonymous\r\nguest\r\nput HELLO.TXT\r\nls\r\nsize HELLO.TXT\r\nbye\r\n' > "$T/n4b/FTP2.TXT"
+# the writable session also tries what FTPD must refuse: a path far past
+# its buffers (580 bytes), and another drive (B:, which A has), read and written
+LONG=$(printf 'A%.0s' $(seq 580))
+printf 'open 10.4.0.6\r\nanonymous\r\nguest\r\nput HELLO.TXT\r\nquote RETR /%s\r\nget B:\\SECRET.TXT S.TXT\r\nput HELLO.TXT B:\\X.TXT\r\nget B:\\X.TXT S2.TXT\r\nls\r\nsize HELLO.TXT\r\nbye\r\n' "$LONG" > "$T/n4b/FTP2.TXT"
 (cd "$T/n4a" && ls -1) > "$T/n4a/c4dos.dir"
 (cd "$T/n4b" && ls -1) > "$T/n4b/c4dos.dir"
 sum4=$(printf '%08x' "$(cksum < "$T/n4a/BIG.BIN" | cut -d' ' -f1)")
 ( { printf 'FTPD -n 1\nFTPD -w -n 1\n'; sleep 60; printf 'EXIT\n'; } \
-  | timeout 150 node libjs/cli.js -d "$T/n4a" --net udp:$P1:127.0.0.1:$P2 --net-id 5 "$T/n4a/c4dos32.c4r" > "$T/n4a.out" 2>&1 ) &
+  | timeout 150 node libjs/cli.js -d "$T/n4a" -w "$T/n4home" --net udp:$P1:127.0.0.1:$P2 --net-id 5 "$T/n4a/c4dos32.c4r" > "$T/n4a.out" 2>&1 ) &
 A=$!
 sleep 1
 f=$(printf 'FTP -s:FTP1.TXT\nPING -c 3 10.4.0.6\nFTP -s:FTP2.TXT\nEXIT\n' \
@@ -295,6 +304,10 @@ has "$f" "ftp: 16 bytes sent" && has "$a" "FTPD: received /HELLO.TXT, 16 bytes" 
 --- FTPD:
 $a"
 grep -qx "HELLO.TXT" <<<"$(tr -d '\r' <<<"$f")" && has "$f" "213 16" && ok "FTP: ls and size see it" || bad "FTP: ls and size of the put" "$f"
+[ "$(grep -c '^550 No such file.' <<<"$(tr -d '\r' <<<"$f")")" -ge 2 ] && ! has "$f" "ftp: 14 bytes received" && ! has "$f" "ftp: 16 bytes received" && ok "FTPD: a 580-byte path and B:\\ refused (550), and the session goes on" || bad "FTPD: an over-long path, or B:\\, not refused" "$f"
+grep -q '^550 Permission denied.$' <<<"$(tr -d '\r' <<<"$f")" && [ ! -e "$T/n4home/X.TXT" ] && ! grep -qi "received.*X.TXT" <<<"$a" && ok "FTPD -w: a put to B:\\ refused, nothing written there" || bad "FTPD -w: the put to B:\\" "$f
+--- FTPD:
+$a"
 
 [ $fail = 0 ] && echo "test-c4dos-net: all passed" || echo "test-c4dos-net: FAILED"
 exit $fail

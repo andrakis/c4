@@ -21,7 +21,9 @@
 //   *.c a?.txt [a-z]* -- wildcards in a word's last component (sh_glob)
 //   builtins        : true false echo test [ cd pwd exit jobs wait kill rm
 //                   mv break continue return shift set unset export read
-//                   local . eval help
+//                   local . eval exec help
+//   exec [CMD]      CMD in the shell's place (execve); with none, its
+//                   redirections the shell's own from then on (sh_exec)
 //   $PROMPT_COMMAND run before each prompt, as bash does
 //   sh -c 'CMD'     CMD alone, its status the shell's: how an SSH server
 //                   runs `ssh host CMD` (docs/c4ix-ssh.md, S2)
@@ -101,6 +103,7 @@ static int interactive;    // reading fd 0 with no script: prompt
 static int inline_prompt;  // the prompt stays on the input line (-p, or sh_prompt_inline)
 static int script_fd;
 static int fd0_moved;      // fd 0 is not the shell's input now (a redirection, a pipe)
+static int sh_sub;         // in a ( ... ) or $(...): run in this shell, not a copy of it
 
 // ---- small things ----
 
@@ -176,6 +179,19 @@ static int sh_savefd(int fd) {
 static void sh_restorefd(int s, int fd) {
     if (s >= 0) { udup2(s, fd); uclose(s); }
     else uclose(fd);
+}
+
+// FD moved to the highest descriptor that is free, from 63 down to 10 (and
+// close-on-exec): the new one, or FD where none is
+static int sh_highfd(int fd) {
+    int st[4];
+    int k;
+    k = 63;
+    while (k >= 10 && ufstat(k, st, 1) >= 0) --k;
+    if (k < 10 || fd >= k || udup2(fd, k) < 0) return fd;
+    uclose(fd);
+    ucloexec(k, 1);
+    return k;
 }
 
 // ---- files in /tmp: a here-document, what $(...) prints, a stage's output ----
@@ -632,9 +648,14 @@ static void v_unset(int i) {
     sh_vfl[i] = sh_vfl[nvars];
 }
 
-// what execve gave: this shell's exported variables
-static void v_import() {
+// what execve gave: this shell's exported variables. PATH: a script's
+// and sh -c's is the one given (KEEP), as POSIX's shell keeps it, so a
+// ./configure run with Busybox's tools first on PATH has them in the shell
+// it runs itself again in (exec); the prompt's and a login's start at the
+// shell's own, as they always did, and so does one given none
+static void v_import(int keep) {
     char **e;
+    char *p;
     char *s;
     int n;
     e = uenviron();
@@ -647,10 +668,22 @@ static void v_import() {
         }
         ++e;
     }
-    // where commands are looked for is the shell's own, as it always was
-    sh_setvar("PATH", 4, sh_pathdef);
-    sh_vfl[v_find("PATH", 4)] = V_EXPORT;
+    if (!keep || !(p = v_get("PATH", 4)) || !*p) {
+        sh_setvar("PATH", 4, sh_pathdef);
+        sh_vfl[v_find("PATH", 4)] = V_EXPORT;
+    }
     env_dirty = 1;
+}
+
+// a script or sh -c, and not a login shell (argv[0] '-'): v_import's KEEP
+static int sh_keeps_path(int argc, char **argv) {
+    int i;
+    if (argv[0][0] == '-') return 0;
+    if (argc > 2 && !ustrcmp(argv[1], "-c")) return 1;
+    i = 1;
+    if (i < argc && !ustrcmp(argv[i], "-p")) ++i;
+    while (i + 1 < argc && !ustrcmp(argv[i], "-e")) i = i + 2;
+    return i < argc;
 }
 
 // a login shell (its name starts with '-': su -, login, an SSH server):
@@ -1992,7 +2025,7 @@ static void x_cmdsub(char *text, int n, int q) {
     int s[XS_N];
     int *snap;
     char *out;
-    int s1, fd, st, got, r, a0, cap;
+    int s1, fd, st, got, r, a0, cap, rm;
     sh_tmpname(nm);
     if ((fd = uopen(nm, O_WR + O_CREATE + O_TRUNCATE)) < 0) {
         if (!xerr) uprintf("sh: cannot create %s for $(...)\n", nm);
@@ -2006,7 +2039,11 @@ static void x_cmdsub(char *text, int n, int q) {
     a0 = args_top;
     if (xargv == sh_args && xargc + 1 > args_top) args_top = xargc + 1;
     snap = sv_snapshot();
+    rm = rd_top;
+    ++sh_sub;
     st = sh_unit(text, n, U_PROG, 1);
+    --sh_sub;
+    rd_undo(rm);
     if (sh_exiting) st = sh_status;
     sv_restore(snap);
     args_top = a0;
@@ -2262,6 +2299,16 @@ static void rd_undo(int mark) {
         sh_restorefd(rd_save[rd_top], rd_fd[rd_top]);
     }
     if (ntmp) tmp_reap();
+}
+
+// the redirections made since MARK kept: the shell's own descriptors now
+// (exec with no command), the old ones they were saved from closed
+static void rd_keep(int mark) {
+    while (rd_top > mark) {
+        --rd_top;
+        if (rd_fd[rd_top] == 0) --fd0_moved;
+        if (rd_save[rd_top] >= 0) uclose(rd_save[rd_top]);
+    }
 }
 
 // here-document K's body, expanded unless its word was quoted, into a
@@ -2831,12 +2878,14 @@ static int bi_help() {
     uprintf("  'as written'  \"$X expands\"  \\x  $X ${X} ${X:-W} ${X#P} ${#X} $(cmd) $((1+2)) ~\n");
     uprintf("  $? $# $@ $* $0..$9 $$ $!   NAME=VALUE   NAME=VALUE cmd   wildcards * ? [a-z]\n");
     uprintf("builtins: : true false echo test [ cd pwd exit jobs wait kill rm mv break continue\n");
-    uprintf("  return shift set unset export read local . eval umask help\n");
+    uprintf("  return shift set unset export read local . eval exec umask help\n");
     uprintf("  kill [-SIG] %%JOB | PID   default signal 15 (TERM)\n");
     uprintf("  wait [PID]                every job, or task PID\n");
     uprintf("  rm [-r] [-f] PATH...      -r: a directory and all in it\n");
     uprintf("  mv SRC DST | SRC... DIR   a new name, or moved (into DIR)\n");
     uprintf("  set [-efux] [--] [ARG...] options, and $1 ...\n");
+    uprintf("  exec [CMD [ARG...]]       CMD in the shell's place; with none, the\n");
+    uprintf("                            redirections the shell's own from now on\n");
     uprintf("PATH=%s\n", v_get("PATH", 4) ? v_get("PATH", 4) : "");
     return 0;
 }
@@ -3266,6 +3315,65 @@ static int sh_external(int s, int e, int mine, int bg, char **argv, int n) {
     return uwait(pid);
 }
 
+// exec [CMD [ARG...]], POSIX's (autoconf's configure: exec 5>>config.log,
+// exec 6>&1, exec 7<&0 </dev/null, and exec $CONFIG_SHELL "$0" "$@" to run
+// itself again in a better shell). ARGV's N words are exec and CMD's.
+// - No CMD: the assignments are the shell's, and the redirections its own
+//   descriptors from now on -- to the end of the ( ... ) or $(...) it is in,
+//   which run in this shell (sh_sub); in a pipeline's stage, or in the
+//   background, they go with the command, as a child's would.
+// - CMD: it replaces the shell (SYS_EXECVE), found as sh_external finds a
+//   program, with the exported variables, the NAME=VALUE words before
+//   exec, and the redirections. In a ( ... ) or $(...), CMD runs and that
+//   ends there with its status: a subshell's exec ends the subshell, not
+//   this shell. In a pipeline's stage or the background, CMD is that stage.
+// - CMD not there: 127, "not found"; there but it will not run: 126. A
+//   shell that is not interactive ends then, with that status, as POSIX's
+//   does; one at a prompt goes on.
+static int sh_exec(int s, int e, int mine, int bg, char **argv, int n) {
+    char *cand;
+    int sb[4];
+    int mark, form, found, r, st;
+    if (n == 1) {
+        if (sh_assigns(s, e, 0)) return 1;
+        mark = rd_top;
+        if (rd_apply(s, e)) { rd_undo(mark); return 1; }
+        if (mine || bg) rd_undo(mark);
+        else if (!sh_sub) rd_keep(mark);
+        return 0;
+    }
+    if (mine || bg) return sh_external(s, e, mine, bg, argv + 1, n - 1);
+    if (sh_sub) {
+        st = sh_external(s, e, 0, 0, argv + 1, n - 1);
+        sh_exiting = 1;
+        sh_status = st;
+        return st;
+    }
+    if (env_make(s, e)) return 1;
+    mark = rd_top;
+    if (rd_apply(s, e)) {
+        rd_undo(mark);
+        if (!interactive) { sh_exiting = 1; sh_status = 1; }
+        return 1;
+    }
+    // the first candidate that is there is the program (sh_external)
+    found = 0;
+    r = 0;
+    form = 0;
+    while (form < 4 && !found) {
+        cand = sh_candidate(argv[1], form);
+        if (cand && ustat(cand, sb) == 0) { found = 1; r = uexecve(cand, argv + 1, uenviron()); }
+        ++form;
+    }
+    // back: it is not there, or it would not run
+    rd_undo(mark);
+    if (!found) { uprintf("sh: exec: %s: not found\n", argv[1]); st = 127; }
+    else if (r == 0 - 13) { uprintf("sh: exec: %s: permission denied\n", argv[1]); st = 126; }
+    else { uprintf("sh: exec: cannot run %s\n", argv[1]); sh_why(argv[1]); st = 126; }
+    if (!interactive) { sh_exiting = 1; sh_status = st; }
+    return st;
+}
+
 static int sh_simple2(int s, int e, int mine, int bg, int base) {
     char **argv;
     int i, argc, n, prefix, st, mark, svm, svm2, fi, bi;
@@ -3296,6 +3404,7 @@ static int sh_simple2(int s, int e, int mine, int bg, int base) {
     }
     if (opt_x) sh_trace(argv, n);
     fi = fn_find(argv[0]);
+    if (fi < 0 && !ustrcmp(argv[0], "exec")) return sh_exec(s, e, mine, bg, argv, n);
     bi = fi < 0 ? bi_find(argv[0]) : 0 - 1;
     if (fi < 0 && bi < 0) return sh_external(s, e, mine, bg, argv, n);
     // in the shell: its output into a file if a stage follows
@@ -3345,12 +3454,17 @@ static int p_simple(int ex, int mine, int bg) {
 // ( list ): in the shell, which is put back as it was after
 static int p_sub(int ex) {
     int *snap;
-    int st, ob, oc, oret;
+    int st, ob, oc, oret, rm;
     if (!ex) { p_list(0); p_need(); return 0; }
     snap = sv_snapshot();
     ob = loopdepth;
     loopdepth = 0;
+    // what an exec in it does to the descriptors lasts until its end (sh_exec)
+    rm = rd_top;
+    ++sh_sub;
     st = p_list(1);
+    --sh_sub;
+    rd_undo(rm);
     if (sh_exiting) st = sh_status;
     p_need();
     loopdepth = ob;
@@ -4686,7 +4800,7 @@ int main(int argc, char **argv) {
     sh_zero = argv[0];
     ifs_def[0] = ' '; ifs_def[1] = C_TAB; ifs_def[2] = C_NL; ifs_def[3] = 0;
     if (rb_room(256) < 0) { uprintf("sh: out of memory\n"); return 1; }
-    v_import();
+    v_import(sh_keeps_path(argc, argv));
     if (argv[0][0] == '-') v_login();
     // -c CMD [NAME [ARG...]]: CMD's commands and nothing more, as sh -c
     // does, NAME its $0 and the ARGs $1...; the status is the last one's,
@@ -4720,6 +4834,9 @@ int main(int argc, char **argv) {
         // the script started held it open, and an open file cannot be
         // removed (vfs.c), so `sshd off` could not take /etc/rc's line out
         ucloexec(script_fd, 1);
+        // out of the way of the descriptors a script names for itself
+        // (autoconf's: 3 to 7, (exec 3>&0) among them), as bash keeps its at 255
+        script_fd = sh_highfd(script_fd);
         sh_zero = argv[i];
         sh_pos = argv + i + 1;
         sh_npos = argc - i - 1;

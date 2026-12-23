@@ -30,7 +30,14 @@
 # (each name's 32-bit package, and an arch all one of that name), the
 # repository the libjs disk carries as /usr/share/pkgs (build-images.sh,
 # make disk-pkgs, plan-minroot): what a boot of that disk leaves out.
-import argparse, fnmatch, gzip, hashlib, io, os, re, shutil, subprocess, sys, tarfile
+#
+# Every INDEX begins "serial: STAMP" (UTC, 20261224T013000Z), inside the
+# signed bytes: pkg refuses an HTTP repository's INDEX whose serial is lower
+# than one it has accepted from there (a replay; pkg.c, "serials";
+# plan-pkghistory.md section 3). STAMP is the time of the tree's last commit,
+# so that the same tree still gives the same bytes, and a set made from a
+# later commit of c4pc is always later; --serial gives another.
+import argparse, fnmatch, gzip, hashlib, io, os, re, shutil, subprocess, sys, tarfile, time
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--disk32', required=True)
@@ -49,6 +56,8 @@ ap.add_argument('--disk-repo', help='a repository of the packages --disk-repo-na
 ap.add_argument('--disk-repo-names', default='build src devel libc-tests')
 ap.add_argument('--published', metavar='DIR', help='a published repository (its INDEX): a kernel whose image differs'
                 ' from the one published under the same version is refused (c4ix.h C4IX_VERSION: bump it)')
+ap.add_argument('--serial', metavar='STAMP', help='the INDEX\'s serial (YYYYMMDDTHHMMSSZ, UTC): the time of'
+                ' the tree\'s last commit otherwise')
 ap.add_argument('descs', nargs='+')
 args = ap.parse_args()
 
@@ -243,6 +252,9 @@ def is_never(path):
 
 c4count = git_count(args.root)
 c4time = git_time(args.root)
+serial = args.serial or time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(c4time))
+if not re.fullmatch(r'\d{8}T\d{6}Z', serial):
+    die(f'--serial {serial}: not a time YYYYMMDDTHHMMSSZ')
 pkgs = []           # every Pkg, each arch its own
 owner = {}          # (arch, /path) -> package name, across everything
 apps_paths = set()  # disk-relative paths some package holds, for #@app-if
@@ -743,7 +755,9 @@ def write_repo(outdir, sel):
             with open(os.path.join(args.list, f'{p.name}.list'), 'w') as f:
                 f.write(''.join(esc(x) + '\n' for x in sorted(list(files) + list(links))))
     with open(os.path.join(outdir, 'INDEX.tmp'), 'w') as f:
-        f.write('\n'.join(stanzas))
+        # the serial first, in the first package's stanza: a pkg from before
+        # serials asks for no such key, and reads that stanza as before
+        f.write(f'serial: {serial}\n' + '\n'.join(stanzas))
     os.replace(os.path.join(outdir, 'INDEX.tmp'), os.path.join(outdir, 'INDEX'))
     sig = os.path.join(outdir, 'INDEX.sig')
     if args.sign:
@@ -753,7 +767,7 @@ def write_repo(outdir, sel):
         os.replace(sig + '.tmp', sig)
     elif os.path.exists(sig):
         os.remove(sig)
-    print(f'mkpkg: {len(stanzas)} packages in {outdir}' + (' (INDEX signed)' if args.sign else ''))
+    print(f'mkpkg: {len(stanzas)} packages in {outdir}, serial {serial}' + (' (INDEX signed)' if args.sign else ''))
 
 write_repo(args.out, pkgs)
 for arch, left in not_packaged.items():

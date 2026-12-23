@@ -4792,6 +4792,32 @@ static int sh_kernel_behind() {
     return want && sh_numof("/proc/version", "calls ") < want;
 }
 
+// U7: a desktop boot with `login on` cannot pass "desktop &" to the login
+// shell (Busybox's login execs it), so init leaves a marker (/tmp/c4ix-desktop,
+// root's, 0644; /tmp is never kept, so it is this boot's) and the shell starts
+// the desktop itself -- but only for a ROOT login on the CONSOLE (3.9, decision
+// 5): not a non-root user, and not an SSH or su pty. It then does what init's
+// own --desktop boot does (init.c): persist, the desktop behind, top in front.
+static void sh_desktop_login() {
+    int st[ST_WORDS];
+    int notop, fd, n;
+    char buf[16];
+    if (!interactive) return;
+    if (ugeteuid() != 0) return;                   // a root login only
+    if (uptykind(0) != 0) return;                  // the console, not a pty (SSH/su is 1 or 2)
+    if (ustat2("/tmp/c4ix-desktop", st, ST_WORDS) < 0) return;   // not a desktop boot
+    if (st[ST_UID] != 0 || (st[ST_MODE] & 18)) return;   // root's, not writable by others (0022)
+    notop = 0;
+    if ((fd = uopen("/tmp/c4ix-desktop", O_RD)) >= 0) {
+        n = uread(fd, buf, 15);
+        uclose(fd);
+        if (n > 0) { buf[n] = 0; if (ustarts(buf, "notop")) notop = 1; }
+    }
+    sh_text("persist -d 60 &", "-desktop");
+    sh_text("desktop &", "-desktop");
+    if (!notop) sh_text("top", "-desktop");
+}
+
 int main(int argc, char **argv) {
     int i, first, note[4];
 
@@ -4860,6 +4886,7 @@ int main(int argc, char **argv) {
         sh_text(argv[i + 1], "-e");
         i = i + 2;
     }
+    sh_desktop_login();
     sh_loop();
     if (njobs) sh_waitall();
     tmp_reap();

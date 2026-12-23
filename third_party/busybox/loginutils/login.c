@@ -568,6 +568,14 @@ int login_main(int argc UNUSED_PARAM, char **argv)
 		run_login_script(pw, full_tty);
 #endif
 
+#ifdef __c4__
+	/* C4IX (plan-users.md U7): a console login takes the seat -- the
+	 * display, the sound card and the keys (3.5). Done while still root,
+	 * before change_identity drops it; init resets the seat to root when
+	 * the session ends. Only /bin/login (a console or guest login) does
+	 * this: an SSH login (Dropbear, no login applet) never owns the seat. */
+	setseat(pw->pw_uid);
+#endif
 	change_identity(pw);
 	setup_environment(pw->pw_shell,
 			(!(opt & LOGIN_OPT_p) * SETUP_ENV_CLEARENV)

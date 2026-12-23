@@ -56,6 +56,7 @@ static u32 mmu_limit;
  * (dma_ctx) ends with it, as mmu.js's finally blocks end it */
 __attribute__((noreturn, noinline)) static void fault(mmu *u) {
   u->m->dma_ctx = 0;
+  u->m->dbg_how = 0;                    /* an accelerator's or a device's, if it was one */
   if (!u->jb) plat_fatal("c4pc: an MMU fault with nothing to catch it");
   c4_longjmp(*(c4_jmp_buf *)u->jb, 1);
 }
@@ -182,6 +183,7 @@ mmu *mmu_new(machine *m) {
   return u;
 }
 
+void mmu_forget(mmu *u) { flush(u); }
 static void flush(mmu *u) {
   for (u32 k = 0; k < u->nlog; k++) { i32 v = u->log[k]; u->rd[v] = -1; u->wr[v] = -1; u->ex[v] = -1; u->nx[v] = 0; }
   u->nlog = 0;
@@ -281,10 +283,15 @@ static word xlate(mmu *u, word va, int kind) {
   u->misses++;
   uword v = (uword)va >> 12;
   if (v < LIMIT) {
-    if (u->rd[v] < 0 && u->wr[v] < 0 && u->ex[v] < 0 && !u->nx[v]) logv(u, v);
-    u->rd[v] = (word)frame;
+    /* a frame the debugger watches is kept out (dbg.c): its loads or
+     * stores take the slow way, which looks */
+    u32 f = (frame >> 12) & 0xfffff;
+    int set_r = !m->dbg_wpr || !m->dbg_wpr[f];
     /* written to only once it is dirty, so the first store sets D */
-    if ((npte & (PTE_W | PTE_D)) == (PTE_W | PTE_D)) u->wr[v] = (word)frame;
+    int set_w = (npte & (PTE_W | PTE_D)) == (PTE_W | PTE_D) && (!m->dbg_wpw || !m->dbg_wpw[f]);
+    if ((set_r || set_w || (npte & PTE_X)) && u->rd[v] < 0 && u->wr[v] < 0 && u->ex[v] < 0 && !u->nx[v]) logv(u, v);
+    if (set_r) u->rd[v] = (word)frame;
+    if (set_w) u->wr[v] = (word)frame;
     if (npte & PTE_X) u->ex[v] = (word)frame;
   }
   return (word)frame;
@@ -411,6 +418,7 @@ word mmu_ld8(mmu *u, word x) {
   }
   word p = page(u, x, FK_READ);
   if (p < 0) fault(u);
+  if (u->m->dbg_wpr) dbg_wacc(u->m, (uword)p | ((uword)x & 4095), 1, 2, 0);
   return (int8_t)u->m->u8[(uword)p | ((uword)x & 4095)];
 }
 word mmu_ld32(mmu *u, word x) {
@@ -425,6 +433,7 @@ word mmu_ld32(mmu *u, word x) {
   }
   word p = page(u, x, FK_READ);
   if (p < 0) fault(u);
+  if (u->m->dbg_wpr) dbg_wacc(u->m, (uword)p | ((uword)x & 4095), WB, 2, 0);
   return u->m->w[((uword)p | ((uword)x & 4095)) >> WSH];
 }
 void mmu_st8(mmu *u, word x, word v) {
@@ -438,6 +447,7 @@ void mmu_st8(mmu *u, word x, word v) {
   }
   word p = page(u, x, FK_WRITE);
   if (p < 0) fault(u);
+  if (m->dbg_wpw) dbg_wacc(m, (uword)p | ((uword)x & 4095), 1, 1, 0);
   m->u8[(uword)p | ((uword)x & 4095)] = (u8)v;
 }
 /* The physical address of the aligned word at X, for a write: an atomic's
@@ -462,6 +472,7 @@ void mmu_st32(mmu *u, word x, word v) {
   if (x & (WB - 1)) { for (int k = 0; k < WB; k++) mmu_st8(u, (word)((uword)x + (uword)k), v >> (8 * k)); return; }
   word p = page(u, x, FK_WRITE);
   if (p < 0) fault(u);
+  if (m->dbg_wpw) dbg_wacc(m, (uword)p | ((uword)x & 4095), WB, 1, 0);
   m->w[((uword)p | ((uword)x & 4095)) >> WSH] = v;
 }
 
@@ -502,6 +513,7 @@ int mmu_block(mmu *u, word op) {
       word run = n - k < 4096 - (x & 4095) ? n - k : 4096 - (x & 4095);
       word p = page(u, x, FK_WRITE);
       if (p < 0) block_fault(u, outer, op, sp, d, s, n, k);
+      if (m->dbg_wpw) dbg_wrange(m, (uword)p | ((uword)x & 4095), (uword)run, 1, DBG_HOW_MSET);
       memset(u8m + ((uword)p | ((uword)x & 4095)), v, (uword)run);
       k = k + run;
     }
@@ -535,6 +547,8 @@ int mmu_block(mmu *u, word op) {
         if (ps < 0) block_fault(u, outer, op, sp, d, s, n, k);
         word pd = page(u, x, FK_WRITE);
         if (pd < 0) block_fault(u, outer, op, sp, d, s, n, k);
+        if (m->dbg_wpw) dbg_wrange(m, (uword)pd | ((uword)x & 4095), (uword)run, 1, DBG_HOW_MCPY);
+        if (m->dbg_wpr) dbg_wrange(m, (uword)ps | ((uword)y & 4095), (uword)run, 2, DBG_HOW_MCPY);
         memmove(u8m + ((uword)pd | ((uword)x & 4095)), u8m + ((uword)ps | ((uword)y & 4095)), (uword)run);
         k = k + run;
       }

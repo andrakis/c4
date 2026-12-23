@@ -410,8 +410,9 @@ struct machine {
   u32 cycles_per_ms;
   i64 t0;
   /* the debugger's pauses (dbg.c), left out of the real-time clocks:
-   * their ms summed, and when the one now on began (pausing) */
-  i64 paused_ms, pause_at; int pausing;
+   * their ms summed, and when the one now on began (pausing); read
+   * under pause_seq, odd while they change (dev.c) */
+  i64 paused_ms, pause_at; int pausing; u32 pause_seq;
   i32 pit_ms, pit_armed; i64 pit_next;
   i32 mbox_irq;
   /* drives */

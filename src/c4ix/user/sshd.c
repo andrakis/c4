@@ -329,7 +329,27 @@ static int strong(char *what) {
     return 0;
 }
 
-static int on(int keysonly, int never_ask) {
+// Can a user other than root log in by password?  A non-root /etc/shadow
+// line whose password field is a hash (begins '$').  Keys only (-s) count
+// no passwords, so the check falls to root's own key.  (plan-users.md U6)
+static int others_login(int keysonly) {
+    char buf[4096], *p, *q, *c1;
+    int len;
+    if (keysonly) return 0;
+    if ((len = uslurp("/etc/shadow", buf, 4096)) <= 0) return 0;
+    if (len >= 4096) len = 4095;
+    buf[len] = 0;
+    p = buf;
+    while (*p) {
+        q = p; while (*q && *q != '\n') ++q;
+        c1 = p; while (c1 < q && *c1 != ':') ++c1;   // the name, up to the first ':'
+        if (!(c1 - p == 4 && !ustrncmp(p, "root", 4)) && c1 + 1 < q && c1[1] == '$') return 1;
+        p = *q ? q + 1 : q;
+    }
+    return 0;
+}
+
+static int on(int keysonly, int never_ask, int rootpw) {
     char line[64], *av[6];
     int st[4], pid, pw, keys, other, rc;
 
@@ -352,17 +372,28 @@ static int on(int keysonly, int never_ask) {
         return 1;
     }
     pw = root_password();
-    if (!keysonly && !keys && pw != 0 && never_ask) {
-        // vm ssh's: no one is at this console to answer
+    // Who can log in?  root by key always; by password only with
+    // --root-password (and not -s).  A user other than root by their own
+    // password (unless -s) or an ed25519 key (others_login).
+    if (keys || (rootpw && !keysonly && pw == 0) || others_login(keysonly)) {
+        /* someone can: on we go */
+    } else if (keysonly) {
+        ufprintf(STDERR, "%s: keys only (-s), and no one has an ed25519 key: no one could log in.\n", me);
+        ufprintf(STDERR, "  Put a public key in %s (sshd add), or in a user's ~/.ssh/authorized_keys, first.\n", AUTH);
+        return 1;
+    } else if (!rootpw) {
+        ufprintf(STDERR, "%s: no one could log in: root has no ed25519 key, root's password logins are off\n", me);
+        ufprintf(STDERR, "  (decision 3), and no other user can log in. Give root a key (sshd add), give a user a\n");
+        ufprintf(STDERR, "  password (passwd NAME) or key, or allow root's password (sshd on --root-password).\n");
+        return 1;
+    } else if (never_ask) {
         ufprintf(STDERR, "%s: root has no password and no key, so no one could log in, and -n asks for none:\n", me);
         ufprintf(STDERR, "  give root a password here (passwd, or sshd on without -n), or a key (sshd add), first\n");
         return 1;
-    }
-    if (!keysonly && !keys && pw != 0) {
+    } else {
         uprintf("%s: root has no password and no key, so no one could log in: give root a password\n", me);
         uprintf("  (or put a public key in %s and sshd on again)\n", AUTH);
         av[0] = "passwd"; av[1] = "root"; av[2] = 0;
-        // (/bin/passwd: the base system's, busybox-suid's, U4)
         rc = run("/bin/passwd", 2, av);
         if (rc != 0 || root_password() != 0) {
             ufprintf(STDERR, "%s: root still has no password, so the server stays off\n", me);
@@ -382,7 +413,9 @@ static int on(int keysonly, int never_ask) {
     }
 
     // at every boot, and now
-    ustrcpy(line, keysonly ? "dropbear -p 22 -s" : "dropbear -p 22");
+    ustrcpy(line, "dropbear -p 22");
+    if (keysonly) ustrcat(line, " -s");            // no passwords at all
+    else if (!rootpw) ustrcat(line, " -g");        // root logs in by key only (decision 3)
     if (rc_write(line) < 0) return 1;
     stop();
     if (!(pid = start(keysonly))) return 1;
@@ -504,14 +537,110 @@ static int options(char *line) {
 // "sshd add " arrives as its words, which this joins again. OPTIONS, as
 // authorized_keys has them (no-port-forwarding,no-pty), limit what the
 // key may do; the same key again with other options takes their place.
+// NAME's home from /etc/passwd into HOME (<= 256 bytes), uid as the result,
+// or -1 if there is no such user.  (plan-users.md U6)
+// For `sshd add -u USER` run by root: do the file work in the user's home as
+// the user, not as root, so a symlink the user owns (~/.ssh or
+// authorized_keys -> /etc/shadow, say) cannot make root write or hand over a
+// file the user could not otherwise reach.  Switch the effective gid then
+// uid to the target (the real and saved ids stay root's, so root switches
+// back); set_eids(0, 0) restores.  (plan-users.md U6)
+extern int __c4ix_sys(int num, int a, int b, int c);
+// to_user: switch the effective gid, uid and supplementary groups to the
+// target for the file work, saving root's groups in keep[]/*nkeep.  The
+// groups matter: root's process keeps group 0 (task.c), which would else let
+// the user still reach a group-0, group-writable root file through a link.
+static int to_user(int uid, int gid, int *keep, int *nkeep) {
+    int w[3], n;
+    n = __c4ix_sys(SYS_CRED, CR_GETGROUPS, (int)keep, CR_NGROUPS);
+    *nkeep = n < 0 ? 0 : n;
+    if (__c4ix_sys(SYS_CRED, CR_SETGROUPS, (int)keep, 0) < 0) return 0 - 1;   // none while we are the user
+    w[0] = 0 - 1; w[1] = gid; w[2] = 0 - 1;
+    if (__c4ix_sys(SYS_CRED, CR_SETRESGID, (int)w, 0) < 0) return 0 - 1;
+    w[1] = uid;
+    if (__c4ix_sys(SYS_CRED, CR_SETRESUID, (int)w, 0) < 0) return 0 - 1;
+    return 0;
+}
+
+// to_root: euid then egid back to root, then root's saved supplementary groups.
+static void to_root(int *keep, int nkeep) {
+    int w[3];
+    w[0] = 0 - 1; w[1] = 0; w[2] = 0 - 1;
+    __c4ix_sys(SYS_CRED, CR_SETRESUID, (int)w, 0);
+    __c4ix_sys(SYS_CRED, CR_SETRESGID, (int)w, 0);
+    __c4ix_sys(SYS_CRED, CR_SETGROUPS, (int)keep, nkeep);
+}
+
+static int user_home(char *name, char *home, int *gid) {
+    char buf[4096], *p, *q, *f[7];
+    int len, i, nl, j;
+    nl = ustrlen(name);
+    if ((len = uslurp("/etc/passwd", buf, 4096)) <= 0) return 0 - 1;
+    if (len >= 4096) len = 4095;
+    buf[len] = 0;
+    for (p = buf; *p; p = *q ? q + 1 : q) {
+        q = p; while (*q && *q != '\n') ++q;
+        for (i = 0; i < 7; ++i) f[i] = 0;
+        f[0] = p; i = 1;
+        { char *c = p; while (c < q && i < 7) { if (*c == ':') { *c = 0; f[i++] = c + 1; } ++c; } }
+        if (f[0] && f[2] && f[5] && (int)ustrlen(f[0]) == nl && !ustrncmp(f[0], name, nl)) {
+            for (j = 0; f[5][j] && j < 255; ++j) home[j] = f[5][j];
+            home[j] = 0;
+            if (gid) *gid = f[3] ? uatoi(f[3]) : uatoi(f[2]);
+            return uatoi(f[2]);
+        }
+    }
+    return 0 - 1;
+}
+
+// the name of uid UID from /etc/passwd into NAME (<= 200 bytes); 0, or -1.
+static int name_of_uid(int uid, char *name) {
+    char buf[4096], *p, *q, *c1, *c2;
+    int len, j;
+    if ((len = uslurp("/etc/passwd", buf, 4096)) <= 0) return 0 - 1;
+    if (len >= 4096) len = 4095;
+    buf[len] = 0;
+    for (p = buf; *p; p = *q ? q + 1 : q) {
+        q = p; while (*q && *q != '\n') ++q;
+        c1 = p; while (c1 < q && *c1 != ':') ++c1;        // end of name
+        if (c1 >= q) continue;
+        c2 = c1 + 1; while (c2 < q && *c2 != ':') ++c2;    // end of passwd
+        if (c2 >= q) continue;
+        if (uatoi(c2 + 1) == uid) {
+            for (j = 0; p + j < c1 && j < 199; ++j) name[j] = p[j];
+            name[j] = 0;
+            return 0;
+        }
+    }
+    return 0 - 1;
+}
+
 static int add(int argc, char **argv) {
-    char line[512], *buf, *p, *q, *s, *blob, *key;
-    int k, fd, n, len, other;
+    char line[512], tssh[320], tgt[320], home[256], *buf, *p, *q, *s, *blob, *key;
+    int k, fd, n, len, euid, tuid, tgid, k0, asuser, rc, ngkeep;
+    int gkeep[CR_NGROUPS];
+    euid = ugeteuid();
+    tgid = 0;
+    // -u USER: whose keys.  root may add anyone's; a user only its own.
+    k0 = 2;
+    if (argc > 3 && !ustrcmp(argv[2], "-u")) {
+        if ((tuid = user_home(argv[3], home, &tgid)) < 0) { ufprintf(STDERR, "%s: add: no user \"%s\" in /etc/passwd\n", me, argv[3]); return 1; }
+        if (euid != 0 && euid != tuid) { ufprintf(STDERR, "%s: add -u %s: only root may add another user's key\n", me, argv[3]); return 1; }
+        k0 = 4;
+    } else if (euid == 0) {
+        tuid = 0; ustrcpy(home, "/root");
+    } else {
+        char nm[200];
+        if (name_of_uid(euid, nm) < 0 || (tuid = user_home(nm, home, &tgid)) < 0) { ufprintf(STDERR, "%s: add: cannot find your home in /etc/passwd\n", me); return 1; }
+    }
+    ustrcpy(tssh, home); ustrcat(tssh, "/.ssh");
+    ustrcpy(tgt, tssh); ustrcat(tgt, "/authorized_keys");
+    if (k0 >= argc) return usage();
     line[0] = 0;
-    k = 2;
+    k = k0;
     while (k < argc) {
         if (ustrlen(line) + ustrlen(argv[k]) + 2 >= 512) { ufprintf(STDERR, "%s: add: that line is too long for a key\n", me); return 1; }
-        if (k > 2) ustrcat(line, " ");
+        if (k > k0) ustrcat(line, " ");
         ustrcat(line, argv[k]);
         ++k;
     }
@@ -522,8 +651,7 @@ static int add(int argc, char **argv) {
         key = line + k;
         while (*key == ' ' || *key == 9) ++key;
     }
-    // ssh-ed25519, then the key's 68 characters of base64, which begin as
-    // every ed25519 key's do
+    // ssh-ed25519, then the key's 68 characters of base64
     blob = key + 12;
     n = 0;
     while (b64(blob[n])) ++n;
@@ -532,12 +660,20 @@ static int add(int argc, char **argv) {
         ufprintf(STDERR, "  EdDSA, Ed25519, the box \"Public key for pasting into OpenSSH authorized_keys file\")\n");
         return 1;
     }
-    umkdir("/root");
-    umkdir("/root/.ssh");
-    buf = (char *)malloc(BIG);
-    len = uslurp(AUTH, buf, BIG);
+    (void) n;
+    // The file work below is done as the target user when root adds for
+    // someone else, so a symlink that user owns cannot aim it at a file root
+    // can reach but the user cannot.  Her own files are then already hers, so
+    // no chown is needed.  One exit (goto done) restores root's ids.
+    asuser = (euid == 0 && tuid != 0);
+    if (asuser && to_user(tuid, tgid, gkeep, &ngkeep) < 0) { to_root(gkeep, ngkeep); ufprintf(STDERR, "%s: add -u: cannot act as %s to add safely\n", me, argv[3]); return 1; }
+    rc = 0;    /* 0 added, 1 already there, 2 options replaced, <0 error */
+    buf = 0;
+    umkdir(home); umkdir(tssh); uchmod(tssh, 0700);
+    if (!(buf = (char *)malloc(BIG))) { rc = 0 - 1; goto done; }
+    len = uslurp(tgt, buf, BIG);
     if (len < 0) len = 0;
-    if (len >= BIG) { ufprintf(STDERR, "%s: %s is too long to add to\n", me, AUTH); free(buf); return 1; }
+    if (len >= BIG) { rc = 0 - 2; goto done; }
     buf[len] = 0;
     // a line with the same 68 characters: the same key
     p = buf;
@@ -547,40 +683,40 @@ static int add(int argc, char **argv) {
         s = p;
         while (s + 68 <= q && (ustrncmp(s, blob, 68) || (s > p && b64(s[0 - 1])) || b64(s[68]))) ++s;
         if (s + 68 <= q) {
-            // its options and type, up to the key, as this line's
-            if (s - p == blob - line && !ustrncmp(p, line, s - p)) {
-                uprintf("%s: root has that key already (%s)\n", me, AUTH);
-                free(buf);
-                return 0;
-            }
+            if (s - p == blob - line && !ustrncmp(p, line, s - p)) { rc = 1; goto done; }
             // other options: the line in its place
-            if ((fd = uopen(AUTH, O_WR | O_CREATE | O_TRUNCATE)) < 0) { ufprintf(STDERR, "%s: cannot write %s\n", me, AUTH); free(buf); return 1; }
+            if ((fd = uopen(tgt, O_WR | O_CREATE | O_TRUNCATE)) < 0) { rc = 0 - 3; goto done; }
             write(fd, buf, p - buf);
             write(fd, line, ustrlen(line));
             if (*q) write(fd, q, len - (q - buf));
             else write(fd, "\n", 1);
             uclose(fd);
-            free(buf);
-            uprintf("%s: root had that key already: its line now has %s (%s)\n", me, key == line ? "no options" : "these options", AUTH);
-            keep();
-            return 0;
+            uchmod(tgt, 0600);
+            rc = 2;
+            goto done;
         }
         p = *q ? q + 1 : q;
     }
-    if ((fd = uopen(AUTH, O_WR | O_CREATE)) < 0) { ufprintf(STDERR, "%s: cannot write %s\n", me, AUTH); free(buf); return 1; }
+    if ((fd = uopen(tgt, O_WR | O_CREATE)) < 0) { rc = 0 - 3; goto done; }
     ulseek(fd, 0, 2);
     if (len > 0 && buf[len - 1] != '\n') write(fd, "\n", 1);
     write(fd, line, ustrlen(line));
     write(fd, "\n", 1);
     uclose(fd);
-    free(buf);
-    n = root_keys(&other);
-    uprintf("%s: root's key added to %s (%d ed25519 key%s there)%s\n", me, AUTH, n, n == 1 ? "" : "s",
-            key == line ? "" : ", with its options");
+    uchmod(tgt, 0600);
+    rc = 0;
+done:
+    if (buf) free(buf);
+    if (asuser) to_root(gkeep, ngkeep);
+    if (rc == 0 - 2) { ufprintf(STDERR, "%s: %s is too long to add to\n", me, tgt); return 1; }
+    if (rc == 0 - 3) { ufprintf(STDERR, "%s: cannot write %s (is it, ~/.ssh or the home a symlink, or not yours?)\n", me, tgt); return 1; }
+    if (rc < 0) { ufprintf(STDERR, "%s: add: out of memory\n", me); return 1; }
+    if (rc == 1) { uprintf("%s: that key is already in %s\n", me, tgt); return 0; }
+    if (rc == 2) uprintf("%s: that key was already in %s: its line now has %s\n", me, tgt, key == line ? "no options" : "these options");
+    else uprintf("%s: the key is added to %s%s\n", me, tgt, key == line ? "" : ", with its options");
     keep();
     return 0;
 }
-
 // sshd client: this machine's own key for dbclient, which looks for it
 // at ~/.ssh/id_dropbear; made here, from this machine's random numbers,
 // if it has none. Its public line is printed, and kept beside it (.pub),
@@ -606,21 +742,24 @@ static int client() {
 }
 
 int main(int argc, char **argv) {
-    int k, s, n;
+    int k, s, n, rp;
     if (argc == 1 || (argc == 2 && !ustrcmp(argv[1], "status"))) return status();
+    // add [-u USER] KEY: a user may add its own key, root anyone's (add() checks)
+    if (!ustrcmp(argv[1], "add")) return argc > 2 ? add(argc, argv) : usage();
     if (!uroot("sshd", "turn SSH logins on or off")) return 1;
     if (!ustrcmp(argv[1], "on")) {
-        s = 0; n = 0;
+        s = 0; n = 0; rp = 0;
         k = 2;
         while (k < argc) {
             if (!ustrcmp(argv[k], "-s")) s = 1;
             else if (!ustrcmp(argv[k], "-n")) n = 1;
+            else if (!ustrcmp(argv[k], "--root-password")) rp = 1;
             else return usage();
             ++k;
         }
-        return on(s, n);
+        if (s && rp) { ufprintf(STDERR, "%s: on -s is keys only, so --root-password makes no sense\n", me); return 1; }
+        return on(s, n, rp);
     }
-    if (!ustrcmp(argv[1], "add")) return argc > 2 ? add(argc, argv) : usage();   // one word when quoted
     if (argc != 2) return usage();
     if (!ustrcmp(argv[1], "client")) return client();
     if (!ustrcmp(argv[1], "off")) return off();

@@ -38,7 +38,7 @@
 # nothing: on a medium, written by the system that made them (`tar c`,
 # `save`) and read by the one that links them (`tar x 2:objs.tar`). The
 # host packs nothing; it only puts disks in drives. And the link
-# machine's b4ke runs the WHOLE c4ix.b4k, so "16 skipped" is the check
+# machine's b4ke runs the WHOLE c4ix.b4k, so "N skipped" (N: SHARES' modules) is the check
 # that every module arrived -- one left out of every share would be
 # compiled there instead, and fail that count.
 #
@@ -308,7 +308,8 @@ done || fail=1
 idle 'c4sh>' 300 || exit 1
 printf 'b4ke -f c4ix.b4k\n' >&3
 await_busy "C4KE linked C4IX" "b4ke: C4IX built" 900 "^b4ke: [0-9]* ran," || exit 1
-want "every module arrived, and only the link ran" "b4ke: 1 ran, 16 skipped, 0 failed"
+nmods=$(echo ${SHARES[@]} | wc -w)
+want "every module arrived, and only the link ran" "b4ke: 1 ran, $nmods skipped, 0 failed"
 run "installed the C4IX medium" 'c4sh>' 'kinstall B:' \
     "kinstall: eject drive 0"    300 || exit 1
 want "kinstall summary" "^kinstall: [0-9]* files, [0-9]* bytes onto drive 1, boot.cfg -> c4ix.c4r"

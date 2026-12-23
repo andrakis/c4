@@ -4215,6 +4215,12 @@ PHONY += test-c4ix-configure
 test-c4ix-shebang: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-shebang.sh
 PHONY += test-c4ix-shebang
+# sh's exec (test-c4ix-shexec.sh, which test-c4pc runs too): redirections the
+# shell's own, CMD in its place; pcre2's ./configure run by sh to the end;
+# 32 and 64 bits (configure at 32)
+test-c4ix-shexec: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-shexec.sh
+PHONY += test-c4ix-shexec
 # modes and owners, stored and said (test-c4ix-modes.sh, which test-c4pc
 # runs too; docs/c4ix-files.md F3): umask, chmod's twelve bits, chown, on a
 # disk and in the RAM, 32 and 64 bits; debugfs and e2fsck check the disk

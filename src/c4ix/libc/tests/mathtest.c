@@ -44,10 +44,10 @@ unsigned long long ulps(unsigned long long a, unsigned long long b) {
     return a > b ? a - b : b - a;
 }
 
-char *names[30];
-int limit[30];
-unsigned long long worst[30];
-int count[30];
+char *names[32];
+int limit[32];
+unsigned long long worst[32];
+int count[32];
 int shown;
 
 int main(int argc, char **argv) {
@@ -60,8 +60,10 @@ int main(int argc, char **argv) {
     names[16] = "tan"; names[17] = "atan"; names[18] = "atan2"; names[19] = "asin"; names[20] = "acos";
     names[21] = "sinh"; names[22] = "cosh"; names[23] = "tanh"; names[24] = "pow(x,int)"; names[25] = "pow";
     names[26] = "hypot"; names[27] = "cbrt"; names[28] = "log1p"; names[29] = "expm1";
+    names[30] = "lround"; names[31] = "lroundf";
     // limits in ulps: what is measured today, rounded up (docs/c4-float.md)
     i = 1; while (i <= 9) { limit[i] = 0; ++i; }
+    limit[30] = 0; limit[31] = 0;
     limit[10] = 1; limit[11] = 1; limit[12] = 1; limit[13] = 1; limit[14] = 1; limit[15] = 1; limit[16] = 2;
     limit[17] = 1; limit[18] = 1; limit[19] = 1; limit[20] = 1; limit[21] = 3; limit[22] = 1; limit[23] = 2;
     limit[24] = 1; limit[25] = 1; limit[26] = 2; limit[27] = 2; limit[28] = 2; limit[29] = 2;
@@ -90,6 +92,7 @@ int main(int argc, char **argv) {
         else if (fn == 23) r = tanh(a); else if (fn == 24 || fn == 25) r = pow(a, b);
         else if (fn == 26) r = hypot(a, b); else if (fn == 27) r = cbrt(a);
         else if (fn == 28) r = log1p(a); else if (fn == 29) r = expm1(a);
+        else if (fn == 30) r = (double)lround(a); else if (fn == 31) r = (double)lroundf((float)a);
         if (fn == 7) continue;
         bg = *(unsigned long long *)&r;
         u = ulps(bg, br);
@@ -106,7 +109,7 @@ int main(int argc, char **argv) {
     }
     bad = 0;
     i = 1;
-    while (i <= 29) {
+    while (i <= 31) {
         if (count[i]) {
             printf("  %s: %d cases, worst %d ulps (limit %d)\n", names[i], count[i],
                 worst[i] > 1000000 ? 1000000 : (int)worst[i], limit[i]);

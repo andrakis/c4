@@ -76,6 +76,10 @@ float floorf(float x);
 float ceilf(float x);
 float truncf(float x);
 float roundf(float x);
+long lround(double x);           // round, then an integer
+long lroundf(float x);
+long long llround(double x);
+long long llroundf(float x);
 float fmodf(float x, float y);
 float expf(float x);
 float logf(float x);

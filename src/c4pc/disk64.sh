@@ -141,6 +141,8 @@ say "Busybox's network applets"
 JOBS=$JOBS G=$G tools/bb-build.sh 64 $T/lib/libc.c4s "$OUT/c4ix-busybox.c4r" .c4pc/bb64
 JOBS=$JOBS G=$G tools/bb-build.sh 64 $T/lib/libc.c4s "$OUT/c4ix-busybox-mmu.c4r" .c4pc/bb64-mmu mmu
 JOBS=$JOBS G=$G tools/bb-build.sh 64 $T/lib/libc.c4s "$OUT/c4ix-busybox-suid.c4r" .c4pc/bb64-suid suid
+# ... and /bin/doas, the setuid OpenDoas (plan-users.md U5)
+JOBS=$JOBS G=$G tools/doas-build.sh 64 $T/lib/libc.c4s "$OUT" .c4pc/doas/obj64
 # ... and Dropbear's dropbearmulti (docs/c4ix-ssh.md), its objects shared
 # with test-dropbear's 64-bit build
 say "Dropbear"

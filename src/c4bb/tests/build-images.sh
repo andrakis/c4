@@ -606,6 +606,8 @@ fi
 C4LC32=$C4LC32 G=$G tools/bb-build.sh 32 $PB/lib/libc.c4s $DISK/c4ix-busybox.c4r $OUT/build-busybox
 # ... and /bin/busybox-suid, su and passwd alone, the setuid one (U4)
 C4LC32=$C4LC32 G=$G tools/bb-build.sh 32 $PB/lib/libc.c4s $DISK/c4ix-busybox-suid.c4r $OUT/build-busybox-suid suid
+# ... and /bin/doas, the setuid OpenDoas (plan-users.md U5)
+C4LC32=$C4LC32 G=$G tools/doas-build.sh 32 $PB/lib/libc.c4s $DISK $OUT/build-doas
 # ... and /bin/busybox-mmu, the same applets with CONFIG_NOMMU off: they
 # fork (C4IX's MMU) where busybox re-executes itself. Names in
 # /usr/busybox/mmu/bin.

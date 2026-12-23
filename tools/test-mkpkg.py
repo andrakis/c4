@@ -107,9 +107,11 @@ for s in idx:
         if not m or m.size != int(size) or m.uid or m.gid or \
            hashlib.sha256(t.extractfile(m).read()).hexdigest() != sha:
             ok = False
-    # setuid: busybox-suid, 4755, and nothing else in any package (U4)
+    # setuid: busybox-suid and the OpenDoas doas, both 4755, and nothing
+    # else in any package (U4; doas is base's since U5). su and passwd
+    # are ilinks of busybox-suid, so they are in +LINKS, not the payload.
     suid = {n: m.mode for n, m in pay.items() if m.mode & 0o6000}
-    want = {'bin/busybox-suid': 0o4755} if s['name'].startswith('base-') else {}
+    want = {'bin/busybox-suid': 0o4755, 'bin/doas': 0o4755} if s['name'].startswith('base-') else {}
     if suid != want:
         check(False, f'{s["file"]}: setuid in it: {suid}, not {want}')
     if not ok:

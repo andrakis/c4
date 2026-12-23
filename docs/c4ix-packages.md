@@ -281,8 +281,10 @@ pkg verify [NAME]                   files changed or missing since they were ins
 **Options:**
 - `-R ROOT`: act on the system whose `/` is ROOT, a mounted disk. Its
   records, its `/etc/desktop.apps`, and its files all go under ROOT.
-- `--repo DIR`: use this repository only, not `/etc/pkg.conf`'s. It may
-  be given more than once.
+- `--repo DIR|URL`: use this repository only, not `/etc/pkg.conf`'s. It
+  may be given more than once.
+- `--ca FILE`: an https repository's certificate must lead to a root in
+  FILE, not in `/etc/ssl/certs` (pkg.conf's `ca` line).
 - `--arch ix32|ix64`: which word size a plain name means. The default is
   the running system's.
 - `-P` (`--progress`): print only `@` lines, for a program to read.
@@ -308,12 +310,38 @@ either.
 in any of them wins. With `-R`, a target that has no pkg.conf (a blank
 disk) uses the running system's. A repository is a directory holding
 `INDEX`, `ix32/`, `ix64/` and `all/`: `.c4pc/pkgs` as it is, on a disk,
-on the CD, or copied with scp. The same over HTTP is
-`http://HOST[:PORT]/PATH`. Its INDEX is fetched into `/var/lib/pkg/index`,
-and each package into `/var/cache/pkg` (under ROOT), which is deleted once
-it is installed. `pkg update` fetches every INDEX and says how many
-packages there are. pkg speaks plain HTTP/1.0 with its own small client:
-C4IX has no TLS yet, so an https:// repository is out for now.
+on the CD, or copied with scp. The same over the network is
+`https://HOST[:PORT]/PATH` or `http://HOST[:PORT]/PATH`. Its INDEX is
+fetched into `/var/lib/pkg/index`, and each package into `/var/cache/pkg`
+(under ROOT), which is deleted once it is installed. `pkg update` fetches
+every INDEX and says how many packages there are. A repository that can't
+be reached is skipped with `no INDEX from URL`, and the others are still
+used: a second line is a fallback.
+
+**Over https** (2026-12-23, `docs/c4ix-tls.md` H3), pkg has `/bin/fetch`
+get each file. pkg has no TLS of its own.
+- **The certificate** must lead to a root in `/etc/ssl/certs`, name the
+  host and be in date. A LAN repository with a CA of its own names it in
+  pkg.conf, `ca /etc/pkg/my-ca.pem`, or with `--ca`. With `-R`, a target's
+  own pkg.conf names a file under ROOT where it is there.
+- **The signature is still required.** TLS says which host answered; the
+  INDEX's signature says whose packages they are, wherever they came from.
+- **A machine with no date** (or one before the CA bundle's, libtls's
+  floor) has the certificates' dates skipped, and only those, and pkg says
+  so once. `sntp -s` sets the date.
+- **A refusal is said with fetch's reason**, as in
+  `pkg: https://HOST/INDEX: its certificate was refused: REASON`, or on
+  an `@error` line with `-P`, which is what the installer shows.
+- **Each file is a handshake of its own,** a fifth of a second with the
+  crypto accelerators. pkg can't do without them anyway, for the
+  signature's check.
+- **An http:// repository that answers with a redirect to https://** is
+  followed there, with a note to change the line. A pkg from before
+  2026-12-23 follows no redirect, so a server that moves to https must
+  keep answering http for such machines.
+
+Plain http:// is pkg's own small HTTP/1.0 client, as before: for a LAN
+repository, which needs no certificate.
 
 **Installing** a package:
 1. Checks that the file is the one INDEX names, by its SHA-256.
@@ -573,11 +601,14 @@ user's ask) puts the public repository first in the new disk's
 pkg.conf, and keeps the CD's line only where the machine has the C4PC
 CD (vm.cfg `cdrom pc` or the ISO):
 ```
-repo http://pkgs.jaithe.dev/
+repo https://pkgs.jaithe.dev/
 repo /mnt/c4pc/pkgs
 ```
 It changes only a stock pkg.conf (one with the CD's line): an upgrade
-keeps one the person edited. Installs on a PC are as before.
+keeps one the person edited, but for the `repo http://pkgs.jaithe.dev/`
+line it wrote until 2026-12-23, which it makes https in place (the user,
+2026-12-23: "move it over to https"). Installs on
+a PC are as before.
 
 **Signatures.** An `INDEX.sig` beside `INDEX` holds one line:
 ```
@@ -611,7 +642,7 @@ What pkg refuses:
 
 A machine without the crypto accelerators cannot check, and says so.
 
-**The public repository** is `http://pkgs.jaithe.dev/` on Lodestar
+**The public repository** is `https://pkgs.jaithe.dev/` on Lodestar
 (`~/gate/pkg/lodestar-setup.md`). A C4IX installed in a machine of the
 hypervisor's asks it first (above, the install CD).
 - Each publish happens only on the user's word, as a push does:
@@ -622,7 +653,11 @@ hypervisor's asks it first (above, the install CD).
   1. the new packages;
   2. `INDEX.sig` and `INDEX`;
   3. a pass that removes what no INDEX names.
-- Plain HTTP for now, with Cloudflare possible in front later.
+- https is the default (the user, 2026-12-14: "make it https the
+  default"; 2026-12-23: "move it over to https"). Lodestar still answers
+  plain http, with no redirect, for the machines whose pkg is older than
+  2026-12-23 or whose pkg.conf still says http://, until the user turns
+  it off.
 
 **The LAN repository.** On helios, `make pkg-repo` works as follows:
 1. Copies `.c4pc/pkgs` to `~/c4pkgs/DATE-COMMIT`.
@@ -664,6 +699,17 @@ It signs what it serves with a key of its own, which C4IX fetches into
 /etc/pkg/keys. It also checks that three repositories are refused: one
 unsigned, one whose INDEX was changed after signing, and one signed by a
 key C4IX has not.
+
+Then the same over https, from test-tls's server with a certificate under
+test-tls's throwaway CA:
+- update, games-text into a second blank target, and the upgrade;
+- the changed INDEX refused by its signature, over https too;
+- the certificate refused without `--ca`, and one that has expired, each
+  with fetch's reason;
+- a pkg.conf with a `ca` line, an https line whose certificate is refused
+  and an http line, which is still used;
+- an http repository that redirects to https, followed;
+- booted again with no date: said, and the update works.
 ## The kernel
 
 `kernel-32` and `kernel-64` hold what GRUB loads from an installed disk's

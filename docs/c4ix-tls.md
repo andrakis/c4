@@ -28,8 +28,8 @@ bits.
 | **H0** | the probe: BearSSL vendored and compiled by c4lc at 32 and 64 bits; its known-answer tests, X.509 suite and timings under C4IX; a first fetch over https | below |
 | **H1** | libtls, the CA store in `/etc/ssl/certs`, `/bin/fetch` on both disks, `make test-tls` | below |
 | **H2** | accelerators: BearSSL over the existing ops; GHASH, RSA's public operation and ECDSA verification added | below |
-| H3 | `pkg` over https | to do |
-| H3b | the repository on Lodestar over https | to do |
+| **H3** | `pkg` over https: through `/bin/fetch`, `ca FILE`, the no-date rule, http's redirect to https followed | below |
+| **H3b** | the public repository's line in a guest's pkg.conf made https; what Lodestar needs | below |
 | later | Busybox `wget https://` (needs `socketpair`); the browser's fetcher; TLS 1.3 under the same API, if ever needed | |
 
 ## H0: BearSSL under C4IX
@@ -125,8 +125,9 @@ Under c4pc-host and c4pc-host64w (`-s --mmu -hz 200 -m 64`), as `~/gate/https/h0
 | no CA file | `can't read CA certificates`, status 1 | the same |
 
 Bulk data costs about 450M cycles a megabyte at 32 bits. The time goes into the handshake's public
-key operations: an ECDSA certificate chain costs five times an RSA one at 32 bits. So H3's `pkg`
-will offer RSA suites first, which Lodestar answers with Let's Encrypt's RSA chain.
+key operations: an ECDSA certificate chain costs five times an RSA one at 32 bits. H3 meant to have
+`pkg` offer RSA suites first for that, which Lodestar answers with Let's Encrypt's RSA chain; H2
+made the ECDSA chain 0.2 s, so it doesn't.
 
 **BearSSL's timings** (`brspeed`, a 28-minute cap at each size; MB/s, or operations a second):
 
@@ -229,7 +230,7 @@ From real servers, before H2 (2026-12-15, 200 MHz):
 | a file from GitHub, through a redirect: two handshakes | 13.6 s | 6.4 s |
 
 The repository's server has an RSA certificate too, and gives it to a client that asks for RSA
-first. H3 has `pkg` do so.
+first. After H2 that no longer matters (H2, "What it gained").
 
 ### Tests
 
@@ -330,6 +331,51 @@ On the page, in node, they take 0.1 to 0.4 ms and 2 to 5 ms.
   the accelerators off, where the fetches must still pass.
 - The native code was also run under gcc's sanitizers, over 2,116 of `tlsvec.mjs`'s cases at each
   word size.
+
+## H3: `pkg` over https
+
+`pkg` (`src/c4ix/user/pkg.c`, docs/c4ix-packages.md) takes `https://` repositories, in
+`/etc/pkg.conf` and `--repo`. It has `/bin/fetch` get each file, and has no TLS of its own. pkg is
+built on libc4ix alone, and it must still run on a system with older libraries, as `pkg-new` brings
+it to one. Linking libc, libtls and BearSSL into it would undo both.
+
+- **What that costs:** each file is a connection and a handshake. The plan had one TLS session kept
+  per host, but pkg already needs the accelerators for the INDEX's Ed25519 signature, and with them a
+  handshake is 0.2 s at 32 bits. 20 packages cost about 4 s more than one session would.
+- **`ca FILE`** in pkg.conf, or `--ca FILE`, trusts only the roots in FILE (fetch's `--ca`): a LAN
+  repository with a CA of its own.
+- **No date:** where `uclock` gives no date, or one before `TLS_DATE_FLOOR`, pkg passes `-T`. Only
+  the certificates' dates are skipped, and pkg says so once. This is section 4's rule.
+- **Why it failed:** `fetch -e FILE` (new) also writes its reason to FILE. pkg says it after its own
+  words: `its certificate was refused: REASON`, `the server says no: URL: HTTP 404`, `could not be
+  fetched: can't connect to ...`. A `/bin/fetch` from before has no `-e`; pkg then asks it again
+  without, and gives no reason.
+- **The signature is still required.** TLS says which host answered, the signature whose packages
+  they are.
+- **`http://` that redirects to `https://`** is followed into https_get, with a note to change the
+  line: for a server that moves to https. pkg's own http client followed no redirect before, so such
+  a server must keep answering http for older machines. Lodestar does: it serves both, with no
+  redirect (2026-12-23).
+
+Not done: `fetch` follows a redirect from https to plain http, as curl does. The signature still
+holds over it, so pkg leaves it.
+
+### H3b: the public repository
+
+c4si writes `repo https://pkgs.jaithe.dev/` into a hypervisor guest's pkg.conf, and makes the
+`http://` line it wrote before https where it finds it (docs/c4ix-install.md). The live disks' own
+pkg.conf is as it was: the CD, and the page's `/usr/share/pkgs`. Lodestar serves the repository over
+https (two certificates, ECDSA and RSA) and over plain http with no redirect, for older machines,
+until the user turns http off: that, and anything else there, is the user's root step.
+
+### Tests
+
+`make test-pkg-net` (src/c4pc/test-pkg-net.sh) runs its HTTP checks over https too, against
+test-tls's server and throwaway CA. It also checks:
+- refusals without the CA and of an expired certificate, with their reasons;
+- pkg.conf's `ca` line, and an http line used where the https one is refused;
+- the redirect from http to https;
+- a machine with no date.
 
 ## TLS0: the date and random numbers
 

@@ -37,6 +37,8 @@ run() {
   cp c4dos32.c4r .dosnet/NET.SYS .dosnet/ifconfig.c4r .dosnet/ipconfig.c4r "$d/"
   printf '%b' "$cfg" > "$d/config.sys"
   printf '@ECHO OFF\r\n' > "$d/autoexec.bat"
+  # the listing C4DOS resolves names by (a floppy's c4dos.dir: src/c4dos/fs/README.md)
+  printf 'config.sys\nautoexec.bat\nc4dos.dir\nc4dos32.c4r\nNET.SYS\nifconfig.c4r\nipconfig.c4r\n' > "$d/c4dos.dir"
   printf '%b' "$keys" | timeout 120 node libjs/cli.js -d "$d" ${NET:-} "$d/c4dos32.c4r" 2>&1
 }
 

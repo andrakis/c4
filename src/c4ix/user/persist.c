@@ -759,9 +759,11 @@ static int boot(int argc, char **argv) {
         // order, after the root archive's and the disk's own lazy files
         // (stamped 0): b4ke finds /build as up to date as unpacked. A
         // NAME.tgz, or a .tar lazy_tar does not read (not ustar: -1, and
-        // nothing made), is unpacked as before.
+        // nothing made), is unpacked as before. Nothing is said, as when
+        // the root archive unpacks with no drive 1: on a console boot this
+        // is a background task, done within some 50 runs, and a line then
+        // lands in the middle of what the shell's first program prints.
         if (i > 2 && plain_tar(argv[i]) && (n = lazy_tar(argv[i])) >= 0) {
-            uprintf("persist: %s: %d files, read where they are on the disk\n", argv[i], n);
             ++i;
             continue;
         }

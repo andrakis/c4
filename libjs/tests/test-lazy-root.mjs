@@ -253,7 +253,7 @@ check(/read from there/.test(t) && crcLines(t, files).join('\n') === wanted(file
   const bf = [...devWant].filter(([, b]) => b.length > 0).map(([n]) => n).filter((n, k, a) => k < 6 || k === a.length - 1);
   t = dev.sh('wait 4\ncat /proc/meminfo\n' + crcs(bf) + `\n${prog} dev-run-ok\nb4ke -n -C /usr`);
   const dm = meminfo(t);
-  check(new RegExp(`persist: c4ix-dev\\.tar: ${devWant.size} files, read where they are on the disk`).test(t) && dm.files < RAM_FILES_KB,
+  check(/\[4\] done \(0\)/.test(t) && dm.files < RAM_FILES_KB,
     `init --dev reads c4ix-dev.tar's ${devWant.size} files where they are: ${dm.files} KB in RAM files, under ${RAM_FILES_KB} KB, not its ${kb(devTar.length)} KB`,
     t.split('\n').filter(l => /persist|vfsload/.test(l)).join(' | ') + ' ' + JSON.stringify(dm));
   check(crcLines(t, bf).join('\n') === bf.map(n => `${hex(devWant.get(n))} ${devWant.get(n).length} ${n}`).join('\n'), `and ${bf.length} of them are the tar's, byte for byte`,

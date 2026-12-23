@@ -60,11 +60,11 @@ const until = (cond, budget = 1500) => { for (let i = 0; i < budget; i++) { if (
 check(until(() => consoleText().includes('c4ix-root.tgz as task') && consoleText().includes('waiting for it')),
   'init --desktop has vfsload wait for the root archive', consoleText().slice(-600));
 check(until(() => flips > 0 && gui.w === SW && gui.h === SH), 'the loading screen puts the logo on the display', consoleText().slice(-600));
-// ... and has it up while the archive unpacks. (Its bar moved while --dev
-// inflated the whole tree, 1600 runs, until plan-devarch; the minimal root
-// archive is in within some 60, as at the page's boot, before the bar's
-// first frame.)
-check(!consoleText().includes('c4ix-root.tgz unpacked'), 'and has it up while the archive unpacks', consoleText().slice(-600));
+// ... and has it up before the desktop starts. (It had it up while the
+// archive unpacked, and its bar moved, while --dev inflated the whole tree,
+// 1600 runs, until plan-devarch; the minimal root archive is in within some
+// 60, as at the page's boot, before the logo's first frame.)
+check(!consoleText().includes('desktop: running on the display'), 'and has it up before the desktop starts', consoleText().slice(-600));
 // The shell starts the desktop once the archive is unpacked. That is the
 // minimal root archive: --dev's /build, c4ix-dev.tar, is read where it is
 // on the disk and not unpacked (plan-devarch), so the wait no longer grows

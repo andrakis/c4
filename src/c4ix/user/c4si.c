@@ -1563,7 +1563,15 @@ static int guest_pkgconf(int cd) {
 // the system onto DEV1, mounted at /mnt/install: / as it is, but /proc,
 // /tmp and /mnt, and the components left out; /boot, the menu, and the
 // hypervisor's systems where its versions are chosen. 0, or 1
+static int put_system1(char *disk, int d, int p1, char *dev1, int guest);
+// ... and where it stops, the partition let go of, so that c4si can run
+// again without a reboot ("the disk ... is mounted" before 2026-12-23)
 static int put_system(char *disk, int d, int p1, char *dev1, int guest) {
+    int r;
+    if ((r = put_system1(disk, d, p1, dev1, guest)) != 0) ksys(SYS_UMOUNT, (int)"/mnt/install", 0, 0);
+    return r;
+}
+static int put_system1(char *disk, int d, int p1, char *dev1, int guest) {
     char *av[4], t[16];
     int k, hv, asked, repo;
     ustrcpy(buf, "the system, "); ustrcat(buf, uitoa(kb_all / 1024, t)); ustrcat(buf, " MB ");
@@ -1709,11 +1717,17 @@ static int up_main(char *disk, int d, int yes, int guest, int hvdef) {
     // the disk's default, and its system's word (the 64-bit menu boots c4pcw64.elf)
     if (!guest && (n = uslurp("/mnt/install/boot/grub/grub.cfg", buf, BUFSZ - 1)) > 0) {
         buf[n] = 0;
-        if (!ustrncmp(buf, "set default=\"C4PC hypervisor", 28)) hvdef = 1;
         if (!ustrncmp(buf, "set default=\"", 13)) {
             i = 13; k = 0;
             while (buf[i] && buf[i] != '"' && buf[i] != 10 && k < 127) { kept_default[k] = buf[i]; ++k; ++i; }
             kept_default[k] = 0;
+            // the hypervisor's, by the version of that title (hv: yes in
+            // versions.txt: any PC's, the x86-64 host's, the 64-bit
+            // system's, NAT or bridged), not by how the title starts --
+            // "C4IX 64-bit: C4PC hypervisor..." was missed so
+            k = 0; while (k < nver && ustrcmp(v_title[k], kept_default)) ++k;
+            if (k < nver && is_yes(v_hv[k])) hvdef = 1;
+            else if (!ustrncmp(kept_default, "C4PC hypervisor", 15)) hvdef = 1;    // a title from before versions.txt
         }
         k = 0; i = 0;
         while (buf[i] && !k) { if (!ustrncmp(buf + i, "c4pcw64", 7)) k = 1; ++i; }

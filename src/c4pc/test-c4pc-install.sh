@@ -25,6 +25,9 @@
 #   4. the CD's 64-bit system installs onto hd1 (reinstall: erased), menu=all:
 #      every 64-bit entry offered, the text one first, the 64-bit hypervisor
 #      both NAT and bridged; booted alone it is the 64-bit system
+#   4b. hd1 reinstalled with the 64-bit bridged hypervisor its default; the
+#      64-bit CD's c4si -u -y -m short hd1 takes it for the hypervisor's and
+#      keeps it first
 #   5. setup, the text installer, its keys typed over COM1: hd1 (the
 #      64-bit C4IX: Reinstall), nothing but SSH (on at boot), vi and Doom,
 #      the short menu (the text entry, the desktop not ticked, and recovery),
@@ -240,6 +243,22 @@ grep -aqE "word size[^:]*: 64" $W/d64.lf && ok "4: hd1 boots the 64-bit system" 
 dfs "cat /usr/lib/pkg/records/base-64.files" | grep -qE '^/bin/sh [0-9]+ [0-9a-f]{64}$' && ok "4: from the 64-bit packages" || bad "4: /usr/lib/pkg/records/base-64.files is not a package's"
 has /home/mine.txt && bad "4: the reinstall kept /home (it erases)" || ok "4: the reinstall erased what was there"
 [ "$(md5sum < $A)" = "$sum0" ] && ok "4: hd0 is as it was" || bad "4: hd0 was written to"
+
+# ---- 4b: an upgrade keeps a 64-bit hypervisor default ----
+# hd1 reinstalled with the 64-bit bridged hypervisor its default, then
+# c4si -u from the CD's plain 64-bit system: the disk's default is the
+# hypervisor's by its version (hv: yes), not by its title's start
+HV64B=$(vers title 64 bridged yes)
+mapfile -t ANSHV < <(answers /tmp/h "mode=reinstall" "disk=hd1" "components=all" "versions=hv64-bridged recovery64" "default=hv64-bridged" "swap=0")
+boot u64hv cd64 "expect:c4ix-sh" "sleep:2" "send:mount cdrom\\n" "sleep:2" \
+  "${ANSHV[@]}" "send:c4si -a /tmp/h --progress\\n" "expect:@done" "sleep:2" \
+  "send:c4si -u -y -m short hd1\\n" "expect:c4si: upgraded" "sleep:2" \
+  "send:shutdown\\n" "sleep:15"
+[ "$(cat $W/u64hv.st)" = 0 ] && ok "4b: the install and its upgrade ran to their ends" || bad "4b: a step's answer never came ($(tail -2 $W/u64hv-qser.out))"
+grep -aqF "It boots the C4PC hypervisor first" $W/u64hv.lf && ok "4b: the upgrade knows the disk starts the 64-bit hypervisor" || bad "4b: the upgrade did not take the disk for the hypervisor's"
+dfs "cat /boot/grub/grub.cfg" > $W/menu4b.cfg
+[ "$(head -1 $W/menu4b.cfg)|$(entries $W/menu4b.cfg | tr '\n' '|')" = "set default=\"$HV64B\"|$HV64B|$REC64|" ] \
+  && ok "4b: the 64-bit bridged hypervisor kept first, and recovery" || bad "4b: the menu: '$(head -1 $W/menu4b.cfg)', '$(entries $W/menu4b.cfg | tr '\n' '|')'"
 
 # ---- 5: setup, the keys typed over COM1 (c4tui's raw keys) ----
 # The keys go ahead of the screens: setup reads them as each one asks

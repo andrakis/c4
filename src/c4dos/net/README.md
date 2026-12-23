@@ -2,9 +2,8 @@
 
 C4DOS 1.1's network, as a driver that loads: `DEVICE=NET.SYS` in
 `CONFIG.SYS` (below `DEVICE=CLOCK.SYS`), and the programs here. A C4DOS
-without the line is as it was. The plan, with what comes next (TCP, FETCH,
-FTP and FTPD, grin's windows, https, updates), is helios
-`~/gate/plans/plan-c4dos-net.md`.
+without the line is as it was. The plan, with what comes next (grin's
+windows, https, updates), is helios `~/gate/plans/plan-c4dos-net.md`.
 
 ## Where it runs
 
@@ -21,14 +20,14 @@ else changes. It is 32-bit for now, like the bare libc it is linked with.
 ## NET.SYS
 
 ```
-DEVICE=NET.SYS [IP=a.b.c.d/n] [GW=a.b.c.d] [DNS=a.b.c.d] [SOCKETS=n] [QUIET]
+DEVICE=NET.SYS [IP=a.b.c.d/n] [GW=a.b.c.d] [DNS=a.b.c.d] [SOCKETS=n] [WIN=n] [QUIET]
 ```
 
 | file | what |
 |---|---|
-| `netsys.c` | the driver: the card, ARP, IPv4, ICMP echo (answered here), UDP, loopback, and sockets for UDP and ICMP. The protocol code is C4IX's (`src/c4ix/net.c`), with the same names |
+| `netsys.c` | the driver: the card, ARP, IPv4, ICMP echo (answered here), UDP, TCP, loopback, and sockets. The protocol code is C4IX's (`src/c4ix/net.c`), with the same names; TCP cut down for windows of `WIN` bytes (8 KB): no window scaling, SACK or segments held out of order |
 | `dosnet.h` | its table, as a program sees it: `drv_get("NET")` (DOS's API v9, slot 37) |
-| `dosnet.c`, `dosnetc.h` | linked into the programs that wait: deadline receives, sleeps that keep the stack going, DNS, a name's address |
+| `dosnet.c`, `dosnetc.h` | linked into the programs that wait: deadline receives, sleeps that keep the stack going, DNS, a name's address, TCP's waits, a connection read a line at a time, POSIX cksum |
 
 **Cooperative.** Nothing interrupts. The stack runs when a program calls
 it (every call looks at the card first), when DOS waits at the prompt
@@ -36,8 +35,9 @@ it (every call looks at the card first), when DOS waits at the prompt
 never calls runs (a game), frames wait in the switch's queue of 64 and
 are dropped past it.
 
-**Memory.** Everything NET.SYS holds is in its data (~170 KB), none of it
-allocated after it loads. A call from another program runs in that
+**Memory.** Everything NET.SYS holds is in its data (~170 KB) or
+allocated as it loads (each socket's TCP rings, `WIN` bytes each way),
+none of it later. A call from another program runs in that
 program's heap generation.
 
 **Ownership.** A socket belongs to the program that made it, and DOS's
@@ -54,6 +54,11 @@ unload hook closes it when the program goes.
 | `DHCP [/RENEW [/W S] \| /ON \| /OFF]` | the address in use and where it came from; the card's again, waited for; kept as one's own |
 | `PING [-c N] [-i MS] [-s BYTES] [-W MS] HOST` | Linux's ping (`-n`, `-l`, `-w` too) |
 | `NSLOOKUP NAME [SERVER]` | a name's address: the switch's machines, then DNS |
+| `NETSTAT` | the sockets (TCP's state, queues, peers) and the counts |
+| `NC [-v] [-w S] [-d] [-f FILE] [-c] HOST PORT`, `NC ... -l PORT`, `NC -u ...` | netcat: a TCP connection or one listened for, or UDP; `-f` sends a file, `-c` counts what comes (with `-v`, its POSIX cksum) |
+| `FETCH [-o FILE] [-q] [-I] [-v] [-w S] URL` | an http:// URL's body (redirects followed, chunked bodies put together); `-I` the headers; `-v` the bytes, the rate and the cksum |
+| `FTP [-s:FILE] [-n] [-v] [HOST [PORT]]` | DOS's and Windows' ftp: open, user, ls, dir, cd, lcd, get, put, delete, mkdir, size, cksum, bye; passive mode |
+| `FTPD [-p PORT] [-w] [-u USER:PASS] [-n COUNT] [-v] [DIR]` | DIR over FTP, one session at a time: anonymous and read-only unless `-u` and `-w`; passive mode |
 
 **DHCP.** Every host already gives the card its address:
 - libjs leases one for a card on the relay;
@@ -66,7 +71,7 @@ card when it changes (STATUS's 4). `DHCP` shows it and takes it again.
 ## Tests
 
 `make test-c4dos-net` (`src/c4dos/tests/test-c4dos-net.sh`), on libjs's
-`cli.js` (27 checks):
+`cli.js` (50 checks):
 - **The driver:** C4DOS 1.1's banner, a driver file that is not there,
   and NET.SYS's refusals. With a card on `--net udp:`: IFCONFIG,
   IPCONFIG, and the prompt reading the console without blocking.
@@ -75,3 +80,11 @@ card when it changes (STATUS's 4). `DHCP` shows it and takes it again.
   by its DNS, and its pings answered while C4DOS waits at `A:\>`.
 - **DHCP,** on `libjs/tests/test-wsnet.mjs`'s own relay (`--c4dos DIR`):
   the lease, DHCP, `/OFF`, `/ON`, and PING to the gateway.
+- **TCP:** 1 MB between two C4DOS machines; a round trip with C4IX
+  (`src/c4bb/images`, or `C4IX_IMAGES`), checked by cksum at C4DOS's end;
+  1 MB each way with C4DOS under `c4pc-host` (`./c4pc-host`, or
+  `C4PC_HOST`). Measured: ~240-640 KB/s under `cli.js`, 2.4-3.9 MB/s
+  under `c4pc-host`.
+- **FETCH and FTP:** FETCH from C4IX's `httpd` (1 MB, its cksum, a 404,
+  `-I`); FTP between two C4DOS machines (ls, dir, get with its cksum, a
+  read-only FTPD refusing a put, FTPD `-w` taking one).

@@ -26,6 +26,14 @@
 #   - 1 MB with NC -f, counted on the other side (NC -c), and the rate;
 #   - a line of text shown where it comes; a port nobody listens on refused;
 #   - NETSTAT's counts.
+# N3 against C4IX (its own TCP, net.c), when C4IX_IMAGES names a folder with
+# c4ix32.c4r and its disk (a copy of src/c4bb/images'; skipped without):
+#   - a round trip: C4IX's nc fetches 1 MB from C4DOS's NC -l -f, and
+#     sends what it got back to C4DOS's NC -c -l, whose cksum is the file's
+#     (the page's C4IX has no md5sum or cksum of its own: both ways are
+#     checked at C4DOS's end). C4DOS listens both times, so it waits for
+#     C4IX, which takes some seconds to boot;
+#   - C4IX pings C4DOS (between the two, while C4DOS waits at its prompt).
 # make test-c4dos-net builds c4dos32.c4r and .dosnet first.
 set -u
 cd "$(dirname "$0")/../../.."
@@ -157,11 +165,46 @@ has "$a" "0 bytes sent, 1048576 received" && ok "TCP: 1 MB from one C4DOS to ano
 --- B:
 $b"
 has "$b" "1048576 bytes sent" && ok "... the sender says so too" || bad "the 1 MB sender" "$b"
+sum8=$(printf '%08x' "$(cksum < "$T/n3b/BIG.BIN" | cut -d' ' -f1)")
+has "$a" "cksum of what came: $sum8 1048576" && ok "... and its cksum is the file's" || bad "the 1 MB's cksum ($sum8)" "$a"
 rate=$(grep -o "1048576 received in [0-9]* ms ([0-9]* KB/s)" <<<"$a" | head -1)
 [ -n "$rate" ] && echo "test-c4dos-net: (1 MB: $rate)"
 has "$a" "hello over tcp" && ok "TCP: a line shown where it came" || bad "TCP: the line across" "$a"
 has "$b" "port 7999: refused" && ok "TCP: a port nobody listens on, refused" || bad "TCP: refused" "$b"
 has "$a" "TCP: " && grep -q "segments sent" <<<"$a" && ok "NETSTAT's counts" || bad "NETSTAT" "$a"
+
+# 9. N3 against C4IX: C4DOS 10.4.0.6, C4IX 10.4.0.7
+I=${C4IX_IMAGES:-}
+if [ -n "$I" ] && [ -f "$I/c4ix32.c4r" ] && [ -d "$I/disk" ]; then
+  read P1 P2 < <(ports)
+  disk n3x "${CLK}DEVICE=NET.SYS\r\n"
+  head -c 1048576 /dev/urandom > "$T/n3x/BIG.BIN"
+  (cd "$T/n3x" && ls -1) > "$T/n3x/c4dos.dir"
+  sum=$(printf '%08x' "$(cksum < "$T/n3x/BIG.BIN" | cut -d' ' -f1)")
+  # C4DOS listens with the file, then for it back; C4IX fetches it, pings
+  # (C4DOS at its prompt meanwhile, then listening again), sends it back
+  ( { printf 'NC -v -f BIG.BIN -l 7000\nNC -v -d -c -l 7001\nNETSTAT\n'; sleep 150; printf 'EXIT\n'; } \
+    | timeout 300 node libjs/cli.js -d "$T/n3x" --net udp:$P1:127.0.0.1:$P2 --net-id 5 "$T/n3x/c4dos32.c4r" > "$T/n3x.out" 2>&1 ) &
+  D=$!
+  x=$(printf 'nc 10.4.0.6 7000 > /tmp/in.bin < /dev/null\nping -c 3 10.4.0.6\nnc 10.4.0.6 7001 < /tmp/in.bin\nexit\n' \
+    | timeout 300 node libjs/cli.js --mmu -d "$I/disk" --net udp:$P2:127.0.0.1:$P1 --net-id 6 "$I/c4ix32.c4r" 2>&1)
+  kill $D 2>/dev/null; wait $D 2>/dev/null
+  d=$(cat "$T/n3x.out")
+  has "$d" "1048576 bytes sent, 0 received" && ok "TCP: 1 MB from C4DOS's NC -l -f to C4IX's nc" || bad "TCP: C4DOS to C4IX" "$d
+--- C4IX:
+$x"
+  rate=$(grep -o "1048576 bytes sent, 0 received in [0-9]* ms ([0-9]* KB/s)" <<<"$d" | head -1)
+  [ -n "$rate" ] && echo "test-c4dos-net: (C4DOS to C4IX, 1 MB: $rate)"
+  has "$d" "0 bytes sent, 1048576 received" && has "$d" "cksum of what came: $sum 1048576" \
+    && ok "TCP: ... and back from C4IX's nc to C4DOS's NC -c: every byte, the file's cksum both ways" || bad "TCP: C4IX back to C4DOS (cksum $sum)" "$d
+--- C4IX:
+$x"
+  rate=$(grep -o "0 bytes sent, 1048576 received in [0-9]* ms ([0-9]* KB/s)" <<<"$d" | head -1)
+  [ -n "$rate" ] && echo "test-c4dos-net: (C4IX to C4DOS, 1 MB: $rate)"
+  has "$x" "3 packets transmitted, 3 received" && ok "C4IX pings C4DOS" || bad "C4IX pings C4DOS" "$x"
+else
+  echo "test-c4dos-net: SKIP the C4IX leg (C4IX_IMAGES: a folder with c4ix32.c4r and disk/)"
+fi
 
 [ $fail = 0 ] && echo "test-c4dos-net: all passed" || echo "test-c4dos-net: FAILED"
 exit $fail

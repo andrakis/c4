@@ -12,8 +12,10 @@
 // program, so what comes is printed between lines, and once the input has
 // ended, until the other side closes:
 //   -f FILE  send FILE instead of the input, then the FIN
-//   -d       read no input: only what comes (a listener that just takes)
-//   -c       count what comes instead of printing it (a speed test's sink)
+//   -d       read no input: only what comes (a listener that just takes);
+//            the FIN goes when the other side's has come
+//   -c       count what comes instead of printing it (a speed test's sink),
+//            and with -v say its POSIX cksum (CRC and length, cksum(1)'s)
 //   -w S     give up after S seconds with nothing either way (0: never)
 //   -v       say what happened, and the bytes each way and their rate
 // Exits 0, or 1 (refused, timed out, reset, no route), 2 on a usage error.
@@ -39,6 +41,29 @@ static int usage(void) {
 static int verbose, count, idle;
 static int rx, tx, t0;
 
+// POSIX cksum (cksum(1)): CRC-32, polynomial 0x04C11DB7, most significant
+// bit first, over the bytes and then the length's bytes, complemented
+#define ALL 0xffffffff
+static int crctab[256], crc;
+static void crc_init(void) {
+    int i, k, c;
+    for (i = 0; i < 256; i++) {
+        c = (i << 24) & ALL;
+        for (k = 0; k < 8; k++) c = (c & 0x80000000) ? ((c << 1) ^ 0x04c11db7) & ALL : (c << 1) & ALL;
+        crctab[i] = c;
+    }
+    crc = 0;
+}
+static void crc_add(char *p, int n) {
+    int i;
+    for (i = 0; i < n; i++) crc = ((crc << 8) ^ crctab[((crc >> 24) ^ p[i]) & 255]) & ALL;
+}
+static int crc_end(int len) {
+    char b[1];
+    while (len) { b[0] = len & 255; crc_add(b, 1); len = (len >> 8) & 0xffffff; }
+    return (crc ^ ALL) & ALL;
+}
+
 // what has come so far on S, printed (or counted); 0 at the end, -1 reset
 static int take(int s, int deadline) {
     int n;
@@ -48,6 +73,7 @@ static int take(int s, int deadline) {
         if (n <= 0) return n;
         rx = rx + n;
         if (!count) fwrite(buf, 1, n, stdout);
+        else crc_add(buf, n);
     }
 }
 
@@ -58,6 +84,7 @@ static int report(char *how) {
     kbs = t > 0 ? (int)((rx + tx) / t) : 0;      // bytes a ms = KB a second, near enough
     fflush(stdout);
     fprintf(stderr, "NC: %s; %d bytes sent, %d received in %d ms (%d KB/s)\n", how, tx, rx, t, kbs);
+    if (count) fprintf(stderr, "NC: cksum of what came: %08x %d\n", crc_end(rx), rx);
     return 0;
 }
 
@@ -117,6 +144,7 @@ int main(int argc, char **argv) {
     }
     if (port <= 0 || port > 65535 || (!listen && !host)) return usage();
     if (!dn_open("NC")) return 1;
+    crc_init();
     if (isudp) return udp(host, port, listen);
     if (file && !(f = fopen(file, "rb"))) { printf("NC: cannot open %s\n", file); return 1; }
 
@@ -157,7 +185,12 @@ int main(int argc, char **argv) {
             if (r == 0 || r == -1) { ended = 1; break; }
         }
     }
-    if (!ended) dn_shutdown(s);
+    // the FIN once what goes out has gone; with -d nothing goes out, and the
+    // FIN waits for the close, once the other side's has come -- a FIN at
+    // once would tell a peer like C4IX's nc that both sides are done, and
+    // its program end (and its machine, after it) while its bytes still
+    // wait to be sent
+    if (!ended && (file || !noin)) dn_shutdown(s);
 
     // then what comes, to the other side's close (or -w S of nothing)
     last = dn_now();

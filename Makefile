@@ -4239,7 +4239,7 @@ test-c4ix-times: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 PHONY += test-c4ix-times
 # Busybox's tail (test-c4ix-tail.sh, which test-c4pc runs too): -n, -N, -c,
 # +N, of a file and of a pipe, against the host's tail; ftpd's -t during a
-# transfer, and ping's -w; 32 and 64 bits
+# transfer, ping's -w, echo -e's \x, and sntp -t's dates past 2038; 32 and 64 bits
 test-c4ix-tail: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-tail.sh
 PHONY += test-c4ix-tail

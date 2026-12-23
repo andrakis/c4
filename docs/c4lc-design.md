@@ -2188,8 +2188,9 @@ splices in, conversions of values below 2^31 -- exponents, lengths, flags --
 which do not change. One idiom did: libc's `net.c` and `netdb.c` kept a
 host-order address positive in a word with `ntohl(x) & ALL32`, an
 `unsigned` then made an `int`. They write `(int)ntohl(x) & ALL32` now, the
-same value as before at both sizes. sntp's `s = (int)osec` is negative
-after 2038 at 64 bits now, as it always was at 32.
+same value as before at both sizes. sntp's `s = (int)osec` was negative
+after 2038 at 64 bits then, as at 32; it is a `long` since 2026-12-23
+(c4ix-files.md, F2). Busybox's `0014` went that day too.
 
 Tests: `src/tests/c4lc_uint.c`, gcc's golden (the same at 32 and 64 bits),
 in test-c4lc-uint by the Lisp c4lc at 64 bits and lc64 and lc32, plain,

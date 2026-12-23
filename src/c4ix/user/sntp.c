@@ -4,6 +4,9 @@
 //   sntp [-s] [SERVER[:PORT]]   ask SERVER the time, and say it and how far
 //                               this machine's date is from it; -s sets the
 //                               date from it
+//   sntp -t NTPSECONDS [-s]     as if a server had answered NTPSECONDS
+//                               (NTP's seconds since 1900, mod 2^32): no
+//                               network; a check of the date's arithmetic
 //   sntp -b                     at boot (init runs it on a machine with a
 //                               network and no date): quietly, as -s, from
 //                               /etc/ntp.conf's server, giving up after a few
@@ -22,6 +25,17 @@
 enum { NTP_PORT = 123, TRIES = 3, WAIT_MS = 2000 };
 // NTP counts from 1900: 2208988800 s before 1970
 #define NTP_1970 0x83AA7E80
+
+// the Unix time of NTP's seconds SEC (RFC 4330 section 3). The difference,
+// unsigned, counts on through NTP's era 1 (from 2036-02-07, SEC's top bit
+// clear) to 2106. Held in a long it stays positive past 2038 at 64 bits,
+// where an int made of it would take its sign from bit 31 (c4lc-design
+// 14.27); at 32 bits the word is the clock's, which ends in 2038.
+static long ntp_unix(unsigned sec) {
+    long s;
+    s = sec - NTP_1970;
+    return s;
+}
 
 static char server[128];
 static int always;
@@ -59,7 +73,7 @@ static void read_conf() {
 }
 
 // the calendar's text of S into OUT: "2026-12-13 05:12:33 UTC"
-static void say_date(char *what, int s) {
+static void say_date(char *what, long s) {
     int f[7];
     ucivil(s, f);
     uprintf("%s%d-%02d-%02d %02d:%02d:%02d UTC", what, f[0], f[1], f[2], f[3], f[4], f[5]);
@@ -67,63 +81,70 @@ static void say_date(char *what, int s) {
 
 int main(int argc, char **argv) {
     char pkt[48], name[128], ipt[20];
-    unsigned sec, frac, osec;
-    int a, set, boot, quiet, port, ip, fd, n, t0, t1, rip, rport, s, ms, tries, k, ts[2], now, nms;
-    set = 0; boot = 0; quiet = 0;
+    unsigned sec, frac, given;
+    long s, now;
+    int a, set, boot, quiet, port, ip, fd, n, t0, t1, rip, rport, ms, tries, k, ts[2], nms, t;
+    set = 0; boot = 0; quiet = 0; t = 0; given = 0;
     a = 1;
     while (a < argc && argv[a][0] == '-') {
         if (!ustrcmp(argv[a], "-s")) set = 1;
         else if (!ustrcmp(argv[a], "-b")) { boot = 1; set = 1; quiet = 1; }
-        else { ufprintf(STDERR, "usage: sntp [-s] [SERVER[:PORT]]\n       sntp -b\n"); return 2; }
+        else if (!ustrcmp(argv[a], "-t") && a + 1 < argc) { t = 1; given = (unsigned)uatoi(argv[++a]); }
+        else { ufprintf(STDERR, "usage: sntp [-s] [SERVER[:PORT]]\n       sntp -t NTPSECONDS [-s]\n       sntp -b\n"); return 2; }
         ++a;
     }
     read_conf();
     if (a < argc) ustrcpy(server, argv[a]);
     // at boot: only where there is no date, unless the conf says always
     if (boot && !always && uclock(0, ts) == 0) return 0;
-    port = NTP_PORT;
-    k = 0;
-    while (server[k] && server[k] != ':' && k < 127) { name[k] = server[k]; ++k; }
-    name[k] = 0;
-    if (server[k] == ':') port = uatoi(server + k + 1);
-    if (!(ip = uresolve(name))) {
-        if (!quiet) ufprintf(STDERR, "sntp: %s: cannot find it (no network, or no DNS)\n", name);
-        return 1;
-    }
-    if ((fd = usocket(SOCK_UDP)) < 0 || ubind(fd, 0) < 0) {
-        if (!quiet) ufprintf(STDERR, "sntp: no socket\n");
-        return 1;
-    }
-    tries = 0;
-    n = 0 - 1;
-    while (tries < TRIES) {
-        ++tries;
-        memset(pkt, 0, 48);
-        pkt[0] = 0x23;                       // no leap warning, version 4, a client
-        // our transmit time, which the server sends back as its originate:
-        // how its answer is known to be to this request
-        t0 = __time();
-        pkt[40] = t0 >> 24; pkt[41] = t0 >> 16; pkt[42] = t0 >> 8; pkt[43] = t0;
-        pkt[44] = tries;
-        if (usendto(fd, pkt, 48, ip, port) != 48) continue;
-        while ((n = urecvfrom(fd, pkt, 48, &rip, &rport, t0 + WAIT_MS)) >= 0) {
-            if (n == 48 && rip == ip && (pkt[0] & 7) == 4 && (pkt[1] & 255) != 0 &&
-                be32(pkt + 24) == ((unsigned)t0 & 0xffffffff) && (pkt[28] & 255) == tries) break;
-            n = 0 - 1;
+    if (t) {
+        ustrcpy(name, "-t"); ip = 0;
+        t0 = __time(); t1 = t0;
+        sec = given; frac = 0;
+    } else {
+        port = NTP_PORT;
+        k = 0;
+        while (server[k] && server[k] != ':' && k < 127) { name[k] = server[k]; ++k; }
+        name[k] = 0;
+        if (server[k] == ':') port = uatoi(server + k + 1);
+        if (!(ip = uresolve(name))) {
+            if (!quiet) ufprintf(STDERR, "sntp: %s: cannot find it (no network, or no DNS)\n", name);
+            return 1;
         }
-        if (n == 48) break;
+        if ((fd = usocket(SOCK_UDP)) < 0 || ubind(fd, 0) < 0) {
+            if (!quiet) ufprintf(STDERR, "sntp: no socket\n");
+            return 1;
+        }
+        tries = 0;
+        n = 0 - 1;
+        while (tries < TRIES) {
+            ++tries;
+            memset(pkt, 0, 48);
+            pkt[0] = 0x23;                       // no leap warning, version 4, a client
+            // our transmit time, which the server sends back as its originate:
+            // how its answer is known to be to this request
+            t0 = __time();
+            pkt[40] = t0 >> 24; pkt[41] = t0 >> 16; pkt[42] = t0 >> 8; pkt[43] = t0;
+            pkt[44] = tries;
+            if (usendto(fd, pkt, 48, ip, port) != 48) continue;
+            while ((n = urecvfrom(fd, pkt, 48, &rip, &rport, t0 + WAIT_MS)) >= 0) {
+                if (n == 48 && rip == ip && (pkt[0] & 7) == 4 && (pkt[1] & 255) != 0 &&
+                    be32(pkt + 24) == ((unsigned)t0 & 0xffffffff) && (pkt[28] & 255) == tries) break;
+                n = 0 - 1;
+            }
+            if (n == 48) break;
+        }
+        uclose(fd);
+        if (n != 48) {
+            if (!quiet) ufprintf(STDERR, "sntp: %s (%s): no answer\n", name, uipstr(ip, ipt));
+            return 1;
+        }
+        t1 = __time();
+        // the server's transmit time, half the round trip on
+        sec = be32(pkt + 40);
+        frac = be32(pkt + 44);
     }
-    uclose(fd);
-    if (n != 48) {
-        if (!quiet) ufprintf(STDERR, "sntp: %s (%s): no answer\n", name, uipstr(ip, ipt));
-        return 1;
-    }
-    t1 = __time();
-    // the server's transmit time, half the round trip on
-    sec = be32(pkt + 40);
-    frac = be32(pkt + 44);
-    osec = sec - NTP_1970;
-    s = (int)osec;
+    s = ntp_unix(sec);
     ms = (int)(((frac >> 22) * 1000) >> 10) + (t1 - t0) / 2;
     s = s + ms / 1000;
     ms = ms % 1000;

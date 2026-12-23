@@ -64,8 +64,8 @@ int dn_recvfrom(int s, char *buf, int len, int *ip, int *port) {
 int dn_now(void) { return __time(); }
 
 // the next datagram on S, waited for until DEADLINE (dn_now's): its bytes,
-// NET_TIMEDOUT, or -1
-int dn_recv_until(int s, char *buf, int len, int *ip, int *port, int deadline) {
+// NET_TIMEDOUT, or -1 (a connection's bytes: dn_recv_until)
+int dn_recvfrom_until(int s, char *buf, int len, int *ip, int *port, int deadline) {
     int r;
     while (1) {
         r = dn_recvfrom(s, buf, len, ip, port);
@@ -127,7 +127,7 @@ int dn_dnsq(char *name, int server) {
         if (dn_sendto(s, q, k, server, 53) < 0) break;
         until = dn_now() + 1500;
         while (!a) {
-            n = dn_recv_until(s, r, 512, &ip, &port, until);
+            n = dn_recvfrom_until(s, r, 512, &ip, &port, until);
             if (n < 0) break;
             if (n < 12 || ip != server || port != 53 || (((r[0] & 255) << 8) | (r[1] & 255)) != id || !(r[2] & 128)) continue;
             if (r[3] & 15) { tries = 2; break; }                       // no such name, or the server failed
@@ -159,4 +159,81 @@ int dn_resolve(char *name) {
     if ((a = ((int (*)(char *))net[NETT_RESOLVE])(name))) return a;
     if (dn_ifinfo(v, NETI_WORDS) < NETI_WORDS || !v[NETI_DNS]) return 0;
     return dn_dnsq(name, v[NETI_DNS]);
+}
+
+// ---- TCP (N3) ----
+
+static int t_connect(int s, int ip, int port) { return ((int (*)(int, int, int))net[NETT_CONNECT])(s, ip, port); }
+int dn_listen(int s, int backlog) { return ((int (*)(int, int))net[NETT_LISTEN])(s, backlog); }
+int dn_accept(int s, int *peer) { return ((int (*)(int, int *))net[NETT_ACCEPT])(s, peer); }
+int dn_send(int s, char *buf, int len) { return ((int (*)(int, char *, int))net[NETT_SEND])(s, buf, len); }
+int dn_recv(int s, char *buf, int len) { return ((int (*)(int, char *, int))net[NETT_RECV])(s, buf, len); }
+int dn_shutdown(int s) { return ((int (*)(int))net[NETT_SHUTDOWN])(s); }
+int dn_state(int s, int *out) { return ((int (*)(int, int *))net[NETT_STATE])(s, out); }
+
+// a connection to IP:PORT, waited for MS at most: the socket, or
+// NET_REFUSED, NET_TIMEDOUT, -1 (no socket, no route)
+int dn_connect(int ip, int port, int ms) {
+    int s, r, until;
+    if ((s = dn_socket(NETK_TCP)) < 0) return -1;
+    until = dn_now() + ms;
+    r = t_connect(s, ip, port);
+    while (r == NET_AGAIN) {
+        if (dn_now() - until >= 0) { dn_close(s); return NET_TIMEDOUT; }
+        usleep(1000);
+        r = t_connect(s, ip, port);
+    }
+    if (r < 0) { dn_close(s); return r; }
+    return s;
+}
+// listening on PORT: the socket, or -1
+int dn_tcp_listen(int port, int backlog) {
+    int s;
+    if ((s = dn_socket(NETK_TCP)) < 0) return -1;
+    if (dn_bind(s, port) < 0 || dn_listen(s, backlog) < 0) { dn_close(s); return -1; }
+    return s;
+}
+// the next connection to listener L, waited for until DEADLINE (0: no
+// end): the connection, or NET_TIMEDOUT, -1
+int dn_accept_until(int l, int *peer, int deadline) {
+    int r;
+    while ((r = dn_accept(l, peer)) == NET_AGAIN) {
+        if (deadline && dn_now() - deadline >= 0) return NET_TIMEDOUT;
+        usleep(1000);
+    }
+    return r;
+}
+// all of LEN bytes into the connection, waiting for room: LEN, or -1
+int dn_send_all(int s, char *buf, int len) {
+    int k, n;
+    k = 0;
+    while (k < len) {
+        n = dn_send(s, buf + k, len - k);
+        if (n < 0) return -1;
+        if (n == 0) usleep(1000);
+        k = k + n;
+    }
+    return len;
+}
+// what comes next on the connection, waited for until DEADLINE (0: no
+// end): bytes, 0 the end, NET_TIMEDOUT, -1
+int dn_recv_until(int s, char *buf, int len, int deadline) {
+    int r;
+    while ((r = dn_recv(s, buf, len)) == NET_AGAIN) {
+        if (deadline && dn_now() - deadline >= 0) return NET_TIMEDOUT;
+        usleep(1000);
+    }
+    return r;
+}
+// the connection's bytes all acknowledged and its FIN sent, waited for MS
+// at most (a program about to end: what it sent goes on after it, but its
+// status should say if it went)
+int dn_drain(int s, int ms) {
+    int st[NETST_WORDS], until;
+    until = dn_now() + ms;
+    while (dn_state(s, st) == 0 && st[NETST_OUT] > 0 && st[NETST_STATE] >= NETT_EST) {
+        if (dn_now() - until >= 0) return -1;
+        usleep(1000);
+    }
+    return 0;
 }

@@ -57,6 +57,7 @@ test-c4lc            quick
 test-c4lc-land       quick  && and || give an operand's value, not 1
 test-c4lc-uint       quick  an unsigned int made an int: bit 31 its sign at 64 bits too
 test-c4lc-vla        quick  VLAs, their words given back, and L"..." (c4fc: the wide strings)
+test-c4lc-nsgaps     quick  NetSurf's gaps: designator chains, inner-size VLAs, function-type parameters, trailing attributes, big data
 test-c4lc-opassign   in     of=test-c4lc
 test-c4fc            full
 test-c4sc            quick
@@ -133,6 +134,7 @@ test-dbg-c4pc        quick  the debugger in c4pc: the same session as libjs's, b
 test-dbg-c4ix        quick  the debugger on C4IX with its MMU: tasks, a breakpoint waiting for a program, bt through traps, on both engines (D3)
 test-dbg-smp         quick  the debugger on 4 CPUs: all stop together, a step moves one, round robin and threads, on both engines (D4)
 test-dbg-watch       quick  the debugger's watchpoints (store, memcpy, DMA, accelerator, the user window), catches, tracepoints, the ring (D5)
+test-dbg-time        quick  the debugger's time while paused: RTC_MS, the PIT, C4IX's uptime and sleep on the real clock, on both engines (D6)
 test-libjs-web       hand   a browser on CDP_URL, and a server
 test-quick           hand   what `git diff` touches, for the edits before a merge
 test-lazy-root       in     of=test-libjs
@@ -141,6 +143,7 @@ known test-persist /^test-persist: (a game saved: doomsav0|\.\.\. reading the sa
 
 # ---- c4pc's engine, on this machine ----
 test-par-posted      quick
+test-c4pc-printf     quick
 test-c4pc-fuzz       quick  needs=iso  its discs are made by one
 test-vt              quick
 test-c4ix-bound32    quick

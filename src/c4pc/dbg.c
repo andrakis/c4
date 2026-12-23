@@ -441,6 +441,7 @@ dbgst *dbg_attach(machine *m, void (*send)(void *, const char *, u32), void *ctx
   d->send = send; d->ctx = ctx;
   d->acks = 1;
   d->running = !wait;
+  if (wait) guest_pause(m, 1);
   if (wait) memcpy(d->last, "S05", 4);
   d->path = path; d->code = (word)m->dv->img_code; d->data = (word)m->dv->img_data;
   return d;
@@ -574,6 +575,7 @@ void dbg_stopped(dbgst *d, int pause) {
   else { d->cpu = d->st_cpu; stop_text_st(d); }
   d->pause_req = 0;
   d->running = 0;
+  guest_pause(d->m0, 1);
   if (d->pending) { d->pending = 0; send_out(d); }
 }
 void dbg_exited(dbgst *d, int status) {
@@ -603,10 +605,11 @@ static void clear_all(dbgst *d) {
 void dbg_client_gone(dbgst *d) {
   clear_all(d);
   d->pending = 0;
-  if (!d->running && !d->ended) { dbg_resume(d); d->running = 1; }
+  if (!d->running && !d->ended) { guest_pause(d->m0, 0); dbg_resume(d); d->running = 1; }
 }
 
-static void resume_all(dbgst *d) { dbg_resume(d); d->running = 1; }
+/* going on: the pause's ms are not the machine's (dev.c guest_pause) */
+static void resume_all(dbgst *d) { guest_pause(d->m0, 0); dbg_resume(d); d->running = 1; }
 
 /* qC4.Break:ADDR[;cpu=N;mode=N;bpmin=X;ignore=N;temp=1;log=1] */
 static int parse_break(const char *p, dbgbp *b) {

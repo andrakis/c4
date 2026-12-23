@@ -10,7 +10,8 @@
 
 import { readFileSync, readdirSync, statSync } from 'fs';
 import { join } from 'path';
-import { readC4r, analyse, insnText, PATCH } from '../c4r.js';
+import { readC4r, analyse, insnText, hex, PATCH } from '../c4r.js';
+import { OP } from '../c4m.js';
 import { parseC4r } from '../../src/c4bb/sim/loader.js';
 import { fileURLToPath } from 'node:url';
 
@@ -78,6 +79,36 @@ if (!text.includes('IMM  "yello\\n"; PSH; PRTF')) bad('hello32.c4r', 'main does 
       m.smap.funcs[0].start !== 1 || r !== '1:0:3 11:0:5')
     bad('hello32.c4r + SMAP', `read back as ${JSON.stringify(m.smap)} (${m.trailing} bytes left)`);
   else console.log(`hello32 with a map: rows ${r}`);
+}
+
+// 64-bit code words read whole: a 64-bit image built by hand, whose IMMs
+// load constants past 32 bits and past 2^53. Through a Number and an
+// Int32Array they showed as IMM 0 (2^32) and IMM 4096 (low bits 4095).
+{
+  const W = 8, q = v => { const b = Buffer.alloc(W); b.writeBigInt64LE(BigInt(v)); return b; };
+  const mark = ch => { const b = Buffer.alloc(W); b[0] = ch.charCodeAt(0); return b; };
+  const consts = [2n ** 32n, 2n ** 32n + 4095n, 2n ** 52n * 3n + 4095n, 2n ** 53n + 1n, -(2n ** 40n),
+                  2n ** 63n - 1n, -(2n ** 63n), -1n, 4095n];
+  const code = [2n ** 32n + 5n, BigInt(OP.ENT), 0n];                      // word 0: filler, past 32 bits
+  for (const c of consts) code.push(BigInt(OP.IMM), c);
+  code.push(BigInt(OP.LEV));
+  // header: MEMSZ, entry, code, data, patches, symbols, constructors, destructors
+  const img = Buffer.concat([Buffer.from('C4R'), Buffer.from([3, 64]), ...[0, 1, code.length, 0, 0, 0, 0, 0].map(q),
+    mark('C'), ...code.map(q), mark('D'), mark('P'), mark('c'), mark('d')]);
+  const r = readC4r(img), a = analyse(r), f = a.funcs.find(x => x.start === 1);
+  const got = a.insns.filter(i => !i.filler && i.op === OP.IMM).map(i => insnText(a, i, f));
+  const want = consts.map(c => `IMM  ${c}`);
+  const fill = a.insns.find(i => i.filler && i.off === 0);
+  let hexes;
+  try { hexes = [hex(2 ** 32), hex(-1), hex(-(2 ** 40)), hex(2n ** 63n - 1n), hex(-(2n ** 63n))].join(' '); }
+  catch (e) { hexes = e.message; }
+  const wantHex = '0x100000000 0xffffffff 0xffffff0000000000 0x7fffffffffffffff 0x8000000000000000';
+  if (r.trailing || got.join('; ') !== want.join('; ')) bad('64-bit constants', `read as ${got.join('; ')}`);
+  else if (!fill || insnText(a, fill, f) !== '.word 4294967301') bad('64-bit filler', fill ? insnText(a, fill, f) : 'no word 0');
+  else if (hexes !== wantHex) bad('64-bit hex', hexes);
+  else if (typeof a.insns.find(i => i.op === OP.IMM).arg !== 'number' || typeof a.insns.find(i => String(i.arg) === String(2n ** 53n + 1n)).arg !== 'bigint')
+    bad('64-bit constants', 'a Number below 2^53, a BigInt past it');
+  else console.log(`64-bit constants: ${got.join('; ')}`);
 }
 
 console.log(`c4r: ${n} files, ${words} code words, ${made} bodies without a symbol: ${fail ? fail + ' FAILED' : 'ok'}`);

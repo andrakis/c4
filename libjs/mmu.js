@@ -228,9 +228,9 @@ export class Mmu {
       // a frame the debugger watches is kept out (dbg.js wmark): its loads
       // or stores take the slow way, which looks
       const m = this.m, f = frame >>> 12;
-      const setR = m.wpr === null || m.wpr[f] === 0;
+      const setR = !m.wpr || m.wpr[f] === 0;
       // written to only once it is dirty, so the first store sets D
-      const setW = (npte & (PTE.W | PTE.D)) === (PTE.W | PTE.D) && (m.wpw === null || m.wpw[f] === 0);
+      const setW = (npte & (PTE.W | PTE.D)) === (PTE.W | PTE.D) && (!m.wpw || m.wpw[f] === 0);
       if ((setR || setW || (npte & PTE.X)) && this.rd[v] < 0 && this.wr[v] < 0 && this.ex[v] < 0 && !this.nx[v]) this.logv(v);
       if (setR) this.rd[v] = frame;
       if (setW) this.wr[v] = frame;
@@ -386,7 +386,7 @@ export class Mmu {
     if (x & 3) return (this.ld8(x) & 255) | ((this.ld8(x + 1) & 255) << 8) | ((this.ld8(x + 2) & 255) << 16) | (this.ld8(x + 3) << 24);
     const p = this.page(x, FK.READ);
     if (p < 0) throw FAULT;
-    if (this.m.wpr !== null) this.m.dbg.wacc(this.m, p | (x & 4095), 4, 2, 0);
+    if (this.m.wpr) this.m.dbg.wacc(this.m, p | (x & 4095), 4, 2, 0);
     return this.m.i32[(p | (x & 4095)) >> 2] | 0;
   }
   ld8(x) {
@@ -397,7 +397,7 @@ export class Mmu {
     }
     const p = this.page(x, FK.READ);
     if (p < 0) throw FAULT;
-    if (this.m.wpr !== null) this.m.dbg.wacc(this.m, p | (x & 4095), 1, 2, 0);
+    if (this.m.wpr) this.m.dbg.wacc(this.m, p | (x & 4095), 1, 2, 0);
     return (this.m.u8[p | (x & 4095)] << 24) >> 24;
   }
   st32(x, v) {
@@ -413,7 +413,7 @@ export class Mmu {
     if (x & 3) { for (let k = 0; k < 4; k++) this.st8(x + k, v >> (8 * k)); return; }
     const p = this.page(x, FK.WRITE);
     if (p < 0) throw FAULT;
-    if (m.wpw !== null) m.dbg.wacc(m, p | (x & 4095), 4, 1, 0);
+    if (m.wpw) m.dbg.wacc(m, p | (x & 4095), 4, 1, 0);
     m.i32[(p | (x & 4095)) >> 2] = v;
   }
   st8(x, v) {
@@ -428,7 +428,7 @@ export class Mmu {
     }
     const p = this.page(x, FK.WRITE);
     if (p < 0) throw FAULT;
-    if (m.wpw !== null) m.dbg.wacc(m, p | (x & 4095), 1, 1, 0);
+    if (m.wpw) m.dbg.wacc(m, p | (x & 4095), 1, 1, 0);
     m.u8[p | (x & 4095)] = v;
   }
 
@@ -469,7 +469,7 @@ export class Mmu {
         const run = Math.min(n - k, 4096 - (x & 4095));
         const p = this.page(x, FK.WRITE);
         if (p < 0) throw at(k);
-        if (m.wpw !== null) m.dbg.wrange(m, p | (x & 4095), run, 1, 1);
+        if (m.wpw) m.dbg.wrange(m, p | (x & 4095), run, 1, 1);
         u8.fill(v, p | (x & 4095), (p | (x & 4095)) + run);
         k += run;
       }
@@ -506,8 +506,8 @@ export class Mmu {
           if (ps < 0) throw at(k);
           const pd = this.page(x, FK.WRITE);
           if (pd < 0) throw at(k);
-          if (m.wpw !== null) m.dbg.wrange(m, pd | (x & 4095), run, 1, 2);
-          if (m.wpr !== null) m.dbg.wrange(m, ps | (y & 4095), run, 2, 2);
+          if (m.wpw) m.dbg.wrange(m, pd | (x & 4095), run, 1, 2);
+          if (m.wpr) m.dbg.wrange(m, ps | (y & 4095), run, 2, 2);
           u8.copyWithin(pd | (x & 4095), ps | (y & 4095), (ps | (y & 4095)) + run);
           k += run;
         }

@@ -79,6 +79,8 @@ struct umap {
 };
 enum { UM_SHARED = 1, UM_RDWR = 2, UM_OBJ = 4 };
 static struct mblk *mm_objs;
+static struct mblk *mm_shedo;     // mm_shed's hand: the object it is in,
+static int mm_shedk;              // ... and its next page (mm_ofree moves it on)
 // a shared file's object takes window addresses for the whole file, and past
 // it as far as a map asks, a MB at a time (plan-mmap.md 4.3)
 enum { MM_OBJROUND = 1048576 };
@@ -900,8 +902,6 @@ int mm_pgclean(int va, char *f) {
 // it last passed is passed over (mmu_objdrop); 4 * MM_SHED pages looked at a
 // time at most, so that a look costs a few tens of thousands of instructions.
 int mm_shedding, mm_shedwhen, mm_drops, mm_reads;
-static struct mblk *mm_shedo;
-static int mm_shedk;
 void mm_shed(int now) {
     struct mblk *o, *x;
     int n, seen, a;
@@ -1058,13 +1058,12 @@ int mm_sync() {
 // /proc/N/maps: a line a map, as Linux's (its maps only: not the image, the
 // heap or the stack). Into D, CAP bytes: how many it took, or more than CAP
 // when it needs more room
-static char mm_digits[17] = "0123456789abcdef";
 static int mm_hex(char *d, int n, int v) {
-    int i, k;
+    int i, k, x;
     k = 8;
     while (k < 2 * (int)sizeof(int) && (v >> (4 * k)) != 0) ++k;
     i = k;
-    while (i > 0) { --i; d[n + i] = mm_digits[v & 15]; v = v >> 4; }
+    while (i > 0) { --i; x = v & 15; d[n + i] = x < 10 ? '0' + x : 'a' + x - 10; v = v >> 4; }
     return n + k;
 }
 static int mm_dec(char *d, int n, int v) {

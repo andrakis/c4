@@ -324,11 +324,9 @@ word, as `analyse` in libjs/c4r.js does. An operand cut off at the
 function's end is a `.word`, and so is all of `<filler>`.
 
 `text` is the line as c4r.js's `insnText` writes it (`JSR  printf`,
-`IMM  &main+4`, `BZ   L2`, `LEA  [bp-3]`), with one difference. A plain
-number (an `IMM` of a constant, or a `.word`) is the whole word. c4r.js
-keeps 32 bits of a word, through a JavaScript Number, so it shows a 64-bit
-constant wrong (`IMM  0` for 2^32). What an operand names comes from the
-store:
+`IMM  &main+4`, `BZ   L2`, `LEA  [bp-3]`). A plain number (an `IMM` of a
+constant, or a `.word`) is the whole word, signed: `IMM  4294967296` for
+2^32. What an operand names comes from the store:
 - the function's references give `kind`, `target` and `delta`;
 - a branch inside the function gives `label`, the code offset its patch
   holds;

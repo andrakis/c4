@@ -537,14 +537,75 @@ static int options(char *line) {
 // "sshd add " arrives as its words, which this joins again. OPTIONS, as
 // authorized_keys has them (no-port-forwarding,no-pty), limit what the
 // key may do; the same key again with other options takes their place.
+// NAME's home from /etc/passwd into HOME (<= 256 bytes), uid as the result,
+// or -1 if there is no such user.  (plan-users.md U6)
+static int user_home(char *name, char *home) {
+    char buf[4096], *p, *q, *f[7];
+    int len, i, nl, j;
+    nl = ustrlen(name);
+    if ((len = uslurp("/etc/passwd", buf, 4096)) <= 0) return 0 - 1;
+    if (len >= 4096) len = 4095;
+    buf[len] = 0;
+    for (p = buf; *p; p = *q ? q + 1 : q) {
+        q = p; while (*q && *q != '\n') ++q;
+        for (i = 0; i < 7; ++i) f[i] = 0;
+        f[0] = p; i = 1;
+        { char *c = p; while (c < q && i < 7) { if (*c == ':') { *c = 0; f[i++] = c + 1; } ++c; } }
+        if (f[0] && f[2] && f[5] && (int)ustrlen(f[0]) == nl && !ustrncmp(f[0], name, nl)) {
+            for (j = 0; f[5][j] && j < 255; ++j) home[j] = f[5][j];
+            home[j] = 0;
+            return uatoi(f[2]);
+        }
+    }
+    return 0 - 1;
+}
+
+// the name of uid UID from /etc/passwd into NAME (<= 200 bytes); 0, or -1.
+static int name_of_uid(int uid, char *name) {
+    char buf[4096], *p, *q, *c1, *c2;
+    int len, j;
+    if ((len = uslurp("/etc/passwd", buf, 4096)) <= 0) return 0 - 1;
+    if (len >= 4096) len = 4095;
+    buf[len] = 0;
+    for (p = buf; *p; p = *q ? q + 1 : q) {
+        q = p; while (*q && *q != '\n') ++q;
+        c1 = p; while (c1 < q && *c1 != ':') ++c1;        // end of name
+        if (c1 >= q) continue;
+        c2 = c1 + 1; while (c2 < q && *c2 != ':') ++c2;    // end of passwd
+        if (c2 >= q) continue;
+        if (uatoi(c2 + 1) == uid) {
+            for (j = 0; p + j < c1 && j < 199; ++j) name[j] = p[j];
+            name[j] = 0;
+            return 0;
+        }
+    }
+    return 0 - 1;
+}
+
 static int add(int argc, char **argv) {
-    char line[512], *buf, *p, *q, *s, *blob, *key;
-    int k, fd, n, len, other;
+    char line[512], tssh[320], tgt[320], home[256], *buf, *p, *q, *s, *blob, *key;
+    int k, fd, n, len, euid, tuid, k0;
+    euid = ugeteuid();
+    // -u USER: whose keys.  root may add anyone's; a user only its own.
+    k0 = 2;
+    if (argc > 3 && !ustrcmp(argv[2], "-u")) {
+        if ((tuid = user_home(argv[3], home)) < 0) { ufprintf(STDERR, "%s: add: no user \"%s\" in /etc/passwd\n", me, argv[3]); return 1; }
+        if (euid != 0 && euid != tuid) { ufprintf(STDERR, "%s: add -u %s: only root may add another user's key\n", me, argv[3]); return 1; }
+        k0 = 4;
+    } else if (euid == 0) {
+        tuid = 0; ustrcpy(home, "/root");
+    } else {
+        char nm[200];
+        if (name_of_uid(euid, nm) < 0 || (tuid = user_home(nm, home)) < 0) { ufprintf(STDERR, "%s: add: cannot find your home in /etc/passwd\n", me); return 1; }
+    }
+    ustrcpy(tssh, home); ustrcat(tssh, "/.ssh");
+    ustrcpy(tgt, tssh); ustrcat(tgt, "/authorized_keys");
+    if (k0 >= argc) return usage();
     line[0] = 0;
-    k = 2;
+    k = k0;
     while (k < argc) {
         if (ustrlen(line) + ustrlen(argv[k]) + 2 >= 512) { ufprintf(STDERR, "%s: add: that line is too long for a key\n", me); return 1; }
-        if (k > 2) ustrcat(line, " ");
+        if (k > k0) ustrcat(line, " ");
         ustrcat(line, argv[k]);
         ++k;
     }
@@ -565,12 +626,13 @@ static int add(int argc, char **argv) {
         ufprintf(STDERR, "  EdDSA, Ed25519, the box \"Public key for pasting into OpenSSH authorized_keys file\")\n");
         return 1;
     }
-    umkdir("/root");
-    umkdir("/root/.ssh");
+    umkdir(home); umkdir(tssh);
+    if (tuid != 0) uchown(tssh, tuid, tuid, 0);
+    uchmod(tssh, 0700);
     buf = (char *)malloc(BIG);
-    len = uslurp(AUTH, buf, BIG);
+    len = uslurp(tgt, buf, BIG);
     if (len < 0) len = 0;
-    if (len >= BIG) { ufprintf(STDERR, "%s: %s is too long to add to\n", me, AUTH); free(buf); return 1; }
+    if (len >= BIG) { ufprintf(STDERR, "%s: %s is too long to add to\n", me, tgt); free(buf); return 1; }
     buf[len] = 0;
     // a line with the same 68 characters: the same key
     p = buf;
@@ -582,34 +644,37 @@ static int add(int argc, char **argv) {
         if (s + 68 <= q) {
             // its options and type, up to the key, as this line's
             if (s - p == blob - line && !ustrncmp(p, line, s - p)) {
-                uprintf("%s: root has that key already (%s)\n", me, AUTH);
+                uprintf("%s: that key is already in %s\n", me, tgt);
                 free(buf);
                 return 0;
             }
             // other options: the line in its place
-            if ((fd = uopen(AUTH, O_WR | O_CREATE | O_TRUNCATE)) < 0) { ufprintf(STDERR, "%s: cannot write %s\n", me, AUTH); free(buf); return 1; }
+            if ((fd = uopen(tgt, O_WR | O_CREATE | O_TRUNCATE)) < 0) { ufprintf(STDERR, "%s: cannot write %s\n", me, tgt); free(buf); return 1; }
             write(fd, buf, p - buf);
             write(fd, line, ustrlen(line));
             if (*q) write(fd, q, len - (q - buf));
             else write(fd, "\n", 1);
             uclose(fd);
             free(buf);
-            uprintf("%s: root had that key already: its line now has %s (%s)\n", me, key == line ? "no options" : "these options", AUTH);
+            if (tuid != 0) uchown(tgt, tuid, tuid, 0);
+            uchmod(tgt, 0600);
+            uprintf("%s: that key was already in %s: its line now has %s\n", me, tgt, key == line ? "no options" : "these options");
             keep();
             return 0;
         }
         p = *q ? q + 1 : q;
     }
-    if ((fd = uopen(AUTH, O_WR | O_CREATE)) < 0) { ufprintf(STDERR, "%s: cannot write %s\n", me, AUTH); free(buf); return 1; }
+    if ((fd = uopen(tgt, O_WR | O_CREATE)) < 0) { ufprintf(STDERR, "%s: cannot write %s\n", me, tgt); free(buf); return 1; }
     ulseek(fd, 0, 2);
     if (len > 0 && buf[len - 1] != '\n') write(fd, "\n", 1);
     write(fd, line, ustrlen(line));
     write(fd, "\n", 1);
     uclose(fd);
     free(buf);
-    n = root_keys(&other);
-    uprintf("%s: root's key added to %s (%d ed25519 key%s there)%s\n", me, AUTH, n, n == 1 ? "" : "s",
-            key == line ? "" : ", with its options");
+    if (tuid != 0) uchown(tgt, tuid, tuid, 0);
+    uchmod(tgt, 0600);
+    (void) n;
+    uprintf("%s: the key is added to %s%s\n", me, tgt, key == line ? "" : ", with its options");
     keep();
     return 0;
 }
@@ -641,6 +706,8 @@ static int client() {
 int main(int argc, char **argv) {
     int k, s, n, rp;
     if (argc == 1 || (argc == 2 && !ustrcmp(argv[1], "status"))) return status();
+    // add [-u USER] KEY: a user may add its own key, root anyone's (add() checks)
+    if (!ustrcmp(argv[1], "add")) return argc > 2 ? add(argc, argv) : usage();
     if (!uroot("sshd", "turn SSH logins on or off")) return 1;
     if (!ustrcmp(argv[1], "on")) {
         s = 0; n = 0; rp = 0;
@@ -655,7 +722,6 @@ int main(int argc, char **argv) {
         if (s && rp) { ufprintf(STDERR, "%s: on -s is keys only, so --root-password makes no sense\n", me); return 1; }
         return on(s, n, rp);
     }
-    if (!ustrcmp(argv[1], "add")) return argc > 2 ? add(argc, argv) : usage();   // one word when quoted
     if (argc != 2) return usage();
     if (!ustrcmp(argv[1], "client")) return client();
     if (!ustrcmp(argv[1], "off")) return off();

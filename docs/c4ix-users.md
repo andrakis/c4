@@ -8,7 +8,7 @@ C4IX is gaining real users in steps (the plan is helios `~/gate/plans/plan-users
 | **U2** | file permissions checked: open, exec, unlink, rename, sticky `/tmp`, setuid programs | **this page** (on plan-basics' F3: modes and owners stored) |
 | **U3** | root-only calls (mount, raw disks, device registers, shutdown ...), signals by owner, `/proc/N`, the seat | **this page** |
 | **U4** | `/etc/group`, `id`, `su`, `passwd`, `login`, `adduser`, and names where there were numbers | **this page** |
-| U5 | doas | planned |
+| **U5** | doas | **this page** |
 | U6 | non-root SSH logins | planned |
 | U7 | console logins (`login on`) | planned |
 
@@ -366,3 +366,35 @@ works from root's shell (`login -f bob`).
 bits, at 64, and without the MMU, the three at once: users made, `su` by root's word and by
 password, a wrong one refused, what is root's and another user's refused, `passwd`, `login -f`,
 and the user taken off again. Then a package with a setuid file, installed by `pkg`.
+
+## doas (U5)
+
+`doas` runs a command as another user (root unless `-u` says otherwise), after the caller's own
+password, where `/etc/doas.conf` permits it. It is OpenDoas (ISC), vendored in
+`third_party/opendoas` (its `README.c4` has the version, source and sha256), built by
+`tools/doas-build.sh` into `/bin/doas`, 4755 root -- the second setuid program, beside
+`busybox-suid`.
+
+    doas id                # as a wheel user: asks her password, runs id as root
+    doas -u bob whoami     # ... as bob
+    doas -n true           # -n: fail rather than ask for a password
+
+**`/etc/doas.conf`** (`man doas.conf`), 0600 root's, ships one rule:
+
+    permit :wheel          # the wheel group may act as anyone, by their own password
+
+A rule may add `nopass` (no password), `cmd PATH` (that one command only), `as USER` (who it runs
+as) and `keepenv`. doas refuses to run at all if the config is writable by group or other, or
+owned by anyone but root -- which U2's permission checks make real.
+
+**Authentication** is `/etc/shadow` (`getspnam` + `crypt`), no PAM. The password is read from the
+terminal only (`/dev/tty` with `RPP_REQUIRE_TTY`, as upstream), so a script cannot pipe one in;
+there is no timestamp file, so every `doas` asks again. doas logs each command it runs and each
+refusal.
+
+**Without the MMU** there are no real users (`su` and `login` refuse anyone but root), so doas has
+only root to run it: it is built, but moot.
+
+**The test** is part of `make test-c4ix-users`: a wheel user runs `doas id` as root by her
+password, a wrong password is refused, a user not in wheel is refused, a `cmd` rule allows one
+command and no other, and a group-writable `doas.conf` is refused.

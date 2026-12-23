@@ -3042,12 +3042,14 @@ $(DOSNET_DN:%=.dosnet/%.c4r): .dosnet/%.c4r: .dosnet/%.c4o .dosnet/dosnet.c4o li
 	./c4rlink32 $< .dosnet/dosnet.c4o --start-lib .libc-bare/libc-*.c4o -o $@ > /dev/null
 dosnet32: .dosnet/NET.SYS $(filter-out .dosnet/netsys.c4r,$(DOSNET:%=.dosnet/%.c4r))
 PHONY += dosnet32
-# test-c4dos-net: N0 and N1 on libjs (cli.js): C4DOS 1.1's banner, drivers
+# test-c4dos-net: N0 to N3 on libjs (cli.js): C4DOS 1.1's banner, drivers
 # that load, NET.SYS's refusals (no clock, no card, no file), its card through
 # --net udp:, IFCONFIG and IPCONFIG, the prompt on the nonblocking console;
-# PING and NSLOOKUP against a peer on the cable (dosnet-peer.mjs), and the
-# peer's pings answered at the prompt
-test-c4dos-net: c4dos32.c4r dosnet32
+# PING and NSLOOKUP against a peer on the cable (dosnet-peer.mjs), the peer's
+# pings answered at the prompt; DHCP on test-wsnet's relay; TCP between two
+# C4DOS machines, with C4IX (the images c4bb-images makes) and from
+# c4pc-host (32-bit words)
+test-c4dos-net: c4dos32.c4r dosnet32 c4bb-images c4pc-host
 	bash src/c4dos/tests/test-c4dos-net.sh
 PHONY += test-c4dos-net
 # test-persist: the saves that outlast the page (docs/grin-plan.md 3.8):

@@ -26,16 +26,17 @@
 #   - 1 MB with NC -f, counted on the other side (NC -c), and the rate;
 #   - a line of text shown where it comes; a port nobody listens on refused;
 #   - NETSTAT's counts.
-# N3 against C4IX (its own TCP, net.c), when C4IX_IMAGES names a folder with
-# c4ix32.c4r and its disk (a copy of src/c4bb/images'; skipped without):
+# N3 against C4IX (its own TCP, net.c), from the tree's src/c4bb/images
+# (c4ix32.c4r and disk/: make c4bb-images), or C4IX_IMAGES, a folder with
+# the same (a lean worktree's copy):
 #   - a round trip: C4IX's nc fetches 1 MB from C4DOS's NC -l -f, and
 #     sends what it got back to C4DOS's NC -c -l, whose cksum is the file's
 #     (the page's C4IX has no md5sum or cksum of its own: both ways are
 #     checked at C4DOS's end). C4DOS listens both times, so it waits for
 #     C4IX, which takes some seconds to boot;
 #   - C4IX pings C4DOS (between the two, while C4DOS waits at its prompt).
-# N3 on c4pc-host (c4pc's own engine: its card, dev.c's console), when
-# C4PC_HOST names a c4pc-host (32-bit words; skipped without): C4DOS there
+# N3 on c4pc-host (c4pc's own engine: its card, dev.c's console), the
+# tree's ./c4pc-host (32-bit words: make c4pc-host), or C4PC_HOST: C4DOS there
 # (10.4.0.7) and C4DOS under cli.js (10.4.0.6) on one cable -- NET.SYS's
 # banner, PING, 1 MB each way with the cksum checked at both ends.
 # make test-c4dos-net builds c4dos32.c4r and .dosnet first.
@@ -178,7 +179,7 @@ has "$b" "port 7999: refused" && ok "TCP: a port nobody listens on, refused" || 
 has "$a" "TCP: " && grep -q "segments sent" <<<"$a" && ok "NETSTAT's counts" || bad "NETSTAT" "$a"
 
 # 9. N3 against C4IX: C4DOS 10.4.0.6, C4IX 10.4.0.7
-I=${C4IX_IMAGES:-}
+I=${C4IX_IMAGES:-src/c4bb/images}
 if [ -n "$I" ] && [ -f "$I/c4ix32.c4r" ] && [ -d "$I/disk" ]; then
   read P1 P2 < <(ports)
   disk n3x "${CLK}DEVICE=NET.SYS\r\n"
@@ -207,11 +208,11 @@ $x"
   [ -n "$rate" ] && echo "test-c4dos-net: (C4IX to C4DOS, 1 MB: $rate)"
   has "$x" "3 packets transmitted, 3 received" && ok "C4IX pings C4DOS" || bad "C4IX pings C4DOS" "$x"
 else
-  echo "test-c4dos-net: SKIP the C4IX leg (C4IX_IMAGES: a folder with c4ix32.c4r and disk/)"
+  echo "test-c4dos-net: SKIP the C4IX leg (no $I/c4ix32.c4r and $I/disk: make c4bb-images, or C4IX_IMAGES)"
 fi
 
 # 10. N3 on c4pc-host: C4DOS there is 10.4.0.7, C4DOS under cli.js 10.4.0.6
-H=${C4PC_HOST:-}
+H=${C4PC_HOST:-./c4pc-host}
 if [ -n "$H" ] && [ -x "$H" ]; then
   read P1 P2 < <(ports)
   disk n3h1 "${CLK}DEVICE=NET.SYS\r\n"
@@ -244,7 +245,7 @@ $c"
   rate=$(grep -o "0 bytes sent, 1048576 received in [0-9]* ms ([0-9]* KB/s)" <<<"$h" | head -1)
   [ -n "$rate" ] && echo "test-c4dos-net: (cli.js to c4pc-host, 1 MB: $rate)"
 else
-  echo "test-c4dos-net: SKIP the c4pc-host leg (C4PC_HOST: a c4pc-host of 32-bit words)"
+  echo "test-c4dos-net: SKIP the c4pc-host leg (no $H: make c4pc-host, or C4PC_HOST)"
 fi
 
 [ $fail = 0 ] && echo "test-c4dos-net: all passed" || echo "test-c4dos-net: FAILED"

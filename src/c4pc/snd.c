@@ -69,7 +69,7 @@ static double jround(double x) { double r = jfloor(x); return x - r >= 0.5 ? r +
 
 double snd_now(snd *s) {
   machine *m = s->m;
-  if (m->wall) return plat_now_us() - (double)m->wall_base * 1000;
+  if (m->wall) return guest_now_us(m) - (double)m->wall_base * 1000;
   return (double)m->cycle * 1000 / m->cycles_per_ms + (double)m->sleep_ms * 1000;
 }
 

@@ -1244,7 +1244,7 @@ C4SC_BACK_DIFF := c4_jailbreak factorial hello puts reverse \
                   c4lc_m4 c4lc_m4q c4lc_m4v c4lc_m7 c4lc_ll c4lc_m9 c4lc_m9lc \
                   c4lc_m10 c4lc_m10lc c4lc_m11lc c4lc_m12lc c4lc_m13lc \
                   c4lc_linit c4lc_linitlc c4lc_h16 c4lc_u8 c4lc_u32 c4lc_uint \
-                  c4lc_vla c4lc_wstr
+                  c4lc_vla c4lc_wstr c4lc_nsgaps
 test-c4sc-back: c4sc-host c4sp $(C4RLINK) $(C4M)
 	@fail=0; for b in $(C4SC_BACK_DIFF); do \
 	   f=$(TESTS)/$$b.c; \
@@ -2154,6 +2154,22 @@ test-c4fc: c4th c4th.c4r $(C4M) c4sp c4mp c4 c4l.c $(C4RDUMP)
 	./c4th $(C4FC_ALL) -e ': GO S" $(TESTS)/c4fc_dyninit.c" C4FC ; GO' > .c4fc_fc.c4r
 	$(C4M) load-c4r.c -- .c4fc_fc.c4r 2>&1 | grep -q "^dyninit 30 7 9 5 4 12 1 3 8 10 2 11 60 22 7 40$$"
 	@rm -f .c4fc_lc.c4o .c4fc_fc.c4o .c4fc_fc.c4r
+	# Data after odd-sized objects (char[17], char[3], a 5-byte struct):
+	# the functions' strings follow the last global unaligned, a switch
+	# table, a local array's template and an L"..." on the next absolute
+	# word (emit.f, R2-PLACE) -- c4lc's -c and -O -c byte for byte, and
+	# c4lc's image, which must print its line.
+	@for o in "" "-O"; do \
+	   ./c4sp src/c4sp/lisp/c4lc.lisp $$o -c $(TESTS)/c4fc_oddalign.c .c4fc_lc.c4o >/dev/null 2>&1; \
+	   ./c4th $(C4FC_ALL) -e ": GO `echo $$o | sed 's/-O/1 OPTIMIZE !/'` -c S\" $(TESTS)/c4fc_oddalign.c\" C4FC ; GO" > .c4fc_fc.c4o 2>&1; \
+	   cmp -s .c4fc_lc.c4o .c4fc_fc.c4o \
+	     || { echo "test-c4fc: c4fc_oddalign.c4o differs from c4lc $$o -c"; exit 1; }; \
+	done; echo "  odd-size obj ok: c4fc_oddalign"
+	./c4sp src/c4sp/lisp/c4lc.lisp $(TESTS)/c4fc_oddalign.c .c4fc_lc.c4r > /dev/null
+	./c4th $(C4FC_ALL) -e ': GO S" $(TESTS)/c4fc_oddalign.c" C4FC ; GO' > .c4fc_fc.c4r
+	cmp .c4fc_lc.c4r .c4fc_fc.c4r
+	$(C4M) load-c4r.c -- .c4fc_fc.c4r 2>&1 | grep -q "^oddalign 0123456789abcdef xy 5 abcd 7 lit 3 9 w 36 hi 17 3 5 2$$"
+	@rm -f .c4fc_lc.c4o .c4fc_fc.c4o .c4fc_lc.c4r .c4fc_fc.c4r
 	# M4 qualifiers, c4fc's half. The const battery must draw from c4fc
 	# exactly the lines it draws from c4lc -- the same golden files
 	# test-c4lc holds c4lc to -- and the image must be c4lc's. A warning
@@ -3171,6 +3187,17 @@ test-dbg-watch: c4bb-images $(LC32_BIN) c4pc-host
 	$(call lc32,) -g src/tests/dbgwatch.c .dbg/watch32.c4r > /dev/null
 	node libjs/tests/test-dbg-watch.mjs .dbg/watch32.c4r
 
+# ... and time while it has the machine stopped (D6): stopped 5 s at a
+# breakpoint, a bare program's RTC_MS moves on less than 100 ms and its
+# PIT then ticks at its rate (src/tests/dbgtime.c); C4IX on the real clock
+# (--net: c4pc-host's wall clock, libjs's pacing) sees /proc/uptime move
+# less than 100 ms across the stop, and the wait after it is not hurried
+# to catch the stop up. On libjs and c4pc-host
+test-dbg-time: c4bb-images $(LC32_BIN) c4pc-host
+	mkdir -p .dbg
+	$(call lc32,) -g src/tests/dbgtime.c .dbg/time32.c4r > /dev/null
+	node libjs/tests/test-dbg-time.mjs .dbg/time32.c4r
+
 # C4IX on several processors (docs/c4ix-smp.md S3): test-libjs's C4IX
 # checks that say whether the kernel holds together with several CPUs in
 # it, at 1, 2 and 4 CPUs on the simulated engine (side by side, up to
@@ -4047,6 +4074,10 @@ PHONY += test-c4pc
 test-par-posted: c4pc-host c4sc-host32
 	bash $(C4PC_SRC)/test-par-posted.sh
 PHONY += test-par-posted
+# PRTF's widths, precisions and flags on both words (fmt.c; seconds)
+test-c4pc-printf: c4pc-host c4pc-host64w c4cc c4cc32 $(C4PC_SRC)/printf-widths.c
+	bash $(C4PC_SRC)/test-c4pc-printf.sh
+PHONY += test-c4pc-printf
 # the network between the hypervisor's machines (docs/c4pc-network.md):
 # VM 0 and two guests in QEMU with KVM, ping and UDP between them. Without
 # KVM, this test and the others that start machines in QEMU skip and pass, or
@@ -4208,7 +4239,7 @@ test-c4ix-times: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 PHONY += test-c4ix-times
 # Busybox's tail (test-c4ix-tail.sh, which test-c4pc runs too): -n, -N, -c,
 # +N, of a file and of a pipe, against the host's tail; ftpd's -t during a
-# transfer, and ping's -w; 32 and 64 bits
+# transfer, ping's -w, echo -e's \x, and sntp -t's dates past 2038; 32 and 64 bits
 test-c4ix-tail: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-tail.sh
 PHONY += test-c4ix-tail
@@ -4907,6 +4938,32 @@ test-c4lc-vla: c4sp $(LC32_BIN) $(LC64_BIN) c4m c4m32 c4th
 	@echo "test-c4lc-vla: OK"
 PHONY += test-c4lc-vla
 
+# what NetSurf's sources asked of c4lc (src/tests/c4lc_nsgaps.c,
+# plan-netsurf): a chain of designators, `.p.q = X`; a local VLA whose
+# inner size varies, `int w[cols][rows]`; a parameter of function type,
+# `void (fn)(int)`; an attribute after a function's declarator, on a
+# prototype only; data past 256 KB. gcc's golden, the same at both sizes;
+# the Lisp c4lc at 64 bits, lc64 and lc32, plain, -O and -minline. A value
+# after a chain, `.a.x = 1, 2`, is refused by name: c4lc cannot say where
+# C puts it.
+test-c4lc-nsgaps: c4sp $(LC32_BIN) $(LC64_BIN) c4m c4m32
+	@for f in "" "-O" "-minline"; do \
+	  ./c4sp src/c4sp/lisp/c4lc.lisp $$f $(TESTS)/c4lc_nsgaps.c .nsg_i.c4r > /dev/null && \
+	  ./c4m load-c4r.c -- .nsg_i.c4r < /dev/null | cmp - src/c4sp/tests/expected/c4lc-nsgaps.txt && \
+	  $(call lc64,) $$f $(TESTS)/c4lc_nsgaps.c .nsg64.c4r > /dev/null && \
+	  ./c4m load-c4r.c -- .nsg64.c4r < /dev/null | cmp - src/c4sp/tests/expected/c4lc-nsgaps.txt && \
+	  $(call lc32,) $$f $(TESTS)/c4lc_nsgaps.c .nsg32.c4r > /dev/null && \
+	  ./c4m32 load-c4r.c -- .nsg32.c4r < /dev/null | cmp - src/c4sp/tests/expected/c4lc-nsgaps.txt || \
+	  { echo "test-c4lc-nsgaps: FAILED with '$$f'"; exit 1; }; \
+	  echo "  nsgaps ok, gcc's answers at 32 and 64 bits: c4lc $$f"; done
+	@printf 'struct p { int x, y; };\nstruct b { struct p a; int t; } v = { .a.x = 1, 2 };\n' > .nsg_r.c
+	@$(call lc32,) .nsg_r.c .nsg_r.c4r 2>&1 | grep -q 'a value after a chain of designators' \
+	  || { echo "test-c4lc-nsgaps: c4lc took a value after a chain"; exit 1; }
+	@echo "  a value after a chain of designators refused, by name"
+	@rm -f .nsg_i.c4r .nsg64.c4r .nsg32.c4r .nsg_r.c .nsg_r.c4r
+	@echo "test-c4lc-nsgaps: OK"
+PHONY += test-c4lc-nsgaps
+
 test-c4lc: c4sp c4sp.c4r c4m $(C4CC) $(C4RLINK) $(C4KE_C4R) $(TESTS)/test_ramcc.c4r \
            $(LC32_BIN) $(LC64_BIN) c4m32 c4rlink32 $(C4RDUMP) c4mp $(FW_C4R)
 	./c4sp src/c4sp/lisp/c4lc-tokens.lisp src/tests/c4lc_lex_sample.c | cmp - src/c4sp/tests/expected/c4lc-tokens.txt
@@ -5604,7 +5661,7 @@ c4rs: pre
 
 # Marking the below rules as PHONY using singular .PHONY rule
 PHONY  = pre all clean-c4rs clean
-PHONY += test-libjs test-quick test-libjs-ladder test-dbg-core test-dbg-cli test-dbg-c4pc test-dbg-c4ix test-dbg-smp test-dbg-watch test-c4ix-smp serve-libjs pages test-libjs-web test-c4tui test-c4th-bb run-c4dos-c4fc test-c4dos-c4fc
+PHONY += test-libjs test-quick test-libjs-ladder test-dbg-core test-dbg-cli test-dbg-c4pc test-dbg-c4ix test-dbg-smp test-dbg-watch test-dbg-time test-c4ix-smp serve-libjs pages test-libjs-web test-c4tui test-c4th-bb run-c4dos-c4fc test-c4dos-c4fc
 PHONY += run-c4dos-build32 test-c4dos-build32 run-c4dos-c4ix32 test-c4dos-c4ix32 test-c4cc-for test-respfile test-b4ke test-c4bb-storage test-c4bb-baseops test-c4bb-rungs test-c4bb-install test-c4bb-climb test-c4bb-web test-c4bb-firmware
 PHONY += test-c4sc test-c4sc-run test-c4sc-lex test-c4sc-front test-c4sc-back test-c4sc-chain
 PHONY += test-c4sc-image test-c4sc-self test-c4sc-board

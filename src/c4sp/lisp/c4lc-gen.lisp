@@ -193,7 +193,31 @@
 
 ;; ---- data segment ----
 
+;; The data buffer grows as it fills: DMAX bytes to begin with, twice as
+;; many each time a write would pass its end (g:dneed), up to DLIMIT.
+;; libutf8proc's tables are 300 KB (NetSurf, plan-netsurf), past the
+;; 256 KB the buffer once was, whole.
+(define g:DMAX0 262144)
 (define g:DMAX 262144)
+(define g:DLIMIT 67108864)
+(define g:dneed (lambda (end)
+	(if (> end g:DMAX)
+		(begin
+			(if (> end g:DLIMIT) (g:die "data segment full") nil)
+			(define n (g:dgrow (* 2 g:DMAX) end))
+			(define d (string:alloc n))
+			(g:dcopy d 0 (+ g:dlen g:WORD))
+			(set! g:data d)
+			(set! g:DMAX n))
+		nil)))
+(define g:dgrow (lambda (n end) (if (> end n) (next g:dgrow (* 2 n) end) n)))
+;; the old buffer's words to the new one's, to (and past) END
+(define g:dcopy (lambda (d at end)
+	(if (>= at end) nil
+	(if (>= at g:DMAX) nil
+	(begin
+		(string:word! d at (string:word g:data at))
+		(next g:dcopy d (+ at g:WORD) end))))))
 (define g:data nil)
 (define g:dlen 0)
 
@@ -245,6 +269,7 @@
 (define g:dalign (lambda ()
 	(if (= 0 (bit:and g:dlen g:WMASK)) nil
 	(begin
+		(g:dneed (+ g:dlen 1))
 		(string:byte! g:data g:dlen 0)
 		(set! g:dlen (+ g:dlen 1))
 		(next g:dalign)))))
@@ -254,7 +279,7 @@
 	(begin
 		(g:dalign)
 		(define at g:dlen)
-		(if (> (+ at g:WORD) g:DMAX) (g:die "data segment full") nil)
+		(g:dneed (+ at g:WORD))
 		(string:word! g:data at v)
 		(set! g:dlen (+ at g:WORD))
 		at)))
@@ -263,7 +288,7 @@
 (define g:dstr (lambda (s)
 	(begin
 		(define at g:dlen)
-		(if (> (+ at (length s) 1) g:DMAX) (g:die "data segment full") nil)
+		(g:dneed (+ at (length s) 1))
 		(g:dstr/2 s 0 at)
 		(set! g:dlen (+ at (length s) 1))
 		at)))
@@ -279,7 +304,7 @@
 		(g:dalign)
 		(define at g:dlen)
 		(define nb (* (+ (length s) 1) g:WORD))
-		(if (> (+ at nb) g:DMAX) (g:die "data segment full") nil)
+		(g:dneed (+ at nb))
 		(g:dwstr/2 s 0 at)
 		(set! g:dlen (+ at nb))
 		at)))
@@ -3953,7 +3978,7 @@
 (define g:dzero (lambda (nb)
 	(if (= nb 0) nil
 	(begin
-		(if (>= g:dlen g:DMAX) (g:die "data segment full") nil)
+		(g:dneed (+ g:dlen 1))
 		(string:byte! g:data g:dlen 0)
 		(set! g:dlen (+ g:dlen 1))
 		(next g:dzero (- nb 1))))))
@@ -4075,7 +4100,7 @@
 	(begin
 		(g:dalign)
 		(define at g:dlen)
-		(if (> (+ at bytes) g:DMAX) (g:die "data segment full") nil)
+		(g:dneed (+ at bytes))
 		(if (= (head init) 'braces)
 			(begin
 				(if (g:svalue? elem)
@@ -4134,7 +4159,7 @@
 		(set! g:istrs (g:reverse g:istrs))
 		(g:dalign)
 		(define at g:dlen)
-		(if (> (+ at bytes) g:DMAX) (g:die "data segment full") nil)
+		(g:dneed (+ at bytes))
 		(g:dzero bytes)
 		(set! g:imode 'put)
 		(g:ifillagg ety cnt at items true)
@@ -4539,7 +4564,7 @@
 			(define ss (g:lstrs rs (list)))
 			(g:dalign)
 			(define at g:dlen)
-			(if (> (+ at l) g:DMAX) (g:die "data segment full") nil)
+			(g:dneed (+ at l))
 			(g:dzero l)
 			(g:lput rs at ss)
 			(g:emit (list 'LEA g:lbase))
@@ -5147,6 +5172,7 @@
 		(set! g:nlabel 0)
 		(set! g:jumped (list))
 		(set! g:ilabs (list))
+		(set! g:DMAX g:DMAX0)
 		(set! g:data (string:alloc g:DMAX))
 		(set! g:dlen 0)
 		(set! g:blen 0)

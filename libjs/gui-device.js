@@ -168,7 +168,9 @@ export class GuiDevice {
       case GUI.IRQ: return this.irqOn;
       case GUI.MOUSE: return ((this.mouseX & 0xffff) << 16) | (this.mouseY & 0xffff);
       case GUI.BUTTONS: return this.buttons;
-      case GUI.TICKS: return (Date.now() - this.t0) | 0;
+      // the real clock, less the debugger's pauses (devices.js pause, D6)
+      case GUI.TICKS: { const dev = this.machine && this.machine.dev;
+        return (Date.now() - this.t0 - (dev && dev.pausedSoFar ? dev.pausedSoFar() : 0)) | 0; }
       case GUI.DROPPED: return this.dropped;
       case GUI.CLOCK: { const d = new Date(); return d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds(); }
       case GUI.SCREEN: return this.screen;

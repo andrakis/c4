@@ -2188,8 +2188,9 @@ splices in, conversions of values below 2^31 -- exponents, lengths, flags --
 which do not change. One idiom did: libc's `net.c` and `netdb.c` kept a
 host-order address positive in a word with `ntohl(x) & ALL32`, an
 `unsigned` then made an `int`. They write `(int)ntohl(x) & ALL32` now, the
-same value as before at both sizes. sntp's `s = (int)osec` is negative
-after 2038 at 64 bits now, as it always was at 32.
+same value as before at both sizes. sntp's `s = (int)osec` was negative
+after 2038 at 64 bits then, as at 32; it is a `long` since 2026-12-23
+(c4ix-files.md, F2). Busybox's `0014` went that day too.
 
 Tests: `src/tests/c4lc_uint.c`, gcc's golden (the same at 32 and 64 bits),
 in test-c4lc-uint by the Lisp c4lc at 64 bits and lc64 and lc32, plain,
@@ -2356,6 +2357,60 @@ change: its bytes are still c4lc's (`C4FC_GEN_SWEEP`).
 With `-g -O2`, c4sc's optimiser (`-O`) and the source map are now about
 40% of a check. They're also the package's build flags, so configure keeps
 them.
+
+### 14.30 What NetSurf needed (2026-12-23)
+
+NetSurf is C4IX's browser (docs/c4ix-tls.md). The compile probe (helios
+`~/gate/netsurf/ns1.sh`, plan-netsurf) compiles each of its C files on
+its own. Five of the failures were c4lc's. `src/tests/c4lc_nsgaps.c` has
+each one, with gcc's answers (`make test-c4lc-nsgaps`).
+
+**A chain of designators**, `.p.property = X` (NetSurf's
+`utils/idna_props.h`), `[2].x = X`, `.v[1] = X`. The parser reads it as
+the first designator's subobject braced, `.p = { .property = X }`
+(`p:desigrest`), so the generator gets nothing new. C sets only the
+member a chain names. So two chains that follow one another into the same
+subobject, `.lo.x = 1, .lo.y = 2`, merge into one brace (`p:dmerge`). A
+braced `.lo = { ... }` still starts `lo` again, as C has it. C puts a
+value with no designator after a chain, `.a.x = 1, 2`, in the chain's
+innermost subobject, after the member the chain named, and on past that
+subobject's end. The parser knows no layout and can't say where that is,
+so it refuses the value by name instead of putting it in the wrong place.
+
+**A VLA whose inner size varies**, `int widths[bw->cols][bw->rows]`
+(`desktop/frames.c`). Only the first size could vary before (14.28). Now
+a local `T a[E1][E2]` whose `E2` is no constant (`p:vla2decl`) is a VLA of
+`E1 * E2` T's. Its row length `E2` goes in a fourth local, `vla.r.K`,
+worked out before the rest. `a[i]` is row i's address, `a + i * vla.r.K`,
+a pointer to T (`p:vlaindex`), so `a[i][j]` indexes that pointer.
+`sizeof a` is the whole array (`vla.n.K`), and `sizeof a[i]` is `vla.r.K`
+T's (`p:vlarowsize`). Only two dimensions: a third would need a row of
+rows, and is an error by name.
+
+**A parameter of function type**, `void (ellipsefn)(nsfb_t *, ...)`
+(libnsfb's `plot/generic.c`) or `int g(int)`, is a pointer to the
+function, as C 6.7.6.3 says. The parser reads it as `T (*name)(...)` would
+be (`p:fnparam?`).
+
+**An attribute after a function's declarator**, `static void
+f(void) __attribute__((constructor));` (libnsfb's `NSFB_SURFACE_DEF`
+registers each surface so). It is read where a prototype's `;` or a
+definition's `{` would be (`p:tailattrs`). The constructor or destructor
+of a prototype is its definition's too (`p:ctorfns`, as `p:staticfns`
+carries `static`).
+
+**Data past 256 KB.** c4lc-gen built the data segment in a 256 KB buffer
+(`g:DMAX`). libutf8proc's tables are 300 KB. Now the buffer starts at
+256 KB and doubles when a write would pass its end (`g:dneed`), up to
+64 MB, past which "data segment full" still stops the compile.
+
+A program that uses none of these compiles to the bytes it did. The old
+compiler and the new one each compiled the tree's C files that compile
+alone (143, at both sizes, with and without `-O`) and 595 of NetSurf's
+(32 bits, `-O`), 1,167 compiles in all. Every output was the same byte
+for byte, and the new compiler refused nothing the old one took (helios
+`~/gate/netsurf/cmp.sh`). c4fc has none of the five: NetSurf is built by
+c4lc.
 
 ## 15. Source maps: `-g` (track S, S0-S2, 2026-10-24)
 

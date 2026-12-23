@@ -484,7 +484,8 @@ C4KE_KIT_SRCS := $(foreach p,$(C4KE_KIT),$(firstword $(subst :, ,$(p))))
 # `make c4dos-c4ix32` checks the modules against C4IX_MODS.
 C4IX_KIT := $(foreach m,boot console va host sl4b task sched vfs sys c4ke loader mmu mmap blk ext2 net init,\
               src/c4ix/$(m).c:src/c4ix/$(m).c) \
-            src/c4ix/c4ix.h:src/c4ix/c4ix.h
+            src/c4ix/c4ix.h:src/c4ix/c4ix.h \
+            src/c4ix/include/c4ix_accel.h:src/c4ix/include/c4ix_accel.h
 C4IX_KIT_SRCS := $(foreach p,$(C4IX_KIT),$(firstword $(subst :, ,$(p))))
 # The kit's list as a file, rewritten only when the list changes, so a
 # changed kit makes a new archive: the files alone said the old one, 53

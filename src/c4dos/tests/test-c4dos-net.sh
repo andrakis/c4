@@ -19,6 +19,9 @@
 #     knows and of one it does not;
 #   - the peer's pings answered by NET.SYS while C4DOS waits at A:\> (the
 #     idle hook) and after.
+# N2, on test-wsnet.mjs's relay (its DHCP server, gateway 10.5.0.1):
+#   - NET.SYS takes the card's lease, DHCP shows it, keeps it as its own
+#     (/OFF) and takes the card's again (/ON); PING reaches the gateway.
 # make test-c4dos-net builds c4dos32.c4r and .dosnet first.
 set -u
 cd "$(dirname "$0")/../../.."
@@ -29,7 +32,7 @@ ok()  { echo "test-c4dos-net: $1 OK"; }
 bad() { echo "test-c4dos-net: $1 FAILED"; [ -n "${2:-}" ] && printf '%s\n' "$2" | tail -25 | sed 's/^/  /'; fail=1; }
 has() { grep -qF -- "$2" <<<"$1"; }
 
-for f in c4dos32.c4r .dosnet/NET.SYS .dosnet/ifconfig.c4r .dosnet/ipconfig.c4r .dosnet/ping.c4r .dosnet/nslookup.c4r; do
+for f in c4dos32.c4r .dosnet/NET.SYS .dosnet/ifconfig.c4r .dosnet/ipconfig.c4r .dosnet/ping.c4r .dosnet/nslookup.c4r .dosnet/dhcp.c4r; do
   [ -f "$f" ] || { echo "test-c4dos-net: $f is missing (make test-c4dos-net builds it)"; exit 1; }
 done
 
@@ -111,6 +114,14 @@ has "$out" "1 packets transmitted, 0 received, 100% packet loss" && ok "PING of 
 n=$(grep -c "reply from 10.4.0.6" <<<"$peer")
 [ "$n" -ge 4 ] && ok "the peer's pings answered at the prompt ($n of 5)" || bad "the peer's pings answered at the prompt ($n of 5)" "$peer"
 has "$out" "commands done" && has "$out" "C4DOS: system halted" && ok "... and the prompt went on to EXIT" || bad "the prompt after N1's commands" "$out"
+
+# 7. N2: the relay's lease (test-wsnet.mjs's own relay, no internet)
+disk n2 "${CLK}DEVICE=NET.SYS\r\n"
+w=$(timeout 180 node libjs/tests/test-wsnet.mjs --c4dos "$T/n2" 2>&1)
+for what in "the card leases its address" "DHCP shows the lease, its gateway and DNS" "PING reaches the gateway through the relay" \
+            "DHCP /OFF keeps it as its own" "DHCP /ON, the card's again"; do
+  grep -qF "ok    C4DOS: $what" <<<"$w" && ok "on the relay: $what" || bad "on the relay: $what" "$w"
+done
 
 [ $fail = 0 ] && echo "test-c4dos-net: all passed" || echo "test-c4dos-net: FAILED"
 exit $fail

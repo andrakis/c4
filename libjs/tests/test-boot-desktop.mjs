@@ -65,7 +65,14 @@ check(until(() => flips > 0 && gui.w === SW && gui.h === SH), 'the loading scree
   check(until(() => presents > p + 5) && !consoleText().includes('c4ix-dev.tgz unpacked'),
     'and animates its bar while the archive unpacks', `presents ${p} -> ${presents}`);
 }
-check(until(() => consoleText().includes('desktop: running on the display')), 'init --desktop starts the desktop from the shell, with no typing', consoleText().slice(-600));
+// The shell starts the desktop once the archive is unpacked, and that takes
+// as long as the tree is big: c4ix-dev.tgz (--dev) is the whole tree, which
+// grows with nearly every change. So the unpacking is waited for first, as
+// long as it takes, and the desktop then has its own 1500 runs. (Both in
+// the same 1500 failed by 2026-12-23: the unpacking alone took 1577.)
+check(until(() => consoleText().includes('vfsload: c4ix-dev.tgz unpacked'), 6000) &&
+  until(() => consoleText().includes('desktop: running on the display')),
+  'init --desktop starts the desktop from the shell, with no typing', consoleText().slice(-600));
 {
   const t = consoleText(), u = t.indexOf('vfsload: c4ix-dev.tgz unpacked');
   check(u >= 0 && u < t.indexOf('desktop: running on the display') && !/top - up \d/.test(t.slice(0, u)),

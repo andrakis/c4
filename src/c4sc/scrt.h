@@ -170,6 +170,11 @@ int *sc_table_get (int *t, int *k) {
 }
 int *sc_table_set (int *t, int *k, int *v) { table_set(t, k, v); return t; }
 int *sc_table_del (int *t, int *k) { table_del(t, k); return t; }
+// string:crc32 (stdlib.h), called straight
+int *sc_str_crc32 (int *s) {
+	if (cell_type(s) != T_STRING) { c4sp_error("string:crc32 needs a string"); return 0; }
+	return mk_int(str_crc32(s));
+}
 int *sc_str_word (int *s, int *i) { return builtin_call(B_STR_WORD, cons(s, cons(i, 0)), 0); }
 int *sc_str_setword (int *s, int *i, int *v) {
 	return builtin_call(B_STR_SETWORD, cons(s, cons(i, cons(v, 0))), 0);

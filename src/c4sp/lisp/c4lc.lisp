@@ -196,14 +196,15 @@
 	(set! p:uchar UChar)
 	(set! gen:uchar UChar)
 	(set! p:shortenums ShortEnums)
-	(define Ast (parse:program
+	(define Toks
 		(if Pp
 			(begin
 				(load "c4lc-pp.lisp")
 				(set! pp:paths Paths)
 				(pp:predefines PreDefs)
 				(pp:file In))
-		(lex:file In))))
+		(lex:file In)))
+	(define Ast (parse:program Toks))
 	(if Opt
 		(begin
 			;; L6 tree passes first (fold, dead branches, dead
@@ -215,6 +216,38 @@
 			(set! Ast (tree:optimize Ast)))
 		nil)
 	(define M (gen:module Ast))
+	;; it wanted a helper the parse left out, as only its headers said
+	;; double or long long (c4lc-parse's parse:lean): again as before, the
+	;; parser, the tree passes and the generator afresh, their switches
+	;; set again (c4sc's body.h does the same)
+	(if gen:needhelp
+		(begin
+			(load "c4lc-parse.lisp")
+			(load "c4lc-gen.lisp")
+			(set! parse:lean false)
+			(set! gen:objmode Obj)
+			(set! gen:cisc Cisc)
+			(set! gen:fuse Fuse)
+			(set! gen:fpu Fpu)
+			(set! gen:nobuiltin NoBuiltin)
+			(set! gen:pic Pic)
+			(set! gen:opt Opt)
+			(set! p:lines Lines)
+			(set! p:msbf MsBf)
+			(set! p:uchar UChar)
+			(set! gen:uchar UChar)
+			(set! p:shortenums ShortEnums)
+			(set! Ast (parse:program Toks))
+			(if Opt
+				(begin
+					(load "c4lc-tree.lisp")
+					(set! tree:objmode Obj)
+					(set! tree:inlining Inline)
+					(set! tree:inlinereport InlRep)
+					(set! Ast (tree:optimize Ast)))
+				nil)
+			(set! M (gen:module Ast)))
+		nil)
 	(if Opt
 		(begin
 			(load "c4opt.lisp")

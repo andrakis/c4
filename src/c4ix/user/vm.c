@@ -1756,12 +1756,13 @@ static int ssh_add(int id, char *name, int *given) {
 }
 
 static int ssh_usage() {
-    ufprintf(STDERR, "usage: vm ssh NAME on [-s] | off | key | add | status\n");
+    ufprintf(STDERR, "usage: vm ssh NAME on [-s] | off | key | add [-u USER KEY] | status\n");
     ufprintf(STDERR, "  on [-s]  NAME's SSH server on (-s: keys only), this machine's public keys given to it first;\n");
     ufprintf(STDERR, "           its host key is made there. Never asks for a password: give root a key (add),\n");
     ufprintf(STDERR, "           or set one at its own screen (vm attach NAME, then passwd or sshd on)\n");
     ufprintf(STDERR, "  off      NAME's server off (its key kept)      key  NAME's host key's fingerprint\n");
     ufprintf(STDERR, "  add      this machine's public keys to NAME's root (authorized_keys, and sshd client's)\n");
+    ufprintf(STDERR, "  add -u USER KEY   that ed25519 key to USER on NAME (its sshd add -u)\n");
     return 2;
 }
 
@@ -1781,6 +1782,23 @@ static int ssh_cmd(int argc, char **argv) {
         return st < 0 ? 1 : st;
     }
     if (!ustrcmp(op, "add")) {
+        if (argc > 4 && !ustrcmp(argv[4], "-u")) {
+            // vm ssh NAME add -u USER KEY...: type `sshd add -u USER KEY` at
+            // NAME, giving a key to a user there (plan-users.md U6)
+            int n, j, wl;
+            if (argc < 7) return ssh_usage();
+            ustrcpy(ssh_args, "add -u ");
+            n = ustrlen(ssh_args);
+            for (j = 5; j < argc; ++j) {
+                wl = ustrlen(argv[j]);
+                if (n + wl + 2 >= (int)sizeof ssh_args || n + wl + 20 > SSH_LINEW) { ufprintf(STDERR, "vm: ssh: that add line is too long to type at %s\n", name); return 1; }
+                if (j > 5) ssh_args[n++] = ' ';
+                memcpy(ssh_args + n, argv[j], wl); n = n + wl;
+            }
+            ssh_args[n] = 0;
+            st = ssh_run(id, name, ssh_args);
+            return st < 0 ? 1 : st;
+        }
         if (argc > 4) return ssh_usage();
         if (ssh_add(id, name, &given)) return 1;
         if (!given) { ufprintf(STDERR, "vm: ssh: this machine has no ed25519 public key to give (sshd add one here, or sshd client)\n"); return 1; }

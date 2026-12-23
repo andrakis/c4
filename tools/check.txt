@@ -141,6 +141,7 @@ known test-persist /^test-persist: (a game saved: doomsav0|\.\.\. reading the sa
 
 # ---- c4pc's engine, on this machine ----
 test-par-posted      quick
+test-c4pc-printf     quick
 test-c4pc-fuzz       quick  needs=iso  its discs are made by one
 test-vt              quick
 test-c4ix-bound32    quick

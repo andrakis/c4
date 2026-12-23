@@ -4040,6 +4040,10 @@ PHONY += test-c4pc
 test-par-posted: c4pc-host c4sc-host32
 	bash $(C4PC_SRC)/test-par-posted.sh
 PHONY += test-par-posted
+# PRTF's widths, precisions and flags on both words (fmt.c; seconds)
+test-c4pc-printf: c4pc-host c4pc-host64w c4cc c4cc32 $(C4PC_SRC)/printf-widths.c
+	bash $(C4PC_SRC)/test-c4pc-printf.sh
+PHONY += test-c4pc-printf
 # the network between the hypervisor's machines (docs/c4pc-network.md):
 # VM 0 and two guests in QEMU with KVM, ping and UDP between them. Without
 # KVM, this test and the others that start machines in QEMU skip and pass, or

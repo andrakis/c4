@@ -162,7 +162,7 @@ export class NetCard {
       const f = this.q[0];
       const m = Math.min(f.length, n);
       if (at + m > u8.length) return;
-      if (this.arena.watch !== null) this.arena.watch.wdev(at, m, 6);      // the debugger's (dbg.js)
+      if (this.arena.watch) this.arena.watch.wdev(at, m, 6);      // the debugger's (dbg.js)
       u8.set(m < f.length ? f.subarray(0, m) : f, at);
       this.q.shift();
       this.result = f.length;

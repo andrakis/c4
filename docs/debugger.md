@@ -117,6 +117,24 @@ they all do.
   asleep, halted, off, or (on threads) not parked in time.
 - `break LOC cpu N` stops only on CPU N.
 
+### Time while stopped
+
+A stopped machine's clocks stand still, as if no time had passed: when it
+goes on, its time goes on from where it stood.
+
+- The cycle clock (TIME, `/proc/uptime`, timers) stands still by itself.
+- The real-time clocks leave the pauses out: wall-clock TIME (c4pc-host
+  with `--net`), RTC_MS, the PIT's next tick, the display's TICKS, the
+  sound's clock. A PIT due in 4 ms when the machine stopped is due 4 ms
+  after it goes on, not at once.
+- The pacing (cli.js, `--net` or `-i`) counts a stop as time parked, so a
+  paced machine does not run fast after it to catch up.
+- Not the network: the peers keep their own clocks, and a long stop may
+  time out a TCP connection to the outside, or a lease.
+
+A step runs with the clocks still stopped, so a PIT tick does not come in
+the middle of one.
+
 Under the MMU a breakpoint is in one of two spaces: kernel mode's
 physical addresses, or a task's virtual ones (user addresses are a window
 from 256 MB, each region at its own address in every space). Without the
@@ -162,6 +180,13 @@ with the value before it, and the CPU stops at its next look, after the
 instruction: one byte more each look (`wst`, which a catch sets too). The
 debug loops also keep the ring at each fetch: a pc that is not the last
 instruction's next is a transfer.
+
+**Time while stopped.** Each machine keeps one count of paused real
+milliseconds (`Devices.pause`, devices.js; `guest_pause`, dev.c). The
+server starts a pause when the machine stops (or waits for its client
+before it starts) and ends it when it goes on. The real-time clocks read
+the platform's clock less that count, `hostNow` and `guest_now_ms`, which
+stand still at the pause's start while one is on.
 
 On threads each CPU past 0 has its own debugger state in its worker
 (libjs) or shares CPU 0's under a lock (c4pc). In libjs the breakpoints,
@@ -230,3 +255,9 @@ packet with the watchpoint's fields and `bt:RET,...;`.
   C4IX: a kernel word's one writer, and crc32's buffer read by the CRC
   accelerator and written by the kernel's read through the user window.
   On both engines, the transcripts the same.
+- `test-dbg-time`: time while stopped (`src/tests/dbgtime.c`): stopped
+  5 s at a breakpoint, a bare program's RTC_MS moves on less than 100 ms
+  and the PIT then ticks every 10 ms; C4IX on the real clock (`--net`)
+  reads /proc/uptime less than 100 ms apart across a 5 s stop, and a 4 s
+  wait after it (`top -b -n 2 -d 2`) takes 4 real seconds. On both
+  engines.

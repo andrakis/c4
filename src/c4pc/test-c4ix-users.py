@@ -83,6 +83,22 @@ def run(line, *ans):
     got = re.sub(r'\n?[a-z0-9]+@[a-z0-9]+:[^\n]*\$ $', '', got)
     return got.split('\n', 1)[1].strip('\n') if '\n' in got else ''
 
+def doas_pw(line, pw, secs=60):
+    # doas writes its password prompt to /dev/tty, never echoed to stdout,
+    # so there is nothing to wait for: send the line, pause, then type the
+    # password at the terminal (plan-users.md U5)
+    n = len(out)
+    send(line)
+    time.sleep(3)
+    send(pw)
+    t = time.time()
+    while time.time() - t < secs and not gone:
+        if PROMPT.search(out[n:]) and len(out) > n + 1:
+            break
+        time.sleep(0.02)
+    got = re.sub(r'\n?[a-z0-9]+@[a-z0-9]+:[^\n]*\$ $', '', out[n:])
+    return got.split('\n', 1)[1].strip('\n') if '\n' in got else got
+
 if not wait(PROMPT.pattern, 0, 180):
     check(False, 'C4IX at its prompt', out[-300:])
     p.kill()
@@ -124,6 +140,34 @@ else:
     check(re.match(r'uid=1000\(alice\) gid=1000\(alice\) groups=.*100\(users\)', r) and '0(root)' not in r, "root's su alice: her ids, and users'", r)
     r = run('su - alice -c "echo $HOME $USER; pwd"'.replace('"', "'"))
     check(r == '/home/alice alice\n/home/alice', "su -: a login's HOME, USER and directory", r)
+    # doas (plan-users.md U5): the wheel group may act as root, each by
+    # their own password; /etc/doas.conf (permit :wheel) says who
+    run('adduser alice wheel')
+    run('su alice')
+    r = doas_pw('doas id', 'Wonder1')
+    check('uid=0(root)' in r and 'alice ran command id as root' in r,
+          'doas: a wheel user acts as root by her own password', r)
+    r = doas_pw('doas id', 'wrongpw')
+    check('Authentication failed' in r and 'uid=0' not in r,
+          'doas: a wrong password is refused', r)
+    run('exit')
+    r = run('su bob -c "doas id"'.replace('"', "'"))
+    check('not permitted' in r and 'uid=0' not in r,
+          'doas: a user not in wheel is refused', r)
+    run("echo 'permit nopass bob cmd /bin/id' >> /etc/doas.conf")
+    r = run('su bob -c "doas /bin/id"'.replace('"', "'"))
+    check('uid=0(root)' in r and 'bob ran command /bin/id as root' in r,
+          'doas: a cmd rule (nopass) lets bob run one command', r)
+    r = run('su bob -c "doas /bin/whoami"'.replace('"', "'"))
+    check('not permitted' in r and 'uid=0' not in r,
+          'doas: ... and no command but that one', r)
+    run('chmod 0666 /etc/doas.conf')
+    r = run('su bob -c "doas /bin/id"'.replace('"', "'"))
+    check('writable by group or other' in r and 'uid=0' not in r,
+          'doas: a group-writable doas.conf is refused', r)
+    run('chmod 0600 /etc/doas.conf')
+    run("echo 'permit :wheel' > /etc/doas.conf")
+    run('delgroup alice wheel')
     # as alice
     r = run('su alice')
     n = len(out)

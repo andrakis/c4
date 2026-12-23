@@ -1,0 +1,17 @@
+data: 1 2 3 4, big 0 0, 7 8 9, tail, 299999
+big sum 14850 count 300000
+idna 0: 0 44 3
+idna 1: 45 45 5
+idna 2: 46 47 3
+b1 1 2 0 4 9
+b2 0 0 3 5 6
+v1 1 0 7 0 3
+row 0 0 0 8 9 0
+apply 8 12 33
+constructors 11
+frames 4 x 3: 1782, count 12, a row 3
+last 302
+frames 2 x 7: 693, count 14, a row 7
+last 106
+fixedrows 60
+loops 4353100

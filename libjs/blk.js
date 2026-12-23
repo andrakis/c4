@@ -61,7 +61,7 @@ export class BlockDevices {
       if (!n || n > MAX_RUN || lba >= d.sectors || n > d.sectors - lba) return;
       if (at + n * 512 > u8.length) return;
       if (v === 1) {
-        if (this.arena.watch !== null) this.arena.watch.wdev(at, n * 512, 5);   // the debugger's (dbg.js)
+        if (this.arena.watch) this.arena.watch.wdev(at, n * 512, 5);   // the debugger's (dbg.js)
         u8.set(d.read(lba, n), at);
       }
       else {

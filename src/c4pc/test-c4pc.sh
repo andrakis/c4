@@ -303,6 +303,8 @@ bash src/c4pc/test-c4ix-reloc.sh || fail=1
 bash src/c4pc/test-c4ix-users.sh || fail=1
 # FIFOs (test-c4ix-fifo.sh): 32 and 64 bits
 bash src/c4pc/test-c4ix-fifo.sh || fail=1
+# Pipes' bound: 64 KB, EAGAIN, EPIPE, PIPE_BUF (test-c4ix-pipe.sh): 32 and 64 bits
+bash src/c4pc/test-c4ix-pipe.sh || fail=1
 # A disk's files, changed and then dropped from the cache
 # (test-c4ix-dropped.sh): 32 and 64 bits
 bash src/c4pc/test-c4ix-dropped.sh || fail=1

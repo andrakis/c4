@@ -198,12 +198,35 @@ static int sys_poll(struct task *t, int *p, int n, int ms) {
     return 0;
 }
 
+// A pipe's write outside sys_steps' chain (sys_pipesteps). A kernel task's
+// takes as long as it takes, a piece at a time, yielding while it waits. A
+// host opcode's (PUTC, PUTS and PRTF's pieces) waited for room before the
+// opcode began (sys_outroom), and goes in whole, past PIPE_CAP if it must:
+// the opcode run again for a wait would write its first part twice. What
+// one opcode writes is all a pipe can hold past PIPE_CAP, as each waits for
+// PIPE_ATOM of room before it starts.
+static int sys_pipewrite(struct task *t, int fd, struct file *f, char *buf, int len) {
+    int r, done;
+    if (sched_in_trap()) return vfs_pipewrite(f, buf, len, 1);
+    done = 0;
+    while (1) {
+        r = vfs_pipewrite(f, buf + done, len - done, 0);
+        if (r < 0) return done ? done : 0 - 1;
+        done = done + r;
+        if (done >= len) return done;
+        if (f->flags & C4IX_O_NONBLOCK) return done ? done : 0 - 1;
+        sys_block(f->vn, PIPE_WRITER);
+        if (!(f = fd_get(t, fd))) return done ? done : 0 - 1;
+    }
+}
+
 int sys_write(int fd, char *buf, int len) {
     struct file *f;
     struct task *t;
     int r;
     t = sched_current();
     if (!(f = fd_get(t, fd)) || !vfs_fmay(f, 1)) return -1;
+    if (f->vn->type == VN_PIPE) return sys_pipewrite(t, fd, f, buf, len);
     // a terminal's reader that has TTY_QMAX unread: the writer waits, a ms at a time
     while ((f->vn->type == VN_PTM || f->vn->type == VN_PTS) && !tty_room(f->vn)) {
         if (f->flags & C4IX_O_NONBLOCK) return -1;
@@ -343,6 +366,35 @@ static int sys_rsteps(struct task *t, struct file *f, int *args, int *u) {
     return r ? 0 - 1 : 0;
 }
 
+// A task's write to a pipe (SYS_WRITE): what there is room for; and for the
+// rest the task waits on the pipe (PIPE_WRITER, vfs.c "a pipe's bytes") and
+// makes the call again for what is left, its buffer and length moved on in
+// its own arguments at U, as the chains below are, the bytes so far counted
+// in t->stepdone and given with the last. A write of PIPE_ATOM or fewer
+// goes in whole, so it waits for room for all of it. With O_NONBLOCK: what
+// there was room for, or -1 (EAGAIN) for none. No reader left: -1 (EPIPE),
+// or what went before. Nothing here is more than PIPE_CAP, so it is within
+// the SYS_STEP of its buffer sys_argsin has checked.
+static int sys_pipesteps(struct task *t, struct file *f, int *args, int *u) {
+    int n, r, d;
+    n = args[2];
+    d = t->stepdone;
+    r = vfs_pipewrite(f, (char *)args[1], n, 0);
+    if (r < 0 || r == n || (f->flags & C4IX_O_NONBLOCK) || (u != args && !uaccess((int)(u + 1), 2 * sizeof(int), 1))) {
+        t->stepdone = 0;
+        if (r < 0) return d ? d : 0 - 1;
+        if (d + r) return d + r;
+        return n ? 0 - 1 : 0;
+    }
+    t->stepdone = d + r;
+    args[1] = args[1] + r;
+    args[2] = n - r;
+    if (u != args) { u[1] = args[1]; u[2] = args[2]; }
+    t->stepnext = args[1];
+    sys_block(f->vn, PIPE_WRITER);    // trap path: restarting
+    return 0;
+}
+
 // A read or write of a disk's file, a step of SYS_STEP bytes a trap. The
 // kernel serves a trap start to finish, holding the kernel lock, and
 // nothing else runs on its CPU meanwhile -- nor anything that needs the
@@ -373,6 +425,7 @@ static int sys_steps(struct task *t, int *args, int *u, int wr) {
     // a chain left over from a call that did not come back for the rest
     // (killed, or a signal's handler in between): not this one's
     if (t && (t->stepdone || t->stepbuf) && t->stepnext != args[1]) sys_steps_end(t);
+    if (wr && t && sched_in_trap() && (f = fd_get(t, args[0])) && f->vn->type == VN_PIPE) return sys_pipesteps(t, f, args, u);
     if (!wr && t && (n > SYS_STEP || t->stepbuf) && sched_in_trap() && (f = fd_get(t, args[0])) && vfs_aread_ok(f) && blk_async())
         return sys_rsteps(t, f, args, u);
     if (n > SYS_STEP && t && sched_in_trap() && (f = fd_get(t, args[0])) && (wr ? vfs_on_disk(f) : vfs_from_device(f))) {
@@ -2096,6 +2149,8 @@ int sys_dispatch(int num, int *u) {
         sched_lock();
         num = f->vn->size - f->vn->rpos;
         f->vn->size = 0; f->vn->rpos = 0;
+        // room come for a writer waiting (vfs.c, "a pipe's bytes")
+        if (num > PIPE_CAP - PIPE_ATOM) sched_pipewake(f->vn);
         sched_unlock();
         return num;
     // A terminal's size on its pipes, and SIGWINCH to its job (c4ix.h)
@@ -2632,15 +2687,30 @@ static int sys_vprintf(int fd, char *fmt, int flen, int *argv, int argc) {
 // puts as c4m runs it: the string, then a newline. Until 2026-12-17 the
 // newline was missing here, and only here. Where the string has to wait for
 // room the opcode runs again, so the newline must never be what waits: the
-// string would go out twice. vfs_write does not wait. The one newline it can
-// lose is to a TCP connection whose send ring the string filled exactly.
+// string would go out twice. vfs_write does not wait, and a pipe's takes the
+// newline past PIPE_CAP as it took the string (sys_pipewrite). The one
+// newline it can lose is to a TCP connection whose send ring the string
+// filled exactly.
 static int sys_puts(char *s, int len) {
     struct file *f;
     int r;
     r = sys_write(FD_STDOUT, s, len);
     if (sys_restart || r != len) return r;
     if (!(f = fd_get(sched_current(), FD_STDOUT))) return -1;
+    if (f->vn->type == VN_PIPE) return vfs_pipewrite(f, "\n", 1, 1) == 1 ? len + 1 : -1;
     return vfs_write(f, "\n", 1) == 1 ? len + 1 : -1;
+}
+
+// Before a host opcode writes to stdout (PUTC, PUTS, PRTF): a pipe there with
+// a reader and less than PIPE_ATOM of room is waited on, and the opcode runs
+// again once there is room, so that what it writes then goes in whole and
+// once (sys_pipewrite). 0: go on; 1: the opcode again (sys_block); -1 at once
+// with O_NONBLOCK (EAGAIN)
+static int sys_outroom() {
+    struct file *f;
+    if (!(f = fd_get(sched_current(), FD_STDOUT)) || f->vn->type != VN_PIPE || !vfs_fmay(f, 1) || vfs_pipeok(f->vn)) return 0;
+    if (f->flags & C4IX_O_NONBLOCK) return 0 - 1;
+    return sys_block(f->vn, PIPE_WRITER);
 }
 
 // A protected task executed a host syscall opcode. Service it on the
@@ -2661,11 +2731,14 @@ void sys_pmviolation(int op, int *sp, int *returnpc, int *a) {
 
     switch (op) {
     case C4IX_OP_PUTC:
+        if ((i = sys_outroom())) { *a = i < 0 ? 0 - 1 : 0; return; }
         *a = sys_write(FD_STDOUT, (char *)sp, 1);
         return;
     case C4IX_OP_PUTS:
         args[0] = sp[0];
         if ((i = ustrlen((char *)args[0])) < 0) { *a = -1; return; }
+        if ((i = sys_outroom())) { *a = i < 0 ? 0 - 1 : 0; return; }
+        i = ustrlen((char *)args[0]);
         *a = sys_puts((char *)args[0], i);
         return;
     case C4IX_OP_PRTF:
@@ -2680,6 +2753,8 @@ void sys_pmviolation(int op, int *sp, int *returnpc, int *a) {
         while (i < argc - 1) { args[i] = sp[argc - 2 - i]; ++i; }
         args[7] = sp[argc - 1];
         if ((i = ustrlen((char *)args[7])) < 0) { *a = -1; return; }
+        if ((i = sys_outroom())) { *a = i < 0 ? 0 - 1 : 0; return; }
+        i = ustrlen((char *)args[7]);
         *a = sys_vprintf(FD_STDOUT, (char *)args[7], i, args, argc - 1);
         return;
     case C4IX_OP_OPEN:

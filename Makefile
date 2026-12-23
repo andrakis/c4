@@ -4301,6 +4301,20 @@ PHONY += test-c4ix-libc64
 test-c4ix-users: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-users.sh
 PHONY += test-c4ix-users
+# pipes' bound (test-c4ix-pipe.sh, which test-c4pc runs too; docs/c4ix-files.md
+# "Pipes"): pipetest against what it prints under Linux -- 64 KB held, EAGAIN,
+# EPIPE, a writer far ahead of a slow reader, PIPE_BUF whole between two
+# writers -- without the MMU and with it, one processor and two, 32 and 64
+# bits; test-c4ix-pipe32 at 32 alone, test-c4ix-pipejs under libjs's cli.js
+test-c4ix-pipe: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-pipe.sh
+PHONY += test-c4ix-pipe
+test-c4ix-pipe32: c4pc-host c4bb-images
+	PIPE_BITS=32 bash $(C4PC_SRC)/test-c4ix-pipe.sh
+PHONY += test-c4ix-pipe32
+test-c4ix-pipejs: c4bb-images
+	PIPE_JS=1 bash $(C4PC_SRC)/test-c4ix-pipe.sh
+PHONY += test-c4ix-pipejs
 # FIFOs (test-c4ix-fifo.sh, which test-c4pc runs too; docs/c4ix-files.md F6):
 # a reader and a writer through one, on a disk and in the RAM, 32 and 64 bits
 test-c4ix-fifo: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar

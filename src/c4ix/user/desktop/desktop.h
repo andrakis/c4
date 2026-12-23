@@ -72,6 +72,7 @@ void term_key(struct win *w, int code, int ch, int mods);
 void term_keyup(struct win *w, int code, int ch, int mods);
 void term_drawn(struct win *w);
 void term_tick(struct win *w);
+extern int term_queued;           // bytes a Terminal's program has not had room for yet (term.c, put)
 void term_close(struct win *w);
 void term_mouse(struct win *w, int ev, int x, int y, int cw, int ch);
 int  term_pointer(struct win *w, int x, int y, int cw, int ch);   // PTR_LOCK over a canvas that asked (L 1)

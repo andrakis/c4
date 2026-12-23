@@ -25,6 +25,7 @@ The filesystems involved:
 | permission checks, users | not here: plan-ssh's U | U |
 | `O_CLOEXEC`, `dup3`, `pipe2`, the `*at` calls, `fstatvfs` on a disk's file | there (below) | F4, done |
 | `/dev/zero`, `/dev/full`, `/dev/stdin`, `/dev/stdout`, `/dev/stderr`, `/dev/fd/N` | there (below) | F5, done |
+| pipes hold 64 KB: a writer ahead waits, `O_NONBLOCK`'s EAGAIN, EPIPE with no reader, `PIPE_BUF` whole | the kernel's (below) | 2026-12-23 |
 | FIFOs: `mkfifo`, `mknod(S_IFIFO)` | RAM and disk (below) | F6, done |
 | advisory locks: `fcntl` record locks, `flock`, `lockf` | the kernel's (below) | F7, done |
 | `/proc/N` (`stat`, `status`, `cmdline`, `exe`, `cwd`, `fd/`), `/proc/self` | made as they are looked at (below) | F8, done |
@@ -106,6 +107,78 @@ are the kernel's.
 - **test-c4ix-locks** (in test-c4pc), at 32 and 64 bits: a Busybox
   `flock` holder, waiting on a FIFO, keeps `flock -n` and `flock -s -n`
   out; when it ends, the lock goes with it.
+
+## Pipes (2026-12-23)
+
+**How much a pipe holds.** A pipe, and a FIFO's pipe, holds 64 KB
+(`PIPE_CAP`, c4ix.h), as Linux's does by default. Before 2026-12-23 a pipe
+grew with every write. So a writer that outran its reader grew the pipe
+until the machine had no memory left, and then its `write()` failed. The
+swap test's `mmaptest bigrace` hit this: it wrote a 48 MB map into a pipe
+on a 32 MB machine. `cat bigfile | slowfilter` could hit it too.
+
+**A write to a pipe** (vfs.c "a pipe's bytes"; sys.c `sys_pipesteps`):
+- **Room for all of it:** the write takes it all at once.
+- **`PIPE_BUF` bytes (4096) or fewer:** all of them go in or none do, so two
+  writers' lines never mix. Without room for all of them, the writer waits.
+- **More than `PIPE_BUF`:** the write takes what there is room for, and the
+  writer waits for the rest. The call returns once all of it is in, so a
+  blocking write is never short.
+- **`O_NONBLOCK`:** the write takes what there is room for (all or nothing
+  up to `PIPE_BUF`). With no room it is -1, and libc says EAGAIN.
+- **No reader left:** -1, and libc says EPIPE, as Linux does. C4IX sends no
+  SIGPIPE, so a program that ignores write errors keeps going. A writer that
+  was waiting when the last reader closed gets the count of what it wrote
+  before that, and EPIPE on its next write.
+
+**Waiting.** A writer waits on the pipe's own list, as a reader does, with
+`block_pos` set to `PIPE_WRITER`. It restarts the call for what is left: its
+buffer and length move on in its own arguments, as a disk file's write
+steps do. It wakes when a read (or `SYS_DISCARD`) brings the free space to
+4096 bytes, or when the last reader closes. Every waiting writer went to
+sleep with less than 4096 bytes free, so that one wake is all it needs.
+
+**What reports on a pipe:**
+- `poll`'s `POLLOUT` on the write end means 4096 bytes are free, as on
+  Linux. With no reader left it is `POLLOUT | POLLERR`, as before.
+- `SYS_AVAIL` and `FIONREAD` count the bytes waiting, as before.
+
+**The ring.** A pipe's bytes are a ring buffer. It starts at 256 bytes and
+doubles as needed up to 64 KB, so a pipe that carries a line or two uses
+little memory.
+
+**c4m's own output opcodes** (`PUTC`, `PUTS`, `PRTF`) run again from the
+start when they must wait, so they cannot stop halfway. When stdout is a
+pipe with less than 4096 bytes free, the opcode waits *before* it writes
+anything (`sys_outroom`). Once it starts, its whole output goes in, even
+past 64 KB. So a pipe can go over 64 KB by one opcode's output at most. A
+ring that grew past 64 KB this way is freed when the pipe empties.
+
+**The desktop's Terminals.** A Terminal writes keys and pastes into its
+program's stdin pipe. Its own end is `O_NONBLOCK` (term.c, `put`). If it
+blocked, a program that does not read its input (a game busy drawing a
+frame, or a shell running `sleep` during a paste) would freeze the whole
+desktop. What does not fit in the pipe waits in the Terminal's own queue,
+up to 1 MB, and goes when the program reads. While anything is queued, the
+desktop wakes at least every 50 ms to send more.
+
+**Tests.**
+- **pipetest** (`src/c4ix/libc/tests/pipetest.c`) checks each of these
+  cases, and its output must match `pipetest.txt`, which is what the same
+  program prints under Linux:
+  - an empty pipe takes 65536 bytes, and then a writer with `O_NONBLOCK`
+    gets EAGAIN; `poll` and `FIONREAD` agree;
+  - a write of 8192 with 4096 free takes 4096;
+  - EPIPE with no reader, and a FIFO behaves the same;
+  - a writer far ahead of a slow reader waits with 64 KB in the pipe, and
+    every one of its writes is whole;
+  - two writers' 4096-byte records are never mixed;
+  - a waiting writer gets EPIPE when the reader goes;
+  - a `poll` for `POLLOUT` wakes when a read makes room.
+- **test-c4ix-pipe** (in test-c4pc) runs pipetest at 32 and 64 bits,
+  without the MMU (no `fork`, so only the cases without a child) and with
+  it, on one processor and on two. test-c4ix-pipe32 (in `make check`) runs
+  the 32-bit half only. test-c4ix-pipejs runs it under libjs's cli.js.
 
 ## FIFOs (F6, 2026-12-13)
 

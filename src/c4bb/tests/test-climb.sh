@@ -100,8 +100,14 @@ power_on () {                       # power_on <name> <drive args...>
     # Through cat, not `< fifo`: on Windows node is no MSYS2 program, and
     # an MSYS2 fifo handed to it reads as already ended, so C4DOS halted
     # at its first prompt (docs/windows.md). cat is one, and passes what
-    # is written on through a pipe, as it does anywhere. $! is timeout's.
-    cat $T/$name.in | timeout 3600 node src/c4bb/sim/cli.js -i -s -m 256 "$@" \
+    # is written on through a pipe, as it does anywhere. $! is node's.
+    # A runaway machine is bounded by cycles, not by the clock: -c gives
+    # each boot 100 G, five times the largest share (about 20 G). It was
+    # `timeout 3600`, and the climb machine -- power-on 1, power-on 2 and
+    # its share in one process -- outlives an hour on a host that runs
+    # it at 4.5 MHz.
+    cat $T/$name.in | node src/c4bb/sim/cli.js -i -s -m 256 -c 100000000000 \
+        --cycles $T/$name.cyc "$@" \
         > $T/$name.log 2>&1 &
     echo $! > $T/$name.pid
 }
@@ -132,10 +138,17 @@ say () { echo "test-climb: $M: $* (t=$(( $(date +%s) - T0 ))s)"; }
 # ends with it" is exactly the question. Asked twice, two seconds
 # apart, because a prompt that is about to be followed by more output
 # is not an idle one.
+#
+# The LAST line, not any line of the tail: grep matches line by line,
+# so the prompt the previous command was typed at -- "c4sh>" and then,
+# on the next line, "tar x c4ix-src.tar" being echoed -- answered yes
+# while tar was still running. b4ke was then typed into tar's console,
+# and when C4KE dropped it the shell sat at its prompt until the 900 s
+# quiet budget ran out (check-full on c4pc, 2026-12-18 and 12-23).
 idle () {                           # idle <prompt> <seconds>
     local i=0 seen=0
     while [ $i -lt $2 ]; do
-        if tail -c 400 "$LOG" | tr -d '\r' | grep -qe "$1\$"; then
+        if tail -c 400 "$LOG" | tr -d '\r' | tail -n 1 | grep -qe "$1\$"; then
             seen=$((seen + 1))
             [ $seen -ge 2 ] && return 0
         else
@@ -152,6 +165,8 @@ idle () {                           # idle <prompt> <seconds>
 # Wait for a line to appear. Every marker below is unique to its step,
 # so an earlier stage's output can never satisfy a later stage's wait --
 # or, for a step done several times over, it is the Nth time it appears.
+# Anchor them: the climb machine's log starts with C4DOS's LADDER, whose
+# "dostar: extracted 46 files" once answered C4KE's "tar: extracted".
 await () {                          # await <what> <marker> <seconds> [N]
     local i=0
     while [ $i -lt $3 ]; do
@@ -167,14 +182,24 @@ await () {                          # await <what> <marker> <seconds> [N]
 
 # The same for a step that runs for a long time but SAYS so as it goes:
 # c4sc prints its passes as each module is built. The budget is for
-# silence, not for the step, so a build that grows -- or a slower host
-# -- does not fail it, while one that stops making output still does. A
-# fixed 900 s for all of b4ke was outgrown as C4IX grew (sched.c alone
-# went from 29 KB to 65 KB in a week). <failed> ends the wait at once:
-# b4ke stops at the first failed step and prints its summary.
-await_busy () {                     # await_busy <what> <marker> <quiet secs> <failed>
-    local quiet=0 size=-1 now start=$(date +%s)
-    while [ $quiet -lt $3 ]; do
+# silence, not for the step, so a build that grows does not fail it,
+# while one that stops making output still does. <failed> ends the wait
+# at once: b4ke stops at the first failed step and prints its summary.
+#
+# The silence is counted in the MACHINE's cycles (cli.js --cycles), not
+# in seconds. c4sc says nothing between a module's "tree:" line and its
+# "c4opt:" line, and for mmu.c that is 6.3 G cycles (vfs.c 7.4 G; bare
+# on the board, profiled 2026-12-23). One machine on an idle helios runs
+# about 12 MHz, but four at once in check-full ran 6.4 MHz each, so the
+# 900 s this used to allow was 9 minutes or 16 of c4sc's silence: mmu.c
+# outlasted it (check-full 2026-12-18 and 12-19). 20 G cycles is nearly
+# three times the longest quiet stretch there is, on any host. A machine
+# whose count stops moving has stopped, and that fails after a minute.
+await_busy () {                     # await_busy <what> <marker> <quiet Gcycles> <failed>
+    local size=-1 now start=$(date +%s) cyc=$T/${LOG##*/}
+    local c c0=0 same=0 last=
+    cyc=${cyc%.log}.cyc
+    while :; do
         if grep -q -- "$2" $LOG; then
             say "$1 OK, $(( $(date +%s) - start ))s"
             return 0
@@ -185,11 +210,27 @@ await_busy () {                     # await_busy <what> <marker> <quiet secs> <f
             fail=1
             return 1
         fi
+        c=$(cat $cyc 2>/dev/null)
+        case "$c" in ''|*[!0-9]*) c=${last:-0} ;; esac   # mid-write, or not yet
         now=$(wc -c < $LOG)
-        if [ "$now" != "$size" ]; then size=$now; quiet=0; else quiet=$((quiet + 2)); fi
+        # output, or a machine that was reset: count the silence from here
+        if [ "$now" != "$size" ] || [ "$c" -lt "$c0" ]; then size=$now; c0=$c; fi
+        if [ "$c" = "$last" ]; then same=$((same + 2)); else same=0; last=$c; fi
+        if [ $((c - c0)) -ge $(($3 * 1000000000)) ]; then
+            say "$1 TIMED OUT, $3 G cycles without output (no '$2')"
+            break
+        fi
+        # the -c budget spent, or the simulator died: say so, not "stopped"
+        if ! kill -0 "$(cat ${cyc%.cyc}.pid 2>/dev/null)" 2>/dev/null; then
+            say "$1 FAILED: its simulator exited"
+            break
+        fi
+        if [ $same -ge 60 ]; then
+            say "$1 FAILED: the machine stopped (its cycle count has not moved for 60s)"
+            break
+        fi
         sleep 2
     done
-    say "$1 TIMED OUT, ${3}s without output (no '$2')"
     tail -20 $LOG
     fail=1
     return 1
@@ -218,10 +259,10 @@ build_share () {                    # build_share <drive> <share>
     local n
     n=$(echo $2 | wc -w)
     run "unpacked C4IX's source" 'c4sh>' 'tar x c4ix-src.tar' \
-        "tar: extracted"             120 || return 1
+        "^tar: extracted [0-9]* files" 120 || return 1
     idle 'c4sh>' 300 || return 1
     printf 'b4ke -f c4ix.b4k %s\n' "$2" >&3
-    await_busy "built $2" "^b4ke: [0-9]* ran, [0-9]* skipped, 0 failed" 900 \
+    await_busy "built $2" "^b4ke: [0-9]* ran, [0-9]* skipped, 0 failed" 20 \
         "^b4ke: [0-9]* ran, [0-9]* skipped, [1-9]" || return 1
     want "b4ke built the whole share" "^b4ke: $n ran, 0 skipped, 0 failed"
     run "packed the objects" 'c4sh>' "tar c objs.tar $2" \
@@ -307,8 +348,11 @@ grep "^tar: extracted" $LOG | while read -r _ _ got _; do
 done || fail=1
 idle 'c4sh>' 300 || exit 1
 printf 'b4ke -f c4ix.b4k\n' >&3
-await_busy "C4KE linked C4IX" "b4ke: C4IX built" 900 "^b4ke: [0-9]* ran," || exit 1
-want "every module arrived, and only the link ran" "b4ke: 1 ran, 16 skipped, 0 failed"
+await_busy "C4KE linked C4IX" "b4ke: C4IX built" 20 "^b4ke: [0-9]* ran," || exit 1
+# Every module came from a share, so b4ke skips them all; the count
+# follows SHARES (it was a fixed 16 until mmap.c made it 17).
+want "every module arrived, and only the link ran" \
+    "b4ke: 1 ran, $(echo ${SHARES[*]} | wc -w) skipped, 0 failed"
 run "installed the C4IX medium" 'c4sh>' 'kinstall B:' \
     "kinstall: eject drive 0"    300 || exit 1
 want "kinstall summary" "^kinstall: [0-9]* files, [0-9]* bytes onto drive 1, boot.cfg -> c4ix.c4r"

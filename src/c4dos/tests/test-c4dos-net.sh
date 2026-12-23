@@ -22,6 +22,10 @@
 # N2, on test-wsnet.mjs's relay (its DHCP server, gateway 10.5.0.1):
 #   - NET.SYS takes the card's lease, DHCP shows it, keeps it as its own
 #     (/OFF) and takes the card's again (/ON); PING reaches the gateway.
+# N3, two C4DOS machines on one cable (10.4.0.6 listens, 10.4.0.7 connects):
+#   - 1 MB with NC -f, counted on the other side (NC -c), and the rate;
+#   - a line of text shown where it comes; a port nobody listens on refused;
+#   - NETSTAT's counts.
 # make test-c4dos-net builds c4dos32.c4r and .dosnet first.
 set -u
 cd "$(dirname "$0")/../../.."
@@ -32,7 +36,7 @@ ok()  { echo "test-c4dos-net: $1 OK"; }
 bad() { echo "test-c4dos-net: $1 FAILED"; [ -n "${2:-}" ] && printf '%s\n' "$2" | tail -25 | sed 's/^/  /'; fail=1; }
 has() { grep -qF -- "$2" <<<"$1"; }
 
-for f in c4dos32.c4r .dosnet/NET.SYS .dosnet/ifconfig.c4r .dosnet/ipconfig.c4r .dosnet/ping.c4r .dosnet/nslookup.c4r .dosnet/dhcp.c4r; do
+for f in c4dos32.c4r .dosnet/NET.SYS .dosnet/ifconfig.c4r .dosnet/ipconfig.c4r .dosnet/ping.c4r .dosnet/nslookup.c4r .dosnet/dhcp.c4r .dosnet/nc.c4r .dosnet/netstat.c4r; do
   [ -f "$f" ] || { echo "test-c4dos-net: $f is missing (make test-c4dos-net builds it)"; exit 1; }
 done
 
@@ -131,6 +135,33 @@ for what in "the card leases its address" "DHCP shows the lease, its gateway and
             "DHCP /OFF keeps it as its own" "DHCP /ON, the card's again"; do
   grep -qF "ok    C4DOS: $what" <<<"$w" && ok "on the relay: $what" || bad "on the relay: $what" "$w"
 done
+
+# 8. N3: TCP between two C4DOS machines. A listens twice (a count, then a
+# line); B sends 1 MB, waits with PING, sends the line, tries a port A
+# does not listen on. A's EXIT comes once B has ended.
+read P1 P2 < <(ports)
+disk n3a "${CLK}DEVICE=NET.SYS\r\n"
+disk n3b "${CLK}DEVICE=NET.SYS\r\n"
+head -c 1048576 /dev/urandom > "$T/n3b/BIG.BIN"
+printf 'hello over tcp\r\n' > "$T/n3b/HELLO.TXT"
+(cd "$T/n3b" && ls -1) > "$T/n3b/c4dos.dir"
+( { printf 'NC -v -d -c -l 7000\nNC -d -l 7001\nNETSTAT\n'; sleep 60; printf 'EXIT\n'; } \
+  | timeout 150 node libjs/cli.js -d "$T/n3a" --net udp:$P1:127.0.0.1:$P2 --net-id 5 "$T/n3a/c4dos32.c4r" > "$T/n3a.out" 2>&1 ) &
+A=$!
+sleep 1
+b=$(printf 'NC -v -f BIG.BIN 10.4.0.6 7000\nPING -c 3 -i 1000 10.4.0.6\nNC -f HELLO.TXT 10.4.0.6 7001\nNC 10.4.0.6 7999\nNETSTAT\nEXIT\n' \
+  | timeout 150 node libjs/cli.js -d "$T/n3b" --net udp:$P2:127.0.0.1:$P1 --net-id 6 "$T/n3b/c4dos32.c4r" 2>&1)
+wait $A
+a=$(cat "$T/n3a.out")
+has "$a" "0 bytes sent, 1048576 received" && ok "TCP: 1 MB from one C4DOS to another, every byte" || bad "TCP: 1 MB across" "$a
+--- B:
+$b"
+has "$b" "1048576 bytes sent" && ok "... the sender says so too" || bad "the 1 MB sender" "$b"
+rate=$(grep -o "1048576 received in [0-9]* ms ([0-9]* KB/s)" <<<"$a" | head -1)
+[ -n "$rate" ] && echo "test-c4dos-net: (1 MB: $rate)"
+has "$a" "hello over tcp" && ok "TCP: a line shown where it came" || bad "TCP: the line across" "$a"
+has "$b" "port 7999: refused" && ok "TCP: a port nobody listens on, refused" || bad "TCP: refused" "$b"
+has "$a" "TCP: " && grep -q "segments sent" <<<"$a" && ok "NETSTAT's counts" || bad "NETSTAT" "$a"
 
 [ $fail = 0 ] && echo "test-c4dos-net: all passed" || echo "test-c4dos-net: FAILED"
 exit $fail

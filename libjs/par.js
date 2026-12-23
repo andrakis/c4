@@ -114,19 +114,23 @@ export class ParCore {
       case OP.CAS: {
         // in user mode the word's address is virtual: its frame's, from the MMU
         const t = m.ld32(sp + 8), e = m.ld32(sp + 4), v = m.ld32(sp), pa = m.vm ? m.mmu.phys32(t) : t;
-        if (pa >= 0 && aligned(pa)) m.a = Atomics.compareExchange(i32, pa >> 2, e, v);
+        if (pa >= 0 && aligned(pa)) {
+          // a watched word (dbg.js): the write it is about to make, if it will
+          if (m.wpw && Atomics.load(i32, pa >> 2) === e) m.dbg.wacc(m, pa, 4, 1, 10);
+          m.a = Atomics.compareExchange(i32, pa >> 2, e, v);
+        }
         else { const o = m.ld32(t); if (o === e) m.st32(t, v); m.a = o; }
         return STOP.BUDGET;
       }
       case OP.XCHG: {
         const t = m.ld32(sp + 4), v = m.ld32(sp), pa = m.vm ? m.mmu.phys32(t) : t;
-        if (pa >= 0 && aligned(pa)) m.a = Atomics.exchange(i32, pa >> 2, v);
+        if (pa >= 0 && aligned(pa)) { if (m.wpw) m.dbg.wacc(m, pa, 4, 1, 10); m.a = Atomics.exchange(i32, pa >> 2, v); }
         else { const o = m.ld32(t); m.st32(t, v); m.a = o; }
         return STOP.BUDGET;
       }
       case OP.FADD: {
         const t = m.ld32(sp + 4), d = m.ld32(sp), pa = m.vm ? m.mmu.phys32(t) : t;
-        if (pa >= 0 && aligned(pa)) m.a = Atomics.add(i32, pa >> 2, d);
+        if (pa >= 0 && aligned(pa)) { if (m.wpw) m.dbg.wacc(m, pa, 4, 1, 10); m.a = Atomics.add(i32, pa >> 2, d); }
         else { const o = m.ld32(t); m.st32(t, (o + d) | 0); m.a = o; }
         return STOP.BUDGET;
       }
@@ -289,7 +293,7 @@ export class ParHost extends ParCore {
         const before = m0.cycle;
         r = m0.run(Math.min(left, 16384));
         left -= Math.max(1, m0.cycle - before);
-        if (r === STOP.SLEEP) { this.napFrom = this.dev.simMs() - this.dev.napMs; this.napT0 = Date.now(); }
+        if (r === STOP.SLEEP) { this.napFrom = this.dev.simMs() - this.dev.napMs; this.napT0 = this.dev.hostNow(); }
         this.poll(m0);
         if (r !== STOP.BUDGET || m0.dev.halted) break;
         if (Atomics.load(this.dsh, DH.STOP)) { r = STOP.DEBUG; break; }
@@ -304,9 +308,11 @@ export class ParHost extends ParCore {
   // start and the real time since. Shown its end, CPU 1 set a 3 ms sleep
   // from there, so it asked CPU 0 for nothing, and slept out the nap: 100
   // ms for each 3 (test-c4ix-pipewake's writer, on threads).
+  // (The devices' clock, hostNow: a pause for the debugger is not time
+  // the nap went on.)
   timeMs() {
     const t = this.dev.simMs();
-    return this.napT0 ? Math.min(t, this.napFrom + (Date.now() - this.napT0)) : t;
+    return this.napT0 ? Math.min(t, this.napFrom + (this.dev.hostNow() - this.napT0)) : t;
   }
 
   // between CPU 0's slices: answer anyone waiting, and apply what was

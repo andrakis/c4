@@ -272,8 +272,9 @@ async function debugServer(machine, o, booted) {
     c.on('error', () => {});
     c.on('close', () => {
       sock = null;
-      // the client gone: its breakpoints go, and the machine runs on
-      for (const b of dbg.breakpoints()) dbg.removeBreak(b.id);
+      // the client gone: its breakpoints, watchpoints and catches go, and
+      // the machine runs on
+      dbg.clearAll();
       if (!srv.running && !srv.ended) srv.resumeAll();
     });
   });

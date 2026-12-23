@@ -205,6 +205,15 @@ i32 eng_bus_rd8s(machine *m, u32 a) { return bus_rd8s(m, a); }
 void eng_bus_wr32(machine *m, u32 a, word v) { arena_wr32(m, a, v); }
 void eng_bus_wr8(machine *m, u32 a, i32 v) { bus_wr8(m, a, v); }
 void eng_rom_store(machine *m, word x, word v) { rom_store(m, x, v); }
+static int null_jump(machine *m, word pc);
+static int tlev_wedge(machine *m, word pc);
+/* what a catch held back, done at the CPU's next run (dbg.c): its STOP */
+int eng_after(machine *m, int kind, const word *a) {
+  if (kind == DBG_AFTER_WILD) return null_jump(m, a[0]);
+  if (kind == DBG_AFTER_TLEV) return tlev_wedge(m, a[0]);
+  if (kind == DBG_AFTER_GUARD) { guard_hit(m, a[0], a[1], (int)a[2], a[3], a[4], a[5]); return STOP_HALT; }
+  return STOP_BUDGET;
+}
 
 static word kld32(machine *m, uword x);
 static void kst32(machine *m, uword x, word v);
@@ -216,6 +225,7 @@ word m_ldw(machine *m, word x) {
   if (C4PC_HAS_MMU && m->uwin && (uword)x >= m->uwin) return kld32(m, (uword)x);
   if ((x & (WB - 1)) == 0 && x >= 0x1000) {
     if (in_guard(m, x, WB)) { guard_hit(m, x, WB, 0, 0, 0, 0); return 0; }
+    if (m->dbg_wpr) dbg_wacc(m, (uword)x, WB, 2, 0);
     return (uword)x <= m->size - WB ? m->w[(uword)x >> WSH] : 0;
   }
   if (m->smp && x >= LOCAL_BASE && x < LOCAL_END && (x & (WB - 1)) == 0) return m->local[(x - LOCAL_BASE) >> WSH];
@@ -227,6 +237,7 @@ void m_stw(machine *m, word x, word v) {
   if (C4PC_HAS_MMU && m->uwin && (uword)x >= m->uwin) { kst32(m, (uword)x, v); return; }
   if ((x & (WB - 1)) == 0 && x >= 0x1000) {
     if (in_guard(m, x, WB)) { guard_hit(m, x, WB, 1, v, 0, 0); return; }
+    if (m->dbg_wpw) dbg_wacc(m, (uword)x, WB, 1, 0);
     if ((uword)x <= m->size - WB) m->w[(uword)x >> WSH] = v;
     return;
   }
@@ -240,6 +251,7 @@ static i32 m_ld8(machine *m, word x) {
   if (C4PC_HAS_MMU && m->uwin && (uword)x >= m->uwin) return kld8(m, (uword)x);
   if (x >= 0x1000) {
     if (in_guard(m, x, 1)) { guard_hit(m, x, 1, 0, 0, 0, 0); return 0; }
+    if (m->dbg_wpr) dbg_wacc(m, (uword)x, 1, 2, 0);
     return (uword)x < m->size ? (int8_t)m->u8[x] : 0;
   }
   if (m->smp && x >= LOCAL_BASE && x < LOCAL_END) return (int8_t)((u8 *)m->local)[x - LOCAL_BASE];
@@ -254,6 +266,7 @@ static void m_st8(machine *m, word x, word v) {
   if (C4PC_HAS_MMU && m->uwin && (uword)x >= m->uwin) { kst8(m, (uword)x, (i32)v); return; }
   if (x >= 0x1000) {
     if (in_guard(m, x, 1)) { guard_hit(m, x, 1, 1, v, 0, 0); return; }
+    if (m->dbg_wpw) dbg_wacc(m, (uword)x, 1, 1, 0);
     if ((uword)x < m->size) m->u8[x] = (u8)v;
     return;
   }
@@ -315,12 +328,14 @@ static void swap_wr8(machine *m, i32 slot, u32 off, int v) {
 }
 static i32 kld8(machine *m, uword x) {
   i64 p = kpa(m, x);
+  if (p >= 0 && m->dbg_wpr) dbg_wacc(m, (uword)p, 1, 2, 0);
   if (p >= 0) return (int8_t)m->u8[p];
   i32 s = kswap(m, x);
   return s < 0 ? 0 : (int8_t)swap_rd8(m, s, (u32)x & 4095);
 }
 static void kst8(machine *m, uword x, i32 v) {
   i64 p = kpa(m, x);
+  if (p >= 0 && m->dbg_wpw) dbg_wacc(m, (uword)p, 1, 1, 0);
   if (p >= 0) { m->u8[p] = (u8)v; return; }
   i32 s = kswap(m, x);
   if (s >= 0) swap_wr8(m, s, (u32)x & 4095, v & 255);
@@ -333,12 +348,12 @@ static word kbytes32(machine *m, uword x) {
 static word kld32(machine *m, uword x) {
   i64 p = kpa(m, x);
   if (p < 0) return kswap(m, x) < 0 ? 0 : kbytes32(m, x);
-  if ((p & (WB - 1)) == 0) return m->w[p >> WSH];
+  if ((p & (WB - 1)) == 0) { if (m->dbg_wpr) dbg_wacc(m, (uword)p, WB, 2, 0); return m->w[p >> WSH]; }
   return kbytes32(m, x);
 }
 static void kst32(machine *m, uword x, word v) {
   i64 p = kpa(m, x);
-  if (p >= 0 && (p & (WB - 1)) == 0) { m->w[p >> WSH] = v; return; }
+  if (p >= 0 && (p & (WB - 1)) == 0) { if (m->dbg_wpw) dbg_wacc(m, (uword)p, WB, 1, 0); m->w[p >> WSH] = v; return; }
   if (p < 0 && kswap(m, x) < 0) return;
   for (int k = 0; k < WB; k++) kst8(m, x + (uword)k, (i32)(v >> (8 * k)));
 }
@@ -367,7 +382,7 @@ static int kblock(machine *m, word op) {
     for (word k = 0; k < n;) {
       uword x = (uword)d + (uword)k; u32 r = krun(x, x, n - k);
       i64 p = kaddr(m, x);
-      if (p >= 0x1000 && p + r <= m->size) memset(u + p, (int)v, r);
+      if (p >= 0x1000 && p + r <= m->size) { if (m->dbg_wpw) dbg_wrange(m, (uword)p, r, 1, DBG_HOW_MSET); memset(u + p, (int)v, r); }
       else for (u32 j = 0; j < r; j++) m_st8(m, (word)(x + j), v);   /* a page put out: the host's copy */
       k += (word)r;
     }
@@ -391,7 +406,11 @@ static int kblock(machine *m, word op) {
     for (word k = 0; k < n;) {
       uword x = (uword)d + (uword)k, y = (uword)s + (uword)k; u32 r = krun(x, y, n - k);
       i64 pd = kaddr(m, x), ps = kaddr(m, y);
-      if (pd >= 0x1000 && ps >= 0 && pd + r <= m->size && ps + r <= m->size) memmove(u + pd, u + ps, r);
+      if (pd >= 0x1000 && ps >= 0 && pd + r <= m->size && ps + r <= m->size) {
+        if (m->dbg_wpw) dbg_wrange(m, (uword)pd, r, 1, DBG_HOW_MCPY);
+        if (m->dbg_wpr) dbg_wrange(m, (uword)ps, r, 2, DBG_HOW_MCPY);
+        memmove(u + pd, u + ps, r);
+      }
       else for (u32 j = 0; j < r; j++) m_st8(m, (word)(x + j), m_ld8(m, (word)(y + j)));
       k += (word)r;
     }
@@ -402,6 +421,7 @@ static int kblock(machine *m, word op) {
 
 static void rom_store(machine *m, word x, word v) {
   m->dv->rom_stores++;
+  if (m->dbgp && dbg_catching(m, DBG_C_ROM)) dbg_caught(m, DBG_C_ROM, x, DBG_AFTER_NONE, 0, 0);
   if (m->dv->rom_reported) return;
   m->dv->rom_reported = 1;
   char a[24], b[24], c[24], d[24], e[24], f[24];
@@ -416,6 +436,13 @@ static void rom_store(machine *m, word x, word v) {
 }
 
 static void guard_hit(machine *m, word x, word n, int write, word v, word op, word from) {
+  /* a debugger that catches it stops after the access instead, which is
+   * dropped; the halt waits for the machine to run on (dbg.c) */
+  if (m->dbgp && dbg_catching(m, DBG_C_GUARD)) {
+    word args[6] = { x, n, write, v, op, from };
+    dbg_caught(m, DBG_C_GUARD, x, DBG_AFTER_GUARD, args, 6);
+    return;
+  }
   char a[24], b[24], c[24], d[24];
   u32 lo = m->dv->stack_base, hi = m->dv->stack_top_reg;
   m->dv->stack_guard = 0;
@@ -445,7 +472,7 @@ static void guard_hit(machine *m, word x, word n, int write, word v, word op, wo
 }
 static int guard_range(machine *m, word op, word x, word n, int write) {
   guard_hit(m, x > (word)m->dv->stack_base ? x : (word)m->dv->stack_base, n, write, 0, op, x);
-  return STOP_HALT;
+  return m->dv->halted ? STOP_HALT : STOP_BUDGET;      /* BUDGET: the debugger caught it */
 }
 
 /* the bytes of a C string at addr, in place: how many (to the arena's end at most) */
@@ -576,6 +603,8 @@ void machine_stacktrace(machine *m) {
 }
 
 static int null_jump(machine *m, word pc) {
+  /* caught: the stop is at the jump's target, before it runs */
+  if (m->dbgp && dbg_catching(m, DBG_C_WILD)) { m->pc = pc; dbg_caught(m, DBG_C_WILD, pc, DBG_AFTER_WILD, &pc, 1); return STOP_BUDGET; }
   char a[24], b[24], c[24], d[24];
   word ret = m_ldw(m, m->sp);
   machine_emits(m, "libjs: jump to "); machine_emits(m, hex8(a, (uword)pc));
@@ -591,6 +620,8 @@ static int null_jump(machine *m, word pc) {
   return halt(m, -102);
 }
 static int tlev_wedge(machine *m, word pc) {
+  /* caught: the stop is at the TLEV, before it runs again */
+  if (m->dbgp && dbg_catching(m, DBG_C_TLEV)) { m->pc = pc; dbg_caught(m, DBG_C_TLEV, pc, DBG_AFTER_TLEV, &pc, 1); return STOP_BUDGET; }
   char a[24], b[24], c[24], d[24];
   machine_emits(m, "libjs: TLEV at "); machine_emits(m, hex8(a, (uword)pc));
   machine_emits(m, " restores its own address -- this task can never advance.\n");
@@ -624,7 +655,7 @@ static int blocked_read(machine *m) {
     if (target > m->cycle) { m->skipped += target - m->cycle; m->cycle = target; }
     return STOP_BUDGET;
   }
-  if (m->dv->pit_ms && plat_now_ms() >= m->dv->pit_next) {
+  if (m->dv->pit_ms && guest_now_ms(m) >= m->dv->pit_next) {
     i64 target = m->cycle + (4095 - (m->cycle % 4096));
     if (target > m->cycle) { m->skipped += target - m->cycle; m->cycle = target; }
     return STOP_BUDGET;
@@ -680,7 +711,9 @@ static int sys_ops(machine *m, word op, word sp) {
       word fd0 = m->dv->disk_fd, addr0 = m->dv->disk_addr;
       m->dv->disk_fd = (i32)m_ldw(m, sp + 2 * WB);
       m->dv->disk_addr = (i32)A32(buf);
+      if (m->dbgp) { m->dbg_how = DBG_HOW_READ; m->dbg_howarg = 0; }
       word r = is_rom(buf, len) ? rom_read(m, N32(len)) : dev_disk_read(m, N32(len));
+      m->dbg_how = 0;
       m->dv->disk_fd = fd0; m->dv->disk_addr = addr0;
       if (r == -2) return blocked_read(m);
       m->a = r;
@@ -724,6 +757,7 @@ static int sys_ops(machine *m, word op, word sp) {
       word d = m_ldw(m, sp + 2 * WB), v = m_ldw(m, sp + WB), n = block_n(m, m_ldw(m, sp));
       if (n > 0) {
         if (in_guard(m, d, n)) return guard_range(m, OP_MSET, d, n, 1);
+        if (m->dbg_wpw) dbg_wrange(m, (uword)d, (uword)n, 1, DBG_HOW_MSET);
         if (d >= 0x1000) { if ((uword)d < m->size) memset(m->u8 + d, (int)(v & 0xff), (uword)n <= m->size - (uword)d ? (size_t)n : m->size - (size_t)d); }
         else for (word k = 0; k < n; k++) m_st8(m, d + k, v);
       }
@@ -736,6 +770,7 @@ static int sys_ops(machine *m, word op, word sp) {
       word p = m_ldw(m, sp + 2 * WB), q = m_ldw(m, sp + WB), n = block_n(m, m_ldw(m, sp));
       if (n > 0 && in_guard(m, p, n)) return guard_range(m, OP_MCMP, p, n, 0);
       if (n > 0 && in_guard(m, q, n)) return guard_range(m, OP_MCMP, q, n, 0);
+      if (m->dbg_wpr && n > 0) { dbg_wrange(m, (uword)p, (uword)n, 2, DBG_HOW_MCMP); dbg_wrange(m, (uword)q, (uword)n, 2, DBG_HOW_MCMP); }
       word r = 0;
       for (word k = 0; k < n; k++) {
         uword x = (uword)(p + k), y = (uword)(q + k);
@@ -752,6 +787,8 @@ static int sys_ops(machine *m, word op, word sp) {
       if (n > 0) {
         if (in_guard(m, s, n)) return guard_range(m, OP_MCPY, s, n, 0);
         if (in_guard(m, d, n)) return guard_range(m, OP_MCPY, d, n, 1);
+        if (m->dbg_wpw) dbg_wrange(m, (uword)d, (uword)n, 1, DBG_HOW_MCPY);
+        if (m->dbg_wpr) dbg_wrange(m, (uword)s, (uword)n, 2, DBG_HOW_MCPY);
         uword ud = (uword)d, us = (uword)s, un = (uword)n;
         if (is_rom(d, n)) {
           for (word k = 0; k < n; k++) {
@@ -858,7 +895,7 @@ static int sys_ops(machine *m, word op, word sp) {
       word bp = m->bp;
       word pc = m_ldw(m, bp + 2 * WB);
       if (pc == m->pc - WB) return tlev_wedge(m, pc);
-      if (in_guard(m, m_ldw(m, bp + 3 * WB), WB)) { guard_hit(m, m_ldw(m, bp + 3 * WB), WB, 0, 0, OP_TLEV, 0); return STOP_HALT; }
+      if (in_guard(m, m_ldw(m, bp + 3 * WB), WB)) { guard_hit(m, m_ldw(m, bp + 3 * WB), WB, 0, 0, OP_TLEV, 0); return m->dv->halted ? STOP_HALT : STOP_BUDGET; }
       m->sp = m_ldw(m, bp + 3 * WB);
       m->bp = m_ldw(m, bp + 4 * WB);
       m->a = m_ldw(m, bp + 5 * WB);
@@ -868,7 +905,10 @@ static int sys_ops(machine *m, word op, word sp) {
       if (m->mode && m->mmu && m->mmu->on) return STOP_SWITCH;
       return STOP_BUDGET;
     }
-    case OP_DBG: trap(m, TRAP_DEBUG, 0, m->trap_handler); return STOP_BUDGET;
+    case OP_DBG:
+      /* the host's debugger takes it, if it catches DBG (dbg.c) */
+      if (m->dbgp && dbg_catching(m, DBG_C_DBG)) { dbg_caught(m, DBG_C_DBG, m->pc - WB, DBG_AFTER_NONE, 0, 0); return STOP_BUDGET; }
+      trap(m, TRAP_DEBUG, 0, m->trap_handler); return STOP_BUDGET;
   }
   if (op >= ACC_BASE && op < ACC_END && m->accel) {
     /* an accelerator (accel.c); a number nobody has is a custom opcode
@@ -912,8 +952,8 @@ static inline __attribute__((always_inline)) i64 boundary(machine *m, i64 cycle,
   int fired = 1;
   int dv = !m->par_ap;                 /* the devices' interrupts: CPU 0's alone on threads */
   if (blk_abusy && (cycle & 4095) == 0) blk_apump();   /* the disks' commands that do not wait (dev.c) */
-  if (dv && m->dv->pit_ms && (cycle & 4095) == 0 && !held && plat_now_ms() >= m->dv->pit_next) {
-    m->dv->pit_next = plat_now_ms() + m->dv->pit_ms;
+  if (dv && m->dv->pit_ms && (cycle & 4095) == 0 && !held && guest_now_ms(m) >= m->dv->pit_next) {
+    m->dv->pit_next = guest_now_ms(m) + m->dv->pit_ms;
     hirq(m, 1);
   } else if (dv && m->dv->mbox_irq && m->cycle_handler && !held) {
     m->dv->mbox_irq = 0;

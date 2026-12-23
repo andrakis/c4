@@ -409,6 +409,9 @@ struct machine {
   int wall; i64 wall_base, nap_until;
   u32 cycles_per_ms;
   i64 t0;
+  /* the debugger's pauses (dbg.c), left out of the real-time clocks:
+   * their ms summed, and when the one now on began (pausing) */
+  i64 paused_ms, pause_at; int pausing;
   i32 pit_ms, pit_armed; i64 pit_next;
   i32 mbox_irq;
   /* drives */
@@ -471,6 +474,15 @@ struct machine {
    * runs once without looking (the breakpoint it stopped at). Last, so
    * that no field the loops use moves */
   struct dbgst *dbgp; const u8 *dbg_bpk, *dbg_bpu; word dbg_skip; int dbg_skip_on;
+  /* its watchpoints (plan D5): the page tables of the pages watched for
+   * writes and for reads while there are any (else 0: the slow paths'
+   * one test), the same always (the debug loops'), a byte that says an
+   * access or a catch waits for the next look, what is writing now if not
+   * an instruction (DBG_HOW_*), and the branch ring (DBG_RING words) */
+  const u8 *dbg_wpw, *dbg_wpr, *dbg_wtw, *dbg_wtr;
+  volatile u8 dbg_wst;
+  int dbg_how; word dbg_howarg;
+  word *dbg_ring;
 };
 
 /* the swap's lock: its pages, and its registers, are every CPU's own to
@@ -616,8 +628,9 @@ int eng_run_plain_dbg(machine *m, i64 max_cycles);   /* ... with the debugger's 
 typedef struct dbgst dbgst;
 dbgst *dbg_attach(machine *m, void (*send)(void *ctx, const char *s, u32 n), void *ctx, int wait, const char *path);
 int  dbg_run(machine *m, i64 max_cycles);
-int  dbg_at_k(machine *m, word pc, word sp, word bp, word a, i64 cycle);
-int  dbg_at_u(machine *m, word pc, word sp, word bp, word a, i64 cycle);   /* ... a task's virtual pc (mmu.c) */
+int  dbg_at_k(machine *m, word pc, word sp, word bp, word a, i64 cycle, word ipc);
+int  dbg_at_u(machine *m, word pc, word sp, word bp, word a, i64 cycle, word ipc);   /* ... a task's virtual pc (mmu.c) */
+void mmu_forget(mmu *u);                 /* the arrays emptied: a watchpoint's frames go the slow way (dbg.c) */
 int  mmu_run_dbg(mmu *u, i64 max_cycles);
 void dbg_feed(dbgst *d, const u8 *b, u32 n);
 int  dbg_running(dbgst *d);            /* the host's loop may run the machine */
@@ -626,6 +639,24 @@ void dbg_stopped(dbgst *d, int pause); /* a run ended STOP_DEBUG (0), or the hos
 void dbg_exited(dbgst *d, int status);
 void dbg_client_new(dbgst *d);
 void dbg_client_gone(dbgst *d);
+/* watchpoints (D5): CPU m is about to read (acc 2) or write (acc 1) n
+ * bytes at physical pa -- a word or less (dbg_wacc), any run
+ * (dbg_wrange); how: what does it, past an instruction's own access */
+enum { DBG_HOW_INSN, DBG_HOW_MSET, DBG_HOW_MCPY, DBG_HOW_MCMP, DBG_HOW_READ, DBG_HOW_DISK, DBG_HOW_NET, DBG_HOW_DEV,
+       DBG_HOW_SWAP, DBG_HOW_ACCEL, DBG_HOW_ATOMIC };
+void dbg_wacc(machine *m, uword pa, u32 n, int acc, int how);
+void dbg_wrange(machine *m, uword pa, uword n, int acc, int how);
+/* catches (D5): one of the machine's halts, or DBG, stopped at instead.
+ * dbg_catching: does the debugger want this one; dbg_caught: it is the
+ * stop at m's next look, and what it held back (DBG_AFTER_*, with its
+ * arguments) is done at m's next run (eng_after) */
+enum { DBG_C_WILD, DBG_C_GUARD, DBG_C_TLEV, DBG_C_ROM, DBG_C_DBG, DBG_NCATCH };
+enum { DBG_AFTER_NONE, DBG_AFTER_WILD, DBG_AFTER_GUARD, DBG_AFTER_TLEV };
+int  dbg_catching(machine *m, int what);
+void dbg_caught(machine *m, int what, word addr, int after, const word *args, int nargs);
+int  eng_after(machine *m, int kind, const word *args);
+#define DBG_RING 131                     /* 64 (from, to), the next pair's word, how many, the last pc */
+int  accel_op_name(word op, char *out, int max);   /* "os/c4ix op 3", for the debugger */
 /* the parallel engine's side (par.c, plan-debugger.md 3.4) */
 int  dbg_step_cpu(machine *m);           /* one instruction on m, on its own thread */
 void dbg_resume_cpu(machine *m);         /* m runs its first instruction without a look */
@@ -684,6 +715,12 @@ int drive_add_tar(drive *d, u8 *tar, u32 len);
 /* ---- what the platform gives ---- */
 i64 plat_now_ms(void);                 /* a real millisecond clock */
 double plat_now_us(void);              /* ... and in microseconds, for the sound card */
+/* the machine's real-time clocks (wall-clock TIME, RTC_MS, the PIT, the
+ * display's TICKS, the sound's clock): the platform's, less the debugger's
+ * pauses, and standing still in one (dev.c, plan-debugger D6) */
+i64 guest_now_ms(machine *m);
+double guest_now_us(machine *m);
+void guest_pause(machine *m, int on);
 i32 plat_clock_secs(void);             /* the local time of day, in seconds since midnight */
 u32 plat_wall(u32 *ms);                /* the date: seconds since 1970 UTC (0: none), *ms past it */
 int plat_longmode(void);               /* 1: the CPU has long mode (C4I_LM) */

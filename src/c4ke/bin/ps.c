@@ -193,6 +193,27 @@ static void ps_print_narrow (int task_count, int mem_total) {
 	printf("\n");
 }
 
+// A * M / D (M a power of ten: 100, for a percentage) without a product
+// larger than A or D times ten: A / D, then its decimals a digit at a time.
+// At 32 bits A * 100 overflowed once A passed 21 million: a task's cycles in
+// an interval do, and ps said "-21% kernel". D is halved (A with it) while
+// over 200 million, so that the remainder times ten stays under 2^31; the
+// answer is then 64-bit ps's to within one.
+static int ps_muldiv (int a, int m, int d) {
+	int q, r;
+	if (d <= 0) return 0;
+	while (d > 200000000) { a = a / 2; d = d / 2; }
+	q = a / d;
+	r = a % d;
+	while (m > 1) {
+		r = r * 10;
+		q = q * 10 + r / d;
+		r = r % d;
+		m = m / 10;
+	}
+	return q;
+}
+
 int time_refresh;
 void ps_real () {
 	int *t, i, l, c, x;
@@ -299,8 +320,8 @@ void ps_real () {
 			//col[COL_NICE]        = itoa_len(t[TASK_NICE]);
 			// printf("ps:   counted STATE as %d\n", col[COL_STATE]);
 			//col[COL_TIMEMS] = itoa_len(t[TASK_TIMEMS]);
-			t[TASK_USAGE_T]      = (t[TASK_DIFF_TIMEMS] * 100) / total_usage_t;
-			t[TASK_USAGE_C]      = (t[TASK_DIFF_CYCLES] * 100) / total_usage_c;
+			t[TASK_USAGE_T]      = ps_muldiv(t[TASK_DIFF_TIMEMS], 100, total_usage_t);
+			t[TASK_USAGE_C]      = ps_muldiv(t[TASK_DIFF_CYCLES], 100, total_usage_c);
 			//col[COL_USAGE_T]     = itoa_len(t[TASK_USAGE_T]);
 			//col[COL_USAGE_C]     = itoa_len(t[TASK_USAGE_C]);
 			col[COL_TIMEINT]     = itoa_len(t[TASK_DIFF_TIMEMS]);
@@ -345,8 +366,9 @@ void ps_real () {
 				//cpu_usage_t = cpu_usage_t + (t[TASK_DIFF_TIMEMS] * 100);
 				//cpu_usage_c = cpu_usage_c + (t[TASK_DIFF_CYCLES] * 100);
 			} else if (*t) { // only consider tasks present
-				cpu_usage_t = cpu_usage_t + (t[TASK_DIFF_TIMEMS] * 100);
-				cpu_usage_c = cpu_usage_c + (t[TASK_DIFF_CYCLES] * 100);
+				// summed as they are, the hundredfold after (ps_muldiv)
+				cpu_usage_t = cpu_usage_t + t[TASK_DIFF_TIMEMS];
+				cpu_usage_c = cpu_usage_c + t[TASK_DIFF_CYCLES];
 			}
 		} else {
 			col[COL_CMD] = 0;
@@ -356,9 +378,9 @@ void ps_real () {
 	}
 	// printf("ps: column sizes calculated\n");
 
-	cpu_usage_t = cpu_usage_t / total_usage_t;
-	cpu_usage_c = cpu_usage_c / total_usage_c;
-	cpu_usage_k = (cpu_usage_k * 100) / total_usage_c;
+	cpu_usage_t = ps_muldiv(cpu_usage_t, 100, total_usage_t);
+	cpu_usage_c = ps_muldiv(cpu_usage_c, 100, total_usage_c);
+	cpu_usage_k = ps_muldiv(cpu_usage_k, 100, total_usage_c);
 	//cpu_usage_i = (cpu_usage_i * 100) / total_usage_t;
 
 	//if (0) {
@@ -386,7 +408,7 @@ void ps_real () {
 		if (__ps_interval_time == 0) print_int_compact(cpu_total_c);
 		else {
 			l = time_refresh - __ps_interval_time;
-			if (l) print_int_compact(cpu_total_c * 100 / (l / 10));
+			if (l) print_int_compact(ps_muldiv(cpu_total_c, 100, l / 10));
 			else   printf("%7d", l);
 		}
 		printf(" cyc/s\n");
@@ -408,7 +430,7 @@ void ps_real () {
 		if (l) {
 			// We get overflows on 32bit systems if we just use l as is, but we don't want
 			// to lose too much precision on the calculation.
-			print_int_readable(cpu_total_c * 100 / (l / 10));
+			print_int_readable(ps_muldiv(cpu_total_c, 100, l / 10));
 		} else {
 			printf("%d", l);
 		}

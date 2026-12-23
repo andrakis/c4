@@ -3,7 +3,10 @@
  * mmu.c includes it twice: as run_user (RUN_DBG 0), and as run_user_dbg
  * (RUN_DBG 1), the debugger's (dbg.c, ~/gate/plans/plan-debugger.md),
  * which looks before each instruction at a byte of the user breakpoints'
- * page table -- the task's virtual addresses -- and stops there for one.
+ * page table -- the task's virtual addresses -- or at the byte that says
+ * an access or a catch is due, and stops there for one, and keeps the
+ * branch ring. A watched frame is never in the arrays (mmu.c xlate), so
+ * its loads and stores take the slow way, which looks at the watchpoints.
  * The plain copy is the loop as it was. */
 static int RUN_NAME(mmu *u, i64 max_cycles) {
   machine *m = u->m;
@@ -28,6 +31,8 @@ static int RUN_NAME(mmu *u, i64 max_cycles) {
   m->vm = 1;
 #if RUN_DBG
   const u8 *const bpu = m->dbg_bpu;
+  word *const rg = m->dbg_ring;
+  word ipc = rg[130], rx = 0;
 #endif
 #define SAVEP(P) (m->pc = (P), m->sp = sp, m->bp = bp, m->a = a, m->cycle = cycle)
 #define LOAD() (pc = m->pc, sp = m->sp, bp = m->bp, a = m->a)
@@ -47,7 +52,7 @@ static int RUN_NAME(mmu *u, i64 max_cycles) {
 
   for (;;) {
 #if RUN_DBG
-    if (bpu[((uword)pc >> 12) & 0xfffff] && dbg_at_u(m, pc, sp, bp, a, cycle)) { stop = STOP_DEBUG; goto out; }
+    if ((bpu[((uword)pc >> 12) & 0xfffff] | m->dbg_wst) && dbg_at_u(m, pc, sp, bp, a, cycle, ipc)) { stop = STOP_DEBUG; goto out; }
 #endif
     if (++cycle > lim) {
       if (cycle > end) { --cycle; break; }
@@ -92,6 +97,15 @@ static int RUN_NAME(mmu *u, i64 max_cycles) {
       if (lim < cycle) lim = cycle;
     }
 
+#if RUN_DBG
+    rx = pc - ipc;
+    if (rx != WB && rx != 2 * WB && rx != 0) {
+      int k = (int)rg[128];
+      rg[k] = ipc; rg[k + 1] = pc; rg[128] = (k + 2) & 127;
+      if (rg[129] < 64) rg[129]++;
+    }
+    ipc = pc;
+#endif
     op = CW(pc);
     pc += WB;
 
@@ -321,6 +335,9 @@ static int RUN_NAME(mmu *u, i64 max_cycles) {
 out:
   /* a fault or a trap left the registers in the machine already */
   if (m->mode && m->vm) { m->pc = pc; m->sp = sp; m->bp = bp; m->a = a; }
+#if RUN_DBG
+  rg[130] = ipc;
+#endif
   m->cycle = cycle;
   u->s_lo = s_lo; u->s_len = s_len; u->s_off = s_off;
   u->c_lo = c_lo; u->c_len = c_len; u->c_off = c_off;

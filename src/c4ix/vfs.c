@@ -3179,6 +3179,101 @@ struct vnode *vn_hostfile(int host) {
     return vn;
 }
 
+// ---- a pipe's bytes ----
+//
+// A pipe holds PIPE_CAP bytes at most (c4ix.h), Linux's 64 KB. A writer
+// ahead of its reader waits for room (sys.c: sys_pipesteps, sys_pipewrite,
+// sys_outroom), or with O_NONBLOCK is told EAGAIN; with no reader left it is
+// told EPIPE. A write of PIPE_ATOM bytes (PIPE_BUF) or fewer goes in whole or
+// not at all, so two writers' lines do not mix; a bigger one goes in as room
+// comes. Until 2026-12-23 a pipe grew with every write: a writer that outran
+// its reader -- mmaptest bigrace's 48 MB map, a cat into a slow filter --
+// filled a 32 MB machine, and then its write failed.
+//
+// The bytes are a ring. Its cap is a power of two, grown by doubling as the
+// bytes need it (most pipes carry a line or two), and they are laid out from
+// the start again as it grows. rpos is where the next read starts and size
+// where the next write goes, each modulo cap, and size - rpos is what it
+// holds; both go back to 0 when it is drained, and down by cap when rpos
+// passes it, so that size > rpos still says there is something to read
+// (vfs_readable, SYS_AVAIL, sched_pipesready).
+//
+// A writer that waits is on the pipe's list, as a reader is, with block_pos
+// PIPE_WRITER. It runs again once PIPE_ATOM of room has come or the last
+// reader has gone (vfs_pipeok): the read or discard that makes the room, and
+// the last reader's close, wake the list, as a write wakes it for readers.
+// Every writer waits only with less than PIPE_ATOM of room, so that crossing
+// is the one wake it needs, and the watch (sched_tick) sees no other.
+
+// its readers: its descriptions not open for write (file_alloc)
+int vfs_pipereaders(struct vnode *vn) { return vn->refs > vn->writers; }
+int vfs_piperoom(struct vnode *vn) {
+    int r;
+    r = PIPE_CAP - (vn->size - vn->rpos);
+    return r > 0 ? r : 0;
+}
+int vfs_pipeok(struct vnode *vn) { return !vfs_pipereaders(vn) || vfs_piperoom(vn) >= PIPE_ATOM; }
+
+// room in VN's ring for N bytes more: 1, or 0 with no memory for it
+static int pipe_fit(struct vnode *vn, int n) {
+    char *nd;
+    int held, cap, at, k;
+    held = vn->size - vn->rpos;
+    if (held + n <= vn->cap) return 1;
+    if (n > 1073741824 - held) return 0;
+    cap = vn->cap ? vn->cap : 256;
+    while (cap < held + n) cap = cap * 2;
+    if (!(nd = vfs_malloc(cap))) return 0;
+    if (held) {
+        at = vn->rpos & (vn->cap - 1);
+        k = vn->cap - at;
+        if (k > held) k = held;
+        memcpy(nd, vn->data + at, k);
+        if (held > k) memcpy(nd + k, vn->data, held - k);
+    }
+    if (vn->data) free(vn->data);
+    vn->data = nd;
+    vn->cap = cap;
+    vn->rpos = 0;
+    vn->size = held;
+    return 1;
+}
+
+// LEN bytes of BUF into pipe VN, under the lock: as many as there is room for
+// under PIPE_CAP, and all of them or none when they are PIPE_ATOM or fewer;
+// with OVER all of them, whatever it holds (a host opcode's: sys.c,
+// sys_pipewrite). The bytes taken: 0 none, for want of room (the caller
+// waits, or says EAGAIN); -1 no reader left (EPIPE), or no memory
+static int lk_pipeput(struct vnode *vn, char *buf, int len, int over) {
+    int room, at, k;
+    if (!vfs_pipereaders(vn)) return 0 - 1;
+    if (len <= 0) return 0;
+    if (!over) {
+        room = vfs_piperoom(vn);
+        if (len <= PIPE_ATOM ? room < len : !room) return 0;
+        if (len > room) len = room;
+    }
+    if (!pipe_fit(vn, len)) return 0 - 1;
+    at = vn->size & (vn->cap - 1);
+    k = vn->cap - at;
+    if (k > len) k = len;
+    memcpy(vn->data + at, buf, k);
+    if (len > k) memcpy(vn->data, buf + k, len - k);
+    vn->size = vn->size + len;
+    sched_wake = 1;
+    sched_pipewake(vn);
+    return len;
+}
+
+int vfs_pipewrite(struct file *f, char *buf, int len, int over) {
+    int r;
+    if (!vfs_fmay(f, 1)) return 0 - 1;
+    sched_lock();
+    r = lk_pipeput(f->vn, buf, len, over);
+    sched_unlock();
+    return r;
+}
+
 // ---- reading and writing through a description ----
 
 // A pipe read blocks when the buffer is drained and a writer is
@@ -3194,6 +3289,8 @@ int vfs_readable(struct vnode *vn, int pos) {
     // a socket: a datagram waiting, or the deadline POS (net.c, SYS_RECVFROM) passed
     if (vn->type == VN_SOCK) return net_readable(vn->host) || (pos && __time() - pos >= 0);
     if (vn->type != VN_PIPE) return 1;
+    // a writer waiting for room (sys.c): PIPE_ATOM of it, or nobody to read
+    if (pos == PIPE_WRITER) return vfs_pipeok(vn);
     if (vn->size > vn->rpos) return 1;
     // a FIFO's pipe that no writer has opened yet: its reader waits (F6)
     if (vn->target && !vn->fifow) return 0;
@@ -3201,7 +3298,7 @@ int vfs_readable(struct vnode *vn, int pos) {
 }
 
 // What SYS_POLL asks of an open file: POLL_IN when a read would not wait,
-// POLL_OUT when a write would not (a pipe grows as it is written), POLL_HUP
+// POLL_OUT when a write would not (a pipe: PIPE_ATOM of room), POLL_HUP
 // a pipe with no writers left or a connection over. A file, or a device
 // but the console, is always both.
 int vfs_pollev(struct file *f) {
@@ -3216,7 +3313,10 @@ int vfs_pollev(struct file *f) {
     // (a program feeding a child's stdin learns so that the child has gone).
     // Its readers are its descriptions not open for write: only file_alloc
     // and vn_release count a pipe's refs.
-    if ((f->flags & 3) != C4IX_O_RDONLY) return vn->refs > vn->writers ? POLL_OUT : POLL_OUT | POLL_ERR;
+    if ((f->flags & 3) != C4IX_O_RDONLY) {
+        if (!vfs_pipereaders(vn)) return POLL_OUT | POLL_ERR;
+        return vfs_piperoom(vn) >= PIPE_ATOM ? POLL_OUT : 0;
+    }
     r = vn->size > vn->rpos ? POLL_IN : 0;
     if (!vn->writers && !(vn->target && !vn->fifow)) r = r | POLL_HUP;
     return r;
@@ -3231,7 +3331,7 @@ int vfs_fmay(struct file *f, int wr) { return (f->flags & 3) != (wr ? C4IX_O_RDO
 
 int vfs_read(struct file *f, char *buf, int len) {
     struct vnode *vn;
-    int n, i, p;
+    int n, i, p, at, k, was;
 
     if (!vfs_fmay(f, 0)) return -1;
     // its shared maps' changes, written to it first (mmap.c)
@@ -3247,9 +3347,24 @@ int vfs_read(struct file *f, char *buf, int len) {
         n = vn->size - vn->rpos;
         if (n <= 0) { sched_unlock(); return 0; }   // caller checked readable
         if (n > len) n = len;
-        memcpy(buf, vn->data + vn->rpos, n);
+        was = vfs_piperoom(vn);
+        at = vn->rpos & (vn->cap - 1);
+        k = vn->cap - at;
+        if (k > n) k = n;
+        memcpy(buf, vn->data + at, k);
+        if (n > k) memcpy(buf + k, vn->data, n - k);
         vn->rpos = vn->rpos + n;
-        if (vn->rpos == vn->size) { vn->rpos = 0; vn->size = 0; }
+        if (vn->rpos == vn->size) {
+            vn->rpos = 0;
+            vn->size = 0;
+            // a ring grown past PIPE_CAP by a host opcode's output, given back
+            if (vn->cap > PIPE_CAP) { free(vn->data); vn->data = 0; vn->cap = 0; }
+        } else if (vn->rpos >= vn->cap) {
+            vn->rpos = vn->rpos - vn->cap;
+            vn->size = vn->size - vn->cap;
+        }
+        // room come for a writer waiting: it runs again, and a poll looks
+        if (was < PIPE_ATOM && vfs_piperoom(vn) >= PIPE_ATOM) sched_pipewake(vn);
         sched_unlock();
         return n;
     }
@@ -3390,18 +3505,8 @@ static int vfs_write1(struct file *f, char *buf, int len) {
     if (vn->type == VN_NULL || vn->type == VN_RANDOM || vn->type == VN_ZERO) { sched_unlock(); return len; }
     if (vn->type == VN_FULL) { sched_unlock(); return -1; }   // no room, ever: libc's ENOSPC
 
-    if (vn->type == VN_PIPE) {
-        // Compact first: a drained pipe reuses its buffer instead of
-        // growing forever under a steady producer.
-        if (vn->rpos && vn->rpos == vn->size) { vn->rpos = 0; vn->size = 0; }
-        if (!vn_grow(vn, vn->size + len)) { sched_unlock(); return -1; }
-        memcpy(vn->data + vn->size, buf, len);
-        vn->size = vn->size + len;
-        sched_wake = 1;
-        sched_pipewake(vn);
-        sched_unlock();
-        return len;
-    }
+    // a pipe: what there is room for (0: none), without waiting (sys.c waits)
+    if (vn->type == VN_PIPE) { i = lk_pipeput(vn, buf, len, 0); sched_unlock(); return i; }
 
     // a setuid program written by anyone but root is not one any more (U2)
     if ((vn->mode & 3072) && cred_uid(vfs_cred())) vn_killsuid(vn);
@@ -3502,9 +3607,9 @@ static int file_unref(struct file *f) {
         // this was the last description of it (vn_trim)
         if (!f->vn->writers && f->vn->refs == 1) vn_trim(f->vn);
     }
-    // a pipe's last reader gone: its writers polling look again, and see
-    // POLL_ERR (sched_netgen: there is no reader for sched_pipewake to wake)
-    else if (f->vn->type == VN_PIPE && f->vn->refs == f->vn->writers + 1) sched_netgen();
+    // a pipe's last reader gone: its writers waiting for room run again, to
+    // be told EPIPE, and those polling look again and see POLL_ERR
+    else if (f->vn->type == VN_PIPE && f->vn->refs == f->vn->writers + 1) sched_pipewake(f->vn);
     vn_release(f->vn);
     sl4b_free(file_cache, (char *)f);
     sched_unlock();

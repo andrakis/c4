@@ -1,0 +1,26 @@
+pipetest: start
+cap: an empty pipe takes 65536 bytes in writes of 1024, then EAGAIN
+cap: full, poll says no POLLOUT
+cap: FIONREAD says 65536
+cap: a write of 1 to it: -1 EAGAIN
+cap: a read of 4096 takes 4096
+cap: then poll says POLLOUT
+cap: a write of 8192 with 4096 of room takes 4096
+cap: a write of 4096 then: -1 EAGAIN
+cap: drained, 65536 bytes
+cap: empty, poll says POLLOUT
+epipe: a write with no reader: -1 EPIPE
+epipe: poll says POLLERR
+epipe: with O_NONBLOCK too: -1 EPIPE
+fifo: takes 65536 bytes in writes of 1024, then EAGAIN
+fifo: read back, 65536 bytes
+fifo: its reader gone, a write: -1 EPIPE
+slow: the writer far ahead, the pipe holds 65536
+slow: 524288 bytes read, in order: yes
+slow: the writer's every write whole: yes
+atomic: 128 records of 4096 from two writers: 64 a, 64 b, 0 mixed, 0 bytes over
+atomic: every write whole: yes
+wait: a writer of 100000 waits with 65536 in the pipe
+wait: the reader gone, its write gives the 65536 it wrote, then EPIPE: yes
+wait: a poll for POLLOUT on a full pipe, woken by a read of 4096: yes
+pipetest: done

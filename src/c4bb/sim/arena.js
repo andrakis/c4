@@ -85,6 +85,9 @@ export class Arena {
     // MMU, or kernel mode), else the user task's MMU while its load or
     // store is at the device (libjs/mmu.js), which checks (dmaCheck)
     this.dmaCtx = null;
+    // The debugger (libjs/dbg.js) while it watches memory: a device's
+    // write here is told to it first (wdev)
+    this.watch = null;
     // The user window (libjs/c4m.js kpa): kernel mode hands a device a
     // user task's address as readily as its own. 0: none. udir: the
     // kernel's map of user addresses, 0 for none (an offset, then).
@@ -155,12 +158,14 @@ export class Arena {
     if (!this.dmaCtx && !(this.uwin && addr >= this.uwin)) {
       if (addr >= this.size) return 0;
       const n = Math.min(len, this.size - addr);
+      if (this.watch) this.watch.wdev(addr, n, 7);
       this.u8.set(n < len ? bytes.subarray(0, n) : bytes, addr);
       return n;
     }
     for (let k = 0; k < len;) {
       const va = (addr + k) >>> 0, r = Math.min(len - k, 4096 - (va & 4095));
       const p = this.dma(va, r, true, false);
+      if (p >= 0 && p + r <= this.size && this.watch) this.watch.wdev(p, r, 7);
       if (p >= 0 && p + r <= this.size) this.u8.set(bytes.subarray(k, k + r), p);
       else {
         const s = this.dmaSwapped(va, true);
@@ -235,6 +240,7 @@ export class Arena {
     addr = addr >>> 0;
     if (addr >= DEV_BASE && addr < DEV_END && this.io)
       return this.io.write32(addr & ~3, val & 0xff);
+    if (this.watch) this.watch.wdev(addr, 1, 7);
     this.u8[addr] = val;
   }
 

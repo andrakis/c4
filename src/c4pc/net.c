@@ -570,7 +570,11 @@ void net_wr(machine *m, u32 a, i32 v) {
     if (__atomic_load_n(&p->head, __ATOMIC_ACQUIRE) == p->tail) { p->result = 0; return; }
     u32 at = p->tail % NQ, n = p->qlen[at];
     if (n > p->len) n = p->len;
-    if (dev_dma_write(m, p->addr, p->q + (size_t)at * FMAX, n) != n) return;
+    int how0 = m->dbg_how;
+    if (m->dbgp) m->dbg_how = DBG_HOW_NET;        /* what a watchpoint sees write (dbg.c) */
+    u32 put = dev_dma_write(m, p->addr, p->q + (size_t)at * FMAX, n);
+    m->dbg_how = how0;
+    if (put != n) return;
     __atomic_store_n(&p->tail, p->tail + 1, __ATOMIC_RELEASE);
     p->result = (i32)p->qlen[at];
   } else if (v == C_RESOLVE) {

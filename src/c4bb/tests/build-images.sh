@@ -462,7 +462,7 @@ if [ ! -f $OUT/c4ix32.c4r ] || [ ! -f $PB/c4ix.c4r ] || \
     ./c4rlink32 -r .c4bb_ix_libc_iconv.c4o -o .c4bb_lib/libiconv.c4l > /dev/null
     keep .c4bb_ix_libc_iconv.c4o libc/iconv.c4o
     keep .c4bb_lib/libiconv.c4l lib/libiconv.c4l
-    say "libc's tests: libctest, pictest, unixtest, forktest, regextest, iconvtest, pthreadtest, nettest, randtest, ptytest, credtest, permtest, privtest, fdtest, mmaptest, boundtest, getpasstest"
+    say "libc's tests: libctest, pictest, unixtest, forktest, regextest, iconvtest, pthreadtest, nettest, randtest, ptytest, credtest, permtest, privtest, fdtest, mmaptest, pipetest, boundtest, getpasstest"
     # libctest exercises it (libjs/tests/test-libjs.sh compares its output)
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/libctest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-libctest.c4r > /dev/null
@@ -508,6 +508,9 @@ if [ ! -f $OUT/c4ix32.c4r ] || [ ! -f $PB/c4ix.c4r ] || \
     # mmaptest: mmap, munmap, mprotect, msync, madvise (plan-mmap.md)
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/mmaptest.c .c4bb_ix_u.c4o > /dev/null
     ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-mmaptest.c4r > /dev/null
+    # pipetest: a pipe's 64 KB, EAGAIN, EPIPE and PIPE_BUF (docs/c4ix-files.md)
+    lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/pipetest.c .c4bb_ix_u.c4o > /dev/null
+    ./c4rlink32 .c4bb_ix_u.c4o -l .c4bb_lib/libc.c4s -o $DISK/c4ix-pipetest.c4r > /dev/null
     # boundtest: what a program may not hand the kernel (docs/c4ix-users.md);
     # boundops.c has the VM's own opcodes, so no -fno-builtin
     lc32 -c $C4IX_CELLS -O $G -fno-builtin -c -I src/c4ix/libc/include src/c4ix/libc/tests/boundtest.c .c4bb_ix_u.c4o > /dev/null
@@ -606,6 +609,8 @@ fi
 C4LC32=$C4LC32 G=$G tools/bb-build.sh 32 $PB/lib/libc.c4s $DISK/c4ix-busybox.c4r $OUT/build-busybox
 # ... and /bin/busybox-suid, su and passwd alone, the setuid one (U4)
 C4LC32=$C4LC32 G=$G tools/bb-build.sh 32 $PB/lib/libc.c4s $DISK/c4ix-busybox-suid.c4r $OUT/build-busybox-suid suid
+# ... and /bin/doas, the setuid OpenDoas (plan-users.md U5)
+C4LC32=$C4LC32 G=$G tools/doas-build.sh 32 $PB/lib/libc.c4s $DISK $OUT/build-doas
 # ... and /bin/busybox-mmu, the same applets with CONFIG_NOMMU off: they
 # fork (C4IX's MMU) where busybox re-executes itself. Names in
 # /usr/busybox/mmu/bin.

@@ -58,8 +58,12 @@ export const setOsAccel = on => { Atomics.store(osSwitch, 0, on ? 1 : 0); };
 // under the MMU, or the machine's ld and st for anything else (the user
 // window, the boot stack's guard, the low page, off the arena's end). Each
 // keeps its own page, so two streams read in turn do not evict each other.
+// While the debugger watches memory (dbg.js), every byte goes the
+// machine's way, which looks at the watchpoints.
+const watched = m => !!(m.wpw || m.wpr);
 function reader(m) {
   const u8 = m.u8;
+  if (watched(m)) return x => m.ld8(x) & 255;
   if (m.vm) {
     const mmu = m.mmu;
     let vp = -1, base = 0;
@@ -82,6 +86,7 @@ function reader(m) {
 }
 function writer(m) {
   const u8 = m.u8;
+  if (watched(m)) return (x, b) => m.st8(x, b);
   if (m.vm) {
     const mmu = m.mmu;
     let vp = -1, base = 0;
@@ -104,7 +109,7 @@ function writer(m) {
 }
 function reader32(m) {
   const i32 = m.i32;
-  if (!m.vm && !m.uwin) {
+  if (!m.vm && !m.uwin && !watched(m)) {
     const hi = Math.min(m.guardLo(), m.u8.length) - 3;
     return x => ((x & 3) === 0 && x >= 0x1000 && x < hi ? i32[x >> 2] | 0 : m.ld32(x) | 0);
   }
@@ -112,7 +117,7 @@ function reader32(m) {
 }
 function writer32(m) {
   const i32 = m.i32;
-  if (!m.vm && !m.uwin) {
+  if (!m.vm && !m.uwin && !watched(m)) {
     const hi = Math.min(m.guardLo(), m.u8.length) - 3;
     return (x, v) => { if ((x & 3) === 0 && x >= 0x1000 && x < hi) i32[x >> 2] = v; else m.st32(x, v); };
   }
@@ -137,7 +142,7 @@ function probe(m, addr, len, write) {
 // that is not there faults, as reader's and writer's do.
 function span(m, addr, len, write) {
   const u8 = m.u8;
-  if (len <= 0) return null;
+  if (len <= 0 || watched(m)) return null;
   if (m.vm) {
     if ((addr >>> 12) === 0 || ((addr ^ (addr + len - 1)) & ~4095) !== 0) return null;
     const p = m.mmu.page(addr, write ? FK.WRITE : FK.READ);
@@ -185,6 +190,11 @@ export async function loadAccel(names) {
   }
 }
 export const accelNames = () => mods.map(x => x.entry);
+// an operation's name for the debugger: "os/c4ix op 3"
+export function accelOpName(op) {
+  const r = op - ACC_BASE - ACC_SLOT, mod = r >= 0 ? mods[r >> 8] : undefined;
+  return mod ? `${mod.entry} op ${r & 255}` : `0x${(op >>> 0).toString(16)}`;
+}
 
 // The build's list (build-images.sh): the page fetches it, node reads it.
 // None there, none loaded: the games draw with their own loops.
@@ -223,6 +233,12 @@ export function accel(m, op) {
   const mod = r >= 0 ? mods[r >> 8] : undefined;
   const f = mod && mod.ops[r & 255];
   if (typeof f !== 'function') return -1;
+  if (m.dbg) {
+    // what a watchpoint sees it write is the accelerator's (dbg.js HOW.ACCEL)
+    m.dbg.how = 9; m.dbg.howArg = op;
+    try { m.a = f(m) | 0; } finally { m.dbg.how = 0; }
+    return STOP.BUDGET;
+  }
   m.a = f(m) | 0;
   return STOP.BUDGET;
 }

@@ -100,6 +100,16 @@ static int wrong_way(int fd, int wr) {
     f = __c4ix_sys(KS_FCNTL, fd, 3, 0);
     return f >= 0 && (f & O_ACCMODE) == (wr ? O_RDONLY : O_WRONLY);
 }
+// FD a pipe or FIFO that nobody reads any more: its write is EPIPE, as
+// Linux's (which sends SIGPIPE too; C4IX does not). The kernel says -1 at
+// once, and poll says POLLERR (vfs.c, vfs_pollev)
+static int broken(int fd) {
+    struct stat a;
+    struct pollfd p;
+    if (fstat(fd, &a) != 0 || !S_ISFIFO(a.st_mode)) return 0;
+    p.fd = fd; p.events = POLLOUT; p.revents = 0;
+    return poll(&p, 1, 0) == 1 && (p.revents & POLLERR) != 0;
+}
 // FD a file (not a device, pipe or socket)
 static int regular(int fd) {
     struct stat a;
@@ -116,6 +126,7 @@ static int io_errno(int fd, int wr) {
     // (vfs.c, vfs_write). It was EBADF: wget's "write error: Bad file
     // descriptor" when a 43 MB file outgrew a 160 MB machine's memory
     if (wr && regular(fd)) return ENOSPC;
+    if (wr && broken(fd)) return EPIPE;
     return nonblocking(fd) ? EAGAIN : EBADF;
 }
 int __libc_io_errno(int fd) { return io_errno(fd, 0); }

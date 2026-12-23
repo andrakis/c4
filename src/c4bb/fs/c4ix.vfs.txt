@@ -67,6 +67,9 @@ DEV_ARCHIVES = c4ix-dev.tgz
 		busybox-suid: c4ix-busybox-suid.c4r mode(4755)
 		su: ilink(/bin/busybox-suid) mode(4755)
 		passwd: ilink(/bin/busybox-suid) mode(4755)
+		# doas (plan-users.md U5): the wheel group act as root, asking
+		# their own password (/etc/doas.conf); the setuid OpenDoas
+		doas: c4ix-doas.c4r mode(4755)
 		each($USERS):
 			$1: ilink(/bin/busybox)
 		# Busybox's ash, for configure scripts (BUSYBOX_MMU, above): it
@@ -115,6 +118,7 @@ DEV_ARCHIVES = c4ix-dev.tgz
 		privtest: c4ix-privtest.c4r
 		fdtest: c4ix-fdtest.c4r
 		mmaptest: c4ix-mmaptest.c4r
+		pipetest: c4ix-pipetest.c4r
 		boundtest: c4ix-boundtest.c4r
 		getpasstest: c4ix-getpasstest.c4r
 	# the person's own files: the web page's Uploads, each on drive 0 as

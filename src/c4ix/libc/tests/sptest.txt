@@ -1,0 +1,38 @@
+sptest: start
+make: socketpair says 0, two fds: yes
+make: fstat says a socket: yes
+make: SO_TYPE SOCK_STREAM
+make: getsockname: 0, AF_UNIX yes, length 2
+make: getpeername: 0, AF_UNIX yes
+ways: an empty end: no in, out
+ways: write of 5 to the first end: 5; the second: in, out, FIONREAD 5
+ways: read from the second: 5 "ping"
+ways: send of 4 back: 4; recv: 4 "pong"
+ways: 100 written, FIONREAD 100, the writer's own 0
+nonblock: a read of an empty end: -1 EAGAIN
+nonblock: writes of 1024 until refused: 32 KB or more yes, then EAGAIN
+nonblock: what is held as FIONREAD says: all of it
+nonblock: a read from the full way: 1024
+nonblock: recv MSG_DONTWAIT of a blocking end: -1 EAGAIN
+nonblock: still blocking after: yes
+shut: shutdown SHUT_WR: 0
+shut: the peer reads 4 "last", then 0
+shut: the peer's poll: in, out
+shut: a write to the shut end: -1 EPIPE
+shut: the shut end still reads: 4 "back"
+gone: the peer closed: read 3 "bye", then 0
+gone: a write: -1 EPIPE
+gone: a send with MSG_NOSIGNAL: -1 EPIPE
+errs: AF_INET: -1 EOPNOTSUPP
+errs: domain 12345: -1 EAFNOSUPPORT
+errs: protocol 5: -1 EPROTONOSUPPORT
+errs: send on a pipe: -1 ENOTSOCK
+errs: shutdown of a pipe: -1 ENOTSOCK
+fork: the child echoes, upper-cased: 11 "HELLO CHILD"
+fork: then the child has gone: read 0
+fork: a read that waited, woken by the child's write: 4 "late"
+exec: the child's write: 9
+exec: the pair kept: the parent read 9 "from exec"
+exec: the child's write: -1 EBADF
+exec: SOCK_CLOEXEC: the parent read 0 ""
+sptest: done

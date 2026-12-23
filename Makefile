@@ -4335,6 +4335,22 @@ PHONY += test-c4ix-pipe32
 test-c4ix-pipejs: c4bb-images
 	PIPE_JS=1 bash $(C4PC_SRC)/test-c4ix-pipe.sh
 PHONY += test-c4ix-pipejs
+# socketpair (test-c4ix-socketpair.sh, which test-c4pc runs too;
+# plan-socketpair, vfs.c "a socketpair"): sptest against what it prints
+# under Linux -- both ways, poll, FIONREAD, SOCK_NONBLOCK and MSG_DONTWAIT,
+# shutdown, a peer gone, the errors, and with fork a child's echo, a read
+# woken, the pair through exec and SOCK_CLOEXEC -- without the MMU and
+# with it, one processor and two, 32 and 64 bits; test-c4ix-socketpair32 at
+# 32 alone, test-c4ix-socketpairjs under libjs's cli.js
+test-c4ix-socketpair: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-socketpair.sh
+PHONY += test-c4ix-socketpair
+test-c4ix-socketpair32: c4pc-host c4bb-images
+	SP_BITS=32 bash $(C4PC_SRC)/test-c4ix-socketpair.sh
+PHONY += test-c4ix-socketpair32
+test-c4ix-socketpairjs: c4bb-images
+	SP_JS=1 bash $(C4PC_SRC)/test-c4ix-socketpair.sh
+PHONY += test-c4ix-socketpairjs
 # FIFOs (test-c4ix-fifo.sh, which test-c4pc runs too; docs/c4ix-files.md F6):
 # a reader and a writer through one, on a disk and in the RAM, 32 and 64 bits
 test-c4ix-fifo: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar

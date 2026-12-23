@@ -329,7 +329,27 @@ static int strong(char *what) {
     return 0;
 }
 
-static int on(int keysonly, int never_ask) {
+// Can a user other than root log in by password?  A non-root /etc/shadow
+// line whose password field is a hash (begins '$').  Keys only (-s) count
+// no passwords, so the check falls to root's own key.  (plan-users.md U6)
+static int others_login(int keysonly) {
+    char buf[4096], *p, *q, *c1;
+    int len;
+    if (keysonly) return 0;
+    if ((len = uslurp("/etc/shadow", buf, 4096)) <= 0) return 0;
+    if (len >= 4096) len = 4095;
+    buf[len] = 0;
+    p = buf;
+    while (*p) {
+        q = p; while (*q && *q != '\n') ++q;
+        c1 = p; while (c1 < q && *c1 != ':') ++c1;   // the name, up to the first ':'
+        if (!(c1 - p == 4 && !ustrncmp(p, "root", 4)) && c1 + 1 < q && c1[1] == '$') return 1;
+        p = *q ? q + 1 : q;
+    }
+    return 0;
+}
+
+static int on(int keysonly, int never_ask, int rootpw) {
     char line[64], *av[6];
     int st[4], pid, pw, keys, other, rc;
 
@@ -352,17 +372,28 @@ static int on(int keysonly, int never_ask) {
         return 1;
     }
     pw = root_password();
-    if (!keysonly && !keys && pw != 0 && never_ask) {
-        // vm ssh's: no one is at this console to answer
+    // Who can log in?  root by key always; by password only with
+    // --root-password (and not -s).  A user other than root by their own
+    // password (unless -s) or an ed25519 key (others_login).
+    if (keys || (rootpw && !keysonly && pw == 0) || others_login(keysonly)) {
+        /* someone can: on we go */
+    } else if (keysonly) {
+        ufprintf(STDERR, "%s: keys only (-s), and no one has an ed25519 key: no one could log in.\n", me);
+        ufprintf(STDERR, "  Put a public key in %s (sshd add), or in a user's ~/.ssh/authorized_keys, first.\n", AUTH);
+        return 1;
+    } else if (!rootpw) {
+        ufprintf(STDERR, "%s: no one could log in: root has no ed25519 key, root's password logins are off\n", me);
+        ufprintf(STDERR, "  (decision 3), and no other user can log in. Give root a key (sshd add), give a user a\n");
+        ufprintf(STDERR, "  password (passwd NAME) or key, or allow root's password (sshd on --root-password).\n");
+        return 1;
+    } else if (never_ask) {
         ufprintf(STDERR, "%s: root has no password and no key, so no one could log in, and -n asks for none:\n", me);
         ufprintf(STDERR, "  give root a password here (passwd, or sshd on without -n), or a key (sshd add), first\n");
         return 1;
-    }
-    if (!keysonly && !keys && pw != 0) {
+    } else {
         uprintf("%s: root has no password and no key, so no one could log in: give root a password\n", me);
         uprintf("  (or put a public key in %s and sshd on again)\n", AUTH);
         av[0] = "passwd"; av[1] = "root"; av[2] = 0;
-        // (/bin/passwd: the base system's, busybox-suid's, U4)
         rc = run("/bin/passwd", 2, av);
         if (rc != 0 || root_password() != 0) {
             ufprintf(STDERR, "%s: root still has no password, so the server stays off\n", me);
@@ -382,7 +413,9 @@ static int on(int keysonly, int never_ask) {
     }
 
     // at every boot, and now
-    ustrcpy(line, keysonly ? "dropbear -p 22 -s" : "dropbear -p 22");
+    ustrcpy(line, "dropbear -p 22");
+    if (keysonly) ustrcat(line, " -s");            // no passwords at all
+    else if (!rootpw) ustrcat(line, " -g");        // root logs in by key only (decision 3)
     if (rc_write(line) < 0) return 1;
     stop();
     if (!(pid = start(keysonly))) return 1;
@@ -606,19 +639,21 @@ static int client() {
 }
 
 int main(int argc, char **argv) {
-    int k, s, n;
+    int k, s, n, rp;
     if (argc == 1 || (argc == 2 && !ustrcmp(argv[1], "status"))) return status();
     if (!uroot("sshd", "turn SSH logins on or off")) return 1;
     if (!ustrcmp(argv[1], "on")) {
-        s = 0; n = 0;
+        s = 0; n = 0; rp = 0;
         k = 2;
         while (k < argc) {
             if (!ustrcmp(argv[k], "-s")) s = 1;
             else if (!ustrcmp(argv[k], "-n")) n = 1;
+            else if (!ustrcmp(argv[k], "--root-password")) rp = 1;
             else return usage();
             ++k;
         }
-        return on(s, n);
+        if (s && rp) { ufprintf(STDERR, "%s: on -s is keys only, so --root-password makes no sense\n", me); return 1; }
+        return on(s, n, rp);
     }
     if (!ustrcmp(argv[1], "add")) return argc > 2 ? add(argc, argv) : usage();   // one word when quoted
     if (argc != 2) return usage();

@@ -581,6 +581,14 @@ static int checkpubkeyperms() {
 
 	TRACE(("enter checkpubkeyperms"))
 
+	/* C4IX (plan-users.md U6): check authorized_keys itself, not only the
+	 * directories above it -- upstream checks the dirs, so a group- or
+	 * world-writable key file would otherwise be accepted (anyone who can
+	 * open it for writing could append their own key). */
+	if (checkfileperm(path) != DROPBEAR_SUCCESS) {
+		ret = DROPBEAR_FAILURE;
+	}
+
 	/* Walk back up path checking permissions, stopping at either homedir,
 	 * or root if the path is outside of the homedir. */
 	while ((sep = strrchr(path, '/')) != NULL) {

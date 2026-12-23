@@ -572,8 +572,51 @@ static i32 uart_write(machine *m, i32 len) {
   return (i32)n;
 }
 
+/* The debugger's pauses (dbg.c, plan-debugger D6). Stopped, the machine's
+ * real-time clocks stand still at the pause's start; going on, its ms join
+ * paused_ms, and those clocks run on from where they stood: wall-clock
+ * TIME, RTC_MS, the PIT's next tick, the display's TICKS, the sound's. (The
+ * cycle clock stands still by itself.) Changed by CPU 0's thread while the
+ * others are stopped; read by any, under a sequence count, odd while they
+ * change: the 32-bit bare PC (i486) has no 8-byte atomics, and its build
+ * no libatomic to stand in for them */
+static void pause_get(machine *d, int *on, i64 *at, i64 *ms) {
+  for (;;) {
+    u32 s = __atomic_load_n(&d->pause_seq, __ATOMIC_ACQUIRE);
+    if (s & 1) continue;
+    *on = *(volatile int *)&d->pausing;
+    *at = *(volatile i64 *)&d->pause_at;
+    *ms = *(volatile i64 *)&d->paused_ms;
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    if (__atomic_load_n(&d->pause_seq, __ATOMIC_RELAXED) == s) return;
+  }
+}
+static void pause_set(machine *d, int on, i64 at, i64 ms) {
+  __atomic_store_n(&d->pause_seq, d->pause_seq + 1, __ATOMIC_RELAXED);
+  __atomic_thread_fence(__ATOMIC_RELEASE);
+  *(volatile int *)&d->pausing = on;
+  *(volatile i64 *)&d->pause_at = at;
+  *(volatile i64 *)&d->paused_ms = ms;
+  __atomic_store_n(&d->pause_seq, d->pause_seq + 1, __ATOMIC_RELEASE);
+}
+i64 guest_now_ms(machine *m) {
+  int on; i64 at, ms;
+  pause_get(m->dv, &on, &at, &ms);
+  return (on ? at : plat_now_ms()) - ms;
+}
+double guest_now_us(machine *m) {
+  int on; i64 at, ms;
+  pause_get(m->dv, &on, &at, &ms);
+  return (on ? (double)at * 1000 : plat_now_us()) - (double)ms * 1000;
+}
+void guest_pause(machine *m, int on) {
+  machine *d = m->dv;
+  if (on && !d->pausing) pause_set(d, 1, plat_now_ms(), d->paused_ms);
+  else if (!on && d->pausing) pause_set(d, 0, 0, d->paused_ms + plat_now_ms() - d->pause_at);
+}
+
 i64 machine_sim_ms(machine *m) {
-  if (m->dv->wall) return (i32)(plat_now_ms() - m->dv->wall_base);
+  if (m->dv->wall) return (i32)(guest_now_ms(m) - m->dv->wall_base);
   /* on threads, another CPU's: as CPU 0 last published it (par.c) */
   if (m->par_ap && !m->serving) return __atomic_load_n(&m->smp->time_ms, __ATOMIC_SEQ_CST);
   /* with several CPUs, the machine's time (the round robin's), not the
@@ -653,7 +696,7 @@ i32 dev_read32(machine *m, u32 addr) {
     case JMODE_REG: return m->jmode;
     case JINTERVAL_REG: return m->jinterval;
     case DISK_NAME: case DISK_LEN: case DISK_CLOSE: return m->dv->disk_result;
-    case RTC_MS: return (i32)(plat_now_ms() - m->dv->t0);
+    case RTC_MS: return (i32)(guest_now_ms(m) - m->dv->t0);
     case PIT_MS: return m->dv->pit_ms;
     case DISK_DRIVE: return m->dv->drive;
     case DISK_COUNT: return m->dv->ndrives;
@@ -721,7 +764,7 @@ void dev_write32(machine *m, u32 addr, i32 val) {
     case PIT_MS: {
       i32 ms = val > 0 ? val : 0;
       if (!ms) { m->dv->pit_ms = 0; return; }
-      if (ms != m->dv->pit_armed || !m->dv->pit_next) m->dv->pit_next = plat_now_ms() + ms;
+      if (ms != m->dv->pit_armed || !m->dv->pit_next) m->dv->pit_next = guest_now_ms(m) + ms;
       m->dv->pit_ms = m->dv->pit_armed = ms;
       return;
     }

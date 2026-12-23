@@ -111,7 +111,7 @@ $LINK $T/u_c4sp.c4o -l $T/lib/libc4ix.c4s -o "$OUT/c4ix-c4sp.c4r" > /dev/null
 # libc's tests of who may do what: files, root's calls, descriptors
 # and what a program hands the kernel (test-c4ix-perm, -priv, -fd and
 # -bound run them at both sizes), and of libc itself (test-c4ix-libc64)
-LIBC_TESTS="permtest privtest fdtest mmaptest pipetest libctest pictest unixtest forktest regextest nettest pthreadtest randtest ptytest credtest getpasstest"
+LIBC_TESTS="permtest privtest fdtest mmaptest pipetest sptest libctest pictest unixtest forktest regextest nettest pthreadtest randtest ptytest credtest getpasstest"
 say "libc's tests: boundtest iconvtest $LIBC_TESTS"
 par "-fno-builtin -c -I src/c4ix/libc/include" t_ src/c4ix/libc/tests boundtest $LIBC_TESTS
 par "-conforming -fno-builtin -c -I src/c4ix/libc/include" t_ src/c4ix/libc/tests iconvtest
@@ -141,6 +141,8 @@ say "Busybox's network applets"
 JOBS=$JOBS G=$G tools/bb-build.sh 64 $T/lib/libc.c4s "$OUT/c4ix-busybox.c4r" .c4pc/bb64
 JOBS=$JOBS G=$G tools/bb-build.sh 64 $T/lib/libc.c4s "$OUT/c4ix-busybox-mmu.c4r" .c4pc/bb64-mmu mmu
 JOBS=$JOBS G=$G tools/bb-build.sh 64 $T/lib/libc.c4s "$OUT/c4ix-busybox-suid.c4r" .c4pc/bb64-suid suid
+# ... and /bin/doas, the setuid OpenDoas (plan-users.md U5)
+JOBS=$JOBS G=$G tools/doas-build.sh 64 $T/lib/libc.c4s "$OUT" .c4pc/doas/obj64
 # ... and Dropbear's dropbearmulti (docs/c4ix-ssh.md), its objects shared
 # with test-dropbear's 64-bit build
 say "Dropbear"

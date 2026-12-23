@@ -57,8 +57,16 @@ export function readC4r(bytes) {
   const memsz = Math.max(dataLen, version >= 3 ? memszWord : dataLen);
 
   marker('C', 'code');
-  const code = new Int32Array(codeLen);  // c4 code words fit 32 bits at either size
-  for (let i = 0; i < codeLen; i++) code[i] = w('code');
+  // code[i] is word i's low 32 bits, signed: all an opcode or a code offset
+  // needs, at either size. At 64 bits codeHi[i] holds the high 32, so an
+  // operand is whole (codeWord); through a Number alone, a constant past
+  // 2^53 rounds and its low 32 bits come out wrong.
+  need(codeLen * W, 'code');
+  const code = new Int32Array(codeLen), codeHi = W === 8 ? new Int32Array(codeLen) : null;
+  for (let i = 0; i < codeLen; i++, p += W) {
+    code[i] = dv.getInt32(p, true);
+    if (codeHi) codeHi[i] = dv.getInt32(p + 4, true);
+  }
   marker('D', 'data');
   need(dataLen, 'data');
   const data = bytes.slice(p, p + dataLen); p += dataLen;
@@ -100,8 +108,18 @@ export function readC4r(bytes) {
   const sm = chunks.find(c => c.tag === 'SMAP');
   const smap = sm ? readSmap(sm.payload) : null;
 
-  return { version, wordBits, entry, code, data, memsz, patches, cons, des, symbols, chunks, smap,
+  return { version, wordBits, entry, code, codeHi, data, memsz, patches, cons, des, symbols, chunks, smap,
            trailing: bytes.length - p, size: bytes.length };
+}
+
+// Code word i whole, signed: a Number when that is exact (|v| < 2^53),
+// else a BigInt. At 32 bits, and for any 64-bit word that fits 32, it is
+// code[i].
+export function codeWord(img, i) {
+  const lo = img.code[i], hi = img.codeHi ? img.codeHi[i] : lo >> 31;
+  if (hi === lo >> 31) return lo;
+  const v = hi * 2 ** 32 + (lo >>> 0);
+  return Number.isSafeInteger(v) ? v : (BigInt(hi) << 32n) | BigInt(lo >>> 0);
 }
 
 // SMAP version 1 (docs/c4-explorer.md 2.2): files, functions and rows, in
@@ -170,7 +188,7 @@ export function analyse(img) {
   const order = [...starts].filter(o => o >= 0 && o < code.length).sort((a, b) => a - b);
   const insns = [];
   const at = new Int32Array(code.length).fill(-1);   // word -> instruction index
-  const word = i => { at[i] = insns.length; insns.push({ off: i, op: code[i], name: '.word', arg: code[i], filler: true }); };
+  const word = i => { at[i] = insns.length; insns.push({ off: i, op: code[i], name: '.word', arg: codeWord(img, i), filler: true }); };
   for (let i = 0; i < (order.length ? order[0] : code.length); i++) word(i);
   for (let k = 0; k < order.length; k++) {
     const end = k + 1 < order.length ? order[k + 1] : code.length;
@@ -179,7 +197,7 @@ export function analyse(img) {
       if (hasOperand(op) && i + 1 >= end) { word(i); break; }   // an operand cut off: not code
       at[i] = insns.length;
       if (hasOperand(op)) {
-        ins.arg = code[i + 1];
+        ins.arg = codeWord(img, i + 1);   // whole: a Number, or a BigInt past 2^53
         ins.patch = codePatch.get(i + 1) || null;
         i += 2;
       } else i += 1;
@@ -318,7 +336,13 @@ export function cString(data, off, max = 200) {
   return s;
 }
 
-export function hex(n) { return '0x' + (n >>> 0).toString(16); }
+// In hex: a value that fits 32 bits as its 32-bit word, as before; a wider
+// one (a 64-bit operand, a Number or a BigInt) as its 64-bit word.
+export function hex(n) {
+  if (typeof n === 'number' && n === (n | 0)) return '0x' + (n >>> 0).toString(16);
+  if (typeof n === 'number' && n >= 0 && n <= 0xffffffff) return '0x' + n.toString(16);
+  return '0x' + BigInt.asUintN(64, BigInt(n)).toString(16);
+}
 
 // One instruction as text, for tools and tests: "IMM  &main", "JSR  printf"
 export function insnText(a, ins, fn) {

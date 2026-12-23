@@ -69,7 +69,8 @@ export class DbgServer {
     this.sendRaw = send;
     this.image = opts.image || null;
     this.framer = new Framer(p => this.packet(p), () => this.interrupt(), send);
-    this.state = opts.wait ? 'stopped' : 'running';
+    this.state = 'running';
+    if (opts.wait) this.setState('stopped');
     this.last = opts.wait ? 'S05' : null;     // the stop reply '?' gives
     this.pendingStop = false;                 // a 'c' or 's' waits for the next stop
     this.pauseReq = false;
@@ -83,7 +84,14 @@ export class DbgServer {
   get running() { return this.state === 'running'; }
   // the host's loop: resolves when it may run the machine again
   whenRunning() { return this.running ? Promise.resolve() : new Promise(r => this.waiters.push(r)); }
-  go() { this.state = 'running'; for (const r of this.waiters.splice(0)) r(); }
+  go() { this.setState('running'); for (const r of this.waiters.splice(0)) r(); }
+  // Stopped, the machine's real-time clocks stand still: the devices
+  // leave the pause out of RTC_MS and the PIT (devices.js pause, D6)
+  setState(state) {
+    this.state = state;
+    const dev = this.dbg.m0 && this.dbg.m0.dev;
+    if (dev && dev.pause) dev.pause(state !== 'running');
+  }
 
   machine(cpu = this.cpu) { return this.dbg.machines[cpu] || this.dbg.machines[0]; }
 
@@ -102,14 +110,14 @@ export class DbgServer {
       p = stopText(st);
     }
     this.pauseReq = false;
-    this.state = 'stopped';
+    this.setState('stopped');
     this.last = p;
     if (this.pendingStop) { this.pendingStop = false; this.reply(p); }
   }
   // the machine has ended: status is its exit status
   exited(status) {
     this.ended = `W${hex(status & 255).padStart(2, '0')}`;
-    this.state = 'stopped';
+    this.setState('stopped');
     this.last = this.ended;
     if (this.pendingStop) { this.pendingStop = false; this.reply(this.ended); }
   }

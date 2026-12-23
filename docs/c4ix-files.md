@@ -26,6 +26,7 @@ The filesystems involved:
 | `O_CLOEXEC`, `dup3`, `pipe2`, the `*at` calls, `fstatvfs` on a disk's file | there (below) | F4, done |
 | `/dev/zero`, `/dev/full`, `/dev/stdin`, `/dev/stdout`, `/dev/stderr`, `/dev/fd/N` | there (below) | F5, done |
 | pipes hold 64 KB: a writer ahead waits, `O_NONBLOCK`'s EAGAIN, EPIPE with no reader, `PIPE_BUF` whole | the kernel's (below) | 2026-12-23 |
+| `socketpair`: AF_UNIX SOCK_STREAM pairs, both ways, `shutdown`, `send`/`recv` | the kernel's two pipes (below) | 2026-12-24 |
 | FIFOs: `mkfifo`, `mknod(S_IFIFO)` | RAM and disk (below) | F6, done |
 | advisory locks: `fcntl` record locks, `flock`, `lockf` | the kernel's (below) | F7, done |
 | `/proc/N` (`stat`, `status`, `cmdline`, `exe`, `cwd`, `fd/`), `/proc/self` | made as they are looked at (below) | F8, done |
@@ -179,6 +180,57 @@ desktop wakes at least every 50 ms to send more.
   without the MMU (no `fork`, so only the cases without a child) and with
   it, on one processor and on two. test-c4ix-pipe32 (in `make check`) runs
   the 32-bit half only. test-c4ix-pipejs runs it under libjs's cli.js.
+
+## Socket pairs (2026-12-24, kernel 1.1.0)
+
+`socketpair(AF_UNIX, SOCK_STREAM, 0, sv)` gives two connected ends,
+`sv[0]` and `sv[1]`. What one end writes, the other reads, both ways.
+curl's multi handle wakes itself through one (plan-curl), and Busybox
+wget's `https://` hands one to its TLS helper. `SOCK_NONBLOCK` and
+`SOCK_CLOEXEC` may be or'd into the type, as for `socket()`.
+
+**In the kernel** (vfs.c "a socketpair", `SYS_SOCKPAIR`), a pair is two
+pipes, one each way: end A reads pipe 1 and writes pipe 2, and end B reads
+pipe 2 and writes pipe 1. Each end is one open description, so `dup`,
+`fork` and `exec` share it as they share any other. A description has a
+second vnode for its writes (`struct file`'s `wvn`). It holds its own pipe
+as a reader does and its peer's pipe as a writer does, so a pipe's counts of
+readers and writers already say the rest:
+- **The peer closes:** this end reads what was left, then end of file.
+  Its writes say EPIPE.
+- **`shutdown(fd, SHUT_WR)`:** the end lets go of its peer's pipe, so the
+  peer reads end of file. The shut end still reads, and its writes say
+  EPIPE. `SHUT_RD` changes nothing: what comes can still be read, as on a
+  TCP socket here.
+- **How much it holds:** a pipe's 64 KB each way, `PIPE_BUF` whole, and
+  `O_NONBLOCK`'s EAGAIN, all as for a pipe ("Pipes" above). Linux holds
+  more, depending on its socket memory accounting.
+
+**`poll`:** POLLIN when there is something to read, or nothing more will
+come. POLLOUT when the peer's pipe has 4096 bytes of room. POLLHUP when
+both ways are over: the peer has closed, or both ends have shut for
+writing. Linux says the same.
+
+**`fstat`** says `S_IFSOCK`, and `/proc/N/fd/M` says `socket:[N]`.
+
+**libc** (net.c): `send` and `recv` on an end are `write` and `read`.
+`MSG_DONTWAIT` makes that one call not wait, and `MSG_NOSIGNAL` changes
+nothing, since C4IX sends no SIGPIPE. `SO_RCVTIMEO` and `SO_SNDTIMEO` are
+honoured, `SO_TYPE` is `SOCK_STREAM`, and `getsockname` and `getpeername`
+give AF_UNIX with no name (length 2, as Linux). `bind` says EINVAL and
+`connect` EISCONN. libc asks the kernel whether an fd is a pair's end
+(`SP_IS`), so the answer survives an `exec`.
+
+**Not here:** AF_UNIX sockets with names (`bind` or `connect` to a path),
+datagram and packet pairs (`SOCK_DGRAM` and `SOCK_SEQPACKET` say
+EOPNOTSUPP), and passing descriptors or credentials (`SCM_RIGHTS`).
+
+**The test:** `make test-c4ix-socketpair` (test-c4pc runs it too) runs
+`sptest` (src/c4ix/libc/tests/sptest.c) against what the same program
+prints under Linux (sptest.txt). It runs at 32 and 64 bits: without the MMU
+(no fork), and with it on one processor and on two.
+`test-c4ix-socketpair32` runs it at 32 bits alone, and
+`test-c4ix-socketpairjs` under libjs.
 
 ## FIFOs (F6, 2026-12-13)
 
@@ -413,6 +465,12 @@ one request to UDP port 123, three tries of 2 s, and the answer taken half
 the round trip later than it says.
 - `sntp SERVER` says the server's time and how far this machine's is from
   it. `sntp -s` sets the date from it.
+- Dates run to 2106 (2026-12-23): NTP's seconds less 1970's, unsigned,
+  count on through NTP's era rollover in 2036, and are held in a `long`,
+  positive past 2038 at 64 bits (an `int` of them took its sign from bit
+  31 there: c4lc-design 14.27). At 32 bits the clock is a 32-bit word and
+  ends in 2038. `sntp -t NTPSECONDS [-s]` takes NTPSECONDS for a server's
+  answer, with no network: a check of the arithmetic.
 - The server comes from `/etc/ntp.conf`'s `server NAME[:PORT]` line, or is
   `pool.ntp.org`.
 - **At boot:** init runs `sntp -b` on a machine that has a network but no
@@ -458,6 +516,9 @@ the round trip later than it says.
   server on the host, which answers with a fixed date: `sntp` says it,
   `sntp -s` sets it, and `sntp -b` with `always` in `/etc/ntp.conf` does
   too.
+- **test-c4ix-tail** runs `sntp -t` at 32 and 64 bits: 2024, 2038-01-19
+  03:14:08, 2040 and 2100 said, and `sntp -t -s` setting 2040 at 64 bits
+  (2030 at 32), which `date +%s` gives back.
 - **test-lazy-root:** `persist` keeps a file's time across a boot.
 
 ## Symbolic links (F1, 2026-12-13)

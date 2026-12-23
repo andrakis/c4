@@ -107,6 +107,7 @@ int   gd_exec(char *line);            // a command line, as A> runs it: its stat
 int   gd_sink(int w, int r, int ctx); // the console's sink (slot 24): w(ctx, buf, n), r(ctx, buf, n); 0s give it back
 int   gd_setgen(int g);               // the heap generation now: the previous one, or -1
 int   gd_drive();                     // the drive DOS's prompt is on, 0 = A: (v6)
+int   gd_idle();                      // the drivers' idle hooks once: the ms they can wait, -1 none (v9)
 int   gd_image(int h);                // the image DOS counts as running made h (0: only asked): the one before (v8), 0 without
 // under C4KE, with no DOS (disk.c): its tasks, and the machine's console tap
 int   gd_c4ke();                      // 1: grin is a C4KE task, and there is no DOS

@@ -655,7 +655,7 @@ static int blocked_read(machine *m) {
     if (target > m->cycle) { m->skipped += target - m->cycle; m->cycle = target; }
     return STOP_BUDGET;
   }
-  if (m->dv->pit_ms && plat_now_ms() >= m->dv->pit_next) {
+  if (m->dv->pit_ms && guest_now_ms(m) >= m->dv->pit_next) {
     i64 target = m->cycle + (4095 - (m->cycle % 4096));
     if (target > m->cycle) { m->skipped += target - m->cycle; m->cycle = target; }
     return STOP_BUDGET;
@@ -952,8 +952,8 @@ static inline __attribute__((always_inline)) i64 boundary(machine *m, i64 cycle,
   int fired = 1;
   int dv = !m->par_ap;                 /* the devices' interrupts: CPU 0's alone on threads */
   if (blk_abusy && (cycle & 4095) == 0) blk_apump();   /* the disks' commands that do not wait (dev.c) */
-  if (dv && m->dv->pit_ms && (cycle & 4095) == 0 && !held && plat_now_ms() >= m->dv->pit_next) {
-    m->dv->pit_next = plat_now_ms() + m->dv->pit_ms;
+  if (dv && m->dv->pit_ms && (cycle & 4095) == 0 && !held && guest_now_ms(m) >= m->dv->pit_next) {
+    m->dv->pit_next = guest_now_ms(m) + m->dv->pit_ms;
     hirq(m, 1);
   } else if (dv && m->dv->mbox_irq && m->cycle_handler && !held) {
     m->dv->mbox_irq = 0;

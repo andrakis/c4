@@ -52,6 +52,13 @@ int main(int argc, char **argv) {
         a = any(); out(27, a, 0, cbrt(a));
         a = uni(-0.9, 10); out(28, a, 0, log1p(a)); a = uni(-10, 10); out(29, a, 0, expm1(a));
     }
+    // lround and lroundf within a 32-bit long's range, the result as a double.
+    // A loop of their own, after the rest: their draws leave every other
+    // function's vectors what they were
+    for (i = 0; i < n; i++) {
+        a = uni(-2e9, 2e9); out(30, a, 0, (double)lround(a)); out(31, a, 0, (double)lroundf((float)a));
+        a = (double)((long long)(rnd() % 2000) - 1000) / 2; out(30, a, 0, (double)lround(a)); out(31, a, 0, (double)lroundf((float)a));
+    }
     {
         static const double ed[] = { 0.0, -0.0, 0.5, -0.5, 0.999, -0.999, 1.0, -1.0, 1.5, -1.5,
             2147483646.5, -2147483646.5, 2147483647.0, -2147483647.0, 2147483647.5, -2147483647.5,

@@ -2047,11 +2047,13 @@ VARIABLE DYN-Z
 \ was declared; regions 2 and 3 are relative until now, so every patch
 \ that names one gets shifted here.
 : PLACE-GLOBALS {: | off y -- :}
-   IDN @ ALIGNUP DB2 !
+   \ region 2 straight after region 1, unaligned, as c4lc's strings are
+   \ (emit.f, R2-PLACE)
+   IDN @ DB2 !   R2-PLACE
    \ a word between the initialised data and region 3, as c4lc leaves:
    \ the address just past the last initialised object is then never
    \ region 3's first, which c4rlink puts somewhere else (emit.f)
-   DB2 @ DN @ ALIGNUP + 1 CELLS + DB3 !
+   DB2 @ DN @ + ALIGNUP 1 CELLS + DB3 !
    DB2 @ FIX-REGION2
    0 TO off
    STN @ 0 ?DO

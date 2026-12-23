@@ -313,6 +313,30 @@ def main():
         out = m.cmd(f'su alice -c "sshd add -u root {PUB}"')
         check(out is not None and 'only root' in out,
               'sshd add -u root as alice: refused', f'add -u root: {out!r}')
+        # add -u must do the file work AS the target user: a symlink alice
+        # owns must not let root rewrite or hand her a file root can reach
+        # but she cannot (plan-users.md U6).
+        m.cmd('su alice -c "rm -f /home/alice/.ssh/authorized_keys; busybox ln -s /etc/shadow /home/alice/.ssh/authorized_keys"')
+        before = m.cmd('busybox ls -l /etc/shadow')
+        out = m.cmd(f'sshd add -u alice {PUB}')
+        check(out is not None and 'added' not in out,
+              'add -u alice, authorized_keys -> /etc/shadow: refused', f'symlink add: {out!r}')
+        after = m.cmd('busybox ls -l /etc/shadow; busybox grep -c ssh-ed25519 /etc/shadow')
+        check(before is not None and after is not None
+              and re.search(r'\broot\s+root\b', after) and '-rw-------' in after
+              and re.search(r'^0$', after, re.M),
+              '... /etc/shadow unchanged: root root 0600, no key written', f'before={before!r} after={after!r}')
+        m.cmd('su alice -c "rm -f /home/alice/.ssh/authorized_keys"')
+        # and ~/.ssh itself a symlink to /etc: add -u must not chmod it or
+        # plant a file there (plan-users.md U6, ~/.ssh -> /etc).
+        before2 = m.cmd('busybox ls -ld /etc')
+        m.cmd('su alice -c "rm -rf /home/alice/.ssh; busybox ln -s /etc /home/alice/.ssh"')
+        out = m.cmd(f'sshd add -u alice {PUB}')
+        after2 = m.cmd('busybox ls -ld /etc')
+        check(before2 is not None and after2 is not None and before2.strip() == after2.strip()
+              and 'added' not in (out or ''),
+              'add -u alice, ~/.ssh -> /etc: refused, /etc owner and mode unchanged', f'before={before2!r} after={after2!r} out={out!r}')
+        m.cmd('su alice -c "rm -f /home/alice/.ssh"')
     finally:
         m.off()
 

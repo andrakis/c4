@@ -539,7 +539,39 @@ static int options(char *line) {
 // key may do; the same key again with other options takes their place.
 // NAME's home from /etc/passwd into HOME (<= 256 bytes), uid as the result,
 // or -1 if there is no such user.  (plan-users.md U6)
-static int user_home(char *name, char *home) {
+// For `sshd add -u USER` run by root: do the file work in the user's home as
+// the user, not as root, so a symlink the user owns (~/.ssh or
+// authorized_keys -> /etc/shadow, say) cannot make root write or hand over a
+// file the user could not otherwise reach.  Switch the effective gid then
+// uid to the target (the real and saved ids stay root's, so root switches
+// back); set_eids(0, 0) restores.  (plan-users.md U6)
+extern int __c4ix_sys(int num, int a, int b, int c);
+// to_user: switch the effective gid, uid and supplementary groups to the
+// target for the file work, saving root's groups in keep[]/*nkeep.  The
+// groups matter: root's process keeps group 0 (task.c), which would else let
+// the user still reach a group-0, group-writable root file through a link.
+static int to_user(int uid, int gid, int *keep, int *nkeep) {
+    int w[3], n;
+    n = __c4ix_sys(SYS_CRED, CR_GETGROUPS, (int)keep, CR_NGROUPS);
+    *nkeep = n < 0 ? 0 : n;
+    if (__c4ix_sys(SYS_CRED, CR_SETGROUPS, (int)keep, 0) < 0) return 0 - 1;   // none while we are the user
+    w[0] = 0 - 1; w[1] = gid; w[2] = 0 - 1;
+    if (__c4ix_sys(SYS_CRED, CR_SETRESGID, (int)w, 0) < 0) return 0 - 1;
+    w[1] = uid;
+    if (__c4ix_sys(SYS_CRED, CR_SETRESUID, (int)w, 0) < 0) return 0 - 1;
+    return 0;
+}
+
+// to_root: euid then egid back to root, then root's saved supplementary groups.
+static void to_root(int *keep, int nkeep) {
+    int w[3];
+    w[0] = 0 - 1; w[1] = 0; w[2] = 0 - 1;
+    __c4ix_sys(SYS_CRED, CR_SETRESUID, (int)w, 0);
+    __c4ix_sys(SYS_CRED, CR_SETRESGID, (int)w, 0);
+    __c4ix_sys(SYS_CRED, CR_SETGROUPS, (int)keep, nkeep);
+}
+
+static int user_home(char *name, char *home, int *gid) {
     char buf[4096], *p, *q, *f[7];
     int len, i, nl, j;
     nl = ustrlen(name);
@@ -554,6 +586,7 @@ static int user_home(char *name, char *home) {
         if (f[0] && f[2] && f[5] && (int)ustrlen(f[0]) == nl && !ustrncmp(f[0], name, nl)) {
             for (j = 0; f[5][j] && j < 255; ++j) home[j] = f[5][j];
             home[j] = 0;
+            if (gid) *gid = f[3] ? uatoi(f[3]) : uatoi(f[2]);
             return uatoi(f[2]);
         }
     }
@@ -584,19 +617,21 @@ static int name_of_uid(int uid, char *name) {
 
 static int add(int argc, char **argv) {
     char line[512], tssh[320], tgt[320], home[256], *buf, *p, *q, *s, *blob, *key;
-    int k, fd, n, len, euid, tuid, k0;
+    int k, fd, n, len, euid, tuid, tgid, k0, asuser, rc, ngkeep;
+    int gkeep[CR_NGROUPS];
     euid = ugeteuid();
+    tgid = 0;
     // -u USER: whose keys.  root may add anyone's; a user only its own.
     k0 = 2;
     if (argc > 3 && !ustrcmp(argv[2], "-u")) {
-        if ((tuid = user_home(argv[3], home)) < 0) { ufprintf(STDERR, "%s: add: no user \"%s\" in /etc/passwd\n", me, argv[3]); return 1; }
+        if ((tuid = user_home(argv[3], home, &tgid)) < 0) { ufprintf(STDERR, "%s: add: no user \"%s\" in /etc/passwd\n", me, argv[3]); return 1; }
         if (euid != 0 && euid != tuid) { ufprintf(STDERR, "%s: add -u %s: only root may add another user's key\n", me, argv[3]); return 1; }
         k0 = 4;
     } else if (euid == 0) {
         tuid = 0; ustrcpy(home, "/root");
     } else {
         char nm[200];
-        if (name_of_uid(euid, nm) < 0 || (tuid = user_home(nm, home)) < 0) { ufprintf(STDERR, "%s: add: cannot find your home in /etc/passwd\n", me); return 1; }
+        if (name_of_uid(euid, nm) < 0 || (tuid = user_home(nm, home, &tgid)) < 0) { ufprintf(STDERR, "%s: add: cannot find your home in /etc/passwd\n", me); return 1; }
     }
     ustrcpy(tssh, home); ustrcat(tssh, "/.ssh");
     ustrcpy(tgt, tssh); ustrcat(tgt, "/authorized_keys");
@@ -616,8 +651,7 @@ static int add(int argc, char **argv) {
         key = line + k;
         while (*key == ' ' || *key == 9) ++key;
     }
-    // ssh-ed25519, then the key's 68 characters of base64, which begin as
-    // every ed25519 key's do
+    // ssh-ed25519, then the key's 68 characters of base64
     blob = key + 12;
     n = 0;
     while (b64(blob[n])) ++n;
@@ -626,13 +660,20 @@ static int add(int argc, char **argv) {
         ufprintf(STDERR, "  EdDSA, Ed25519, the box \"Public key for pasting into OpenSSH authorized_keys file\")\n");
         return 1;
     }
-    umkdir(home); umkdir(tssh);
-    if (tuid != 0) uchown(tssh, tuid, tuid, 0);
-    uchmod(tssh, 0700);
-    buf = (char *)malloc(BIG);
+    (void) n;
+    // The file work below is done as the target user when root adds for
+    // someone else, so a symlink that user owns cannot aim it at a file root
+    // can reach but the user cannot.  Her own files are then already hers, so
+    // no chown is needed.  One exit (goto done) restores root's ids.
+    asuser = (euid == 0 && tuid != 0);
+    if (asuser && to_user(tuid, tgid, gkeep, &ngkeep) < 0) { to_root(gkeep, ngkeep); ufprintf(STDERR, "%s: add -u: cannot act as %s to add safely\n", me, argv[3]); return 1; }
+    rc = 0;    /* 0 added, 1 already there, 2 options replaced, <0 error */
+    buf = 0;
+    umkdir(home); umkdir(tssh); uchmod(tssh, 0700);
+    if (!(buf = (char *)malloc(BIG))) { rc = 0 - 1; goto done; }
     len = uslurp(tgt, buf, BIG);
     if (len < 0) len = 0;
-    if (len >= BIG) { ufprintf(STDERR, "%s: %s is too long to add to\n", me, tgt); free(buf); return 1; }
+    if (len >= BIG) { rc = 0 - 2; goto done; }
     buf[len] = 0;
     // a line with the same 68 characters: the same key
     p = buf;
@@ -642,43 +683,40 @@ static int add(int argc, char **argv) {
         s = p;
         while (s + 68 <= q && (ustrncmp(s, blob, 68) || (s > p && b64(s[0 - 1])) || b64(s[68]))) ++s;
         if (s + 68 <= q) {
-            // its options and type, up to the key, as this line's
-            if (s - p == blob - line && !ustrncmp(p, line, s - p)) {
-                uprintf("%s: that key is already in %s\n", me, tgt);
-                free(buf);
-                return 0;
-            }
+            if (s - p == blob - line && !ustrncmp(p, line, s - p)) { rc = 1; goto done; }
             // other options: the line in its place
-            if ((fd = uopen(tgt, O_WR | O_CREATE | O_TRUNCATE)) < 0) { ufprintf(STDERR, "%s: cannot write %s\n", me, tgt); free(buf); return 1; }
+            if ((fd = uopen(tgt, O_WR | O_CREATE | O_TRUNCATE)) < 0) { rc = 0 - 3; goto done; }
             write(fd, buf, p - buf);
             write(fd, line, ustrlen(line));
             if (*q) write(fd, q, len - (q - buf));
             else write(fd, "\n", 1);
             uclose(fd);
-            free(buf);
-            if (tuid != 0) uchown(tgt, tuid, tuid, 0);
             uchmod(tgt, 0600);
-            uprintf("%s: that key was already in %s: its line now has %s\n", me, tgt, key == line ? "no options" : "these options");
-            keep();
-            return 0;
+            rc = 2;
+            goto done;
         }
         p = *q ? q + 1 : q;
     }
-    if ((fd = uopen(tgt, O_WR | O_CREATE)) < 0) { ufprintf(STDERR, "%s: cannot write %s\n", me, tgt); free(buf); return 1; }
+    if ((fd = uopen(tgt, O_WR | O_CREATE)) < 0) { rc = 0 - 3; goto done; }
     ulseek(fd, 0, 2);
     if (len > 0 && buf[len - 1] != '\n') write(fd, "\n", 1);
     write(fd, line, ustrlen(line));
     write(fd, "\n", 1);
     uclose(fd);
-    free(buf);
-    if (tuid != 0) uchown(tgt, tuid, tuid, 0);
     uchmod(tgt, 0600);
-    (void) n;
-    uprintf("%s: the key is added to %s%s\n", me, tgt, key == line ? "" : ", with its options");
+    rc = 0;
+done:
+    if (buf) free(buf);
+    if (asuser) to_root(gkeep, ngkeep);
+    if (rc == 0 - 2) { ufprintf(STDERR, "%s: %s is too long to add to\n", me, tgt); return 1; }
+    if (rc == 0 - 3) { ufprintf(STDERR, "%s: cannot write %s (is it, ~/.ssh or the home a symlink, or not yours?)\n", me, tgt); return 1; }
+    if (rc < 0) { ufprintf(STDERR, "%s: add: out of memory\n", me); return 1; }
+    if (rc == 1) { uprintf("%s: that key is already in %s\n", me, tgt); return 0; }
+    if (rc == 2) uprintf("%s: that key was already in %s: its line now has %s\n", me, tgt, key == line ? "no options" : "these options");
+    else uprintf("%s: the key is added to %s%s\n", me, tgt, key == line ? "" : ", with its options");
     keep();
     return 0;
 }
-
 // sshd client: this machine's own key for dbclient, which looks for it
 // at ~/.ssh/id_dropbear; made here, from this machine's random numbers,
 // if it has none. Its public line is printed, and kept beside it (.pub),

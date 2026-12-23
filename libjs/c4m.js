@@ -214,7 +214,7 @@ export class Machine {
     x = x | 0;
     if ((x & 3) === 0 && x >= 0x1000) {
       if (this.inGuard(x, 4)) return this.guardHit(x, 4, false, 0);
-      if (this.wpr !== null) this.dbg.wacc(this, x, 4, 2, 0);
+      if (this.wpr) this.dbg.wacc(this, x, 4, 2, 0);
       return this.i32[x >> 2] | 0;
     }
     if (this.smp && x >= LOCAL_BASE && x < LOCAL_END && (x & 3) === 0) return this.local[(x - LOCAL_BASE) >> 2] | 0;
@@ -227,7 +227,7 @@ export class Machine {
     x = x | 0;
     if ((x & 3) === 0 && x >= 0x1000) {
       if (this.inGuard(x, 4)) { this.guardHit(x, 4, true, v); return; }
-      if (this.wpw !== null) this.dbg.wacc(this, x, 4, 1, 0);
+      if (this.wpw) this.dbg.wacc(this, x, 4, 1, 0);
       this.i32[x >> 2] = v;
       return;
     }
@@ -242,7 +242,7 @@ export class Machine {
     x = x | 0;
     if (x >= 0x1000) {
       if (this.inGuard(x, 1)) return this.guardHit(x, 1, false, 0);
-      if (this.wpr !== null) this.dbg.wacc(this, x, 1, 2, 0);
+      if (this.wpr) this.dbg.wacc(this, x, 1, 2, 0);
       return (this.u8[x] << 24) >> 24;
     }
     if (this.smp && x >= LOCAL_BASE && x < LOCAL_END) return (this.localU8[x - LOCAL_BASE] << 24) >> 24;
@@ -263,7 +263,7 @@ export class Machine {
     x = x | 0;
     if (x >= 0x1000) {
       if (this.inGuard(x, 1)) { this.guardHit(x, 1, true, v); return; }
-      if (this.wpw !== null) this.dbg.wacc(this, x, 1, 1, 0);
+      if (this.wpw) this.dbg.wacc(this, x, 1, 1, 0);
       this.u8[x] = v;
       return;
     }
@@ -334,14 +334,14 @@ export class Machine {
   swapWr8(slot, off, v) { if (this.dev.swapWr8) this.dev.swapWr8(slot, off, v); }
   kld8(x) {
     const p = this.kpa(x);
-    if (p >= 0 && this.wpr !== null) this.dbg.wacc(this, p, 1, 2, 0);
+    if (p >= 0 && this.wpr) this.dbg.wacc(this, p, 1, 2, 0);
     if (p >= 0) return (this.u8[p] << 24) >> 24;
     const s = this.kswap(x);
     return s < 0 ? 0 : (this.swapRd8(s, x & 4095) << 24) >> 24;
   }
   kst8(x, v) {
     const p = this.kpa(x);
-    if (p >= 0 && this.wpw !== null) this.dbg.wacc(this, p, 1, 1, 0);
+    if (p >= 0 && this.wpw) this.dbg.wacc(this, p, 1, 1, 0);
     if (p >= 0) { this.u8[p] = v; return; }
     const s = this.kswap(x);
     if (s >= 0) this.swapWr8(s, x & 4095, v & 255);
@@ -352,12 +352,12 @@ export class Machine {
       return this.kswap(x) < 0 ? 0
         : (this.kld8(x) & 255) | ((this.kld8(x + 1) & 255) << 8) | ((this.kld8(x + 2) & 255) << 16) | (this.kld8(x + 3) << 24);
     }
-    if ((p & 3) === 0) { if (this.wpr !== null) this.dbg.wacc(this, p, 4, 2, 0); return this.i32[p >> 2] | 0; }
+    if ((p & 3) === 0) { if (this.wpr) this.dbg.wacc(this, p, 4, 2, 0); return this.i32[p >> 2] | 0; }
     return (this.kld8(x) & 255) | ((this.kld8(x + 1) & 255) << 8) | ((this.kld8(x + 2) & 255) << 16) | (this.kld8(x + 3) << 24);
   }
   kst32(x, v) {
     const p = this.kpa(x);
-    if (p >= 0 && (p & 3) === 0) { if (this.wpw !== null) this.dbg.wacc(this, p, 4, 1, 0); this.i32[p >> 2] = v; return; }
+    if (p >= 0 && (p & 3) === 0) { if (this.wpw) this.dbg.wacc(this, p, 4, 1, 0); this.i32[p >> 2] = v; return; }
     if (p < 0 && this.kswap(x) < 0) return;
     for (let k = 0; k < 4; k++) this.kst8(x + k, v >> (8 * k));
   }
@@ -381,7 +381,7 @@ export class Machine {
       const d = this.ld32(sp + 8), v = this.ld32(sp + 4) & 0xff, n = this.ld32(sp);
       for (let k = 0; k < n;) {
         const x = (d + k) >>> 0, r = run(x, x, n - k), p = this.kaddr(x);
-        if (p >= 0x1000 && p + r <= u8.length) { if (this.wpw !== null) this.dbg.wrange(this, p, r, 1, 1); u8.fill(v, p, p + r); }
+        if (p >= 0x1000 && p + r <= u8.length) { if (this.wpw) this.dbg.wrange(this, p, r, 1, 1); u8.fill(v, p, p + r); }
         else for (let j = 0; j < r; j++) this.st8(x + j, v);   // a page put out: the host's copy
         k += r;
       }
@@ -406,8 +406,8 @@ export class Machine {
         const x = (d + k) >>> 0, y = (s + k) >>> 0, r = run(x, y, n - k);
         const pd = this.kaddr(x), ps = this.kaddr(y);
         if (pd >= 0x1000 && ps >= 0 && pd + r <= u8.length && ps + r <= u8.length) {
-          if (this.wpw !== null) this.dbg.wrange(this, pd, r, 1, 2);
-          if (this.wpr !== null) this.dbg.wrange(this, ps, r, 2, 2);
+          if (this.wpw) this.dbg.wrange(this, pd, r, 1, 2);
+          if (this.wpr) this.dbg.wrange(this, ps, r, 2, 2);
           u8.copyWithin(pd, ps, ps + r);
         }
         else for (let j = 0; j < r; j++) this.st8(x + j, this.ld8(y + j));
@@ -431,7 +431,7 @@ export class Machine {
     const d = this.dev;
     // a debugger that catches it stops after the access instead, which is
     // dropped; the halt waits for the machine to run on (dbg.js caught)
-    if (this.dbg !== null && this.dbg.catching(this, 'guard')) {
+    if (this.dbg && this.dbg.catching(this, 'guard')) {
       this.dbg.caught(this, 'guard', x, () => { this.guardHit(x, n, write, v, op, from); return STOP.HALT; });
       return 0;
     }
@@ -470,7 +470,7 @@ export class Machine {
   romStore(x, v) {
     this.romStores = (this.romStores | 0) + 1;
     const dev = this.dev;
-    if (this.dbg !== null && this.dbg.catching(this, 'rom')) this.dbg.caught(this, 'rom', x, null);
+    if (this.dbg && this.dbg.catching(this, 'rom')) this.dbg.caught(this, 'rom', x, null);
     if (dev.romReported) return;
     dev.romReported = true;
     const hex = n => '0x' + ((n >>> 0).toString(16).toUpperCase().padStart(8, '0'));
@@ -717,9 +717,9 @@ export class Machine {
         dev.diskFd = this.ld32(sp + 8);
         dev.diskAddr = buf;
         let r;
-        if (this.dbg !== null) { this.dbg.how = 4; this.dbg.howArg = 0; }
+        if (this.dbg) { this.dbg.how = 4; this.dbg.howArg = 0; }
         try { r = isRom(buf, len) ? this.romRead(len) : dev.diskRead(len) | 0; }
-        finally { dev.diskFd = fd0; dev.diskAddr = addr0; if (this.dbg !== null) this.dbg.how = 0; }
+        finally { dev.diskFd = fd0; dev.diskAddr = addr0; if (this.dbg) this.dbg.how = 0; }
         if (r === -2) return this.blockedRead();
         this.a = r;
         return STOP.BUDGET;
@@ -764,7 +764,7 @@ export class Machine {
         const d = this.ld32(sp + 8), v = this.ld32(sp + 4), n = this.ld32(sp);
         if (n > 0) {
           if (this.inGuard(d, n)) return this.guardRange(OP.MSET, d, n, true);
-          if (this.wpw !== null) this.dbg.wrange(this, d, n, 1, 1);
+          if (this.wpw) this.dbg.wrange(this, d, n, 1, 1);
           if (d >= 0x1000) this.u8.fill(v & 0xff, d, d + n);
           else for (let k = 0; k < n; k++) this.st8(d + k, v);
         }
@@ -779,7 +779,7 @@ export class Machine {
         const u8 = this.u8;
         if (n > 0 && this.inGuard(p, n)) return this.guardRange(OP.MCMP, p, n, false);
         if (n > 0 && this.inGuard(q, n)) return this.guardRange(OP.MCMP, q, n, false);
-        if (this.wpr !== null) { this.dbg.wrange(this, p, n, 2, 3); this.dbg.wrange(this, q, n, 2, 3); }
+        if (this.wpr) { this.dbg.wrange(this, p, n, 2, 3); this.dbg.wrange(this, q, n, 2, 3); }
         let r = 0;
         for (let k = 0; k < n; k++) {
           const x = (u8[p + k] | 0) - (u8[q + k] | 0);
@@ -796,8 +796,8 @@ export class Machine {
           const u8 = this.u8;
           if (this.inGuard(s, n)) return this.guardRange(OP.MCPY, s, n, false);
           if (this.inGuard(d, n)) return this.guardRange(OP.MCPY, d, n, true);
-          if (this.wpw !== null) this.dbg.wrange(this, d, n, 1, 2);
-          if (this.wpr !== null) this.dbg.wrange(this, s, n, 2, 2);
+          if (this.wpw) this.dbg.wrange(this, d, n, 1, 2);
+          if (this.wpr) this.dbg.wrange(this, s, n, 2, 2);
           // Forward, byte by byte, when the ranges overlap that way --
           // what c4bb's microcode and a naive memcpy do. Otherwise a
           // block copy.
@@ -931,7 +931,7 @@ export class Machine {
       }
       case OP.DBG:
         // the host's debugger takes it, if it catches DBG (dbg.js)
-        if (this.dbg !== null && this.dbg.catching(this, 'dbg')) { this.dbg.caught(this, 'dbg', this.pc - 4, null); return STOP.BUDGET; }
+        if (this.dbg && this.dbg.catching(this, 'dbg')) { this.dbg.caught(this, 'dbg', this.pc - 4, null); return STOP.BUDGET; }
         this.trap(TRAP.DEBUG, 0, this.trapHandler);
         return STOP.BUDGET;
     }
@@ -1014,7 +1014,7 @@ export class Machine {
   nullJump(pc) {
     // caught: the stop is at the jump's target, before it runs; the halt
     // waits for the machine to run on (dbg.js caught)
-    if (this.dbg !== null && this.dbg.catching(this, 'wild')) {
+    if (this.dbg && this.dbg.catching(this, 'wild')) {
       this.pc = pc;
       this.dbg.caught(this, 'wild', pc, () => this.nullJump(pc));
       return STOP.BUDGET;
@@ -1035,7 +1035,7 @@ export class Machine {
 
   tlevWedge(pc) {
     // caught: the stop is at the TLEV, before it runs again
-    if (this.dbg !== null && this.dbg.catching(this, 'tlev')) {
+    if (this.dbg && this.dbg.catching(this, 'tlev')) {
       this.pc = pc;
       this.dbg.caught(this, 'tlev', pc, () => this.tlevWedge(pc));
       return STOP.BUDGET;

@@ -116,7 +116,7 @@ export class ParCore {
         const t = m.ld32(sp + 8), e = m.ld32(sp + 4), v = m.ld32(sp), pa = m.vm ? m.mmu.phys32(t) : t;
         if (pa >= 0 && aligned(pa)) {
           // a watched word (dbg.js): the write it is about to make, if it will
-          if (m.wpw !== null && Atomics.load(i32, pa >> 2) === e) m.dbg.wacc(m, pa, 4, 1, 10);
+          if (m.wpw && Atomics.load(i32, pa >> 2) === e) m.dbg.wacc(m, pa, 4, 1, 10);
           m.a = Atomics.compareExchange(i32, pa >> 2, e, v);
         }
         else { const o = m.ld32(t); if (o === e) m.st32(t, v); m.a = o; }
@@ -124,13 +124,13 @@ export class ParCore {
       }
       case OP.XCHG: {
         const t = m.ld32(sp + 4), v = m.ld32(sp), pa = m.vm ? m.mmu.phys32(t) : t;
-        if (pa >= 0 && aligned(pa)) { if (m.wpw !== null) m.dbg.wacc(m, pa, 4, 1, 10); m.a = Atomics.exchange(i32, pa >> 2, v); }
+        if (pa >= 0 && aligned(pa)) { if (m.wpw) m.dbg.wacc(m, pa, 4, 1, 10); m.a = Atomics.exchange(i32, pa >> 2, v); }
         else { const o = m.ld32(t); m.st32(t, v); m.a = o; }
         return STOP.BUDGET;
       }
       case OP.FADD: {
         const t = m.ld32(sp + 4), d = m.ld32(sp), pa = m.vm ? m.mmu.phys32(t) : t;
-        if (pa >= 0 && aligned(pa)) { if (m.wpw !== null) m.dbg.wacc(m, pa, 4, 1, 10); m.a = Atomics.add(i32, pa >> 2, d); }
+        if (pa >= 0 && aligned(pa)) { if (m.wpw) m.dbg.wacc(m, pa, 4, 1, 10); m.a = Atomics.add(i32, pa >> 2, d); }
         else { const o = m.ld32(t); m.st32(t, (o + d) | 0); m.a = o; }
         return STOP.BUDGET;
       }

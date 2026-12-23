@@ -60,7 +60,7 @@ export const setOsAccel = on => { Atomics.store(osSwitch, 0, on ? 1 : 0); };
 // keeps its own page, so two streams read in turn do not evict each other.
 // While the debugger watches memory (dbg.js), every byte goes the
 // machine's way, which looks at the watchpoints.
-const watched = m => m.wpw !== null || m.wpr !== null;
+const watched = m => !!(m.wpw || m.wpr);
 function reader(m) {
   const u8 = m.u8;
   if (watched(m)) return x => m.ld8(x) & 255;
@@ -233,7 +233,7 @@ export function accel(m, op) {
   const mod = r >= 0 ? mods[r >> 8] : undefined;
   const f = mod && mod.ops[r & 255];
   if (typeof f !== 'function') return -1;
-  if (m.dbg !== null) {
+  if (m.dbg) {
     // what a watchpoint sees it write is the accelerator's (dbg.js HOW.ACCEL)
     m.dbg.how = 9; m.dbg.howArg = op;
     try { m.a = f(m) | 0; } finally { m.dbg.how = 0; }

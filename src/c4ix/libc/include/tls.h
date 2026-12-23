@@ -85,4 +85,33 @@ const char *tls_peer_cert_hash(struct tls *t);
 // no-date, bad-certificate), or 0 when it wasn't
 const char *tls_cert_refusal(struct tls *t);
 
+// C4IX's own, for a program that runs BearSSL's engine itself (curl's
+// vtls/bearssl.c, ports/curl): libtls's choices on a client context of the
+// program's own, so that it has what tls_connect has -- C4IX's accelerated
+// primitives, the roots read as tls_config says and decoded only when a
+// certificate names one, the checks of the chain, the name and the dates,
+// TLS 1.2 with libtls's suites, and X25519 first among the curves.
+//   x = calloc(1, tls_c4_x509_size());   // kept as long as cc
+//   if (tls_c4_client_setup(&cc, x, cfg, 0, buf, sizeof buf) < 0)
+//       puts(tls_config_error(cfg));
+//   ... the program's own settings (ALPN, a session) ...
+//   br_ssl_client_reset(&cc, host, resume); tls_c4_client_started(&cc);
+//   ... the engine run by the program ...
+//   tls_c4_refusal(x, br_ssl_engine_last_error(&cc.eng));   // why, or 0
+//   tls_c4_x509_free(x); free(x);
+// FLAGS turn checks off for this context alone, as tls_config_insecure_*
+// does for every one of its config's.
+#define TLS_C4_NOVERIFYCERT 1
+#define TLS_C4_NOVERIFYNAME 2
+#define TLS_C4_NOVERIFYTIME 4
+#ifdef BR_BEARSSL_H__
+struct tls_c4_x509;
+size_t tls_c4_x509_size(void);
+int tls_c4_client_setup(br_ssl_client_context *cc, struct tls_c4_x509 *x, struct tls_config *c,
+                        int flags, unsigned char *buf, size_t len);
+void tls_c4_client_started(br_ssl_client_context *cc);
+const char *tls_c4_refusal(struct tls_c4_x509 *x, int err);
+void tls_c4_x509_free(struct tls_c4_x509 *x);
+#endif
+
 #endif

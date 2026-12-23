@@ -202,3 +202,4 @@ libjs/or1k/sysroot
 /.mc/
 /.vim/
 /.zlib/
+/.curl/

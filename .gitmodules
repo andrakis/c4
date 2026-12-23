@@ -118,3 +118,8 @@
 	url = git@github.com:andrakis/c4-zlib.git
 	branch = c4
 	update = none
+[submodule "curl"]
+	path = ports/curl
+	url = git@github.com:andrakis/c4-curl.git
+	branch = c4
+	update = none

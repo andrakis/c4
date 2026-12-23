@@ -1620,7 +1620,8 @@ creates the `init` task and calls `sched_run`.
 tree: directories, a lazy file for each host file (10.8), and
 `hostdir(PREFIX)` entries for the games. The manifest's `ARCHIVES` line
 names `c4ix-root.tgz`, which vfsload hands to `persist boot` in the
-background (`DEV_ARCHIVES`, `c4ix-dev.tgz`, with init's `--dev`): it
+background (`DEV_ARCHIVES`, with init's `--dev`: it and `c4ix-dev.tar`,
+`/build`, whose files are lazy spans of it on the disk): it
 unpacks the root archive -- what cc needs, since 2026-12-18 (docs/c4ix-design.md,
 "The minimal root archive"); /usr's sources are lazy files of the disk's
 own -- (or, on a drive that keeps it, makes

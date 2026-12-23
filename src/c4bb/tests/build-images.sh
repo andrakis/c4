@@ -986,7 +986,7 @@ fi
 # these come after every source, objects before the libraries made from
 # them, and libraries before what links them. (In the same archive, not
 # a second one: vfsload unpacks each archive in its own task, at once.)
-say "the C4IX root archives, c4ix-root.tgz (minimal) and c4ix-dev.tgz (the whole tree)"
+say "the C4IX root archives, c4ix-root.tgz (minimal) and c4ix-dev.tar (/build, for init --dev)"
 ROOT=.c4bb_ix_root
 rm -rf $ROOT
 mkdir -p $ROOT/usr/lib $ROOT/usr/include
@@ -1024,17 +1024,23 @@ BUILT=$(cd $ROOT && {
 # and vfsload gives c4ix-root.tgz.date to the kernel (SYS_CLOCK 3), which
 # dates the system's lazy files by it: they have no time of their own.
 IMAGE_DATE=$(bash src/c4bb/tests/image-date.sh)
-# Two archives of this tree (plan-minroot). c4ix-dev.tgz is all of it, as
-# the one root archive was until 2026-12-18: init --dev boots with it
-# (DEV_ARCHIVES), and tools/c4ixtree.py cuts the src, devel and build
-# packages from it. c4ix-root.tgz, what every other boot unpacks, is the
-# minimal part: what cc needs (/usr/include, /usr/lib's static libraries),
-# /usr's README.md and LICENSE, and the examples the headers name -- half
-# a megabyte, where the whole is 33, which a 64 MB machine with no MMU and
-# no drive 1 could not hold. Its directories by name (--no-recursion), then
-# what is under each.
-tar --format=ustar --sort=name --mtime=@$IMAGE_DATE --owner=0 --group=0 --numeric-owner \
-    -C $ROOT -cf - usr --no-recursion $BUILT | gzip -9n > $DISK/c4ix-dev.tgz
+# Two archives of this tree (plan-minroot, plan-devarch). c4ix-root.tgz,
+# what every boot unpacks, is the minimal part: what cc needs
+# (/usr/include, /usr/lib's static libraries), /usr's README.md and
+# LICENSE, and the examples the headers name -- half a megabyte, where
+# the whole is 35, which a 64 MB machine with no MMU and no drive 1 could
+# not hold. Its directories by name (--no-recursion), then what is under
+# each. c4ix-dev.tar is /build, in the order above, a plain tar: init
+# --dev boots with both (DEV_ARCHIVES), and its /usr is the disk's lazy
+# usr/ (below), so the whole tree is there. persist does not unpack it:
+# each file is read from its span of the tar on the disk, where it is
+# (persist.c, boot), so a --dev boot costs no more as the tree grows,
+# where inflating the whole tree (c4ix-dev.tgz until 2026-12-24) took 3e9
+# cycles and 35 MB of RAM. tools/c4ixtree.py cuts the build package from
+# it, and src and devel from usr/.
+tar --format=ustar --mtime=@$IMAGE_DATE --owner=0 --group=0 --numeric-owner \
+    -C $ROOT -cf $DISK/c4ix-dev.tar --no-recursion $BUILT
+rm -f $DISK/c4ix-dev.tgz $DISK/c4ix-dev.tgz.id $DISK/c4ix-dev.tgz.date
 MINDIRS=usr
 MINALL="usr/include usr/lib"
 for m in usr/README.md usr/LICENSE; do [ -f $ROOT/$m ] && MINALL="$MINALL $m"; done
@@ -1044,8 +1050,8 @@ tar --format=ustar --sort=name --mtime=@$IMAGE_DATE --owner=0 --group=0 --numeri
 # Each one's id, which C4IX's persist keeps with its unpacked copy on
 # drive 1: a boot whose archive has the same id unpacks that copy, not this
 # (src/c4ix/user/persist.c); and its date, the image's, which vfsload gives
-# the kernel from whichever of the two it unpacks
-for a in c4ix-root c4ix-dev; do
+# the kernel (the first archive's, so a --dev boot's too)
+for a in c4ix-root; do
     echo $IMAGE_DATE > $DISK/$a.tgz.date
     sha256sum $DISK/$a.tgz | cut -c1-16 > $DISK/$a.tgz.id
 done
@@ -1064,7 +1070,7 @@ rm -rf $DISK/usr/include $DISK/usr/lib
 rm -rf $ROOT
 # What a boot of this disk is made of, as packages: every component the
 # installer offers here (c4ix-components.txt) but build, which only
-# c4ix-dev.tgz has. pkg counts each as installed when something depends on
+# c4ix-dev.tar has. pkg counts each as installed when something depends on
 # it (pkg.c, provided): `pkg install build` installs build, not base and the
 # kernel again. c4pc's disk.tar has no usr/, and says src no more (Makefile)
 { echo "# c4ix-provides.txt: the packages a boot of this disk is made of (pkg.c, provided)"

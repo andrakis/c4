@@ -431,8 +431,8 @@ at all. 0 means not known.
     compares with the copy it keeps on drive 1.
   - **The builds** (build-images.sh, disk64.sh) set it as the root
     archive's tar mtimes, and write it beside the archive as
-    `c4ix-root.tgz.date` (and `c4ix-dev.tgz.date`, the same date, for
-    init `--dev`: vfsload reads the one beside what it unpacks).
+    `c4ix-root.tgz.date` (vfsload reads the one beside the first archive
+    it hands persist, which is `c4ix-root.tgz` for init `--dev` too).
   - **At boot,** vfsload reads that file before it makes any lazy file, and
     gives the date to the kernel with `uclock(3, {date, 0})`.
   - **stat** gives the date as all three times (`ST_WTIME`, `ST_ATIME`,

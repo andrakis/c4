@@ -243,7 +243,7 @@ check(/entries left on the host until first use/.test(consoleText()) && files.fe
 // archive brings: let its background unpack (task 4) finish first
 typeBytes(vm, new TextEncoder().encode('wait 4\n'));
 check(until(() => consoleText().includes('[4] done (0)'), 3000) &&
-  /persist: c4ix-dev\.tgz: \d+ files, unpacked onto drive 1 and read from there/.test(consoleText()),
+  /persist: c4ix-root\.tgz: \d+ files, unpacked onto drive 1 and read from there/.test(consoleText()),
   'the root archive unpacks in the background, onto drive 1, and is read from there',
   consoleText().split('\n').filter(l => /persist|\[4\]/.test(l)).join(' | '));
 // No screen saver: headless, an idle machine covers its five minutes

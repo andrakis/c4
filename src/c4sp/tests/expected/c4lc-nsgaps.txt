@@ -15,3 +15,5 @@ frames 2 x 7: 693, count 14, a row 7
 last 106
 fixedrows 60
 loops 4353100
+logged: logged 6 3, logged logged
+logged 6

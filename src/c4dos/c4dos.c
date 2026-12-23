@@ -83,12 +83,16 @@ enum { RAMFD     = 1073741824 }; // pseudo-fd base, 2^30
 enum { WHANDLE   = 16 };     // files open for writing at once
 enum { WFD       = 1073745920 }; // write handles start here (create's answers): RAMFD + 4096
 enum { RAMSIZE   = 1048576 };// default RAM disk budget, SIZE= overrides
-enum { C4DOS_API_SLOTS = 40 }; // API table words (include/c4dos.h agrees)
+enum { C4DOS_API_SLOTS = 48 }; // API table words (include/c4dos.h agrees); 40 before v9
+enum { DRVREG = 8 };         // drivers' tables registered at once (v9, slot 36)
+enum { IDLEMAX = 4 };        // idle hooks (v9, slot 38)
+enum { UNLMAX = 4 };         // unload hooks (v9, slot 40)
+enum { IDLE_NAP = 10 };      // the longest nap between looks at the console while hooks wait (ms)
 enum { ARGVMAX  = 16 };
 enum { BATDEPTH = 4 };
 enum { DRVMAX   = 26 };      // A: to Z:, each with a current directory
 
-enum { VER_MAJOR = 0, VER_MINOR = 1 };
+enum { VER_MAJOR = 1, VER_MINOR = 1 };   // 1.0: the DOS before API v9; 1.1: v9, drivers that load (plan-c4dos-net.md)
 
 // ---- state (single-word globals only) ------------------------------------
 
@@ -1229,6 +1233,83 @@ char *g_tapbuf;          // a drained piece
 
 enum { INBUFMAX = 4096 };
 
+// ---- idle hooks (API v9) ----------------------------------------------------
+// A driver with work of its own while nobody calls it -- NET.SYS answering
+// a ping, sending a TCP segment again when its timer runs out -- asks for a
+// turn whenever DOS would otherwise wait (idle_add, slot 38). DOS waits in
+// one place, the console, so with a hook registered it reads the console
+// without blocking and runs the hooks between looks; a shell that keeps the
+// console itself (grin) runs them by calling idle() (slot 39) from its loop.
+// Each hook is called as its own image, in its own generation, with its
+// ctx, and answers how many ms it can wait before it wants another turn
+// (-1: it does not mind). idle() (slot 39) answers the least of those, -1
+// when no hook minds or there are none, so a shell that calls it each pass
+// (grin) naps as it would without drivers. At DOS's own prompt the nap is
+// that least, and IDLE_NAP at most, so a key is seen within IDLE_NAP.
+// Hooks never run inside a hook (g_idling): a hook that waits for
+// something by calling idle() itself gets -1.
+//
+// The nonblocking console is /dev/stdin opened with O_NONBLOCK (the disk
+// controller's DISK_FLAGS, libjs's devices.js and c4pc's dev.c alike): the
+// same keyboard queue and line discipline as fd 0, but a read with no line
+// yet answers -1 at once, and the end of input still answers 0. It needs
+// the clock (the nap, USLP, is the clock builds'), so the clockless build
+// has no idle loop at all, and registering a hook there changes nothing.
+enum { BB_FLAGS = 0x138, BB_NONBLOCK = 2048 };
+int *g_idle_fn;          // code address per hook, 0 free
+int *g_idle_ctx;         // ... its argument
+int *g_idle_img;         // ... the image that registered it
+int *g_idle_gen;         // ... that image's generation
+int g_idle_n;            // hooks registered
+int g_idling;            // the hooks are running
+int g_confd;             // the nonblocking console, -1 until a hook wants it
+
+// Run every hook once. Returns the least ms they can wait, -1 when none
+// minds (or none is there, or the hooks are running already).
+int idle_run () {
+  int i, r, best, oldimg, oldgen;
+  best = 0 - 1;
+  if (g_idling || !g_idle_n) return best;
+  g_idling = 1;
+  i = 0;
+  while (i < IDLEMAX) {
+    if (g_idle_fn[i]) {
+      oldimg = g_cur_img;
+      oldgen = gen_get();
+      g_cur_img = g_idle_img[i];
+      gen_set(g_idle_gen[i]);
+      r = invoke1((int *)g_idle_fn[i], g_idle_ctx[i]);
+      g_cur_img = oldimg;
+      gen_set(oldgen);
+      if (r >= 0 && (best < 0 || r < best)) best = r;
+    }
+    ++i;
+  }
+  g_idling = 0;
+  return best;
+}
+
+// The console's bytes, as read(0, buf, n) gives them; with hooks waiting,
+// the nonblocking console, the hooks run while no line has come.
+int con_read (char *buf, int n) {
+#if C4DOS_CLOCK
+  int k, ms;
+  if (g_idle_n && g_confd >= 0 && !g_idling) {
+    k = 0 - 1;
+    while (k == 0 - 1) {
+      k = read(g_confd, buf, n);
+      if (k == 0 - 1) {
+        ms = idle_run();
+        if (ms < 0 || ms > IDLE_NAP) ms = IDLE_NAP;   // the keys: seen within IDLE_NAP
+        if (ms > 0) __c4_usleep(ms * 1000);
+      }
+    }
+    return k;
+  }
+#endif
+  return read(0, buf, n);
+}
+
 // n bytes to the real console. %.*s a run at a time, which every printf
 // in the family takes (c4bb's firmware formatter does too), and a NUL,
 // which would end a run, on its own. With the tap capturing, it is let
@@ -1269,7 +1350,7 @@ int con_get (char *buf, int n) {
       g_inpos = 0;
       if (g_inlen >= INBUFMAX) got = g_inlen;     // a line longer than the buffer
       else {
-        k = read(0, g_inbuf + g_inlen, INBUFMAX - g_inlen);
+        k = con_read(g_inbuf + g_inlen, INBUFMAX - g_inlen);
         if (k <= 0) got = g_inlen;                // end of input
         else g_inlen = g_inlen + k;
       }
@@ -1621,6 +1702,136 @@ int *g_imgs;             // the live handles, 0 = a free entry
                          // (g_cur_img, above: the image whose code DOS last called into)
 int g_refused;           // why the last img_load returned 0: a refusal
 
+// ---- drivers' tables, idle and unload hooks (API v9) -------------------------
+// A driver that loads (DEVICE=NET.SYS: dev_file, below) stays resident and
+// says what it offers by name, with a table of its own (drv_set, slot 36);
+// a program asks for it by that name (drv_get, 37): drv_get("NET") is the
+// network. idle_add (38) is above, with the console; unload_add (40) asks
+// to be told, fn(handle), before any image is unloaded, so that a driver
+// can let go of what that program held (its sockets). Whatever an image
+// registered goes when the image does (reg_drop, from img_free), so a
+// driver that refuses, or a program that registered and ended, leaves
+// nothing behind.
+int *g_reg_name;         // char * per table, 0 free (the registrant's own string)
+int *g_reg_tab;          // ... the table
+int *g_reg_img;          // ... the image that registered it
+int *g_unl_fn;           // unload hooks: code address, 0 free
+int *g_unl_img;          // ... the image that registered it
+int *g_unl_gen;          // ... its generation
+
+// image img's generation, 0 for DOS or without HEAP.SYS
+int img_gen_of (int img) {
+  if (!g_heapgen || !img) return 0;
+  return ((int *)img)[H_GEN];
+}
+
+int dos_api_drvset (char *name, int tab) {
+  int i, k;
+  if (!name || !name[0]) return 0 - 1;
+  k = 0 - 1;
+  i = 0;
+  while (i < DRVREG) {
+    if (g_reg_name[i] && cieq((char *)g_reg_name[i], name)) {
+      if (!tab) g_reg_name[i] = 0;
+      g_reg_tab[i] = tab;
+      g_reg_img[i] = g_cur_img;
+      return 0;
+    }
+    if (!g_reg_name[i] && k < 0) k = i;
+    ++i;
+  }
+  if (!tab || k < 0) return 0 - 1;
+  g_reg_name[k] = (int)name;
+  g_reg_tab[k] = tab;
+  g_reg_img[k] = g_cur_img;
+  return 0;
+}
+int dos_api_drvget (char *name) {
+  int i;
+  if (!name) return 0;
+  i = 0;
+  while (i < DRVREG) {
+    if (g_reg_name[i] && cieq((char *)g_reg_name[i], name)) return g_reg_tab[i];
+    ++i;
+  }
+  return 0;
+}
+// fn(ctx) whenever DOS waits; it answers the ms it can wait. Registering one
+// says the machine has the disk controller's DISK_FLAGS (every machine a
+// driver of devices runs on: libjs, c4pc, c4bb; not native c4m).
+int dos_api_idleadd (int fn, int ctx) {
+  int i;
+  if (!fn) return 0 - 1;
+  i = 0;
+  while (i < IDLEMAX && g_idle_fn[i]) ++i;
+  if (i >= IDLEMAX) return 0 - 1;
+  g_idle_fn[i] = fn;
+  g_idle_ctx[i] = ctx;
+  g_idle_img[i] = g_cur_img;
+  g_idle_gen[i] = img_gen_of(g_cur_img);
+  ++g_idle_n;
+#if C4DOS_CLOCK
+  if (g_confd < 0) {
+    *(int *)BB_FLAGS = BB_NONBLOCK;
+    g_confd = open("/dev/stdin", 0);
+    *(int *)BB_FLAGS = 0;
+    if (g_confd < 0) g_confd = 0 - 1;
+  }
+#endif
+  return 0;
+}
+int dos_api_idle () { return idle_run(); }
+int dos_api_unloadadd (int fn) {
+  int i;
+  if (!fn) return 0 - 1;
+  i = 0;
+  while (i < UNLMAX && g_unl_fn[i]) ++i;
+  if (i >= UNLMAX) return 0 - 1;
+  g_unl_fn[i] = fn;
+  g_unl_img[i] = g_cur_img;
+  g_unl_gen[i] = img_gen_of(g_cur_img);
+  return 0;
+}
+// image h is about to go: every other image's unload hook is told
+int unl_run (int h) {
+  int i, oldimg, oldgen;
+  i = 0;
+  while (i < UNLMAX) {
+    if (g_unl_fn[i] && g_unl_img[i] != h) {
+      oldimg = g_cur_img;
+      oldgen = gen_get();
+      g_cur_img = g_unl_img[i];
+      gen_set(g_unl_gen[i]);
+      invoke1((int *)g_unl_fn[i], h);
+      g_cur_img = oldimg;
+      gen_set(oldgen);
+    }
+    ++i;
+  }
+  return 0;
+}
+// image h has gone: what it registered goes with it
+int reg_drop (int h) {
+  int i;
+  if (!h) return 0;
+  i = 0;
+  while (i < DRVREG) {
+    if (g_reg_name[i] && g_reg_img[i] == h) { g_reg_name[i] = 0; g_reg_tab[i] = 0; g_reg_img[i] = 0; }
+    ++i;
+  }
+  i = 0;
+  while (i < IDLEMAX) {
+    if (g_idle_fn[i] && g_idle_img[i] == h) { g_idle_fn[i] = 0; --g_idle_n; }
+    ++i;
+  }
+  i = 0;
+  while (i < UNLMAX) {
+    if (g_unl_fn[i] && g_unl_img[i] == h) g_unl_fn[i] = 0;
+    ++i;
+  }
+  return 0;
+}
+
 int img_find (int h) {
   int i;
   i = 0;
@@ -1651,6 +1862,7 @@ int img_free (int *p) {
   if (p[H_CONS]) free((char *)p[H_CONS]);
   if (p[H_DES]) free((char *)p[H_DES]);
   gen_release(p[H_GEN]);
+  reg_drop((int)p);
   if ((i = img_find((int)p)) >= 0) g_imgs[i] = 0;
   free((char *)p);
   return 0;
@@ -1754,6 +1966,7 @@ int img_unload (int h) {
     if (g_imgs[i] && ((int *)g_imgs[i])[H_PARENT] == h) img_unload(g_imgs[i]);
     ++i;
   }
+  unl_run(h);
   i = 0;
   while (i < p[H_NDES]) { img_call(p, ((int *)p[H_DES])[i]); ++i; }
   file_close_img(h);
@@ -1807,7 +2020,7 @@ int get_line () {
       while (i < n) { g_inbuf[i] = g_inbuf[g_inpos + i]; ++i; }
       g_inlen = n;
       g_inpos = 0;
-      n = read(0, g_inbuf + g_inlen, INBUFMAX - g_inlen);
+      n = con_read(g_inbuf + g_inlen, INBUFMAX - g_inlen);
       if (n <= 0) {
         // EOF: hand back a final partial line if one is buffered
         if (!g_inlen) return 0;
@@ -3020,6 +3233,7 @@ int dev_clock () {
   drv_banner("CLOCK.SYS", "clock driver");
 #if C4DOS_CLOCK
   g_clock = 1;
+  g_api[15] = (int)&dos_api_time;     // now, not after CONFIG.SYS: a driver loaded below it may want the clock
   ms = __time();
   s = ms / 1000;
   drv_indent(); printf("installed: TIME, and the clock for programs (API slot 15)\n");
@@ -3138,8 +3352,54 @@ int dev_redir (char *p, char *e) {
   return 0;
 }
 
+// DEVICE=NAME [ARGS...] naming none of the drivers above: a driver of its
+// own, a .c4r image (DOS 6's DEVICE=C:\DOS\HIMEM.SYS), API v9. It is
+// loaded as any program is, DOS its parent, so nothing unloads it, and its
+// main is called with the line's words, NAME first: 0 says it is installed
+// and stays, anything else that it is not, and it is unloaded (having said
+// why itself, as the drivers above do). The words are in memory of DOS's
+// own that is never given back, so a driver may keep them. No such file:
+// DOS 6's "Bad or missing", as before.
+int dev_file (char *p, char *e, int line) {
+  char *s, *q; char **av; int n, i, ac, h, r, g, fd;
+  q = p + 7;
+  n = e - q;
+  g = gen_dos();
+  s = malloc(n + 1);
+  av = malloc(ARGVMAX * sizeof(char *));
+  gen_set(g);
+  if (!s || !av) { printf("c4dos: out of memory\n"); return 0; }
+  i = 0;
+  while (i < n) { s[i] = q[i]; ++i; }
+  s[n] = 0;
+  ac = 0;
+  q = s;
+  while (*q && ac < ARGVMAX - 1) {
+    while (*q == ' ' || *q == 9) ++q;
+    if (*q) {
+      av[ac++] = q;
+      while (*q && *q != ' ' && *q != 9) ++q;
+      if (*q) { *q = 0; ++q; }
+    }
+  }
+  av[ac] = 0;
+  if (!ac) return 0;
+  if ((fd = dos_open(av[0])) < 0) {
+    printf("Bad or missing %s\nError in CONFIG.SYS line %d\n", av[0], line);
+    return 0;
+  }
+  dos_close(fd);
+  if (!(h = img_load(av[0]))) {
+    if (!g_refused) printf("Error in CONFIG.SYS line %d\n", line);
+    return 0;
+  }
+  r = img_start(h, ac, av);
+  if (r) img_unload(h);
+  return 0;
+}
+
 int read_config () {
-  char *buf, *p, *e, *q; int fd, n, total, line;
+  char *buf, *p, *e; int fd, n, total, line;
   if (!scratch_need()) return 0;
   if ((fd = dos_open("config.sys")) < 0) return 0;
   total = 0;
@@ -3164,13 +3424,7 @@ int read_config () {
     else if (starts_ci(p, "DEVICE=DRIVES.SYS")) dev_drives(p, e);
     else if (starts_ci(p, "DEVICE=HEAP.SYS")) dev_heap();
     else if (starts_ci(p, "DEVICE=REDIR.SYS")) dev_redir(p, e);
-    else if (starts_ci(p, "DEVICE=")) {
-      // a driver C4DOS does not have: what DOS 6 said
-      q = p + 7;
-      printf("Bad or missing ");
-      while (q < e && *q != ' ' && *q != 9) { printf("%c", *q); ++q; }
-      printf("\nError in CONFIG.SYS line %d\n", line);
-    }
+    else if (starts_ci(p, "DEVICE=")) dev_file(p, e, line);   // a driver's file, or Bad or missing
     // FILES=, SHELL=: reserved, ignored
     while (*e && *e != 10) ++e;
     p = *e ? e + 1 : e;
@@ -3265,7 +3519,7 @@ int main (int argc, char **argv) {
   g_api[2] = 0;                                // filled after CONFIG.SYS
   g_api[3] = (int)&dos_api_write;
   g_api[4] = (int)&dos_api_close;
-  g_api[5] = 8;                                // API version
+  g_api[5] = 9;                                // API version
   g_api[6] = (int)&dos_api_open;
   g_api[7] = (int)&dos_api_read;
   g_api[8] = (int)&dos_api_rclose;
@@ -3288,6 +3542,34 @@ int main (int argc, char **argv) {
   g_api[25] = 0;
   g_api[26] = (int)&dos_api_gen;
   g_api[27] = (int)&dos_api_setgen;
+  // v9 (C4DOS 1.1): drivers that load, their tables by name, idle and
+  // unload hooks, and C4DOS's own version. Set before CONFIG.SYS, which
+  // is where drivers load and register.
+  if (!(g_reg_name = malloc(DRVREG * sizeof(int)))) { printf("c4dos: out of memory\n"); return 1; }
+  if (!(g_reg_tab  = malloc(DRVREG * sizeof(int)))) { printf("c4dos: out of memory\n"); return 1; }
+  if (!(g_reg_img  = malloc(DRVREG * sizeof(int)))) { printf("c4dos: out of memory\n"); return 1; }
+  if (!(g_idle_fn  = malloc(IDLEMAX * sizeof(int)))) { printf("c4dos: out of memory\n"); return 1; }
+  if (!(g_idle_ctx = malloc(IDLEMAX * sizeof(int)))) { printf("c4dos: out of memory\n"); return 1; }
+  if (!(g_idle_img = malloc(IDLEMAX * sizeof(int)))) { printf("c4dos: out of memory\n"); return 1; }
+  if (!(g_idle_gen = malloc(IDLEMAX * sizeof(int)))) { printf("c4dos: out of memory\n"); return 1; }
+  if (!(g_unl_fn   = malloc(UNLMAX * sizeof(int)))) { printf("c4dos: out of memory\n"); return 1; }
+  if (!(g_unl_img  = malloc(UNLMAX * sizeof(int)))) { printf("c4dos: out of memory\n"); return 1; }
+  if (!(g_unl_gen  = malloc(UNLMAX * sizeof(int)))) { printf("c4dos: out of memory\n"); return 1; }
+  memset(g_reg_name, 0, DRVREG * sizeof(int));
+  memset(g_reg_tab, 0, DRVREG * sizeof(int));
+  memset(g_reg_img, 0, DRVREG * sizeof(int));
+  memset(g_idle_fn, 0, IDLEMAX * sizeof(int));
+  memset(g_unl_fn, 0, UNLMAX * sizeof(int));
+  g_idle_n = 0;
+  g_idling = 0;
+  g_confd = 0 - 1;
+  g_api[36] = (int)&dos_api_drvset;
+  g_api[37] = (int)&dos_api_drvget;
+  g_api[38] = (int)&dos_api_idleadd;
+  g_api[39] = (int)&dos_api_idle;
+  g_api[40] = (int)&dos_api_unloadadd;
+  g_api[41] = VER_MAJOR;                       // data: C4DOS's version, 1.1
+  g_api[42] = VER_MINOR;
   g_sink_w = 0;
   g_sink_r = 0;
   g_sink_ctx = 0;

@@ -1,6 +1,7 @@
 // sys/socket.h -- BSD sockets over C4IX's network (src/c4ix/libc/net.c,
 // docs/c4pc-network.md N5). AF_INET only: TCP (SOCK_STREAM), UDP
-// (SOCK_DGRAM) and ICMP echo (SOCK_DGRAM or SOCK_RAW with IPPROTO_ICMP).
+// (SOCK_DGRAM) and ICMP echo (SOCK_DGRAM or SOCK_RAW with IPPROTO_ICMP);
+// and socketpair's AF_UNIX SOCK_STREAM pairs.
 // Linux's numbers throughout, so a program's constants mean here what they
 // mean there.
 
@@ -71,6 +72,9 @@ struct msghdr {
 };
 
 int socket(int domain, int type, int protocol);
+// two connected ends, sv[0] and sv[1]: AF_UNIX (AF_LOCAL) SOCK_STREAM alone,
+// with SOCK_NONBLOCK and SOCK_CLOEXEC (the kernel's two pipes, plan-socketpair)
+int socketpair(int domain, int type, int protocol, int *sv);
 int bind(int fd, struct sockaddr *addr, socklen_t len);
 int listen(int fd, int backlog);
 int accept(int fd, struct sockaddr *addr, socklen_t *len);

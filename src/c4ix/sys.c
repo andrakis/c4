@@ -1927,7 +1927,7 @@ static int sys_argsin(int num, int *u, int *k) {
     case SYS_ENVIRON:  return k[0] == 1 && uarg_vec(k + 1, 0 - 1, 0) < 0 ? 0 - 1 : 0;
     // what is written: so many words, or bytes
     case SYS_PIPE:     return UOK(uaccess(k[0], 2 * sizeof(int), 1));
-    case SYS_SOCKPAIR: return k[0] == SP_MAKE ? UOK(uaccess(k[1], 2 * sizeof(int), 1)) : 1;
+    case SYS_SOCKPAIR: return k[0] == SP_MAKE ? UOK(uaccess(k[1], 2 * sizeof(int), 1)) : 0;
     case SYS_FDPATH: case SYS_TASKARGS:
                        return UOK(k[2] > 0 && uaccess(k[1], k[2], 1));
     case SYS_TASKINFO: return UOK(uaccess(k[1], TASKINFO_WORDS * sizeof(int), 1));

@@ -30,7 +30,7 @@
 #include <sys/socket.h>
 
 static char buf[4096];
-char *self;
+char self[256];
 int forks = 1;
 
 static char *ename(int e) {
@@ -242,7 +242,7 @@ static void execs(int flags, char *what) {
     fflush(stdout);
     if ((pid = fork()) == 0) {
         close(sv[0]);
-        execlp(self, self, "child", fdn, (char *)0);
+        execl(self, "sptest", "child", fdn, (char *)0);
         _exit(9);
     }
     close(sv[1]);
@@ -262,7 +262,10 @@ static int child(char *fdn) {
 }
 
 int main(int argc, char **argv) {
-    self = argv[0];
+    // the program's own file, to exec: /proc/self/exe, on Linux and on
+    // C4IX, whose shell finds c4ix-sptest.c4r for "sptest"
+    memset(self, 0, sizeof(self));
+    if (readlink("/proc/self/exe", self, sizeof(self) - 1) < 0) strcpy(self, argv[0]);
     signal(SIGPIPE, SIG_IGN);
     if (argc > 2 && !strcmp(argv[1], "child")) return child(argv[2]);
     if (argc > 1 && !strcmp(argv[1], "nofork")) forks = 0;

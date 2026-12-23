@@ -793,6 +793,12 @@ float floorf(float x) { return (float)floor(x); }
 float ceilf(float x) { return (float)ceil(x); }
 float truncf(float x) { return (float)trunc(x); }
 float roundf(float x) { return (float)round(x); }
+// round's, made an integer (libsvgtiny's lroundf, plan-netsurf). Out of
+// range or not a number, C leaves the result unspecified: the cast's
+long lround(double x) { return (long)round(x); }
+long lroundf(float x) { return (long)round(x); }
+long long llround(double x) { return (long long)round(x); }
+long long llroundf(float x) { return (long long)round(x); }
 float fmodf(float x, float y) { return (float)fmod(x, y); }
 float expf(float x) { return (float)exp(x); }
 float logf(float x) { return (float)log(x); }

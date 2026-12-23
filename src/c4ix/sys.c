@@ -215,7 +215,7 @@ static int sys_pipewrite(struct task *t, int fd, struct file *f, char *buf, int 
         done = done + r;
         if (done >= len) return done;
         if (f->flags & C4IX_O_NONBLOCK) return done ? done : 0 - 1;
-        sys_block(f->vn, PIPE_WRITER);
+        sys_block(F_WVN(f), PIPE_WRITER);
         if (!(f = fd_get(t, fd))) return done ? done : 0 - 1;
     }
 }
@@ -391,7 +391,7 @@ static int sys_pipesteps(struct task *t, struct file *f, int *args, int *u) {
     args[2] = n - r;
     if (u != args) { u[1] = args[1]; u[2] = args[2]; }
     t->stepnext = args[1];
-    sys_block(f->vn, PIPE_WRITER);    // trap path: restarting
+    sys_block(F_WVN(f), PIPE_WRITER);    // trap path: restarting
     return 0;
 }
 
@@ -1927,6 +1927,7 @@ static int sys_argsin(int num, int *u, int *k) {
     case SYS_ENVIRON:  return k[0] == 1 && uarg_vec(k + 1, 0 - 1, 0) < 0 ? 0 - 1 : 0;
     // what is written: so many words, or bytes
     case SYS_PIPE:     return UOK(uaccess(k[0], 2 * sizeof(int), 1));
+    case SYS_SOCKPAIR: return k[0] == SP_MAKE ? UOK(uaccess(k[1], 2 * sizeof(int), 1)) : 0;
     case SYS_FDPATH: case SYS_TASKARGS:
                        return UOK(k[2] > 0 && uaccess(k[1], k[2], 1));
     case SYS_TASKINFO: return UOK(uaccess(k[1], TASKINFO_WORDS * sizeof(int), 1));
@@ -2078,6 +2079,11 @@ int sys_dispatch(int num, int *u) {
         if ((ns = sys_dup2(args[0], args[1])) >= 0 && t && (args[2] & C4IX_O_CLOEXEC)) FDT(t)->fdcloexec[ns] = 1;
         return ns;
     case SYS_PIPE:     return sys_pipe2((int *)args[0], args[1]);
+    case SYS_SOCKPAIR:
+        if (args[0] == SP_MAKE) return t ? vfs_sockpair(t, (int *)args[1], args[2]) : -1;
+        if (!t || !(f = fd_get(t, args[1]))) return -1;
+        if (args[0] == SP_IS) return !f->vn->spair ? 0 : f->wvn ? 1 : 2;
+        return args[0] == SP_SHUT ? vfs_sockshut(f) : -1;
     // a FIFO made (F6): S_IFIFO alone; the umask off its bits
     case SYS_MKNOD:
         if ((args[1] & 61440) != 4096) return -1;          // EPERM
@@ -2708,9 +2714,9 @@ static int sys_puts(char *s, int len) {
 // with O_NONBLOCK (EAGAIN)
 static int sys_outroom() {
     struct file *f;
-    if (!(f = fd_get(sched_current(), FD_STDOUT)) || f->vn->type != VN_PIPE || !vfs_fmay(f, 1) || vfs_pipeok(f->vn)) return 0;
+    if (!(f = fd_get(sched_current(), FD_STDOUT)) || f->vn->type != VN_PIPE || !vfs_fmay(f, 1) || (f->vn->spair && !f->wvn) || vfs_pipeok(F_WVN(f))) return 0;
     if (f->flags & C4IX_O_NONBLOCK) return 0 - 1;
-    return sys_block(f->vn, PIPE_WRITER);
+    return sys_block(F_WVN(f), PIPE_WRITER);
 }
 
 // A protected task executed a host syscall opcode. Service it on the

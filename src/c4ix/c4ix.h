@@ -19,6 +19,8 @@
 // that changed under a version already out) say it. 1.0.0 is the first:
 // /proc/version had said release 1 since 2026-12-17, and the packages are
 // 1-c4.N. 1.1.0 (2026-12-23): #! scripts run (loader.c, loader_shebang).
+// 1.1.0 has socketpair too (2026-12-24, SYS_SOCKPAIR, vfs.c "a socketpair"):
+// it was not published before it came.
 #define C4IX_VERSION "1.1.0"
 
 // ---- host detection (host.c) ----
@@ -328,8 +330,15 @@ enum {
     // libc's mmap, munmap, mprotect, msync and madvise have them (Linux's
     // numbers). MM_MAP: the map's address, or -errno; the rest 0 or -errno
     SYS_MMAN = 302,
-    SYS_TOP = 303          // one past the last: sched_trap's range check
+    // socketpair (vfs.c, "a socketpair"): SP_MAKE (op, int fds[2], flags):
+    // two fds, each the other's peer, C4IX_O_NONBLOCK and C4IX_O_CLOEXEC as
+    // pipe2 takes them, 0 or -1; SP_SHUT (op, fd): its write side shut, the
+    // peer's reads at end of file, 0 or -1 (EBADF; a fd of no pair: ENOTSOCK
+    // to libc); SP_IS (op, fd): 1 a pair's end, 2 one shut for writing, 0 not
+    SYS_SOCKPAIR = 303,
+    SYS_TOP = 304          // one past the last: sched_trap's range check
 };
+enum { SP_MAKE = 0, SP_SHUT = 1, SP_IS = 2 };
 enum { MM_MAP = 0, MM_UNMAP = 1, MM_PROTECT = 2, MM_SYNC = 3, MM_ADVISE = 4 };
 enum { ACC_X = 1, ACC_W = 2, ACC_R = 4, ACC_EFFECTIVE = 512 };
 enum { CR_ID = 0, CR_GET = 1, CR_SETRESUID = 2, CR_SETRESGID = 3, CR_GETGROUPS = 4, CR_SETGROUPS = 5, CR_SEAT = 6,
@@ -597,6 +606,7 @@ struct vnode {
     int wsec, asec, csec;
     int uid, gid;               // its owner and group (F3; chown, a disk's inode's)
     int fifow;                  // a FIFO's pipe: a writer has opened it (its readers wait till then)
+    int spair;                  // PIPE: one way of a socketpair (stat's S_IFSOCK)
     // /proc's per-process entries (F8, vfs.c "/proc/N"): what it is (PX_*),
     // with host the process's id (and rpos an fd/N's N); 0 anything else
     int procx;
@@ -610,7 +620,13 @@ struct file {
     int flags;
     c4off pos;                 // seek position (shared across dup2): 64 bits with C4IX_LFS
     int refs;                  // fds pointing at this description
+    // a socketpair's end (vfs.c, "a socketpair"): the pipe its writes go to,
+    // its peer's vn, held as a writer holds it; vn is read as an O_RDONLY
+    // description's is. 0 for anything else, and once SP_SHUT shuts it
+    struct vnode *wvn;
 };
+// where F's writes go: a socketpair's other pipe, or what it is open on
+#define F_WVN(f) ((f)->wvn ? (f)->wvn : (f)->vn)
 
 void         vfs_init();
 // Names are resolved a component at a time from CWD (or from the
@@ -756,6 +772,8 @@ int          vfs_size(char *name);       // bytes stored, -1 if absent
 struct file *fd_get(struct task *t, int fd);
 int          fd_install(struct task *t, struct file *f);
 int          fd_open_vnode(struct task *t, struct vnode *vn, int flags);
+int          vfs_sockpair(struct task *t, int *fds, int flags);   // SP_MAKE: 0, or -1
+int          vfs_sockshut(struct file *f);                        // SP_SHUT: 0, or -1 for no pair's end
 int          fd_room(struct task *t);    // 1: an fd free
 int          fd_open_sock(struct task *t, int s, int flags);   // -23 ENFILE, -24 EMFILE: S not closed
 int          fd_close(struct task *t, int fd);

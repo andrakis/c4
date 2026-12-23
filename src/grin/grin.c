@@ -459,7 +459,7 @@ static int start_ms, second_draw, last_input, last_frame, last_draw, chimed, sho
 // is that pass with no nap and no screen saver starting -- the game keeps
 // its own time, and plays on -- and a frame it sent is drawn at once.
 static void pass(int how) {
-    int ev[4], busy, input, k, t;
+    int ev[4], busy, input, k, t, idle;
     busy = 0; input = 0;
     while (gui_poll(ev)) {
         busy = 1; input = 1;
@@ -483,6 +483,7 @@ static void pass(int how) {
     // not yet showing the display when it came
     if (!second_draw && __time() - start_ms >= 500) { second_draw = 1; wk_redraw_all(); }
     wk_tick();
+    idle = gd_idle();             // the drivers' turn (NET.SYS), as DOS gives them at its prompt
     if (how & PASS_TOP) apps_reap();
     if (!(how & PASS_GAME) && !saver_active() && ini.saver && __time() - last_input >= ini.wait * 60000) {
         saver_start(ini.saver);
@@ -510,6 +511,7 @@ static void pass(int how) {
         k = wk_dirty() ? 25 - (__time() - last_draw) : NAP;
         t = wk_next_timer();
         if (t >= 0 && t < k) k = t;
+        if (idle >= 0 && idle < k) k = idle;
         if (!second_draw && k > 100) k = 100;
         if (k < 1) k = 1;
         usleep(k * 1000);

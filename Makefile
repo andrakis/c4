@@ -3022,6 +3022,34 @@ PHONY += grin-apps
 test-grin: c4bb-images
 	node libjs/tests/test-grin.mjs
 PHONY += test-grin
+
+# C4DOS's network (plan-c4dos-net.md): NET.SYS, the driver CONFIG.SYS's
+# DEVICE=NET.SYS loads (C4DOS 1.1, API v9), and the programs that use it,
+# each a C4DOS program linked with the bare libc. 32 bits for now (the
+# page, c4pc's C4DOS guest); the bare libc is 32-bit only so far.
+DOSNET      := netsys ifconfig ipconfig ping nslookup dhcp
+DOSNET_CC   := $(call lc32,-c 400000) -O $(IMG_G) -c -fno-builtin -I src/c4ix/libc/include -I src/c4dos/net
+.dosnet/%.c4o: src/c4dos/net/%.c src/c4dos/net/dosnet.h src/c4dos/net/dosnetc.h $(wildcard src/c4ix/libc/include/*.h) $(C4LC_LISP) .img_g | $(LC32_BIN)
+	@mkdir -p .dosnet
+	$(DOSNET_CC) $< $@ > /dev/null
+.dosnet/NET.SYS: .dosnet/netsys.c4o libc-bare-objs c4rlink32
+	./c4rlink32 $< --start-lib .libc-bare/libc-*.c4o -o $@ > /dev/null
+.dosnet/%.c4r: .dosnet/%.c4o libc-bare-objs c4rlink32
+	./c4rlink32 $< --start-lib .libc-bare/libc-*.c4o -o $@ > /dev/null
+# the programs that wait, resolve names or spell addresses link dosnet.c too
+DOSNET_DN   := ping nslookup dhcp
+$(DOSNET_DN:%=.dosnet/%.c4r): .dosnet/%.c4r: .dosnet/%.c4o .dosnet/dosnet.c4o libc-bare-objs c4rlink32
+	./c4rlink32 $< .dosnet/dosnet.c4o --start-lib .libc-bare/libc-*.c4o -o $@ > /dev/null
+dosnet32: .dosnet/NET.SYS $(filter-out .dosnet/netsys.c4r,$(DOSNET:%=.dosnet/%.c4r))
+PHONY += dosnet32
+# test-c4dos-net: N0 and N1 on libjs (cli.js): C4DOS 1.1's banner, drivers
+# that load, NET.SYS's refusals (no clock, no card, no file), its card through
+# --net udp:, IFCONFIG and IPCONFIG, the prompt on the nonblocking console;
+# PING and NSLOOKUP against a peer on the cable (dosnet-peer.mjs), and the
+# peer's pings answered at the prompt
+test-c4dos-net: c4dos32.c4r dosnet32
+	bash src/c4dos/tests/test-c4dos-net.sh
+PHONY += test-c4dos-net
 # test-persist: the saves that outlast the page (docs/grin-plan.md 3.8):
 # Doom on the bare machine saves to drive 1 and loads it back on the next
 # boot; Doom under C4DOS saves to B: (HOME=B:), and the stores stay apart
@@ -4386,6 +4414,22 @@ PHONY += test-c4ix-pipe32
 test-c4ix-pipejs: c4bb-images
 	PIPE_JS=1 bash $(C4PC_SRC)/test-c4ix-pipe.sh
 PHONY += test-c4ix-pipejs
+# socketpair (test-c4ix-socketpair.sh, which test-c4pc runs too;
+# plan-socketpair, vfs.c "a socketpair"): sptest against what it prints
+# under Linux -- both ways, poll, FIONREAD, SOCK_NONBLOCK and MSG_DONTWAIT,
+# shutdown, a peer gone, the errors, and with fork a child's echo, a read
+# woken, the pair through exec and SOCK_CLOEXEC -- without the MMU and
+# with it, one processor and two, 32 and 64 bits; test-c4ix-socketpair32 at
+# 32 alone, test-c4ix-socketpairjs under libjs's cli.js
+test-c4ix-socketpair: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-socketpair.sh
+PHONY += test-c4ix-socketpair
+test-c4ix-socketpair32: c4pc-host c4bb-images
+	SP_BITS=32 bash $(C4PC_SRC)/test-c4ix-socketpair.sh
+PHONY += test-c4ix-socketpair32
+test-c4ix-socketpairjs: c4bb-images
+	SP_JS=1 bash $(C4PC_SRC)/test-c4ix-socketpair.sh
+PHONY += test-c4ix-socketpairjs
 # FIFOs (test-c4ix-fifo.sh, which test-c4pc runs too; docs/c4ix-files.md F6):
 # a reader and a writer through one, on a disk and in the RAM, 32 and 64 bits
 test-c4ix-fifo: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar

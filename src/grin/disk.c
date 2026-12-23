@@ -24,7 +24,7 @@ extern int __c4ke_exit;               // bare.c's: set by C4KE's loader, when gr
 enum { SLOT_VERSION = 5, SLOT_OPEN = 6, SLOT_READ = 7, SLOT_RCLOSE = 8, SLOT_COUNT = 9,
        SLOT_ENTNAME = 10, SLOT_ENTSIZE = 11, SLOT_UNLINK = 18, SLOT_EXEC = 19,
        SLOT_SINK = 24, SLOT_SETGEN = 27, SLOT_HOME = 28, SLOT_DRIVES = 29, SLOT_DRIVE = 30,
-       SLOT_CHDIR = 31, SLOT_GETCWD = 32, SLOT_IMAGE = 35 };
+       SLOT_CHDIR = 31, SLOT_GETCWD = 32, SLOT_IMAGE = 35, SLOT_IDLE = 39 };
 enum { DIRBUF = 16384, CHUNK = 4096 };
 
 static int ver() { return __c4dos_api ? __c4dos_api[SLOT_VERSION] : 0; }
@@ -52,6 +52,9 @@ int gd_exec(char *line) { return ver() >= 4 && slot(SLOT_EXEC) ? call1(SLOT_EXEC
 int gd_sink(int w, int r, int ctx) { return ver() >= 4 && slot(SLOT_SINK) ? call3(SLOT_SINK, w, r, ctx) : 0 - 1; }
 int gd_setgen(int g) { return ver() >= 4 && slot(SLOT_SETGEN) ? call1(SLOT_SETGEN, g) : 0 - 1; }
 int gd_drive() { return ver() >= 6 && slot(SLOT_DRIVE) ? call1(SLOT_DRIVE, 0) : 0; }
+// v9: every driver's idle hook once (NET.SYS's turn while grin has the
+// console); the ms they can wait, -1 when there is no such slot
+int gd_idle() { return ver() >= 9 && slot(SLOT_IDLE) ? call1(SLOT_IDLE, 0) : 0 - 1; }
 // v7: a drive's current directory ("\GAMES"; "\" before v7), and CD
 char *gd_getcwd(int drive) {
     char *p;

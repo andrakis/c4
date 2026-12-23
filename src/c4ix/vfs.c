@@ -1717,7 +1717,7 @@ void vn_stat(struct vnode *vn, int *out, int n) {
     st[ST_INO] = vn->ino;
     st[ST_NLINK] = 1 + vn->nlinks;
     st[ST_MODE] = vn->type == VN_DIR ? 16877 : vn->type == VN_RAMFILE ? (st[ST_PROG] ? 33261 : 33188)
-                : vn->type == VN_SYMLINK ? 41471
+                : vn->type == VN_SYMLINK ? 41471 : vn->spair ? 49590
                 : vn->type == VN_PIPE || vn->type == VN_FIFO ? 4534 : 8630;   // S_IFDIR|0755, S_IFREG|0755 or 0644, S_IFLNK|0777, S_IFIFO|0666, S_IFCHR|0666
     st[ST_DEV] = (vn->type == VN_DIR && vn->hostname) ? 3
                : (vn->type == VN_RAMFILE || vn->type == VN_DIR || vn->type == VN_SYMLINK || vn->type == VN_FIFO) ? 1 : vn->type == VN_HOSTFILE ? 2 : 0;
@@ -2074,7 +2074,7 @@ static void proc_link_fill(struct vnode *vn) {
         } else if (vn->procx == PX_FD && (f = fd_get(t, vn->rpos))) {
             // a named file's path; else what Linux says of a pipe, socket, terminal
             if ((n = vfs_vnpath(f->vn->parent || f->vn == rootdir ? f->vn : 0, buf, PATH_MAX)) < 0) {
-                e = f->vn->type == VN_PIPE ? "pipe:[" : f->vn->type == VN_SOCK ? "socket:[" : "anon_inode:[";
+                e = f->vn->spair || f->vn->type == VN_SOCK ? "socket:[" : f->vn->type == VN_PIPE ? "pipe:[" : "anon_inode:[";
                 if (f->vn->type == VN_CONSOLE) e = "/dev/console";
                 n = 0; while (*e) buf[n++] = *e++;
                 if (f->vn->type != VN_CONSOLE) { proc_dec(tmp, f->vn->ino); e = tmp; while (*e) buf[n++] = *e++; buf[n++] = ']'; }
@@ -3269,7 +3269,8 @@ int vfs_pipewrite(struct file *f, char *buf, int len, int over) {
     int r;
     if (!vfs_fmay(f, 1)) return 0 - 1;
     sched_lock();
-    r = lk_pipeput(f->vn, buf, len, over);
+    // a socketpair's end shut for writing (SP_SHUT): EPIPE, as Linux says
+    r = f->vn->spair && !f->wvn ? 0 - 1 : lk_pipeput(F_WVN(f), buf, len, over);
     sched_unlock();
     return r;
 }
@@ -3309,6 +3310,18 @@ int vfs_pollev(struct file *f) {
     if (vn->type == VN_CONSOLE) return (con_poll() ? POLL_IN : 0) | POLL_OUT;
     if (vn->type == VN_PTM || vn->type == VN_PTS) return tty_pollev(f);
     if (vn->type != VN_PIPE) return POLL_IN | POLL_OUT;
+    // a socketpair's end: in from its pipe, out to its peer's. Nothing more
+    // to come is POLL_IN (the read says end of file); POLL_HUP is both ways
+    // over, as Linux has it: the peer gone, or both ends shut for writing.
+    // Shut for writing, out is POLL_OUT alone (a write then says EPIPE)
+    if (vn->spair) {
+        r = vn->size > vn->rpos ? POLL_IN : 0;
+        if (!vn->writers) r = r | POLL_IN;
+        if (!vn->writers && (!f->wvn || !vfs_pipereaders(f->wvn))) r = r | POLL_HUP;
+        if (!f->wvn) return r | POLL_OUT;
+        if (!vfs_pipereaders(f->wvn)) return r | POLL_OUT | POLL_ERR;
+        return vfs_piperoom(f->wvn) >= PIPE_ATOM ? r | POLL_OUT : r;
+    }
     // the write end: POLL_ERR too once no reader is left, as Linux has it
     // (a program feeding a child's stdin learns so that the child has gone).
     // Its readers are its descriptions not open for write: only file_alloc
@@ -3505,7 +3518,9 @@ static int vfs_write1(struct file *f, char *buf, int len) {
     if (vn->type == VN_NULL || vn->type == VN_RANDOM || vn->type == VN_ZERO) { sched_unlock(); return len; }
     if (vn->type == VN_FULL) { sched_unlock(); return -1; }   // no room, ever: libc's ENOSPC
 
-    // a pipe: what there is room for (0: none), without waiting (sys.c waits)
+    // a pipe: what there is room for (0: none), without waiting (sys.c waits);
+    // a socketpair's end writes its peer's pipe, and one shut, nothing
+    if (vn->spair) { i = f->wvn ? lk_pipeput(f->wvn, buf, len, 0) : 0 - 1; sched_unlock(); return i; }
     if (vn->type == VN_PIPE) { i = lk_pipeput(vn, buf, len, 0); sched_unlock(); return i; }
 
     // a setuid program written by anyone but root is not one any more (U2)
@@ -3579,6 +3594,7 @@ static struct file *file_alloc(struct vnode *vn, int flags) {
     f->flags = flags;
     f->pos = 0;
     f->refs = 1;
+    f->wvn = 0;
     ++vn->refs;
     // a pipe's readers see end of file once there are none; a cached
     // file is not dropped while there are any
@@ -3591,6 +3607,7 @@ static struct file *file_alloc(struct vnode *vn, int flags) {
 // disk's, could not be written back (the disk full): it stays in RAM,
 // changed, for a sync or umount to try again
 static void lk_file_gone(struct file *f);
+static void lk_pairwgone(struct file *f);
 static int file_unref(struct file *f) {
     int r;
     r = 0;
@@ -3598,7 +3615,8 @@ static int file_unref(struct file *f) {
     --f->refs;
     if (f->refs > 0) { sched_unlock(); return 0; }
     lk_file_gone(f);           // its flock lock (F7)
-    if ((f->flags & 3) != C4IX_O_RDONLY) {
+    if (f->wvn) lk_pairwgone(f);   // a socketpair's end: its write side first
+    if ((f->flags & 3) != C4IX_O_RDONLY && !(f->vn->spair)) {
         --f->vn->writers;
         sched_wake = 1;
         if (!f->vn->writers && f->vn->type == VN_PIPE) sched_pipewake(f->vn);
@@ -3653,6 +3671,82 @@ int fd_open_vnode(struct task *t, struct vnode *vn, int flags) {
     if (!(f = file_alloc(vn, flags))) return -1;
     if ((fd = fd_install(t, f)) < 0) { file_unref(f); return -1; }
     return fd;
+}
+
+// ---- a socketpair ----
+//
+// Two pipes, one each way (SYS_SOCKPAIR): end A reads P1 and writes P2, end
+// B reads P2 and writes P1. Each end is one description, O_RDWR to
+// vfs_fmay, that holds its own pipe as a reader holds it (refs alone) and
+// its peer's as a writer does (refs and writers: f->wvn). So a pipe's
+// readers and end of file need nothing new: B's last close is P1's last
+// writer gone, and A reads end of file; A's last close is P2's reader gone,
+// and B's writes say EPIPE. Reads are a pipe's, writes go to F_WVN (sys.c
+// waits for room on it), poll looks at both (vfs_pollev). SP_SHUT drops the
+// write side alone, shutdown(SHUT_WR)'s: the peer reads end of file, and
+// this end still reads. A pipe of a pair is spair, which stat makes
+// S_IFSOCK and /proc/N/fd socket:[N]. What a pipe does a pair does: 64 KB
+// each way (PIPE_CAP), PIPE_ATOM whole, O_NONBLOCK's EAGAIN, FIONREAD.
+// No names, no datagrams, no fds passed: libc's socketpair is AF_UNIX
+// SOCK_STREAM alone (plan-socketpair).
+
+// F's write side let go, under the lock: its peer's pipe held as a writer no more
+static void lk_pairwgone(struct file *f) {
+    struct vnode *w;
+    w = f->wvn;
+    f->wvn = 0;
+    --w->writers;
+    sched_wake = 1;
+    if (!w->writers) sched_pipewake(w);      // its reader sees end of file
+    vn_release(w);
+}
+
+// an end: a description reading R, writing W
+static struct file *pair_end(struct vnode *r, struct vnode *w, int nb) {
+    struct file *f;
+    if (!(f = file_alloc(r, C4IX_O_RDONLY | nb))) return 0;
+    sched_lock();
+    f->flags = C4IX_O_RDWR | nb;
+    f->wvn = w;
+    ++w->refs;
+    ++w->writers;
+    sched_unlock();
+    return f;
+}
+
+int vfs_sockpair(struct task *t, int *fds, int flags) {
+    struct vnode *p1, *p2;
+    struct file *a, *b;
+    int fa, fb, nb;
+    nb = flags & C4IX_O_NONBLOCK;
+    if (!(p1 = vfs_pipe())) return -1;
+    if (!(p2 = vfs_pipe())) { sched_lock(); ++p1->refs; vn_release(p1); sched_unlock(); return -1; }
+    p1->spair = 1;
+    p2->spair = 1;
+    a = pair_end(p1, p2, nb);
+    b = a ? pair_end(p2, p1, nb) : 0;
+    if (!b) {
+        if (a) file_unref(a);
+        else { sched_lock(); ++p1->refs; vn_release(p1); sched_unlock(); }
+        sched_lock(); ++p2->refs; vn_release(p2); sched_unlock();
+        return -1;
+    }
+    if ((fa = fd_install(t, a)) < 0) { file_unref(a); file_unref(b); return -1; }
+    if ((fb = fd_install(t, b)) < 0) { fd_close(t, fa); file_unref(b); return -1; }
+    if (flags & C4IX_O_CLOEXEC) { FDT(t)->fdcloexec[fa] = 1; FDT(t)->fdcloexec[fb] = 1; }
+    fds[0] = fa;
+    fds[1] = fb;
+    return 0;
+}
+
+// shutdown(SHUT_WR) of a pair's end: 0, or -1 for no pair's end. Shut
+// already is no error, as on Linux
+int vfs_sockshut(struct file *f) {
+    if (!f->vn->spair) return -1;
+    sched_lock();
+    if (f->wvn) lk_pairwgone(f);
+    sched_unlock();
+    return 0;
 }
 
 // 1 if T has an fd free, else 0 (SYS_ACCEPT's, before it takes a connection)

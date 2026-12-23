@@ -31,6 +31,8 @@
 //   -P, --progress  only @ lines on stdout, for a program to read:
 //                 @pkg NAME KB, @progress KB_DONE KB_TOTAL PATH, @done NAME,
 //                 @error NAME TEXT; with -n @need NAME VERSION ARCH KB, @total KB;
+//                 @fetch NAME BYTES before a package comes over HTTP(S)
+//                 (the installer counts it in its progress);
 //                 @restart last, where a new kernel waits for one
 //   -y            a package needs a newer base than the system has: upgrade
 //                 base first without asking (as -P does; at a terminal pkg
@@ -1234,12 +1236,17 @@ static int add_plan(char *st, char *file, int top) {
 
 // the .pkg file of plan entry K, as a path here
 static char *plan_path(int k, char *o) {
-    char f[PATHW];
+    char f[PATHW], n[256], z[32];
     int i;
     if (plan_file[k]) { ustrcpy(o, plan_file[k]); return o; }
     i = 0;
     while (i < nidx && idx_st[i] != plan_st[k]) ++i;
     field(plan_st[k], "file", f, PATHW);
+    if (progress && i < nidx && is_http(repos[idx_repo[i]])) {
+        field(plan_st[k], "name", n, 256);
+        field(plan_st[k], "size", z, 32);
+        uprintf("@fetch %s %d\n", n, uatoi(z));
+    }
     if (fetch(idx_repo[i], f, o) < 0) return 0;
     return o;
 }

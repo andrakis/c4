@@ -3726,6 +3726,11 @@ test-pkg-kernel: c4ix-pkgs c4pc-host c4pc-host64w c4pc.elf c4pcw64.elf c4pc.iso 
 	bash $(C4PC_SRC)/test-pkg-kernel.sh
 test-pkg-net: c4ix-pkgs c4pc-host .c4pc/bin/c4ix-pkg.c4r
 	bash $(C4PC_SRC)/test-pkg-net.sh
+# The installers' internet source (src/c4pc/test-c4si-net.sh, plan-installer.md
+# T8): c4si --probe-source and installs from https repositories on c4pc-host
+# with the CD in, setup's Packages from
+test-c4si-net: c4ix-pkgs c4pc-host c4pc.iso
+	bash $(C4PC_SRC)/test-c4si-net.sh
 # The LAN repository (docs/c4ix-packages.md): .c4pc/pkgs copied whole to
 # PKG_REPO/NEW, then PKG_REPO/current turned to it in one rename, so that
 # its server (helios: the user unit c4pkgs-http, port 8790) never serves half
@@ -3755,7 +3760,7 @@ pkg-publish: c4ix-pkgs
 	rsync -a -e 'ssh -i $(PKG_SSH) -o IdentitiesOnly=yes' .c4pc/pkgs-public/INDEX.sig .c4pc/pkgs-public/INDEX $(DEST)
 	rsync -a -e 'ssh -i $(PKG_SSH) -o IdentitiesOnly=yes' --delete .c4pc/pkgs-public/ $(DEST)
 	@echo "pkg-publish: $(DEST) has $$(grep -c '^name: ' .c4pc/pkgs-public/INDEX) packages"
-.PHONY: c4ix-pkgs test-pkgs-build test-pkg test-pkg-keep test-pkg-boot test-pkg-kernel test-pkg-net pkg-repo pkg-publish
+.PHONY: c4ix-pkgs test-pkgs-build test-pkg test-pkg-keep test-pkg-boot test-pkg-kernel test-pkg-net test-c4si-net pkg-repo pkg-publish
 c4pc.elf: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_SRC)/pc/pc.c $(C4PC_SRC)/pc/screen.c $(C4PC_SRC)/pc/sb16.c $(C4PC_SRC)/pc/hda.c $(C4PC_SRC)/pc/es137x.c $(C4PC_SRC)/pc/e1000.c $(C4PC_SRC)/pc/store.c $(C4PC_SRC)/pc/ata.c $(C4PC_SRC)/pc/acpi.c $(C4PC_SRC)/pc/ap.c $(C4PC_SRC)/pc/vmware.c $(C4PC_SRC)/pc/vbox.c $(C4PC_SRC)/pc/hv.c $(C4PC_SRC)/pc/aptramp.S $(C4PC_SRC)/pc/libc.c \
 		$(C4PC_SRC)/pc/boot.S $(C4PC_SRC)/pc/link.ld $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c
 	gcc $(C4PC_BARE_CFLAGS) -nostdlib -no-pie -Wl,-T,$(C4PC_SRC)/pc/link.ld -Wl,--build-id=none \

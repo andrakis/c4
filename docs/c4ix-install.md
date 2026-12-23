@@ -100,6 +100,12 @@ desktop Terminal or an ssh login), and `c4si` does it:
    What a component needs is ticked with it, and what needs one unticked
    is unticked with it. The sources follow the desktop's tick (on with a
    desktop, off for a text or server install) until ticked by hand.
+   Above the list, **Packages from** (Tab to it, Left and Right change it):
+   this CD, Both (the newer of each package, the CD's or the internet
+   repository's), or the internet repository alone. Choosing the
+   repository checks the network first ("Where the packages come from",
+   below); where it cannot be used a box says why, and the choice stays as
+   it was. The sizes are then the repository's.
 4. **How it boots**: the GRUB menu's entries (the versions), `D` the one
    it starts, the desktop's screen size, how long the menu waits, and
    which entries the menu has: "The default and recovery" (the first
@@ -129,6 +135,7 @@ the disk's `/etc/install.conf`.
     setup -n         # a dry run: all the screens, then c4si plans it
     setup -o FILE    # the answers there instead
     setup -k KEYS    # the keys as if typed (^ ESC, | Enter, ~ Tab): tests
+    setup -r URL -c CAFILE   # another internet repository, its CA: tests, a LAN's
 
 On an upgrade the components already on the disk are dimmed and marked
 "installed": they are kept and brought up to date, and the ones ticked
@@ -149,7 +156,10 @@ Boot menu, Confirm, Install, Done) and Back, Next and Cancel at its foot.
   disk with C4IX on it (`U`, `R`).
 - **Components**: the same list as setup's, with check boxes: a group's
   box ticks all of it (a square in it: some are ticked), the size on the
-  right, the description below, and the total against the disk.
+  right, the description below, and the total against the disk. Above it,
+  Packages from, a drop-down (Tab, then Left and Right): this CD, Both, or
+  the internet repository, checked as setup checks it while the desktop
+  runs on; a choice that cannot be used says why in red and is not taken.
 - **Boot menu**: a box for each version in the menu and a dot for the one
   it starts (`D`), with drop-downs for the screen size, the wait and the
   menu's entries (the default and recovery, every entry, as ticked).
@@ -246,6 +256,9 @@ the questions, write the file, and run it. Each line is `key=value`:
 | `screen` | the desktop entries' size, `1024x768` if none |
 | `hostname` | `/etc/hostname` |
 | `eject` | 1: the CD comes out at the end |
+| `source` | `cd` (the default), `both`, `net` or `copy`: where the components come from (below) |
+| `repo` | the internet repository, `https://pkgs.jaithe.dev/` unless said |
+| `ca` | a file of CA certificates the repository's must lead to (a LAN repository's own CA), copied to the disk's `/etc/pkg/repo-ca.crt` |
 
 A file is copied only when the component it belongs to was chosen: each
 component's `paths:` are directories (`/usr/games/doom/`), patterns
@@ -347,6 +360,44 @@ what the running system has and no package does, and the person's files
 (`/home`, `/root`, the accounts, `/etc/rc`, the hostname) over the
 packages'. The sizes the installers show are the index's, so they need not
 wait for the boot to finish unpacking.
+
+**Where the packages come from** (2026-12-24, plan-installer.md 2.9, I5b).
+`source=both` takes each package from the CD or the internet repository
+(`repo=`, `https://pkgs.jaithe.dev/`), wherever it is newer, the CD's
+where they are the same; `source=net` takes all of them from the
+repository, which must then have one for every component. pkg fetches
+them over https by `/bin/fetch` (docs/c4ix-tls.md), the repository's INDEX
+signed and checked as for `pkg upgrade`, each package's SHA-256 too; each
+goes into the disk's `/var/cache/pkg` and is deleted once installed, so
+the disk needs room for one at a time. `--progress` says `@fetch NAME KB`
+before each, and the progress bar counts what is fetched. Where the
+repository's kernel package is the newer one, c4pc and the kernel it put
+in `/boot` stay: the CD's are not copied over them (its base may need its
+kernel). The disk's `/etc/pkg.conf` then asks the repository first, a
+`ca` line beside it where `ca=` said one, and the CD's line is kept: `pkg
+upgrade` finds what is newer there (`@repo URL`).
+
+Before any of that, the network check, which the installers run when
+the repository is chosen and c4si again before it writes anything:
+
+    c4si --probe-source both|net [--repo URL] [--ca FILE]
+
+    @net card 1
+    @net addr 10.0.2.15 10.0.2.2
+    @net index 74 https://pkgs.jaithe.dev/
+    @net ok
+    @pkgs 1
+    @comp base 17592 0 ...
+
+A network card, up, with an address (c4pc's NIC takes DHCP's at boot:
+c4si waits up to 15 s for it; a LAN repository needs no gateway), the
+repository answering, and its
+INDEX's signature good. Otherwise `@net error` says why, in pkg's words
+where it is the repository: no route to it, the certificate refused and
+why (expired, wrong host, an unknown issuer), the INDEX's signature not
+good, a component the repository has no package for. The installers then
+keep the CD's packages. make test-c4si-net (src/c4pc/test-c4si-net.sh)
+runs all of it against a test repository over https.
 
 A hypervisor's guest has no CD, and `c4si --copy` (or `source=copy` in
 the answers) asks for none of this: then every file is copied from the
@@ -503,6 +554,10 @@ docs/c4pc-hypervisor.md has the rest.
 - persist's store: on a disk with `/` on it, nothing is the store, and
   `persist` (the desktop starts it) says so and keeps nothing; the disk
   keeps everything itself.
+- Packages from in a hypervisor's guest: its setup and Install C4IX do not
+  offer it (a guest has no CD's packages to show). `source=net` in a
+  guest's answers takes the components from the repository, but no test
+  runs it there yet.
 
 ## Measured
 

@@ -576,6 +576,7 @@ that.
 **`-P`**, for the installer, prints only these lines:
 ```
 @pkg NAME KB                          a package starts (KB 0 when it is being removed)
+@fetch NAME BYTES                     a package of an HTTP(S) repository is fetched now
 @progress KB_DONE KB_TOTAL PATH       a file is in place
 @done NAME
 @error NAME TEXT                      and pkg exits 1
@@ -584,6 +585,8 @@ that.
 @restart                              last: a new kernel waits for one
 ```
 `KB_TOTAL` is the whole command's.
+(`@fetch` since 2026-12-24, I5b: the installer counts what is fetched in its
+progress, docs/c4ix-install.md "Where the packages come from".)
 
 **The install CD.** `c4pc.iso` carries the public packages
 (`.c4pc/pkgs-public`, made as its recipe runs) as `/pkgs`, beside the

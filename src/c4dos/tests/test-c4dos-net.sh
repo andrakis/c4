@@ -37,7 +37,13 @@ for f in c4dos32.c4r .dosnet/NET.SYS .dosnet/ifconfig.c4r .dosnet/ipconfig.c4r .
 done
 
 # a free UDP port for the card's cable (never a fixed one: gates run at once)
-port() { python3 -c 'import socket; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+# Two at once, both held while they are chosen: one at a time, the second
+# could be the first again once it was let go, and the two machines' cards
+# would then share a port.
+ports() { python3 -c 'import socket
+a = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); a.bind(("127.0.0.1", 0))
+b = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); b.bind(("127.0.0.1", 0))
+print(a.getsockname()[1], b.getsockname()[1])'; }
 
 # a disk DIR with CONFIG.SYS's lines CFG, C4DOS, NET.SYS and its programs
 disk() {
@@ -80,7 +86,7 @@ has "$out" "no network: add DEVICE=NET.SYS" && ok "... and IFCONFIG says there i
 has "$out" "C4DOS: system halted" && ok "... and the prompt reads to the end of input" || bad "the end of input with no hooks" "$out"
 
 # 5. a card: machine 5 on a cable nobody is at the other end of
-P1=$(port); P2=$(port)
+read P1 P2 < <(ports)
 NET="--net udp:$P1:127.0.0.1:$P2 --net-id 5" out=$(run card "${CLK}DEVICE=NET.SYS\r\n" \
   'IFCONFIG\nIFCONFIG NET0 10.9.0.7/16 GW 10.9.0.1 DNS 10.9.0.53\nIPCONFIG /RENEW\nIPCONFIG /RELEASE\nIPCONFIG /ALL\nECHO last line\nEXIT\n')
 has "$out" "installed: 52:54:00:c4:00:05  10.4.0.6/24" && ok "NET.SYS installed with the card's MAC and address" || bad "NET.SYS's banner with a card" "$out"
@@ -94,7 +100,7 @@ has "$out" "last line" && has "$out" "C4DOS: system halted" && ok "the nonblocki
 # 6. N1: machine 5 (10.4.0.6) and the peer (10.4.0.254) on one cable. The
 # commands are typed at once; the peer starts pinging 12 s in, by when
 # they are done and C4DOS waits at the prompt; EXIT comes at 20 s.
-P1=$(port); P2=$(port)
+read P1 P2 < <(ports)
 node src/c4dos/tests/dosnet-peer.mjs --port $P2 --to $P1 --ping-after 12000 --pings 5 > "$T/peer.log" 2>&1 &
 PEER=$!
 sleep 0.5
@@ -111,8 +117,11 @@ has "$out" "Address: 192.0.2.7" && ok "NSLOOKUP example.test: the peer's DNS" ||
 has "$out" "** cannot find nosuch.test" && ok "NSLOOKUP of a name DNS does not know" || bad "NSLOOKUP nosuch.test" "$out"
 has "$out" "PING localhost (127.0.0.1)" && has "$out" "bytes from 127.0.0.1: icmp_seq=2" && ok "PING localhost: round inside" || bad "PING localhost" "$out"
 has "$out" "1 packets transmitted, 0 received, 100% packet loss" && ok "PING of nobody: 100% loss" || bad "PING 10.4.0.99" "$out"
-n=$(grep -c "reply from 10.4.0.6" <<<"$peer")
-[ "$n" -ge 4 ] && ok "the peer's pings answered at the prompt ($n of 5)" || bad "the peer's pings answered at the prompt ($n of 5)" "$peer"
+# answered at once (within 500 ms), not when the next line came: the
+# prompt's idle loop, the console read without blocking
+n=$(grep -cE "reply from 10\.4\.0\.6 seq [0-9]+ in [0-9]{1,3} ms" <<<"$peer")
+fast=$(grep -oE "reply from 10\.4\.0\.6 seq [0-9]+ in [0-9]+ ms" <<<"$peer" | awk '$7 < 500' | wc -l)
+[ "$fast" -ge 4 ] && ok "the peer's pings answered at the prompt, at once ($fast of 5 within 500 ms)" || bad "the peer's pings answered at the prompt ($fast of 5 within 500 ms, $n answered)" "$peer"
 has "$out" "commands done" && has "$out" "C4DOS: system halted" && ok "... and the prompt went on to EXIT" || bad "the prompt after N1's commands" "$out"
 
 # 7. N2: the relay's lease (test-wsnet.mjs's own relay, no internet)

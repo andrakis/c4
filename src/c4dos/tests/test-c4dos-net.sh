@@ -1,6 +1,6 @@
 #!/bin/bash
-# test-c4dos-net.sh -- C4DOS's network, N0 (plan-c4dos-net.md): C4DOS 1.1
-# under libjs's cli.js, at 32 bits.
+# test-c4dos-net.sh -- C4DOS's network, N0 and N1 (plan-c4dos-net.md):
+# C4DOS 1.1 under libjs's cli.js, at 32 bits.
 #   - the banner says 1.1, and without DEVICE=NET.SYS nothing else changes:
 #     IFCONFIG says there is no network;
 #   - a DEVICE= file that is not there: DOS 6's "Bad or missing";
@@ -12,6 +12,13 @@
 #   - with NET.SYS's idle hook the prompt reads the console without
 #     blocking: every line typed is run, and the end of input still ends
 #     C4DOS ("system halted").
+# N1, against dosnet-peer.mjs at the cable's other end (10.4.0.254: ARP,
+# ping, DNS):
+#   - PING 10.4.0.254 (ARP asked, every reply), PING localhost (round
+#     inside), PING of nobody (100% loss), NSLOOKUP of a name the peer
+#     knows and of one it does not;
+#   - the peer's pings answered by NET.SYS while C4DOS waits at A:\> (the
+#     idle hook) and after.
 # make test-c4dos-net builds c4dos32.c4r and .dosnet first.
 set -u
 cd "$(dirname "$0")/../../.."
@@ -22,24 +29,29 @@ ok()  { echo "test-c4dos-net: $1 OK"; }
 bad() { echo "test-c4dos-net: $1 FAILED"; [ -n "${2:-}" ] && printf '%s\n' "$2" | tail -25 | sed 's/^/  /'; fail=1; }
 has() { grep -qF -- "$2" <<<"$1"; }
 
-for f in c4dos32.c4r .dosnet/NET.SYS .dosnet/ifconfig.c4r .dosnet/ipconfig.c4r; do
+for f in c4dos32.c4r .dosnet/NET.SYS .dosnet/ifconfig.c4r .dosnet/ipconfig.c4r .dosnet/ping.c4r .dosnet/nslookup.c4r; do
   [ -f "$f" ] || { echo "test-c4dos-net: $f is missing (make test-c4dos-net builds it)"; exit 1; }
 done
 
 # a free UDP port for the card's cable (never a fixed one: gates run at once)
 port() { python3 -c 'import socket; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 
+# a disk DIR with CONFIG.SYS's lines CFG, C4DOS, NET.SYS and its programs
+disk() {
+  local d="$T/$1"
+  rm -rf "$d"; mkdir -p "$d"
+  cp c4dos32.c4r .dosnet/NET.SYS .dosnet/*.c4r "$d/"
+  printf '%b' "$2" > "$d/config.sys"
+  printf '@ECHO OFF\r\n' > "$d/autoexec.bat"
+  # the listing C4DOS resolves names by (a floppy's c4dos.dir: src/c4dos/fs/README.md)
+  (cd "$d" && ls -1) > "$d/c4dos.dir"
+  grep -qx c4dos.dir "$d/c4dos.dir" || echo c4dos.dir >> "$d/c4dos.dir"
+}
 # disk DIR, CONFIG.SYS lines, then the commands typed; the machine's
 # output. NET is cli.js's --net options, if any.
 run() {
-  local d="$T/$1" cfg="$2" keys="$3"
-  rm -rf "$d"; mkdir -p "$d"
-  cp c4dos32.c4r .dosnet/NET.SYS .dosnet/ifconfig.c4r .dosnet/ipconfig.c4r "$d/"
-  printf '%b' "$cfg" > "$d/config.sys"
-  printf '@ECHO OFF\r\n' > "$d/autoexec.bat"
-  # the listing C4DOS resolves names by (a floppy's c4dos.dir: src/c4dos/fs/README.md)
-  printf 'config.sys\nautoexec.bat\nc4dos.dir\nc4dos32.c4r\nNET.SYS\nifconfig.c4r\nipconfig.c4r\n' > "$d/c4dos.dir"
-  printf '%b' "$keys" | timeout 120 node libjs/cli.js -d "$d" ${NET:-} "$d/c4dos32.c4r" 2>&1
+  disk "$1" "$2"
+  printf '%b' "$3" | timeout 120 node libjs/cli.js -d "$T/$1" ${NET:-} "$T/$1/c4dos32.c4r" 2>&1
 }
 
 CLK='DEVICE=CLOCK.SYS\r\nDEVICE=CONSOLE.SYS FLUSH\r\n'
@@ -75,6 +87,30 @@ has "$out" "inet 10.9.0.7/16 (mask 255.255.0.0), fixed (IFCONFIG)" && has "$out"
 [ "$(grep -c 'inet 10.4.0.6/24 (mask 255.255.255.0), from the card' <<<"$out")" -ge 2 ] && ok "IPCONFIG /RENEW: the card's address again" || bad "IPCONFIG /RENEW" "$out"
 has "$out" "inet none, none" && ok "IPCONFIG /RELEASE: no address" || bad "IPCONFIG /RELEASE" "$out"
 has "$out" "last line" && has "$out" "C4DOS: system halted" && ok "the nonblocking prompt runs every line, and ends at the end of input" || bad "the prompt with NET.SYS's idle hook" "$out"
+
+# 6. N1: machine 5 (10.4.0.6) and the peer (10.4.0.254) on one cable. The
+# commands are typed at once; the peer starts pinging 12 s in, by when
+# they are done and C4DOS waits at the prompt; EXIT comes at 20 s.
+P1=$(port); P2=$(port)
+node src/c4dos/tests/dosnet-peer.mjs --port $P2 --to $P1 --ping-after 12000 --pings 5 > "$T/peer.log" 2>&1 &
+PEER=$!
+sleep 0.5
+disk n1 "${CLK}DEVICE=NET.SYS\r\n"
+out=$( { printf 'PING -c 3 10.4.0.254\nNSLOOKUP example.test 10.4.0.254\nNSLOOKUP nosuch.test 10.4.0.254\nPING -c 2 localhost\nPING -c 1 -W 500 10.4.0.99\nECHO commands done\n'; sleep 20; printf 'IFCONFIG\nEXIT\n'; } \
+  | timeout 120 node libjs/cli.js -d "$T/n1" --net udp:$P1:127.0.0.1:$P2 --net-id 5 "$T/n1/c4dos32.c4r" 2>&1 )
+kill $PEER 2>/dev/null; wait $PEER 2>/dev/null
+peer=$(cat "$T/peer.log")
+has "$out" "3 packets transmitted, 3 received, 0% packet loss" && has "$out" "bytes from 10.4.0.254: icmp_seq=3" \
+  && ok "PING 10.4.0.254: ARP asked and every reply" || bad "PING 10.4.0.254" "$out
+$peer"
+has "$peer" "arp request from 10.4.0.6" && ok "... the peer was asked by ARP" || bad "the peer asked by ARP" "$peer"
+has "$out" "Address: 192.0.2.7" && ok "NSLOOKUP example.test: the peer's DNS" || bad "NSLOOKUP example.test" "$out"
+has "$out" "** cannot find nosuch.test" && ok "NSLOOKUP of a name DNS does not know" || bad "NSLOOKUP nosuch.test" "$out"
+has "$out" "PING localhost (127.0.0.1)" && has "$out" "bytes from 127.0.0.1: icmp_seq=2" && ok "PING localhost: round inside" || bad "PING localhost" "$out"
+has "$out" "1 packets transmitted, 0 received, 100% packet loss" && ok "PING of nobody: 100% loss" || bad "PING 10.4.0.99" "$out"
+n=$(grep -c "reply from 10.4.0.6" <<<"$peer")
+[ "$n" -ge 4 ] && ok "the peer's pings answered at the prompt ($n of 5)" || bad "the peer's pings answered at the prompt ($n of 5)" "$peer"
+has "$out" "commands done" && has "$out" "C4DOS: system halted" && ok "... and the prompt went on to EXIT" || bad "the prompt after N1's commands" "$out"
 
 [ $fail = 0 ] && echo "test-c4dos-net: all passed" || echo "test-c4dos-net: FAILED"
 exit $fail

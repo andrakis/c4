@@ -2404,6 +2404,16 @@ carries `static`).
 256 KB and doubles when a write would pass its end (`g:dneed`), up to
 64 MB, past which "data segment full" still stops the compile.
 
+**`__func__` in a static local's initializer** (2026-12-24). libnslog's
+`NSLOG` writes `static nslog_entry_context_t _nslog_ctx = { ...,
+__PRETTY_FUNCTION__, sizeof(__PRETTY_FUNCTION__) - 1, ... }` in every
+function that logs. In an expression, `__func__`, `__FUNCTION__` and
+`__PRETTY_FUNCTION__` were already the function's name (`p:idexpr`). In a
+global's or a static local's initializer, the name alone was read as a
+function or global it must name. It is the name, a string, there too
+(`p:init`). A program without one compiles as it did: a bare
+`__PRETTY_FUNCTION__` in an initializer was an error before.
+
 A program that uses none of these compiles to the bytes it did. The old
 compiler and the new one each compiled the tree's C files that compile
 alone (143, at both sizes, with and without `-O`) and 595 of NetSurf's

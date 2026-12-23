@@ -665,7 +665,7 @@ i32 gui_read32(gui *g, u32 a) {
     case IRQ: return g->irq_on;
     case MOUSE: return (i32)(((u32)g->mouse_x & 0xffff) << 16 | ((u32)g->mouse_y & 0xffff));
     case BUTTONS: return g->buttons;
-    case TICKS: return (i32)(plat_now_ms() - g->t0);
+    case TICKS: return (i32)(guest_now_ms(g->m) - g->t0);
     case DROPPED: return g->dropped;
     case CLOCK: return plat_clock_secs();
     case SCREEN: return g->screen;

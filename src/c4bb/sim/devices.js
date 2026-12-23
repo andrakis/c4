@@ -321,8 +321,14 @@ export class Devices {
     this.resetRequested = false;
     this.cyclesPerMs = opts.cyclesPerMs || CYCLES_PER_MS;
     // The real clock. hostNow is injectable so a test can pin it; by
-    // default it is the wall clock, which is the whole point.
-    this.hostNow = opts.hostNow || (() => Date.now());
+    // default it is the wall clock, which is the whole point. The
+    // debugger's pauses are left out of it (pause, plan-debugger D6):
+    // stopped, the machine's real-time clocks (RTC_MS, the PIT) stand
+    // still, and its next PIT tick is as far off when it goes on.
+    this.realNow = opts.hostNow || (() => Date.now());
+    this.pausedMs = 0;                // the pauses, summed, real ms
+    this.pausedAt = null;             // when the pause now on began
+    this.hostNow = () => (this.pausedAt ?? this.realNow()) - this.pausedMs;
     // The mailbox region {base, len}, laid out by the loader (boot's
     // `mbox` option); onDoorbell(value) is the host's ear. mboxIrq is
     // the host->guest side: raiseMbox() sets it, the machine jams a
@@ -675,6 +681,15 @@ export class Devices {
     try { f.w.media.sink(f.w.name, all); } catch { return -1; }
     return 0;
   }
+
+  // The debugger's (dbg-server.js): the machine stopped (on), and going
+  // again. The real ms between are not the machine's (hostNow).
+  pause(on) {
+    if (on && this.pausedAt === null) this.pausedAt = this.realNow();
+    else if (!on && this.pausedAt !== null) { this.pausedMs += this.realNow() - this.pausedAt; this.pausedAt = null; }
+  }
+  // the pauses' real ms so far, the one now on included
+  pausedSoFar() { return this.pausedMs + (this.pausedAt === null ? 0 : this.realNow() - this.pausedAt); }
 
   simMs() {
     // with several CPUs (libjs's smp.js), the machine's time, not the

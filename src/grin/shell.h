@@ -30,6 +30,7 @@ int   grin_ip_parse(char *s);         // "a.b.c.d", or 0
 char *grin_ip_str(int a, char *out);  // ... and back (16 bytes)
 void  grin_net_start();               // GRIN.INI's address applied, as grin starts
 void  netcfg_open();                  // Control Panel's Network
+void  sysupd_open();                  // Control Panel's System Update (sysupd.c)
 
 // the desktop under the windows (grin.c)
 int   pattern_count();

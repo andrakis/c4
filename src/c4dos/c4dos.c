@@ -92,7 +92,12 @@ enum { ARGVMAX  = 16 };
 enum { BATDEPTH = 4 };
 enum { DRVMAX   = 26 };      // A: to Z:, each with a current directory
 
-enum { VER_MAJOR = 1, VER_MINOR = 1 };   // 1.0: the DOS before API v9; 1.1: v9, drivers that load (plan-c4dos-net.md)
+// 1.0: the DOS before API v9; 1.1: v9, drivers that load (plan-c4dos-net.md).
+// C4DOS_VMINOR: another minor version, for test-c4dos-update's "1.2"
+#ifndef C4DOS_VMINOR
+#define C4DOS_VMINOR 1
+#endif
+enum { VER_MAJOR = 1, VER_MINOR = C4DOS_VMINOR };
 
 // ---- state (single-word globals only) ------------------------------------
 
@@ -155,6 +160,14 @@ int g_conflush;          // CONFIG.SYS said DEVICE=CONSOLE.SYS FLUSH
 int g_drives;            // CONFIG.SYS said DEVICE=DRIVES.SYS
 int g_drive;             // the drive the prompt is on, 0 = A:
 int g_home;              // DRIVES.SYS HOME=: where files are written, or -1
+// An update (UPDATE, plan-c4dos-net.md N8) lives in the home drive's
+// \SYSTEM: the files that differ from the system drive's, at the same
+// paths, its VERSION, and the INDEX it was checked against.
+int g_overlay;           // 1: HOME:\SYSTEM's files stand in for the system drive's (sys_open)
+int g_chain;             // 1: a newer system is staged there, to start before AUTOEXEC.BAT
+int g_updated;           // 1: this DOS was started by that (/UPDATED), and never starts another
+int g_sysmaj, g_sysmin;  // HOME:\SYSTEM\VERSION's version
+char *g_po;              // sys_open's path
 int g_quit;              // EXIT was typed
 int g_status;            // the machine's status when C4DOS ends: 0, or 82 for REBOOT
                          // (C4IX's restart: c4pc restarts the PC, its
@@ -1010,6 +1023,24 @@ int append_open (char *name) {
   return 0 - 1;
 }
 
+// The system drive's (A:'s) file at path, or HOME:\SYSTEM's copy of it
+// when the system there is the one running (the overlay: UPDATE writes
+// only there, since the page's A: is the site's and cannot be written)
+int sys_open (int n, char *path) {
+  int fd, i, k;
+  char *sp;
+  if (g_overlay && n == 0 && g_home >= 0) {
+    sp = "SYSTEM/";
+    i = 0;
+    while (sp[i]) { g_po[i] = sp[i]; ++i; }
+    k = 0;
+    while (path[k] && i < LINEMAX - 1) { g_po[i] = path[k]; ++i; ++k; }
+    g_po[i] = 0;
+    if (!path[k] && (fd = drv_open(g_home, g_po)) >= 0) return fd;
+  }
+  return drv_open(n, path);
+}
+
 // Open for reading, case-insensitively. Every file this system opens
 // goes through here. A name with a drive ("B:NOTE.TXT", "B:\SAVES\X") is
 // that drive's file, and "RAM:NAME" the RAM disk's. Any other is looked
@@ -1024,14 +1055,14 @@ int dos_open (char *path) {
   if (g_pram) return ram_open(g_pa);
   if (g_pdrive) {
     if (n >= drv_count()) return 0 - 1;
-    return drv_open(n, g_pa);
+    return sys_open(n, g_pa);
   }
   // RAM first, disk second -- the same precedence C4KE's loader uses,
   // and the reason a tool can rewrite a file that shipped read-only.
   if ((fd = ram_open(g_pa)) >= 0) return fd;
   if (!g_pabs && g_home >= 0 && g_home != g_drive && path_full(path, g_home, g_pb) >= 0
       && (fd = drv_open(g_home, g_pb)) >= 0) return fd;
-  if ((fd = drv_open(g_drive, g_pa)) >= 0) return fd;
+  if ((fd = sys_open(g_drive, g_pa)) >= 0) return fd;
   if (g_pabs || !g_append[0]) return 0 - 1;
   return append_open(path);
 }
@@ -3284,6 +3315,34 @@ int dev_console (char *p, char *e) {
   return 0;
 }
 
+// HOME:\SYSTEM\VERSION, "MAJOR.MINOR", against the running version: the
+// same, the overlay is on; newer, it is started before AUTOEXEC.BAT
+// (chain), unless this DOS was started that way; older, an update this
+// system has gone past, left alone
+int sys_check () {
+  int fd, n, i;
+  char *v;
+  v = g_po;
+  if (g_home < 0 || (fd = drv_open(g_home, "SYSTEM/VERSION")) < 0) return 0;
+  n = dos_read(fd, v, 23);
+  dos_close(fd);
+  if (n <= 0) return 0;
+  v[n] = 0;
+  g_sysmaj = 0; g_sysmin = 0; i = 0;
+  while (v[i] >= '0' && v[i] <= '9') { g_sysmaj = g_sysmaj * 10 + v[i] - '0'; ++i; }
+  if (v[i] != '.') return 0;
+  ++i;
+  while (v[i] >= '0' && v[i] <= '9') { g_sysmin = g_sysmin * 10 + v[i] - '0'; ++i; }
+  if (g_sysmaj == VER_MAJOR && g_sysmin == VER_MINOR) {
+    g_overlay = 1;
+    drv_indent(); printf("the system: C4DOS %d.%d's updated files from %c:\\SYSTEM\n", g_sysmaj, g_sysmin, drv_letter(g_home));
+  } else if (g_sysmaj > VER_MAJOR || (g_sysmaj == VER_MAJOR && g_sysmin > VER_MINOR)) {
+    if (!g_updated) g_chain = 1;
+    else { drv_indent(); printf("the system: %c:\\SYSTEM holds %d.%d, not this C4DOS's\n", drv_letter(g_home), g_sysmaj, g_sysmin); }
+  }
+  return 0;
+}
+
 // DEVICE=DRIVES.SYS [HOME=B:]: the machine's drives, and the one files
 // are written to (file_create). The page keeps drive B: in the browser,
 // so what is saved there lasts. A home that is not there, or cannot be
@@ -3309,6 +3368,7 @@ int dev_drives (char *p, char *e) {
     g_home = 0 - 1;
   } else if (g_home >= 0) {
     drv_indent(); printf("files are written to %c: (HOME=%c:)\n", drv_letter(g_home), drv_letter(g_home));
+    sys_check();
   }
   return 0;
 }
@@ -3435,6 +3495,38 @@ int read_config () {
 
 // ---- main ----------------------------------------------------------------
 
+// The newer system staged in HOME:\SYSTEM, started: the system drive's
+// UPDATE checks it first (its INDEX's signature and serial, every file's
+// SHA-256: UPDATE /BOOT), and only a good one runs, as a program of this
+// DOS with /UPDATED; when it ends, so does this one. 1 it ran, 0 not
+int chain () {
+  char **av;
+  char *img;
+  int r, i, k;
+  if (!(av = malloc(3 * sizeof(char *)))) return 0;
+  printf("C4DOS: %d.%d is staged in %c:\\SYSTEM: checking it (A:\\NET\\UPDATE /BOOT)\n", g_sysmaj, g_sysmin, drv_letter(g_home));
+  av[0] = "A:\\NET\\UPDATE.C4R";
+  av[1] = "/BOOT";
+  av[2] = 0;
+  r = run_program(av[0], 2, av);
+  if (r != 0) {
+    printf("C4DOS: the update in %c:\\SYSTEM did not check out, so C4DOS %d.%d starts as it is\n", drv_letter(g_home), VER_MAJOR, VER_MINOR);
+    return 0;
+  }
+  img = sizeof(int) == 8 ? "SYSTEM\\C4DOS64.C4R" : "SYSTEM\\C4DOS32.C4R";
+  g_po[0] = drv_letter(g_home); g_po[1] = ':'; g_po[2] = '\\';
+  i = 3; k = 0;
+  while (img[k]) { g_po[i] = img[k]; ++i; ++k; }
+  g_po[i] = 0;
+  printf("C4DOS: starting C4DOS %d.%d from %s\n", g_sysmaj, g_sysmin, g_po);
+  av[0] = g_po;
+  av[1] = "/UPDATED";
+  av[2] = 0;
+  run_program(av[0], 2, av);
+  g_quit = 1;
+  return 1;
+}
+
 int main (int argc, char **argv) {
   int n;
 
@@ -3448,6 +3540,9 @@ int main (int argc, char **argv) {
   if (!(g_progbuf = malloc(LINEMAX + 8))) { printf("c4dos: out of memory\n"); return 1; }
   if (!(g_batbuf  = malloc(LINEMAX + 8))) { printf("c4dos: out of memory\n"); return 1; }
   if (!(g_wname   = malloc(LINEMAX + 4))) { printf("c4dos: out of memory\n"); return 1; }
+  if (!(g_po      = malloc(LINEMAX + 4))) { printf("c4dos: out of memory\n"); return 1; }
+  g_overlay = 0; g_chain = 0;
+  g_updated = argc > 1 && cieq(argv[1], "/UPDATED");
   if (!(g_dname   = malloc(LINEMAX + 16))) { printf("c4dos: out of memory\n"); return 1; }
   // directories: a current one per drive (the root to start with), PATH,
   // APPEND, and the buffers paths are made in
@@ -3619,7 +3714,8 @@ int main (int argc, char **argv) {
   // declared, so a caller that checks the slot is told the truth.
   if (g_clock) g_api[15] = (int)&dos_api_time;
 #endif
-  run_batch("autoexec.bat", 0);
+  // a newer system staged by UPDATE: started instead of AUTOEXEC.BAT
+  if (!g_chain || !chain()) run_batch("autoexec.bat", 0);
 
   while (!g_quit) {
     // A console that cannot flush a partial line needs the newline, or

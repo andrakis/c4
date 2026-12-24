@@ -3001,7 +3001,7 @@ PHONY += libc-bare-objs
 # the desktop's are; grin's own with it, so that its files go through
 # libc and bare.c to C4DOS. build-images.sh links it onto the page's
 # C4DOS disk, libjs/images/dos, which boots into it. test-grin drives it.
-GRIN       := grin apps progman tasklist control filemgr disk dosprmpt fwin netcfg
+GRIN       := grin apps progman tasklist control filemgr disk dosprmpt fwin netcfg sysupd
 GRIN_KIT   := draw ui wmcore dialog look95 look31 savers textgrid
 GRIN_HDRS  := $(wildcard src/grin/*.h src/winkit/*.h) libjs/guest/gui.h libjs/guest/gui.c libjs/guest/snd.h libjs/guest/snd.c
 GRIN_CC    := $(call lc32,-c 400000) -O $(IMG_G) -c -I src/winkit -I . -I src/c4dos/net
@@ -3057,7 +3057,7 @@ PHONY += test-grin
 # DEVICE=NET.SYS loads (C4DOS 1.1, API v9), and the programs that use it,
 # each a C4DOS program linked with the bare libc. 32 bits for now (the
 # page, c4pc's C4DOS guest); the bare libc is 32-bit only so far.
-DOSNET      := netsys ifconfig ipconfig ping nslookup dhcp nc netstat fetch ftp ftpd
+DOSNET      := netsys ifconfig ipconfig ping nslookup dhcp nc netstat fetch ftp ftpd update
 DOSNET_CC   := $(call lc32,-c 400000) -O $(IMG_G) -c -fno-builtin -I src/c4ix/libc/include -I src/c4dos/net
 .dosnet/%.c4o: src/c4dos/net/%.c $(wildcard src/c4dos/net/*.h) $(wildcard src/c4ix/libc/include/*.h) $(C4LC_LISP) .img_g | $(LC32_BIN)
 	@mkdir -p .dosnet
@@ -3088,6 +3088,16 @@ DOSNET_TLSCC = -O $(IMG_G) -conforming -fno-builtin -c -D __c4__ -D TLS_C4DOS -I
 	@mkdir -p .dosnet
 	$(call lc32,-c 400000) $(DOSNET_TLSCC) $< $@ > /dev/null
 .dosnet/fetch.c4r: .dosnet/fetch.c4o .dosnet/dostls.c4o .dosnet/tls.c4o .dosnet/dosnet.c4o .dosnet/br32/stamp libc-bare-objs c4rlink32
+	./c4rlink32 $< .dosnet/dostls.c4o .dosnet/tls.c4o .dosnet/br32/src_c4ix_tls_tlsaccel.c4o .dosnet/dosnet.c4o \
+	  --start-lib $(foreach p,$(DOSNET_BR),.dosnet/br32/$(subst /,_,third_party/bearssl/$(p:.c=)).c4o) .libc-bare/libc-*.c4o -o $@ > /dev/null
+# UPDATE (N8): FETCH's https and the accelerators' signature check, and
+# the key it carries, c4pkg.pub's line (the packages')
+.dosnet/updkey.h: src/c4ix/pkg-keys/c4pkg.pub
+	@mkdir -p .dosnet
+	printf '#define UPD_KEY "%s"\n' "$$(grep '^ed25519 ' $<)" > $@
+.dosnet/update.c4o: src/c4dos/net/update.c .dosnet/updkey.h $(wildcard src/c4dos/net/*.h) src/c4ix/include/c4ix_accel.h $(C4LC_LISP) .img_g | $(LC32_BIN)
+	$(DOSNET_CC) -I .dosnet -I src/c4ix/include $< $@ > /dev/null
+.dosnet/update.c4r: .dosnet/update.c4o .dosnet/dostls.c4o .dosnet/tls.c4o .dosnet/dosnet.c4o .dosnet/br32/stamp libc-bare-objs c4rlink32
 	./c4rlink32 $< .dosnet/dostls.c4o .dosnet/tls.c4o .dosnet/br32/src_c4ix_tls_tlsaccel.c4o .dosnet/dosnet.c4o \
 	  --start-lib $(foreach p,$(DOSNET_BR),.dosnet/br32/$(subst /,_,third_party/bearssl/$(p:.c=)).c4o) .libc-bare/libc-*.c4o -o $@ > /dev/null
 dosnet32: .dosnet/NET.SYS $(filter-out .dosnet/netsys.c4r,$(DOSNET:%=.dosnet/%.c4r))
@@ -3146,6 +3156,12 @@ $(DOSNET_DN:%=.dosnet64/%.c4r): .dosnet64/%.c4r: .dosnet64/%.c4o .dosnet64/dosne
 .dosnet64/tls.c4o: src/c4ix/tls/tls.c src/c4ix/libc/include/tls.h src/c4dos/net/dostls.h $(C4LC_LISP) .img_g | $(LC64_BIN)
 	@mkdir -p .dosnet64
 	$(call lc64,-c 400000) $(DOSNET_TLSCC) $< $@ > /dev/null
+.dosnet64/update.c4o: src/c4dos/net/update.c .dosnet/updkey.h $(wildcard src/c4dos/net/*.h) src/c4ix/include/c4ix_accel.h $(C4LC_LISP) .img_g | $(LC64_BIN)
+	@mkdir -p .dosnet64
+	$(DOSNET_CC64) -I .dosnet -I src/c4ix/include $< $@ > /dev/null
+.dosnet64/update.c4r: .dosnet64/update.c4o .dosnet64/dostls.c4o .dosnet64/tls.c4o .dosnet64/dosnet.c4o .dosnet64/br64/stamp libc-bare64-objs $(C4RLINK)
+	$(C4RLINK) $< .dosnet64/dostls.c4o .dosnet64/tls.c4o .dosnet64/br64/src_c4ix_tls_tlsaccel.c4o .dosnet64/dosnet.c4o \
+	  --start-lib $(foreach p,$(DOSNET_BR),.dosnet64/br64/$(subst /,_,third_party/bearssl/$(p:.c=)).c4o) .libc-bare64/libc-*.c4o -o $@ > /dev/null
 .dosnet64/fetch.c4r: .dosnet64/fetch.c4o .dosnet64/dostls.c4o .dosnet64/tls.c4o .dosnet64/dosnet.c4o .dosnet64/br64/stamp libc-bare64-objs $(C4RLINK)
 	$(C4RLINK) $< .dosnet64/dostls.c4o .dosnet64/tls.c4o .dosnet64/br64/src_c4ix_tls_tlsaccel.c4o .dosnet64/dosnet.c4o \
 	  --start-lib $(foreach p,$(DOSNET_BR),.dosnet64/br64/$(subst /,_,third_party/bearssl/$(p:.c=)).c4o) .libc-bare64/libc-*.c4o -o $@ > /dev/null
@@ -3178,6 +3194,11 @@ PHONY += test-c4dos-net
 test-c4dos-tls: c4dos32.c4r c4dos-clock.c4r dosnet32 dosnet64 c4pc-host c4pc-host64w
 	bash src/c4dos/tests/test-c4dos-tls.sh
 PHONY += test-c4dos-tls
+# test-c4dos-update: C4DOS's updates (N8): the boot's overlay and chain;
+# UPDATE against signed repositories of the test's own, at 32 and 64 bits
+test-c4dos-update: c4dos32.c4r c4dos-clock.c4r cpp c4sc-host32 c4sc-host c4rlink32 libc-bare-objs dosnet32 dosnet64 c4pc-host c4pc-host64w
+	bash src/c4dos/tests/test-c4dos-update.sh
+PHONY += test-c4dos-update
 # test-persist: the saves that outlast the page (docs/grin-plan.md 3.8):
 # Doom on the bare machine saves to drive 1 and loads it back on the next
 # boot; Doom under C4DOS saves to B: (HOME=B:), and the stores stay apart

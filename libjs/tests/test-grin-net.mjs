@@ -14,6 +14,7 @@
 //   - Download fetches B's 64 KB onto B: (the home drive), every byte;
 //   - Control Panel's Network: an address of one's own, kept in GRIN.INI and
 //     applied (the dialog's Now: line says so); Renew, the card's again;
+//   - System Update: the version, and Check running UPDATE in a DOS Prompt;
 //   - File Transfer: logged in to B's FTPD, a file got, the 64 KB put back;
 //   - FTP Server: grin serving B: (writable), B's FTP getting and putting.
 //
@@ -230,6 +231,17 @@ check(until(() => has(/^Now: 10\.4\.0\.6\/24 \(the card's\)/)), "... Renew: the 
 const ini2 = store.get('GRIN.INI') || store.get('grin.ini');
 check(ini2 && /netfixed=0/.test(dec(ini2)), '... and GRIN.INI says so', ini2 ? dec(ini2) : 'none');
 clickText('Cancel');
+
+// Control Panel's System Update (N8): this C4DOS's version; Check runs
+// UPDATE /CHECK in a DOS Prompt, its answer shown (on this cable no
+// repository answers: what it says is UPDATE's own)
+clickText('Settings'); until(() => has('System Update...'));
+clickText('System Update...');
+check(until(() => has(/^This is C4DOS 1\.1\./)), "Control Panel's System Update: this C4DOS's version", screen());
+clickText('Check');
+check(until(() => has(/UPDATE: /), 8000), '... Check: UPDATE /CHECK in a DOS Prompt, its answer shown', screen());
+typeRaw('EXIT'); key(13); settle();
+clickText('Close');
 
 // File Transfer: B's FTPD, a file got from it, the downloaded 64 KB put to it
 const same = (a, b) => a && b && a.length === b.length && a.every((v, k) => v === b[k]);

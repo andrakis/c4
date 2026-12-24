@@ -111,6 +111,49 @@ FETCH is ~780 KB at 32 bits with BearSSL in it, ~1.4 MB at 64.
 (-v names the TLS version and suite, the bytes, the rate and their
 cksum.) A refusal says why: `unknown-issuer`, `expired`, `wrong-host`, `no-date`.
 
+## Updating C4DOS
+
+`UPDATE` brings C4DOS up to a newer version from a repository over the
+network (plan-c4dos-net.md N8; the design is `~/gate/plans/n8-design.md`):
+
+| command | does |
+|---|---|
+| `UPDATE /CHECK` | what the repository has, and which files differ from this system's |
+| `UPDATE` | fetches the new system, checks it, and keeps it in the home drive's `\SYSTEM`: it starts when the machine starts again |
+| `UPDATE /SOURCE URL` | another repository from now on (`HOME:\UPDATE.INI`) |
+| `UPDATE /UNDO` | back to the system the disk has |
+
+Control Panel's **Update** (System Update) runs the same in a DOS Prompt.
+
+How it is trusted:
+- A repository (`tools/mkdosrepo.py`) is an `INDEX`, its `INDEX.sig` and
+  the files. INDEX starts `serial: STAMP`, then `c4dos MAJOR.MINOR BITS`,
+  then a line per file: its path, size and SHA-256.
+- INDEX.sig is the Ed25519 signature of INDEX, as the C4IX packages' is,
+  by the packages' key (UPDATE carries its public half) or one in
+  `\NET\KEYS\*.PUB`. So http is enough: nothing on the way can change an
+  update unnoticed.
+- The check is the machine's crypto accelerators' (c4pc, and libjs's for
+  C4IX). Where there are none, UPDATE refuses: an update is never taken
+  unchecked.
+- Replays: the highest serial taken from each repository is kept, and an
+  older INDEX (or one with no serial, once one was kept) is refused, as pkg
+  does.
+
+Where it goes: the page's system drive A: is the site's and cannot be
+written, so an update lives in the home drive's `\SYSTEM`.
+- Every file of the new system is staged in `HOME:\UPDATE`, fetched or
+  copied, and checked, before `\SYSTEM` is replaced (its VERSION last).
+- At boot, C4DOS reads `HOME:\SYSTEM\VERSION`. If it is newer, C4DOS runs
+  the system drive's `\NET\UPDATE /BOOT`, which checks the signature and
+  every file again, and starts the new C4DOS from `\SYSTEM` (with
+  `/UPDATED`, so it never chains on).
+- The new C4DOS reads a system file from `HOME:\SYSTEM` before A:: the
+  overlay ([c4dos-design.md](c4dos-design.md)).
+
+The public repository (`https://pkgs.jaithe.dev/c4dos/32/` and `64/`) is
+published only on the user's word, as the packages are.
+
 ## Writing a program that uses it
 
 `drv_get("NET")` (API slot 37) is NET.SYS's table: socket, bind, connect,
@@ -142,6 +185,7 @@ Measured (plan-c4dos-net.md N3-N5), 1 MB over TCP:
 | `make test-c4dos-net` | NET.SYS and every program under cli.js: two C4DOS machines and C4IX on localhost UDP cables, the DHCP relay test-wsnet makes, c4pc-host; FTPD's refusals |
 | `make test-grin-net` | grin's network windows on the page's engine, with a second C4DOS on an in-process cable |
 | `make test-grin64` | the programs and grin's windows at 64 bits, on c4pc-host64w's display, against a 32-bit C4DOS |
+| `make test-c4dos-update` | the overlay and the boot's chain (cli.js); UPDATE against repositories of its own at 32 and 64 bits: what it refuses (signature, key, a changed INDEX, a file not INDEX's, an older version, a replay, no serial, no accelerators), the install, the next boot into it, a damaged staged file, /UNDO |
 | `make test-c4dos-tls` | FETCH over https at 32 and 64 bits, against test-tls's servers and test CA through a QEMU user network: RSA, ECDSA, 256 KB by cksum; expired, untrusted and wrong-host certificates refused; the accelerators off; no random numbers refused |
 
 The page on the public relay (`?system=c4dos`: `PING 8.8.8.8`, `FETCH
@@ -150,4 +194,5 @@ own.
 
 ## Still to come
 
-Updating C4DOS over the network (N8).
+The public update repository, on the user's word; a page check by hand
+of `?system=c4dos` on the relay.

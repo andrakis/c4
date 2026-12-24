@@ -1292,9 +1292,10 @@ static void sh_waitall() {
 // To another filesystem -- a disk and the RAM, two disks -- the kernel
 // says EXDEV, and SRC is copied instead, a directory with all in it, and
 // removed once the copy is whole.
-enum { MV_XDEV = 18, MV_BUF = 8192 };   // EXDEV (libc.h)
+enum { MV_XDEV = 18, MV_BUF = 131072, MV_SMALL = 8192 };   // EXDEV (libc.h)
 
 static char *mv_buf;
+static int mv_bufn;
 static int mv_bad;
 
 static int sh_isdir(char *p) {
@@ -1337,7 +1338,7 @@ static int mv_copyfile(char *src, char *dst) {
         return 1;
     }
     bad = 0;
-    while ((n = uread(in, mv_buf, MV_BUF)) > 0) {
+    while ((n = uread(in, mv_buf, mv_bufn)) > 0) {
         if (write(out, mv_buf, n) != n) { uprintf("mv: %s: no room (the disk is full, or memory)\n", dst); bad = 1; break; }
     }
     if (n < 0) { uprintf("mv: %s: a read failed\n", src); bad = 1; }
@@ -1383,7 +1384,10 @@ static void mv_one(char *src, char *dst) {
     mv_bad = 1;
     if (r != 0 - MV_XDEV) { uprintf("mv: cannot move %s to %s: %s\n", src, dst, mv_why(r)); return; }
     // another filesystem: a copy, then the original goes
-    if (!(mv_buf = (char *)ualloc(MV_BUF))) { uprintf("mv: no memory to copy %s\n", src); return; }
+    // 128 KB a call, one kernel step (plan-fastdisk D1); 8 KB with less free
+    mv_bufn = MV_BUF;
+    if (!(mv_buf = (char *)ualloc(mv_bufn))) { mv_bufn = MV_SMALL; mv_buf = (char *)ualloc(mv_bufn); }
+    if (!mv_buf) { uprintf("mv: no memory to copy %s\n", src); return; }
     if (mv_copy(src, dst)) uprintf("mv: %s is on another disk and could not all be copied: left where it is\n", src);
     else if (sh_isdir(src)) { if (sh_rmtree(src, 1)) uprintf("mv: copied to %s, but %s could not all be removed\n", dst, src); else mv_bad = 0; }
     else if (uunlink(src) < 0) uprintf("mv: copied to %s, but %s could not be removed\n", dst, src);

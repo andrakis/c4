@@ -93,12 +93,15 @@ test-ladder          full
 test-c4tui           full
 test-c4dos           full   with=c4dos
 test-c4dos-heap      full
+test-c4dos-tls       full   needs=qemu,openssl,python   FETCH over https at 32 and 64 bits: test-tls's servers and test CA through a QEMU user network; the accelerators on and off; refusals; under a minute
 test-c4dos-net       full   C4DOS 1.1 and NET.SYS on cli.js: two machines and C4IX on localhost UDP cables (ports chosen free), the relay test-wsnet.mjs makes, c4pc-host; needs c4bb-images and c4pc-host; minutes
 test-c4dos-c4fc      full
 test-c4dos-c4ix32    full   the longest there is
 test-c4dos-build32   full
 test-c4dos-ladder32  full
 test-grin            full
+test-grin-net        full   grin's network windows, with a second C4DOS on an in-process cable; needs c4bb-images
+test-grin64          full   grin, its applications and C4DOS's network at 64 bits: c4pc-host64w's display, scripted by what it draws, and a 32-bit C4DOS under cli.js on a localhost UDP cable; minutes
 
 # ---- C4IX on c4m ----
 test-c4ix            quick

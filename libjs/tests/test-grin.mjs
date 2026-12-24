@@ -566,7 +566,8 @@ check(text().includes('files are written to B:'), "the disk's CONFIG.SYS has DRI
 const pmIni = storeText('PROGMAN.INI');
 const GAME_GROUPS = ['Action Games', 'Full Games (Uploads)', 'Cards & Puzzles', 'Classic Games', 'Text Games'];
 const groupLine = g => new RegExp('^\\[' + g.replace(/[()]/g, '\\$&') + '\\]( |$)', 'm');
-check(pmIni && /^Version=4$/m.test(pmIni) && groupLine('Main').test(pmIni) && groupLine('Accessories').test(pmIni) &&
+check(pmIni && /^Version=5$/m.test(pmIni) && groupLine('Main').test(pmIni) && groupLine('Accessories').test(pmIni) &&
+      groupLine('Network').test(pmIni) && /^Ping=NPING,net,app$/m.test(pmIni) &&
       GAME_GROUPS.every(g => groupLine(g).test(pmIni)) &&
       /^Doom=\\GAMES\\DOOM\\DOOM,game,full$/m.test(pmIni) && /^Quake=\\GAMES\\QUAKE\\QUAKE -home,game,full$/m.test(pmIni) &&
       /^Net=\\GAMES\\PUZZLES\\NET,game,window$/m.test(pmIni) && /^Zork I=\\GAMES\\FROTZ\\FROTZ ZORK1\.Z3,game,prompt$/m.test(pmIni) &&
@@ -1080,7 +1081,7 @@ check(gws.every(Boolean) && !overlap(gws[0], gws[1]) && !overlap(gws[0], gws[2])
 switchTo('Program Manager');
 const wm = menuOf(pmWin(), 'Window');
 if (wm) { click(wm.x + 5, wm.y + 5); settle(); }
-check(until(() => has('Arrange Icons') && has('1 Main') && has('2 Accessories') && has('3 Action Games')),
+check(until(() => has('Arrange Icons') && has('1 Main') && has('2 Accessories') && has('3 Network') && has('4 Action Games')),
   'the Window menu lists the groups, numbered, under Cascade, Tile and Arrange Icons');
 key(27); settle();
 
@@ -1309,9 +1310,9 @@ store.set('PROGMAN.INI', new Uint8Array(Buffer.from(OLD_INI, 'latin1')));
 bootG7();
 settle();
 const upIni = storeText('PROGMAN.INI') || '';
-check(/^Version=4$/m.test(upIni) && groupLine('Action Games').test(upIni) && !groupLine('Games').test(upIni) &&
+check(/^Version=5$/m.test(upIni) && groupLine('Action Games').test(upIni) && !groupLine('Games').test(upIni) && groupLine('Network').test(upIni) &&
       GAME_GROUPS.every(g => groupLine(g).test(upIni)),
-  'an old PROGMAN.INI is upgraded: Version=4, Games renamed Action Games, the new groups added', upIni);
+  'an old PROGMAN.INI is upgraded: Version=5, Games renamed Action Games, the new groups added', upIni);
 check(/^Doom=\\GAMES\\DOOM\\DOOM,game,full$/m.test(upIni) && /^Wolfenstein 3D=\\GAMES\\WOLF3D\\WOLF3D,game,full$/m.test(upIni) &&
       /^Calculator=CALC,calc,app$/m.test(upIni) && /^Quake=\\GAMES\\QUAKE\\QUAKE,game,full$/m.test(upIni),
   '... its games full screen, and the default items it lacked added (Calculator, Quake)', upIni);
@@ -1345,8 +1346,8 @@ until(() => !gui.stats().attached, 3000);
 }
 check(until(() => has('Program Manager'), 3000), 'a boot with an upload, duke3d/duke3d.grp: grin comes up');
 // (PROGMAN.INI version 3: README.TXT added to the group the person has)
-check(/^Version=4$/m.test(storeText('PROGMAN.INI') || '') && /^README\.TXT=NOTEPAD \\GAMES\\README\.TXT,notepad,app$/m.test(storeText('PROGMAN.INI') || ''),
-  'PROGMAN.INI is version 4, with README.TXT in Full Games (Uploads)', storeText('PROGMAN.INI'));
+check(/^Version=5$/m.test(storeText('PROGMAN.INI') || '') && /^README\.TXT=NOTEPAD \\GAMES\\README\.TXT,notepad,app$/m.test(storeText('PROGMAN.INI') || ''),
+  'PROGMAN.INI is version 5, with README.TXT in Full Games (Uploads)', storeText('PROGMAN.INI'));
 check(/^Ghost Game=\\GAMES\\GHOST\\GHOST,game,full$/m.test(storeText('PROGMAN.INI') || ''),
   '... and Ghost Game still, through the saves since', storeText('PROGMAN.INI'));
 if (existsSync(join(DISK, 'GAMES/README.TXT'))) {

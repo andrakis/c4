@@ -54,8 +54,8 @@ enum { GROUPS = 12, ITEMS = 128, G_NAME = 24, I_TITLE = 32, I_CMD = 96, I_ICON =
 enum { N_MODES = 4 };                 // RUN_APP, RUN_FULL, RUN_WINDOW, RUN_PROMPT (shell.h)
 // PROGMAN.INI's version, on a line of its own before the groups (a grin
 // before it reads no line there): 2 has the games' groups and modes, 3
-// README.TXT in Full Games (Uploads), 4 Tyrian there
-enum { PM_VERSION = 4 };
+// README.TXT in Full Games (Uploads), 4 Tyrian there, 5 the Network group
+enum { PM_VERSION = 5 };
 
 enum { GS_NORMAL = 0, GS_MIN = 1, GS_MAX = 2 };
 // a group, and its window inside Program Manager's (below): placed once it
@@ -81,6 +81,13 @@ static char *defaults[80] = {
     "[Accessories]",
     "Clock=CLOCK,clock,app",
     "Calculator=CALC,calc,app",
+    // C4DOS's network (NET.SYS), shown only where NET.SYS is loaded (pm_hide)
+    "[Network]",
+    "Network Status=NSTATUS,net,app",
+    "Ping=NPING,net,app",
+    "Download=NDOWN,net,app",
+    "File Transfer=NFTP,net,app",
+    "FTP Server=NFTPD,net,app",
     "[Action Games]",
     "Doom=\\GAMES\\DOOM\\DOOM,game,full",
     "Duke Nukem 3D=\\GAMES\\DUKE3D\\DUKE3D,game,full",
@@ -175,9 +182,9 @@ static int ini_version;               // PROGMAN.INI's Version= line, 0 without
 static char *mode_names[N_MODES] = { "app", "full", "window", "prompt" };
 static char *mode_labels[N_MODES] = { "grin application", "DOS program, full screen", "DOS program, in a window",
                                       "DOS program, in a DOS Prompt" };
-enum { N_ICONS = 8 };
-static char *icon_names[N_ICONS] = { "app", "files", "dos", "control", "notepad", "clock", "calc", "game" };
-static int icon_pics[N_ICONS] = { PIC_APP, PIC_FILES, PIC_DOS, PIC_CONTROL, PIC_NOTEPAD, PIC_CLOCK, PIC_CALC, PIC_GAME };
+enum { N_ICONS = 9 };
+static char *icon_names[N_ICONS] = { "app", "files", "dos", "control", "notepad", "clock", "calc", "game", "net" };
+static int icon_pics[N_ICONS] = { PIC_APP, PIC_FILES, PIC_DOS, PIC_CONTROL, PIC_NOTEPAD, PIC_CLOCK, PIC_CALC, PIC_GAME, PIC_NET };
 
 static char inibuf[INI_MAX];
 static char line[200];
@@ -458,6 +465,8 @@ static char it_prog[I_CMD + 8];
 static int item_there(struct item *it) {
     char *c, *w;
     int k, dot;
+    // the Network group's: where NET.SYS is loaded
+    if (it->group >= 0 && it->group < ngroups && ieq(groups[it->group].name, "Network") && !grin_net()) return 0;
     c = it->cmd;
     while (*c == ' ') ++c;
     w = "\\GAMES\\";

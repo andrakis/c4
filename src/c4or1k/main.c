@@ -33,6 +33,7 @@
 
 #include "cpu.h"
 #include "mem.h"
+#include "mmio.h"
 #include "uart.h"
 #include "console.h"
 #include "boot.h"

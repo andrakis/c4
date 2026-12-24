@@ -240,6 +240,7 @@ test-pkg-keep        full   needs=e2fsprogs,openssl,python with=pkg
 test-pkg-net         full   needs=net,openssl,python with=pkg,ports
 test-pkg-boot        full   needs=kvm,e2fsprogs,openssl,python,grub with=pkg,ports
 test-pkg-kernel      full   needs=kvm,e2fsprogs,openssl,python,grub with=pkg,ports
+test-pkg-revert      full   needs=kvm,e2fsprogs,python with=pkg,ports
 test-pkg-hist        full   needs=openssl,python,here with=pkg  kept sets: its old base packages come from ~/c4pkgs (PKG_OLD_BASES)
 test-pkgsets         quick  needs=python  tools/pkgsets.py and pkg-publish.sh on sets made up in a scratch directory; seconds
 test-c4si-net        full   needs=kvm,e2fsprogs,openssl,python,grub with=pkg,ports  the installers from an https repository, the CD in

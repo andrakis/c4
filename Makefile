@@ -3931,6 +3931,12 @@ test-pkg-boot: c4ix-pkgs c4pc-host c4pc-host64w c4pc.elf c4pcw64.elf c4pc.iso .c
 # the old one kept and in GRUB's menu, the rest of the system after it
 test-pkg-kernel: c4ix-pkgs c4pc-host c4pc-host64w c4pc.elf c4pcw64.elf c4pc.iso .c4pc/kernel/c4ix32.c4r .c4pc/disk.tar .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-pkg-kernel.sh
+# ... pkg revert (plan-pkghistory.md H3; src/c4pc/test-pkg-revert.sh): an
+# installed PC upgraded to the newest of three kept sets, reverted to an
+# older one (the kernel last, a restart), held there, then pkg revert --undo,
+# at 32 bits and at 64, every boot after the install with REVERT_MEM MB (64)
+test-pkg-revert: c4ix-pkgs c4pc.elf c4pcw64.elf c4pc.iso .c4pc/kernel/c4ix32.c4r .c4pc/disk.tar .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-pkg-revert.sh
 test-pkg-net: c4ix-pkgs c4pc-host .c4pc/bin/c4ix-pkg.c4r
 	bash $(C4PC_SRC)/test-pkg-net.sh
 # ... and the sets a repository keeps (src/c4pc/test-pkg-hist.sh): the layout
@@ -3991,7 +3997,7 @@ pkg-publish: c4ix-pkgs
 	python3 -I tools/test-mkpkg.py $(PKG_ARGS) | tail -3
 	PKG_RSH='ssh -i $(PKG_SSH) -o IdentitiesOnly=yes' PKG_KEY=src/c4ix/pkg-keys/c4pkg.pub bash tools/pkg-publish.sh $(PKG_PUBLIC) .c4pc/pkgs-public \
 	  $$(git rev-parse --short=8 HEAD) $(DEST) $(PKG_PUBLIC_KEEP)
-.PHONY: c4ix-pkgs test-pkgs-build test-pkg test-pkg-keep test-pkg-boot test-pkg-kernel test-pkg-net test-pkg-hist test-pkgsets test-c4si-net pkg-repo pkg-publish
+.PHONY: c4ix-pkgs test-pkgs-build test-pkg test-pkg-keep test-pkg-boot test-pkg-kernel test-pkg-revert test-pkg-net test-pkg-hist test-pkgsets test-c4si-net pkg-repo pkg-publish
 # Linux on OpenRISC (plan B, pc/hvor1k.c): c4or1k's modules (its main.c
 # aside) for the kernels, with pc/or1kshim.h in native.h's place, linked
 # into one object whose every symbol objcopy prefixes or1k_ -- the ones it

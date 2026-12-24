@@ -24,6 +24,8 @@ int or1kg_boot(const or1kg_cfg *c);    /* 0, or -1 (said through log) */
  * key comes), STOP_HALT (it stopped: a fault, or exit) */
 int or1kg_slice(int ms, i64 *wake_ms);
 void or1kg_key(int c);                 /* a byte typed to its console */
+void or1kg_scancode(int code);         /* a key at its keyboard: a Linux key code, | 0x80 released */
+const u8 *or1kg_fb(int *w, int *h);    /* its framebuffer (RGB565, big-endian), or 0 */
 void or1kg_stop(void);                 /* frees all it had; or1kg_boot may start another */
 int or1kg_on(void);                    /* one is booted */
 uint64_t or1kg_instructions(void);

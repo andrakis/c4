@@ -85,8 +85,13 @@ typedef struct vm {
   u32 okern_n, oidx_n, oblob_n;
   u8 kq[512]; volatile u32 kq_h, kq_t; /* K_OR1K: bytes typed at it (vm send), given it on its own processor */
   struct netport *port;                /* K_OR1K: its ethoc's port on the switch (net_attach_id) */
+  gui *og;                             /* K_OR1K: its display (no ring: its framebuffer, gui_put565) */
+  i64 fb_at;                           /* ... drawn last */
+  u8 sq[256]; volatile u32 sq_h, sq_t; /* K_OR1K: key codes for its keyboard (Machines' view), as kq */
 } vm;
 static vm vms[HV_MAX];                 /* [0]: the control machine, VM 0 */
+/* a guest's display: its machine's, or a Linux on OpenRISC's own */
+static gui *vgui(vm *v) { return v->m ? v->m->gui : v->og; }
 static machine *ctl;
 static int attached, hv_mmu, hv_w, hv_h;
 static double hv_mhz;
@@ -437,6 +442,32 @@ static void kq_push(vm *v, int c) {
   v->kq[t % sizeof v->kq] = (u8)c;
   __atomic_store_n(&v->kq_t, t + 1, __ATOMIC_RELEASE);
 }
+static int view_id;                    /* (a tentative definition: the guest Machines drew last, below) */
+static void sq_push(vm *v, int c) {
+  u32 t = v->sq_t;
+  if (t - v->sq_h >= sizeof v->sq) return;
+  v->sq[t % sizeof v->sq] = (u8)c;
+  __atomic_store_n(&v->sq_t, t + 1, __ATOMIC_RELEASE);
+}
+/* a DOM key code (Machines' INPUT) as a Linux key code: jor1k's
+ * dev/keyboard.js kc2kc, which its kernel's keyboard driver reads */
+static const u8 KC2KC[230] = {
+  0, 0, 0, 0, 0, 0, 0, 0, 14, 15, 0, 0, 0, 28, 0, 0,
+  42, 29, 56, 119, 58, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0,
+  57, 104, 109, 107, 102, 105, 103, 106, 108, 0, 0, 0, 0, 110, 111, 0,
+  11, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0, 39, 0, 13, 0, 0,
+  0, 30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24,
+  25, 16, 19, 31, 20, 22, 47, 17, 45, 21, 44, 0, 0, 0, 0, 0,
+  82, 79, 80, 81, 75, 76, 77, 71, 72, 73, 55, 77, 0, 12, 83, 181,
+  59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 87, 88, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  69, 70, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 39, 13, 51, 12, 52, 53,
+  40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 26, 43, 27, 40, 0,
+  0, 0, 0, 0, 0, 0,
+};
 static void or1k_files_free(vm *v) {
   xfree(v->okern); xfree(v->oidx); xfree(v->oblob);
   v->okern = v->oidx = v->oblob = 0; v->okern_n = v->oidx_n = v->oblob_n = 0;
@@ -486,7 +517,9 @@ static int start_or1k(int id) {
   vt_init(&v->vt, 0);
   v->vt.reply = vt_answer; v->vt.ctx = v;
   v->m = 0; v->on = -1; v->nap_until = 0; v->ll = 0; v->fin = 0; v->slept_at = 0; v->idle_ms = 0; v->rep_cyc = 0; v->rep_frames = 0;
-  v->stop_req = 0; v->kq_h = v->kq_t = 0; v->par = 0;
+  v->stop_req = 0; v->kq_h = v->kq_t = 0; v->sq_h = v->sq_t = 0; v->par = 0;
+  if (!v->og) v->og = gui_new(0, 640, 400);   /* black until its framebuffer is drawn: its text screen shows */
+  v->fb_at = 0;
   or1kg_cfg c = { mb, v->okern, v->okern_n, v->oidx, v->oidx_n, v->oblob, v->oblob_n, or1k_out, or1k_log, v, 0, {0} };
   /* its ethoc on the switch, as a c4 machine's card (net_attach): nat by
    * default, vm net's; its lease asks as its name */
@@ -509,6 +542,15 @@ static int start_or1k(int id) {
 static int or1k_turn(vm *v) {
   if (v->stop_req) return STOP_HALT;
   while (v->kq_h != __atomic_load_n(&v->kq_t, __ATOMIC_ACQUIRE)) { or1kg_key(v->kq[v->kq_h % sizeof v->kq]); v->kq_h++; }
+  while (v->sq_h != __atomic_load_n(&v->sq_t, __ATOMIC_ACQUIRE)) { or1kg_scancode(v->sq[v->sq_h % sizeof v->sq]); v->sq_h++; }
+  /* its framebuffer onto its display: 20 times a second while Machines
+   * shows it, else each second (the thumbnail) */
+  { i64 now = plat_now_ms(); int id = (int)(v - vms);
+    if (now - v->fb_at >= (view_id == id || attached == id ? 50 : 1000)) {
+      int w, h; const u8 *fb = or1kg_fb(&w, &h);
+      v->fb_at = now;
+      if (fb && v->og) { lk(1); gui_put565(v->og, fb, w, h); lk(-1); }
+    } }
   i64 wake_ms = 0;
   int r = or1kg_slice(4, &wake_ms);
   if (r == STOP_SLEEP && or1kg_net_waiting()) r = STOP_BUDGET;          /* a frame came meanwhile */
@@ -522,6 +564,7 @@ static void or1k_halted(int id) {
   or1kg_stop();
   net_detach_port(v->port); v->port = 0;
   or1k_files_free(v);
+  if (v->og) { gui_release(v->og); v->og = 0; }   /* its screen kept (keep_frames' last) */
   v->state = S_HALT; v->status = 0; v->stop_req = 0;
   if (v->ll) vm_byte(id, '\n');
   hv_out("c4pc: hv: vm"); outn(id); hv_out(" "); hv_out(v->name); hv_out(" halted\n");
@@ -686,7 +729,7 @@ machine *hv_shown(machine *m0) {
  * nothing flipped) */
 int gui_ring(gui *g);
 u32 gui_flips(gui *g);
-static int text_shown(vm *v) { return v->m && v->m->gui && !gui_ring(v->m->gui) && !gui_flips(v->m->gui); }
+static int text_shown(vm *v) { gui *g = vgui(v); return g && !gui_ring(g) && !gui_flips(g); }
 const u16 *hv_text(machine *m, int *cur) {
   int id = vm_of(m);
   if (!id || !ctl || m == ctl || vms[id].state != S_RUN || !text_shown(&vms[id])) return 0;
@@ -738,8 +781,8 @@ static int text_key(vm *v, int c) {
  * once it has halted (THUMB) ---- */
 static u32 frame_count(vm *v) {
   u32 c, pr, ev, fl;
-  if (!v->m || !v->m->gui) return v->tseq;
-  gui_stats(v->m->gui, &c, &pr, &ev, &fl);
+  if (!vgui(v)) return v->tseq;
+  gui_stats(vgui(v), &c, &pr, &ev, &fl);
   return pr + fl + v->tseq;
 }
 /* guest ID's text screen as pixels, 640 x 400, drawn again only when it changed */
@@ -760,10 +803,10 @@ static int view_id, view_x, view_y, view_w, view_h; static u32 view_frames;
 static int guest_pixels(gui *g, int id, int x, int y, int w, int h, const u32 **px, int *pw, int *ph) {
   if (!ctl || g != ctl->gui || id <= 0 || id >= HV_MAX) return -1;
   vm *v = &vms[id];
-  if ((v->state != S_RUN && v->state != S_PAUSE) || !v->m || !v->m->gui) return -1;
+  if ((v->state != S_RUN && v->state != S_PAUSE) || !vgui(v)) return -1;
   view_id = id; view_x = x; view_y = y; view_w = w; view_h = h; view_frames++;
   if (text_shown(v)) { *px = text_pixels(id); *pw = 640; *ph = 400; return 0; }
-  *px = gui_front(v->m->gui, pw, ph);
+  *px = gui_front(vgui(v), pw, ph);
   return *px && *pw > 0 && *ph > 0 ? 0 : -1;
 }
 /* every 2 s, each running guest's screen, if it changed and is not one
@@ -778,13 +821,13 @@ static void keep_frames(void) {
   at = now;
   for (int id = 1; id < HV_MAX; id++) {
     vm *v = &vms[id];
-    if (v->state != S_RUN || !v->m || !v->m->gui) continue;
+    if (v->state != S_RUN || !vgui(v)) continue;
     u32 seq = frame_count(v);
     if (v->last && seq == v->last_seq) continue;
     v->last_seq = seq;
     int sw, sh; const u32 *src;
     if (text_shown(v)) { src = text_pixels(id); sw = 640; sh = 400; }
-    else src = gui_front(v->m->gui, &sw, &sh);
+    else src = gui_front(vgui(v), &sw, &sh);
     if (!src || sw <= 0 || sh <= 0) continue;
     int w = KEEP_W, h = (int)((i64)KEEP_W * sh / sw);
     if (h > KEEP_H) { h = KEEP_H; w = (int)((i64)KEEP_H * sw / sh); }
@@ -1071,7 +1114,13 @@ static i32 command(machine *m, i32 c) {
       wake(vms[a[0]].cpu);
       return 0;
     }
-    case C_ATTACH: hv_attach(a[0]); return attached == a[0] ? 0 : -1;
+    case C_ATTACH:
+      /* Linux on OpenRISC has its window in Machines, not the PC's screen (yet) */
+      if (a[0] > 0 && a[0] < HV_MAX && vms[a[0]].kind == K_OR1K) {
+        hv_out("c4pc: hv: vm"); outn(a[0]); hv_out(" "); hv_out(vms[a[0]].name); hv_out(": Linux on OpenRISC is shown in Machines' window, not attached\n");
+        return -1;
+      }
+      hv_attach(a[0]); return attached == a[0] ? 0 : -1;
     /* guest A0 onto processor A1 (hv_move) */
     case C_PLACE:
       if (a[0] == 0) {
@@ -1158,7 +1207,7 @@ static i32 command(machine *m, i32 c) {
     case C_THUMB: {
       /* (a machine not running: its kept screen, if it has one, and RES 1) */
       int kept = a[0] > 0 && a[0] < HV_MAX && vms[a[0]].state != S_RUN && vms[a[0]].state != S_PAUSE && vms[a[0]].last;
-      if (!kept && (a[0] == 0 ? !ctl->gui : (a[0] < 0 || a[0] >= HV_MAX || (vms[a[0]].state != S_RUN && vms[a[0]].state != S_PAUSE) || !vms[a[0]].m || !vms[a[0]].m->gui))) return -1;
+      if (!kept && (a[0] == 0 ? !ctl->gui : (a[0] < 0 || a[0] >= HV_MAX || (vms[a[0]].state != S_RUN && vms[a[0]].state != S_PAUSE) || !vgui(&vms[a[0]])))) return -1;
       if (a[2] <= 0 || a[3] <= 0 || a[2] > 640 || a[3] > 480) return -1;
       u32 n = (u32)a[2] * (u32)a[3];
       u32 *px = xmalloc((size_t)n * 4);
@@ -1174,7 +1223,7 @@ static i32 command(machine *m, i32 c) {
         for (i32 y = 0; y < a[3]; y++) for (i32 x = 0; x < a[2]; x++)
           px[(u32)y * (u32)a[2] + (u32)x] = t[(u32)(y * 400 / a[3]) * 640 + (u32)(x * 640 / a[2])];
         xfree(t);
-      } else if (gui_thumb(a[0] ? vms[a[0]].m->gui : ctl->gui, px, a[2], a[3]) < 0) { xfree(px); return -1; }
+      } else if (gui_thumb(a[0] ? vgui(&vms[a[0]]) : ctl->gui, px, a[2], a[3]) < 0) { xfree(px); return -1; }
 #if WB == 4
       u32 got = dev_dma_write(cm ? cm : ctl, (u32)a[1], (const u8 *)px, n * 4);
 #else
@@ -1198,8 +1247,25 @@ static i32 command(machine *m, i32 c) {
     case C_INPUT: {
       if (a[0] <= 0 || a[0] >= HV_MAX) return -1;
       vm *g = &vms[a[0]];
-      if (g->state != S_RUN || !g->m || !g->m->gui) return -1;
-      gui *gg = g->m->gui;
+      if (g->state != S_RUN || !vgui(g)) return -1;
+      gui *gg = vgui(g);
+      /* Linux on OpenRISC: its text console, or its keyboard (Linux key
+       * codes, jor1k's table); no mouse */
+      if (g->kind == K_OR1K) {
+        if (a[1] == 1 || a[1] == 2) {
+          int code = a[2] & 0xffff, mods = (a[2] >> 16) & 0xff;
+          if (text_shown(g)) { if (a[1] == 1) text_input(g, code, a[3], mods); }
+          else if (code < (int)sizeof KC2KC && KC2KC[code]) {
+            /* a shifted character (mods 1) with its Shift around it, unless it is Shift */
+            int sh = (mods & 1) && code != 16;
+            if (a[1] == 1) { if (sh) sq_push(g, 42); sq_push(g, KC2KC[code]); }
+            else { sq_push(g, KC2KC[code] | 0x80); if (sh) sq_push(g, 42 | 0x80); }
+          }
+        }
+        g->nap_until = 0;
+        wake(g->cpu);
+        return 0;
+      }
       if (a[1] == 1 || a[1] == 2) {
         int code = a[2] & 0xffff, mods = (a[2] >> 16) & 0xff;
         if (text_shown(g)) { if (a[1] == 1) text_input(g, code, a[3], mods); }
@@ -1222,12 +1288,12 @@ static i32 command(machine *m, i32 c) {
     case C_VIEW: {
       if (a[0] <= 0 || a[0] >= HV_MAX) return -1;
       vm *g = &vms[a[0]];
-      int live = (g->state == S_RUN || g->state == S_PAUSE) && g->m && g->m->gui;
+      int live = (g->state == S_RUN || g->state == S_PAUSE) && vgui(g);
       if (a[1]) {
         i32 o[4] = {0, 0, 0, 0};
         if (live) {
           if (text_shown(g)) { o[0] = 640; o[1] = 400; o[2] = 1; }
-          else { int w, h; gui_size(g->m->gui, &w, &h); o[0] = w; o[1] = h; if (gui_locked(g->m->gui)) o[2] |= 4; }
+          else { int w, h; gui_size(vgui(g), &w, &h); o[0] = w; o[1] = h; if (gui_locked(vgui(g))) o[2] |= 4; }
           if (g->state == S_PAUSE) o[2] |= 8;
         } else if (g->last) { o[0] = g->last_w; o[1] = g->last_h; o[2] = 2; }
         put_words((u32)a[1], o, 4);

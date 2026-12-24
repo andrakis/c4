@@ -16,6 +16,9 @@
 // 32-bit (Linux's virtio_mmio driver uses readl/writel) -- see
 // virtio.c's header comment for the endianness this implies.
 
+void mmio_reset();
+void kbd_put(int code);            // a Linux key code (| 0x80: released) for the guest's keyboard
+extern int fb_addr, fb_set;        // the framebuffer's place in guest RAM, and whether its driver said
 int mmio_read8(int addr);
 void mmio_write8(int addr, int val);
 int mmio_read32(int addr);

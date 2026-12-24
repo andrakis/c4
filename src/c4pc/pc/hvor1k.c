@@ -42,6 +42,10 @@ extern int or1k_SR_IEE, or1k_SR_TEE, or1k_cpu_dozed;
 extern void or1k_cpu_tick_check(int clockspeed);
 extern int or1k_cpu_run_batch(int32_t halt_pc, int max_batch, int *ran);
 extern void or1k_uart_receive_char(int c);
+extern void or1k_mmio_reset(void);
+extern void or1k_kbd_put(int code);
+extern int or1k_fb_addr, or1k_fb_set;
+extern char *or1k_ram;
 extern void or1k_peer_net_reset(void);
 extern void or1k_peer_net_poll(void);
 extern void or1k_peer_net_tx(char *f, int len);
@@ -183,6 +187,7 @@ int or1kg_boot(const or1kg_cfg *c) {
   if (c4_setjmp(on_exit)) { in_guest = 0; or1kg_stop(); return -1; }
   or1k_mem_init_mb((int)cfg.mb);
   or1k_cpu_reset();
+  or1k_mmio_reset();
   or1k_uart_reset();
   or1k_con_init();
   or1k_eth_reset();
@@ -206,6 +211,16 @@ int or1kg_boot(const or1kg_cfg *c) {
 }
 
 void or1kg_key(int c) { if (or1kg_on()) or1k_uart_receive_char(c & 255); }
+void or1kg_scancode(int code) { if (or1kg_on()) or1k_kbd_put(code); }
+/* its framebuffer: 640 x 400 RGB565, big-endian, in its memory; 0 before
+ * its driver has said where (the boot's first lines) */
+const u8 *or1kg_fb(int *w, int *h) {
+  *w = 640; *h = 400;
+  if (!or1kg_on() || !or1k_fb_set) return 0;
+  u32 a = (u32)or1k_fb_addr, n = 640u * 400u * 2u;
+  if (a >= (u32)or1k_ram_size || n > (u32)or1k_ram_size - a) return 0;
+  return (const u8 *)or1k_ram + a;
+}
 
 void or1kg_stop(void) {
   free_all();

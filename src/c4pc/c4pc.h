@@ -737,6 +737,8 @@ int plat_random(u32 *v);               /* 32 random bits: 2 from a cryptographic
 
 /* ---- the display (gui.c) ---- */
 gui *gui_new(machine *m, int w, int h);
+int gui_put565(gui *g, const u8 *p, int w, int h);   /* a frame of RGB565, big-endian (pc/hvor1k.c) */
+void gui_release(gui *g);                            /* its canvas and itself freed (a halted guest) */
 i32 gui_read32(gui *g, u32 a);
 void gui_write32(gui *g, u32 a, i32 v);
 i32 gui_rd(gui *g, machine *m, u32 a);          /* ... as machine M's CPU, whose task's space the device reaches */

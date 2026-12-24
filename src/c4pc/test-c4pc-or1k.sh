@@ -14,6 +14,14 @@
 #       own processor and in turns with VM 0; sleep 5 takes 5 s
 #   b4  ethoc on the switch (nat): udhcpc's lease 10.4.0.2, ping the router
 #       and VM 0, VM 0 pings it, wget of VM 0's /bin/sh from its httpd
+#   b5  its framebuffer and keyboard in Machines' window: fb0 (ocfb); what
+#       it writes to /dev/fb0 shown (vm info's screen, its kept thumbnail
+#       not black); keys typed there (vm keys, Machines' INPUT) reach its
+#       shell on tty1. (Its kernel has no framebuffer console: the boot is
+#       on its serial console, which the view shows until fb0 is drawn on)
+#   b6  the full set (packed; vm create's default): bash, python, gcc, no
+#       Frontier, from the CD; then /boot/or1k copied to VM 0's
+#       /vm/images/or1k and the same checks with no CD in the PC
 # Each step drives the serial line with or1k-expect.py: it waits for the
 # shell's prompt, types a command at each one, and says when the first came.
 #   QEMU=path    qemu-system-x86_64 (default: on PATH, or ~/opt/pctools/bin)
@@ -30,7 +38,7 @@ VMLINUX=${VMLINUX:-../jorconsole/jor1k-sysroot/or1k/vmlinux.bin}
 IDX=src/c4or1k/images/bootfs.idx BLOB=src/c4or1k/images/bootfs.blob
 [ -x "$Q" ] && [ -w /dev/kvm ] || skip_all "Linux on OpenRISC in QEMU (no qemu-system-x86_64 with KVM)"
 [ -f "$VMLINUX" ] && [ -f $IDX ] || skip_all "Linux on OpenRISC (no $VMLINUX: ~/git/jorconsole)"
-STEPS=${*:-b1 b2 b3 b4}
+STEPS=${*:-b1 b2 b3 b4 b5 b6}
 X=src/c4pc/or1k-expect.py
 PROMPT='[#$] $'
 
@@ -183,6 +191,74 @@ b4 () {
     [ -n "$got" ] && [ "$got" = "$want" ] && ok "$e: wget of VM 0's /bin/sh from its httpd: $got bytes, as VM 0's ls says" ||
       bad "$e: wget /bin/sh: $got bytes against VM 0's $want"
   done
+}
+
+b5 () {
+  echo "  ---   b5: its framebuffer (ocfb) and keyboard in Machines' window"
+  [ -f $W/or1k-cd.iso ] || { bad "b5: no $W/or1k-cd.iso (b2 makes it)"; return; }
+  for run in "c4pc.elf 4" "c4pc64.elf 4"; do
+    set -- $run; local e=$1 smp=$2 t=$W/b5-$1-$2
+    hvrun $t $e $smp "sleep:2" "send:vm send l1 cat /proc/fb\\n" "expect:vm1 l1: 0 OC VGA/LCD" "sleep:1" "send:vm info l1\\n" "expect:attached" \
+      "send:vm send l1 \"head -c 512000 /dev/urandom > /dev/fb0\"\\n" "sleep:4" "send:vm info l1\\n" "expect:attached" \
+      "send:vm keys l1 touch typedhi\\n" "sleep:3" \
+      "send:vm send l1 \"test -f typedhi && echo found-it\"\\n" "expect:vm1 l1: found-it" \
+      "send:vm keys l1 Echo HI\\n" "sleep:2" "send:vm info l1\\n" "expect:attached" \
+      "send:vm stop l1\\n" "expect:vm1 l1 halted" "send:vm info l1\\n" "expect:attached"
+    local st=$?
+    [ $st = 0 ] || { bad "$e: qser.py stopped (status $st)"; tail -6 $t.txt | sed 's/^/        /'; continue; }
+    # (its kernel has no framebuffer console -- "Console: colour dummy device":
+    # the boot is on its serial console; X and SDL programs draw on fb0)
+    grep -aq 'vm1 l1: 0 OC VGA/LCD' $t.txt && ok "$e: its framebuffer, fb0: OC VGA/LCD (ocfb)" || bad "$e: no fb0 in /proc/fb"
+    echo "  info  $e: before fb0 was written its view showed its $(grep -a '^screen ' $t.txt | head -1 | cut -d' ' -f2) screen"
+    grep -a '^screen ' $t.txt | sed -n 2p | grep -q display && ok "$e: what it wrote to /dev/fb0 is what Machines' view shows (vm info: screen display)" || bad "$e: vm info's screen: $(grep -a '^screen ' $t.txt | head -1)"
+    grep -aq '^kept [0-9]' $t.txt && ok "$e: its thumbnail is not black ($(grep -a -m1 '^kept' $t.txt))" || bad "$e: no thumbnail kept (all black?)"
+    grep -aq 'vm1 l1: found-it' $t.txt && ok "$e: keys typed in the window reach its shell on the framebuffer (touch typedhi there, seen on its serial console)" ||
+      bad "$e: the window's keys"
+  done
+}
+
+# b6's checks of the full set, at l1's console (its output on COM1)
+FULLCHK=("send:vm send l1 bash --version\\n" "expect:vm1 l1: GNU bash" \
+  "send:vm send l1 \"python -c 'print(6*7)'\"\\n" "expect:vm1 l1: 42" \
+  "send:vm send l1 \"echo 'int main(){char s[]={103,99,99,45,111,107,10};write(1,s,7);return 0;}' > /tmp/h.c\"\\n" "sleep:1" \
+  "send:vm send l1 \"gcc -o /tmp/h /tmp/h.c && /tmp/h\"\\n" "expect:vm1 l1: gcc-ok" \
+  "send:vm send l1 ls /usr/share/games/frontier\\n" "expect:vm1 l1: ls: /usr/share/games/frontier")
+fullchk () {   # E T WHERE: what FULLCHK found in T.txt
+  grep -aq 'vm1 l1: GNU bash' $2.txt && ok "$1, $3: bash --version ($(grep -a -m1 'vm1 l1: GNU bash' $2.txt | sed 's/^vm1 l1: //'))" || bad "$1, $3: bash"
+  grep -aq '^vm1 l1: 42' $2.txt && ok "$1, $3: python -c 'print(6*7)' says 42" || bad "$1, $3: python"
+  grep -aq 'vm1 l1: gcc-ok' $2.txt && ok "$1, $3: gcc compiles a program there, which runs" || bad "$1, $3: gcc"
+  grep -aq 'vm1 l1: ls: /usr/share/games/frontier: No such file' $2.txt && ok "$1, $3: no Frontier (not ours to give)" || bad "$1, $3: Frontier is there"
+}
+b6 () {
+  echo "  ---   b6: the full set, packed, from the CD; then from VM 0's disk with no CD"
+  [ -f $W/or1k-cd.iso ] || { bad "b6: no $W/or1k-cd.iso (b2 makes it)"; return; }
+  local e=c4pc.elf t=$W/b6
+  QSER_T=300 hvrun $t $e 4 "${FULLCHK[@]}" \
+    "cmd:mount cdrom" "cmd:mkdir /vm/images" "cmd:mkdir /vm/images/or1k" \
+    "cmd:cp /mnt/cdrom/boot/or1k/vmlinux.gz /vm/images/or1k/vmlinux.gz" "cmd:cp /mnt/cdrom/boot/or1k/full.idx /vm/images/or1k/full.idx" \
+    "cmd:cp /mnt/cdrom/boot/or1k/full.blob /vm/images/or1k/full.blob" "cmd:sync" \
+    "send:vm stop l1\\n" "expect:vm1 l1 halted"
+  local st=$?
+  [ $st = 0 ] || { bad "$e: qser.py stopped (status $st)"; tail -8 $t.txt | sed 's/^/        /'; return; }
+  grep -aq 'vm1 l1 started, Linux on OpenRISC 1000, 64 MB, its full set from the CD' $t.txt && ok "$e: its full set from the CD" || bad "$e: $(grep -a 'vm1 l1 started' $t.txt | head -1)"
+  fullchk $e $t "from the CD"
+  # the same disk, booted again with no CD: its copy in /vm/images/or1k
+  local t2=$W/b6-disk
+  rm -f $t2.*
+  timeout 600 "$Q" -accel kvm -cpu host -smp 4 -m 1024 -machine pc,vmport=off -display none -no-reboot \
+    -serial unix:$t2.sock,server=on,wait=off -drive file=$t.hd,format=raw,if=ide,index=0 \
+    -kernel $e -append "--hv --mmu --no-store --gui 1024x768 -- --no-top" -initrd ".c4pc/kernel/c4ix32.c4r,.c4pc/disk.tar drive" 2> $t2.err &
+  local q=$!
+  sleep 1
+  QSER_T=300 python3 src/c4pc/qser.py $t2.sock $t2.log "expect:c4ix-sh" "sleep:2" "send:mount hd0 /vm\\n" "sleep:1" \
+    "send:vm up l1\\n" "expect:vm1 l1: Note, you can exit" "sleep:1" "${FULLCHK[@]}" \
+    "send:vm stop l1\\n" "expect:vm1 l1 halted" "send:exit\\n" > /dev/null 2>&1
+  st=$?
+  kill $q 2>/dev/null; wait $q 2>/dev/null
+  tr -d '\r' < $t2.log > $t2.txt
+  [ $st = 0 ] || { bad "$e, no CD: qser.py stopped (status $st)"; tail -8 $t2.txt | sed 's/^/        /'; return; }
+  grep -aq "its full set from VM 0's disk" $t2.txt && ok "$e, no CD: its full set from VM 0's disk (/vm/images/or1k)" || bad "$e, no CD: $(grep -a 'vm1 l1 started' $t2.txt | head -1)"
+  fullchk $e $t2 "no CD"
 }
 
 for s in $STEPS; do $s; done

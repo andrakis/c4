@@ -2485,209 +2485,24 @@ int sys_dispatch(int num, int *u) {
 // that ADJ and returnpc[1] is n. Arguments sit above sp in the same
 // order c4m would have read them.
 //
-// The conversion set has to be REAL, not kprintf's five. c4m's PRTF
-// hands the format string to the host's printf, so a program written
-// for c4m expects everything the host supports; the moment such a
-// program runs behind protected mode, this function is what it gets
-// instead. C4KE's ps alone uses %3ld, %4ld.%03d, %2d, %3d%% and %*s,
-// and %*s is the one that proves the point -- an unrecognised spec
-// that does not CONSUME its width argument shifts every conversion
-// after it, so the output is not merely misaligned, it is wrong.
+// The conversion set has to be REAL, not just what the kernel's own
+// lines use. c4m's PRTF hands the format string to the host's printf,
+// so a program written for c4m expects everything the host supports;
+// the moment such a program runs behind protected mode, this function
+// is what it gets instead. C4KE's ps alone uses %3ld, %4ld.%03d, %2d,
+// %3d%% and %*s, and %*s is the one that proves the point -- an
+// unrecognised spec that does not CONSUME its width argument shifts
+// every conversion after it, so the output is not merely misaligned,
+// it is wrong.
 //
-// Supported: flags '-' and '0' (and '+', ' ', '#' accepted and
-// ignored), a width or '*', a precision or '.*', the length
-// modifiers l/ll/h/z (every integer here is one word), and the
-// conversions d i u x X c s p %. %p is glibc's, which is what c4m's
-// PRTF prints: %#x of the pointer, or (nil). libc4ix's uformat is the
-// same parser for userland -- keep the two in step.
-//
-// Output is buffered into one write: through the fd layer this may
-// be a pipe or a RAM file, and byte-at-a-time would be absurd.
-
-enum { PF_BUF = 512, PF_HIGH = 480 };
-
-static char pf_buf[PF_BUF];
-static int  pf_n;
-static int  pf_fd;
-static int  pf_out;      // characters emitted, printf's return value
-
-static void pf_flush() {
-    if (pf_n) { sys_write(pf_fd, pf_buf, pf_n); pf_n = 0; }
-}
-
-static void pf_ch(int c) {
-    pf_buf[pf_n] = c;
-    ++pf_n;
-    ++pf_out;
-    if (pf_n >= PF_HIGH) pf_flush();
-}
-
-static void pf_pad(int c, int n) {
-    while (n > 0) { pf_ch(c); --n; }
-}
-
-// Digits of V in BASE, most significant first, into BUF; returns the
-// length. Base 16 is treated as UNSIGNED: C4 has no unsigned type, so
-// the shift's top nibble is masked off rather than sign-extending --
-// 28 bits of a word on a 32-bit machine, 60 on a 64-bit one. (%p of a
-// pointer above 0x80000000 is the case that needs it.)
-static int pf_digits(char *buf, int v, int base) {
-    char tmp[72];
-    char *ds;
-    int n, i, mask;
-
-    ds = "0123456789abcdef";
-    mask = ~(15 << (sizeof(int) * 8 - 4));
-    n = 0;
-    if (!v) { tmp[0] = '0'; n = 1; }
-    while (v) {
-        if (base == 16) { tmp[n] = ds[v & 15]; v = (v >> 4) & mask; }
-        else { tmp[n] = ds[v - (v / base) * base]; v = v / base; }
-        ++n;
-    }
-    i = 0;
-    while (n) { --n; buf[i] = tmp[n]; ++i; }
-    return i;
-}
-
-// FMT is FLEN bytes, which the caller has checked are the task's: no more
-// are read, whatever another thread makes of them meanwhile. A %s is
-// followed no further than the task's own memory, and one that runs out of
-// it prints (efault), as Linux's kernel has it. A width or a precision is
-// PF_WIDE at most.
-enum { PF_WIDE = 4096 };
-static int pf_num(char **pf, char *fe) {
-    char *f;
-    int v;
-    f = *pf;
-    v = 0;
-    while (f < fe && *f >= '0' && *f <= '9') { if (v < PF_WIDE) v = v * 10 + (*f - '0'); ++f; }
-    *pf = f;
-    return v > PF_WIDE ? PF_WIDE : v;
-}
+// The formatter is include/c4ix_fmt.h, libc4ix's uprintf's too (what
+// it supports is there), and console.c's kformat_fd puts its output on
+// the descriptor in one write. FMT is FLEN bytes, which the caller has
+// checked are the task's: no more are read, whatever another thread
+// makes of them meanwhile. A %s is followed no further than the task's
+// own memory, and one that runs out of it prints (efault).
 static int sys_vprintf(int fd, char *fmt, int flen, int *argv, int argc) {
-    char num[80];
-    char *s, *fe;
-    int c, v, used, width, prec, left, zero, len, neg, pre, i, base, upper, lead;
-
-    pf_fd = fd;
-    pf_n = 0;
-    pf_out = 0;
-    used = 0;
-    fe = fmt + flen;
-
-    while (fmt < fe) {
-        c = *fmt; ++fmt;
-        if (c != '%') { pf_ch(c); continue; }
-        if (fmt >= fe) { pf_ch('%'); break; }
-
-        // flags
-        left = 0; zero = 0;
-        while (fmt < fe) {
-            c = *fmt;
-            if (c == '-') { left = 1; ++fmt; }
-            else if (c == '0') { zero = 1; ++fmt; }
-            else if (c == '+' || c == ' ' || c == '#') { ++fmt; }
-            else break;
-        }
-
-        // width, possibly from an argument -- a negative one means
-        // left-justify, which is how ps asks for it (ps.c:312 computes
-        // a width of -2)
-        width = 0;
-        if (fmt < fe && *fmt == '*') {
-            ++fmt;
-            width = (used < argc) ? argv[used] : 0; ++used;
-            if (width < 0) { left = 1; width = -width; }
-            if (width < 0 || width > PF_WIDE) width = PF_WIDE;
-        } else width = pf_num(&fmt, fe);
-
-        // precision: minimum digits for integers, maximum for strings
-        prec = -1;
-        if (fmt < fe && *fmt == '.') {
-            ++fmt;
-            if (fmt < fe && *fmt == '*') {
-                ++fmt;
-                prec = (used < argc) ? argv[used] : 0; ++used;
-                if (prec < 0) prec = -1;
-                if (prec > PF_WIDE) prec = PF_WIDE;
-            } else prec = pf_num(&fmt, fe);
-        }
-
-        // length modifiers: every integer here is one machine word
-        while (fmt < fe && (*fmt == 'l' || *fmt == 'h' || *fmt == 'z')) ++fmt;
-
-        if (fmt >= fe) { pf_ch('%'); break; }
-        c = *fmt;
-        ++fmt;
-
-        if (c == '%') { pf_pad(' ', left ? 0 : width - 1); pf_ch('%');
-                        pf_pad(' ', left ? width - 1 : 0); continue; }
-
-        // Anything unrecognised prints verbatim AND CONSUMES NOTHING,
-        // which keeps the remaining arguments aligned.
-        if (c != 'd' && c != 'i' && c != 'u' && c != 'x' && c != 'X'
-            && c != 'c' && c != 's' && c != 'p') {
-            pf_ch('%'); pf_ch(c);
-            continue;
-        }
-
-        v = (used < argc) ? argv[used] : 0; ++used;
-
-        if (c == 'c') {
-            if (!left) pf_pad(' ', width - 1);
-            pf_ch(v);
-            if (left) pf_pad(' ', width - 1);
-            continue;
-        }
-
-        // a null %p is a string, and its precision means nothing
-        if (c == 's' || (c == 'p' && !v)) {
-            s = (c == 's') ? (char *)v : "(nil)";
-            if (!s) s = "(null)";
-            if (c == 'p') prec = -1;
-            // (the kernel's own two are not the task's memory, nor need be)
-            if (c == 'p' || !v) { len = 0; while (s[len] && (prec < 0 || len < prec)) ++len; }
-            else if ((len = ustrnlen(s, prec < 0 ? 0x7fffffff : prec)) < 0) { s = "(efault)"; len = 8; }
-            if (!left) pf_pad(' ', width - len);
-            i = 0;
-            while (i < len) { pf_ch(s[i]); ++i; }
-            if (left) pf_pad(' ', width - len);
-            continue;
-        }
-
-        // integers, and %p as %#x
-        upper = (c == 'X');
-        base = (c == 'x' || c == 'X' || c == 'p') ? 16 : 10;
-        neg = 0;
-        if (base == 10 && v < 0) { neg = 1; v = -v; }
-        pre = neg ? 1 : (c == 'p') ? 2 : 0;     // the '-' or the 0x
-        len = pf_digits(num, v, base);
-        if (upper) {
-            i = 0;
-            while (i < len) {
-                if (num[i] >= 'a' && num[i] <= 'f') num[i] = num[i] - 32;
-                ++i;
-            }
-        }
-        // an explicit precision is a minimum digit count, and it
-        // overrides zero padding (C's rule)
-        lead = prec > len ? prec - len : 0;
-        if (prec >= 0) zero = 0;
-        pre = pre + lead;
-        i = len + pre;
-        if (!left && !zero) pf_pad(' ', width - i);
-        if (neg) pf_ch('-');
-        if (c == 'p') { pf_ch('0'); pf_ch('x'); }
-        if (!left && zero) pf_pad('0', width - i);
-        pf_pad('0', lead);
-        i = 0;
-        while (i < len) { pf_ch(num[i]); ++i; }
-        if (left) pf_pad(' ', width - len - pre);
-    }
-
-    pf_flush();
-    return pf_out;
+    return kformat_fd(fd, fmt, flen, argv, argc);
 }
 
 // puts as c4m runs it: the string, then a newline. Until 2026-12-17 the

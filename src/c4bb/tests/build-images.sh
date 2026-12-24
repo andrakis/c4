@@ -828,6 +828,7 @@ for m in $C4IX_MODS; do cp src/c4ix/$m.c $DISK/src/c4ix/$m.c; done
 cp src/c4ix/c4ix.h              $DISK/src/c4ix/c4ix.h
 cp src/c4ix/include/c4ix_user.h $DISK/src/c4ix/include/c4ix_user.h
 cp src/c4ix/include/c4ix_accel.h $DISK/src/c4ix/include/c4ix_accel.h
+cp src/c4ix/include/c4ix_fmt.h  $DISK/src/c4ix/include/c4ix_fmt.h
 cp src/c4ix/lib/libc4ix.c       $DISK/src/c4ix/lib/libc4ix.c
 
 # The build kit: one archive of every source a kernel build reaches

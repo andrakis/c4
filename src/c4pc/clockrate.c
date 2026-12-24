@@ -10,6 +10,10 @@
 // R is C / M; N is cpms after the run (the kernel learns it from what the
 // CPUs ran, sched.c sched_learn); B is the CPUs' busy cycles over that
 // cpms, per mille of M (1000 for one CPU flat out, if cpms is right).
+//
+//   clockrate s MS             sleeps MS ms (umsleep), between two lines:
+//   CR sleep go / CR slept ms M (M by the machine's clock), for the host
+//   to time
 
 #include "c4ix_user.h"
 #include "cpustat.h"
@@ -25,6 +29,14 @@ static int now_ms() {
 int main(int argc, char **argv) {
     int ms, t0, t, c, i, cpms;
     long long cyc, busy;
+    if (argc > 2 && argv[1][0] == 's') {
+        ms = uatoi(argv[2]);
+        uprintf("CR sleep go\n");
+        t0 = now_ms();
+        umsleep(ms);
+        uprintf("CR slept ms %d\n", now_ms() - t0);
+        return 0;
+    }
     ms = argc > 1 ? uatoi(argv[1]) : 3000;
     cpu_sample(&s0);
     cpms = s0.h.cpms;

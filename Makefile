@@ -4758,7 +4758,7 @@ test-c4pc-place: c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-place.sh
 PHONY += test-c4pc-place
 # C4IX's clock calibration in QEMU/KVM: the boot's rate against a program's run (plan-fastdisk Q5)
-test-c4pc-clock: c4pc.elf c4pc.iso c4sc-host32 c4rlink32
+test-c4pc-clock: c4pc.elf c4pc.iso c4pc-host c4sc-host32 c4rlink32
 	bash $(C4PC_SRC)/test-c4pc-clock.sh
 PHONY += test-c4pc-clock
 # Machines' view of a machine (docs/c4pc-hypervisor.md, "Machines' view"):

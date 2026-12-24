@@ -4283,9 +4283,10 @@ C4KE64_SRC := c4.c c4m.c load-c4r.c $(SRCS)/c4cc/c4cc.c $(SRCS)/c4ke/c4ke.c \
 # Hyper-V (generation 1) and real PCs with a BIOS. GRUB_MKRESCUE: one
 # with the i386-pc modules (~/opt/pctools/bin/grub-mkrescue-pc on helios).
 GRUB_MKRESCUE ?= $(shell command -v grub-mkrescue-pc || echo grub-mkrescue)
+C4PC_OR1K_DEP = $(if $(wildcard $(VMLINUX)),src/c4or1k/images/bootfs.idx src/c4or1k/images/bootfs.blob)
 c4pc.iso: c4pc.elf c4pc64.elf .c4pc/diskz.tar .c4pc/kernel/c4ix32.c4r $(C4PC_IMAGES_DEP) $(C4PC_SRC)/pc/grub.cfg tools/mkpkg.py $(wildcard pkgs/*.txt) \
           .c4pc/grub/c4pc-core.img $(C4PC_SRC)/pc/grub-disk.cfg $(C4PC_ISO64) .c4pc/c4dos.tar \
-          c4ke.c4r c4dos-clock.c4r .c4pc/c4ke64.tar .c4pc/c4dos64.tar | c4ix-pkgs
+          c4ke.c4r c4dos-clock.c4r .c4pc/c4ke64.tar .c4pc/c4dos64.tar $(C4PC_OR1K_DEP) | c4ix-pkgs
 	rm -rf .c4pc/iso && mkdir -p .c4pc/iso/boot/grub .c4pc/iso/boot/images
 	cp c4pc.elf c4pc64.elf .c4pc/kernel/c4ix32.c4r .c4pc/iso/boot/
 	cp .c4pc/diskz.tar .c4pc/iso/boot/disk.tar
@@ -4312,6 +4313,11 @@ c4pc.iso: c4pc.elf c4pc64.elf .c4pc/diskz.tar .c4pc/kernel/c4ix32.c4r $(C4PC_IMA
 	@# ... and the 64-bit hypervisor's: C4KE and C4DOS of 64-bit words
 	cp c4ke.c4r .c4pc/iso/boot/images/c4ke64.c4r && cp c4dos-clock.c4r .c4pc/iso/boot/images/c4dos64.c4r
 	cp .c4pc/c4ke64.tar .c4pc/c4dos64.tar .c4pc/iso/boot/images/
+	@# Linux on OpenRISC 1000 (plan B, pc/hvor1k.c): its kernel and the 9p
+	@# root's base set, which vm create's linux-openrisc1000 reads from here
+	@if [ -n "$(C4PC_OR1K_DEP)" ]; then mkdir -p .c4pc/iso/boot/or1k && cp $(VMLINUX) .c4pc/iso/boot/or1k/vmlinux.bin && \
+	  cp src/c4or1k/images/bootfs.idx .c4pc/iso/boot/or1k/base.idx && cp src/c4or1k/images/bootfs.blob .c4pc/iso/boot/or1k/base.blob; \
+	else echo "c4pc.iso: no $(VMLINUX) (~/git/jorconsole): no Linux on OpenRISC on it"; fi
 	$(GRUB_MKRESCUE) -o $@ .c4pc/iso -volid C4PC
 # GRUB for a disk C4IX is installed on (src/c4ix/user/c4si.c,
 # docs/c4ix-install.md), on the ISO for c4si to write: boot.img for
@@ -4367,7 +4373,7 @@ test-c4pc-net: c4pc.elf c4pc.iso
 PHONY += test-c4pc-net
 # Linux on OpenRISC 1000 as c4pc's guest (plan B, pc/hvor1k.c): in QEMU
 # with KVM, the plan's milestones (OR1K_STEPS: b1 ...; all by default)
-test-c4pc-or1k: c4pc.elf c4pc64.elf src/c4or1k/images/bootfs.idx src/c4or1k/images/bootfs.blob
+test-c4pc-or1k: c4pc.elf c4pc64.elf src/c4or1k/images/bootfs.idx src/c4or1k/images/bootfs.blob .c4pc/disk.tar .c4pc/kernel/c4ix32.c4r
 	VMLINUX=$(VMLINUX) bash $(C4PC_SRC)/test-c4pc-or1k.sh $(OR1K_STEPS)
 PHONY += test-c4pc-or1k
 # Dropbear on C4IX (docs/c4ix-ssh.md, S0): tools/db-build.sh's dropbearmulti,

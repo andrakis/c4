@@ -6,6 +6,14 @@
 #   b1  c4pc.elf and c4pc64.elf with --or1k: Linux the PC's only machine,
 #       its kernel and 9p root (the base set) as modules; the shell's
 #       prompt on COM1, `uname -a`, within the plan's time
+#   b2  c4pc.elf --hv (4 processors and 1) and c4pc64.elf: VM 0's
+#       vm create/up/send/stop of linux-openrisc1000, its kernel and base
+#       files read from the CD's /boot/or1k; its console lines "vm1 l1: ..."
+#       on COM1; up again after a stop; a second one refused
+#   b3  idle: more than 90% of 10 s at its prompt (vm info's idle0), on its
+#       own processor and in turns with VM 0; sleep 5 takes 5 s
+#   b4  ethoc on the switch (nat): udhcpc's lease 10.4.0.2, ping the router
+#       and VM 0, VM 0 pings it, wget of VM 0's /bin/sh from its httpd
 # Each step drives the serial line with or1k-expect.py: it waits for the
 # shell's prompt, types a command at each one, and says when the first came.
 #   QEMU=path    qemu-system-x86_64 (default: on PATH, or ~/opt/pctools/bin)
@@ -22,7 +30,7 @@ VMLINUX=${VMLINUX:-../jorconsole/jor1k-sysroot/or1k/vmlinux.bin}
 IDX=src/c4or1k/images/bootfs.idx BLOB=src/c4or1k/images/bootfs.blob
 [ -x "$Q" ] && [ -w /dev/kvm ] || skip_all "Linux on OpenRISC in QEMU (no qemu-system-x86_64 with KVM)"
 [ -f "$VMLINUX" ] && [ -f $IDX ] || skip_all "Linux on OpenRISC (no $VMLINUX: ~/git/jorconsole)"
-STEPS=${*:-b1}
+STEPS=${*:-b1 b2 b3 b4}
 X=src/c4pc/or1k-expect.py
 PROMPT='[#$] $'
 
@@ -46,6 +54,132 @@ b1 () {
     grep -aq 'Linux openrisc 4.1.0' $log && ok "$e: uname -a says Linux openrisc 4.1.0" || bad "$e: uname -a"
     grep -aq '^B1-42' $log && ok "$e: the shell runs a command (B1-42)" || bad "$e: echo B1-\$((6*7))"
     awk -v t="${t:-99}" 'BEGIN { exit !(t < 10) }' && ok "$e: under 10 s to the prompt" || bad "$e: ${t:-?} s to the prompt (10 at most)"
+  done
+}
+
+# the first time PAT is in LOG, as `date +%s.%N`, into FILE (in the background)
+when () { local log=$1 pat=$2 out=$3; ( for i in $(seq 1 1500); do grep -aq "$pat" $log 2>/dev/null && { date +%s.%N > $out; exit; }; sleep 0.1; done ) & }
+secs () { awk -v a="$(cat $1 2>/dev/null)" -v b="$(cat $2 2>/dev/null)" 'BEGIN { if (a == "" || b == "") print "?"; else printf "%.1f", b - a }'; }
+
+b2 () {
+  echo "  ---   b2: --hv, vm create/up/send/stop of linux-openrisc1000, its files from the CD"
+  for f in .c4pc/kernel/c4ix32.c4r .c4pc/disk.tar; do [ -f $f ] || { bad "b2: $f is not built (make .c4pc/disk.tar .c4pc/kernel/c4ix32.c4r)"; return; }; done
+  [ -f ~/opt/pctools/env.sh ] && . ~/opt/pctools/env.sh
+  command -v xorrisofs > /dev/null || { bad "b2: no xorrisofs (~/opt/pctools)"; return; }
+  # a CD of the C4PC disc's /boot/or1k alone (c4pc.iso has it too)
+  rm -rf $W/cd && mkdir -p $W/cd/boot/or1k
+  cp $VMLINUX $W/cd/boot/or1k/vmlinux.bin && cp $IDX $W/cd/boot/or1k/base.idx && cp $BLOB $W/cd/boot/or1k/base.blob
+  xorrisofs -quiet -R -V C4PC -o $W/or1k-cd.iso $W/cd 2> /dev/null || { bad "b2: the CD was not made"; return; }
+  local e smp
+  for run in "c4pc.elf 4" "c4pc.elf 1" "c4pc64.elf 4"; do
+    set -- $run; e=$1; smp=$2
+    local t=$W/b2-$e-$smp; rm -f $t.* ; truncate -s 64M $t.hd
+    timeout 300 "$Q" -accel kvm -cpu host -smp $smp -m 1024 -machine pc,vmport=off -display none -no-reboot -nic none \
+      -serial unix:$t.sock,server=on,wait=off \
+      -drive file=$t.hd,format=raw,if=ide,index=0 -drive file=$W/or1k-cd.iso,media=cdrom,if=ide,index=2 \
+      -kernel $e -append "--hv --mmu --no-store --gui 1024x768 -- --no-top" -initrd ".c4pc/kernel/c4ix32.c4r,.c4pc/disk.tar drive" 2> $t.err &
+    local q=$!
+    sleep 1
+    when $t.log "hv: vm1 l1 started" $t.t0; when $t.log "vm1 l1: Note, you can exit" $t.t1
+    QSER_T=90 python3 src/c4pc/qser.py $t.sock $t.log "expect:c4ix-sh" "sleep:2" \
+      "send:mkfs hd0\\n" "sleep:2" "send:mkdir /vm\\n" "send:mount hd0 /vm\\n" "sleep:1" \
+      "send:vm create l1 0 0 linux-openrisc1000\\n" "expect:vm up l1 starts it" \
+      "send:vm up l1\\n" "expect:vm1 l1: Note, you can exit" "sleep:1" \
+      "send:vm send l1 uname -a\\n" "expect:vm1 l1: Linux openrisc" \
+      "send:vm send l1 cat /proc/cpuinfo\\n" "expect:vm1 l1: cpu" "sleep:1" \
+      "send:vm stop l1\\n" "expect:vm1 l1 halted" \
+      "send:vm up l1\\n" "expect:vm1 l1 started" "expect:vm1 l1: Note, you can exit" "sleep:1" \
+      "send:vm send l1 echo again-AB\\n" "expect:vm1 l1: again-AB" \
+      "send:vm create l2 0 0 linux-openrisc1000\\n" "expect:vm up l2 starts it" \
+      "send:vm up l2\\n" "expect:one Linux on OpenRISC at a time" \
+      "send:vm stop l1\\n" "expect:vm1 l1 halted" > /dev/null 2>&1
+    local st=$?
+    kill $q 2>/dev/null; wait $q 2>/dev/null
+    tr -d '\r' < $t.log > $t.txt
+    [ $st = 0 ] && ok "$e, $smp processors: every step ($(grep -c 'vm1 l1:' $t.txt) lines of l1's console)" ||
+      { bad "$e, $smp processors: qser.py stopped (status $st)"; tail -6 $t.txt | sed 's/^/        /'; continue; }
+    local where="its own processor"; [ $smp = 1 ] && where="in turns with VM 0"
+    local s=$(secs $t.t0 $t.t1)
+    ok "$e, $smp processors: vm up to l1's shell in $s s ($where; the plan: $([ $smp = 1 ] && echo 10 to 15 || echo 5 to 8) s)"
+    grep -aq 'vm1 l1: Linux openrisc 4.1.0' $t.txt && ok "$e: vm send l1 uname -a: Linux openrisc" || bad "$e: uname -a"
+    local ci=$(grep -a -m1 'vm1 l1: cpu[[:space:]]*: ' $t.txt | sed 's/^vm1 l1: cpu[[:space:]]*: //')
+    case "$ci" in OpenRISC*) ok "$e: /proc/cpuinfo's cpu: $ci";; *) bad "$e: /proc/cpuinfo's cpu: '$ci'";; esac
+    [ "$(grep -ac 'vm1 l1 halted' $t.txt)" -ge 2 ] && grep -aq 'vm1 l1: again-AB' $t.txt && ok "$e: stopped, up again, and it answers" ||
+      bad "$e: stop and up again"
+    grep -aq 'one Linux on OpenRISC at a time' $t.txt && ok "$e: a second one is refused while l1 runs" || bad "$e: a second Linux guest not refused"
+  done
+}
+
+# hvrun T ELF SMP STEP...: QEMU's PC (SMP processors) with c4pc ELF --hv,
+# VM 0 from the modules, the CD $W/or1k-cd.iso (b2 makes it); l1, a
+# linux-openrisc1000, made and up to its shell; then qser.py's STEPs.
+# The log in T.txt; its status qser.py's
+hvrun () {
+  local t=$1 e=$2 smp=$3; shift 3
+  rm -f $t.*; truncate -s 64M $t.hd
+  timeout 300 "$Q" -accel kvm -cpu host -smp $smp -m 1024 -machine pc,vmport=off -display none -no-reboot -nic none \
+    -serial unix:$t.sock,server=on,wait=off \
+    -drive file=$t.hd,format=raw,if=ide,index=0 -drive file=$W/or1k-cd.iso,media=cdrom,if=ide,index=2 \
+    -kernel $e -append "--hv --mmu --no-store --gui 1024x768 -- --no-top" -initrd ".c4pc/kernel/c4ix32.c4r,.c4pc/disk.tar drive" 2> $t.err &
+  local q=$!
+  sleep 1
+  QSER_T=90 python3 src/c4pc/qser.py $t.sock $t.log "expect:c4ix-sh" "sleep:2" \
+    "send:mkfs hd0\\n" "sleep:2" "send:mkdir /vm\\n" "send:mount hd0 /vm\\n" "sleep:1" \
+    "send:vm create l1 0 0 linux-openrisc1000\\n" "expect:vm up l1 starts it" \
+    "send:vm up l1\\n" "expect:vm1 l1: Note, you can exit" "sleep:1" "$@" > /dev/null 2>&1
+  local st=$?
+  kill $q 2>/dev/null; wait $q 2>/dev/null
+  tr -d '\r' < $t.log > $t.txt
+  return $st
+}
+
+b3 () {
+  echo "  ---   b3: idle (the guest dozes, its slices end STOP_SLEEP) and the real clock"
+  [ -f $W/or1k-cd.iso ] || { bad "b3: no $W/or1k-cd.iso (b2 makes it)"; return; }
+  for run in "c4pc.elf 4" "c4pc.elf 1"; do
+    set -- $run; local e=$1 smp=$2 t=$W/b3-$1-$2
+    hvrun $t $e $smp "sleep:3" "send:vm info l1\\n" "expect:idle0" "send:sleep 10\\n" "sleep:11" "send:vm info l1\\n" "expect:idle0" \
+      "send:vm send l1 time sleep 5\\n" "expect:vm1 l1: real" "sleep:1" "send:vm stop l1\\n" "expect:vm1 l1 halted"
+    local st=$?
+    [ $st = 0 ] || { bad "$e, $smp processors: qser.py stopped (status $st)"; tail -6 $t.txt | sed 's/^/        /'; continue; }
+    local i1 i2 c1 c2
+    i1=$(grep -a '^idle0 ' $t.txt | sed -n 1p | cut -d' ' -f2); i2=$(grep -a '^idle0 ' $t.txt | sed -n 2p | cut -d' ' -f2)
+    c1=$(grep -a '^cpu0 ' $t.txt | sed -n 1p | cut -d' ' -f2); c2=$(grep -a '^cpu0 ' $t.txt | sed -n 2p | cut -d' ' -f2)
+    local pct=$(awk -v a="$i1" -v b="$i2" 'BEGIN { if (a == "" || b == "") print "?"; else printf "%d", (b - a) / 100 }')
+    awk -v p="$pct" 'BEGIN { exit !(p != "?" && p > 90) }' && ok "$e, $smp processors: idle at its prompt, ${pct}% of 10 s ($(( (${c2:-0} - ${c1:-0}) / 10 )) instructions a second)" ||
+      bad "$e, $smp processors: idle ${pct}% of 10 s at its prompt (more than 90 wanted; idle0 $i1 then $i2)"
+    local real=$(grep -a 'vm1 l1: real' $t.txt | head -1 | sed 's/.*real[^0-9]*0m *\([0-9.]*\)s.*/\1/')
+    awk -v r="$real" 'BEGIN { exit !(r != "" && r >= 4.8 && r <= 5.5) }' && ok "$e, $smp processors: sleep 5 takes ${real} s by its clock" ||
+      bad "$e, $smp processors: sleep 5 took '${real}' s ($(grep -a 'vm1 l1: real' $t.txt | head -1))"
+  done
+}
+
+b4 () {
+  echo "  ---   b4: its ethoc on c4pc's switch: a lease on nat, the router, VM 0's httpd, VM 0 and it ping each other"
+  [ -f $W/or1k-cd.iso ] || { bad "b4: no $W/or1k-cd.iso (b2 makes it)"; return; }
+  for run in "c4pc.elf 4" "c4pc64.elf 4"; do
+    set -- $run; local e=$1 smp=$2 t=$W/b4-$1-$2
+    hvrun $t $e $smp "send:vm send l1 ifconfig eth0\\n" "expect:vm1 l1:           inet addr" \
+      "send:vm send l1 ping -c 2 10.4.0.254\\n" "expect:vm1 l1: 2 packets transmitted" \
+      "send:ping -c 2 10.4.0.2\\n" "expect:packet loss" \
+      "send:vm send l1 ping -c 2 10.4.0.1\\n" "expect:vm1 l1: 2 packets transmitted" \
+      "send:httpd -d /\\n" "expect:serving / on TCP port 80" "sleep:1" \
+      "send:vm send l1 wget -O - http://10.4.0.1/bin/ | grep -c href\\n" "expect:vm1 l1: " "sleep:3" \
+      "send:vm send l1 wget -O /tmp/sh http://10.4.0.1/bin/sh\\n" "sleep:4" "send:vm send l1 ls -l /tmp/sh\\n" "expect:vm1 l1: -rw" \
+      "send:ls -l /bin/sh\\n" "sleep:1" "send:vm info l1\\n" "expect:netip" \
+      "send:vm stop l1\\n" "expect:vm1 l1 halted"
+    local st=$?
+    [ $st = 0 ] || { bad "$e: qser.py stopped (status $st)"; tail -6 $t.txt | sed 's/^/        /'; continue; }
+    grep -aq 'vm1 l1: udhcpc: lease of 10.4.0.2' $t.txt && ok "$e: udhcpc's lease 10.4.0.2 (c4pc's DHCP for nat)" || bad "$e: no lease of 10.4.0.2 ($(grep -a 'vm1 l1: udhcpc' $t.txt | tail -1))"
+    grep -aq 'vm1 l1:.*inet addr:10.4.0.2' $t.txt && ok "$e: ifconfig eth0 says 10.4.0.2" || bad "$e: ifconfig eth0"
+    [ "$(grep -ac 'vm1 l1: 2 packets transmitted, 2 packets received' $t.txt)" = 2 ] && ok "$e: it pings the router (10.4.0.254) and VM 0 (10.4.0.1)" ||
+      bad "$e: its pings: $(grep -a 'vm1 l1: 2 packets transmitted' $t.txt | tr '\n' ';')"
+    grep -aq ' 0% packet loss' $t.txt && ok "$e: VM 0 pings it" || bad "$e: VM 0's ping: $(grep -a 'packet loss' $t.txt | grep -v 'vm1' | head -1)"
+    local want got
+    want=$(grep -a -A1 '^c4ix.*ls -l /bin/sh' $t.txt | tail -1 | awk '{print $5}')
+    got=$(grep -a 'vm1 l1: -rw.*/tmp/sh' $t.txt | awk '{print $6}')
+    [ -n "$got" ] && [ "$got" = "$want" ] && ok "$e: wget of VM 0's /bin/sh from its httpd: $got bytes, as VM 0's ls says" ||
+      bad "$e: wget /bin/sh: $got bytes against VM 0's $want"
   done
 }
 

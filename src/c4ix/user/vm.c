@@ -76,8 +76,10 @@
 //                                        c4ke       C4KE, at its shell
 //                                        c4dos      C4DOS, grin and the games
 //                                        linux-openrisc1000  Linux on OpenRISC 1000
-//                                                   (jor1k): libjs's hypervisor
-//                                                   alone; no disk, one CPU,
+//                                                   (jor1k): libjs's hypervisor,
+//                                                   or c4pc's (its or1k HOST
+//                                                   line: the kernel and files
+//                                                   on its CD); no disk, one CPU,
 //                                                   on nat as the others
 //                                                   (net=lan: onto the relay)
 //                                      or C4IX's desktop with ISO as its CD.
@@ -233,6 +235,12 @@ static int host_images() {
     host_imgs = (v = host_line("images")) && !ustrcmp(v, "host") ? 1 : 0;
     return host_imgs;
 }
+// the hypervisor runs Linux on OpenRISC 1000 itself, its kernel and files
+// its own (c4pc's pc/hvor1k.c: HOST's "or1k" line), though not the other
+// systems (host_images)
+static int host_or1k() { return host_images() || host_line("or1k") != 0; }
+// KERNEL (vm.cfg's) is the hypervisor's own Linux on OpenRISC
+static int or1k_kernel(char *kernel) { return !ustrcmp(kernel, "host:linux-openrisc1000"); }
 // the most MB a disk image may be here (libjs's: the browser's storage is
 // the PC's disk, HOST's "diskcap"), or 0 for no such limit
 static int disk_cap() {
@@ -720,7 +728,7 @@ static int up(char *name) {
     // the host's system (kernel host:SYSTEM, boot host:SYSTEM): nothing read here
     hostk = !ustrncmp(kernel, "host:", 5);
     hostb = !ustrncmp(boot, "host:", 5);
-    if ((hostk || hostb) && !host_images()) { ufprintf(STDERR, "vm: %s: %s is the host's, and this hypervisor has no systems of its own\n", name, hostk ? kernel : boot); return 1; }
+    if ((hostk || hostb) && !host_images() && !(or1k_kernel(kernel) && host_or1k())) { ufprintf(STDERR, "vm: %s: %s is the host's, and this hypervisor has no systems of its own\n", name, hostk ? kernel : boot); return 1; }
     img = 0; ilen = 0;
     if (!hostk && !(img = read_whole(kernel, &ilen))) return 1;
     // its boot archive (C4IX's is 90 MB): where its file lies on a disk, the
@@ -959,10 +967,10 @@ static int create(char *name, int mb, int dmb, char *system, int cpus, int autos
     boot = bits == 64 ? sys_boot64[s] : sys_boot[s];
     label = bits == 64 ? sys_label64[s] : sys_label[s];
     if (mb <= 0) mb = sys_mb[s];
-    // Linux on OpenRISC 1000: the host's (libjs's) alone, its files in memory
-    // (no disk of its own), one CPU (jor1k's asm.js core)
+    // Linux on OpenRISC 1000: the hypervisor's own (libjs's, or c4pc's from
+    // its CD), its files in memory (no disk of its own), one CPU
     if (s == SYS_OR1K) {
-        if (!host_images()) { ufprintf(STDERR, "vm: %s: only libjs's hypervisor (the page's C4PC hypervisor) runs it\n", sys_name[s]); return 1; }
+        if (!host_or1k()) { ufprintf(STDERR, "vm: %s: this hypervisor does not run it (libjs's does, and c4pc's with the C4PC disc in a drive)\n", sys_name[s]); return 1; }
         if (dmb > 0) { uprintf("vm: %s has no disk of its own (its files are the host's, kept in memory): none made\n", sys_name[s]); dmb = 0; }
         cpus = 1;
     }
@@ -977,7 +985,7 @@ static int create(char *name, int mb, int dmb, char *system, int cpus, int autos
         return 1;
     }
     // its system's files, from the disc if they are not here yet (none: the host's)
-    if (!host_images()) {
+    if (!host_images() && s != SYS_OR1K) {
         upathjoin(from_buf, 256, "/vm/images", kern);
         if (file_size(from_buf) <= 0 && images()) { create_undo(dir); return 1; }
         upathjoin(from_buf, 256, "/vm/images", boot);
@@ -990,7 +998,7 @@ static int create(char *name, int mb, int dmb, char *system, int cpus, int autos
     ufprintf(fd, "# %s: %s. vm up %s starts it (docs/c4pc-hypervisor.md)\n", name, label, name);
     if (dmb > 0 && s < 2)
         ufprintf(fd, "# c4si, in it, puts C4IX on hd0; then boot -, args --root hd0p1 --desktop --no-top\n");
-    if (host_images()) ufprintf(fd, "system %s\nkernel host:%s\nboot host:%s\nmb %d\nmmu yes\n", sys_name[s], sys_hostk[s], sys_hostb[s], mb);
+    if (host_images() || s == SYS_OR1K) ufprintf(fd, "system %s\nkernel host:%s\nboot host:%s\nmb %d\nmmu yes\n", sys_name[s], sys_hostk[s], sys_hostb[s], mb);
     else ufprintf(fd, "system %s\nkernel /vm/images/%s\nboot /vm/images/%s\nmb %d\nmmu yes\n", sys_name[s], kern, boot, mb);
     if (dmb > 0) ufprintf(fd, "disk %s\n", disk);
     if (iso) ufprintf(fd, "cdrom %s\n", iso);

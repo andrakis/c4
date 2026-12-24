@@ -50,8 +50,9 @@
 # other file than the shareware's (the registered game's TILES*.ART, say)
 # stops this here.
 #
-# Publishing (libjs/README.md, "Publishing"): push the site first, then
-# the disks, then wait ten minutes and reload. The site boots C4IX from
+# Publishing (libjs/README.md, "Publishing"): push the site first, wait
+# for its deploy (pages/builds/latest: built), then the disks, then wait
+# ten minutes and reload. The site boots C4IX from
 # the disks' own kernel (app.js KERNEL), so the disks' one push brings the
 # kernel with its programs. A site before 2026-12-24 read the kernel from
 # itself, so with the new disks first it booted the new programs on its old
@@ -221,4 +222,4 @@ fi
 msg 'c4: the c4m.js page' "
 Its disks: andrakis/c4-disks $drev.
 " | git commit -q -F - -- c4
-echo "libjs/pages.sh: committed $(git rev-parse --short HEAD) in $repo, $(du -sh c4 | cut -f1); git -C $repo push to publish it, then the disks (libjs/README.md, Publishing)"
+echo "libjs/pages.sh: committed $(git rev-parse --short HEAD) in $repo, $(du -sh c4 | cut -f1); git -C $repo push to publish it, then, once it is deployed, the disks (libjs/README.md, Publishing)"

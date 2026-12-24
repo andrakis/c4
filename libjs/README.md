@@ -102,21 +102,30 @@ the system under those files. So (plan-pgup, 2026-12-24):
    the disks' in `~/git/c4-disks`, with no parent (pushed with
    `--force`), and the site's in `~/git/andrakis.github.io`, which names
    the disks' commit.
-2. Push **the site first, then the disks**, one straight after the
-   other. On a site whose disks are elsewhere (`site.js` `images`) the
-   page boots C4IX and C4KE from the boot disk's own copies of their
-   kernels (`disk/c4ix.c4r`, `disk/c4ke.c4r`, which build-images.sh puts
-   there), so the kernel and the programs it runs arrive in the one push
-   of the disks. The new page with the old disks boots the old kernel and
-   its own programs (libjs adds opcodes and devices, and runs older
-   images). The other way, the old page with the new disks, boots the old
-   site's own kernel with the new programs. That is what pages before
-   this one do: their `app.js` reads `src/c4bb/images/c4ix32.c4r` from the
-   site. The kernel of e7dc9e5 (published 2026-12-05) stops at vfsload
-   ("illegal opcode 279") under c4pc's programs of 2026-12-24. Nothing is
-   saved then, because persist never runs, but nothing boots until the
-   site arrives. This publish is the last to need the order. From the
-   next one on, the disks carry their kernel.
+2. Push **the site first**, wait until GitHub has deployed it, **then the
+   disks**. The site's deploy is done when
+   `gh api repos/andrakis/andrakis.github.io/pages/builds/latest --jq .status`
+   says `built`, or when its "pages build and deployment" run has finished.
+   On a site whose disks are elsewhere (`site.js` `images`) the page boots
+   C4IX and C4KE from the boot disk's own copies of their kernels
+   (`disk/c4ix.c4r`, `disk/c4ke.c4r`, which build-images.sh puts there), so
+   the kernel and the programs it runs arrive in the one push of the disks.
+   The two windows, each checked in the browser on one origin with a save
+   made by the live page (plan-pgup, 2026-12-24):
+   - *The new page, the old disks* (between the pushes). The live disks
+     (c4-disks 5e172a2) already have `disk/c4ix.c4r`, byte for byte the live
+     site's `c4ix32.c4r`, so this is the live system under the new page's
+     scripts: it boots, the saved files are all there, and it saves as
+     before (libjs adds opcodes and devices, and runs older images).
+   - *The old page, the new disks* (the disks pushed first, or deployed
+     first). Pages before this one read the kernel from the site
+     (`src/c4bb/images/c4ix32.c4r`), and the kernel of e7dc9e5 (published
+     2026-12-05) stops at vfsload ("illegal opcode 279") under c4pc's
+     programs of 2026-12-24: the machine halts within a second. Persist never
+     runs, and the store is the same afterwards, byte for byte. But nothing
+     boots, and a visitor who clicks Reset Files there loses their files.
+     Hence the wait between the pushes. From the next publish on, the disks
+     carry their kernel, and the order matters no more.
 3. Wait ten minutes, then reload the page. GitHub Pages lets a browser
    keep each file ten minutes without asking again (`max-age=600`). The
    page asks again every boot for each disk's `index.json` and each

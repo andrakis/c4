@@ -17,6 +17,7 @@
 //   });
 //   (a lazy disk's files with a hash, once read, are kept in IndexedDB too: lazy.js; cache: false keeps none)
 //   vm.on('out', bytes => ...);   vm.on('status', s => ...);   vm.on('exit', e => ...)
+//   vm.on('persist', { name, bytes, data }) // a file kept on drive 1 (opts.persist): its length (-1 gone), its bytes
 //   vm.on('music', m => ...)      // how the music plays: { music: 'opl' | 'gm' | 'midi', name, why }
 //   vm.write('ps\n');  vm.signal(2);  vm.pause();  vm.resume();  vm.reset();
 //   await vm.resetFiles()       // forget drive 1 (opts.persist), and boot again
@@ -407,7 +408,7 @@ export class C4M {
         // (bytes null: the machine deleted it)
         if (this.store && !this.persistHold) (m.bytes ? this.store.backend.putFile(this.persistName, m.name, m.bytes)
           : this.store.backend.deleteFile(this.persistName, m.name)).then(
-          () => this.emit('persist', { name: m.name, bytes: m.bytes ? m.bytes.length : -1 }), () => {});
+          () => this.emit('persist', { name: m.name, bytes: m.bytes ? m.bytes.length : -1, data: m.bytes }), () => {});
         break;
       case 'cache':
         if (this.cacheName) keepInCache(this.store.backend, this.cacheName, m.name, m.hash, m.bytes).then(

@@ -1023,6 +1023,20 @@ $('saved-all').addEventListener('click', async () => {
 });
 // what the machine keeps while the list is open
 vm.on('persist', () => { if (svDialog.open) svShow(); });
+// C4IX's upgrade notice (persist.c, plan-pgup): the saved files were laid
+// over a new system, and some of them replace its own. persist says so
+// on the console, which a desktop boot's top has taken over by then, and
+// writes the same words to drive 1, c4ix-upgrade.txt, once per new system:
+// shown here at the head of Saved Files, which downloads them, beside
+// Reset Files
+vm.on('persist', async ({ name, data }) => {
+  if (name !== 'c4ix-upgrade.txt' || !data || !data.length) return;
+  const note = $('saved-upgrade');
+  note.textContent = new TextDecoder().decode(data);
+  note.hidden = false;
+  await svShow();
+  if (!svDialog.open) svDialog.showModal();
+});
 
 const pauseBtn = $('pause');
 let paused = false;

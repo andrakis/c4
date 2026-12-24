@@ -11,7 +11,8 @@
 //     says format 2, the snapshot, and OLD's id
 //   - the next boot on NEW keeps all three, says "system upgraded", names
 //     the changed file and the deleted one, and points at Saved Files and
-//     Reset Files; its stamp's base is NEW's id now
+//     Reset Files, on the console and in 1:c4ix-upgrade.txt (the page shows
+//     that); its stamp's base is NEW's id now
 //   - the boot after says nothing of an upgrade
 //   - a drive saved by an older persist (no stamp) is told so too, by the
 //     id of the copy kept before the boot
@@ -153,9 +154,15 @@ check(/persist: system upgraded: c4ix-root\.tgz is new since your files were sav
   new RegExp(`persist: 1 files it ships are deleted again, as you deleted them before:\\n  ${DELETED.replace(/\./g, '\\.')}\\n`).test(t) &&
   /Saved Files downloads yours; then Reset Files starts clean/.test(t) && !/mine\.txt/.test(t.split('upgraded')[1].split('Reset Files')[0]),
   'the boot says the system was upgraded, names the changed file and the deleted one (not the new file), and points at Saved Files and Reset Files', said(t));
+{
+  const note = store.has('c4ix-upgrade.txt') ? Buffer.from(store.get('c4ix-upgrade.txt')).toString('latin1') : '';
+  check(/^persist: system upgraded: c4ix-root\.tgz is new/.test(note) && note.includes(`  ${CHANGED}\n`) && note.includes(`  ${DELETED}\n`) &&
+    /Reset Files starts clean\n$/.test(note), 'the same words are on drive 1, c4ix-upgrade.txt, for the page to show', JSON.stringify(note));
+  store.delete('c4ix-upgrade.txt');
+}
 check(ver(store).includes(`base ${idLine(NEW)}\n`) && ver(store).startsWith('c4ix-persist 2\n'), "the stamp's base is the new system's now", JSON.stringify(ver(store)));
 t = machine(NEW, store).sh(LOOK + '\nsync');
-check(!/upgraded/.test(t) && /^mine$/m.test(t) && /changes and 1 deletions kept/.test(t), 'the boot after says nothing of an upgrade, and saves as before', said(t));
+check(!/upgraded/.test(t) && !store.has('c4ix-upgrade.txt') && /^mine$/m.test(t) && /changes and 1 deletions kept/.test(t), 'the boot after says nothing of an upgrade, and saves as before', said(t));
 
 // ---- a drive an older persist saved (no stamp) ----
 {

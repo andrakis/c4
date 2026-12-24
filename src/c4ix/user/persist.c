@@ -902,9 +902,47 @@ static void no_saves(char *why) {
 // this archive's): say which of them replace what the system ships, or
 // delete it, and how to have the system's own back. The whole list is
 // also in /var/persist/upgraded (never saved), for this boot.
+//
+// The same words go to drive 1 as 1:c4ix-upgrade.txt, for the page: a
+// desktop boot's console is top's by the time anyone looks at it, so the
+// page shows them itself when the file is written (app.js, at the head of
+// Saved Files, the dialog that downloads the saved files).
+static char *UPNOTE = "1:c4ix-upgrade.txt";
 enum { OVSHOW = 20 };
+
+// a line of three pieces (B and C may be 0), to the console and the note
+static void say(char *a, char *b, char *c) {
+    uprintf("%s%s%s", a, b ? b : "", c ? c : "");
+    w_put(a, ustrlen(a));
+    if (b) w_put(b, ustrlen(b));
+    if (c) w_put(c, ustrlen(c));
+}
+
 static void upgrade_notice(char *name) {
     int i, shown, fd, what;
+    char num[16];
+    w_open(UPNOTE);
+    say("persist: system upgraded: ", name, " is new since your files were saved\n");
+    if (!ovn) say("persist: none of your saved files replace files it ships\n", 0, 0);
+    what = 0;
+    while (ovn && what < 2) {
+        putdec(num, what ? ovdel : ovfiles);
+        if (what == 0 && ovfiles) say("persist: ", num, " of your saved files replace files the new system ships:\n");
+        if (what == 1 && ovdel) say("persist: ", num, " files it ships are deleted again, as you deleted them before:\n");
+        shown = 0;
+        i = 0;
+        while (i < ovn) {
+            if (ovgone[i] == what) {
+                if (shown < OVSHOW) say("  ", ovpath[i], "\n");
+                ++shown;
+            }
+            ++i;
+        }
+        if (shown > OVSHOW) { putdec(num, shown - OVSHOW); say("  ... and ", num, " more (/var/persist/upgraded)\n"); }
+        ++what;
+    }
+    if (ovn) say("persist: to have the new system's own: on the page, Saved Files downloads yours; then Reset Files starts clean\n", 0, 0);
+    w_close();
     fd = uopen(UPGRADED, O_WR + O_CREATE + O_TRUNCATE);
     i = 0;
     while (fd >= 0 && i < ovn) {
@@ -914,25 +952,6 @@ static void upgrade_notice(char *name) {
         ++i;
     }
     if (fd >= 0) uclose(fd);
-    uprintf("persist: system upgraded: %s is new since your files were saved\n", name);
-    if (!ovn) { uprintf("persist: none of your saved files replace files it ships\n"); return; }
-    what = 0;
-    while (what < 2) {
-        if (what == 0 && ovfiles) uprintf("persist: %d of your saved files replace files the new system ships:\n", ovfiles);
-        if (what == 1 && ovdel) uprintf("persist: %d files it ships are deleted again, as you deleted them before:\n", ovdel);
-        shown = 0;
-        i = 0;
-        while (i < ovn) {
-            if (ovgone[i] == what) {
-                if (shown < OVSHOW) uprintf("  %s\n", ovpath[i]);
-                ++shown;
-            }
-            ++i;
-        }
-        if (shown > OVSHOW) uprintf("  ... and %d more (%s)\n", shown - OVSHOW, UPGRADED);
-        ++what;
-    }
-    uprintf("persist: to have the new system's own: on the page, Saved Files downloads yours; then Reset Files starts clean\n");
 }
 
 static int boot(int argc, char **argv) {

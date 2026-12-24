@@ -127,10 +127,10 @@ the system under those files. So (plan-pgup, 2026-12-24):
    page's own scripts (`app.js`, `page.js`, `worker.js` ...) may still be
    the browser's copies for those ten minutes, and `coi.js`'s service
    worker may take one reload more.
-4. Check it with a browser that has files saved from before: the boot's
-   terminal says `persist: system upgraded`, and lists the saved files
-   that replace files the new system ships, and the ones it ships that
-   are deleted again (below).
+4. Check it with a browser that has files saved from before: the page
+   opens Saved Files with persist's note at its head, `persist: system
+   upgraded`, which lists the saved files that replace files the new
+   system ships, and the ones it ships that are deleted again (below).
 
 What a visitor's files do across it (`src/c4ix/user/persist.c`,
 `test-pgup.mjs`):
@@ -142,7 +142,10 @@ What a visitor's files do across it (`src/c4ix/user/persist.c`,
 - A saved file at a path the new system also ships wins over the
   system's, and so does a deletion of one. The boot says which, the whole
   list also in `/var/persist/upgraded`, and how to have the new system's
-  own: Saved Files downloads theirs, then Reset Files starts clean.
+  own: Saved Files downloads theirs, then Reset Files starts clean. The
+  same words go to drive 1 as `c4ix-upgrade.txt`, and the page shows them
+  at the head of Saved Files when they are written (a desktop boot's
+  console is `top`'s by the time anyone looks).
   It knows the files were saved on another system from the version
   stamp, `1:c4ix-persist.ver` (`c4ix-persist 2`, the snapshot, the base's
   id), which every save since then writes. A drive saved by an older

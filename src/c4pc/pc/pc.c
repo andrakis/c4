@@ -24,6 +24,7 @@
 #include "../c4pc.h"
 #include "../clib.h"
 #include "../snd.h"
+#include "hvor1k.h"
 const char *sb16_init(snd *s);
 void sb16_poll(void);
 const char *hda_init(snd *s);
@@ -501,6 +502,7 @@ static volatile int kbd_to_gui;
 static volatile int want_reboot, vt_text, vt_back;
 static volatile int show_fps;
 static int hv;                          /* --hv: VM 0 of the hypervisor (hv.c) */
+static int or1k_solo;                   /* --or1k: Linux on OpenRISC the PC's only machine (pc/hvor1k.c, plan B's B1) */
 static int hv_loud;
 /* the PC's own network card (e1000.c) and the router behind it (nat.c, N4):
  * --no-nic leaves it alone; --nic-ip A.B.C.D/N,GW,DNS gives the address
@@ -983,6 +985,28 @@ static int split_args(char *s, char **argv, int max) {
   return n;
 }
 
+/* --or1k (plan B's B1): Linux on OpenRISC 1000 (pc/hvor1k.c) the PC's
+ * only machine, its kernel and 9p files the modules or1k-kernel, or1k-idx
+ * and or1k-blob; its console COM1 and the screen, the keyboard and COM1
+ * typing to it. -m: its memory (64 MB) */
+static void or1k_out(void *ctx, int c) { (void)ctx; con_put(c); }
+static void or1k_log(void *ctx, const char *s) { (void)ctx; con_puts(s); }
+static void or1k_solo_run(or1kg_cfg *c, u32 mb) {
+  c->mb = mb ? mb : 64; c->out = or1k_out; c->log = or1k_log;
+  if (!c->kernel || !c->idx || !c->blob) { con_puts("c4pc: --or1k needs the modules or1k-kernel, or1k-idx and or1k-blob\n"); power_off(76); }
+  con_puts("c4pc: Linux on OpenRISC 1000, "); con_dec(c->mb); con_puts(" MB\n");
+  if (or1kg_boot(c)) { con_puts("c4pc: the OpenRISC machine did not boot\n"); power_off(77); }
+  for (;;) {
+    while (inq_head != inq_tail) { int k = inq[inq_head % sizeof inq]; inq_head++; or1kg_key(k); }
+    i64 wake = 0;
+    int st = or1kg_slice(4, &wake);
+    con_flush();
+    if (st == STOP_HALT) { con_puts("\nc4pc: the OpenRISC machine stopped\n"); power_off(0); }
+    if (st == STOP_SLEEP)
+      while (plat_now_ms() < wake && inq_head == inq_tail) __asm__ volatile("sti; hlt");
+  }
+}
+
 void pc_main(u32 magic, struct mb_info *mb) {
   com1_init();
   vt_clear(&pcv, 0, 2000);
@@ -1067,6 +1091,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
     else if (!strcmp(args[a], "--no-store")) store = 0;
     else if (!strcmp(args[a], "--no-cdrom")) cdrom = 0;      /* the CD drives left be (cdrom.c): a session libjs can match */
     else if (!strcmp(args[a], "--hv")) hv = 1;                  /* the hypervisor: this machine VM 0 (hv.c) */
+    else if (!strcmp(args[a], "--or1k")) or1k_solo = 1;         /* (hidden) Linux on OpenRISC, the modules' or1k-* */
     else if (!strcmp(args[a], "--no-nic")) no_nic = 1;          /* the PC's network card left alone (e1000.c) */
     else if (!strcmp(args[a], "--nic-ip") && a + 1 < nargs) nic_parse(args[++a]);   /* A.B.C.D/N,GW,DNS: not DHCP's */
     else if (!strncmp(args[a], "--control-bridge", 16) && (!args[a][16] || args[a][16] == '=')) {
@@ -1104,6 +1129,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
   u8 *img = 0; u32 img_len = 0;
   const char *img_name = "c4pc.c4r", *img_path = img_name;   /* ... and as the loader named it: the debugger's client reads it */
   u8 *in = 0; u32 in_len = 0; int have_in = 0;
+  or1kg_cfg ocfg; memset(&ocfg, 0, sizeof ocfg);
   for (u32 i = 0; i < nmods; i++) {
     u8 *p = (u8 *)(uintptr_t)mods[i].start; u32 n = mods[i].end - mods[i].start;
     char *s = mods[i].string ? (char *)(uintptr_t)mods[i].string : "";
@@ -1122,6 +1148,9 @@ void pc_main(u32 magic, struct mb_info *mb) {
       con_dec(n >> 10); con_puts(" KB\n");
       drives[nd++] = d;
     } else if (!strcmp(kind, "stdin")) { in = p; in_len = n; have_in = 1; }
+    else if (!strcmp(kind, "or1k-kernel")) { ocfg.kernel = p; ocfg.kernel_len = n; }
+    else if (!strcmp(kind, "or1k-idx")) { ocfg.idx = p; ocfg.idx_len = n; }
+    else if (!strcmp(kind, "or1k-blob")) { ocfg.blob = p; ocfg.blob_len = n; }
     else if (!img) {
       img = p; img_len = n;
       const char *nm = nw ? w[0] : "c4pc.c4r";
@@ -1130,6 +1159,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
       img_path = nm;
     }
   }
+  if (or1k_solo) or1k_solo_run(&ocfg, mb_arena);
   if (!img) { con_puts("c4pc: no program: give one as the first module\n"); power_off(74); }
   if (!nd) drives[nd++] = drive_new(0);
   /* a writable drive keeps what is written in RAM: the drive itself is

@@ -4,10 +4,9 @@
 
 #ifdef C4OR1K_NATIVE_FLOAT
 // ---------------------------------------------------------------------
-// Native build: real host floats. `int` is `long` here (native.h), so
-// the bit-reinterpret union deliberately uses `unsigned`/`float` (both
-// genuinely 32-bit -- the `#define int long` only rewrites the `int`
-// token, not `unsigned`). No libm: ftoi's floor is done with a compare
+// Native build: real host floats, through a float/unsigned union (both
+// 32-bit; until B0 native.h's `#define int long` made `int` 64 here, and
+// rewrote only that token). No libm: ftoi's floor is done with a compare
 // so the native link needs no -lm.
 
 union fpu_bits { float f; unsigned u; };

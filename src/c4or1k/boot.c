@@ -13,8 +13,8 @@ int load_kernel(char *path) {
     }
     total = 0;
     while (1) {
-        if (total + LOAD_CHUNK > RAM_SIZE) {
-            printf("load_kernel: %s too large for RAM_SIZE\n", path);
+        if (total + LOAD_CHUNK > ram_size) {
+            printf("load_kernel: %s too large for the guest's memory\n", path);
             close(fd);
             return -1;
         }

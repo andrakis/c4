@@ -97,15 +97,15 @@ void bootfs_init(char *idx_path, char *blob_path) {
         exit(1);
     }
 
-    m_mode = malloc(BOOTFS_MAX_INODES * 8); m_uid = malloc(BOOTFS_MAX_INODES * 8);
-    m_gid = malloc(BOOTFS_MAX_INODES * 8); m_parentid = malloc(BOOTFS_MAX_INODES * 8);
-    m_firstid = malloc(BOOTFS_MAX_INODES * 8); m_nextid = malloc(BOOTFS_MAX_INODES * 8);
-    m_size = malloc(BOOTFS_MAX_INODES * 8); m_bloboff = malloc(BOOTFS_MAX_INODES * 8);
-    m_atime = malloc(BOOTFS_MAX_INODES * 8); m_mtime = malloc(BOOTFS_MAX_INODES * 8);
-    m_ctime = malloc(BOOTFS_MAX_INODES * 8); m_dirty = malloc(BOOTFS_MAX_INODES * 8);
+    m_mode = malloc(BOOTFS_MAX_INODES * sizeof(int)); m_uid = malloc(BOOTFS_MAX_INODES * sizeof(int));
+    m_gid = malloc(BOOTFS_MAX_INODES * sizeof(int)); m_parentid = malloc(BOOTFS_MAX_INODES * sizeof(int));
+    m_firstid = malloc(BOOTFS_MAX_INODES * sizeof(int)); m_nextid = malloc(BOOTFS_MAX_INODES * sizeof(int));
+    m_size = malloc(BOOTFS_MAX_INODES * sizeof(int)); m_bloboff = malloc(BOOTFS_MAX_INODES * sizeof(int));
+    m_atime = malloc(BOOTFS_MAX_INODES * sizeof(int)); m_mtime = malloc(BOOTFS_MAX_INODES * sizeof(int));
+    m_ctime = malloc(BOOTFS_MAX_INODES * sizeof(int)); m_dirty = malloc(BOOTFS_MAX_INODES * sizeof(int));
     m_name = malloc(BOOTFS_MAX_INODES * BOOTFS_NAME_LEN);
-    m_heap = malloc(BOOTFS_MAX_INODES * 8);
-    m_heapsize = malloc(BOOTFS_MAX_INODES * 8);
+    m_heap = malloc(BOOTFS_MAX_INODES * sizeof(char *));
+    m_heapsize = malloc(BOOTFS_MAX_INODES * sizeof(int));
 
     for (i = 0; i < BOOTFS_MAX_INODES; ++i) {
         m_heap[i] = 0;

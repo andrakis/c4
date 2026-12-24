@@ -794,7 +794,14 @@ if (vm.persistName) {
   filesBtn.style.display = '';
   filesBtn.title = `forget every file ${keptBy} saved in this browser, and boot again from the disk as it ships`;
 }
+// A machine that has stopped (vm.exited) may be one that never booted: a
+// page and disks of two publishes, as while one is going up (libjs/README.md,
+// "Publishing"). Its saved files are untouched then, and a reload later
+// boots them, so Reset Files says so before it forgets them (plan-pgup).
 filesBtn.addEventListener('click', async () => {
+  if (vm.exited && !confirm(`${keptBy} has stopped, and may never have booted (a new version of this page may be ` +
+      'arriving: reload it in ten minutes). Your saved files are still kept. Reset Files erases them for good: ' +
+      'download them first with Saved Files. Go on?')) return;
   if (!confirm(`Forget every change kept to ${keptBy}'s files -- what was saved, made and deleted -- ` +
                'and boot again from the disk as it ships?')) return;
   await vm.resetFiles();

@@ -102,10 +102,13 @@ the system under those files. So (plan-pgup, 2026-12-24):
    the disks' in `~/git/c4-disks`, with no parent (pushed with
    `--force`), and the site's in `~/git/andrakis.github.io`, which names
    the disks' commit.
-2. Push **the site first**, wait until GitHub has deployed it, **then the
-   disks**. The site's deploy is done when
+2. Push **the site first**, wait until GitHub has deployed it, wait **ten
+   minutes more**, **then push the disks**. The site's deploy is done when
    `gh api repos/andrakis/andrakis.github.io/pages/builds/latest --jq .status`
    says `built`, or when its "pages build and deployment" run has finished.
+   The ten minutes are the browsers' copies of the old page (`max-age=600`):
+   a visitor whose browser still has it would boot it on the new disks
+   (below).
    On a site whose disks are elsewhere (`site.js` `images`) the page boots
    C4IX and C4KE from the boot disk's own copies of their kernels
    (`disk/c4ix.c4r`, `disk/c4ke.c4r`, which build-images.sh puts there), so
@@ -124,7 +127,10 @@ the system under those files. So (plan-pgup, 2026-12-24):
      programs of 2026-12-24: the machine halts within a second. Persist never
      runs, and the store is the same afterwards, byte for byte. But nothing
      boots, and a visitor who clicks Reset Files there loses their files.
-     Hence the wait between the pushes. From the next publish on, the disks
+     Hence the wait between the pushes: the deploy, and ten minutes for
+     the browsers' copies of the old page. (Since plan-pgup the page asks
+     again before Reset Files when the machine has stopped, and says the
+     files are still kept; the old page does not.) From the next publish on, the disks
      carry their kernel, and the order matters no more.
 3. Wait ten minutes, then reload the page. GitHub Pages lets a browser
    keep each file ten minutes without asking again (`max-age=600`). The

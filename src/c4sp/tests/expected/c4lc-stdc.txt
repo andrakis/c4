@@ -1,0 +1,4 @@
+__STDC__ is 1
+C99
+1
+const is const

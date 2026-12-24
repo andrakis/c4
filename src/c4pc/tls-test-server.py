@@ -7,8 +7,12 @@
 #   /redirect/N?to=U  302 to U, padded with N x's in a query so the
 #                     Location line is long (GitHub's are 700+ characters)
 #   /status/N         an empty answer with status N
+#   /gzip/N           /chunked/N's bytes, gzip-encoded when the request takes
+#                     gzip (Content-Encoding), else plain; /deflate/N the same
+#                     with deflate (zlib's format)
+#   POST /echo        "posted N bytes: " and the first 60 of them
 # Each answer closes the connection. The log goes to stderr.
-import http.server, os, socketserver, ssl, sys, urllib.parse
+import gzip, http.server, os, socketserver, ssl, sys, urllib.parse, zlib
 
 port, root = int(sys.argv[1]), sys.argv[2]
 cert = sys.argv[3] if len(sys.argv) > 4 else None
@@ -40,6 +44,22 @@ class H(http.server.SimpleHTTPRequestHandler):
                 self.wfile.write(b'%x\r\n' % len(c) + c + b'\r\n')
             self.wfile.write(b'0\r\n\r\n')
             return
+        if parts[0] in ('gzip', 'deflate') and len(parts) == 2:
+            n = int(parts[1])
+            body = bytes(ord('a') + i % 26 for i in range(n))
+            enc = parts[0] if parts[0] in self.headers.get('Accept-Encoding', '') else None
+            if enc == 'gzip':
+                body = gzip.compress(body, mtime=0)
+            elif enc == 'deflate':
+                body = zlib.compress(body)
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/octet-stream')
+            if enc:
+                self.send_header('Content-Encoding', enc)
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if parts[0] == 'redirect' and len(parts) == 2:
             to = urllib.parse.parse_qs(u.query).get('to', ['/'])[0]
             pad = 'x' * int(parts[1])
@@ -55,6 +75,19 @@ class H(http.server.SimpleHTTPRequestHandler):
             self.end_headers()
             return
         super().do_GET()
+
+    def do_POST(self):
+        self.close_connection = True
+        data = self.rfile.read(int(self.headers.get('Content-Length', '0')))
+        if self.path != '/echo':
+            self.send_error(404)
+            return
+        body = b'posted %d bytes: ' % len(data) + data[:60] + b'\n'
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/plain')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
 class S(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True

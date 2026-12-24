@@ -95,6 +95,10 @@ enum {
     O_CREATE = 256, O_TRUNCATE = 512
 };
 #define O_RDWR 2
+// a symbolic link as the last path component is refused (ELOOP); the kernel
+// enforces it in the VFS. A macro, libc.h's value and Linux's, as O_RDWR is:
+// a program may include both
+#define O_NOFOLLOW 131072
 
 // varargs, libc4ix's own copy (the kernel's lives in its own image)
 #define va_list int *

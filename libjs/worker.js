@@ -35,6 +35,7 @@
 //   peek    { id, addr, len }                     read guest memory
 //   poke    { id, addr, bytes }                   write guest memory
 //   dbg     { data }                              the debugger's client's bytes (boot's debug: { image, wait })
+//   dbg-client { come }                           a client came, or went (?debug=ws: serve.mjs's port)
 // Worker -> page
 //   out     { bytes }         console output, and the echo of what was typed
 //   kbd     { raw }           a program opened or closed /dev/tty
@@ -92,9 +93,10 @@ let dbg = null, dsrv = null, dbgAt = 0;
 // URL; the first get() of a name fetches that one file with a
 // synchronous XHR (allowed in a worker, and the machine's OPEN is
 // synchronous anyway) and keeps it.
-function fetchSync(base, name) {
+// (V, the index's version, page.js fetchIndex: a URL of this build's)
+function fetchSync(base, name, v) {
   const x = new XMLHttpRequest();
-  x.open('GET', base + name.split('/').map(encodeURIComponent).join('/'), false);
+  x.open('GET', base + name.split('/').map(encodeURIComponent).join('/') + (v ? `?v=${v}` : ''), false);
   x.responseType = 'arraybuffer';
   x.send();
   return x.status === 200 ? new Uint8Array(x.response) : null;
@@ -194,7 +196,7 @@ function start(msg) {
   // Files arrive as Uint8Arrays or bare ArrayBuffers; the disk
   // controller wants bytes it can index.
   // A lazy disk's files with a hash go to the page to keep, as they are read.
-  const files = msg.lazy ? new LazyFiles(msg.lazy.index, name => fetchSync(msg.lazy.base, name), (name, hash, bytes) => {
+  const files = msg.lazy ? new LazyFiles(msg.lazy.index, name => fetchSync(msg.lazy.base, name, msg.lazy.v), (name, hash, bytes) => {
     cacheFiles.push([name, hash, bytes]);
     postMessage({ type: 'cache', name, hash, bytes: bytes.slice() });
   }) : new Map((msg.disk || []).map(([n, b]) => [n, b instanceof Uint8Array ? b : new Uint8Array(b)]));
@@ -605,6 +607,15 @@ const onMessage = e => {
           dsrv.feed(m.data);
           if (!was && dsrv.running) { lostMs += performance.now() - dbgAt; postStatus(true); parked = false; schedule(0); }
           else if (dsrv.running && dsrv.pauseReq) schedule(0);
+        }
+        break;
+      // a client of the page's server came (acks again, as gdb begins) or
+      // went: what it set goes, and the machine runs on (cli.js's socket)
+      case 'dbg-client':
+        if (dsrv && m.come) dsrv.framer.acks = true;
+        else if (dsrv) {
+          dbg.clearAll();
+          if (!dsrv.running && !dsrv.ended) { dsrv.resumeAll(); lostMs += performance.now() - dbgAt; postStatus(true); parked = false; schedule(0); }
         }
         break;
       case 'peek': {

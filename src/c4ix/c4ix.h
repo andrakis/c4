@@ -448,7 +448,9 @@ int  sys_mkdir(char *path);
 int  sys_getcwd(char *buf, int len);
 int  sys_readdir(char *path, int index, char *name);  // <0 end, else isdir
 void sys_pmviolation(int op, int *sp, int *returnpc, int *a);
+int  sys_waittask(struct task *t, int id);   // T waits for task ID: SYS_WAIT's, C4KE's CK_AWAIT_PID's
 void sys_display_drop(int id);
+void sys_display_freed(int lo, int hi);   // without the MMU: a put-away screen's ring there is gone
 void sys_display_tick();               // each ms, while disp_armed (sched_tick): Alt+Tab
 extern int disp_armed;
 
@@ -516,6 +518,10 @@ enum {
     C4IX_O_APPEND = 4096, C4IX_O_EXCL = 8192,
     // a terminal opened is not made the caller's controlling one (libc's too)
     C4IX_O_NOCTTY = 16384,
+    // a symbolic link as the last path component is refused (ELOOP), as
+    // Linux does; libc's value (libc.h O_NOFOLLOW). sys_open2 enforces it
+    // in the VFS so the look and the open are one atomic step.
+    C4IX_O_NOFOLLOW = 131072,
     // the fd made is closed at exec (F4: Linux's number; SYS_CLOEXEC's byte)
     C4IX_O_CLOEXEC = 524288
 };
@@ -526,9 +532,19 @@ enum {
 // there for nothing; on a 32-bit build (libjs, c4pc) a long long is two
 // words and a helper call an operation, so the default there is the
 // word: files to 2 GB, and a disk's bigger one is 2 GB less a byte.
-// C4IX_WORD8 says the word is 64 bits (b4ke's $(WORD), src/c4ix/BUILD.B4K):
-// then it is on, as the Makefile has it, so that C4IX rebuilding itself on
-// the 64-bit word makes the kernel make made (docs/c4pc-64.md).
+// C4IX_WORD8 says the word is 64 bits (b4ke's $(WORD), src/c4ix/BUILD.B4K;
+// the Makefile's C4IX_CFLAGS): then it is on, as the Makefile has it, so
+// that C4IX rebuilding itself on the 64-bit word makes the kernel make made
+// (docs/c4pc-64.md). Where the compiler says its word is 64 bits
+// (__c4_word__, c4lc's and c4sc's), C4IX_LFS means C4IX_WORD8 whether the
+// build said so or not: else the C4OFF_* macros below would take a c4off
+// for two ints, each 8 bytes (an open file's position read with the field
+// after it: no /proc file was made, and c4si found no disk).
+#if defined(C4IX_LFS) && !defined(C4IX_WORD8) && defined(__c4_word__)
+#if __c4_word__ == 8
+#define C4IX_WORD8 1
+#endif
+#endif
 #ifdef C4IX_WORD8
 #ifndef C4IX_LFS
 #define C4IX_LFS 1
@@ -542,6 +558,29 @@ enum {
 // a position as a word, where a word holds it: 2 GB less a byte at most
 // on a 32-bit build (stat's ST_SIZE, a RAM file's size)
 #define C4OFF_WORD(v) ((sizeof(int) == 4 && (v) > 0x7FFFFFFF) ? 0x7FFFFFFF : (int)(v))
+// A position X (a variable or a field) that is 0 to 2^31 - 1, and its
+// value as an int, read and set by its words: with C4IX_LFS on a 32-bit
+// word a c4off is two, and each operation on one a call of c4lc's long
+// long helpers -- a dozen in each read made 256-byte reads 47% slower
+// (plan-2gb A2). Files and places under 2 GB, nearly all, go on in ints.
+#if defined(C4IX_LFS) && !defined(C4IX_WORD8)
+#define C4OFF_SMALL(x) (((int *)&(x))[1] == 0 && ((int *)&(x))[0] >= 0)
+#define C4OFF_LO(x) (((int *)&(x))[0])
+#define C4OFF_SETLO(x, v) (((int *)&(x))[0] = (v))
+// X moved on by N (N >= 0): in its low word while it stays under 2 GB
+#define C4OFF_ADD(x, n) do { if (C4OFF_SMALL(x) && C4OFF_LO(x) <= 0x7FFFFFFF - (n)) C4OFF_SETLO(x, C4OFF_LO(x) + (n)); else (x) = (x) + (n); } while (0)
+#else
+// a c4off is one word (the 64-bit word, or an int without C4IX_LFS): the
+// plain operations, which cost nothing more
+#ifdef C4IX_LFS
+#define C4OFF_SMALL(x) ((x) >= 0 && (x) <= 0x7FFFFFFF)
+#else
+#define C4OFF_SMALL(x) ((x) >= 0)
+#endif
+#define C4OFF_LO(x) ((int)(x))
+#define C4OFF_SETLO(x, v) ((x) = (v))
+#define C4OFF_ADD(x, n) ((x) = (x) + (n))
+#endif
 
 struct vnode {
     int type;                  // VN_*
@@ -864,6 +903,7 @@ int  ext2_sync(struct e2fs *fs);
 int  ext2_commit(struct e2fs *fs);    // the superblock, where its counts changed
 int  ext2_mkfs(int dev, int bsize, char *label);
 int  ext2_read(struct e2fs *fs, int ino, char *buf, c4off pos, int len);
+int  ext2_read32(struct e2fs *fs, int ino, char *buf, int pos, int len);   // the same at a place under 2 GB, in ints
 // the next run of the file's at POS (to 128 KB) into the kernel's BUF, or
 // started there as a command that does not wait (*SLOT, else -1): the count
 int ext2_aread(struct e2fs *fs, int ino, char *buf, c4off pos, int len, int *slot);
@@ -938,6 +978,9 @@ int  tty_sigsession(int sid, int sig);
 void tty_task_gone(struct task *t);                      // it is dying (task_zombify)
 int kputs(char *s);
 int kprintf(char *fmt, ...);
+// a task's printf (sys.c's sys_vprintf), with the formatter kprintf has:
+// FLEN bytes of FMT, ARGC words of ARGV, out to FD
+int kformat_fd(int fd, char *fmt, int flen, int *argv, int argc);
 // The kernel log (console.c): every line the kernel says, stamped with
 // the machine's time, in a ring that dmesg reads through /proc/kmsg.
 // klog's lines go there, and to the console too while the boot goes on
@@ -951,6 +994,7 @@ extern int klog_cpms;          // cycles in a machine millisecond, once klog_cal
 int klog_calibrate();
 extern int klog_cal_windows;   // the windows it measured, the fastest kept
 extern int klog_cal_steady;    // ... and whether its three fastest agreed
+extern int klog_cal_read_ns;   // ... and what a read of the clock cost, in ns
 int klog_copy(char *dst);      // the log into DST, KLOG_MAX bytes at least; its length
 enum { KLOG_MAX = 65536 };
 int con_is_booting();          // init has not started the shell yet

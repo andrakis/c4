@@ -1624,10 +1624,21 @@ int vfs_fill(struct vnode *vn) {
 static int vfs_prerr;
 int vfs_preaderr() { return vfs_prerr; }
 int vfs_pread(struct vnode *vn, char *buf, c4off pos, int len) {
-    int n;
-    if (pos < 0 || len < 0) return -1;
+    int n, p, e;
+    if (len < 0) return -1;
     sched_lock();
     vfs_prerr = 5;
+    // a disk's file and a place under 2 GB: in ints (C4OFF_SMALL)
+    if (vn->lazy && vn->e2 && C4OFF_SMALL(pos) && C4OFF_SMALL(vn->e2size)) {
+        p = C4OFF_LO(pos);
+        e = C4OFF_LO(vn->e2size);
+        n = p >= e ? 0 : e - p < len ? e - p : len;
+        if (n > 0) n = ext2_read32(vn->e2, vn->e2ino, buf, p, n);
+        if (n < 0) { if (n == 0 - VE_NOMEM) vfs_prerr = VE_NOMEM; n = 0 - 1; }
+        sched_unlock();
+        return n;
+    }
+    if (pos < 0) { sched_unlock(); return -1; }
     // a disk's file (ext2) to its whole size, past 2 GB with C4IX_LFS
     if (pos >= VN_END(vn)) { sched_unlock(); return 0; }
     n = len;
@@ -3388,10 +3399,10 @@ int vfs_read(struct file *f, char *buf, int len) {
     if (vn->type == VN_ZERO || vn->type == VN_FULL) { sched_unlock(); memset(buf, 0, len); return len; }
     // RAM file: read from the description's own position. /proc/uptime
     // is one too, made again whenever it is read from the start.
-    if (vn->type == VN_PROC && !f->pos) vfs_proc(vn);
+    if (vn->type == VN_PROC && C4OFF_SMALL(f->pos) && !C4OFF_LO(f->pos)) vfs_proc(vn);
     // a file read from its start was read now (atime; not each read after,
     // and on a disk not written there unless something else is)
-    if (!f->pos && vn->type == VN_RAMFILE) vn->asec = vfs_now();
+    if (vn->type == VN_RAMFILE && C4OFF_SMALL(f->pos) && !C4OFF_LO(f->pos)) vn->asec = vfs_now();
     // Still on the host: a small file is read in and kept, while there
     // is room; a big one -- a game's data -- is read where it is, a span
     // at a time, and never takes the RAM
@@ -3400,7 +3411,7 @@ int vfs_read(struct file *f, char *buf, int len) {
     }
     if (vn->lazy) {
         n = vfs_pread(vn, buf, f->pos, len);
-        if (n > 0) f->pos = f->pos + n;
+        if (n > 0) C4OFF_ADD(f->pos, n);
         sched_unlock();
         return n;
     }
@@ -3446,7 +3457,7 @@ int vfs_aread(struct file *f, char *buf, int len, int *slot) {
     vn = f->vn;
     if (!vn->lazy || !vn->e2 || f->pos >= VN_END(vn)) { sched_unlock(); return 0; }
     n = ext2_aread(vn->e2, vn->e2ino, buf, f->pos, len, slot);
-    if (n > 0) f->pos = f->pos + n;
+    if (n > 0) C4OFF_ADD(f->pos, n);
     sched_unlock();
     return n;
 }
@@ -3462,8 +3473,8 @@ static int e2_write_through(struct vnode *vn, struct file *f, char *buf, int len
     if (f->flags & C4IX_O_APPEND) f->pos = vn->e2size;
     n = ext2_pwrite(vn->e2, vn->e2ino, buf, f->pos, len);
     if (n < 0) return 0 - 1;
-    f->pos = f->pos + n;
-    if (f->pos > vn->e2size) {
+    C4OFF_ADD(f->pos, n);
+    if (C4OFF_SMALL(f->pos) && C4OFF_SMALL(vn->e2size) ? C4OFF_LO(f->pos) > C4OFF_LO(vn->e2size) : f->pos > vn->e2size) {
         old = vn->size;
         vn->e2size = f->pos;
         vn->size = C4OFF_WORD(vn->e2size);

@@ -54,6 +54,16 @@ static int disk_reg(int disk, int reg) {
     klock_drop(blk_lk);
     return v;
 }
+// DISK's sectors. A sector number is a signed 32-bit int here (and the
+// machine's register an i32 at either word), so a disk of 2^31 sectors or
+// more, past 1 TB, reads as negative: its first 2^31 - 1 are used, and
+// the boot says so (blk_banner). c4pc's disks reach 2 TB (LBA48, u32).
+static int disk_sectors(int disk) {
+    int v;
+    v = disk_reg(disk, BLK_SECTORS);
+    if (v < 0 || v > 0x7FFFFFFF) v = 0x7FFFFFFF;
+    return v;
+}
 // N sectors at LBA of DISK, into BUF (CMD 1) or from it (CMD 2): 0, or -1
 static int disk_io(int disk, int lba, int n, char *buf, int cmd) {
     int k, r, n0;
@@ -91,7 +101,7 @@ static void blk_scan(int d) {
     int p, s, n, size, ty;
     p = 0;
     while (p < 4) { p_len[d * 4 + p] = 0; ++p; }
-    size = disk_reg(d, BLK_SECTORS);
+    size = disk_sectors(d);
     if (!(mbr = malloc(512))) return;
     if (disk_io(d, 0, 1, mbr, 1) == 0 && (mbr[510] & 255) == 0x55 && (mbr[511] & 255) == 0xAA) {
         p = 0;
@@ -141,7 +151,7 @@ int blk_disk(int id) { int d, s; return dev_split(id, &d, &s) == 0 ? d : 0 - 1; 
 int blk_sectors(int id) {
     int d, s;
     if (dev_split(id, &d, &s) < 0) return 0;
-    return s < 0 ? disk_reg(d, BLK_SECTORS) : p_len[s];
+    return s < 0 ? disk_sectors(d) : p_len[s];
 }
 int blk_start(int id) {
     int d, s;
@@ -407,6 +417,8 @@ void blk_banner() {
     while (d < n) {
         if (blk_model(d, what, 64) > 0) klog("blk: %s: %d MB%s, %s\n", blk_name(d, nm), blk_sectors(d) / 2048, (blk_flags(d) & 1) ? ", read-only" : "", what);
         else klog("blk: %s: %d MB%s\n", blk_name(d, nm), blk_sectors(d) / 2048, (blk_flags(d) & 1) ? ", read-only" : "");
+        if (disk_reg(d, BLK_SECTORS) < 0 || disk_reg(d, BLK_SECTORS) > 0x7FFFFFFF)
+            klog("blk: %s: bigger than 1 TB: only its first 1 TB is used\n", blk_name(d, nm));
         p = 1;
         while (p <= 4) {
             id = blk_part(d, p);

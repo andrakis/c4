@@ -290,6 +290,8 @@ here.
   `pp:builtins` does, which switches off stddef.h's c4cc-only
   `#define unsigned` and `#define long int` (c4lc-design.md §14.5).
   The sweeps that compare against gcc -E pass it to gcc as well.
+  It predefines `__STDC__=1` and `__STDC_VERSION__=199901L` too, as c4lc
+  does (c4lc-design.md §14.32), though c4fc refuses a VLA, which C99 has.
 
 **Warnings need `-o`.** c4th has no stderr, and an image written to
 stdout would carry the warning inside it, so a const warning prints only

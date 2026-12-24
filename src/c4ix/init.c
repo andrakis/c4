@@ -308,8 +308,8 @@ static void init_usage() {
           "                       else: not /etc/rc (its servers), nor the\n"
           "                       network's date (the installed disk's\n"
           "                       recovery entry: docs/c4ix-install.md)\n"
-          "  c4ix.c4r --dev       the whole tree (c4ix-dev.tgz: the sources\n"
-          "                       and /build), not the minimal root archive\n"
+          "  c4ix.c4r --dev       the whole tree, /build too (c4ix-dev.tar,\n"
+          "                       read where it is on the disk)\n"
           "  c4ix.c4r --relocheck the loader's relocation made by the host\n"
           "                       and by its C, compared at each load\n"
           "  c4ix.c4r -e CMD      the shell runs CMD first, as if it were\n"
@@ -421,9 +421,10 @@ int init_main(int argc, int argv) {
             // the console (c4pc's serial line: GRUB's entries); `top` at
             // its prompt still runs it
             else if (i < argc && init_is(av[i], "--no-top")) { notop = 1; ++i; k = 1; }
-            // --dev: the whole tree, the manifest's DEV_ARCHIVES (c4ix-dev.tgz:
-            // the sources and /build) in place of the minimal root archive,
-            // for a build inside C4IX that starts up to date (plan-minroot)
+            // --dev: the whole tree, the manifest's DEV_ARCHIVES (the minimal
+            // root archive and c4ix-dev.tar, /build, read where it is on the
+            // disk: plan-devarch), for a build inside C4IX that starts up to
+            // date (plan-minroot)
             else if (i < argc && init_is(av[i], "--dev")) { devtree = 1; ++i; k = 1; }
             // --single: recovery (an installed disk's recovery entry,
             // versions.txt): the shell on the console and nothing else --
@@ -546,8 +547,12 @@ int init_main(int argc, int argv) {
         if (login_on()) {
             char *lav[2];
             int mfd;
+            // O_NOFOLLOW: never write through a symbolic link left at this
+            // name. init runs before any user process in a fresh /tmp, so this
+            // is defence-in-depth -- the read side (sh_desktop_login) opens the
+            // same marker O_NOFOLLOW too.
             if (desktop && (mfd = sys_open2("/tmp/c4ix-desktop",
-                    C4IX_O_WRONLY + C4IX_O_CREAT + C4IX_O_TRUNC, 420)) >= 0) {
+                    C4IX_O_WRONLY + C4IX_O_CREAT + C4IX_O_TRUNC + C4IX_O_NOFOLLOW, 420)) >= 0) {
                 if (notop) sys_write(mfd, "notop\n", 6);
                 sys_close(mfd);
             }

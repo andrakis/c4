@@ -80,7 +80,7 @@ vfsload hands to `c4ix-persist` in the background: the minimal root
 archive, the C4IX libraries in `/usr/lib` and more headers in
 `/usr/include` (`wait 4` blocks until they are there). The repo's
 sources and docs under `/usr` are lazy files of the disk's; `--dev`
-unpacks the whole tree, `c4ix-dev.tgz`, with `/build`
+adds `/build`, `c4ix-dev.tar`, read where it is on the disk
 (docs/c4ix-design.md, "The minimal root archive").
 
 That tree is enough to rebuild C4IX inside itself. `BUILD.B4K` files sit
@@ -152,6 +152,7 @@ target.
 | `mmap.c` | `mmap`, `munmap`, `mprotect`, `msync`, `madvise` (`SYS_MMAN`): a task's maps, a shared file's object, the pages the MMU asks it for, and what a mapped file's reads, writes and syncs do with its maps ([docs/c4ix-mmu.md](../../docs/c4ix-mmu.md), "mmap") |
 | `init.c` | the first task and the kernel command line (`--demo`, `--help`) |
 | `include/c4ix_user.h` | the userland API (syscalls, `uprintf`, …) |
+| `include/c4ix_fmt.h` | printf's formatter, one copy for the kernel (`kprintf`, a program's trapped PRTF) and libc4ix (`uprintf`) |
 | `include/window.h`, `include/window.c` | lets a program in a desktop Terminal use that window as a canvas |
 | `include/display.h` | the whole display, taken from the desktop and given back (the games) |
 | `include/cpustat.h` | the CPU accounting top and System Monitor read |

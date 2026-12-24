@@ -9,10 +9,16 @@ word ignored). Now a position and a disk's file's size are `c4off`
 | build | C4IX_LFS | c4off | cost |
 |---|---|---|---|
 | native c4m, 64-bit word (Makefile `c4ix.c4r`) | defined | `long long`, which is the word | none: the same instructions |
-| libjs, c4pc (build-images.sh, `.c4pc/kernel/c4ix32.c4r`) | not by default | `int`, the word | none |
+| libjs (build-images.sh) | not by default | `int`, the word | none |
+| c4pc's 32-bit kernel (`.c4pc/kernel/c4ix32.c4r`, since plan-2gb A2) | defined | `long long`, two words | a helper call for each operation on a position |
 | either 32-bit one, built with `-D C4IX_LFS` | defined | `long long`, two words | a helper call for each operation on a position |
 
-On 32 bits the default stays the word: a long long there is two words,
+c4pc's 64-bit system (`.c4pc/disk64`, make's `c4ix.c4r`) has it too, at no
+cost. On a PC a guest's disk is a file of VM 0's ext2 (vm), which a 32-bit
+kernel without it held to 2 GB less a byte; `make test-c4ix-lfs` checks
+both kernels past 2 and 4 GB, and that libjs's still stops there.
+
+On libjs's 32-bit kernel the default stays the word: a long long there is two words,
 and its arithmetic is c4lc's helpers (docs/c4lc-design.md 14.7), on every
 read's and write's position. The files that need more are a disk's
 (ext2), on a PC; the browser's are memory's and the host's, under 4 GB.
@@ -69,6 +75,27 @@ SYS_LSEEK64 to a position, a read, a relative seek back):
   docs/c4ix-ext2.md (Linux's disks and C4IX's, written and read back)
   passes with the default kernel. The native kernel with C4IX_LFS boots
   on c4m and shuts down.
+
+2026-12-24 (plan-2gb A2), c4pc's 32-bit kernel with C4IX_LFS against it
+without, c4pc-host, a 600 MB ext2 image, the guest's cycle counter (the
+same count each run):
+
+| | without | with LFS | |
+|---|---|---|---|
+| the boot | 26,426,490 | 26,427,760 | +0.0% |
+| cat of a 200 MB file (256-byte reads) | 2,314,119,532 | 2,345,466,899 | +1.4% |
+| crc32 of it | 63,067,081 | 63,194,407 | +0.2% |
+| cp of it on the disk (a write) | 479,969,807 | 481,291,126 | +0.3% |
+| 300 small files read | 67,999,862 | 69,389,942 | +2.0% |
+
+At first cat was 47% slower: a dozen long long operations a read, each a
+helper call, against 2,800 cycles for the whole of a 256-byte read. A file
+and a place under 2 GB now go on in ints: C4OFF_SMALL reads a c4off's
+words (c4ix.h), ext2_read32 and ext2_read_blocks (ext2.c) take the place
+as an int, and vfs_pread, vfs_read and e2_write_through move it on in its
+low word (C4OFF_ADD). Built without C4IX_LFS (libjs's kernel) the same code
+is no slower: cat 1.2% faster, the rest within 0.3%. `make test-c4ix-lfs`
+holds the files past 2 and 4 GB.
 
 ## Other places the word shows
 

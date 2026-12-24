@@ -160,6 +160,7 @@ part_c4ix () {
 mjs libjs/tests/test-c4ix-zombie.mjs || fail=1
 mjs libjs/tests/test-lazy-src.mjs || fail=1     # the games' sources: lazy in /usr/games, fetched once, then from the cache
 mjs libjs/tests/test-lazy-root.mjs || fail=1    # C4IX's root archive read from drive 1, cached, dropped when short
+mjs libjs/tests/test-pgup.mjs || fail=1         # saved files across a new system: kept, the upgrade said, a stale archive caught
 mjs libjs/tests/test-c4ix-cpu.mjs || fail=1
 mjs libjs/tests/test-c4ix-sigh.mjs || fail=1
 mjs libjs/tests/test-c4ix-noecho.mjs || fail=1   # a password typed at passwd and cryptpw is not shown
@@ -354,7 +355,7 @@ else bad "c4ix: a nested C4KE refuses C4IX's bench and runs its own"; echo "$out
 # the tree must have its real content, and the libraries must be there.
 out=$(printf 'wait 4\nls /usr/lib\ncat /usr/src/c4ix/user/tar.c\nexit\n' | \
       timeout 300 $LIBJS -m 64 -c 2000000000 -d $IMAGES/disk $IMAGES/c4ix32.c4r --dev 2>/dev/null)
-if echo "$out" | grep -qF "unpacking c4ix-dev.tgz in the background as task 4" &&
+if echo "$out" | grep -qF "unpacking c4ix-root.tgz in the background as task 4" &&
    echo "$out" | grep -qF "[4] done (0)" && echo "$out" | grep -qF "libarc.c4l" &&
    echo "$out" | grep -qF "list or extract a tar archive, gzipped or not"; then
     ok "c4ix root archive unpacked"

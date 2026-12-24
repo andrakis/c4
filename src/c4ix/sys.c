@@ -654,6 +654,14 @@ int sys_open2(char *path, int flags, int mode) {
     // /dev/stdin on the console: the host's, as it was (C4KE's programs read
     // their keys there without waiting), not the console's fd again
     if (sys_same(path, "/dev/stdin")) return sys_hostopen(t, path, flags);
+    // O_NOFOLLOW: a symbolic link as the LAST path component is refused with
+    // ELOOP (40), as Linux does -- intermediate links are still followed.
+    // vfs_lookup2 resolves the path without following a final link, so a
+    // trailing link (even a dangling one) comes back as a VN_SYMLINK; this
+    // look and the open below are one trap with no blocking call between, so
+    // nothing can swap the entry in the meantime (the guarantee O_EXCL above
+    // relies on). This closes the lstat-then-open race a caller would run.
+    if ((flags & C4IX_O_NOFOLLOW) && (vn = vfs_lookup2(path)) && vn->type == VN_SYMLINK) return 0 - 40;
     if ((vn = vfs_lookup(path))) {
         if (vn->type == VN_FDREF) return sys_fdreopen(t, vn->host, flags);
         // the task may read or write it (U2): EACCES
@@ -1079,6 +1087,36 @@ static int sys_execimg(struct task *t, struct task *l, char *path, char *named, 
     return 0;
 }
 
+// T waits for task ID: SYS_WAIT, and C4KE's CK_AWAIT_PID (c4ke.c), which
+// were two copies of this until 2026-12-24 (the review of 2026-12-17: the
+// cross-owner wait had to be closed in both). ID's exit code if it has
+// ended -- also when the idle reaper swept it before anyone asked, its code
+// outliving it -- and -1 if there is no such task, or it is not T's to wait
+// for: another user's child, whose ending would be taken from its parent.
+// Otherwise, in a trap, blocking is a state change, not a spin: T parks,
+// and task_zombify completes the wait when ID dies, writing the exit code
+// into the saved accumulator, which is the call's return value. Outside a
+// trap it blocks here.
+int sys_waittask(struct task *t, int id) {
+    struct task *s;
+    int code;
+    if (!(s = task_get(id))) {
+        if (task_ghost(id, &code)) return code;
+        return -1;
+    }
+    if (t && !task_maywait(t, s)) return -1;
+    if (!sched_in_trap()) return task_wait(s);
+    if (s->state == TS_ZOMBIE) {
+        code = s->exitcode;
+        task_release(s);
+        return code;
+    }
+    t->wait_for = s->id;
+    t->wait_posix = 0;
+    task_state(t, TS_WAITING);
+    return 0;
+}
+
 // waitpid(PID, ST, OPTIONS): a child that has exited, PID or (-1) any,
 // is reaped, and its id returned with ST[0] its exit code and ST[1] the
 // signal that killed it (0 if none). With C4IX_WNOHANG, 0 while none
@@ -1177,6 +1215,15 @@ static int disp_shown;                              // the screen the display sh
 static int disp_caps;                               // 1 it keeps screens, -1 not, 0 not yet asked
 int disp_armed;                                     // GUI_SWITCH armed: sched_tick looks
 static int disp_snd = 0 - 1;                        // the master before a park muted it, or -1
+// The event ring each screen put away had, and whether its block has been
+// freed since (sys_display_freed). With the MMU the display looks for
+// itself, as it brings a screen back, that the ring is still its program's
+// where it was (gui.c, gui-device.js); without it, it cannot, and a
+// program that freed its ring while its screen was away -- the desktop
+// under a game -- had events written into memory that was somebody
+// else's. Such a ring is dropped as its screen is shown again.
+static int disp_sring[DISP_NSCR];
+static int disp_sgone[DISP_NSCR];
 
 static int disp_screens() {
     if (!disp_caps) disp_caps = host_has(C4IX_I_GUI) && (*(int *)C4IX_GUI_CAPS & C4IX_GUI_CAP_SCREENS) ? 1 : 0 - 1;
@@ -1184,12 +1231,30 @@ static int disp_screens() {
 }
 // screen S on the display, and S forgotten (not the one shown)
 static void disp_show(int s) {
-    if (!disp_screens() || s == disp_shown) return;
+    if (!disp_screens() || s == disp_shown || s < 0 || s >= DISP_NSCR) return;
+    disp_sring[disp_shown] = *(int *)C4IX_GUI_RING;
+    disp_sgone[disp_shown] = 0;
     *(int *)C4IX_GUI_SCREEN = s;
     disp_shown = s;
+    if (disp_sgone[s]) *(int *)C4IX_GUI_RING = 0;
+    disp_sring[s] = 0;
+    disp_sgone[s] = 0;
 }
 static void disp_forget(int s) {
-    if (disp_screens() && s != disp_shown) *(int *)C4IX_GUI_SCRDROP = s;
+    if (disp_screens() && s != disp_shown) {
+        *(int *)C4IX_GUI_SCRDROP = s;
+        if (s >= 0 && s < DISP_NSCR) { disp_sring[s] = 0; disp_sgone[s] = 0; }
+    }
+}
+// Without the MMU, a task's block at LO, below HI, was freed (task.c): a
+// screen put away whose ring was in it has it dropped when shown again
+void sys_display_freed(int lo, int hi) {
+    int s;
+    s = 0;
+    while (s < DISP_NSCR) {
+        if (s != disp_shown && disp_sring[s] && disp_sring[s] >= lo && disp_sring[s] < hi) disp_sgone[s] = 1;
+        ++s;
+    }
 }
 // The sound muted while a game is parked; back as it was when none is,
 // unless something else set the master since
@@ -2447,30 +2512,7 @@ int sys_dispatch(int num, int *u) {
         return -1;
     case SYS_FUTEX: return sys_futex(t, args[0], args[1], args[2]);
     case SYS_SPAWN:    return sys_spawn(t, (char *)args[0], args[1], (char **)args[2]);
-    case SYS_WAIT:
-        // The target may have been swept by the idle reaper before the
-        // parent got round to waiting; its exit code outlives it.
-        if (!(s = task_get(args[0]))) {
-            if (task_ghost(args[0], &num)) return num;
-            return -1;
-        }
-        // another user's child is not the caller's to wait for, which would
-        // take it, and how it ended, from its parent
-        if (t && !task_maywait(t, s)) return -1;
-        if (!sched_in_trap()) return task_wait(s);
-        // In trap context blocking is a state change, not a spin: park
-        // the caller, and task_zombify completes the wait when the target
-        // dies -- it writes the exit code into the saved accumulator,
-        // which is this syscall's return value.
-        if (s->state == TS_ZOMBIE) {
-            num = s->exitcode;
-            task_release(s);
-            return num;
-        }
-        t->wait_for = s->id;
-        t->wait_posix = 0;
-        task_state(t, TS_WAITING);
-        return 0;
+    case SYS_WAIT: return sys_waittask(t, args[0]);
     }
 
     kprintf("c4ix: unknown syscall %d from task %d\n", num, t ? t->id : -1);
@@ -2485,209 +2527,24 @@ int sys_dispatch(int num, int *u) {
 // that ADJ and returnpc[1] is n. Arguments sit above sp in the same
 // order c4m would have read them.
 //
-// The conversion set has to be REAL, not kprintf's five. c4m's PRTF
-// hands the format string to the host's printf, so a program written
-// for c4m expects everything the host supports; the moment such a
-// program runs behind protected mode, this function is what it gets
-// instead. C4KE's ps alone uses %3ld, %4ld.%03d, %2d, %3d%% and %*s,
-// and %*s is the one that proves the point -- an unrecognised spec
-// that does not CONSUME its width argument shifts every conversion
-// after it, so the output is not merely misaligned, it is wrong.
+// The conversion set has to be REAL, not just what the kernel's own
+// lines use. c4m's PRTF hands the format string to the host's printf,
+// so a program written for c4m expects everything the host supports;
+// the moment such a program runs behind protected mode, this function
+// is what it gets instead. C4KE's ps alone uses %3ld, %4ld.%03d, %2d,
+// %3d%% and %*s, and %*s is the one that proves the point -- an
+// unrecognised spec that does not CONSUME its width argument shifts
+// every conversion after it, so the output is not merely misaligned,
+// it is wrong.
 //
-// Supported: flags '-' and '0' (and '+', ' ', '#' accepted and
-// ignored), a width or '*', a precision or '.*', the length
-// modifiers l/ll/h/z (every integer here is one word), and the
-// conversions d i u x X c s p %. %p is glibc's, which is what c4m's
-// PRTF prints: %#x of the pointer, or (nil). libc4ix's uformat is the
-// same parser for userland -- keep the two in step.
-//
-// Output is buffered into one write: through the fd layer this may
-// be a pipe or a RAM file, and byte-at-a-time would be absurd.
-
-enum { PF_BUF = 512, PF_HIGH = 480 };
-
-static char pf_buf[PF_BUF];
-static int  pf_n;
-static int  pf_fd;
-static int  pf_out;      // characters emitted, printf's return value
-
-static void pf_flush() {
-    if (pf_n) { sys_write(pf_fd, pf_buf, pf_n); pf_n = 0; }
-}
-
-static void pf_ch(int c) {
-    pf_buf[pf_n] = c;
-    ++pf_n;
-    ++pf_out;
-    if (pf_n >= PF_HIGH) pf_flush();
-}
-
-static void pf_pad(int c, int n) {
-    while (n > 0) { pf_ch(c); --n; }
-}
-
-// Digits of V in BASE, most significant first, into BUF; returns the
-// length. Base 16 is treated as UNSIGNED: C4 has no unsigned type, so
-// the shift's top nibble is masked off rather than sign-extending --
-// 28 bits of a word on a 32-bit machine, 60 on a 64-bit one. (%p of a
-// pointer above 0x80000000 is the case that needs it.)
-static int pf_digits(char *buf, int v, int base) {
-    char tmp[72];
-    char *ds;
-    int n, i, mask;
-
-    ds = "0123456789abcdef";
-    mask = ~(15 << (sizeof(int) * 8 - 4));
-    n = 0;
-    if (!v) { tmp[0] = '0'; n = 1; }
-    while (v) {
-        if (base == 16) { tmp[n] = ds[v & 15]; v = (v >> 4) & mask; }
-        else { tmp[n] = ds[v - (v / base) * base]; v = v / base; }
-        ++n;
-    }
-    i = 0;
-    while (n) { --n; buf[i] = tmp[n]; ++i; }
-    return i;
-}
-
-// FMT is FLEN bytes, which the caller has checked are the task's: no more
-// are read, whatever another thread makes of them meanwhile. A %s is
-// followed no further than the task's own memory, and one that runs out of
-// it prints (efault), as Linux's kernel has it. A width or a precision is
-// PF_WIDE at most.
-enum { PF_WIDE = 4096 };
-static int pf_num(char **pf, char *fe) {
-    char *f;
-    int v;
-    f = *pf;
-    v = 0;
-    while (f < fe && *f >= '0' && *f <= '9') { if (v < PF_WIDE) v = v * 10 + (*f - '0'); ++f; }
-    *pf = f;
-    return v > PF_WIDE ? PF_WIDE : v;
-}
+// The formatter is include/c4ix_fmt.h, libc4ix's uprintf's too (what
+// it supports is there), and console.c's kformat_fd puts its output on
+// the descriptor in one write. FMT is FLEN bytes, which the caller has
+// checked are the task's: no more are read, whatever another thread
+// makes of them meanwhile. A %s is followed no further than the task's
+// own memory, and one that runs out of it prints (efault).
 static int sys_vprintf(int fd, char *fmt, int flen, int *argv, int argc) {
-    char num[80];
-    char *s, *fe;
-    int c, v, used, width, prec, left, zero, len, neg, pre, i, base, upper, lead;
-
-    pf_fd = fd;
-    pf_n = 0;
-    pf_out = 0;
-    used = 0;
-    fe = fmt + flen;
-
-    while (fmt < fe) {
-        c = *fmt; ++fmt;
-        if (c != '%') { pf_ch(c); continue; }
-        if (fmt >= fe) { pf_ch('%'); break; }
-
-        // flags
-        left = 0; zero = 0;
-        while (fmt < fe) {
-            c = *fmt;
-            if (c == '-') { left = 1; ++fmt; }
-            else if (c == '0') { zero = 1; ++fmt; }
-            else if (c == '+' || c == ' ' || c == '#') { ++fmt; }
-            else break;
-        }
-
-        // width, possibly from an argument -- a negative one means
-        // left-justify, which is how ps asks for it (ps.c:312 computes
-        // a width of -2)
-        width = 0;
-        if (fmt < fe && *fmt == '*') {
-            ++fmt;
-            width = (used < argc) ? argv[used] : 0; ++used;
-            if (width < 0) { left = 1; width = -width; }
-            if (width < 0 || width > PF_WIDE) width = PF_WIDE;
-        } else width = pf_num(&fmt, fe);
-
-        // precision: minimum digits for integers, maximum for strings
-        prec = -1;
-        if (fmt < fe && *fmt == '.') {
-            ++fmt;
-            if (fmt < fe && *fmt == '*') {
-                ++fmt;
-                prec = (used < argc) ? argv[used] : 0; ++used;
-                if (prec < 0) prec = -1;
-                if (prec > PF_WIDE) prec = PF_WIDE;
-            } else prec = pf_num(&fmt, fe);
-        }
-
-        // length modifiers: every integer here is one machine word
-        while (fmt < fe && (*fmt == 'l' || *fmt == 'h' || *fmt == 'z')) ++fmt;
-
-        if (fmt >= fe) { pf_ch('%'); break; }
-        c = *fmt;
-        ++fmt;
-
-        if (c == '%') { pf_pad(' ', left ? 0 : width - 1); pf_ch('%');
-                        pf_pad(' ', left ? width - 1 : 0); continue; }
-
-        // Anything unrecognised prints verbatim AND CONSUMES NOTHING,
-        // which keeps the remaining arguments aligned.
-        if (c != 'd' && c != 'i' && c != 'u' && c != 'x' && c != 'X'
-            && c != 'c' && c != 's' && c != 'p') {
-            pf_ch('%'); pf_ch(c);
-            continue;
-        }
-
-        v = (used < argc) ? argv[used] : 0; ++used;
-
-        if (c == 'c') {
-            if (!left) pf_pad(' ', width - 1);
-            pf_ch(v);
-            if (left) pf_pad(' ', width - 1);
-            continue;
-        }
-
-        // a null %p is a string, and its precision means nothing
-        if (c == 's' || (c == 'p' && !v)) {
-            s = (c == 's') ? (char *)v : "(nil)";
-            if (!s) s = "(null)";
-            if (c == 'p') prec = -1;
-            // (the kernel's own two are not the task's memory, nor need be)
-            if (c == 'p' || !v) { len = 0; while (s[len] && (prec < 0 || len < prec)) ++len; }
-            else if ((len = ustrnlen(s, prec < 0 ? 0x7fffffff : prec)) < 0) { s = "(efault)"; len = 8; }
-            if (!left) pf_pad(' ', width - len);
-            i = 0;
-            while (i < len) { pf_ch(s[i]); ++i; }
-            if (left) pf_pad(' ', width - len);
-            continue;
-        }
-
-        // integers, and %p as %#x
-        upper = (c == 'X');
-        base = (c == 'x' || c == 'X' || c == 'p') ? 16 : 10;
-        neg = 0;
-        if (base == 10 && v < 0) { neg = 1; v = -v; }
-        pre = neg ? 1 : (c == 'p') ? 2 : 0;     // the '-' or the 0x
-        len = pf_digits(num, v, base);
-        if (upper) {
-            i = 0;
-            while (i < len) {
-                if (num[i] >= 'a' && num[i] <= 'f') num[i] = num[i] - 32;
-                ++i;
-            }
-        }
-        // an explicit precision is a minimum digit count, and it
-        // overrides zero padding (C's rule)
-        lead = prec > len ? prec - len : 0;
-        if (prec >= 0) zero = 0;
-        pre = pre + lead;
-        i = len + pre;
-        if (!left && !zero) pf_pad(' ', width - i);
-        if (neg) pf_ch('-');
-        if (c == 'p') { pf_ch('0'); pf_ch('x'); }
-        if (!left && zero) pf_pad('0', width - i);
-        pf_pad('0', lead);
-        i = 0;
-        while (i < len) { pf_ch(num[i]); ++i; }
-        if (left) pf_pad(' ', width - len - pre);
-    }
-
-    pf_flush();
-    return pf_out;
+    return kformat_fd(fd, fmt, flen, argv, argc);
 }
 
 // puts as c4m runs it: the string, then a newline. Until 2026-12-17 the

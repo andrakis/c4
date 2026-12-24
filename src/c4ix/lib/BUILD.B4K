@@ -13,7 +13,7 @@ SET OUT /build
 SET LC c4sc -c 65536 compile -O
 CD $(ROOT)
 MKDIR $(OUT)/lib
-DEPS $(OUT)/lib/libc4ix.c4o : src/c4ix/lib/libc4ix.c src/c4ix/include/c4ix_user.h
+DEPS $(OUT)/lib/libc4ix.c4o : src/c4ix/lib/libc4ix.c src/c4ix/include/c4ix_user.h src/c4ix/include/c4ix_fmt.h
 RUN $(LC) -c -I src/c4ix/include src/c4ix/lib/libc4ix.c $(OUT)/lib/libc4ix.c4o
 DEPS $(OUT)/lib/libc4ix.c4l : $(OUT)/lib/libc4ix.c4o
 RUN c4rlink -r $(OUT)/lib/libc4ix.c4o -o $(OUT)/lib/libc4ix.c4l
@@ -27,7 +27,7 @@ RUN c4rlink -r $(OUT)/lib/libarc.c4o -o $(OUT)/lib/libarc.c4l
 # (gui.h) and the sound card's (snd.h); a program built -D C4IX_SHARED
 # carries none of them itself.
 SET LCPIC $(LC) -fpic -c -D C4IX_SHARED -I src/c4ix/include
-DEPS $(OUT)/lib/shared-libc4ix.c4o : src/c4ix/lib/libc4ix.c src/c4ix/include/c4ix_user.h
+DEPS $(OUT)/lib/shared-libc4ix.c4o : src/c4ix/lib/libc4ix.c src/c4ix/include/c4ix_user.h src/c4ix/include/c4ix_fmt.h
 RUN $(LCPIC) src/c4ix/lib/libc4ix.c $(OUT)/lib/shared-libc4ix.c4o
 DEPS $(OUT)/lib/shared-window.c4o : src/c4ix/include/window.c src/c4ix/include/window.h
 RUN $(LCPIC) src/c4ix/include/window.c $(OUT)/lib/shared-window.c4o

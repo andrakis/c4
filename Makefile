@@ -477,8 +477,9 @@ C4KE_KIT_SRCS := $(foreach p,$(C4KE_KIT),$(firstword $(subst :, ,$(p))))
 # src/c4ix spelled out rather than $(C4IX_SRC): both it and C4IX_MODS
 # are defined further down, and := expands now. The Makefile already
 # carries one bug of exactly this shape (see c4rlink.c's note on $(U0)).
-# The modules and the headers they include: c4ix.h, and loader.c's
-# include/c4ix_accel.h. It carried include/ and include/c4ke/ too, 36
+# The modules and the headers they include: c4ix.h, loader.c's
+# include/c4ix_accel.h and console.c's include/c4ix_fmt.h (printf's
+# formatter, libc4ix's too). It carried include/ and include/c4ke/ too, 36
 # headers nothing read, and IX.BAT unpacks the kit onto C4DOS's RAM disk,
 # which holds 64 files: the sources and the objects stopped fitting there
 # at the twelfth object (2026-12-07). `make c4dos-c4ix32` checks the
@@ -487,7 +488,8 @@ C4KE_KIT_SRCS := $(foreach p,$(C4KE_KIT),$(firstword $(subst :, ,$(p))))
 C4IX_KIT := $(foreach m,boot console va host sl4b task sched vfs sys c4ke loader mmu mmap blk ext2 net init,\
               src/c4ix/$(m).c:src/c4ix/$(m).c) \
             src/c4ix/c4ix.h:src/c4ix/c4ix.h \
-            src/c4ix/include/c4ix_accel.h:src/c4ix/include/c4ix_accel.h
+            src/c4ix/include/c4ix_accel.h:src/c4ix/include/c4ix_accel.h \
+            src/c4ix/include/c4ix_fmt.h:src/c4ix/include/c4ix_fmt.h
 C4IX_KIT_SRCS := $(foreach p,$(C4IX_KIT),$(firstword $(subst :, ,$(p))))
 # The kit's list as a file, rewritten only when the list changes, so a
 # changed kit makes a new archive: the files alone said the old one, 53
@@ -2127,7 +2129,7 @@ test-c4fc: c4th c4th.c4r $(C4M) c4sp c4mp c4 c4l.c $(C4RDUMP)
 	# F10, object mode: the whole of C4IX. Fifteen .c4o objects, each
 	# byte-identical to the one c4lc -O -c writes, linked by c4rlink into
 	# a kernel that must equal the committed image and then boot (built,
-	# as c4ix.c4r is, with C4IX_LFS: docs/c4ix-lfs.md). An
+	# as c4ix.c4r is, with C4IX_LFS and C4IX_WORD8: docs/c4ix-lfs.md). An
 	# object is where a compiler's bookkeeping shows: what it could not
 	# resolve it has to NAME, in the order c4lc names them, and the
 	# patches that reference those names carry a symbol id where a
@@ -2135,7 +2137,7 @@ test-c4fc: c4th c4th.c4r $(C4M) c4sp c4mp c4 c4l.c $(C4RDUMP)
 	@for m in $(C4IX_MODS); do \
 	   ./c4sp src/c4sp/lisp/c4lc.lisp $(C4IX_CFLAGS) -c -I $(C4IX_SRC) $(C4IX_SRC)/$$m.c .c4fc_lc.c4o >/dev/null 2>&1 \
 	     || { echo "test-c4fc: c4lc could not compile $$m"; exit 1; }; \
-	   ./c4th $(C4FC_ALL) -e ": GO 1 OPTIMIZE ! -c C4FC-INIT -P S\" include\" -I S\" .\" -I S\" $(C4IX_SRC)\" -I S\" C4CC=1\" -D S\" __c4__=1\" -D S\" __C4CC__=1\" -D S\" __c4cc__=1\" -D S\" C4IX_LFS=1\" -D S\" $(C4IX_SRC)/$$m.c\" C4FC ; GO" > .c4fc_ix_$$m.c4o 2>&1; \
+	   ./c4th $(C4FC_ALL) -e ": GO 1 OPTIMIZE ! -c C4FC-INIT -P S\" include\" -I S\" .\" -I S\" $(C4IX_SRC)\" -I S\" C4CC=1\" -D S\" __c4__=1\" -D S\" __C4CC__=1\" -D S\" __c4cc__=1\" -D S\" C4IX_LFS=1\" -D S\" C4IX_WORD8=1\" -D S\" $(C4IX_SRC)/$$m.c\" C4FC ; GO" > .c4fc_ix_$$m.c4o 2>&1; \
 	   cmp -s .c4fc_lc.c4o .c4fc_ix_$$m.c4o \
 	     || { echo "test-c4fc: $$m.c4o differs from c4lc -O -c"; exit 1; }; \
 	   echo "  obj ok: $$m"; \
@@ -3212,6 +3214,13 @@ PHONY += test-persist
 test-lazy-root: c4bb-images
 	node libjs/tests/test-lazy-root.mjs
 PHONY += test-lazy-root
+# test-pgup: saved files across a new system, as the page's visitors have
+# them when the page is published again (libjs/README.md, "Publishing"):
+# kept, the upgrade said with the files that replace the system's, the
+# version stamp, a stale root archive caught by its .id's tar size
+test-pgup: c4bb-images
+	node libjs/tests/test-pgup.mjs
+PHONY += test-pgup
 
 # test-libc-bare: libc's scanf, fseek and fread (src/c4ix/libc/tests/
 # scantest.c), printf's long longs (llprint.c) and qsort's order of equal
@@ -3374,6 +3383,11 @@ test-dbg-dap: c4bb-images $(LC32_BIN) c4pc-host
 	$(call lc32,) -g src/tests/factorial.c .dbg/fact32.c4r > /dev/null
 	node libjs/tests/test-dbg-dap.mjs .dbg/fact32.c4r
 PHONY += test-dbg-dap
+# ... the variables (D10): c4lc -g's SVAR chunk, its reader, and
+# c4rlink's merge at 32 and 64 bits
+test-svar: c4sc-host c4sc-host32 c4rlink c4rlink32
+	node libjs/tests/test-svar.mjs
+PHONY += test-svar
 
 # ... on several CPUs (D4): every CPU stops when one does, and a step runs
 # one CPU while the others stay. C4IX on 4 CPUs: in process on smp.js's
@@ -3924,6 +3938,12 @@ test-pkg-boot: c4ix-pkgs c4pc-host c4pc-host64w c4pc.elf c4pcw64.elf c4pc.iso .c
 # the old one kept and in GRUB's menu, the rest of the system after it
 test-pkg-kernel: c4ix-pkgs c4pc-host c4pc-host64w c4pc.elf c4pcw64.elf c4pc.iso .c4pc/kernel/c4ix32.c4r .c4pc/disk.tar .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-pkg-kernel.sh
+# ... pkg revert (plan-pkghistory.md H3; src/c4pc/test-pkg-revert.sh): an
+# installed PC upgraded to the newest of three kept sets, reverted to an
+# older one (the kernel last, a restart), held there, then pkg revert --undo,
+# at 32 bits and at 64, every boot after the install with REVERT_MEM MB (64)
+test-pkg-revert: c4ix-pkgs c4pc.elf c4pcw64.elf c4pc.iso .c4pc/kernel/c4ix32.c4r .c4pc/disk.tar .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-pkg-revert.sh
 test-pkg-net: c4ix-pkgs c4pc-host .c4pc/bin/c4ix-pkg.c4r
 	bash $(C4PC_SRC)/test-pkg-net.sh
 # ... and the sets a repository keeps (src/c4pc/test-pkg-hist.sh): the layout
@@ -3984,7 +4004,7 @@ pkg-publish: c4ix-pkgs
 	python3 -I tools/test-mkpkg.py $(PKG_ARGS) | tail -3
 	PKG_RSH='ssh -i $(PKG_SSH) -o IdentitiesOnly=yes' PKG_KEY=src/c4ix/pkg-keys/c4pkg.pub bash tools/pkg-publish.sh $(PKG_PUBLIC) .c4pc/pkgs-public \
 	  $$(git rev-parse --short=8 HEAD) $(DEST) $(PKG_PUBLIC_KEEP)
-.PHONY: c4ix-pkgs test-pkgs-build test-pkg test-pkg-keep test-pkg-boot test-pkg-kernel test-pkg-net test-pkg-hist test-pkgsets test-c4si-net pkg-repo pkg-publish
+.PHONY: c4ix-pkgs test-pkgs-build test-pkg test-pkg-keep test-pkg-boot test-pkg-kernel test-pkg-revert test-pkg-net test-pkg-hist test-pkgsets test-c4si-net pkg-repo pkg-publish
 # Linux on OpenRISC (plan B, pc/hvor1k.c): c4or1k's modules (its main.c
 # aside) for the kernels, with pc/or1kshim.h in native.h's place, linked
 # into one object whose every symbol objcopy prefixes or1k_ -- the ones it
@@ -4064,8 +4084,8 @@ BR_SRCS := third_party/bearssl/FILES $(shell find third_party/bearssl/src third_
                   $(SFTP_SRCS) tools/sftp-build.sh $(BR_SRCS) $(CA_ROOTS) $(wildcard ports/*/c4-images.sh ports/*/*.[ch]) \
                   third_party/busybox/FILES $(wildcard third_party/busybox/*/*.[ch] third_party/busybox/*/*/*.[ch])
 	bash $(C4PC_SRC)/disk64.sh
-	@# not c4ix-dev.tgz, the whole tree for init --dev, as .c4pc/disk.tar has not
-	tar --format=ustar --sort=name --exclude=./c4ix-dev.tgz --exclude=./c4ix-dev.tgz.id --exclude=./c4ix-dev.tgz.date \
+	@# not c4ix-dev.tar, /usr for init --dev, as .c4pc/disk.tar has not
+	tar --format=ustar --sort=name --exclude=./c4ix-dev.tar \
 	    -C .c4pc/disk64 -cf $@ .
 
 # The DOS loader (src/c4pc/dos): boots c4pc.elf from DOS, for DOSBox.
@@ -4128,7 +4148,7 @@ C4PC_DESK_MODS := shell tools host term files taskmgr apps edit hl explore wall 
 # nettest, which test-c4pc-outside runs (src/c4ix/libc/tests)
 C4PC_LIBC := string stdlib stdio unix fp math net netdb posix wchar regcomp regexec tremem fnmatch crypt users musl
 .c4pc/lib/libc.c4s: .c4pc/cc32.id $(patsubst %,$(SRCS)/c4ix/libc/%.c,$(C4PC_LIBC)) $(wildcard $(SRCS)/c4ix/libc/musl/*) $(SRCS)/c4ix/libc/opcodes.c $(SRCS)/c4ix/libc/sys.h \
-		$(wildcard $(SRCS)/c4ix/libc/include/*.h $(SRCS)/c4ix/libc/include/*/*.h) $(SRCS)/c4ix/lib/libc4ix.c $(SRCS)/c4ix/include/c4ix_user.h
+		$(wildcard $(SRCS)/c4ix/libc/include/*.h $(SRCS)/c4ix/libc/include/*/*.h) $(SRCS)/c4ix/lib/libc4ix.c $(SRCS)/c4ix/include/c4ix_user.h $(SRCS)/c4ix/include/c4ix_fmt.h
 	mkdir -p .c4pc/lib
 	for m in $(C4PC_LIBC); do ./c4sc-host32 -c 400000 compile -O $$([ $$m = crypt ] && echo -conforming) -fno-builtin -fpic -c -I $(SRCS)/c4ix/libc/include -I $(SRCS)/c4ix/libc \
 	  $(SRCS)/c4ix/libc/$$m.c .c4pc/lib/c_$$m.c4o > /dev/null || exit 1; done
@@ -4182,9 +4202,11 @@ BB_SRCS := third_party/busybox/FILES $(wildcard third_party/busybox/*/*.[ch] thi
 # build-images.sh builds it, for the ISO (test-c4pc holds C4PC_IMAGES's
 # against libjs)
 C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu mmap blk ext2 net init
-.c4pc/kernel/c4ix32.c4r: .c4pc/cc32.id $(patsubst %,$(SRCS)/c4ix/%.c,$(C4PC_IX_MODS)) $(SRCS)/c4ix/c4ix.h
+.c4pc/kernel/c4ix32.c4r: .c4pc/cc32.id $(patsubst %,$(SRCS)/c4ix/%.c,$(C4PC_IX_MODS)) $(SRCS)/c4ix/c4ix.h $(SRCS)/c4ix/include/c4ix_fmt.h
 	mkdir -p .c4pc/kernel
-	for m in $(C4PC_IX_MODS); do ./c4sc-host32 -c 400000 compile -O -c -I $(SRCS)/c4ix $(SRCS)/c4ix/$$m.c .c4pc/kernel/$$m.c4o > /dev/null || exit 1; done
+	@# C4IX_LFS: a disk's files past 2 GB (docs/c4ix-lfs.md): a guest's disk
+	@# image is one (plan-2gb A2). libjs's kernel (build-images.sh) has not
+	for m in $(C4PC_IX_MODS); do ./c4sc-host32 -c 400000 compile -O -D C4IX_LFS -c -I $(SRCS)/c4ix $(SRCS)/c4ix/$$m.c .c4pc/kernel/$$m.c4o > /dev/null || exit 1; done
 	./c4rlink32 $(patsubst %,.c4pc/kernel/%.c4o,$(C4PC_IX_MODS)) -o $@ > /dev/null
 # The boot disk as one archive, for a loader to hand c4pc as a module
 .c4pc/disk.tar: $(C4PC_IMAGES_DEP) $(patsubst %,.c4pc/bin/c4ix-%.c4r,$(C4PC_IX_NEW)) .c4pc/bin/c4ix-vmd.c4r .c4pc/bin/c4ix-desktop.c4r .c4pc/bin/c4ix-pkg.c4r .c4pc/lib/libc4ix.c4s \
@@ -4220,10 +4242,10 @@ C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu mma
 	@# the images' files, but those .c4pc/add has: each once, since a PC that
 	@# boots this holds all of it in memory, and swaps in what is left over
 	cd .c4pc/add && find . -type f > ../add.lst
-	@# nor the whole tree, c4ix-dev.tgz (init --dev, plan-minroot): 8 MB more of
+	@# nor /build, c4ix-dev.tar (init --dev, plan-devarch): 17 MB more of
 	@# the PC's memory for what only a build inside C4IX uses; the CD has its
 	@# packages (src, build)
-	printf '%s\n' ./c4ix-dev.tgz ./c4ix-dev.tgz.id ./c4ix-dev.tgz.date >> .c4pc/add.lst
+	printf '%s\n' ./c4ix-dev.tar >> .c4pc/add.lst
 	@# nor /usr's sources as lazy files (the disk's usr/, hostdir(usr/)): 17 MB
 	@# more of the PC's memory; `pkg install src` from the CD. Their sizes
 	@# lines go too, so that C4IX lists no usr/ it cannot read
@@ -4437,8 +4459,8 @@ PHONY += test-dropbear
 # (TLS_KAT=all: every one libtls uses, hours at 32 bits); libtls's
 # accelerators against BearSSL's C (tlskat). Needs openssl, python3, node,
 # nc and qemu-system-x86_64 (~/opt/pctools/env.sh on helios)
-test-tls: c4pc-host c4pc-host64w .c4pc/disk64.tar $(C4PC_IMAGES_DEP) c4sc-host32 c4sc-host c4rlink32 c4rlink
-	IMAGES=$(C4PC_IMAGES) bash $(C4PC_SRC)/test-tls.sh
+test-tls: c4pc-host c4pc-host64w .c4pc/disk64.tar $(C4PC_IMAGES_DEP) c4sc-host32 c4sc-host c4rlink32 c4rlink $(CURL_TLS_DEPS)
+	IMAGES=$(C4PC_IMAGES) CURL_CFLAGS='$(if $(CURL_TLS_DEPS),$(CURL_CFLAGS))' bash $(C4PC_SRC)/test-tls.sh
 PHONY += test-tls
 # ... and from real servers, by hand: never in the gate
 test-tls-internet: c4pc-host c4pc-host64w .c4pc/disk64.tar $(C4PC_IMAGES_DEP)
@@ -4582,6 +4604,12 @@ PHONY += test-c4ix-times
 test-c4ix-tail: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-tail.sh
 PHONY += test-c4ix-tail
+# A disk's files past 2 and 4 GB (test-c4ix-lfs.sh, which test-c4pc runs
+# too; plan-2gb A2): c4pc's 32-bit kernel and the 64-bit one, a sparse 5 GB
+# file read, written and checked by the host's e2fsck; libjs's kernel refuses
+test-c4ix-lfs: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar .c4pc/kernel/c4ix32.c4r .c4pc/lib/libc4ix.c4s libc4ix.c4s
+	bash $(C4PC_SRC)/test-c4ix-lfs.sh
+PHONY += test-c4ix-lfs
 # Busybox's ash and the configure tools of the MMU Busybox (test-c4ix-ash.sh,
 # which test-c4pc runs too; configure-investigation): one script, run by
 # ash on C4IX and the host's sh here, the same lines; ksh; 32 and 64 bits
@@ -4798,6 +4826,10 @@ PHONY += test-c4ix-diskload
 test-c4pc-place: c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-place.sh
 PHONY += test-c4pc-place
+# C4IX's clock calibration in QEMU/KVM: the boot's rate against a program's run (plan-fastdisk Q5)
+test-c4pc-clock: c4pc.elf c4pc.iso c4pc-host c4sc-host32 c4rlink32
+	bash $(C4PC_SRC)/test-c4pc-clock.sh
+PHONY += test-c4pc-clock
 # Machines' view of a machine (docs/c4pc-hypervisor.md, "Machines' view"):
 # VM 0's desktop in QEMU with KVM, a text guest's and a desktop guest's
 # screens in the view (screendumps, src/c4pc/viewcheck.py), keys typed on
@@ -4854,10 +4886,14 @@ PHONY += test-c4pc-install
 C4IX_SRC  := src/c4ix
 C4IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu mmap blk ext2 net init
 # C4IX_LFS: 64-bit file positions, which on the 64-bit word cost nothing
-# (long long is the word: docs/c4ix-lfs.md). Every compile of the kernel
-# that must match c4ix.c4r uses these (test-c4sc-back, test-c4fc).
-C4IX_CFLAGS := -O -D C4IX_LFS
-c4ix.c4r: $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) $(C4IX_SRC)/c4ix.h $(patsubst %,$(C4IX_SRC)/%.c,$(C4IX_MODS))
+# (long long is the word: docs/c4ix-lfs.md). C4IX_WORD8: the word is 64
+# bits, as BUILD.B4K says it for C4IX's own build; without it c4ix.h's
+# C4OFF_* macros take a c4off for two ints, and at this word an int is 8
+# bytes (each open file's position read with the field after it: /proc's
+# files were never made, so c4si found no disk). Every compile of the
+# kernel that must match c4ix.c4r uses these (test-c4sc-back, test-c4fc).
+C4IX_CFLAGS := -O -D C4IX_LFS -D C4IX_WORD8
+c4ix.c4r: $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) $(C4IX_SRC)/c4ix.h $(C4IX_SRC)/include/c4ix_fmt.h $(patsubst %,$(C4IX_SRC)/%.c,$(C4IX_MODS))
 	@# No gcc here: c4lc preprocesses the modules itself (L9). Each
 	@# object is byte-identical to the gcc -E path, pinned by test-c4lc.
 	@# The thirteen modules are independent .c -> .c4o compiles, so run
@@ -4876,7 +4912,7 @@ c4ix-hello.c4r: $(LC64_BIN) $(C4LC_LISP) $(C4IX_SRC)/user/hello.c
 	$(call lc64,) -O $(C4IX_SRC)/user/hello.c c4ix-hello.c4r > /dev/null
 
 # libc4ix, the userland C library, as a c4rlink archive
-libc4ix.c4l: $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) $(C4IX_SRC)/lib/libc4ix.c $(C4IX_SRC)/include/c4ix_user.h
+libc4ix.c4l: $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) $(C4IX_SRC)/lib/libc4ix.c $(C4IX_SRC)/include/c4ix_user.h $(C4IX_SRC)/include/c4ix_fmt.h
 	$(call lc64,) -O -c -I $(C4IX_SRC)/include $(C4IX_SRC)/lib/libc4ix.c .c4ix_lib.c4o > /dev/null
 	$(C4RLINK) -r .c4ix_lib.c4o -o libc4ix.c4l
 	rm -f .c4ix_lib.pp.c .c4ix_lib.c4o
@@ -4922,7 +4958,7 @@ libc4ix.c4s: libc4ix.c4l
 # but for opcodes.c, with libc4ix's syscall layer linked in, and -fpic
 # throughout, so C4IX loads its code once for every task.
 C4IX_LIBC := string stdlib stdio unix fp math net netdb posix wchar regcomp regexec tremem fnmatch crypt users musl
-libc.c4s: $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) $(C4IX_LIBC:%=$(C4IX_SRC)/libc/%.c) $(wildcard $(C4IX_SRC)/libc/musl/*) $(C4IX_SRC)/libc/opcodes.c $(wildcard $(C4IX_SRC)/libc/include/*.h $(C4IX_SRC)/libc/include/*/*.h) $(C4IX_SRC)/libc/sys.h $(C4IX_SRC)/lib/libc4ix.c
+libc.c4s: $(LC64_BIN) $(C4RLINK) $(C4LC_LISP) $(C4IX_LIBC:%=$(C4IX_SRC)/libc/%.c) $(wildcard $(C4IX_SRC)/libc/musl/*) $(C4IX_SRC)/libc/opcodes.c $(wildcard $(C4IX_SRC)/libc/include/*.h $(C4IX_SRC)/libc/include/*/*.h) $(C4IX_SRC)/libc/sys.h $(C4IX_SRC)/lib/libc4ix.c $(C4IX_SRC)/include/c4ix_fmt.h
 	for m in $(C4IX_LIBC); do \
 	  $(call lc64,) -O $$([ $$m = crypt ] && echo -conforming) -fno-builtin -fpic -c -I $(C4IX_SRC)/libc/include -I $(C4IX_SRC)/libc $(C4IX_SRC)/libc/$$m.c .c4ix_libc_$$m.c4o > /dev/null || exit 1; \
 	done
@@ -5260,6 +5296,35 @@ test-c4lc-uint: c4sp $(LC32_BIN) $(LC64_BIN) c4m c4m32 c4th
 	@rm -f .uint_i.c4r .uint64.c4r .uint32.c4r .uint_fc.c4r
 	@echo "test-c4lc-uint: OK"
 PHONY += test-c4lc-uint
+
+# __STDC__ and __STDC_VERSION__ (src/tests/c4lc_stdc.c, c4lc-design
+# 14.32): 1 and 199901L, as gcc -std=c99 says, from the Lisp c4lc, lc64,
+# lc32 and c4fc; zconf.h's test keeps const. And a call to a function
+# declared nowhere (c4lc_undecl.c): c4lc refuses it by name, c4fc as
+# a function called but never defined.
+test-c4lc-stdc: c4sp $(LC32_BIN) $(LC64_BIN) c4m c4m32 c4th
+	@./c4sp src/c4sp/lisp/c4lc.lisp -P $(TESTS)/c4lc_stdc.c .stdc_i.c4r > /dev/null && \
+	  ./c4m load-c4r.c -- .stdc_i.c4r < /dev/null | cmp - src/c4sp/tests/expected/c4lc-stdc.txt && \
+	  $(call lc64,) -P $(TESTS)/c4lc_stdc.c .stdc64.c4r > /dev/null && \
+	  ./c4m load-c4r.c -- .stdc64.c4r < /dev/null | cmp - src/c4sp/tests/expected/c4lc-stdc.txt && \
+	  $(call lc32,) -P $(TESTS)/c4lc_stdc.c .stdc32.c4r > /dev/null && \
+	  ./c4m32 load-c4r.c -- .stdc32.c4r < /dev/null | cmp - src/c4sp/tests/expected/c4lc-stdc.txt && \
+	  ./c4th $(C4FC_ALL) -e ": GO C4FC-INIT -P S\" .stdc_fc.c4r\" -o S\" $(TESTS)/c4lc_stdc.c\" C4FC ; GO" > /dev/null 2>&1 && \
+	  ./c4m load-c4r.c -- .stdc_fc.c4r < /dev/null | cmp - src/c4sp/tests/expected/c4lc-stdc.txt || \
+	  { echo "test-c4lc-stdc: FAILED: the predefines"; exit 1; }
+	@echo "  stdc ok, gcc -std=c99's answers: c4lc, lc64, lc32, c4fc"
+	@for c in "./c4sp src/c4sp/lisp/c4lc.lisp" "$(call lc64,)" "$(call lc32,)"; do \
+	  if $$c $(TESTS)/c4lc_undecl.c .undecl.c4r > .undecl.txt 2>&1; then \
+	    echo "test-c4lc-stdc: '$$c' compiled a call to an undeclared function"; exit 1; fi; \
+	  grep -q "undefined identifier: not_declared_anywhere" .undecl.txt || \
+	    { echo "test-c4lc-stdc: '$$c' refused it without its name:"; cat .undecl.txt; exit 1; }; done
+	@./c4th $(C4FC_ALL) -e ": GO S\" .undecl.c4r\" -o S\" $(TESTS)/c4lc_undecl.c\" C4FC ; GO" > .undecl.txt 2>&1; \
+	  grep -q "c4fc: a function was called but never defined" .undecl.txt || \
+	  { echo "test-c4lc-stdc: c4fc did not refuse the undeclared call:"; cat .undecl.txt; exit 1; }
+	@echo "  undeclared call refused: c4lc, lc64, lc32 (by name), c4fc"
+	@rm -f .stdc_i.c4r .stdc64.c4r .stdc32.c4r .stdc_fc.c4r .undecl.c4r .undecl.txt
+	@echo "test-c4lc-stdc: OK"
+PHONY += test-c4lc-stdc
 
 # variable-length arrays and wide strings (src/tests/c4lc_vla.c and
 # c4lc_wstr.c, c4lc-design 14.28): a VLA's size worked out when it is

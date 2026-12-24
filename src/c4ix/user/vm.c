@@ -260,6 +260,27 @@ static int file_size(char *path) {
     if (ustat(path, st) < 0 || st[0] != 2) return 0 - 1;
     return st[1];
 }
+// PATH's size in sectors (a last one part filled counted), to 1 TB: the
+// size's two words (ST_SIZE_LO, ST_SIZE_HI), which a kernel with C4IX_LFS
+// fills past 2 GB (ST_SIZE alone stops there on a 32-bit word); -1 if none
+static int file_sectors(char *path) {
+    int st[ST_WORDS], lo, hi;
+    if (ustat2(path, st, ST_WORDS) < 0 || st[ST_TYPE] != 2) return 0 - 1;
+    lo = st[ST_SIZE_LO];
+    hi = st[ST_SIZE_HI] & 255;
+    return (hi << 23) + ((lo >> 9) & 0x7FFFFF) + ((lo & 511) != 0);
+}
+// FD's kernel keeps 64-bit file positions (C4IX_LFS): a seek to 4 GB is
+// taken, and FD is put back at 0. Always so at the 64-bit word
+static int lfs_kernel(int fd) {
+    int pos[2];
+    if (sizeof(int) == 8) return 1;
+    pos[0] = 0; pos[1] = 1;
+    if (ulseek64(fd, pos, 0) < 0) return 0;
+    pos[0] = 0; pos[1] = 0;
+    ulseek64(fd, pos, 0);
+    return 1;
+}
 // PATH whole into memory: its address, its length in *N; 0
 static char *read_whole(char *path, int *n) {
     int fd, size, k, got;
@@ -283,12 +304,13 @@ static char *read_whole(char *path, int *n) {
 static int map_quiet;
 static int *extents(char *image, int *n, int *sectors) {
     int fd, size, lbn, nb, r, ne, cap, *t, out[3], spb, img, run;
-    if ((size = file_size(image)) <= 0) { ufprintf(STDERR, "vm: no file %s\n", image); return 0; }
+    // its size in sectors: an image past 2 GB has more than an int's bytes
+    if ((size = file_sectors(image)) <= 0) { ufprintf(STDERR, "vm: no file %s\n", image); return 0; }
     if ((fd = uopen(image, O_RD)) < 0) { ufprintf(STDERR, "vm: cannot open %s\n", image); return 0; }
     r = ksys(SYS_FMAP, fd, 0, (int)out);
     if (r < 0) { uclose(fd); if (!map_quiet) ufprintf(STDERR, "vm: %s is not a file on a disk (an ext2 one: mount hdNpP)\n", image); return 0; }
     spb = out[2];
-    nb = (size + spb * 512 - 1) / (spb * 512);
+    nb = (size + spb - 1) / spb;
     cap = 64; ne = 0;
     if (!(t = (int *)ualloc(cap * 4 * sizeof(int)))) { uclose(fd); return 0; }
     lbn = 0;
@@ -359,6 +381,9 @@ static int mkimage(char *path, int mb, int short_) {
     int fd, k, n, w, cap;
     if ((cap = disk_cap()) > 0 && mb > cap) { ufprintf(STDERR, "vm: an image is %d MB at most here (the PC's disk is this browser's storage)\n", cap); return 1; }
     if ((fd = uopen(path, O_WR + O_CREATE + O_TRUNCATE)) < 0) { ufprintf(STDERR, "vm: cannot make %s\n", path); return 1; }
+    // past 2 GB its positions are 64-bit: a kernel without them (an older
+    // one, or libjs's: C4IX_LFS) would leave a file of 2 GB less a byte
+    if ((mb > 2048 || (mb == 2048 && !short_)) && !lfs_kernel(fd)) { uclose(fd); uunlink(path); ufprintf(STDERR, "vm: a disk image is 2047 MB at most on this kernel (no 64-bit file positions)\n"); return 1; }
     n = mb * (1048576 / CHUNK);
     k = 0;
     while (k < n) {
@@ -375,9 +400,9 @@ static int mkimage(char *path, int mb, int short_) {
 }
 static int mkdisk(char *path, int mb) {
     if (mb < 1) { ufprintf(STDERR, "vm: mkdisk FILE MB\n"); return 1; }
-    // a file's size and place are an int at the 32-bit word (C4IX_LFS's
-    // 64-bit ones not in vm yet): an image of 2 GB or more is later work
-    if (sizeof(int) == 4 && mb > 2047) { ufprintf(STDERR, "vm: a disk image is 2047 MB at most for now\n"); return 1; }
+    // past 2047 MB only where the kernel has 64-bit file positions
+    // (mkimage asks it); 1 TB at most, the sectors an int holds
+    if (mb > 1048575) { ufprintf(STDERR, "vm: a disk image is 1048575 MB (1 TB) at most\n"); return 1; }
     return mkimage(path, mb, 0);
 }
 
@@ -852,15 +877,22 @@ static char *disc() {
 
 // FROM copied to TO, a MB at a time: 0, or 1
 static int copy_file(char *from, char *to) {
-    int in, out, k, done, size;
-    size = file_size(from);
+    int in, out, k, done, size, part;
+    // in MB and the bytes of the MB under way: a file past 2 GB has more
+    // bytes than an int holds
+    size = (file_sectors(from) + 2047) / 2048;
+    part = 0;
     if ((in = uopen(from, O_RD)) < 0) { ufprintf(STDERR, "vm: cannot read %s\n", from); return 1; }
     if ((out = uopen(to, O_WR + O_CREATE + O_TRUNCATE)) < 0) { uclose(in); ufprintf(STDERR, "vm: cannot make %s\n", to); return 1; }
     done = 0;
     while ((k = uread(in, zeros, CHUNK)) > 0) {
         if (write(out, zeros, k) != k) { uclose(in); uclose(out); ufprintf(STDERR, "vm: %s: a write failed (the disk full?)\n", to); return 1; }
-        done = done + k;
-        if (size > 8 * 1048576 && done % (8 * 1048576) == 0) uprintf("vm:   %s: %d of %d MB\n", to, done / 1048576, size / 1048576);
+        part = part + k;
+        while (part >= 1048576) {
+            part = part - 1048576;
+            ++done;
+            if (size > 8 && done % 8 == 0) uprintf("vm:   %s: %d of %d MB\n", to, done, size);
+        }
     }
     uclose(in);
     if (uclose(out) < 0 || k < 0) { ufprintf(STDERR, "vm: %s was not copied whole\n", to); return 1; }
@@ -1082,14 +1114,15 @@ static int show_log() {
 // no chunk of zeros, so this gives its storage back): 0, or 1
 static int zero_file(char *path) {
     int fd, size, done, k, w;
-    if ((size = file_size(path)) <= 0) return 0;
+    // in sectors, and CHUNK's at a time: past 2 GB too
+    if ((size = file_sectors(path)) <= 0) return 0;
     k = 0;
     while (k < CHUNK) { zeros[k] = 0; ++k; }      // copy_file uses it as its buffer
     if ((fd = uopen(path, O_WR)) < 0) return 1;
     done = 0;
     while (done < size) {
-        w = size - done > CHUNK ? CHUNK : size - done;
-        if (write(fd, zeros, w) != w) break;
+        w = size - done > CHUNK / 512 ? CHUNK / 512 : size - done;
+        if (write(fd, zeros, w * 512) != w * 512) break;
         done = done + w;
     }
     uclose(fd);

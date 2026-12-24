@@ -136,8 +136,8 @@ the program and its `-shareware` package.
 
 They are cut from the tree the disk gives C4IX at boot (`tools/c4ixtree.py`:
 its `c4ix.vfs.txt` with `each()`, `ilink()` and `hostdir()`, and its root
-archives unpacked over it: `c4ix-root.tgz`, and `c4ix-dev.tgz`, the whole
-tree, which holds the sources and /build):
+archives unpacked over it: `c4ix-root.tgz`, and `c4ix-dev.tar`, /build,
+init `--dev`'s; the sources are the disk's `usr/`):
 - a component takes what its `paths:` name that no game, port or source
   package has;
 - `base` takes the rest;
@@ -279,6 +279,9 @@ pkg files NAME                      what it put where
 pkg owner PATH                      whose a file is
 pkg repair                          every program made 0755 (below, "Modes")
 pkg verify [NAME]                   files changed or missing since they were installed
+pkg revert                          the sets the repositories keep (below, "Going back")
+pkg revert SET [-n]                 every installed package to its version in SET
+pkg revert --undo                   the hold lifted, then pkg upgrade
 ```
 
 **Options:**
@@ -667,8 +670,7 @@ hypervisor's asks it first (above, the install CD).
 
 **Old sets** (since 2026-12-24, plan-pkghistory.md H1). Both repositories
 keep every set they were given, not only the newest, so that a machine
-can be taken back to one (`pkg revert`, plan-pkghistory.md H3, when it is
-needed). The layout, kept by `tools/pkgsets.py`, is the same for both:
+can be taken back to one (`pkg revert`, below, "Going back"). The layout, kept by `tools/pkgsets.py`, is the same for both:
 ```
 INDEX, INDEX.sig            the newest set, as pkg has always read it
 ix32/ ix64/ all/            every package file of every set kept
@@ -739,7 +741,7 @@ and with old sets on the servers, an old INDEX is easy to come by. So:
   not /var, which is in the RAM). An INDEX with a lower one is refused:
   `URL: its INDEX is older than one seen before (A < B): a replay, or a
   mirror behind`. Going back is for `pkg revert`, which asks for an old set
-  by name (plan-pkghistory.md H3, when it is needed).
+  by name ("Going back", below), and neither checks nor keeps its serial.
 - An INDEX with no serial (any made before) is taken from a repository pkg
   has kept no serial for, as before, and changes nothing. From one it has
   kept a serial for, it is refused (`URL: its INDEX has no serial, but one
@@ -750,6 +752,70 @@ and with old sets on the servers, an old INDEX is easy to come by. So:
   serials reads it as a key it never asks for. The one thing such a pkg
   shows of it: `pkg info` of the first package, not installed, prints the
   serial line above the stanza.
+
+**Going back** (since 2026-12-24, plan-pkghistory.md H3). `pkg revert`
+takes a machine back to a set a repository keeps (`sets/LIST`, above):
+```
+# pkg revert
+http://192.168.1.202:8790:
+  20261224T120000Z-0c1d2e3f  base 1-c4.2190, 88 packages  <- the newest
+  20261219T130828Z-6a51891b  base 1-c4.1901, 86 packages
+pkg revert SET puts every installed package back to its version there
+# pkg revert 6a51891b
+```
+- SET is a line's `STAMP-COMMIT`, or its STAMP or COMMIT alone. Its INDEX
+  (`sets/SET/INDEX`) must be signed as INDEX is.
+- A whole set, never one package: base and the kernel's calls, pkg-new-first
+  and -second and the libraries in base were made and tested together. One
+  package can still go back by hand with `pkg install FILE.pkg` (-f), for
+  someone who knows what they are doing.
+- Each installed package whose version in SET differs is installed at SET's.
+  One whose `content:` is SET's already is left, as upgrade leaves it.
+- A package SET has not (build-32 in a set made before it) is kept, and
+  listed: `pkg: kept, as SET has none of them: build-32`. One SET has that is
+  not installed: nothing.
+- The order is an upgrade's turned round: base first, the kernel last. An
+  older base needs no more system calls than the running, newer kernel has,
+  so nothing waits for a restart. Then the older kernel goes in, the newer
+  one kept as `/boot/NAME.old` and in GRUB's menu, and pkg asks for the
+  restart as an upgrade does (`pkg: the set's kernel is installed. ...`).
+- At a terminal pkg lists what goes back and asks `Revert them? [Y/n]`
+  (`-y`: not asked). `-n` prints the plan; with `-P`, `@need NAME VERSION
+  ARCH KB` lines, the kernel's last, and `@total KB`, as `install -n` does,
+  for the installer and the desktop's package window.
+- **Held after.** pkg writes `/usr/lib/pkg/held` (under `-R ROOT`, ROOT's;
+  not /var, which is in the RAM) before it installs anything: `SET REPO`,
+  then every installed package SET has, a name a line, put back or at SET's
+  already. `pkg upgrade` passes them over and says so once (`pkg: the
+  packages pkg revert put back are held at SET: pkg revert --undo (or pkg
+  upgrade -f) brings them forward`); `pkg install` of one is refused, and
+  base is not brought forward for another's `needs-base:`. Otherwise the
+  next upgrade would undo the revert by accident.
+- `pkg revert --undo` lifts the hold, then upgrades: the newest set again,
+  its kernel among it (a restart). `pkg upgrade -f` lifts it too. Stopped
+  part way, a revert is held as far as it went, and --undo brings it all
+  forward.
+- **A set made before pkg revert** (its base's stanza says no
+  `pkg-has: revert`, which mkpkg writes since then) puts back a pkg that has
+  no revert and holds nothing. The machine then stays there only until
+  someone runs `pkg upgrade`, which brings it forward as ever. pkg says so
+  before it starts: `pkg: SET was made before pkg revert: ...`.
+- A set's INDEX is asked for by name, so its serial is neither held against
+  the serials kept ("Serials", above) nor kept.
+
+`make test-pkg-revert` (src/c4pc/test-pkg-revert.sh) installs a PC in QEMU
+from the CD, at 32 bits and at 64, every boot after the install with
+`REVERT_MEM` MB (64, the Pi's). Its repository, a folder of a second disk,
+keeps three sets of what the CD installed: one older than pkg revert
+without busybox, the CD's own, and a newest with base and busybox a version
+on and another kernel. It upgrades to the newest and restarts; lists the
+sets; checks `-P -n revert`'s lines and `-n revert` to the oldest (said to
+be older than pkg revert, busybox kept); reverts to the CD's set, asked
+first, the kernel last, and restarts. Then the shell runs, `pkg list` is
+that set's, `pkg verify` is clean, `/usr/lib/pkg/held` names it, upgrade
+passes the held packages over and install refuses one. Last, `pkg revert
+--undo` and a restart: the newest set again, nothing held. e2fsck finds the
+disk clean.
 
 **The test.** `make test-pkg` (src/c4pc/test-pkg.sh) does three things:
 1. Puts the packages, this tree's pkg and some packages made to be

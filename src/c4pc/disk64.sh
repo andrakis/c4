@@ -224,18 +224,23 @@ cp -r src/c4ix/libc/include/. $ROOT/usr/include/libc/
 # and vfsload gives c4ix-root.tgz.date to the kernel (SYS_CLOCK 3), which
 # dates the system's lazy files by it: they have no time of their own.
 IMAGE_DATE=$(bash src/c4bb/tests/image-date.sh)
-# c4ix-dev.tgz the whole tree (init --dev), c4ix-root.tgz its minimal part:
-# what cc needs, README, LICENSE and the examples (build-images.sh's two)
-tar --format=ustar --sort=name --mtime=@$IMAGE_DATE --owner=0 --group=0 --numeric-owner -C $ROOT -cf - usr | gzip -9n > "$OUT/c4ix-dev.tgz"
+# c4ix-root.tgz the minimal part of the tree: what cc needs, README,
+# LICENSE and the examples; and c4ix-dev.tar, for init --dev, the rest a
+# boot of this disk has not: all of /usr, as a plain tar whose files are
+# read from their spans of it, not unpacked (build-images.sh's two;
+# plan-devarch). This disk has no lazy usr/ and no /build.
+tar --format=ustar --sort=name --mtime=@$IMAGE_DATE --owner=0 --group=0 --numeric-owner -C $ROOT -cf "$OUT/c4ix-dev.tar" usr
+rm -f "$OUT/c4ix-dev.tgz" "$OUT/c4ix-dev.tgz.id" "$OUT/c4ix-dev.tgz.date"
 MINDIRS=usr
 MINALL="usr/include usr/lib"
 for m in usr/README.md usr/LICENSE; do [ -f $ROOT/$m ] && MINALL="$MINALL $m"; done
 [ -d $ROOT/usr/src/c4ix/examples ] && { MINDIRS="$MINDIRS usr/src usr/src/c4ix"; MINALL="$MINALL usr/src/c4ix/examples"; }
 tar --format=ustar --sort=name --mtime=@$IMAGE_DATE --owner=0 --group=0 --numeric-owner \
     -C $ROOT -cf - --no-recursion $MINDIRS --recursion $MINALL | gzip -9n > "$OUT/c4ix-root.tgz"
-for a in c4ix-root c4ix-dev; do
+for a in c4ix-root; do
     echo $IMAGE_DATE > "$OUT/$a.tgz.date"
-    sha256sum "$OUT/$a.tgz" | cut -c1-16 > "$OUT/$a.tgz.id"
+    # "DIGEST TARSIZE", as build-images.sh writes it
+    echo "$(sha256sum "$OUT/$a.tgz" | cut -c1-16) $(gzip -dc "$OUT/$a.tgz" | wc -c)" > "$OUT/$a.tgz.id"
 done
 # what a boot of this disk is made of, as packages (pkg.c, provided;
 # build-images.sh's): not src, whose files this disk has not as lazy ones

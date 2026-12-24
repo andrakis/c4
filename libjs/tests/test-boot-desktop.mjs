@@ -57,24 +57,26 @@ const until = (cond, budget = 1500) => { for (let i = 0; i < budget; i++) { if (
 
 // The root archive first, waited for, with the loading screen on the
 // display: splash flips the logo up, then animates its bar
-check(until(() => consoleText().includes('c4ix-dev.tgz as task') && consoleText().includes('waiting for it')),
+check(until(() => consoleText().includes('c4ix-root.tgz as task') && consoleText().includes('waiting for it')),
   'init --desktop has vfsload wait for the root archive', consoleText().slice(-600));
 check(until(() => flips > 0 && gui.w === SW && gui.h === SH), 'the loading screen puts the logo on the display', consoleText().slice(-600));
-{
-  const p = presents;
-  check(until(() => presents > p + 5) && !consoleText().includes('c4ix-dev.tgz unpacked'),
-    'and animates its bar while the archive unpacks', `presents ${p} -> ${presents}`);
-}
-// The shell starts the desktop once the archive is unpacked, and that takes
-// as long as the tree is big: c4ix-dev.tgz (--dev) is the whole tree, which
-// grows with nearly every change. So the unpacking is waited for first, as
-// long as it takes, and the desktop then has its own 1500 runs. (Both in
-// the same 1500 failed by 2026-12-23: the unpacking alone took 1577.)
-check(until(() => consoleText().includes('vfsload: c4ix-dev.tgz unpacked'), 6000) &&
+// ... and has it up before the desktop starts. (It had it up while the
+// archive unpacked, and its bar moved, while --dev inflated the whole tree,
+// 1600 runs, until plan-devarch; the minimal root archive is in within some
+// 60, as at the page's boot, before the logo's first frame.)
+check(!consoleText().includes('desktop: running on the display'), 'and has it up before the desktop starts', consoleText().slice(-600));
+// The shell starts the desktop once the archive is unpacked. That is the
+// minimal root archive: --dev's /build, c4ix-dev.tar, is read where it is
+// on the disk and not unpacked (plan-devarch), so the wait no longer grows
+// with the tree, as it did when --dev inflated all of it, c4ix-dev.tgz
+// (1577 runs on 2026-12-23, past the 1500 this had for it and the desktop
+// together). The unpacking is still waited for first, and the desktop
+// then has its own 1500 runs.
+check(until(() => consoleText().includes('vfsload: c4ix-root.tgz unpacked'), 6000) &&
   until(() => consoleText().includes('desktop: running on the display')),
   'init --desktop starts the desktop from the shell, with no typing', consoleText().slice(-600));
 {
-  const t = consoleText(), u = t.indexOf('vfsload: c4ix-dev.tgz unpacked');
+  const t = consoleText(), u = t.indexOf('vfsload: c4ix-root.tgz unpacked');
   check(u >= 0 && u < t.indexOf('desktop: running on the display') && !/top - up \d/.test(t.slice(0, u)),
     'and only once the archive is unpacked, as is top', t.slice(-600));
 }
@@ -102,7 +104,7 @@ const n2 = out.length;
 typeBytes(vm, new TextEncoder().encode('cat /var/log/kernel\n'));
 {
   const logged = () => Buffer.from(out.slice(n2)).toString('latin1');
-  check(until(() => logged().includes('vfsload: c4ix-dev.tgz unpacked'), 300) && logged().includes('C4IX booting') &&
+  check(until(() => logged().includes('vfsload: c4ix-root.tgz unpacked'), 300) && logged().includes('C4IX booting') &&
     logged().includes('c4ix: task 2') && !/top - up \d/.test(logged()),
     '/var/log/kernel has the boot messages, the kernel\'s and vfsload\'s, and not top\'s', logged().slice(-800));
 }

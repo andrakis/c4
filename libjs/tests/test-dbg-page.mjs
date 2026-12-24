@@ -6,7 +6,13 @@
 // task, and the panel shows the stop, the backtrace, the registers (user
 // mode, ls's task) and the line marked. Next goes on a line; Continue lets
 // ls finish, its listing on the terminal; a click on the line takes the
-// breakpoint away. A screenshot at the stop and at the end.
+// breakpoint away. A screenshot at the stop and at the end. Then two CPUs,
+// each on a worker of its own (?cpus=2&parallel): ls stopped in its task,
+// the CPU named; a click on the other CPU shows where that one is, a
+// click back the stop again; the breakpoint deleted, and ls finishes.
+// Then ?debug=ws: no panel, the bar giving the port the page's server
+// opened for it, and c4dbg attached there: a breakpoint waiting for ls, ls run in the page,
+// the stop and its backtrace in c4dbg; c4dbg leaves, and ls finishes.
 //
 // Over CDP, in a tab of its own in one of the user's Chromes (cdp.mjs),
 // against a page served from this tree through the https proxy (a plain
@@ -24,6 +30,9 @@
 // leaves nothing in the page's store.
 
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Browser } from './cdp.mjs';
 import { makeServer } from '../serve.mjs';
 import { proxyUrl } from '../../src/c4bb/tools/proxy-domain.mjs';
@@ -130,6 +139,68 @@ try {
   await click('.dbg-bar button[data-do="continue"]');
   ok('... and goes on', await until(`document.getElementById('dbg-state').textContent === 'running'`, 10000));
   await shot('end');
+
+  // ---- two CPUs, each on a worker of its own ----
+  await tab.goto(`${base}/libjs/web/?image=../../src/c4bb/images/c4ix32.c4r&disk=../../src/c4bb/images/disk&mmu=1&persist=0&uploads=0&cpus=2&parallel&debug`);
+  await until('!!window.c4m', 30000);
+  ok('?parallel: the page is cross-origin isolated (threads)', await tab.eval('crossOriginIsolated'));
+  ok('two CPUs: the panel attaches', await until(`/libjs, 2 CPUs/.test(document.getElementById('dbg-out').textContent)`, 60000), await text('dbg-out'));
+  ok('... C4IX boots to its shell', await until(`/c4ix@c4ix:\\/\\$ \\s*$/.test(document.getElementById('terminal').textContent)`, 120000),
+    (await text('terminal')).slice(-400));
+  await tab.eval(`(() => { const s = document.getElementById('dbg-prog'); s.value = 'c4ix-ls.c4r'; s.dispatchEvent(new Event('change')); })()`);
+  await until(`document.getElementById('dbg-file').value.endsWith('/ls.c') && !!document.querySelector('#dbg-code .ln[data-line="${line}"]')`, 20000);
+  await click(`#dbg-code .ln[data-line="${line}"] .no`);
+  await until(`/waits for its program/.test(document.getElementById('dbg-bps').textContent) && document.getElementById('dbg-state').textContent === 'running'`, 20000);
+  await tab.eval(`window.c4m.write('ls /\\n')`);
+  const stop2 = await until(`document.getElementById('dbg-state').textContent === 'stopped'`, 30000);
+  const w0 = await text('dbg-where');
+  const m0 = new RegExp(`^CPU (\\d): main \\(\\) at src/c4ix/user/ls\\.c:${line} \\[task \\d+ ls\\]`).exec(w0);
+  ok("two CPUs: ls / stops in ls's main, the CPU that ran it named", stop2 && !!m0, w0);
+  await shot('two-cpus-stopped');
+  if (m0) {
+    const c0 = +m0[1], other = 1 - c0;
+    await click(`#dbg-cpus [data-cpu="${other}"]`);
+    ok(`a click on CPU ${other}: where it is, not ls's stop`,
+      await until(`/^CPU ${other}: /.test(document.getElementById('dbg-where').textContent)`, 15000) && !/ls\.c:/.test(await text('dbg-where')), await text('dbg-where'));
+    await click(`#dbg-cpus [data-cpu="${c0}"]`);
+    ok(`... and on CPU ${c0} again: the stop`, await until(`/^CPU ${c0}: main \\(\\) at src\\/c4ix\\/user\\/ls\\.c:/.test(document.getElementById('dbg-where').textContent)`, 15000),
+      await text('dbg-where'));
+  }
+  await click('#dbg-bps button[data-no]');
+  await until(`/none/.test(document.getElementById('dbg-bps').textContent)`, 15000);
+  await click('.dbg-bar button[data-do="continue"]');
+  ok('two CPUs: the breakpoint deleted, Continue: ls lists /',
+    await until(`/ls \\/\\n(?:[^\\n]*\\n)*bin\\/\\n(?:[^\\n]*\\n)*c4ix@c4ix:\\/\\$ $/.test(document.getElementById('terminal').textContent)`, 30000),
+    (await text('terminal')).slice(-400));
+
+  // ---- ?debug=ws: c4dbg attached through the page's server ----
+  const TREE = fileURLToPath(new URL('../..', import.meta.url));
+  const wsPort = 20000 + Math.floor(Math.random() * 20000);
+  await tab.goto(`${base}/libjs/web/?image=../../src/c4bb/images/c4ix32.c4r&disk=../../src/c4bb/images/disk&mmu=1&persist=0&uploads=0&debug=ws&dbgport=${wsPort}`);
+  await until('!!window.c4m', 30000);
+  ok(`?debug=ws: no panel, the bar gives the port (${wsPort})`,
+    await until(`!!window.c4dbgWs && window.c4dbgWs.port === ${wsPort} && document.getElementById('debug-pane').hidden`, 20000),
+    await tab.eval(`(document.getElementById('dbg-ws') || {}).textContent`));
+  ok('... C4IX boots to its shell', await until(`/c4ix@c4ix:\\/\\$ \\s*$/.test(document.getElementById('terminal').textContent)`, 120000),
+    (await text('terminal')).slice(-400));
+  const script = join(TREE, outdir, 'ws.gdb');
+  writeFileSync(script, 'info tasks\nbreak ls.c:main\ncontinue\nbt\ninfo threads\ndelete\n');
+  const c = spawn(process.execPath, [join(TREE, 'tools/c4dbg.mjs'), '--port', String(wsPort), '--image', 'src/c4bb/images/c4ix32.c4r', '-x', script, '--batch'],
+    { cwd: TREE, stdio: ['ignore', 'pipe', 'pipe'] });
+  let cout = '';
+  c.stdout.on('data', d => { cout += d; });
+  c.stderr.on('data', d => { cout += d; });
+  const cdone = new Promise(r => c.on('exit', code => r(code)));
+  for (let i = 0; i < 120 && !/Breakpoint 1 \(ls\.c:main\) pending/.test(cout); i++) await sleep(250);
+  ok('c4dbg attaches through the page\'s server: C4IX known, a breakpoint waiting for ls', /c4dbg: C4IX, \d+ tasks/.test(cout) && /Breakpoint 1 \(ls\.c:main\) pending/.test(cout), cout);
+  ok('... the bar says a client is attached', await until(`!!window.c4dbgWs && window.c4dbgWs.client`, 10000));
+  await tab.eval(`window.c4m.write('ls /\\n')`);
+  const code = await Promise.race([cdone, sleep(60000).then(() => { c.kill(); return 'killed'; })]);
+  ok("ls run in the page: c4dbg stops in ls's main, in its task, its backtrace",
+    code === 0 && /Breakpoint 1, main \(\) at src\/c4ix\/user\/ls\.c:\d+ \[task \d+ ls\]/.test(cout) && /\(c4dbg\) bt\n#0  main \(0x2, /.test(cout), cout);
+  ok('c4dbg gone (detached): ls finishes in the page, the machine running',
+    await until(`/ls \\/\\n(?:[^\\n]*\\n)*bin\\/\\n(?:[^\\n]*\\n)*c4ix@c4ix:\\/\\$ $/.test(document.getElementById('terminal').textContent) && !window.c4dbgWs.client`, 30000),
+    (await text('terminal')).slice(-400));
 } catch (e) {
   ok(`the run (${e.message})`, false);
 } finally {

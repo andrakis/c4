@@ -17,11 +17,13 @@
 //   });
 //   (a lazy disk's files with a hash, once read, are kept in IndexedDB too: lazy.js; cache: false keeps none)
 //   vm.on('out', bytes => ...);   vm.on('status', s => ...);   vm.on('exit', e => ...)
+//   vm.on('persist', { name, bytes, data }) // a file kept on drive 1 (opts.persist): its length (-1 gone), its bytes
 //   vm.on('music', m => ...)      // how the music plays: { music: 'opl' | 'gm' | 'midi', name, why }
 //   vm.write('ps\n');  vm.signal(2);  vm.pause();  vm.resume();  vm.reset();
 //   await vm.resetFiles()       // forget drive 1 (opts.persist), and boot again
 //   await vm.peek(addr, len);  await vm.poke(addr, bytes)
 //   vm.on('dbg', text => ...);  vm.dbgSend(text)   // the debugger's wire (opts.debug)
+//   vm.dbgClient(come)          // ... a client that came or went (?debug=ws)
 //
 // The machine runs in a Worker (worker.js); everything here is messages.
 // URLs resolve against the page, and the Worker's imports need the repo
@@ -34,8 +36,13 @@ import { MediaStore, indexedDbBackend } from '../src/c4bb/web/store.js';
 import { cacheMedium, loadCache, keepInCache } from './lazy.js';
 import { pickSoundFont } from './uploads.js';
 
-async function fetchBytes(url) {
-  const r = await fetch(url);
+// An image is asked for again at every boot (cache: 'no-cache': the
+// server answers 304 when it is the same): GitHub Pages lets a browser
+// keep a file ten minutes without asking, and a kernel kept from before
+// a publish would boot the new disk's programs, which it may not run
+// (pages.sh, "Publishing")
+async function fetchBytes(url, fresh = false) {
+  const r = await fetch(url, fresh ? { cache: 'no-cache' } : {});
   if (!r.ok) throw new Error(`${url}: ${r.status}`);
   return new Uint8Array(await r.arrayBuffer());
 }
@@ -63,11 +70,19 @@ async function fetchDisk(dir, onProgress) {
 // first time the machine opens it (LazyFiles in worker.js). A disk
 // with no index.json falls back to fetchDisk. opts.lazy === false
 // forces the old way.
+//
+// The index is asked for again at every boot, as an image is, and its
+// version -- a digest of it -- goes on every file the worker fetches
+// (NAME?v=VERSION): a disk built again is a new index, so none of its
+// files is one the browser kept from the last, and a file of one publish
+// is never read beside another's index (plan-pgup).
+const fnv = s => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return (h >>> 0).toString(16); };
 async function fetchIndex(dir) {
   try {
-    const r = await fetch(`${dir}/index.json`);
+    const r = await fetch(`${dir}/index.json`, { cache: 'no-cache' });
     if (!r.ok) return null;
-    return await r.json();
+    const text = await r.text();
+    return { index: JSON.parse(text), v: fnv(text) };
   } catch { return null; }
 }
 
@@ -262,11 +277,11 @@ export class C4M {
 
   async start(opts) {
     this.emit('status', { state: 'loading' });
-    const image = opts.image instanceof Uint8Array ? opts.image : await fetchBytes(opts.image);
+    const image = opts.image instanceof Uint8Array ? opts.image : await fetchBytes(opts.image, true);
     let disk = [], lazy = null;
     if (opts.disk instanceof Map) disk = [...opts.disk];
     else if (opts.disk && opts.lazy !== false && (lazy = await fetchIndex(opts.disk))) {
-      lazy = { base: new URL(opts.disk + '/', location.href).href, index: lazy };
+      lazy = { base: new URL(opts.disk + '/', location.href).href, index: lazy.index, v: lazy.v };
     } else if (opts.disk) disk = await fetchDisk(opts.disk, (n, of) => this.emit('loading', { n, of }));
     const argv = opts.argv || [String(opts.image).split('/').pop()];
     // Drive 1: what the machine keeps there (C4IX's persist) is kept in
@@ -393,7 +408,7 @@ export class C4M {
         // (bytes null: the machine deleted it)
         if (this.store && !this.persistHold) (m.bytes ? this.store.backend.putFile(this.persistName, m.name, m.bytes)
           : this.store.backend.deleteFile(this.persistName, m.name)).then(
-          () => this.emit('persist', { name: m.name, bytes: m.bytes ? m.bytes.length : -1 }), () => {});
+          () => this.emit('persist', { name: m.name, bytes: m.bytes ? m.bytes.length : -1, data: m.bytes }), () => {});
         break;
       case 'cache':
         if (this.cacheName) keepInCache(this.store.backend, this.cacheName, m.name, m.hash, m.bytes).then(
@@ -479,6 +494,9 @@ export class C4M {
   pause() { this.worker.postMessage({ type: 'pause' }); }
   // bytes for the debugger's server, in the worker (the client's: debug.js)
   dbgSend(s) { this.worker.postMessage({ type: 'dbg', data: String(s) }); }
+  // a client came (true), or went (false: its breakpoints go, and the
+  // machine runs on), when the client is not the page's (?debug=ws)
+  dbgClient(come) { this.worker.postMessage({ type: 'dbg-client', come: !!come }); }
   resume() { this.worker.postMessage({ type: 'resume' }); }
   reset() {
     this.exited = null;

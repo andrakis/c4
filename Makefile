@@ -3164,6 +3164,10 @@ PHONY += test-c4dos-net
 test-c4dos-tls: c4dos32.c4r c4dos-clock.c4r dosnet32 dosnet64 c4pc-host c4pc-host64w
 	bash src/c4dos/tests/test-c4dos-tls.sh
 PHONY += test-c4dos-tls
+# test-c4dos-update: C4DOS's updates (N8): the boot's overlay and chain
+test-c4dos-update: c4dos32.c4r cpp c4sc-host32 c4rlink32 libc-bare-objs
+	bash src/c4dos/tests/test-c4dos-update.sh
+PHONY += test-c4dos-update
 # test-persist: the saves that outlast the page (docs/grin-plan.md 3.8):
 # Doom on the bare machine saves to drive 1 and loads it back on the next
 # boot; Doom under C4DOS saves to B: (HOME=B:), and the stores stay apart

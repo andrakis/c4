@@ -93,6 +93,7 @@ test-ladder          full
 test-c4tui           full
 test-c4dos           full   with=c4dos
 test-c4dos-heap      full
+test-c4dos-update    full   C4DOS's updates (N8): the home drive's \SYSTEM overlay and the boot's chain to a staged newer C4DOS, under cli.js; minutes
 test-c4dos-tls       full   needs=qemu,openssl,python   FETCH over https at 32 and 64 bits: test-tls's servers and test CA through a QEMU user network; the accelerators on and off; refusals; under a minute
 test-c4dos-net       full   C4DOS 1.1 and NET.SYS on cli.js: two machines and C4IX on localhost UDP cables (ports chosen free), the relay test-wsnet.mjs makes, c4pc-host; needs c4bb-images and c4pc-host; minutes
 test-c4dos-c4fc      full

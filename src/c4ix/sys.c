@@ -1946,7 +1946,7 @@ static int sys_argsin(int num, int *u, int *k) {
     // numbers alone, and descriptors
     case SYS_CLOSE: case SYS_EXIT: case SYS_YIELD: case SYS_WAIT: case SYS_SBRK: case SYS_GETPID: case SYS_DUP:
     case SYS_DUP2: case SYS_CYCLES: case SYS_KILL: case SYS_SLEEP: case SYS_AVAIL: case SYS_INTR: case SYS_CLOEXEC:
-    case SYS_STACK: case SYS_DISCARD: case SYS_VFORK: case SYS_LSEEK: case SYS_FTRUNCATE: case SYS_DISPLAY:
+    case SYS_STACK: case SYS_DISCARD: case SYS_VFORK: case SYS_LSEEK: case SYS_FTRUNCATE: case SYS_DISPLAY: case SYS_FALLOC:
     case SYS_THREAD: case SYS_AFFINITY: case SYS_NICE: case SYS_IOPERM: case SYS_MAPFROM: case SYS_FDGIVE:
     case SYS_SYNC: case SYS_SHUTDOWN: case SYS_SOCKET: case SYS_BIND: case SYS_CONNECT: case SYS_LISTEN:
     case SYS_SHUTSOCK: case SYS_FORK: case SYS_NOCLDWAIT: case SYS_FCHDIR: case SYS_WINSZ: case SYS_UMASK:
@@ -2000,7 +2000,7 @@ static int sys_argsin(int num, int *u, int *k) {
     case SYS_GETCWD:   return UOK(k[1] > 0 && uaccess(k[0], k[1], 1));
     case SYS_HOSTNAME: return k[0] < 0 || k[0] > 1 ? 0 : UOK(k[2] > 0 && uaccess(k[1], k[2] > HOSTNAME_MAX + 1 ? HOSTNAME_MAX + 1 : k[2], k[0] == 0));
     case SYS_GETRANDOM: return UOK(uaccess(k[0], k[1] > GETRANDOM_MAX ? GETRANDOM_MAX : k[1], 1));
-    case SYS_CLOCK: case SYS_LSEEK64:
+    case SYS_CLOCK: case SYS_LSEEK64: case SYS_FTRUNC64:
                        return UOK(uaccess(k[1], 2 * sizeof(int), 1));
     case SYS_FSTAT:    return UOK(uaccess(k[1], stat_words(k[2]) * sizeof(int), 1));
     case SYS_WAITPID: case SYS_ACCEPT:
@@ -2039,6 +2039,7 @@ static int sys_refused(struct task *t, int num, int *args) {
     struct task *x;
     switch (num) {
     case SYS_MOUNT: case SYS_UMOUNT: case SYS_MKFS: case SYS_BLKIO: case SYS_FMAP:     // disks
+    case SYS_FALLOC:                                                                   // ... a file's blocks unwritten
     case SYS_SHUTDOWN: case SYS_IOPERM:                                                // the machine
     case SYS_LAZYFILE: case SYS_RELAZY:                                                // the host's files
         return 0 - 1;
@@ -2419,6 +2420,24 @@ int sys_dispatch(int num, int *u) {
     case SYS_FTRUNCATE:
         if (!t || !(f = fd_get(t, args[0])) || (f->flags & 3) == C4IX_O_RDONLY) return -1;
         return vfs_truncate(f->vn, args[1]);
+    // the same to a size in two words (c4ix.h): a disk's file grown is a hole
+    case SYS_FTRUNC64:
+        if (!t || !(f = fd_get(t, args[0])) || (f->flags & 3) == C4IX_O_RDONLY) return -1;
+        w = (int *)args[1];
+#ifdef C4IX_LFS
+        off = ((c4off)w[1] << 32) | ((c4off)w[0] & 0xFFFFFFFFll);
+#else
+        if (w[1] != (w[0] < 0 ? 0 - 1 : 0)) return -27;
+        off = w[0];
+#endif
+        if (off < 0) return -1;
+        if (f->vn->type == VN_RAMFILE && f->vn->e2 && off >= VN_END(f->vn)) return vfs_grow64(f->vn, off);
+        if (off > 0x7FFFFFFF) return -27;
+        return vfs_truncate(f->vn, (int)off);
+    // a disk's file's blocks made, not written (c4ix.h; root's: sys_refused)
+    case SYS_FALLOC:
+        if (!t || !(f = fd_get(t, args[0])) || (f->flags & 3) == C4IX_O_RDONLY) return -1;
+        return vfs_falloc(f->vn, args[1], args[2]);
     case SYS_LINK:     return vfs_link((char *)args[0], (char *)args[1]);
     // The environment execve gave the caller, NAME=VALUE strings ending
     // in a null pointer, or 0 for none: the kernel's copy, which libc

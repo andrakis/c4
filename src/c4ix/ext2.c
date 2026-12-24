@@ -1112,6 +1112,47 @@ void ext2_statfs(struct e2fs *fs, int *out) {
 }
 char *ext2_label(struct e2fs *fs) { return fs->sb + 120; }
 int ext2_dev(struct e2fs *fs) { return fs->dev; }
+
+// inode INO's size made SIZE where that is more, and no block made or
+// written: a hole to there (a sparse guest image, vm create's: plan-2gb
+// A5). 0, or -1
+int ext2_grow(struct e2fs *fs, int ino, c4off size) {
+    char ib[256];
+    if (fs->ro || size < 0) return 0 - 1;
+    if (iget(fs, ino, ib) < 0) return 0 - 1;
+    if (size <= i_fsize(ib)) return 0;
+#ifdef C4IX_LFS
+    wr32(ib + 4, (int)(size & 0xFFFFFFFFll));
+    wr32(ib + 108, (int)(size >> 32));
+#else
+    wr32(ib + 4, size);
+    wr32(ib + 108, 0);
+#endif
+    wr32(ib + 16, e2_now(fs));                  // mtime
+    wr32(ib + 12, e2_now(fs));                  // ctime
+    return iput(fs, ino, ib) < 0 ? 0 - 1 : 0;
+}
+
+// file blocks LBN to LBN + N - 1 of inode INO made where it has none, and
+// their bytes NOT written: what the disk had stays in them until the
+// caller writes them (the hypervisor, the MB of a sparse guest image a
+// guest wrote into: plan-2gb A5). A data block is never in the cache
+// here (bmap zeroes only an indirect block), so nothing of the cache's is
+// written over them later. Inside the file's size only. How many are
+// there now (N), or -1, or -28 (ENOSPC) when the disk filled first
+int ext2_falloc(struct e2fs *fs, int ino, int lbn, int n) {
+    char ib[256];
+    c4off nb;
+    int k;
+    if (fs->ro || lbn < 0 || n < 1) return 0 - 1;
+    if (iget(fs, ino, ib) < 0) return 0 - 1;
+    nb = (i_fsize(ib) + fs->bsize - 1) / fs->bsize;
+    if ((c4off)lbn + n > nb) return 0 - 1;
+    k = 0;
+    while (k < n && bmap(fs, ino, ib, lbn + k, 1)) ++k;
+    if (iput(fs, ino, ib) < 0) return 0 - 1;
+    return k < n ? 0 - 28 : n;
+}
 // the filesystem block of INO's LBNth, 0 for a hole or past its end, -1 if
 // INO cannot be read; *SPB its sectors a block (sys.c SYS_FMAP)
 int ext2_fmap(struct e2fs *fs, int ino, int lbn, int *spb) {

@@ -4840,6 +4840,11 @@ PHONY += test-vt
 test-c4pc-flush: c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-flush.sh
 PHONY += test-c4pc-flush
+# a sparse guest image (plan-2gb A5): made as written, VM 0's disk filled
+# (the guest paused), room made and vm resume, read back, e2fsck
+test-c4pc-sparse: c4pc.elf c4pc.iso
+	bash $(C4PC_SRC)/test-c4pc-sparse.sh
+PHONY += test-c4pc-sparse
 # a disk written by many programs at once, on four processors and one, in a
 # machine short of memory (test-c4ix-diskload.sh): every file what was written
 test-c4ix-diskload: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar

@@ -381,6 +381,35 @@ mount, a file written; attach (Ctrl+Shift+Esc opened the guest's System
 Monitor: 126 MB, the guest's), Ctrl+Alt+Home (VM 0's desktop, whole);
 stop, start again, mount: the file read back from the image.
 
+**Sparse images** (plan-2gb A5, 2026-12-25). `vm create`'s disk image is
+sparse: its size set and no block written (SYS_FTRUNC64), so a 200 GB
+machine costs VM 0's disk what its guest has written, up to 1 TB.
+`--full` (Machines: Sparse image unticked) writes it whole as before;
+swap images, and a Linux on OpenRISC's /home, are always whole.
+
+- A guest's write into an MB of its image that VM 0's file has no blocks
+  for yet is held by the hypervisor, in a buffer of that whole MB (zeros
+  around it), and the guest goes on: its disk commands cannot wait for
+  VM 0, which may share its processor. `vm up` starts a helper (`vm
+  sparse`, /vm/NAME/sparse.pid) that asks every 10 ms which MBs are
+  wanted, makes their blocks without writing them (SYS_FALLOC, root's),
+  and gives their sectors; the hypervisor writes the buffer there and the
+  MB is the guest's as any other from then on.
+- With 16 MBs held, the guest is paused until VM 0 has caught up (half
+  that), and it is paused too when VM 0's disk is full: the log says
+  `vm1 NAME: paused, VM 0's disk is full`, and `vm resume NAME` once
+  there is room asks again. The guest sees no error.
+- A guest's flush with MBs held pauses it until they are on the disk.
+  The flush has returned by then: a power cut in those milliseconds loses
+  what it was told was safe -- the one way a sparse disk is weaker.
+- `vm up` of a halted machine, and `vm delete`, stop its helper and put
+  what is still held on the disk first. An older c4pc refuses writes into
+  a hole, so `vm create` makes a whole image where the hypervisor says
+  nothing to C_SPARSE (and in the browser's).
+- test-c4pc-sparse: 200 MB on a 128 MB VM 0 disk, filled, paused,
+  resumed, read back and checked by e2fsck. Not yet: giving space back
+  (TRIM) or compacting an image.
+
 **Names** (2026-12-07). A C4IX guest takes its machine's name as its
 hostname, so its prompt says which it is: `c4ix@one:/$`, and VM 0's is
 `c4ix@control:/$`. The kernel asks the hypervisor (MYNAME) at boot, so it

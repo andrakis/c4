@@ -123,6 +123,7 @@ struct machines {
     int ccaret[N_CF], cfocus;
     struct ui_drop csys, ccpus, cnet;
     int cauto, cmb_said;                 // Start at boot; the memory typed (not the system's)
+    int csparse;                         // its disk image sparse (vm create's default; off: --full)
     // the look (View): 0 Proxmox's tree and tabs, 1 VMware's library and machine;
     // VMware's page: 0 the machine, 1 its settings (Hardware), 2 (Options)
     int view, vpage;
@@ -1031,13 +1032,22 @@ static void form_apply(struct machines *t) {
 // the form's rows, top down: Network is a list of its own (no text in cv);
 // the ISO file's row is shown for "an ISO file" alone. Its rows' y, the
 // Network row two lines high (nat's and lan's words)
-enum { CF_NET = 8, N_CROWS = 9, CF_W = 120, CF_X = 230 };
-static int cf_order[N_CROWS] = { CF_NAME, CF_SYS, CF_ISO, CF_MB, CF_CPUS, CF_DISK, CF_SWAP, CF_NET, CF_AUTO };
+// CF_SPARSE: the disk image sparse (plan-2gb A5), a checkbox, not for
+// Linux on OpenRISC (its /home preallocated)
+enum { CF_NET = 8, CF_SPARSE = 9, N_CROWS = 10, CF_W = 120, CF_X = 230 };
+static int cf_order[N_CROWS] = { CF_NAME, CF_SYS, CF_ISO, CF_MB, CF_CPUS, CF_DISK, CF_SPARSE, CF_SWAP, CF_NET, CF_AUTO };
+static int csys_or1k(struct machines *t);
+// row F shown: the ISO file's for an ISO, Sparse's for a C4 system
+static int cf_shown(struct machines *t, int f) {
+    if (f == CF_ISO) return t->csys.sel == sysv_iso;
+    if (f == CF_SPARSE) return !csys_or1k(t);
+    return 1;
+}
 static int crow_y(struct machines *t, int y, int f) {
     int k, py;
     k = 0; py = y + 28;
     while (k < N_CROWS && cf_order[k] != f) {
-        if (cf_order[k] != CF_ISO || t->csys.sel == sysv_iso) py = py + FROW + (cf_order[k] == CF_NET ? 16 : 0);
+        if (cf_shown(t, cf_order[k])) py = py + FROW + (cf_order[k] == CF_NET ? 16 : 0);
         ++k;
     }
     return py;
@@ -1054,7 +1064,7 @@ static int name_taken(struct machines *t, char *s) {
 static void create_open(struct machines *t) {
     int i;
     sys_pick();
-    t->create = 1; t->cfocus = CF_NAME; t->cauto = 0; t->cmb_said = 0;
+    t->create = 1; t->cfocus = CF_NAME; t->cauto = 0; t->cmb_said = 0; t->csparse = 1;
     i = 0; while (i < N_CF) { cv(t, i)[0] = 0; t->ccaret[i] = 0; ++i; }
     drop_of(&t->csys, "", sysv_items, sysv_n); t->csys.sel = 0;
     drop_of(&t->ccpus, "1", cpu_items, 4);
@@ -1093,6 +1103,7 @@ static void create_go(struct machines *t) {
     if (uatoi(cv(t, CF_SWAP)) > 0) { ui_cat(cmd, " swap="); ui_cat(cmd, cv(t, CF_SWAP)); }
     ui_cat(cmd, " net="); ui_cat(cmd, net_items[t->cnet.sel]);
     if (t->cauto) ui_cat(cmd, " autostart");
+    if (!t->csparse && uatoi(cv(t, CF_DISK)) > 0 && !csys_or1k(t)) ui_cat(cmd, " --full");
     run_command(cmd);
     t->create = 0;
     ui_cpy(t->status, cv(t, CF_NAME)); ui_cat(t->status, ": being made in a Terminal; then Start.");
@@ -2061,21 +2072,22 @@ static void draw_create(struct machines *t, int x, int y, int w, int focused) {
     k = 0;
     while (k < N_CROWS) {
         f = cf_order[k]; ++k;
-        if (f == CF_ISO && t->csys.sel != sysv_iso) continue;
+        if (!cf_shown(t, f)) continue;
         fy = crow_y(t, y, f);
-        d_text(x + 8, fy + 5, C_DARK, F_SANS, f == CF_NET ? "Network" : f == CF_DISK && csys_or1k(t) ? "/home disk (MB)" : c_label[f]);
+        d_text(x + 8, fy + 5, C_DARK, F_SANS, f == CF_NET ? "Network" : f == CF_SPARSE ? "Sparse image" : f == CF_DISK && csys_or1k(t) ? "/home disk (MB)" : c_label[f]);
         fw = f == CF_ISO ? w - CF_X - 16 - 90 : f == CF_SYS ? 280 : CF_W;
         if (f == CF_SYS) ui_drop(x + CF_X, fy, fw, &t->csys);
         else if (f == CF_CPUS) ui_drop(x + CF_X, fy, fw, &t->ccpus);
         else if (f == CF_NET) ui_drop(x + CF_X, fy, fw, &t->cnet);
         else if (f == CF_AUTO) ui_check(x + CF_X, fy + 4, "start it when the hypervisor starts", t->cauto);
+        else if (f == CF_SPARSE) ui_check(x + CF_X, fy + 4, "VM 0's disk gives it what it writes, as it writes", t->csparse);
         else {
             ui_field(x + CF_X, fy, fw, cv(t, f), t->ccaret[f], focused && t->cfocus == f);
             if (!cfield_ok(t, f) && (f != CF_NAME || cv(t, f)[0])) ui_field_bad(x + CF_X, fy, fw);
         }
         if (f == CF_ISO) ui_button(x + CF_X + fw + 8, fy, 82, 22, "Browse...", 0, 0);
         else if (f == CF_NET) draw_cnet_hint(t, x + CF_X + fw + 12, fy + 5);
-        else if (f != CF_AUTO) d_text(x + CF_X + fw + 12, fy + 5, f == CF_NAME && cv(t, f)[0] && !cfield_ok(t, f) ? C_WR : C_LBL, F_SANS,
+        else if (f != CF_AUTO && f != CF_SPARSE) d_text(x + CF_X + fw + 12, fy + 5, f == CF_NAME && cv(t, f)[0] && !cfield_ok(t, f) ? C_WR : C_LBL, F_SANS,
                                       f == CF_NAME && cv(t, f)[0] && good_name(cv(t, f)) && name_taken(t, cv(t, f)) ? "there is a machine of that name already" : cf_hint(t, f));
     }
     fy = crow_y(t, y, N_CROWS) + 10;
@@ -2617,13 +2629,14 @@ static void create_mouse(struct win *w, struct machines *t, int ev, int x, int y
     k = 0;
     while (k < N_CROWS) {
         f = cf_order[k]; ++k;
-        if (f == CF_ISO && t->csys.sel != sysv_iso) continue;
+        if (!cf_shown(t, f)) continue;
         fy = crow_y(t, cy, f);
         fw = f == CF_ISO ? cwid - CF_X - 16 - 90 : CF_W;
         if (f == CF_SYS) { if (ui_drop_mouse(ev, x, y, cx + CF_X, fy, 280, &t->csys)) return; }
         else if (f == CF_CPUS) { if (ui_drop_mouse(ev, x, y, cx + CF_X, fy, fw, &t->ccpus)) return; }
         else if (f == CF_NET) { if (ui_drop_mouse(ev, x, y, cx + CF_X, fy, fw, &t->cnet)) return; }
         else if (f == CF_AUTO) { if (ui_hit(x, y, cx + CF_X, fy, 300, 22)) { t->cauto = !t->cauto; return; } }
+        else if (f == CF_SPARSE) { if (ui_hit(x, y, cx + CF_X, fy, 360, 22)) { t->csparse = !t->csparse; return; } }
         else if (ui_hit(x, y, cx + CF_X, fy, fw, 22)) { t->cfocus = f; t->ccaret[f] = ui_field_hit(x, cx + CF_X, fw, cv(t, f), t->ccaret[f]); return; }
         if (f == CF_ISO && ui_hit(x, y, cx + CF_X + fw + 8, fy, 82, 22)) {
             ui_ncpy(browse, cv(t, f)[0] ? cv(t, f) : "/", WK_PATH - 1);

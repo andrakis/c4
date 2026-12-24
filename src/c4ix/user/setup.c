@@ -23,7 +23,9 @@
 // there already); 2 what to install, and the servers on at boot, and
 // (where the CD has packages) where they come from: this CD, the internet
 // repository, or both, the newer of each -- the network checked first
-// (c4si --probe-source), and the CD's again where it cannot be used; 3 the
+// (c4si --probe-source), and the CD's again where it cannot be used; in a
+// hypervisor's guest, which has no CD, this system copied or the internet
+// repository; 3 the
 // boot menu's entries, its default, the desktop's screen size and how long
 // the menu waits; 4 a summary, checked by c4si --dry-run, where the
 // disk's name is typed before an install erases it; the progress; the end,
@@ -146,7 +148,10 @@ static int nd;
 static char d_name[MAXD * 8], d_sys[MAXD * 16], d_model[MAXD * 72], d_date[MAXD * 16];
 static int d_sect[MAXD], d_ro[MAXD], d_busy[MAXD], d_store[MAXD], d_parts[MAXD], d_conf[MAXD];
 static char d_comps[MAXD * 1024], d_vers[MAXD * 256], d_def[MAXD * 32], d_screen[MAXD * 16];
-static int d_timeout[MAXD];
+static int d_timeout[MAXD], d_other[MAXD];
+// two systems (I6): the other word's, where c4si can put it beside this
+// one on partition 3 (@other WORD KB); 0 where it cannot
+static int p_other, p_otherkb;
 static char *dn(int d) { return d_name + d * 8; }
 static char *dsys(int d) { return d_sys + d * 16; }
 static char *dmodel(int d) { return d_model + d * 72; }
@@ -363,6 +368,7 @@ static int probe() {
         else if (!ustrncmp(plines, "@guest ", 7)) p_guest = uatoi(plines + 7);
         else if (!ustrncmp(plines, "@cd ", 4)) p_cd = uatoi(plines + 4);
         else if (!ustrncmp(plines, "@pkgs ", 6)) p_pkgs = uatoi(plines + 6);
+        else if (!ustrncmp(plines, "@other ", 7)) { word_of(plines, 1, t, 32); p_other = uatoi(t); word_of(plines, 2, t, 32); p_otherkb = uatoi(t); }
         // the boot still unpacking the system's files: probe waits for them
         else if (!ustrncmp(plines, "@step ", 6)) { at(4, 5, after(plines, 2), A_WIN); tui_flush(); }
         else if (!ustrncmp(plines, "@disk ", 6) && nd < MAXD) {
@@ -385,7 +391,7 @@ static int probe() {
             word_of(plines, 4, dsys(d), 16);
             cpy(dmodel(d), after(plines, 5), 72);
             d_date[d * 16] = 0; d_conf[d] = 0;
-            d_comps[d * 1024] = 0; d_vers[d * 256] = 0; d_def[d * 32] = 0; d_screen[d * 16] = 0; d_timeout[d] = 0 - 1;
+            d_comps[d * 1024] = 0; d_vers[d * 256] = 0; d_def[d * 32] = 0; d_screen[d * 16] = 0; d_timeout[d] = 0 - 1; d_other[d] = 0;
             ++nd;
         }
         else if (!ustrncmp(plines, "@had ", 5)) {
@@ -399,6 +405,7 @@ static int probe() {
                 else if (!ustrncmp(v, "default=", 8)) cpy(d_def + d * 32, v + 8, 32);
                 else if (!ustrncmp(v, "screen=", 7)) cpy(d_screen + d * 16, v + 7, 16);
                 else if (!ustrncmp(v, "timeout=", 8)) d_timeout[d] = uatoi(v + 8);
+                else if (!ustrncmp(v, "other=", 6)) d_other[d] = uatoi(v + 6);
                 else if (!ustrncmp(v, "installed=", 10)) cpy(d_date + d * 16, v + 10, 11);
             }
         }
@@ -708,6 +715,14 @@ enum { S_CD = 0, S_BOTH = 1, S_NET = 2 };
 static int ch_src;
 static char *srcs[3] = { "This CD", "Both: the newer of each", "The internet repository" };
 static char *srcw[3] = { "cd", "both", "net" };
+// a hypervisor's guest has no CD: this system copied (S_CD: c4si copies
+// where there are no packages), or the repository; Both is not offered
+static char *src_label(int s) { return p_guest && s == S_CD ? "This system, copied" : srcs[s]; }
+static int src_step(int s, int right) {
+    s = right ? (s < S_NET ? s + 1 : s) : (s > S_CD ? s - 1 : s);
+    if (p_guest && s == S_BOTH) s = right ? S_NET : S_CD;
+    return s;
+}
 static int c_save[MAXC];
 static char src_note[LN];             // what the check found
 static int net_pkgs, net_newer;
@@ -771,22 +786,24 @@ static int screen_comps() {
     char *o;
     if (!cl_c) { build_comps(); src_touched = 0; if (ch_src != S_CD) sizes_sync(); }
     msg[0] = 0;
-    // the source's line: where the CD has packages, and not in a guest
-    ns = p_pkgs && !p_guest;
+    // the source's line: where the CD has packages, and in a guest (this
+    // system copied, or the repository)
+    ns = p_pkgs || p_guest;
     ly = ns ? 2 : 1; lh = ns ? 12 : 13;
     foc = 0;
     while (1) {
         frame("2. What to install", foc ? "Left/Right: where from   Tab: the list   Enter: next   F1: keys" : (ns ? "Space: tick  Left/Right: fold/open  +/-: all/none  a-z: jump  Tab: from  Enter: next" : "Space: tick  Left/Right: fold/open  +/-: all/none  a-z: jump  Enter: next"));
         if (ns) {
             at(2, 1, "Packages from:", A_HEAD);
-            tui_choice(ox + SX + 17, oy + SY + 1, 28, srcs[ch_src], foc ? A_SEL : A_WIN);
+            tui_choice(ox + SX + 17, oy + SY + 1, 28, src_label(ch_src), foc ? A_SEL : A_WIN);
             if (src_note[0] && ch_src != S_CD) { cpy(tmp, src_note, 30); at(47, 1, tmp, A_DIM); }
         }
         tui_cl_draw(cl_c, ox + SX + 1, oy + SY + ly, SW - 2, lh, !foc, A_WIN, A_SEL, A_DIM);
         rule(14);
         sel = ((int *)cl_c)[TUI_CL_SEL];
         if (msg[0]) wrap(3, 15, 72, 1, msg, A_WARN);
-        if (foc) wrap(3, msg[0] ? 16 : 15, 72, msg[0] ? 4 : 5, ch_src == S_CD ? "From this CD: nothing comes over the network. The internet repository (https://pkgs.jaithe.dev/, its INDEX signed) may have newer packages; Both takes each from wherever it is newer. The network is checked first: a DHCP address, the repository answering, its signature good." : (src_note[0] ? src_note : ""), A_WIN);
+        if (foc && p_guest && ch_src == S_CD) wrap(3, msg[0] ? 16 : 15, 72, msg[0] ? 4 : 5, "This system, copied: its files onto the disk, nothing over the network (a guest of the hypervisor has no CD). The internet repository (https://pkgs.jaithe.dev/, its INDEX signed) has the packages, the newest of each. The network is checked first: a DHCP address, the repository answering, its signature good.", A_WIN);
+        else if (foc) wrap(3, msg[0] ? 16 : 15, 72, msg[0] ? 4 : 5, ch_src == S_CD ? "From this CD: nothing comes over the network. The internet repository (https://pkgs.jaithe.dev/, its INDEX signed) may have newer packages; Both takes each from wherever it is newer. The network is checked first: a DHCP address, the repository answering, its signature good." : (src_note[0] ? src_note : ""), A_WIN);
         else wrap(3, msg[0] ? 16 : 15, 72, msg[0] ? 4 : 5, row_desc[sel] ? row_desc[sel] : "", A_WIN);
         // the total, against the disk
         kb = kb_chosen();
@@ -798,7 +815,7 @@ static int screen_comps() {
         tui_flush();
         k = tui_key();
         if (k == TUI_ESC) return GO_BACK;
-        if (k == TUI_F1) { help("Up and Down move; Space ticks or unticks (on a group's box: all of it). Left folds a group away, Right opens it. + ticks everything, - unticks all that can be; a letter goes to the next line starting with it. What a component needs is ticked with it. Tab moves to Packages from (this CD, the internet repository or both), which Left and Right change. Enter goes on to the boot menu; Esc goes back to the disks."); continue; }
+        if (k == TUI_F1) { help("Up and Down move; Space ticks or unticks (on a group's box: all of it). Left folds a group away, Right opens it. + ticks everything, - unticks all that can be; a letter goes to the next line starting with it. What a component needs is ticked with it. Tab moves to Packages from (this CD, the internet repository or both; in a guest of the hypervisor this system copied, or the repository), which Left and Right change. Enter goes on to the boot menu; Esc goes back to the disks."); continue; }
         if (tui_isenter(k)) {
             dk = 0; c = 0; while (c < ncomp) { if (on(c)) ++dk; ++c; }
             return GO_NEXT;
@@ -807,17 +824,16 @@ static int screen_comps() {
         if (foc) {
             // where from: checked before it is taken; the CD's again otherwise
             r = ch_src;
-            if (k == TUI_LEFT && ch_src > 0) --ch_src;
-            if (k == TUI_RIGHT && ch_src < S_NET) ++ch_src;
+            if (k == TUI_LEFT || k == TUI_RIGHT) ch_src = src_step(ch_src, k == TUI_RIGHT);
             if (ch_src != r) {
                 msg[0] = 0;
                 if (!check_source(ch_src)) {
                     // the choice stays what it was, which passed its check
                     cpy(tmp, msg, LN);
                     cpy(msg, "The repository cannot be used for that: ", LN); ustrcat(msg, tmp);
-                    notice(r == S_CD ? "Packages from this CD" : "Packages as they were", msg);
+                    notice(r == S_CD ? (p_guest ? "This system, copied" : "Packages from this CD") : "Packages as they were", msg);
                     ch_src = r;
-                    cpy(msg, r == S_CD ? "The internet repository could not be used: the packages come from this CD." : "The internet repository alone could not be used: as before, the newer of each.", LN);
+                    cpy(msg, r == S_CD ? (p_guest ? "The internet repository could not be used: this system is copied." : "The internet repository could not be used: the packages come from this CD.") : "The internet repository alone could not be used: as before, the newer of each.", LN);
                 }
                 sizes_sync();
             }
@@ -865,11 +881,16 @@ static int ver_needs(int v) {
     if (is_yes(v_screen[v])) { c = comp_of("desktop"); if (c >= 0 && c_row[c] >= 0 && !on(c)) return 2; }
     return 0;
 }
+// is V the other word's (two systems: put beside this one, partition 3)
+static int ver_other(int v) { return p_other && uatoi(v_word[v]) == p_other; }
+// the other system offered here: c4si can put it there, and on an upgrade
+// the disk has it already (only an install puts it beside)
+static int other_shown() { return p_other && (ch_mode != M_UPGRADE || d_other[ch_disk] == p_other); }
 // the one the menu starts where nothing says: the hypervisor's (NAT or
 // bridged, as ch_net), the desktop (where it is ticked), else the text console
 static int def_pick() {
     int v, c;
-    if (p_hv) { v = 0; while (v < nver && !(v_here[v] && is_yes(v_hv[v]) && is_yes(v_bridged[v]) == ch_net && (p_word == 64 || !is_yes(v_longmode[v])))) ++v; if (v < nver && !ver_needs(v)) return v; }
+    if (p_hv) { v = 0; while (v < nver && !(v_here[v] && !ver_other(v) && is_yes(v_hv[v]) && is_yes(v_bridged[v]) == ch_net && (p_word == 64 || !is_yes(v_longmode[v])))) ++v; if (v < nver && !ver_needs(v)) return v; }
     c = comp_of("desktop"); v = ver_of(p_word == 64 ? "desktop64" : "desktop");
     if (v >= 0 && v_here[v] && c >= 0 && on(c) && !ver_needs(v)) return v;
     v = ver_of(p_word == 64 ? "text64" : "text");
@@ -893,13 +914,13 @@ static void set_net(int b) {
     vdef = t;
 }
 // this system's recovery entry (versions.txt's recovery: yes), or -1
-static int rec_ver() { int v; v = 0; while (v < nver && !(v_here[v] && is_yes(v_recovery[v]))) ++v; return v < nver ? v : 0 - 1; }
+static int rec_ver() { int v; v = 0; while (v < nver && !(v_here[v] && !ver_other(v) && is_yes(v_recovery[v]))) ++v; return v < nver ? v : 0 - 1; }
 static void build_vers() {
     int v, r, n, adv, up, st;
     char *had, *s, *q;
     up = ch_mode == M_UPGRADE;
     had = d_vers + ch_disk * 256;
-    n = 2;
+    n = 3;
     v = 0; while (v < nver) { if (v_here[v]) ++n; ++v; }
     cl_v = tui_cl_new(n);
     r = 0;
@@ -907,12 +928,12 @@ static void build_vers() {
     adv = 0;
     while (adv < 2) {
         if (adv == 1) {
-            v = 0; n = 0; while (v < nver) { if (v_here[v] && ustrcmp(v_offer[v], "install") && ustrcmp(v_offer[v], "no")) n = 1; ++v; }
+            v = 0; n = 0; while (v < nver) { if (v_here[v] && !ver_other(v) && ustrcmp(v_offer[v], "install") && ustrcmp(v_offer[v], "no")) n = 1; ++v; }
             if (n) { tui_cl_set(cl_v, r, "More:", 0, 0, TUI_CL_NOBOX, 0); row_ver[r] = 0 - 1; ++r; }
         }
         v = 0;
         while (v < nver) {
-            if (v_here[v] && (adv ? (ustrcmp(v_offer[v], "install") && ustrcmp(v_offer[v], "no")) : !ustrcmp(v_offer[v], "install"))) {
+            if (v_here[v] && !ver_other(v) && (adv ? (ustrcmp(v_offer[v], "install") && ustrcmp(v_offer[v], "no")) : !ustrcmp(v_offer[v], "install"))) {
                 st = up && had[0] && has_word(had, v_id[v]);
                 tui_cl_set(cl_v, r, v_summary[v], 1, st, 0, 0);
                 row_ver[r] = v; v_row[v] = r;
@@ -921,6 +942,21 @@ static void build_vers() {
             ++v;
         }
         ++adv;
+    }
+    // the other word's system beside it (I6): its versions, none ticked
+    // but by hand (an upgrade's, as the disk's menu had them)
+    if (other_shown()) {
+        tui_cl_set(cl_v, r, p_other == 64 ? "Beside it, the 64-bit system (partition 3):" : "Beside it, the 32-bit system (partition 3):", 0, 0, TUI_CL_NOBOX, 0); row_ver[r] = 0 - 2; ++r;
+        v = 0;
+        while (v < nver) {
+            if (v_here[v] && ver_other(v) && ustrcmp(v_offer[v], "no")) {
+                st = up && had[0] && has_word(had, v_id[v]);
+                tui_cl_set(cl_v, r, v_summary[v], 1, st, 0, 0);
+                row_ver[r] = v; v_row[v] = r;
+                ++r;
+            }
+            ++v;
+        }
     }
     ((int *)cl_v)[TUI_CL_N] = r;
     nvrow = r;
@@ -973,7 +1009,7 @@ static void vers_sync() {
         r = 0;
         while (r < nvrow) {
             v = row_ver[r];
-            if (v >= 0) tui_cl_put(cl_v, TUI_CL_STATE, r, !ver_needs(v) && (v == vdef || (ch_menu == M_SHORT ? v == rec_ver() : !ustrcmp(v_offer[v], "install"))));
+            if (v >= 0 && !ver_other(v)) tui_cl_put(cl_v, TUI_CL_STATE, r, !ver_needs(v) && (v == vdef || (ch_menu == M_SHORT ? v == rec_ver() : !ustrcmp(v_offer[v], "install"))));
             ++r;
         }
     }
@@ -1012,6 +1048,7 @@ static int screen_vers() {
         else if (focus == 2) wrap(3, msg[0] ? 16 : 15, 72, 4, "How long the menu waits before it starts its default. 0: at once (Shift or Esc at the start still shows it).", A_WIN);
         else if (focus == 4) wrap(3, msg[0] ? 16 : 15, 72, 4, "NAT only: the machines behind the hypervisor's router, reaching your LAN through it. Bridged: the control on your LAN with its own address, machines joining it by vm net NAME bridge. Bridged needs a wired adapter that passes other MACs (VirtualBox: Promiscuous Allow All); not Wi-Fi.", A_WIN);
         else if (focus == 3) wrap(3, msg[0] ? 16 : 15, 72, 4, "Which entries the menu has: the one it starts and the recovery entry (a root shell, /etc/rc not run: for when the system does not come up), every entry in the list, or as ticked. Ticking a line by hand makes it As ticked.", A_WIN);
+        else if (row_ver[sel] == 0 - 2) wrap(3, msg[0] ? 16 : 15, 72, msg[0] ? 4 : 5, "Two systems on one disk: a version of the other word ticked puts that system beside this one, on a partition of its own (3), with the same components, users and servers. The menu then has the entries of both; an upgrade upgrades both.", A_WIN);
         else wrap(3, msg[0] ? 16 : 15, 72, msg[0] ? 4 : 5, v >= 0 ? v_desc[v] : "Each ticked version is an entry in the disk's GRUB menu. (*) is the one it starts by itself.", A_WIN);
         tui_flush();
         k = tui_key();
@@ -1033,7 +1070,7 @@ static int screen_vers() {
             else if (v >= 0) cpy(msg, "That version cannot be the default: it cannot start here (its line says why).", LN);
             continue;
         }
-        if (k == ' ' && row_ver[sel] >= 0) ch_menu = M_TICKED;     // by hand now
+        if (k == ' ' && row_ver[sel] >= 0 && !ver_other(row_ver[sel])) ch_menu = M_TICKED;     // by hand now (the other system's are always so)
         r = tui_cl_key(cl_v, k, 10);
         if (r != TUI_CL_NOTMINE) msg[0] = 0;
     }
@@ -1172,13 +1209,20 @@ static int screen_summary() {
             o = ustpcpy(o, dn(ch_disk)); o = ustpcpy(o, "p1 ext2 "); o = mb(o, uatoi(tmp));
             if (sw) { o = ustpcpy(o, ", "); o = ustpcpy(o, dn(ch_disk)); o = ustpcpy(o, "p2 swap "); o = num(o, sw); o = ustpcpy(o, " MB"); }
             else o = ustpcpy(o, ", no swap");
+            // ... p3 M kb3 K word3 W: the other system beside it
+            word_of(plan, 12, tmp, 16);
+            if (!ustrcmp(tmp, "p3")) {
+                word_of(plan, 13, tmp, 16); o = ustpcpy(o, ", "); o = ustpcpy(o, dn(ch_disk)); o = ustpcpy(o, "p3 ext2 "); o = mb(o, uatoi(tmp));
+                word_of(plan, 17, tmp, 16); o = ustpcpy(o, " ("); o = ustpcpy(o, tmp); o = ustpcpy(o, "-bit)");
+            }
         } else if (plan_ok) {
             // @plan upgrade hdN need N free F
             word_of(plan, 3, tmp, 16); kb = uatoi(tmp); word_of(plan, 5, tmp, 16);
             o = ustpcpy(o, "partitions as they are; "); o = kbs(o, kb); o = ustpcpy(o, " to write, "); o = kbs(o, uatoi(tmp)); o = ustpcpy(o, " free");
         } else o = ustpcpy(o, "-");
         *o = 0;
-        at(17, y, msg, A_WIN); ++y;
+        if (ustrlen(msg) > 58) { wrap(17, y, 58, 2, msg, A_WIN); y = y + 2; }
+        else { at(17, y, msg, A_WIN); ++y; }
         at(3, y, "Components:", A_HEAD); o = list_of(msg, 0, 300); o = ustpcpy(o, ": "); o = kbs(o, kb_chosen());
         if (ch_src == S_NET) o = ustpcpy(o, ", from the internet repository");
         if (ch_src == S_BOTH) o = ustpcpy(o, ", from this CD and the internet repository, the newer of each");

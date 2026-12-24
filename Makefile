@@ -4186,7 +4186,9 @@ BB_SRCS := third_party/busybox/FILES $(wildcard third_party/busybox/*/*.[ch] thi
 C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu mmap blk ext2 net init
 .c4pc/kernel/c4ix32.c4r: .c4pc/cc32.id $(patsubst %,$(SRCS)/c4ix/%.c,$(C4PC_IX_MODS)) $(SRCS)/c4ix/c4ix.h
 	mkdir -p .c4pc/kernel
-	for m in $(C4PC_IX_MODS); do ./c4sc-host32 -c 400000 compile -O -c -I $(SRCS)/c4ix $(SRCS)/c4ix/$$m.c .c4pc/kernel/$$m.c4o > /dev/null || exit 1; done
+	@# C4IX_LFS: a disk's files past 2 GB (docs/c4ix-lfs.md): a guest's disk
+	@# image is one (plan-2gb A2). libjs's kernel (build-images.sh) has not
+	for m in $(C4PC_IX_MODS); do ./c4sc-host32 -c 400000 compile -O -D C4IX_LFS -c -I $(SRCS)/c4ix $(SRCS)/c4ix/$$m.c .c4pc/kernel/$$m.c4o > /dev/null || exit 1; done
 	./c4rlink32 $(patsubst %,.c4pc/kernel/%.c4o,$(C4PC_IX_MODS)) -o $@ > /dev/null
 # The boot disk as one archive, for a loader to hand c4pc as a module
 .c4pc/disk.tar: $(C4PC_IMAGES_DEP) $(patsubst %,.c4pc/bin/c4ix-%.c4r,$(C4PC_IX_NEW)) .c4pc/bin/c4ix-vmd.c4r .c4pc/bin/c4ix-desktop.c4r .c4pc/bin/c4ix-pkg.c4r .c4pc/lib/libc4ix.c4s \
@@ -4533,6 +4535,12 @@ PHONY += test-c4ix-times
 test-c4ix-tail: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-tail.sh
 PHONY += test-c4ix-tail
+# A disk's files past 2 and 4 GB (test-c4ix-lfs.sh, which test-c4pc runs
+# too; plan-2gb A2): c4pc's 32-bit kernel and the 64-bit one, a sparse 5 GB
+# file read, written and checked by the host's e2fsck; libjs's kernel refuses
+test-c4ix-lfs: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar .c4pc/kernel/c4ix32.c4r .c4pc/lib/libc4ix.c4s libc4ix.c4s
+	bash $(C4PC_SRC)/test-c4ix-lfs.sh
+PHONY += test-c4ix-lfs
 # Busybox's ash and the configure tools of the MMU Busybox (test-c4ix-ash.sh,
 # which test-c4pc runs too; configure-investigation): one script, run by
 # ash on C4IX and the host's sh here, the same lines; ksh; 32 and 64 bits

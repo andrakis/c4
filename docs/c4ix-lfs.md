@@ -9,10 +9,16 @@ word ignored). Now a position and a disk's file's size are `c4off`
 | build | C4IX_LFS | c4off | cost |
 |---|---|---|---|
 | native c4m, 64-bit word (Makefile `c4ix.c4r`) | defined | `long long`, which is the word | none: the same instructions |
-| libjs, c4pc (build-images.sh, `.c4pc/kernel/c4ix32.c4r`) | not by default | `int`, the word | none |
+| libjs (build-images.sh) | not by default | `int`, the word | none |
+| c4pc's 32-bit kernel (`.c4pc/kernel/c4ix32.c4r`, since plan-2gb A2) | defined | `long long`, two words | a helper call for each operation on a position |
 | either 32-bit one, built with `-D C4IX_LFS` | defined | `long long`, two words | a helper call for each operation on a position |
 
-On 32 bits the default stays the word: a long long there is two words,
+c4pc's 64-bit system (`.c4pc/disk64`, make's `c4ix.c4r`) has it too, at no
+cost. On a PC a guest's disk is a file of VM 0's ext2 (vm), which a 32-bit
+kernel without it held to 2 GB less a byte; `make test-c4ix-lfs` checks
+both kernels past 2 and 4 GB, and that libjs's still stops there.
+
+On libjs's 32-bit kernel the default stays the word: a long long there is two words,
 and its arithmetic is c4lc's helpers (docs/c4lc-design.md 14.7), on every
 read's and write's position. The files that need more are a disk's
 (ext2), on a PC; the browser's are memory's and the host's, under 4 GB.

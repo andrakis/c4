@@ -166,6 +166,7 @@ body {
 #config button:hover, #uploads button:hover, #saved button:hover { border-color: var(--cyan); color: var(--cyan); }
 #config button.primary, #uploads button.primary, #saved button.primary { border-color: var(--pink); color: var(--pink); }
 /* Uploads: the person's own files, laid over drive 0 (app.js) */
+#saved-upgrade { margin: 0 0 12px; padding: 8px; border: 1px solid var(--pink); white-space: pre-wrap; max-height: 30vh; overflow: auto; }
 #uploads-list, #saved-list { list-style: none; margin: 0; padding: 0; max-height: 40vh; overflow: auto; }
 #uploads-list li, #saved-list li { display: flex; gap: 12px; align-items: center; padding: 3px 0; border-bottom: 1px solid var(--edge); }
 #uploads-list li .name, #saved-list li .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }

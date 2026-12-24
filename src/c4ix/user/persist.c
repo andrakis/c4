@@ -65,6 +65,18 @@
 // has another id and is unpacked again; Reset Files on the page empties
 // the drive, and so does the same. Only for one archive, the root's.
 //
+// Upgrades (plan-pgup, 2026-12-24). A new archive under saved changes is
+// a new system under the user's files: they are laid over it as ever, and
+// a saved file at a path the new system also ships wins. So boot says so:
+// "system upgraded", which saved files replace the system's and which of
+// its files are deleted again, and how to have its own back (the page's
+// Saved Files, then Reset Files). It knows the changes were saved on
+// another system by 1:c4ix-persist.ver, the version stamp (below), whose
+// base is the id they were saved on. And it saves nothing where the walk
+// of the tree finds nothing (a kernel older than this persist, which has
+// no UREADDIR_KINDS): such a save would replace the user's files with an
+// empty set.
+//
 // Read where it is kept. The kept tar is not untarred into RAM: each of
 // its files is made a lazy file (ulazyfile) whose bytes are its span of
 // the tar on drive 1, "1:c4ix-base.tar@OFF+LEN", which the host reads
@@ -106,6 +118,33 @@ static char *BASE = "/var/persist/base";
 static char *WHITE = "/var/persist/whiteouts";
 static char *KTAR = "1:c4ix-base.tar";
 static char *KID = "1:c4ix-base.id";
+static char *VER = "1:c4ix-persist.ver";
+static char *NOSAVE = "/var/persist/nosave";
+static char *UPGRADED = "/var/persist/upgraded";
+
+// The version stamp (plan-pgup, 2026-12-24). 1:c4ix-persist.ver says
+// which persist wrote the saved changes and on which system:
+//
+//   c4ix-persist FORMAT     2 since this stamp; a drive without one is 1
+//   snap a|b                the snapshot it speaks for (CUR's letter)
+//   base ID                 the root archive's id (c4ix-base.id) they
+//                           were saved on, or last laid over
+//
+// A save writes it after it has named its tar; a boot rewrites its base
+// once the saved changes are laid over a new system (and keeps the
+// format, which is the tar's writer's). A stamp whose snap is not CUR's
+// is a save's that was cut short after its tar was named: its base is not
+// known. A later persist reads FORMAT to know what it must migrate (a
+// save that carries packages' or users' state, say); this one reads only
+// base, for the upgrade notice (boot).
+enum { FORMAT = 2 };
+
+// A walk of the tree that finds fewer paths than this found nothing: a
+// root archive has hundreds (the minimal one 140 files, 2026-12-24). A
+// kernel older than this persist answers ureaddir's UREADDIR_KINDS with
+// -1, and its walk is empty; a save then would keep nothing, and say the
+// empty set is the user's (plan-pgup).
+enum { MINWALK = 8 };
 
 // ---- the drive ----
 
@@ -175,6 +214,52 @@ static int snap_name(char *to) {
     w_open(CUR);
     w_put(to == SNAP2 ? "b" : "a", 1);
     return w_close();
+}
+
+// ---- the version stamp ----
+
+static char *dup(char *s);
+static char *putdec(char *s, int v);
+
+static int ver_format;     // what ver_read found: its format (0 none) ...
+static int ver_snap;       // ... the snapshot's letter ...
+static char *ver_base;     // ... and the base's id (0 none)
+
+static void ver_read() {
+    char *p, *e, *q;
+    int len;
+    ver_format = 0; ver_snap = 0; ver_base = 0;
+    if (!exists(VER) || !(p = arc_readfile(VER, &len))) return;
+    e = p + len;
+    while (p < e) {
+        q = p;
+        while (q < e && *q != '\n' && *q != '\r') ++q;
+        *q = 0;
+        if (ustarts(p, "c4ix-persist ")) { p = p + 13; ver_format = 0; while (*p >= '0' && *p <= '9') { ver_format = ver_format * 10 + *p - '0'; ++p; } }
+        else if (ustarts(p, "snap ")) ver_snap = p[5];
+        else if (ustarts(p, "base ") && p[5]) ver_base = dup(p + 5);
+        p = q + 1;
+    }
+}
+
+// the stamp: FORMAT, the snapshot TO, the base ID (0: not known)
+static void ver_write(int format, char *to, char *id) {
+    char line[24];
+    if (w_open(VER) < 0) return;
+    w_put(line, putdec(ustrcpy(line, "c4ix-persist ") - 1, format) - line);
+    w_put(to == SNAP2 ? "\nsnap b\n" : "\nsnap a\n", 8);
+    if (id && id[0]) { w_put("base ", 5); w_put(id, ustrlen(id)); w_put("\n", 1); }
+    w_close();
+}
+
+// the id of the system there is now, as boot kept it (0: none)
+static char *kept_id() {
+    char *k;
+    int len;
+    if (!exists(KID) || !(k = arc_readfile(KID, &len))) return 0;
+    if (len > 0) return k;
+    free(k);
+    return 0;
 }
 
 // ---- one save at a time ----
@@ -380,6 +465,38 @@ static int write_base() {
 
 static int nomem;          // what failed was memory
 static int lazy_tar(char *tar);
+static int hhas(char *s);
+
+// The saved changes laid over a system they were not saved on (boot's
+// upgrade notice): each saved file, link or FIFO at a path the system
+// ships replaces the system's (OVER), and each deletion of a path it
+// ships deletes the system's (GONE). ovcheck says whether to note them;
+// what the system ships is hset, the boot's walk.
+static int ovcheck;
+static char **ovpath;
+static int *ovgone;
+static int ovn, ovcap, ovfiles, ovdel;
+
+static void ov_note(char *path, int gone) {
+    char **np;
+    int *ng;
+    if (!ovcheck || !hhas(path)) return;
+    if (ovn == ovcap) {
+        ovcap = ovcap ? ovcap * 2 : 64;
+        np = (char **)malloc(ovcap * sizeof(int));
+        ng = (int *)malloc(ovcap * sizeof(int));
+        if (ovn) {
+            memcpy((char *)np, (char *)ovpath, ovn * sizeof(int));
+            memcpy((char *)ng, (char *)ovgone, ovn * sizeof(int));
+            free((char *)ovpath); free((char *)ovgone);
+        }
+        ovpath = np; ovgone = ng;
+    }
+    ovpath[ovn] = dup(path);
+    ovgone[ovn] = gone;
+    ++ovn;
+    if (gone) ++ovdel; else ++ovfiles;
+}
 
 // Lay the saved changes over the tree, as spans of the snapshot they are
 // in, then delete what they say was deleted
@@ -402,7 +519,7 @@ static int restore() {
             q = p;
             while (q < list + len && *q != '\n') ++q;
             *q = 0;
-            if (*p && uunlink(p) == 0) ++gone;
+            if (*p && uunlink(p) == 0) { ++gone; ov_note(p, 1); }
             p = q + 1;
         }
         free(list);
@@ -415,7 +532,18 @@ static int restore() {
 
 // ---- the unpacked system, kept ----
 
-// The archive's id: its NAME.id's first line, else "size N"; 0 if neither
+// The archive's id: its NAME.id's first line, else "size N"; 0 if neither.
+//
+// The line is "DIGEST TARSIZE" since 2026-12-24 (build-images.sh): the
+// digest of the archive, and the size of the tar it inflates to, which
+// id_tar gets (-1 where the line has none: an older disk's). The page's
+// host lets a browser keep a file ten minutes without asking again, and
+// the disk's files are fetched one at a time, so a boot just after a
+// publish can read the new NAME.id beside the old archive it kept; the
+// size the archive inflates to tells them apart (unpack_keep), where the
+// archive's own size is not known before it is read (arc_readfile).
+static int id_tar;
+
 static char *archive_id(char *name) {
     char *idname, *id, *s;
     int n, len, st[4];
@@ -425,11 +553,18 @@ static char *archive_id(char *name) {
     memcpy(idname + n, ".id", 4);
     id = arc_readfile(idname, &len);
     free(idname);
+    id_tar = 0 - 1;
     if (id) {
         n = 0;
         while (n < len && id[n] != '\n' && id[n] != '\r') ++n;
         id[n] = 0;
-        if (n > 0) return id;
+        if (n > 0) {
+            // the tar's size: what follows the last space, all digits
+            s = id + n;
+            while (s > id && s[-1] >= '0' && s[-1] <= '9') --s;
+            if (s > id && s[-1] == ' ' && *s) { id_tar = 0; while (*s) { id_tar = id_tar * 10 + *s - '0'; ++s; } }
+            return id;
+        }
         free(id);
     }
     if (ustat(name, st) < 0 || st[1] <= 0) return 0;
@@ -534,6 +669,7 @@ static int lazy_tar(char *tar) {
                 ustrcpy(dir, path);
             }
             path[slash] = '/';
+            ov_note(path, 0);
             span(host, tar, pos, size);
             if (ulazyfile(path, host, size) < 0) { nomem = 1; return 0 - 1; }
             // its modification time, where the header has one (the root
@@ -552,6 +688,7 @@ static int lazy_tar(char *tar) {
             if (slash > 0 && arc_mkdirs(path) < 0) { nomem = 1; return 0 - 1; }
             path[slash] = '/';
             if (ulstat2(path, st, 1) == 0 && st[0] != 1) uunlink(path);
+            ov_note(path, 0);
             if (umkfifo(path, md) == 0) ++files;
         } else if (type == '2') {
             // a symbolic link, its target in the linkname; what was there goes
@@ -563,6 +700,7 @@ static int lazy_tar(char *tar) {
             if (slash > 0 && arc_mkdirs(path) < 0) { nomem = 1; return 0 - 1; }
             path[slash] = '/';
             if (ulstat2(path, st, 1) == 0 && st[0] != 1) uunlink(path);
+            if (target[0]) ov_note(path, 0);
             if (target[0] && usymlink(target, path) == 0) ++files;
         }
         // hard links, devices and pax headers have nothing C4IX can hold
@@ -597,6 +735,19 @@ static int arc_nomem() {
 }
 
 static int heap_bytes();
+
+// Is a tar of LEN bytes the one the archive's id names (id_tar)? Not: it
+// is read this boot, as it is, but not kept as that id, so the next boot
+// unpacks the archive again, and it is not taken for the new system's
+// (boot's notice, the stamp's base)
+static int id_stale;
+static int id_fits(int len) {
+    if (id_tar < 0 || len == id_tar) return 1;
+    ufprintf(STDERR, "persist: the root archive inflates to %d bytes, and its .id says %d: an older copy of it, kept by the browser?\n", len, id_tar);
+    ufprintf(STDERR, "persist: it is read as it is, and unpacked again at the next boot: reload the page in ten minutes\n");
+    id_stale = 1;
+    return 0;
+}
 
 // The archive (RAW, read in) unpacked into RAM, as arc_extract does; its
 // tar kept for ID too, where there is one. The way where there is no
@@ -639,7 +790,7 @@ static int unpack_ram(char *raw, int rawlen, char *id) {
     n = arc_untar(tar, len, "/", ARC_EXTRACT, 0);
     // a file that could not be written: there is nothing else it can be
     if (n < 0 && !arc_error) { nomem = 1; arc_error = "out of memory for its files"; }
-    if (n >= 0 && id && w_open(KID) >= 0 && w_close() >= 0 && w_open(KTAR) >= 0) {
+    if (n >= 0 && id && id_fits(len) && w_open(KID) >= 0 && w_close() >= 0 && w_open(KTAR) >= 0) {
         w_put(tar, len);
         if (w_close() >= 0 && w_open(KID) >= 0) { w_put(id, ustrlen(id)); w_close(); }
     }
@@ -672,7 +823,7 @@ static int unpack_keep(char *name, char *id) {
         return unpack_ram(raw, rawlen, id);
     }
     if (n < 0) { nomem = arc_nomem(); return 0 - 1; }
-    if (w_open(KID) >= 0) { w_put(id, ustrlen(id)); w_close(); }
+    if (id_fits(n) && w_open(KID) >= 0) { w_put(id, ustrlen(id)); w_close(); }
     if ((n = lazy_tar(KTAR)) >= 0) uprintf("persist: %s: %d files, unpacked onto drive 1 and read from there\n", name, n);
     return n;
 }
@@ -728,15 +879,96 @@ static int plain_tar(char *name) {
     return n > 4 && same(name + n - 4, ".tar");
 }
 
+// Can this kernel say what kind each entry of a directory is
+// (UREADDIR_KINDS)? One older than this persist answers -1, and every
+// walk then finds nothing
+static int kinds_ok() {
+    char name[NAMEMAX];
+    return ureaddir("/", UREADDIR_KINDS, name) >= 0 || ureaddir("/", 0, name) < 0;
+}
+
+// Saves are off for this boot, and why: /var/persist/nosave says it to
+// every save (main), which then leaves the last save as it was
+static void no_saves(char *why) {
+    int fd;
+    umkdir("/var");
+    umkdir("/var/persist");
+    if ((fd = uopen(NOSAVE, O_WR + O_CREATE + O_TRUNCATE)) >= 0) { write(fd, why, ustrlen(why)); uclose(fd); }
+    ufprintf(STDERR, "persist: %s: nothing is saved this boot, and your saved files stay as they were\n", why);
+}
+
+// The saved changes were laid over a system they were not saved on (the
+// stamp's base, else the id of the copy kept before this boot, is not
+// this archive's): say which of them replace what the system ships, or
+// delete it, and how to have the system's own back. The whole list is
+// also in /var/persist/upgraded (never saved), for this boot.
+//
+// The same words go to drive 1 as 1:c4ix-upgrade.txt, for the page: a
+// desktop boot's console is top's by the time anyone looks at it, so the
+// page shows them itself when the file is written (app.js, at the head of
+// Saved Files, the dialog that downloads the saved files).
+static char *UPNOTE = "1:c4ix-upgrade.txt";
+enum { OVSHOW = 20 };
+
+// a line of three pieces (B and C may be 0), to the console and the note
+static void say(char *a, char *b, char *c) {
+    uprintf("%s%s%s", a, b ? b : "", c ? c : "");
+    w_put(a, ustrlen(a));
+    if (b) w_put(b, ustrlen(b));
+    if (c) w_put(c, ustrlen(c));
+}
+
+static void upgrade_notice(char *name) {
+    int i, shown, fd, what;
+    char num[16];
+    w_open(UPNOTE);
+    say("persist: system upgraded: ", name, " is new since your files were saved\n");
+    if (!ovn) say("persist: none of your saved files replace files it ships\n", 0, 0);
+    what = 0;
+    while (ovn && what < 2) {
+        putdec(num, what ? ovdel : ovfiles);
+        if (what == 0 && ovfiles) say("persist: ", num, " of your saved files replace files the new system ships:\n");
+        if (what == 1 && ovdel) say("persist: ", num, " files it ships are deleted again, as you deleted them before:\n");
+        shown = 0;
+        i = 0;
+        while (i < ovn) {
+            if (ovgone[i] == what) {
+                if (shown < OVSHOW) say("  ", ovpath[i], "\n");
+                ++shown;
+            }
+            ++i;
+        }
+        if (shown > OVSHOW) { putdec(num, shown - OVSHOW); say("  ... and ", num, " more (/var/persist/upgraded)\n"); }
+        ++what;
+    }
+    if (ovn) say("persist: to have the new system's own: on the page, Saved Files downloads yours; then Reset Files starts clean\n", 0, 0);
+    w_close();
+    fd = uopen(UPGRADED, O_WR + O_CREATE + O_TRUNCATE);
+    i = 0;
+    while (fd >= 0 && i < ovn) {
+        write(fd, ovgone[i] ? "deleted " : "replaced ", ovgone[i] ? 8 : 9);
+        write(fd, ovpath[i], ustrlen(ovpath[i]));
+        write(fd, "\n", 1);
+        ++i;
+    }
+    if (fd >= 0) uclose(fd);
+}
+
 static int boot(int argc, char **argv) {
-    int i, n, rc;
-    char *id;
+    int i, n, rc, upgraded;
+    char *id, *prev, *was, *cur;
     i = 2;
     rc = 0;
+    id = 0;
+    prev = 0;
+    id_stale = 0;
     // the root archive (the first), and a drive: the copy kept from the
     // boot before, or the archive inflated onto the drive for this boot
     // and the next; either way its files are read from there
     if (argc >= 3 && have_drive()) {
+        // what the saved changes were saved on, before this boot keeps anything
+        prev = kept_id();
+        ver_read();
         id = archive_id(argv[2]);
         nomem = 0;
         arc_error = 0;
@@ -744,7 +976,6 @@ static int boot(int argc, char **argv) {
         if (n >= 0) uprintf("persist: %s: %d files from the copy kept on drive 1, read from there\n", argv[2], n);
         else if (nomem) rc = failed(argv[2], 1);
         else if ((n = unpack_keep(argv[2], id)) < 0) rc = failed(argv[2], 1);
-        if (id) free(id);
         if (rc) return rc;
         i = 3;
     }
@@ -779,8 +1010,30 @@ static int boot(int argc, char **argv) {
     // or the saved changes brought names the machine now
     if (!have_drive()) { ureload_hostname(); boot_rc(); return 0; }
     walk_all();
-    if (write_base() < 0) { ufprintf(STDERR, "persist: cannot write %s\n", BASE); return 1; }
-    restore();
+    // a walk that found nothing (a kernel older than this persist): no
+    // base, so nothing is saved; the saved changes are still laid over the
+    // tree, for this boot
+    if (!kinds_ok()) no_saves("this kernel is older than persist (no UREADDIR_KINDS)");
+    else if (wn < MINWALK) no_saves("the walk of the tree found almost nothing");
+    else if (write_base() < 0) { ufprintf(STDERR, "persist: cannot write %s\n", BASE); return 1; }
+    // what the system ships, for the upgrade notice
+    hinit(wn);
+    i = 0;
+    while (i < wn) { hadd(wpath[i]); ++i; }
+    // Saved on another system? The stamp says which, where it speaks for
+    // the snapshot there is; a drive without one, the copy kept before.
+    // Not known (neither): not said. An archive read stale (id_stale) is
+    // not the new system, whatever its id says.
+    cur = snap_cur();
+    was = ver_format && cur && ver_snap == (cur == SNAP2 ? 'b' : 'a') ? ver_base : ver_format ? 0 : prev;
+    upgraded = cur && id && !id_stale && was && !same(was, id);
+    ovcheck = upgraded;
+    if (restore() < 0) upgraded = 0;
+    ovcheck = 0;
+    if (upgraded) upgrade_notice(argv[2]);
+    // the stamp: the saved changes are laid over this system now (the
+    // format stays theirs: an older persist's tar is 1)
+    if (cur && id && !id_stale && upgraded) ver_write(ver_format ? ver_format : 1, cur, id);
     ureload_hostname();
     boot_rc();
     return 0;
@@ -1021,6 +1274,12 @@ static int save(int quiet) {
     char *list, *to;
     char host[PATHMAX];
     files = 0;
+    // a walk that found nothing now (survey's): never an empty set saved
+    // over the last as if it were the user's
+    if (wn < MINWALK) {
+        ufprintf(STDERR, "persist: the walk of the tree found %d paths: not saving; the last save stays\n", wn);
+        return 1;
+    }
     to = snap_next();
     if (w_open(to) < 0) { ufprintf(STDERR, "persist: cannot write %s\n", to); return 1; }
     i = 0;
@@ -1063,6 +1322,7 @@ static int save(int quiet) {
     if (w_close() < 0) { ufprintf(STDERR, "persist: writing %s failed\n", to); return 1; }
     kb = (wtotal + 1023) / 1024;
     if (snap_name(to) < 0) { ufprintf(STDERR, "persist: writing %s failed\n", CUR); return 1; }
+    ver_write(FORMAT, to, kept_id());
     // what was saved is the drive's again, but what changed since the
     // survey (its bytes newer than these)
     i = 0;
@@ -1238,6 +1498,12 @@ int main(int argc, char **argv) {
     if (argc > 1 && same(argv[1], "download")) return download(argc, argv, 2);
 
     if (ustarts(me, "sync") && !have_drive()) return 0;
+    // saves are off for this boot (boot's no_saves): say why, and keep the last
+    if (have_drive() && exists(NOSAVE)) {
+        if (argc > 1 && same(argv[1], "-d")) return 0;
+        if ((to = arc_readfile(NOSAVE, &i))) { ufprintf(STDERR, "persist: not saving: %s; the last save stays\n", to); free(to); }
+        return 1;
+    }
     // the daemon is started on every desktop boot: where there is no
     // drive it simply has nothing to do
     if (!have_drive() || !load_base()) {
@@ -1270,7 +1536,7 @@ int main(int argc, char **argv) {
         if (w_open(to) >= 0) {
             memset(chunk, 0, BLOCK * 2);
             w_put(chunk, BLOCK * 2);
-            if (w_close() >= 0 && snap_name(to) >= 0) rc = 0;
+            if (w_close() >= 0 && snap_name(to) >= 0) { rc = 0; ver_write(FORMAT, to, kept_id()); }
         }
         lock_drop();
         if (rc) return 1;

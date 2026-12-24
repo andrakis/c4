@@ -1591,10 +1591,23 @@ C4IX needs c4m's traps and cycle interrupt, so `main` refuses any host whose
    kernel image's segments (libjs's loader says where, `C4IX_IMG_*`), the
    drives, the mailbox, the display, the sound card and the timer. The
    clock's rate (`klog_calibrate`, `console.c`) is the fastest of at least
-   sixteen 1 ms windows, and more until the three fastest agree (a second at
-   most): a host thread that takes the CPU away stops the cycles but not
-   the clock, so it can only make a window slow. It drives the log's
-   stamps and the CPU times `top`, System Monitor and `c4exporter` show.
+   sixteen short windows, and more until the three fastest agree (a second
+   at most): a host thread that takes the CPU away stops the cycles but not
+   the clock, so it can only make a window slow. A window burns cycles in
+   chunks with a read of the clock after each, and takes out the reads'
+   share, measured first from windows of reads alone: a read can cost
+   microseconds (TIME ends the engine's run, and it is a VM exit in
+   VirtualBox and VMware), and timed from reads alone those two came out
+   0.16 and 3.7 MHz. The loop runs before the cycle interrupt is set, so
+   it is faster than a program runs (30-60%: interrupts, the MMU, the
+   engine's checks between instructions). The rate is then learned as the
+   CPUs run (`sched_learn`, `sched.c`): the cycles of each CPU busy nearly
+   all the time between two looks (cpustat's, `/proc/stat`'s), over its
+   ms not napped or parked, once there are two seconds of them, taken
+   when 1/16 or more from the rate before. It drives the log's stamps and
+   the CPU times `top`, System Monitor and `c4exporter` show.
+   `make test-c4pc-clock` checks both in QEMU/KVM; `src/c4pc/clock-test.py`
+   runs the same checks over VirtualBox's or VMware's COM1.
 4. `kmem_init` takes the kernel arena (`sl4b.c`), one block for everything
    the kernel keeps for as long as it runs: slabs, the kernel task's and
    the idle tasks' stacks, the shared libraries' books. It comes first so

@@ -296,7 +296,7 @@ static void m_cpu() {
         }
         p = nextline(p);
     }
-    g_one("c4ix_cpu_cycles_per_second", "gauge", "The CPUs' clock, as the kernel measured it at boot (0: not measured).", cpms * 1000);
+    g_one("c4ix_cpu_cycles_per_second", "gauge", "The CPUs' rate, as the kernel measured it at boot and then learned from busy CPUs (0: not measured).", cpms * 1000);
     g_one("node_context_switches_total", "counter", "Context switches since boot.", kv(st, "ctxt", 0));
     g_one("node_forks_total", "counter", "Tasks made since boot.", kv(st, "created", 0));
     g_one("node_procs_running", "gauge", "Tasks that could run now: running, or ready for a CPU.", kv(st, "running", 0));

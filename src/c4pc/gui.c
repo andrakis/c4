@@ -629,6 +629,29 @@ static void screen_to(gui *g, int n) {
 }
 
 /* ---- the platform's side ---- */
+/* A frame of W x H RGB565 pixels, big-endian (Linux on OpenRISC's ocfb,
+ * pc/hvor1k.c: a display with no machine and no ring), as the canvas,
+ * shown as a framebuffer's flip is: 0, or 1 when nothing changed */
+int gui_put565(gui *g, const u8 *p, int w, int h) {
+  if (w != g->cw || h != g->ch) canvas_new(g, w, h);
+  int changed = 0;
+  for (int y = 0; y < h; y++) {
+    u32 *d = g->back + (size_t)y * w;
+    const u8 *s = p + (size_t)y * w * 2;
+    for (int x = 0; x < w; x++) {
+      u32 v = (u32)s[2 * x] << 8 | s[2 * x + 1];
+      u32 r = v >> 11 & 31, gg = v >> 5 & 63, b = v & 31;
+      u32 rgb = (r << 3 | r >> 2) << 16 | (gg << 2 | gg >> 4) << 8 | (b << 3 | b >> 2);
+      if (d[x] != rgb) { d[x] = rgb; changed = 1; }
+    }
+  }
+  if (!changed) return 1;
+  dirty(g, 0, 0, w, h);
+  g->flips++;
+  g->present_mode = 1;
+  present(g);
+  return 0;
+}
 gui *gui_new(machine *m, int w, int h) {
   gui *g = xmalloc(sizeof *g);
   g->m = m;

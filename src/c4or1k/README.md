@@ -7,7 +7,8 @@ the C4 toolchain: the sources are in the c4lc dialect of C, compiled by c4lc
 into `.c4r` images that run under c4m or c4mp. The same unmodified sources
 also compile with gcc, through a small shim, into a native executable.
 
-Console only: no framebuffer and no keyboard device. The kernel boots from
+Natively, console only: the framebuffer and keyboard (B5) and the disk (B7)
+are there for c4pc's guests, which show and back them. The kernel boots from
 the reset vector, mounts a root filesystem over 9p (virtio-mmio), brings up
 `eth0` with a DHCP lease from a synthetic LAN peer, and reaches a shell on
 the first UART. In boot mode the terminal is put in raw mode, so a typed
@@ -22,6 +23,14 @@ extended filesystem and single-precision floating point; M17 idle detection
 forwarding, and a synthetic DNS responder. The native build boots to the
 shell in about 3–4 seconds (M15 measured 3.6 s, M17 3 s); the best hosted
 configuration took about 13 minutes for the same boot.
+
+Since plan B (2026-12-24, `docs/c4pc-hypervisor.md`, "Linux on OpenRISC
+1000"), the same sources are also compiled into c4pc's kernels, where hv.c
+runs them as a guest (`src/c4pc/pc/hvor1k.c`): B0 named the widths the code
+means (`or1k_word.h`; the native build at `-m32` too), B5 added jor1k's
+framebuffer and keyboard (in `mmio.c`), B6 packed sets of files (bootfs.c
+with `BOOTFS_PACKED`, `mkbootfs.js --packed`), B7 a virtio-blk disk
+(`virtioblk.c`, a second device on `virtio.c`'s transport).
 
 ## Needs: the jorconsole checkout
 
@@ -105,11 +114,12 @@ The test programs are `tests/*.s`, assembled by `tools/asm.py` into
 | `fpu.c`, `fpu.h` | Single-precision floating point (`lf.*`). |
 | `jit.c`, `jit.h` | The JIT: guest code to c4m bytecode, cached by guest physical address. Only in `c4or1k-jit.c4r`. |
 | `mem.c`, `mem.h` | Guest RAM. |
-| `mmio.c`, `mmio.h` | Routes a physical address to a device by its top byte; reports each unimplemented device once. |
+| `mmio.c`, `mmio.h` | Routes a physical address to a device by its top byte; reports each unimplemented device once. Holds jor1k's framebuffer (ocfb, 0x91) and keyboard (0x94). |
 | `uart.c`, `uart.h` | Two 16550-compatible UARTs. The first is the console; the second has no host backing. |
 | `console.c`, `console.h` | Non-blocking stdin polling, raw mode and the `Ctrl-]` escape. |
 | `virtio.c`, `virtio.h` | The virtio-mmio transport. |
 | `virtio9p.c`, `virtio9p.h` | The 9P2000.L server for the root filesystem. |
+| `virtioblk.c`, `virtioblk.h` | virtio-blk at 0x9C000000 (line 11), a host's disk (c4pc's guests' /home); none natively. |
 | `bootfs.c`, `bootfs.h` | The in-memory inode tree loaded from `bootfs.idx`/`bootfs.blob`. |
 | `eth.c`, `eth.h` | The OpenCores ethmac controller. |
 | `net.c`, `net.h` | The synthetic LAN peer: ARP, DHCP, ICMP echo, DNS. |
@@ -120,7 +130,7 @@ The test programs are `tests/*.s`, assembled by `tools/asm.py` into
 | `run-c4or1k.sh` | Puts the terminal in raw mode from outside, then runs `c4m load-c4r.c`. Used by the M3 targets. |
 | `tools/asm.py` | A two-pass OR1000 assembler for the test programs. `tools/asm_m0.py` is M0's original hand-assembler. |
 | `tools/or1k-oracle.js` | Runs a test binary through jor1k's `safecpu.js` and dumps state in `main.c`'s format. |
-| `tools/mkbootfs.js` | Flattens `basefs.json` (and optionally `fs.json`) into `bootfs.idx`/`bootfs.blob`. |
+| `tools/mkbootfs.js` | Flattens `basefs.json` (and optionally `fs.json`) into `bootfs.idx`/`bootfs.blob`; `--packed` gzips each file on its own (c4pc's sets), `--add DEST=SRC` puts a file in. |
 | `tests/` | The M1–M3 test programs. |
 
 ## Hosts

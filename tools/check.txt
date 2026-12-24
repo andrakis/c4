@@ -56,6 +56,7 @@ test-oisc4-nested    hand   broken: oisc4-lc.c4r has MCPY, which plain c4 has no
 test-c4lc            quick
 test-c4lc-land       quick  && and || give an operand's value, not 1
 test-c4lc-uint       quick  an unsigned int made an int: bit 31 its sign at 64 bits too
+test-c4lc-stdc       quick  __STDC__ 1 and __STDC_VERSION__ 199901L from every compiler; an undeclared call refused
 test-c4lc-vla        quick  VLAs, their words given back, and L"..." (c4fc: the wide strings)
 test-c4lc-nsgaps     quick  NetSurf's gaps: designator chains, inner-size VLAs, function-type parameters, trailing attributes, big data
 test-c4lc-opassign   in     of=test-c4lc
@@ -150,6 +151,7 @@ test-dbg-page        hand   the debugger's panel in the page (?debug): a breakpo
 test-libjs-web       hand   a browser on CDP_URL, and a server
 test-quick           hand   what `git diff` touches, for the edits before a merge
 test-lazy-root       in     of=test-libjs
+test-pgup            in     of=test-libjs
 test-persist         full
 known test-persist /^test-persist: (a game saved: doomsav0|\.\.\. reading the save|Doom under C4DOS saves|\.\.\. and in B:|DIR B: lists|FAILED$)/ Doom keeps its saves in .savegame since its port moved; under C4DOS it keeps none
 
@@ -228,6 +230,7 @@ test-c4pc-ssh6       full   needs=kvm,python,ssh with=ports
 test-c4pc-sftp       full   needs=kvm,python,ssh with=ports
 test-c4pc-place      full   needs=kvm,python with=ports
 test-c4pc-view       full   needs=kvm,python with=ports
+test-c4pc-clock      full   needs=kvm,python,e2fsprogs  C4IX's clock rate (klog_calibrate, sched_learn): a program flat out 3 s against the boot's rate, the learned one, cpustat's busy time, the host's clock and sleep; c4pc.elf in QEMU/KVM, then c4pc-host at -hz 200, its default and on the real clock; under a minute
 test-c4pc-nicload    full   needs=kvm,python,m32 with=ports
 test-c4pc-longrtt    full   needs=kvm,python with=ports
 test-c4pc-install    full   needs=kvm,e2fsprogs,python,grub with=ports
@@ -239,6 +242,7 @@ test-pkg-keep        full   needs=e2fsprogs,openssl,python with=pkg
 test-pkg-net         full   needs=net,openssl,python with=pkg,ports
 test-pkg-boot        full   needs=kvm,e2fsprogs,openssl,python,grub with=pkg,ports
 test-pkg-kernel      full   needs=kvm,e2fsprogs,openssl,python,grub with=pkg,ports
+test-pkg-revert      full   needs=kvm,e2fsprogs,python with=pkg,ports
 test-pkg-hist        full   needs=openssl,python,here with=pkg  kept sets: its old base packages come from ~/c4pkgs (PKG_OLD_BASES)
 test-pkgsets         quick  needs=python  tools/pkgsets.py and pkg-publish.sh on sets made up in a scratch directory; seconds
 test-c4si-net        full   needs=kvm,e2fsprogs,openssl,python,grub with=pkg,ports  the installers from an https repository, the CD in

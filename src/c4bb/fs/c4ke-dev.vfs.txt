@@ -46,6 +46,7 @@
 				libc4ix.c: src/c4ix/lib/libc4ix.c
 				c4ix_user.h: src/c4ix/include/c4ix_user.h
 				c4ix_accel.h: src/c4ix/include/c4ix_accel.h
+				c4ix_fmt.h: src/c4ix/include/c4ix_fmt.h
 				vfsload.c: src/c4ix/user/vfsload.c
 		lib/:
 			# u0.h is what a C4KE program is compiled against.

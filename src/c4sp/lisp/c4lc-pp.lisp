@@ -1048,7 +1048,8 @@
 ;; short and long are real types here (M4), so stddef.h must not
 ;; #define them away the way it does for c4cc. __c4_word__: the word's
 ;; bytes, 4 or 8 -- an int's, a long's and a pointer's (libc.h's
-;; LONG_MAX). c4fc's PP-RESET predefines the same; a gcc -E that stands
+;; LONG_MAX). __STDC__ 1 and __STDC_VERSION__ 199901L. c4fc's PP-RESET
+;; predefines the same; a gcc -E that stands
 ;; in for this preprocessor passes __c4_inttypes__ as -D (PREPROC_LC in
 ;; the Makefile).
 (define pp:builtins (lambda ()
@@ -1057,6 +1058,11 @@
 		;; __c4_int32, the exact 32-bit signed type (c4lc-design 14.19),
 		;; which C4IX's stdint.h makes int32_t; c4fc has none
 		(pp:predefine "__c4_int32__=1")
+		;; __STDC__ and __STDC_VERSION__: a C compiler of C99 (c4lc-design
+		;; 14.32), as C4IX's cc said by -D before; without them a port such
+		;; as zlib takes c4lc for a pre-ANSI compiler and #defines const away
+		(pp:predefine "__STDC__=1")
+		(pp:predefine "__STDC_VERSION__=199901L")
 		(pp:predefine (if (= (sys:wordsize) 8) "__c4_word__=8" "__c4_word__=4")))))
 
 ;; -D NAME or -D NAME=VALUE; "!NAME" is -U NAME: the drivers keep -D and

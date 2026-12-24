@@ -24,6 +24,10 @@
 //   c4si --probe          what is here to install onto and from: the disks,
 //                         the system, the components and versions, a line
 //                         each ("@disk ...": below)
+//   c4si --probe-source net|both [--repo URL] [--ca FILE]
+//                         the network check before packages come from the
+//                         internet repository (below, "Sources"): @net lines,
+//                         then the components' sizes from there
 //
 // The engine of both installers (~/gate/plans/plan-installer.md): they
 // ask, write an answers file, and run c4si -a FILE --progress, drawing
@@ -46,6 +50,11 @@
 //   net=nat|bridged                   without default=: the hypervisor's
 //                                     entry it starts, NAT or bridged (-n)
 //   screen=WxH  timeout=S  hostname=NAME  eject=0|1
+//   source=cd|net|both|copy           where the components come from (below)
+//   repo=URL                          the internet repository (source=net,
+//                                     both): https://pkgs.jaithe.dev/ unless said
+//   ca=FILE                           its certificate leads to a root in FILE
+//                                     (a LAN repository with a CA of its own)
 // Components and versions are the system's own lists, in /usr/share/install
 // (components.txt, versions.txt: docs/c4ix-install.md).
 //
@@ -84,6 +93,26 @@
 // every file is copied from the running system, as before there were
 // packages. remove=LIST in an upgrade's answers takes components off the
 // disk, with the packages only.
+//
+// Sources (~/gate/plans/plan-installer.md 2.9). source=cd, the default, is
+// the CD's packages. source=net is the internet repository's (repo=, its
+// INDEX signed and checked: pkg's https by /bin/fetch, docs/c4ix-tls.md),
+// and source=both the CD's and the repository's, the newer of each
+// package (pkg picks it: the CD's where they are the same). A package
+// fetched comes into /var/cache/pkg on the disk and goes once it is
+// installed. Where the newer kernel package comes from the repository, the
+// /boot files it put there stay (c4pc and the kernel the CD has are older).
+// The disk's /etc/pkg.conf then asks the repository first (@repo URL), the
+// CD's line kept. --probe-source is the check a front end runs first: the
+// network card and its address (DHCP's), the repository answering, its
+// INDEX's signature good. It says, a line each:
+//   @net card 0|1             a network card, up
+//   @net addr IP GATEWAY      its address (0.0.0.0: none yet)
+//   @net index N URL          the repository's INDEX: N packages for this word
+//   @net ok                   all good; or @net error TEXT, why not (pkg's
+//                             reason: no route, a refused certificate and
+//                             why, a signature that is not good ...)
+// and after @net ok the components' sizes from that source (@pkgs, @comp).
 //
 // Each file, and each directory, has the mode, owner, group and time it has
 // in the running system (like): /etc/shadow 0600, /root 0700. A symbolic
@@ -163,6 +192,8 @@ static void put32(char *p, int v) { p[0] = v & 255; p[1] = (v >> 8) & 255; p[2] 
 static int get32(char *p) { return (p[0] & 255) + (p[1] & 255) * 256 + (p[2] & 255) * 65536 + (p[3] & 255) * 16777216; }
 // DIR/NAME into TO (a path's room): TO
 static char *join(char *to, char *dir, char *name) { upathjoin(to, PATHW, dir, name); return to; }
+// S into TO, MAX bytes at most with its end: TO
+static char *cpy_to(char *to, char *s, int max) { int k; k = 0; while (s[k] && k < max - 1) { to[k] = s[k]; ++k; } to[k] = 0; return to; }
 
 // ---- what a front end reads (--progress) ----
 static void step(char *name, char *what) {
@@ -491,6 +522,9 @@ static int kept(char *path) {
 // ---- the answers ----
 static char a_remove[1024];
 static int a_copy, c_rm[MAXC];           // source=copy, --copy; the components an upgrade takes off
+enum { SRC_CD = 0, SRC_NET = 1, SRC_BOTH = 2 };
+static int a_src;                        // source=: the CD's packages, the repository's, or both
+static char a_repo[PATHW], a_ca[PATHW];  // repo= (main: the public one), ca=
 static int a_mode, a_swap = 0 - 1, a_sectors = 0 - 1, a_timeout = 5, a_eject;
 static int a_menu = 0 - 1;              // menu=, -m: 0 short, 1 all; -1 not said
 static int a_net = 0 - 1;               // net=, -n: 0 NAT, 1 bridged; -1 not said (as the control runs)
@@ -548,7 +582,16 @@ static int read_answers(char *path) {
             else if (!ustrncmp(p, "hostname=", 9)) val(p + 9, a_hostname, 64);
             else if (!ustrncmp(p, "eject=", 6)) a_eject = uatoi(p + 6);
             else if (!ustrncmp(p, "remove=", 7)) val(p + 7, a_remove, 1024);
-            else if (!ustrncmp(p, "source=", 7)) { val(p + 7, v, 32); a_copy = !ustrcmp(v, "copy"); }
+            else if (!ustrncmp(p, "source=", 7)) {
+                val(p + 7, v, 32);
+                a_copy = !ustrcmp(v, "copy");
+                if (!ustrcmp(v, "net")) a_src = SRC_NET;
+                else if (!ustrcmp(v, "both")) a_src = SRC_BOTH;
+                else if (!ustrcmp(v, "cd") || a_copy) a_src = SRC_CD;
+                else return fail("source= is cd, net, both or copy");
+            }
+            else if (!ustrncmp(p, "repo=", 5)) val(p + 5, a_repo, PATHW);
+            else if (!ustrncmp(p, "ca=", 3)) val(p + 3, a_ca, PATHW);
         }
         while (*p && *p != 10) ++p;
         if (*p) ++p;
@@ -930,12 +973,11 @@ static int copy_tree(char *from, char *to, int top) {
     return 0;
 }
 // ---- the CD's packages (/pkgs on the boot disc) ----
-enum { MAXI = 200, NPKGS = 120 };
+enum { MAXI = 512, NPKGS = 120 };      // stanzas: the CD's and the repository's
 static int bypkg;                      // the components come from them
 static int overlay;                    // copy_tree: only what they have not, and the person's
-static char *ixt;                      // INDEX, cut into words in place
-static int ni, i_kb[MAXI], i_mark[MAXI];
-static char *i_name[MAXI], *i_dep[MAXI], *i_rec[MAXI];
+static int ni, i_kb[MAXI], i_mark[MAXI], i_net[MAXI], i_size[MAXI];
+static char *i_name[MAXI], *i_dep[MAXI], *i_rec[MAXI], *i_ver[MAXI], *i_file[MAXI];
 static char pkg_in[1024], pkg_bad[256];        // pkg's lines as they come, and its first @error
 static int write_file(char *path, char *s, int n);
 static char *svc_line(char *s);
@@ -950,14 +992,28 @@ static int comp_pkg(char *nm) {
     c = 0; while (c < ncomp) { if (c_package[c][0] && !ustrcmp(c_package[c], nm)) return c; ++c; }
     return 0 - 1;
 }
-// INDEX's stanzas for this word (and every word's): how many
-static int load_index() {
-    char path[PATHW], *p, *ln, *v, arch[8];
+// pkg's version order: digits by their number, the rest byte by byte
+static int vercmp(char *a, char *b) {
+    int x, y;
+    while (*a || *b) {
+        if (*a >= '0' && *a <= '9' && *b >= '0' && *b <= '9') {
+            x = 0; while (*a >= '0' && *a <= '9') x = x * 10 + *a++ - '0';
+            y = 0; while (*b >= '0' && *b <= '9') y = y * 10 + *b++ - '0';
+            if (x != y) return x - y;
+        } else {
+            if (*a != *b) return (*a & 255) - (*b & 255);
+            ++a; ++b;
+        }
+    }
+    return 0;
+}
+// the stanzas of the INDEX at PATH for this word (and every word's), added
+// to those there are (NET: the repository's): how many there are then
+static int index_file(char *path, int net) {
+    char *p, *ln, *v, *ixt, arch[8];
     int size, n;
-    ni = 0;
-    join(path, src, "pkgs/INDEX");
-    if (!is_file(path, &size) || size <= 0 || !(ixt = malloc(size + 1))) return 0;
-    if ((n = uslurp(path, ixt, size)) <= 0) return 0;
+    if (!is_file(path, &size) || size <= 0 || !(ixt = malloc(size + 1))) return 0 - 1;
+    if ((n = uslurp(path, ixt, size)) <= 0) return 0 - 1;
     ixt[n] = 0;
     ustrcpy(arch, word == 64 ? "ix64" : "ix32");
     p = ixt;
@@ -970,13 +1026,45 @@ static int load_index() {
         *v = 0; ++v; while (*v == ' ') ++v;
         if (!ustrcmp(ln, "name")) {
             if (ni >= MAXI) return ni;
-            i_name[ni] = v; i_dep[ni] = ""; i_rec[ni] = ""; i_kb[ni] = 0;
+            i_name[ni] = v; i_dep[ni] = ""; i_rec[ni] = ""; i_kb[ni] = 0; i_ver[ni] = ""; i_file[ni] = ""; i_size[ni] = 0; i_net[ni] = net;
             ++ni;
         } else if (!ni) continue;
         else if (!ustrcmp(ln, "arch") && ustrcmp(v, arch) && ustrcmp(v, "all")) i_name[ni - 1] = "";   // the other word's
         else if (!ustrcmp(ln, "depends")) i_dep[ni - 1] = v;
         else if (!ustrcmp(ln, "recommends")) i_rec[ni - 1] = v;
         else if (!ustrcmp(ln, "kb")) i_kb[ni - 1] = uatoi(v);
+        else if (!ustrcmp(ln, "version")) i_ver[ni - 1] = v;
+        else if (!ustrcmp(ln, "file")) i_file[ni - 1] = v;
+        else if (!ustrcmp(ln, "size")) i_size[ni - 1] = uatoi(v);
+    }
+    return ni;
+}
+// where pkg put the repository's INDEX, checked (net_index)
+static char *NETROOT = "/tmp/c4si-net";
+static char *NETINDEX = "/tmp/c4si-net/var/lib/pkg/index/INDEX.0";
+// the source's INDEX (the CD's, the repository's, or both: a package named
+// in both is the newer one, the CD's where they are the same, as pkg takes
+// it): how many stanzas
+static int load_index() {
+    char path[PATHW];
+    int k, j;
+    ni = 0;
+    join(path, src, "pkgs/INDEX");
+    if (a_src != SRC_NET && index_file(path, 0) < 0) return 0;
+    if (a_src != SRC_CD && index_file(NETINDEX, 1) < 0) return 0;
+    k = 0;
+    while (k < ni) {
+        if (i_name[k][0]) {
+            j = k + 1;
+            while (j < ni) {
+                if (!ustrcmp(i_name[j], i_name[k])) {
+                    if (vercmp(i_ver[j], i_ver[k]) > 0) { i_name[k] = ""; break; }
+                    i_name[j] = "";
+                }
+                ++j;
+            }
+        }
+        ++k;
     }
     return ni;
 }
@@ -1003,14 +1091,109 @@ static void mark_pkg(int k) {
 }
 static void mark_comp(int c) { if (c_package[c][0]) mark_pkg(pkg_of(c_package[c])); }
 static void mark_none() { int k; k = 0; while (k < ni) { i_mark[k] = 0; ++k; } }
-// do the boot disc's packages have every component? Then bypkg, and each
-// one's size from them
-static void use_packages() {
+// ---- the internet repository (source=net, both) ----
+// the kernel's network words (NETCTL 0: c4ix_net.h's NI_*)
+enum { SYS_NETCTL = 262, NI_UP = 0, NI_IP = 7, NI_GW = 21, NI_WORDS = 24 };
+static char net_why[320];              // why the repository cannot be used
+static int net_ip, net_gw, net_card;
+static char *ipstr(char *o, int a) {
+    char t[16];
+    int s;
+    s = 24;
+    while (s >= 0) { o = ustpcpy(o, uitoa((a >> s) & 255, t)); if (s) { *o = '.'; ++o; } s = s - 8; }
+    *o = 0;
+    return o;
+}
+// the card and its address: 1 with one, else 0 and net_why. DHCP's lease
+// may come a few seconds into the boot: waited for, up to 15 s
+static int net_up() {
+    int v[NI_WORDS], t;
+    net_card = 0; net_ip = 0; net_gw = 0;
+    t = 0;
+    while (1) {
+        if (ksys(SYS_NETCTL, 0, (int)v, NI_WORDS) < NI_WORDS || !v[NI_UP]) {
+            ustrcpy(net_why, "this PC has no network card C4IX knows (c4pc's: an Intel e1000, or the hypervisor's)");
+            return 0;
+        }
+        net_card = 1;
+        if (v[NI_UP] == 2) { ustrcpy(net_why, "the network card has no link: its cable, or the VM's network adapter, is not connected"); return 0; }
+        net_ip = v[NI_IP]; net_gw = v[NI_GW];
+        // an address is enough: a LAN's repository needs no gateway, and
+        // where the internet's cannot be reached pkg says so (no route)
+        if (net_ip) return 1;
+        if (t >= 30) break;
+        umsleep(500); ++t;
+    }
+    ustrcpy(net_why, "the network card has no address: no DHCP server answered (the VM's network: NAT or bridged)");
+    return 0;
+}
+// the repository's INDEX, fetched and checked by pkg (its signature, the
+// certificate): NETINDEX, and 1; else 0 and net_why (pkg's @error)
+static int net_index() {
+    char *av[12], out[PATHW], *p, *e;
+    int n, id, fd, s1, st;
+    uunlink(NETINDEX);
+    umkdir(NETROOT);
+    join(out, NETROOT, "update.out");
+    uunlink(out);
+    n = 0;
+    av[n++] = "pkg"; av[n++] = "-R"; av[n++] = NETROOT; av[n++] = "--repo"; av[n++] = a_repo;
+    if (a_ca[0]) { av[n++] = "--ca"; av[n++] = a_ca; }
+    av[n++] = "-P"; av[n++] = "update"; av[n] = 0;
+    if ((fd = uopen(out, O_WR + O_CREATE + O_TRUNCATE)) < 0) { ustrcpy(net_why, "/tmp cannot be written"); return 0; }
+    s1 = udup(1); ucloexec(s1, 1);
+    udup2(fd, 1); uclose(fd);
+    id = spawn("/bin/pkg", n, av);
+    udup2(s1, 1); uclose(s1);
+    if (id < 0) { ustrcpy(net_why, "/bin/pkg could not be started"); return 0; }
+    st = uwait(id);
+    net_why[0] = 0;
+    if ((n = uslurp(out, text, 16383)) > 0) {
+        text[n] = 0;
+        p = text;
+        while (*p && !net_why[0]) {
+            e = p; while (*e && *e != 10) ++e;
+            // @error URL TEXT: TEXT, the URL said before it
+            if (!ustrncmp(p, "@error ", 7)) {
+                *e = 0;
+                cpy_to(net_why, p + 7, 300);
+                *e = 10;
+            }
+            p = *e ? e + 1 : e;
+        }
+    }
+    if (st == 0 && is_file(NETINDEX, &n)) return 1;
+    if (!net_why[0]) { ustrcpy(net_why, a_repo); ustrcat(net_why, " gave no INDEX"); }
+    return 0;
+}
+// the network check, as --probe-source and an install from the repository
+// do it: 1, or 0 and net_why
+static int net_check() {
+    if (!net_up()) return 0;
+    if (!net_index()) return 0;
+    return 1;
+}
+
+// do the source's packages (the boot disc's, the repository's) have every
+// component? Then bypkg, and each one's size from them. 0, or (from the
+// repository) 1 and net_why where it cannot be used
+static int use_packages() {
     int c, k;
     bypkg = 0;
-    if (a_copy || !load_index()) return;
+    if (a_copy) return 0;
+    if (a_src != SRC_CD && !net_check()) return 1;
+    if (!load_index()) { if (a_src != SRC_CD) { ustrcpy(net_why, "the repository's INDEX could not be read"); return 1; } return 0; }
     c = 0;
-    while (c < ncomp) { if (!is_yes(c_hidden[c]) && (!c_package[c][0] || pkg_of(c_package[c]) < 0)) return; ++c; }
+    while (c < ncomp) {
+        if (!is_yes(c_hidden[c]) && (!c_package[c][0] || pkg_of(c_package[c]) < 0)) {
+            if (a_src == SRC_CD) return 0;
+            ustrcpy(net_why, "the repository has no package for the component ");
+            ustrcat(net_why, c_name[c]);
+            if (c_package[c][0]) { ustrcat(net_why, " ("); ustrcat(net_why, c_package[c]); ustrcat(net_why, ")"); }
+            return 1;
+        }
+        ++c;
+    }
     c = 0;
     while (c < ncomp) {
         c_kb[c] = 0; c_files[c] = 0;
@@ -1021,6 +1204,7 @@ static void use_packages() {
         ++c;
     }
     bypkg = 1;
+    return 0;
 }
 // NAME.EXT of the disk's package records, into O: their place, or where a
 // disk of before 2026-12-16 has them
@@ -1073,15 +1257,33 @@ static int pkg_need() {
     }
     return (need > 0 ? need : 0) + most;
 }
+// the downloaded package NAME (the repository's) taken off the disk's
+// /var/cache/pkg once it is installed: the disk needs room for one at a time
+static void uncache(char *name) {
+    char path[PATHW], *b;
+    int k;
+    if ((k = pkg_of(name)) < 0 || !i_net[k] || !i_file[k][0]) return;
+    b = i_file[k] + ustrlen(i_file[k]);
+    while (b > i_file[k] && b[0 - 1] != '/') --b;
+    join(path, "/mnt/install/var/cache/pkg", b);
+    uunlink(path);
+}
 // pkg CMD (install, remove) on the disk with the packages marked, its @
-// lines read through a pipe and said as c4si's own. 0, or 1
+// lines read through a pipe and said as c4si's own. Each the repository
+// fetches (@fetch NAME BYTES, pkg's, before it) counts in the progress as
+// it comes. 0, or 1
 static int pkg_run(char *cmd, char *repo) {
     char *in, *bad;
-    char *av[NPKGS + 10], *p, t[PATHW];
-    int n, k, c, id, p2[2], s1, got, len, i, total, off;
+    char *av[NPKGS + 16], *p, t[PATHW];
+    int n, k, c, id, p2[2], s1, got, len, i, total, off, dl_all, dl_done, dl_now, pk;
     in = pkg_in; bad = pkg_bad;
     n = 0;
-    av[n++] = "pkg"; av[n++] = "-R"; av[n++] = "/mnt/install"; av[n++] = "--repo"; av[n++] = repo; av[n++] = "-P";
+    av[n++] = "pkg"; av[n++] = "-R"; av[n++] = "/mnt/install";
+    // the CD's first: where both have a package at the same version, pkg
+    // takes the first's
+    if (a_src != SRC_NET) { av[n++] = "--repo"; av[n++] = repo; }
+    if (a_src != SRC_CD) { av[n++] = "--repo"; av[n++] = a_repo; if (a_ca[0]) { av[n++] = "--ca"; av[n++] = a_ca; } }
+    av[n++] = "-P";
     off = !ustrcmp(cmd, "remove");
     av[n++] = cmd;
     i = n;
@@ -1104,6 +1306,9 @@ static int pkg_run(char *cmd, char *repo) {
     udup2(s1, 1); uclose(s1);
     if (id < 0) { uclose(p2[0]); return fail("/bin/pkg could not be started"); }
     bad[0] = 0; total = 0;
+    // what is fetched: the marked packages the repository has newer
+    dl_all = 0; dl_done = 0; dl_now = 0; pk = 0;
+    if (!off) { k = 0; while (k < ni) { if (i_mark[k] && i_net[k]) dl_all = dl_all + (i_size[k] + 1023) / 1024; ++k; } }
     len = 0;
     while ((got = uread(p2[0], in + len, 1023 - len)) > 0) {
         len = len + got;
@@ -1111,15 +1316,28 @@ static int pkg_run(char *cmd, char *repo) {
             i = 0; while (i < len && in[i] != 10) ++i;
             if (i == len && len < 1023) break;
             in[i] = 0;
-            if (!ustrncmp(in, "@pkg ", 5)) {
+            if (!ustrncmp(in, "@fetch ", 7)) {
+                // @fetch NAME BYTES: the repository's package coming
+                p = in + 7; k = 0; while (p[k] && p[k] != ' ' && k < PATHW - 1) { t[k] = p[k]; ++k; }
+                t[k] = 0;
+                dl_done = dl_done + dl_now;
+                dl_now = (uatoi(p + k) + 1023) / 1024;
+                if (!progress) uprintf("c4si:   fetching %s (%d KB)\n", t, dl_now);
+                else uprintf("@fetch %s %d\n", t, dl_now);
+            } else if (!ustrncmp(in, "@done ", 6)) {
+                if (!off) uncache(in + 6);
+            } else if (!ustrncmp(in, "@pkg ", 5)) {
                 p = in + 5; k = 0; while (p[k] && p[k] != ' ' && k < PATHW - 1) { t[k] = p[k]; ++k; }
                 t[k] = 0;
+                // what was fetched is in: counted
+                dl_done = dl_done + dl_now; dl_now = 0;
+                kb_done = pk + dl_done;
                 if (!progress) uprintf("c4si:   %s%s\n", ustrcmp(cmd, "remove") ? "" : "removing ", t);
                 else if ((c = comp_pkg(t)) >= 0 && ustrcmp(cmd, "remove")) { cur_comp = c; uprintf("@comp %s %d\n", c_name[c], c_kb[c]); }
             } else if (!ustrncmp(in, "@progress ", 10)) {
-                p = in + 10; kb_done = uatoi(p);
+                p = in + 10; pk = uatoi(p); kb_done = pk + dl_done;
                 while (*p && *p != ' ') ++p; if (*p) ++p;
-                if (!total) { total = uatoi(p); kb_all = total + 8192; }
+                if (!total) { total = uatoi(p); kb_all = total + dl_all + 8192; }
                 while (*p && *p != ' ') ++p; if (*p) ++p;
                 ++n_files;
                 said(p);
@@ -1153,6 +1371,36 @@ static void rc_removed() {
         p = *q ? q + 1 : q;
     }
     write_file("/mnt/install/etc/rc", buf, o - buf);
+}
+// is /boot/NAME on the disk the kernel package's, and that package the
+// repository's (newer than the CD's): c4pc and the kernel stay as it put them
+static int net_kernel(char *name) {
+    char path[PATHW], want[PATHW], *p;
+    int k, n, size;
+    if (!bypkg || a_src == SRC_CD) return 0;
+    k = pkg_of(word == 64 ? "kernel-64" : "kernel-32");
+    if (k < 0 || !i_net[k]) return 0;
+    join(path, "/mnt/install/boot", name);
+    if (!is_file(path, &size)) return 0;
+    // the disk's kernel is the repository's version: its record says
+    rec_path(path, i_name[k], ".pkg");
+    if ((n = uslurp(path, text, 16383)) <= 0) return 0;
+    text[n] = 0;
+    p = text;
+    while (*p && ustrncmp(p, "version: ", 9)) { while (*p && *p != 10) ++p; if (*p) ++p; }
+    if (!*p || !line_is(p + 9, i_ver[k])) return 0;
+    rec_path(path, i_name[k], ".files");
+    if ((n = uslurp(path, text, 16383)) <= 0) return 0;
+    text[n] = 0;
+    join(want, "/boot", name);
+    n = ustrlen(want);
+    p = text;
+    while (*p) {
+        if (!ustrncmp(p, want, n) && (p[n] == ' ' || p[n] == 10 || !p[n])) return 1;
+        while (*p && *p != 10) ++p;
+        if (*p) ++p;
+    }
+    return 0;
 }
 // the components onto the disk from the packages, and those an upgrade
 // takes off: one that was copied there is installed first, so that its
@@ -1219,11 +1467,14 @@ static int named(char *list, char *name) {
     return 0;
 }
 // the boot disc's /boot file NAME to the new disk's /boot, once. 0, or -1
+static int net_kernel(char *name);
 static int boot_file(char *name) {
     char from[PATHW], to[PATHW];
     if (named(boot_done, name) || ustrlen(boot_done) + ustrlen(name) + 2 >= 2048) return 0;
     ustrcat(boot_done, name); ustrcat(boot_done, "\n");
     join(to, "/mnt/install/boot", name);
+    // the repository's kernel package put it there, newer than the CD's
+    if (net_kernel(name)) { if (!progress) uprintf("c4si:   /boot/%s (the repository's kernel package)\n", name); return 0; }
     join(from, src, "boot");
     join(from, from, name);
     if (copy_one(from, to) < 0) return 0 - 1;
@@ -1576,6 +1827,46 @@ static int guest_pkgconf(int cd) {
     return line_is(p, PUBREPO);
 }
 
+// installed from the repository (source=net, both): the disk's
+// /etc/pkg.conf asks it first, the CD's line and the rest kept, so that
+// pkg upgrade finds it; with ca=, that CA (copied to /etc/pkg/repo-ca.crt)
+// is the one its certificate must lead to. 1 when it is the first now
+static int src_pkgconf() {
+    char *p, *q, *o, want[PATHW + 8], cal[64];
+    int n, put;
+    if (a_src == SRC_CD) return 0;
+    ustrcpy(want, "repo "); ustrcat(want, a_repo);
+    if ((n = uslurp("/mnt/install/etc/pkg.conf", text, sizeof text - 1)) < 0) n = 0;
+    text[n] = 0;
+    cal[0] = 0;
+    if (a_ca[0]) {
+        umkdir("/mnt/install/etc/pkg");
+        if (copy_one(a_ca, "/mnt/install/etc/pkg/repo-ca.crt") < 0) warn("ca= could not be copied to /etc/pkg/repo-ca.crt: pkg on the disk does not trust the repository's certificate");
+        else ustrcpy(cal, "ca /etc/pkg/repo-ca.crt");
+    }
+    o = buf; put = 0; p = text;
+    while (*p) {
+        q = p; while (*q && *q != 10) ++q;
+        // the repository's line, and a ca line, go where the first repo line was
+        if (!put && (!ustrncmp(p, "repo ", 5) || !ustrncmp(p, "ca ", 3))) {
+            o = ustpcpy(o, "# the repository C4IX was installed from (c4si)\n");
+            o = ustpcpy(o, want); *o = 10; ++o;
+            if (cal[0]) { o = ustpcpy(o, cal); *o = 10; ++o; }
+            put = 1;
+        }
+        // ... and not again where it had them
+        if (line_is(p, want) || (cal[0] && !ustrncmp(p, "ca ", 3))) { p = *q ? q + 1 : q; continue; }
+        while (p < q) { *o = *p; ++o; ++p; }
+        if (*p) { *o = 10; ++o; ++p; }
+    }
+    if (!put) {
+        o = ustpcpy(o, "# the repository C4IX was installed from (c4si)\n");
+        o = ustpcpy(o, want); *o = 10; ++o;
+        if (cal[0]) { o = ustpcpy(o, cal); *o = 10; ++o; }
+    }
+    *o = 0;
+    return write_file("/mnt/install/etc/pkg.conf", buf, o - buf) >= 0;
+}
 // the system onto DEV1, mounted at /mnt/install: / as it is, but /proc,
 // /tmp and /mnt, and the components left out; /boot, the menu, and the
 // hypervisor's systems where its versions are chosen. 0, or 1
@@ -1638,6 +1929,7 @@ static int put_system1(char *disk, int d, int p1, char *dev1, int guest) {
     if (a_hostname[0]) { k = ustrlen(a_hostname); a_hostname[k] = 10; write_file("/mnt/install/etc/hostname", a_hostname, k + 1); a_hostname[k] = 0; }
     if (write_conf(disk) < 0) warn("/etc/install.conf could not be written");
     repo = guest && guest_pkgconf(boot_disc());
+    if (bypkg && src_pkgconf()) repo = 2;
     if (!bypkg) write_records();
     step("finish", "writing everything out");
     ksys(SYS_SYNC, 0, 0, 0);
@@ -1657,7 +1949,7 @@ static int put_system1(char *disk, int d, int p1, char *dev1, int guest) {
         asked = *(int *)R_RES >= 0;
         if (progress) uprintf("@boots %s\n", asked ? "disk" : "ask");
     } else if (guest && progress) uprintf("@boots other\n");
-    if (repo && progress) uprintf("@repo %s\n", PUBREPO + 5);
+    if (repo && progress) uprintf("@repo %s\n", repo == 2 ? a_repo : PUBREPO + 5);
     if (progress) { uprintf("@done %d %d %s\n", kb_done, n_files, disk); return 0; }
     uprintf("\n");
     if (upgrade) uprintf("  c4si: upgraded: %d files written, %d directories, %d MB; your own files as they were", n_files, n_dirs, kb_done / 1024);
@@ -1677,7 +1969,7 @@ static int put_system1(char *disk, int d, int p1, char *dev1, int guest) {
         uprintf(".\n  C4IX boots from %s now: take the CD out (or boot from the disk first,\n", disk);
         uprintf("  the VM's BIOS settings) and reboot. / is %s's: every change is kept.\n", dev1);
     }
-    if (repo) uprintf("  Packages: pkg asks %s first (/etc/pkg.conf).\n", PUBREPO + 5);
+    if (repo) uprintf("  Packages: pkg asks %s first (/etc/pkg.conf).\n", repo == 2 ? a_repo : PUBREPO + 5);
     uprintf("\n");
     return 0;
 }
@@ -1902,13 +2194,32 @@ static int probe() {
     return 0;
 }
 
+// --probe-source net|both: the network check (above, "Sources"), then the
+// components' sizes from that source. 0, or 1 where it cannot be used
+static int probe_source() {
+    char a[16], g[16];
+    int k, n, up;
+    up = net_up();
+    uprintf("@net card %d\n", net_card);
+    ipstr(a, net_ip); ipstr(g, net_gw);
+    uprintf("@net addr %s %s\n", a, g);
+    if (!up) { uprintf("@net error %s\n", net_why); return 1; }
+    if (a_src == SRC_BOTH && !boot_disc()) { uprintf("@net error c4pc's boot disc (the CD) is not in a drive: both needs its packages\n"); return 1; }
+    if (use_packages() || !bypkg) { uprintf("@net error %s\n", net_why[0] ? net_why : "the packages do not have every component"); return 1; }
+    n = 0; k = 0; while (k < ni) { if (i_net[k] && i_name[k][0]) ++n; ++k; }
+    uprintf("@net index %d %s\n", n, a_repo);
+    uprintf("@net ok\n@pkgs 1\n");
+    k = 0; while (k < ncomp) { if (!is_yes(c_hidden[k])) uprintf("@comp %s %d %d\n", c_name[k], c_kb[k], c_files[k]); ++k; }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     char *disk, *p, *ans, dev1[8], model[64];
-    int k, yes, d, sectors, ro, p1, n, coresz, i, store, swmb, guest, hvdef, probing, sw;
+    int k, yes, d, sectors, ro, p1, n, coresz, i, store, swmb, guest, hvdef, probing, sw, probe_src;
     if (!uroot("c4si", "install C4IX on a disk")) return 1;
     if (__c4_info() & C4I_MMU) uioperm(UIOPERM_DEV);
     word = sizeof(int) * 8;
-    yes = 0; disk = "hd0"; swmb = 0 - 1; ans = 0; probing = 0;
+    yes = 0; disk = "hd0"; swmb = 0 - 1; ans = 0; probing = 0; probe_src = 0;
     // the hypervisor's: a guest of it, or its control machine (VM 0)
     guest = (__c4_info() & C4I_HVG) != 0;
     hvdef = (__c4_info() & C4I_HV) != 0;
@@ -1924,6 +2235,9 @@ int main(int argc, char **argv) {
         else if (!ustrcmp(argv[k], "--progress")) progress = 1;
         else if (!ustrcmp(argv[k], "--dry-run")) dry = 1;
         else if (!ustrcmp(argv[k], "--probe")) probing = 1;
+        else if (!ustrcmp(argv[k], "--probe-source") && k + 1 < argc && (!ustrcmp(argv[k + 1], "net") || !ustrcmp(argv[k + 1], "both"))) { ++k; probe_src = 1; a_src = !ustrcmp(argv[k], "net") ? SRC_NET : SRC_BOTH; }
+        else if (!ustrcmp(argv[k], "--repo") && k + 1 < argc) { ++k; cpy_to(a_repo, argv[k], PATHW); }
+        else if (!ustrcmp(argv[k], "--ca") && k + 1 < argc) { ++k; cpy_to(a_ca, argv[k], PATHW); }
         else if (!ustrcmp(argv[k], "--copy")) a_copy = 1;
         else if (argv[k][0] == 'h' && argv[k][1] == 'd' && argv[k][2] >= '0' && argv[k][2] <= '7' && !argv[k][3]) disk = argv[k];
         else {
@@ -1933,14 +2247,17 @@ int main(int argc, char **argv) {
                              "       c4si -u [-y] [-h] [-m short|all] [hdN]   (upgrade an installed C4IX: your files kept, nothing erased)\n"
                              "       c4si -a ANSWERS [--progress] [--dry-run]   (as the installers do: src/c4ix/user/c4si.c says how)\n"
                              "       c4si --probe\n"
+                             "       c4si --probe-source net|both [--repo URL] [--ca FILE]   (the network check before the internet repository)\n"
                              "  c4si is the C4 System Installer; setup is its text front end. install is Busybox's, as on Linux.\n");
             return 1;
         }
         ++k;
     }
     ustrcpy(src, "/mnt/c4pc");
+    if (!a_repo[0]) ustrcpy(a_repo, PUBREPO + 5);
     if (!load_lists()) return fail("/usr/share/install has not this system's lists (components.txt, versions.txt)");
     if (probing) return probe();
+    if (probe_src) return probe_source();
     // the answers: the disk, what and how
     if (ans) {
         answered = 1; yes = 1;
@@ -1980,7 +2297,16 @@ int main(int argc, char **argv) {
     }
     if (guest) { hvdef = 0; swmb = 0; }       // the hypervisor boots it: no GRUB, no CD; no swap of the PC's
     else if (!boot_disc()) return fail("c4pc's boot disc (the CD it booted from) is not in a drive: boot from it to install");
-    if (!guest) use_packages();
+    // a guest has no CD: the repository alone, where it is asked for
+    if (guest && a_src == SRC_BOTH && !boot_disc()) a_src = SRC_NET;
+    if (!guest || a_src == SRC_NET) {
+        if (use_packages()) {
+            ustrcpy(line, "the repository cannot be used: ");
+            n = ustrlen(line); cpy_to(line + n, net_why, PATHW - n);
+            return fail(line);
+        }
+        if (a_src != SRC_CD && !bypkg) return fail("the repository cannot be used: its packages do not have every component");
+    }
     if (!bypkg) {
         wait_unpack();
         k = 0; while (k < ncomp) { c_kb[k] = 0; c_files[k] = 0; ++k; }

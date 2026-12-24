@@ -952,8 +952,15 @@ int main(int argc, char **argv) {
      * blocking, and naps when idle) never stops for input, so its keys are
      * taken here, between runs, whatever stopped it */
     if (inter && r != STOP_INPUT && !m->rx_eof) {
+      /* when the machine naps at an empty keyboard, wait for the rest of its
+       * nap on the real clock (as the piped path does), so a key typed at a
+       * raw-keyboard prompt (a login password) is caught, not missed by a
+       * 0-timeout poll that runs once a nap. */
+      int kw = (r == STOP_SLEEP && m->rx_starved && !kbd_pending(m) && !(m->smp && m->smp->par))
+               ? (m->nap_ms < 100 ? (int)m->nap_ms : 100) : 0;
+      m->rx_starved = 0;
       struct pollfd pf = { 0, POLLIN, 0 };
-      if (poll(&pf, 1, 0) > 0 && (pf.revents & (POLLIN | POLLHUP))) keys_in(m);
+      if (poll(&pf, 1, kw) > 0 && (pf.revents & (POLLIN | POLLHUP))) keys_in(m);
     }
     /* ... and piped stdin's, as they come. A machine napping at an empty
      * keyboard (it looked, and found none) waits here for the rest of its

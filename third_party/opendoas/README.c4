@@ -25,6 +25,13 @@ parse.c is generated from parse.y once, with byacc, and committed (as
 Dropbear commits its generated sources):
 
     byacc -d -o parse.c parse.y
+    sed -i 's|^#line \([0-9]*\) "parse\.\([cy]\)"$|#line \1 "third_party/opendoas/parse.\2"|' parse.c
+
+The sed names parse.y and parse.c in byacc's #line directives from the
+repository's root, where tools/doas-build.sh runs the compiler: under -g
+the source map records them as named, and the code engine's importer
+(tools/ce, test-ce-import) looks for them there.  Named bare, as byacc
+writes them, the map's parse.y is a file nobody can find.
 
 What is C4IX's here
 -------------------

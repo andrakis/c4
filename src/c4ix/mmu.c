@@ -1708,7 +1708,7 @@ void mmu_fault(struct task *t, int va) {
     struct urgn *r;
     struct task *root;
     int *e, *u, *d;
-    int k;
+    int k, n;
     info = *(int *)MMU_FINFO;
     pc = *(int *)MMU_FPC;
     // A device's use of a block of its own that is not one run of memory
@@ -1727,6 +1727,13 @@ void mmu_fault(struct task *t, int va) {
     // brought back, as for the task)
     if (r && r->map && (r->owner == root || r->map == 2) && !((info & MMU_FK_DMA) && (info & MMU_FK_PRESENT))) {
         if ((k = mmu_mapfault(t, r, va, info)) > 0) return;
+        // no frame, and nothing could go out for one (swap full): shared
+        // file maps' clean pages given back now (mm_shednow), and again --
+        // for the task's own touch, at its trap's start; not a device's,
+        // which may come in the middle of a call
+        n = 0;
+        while (k < 0 && !(info & MMU_FK_DMA) && n < 4 && mm_shednow() > 0) { k = mmu_mapfault(t, r, va, info); ++n; }
+        if (k > 0) return;
         if (k < 0) {
             kprintf("c4ix: task %d (%s): no memory for its map's page at 0x%08x; killed\n", t->id, t->name, va);
             t->killsig = C4IX_SIGSEGV;
@@ -1741,6 +1748,8 @@ void mmu_fault(struct task *t, int va) {
     // putting out what else could go, the task cannot go on.
     if (r && r->owner == root && !r->kd && mmu_isout(va)) {
         k = mmu_bringin(r, va);
+        n = 0;
+        while (!k && !(info & MMU_FK_DMA) && n < 4 && mm_shednow() > 0) { k = mmu_bringin(r, va); ++n; }
         if (k) return;
         kprintf("c4ix: task %d (%s): its memory at 0x%08x is on swap, and there is no room for it; killed\n",
             t->id, t->name, va);
@@ -2443,7 +2452,7 @@ static int mmu_mapin(struct task *t, struct urgn *r, int va, int fl, int *d) {
         if (!(u = mmu_pte_out(r->dir, va))) return 0;
         if (!(f = *u & ~(MMU_PAGE - 1))) {
             if (!(f = mmu_fget(va, va, 1))) return 0;
-            mm_pgfill(t, va, (char *)f);
+            if (!mm_pgfill(t, va, (char *)f)) { mmu_fput(f); return 0; }
             u = mmu_pte(r->dir, va, 0);
         }
         *u = fl ? f | fl | PTE_A : f;
@@ -2460,7 +2469,9 @@ static int mmu_mapin(struct task *t, struct urgn *r, int va, int fl, int *d) {
     e = mmu_pte(mmu_kdir, va, 0);
     if (!(*e & (PTE_P | PTE_SWAP))) {
         if (!(f = mmu_fget(va, va, 1))) return 0;
-        mm_pgfill(t, va, (char *)f);
+        // (the file not read: no memory to read it through, or the disk's
+        // refusal; the page not had, as with no frame)
+        if (!mm_pgfill(t, va, (char *)f)) { mmu_fput(f); return 0; }
         e = mmu_pte(mmu_kdir, va, 0);
         *e = f | PTE_P | PTE_U | PTE_W | (*e & PTE_ALIAS);
     }

@@ -472,23 +472,35 @@ static void trunc_blocks(struct e2fs *fs, char *ib, int from) {
 
 // ---- reading and writing a file's bytes ----
 
-static int ext2_read_via(struct e2fs *fs, int ino, char *ib, char *buf, c4off pos, int len, char *blk);
+static int ext2_read_via(struct e2fs *fs, int ino, char *ib, char *buf, c4off pos, int len, char *blk, int cap);
 // LEN bytes of inode INO from POS into BUF; the count, -1 where the disk
 // refused, or -12 (ENOMEM) with no memory to read it through. BUF may be a
 // user task's (a read, under the MMU: its address is not memory's), so the
 // disk is read into the kernel's own buffer, a run of up to 16 blocks at a
-// time, and copied from there
+// time, and copied from there. That buffer is what LEN needs, to 128 KB, or
+// less where the kernel has not so much in one piece -- half, and half
+// again, down to one block, as ext2_pwrite's. It was 128 KB for every read:
+// a map's page, 4 KB read at its fault (mmap.c mm_pgfill), went unread for
+// want of 128 KB in one run when swap was full (test-c4ix-mmapswap, 64 bits,
+// 2 processors, 2026-12-24), and the map had zeros there.
 int ext2_read(struct e2fs *fs, int ino, char *buf, c4off pos, int len) {
     char ib[256];
     char *blk;
-    int k;
+    int k, cap;
     if (iget(fs, ino, ib) < 0) return 0 - 1;
-    if (!(blk = vfs_malloc(E2_RUN_BYTES))) return 0 - 12;
-    k = ext2_read_via(fs, ino, ib, buf, pos, len, blk);
+    cap = E2_RUN_BYTES;
+    if (len >= 0 && len < cap) cap = (len + fs->bsize - 1) / fs->bsize * fs->bsize;
+    if (cap < fs->bsize) cap = fs->bsize;
+    while (!(blk = vfs_malloc(cap))) {
+        if (cap <= fs->bsize) return 0 - 12;
+        cap = cap / 2;
+        if (cap < fs->bsize) cap = fs->bsize;
+    }
+    k = ext2_read_via(fs, ino, ib, buf, pos, len, blk, cap);
     free(blk);
     return k;
 }
-static int ext2_read_via(struct e2fs *fs, int ino, char *ib, char *buf, c4off pos, int len, char *blk) {
+static int ext2_read_via(struct e2fs *fs, int ino, char *ib, char *buf, c4off pos, int len, char *blk, int cap) {
     c4off size;
     int done, lbn, off, n, b, run, b0;
     size = i_fsize(ib);
@@ -514,7 +526,7 @@ static int ext2_read_via(struct e2fs *fs, int ino, char *ib, char *buf, c4off po
             // whole blocks: a run of adjacent ones, read at once
             run = 1;
             b0 = b;
-            while (run < E2_RUN_BYTES / fs->bsize && done + (run + 1) * fs->bsize <= len && bmap(fs, ino, ib, lbn + run, 0) == b0 + run) ++run;
+            while (run < cap / fs->bsize && done + (run + 1) * fs->bsize <= len && bmap(fs, ino, ib, lbn + run, 0) == b0 + run) ++run;
             if (bread_to(fs, b0, run, blk) < 0) return 0 - 1;
             memcpy(buf + done, blk, run * fs->bsize);
             done = done + run * fs->bsize;

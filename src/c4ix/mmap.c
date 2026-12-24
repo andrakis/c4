@@ -848,25 +848,31 @@ int mm_pgflags(struct task *t, int va) {
 }
 // ... its first use: the frame F filled, zeros or the file's bytes, and its
 // sum taken, where it is to be written back. (The file is read here, at the
-// fault, with the kernel lock held: plan-mmap.md's risk 2.)
-void mm_pgfill(struct task *t, int va, char *f) {
+// fault, with the kernel lock held: plan-mmap.md's risk 2.) 0 where the file
+// could not be read: the page is not to be had (mmu_mapin gives the frame
+// back), not to be zeros with a sum that calls them the file's
+int mm_pgfill(struct task *t, int va, char *f) {
     struct mblk *o;
     struct umap *m;
     c4off at, end;
     int k;
     memset(f, 0, MM_PAGE);
     if ((o = mm_objat(va))) { m = o->whole; if (o->vn) ++mm_reads; }
-    else if (!(m = mm_at(t, va))) return;
+    else if (!(m = mm_at(t, va))) return 1;
     if (m->f) {
         at = m->off + (va - m->addr);
         end = VN_END(m->f->vn);
         if (at < end) {
             k = end - at < MM_PAGE ? (int)(end - at) : MM_PAGE;
-            if (vfs_pread(m->f->vn, f, at, k) < 0)
-                klog("mmap: a map's page at 0x%08x could not be read from its file\n", va);
+            if (vfs_pread(m->f->vn, f, at, k) < 0) {
+                klog("mmap: a map's page at 0x%08x could not be read from its file%s\n", va,
+                    vfs_preaderr() == 12 ? ": no memory to read it through" : "");
+                return 0;
+            }
         }
     }
     if (m->b->sum) m->b->sum[(va - m->b->base) / MM_PAGE] = mm_sum((int *)f);
+    return 1;
 }
 // An object's page at VA going out from frame F (mmu_objout): whether it is
 // as its sum says, so that write-back need not bring it back to look
@@ -901,18 +907,18 @@ int mm_pgclean(int va, char *f) {
 // objects' pages, MM_SHED of them dropped a time at most; a page used since
 // it last passed is passed over (mmu_objdrop); 4 * MM_SHED pages looked at a
 // time at most, so that a look costs a few tens of thousands of instructions.
-int mm_shedding, mm_shedwhen, mm_drops, mm_reads;
-void mm_shed(int now) {
+int mm_shedding, mm_shedwhen, mm_drops, mm_reads, mm_faultdrops;
+// Up to MAX of the objects' clean pages dropped, LOOK looked at at most, from
+// where the hand is: how many went
+static int mm_shedsome(int max, int look) {
     struct mblk *o, *x;
     int n, seen, a;
-    mm_shedwhen = now;
-    if (!mmu_swapshort()) return;
     n = 0; seen = 0;
     o = mm_shedo;
     // (the hand's object still there, or the first)
     if (o) { x = mm_objs; while (x && x != o) x = x->onext; if (!x) { o = 0; mm_shedk = 0; } }
     if (!o) { o = mm_objs; mm_shedk = 0; }
-    while (o && n < MM_SHED && seen < 4 * MM_SHED) {
+    while (o && n < max && seen < look) {
         if (!o->vn || !o->sum || mm_shedk >= o->npages) {
             o = o->onext ? o->onext : mm_objs;
             mm_shedk = 0;
@@ -925,6 +931,32 @@ void mm_shed(int now) {
         if (mmu_mapstate(0, a) == 1 && mmu_objdrop(a)) { ++n; ++mm_drops; }
     }
     mm_shedo = o;
+    return n;
+}
+void mm_shed(int now) {
+    mm_shedwhen = now;
+    if (mmu_swapshort()) mm_shedsome(MM_SHED, 4 * MM_SHED);
+}
+// ... and now, for a task's page fault that found no frame, with swap so full
+// that nothing could go out to make one (mmu_fault): MM_SHED of them, the hand
+// going round every object's pages twice at most (a page used since it last
+// passed is passed over the first time, its bit cleared). From the same place
+// as mm_shed: a trap's start, from user mode, with the kernel lock. mm_shed's
+// pace -- MM_SHED each MM_SHED_MS, so that its looks cost little -- is the
+// machine's clock's, and nothing paces a task reading through a map: one that
+// read faster than that filled swap and was killed, "no memory for its map's
+// page" (test-c4ix-mmapswap, 64 bits, 2 processors; 10 of 12 runs with both
+// held to one of talos's processors, 2026-12-24). How many went
+int mm_shednow() {
+    struct mblk *o;
+    int all, n;
+    all = 0;
+    o = mm_objs;
+    while (o) { if (o->vn && o->sum) all = all + o->npages + 1; else ++all; o = o->onext; }
+    if (!all) return 0;
+    n = mm_shedsome(MM_SHED, 2 * all);
+    mm_faultdrops = mm_faultdrops + n;
+    return n;
 }
 
 // before a fork (under the window): every page of T's maps of files made, as

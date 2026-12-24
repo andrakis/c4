@@ -154,6 +154,14 @@ pkg asks for the restart only where `/boot/loader` is, which `c4ix-pi init`
 makes. A system set up before 2026-12-17 needs the new `c4ix-pi` script and,
 once, `echo c4ix-pi > /boot/loader`.
 
+Before each start the script also takes two lines out of C4IX's
+`/etc/rc`, where they are: `mkdir /var/lib` and `ln -s /etc/pkg/records
+/var/lib/pkg`. A Pi set up before c4pc 0569da40 (2026-12-17) had them,
+for the package records of a `/var` in memory. A kernel since then keeps
+the disk's `/var` after boot, where that link would sit in pkg's own
+`/var/lib/pkg` (its INDEX). The rest of `/etc/rc` is kept, its mode and
+owner too, and `c4ix.log` says so once.
+
 ## A new program or library inside it
 
 `c4ix-pi update` replaces what is outside `root.img`. Programs and

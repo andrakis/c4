@@ -42,8 +42,10 @@
 //                                     what they depend on come too
 //   services=NAME...                  servers on at boot: sshd c4exporter
 //                                     ftpserver httpd ce
-//   versions=ID...                    the GRUB menu's entries, in order
-//   menu=short|all                    without versions=: short, the one it
+//   versions=ID...                    the GRUB menu's entries, in order;
+//                                     one of the other word's puts that
+//                                     system beside this one (partition 3)
+//   menu=short|all                   without versions=: short, the one it
 //                                     starts and the recovery entry (the
 //                                     default); all, every one offered
 //   default=ID                        the one it starts
@@ -70,8 +72,10 @@
 // FLAGS a comma list of rw/ro, busy (mounted), store (persist's, given up
 // when installed onto), parts=N; SYSTEM none, c4ix32, c4ix64 or other (a
 // partition table c4si did not make); MODEL the rest of the line. Then
-// @comp NAME KB FILES and @version ID OK (0: needs long mode, not here).
-// After a C4IX disk's @disk line, its /etc/install.conf, where it has one:
+// @comp NAME KB FILES and @version ID OK (0: needs long mode, not here);
+// then, where the other word's system can go beside (two systems), @other
+// WORD KB (its base's KB) and its @version lines. --dry-run's @plan line
+// ends "p3 MB kb3 KB word3 WORD" with two. After a C4IX disk's @disk line, its /etc/install.conf, where it has one:
 // "@had NAME KEY=VALUE" a line (setup offers an upgrade with them).
 //
 // c4si -u (docs/c4ix-install.md, "Upgrading"): no partitioning, no
@@ -152,9 +156,24 @@
 //                   with --root UUID=its uuid: nothing unpacked, every
 //                   change kept, whichever number the disk has then
 //   hdNp2, 0x82     swap, where there is room for it
+//   hdNp3, 0x83     ext2, "C4IX64" (or "C4IX32"): the other word's system,
+//                   where versions= names any of its versions (two
+//                   systems, plan-installer.md I6): its packages for the
+//                   components chosen (pkg -R /mnt/other --arch), its
+//                   /boot, and partition 1's /etc/hostname, passwd,
+//                   shadow, group, rc, pkg.conf and install.conf (whose
+//                   other= says it is there). Its share of the room is as
+//                   its packages are of both systems'. GRUB's one menu,
+//                   partition 1's, has both systems' entries, the other's
+//                   booting (hd0,msdos3)/boot/... with --root its uuid; an
+//                   upgrade upgrades both. --probe says @other WORD KB and
+//                   the other word's @version lines where it can go there
+//                   (a PC's disk, the packages having its base, long mode
+//                   for the 64-bit one)
 //
 // Only the disk chosen is written: every write goes through one function
-// that refuses another (blkio), and mkfs and mount are its partition 1's.
+// that refuses another (blkio), and mkfs and mount are its partitions 1
+// and 3.
 //
 // c4pc and the kernel come from c4pc's boot disc (the CD with volume id
 // C4PC), mounted at /mnt/c4pc if it is not already. GRUB's two images are
@@ -174,12 +193,21 @@ static char text[16384];
 static char line[PATHW];
 static char src[PATHW];
 static int n_files, n_dirs, n_bad, kb_done, kb_all, kb_said, files_all;
+static int kb_pre, kb_post;            // pkg's progress: KB done before it, and to come after (two systems)
 static int upgrade, n_kept;            // install -u; files the disk had already and kept
 static char mbr[512];                  // -u: the disk's sector 0, its table kept
 static char boot_done[2048];           // the /boot files copied: "NAME\n" each
 static int progress, dry, answered;    // --progress, --dry-run, -a
 static int target = 0 - 1;             // the one disk written (blkio)
 static int word;                       // 32 or 64: the running system's
+// two systems on one disk (I6, ~/gate/plans/plan-installer.md): the other
+// word's (OW) beside this one, on partition 3, where versions= names any
+// of its versions. IWORD: the word whose packages the INDEX is read for
+// (the other's while partition 3 is filled); KB_TWO its packages' KB
+static int two, ow, iword, kb_two, p3len;
+static char root3[64], dev3[8];        // partition 3's --root: UUID=..., or hdNp3
+static int p3start;                    // its first sector
+static char *iroot = "/mnt/install";   // where pkg, /boot's files and the records go (/mnt/other: partition 3)
 
 static int ksys(int num, int a, int b, int c) { return __c4_opcode(c, b, a, num); }
 // COUNT sectors (to 64) at LBA of device DEV, from (WRITE) or into BUF.
@@ -638,8 +666,8 @@ static int choose(char *list) {
     }
     return 0;
 }
-// the menu's versions: LIST's, in its order (the system's word only), and
-// DEF the one it starts (the first if none). 0, or 1
+// the menu's versions: LIST's, in its order, and DEF the one it starts (the
+// first if none). One of the other word's: two systems (two). 0, or 1
 static int choose_versions(char *list, char *def) {
     char *p, nm[32];
     int k, v;
@@ -651,7 +679,7 @@ static int choose_versions(char *list, char *def) {
         nm[k] = 0; p = p + k;
         if (!k) continue;
         if ((v = ver_of(nm)) < 0) { ustrcpy(line, "no such version: "); ustrcat(line, nm); return fail(line); }
-        if (uatoi(v_word[v]) != word) { ustrcpy(line, "version "); ustrcat(line, nm); ustrcat(line, " is the other system's (its word)"); return fail(line); }
+        if (uatoi(v_word[v]) != word) two = 1;
         if (nchosen < MAXV) v_order[nchosen++] = v;
     }
     vdef = nchosen ? v_order[0] : 0 - 1;
@@ -788,7 +816,7 @@ static int had_versions(char *list) {
         while (*p == ' ') ++p;
         k = 0; while (p[k] && p[k] != ' ' && k < 31) { nm[k] = p[k]; ++k; }
         nm[k] = 0; p = p + k;
-        if (k && (v = ver_of(nm)) >= 0 && uatoi(v_word[v]) == word && nchosen < MAXV) v_order[nchosen++] = v;
+        if (k && (v = ver_of(nm)) >= 0 && (uatoi(v_word[v]) == word || (two && uatoi(v_word[v]) == ow)) && nchosen < MAXV) v_order[nchosen++] = v;
     }
     if (!nchosen) return 0;
     vdef = v_order[0];
@@ -1017,7 +1045,7 @@ static int index_file(char *path, int net) {
     if (!is_file(path, &size) || size <= 0 || !(ixt = malloc(size + 1))) return 0 - 1;
     if ((n = uslurp(path, ixt, size)) <= 0) return 0 - 1;
     ixt[n] = 0;
-    ustrcpy(arch, word == 64 ? "ix64" : "ix32");
+    ustrcpy(arch, iword == 64 ? "ix64" : "ix32");
     p = ixt;
     while (*p) {
         ln = p;
@@ -1214,8 +1242,8 @@ static int use_packages() {
 // disk of before 2026-12-16 has them
 static char *rec_path(char *o, char *name, char *ext) {
     int size;
-    join(o, "/mnt/install/usr/lib/pkg/records", name); ustrcat(o, ext);
-    if (!is_file(o, &size)) { join(o, "/mnt/install/var/lib/pkg", name); ustrcat(o, ext); }
+    join(o, iroot, "usr/lib/pkg/records"); join(o, o, name); ustrcat(o, ext);
+    if (!is_file(o, &size)) { join(o, iroot, "var/lib/pkg"); join(o, o, name); ustrcat(o, ext); }
     return o;
 }
 // the KB of NAME's files by the disk's record of it, 0 if it has none
@@ -1269,7 +1297,7 @@ static void uncache(char *name) {
     if ((k = pkg_of(name)) < 0 || !i_net[k] || !i_file[k][0]) return;
     b = i_file[k] + ustrlen(i_file[k]);
     while (b > i_file[k] && b[0 - 1] != '/') --b;
-    join(path, "/mnt/install/var/cache/pkg", b);
+    join(path, iroot, "var/cache/pkg"); join(path, path, b);
     uunlink(path);
 }
 // pkg CMD (install, remove) on the disk with the packages marked, its @
@@ -1282,7 +1310,8 @@ static int pkg_run(char *cmd, char *repo) {
     int n, k, c, id, p2[2], s1, got, len, i, total, off, dl_all, dl_done, dl_now, pk;
     in = pkg_in; bad = pkg_bad;
     n = 0;
-    av[n++] = "pkg"; av[n++] = "-R"; av[n++] = "/mnt/install";
+    av[n++] = "pkg"; av[n++] = "-R"; av[n++] = iroot;
+    if (iword != word) { av[n++] = "--arch"; av[n++] = iword == 64 ? "ix64" : "ix32"; }
     // the CD's first: where both have a package at the same version, pkg
     // takes the first's
     if (a_src != SRC_NET) { av[n++] = "--repo"; av[n++] = repo; }
@@ -1335,13 +1364,13 @@ static int pkg_run(char *cmd, char *repo) {
                 t[k] = 0;
                 // what was fetched is in: counted
                 dl_done = dl_done + dl_now; dl_now = 0;
-                kb_done = pk + dl_done;
+                kb_done = kb_pre + pk + dl_done;
                 if (!progress) uprintf("c4si:   %s%s\n", ustrcmp(cmd, "remove") ? "" : "removing ", t);
                 else if ((c = comp_pkg(t)) >= 0 && ustrcmp(cmd, "remove")) { cur_comp = c; uprintf("@comp %s %d\n", c_name[c], c_kb[c]); }
             } else if (!ustrncmp(in, "@progress ", 10)) {
-                p = in + 10; pk = uatoi(p); kb_done = pk + dl_done;
+                p = in + 10; pk = uatoi(p); kb_done = kb_pre + pk + dl_done;
                 while (*p && *p != ' ') ++p; if (*p) ++p;
-                if (!total) { total = uatoi(p); kb_all = total + dl_all + 8192; }
+                if (!total) { total = uatoi(p); kb_all = kb_pre + total + dl_all + 8192 + kb_post; }
                 while (*p && *p != ' ') ++p; if (*p) ++p;
                 ++n_files;
                 said(p);
@@ -1382,9 +1411,9 @@ static int net_kernel(char *name) {
     char path[PATHW], want[PATHW], *p;
     int k, n, size;
     if (!bypkg || a_src == SRC_CD) return 0;
-    k = pkg_of(word == 64 ? "kernel-64" : "kernel-32");
+    k = pkg_of(iword == 64 ? "kernel-64" : "kernel-32");
     if (k < 0 || !i_net[k]) return 0;
-    join(path, "/mnt/install/boot", name);
+    join(path, iroot, "boot"); join(path, path, name);
     if (!is_file(path, &size)) return 0;
     // the disk's kernel is the repository's version: its record says
     rec_path(path, i_name[k], ".pkg");
@@ -1417,13 +1446,151 @@ static int put_packages() {
     mark_none();
     c = 0; while (c < ncomp) { if (c_rm[c]) { any = 1; if (rec_kind(c_package[c]) == 1) mark_comp(c); } ++c; }
     c = 0; while (c < ncomp) { if (c_sel[c]) mark_comp(c); ++c; }
+    kb_pre = 0; kb_post = two ? kb_two : 0;
     if (pkg_run("install", repo)) return 1;
+    kb_post = 0;
     if (!any) return 0;
     mark_none();
     c = 0; while (c < ncomp) { if (c_rm[c]) mark_comp(c); ++c; }
     k = 0; while (k < ni) { if (i_mark[k] && !rec_kind(i_name[k])) i_mark[k] = 0; ++k; }
     if (pkg_run("remove", repo)) return 1;
     rc_removed();
+    return 0;
+}
+
+// ---- the other word's system, on partition 3 (two) ----
+static int boot_file(char *name);
+// The components' packages carry the word (base-32, base-64): ON, the
+// other word's names in c_package and its INDEX read, pkg and /boot's
+// files at /mnt/other; off, this word's again
+static char *c_pkg1[MAXC];             // the components' own (this word's) package names
+static char c_pkg2[MAXC * 40];         // the other word's, 40 bytes each
+static char two_none[256];             // the components it has no package of
+static void other_word(int on) {
+    char suf[8], t[16];
+    int c, n;
+    iword = on ? ow : word;
+    iroot = on ? "/mnt/other" : "/mnt/install";
+    ustrcpy(suf, "-"); ustrcat(suf, uitoa(word, t));
+    c = 0;
+    while (c < ncomp) {
+        if (on) {
+            c_pkg1[c] = c_package[c];
+            n = ustrlen(c_package[c]);
+            if (n > 3 && n < 38 && !ustrcmp(c_package[c] + n - 3, suf)) { cpy_to(c_pkg2 + c * 40, c_package[c], n - 1); ustrcat(c_pkg2 + c * 40, uitoa(ow, t)); }
+            else cpy_to(c_pkg2 + c * 40, n < 40 ? c_package[c] : "", 40);       // a word's own data (doom-shareware), or none
+            c_package[c] = c_pkg2 + c * 40;
+        } else if (c_pkg1[c]) c_package[c] = c_pkg1[c];
+        ++c;
+    }
+    load_index();
+}
+// the other system's packages marked: the components chosen, but those
+// it has none of (TWO_NONE says them). 0, or 1 where it has no base
+static int other_marks() {
+    char t[16];
+    int c;
+    mark_none();
+    two_none[0] = 0;
+    if (cbase < 0 || !c_package[cbase][0] || pkg_of(c_package[cbase]) < 0) {
+        ustrcpy(line, "the packages have no "); ustrcat(line, uitoa(ow, t)); ustrcat(line, "-bit system (no base for it)");
+        return 1;
+    }
+    c = 0;
+    while (c < ncomp) {
+        if (c_sel[c] && !is_yes(c_hidden[c])) {
+            if (c_package[c][0] && pkg_of(c_package[c]) >= 0) mark_comp(c);
+            else if (ustrlen(two_none) + ustrlen(c_name[c]) + 2 < 256) { if (two_none[0]) ustrcat(two_none, " "); ustrcat(two_none, c_name[c]); }
+        }
+        ++c;
+    }
+    return 0;
+}
+// KB_TWO: what the other system takes, from its packages. 0, or 1
+static int two_size() {
+    int k, r;
+    other_word(1);
+    r = other_marks();
+    kb_two = 8192;                                     // c4pc and the kernel
+    k = 0; while (k < ni) { if (i_mark[k]) kb_two = kb_two + i_kb[k]; ++k; }
+    other_word(0);
+    if (r) return fail(line);
+    return 0;
+}
+// the KB both systems need on their partitions, with an ext2's own blocks
+// and room for the person's
+static int need_kb(int kb) { return kb + kb / 8 + 16384; }
+// two systems: partition 3's sectors of AVAIL (both systems' room): its
+// share as its packages are of both systems', at least what they need
+static int split(int avail) {
+    int mb, p3;
+    mb = avail / 2048;
+    p3 = mb / 4 * ((kb_two + 1023) / 1024) / (((kb_all + kb_two) + 1023) / 1024 / 4 + 1);
+    if (p3 < need_kb(kb_two) / 1024 + 1) p3 = need_kb(kb_two) / 1024 + 1;
+    if (p3 > mb) p3 = mb;
+    return p3 * 2048;
+}
+// the files of partition 1's /etc the other system takes too: the name,
+// the users and their passwords, what it starts, pkg's repositories, the
+// answers (install.conf says there are two)
+static char *TWO_ETC = "hostname passwd shadow group doas.conf rc pkg.conf pkg/repo-ca.crt install.conf";
+// The other word's system onto partition 3, mounted at /mnt/other: its
+// packages for the components chosen (pkg -R --arch, from the source
+// partition 1's came from), the /boot files its entries in the menu name,
+// and partition 1's TWO_ETC and the users' homes (empty, theirs). On an
+// upgrade its packages and /boot only, its own files kept. 0, or 1
+static int put_other(char *disk, int d) {
+    char repo[PATHW], a[PATHW], b[PATHW], name[NAMEW], t[16], *p;
+    int k, st[ST_WORDS], i;
+    umkdir("/mnt/other");
+    if (ksys(SYS_MOUNT, 8 + d * 4 + 2, (int)"/mnt/other", 0) < 0) return fail("partition 3 could not be mounted at /mnt/other (dmesg says why)");
+    ustrcpy(buf, "the "); ustrcat(buf, uitoa(ow, t)); ustrcat(buf, "-bit system beside it, ");
+    ustrcat(buf, uitoa(kb_two / 1024, t)); ustrcat(buf, " MB in packages, onto "); ustrcat(buf, dev3);
+    if (upgrade) ustrcat(buf, ", over what is there");
+    step("copy", buf);
+    other_word(1);
+    if (other_marks()) { other_word(0); ksys(SYS_UMOUNT, (int)"/mnt/other", 0, 0); return fail(line); }
+    if (two_none[0]) { ustrcpy(buf, "the other system has no package of: "); ustrcat(buf, two_none); ustrcat(buf, " (left out of it)"); warn(buf); }
+    join(repo, src, "pkgs");
+    kb_pre = kb_done; kb_post = 0;
+    if (pkg_run("install", repo)) { other_word(0); ksys(SYS_UMOUNT, (int)"/mnt/other", 0, 0); return 1; }
+    umkdir("/mnt/other/tmp"); uchmod("/mnt/other/tmp", 1023);
+    umkdir("/mnt/other/mnt"); umkdir("/mnt/other/boot");
+    // its c4pc and kernel, for the menu's entries of its word
+    k = 0;
+    while (k < nchosen) {
+        if (uatoi(v_word[v_order[k]]) == ow && (boot_file(v_machine[v_order[k]]) < 0 || boot_file(v_module[v_order[k]]) < 0)) {
+            other_word(0); ksys(SYS_UMOUNT, (int)"/mnt/other", 0, 0);
+            return fail("the other system's c4pc or kernel could not be copied into its /boot");
+        }
+        ++k;
+    }
+    other_word(0);
+    if (!upgrade) {
+        p = TWO_ETC;
+        umkdir("/mnt/other/etc"); umkdir("/mnt/other/etc/pkg");
+        while (*p) {
+            k = 0; while (p[k] && p[k] != ' ' && k < NAMEW - 1) { name[k] = p[k]; ++k; }
+            name[k] = 0; p = p + k; while (*p == ' ') ++p;
+            join(a, "/mnt/install/etc", name); join(b, "/mnt/other/etc", name);
+            if (ustat2(a, st, ST_WORDS) < 0) continue;
+            uunlink(b);
+            if (copy_one(a, b) < 0) { warn("a file of /etc could not be copied to the other system"); continue; }
+            like(b, st, 1);
+        }
+        umkdir("/mnt/other/home");
+        i = 0;
+        while ((k = ureaddir("/mnt/install/home", i, name)) >= 0) {
+            ++i;
+            if (k != 1) continue;
+            join(a, "/mnt/install/home", name); join(b, "/mnt/other/home", name);
+            if (ustat2(a, st, ST_WORDS) < 0) continue;
+            umkdir(b);
+            like(b, st, 1);
+        }
+    }
+    ksys(SYS_SYNC, 0, 0, 0);
+    if (ksys(SYS_UMOUNT, (int)"/mnt/other", 0, 0) < 0) warn("/mnt/other could not be unmounted: partition 3 is written, but shut down before you boot from it");
     return 0;
 }
 
@@ -1476,7 +1643,7 @@ static int boot_file(char *name) {
     char from[PATHW], to[PATHW];
     if (named(boot_done, name) || ustrlen(boot_done) + ustrlen(name) + 2 >= 2048) return 0;
     ustrcat(boot_done, name); ustrcat(boot_done, "\n");
-    join(to, "/mnt/install/boot", name);
+    join(to, iroot, "boot"); join(to, to, name);
     // the repository's kernel package put it there, newer than the CD's
     if (net_kernel(name)) { if (!progress) uprintf("c4si:   /boot/%s (the repository's kernel package)\n", name); return 0; }
     join(from, src, "boot");
@@ -1489,7 +1656,7 @@ static int boot_file(char *name) {
 // the swap partition's MB that leaves the system room on a disk of
 // SECTORS: WANT, or half of it, or none
 static int swap_fit(int sectors, int want) {
-    while (want > 0 && ((sectors - START - want * 2048) / 2048 * 2048) / 2 < kb_all + kb_all / 8 + 16384)
+    while (want > 0 && ((sectors - START - want * 2048) / 2048 * 2048) / 2 < need_kb(kb_all) + (two ? need_kb(kb_two) : 0))
         want = want == 512 ? 256 : 0;
     return want;
 }
@@ -1500,9 +1667,9 @@ static char root_arg[64];              // UUID=..., or hdNp1
 static char *sizes[] = { "800x600", "1024x768", "1280x720", "1280x800", "1280x1024", "1366x768", "1440x900",
                          "1600x900", "1600x1200", "1680x1050", "1920x1080", "1920x1200", 0 };
 // P's text with @ROOT@ ROOT's, onto O: where it ends
-static char *subst(char *o, char *p) {
+static char *subst(char *o, char *p, char *root) {
     while (*p) {
-        if (!ustrncmp(p, "@ROOT@", 6)) { o = ustpcpy(o, root_arg); p = p + 6; }
+        if (!ustrncmp(p, "@ROOT@", 6)) { o = ustpcpy(o, root); p = p + 6; }
         else { *o = *p; ++o; ++p; }
     }
     *o = 0;
@@ -1515,7 +1682,7 @@ static char *size_name(char *o, char *wxh) {
 }
 // the menu, from the versions chosen, into cfg: its bytes
 static int make_menu() {
-    char *o, t[16], *gui;
+    char *o, t[16], *gui, *bp;
     int k, v, screens;
     gui = a_screen[0] ? a_screen : "1024x768";
     o = cfg;
@@ -1523,6 +1690,9 @@ static int make_menu() {
     o = ustpcpy(o, "# This disk's menu, made by c4si (src/c4ix/user/c4si.c) from the\n");
     o = ustpcpy(o, "# versions chosen (/usr/share/install/versions.txt; /etc/install.conf has\n");
     o = ustpcpy(o, "# the choices). / is partition 1's, found by --root wherever the disk is.\n");
+    if (two) {
+        o = ustpcpy(o, "# The "); o = ustpcpy(o, uitoa(ow, t)); o = ustpcpy(o, "-bit system's entries are partition 3's: its /boot, its /.\n");
+    }
     o = ustpcpy(o, "set timeout="); o = ustpcpy(o, uitoa(a_timeout, t)); o = ustpcpy(o, "\n");
     screens = 0;
     k = 0; while (k < nchosen) { if (is_yes(v_screen[v_order[k]])) screens = 1; ++k; }
@@ -1537,10 +1707,13 @@ static int make_menu() {
         o = ustpcpy(o, "menuentry \""); o = ustpcpy(o, v_title[v]); o = ustpcpy(o, "\" {\n");
         if (is_yes(v_screen[v])) o = ustpcpy(o, "  set gfxpayload=${c4pc_gui}x32,${c4pc_gui},1024x768x32,1024x768\n");
         else o = ustpcpy(o, "  set gfxpayload=text\n");
-        o = ustpcpy(o, "  multiboot /boot/"); o = ustpcpy(o, v_machine[v]);
+        // the other word's: partition 3's files and / (GRUB's prefix, its
+        // core.img's, is (hd0,msdos1): the disk GRUB booted from is hd0)
+        bp = uatoi(v_word[v]) != word ? "(hd0,msdos3)/boot/" : "/boot/";
+        o = ustpcpy(o, "  multiboot "); o = ustpcpy(o, bp); o = ustpcpy(o, v_machine[v]);
         if (is_yes(v_screen[v])) o = ustpcpy(o, " --gui $c4pc_gui");
-        o = ustpcpy(o, " "); o = subst(o, v_args[v]); o = ustpcpy(o, "\n");
-        o = ustpcpy(o, "  module /boot/"); o = ustpcpy(o, v_module[v]); o = ustpcpy(o, " "); o = ustpcpy(o, v_module[v]);
+        o = ustpcpy(o, " "); o = subst(o, v_args[v], uatoi(v_word[v]) != word ? root3 : root_arg); o = ustpcpy(o, "\n");
+        o = ustpcpy(o, "  module "); o = ustpcpy(o, bp); o = ustpcpy(o, v_module[v]); o = ustpcpy(o, " "); o = ustpcpy(o, v_module[v]);
         o = ustpcpy(o, "\n}\n");
         ++k;
     }
@@ -1556,15 +1729,27 @@ static int make_menu() {
     }
     return o - cfg;
 }
-// partition 1's ext2 uuid (its superblock, sector 2 of it, from LBA P1),
-// "UUID=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" in root_arg; else DEV1
-static void find_root(int d, int p1, char *dev1) {
+// is partition 1's system the 64-bit one, by its menu B: its entries boot
+// c4pcw64.elf from its /boot, and partition 3's (the other system's,
+// (hd0,msdos3)/boot/...) are not its own
+static int menu_is64(char *b) {
+    int i;
+    i = 0;
+    while (b[i]) {
+        if (!ustrncmp(b + i, "c4pcw64", 7) && !(i >= 18 && !ustrncmp(b + i - 18, "(hd0,msdos3)/boot/", 18))) return 1;
+        ++i;
+    }
+    return 0;
+}
+// a partition's ext2 uuid (its superblock, sector 2 of it, from LBA P1),
+// "UUID=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" in OUT; else DEV1
+static void find_root(int d, int p1, char *dev1, char *out) {
     char sb[512], *o;
     int i, c;
-    ustrcpy(root_arg, dev1);
+    ustrcpy(out, dev1);
     if (blkio(d, p1 + 2, 1, sb, 0) < 0) return;
     if ((sb[56] & 255) != 0x53 || (sb[57] & 255) != 0xEF) return;
-    o = ustpcpy(root_arg, "UUID=");
+    o = ustpcpy(out, "UUID=");
     i = 0;
     while (i < 16) {
         if (i == 4 || i == 6 || i == 8 || i == 10) { *o = '-'; ++o; }
@@ -1703,6 +1888,8 @@ static int write_conf(char *disk) {
     o = ustpcpy(o, "\nscreen="); o = ustpcpy(o, a_screen[0] ? a_screen : "1024x768");
     o = ustpcpy(o, "\ntimeout="); o = ustpcpy(o, uitoa(a_timeout, t));
     o = ustpcpy(o, "\nroot="); o = ustpcpy(o, root_arg);
+    // two systems: the other's word and partition 3's root
+    if (two) { o = ustpcpy(o, "\nother="); o = ustpcpy(o, uitoa(ow, t)); o = ustpcpy(o, " "); o = ustpcpy(o, root3); }
     o = ustpcpy(o, "\ninstalled="); o = date(o);
     n = uslurp("/proc/version", ver, 127);
     if (n > 0) { ver[n] = 0; k = 0; while (ver[k] && ver[k] != 10) ++k; ver[k] = 0; o = ustpcpy(o, "\nfrom="); o = ustpcpy(o, ver); }
@@ -1904,12 +2091,14 @@ static int put_system1(char *disk, int d, int p1, char *dev1, int guest) {
     umkdir("/mnt/install/boot");
     umkdir("/mnt/install/boot/grub");
     step("configure", "the boot menu, the boot script and what was installed");
-    find_root(d, p1, dev1);
+    find_root(d, p1, dev1, root_arg);
+    if (two) { ustrcpy(dev3, disk); ustrcpy(dev3 + 3, "p3"); find_root(d, p3start, dev3, root3); }
     if (!guest) {
-        // c4pc and the kernels the chosen entries name
+        // c4pc and the kernels the chosen entries name (the other word's
+        // go into partition 3's /boot: put_other)
         k = 0;
         while (k < nchosen) {
-            if (boot_file(v_machine[v_order[k]]) < 0 || boot_file(v_module[v_order[k]]) < 0) return fail("c4pc or the kernel could not be copied into /boot");
+            if (uatoi(v_word[v_order[k]]) == word && (boot_file(v_machine[v_order[k]]) < 0 || boot_file(v_module[v_order[k]]) < 0)) return fail("c4pc or the kernel could not be copied into /boot");
             ++k;
         }
         k = make_menu();
@@ -1935,6 +2124,7 @@ static int put_system1(char *disk, int d, int p1, char *dev1, int guest) {
     repo = guest && guest_pkgconf(boot_disc());
     if (bypkg && src_pkgconf()) repo = 2;
     if (!bypkg) write_records();
+    if (two && put_other(disk, d)) return 1;
     step("finish", "writing everything out");
     ksys(SYS_SYNC, 0, 0, 0);
     if (ksys(SYS_UMOUNT, (int)"/mnt/install", 0, 0) < 0) warn("/mnt/install could not be unmounted: it is written, but shut down before you boot from it");
@@ -2012,13 +2202,17 @@ static int ask_yes(char *what) {
 // with the disk's table kept, and the system put over what is there
 static int up_main(char *disk, int d, int yes, int guest, int hvdef) {
     char dev1[8], *p, comps[1024], hadv[512];
-    int k, n, i, coresz, p1start, need, freekb, fs[8];      // statfs writes 7 words
+    int k, n, i, coresz, p1start, need, freekb, fs[8], has3, had3;      // statfs writes 7 words
     ustrcpy(dev1, disk); ustrcpy(dev1 + 3, "p1");
     if (blkio(d, 0, 1, mbr, 0) < 0) return fail("the disk's first sector cannot be read");
     p = mbr + 446;
     p1start = get32(p + 8);
     if ((mbr[510] & 255) != 0x55 || (mbr[511] & 255) != 0xAA || (p[4] & 255) != 0x83 || p1start < 2)
         return fail("the disk has no ext2 partition 1 that c4si made: an install (not an upgrade) erases it and installs");
+    // partition 3, the other word's system where install.conf says so (two)
+    has3 = (mbr[478 + 4] & 255) == 0x83 && get32(mbr + 478 + 8) > p1start;
+    if (has3) p3start = get32(mbr + 478 + 8);
+    had3 = 0;
     umkdir("/mnt");
     umkdir("/mnt/install");
     if (ksys(SYS_MOUNT, 8 + d * 4, (int)"/mnt/install", 0) < 0) return fail("partition 1 could not be mounted (not ext2? dmesg says why): the disk is as it was");
@@ -2041,8 +2235,7 @@ static int up_main(char *disk, int d, int yes, int guest, int hvdef) {
             if (k < nver && is_yes(v_hv[k])) hvdef = 1;
             else if (!ustrncmp(kept_default, "C4PC hypervisor", 15)) hvdef = 1;    // a title from before versions.txt
         }
-        k = 0; i = 0;
-        while (buf[i] && !k) { if (!ustrncmp(buf + i, "c4pcw64", 7)) k = 1; ++i; }
+        k = menu_is64(buf);
         if (k != (word == 64)) {
             ksys(SYS_UMOUNT, (int)"/mnt/install", 0, 0);
             ustrcpy(line, "the disk has the other system (its word): upgrade it from the CD's entry of that word; the disk is as it was");
@@ -2058,13 +2251,24 @@ static int up_main(char *disk, int d, int yes, int guest, int hvdef) {
         while (*p) {
             if (!ustrncmp(p, "components=", 11)) val(p + 11, comps, 1024);
             if (!ustrncmp(p, "versions=", 9)) val(p + 9, hadv, 512);
+            if (!ustrncmp(p, "other=", 6)) had3 = uatoi(p + 6) == ow;
             while (*p && *p != 10) ++p;
             if (*p) ++p;
         }
     }
     if (!comps[0]) ustrcpy(comps, "all");
+    // two systems: both upgraded, the other's on partition 3 as it was
+    if (had3 && has3 && !guest) two = 1;
+    else if (two) {
+        ksys(SYS_UMOUNT, (int)"/mnt/install", 0, 0);
+        return fail("versions= names the other system's, and the disk has it not beside this one (partition 3): an install puts it there; the disk is as it was");
+    }
     if (answered && a_comps[0] && ustrcmp(comps, "all") && ustrlen(comps) + ustrlen(a_comps) + 2 < 1024) { ustrcat(comps, " "); ustrcat(comps, a_comps); }
     if (choose(comps)) { ksys(SYS_UMOUNT, (int)"/mnt/install", 0, 0); return 1; }
+    if (two && (!bypkg || two_size())) {
+        ksys(SYS_UMOUNT, (int)"/mnt/install", 0, 0);
+        return bypkg ? 1 : fail("the other system is upgraded from the packages, and these have not every component: the disk is as it was");
+    }
     // less what the answers take off, unless something left needs it
     if (a_remove[0] && !bypkg) warn("components are taken off a disk only with the CD's packages: none were");
     if (a_remove[0] && bypkg) {
@@ -2163,8 +2367,8 @@ static int probe() {
                     if (is_dir("/mnt/probe/bin") && is_dir("/mnt/probe/etc") && is_file("/mnt/probe/boot/grub/grub.cfg", &size)) {
                         ustrcpy(sys, "c4ix32");
                         if ((k = uslurp("/mnt/probe/boot/grub/grub.cfg", buf, BUFSZ - 1)) > 0) {
-                            buf[k] = 0; st = 0;
-                            while (buf[st]) { if (!ustrncmp(buf + st, "c4pcw64", 7)) { ustrcpy(sys, "c4ix64"); break; } ++st; }
+                            buf[k] = 0;
+                            if (menu_is64(buf)) ustrcpy(sys, "c4ix64");
                         }
                         if ((k = uslurp("/mnt/probe/etc/install.conf", text, 16383)) > 0) { text[k] = 0; hadn = k; }
                     }
@@ -2195,6 +2399,22 @@ static int probe() {
         if (uatoi(v_word[k]) == word) uprintf("@version %s %d\n", v_id[k], !is_yes(v_longmode[k]) || (__c4_info() & C4I_LM) != 0);
         ++k;
     }
+    // two systems: the other word's versions, where it can go beside this
+    // one (@other WORD KB: what its base takes) -- a PC's disk, the CD's
+    // packages having its base, and long mode for the 64-bit system
+    if (bypkg && !(__c4_info() & C4I_HVG) && (ow == 32 || (__c4_info() & C4I_LM))) {
+        other_word(1);
+        n = cbase >= 0 && c_package[cbase][0] && (k = pkg_of(c_package[cbase])) >= 0 ? i_kb[k] : 0 - 1;
+        other_word(0);
+        if (n >= 0) {
+            uprintf("@other %d %d\n", ow, n);
+            k = 0;
+            while (k < nver) {
+                if (uatoi(v_word[k]) == ow) uprintf("@version %s %d\n", v_id[k], !is_yes(v_longmode[k]) || (__c4_info() & C4I_LM) != 0);
+                ++k;
+            }
+        }
+    }
     return 0;
 }
 
@@ -2224,6 +2444,7 @@ int main(int argc, char **argv) {
     if (!uroot("c4si", "install C4IX on a disk")) return 1;
     if (__c4_info() & C4I_MMU) uioperm(UIOPERM_DEV);
     word = sizeof(int) * 8;
+    ow = 96 - word; iword = word;
     yes = 0; disk = "hd0"; swmb = 0 - 1; ans = 0; probing = 0; probe_src = 0;
     // the hypervisor's: a guest of it, or its control machine (VM 0)
     guest = (__c4_info() & C4I_HVG) != 0;
@@ -2312,6 +2533,14 @@ int main(int argc, char **argv) {
         }
         if (a_src != SRC_CD && !bypkg) return fail("the repository cannot be used: its packages do not have every component");
     }
+    // two systems: the other's from the packages too, beside this one on
+    // a PC's own disk
+    if (two) {
+        if (guest) return fail("two systems are for a PC's disk: a guest of the hypervisor boots one, from its hd0");
+        if (ow == 64 && !(__c4_info() & C4I_LM)) return fail("the 64-bit system needs a CPU with long mode (x86-64), and this one has none");
+        if (!bypkg) return fail("the other system comes from the packages, and these have not every component");
+        if (two_size()) return 1;
+    }
     if (!bypkg) {
         wait_unpack();
         k = 0; while (k < ncomp) { c_kb[k] = 0; c_files[k] = 0; ++k; }
@@ -2329,11 +2558,22 @@ int main(int argc, char **argv) {
     swmb = swap_fit(sectors, swmb);
     if (answered && a_swap > 0 && swmb != sw) return fail("that swap partition leaves too little room for the system: nothing was written");
     p1 = (sectors - START - swmb * 2048) / 2048 * 2048;
-    if (p1 / 2 < kb_all + kb_all / 8 + 16384) {
+    p3len = 0;
+    if (two) {
+        p3len = split(p1);
+        p1 = p1 - p3len;
+    }
+    if (p1 / 2 < need_kb(kb_all) || (two && p3len / 2 < need_kb(kb_two))) {
         ustrcpy(line, "the disk is too small for what was chosen (and room for an ext2's own blocks and yours): nothing was written");
         return fail(line);
     }
-    if (dry) { uprintf("@plan install %s sectors %d kb %d files %d swap %d p1 %d\n", disk, sectors, kb_all, files_all, swmb, p1 / 2048); return 0; }
+    p3start = START + p1 + swmb * 2048;
+    if (dry) {
+        uprintf("@plan install %s sectors %d kb %d files %d swap %d p1 %d", disk, sectors, kb_all, files_all, swmb, p1 / 2048);
+        if (two) uprintf(" p3 %d kb3 %d word3 %d", p3len / 2048, kb_two, ow);
+        uprintf("\n");
+        return 0;
+    }
     if (!progress) {
         uprintf("\n");
         uprintf("  c4si: C4IX (%d-bit) onto %s, a disk of %d MB.\n", word, disk, sectors / 2048);
@@ -2351,6 +2591,7 @@ int main(int argc, char **argv) {
         else uprintf("  It becomes GRUB to boot from and one ext2 partition, %d MB, holding\n", p1 / 2048);
         uprintf("  the system (%d MB) and your files", kb_all / 1024);
         if (swmb) uprintf(",\n  and a swap partition of %d MB.\n", swmb); else uprintf(", and no swap.\n");
+        if (two) uprintf("  Partition 3, %d MB, holds the %d-bit system (%d MB) beside it: the\n  menu has the entries of both.\n", p3len / 2048, ow, kb_two / 1024);
         uprintf("\n");
         if (hvdef) {
             uprintf("  It boots the C4PC hypervisor first (its control C4IX, this one), and the\n");
@@ -2372,6 +2613,7 @@ int main(int argc, char **argv) {
             if (swap_fit(sectors, k) != k) { uprintf("c4si: %d MB of swap leaves too little room for the system; %s is as it was\n", k, disk); return 1; }
             swmb = k;
             p1 = (sectors - START - swmb * 2048) / 2048 * 2048;
+            if (two) { p3len = split(p1); p1 = p1 - p3len; p3start = START + p1 + swmb * 2048; }
             uprintf("  ext2 %d MB, swap %d MB.\n", p1 / 2048, swmb);
         }
         uprintf("\n");
@@ -2386,6 +2628,7 @@ int main(int argc, char **argv) {
         if ((k = disk_size(disk, &ro)) < 0) return fail("the store's disk was not given up as a disk (dmesg, and c4pc's log, say why)");
         sectors = k;
         p1 = (sectors - START - swmb * 2048) / 2048 * 2048;
+        if (two) { p3len = split(p1); p1 = p1 - p3len; p3start = START + p1 + swmb * 2048; }
         if (!progress) uprintf("c4si: the store's disk is %s now, %d MB\n", disk, sectors / 2048);
     }
     // GRUB: core.img into the sectors before the first partition, then
@@ -2414,11 +2657,18 @@ int main(int argc, char **argv) {
         p[0] = 0; p[1] = 0xFE; p[2] = 0xFF; p[3] = 0xFF; p[4] = 0x82; p[5] = 0xFE; p[6] = 0xFF; p[7] = 0xFF;
         put32(p + 8, START + p1); put32(p + 12, swmb * 2048);
     }
+    // partition 3, ext2, the other word's system, after the swap
+    if (two) {
+        p = buf + 478;
+        p[0] = 0; p[1] = 0xFE; p[2] = 0xFF; p[3] = 0xFF; p[4] = 0x83; p[5] = 0xFE; p[6] = 0xFF; p[7] = 0xFF;
+        put32(p + 8, p3start); put32(p + 12, p3len);
+    }
     buf[510] = 0x55; buf[511] = 0xAA;
     if (put_grub(d, coresz, buf)) return 1;
     ustrcpy(dev1, disk); ustrcpy(dev1 + 3, "p1");
     step("mkfs", "an ext2 filesystem on partition 1");
     if (ksys(SYS_MKFS, 8 + d * 4, 0, (int)"C4IX") < 0) return fail("partition 1 could not be made ext2 (dmesg says why)");
+    if (two && ksys(SYS_MKFS, 8 + d * 4 + 2, 0, (int)(ow == 64 ? "C4IX64" : "C4IX32")) < 0) return fail("partition 3 could not be made ext2 (dmesg says why)");
     umkdir("/mnt");
     umkdir("/mnt/install");
     if (ksys(SYS_MOUNT, 8 + d * 4, (int)"/mnt/install", 0) < 0) return fail("partition 1 could not be mounted at /mnt/install (dmesg says why)");

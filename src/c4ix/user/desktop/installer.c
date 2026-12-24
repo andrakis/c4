@@ -18,6 +18,8 @@
 // types KEYS into it as each page waits ('|' Enter, '~' Tab, '^' Esc,
 // '<' '>' '{' '}' the arrows, '#' Backspace), prints what it did, and
 // leaves the desktop when the window closes: test-c4pc-install's case 7.
+// -r URL and -c CA (installer_repo) are setup's: the repository to check
+// and install from, and the CA its certificate must lead to (test-c4si-net).
 //
 // Keys: Enter is Next, Esc is Back; Up and Down move in a list, Space
 // ticks; Tab moves between a page's parts, Left and Right change a choice.
@@ -27,7 +29,8 @@
 // Choosing the repository runs c4si --probe-source first, a job as the
 // others are: the network card's address, the repository answering, its
 // INDEX's signature good; the sizes are then the repository's. Where it
-// cannot be used it says why, and the CD's stays chosen.
+// cannot be used it says why, and the CD's stays chosen. In a guest of
+// the hypervisor, which has no CD: this system copied, or the repository.
 
 #include "desktop.h"
 
@@ -154,7 +157,10 @@ static int nd;
 static char d_name[MAXD * 8], d_sys[MAXD * 16], d_model[MAXD * 72], d_date[MAXD * 16];
 static int d_sect[MAXD], d_ro[MAXD], d_busy[MAXD], d_store[MAXD], d_parts[MAXD], d_conf[MAXD];
 static char d_comps[MAXD * 1024], d_vers[MAXD * 256], d_def[MAXD * 32], d_screen[MAXD * 16];
-static int d_timeout[MAXD];
+static int d_timeout[MAXD], d_other[MAXD];
+// two systems (I6): the other word's, where c4si can put it beside this
+// one on partition 3 (@other WORD KB); 0 where it cannot
+static int p_other, p_otherkb;
 static char *dn(int d) { return d_name + d * 8; }
 static char *dsys(int d) { return d_sys + d * 16; }
 static char *dmodel(int d) { return d_model + d * 72; }
@@ -279,7 +285,20 @@ static int ch_src, want_src, net_ok, net_pkgs, net_newer;
 static char *srcn[3] = { "This CD", "Both: the newer of each", "The internet repository" };
 static char *srcw[3] = { "cd", "both", "net" };
 static char src_note[LN], src_was[LN], repo_said[200];
-static int src_shown() { return p_pkgs && !p_guest; }
+static char *repo_url, *repo_ca;       // -r, -c: 0 for c4si's own (the public repository)
+// a guest has no CD: this system copied (S_CD: c4si copies where there
+// are no packages), or the repository, and no Both. The drop-down's
+// rows are then those two: src_row and row_src go between them and S_
+static char *gsrcn[2] = { "This system, copied", "The internet repository" };
+static int src_shown() { return p_pkgs || p_guest; }
+static int src_row(int s) { return p_guest ? s == S_NET : s; }
+static int row_src(int r) { return p_guest ? (r ? S_NET : S_CD) : r; }
+static int src_step(int s, int right) {
+    s = right ? (s < S_NET ? s + 1 : s) : (s > S_CD ? s - 1 : s);
+    if (p_guest && s == S_BOTH) s = right ? S_NET : S_CD;
+    return s;
+}
+void installer_repo(char *url, char *ca) { repo_url = url; repo_ca = ca; }
 static int src_h() { return src_shown() ? 30 : 0; }       // the row it takes above the list
 static char *sizes[12], *waitn[5], *swapn[3];
 static int waits[5], swaps[3];
@@ -289,7 +308,7 @@ static int ngroups = 9;
 static int nrow, rkind[MAXROW], rref[MAXROW], rlvl[MAXROW];
 static char *rlabel[MAXROW];
 static int sel_c, top_c, sel_d, top_d;
-static int nvrow, vrow[MAXV + 2], sel_v, top_v;
+static int nvrow, vrow[MAXV + 4], sel_v, top_v;     // the versions, and up to three headings
 static int focus;                      // the part of a page with the keys
 static struct ui_drop dsize, dwait, dswap, dmenu, dnet, dsrc;
 static char row_right[MAXC * 12];
@@ -428,11 +447,16 @@ static int ver_needs(int v) {
     return 0;
 }
 static int more_v(int v) { return ustrcmp(v_offer[v], "install") && ustrcmp(v_offer[v], "no"); }
+// is V the other word's (two systems: put beside this one, partition 3)
+static int ver_other(int v) { return p_other && uatoi(v_word[v]) == p_other; }
+// the other system offered here: c4si can put it there, and on an upgrade
+// the disk has it already (only an install puts it beside)
+static int other_shown() { return p_other && (ch_mode != M_UPGRADE || d_other[ch_disk] == p_other); }
 // the one the menu starts where nothing says: the hypervisor's (NAT or
 // bridged, as ch_net), the desktop (where it is ticked), else the text console
 static int def_pick() {
     int v, c;
-    if (p_hv) { v = 0; while (v < nver && !(v_here[v] && is_yes(v_hv[v]) && is_yes(v_bridged[v]) == ch_net && (p_word == 64 || !is_yes(v_longmode[v])))) ++v; if (v < nver && !ver_needs(v)) return v; }
+    if (p_hv) { v = 0; while (v < nver && !(v_here[v] && !ver_other(v) && is_yes(v_hv[v]) && is_yes(v_bridged[v]) == ch_net && (p_word == 64 || !is_yes(v_longmode[v])))) ++v; if (v < nver && !ver_needs(v)) return v; }
     c = comp_of("desktop"); v = ver_of(p_word == 64 ? "desktop64" : "desktop");
     if (v >= 0 && v_here[v] && c >= 0 && c_on[c] && !ver_needs(v)) return v;
     v = ver_of(p_word == 64 ? "text64" : "text");
@@ -457,7 +481,7 @@ static void set_net(int b) {
 }
 static int hv_default() { return vdef >= 0 && is_yes(v_hv[vdef]); }
 // this system's recovery entry (versions.txt's recovery: yes), or -1
-static int rec_ver() { int v; v = 0; while (v < nver && !(v_here[v] && is_yes(v_recovery[v]))) ++v; return v < nver ? v : 0 - 1; }
+static int rec_ver() { int v; v = 0; while (v < nver && !(v_here[v] && !ver_other(v) && is_yes(v_recovery[v]))) ++v; return v < nver ? v : 0 - 1; }
 static void build_vers() {
     int v, adv, up, n;
     char *had, *s, *q;
@@ -468,18 +492,28 @@ static void build_vers() {
     adv = 0;
     while (adv < 2) {
         if (adv == 1) {
-            n = 0; v = 0; while (v < nver) { if (v_here[v] && more_v(v)) n = 1; ++v; }
+            n = 0; v = 0; while (v < nver) { if (v_here[v] && !ver_other(v) && more_v(v)) n = 1; ++v; }
             if (n) { vrow[nvrow] = 0 - 2; ++nvrow; }  // "More"
         }
         v = 0;
         while (v < nver) {
-            if (v_here[v] && (adv ? more_v(v) : !ustrcmp(v_offer[v], "install"))) {
+            if (v_here[v] && !ver_other(v) && (adv ? more_v(v) : !ustrcmp(v_offer[v], "install"))) {
                 v_in[v] = up && had[0] && has_word(had, v_id[v]);
                 vrow[nvrow] = v; ++nvrow;
             }
             ++v;
         }
         ++adv;
+    }
+    // the other word's system beside it (I6): its versions, none ticked
+    // but by hand (an upgrade's, as the disk's menu had them)
+    if (other_shown() && nvrow < MAXV + 3) {
+        vrow[nvrow] = 0 - 3; ++nvrow;                  // "Beside it"
+        v = 0;
+        while (v < nver && nvrow < MAXV + 4) {
+            if (v_here[v] && ver_other(v) && ustrcmp(v_offer[v], "no")) { v_in[v] = up && had[0] && has_word(had, v_id[v]); vrow[nvrow] = v; ++nvrow; }
+            ++v;
+        }
     }
     // the default: the disk's, else def_pick's; the menu: the disk's own on
     // an upgrade, else the short one
@@ -517,7 +551,7 @@ static void vers_sync() {
         r = 0;
         while (r < nvrow) {
             v = vrow[r];
-            if (v >= 0) v_in[v] = !ver_needs(v) && (v == vdef || (ch_menu == M_SHORT ? v == rec_ver() : !ustrcmp(v_offer[v], "install")));
+            if (v >= 0 && !ver_other(v)) v_in[v] = !ver_needs(v) && (v == vdef || (ch_menu == M_SHORT ? v == rec_ver() : !ustrcmp(v_offer[v], "install")));
             ++r;
         }
     }
@@ -561,7 +595,11 @@ static int write_answers() {
         o = ustpcpy(o, "\ntimeout="); o = num(o, waits[ch_wait]);
     }
     if (ch_host[0] && ch_mode != M_UPGRADE) { o = ustpcpy(o, "\nhostname="); o = ustpcpy(o, ch_host); }
-    if (ch_src != S_CD) { o = ustpcpy(o, "\nsource="); o = ustpcpy(o, srcw[ch_src]); }
+    if (ch_src != S_CD) {
+        o = ustpcpy(o, "\nsource="); o = ustpcpy(o, srcw[ch_src]);
+        if (repo_url) { o = ustpcpy(o, "\nrepo="); o = ustpcpy(o, repo_url); }
+        if (repo_ca) { o = ustpcpy(o, "\nca="); o = ustpcpy(o, repo_ca); }
+    }
     o = ustpcpy(o, "\neject="); o = num(o, ch_eject && !p_guest && !dry);
     *o = 10; ++o; *o = 0;
     uunlink(answers_path);
@@ -610,6 +648,7 @@ static void probe_line(char *pl) {
     else if (!ustrncmp(pl, "@guest ", 7)) p_guest = uatoi(pl + 7);
     else if (!ustrncmp(pl, "@cd ", 4)) p_cd = uatoi(pl + 4);
     else if (!ustrncmp(pl, "@pkgs ", 6)) p_pkgs = uatoi(pl + 6);
+    else if (!ustrncmp(pl, "@other ", 7)) { word_of(pl, 1, t, 32); p_other = uatoi(t); word_of(pl, 2, t, 32); p_otherkb = uatoi(t); }
     else if (!ustrncmp(pl, "@step ", 6)) cpy(wait_note, after(pl, 2), LN);
     else if (!ustrncmp(pl, "@disk ", 6) && nd < MAXD) {
         // @disk NAME SECTORS FLAGS SYSTEM MODEL...
@@ -631,7 +670,7 @@ static void probe_line(char *pl) {
         word_of(pl, 4, dsys(d), 16);
         cpy(dmodel(d), after(pl, 5), 72);
         d_date[d * 16] = 0; d_conf[d] = 0;
-        d_comps[d * 1024] = 0; d_vers[d * 256] = 0; d_def[d * 32] = 0; d_screen[d * 16] = 0; d_timeout[d] = 0 - 1;
+        d_comps[d * 1024] = 0; d_vers[d * 256] = 0; d_def[d * 32] = 0; d_screen[d * 16] = 0; d_timeout[d] = 0 - 1; d_other[d] = 0;
         ++nd;
     }
     else if (!ustrncmp(pl, "@had ", 5)) {
@@ -644,6 +683,7 @@ static void probe_line(char *pl) {
             else if (!ustrncmp(v, "default=", 8)) cpy(d_def + d * 32, v + 8, 32);
             else if (!ustrncmp(v, "screen=", 7)) cpy(d_screen + d * 16, v + 7, 16);
             else if (!ustrncmp(v, "timeout=", 8)) d_timeout[d] = uatoi(v + 8);
+            else if (!ustrncmp(v, "other=", 6)) d_other[d] = uatoi(v + 6);
             else if (!ustrncmp(v, "installed=", 10)) cpy(d_date + d * 16, v + 10, 11);
         }
     }
@@ -781,14 +821,18 @@ static void install_end(int st) {
 // Packages from: S. The repository's checked first (c4si --probe-source),
 // a job: the CD's stays chosen until it says the repository can be used
 static void start_net(int s) {
-    char *av[5];
-    int k;
+    char *av[8];
+    int k, n;
     msg[0] = 0;
-    if (s == S_CD) { ch_src = S_CD; dsrc.sel = S_CD; src_note[0] = 0; k = 0; while (k < ncomp) { c_kb[k] = c_cdkb[k]; ++k; } return; }
-    av[0] = "c4si"; av[1] = "--probe-source"; av[2] = srcw[s]; av[3] = 0;
+    if (s == S_CD) { ch_src = S_CD; dsrc.sel = src_row(S_CD); src_note[0] = 0; k = 0; while (k < ncomp) { c_kb[k] = c_cdkb[k]; ++k; } return; }
+    n = 0;
+    av[n++] = "c4si"; av[n++] = "--probe-source"; av[n++] = srcw[s];
+    if (repo_url) { av[n++] = "--repo"; av[n++] = repo_url; }
+    if (repo_ca) { av[n++] = "--ca"; av[n++] = repo_ca; }
+    av[n] = 0;
     want_src = s; net_ok = 0; net_pkgs = 0; net_newer = 0;
     k = 0; while (k < ncomp) { c_netkb[k] = c_cdkb[k]; ++k; }
-    if (child_start(av, 3) < 0) { cpy(msg, "/bin/c4si could not be started", LN); dsrc.sel = ch_src; return; }
+    if (child_start(av, n) < 0) { cpy(msg, "/bin/c4si could not be started", LN); dsrc.sel = src_row(ch_src); return; }
     cpy(src_was, src_note, LN);
     cpy(src_note, "Checking the network and the repository ...", LN);
     job = J_NET;
@@ -811,14 +855,14 @@ static void net_end(int st) {
     if (!net_ok || st != 0) {
         if (!msg[0]) cpy(msg, "c4si's check of the repository failed", LN);
         cpy(tmp, msg, LN);
-        o = msg; o = ustpcpy(o, ch_src == S_CD ? "The repository cannot be used, the packages come from this CD: " : "The repository alone cannot be used, the choice stays as it was: "); cpy(o, tmp, LN - 80);
+        o = msg; o = ustpcpy(o, ch_src == S_CD ? (p_guest ? "The repository cannot be used, this system is copied: " : "The repository cannot be used, the packages come from this CD: ") : "The repository alone cannot be used, the choice stays as it was: "); cpy(o, tmp, LN - 80);
         if (ch_src == S_CD) src_note[0] = 0;
         else cpy(src_note, src_was, LN);       // the choice kept, and what its check found
-        dsrc.sel = ch_src;
+        dsrc.sel = src_row(ch_src);
         out("source: ", msg);
         return;
     }
-    ch_src = want_src; dsrc.sel = ch_src;
+    ch_src = want_src; dsrc.sel = src_row(ch_src);
     k = 0; while (k < ncomp) { c_kb[k] = c_netkb[k]; ++k; }
     o = src_note; o = num(o, net_pkgs); o = ustpcpy(o, " packages there, the INDEX signed");
     if (ch_src == S_BOTH) { o = ustpcpy(o, ", "); o = num(o, net_newer); o = ustpcpy(o, " newer"); }
@@ -1017,7 +1061,8 @@ static void page_comps(int x, int y, int w, int h) {
     ry = y + 22 + lh + 8;
     i = 0;
     if (msg[0]) { i = wrap(x, ry, w, 2, msg, C_RED); ry = ry + LINE * i + 2; }
-    if (focus == 1) wrap(x, ry, w, 4 - i, ch_src == S_CD ? "From this CD: nothing comes over the network. The internet repository (https://pkgs.jaithe.dev/, its INDEX signed) may have newer packages; Both takes each from wherever it is newer. The network is checked first: an address from DHCP, the repository answering, its signature good." : src_note, C_DARK);
+    if (focus == 1 && p_guest && ch_src == S_CD) wrap(x, ry, w, 4 - i, "This system, copied: its files onto the disk, nothing over the network (a guest of the hypervisor has no CD). The internet repository (https://pkgs.jaithe.dev/, its INDEX signed) has the packages, the newest of each. The network is checked first: an address from DHCP, the repository answering, its signature good.", C_DARK);
+    else if (focus == 1) wrap(x, ry, w, 4 - i, ch_src == S_CD ? "From this CD: nothing comes over the network. The internet repository (https://pkgs.jaithe.dev/, its INDEX signed) may have newer packages; Both takes each from wherever it is newer. The network is checked first: an address from DHCP, the repository answering, its signature good." : src_note, C_DARK);
     else wrap(x, ry, w, 4 - i, row_desc(sel_c), C_DARK);
     kb = kb_chosen();
     o = tmp; o = ustpcpy(o, "Total "); o = kbs(o, kb); o = ustpcpy(o, " of "); o = mb(o, d_sect[ch_disk] / 2048); *o = 0;
@@ -1040,7 +1085,7 @@ static void page_boot(int x, int y, int w, int h, int foc) {
         r = top_v + i;
         ry = y + 24 + i * RH;
         v = vrow[r];
-        if (v < 0) { d_text(x + 6, ry + 3, C_DARK, F_BOLD, v == 0 - 1 ? "In the menu (box), and the one it starts (dot):" : "More:"); ++i; continue; }
+        if (v < 0) { d_text(x + 6, ry + 3, C_DARK, F_BOLD, v == 0 - 1 ? "In the menu (box), and the one it starts (dot):" : (v == 0 - 2 ? "More:" : (p_other == 64 ? "Beside it, the 64-bit system (partition 3):" : "Beside it, the 32-bit system (partition 3):"))); ++i; continue; }
         fg = C_DARK;
         if (r == sel_v) { d_rect(x + 2, ry, w - 20, RH, foc == 0 ? C_SEL : ui_mix(C_SEL, C_WHITE, 1, 2)); fg = C_WHITE; }
         why = ver_needs(v);
@@ -1072,6 +1117,7 @@ static void page_boot(int x, int y, int w, int h, int foc) {
     else if (foc == 2) wrap(x, ry, w, 4, "How long the menu waits before it starts its default. 0: at once (Shift or Esc at the start still shows it).", C_DARK);
     else if (foc == 4) wrap(x, ry, w, 4, "Network for the machines. NAT only: the control and the machines behind the hypervisor's router, reaching your LAN through it. Bridged: the control on your LAN with its own address from its DHCP, and machines join it (vm net NAME bridge). Bridged needs a wired adapter that passes other MACs (VirtualBox: Promiscuous Mode Allow All); not over Wi-Fi.", C_DARK);
     else if (foc == 3) wrap(x, ry, w, 4, "Which entries the menu has: the one it starts and the recovery entry (a root shell, /etc/rc not run: for when the system does not come up), every entry in the list, or as ticked. Ticking a line by hand makes it As ticked.", C_DARK);
+    else if (sel_v < nvrow && vrow[sel_v] >= 0 && ver_other(vrow[sel_v]) && !v_in[vrow[sel_v]]) wrap(x, ry, w, msg[0] ? 3 : 4, "Two systems on one disk: a version of the other word ticked puts that system beside this one, on a partition of its own (3), with the same components, users and servers. The menu has the entries of both; an upgrade upgrades both.", C_DARK);
     else wrap(x, ry, w, msg[0] ? 3 : 4, sel_v < nvrow && vrow[sel_v] >= 0 ? v_desc[vrow[sel_v]] : "Each ticked version is an entry in the disk's GRUB menu; the dot is the one it starts by itself.", C_DARK);
     d_text(x, y + h - 14, C_SHADOW, F_SANS, "Space: in the menu   D: the one it starts   Tab: the settings   Left/Right: change");
 }
@@ -1125,6 +1171,12 @@ static void page_confirm(int x, int y, int w, int h, int foc) {
         o = ustpcpy(o, dn(ch_disk)); o = ustpcpy(o, "p1 ext2 "); o = mb(o, uatoi(tmp));
         if (sw) { o = ustpcpy(o, ", "); o = ustpcpy(o, dn(ch_disk)); o = ustpcpy(o, "p2 swap "); o = num(o, sw); o = ustpcpy(o, " MB"); }
         else o = ustpcpy(o, ", no swap");
+        // ... p3 M kb3 K word3 W: the other system beside it
+        word_of(plan, 12, tmp, 16);
+        if (!ustrcmp(tmp, "p3")) {
+            word_of(plan, 13, tmp, 16); o = ustpcpy(o, ", "); o = ustpcpy(o, dn(ch_disk)); o = ustpcpy(o, "p3 ext2 "); o = mb(o, uatoi(tmp));
+            word_of(plan, 17, tmp, 16); o = ustpcpy(o, " ("); o = ustpcpy(o, tmp); o = ustpcpy(o, "-bit system)");
+        }
     } else if (plan_ok) {
         word_of(plan, 3, tmp, 16); kb = uatoi(tmp); word_of(plan, 5, tmp, 16);
         o = ustpcpy(o, "partitions as they are; "); o = kbs(o, kb); o = ustpcpy(o, " to write, "); o = kbs(o, uatoi(tmp)); o = ustpcpy(o, " free");
@@ -1328,6 +1380,8 @@ static void go_next(struct win *w) {
     if (page == PG_WELCOME) { page = PG_DISK; return; }
     if (page == PG_DISK) {
         if (ch_disk != sel_d || built_c != sel_d * 4 + ch_mode) { ch_disk = sel_d; build_comps(); built_v = 0 - 1; }
+        // Packages from's rows: a guest's two, or the CD's three
+        dsrc.items = p_guest ? gsrcn : srcn; dsrc.n = p_guest ? 2 : 3; dsrc.sel = src_row(ch_src);
         page = PG_COMPS; focus = 0;
         return;
     }
@@ -1380,7 +1434,7 @@ void installer_key(struct win *w, int code, int ch, int mods) {
     int r, k, c, v;
     if (job == J_INSTALL) { mark_win_dirty(w); return; }
     if (dsize.open || dwait.open || dswap.open || dmenu.open || dnet.open || dsrc.open) {
-        if (dsrc.open) { ui_drop_key(&dsrc, code); if (!dsrc.open && job == J_NONE && dsrc.sel != ch_src) start_net(dsrc.sel); }
+        if (dsrc.open) { ui_drop_key(&dsrc, code); if (!dsrc.open && job == J_NONE && row_src(dsrc.sel) != ch_src) start_net(row_src(dsrc.sel)); }
         else if (dsize.open) { ui_drop_key(&dsize, code); ch_size = dsize.sel; }
         else if (dnet.open) { ui_drop_key(&dnet, code); set_net(dnet.sel); }
         else if (dwait.open) { ui_drop_key(&dwait, code); ch_wait = dwait.sel; }
@@ -1403,8 +1457,7 @@ void installer_key(struct win *w, int code, int ch, int mods) {
         if (code == KEY_TAB && src_shown()) focus = !focus;
         else if (focus == 1) {
             // Packages from: the repository checked before it is taken
-            if (job == J_NONE && code == KEY_LEFT && ch_src > 0) start_net(ch_src - 1);
-            else if (job == J_NONE && code == KEY_RIGHT && ch_src < S_NET) start_net(ch_src + 1);
+            if (job == J_NONE && (code == KEY_LEFT || code == KEY_RIGHT) && src_step(ch_src, code == KEY_RIGHT) != ch_src) start_net(src_step(ch_src, code == KEY_RIGHT));
         }
         else if (ch == ' ') toggle_row(sel_c);
         else if (ch == '+' || ch == '-') all_or_none(ch == '+');
@@ -1420,7 +1473,7 @@ void installer_key(struct win *w, int code, int ch, int mods) {
         else if (focus == 3) { if (code == KEY_LEFT && ch_menu > 0) --ch_menu; if (code == KEY_RIGHT && ch_menu < M_TICKED) ++ch_menu; dmenu.sel = ch_menu; msg[0] = 0; }
         else if (focus == 1) { if (code == KEY_LEFT && ch_size > 0) --ch_size; if (code == KEY_RIGHT && ch_size < 11) ++ch_size; dsize.sel = ch_size; }
         else if (focus == 2) { if (code == KEY_LEFT && ch_wait > 0) --ch_wait; if (code == KEY_RIGHT && ch_wait < 4) ++ch_wait; dwait.sel = ch_wait; }
-        else if (ch == ' ') { v = vrow[sel_v]; if (v >= 0) { if (ver_needs(v)) cpy(msg, "That version cannot start here, or needs a component not ticked (its line says which).", LN); else { ch_menu = M_TICKED; v_in[v] = !v_in[v]; msg[0] = 0; } } }
+        else if (ch == ' ') { v = vrow[sel_v]; if (v >= 0) { if (ver_needs(v)) cpy(msg, "That version cannot start here, or needs a component not ticked (its line says which).", LN); else { if (!ver_other(v)) ch_menu = M_TICKED; v_in[v] = !v_in[v]; msg[0] = 0; } } }
         else if (ch == 'd' || ch == 'D') set_default(vrow[sel_v]);
         else {
             key_list(code, &sel_v, nvrow, 8);
@@ -1470,7 +1523,7 @@ void installer_mouse(struct win *w, int ev, int x, int y, int cw, int ch) {
     // Packages from: its list, as page_comps puts it
     if (page == PG_COMPS && src_shown() && job == J_NONE && (dsrc.open || ev == E_DOWN || ev == E_DBL)) {
         k = ui_drop_mouse(ev, x, y, px + 100, py + 22, 210, &dsrc);
-        if (k == 2 && dsrc.sel != ch_src) start_net(dsrc.sel);
+        if (k == 2 && row_src(dsrc.sel) != ch_src) start_net(row_src(dsrc.sel));
         if (k) { focus = 1; mark_win_dirty(w); return; }
     }
     // the wheel scrolls the list as far as its last row at the bottom, no
@@ -1682,7 +1735,7 @@ int installer_start(int up, int dry_run, char *keys) {
     gname[8] = "games-text"; gtitle[8] = "Text";
     // what there was before, from the start
     ch_disk = 0 - 1; built_c = 0 - 1; built_v = 0 - 1; ch_swap = 0 - 1; ch_host[0] = 0; ch_eject = 1;
-    p_word = 0; p_lm = 0; p_hv = 0; p_bridged = 0; p_guest = 0; p_cd = 0; p_pkgs = 0; probed = 0; perr[0] = 0; nd = 0;
+    p_word = 0; p_lm = 0; p_hv = 0; p_bridged = 0; p_guest = 0; p_cd = 0; p_pkgs = 0; probed = 0; perr[0] = 0; nd = 0; p_other = 0;
     page = PG_PROBE; job = J_NONE; failed = 0; msg[0] = 0;
     lists_ok = load_lists();
     if (!lists_ok) { page = PG_WELCOME; out("no lists: ", "/usr/share/install"); }

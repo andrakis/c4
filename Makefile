@@ -716,7 +716,16 @@ vfsload.c4r: $(LC64_BIN) $(C4LC_LISP) $(BIN_D)/vfsload.c $(U0)
 	@rm -f .vfsload_pp.c
 
 C4DOS_BUILD_DISK := c4dos-build
-$(C4DOS_BUILD_DISK): c4dos-clock.c4r dostar.c4r cpp.c4r c4cc.c4r c4ke-src.tar dosload.c4r \
+# The floppy is made by its file c4dos.dir, written last, not by the
+# directory: a directory's time moves only when a name comes or goes (cp
+# onto the files already there left it as it was, so the recipe ran again
+# in every make that reached it), and c4-lock's copy of the tree back from
+# another machine sets it to the time of the copy. .c4pc/c4dos64.tar, and
+# with it the packages and the ISO, was then made again by the next make
+# here (test-pi's, by .c4pc/pi/root.img). A copy keeps a file's time.
+C4DOS_BUILD_STAMP := $(C4DOS_BUILD_DISK)/c4dos.dir
+$(C4DOS_BUILD_DISK): $(C4DOS_BUILD_STAMP)
+$(C4DOS_BUILD_STAMP): c4dos-clock.c4r dostar.c4r cpp.c4r c4cc.c4r c4ke-src.tar dosload.c4r \
                      tools-src.tar $(SRCS)/c4dos/fs/LADDER.BAT \
                      $(INIT) $(C4SH) $(VFS) $(SRCS)/c4dos/fs/BUILD.BAT \
                      $(C4KE_BIN) $(C4R_TOP) $(BENCHS) vfsload.c4r \
@@ -4311,7 +4320,7 @@ C4KE64_SRC := c4.c c4m.c load-c4r.c $(SRCS)/c4cc/c4cc.c $(SRCS)/c4ke/c4ke.c \
 	tar --format=ustar -C .c4pc/c4ke64 -cf .c4pc/c4ke64-raw.tar .
 	python3 $(C4PC_SRC)/pc/packdisk.py .c4pc/c4ke64-raw.tar $@
 	rm -rf .c4pc/c4ke64 .c4pc/c4ke64-raw.tar
-.c4pc/c4dos64.tar: $(C4DOS_BUILD_DISK) $(C4PC_SRC)/pc/packdisk.py
+.c4pc/c4dos64.tar: $(C4DOS_BUILD_STAMP) $(C4PC_SRC)/pc/packdisk.py
 	mkdir -p .c4pc
 	tar --format=ustar -C $(C4DOS_BUILD_DISK) -cf .c4pc/c4dos64-raw.tar .
 	python3 $(C4PC_SRC)/pc/packdisk.py .c4pc/c4dos64-raw.tar $@
@@ -4330,22 +4339,58 @@ C4OR1K_SYSROOT ?= ../c4-or1k-sysroot
 C4OR1K_SET := .c4pc/or1kset/boot/or1k
 C4OR1K_ETC := $(shell find $(C4PC_SRC)/or1k/etc -type f 2>/dev/null)
 C4OR1K_ADD := $(foreach f,$(C4OR1K_ETC),--add $(patsubst $(C4PC_SRC)/or1k/%,%,$(f))=$(f))
-$(C4OR1K_SET)/full.blob: $(C4OR1K_SRC)/tools/mkbootfs.js $(C4OR1K_ETC) $(C4PC_SRC)/or1k-NOTICE.txt $(wildcard $(C4OR1K_SYSROOT)/fs.json)
+# The full set's gcc and binutils are ours (src/c4pc/or1k/gcc, make or1k-gcc),
+# laid over the sysroot's; remove.txt takes out what ours has under other names
+C4OR1K_GCC_RM := $(foreach f,$(shell cat $(C4PC_SRC)/or1k/gcc/remove.txt 2>/dev/null),--remove $(f))
+$(C4OR1K_SET)/full.blob: $(C4OR1K_SRC)/tools/mkbootfs.js $(C4OR1K_ETC) $(C4PC_SRC)/or1k-NOTICE.txt $(wildcard $(C4OR1K_SYSROOT)/fs.json) .c4pc/or1kgcc/root.stamp $(C4PC_SRC)/or1k/gcc/remove.txt
 	@test -f $(C4OR1K_SYSROOT)/fs.json || { echo "$@: no $(C4OR1K_SYSROOT) (andrakis/c4-or1k-sysroot)"; exit 1; }
 	rm -rf $(C4OR1K_SET) && mkdir -p $(C4OR1K_SET)
 	node $(C4OR1K_SRC)/tools/mkbootfs.js --packed $(C4OR1K_ADD) $(C4OR1K_SET)/base.idx $(C4OR1K_SET)/base.blob \
 		$(C4OR1K_SYSROOT)/or1k/basefs.json $(C4OR1K_SYSROOT)/or1k/basefs
-	node $(C4OR1K_SRC)/tools/mkbootfs.js --packed $(C4OR1K_ADD) $(C4OR1K_SET)/full.idx $(C4OR1K_SET)/full.blob.new \
+	node $(C4OR1K_SRC)/tools/mkbootfs.js --packed $(C4OR1K_ADD) $(C4OR1K_GCC_RM) --tree .c4pc/or1kgcc/root $(C4OR1K_SET)/full.idx $(C4OR1K_SET)/full.blob.new \
 		$(C4OR1K_SYSROOT)/or1k/basefs.json $(C4OR1K_SYSROOT)/or1k/basefs $(C4OR1K_SYSROOT)/fs.json $(C4OR1K_SYSROOT)/fs
-	bunzip2 -c $(C4OR1K_SYSROOT)/or1k/vmlinux.bin.bz2 | gzip -9n > $(C4OR1K_SET)/vmlinux.gz
 	cp $(C4PC_SRC)/or1k-NOTICE.txt $(C4OR1K_SET)/NOTICE
 	@# what is not ours to give is not in it (andrakis/c4-or1k-sysroot's README)
 	@! strings $(C4OR1K_SET)/full.idx | grep -q -x -e frontier -e monkey || { echo "$@: frontier or monkey in the set"; exit 1; }
 	mv $(C4OR1K_SET)/full.blob.new $@
 	@du -sk $(C4OR1K_SET) | awk '{ printf "or1k-set: %d MB on the disc\n", $$1 / 1024 }'
-or1k-set: $(C4OR1K_SET)/full.blob
+# The set's kernel: ours, or1k-kernel's Linux 5.8 (src/c4pc/or1k/kernel), which
+# or1k-set makes first: without it the set, and so the ISO, is not made. Nothing
+# we publish carries jor1k's kernel; C4OR1K_KERNEL=jor1k (the sysroot's
+# vmlinux.bin.bz2) is for tests only, and C4OR1K_KERNEL=FILE takes another
+# vmlinux.bin. .c4pc/or1k-kernel.txt names the one in the set, so a change of
+# choice remakes it
+C4OR1K_KERNEL ?= .c4pc/or1kkernel/vmlinux.bin
+C4OR1K_KERNEL_SRC = $(if $(filter jor1k,$(C4OR1K_KERNEL)),$(C4OR1K_SYSROOT)/or1k/vmlinux.bin.bz2,$(C4OR1K_KERNEL))
+$(shell mkdir -p .c4pc; [ "$$(cat .c4pc/or1k-kernel.txt 2>/dev/null)" = "$(C4OR1K_KERNEL_SRC)" ] || echo "$(C4OR1K_KERNEL_SRC)" > .c4pc/or1k-kernel.txt)
+$(C4OR1K_SET)/vmlinux.gz: $(C4OR1K_SET)/full.blob .c4pc/or1k-kernel.txt $(if $(filter jor1k,$(C4OR1K_KERNEL)),$(wildcard $(C4OR1K_KERNEL_SRC)),$(C4OR1K_KERNEL_SRC))
+	@test -f $(C4OR1K_KERNEL_SRC) || { echo "$@: no $(C4OR1K_KERNEL_SRC)"; exit 1; }
+	case $(C4OR1K_KERNEL_SRC) in *.bz2) bunzip2 -c $(C4OR1K_KERNEL_SRC) ;; *) cat $(C4OR1K_KERNEL_SRC) ;; esac | gzip -9n > $@.new
+	mv $@.new $@
+	@echo "or1k-set: its kernel is $(C4OR1K_KERNEL_SRC)"
+or1k-set: $(C4OR1K_SET)/full.blob $(C4OR1K_SET)/vmlinux.gz
 PHONY += or1k-set
-C4PC_OR1K_DEP = $(if $(wildcard $(C4OR1K_SYSROOT)/fs.json),$(C4OR1K_SET)/full.blob)
+C4PC_OR1K_DEP = $(if $(wildcard $(C4OR1K_SYSROOT)/fs.json),$(C4OR1K_SET)/full.blob $(C4OR1K_SET)/vmlinux.gz)
+# Linux 5.8 for the guests, by jor1k's 2020 recipe (src/c4pc/or1k/kernel/README.md),
+# from kernel.org's tarball and the or1k-linux-musl gcc 4.9.1 toolchain in
+# OR1K_DL (on helios ~/git/or1k-dl, shared with penguin and talos). Its build/
+# keeps each recipe's kernel: kernel.sh copies it from there, and builds only a
+# recipe it has not seen (about 4 minutes; 1.7 GB under $HOME while it builds)
+OR1K_DL ?= ../or1k-dl
+OR1K_KERNEL_FILES := $(filter-out %/README.md,$(wildcard $(C4PC_SRC)/or1k/kernel/*))
+.c4pc/or1kkernel/vmlinux.bin: $(OR1K_KERNEL_FILES)
+	bash $(C4PC_SRC)/or1k/kernel/kernel.sh $(OR1K_DL) .c4pc/or1kkernel
+	@touch $@
+or1k-kernel: .c4pc/or1kkernel/vmlinux.bin
+PHONY += or1k-kernel
+# The guests' gcc and binutils, rebuilt from the commits they came from
+# (src/c4pc/or1k/gcc/README.md), from OR1K_DL's archives and its build/ cache,
+# as the kernel is (gcc.sh; a recipe not in the cache builds in about 25 minutes)
+OR1K_GCC_FILES := $(filter-out %/README.md,$(wildcard $(C4PC_SRC)/or1k/gcc/*))
+.c4pc/or1kgcc/root.stamp: $(OR1K_GCC_FILES)
+	bash $(C4PC_SRC)/or1k/gcc/gcc.sh $(OR1K_DL) .c4pc/or1kgcc
+or1k-gcc: .c4pc/or1kgcc/root.stamp
+PHONY += or1k-gcc
 c4pc.iso: c4pc.elf c4pc64.elf .c4pc/diskz.tar .c4pc/kernel/c4ix32.c4r $(C4PC_IMAGES_DEP) $(C4PC_SRC)/pc/grub.cfg tools/mkpkg.py $(wildcard pkgs/*.txt) \
           .c4pc/grub/c4pc-core.img $(C4PC_SRC)/pc/grub-disk.cfg $(C4PC_ISO64) .c4pc/c4dos.tar \
           c4ke.c4r c4dos-clock.c4r .c4pc/c4ke64.tar .c4pc/c4dos64.tar $(C4PC_OR1K_DEP) | c4ix-pkgs
@@ -4435,7 +4480,7 @@ PHONY += test-c4pc-net
 # Linux on OpenRISC 1000 as c4pc's guest (plan B, pc/hvor1k.c): in QEMU
 # with KVM, the plan's milestones (OR1K_STEPS: b1 ...; all by default)
 test-c4pc-or1k: c4pc.elf c4pc64.elf src/c4or1k/images/bootfs.idx src/c4or1k/images/bootfs.blob .c4pc/disk.tar .c4pc/kernel/c4ix32.c4r or1k-set
-	VMLINUX=$(VMLINUX) bash $(C4PC_SRC)/test-c4pc-or1k.sh $(OR1K_STEPS)
+	VMLINUX=$(if $(filter jor1k,$(C4OR1K_KERNEL)),$(VMLINUX),$(C4OR1K_KERNEL)) bash $(C4PC_SRC)/test-c4pc-or1k.sh $(OR1K_STEPS)
 PHONY += test-c4pc-or1k
 # Dropbear on C4IX (docs/c4ix-ssh.md, S0): tools/db-build.sh's dropbearmulti,
 # dbkat and dbbench at 32 and 64 bits; dbkat's known answers and an ed25519
@@ -5180,7 +5225,7 @@ test-c4ix-c4: c4 c4m c4ix.c4r $(C4IX_PROGS)
 # spin and benchtop never exit by design, so they are smoke-tested
 # under a timeout rather than pinned.
 C4KE_MASK := sed -E -e 's/^[0-9]+/N/' -e 's/([^A-Za-z])[0-9]+/\1N/g' \
-                    -e 's/[[:space:]]+/ /g' -e 's/ $$//' -e 's/N\.N[kmM] (score|cycles)/N.N \1/'
+                    -e 's/[[:space:]]+/ /g' -e 's/ $$//' -e 's/N\.N[kmM] (score|cycles)/N.N \1/' -e 's/N\.N[kmM]/N.NU/g'
 
 test-c4ix-c4ke: c4m c4ix.c4r pre
 	$(C4M) load-c4r.c -- c4ix.c4r ps.c4r | $(C4KE_MASK) | cmp - $(C4IX_SRC)/tests/ck-ps.txt

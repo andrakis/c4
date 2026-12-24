@@ -138,7 +138,7 @@ const label = s => {
   return frame.filter(t => t.s.trimEnd() === s && title && t.x === title.x).pop();
 };
 const nameL = label('Name'), memL = label('Memory (MB)');
-const nameH = one(/^letters, digits, - and _/), memH = one(/^16 to 1024 MB$/), diskH = one(/^0 to 2047 MB: 512 or more to install C4IX/);
+const nameH = one(/^letters, digits, - and _/), memH = one(/^16 to 1024 MB$/), diskH = one(/^0 to 1048575 MB \(1 TB\): 512 or more to install C4IX/);
 check(nameL && nameH && memH && Math.abs(nameH.y - nameL.y) < 4 && nameH.x === memH.x,
   'the Name box is as long as the number boxes, what it takes beside it', JSON.stringify({ nameL, nameH, memH }));
 check(memL && memH && Math.abs(memH.y - memL.y) < 4 && diskH && one(/^0 to 2048 MB: where C4IX's MMU/),

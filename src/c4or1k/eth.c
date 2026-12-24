@@ -97,13 +97,24 @@ void eth_rx(char *frame, int len) {
         e_bd[i] = ((len + 4) << 16) | (e_bd[i] & ((1 << 14) | (1 << 13)));
         if (want_irq) e_INT_SOURCE = e_INT_SOURCE | (1 << 2);  // RXB; eth_poll asserts the line
     } else {
+        // no empty descriptor: the frame is lost and the cursor stays, as
+        // the MAC's own does. Advanced past a descriptor the driver had
+        // not given back yet, it filled the next ones while the driver
+        // waited on that one: no frame read again, the guest's TCP stalled
+        // for good (Linux 5.8, a burst from VM 0's httpd in c4pc)
         e_INT_SOURCE = e_INT_SOURCE | (1 << 4);               // BUSY
+        return;
     }
     // advance RX cursor: wrap on WR(bit13) or array bound
     if ((e_bd[e_currRX] & (1 << 13)) || (e_currRX + 2) >= 256)
         e_currRX = e_TX_BD_NUM << 1;
     else
         e_currRX = e_currRX + 2;
+}
+
+// 1 when the next RX descriptor is empty: a frame given now lands
+int eth_rx_ready() {
+    return (e_MODER & 0x1) != 0 && (e_bd[e_currRX] & (1 << 15)) != 0;
 }
 
 void eth_transmit(int bd_num) {

@@ -1,0 +1,30 @@
+/* hvor1k.h -- Linux on OpenRISC 1000 inside c4pc (pc/hvor1k.c): c4or1k's
+ * emulator (src/c4or1k), the machine jor1k's kernel and files boot on, run
+ * in slices as hv.c runs its c4 machines (plan B,
+ * ~/gate/plans/plan-or1k-c4pc.md). One at a time for now: c4or1k's state
+ * is its files' globals (B8 is several). */
+#ifndef C4PC_HVOR1K_H
+#define C4PC_HVOR1K_H
+
+typedef struct or1kg_cfg {
+  u32 mb;                              /* its memory: a power of two, 32 to 256 */
+  const u8 *kernel; u32 kernel_len;    /* vmlinux.bin, unpacked */
+  const u8 *idx; u32 idx_len;          /* the 9p root's index (mkbootfs.js) */
+  const u8 *blob; u32 blob_len;        /* ... and its files */
+  void (*out)(void *ctx, int c);       /* UART 0's bytes, the console */
+  void (*log)(void *ctx, const char *s);   /* what c4or1k itself says (bootfs, devices it lacks) */
+  void *ctx;
+} or1kg_cfg;
+
+int or1kg_boot(const or1kg_cfg *c);    /* 0, or -1 (said through log) */
+/* Runs about ms of the guest: STOP_BUDGET (more to do), STOP_SLEEP (it
+ * dozes: nothing to do before *wake_ms on plat_now_ms's clock, unless a
+ * key comes), STOP_HALT (it stopped: a fault, or exit) */
+int or1kg_slice(int ms, i64 *wake_ms);
+void or1kg_key(int c);                 /* a byte typed to its console */
+void or1kg_stop(void);                 /* frees all it had; or1kg_boot may start another */
+int or1kg_on(void);                    /* one is booted */
+uint64_t or1kg_instructions(void);
+i64 or1kg_idle_ms(void);               /* its naps all told */
+
+#endif

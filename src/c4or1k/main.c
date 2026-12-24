@@ -149,7 +149,7 @@ int main(int argc, char **argv) {
 
         length = load_kernel(path);
         if (length < 0) return 1;
-        patch_kernel(length, RAM_SIZE / 0x100000);
+        patch_kernel(length, ram_size / 0x100000);
         pc = 0x100 >> 2; nextpc = pc + 1; // real OR1000 reset vector, not address 0
         nwords = -1; // no natural halt address for a kernel image
         printf("c4or1k: booting %s (%d bytes) from the reset vector\n", path, length);

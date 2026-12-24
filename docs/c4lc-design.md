@@ -2495,6 +2495,51 @@ by both compilers built afresh): 8,382 identical, 3,128 only the statics,
 The unit compiled twice is the cost of the scheme: about 15% more for a
 plain compile, still less than before for `-g -O`.
 
+### 14.32 `__STDC__`, `__STDC_VERSION__`, and a call to an undeclared function (2026-12-24)
+
+**The predefines.** c4lc defined neither `__STDC__` nor `__STDC_VERSION__`
+(C4IX's `cc` gave both by `-D`, but nothing else did). A header that asks
+by them took c4lc for a pre-ANSI compiler: zlib's `zconf.h` defined
+`const` away in every file that includes `zlib.h`, and `gzprintf` was a
+stub that wrote nothing, until the port gave `-D STDC -D HAVE_VSNPRINTF`
+(zlib's `c4/README.md`). Now `pp:builtins` (`c4lc-pp.lisp`) predefines
+`__STDC__` as 1 and `__STDC_VERSION__` as `199901L`, what C4IX's `cc`
+said: c4lc has what autoconf's C99 test asks for (14.28). c4sc-host is
+built from the same Lisp, so says the same. c4fc's `PP-RESET` predefines
+both as well, though it refuses a VLA, so that a unit means the same to
+both compilers. `-U` takes either away; cc's `-D`s redefine them to the
+same and are harmless. `test-c4lc-stdc` holds the Lisp c4lc, lc64, lc32
+and c4fc to gcc `-std=c99`'s answers (`src/tests/c4lc_stdc.c`).
+`C4FC_GEN_SWEEP` cannot have it: the sweep gives c4lc gcc `-E`'s output,
+and gcc's own `__STDC_VERSION__` is C17's.
+
+**What it changed.** The old compiler and the new each compiled every
+unit of the 64-bit disk, the 32-bit images and the CD (helios
+`~/gate/stdc/wrapp.sh`, run on penguin, then `wrapp2.sh` with disk64 made
+afresh: 10,826 compiles). 357 objects changed, in five places, and each of
+them is the old one again when compiled with `-U __STDC__ -U
+__STDC_VERSION__` (`why.sh`):
+
+| where | units | what `__STDC_VERSION__` switches |
+|---|---|---|
+| glib (`gmacros.h`) | 78 at each size | `G_STRFUNC` is `__func__`, not `"???"`: `g_return_if_fail` and the assertions name their function. `inline` is no longer `#define`d to `__inline`, which compiles the same |
+| mc | 25 at each size | glib's `G_STRFUNC`, through its headers |
+| PDCurses (`curses.h`) and the BSD games on it | 47 and 73 at 32 bits | `PDC_99`: `bool` is `stdbool.h`'s, libc's `int`, not `unsigned char`, so `WINDOW`'s flags take a word each; and `curspriv.h` uses `vsnprintf`/`vsscanf`. The library and games are built together, so they agree |
+| Shadow Warrior (`game.c`) | 1 at 32 bits | the `-h` help line separates by `\u2014` (an em dash) for `--` |
+| zlib | 15 at each size | the port's `-D STDC -D HAVE_VSNPRINTF` gone (`ports/zlib/c4.mk`): the new compiler without them writes the bytes the old one did with them |
+
+No unit failed with one compiler and not the other. test-zlib,
+test-c4ix-c99, test-glib, test-sw, test-pdcurses and test-bsdgames give
+what they did (the last two stop at their known failures, `check.txt`).
+
+**A call to an undeclared function** is an error in c4lc, not C89's
+implicit `int f()`: "undefined identifier: NAME" from every c4lc, and
+"a function was called but never defined" from c4fc. Nothing is compiled
+with a guessed type, which at 64 bits would cut a 64-bit answer, `lseek`'s
+say, to an `int`. A function used before its definition in the same unit
+is still found (`g:prepass`). `test-c4lc-stdc` checks the refusal
+(`src/tests/c4lc_undecl.c`).
+
 ## 15. Source maps: `-g` (track S, S0-S2, 2026-10-24)
 
 docs/c4-explorer.md §2 is the design. This section records what c4lc does.

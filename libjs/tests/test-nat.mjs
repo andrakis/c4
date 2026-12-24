@@ -9,7 +9,9 @@
 // (10.3.0.0/24) whose gateway 10.3.0.254 answers ARP and ping with MAC
 // 52:54:00:c4:02:fe, its machines' datagrams NATed out and back; nat not
 // reached from it; a host-only iso whose gateway answers and nothing goes
-// past (no NAT, no DNS, no forward); and hvnet.js's commands (C_NETDEF,
+// past (no NAT, no DNS, no forward); a machine with a MAC of its own
+// (Linux's) answered at that MAC, learnt from what it sent; and hvnet.js's
+// commands (C_NETDEF,
 // C_NETDEL, C_NETMODE, C_NETINFO): networks made and refused, a card moved
 // onto lab over the control channel (its address, route and the gateway's
 // ARP answer on lab's channel), unplugged, NETINFO's and INFO's lines.
@@ -160,6 +162,22 @@ r.net(3, true, ISO, 24, IGW, true);
 ok(r.route(3).dns === IGW, "iso given its way out: DNS in its route");
 r.net(2, false, 0, 0, 0, 0);
 ok(r.route(2) === null && !/8081/.test(r.info()), "lab gone: no route, its forward gone");
+// a machine with a MAC of its own (Linux's, not 52:54:00:c4:00:ID): what
+// comes back for it goes to the MAC it sent from
+{
+  const M9 = 0x0a04000a, own = Uint8Array.from([0x02, 0x11, 0x22, 0x33, 0x44, 0x55]);
+  outside.length = 0; inside.length = 0;
+  r.fromInside(udp(M9, FAR, 5002, 7, Uint8Array.from([7]), u => ipFrame(ROUTER_MAC, own, M9, FAR, 17, u)));
+  const o9 = outside[0], p9 = o9 ? g16(o9, 34) : 0;
+  r.outside(udp(FAR, OIP, 7, p9, Uint8Array.from([8]), u => ipFrame(omac, gwmac, FAR, OIP, 17, u)));
+  ok(inside[0] && g32(inside[0], 30) === M9 && same(inside[0].subarray(0, 6), own) && l4Ok(inside[0]),
+    "a machine with a MAC of its own (Linux's): its answer comes back to that MAC");
+  r.net(0, true, 0x0a040000, 24, RIP, true);
+  inside.length = 0;
+  r.fromInside(udp(M9, FAR, 5003, 7, Uint8Array.from([9]), u => ipFrame(ROUTER_MAC, own, M9, FAR, 17, u)));
+  r.outside(udp(FAR, OIP, 7, g16(outside[outside.length - 1], 34), Uint8Array.from([1]), u => ipFrame(omac, gwmac, FAR, OIP, 17, u)));
+  ok(inside[0] && same(inside[0].subarray(0, 6), own), "... and still known after nat is set again with the same subnet");
+}
 r.close();
 
 // ---- hvnet.js: the commands, the cards, NETINFO ----
@@ -190,6 +208,7 @@ ok(a.ip === 0x0a030002 && a.route && a.route.gw === LGW && a.route.dns === LGW &
 a.port.send(arpFor(a.mac, a.ip, LGW));
 await sleep(100);
 ok(a.q.some(f => g16(f, 12) === 0x0806 && g16(f, 20) === 2 && same(f.subarray(22, 28), lmac)), "... lab's gateway answers it there, on lab's channel");
+ok(hn.nets[2].port.sent[0] === 1, "... to a's own port (the switch's), not to all of lab");
 ok(a.resolve('control') === 0x0a040001 && a.resolve('vm1') === 0x0a030002, '... names: control 10.4.0.1, vm1 (itself) 10.3.0.2');
 ok(hn.portInfo(1) === 'netmode nat 10.3.0.2 net lab\nnetmac 52:54:00:c4:00:01' && hn.portInfo(0).startsWith('netmode nat 10.4.0.1\n'),
   "INFO's netmode: lab's name, none for nat");

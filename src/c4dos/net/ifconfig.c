@@ -94,7 +94,7 @@ int main(int argc, char **argv) {
     }
     drvget = (int *(*)(char *))__c4dos_api[D_DRVGET];
     if (!(net = drvget("NET")) || net[NETT_MAGIC] != NETT_MAGIC_V) {
-        printf("no network: add DEVICE=NET.SYS to CONFIG.SYS\n");
+        printf("no network: NET.SYS is not loaded (no network card, or no DEVICE=NET.SYS in CONFIG.SYS)\n");
         return 1;
     }
     i = 1;

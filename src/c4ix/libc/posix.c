@@ -349,9 +349,23 @@ enum { KT_ISTTY = 0, KT_GETATTR = 1, KT_SETATTR = 2, KT_GETWINSZ = 3, KT_SETWINS
        KT_LOCK = 6, KT_SCTTY = 7, KT_NOTTY = 8, KT_GETPGRP = 9, KT_SETPGRP = 10, KT_GETSID = 11,
        KT_FLUSH = 12, KT_SETSID = 13, KT_SETPGID = 14, KT_PGID = 15, KT_SID = 16, KT_WORDS = 38 };
 
-// 1 a pty's slave, 2 its master, 0 neither (isatty's too, unix.c)
+// 1 a pty's slave, 2 its master, 0 neither (isatty asks, below)
 int __libc_ptykind(int fd) { int r; r = __c4ix_sys(KS_TTY, KT_ISTTY, fd, 0); return r > 0 ? r : 0; }
 #define pty_kind __libc_ptykind
+
+// isatty: a terminal is what has a terminal's size (SYS_WINSZ's 0) -- the
+// console, and a desktop Terminal's pipes, which it sizes before what runs
+// there starts (term.c, start) -- or a pty's slave or master. A file,
+// /dev/null, a socket, a shell's pipe: 0 and ENOTTY, as on Linux; EBADF
+// where there is no fd. sh's test -t asks the same (sh.c). Every kernel
+// since 2026-12-09 answers both calls.
+enum { KS_WINSZ = 280 };
+int isatty(int fd) {
+    int st[ST_WORDS];
+    if (fd >= 0 && (pty_kind(fd) > 0 || __c4ix_sys(KS_WINSZ, 0, fd, 0) >= 0)) return 1;
+    errno = fd >= 0 && ufstat(fd, st, ST_WORDS) >= 0 ? ENOTTY : EBADF;
+    return 0;
+}
 
 static void tw_put(int *w, struct termios *t) {
     int k;

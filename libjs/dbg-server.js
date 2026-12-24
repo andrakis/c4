@@ -140,7 +140,8 @@ export class DbgServer {
       if (this.running) { this.pendingStop = true; this.pauseReq = true; return null; }
       return this.last || 'S05';
     }
-    if (p.startsWith('qSupported')) { d.setCatches(DEFAULT_CATCHES); return 'PacketSize=4000;QStartNoAckMode+;qC4+'; }
+    // a client beginning: what one before it set goes (dbg.c's, for a serial line)
+    if (p.startsWith('qSupported')) { d.clearAll(); d.setCatches(DEFAULT_CATCHES); return 'PacketSize=4000;QStartNoAckMode+;qC4+'; }
     if (p === 'QStartNoAckMode') { this.reply('OK'); this.framer.acks = false; return null; }
     if (p === 'qfThreadInfo') return 'm' + d.machines.map((_, i) => hex(i + 1)).join(',');
     if (p === 'qsThreadInfo') return 'l';

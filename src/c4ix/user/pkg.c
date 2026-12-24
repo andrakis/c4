@@ -31,6 +31,8 @@
 //   -P, --progress  only @ lines on stdout, for a program to read:
 //                 @pkg NAME KB, @progress KB_DONE KB_TOTAL PATH, @done NAME,
 //                 @error NAME TEXT; with -n @need NAME VERSION ARCH KB, @total KB;
+//                 @fetch NAME BYTES before a package comes over HTTP(S)
+//                 (the installer counts it in its progress);
 //                 @restart last, where a new kernel waits for one
 //   -y            a package needs a newer base than the system has: upgrade
 //                 base first without asking (as -P does; at a terminal pkg
@@ -94,6 +96,10 @@
 //
 // A system whose / is not on a disk keeps nothing from one boot to the
 // next unless persist does (sync): pkg runs it, as sshd does.
+//
+// An INDEX made since 2026-12-24 begins "serial: STAMP", inside the signed
+// bytes, and a network repository's may not go back (serials, below): an INDEX
+// once seen, replayed, cannot take a machine back to older packages.
 
 #include "c4ix_user.h"
 #include "archive.h"
@@ -810,8 +816,111 @@ static int fetch(int r, char *rel, char *o) {
     return is_https(url) ? https_get(url, o) : http_get(url, o);
 }
 
+// ---------------------------------------------------------------- serials
+
+// An INDEX made since 2026-12-24 begins "serial: STAMP" (UTC,
+// 20261224T013000Z: mkpkg.py, the time of the commit it was made from),
+// inside the bytes its INDEX.sig signs. pkg keeps the highest it has taken
+// from each network repository (http:// or https://) in /usr/lib/pkg/serials,
+// a line "STAMP URL" each
+// (under ROOT; not /var, which is in the RAM), and refuses an INDEX whose
+// serial is lower: one somebody between the machine and the repository saw
+// once and replays, or a mirror that is behind, cannot take the machine back
+// to older packages. Going back is for pkg revert, which asks for an old set
+// by name (plan-pkghistory.md H3). An INDEX with no serial (made before; a
+// CD's from before) is taken from a repository that has none kept, and
+// changes nothing; from one that has, it is refused: the sets made before
+// serials are signed too, and would otherwise be a replay with no serial to
+// catch. A directory's (the CD, a disk) is never compared.
+enum { SERIALW = 16 };
+static int may_keep;              // root, or -R: the serials file may be written (main)
+
+// is S a serial: YYYYMMDDTHHMMSSZ, and nothing after
+static int is_serial(char *s) {
+    int k;
+    k = 0;
+    while (k < SERIALW) {
+        if (k == 8) { if (s[k] != 'T') return 0; }
+        else if (k == 15) { if (s[k] != 'Z') return 0; }
+        else if (s[k] < '0' || s[k] > '9') return 0;
+        ++k;
+    }
+    return !s[k];
+}
+
+static char *serials_path(char *o) { return at(o, "/usr/lib/pkg/serials"); }
+
+// the serial kept for repository URL into SEEN, "" for none
+static void serial_seen(char *url, char *seen) {
+    char path[PATHW], w[PATHW], s[32], *b, *p, *q;
+    seen[0] = 0;
+    if (!(b = slurp(serials_path(path), 0))) return;
+    p = b;
+    while (*p) {
+        q = p;
+        if (word(&q, s, 32) == SERIALW && is_serial(s) && word(&q, w, PATHW) && !ustrcmp(w, url)) ustrcpy(seen, s);
+        p = next_line(p);
+    }
+    free(b);
+}
+
+// SERIAL kept for URL, in place of the one before
+static void serial_keep(char *url, char *serial) {
+    char path[PATHW], d[PATHW], w[PATHW], s[32], *b, *p, *q, *nx, *o, *t;
+    int n, k;
+    n = 0;
+    b = slurp(serials_path(path), &n);
+    o = malloc(n + ustrlen(url) + 64);
+    t = o;
+    if (b) {
+        p = b;
+        while (*p) {
+            q = p;
+            word(&q, s, 32);
+            word(&q, w, PATHW);
+            nx = next_line(p);
+            if (ustrcmp(w, url) && nx > p) {
+                k = nx - p;
+                memcpy(t, p, k);
+                t = t + k;
+                if (t[-1] != 10) { t[0] = 10; t = t + 1; }
+            }
+            p = nx;
+        }
+        free(b);
+    }
+    t = ustpcpy(ustpcpy(ustpcpy(ustpcpy(t, serial), " "), url), "\n");
+    arc_mkdirs(at(d, "/usr/lib/pkg"));
+    if (put_file(path, o, t - o) < 0 && !progress) ufprintf(STDERR, "%s: %s: cannot keep its INDEX's serial in %s\n", me, url, path);
+    free(o);
+}
+
+// repository R's INDEX, whose serial is SERIAL: 0 taken (and kept, where
+// higher), -1 refused (said why)
+static int serial_ok(int r, char *serial) {
+    char seen[32], msg[128];
+    if (!is_serial(serial)) return fail(repos[r], "its INDEX's serial is not a time YYYYMMDDTHHMMSSZ: ", serial);
+    serial_seen(repos[r], seen);
+    if (seen[0] && ustrcmp(serial, seen) < 0) {
+        ustpcpy(ustpcpy(ustpcpy(ustpcpy(ustpcpy(msg, "("), serial), " < "), seen), "): a replay, or a mirror behind");
+        return fail(repos[r], "its INDEX is older than one seen before ", msg);
+    }
+    if (may_keep && (!seen[0] || ustrcmp(serial, seen) > 0)) serial_keep(repos[r], serial);
+    return 0;
+}
+
+// repository R's INDEX has no serial: 0 taken (nothing kept for R), -1
+// refused (one was: said why)
+static int serial_none_ok(int r) {
+    char seen[32], msg[128];
+    serial_seen(repos[r], seen);
+    if (!seen[0]) return 0;
+    ustpcpy(ustpcpy(msg, seen), " was seen before: a replay, or a mirror behind");
+    return fail(repos[r], "its INDEX has no serial, but one from ", msg);
+}
+
 static void read_index() {
-    char path[PATHW], sig[PATHW], *b, *p, *s;
+    char path[PATHW], sig[PATHW], ser[32], *b, *p, *s;
     int r, k;
     read_conf();
     if (nidx) return;
@@ -837,6 +946,17 @@ static void read_index() {
         if (!is_http(repos[r]) && !exists(sig) && !progress)
             ufprintf(STDERR, "%s: %s is not signed (no INDEX.sig): taken as it is, being a directory here\n", me, repos[r]);
         p = b;
+        // its serial, the first line (serials, above): a network repository's
+        // may not be lower than one taken from there before
+        if (!ustrncmp(p, "serial:", 7)) {
+            s = p + 7;
+            if (*s == ' ') ++s;
+            k = 0;
+            while (*s && *s != 10 && k < 31) ser[k++] = *s++;
+            ser[k] = 0;
+            p = next_line(p);
+            if (is_http(repos[r]) && serial_ok(r, ser) < 0) { free(b); ++r; continue; }
+        } else if (is_http(repos[r]) && serial_none_ok(r) < 0) { free(b); ++r; continue; }
         while (*p && nidx < MAXIDX) {
             s = p;
             // a stanza ends at a blank line
@@ -1234,12 +1354,17 @@ static int add_plan(char *st, char *file, int top) {
 
 // the .pkg file of plan entry K, as a path here
 static char *plan_path(int k, char *o) {
-    char f[PATHW];
+    char f[PATHW], n[256], z[32];
     int i;
     if (plan_file[k]) { ustrcpy(o, plan_file[k]); return o; }
     i = 0;
     while (i < nidx && idx_st[i] != plan_st[k]) ++i;
     field(plan_st[k], "file", f, PATHW);
+    if (progress && i < nidx && is_http(repos[idx_repo[i]])) {
+        field(plan_st[k], "name", n, 256);
+        field(plan_st[k], "size", z, 32);
+        uprintf("@fetch %s %d\n", n, uatoi(z));
+    }
     if (fetch(idx_repo[i], f, o) < 0) return 0;
     return o;
 }
@@ -2618,6 +2743,7 @@ int main(int argc, char **argv) {
     if (i >= argc) return usage();
     cmd = argv[i++];
     r = root[0] || am_root();
+    may_keep = r;
     if (!r && (!ustrcmp(cmd, "install") || !ustrcmp(cmd, "add") || !ustrcmp(cmd, "remove") ||
         !ustrcmp(cmd, "del") || !ustrcmp(cmd, "upgrade") || !ustrcmp(cmd, "update") || !ustrcmp(cmd, "repair"))) {
         if (progress) uprintf("@error - only root may change the packages\n");

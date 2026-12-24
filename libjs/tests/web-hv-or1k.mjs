@@ -1,11 +1,13 @@
 // web-hv-or1k.mjs - Linux on OpenRISC 1000 (jor1k, libjs/or1k.js) as a
 // guest of the C4PC hypervisor on the page (?system=hv): on VM 0's shell,
-// vm create ... linux-openrisc1000 makes one (no disk, bridged), vm up
-// starts it, and its console reaches c4pc's log (vm log), its counters and
-// card vm info. It leases an address from the relay as jor1k does and pings
-// the relay; its framebuffer makes its screen a display, with a thumbnail;
-// it is attached and Ctrl+Alt+Home comes back. A second one, vm net NAT,
-// is behind the router at 10.4.0.N+1: VM 0 pings it and it pings VM 0.
+// vm create ... linux-openrisc1000 net=lan makes one (no disk, bridged),
+// vm up starts it, and its console reaches c4pc's log (vm log), its
+// counters and card vm info. It leases an address from the relay as jor1k
+// does and pings the relay; its framebuffer makes its screen a display,
+// with a thumbnail; it is attached and Ctrl+Alt+Home comes back. A second
+// one, made with no net= (nat, vm create's default for every system), is a
+// port on the switch behind the router at 10.4.0.N+1: VM 0 pings it, and it
+// pings VM 0 by name (its /etc/hosts) and the relay through the router.
 // vm stop shuts Linux down (poweroff) and leaves it halted. Over CDP, in a
 // tab of its own in one of the user's Chromes (cdp.mjs), against a page
 // served from this tree, cross-origin isolated, with the sysroot linked at
@@ -66,11 +68,11 @@ try {
   await tab.eval('window.c4m.signal(2)');
   await sleep(1000);
 
-  // ---- a Linux machine, bridged onto the relay (vm create's default for it) ----
-  t = await run('vm create lin 64 16 linux-openrisc1000', /made:|not a system|only libjs/, 200);
-  ok('vm create lin ... linux-openrisc1000: made, with no disk', /made: Linux on OpenRISC 1000 \(jor1k\)/.test(t) && /no disk of its own/.test(t), t);
+  // ---- a Linux machine, bridged onto the relay (net=lan) ----
+  t = await run('vm create lin 64 16 linux-openrisc1000 net=lan', /made:|not a system|only libjs/, 200);
+  ok('vm create lin ... linux-openrisc1000 net=lan: made, with no disk', /made: Linux on OpenRISC 1000 \(jor1k\)/.test(t) && /no disk of its own/.test(t), t);
   t = await run('cat /vm/lin/vm.cfg');
-  ok("its vm.cfg: the host's system, bridged", /kernel host:linux-openrisc1000/.test(t) && /net bridge/.test(t) && !/^disk /m.test(t), t);
+  ok("its vm.cfg: the host's system, bridged", /kernel host:linux-openrisc1000/.test(t) && /^net lan\r?$/m.test(t) && !/^disk /m.test(t), t);
   t = await run('vm up lin', /vm 1: lin up|did not|not/, 200);
   ok('vm up lin', /vm 1: lin up, 64 MB/.test(t), t);
   // (c4pc's log takes a guest's console a line at a time: the prompt, with
@@ -106,10 +108,10 @@ try {
   const shown = await tab.eval(`[...document.querySelectorAll('.hv-term')].filter(e => e.getClientRects().length).length`);
   ok(`... and no guest's console on the page beside VM 0's (${shown} shown)`, shown === 0);
 
-  // ---- a second, behind the router (NAT) ----
+  // ---- a second, behind the router (nat: vm create's default) ----
   await run('vm create nat1 64 0 linux-openrisc1000', /made:|not/, 200);
-  t = await run('vm net nat1 nat', /\$ $|# $/, 40);
-  ok('vm net nat1 nat', /inside, behind the router/.test(t), t);
+  t = await run('cat /vm/nat1/vm.cfg');
+  ok('vm create nat1 with no net=: on nat (no net line in its vm.cfg)', /kernel host:linux-openrisc1000/.test(t) && !/^net /m.test(t), t);
   t = await run('vm up nat1', /vm 2: nat1 up|did not|not/, 200);
   ok('vm up nat1 (two Linux machines at once)', /vm 2: nat1 up/.test(t), t);
   t = await logUntil(new RegExp(`vm2 nat1: .*${BOOTED.source}`), 120);
@@ -119,6 +121,12 @@ try {
   await run('vm send nat1 ping -c 2 10.4.0.1', /\$ $|# $/, 8);
   t = await logUntil(/vm2 nat1: .*packet loss/, 30);
   ok('nat1 pings VM 0', /vm2 nat1: 2 packets transmitted, 2 (packets )?received/.test(t), t.slice(-800));
+  await run('vm send nat1 ping -c 2 control', /\$ $|# $/, 8);
+  t = await logUntil(/vm2 nat1: .*PING control[^]*packet loss/, 30);
+  ok("... by its name, control (nat1's /etc/hosts: the switch's machines)", /vm2 nat1: PING control \(10\.4\.0\.1\)/.test(t) && /vm2 nat1: 2 packets transmitted, 2 (packets )?received/.test(t.slice(t.lastIndexOf('PING control'))), t.slice(-800));
+  await run('vm send nat1 ping -c 2 10.5.0.1', /\$ $|# $/, 8);
+  t = await logUntil(/vm2 nat1: .*PING 10\.5\.0\.1[^]*packet loss/, 30);
+  ok("nat1 pings the relay (10.5.0.1) through the router's NAT", /vm2 nat1: 2 packets transmitted, 2 (packets )?received[^]*$/.test(t.slice(t.lastIndexOf('PING 10.5.0.1'))), t.slice(-800));
 
   // ---- vm stop: Linux shut down, the machine halted ----
   await run('vm stop lin', /\$ $|# $/, 40);

@@ -63,6 +63,7 @@ detail behind it. Each doc is one of three kinds:
 | [debugger.md](debugger.md) | reference | The debugger in the engines (libjs and c4pc): breakpoints by line or address, stepping, backtraces, registers and memory, C4IX's tasks and shared libraries under its MMU, tools/c4dbg.mjs, and its wire (gdb's framing) |
 | [busybox-port.md](busybox-port.md) | tracker | Busybox compiled by c4lc for C4IX: the measured compiler, kernel and libc gaps, and the order of work |
 | [c4dos-design.md](c4dos-design.md) | reference | C4DOS: the trap-free DOS, its API table and floppies |
+| [c4dos-net.md](c4dos-net.md) | reference | C4DOS's network (C4DOS 1.1): NET.SYS, the programs in `\NET`, grin's windows, where the card and address come from, rates and tests |
 | [grin.md](grin.md) | reference | grin, C4DOS's graphical shell in the manner of Windows 3.1: how it is built and works, G0–G7 as built, the games' groups since (2026-11-19 and 20: five groups, game windows with the game's menu bar, the Uploads on B:), and G8 (a system monitor) and G9 (two games at once) planned |
 | [grin-plan.md](grin-plan.md) | history | The plan grin was built from, with each milestone's results and measurements |
 | [c4dos-ladder.md](c4dos-ladder.md) | reference | The Build Ladder on the page (`?system=c4dos-ladder`): C4DOS builds and boots C4KE, C4KE builds C4IX and boots it with `kboot`, games at each rung, in one session; what each step costs |

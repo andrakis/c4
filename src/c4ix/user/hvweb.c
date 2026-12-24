@@ -90,7 +90,8 @@ enum {
     PORT = 8080, NCONN = 16, RQMAX = 8192, BODYMAX = 2048, NSESS = 16, NRATE = 64, NALLOW = 16,
     IDLE_MS = 10000, SESS_IDLE = 12 * 3600, SESS_MAX = 7 * 24 * 3600, FAILS_FREE = 5, DELAY_MAX = 900,
     CHECK_GAP_MS = 250, FILEMAX = 1048576, PWLEN = 8, NOBODY = 65534, K_IOPERM = 244,
-    ST_FREE = 0, ST_READ = 1, ST_CHECK = 2, ST_WRITE = 3
+    ST_FREE = 0, ST_READ = 1, ST_CHECK = 2, ST_WRITE = 3, ST_WS = 4, ST_MLIST = 5,
+    WS_IN = 4096, WS_MSG = 1024, WS_GAP_MS = 50
 };
 
 static char *me = "hvweb";
@@ -330,6 +331,131 @@ static int plain_password(char *out, int max) {
     return 0;
 }
 
+// ---- the hypervisor's window (the root's alone) -------------------------------------------
+
+#ifndef HVWEB_HOST
+enum { R_A0 = 0x564, R_A1 = 0x568, R_A2 = 0x56c, R_A3 = 0x570, R_CMD = 0x574, R_RES = 0x578,
+       C_STATE = 9, C_INFO = 10, C_THUMB = 16, C_INPUT = 33, C_SCREEN = 38 };
+// a command: its arguments, then CMD, then RES (vm.c's way)
+static int hv(int c, int a0, int a1, int a2, int a3) {
+    *(int *)R_A0 = a0; *(int *)R_A1 = a1; *(int *)R_A2 = a2; *(int *)R_A3 = a3;
+    *(int *)R_CMD = c;
+    return *(int *)R_RES;
+}
+static unsigned g16(unsigned char *p) { return p[0] | p[1] << 8; }
+static unsigned g32(unsigned char *p) { return g16(p) | g16(p + 2) << 16; }
+
+// a SCREEN message applied to SCR (W x H): the tiles in it, the kinds
+// counted, the rows and columns they were at; -1 if it is not well formed
+static int unpack(unsigned char *m, int len, int *scr, int w, int h, int *kinds, int *box) {
+    int pos, n, t, x, y, tw, th, kind, i, j, k, np, nc, ix, l, bits, rowb, b;
+    int pal[16];
+    pos = 16;
+    n = g16(m + 12);
+    for (t = 0; t < n; t++) {
+        if (pos + 7 > len) return -1;
+        x = g16(m + pos); y = g16(m + pos + 2); tw = m[pos + 4]; th = m[pos + 5]; kind = m[pos + 6];
+        pos = pos + 7;
+        if (tw < 1 || th < 1 || tw > 16 || th > 16 || x + tw > w || y + th > h || kind > 3) return -1;
+        if (x < box[0]) box[0] = x;
+        if (y < box[1]) box[1] = y;
+        if (x + tw > box[2]) box[2] = x + tw;
+        if (y + th > box[3]) box[3] = y + th;
+        kinds[kind]++;
+        np = tw * th;
+        if (kind == 0) {
+            for (j = 0; j < th; j++) for (i = 0; i < tw; i++) scr[(y + j) * w + x + i] = m[pos] << 16 | m[pos + 1] << 8 | m[pos + 2];
+            pos = pos + 3;
+        } else if (kind == 3) {
+            for (k = 0; k < np; k++) { scr[(y + k / tw) * w + x + k % tw] = m[pos] << 16 | m[pos + 1] << 8 | m[pos + 2]; pos = pos + 3; }
+        } else {
+            nc = m[pos++];
+            if (nc < 2 || nc > 16) return -1;
+            for (k = 0; k < nc; k++) { pal[k] = m[pos] << 16 | m[pos + 1] << 8 | m[pos + 2]; pos = pos + 3; }
+            if (kind == 2) {
+                k = 0;
+                while (k < np) {
+                    ix = m[pos] & 15; l = (m[pos] >> 4) + 1;
+                    ++pos;
+                    if (ix >= nc || k + l > np) return -1;
+                    while (l > 0) { scr[(y + k / tw) * w + x + k % tw] = pal[ix]; ++k; --l; }
+                }
+            } else {
+                bits = nc <= 2 ? 1 : nc <= 4 ? 2 : 4;
+                rowb = (tw * bits + 7) / 8;
+                for (j = 0; j < th; j++) {
+                    for (i = 0; i < tw; i++) {
+                        b = i * bits;
+                        ix = (m[pos + (b >> 3)] >> (8 - bits - (b & 7))) & ((1 << bits) - 1);
+                        if (ix >= nc) return -1;
+                        scr[(y + j) * w + x + i] = pal[ix];
+                    }
+                    pos = pos + rowb;
+                }
+            }
+        }
+        if (pos > len) return -1;
+    }
+    return pos == len ? n : -1;
+}
+
+// hvweb screen ID [-k]: what SCREEN gives of machine ID (0 VM 0's own
+// display), unpacked here: its tiles, kinds and bytes, the screen they make
+// against THUMB's 160 x 120 of it, and a second ask at once (nothing new).
+// -k: what changed since the last ask, where (plan-hvweb W2, test-c4pc-screen)
+static int screen_cmd(int id, int keep) {
+    unsigned char *m;
+    int *scr, *th, n, w, h, asks, tiles, bytes, kinds[4], box[4], k, x, y, good, flags, first;
+    long long t0;
+    m = malloc(1 << 20);
+    th = malloc(160 * 120 * sizeof(int));
+    if (!m || !th) { fprintf(stderr, "%s: no memory\n", me); return 1; }
+    __c4ix_sys(K_IOPERM, 2, 0, 0);
+    scr = 0; w = h = 0; asks = tiles = bytes = flags = 0;
+    for (k = 0; k < 4; k++) kinds[k] = 0;
+    box[0] = box[1] = 1 << 20; box[2] = box[3] = 0;
+    t0 = now_ms();
+    first = 1;
+    while (1) {
+        n = hv(C_SCREEN, id, 3 | (first && !keep ? 0x100 : 0), (int)m, 1 << 20);
+        first = 0;
+        if (n < 16 || g32(m) != 0x31535648) { fprintf(stderr, "%s: screen %d: no screen (%d)\n", me, id, n); return 1; }
+        if (!scr) {
+            w = g16(m + 4); h = g16(m + 6);
+            if (!(scr = calloc(w * h, sizeof(int)))) { fprintf(stderr, "%s: no memory\n", me); return 1; }
+        }
+        k = unpack(m, n, scr, w, h, kinds, box);
+        if (k < 0) { fprintf(stderr, "%s: screen %d: a message not well formed (ask %d)\n", me, id, asks + 1); return 1; }
+        tiles = tiles + k; bytes = bytes + n; flags = flags | m[14]; ++asks;
+        if (!(m[14] & 1) || asks >= 1000) break;
+    }
+    if (keep) {
+        if (tiles) printf("%s: screen %d since: %d tiles, x %d-%d, y %d-%d, %d bytes\n", me, id, tiles, box[0], box[2], box[1], box[3], bytes);
+        else printf("%s: screen %d since: 0 tiles, %d bytes\n", me, id, bytes);
+        return 0;
+    }
+    printf("%s: screen %d: %dx%d%s, frame %u: %d tiles (solid %d, palette %d, runs %d, raw %d), %d bytes in %d asks, %d ms%s\n",
+           me, id, w, h, flags & 2 ? " (text)" : "", g32(m + 8), tiles, kinds[0], kinds[1], kinds[2], kinds[3], bytes, asks,
+           (int)(now_ms() - t0), flags & 4 ? ", anew" : "");
+    if (hv(C_THUMB, id, (int)th, 160, 120) < 0) printf("%s: screen %d: no thumbnail\n", me, id);
+    else {
+        good = 0;
+        for (y = 0; y < 120; y++)
+            for (x = 0; x < 160; x++)
+                if ((th[y * 160 + x] & 0xffffff) == (scr[(y * h / 120) * w + x * w / 160] & 0xffffff)) ++good;
+        printf("%s: screen %d: the thumbnail and the tiles agree at %d of 19200 pixels\n", me, id, good);
+    }
+    n = hv(C_SCREEN, id, 3, (int)m, 1 << 20);
+    printf("%s: screen %d again: %d tiles, %d bytes\n", me, id, n >= 16 ? (int)g16(m + 12) : -1, n);
+    return 0;
+}
+#else
+static int screen_cmd(int id, int keep) { fprintf(stderr, "%s: no hypervisor here\n", me); return 1; }
+enum { C_STATE = 9, C_INFO = 10, C_INPUT = 33, C_SCREEN = 38 };
+static int hv(int c, int a0, int a1, int a2, int a3) { return -1; }
+static unsigned g16(unsigned char *p) { return p[0] | p[1] << 8; }
+#endif
+
 // ---- the root half -----------------------------------------------------------------
 
 static void logline(char *text) {
@@ -347,14 +473,72 @@ static void logline(char *text) {
     close(fd);
 }
 
+// the machines, for the page (M): [{"id":0,"name":"control","state":"running"},...]
+static char *STATES[] = { "free", "made", "running", "halted", "paused" };
+static char r_info[3072];
+static void machines_json(char *out, int max) {
+    int id, st, o, k;
+    char name[40], *p;
+    o = snprintf(out, max, "[{\"id\":0,\"name\":\"control\",\"state\":\"running\"}");
+    for (id = 1; id < 8; id++) {
+        st = hv(C_STATE, id, 0, 0, 0);
+        if (st <= 0 || st > 4) continue;
+        strcpy(name, "?");
+        if (hv(C_INFO, id, (int)(long)r_info, sizeof r_info, 0) >= 0) {
+            r_info[sizeof r_info - 1] = 0;
+            p = r_info;
+            while (*p && strncmp(p, "name ", 5)) { while (*p && *p != '\n') ++p; if (*p) ++p; }
+            if (*p) {
+                p = p + 5; k = 0;
+                // a name as vm checks it: letters, digits, - and _
+                while (*p && *p != '\n' && k < 32) { if ((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') || *p == '-' || *p == '_') name[k++] = *p; ++p; }
+                name[k] = 0;
+            }
+        }
+        if (o < max - 100) o = o + snprintf(out + o, max - o, ",{\"id\":%d,\"name\":\"%s\",\"state\":\"%s\"}", id, name, STATES[st]);
+    }
+    snprintf(out + o, max - o, "]");
+}
+
 // the root half's answer to one line from the web half
 static char r_line[512];
 static int r_n;
+static unsigned char *r_screen;
+enum { RSCREEN = 262144, NVIEWERS = 3 };
 static void root_line(int sp, char *l) {
-    char id[24], pw[80], out[64], *p, *h;
-    int k, n, a, b, ok;
+    char id[24], pw[80], out[2400], *p, *h;
+    int k, n, a, b, ok, slot, vid, kind;
     long long t0;
     if (l[0] == 'L' && l[1] == ' ') { logline(l + 2); return; }
+    // S SLOT ID ANEW: viewer SLOT's message of machine ID's screen: "S SLOT N\n", then its N bytes
+    if (l[0] == 'S' && l[1] == ' ') {
+        slot = (int)strtol(l + 2, &p, 10); vid = (int)strtol(p, &p, 10); a = (int)strtol(p, 0, 10);
+        n = -1;
+        if (slot >= 0 && slot < NVIEWERS && vid >= 0 && vid < 8) {
+            if (!r_screen) r_screen = malloc(RSCREEN);
+            if (r_screen) n = hv(C_SCREEN, vid, slot | (a ? 0x100 : 0), (int)(long)r_screen, RSCREEN);
+        }
+        if (n < 16 || n > RSCREEN) n = -1;
+        snprintf(out, sizeof out, "S %d %d\n", slot, n);
+        write(sp, out, strlen(out));
+        if (n > 0) write(sp, r_screen, n);
+        return;
+    }
+    // I ID KIND A2 A3: INPUT, a key or the mouse in the view of machine ID
+    if (l[0] == 'I' && l[1] == ' ') {
+        vid = (int)strtol(l + 2, &p, 10); kind = (int)strtol(p, &p, 10);
+        a = (int)strtoul(p, &p, 10); b = (int)strtoul(p, 0, 10);
+        if (vid >= 0 && vid < 8 && kind >= 1 && kind <= 6) hv(C_INPUT, vid, kind, a, b);
+        return;
+    }
+    // M: the machines
+    if (l[0] == 'M') {
+        out[0] = 'M'; out[1] = ' ';
+        machines_json(out + 2, sizeof out - 4);
+        strcat(out, "\n");
+        write(sp, out, strlen(out));
+        return;
+    }
     if (l[0] != 'C' || l[1] != ' ') return;
     // C ID HEX: the password, as hex
     p = l + 2;
@@ -449,10 +633,16 @@ static int serve_root() {
 // ---- the web half ----------------------------------------------------------------
 
 struct conn {
-    int fd, state, n, body, need, on, oo, serial, https;
+    int fd, state, n, body, need, on, oo, serial, https, cap;
     unsigned ip;
     long long t;
     char *in, *out;
+    // a view's WebSocket (ST_WS): its viewer slot and machine, whether the
+    // browser has taken the last frame, a frame asked of the root half, the
+    // next ask to start anew; its input as it comes; its session's token
+    int slot, vid, acked, pending, anew, closing, wn, noscr;
+    long long tick;
+    char tok[33];
 };
 static struct conn cs[NCONN];
 static int serial;
@@ -464,7 +654,7 @@ struct rate { unsigned ip; int fails; long long until; };
 static struct rate rs[NRATE];
 
 static int sp;                // the pair, to the root half
-static char w_line[256];
+static char w_line[2600];
 static int w_n;
 static int checking;          // the serial of the connection whose check is out, or 0
 static long long last_check;
@@ -485,6 +675,29 @@ static void conn_close(int k) {
     cs[k].state = ST_FREE;
 }
 
+// LEN bytes more for connection K to write (its WebSocket's frames)
+static int out_add(int k, char *data, int len) {
+    char *o;
+    if (cs[k].oo == cs[k].on) cs[k].oo = cs[k].on = 0;
+    if (cs[k].on + len > cs[k].cap) {
+        if (!(o = realloc(cs[k].out, cs[k].on + len + 4096))) return -1;
+        cs[k].out = o; cs[k].cap = cs[k].on + len + 4096;
+    }
+    memcpy(cs[k].out + cs[k].on, data, len);
+    cs[k].on = cs[k].on + len;
+    return 0;
+}
+// a WebSocket frame of OP (1 text, 2 binary, 8 close, 10 pong) to K
+static void ws_send(int k, int op, char *data, int len) {
+    char h[10];
+    int hl;
+    h[0] = (char)(0x80 | op);
+    if (len < 126) { h[1] = (char)len; hl = 2; }
+    else if (len < 65536) { h[1] = 126; h[2] = (char)(len >> 8); h[3] = (char)len; hl = 4; }
+    else { h[1] = 127; h[2] = h[3] = h[4] = h[5] = 0; h[6] = (char)(len >> 24); h[7] = (char)(len >> 16); h[8] = (char)(len >> 8); h[9] = (char)len; hl = 10; }
+    if (out_add(k, h, hl) < 0 || (len && out_add(k, data, len) < 0)) cs[k].closing = 1;
+}
+
 // an answer: STATUS's line, the extra head lines HEAD (each ending in \r\n,
 // or ""), a body of LEN bytes of TYPE; the connection then writes it
 static void answer(int k, char *status, char *head, char *type, char *body, int len) {
@@ -497,7 +710,7 @@ static void answer(int k, char *status, char *head, char *type, char *body, int 
                  status, head, type, len);
     if (len) memcpy(o + hl, body, len);
     if (cs[k].out) free(cs[k].out);
-    cs[k].out = o; cs[k].on = hl + len; cs[k].oo = 0;
+    cs[k].out = o; cs[k].on = hl + len; cs[k].oo = 0; cs[k].cap = hl + len;
     cs[k].state = ST_WRITE;
 }
 static void answer_text(int k, char *status, char *head, char *text) { answer(k, status, head, "text/plain; charset=utf-8", text, strlen(text)); }
@@ -507,6 +720,58 @@ static void redirect(int k, char *to, char *cookie) {
     snprintf(head, sizeof head, "Location: %s\r\n%s", to, cookie);
     answer_text(k, "302 Found", head, "");
 }
+
+// ---- SHA-1 and base64, for the WebSocket's handshake (RFC 6455 4.2.2) ----
+
+// (32 bits kept by hand: c4lc's unsigned is the machine's word, 64 bits at 64)
+#define M32(v) ((v) & 0xffffffffu)
+static unsigned rol(unsigned v, int n) { v = M32(v); return M32((v << n) | (v >> (32 - n))); }
+static void sha1(unsigned char *msg, int len, unsigned char *out) {
+    unsigned h[5], w[80], a, b, c, d, e, f, k, t;
+    unsigned char blk[64];
+    int i, j, n, total;
+    h[0] = 0x67452301; h[1] = 0xefcdab89; h[2] = 0x98badcfe; h[3] = 0x10325476; h[4] = 0xc3d2e1f0;
+    total = ((len + 8) / 64 + 1) * 64;
+    for (n = 0; n < total; n = n + 64) {
+        for (i = 0; i < 64; i++) {
+            j = n + i;
+            if (j < len) blk[i] = msg[j];
+            else if (j == len) blk[i] = 0x80;
+            else if (j >= total - 4) blk[i] = (unsigned char)(((unsigned)len * 8) >> (8 * (total - 1 - j)));
+            else blk[i] = 0;
+        }
+        for (i = 0; i < 16; i++) w[i] = M32((unsigned)blk[4 * i] << 24 | (unsigned)blk[4 * i + 1] << 16 | (unsigned)blk[4 * i + 2] << 8 | blk[4 * i + 3]);
+        for (i = 16; i < 80; i++) w[i] = rol(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+        a = h[0]; b = h[1]; c = h[2]; d = h[3]; e = h[4];
+        for (i = 0; i < 80; i++) {
+            if (i < 20) { f = (b & c) | (M32(~b) & d); k = 0x5a827999; }
+            else if (i < 40) { f = b ^ c ^ d; k = 0x6ed9eba1; }
+            else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8f1bbcdc; }
+            else { f = b ^ c ^ d; k = 0xca62c1d6; }
+            t = M32(rol(a, 5) + f + e + k + w[i]);
+            e = d; d = c; c = rol(b, 30); b = a; a = t;
+        }
+        h[0] = M32(h[0] + a); h[1] = M32(h[1] + b); h[2] = M32(h[2] + c); h[3] = M32(h[3] + d); h[4] = M32(h[4] + e);
+    }
+    for (i = 0; i < 5; i++) { out[4 * i] = (unsigned char)(h[i] >> 24); out[4 * i + 1] = (unsigned char)(h[i] >> 16); out[4 * i + 2] = (unsigned char)(h[i] >> 8); out[4 * i + 3] = (unsigned char)h[i]; }
+}
+static void base64(unsigned char *in, int n, char *out) {
+    static char *B = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    int i, o;
+    unsigned v;
+    o = 0;
+    for (i = 0; i < n; i = i + 3) {
+        v = (unsigned)in[i] << 16 | (i + 1 < n ? (unsigned)in[i + 1] << 8 : 0) | (i + 2 < n ? in[i + 2] : 0);
+        out[o++] = B[(v >> 18) & 63]; out[o++] = B[(v >> 12) & 63];
+        out[o++] = i + 1 < n ? B[(v >> 6) & 63] : '=';
+        out[o++] = i + 2 < n ? B[v & 63] : '=';
+    }
+    out[o] = 0;
+}
+
+// ---- the page's own files, built in (tools/hvweb-www.py makes hvweb-www.h
+// from src/c4ix/user/hvweb/: www_names, www_data, www_lens) ----
+#include "hvweb-www.h"
 
 // ---- the pages (until /usr/share/hvweb has its own) ----
 
@@ -778,6 +1043,141 @@ static void checked(char *l) {
     page_login(k, "401 Unauthorized", "Wrong password.");
 }
 
+// ---- the view's WebSocket (plan-hvweb W3) ----
+
+// a built-in file for PATH: 1 answered
+static int page_www(int k, char *path) {
+    int i;
+    for (i = 0; www_names[i]; i++)
+        if (!strcmp(www_names[i], path)) { answer(k, "200 OK", "", type_of(www_names[i]), www_data[i], www_lens[i]); return 1; }
+    return 0;
+}
+
+// the viewer slots: a WebSocket each, 3 at most (SCREEN's viewer 3 is hvweb screen's)
+static int slot_free() {
+    int sl, k, used;
+    for (sl = 0; sl < 3; sl++) {
+        used = 0;
+        for (k = 0; k < NCONN; k++) if (cs[k].state == ST_WS && cs[k].slot == sl) used = 1;
+        if (!used) return sl;
+    }
+    return -1;
+}
+
+// GET /ws?id=N, Upgrade: websocket: the view of machine N
+static void ws_open(int k, char *rq, char *tok) {
+    char key[64], acc[80], up[32], kg[128], *q, head[300];
+    unsigned char dig[20];
+    int vid, sl;
+    q = strstr(rq, "id=");
+    vid = q && q < strchr(rq, '\n') ? atoi(q + 3) : -1;
+    if (vid < 0 || vid > 7) { answer_text(k, "400 Bad Request", "", "/ws?id=MACHINE\n"); return; }
+    if (!header(rq, "Upgrade", up, sizeof up) || strcasecmp(up, "websocket") || !header(rq, "Sec-WebSocket-Key", key, sizeof key) || strlen(key) > 40) {
+        answer_text(k, "400 Bad Request", "", "a WebSocket, please\n"); return;
+    }
+    if ((sl = slot_free()) < 0) { answer_text(k, "503 Service Unavailable", "", "three views at once already\n"); return; }
+    snprintf(kg, sizeof kg, "%s258EAFA5-E914-47DA-95CA-C5AB0DC85B11", key);
+    sha1((unsigned char *)kg, strlen(kg), dig);
+    base64(dig, 20, acc);
+    snprintf(head, sizeof head, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n", acc);
+    free(cs[k].in);
+    cs[k].in = malloc(WS_IN);
+    cs[k].wn = 0;
+    cs[k].on = cs[k].oo = 0;
+    if (!cs[k].in || out_add(k, head, strlen(head)) < 0) { conn_close(k); return; }
+    cs[k].state = ST_WS;
+    cs[k].slot = sl; cs[k].vid = vid; cs[k].acked = 1; cs[k].pending = 0; cs[k].anew = 1; cs[k].closing = 0;
+    cs[k].tick = 0; cs[k].noscr = 0;
+    strcpy(cs[k].tok, tok);
+}
+
+static unsigned u16le(unsigned char *p) { return p[0] | p[1] << 8; }
+// a message from the view: a key, the mouse, focus, or "taken" (the last frame drawn)
+static void ws_input(int k, unsigned char *p, int len) {
+    char l[96];
+    int t;
+    t = len > 0 ? p[0] : 0;
+    l[0] = 0;
+    if ((t == 1 || t == 2) && len >= 8)            // key down/up: code u16, mods u8, char u32
+        snprintf(l, sizeof l, "I %d %d %u %u\n", cs[k].vid, t, u16le(p + 1) | (unsigned)(p[3] & 0xff) << 16,
+                 u16le(p + 4) | u16le(p + 6) << 16);
+    else if (t == 3 && len >= 6)                    // the mouse at x u16, y u16, buttons u8
+        snprintf(l, sizeof l, "I %d 3 %u %u\n", cs[k].vid, u16le(p + 1) | u16le(p + 3) << 16, (unsigned)(p[5] & 7));
+    else if (t == 4 && len >= 3)                    // the wheel: direction s8, buttons u8
+        snprintf(l, sizeof l, "I %d 4 %d %u\n", cs[k].vid, p[1] < 128 ? (p[1] ? 1 : 0) : -1, (unsigned)(p[2] & 7));
+    else if (t == 5 && len >= 6)                    // the locked mouse's motion: dx s16, dy s16, buttons u8
+        snprintf(l, sizeof l, "I %d 5 %u %u\n", cs[k].vid, u16le(p + 1) | u16le(p + 3) << 16, (unsigned)(p[5] & 7));
+    else if (t == 6 && len >= 2)                    // the view has the keys, or not
+        snprintf(l, sizeof l, "I %d 6 %d 0\n", cs[k].vid, p[1] ? 1 : 0);
+    else if (t == 7) cs[k].acked = 1;               // the last frame drawn
+    else if (t == 8) { cs[k].anew = 1; cs[k].acked = 1; }   // everything again, please
+    if (l[0]) tell_root(l);
+}
+// bytes from a view: its frames, each masked (a browser's always are)
+static void ws_readable(int k) {
+    unsigned char *b, *pl;
+    int n, op, len, hl, i;
+    n = read(cs[k].fd, cs[k].in + cs[k].wn, WS_IN - cs[k].wn);
+    if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) { conn_close(k); return; }
+    if (n < 0) return;
+    cs[k].wn = cs[k].wn + n;
+    b = (unsigned char *)cs[k].in;
+    while (cs[k].wn >= 2) {
+        op = b[0] & 15;
+        len = b[1] & 127;
+        hl = 2;
+        if (!(b[1] & 128) || len == 127) { conn_close(k); return; }       // unmasked, or too long
+        if (len == 126) { if (cs[k].wn < 4) return; len = b[2] << 8 | b[3]; hl = 4; }
+        if (len > WS_MSG) { conn_close(k); return; }
+        if (cs[k].wn < hl + 4 + len) return;
+        pl = b + hl + 4;
+        for (i = 0; i < len; i++) pl[i] = pl[i] ^ b[hl + (i & 3)];
+        if (op == 8) { ws_send(k, 8, 0, 0); cs[k].closing = 1; }
+        else if (op == 9) ws_send(k, 10, (char *)pl, len);
+        else if (op == 2) ws_input(k, pl, len);
+        n = hl + 4 + len;
+        memmove(b, b + n, cs[k].wn - n);
+        cs[k].wn = cs[k].wn - n;
+    }
+}
+// viewer SLOT's message from the root half (N bytes; N < 0: no screen there)
+static void delivered(int slot, unsigned char *m, int n) {
+    int k;
+    for (k = 0; k < NCONN; k++) if (cs[k].state == ST_WS && cs[k].slot == slot && cs[k].pending) break;
+    if (k == NCONN) return;
+    cs[k].pending = 0;
+    cs[k].tick = now_ms();
+    if (n < 16) {
+        // nothing to see (stopped, or halted): said once, asked again each second
+        if (!cs[k].noscr) ws_send(k, 1, "{\"screen\":false}", 16);
+        cs[k].noscr = 1;
+        cs[k].tick = cs[k].tick + 950;
+        return;
+    }
+    if (cs[k].noscr) { cs[k].noscr = 0; cs[k].anew = 1; }
+    if (g16(m + 12) || (m[14] & 4)) { ws_send(k, 2, (char *)m, n); cs[k].acked = 0; }
+}
+// each view's next ask, when the last frame has been drawn and sent, 20 a second at most
+static void ws_ticks() {
+    char l[48];
+    int k;
+    long long t;
+    t = now_ms();
+    for (k = 0; k < NCONN; k++) {
+        if (cs[k].state != ST_WS || cs[k].closing) continue;
+        // a session ended (logout, a new password): its views close
+        if (t - cs[k].t > 1000) {
+            cs[k].t = t;
+            if (sess_find(cs[k].tok) < 0) { ws_send(k, 8, 0, 0); cs[k].closing = 1; continue; }
+        }
+        if (!cs[k].acked || cs[k].pending || cs[k].oo < cs[k].on || t - cs[k].tick < WS_GAP_MS) continue;
+        snprintf(l, sizeof l, "S %d %d %d\n", cs[k].slot, cs[k].vid, cs[k].anew);
+        tell_root(l);
+        cs[k].pending = 1;
+        cs[k].anew = 0;
+    }
+}
+
 // the request in cs[k].in, whole: answered
 static void request(int k) {
     char *rq, *body, *q, path[256], tok[34], m[16], fw[64], pr[16], j[200];
@@ -825,6 +1225,17 @@ static void request(int k) {
         redirect(k, "/login", "Set-Cookie: hv=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0\r\n");
         return;
     }
+    if (!strcmp(path, "/ws")) {
+        // a WebSocket has no CORS of its own: its Origin must be this page's
+        if (!header(rq, "Origin", fw, sizeof fw) || !origin_ok(rq, cs[k].https)) { wlog("a view from another site's page refused"); answer_text(k, "403 Forbidden", "", "not from this page\n"); return; }
+        ws_open(k, rq, tok);
+        return;
+    }
+    if (!strcmp(path, "/api/machines")) {
+        cs[k].state = ST_MLIST;
+        tell_root("M\n");
+        return;
+    }
     if (!strcmp(path, "/api/session")) {
         snprintf(j, sizeof j, "{\"ok\":true,\"sessions\":%d,\"https\":%s}\n", sess_count(), cs[k].https ? "true" : "false");
         answer_json(k, "200 OK", j);
@@ -833,7 +1244,10 @@ static void request(int k) {
     if (starts(path, "/api/")) { answer_json(k, "404 Not Found", "{\"error\":\"no such call\"}\n"); return; }
     if (!get) { answer_text(k, "405 Method Not Allowed", "Allow: GET\r\n", "GET\n"); return; }
     if (page_file(k, path)) return;
-    if (!strcmp(path, "/") || !strcmp(path, "/index.html")) { page_home(k); return; }
+    if (!strcmp(path, "/")) strcpy(path, "/index.html");
+    if (!strcmp(path, "/view")) strcpy(path, "/view.html");
+    if (page_www(k, path)) return;
+    if (!strcmp(path, "/index.html")) { page_home(k); return; }
     answer_text(k, "404 Not Found", "", "not found\n");
 }
 
@@ -872,8 +1286,9 @@ static void writable(int k) {
     int n;
     n = write(cs[k].fd, cs[k].out + cs[k].oo, cs[k].on - cs[k].oo);
     if (n < 0 && errno != EAGAIN && errno != EINTR) { conn_close(k); return; }
-    if (n > 0) { cs[k].oo = cs[k].oo + n; cs[k].t = now_ms(); }
-    if (cs[k].oo >= cs[k].on) conn_close(k);
+    if (n > 0) { cs[k].oo = cs[k].oo + n; if (cs[k].state != ST_WS) cs[k].t = now_ms(); }
+    // a view's frames drained: it stays open, unless it is closing
+    if (cs[k].oo >= cs[k].on && (cs[k].state != ST_WS || cs[k].closing)) conn_close(k);
 }
 
 static void accept_one(int lfd) {
@@ -921,9 +1336,34 @@ static int drop() {
 
 // a line of the root half's: a check's answer, or before R the conf's
 static int w_ready;
+static unsigned char *b_buf;     // a frame from the root half, as it comes: its slot, length, bytes so far
+static int b_slot, b_need, b_got;
+// the machines for /api/machines: the connection asking longest gets them
+static void machines_got(char *json) {
+    int k, best;
+    char *b;
+    best = -1;
+    for (k = 0; k < NCONN; k++) if (cs[k].state == ST_MLIST && (best < 0 || cs[k].serial < cs[best].serial)) best = k;
+    if (best < 0) return;
+    b = malloc(strlen(json) + 2);
+    if (!b) { conn_close(best); return; }
+    strcpy(b, json); strcat(b, "\n");
+    answer_json(best, "200 OK", b);
+    free(b);
+}
 static void web_line(char *l) {
     char *p;
+    int slot, n;
     if (l[0] == 'C' && l[1] == ' ') { checked(l); return; }
+    if (l[0] == 'S' && l[1] == ' ') {
+        slot = (int)strtol(l + 2, &p, 10); n = (int)strtol(p, 0, 10);
+        if (n <= 0) { delivered(slot, 0, -1); return; }
+        // its N bytes come next (no memory: they are read and dropped, so the lines after stay lines)
+        b_buf = malloc(n);
+        b_slot = slot; b_need = n; b_got = 0;
+        return;
+    }
+    if (l[0] == 'M' && l[1] == ' ') { machines_got(l + 2); return; }
     if (l[0] == 'A' && l[1] == ' ' && c_nallow < NALLOW) {
         c_allow[c_nallow] = (unsigned)strtoul(l + 2, &p, 10);
         c_mask[c_nallow] = (unsigned)strtoul(p, 0, 10);
@@ -933,21 +1373,34 @@ static void web_line(char *l) {
     else if (l[0] == 'R') w_ready = 1;
 }
 // the root half's bytes: 0, or -1 when it has gone
+static char r_buf[65536];
 static int from_root() {
-    char buf[256];
-    int k, n;
-    k = read(sp, buf, sizeof buf);
+    int k, n, c;
+    k = read(sp, r_buf, sizeof r_buf);
     if (k <= 0) return -1;
-    for (n = 0; n < k; ++n) {
-        if (buf[n] == '\n') { w_line[w_n] = 0; web_line(w_line); w_n = 0; }
-        else if (w_n < (int)sizeof w_line - 1) w_line[w_n++] = buf[n];
+    n = 0;
+    while (n < k) {
+        if (b_need) {
+            // a frame's bytes, after its S line
+            c = k - n < b_need - b_got ? k - n : b_need - b_got;
+            if (b_buf) memcpy(b_buf + b_got, r_buf + n, c);
+            b_got = b_got + c; n = n + c;
+            if (b_got == b_need) {
+                b_need = 0;
+                if (b_buf) { delivered(b_slot, b_buf, b_got); free(b_buf); b_buf = 0; } else delivered(b_slot, 0, -1);
+            }
+            continue;
+        }
+        if (r_buf[n] == '\n') { w_line[w_n] = 0; web_line(w_line); w_n = 0; }
+        else if (w_n < (int)sizeof w_line - 1) w_line[w_n++] = r_buf[n];
+        ++n;
     }
     return 0;
 }
 
 static int serve_web(int lfd, int pair) {
     struct pollfd pf[NCONN + 2];
-    int who[NCONN + 2], n, k, i;
+    int who[NCONN + 2], n, k, i, views;
     long long t;
     char msg[120];
     sp = pair;
@@ -960,6 +1413,7 @@ static int serve_web(int lfd, int pair) {
     c_port = PORT; c_hash[0] = 0; c_nallow = 0; c_proxy = 0; c_origin[0] = 0;
     while (!w_ready) if (from_root() < 0) return 1;
     for (k = 0; k < NCONN; ++k) { cs[k].fd = -1; cs[k].state = ST_FREE; }
+    views = 0;
     while (1) {
         n = 0;
         pf[n].fd = sp; pf[n].events = POLLIN; pf[n].revents = 0; who[n] = -2; ++n;
@@ -967,8 +1421,14 @@ static int serve_web(int lfd, int pair) {
         for (k = 0; k < NCONN; ++k) {
             if (cs[k].state == ST_READ) { pf[n].fd = cs[k].fd; pf[n].events = POLLIN; pf[n].revents = 0; who[n] = k; ++n; }
             else if (cs[k].state == ST_WRITE) { pf[n].fd = cs[k].fd; pf[n].events = POLLOUT; pf[n].revents = 0; who[n] = k; ++n; }
+            else if (cs[k].state == ST_WS) {
+                pf[n].fd = cs[k].fd; pf[n].events = POLLIN | (cs[k].oo < cs[k].on ? POLLOUT : 0); pf[n].revents = 0; who[n] = k; ++n;
+                views = 1;
+            }
         }
-        if (poll(pf, n, 250) < 0 && errno != EINTR) return 1;
+        // a view's asks come each 50 ms: the poll wakes for them
+        if (poll(pf, n, views ? 20 : 250) < 0 && errno != EINTR) return 1;
+        views = 0;
         for (i = 0; i < n; ++i) {
             if (!pf[i].revents) continue;
             if (who[i] == -2) {
@@ -979,135 +1439,19 @@ static int serve_web(int lfd, int pair) {
             k = who[i];
             if (cs[k].state == ST_READ) readable(k);
             else if (cs[k].state == ST_WRITE) writable(k);
-        }
-        ask_check(-1);
-        t = now_ms();
-        for (k = 0; k < NCONN; ++k)
-            if ((cs[k].state == ST_READ || cs[k].state == ST_WRITE) && t - cs[k].t > IDLE_MS) conn_close(k);
-    }
-}
-
-// ---- the hypervisor's window (the root's alone) -------------------------------------------
-
-#ifndef HVWEB_HOST
-enum { R_A0 = 0x564, R_A1 = 0x568, R_A2 = 0x56c, R_A3 = 0x570, R_CMD = 0x574, R_RES = 0x578,
-       C_THUMB = 16, C_SCREEN = 38 };
-// a command: its arguments, then CMD, then RES (vm.c's way)
-static int hv(int c, int a0, int a1, int a2, int a3) {
-    *(int *)R_A0 = a0; *(int *)R_A1 = a1; *(int *)R_A2 = a2; *(int *)R_A3 = a3;
-    *(int *)R_CMD = c;
-    return *(int *)R_RES;
-}
-static unsigned g16(unsigned char *p) { return p[0] | p[1] << 8; }
-static unsigned g32(unsigned char *p) { return g16(p) | g16(p + 2) << 16; }
-
-// a SCREEN message applied to SCR (W x H): the tiles in it, the kinds
-// counted, the rows and columns they were at; -1 if it is not well formed
-static int unpack(unsigned char *m, int len, int *scr, int w, int h, int *kinds, int *box) {
-    int pos, n, t, x, y, tw, th, kind, i, j, k, np, nc, ix, l, bits, rowb, b;
-    int pal[16];
-    pos = 16;
-    n = g16(m + 12);
-    for (t = 0; t < n; t++) {
-        if (pos + 7 > len) return -1;
-        x = g16(m + pos); y = g16(m + pos + 2); tw = m[pos + 4]; th = m[pos + 5]; kind = m[pos + 6];
-        pos = pos + 7;
-        if (tw < 1 || th < 1 || tw > 16 || th > 16 || x + tw > w || y + th > h || kind > 3) return -1;
-        if (x < box[0]) box[0] = x;
-        if (y < box[1]) box[1] = y;
-        if (x + tw > box[2]) box[2] = x + tw;
-        if (y + th > box[3]) box[3] = y + th;
-        kinds[kind]++;
-        np = tw * th;
-        if (kind == 0) {
-            for (j = 0; j < th; j++) for (i = 0; i < tw; i++) scr[(y + j) * w + x + i] = m[pos] << 16 | m[pos + 1] << 8 | m[pos + 2];
-            pos = pos + 3;
-        } else if (kind == 3) {
-            for (k = 0; k < np; k++) { scr[(y + k / tw) * w + x + k % tw] = m[pos] << 16 | m[pos + 1] << 8 | m[pos + 2]; pos = pos + 3; }
-        } else {
-            nc = m[pos++];
-            if (nc < 2 || nc > 16) return -1;
-            for (k = 0; k < nc; k++) { pal[k] = m[pos] << 16 | m[pos + 1] << 8 | m[pos + 2]; pos = pos + 3; }
-            if (kind == 2) {
-                k = 0;
-                while (k < np) {
-                    ix = m[pos] & 15; l = (m[pos] >> 4) + 1;
-                    ++pos;
-                    if (ix >= nc || k + l > np) return -1;
-                    while (l > 0) { scr[(y + k / tw) * w + x + k % tw] = pal[ix]; ++k; --l; }
-                }
-            } else {
-                bits = nc <= 2 ? 1 : nc <= 4 ? 2 : 4;
-                rowb = (tw * bits + 7) / 8;
-                for (j = 0; j < th; j++) {
-                    for (i = 0; i < tw; i++) {
-                        b = i * bits;
-                        ix = (m[pos + (b >> 3)] >> (8 - bits - (b & 7))) & ((1 << bits) - 1);
-                        if (ix >= nc) return -1;
-                        scr[(y + j) * w + x + i] = pal[ix];
-                    }
-                    pos = pos + rowb;
-                }
+            else if (cs[k].state == ST_WS) {
+                if (pf[i].revents & (POLLERR | POLLHUP | POLLNVAL)) { conn_close(k); continue; }
+                if (pf[i].revents & POLLIN) ws_readable(k);
+                if (cs[k].state == ST_WS && (pf[i].revents & POLLOUT)) writable(k);
             }
         }
-        if (pos > len) return -1;
+        ask_check(-1);
+        ws_ticks();
+        t = now_ms();
+        for (k = 0; k < NCONN; ++k)
+            if ((cs[k].state == ST_READ || cs[k].state == ST_WRITE || cs[k].state == ST_MLIST) && t - cs[k].t > IDLE_MS) conn_close(k);
     }
-    return pos == len ? n : -1;
 }
-
-// hvweb screen ID [-k]: what SCREEN gives of machine ID (0 VM 0's own
-// display), unpacked here: its tiles, kinds and bytes, the screen they make
-// against THUMB's 160 x 120 of it, and a second ask at once (nothing new).
-// -k: what changed since the last ask, where (plan-hvweb W2, test-c4pc-screen)
-static int screen_cmd(int id, int keep) {
-    unsigned char *m;
-    int *scr, *th, n, w, h, asks, tiles, bytes, kinds[4], box[4], k, x, y, good, flags, first;
-    long long t0;
-    m = malloc(1 << 20);
-    th = malloc(160 * 120 * sizeof(int));
-    if (!m || !th) { fprintf(stderr, "%s: no memory\n", me); return 1; }
-    __c4ix_sys(K_IOPERM, 2, 0, 0);
-    scr = 0; w = h = 0; asks = tiles = bytes = flags = 0;
-    for (k = 0; k < 4; k++) kinds[k] = 0;
-    box[0] = box[1] = 1 << 20; box[2] = box[3] = 0;
-    t0 = now_ms();
-    first = 1;
-    while (1) {
-        n = hv(C_SCREEN, id, 3 | (first && !keep ? 0x100 : 0), (int)m, 1 << 20);
-        first = 0;
-        if (n < 16 || g32(m) != 0x31535648) { fprintf(stderr, "%s: screen %d: no screen (%d)\n", me, id, n); return 1; }
-        if (!scr) {
-            w = g16(m + 4); h = g16(m + 6);
-            if (!(scr = calloc(w * h, sizeof(int)))) { fprintf(stderr, "%s: no memory\n", me); return 1; }
-        }
-        k = unpack(m, n, scr, w, h, kinds, box);
-        if (k < 0) { fprintf(stderr, "%s: screen %d: a message not well formed (ask %d)\n", me, id, asks + 1); return 1; }
-        tiles = tiles + k; bytes = bytes + n; flags = flags | m[14]; ++asks;
-        if (!(m[14] & 1) || asks >= 1000) break;
-    }
-    if (keep) {
-        if (tiles) printf("%s: screen %d since: %d tiles, x %d-%d, y %d-%d, %d bytes\n", me, id, tiles, box[0], box[2], box[1], box[3], bytes);
-        else printf("%s: screen %d since: 0 tiles, %d bytes\n", me, id, bytes);
-        return 0;
-    }
-    printf("%s: screen %d: %dx%d%s, frame %u: %d tiles (solid %d, palette %d, runs %d, raw %d), %d bytes in %d asks, %d ms%s\n",
-           me, id, w, h, flags & 2 ? " (text)" : "", g32(m + 8), tiles, kinds[0], kinds[1], kinds[2], kinds[3], bytes, asks,
-           (int)(now_ms() - t0), flags & 4 ? ", anew" : "");
-    if (hv(C_THUMB, id, (int)th, 160, 120) < 0) printf("%s: screen %d: no thumbnail\n", me, id);
-    else {
-        good = 0;
-        for (y = 0; y < 120; y++)
-            for (x = 0; x < 160; x++)
-                if ((th[y * 160 + x] & 0xffffff) == (scr[(y * h / 120) * w + x * w / 160] & 0xffffff)) ++good;
-        printf("%s: screen %d: the thumbnail and the tiles agree at %d of 19200 pixels\n", me, id, good);
-    }
-    n = hv(C_SCREEN, id, 3, (int)m, 1 << 20);
-    printf("%s: screen %d again: %d tiles, %d bytes\n", me, id, n >= 16 ? (int)g16(m + 12) : -1, n);
-    return 0;
-}
-#else
-static int screen_cmd(int id, int keep) { fprintf(stderr, "%s: no hypervisor here\n", me); return 1; }
-#endif
 
 // ---- on, off, and whether it is ------------------------------------------------------
 

@@ -1354,6 +1354,20 @@ static i32 command(machine *m, i32 c) {
      * go, every key and button it held is let go. A guest at its text
      * screen takes the keys as a terminal (text_key) */
     case C_INPUT: {
+      /* VM 0's own display, from hvweb's view (plan-hvweb W3): its keys and
+       * mouse as the PC's own give them (pc.c key_event, mouse_poll). Only
+       * VM 0 asks anything here, so no guest types at VM 0 */
+      if (a[0] == 0) {
+        gui *gg = ctl->gui;
+        if (!gg) return -1;
+        if (a[1] == 1 || a[1] == 2) gui_key(gg, a[1] == 1, a[2] & 0xffff, a[3], (a[2] >> 16) & 0xff);
+        else if (a[1] == 3) gui_mouse_at(gg, a[2] & 0xffff, (a[2] >> 16) & 0xffff, a[3] & 7);
+        else if (a[1] == 4) gui_mouse(gg, 0, 0, a[3] & 7, a[2] > 0 ? 1 : -1);
+        else if (a[1] == 5) gui_mouse(gg, (int)(int16_t)(a[2] & 0xffff) * 256, (int)(int16_t)((u32)a[2] >> 16) * 256, a[3] & 7, 0);
+        else if (a[1] == 6) { if (!a[2]) gui_let_go(gg); gui_focus(gg, a[2] != 0); }
+        else return -1;
+        return 0;
+      }
       if (a[0] <= 0 || a[0] >= HV_MAX) return -1;
       vm *g = &vms[a[0]];
       if (g->state != S_RUN || !vgui(g)) return -1;

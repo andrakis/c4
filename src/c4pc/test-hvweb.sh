@@ -3,6 +3,9 @@
 # src/c4ix/user/hvweb.c), with test-hvweb.py driving it over HTTP:
 #   test-hvweb.sh host   hvweb built for Linux (make test-hvweb-host:
 #                        .c4pc/hvweb-host), its files under .c4pc/hvweb-host-root
+#   test-hvweb.sh view   (make test-hvweb-view) the view (W3) in QEMU: test-hvweb-view.py
+#                        at a text guest b and VM 0's display, then view.js's
+#                        unpacker under node (test-hvweb-view.js) on its frames
 #   test-hvweb.sh        (make test-hvweb-auth) c4pc.elf --hv in QEMU with KVM:
 #                        VM 0 types hvweb on, which makes its own vm forward tcp
 #                        8080 0:8080; QEMU forwards a host port to the PC's 8080.
@@ -38,6 +41,8 @@ if [ "${1:-}" = host ]; then
   # (to a file: the server started holds its standard output, and a pipe would wait for it)
   HVWEB_ROOT=$R HVWEB_BIN=$B $B on -p $P > $R/on.out 2>&1; sed 's/^/  | /' $R/on.out
   python3 src/c4pc/test-hvweb.py host $B $R $P || fail=1
+  echo "test-hvweb: the view's page and WebSocket (no hypervisor here: no screens)"
+  python3 src/c4pc/test-hvweb-view.py host $B $R $P $R/frames || fail=1
   HVWEB_ROOT=$R HVWEB_BIN=$B $B off > $R/off.out 2>&1; sed 's/^/  | /' $R/off.out
   logchecks $R/var/log/hvweb.log
   pw=$(cat $R/etc/hvweb/password)
@@ -49,6 +54,8 @@ if [ "${1:-}" = host ]; then
 fi
 
 [ -f ~/opt/pctools/env.sh ] && . ~/opt/pctools/env.sh
+command -v node > /dev/null || { [ -f ~/.nvm/nvm.sh ] && . ~/.nvm/nvm.sh > /dev/null; }
+VIEW=; [ "${1:-}" = view ] && VIEW=1
 Q=${QEMU:-$(command -v qemu-system-x86_64 || echo ~/opt/pctools/bin/qemu-system-x86_64)}
 W=.c4pc/hvweb; rm -rf $W; mkdir -p $W
 for f in c4pc.elf c4pc.iso .c4pc/kernel/c4ix32.c4r .c4pc/disk.tar; do
@@ -56,8 +63,12 @@ for f in c4pc.elf c4pc.iso .c4pc/kernel/c4ix32.c4r .c4pc/disk.tar; do
 done
 . src/c4pc/skip.sh
 if [ ! -x "$Q" ] || [ ! -w /dev/kvm ]; then skip_all "hvweb in QEMU (no qemu-system-x86_64 with KVM)"; fi
-echo "test-hvweb: hvweb in VM 0, at http://127.0.0.1:$P/ (QEMU's forward to the PC's 8080)"
-python3 src/c4pc/test-hvweb.py qemu http://127.0.0.1:$P/ $W/s.txt $W > $W/py.out 2>&1 &
+echo "test-hvweb: hvweb in VM 0, at http://127.0.0.1:$P/ (QEMU's forward to the PC's 8080)${VIEW:+: the view}"
+if [ -n "$VIEW" ]; then
+  python3 src/c4pc/test-hvweb-view.py qemu http://127.0.0.1:$P/ $W/s.txt $W $W/frames > $W/py.out 2>&1 &
+else
+  python3 src/c4pc/test-hvweb.py qemu http://127.0.0.1:$P/ $W/s.txt $W > $W/py.out 2>&1 &
+fi
 py=$!
 truncate -s 512M $W/hd.img
 timeout 1500 "$Q" -accel kvm -cpu host -smp ${SMP:-4} -m ${QEMU_MEM:-768} -machine pc,vmport=off -display none -no-reboot \
@@ -67,12 +78,21 @@ timeout 1500 "$Q" -accel kvm -cpu host -smp ${SMP:-4} -m ${QEMU_MEM:-768} -machi
   -kernel c4pc.elf -append "--hv --mmu --no-store --gui 1024x768 -- --no-top" \
   -initrd ".c4pc/kernel/c4ix32.c4r,.c4pc/disk.tar drive" 2> $W/qemu.err &
 q=$!
-QSER_T=180 python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep:2" \
-  "cmd:hvweb on" "cmd:hvweb status" "cmd:vm forward" \
-  "until:900:$W/a.done" "cmd:hvweb password" "cmd:hvweb status" \
-  "until:400:$W/b.done" "cmd:hvweb allow 10.9.9.9" \
-  "until:400:$W/c.done" "cmd:hvweb allow -" \
-  "until:400:$W/d.done" "cmd:cat /var/log/hvweb.log" "cmd:hvweb off" "cmd:hvweb status" > $W/qser.out
+if [ -n "$VIEW" ]; then
+  QSER_T=180 python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep:2" \
+    "cmd:hvweb on" "cmd:hvweb status" \
+    "send:mount cdrom\\n" "sleep:1" "send:mkfs hd0\\n" "sleep:2" "send:mkdir /vm\\n" "send:mount hd0 /vm\\n" "sleep:1" \
+    "send:vm create b 0 0 c4ix-text\\n" "expect:vm up b starts it" \
+    "send:vm up b\\n" "expect:vm1 b: c4ix-sh" \
+    "until:900:$W/v.done" "cmd:cat /var/log/hvweb.log" "cmd:hvweb off" > $W/qser.out
+else
+  QSER_T=180 python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep:2" \
+    "cmd:hvweb on" "cmd:hvweb status" "cmd:vm forward" \
+    "until:900:$W/a.done" "cmd:hvweb password" "cmd:hvweb status" \
+    "until:400:$W/b.done" "cmd:hvweb allow 10.9.9.9" \
+    "until:400:$W/c.done" "cmd:hvweb allow -" \
+    "until:400:$W/d.done" "cmd:cat /var/log/hvweb.log" "cmd:hvweb off" "cmd:hvweb status" > $W/qser.out
+fi
 st=$?
 kill $q 2> /dev/null; wait $q 2> /dev/null
 wait $py; pst=$?
@@ -81,7 +101,12 @@ tr -d '\r' < $W/s.txt > $W/s.lf
 L=$W/s.lf
 cat $W/py.out
 [ $st = 0 ] && ok "every step's answer came" || bad "a step's answer never came (qser: $(cat $W/qser.out))"
-[ $pst = 0 ] || bad "test-hvweb.py failed"
+[ $pst = 0 ] || bad "test-hvweb${VIEW:+-view}.py failed"
+if [ -n "$VIEW" ]; then
+  node src/c4pc/test-hvweb-view.js $W/frames || fail=1
+  [ $fail = 0 ] && echo "test-hvweb-view: passed" || echo "test-hvweb-view: FAILED"
+  exit $fail
+fi
 grep -qa "vm: tcp 8080 forwarded to 0 port 8080" $L && ok "hvweb on made the forward of the PC's 8080 to VM 0's" || bad "no forward of 8080 to VM 0 ($(grep -a '^vm: ' $L | head -2))"
 grep -qaE "^hvweb: on: http on port 8080 \(task [0-9]+\)" $L && ok "hvweb on: serving, and at every boot" || bad "hvweb on's line ($(grep -a '^hvweb' $L | head -3))"
 grep -qa "^hvweb: off (stopped); not started at boot" $L && ok "hvweb off stopped it" || bad "hvweb off's line"

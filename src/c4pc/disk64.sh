@@ -121,7 +121,8 @@ $LINK $T/t_boundtest.c4o $T/t_boundops.c4o -l $T/lib/libc.c4s -o "$OUT/c4ix-boun
 for u in $LIBC_TESTS; do $LINK $T/t_$u.c4o -l $T/lib/libc.c4s -o "$OUT/c4ix-$u.c4r" > /dev/null; done
 # hvweb, the hypervisor on the web (plan-hvweb W1), against libc too
 say "hvweb"
-$LC -fno-builtin -c -I src/c4ix/libc/include src/c4ix/user/hvweb.c $T/u_hvweb.c4o > /dev/null
+python3 -I tools/hvweb-www.py $T/hvweb-www.h $(ls src/c4ix/user/hvweb/* | sort)
+$LC -fno-builtin -c -I src/c4ix/libc/include -I $T src/c4ix/user/hvweb.c $T/u_hvweb.c4o > /dev/null
 $LINK $T/u_hvweb.c4o -l $T/lib/libc.c4s -o "$OUT/c4ix-hvweb.c4r" > /dev/null
 # the VFS loader, static (it lays out /lib)
 $LC -c -I src/c4ix/include src/c4ix/user/vfsload.c $T/u_vfsload.c4o > /dev/null

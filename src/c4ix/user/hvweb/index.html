@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>c4pc</title>
+<meta name="viewport" content="width=device-width">
+<link rel="stylesheet" href="/hvweb.css">
+</head><body class="home">
+<header><b>c4pc hypervisor</b><span class="sp"></span>
+<form method="post" action="/logout"><button>Log out</button></form></header>
+<main>
+  <h2>Machines</h2>
+  <table id="machines"><tr><th>#</th><th>Name</th><th>State</th><th></th></tr></table>
+  <p class="hint">The machines' settings, networks, disks and logs come here next (plan-hvweb W5).</p>
+</main>
+<script>
+fetch('/api/machines').then(function (r) { return r.json(); }).then(function (l) {
+  var t = document.getElementById('machines');
+  l.forEach(function (m) {
+    var r = t.insertRow(-1);
+    r.insertCell(-1).textContent = m.id;
+    r.insertCell(-1).textContent = m.name;
+    r.insertCell(-1).textContent = m.state;
+    var c = r.insertCell(-1);
+    if (m.state === 'running' || m.state === 'paused') {
+      var a = document.createElement('a'); a.href = '/view?id=' + m.id; a.textContent = 'View'; c.appendChild(a);
+    }
+  });
+});
+</script>
+</body></html>

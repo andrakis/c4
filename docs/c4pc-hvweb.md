@@ -3,9 +3,9 @@
 `hvweb` serves c4pc's hypervisor to a browser on the LAN, from the control
 machine (VM 0), behind a password. It is plain HTTP on port 8080: put your
 nginx in front for HTTPS, or use an SSH forward (below). This page grows with
-the plan's steps (plan-hvweb, helios `~/gate/plans/plan-hvweb.md`): W1, the
-server and its login, is what is here so far. The machines, their screens and
-the admin pages come in W3 and W5.
+the plan's steps (plan-hvweb, helios `~/gate/plans/plan-hvweb.md`): the server
+and its login (W1), the screens packed by the hypervisor (W2) and the view in
+the browser (W3) are here so far. The admin pages come in W5.
 
 ## Turning it on
 
@@ -152,6 +152,40 @@ tiles and bytes so far, and the last and longest ask's time in microseconds.
 what comes, and checks the screen against THUMB's 160 x 120; `hvweb screen ID
 -k` says what changed since the last ask, and where.
 
+## The view
+
+The home page lists the machines (`/api/machines`): each running one has a
+**View**, `/view?id=N` (0 is the control machine's own display). The view is a
+canvas the page draws from a WebSocket, `/ws?id=N`:
+
+- **Frames:** the server asks SCREEN (above) for the view every 50 ms, once the
+  page has drawn the last frame it was sent: one frame in flight, 20 a second
+  at most. A slow link gets fewer frames, never a queue. A screen that has not
+  changed sends nothing.
+- **Keys and the mouse** go back as INPUT's: key down and up (the DOM's key
+  code, Shift 1, Ctrl 2, Alt 4, and the character), the mouse at a point (in
+  the machine's pixels, whatever the canvas is scaled to) with its buttons, the
+  wheel, and the locked pointer's motion. Click the screen to type at it.
+- **Buttons** for the keys the browser keeps: Ctrl+Alt+Del, Alt+Tab, Ctrl+W, Esc.
+  **Lock pointer** for programs that hold the pointer; **Full screen**, which
+  over https also catches Esc and the rest (Keyboard Lock, Chromium).
+- **Paste** (Ctrl+V on the screen) types the clipboard's text as keys, 4 KB at
+  most. Copying out of a machine is not there (it needs a channel in the guest).
+- **Three views** at once at most (SCREEN's fourth viewer is `hvweb screen`'s).
+- The WebSocket needs a session and the page's own `Origin`: another site's page
+  cannot open one. A view closes within a second of its session ending.
+- The control machine's own display takes keys and the mouse too (INPUT for
+  machine 0, its display's `gui_key` as the PC's keyboard gives them); only VM 0
+  asks the hypervisor anything, so no guest can type at it.
+
+Messages from the page (all little-endian): 1 key down / 2 up (u16 code, u8
+mods, u32 character), 3 the mouse (u16 x, u16 y, u8 buttons), 4 the wheel (s8
+direction, u8 buttons), 5 the locked motion (s16 dx, s16 dy, u8 buttons), 6
+focus (u8), 7 the last frame drawn, 8 everything again. The page's files are
+`src/c4ix/user/hvweb/` (`index.html`, `view.html`, `view.js`, `hvweb.css`), built
+into hvweb (`tools/hvweb-www.py`); `/usr/share/hvweb`'s files, where there are
+any, are served instead.
+
 ## How it is built
 
 `/bin/hvweb` (`src/c4ix/user/hvweb.c`, against libc) is two tasks:
@@ -183,3 +217,11 @@ pages built in.
 - `make test-c4pc-screen`: SCREEN in QEMU through `hvweb screen`: VM 0's display
   and a text guest's, each against THUMB, again at once (nothing), a line echoed
   in the guest (only its rows), and INFO 0's `screenpack`.
+- `make test-hvweb-view`: the view in QEMU, driven as view.js drives it
+  (`src/c4pc/test-hvweb-view.py`): the page and its files, the WebSocket's
+  refusals, a text guest's first frame (all 1000 tiles), no frame while nothing
+  changes, `echo hvweb-view-ok` typed in the view and printed by the guest, the
+  frames after it (only the lines that changed), VM 0's display (all 3072
+  tiles), a view closed when its session ends; then view.js's unpacker under
+  node (`test-hvweb-view.js`) on the frames that came, against python's.
+  test-hvweb-host runs the view's checks that need no hypervisor.

@@ -4162,9 +4162,14 @@ C4PC_LIBC := string stdlib stdio unix fp math net netdb posix wchar regcomp rege
 	rm -f .c4pc/u_nettest.c4o
 # hvweb, the hypervisor on the web (plan-hvweb W1, docs/c4pc-hvweb.md):
 # against libc too (crypt, socketpair, the sockets), as nettest
-.c4pc/bin/c4ix-hvweb.c4r: $(SRCS)/c4ix/user/hvweb.c .c4pc/cc32.id .c4pc/lib/libc.c4s
+# its page's files (src/c4ix/user/hvweb/) built in, as one header
+HVWEB_WWW := $(sort $(wildcard $(SRCS)/c4ix/user/hvweb/*))
+.c4pc/hvweb-www.h: $(HVWEB_WWW) tools/hvweb-www.py
+	mkdir -p .c4pc
+	python3 -I tools/hvweb-www.py $@ $(HVWEB_WWW)
+.c4pc/bin/c4ix-hvweb.c4r: $(SRCS)/c4ix/user/hvweb.c .c4pc/hvweb-www.h .c4pc/cc32.id .c4pc/lib/libc.c4s
 	mkdir -p .c4pc/bin
-	./c4sc-host32 -c 400000 compile -O -fno-builtin -c -I $(SRCS)/c4ix/libc/include $< .c4pc/u_hvweb.c4o > /dev/null
+	./c4sc-host32 -c 400000 compile -O -fno-builtin -c -I $(SRCS)/c4ix/libc/include -I .c4pc $< .c4pc/u_hvweb.c4o > /dev/null
 	./c4rlink32 .c4pc/u_hvweb.c4o -l .c4pc/lib/libc.c4s -o $@ > /dev/null
 	rm -f .c4pc/u_hvweb.c4o
 # ... and Busybox's network applets (docs/busybox-port.md), /bin/busybox,
@@ -4865,9 +4870,9 @@ PHONY += test-c4pc-tulip
 # hvweb's server and login (plan-hvweb W1, test-hvweb.sh and test-hvweb.py):
 # built for Linux and driven there first (test-hvweb-host, seconds), then in
 # VM 0 under QEMU, through hvweb's own vm forward of the PC's 8080
-test-hvweb-host: $(SRCS)/c4ix/user/hvweb.c $(C4PC_SRC)/test-hvweb.py $(C4PC_SRC)/test-hvweb.sh
+test-hvweb-host: $(SRCS)/c4ix/user/hvweb.c .c4pc/hvweb-www.h $(C4PC_SRC)/test-hvweb.py $(C4PC_SRC)/test-hvweb.sh
 	mkdir -p .c4pc
-	gcc -O2 -Wall -Wno-pointer-sign -Wno-unused-result -D HVWEB_HOST -D _GNU_SOURCE -o .c4pc/hvweb-host $(SRCS)/c4ix/user/hvweb.c -lcrypt
+	gcc -O2 -Wall -Wno-pointer-sign -Wno-unused-result -D HVWEB_HOST -D _GNU_SOURCE -I .c4pc -o .c4pc/hvweb-host $(SRCS)/c4ix/user/hvweb.c -lcrypt
 	bash $(C4PC_SRC)/test-hvweb.sh host
 PHONY += test-hvweb-host
 test-hvweb-auth: test-hvweb-host c4pc.elf c4pc.iso
@@ -4884,6 +4889,12 @@ PHONY += test-c4pc-tiles
 test-c4pc-screen: test-c4pc-tiles c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-screen.sh
 PHONY += test-c4pc-screen
+# the view in the browser (plan-hvweb W3): hvweb's /ws driven as the page
+# drives it (test-hvweb-view.py: frames, keys typed at a text guest, VM 0's
+# display), and view.js's unpacker under node against the frames that came
+test-hvweb-view: test-hvweb-host c4pc.elf c4pc.iso
+	bash $(C4PC_SRC)/test-hvweb.sh view
+PHONY += test-hvweb-view
 # TCP over a long round trip (docs/c4pc-network.md, "Long round trips"):
 # two PCs in QEMU joined by rttrelay.py, 376 ms apart, a file of 8 MB by
 # HTTP with no loss and with 1% lost each way: its rate and its crc32

@@ -29,6 +29,7 @@ DEVICE=NET.SYS [IP=a.b.c.d/n] [GW=a.b.c.d] [DNS=a.b.c.d] [SOCKETS=n] [WIN=n] [QU
 | `dosnet.h` | its table, as a program sees it: `drv_get("NET")` (DOS's API v9, slot 37) |
 | `dosnet.c`, `dosnetc.h` | linked into the programs that wait: deadline receives, sleeps that keep the stack going, DNS, a name's address, TCP's waits, a connection read a line at a time (waiting, or not: `dn_rd_poll`), POSIX cksum |
 | `dostls.c`, `dostls.h` | (N7) what C4IX's `tls.c`, built with `-D TLS_C4DOS`, asks of the machine: NET.SYS's socket through dosnet, a name to dial, the world window's random numbers' strength; FETCH's reader over TLS |
+| `update.c` | (N8) UPDATE: C4DOS's system from a signed repository (`tools/mkdosrepo.py` writes one): /CHECK, install into the home drive's \SYSTEM, /SOURCE, /UNDO, and /BOOT for C4DOS's chain; INDEX's signature by the accelerators, the serials as pkg's (docs/c4dos-net.md, "Updating C4DOS") |
 | `ftpdcore.c`, `ftpdcore.h` | FTPD's server, a step at a time (`ftpd_poll`): what FTPD runs in a loop, and grin's FTP Server window from a timer |
 
 **Cooperative.** Nothing interrupts. The stack runs when a program calls

@@ -3001,7 +3001,7 @@ PHONY += libc-bare-objs
 # the desktop's are; grin's own with it, so that its files go through
 # libc and bare.c to C4DOS. build-images.sh links it onto the page's
 # C4DOS disk, libjs/images/dos, which boots into it. test-grin drives it.
-GRIN       := grin apps progman tasklist control filemgr disk dosprmpt fwin netcfg
+GRIN       := grin apps progman tasklist control filemgr disk dosprmpt fwin netcfg sysupd
 GRIN_KIT   := draw ui wmcore dialog look95 look31 savers textgrid
 GRIN_HDRS  := $(wildcard src/grin/*.h src/winkit/*.h) libjs/guest/gui.h libjs/guest/gui.c libjs/guest/snd.h libjs/guest/snd.c
 GRIN_CC    := $(call lc32,-c 400000) -O $(IMG_G) -c -I src/winkit -I . -I src/c4dos/net

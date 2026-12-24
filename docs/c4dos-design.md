@@ -692,6 +692,30 @@ controller resolves the prefix itself (it has since M5); `dos_open`
 looks the name up in that drive's own `c4dos.dir` when it does not open
 as typed, so case does not matter there either.
 
+### Updates: the home drive's \SYSTEM (C4DOS 1.1, N8)
+
+UPDATE (`src/c4dos/net/update.c`, [c4dos-net.md](c4dos-net.md)) keeps a
+newer system in `HOME:\SYSTEM`: its files at the system drive's paths,
+`VERSION`, and the `INDEX` they were checked against. DRIVES.SYS, once it
+knows the home, reads `VERSION` against the running version (`sys_check`):
+
+- **The same: the overlay.** A file of the system drive (A:) is read from
+  `HOME:\SYSTEM` at the same path first (`sys_open`, in `dos_open`):
+  programs, `DEVICE=` drivers and data alike, so a later
+  `DEVICE=\NET\NET.SYS` already comes from there.
+- **Newer: the chain.** After CONFIG.SYS, instead of AUTOEXEC.BAT, DOS
+  runs `A:\NET\UPDATE.C4R /BOOT` (named on the system drive, which the
+  overlay is not on for). It checks INDEX's signature and every staged
+  file's SHA-256. Only if it exits 0 does DOS run
+  `HOME:\SYSTEM\C4DOS32.C4R` (`C4DOS64.C4R` at 64 bits) with `/UPDATED`,
+  as a program of its own, and halt when it ends. A DOS started with
+  `/UPDATED` never chains again. The first DOS stays in memory beneath it
+  (about 4 MB).
+- **Older** (the system drive since updated past it): left alone.
+
+The version is `C4DOS_VMINOR` (1 by default); test-c4dos-update builds a
+1.2 with `-DC4DOS_VMINOR=2`.
+
 ### The home drive: DRIVES.SYS HOME=B:
 
 `DEVICE=DRIVES.SYS HOME=B:` names the drive files are written to (2026-10-25,

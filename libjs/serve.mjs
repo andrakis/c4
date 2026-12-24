@@ -12,6 +12,11 @@
 // (shared.js: a command ring and a framebuffer triple buffer); without
 // them it posts messages.
 //
+// /dbg is the debugger of a page booted with ?debug=ws (wsdbg.mjs): a
+// WebSocket from the page, and a port on 127.0.0.1 here that c4dbg or VS
+// Code attaches to, as to cli.js's --debug PORT; it is logged, and the
+// page shows it.
+//
 // A directory asked for with ?ls is its listing, as JSON: [{name, dir,
 // size}]. The Code Explorer (explore.html) finds images and sources so.
 //
@@ -30,6 +35,7 @@ import { readFile, readdir, stat } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { networkInterfaces } from 'node:os';
 import { proxyUrl } from '../src/c4bb/tools/proxy-domain.mjs';
+import { dbgUpgrade } from './wsdbg.mjs';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -105,7 +111,8 @@ export function makeServer(root = ROOT, isolate = ISOLATE, relay = RELAY) {
       res.end(body);
     } catch { res.writeHead(404); res.end(); }
   });
-  server.on('upgrade', (req, sock, head) => relayUpgrade(relay, req, sock, head));
+  server.on('upgrade', (req, sock, head) => req.url.split('?')[0] === '/dbg' ? dbgUpgrade(req, sock, head)
+    : relayUpgrade(relay, req, sock, head));
   return server;
 }
 
@@ -119,5 +126,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     if (proxy) console.log(`        ${proxy}/libjs/web/`);
     if (ISOLATE) console.log('        (cross-origin isolated)');
     console.log(`        /relay: the relay at ${RELAY}`);
+    console.log('        /dbg: ?debug=ws pages\' debuggers, each on a port here');
   });
 }

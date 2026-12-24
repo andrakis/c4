@@ -22,6 +22,7 @@
 //   await vm.resetFiles()       // forget drive 1 (opts.persist), and boot again
 //   await vm.peek(addr, len);  await vm.poke(addr, bytes)
 //   vm.on('dbg', text => ...);  vm.dbgSend(text)   // the debugger's wire (opts.debug)
+//   vm.dbgClient(come)          // ... a client that came or went (?debug=ws)
 //
 // The machine runs in a Worker (worker.js); everything here is messages.
 // URLs resolve against the page, and the Worker's imports need the repo
@@ -479,6 +480,9 @@ export class C4M {
   pause() { this.worker.postMessage({ type: 'pause' }); }
   // bytes for the debugger's server, in the worker (the client's: debug.js)
   dbgSend(s) { this.worker.postMessage({ type: 'dbg', data: String(s) }); }
+  // a client came (true), or went (false: its breakpoints go, and the
+  // machine runs on), when the client is not the page's (?debug=ws)
+  dbgClient(come) { this.worker.postMessage({ type: 'dbg-client', come: !!come }); }
   resume() { this.worker.postMessage({ type: 'resume' }); }
   reset() {
     this.exited = null;

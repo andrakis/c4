@@ -213,7 +213,8 @@ The output is reproducible: fixed owners, modes and times (the
 repository's last commit), and gzip's time 0. The same tree gives the same
 bytes.
 
-**`.c4pc/pkgs/INDEX`** has one stanza a package: its `+PKG`, plus `kb:`
+**`.c4pc/pkgs/INDEX`** begins with its serial (`serial: STAMP`, below:
+"Serials"), then has one stanza a package: its `+PKG`, plus `kb:`
 (installed KB), `file:` and `sha256:`. A blank line ends each stanza.
 Reading it needs no unpacking, which is what the installer's lists and
 `pkg search` read. **`.c4pc/pkgs-public`** is the same for the `publish:
@@ -659,11 +660,57 @@ hypervisor's asks it first (above, the install CD).
   2026-12-23 or whose pkg.conf still says http://, until the user turns
   it off.
 
+**Old sets** (since 2026-12-24, plan-pkghistory.md H1). Both repositories
+keep every set they were given, not only the newest, so that a machine
+can be taken back to one (`pkg revert`, plan-pkghistory.md H3, when it is
+needed). The layout, kept by `tools/pkgsets.py`, is the same for both:
+```
+INDEX, INDEX.sig            the newest set, as pkg has always read it
+ix32/ ix64/ all/            every package file of every set kept
+sets/LIST                   a line a set, newest first:
+                            STAMP COMMIT BASE-VERSION PACKAGES
+sets/STAMP-COMMIT/INDEX     that set's INDEX as it was made (STAMP its
+sets/STAMP-COMMIT/INDEX.sig serial), and its signature
+```
+- A pkg sees what it always saw: INDEX, and the files INDEX names.
+- A package file's name holds its version, so the sets share the pool.
+  Two sets that name one file with different bytes are refused: the pool
+  holds one file a name, and the other set's INDEX would not match it.
+- `sets/LIST` is not signed. It is only a list: every INDEX it points to
+  is signed.
+- Nothing is taken away (`PKG_KEEP`, `PKG_PUBLIC_KEEP`: 0, all): the
+  public repository keeps every set until there is an archive of them
+  (plan-pkghistory.md H4). With N, `pkgsets.py prune` keeps the N newest
+  sets, then removes every package file no kept INDEX names.
+- `pkgsets.py check DIR --key PUB`: every set's files there with their
+  SHA-256s, its signature good, INDEX the newest's, LIST right, and no
+  file no set names.
+
+**The public repository** is sent from a copy of it on helios,
+`~/c4pkgs/public` (`PKG_PUBLIC`): `make pkg-publish` adds the new set
+there, checks it, then `tools/pkg-publish.sh` makes Lodestar a copy of it
+in five rsync passes, so that a reader never sees an INDEX whose files are
+not there yet:
+1. the package files;
+2. `sets/STAMP-COMMIT/`;
+3. `INDEX.sig`, then `INDEX`;
+4. `sets/LIST`;
+5. `--delete`: what the copy on helios has not (a prune's) goes.
+
+A copy with no sets (the first publish in this layout) is refused unless
+`PKG_PUBLIC_NEW=1`: the last pass would delete every set Lodestar has that
+the copy lacks. The sets already out there go into it first (plan H1b),
+or history starts at that set.
+
 **The LAN repository.** On helios, `make pkg-repo` works as follows:
-1. Copies `.c4pc/pkgs` to `~/c4pkgs/DATE-COMMIT`.
-2. Points `~/c4pkgs/current` at it in one rename, so a machine reading
-   the repository never sees half of one.
-3. Keeps the newest three copies and removes the older ones.
+1. Adds `.c4pc/pkgs` as a set to `~/c4pkgs/repo`, in the layout above:
+   the package files, the set's INDEX under `sets/`, then INDEX.sig and
+   INDEX, then LIST. A machine reading the repository never sees an INDEX
+   whose files are not there.
+2. The copies of whole sets from before it (`~/c4pkgs/STAMP-COMMIT`, as
+   pkg-repo made them until 2026-12-24) are taken in as sets first, and
+   removed once the repository has each of them whole.
+3. Points `~/c4pkgs/current` at `repo`.
 
 The user unit `c4pkgs-http` (python3's http.server, read-only) serves
 `current` on port 8790. So any C4IX on the LAN has the packages with this
@@ -671,6 +718,33 @@ line in its `/etc/pkg.conf`:
 ```
 repo http://192.168.1.202:8790
 ```
+
+**Serials** (since 2026-12-24, plan-pkghistory.md H2). A signature says
+who made an INDEX, not when: somebody between a machine and its
+repository (over plain http, or a mirror) could serve it an INDEX it saw once,
+and with old sets on the servers, an old INDEX is easy to come by. So:
+- mkpkg writes `serial: STAMP` as INDEX's first line (UTC,
+  `20261224T013000Z`), inside the signed bytes. STAMP is the time of the
+  tree's last commit: the same tree still gives the same bytes, and a set
+  made from a later commit is later. `--serial` (`PKG_SERIAL`) gives
+  another.
+- pkg keeps the highest serial it has taken from each network repository
+  (http:// or https://) in
+  `/usr/lib/pkg/serials` (a line `STAMP URL` each; under `-R ROOT`, ROOT's;
+  not /var, which is in the RAM). An INDEX with a lower one is refused:
+  `URL: its INDEX is older than one seen before (A < B): a replay, or a
+  mirror behind`. Going back is for `pkg revert`, which asks for an old set
+  by name (plan-pkghistory.md H3, when it is needed).
+- An INDEX with no serial (any made before) is taken from a repository pkg
+  has kept no serial for, as before, and changes nothing. From one it has
+  kept a serial for, it is refused (`URL: its INDEX has no serial, but one
+  from STAMP was seen before: a replay, or a mirror behind`): the sets made
+  before serials are signed too, and would otherwise be a replay nothing
+  catches. A directory's (the CD, a disk) is never compared.
+- The serial is in the first package's stanza, where a pkg from before
+  serials reads it as a key it never asks for. The one thing such a pkg
+  shows of it: `pkg info` of the first package, not installed, prints the
+  serial line above the stanza.
 
 **The test.** `make test-pkg` (src/c4pc/test-pkg.sh) does three things:
 1. Puts the packages, this tree's pkg and some packages made to be
@@ -710,6 +784,25 @@ test-tls's throwaway CA:
   and an http line, which is still used;
 - an http repository that redirects to https, followed;
 - booted again with no date: said, and the update works.
+
+`make test-pkg-hist` (src/c4pc/test-pkg-hist.sh) serves two sets in the
+layout above ("Old sets"), the newer one with a package a version on, and
+at 32 bits and at 64:
+1. Installs the package from the older set, and upgrades it from the
+   layout: the newer set's version arrives.
+2. Has a repository serve the newer INDEX, then the older one, as a replay
+   would: the first is taken, the second refused, by update and upgrade.
+3. Refuses there, after the newer one, an INDEX with no serial (signed, as
+   the sets made before serials are); takes one from a repository with no
+   serial kept; and checks `/usr/lib/pkg/serials`.
+4. At 32 bits, runs each older pkg at hand (`PKG_OLD_BASES`: the base
+   packages of the sets kept in `~/c4pkgs`) against the new INDEX: it counts
+   and lists the packages, and installs and upgrades as this pkg does.
+
+`make test-pkgsets` (tools/test-pkgsets.py) runs tools/pkgsets.py and
+tools/pkg-publish.sh on sets made up for it: two publishes into a
+directory, as into Lodestar's account, the prune, a clash and a changed set
+refused, old copies taken in and retired, and what check finds.
 ## The kernel
 
 `kernel-32` and `kernel-64` hold what GRUB loads from an installed disk's

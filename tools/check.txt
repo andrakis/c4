@@ -229,6 +229,7 @@ test-c4pc-ssh6       full   needs=kvm,python,ssh with=ports
 test-c4pc-sftp       full   needs=kvm,python,ssh with=ports
 test-c4pc-place      full   needs=kvm,python with=ports
 test-c4pc-view       full   needs=kvm,python with=ports
+test-c4pc-clock      full   needs=kvm,python,e2fsprogs  C4IX's clock rate (klog_calibrate, sched_learn): a program flat out 3 s against the boot's rate, the learned one, cpustat's busy time, the host's clock and sleep; c4pc.elf in QEMU/KVM, then c4pc-host at -hz 200, its default and on the real clock; under a minute
 test-c4pc-nicload    full   needs=kvm,python,m32 with=ports
 test-c4pc-longrtt    full   needs=kvm,python with=ports
 test-c4pc-install    full   needs=kvm,e2fsprogs,python,grub with=ports

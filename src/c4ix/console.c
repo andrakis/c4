@@ -331,54 +331,145 @@ static void klog_c(int c) {
 }
 
 // The rate the stamps need, and the cpu line's MHz: the cycles in a
-// millisecond of the machine's clock, from windows of KLOG_CAL_MS ticks
-// of it, back to back, the fastest kept. While the host takes the CPU
-// away (c4pc's disk and network threads, on a one-core Pi) the cycles
-// stop but the clock goes on, so a window can only come out slow: two
-// boots of one kernel on the Pi measured 134 and 4720 from one 4 ms
-// window. Short windows: on a core shared with two busy programs, some
-// 1 ms windows still fall wholly in c4pc's turn, where hardly a 4 ms one
-// does (helios, 2026-12-14: 225-230 MHz against 87-207). At least
-// KLOG_CAL_MIN windows, then more until the three fastest agree to 1/32,
-// or KLOG_CAL_GIVE ms of the clock have gone. A host that leaves the CPU
-// alone is done in KLOG_CAL_MIN windows; a busy one costs the boot
-// little more, since the CPU was not running anyway. Gives up (0) if the
-// clock does not move in a hundred million cycles.
-enum { KLOG_CAL_MS = 1, KLOG_CAL_MIN = 16, KLOG_CAL_GIVE = 1000 };
+// millisecond of the machine's clock. This is the boot's measure, of a
+// loop before the cycle interrupt is set; programs run slower, and
+// sched.c sched_learn takes the rate from what the CPUs run once they
+// have been busy for a while.
+//
+// A read of the clock is not free, and on some hosts it is dear: TIME
+// ends the engine's run (c4pc's loop then polls its devices), and the
+// clock itself is a VM exit in VirtualBox (rdtsc) and VMware (its
+// backdoor). Timed from reads alone, a millisecond held a few dozen of
+// them: VirtualBox calibrated to 163 cycles a ms (0.16 MHz) and VMware to
+// 3739, against ~214,000 in QEMU (plan-fastdisk 7, 2026-12-24). So each
+// window here burns cycles in chunks, a read after each, and the reads'
+// share is taken out: windows of reads alone first (KLOG_CAL_TIGHT of
+// them, each long enough for KLOG_CAL_READS reads; the fastest kept) say
+// what a read costs, in time and in cycles, and a window of N reads, C
+// cycles and T ms is then (C - N reads' cycles) / (T - N reads' time).
+// Every window starts and ends at a tick: its last chunk is followed by
+// reads alone until the clock moves.
+//
+// While the host takes the CPU away (c4pc's disk and network threads, on
+// a one-core Pi) the cycles stop but the clock goes on, so a window can
+// only come out slow: the fastest is kept. Short windows (KLOG_CAL_MINW
+// ms of chunks where reads are cheap, up to KLOG_CAL_MAXW where they are
+// not): on a core shared with two busy programs, some 1 ms windows still
+// fall wholly in c4pc's turn (helios, 2026-12-14). At least KLOG_CAL_MIN windows, then
+// more until the three fastest agree to 1/32, or KLOG_CAL_GIVE ms of the
+// clock have gone. Gives up (0) if the clock does not move in a hundred
+// million cycles.
+enum { KLOG_CAL_MIN = 16, KLOG_CAL_GIVE = 1000, KLOG_CAL_TIGHT = 8, KLOG_CAL_READS = 64, KLOG_CAL_MINW = 4, KLOG_CAL_MAXW = 32 };
 int klog_cal_windows;          // the windows klog_calibrate measured
 int klog_cal_steady;           // ... and whether its three fastest agreed
+int klog_cal_read_ns;          // ... and what a read of the clock cost, in ns
+static int klog_w_end, klog_w_c1, klog_w_ms, klog_w_cyc, klog_w_n;
+
+// A window from tick T, read at cycle C0: W ms of chunks of BURN cycles
+// with a read after each (0: reads alone), then reads alone until the
+// clock moves on. Its last tick and the cycle it was read at, its ms,
+// cycles and reads in klog_w_*; 0 if the clock stopped. A window starts
+// where the last ended, at its last read: the sums between (long long
+// divides, by hand at 32 bits) are in its cycles, as their time is in its
+// ms (left out, they made libjs's 200 MHz 199.2).
+static int klog_window(int t, int c0, int w, int burn) {
+    int b0, now, last, n;
+    now = t;
+    n = 0;
+    while (now - t < w) {
+        if (burn > 0) {
+            b0 = __c4_cycles();
+            while (__c4_cycles() - b0 < burn) ;
+        }
+        now = __time();
+        ++n;
+        if (__c4_cycles() - c0 > 100000000) return 0;
+    }
+    if (burn > 0) {
+        last = now;
+        while (now == last) {
+            now = __time();
+            ++n;
+            if (__c4_cycles() - c0 > 100000000) return 0;
+        }
+    }
+    klog_w_c1 = __c4_cycles();
+    klog_w_cyc = klog_w_c1 - c0;
+    klog_w_end = now;
+    klog_w_ms = now - t;
+    klog_w_n = n;
+    return 1;
+}
 
 int klog_calibrate() {
-    int t, t0, now, c0, c1, r, best, second, third;
+    int t, t0, now, w, i, r, best, second, third;
+    long long tn, tk, tt, est, a, b;    // the fastest window of reads alone: its reads, cycles, ms
     klog_cal_windows = 0;
     klog_cal_steady = 0;
-    c0 = __c4_cycles();
+    klog_cal_read_ns = 0;
     t = __time();
-    now = t;
-    while (now == t && __c4_cycles() - c0 <= 100000000) now = __time();
-    if (now == t) return 0;
-    // a window starts just after a tick, and ends just after the tick
-    // KLOG_CAL_MS on, or later if the host held the CPU over it: divided
-    // by the ticks it really took, a late end only makes it slower
-    c0 = __c4_cycles();
-    t = now;
+    if (!klog_window(t, __c4_cycles(), 1, 0)) return 0;
+    now = klog_w_end;
     t0 = now;
+    // the reads alone: windows long enough to hold KLOG_CAL_READS
+    w = 1;
+    tn = 0;
+    tk = 0;
+    tt = 0;
+    i = 0;
+    while (i < KLOG_CAL_TIGHT) {
+        if (!klog_window(now, klog_w_c1, w, 0)) return 0;
+        now = klog_w_end;
+        if (klog_w_n < KLOG_CAL_READS && w < KLOG_CAL_MAXW) {
+            w = w * (KLOG_CAL_READS / klog_w_n + 1);
+            if (w > KLOG_CAL_MAXW) w = KLOG_CAL_MAXW;
+            continue;
+        }
+        if (!tn || (long long)klog_w_ms * tn < tt * klog_w_n) {
+            tn = klog_w_n;
+            tk = klog_w_cyc;
+            tt = klog_w_ms;
+        }
+        ++i;
+    }
+    // windows of chunks: long enough that the reads' time is ~1/128 of
+    // one, and KLOG_CAL_MINW ms at least, so that the reads alone at its
+    // end are a fifth of it at most; chunks of 16 reads' time (a quarter
+    // of the window at most)
+    w = (int)((128 * tt + tn - 1) / tn);
+    if (w > KLOG_CAL_MAXW) w = KLOG_CAL_MAXW;
+    if (w < KLOG_CAL_MINW) w = KLOG_CAL_MINW;
+    est = tk / tt;                      // the reads' own rate: below the true one
+    if (est < 1) est = 1;
     best = 0;
     second = 0;
     third = 0;
-    while (klog_cal_windows < KLOG_CAL_MIN || (!klog_cal_steady && t - t0 < KLOG_CAL_GIVE)) {
-        while (now - t < KLOG_CAL_MS && __c4_cycles() - c0 <= 100000000) now = __time();
-        if (now - t < KLOG_CAL_MS) break;      // the clock stopped: what was measured stands
-        c1 = __c4_cycles();
-        r = (c1 - c0) / (now - t);
+    while (now - t0 < KLOG_CAL_GIVE * 4 && (klog_cal_windows < KLOG_CAL_MIN || (!klog_cal_steady && now - t0 < KLOG_CAL_GIVE))) {
+        a = est * 16 * tt / tn;
+        b = est * w / 4;
+        if (a > b) a = b;
+        if (a < 64) a = 64;
+        if (a > 50000000) a = 50000000;
+        if (!klog_window(now, klog_w_c1, w, (int)a)) break;   // the clock stopped: what was measured stands
+        now = klog_w_end;
+        a = (long long)klog_w_cyc * tn - (long long)klog_w_n * tk;
+        b = (long long)klog_w_ms * tn - (long long)klog_w_n * tt;
+        // mostly reads (the chunks still too short for the true rate): too
+        // uncertain to keep, and the chunks grow
+        if (a <= 0 || b * 4 < (long long)klog_w_ms * tn) {
+            est = est * 4;
+            if (est > 1000000000) est = 1000000000;
+            continue;
+        }
+        r = (int)(a / b);
+        est = r;
         if (r > best) { third = second; second = best; best = r; }
         else if (r > second) { third = second; second = r; }
         else if (r > third) third = r;
         ++klog_cal_windows;
         klog_cal_steady = third > 0 && best - third <= best / 32;
-        c0 = c1;
-        t = now;
     }
+    if (best > 0 && tt * best > tk) klog_cal_read_ns = (int)((tt * best - tk) * 1000000 / ((long long)best * tn));
     klog_cpms = best;
     return best;
 }

@@ -51,12 +51,21 @@ Its device tree is built in (`OPENRISC_BUILTIN_DTB="or1ksim"`):
 ## Building
 
 ```
+make or1k-kernel        # into .c4pc/or1kkernel, from OR1K_DL (default ../or1k-dl)
 bash src/c4pc/or1k/kernel/build.sh linux-5.8.tar.xz or1k-gcc-musl-4.9.1.tbz OUT
-make or1k-kernel        # the same, into .c4pc/or1kkernel (OR1K_LINUX_TAR, OR1K_TOOLCHAIN)
 ```
 
-The build takes about 4 minutes on 3 processors, and its tree needs about
-1.7 GB.
+`make or1k-set`, and so `make c4pc.iso`, runs `make or1k-kernel` first, through
+kernel.sh. It needs `OR1K_DL`, a downloads folder: on helios that is
+`~/git/or1k-dl`, which penguin and talos share. That folder holds
+`linux-5.8.tar.xz`, `or1k-gcc-musl-4.9.1.tbz` (their sha256s are in
+`SHA256SUMS` here) and `build/`, a cache with one kernel for each recipe. The
+cache is keyed by the sha256 of this folder's files, all but this README.
+
+A worktree whose recipe is in the cache copies its kernel in a second. A
+changed recipe builds once, with build.sh: about 4 minutes on 3 processors,
+and about 1.7 GB under `$HOME`, never `/tmp`. Build it on penguin, through
+c4-lock.
 
 It is the guests' kernel: `make or1k-set` (and so the ISO) takes
 `.c4pc/or1kkernel/vmlinux.bin`, and stops if it is not there, rather than

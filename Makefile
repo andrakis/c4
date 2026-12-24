@@ -4331,7 +4331,7 @@ $(C4OR1K_SET)/full.blob: $(C4OR1K_SRC)/tools/mkbootfs.js $(C4OR1K_ETC) $(C4PC_SR
 	mv $(C4OR1K_SET)/full.blob.new $@
 	@du -sk $(C4OR1K_SET) | awk '{ printf "or1k-set: %d MB on the disc\n", $$1 / 1024 }'
 # The set's kernel: ours, or1k-kernel's Linux 5.8 (src/c4pc/or1k/kernel), which
-# must be built first: without it the set, and so the ISO, is not made. Nothing
+# or1k-set makes first: without it the set, and so the ISO, is not made. Nothing
 # we publish carries jor1k's kernel; C4OR1K_KERNEL=jor1k (the sysroot's
 # vmlinux.bin.bz2) is for tests only, and C4OR1K_KERNEL=FILE takes another
 # vmlinux.bin. .c4pc/or1k-kernel.txt names the one in the set, so a change of
@@ -4339,22 +4339,24 @@ $(C4OR1K_SET)/full.blob: $(C4OR1K_SRC)/tools/mkbootfs.js $(C4OR1K_ETC) $(C4PC_SR
 C4OR1K_KERNEL ?= .c4pc/or1kkernel/vmlinux.bin
 C4OR1K_KERNEL_SRC = $(if $(filter jor1k,$(C4OR1K_KERNEL)),$(C4OR1K_SYSROOT)/or1k/vmlinux.bin.bz2,$(C4OR1K_KERNEL))
 $(shell mkdir -p .c4pc; [ "$$(cat .c4pc/or1k-kernel.txt 2>/dev/null)" = "$(C4OR1K_KERNEL_SRC)" ] || echo "$(C4OR1K_KERNEL_SRC)" > .c4pc/or1k-kernel.txt)
-$(C4OR1K_SET)/vmlinux.gz: $(C4OR1K_SET)/full.blob .c4pc/or1k-kernel.txt $(wildcard $(C4OR1K_KERNEL_SRC))
-	@test -f $(C4OR1K_KERNEL_SRC) || { echo "$@: no $(C4OR1K_KERNEL_SRC): make or1k-kernel first (src/c4pc/or1k/kernel/README.md)"; exit 1; }
+$(C4OR1K_SET)/vmlinux.gz: $(C4OR1K_SET)/full.blob .c4pc/or1k-kernel.txt $(if $(filter jor1k,$(C4OR1K_KERNEL)),$(wildcard $(C4OR1K_KERNEL_SRC)),$(C4OR1K_KERNEL_SRC))
+	@test -f $(C4OR1K_KERNEL_SRC) || { echo "$@: no $(C4OR1K_KERNEL_SRC)"; exit 1; }
 	case $(C4OR1K_KERNEL_SRC) in *.bz2) bunzip2 -c $(C4OR1K_KERNEL_SRC) ;; *) cat $(C4OR1K_KERNEL_SRC) ;; esac | gzip -9n > $@.new
 	mv $@.new $@
 	@echo "or1k-set: its kernel is $(C4OR1K_KERNEL_SRC)"
 or1k-set: $(C4OR1K_SET)/full.blob $(C4OR1K_SET)/vmlinux.gz
 PHONY += or1k-set
 C4PC_OR1K_DEP = $(if $(wildcard $(C4OR1K_SYSROOT)/fs.json),$(C4OR1K_SET)/full.blob $(C4OR1K_SET)/vmlinux.gz)
-# Linux 5.8 for the guests, by jor1k's 2020 recipe (src/c4pc/or1k/kernel/README.md):
-# kernel.org's tarball and the or1k-linux-musl gcc 4.9.1 toolchain, from outside
-# the tree. About 4 minutes, and 1.7 GB while it builds (in $TMPDIR)
-OR1K_LINUX_TAR ?= ../or1k-dl/linux-5.8.tar.xz
-OR1K_TOOLCHAIN ?= ../or1k-dl/or1k-gcc-musl-4.9.1.tbz
+# Linux 5.8 for the guests, by jor1k's 2020 recipe (src/c4pc/or1k/kernel/README.md),
+# from kernel.org's tarball and the or1k-linux-musl gcc 4.9.1 toolchain in
+# OR1K_DL (on helios ~/git/or1k-dl, shared with penguin and talos). Its build/
+# keeps each recipe's kernel: kernel.sh copies it from there, and builds only a
+# recipe it has not seen (about 4 minutes; 1.7 GB under $HOME while it builds)
+OR1K_DL ?= ../or1k-dl
 OR1K_KERNEL_FILES := $(filter-out %/README.md,$(wildcard $(C4PC_SRC)/or1k/kernel/*))
 .c4pc/or1kkernel/vmlinux.bin: $(OR1K_KERNEL_FILES)
-	bash $(C4PC_SRC)/or1k/kernel/build.sh $(OR1K_LINUX_TAR) $(OR1K_TOOLCHAIN) .c4pc/or1kkernel
+	bash $(C4PC_SRC)/or1k/kernel/kernel.sh $(OR1K_DL) .c4pc/or1kkernel
+	@touch $@
 or1k-kernel: .c4pc/or1kkernel/vmlinux.bin
 PHONY += or1k-kernel
 c4pc.iso: c4pc.elf c4pc64.elf .c4pc/diskz.tar .c4pc/kernel/c4ix32.c4r $(C4PC_IMAGES_DEP) $(C4PC_SRC)/pc/grub.cfg tools/mkpkg.py $(wildcard pkgs/*.txt) \

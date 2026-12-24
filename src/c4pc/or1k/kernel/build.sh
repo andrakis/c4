@@ -26,6 +26,11 @@ mkdir -p "$OUT" && OUT=$(cd "$OUT" && pwd) || die "cannot make $OUT"
 want=$(awk '$2 == "linux-5.8.tar.xz" { print $1 }' "$K/SHA256SUMS")
 have=$(sha256sum < "$TAR" | cut -d' ' -f1)
 [ "$have" = "$want" ] || die "$TAR is not kernel.org's linux-5.8.tar.xz (sha256 $have)"
+if [ -f "$TC" ]; then
+  want=$(awk '$2 == "or1k-gcc-musl-4.9.1.tbz" { print $1 }' "$K/SHA256SUMS")
+  have=$(sha256sum < "$TC" | cut -d' ' -f1)
+  [ "$have" = "$want" ] || die "$TC is not the or1k-gcc-musl-4.9.1.tbz this recipe names (sha256 $have)"
+fi
 WORK=${WORK:-$(mktemp -d "${TMPDIR:-/tmp}/or1k-linux.XXXXXX")} || die "no work folder"
 mkdir -p "$WORK" || die "cannot make $WORK"
 [ "${KEEP:-0}" = 1 ] || trap 'rm -rf "$WORK"' EXIT

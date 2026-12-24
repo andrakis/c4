@@ -1,0 +1,18 @@
+Busybox's ar refuses every member once off_t is 8 bytes at 32 bits (plan-2gb
+A4): its size limit MAX10CHARS, UINT_MAX-1 in an enum, is the int -2 with
+c4lc and c4sc, as C has an enum constant (gcc makes it unsigned), so each
+size was "bigger than ar can handle". The limit is taken unsigned first.
+
+--- a/archival/ar.c
++++ b/archival/ar.c
+@@ -86,7 +86,9 @@
+ 	}
+ 
+ 	/* Careful! The widths should be exact. Fields must be separated */
+-	if (sizeof(off_t) > 4 && fh->size > (off_t)MAX10CHARS) {
++	/* c4ix: (unsigned) first. An enum constant is an int (C99 6.7.2.2),
++	 * and UINT_MAX-1 is -2 as one; gcc makes this one unsigned */
++	if (sizeof(off_t) > 4 && fh->size > (off_t)(unsigned)MAX10CHARS) {
+ 		bb_error_msg_and_die("'%s' is bigger than ar can handle", fh->name);
+ 	}
+ 	fdprintf(handle->src_fd, "%-16.16s%-12lu%-6u%-6u%-8o%-10"OFF_FMT"u`\n",

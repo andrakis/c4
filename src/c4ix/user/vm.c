@@ -148,7 +148,7 @@ enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_A
        C_STATE = 9, C_INFO = 10, C_DELETE = 11, C_DISK = 12, C_ATTACHED = 13, C_CDROM = 14, C_SEND = 15,
        C_LOG = 17, C_PAUSE = 18, C_RESUME = 19, C_SWAP = 20, C_HOST = 21, C_PLACE = 22,
        C_FORWARD = 23, C_NETMODE = 24, C_BOOTMAP = 25, C_NETDEF = 26, C_NETDEL = 27, C_NETINFO = 28,
-       C_HOSTSYS = 29, C_RENAME = 31, C_INPUT = 33, C_VIEWREQ = 35, C_BOOTDEV = 36 };
+       C_HOSTSYS = 29, C_RENAME = 31, C_INPUT = 33, C_VIEWREQ = 35, C_BOOTDEV = 36, C_OR1KMAP = 37 };
 enum { NET_NONE = 255 };
 enum { S_RUN = 2, S_PAUSE = 4 };
 enum { DISK_COUNT = 0x188, N_SYS = 5, N_IMG = 11, LOGW = 32768 };
@@ -175,7 +175,7 @@ static char *sys_label[N_SYS] = { "C4IX, its desktop", "C4IX, its text console",
                                   "Linux on OpenRISC 1000 (jor1k)" };
 static char *sys_kernel[N_SYS] = { "c4ix32.c4r", "c4ix32.c4r", "c4ke32.c4r", "c4dos32.c4r", "-" };
 static char *sys_boot[N_SYS] = { "c4ix.tar", "c4ix.tar", "c4ix.tar", "c4dos.tar", "-" };
-static char *sys_args[N_SYS] = { "--desktop --no-top", "", "", "", "" };
+static char *sys_args[N_SYS] = { "--desktop --no-top", "", "", "", "fs=full" };
 static int sys_mb[N_SYS] = { 256, 128, 128, 256, 64 };
 // ... and on the 64-bit hypervisor (c4pcw64.elf), the systems of 64-bit
 // words: C4KE with its own root (C4IX's 64-bit disk has none of it), C4DOS
@@ -197,6 +197,10 @@ static char *img_disc[N_IMG] = { "boot/c4ix32.c4r", "boot/disk.tar", "boot/image
 // each one's word: vm images copies its hypervisor's own
 static int img_bits[N_IMG] = { 32, 32, 32, 32, 32, 64, 64, 64, 64, 64, 64 };
 static int images();
+static int or1k_images(char *src, char *dir);
+static int or1k_map(int id, char *set);
+// T somewhere in S
+static int has_text(char *s, char *t) { int n; n = ustrlen(t); while (*s) { if (!ustrncmp(s, t, n)) return 1; ++s; } return 0; }
 static int is_image(char *name);
 
 static int hv(int c, int a0, int a1, int a2, int a3) {
@@ -750,6 +754,8 @@ static int up(char *name) {
     // a host's kernel needs one (its boot archive host: too, or its own file's)
     if ((hostk || hostb) && hv(C_HOSTSYS, hostk ? (int)(kernel + 5) : 0, hostb ? (int)(boot + 5) : 0, 0, 0) < 0) { ufprintf(STDERR, "vm: %s: the host has no system %s\n", name, hostk ? kernel : boot); return 1; }
     if ((id = hv(C_NEW, (int)img, ilen, (int)tar, bt ? 0 : tlen)) < 0) { ufprintf(STDERR, "vm: %s was not made (%d: no free slot, or no memory for its files)\n", name, id); return 1; }
+    // Linux on OpenRISC: its files from /vm/images/or1k, where vm images put them, else the CD's
+    if (or1k_kernel(kernel) && !host_images() && or1k_map(id, has_text(args_buf, "fs=base") ? "base" : "full") < 0) { hv(C_DELETE, id, 0, 0, 0); return 1; }
     // the hypervisor refuses what is not a tar: synced and mapped again and
     // asked again; then read here and copied, the machine made again with it
     if (bt && hv(C_BOOTMAP, id, (int)bt, bn, tlen) < 0) {
@@ -901,11 +907,54 @@ int vm_images(char *dir) {
         }
         ++k;
     }
+    bad = bad + or1k_images(src, dir);
     ksys(SYS_SYNC, 0, 0, 0);
     if (!bad) uprintf("vm: the systems are in %s\n", dir);
     return bad ? 1 : 0;
 }
 static int images() { return vm_images("/vm/images"); }
+// Linux on OpenRISC's files (the disc's /boot/or1k), for c4pc's hypervisor
+static char *or1k_files[6] = { "vmlinux.gz", "base.idx", "base.blob", "full.idx", "full.blob", "NOTICE" };
+// ... into DIR/or1k (vm images, c4si), each not there with its size: 0, or 1
+static int or1k_images(char *src, char *dir) {
+    char to[160], d[160];
+    int k, bad;
+    upathjoin(from_buf, 256, src, "boot/or1k/vmlinux.gz");
+    if (file_size(from_buf) <= 0) return 0;        // a disc without them: nothing to copy
+    upathjoin(d, 160, dir, "or1k");
+    umkdir(d);
+    bad = 0;
+    for (k = 0; k < 6; ++k) {
+        upathjoin(from_buf, 256, src, "boot/or1k");
+        ustrcat(from_buf, "/"); ustrcat(from_buf, or1k_files[k]);
+        upathjoin(to, 160, d, or1k_files[k]);
+        if (file_size(from_buf) > 0 && file_size(to) != file_size(from_buf)) {
+            uprintf("vm: %s (%d MB)\n", to, (file_size(from_buf) + 1048575) / 1048576);
+            bad = bad + copy_file(from_buf, to);
+        }
+    }
+    return bad ? 1 : 0;
+}
+// a machine of Linux on OpenRISC (ID, its set SET): the copy in
+// /vm/images/or1k given to the hypervisor by its extents (C_OR1KMAP: 0 the
+// kernel, 1 the index, 2 the blob), so it reads it from the disk, not the
+// CD. 0 none there (the CD's, then), 1 given, -1 not
+static int or1k_map(int id, char *set) {
+    char p[96], nm[24];
+    int k, *t, n, sectors;
+    if (file_size("/vm/images/or1k/vmlinux.gz") <= 0) return 0;
+    ksys(SYS_SYNC, 0, 0, 0);
+    for (k = 0; k < 3; ++k) {
+        if (k == 0) ustrcpy(nm, "vmlinux.gz");
+        else { ustrcpy(nm, set); ustrcat(nm, k == 1 ? ".idx" : ".blob"); }
+        upathjoin(p, 96, "/vm/images/or1k", nm);
+        if (!(t = extents(p, &n, &sectors)) || hv(C_OR1KMAP, id | (k << 8), (int)t, n, file_size(p)) < 0) {
+            ufprintf(STDERR, "vm: %s was not given to the hypervisor\n", p);
+            return 0 - 1;
+        }
+    }
+    return 1;
+}
 // is NAME one of /vm/images' files (one the disc has)
 static int is_image(char *name) {
     int k;

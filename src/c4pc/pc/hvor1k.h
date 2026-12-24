@@ -10,7 +10,8 @@ typedef struct or1kg_cfg {
   u32 mb;                              /* its memory: a power of two, 32 to 256 */
   const u8 *kernel; u32 kernel_len;    /* vmlinux.bin, unpacked */
   const u8 *idx; u32 idx_len;          /* the 9p root's index (mkbootfs.js) */
-  const u8 *blob; u32 blob_len;        /* ... and its files */
+  const u8 *blob; u32 blob_len;        /* ... and its files, in memory; or 0, and blob_read: */
+  int (*blob_read)(void *ctx, u32 off, u32 n, u8 *dst);   /* N bytes at OFF of a packed set's blob: 0, or -1 */
   void (*out)(void *ctx, int c);       /* UART 0's bytes, the console */
   void (*log)(void *ctx, const char *s);   /* what c4or1k itself says (bootfs, devices it lacks) */
   void *ctx;

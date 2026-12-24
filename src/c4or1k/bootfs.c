@@ -24,6 +24,17 @@ char *blob;
 int blob_len;
 int inode_count;
 
+// B6 (plan B): a packed set (mkbootfs.js --packed: each file gzipped on
+// its own, its packed length after the records). Only c4pc's build reads
+// one (-D BOOTFS_PACKED: pc/hvor1k.c's bootfs_unpack reads and unpacks a
+// file the first time it is read, from the CD or a disk, a range at a
+// time); the blob is never in memory whole.
+int bootfs_packed;
+#ifdef BOOTFS_PACKED
+int *m_packed;
+int bootfs_unpack(int bloboff, int packed, char *dst, int size);
+#endif
+
 // Sign-extends the composed 32-bit pattern -- matches cpu.c's sext()
 // idiom exactly (see that file's header comment for why: c4lc's
 // 64-bit `int` never truncates at bit 31, so parentid/firstid/nextid
@@ -92,6 +103,11 @@ void bootfs_init(char *idx_path, char *blob_path) {
 
     idx = read_whole_file(idx_path, &idx_len);
     inode_count = rd_le32(idx, 0);
+    bootfs_packed = (inode_count >> 30) & 1;
+    inode_count = inode_count & 0x3FFFFFFF;
+#ifndef BOOTFS_PACKED
+    if (bootfs_packed) { printf("bootfs: %s is a packed set (mkbootfs.js --packed); this build reads plain ones\n", idx_path); exit(1); }
+#endif
     if (inode_count > BOOTFS_MAX_INODES) {
         printf("bootfs: %d inodes exceeds BOOTFS_MAX_INODES=%d\n", inode_count, BOOTFS_MAX_INODES);
         exit(1);
@@ -126,8 +142,16 @@ void bootfs_init(char *idx_path, char *blob_path) {
         m_size[i] = rd_le32(idx, off + REC_SIZE);
         m_bloboff[i] = rd_le32(idx, off + REC_BLOBOFF);
     }
+#ifdef BOOTFS_PACKED
+    m_packed = malloc(BOOTFS_MAX_INODES * sizeof(int));
+    for (i = 0; i < inode_count; ++i) m_packed[i] = bootfs_packed ? rd_le32(idx, 4 + inode_count * REC_LEN + i * 4) : 0;
+#endif
     free(idx);
 
+#ifdef BOOTFS_PACKED
+    if (bootfs_packed) { blob = 0; blob_len = 0; }
+    else
+#endif
     blob = read_whole_file(blob_path, &blob_len);
     printf("bootfs: loaded %d inodes, %d blob bytes\n", inode_count, blob_len);
 }
@@ -165,8 +189,28 @@ int bootfs_search(int parentid, char *name) {
 
 int bootfs_qid_type(int idx) { return (m_mode[idx] & BOOTFS_S_IFMT) >> 8; }
 
+#ifdef BOOTFS_PACKED
+// a packed file's bytes, unpacked into its heap buffer: 1, or 0 (said)
+int bootfs_fill(int idx) {
+    char *b;
+    b = malloc(m_size[idx] > 0 ? m_size[idx] : 1);
+    if (!b) return 0;
+    if (m_size[idx] > 0 && bootfs_unpack(m_bloboff[idx], m_packed[idx], b, m_size[idx])) {
+        free(b);
+        printf("bootfs: inode %d did not unpack\n", idx);
+        return 0;
+    }
+    m_heap[idx] = b;
+    m_heapsize[idx] = m_size[idx];
+    return 1;
+}
+#endif
+
 int bootfs_read_byte(int idx, int offset) {
     if (m_heap[idx]) return m_heap[idx][offset] & 0xFF;
+#ifdef BOOTFS_PACKED
+    if (bootfs_packed) { if (!bootfs_fill(idx)) return 0; return m_heap[idx][offset] & 0xFF; }
+#endif
     return blob[m_bloboff[idx] + offset] & 0xFF;
 }
 
@@ -187,12 +231,18 @@ void bootfs_change_size(int idx, int newsize) {
     m_size[idx] = newsize;
 }
 
+// B6: the buffer grows by half again, but the file only by what is
+// written -- until then change_size's newsize became the file's size, and
+// a file written a byte at a time (echo > /tmp/h.c) read back with up to
+// half again of the buffer's garbage after its end
 void bootfs_write_byte(int idx, int offset, int val) {
+    int size;
     if (offset >= m_heapsize[idx]) {
+        size = m_size[idx];
         bootfs_change_size(idx, ((offset + 1) * 3) / 2);
-    } else if (offset >= m_size[idx]) {
-        m_size[idx] = offset + 1;
+        m_size[idx] = size;
     }
+    if (offset >= m_size[idx]) m_size[idx] = offset + 1;
     m_heap[idx][offset] = val & 0xFF;
 }
 

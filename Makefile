@@ -3996,7 +3996,7 @@ C4OR1K_PC_DEPS := $(patsubst %,$(C4OR1K_SRC)/%.c,$(C4OR1K_PC_MODS)) $(wildcard $
 define c4or1k_pc_obj
 	@mkdir -p $(1)
 	for m in $(C4OR1K_PC_MODS); do \
-	  d=""; [ $$m = net ] && d="-Dnet_tx=peer_net_tx -Dnet_poll=peer_net_poll -Dnet_reset=peer_net_reset"; \
+	  d=""; [ $$m = net ] && d="-Dnet_tx=peer_net_tx -Dnet_poll=peer_net_poll -Dnet_reset=peer_net_reset"; [ $$m = bootfs ] && d="-DBOOTFS_PACKED"; \
 	  gcc $(2) -w $$d -include $(C4PC_SRC)/pc/or1kshim.h -c $(C4OR1K_SRC)/$$m.c -o $(1)/$$m.o || exit 1; done
 	ld $(3) -r -o $(1)/all.o $(patsubst %,$(1)/%.o,$(C4OR1K_PC_MODS))
 	objcopy --prefix-symbols=or1k_ $(1)/all.o $@
@@ -4289,21 +4289,29 @@ GRUB_MKRESCUE ?= $(shell command -v grub-mkrescue-pc || echo grub-mkrescue)
 # Linux on OpenRISC's files for the C4PC disc's /boot/or1k (plan B): from
 # andrakis/c4-or1k-sysroot (M7's copy of jor1k-sysroot, less what is not
 # ours to give), with c4pc's own /etc lines (src/c4pc/or1k/etc: a shell on
-# the framebuffer's console)
+# the framebuffer's console). B6: two sets, base (busybox, /etc) and full
+# (bash, gcc, python, X, the games ...), packed (mkbootfs.js --packed:
+# each file gzipped on its own), the kernel gzipped, and the NOTICE
 C4OR1K_SYSROOT ?= ../c4-or1k-sysroot
 C4OR1K_SET := .c4pc/or1kset/boot/or1k
 C4OR1K_ETC := $(wildcard $(C4PC_SRC)/or1k/etc/*)
 C4OR1K_ADD := $(foreach f,$(C4OR1K_ETC),--add etc/$(notdir $(f))=$(f))
-$(C4OR1K_SET)/base.blob: $(C4OR1K_SRC)/tools/mkbootfs.js $(C4OR1K_ETC) $(wildcard $(C4OR1K_SYSROOT)/or1k/basefs.json)
-	@test -f $(C4OR1K_SYSROOT)/or1k/basefs.json || { echo "$@: no $(C4OR1K_SYSROOT) (andrakis/c4-or1k-sysroot)"; exit 1; }
-	mkdir -p $(C4OR1K_SET)
-	node $(C4OR1K_SRC)/tools/mkbootfs.js $(C4OR1K_ADD) $(C4OR1K_SET)/base.idx $(C4OR1K_SET)/base.blob.new \
+$(C4OR1K_SET)/full.blob: $(C4OR1K_SRC)/tools/mkbootfs.js $(C4OR1K_ETC) $(C4PC_SRC)/or1k-NOTICE.txt $(wildcard $(C4OR1K_SYSROOT)/fs.json)
+	@test -f $(C4OR1K_SYSROOT)/fs.json || { echo "$@: no $(C4OR1K_SYSROOT) (andrakis/c4-or1k-sysroot)"; exit 1; }
+	rm -rf $(C4OR1K_SET) && mkdir -p $(C4OR1K_SET)
+	node $(C4OR1K_SRC)/tools/mkbootfs.js --packed $(C4OR1K_ADD) $(C4OR1K_SET)/base.idx $(C4OR1K_SET)/base.blob \
 		$(C4OR1K_SYSROOT)/or1k/basefs.json $(C4OR1K_SYSROOT)/or1k/basefs
-	bunzip2 -c $(C4OR1K_SYSROOT)/or1k/vmlinux.bin.bz2 > $(C4OR1K_SET)/vmlinux.bin
-	mv $(C4OR1K_SET)/base.blob.new $@
-or1k-set: $(C4OR1K_SET)/base.blob
+	node $(C4OR1K_SRC)/tools/mkbootfs.js --packed $(C4OR1K_ADD) $(C4OR1K_SET)/full.idx $(C4OR1K_SET)/full.blob.new \
+		$(C4OR1K_SYSROOT)/or1k/basefs.json $(C4OR1K_SYSROOT)/or1k/basefs $(C4OR1K_SYSROOT)/fs.json $(C4OR1K_SYSROOT)/fs
+	bunzip2 -c $(C4OR1K_SYSROOT)/or1k/vmlinux.bin.bz2 | gzip -9n > $(C4OR1K_SET)/vmlinux.gz
+	cp $(C4PC_SRC)/or1k-NOTICE.txt $(C4OR1K_SET)/NOTICE
+	@# what is not ours to give is not in it (andrakis/c4-or1k-sysroot's README)
+	@! strings $(C4OR1K_SET)/full.idx | grep -q -x -e frontier -e monkey || { echo "$@: frontier or monkey in the set"; exit 1; }
+	mv $(C4OR1K_SET)/full.blob.new $@
+	@du -sk $(C4OR1K_SET) | awk '{ printf "or1k-set: %d MB on the disc\n", $$1 / 1024 }'
+or1k-set: $(C4OR1K_SET)/full.blob
 PHONY += or1k-set
-C4PC_OR1K_DEP = $(if $(wildcard $(C4OR1K_SYSROOT)/or1k/basefs.json),$(C4OR1K_SET)/base.blob)
+C4PC_OR1K_DEP = $(if $(wildcard $(C4OR1K_SYSROOT)/fs.json),$(C4OR1K_SET)/full.blob)
 c4pc.iso: c4pc.elf c4pc64.elf .c4pc/diskz.tar .c4pc/kernel/c4ix32.c4r $(C4PC_IMAGES_DEP) $(C4PC_SRC)/pc/grub.cfg tools/mkpkg.py $(wildcard pkgs/*.txt) \
           .c4pc/grub/c4pc-core.img $(C4PC_SRC)/pc/grub-disk.cfg $(C4PC_ISO64) .c4pc/c4dos.tar \
           c4ke.c4r c4dos-clock.c4r .c4pc/c4ke64.tar .c4pc/c4dos64.tar $(C4PC_OR1K_DEP) | c4ix-pkgs

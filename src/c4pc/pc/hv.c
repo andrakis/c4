@@ -41,7 +41,8 @@ enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_A
        C_FORWARD = 23, C_NETMODE = 24, C_BOOTMAP = 25, C_NETDEF = 26, C_NETDEL = 27, C_NETINFO = 28,
        C_HOSTSYS = 29,                  /* the hypervisor's own system: here Linux on OpenRISC alone (pc/hvor1k.c) */
        C_MYNAME = 30,
-       C_RENAME = 31, C_SETHOST = 32, C_INPUT = 33, C_VIEW = 34, C_VIEWREQ = 35, C_BOOTDEV = 36 };
+       C_RENAME = 31, C_SETHOST = 32, C_INPUT = 33, C_VIEW = 34, C_VIEWREQ = 35, C_BOOTDEV = 36,
+       C_OR1KMAP = 37 };                /* a Linux on OpenRISC's file on VM 0's disk, by its extents */
 enum { S_FREE, S_MADE, S_RUN, S_HALT, S_PAUSE };
 /* what a machine is: c4m's (K_C4), or Linux on OpenRISC 1000 (K_OR1K, plan
  * B: pc/hvor1k.c's c4or1k; it has no machine, m is 0). One K_OR1K runs at a
@@ -81,8 +82,10 @@ typedef struct vm {
                                        /* (its window's arguments: wins, by its CPU) */
   int kind;                            /* K_C4, K_OR1K */
   int stop_req;                        /* K_OR1K: vm stop asked; its next turn ends it */
-  u8 *okern, *oidx, *oblob;            /* K_OR1K: its kernel and 9p root's two files, read from the CD at start */
-  u32 okern_n, oidx_n, oblob_n;
+  u8 *okern, *oidx, *oblob;            /* K_OR1K: its kernel and 9p root's index, read from the CD at start; */
+  u32 okern_n, oidx_n, oblob_n;        /* (oblob 0: a packed set's blob, read when Linux opens a file:) */
+  drive *ocd; u32 oblob_where, oblob_size;   /* ... on the CD drive ocd, or */
+  struct xmap *omap[3]; u32 omap_len[3];     /* ... a copy on VM 0's disk (vm images' /vm/images/or1k): kernel, index, blob */
   u8 kq[512]; volatile u32 kq_h, kq_t; /* K_OR1K: bytes typed at it (vm send), given it on its own processor */
   struct netport *port;                /* K_OR1K: its ethoc's port on the switch (net_attach_id) */
   gui *og;                             /* K_OR1K: its display (no ring: its framebuffer, gui_put565) */
@@ -477,6 +480,45 @@ static void or1k_log(void *ctx, const char *s) {
   vm *v = ctx;
   hv_out("c4pc: hv: vm"); outn((int)(v - vms)); hv_out(" "); hv_out(v->name); hv_out(": or1k: "); hv_out(s);
 }
+/* N bytes at OFF of file K of guest V's copy on VM 0's disk (omap[K]),
+ * the disks' lock taken a chunk at a time (as C_BOOTMAP) */
+static int omap_read(vm *v, int k, u32 off, u32 n, u8 *dst) {
+  struct xmap *x = v->omap[k];
+  if (!x || off > v->omap_len[k] || n > v->omap_len[k] - off) return -1;
+  u8 *s = xmalloc(128 * 512);
+  int bad = 0;
+  while (n && !bad) {
+    u32 lba = off / 512, skip = off % 512, c = n > 128 * 512 - skip ? 128 * 512 - skip : n;
+    u32 ns = (skip + c + 511) / 512;
+    dev_blk_hold(1);
+    bad = xmap_rw(x, 0, lba, ns, s);
+    dev_blk_hold(0);
+    memcpy(dst, s + skip, c);
+    dst += c; off += c; n -= c;
+  }
+  xfree(s);
+  return bad ? -1 : 0;
+}
+static void omap_free(vm *v) {
+  for (int k = 0; k < 3; k++) if (v->omap[k]) { xfree(v->omap[k]->e); xfree(v->omap[k]); v->omap[k] = 0; }
+}
+/* N bytes at OFF of guest CTX's blob, from the CD, 64 KB at a time with
+ * the device lock taken for each (the drive is VM 0's too); or from its
+ * copy on VM 0's disk */
+static int or1k_cd_blob(void *ctx, u32 off, u32 n, u8 *dst) {
+  vm *v = ctx;
+  if (v->omap[2]) return omap_read(v, 2, off, n, dst);
+  if (!v->ocd || off > v->oblob_size || n > v->oblob_size - off) return -1;
+  for (u32 k = 0; k < n;) {
+    u32 c = n - k > 65536 ? 65536 : n - k;
+    lk(1);
+    u32 got = v->ocd->pread(v->ocd, v->oblob_where, off + k, dst + k, c);
+    lk(-1);
+    if (got != c) return -1;
+    k += c;
+  }
+  return 0;
+}
 /* NAME on drive D, whole: 0, or -1 not there, -2 not read */
 static int cd_whole(drive *d, const char *name, u8 **out, u32 *n) {
   u32 size, where;
@@ -504,12 +546,31 @@ static int start_or1k(int id) {
   drive *cd = 0;
   for (int k = 0; k < ctl->dv->ndrives && !cd; k++) {
     drive *d = ctl->dv->drives[k]; u32 sz, wh;
-    if (d->rescan && d->find && !d->find(d, "boot/or1k/vmlinux.bin", &sz, &wh)) cd = d;
+    if (d->rescan && d->find && !d->find(d, "boot/or1k/vmlinux.gz", &sz, &wh)) cd = d;
   }
-  if (!cd) { hv_out("c4pc: hv: vm"); outn(id); hv_out(" "); hv_out(v->name); hv_out(": no C4PC disc with Linux on OpenRISC (/boot/or1k) in a CD drive\n"); return -5; }
+  if (!cd && !v->omap[0]) { hv_out("c4pc: hv: vm"); outn(id); hv_out(" "); hv_out(v->name); hv_out(": no C4PC disc with Linux on OpenRISC (/boot/or1k) in a CD drive, and no copy in /vm/images/or1k (vm images)\n"); return -5; }
   or1k_files_free(v);
-  if (cd_whole(cd, "boot/or1k/vmlinux.bin", &v->okern, &v->okern_n) || cd_whole(cd, "boot/or1k/base.idx", &v->oidx, &v->oidx_n) ||
-      cd_whole(cd, "boot/or1k/base.blob", &v->oblob, &v->oblob_n)) {
+  /* its set: the full one (bash, gcc, python, X ...), or with args
+   * fs=base busybox and /etc alone; packed (mkbootfs.js --packed), so the
+   * blob stays on the CD and a file is read when Linux first opens it */
+  const char *set = "full";
+  for (const char *q = v->args; *q; q++) if (!strncmp(q, "fs=base", 7)) set = "base";
+  char ip[40], bp[40];
+  memcpy(ip, "boot/or1k/", 10); memcpy(ip + 10, set, 4); memcpy(ip + 14, ".idx", 5);
+  memcpy(bp, "boot/or1k/", 10); memcpy(bp + 10, set, 4); memcpy(bp + 14, ".blob", 6);
+  v->ocd = cd;
+  int from_disk = v->omap[0] && v->omap[1] && v->omap[2];
+  if (from_disk) {
+    /* the copy on VM 0's disk (vm up gave its extents): the kernel and the index whole */
+    v->okern_n = v->omap_len[0]; v->oidx_n = v->omap_len[1];
+    v->okern = xmalloc(v->okern_n ? v->okern_n : 1); v->oidx = xmalloc(v->oidx_n ? v->oidx_n : 1);
+    if (omap_read(v, 0, 0, v->okern_n, v->okern) || omap_read(v, 1, 0, v->oidx_n, v->oidx)) {
+      or1k_files_free(v);
+      hv_out("c4pc: hv: vm"); outn(id); hv_out(" "); hv_out(v->name); hv_out(": /vm/images/or1k did not read whole\n");
+      return -5;
+    }
+  } else if (!cd || cd_whole(cd, "boot/or1k/vmlinux.gz", &v->okern, &v->okern_n) || cd_whole(cd, ip, &v->oidx, &v->oidx_n) ||
+      !cd->find || cd->find(cd, bp, &v->oblob_size, &v->oblob_where)) {
     or1k_files_free(v);
     hv_out("c4pc: hv: vm"); outn(id); hv_out(" "); hv_out(v->name); hv_out(": /boot/or1k on the CD did not read whole\n");
     return -5;
@@ -520,7 +581,7 @@ static int start_or1k(int id) {
   v->stop_req = 0; v->kq_h = v->kq_t = 0; v->sq_h = v->sq_t = 0; v->par = 0;
   if (!v->og) v->og = gui_new(0, 640, 400);   /* black until its framebuffer is drawn: its text screen shows */
   v->fb_at = 0;
-  or1kg_cfg c = { mb, v->okern, v->okern_n, v->oidx, v->oidx_n, v->oblob, v->oblob_n, or1k_out, or1k_log, v, 0, {0} };
+  or1kg_cfg c = { mb, v->okern, v->okern_n, v->oidx, v->oidx_n, 0, 0, or1k_cd_blob, or1k_out, or1k_log, v, 0, {0} };
   /* its ethoc on the switch, as a c4 machine's card (net_attach): nat by
    * default, vm net's; its lease asks as its name */
   v->port = c.net = net_attach_id(id, v->name, c.mac);
@@ -531,7 +592,8 @@ static int start_or1k(int id) {
   __atomic_thread_fence(__ATOMIC_SEQ_CST);
   __atomic_store_n(&v->state, S_RUN, __ATOMIC_RELEASE);
   glog(v, "c4pc: started\n");
-  hv_out("c4pc: hv: vm"); outn(id); hv_out(" "); hv_out(v->name); hv_out(" started, Linux on OpenRISC 1000, "); outn(mb); hv_out(" MB");
+  hv_out("c4pc: hv: vm"); outn(id); hv_out(" "); hv_out(v->name); hv_out(" started, Linux on OpenRISC 1000, "); outn(mb); hv_out(" MB, its ");
+  hv_out(set); hv_out(from_disk ? " set from VM 0's disk (/vm/images/or1k)" : " set from the CD");
   if (v->cpu) { hv_out(", on processor "); outn(v->cpu); }
   else if (pool_hi > pool_lo) hv_out(", on processor 0 in turn with VM 0");
   hv_out("\n");
@@ -1046,6 +1108,20 @@ static i32 command(machine *m, i32 c) {
     case C_ARGS: ctl_string((u32)a[0], pend_args, sizeof pend_args); return 0;
     /* vm.cfg's kernel host:SYSTEM (and boot host:...): the next C_NEW's
      * system is the hypervisor's own -- here linux-openrisc1000 alone */
+    /* a Linux on OpenRISC machine's file A0's byte 1 (0 its kernel, 1 its
+     * index, 2 its blob) on VM 0's disk: guest A0's byte 0, A2 extents at
+     * A1 (C_DISK's table), A3 bytes. Read at its start (the blob as Linux
+     * opens files) in place of the CD's */
+    case C_OR1KMAP: {
+      int id = a[0] & 255, k = a[0] >> 8 & 255;
+      if (id <= 0 || id >= HV_MAX || k > 2 || vms[id].kind != K_OR1K || vms[id].state == S_RUN || vms[id].state == S_FREE) return -1;
+      struct xmap *x = xmap_new((u32)a[1], (u32)a[2], ((u32)a[3] + 511) / 512);
+      if (!x) return -2;
+      vm *g = &vms[id];
+      if (g->omap[k]) { xfree(g->omap[k]->e); xfree(g->omap[k]); }
+      g->omap[k] = x; g->omap_len[k] = (u32)a[3];
+      return 0;
+    }
     case C_HOSTSYS: {
       char k[32];
       k[0] = 0;
@@ -1387,6 +1463,7 @@ static i32 command(machine *m, i32 c) {
       vm *g = &vms[a[0]];
       release(g);
       or1k_files_free(g);
+      omap_free(g);
       if (g->last) { xfree(g->last); g->last = 0; }
       xfree(g->img); xfree(g->tar);
       g->img = g->tar = 0; g->m = 0;     /* (its machine, halted, is not freed: the engine has no free) */

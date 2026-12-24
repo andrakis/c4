@@ -123,11 +123,31 @@ int or1k_printf(const char *f, ...) {
   return k;
 }
 
+/* ---- a packed set's file (mkbootfs.js --packed; bootfs.c, built with
+ * BOOTFS_PACKED, asks the first time Linux reads it): its gzip member read
+ * from the blob, in memory or a range at a time (cfg.blob_read: the CD, a
+ * disk), and inflated (inflate.c) ---- */
+int or1k_bootfs_unpack(int off, int packed, char *dst, int size) {
+  if (packed < 18 || off < 0) return -1;
+  if (cfg.blob) {
+    if ((u32)off > cfg.blob_len || (u32)packed > cfg.blob_len - (u32)off) return -1;
+    return gz_inflate(cfg.blob + off, (u32)packed, (u8 *)dst, (u32)size);
+  }
+  if (!cfg.blob_read) return -1;
+  u8 *z = malloc((size_t)packed);
+  if (!z) return -1;
+  int r = cfg.blob_read(cfg.ctx, (u32)off, (u32)packed, z) ? -1 : gz_inflate(z, (u32)packed, (u8 *)dst, (u32)size);
+  free(z);
+  return r;
+}
+static u8 *kernel_unpacked;            /* a gzipped kernel (vmlinux.gz), inflated for load_kernel */
+
 /* ---- its files: the kernel and the 9p root's two, from memory ---- */
 static const char *const FILES[3] = { "/or1k/kernel", "/or1k/idx", "/or1k/blob" };
 static u32 fpos[3]; static int fopen_[3];
 static void file_of(int i, const u8 **p, u32 *n) {
-  if (i == 0) { *p = cfg.kernel; *n = cfg.kernel_len; }
+  if (i == 0 && kernel_unpacked) { *p = kernel_unpacked; gz_size(cfg.kernel, cfg.kernel_len, n); }
+  else if (i == 0) { *p = cfg.kernel; *n = cfg.kernel_len; }
   else if (i == 1) { *p = cfg.idx; *n = cfg.idx_len; }
   else { *p = cfg.blob; *n = cfg.blob_len; }
 }
@@ -199,10 +219,19 @@ int or1kg_boot(const or1kg_cfg *c) {
   or1k_net_reset();
   or1k_virtio_reset();
   or1k_virtio9p_init();
+  /* a gzipped kernel (the C4PC disc's vmlinux.gz) inflated first */
+  { u32 ks;
+    if (!gz_size(cfg.kernel, cfg.kernel_len, &ks)) {
+      if (ks > (u32)or1k_ram_size || !(kernel_unpacked = malloc(ks)) || gz_inflate(cfg.kernel, cfg.kernel_len, kernel_unpacked, ks)) {
+        if (cfg.log) cfg.log(cfg.ctx, "or1k: the kernel did not unpack\n");
+        free(kernel_unpacked); kernel_unpacked = 0; in_guest = 0; or1kg_stop(); return -1;
+      }
+    } }
   or1k_bootfs_init("/or1k/idx", "/or1k/blob");
   int length = or1k_load_kernel("/or1k/kernel");
   if (length < 0) { in_guest = 0; or1kg_stop(); return -1; }
   or1k_patch_kernel(length, or1k_ram_size / 0x100000);
+  free(kernel_unpacked); kernel_unpacked = 0;
   or1k_pc = 0x100 >> 2; or1k_nextpc = or1k_pc + 1;     /* the reset vector */
   in_guest = 0;
   clk0_us = plat_now_us();

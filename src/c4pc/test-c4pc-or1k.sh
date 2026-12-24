@@ -22,6 +22,8 @@
 #   b6  the full set (packed; vm create's default): bash, python, gcc, no
 #       Frontier, from the CD; then /boot/or1k copied to VM 0's
 #       /vm/images/or1k and the same checks with no CD in the PC
+#   b7  /home on its own disk (vm create's /vm/NAME/home.img, virtio-blk):
+#       made ext2 at its first start only; a file kept over vm stop / vm up
 # Each step drives the serial line with or1k-expect.py: it waits for the
 # shell's prompt, types a command at each one, and says when the first came.
 #   QEMU=path    qemu-system-x86_64 (default: on PATH, or ~/opt/pctools/bin)
@@ -38,7 +40,7 @@ VMLINUX=${VMLINUX:-../jorconsole/jor1k-sysroot/or1k/vmlinux.bin}
 IDX=src/c4or1k/images/bootfs.idx BLOB=src/c4or1k/images/bootfs.blob
 [ -x "$Q" ] && [ -w /dev/kvm ] || skip_all "Linux on OpenRISC in QEMU (no qemu-system-x86_64 with KVM)"
 [ -f "$VMLINUX" ] && [ -f $IDX ] || skip_all "Linux on OpenRISC (no $VMLINUX: ~/git/jorconsole)"
-STEPS=${*:-b1 b2 b3 b4 b5 b6}
+STEPS=${*:-b1 b2 b3 b4 b5 b6 b7}
 X=src/c4pc/or1k-expect.py
 PROMPT='[#$] $'
 
@@ -75,7 +77,7 @@ b2 () {
   [ -f ~/opt/pctools/env.sh ] && . ~/opt/pctools/env.sh
   command -v xorrisofs > /dev/null || { bad "b2: no xorrisofs (~/opt/pctools)"; return; }
   # a CD of the C4PC disc's /boot/or1k alone (make or1k-set; c4pc.iso has it too)
-  [ -f .c4pc/or1kset/boot/or1k/base.blob ] || { bad "b2: no .c4pc/or1kset (make or1k-set)"; return; }
+  [ -f .c4pc/or1kset/boot/or1k/full.blob ] || { bad "b2: no .c4pc/or1kset (make or1k-set)"; return; }
   rm -rf $W/cd && mkdir -p $W/cd/boot && cp -r .c4pc/or1kset/boot/or1k $W/cd/boot/
   xorrisofs -quiet -R -V C4PC -o $W/or1k-cd.iso $W/cd 2> /dev/null || { bad "b2: the CD was not made"; return; }
   local e smp
@@ -126,7 +128,7 @@ b2 () {
 # C4IX shuts down and the PC powers off, so qser.py's line closes
 hvrun () {
   local t=$1 e=$2 smp=$3; shift 3
-  rm -f $t.*; truncate -s 64M $t.hd
+  rm -f $t.*; truncate -s 512M $t.hd
   timeout 300 "$Q" -accel kvm -cpu host -smp $smp -m 1024 -machine pc,vmport=off -display none -no-reboot \
     -serial unix:$t.sock,server=on,wait=off \
     -drive file=$t.hd,format=raw,if=ide,index=0 -drive file=$W/or1k-cd.iso,media=cdrom,if=ide,index=2 \
@@ -259,6 +261,26 @@ b6 () {
   [ $st = 0 ] || { bad "$e, no CD: qser.py stopped (status $st)"; tail -8 $t2.txt | sed 's/^/        /'; return; }
   grep -aq "its full set from VM 0's disk" $t2.txt && ok "$e, no CD: its full set from VM 0's disk (/vm/images/or1k)" || bad "$e, no CD: $(grep -a 'vm1 l1 started' $t2.txt | head -1)"
   fullchk $e $t2 "no CD"
+}
+
+b7 () {
+  echo "  ---   b7: /home kept on its own disk (virtio-blk), from one start to the next"
+  [ -f $W/or1k-cd.iso ] || { bad "b7: no $W/or1k-cd.iso (b2 makes it)"; return; }
+  for e in c4pc.elf c4pc64.elf; do
+    local t=$W/b7-$e
+    QSER_T=200 hvrun $t $e 4 "send:vm send l1 touch /home/user/x-kept\\n" "sleep:1" "send:vm send l1 sync\\n" "sleep:2" \
+      "send:vm stop l1\\n" "expect:vm1 l1 halted" "send:vm up l1\\n" "expect:vm1 l1: Note, you can exit" "sleep:1" \
+      "send:vm send l1 \"test -f /home/user/x-kept && echo kept-ok\"\\n" "expect:vm1 l1: kept-ok" \
+      "send:vm send l1 \"grep vda /proc/mounts\"\\n" "expect:vm1 l1: /dev/vda /home" \
+      "send:vm stop l1\\n" "expect:vm1 l1 halted"
+    local st=$?
+    [ $st = 0 ] || { bad "$e: qser.py stopped (status $st)"; tail -8 $t.txt | sed 's/^/        /'; continue; }
+    grep -aq 'its /home on a disk of 128 MB' $t.txt && ok "$e: vm create gave it a 128 MB disk (vm.cfg's disk /vm/l1/home.img)" || bad "$e: no disk: $(grep -a 'vm1 l1 started' $t.txt | head -1)"
+    [ "$(grep -ac 'vm1 l1: home: making an ext2 filesystem' $t.txt)" = 1 ] && ok "$e: its first start made the filesystem, its second did not" ||
+      bad "$e: home made $(grep -ac 'vm1 l1: home: making' $t.txt) times"
+    [ "$(grep -ac 'vm1 l1: home: /dev/vda on /home' $t.txt)" = 2 ] && ok "$e: /dev/vda on /home at both starts" || bad "$e: /home mounted $(grep -ac 'vm1 l1: home: /dev/vda on /home' $t.txt) times"
+    grep -aq 'vm1 l1: kept-ok' $t.txt && ok "$e: /home/user/x-kept, touched before vm stop, is there after vm up" || bad "$e: x-kept is gone"
+  done
 }
 
 for s in $STEPS; do $s; done

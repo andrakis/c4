@@ -638,6 +638,38 @@ splitter.addEventListener('dblclick', () => {
   try { localStorage.removeItem(TERM_W_KEY); } catch { /* no storage */ }
   fitDisplay();
 });
+// ... and with the debugger (?debug), the divider above its panel: its
+// height dragged, kept as the terminal's width is; the display refits
+// (the ResizeObserver below)
+if (debugOn) {
+  const ds = $('dbg-splitter'), DBG_H_KEY = 'c4m.js:dbg-h';
+  ds.hidden = false;
+  const setDbgH = px => {
+    const h = Math.max(160, Math.min(panes.clientHeight - 120, Math.round(px)));
+    panes.style.setProperty('--dbg-h', h + 'px');
+    return h;
+  };
+  try { const saved = Number(localStorage.getItem(DBG_H_KEY)); if (saved) setDbgH(saved); } catch { /* no storage */ }
+  ds.addEventListener('pointerdown', e => {
+    ds.setPointerCapture(e.pointerId);
+    ds.classList.add('dragging');
+    const y0 = e.clientY, h0 = $('debug-pane').getBoundingClientRect().height;
+    const move = ev => setDbgH(h0 - (ev.clientY - y0));
+    const up = () => {
+      ds.removeEventListener('pointermove', move);
+      ds.removeEventListener('pointerup', up);
+      ds.classList.remove('dragging');
+      try { localStorage.setItem(DBG_H_KEY, String(Math.round($('debug-pane').getBoundingClientRect().height))); } catch { /* no storage */ }
+    };
+    ds.addEventListener('pointermove', move);
+    ds.addEventListener('pointerup', up);
+    e.preventDefault();
+  });
+  ds.addEventListener('dblclick', () => {
+    panes.style.removeProperty('--dbg-h');
+    try { localStorage.removeItem(DBG_H_KEY); } catch { /* no storage */ }
+  });
+}
 
 function fitDisplay() {
   const r = wrap.getBoundingClientRect();

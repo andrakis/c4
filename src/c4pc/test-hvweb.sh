@@ -40,12 +40,25 @@ if [ "${1:-}" = host ]; then
   [ -x $B ] || { echo "test-hvweb: $B is not built (make test-hvweb-host)"; exit 1; }
   rm -rf $R; mkdir -p $R/tmp
   echo "test-hvweb: hvweb built for Linux, on port $P, its files under $R"
+  # a head's limit 3 s here, not 10 (test-hvweb.py's slow heads)
+  export HVWEB_HEAD_MS=3000
   # the boot line's start (c4si's "hvweb -d"), no password yet: one made
   mkdir -p $R/etc; echo "port $P" > $R/etc/hvweb.conf
+  # the pid file (review 1): another task's number in it, or in /tmp, is not
+  # hvweb's; a link where its .new goes is not followed
+  sleep 300 & sl=$!
+  echo 1 > $R/tmp/hvweb.pid
+  mkdir -p $R/etc/hvweb; echo "$sl $P" > $R/etc/hvweb/hvweb.pid
+  echo keep > $R/victim; ln -s $R/victim $R/etc/hvweb/hvweb.pid.new
   HVWEB_ROOT=$R HVWEB_BIN=$B $B -d > $R/d.out 2>&1; sleep 1
   HVWEB_ROOT=$R HVWEB_BIN=$B $B status > $R/st.out 2>&1
   grep -qE "^hvweb: password [A-HJ-NP-Z2-9]{8}$" $R/st.out && grep -q "^hvweb: running" $R/st.out && ok "hvweb -d with no password yet (c4si's boot line): running, a password made" || bad "hvweb -d's first start: $(cat $R/st.out | tr '\n' ' ')"
+  grep -q "already running" $R/d.out && bad "hvweb -d took task $sl (not hvweb's) for itself" || ok "another task's number in the pid file: not taken for hvweb's"
+  [ "$(cat $R/victim)" = keep ] && ok "a link at hvweb.pid.new: not followed" || bad "a link at hvweb.pid.new was written through"
+  [ "$(stat -c %a $R/etc/hvweb/hvweb.pid)" = 600 ] && [ "$(stat -c %a $R/etc/hvweb)" = 700 ] && ok "the pid file is in root's /etc/hvweb (0700), 0600" || bad "the pid file's mode: $(stat -c %a $R/etc/hvweb/hvweb.pid) in $(stat -c %a $R/etc/hvweb)"
   HVWEB_ROOT=$R HVWEB_BIN=$B $B off > /dev/null 2>&1
+  kill -0 $sl 2> /dev/null && ok "hvweb off: the task that was not hvweb's still runs" || bad "hvweb off killed task $sl, not hvweb's"
+  kill $sl 2> /dev/null
   # (to a file: the server started holds its standard output, and a pipe would wait for it)
   HVWEB_ROOT=$R HVWEB_BIN=$B $B on -p $P > $R/on.out 2>&1; sed 's/^/  | /' $R/on.out
   python3 src/c4pc/test-hvweb.py host $B $R $P || fail=1
@@ -53,6 +66,12 @@ if [ "${1:-}" = host ]; then
   python3 src/c4pc/test-hvweb-view.py host $B $R $P $R/frames || fail=1
   echo "test-hvweb: the admin API's refusals (no vm here)"
   python3 src/c4pc/test-hvweb-admin.py host $B $R $P || fail=1
+  # the password from standard input, never argv (review 7)
+  HVWEB_ROOT=$R HVWEB_BIN=$B $B password WORDWORD > $R/pa.out 2>&1 && bad "hvweb password WORD (argv) taken" || ok "hvweb password WORD (argv, which ps shows): refused"
+  echo SHORT7x | HVWEB_ROOT=$R HVWEB_BIN=$B $B password - > $R/pa.out 2>&1 && bad "a password of 7 taken" || ok "a password of 7 characters: refused"
+  echo HVWEBTEST29 | HVWEB_ROOT=$R HVWEB_BIN=$B $B password - > $R/pa.out 2>&1
+  HVWEB_ROOT=$R HVWEB_BIN=$B $B status > $R/st.out 2>&1
+  grep -qx "hvweb: password HVWEBTEST29" $R/st.out && ok "echo WORD | hvweb password -: the new password" || bad "hvweb password -: $(tr '\n' ' ' < $R/pa.out)"
   HVWEB_ROOT=$R HVWEB_BIN=$B $B off > $R/off.out 2>&1; sed 's/^/  | /' $R/off.out
   logchecks $R/var/log/hvweb.log
   pw=$(cat $R/etc/hvweb/password)
@@ -109,7 +128,7 @@ else
     "until:900:$W/a.done" "cmd:hvweb password" "cmd:hvweb status" \
     "until:400:$W/b.done" "cmd:hvweb allow 10.9.9.9" \
     "until:400:$W/c.done" "cmd:hvweb allow -" \
-    "until:400:$W/d.done" "cmd:cat /var/log/hvweb.log" "cmd:hvweb off" "cmd:hvweb status" > $W/qser.out
+    "until:400:$W/d.done" "cmd:cat /var/log/hvweb.log" "cmd:ls -l /etc/hvweb" "cmd:hvweb off" "cmd:hvweb status" "cmd:vm forward" > $W/qser.out
 fi
 st=$?
 kill $q 2> /dev/null; wait $q 2> /dev/null
@@ -132,6 +151,10 @@ fi
 grep -qa "vm: tcp 8080 forwarded to 0 port 8080" $L && ok "hvweb on made the forward of the PC's 8080 to VM 0's" || bad "no forward of 8080 to VM 0 ($(grep -a '^vm: ' $L | head -2))"
 grep -qaE "^hvweb: on: http on port 8080 \(task [0-9]+\)" $L && ok "hvweb on: serving, and at every boot" || bad "hvweb on's line ($(grep -a '^hvweb' $L | head -3))"
 grep -qa "^hvweb: off (stopped); not started at boot" $L && ok "hvweb off stopped it" || bad "hvweb off's line"
+grep -qaE "^-rw-------.* hvweb\.pid$" $L && ok "the pid file: /etc/hvweb/hvweb.pid, 0600 (review 1)" || bad "no 0600 hvweb.pid in /etc/hvweb ($(grep -a 'hvweb.pid' $L | head -2))"
+# hvweb off took the forward away (review 12): the last vm forward's list has no 8080
+awk '/vm forward$/{b=""; on=1; next} on{b=b $0 "\n"} END{printf "%s", b}' $L > $W/after.txt
+grep -qaE "8080.*no longer forwarded" $L && [ -s $W/after.txt ] && ! grep -qa 8080 $W/after.txt && ok "hvweb off took the forward of 8080 away" || bad "the forward of 8080 after hvweb off ($(grep -a 8080 $W/after.txt | head -3 | tr '\n' ' '))"
 logchecks $L
 n=0
 for pw in $(grep -aoE "^hvweb: password [A-Z2-9]{8}$" $L | awk '{print $3}' | sort -u); do

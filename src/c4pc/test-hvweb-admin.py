@@ -89,6 +89,11 @@ s, st, out = vm("disk", "b", "/etc/shadow"); check(s == 400, "vm disk with a fil
 s, st, out = vm("create", "x;y", "64", "0"); check(s == 400, "a machine's name with a ';': 400")
 s, st, out = vm("send", "b", "a\nb"); check(s == 400, "a line with a newline in it: 400")
 s, st, out = vm("mkdisk", "/vm/../etc/x", "8"); check(s == 400, "a /vm path with ..: 400")
+# create's words (review 3): a system's name, key=value, an ISO under /vm; no other path
+s, st, out = vm("create", "x", "64", "0", "etc/hvweb/password"); check(s == 400, "vm create with a relative path (etc/hvweb/password): 400 (%d)" % s)
+s, st, out = vm("create", "x", "64", "0", "c4ix.iso"); check(s == 400, "vm create with a file's name (c4ix.iso, not under /vm): 400 (%d)" % s)
+s, st, out = vm("create", "x", "64", "0", "net=../x"); check(s == 400, "vm create net=../x: 400 (%d)" % s)
+s, st, out = vm("network", "add", "lab", "../../etc"); check(s == 400, "vm network add with ..: 400 (%d)" % s)
 s, h, b = req("POST", "/api/vm", "args=list", cookie=ck, ctype="application/x-www-form-urlencoded")
 check(s == 415, "a plain form to /api/vm: 415 (%d)" % s)
 s, h, b = req("POST", "/api/vm", json.dumps({"args": ["list"]}), cookie=ck, origin="http://evil.example")
@@ -103,6 +108,8 @@ s, h, b = req("GET", "/admin.js", cookie=ck)
 check(s == 200 and "api/vm" in b, "/admin.js, built in (%d)" % s)
 
 if mode == "host":
+    s, st, out = vm("create", "x", "64", "0", "c4ix-text", "cpus=2", "net=10.3.0.0/24")
+    check(s == 200 and st not in (None, 400), "vm create x 64 0 c4ix-text cpus=2 net=10.3.0.0/24: the page may (status %s)" % st)
     s, st, out = vm("list")
     check(s == 200 and st not in (None, 0), "no vm here: vm list's job runs and fails, and says so (status %s)" % st)
     s, h, b = req("GET", "/api/host", cookie=ck)

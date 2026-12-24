@@ -193,6 +193,9 @@ if mode == "host":
 s, h, b = req("GET", "/api/machines", cookie=ck)
 check(s == 200 and b'"name":"control"' in b, "/api/machines (%s)" % b.decode()[:120].strip())
 if not wait_for(lambda: b'"name":"b","state":"running"' in req("GET", "/api/machines", cookie=ck)[2], 300, "b running in /api/machines"): sys.exit(1)
+# b booted to its shell, and still: running is not yet quiet
+if not wait_for(lambda: "vm1 b: c4ix-sh" in serial(), 300, "b's shell"): sys.exit(1)
+time.sleep(3)
 w = WS("/ws?id=1", ck)
 check(w.status == 101 and w.accept_ok, "b's view: the WebSocket opens, Sec-WebSocket-Accept right (%d)" % w.status)
 scr = [0] * (640 * 400)
@@ -218,7 +221,7 @@ for c in "echo hvweb-view-ok\n":
 seen = wait_for(lambda: "vm1 b: hvweb-view-ok" in serial(), 30, "b printed what was typed in its view")
 if seen: ok("keys typed in b's view: b printed hvweb-view-ok (%.1f s)" % (time.time() - t0))
 # its frames: the lines that changed, not the screen
-n, tiles, k = 0, [], 1
+n, tiles, anews, k = 0, [], [], 1
 end = time.time() + 6
 while time.time() < end:
     try: op, d = w.recv(max(0.1, end - time.time()))
@@ -226,9 +229,11 @@ while time.time() < end:
     if op != 2: continue
     hd = unpack(d, scr, 640)
     open(os.path.join(OUT, "frame-1-%d.bin" % k), "wb").write(d); k += 1
-    if hd: tiles.append(hd["tiles"])
+    if hd: tiles.append(hd["tiles"]); anews.append(bool(hd["flags"] & 4))
     w.send(TAKEN)
-check(tiles and max(tiles) < 400, "... and its frames brought the lines that changed: %d frames, %s tiles" % (len(tiles), tiles[:12]))
+# what changed, never the screen anew (a line at the foot of a full screen
+# scrolls it: then most tiles change)
+check(tiles and max(tiles) < 1000 and not any(anews), "... and its frames brought what changed, none anew: %d frames, %s tiles" % (len(tiles), tiles[:12]))
 sums.append("frame-1-0.bin+%d 640 400 %s" % (k - 1, screen_sum(scr)))
 w.close()
 

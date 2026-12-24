@@ -5,7 +5,8 @@
 #   - VM 0's own display (1024x768): every tile, anew; the screen they make
 #     against THUMB's 160 x 120 of it; a second ask at once, next to nothing
 #   - b's text screen (640x400): the same, the second ask nothing at all
-#   - a line echoed in b: only the tiles of the lines that changed
+#   - a line echoed on b's screen (vm keys: its keyboard; vm send is its COM1):
+#     the tiles that changed, not all 1000 (a full screen scrolls: most of them)
 #   - INFO 0's screenpack: the asks, and the longest under the device lock
 # (make test-c4pc-tiles first checks tiles.h itself on Linux.)
 # Needs c4pc.elf, c4pc.iso, .c4pc/kernel/c4ix32.c4r and .c4pc/disk.tar, QEMU with KVM.
@@ -36,7 +37,7 @@ QSER_T=180 python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep
   "send:vm create b 0 0 c4ix-text\\n" "expect:vm up b starts it" \
   "send:vm up b\\n" "expect:vm1 b: c4ix-sh" "sleep:4" \
   "cmd:hvweb screen 1" \
-  "send:vm send b echo screen-check-line\\n" "expect:vm1 b: screen-check-line" "sleep:3" \
+  "send:vm keys b echo screen-check-line\\n" "expect:vm1 b: screen-check-line" "sleep:3" \
   "cmd:hvweb screen 1 -k" \
   "cmd:vm info control" > $W/qser.out
 st=$?
@@ -62,7 +63,7 @@ g=$(grep -aoE "^hvweb: screen 1: the thumbnail and the tiles agree at [0-9]+" $L
 grep -aqE "^hvweb: screen 1 again: 0 tiles" $L && ok "... asked again at once: no tiles" || bad "... asked again: $(grep -a '^hvweb: screen 1 again' $L)"
 l=$(grep -aE "^hvweb: screen 1 since: [0-9]+ tiles" $L | head -1)
 t=$(echo "$l" | awk '{print $5}'); y0=$(echo "$l" | sed -nE 's/.* y ([0-9]+)-([0-9]+),.*/\1/p'); y1=$(echo "$l" | sed -nE 's/.* y ([0-9]+)-([0-9]+),.*/\2/p')
-[ -n "$t" ] && [ "$t" -gt 0 ] && [ "$t" -lt 400 ] && [ -n "$y0" ] && [ $((y1 - y0)) -le 128 ] && ok "a line echoed in b: $t tiles, rows $y0-$y1 alone" || bad "a line echoed: '$l'"
+[ -n "$t" ] && [ "$t" -gt 0 ] && [ "$t" -lt 1000 ] && [ -n "$y0" ] && ok "a line echoed on b's screen: $t of 1000 tiles, rows $y0-$y1" || bad "a line echoed: '$l'"
 p=$(grep -aE "^screenpack [0-9]+ [0-9]+ [0-9]+ [0-9]+ [0-9]+" $L | tail -1)
 [ -n "$p" ] && ok "INFO 0: $(echo $p | awk '{print $2" asks, "$3" tiles, "$4" bytes; the longest ask "$6" us under the lock"}')" || bad "no screenpack line in INFO 0"
 [ $fail = 0 ] && echo "test-c4pc-screen: passed" || echo "test-c4pc-screen: FAILED"

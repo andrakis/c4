@@ -6,8 +6,9 @@
 //                             a password made the first time
 //   hvweb off                 stop it, and not at boot
 //   hvweb [status]            on or off, running or not, the port, the password
-//   hvweb password [WORD]     a new password (8 characters made, or WORD):
-//                             every session ends
+//   hvweb password [-]        a new password (8 characters made, or -: a line
+//                             of 8 to 64 read from standard input, never in
+//                             argv where ps shows it): every session ends
 //   hvweb allow [-|ADDR[/N]...]  who may connect: anyone (-), or only these
 //   hvweb -d                  serve in the background (the boot script's line)
 //   hvweb -f                  serve, in the foreground
@@ -24,6 +25,11 @@
 // for what nobody may do: a password checked against /etc/hvweb.conf's hash
 // (root's alone), and a line in /var/log/hvweb.log. The root half never
 // parses HTTP. When either ends, the other sees the pair closed and ends.
+// The root half checks every vm verb and its arguments again, but it takes
+// the web half's word that a session asked: whoever runs code as the web
+// half (a hole in its HTTP) can drive VM 0's keys and the vm verbs the page
+// may, so the web half is root-equivalent and nobody only limits the files
+// and the window it can reach (docs/c4pc-hvweb.md, "What the split buys").
 //
 // The password: 8 characters from 32 that cannot be misread (40 bits),
 // kept as a SHA-512 crypt hash in /etc/hvweb.conf (0600) and in plain text
@@ -38,7 +44,11 @@
 // request and 7 days at most; POST /logout ends one, a new password or a
 // restart ends them all. An address gets 5 failed logins, then waits 1 s,
 // 2 s, 4 s ... up to 15 min (a 429 and Retry-After); a login that works
-// clears it. One password check at a time, 4 a second at most. A POST whose
+// clears it. One password check at a time, 4 a second at most. A request's
+// head must be whole within 10 s of its connect, an address may have 4 heads
+// coming at once, and 3 of the 16 connections are kept from heads still
+// coming (the oldest is closed for a new one), so slow clients cannot hold
+// them all. A POST whose
 // Origin is not its Host (or the conf's origin) is refused (403), as is an
 // address not in the conf's allow lines.
 //
@@ -91,15 +101,17 @@ enum {
     IDLE_MS = 10000, SESS_IDLE = 12 * 3600, SESS_MAX = 7 * 24 * 3600, FAILS_FREE = 5, DELAY_MAX = 900,
     CHECK_GAP_MS = 250, FILEMAX = 1048576, PWLEN = 8, NOBODY = 65534, K_IOPERM = 244,
     ST_FREE = 0, ST_READ = 1, ST_CHECK = 2, ST_WRITE = 3, ST_WS = 4, ST_MLIST = 5, ST_JOB = 6,
-    WS_IN = 4096, WS_MSG = 1024, WS_GAP_MS = 50
+    WS_IN = 4096, WS_MSG = 1024, WS_GAP_MS = 50,
+    HEAD_MS = 10000, RESERVE = 3, PER_IP = 4, WS_OUTMAX = 524288, PWMIN = 8
 };
+static int head_ms = HEAD_MS;     // HVWEB_HEAD_MS in the Linux build (test-hvweb.py's slow heads)
 
 static char *me = "hvweb";
 static char *CONF = "/etc/hvweb.conf";
 static char *PWDIR = "/etc/hvweb";
 static char *PWFILE = "/etc/hvweb/password";
 static char *RC = "/etc/rc";
-static char *PIDF = "/tmp/hvweb.pid";
+static char *PIDF = "/etc/hvweb/hvweb.pid";   // "PID PORT": root's folder (0700), not /tmp
 static char *BIN = "/bin/hvweb";
 static char *LOGF = "/var/log/hvweb.log";
 static char *LOGD = "/var/log";
@@ -116,6 +128,7 @@ static void host_paths() {
     CONF = under(0, CONF); PWDIR = under(1, PWDIR); PWFILE = under(2, PWFILE); RC = under(3, RC);
     PIDF = under(4, PIDF); LOGF = under(5, LOGF); LOGD = under(6, LOGD); SHARE = under(7, SHARE);
     if (getenv("HVWEB_BIN")) BIN = getenv("HVWEB_BIN");
+    if (getenv("HVWEB_HEAD_MS")) head_ms = atoi(getenv("HVWEB_HEAD_MS"));
 }
 #endif
 // 32 characters, none to misread: no 0 or O, no 1 or I (and no lower case l)
@@ -162,7 +175,8 @@ static int spew(char *path, char *buf, int len, int mode) {
     mkparents(path);
     snprintf(tmp, sizeof tmp, "%s.new", path);
     unlink(tmp);
-    if ((fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, mode)) < 0) return -1;
+    // made here, now: a link or a file put there meanwhile is refused, not followed
+    if ((fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode)) < 0) return -1;
     if (write(fd, buf, len) != len) { close(fd); unlink(tmp); return -1; }
     close(fd);
     chmod(tmp, mode);
@@ -515,11 +529,20 @@ static int is_num(char *a) {
     for (k = 0; a[k]; k++) if (a[k] < '0' || a[k] > '9') return 0;
     return k > 0 && k < 10;
 }
-// what vm create, net and network take: nat, lan, A.B.C.D/N[,GW[,DNS]], key=value, ...
+// what vm net and network take: nat, lan, A.B.C.D/N[,GW[,DNS]], ID:PORT, ...
+// (a '/' only as a network's /N: never ..)
 static int is_word(char *a) {
     int k;
     for (k = 0; a[k]; k++) if (!((a[k] >= 'a' && a[k] <= 'z') || (a[k] >= 'A' && a[k] <= 'Z') || (a[k] >= '0' && a[k] <= '9') || a[k] == '-' || a[k] == '_' || a[k] == '.' || a[k] == '/' || a[k] == ',' || a[k] == '=' || a[k] == ':')) return 0;
-    return k > 0 && k < 64 && a[0] != '-' && a[0] != '/';
+    return k > 0 && k < 64 && a[0] != '-' && a[0] != '/' && !strstr(a, "..");
+}
+// what vm create takes after NAME MB DISK_MB: a system's name (c4ix-text),
+// key=value (cpus=2, net=lab), autostart, or an ISO under /vm. No other path:
+// a relative one (etc/hvweb/password) would be any file root can read, as a
+// guest's CD. A word with a '.' must be key=value (a file's name has one)
+static int is_create_word(char *a) {
+    if (!is_word(a) || (strchr(a, '/') && !starts(a, "net="))) return 0;
+    return !strchr(a, '.') || (strchr(a, '=') && strchr(a, '=') < strchr(a, '.'));
 }
 static int is_vmfile(char *a) {
     return starts(a, "/vm/") && !strstr(a, "..") && strlen(a) < 120 && is_word(a + 1);
@@ -543,7 +566,7 @@ static int vm_ok(int n, char **a) {
     if (!strcmp(v, "keys") || !strcmp(v, "send")) return n == 3 && is_name(a[1]) && is_text(a[2]);
     if (!strcmp(v, "create")) {
         if (n < 4 || n > 10 || !is_name(a[1]) || !is_num(a[2]) || !is_num(a[3])) return 0;
-        for (k = 4; k < n; k++) if (!is_word(a[k]) && !is_vmfile(a[k])) return 0;
+        for (k = 4; k < n; k++) if (!is_create_word(a[k]) && !is_vmfile(a[k])) return 0;
         return 1;
     }
     if (!strcmp(v, "net")) return n == 1 || (n == 3 && is_name(a[1]) && is_word(a[2]));
@@ -568,7 +591,7 @@ static int vm_ok(int n, char **a) {
 
 // the jobs: vm run for the page, its output kept (16 KB), answered when it ends
 enum { NJOB = 4, JOBOUT = 16384, JOB_S = 300 };
-struct job { int pid, fd, id, n; long long t0; char *out; };
+struct job { int pid, fd, id, n, cut; long long t0; char *out; };
 static struct job jobs[NJOB];
 static void job_answer(int sp, int id, int status, char *text, int n) {
     char h[48];
@@ -602,7 +625,7 @@ static void job_start(int sp, int id, int n, char **a) {
     if (pid < 0) { close(p[0]); job_answer(sp, id, 500, "no task\n", 8); return; }
     fcntl(p[0], F_SETFL, O_NONBLOCK);
     jobs[j].pid = pid; jobs[j].fd = p[0]; jobs[j].id = id; jobs[j].n = 0; jobs[j].t0 = now_ms();
-    jobs[j].out = malloc(JOBOUT);
+    jobs[j].out = malloc(JOBOUT + 8); jobs[j].cut = 0;
 }
 // a job's output, or its end
 static void job_read(int sp, int j) {
@@ -610,13 +633,16 @@ static void job_read(int sp, int j) {
     int k, st;
     k = read(jobs[j].fd, b, sizeof b);
     if (k > 0) {
-        if (jobs[j].out && jobs[j].n + k <= JOBOUT) { memcpy(jobs[j].out + jobs[j].n, b, k); jobs[j].n = jobs[j].n + k; }
+        // what fits kept, the rest dropped (and said, at its end)
+        if (jobs[j].n + k > JOBOUT) { k = JOBOUT - jobs[j].n; jobs[j].cut = 1; }
+        if (jobs[j].out && k > 0) { memcpy(jobs[j].out + jobs[j].n, b, k); jobs[j].n = jobs[j].n + k; }
         return;
     }
     if (k < 0 && (errno == EAGAIN || errno == EINTR)) return;
     close(jobs[j].fd);
     st = -1;
     if (waitpid(jobs[j].pid, &st, 0) == jobs[j].pid) st = WIFEXITED(st) ? WEXITSTATUS(st) : 128;
+    if (jobs[j].out && jobs[j].cut) { memcpy(jobs[j].out + jobs[j].n, "(cut)\n", 6); jobs[j].n = jobs[j].n + 6; }
     job_answer(sp, jobs[j].id, st, jobs[j].out ? jobs[j].out : "", jobs[j].out ? jobs[j].n : 0);
     if (jobs[j].out) free(jobs[j].out);
     memset(&jobs[j], 0, sizeof jobs[j]);
@@ -640,6 +666,7 @@ static void cfg_write(int sp, int id, char *name, char *key, char *value) {
     if (!strcmp(key, "cpus") && (atoi(value) < 1 || atoi(value) > 8)) { job_answer(sp, id, 400, "cpus: 1 to 8\n", 13); return; }
     snprintf(path, sizeof path, "/vm/%s/vm.cfg", name);
     if ((n = slurp(path, cfg, sizeof cfg)) < 0) { job_answer(sp, id, 404, "no such machine\n", 16); return; }
+    if (n >= (int)sizeof cfg - 1) { job_answer(sp, id, 400, "vm.cfg too long for the page: vm set it\n", 40); return; }
     kl = strlen(key); done = 0; o = out; p = cfg;
     while (*p) {
         q = p;
@@ -814,6 +841,7 @@ static int serve_root() {
     snprintf(fwd, sizeof fwd, "0:%d", c_port);
     av[0] = "vm"; av[1] = "forward"; av[2] = "tcp"; av[3] = pt; av[4] = fwd; av[5] = 0;
     if (is_file("/bin/vm")) run("/bin/vm", av);
+    // (hvweb off, or a new port, takes it away again: stop(), from the pid file's port)
     if ((web = start_web(lfd, sv[1])) < 0) { fprintf(stderr, "%s: cannot start the web half\n", me); return 1; }
     close(lfd);
     close(sv[1]);
@@ -855,7 +883,7 @@ static int serve_root() {
 struct conn {
     int fd, state, n, body, need, on, oo, serial, https, cap;
     unsigned ip;
-    long long t;
+    long long t, t0;               // the last byte's time; the connect's (the head's deadline)
     char *in, *out;
     // a view's WebSocket (ST_WS): its viewer slot and machine, whether the
     // browser has taken the last frame, a frame asked of the root half, the
@@ -899,6 +927,8 @@ static void conn_close(int k) {
 static int out_add(int k, char *data, int len) {
     char *o;
     if (cs[k].oo == cs[k].on) cs[k].oo = cs[k].on = 0;
+    // a browser that never reads: closed, not grown without end
+    if (cs[k].on - cs[k].oo + len > WS_OUTMAX) return -1;
     if (cs[k].on + len > cs[k].cap) {
         if (!(o = realloc(cs[k].out, cs[k].on + len + 4096))) return -1;
         cs[k].out = o; cs[k].cap = cs[k].on + len + 4096;
@@ -915,7 +945,8 @@ static void ws_send(int k, int op, char *data, int len) {
     if (len < 126) { h[1] = (char)len; hl = 2; }
     else if (len < 65536) { h[1] = 126; h[2] = (char)(len >> 8); h[3] = (char)len; hl = 4; }
     else { h[1] = 127; h[2] = h[3] = h[4] = h[5] = 0; h[6] = (char)(len >> 24); h[7] = (char)(len >> 16); h[8] = (char)(len >> 8); h[9] = (char)len; hl = 10; }
-    if (out_add(k, h, hl) < 0 || (len && out_add(k, data, len) < 0)) cs[k].closing = 1;
+    // no room: what was waiting dropped, and the view closed (serve_web)
+    if (out_add(k, h, hl) < 0 || (len && out_add(k, data, len) < 0)) { cs[k].oo = cs[k].on = 0; cs[k].closing = 1; }
 }
 
 // an answer: STATUS's line, the extra head lines HEAD (each ending in \r\n,
@@ -1051,6 +1082,13 @@ static int page_file(int k, char *path) {
 
 // ---- sessions and the limits ----
 
+// two tokens of 32: every byte looked at, whatever the first that differs
+static int tok_eq(char *a, char *b) {
+    int k, d;
+    d = 0;
+    for (k = 0; k < 32; ++k) d = d | (a[k] ^ b[k]);
+    return d == 0;
+}
 static int sess_find(char *tok) {
     int k;
     long long t;
@@ -1058,7 +1096,7 @@ static int sess_find(char *tok) {
     for (k = 0; k < NSESS; ++k) {
         if (!ss[k].tok[0]) continue;
         if (t - ss[k].last > SESS_IDLE || t - ss[k].made > SESS_MAX) { memset(&ss[k], 0, sizeof ss[k]); continue; }
-        if (!strcmp(ss[k].tok, tok)) { ss[k].last = t; return k; }
+        if (strlen(tok) == 32 && tok_eq(ss[k].tok, tok)) { ss[k].last = t; return k; }
     }
     return -1;
 }
@@ -1353,7 +1391,7 @@ static void ws_readable(int k) {
         pl = b + hl + 4;
         for (i = 0; i < len; i++) pl[i] = pl[i] ^ b[hl + (i & 3)];
         if (op == 8) { ws_send(k, 8, 0, 0); cs[k].closing = 1; }
-        else if (op == 9) ws_send(k, 10, (char *)pl, len);
+        else if (op == 9) { if (cs[k].oo >= cs[k].on) ws_send(k, 10, (char *)pl, len); }   // a pong only when nothing waits
         else if (op == 2) ws_input(k, pl, len);
         n = hl + 4 + len;
         memmove(b, b + n, cs[k].wn - n);
@@ -1622,7 +1660,7 @@ static void readable(int k) {
         cs[k].body = i + (cs[k].in[i + 1] == '\n' ? 2 : 3);
         cl = 0;
         if (header(cs[k].in, "Content-Length", v, sizeof v)) cl = atoi(v);
-        if (cl < 0 || cl > BODYMAX) { answer_text(k, "413 Payload Too Large", "", "too long\n"); return; }
+        if (cl < 0 || cl > BODYMAX || cs[k].body + cl > RQMAX - 1) { answer_text(k, "413 Payload Too Large", "", "too long\n"); return; }
         cs[k].need = cs[k].body + cl;
     }
     if (cs[k].n < cs[k].need) return;
@@ -1658,6 +1696,25 @@ static void accept_one(int lfd) {
         close(fd);
         return;
     }
+    // heads still coming: 4 an address (not the proxy's: every browser is it),
+    // and 13 in all, the oldest closed for this one; the other 3 connections
+    // are for requests whole (a session's views, jobs and answers)
+    {
+        int reading, mine, old;
+        reading = mine = 0; old = -1;
+        for (k = 0; k < NCONN; ++k) {
+            if (cs[k].state != ST_READ) continue;
+            ++reading;
+            if (cs[k].ip == ip) ++mine;
+            if (old < 0 || cs[k].t0 < cs[old].t0) old = k;
+        }
+        if (mine >= PER_IP && ip != c_proxy) {
+            { char *t = "HTTP/1.0 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 5\r\n\r\nbusy\n"; write(fd, t, strlen(t)); }
+            close(fd);
+            return;
+        }
+        if (reading >= NCONN - RESERVE && old >= 0) conn_close(old);
+    }
     for (k = 0; k < NCONN; ++k) if (cs[k].state == ST_FREE) break;
     if (k == NCONN) {
         { char *t = "HTTP/1.0 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 5\r\n\r\nbusy\n"; write(fd, t, strlen(t)); }
@@ -1668,7 +1725,7 @@ static void accept_one(int lfd) {
     cs[k].fd = fd;
     cs[k].ip = ip;
     cs[k].state = ST_READ;
-    cs[k].t = now_ms();
+    cs[k].t = cs[k].t0 = now_ms();
     cs[k].serial = ++serial;
     if (!(cs[k].in = malloc(RQMAX))) { conn_close(k); return; }
     cs[k].in[0] = 0;
@@ -1786,6 +1843,10 @@ static int serve_web(int lfd, int pair) {
                 pf[n].fd = cs[k].fd; pf[n].events = POLLIN | (cs[k].oo < cs[k].on ? POLLOUT : 0); pf[n].revents = 0; who[n] = k; ++n;
                 views = 1;
             }
+            // waiting for the root half: nothing read, but a hang-up noticed
+            else if (cs[k].state == ST_JOB || cs[k].state == ST_MLIST || cs[k].state == ST_CHECK) {
+                pf[n].fd = cs[k].fd; pf[n].events = 0; pf[n].revents = 0; who[n] = k; ++n;
+            }
         }
         // a view's asks come each 50 ms: the poll wakes for them
         if (poll(pf, n, views ? 20 : 250) < 0 && errno != EINTR) return 1;
@@ -1805,12 +1866,17 @@ static int serve_web(int lfd, int pair) {
                 if (pf[i].revents & POLLIN) ws_readable(k);
                 if (cs[k].state == ST_WS && (pf[i].revents & POLLOUT)) writable(k);
             }
+            else if ((cs[k].state == ST_JOB || cs[k].state == ST_MLIST || cs[k].state == ST_CHECK) &&
+                     (pf[i].revents & (POLLERR | POLLHUP | POLLNVAL))) conn_close(k);
         }
         ask_check(-1);
         ws_ticks();
         t = now_ms();
         for (k = 0; k < NCONN; ++k)
             if (((cs[k].state == ST_READ || cs[k].state == ST_WRITE || cs[k].state == ST_MLIST) && t - cs[k].t > IDLE_MS) ||
+                (cs[k].state == ST_READ && t - cs[k].t0 > head_ms) ||
+                // a view closing: its last bytes gone, or not taken in 10 s
+                (cs[k].state == ST_WS && cs[k].closing && (cs[k].oo >= cs[k].on || t - cs[k].t > IDLE_MS)) ||
                 (cs[k].state == ST_JOB && t - cs[k].t > 310000)) conn_close(k);
     }
 }
@@ -1818,21 +1884,53 @@ static int serve_web(int lfd, int pair) {
 // ---- on, off, and whether it is ------------------------------------------------------
 
 static int alive(int pid) { return pid > 0 && kill(pid, 0) == 0; }
+// task PID is hvweb's root half: /proc/PID/cmdline is hvweb -f
+static int is_hvweb(int pid) {
+    char path[40], b[256], *base;
+    int n;
+    snprintf(path, sizeof path, "/proc/%d/cmdline", pid);
+    if ((n = slurp(path, b, sizeof b)) <= 0) return 0;
+    base = strrchr(b, '/');
+    base = base ? base + 1 : b;
+    n = strlen(b) + 1;
+    return starts(base, "hvweb") && !strcmp(b + n, "-f");
+}
+// the pid file (root's, in /etc/hvweb): the task and the port it forwarded;
+// a task that is not hvweb's is never taken for it
+static int pid_port;
 static int running() {
-    char b[32];
-    int pid;
-    if (slurp(PIDF, b, sizeof b) <= 0) return 0;
+    char b[48];
+    int fd, n, pid;
+    pid_port = 0;
+    if ((fd = open(PIDF, O_RDONLY | O_NOFOLLOW)) < 0) return 0;
+    n = read(fd, b, sizeof b - 1);
+    close(fd);
+    if (n <= 0) return 0;
+    b[n] = 0;
     pid = atoi(b);
-    return alive(pid) ? pid : 0;
+    if (strchr(b, ' ')) pid_port = atoi(strchr(b, ' ') + 1);
+    return alive(pid) && is_hvweb(pid) ? pid : 0;
 }
 static int start() {
-    char *av[3], b[16];
+    char *av[3], b[32];
     int pid;
+    conf_read();
     av[0] = "hvweb"; av[1] = "-f"; av[2] = 0;
     if ((pid = start_bg(BIN, av)) < 0) { fprintf(stderr, "%s: cannot start %s\n", me, BIN); return 0; }
-    snprintf(b, sizeof b, "%d\n", pid);
-    spew(PIDF, b, strlen(b), 0644);
+    snprintf(b, sizeof b, "%d %d\n", pid, c_port);
+    mkparents(PIDF);
+    mkdir(PWDIR, 0700);
+    chmod(PWDIR, 0700);
+    spew(PIDF, b, strlen(b), 0600);
     return pid;
+}
+// the PC's port PORT to VM 0's, taken away (hvweb -f made it)
+static void unforward(int port) {
+    char pt[12], *av[6];
+    if (port <= 0 || !is_file("/bin/vm")) return;
+    snprintf(pt, sizeof pt, "%d", port);
+    av[0] = "vm"; av[1] = "forward"; av[2] = "-d"; av[3] = "tcp"; av[4] = pt; av[5] = 0;
+    run("/bin/vm", av);
 }
 static int stop() {
     int pid, k;
@@ -1841,6 +1939,7 @@ static int stop() {
     for (k = 0; k < 100 && alive(pid); ++k) usleep(50000);
     if (alive(pid)) kill(pid, 9);
     unlink(PIDF);
+    unforward(pid_port);
     return pid;
 }
 
@@ -1917,7 +2016,7 @@ static int usage() {
     fprintf(stderr, "usage: hvweb on [-p PORT]          the web interface now and at every boot\n");
     fprintf(stderr, "       hvweb off                   stopped, and not at boot\n");
     fprintf(stderr, "       hvweb [status]              whether it is on, its port and password\n");
-    fprintf(stderr, "       hvweb password [WORD]       a new password; every session ends\n");
+    fprintf(stderr, "       hvweb password [-]          a new password (-: read from standard input); every session ends\n");
     fprintf(stderr, "       hvweb allow [-|ADDR[/N]...] who may connect: anyone, or only these\n");
     fprintf(stderr, "       hvweb -d | -f               serve, in the background or the foreground\n");
     fprintf(stderr, "       hvweb screen ID [-k]        machine ID's screen as the view gets it (0 this one's)\n");
@@ -1991,9 +2090,16 @@ int main(int argc, char **argv) {
     }
     if (!strcmp(argv[1], "password")) {
         if (!root_only("set the password")) return 1;
-        if (argc == 3) {
-            if (strlen(argv[2]) < 4 || strlen(argv[2]) > 64) { fprintf(stderr, "%s: a password of 4 to 64 characters\n", me); return 1; }
-            strcpy(pw, argv[2]);
+        if (argc == 3 && !strcmp(argv[2], "-")) {
+            // a line of standard input (echo WORD | hvweb password -): not argv, which ps shows
+            k = 0;
+            while (k < (int)sizeof pw - 1 && read(0, pw + k, 1) == 1 && pw[k] != '\n') ++k;
+            pw[k] = 0;
+            while (k > 0 && pw[k - 1] == '\r') pw[--k] = 0;
+            if (k < PWMIN || k > 64) { memset(pw, 0, sizeof pw); fprintf(stderr, "%s: a password of %d to 64 characters, a line on standard input\n", me, PWMIN); return 1; }
+        } else if (argc == 3) {
+            fprintf(stderr, "%s: the password on standard input, not here (ps shows argv): echo WORD | hvweb password -\n", me);
+            return 1;
         } else if (argc != 2) return usage();
         else if (make_password(pw) < 0) { fprintf(stderr, "%s: no random numbers\n", me); return 1; }
         if (set_password(pw) < 0) return 1;

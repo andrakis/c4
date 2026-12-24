@@ -30,14 +30,17 @@ script (`/etc/rc`), starts the server, and keeps the change (`sync`). In NAT,
 the server adds `vm forward tcp 8080 0:8080` itself, so the PC's own address
 reaches it: `http://PC:8080/`. When VM 0 is bridged (GRUB's "bridged"
 entries), the forward is refused and not needed: VM 0's own address is on the
-LAN.
+LAN. `hvweb off` takes the forward away again, and so does a restart on a new
+port (`hvweb on -p`): the server's task and its port are kept in
+`/etc/hvweb/hvweb.pid` (root's folder, 0700; the file 0600), and hvweb takes a
+task for its own only when `/proc/N/cmdline` says it is `hvweb -f`.
 
 | Command | What it does |
 |---|---|
 | `hvweb on [-p PORT]` | serve now and at every boot (port 8080, or PORT, kept in the conf) |
 | `hvweb off` | stop, and take its line out of `/etc/rc` |
 | `hvweb` or `hvweb status` | on or off at boot, running or not, the port, the password, who may connect |
-| `hvweb password [WORD]` | a new password: 8 characters made, or WORD (4-64). Every session ends |
+| `hvweb password [-]` | a new password: 8 characters made, or with `-` a line of standard input, 8 to 64 characters (`echo WORD \| hvweb password -`; never in argv, which `ps` shows). Every session ends |
 | `hvweb allow ADDR[/N]...` | only these addresses may connect; `hvweb allow -`: any |
 
 ## The password
@@ -66,6 +69,15 @@ session cookie, `hv=` and 128 random bits, `HttpOnly`, `SameSite=Strict`, and
 to 15 minutes before the next is checked (a 429 with `Retry-After`). A login
 that works clears it. The server checks one password at a time, 4 a second at
 most. Each failure is logged in `/var/log/hvweb.log`, with the address.
+
+**Slow clients:** a request's head must be whole within 10 s of its connect,
+however often a byte comes. An address may have 4 heads coming at once (a 5th
+is a 503; the proxy's address is not held to it). Of the 16 connections, 13 at
+most are heads still coming: for a new one, the oldest of them is closed, so
+the other 3 stay for requests that are whole (a session's views, jobs and
+answers). A head that cannot fit with its body (8 KB in all) is a 413 at once,
+as is a body over 2 KB. A view's WebSocket that does not take its frames is
+closed when 512 KB wait for it; it gets no pong while anything waits.
 
 **Other sites' pages:** a POST whose `Origin` is not the page's own (its
 `Host`, or the conf's `origin`) is refused (403). A POST with no `Origin`
@@ -166,8 +178,13 @@ send, create, net, network (add, set, del), forward (and -d), mkdisk and mkswap
 The root half checks each argument again, whatever the web half sent: a
 machine's name is letters, digits, `-` and `_`; numbers are digits; a file is
 under `/vm` with no `..`; a line for send or keys is printable and has no
-newline. Anything else is a 400, and nothing is run. A job may run 5 minutes;
-four at once.
+newline. A network's words (nat, lan, `A.B.C.D/N`) may have a `/` but never
+`..`. create's words after NAME MB DISK_MB are a system's name (`c4ix-text`),
+`key=value` (`cpus=2`, `net=lab`) or an ISO under `/vm`: no other path, so a
+relative one (`etc/hvweb/password`) cannot make a file root can read a guest's
+CD. Anything else is a 400, and nothing is run. A job may run 5 minutes; four
+at once; its output is kept to 16 KB (then `(cut)`). `/api/set` refuses a
+`vm.cfg` over 4 KB rather than write it back cut.
 
 ## The screen (SCREEN, for the view)
 
@@ -259,6 +276,22 @@ When either ends, the other sees the pair closed and ends too. The pages are
 `/usr/share/hvweb`'s files where it has them, else the small login and home
 pages built in.
 
+### What the split buys
+
+The web half being nobody keeps a hole in its HTTP from root's files and from
+the hypervisor's window: it cannot read `/etc/hvweb.conf` or the password
+file, write anywhere root's, or reach SCREEN or INPUT itself. **It does not
+make the web half harmless: treat it as root-equivalent.** The root half
+checks every vm verb and its arguments again (above), but it takes the web
+half's word that a logged-in session asked. Whoever runs code as the web half
+can type on VM 0's keyboard (INPUT for machine 0 is VM 0's own desktop, as
+root), run the vm verbs the page may, and read the screens. A token check in
+the root half would not change that much: the web half sees every session's
+cookie as the requests come, so it would only wait for the admin to log in.
+What keeps the HTTP half honest is its size (one file, no parser libraries),
+the limits above, and the allow lines: give hvweb only the addresses that need
+it, or only nginx's.
+
 ## Tests
 
 - `make test-c4pc-install`'s step 4b installs a hypervisor with
@@ -274,12 +307,14 @@ pages built in.
   moved window exactly its tiles, a small message the rest over the next asks.
 - `make test-c4pc-screen`: SCREEN in QEMU through `hvweb screen`: VM 0's display
   and a text guest's, each against THUMB, again at once (nothing), a line echoed
-  in the guest (only its rows), and INFO 0's `screenpack`.
+  on the guest's screen (`vm keys`: not all 1000 tiles; a full screen
+  scrolls, so most of them), and INFO 0's `screenpack`.
 - `make test-hvweb-view`: the view in QEMU, driven as view.js drives it
   (`src/c4pc/test-hvweb-view.py`): the page and its files, the WebSocket's
-  refusals, a text guest's first frame (all 1000 tiles), no frame while nothing
-  changes, `echo hvweb-view-ok` typed in the view and printed by the guest, the
-  frames after it (only the lines that changed), VM 0's display (all 3072
+  refusals, a text guest's first frame once it is at its shell (all 1000
+  tiles), no frame while nothing changes, `echo hvweb-view-ok` typed in the
+  view and printed by the guest, the frames after it (what changed, none
+  anew), VM 0's display (all 3072
   tiles), a view closed when its session ends; then view.js's unpacker under
   node (`test-hvweb-view.js`) on the frames that came, against python's.
   test-hvweb-host runs the view's checks that need no hypervisor.
@@ -288,4 +323,14 @@ pages built in.
   `/api/log`), stopped, given 96 MB (INFO says so once started again), renamed,
   moved onto a network of its own, forwarded to and back, refused deletion
   while it runs, deleted. test-hvweb-host runs the refusals (verbs, arguments, a
-  form, another Origin, no session, settings out of range).
+  form, another Origin, no session, settings out of range, create's paths).
+- The review's checks (in test-hvweb-host, and where QEMU can, test-hvweb-auth
+  and test-hvweb-admin): another task's number in the pid file (or in
+  `/tmp/hvweb.pid`) never taken for hvweb's, a link at `hvweb.pid.new` not
+  followed, the pid file 0600 in a 0700 folder; a head too big for its body is
+  a 413 at once; 4 slow heads from one address, a 5th a 503, a session's
+  request still answered; a head a byte a second closed at its limit; 16 slow
+  heads from 4 addresses (Linux only: 127.0.0.2-5), the oldest closed, a
+  session's request answered; create with a relative path, a file's name or
+  `..`: 400; `hvweb password WORD` and a password of 7: refused; `hvweb off`
+  takes the forward away (QEMU).

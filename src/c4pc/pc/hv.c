@@ -890,6 +890,9 @@ static int view_id, view_x, view_y, view_w, view_h; static u32 view_frames;
 enum { NVIEW = 4 };
 static tview tviews[NVIEW];
 static u8 *sbuf; static u32 sbuf_len;
+/* SCREEN's memory: none is no screen (-1), never c4pc's end (xmalloc's) */
+static void *screen_alloc(size_t n) { return calloc(1, n); }
+static void screen_free(void *p) { free(p); }
 static u32 screen_last_us, screen_max_us;
 static int guest_pixels(gui *g, int id, int x, int y, int w, int h, const u32 **px, int *pw, int *ph) {
   if (!ctl || g != ctl->gui || id <= 0 || id >= HV_MAX) return -1;
@@ -1434,7 +1437,7 @@ static i32 command(machine *m, i32 c) {
       u32 frame, n, c0, pr, ev, fl;
       if (slot >= NVIEW || (a[1] & ~0x1ff) || id < 0 || id >= HV_MAX || a[3] < T_HEAD || a[3] > (4 << 20)) return -1;
       tview *tv = &tviews[slot];
-      if (a[1] & 0x100) { if (tv->last) xfree(tv->last); tv->last = 0; tv->id = -1; }
+      if (a[1] & 0x100) { if (tv->last) screen_free(tv->last); tv->last = 0; tv->id = -1; }
       if (id == 0) {
         if (!ctl->gui) return -1;
         px = gui_front(ctl->gui, &w, &h);
@@ -1449,8 +1452,12 @@ static i32 command(machine *m, i32 c) {
       }
       if (!px || w <= 0 || h <= 0) return -1;
       double t0 = plat_now_us();
-      if (sbuf_len < (u32)a[3]) { if (sbuf) xfree(sbuf); sbuf = xmalloc((size_t)a[3]); sbuf_len = (u32)a[3]; }
-      n = tiles_pack(tv, id, px, w, h, text, frame, sbuf, (u32)a[3], xmalloc, xfree);
+      if (sbuf_len < (u32)a[3]) {
+        if (sbuf) screen_free(sbuf);
+        sbuf_len = (sbuf = screen_alloc((size_t)a[3])) ? (u32)a[3] : 0;
+        if (!sbuf) return -1;
+      }
+      n = tiles_pack(tv, id, px, w, h, text, frame, sbuf, (u32)a[3], screen_alloc, screen_free);
       screen_last_us = (u32)(plat_now_us() - t0);
       if (screen_last_us > screen_max_us) screen_max_us = screen_last_us;
       if (!n) return -1;

@@ -121,13 +121,14 @@ static int t_differs(const tview *v, const unsigned *cur, int x, int y, int tw, 
 /* viewer V's message for screen ID (CUR, W x H; TEXT: a text screen drawn
  * as pixels; FRAME its count) into OUT, MAX bytes (T_HEAD at least): its
  * length, or 0 if no room or no memory. ALLOC and FREE are the caller's
- * (xmalloc in c4pc, malloc on Linux) */
+ * (c4pc's may fail: no memory is no screen, never fatal) */
 static unsigned tiles_pack(tview *v, int id, const unsigned *cur, int w, int h, int text, unsigned frame,
                            unsigned char *out, unsigned max, void *(*alloc)(size_t), void (*release)(void *)) {
   unsigned char tb[T_MAXBYTES];
   unsigned pos = T_HEAD, nt, k, t, n = 0;
   int flags = text ? T_TEXT : 0, ntx, nty;
-  if (max < T_HEAD || w <= 0 || h <= 0 || w > 4096 || h > 4096) return 0;
+  /* 2560 x 1600 at most: 16 MB a viewer, of four (a guest's 4096 x 4096 would ask 256 MB) */
+  if (max < T_HEAD || w <= 0 || h <= 0 || w > 2560 || h > 1600) return 0;
   if (!v->last || v->id != id || v->w != w || v->h != h) {
     if (v->last) release(v->last);
     if (!(v->last = (unsigned *)alloc((size_t)w * (size_t)h * 4))) { v->w = v->h = 0; return 0; }

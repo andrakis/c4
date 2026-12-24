@@ -17,7 +17,7 @@
 # session; a new password (hvweb password) ends every session and the old
 # one no longer works; hvweb allow refuses an address not in its lines.
 # Prints "  ok    ..." and "  FAIL  ..." lines; exit 1 on a failure.
-import http.client, os, re, subprocess, sys, time, urllib.parse
+import http.client, os, re, socket, subprocess, sys, time, urllib.parse
 
 mode = sys.argv[1]
 fail = 0
@@ -144,6 +144,68 @@ check(s == 401, "... and the session has ended (%d)" % s)
 s, h, b = login(p1, origin=me)
 c2 = tok(h)
 check(s == 302 and c2, "logged in again, from its own page's Origin (%d)" % s)
+
+# a head that cannot fit with its body: 413 at once, not a wait (review 9)
+def raw(data, src=None, wait=5):
+    s = socket.socket()
+    s.settimeout(wait)
+    if src: s.bind((src, 0))
+    s.connect((HOST, URLPORT))
+    if data: s.sendall(data)
+    return s
+def answer_of(s):
+    b = b""
+    try:
+        while True:
+            d = s.recv(4096)
+            if not d: break
+            b = b + d
+    except OSError: pass
+    s.close()
+    return b.decode("latin-1")
+t0 = time.time()
+a = answer_of(raw(b"POST /login HTTP/1.0\r\nContent-Length: 2048\r\nX-Pad: " + b"a" * 7800 + b"\r\n\r\n"))
+check(a.startswith("HTTP/1.0 413"), "a head of 7.8 KB with a body of 2 KB: 413 at once (%s, %.1f s)" % (a.split("\r\n")[0], time.time() - t0))
+
+# slow heads (review 2): 4 an address; a session's request still answered
+slow = [raw(b"GET / HTTP/1.0\r\nX-A: ") for k in range(3)]
+time.sleep(0.5)
+s, h, b = req("GET", "/api/session", cookie=c2)
+check(s == 200, "3 heads coming slowly from here: a session's request still answered (%d)" % s)
+slow.append(raw(b"GET / HTTP/1.0\r\nX-A: "))
+time.sleep(0.5)
+a = answer_of(raw(b"GET /login HTTP/1.0\r\n\r\n"))
+check(a.startswith("HTTP/1.0 503"), "a 5th from the same address while 4 heads come: 503 (%s)" % a.split("\r\n")[0])
+for x in slow: x.close()
+# a head that never ends: closed when its time is up, however often a byte comes
+HEAD_S = 3 if mode == "host" else 10
+d = raw(b"GET / HTTP/1.0\r\n", wait=1)
+t0 = time.time(); shut = None
+while time.time() - t0 < HEAD_S + 8:
+    try:
+        d.sendall(b"X")
+        if d.recv(4096) == b"": shut = time.time() - t0; break
+    except socket.timeout: pass
+    except OSError: shut = time.time() - t0; break
+d.close()
+check(shut is not None and shut < HEAD_S + 3, "a byte a second, the head never whole: closed after %s s (its limit %d s)" % ("%.1f" % shut if shut else "never", HEAD_S))
+if mode == "host":
+    # from 4 more addresses, 4 heads each: the oldest closed for the newest,
+    # and 3 connections kept for whole requests
+    many = []
+    for n in range(2, 6):
+        for k in range(4): many.append(raw(b"GET / HTTP/1.0\r\nX-A: ", src="127.0.0.%d" % n)); time.sleep(0.05)
+    time.sleep(0.5)
+    s, h, b = req("GET", "/api/session", cookie=c2)
+    check(s == 200, "16 slow heads from 4 addresses: a session's request still answered (%d)" % s)
+    gone = 0
+    for x in many[:3]:
+        x.settimeout(1)
+        try: gone = gone + (x.recv(10) == b"")
+        except OSError: gone = gone + 1
+    check(gone == 3, "... the oldest heads closed for the newer (%d of the first 3)" % gone)
+    for x in many: x.close()
+time.sleep(0.5)
 
 # a new password: every session ends
 step("a")

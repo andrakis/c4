@@ -1518,7 +1518,8 @@ static void web_line(struct machines *t, char *out) {
         c[n] = 0; p = c;
         while (*p) { if (!memcmp(p, "port ", 5)) port = (int)num_of(p + 5); while (*p && *p != 10) ++p; if (*p) ++p; }
     }
-    if (uslurp("/tmp/hvweb.pid", a, sizeof a - 1) <= 0) { ui_cpy(out, "off (hvweb on, at its console, turns it on)"); return; }
+    // (root's folder: Machines, as root, reads it; a pid file is not proof it runs)
+    if (uslurp("/etc/hvweb/hvweb.pid", a, sizeof a - 1) <= 0) { ui_cpy(out, "off (hvweb on, at its console, turns it on)"); return; }
     // bridged: the control machine's own address; in NAT the PC's (its forward)
     m = t->nmode + CTL * 64;
     p = !memcmp(m, "bridge ", 7) ? m + 7 : nic0;

@@ -4303,15 +4303,36 @@ $(C4OR1K_SET)/full.blob: $(C4OR1K_SRC)/tools/mkbootfs.js $(C4OR1K_ETC) $(C4PC_SR
 		$(C4OR1K_SYSROOT)/or1k/basefs.json $(C4OR1K_SYSROOT)/or1k/basefs
 	node $(C4OR1K_SRC)/tools/mkbootfs.js --packed $(C4OR1K_ADD) $(C4OR1K_SET)/full.idx $(C4OR1K_SET)/full.blob.new \
 		$(C4OR1K_SYSROOT)/or1k/basefs.json $(C4OR1K_SYSROOT)/or1k/basefs $(C4OR1K_SYSROOT)/fs.json $(C4OR1K_SYSROOT)/fs
-	bunzip2 -c $(C4OR1K_SYSROOT)/or1k/vmlinux.bin.bz2 | gzip -9n > $(C4OR1K_SET)/vmlinux.gz
 	cp $(C4PC_SRC)/or1k-NOTICE.txt $(C4OR1K_SET)/NOTICE
 	@# what is not ours to give is not in it (andrakis/c4-or1k-sysroot's README)
 	@! strings $(C4OR1K_SET)/full.idx | grep -q -x -e frontier -e monkey || { echo "$@: frontier or monkey in the set"; exit 1; }
 	mv $(C4OR1K_SET)/full.blob.new $@
 	@du -sk $(C4OR1K_SET) | awk '{ printf "or1k-set: %d MB on the disc\n", $$1 / 1024 }'
-or1k-set: $(C4OR1K_SET)/full.blob
+# The set's kernel: jor1k's (the sysroot's vmlinux.bin.bz2), or with
+# C4OR1K_KERNEL=FILE a vmlinux.bin of our own, such as or1k-kernel's
+# (src/c4pc/or1k/kernel). .c4pc/or1k-kernel.txt names the one in the set, so
+# a change of choice remakes it
+C4OR1K_KERNEL ?=
+C4OR1K_KERNEL_SRC = $(or $(C4OR1K_KERNEL),$(C4OR1K_SYSROOT)/or1k/vmlinux.bin.bz2)
+$(shell mkdir -p .c4pc; [ "$$(cat .c4pc/or1k-kernel.txt 2>/dev/null)" = "$(C4OR1K_KERNEL_SRC)" ] || echo "$(C4OR1K_KERNEL_SRC)" > .c4pc/or1k-kernel.txt)
+$(C4OR1K_SET)/vmlinux.gz: $(C4OR1K_SET)/full.blob .c4pc/or1k-kernel.txt $(wildcard $(C4OR1K_KERNEL_SRC))
+	@test -f $(C4OR1K_KERNEL_SRC) || { echo "$@: no $(C4OR1K_KERNEL_SRC)"; exit 1; }
+	case $(C4OR1K_KERNEL_SRC) in *.bz2) bunzip2 -c $(C4OR1K_KERNEL_SRC) ;; *) cat $(C4OR1K_KERNEL_SRC) ;; esac | gzip -9n > $@.new
+	mv $@.new $@
+	@echo "or1k-set: its kernel is $(C4OR1K_KERNEL_SRC)"
+or1k-set: $(C4OR1K_SET)/full.blob $(C4OR1K_SET)/vmlinux.gz
 PHONY += or1k-set
-C4PC_OR1K_DEP = $(if $(wildcard $(C4OR1K_SYSROOT)/fs.json),$(C4OR1K_SET)/full.blob)
+C4PC_OR1K_DEP = $(if $(wildcard $(C4OR1K_SYSROOT)/fs.json),$(C4OR1K_SET)/full.blob $(C4OR1K_SET)/vmlinux.gz)
+# Linux 5.8 for the guests, by jor1k's 2020 recipe (src/c4pc/or1k/kernel/README.md):
+# kernel.org's tarball and the or1k-linux-musl gcc 4.9.1 toolchain, from outside
+# the tree. About 4 minutes, and 1.7 GB while it builds (in $TMPDIR)
+OR1K_LINUX_TAR ?= ../or1k-dl/linux-5.8.tar.xz
+OR1K_TOOLCHAIN ?= ../or1k-dl/or1k-gcc-musl-4.9.1.tbz
+OR1K_KERNEL_FILES := $(filter-out %/README.md,$(wildcard $(C4PC_SRC)/or1k/kernel/*))
+.c4pc/or1kkernel/vmlinux.bin: $(OR1K_KERNEL_FILES)
+	bash $(C4PC_SRC)/or1k/kernel/build.sh $(OR1K_LINUX_TAR) $(OR1K_TOOLCHAIN) .c4pc/or1kkernel
+or1k-kernel: .c4pc/or1kkernel/vmlinux.bin
+PHONY += or1k-kernel
 c4pc.iso: c4pc.elf c4pc64.elf .c4pc/diskz.tar .c4pc/kernel/c4ix32.c4r $(C4PC_IMAGES_DEP) $(C4PC_SRC)/pc/grub.cfg tools/mkpkg.py $(wildcard pkgs/*.txt) \
           .c4pc/grub/c4pc-core.img $(C4PC_SRC)/pc/grub-disk.cfg $(C4PC_ISO64) .c4pc/c4dos.tar \
           c4ke.c4r c4dos-clock.c4r .c4pc/c4ke64.tar .c4pc/c4dos64.tar $(C4PC_OR1K_DEP) | c4ix-pkgs
@@ -4401,7 +4422,7 @@ PHONY += test-c4pc-net
 # Linux on OpenRISC 1000 as c4pc's guest (plan B, pc/hvor1k.c): in QEMU
 # with KVM, the plan's milestones (OR1K_STEPS: b1 ...; all by default)
 test-c4pc-or1k: c4pc.elf c4pc64.elf src/c4or1k/images/bootfs.idx src/c4or1k/images/bootfs.blob .c4pc/disk.tar .c4pc/kernel/c4ix32.c4r or1k-set
-	VMLINUX=$(VMLINUX) bash $(C4PC_SRC)/test-c4pc-or1k.sh $(OR1K_STEPS)
+	VMLINUX=$(or $(C4OR1K_KERNEL),$(VMLINUX)) bash $(C4PC_SRC)/test-c4pc-or1k.sh $(OR1K_STEPS)
 PHONY += test-c4pc-or1k
 # Dropbear on C4IX (docs/c4ix-ssh.md, S0): tools/db-build.sh's dropbearmulti,
 # dbkat and dbbench at 32 and 64 bits; dbkat's known answers and an ed25519

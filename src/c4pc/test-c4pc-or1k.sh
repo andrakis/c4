@@ -27,7 +27,9 @@
 # Each step drives the serial line with or1k-expect.py: it waits for the
 # shell's prompt, types a command at each one, and says when the first came.
 #   QEMU=path    qemu-system-x86_64 (default: on PATH, or ~/opt/pctools/bin)
-#   VMLINUX=...  the kernel (the Makefile's: ../jorconsole/jor1k-sysroot/or1k/vmlinux.bin)
+#   VMLINUX=...  b1's kernel (the Makefile's: ../jorconsole/jor1k-sysroot/or1k/vmlinux.bin,
+#                or its C4OR1K_KERNEL); b2-b7's is the or1k set's. uname -a must
+#                say the version each kernel's own banner gives
 set -u
 . src/c4pc/skip.sh
 W=.c4pc/or1k
@@ -41,6 +43,9 @@ IDX=src/c4or1k/images/bootfs.idx BLOB=src/c4or1k/images/bootfs.blob
 [ -x "$Q" ] && [ -w /dev/kvm ] || skip_all "Linux on OpenRISC in QEMU (no qemu-system-x86_64 with KVM)"
 [ -f "$VMLINUX" ] && [ -f $IDX ] || skip_all "Linux on OpenRISC (no $VMLINUX: ~/git/jorconsole)"
 STEPS=${*:-b1 b2 b3 b4 b5 b6 b7}
+# a kernel's release, from its "Linux version R (...)" banner (FILE, or stdin)
+kver () { strings -a "$@" | sed -n 's/^Linux version \([^ ]*\) .*/\1/p' | head -1; }
+KVER=$(kver $VMLINUX)
 X=src/c4pc/or1k-expect.py
 PROMPT='[#$] $'
 
@@ -61,7 +66,7 @@ b1 () {
     t=$(sed -n 's/^\[expect\] first prompt after \([0-9.]*\) s.*/\1/p' $log)
     [ $st = 0 ] && ok "$e: the shell's prompt on COM1 after ${t:-?} s (QEMU's start included; the plan: 4 to 6 s)" ||
       { bad "$e: no shell (or1k-expect.py: $(grep -a '\[expect\]' $log | tail -1))"; tail -5 $log | sed 's/^/        /'; continue; }
-    grep -aq 'Linux openrisc 4.1.0' $log && ok "$e: uname -a says Linux openrisc 4.1.0" || bad "$e: uname -a"
+    grep -aqF "Linux openrisc $KVER " $log && ok "$e: uname -a says Linux openrisc $KVER" || bad "$e: uname -a (not Linux openrisc $KVER)"
     grep -aq '^B1-42' $log && ok "$e: the shell runs a command (B1-42)" || bad "$e: echo B1-\$((6*7))"
     awk -v t="${t:-99}" 'BEGIN { exit !(t < 10) }' && ok "$e: under 10 s to the prompt" || bad "$e: ${t:-?} s to the prompt (10 at most)"
   done
@@ -79,6 +84,7 @@ b2 () {
   # a CD of the C4PC disc's /boot/or1k alone (make or1k-set; c4pc.iso has it too)
   [ -f .c4pc/or1kset/boot/or1k/full.blob ] || { bad "b2: no .c4pc/or1kset (make or1k-set)"; return; }
   rm -rf $W/cd && mkdir -p $W/cd/boot && cp -r .c4pc/or1kset/boot/or1k $W/cd/boot/
+  SVER=$(zcat .c4pc/or1kset/boot/or1k/vmlinux.gz | kver)
   xorrisofs -quiet -R -V C4PC -o $W/or1k-cd.iso $W/cd 2> /dev/null || { bad "b2: the CD was not made"; return; }
   local e smp
   for run in "c4pc.elf 4" "c4pc.elf 1" "c4pc64.elf 4"; do
@@ -111,7 +117,7 @@ b2 () {
     local where="its own processor"; [ $smp = 1 ] && where="in turns with VM 0"
     local s=$(secs $t.t0 $t.t1)
     ok "$e, $smp processors: vm up to l1's shell in $s s ($where; the plan: $([ $smp = 1 ] && echo 10 to 15 || echo 5 to 8) s)"
-    grep -aq 'vm1 l1: Linux openrisc 4.1.0' $t.txt && ok "$e: vm send l1 uname -a: Linux openrisc" || bad "$e: uname -a"
+    grep -aqF "vm1 l1: Linux openrisc $SVER " $t.txt && ok "$e: vm send l1 uname -a: Linux openrisc $SVER" || bad "$e: uname -a (not Linux openrisc $SVER)"
     local ci=$(grep -a -m1 'vm1 l1: cpu[[:space:]]*: ' $t.txt | sed 's/^vm1 l1: cpu[[:space:]]*: //')
     case "$ci" in OpenRISC*) ok "$e: /proc/cpuinfo's cpu: $ci";; *) bad "$e: /proc/cpuinfo's cpu: '$ci'";; esac
     [ "$(grep -ac 'vm1 l1 halted' $t.txt)" -ge 2 ] && grep -aq 'vm1 l1: again-AB' $t.txt && ok "$e: stopped, up again, and it answers" ||

@@ -1,0 +1,68 @@
+# Linux for Linux-on-OpenRISC guests
+
+c4pc's Linux guests (pc/hvor1k.c) and c4or1k (src/c4or1k) run jor1k's
+machine. This folder builds that machine's kernel ourselves, from named
+sources, so that what ships comes with its source.
+
+## What it is
+
+Mainline Linux **5.8**, built by **jor1k's own 2020 recipe**: the `linux`
+target of the Makefile in jor1k's `or1k-toolchain` (s-macke/jor1k-toolchain,
+August 2020). The recipe's steps, in order:
+
+1. `make ARCH=openrisc defconfig`
+2. Four seds: the touchscreen and RTC drivers lose `depends on ARCH_LPC32XX`
+   (`#`); HZ_100's default HZ becomes 50; random.c's `random:` notices are
+   commented out.
+3. Copy in three files from this folder: `CONFIG_LINUX` as `.config`,
+   `or1ksim.dts` as `arch/openrisc/boot/dts`, and `opencores-kbd.c` as
+   `drivers/input/keyboard`.
+4. Apply `dummy_sound.diff` and `move_protection_fault_new2.patch`, restore
+   `mm/fault.c`, then apply `linux-ptrace-peekuser.diff` and
+   `linux-ptrace-headers.diff`.
+5. Build: `make ARCH=openrisc CROSS_COMPILE=or1k-linux-musl-`, then
+   `objcopy -O binary vmlinux vmlinux.bin`.
+
+The seven files here are the recipe's own, unchanged. `build.sh` runs the
+steps.
+
+| | |
+|---|---|
+| Source | `linux-5.8.tar.xz` from https://cdn.kernel.org/pub/linux/kernel/v5.x/, sha256 in `SHA256SUMS` (it matches kernel.org's sha256sums.asc) |
+| Compiler | the or1k-linux-musl gcc 4.9.1 toolchain the guests' programs were built with (gcc 4.9.1, GNU ld 2.25) |
+| Version | `Linux version 5.8.0 (c4pc@c4pc) (or1k-linux-musl-gcc (GCC) 4.9.1, GNU ld (GNU Binutils) 2.25) #1 Sun Aug 2 14:19:28 PDT 2020` |
+
+The build's user, host and time are fixed, so two builds give the same bytes.
+Built twice on Debian 13 (penguin), vmlinux.bin's sha256 was
+`5ffa32f944b1da6252f1e7dc91d9a100a48dc844d21fe021fbf4eed84f221065` both times.
+
+It boots on c4or1k to the shell in 2.6 s (natively, 64-bit host). It passes
+every step of test-c4pc-or1k (b1-b7). Its filesystems are jor1k's earlier
+kernel's, less FUSE, which this config does not build.
+
+Its device tree is built in (`OPENRISC_BUILTIN_DTB="or1ksim"`):
+- RAM is `0x01F00000`. c4or1k's boot.c patches that cell to the machine's
+  memory size.
+- Devices are at jor1k's addresses.
+- The command line puts the root on 9p over virtio, and the console on the
+  UART at 0x90000000.
+
+## Building
+
+```
+bash src/c4pc/or1k/kernel/build.sh linux-5.8.tar.xz or1k-gcc-musl-4.9.1.tbz OUT
+make or1k-kernel        # the same, into .c4pc/or1kkernel (OR1K_LINUX_TAR, OR1K_TOOLCHAIN)
+```
+
+The build takes about 4 minutes on 3 processors, and its tree needs about
+1.7 GB.
+
+To use the result:
+- `make or1k-set C4OR1K_KERNEL=.c4pc/or1kkernel/vmlinux.bin` puts it in the
+  guests' file set, in place of jor1k's kernel.
+- `make test-c4pc-or1k C4OR1K_KERNEL=...` tests with it.
+
+## Licence
+
+Linux, and every file here except this README and build.sh, is GPL-2.0.
+opencores-kbd.c is GPL-2.0-or-later.

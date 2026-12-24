@@ -716,7 +716,16 @@ vfsload.c4r: $(LC64_BIN) $(C4LC_LISP) $(BIN_D)/vfsload.c $(U0)
 	@rm -f .vfsload_pp.c
 
 C4DOS_BUILD_DISK := c4dos-build
-$(C4DOS_BUILD_DISK): c4dos-clock.c4r dostar.c4r cpp.c4r c4cc.c4r c4ke-src.tar dosload.c4r \
+# The floppy is made by its file c4dos.dir, written last, not by the
+# directory: a directory's time moves only when a name comes or goes (cp
+# onto the files already there left it as it was, so the recipe ran again
+# in every make that reached it), and c4-lock's copy of the tree back from
+# another machine sets it to the time of the copy. .c4pc/c4dos64.tar, and
+# with it the packages and the ISO, was then made again by the next make
+# here (test-pi's, by .c4pc/pi/root.img). A copy keeps a file's time.
+C4DOS_BUILD_STAMP := $(C4DOS_BUILD_DISK)/c4dos.dir
+$(C4DOS_BUILD_DISK): $(C4DOS_BUILD_STAMP)
+$(C4DOS_BUILD_STAMP): c4dos-clock.c4r dostar.c4r cpp.c4r c4cc.c4r c4ke-src.tar dosload.c4r \
                      tools-src.tar $(SRCS)/c4dos/fs/LADDER.BAT \
                      $(INIT) $(C4SH) $(VFS) $(SRCS)/c4dos/fs/BUILD.BAT \
                      $(C4KE_BIN) $(C4R_TOP) $(BENCHS) vfsload.c4r \
@@ -4299,7 +4308,7 @@ C4KE64_SRC := c4.c c4m.c load-c4r.c $(SRCS)/c4cc/c4cc.c $(SRCS)/c4ke/c4ke.c \
 	tar --format=ustar -C .c4pc/c4ke64 -cf .c4pc/c4ke64-raw.tar .
 	python3 $(C4PC_SRC)/pc/packdisk.py .c4pc/c4ke64-raw.tar $@
 	rm -rf .c4pc/c4ke64 .c4pc/c4ke64-raw.tar
-.c4pc/c4dos64.tar: $(C4DOS_BUILD_DISK) $(C4PC_SRC)/pc/packdisk.py
+.c4pc/c4dos64.tar: $(C4DOS_BUILD_STAMP) $(C4PC_SRC)/pc/packdisk.py
 	mkdir -p .c4pc
 	tar --format=ustar -C $(C4DOS_BUILD_DISK) -cf .c4pc/c4dos64-raw.tar .
 	python3 $(C4PC_SRC)/pc/packdisk.py .c4pc/c4dos64-raw.tar $@

@@ -5226,6 +5226,35 @@ test-c4lc-uint: c4sp $(LC32_BIN) $(LC64_BIN) c4m c4m32 c4th
 	@echo "test-c4lc-uint: OK"
 PHONY += test-c4lc-uint
 
+# __STDC__ and __STDC_VERSION__ (src/tests/c4lc_stdc.c, c4lc-design
+# 14.32): 1 and 199901L, as gcc -std=c99 says, from the Lisp c4lc, lc64,
+# lc32 and c4fc; zconf.h's test keeps const. And a call to a function
+# declared nowhere (c4lc_undecl.c): c4lc refuses it by name, c4fc as
+# a function called but never defined.
+test-c4lc-stdc: c4sp $(LC32_BIN) $(LC64_BIN) c4m c4m32 c4th
+	@./c4sp src/c4sp/lisp/c4lc.lisp -P $(TESTS)/c4lc_stdc.c .stdc_i.c4r > /dev/null && \
+	  ./c4m load-c4r.c -- .stdc_i.c4r < /dev/null | cmp - src/c4sp/tests/expected/c4lc-stdc.txt && \
+	  $(call lc64,) -P $(TESTS)/c4lc_stdc.c .stdc64.c4r > /dev/null && \
+	  ./c4m load-c4r.c -- .stdc64.c4r < /dev/null | cmp - src/c4sp/tests/expected/c4lc-stdc.txt && \
+	  $(call lc32,) -P $(TESTS)/c4lc_stdc.c .stdc32.c4r > /dev/null && \
+	  ./c4m32 load-c4r.c -- .stdc32.c4r < /dev/null | cmp - src/c4sp/tests/expected/c4lc-stdc.txt && \
+	  ./c4th $(C4FC_ALL) -e ": GO C4FC-INIT -P S\" .stdc_fc.c4r\" -o S\" $(TESTS)/c4lc_stdc.c\" C4FC ; GO" > /dev/null 2>&1 && \
+	  ./c4m load-c4r.c -- .stdc_fc.c4r < /dev/null | cmp - src/c4sp/tests/expected/c4lc-stdc.txt || \
+	  { echo "test-c4lc-stdc: FAILED: the predefines"; exit 1; }
+	@echo "  stdc ok, gcc -std=c99's answers: c4lc, lc64, lc32, c4fc"
+	@for c in "./c4sp src/c4sp/lisp/c4lc.lisp" "$(call lc64,)" "$(call lc32,)"; do \
+	  if $$c $(TESTS)/c4lc_undecl.c .undecl.c4r > .undecl.txt 2>&1; then \
+	    echo "test-c4lc-stdc: '$$c' compiled a call to an undeclared function"; exit 1; fi; \
+	  grep -q "undefined identifier: not_declared_anywhere" .undecl.txt || \
+	    { echo "test-c4lc-stdc: '$$c' refused it without its name:"; cat .undecl.txt; exit 1; }; done
+	@./c4th $(C4FC_ALL) -e ": GO S\" .undecl.c4r\" -o S\" $(TESTS)/c4lc_undecl.c\" C4FC ; GO" > .undecl.txt 2>&1; \
+	  grep -q "c4fc: a function was called but never defined" .undecl.txt || \
+	  { echo "test-c4lc-stdc: c4fc did not refuse the undeclared call:"; cat .undecl.txt; exit 1; }
+	@echo "  undeclared call refused: c4lc, lc64, lc32 (by name), c4fc"
+	@rm -f .stdc_i.c4r .stdc64.c4r .stdc32.c4r .stdc_fc.c4r .undecl.c4r .undecl.txt
+	@echo "test-c4lc-stdc: OK"
+PHONY += test-c4lc-stdc
+
 # variable-length arrays and wide strings (src/tests/c4lc_vla.c and
 # c4lc_wstr.c, c4lc-design 14.28): a VLA's size worked out when it is
 # declared, its sizeof, its words given back when its block ends or its

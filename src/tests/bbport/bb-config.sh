@@ -115,6 +115,10 @@ sed -i 's/^CONFIG_LAST_ID=.*/CONFIG_LAST_ID=60000/; s/^CONFIG_FIRST_SYSTEM_ID=.*
 # the default GNU/Linux
 sed -i 's/^CONFIG_UNAME_OSNAME=.*/CONFIG_UNAME_OSNAME="C4IX"/' .config
 settle
+# large files (plan-2gb A4): libc's off_t is 64 bits at either word, and
+# Busybox without LFS takes it for 32 at 32 bits (libbb.h's check)
+on LFS
+settle
 if [ "${MMU:-}" = 1 ]; then
   off NOMMU
   settle

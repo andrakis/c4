@@ -101,7 +101,16 @@ typedef unsigned long size_t;
 #endif
 typedef long ptrdiff_t;
 typedef long ssize_t;
+// a file's size and place: 64 bits at either word (plan-2gb A4), two words
+// at 32 bits, so that a disk's file past 2 GB (c4pc's kernels have
+// C4IX_LFS) is seen whole; libjs's kernel, without it, answers to 2 GB
+#if defined(__c4_word__) && __c4_word__ == 8
 typedef long off_t;
+#else
+typedef long long off_t;
+#endif
+typedef off_t off64_t;
+typedef off_t loff_t;
 typedef int pid_t;
 typedef int mode_t;
 typedef long time_t;
@@ -748,7 +757,7 @@ int   getline(char **line, int *cap, FILE *f);
 int   getdelim(char **line, int *cap, int delim, FILE *f);
 long  ftell(FILE *f);
 int   fseek(FILE *f, long off, int whence);
-off_t ftello(FILE *f);          // ftell and fseek: an off_t is a word, as a long is
+off_t ftello(FILE *f);          // ftell and fseek with an off_t: past 2 GB too (ftell's long says -1 there)
 int   fseeko(FILE *f, off_t off, int whence);
 void  rewind(FILE *f);
 int   sscanf(char *s, char *fmt, ...);

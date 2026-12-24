@@ -17,6 +17,9 @@
 # indirect blocks reach at 4 KB: a triple indirect one), and past its end
 # at 5200 MB; the disk mounted again, all of it read back; then the
 # host's e2fsck finds the disk clean and debugfs gives the size C4IX said.
+# Busybox (plan-2gb A4: libc's off_t 64 bits at either word, CONFIG_LFS)
+# says the same: ls -l and stat -c %s the size, head -c and tail -c (a seek
+# from the end) its first and last bytes.
 set -u
 W=.c4pc/lfs
 IMAGES=${LFS_IMAGES:-src/c4bb/images}
@@ -40,7 +43,7 @@ f = open(sys.argv[1], "wb")
 f.write(b"START")
 f.seek(3072 << 20); f.write(b"MARK3G")
 f.seek(5119 << 20); f.write(b"LAST")
-f.truncate(5120 << 20)
+f.seek((5120 << 20) - 4); f.write(b"END4")
 ' $W/src/big
 mke2fs -q -t ext2 -b 4096 -d $W/src $W/disk0.img 6G
 
@@ -56,6 +59,11 @@ session () {
     echo "$p $f back 2048 1"
     echo "$p $f back 4096 1"
     if [ $kind = lfs ]; then
+      local bb=/usr/busybox/bin
+      echo "echo == busybox"
+      echo "$bb/ls -l $f"
+      echo "$bb/stat -c 'stat %s' $f"
+      echo "$bb/hush -c 'echo head \$($bb/head -c 5 $f); echo tail \$($bb/tail -c 4 $f)'"
       echo "$p $f write 2500 W2500"
       echo "$p $f write 4300 W4300"
       echo "$p $f write 5200 PAST"
@@ -84,6 +92,8 @@ run () {   # run NAME BITS KIND KERNEL
     timeout 600 ./c4pc-host64w -m 64 -d $D64 --disk $W/$n.img $k < $W/$n.in > $o 2>&1
   fi
   grep -aE '^(size|read|wrote|at|refused|== again)' $o | tr -d '\r' > $W/$n.got
+  # Busybox's lines: ls -l's size, stat's, head's and tail's
+  awk '/== busybox/ { b = 1; next } b && $NF == "/mnt/a/big" && NF >= 9 { print "ls", $5 } b && /^(stat|head|tail) / { print; if ($1 == "tail") b = 0 }' $o | tr -d '\r' > $W/$n.bb
 }
 want_lfs () {
   printf '%s\n' "size 1 40000000" "read 0 START" "read 3072 MARK3G" "read 5119 LAST" \
@@ -103,6 +113,12 @@ check () {   # check NAME BITS: the answers, then the host's look at the disk
     echo "  ok    ($bits-bit) lfs: e2fsck finds the disk clean after"
   else
     echo "  FAIL  ($bits-bit) lfs: e2fsck: $(grep -vE '^(e2fsck|Pass )' $W/$n.fsck | head -3 | tr '\n' ' ')"
+    fail=1
+  fi
+  if printf '%s\n' "ls 5368709120" "stat 5368709120" "head START" "tail END4" | cmp -s - $W/$n.bb; then
+    echo "  ok    ($bits-bit) lfs: Busybox's ls -l, stat, head -c and tail -c see the 5 GB file whole"
+  else
+    echo "  FAIL  ($bits-bit) lfs: Busybox's view of the 5 GB file (ls, stat, head, tail): $(tr '\n' ' ' < $W/$n.bb)"
     fail=1
   fi
   local sz

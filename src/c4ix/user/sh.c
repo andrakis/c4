@@ -1292,7 +1292,7 @@ static void sh_waitall() {
 // To another filesystem -- a disk and the RAM, two disks -- the kernel
 // says EXDEV, and SRC is copied instead, a directory with all in it, and
 // removed once the copy is whole.
-enum { MV_XDEV = 18, MV_BUF = 131072, MV_SMALL = 8192 };   // EXDEV (libc.h)
+enum { MV_XDEV = 18, MV_BUF = 1048576, MV_MID = 131072, MV_SMALL = 8192 };   // EXDEV (libc.h)
 
 static char *mv_buf;
 static int mv_bufn;
@@ -1386,7 +1386,9 @@ static void mv_one(char *src, char *dst) {
     // another filesystem: a copy, then the original goes
     // 128 KB a call, one kernel step (plan-fastdisk D1); 8 KB with less free
     mv_bufn = MV_BUF;
-    if (!(mv_buf = (char *)ualloc(mv_bufn))) { mv_bufn = MV_SMALL; mv_buf = (char *)ualloc(mv_bufn); }
+    // 1 MB a call, as cp: each write is a commit of its own (about five disk commands)
+    if (!(mv_buf = (char *)ualloc(mv_bufn))) { mv_bufn = MV_MID; mv_buf = (char *)ualloc(mv_bufn); }
+    if (!mv_buf) { mv_bufn = MV_SMALL; mv_buf = (char *)ualloc(mv_bufn); }
     if (!mv_buf) { uprintf("mv: no memory to copy %s\n", src); return; }
     if (mv_copy(src, dst)) uprintf("mv: %s is on another disk and could not all be copied: left where it is\n", src);
     else if (sh_isdir(src)) { if (sh_rmtree(src, 1)) uprintf("mv: copied to %s, but %s could not all be removed\n", dst, src); else mv_bad = 0; }

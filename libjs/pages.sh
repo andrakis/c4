@@ -50,6 +50,13 @@
 # other file than the shareware's (the registered game's TILES*.ART, say)
 # stops this here.
 #
+# Publishing (libjs/README.md, "Publishing"): push the site first, then
+# the disks, then wait ten minutes and reload. The site boots C4IX from
+# the disks' own kernel (app.js KERNEL), so the disks' one push brings the
+# kernel with its programs. A site before 2026-12-24 read the kernel from
+# itself, so with the new disks first it booted the new programs on its old
+# kernel, which they do not run.
+#
 # The site repository is built by Jekyll (its _config.yml), which keeps
 # a file without front matter as it is, but:
 # - leaves out any name starting with . (the site has none: .gitignore
@@ -199,10 +206,10 @@ elif [ "${PAGES_DISKS_FRESH:-1}" != 0 ] && git rev-parse -q --verify HEAD >/dev/
     git checkout -q --orphan c4-disks-fresh
     msg "The c4m.js page's disks" '' | git commit -q -F -
     git branch -q -M "$b"
-    echo "libjs/pages.sh: committed $(git rev-parse --short HEAD) in $disks with no parent, $(du -sh --exclude=.git . | cut -f1); git -C $disks push --force to publish it"
+    echo "libjs/pages.sh: committed $(git rev-parse --short HEAD) in $disks with no parent, $(du -sh --exclude=.git . | cut -f1); git -C $disks push --force to publish it, after the site"
 else
     msg "The c4m.js page's disks" '' | git commit -q -F -
-    echo "libjs/pages.sh: committed $(git rev-parse --short HEAD) in $disks, $(du -sh --exclude=.git . | cut -f1); git -C $disks push to publish it"
+    echo "libjs/pages.sh: committed $(git rev-parse --short HEAD) in $disks, $(du -sh --exclude=.git . | cut -f1); git -C $disks push to publish it, after the site"
 fi
 drev=$(git rev-parse --short HEAD)
 cd "$repo"
@@ -214,4 +221,4 @@ fi
 msg 'c4: the c4m.js page' "
 Its disks: andrakis/c4-disks $drev.
 " | git commit -q -F - -- c4
-echo "libjs/pages.sh: committed $(git rev-parse --short HEAD) in $repo, $(du -sh c4 | cut -f1); git -C $repo push to publish it, after the disks"
+echo "libjs/pages.sh: committed $(git rev-parse --short HEAD) in $repo, $(du -sh c4 | cut -f1); git -C $repo push to publish it, then the disks (libjs/README.md, Publishing)"

@@ -898,6 +898,18 @@ with nothing shown). On one CPU, a spinner at -3 beside one at 0 gets
     file only when it is closed, so a save cut short leaves the last one.
     The registers are announced only by libjs (`C4I_C4MJS`), and `persist`
     does nothing on any other host.
+  - *Upgrades* (plan-pgup, 2026-12-24). The saved changes are laid over
+    whatever root archive the disk has. When it is not the one they were
+    saved on, the boot says `persist: system upgraded`, and names each
+    saved file at a path the new system ships (it wins) and each of its
+    files that a saved deletion deletes again. Which system they were
+    saved on is in the version stamp, `1:c4ix-persist.ver`
+    (`c4ix-persist 2`, `snap a|b`, `base ID`), which each save writes
+    once its tar is named. A boot whose walk finds nothing (a kernel
+    older than persist) saves nothing that boot. The root archive's id
+    is `DIGEST TARSIZE`; an archive that inflates to another size is a
+    stale copy, read but not kept under that id. The page's side of a
+    publish is in libjs/README.md, "Publishing".
   - *The shell* gained `rm` and `mv`, over the `uunlink` and `urename`
     syscalls that Files and the IDE already used.
   - *The boot script* (2026-12-10, docs/c4ix-ssh.md S3): `persist boot`

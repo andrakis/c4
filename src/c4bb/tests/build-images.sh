@@ -1072,10 +1072,13 @@ tar --format=ustar --sort=name --mtime=@$IMAGE_DATE --owner=0 --group=0 --numeri
 # Each one's id, which C4IX's persist keeps with its unpacked copy on
 # drive 1: a boot whose archive has the same id unpacks that copy, not this
 # (src/c4ix/user/persist.c); and its date, the image's, which vfsload gives
-# the kernel (the first archive's, so a --dev boot's too)
+# the kernel (the first archive's, so a --dev boot's too). The id is
+# "DIGEST TARSIZE": the tar's size, which persist checks against what the
+# archive inflates to, tells a stale copy a browser kept from the archive
+# the id names (plan-pgup)
 for a in c4ix-root; do
     echo $IMAGE_DATE > $DISK/$a.tgz.date
-    sha256sum $DISK/$a.tgz | cut -c1-16 > $DISK/$a.tgz.id
+    echo "$(sha256sum $DISK/$a.tgz | cut -c1-16) $(gzip -dc $DISK/$a.tgz | wc -c)" > $DISK/$a.tgz.id
 done
 # ... and /usr's sources, docs and top files as lazy files on the disk too
 # (c4ix.vfs.txt's usr/: hostdir(usr/)), as the games' and Busybox's are: the

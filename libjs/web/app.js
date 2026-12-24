@@ -63,6 +63,13 @@ const IMAGES = '../../src/c4bb/images';
 // page's own disks: here, unless the site keeps them elsewhere (site.js)
 const DISKS = (SITE.images || IMAGES).replace(/\/+$/, '');
 const LJIMAGES = (SITE.ljimages || '../images').replace(/\/+$/, '');
+// C4IX's and C4KE's kernels: on a site whose disks are elsewhere (GitHub
+// Pages, c4-disks), the boot disk's own copies, disk/c4ix.c4r and
+// disk/c4ke.c4r (build-images.sh copies them there), so that one push of
+// the disks brings the kernel and the programs it runs together: a new
+// disk's programs under the old site's kernel stopped at vfsload (an
+// opcode it did not have, plan-pgup). Here, the tree's, as they are built.
+const KERNEL = (tree, onDisk) => SITE.images ? `${DISKS}/disk/${onDisk}` : `${IMAGES}/${tree}`;
 // the network's relay, by default: the site's (site.js), else c4's own,
 // relay.jaithe.dev (websockproxy on helios, behind Cloudflare); '/relay'
 // is the page's own server's (serve.mjs passes it to a websockproxy)
@@ -73,8 +80,8 @@ const RELAY_DEFAULT = SITE.relay || 'wss://relay.jaithe.dev/';
 // the ladder system has `ladder` -- so Reset Files and
 // ?persist= touch the current system's alone (docs/grin-plan.md 3.8).
 const SYSTEMS = {
-  c4ix: { label: 'C4IX', image: `${IMAGES}/c4ix32.c4r`, disk: `${DISKS}/disk`, argv: ['c4ix32.c4r', '--desktop'], persist: 'c4ix', mmu: true },
-  c4ke: { label: 'C4KE', image: `${IMAGES}/c4ke32.c4r`, disk: `${DISKS}/disk`, argv: ['c4ke32.c4r'] },
+  c4ix: { label: 'C4IX', image: KERNEL('c4ix32.c4r', 'c4ix.c4r'), disk: `${DISKS}/disk`, argv: ['c4ix32.c4r', '--desktop'], persist: 'c4ix', mmu: true },
+  c4ke: { label: 'C4KE', image: KERNEL('c4ke32.c4r', 'c4ke.c4r'), disk: `${DISKS}/disk`, argv: ['c4ke32.c4r'] },
   // C4DOS on the page's own disk (build-images.sh, libjs/images/dos):
   // its AUTOEXEC.BAT starts grin, the graphical shell (docs/grin-plan.md),
   // whose File > Exit grin comes back to the prompt. The games are on it
@@ -171,7 +178,7 @@ const SYSTEMS = {
         argv: ['sw.c4r'], mhz: 400, mem: 128, persist: 'sw' },
   'sw-full': { label: 'Shadow Warrior, your files (bare machine)', image: `${DISKS}/games/sw.c4r`,
                disk: `${DISKS}/games`, argv: ['sw.c4r', '-home'], mhz: 400, mem: 192, persist: 'sw' },
-  'wolf3d-c4ix': { label: 'Wolfenstein 3D (C4IX, direct)', image: `${IMAGES}/c4ix32.c4r`, disk: `${DISKS}/disk`,
+  'wolf3d-c4ix': { label: 'Wolfenstein 3D (C4IX, direct)', image: KERNEL('c4ix32.c4r', 'c4ix.c4r'), disk: `${DISKS}/disk`,
                    argv: ['c4ix32.c4r', '-e', 'persist -d 60 &', '-e', 'wolf3d --direct'], persist: 'c4ix', mhz: 400, mmu: true },
   // Linux on OpenRISC 1000: jor1k's machine, not c4m's (../or1k.js), beside
   // C4IX for comparison; its sysroot (kernel and files) is served beside

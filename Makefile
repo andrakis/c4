@@ -3212,6 +3212,13 @@ PHONY += test-persist
 test-lazy-root: c4bb-images
 	node libjs/tests/test-lazy-root.mjs
 PHONY += test-lazy-root
+# test-pgup: saved files across a new system, as the page's visitors have
+# them when the page is published again (libjs/README.md, "Publishing"):
+# kept, the upgrade said with the files that replace the system's, the
+# version stamp, a stale root archive caught by its .id's tar size
+test-pgup: c4bb-images
+	node libjs/tests/test-pgup.mjs
+PHONY += test-pgup
 
 # test-libc-bare: libc's scanf, fseek and fread (src/c4ix/libc/tests/
 # scantest.c), printf's long longs (llprint.c) and qsort's order of equal

@@ -227,6 +227,13 @@ function start(msg) {
     };
   }
   if (netCard) { netCard.close(); netCard = null; }
+  // the machines' switch and its router, here on VM 0's thread (hvnet.js):
+  // made first, so VM 0's card is a port of its switch (its table)
+  if (msg.hv && msg.hv.control) {
+    if (hvNet) { hvNet.close(); hvNet = null; }
+    if (msg.hv.net && typeof BroadcastChannel !== 'undefined') hvNet = new HvNet(msg.hv.net.channel, msg.hv.net.relay || '', m => console.log(m));
+    if (hvNet && msg.net && msg.net.hv) msg.net = { ...msg.net, table: hvNet.table };
+  }
   if (msg.net && msg.net.relay && typeof WebSocket !== 'undefined') {
     netCard = relayCard(msg.net.relay, { log: m => console.log(m) });
     netCard.onwake = () => wake();
@@ -258,9 +265,7 @@ function start(msg) {
       disk: pc ? { sab: msg.hv.pcdisk.sab, sectors: msg.hv.pcdisk.sectors, client: pc } : null,
     });
     hvc.vm0Idle = () => Math.max(0, performance.now() - tRun - busyMs);
-    // the machines' switch and its router, here on VM 0's thread (hvnet.js)
-    if (hvNet) { hvNet.close(); hvNet = null; }
-    if (msg.hv.net && typeof BroadcastChannel !== 'undefined') hvc.net = hvNet = new HvNet(msg.hv.net.channel, msg.hv.net.relay || '', m => console.log(m));
+    if (hvNet) hvc.net = hvNet;
     postMessage({ type: 'hv-init', sab: hvc.sab });
     hv = hvc;
     // the page draws a guest's screen into VM 0's display (GUEST: Machines' view)

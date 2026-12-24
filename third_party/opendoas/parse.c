@@ -20,7 +20,7 @@
 
 #define YYPURE 0
 
-#line 19 "parse.y"
+#line 19 "third_party/opendoas/parse.y"
 #include "config.h"
 
 #include <sys/types.h>
@@ -77,7 +77,7 @@ arraylen(const char **arr)
 	return cnt;
 }
 
-#line 81 "parse.c"
+#line 81 "third_party/opendoas/parse.c"
 
 #if ! defined(YYSTYPE) && ! defined(YYSTYPE_IS_DECLARED)
 /* Default: YYSTYPE is the semantic value type. */
@@ -459,7 +459,7 @@ static YYINT  *yylexp = NULL;
 
 static YYINT  *yylexemes = NULL;
 #endif /* YYBTYACC */
-#line 196 "parse.y"
+#line 196 "third_party/opendoas/parse.y"
 
 void
 yyerror(const char *fmt, ...)
@@ -617,7 +617,7 @@ eof:
 		yyerror("input error reading config");
 	return 0;
 }
-#line 621 "parse.c"
+#line 621 "third_party/opendoas/parse.c"
 
 /* For use in generated program */
 #define yydepth (int)(yystack.s_mark - yystack.s_base)
@@ -1288,7 +1288,7 @@ yyreduce:
     switch (yyn)
     {
 case 5:
-#line 89 "parse.y"
+#line 89 "third_party/opendoas/parse.y"
 	{
 			struct rule *r;
 			r = calloc(1, sizeof(*r));
@@ -1312,36 +1312,36 @@ case 5:
 			}
 			rules[nrules++] = r;
 		}
-#line 1316 "parse.c"
+#line 1316 "third_party/opendoas/parse.c"
 break;
 case 6:
-#line 113 "parse.y"
+#line 113 "third_party/opendoas/parse.y"
 	{
 			yyval.action = PERMIT;
 			yyval.options = yystack.l_mark[0].options;
 			yyval.envlist = yystack.l_mark[0].envlist;
 		}
-#line 1325 "parse.c"
+#line 1325 "third_party/opendoas/parse.c"
 break;
 case 7:
-#line 117 "parse.y"
+#line 117 "third_party/opendoas/parse.y"
 	{
 			yyval.action = DENY;
 			yyval.options = 0;
 			yyval.envlist = NULL;
 		}
-#line 1334 "parse.c"
+#line 1334 "third_party/opendoas/parse.c"
 break;
 case 8:
-#line 123 "parse.y"
+#line 123 "third_party/opendoas/parse.y"
 	{
 			yyval.options = 0;
 			yyval.envlist = NULL;
 		}
-#line 1342 "parse.c"
+#line 1342 "third_party/opendoas/parse.c"
 break;
 case 9:
-#line 126 "parse.y"
+#line 126 "third_party/opendoas/parse.y"
 	{
 			yyval.options = yystack.l_mark[-1].options | yystack.l_mark[0].options;
 			yyval.envlist = yystack.l_mark[-1].envlist;
@@ -1357,58 +1357,58 @@ case 9:
 					yyval.envlist = yystack.l_mark[0].envlist;
 			}
 		}
-#line 1361 "parse.c"
+#line 1361 "third_party/opendoas/parse.c"
 break;
 case 10:
-#line 141 "parse.y"
+#line 141 "third_party/opendoas/parse.y"
 	{
 			yyval.options = NOPASS;
 			yyval.envlist = NULL;
 		}
-#line 1369 "parse.c"
+#line 1369 "third_party/opendoas/parse.c"
 break;
 case 11:
-#line 144 "parse.y"
+#line 144 "third_party/opendoas/parse.y"
 	{
 			yyval.options = NOLOG;
 			yyval.envlist = NULL;
 		}
-#line 1377 "parse.c"
+#line 1377 "third_party/opendoas/parse.c"
 break;
 case 12:
-#line 147 "parse.y"
+#line 147 "third_party/opendoas/parse.y"
 	{
 			yyval.options = PERSIST;
 			yyval.envlist = NULL;
 		}
-#line 1385 "parse.c"
+#line 1385 "third_party/opendoas/parse.c"
 break;
 case 13:
-#line 150 "parse.y"
+#line 150 "third_party/opendoas/parse.y"
 	{
 			yyval.options = KEEPENV;
 			yyval.envlist = NULL;
 		}
-#line 1393 "parse.c"
+#line 1393 "third_party/opendoas/parse.c"
 break;
 case 14:
-#line 153 "parse.y"
+#line 153 "third_party/opendoas/parse.y"
 	{
 			yyval.options = 0;
 			yyval.envlist = yystack.l_mark[-1].strlist;
 		}
-#line 1401 "parse.c"
+#line 1401 "third_party/opendoas/parse.c"
 break;
 case 15:
-#line 158 "parse.y"
+#line 158 "third_party/opendoas/parse.y"
 	{
 			if (!(yyval.strlist = calloc(1, sizeof(char *))))
 				errx(1, "can't allocate strlist");
 		}
-#line 1409 "parse.c"
+#line 1409 "third_party/opendoas/parse.c"
 break;
 case 16:
-#line 161 "parse.y"
+#line 161 "third_party/opendoas/parse.y"
 	{
 			int nstr = arraylen(yystack.l_mark[-1].strlist);
 			if (!(yyval.strlist = reallocarray(yystack.l_mark[-1].strlist, nstr + 2,
@@ -1417,60 +1417,60 @@ case 16:
 			yyval.strlist[nstr] = yystack.l_mark[0].str;
 			yyval.strlist[nstr + 1] = NULL;
 		}
-#line 1421 "parse.c"
+#line 1421 "third_party/opendoas/parse.c"
 break;
 case 17:
-#line 171 "parse.y"
+#line 171 "third_party/opendoas/parse.y"
 	{
 			yyval.str = yystack.l_mark[0].str;
 		}
-#line 1428 "parse.c"
+#line 1428 "third_party/opendoas/parse.c"
 break;
 case 18:
-#line 175 "parse.y"
+#line 175 "third_party/opendoas/parse.y"
 	{
 			yyval.str = NULL;
 		}
-#line 1435 "parse.c"
+#line 1435 "third_party/opendoas/parse.c"
 break;
 case 19:
-#line 177 "parse.y"
+#line 177 "third_party/opendoas/parse.y"
 	{
 			yyval.str = yystack.l_mark[0].str;
 		}
-#line 1442 "parse.c"
+#line 1442 "third_party/opendoas/parse.c"
 break;
 case 20:
-#line 181 "parse.y"
+#line 181 "third_party/opendoas/parse.y"
 	{
 			yyval.cmd = NULL;
 			yyval.cmdargs = NULL;
 		}
-#line 1450 "parse.c"
+#line 1450 "third_party/opendoas/parse.c"
 break;
 case 21:
-#line 184 "parse.y"
+#line 184 "third_party/opendoas/parse.y"
 	{
 			yyval.cmd = yystack.l_mark[-1].str;
 			yyval.cmdargs = yystack.l_mark[0].cmdargs;
 		}
-#line 1458 "parse.c"
+#line 1458 "third_party/opendoas/parse.c"
 break;
 case 22:
-#line 189 "parse.y"
+#line 189 "third_party/opendoas/parse.y"
 	{
 			yyval.cmdargs = NULL;
 		}
-#line 1465 "parse.c"
+#line 1465 "third_party/opendoas/parse.c"
 break;
 case 23:
-#line 191 "parse.y"
+#line 191 "third_party/opendoas/parse.y"
 	{
 			yyval.cmdargs = yystack.l_mark[0].strlist;
 		}
-#line 1472 "parse.c"
+#line 1472 "third_party/opendoas/parse.c"
 break;
-#line 1474 "parse.c"
+#line 1474 "third_party/opendoas/parse.c"
     default:
         break;
     }

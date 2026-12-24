@@ -1103,7 +1103,16 @@ made of such packets (`packet DX DY BUTTONS` events).
 
 c4pc-host fits one with `--gui WxH`; `--events FILE` plays mouse and key
 events at the machine's own milliseconds, and `--shot FILE.png` (or a
-`shot` event) writes what the display shows.
+`shot` event) writes what the display shows. `wait TEXT` holds the script
+until the display draws a string with TEXT in it (since the last event
+that acted), and puts off what follows by as long as that took;
+`clicktext TEXT` clicks the string the display drew last as TEXT. A
+script made of them needs no coordinates and no machine's speed: with
+`--net` the machine's milliseconds are the wall clock's, and
+test-grin64 (grin at 64 bits, `src/grin/tests/test-grin64.sh`) is such a
+script. A `wait` met in no 60 s says so on stderr and goes on. `type`
+sends `. , - /` with a browser's key codes (190 188 189 191), not their
+ASCII ones, which are the DOM's Delete, PrintScreen, Insert and Help.
 
 *The screen's cost.* What changed goes to the framebuffer a row at a time,
 made in memory and written in one run (`pc/screen.c`), a row scaled up

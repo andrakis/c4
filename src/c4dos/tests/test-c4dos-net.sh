@@ -39,6 +39,13 @@
 # tree's ./c4pc-host (32-bit words: make c4pc-host), or C4PC_HOST: C4DOS there
 # (10.4.0.7) and C4DOS under cli.js (10.4.0.6) on one cable -- NET.SYS's
 # banner, PING, 1 MB each way with the cksum checked at both ends.
+# N4, FTP between two C4DOS machines (10.4.0.6 serves, 10.4.0.7 asks):
+#   - FTPD as it starts, read-only and anonymous: ls, dir, get of 1 MB (its
+#     cksum the file's), and a put refused;
+#   - FTPD -w: a put that comes (to its RAM disk), and ls and size of it;
+#     a 580-byte path, and another drive (B:) read and written, refused with 550;
+#   and FETCH from C4IX's httpd in the C4IX leg (its 1 MB's cksum, a 404,
+#   -I's headers).
 # make test-c4dos-net builds c4dos32.c4r and .dosnet first.
 set -u
 cd "$(dirname "$0")/../../.."
@@ -49,7 +56,7 @@ ok()  { echo "test-c4dos-net: $1 OK"; }
 bad() { echo "test-c4dos-net: $1 FAILED"; [ -n "${2:-}" ] && printf '%s\n' "$2" | tail -25 | sed 's/^/  /'; fail=1; }
 has() { grep -qF -- "$2" <<<"$1"; }
 
-for f in c4dos32.c4r .dosnet/NET.SYS .dosnet/ifconfig.c4r .dosnet/ipconfig.c4r .dosnet/ping.c4r .dosnet/nslookup.c4r .dosnet/dhcp.c4r .dosnet/nc.c4r .dosnet/netstat.c4r; do
+for f in c4dos32.c4r .dosnet/NET.SYS .dosnet/ifconfig.c4r .dosnet/ipconfig.c4r .dosnet/ping.c4r .dosnet/nslookup.c4r .dosnet/dhcp.c4r .dosnet/nc.c4r .dosnet/netstat.c4r .dosnet/fetch.c4r .dosnet/ftp.c4r .dosnet/ftpd.c4r; do
   [ -f "$f" ] || { echo "test-c4dos-net: $f is missing (make test-c4dos-net builds it)"; exit 1; }
 done
 
@@ -85,7 +92,7 @@ CLK='DEVICE=CLOCK.SYS\r\nDEVICE=CONSOLE.SYS FLUSH\r\n'
 # 1. no NET.SYS: 1.1's banner, no network
 NET= out=$(run plain "$CLK" 'VER\nIFCONFIG\nEXIT\n')
 has "$out" "C4DOS version 1.1" && ok "the banner says 1.1" || bad "the banner says 1.1" "$out"
-has "$out" "no network: add DEVICE=NET.SYS" && ok "IFCONFIG without NET.SYS says there is no network" || bad "IFCONFIG without NET.SYS" "$out"
+has "$out" "no network: NET.SYS is not loaded" && ok "IFCONFIG without NET.SYS says there is no network" || bad "IFCONFIG without NET.SYS" "$out"
 
 # 2. a driver file that is not there
 NET= out=$(run missing "${CLK}DEVICE=NOPE.SYS X=1\r\n" 'EXIT\n')
@@ -94,19 +101,22 @@ has "$out" "Bad or missing NOPE.SYS" && has "$out" "Error in CONFIG.SYS line 3" 
 # 3. NET.SYS with no clock above it
 NET= out=$(run noclock 'DEVICE=CONSOLE.SYS FLUSH\r\nDEVICE=NET.SYS\r\n' 'IFCONFIG\nEXIT\n')
 has "$out" "not installed: needs DEVICE=CLOCK.SYS" && ok "NET.SYS refuses without CLOCK.SYS" || bad "NET.SYS without CLOCK.SYS" "$out"
-has "$out" "no network: add DEVICE=NET.SYS" && ok "... and leaves no table behind" || bad "a refused NET.SYS leaves no table" "$out"
+has "$out" "no network: NET.SYS is not loaded" && ok "... and leaves no table behind" || bad "a refused NET.SYS leaves no table" "$out"
 
 # 4. NET.SYS on a machine with no card
 NET= out=$(run nocard "${CLK}DEVICE=NET.SYS\r\n" 'IFCONFIG\nEXIT\n')
 has "$out" "not installed: no network card" && ok "NET.SYS refuses with no card" || bad "NET.SYS with no card" "$out"
-has "$out" "no network: add DEVICE=NET.SYS" && ok "... and IFCONFIG says there is no network" || bad "IFCONFIG after a refused NET.SYS" "$out"
+has "$out" "no network: NET.SYS is not loaded" && ok "... and IFCONFIG says there is no network" || bad "IFCONFIG after a refused NET.SYS" "$out"
 has "$out" "C4DOS: system halted" && ok "... and the prompt reads to the end of input" || bad "the end of input with no hooks" "$out"
 
-# 5. a card: machine 5 on a cable nobody is at the other end of
+# 5. a card: machine 5 on a cable nobody is at the other end of; NET.SYS
+# named twice (the disk's line, and one of one's own): the second refused,
+# the first the one every check below uses
 read P1 P2 < <(ports)
-NET="--net udp:$P1:127.0.0.1:$P2 --net-id 5" out=$(run card "${CLK}DEVICE=NET.SYS\r\n" \
+NET="--net udp:$P1:127.0.0.1:$P2 --net-id 5" out=$(run card "${CLK}DEVICE=NET.SYS\r\nDEVICE=NET.SYS\r\n" \
   'IFCONFIG\nIFCONFIG NET0 10.9.0.7/16 GW 10.9.0.1 DNS 10.9.0.53\nIPCONFIG /RENEW\nIPCONFIG /RELEASE\nIPCONFIG /ALL\nECHO last line\nEXIT\n')
 has "$out" "installed: 52:54:00:c4:00:05  10.4.0.6/24" && ok "NET.SYS installed with the card's MAC and address" || bad "NET.SYS's banner with a card" "$out"
+has "$out" "not installed: NET.SYS is loaded already" && ok "... and a second DEVICE=NET.SYS refused" || bad "a second NET.SYS" "$out"
 has "$out" "inet 10.4.0.6/24 (mask 255.255.255.0), from the card" && ok "IFCONFIG shows the card's address" || bad "IFCONFIG with a card" "$out"
 has "$out" "inet 10.9.0.7/16 (mask 255.255.0.0), fixed (IFCONFIG)" && has "$out" "gateway 10.9.0.1, DNS 10.9.0.53" \
   && ok "IFCONFIG sets an address, gateway and DNS of its own" || bad "IFCONFIG NET0 a.b.c.d/n GW DNS" "$out"
@@ -188,10 +198,10 @@ if [ -n "$I" ] && [ -f "$I/c4ix32.c4r" ] && [ -d "$I/disk" ]; then
   sum=$(printf '%08x' "$(cksum < "$T/n3x/BIG.BIN" | cut -d' ' -f1)")
   # C4DOS listens with the file, then for it back; C4IX fetches it, pings
   # (C4DOS at its prompt meanwhile, then listening again), sends it back
-  ( { printf 'NC -v -f BIG.BIN -l 7000\nNC -v -d -c -l 7001\nNETSTAT\n'; sleep 150; printf 'EXIT\n'; } \
+  ( { printf 'NC -v -f BIG.BIN -l 7000\nNC -v -d -c -l 7001\nPING -c 3 10.4.0.7\nFETCH -q -v http://10.4.0.7:8080/in.bin\nFETCH http://10.4.0.7:8080/nope\nFETCH -I http://10.4.0.7:8080/in.bin\nNETSTAT\n'; sleep 150; printf 'EXIT\n'; } \
     | timeout 300 node libjs/cli.js -d "$T/n3x" --net udp:$P1:127.0.0.1:$P2 --net-id 5 "$T/n3x/c4dos32.c4r" > "$T/n3x.out" 2>&1 ) &
   D=$!
-  x=$(printf 'nc 10.4.0.6 7000 > /tmp/in.bin < /dev/null\nping -c 3 10.4.0.6\nnc 10.4.0.6 7001 < /tmp/in.bin\nexit\n' \
+  x=$(printf 'nc 10.4.0.6 7000 > /tmp/in.bin < /dev/null\nping -c 3 10.4.0.6\nnc 10.4.0.6 7001 < /tmp/in.bin\nhttpd -p 8080 -d /tmp\nping -c 20 10.4.0.6\nexit\n' \
     | timeout 300 node libjs/cli.js --mmu -d "$I/disk" --net udp:$P2:127.0.0.1:$P1 --net-id 6 "$I/c4ix32.c4r" 2>&1)
   kill $D 2>/dev/null; wait $D 2>/dev/null
   d=$(cat "$T/n3x.out")
@@ -207,6 +217,11 @@ $x"
   rate=$(grep -o "0 bytes sent, 1048576 received in [0-9]* ms ([0-9]* KB/s)" <<<"$d" | head -1)
   [ -n "$rate" ] && echo "test-c4dos-net: (C4IX to C4DOS, 1 MB: $rate)"
   has "$x" "3 packets transmitted, 3 received" && ok "C4IX pings C4DOS" || bad "C4IX pings C4DOS" "$x"
+  has "$d" "FETCH: 1048576 bytes in" && has "$d" "cksum $sum 1048576" && ok "FETCH: 1 MB from C4IX's httpd, its cksum the file's" || bad "FETCH from C4IX's httpd ($sum)" "$d"
+  rate=$(grep -o "FETCH: 1048576 bytes in [0-9]* ms ([0-9]* KB/s)" <<<"$d" | head -1)
+  [ -n "$rate" ] && echo "test-c4dos-net: ($rate)"
+  has "$d" "/nope: HTTP 404" && ok "FETCH: a 404 said so" || bad "FETCH: a 404" "$d"
+  has "$d" "Content-Length: 1048576" && ok "FETCH -I: the headers" || bad "FETCH -I" "$d"
 else
   echo "test-c4dos-net: SKIP the C4IX leg (no $I/c4ix32.c4r and $I/disk: make c4bb-images, or C4IX_IMAGES)"
 fi
@@ -247,6 +262,55 @@ $c"
 else
   echo "test-c4dos-net: SKIP the c4pc-host leg (no $H: make c4pc-host, or C4PC_HOST)"
 fi
+
+# 11. N4: FTP between two C4DOS machines. A serves twice (read-only, then
+# -w); B logs in twice, from scripts, PINGing between.
+read P1 P2 < <(ports)
+RAM='DEVICE=RAMDISK.SYS SIZE=4194304\r\n'
+# A has a second drive, B: (writable, cli.js's -w), with a file on it:
+# FTPD serves A:'s root, and must not reach B:
+disk n4a "${CLK}${RAM}DEVICE=DRIVES.SYS\r\nDEVICE=NET.SYS\r\n"
+mkdir -p "$T/n4home"
+printf 'secret on B:\r\n' > "$T/n4home/SECRET.TXT"
+printf 'SECRET.TXT\nc4dos.dir\n' > "$T/n4home/c4dos.dir"
+disk n4b "${CLK}${RAM}DEVICE=NET.SYS\r\n"
+head -c 1048576 /dev/urandom > "$T/n4a/BIG.BIN"
+printf 'hello over ftp\r\n' > "$T/n4b/HELLO.TXT"
+printf 'open 10.4.0.6\r\nanonymous\r\nguest\r\nls\r\ndir\r\nget BIG.BIN\r\ncksum BIG.BIN\r\nput HELLO.TXT\r\nbye\r\n' > "$T/n4b/FTP1.TXT"
+# the writable session also tries what FTPD must refuse: a path far past
+# its buffers (580 bytes), and another drive (B:, which A has), read and written
+LONG=$(printf 'A%.0s' $(seq 580))
+printf 'open 10.4.0.6\r\nanonymous\r\nguest\r\nput HELLO.TXT\r\nquote RETR /%s\r\nget B:\\SECRET.TXT S.TXT\r\nput HELLO.TXT B:\\X.TXT\r\nget B:\\X.TXT S2.TXT\r\nls\r\nsize HELLO.TXT\r\nbye\r\n' "$LONG" > "$T/n4b/FTP2.TXT"
+(cd "$T/n4a" && ls -1) > "$T/n4a/c4dos.dir"
+(cd "$T/n4b" && ls -1) > "$T/n4b/c4dos.dir"
+sum4=$(printf '%08x' "$(cksum < "$T/n4a/BIG.BIN" | cut -d' ' -f1)")
+( { printf 'FTPD -n 1\nFTPD -w -n 1\n'; sleep 60; printf 'EXIT\n'; } \
+  | timeout 150 node libjs/cli.js -d "$T/n4a" -w "$T/n4home" --net udp:$P1:127.0.0.1:$P2 --net-id 5 "$T/n4a/c4dos32.c4r" > "$T/n4a.out" 2>&1 ) &
+A=$!
+sleep 1
+f=$(printf 'FTP -s:FTP1.TXT\nPING -c 3 10.4.0.6\nFTP -s:FTP2.TXT\nEXIT\n' \
+  | timeout 150 node libjs/cli.js -d "$T/n4b" --net udp:$P2:127.0.0.1:$P1 --net-id 6 "$T/n4b/c4dos32.c4r" 2>&1)
+kill $A 2>/dev/null; wait $A 2>/dev/null
+a=$(cat "$T/n4a.out")
+has "$a" "anyone may log in (anonymous), read-only" && ok "FTPD: anonymous and read-only as it starts" || bad "FTPD's start" "$a"
+has "$f" "230 Login successful." && ok "FTP: an anonymous login" || bad "FTP's login" "$f
+--- FTPD:
+$a"
+grep -qx "BIG.BIN" <<<"$(tr -d '\r' <<<"$f")" && has "$f" "-rw-r--r-- 1 dos dos" && ok "FTP: ls and dir" || bad "FTP: ls and dir" "$f"
+has "$f" "ftp: 1048576 bytes received" && has "$f" "cksum $sum4 1048576 BIG.BIN" && ok "FTP: get of 1 MB, its cksum the file's" || bad "FTP: get ($sum4)" "$f
+--- FTPD:
+$a"
+rate=$(grep -o "ftp: 1048576 bytes received in [0-9]* ms ([0-9]* KB/s)" <<<"$f" | head -1)
+[ -n "$rate" ] && echo "test-c4dos-net: ($rate)"
+has "$f" "550 Permission denied" && ok "FTP: put refused by a read-only FTPD" || bad "FTP: the read-only put" "$f"
+has "$f" "ftp: 16 bytes sent" && has "$a" "FTPD: received /HELLO.TXT, 16 bytes" && ok "FTP: put to FTPD -w" || bad "FTP: put" "$f
+--- FTPD:
+$a"
+grep -qx "HELLO.TXT" <<<"$(tr -d '\r' <<<"$f")" && has "$f" "213 16" && ok "FTP: ls and size see it" || bad "FTP: ls and size of the put" "$f"
+[ "$(grep -c '^550 No such file.' <<<"$(tr -d '\r' <<<"$f")")" -ge 2 ] && ! has "$f" "ftp: 14 bytes received" && ! has "$f" "ftp: 16 bytes received" && ok "FTPD: a 580-byte path and B:\\ refused (550), and the session goes on" || bad "FTPD: an over-long path, or B:\\, not refused" "$f"
+grep -q '^550 Permission denied.$' <<<"$(tr -d '\r' <<<"$f")" && [ ! -e "$T/n4home/X.TXT" ] && ! grep -qi "received.*X.TXT" <<<"$a" && ok "FTPD -w: a put to B:\\ refused, nothing written there" || bad "FTPD -w: the put to B:\\" "$f
+--- FTPD:
+$a"
 
 [ $fail = 0 ] && echo "test-c4dos-net: all passed" || echo "test-c4dos-net: FAILED"
 exit $fail

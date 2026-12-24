@@ -328,7 +328,7 @@ cp src/c4ke/include/service.h $DISK/
 C4IX_MODS="boot console va host sl4b task sched vfs sys c4ke loader mmu mmap blk ext2 net init"
 # (vm and detach: the hypervisor's, which the page has too: its "C4PC
 # hypervisor" system, libjs/hv.js; vmd is vm under another name)
-C4IX_USER="hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui b4ke cc dmesg free mount umount df cp mkfs chmod shutdown reboot c4si setup ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter threadtest vm detach ln touch sntp mkfifo c4configure"
+C4IX_USER="hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui b4ke cc dmesg free mount umount df cp mkfs chmod shutdown reboot c4si setup ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter threadtest vm detach ln touch sntp mkfifo c4configure console"
 # userland that also links libarc (gzip and tar): the root archive's unpacker
 C4IX_ARC_USER="tar gunzip crc32 splash persist pkg"
 # c4sp arena, in cells. 8000000 was a guess with no measurement behind
@@ -904,8 +904,9 @@ fi
 LJDOS=libjs/images/dos
 rm -rf $LJDOS
 # Its directories: GRIN (grin and its applications), BIN (DOS programs),
+# NET (C4DOS's network: NET.SYS and its programs, plan-c4dos-net.md),
 # GAMES\NAME (each game and its data); at the root only C4DOS and its two
-# files. AUTOEXEC.BAT puts GRIN and BIN on the PATH.
+# files. AUTOEXEC.BAT puts GRIN, BIN and NET on the PATH.
 if ls .grin/*.c4o > /dev/null 2>&1 && ls .libc-bare/*.c4o > /dev/null 2>&1 && [ -f $OUT/c4dos32.c4r ]; then
     say "the page's C4DOS disk, booting into grin: $LJDOS"
     mkdir -p $LJDOS/GRIN $LJDOS/BIN
@@ -922,15 +923,36 @@ if ls .grin/*.c4o > /dev/null 2>&1 && ls .libc-bare/*.c4o > /dev/null 2>&1 && [ 
     # (bare.c: reads a line through DOS), DOSFILT (a filter; -r is a plain
     # c4cc program's READ and printf, the tap's) and HELLO (c4cc's printf)
     [ -f .grinapp/askline.c4o ] && ./c4rlink32 .grinapp/askline.c4o --start-lib .libc-bare/libc-*.c4o -o $LJDOS/BIN/askline.c4r > /dev/null
+    # C4DOS's network (plan-c4dos-net.md N6, D3): NET.SYS and its programs
+    # in NET, which CONFIG.SYS loads (with no card it says so, and costs
+    # nothing else), and grin's network windows (Program Manager's Network
+    # group shows them where NET.SYS has a card); make dosnet32 and
+    # grin-netapps built them
+    net=
+    if [ -f .dosnet/NET.SYS ]; then
+        net=1
+        mkdir -p $LJDOS/NET
+        cp .dosnet/NET.SYS $LJDOS/NET/
+        for p in ifconfig ipconfig ping nslookup dhcp nc netstat fetch ftp ftpd update; do
+            [ -f .dosnet/$p.c4r ] && cp .dosnet/$p.c4r $LJDOS/NET/
+        done
+        # the roots FETCH's https trusts (N7): the same bundle as C4IX's
+        # /etc/ssl/certs (third_party/ca-certificates)
+        cp third_party/ca-certificates/ca-certificates.crt $LJDOS/NET/CACERTS.CRT
+        for app in nstatus nping ndown nftp nftpd; do
+            [ -f .grinapp/$app.c4r ] && cp .grinapp/$app.c4r $LJDOS/GRIN/
+        done
+    fi
     $CC -o $LJDOS/BIN/dosfilt.c4r include/c4dos.h src/tests/dosfilt.c > /dev/null
     cp $OUT/hello32.c4r $LJDOS/BIN/hello.c4r
     cp $OUT/c4dos32.c4r $LJDOS/
     if [ -d $GAMESDISK ]; then games_put $LJDOS; uploads_readme $LJDOS B; fi
     sed 's/SIZE=[0-9]*/SIZE=16777216/' src/c4dos/fs/CONFIG.SYS > $LJDOS/config.sys
     printf 'DEVICE=CONSOLE.SYS FLUSH\nDEVICE=DRIVES.SYS HOME=B:\nDEVICE=HEAP.SYS\nDEVICE=REDIR.SYS TAP\n' >> $LJDOS/config.sys
+    [ -n "$net" ] && printf 'DEVICE=\\NET\\NET.SYS\n' >> $LJDOS/config.sys
     list=$(echo $GAMES_ON_DISK | sed 's/ /, /g')
     {
-        printf '@ECHO OFF\nECHO Welcome to C4DOS\nVER\nPATH \\GRIN;\\BIN\n'
+        printf '@ECHO OFF\nECHO Welcome to C4DOS\nVER\nPATH \\GRIN;\\BIN%s\n' "${net:+;\\NET}"
         if [ -n "$list" ]; then
             printf 'ECHO The games on this disk, each in its directory in \\GAMES: %s.\n' "$list"
             printf 'ECHO CD \\GAMES\\DOOM, then DOOM, plays Doom; CD \\ comes back.\n'

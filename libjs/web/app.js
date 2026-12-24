@@ -240,7 +240,8 @@ const sys = params.get('image')
 const mmuDefault = !!sys.mmu && SITE.mmu !== false;
 
 // The network card (net.js), ?net:
-//   (none)  on C4IX's systems, a card on the relay (?relay, else the
+//   (none)  on C4IX's systems and C4DOS (?system=c4dos: NET.SYS,
+//           plan-c4dos-net.md D3), a card on the relay (?relay, else the
 //           site's, else relay.jaithe.dev): jor1k's network, the internet
 //           through the relay's NAT, an address leased by DHCP; other
 //           systems none
@@ -258,7 +259,7 @@ function relayUrl() {
 function netOpt() {
   const n = params.get('net') || '';
   if (n === '0' || n === 'off') return null;
-  if (n === 'relay' || (n === '' && (/c4ix\d*\.c4r$/.test(sys.image || '') || sys.or1k))) {
+  if (n === 'relay' || (n === '' && (/c4ix\d*\.c4r$/.test(sys.image || '') || sys.or1k || sys === SYSTEMS.c4dos))) {
     try { return { relay: relayUrl() }; } catch { return null; }
   }
   if (!n) return null;

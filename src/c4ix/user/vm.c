@@ -78,7 +78,8 @@
 //                                        linux-openrisc1000  Linux on OpenRISC 1000
 //                                                   (jor1k): libjs's hypervisor
 //                                                   alone; no disk, one CPU,
-//                                                   bridged onto the relay
+//                                                   on nat as the others
+//                                                   (net=lan: onto the relay)
 //                                      or C4IX's desktop with ISO as its CD.
 //                                      bits: the machine's word, the
 //                                      hypervisor's own if not said (one
@@ -995,10 +996,9 @@ static int create(char *name, int mb, int dmb, char *system, int cpus, int autos
     if (iso) ufprintf(fd, "cdrom %s\n", iso);
     ufprintf(fd, "args %s\nautostart %s\n", sys_args[s], autostart ? "yes" : "no");
     if (cpus > 1) ufprintf(fd, "cpus %d\n", cpus);
-    // its network, as said (vm net's words); Linux on OpenRISC bridged onto
-    // the relay unless said, as jor1k is: its own address by DHCP
+    // its network, as said (vm net's words); nat when not said, Linux on
+    // OpenRISC too (its address written into its /etc: or1k.js)
     if (net && ustrcmp(net, "nat")) ufprintf(fd, "net %s\n", ustrcmp(net, "bridge") ? net : "lan");
-    else if (!net && s == SYS_OR1K) ufprintf(fd, "net bridge\n");
     uclose(fd);
     uprintf("vm: %s made: %s. vm up %s starts it\n", path_buf, label, name);
     return 0;

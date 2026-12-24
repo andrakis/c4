@@ -182,6 +182,7 @@ int con_poll() {
     con_len = 0;
     if (con_ld.on) {
         n = read(con_rawfd - 1, con_ld.in, CON_BUF);
+        if (n <= 0) n = read(con_fd, con_ld.in, CON_BUF);   // the console's own input, if not on the raw fd
         if (n > 0) {
             con_ld.inpos = 0;
             con_ld.inlen = n;
@@ -198,7 +199,8 @@ int con_poll() {
         }
         return 0;
     }
-    n = read(con_rawfd ? con_rawfd - 1 : con_fd, con_buf, CON_BUF);
+    n = con_rawfd ? read(con_rawfd - 1, con_buf, CON_BUF) : -1;
+    if (n <= 0) n = read(con_fd, con_buf, CON_BUF);   // fall back to the console's own fd (c4pc-host, piped stdin)
     if (n > 0) { con_len = n; return 1; }
     if (n == 0) { con_eof = 1; return 1; }
     return 0;                      // nothing there yet
@@ -560,7 +562,8 @@ int kputs(char *s) {
     return n;
 }
 
-// Digits of v in base: decimal signed, with a minus sign; hex unsigned,
+// Digits of v in base: decimal signed, with a minus sign; base 0 is
+// decimal unsigned, as printf's %u; hex unsigned,
 // as printf's %x (the shift's top nibble masked, as kputptr does, so a
 // word above 0x80000000 is its digits, not a minus sign). WIDTH pads to
 // that many characters: with zeros after the sign when ZERO, with spaces
@@ -580,7 +583,18 @@ static int kputnum(int v, int base, int width, int zero, int left) {
         if (v == 0) { buf[i] = '0'; ++i; }
         while (v) { buf[i] = digits[v & 15]; ++i; v = (v >> 4) & mask; }
     } else {
-        if (v < 0) { neg = 1; v = -v; }
+        // %u of a word with its top bit set: its last digit and the
+        // rest, with no unsigned type. (v >> 1, top bit cleared) / 5
+        // is the word's unsigned value / 10, which is positive, and
+        // v - q * 10 wraps back to the digit.
+        if (base == 0) {
+            base = 10;
+            if (v < 0) {
+                mask = (v >> 1) & ~(1 << (sizeof(int) * 8 - 1));
+                buf[i] = digits[v - (mask / 5) * 10]; ++i;
+                v = mask / 5;
+            }
+        } else if (v < 0) { neg = 1; v = -v; }
         if (v == 0) { buf[i] = '0'; ++i; }
         while (v) {
             buf[i] = digits[v % base]; ++i;
@@ -627,8 +641,8 @@ static int kputptr(int v) {
     return n;
 }
 
-// %d %x %p %s %c %%, with printf's width and its 0 and - flags on %d,
-// %x and %s: "0x%08x" is eight hex digits, zeros first; "%-12s" a name
+// %d %u %x %p %s %c %%, with printf's width and its 0 and - flags on
+// %d, %u, %x and %s: "0x%08x" is eight hex digits, zeros first; "%-12s" a name
 // in twelve columns. Anything else prints verbatim. Returns characters
 // written, printf-style.
 //
@@ -655,6 +669,7 @@ static int kformat(char *fmt, int *walk) {
             c = *fmt;
             if (c) ++fmt;
             if (c == 'd')      n = n + kputnum(va_arg(walk, int), 10, width, zero, left);
+            else if (c == 'u') n = n + kputnum(va_arg(walk, int), 0, width, zero, left);
             else if (c == 'x') n = n + kputnum(va_arg(walk, int), 16, width, zero, left);
             else if (c == 'p') n = n + kputptr(va_arg(walk, int));
             else if (c == 's') n = n + kputpad(va_arg(walk, char *), width, left);

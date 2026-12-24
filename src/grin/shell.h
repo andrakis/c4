@@ -17,9 +17,20 @@ struct grin_ini {
     int pattern;                      // the desktop's (pattern_name), 0 none
     int saver, wait;                  // the screen saver (savers.c, 0 none), after how many minutes
     int chime;                        // the startup chime (1, the default; 0 none)
+    int netfixed;                     // Control Panel's Network: an address of one's own (netcfg.c)
+    int netip, netbits, netgw, netdns;   // ... it, its prefix, the gateway, the DNS server (0 none)
 };
 extern struct grin_ini ini;
 void ini_save();
+int  ini_number(char *s);             // the digits at s, as a number
+
+// C4DOS's network, NET.SYS (netcfg.c)
+int  *grin_net();                     // NET.SYS's table (dosnet.h), or 0: no NET.SYS
+int   grin_ip_parse(char *s);         // "a.b.c.d", or 0
+char *grin_ip_str(int a, char *out);  // ... and back (16 bytes)
+void  grin_net_start();               // GRIN.INI's address applied, as grin starts
+void  netcfg_open();                  // Control Panel's Network
+void  sysupd_open();                  // Control Panel's System Update (sysupd.c)
 
 // the desktop under the windows (grin.c)
 int   pattern_count();
@@ -94,7 +105,7 @@ void grin_item(int cx, int y, int pic, char *label, int sel);
 int  grin_item_hit(int px, int py, int cx, int y);
 void grin_label(int cx, int y, char *label, int sel, int colour);   // the label alone, under y: on two lines when it is long
 enum { PIC_CONTROL = 1, PIC_DISPLAY = 2, PIC_COLORS = 3, PIC_DESKTOP = 4, PIC_CLOCK = 5, PIC_CALC = 6,
-       PIC_FILES = 7, PIC_DOS = 8, PIC_NOTEPAD = 9, PIC_GAME = 10, PIC_APP = 11, PIC_SOUND = 12, N_PICS = 13 };
+       PIC_FILES = 7, PIC_DOS = 8, PIC_NOTEPAD = 9, PIC_GAME = 10, PIC_APP = 11, PIC_SOUND = 12, PIC_NET = 13, N_PICS = 14 };
 void grin_item_dim(int cx, int y, int pic, char *label, int sel, int dim);   // dim: greyed, not available
 void grin_picture(int pic, int x, int y);
 

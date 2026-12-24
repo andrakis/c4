@@ -29,6 +29,7 @@
 # (make c4pc.iso), QEMU with KVM (~/opt/pctools) and python3.
 #   QEMU=path    the emulator   SMP=N   each PC's processors (default 2)
 #   PORT=N       the LAN's multicast port (default 21000 + PID % 2000)
+#   NIC=model    each PC's card (default e1000; tulip: make test-c4pc-tulip)
 set -u
 cd "$(dirname "$0")/../.."
 [ -f ~/opt/pctools/env.sh ] && . ~/opt/pctools/env.sh
@@ -50,7 +51,7 @@ pc () {
   local n=$1 mac=$2 nicip=$3; shift 3
   rm -f $W/$n.sock $W/$n.txt $W/$n.img; truncate -s 512M $W/$n.img
   timeout 900 "$Q" -accel kvm -cpu host -smp ${SMP:-2} -m ${QEMU_MEM:-1024} -machine pc,vmport=off -display none -no-reboot \
-    -netdev socket,id=lan,mcast=230.0.4.1:$LANP,localaddr=127.0.0.1 -device e1000,netdev=lan,mac=$mac \
+    -netdev socket,id=lan,mcast=230.0.4.1:$LANP,localaddr=127.0.0.1 -device ${NIC:-e1000},netdev=lan,mac=$mac \
     -serial unix:$W/$n.sock,server=on,wait=off \
     -drive file=$W/$n.img,format=raw,if=ide,index=0 -drive file=c4pc.iso,media=cdrom,if=ide,index=2,readonly=on \
     -kernel c4pc.elf -append "--hv --mmu --no-store --gui 1024x768 --nic-ip $nicip -- --no-top" \
@@ -133,7 +134,7 @@ hp=$!
 trap 'kill $hp 2> /dev/null' EXIT
 rm -f $W/C.sock $W/C.txt $W/C.img; truncate -s 512M $W/C.img
 timeout 900 "$Q" -accel kvm -cpu host -smp ${SMP:-2} -m ${QEMU_MEM:-1024} -machine pc,vmport=off -display none -no-reboot \
-  -nic user,model=e1000 \
+  -nic user,model=${NIC:-e1000} \
   -serial unix:$W/C.sock,server=on,wait=off \
   -drive file=$W/C.img,format=raw,if=ide,index=0 -drive file=c4pc.iso,media=cdrom,if=ide,index=2,readonly=on \
   -kernel c4pc.elf -append "--hv --mmu --no-store --gui 1024x768 --control-bridge -- --no-top" \

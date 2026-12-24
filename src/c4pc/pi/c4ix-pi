@@ -61,6 +61,31 @@ disk_kernel() {
   echo "$s" > "$D/.disk-kernel"
 }
 
+# /etc/rc's two lines of before the kernel kept the disk's /var after boot
+# (c4pc 0569da40), when /var was in memory: "mkdir /var/lib" and "ln -s
+# /etc/pkg/records /var/lib/pkg", the package records' old place. With
+# that kernel the link would be made in the disk's /var/lib, where pkg
+# keeps its INDEX now: the two taken out (the user's word, 2026-12-24),
+# the rest of /etc/rc as it was, its mode and owner too. With debugfs, C4IX
+# stopped, as disk_kernel; once gone, nothing is written.
+rc_old() {
+  local t=$D/.rc-old img="$D/root.img?offset=1048576" st mode uid gid PATH=$PATH:/sbin:/usr/sbin
+  command -v debugfs > /dev/null || return 0
+  rm -f "$t" "$t.new"
+  debugfs -R "dump /etc/rc $t" "$img" > /dev/null 2>&1
+  [ -s "$t" ] || { rm -f "$t"; return 0; }
+  grep -vxF -e 'mkdir /var/lib' -e 'ln -s /etc/pkg/records /var/lib/pkg' "$t" > "$t.new"
+  if cmp -s "$t" "$t.new"; then rm -f "$t" "$t.new"; return 0; fi
+  st=$(debugfs -R "stat /etc/rc" "$img" 2> /dev/null)
+  mode=$(echo "$st" | sed -n 's/.*Mode: *0*\([0-7]*\).*/\1/p' | head -1)
+  uid=$(echo "$st" | sed -n 's/^User: *\([0-9]*\).*/\1/p' | head -1)
+  gid=$(echo "$st" | sed -n 's/.*Group: *\([0-9]*\).*/\1/p' | head -1)
+  printf '%s\n' "rm /etc/rc" "write $t.new /etc/rc" "sif /etc/rc mode 0100${mode:-755}" "sif /etc/rc uid ${uid:-0}" "sif /etc/rc gid ${gid:-0}" |
+    debugfs -w -f /dev/stdin "$img" > /dev/null 2>&1 &&
+    echo "$(date '+%F %T') /etc/rc: its old /var/lib/pkg lines taken out" >> "$LOG"
+  rm -f "$t" "$t.new"
+}
+
 case "${1:-}" in
 run)
   # (tmux's) the machine, again after a reboot (C4IX's exit 82) or a crash;
@@ -68,6 +93,7 @@ run)
   need c4pc-host-pi; need c4ix32.c4r; need root.img
   [ -n "$IFACE" ] || { echo "c4ix-pi: no IFACE (c4ix-pi.conf)"; exit 1; }
   while :; do
+    rc_old
     disk_kernel
     echo "$(date '+%F %T') start: --net lan:$IFACE${ADDR:+=$ADDR} as $NAME, $MEM MB" >> "$LOG"
     bash -c 'echo $$ > "$0"; exec "$@"' "$PIDF" "$D/c4pc-host-pi" -i -m "$MEM" --mmu \
@@ -155,6 +181,7 @@ old)
 kernel)
   # (what run does before each start, alone: test-pi.sh)
   running && { echo "c4ix-pi: stop it first"; exit 1; }
+  rc_old
   disk_kernel
   ;;
 update)

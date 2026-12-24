@@ -1,0 +1,22 @@
+diff --git a/arch/openrisc/kernel/head.S b/arch/openrisc/kernel/head.S
+index e9d8ad3..e851aab 100644
+--- a/arch/openrisc/kernel/head.S
++++ b/arch/openrisc/kernel/head.S
+@@ -1185,7 +1185,7 @@ d_pte_not_present:
+ 	EXCEPTION_LOAD_GPR2
+ 	EXCEPTION_LOAD_GPR3
+ 	EXCEPTION_LOAD_GPR4
+-	EXCEPTION_HANDLE(_dtlb_miss_page_fault_handler)
++	EXCEPTION_HANDLE(_data_page_fault_handler)
+ 
+ /* ==============================================[ ITLB miss handler ]=== */
+ ENTRY(itlb_miss_handler)
+@@ -1281,7 +1281,7 @@ i_pte_not_present:
+ 	EXCEPTION_LOAD_GPR2
+ 	EXCEPTION_LOAD_GPR3
+ 	EXCEPTION_LOAD_GPR4
+-	EXCEPTION_HANDLE(_itlb_miss_page_fault_handler)
++	EXCEPTION_HANDLE(_insn_page_fault_handler)
+ 
+ /* ==============================================[ boot tlb handlers ]=== */
+ 

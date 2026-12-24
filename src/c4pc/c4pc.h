@@ -227,7 +227,7 @@ int router_info(char *s, int max);
 void router_net(int seg, int used, u32 base, int bits, u32 gw, int outside);
 void router_net_counts(int seg, unsigned long long *c);
 void net_from_router(int seg, const u8 *f, u32 len);
-/* the PC's own card (pc/e1000.c) */
+/* the PC's own card (pc/e1000.c, pc/tulip.c) */
 const char *e1000_init(void);
 int e1000_send(const u8 *f, u32 len);
 int e1000_poll(void (*fn)(const u8 *f, u32 len));
@@ -236,17 +236,55 @@ int e1000_link(void);
 void e1000_promisc(int on);
 extern u8 e1000_mac[6];
 extern const char *e1000_why;
-/* frames in, out; bytes in, out; sends dropped (the ring full); frames the
- * card missed (MPC) and overruns seen (ICR.RXO); polls that found every
+/* (each card's counts:) frames in, out; bytes in, out; sends dropped (the
+ * ring full); frames the card missed (MPC, CSR8) and overruns seen; polls that found every
  * buffer full; frames with errors; rings found stopped, receiving and
  * sending; the card's resets for them (e1000_watch) */
-enum { E1000_RX, E1000_TX, E1000_RXB, E1000_TXB, E1000_TXFULL, E1000_MISSED, E1000_OVERRUN, E1000_RXFULL,
-       E1000_RXBAD, E1000_RXSTUCK, E1000_TXSTUCK, E1000_RESETS, E1000_NCOUNTS };
-extern unsigned long long e1000_counts[E1000_NCOUNTS];
+enum { CARD_RX, CARD_TX, CARD_RXB, CARD_TXB, CARD_TXFULL, CARD_MISSED, CARD_OVERRUN, CARD_RXFULL,
+       CARD_RXBAD, CARD_RXSTUCK, CARD_TXSTUCK, CARD_RESETS, CARD_NCOUNTS };
+extern unsigned long long e1000_counts[CARD_NCOUNTS];
 extern const char *e1000_reason;
 int e1000_watch(i64 now);
 int e1000_info(char *s, int max);
 int e1000_on_card(void);
+/* the PC's card, whichever it is (pc.c tries e1000_card, then tulip_card):
+ * its name for the console and C_NETINFO's card line, and what pc.c and
+ * hv.c use of it. netcard is the one found, 0 none */
+struct netcard {
+  const char *name;
+  const char *(*init)(void);            /* its description, 0 not there (*why says why) */
+  void (*stop)(void);
+  int (*send)(const u8 *f, u32 len);
+  int (*poll)(void (*fn)(const u8 *f, u32 len));
+  int (*waiting)(void);
+  void (*promisc)(int on);
+  int (*watch)(i64 now);                /* 1: reset (*reason says why) */
+  int (*info)(char *s, int max);
+  u8 *mac;
+  unsigned long long *counts;           /* CARD_NCOUNTS */
+  const char **reason, **why;
+};
+extern const struct netcard e1000_card, tulip_card;
+extern const struct netcard *netcard;
+/* the counts as C_NETINFO's card line says them: "card NAME rx R tx T ..." */
+static inline int card_info_line(const char *name, const unsigned long long *c, char *s, int max) {
+  static const char *names[CARD_NCOUNTS] = { "rx", "tx", "rxbytes", "txbytes", "txfull", "missed", "overruns", "ringfull", "rxbad", "rxstuck", "txstuck", "resets" };
+  int k = 0;
+  if (max < 400) return 0;
+  for (const char *t = "card "; *t; ) s[k++] = *t++;
+  for (const char *t = name; *t; ) s[k++] = *t++;
+  for (int j = 0; j < CARD_NCOUNTS; j++) {
+    s[k++] = ' ';
+    for (const char *t = names[j]; *t; ) s[k++] = *t++;
+    s[k++] = ' ';
+    char b[24]; int m = 0;
+    unsigned long long v = c[j];
+    do b[m++] = (char)('0' + v % 10); while (v /= 10);
+    while (m) s[k++] = b[--m];
+  }
+  s[k++] = '\n'; s[k] = 0;
+  return k;
+}
 /* the platform's devices, looked at while CPU 0 waits in par.c (pc.c: the card) */
 extern void (*par_poll_fn)(void);
 typedef struct blkdev {

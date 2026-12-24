@@ -596,7 +596,7 @@ with one MAC asking DHCP for one address.
               ---------------- the switch (net.c) -----------------
  router       10.4.0.254, 52:54:00:c4:00:fe: ARP, ping, DNS on 53 (nat.c)
               NAT: TCP, UDP, ICMP echo -> the outside address, ports 40000-59999
- the PC       e1000 (pc/e1000.c): DHCP's address, e.g. 10.0.2.15 under QEMU
+ the PC       e1000 (pc/e1000.c) or tulip (pc/tulip.c): DHCP's address, e.g. 10.0.2.15 under QEMU
 ```
 
 **The card** (`src/c4pc/pc/e1000.c`). Intel's e1000 family, which QEMU,
@@ -612,6 +612,24 @@ load"). The console says what it found:
 ```
 c4pc: net: e1000 8086:100e, 52:54:00:12:34:56, link up
 c4pc: net: DHCP: 10.0.2.15/24 via 10.0.2.2, DNS 10.0.2.3, MTU 1500, lease 86400 s
+```
+
+**The other card** (`src/c4pc/pc/tulip.c`, since 2026-12-24): a DEC 21140
+(1011:0009) or 21143 (1011:0019), the "tulip". Hyper-V's "Legacy Network
+Adapter" on a Generation 1 machine is a 21140A, the only card Hyper-V
+offers that is not on VMBus (its "Network Adapter" is VMBus's netvsc, which
+c4pc does not drive yet); QEMU's `-device tulip` is a 21143. c4pc tries
+the e1000 first, then the tulip. Polled the same way, through BAR0's I/O
+ports: 256 receive slots and 128 to send, each with an OWN bit (the card's
+while set), so a ring may be handed over whole; a setup frame for the
+address filter (the card's MAC and broadcast), CSR6.PR while a machine is
+bridged; the MAC from the serial ROM (a 93C46 or 93C66, byte 20 in
+Digital's format, else byte 0). Its watch, counts and card line are the
+e1000's (`card tulip rx R tx T ...`; "The card under load"). Its rings are
+tested against a card played on Linux (`src/c4pc/test-tulip.c`):
+
+```
+c4pc: net: tulip 1011:0009, 00:15:5d:01:02:03 (21140)
 ```
 
 `--no-nic` leaves the card alone; `--nic-ip A.B.C.D/N,GW,DNS` sets the

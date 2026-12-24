@@ -729,7 +729,7 @@ Not needed after all: `memrchr`, `strverscmp`, `strsignal`, and
 | `0021-sed-clean-up-if` | `sed.c` registers `sed_free_and_close_stuff` with `atexit` only where it is built (`FEATURE_CLEAN_UP`) |
 | `0022-test-setjmp-condition` | `test.c`'s `res = setjmp(leaving)` made a condition, as in `0016` |
 | `0025-ar-u-and-s` | `ar` takes GNU ar's `u` and `s` and does nothing with them: automake's `ARFLAGS` are `cru`, and `ar rcs` is common. C4IX has no archive index, and `c99` links members as ld does without one |
-| `0026-ar-size-limit-unsigned` | `ar`'s size limit `MAX10CHARS`, `UINT_MAX-1` in an enum, taken `(unsigned)` before the compare: an enum constant is an `int` (C99 6.7.2.2), so it was -2, and with plan-2gb A4's 8-byte `off_t` at 32 bits every member was "bigger than ar can handle" (gcc makes the constant unsigned) |
+| `0026-ar-size-limit-unsigned` | `ar`'s size limit `MAX10CHARS`, `UINT_MAX-1` in an enum, compared as a `long long` literal (4294967294 at 32 bits): an enum constant is an `int` (C99 6.7.2.2), so it was -2, and with plan-2gb A4's 8-byte `off_t` at 32 bits every member was "bigger than ar can handle" (gcc makes the constant unsigned) |
 
 `0023-isqrt-below-zero` and `0024-diff-unsigned-to-int` (2026-12-20) were
 `isqrt`'s `(int)shift >= 0` and `diff.c`'s `c[j] = -serial` and

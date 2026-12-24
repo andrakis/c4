@@ -477,20 +477,34 @@ C4KE_KIT_SRCS := $(foreach p,$(C4KE_KIT),$(firstword $(subst :, ,$(p))))
 # src/c4ix spelled out rather than $(C4IX_SRC): both it and C4IX_MODS
 # are defined further down, and := expands now. The Makefile already
 # carries one bug of exactly this shape (see c4rlink.c's note on $(U0)).
-# The modules and c4ix.h, which is all they include. It carried include/
-# and include/c4ke/ too, 36 headers nothing read, and IX.BAT unpacks the
-# kit onto C4DOS's RAM disk, which holds 64 files: the sources and the
-# objects stopped fitting there at the twelfth object (2026-12-07).
-# `make c4dos-c4ix32` checks the modules against C4IX_MODS.
+# The modules and the headers they include: c4ix.h, and loader.c's
+# include/c4ix_accel.h. It carried include/ and include/c4ke/ too, 36
+# headers nothing read, and IX.BAT unpacks the kit onto C4DOS's RAM disk,
+# which holds 64 files: the sources and the objects stopped fitting there
+# at the twelfth object (2026-12-07). `make c4dos-c4ix32` checks the
+# modules against C4IX_MODS, and the archive's own rule checks that
+# every header they include is in it.
 C4IX_KIT := $(foreach m,boot console va host sl4b task sched vfs sys c4ke loader mmu mmap blk ext2 net init,\
               src/c4ix/$(m).c:src/c4ix/$(m).c) \
-            src/c4ix/c4ix.h:src/c4ix/c4ix.h
+            src/c4ix/c4ix.h:src/c4ix/c4ix.h \
+            src/c4ix/include/c4ix_accel.h:src/c4ix/include/c4ix_accel.h
 C4IX_KIT_SRCS := $(foreach p,$(C4IX_KIT),$(firstword $(subst :, ,$(p))))
 # The kit's list as a file, rewritten only when the list changes, so a
 # changed kit makes a new archive: the files alone said the old one, 53
 # files, was up to date when the headers left (2026-12-07).
 $(shell echo '$(C4IX_KIT)' | cmp -s - .c4ix-kit.lst || echo '$(C4IX_KIT)' > .c4ix-kit.lst)
+# Every header a module includes travels with it: the climb compiles
+# C4IX from this archive alone. loader.c's include/c4ix_accel.h did not
+# (7d2f4937, 2026-12-19), so the shard building loader.c failed every
+# climb from then on -- unseen, because test-climb's mmu.c timeout came
+# first (2026-12-23).
 c4ix-src.tar: $(C4IX_KIT_SRCS) .c4ix-kit.lst
+	@for f in $(C4IX_KIT_SRCS); do \
+	  for h in $$(sed -n 's/^[[:space:]]*#[[:space:]]*include[[:space:]]*"\([^"]*\)".*/\1/p' $$f); do \
+	    case " $(C4IX_KIT_SRCS) " in *" src/c4ix/$$h "*) ;; \
+	      *) echo "c4ix-src.tar: $$f includes $$h, which C4IX_KIT does not carry" >&2; exit 1 ;; esac; \
+	  done; \
+	done
 	$(call c4tar_build,c4ix-src.tar,$(C4IX_KIT))
 
 c4ke-src.tar: $(C4KE_KIT_SRCS)
@@ -2916,8 +2930,8 @@ BSD_HOST_CC := $(subst -m32 , ,$(BSD_HOST_CC))
 PDC_HOST_CC := $(subst -m32 , ,$(PDC_HOST_CC))
 endif
 GAMES_ALL  :=wolf3d doom tyrian rott quake duke3d sw blood frotz advent puzzles ace sbk pdcurses bsdgames
-PORTS_ALL  :=neatvi nano vim glib mc
-c4bb-images: libc-bare-objs grin-objs grin-apps $(GAME_OBJS) $(PORT_OBJS)
+PORTS_ALL  :=neatvi nano vim glib mc zlib
+c4bb-images: libc-bare-objs grin-objs grin-apps grin-netapps dosnet32 $(GAME_OBJS) $(PORT_OBJS)
 $(filter-out $(GAME_TESTS),$(GAMES_ALL:%=test-%)):
 	@echo "$@: skipped, games/$(@:test-%=%) is not here (games/README.md)"
 $(filter-out $(PORT_TESTS),$(PORTS_ALL:%=test-%)):
@@ -2987,10 +3001,10 @@ PHONY += libc-bare-objs
 # the desktop's are; grin's own with it, so that its files go through
 # libc and bare.c to C4DOS. build-images.sh links it onto the page's
 # C4DOS disk, libjs/images/dos, which boots into it. test-grin drives it.
-GRIN       := grin apps progman tasklist control filemgr disk dosprmpt fwin
+GRIN       := grin apps progman tasklist control filemgr disk dosprmpt fwin netcfg
 GRIN_KIT   := draw ui wmcore dialog look95 look31 savers textgrid
 GRIN_HDRS  := $(wildcard src/grin/*.h src/winkit/*.h) libjs/guest/gui.h libjs/guest/gui.c libjs/guest/snd.h libjs/guest/snd.c
-GRIN_CC    := $(call lc32,-c 400000) -O $(IMG_G) -c -I src/winkit -I .
+GRIN_CC    := $(call lc32,-c 400000) -O $(IMG_G) -c -I src/winkit -I . -I src/c4dos/net
 grin-objs: $(GRIN:%=.grin/%.c4o) $(GRIN_KIT:%=.grin/wk-%.c4o)
 .grin/wk-%.c4o: src/winkit/%.c $(GRIN_HDRS) $(C4LC_LISP) .img_g | $(LC32_BIN)
 	@mkdir -p .grin
@@ -3006,7 +3020,7 @@ PHONY += grin-objs
 # winkit.h's wk grin's (import.c), and kept apart from grin's own objects.
 # askline is test-grin's DOS program, not an application: build-images.sh
 # links it with the bare libc alone.
-GRIN_APPS  := clock calc exitkey notepad askline
+GRIN_APPS  := clock calc exitkey notepad askline nstatus nping ndown nftp nftpd
 GRIN_APPKIT := clock calc notepad
 grin-apps: $(GRIN_APPS:%=.grinapp/%.c4o) $(GRIN_APPKIT:%=.grinapp/wk-%.c4o) .grinapp/import.c4o
 .grinapp/wk-%.c4o: src/winkit/%.c $(GRIN_HDRS) $(C4LC_LISP) .img_g | $(LC32_BIN)
@@ -3019,9 +3033,25 @@ grin-apps: $(GRIN_APPS:%=.grinapp/%.c4o) $(GRIN_APPKIT:%=.grinapp/wk-%.c4o) .gri
 	@mkdir -p .grinapp
 	$(GRIN_CC) -D WK_IMPORT -fno-builtin -I src/c4ix/libc/include -I src/grin $< $@ > /dev/null
 PHONY += grin-apps
+# grin's network windows (plan-c4dos-net.md N5): applications that link
+# dosnet.c (NET.SYS for a program) beside import.c. test-grin-net lays them
+# over the page's disk with NET.SYS; the disk gets them in N6.
+GRIN_NETAPPS := nstatus nping ndown nftp nftpd
+grin-netapps: $(GRIN_NETAPPS:%=.grinapp/%.c4r)
+$(filter-out .grinapp/nftpd.c4r,$(GRIN_NETAPPS:%=.grinapp/%.c4r)): .grinapp/%.c4r: .grinapp/%.c4o .grinapp/import.c4o .dosnet/dosnet.c4o libc-bare-objs c4rlink32
+	./c4rlink32 $< .grinapp/import.c4o .dosnet/dosnet.c4o --start-lib .libc-bare/libc-*.c4o -o $@ > /dev/null
+.grinapp/nftpd.c4r: .grinapp/nftpd.c4o .grinapp/import.c4o .dosnet/ftpdcore.c4o .dosnet/dosnet.c4o libc-bare-objs c4rlink32
+	./c4rlink32 $< .grinapp/import.c4o .dosnet/ftpdcore.c4o .dosnet/dosnet.c4o --start-lib .libc-bare/libc-*.c4o -o $@ > /dev/null
+PHONY += grin-netapps
+# test-grin-net: grin's network windows, headless, with a second machine on
+# the cable (libjs/tests/test-grin-net.mjs)
+test-grin-net: c4bb-images grin-netapps dosnet32
+	node libjs/tests/test-grin-net.mjs
+PHONY += test-grin-net
 test-grin: c4bb-images
 	node libjs/tests/test-grin.mjs
 PHONY += test-grin
+
 
 # C4DOS's network (plan-c4dos-net.md): NET.SYS, the driver CONFIG.SYS's
 # DEVICE=NET.SYS loads (C4DOS 1.1, API v9), and the programs that use it,
@@ -3029,7 +3059,7 @@ PHONY += test-grin
 # page, c4pc's C4DOS guest); the bare libc is 32-bit only so far.
 DOSNET      := netsys ifconfig ipconfig ping nslookup dhcp nc netstat fetch ftp ftpd
 DOSNET_CC   := $(call lc32,-c 400000) -O $(IMG_G) -c -fno-builtin -I src/c4ix/libc/include -I src/c4dos/net
-.dosnet/%.c4o: src/c4dos/net/%.c src/c4dos/net/dosnet.h src/c4dos/net/dosnetc.h $(wildcard src/c4ix/libc/include/*.h) $(C4LC_LISP) .img_g | $(LC32_BIN)
+.dosnet/%.c4o: src/c4dos/net/%.c $(wildcard src/c4dos/net/*.h) $(wildcard src/c4ix/libc/include/*.h) $(C4LC_LISP) .img_g | $(LC32_BIN)
 	@mkdir -p .dosnet
 	$(DOSNET_CC) $< $@ > /dev/null
 .dosnet/NET.SYS: .dosnet/netsys.c4o libc-bare-objs c4rlink32
@@ -3037,11 +3067,101 @@ DOSNET_CC   := $(call lc32,-c 400000) -O $(IMG_G) -c -fno-builtin -I src/c4ix/li
 .dosnet/%.c4r: .dosnet/%.c4o libc-bare-objs c4rlink32
 	./c4rlink32 $< --start-lib .libc-bare/libc-*.c4o -o $@ > /dev/null
 # the programs that wait, resolve names or spell addresses link dosnet.c too
-DOSNET_DN   := ping nslookup dhcp nc netstat fetch ftp ftpd
+DOSNET_DN   := ping nslookup dhcp nc netstat ftp
 $(DOSNET_DN:%=.dosnet/%.c4r): .dosnet/%.c4r: .dosnet/%.c4o .dosnet/dosnet.c4o libc-bare-objs c4rlink32
 	./c4rlink32 $< .dosnet/dosnet.c4o --start-lib .libc-bare/libc-*.c4o -o $@ > /dev/null
+# FTPD's server is ftpdcore.c, which grin's FTP Server window runs too
+.dosnet/ftpd.c4r: .dosnet/ftpd.c4o .dosnet/ftpdcore.c4o .dosnet/dosnet.c4o libc-bare-objs c4rlink32
+	./c4rlink32 $< .dosnet/ftpdcore.c4o .dosnet/dosnet.c4o --start-lib .libc-bare/libc-*.c4o -o $@ > /dev/null
+# FETCH speaks https (N7): C4IX's libtls (src/c4ix/tls/tls.c, built with
+# -D TLS_C4DOS) over dosnet (dostls.c), and BearSSL, whose units
+# tools/br-build.sh compiles (no programs linked: BR_LINK=none) and FETCH
+# links as library members, as C4IX's fetch does
+DOSNET_BR    := $(shell sed -n 's/^lib //p' third_party/bearssl/FILES 2> /dev/null)
+DOSNET_BRSRC := $(shell find third_party/bearssl/src third_party/bearssl/inc -name '*.[ch]' 2> /dev/null) src/c4ix/tls/tlsaccel.c src/c4ix/tls/tlsaccel.h
+DOSNET_TLSCC = -O $(IMG_G) -conforming -fno-builtin -c -D __c4__ -D TLS_C4DOS -I third_party/bearssl/inc -I third_party/bearssl/src \
+               -I src/c4ix/libc/include -I src/c4ix/include -I src/c4ix/tls -I src/c4dos/net -I .
+.dosnet/br32/stamp: $(DOSNET_BRSRC) | c4sc-host32 c4rlink32
+	JOBS=$${ARGUS_CORES:-3} BR_LINK=none bash tools/br-build.sh 32 /dev/null .dosnet/br32out .dosnet/br32
+	@touch $@
+.dosnet/tls.c4o: src/c4ix/tls/tls.c src/c4ix/libc/include/tls.h src/c4dos/net/dostls.h $(C4LC_LISP) .img_g | $(LC32_BIN)
+	@mkdir -p .dosnet
+	$(call lc32,-c 400000) $(DOSNET_TLSCC) $< $@ > /dev/null
+.dosnet/fetch.c4r: .dosnet/fetch.c4o .dosnet/dostls.c4o .dosnet/tls.c4o .dosnet/dosnet.c4o .dosnet/br32/stamp libc-bare-objs c4rlink32
+	./c4rlink32 $< .dosnet/dostls.c4o .dosnet/tls.c4o .dosnet/br32/src_c4ix_tls_tlsaccel.c4o .dosnet/dosnet.c4o \
+	  --start-lib $(foreach p,$(DOSNET_BR),.dosnet/br32/$(subst /,_,third_party/bearssl/$(p:.c=)).c4o) .libc-bare/libc-*.c4o -o $@ > /dev/null
 dosnet32: .dosnet/NET.SYS $(filter-out .dosnet/netsys.c4r,$(DOSNET:%=.dosnet/%.c4r))
 PHONY += dosnet32
+# ---- grin, its applications, the bare libc and C4DOS's network at 64 bits
+# (plan-c4dos-net.md N5b, the user's D7): the same sources, compiled by c4lc
+# at 64 (lc64) and linked by c4rlink, for 64-bit C4DOS (c4dos-clock.c4r) on
+# c4pc's 64-bit hypervisor and c4pc-host64w. The games stay 32-bit.
+LIBC_BARE64CC := $(call lc64,-c 400000) -O $(IMG_G) -c -I src/c4ix/libc/include -I src/c4ix/libc
+libc-bare64-objs: $(LIBC_BARE:%=.libc-bare64/libc-%.c4o) .libc-bare64/libc-opcodes.c4o .libc-bare64/libc-bare.c4o
+.libc-bare64/libc-opcodes.c4o .libc-bare64/libc-bare.c4o: .libc-bare64/libc-%.c4o: src/c4ix/libc/%.c $(C4LC_LISP) .img_g | $(LC64_BIN)
+	@mkdir -p .libc-bare64
+	$(LIBC_BARE64CC) $< $@ > /dev/null
+.libc-bare64/libc-%.c4o: src/c4ix/libc/%.c $(wildcard src/c4ix/libc/*.h src/c4ix/libc/include/*.h) $(C4LC_LISP) .img_g | $(LC64_BIN)
+	@mkdir -p .libc-bare64
+	$(LIBC_BARE64CC) -fno-builtin $< $@ > /dev/null
+PHONY += libc-bare64-objs
+GRIN_CC64  := $(call lc64,-c 400000) -O $(IMG_G) -c -I src/winkit -I . -I src/c4dos/net
+.grin64/wk-%.c4o: src/winkit/%.c $(GRIN_HDRS) $(C4LC_LISP) .img_g | $(LC64_BIN)
+	@mkdir -p .grin64
+	$(GRIN_CC64) $< $@ > /dev/null
+.grin64/%.c4o: src/grin/%.c $(GRIN_HDRS) $(wildcard src/c4ix/libc/include/*.h) $(C4LC_LISP) .img_g | $(LC64_BIN)
+	@mkdir -p .grin64
+	$(GRIN_CC64) -fno-builtin -I src/c4ix/libc/include $< $@ > /dev/null
+.grin64/grin.c4r: $(GRIN:%=.grin64/%.c4o) $(GRIN_KIT:%=.grin64/wk-%.c4o) libc-bare64-objs $(C4RLINK)
+	$(C4RLINK) $(GRIN:%=.grin64/%.c4o) $(GRIN_KIT:%=.grin64/wk-%.c4o) --start-lib .libc-bare64/libc-*.c4o -o $@ > /dev/null
+.grinapp64/wk-%.c4o: src/winkit/%.c $(GRIN_HDRS) $(C4LC_LISP) .img_g | $(LC64_BIN)
+	@mkdir -p .grinapp64
+	$(GRIN_CC64) -D WK_IMPORT $< $@ > /dev/null
+.grinapp64/import.c4o: src/grin/import.c $(GRIN_HDRS) $(wildcard src/c4ix/libc/include/*.h) $(C4LC_LISP) .img_g | $(LC64_BIN)
+	@mkdir -p .grinapp64
+	$(GRIN_CC64) -D WK_IMPORT -fno-builtin -I src/c4ix/libc/include -I src/grin $< $@ > /dev/null
+.grinapp64/%.c4o: src/grin/apps/%.c $(GRIN_HDRS) $(wildcard src/c4ix/libc/include/*.h) $(C4LC_LISP) .img_g | $(LC64_BIN)
+	@mkdir -p .grinapp64
+	$(GRIN_CC64) -D WK_IMPORT -fno-builtin -I src/c4ix/libc/include -I src/grin $< $@ > /dev/null
+$(GRIN_APPKIT:%=.grinapp64/%.c4r): .grinapp64/%.c4r: .grinapp64/%.c4o .grinapp64/wk-%.c4o .grinapp64/import.c4o libc-bare64-objs $(C4RLINK)
+	$(C4RLINK) $< .grinapp64/wk-$*.c4o .grinapp64/import.c4o --start-lib .libc-bare64/libc-*.c4o -o $@ > /dev/null
+.grinapp64/exitkey.c4r: .grinapp64/exitkey.c4o .grinapp64/import.c4o libc-bare64-objs $(C4RLINK)
+	$(C4RLINK) $< .grinapp64/import.c4o --start-lib .libc-bare64/libc-*.c4o -o $@ > /dev/null
+# C4DOS's network at 64 bits: NET.SYS and its programs, as dosnet32's
+DOSNET_CC64 := $(call lc64,-c 400000) -O $(IMG_G) -c -fno-builtin -I src/c4ix/libc/include -I src/c4dos/net
+.dosnet64/%.c4o: src/c4dos/net/%.c $(wildcard src/c4dos/net/*.h) $(wildcard src/c4ix/libc/include/*.h) $(C4LC_LISP) .img_g | $(LC64_BIN)
+	@mkdir -p .dosnet64
+	$(DOSNET_CC64) $< $@ > /dev/null
+.dosnet64/NET.SYS: .dosnet64/netsys.c4o libc-bare64-objs $(C4RLINK)
+	$(C4RLINK) $< --start-lib .libc-bare64/libc-*.c4o -o $@ > /dev/null
+.dosnet64/ifconfig.c4r .dosnet64/ipconfig.c4r: .dosnet64/%.c4r: .dosnet64/%.c4o libc-bare64-objs $(C4RLINK)
+	$(C4RLINK) $< --start-lib .libc-bare64/libc-*.c4o -o $@ > /dev/null
+$(DOSNET_DN:%=.dosnet64/%.c4r): .dosnet64/%.c4r: .dosnet64/%.c4o .dosnet64/dosnet.c4o libc-bare64-objs $(C4RLINK)
+	$(C4RLINK) $< .dosnet64/dosnet.c4o --start-lib .libc-bare64/libc-*.c4o -o $@ > /dev/null
+.dosnet64/ftpd.c4r: .dosnet64/ftpd.c4o .dosnet64/ftpdcore.c4o .dosnet64/dosnet.c4o libc-bare64-objs $(C4RLINK)
+	$(C4RLINK) $< .dosnet64/ftpdcore.c4o .dosnet64/dosnet.c4o --start-lib .libc-bare64/libc-*.c4o -o $@ > /dev/null
+.dosnet64/br64/stamp: $(DOSNET_BRSRC) | c4sc-host $(C4RLINK)
+	JOBS=$${ARGUS_CORES:-3} BR_LINK=none bash tools/br-build.sh 64 /dev/null .dosnet64/br64out .dosnet64/br64
+	@touch $@
+.dosnet64/tls.c4o: src/c4ix/tls/tls.c src/c4ix/libc/include/tls.h src/c4dos/net/dostls.h $(C4LC_LISP) .img_g | $(LC64_BIN)
+	@mkdir -p .dosnet64
+	$(call lc64,-c 400000) $(DOSNET_TLSCC) $< $@ > /dev/null
+.dosnet64/fetch.c4r: .dosnet64/fetch.c4o .dosnet64/dostls.c4o .dosnet64/tls.c4o .dosnet64/dosnet.c4o .dosnet64/br64/stamp libc-bare64-objs $(C4RLINK)
+	$(C4RLINK) $< .dosnet64/dostls.c4o .dosnet64/tls.c4o .dosnet64/br64/src_c4ix_tls_tlsaccel.c4o .dosnet64/dosnet.c4o \
+	  --start-lib $(foreach p,$(DOSNET_BR),.dosnet64/br64/$(subst /,_,third_party/bearssl/$(p:.c=)).c4o) .libc-bare64/libc-*.c4o -o $@ > /dev/null
+$(filter-out .grinapp64/nftpd.c4r,$(GRIN_NETAPPS:%=.grinapp64/%.c4r)): .grinapp64/%.c4r: .grinapp64/%.c4o .grinapp64/import.c4o .dosnet64/dosnet.c4o libc-bare64-objs $(C4RLINK)
+	$(C4RLINK) $< .grinapp64/import.c4o .dosnet64/dosnet.c4o --start-lib .libc-bare64/libc-*.c4o -o $@ > /dev/null
+.grinapp64/nftpd.c4r: .grinapp64/nftpd.c4o .grinapp64/import.c4o .dosnet64/ftpdcore.c4o .dosnet64/dosnet.c4o libc-bare64-objs $(C4RLINK)
+	$(C4RLINK) $< .grinapp64/import.c4o .dosnet64/ftpdcore.c4o .dosnet64/dosnet.c4o --start-lib .libc-bare64/libc-*.c4o -o $@ > /dev/null
+grin64: .grin64/grin.c4r $(GRIN_APPKIT:%=.grinapp64/%.c4r) .grinapp64/exitkey.c4r $(GRIN_NETAPPS:%=.grinapp64/%.c4r)
+dosnet64: .dosnet64/NET.SYS $(patsubst %,.dosnet64/%.c4r,$(filter-out netsys,$(DOSNET)))
+PHONY += grin64 dosnet64
+# test-grin64: 64-bit C4DOS's network at the prompt, and grin on
+# c4pc-host64w's display, against a 32-bit C4DOS under cli.js on the cable
+# (src/grin/tests/test-grin64.sh)
+test-grin64: c4dos-clock.c4r c4dos32.c4r grin64 dosnet64 dosnet32 c4pc-host64w
+	bash src/grin/tests/test-grin64.sh
+PHONY += test-grin64
 # test-c4dos-net: N0 to N3 on libjs (cli.js): C4DOS 1.1's banner, drivers
 # that load, NET.SYS's refusals (no clock, no card, no file), its card through
 # --net udp:, IFCONFIG and IPCONFIG, the prompt on the nonblocking console;
@@ -3052,6 +3172,12 @@ PHONY += dosnet32
 test-c4dos-net: c4dos32.c4r dosnet32 c4bb-images c4pc-host
 	bash src/c4dos/tests/test-c4dos-net.sh
 PHONY += test-c4dos-net
+# test-c4dos-tls: FETCH over https (N7) at 32 and 64 bits, against
+# test-tls's servers and test CA, through a QEMU's user network; the
+# accelerators on and off; no random numbers refused
+test-c4dos-tls: c4dos32.c4r c4dos-clock.c4r dosnet32 dosnet64 c4pc-host c4pc-host64w
+	bash src/c4dos/tests/test-c4dos-tls.sh
+PHONY += test-c4dos-tls
 # test-persist: the saves that outlast the page (docs/grin-plan.md 3.8):
 # Doom on the bare machine saves to drive 1 and loads it back on the next
 # boot; Doom under C4DOS saves to B: (HOME=B:), and the stores stay apart
@@ -3155,6 +3281,19 @@ test-quick:
 test-libjs-ladder: c4bb-images
 	node libjs/tests/test-c4dos-ladder.mjs
 
+# The hypervisor's switch in libjs (docs/c4pc-network.md, "libjs's
+# switch"): net.js's table and ports, hvnet.js's cards and router on it,
+# the hub without a table. Node alone, no images, seconds.
+test-libjs-switch:
+	node libjs/tests/test-switch.mjs
+
+# Linux on OpenRISC 1000 on the page's nat, under node (libjs/or1k/README.md):
+# or1k.js's machine a port on hvnet.js's switch, behind its router, a peer
+# and a bystander beside it. The sysroot is outside the tree: OR1K_SYSROOT,
+# libjs/or1k/sysroot or ~/git/c4-or1k-sysroot. About a minute
+test-libjs-or1k-nat:
+	node libjs/tests/test-or1k-nat.mjs
+
 # The debugger in libjs (~/gate/plans/plan-debugger.md D0): breakpoints,
 # their conditions and stepping on factorial, compiled -g here, and
 # C4IX without the MMU run to the same cycle with breakpoints set
@@ -3193,6 +3332,13 @@ test-dbg-c4pc: c4bb-images $(LC32_BIN) c4pc-host
 # over cat's read(); on libjs and c4pc-host, the two transcripts the same
 test-dbg-c4ix: c4bb-images c4pc-host
 	node libjs/tests/test-dbg-c4ix.mjs
+
+# ... on the bare PC (D7): c4pc.elf in QEMU (KVM), its debugger on COM2
+# as a TCP port (--debug com2): test-dbg-c4ix's session there and on
+# c4pc-host, read the same, and a kernel watchpoint
+test-dbg-bare: c4bb-images c4pc-host c4pc.elf
+	node libjs/tests/test-dbg-c4ix.mjs --bare
+PHONY += test-dbg-bare
 
 # ... on several CPUs (D4): every CPU stops when one does, and a step runs
 # one CPU while the others stay. C4IX on 4 CPUs: in process on smp.js's
@@ -3671,13 +3817,16 @@ PKG_DENY ?= $(wildcard $(HOME)/.config/c4pkg/private.sha256)
 # (helios: ~/.config/c4pkg/signing.pem, mode 600); its public half is
 # src/c4ix/pkg-keys/c4pkg.pub, /etc/pkg/keys on every disk
 PKG_SIGN ?= $(wildcard $(HOME)/.config/c4pkg/signing.pem)
+# PKG_SERIAL: INDEX's serial (docs/c4ix-packages.md, "Serials"), the time of
+# the tree's last commit when empty
+PKG_SERIAL ?=
 # what kernel-32 and kernel-64 hold: an installed disk's /boot, the CD's files
 PKG_BOOT32 = c4pc.elf c4pc64.elf .c4pc/kernel/c4ix32.c4r
 PKG_BOOT64 = c4pcw64.elf .c4pc/disk64/c4ix.c4r=c4ix64.c4r
 PKG_ARGS = --disk32 $(C4PC_IMAGES)/disk --disk64 .c4pc/disk64 --out .c4pc/pkgs --public .c4pc/pkgs-public \
 	$(PKG_BOOT32:%=--boot32 %) $(PKG_BOOT64:%=--boot64 %) \
 	--list .c4pc/pkgs-lists --disk-repo .c4pc/pkgs-disk \
-	--deny-names pkgs/deny-names.txt $(PKG_DENY:%=--deny-hashes %) $(PKG_SIGN:%=--sign %) $(sort $(wildcard pkgs/*.txt))
+	--deny-names pkgs/deny-names.txt $(PKG_DENY:%=--deny-hashes %) $(PKG_SIGN:%=--sign %) $(PKG_SERIAL:%=--serial %) $(sort $(wildcard pkgs/*.txt))
 c4ix-pkgs: $(C4PC_IMAGES_DEP) .c4pc/disk64.tar .c4pc/images.from $(PKG_BOOT32) c4pcw64.elf
 	python3 -I tools/mkpkg.py $(PKG_ARGS)
 # The libjs disk's own package repository (plan-minroot): what a boot of the
@@ -3696,11 +3845,12 @@ test-pkgs-build: c4ix-pkgs
 # pkgs/base-symbols.list, the table mkpkg gives each package its needs-base:
 # from (tools/pkgabi.py; docs/c4ix-packages.md, "The base a package needs"):
 # each symbol base's libraries export, with the oldest base known to have it.
-# PKG_ABI_BASES: the base packages to learn from, the sets kept in ~/c4pkgs.
+# PKG_ABI_BASES: the base packages to learn from, the sets kept in ~/c4pkgs
+# (the repository's pool, and copies from before it).
 # What the table has already is kept. Run after a publish, and commit it: a
 # symbol it has not is taken as new in the base being built, which is never
 # too little, only more than may be needed
-PKG_ABI_BASES ?= $(wildcard $(HOME)/c4pkgs/2*Z-*/ix*/base-*.pkg)
+PKG_ABI_BASES ?= $(wildcard $(HOME)/c4pkgs/repo/ix*/base-*.pkg $(HOME)/c4pkgs/2*Z-*/ix*/base-*.pkg)
 pkg-abi-table:
 	python3 -I tools/pkgabi.py table --keep pkgs/base-symbols.list pkgs/base-symbols.list $(PKG_ABI_BASES)
 .PHONY: pkg-abi-table
@@ -3728,41 +3878,65 @@ test-pkg-kernel: c4ix-pkgs c4pc-host c4pc-host64w c4pc.elf c4pcw64.elf c4pc.iso 
 	bash $(C4PC_SRC)/test-pkg-kernel.sh
 test-pkg-net: c4ix-pkgs c4pc-host .c4pc/bin/c4ix-pkg.c4r
 	bash $(C4PC_SRC)/test-pkg-net.sh
+# ... and the sets a repository keeps (src/c4pc/test-pkg-hist.sh): the layout
+# tools/pkgsets.py makes, served over HTTP, which this pkg and the older
+# ones (PKG_OLD_BASES: their base packages, the sets kept in ~/c4pkgs)
+# install and upgrade from; and INDEX's serial, an older one refused, at 32
+# bits and at 64
+PKG_OLD_BASES ?= $(wildcard $(HOME)/c4pkgs/repo/ix32/base-32_*.pkg $(HOME)/c4pkgs/2*Z-*/ix32/base-32_*.pkg)
+test-pkg-hist: c4ix-pkgs c4pc-host c4pc-host64w .c4pc/bin/c4ix-pkg.c4r .c4pc/disk64.tar
+	PKG_OLD_BASES="$(PKG_OLD_BASES)" bash $(C4PC_SRC)/test-pkg-hist.sh
+# tools/pkgsets.py and tools/pkg-publish.sh by themselves (tools/test-pkgsets.py),
+# on sets made up here: two publishes to a directory, the prune, a clash
+# refused, sets from before the layout taken in
+test-pkgsets:
+	python3 -I tools/test-pkgsets.py
 # The installers' internet source (src/c4pc/test-c4si-net.sh, plan-installer.md
 # T8): c4si --probe-source and installs from https repositories on c4pc-host
 # with the CD in, setup's Packages from
 test-c4si-net: c4ix-pkgs c4pc-host c4pc.iso
 	bash $(C4PC_SRC)/test-c4si-net.sh
-# The LAN repository (docs/c4ix-packages.md): .c4pc/pkgs copied whole to
-# PKG_REPO/NEW, then PKG_REPO/current turned to it in one rename, so that
-# its server (helios: the user unit c4pkgs-http, port 8790) never serves half
-# of one; the two before it are kept, older ones removed
+# The LAN repository (docs/c4ix-packages.md): PKG_REPO/repo, in the layout
+# tools/pkgsets.py keeps (every set, its INDEX under sets/, the newest as
+# INDEX), with .c4pc/pkgs added as the set STAMP-COMMIT; PKG_REPO/current
+# points at it, which its server (helios: the user unit c4pkgs-http, port
+# 8790) serves. The copies of sets from before it (PKG_REPO/STAMP-COMMIT)
+# are taken in, and removed once the repository has them whole.
+# PKG_KEEP: the newest N sets kept, 0 (all) by default
 PKG_REPO ?= $(HOME)/c4pkgs
+PKG_KEEP ?= 0
 pkg-repo: c4ix-pkgs
-	@mkdir -p $(PKG_REPO)
-	d=$$(date -u +%Y%m%dT%H%M%SZ)-$$(git rev-parse --short HEAD); \
-	cp -a .c4pc/pkgs $(PKG_REPO)/$$d.part && mv $(PKG_REPO)/$$d.part $(PKG_REPO)/$$d && \
-	ln -sfn $$d $(PKG_REPO)/current.new && mv -T $(PKG_REPO)/current.new $(PKG_REPO)/current && \
-	echo "pkg-repo: $(PKG_REPO)/current is $$d ($$(grep -c '^name: ' $(PKG_REPO)/$$d/INDEX) packages)"
-	@cd $(PKG_REPO) && ls -d 2*Z-* | sort | head -n -3 | xargs -r rm -rf
-# The public repository (plan-packages.md P3b; Lodestar, http://pkgs.jaithe.dev/,
+	@mkdir -p $(PKG_REPO)/repo
+	@old=$$(cd $(PKG_REPO) && ls -d 2*Z-* 2> /dev/null | sort); \
+	[ -z "$$old" ] || python3 -I tools/pkgsets.py import $(PKG_REPO)/repo $$(for d in $$old; do echo $(PKG_REPO)/$$d; done)
+	python3 -I tools/pkgsets.py add $(PKG_REPO)/repo .c4pc/pkgs --commit $$(git rev-parse --short=8 HEAD) --keep $(PKG_KEEP)
+	python3 -I tools/pkgsets.py check $(PKG_REPO)/repo $(if $(PKG_SIGN),--key src/c4ix/pkg-keys/c4pkg.pub)
+	ln -sfn repo $(PKG_REPO)/current.new && mv -T $(PKG_REPO)/current.new $(PKG_REPO)/current
+	@old=$$(cd $(PKG_REPO) && ls -d 2*Z-* 2> /dev/null | sort); \
+	[ -z "$$old" ] || python3 -I tools/pkgsets.py retire $(PKG_REPO)/repo $$(for d in $$old; do echo $(PKG_REPO)/$$d; done)
+	@echo "pkg-repo: $(PKG_REPO)/current is repo: $$(grep -c '^name: ' $(PKG_REPO)/repo/INDEX) packages, $$(wc -l < $(PKG_REPO)/repo/sets/LIST) sets"
+# The public repository (plan-packages.md P3b; Lodestar, https://pkgs.jaithe.dev/,
 # ~/gate/pkg/lodestar-setup.md): the publish: yes packages, INDEX signed,
-# the licence checks made again, sent with rsync to DEST (an rsync-only
-# account: rrsync) -- the new packages first, then INDEX.sig and INDEX, then
-# what no INDEX names taken away -- so that a reader never sees an INDEX
+# the licence checks made again, added as a set to PKG_PUBLIC (the whole
+# public repository, every set, kept here), which tools/pkg-publish.sh then
+# sends with rsync to DEST (an rsync-only account: rrsync) -- the package
+# files first, then sets/, then INDEX.sig and INDEX, then LIST, then what
+# PKG_PUBLIC has not taken away -- so that a reader never sees an INDEX
 # naming a package not there yet. Only on the user's word, as a push is.
 # only that key is offered (IdentitiesOnly): another the agent or ssh_config
-# offers first, such as the git mirror's, could log in to something else
+# offers first, such as the git mirror's, could log in to something else.
+# PKG_PUBLIC_KEEP: the newest N sets kept there, 0 (all: plan-pkghistory.md,
+# until the archive) by default
 PKG_SSH ?= $(HOME)/.ssh/c4pkgs_lodestar
+PKG_PUBLIC ?= $(HOME)/c4pkgs/public
+PKG_PUBLIC_KEEP ?= 0
 pkg-publish: c4ix-pkgs
 	@[ -n "$(DEST)" ] || { echo "pkg-publish: DEST=USER@HOST:"; exit 1; }
 	@[ -n "$(PKG_SIGN)" ] && [ -f .c4pc/pkgs-public/INDEX.sig ] || { echo "pkg-publish: the INDEX is not signed (PKG_SIGN)"; exit 1; }
 	python3 -I tools/test-mkpkg.py $(PKG_ARGS) | tail -3
-	rsync -a -e 'ssh -i $(PKG_SSH) -o IdentitiesOnly=yes' --exclude /INDEX --exclude /INDEX.sig .c4pc/pkgs-public/ $(DEST)
-	rsync -a -e 'ssh -i $(PKG_SSH) -o IdentitiesOnly=yes' .c4pc/pkgs-public/INDEX.sig .c4pc/pkgs-public/INDEX $(DEST)
-	rsync -a -e 'ssh -i $(PKG_SSH) -o IdentitiesOnly=yes' --delete .c4pc/pkgs-public/ $(DEST)
-	@echo "pkg-publish: $(DEST) has $$(grep -c '^name: ' .c4pc/pkgs-public/INDEX) packages"
-.PHONY: c4ix-pkgs test-pkgs-build test-pkg test-pkg-keep test-pkg-boot test-pkg-kernel test-pkg-net test-c4si-net pkg-repo pkg-publish
+	PKG_RSH='ssh -i $(PKG_SSH) -o IdentitiesOnly=yes' PKG_KEY=src/c4ix/pkg-keys/c4pkg.pub bash tools/pkg-publish.sh $(PKG_PUBLIC) .c4pc/pkgs-public \
+	  $$(git rev-parse --short=8 HEAD) $(DEST) $(PKG_PUBLIC_KEEP)
+.PHONY: c4ix-pkgs test-pkgs-build test-pkg test-pkg-keep test-pkg-boot test-pkg-kernel test-pkg-net test-pkg-hist test-pkgsets test-c4si-net pkg-repo pkg-publish
 c4pc.elf: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_SRC)/pc/pc.c $(C4PC_SRC)/pc/screen.c $(C4PC_SRC)/pc/sb16.c $(C4PC_SRC)/pc/hda.c $(C4PC_SRC)/pc/es137x.c $(C4PC_SRC)/pc/e1000.c $(C4PC_SRC)/pc/store.c $(C4PC_SRC)/pc/ata.c $(C4PC_SRC)/pc/acpi.c $(C4PC_SRC)/pc/ap.c $(C4PC_SRC)/pc/vmware.c $(C4PC_SRC)/pc/vbox.c $(C4PC_SRC)/pc/hv.c $(C4PC_SRC)/pc/aptramp.S $(C4PC_SRC)/pc/libc.c \
 		$(C4PC_SRC)/pc/boot.S $(C4PC_SRC)/pc/link.ld $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c
 	gcc $(C4PC_BARE_CFLAGS) -nostdlib -no-pie -Wl,-T,$(C4PC_SRC)/pc/link.ld -Wl,--build-id=none \
@@ -5718,7 +5892,7 @@ c4rs: pre
 
 # Marking the below rules as PHONY using singular .PHONY rule
 PHONY  = pre all clean-c4rs clean
-PHONY += test-libjs test-quick test-libjs-ladder test-dbg-core test-dbg-cli test-dbg-c4pc test-dbg-c4ix test-dbg-smp test-dbg-watch test-dbg-time test-c4ix-smp serve-libjs pages test-libjs-web test-c4tui test-c4th-bb run-c4dos-c4fc test-c4dos-c4fc
+PHONY += test-libjs test-quick test-libjs-ladder test-libjs-switch test-libjs-or1k-nat test-dbg-core test-dbg-cli test-dbg-c4pc test-dbg-c4ix test-dbg-smp test-dbg-watch test-dbg-time test-c4ix-smp serve-libjs pages test-libjs-web test-c4tui test-c4th-bb run-c4dos-c4fc test-c4dos-c4fc
 PHONY += run-c4dos-build32 test-c4dos-build32 run-c4dos-c4ix32 test-c4dos-c4ix32 test-c4cc-for test-respfile test-b4ke test-c4bb-storage test-c4bb-baseops test-c4bb-rungs test-c4bb-install test-c4bb-climb test-c4bb-web test-c4bb-firmware
 PHONY += test-c4sc test-c4sc-run test-c4sc-lex test-c4sc-front test-c4sc-back test-c4sc-chain
 PHONY += test-c4sc-image test-c4sc-self test-c4sc-board

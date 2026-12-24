@@ -43,7 +43,7 @@ enum {
     NCMD_SEND = 1, NCMD_RECV = 2, NCMD_RESOLVE = 3, NCMD_ROUTE = 4, NCMD_ACK = 5,
     NST_LINK = 1, NST_RX = 2, NST_CHANGED = 4
 };
-enum { D_VERSION = 5, D_TIME = 15, D_IMAGE = 35, D_DRVSET = 36, D_IDLEADD = 38, D_UNLOADADD = 40, D_VMAJ = 41, D_VMIN = 42 };
+enum { D_VERSION = 5, D_TIME = 15, D_IMAGE = 35, D_DRVSET = 36, D_DRVGET = 37, D_IDLEADD = 38, D_UNLOADADD = 40, D_VMAJ = 41, D_VMIN = 42 };
 enum {
     FRAME = 1536, MTU = 1500, UDP_MAX = 1472, QD = 1480,
     NSOCK = 16, SOCK0 = 8, SQ = 4, NARP = 16, LOQ = 8,
@@ -1347,6 +1347,9 @@ int main(int argc, char **argv) {
            __c4dos_api && __c4dos_api[D_VERSION] >= 9 ? __c4dos_api[D_VMIN] : 0);
     if (!__c4dos_api || __c4dos_api[D_VERSION] < 9) { indent(); printf("not installed: needs C4DOS 1.1 (API v9)\n"); return 1; }
     if (!__c4dos_api[D_TIME]) { indent(); printf("not installed: needs DEVICE=CLOCK.SYS above it\n"); return 1; }
+    // a second DEVICE=NET.SYS (the disk's line and one of one's own): two
+    // drivers on one card would take each other's frames
+    if (((int *(*)(char *))__c4dos_api[D_DRVGET])("NET")) { indent(); printf("not installed: NET.SYS is loaded already\n"); return 1; }
     mac0 = *(int *)NET_MAC0;
     mac1 = *(int *)NET_MAC1 & 0xffff;
     if (!mac0 && !mac1) { indent(); printf("not installed: no network card\n"); return 1; }

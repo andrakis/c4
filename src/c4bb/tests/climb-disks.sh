@@ -114,7 +114,7 @@ if [ -n "$CLIMBSRC" ] && [ -f $LJDOS/c4dos32.c4r ]; then
             grin.c4r|clock.c4r|calc.c4r|notepad.c4r|exitkey.c4r) dir=GRIN ;;
             askline.c4r|dosfilt.c4r|hello.c4r) dir=BIN ;;
             c4ix-src.tar|c4ix.b4k|c4ix.objs|c4ix.lst) dir=BUILD ;;
-            c4ix-*|c4ix.*|c4ix_user.h) dir=C4IX ;;
+            c4ix-*|c4ix.*|c4ix_user.h|c4ix_accel.h) dir=C4IX ;;
             *.bat|*.tar|*.lisp|*.b4k|*.lst|u0.h) dir=BUILD ;;
             cpp.c4r|c4cc.c4r|c4sp.c4r|c4sc.c4r|c4rlink.c4r|c4rdump.c4r|c4th.c4r) dir=BUILD ;;
             dostar.c4r|dosload.c4r|b4ke.c4r|kboot.c4r|tar.c4r|install.c4r|kinstall.c4r) dir=BUILD ;;

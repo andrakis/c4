@@ -24,10 +24,15 @@
 // nothing more: no NAT, no DNS, no forward into it. The networks do not
 // reach each other through it (counted, "other").
 //
+// A machine's MAC inside is the one the switch gives it (52:54:00:c4:00:ID
+// at base + ID + 1, as nat.c has it), or the one it was seen to send from
+// there (an ARP or IPv4 frame from its address): a Linux guest may choose
+// its own. Up to NMAC a network, forgotten with its addresses.
+//
 // Left out, as nat.c: fragments, IP options, ICMP errors from outside,
 // IPv6. A SYN's MSS is cut to the outside MTU - 40, both ways.
 
-const FMAX = 1536, NFLOW = 1024, NFWD = 32, NARP = 8, PLO = 40000, PHI = 60000;
+const FMAX = 1536, NFLOW = 1024, NFWD = 32, NARP = 8, NMAC = 16, PLO = 40000, PHI = 60000;
 const P_TCP = 6, P_UDP = 17, P_ICMP = 1;
 export const RIP = 0x0a0400fe;            // 10.4.0.254
 export const NNET = 8;                    // the switch's networks: 0 nat, 1 lan, 2-7 the user's
@@ -54,7 +59,7 @@ export class Router {
     // there, its way out on or off; frames NATed out and in, dropped for
     // being host-only or for another network (nat.c's rn[])
     this.rn = [];
-    for (let k = 0; k < NNET; k++) this.rn.push({ used: false, outside: false, bits: 0, base: 0, mask: 0, gw: 0, mac: rmac(k), out: 0, in: 0, hostonly: 0, other: 0 });
+    for (let k = 0; k < NNET; k++) this.rn.push({ used: false, outside: false, bits: 0, base: 0, mask: 0, gw: 0, mac: rmac(k), out: 0, in: 0, hostonly: 0, other: 0, macs: new Map() });
     Object.assign(this.rn[0], { used: true, outside: true, bits: 24, base: 0x0a040000, mask: 0xffffff00, gw: RIP });
     this.port = outside; this.mac = Uint8Array.from(mac);
     this.oip = 0; this.omask = 0; this.ogw = 0; this.odns = 0; this.omtu = 1500; this.leaseS = 0;
@@ -118,11 +123,11 @@ export class Router {
   }
 
   // ---- the switch's side ----
-  // to the machine of network SEG at the datagram's destination: its MAC
-  // 52:54:00:c4:ID>>8:ID, at base + ID + 1
+  // to the machine of network SEG at the datagram's destination: the MAC it
+  // was seen to send from, else 52:54:00:c4:ID>>8:ID, at base + ID + 1
   toInside(f, seg) {
-    const r = this.rn[seg], id = (g32(f, 30) - r.base - 1) >>> 0;
-    f.set([0x52, 0x54, 0x00, 0xc4, (id >> 8) & 255, id & 255], 0);
+    const r = this.rn[seg], dst = g32(f, 30), id = (dst - r.base - 1) >>> 0;
+    f.set(r.macs.get(dst) || [0x52, 0x54, 0x00, 0xc4, (id >> 8) & 255, id & 255], 0);
     f.set(r.mac, 6); p16(f, 12, 0x0800);
     this.c.in++; r.in++;
     this.inside(f, seg);
@@ -279,6 +284,17 @@ export class Router {
     this.toInside(f, e.seg);
   }
   // an echo request answered back out of its way in: INSIDE, network SEG's
+  // machine IP of network SEG sends from MAC M (a copy kept): the newest
+  // NMAC, the one longest unseen going first
+  macLearn(seg, ip, m) {
+    const r = this.rn[seg];
+    if (!ip || ((ip ^ r.base) & r.mask) !== 0 || ip === r.gw || (m[0] & 1)) return;
+    const o = r.macs.get(ip);
+    if (o && o.every((v, k) => v === m[k])) { r.macs.delete(ip); r.macs.set(ip, o); return; }
+    r.macs.delete(ip);
+    if (r.macs.size >= NMAC) r.macs.delete(r.macs.keys().next().value);
+    r.macs.set(ip, Uint8Array.from(m));
+  }
   echoReply(f, inside, seg = 0) {
     const x = this.l4(f, f.length);
     if (!x || x.proto !== P_ICMP || f[x.t] !== 8) { this.c.proto++; return; }
@@ -320,6 +336,8 @@ export class Router {
     const len = f0.length, r0 = this.rn[seg];
     if (len < 14 || len > FMAX || !r0 || !r0.used) return;
     const b = Uint8Array.from(f0), type = g16(b, 12);
+    if (type === 0x0806 && len >= 42 && g16(b, 16) === 0x0800) this.macLearn(seg, g32(b, 28), b.subarray(22, 28));
+    else if (type === 0x0800 && len >= 34) this.macLearn(seg, g32(b, 26), b.subarray(6, 12));
     if (type === 0x0806 && len >= 42 && g16(b, 14) === 1 && g16(b, 16) === 0x0800) {
       if (g16(b, 20) === 1 && g32(b, 38) === r0.gw) {
         const r = new Uint8Array(60);
@@ -357,7 +375,7 @@ export class Router {
     base >>>= 0;
     const moved = !used || !r.used || r.base !== base || r.bits !== nbits;
     if (moved || !outside) for (const e of this.fl.slice()) if (e.seg === seg) this.flowDrop(e);
-    if (moved) this.fw = this.fw.filter(w => w.seg !== seg);
+    if (moved) { this.fw = this.fw.filter(w => w.seg !== seg); r.macs.clear(); }
     if (!used) { r.used = false; return; }
     if (moved) r.out = r.in = r.hostonly = r.other = 0;
     Object.assign(r, { used: true, outside: !!outside, bits: nbits, base, mask: (0xffffffff << (32 - nbits)) >>> 0, gw: gw >>> 0 });

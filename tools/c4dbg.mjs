@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // c4dbg.mjs - the debugger's command line (~/gate/plans/plan-debugger.md
 // D1): gdb's commands, for a machine that libjs (cli.js --debug) or c4pc
-// (c4pc-host --debug, c4pc.elf debug=com2) runs.
+// (c4pc-host --debug PORT, c4pc.elf --debug com2) runs.
 //
 //   node tools/c4dbg.mjs [--port N] [--host H] [--image FILE] [--dir DIR]... [-x FILE] [--batch]
 //
@@ -73,6 +73,16 @@ if (os) {
   console.log(`c4dbg: C4IX, ${(await os.tasks()).length} tasks; programs from ${o.sysroot || join(dirname(imgPath), 'disk')}`);
 }
 
+// leaving: the breakpoints off and the machine going on (D, gdb's detach),
+// unless it ended. On a socket the server sees the client go and does the
+// same; on a serial line (c4pc.elf's COM2) nothing would tell it
+async function leave() {
+  if (!closed && !(target.lastStop && target.lastStop.exited))
+    await Promise.race([wire.request('D'), new Promise(r => setTimeout(r, 2000))]);
+  sock.end();
+  process.exit(0);
+}
+
 let busy = false;
 process.on('SIGINT', () => { if (busy && !closed) wire.interrupt(); else process.exit(130); });
 
@@ -87,9 +97,9 @@ if (o.script) {
   for (const line of readFileSync(o.script, 'utf8').split('\n')) {
     if (!line.trim() || line.trim().startsWith('#')) continue;
     console.log(`(c4dbg) ${line.trim()}`);
-    if (!await run(line)) { sock.end(); process.exit(0); }
+    if (!await run(line)) await leave();
   }
-  if (o.batch) { sock.end(); process.exit(0); }
+  if (o.batch) await leave();
 }
 const rl = createInterface({ input: process.stdin, output: process.stdout, prompt: '(c4dbg) ', terminal: !!process.stdin.isTTY });
 rl.prompt();
@@ -98,5 +108,4 @@ for await (const line of rl) {
   if (!await run(line)) break;
   rl.prompt();
 }
-sock.end();
-process.exit(0);
+await leave();

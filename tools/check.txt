@@ -93,12 +93,15 @@ test-ladder          full
 test-c4tui           full
 test-c4dos           full   with=c4dos
 test-c4dos-heap      full
+test-c4dos-tls       full   needs=qemu,openssl,python   FETCH over https at 32 and 64 bits: test-tls's servers and test CA through a QEMU user network; the accelerators on and off; refusals; under a minute
 test-c4dos-net       full   C4DOS 1.1 and NET.SYS on cli.js: two machines and C4IX on localhost UDP cables (ports chosen free), the relay test-wsnet.mjs makes, c4pc-host; needs c4bb-images and c4pc-host; minutes
 test-c4dos-c4fc      full
 test-c4dos-c4ix32    full   the longest there is
 test-c4dos-build32   full
 test-c4dos-ladder32  full
 test-grin            full
+test-grin-net        full   grin's network windows, with a second C4DOS on an in-process cable; needs c4bb-images
+test-grin64          full   grin, its applications and C4DOS's network at 64 bits: c4pc-host64w's display, scripted by what it draws, and a 32-bit C4DOS under cli.js on a localhost UDP cable; minutes
 
 # ---- C4IX on c4m ----
 test-c4ix            quick
@@ -129,6 +132,8 @@ known test-libjs /^FAIL  C4IX takes the lease \(at boot, or when it comes\)/ tes
 known test-libjs /^test-libjs: FAILURES$/ the sum of the above
 skip test-libjs /test-or1k: no sysroot/ Linux on OpenRISC needs its sysroot, from another repository (jorconsole): OR1K_SYSROOT=it to run it
 test-libjs-ladder    full
+test-libjs-switch    quick  the page's switch (net.js, hvnet.js): node alone, seconds
+test-libjs-or1k-nat  full   needs=here  Linux on OpenRISC on the page's nat under node (or1k.js on the switch): its sysroot is ~/git/c4-or1k-sysroot, outside the tree
 test-dbg-core        quick  the debugger's core in libjs: breakpoints, stepping, the same run with them (plan-debugger D0)
 test-dbg-cli         quick  the debugger's wire and tools/c4dbg.mjs: a scripted session, ^C on a running C4IX (D1)
 test-dbg-c4pc        quick  the debugger in c4pc: the same session as libjs's, both engines stepped side by side (D2)
@@ -136,6 +141,7 @@ test-dbg-c4ix        quick  the debugger on C4IX with its MMU: tasks, a breakpoi
 test-dbg-smp         quick  the debugger on 4 CPUs: all stop together, a step moves one, round robin and threads, on both engines (D4)
 test-dbg-watch       quick  the debugger's watchpoints (store, memcpy, DMA, accelerator, the user window), catches, tracepoints, the ring (D5)
 test-dbg-time        quick  the debugger's time while paused: RTC_MS, the PIT, C4IX's uptime and sleep on the real clock, on both engines (D6)
+test-dbg-bare        full   needs=kvm  the debugger on the bare PC: c4pc.elf in QEMU, COM2 a TCP port, test-dbg-c4ix's session read as c4pc-host's, a kernel watchpoint (D7)
 test-libjs-web       hand   a browser on CDP_URL, and a server
 test-quick           hand   what `git diff` touches, for the edits before a merge
 test-lazy-root       in     of=test-libjs
@@ -227,6 +233,9 @@ test-pkg-keep        full   needs=e2fsprogs,openssl,python with=pkg
 test-pkg-net         full   needs=net,openssl,python with=pkg,ports
 test-pkg-boot        full   needs=kvm,e2fsprogs,openssl,python,grub with=pkg,ports
 test-pkg-kernel      full   needs=kvm,e2fsprogs,openssl,python,grub with=pkg,ports
+test-pkg-hist        full   needs=openssl,python,here with=pkg  kept sets: its old base packages come from ~/c4pkgs (PKG_OLD_BASES)
+test-pkgsets         quick  needs=python  tools/pkgsets.py and pkg-publish.sh on sets made up in a scratch directory; seconds
+test-c4si-net        full   needs=kvm,e2fsprogs,openssl,python,grub with=pkg,ports  the installers from an https repository, the CD in
 
 # ---- the games and the ports ----
 test-wolf3d          full   needs=games
@@ -250,6 +259,7 @@ test-pdcurses        full   needs=games
 known test-pdcurses /^[a-z]+ on C4IX differs from gcc's/ xmas ends before its script does, and C4IX's shell reads the rest: "~#" is no command, and `600q opens a backquote never closed, so testcurs and the demos after it never run. Found once the root archive's unpack fitted (minimal root archive, 2026-12-18), which had hidden it
 test-ncurses         full   needs=games,here
 test-pcre2           full   needs=games
+test-zlib            full   needs=games
 test-btop            full   needs=games
 test-bsdgames        full   needs=games
 known test-bsdgames /^[a-z]+ on C4IX differs from gcc's/ after sail, C4IX's shell is left in an open quote (">" to the end), so phantasia never runs: the same as test-pdcurses's xmas, a script outliving its program. Found once the root archive's unpack fitted (minimal root archive, 2026-12-18), which had hidden it

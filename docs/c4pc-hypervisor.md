@@ -654,9 +654,13 @@ a cap on each machine's; the switch and the way out.
 - **Linux on OpenRISC 1000** (`vm create NAME 64 0 linux-openrisc1000`): a
   guest of another machine's. It is jor1k's OpenRISC emulator running
   Linux 4.1 (`libjs/or1k.js`, `libjs/or1k/README.md`), not a c4m.
-  - It has one CPU, no disk (its files are the host's sysroot, in memory)
-    and is bridged onto the relay, where its own udhcpc leases its address.
-    `vm net NAME nat` puts it behind the router.
+  - It has one CPU and no disk (its files are the host's sysroot, in
+    memory). It is on nat like the other systems (since 2026-12-23): a port
+    on the switch behind the router, its address, gateway, DNS and
+    `/etc/hosts` written into its `/etc` by the page. `net=lan` (or `vm net
+    NAME lan`) bridges it onto the relay instead, where its own udhcpc
+    leases its address, as jor1k does. A vm.cfg made before then says `net
+    bridge` and stays bridged.
   - Its console, counters, screen and card fill its slot as other guests do,
     so `vm log`, `vm info`, Machines and attach work.
   - `vm stop` powers Linux off.

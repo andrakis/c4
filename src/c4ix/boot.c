@@ -194,7 +194,14 @@ int main(int argc, char **argv) {
         if (argv[k][0] == '-' && argv[k][1] == 'q' && !argv[k][2]) quiet = 1;
         ++k;
     }
-    kprintf("C4IX booting, %d cycles spent loading the kernel image\n", __c4_cycles());
+    // __c4_cycles() is one word. A 32-bit kernel sees only its low 32
+    // bits: unsigned, so never negative, and marked, because a loader
+    // that ran past 4.29 G cycles (C4DOS compiling C4IX first: 60 G)
+    // has wrapped it. It printed "-2108424400 cycles" as %d.
+    if (sizeof(int) == 4)
+        kprintf("C4IX booting, %u cycles spent loading the kernel image (low 32 bits)\n", __c4_cycles());
+    else
+        kprintf("C4IX booting, %u cycles spent loading the kernel image\n", __c4_cycles());
     // which kernel this is, in the log (dmesg, /var/log/kernel) as on the
     // console: its version (c4ix.h), word size and system calls
     kprintf("c4ix: C4IX %s, %d-bit, %d calls\n", C4IX_VERSION, (int)sizeof(int) * 8, SYS_TOP);

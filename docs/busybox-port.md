@@ -778,8 +778,8 @@ in `/bin` too, where C4IX has none of its own: `ash` and `ksh`, and since
 DIR`, `install -d DIR`), whose name was the installer's, `c4si` now
 (docs/c4ix-install.md).
 
-The in-machine build is not there: the whole tree (`c4ix-dev.tgz`,
-init `--dev`; the `src` package) carries `src`, `docs` and `include`, not
+The in-machine build is not there: the whole tree (init `--dev`; the
+`src` package) carries `src`, `docs` and `include`, not
 `third_party`.
 
 ## 7. Order of work

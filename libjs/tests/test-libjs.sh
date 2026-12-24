@@ -354,7 +354,7 @@ else bad "c4ix: a nested C4KE refuses C4IX's bench and runs its own"; echo "$out
 # the tree must have its real content, and the libraries must be there.
 out=$(printf 'wait 4\nls /usr/lib\ncat /usr/src/c4ix/user/tar.c\nexit\n' | \
       timeout 300 $LIBJS -m 64 -c 2000000000 -d $IMAGES/disk $IMAGES/c4ix32.c4r --dev 2>/dev/null)
-if echo "$out" | grep -qF "unpacking c4ix-dev.tgz in the background as task 4" &&
+if echo "$out" | grep -qF "unpacking c4ix-root.tgz in the background as task 4" &&
    echo "$out" | grep -qF "[4] done (0)" && echo "$out" | grep -qF "libarc.c4l" &&
    echo "$out" | grep -qF "list or extract a tar archive, gzipped or not"; then
     ok "c4ix root archive unpacked"

@@ -308,8 +308,8 @@ static void init_usage() {
           "                       else: not /etc/rc (its servers), nor the\n"
           "                       network's date (the installed disk's\n"
           "                       recovery entry: docs/c4ix-install.md)\n"
-          "  c4ix.c4r --dev       the whole tree (c4ix-dev.tgz: the sources\n"
-          "                       and /build), not the minimal root archive\n"
+          "  c4ix.c4r --dev       the whole tree, /build too (c4ix-dev.tar,\n"
+          "                       read where it is on the disk)\n"
           "  c4ix.c4r --relocheck the loader's relocation made by the host\n"
           "                       and by its C, compared at each load\n"
           "  c4ix.c4r -e CMD      the shell runs CMD first, as if it were\n"
@@ -421,9 +421,10 @@ int init_main(int argc, int argv) {
             // the console (c4pc's serial line: GRUB's entries); `top` at
             // its prompt still runs it
             else if (i < argc && init_is(av[i], "--no-top")) { notop = 1; ++i; k = 1; }
-            // --dev: the whole tree, the manifest's DEV_ARCHIVES (c4ix-dev.tgz:
-            // the sources and /build) in place of the minimal root archive,
-            // for a build inside C4IX that starts up to date (plan-minroot)
+            // --dev: the whole tree, the manifest's DEV_ARCHIVES (the minimal
+            // root archive and c4ix-dev.tar, /build, read where it is on the
+            // disk: plan-devarch), for a build inside C4IX that starts up to
+            // date (plan-minroot)
             else if (i < argc && init_is(av[i], "--dev")) { devtree = 1; ++i; k = 1; }
             // --single: recovery (an installed disk's recovery entry,
             // versions.txt): the shell on the console and nothing else --

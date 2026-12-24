@@ -4,8 +4,9 @@
 # unpacks is what cc needs, and the rest comes as lazy files or packages.
 #
 #   - c4ix-root.tgz stays under 1 MB unpacked, so it cannot creep back to
-#     the 33 MB that no longer fitted a 64 MB machine; c4ix-dev.tgz (init
-#     --dev) is the whole tree, and holds all of it;
+#     the 33 MB that no longer fitted a 64 MB machine; c4ix-dev.tar (init
+#     --dev) is /build, a plain tar read where it is (plan-devarch), and
+#     with the disk's lazy usr/ and the minimal archive the whole tree;
 #   - a 32 MB machine with no MMU and no drive 1 unpacks it with nothing
 #     said, has the most of its memory free after, compiles and runs a
 #     program with cc, and reads /usr's sources as lazy files;
@@ -20,17 +21,20 @@ LIBJS="node libjs/cli.js"
 fail=0
 ok()  { echo "test-minroot: $1 OK"; }
 bad() { echo "test-minroot: $1 FAILED"; fail=1; }
-[ -f $D/c4ix-root.tgz ] && [ -f $D/c4ix-dev.tgz ] || { echo "test-minroot: no c4ix-root.tgz and c4ix-dev.tgz in $D (make c4bb-images)"; exit 1; }
+[ -f $D/c4ix-root.tgz ] && [ -f $D/c4ix-dev.tar ] || { echo "test-minroot: no c4ix-root.tgz and c4ix-dev.tar in $D (make c4bb-images)"; exit 1; }
 
 # ---- the two archives ----
 rb=$(tar tvzf $D/c4ix-root.tgz | awk '{t += $3} END {print t + 0}')
-db=$(tar tvzf $D/c4ix-dev.tgz | awk '{t += $3} END {print t + 0}')
+db=$(tar tvf $D/c4ix-dev.tar | awk '{t += $3} END {print t + 0}')
 if [ "$rb" -gt 0 ] && [ "$rb" -lt 1048576 ]; then ok "c4ix-root.tgz is $rb bytes unpacked, under 1 MB"
 else bad "c4ix-root.tgz is $rb bytes unpacked, under 1 MB"; fi
-miss=$(LC_ALL=C comm -23 <(tar tzf $D/c4ix-root.tgz | grep -v "/$" | LC_ALL=C sort) <(tar tzf $D/c4ix-dev.tgz | grep -v "/$" | LC_ALL=C sort) | head -3)
-if [ -z "$miss" ] && tar tzf $D/c4ix-dev.tgz | grep -qx 'build/c4ix.c4r' && tar tzf $D/c4ix-dev.tgz | grep -qx 'usr/src/c4ix/user/sh.c'; then
-    ok "c4ix-dev.tgz ($db bytes) is the whole tree: the minimal archive's files, the sources and /build"
-else bad "c4ix-dev.tgz is the whole tree: the minimal archive's files, the sources and /build"; echo "  not in it: $miss"; fi
+# /build alone, a plain tar (persist reads it where it is, and would unpack
+# a gzipped one), whose /build is the build package's (c4ixtree.py)
+other=$(tar tf $D/c4ix-dev.tar | grep -v '^build/' | head -3)
+if [ "$(head -c 2 $D/c4ix-dev.tar | od -An -tx1 | tr -d ' ')" != 1f8b ] && [ -z "$other" ] &&
+   tar tf $D/c4ix-dev.tar | grep -qx 'build/c4ix.c4r' && tar tf $D/c4ix-dev.tar | grep -qx 'build/bin/c4ix-echo.c4r'; then
+    ok "c4ix-dev.tar ($db bytes) is /build, a plain tar"
+else bad "c4ix-dev.tar is /build, a plain tar"; echo "  not /build: $other"; fi
 if grep -q '^usr/: hostdir(usr/)' <(tr -d '\t' < $D/c4ix.vfs.txt) && [ -f $D/usr/src/c4ix/user/sh.c ] && [ ! -e $D/usr/include ]; then
     ok "the disk has /usr's sources as lazy files (usr/), not the archive's include/"
 else bad "the disk has /usr's sources as lazy files (usr/), not the archive's include/"; fi

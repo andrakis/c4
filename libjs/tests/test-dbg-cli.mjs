@@ -61,6 +61,7 @@ continue
 continue
 continue
 bt
+info args
 delete 2
 finish
 delete
@@ -69,6 +70,9 @@ continue
 next
 next
 next
+info locals
+print n
+info args
 print $a
 info registers
 x/4x $sp
@@ -100,6 +104,8 @@ writeFileSync(scriptPath, SCRIPT);
     'bt: three frames, their arguments, the lines of their calls');
   has(/#0  factorial_recursive_impl \(0x7, 0x2d0\) at src\/tests\/factorial\.c:10\n#1  0x[0-9a-f]{8} in factorial_recursive_impl \(0x8, 0x5a\) at src\/tests\/factorial\.c:11\n#2 .*\(0x9, 0xa\).*\n#3 .*\(0xa, 0x1\).*\n#4 .*factorial_recursive \(0xa\).*\n#5 .*main/,
     'three hits deeper: six frames, 7 and 720 on top');
+  has(/\(c4dbg\) info args\nn = 7\nacc = 720\n/, 'info args: n and acc by name, their values (SVAR)');
+  has(/\(c4dbg\) info locals\nacc = 10\n\(c4dbg\) print n\n9\n\(c4dbg\) info args\nn = 9\n/, 'info locals, a parameter printed by its name, info args (SVAR)');
   has(/Run till exit from factorial_recursive_impl \(\)\n(?:factorial_recursive_impl \(\) at src\/tests\/factorial\.c:11\n)?11\t.*\nValue returned in a = 3628800/, 'finish: back in the caller at line 11, 10! returned');
   has(/Breakpoint 3, factorial_while \(\) at src\/tests\/factorial\.c:17\n17\t\tacc = 1;/, 'a breakpoint in factorial_while');
   has(/\(c4dbg\) next\n18\t\twhile\(n > 1\)\n\(c4dbg\) next\n19\t\t\tacc = acc \* n--;\n\(c4dbg\) next\n18\t/, 'next, next, next: 18, 19 and round to 18');

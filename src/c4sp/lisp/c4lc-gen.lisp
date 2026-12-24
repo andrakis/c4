@@ -4870,6 +4870,50 @@
 				(g:eminit d (index (g:find (g:third d)) 3))))
 		(next g:localinits (tail ls))))))
 (define g:vlabody (list))
+
+;; -g: each function's parameters and locals for SVAR (plan-debugger D10,
+;; c4r.lisp's c4r:svar): (NAME OFF KIND TYPE BYTES), OFF the words from bp
+;; (LEA's operand), KIND 0 a parameter, 1 a local, 2 a block's local, TYPE
+;; C's spelling as far as the code knows it, BYTES its size (0: a word).
+;; g:svcur holds the function's, newest first; g:svon while one is made.
+;; Nothing here touches the code: an image is the same bytes with it.
+(define g:svon false)
+(define g:svcur (list))
+(define g:stars (lambda (n) (if (= n 0) "" (+ "*" (g:stars (- n 1))))))
+(define g:svname (lambda (b l)
+	(if (empty? l) false
+	(if (= (g:second (head l)) b) (+ "" (head (head l))) (next g:svname b (tail l))))))
+(define g:tybase (lambda (b)
+	(if (= b g:CHAR) "char" (if (= b g:INT) "int"
+	(if (= b g:UCHAR) "unsigned char" (if (= b g:SCHAR) "signed char"
+	(if (= b g:SHORT) "short" (if (= b g:USHORT) "unsigned short"
+	(if (= b g:UINT) "unsigned int" (if (= b g:ULONG) "unsigned long"
+	(if (= b g:LL) (if g:W64 "long" "long long") (if (= b 960) (if g:W64 "size_t" "unsigned long long")
+	(if (= b g:FLOAT) "float" (if (= b g:DOUBLE) "double" (if (= b g:BOOL) "_Bool" (if (= b g:I32) "int32_t"
+	(if (>= b g:FN0) "function"
+	(if (< b g:STRUCT0) "int"
+	(if (g:rowty? b) "array"
+	(begin
+		(define e (g:svname b p:structs))
+		(if e (+ "struct " e) "struct")))))))))))))))))))))
+(define g:tytext (lambda (ty)
+	(begin
+		(define lv (g:plevel ty))
+		(+ (g:tybase (- ty (* 2 lv))) (g:stars lv)))))
+;; a symbol table entry (NAME loc TYPE VAL BYTES Q): an array's TYPE is a
+;; pointer to its element, and its BYTES the whole array's
+(define g:svvar (lambda (s kind)
+	(begin
+		(define ty (index s 2))
+		(define by (index s 4))
+		(define arr (if (= by nil) false (if (g:svalue? ty) false (if (g:rowty? ty) false (g:isptr ty)))))
+		(list (head s) (- g:loc (index s 3)) kind
+			(if arr (+ (g:tytext (- ty g:PTR)) "[" (/ by (g:estride (- ty g:PTR))) "]") (g:tytext ty))
+			(if (= by nil) (if (g:ll? ty) 8 0) by)))))
+(define g:svtake (lambda (l n kind)
+	(if (= n 0) (list) (g:cons (g:svvar (head l) kind) (g:svtake (tail l) (- n 1) kind)))))
+(define g:svdrop (lambda (l n) (if (= n 0) l (next g:svdrop (tail l) (- n 1)))))
+
 ;; -g: an initializer's code is its declaration's line (p:fnlocs' DECLS)
 (define g:dlocs (list))
 (define g:declline (lambda (n)
@@ -4893,6 +4937,7 @@
 		(set! g:syms (g:cons
 			(list (g:third d) 'loc (g:second d) g:lcur (g:lbytes d) (g:nz (index d 5)))
 			g:syms))
+		(if g:svon (set! g:svcur (g:cons (g:svvar (head g:syms) 2) g:svcur)) nil)
 		;; ... and the line's own after this one: `int a[n], b[n];`
 		(if g:hasvla (set! g:vlarest (+ (g:vlamarks (tail ls)) after)) nil)
 		(g:eminit d g:lcur)
@@ -4941,8 +4986,11 @@
 		;; a variadic's ... occupies one unnamed slot (c4cc's fake
 		;; parameter), counted in argc so va_start's &LAST - 1 lands on it
 		(define argc (+ (+ (g:params ps 0) (if (index d 4) 1 0)) (if (g:sret? (g:second d)) 1 0)))
+		;; -g: how many symbols the parameters and the locals added (SVAR)
+		(define nps (if p:lines (- (length g:syms) (length oldsyms)) 0))
 		(set! g:loc (+ argc 1))
 		(define fini (g:localdefs ls (+ argc 1)))
+		(define nls (if p:lines (- (- (length g:syms) (length oldsyms)) nps) 0))
 		;; block-scoped declarations deeper in the body still need
 		;; their frame words reserved by ENT; a pre-scan counts them
 		(define extra0 (g:scanstmt body))
@@ -4967,6 +5015,8 @@
 				(g:emit (list 'line (g:second fl))))
 			nil)
 		(set! g:dlocs (if fl (index fl 3) (list)))
+		(set! g:svon (if fl true false))
+		(set! g:svcur (if fl (+ (g:svtake g:syms nls 1) (g:svtake (g:svdrop g:syms nls) nps 0)) (list)))
 		(g:label! (index s 3))
 		;; the long long temporaries go below everything else, and how
 		;; many there are is known at the end: (frame ID WORDS) is
@@ -4999,6 +5049,11 @@
 			(begin
 				(if fl (g:emit (list 'line (g:third fl))) nil)
 				(g:emit '(LEV))))
+		(if g:svon
+			(begin
+				(set! c4r:svars (g:cons (list n (g:reverse g:svcur)) c4r:svars))
+				(set! g:svon false))
+			nil)
 		(set! g:syms oldsyms)
 		(if (= 1 (bit:and attrs 1))
 			(set! g:cons* (g:cons (list 'code (index s 3)) g:cons*)) nil)

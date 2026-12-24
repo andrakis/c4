@@ -335,6 +335,57 @@
 		(set! B (c4r:sleb (- Line PrevLine) B))
 		(next c4r:smap-rows (tail Rs) Map (head R) File Line B)))))
 
+;; ---- SVAR, the variables (plan-debugger D10, docs/c4-explorer.md 2.6) ----
+;;
+;; Each mapped function's parameters and locals, as c4lc's g:function
+;; gives them in c4r:svars, ((NAME ((VAR OFF KIND TYPE BYTES) ...)) ...),
+;; placed at the function's start as SMAP's functions are:
+;;   u8 version (1); u nfuncs;
+;;   per func: u start (delta from the one before), u nvars;
+;;   per var:  u namelen, name, s offset (words from bp, LEA's operand),
+;;             u kind (0 parameter, 1 local, 2 a block's local),
+;;             u typelen, type, u bytes (0: one word)
+;; Only functions with code in the image: one inlined away has none.
+(define c4r:svars (list))
+(define c4r:svar (lambda (Code)
+	(begin
+		(define Fs (c4r:svar-funcs (c4r:smap-named (second (c4r:smap-collect Code 0 (list) (list)))) (list)))
+		(define B (list))
+		(set! B (cons 1 B))
+		(set! B (c4r:uleb (length Fs) B))
+		(set! B (c4r:svar-put Fs 0 B))
+		(c4r:bytes (reverse B)))))
+(define c4r:svar-find (lambda (N L)
+	(if (empty? L) false
+	(if (= N (+ "" (head (head L)))) (head L) (next c4r:svar-find N (tail L))))))
+(define c4r:svar-funcs (lambda (Fs Acc)
+	(if (empty? Fs) (reverse Acc)
+	(begin
+		(define E (c4r:svar-find (+ "" (second (head Fs))) c4r:svars))
+		(next c4r:svar-funcs (tail Fs) (if E (cons (list (head (head Fs)) (second E)) Acc) Acc))))))
+(define c4r:svar-put (lambda (Fs Prev B)
+	(if (empty? Fs) B
+	(begin
+		(define F (head Fs))
+		(set! B (c4r:uleb (- (head F) Prev) B))
+		(set! B (c4r:uleb (length (second F)) B))
+		(set! B (c4r:svar-vars (second F) B))
+		(next c4r:svar-put (tail Fs) (head F) B)))))
+(define c4r:svar-vars (lambda (Vs B)
+	(if (empty? Vs) B
+	(begin
+		(define V (head Vs))
+		(define N (+ "" (head V)))
+		(define T (index V 3))
+		(set! B (c4r:uleb (length N) B))
+		(set! B (c4r:push-string N 0 B))
+		(set! B (c4r:sleb (second V) B))
+		(set! B (c4r:uleb (index V 2) B))
+		(set! B (c4r:uleb (length T) B))
+		(set! B (c4r:push-string T 0 B))
+		(set! B (c4r:uleb (index V 4) B))
+		(next c4r:svar-vars (tail Vs) B)))))
+
 ;; LEB128 onto a reversed byte list
 (define c4r:uleb (lambda (V B)
 	(if (< V 128) (cons V B)
@@ -721,7 +772,11 @@
 	;; the trailer's chunks: the module's own (a decoded image's), then
 	;; whatever this encode adds
 	(define Chunks (+ (if (> (length M) 9) (index M 9) (list))
-		(+ (if (empty? c4r:srcfiles) (list) (list (list "SMAP" (c4r:smap Code Codelen))))
+		;; the variables (c4lc's c4r:svars) go before the map, which stays
+		;; the last chunk (tools that take it from the file's end)
+		(+ (if (empty? c4r:srcfiles) (list)
+				(+ (if (empty? c4r:svars) (list) (list (list "SVAR" (c4r:svar Code))))
+					(list (list "SMAP" (c4r:smap Code Codelen)))))
 			c4r:extra-chunks)))
 	(define TrailerLen (if (empty? Chunks) 0 (+ W (c4r:trailer-size Chunks 0) W)))
 

@@ -107,8 +107,10 @@ export function readC4r(bytes) {
   }
   const sm = chunks.find(c => c.tag === 'SMAP');
   const smap = sm ? readSmap(sm.payload) : null;
+  const sv = chunks.find(c => c.tag === 'SVAR');
+  const svar = sv ? readSvar(sv.payload) : null;
 
-  return { version, wordBits, entry, code, codeHi, data, memsz, patches, cons, des, symbols, chunks, smap,
+  return { version, wordBits, entry, code, codeHi, data, memsz, patches, cons, des, symbols, chunks, smap, svar,
            trailing: bytes.length - p, size: bytes.length };
 }
 
@@ -120,6 +122,33 @@ export function codeWord(img, i) {
   if (hi === lo >> 31) return lo;
   const v = hi * 2 ** 32 + (lo >>> 0);
   return Number.isSafeInteger(v) ? v : (BigInt(hi) << 32n) | BigInt(lo >>> 0);
+}
+
+// SVAR version 1 (docs/c4-explorer.md 2.6, plan-debugger D10): each mapped
+// function's parameters and locals, at its start (in words, as SMAP's):
+// [{ start, vars: [{ name, off, kind, type, bytes }] }]. off: words from bp
+// (LEA's operand); kind 0 a parameter, 1 a local, 2 a block's local;
+// bytes 0: one word
+export function readSvar(b) {
+  let p = 0;
+  const u = () => { let v = 0, s = 0, c; do { c = b[p++]; v += (c & 127) * 2 ** s; s += 7; } while (c & 128); return v; };
+  const s = () => { let v = 0, sh = 0, c; do { c = b[p++]; v += (c & 127) * 2 ** sh; sh += 7; } while (c & 128);
+                    return (c & 64) ? v - 2 ** sh : v; };
+  const str = n => { const t = new TextDecoder('latin1').decode(b.subarray(p, p + n)); p += n; return t; };
+  const version = b[p++];
+  if (version !== 1) return { version, unknown: true };
+  const funcs = [];
+  let start = 0;
+  for (let i = u(); i > 0 && p < b.length; i--) {
+    start += u();
+    const vars = [];
+    for (let j = u(); j > 0; j--) {
+      const name = str(u()), off = s(), kind = u(), type = str(u()), bytes = u();
+      vars.push({ name, off, kind, type, bytes });
+    }
+    funcs.push({ start, vars });
+  }
+  return { version, funcs };
 }
 
 // SMAP version 1 (docs/c4-explorer.md 2.2): files, functions and rows, in

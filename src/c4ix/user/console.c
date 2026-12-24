@@ -8,6 +8,8 @@
 static char *CONF = "/etc/c4ix.conf";
 static char *me = "console";
 
+extern int __c4ix_sys(int num, int a, int b, int c);  // libc4ix
+
 // /etc/c4ix.conf into BUF (NUL-terminated); its length, or 0 if it is not there.
 static int conf_read(char *buf, int cap) {
     int n = uslurp(CONF, buf, cap - 1);
@@ -65,7 +67,11 @@ int main(int argc, char **argv) {
             return conf_set_login(!ustrcmp(argv[2], "on"));
         }
     }
-    ufprintf(STDERR, "usage: console login on|off|status\n");
+    if (argc == 2 && !ustrcmp(argv[1], "seat")) {
+        uprintf("seat uid %d\n", __c4ix_sys(SYS_CRED, CR_SEAT, 0 - 1, 0));
+        return 0;
+    }
+    ufprintf(STDERR, "usage: console login on|off|status | console seat\n");
     ufprintf(STDERR, "  on   init asks for a name and password on the console at boot\n");
     ufprintf(STDERR, "  off  the console boots straight to root's shell (the default)\n");
     return 1;

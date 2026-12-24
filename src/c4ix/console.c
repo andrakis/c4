@@ -182,6 +182,7 @@ int con_poll() {
     con_len = 0;
     if (con_ld.on) {
         n = read(con_rawfd - 1, con_ld.in, CON_BUF);
+        if (n <= 0) n = read(con_fd, con_ld.in, CON_BUF);   // the console's own input, if not on the raw fd
         if (n > 0) {
             con_ld.inpos = 0;
             con_ld.inlen = n;
@@ -198,7 +199,8 @@ int con_poll() {
         }
         return 0;
     }
-    n = read(con_rawfd ? con_rawfd - 1 : con_fd, con_buf, CON_BUF);
+    n = con_rawfd ? read(con_rawfd - 1, con_buf, CON_BUF) : -1;
+    if (n <= 0) n = read(con_fd, con_buf, CON_BUF);   // fall back to the console's own fd (c4pc-host, piped stdin)
     if (n > 0) { con_len = n; return 1; }
     if (n == 0) { con_eof = 1; return 1; }
     return 0;                      // nothing there yet

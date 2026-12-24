@@ -545,7 +545,7 @@ int init_main(int argc, int argv) {
         // after a root login on the console (sh.c reads it).
         if (login_on()) {
             char *lav[2];
-            int lsid, mfd;
+            int mfd;
             if (desktop && (mfd = sys_open2("/tmp/c4ix-desktop",
                     C4IX_O_WRONLY + C4IX_O_CREAT + C4IX_O_TRUNC, 420)) >= 0) {
                 if (notop) sys_write(mfd, "notop\n", 6);
@@ -553,27 +553,15 @@ int init_main(int argc, int argv) {
             }
             lav[0] = "/bin/login";
             lav[1] = 0;
-            lsid = 0;
             for (;;) {
                 if (sched_halting) return 0;
-                // before each login: the seat back to root (3.5), and the
-                // last session's tasks killed, so a user who has logged out
-                // keeps neither the display nor the console (its raw-key grab
-                // goes when they die). The console is no controlling terminal,
-                // so this stands in for the hang-up a pty's last close sends.
-                if (lsid) tty_sigsession(lsid, CK_SIGKILL);
+                // the seat back to root before each login (3.5): a user who
+                // has logged out does not keep the display.
                 seat_uid = 0;
                 if (!(a = task_spawn(lav[0], 1, (int)lav))) {
                     kprintf("init: cannot start '%s'\n", lav[0]);
                     return 1;
                 }
-                // login leads its own session; its children (the shell and
-                // its jobs) inherit the sid, so the whole session is ended
-                // above. login blocks reading the prompt before it makes any
-                // child, so the sid is set in time.
-                a->sid = a->id;
-                a->pgid = a->id;
-                lsid = a->id;
                 task_wait(a);
             }
         }

@@ -256,6 +256,30 @@ static void login_pam_end(pam_handle_t *pamh)
 
 static void get_username_or_die(char *buf, int size_buf)
 {
+#ifdef __c4__
+	/* C4IX: read the name with a raw read(0), as the password is read
+	 * (libbb/bb_askpass.c, correct_password.c). Mixing stdio here with a
+	 * raw read for the password left that read blocked on the C4IX console
+	 * (the console is line-cooked and no pty). */
+	int cntdown = EMPTY_USERNAME_COUNT;
+	int n;
+	char ch;
+ prompt:
+	print_login_prompt();
+	n = 0;
+	while (read(STDIN_FILENO, &ch, 1) == 1) {
+		if (ch == '\n' || ch == '\r')
+			break;
+		if ((unsigned char)ch > ' ' && n < size_buf - 1)
+			buf[n++] = ch;
+	}
+	buf[n] = '\0';
+	if (n == 0) {
+		if (!--cntdown)
+			exit_FAILURE();
+		goto prompt;
+	}
+#else
 	int c, cntdown;
 
 	cntdown = EMPTY_USERNAME_COUNT;
@@ -281,6 +305,7 @@ static void get_username_or_die(char *buf, int size_buf)
 	while ((unsigned char)*buf > ' ')
 		buf++;
 	*buf = '\0';
+#endif
 }
 
 static void motd(void)

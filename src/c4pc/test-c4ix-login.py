@@ -74,7 +74,7 @@ def run1(line, secs=60):
         time.sleep(0.03)
     g = re.sub(r'\n?[a-z0-9]+@[a-z0-9]+:[^\n]*\$ $', '', st['s'][n:])
     return g.split('\n', 1)[1].strip('\n') if '\n' in g else ''
-run1('wait 4'); run1('adduser -D alice'); run1('echo alice:Wonder1 | chpasswd')
+run1('wait 4'); run1('adduser -D alice'); run1('echo alice:Wonder1 | chpasswd'); run1('echo root:Root123 | chpasswd')
 passwd = run1('cat /etc/passwd'); group = run1('cat /etc/group'); shadow = run1('cat /etc/shadow')
 typ(p, 'shutdown\n'); time.sleep(3); p.kill()
 if 'alice' not in passwd or 'alice' not in shadow:
@@ -123,6 +123,7 @@ def pw_login(p, st, user, pw):
 ld_on = overlay('on', 'login on\n')
 p2, o2 = boot([ld_on])
 check(waitfor(o2, r'login: $', 150), 'login on: the console asks for a login', o2['s'][-200:])
+sym_at = None
 if what == 'nommu':
     pw_login(p2, o2, 'alice', 'Wonder1')
     ref = waitfor(o2, r'only root logs in here|Login incorrect', 30)
@@ -142,7 +143,28 @@ else:
         check(waitfor(o2, r'Login incorrect', 30), 'a wrong password is refused', o2['s'][n:][-300:])
         back = waitfor(o2, r'login: $', 30); time.sleep(2)
         check(back and 'alice@' not in o2['s'][n:], '... and the prompt returns, no shell', o2['s'][n:][-200:])
-    check('/tmp/c4ix-desktop' not in o2['s'] and 'desktop &' not in o2['s'], 'a plain login boot starts no desktop', '')
+        # U7 follow-up: the desktop-marker check must not follow a symlink.
+        # alice leaves /tmp/c4ix-desktop a link to a root-owned file and logs
+        # out; root's console login must refuse it (sh.c: ulstat2 + ST_TYPE 4)
+        # and reach a plain shell. If it followed the link it would start top,
+        # which blocks the console, and the echo below would not come back.
+        sym_at = len(o2['s'])
+        pw_login(p2, o2, 'alice', 'Wonder1')
+        if waitfor(o2, r'alice@', 45):
+            mm = len(o2['s']); typ(p2, "ln -s /etc/passwd /tmp/c4ix-desktop ; busybox ls -l /tmp/c4ix-desktop ; echo @@'LN'\n")
+            waitfor(o2, r'(?m)^@@LN\b', 20)
+            linked = ' -> /etc/passwd' in o2['s'][mm:]
+            typ(p2, 'exit\n'); waitfor(o2, r'login: $', 30)
+            k = len(o2['s']); pw_login(p2, o2, 'root', 'Root123')
+            time.sleep(2); typ(p2, "id ; echo @@'RK'\n")
+            resp = waitfor(o2, r'(?m)^@@RK\b', 40)
+            sl = o2['s'][k:]
+            check(linked and resp and ('uid=0' in sl or 'euid=0' in sl),
+                  'a symlink desktop marker is refused (root reaches a plain shell)', sl[-400:])
+        else:
+            check(False, 'alice re-login for the symlink-marker test', o2['s'][-200:])
+    seg = o2['s'][:sym_at] if sym_at is not None else o2['s']
+    check('/tmp/c4ix-desktop' not in seg and 'desktop &' not in seg, 'a plain login boot starts no desktop', '')
 typ(p2, '\x04'); time.sleep(1); p2.kill()
 open(W + '/on.txt', 'w').write(o2['s'])
 

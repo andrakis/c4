@@ -4805,7 +4805,13 @@ static void sh_desktop_login() {
     if (!interactive) return;
     if (ugeteuid() != 0) return;                   // a root login only
     if (uptykind(0) != 0) return;                  // the console, not a pty (SSH/su is 1 or 2)
-    if (ustat2("/tmp/c4ix-desktop", st, ST_WORDS) < 0) return;   // not a desktop boot
+    if (ulstat2("/tmp/c4ix-desktop", st, ST_WORDS) < 0) return;   // not a desktop boot
+    // the marker init leaves is a real file. /tmp is world-writable, so a
+    // user could leave a symbolic link here to a root-owned file and have a
+    // root login follow it; ulstat2 does not follow, so refuse a link (its
+    // uid and mode are the link's own, which the checks below would reject
+    // too -- a user made it, and a link is mode 0777).
+    if (st[ST_TYPE] == 4) return;   // a symbolic link (ulstat2 reports ST_TYPE 4), not the marker
     if (st[ST_UID] != 0 || (st[ST_MODE] & 18)) return;   // root's, not writable by others (0022)
     notop = 0;
     if ((fd = uopen("/tmp/c4ix-desktop", O_RD)) >= 0) {

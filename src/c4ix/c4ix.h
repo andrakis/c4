@@ -546,6 +546,29 @@ enum {
 // a position as a word, where a word holds it: 2 GB less a byte at most
 // on a 32-bit build (stat's ST_SIZE, a RAM file's size)
 #define C4OFF_WORD(v) ((sizeof(int) == 4 && (v) > 0x7FFFFFFF) ? 0x7FFFFFFF : (int)(v))
+// A position X (a variable or a field) that is 0 to 2^31 - 1, and its
+// value as an int, read and set by its words: with C4IX_LFS on a 32-bit
+// word a c4off is two, and each operation on one a call of c4lc's long
+// long helpers -- a dozen in each read made 256-byte reads 47% slower
+// (plan-2gb A2). Files and places under 2 GB, nearly all, go on in ints.
+#if defined(C4IX_LFS) && !defined(C4IX_WORD8)
+#define C4OFF_SMALL(x) (((int *)&(x))[1] == 0 && ((int *)&(x))[0] >= 0)
+#define C4OFF_LO(x) (((int *)&(x))[0])
+#define C4OFF_SETLO(x, v) (((int *)&(x))[0] = (v))
+// X moved on by N (N >= 0): in its low word while it stays under 2 GB
+#define C4OFF_ADD(x, n) do { if (C4OFF_SMALL(x) && C4OFF_LO(x) <= 0x7FFFFFFF - (n)) C4OFF_SETLO(x, C4OFF_LO(x) + (n)); else (x) = (x) + (n); } while (0)
+#else
+// a c4off is one word (the 64-bit word, or an int without C4IX_LFS): the
+// plain operations, which cost nothing more
+#ifdef C4IX_LFS
+#define C4OFF_SMALL(x) ((x) >= 0 && (x) <= 0x7FFFFFFF)
+#else
+#define C4OFF_SMALL(x) ((x) >= 0)
+#endif
+#define C4OFF_LO(x) ((int)(x))
+#define C4OFF_SETLO(x, v) ((x) = (v))
+#define C4OFF_ADD(x, n) ((x) = (x) + (n))
+#endif
 
 struct vnode {
     int type;                  // VN_*
@@ -868,6 +891,7 @@ int  ext2_sync(struct e2fs *fs);
 int  ext2_commit(struct e2fs *fs);    // the superblock, where its counts changed
 int  ext2_mkfs(int dev, int bsize, char *label);
 int  ext2_read(struct e2fs *fs, int ino, char *buf, c4off pos, int len);
+int  ext2_read32(struct e2fs *fs, int ino, char *buf, int pos, int len);   // the same at a place under 2 GB, in ints
 // the next run of the file's at POS (to 128 KB) into the kernel's BUF, or
 // started there as a command that does not wait (*SLOT, else -1): the count
 int ext2_aread(struct e2fs *fs, int ino, char *buf, c4off pos, int len, int *slot);

@@ -933,7 +933,7 @@ if ls .grin/*.c4o > /dev/null 2>&1 && ls .libc-bare/*.c4o > /dev/null 2>&1 && [ 
         net=1
         mkdir -p $LJDOS/NET
         cp .dosnet/NET.SYS $LJDOS/NET/
-        for p in ifconfig ipconfig ping nslookup dhcp nc netstat fetch ftp ftpd; do
+        for p in ifconfig ipconfig ping nslookup dhcp nc netstat fetch ftp ftpd update; do
             [ -f .dosnet/$p.c4r ] && cp .dosnet/$p.c4r $LJDOS/NET/
         done
         # the roots FETCH's https trusts (N7): the same bundle as C4IX's

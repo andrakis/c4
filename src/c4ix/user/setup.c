@@ -710,7 +710,7 @@ static char *srcs[3] = { "This CD", "Both: the newer of each", "The internet rep
 static char *srcw[3] = { "cd", "both", "net" };
 static int c_save[MAXC];
 static char src_note[LN];             // what the check found
-static int net_pkgs;
+static int net_pkgs, net_newer;
 // the components' sizes as they stand (C's KB) in the rows
 static void sizes_sync() {
     int c;
@@ -738,7 +738,7 @@ static int check_source(int s) {
     if (repo_url) { av[n++] = "--repo"; av[n++] = repo_url; }
     if (repo_ca) { av[n++] = "--ca"; av[n++] = repo_ca; }
     av[n] = 0;
-    msg[0] = 0; ok = 0; net_pkgs = 0;
+    msg[0] = 0; ok = 0; net_pkgs = 0; net_newer = 0;
     if (child_start(av, n) < 0) { cpy(msg, "/bin/c4si could not be started", LN); tui_restore(blk); return 0; }
     while (1) {
         r = child_line(line, LN);
@@ -747,6 +747,7 @@ static int check_source(int s) {
         if (!ustrncmp(line, "@net ok", 7)) ok = 1;
         else if (!ustrncmp(line, "@net error ", 11)) cpy(msg, line + 11, LN);
         else if (!ustrncmp(line, "@net index ", 11)) { word_of(line, 2, t, 32); net_pkgs = uatoi(t); }
+        else if (!ustrncmp(line, "@net newer ", 11)) { word_of(line, 2, t, 32); net_newer = uatoi(t); }
         else if (!ustrncmp(line, "@comp ", 6)) {
             word_of(line, 1, tmp, LN);
             if ((k = comp_of(tmp)) >= 0) { word_of(line, 2, t, 32); c_kb[k] = uatoi(t); }
@@ -761,7 +762,7 @@ static int check_source(int s) {
     }
     e = src_note;
     e = num(e, net_pkgs); e = ustpcpy(e, " packages there, its INDEX signed and checked");
-    if (s == S_BOTH) e = ustpcpy(e, "; each comes from wherever it is newer");
+    if (s == S_BOTH) { e = ustpcpy(e, "; "); e = num(e, net_newer); e = ustpcpy(e, net_newer == 1 ? " is newer than this CD's and comes from there, the rest from the CD" : " are newer than this CD's and come from there, the rest from the CD"); }
     *e = 0;
     return 1;
 }

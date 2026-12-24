@@ -7,6 +7,9 @@
 #     ends, and a malformed address is refused;
 #   - root.img with an /etc/rc boots: the script runs, the console's shell
 #     comes up beside it, and the script's shell, ended, is no zombie;
+#   - c4ix-pi before a start (with debugfs): a kernel pkg put in C4IX's
+#     /boot taken; /etc/rc's two lines of the RAM /var (mkdir /var/lib,
+#     the /var/lib/pkg link) taken out, the rest kept;
 #   - sshd on, then on again: the second server listens on port 22 too;
 #   - the console's shell edits its line where the host's terminal is one
 #     (c4pc-host -i on a pty, con-edit.py): arrows, Up, Ctrl-C, Tab.
@@ -65,6 +68,22 @@ write $K/rec /usr/lib/pkg/records/kernel-32.files"
   bash "$K/c4ix-pi" kernel; cmp -s "$K/two" "$K/c4ix32.c4r" && cmp -s .c4pc/kernel/c4ix32.c4r "$K/c4ix32.c4r.old" && ok "a new kernel in C4IX's /boot is taken, the one before kept" || bad "the kernel in /boot was not taken: $(ls -l "$K" | tr '\n' ';')"
   echo 'cat /proc/version' | ./c4pc-host -m 64 --mmu --disk "$K/root.img" "$K/c4ix32.c4r" --root hd0p1 2>&1 | tr -d '\r' | grep -qx 'release 2' && ok "and it runs" || bad "it does not run"
   bash "$K/c4ix-pi" old > /dev/null; bash "$K/c4ix-pi" kernel; cmp -s .c4pc/kernel/c4ix32.c4r "$K/c4ix32.c4r" && ok "c4ix-pi old: the one before again, and it stays" || bad "c4ix-pi old did not keep the old kernel"
+  # /etc/rc's lines of the RAM /var (the Pi's, until c4pc 0569da40): gone
+  # before the next start, the rest of the script, its mode and owner kept,
+  # and C4IX reads it; a second start writes nothing
+  printf '%s\n' 'echo rc-one' 'mkdir /var/lib' 'ln -s /etc/pkg/records /var/lib/pkg' 'echo rc-two' > "$K/rc"
+  dbg <<< "rm /etc/rc
+write $K/rc /etc/rc
+sif /etc/rc mode 0100750
+sif /etc/rc uid 0
+sif /etc/rc gid 0"
+  bash "$K/c4ix-pi" kernel
+  dfs() { PATH=$PATH:/sbin debugfs -R "$1" "$K/root.img?offset=1048576" 2> /dev/null; }
+  [ "$(dfs 'cat /etc/rc')" = "$(printf 'echo rc-one\necho rc-two')" ] && dfs 'stat /etc/rc' | grep -q 'Mode: *0750' && dfs 'stat /etc/rc' | grep -q '^User: *0 *Group: *0' \
+    && ok "/etc/rc's old /var/lib/pkg lines taken out before the start, the rest, its mode and owner kept" || bad "/etc/rc after c4ix-pi: '$(dfs 'cat /etc/rc' | tr '\n' '|')', $(dfs 'stat /etc/rc' | grep -o 'Mode: *[0-7]*')"
+  bash "$K/c4ix-pi" kernel
+  [ "$(grep -c '/etc/rc: its old /var/lib/pkg lines taken out' "$K/c4ix.log")" = 1 ] && ok "once gone, nothing is written again" || bad "c4ix.log: $(grep -c '/etc/rc:' "$K/c4ix.log") /etc/rc lines"
+  echo 'cat /etc/rc' | ./c4pc-host -m 64 --mmu --disk "$K/root.img" "$K/c4ix32.c4r" --root hd0p1 2>&1 | tr -d '\r' | grep -qx 'echo rc-two' && ok "C4IX reads the /etc/rc written" || bad "C4IX does not read /etc/rc"
   rm -rf "$K"
 fi
 

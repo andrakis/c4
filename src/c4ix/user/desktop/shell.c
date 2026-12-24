@@ -1296,20 +1296,23 @@ int main(int argc, char **argv) {
     int *region, k, busy, secs, clock_min, last_tick, last_draw, input, start_ms, second_draw;
     int last_input, last_frame, aside, ev[4];
     int inst, inst_up, inst_dry;
-    char *inst_keys;
+    char *inst_keys, *inst_repo, *inst_ca;
 
-    // desktop --install [-u] [-n] [-k KEYS]: the graphical installer open at
-    // once, in place of a Terminal (the CD's "Install C4IX (graphical)"
-    // entry); -u an upgrade, -n a dry run, -k keys typed into it and the
-    // desktop ended when it closes (test-c4pc-install)
-    inst = 0; inst_up = 0; inst_dry = 0; inst_keys = 0;
+    // desktop --install [-u] [-n] [-k KEYS] [-r URL] [-c CA]: the graphical
+    // installer open at once, in place of a Terminal (the CD's "Install
+    // C4IX (graphical)" entry); -u an upgrade, -n a dry run, -k keys typed
+    // into it and the desktop ended when it closes (test-c4pc-install), -r
+    // and -c the repository and its CA, as setup's (test-c4si-net)
+    inst = 0; inst_up = 0; inst_dry = 0; inst_keys = 0; inst_repo = 0; inst_ca = 0;
     k = 1;
     while (k < argc) {
         if (ui_eq(argv[k], "--install")) inst = 1;
         else if (ui_eq(argv[k], "-u")) inst_up = 1;
         else if (ui_eq(argv[k], "-n")) inst_dry = 1;
         else if (ui_eq(argv[k], "-k") && k + 1 < argc) { ++k; inst_keys = argv[k]; }
-        else { printf("usage: desktop [--install [-u] [-n] [-k KEYS]]\n"); return 1; }
+        else if (ui_eq(argv[k], "-r") && k + 1 < argc) { ++k; inst_repo = argv[k]; }
+        else if (ui_eq(argv[k], "-c") && k + 1 < argc) { ++k; inst_ca = argv[k]; }
+        else { printf("usage: desktop [--install [-u] [-n] [-k KEYS] [-r REPO-URL] [-c CA-FILE]]\n"); return 1; }
         ++k;
     }
 
@@ -1369,7 +1372,7 @@ int main(int argc, char **argv) {
     icon_k = 0 - 1;
     printf("desktop: running on the display. Go > Exit Desktop to come back here.\n");
 
-    if (inst) installer_start(inst_up, inst_dry, inst_keys);
+    if (inst) { installer_repo(inst_repo, inst_ca); installer_start(inst_up, inst_dry, inst_keys); }
     else term_open(0);
     // the hypervisor's control C4IX: its System Monitor and Machines, at once
     if (__c4_info() & C4I_HV_BIT) { launch(K_TASKS); machines_open(); }

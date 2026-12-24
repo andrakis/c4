@@ -177,6 +177,7 @@ test-c4ix-reloc      in     of=test-c4pc
 test-c4pc            full   needs=kvm,e2fsprogs,openssl,python with=c4pc,ports
 test-c4pc64          in     of=test-c4pc
 test-c4ix-dropped    in     of=test-c4pc
+test-c4ix-diskspeed  in     of=test-c4pc
 test-c4ix-fd         in     of=test-c4pc
 test-c4ix-acceptfd   in     of=test-c4pc
 test-c4ix-fifo       in     of=test-c4pc
@@ -224,6 +225,8 @@ test-c4pc-net        full   needs=kvm,python with=ports
 test-c4pc-hostnet    full   needs=net with=ports
 test-c4pc-bridge     full   needs=kvm,python with=ports
 test-c4pc-outside    full   needs=kvm,python,net with=ports
+test-c4pc-tulip      full   needs=kvm,python,net with=ports
+test-c4pc-tulip-rings full  gcc -m32 only: tulip.c's rings against a card played on Linux
 test-c4pc-ftp        full   needs=kvm,python,net with=ports
 test-c4pc-ssh        full   needs=kvm,python,ssh with=ports
 test-c4pc-ssh6       full   needs=kvm,python,ssh with=ports

@@ -1455,11 +1455,14 @@ static void net_conf(int boot) {
     }
     if (!net_link) klog("net0: c4net, MAC %s, no link (unplugged: vm net NAME none)\n", m);
     else if (!my_ip) klog("net0: c4net, MAC %s, waiting for an address\n", m);
-    else klog("net0: c4net, MAC %s, %s/%d%s\n", m, ip_str(my_ip, a), b, boot ? " (the hypervisor's switch)" : "");
+    else klog("net0: c4net, MAC %s, %s/%d%s\n", m, ip_str(my_ip, a), b, boot && (mac[0] & 255) != 2 ? " (the hypervisor's switch)" : "");
     // inside a NAT network, the switch's router (10.4.0.254 on nat) is
-    // both, as it has always said; a host-only one's gives no DNS server
-    if (my_gw && my_gw == my_dns && (mac[0] & 255) != 6) klog("net0: gateway and DNS %s (the switch's router)\n", ip_str(my_gw, a));
-    else if (my_gw && !my_dns && (mac[0] & 255) != 6) klog("net0: gateway %s (the switch's router), host-only: no way out\n", ip_str(my_gw, a));
+    // both, as it has always said; a host-only one's gives no DNS server.
+    // Only a switch port's card (52:54:00:c4:...) is behind that router: a
+    // bridged one (06:...) has the LAN's, a relay card (02:c4:..., libjs's
+    // --net relay) the relay's
+    if (my_gw && my_gw == my_dns && (mac[0] & 255) == 0x52) klog("net0: gateway and DNS %s (the switch's router)\n", ip_str(my_gw, a));
+    else if (my_gw && !my_dns && (mac[0] & 255) == 0x52) klog("net0: gateway %s (the switch's router), host-only: no way out\n", ip_str(my_gw, a));
     else if (my_gw) klog("net0: gateway %s, DNS %s\n", ip_str(my_gw, a), ip_str(my_dns, g));
 }
 

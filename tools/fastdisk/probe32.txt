@@ -1,0 +1,20 @@
+expect:c4ix@
+sleep:2
+cmd:mkdir /mnt/a
+cmd:mount hd0 /mnt/a
+cmd:dmesg
+cmd:cat /proc/diskinfo
+cmd:/mnt/a/dbench.c4r rw 1 32 256
+cmd:/mnt/a/dbench.c4r rr 1 32 256
+cmd:/mnt/a/dbench.c4r rw 1 8 8
+cmd:/mnt/a/dbench.c4r w /mnt/a/f 32 131072
+cmd:/mnt/a/dbench.c4r r /mnt/a/f 131072
+cmd:/mnt/a/dbench.c4r r /mnt/a/f 4096
+cmd:rm /mnt/a/f
+cmd:/mnt/a/dbench.c4r w /mnt/a/f 32 32768
+cmd:rm /mnt/a/f
+cmd:/mnt/a/dbench.c4r w /mnt/a/f 16 4096
+cmd:rm /mnt/a/f
+cmd:/mnt/a/dbench.c4r w /mnt/a/f 2 256
+cmd:cat /proc/diskstats
+cmd:umount /mnt/a

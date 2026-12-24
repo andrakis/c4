@@ -224,6 +224,8 @@ test-c4pc-net        full   needs=kvm,python with=ports
 test-c4pc-hostnet    full   needs=net with=ports
 test-c4pc-bridge     full   needs=kvm,python with=ports
 test-c4pc-outside    full   needs=kvm,python,net with=ports
+test-c4pc-tulip      full   needs=kvm,python,net with=ports
+test-c4pc-tulip-rings full  gcc -m32 only: tulip.c's rings against a card played on Linux
 test-c4pc-ftp        full   needs=kvm,python,net with=ports
 test-c4pc-ssh        full   needs=kvm,python,ssh with=ports
 test-c4pc-ssh6       full   needs=kvm,python,ssh with=ports

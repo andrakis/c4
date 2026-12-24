@@ -54,7 +54,8 @@ QSER_T=300 python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep
 st=$?
 kill $q 2> /dev/null; wait $q 2> /dev/null
 tr -d '\r' < $W/s.txt > $W/s2.txt
-[ $st = 0 ] && ok "the session, to the PC's end" || { bad "the session: $(cat $W/qser.out)"; tail -8 $W/s2.txt; }
+[ $st = 0 ] && ok "the session, to the PC's end" || { bad "the session: $(cat $W/qser.out)"
+  grep -v -E "^c4pc: hv: (the device lock|frames a second)" $W/s2.txt | grep -n -A60 "mkdir /vm" | head -120; }
 grep -q "/vm/sp/disk0.img: 200 MB, sparse" $W/s2.txt && ok "vm create made the 200 MB image sparse" || bad "vm create: no sparse image said"
 grep -qE "^-rw.* 209715200 .*disk0.img" $W/s2.txt && ok "its size: 209715200 bytes" || bad "its size: $(grep disk0.img $W/s2.txt | head -1)"
 grep -q "paused, VM 0's disk is full" $W/s2.txt && ok "VM 0's disk full: the guest paused, and the line says so" || bad "no pause when VM 0's disk filled"

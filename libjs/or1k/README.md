@@ -75,17 +75,23 @@ vm up lin
     thumbnail;
   - its card's frames and bytes, and its address.
 - **`vm create`** (vm.c): it is libjs's alone, so on a PC `vm create`
-  refuses it. It gets no disk (its files are the sysroot's, in memory), one
-  CPU, and `net bridge`.
+  refuses it. It gets no disk (its files are the sysroot's, in memory) and
+  one CPU. It goes on nat unless `net=` says otherwise, as the other systems
+  do (before 2026-12-23 vm.cfg said `net bridge`).
 - **The network:**
-  - **Bridged** (the default, jor1k's way): its card is on the relay and the
-    guest's own udhcpc leases its address. The page reads the lease from the
-    DHCP ACK going in, for `vm info`'s netip.
-  - **`vm net NAME nat`:** it sits on the switch behind the router, at
-    10.4.0.ID+1 with MAC 52:54:00:c4:00:ID. hvnet.js's router serves no
-    DHCP, so the page writes the address, gateway and DNS (10.4.0.254) into
-    its `/etc/network/interfaces` and `/etc/resolv.conf`. VM 0 and the other
-    machines reach it, and `vm forward` works.
+  - **nat** (the default): its card is a port on the switch (net.js
+    `SwitchPort`; docs/c4pc-network.md, "libjs's switch"), behind the
+    router, at 10.4.0.ID+1 with MAC 52:54:00:c4:00:ID. The switch learns
+    the MAC Linux sends from, so a frame for it reaches it alone.
+    hvnet.js's router serves no DHCP, so the page writes the address,
+    gateway and DNS (10.4.0.254) into its `/etc/network/interfaces` and
+    `/etc/resolv.conf`, and the network's machines into `/etc/hosts` (by
+    name and as vmID: `ping control`). VM 0 and the other machines reach
+    it, and `vm forward` works. Its network and those names are the ones it
+    starts with: `vm net` moves it at its next start.
+  - **Bridged** (`net=lan`, `vm net NAME lan`, jor1k's way): its card is on
+    the relay and the guest's own udhcpc leases its address. The page reads
+    the lease from the DHCP ACK going in, for `vm info`'s netip.
 - **`vm stop`:**
   - `vm stop` runs `poweroff` on its root console (ttyS1). Once Linux says
     "Requesting system poweroff", it halts with status 0; jor1k's CPU stops
@@ -96,14 +102,22 @@ vm up lin
   rule), plus the files it has opened, held in its Worker.
 
 `libjs/tests/web-hv-or1k.mjs` tests it:
-- a bridged machine: its boot in `vm log`, `vm send`, `vm info`, the lease,
-  a ping, the framebuffer and thumbnail, attach;
-- a second machine on NAT, pinged from VM 0 and pinging VM 0;
+- a bridged machine (`net=lan`): its boot in `vm log`, `vm send`, `vm
+  info`, the lease, a ping, the framebuffer and thumbnail, attach;
+- a second machine on nat (made with no `net=`), pinged from VM 0, pinging
+  VM 0 by address and by name, and the relay through the router;
 - `vm stop`.
 
 ```
 node libjs/tests/web-hv-or1k.mjs http://127.0.0.1:9224 https://8499.code.home.stargazer.onl '&relay=/relay' [SHOTS]
 ```
+
+`libjs/tests/test-or1k-nat.mjs` (`make test-libjs-or1k-nat`) runs Linux on
+nat under node, with no browser: the page's `Or1kMachine` on hvnet.js's
+switch and router, a peer and a bystander port, and a way out in the
+process. It checks the `/etc` the page writes, pings each way, NAT and DNS
+through the router, the MAC learnt, and that the bystander hears none of
+their unicast.
 
 ## c4's changes to jor1k
 

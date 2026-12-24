@@ -41,7 +41,11 @@
 #define TLS_WANT_POLLOUT -3
 
 // the CA bundle (and libtls's name for it)
+#ifdef TLS_C4DOS
+#define TLS_CA_CERT_FILE "\\NET\\CACERTS.CRT"    // C4DOS (docs/c4dos-net.md)
+#else
 #define TLS_CA_CERT_FILE "/etc/ssl/certs/ca-certificates.crt"
+#endif
 #define TLS_CA_LOCAL_DIR "/etc/ssl/certs/local"
 
 struct tls;

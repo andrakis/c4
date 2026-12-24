@@ -12,6 +12,8 @@
  *   - a flat GDT, an IDT, the 8259s remapped to 0x20, the PIT at 1 kHz
  *   - COM1 at 115200 both ways, VGA text with enough ANSI for a shell,
  *     the 8042 keyboard
+ *   - --debug com2 [--debug-wait]: the debugger (dbg.c) on COM2, as
+ *     c4pc-host's --debug PORT on a socket (docs/debugger.md)
  *   - when the machine stops: its status out through QEMU's isa-debug-exit
  *     (port 0xF4), then ACPI's S5 (acpi.c: VMware's, a real PC's), then
  *     QEMU's, Bochs's and VirtualBox's fixed ports, then a halt; status 82
@@ -65,6 +67,53 @@ static void com1_put(int c) {
   if (!have_com1) return;
   for (int n = 0; n < 100000 && !(inb(0x3FD) & 0x20); n++) ;
   outb(0x3F8, (u8)c);
+}
+
+/* ---- the debugger's line: COM2 (--debug com2; plan-debugger.md D7) ----
+ * dbg.c's wire, at 115200, a byte an interrupt (IRQ 3) into a ring that
+ * CPU 0 reads between runs. No FIFO: the client's first packet may be
+ * there before the PC is (QEMU's -serial tcp:...,server=on,wait=on starts
+ * the PC when the client comes), held in the receive register, and QEMU
+ * empties both FIFOs when a guest turns them on. A line has no client
+ * coming or going: a client says D when it leaves (tools/c4dbg.mjs), and
+ * one that comes starts clean (dbg.c's qSupported) */
+static int have_com2;
+static volatile u8 com2_ring[8192];
+static volatile u32 com2_head, com2_tail;
+static void com2_rx(void) {
+  while (inb(0x2FD) & 1) {
+    u8 c = inb(0x2F8);
+    if (com2_tail - com2_head < sizeof com2_ring) { com2_ring[com2_tail % sizeof com2_ring] = c; com2_tail++; }
+  }
+}
+static int com2_init(void) {
+  outb(0x2F9, 0x00);                 /* no interrupts while set up */
+  outb(0x2FB, 0x80); outb(0x2F8, 1); outb(0x2F9, 0);   /* 115200 */
+  outb(0x2FB, 0x03);                 /* 8N1 */
+  outb(0x2FA, 0x00);                 /* no FIFO (above) */
+  outb(0x2FC, 0x0B);                 /* DTR, RTS, OUT2 (the IRQ line) */
+  if (inb(0x2FD) == 0xFF) return 0;
+  have_com2 = 1;
+  outb(0x2F9, 0x01);                 /* an interrupt when a byte comes in */
+  com2_rx();                         /* ... and one that came already */
+  outb(0x21, (u8)(inb(0x21) & ~8));  /* IRQ 3 */
+  return 1;
+}
+static void com2_send(void *ctx, const char *s, u32 n) {
+  (void)ctx;
+  while (n--) {
+    for (int k = 0; k < 100000 && !(inb(0x2FD) & 0x20); k++) ;
+    outb(0x2F8, (u8)*s++);
+  }
+}
+static dbgst *dsrv;
+/* what the client sent, to dbg.c */
+static void dbg_poll_com2(void) {
+  while (com2_head != com2_tail) {
+    u8 b[256]; u32 n = 0;
+    while (com2_head != com2_tail && n < sizeof b) { b[n++] = com2_ring[com2_head % sizeof com2_ring]; com2_head++; }
+    dbg_feed(dsrv, b, n);
+  }
 }
 
 /* the text screen, kept here (pcv: vterm.h) and shown on the VGA's while
@@ -777,6 +826,7 @@ void isr(struct regs *r) {
   else if (irq == 1) kbd_irq();
   else if (irq == 12) { u8 st = inb(0x64); if (st & 1) { u8 b = inb(0x60); if (st & 0x20) mouse_byte(b); } }
   else if (irq == 4) { while (inb(0x3FD) & 1) { int c = inb(0x3F8); inq_push(c == '\r' ? '\n' : c); } }
+  else if (irq == 3 && have_com2) com2_rx();   /* the debugger's line */
   else if ((int)irq == acpi_irq) acpi_sci();   /* ACPI's: the power button (acpi.c) */
   else if (irq == 7 || irq == 15) {       /* spurious: no EOI for the one that did not happen */
     if (irq == 7) { outb(0x20, 0x0B); if (!(inb(0x20) & 0x80)) return; }
@@ -975,6 +1025,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
   char *args[64]; int nargs = split_args(cmd, args, 64);
   u32 mb_arena = 0 /* all: below */; i64 maxc = -1; double mhz = -1 /* auto */; int stats = 0, nofpu = 0, fast = 0, realtime = 1, wc = 1, sound = 1, store = 1, store_create = 0, cdrom = 1, acpi = 1, clock_want = -1, mmu_on = 0, noaccel = 0, noosaccel = 0, gui_w = 0, gui_h = 0, cpus = 0, quantum = 0, vmware = 1, nosvga = 0;
   char *pargv[64]; int pargc = 0;
+  int debug_com2 = 0, debug_wait = 0;
   int a = 0;
   if (nargs && args[0][0] != '-') a = 1;       /* the kernel's own name */
   for (; a < nargs; a++) {
@@ -984,6 +1035,11 @@ void pc_main(u32 magic, struct mb_info *mb) {
     else if (!strcmp(args[a], "-hz") && a + 1 < nargs) { mhz = 0; for (char *p = args[++a]; *p; p++) mhz = mhz * 10 + (*p - '0'); }
     else if (!strcmp(args[a], "-s")) stats = 1;
     else if (!strcmp(args[a], "--no-fpu")) nofpu = 1;
+    else if (!strcmp(args[a], "--debug") && a + 1 < nargs) {    /* the debugger (dbg.c): on COM2, the one line it may have */
+      if (!strcmp(args[++a], "com2")) debug_com2 = 1;
+      else { con_puts("c4pc: --debug "); con_puts(args[a]); con_puts(": only com2 on a PC\n"); }
+    }
+    else if (!strcmp(args[a], "--debug-wait")) debug_wait = 1;  /* ... and wait for it to say go */
     else if (!strcmp(args[a], "--debug-mouse")) { extern int mouse_debug; extern void (*gui_trace)(i32, const i32 *, int, int); mouse_debug = 1; gui_trace = trace_event; }
     else if (!strcmp(args[a], "--gui") && a + 1 < nargs) {      /* WxH: a display, by the BGA where GRUB set none */
       char *p = args[++a]; gui_w = 0; gui_h = 0;
@@ -1046,7 +1102,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
   /* the modules: the program, the drives, the input */
   drive *drives[16]; int nd = 0;
   u8 *img = 0; u32 img_len = 0;
-  const char *img_name = "c4pc.c4r";
+  const char *img_name = "c4pc.c4r", *img_path = img_name;   /* ... and as the loader named it: the debugger's client reads it */
   u8 *in = 0; u32 in_len = 0; int have_in = 0;
   for (u32 i = 0; i < nmods; i++) {
     u8 *p = (u8 *)(uintptr_t)mods[i].start; u32 n = mods[i].end - mods[i].start;
@@ -1071,6 +1127,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
       const char *nm = nw ? w[0] : "c4pc.c4r";
       const char *sl2 = strrchr(nm, '/');
       img_name = sl2 ? sl2 + 1 : nm;
+      img_path = nm;
     }
   }
   if (!img) { con_puts("c4pc: no program: give one as the first module\n"); power_off(74); }
@@ -1351,6 +1408,13 @@ void pc_main(u32 magic, struct mb_info *mb) {
     if (clock_vmw) hw_str("host VMware\n");
   }
   if (machine_boot(m, img, img_len, pargc, pargv)) power_off(75);
+  if (debug_com2) {
+    if (!com2_init()) con_puts("c4pc: --debug com2: this PC has no COM2; no debugger\n");
+    else {
+      dsrv = dbg_attach(m, com2_send, 0, debug_wait, img_path);
+      con_puts(debug_wait ? "c4pc: the debugger on COM2, waiting for it\n" : "c4pc: the debugger on COM2\n");
+    }
+  }
   if (par) par_start(m->smp);
 
   i64 t0 = plat_now_ms(), parked = 0, idle_ms = 0;
@@ -1419,8 +1483,27 @@ void pc_main(u32 magic, struct mb_info *mb) {
      * libjs/worker.js's), paced to the machine's own clock (cli.js -i), so
      * that a simulated second takes a real one and top redraws once a
      * second; scripted, or with --fast, as fast as it goes */
-    i64 slice = paced ? (i64)m->cycles_per_ms * 4 : 20000000;
+    /* the debugger's: stopped, the machine waits for it to say go (the
+     * time it waits is parked, not the machine's: dbg.c's guest_pause for
+     * its clocks, and parked for the pacing below) */
+    if (dsrv) {
+      dbg_poll_com2();
+      if (!dbg_running(dsrv)) {
+        con_flush();
+        i64 t = plat_now_ms();
+        while (!dbg_running(dsrv) && !m->halted) { __asm__ volatile("sti; hlt"); dbg_poll_com2(); }
+        parked += plat_now_ms() - t;
+        if (m->halted) { status = m->status; break; }
+        continue;
+      }
+    }
+    i64 slice = paced ? (i64)m->cycles_per_ms * 4 : dsrv ? 2000000 : 20000000;
     int r = machine_run(m, left < slice ? left : slice);
+    if (dsrv) {
+      dbg_poll_com2();
+      if (r == STOP_DEBUG) { dbg_stopped(dsrv, 0); continue; }
+      if (dbg_pause_req(dsrv) && r != STOP_HALT && !m->halted) { dbg_stopped(dsrv, 1); continue; }
+    }
     if (m->snd) audio();
     nic_poll();
     if (m->gui) { display_tick(hv ? hv_shown(m) : m); if (m->snd) audio(); }
@@ -1468,8 +1551,11 @@ void pc_main(u32 magic, struct mb_info *mb) {
        * next tick, or input (which ends it early, as an interrupt would) */
       if (r == STOP_SLEEP) {
         con_flush();
-        i64 now = plat_now_ms(), until = t0 + m->nap_until;
-        if (m->pit_ms && m->pit_next < until) until = m->pit_next;
+        /* the nap's end and the PIT's are on the machine's clock, behind
+         * the real one by what the debugger had it stopped (dev.c
+         * guest_now_ms): else a stop made every nap after it end at once */
+        i64 now = plat_now_ms(), off = dsrv ? now - guest_now_ms(m) : 0, until = t0 + m->nap_until + off;
+        if (m->pit_ms && m->pit_next + off < until) until = m->pit_next + off;
         if (until > now + 100) until = now + 100;
         while (plat_now_ms() < until && inq_head == inq_tail && scq_head == scq_tail && !mouse_pending() && !net_waiting(m)) {
           if (m->snd) audio();
@@ -1505,6 +1591,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
     }
   }
   con_flush();
+  if (dsrv) dbg_exited(dsrv, status);      /* the client told, whatever ended it */
   if (stats) {
     i64 dt = plat_now_ms() - t0;
     i64 ran = m->cycle - m->skipped;

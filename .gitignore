@@ -36,6 +36,7 @@ libc.c4s
 
 # the bare machine's libc (make libc-bare-objs), which the games link there
 /.libc-bare/
+/.libc-bare64/
 # the games (games/README.md): their objects, gcc builds and tests
 # Wolfenstein 3D's objects (make wolf3d-objs), its gcc build, its test
 /.wolf3d/
@@ -152,6 +153,9 @@ c4or1k-native
 .grin/
 .grinapp/
 .dosnet/
+.grin64/
+.grinapp64/
+.dosnet64/
 libjs/images/
 # what builds and tests write at the top of the tree
 /.bbstore/

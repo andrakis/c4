@@ -323,7 +323,14 @@ static void write_png(const char *path, const u32 *px, int w, int h) {
  *   once (pc/screen.c mouse_poll), BUTTONS a mask |
  *   mouse: wait until a ring on the display has asked for the mouse's
  *   moves (the desktop up, however long the boot took), and put off what
- *   follows by as long as that wait */
+ *   follows by as long as that wait |
+ *   wait TEXT: wait until the display draws a string with TEXT in it,
+ *   since the last event that acted (a click, a key...), and put off what
+ *   follows by as long as that wait; after 60 s a line on stderr and on |
+ *   clicktext TEXT: click the string the display drew last as TEXT
+ *   (the whole string), wherever that is: a test needs no
+ *   coordinates, and none of a machine's own speed (--net runs on the
+ *   wall clock) */
 typedef struct { i64 ms; char what[16]; int a, b, c; char s[256]; } gev;
 static gev *gevs; static int ngev, gev_at;
 static void load_events(const char *path) {
@@ -343,10 +350,37 @@ static void load_events(const char *path) {
   fclose(f);
 }
 /* a character as the page's keydown gives it: the DOM's keyCode, the character */
+/* . , - / as a browser's keydown has them (190 188 189 191): their ASCII
+ * codes are the DOM's Delete, PrintScreen, Insert and Help, and grin's
+ * fields took a typed '.' for Delete */
 static void type_char(gui *g, int c) {
-  int code = c >= 'a' && c <= 'z' ? c - 32 : c == '\n' ? 13 : c == '\b' ? 8 : c;
+  int code = c >= 'a' && c <= 'z' ? c - 32 : c == '\n' ? 13 : c == '\b' ? 8 :
+             c == '.' ? 190 : c == ',' ? 188 : c == '-' ? 189 : c == '/' ? 191 : c;
   if (c >= 'A' && c <= 'Z') { gui_key(g, 1, 16, 0, 1); gui_key(g, 1, c, c, 1); gui_key(g, 0, c, c, 1); gui_key(g, 0, 16, 0, 0); return; }
   gui_key(g, 1, code, c == '\n' ? 10 : c, 0); gui_key(g, 0, code, c == '\n' ? 10 : c, 0);
+}
+/* the strings drawn, for wait and clicktext: each distinct one's latest
+ * place, and the count of strings drawn before it last was (seq); when the
+ * table is full, the one drawn longest ago gives way */
+enum { DRAWN = 2048, WAIT_MS = 60000 };
+static struct { int x, y; long seq; char s[64]; } drawn[DRAWN];
+static int ndistinct;
+static long ndrawn, act_seq;
+static FILE *texts;
+static const char *wait_for; static int wait_seen;
+static void text_hook(int x, int y, const char *s, int n) {
+  if (texts) fprintf(texts, "%d %d %.*s\n", x, y, n, s);
+  char t[64]; int c = n < 63 ? n : 63, k, old = 0;
+  memcpy(t, s, c); t[c] = 0;
+  for (k = 0; k < ndistinct && strcmp(drawn[k].s, t); k++) if (drawn[k].seq < drawn[old].seq) old = k;
+  if (k == ndistinct) { if (ndistinct < DRAWN) ndistinct++; else k = old; memcpy(drawn[k].s, t, c + 1); }
+  drawn[k].x = x; drawn[k].y = y; drawn[k].seq = ndrawn++;
+  if (wait_for && strstr(t, wait_for)) wait_seen = 1;
+}
+/* drawn since the last action: 1 */
+static int drawn_since(const char *t) {
+  for (int k = 0; k < ndistinct; k++) if (drawn[k].seq >= act_seq && strstr(drawn[k].s, t)) return 1;
+  return 0;
 }
 /* the events due by now; 1 at quit */
 static int run_events(machine *m) {
@@ -357,6 +391,20 @@ static int run_events(machine *m) {
     if (!strcmp(e->what, "mouse")) {
       if (!gui_wants_mouse(g)) { gev_at--; return 0; }
       for (int k = gev_at; k < ngev; k++) gevs[k].ms += now - e->ms;
+    }
+    else if (!strcmp(e->what, "wait")) {
+      if (wait_for != e->s) { wait_for = e->s; wait_seen = drawn_since(e->s); }
+      if (!wait_seen && now - e->ms < WAIT_MS) { gev_at--; return 0; }
+      if (!wait_seen) fprintf(stderr, "c4pc: at %lld ms: waited %d s for \"%s\", not drawn\n", (long long)now, WAIT_MS / 1000, e->s);
+      wait_for = 0;
+      for (int k = gev_at; k < ngev; k++) gevs[k].ms += now - e->ms;
+      continue;
+    }
+    else if (!strcmp(e->what, "clicktext")) {
+      int k = 0;
+      while (k < ndistinct && strcmp(drawn[k].s, e->s)) k++;
+      if (k == ndistinct) fprintf(stderr, "c4pc: at %lld ms: no \"%s\" drawn to click\n", (long long)now, e->s);
+      else { gui_mouse_at(g, drawn[k].x + 6, drawn[k].y + 5, 0); gui_mouse(g, 0, 0, 1, 0); gui_mouse(g, 0, 0, 0, 0); }
     }
     else if (!strcmp(e->what, "move")) gui_mouse_at(g, e->a, e->b, 0);
     else if (!strcmp(e->what, "down")) { gui_mouse_at(g, e->a, e->b, 0); gui_mouse(g, 0, 0, 1 << e->c, 0); }
@@ -374,13 +422,13 @@ static int run_events(machine *m) {
     else if (!strcmp(e->what, "type")) { for (char *p = e->s; *p; p++) type_char(g, *p == '|' ? '\n' : *p); }
     else if (!strcmp(e->what, "shot")) { int w, h; u32 *px = gui_front(g, &w, &h); write_png(e->s, px, w, h); fprintf(stderr, "c4pc: %s at %lld ms\n", e->s, (long long)now); }
     else if (!strcmp(e->what, "quit")) return 1;
+    if (strcmp(e->what, "shot") && strcmp(e->what, "stats")) act_seq = ndrawn;   /* it acted */
   }
   return 0;
 }
 
-/* --texts FILE: the strings the display draws, a line each: x y string */
-static FILE *texts;
-static void text_hook(int x, int y, const char *s, int n) { fprintf(texts, "%d %d %.*s\n", x, y, n, s); }
+/* --texts FILE: the strings the display draws, a line each: x y string
+ * (text_hook, above) */
 
 static void usage(void) {
   fprintf(stderr, "usage: c4pc-host [-m MB] [-c cycles] [-s] [-d dir] [-w dir] [-i] [-hz MHz] [--no-fpu] [--mmu [--swap MB]] [--cpus N [-q N] [--parallel]] [--cdrom FILE.iso] [--disk FILE.img] [--tar FILE.tar] [--no-accel] [--no-osaccel] [--debug PORT [--debug-wait]] [--wav FILE] [--gui WxH [--events FILE] [--shot FILE.png] [--texts FILE]] [--c4m] [--net udp:LPORT:[HOST:]PPORT [--net-id N]] [--net lan:IFACE[=A.B.C.D/N[,GW[,DNS]]] [--net-id N] [--net-name NAME]] [--vt FILE | --vt-live FILE] program.c4r [args...]\n");
@@ -751,7 +799,11 @@ int main(int argc, char **argv) {
     else if (!strcmp(f, "--disk") && i + 1 < argc && ndisk < 8) disks[ndisk++] = argv[++i];  /* a disk image as a block device */
     else if (!strcmp(f, "--gui") && i + 1 < argc) { if (sscanf(argv[++i], "%dx%d", &gw, &gh) != 2) usage(); }   /* fit a display (gui.c) */
     else if (!strcmp(f, "--modes")) modes = 1;      /* ... and give it a PC's list of modes (gui.c MODE), taken as asked */
-    else if (!strcmp(f, "--events") && i + 1 < argc) load_events(argv[++i]);
+    else if (!strcmp(f, "--events") && i + 1 < argc) {
+      extern void (*gui_text_hook)(int, int, const char *, int);
+      load_events(argv[++i]);
+      gui_text_hook = text_hook;        /* for wait and clicktext */
+    }
     else if (!strcmp(f, "--shot") && i + 1 < argc) shot = argv[++i];    /* the display as a PNG at the end */
     else if (!strcmp(f, "--wav") && i + 1 < argc) wav = argv[++i];      /* cli.js's: fit a sound card, write what it played */
     else if (!strcmp(f, "--texts") && i + 1 < argc) {
@@ -900,8 +952,15 @@ int main(int argc, char **argv) {
      * blocking, and naps when idle) never stops for input, so its keys are
      * taken here, between runs, whatever stopped it */
     if (inter && r != STOP_INPUT && !m->rx_eof) {
+      /* when the machine naps at an empty keyboard, wait for the rest of its
+       * nap on the real clock (as the piped path does), so a key typed at a
+       * raw-keyboard prompt (a login password) is caught, not missed by a
+       * 0-timeout poll that runs once a nap. */
+      int kw = (r == STOP_SLEEP && m->rx_starved && !kbd_pending(m) && !(m->smp && m->smp->par))
+               ? (m->nap_ms < 100 ? (int)m->nap_ms : 100) : 0;
+      m->rx_starved = 0;
       struct pollfd pf = { 0, POLLIN, 0 };
-      if (poll(&pf, 1, 0) > 0 && (pf.revents & (POLLIN | POLLHUP))) keys_in(m);
+      if (poll(&pf, 1, kw) > 0 && (pf.revents & (POLLIN | POLLHUP))) keys_in(m);
     }
     /* ... and piped stdin's, as they come. A machine napping at an empty
      * keyboard (it looked, and found none) waits here for the rest of its

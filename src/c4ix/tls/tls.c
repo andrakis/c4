@@ -35,6 +35,21 @@
 #include "tls.h"
 #include "tlsaccel.h"
 
+// The socket's bytes. Built with -D TLS_C4DOS, for C4DOS's FETCH
+// (src/c4dos/net/dostls.c): the socket is NET.SYS's, through dosnet, and
+// a name is dosnet's to resolve; the files are DOS's and the date and the
+// random numbers the world window's, through the bare libc as they are.
+#ifdef TLS_C4DOS
+#include "dostls.h"
+#define tls_sock_read(fd, b, n) tlsdos_recv((fd), (b), (n))
+#define tls_sock_write(fd, b, n) tlsdos_send((fd), (b), (n))
+#define tls_sock_close(fd) tlsdos_close(fd)
+#else
+#define tls_sock_read(fd, b, n) read((fd), (b), (n))
+#define tls_sock_write(fd, b, n) write((fd), (b), (n))
+#define tls_sock_close(fd) close(fd)
+#endif
+
 // The machine's date must be at least this, or it counts as none: the CA
 // bundle's date (third_party/ca-certificates/VERSION, 2026-11-30 00:00 UTC),
 // which test-tls checks against that file. A dead CMOS battery's 1980 or
@@ -418,6 +433,9 @@ static int load_anchors(struct tls_config *c) {
     } else if (c->ca_file) {
         if (add_pem_file(c, c->ca_file) < 0) { seterr(c->err, "can't read CA certificates from ", c->ca_file); return -1; }
     } else {
+#ifdef TLS_C4DOS
+        if (add_pem_file(c, TLS_CA_CERT_FILE) < 0) { seterr(c->err, "can't read CA certificates from ", TLS_CA_CERT_FILE); return -1; }
+#else
         DIR *d;
         struct dirent *e;
         if (add_pem_file(c, TLS_CA_CERT_FILE) < 0) { seterr(c->err, "can't read CA certificates from ", TLS_CA_CERT_FILE); return -1; }
@@ -431,6 +449,7 @@ static int load_anchors(struct tls_config *c) {
             }
             closedir(d);
         }
+#endif
     }
     c->loaded = 1;
     return 0;
@@ -620,7 +639,7 @@ int tls_configure(struct tls *t, struct tls_config *c) {
 
 void tls_reset(struct tls *t) {
     struct tls_config *c = t->cfg;
-    if (t->own_fd && t->fd >= 0) close(t->fd);
+    if (t->own_fd && t->fd >= 0) tls_sock_close(t->fd);
     free(t->x.cert.p);
     memset(t, 0, sizeof *t);
     t->fd = -1;
@@ -629,7 +648,7 @@ void tls_reset(struct tls *t) {
 
 void tls_free(struct tls *t) {
     if (!t) return;
-    if (t->own_fd && t->fd >= 0) close(t->fd);
+    if (t->own_fd && t->fd >= 0) tls_sock_close(t->fd);
     free(t->x.cert.p);
     config_release(t->cfg);
     free(t);
@@ -638,6 +657,9 @@ void tls_free(struct tls *t) {
 // strong 1, weak 2, none 3: /proc/random's word, read once
 static int random_source(void) {
     if (!randomness) {
+#ifdef TLS_C4DOS
+        randomness = tlsdos_randomness();     // the world window's WCAPS
+#else
         char w[16];
         int fd = open("/proc/random", O_RDONLY), n = -1;
         if (fd >= 0) { n = read(fd, w, sizeof w - 1); close(fd); }
@@ -646,6 +668,7 @@ static int random_source(void) {
             w[n] = 0;
             randomness = strncmp(w, "strong", 6) == 0 ? 1 : strncmp(w, "weak", 4) == 0 ? 2 : 3;
         }
+#endif
     }
     return randomness;
 }
@@ -731,6 +754,10 @@ int tls_connect_socket(struct tls *t, int fd, const char *servername) {
 }
 
 int tls_connect_servername(struct tls *t, const char *host, const char *port, const char *servername) {
+#ifdef TLS_C4DOS
+    int fd = tlsdos_dial(host, port ? port : "443", t->err, ERRLEN);
+    if (fd < 0) return -1;
+#else
     struct addrinfo hints, *res, *ai;
     int fd = -1, r;
 
@@ -753,7 +780,8 @@ int tls_connect_servername(struct tls *t, const char *host, const char *port, co
         snprintf(t->err, ERRLEN, "can't connect to %s port %s: %s", host, port ? port : "443", strerror(errno));
         return -1;
     }
-    if (tls_connect_socket(t, fd, servername) < 0) { close(fd); t->fd = -1; return -1; }
+#endif
+    if (tls_connect_socket(t, fd, servername) < 0) { tls_sock_close(fd); t->fd = -1; return -1; }
     t->own_fd = 1;
     return 0;
 }
@@ -842,7 +870,7 @@ static int pump(struct tls *t, unsigned want) {
         }
         if (st & BR_SSL_SENDREC) {
             buf = br_ssl_engine_sendrec_buf(e, &len);
-            n = write(t->fd, buf, len);
+            n = tls_sock_write(t->fd, buf, len);
             if (n < 0) {
                 if (errno == EAGAIN || errno == EINTR) return TLS_WANT_POLLOUT;
                 snprintf(t->err, ERRLEN, "%s: tls: write failed: %s", t->name, strerror(errno));
@@ -856,7 +884,7 @@ static int pump(struct tls *t, unsigned want) {
         if (st & BR_SSL_RECVAPP) return 0;      // data waits to be read
         if (st & BR_SSL_RECVREC) {
             buf = br_ssl_engine_recvrec_buf(e, &len);
-            n = read(t->fd, buf, len);
+            n = tls_sock_read(t->fd, buf, len);
             if (n < 0 && (errno == EAGAIN || errno == EINTR)) return TLS_WANT_POLLIN;
             if (n <= 0) {
                 if (t->state >= 2 && n == 0) {  // the peer closed without close_notify
@@ -952,7 +980,7 @@ int tls_close(struct tls *t) {
         pump(t, BR_SSL_RECVREC);
     }
     t->state = 3;
-    if (t->own_fd && t->fd >= 0) { close(t->fd); t->fd = -1; }
+    if (t->own_fd && t->fd >= 0) { tls_sock_close(t->fd); t->fd = -1; }
     return 0;
 }
 

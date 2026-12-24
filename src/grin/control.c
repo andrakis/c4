@@ -1,16 +1,18 @@
 // control.c -- Control Panel (docs/grin-plan.md 4): Display (640x480 or
 // 800x600, applied at once), Colors (the kit's schemes), Desktop (a
-// pattern, and the screen saver) and Sound (the startup chime, with a
-// Test). Every choice is kept in GRIN.INI.
+// pattern, and the screen saver), Sound (the startup chime, with a Test)
+// Network (C4DOS's NET.SYS: the address, netcfg.c) and Update (C4DOS's
+// System Update, sysupd.c: UPDATE in a DOS Prompt). Every choice is
+// kept in GRIN.INI.
 
 #include "shell.h"
 
 // ---- the window: an item for each ---------------------------------------------------
 
-enum { N_ITEMS = 4, ITEM_Y = 12 };
-static char *item_labels[N_ITEMS] = { "Colors", "Desktop", "Display", "Sound" };
-static int item_pics[N_ITEMS] = { PIC_COLORS, PIC_DESKTOP, PIC_DISPLAY, PIC_SOUND };
-static char *settings_items[7] = { "Colors...", "Desktop...", "Display...", "Sound...", "-", "Exit", 0 };
+enum { N_ITEMS = 6, ITEM_Y = 12 };
+static char *item_labels[N_ITEMS] = { "Colors", "Desktop", "Display", "Sound", "Network", "Update" };
+static int item_pics[N_ITEMS] = { PIC_COLORS, PIC_DESKTOP, PIC_DISPLAY, PIC_SOUND, PIC_NET, PIC_NET };
+static char *settings_items[9] = { "Colors...", "Desktop...", "Display...", "Sound...", "Network...", "System Update...", "-", "Exit", 0 };
 static struct wk_menu menus[1];
 
 struct control { int sel; };
@@ -36,6 +38,8 @@ static void cp_choose(int k) {
     else if (k == 1) open_desktop();
     else if (k == 2) open_display();
     else if (k == 3) open_sound();
+    else if (k == 4) netcfg_open();
+    else if (k == 5) sysupd_open();
 }
 
 static void cp_mouse(int w, int ev, int x, int y, int b) {

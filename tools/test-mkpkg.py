@@ -12,7 +12,9 @@
 #    their menu lines the disk's desktop.apps (less Tyrian 2.1's);
 #  - a planted private file stops the build: by name, and by SHA-256;
 #  - needs-base: (tools/pkgabi.py check): what each package imports from
-#    base is in the base it names, where that base is at hand.
+#    base is in the base it names, where that base is at hand;
+#  - each INDEX begins with its serial, the time of the tree's last commit,
+#    the same in both, and the signature (where make signs) covers it.
 import gzip, hashlib, io, os, re, subprocess, sys, tarfile, tempfile
 
 argv = sys.argv[1:]
@@ -60,6 +62,8 @@ def index(top):
                 d[last] += '\n' + l
                 continue
             k, _, v = l.partition(': ')
+            if k == 'serial' and not st and not d:
+                continue        # INDEX's first line, not the package's
             d[k], last = v, k
         if d:
             st.append(d)
@@ -70,7 +74,9 @@ with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(OUT))) as t
     r = run(os.path.join(tmp, 'a'), os.path.join(tmp, 'ap'))
     check(r.returncode == 0, 'a second mkpkg run works' + ('' if r.returncode == 0 else ': ' + r.stderr.strip()[-300:]))
     if r.returncode == 0:
-        check(tree_bytes(os.path.join(tmp, 'a')) == tree_bytes(OUT), 'two runs give the same bytes (INDEX and every package)')
+        ta, to = tree_bytes(os.path.join(tmp, 'a')), tree_bytes(OUT)
+        diff = sorted(f for f in set(ta) | set(to) if ta.get(f) != to.get(f))
+        check(not diff, 'two runs give the same bytes (INDEX and every package)' + (f': not {diff[:5]}' if diff else ''))
     # 2. planted private files stop it
     wad = os.path.join(DISK32, 'doom1.wad')
     names = os.path.join(tmp, 'deny-names.txt')
@@ -107,9 +113,11 @@ for s in idx:
         if not m or m.size != int(size) or m.uid or m.gid or \
            hashlib.sha256(t.extractfile(m).read()).hexdigest() != sha:
             ok = False
-    # setuid: busybox-suid, 4755, and nothing else in any package (U4)
+    # setuid: busybox-suid and the OpenDoas doas, both 4755, and nothing
+    # else in any package (U4; doas is base's since U5). su and passwd
+    # are ilinks of busybox-suid, so they are in +LINKS, not the payload.
     suid = {n: m.mode for n, m in pay.items() if m.mode & 0o6000}
-    want = {'bin/busybox-suid': 0o4755} if s['name'].startswith('base-') else {}
+    want = {'bin/busybox-suid': 0o4755, 'bin/doas': 0o4755} if s['name'].startswith('base-') else {}
     if suid != want:
         check(False, f'{s["file"]}: setuid in it: {suid}, not {want}')
     if not ok:
@@ -131,6 +139,25 @@ for s in idx:
                 bin32[n[len('/usr/games/bin/'):]] = tg
 check(any(s['name'] == 'tyrian-32' for s in idx), 'tyrian-32 is there to check')
 check(not fails, 'every package\'s SHA-256, layout, payload and kb')
+
+# 3b. the serial: INDEX's first line, signed with the rest
+want = subprocess.run(['git', 'log', '-1', '--format=%cd', '--date=format-local:%Y%m%dT%H%M%SZ'], capture_output=True,
+                      text=True, env=dict(os.environ, TZ='UTC')).stdout.strip()
+if '--serial' in argv:
+    want = opt('--serial')
+for top in [OUT] + ([PUB] if PUB else []):
+    first = open(os.path.join(top, 'INDEX')).readline()
+    check(re.fullmatch(r'serial: \d{8}T\d{6}Z\n', first) and first == f'serial: {want}\n',
+          f'{top}/INDEX begins with its serial, the last commit\'s time ({first.strip()}, want {want})')
+    sigf, key = os.path.join(top, 'INDEX.sig'), opt('--sign')
+    if key:
+        sig = bytes.fromhex(open(sigf).read().split()[2])
+        with tempfile.TemporaryDirectory() as t:
+            open(os.path.join(t, 'sig'), 'wb').write(sig)
+            subprocess.run(['openssl', 'pkey', '-in', key, '-pubout', '-out', os.path.join(t, 'pub.pem')], check=True)
+            r = subprocess.run(['openssl', 'pkeyutl', '-verify', '-rawin', '-pubin', '-inkey', os.path.join(t, 'pub.pem'),
+                                '-in', os.path.join(top, 'INDEX'), '-sigfile', os.path.join(t, 'sig')], capture_output=True)
+        check(r.returncode == 0, f'{top}/INDEX.sig is the signature of that INDEX, serial and all')
 
 # 4. the public set
 pub = {(s['name'], s['arch']) for s in index(PUB)}
@@ -225,7 +252,10 @@ for arch, disk in (('ix32', DISK32), ('ix64', DISK64)):
     np_file = os.path.join(OUT, f'NOT-PACKAGED.{arch}')
     left = {unesc(l) for l in open(np_file).read().split('\n') if l} if os.path.exists(np_file) else set()
     tree = set(c4ixtree.tree(disk))
-    miss = sorted(tree - held - left)
+    # a directory in it (/usr/share/pkgs/, the disk's own repository) keeps
+    # out everything under it
+    dirs = tuple(x for x in left if x.endswith('/'))
+    miss = sorted(p for p in tree - held - left if not p.startswith(dirs))
     check(not miss, f'{arch}: every one of the {len(tree)} paths the disk gives C4IX is in a package, or kept out'
           + (f': not {miss[:5]}' if miss else ''))
     badleft = sorted(x for x in left if not NEVER.match(x))
@@ -255,10 +285,12 @@ for arch, disk in (('ix32', DISK32), ('ix64', DISK64)):
 
 # the lint: each package's programs import from base only what the base its
 # needs-base: names exports; that base is at hand where it is this build's,
-# or one of the sets kept here (PKG_ABI_BASES, else ~/c4pkgs's)
+# or one of the sets kept here (PKG_ABI_BASES, else ~/c4pkgs's: the
+# repository's pool, and the copies of sets from before it)
 import glob
 bases = os.environ.get('PKG_ABI_BASES')
-bases = bases.split() if bases is not None else sorted(glob.glob(os.path.expanduser('~/c4pkgs/2*Z-*/ix*/base-*.pkg')))
+bases = bases.split() if bases is not None else sorted(glob.glob(os.path.expanduser('~/c4pkgs/repo/ix*/base-*.pkg'))
+                                                      + glob.glob(os.path.expanduser('~/c4pkgs/2*Z-*/ix*/base-*.pkg')))
 r = subprocess.run([sys.executable, '-I', os.path.join(os.path.dirname(__file__), 'pkgabi.py'), 'check', OUT] + bases,
                    capture_output=True, text=True)
 print(r.stdout.strip())

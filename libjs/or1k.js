@@ -2,7 +2,8 @@
 // (Sebastian Macke's emulator, BSD; libjs/or1k/jor1k) in a Worker of its
 // own, its sysroot (kernel and files) served beside the page. What jor1k's
 // own page does (its js/master), done with libjs's pieces: the console, the
-// framebuffer, the keyboard and mouse, the network on the relay, uploads.
+// framebuffer, the keyboard and mouse, the network (on the relay, or on the
+// hypervisor's switch: hvnet.js), uploads.
 //
 //   import { Or1kMachine } from '/libjs/or1k.js';
 //   const vm = new Or1kMachine({ terminal: el, display: canvas });
@@ -41,6 +42,21 @@ const KEYSEQ = {
 const enc = new TextEncoder();
 // what Linux says as it powers off (busybox poweroff, then the kernel)
 const POWEROFF = /Requesting system (poweroff|halt)|reboot: (Power down|System halted)/;
+
+// /etc/hosts for the machine at IP on a network of BITS: localhost, and the
+// hypervisor's machines on the same network (PEERS, hvnet.js peers(): [id,
+// name, ip] each) by name and as vmID, as C4IX's ping NAME finds them
+// (net.js NetCard); Q an address as text
+export function hostsFor(peers, ip, bits, q) {
+  const mask = bits ? (0xffffffff << (32 - bits)) >>> 0 : 0;
+  const L = ['127.0.0.1\tlocalhost'];
+  for (const [pid, name, pip] of peers || []) {
+    if (!pip || ((pip ^ ip) & mask) !== 0) continue;
+    const names = [name, `vm${pid}`].filter((s, k, a) => s && /^[A-Za-z0-9_-]+$/.test(s) && a.indexOf(s) === k);
+    if (names.length) L.push(`${q(pip >>> 0)}\t${names.join(' ')}`);
+  }
+  return L.join('\n') + '\n';
+}
 
 // a keydown in the terminal: the bytes it sends, or null
 export function keyBytes(e) {
@@ -190,8 +206,10 @@ export class Or1kMachine {
     // on one of the hypervisor's NAT networks: the address hvnet.js gives
     // machine ID there (10.4.0.ID+1 on nat), its MAC 52:54:00:c4:00:ID, the
     // network's router (10.4.0.254 on nat) its gateway and DNS server (none
-    // when host-only; no DHCP there: c4pc's guests are told theirs). Its
-    // network is the one it starts on: vm net moves it at its next start.
+    // when host-only; no DHCP there: c4pc's guests are told theirs), and
+    // /etc/hosts the network's machines by name and as vmID (hostsFor:
+    // ping NAME, as C4IX's). Its network, and those names, are the ones it
+    // starts with: vm net moves it at its next start.
     // On the relay the sysroot's own stands: eth0 by DHCP, from the relay
     if (n.channel && on) {
       const id = n.id | 0, hex = id.toString(16).padStart(2, '0');
@@ -201,6 +219,7 @@ export class Or1kMachine {
       this.mergeText('etc/network/interfaces', 'auto lo\niface lo inet loopback\n\nauto eth0\niface eth0 inet static\n' +
         `  address ${q(ip)}\n  netmask ${q((0xffffffff << (32 - r.bits)) >>> 0)}\n  gateway ${q(r.gw)}\n  hwaddress ether 52:54:00:c4:00:${hex}\n`);
       if (r.dns) this.mergeText('etc/resolv.conf', `nameserver ${q(r.dns)}\n`);
+      this.mergeText('etc/hosts', hostsFor(n.peers, ip, r.bits, q));
       this.netIp = ip | 0;
     }
     if (this.opts.uploads) await this.mergeUploads(this.opts.uploads).catch(e => console.warn('or1k: uploads:', e));
@@ -227,10 +246,15 @@ export class Or1kMachine {
   }
 
   // ---- the network: the ethoc card's frames on the relay, as jor1k's,
-  // or on the hypervisor's switch (hvnet.js: NAT behind its router) ----
+  // or on the hypervisor's switch (hvnet.js: NAT behind its router), its
+  // port ID's there (net.js SwitchPort; the MAC Linux sends from learnt
+  // from its first frame); a hub's channel where there is no table ----
   async openNet(n) {
     const net = await import('./net.js');
-    const port = n.relay ? new net.RelayPort(n.relay, { log: s => console.log(s) }) : new net.ChannelPort(net.segChannel(n.channel, n.seg | 0));
+    const seg = n.seg | 0;
+    const port = n.relay ? new net.RelayPort(n.relay, { log: s => console.log(s) })
+      : net.SwitchTable.ok(n.table) ? new net.SwitchPort(n.channel, n.id | 0, seg, n.table)
+      : new net.ChannelPort(net.segChannel(n.channel, seg));
     port.onframe = f => {
       this.nc[0]++; this.nc[2] += f.length;
       if (n.relay) this.sniffLease(f);

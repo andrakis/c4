@@ -27,7 +27,10 @@ DEVICE=NET.SYS [IP=a.b.c.d/n] [GW=a.b.c.d] [DNS=a.b.c.d] [SOCKETS=n] [WIN=n] [QU
 |---|---|
 | `netsys.c` | the driver: the card, ARP, IPv4, ICMP echo (answered here), UDP, TCP, loopback, and sockets. The protocol code is C4IX's (`src/c4ix/net.c`), with the same names; TCP cut down for windows of `WIN` bytes (8 KB): no window scaling, SACK or segments held out of order |
 | `dosnet.h` | its table, as a program sees it: `drv_get("NET")` (DOS's API v9, slot 37) |
-| `dosnet.c`, `dosnetc.h` | linked into the programs that wait: deadline receives, sleeps that keep the stack going, DNS, a name's address, TCP's waits, a connection read a line at a time, POSIX cksum |
+| `dosnet.c`, `dosnetc.h` | linked into the programs that wait: deadline receives, sleeps that keep the stack going, DNS, a name's address, TCP's waits, a connection read a line at a time (waiting, or not: `dn_rd_poll`), POSIX cksum |
+| `dostls.c`, `dostls.h` | (N7) what C4IX's `tls.c`, built with `-D TLS_C4DOS`, asks of the machine: NET.SYS's socket through dosnet, a name to dial, the world window's random numbers' strength; FETCH's reader over TLS |
+| `update.c` | (N8) UPDATE: C4DOS's system from a signed repository (`tools/mkdosrepo.py` writes one): /CHECK, install into the home drive's \SYSTEM, /SOURCE, /UNDO, and /BOOT for C4DOS's chain; INDEX's signature by the accelerators, the serials as pkg's (docs/c4dos-net.md, "Updating C4DOS") |
+| `ftpdcore.c`, `ftpdcore.h` | FTPD's server, a step at a time (`ftpd_poll`): what FTPD runs in a loop, and grin's FTP Server window from a timer |
 
 **Cooperative.** Nothing interrupts. The stack runs when a program calls
 it (every call looks at the card first), when DOS waits at the prompt
@@ -57,7 +60,7 @@ unload hook closes it when the program goes.
 | `NETSTAT` | the sockets (TCP's state, queues, peers) and the counts |
 | `NC [-v] [-w S] [-d] [-f FILE] [-c] HOST PORT`, `NC ... -l PORT`, `NC -u ...` | netcat: a TCP connection or one listened for, or UDP; `-f` sends a file, `-c` counts what comes (with `-v`, its POSIX cksum) |
 | `FETCH [-o FILE] [-q] [-I] [-v] [-w S] URL` | an http:// URL's body (redirects followed, chunked bodies put together); `-I` the headers; `-v` the bytes, the rate and the cksum |
-| `FTP [-s:FILE] [-n] [-v] [HOST [PORT]]` | DOS's and Windows' ftp: open, user, ls, dir, cd, lcd, get, put, delete, mkdir, size, cksum, bye; passive mode |
+| `FTP [-s:FILE] [-r:S] [-n] [-v] [HOST [PORT]]` | DOS's and Windows' ftp: open, user, ls, dir, cd, lcd, get, put, delete, mkdir, size, cksum, quote, bye; passive mode; -r:S keeps trying a refused connection for S seconds |
 | `FTPD [-p PORT] [-w] [-u USER:PASS] [-n COUNT] [-v] [DIR]` | DIR over FTP, one session at a time: anonymous and read-only unless `-u` and `-w`; passive mode |
 
 **DHCP.** Every host already gives the card its address:
@@ -85,6 +88,13 @@ card when it changes (STATUS's 4). `DHCP` shows it and takes it again.
   1 MB each way with C4DOS under `c4pc-host` (`./c4pc-host`, or
   `C4PC_HOST`). Measured: ~240-640 KB/s under `cli.js`, 2.4-3.9 MB/s
   under `c4pc-host`.
+- **grin** (`make test-grin-net`, `libjs/tests/test-grin-net.mjs`): Control
+  Panel's Network, Network Status, Ping, Download, File Transfer and FTP
+  Server, with a second C4DOS on an in-process cable (docs/grin.md 3.7b).
+- `make dosnet64` builds NET.SYS and the programs at 64 bits
+  (`.dosnet64`), for 64-bit C4DOS; `make test-grin64` runs them at the
+  prompt of c4pc-host64w, and grin's network windows on its display,
+  against a 32-bit C4DOS under cli.js.
 - **FETCH and FTP:** FETCH from C4IX's `httpd` (1 MB, its cksum, a 404,
   `-I`); FTP between two C4DOS machines (ls, dir, get with its cksum, a
   read-only FTPD refusing a put, FTPD `-w` taking one).

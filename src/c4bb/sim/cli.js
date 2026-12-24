@@ -12,6 +12,8 @@
 //   --step       use the microstep engine instead of turbo
 //   --whowrote   remember which PC last wrote each word, and answer
 //                questions about it through the port at 0x1a4/0x1a8
+//   --cycles F   with -i, write the cycle count to file F about once a
+//                second (test-climb.sh times silence in machine cycles)
 //
 // Non-interactive runs with piped stdin prefeed it to the keyboard
 // FIFO with EOF set, so scripted OS sessions work:
@@ -34,7 +36,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 function parseArgs(argv) {
   const o = { arenaMb: 32, maxCycles: Infinity, stats: false, useStep: false,
               diskDir: null, drives: [], interactive: false,
-              mhz: 20, unpaced: false, whowrote: false };
+              mhz: 20, unpaced: false, whowrote: false, cyclesFile: null };
   let i = 0;
   while (i < argv.length && argv[i].startsWith('-')) {
     if (argv[i] === '-m') o.arenaMb = parseInt(argv[++i], 10);
@@ -65,6 +67,14 @@ function parseArgs(argv) {
     // even loaded.
     else if (argv[i] === '--whowrote') o.whowrote = true;
     else if (argv[i] === '--step') o.useStep = true;
+    // How far the machine has got, for a host waiting on it. A test that
+    // allows a step so long without output has to say long in SOME
+    // clock, and the host's is the wrong one: four machines on a loaded
+    // host run a third as fast as one on an idle host, so a budget in
+    // seconds is either too long to notice a hang or short enough to
+    // fail a busy compile (test-climb.sh, 2026-12-23). Cycles are the
+    // same however busy the host is.
+    else if (argv[i] === '--cycles') o.cyclesFile = argv[++i];
     // Which firmware. A stage name (hello/ram/drives/bios) or a path.
     // The stages are the machine part-built -- docs/c4bb-storage.md M6
     // -- and exist so a rung can be denied hardware the player has not
@@ -270,6 +280,7 @@ async function main(argv) {
   ({ progImg } = boot(machine, fwBytes, progBytes, o.progArgs));
   turbo = o.useStep ? null : new Turbo(machine);
   const tRun = Date.now();
+  let cyclesAt = 0;
   try {
     if (o.interactive) {
       // chunked async loop so stdin events can arrive
@@ -287,6 +298,10 @@ async function main(argv) {
         else { let n = 2e5; while (n-- && machine.step() &&
                machine.regs[R.PC] !== CONS_RET) ; }
         flush();
+        if (o.cyclesFile && Date.now() - cyclesAt >= 1000) {
+          writeFileSync(o.cyclesFile, `${machine.cycle}\n`);
+          cyclesAt = Date.now();
+        }
         // Pace to the machine's own clock. Without this the guest's
         // idea of a second and the person's are different by a factor
         // of twenty, so `top` redraws twenty times a second and a

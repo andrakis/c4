@@ -376,7 +376,7 @@ try:
 
     # ---- VM 0: the host's key, root's password, sshd on (passwords and keys) ----
     out = pc.cmd(f"sshd add '{PUB}'", 120)
-    check('root\'s key added' in (out or ''), 'VM 0: sshd add the host\'s key', f'sshd add: {out!r}')
+    check('the key is added to /root/.ssh/authorized_keys' in (out or ''), 'VM 0: sshd add the host\'s key', f'sshd add: {out!r}')
     out = pc.cmd(f"echo '{PWLINE}' > /etc/shadow", 60)
     out = pc.cmd('sshd on', 600)
     check(out is not None and re.search(r'sshd: on: listening on port 22 \(task \d+\)', out) is not None and 'keys only' not in out,

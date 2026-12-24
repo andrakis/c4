@@ -332,10 +332,8 @@ char *getcwd(char *buf, int n) {
     if (n <= 0 && (r = realloc(b, strlen(b) + 1))) b = r;
     return b;
 }
-// 0 to 2 are the console's or a Terminal's (what they are is not asked);
-// past them, a pty's slave or master (posix.c's; the bare machine's has none, bareu.c)
-int __libc_ptykind(int fd);
-int isatty(int fd) { return fd >= 0 && (fd <= 2 || __libc_ptykind(fd) > 0); }
+// isatty is posix.c's on C4IX, which asks what the fd is, and bareu.c's on
+// the bare machine and C4DOS, whose 0 to 2 are the console
 unsigned int sleep(unsigned int s) { umsleep(s * 1000); return 0; }
 int usleep(int us) { umsleep(us / 1000); return 0; }
 

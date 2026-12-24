@@ -6,7 +6,8 @@
 // Buttons for run control (Pause, Continue, Step, Next, Step one
 // instruction, Finish); the source, where a click on a line sets a
 // breakpoint there or takes it away; the stop's backtrace, registers, CPUs
-// and C4IX's tasks; the breakpoints; memory; and gdb's commands in a box,
+// (a CPU's click shows that one's: gdb's thread N) and C4IX's tasks; the
+// breakpoints; memory; and gdb's commands in a box,
 // as c4dbg reads them, with what they print.
 //
 // A running machine's continue is answered only by its stop, and the
@@ -105,6 +106,11 @@ export class DebugPanel {
     $('dbg-bps').addEventListener('click', e => {
       const b = e.target.closest('button[data-no]');
       if (b) this.command(`delete ${b.dataset.no}`);
+    });
+    // another CPU's registers, backtrace and line (thread N)
+    $('dbg-cpus').addEventListener('click', e => {
+      const b = e.target.closest('[data-cpu]');
+      if (b && !this.running && +b.dataset.cpu !== this.t.cpu) this.command(`thread ${b.dataset.cpu}`);
     });
     $('dbg-x').addEventListener('click', () => this.memory());
     $('dbg-addr').addEventListener('keydown', e => { if (e.key === 'Enter') this.memory(); });
@@ -359,7 +365,8 @@ export class DebugPanel {
       const h = this.here = await this.s.here();
       this.view.cur = h.w.file ? { file: h.w.file, line: h.w.line } : null;
       const task = this.os ? await this.s.taskName(h.r) : '';
-      this.$('dbg-where').textContent = h.w.func ? `${h.w.func.name} () at ${h.w.file || '??'}:${h.w.line}${task}` : `${hx(h.r.pc)} in ??${task}`;
+      const cpu = this.t.info.cpus > 1 ? `CPU ${this.t.cpu}: ` : '';
+      this.$('dbg-where').textContent = cpu + (h.w.func ? `${h.w.func.name} () at ${h.w.file || '??'}:${h.w.line}${task}` : `${hx(h.r.pc)} in ??${task}`);
       await this.regsView(h.r);
       await this.btView();
       await this.cpusView();
@@ -407,7 +414,7 @@ export class DebugPanel {
   async cpusView() {
     const cpus = await this.t.threads();
     const states = await this.t.cpuStates().catch(() => null);
-    this.$('dbg-cpus').innerHTML = cpus.map(c => `<span class="dbg-cpu${c === this.t.cpu ? ' on' : ''}">CPU ${c}${states && states[c] ? ' ' + states[c] : ''}</span>`).join(' ');
+    this.$('dbg-cpus').innerHTML = cpus.map(c => `<span class="dbg-cpu${c === this.t.cpu ? ' on' : ''}" data-cpu="${c}"${cpus.length > 1 ? ' title="show this CPU\'s registers, backtrace and line"' : ''}>CPU ${c}${states && states[c] ? ' ' + states[c] : ''}</span>`).join(' ');
     if (!this.os) { this.$('dbg-tasks').innerHTML = ''; return; }
     const tasks = await this.os.tasks();
     const cur = this.here && this.here.r ? this.here.r.task : -1;

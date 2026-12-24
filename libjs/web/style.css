@@ -255,6 +255,8 @@ body.debugging #display-pane { grid-column: 3; grid-row: 1; min-height: 0; }
 .dbg-list button { padding: 0 6px; margin-left: 4px; }
 .dbg-cpu { border: 1px solid var(--edge); border-radius: 8px; padding: 0 6px; font-size: 12px; }
 .dbg-cpu.on { color: var(--yellow); border-color: var(--yellow); }
+.dbg-cpu[data-cpu]:not(.on) { cursor: pointer; }
+.dbg-cpu[data-cpu]:not(.on):hover { color: var(--cyan); border-color: var(--cyan); }
 .dbg-mem { display: flex; gap: 6px; }
 .dbg-mem input { flex: 1; }
 #dbg-memout { font-size: 11px; margin: 4px 0; }

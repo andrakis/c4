@@ -74,8 +74,8 @@ copy () {   # copy NAME BITS MACHINE
     || bad "$b the controller: '$(grep -a 'AHCI' $L | head -1)'"
   grep -aq "^c4pc: block device 0: SATA port 0, QEMU HARDDISK, 64 MB" $L && grep -aq "^c4pc: block device 1: SATA port 2, QEMU HARDDISK, 32 MB" $L \
     && ok "$b both disks block devices, by their ports" || bad "$b the block devices: '$(grep -a 'block device' $L | tr '\n' ' ')'"
-  local c=$(grep -aE "^[0-9a-f]{8} +/mnt/" $L | awk '{print $1}' | sort -u | tr '\n' ' ')
-  [ "$c" = "$CRC " ] && [ "$(grep -acE "^$CRC +/mnt/" $L)" = 3 ] && ok "$b the copies' crc32 the source's ($CRC)" \
+  local c=$(grep -aE "^[0-9a-f]{8} +16777216 +/mnt/" $L | awk '{print $1}' | sort -u | tr '\n' ' ')
+  [ "$c" = "$CRC " ] && [ "$(grep -acE "^$CRC +16777216 +/mnt/" $L)" = 3 ] && ok "$b the copies' crc32 the source's ($CRC)" \
     || bad "$b crc32 gave '$(grep -aE '/mnt/' $L | grep -av send | tr '\n' ' ')', the source's $CRC"
   grep -aqE '^hd0 [1-9][0-9]* [0-9]+ [1-9][0-9]* [0-9]+$' $L && grep -aqE '^hd1 [0-9]+ [0-9]+ [1-9][0-9]* [0-9]+$' $L \
     && ok "$b /proc/diskstats counts both disks' commands" || bad "$b /proc/diskstats: '$(grep -aE '^hd[01] ' $L | tr '\n' ' ')'"
@@ -103,7 +103,7 @@ boot inst -machine pc,vmport=off -device ahci,id=sata -drive if=none,id=a,file=$
   -drive file=c4pc.iso,media=cdrom,if=ide,index=2,readonly=on -kernel c4pc.elf \
   -append "--mmu --no-store -- --no-top" -initrd ".c4pc/kernel/c4ix32.c4r,.c4pc/disk.tar drive" -- \
   "expect:c4ix-sh" "sleep:2" "send:c4si --probe\\n" "expect:@version" "sleep:2" \
-  "${ANS[@]}" "send:c4si -a /tmp/a\\n" "expect:@done" "sleep:2" "send:shutdown\\n" "sleep:15"
+  "${ANS[@]}" "send:c4si -a /tmp/a --progress\\n" "expect:@done" "sleep:2" "send:shutdown\\n" "sleep:15"
 [ "$(cat $W/inst.st)" = 0 ] && ok "3: c4si installed onto the SATA disk" || bad "3: the install: a step's answer never came ($(tail -2 $W/inst-qser.out))"
 grep -aqE "^@disk hd0 2097152 rw,parts=0 none SATA port 1, QEMU HARDDISK" $W/inst.lf && ok "3: --probe names it hd0, SATA port 1" \
   || bad "3: --probe's hd0: '$(grep -a '^@disk' $W/inst.lf | head -2 | tr '\n' ' ')'"

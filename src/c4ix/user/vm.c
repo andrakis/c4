@@ -427,7 +427,8 @@ static int sparse_ok() { return there() && hv(C_SPARSE, 0, 0, 0, 0) == 0 - 2; }
 // each made on VM 0's disk, not written (SYS_FALLOC: the hypervisor writes
 // what it holds there), and its sectors given (C_ALLOC_DONE). NB the
 // image's blocks, SPB sectors each. How many served, or -1: no such disk
-static int sp_t[4 * 256];
+enum { SP_EXT = 1024 };                 // an MB's blocks at most (1 KB blocks), so its extents
+static int sp_t[4 * SP_EXT];
 static int sp_serve(int id, int fd, int nb, int spb) {
     int mb, bpm, lbn, k, b, r, run, ne, n, out[3];
     n = 0;
@@ -445,6 +446,7 @@ static int sp_serve(int id, int fd, int nb, int spb) {
             if (ne && sp_t[4 * (ne - 1) + 1] == out[0] && sp_t[4 * (ne - 1) + 2] + sp_t[4 * (ne - 1) + 3] == out[1])
                 sp_t[4 * (ne - 1) + 3] = sp_t[4 * (ne - 1) + 3] + run * spb;
             else {
+                if (ne == SP_EXT) break;
                 sp_t[4 * ne] = (lbn + b) * spb; sp_t[4 * ne + 1] = out[0]; sp_t[4 * ne + 2] = out[1]; sp_t[4 * ne + 3] = run * spb;
                 ++ne;
             }

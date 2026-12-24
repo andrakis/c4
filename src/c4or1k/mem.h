@@ -31,8 +31,10 @@
 enum { RAM_SIZE = 0x2000000 };
 
 extern char *ram;
+extern int ram_size, ram_mask; // bytes, a power of two (RAM_SIZE unless mem_init_mb chose)
 
 void mem_init();
+void mem_init_mb(int mb);
 i32 ram_lw(i32 addr);
 i32 ram_lh(i32 addr);
 i32 ram_lb(i32 addr);

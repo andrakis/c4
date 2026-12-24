@@ -3539,13 +3539,13 @@ define c4lc_compile_par
 		|| { echo "c4lc: a parallel module compile failed"; exit 1; }
 endef
 C4OR1K_SRC  := src/c4or1k
-C4OR1K_MODS := mem mmio uart console bootfs virtio virtio9p eth net fpu cpu boot main
+C4OR1K_MODS := mem mmio uart console bootfs virtio virtio9p virtioblk eth net fpu cpu boot main
 
 # M13: the JIT build carries one extra module and compiles everything
 # with -D C4OR1K_JIT=1, which is what actually enables the driver-loop
 # hooks in cpu.c/mem.c/main.c -- without the define those compile to
 # exactly the M12 code, so the default and -mcisc images pay nothing.
-C4OR1K_JIT_MODS := mem mmio uart console bootfs virtio virtio9p eth net fpu jit cpu boot main
+C4OR1K_JIT_MODS := mem mmio uart console bootfs virtio virtio9p virtioblk eth net fpu jit cpu boot main
 C4OR1K_HDRS := $(C4OR1K_SRC)/cpu.h $(C4OR1K_SRC)/mem.h $(C4OR1K_SRC)/jit.h $(C4OR1K_SRC)/fpu.h $(C4OR1K_SRC)/or1k_word.h
 # -O (M7): ~4% faster on a real boot workload, byte-for-byte identical
 # output on the full M1-M4 regression suite and a real boot -- a small
@@ -3991,12 +3991,12 @@ pkg-publish: c4ix-pkgs
 # defines and the C library it calls, which pc/hvor1k.c then defines. Its
 # net.c (the LAN peer of its own) is peer_net_*: hvor1k.c's net_* choose it
 # or c4pc's switch (B4)
-C4OR1K_PC_MODS := mem mmio uart console bootfs virtio virtio9p eth net fpu cpu boot
+C4OR1K_PC_MODS := mem mmio uart console bootfs virtio virtio9p virtioblk eth net fpu cpu boot
 C4OR1K_PC_DEPS := $(patsubst %,$(C4OR1K_SRC)/%.c,$(C4OR1K_PC_MODS)) $(wildcard $(C4OR1K_SRC)/*.h) $(C4PC_SRC)/pc/or1kshim.h
 define c4or1k_pc_obj
 	@mkdir -p $(1)
 	for m in $(C4OR1K_PC_MODS); do \
-	  d=""; [ $$m = net ] && d="-Dnet_tx=peer_net_tx -Dnet_poll=peer_net_poll -Dnet_reset=peer_net_reset"; [ $$m = bootfs ] && d="-DBOOTFS_PACKED"; \
+	  d=""; [ $$m = net ] && d="-Dnet_tx=peer_net_tx -Dnet_poll=peer_net_poll -Dnet_reset=peer_net_reset"; [ $$m = bootfs ] && d="-DBOOTFS_PACKED"; [ $$m = virtioblk ] && d="-DBLK_HOST"; \
 	  gcc $(2) -w $$d -include $(C4PC_SRC)/pc/or1kshim.h -c $(C4OR1K_SRC)/$$m.c -o $(1)/$$m.o || exit 1; done
 	ld $(3) -r -o $(1)/all.o $(patsubst %,$(1)/%.o,$(C4OR1K_PC_MODS))
 	objcopy --prefix-symbols=or1k_ $(1)/all.o $@
@@ -4294,8 +4294,8 @@ GRUB_MKRESCUE ?= $(shell command -v grub-mkrescue-pc || echo grub-mkrescue)
 # each file gzipped on its own), the kernel gzipped, and the NOTICE
 C4OR1K_SYSROOT ?= ../c4-or1k-sysroot
 C4OR1K_SET := .c4pc/or1kset/boot/or1k
-C4OR1K_ETC := $(wildcard $(C4PC_SRC)/or1k/etc/*)
-C4OR1K_ADD := $(foreach f,$(C4OR1K_ETC),--add etc/$(notdir $(f))=$(f))
+C4OR1K_ETC := $(shell find $(C4PC_SRC)/or1k/etc -type f 2>/dev/null)
+C4OR1K_ADD := $(foreach f,$(C4OR1K_ETC),--add $(patsubst $(C4PC_SRC)/or1k/%,%,$(f))=$(f))
 $(C4OR1K_SET)/full.blob: $(C4OR1K_SRC)/tools/mkbootfs.js $(C4OR1K_ETC) $(C4PC_SRC)/or1k-NOTICE.txt $(wildcard $(C4OR1K_SYSROOT)/fs.json)
 	@test -f $(C4OR1K_SYSROOT)/fs.json || { echo "$@: no $(C4OR1K_SYSROOT) (andrakis/c4-or1k-sysroot)"; exit 1; }
 	rm -rf $(C4OR1K_SET) && mkdir -p $(C4OR1K_SET)

@@ -519,6 +519,23 @@ static int or1k_cd_blob(void *ctx, u32 off, u32 n, u8 *dst) {
   }
   return 0;
 }
+/* guest CTX's disk (C_DISK's, vm.cfg's disk: its /home), N sectors at
+ * LBA, the disks' lock taken a piece at a time; WRITE 2 flushes it */
+static int or1k_disk_rw(void *ctx, int write, u32 lba, u32 n, u8 *buf) {
+  vm *v = ctx;
+  blkdev *b = v->disk;
+  if (!b) return -1;
+  if (write == 2) { dev_blk_hold(1); int r = b->flush ? b->flush(b) : 0; dev_blk_hold(0); return r; }
+  while (n) {
+    u32 c = n > 128 ? 128 : n;
+    dev_blk_hold(1);
+    int r = b->rw(b, write, lba, c, buf);
+    dev_blk_hold(0);
+    if (r) return -1;
+    lba += c; n -= c; buf += (size_t)c * 512;
+  }
+  return 0;
+}
 /* NAME on drive D, whole: 0, or -1 not there, -2 not read */
 static int cd_whole(drive *d, const char *name, u8 **out, u32 *n) {
   u32 size, where;
@@ -585,6 +602,7 @@ static int start_or1k(int id) {
   /* its ethoc on the switch, as a c4 machine's card (net_attach): nat by
    * default, vm net's; its lease asks as its name */
   v->port = c.net = net_attach_id(id, v->name, c.mac);
+  if (v->disk) { c.blk_sectors = v->disk->sectors; c.blk_rw = or1k_disk_rw; }
   v->host[0] = 0;
   dhcp_rename(id, v->name);
   if (or1kg_boot(&c)) { net_detach_port(v->port); v->port = 0; or1k_files_free(v); hv_out("c4pc: hv: vm"); outn(id); hv_out(" did not boot\n"); return -3; }
@@ -594,6 +612,7 @@ static int start_or1k(int id) {
   glog(v, "c4pc: started\n");
   hv_out("c4pc: hv: vm"); outn(id); hv_out(" "); hv_out(v->name); hv_out(" started, Linux on OpenRISC 1000, "); outn(mb); hv_out(" MB, its ");
   hv_out(set); hv_out(from_disk ? " set from VM 0's disk (/vm/images/or1k)" : " set from the CD");
+  if (v->disk) { hv_out(", its /home on a disk of "); outn(v->disk->sectors / 2048); hv_out(" MB"); }
   if (v->cpu) { hv_out(", on processor "); outn(v->cpu); }
   else if (pool_hi > pool_lo) hv_out(", on processor 0 in turn with VM 0");
   hv_out("\n");
@@ -624,6 +643,8 @@ static int or1k_turn(vm *v) {
 static void or1k_halted(int id) {
   vm *v = &vms[id];
   or1kg_stop();
+  /* what it wrote is on the disk, however it ended */
+  if (v->disk && v->disk->flush) { dev_blk_hold(1); if (v->disk->flush(v->disk)) { hv_out("c4pc: hv: "); hv_out(v->name); hv_out("'s disk could not be flushed\n"); } dev_blk_hold(0); }
   net_detach_port(v->port); v->port = 0;
   or1k_files_free(v);
   if (v->og) { gui_release(v->og); v->og = 0; }   /* its screen kept (keep_frames' last) */

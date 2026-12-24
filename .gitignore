@@ -109,6 +109,7 @@ libc.c4s
 /c4sp32
 src/c4bb/images/
 c4or1k-native
+c4or1k-native32
 /c4dos-disk/
 /c4dos-disk32/
 /c4dos-build/

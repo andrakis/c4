@@ -83,7 +83,7 @@ b2 () {
   local e smp
   for run in "c4pc.elf 4" "c4pc.elf 1" "c4pc64.elf 4"; do
     set -- $run; e=$1; smp=$2
-    local t=$W/b2-$e-$smp; rm -f $t.* ; truncate -s 64M $t.hd
+    local t=$W/b2-$e-$smp; rm -f $t.* ; truncate -s 512M $t.hd
     timeout 300 "$Q" -accel kvm -cpu host -smp $smp -m 1024 -machine pc,vmport=off -display none -no-reboot -nic none \
       -serial unix:$t.sock,server=on,wait=off \
       -drive file=$t.hd,format=raw,if=ide,index=0 -drive file=$W/or1k-cd.iso,media=cdrom,if=ide,index=2 \
@@ -150,16 +150,20 @@ b3 () {
   [ -f $W/or1k-cd.iso ] || { bad "b3: no $W/or1k-cd.iso (b2 makes it)"; return; }
   for run in "c4pc.elf 4" "c4pc.elf 1"; do
     set -- $run; local e=$1 smp=$2 t=$W/b3-$1-$2
-    hvrun $t $e $smp "sleep:3" "send:vm info l1\\n" "expect:idle0" "cmd:sleep 10" "send:vm info l1\\n" "expect:idle0" \
+    hvrun $t $e $smp "sleep:3" "send:cat /proc/uptime\\n" "sleep:1" "send:vm info l1\\n" "expect:idle0" "sleep:10" \
+      "send:cat /proc/uptime\\n" "sleep:1" "send:vm info l1\\n" "expect:idle0" \
       "send:vm send l1 time sleep 5\\n" "expect:vm1 l1: real" "sleep:1" "send:vm stop l1\\n" "expect:vm1 l1 halted"
     local st=$?
     [ $st = 0 ] || { bad "$e, $smp processors: qser.py stopped (status $st)"; tail -6 $t.txt | sed 's/^/        /'; continue; }
     local i1 i2 c1 c2
     i1=$(grep -a '^idle0 ' $t.txt | sed -n 1p | cut -d' ' -f2); i2=$(grep -a '^idle0 ' $t.txt | sed -n 2p | cut -d' ' -f2)
     c1=$(grep -a '^cpu0 ' $t.txt | sed -n 1p | cut -d' ' -f2); c2=$(grep -a '^cpu0 ' $t.txt | sed -n 2p | cut -d' ' -f2)
-    local pct=$(awk -v a="$i1" -v b="$i2" 'BEGIN { if (a == "" || b == "") print "?"; else printf "%d", (b - a) / 100 }')
-    awk -v p="$pct" 'BEGIN { exit !(p != "?" && p > 90) }' && ok "$e, $smp processors: idle at its prompt, ${pct}% of 10 s ($(( (${c2:-0} - ${c1:-0}) / 10 )) instructions a second)" ||
-      bad "$e, $smp processors: idle ${pct}% of 10 s at its prompt (more than 90 wanted; idle0 $i1 then $i2)"
+    # the interval by VM 0's clock (its /proc/uptime, read just before each vm info)
+    local u1 u2 pct
+    u1=$(grep -a -E '^[0-9]+\.[0-9]+ [0-9]+' $t.txt | sed -n 1p | cut -d' ' -f1); u2=$(grep -a -E '^[0-9]+\.[0-9]+ [0-9]+' $t.txt | sed -n 2p | cut -d' ' -f1)
+    pct=$(awk -v a="$i1" -v b="$i2" -v s="$u1" -v e="$u2" 'BEGIN { if (a == "" || b == "" || s == "" || e <= s) print "?"; else printf "%d", (b - a) / ((e - s) * 10) }')
+    awk -v p="$pct" 'BEGIN { exit !(p != "?" && p > 90) }' && ok "$e, $smp processors: idle at its prompt, ${pct}% of $(awk -v s="$u1" -v e="$u2" 'BEGIN { printf "%.1f", e - s }') s ($(( (${c2:-0} - ${c1:-0}) / 10 )) instructions a second)" ||
+      bad "$e, $smp processors: idle ${pct}% at its prompt (more than 90 wanted; idle0 $i1 then $i2, uptime $u1 then $u2)"
     local real=$(grep -a 'vm1 l1: real' $t.txt | head -1 | sed 's/.*real[^0-9]*0m *\([0-9.]*\)s.*/\1/')
     awk -v r="$real" 'BEGIN { exit !(r != "" && r >= 4.8 && r <= 5.5) }' && ok "$e, $smp processors: sleep 5 takes ${real} s by its clock" ||
       bad "$e, $smp processors: sleep 5 took '${real}' s ($(grep -a 'vm1 l1: real' $t.txt | head -1))"
@@ -235,7 +239,7 @@ b6 () {
   echo "  ---   b6: the full set, packed, from the CD; then from VM 0's disk with no CD"
   [ -f $W/or1k-cd.iso ] || { bad "b6: no $W/or1k-cd.iso (b2 makes it)"; return; }
   local e=c4pc.elf t=$W/b6
-  QSER_T=300 hvrun $t $e 4 "${FULLCHK[@]}" \
+  QSER_T=900 hvrun $t $e 4 "${FULLCHK[@]}" \
     "cmd:mount cdrom" "cmd:mkdir /vm/images" "cmd:mkdir /vm/images/or1k" \
     "cmd:cp /mnt/cdrom/boot/or1k/vmlinux.gz /vm/images/or1k/vmlinux.gz" "cmd:cp /mnt/cdrom/boot/or1k/full.idx /vm/images/or1k/full.idx" \
     "cmd:cp /mnt/cdrom/boot/or1k/full.blob /vm/images/or1k/full.blob" "cmd:sync" \

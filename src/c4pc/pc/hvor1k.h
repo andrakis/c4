@@ -17,6 +17,8 @@ typedef struct or1kg_cfg {
   void *ctx;
   struct netport *net;                 /* its ethoc on c4pc's switch (net_attach_id), its MAC mac; */
   u8 mac[6];                           /* 0: c4or1k's own LAN peer (10.0.0.1), as --or1k alone has */
+  u32 blk_sectors;                     /* its disk (virtio-blk, /dev/vda: its /home), 0 none; */
+  int (*blk_rw)(void *ctx, int write, u32 lba, u32 n, u8 *buf);   /* ... N sectors at LBA (write 2: flush): 0, or -1 */
 } or1kg_cfg;
 
 int or1kg_boot(const or1kg_cfg *c);    /* 0, or -1 (said through log) */

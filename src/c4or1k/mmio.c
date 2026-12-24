@@ -1,6 +1,7 @@
 #include "mmio.h"
 #include "uart.h"
 #include "virtio.h"
+#include "virtioblk.h"
 #include "eth.h"
 #include "cpu.h"
 
@@ -9,7 +10,7 @@
 // literals under c4lc (`case (UART_MMIO_BASE >> 24) & 0xFF:` doesn't
 // parse as a constant expression), so these mirror UART_MMIO_BASE/
 // VIRTIO_MMIO_BASE's top bytes by hand rather than computing them.
-enum { UART_TOP = 0x90, UART1_TOP = 0x96, VIRTIO_TOP = 0x97, ETH_TOP = 0x92, FB_TOP = 0x91, KBD_TOP = 0x94 };
+enum { UART_TOP = 0x90, UART1_TOP = 0x96, VIRTIO_TOP = 0x97, ETH_TOP = 0x92, FB_TOP = 0x91, KBD_TOP = 0x94, BLK_TOP = 0x9C };
 
 // Devices this project doesn't implement (ethernet, framebuffer,
 // touchscreen, keyboard, sound, RTC, ATA, ...) probe-and-fail
@@ -69,6 +70,7 @@ int mmio_read8(int addr) {
     case UART_TOP: return uart_read8(0, addr & 0xFFFFFF);
     case UART1_TOP: return uart_read8(1, addr & 0xFFFFFF);
     case VIRTIO_TOP: return virtio_read8(addr & 0xFFFFFF);
+    case BLK_TOP: if (virtioblk_on()) return virtio_blk_read8(addr & 0xFFFFFF); break;
     case KBD_TOP: return kbd_get();
     }
     warn_once("mmio_read8", top, addr);
@@ -82,6 +84,7 @@ void mmio_write8(int addr, int val) {
     case UART_TOP: uart_write8(0, addr & 0xFFFFFF, val); return;
     case UART1_TOP: uart_write8(1, addr & 0xFFFFFF, val); return;
     case VIRTIO_TOP: virtio_write8(addr & 0xFFFFFF, val); return;
+    case BLK_TOP: if (virtioblk_on()) { virtio_blk_write8(addr & 0xFFFFFF, val); return; } break;
     }
     warn_once("mmio_write8", top, addr);
 }
@@ -91,6 +94,7 @@ int mmio_read32(int addr) {
     top = (addr >> 24) & 0xFF;
     switch (top) {
     case VIRTIO_TOP: return virtio_read32(addr & 0xFFFFFF);
+    case BLK_TOP: if (virtioblk_on()) return virtio_blk_read32(addr & 0xFFFFFF); break;
     case ETH_TOP: return eth_read32(addr & 0xFFF);
     case FB_TOP: return 0;
     }
@@ -103,6 +107,7 @@ void mmio_write32(int addr, int val) {
     top = (addr >> 24) & 0xFF;
     switch (top) {
     case VIRTIO_TOP: virtio_write32(addr & 0xFFFFFF, val); return;
+    case BLK_TOP: if (virtioblk_on()) { virtio_blk_write32(addr & 0xFFFFFF, val); return; } break;
     case ETH_TOP: eth_write32(addr & 0xFFF, val); return;
     case FB_TOP: if ((addr & 0xFFF) == 0x14) { fb_addr = val; fb_set = 1; } return;
     }

@@ -221,7 +221,8 @@ are the plan.
   copies only the systems of its hypervisor's word). C4KE's 64-bit root
   is its own archive, laid out as disk.tar carries the 32-bit one;
   C4DOS's is its 64-bit BUILD floppy (c4dos-build), with no grin or games,
-  which are 32-bit only. OpenRISC is libjs's alone, at either word.
+  which are 32-bit only. Linux on OpenRISC is libjs's, and c4pc.elf's and
+  c4pc64.elf's ("Linux on OpenRISC 1000" below).
   Machines' Create VM offers the 64-bit systems there. Installed, a 64-bit machine boots from
   its disk as a 32-bit one does (`boot -`, `args --root hd0p1`). An
   installed 64-bit disk's menu can have the hypervisor as `hv64`, or
@@ -301,6 +302,55 @@ on the guest's hd0 with no GRUB and no CD (the hypervisor starts a
 guest's kernel itself); then the machine's Options, Boots from: disk
 (boot -, args --root hd0p1 ...) and it starts from its own disk, every
 change kept.
+
+## Linux on OpenRISC 1000
+
+`vm create NAME 64 0 linux-openrisc1000` makes a machine that runs Linux
+4.1 on an OpenRISC 1000: jor1k's kernel and files (as the page's
+`?system=linux-openrisc1000` boots them), on c4or1k (`src/c4or1k`, a C
+port of jor1k's emulator), which is compiled into c4pc.elf and c4pc64.elf
+(`pc/hvor1k.c`; plan B, 2026-12-09 to 12-24). It is not a c4m: hv.c's
+guests have a kind, and a Linux one has no machine of its own.
+
+- **Its files** are the C4PC disc's `/boot/or1k` (`make or1k-set`, from
+  andrakis/c4-or1k-sysroot): `vmlinux.gz`, two sets of files for its 9p
+  root -- `full` (bash, gcc, perl, python, ruby, git, vim, X, SDL, the
+  games; 7028 files, 288 MB unpacked, 111 MB on the disc) and `base`
+  (busybox and /etc) -- and `NOTICE` (the licences, and a written offer for
+  the GPL sources). Each file of a set is gzipped on its own
+  (`mkbootfs.js --packed`), and is read from the disc and unpacked the
+  first time Linux opens it; what it opens stays in memory. vm.cfg's
+  `args fs=full` (vm create's) or `fs=base` chooses. `vm images` (and c4si)
+  copies `/boot/or1k` to `/vm/images/or1k` too; vm up then gives the
+  hypervisor that copy's extents (`C_OR1KMAP`), and the machine starts with
+  no CD in the drive.
+- **Its console** is UART 0: `vm send`, `vm log`, the "vm1 NAME: ..." lines
+  on the serial line, and its text screen in Machines.
+- **Its display** is jor1k's framebuffer (OpenCores' ocfb, 640x400, 16 bits)
+  and keyboard. Machines shows the framebuffer once Linux has drawn on it
+  (X and SDL programs; the kernel has no framebuffer console), its text
+  screen before, and its keys go to the keyboard (or the console while the
+  text screen shows); tty1 has a shell of its own. It is shown in Machines'
+  window; `vm attach` refuses it.
+- **Its network** is its ethoc on the switch, as a C4IX machine's card: nat
+  (10.4.0.ID+1) unless `vm net` says otherwise. Its udhcpc's lease comes
+  from the switch, which answers DHCP for the NAT networks' ports.
+- **Its /home** is a disk of its own (`/vm/NAME/home.img`, the Hard disk
+  field, "/home disk" in Machines; 128 MB when vm create says 0, every
+  block written, as Plan A's sparse images are not there yet), virtio-blk
+  `/dev/vda` in Linux. Its first start makes it ext2 and copies the set's
+  /home/user in; later starts mount it. Everything else (/, /usr, /tmp) is
+  fresh at each start.
+- **Its time** is real: its tick timer counts at 20 MHz of the real clock,
+  and when Linux dozes its turn ends until the next tick is due, so an idle
+  shell costs little.
+- One runs at a time ("one Linux on OpenRISC at a time for now": c4or1k's
+  state is its files' globals). It has one CPU; pause is refused.
+
+`make test-c4pc-or1k` (`src/c4pc/test-c4pc-or1k.sh`, QEMU with KVM, about 10
+minutes) checks it: b1 alone with `--or1k`, b2 vm create/up/send/stop, b3
+idle and real time, b4 the network, b5 the framebuffer and keys, b6 the
+full set from the CD and from VM 0's disk, b7 /home kept.
 
 ## Using it
 

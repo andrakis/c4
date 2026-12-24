@@ -192,6 +192,13 @@ void or1k_net_poll(void) {
   }
   or1k_eth_poll();
 }
+/* ---- its disk (virtioblk.c, built with BLK_HOST): cfg.blk_* ---- */
+int or1k_blk_host_sectors(void) { return booted || in_guest ? (int)cfg.blk_sectors : 0; }
+int or1k_blk_host_rw(int write, int sector, int n, char *buf) {
+  if (!cfg.blk_rw || !cfg.blk_sectors) return -1;
+  if (write != 2 && (sector < 0 || n < 0 || (u32)sector > cfg.blk_sectors || (u32)n > cfg.blk_sectors - (u32)sector)) return -1;
+  return cfg.blk_rw(cfg.ctx, write, (u32)sector, (u32)n, (u8 *)buf);
+}
 int or1kg_net_waiting(void) { return booted && cfg.net && net_port_waiting(cfg.net); }
 
 /* ---- the machine ---- */
@@ -284,13 +291,26 @@ int or1kg_slice(int ms, i64 *wake_ms) {
       ninstr += (u32)ran;
       if (st == 2) { halted = 1; in_guest = 0; return STOP_HALT; }
       if (or1k_cpu_dozed && !(or1k_SR_IEE && (or1k_PICMR & or1k_PICSR))) {
-        /* idle: nothing until the next tick (or a key, a frame) */
-        i64 t = till_tick();
+        /* idle: nothing until the next tick (or a key, a frame). First the
+         * time it is owed, all of it (a busy guest has it a 64th a batch):
+         * a tick that is due comes now, and its handler runs. Handed out a
+         * 64th at a time here, a doze at once after each piece, the slice
+         * spun to its end without napping (the guest 2% idle at its
+         * prompt, on 6.5k instructions a second) */
         i64 owed = (i64)((uint64_t)((plat_now_us() - clk0_us) * (HZ_KHZ / 1000)) - given);
-        i64 w = t < 0 ? NAP_MAX_MS : (t - owed) / HZ_KHZ;
+        if (owed > 0) {
+          int g = owed > 0x1000000 ? 0x1000000 : (int)owed;
+          or1k_cpu_tick_check(g); given += (u32)g;
+          if (!or1k_cpu_dozed) continue;     /* the tick was delivered: run its handler */
+        }
+        /* a tick less than a millisecond away is napped a whole one (a
+         * nap is in ms): its tick a little late, rather than the idle loop
+         * run until it (a Linux ticking at 1 kHz ran 6M instructions a
+         * second idle so) */
+        i64 t = till_tick();
+        i64 w = t < 0 ? NAP_MAX_MS : (t + HZ_KHZ - 1) / HZ_KHZ;
         if (w > NAP_MAX_MS) w = NAP_MAX_MS;
-        if (w < 0) w = 0;
-        if (w == 0) break;             /* due already: read the clock again */
+        if (w < 1) w = 1;
         *wake_ms = plat_now_ms() + w;
         idle_ms += w;
         in_guest = 0;

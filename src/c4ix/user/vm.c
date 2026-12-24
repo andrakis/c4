@@ -155,6 +155,9 @@ enum { DISK_COUNT = 0x188, N_SYS = 5, N_IMG = 11, LOGW = 32768 };
 // Linux on OpenRISC 1000: jor1k's machine, not c4m's (libjs/or1k.js), which
 // only libjs's hypervisor has: its kernel and files are the host's
 enum { SYS_OR1K = 4 };
+// its /home's disk when vm create says 0: every block is written (no sparse
+// images yet), so less than the plan's 1024 MB
+enum { OR1K_HOME_MB = 128 };
 enum { FMAP_RUN = 0x40000000, SYS_SYNC = 252, SYS_FMAP = 257, C4I_MMU = 0x80000, C4I_HV = 0x400000, CHUNK = 1048576, ARGW = 256 };
 
 // a system call by number (c4si.c's)
@@ -1020,7 +1023,10 @@ static int create(char *name, int mb, int dmb, char *system, int cpus, int autos
     // its CD), its files in memory (no disk of its own), one CPU
     if (s == SYS_OR1K) {
         if (!host_or1k()) { ufprintf(STDERR, "vm: %s: this hypervisor does not run it (libjs's does, and c4pc's with the C4PC disc in a drive)\n", sys_name[s]); return 1; }
-        if (dmb > 0) { uprintf("vm: %s has no disk of its own (its files are the host's, kept in memory): none made\n", sys_name[s]); dmb = 0; }
+        // its /home (plan B, B7): a disk of its own on c4pc's hypervisor,
+        // DISK_MB of it (OR1K_HOME_MB when 0); libjs's keeps none
+        if (host_images() && dmb > 0) { uprintf("vm: %s has no disk of its own on this hypervisor (its files are the host's, kept in memory): none made\n", sys_name[s]); dmb = 0; }
+        else if (!host_images() && dmb <= 0) dmb = OR1K_HOME_MB;
         cpus = 1;
     }
     // the name, taken: none of the hypervisor's machines has it, and
@@ -1040,7 +1046,7 @@ static int create(char *name, int mb, int dmb, char *system, int cpus, int autos
         upathjoin(from_buf, 256, "/vm/images", boot);
         if (file_size(from_buf) <= 0 && images()) { create_undo(dir); return 1; }
     }
-    upathjoin(disk, 128, dir, "disk0.img");
+    upathjoin(disk, 128, dir, s == SYS_OR1K ? "home.img" : "disk0.img");
     if (dmb > 0 && mkdisk(disk, dmb)) { create_undo(dir); return 1; }
     upathjoin(path_buf, 256, dir, "vm.cfg");
     if ((fd = uopen(path_buf, O_WR + O_CREATE + O_TRUNCATE)) < 0) { ufprintf(STDERR, "vm: cannot write %s\n", path_buf); create_undo(dir); return 1; }

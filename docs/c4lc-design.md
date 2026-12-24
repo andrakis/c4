@@ -2516,15 +2516,15 @@ and gcc's own `__STDC_VERSION__` is C17's.
 **What it changed.** The old compiler and the new each compiled every
 unit of the 64-bit disk, the 32-bit images and the CD (helios
 `~/gate/stdc/wrapp.sh`, run on penguin, then `wrapp2.sh` with disk64 made
-afresh: 10,826 compiles). 357 objects changed, in five places, and each of
-them is the old one again when compiled with `-U __STDC__ -U
-__STDC_VERSION__` (`why.sh`):
+afresh: 10,826 compiles; `wrapp3.sh` the PDCurses change below). 239
+objects changed, in five places, and each of them is the old one again
+when compiled with `-U __STDC__ -U __STDC_VERSION__` (`why.sh`):
 
 | where | units | what `__STDC_VERSION__` switches |
 |---|---|---|
 | glib (`gmacros.h`) | 78 at each size | `G_STRFUNC` is `__func__`, not `"???"`: `g_return_if_fail` and the assertions name their function. `inline` is no longer `#define`d to `__inline`, which compiles the same |
 | mc | 25 at each size | glib's `G_STRFUNC`, through its headers |
-| PDCurses (`curses.h`) and the BSD games on it | 47 and 73 at 32 bits | `PDC_99`: `bool` is `stdbool.h`'s, libc's `int`, not `unsigned char`, so `WINDOW`'s flags take a word each; and `curspriv.h` uses `vsnprintf`/`vsscanf`. The library and games are built together, so they agree |
+| PDCurses (`curses.h`, `curspriv.h`) | 2 at 32 bits, `printw.c` and `scanw.c` | `PDC_99`: `curspriv.h` has them use `vsnprintf` and `vsscanf`. `curses.h` includes `<stdbool.h>` now; PDCurses' own (`games/pdcurses/c4/stdbool.h`, first on its include path and the BSD games') keeps `bool` an `unsigned char`, the byte gcc's `_Bool` is, where C4IX's libc's is an `int`. So `WINDOW`'s layout, the other 45 units and the 73 of the BSD games are the bytes they were, and a game's saved `bool` reads back |
 | Shadow Warrior (`game.c`) | 1 at 32 bits | the `-h` help line separates by `\u2014` (an em dash) for `--` |
 | zlib | 15 at each size | the port's `-D STDC -D HAVE_VSNPRINTF` gone (`ports/zlib/c4.mk`): the new compiler without them writes the bytes the old one did with them |
 

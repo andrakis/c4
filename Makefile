@@ -4160,6 +4160,13 @@ C4PC_LIBC := string stdlib stdio unix fp math net netdb posix wchar regcomp rege
 	./c4sc-host32 -c 400000 compile -O -fno-builtin -c -I $(SRCS)/c4ix/libc/include $< .c4pc/u_nettest.c4o > /dev/null
 	./c4rlink32 .c4pc/u_nettest.c4o -l .c4pc/lib/libc.c4s -o $@ > /dev/null
 	rm -f .c4pc/u_nettest.c4o
+# hvweb, the hypervisor on the web (plan-hvweb W1, docs/c4pc-hvweb.md):
+# against libc too (crypt, socketpair, the sockets), as nettest
+.c4pc/bin/c4ix-hvweb.c4r: $(SRCS)/c4ix/user/hvweb.c .c4pc/cc32.id .c4pc/lib/libc.c4s
+	mkdir -p .c4pc/bin
+	./c4sc-host32 -c 400000 compile -O -fno-builtin -c -I $(SRCS)/c4ix/libc/include $< .c4pc/u_hvweb.c4o > /dev/null
+	./c4rlink32 .c4pc/u_hvweb.c4o -l .c4pc/lib/libc.c4s -o $@ > /dev/null
+	rm -f .c4pc/u_hvweb.c4o
 # ... and Busybox's network applets (docs/busybox-port.md), /bin/busybox,
 # against it: tools/bb-build.sh compiles again only what changed
 BB_SRCS := third_party/busybox/FILES $(wildcard third_party/busybox/*/*.[ch] third_party/busybox/*/*/*.[ch])
@@ -4210,7 +4217,7 @@ C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu mma
 	./c4rlink32 $(patsubst %,.c4pc/kernel/%.c4o,$(C4PC_IX_MODS)) -o $@ > /dev/null
 # The boot disk as one archive, for a loader to hand c4pc as a module
 .c4pc/disk.tar: $(C4PC_IMAGES_DEP) $(patsubst %,.c4pc/bin/c4ix-%.c4r,$(C4PC_IX_NEW)) .c4pc/bin/c4ix-vmd.c4r .c4pc/bin/c4ix-desktop.c4r .c4pc/bin/c4ix-pkg.c4r .c4pc/lib/libc4ix.c4s \
-		.c4pc/lib/libc.c4s .c4pc/bin/c4ix-nettest.c4r .c4pc/bin/c4ix-busybox.c4r .c4pc/bin/c4ix-busybox-mmu.c4r .c4pc/bin/c4ix-busybox-suid.c4r .c4pc/bin/c4ix-doas.c4r .c4pc/bin/c4ix-dropbearmulti.c4r \
+		.c4pc/lib/libc.c4s .c4pc/bin/c4ix-nettest.c4r .c4pc/bin/c4ix-hvweb.c4r .c4pc/bin/c4ix-busybox.c4r .c4pc/bin/c4ix-busybox-mmu.c4r .c4pc/bin/c4ix-busybox-suid.c4r .c4pc/bin/c4ix-doas.c4r .c4pc/bin/c4ix-dropbearmulti.c4r \
 		.c4pc/bin/c4ix-sftp-server.c4r .c4pc/bin/c4ix-fetch.c4r $(CA_ROOTS) $(C4PC_SRC)/pc/disksizes.py .c4pc/images.from
 	@# images made where the games are not checked out have none (games/README.md)
 	@[ -d $(C4PC_IMAGES)/disk/games ] || echo "c4pc: $(C4PC_IMAGES) has no games (games/ not checked out?), so neither has this disk:" \
@@ -4219,11 +4226,11 @@ C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu mma
 	cp $(patsubst %,.c4pc/bin/c4ix-%.c4r,$(C4PC_IX_NEW)) .c4pc/bin/c4ix-vmd.c4r .c4pc/add/
 	cp .c4pc/lib/libc4ix.c4s .c4pc/add/c4ix-libc4ix.c4s
 	cp .c4pc/lib/libc.c4s .c4pc/add/c4ix-libc.c4s
-	cp .c4pc/bin/c4ix-nettest.c4r .c4pc/bin/c4ix-busybox.c4r .c4pc/bin/c4ix-busybox-mmu.c4r .c4pc/bin/c4ix-busybox-suid.c4r .c4pc/bin/c4ix-doas.c4r .c4pc/bin/c4ix-dropbearmulti.c4r .c4pc/bin/c4ix-sftp-server.c4r .c4pc/bin/c4ix-fetch.c4r .c4pc/add/
+	cp .c4pc/bin/c4ix-nettest.c4r .c4pc/bin/c4ix-hvweb.c4r .c4pc/bin/c4ix-busybox.c4r .c4pc/bin/c4ix-busybox-mmu.c4r .c4pc/bin/c4ix-busybox-suid.c4r .c4pc/bin/c4ix-doas.c4r .c4pc/bin/c4ix-dropbearmulti.c4r .c4pc/bin/c4ix-sftp-server.c4r .c4pc/bin/c4ix-fetch.c4r .c4pc/add/
 	cp $(CA_ROOTS) .c4pc/add/c4ix-ca-certificates.crt
 	cp .c4pc/bin/c4ix-desktop.c4r .c4pc/bin/c4ix-pkg.c4r .c4pc/add/
 	@# nettest named in /bin as libc's other tests are, unless the images' manifest has it
-	awk -v add="$(C4PC_IX_NEW) vmd pkg busybox busybox-mmu dropbearmulti sftp-server fetch$$(grep -q 'c4ix-nettest\.c4r' $(C4PC_IMAGES)/disk/c4ix.vfs.txt || echo ' nettest')" '/^BIN_ALL = /{n=split(add,w," "); for(i=1;i<=n;i++) if ((" " $$0 " ") !~ (" " w[i] " ")) $$0 = $$0 " " w[i]} {print}' $(C4PC_IMAGES)/disk/c4ix.vfs.txt > .c4pc/add/c4ix.vfs.txt
+	awk -v add="$(C4PC_IX_NEW) vmd pkg busybox busybox-mmu dropbearmulti sftp-server fetch hvweb$$(grep -q 'c4ix-nettest\.c4r' $(C4PC_IMAGES)/disk/c4ix.vfs.txt || echo ' nettest')" '/^BIN_ALL = /{n=split(add,w," "); for(i=1;i<=n;i++) if ((" " $$0 " ") !~ (" " w[i] " ")) $$0 = $$0 " " w[i]} {print}' $(C4PC_IMAGES)/disk/c4ix.vfs.txt > .c4pc/add/c4ix.vfs.txt
 	@# /etc/pkg.conf (pkg's repositories), where the images' manifest has none
 	grep -q 'pkg.conf: c4ix-pkg.conf' .c4pc/add/c4ix.vfs.txt || { printf '%s\n' '# /etc/pkg.conf: where pkg finds packages (docs/c4ix-packages.md)' 'repo /mnt/c4pc/pkgs' > .c4pc/add/c4ix-pkg.conf; \
 	  cp $(SRCS)/c4ix/pkg-keys/c4pkg.pub .c4pc/add/c4ix-c4pkg.pub; \
@@ -4855,6 +4862,17 @@ test-c4pc-tulip: test-c4pc-tulip-rings c4pc.elf c4pc.iso
 	MODELS=tulip bash $(C4PC_SRC)/test-c4pc-outside.sh
 	NIC=tulip bash $(C4PC_SRC)/test-c4pc-bridge.sh
 PHONY += test-c4pc-tulip
+# hvweb's server and login (plan-hvweb W1, test-hvweb.sh and test-hvweb.py):
+# built for Linux and driven there first (test-hvweb-host, seconds), then in
+# VM 0 under QEMU, through hvweb's own vm forward of the PC's 8080
+test-hvweb-host: $(SRCS)/c4ix/user/hvweb.c $(C4PC_SRC)/test-hvweb.py $(C4PC_SRC)/test-hvweb.sh
+	mkdir -p .c4pc
+	gcc -O2 -Wall -Wno-pointer-sign -Wno-unused-result -D HVWEB_HOST -D _GNU_SOURCE -o .c4pc/hvweb-host $(SRCS)/c4ix/user/hvweb.c -lcrypt
+	bash $(C4PC_SRC)/test-hvweb.sh host
+PHONY += test-hvweb-host
+test-hvweb-auth: test-hvweb-host c4pc.elf c4pc.iso
+	bash $(C4PC_SRC)/test-hvweb.sh
+PHONY += test-hvweb-auth
 # TCP over a long round trip (docs/c4pc-network.md, "Long round trips"):
 # two PCs in QEMU joined by rttrelay.py, 376 ms apart, a file of 8 MB by
 # HTTP with no loss and with 1% lost each way: its rate and its crc32

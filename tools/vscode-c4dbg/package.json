@@ -1,0 +1,60 @@
+{
+  "name": "c4dbg",
+  "displayName": "c4 debugger",
+  "description": "The c4 machine's debugger (libjs, c4pc-host, c4pc.elf on COM2) for VS Code: tools/c4dbg-dap.mjs. Link this folder into VS Code's extensions folder (docs/debugger.md).",
+  "version": "0.1.0",
+  "publisher": "andrakis",
+  "license": "MIT",
+  "engines": { "vscode": "^1.80.0" },
+  "categories": ["Debuggers"],
+  "contributes": {
+    "breakpoints": [{ "language": "c" }],
+    "debuggers": [
+      {
+        "type": "c4",
+        "label": "c4 machine",
+        "program": "./adapter.mjs",
+        "runtime": "node",
+        "languages": ["c"],
+        "configurationAttributes": {
+          "launch": {
+            "required": ["program"],
+            "properties": {
+              "program": { "type": "string", "description": "the image to boot (.c4r), compiled -g for lines" },
+              "engine": { "type": "string", "enum": ["libjs", "c4pc-host"], "default": "libjs" },
+              "args": { "type": "array", "items": { "type": "string" }, "description": "the program's arguments" },
+              "mmu": { "type": "boolean", "description": "--mmu" },
+              "mem": { "type": "number", "description": "-m MB" },
+              "cpus": { "type": "number", "description": "--cpus N" },
+              "hz": { "type": "number", "description": "-hz MHz" },
+              "disk": { "type": "string", "description": "-d DIR, C4IX's disk" },
+              "input": { "type": "string", "description": "the machine's stdin" },
+              "stopOnEntry": { "type": "boolean", "default": false },
+              "root": { "type": "string", "description": "the tree the maps name sources from", "default": "${workspaceFolder}" },
+              "image": { "type": "string" },
+              "sysroot": { "type": "string" }
+            }
+          },
+          "attach": {
+            "required": ["port"],
+            "properties": {
+              "port": { "type": "number", "description": "where the machine's debugger listens: --debug PORT, or QEMU's COM2 port" },
+              "host": { "type": "string", "default": "127.0.0.1" },
+              "root": { "type": "string", "default": "${workspaceFolder}" },
+              "image": { "type": "string" },
+              "sysroot": { "type": "string" }
+            }
+          }
+        },
+        "initialConfigurations": [
+          { "type": "c4", "request": "launch", "name": "c4: factorial on libjs", "program": ".dbg/fact32.c4r", "engine": "libjs", "root": "${workspaceFolder}" }
+        ],
+        "configurationSnippets": [
+          { "label": "c4: launch", "body": { "type": "c4", "request": "launch", "name": "c4: launch", "program": "^\".dbg/fact32.c4r\"", "engine": "libjs", "root": "^\"\\${workspaceFolder}\"" } },
+          { "label": "c4: C4IX", "body": { "type": "c4", "request": "launch", "name": "c4: C4IX", "program": "src/c4bb/images/c4ix32.c4r", "engine": "c4pc-host", "mmu": true, "mem": 64, "hz": 100, "disk": "src/c4bb/images/disk", "input": "ls /\\n", "root": "^\"\\${workspaceFolder}\"" } },
+          { "label": "c4: attach", "body": { "type": "c4", "request": "attach", "name": "c4: attach", "port": 4444, "root": "^\"\\${workspaceFolder}\"" } }
+        ]
+      }
+    ]
+  }
+}

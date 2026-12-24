@@ -3367,6 +3367,13 @@ PHONY += test-dbg-bare
 test-dbg-page: c4bb-images
 	node libjs/tests/test-dbg-page.mjs --serve $(or $(DBG_PAGE_PORT),8591) $(or $(CDP_URL),http://127.0.0.1:9224)
 PHONY += test-dbg-page
+# ... for VS Code (D9): tools/c4dbg-dap.mjs spoken to in the Debug Adapter
+# Protocol as VS Code speaks it, against the D1 program, on both engines
+test-dbg-dap: c4bb-images $(LC32_BIN) c4pc-host
+	mkdir -p .dbg
+	$(call lc32,) -g src/tests/factorial.c .dbg/fact32.c4r > /dev/null
+	node libjs/tests/test-dbg-dap.mjs .dbg/fact32.c4r
+PHONY += test-dbg-dap
 
 # ... on several CPUs (D4): every CPU stops when one does, and a step runs
 # one CPU while the others stay. C4IX on 4 CPUs: in process on smp.js's

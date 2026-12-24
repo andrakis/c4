@@ -3,15 +3,15 @@
 A debugger built into the engines: libjs (node, and the page) and
 c4pc (c4pc-host, and c4pc.elf on the bare PC). One debugger sees the C4IX
 kernel, every task, every CPU and the devices, and needs nothing from the
-guest to stop it. The plan, with what is still to come (VS Code,
-variable names), is `~/gate/plans/plan-debugger.md` on helios.
+guest to stop it. The plan, with what is still to come (variable
+names), is `~/gate/plans/plan-debugger.md` on helios.
 
-What is built (D0-D8): breakpoints, stepping by instruction and by source
+What is built (D0-D9): breakpoints, stepping by instruction and by source
 line, finish, backtraces, registers and memory, on both engines; C4IX's
 tasks, programs and shared libraries under its MMU; several CPUs;
 watchpoints, tracepoints, the machine's halts caught, and the ring of the
 last branches; time that stands still while the machine is stopped; the
-bare PC, its debugger on COM2; and a panel in the page.
+bare PC, its debugger on COM2; a panel in the page; and VS Code.
 
 ## Using it
 
@@ -170,6 +170,55 @@ paths the maps give. Serve the page from the tree (`node libjs/serve.mjs
 PORT`) and open it over https, through the proxy: a plain http address
 on another host is no secure context, and the page's worker does not
 run there.
+
+### VS Code
+
+`tools/c4dbg-dap.mjs` is a Debug Adapter Protocol server: VS Code's own
+debugger, with breakpoints in the editor, the call stack, the CPUs as
+threads, the registers, the disassembly view and the memory view. VS
+Code finds it through a small extension, `tools/vscode-c4dbg`, which
+names the `c4` debug type. Link that folder into the extensions folder
+of the VS Code that has the tree open, then reload the window:
+
+    ln -s "$PWD/tools/vscode-c4dbg" ~/.vscode-server/extensions/c4dbg    # Remote-SSH
+    ln -s "$PWD/tools/vscode-c4dbg" ~/.vscode/extensions/c4dbg           # a local VS Code
+    ln -s "$PWD/tools/vscode-c4dbg" ~/.local/share/code-server/extensions/c4dbg   # code-server
+
+A link, not a copy: the extension loads the adapter from the tree. Then
+`.vscode/launch.json` (the extension's snippets make these):
+
+    {
+      "version": "0.2.0",
+      "configurations": [
+        { "type": "c4", "request": "launch", "name": "factorial on libjs",
+          "program": ".dbg/fact32.c4r", "engine": "libjs", "root": "${workspaceFolder}" },
+        { "type": "c4", "request": "launch", "name": "C4IX on c4pc-host",
+          "program": "src/c4bb/images/c4ix32.c4r", "engine": "c4pc-host", "mmu": true,
+          "mem": 64, "hz": 100, "disk": "src/c4bb/images/disk", "input": "ls /\n",
+          "root": "${workspaceFolder}" },
+        { "type": "c4", "request": "attach", "name": "attach to port 4444",
+          "port": 4444, "root": "${workspaceFolder}" }
+      ]
+    }
+
+- `launch` starts the engine (`libjs` or `c4pc-host`) with `--debug 0
+  --debug-wait`: `program` the image (`-g` for lines), and `args`, `mmu`,
+  `mem`, `cpus`, `hz`, `disk` as the engine's flags; `input` is its
+  stdin; `stopOnEntry` stops before the first instruction. Its output is
+  the Debug Console's.
+- `attach` connects to a machine already listening: `cli.js` or
+  `c4pc-host --debug PORT`, or c4pc.elf's COM2 as QEMU's TCP port (the
+  bare PC, above). Attaching stops it, as gdb's attach does; disconnecting
+  detaches, and the machine runs on with nothing set.
+- `root` is the tree the images' maps name their sources from (the
+  workspace folder); `image` the image to read symbols from, if not the
+  one booted; `sysroot` C4IX's programs (the image's folder's `disk/`).
+- The Debug Console takes c4dbg's commands (`bt`, `info tasks`, `x/8x
+  $sp`, `watch counter`); a watch or a hover, an expression (`$sp`, a
+  symbol, a number). A frame's scopes are its arguments (as `bt` shows
+  them) and, for the innermost, the registers.
+- A breakpoint in a C4IX program not yet running waits for it (hollow in
+  the editor), and is set when the program starts.
 
 ### Time while stopped
 
@@ -330,3 +379,13 @@ packet with the watchpoint's fields and `bt:RET,...;`.
   away, Continue (ls's listing), Pause. Over CDP in a tab of the user's
   Chrome (`CDP_URL`), the page served on `DBG_PAGE_PORT` through the https
   proxy, where that Chrome is signed in. Screenshots in `.dbg/page/`.
+- `test-dbg-dap`: the adapter, spoken to as VS Code speaks it, against
+  `src/tests/factorial.c` on both engines: initialize, launch, a line and
+  a function breakpoint, configurationDone and the stop; threads,
+  stackTrace, scopes, variables (the registers, a frame's argument);
+  next, stepIn, stepOut; disassemble and readMemory; the Debug Console's
+  `bt` and a watch; continue to the function breakpoint, the breakpoints
+  cleared, and continue to the end: exited, terminated, the program's
+  output. Then C4IX on c4pc-host: a breakpoint in ls's `main` before ls
+  runs, not verified until the shell starts ls (a breakpoint event), the
+  stop in ls's task, `info tasks`.

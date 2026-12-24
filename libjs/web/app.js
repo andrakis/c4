@@ -36,6 +36,9 @@
 //   ?shared=0                    use the message display path even when the page
 //                                is cross-origin isolated (serve.mjs --isolate)
 //   ?coi=0                       no service worker to isolate the page (../coi.js)
+//   ?debug | ?debug=wait         the debugger (docs/debugger.md): its panel below the
+//                                terminal (debug.js), its server in the worker; wait: the
+//                                machine stopped before its first instruction
 //
 // The Configuration button shows them all as a form (CONFIG below).
 //
@@ -382,6 +385,9 @@ const CONFIG = [
   { key: 'realtime', label: 'Keep the wall clock', kind: 'onoff', def: true,
     help: 'off: when the host cannot keep up, the machine slows down instead of dropping frames' },
   { key: 'fast', label: 'Unpaced', kind: 'flag', help: 'as fast as the host can, whatever the MHz' },
+  { key: 'debug', label: 'Debugger', kind: 'select', def: '0',
+    options: [['0', 'off'], ['1', 'on: its panel, below'], ['wait', 'on, the machine stopped before its first instruction']],
+    help: 'breakpoints in the source, stepping, the backtrace, registers, C4IX\'s tasks (docs/debugger.md)' },
   { key: 'shared', label: 'Shared display path', kind: 'onoff', def: true,
     help: 'off: the message path even when the page is cross-origin isolated' },
   { key: 'persist', label: 'Saved files', kind: 'select', def: '',
@@ -502,6 +508,7 @@ function cfgLoad(p) {
     else input.value = p.get(c.key) ?? '';
   }
   if (p.get('image')) cfgInputs.system.value = which;
+  if (p.has('debug') && !p.get('debug')) cfgInputs.debug.value = '1';   // ?debug, as ?debug=1
   cfgPresetShow();
 }
 
@@ -534,10 +541,22 @@ $('config-form').addEventListener('submit', e => {
   if (q !== location.search.replace(/^\?/, '')) location.search = q;
 });
 
+// the debugger (?debug): its server in the worker, its panel (debug.js)
+// below the terminal and the display; not jor1k's machine
+const debugOn = params.has('debug') && params.get('debug') !== '0' && !sys.or1k;
+if (debugOn) opts.debug = { image: new URL(sys.image, location.href).href, wait: params.get('debug') === 'wait' };
+
 // Linux on OpenRISC 1000 is jor1k's machine (or1k.js), with C4M's events and calls
 if (sys.or1k) opts.sysroot = OR1K_SYSROOT;
 const vm = sys.or1k ? new (await import('../or1k.js')).Or1kMachine(opts) : new C4M(opts);
 window.c4m = vm;
+// ... its panel listening before the machine boots, which says the server is there
+if (debugOn) {
+  const { DebugPanel } = await import('./debug.js');
+  $('debug-pane').hidden = false;
+  document.body.classList.add('debugging');
+  new DebugPanel(vm, { el: $('debug-pane'), image: sys.image, disk: sys.disk });
+}
 
 vm.on('loading', ({ n, of }) => { status.textContent = `loading disk ${n}/${of}`; });
 vm.on('status', s => {

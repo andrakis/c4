@@ -13,6 +13,7 @@
 //     uploadsHome: true,                                // optional: ... over drive 1 instead, C4DOS's B: (uploads.js HomeFiles)
 //     music:    'gm',                                   // optional: 'opl' (default), 'gm' (a SoundFont from the uploads), 'midi' (Web MIDI)
 //     soundfont: 'soundfonts/gm.sf2',                   // optional: which upload is the SoundFont (default: the first)
+//     debug:    { image: URL, wait },                   // optional: the debugger's server (web/debug.js the client)
 //   });
 //   (a lazy disk's files with a hash, once read, are kept in IndexedDB too: lazy.js; cache: false keeps none)
 //   vm.on('out', bytes => ...);   vm.on('status', s => ...);   vm.on('exit', e => ...)
@@ -20,6 +21,7 @@
 //   vm.write('ps\n');  vm.signal(2);  vm.pause();  vm.resume();  vm.reset();
 //   await vm.resetFiles()       // forget drive 1 (opts.persist), and boot again
 //   await vm.peek(addr, len);  await vm.poke(addr, bytes)
+//   vm.on('dbg', text => ...);  vm.dbgSend(text)   // the debugger's wire (opts.debug)
 //
 // The machine runs in a Worker (worker.js); everything here is messages.
 // URLs resolve against the page, and the Worker's imports need the repo
@@ -315,6 +317,10 @@ export class C4M {
       // the hypervisor (hv.js): VM 0's { control, systems, hostInfo, memMb },
       // or a guest's { guest, sab, id, runId } (hvhub.js makes them)
       hv: opts.hv || null,
+      // the debugger (dbg.js, docs/debugger.md): its server in the worker,
+      // its wire the 'dbg' messages (debug.js is the client); wait: stopped
+      // before the first instruction
+      debug: opts.debug ? { image: String(opts.debug.image || argv[0]), wait: !!opts.debug.wait } : null,
     };
     this.worker.postMessage(this.bootMsg);
     // The lazy disk's files that are worth keeping (index.json gives them
@@ -399,6 +405,9 @@ export class C4M {
       // the hypervisor's: what VM 0 asks of the guests, its block, a guest's detach
       case 'hv': case 'hv-init': case 'hv-detach': this.emit(m.type, m); break;
       case 'exit': this.exited = m; this.emit('exit', m); break;
+      // the debugger's wire: its server's bytes; dbg-new, a new server (a boot or a reset)
+      case 'dbg': this.emit('dbg', m.data); break;
+      case 'dbg-new': this.emit('dbg-new', m); break;
       case 'error': this.emit('error', m); break;
       case 'files-reset':
         this.persistHold = false;
@@ -468,6 +477,8 @@ export class C4M {
 
   // ---- control -----------------------------------------------------
   pause() { this.worker.postMessage({ type: 'pause' }); }
+  // bytes for the debugger's server, in the worker (the client's: debug.js)
+  dbgSend(s) { this.worker.postMessage({ type: 'dbg', data: String(s) }); }
   resume() { this.worker.postMessage({ type: 'resume' }); }
   reset() {
     this.exited = null;

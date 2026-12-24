@@ -3200,6 +3200,13 @@ test-dbg-c4ix: c4bb-images c4pc-host
 test-dbg-bare: c4bb-images c4pc-host c4pc.elf
 	node libjs/tests/test-dbg-c4ix.mjs --bare
 PHONY += test-dbg-bare
+# ... in the page (D8): ?debug's panel, in a tab of the user's Chrome on
+# CDP_URL (the one on 9224 by default), the page served from here on
+# DBG_PAGE_PORT (8591) and reached through the https proxy (C4_PROXY_DOMAIN
+# or .proxy-domain), where that Chrome must be signed in already
+test-dbg-page: c4bb-images
+	node libjs/tests/test-dbg-page.mjs --serve $(or $(DBG_PAGE_PORT),8591) $(or $(CDP_URL),http://127.0.0.1:9224)
+PHONY += test-dbg-page
 
 # ... on several CPUs (D4): every CPU stops when one does, and a step runs
 # one CPU while the others stay. C4IX on 4 CPUs: in process on smp.js's

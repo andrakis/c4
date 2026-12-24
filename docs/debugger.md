@@ -1,18 +1,17 @@
 # The debugger
 
-A debugger built into the engines: libjs (node, and later the page) and
+A debugger built into the engines: libjs (node, and the page) and
 c4pc (c4pc-host, and c4pc.elf on the bare PC). One debugger sees the C4IX
 kernel, every task, every CPU and the devices, and needs nothing from the
-guest to stop it. The plan, with what is still to come (the page's
-panel, VS Code, variable names), is `~/gate/plans/plan-debugger.md` on
-helios.
+guest to stop it. The plan, with what is still to come (VS Code,
+variable names), is `~/gate/plans/plan-debugger.md` on helios.
 
-What is built (D0-D7): breakpoints, stepping by instruction and by source
+What is built (D0-D8): breakpoints, stepping by instruction and by source
 line, finish, backtraces, registers and memory, on both engines; C4IX's
 tasks, programs and shared libraries under its MMU; several CPUs;
 watchpoints, tracepoints, the machine's halts caught, and the ring of the
-last branches; time that stands still while the machine is stopped; and
-the bare PC, its debugger on COM2.
+last branches; time that stands still while the machine is stopped; the
+bare PC, its debugger on COM2; and a panel in the page.
 
 ## Using it
 
@@ -143,6 +142,34 @@ COM2 can be a TCP port, which c4dbg attaches to as to c4pc-host's:
   VM 0 alone (D12, guest machines, is still to come).
 - Memory comes at 11 KB a second: `x` of a large range, or a first `bt`
   under C4IX (its tasks' tables), takes a moment.
+
+### The page
+
+`?debug` on the page (`libjs/web/`; Configuration, Debugger) puts the
+debugger's panel below the terminal and the display; `?debug=wait` boots
+the machine stopped before its first instruction. The server runs in the
+page's worker (worker.js), its wire the page's messages; the panel
+(`libjs/web/debug.js`) is the client, on the same library as c4dbg.
+
+- Pause, Continue, Step, Next, Step insn and Finish.
+- The source: the program list holds the kernel (or the bare program)
+  and, under C4IX, every program and library on the disk; a click on a
+  line sets a breakpoint there (on the first line from there with code),
+  a click on a marked line takes it away. A breakpoint in a program not
+  yet running waits for it, as `break` does in c4dbg. A click while the
+  machine runs pauses it unseen, sets the breakpoint, and lets it go on.
+- At a stop: where (the task, under C4IX), the line marked, the
+  backtrace (a frame's click shows its line), the registers, the CPUs and
+  C4IX's tasks, the breakpoints, and memory (`$sp`, a symbol, an address;
+  a user address through the stopped task's page table).
+- A box for gdb's commands, as c4dbg reads them, and what they print.
+
+The programs' images are fetched from the disk as a stop needs them
+(`/bin/ls` is `c4ix-ls.c4r`), the sources from the page's server by the
+paths the maps give. Serve the page from the tree (`node libjs/serve.mjs
+PORT`) and open it over https, through the proxy: a plain http address
+on another host is no secure context, and the page's worker does not
+run there.
 
 ### Time while stopped
 
@@ -296,3 +323,10 @@ packet with the watchpoint's fields and `bt:RET,...;`.
   which the scheduler writes on the way back to cat, `bt` and `stepi`
   there, and the machine off. Both on the machine's own clock, the
   transcripts the same.
+- `test-dbg-page` (a browser): the page's panel. C4IX booted with
+  `?debug`; the line of ls's `main` clicked in its source (a breakpoint
+  that waits for ls), then `ls /` at the shell: the stop in ls's task, the
+  backtrace, the registers, the line marked; Next, the breakpoint clicked
+  away, Continue (ls's listing), Pause. Over CDP in a tab of the user's
+  Chrome (`CDP_URL`), the page served on `DBG_PAGE_PORT` through the https
+  proxy, where that Chrome is signed in. Screenshots in `.dbg/page/`.

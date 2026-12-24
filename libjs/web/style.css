@@ -201,3 +201,51 @@ body.dropping #panes { outline: 2px dashed var(--cyan); outline-offset: -6px; }
 /* Linux on OpenRISC 1000's console (or1k.js: jor1k's terminal, on a canvas) */
 :is(#terminal, .hv-term):not([hidden]):has(> .or1k-tty) { overflow: hidden; display: flex; align-items: flex-start; justify-content: center; }
 .or1k-tty { display: block; width: auto; height: auto; max-width: 100%; max-height: 100%; }
+
+/* The debugger's panel (?debug: debug.js), below the terminal and the
+   display: run control, the source with a line's click a breakpoint, the
+   stop's backtrace, registers, CPUs and tasks, breakpoints, memory, and
+   gdb's commands in a box */
+#debug-pane[hidden] { display: none; }
+body.debugging #panes { flex-wrap: wrap; overflow-y: auto; row-gap: 8px; }
+body.debugging #term-pane, body.debugging #display-pane, body.debugging #splitter { height: 46vh; }
+#debug-pane { flex: 1 1 100%; height: 60vh; min-height: 360px; }
+.dbg-bar { display: flex; gap: 6px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--edge); flex-wrap: wrap; }
+.dbg-bar button:disabled { opacity: .45; cursor: default; }
+#dbg-where { margin-left: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dbg-main { flex: 1 1 0; min-height: 0; display: flex; }
+.dbg-src { flex: 1 1 60%; min-width: 0; display: flex; flex-direction: column; border-right: 1px solid var(--edge); }
+.dbg-srchead { display: flex; gap: 6px; align-items: center; padding: 4px 8px; border-bottom: 1px solid var(--edge); }
+.dbg-srchead select { max-width: 40%; }
+#dbg-code { flex: 1 1 0; overflow: auto; background: var(--screen); }
+#dbg-code.src { font-size: 12px; line-height: 1.45; }
+#dbg-code .ln { display: grid; grid-template-columns: 4.5em 1fr; gap: 0 8px; padding-right: 10px; white-space: pre; cursor: pointer; }
+#dbg-code .ln .no { color: var(--dim); text-align: right; user-select: none; position: relative; }
+#dbg-code .ln.code .no { color: var(--text); }
+#dbg-code .ln:hover { background: #1d1838; }
+#dbg-code .ln.bp .no { color: var(--bg); background: var(--pink); border-radius: 0 8px 8px 0; }
+#dbg-code .ln.cur { background: #2a1d4a; box-shadow: inset 3px 0 var(--yellow); }
+#dbg-code .ln.at { background: #1d2a38; }
+#dbg-code .kw { color: var(--pink); }
+#dbg-code .cm { color: var(--dim); font-style: italic; }
+#dbg-code .st { color: var(--green); }
+#dbg-code .pp { color: var(--cyan); }
+.dbg-side { flex: 0 1 40%; min-width: 260px; overflow: auto; padding: 4px 8px; }
+.dbg-side summary { color: var(--pink); cursor: pointer; padding: 4px 0; }
+.dbg-side table { border-collapse: collapse; font-size: 12px; }
+.dbg-side th { text-align: left; color: var(--dim); font-weight: normal; padding-right: 10px; }
+.dbg-side td { padding-right: 10px; }
+.dbg-side tr.on td { color: var(--yellow); }
+.dbg-list { margin: 0; padding-left: 1.6em; font-size: 12px; }
+.dbg-list li[data-file] { cursor: pointer; }
+.dbg-list li[data-file]:hover { color: var(--cyan); }
+.dbg-list button { padding: 0 6px; margin-left: 4px; }
+.dbg-cpu { border: 1px solid var(--edge); border-radius: 8px; padding: 0 6px; font-size: 12px; }
+.dbg-cpu.on { color: var(--yellow); border-color: var(--yellow); }
+.dbg-mem { display: flex; gap: 6px; }
+.dbg-mem input { flex: 1; }
+#dbg-memout { font-size: 11px; margin: 4px 0; }
+.dbg-console { flex: 0 0 auto; border-top: 1px solid var(--edge); display: flex; flex-direction: column; }
+#dbg-out { margin: 0; height: 9em; overflow: auto; padding: 4px 10px; font-size: 12px; white-space: pre-wrap; color: var(--text); background: var(--screen); }
+#dbg-cmd { border: none; border-top: 1px solid var(--edge); background: var(--chip); color: var(--text); padding: 6px 10px; font: inherit; outline: none; }
+#debug-pane.running #dbg-code, #debug-pane.running .dbg-side { opacity: .55; }

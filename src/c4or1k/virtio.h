@@ -25,6 +25,10 @@ enum { VIRTIO_MMIO_BASE = 0x97000000 };
 enum { VIRTIO_INTNO = 6 };
 
 void virtio_reset();
+int virtio_blk_read8(int addr);    // B7: the disk's window (0x9C000000), virtioblk.c's device
+void virtio_blk_write8(int addr, int val);
+int virtio_blk_read32(int addr);
+void virtio_blk_write32(int addr, int val);
 int virtio_read8(int addr);
 void virtio_write8(int addr, int val);
 int virtio_read32(int addr);

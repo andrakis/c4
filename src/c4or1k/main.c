@@ -33,6 +33,7 @@
 
 #include "cpu.h"
 #include "mem.h"
+#include "mmio.h"
 #include "uart.h"
 #include "console.h"
 #include "boot.h"
@@ -134,6 +135,7 @@ int main(int argc, char **argv) {
                           // load_kernel/virtio all bump jit_pagegen via mem.c)
 #endif
     cpu_reset();
+    mmio_reset();
     uart_reset();
     con_init();
 

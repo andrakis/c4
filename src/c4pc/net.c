@@ -73,6 +73,7 @@ struct netport {
   u32 lease;                           /* the lease's seconds (dhcp.c) */
   int changed;                         /* STATUS's 4 */
   machine *m;                          /* its machine, 0 while it has none (halted) */
+  int on;                              /* plugged in: a machine's (m), or net_attach_id's (pc/hvor1k.c's Linux, m 0) */
   u8 *q; u16 qlen[NQ]; u32 head, tail; /* frames for it: written at head, taken at tail */
   u32 addr, len; i32 result;           /* the window's */
   unsigned long long rx, tx, rxb, txb, drops;
@@ -167,7 +168,7 @@ void net_attach(machine *m, int id, const char *name) {
   p->name[k] = 0;
   p->head = p->tail = 0;
   p->changed = 0;
-  p->m = m;
+  p->m = m; p->on = 1;
   m->dv->net = p;
   sw_unlock();
 }
@@ -182,7 +183,7 @@ void net_rename(int id, const char *name) {
     while (name[k] && k < (int)sizeof p->name - 1) { p->name[k] = name[k]; k++; }
     p->name[k] = 0;
     p->changed = 1;
-    if (p->m) kick = p->id;
+    if (p->on) kick = p->id;
   }
   sw_unlock();
   if (kick >= 0 && net_kick_fn) net_kick_fn(kick);
@@ -192,7 +193,7 @@ void net_detach(machine *m) {
   struct netport *p = m->dv->net;
   if (!p) return;
   sw_lock();
-  p->m = 0; p->head = p->tail = 0;
+  p->m = 0; p->on = 0; p->head = p->tail = 0;
   m->dv->net = 0;
   sw_unlock();
 }
@@ -201,7 +202,7 @@ void net_forget(int id) {
   int lan;
   sw_lock();
   struct netport *p = port_of(id);
-  if (p && !p->m) { p->used = 0; xfree(p->q); p->q = 0; }
+  if (p && !p->on) { p->used = 0; xfree(p->q); p->q = 0; }
   lan = any_lan();
   sw_unlock();
   dhcp_stop(id);                       /* its lease given back */
@@ -228,7 +229,7 @@ int net_set_mode(int id, int seg, u32 ip, int bits, u32 gw, u32 dns, const char 
   else port_nat(p, seg);
   p->head = p->tail;                   /* what waited was the other segment's */
   p->changed = 1;
-  if (p->m) kick = p->id;
+  if (p->on) kick = p->id;
   lan = any_lan();
   memcpy(mac, p->mac, 6);
   sw_unlock();
@@ -255,7 +256,7 @@ void net_dhcp_changed(int owner, int first) {
     p->ip = have ? ip : 0; p->bits = have && b >= 8 && b <= 30 ? b : 24;
     p->gw = have ? gw : 0; p->dns = have ? dns : 0; p->mtu = have ? mtu : 1500; p->lease = have ? secs : 0;
     p->changed = 1;
-    if (p->m) kick = p->id;
+    if (p->on) kick = p->id;
   }
   sw_unlock();
   if (kick >= 0 && net_kick_fn) net_kick_fn(kick);
@@ -303,6 +304,50 @@ int net_port_info(int id, char *s, int max) {
   return k;
 }
 
+/* A machine that is no c4 machine (pc/hvor1k.c's Linux on OpenRISC, plan
+ * B) plugged in as ID, called NAME: its port (its segment and address kept
+ * from before, as net_attach's), and its MAC into MAC; 0 no room. Its
+ * frames go and come through the port, not a window of registers */
+static void sw_send(struct netport *src, const u8 *f, u32 len);
+struct netport *net_attach_id(int id, const char *name, u8 *mac) {
+  struct netport *p;
+  sw_lock();
+  if (!(p = port_of(id)) && !(p = port_new(id))) { sw_unlock(); return 0; }
+  if (!p->q) p->q = xmalloc((size_t)NQ * FMAX);
+  int k = 0;
+  while (name && *name && k < (int)sizeof p->name - 1) p->name[k++] = *name++;
+  p->name[k] = 0;
+  p->head = p->tail = 0;
+  p->changed = 0;
+  p->m = 0; p->on = 1;
+  memcpy(mac, p->mac, 6);
+  sw_unlock();
+  return p;
+}
+void net_detach_port(struct netport *p) {
+  if (!p) return;
+  sw_lock();
+  p->on = 0; p->head = p->tail = 0;
+  sw_unlock();
+}
+/* a frame waits for it (no lock: the head moves only forward) */
+int net_port_waiting(struct netport *p) { return p && __atomic_load_n(&p->head, __ATOMIC_ACQUIRE) != p->tail; }
+void net_port_send(struct netport *p, const u8 *f, u32 len) { if (p && len >= 14 && len <= FMAX) sw_send(p, f, len); }
+/* the next frame, MAX bytes at most, into BUF: its length, 0 none */
+u32 net_port_recv(struct netport *p, u8 *buf, u32 max) {
+  if (!net_port_waiting(p)) return 0;
+  u32 at = p->tail % NQ, n = p->qlen[at];
+  memcpy(buf, p->q + (size_t)at * FMAX, n < max ? n : max);
+  __atomic_store_n(&p->tail, p->tail + 1, __ATOMIC_RELEASE);
+  return n < max ? n : max;
+}
+void net_port_counts(struct netport *p, unsigned long long *c) {
+  for (int k = 0; k < 5; k++) c[k] = 0;
+  if (!p) return;
+  c[0] = p->rx; c[1] = p->tx; c[2] = p->rxb; c[3] = p->txb; c[4] = p->drops;
+}
+u32 net_port_ip(struct netport *p) { return p ? p->ip : 0; }
+
 int net_waiting(machine *m) {
   struct netport *p = m->dv->net;
   return p && (p->head != p->tail || p->changed);
@@ -313,6 +358,79 @@ void net_counts(machine *m, unsigned long long *c) {
   for (int k = 0; k < 5; k++) c[k] = 0;
   if (!p) return;
   c[0] = p->rx; c[1] = p->tx; c[2] = p->rxb; c[3] = p->txb; c[4] = p->drops;
+}
+
+/* ---- DHCP for the NAT networks' ports (plan B, B4): Linux on OpenRISC's
+ * udhcpc asks for its address, where C4IX's machines read it from the card
+ * (R_IP). A DISCOVER is offered and a REQUEST acked the port's own address
+ * (10.4.0.ID+1 on nat), the network's mask, its router as the gateway and,
+ * with a way out, as the DNS server (nat.c answers both). The answer goes to
+ * the asking port alone; nothing else sees the ask ---- */
+static int dhcp_ask(const u8 *f, u32 len) {
+  if (len < 14 + 20 + 8 + 240 || f[12] != 8 || f[13] != 0 || (f[14] >> 4) != 4 || f[23] != 17) return 0;
+  u32 ihl = (u32)(f[14] & 15) * 4;
+  if (ihl < 20 || 14 + ihl + 8 + 240 > len) return 0;
+  const u8 *u = f + 14 + ihl;
+  return u[2] == 0 && u[3] == 67 && u[8] == 1;           /* to port 67, a BOOTREQUEST */
+}
+static void put32(u8 *p, u32 v) { p[0] = (u8)(v >> 24); p[1] = (u8)(v >> 16); p[2] = (u8)(v >> 8); p[3] = (u8)v; }
+static void dhcp_serve(struct netport *src, int seg, const u8 *f, u32 len) {
+  u32 ihl = (u32)(f[14] & 15) * 4;
+  const u8 *b = f + 14 + ihl + 8;
+  u32 blen = len - (14 + ihl + 8);
+  int type = 0;                                          /* option 53 */
+  for (u32 o = 240; o + 1 < blen && b[o] != 255;) {
+    if (b[o] == 0) { o++; continue; }
+    if (o + 2 + b[o + 1] > blen) break;
+    if (b[o] == 53 && b[o + 1]) type = b[o + 2];
+    o += 2 + b[o + 1];
+  }
+  if (type != 1 && type != 3) return;                    /* DISCOVER, REQUEST: others need nothing */
+  sw_lock();
+  u32 ip = src->ip, gw = nets[seg].gw, bits = (u32)nets[seg].bits;
+  int out = nets[seg].outside;
+  u8 rmac[6]; memcpy(rmac, nets[seg].rmac, 6);
+  sw_unlock();
+  if (!ip || !gw) return;
+  u32 mask = bits ? 0xffffffffu << (32 - bits) : 0;
+  u8 r[14 + 20 + 8 + 300];
+  memset(r, 0, sizeof r);
+  memcpy(r, f + 6, 6); memcpy(r + 6, rmac, 6); r[12] = 8;
+  u8 *ih = r + 14, *ud = ih + 20, *m = ud + 8;
+  m[0] = 2; m[1] = 1; m[2] = 6;
+  memcpy(m + 4, b + 4, 4); memcpy(m + 10, b + 10, 2);  /* xid, flags */
+  put32(m + 16, ip); put32(m + 20, gw); memcpy(m + 28, b + 28, 16);
+  m[236] = 99; m[237] = 130; m[238] = 83; m[239] = 99;
+  u32 o = 240;
+  m[o++] = 53; m[o++] = 1; m[o++] = type == 1 ? 2 : 5;  /* OFFER, ACK */
+  m[o++] = 54; m[o++] = 4; put32(m + o, gw); o += 4;
+  m[o++] = 51; m[o++] = 4; put32(m + o, 86400); o += 4;
+  m[o++] = 1; m[o++] = 4; put32(m + o, mask); o += 4;
+  m[o++] = 3; m[o++] = 4; put32(m + o, gw); o += 4;
+  if (out) { m[o++] = 6; m[o++] = 4; put32(m + o, gw); o += 4; }
+  m[o++] = 255;
+  u32 ulen = 8 + 300;
+  ud[1] = 67; ud[3] = 68; ud[4] = (u8)(ulen >> 8); ud[5] = (u8)ulen;   /* no UDP checksum (IPv4 allows) */
+  u32 tot = 20 + ulen;
+  ih[0] = 0x45; ih[2] = (u8)(tot >> 8); ih[3] = (u8)tot; ih[8] = 64; ih[9] = 17;
+  put32(ih + 12, gw); put32(ih + 16, 0xffffffffu);
+  u32 sum = 0;
+  for (int k = 0; k < 20; k += 2) sum += (u32)ih[k] << 8 | ih[k + 1];
+  while (sum >> 16) sum = (sum & 0xffff) + (sum >> 16);
+  ih[10] = (u8)(~sum >> 8); ih[11] = (u8)~sum;
+  u32 n = 14 + tot;
+  int kick = 0;
+  sw_lock();
+  if (src->on && src->head - src->tail < NQ) {
+    u32 at = src->head % NQ;
+    memcpy(src->q + (size_t)at * FMAX, r, n);
+    src->qlen[at] = (u16)n;
+    __atomic_store_n(&src->head, src->head + 1, __ATOMIC_RELEASE);
+    src->rx++; src->rxb += n;
+    kick = 1;
+  }
+  sw_unlock();
+  if (kick && net_kick_fn) net_kick_fn(src->id);
 }
 
 /* a frame through the switch, from FROM (F_*: port SRC, the uplink, the
@@ -327,6 +445,7 @@ static void sw_deliver(struct netport *src, int rseg, const u8 *f, u32 len, int 
   int seg = from == F_PORT ? src->seg : from == F_ROUTER ? rseg : from == F_CARD || from == F_ROUTER_OUT ? SEG_LAN : SEG_IN;
   int card = seg == SEG_LAN && net_card_mac && !memcmp(f, net_card_mac, 6);
   if (seg < 0 || seg >= NNET) return;  /* unplugged: nowhere */
+  if (from == F_PORT && src && nets[seg].kind == NK_NAT && dhcp_ask(f, len)) { dhcp_serve(src, seg, f, len); return; }
   sw_lock();
   nets[seg].frames++; nets[seg].bytes += len;
   if (from == F_CARD) {
@@ -338,7 +457,7 @@ static void sw_deliver(struct netport *src, int rseg, const u8 *f, u32 len, int 
   if (src) { src->tx++; src->txb += len; }
   for (int k = 0; k < NPORT; k++) {
     struct netport *p = &ports[k];
-    if (!p->used || p->seg != seg || !p->m || p == src) continue;
+    if (!p->used || p->seg != seg || !p->on || p == src) continue;
     if (!bcast && memcmp(f, p->mac, 6)) continue;
     mine = 1;
     if (p->head - p->tail >= NQ) { p->drops++; continue; }
@@ -437,7 +556,7 @@ int net_def(int idx, const char *name, u32 base, int bits, int outside) {
     if (!p->used || p->seg != idx) continue;
     if (moved) { port_nat(p, idx); p->head = p->tail; }
     p->changed = 1;                    /* the route, at least */
-    if (p->m) kick[nk++] = p->id;
+    if (p->on) kick[nk++] = p->id;
   }
   sw_unlock();
   router_net(idx, 1, base, bits, gw, outside);
@@ -499,7 +618,7 @@ int net_info_all(char *s, int max) {
     k = put(s, k, "port "); k = putn(s, k, (u32)p->id); s[k++] = ' '; k = put(s, k, p->name[0] ? p->name : "-");
     k = put(s, k, " net ");
     if (p->seg == SEG_NONE) k = put(s, k, "none"); else k = putn(s, k, (u32)p->seg);
-    k = put(s, k, " ip "); k = putip(s, k, p->ip); k = put(s, k, p->m ? " up" : " down");
+    k = put(s, k, " ip "); k = putip(s, k, p->ip); k = put(s, k, p->on ? " up" : " down");
     k = put(s, k, " rx "); k = putn(s, k, (u32)p->rx); k = put(s, k, " tx "); k = putn(s, k, (u32)p->tx);
     k = put(s, k, " rxbytes "); k = putn(s, k, (u32)p->rxb); k = put(s, k, " txbytes "); k = putn(s, k, (u32)p->txb);
     k = put(s, k, " drops "); k = putn(s, k, (u32)p->drops);

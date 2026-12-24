@@ -448,7 +448,9 @@ int  sys_mkdir(char *path);
 int  sys_getcwd(char *buf, int len);
 int  sys_readdir(char *path, int index, char *name);  // <0 end, else isdir
 void sys_pmviolation(int op, int *sp, int *returnpc, int *a);
+int  sys_waittask(struct task *t, int id);   // T waits for task ID: SYS_WAIT's, C4KE's CK_AWAIT_PID's
 void sys_display_drop(int id);
+void sys_display_freed(int lo, int hi);   // without the MMU: a put-away screen's ring there is gone
 void sys_display_tick();               // each ms, while disp_armed (sched_tick): Alt+Tab
 extern int disp_armed;
 
@@ -530,9 +532,19 @@ enum {
 // there for nothing; on a 32-bit build (libjs, c4pc) a long long is two
 // words and a helper call an operation, so the default there is the
 // word: files to 2 GB, and a disk's bigger one is 2 GB less a byte.
-// C4IX_WORD8 says the word is 64 bits (b4ke's $(WORD), src/c4ix/BUILD.B4K):
-// then it is on, as the Makefile has it, so that C4IX rebuilding itself on
-// the 64-bit word makes the kernel make made (docs/c4pc-64.md).
+// C4IX_WORD8 says the word is 64 bits (b4ke's $(WORD), src/c4ix/BUILD.B4K;
+// the Makefile's C4IX_CFLAGS): then it is on, as the Makefile has it, so
+// that C4IX rebuilding itself on the 64-bit word makes the kernel make made
+// (docs/c4pc-64.md). Where the compiler says its word is 64 bits
+// (__c4_word__, c4lc's and c4sc's), C4IX_LFS means C4IX_WORD8 whether the
+// build said so or not: else the C4OFF_* macros below would take a c4off
+// for two ints, each 8 bytes (an open file's position read with the field
+// after it: no /proc file was made, and c4si found no disk).
+#if defined(C4IX_LFS) && !defined(C4IX_WORD8) && defined(__c4_word__)
+#if __c4_word__ == 8
+#define C4IX_WORD8 1
+#endif
+#endif
 #ifdef C4IX_WORD8
 #ifndef C4IX_LFS
 #define C4IX_LFS 1
@@ -966,6 +978,9 @@ int  tty_sigsession(int sid, int sig);
 void tty_task_gone(struct task *t);                      // it is dying (task_zombify)
 int kputs(char *s);
 int kprintf(char *fmt, ...);
+// a task's printf (sys.c's sys_vprintf), with the formatter kprintf has:
+// FLEN bytes of FMT, ARGC words of ARGV, out to FD
+int kformat_fd(int fd, char *fmt, int flen, int *argv, int argc);
 // The kernel log (console.c): every line the kernel says, stamped with
 // the machine's time, in a ring that dmesg reads through /proc/kmsg.
 // klog's lines go there, and to the console too while the boot goes on
@@ -979,6 +994,7 @@ extern int klog_cpms;          // cycles in a machine millisecond, once klog_cal
 int klog_calibrate();
 extern int klog_cal_windows;   // the windows it measured, the fastest kept
 extern int klog_cal_steady;    // ... and whether its three fastest agreed
+extern int klog_cal_read_ns;   // ... and what a read of the clock cost, in ns
 int klog_copy(char *dst);      // the log into DST, KLOG_MAX bytes at least; its length
 enum { KLOG_MAX = 65536 };
 int con_is_booting();          // init has not started the shell yet

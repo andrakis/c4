@@ -1,0 +1,105 @@
+#! /bin/sh
+
+busybox mount -a
+
+#remount everything, read/write
+#echo "Remounting root" &
+busybox mount -o remount,rw /
+
+/bin/busybox --install -s
+
+# set hostname
+#echo "Setting hostname" &
+hostname openrisc &
+
+# create some dirs to avoid warning messages
+#mkdir -p /var/run && \
+mkdir -p /etc/network/if-up.d && \
+mkdir -p /etc/network/if-pre-up.d &
+
+# make home directory for root user
+mkdir -p /root &
+
+# telnetd requires this
+mkdir -p /dev/pts && \
+mount -t devpts none /dev/pts &
+
+mkdir -p /dev/shm && \
+mount -t tmpfs none /dev/shm &
+
+chmod a+rw /dev/fb0
+chmod a+rw /dev/dsp*
+chmod -R a+rw /dev/snd
+
+#set rows and columns of terminal
+rows=24
+columns=80
+
+tmp=`cat /etc/emulator_info | grep columns: | sed s/columns://`
+if [ "$?" -eq 0 ]; then
+	columns=$tmp
+fi
+
+tmp=`cat /etc/emulator_info | grep rows: | sed s/rows://`
+if [ "$?" -eq 0 ]; then
+	rows=$tmp
+fi
+
+echo "Setting terminal to $columns x $rows"
+stty rows $rows
+stty columns $columns
+
+#echo "Configuring loopback device"
+#ifconfig lo 127.0.0.1
+
+#ifup lo &
+
+# clear ethernet's IP
+#echo "Bringing up eth0"
+#ifconfig eth0 192.168.1.100 &
+#ifconfig eth0 up
+
+#route add default gw 192.168.1.1
+
+grep 'network:1' /etc/emulator_info
+if [ "$?" -eq 0 ]; then
+	/sbin/ifup -a
+else
+	echo "Skipping network"
+fi
+
+#alternative
+#setup dhcp
+#echo "Launching udhcpc"
+#/sbin/udhcpc -n -q -s /usr/share/udhcpc/default.script
+
+# inetd startup
+/usr/sbin/inetd &
+
+echo "Fixing /tmp"
+chmod o+w /tmp
+
+# c4pc (plan B, B7): /home on the machine's own disk (virtio-blk, /dev/vda),
+# kept from one start to the next. Its first start makes it ext2 and copies
+# the set's /home/user in; from then on it is only mounted
+if [ -b /dev/vda ]; then
+	mkdir -p /mnt/home
+	if ! mount -t ext2 /dev/vda /mnt/home 2>/dev/null; then
+		echo "home: making an ext2 filesystem on /dev/vda (its first start)"
+		mke2fs /dev/vda > /dev/null && mount -t ext2 /dev/vda /mnt/home
+	fi
+	if grep -q ' /mnt/home ' /proc/mounts; then
+		if [ ! -d /mnt/home/user ]; then
+			cp -a /home/user /mnt/home/ && echo "home: /home/user copied in"
+		fi
+		umount /mnt/home && mount -t ext2 /dev/vda /home && echo "home: /dev/vda on /home"
+	else
+		echo "home: /dev/vda not mounted: /home is in memory"
+	fi
+fi
+
+# Override /bin/sh to point to bash for a better user experience
+if [ -f /usr/bin/bash ]; then
+	rm /bin/sh
+	ln -s /usr/bin/bash /bin/sh
+fi

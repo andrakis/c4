@@ -16,6 +16,12 @@
 //   pkg repair              every program 0755, /bin's and the packages', and
 //                           busybox-suid (su, passwd) setuid
 //   pkg verify [NAME]       files changed or missing since they were installed
+//   pkg revert              the sets the repositories keep (sets/LIST), newest
+//                           first, the one held at marked
+//   pkg revert SET [-n]     every installed package to its version in SET (a
+//                           whole set: STAMP-COMMIT, or its STAMP or COMMIT),
+//                           the kernel last; they are held there after
+//   pkg revert --undo       the hold lifted, then pkg upgrade: the newest again
 //
 //   -R ROOT       act on the system whose / is ROOT (a mounted disk the
 //                 installer is filling): its records, its /etc/desktop.apps
@@ -100,6 +106,8 @@
 // An INDEX made since 2026-12-24 begins "serial: STAMP", inside the signed
 // bytes, and a network repository's may not go back (serials, below): an INDEX
 // once seen, replayed, cannot take a machine back to older packages.
+// Going back is pkg revert's, which asks for a kept set by name (reverting,
+// below), and holds what it put back until pkg revert --undo (holds).
 
 #include "c4ix_user.h"
 #include "archive.h"
@@ -800,7 +808,15 @@ static int fetch(int r, char *rel, char *o) {
         return 0;
     }
     upathjoin(url, PATHW, repos[r], rel);
-    if (!ustrncmp(rel, "INDEX", 5)) {
+    if (!ustrncmp(rel, "sets/", 5)) {
+        // sets/LIST, sets/SET/INDEX(.sig): /var/lib/pkg/index/R.sets.SET.INDEX
+        at(d, "/var/lib/pkg/index");
+        arc_mkdirs(d);
+        uitoa(r, n);
+        b = ustpcpy(ustpcpy(ustpcpy(ustpcpy(o, d), "/"), n), ".");
+        while (*rel && b < o + PATHW - 1) { *b++ = *rel == '/' ? '.' : *rel; ++rel; }
+        *b = 0;
+    } else if (!ustrncmp(rel, "INDEX", 5)) {
         // INDEX and INDEX.sig, repository R's: /var/lib/pkg/index/INDEX.R(.sig)
         at(d, "/var/lib/pkg/index");
         arc_mkdirs(d);
@@ -919,53 +935,129 @@ static int serial_none_ok(int r) {
     return fail(repos[r], "its INDEX has no serial, but one from ", msg);
 }
 
+static char idx_serial[32];       // the serial of the INDEX index_from read last, "" for none
+
+// repository R's INDEX, or REL there (sets/SET/INDEX: pkg revert's), its
+// stanzas added: 0, or -1 having said why not. SERIALS: held against the
+// serials kept (an INDEX asked for by name, a set's, is not)
+static int index_from(int r, char *rel, int serials) {
+    char path[PATHW], sig[PATHW], rs[PATHW], *b, *p, *s;
+    int k;
+    idx_serial[0] = 0;
+    if (fetch(r, rel, path) < 0 || !(b = slurp(path, 0))) {
+        // the boot disk's own (/usr/share/pkgs: the page's, cli.js's) is
+        // empty on a disk made without it, c4pc's and an installed one's:
+        // no repository there, and nothing to say
+        if (!progress && ustrcmp(repos[r], "/usr/share/pkgs")) ufprintf(STDERR, "%s: no %s from %s\n", me, rel, repos[r]);
+        return 0 - 1;
+    }
+    // its signature (INDEX.sig): an HTTP repository's must be there and
+    // good; a directory's (the CD, a disk) is checked where it has one
+    ustpcpy(ustpcpy(rs, rel), ".sig");
+    upathjoin(sig, PATHW, repos[r], rs);
+    k = 1;
+    if (is_http(repos[r])) {
+        if (fetch(r, rs, sig) < 0) k = fail(repos[r], "has no INDEX.sig: an unsigned repository is refused", 0) + 1;   // fail says -1: refused
+        else k = sig_good(path, sig, repos[r]);
+    } else if (exists(sig)) k = sig_good(path, sig, repos[r]);
+    if (!k) { free(b); return 0 - 1; }
+    if (!is_http(repos[r]) && !exists(sig) && !progress)
+        ufprintf(STDERR, "%s: %s is not signed (no INDEX.sig): taken as it is, being a directory here\n", me, repos[r]);
+    p = b;
+    // its serial, the first line (serials, above): a network repository's
+    // may not be lower than one taken from there before
+    if (!ustrncmp(p, "serial:", 7)) {
+        s = p + 7;
+        if (*s == ' ') ++s;
+        k = 0;
+        while (*s && *s != 10 && k < 31) idx_serial[k++] = *s++;
+        idx_serial[k] = 0;
+        p = next_line(p);
+        if (serials && is_http(repos[r]) && serial_ok(r, idx_serial) < 0) { free(b); return 0 - 1; }
+    } else if (serials && is_http(repos[r]) && serial_none_ok(r) < 0) { free(b); return 0 - 1; }
+    while (*p && nidx < MAXIDX) {
+        s = p;
+        // a stanza ends at a blank line
+        while (*p && !(*p == 10 && p[1] == 10)) ++p;
+        if (*p) { p[1] = 0; p = p + 2; }
+        if (*s) { idx_st[nidx] = s; idx_repo[nidx] = r; ++nidx; }
+    }
+    return 0;
+}
+
 static void read_index() {
-    char path[PATHW], sig[PATHW], ser[32], *b, *p, *s;
-    int r, k;
+    int r;
     read_conf();
     if (nidx) return;
     r = 0;
-    while (r < nrepo) {
-        if (fetch(r, "INDEX", path) < 0 || !(b = slurp(path, 0))) {
-            // the boot disk's own (/usr/share/pkgs: the page's, cli.js's) is
-            // empty on a disk made without it, c4pc's and an installed one's:
-            // no repository there, and nothing to say
-            if (!progress && ustrcmp(repos[r], "/usr/share/pkgs")) ufprintf(STDERR, "%s: no INDEX from %s\n", me, repos[r]);
-            ++r;
-            continue;
-        }
-        // its signature (INDEX.sig): an HTTP repository's must be there and
-        // good; a directory's (the CD, a disk) is checked where it has one
-        upathjoin(sig, PATHW, repos[r], "INDEX.sig");
-        k = 1;
-        if (is_http(repos[r])) {
-            if (fetch(r, "INDEX.sig", sig) < 0) k = fail(repos[r], "has no INDEX.sig: an unsigned repository is refused", 0) + 1;   // fail says -1: refused
-            else k = sig_good(path, sig, repos[r]);
-        } else if (exists(sig)) k = sig_good(path, sig, repos[r]);
-        if (!k) { free(b); ++r; continue; }
-        if (!is_http(repos[r]) && !exists(sig) && !progress)
-            ufprintf(STDERR, "%s: %s is not signed (no INDEX.sig): taken as it is, being a directory here\n", me, repos[r]);
-        p = b;
-        // its serial, the first line (serials, above): a network repository's
-        // may not be lower than one taken from there before
-        if (!ustrncmp(p, "serial:", 7)) {
-            s = p + 7;
-            if (*s == ' ') ++s;
-            k = 0;
-            while (*s && *s != 10 && k < 31) ser[k++] = *s++;
-            ser[k] = 0;
-            p = next_line(p);
-            if (is_http(repos[r]) && serial_ok(r, ser) < 0) { free(b); ++r; continue; }
-        } else if (is_http(repos[r]) && serial_none_ok(r) < 0) { free(b); ++r; continue; }
-        while (*p && nidx < MAXIDX) {
-            s = p;
-            // a stanza ends at a blank line
-            while (*p && !(*p == 10 && p[1] == 10)) ++p;
-            if (*p) { p[1] = 0; p = p + 2; }
-            if (*s) { idx_st[nidx] = s; idx_repo[nidx] = r; ++nidx; }
-        }
-        ++r;
+    while (r < nrepo) { index_from(r, "INDEX", 1); ++r; }
+}
+
+// ---------------------------------------------------------------- holds
+
+// After pkg revert SET, /usr/lib/pkg/held (under ROOT; not /var, which is in
+// the RAM) says "SET REPO" on its first line, then a name a line: every
+// installed package SET has, put back to SET's version or at it already
+// (plan-pkghistory.md, decision 3: otherwise the next upgrade undoes the
+// revert by accident). pkg upgrade passes them over, and says so once; pkg
+// install of one is refused, and base is not brought forward for another
+// (base_first). pkg revert --undo, or pkg upgrade -f, lifts the hold.
+static char *held_b;              // the file, read once; 0: nothing held
+static int held_read, held_said, held_off;
+static char *held_path(char *o) { return at(o, "/usr/lib/pkg/held"); }
+static char *holds() {
+    char path[PATHW];
+    if (held_off) return 0;
+    if (!held_read) { held_read = 1; held_b = slurp(held_path(path), 0); }
+    return held_b;
+}
+
+// the set things are held at, into O (128 at least): "" for none
+static char *held_set(char *o) {
+    char *p;
+    o[0] = 0;
+    if ((p = holds())) word(&p, o, 128);
+    return o;
+}
+
+static int is_held(char *name) {
+    char w[256], *p, *q;
+    if (!(p = holds())) return 0;
+    p = next_line(p);
+    while (*p) {
+        q = p;
+        if (word(&q, w, 256) && !ustrcmp(w, name)) return 1;
+        p = next_line(p);
     }
+    return 0;
+}
+
+// that held packages are passed over: once a run
+static void held_note() {
+    char set[PATHW];
+    if (held_said || progress) return;
+    held_said = 1;
+    uprintf("%s: the packages pkg revert put back are held at %s: pkg revert --undo (or pkg upgrade -f) brings them forward\n", me, held_set(set));
+}
+
+// the hold lifted (DRY: only for this run): 1 if there was one
+static int held_lift(int dry) {
+    char path[PATHW], set[PATHW];
+    if (!holds()) return 0;
+    held_set(set);
+    if (!dry) {
+        if (uunlink(held_path(path)) < 0) { fail(path, "cannot be removed: the hold stays", 0); return 0; }
+        if (!progress) uprintf("%s: the hold at %s lifted\n", me, set);
+    }
+    held_off = 1;
+    return 1;
+}
+
+// NAME is held: refused (pkg install), said why
+static int held_refuse(char *name) {
+    char set[PATHW], msg[LINEW];
+    ustpcpy(ustpcpy(ustpcpy(msg, "is held at "), held_set(set)), " by pkg revert: pkg revert --undo first");
+    return fail(name, msg, " (-f to install it anyway)");
 }
 
 // the newest stanza named NAME, or else of a package at ARCH (or all) that
@@ -1312,6 +1404,7 @@ static int want(char *name, int top, int optional) {
     if (is_guard(name)) return 0;
     if (planned(name)) return 0;
     if (!top && have(name)) return 0;
+    if (top && !force && is_held(name)) return held_refuse(name);
     if ((k = find(name, arch)) < 0) {
         if (optional) return 0;
         return fail(name, "no repository has it", 0);
@@ -1761,6 +1854,7 @@ static char *NOTE = "/var/log/restart-needed";
 static char *OLD_ON = "# pkg: the kernel before the last upgrade";
 static char *OLD_OFF = "# pkg: end of it";
 static int kern_new;              // a new kernel put in /boot by this run
+static int reverting;             // ... by pkg revert: the set's, an older one
 static int kern_other;            // ... or one put on a disk this machine's kernel does not come from
 static int kern_menu;             // ... and the old one in GRUB's menu
 static int nheld;                 // what waits for it (hold_back)
@@ -1940,7 +2034,7 @@ static void restart_ask(int ask) {
         uprintf("  These wait for the new kernel, and are not installed yet:%s.\n  After the restart, run the same %s command again.\n", held, me);
     if (!kern_new) return;
     if (progress) { uprintf("@restart\n"); return; }
-    uprintf("\n%s: a new kernel is installed. The old one runs until this machine is restarted.\n", me);
+    uprintf("\n%s: %s is installed. The old one runs until this machine is restarted.\n", me, reverting ? "the set's kernel" : "a new kernel");
     kernel_versions(rv);
     if (kern_menu) uprintf("  The old one is still in the boot menu, under its last entry.\n");
     if (nheld) uprintf("  These wait for the new kernel, and are not installed yet:%s.\n  After the restart, run the same %s command again.\n", held, me);
@@ -2521,7 +2615,9 @@ static void up_add(char *name, int nonly, char **only, int deep) {
     int j;
     j = 0;
     while (j < nonly && ustrcmp(only[j], name)) ++j;
-    if ((nonly && j == nonly) || deep > 8 || planned(name) || !(s = installed(name))) return;
+    if ((nonly && j == nonly) || deep > 8 || planned(name)) return;
+    if (is_held(name)) { held_note(); return; }
+    if (!(s = installed(name))) return;
     field(s, "version", v, 256);
     field(s, "arch", a, 16);
     free(s);
@@ -2628,6 +2724,11 @@ static int base_first(int up, int argc, char **argv, int i) {
     if (force) { base_why(bname, have, ""); return 0; }
     ustpcpy(ustpcpy(ustpcpy(ustpcpy(ustpcpy(msg, "needs base "), need), " or newer, and this system has "), bname), " ");
     ustrcat(msg, have);
+    if (is_held(bname)) {
+        ustrcat(msg, ", held at ");
+        ustrcat(msg, held_set(w));
+        return fail(who, msg, " by pkg revert: pkg revert --undo first (-f to install it anyway)");
+    }
     k = find(bname, want_arch);
     if (k >= 0) field(idx_st[k], "version", w, 256);
     if (k < 0 || vercmp(w, need) < 0) {
@@ -2694,6 +2795,214 @@ static int upgrade(int argc, char **argv, int i) {
     return 0;
 }
 
+// ---------------------------------------------------------------- reverting
+
+// pkg revert SET (plan-pkghistory.md H3): every installed package back to
+// its version in SET, a set a repository keeps (sets/SET/INDEX, signed as
+// INDEX is; tools/pkgsets.py), named by sets/LIST. A whole set, never one
+// package: base, the kernel's calls, pkg-new-first and -second and the
+// libraries in base were made and tested together. (One package can still
+// go back by hand: pkg install FILE.pkg, -f.)
+// - Each installed package whose version in SET differs is installed at
+//   SET's; one whose content: is SET's already is left. One SET has not
+//   (build-32 in a set before it was made) is kept, and listed (decision 2);
+//   one SET has and is not installed: nothing.
+// - The order is an upgrade's turned round: base first, the kernel last. An
+//   older base needs no more system calls than the running, newer kernel
+//   has, so nothing waits (hold_back is not asked); then the older kernel
+//   goes in, the newer kept beside it as NAME.old, and the restart is asked
+//   for as an upgrade asks.
+// - What SET has is held there after (holds, above).
+// - A set made before pkg revert: its base's pkg has none, nor holds (its
+//   base stanza says no pkg-has: revert). Once there, the machine stays back
+//   only until someone runs pkg upgrade, which brings it forward as ever:
+//   said before going.
+// A set's INDEX is asked for by name, so its serial is not held against
+// the serials kept (serials, above), nor kept.
+
+// repository R's sets/LIST, read: its text, or 0
+static char *sets_list(int r) {
+    char path[PATHW];
+    if (fetch(r, "sets/LIST", path) < 0) return 0;
+    return slurp(path, 0);
+}
+
+// LIST's line L, STAMP COMMIT BASE-VERSION PACKAGES: its set's name
+// (STAMP-COMMIT) into O; 1 if that is S, or its STAMP or COMMIT (S 0: any)
+static int set_is(char *l, char *s, char *o) {
+    char st[32], c[64];
+    o[0] = 0;
+    if (!word(&l, st, 32) || !word(&l, c, 64)) return 0;
+    ustpcpy(ustpcpy(ustpcpy(o, st), "-"), c);
+    return !s || !ustrcmp(s, o) || !ustrcmp(s, st) || !ustrcmp(s, c);
+}
+
+// pkg revert: the sets each repository keeps, newest first
+static int revert_list() {
+    char hs[PATHW], nm[PATHW], bv[256], n[32], *b, *p, *q, *mark;
+    int r, any, first;
+    read_conf();
+    held_set(hs);
+    any = 0;
+    r = 0;
+    while (r < nrepo) {
+        if ((b = sets_list(r))) {
+            uprintf("%s:\n", repos[r]);
+            p = b;
+            first = 1;
+            while (*p) {
+                q = p;
+                if (set_is(q, 0, nm)) {
+                    word(&q, bv, 256); word(&q, bv, 256);      // past STAMP and COMMIT
+                    word(&q, bv, 256); word(&q, n, 32);
+                    mark = "";
+                    if (!ustrcmp(nm, hs)) mark = "  <- held here (pkg revert)";
+                    else if (first) mark = hs[0] ? "  (the newest)" : "  <- the newest";
+                    uprintf("  %s  base %s, %s packages%s\n", nm, bv, n, mark);
+                    first = 0;
+                    any = 1;
+                }
+                p = next_line(p);
+            }
+            free(b);
+        }
+        ++r;
+    }
+    if (!any) { uprintf("%s: no repository keeps its old sets (sets/LIST)\n", me); return 1; }
+    if (!hs[0]) uprintf("pkg revert SET puts every installed package back to its version there\n");
+    return 0;
+}
+
+// the stanza of the set read named NAME exactly: its index, or -1
+static int in_set(char *name) {
+    char v[256];
+    int k;
+    k = 0;
+    while (k < nidx) { field(idx_st[k], "name", v, 256); if (!ustrcmp(v, name)) return k; ++k; }
+    return 0 - 1;
+}
+
+// the plan as a revert takes it: base first, the kernel last
+static void revert_order() {
+    char p[256], *st, *f;
+    int k, j;
+    k = 0;
+    while (k < nplan) {
+        field(plan_st[k], "provides", p, 256);
+        if (in_list(p, "base")) {
+            st = plan_st[k]; f = plan_file[k];
+            j = k;
+            while (j > 0) { plan_st[j] = plan_st[j - 1]; plan_file[j] = plan_file[j - 1]; --j; }
+            plan_st[0] = st; plan_file[0] = f;
+        }
+        ++k;
+    }
+    k = nplan - 1;
+    while (k >= 0) {
+        if (is_kernel(plan_st[k])) {
+            st = plan_st[k]; f = plan_file[k];
+            j = k;
+            while (j < nplan - 1) { plan_st[j] = plan_st[j + 1]; plan_file[j] = plan_file[j + 1]; ++j; }
+            plan_st[nplan - 1] = st; plan_file[nplan - 1] = f;
+        }
+        --k;
+    }
+}
+
+static int revert(char *want_set) {
+    char set[PATHW], rel[PATHW], path[PATHW], v[256], w[256], a[16], bname[256], kept[LINEW], *names[MAXPKG], *b, *p, *s, *hb, *h;
+    int r, k, j, n, nk, total, found;
+    if (ustrlen(want_set) > 64 || !want_set[0] || want_set[0] == '-') return fail(want_set, "is not a set's name (pkg revert lists them)", 0);
+    read_conf();
+    // the repository that keeps it
+    found = 0 - 1;
+    r = 0;
+    while (r < nrepo && found < 0) {
+        if ((b = sets_list(r))) {
+            p = b;
+            while (*p && found < 0) { if (set_is(p, want_set, set)) found = r; p = next_line(p); }
+            free(b);
+        }
+        ++r;
+    }
+    if (found < 0) return fail(want_set, "no repository keeps that set (pkg revert lists those it does)", 0);
+    r = found;
+    ustpcpy(ustpcpy(ustpcpy(rel, "sets/"), set), "/INDEX");
+    nidx = 0;
+    if (index_from(r, rel, 0) < 0 || !nidx) return fail(set, "its INDEX could not be read: nothing reverted", 0);
+    // a set from before pkg revert: said
+    if (installed_as("base", bname) && (k = in_set(bname)) >= 0 && (!field(idx_st[k], "pkg-has", w, 256) || !in_list(w, "revert")) && !progress)
+        uprintf("%s: %s was made before pkg revert: its pkg has none, and holds nothing.\n"
+                "  The machine stays at it only until pkg upgrade, which brings it forward again.\n", me, set);
+    // the plan: what SET has at another version; what it has not, kept
+    nplan = nvisit = 0;
+    kept[0] = 0;
+    nk = 0;
+    n = installed_all(names);
+    hb = malloc(n * 260 + 300);
+    h = ustpcpy(ustpcpy(ustpcpy(ustpcpy(hb, set), " "), repos[r]), "\n");
+    k = 0;
+    while (k < n) {
+        if ((s = installed(names[k]))) {
+            field(s, "version", v, 256);
+            free(s);
+            if ((j = in_set(names[k])) < 0) {
+                if (ustrlen(kept) < LINEW - 300) { ustrcat(kept, " "); ustrcat(kept, names[k]); }
+                ++nk;
+            } else {
+                h = ustpcpy(ustpcpy(h, names[k]), "\n");
+                field(idx_st[j], "version", w, 256);
+                if (vercmp(v, w) && !same_content(names[k], idx_st[j]) && add_plan(idx_st[j], 0, 0) < 0) { free(hb); return 0 - 1; }
+            }
+        }
+        ++k;
+    }
+    revert_order();
+    if (nk && !progress) uprintf("%s: kept, as %s has none of %s:%s\n", me, set, nk == 1 ? "it" : "them", kept);
+    total = 0;
+    k = 0;
+    while (k < nplan) { total = total + kb_of(plan_st[k]); ++k; }
+    if (dry) {
+        k = 0;
+        while (k < nplan) {
+            field(plan_st[k], "name", v, 256); field(plan_st[k], "version", w, 256); field(plan_st[k], "arch", a, 16);
+            if (progress) uprintf("@need %s %s %s %d\n", v, w, a, kb_of(plan_st[k])); else uprintf("%s %s (%s) %d KB\n", v, w, a, kb_of(plan_st[k]));
+            ++k;
+        }
+        if (progress) uprintf("@total %d\n", total); else uprintf("%d KB in all\n", total);
+        free(hb);
+        return 0;
+    }
+    // at a terminal: what goes back, and a yes first (as upgrade asks)
+    if (nplan && !yes && !progress && someone()) {
+        uprintf("%s: %d package%s back to %s:\n", me, nplan, nplan == 1 ? "" : "s", set);
+        k = 0;
+        while (k < nplan) {
+            field(plan_st[k], "name", v, 256); field(plan_st[k], "version", w, 256); field(plan_st[k], "arch", a, 16);
+            if ((s = installed(v))) { field(s, "version", bname, 256); free(s); } else ustrcpy(bname, "(new)");
+            uprintf("  %s:%s %s -> %s (%d KB)\n", v, a, bname, w, kb_of(plan_st[k]));
+            ++k;
+        }
+        uprintf("Revert %s? [Y/n] ", nplan == 1 ? "it" : "them");
+        if (!ask_yes()) { uprintf("%s: nothing reverted\n", me); free(hb); return 0; }
+    }
+    // held before anything goes in: a revert stopped part way is held too,
+    // and pkg revert --undo brings it all forward
+    arc_mkdirs(at(path, "/usr/lib/pkg"));
+    if (put_file(held_path(path), hb, h - hb) < 0) { free(hb); return fail(path, "cannot be written: nothing reverted", 0); }
+    free(hb);
+    if (!nplan) { if (!progress) uprintf("%s: every package is %s's already; held there\n", me, set); return 0; }
+    reverting = 1;
+    fix_once();
+    kb_total = total;
+    kb_done = bytes_done = 0;
+    k = 0;
+    while (k < nplan) { if (install_one(k) < 0) return 0 - 1; ++k; }
+    keep();
+    if (!progress) uprintf("%s: back to %s, and held there: pkg revert --undo brings the newest again\n", me, set);
+    return 0;
+}
+
 // is this task root (plan-users.md U3: only root may mount the CD, and
 // the system's files are root's). libc4ix's uroot is newer than the
 // libraries this may run on (the top), so by the task's own record, whose
@@ -2710,7 +3019,8 @@ static int am_root() {
 static int usage() {
     err("usage: pkg [-R ROOT] [--repo DIR|URL]... [--ca FILE] [--arch ix32|ix64] [-P] [-n] [-y] [-f] [--no-recommends] COMMAND ...\n"
         "  install|add NAME[:ARCH]|FILE.pkg...   remove|del NAME...   upgrade [NAME...]   repair\n"
-        "  list [-a]   search WORD   info NAME|FILE.pkg   files NAME   owner PATH   verify [NAME]\n");
+        "  list [-a]   search WORD   info NAME|FILE.pkg   files NAME   owner PATH   verify [NAME]\n"
+        "  revert [SET [-n] | --undo]\n");
     return 2;
 }
 
@@ -2745,7 +3055,8 @@ int main(int argc, char **argv) {
     r = root[0] || am_root();
     may_keep = r;
     if (!r && (!ustrcmp(cmd, "install") || !ustrcmp(cmd, "add") || !ustrcmp(cmd, "remove") ||
-        !ustrcmp(cmd, "del") || !ustrcmp(cmd, "upgrade") || !ustrcmp(cmd, "update") || !ustrcmp(cmd, "repair"))) {
+        !ustrcmp(cmd, "del") || !ustrcmp(cmd, "upgrade") || !ustrcmp(cmd, "update") || !ustrcmp(cmd, "repair") ||
+        (!ustrcmp(cmd, "revert") && i < argc))) {
         if (progress) uprintf("@error - only root may change the packages\n");
         else err("pkg: only root may change the packages\n");
         return 1;
@@ -2770,7 +3081,21 @@ int main(int argc, char **argv) {
         keep();
         return r;
     }
-    if (!ustrcmp(cmd, "upgrade")) { r = upgrade(argc, argv, i); restart_ask(!r); return r; }
+    // -f: the hold pkg revert left lifted first (holds)
+    if (!ustrcmp(cmd, "upgrade")) { if (force) held_lift(dry); r = upgrade(argc, argv, i); restart_ask(!r); return r; }
+    if (!ustrcmp(cmd, "revert")) {
+        if (i >= argc) return revert_list();
+        if (!ustrcmp(argv[i], "--undo")) {
+            if (!held_lift(dry) && !progress) uprintf("%s: nothing is held by pkg revert\n", me);
+            r = upgrade(argc, argv, argc);
+            restart_ask(!r);
+            return r;
+        }
+        if (i + 1 < argc && !ustrcmp(argv[i + 1], "-n")) dry = 1;
+        r = revert(argv[i]) < 0;
+        restart_ask(!r);
+        return r;
+    }
     if (!ustrcmp(cmd, "update")) {
         read_index();
         if (!progress) uprintf("%s: %d packages in %d repositories\n", me, nidx, nrepo);

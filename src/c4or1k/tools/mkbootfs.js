@@ -44,14 +44,27 @@
 // reaches c4or1k -- everything resident up front, since there is no
 // network to lazy-load over (see bootfs.h).
 //
-// Usage: node mkbootfs.js out.idx out.blob manifest1.json srcdir1 \
+// Usage: node mkbootfs.js [--packed] out.idx out.blob manifest1.json srcdir1 \
 //                                          [manifest2.json srcdir2 ...]
+//
+// --packed (plan B's B6, c4pc's Linux guests): each file and symlink is
+// gzipped on its own in the blob, and the idx's count word has bit 30 set
+// and is followed, after the records, by each inode's packed length (int32
+// LE). A reader unpacks a file when it is first opened (c4pc's bootfs.c,
+// built with BOOTFS_PACKED), so only what Linux opens is read or unpacked.
+// The native and hosted builds read the plain format, as before.
+//
+// --add DEST=SRC (any number, before the outputs): the file SRC put at
+// DEST (a path from the root) after the manifests, replacing a file there
+// (its mode kept) or made new (0644) in a directory that is there: c4pc's
+// own /etc lines for its Linux guests (src/c4pc/or1k/etc).
 
 "use strict";
 
 const fs = require("fs");
 const path = require("path");
 const { execFileSync } = require("child_process");
+const zlib = require("zlib");
 
 const S_IFLNK = 0xA000;
 const S_IFREG = 0x8000;
@@ -63,7 +76,17 @@ const NAME_LEN = 64;   // must match bootfs.h's BOOTFS_NAME_LEN. Raised from
 const RECORD_LEN = NAME_LEN + 32; // name[NAME_LEN] + 8 x int32
 
 // Usage: mkbootfs.js OUT_IDX OUT_BLOB (MANIFEST SRCDIR)...
-const args = process.argv.slice(2);
+let args = process.argv.slice(2);
+let packed = false;
+const adds = [];
+while (args.length && args[0].startsWith("--")) {
+    if (args[0] === "--packed") { packed = true; args = args.slice(1); }
+    else if (args[0] === "--add" && args.length > 1 && args[1].includes("=")) {
+        const k = args[1].indexOf("=");
+        adds.push({ dest: args[1].slice(0, k), src: args[1].slice(k + 1) });
+        args = args.slice(2);
+    } else { console.error(`mkbootfs: ${args[0]}?`); process.exit(1); }
+}
 if (args.length < 4 || (args.length % 2) !== 0) {
     console.error("usage: mkbootfs.js out.idx out.blob (manifest.json src-dir)...");
     process.exit(1);
@@ -179,13 +202,32 @@ for (const { jsonPath, srcDir } of manifestPairs) {
 }
 
 // Lay out the blob and assign bloboff to every inode with data.
+for (const { dest, src } of adds) {
+    const parts = dest.split("/").filter(x => x);
+    let dir = 0;
+    for (let k = 0; k < parts.length - 1; ++k) {
+        dir = search(dir, parts[k]);
+        if (dir === -1) { console.error(`mkbootfs: --add ${dest}: no directory ${parts.slice(0, k + 1).join("/")}`); process.exit(1); }
+    }
+    const data = fs.readFileSync(src);
+    const name = parts[parts.length - 1];
+    let f = search(dir, name);
+    if (f === -1) f = pushInode({ name: name, mode: S_IFREG | 0o644, uid: 0, gid: 0, parentid: dir, firstid: -1, nextid: -1, size: 0, data: null });
+    inodes[f].data = data;
+    inodes[f].size = data.length;
+    console.error(`mkbootfs: ${dest} from ${src}`);
+}
+
 const chunks = [];
 let blobLen = 0;
 for (const inode of inodes) {
+    inode.packed = 0;
     if (inode.data) {
+        const d = packed ? zlib.gzipSync(inode.data, { level: 9 }) : inode.data;
         inode.bloboff = blobLen;
-        chunks.push(inode.data);
-        blobLen += inode.data.length;
+        inode.packed = packed ? d.length : 0;
+        chunks.push(d);
+        blobLen += d.length;
     } else {
         inode.bloboff = 0;
     }
@@ -193,8 +235,9 @@ for (const inode of inodes) {
 const blob = Buffer.concat(chunks, blobLen);
 
 // Write bootfs.idx: 4-byte count, then RECORD_LEN-byte records.
-const idx = Buffer.alloc(4 + inodes.length * RECORD_LEN);
-idx.writeInt32LE(inodes.length, 0);
+const idx = Buffer.alloc(4 + inodes.length * RECORD_LEN + (packed ? 4 * inodes.length : 0));
+idx.writeInt32LE(inodes.length | (packed ? 0x40000000 : 0), 0);
+if (packed) inodes.forEach((inode, i) => idx.writeInt32LE(inode.packed, 4 + inodes.length * RECORD_LEN + 4 * i));
 inodes.forEach((inode, i) => {
     const off = 4 + i * RECORD_LEN;
     const nameBytes = Buffer.from(inode.name, "utf8");
@@ -215,4 +258,4 @@ inodes.forEach((inode, i) => {
 
 fs.writeFileSync(outIdxPath, idx);
 fs.writeFileSync(outBlobPath, blob);
-console.error(`mkbootfs: wrote ${inodes.length} inodes, ${blob.length} blob bytes`);
+console.error(`mkbootfs: wrote ${inodes.length} inodes, ${blob.length} blob bytes${packed ? ` (packed: ${inodes.reduce((a, n) => a + (n.data ? n.data.length : 0), 0)} unpacked)` : ""}`);

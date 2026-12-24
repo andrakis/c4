@@ -1,0 +1,12 @@
+::sysinit:/etc/init.d/rcS
+::respawn:-login -f user
+ttyS1::respawn:-login -f root
+# c4pc: a shell on the framebuffer's console too (its window in Machines)
+tty1::respawn:-login -f user
+
+# Stuff to do when restarting the init process
+::restart:/sbin/init
+
+# Stuff to do before rebooting
+::ctrlaltdel:/sbin/reboot
+::shutdown:/etc/shutdown

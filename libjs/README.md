@@ -83,12 +83,98 @@ or with anything in the tree's `games/tyrian/data` but its README, and
 `site.sh` refuses a site with any of Tyrian 2.1's files in it, or in a
 zip, by the SHA-256s in `tyrian21.sha256`. `site.sh` lays the site out as the repo is,
 with the images in it, in the site repository's `c4/`
-(`~/git/andrakis.github.io`), and `pages.sh` commits it there. Pushing
-that repository publishes it. Pages
+(`~/git/andrakis.github.io`), and `pages.sh` commits it there, and the
+disks in `~/git/c4-disks` (andrakis/c4-disks, a Pages site of its own:
+Pages takes 1 GB a site). Pushing both publishes it (Publishing, below). Pages
 cannot send COOP/COEP headers, so `coi.js` does. It is a service worker
 for `libjs/` that adds them to every response, and the page registers it
 and reloads once on the first visit. A server that sends them, such as
 `serve.mjs --isolate`, leaves it nothing to do.
+
+### Publishing
+
+The page has had visitors since 2026-11, and each keeps C4IX's files in
+their browser (drive 1, IndexedDB `c4bb`, the store `c4ix`: persist's
+saved changes, the unpacked root archive and its id). A publish changes
+the system under those files. So (plan-pgup, 2026-12-24):
+
+1. `make pages BRANCH=c4pc` (under `~/bin/c4-lock`) builds both commits:
+   the disks' in `~/git/c4-disks`, with no parent (pushed with
+   `--force`), and the site's in `~/git/andrakis.github.io`, which names
+   the disks' commit.
+2. Push **the site first**, wait until GitHub has deployed it, wait **ten
+   minutes more**, **then push the disks**. The site's deploy is done when
+   `gh api repos/andrakis/andrakis.github.io/pages/builds/latest --jq .status`
+   says `built`, or when its "pages build and deployment" run has finished.
+   The ten minutes are the browsers' copies of the old page (`max-age=600`):
+   a visitor whose browser still has it would boot it on the new disks
+   (below).
+   On a site whose disks are elsewhere (`site.js` `images`) the page boots
+   C4IX and C4KE from the boot disk's own copies of their kernels
+   (`disk/c4ix.c4r`, `disk/c4ke.c4r`, which build-images.sh puts there), so
+   the kernel and the programs it runs arrive in the one push of the disks.
+   The two windows, each checked in the browser on one origin with a save
+   made by the live page (plan-pgup, 2026-12-24):
+   - *The new page, the old disks* (between the pushes). The live disks
+     (c4-disks 5e172a2) already have `disk/c4ix.c4r`, byte for byte the live
+     site's `c4ix32.c4r`, so this is the live system under the new page's
+     scripts: it boots, the saved files are all there, and it saves as
+     before (libjs adds opcodes and devices, and runs older images).
+   - *The old page, the new disks* (the disks pushed first, or deployed
+     first). Pages before this one read the kernel from the site
+     (`src/c4bb/images/c4ix32.c4r`), and the kernel of e7dc9e5 (published
+     2026-12-05) stops at vfsload ("illegal opcode 279") under c4pc's
+     programs of 2026-12-24: the machine halts within a second. Persist never
+     runs, and the store is the same afterwards, byte for byte. But nothing
+     boots, and a visitor who clicks Reset Files there loses their files.
+     Hence the wait between the pushes: the deploy, and ten minutes for
+     the browsers' copies of the old page. (Since plan-pgup the page asks
+     again before Reset Files when the machine has stopped, and says the
+     files are still kept; the old page does not.) From the next publish on, the disks
+     carry their kernel, and the order matters no more.
+3. Wait ten minutes, then reload the page. GitHub Pages lets a browser
+   keep each file ten minutes without asking again (`max-age=600`). The
+   page asks again every boot for each disk's `index.json` and each
+   kernel image (`cache: 'no-cache'`, a 304 when they are the same). It
+   fetches every file of a lazy disk as `NAME?v=VERSION`, a digest of
+   that index (`page.js` `fetchIndex`, `worker.js` `fetchSync`), so one
+   boot never reads one publish's file beside another's index. The
+   page's own scripts (`app.js`, `page.js`, `worker.js` ...) may still be
+   the browser's copies for those ten minutes, and `coi.js`'s service
+   worker may take one reload more.
+4. Check it with a browser that has files saved from before: the page
+   opens Saved Files with persist's note at its head, `persist: system
+   upgraded`, which lists the saved files that replace files the new
+   system ships, and the ones it ships that are deleted again (below).
+
+What a visitor's files do across it (`src/c4ix/user/persist.c`,
+`test-pgup.mjs`):
+
+- The new root archive has a new id (`c4ix-root.tgz.id`, "DIGEST
+  TARSIZE"), so the boot unpacks it onto drive 1 again and lays the saved
+  changes over it, as ever: every file the visitor saved, made or deleted
+  is kept.
+- A saved file at a path the new system also ships wins over the
+  system's, and so does a deletion of one. The boot says which, the whole
+  list also in `/var/persist/upgraded`, and how to have the new system's
+  own: Saved Files downloads theirs, then Reset Files starts clean. The
+  same words go to drive 1 as `c4ix-upgrade.txt`, and the page shows them
+  at the head of Saved Files when they are written (a desktop boot's
+  console is `top`'s by the time anyone looks).
+  It knows the files were saved on another system from the version
+  stamp, `1:c4ix-persist.ver` (`c4ix-persist 2`, the snapshot, the base's
+  id), which every save since then writes. A drive saved by an older
+  persist has no stamp: its kept `c4ix-base.id` stands in. A later
+  publish whose saves carry more (packages' or users' state) reads the
+  stamp's format to know what it must migrate.
+- An archive older than its `.id` (a copy the browser kept) inflates to
+  another size than the id says. It is read as it is, but not kept as the
+  new one, so the next boot unpacks the real one, and the boot says to
+  reload in ten minutes.
+- A boot whose walk of the tree finds nothing (a kernel older than
+  persist, which has no `UREADDIR_KINDS`) saves nothing, and says so:
+  `/var/persist/nosave`. An empty save would otherwise replace the
+  visitor's files.
 
 URL parameters (from `web/app.js`). The page's Configuration button shows them as a form, and OK reloads the page with the ones changed. Its Machine tab has the system, speed, processors (and a thread each), the MMU, the accelerators, C4IX's own accelerators and memory, with presets: Single Core, and Dual, Quad and Octo CPU (2, 4 and 8 processors, a thread each). The Other tab has the rest:
 

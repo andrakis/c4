@@ -331,54 +331,145 @@ static void klog_c(int c) {
 }
 
 // The rate the stamps need, and the cpu line's MHz: the cycles in a
-// millisecond of the machine's clock, from windows of KLOG_CAL_MS ticks
-// of it, back to back, the fastest kept. While the host takes the CPU
-// away (c4pc's disk and network threads, on a one-core Pi) the cycles
-// stop but the clock goes on, so a window can only come out slow: two
-// boots of one kernel on the Pi measured 134 and 4720 from one 4 ms
-// window. Short windows: on a core shared with two busy programs, some
-// 1 ms windows still fall wholly in c4pc's turn, where hardly a 4 ms one
-// does (helios, 2026-12-14: 225-230 MHz against 87-207). At least
-// KLOG_CAL_MIN windows, then more until the three fastest agree to 1/32,
-// or KLOG_CAL_GIVE ms of the clock have gone. A host that leaves the CPU
-// alone is done in KLOG_CAL_MIN windows; a busy one costs the boot
-// little more, since the CPU was not running anyway. Gives up (0) if the
-// clock does not move in a hundred million cycles.
-enum { KLOG_CAL_MS = 1, KLOG_CAL_MIN = 16, KLOG_CAL_GIVE = 1000 };
+// millisecond of the machine's clock. This is the boot's measure, of a
+// loop before the cycle interrupt is set; programs run slower, and
+// sched.c sched_learn takes the rate from what the CPUs run once they
+// have been busy for a while.
+//
+// A read of the clock is not free, and on some hosts it is dear: TIME
+// ends the engine's run (c4pc's loop then polls its devices), and the
+// clock itself is a VM exit in VirtualBox (rdtsc) and VMware (its
+// backdoor). Timed from reads alone, a millisecond held a few dozen of
+// them: VirtualBox calibrated to 163 cycles a ms (0.16 MHz) and VMware to
+// 3739, against ~214,000 in QEMU (plan-fastdisk 7, 2026-12-24). So each
+// window here burns cycles in chunks, a read after each, and the reads'
+// share is taken out: windows of reads alone first (KLOG_CAL_TIGHT of
+// them, each long enough for KLOG_CAL_READS reads; the fastest kept) say
+// what a read costs, in time and in cycles, and a window of N reads, C
+// cycles and T ms is then (C - N reads' cycles) / (T - N reads' time).
+// Every window starts and ends at a tick: its last chunk is followed by
+// reads alone until the clock moves.
+//
+// While the host takes the CPU away (c4pc's disk and network threads, on
+// a one-core Pi) the cycles stop but the clock goes on, so a window can
+// only come out slow: the fastest is kept. Short windows (KLOG_CAL_MINW
+// ms of chunks where reads are cheap, up to KLOG_CAL_MAXW where they are
+// not): on a core shared with two busy programs, some 1 ms windows still
+// fall wholly in c4pc's turn (helios, 2026-12-14). At least KLOG_CAL_MIN windows, then
+// more until the three fastest agree to 1/32, or KLOG_CAL_GIVE ms of the
+// clock have gone. Gives up (0) if the clock does not move in a hundred
+// million cycles.
+enum { KLOG_CAL_MIN = 16, KLOG_CAL_GIVE = 1000, KLOG_CAL_TIGHT = 8, KLOG_CAL_READS = 64, KLOG_CAL_MINW = 4, KLOG_CAL_MAXW = 32 };
 int klog_cal_windows;          // the windows klog_calibrate measured
 int klog_cal_steady;           // ... and whether its three fastest agreed
+int klog_cal_read_ns;          // ... and what a read of the clock cost, in ns
+static int klog_w_end, klog_w_c1, klog_w_ms, klog_w_cyc, klog_w_n;
+
+// A window from tick T, read at cycle C0: W ms of chunks of BURN cycles
+// with a read after each (0: reads alone), then reads alone until the
+// clock moves on. Its last tick and the cycle it was read at, its ms,
+// cycles and reads in klog_w_*; 0 if the clock stopped. A window starts
+// where the last ended, at its last read: the sums between (long long
+// divides, by hand at 32 bits) are in its cycles, as their time is in its
+// ms (left out, they made libjs's 200 MHz 199.2).
+static int klog_window(int t, int c0, int w, int burn) {
+    int b0, now, last, n;
+    now = t;
+    n = 0;
+    while (now - t < w) {
+        if (burn > 0) {
+            b0 = __c4_cycles();
+            while (__c4_cycles() - b0 < burn) ;
+        }
+        now = __time();
+        ++n;
+        if (__c4_cycles() - c0 > 100000000) return 0;
+    }
+    if (burn > 0) {
+        last = now;
+        while (now == last) {
+            now = __time();
+            ++n;
+            if (__c4_cycles() - c0 > 100000000) return 0;
+        }
+    }
+    klog_w_c1 = __c4_cycles();
+    klog_w_cyc = klog_w_c1 - c0;
+    klog_w_end = now;
+    klog_w_ms = now - t;
+    klog_w_n = n;
+    return 1;
+}
 
 int klog_calibrate() {
-    int t, t0, now, c0, c1, r, best, second, third;
+    int t, t0, now, w, i, r, best, second, third;
+    long long tn, tk, tt, est, a, b;    // the fastest window of reads alone: its reads, cycles, ms
     klog_cal_windows = 0;
     klog_cal_steady = 0;
-    c0 = __c4_cycles();
+    klog_cal_read_ns = 0;
     t = __time();
-    now = t;
-    while (now == t && __c4_cycles() - c0 <= 100000000) now = __time();
-    if (now == t) return 0;
-    // a window starts just after a tick, and ends just after the tick
-    // KLOG_CAL_MS on, or later if the host held the CPU over it: divided
-    // by the ticks it really took, a late end only makes it slower
-    c0 = __c4_cycles();
-    t = now;
+    if (!klog_window(t, __c4_cycles(), 1, 0)) return 0;
+    now = klog_w_end;
     t0 = now;
+    // the reads alone: windows long enough to hold KLOG_CAL_READS
+    w = 1;
+    tn = 0;
+    tk = 0;
+    tt = 0;
+    i = 0;
+    while (i < KLOG_CAL_TIGHT) {
+        if (!klog_window(now, klog_w_c1, w, 0)) return 0;
+        now = klog_w_end;
+        if (klog_w_n < KLOG_CAL_READS && w < KLOG_CAL_MAXW) {
+            w = w * (KLOG_CAL_READS / klog_w_n + 1);
+            if (w > KLOG_CAL_MAXW) w = KLOG_CAL_MAXW;
+            continue;
+        }
+        if (!tn || (long long)klog_w_ms * tn < tt * klog_w_n) {
+            tn = klog_w_n;
+            tk = klog_w_cyc;
+            tt = klog_w_ms;
+        }
+        ++i;
+    }
+    // windows of chunks: long enough that the reads' time is ~1/128 of
+    // one, and KLOG_CAL_MINW ms at least, so that the reads alone at its
+    // end are a fifth of it at most; chunks of 16 reads' time (a quarter
+    // of the window at most)
+    w = (int)((128 * tt + tn - 1) / tn);
+    if (w > KLOG_CAL_MAXW) w = KLOG_CAL_MAXW;
+    if (w < KLOG_CAL_MINW) w = KLOG_CAL_MINW;
+    est = tk / tt;                      // the reads' own rate: below the true one
+    if (est < 1) est = 1;
     best = 0;
     second = 0;
     third = 0;
-    while (klog_cal_windows < KLOG_CAL_MIN || (!klog_cal_steady && t - t0 < KLOG_CAL_GIVE)) {
-        while (now - t < KLOG_CAL_MS && __c4_cycles() - c0 <= 100000000) now = __time();
-        if (now - t < KLOG_CAL_MS) break;      // the clock stopped: what was measured stands
-        c1 = __c4_cycles();
-        r = (c1 - c0) / (now - t);
+    while (now - t0 < KLOG_CAL_GIVE * 4 && (klog_cal_windows < KLOG_CAL_MIN || (!klog_cal_steady && now - t0 < KLOG_CAL_GIVE))) {
+        a = est * 16 * tt / tn;
+        b = est * w / 4;
+        if (a > b) a = b;
+        if (a < 64) a = 64;
+        if (a > 50000000) a = 50000000;
+        if (!klog_window(now, klog_w_c1, w, (int)a)) break;   // the clock stopped: what was measured stands
+        now = klog_w_end;
+        a = (long long)klog_w_cyc * tn - (long long)klog_w_n * tk;
+        b = (long long)klog_w_ms * tn - (long long)klog_w_n * tt;
+        // mostly reads (the chunks still too short for the true rate): too
+        // uncertain to keep, and the chunks grow
+        if (a <= 0 || b * 4 < (long long)klog_w_ms * tn) {
+            est = est * 4;
+            if (est > 1000000000) est = 1000000000;
+            continue;
+        }
+        r = (int)(a / b);
+        est = r;
         if (r > best) { third = second; second = best; best = r; }
         else if (r > second) { third = second; second = r; }
         else if (r > third) third = r;
         ++klog_cal_windows;
         klog_cal_steady = third > 0 && best - third <= best / 32;
-        c0 = c1;
-        t = now;
     }
+    if (best > 0 && tt * best > tk) klog_cal_read_ns = (int)((tt * best - tk) * 1000000 / ((long long)best * tn));
     klog_cpms = best;
     return best;
 }
@@ -562,124 +653,72 @@ int kputs(char *s) {
     return n;
 }
 
-// Digits of v in base: decimal signed, with a minus sign; base 0 is
-// decimal unsigned, as printf's %u; hex unsigned,
-// as printf's %x (the shift's top nibble masked, as kputptr does, so a
-// word above 0x80000000 is its digits, not a minus sign). WIDTH pads to
-// that many characters: with zeros after the sign when ZERO, with spaces
-// on the right when LEFT, else spaces on the left. Returns the character
-// count. (Most-negative int wraps on negation; kernel prints don't go
-// there.)
-static int kputnum(int v, int base, int width, int zero, int left) {
-    char buf[24];
-    char *digits;
-    int i, n, neg, mask;
+// ---- printf: the kernel's, and a task's (include/c4ix_fmt.h) ----
+//
+// The formatter is libc4ix's too, so the kernel's lines, a program's
+// uprintf and a program's PRTF behind protected mode follow one set of
+// rules. TO says where its characters go: the console, or the buffer a
+// task's printf fills (kformat_fd) and writes to its descriptor in one
+// write -- through the fd layer that may be a pipe or a RAM file, and a
+// byte at a time would be absurd. A task's %s is followed no further than
+// its own memory: one that runs out of it prints (efault), as Linux's
+// kernel has it.
+enum { KFMT_CON = 0, KFMT_FD = 1, KFMT_BUF = 512, KFMT_HIGH = 480 };
 
-    digits = "0123456789abcdef";
-    i = 0;
-    neg = 0;
-    if (base == 16) {
-        mask = ~(15 << (sizeof(int) * 8 - 4));
-        if (v == 0) { buf[i] = '0'; ++i; }
-        while (v) { buf[i] = digits[v & 15]; ++i; v = (v >> 4) & mask; }
-    } else {
-        // %u of a word with its top bit set: its last digit and the
-        // rest, with no unsigned type. (v >> 1, top bit cleared) / 5
-        // is the word's unsigned value / 10, which is positive, and
-        // v - q * 10 wraps back to the digit.
-        if (base == 0) {
-            base = 10;
-            if (v < 0) {
-                mask = (v >> 1) & ~(1 << (sizeof(int) * 8 - 1));
-                buf[i] = digits[v - (mask / 5) * 10]; ++i;
-                v = mask / 5;
-            }
-        } else if (v < 0) { neg = 1; v = -v; }
-        if (v == 0) { buf[i] = '0'; ++i; }
-        while (v) {
-            buf[i] = digits[v % base]; ++i;
-            v = v / base;
-        }
-    }
-    n = i + neg;
-    if (!left && !zero) while (n < width) { con_out(' '); ++n; }
-    if (neg) con_out('-');
-    if (!left && zero) while (n < width) { con_out('0'); ++n; }
-    while (i) { --i; con_out(buf[i]); }
-    if (left) while (n < width) { con_out(' '); ++n; }
+static char kfmt_buf[KFMT_BUF];
+static int  kfmt_n;
+static int  kfmt_fd;
+
+static void kfmt_flush() {
+    if (kfmt_n) { sys_write(kfmt_fd, kfmt_buf, kfmt_n); kfmt_n = 0; }
+}
+
+static void fmt_put(int to, int c) {
+    if (to == KFMT_CON) { con_out(c); return; }
+    kfmt_buf[kfmt_n] = c;
+    ++kfmt_n;
+    if (kfmt_n >= KFMT_HIGH) kfmt_flush();
+}
+
+static int fmt_slen(int to, char *s, int max) {
+    int n;
+    if (to == KFMT_FD) return ustrnlen(s, max);
+    n = 0;
+    while (n < max && s[n]) ++n;
     return n;
 }
 
-// s, padded to WIDTH with spaces, on the right when LEFT
-static int kputpad(char *s, int width, int left) {
-    int n, len;
-    len = 0;
-    while (s[len]) ++len;
-    n = len;
-    if (!left) while (n < width) { con_out(' '); ++n; }
-    kputs(s);
-    if (left) while (n < width) { con_out(' '); ++n; }
+#include "include/c4ix_fmt.h"
+
+// A task's printf: FMT is FLEN bytes, which the caller has checked are the
+// task's, and no more are read, whatever another thread makes of them
+// meanwhile; ARGV holds ARGC words. Out to FD in one write, or a few for a
+// long line; returns the characters written.
+int kformat_fd(int fd, char *fmt, int flen, int *argv, int argc) {
+    int n;
+    kfmt_fd = fd;
+    kfmt_n = 0;
+    n = fmt_format(KFMT_FD, fmt, fmt + flen, argv, argc);
+    kfmt_flush();
     return n;
 }
 
-// A pointer, as glibc's %p prints it and c4m's PRTF with it: 0x and
-// its hex digits, unsigned, or (nil). The shift's top nibble is masked
-// off so a pointer above 0x80000000 does not sign-extend forever.
-static int kputptr(int v) {
-    char buf[24];
-    char *digits;
-    int i, n, mask;
-
-    if (!v) return kputs("(nil)");
-    digits = "0123456789abcdef";
-    mask = ~(15 << (sizeof(int) * 8 - 4));
-    i = 0;
-    while (v) { buf[i] = digits[v & 15]; ++i; v = (v >> 4) & mask; }
-    con_out('0'); con_out('x');
-    n = i + 2;
-    while (i) { --i; con_out(buf[i]); }
-    return n;
-}
-
-// %d %u %x %p %s %c %%, with printf's width and its 0 and - flags on
-// %d, %u, %x and %s: "0x%08x" is eight hex digits, zeros first; "%-12s" a name
-// in twelve columns. Anything else prints verbatim. Returns characters
-// written, printf-style.
+// The kernel's own, onto the console. The kernel says only %d, %u, %x,
+// %08x and %s.
 //
 // va_end must see ap exactly where va_start left it -- it re-reads
-// the count slot from there to pop the va area. So the format loop
-// walks a copy and ap itself never moves.
+// the count slot from there to pop the va area. So the caller passes a
+// copy and ap itself never moves. The word before the arguments is how
+// many there are (va.c), so a format that asks for more gets 0s, not
+// what lies past them.
 //
 // The body runs under sched_lock: a line is atomic against
 // preemption, so no cycle interrupt can interleave two tasks' lines.
 static int kformat(char *fmt, int *walk) {
-    int n, c, width, zero, left;
-
-    n = 0;
-    while (*fmt) {
-        c = *fmt; ++fmt;
-        if (c != '%') { con_out(c); ++n; }
-        else if (*fmt == 0) { con_out('%'); ++n; }
-        else {
-            // flags and a width: %08x, %-12s
-            zero = 0; left = 0; width = 0;
-            while (*fmt == '0' || *fmt == '-') { if (*fmt == '0') zero = 1; else left = 1; ++fmt; }
-            while (*fmt >= '0' && *fmt <= '9') { width = width * 10 + (*fmt - '0'); ++fmt; }
-            if (left) zero = 0;
-            c = *fmt;
-            if (c) ++fmt;
-            if (c == 'd')      n = n + kputnum(va_arg(walk, int), 10, width, zero, left);
-            else if (c == 'u') n = n + kputnum(va_arg(walk, int), 0, width, zero, left);
-            else if (c == 'x') n = n + kputnum(va_arg(walk, int), 16, width, zero, left);
-            else if (c == 'p') n = n + kputptr(va_arg(walk, int));
-            else if (c == 's') n = n + kputpad(va_arg(walk, char *), width, left);
-            else if (c == 'c') { con_out(va_arg(walk, int)); ++n; }
-            else if (c == '%') { con_out('%'); ++n; }
-            else if (c) { con_out('%'); con_out(c); n = n + 2; }
-            else { con_out('%'); ++n; }
-        }
-    }
-    return n;
+    char *fe;
+    fe = fmt;
+    while (*fe) ++fe;
+    return fmt_format(KFMT_CON, fmt, fe, walk, walk[-1]);
 }
 
 int kprintf(char *fmt, ...) {

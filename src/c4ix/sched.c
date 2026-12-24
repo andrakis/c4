@@ -721,6 +721,69 @@ static int acct_napped(int k) {
 }
 static long long acct_gone_user, acct_gone_kernel;
 
+// The machine's rate as it runs (plan-fastdisk Q5). The boot's
+// (console.c klog_calibrate) times a loop in the kernel before the cycle
+// interrupt is set: no interrupts, no MMU, none of the engine's checks
+// between instructions. A program runs slower: in QEMU/KVM, 213,000
+// cycles a ms with the MMU and 279,000 without, against the boot's
+// 300,000, so top would show one flat out at 71%. So the rate is
+// learned from what the CPUs run. At a look SCHED_LEARN_GAP ms or more
+// after the last, each CPU that ran
+// nearly all of the time between (napped or parked an eighth of it at
+// most, its idle task an eighth of its cycles at most, and a quarter of
+// klog_cpms's cycles run at least) adds its cycles and its ms; once there
+// are SCHED_LEARN_MS ms of them, their rate is klog_cpms. A CPU that was
+// mostly idle says little: its ms are the idle loop's reads of the clock
+// and the host's polls, few cycles each; and one whose task waits on the
+// console waits in the host (c4pc's STOP_INPUT), not napping, its cycles
+// standing still. The looks are cpustat's and /proc/stat's: top's every
+// second. A rate within 1/16 of klog_cpms is let be: what turns cycles
+// into seconds since boot (top's TIME+, /proc/PID/stat, c4exporter's
+// node_cpu_seconds_total) moves with every change, and back when it
+// rises, so it changes for the boot's error (30-60% fast) and for a host
+// that runs the machine at another speed, not for each workload's own.
+enum { SCHED_LEARN_GAP = 500, SCHED_LEARN_MS = 2000 };
+static int learn_at, learn_ncpu;
+static int learn_nap[CPU_MAX];
+static long long learn_cyc0[CPU_MAX], learn_idle0[CPU_MAX];
+static long long learn_cyc, learn_ms;
+static void sched_learn() {
+    int now, k, c, d, run, nap;
+    long long cyc, idle, r, dr;
+    now = __time();
+    c = smp_ncpu > 1 ? smp_ncpu : 1;
+    if (learn_ncpu == c && now - learn_at < SCHED_LEARN_GAP) return;
+    d = now - learn_at;
+    k = 0;
+    while (k < c) {
+        nap = acct_napped(k);
+        cyc = acct_cbusy[k] + acct_cidle[k];
+        idle = acct_cidle[k];
+        if (learn_ncpu == c) {
+            run = d - (nap - learn_nap[k]);
+            if (run > 0 && run * 8 >= d * 7 && (idle - learn_idle0[k]) * 8 <= cyc - learn_cyc0[k] &&
+                (cyc - learn_cyc0[k]) * 4 >= (long long)run * klog_cpms) {
+                learn_cyc = learn_cyc + (cyc - learn_cyc0[k]);
+                learn_ms = learn_ms + run;
+            }
+        }
+        learn_nap[k] = nap;
+        learn_cyc0[k] = cyc;
+        learn_idle0[k] = idle;
+        ++k;
+    }
+    learn_ncpu = c;
+    learn_at = now;
+    if (learn_ms >= SCHED_LEARN_MS) {
+        r = learn_cyc / learn_ms;
+        dr = r - klog_cpms;
+        if (dr < 0) dr = 0 - dr;
+        if (r > 0 && (klog_cpms <= 0 || dr * 16 > klog_cpms)) klog_cpms = (int)r;
+        learn_cyc = 0;
+        learn_ms = 0;
+    }
+}
+
 // An accumulator past 2^30 (or, impossibly, negative) folds now, long
 // before it could overflow; -2^30 is that mask at either word size.
 enum { ACCT_FOLD_AT = -1073741824 };
@@ -818,6 +881,7 @@ int sched_cpustat(struct cpustat *h, struct cpustat_task *r, int max) {
     h->idles[0] = h->idle;
     i = 1;
     while (i < h->ncpu) { if (smp_idle_t[i]) h->idles[i] = smp_idle_t[i]->id; ++i; }
+    sched_learn();
     h->cpms = klog_cpms;
     // and how many tasks there are, should max have been too few
     h->total = n;
@@ -888,6 +952,7 @@ int sched_stat_text(char *p) {
         ++i;
         t = t->next;
     }
+    sched_learn();
     n = sched_kv(p, n, "cpms", (long long)klog_cpms);
     n = sched_kv(p, n, "ctxt", (long long)sched_switches);
     n = sched_kv(p, n, "tasks", (long long)i);

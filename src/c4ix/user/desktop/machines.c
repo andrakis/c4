@@ -197,7 +197,8 @@ static char start_log[1024], why_title[64];
 static char *cpu_items[4] = { "1", "2", "4", "8" };
 static char *yn_items[2] = { "yes", "no" };
 static char *boot_items[2] = { "its system's archive", "its disk (after c4si in it)" };
-// (Linux on OpenRISC 1000: libjs's hypervisor alone -- vm create says so on a PC)
+// (Linux on OpenRISC 1000: libjs's hypervisor, and c4pc's with the C4PC disc;
+// on c4pc its Hard disk is its /home, 128 MB unless said)
 enum { N_SYSI = 6, SYS_ISO = 5 };
 static char *sys_items[N_SYSI] = { "C4IX, its desktop", "C4IX, its text console", "C4KE, at its shell", "C4DOS, grin and the games",
                                    "Linux on OpenRISC 1000 (jor1k)", "C4IX, an ISO file as its CD" };
@@ -1071,7 +1072,7 @@ static int cfield_ok(struct machines *t, int f) {
     }
     if (f == CF_ISO) return t->csys.sel != sysv_iso || (ustat(cv(t, f), st) >= 0 && st[0] == 2);
     if (f == CF_MB) return ui_num_ok(cv(t, f), 16, 1024);
-    if (f == CF_DISK) return ui_num_ok(cv(t, f), 0, 2047);
+    if (f == CF_DISK) return ui_num_ok(cv(t, f), 0, 1048575);    // vm says no past what its kernel and disk take
     if (f == CF_SWAP) return ui_num_ok(cv(t, f), 0, 2048);
     return 1;
 }
@@ -2027,6 +2028,7 @@ static void draw_log(struct machines *t, int x, int y, int w, int h) {
     ui_scrollbar(x + w - 16, y, h, n, rows, top);
 }
 
+static int csys_or1k(struct machines *t);
 // Create VM's form, over the page: each field, and beside it what it
 // takes; under the buttons, what to do once the machine is made
 static char *cf_hint(struct machines *t, int f) {
@@ -2034,7 +2036,8 @@ static char *cf_hint(struct machines *t, int f) {
     if (f == CF_SYS) return "what it runs";
     if (f == CF_MB) return "16 to 1024 MB";
     if (f == CF_CPUS) return "processors it has";
-    if (f == CF_DISK) return "0 to 2047 MB: 512 or more to install C4IX on it";
+    if (f == CF_DISK && csys_or1k(t)) return "its /home, kept from one start to the next (0: 128 MB)";
+    if (f == CF_DISK) return "0 to 1048575 MB (1 TB): 512 or more to install C4IX on it";
     if (f == CF_SWAP) return "0 to 2048 MB: where C4IX's MMU puts pages";
     return "";
 }
@@ -2060,7 +2063,7 @@ static void draw_create(struct machines *t, int x, int y, int w, int focused) {
         f = cf_order[k]; ++k;
         if (f == CF_ISO && t->csys.sel != sysv_iso) continue;
         fy = crow_y(t, y, f);
-        d_text(x + 8, fy + 5, C_DARK, F_SANS, f == CF_NET ? "Network" : c_label[f]);
+        d_text(x + 8, fy + 5, C_DARK, F_SANS, f == CF_NET ? "Network" : f == CF_DISK && csys_or1k(t) ? "/home disk (MB)" : c_label[f]);
         fw = f == CF_ISO ? w - CF_X - 16 - 90 : f == CF_SYS ? 280 : CF_W;
         if (f == CF_SYS) ui_drop(x + CF_X, fy, fw, &t->csys);
         else if (f == CF_CPUS) ui_drop(x + CF_X, fy, fw, &t->ccpus);
@@ -2587,10 +2590,17 @@ static int form_mouse(struct win *w, struct machines *t, int ev, int x, int y, i
     if (ui_hit(x, y, fx + FLX + 100, ry, 90, 26)) { form_load(t, t->sel); say(t, "As vm.cfg has it."); return 1; }
     return 0;
 }
+// Create VM's System: Linux on OpenRISC 1000, whose disk is its /home
+static int csys_or1k(struct machines *t) { return !ustrcmp(sysv_names[t->csys.sel], "linux-openrisc1000"); }
 // Create VM's System chosen: its memory, unless one was typed. Its network
-// stays as chosen (nat at first, Linux on OpenRISC too)
+// stays as chosen (nat at first, Linux on OpenRISC too). Linux on
+// OpenRISC's disk is its /home (plan B, B7): 128 MB filled in, and 0 again
+// for another system if that was left
 static void csys_chosen(struct machines *t) {
     if (!t->cmb_said) { ui_num(cv(t, CF_MB), sysv_mb[t->csys.sel]); t->ccaret[CF_MB] = ui_len(cv(t, CF_MB)); }
+    if (csys_or1k(t) && !ustrcmp(cv(t, CF_DISK), "0")) ui_cpy(cv(t, CF_DISK), "128");
+    else if (!csys_or1k(t) && !ustrcmp(cv(t, CF_DISK), "128")) ui_cpy(cv(t, CF_DISK), "0");
+    t->ccaret[CF_DISK] = ui_len(cv(t, CF_DISK));
 }
 // Create VM's mouse
 static void create_mouse(struct win *w, struct machines *t, int ev, int x, int y, int cx, int cy, int cwid) {

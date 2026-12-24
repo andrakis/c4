@@ -17,7 +17,7 @@ CD $(ROOT)
 MKDIR $(OUT)/kernel
 DEPS $(OUT)/kernel/boot.c4o : src/c4ix/boot.c $(H)
 RUN $(LC) src/c4ix/boot.c $(OUT)/kernel/boot.c4o
-DEPS $(OUT)/kernel/console.c4o : src/c4ix/console.c $(H)
+DEPS $(OUT)/kernel/console.c4o : src/c4ix/console.c $(H) src/c4ix/include/c4ix_fmt.h
 RUN $(LC) src/c4ix/console.c $(OUT)/kernel/console.c4o
 DEPS $(OUT)/kernel/va.c4o : src/c4ix/va.c $(H)
 RUN $(LC) src/c4ix/va.c $(OUT)/kernel/va.c4o

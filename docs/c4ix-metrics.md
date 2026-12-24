@@ -66,7 +66,7 @@ Linux has none.
 | `node_cpu_seconds_total` | cpu, mode | user, system and idle seconds per CPU (below) |
 | `c4ix_cpu_cycles_total` | cpu, mode | the same, in cycles, as the kernel counts them |
 | `c4ix_cpu_nap_seconds_total` | cpu | the part of idle when the CPU napped or parked |
-| `c4ix_cpu_cycles_per_second` | | the clock measured at boot (`cpms` x 1000) |
+| `c4ix_cpu_cycles_per_second` | | the CPUs' rate (`cpms` x 1000): measured at boot, then learned as they run |
 | `node_load1`, `node_load5`, `node_load15` | | the load averages (`/proc/loadavg`) |
 | `node_procs_running` | | tasks running or ready |
 | `c4ix_tasks` | state | running, sleeping, waiting, blocked, vfork, zombie |
@@ -106,10 +106,15 @@ kernel runs on that task's behalf. Each CPU's cycles fall into three counts:
 - **idle:** its idle task's cycles.
 
 A CPU also records the milliseconds it napped or parked, while its counter
-stood still. c4exporter turns cycles into seconds with the clock the boot
-measured (`cpms`, cycles per millisecond). Idle seconds also include the
-naps. So a CPU's three modes add up to the time that passed, as closely as
-`cpms` was measured. `make test-c4exporter` checks this to within a factor of
+stood still. c4exporter turns cycles into seconds with the rate the kernel
+measured (`cpms`, cycles per millisecond): at boot, then again from what
+busy CPUs ran (docs/internals.md, the boot's step 3). When the rate changes
+(by 1/16 or more, so not often: the first time a CPU is busy for two
+seconds, and when the host runs the machine at another speed), the seconds
+change with it, and a counter that falls looks like a reset to Prometheus.
+Idle seconds also include the naps. So a CPU's three modes add up to the
+time that passed, as closely as `cpms` was measured.
+`make test-c4exporter` checks this to within a factor of
 1.6. Queries that divide by the sum of all modes, as most CPU-usage panels
 do, are exact either way. Where `cpms` was never measured, only
 `c4ix_cpu_cycles_total` is given.

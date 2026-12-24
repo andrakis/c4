@@ -76,8 +76,10 @@
 //                                        c4ke       C4KE, at its shell
 //                                        c4dos      C4DOS, grin and the games
 //                                        linux-openrisc1000  Linux on OpenRISC 1000
-//                                                   (jor1k): libjs's hypervisor
-//                                                   alone; no disk, one CPU,
+//                                                   (jor1k): libjs's hypervisor,
+//                                                   or c4pc's (its or1k HOST
+//                                                   line: the kernel and files
+//                                                   on its CD); no disk, one CPU,
 //                                                   on nat as the others
 //                                                   (net=lan: onto the relay)
 //                                      or C4IX's desktop with ISO as its CD.
@@ -146,13 +148,16 @@ enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_A
        C_STATE = 9, C_INFO = 10, C_DELETE = 11, C_DISK = 12, C_ATTACHED = 13, C_CDROM = 14, C_SEND = 15,
        C_LOG = 17, C_PAUSE = 18, C_RESUME = 19, C_SWAP = 20, C_HOST = 21, C_PLACE = 22,
        C_FORWARD = 23, C_NETMODE = 24, C_BOOTMAP = 25, C_NETDEF = 26, C_NETDEL = 27, C_NETINFO = 28,
-       C_HOSTSYS = 29, C_RENAME = 31, C_INPUT = 33, C_VIEWREQ = 35, C_BOOTDEV = 36 };
+       C_HOSTSYS = 29, C_RENAME = 31, C_INPUT = 33, C_VIEWREQ = 35, C_BOOTDEV = 36, C_OR1KMAP = 37 };
 enum { NET_NONE = 255 };
 enum { S_RUN = 2, S_PAUSE = 4 };
 enum { DISK_COUNT = 0x188, N_SYS = 5, N_IMG = 11, LOGW = 32768 };
 // Linux on OpenRISC 1000: jor1k's machine, not c4m's (libjs/or1k.js), which
 // only libjs's hypervisor has: its kernel and files are the host's
 enum { SYS_OR1K = 4 };
+// its /home's disk when vm create says 0: every block is written (no sparse
+// images yet), so less than the plan's 1024 MB
+enum { OR1K_HOME_MB = 128 };
 enum { FMAP_RUN = 0x40000000, SYS_SYNC = 252, SYS_FMAP = 257, C4I_MMU = 0x80000, C4I_HV = 0x400000, CHUNK = 1048576, ARGW = 256 };
 
 // a system call by number (c4si.c's)
@@ -173,7 +178,7 @@ static char *sys_label[N_SYS] = { "C4IX, its desktop", "C4IX, its text console",
                                   "Linux on OpenRISC 1000 (jor1k)" };
 static char *sys_kernel[N_SYS] = { "c4ix32.c4r", "c4ix32.c4r", "c4ke32.c4r", "c4dos32.c4r", "-" };
 static char *sys_boot[N_SYS] = { "c4ix.tar", "c4ix.tar", "c4ix.tar", "c4dos.tar", "-" };
-static char *sys_args[N_SYS] = { "--desktop --no-top", "", "", "", "" };
+static char *sys_args[N_SYS] = { "--desktop --no-top", "", "", "", "fs=full" };
 static int sys_mb[N_SYS] = { 256, 128, 128, 256, 64 };
 // ... and on the 64-bit hypervisor (c4pcw64.elf), the systems of 64-bit
 // words: C4KE with its own root (C4IX's 64-bit disk has none of it), C4DOS
@@ -195,6 +200,10 @@ static char *img_disc[N_IMG] = { "boot/c4ix32.c4r", "boot/disk.tar", "boot/image
 // each one's word: vm images copies its hypervisor's own
 static int img_bits[N_IMG] = { 32, 32, 32, 32, 32, 64, 64, 64, 64, 64, 64 };
 static int images();
+static int or1k_images(char *src, char *dir);
+static int or1k_map(int id, char *set);
+// T somewhere in S
+static int has_text(char *s, char *t) { int n; n = ustrlen(t); while (*s) { if (!ustrncmp(s, t, n)) return 1; ++s; } return 0; }
 static int is_image(char *name);
 
 static int hv(int c, int a0, int a1, int a2, int a3) {
@@ -233,6 +242,12 @@ static int host_images() {
     host_imgs = (v = host_line("images")) && !ustrcmp(v, "host") ? 1 : 0;
     return host_imgs;
 }
+// the hypervisor runs Linux on OpenRISC 1000 itself, its kernel and files
+// its own (c4pc's pc/hvor1k.c: HOST's "or1k" line), though not the other
+// systems (host_images)
+static int host_or1k() { return host_images() || host_line("or1k") != 0; }
+// KERNEL (vm.cfg's) is the hypervisor's own Linux on OpenRISC
+static int or1k_kernel(char *kernel) { return !ustrcmp(kernel, "host:linux-openrisc1000"); }
 // the most MB a disk image may be here (libjs's: the browser's storage is
 // the PC's disk, HOST's "diskcap"), or 0 for no such limit
 static int disk_cap() {
@@ -244,6 +259,27 @@ static int file_size(char *path) {
     int st[4];
     if (ustat(path, st) < 0 || st[0] != 2) return 0 - 1;
     return st[1];
+}
+// PATH's size in sectors (a last one part filled counted), to 1 TB: the
+// size's two words (ST_SIZE_LO, ST_SIZE_HI), which a kernel with C4IX_LFS
+// fills past 2 GB (ST_SIZE alone stops there on a 32-bit word); -1 if none
+static int file_sectors(char *path) {
+    int st[ST_WORDS], lo, hi;
+    if (ustat2(path, st, ST_WORDS) < 0 || st[ST_TYPE] != 2) return 0 - 1;
+    lo = st[ST_SIZE_LO];
+    hi = st[ST_SIZE_HI] & 255;
+    return (hi << 23) + ((lo >> 9) & 0x7FFFFF) + ((lo & 511) != 0);
+}
+// FD's kernel keeps 64-bit file positions (C4IX_LFS): a seek to 4 GB is
+// taken, and FD is put back at 0. Always so at the 64-bit word
+static int lfs_kernel(int fd) {
+    int pos[2];
+    if (sizeof(int) == 8) return 1;
+    pos[0] = 0; pos[1] = 1;
+    if (ulseek64(fd, pos, 0) < 0) return 0;
+    pos[0] = 0; pos[1] = 0;
+    ulseek64(fd, pos, 0);
+    return 1;
 }
 // PATH whole into memory: its address, its length in *N; 0
 static char *read_whole(char *path, int *n) {
@@ -268,12 +304,13 @@ static char *read_whole(char *path, int *n) {
 static int map_quiet;
 static int *extents(char *image, int *n, int *sectors) {
     int fd, size, lbn, nb, r, ne, cap, *t, out[3], spb, img, run;
-    if ((size = file_size(image)) <= 0) { ufprintf(STDERR, "vm: no file %s\n", image); return 0; }
+    // its size in sectors: an image past 2 GB has more than an int's bytes
+    if ((size = file_sectors(image)) <= 0) { ufprintf(STDERR, "vm: no file %s\n", image); return 0; }
     if ((fd = uopen(image, O_RD)) < 0) { ufprintf(STDERR, "vm: cannot open %s\n", image); return 0; }
     r = ksys(SYS_FMAP, fd, 0, (int)out);
     if (r < 0) { uclose(fd); if (!map_quiet) ufprintf(STDERR, "vm: %s is not a file on a disk (an ext2 one: mount hdNpP)\n", image); return 0; }
     spb = out[2];
-    nb = (size + spb * 512 - 1) / (spb * 512);
+    nb = (size + spb - 1) / spb;
     cap = 64; ne = 0;
     if (!(t = (int *)ualloc(cap * 4 * sizeof(int)))) { uclose(fd); return 0; }
     lbn = 0;
@@ -344,6 +381,9 @@ static int mkimage(char *path, int mb, int short_) {
     int fd, k, n, w, cap;
     if ((cap = disk_cap()) > 0 && mb > cap) { ufprintf(STDERR, "vm: an image is %d MB at most here (the PC's disk is this browser's storage)\n", cap); return 1; }
     if ((fd = uopen(path, O_WR + O_CREATE + O_TRUNCATE)) < 0) { ufprintf(STDERR, "vm: cannot make %s\n", path); return 1; }
+    // past 2 GB its positions are 64-bit: a kernel without them (an older
+    // one, or libjs's: C4IX_LFS) would leave a file of 2 GB less a byte
+    if ((mb > 2048 || (mb == 2048 && !short_)) && !lfs_kernel(fd)) { uclose(fd); uunlink(path); ufprintf(STDERR, "vm: a disk image is 2047 MB at most on this kernel (no 64-bit file positions)\n"); return 1; }
     n = mb * (1048576 / CHUNK);
     k = 0;
     while (k < n) {
@@ -360,9 +400,9 @@ static int mkimage(char *path, int mb, int short_) {
 }
 static int mkdisk(char *path, int mb) {
     if (mb < 1) { ufprintf(STDERR, "vm: mkdisk FILE MB\n"); return 1; }
-    // a file's size and place are an int at the 32-bit word (C4IX_LFS's
-    // 64-bit ones not in vm yet): an image of 2 GB or more is later work
-    if (sizeof(int) == 4 && mb > 2047) { ufprintf(STDERR, "vm: a disk image is 2047 MB at most for now\n"); return 1; }
+    // past 2047 MB only where the kernel has 64-bit file positions
+    // (mkimage asks it); 1 TB at most, the sectors an int holds
+    if (mb > 1048575) { ufprintf(STDERR, "vm: a disk image is 1048575 MB (1 TB) at most\n"); return 1; }
     return mkimage(path, mb, 0);
 }
 
@@ -720,7 +760,7 @@ static int up(char *name) {
     // the host's system (kernel host:SYSTEM, boot host:SYSTEM): nothing read here
     hostk = !ustrncmp(kernel, "host:", 5);
     hostb = !ustrncmp(boot, "host:", 5);
-    if ((hostk || hostb) && !host_images()) { ufprintf(STDERR, "vm: %s: %s is the host's, and this hypervisor has no systems of its own\n", name, hostk ? kernel : boot); return 1; }
+    if ((hostk || hostb) && !host_images() && !(or1k_kernel(kernel) && host_or1k())) { ufprintf(STDERR, "vm: %s: %s is the host's, and this hypervisor has no systems of its own\n", name, hostk ? kernel : boot); return 1; }
     img = 0; ilen = 0;
     if (!hostk && !(img = read_whole(kernel, &ilen))) return 1;
     // its boot archive (C4IX's is 90 MB): where its file lies on a disk, the
@@ -742,6 +782,8 @@ static int up(char *name) {
     // a host's kernel needs one (its boot archive host: too, or its own file's)
     if ((hostk || hostb) && hv(C_HOSTSYS, hostk ? (int)(kernel + 5) : 0, hostb ? (int)(boot + 5) : 0, 0, 0) < 0) { ufprintf(STDERR, "vm: %s: the host has no system %s\n", name, hostk ? kernel : boot); return 1; }
     if ((id = hv(C_NEW, (int)img, ilen, (int)tar, bt ? 0 : tlen)) < 0) { ufprintf(STDERR, "vm: %s was not made (%d: no free slot, or no memory for its files)\n", name, id); return 1; }
+    // Linux on OpenRISC: its files from /vm/images/or1k, where vm images put them, else the CD's
+    if (or1k_kernel(kernel) && !host_images() && or1k_map(id, has_text(args_buf, "fs=base") ? "base" : "full") < 0) { hv(C_DELETE, id, 0, 0, 0); return 1; }
     // the hypervisor refuses what is not a tar: synced and mapped again and
     // asked again; then read here and copied, the machine made again with it
     if (bt && hv(C_BOOTMAP, id, (int)bt, bn, tlen) < 0) {
@@ -835,15 +877,22 @@ static char *disc() {
 
 // FROM copied to TO, a MB at a time: 0, or 1
 static int copy_file(char *from, char *to) {
-    int in, out, k, done, size;
-    size = file_size(from);
+    int in, out, k, done, size, part;
+    // in MB and the bytes of the MB under way: a file past 2 GB has more
+    // bytes than an int holds
+    size = (file_sectors(from) + 2047) / 2048;
+    part = 0;
     if ((in = uopen(from, O_RD)) < 0) { ufprintf(STDERR, "vm: cannot read %s\n", from); return 1; }
     if ((out = uopen(to, O_WR + O_CREATE + O_TRUNCATE)) < 0) { uclose(in); ufprintf(STDERR, "vm: cannot make %s\n", to); return 1; }
     done = 0;
     while ((k = uread(in, zeros, CHUNK)) > 0) {
         if (write(out, zeros, k) != k) { uclose(in); uclose(out); ufprintf(STDERR, "vm: %s: a write failed (the disk full?)\n", to); return 1; }
-        done = done + k;
-        if (size > 8 * 1048576 && done % (8 * 1048576) == 0) uprintf("vm:   %s: %d of %d MB\n", to, done / 1048576, size / 1048576);
+        part = part + k;
+        while (part >= 1048576) {
+            part = part - 1048576;
+            ++done;
+            if (size > 8 && done % 8 == 0) uprintf("vm:   %s: %d of %d MB\n", to, done, size);
+        }
     }
     uclose(in);
     if (uclose(out) < 0 || k < 0) { ufprintf(STDERR, "vm: %s was not copied whole\n", to); return 1; }
@@ -893,11 +942,54 @@ int vm_images(char *dir) {
         }
         ++k;
     }
+    bad = bad + or1k_images(src, dir);
     ksys(SYS_SYNC, 0, 0, 0);
     if (!bad) uprintf("vm: the systems are in %s\n", dir);
     return bad ? 1 : 0;
 }
 static int images() { return vm_images("/vm/images"); }
+// Linux on OpenRISC's files (the disc's /boot/or1k), for c4pc's hypervisor
+static char *or1k_files[6] = { "vmlinux.gz", "base.idx", "base.blob", "full.idx", "full.blob", "NOTICE" };
+// ... into DIR/or1k (vm images, c4si), each not there with its size: 0, or 1
+static int or1k_images(char *src, char *dir) {
+    char to[160], d[160];
+    int k, bad;
+    upathjoin(from_buf, 256, src, "boot/or1k/vmlinux.gz");
+    if (file_size(from_buf) <= 0) return 0;        // a disc without them: nothing to copy
+    upathjoin(d, 160, dir, "or1k");
+    umkdir(d);
+    bad = 0;
+    for (k = 0; k < 6; ++k) {
+        upathjoin(from_buf, 256, src, "boot/or1k");
+        ustrcat(from_buf, "/"); ustrcat(from_buf, or1k_files[k]);
+        upathjoin(to, 160, d, or1k_files[k]);
+        if (file_size(from_buf) > 0 && file_size(to) != file_size(from_buf)) {
+            uprintf("vm: %s (%d MB)\n", to, (file_size(from_buf) + 1048575) / 1048576);
+            bad = bad + copy_file(from_buf, to);
+        }
+    }
+    return bad ? 1 : 0;
+}
+// a machine of Linux on OpenRISC (ID, its set SET): the copy in
+// /vm/images/or1k given to the hypervisor by its extents (C_OR1KMAP: 0 the
+// kernel, 1 the index, 2 the blob), so it reads it from the disk, not the
+// CD. 0 none there (the CD's, then), 1 given, -1 not
+static int or1k_map(int id, char *set) {
+    char p[96], nm[24];
+    int k, *t, n, sectors;
+    if (file_size("/vm/images/or1k/vmlinux.gz") <= 0) return 0;
+    ksys(SYS_SYNC, 0, 0, 0);
+    for (k = 0; k < 3; ++k) {
+        if (k == 0) ustrcpy(nm, "vmlinux.gz");
+        else { ustrcpy(nm, set); ustrcat(nm, k == 1 ? ".idx" : ".blob"); }
+        upathjoin(p, 96, "/vm/images/or1k", nm);
+        if (!(t = extents(p, &n, &sectors)) || hv(C_OR1KMAP, id | (k << 8), (int)t, n, file_size(p)) < 0) {
+            ufprintf(STDERR, "vm: %s was not given to the hypervisor\n", p);
+            return 0 - 1;
+        }
+    }
+    return 1;
+}
 // is NAME one of /vm/images' files (one the disc has)
 static int is_image(char *name) {
     int k;
@@ -959,11 +1051,14 @@ static int create(char *name, int mb, int dmb, char *system, int cpus, int autos
     boot = bits == 64 ? sys_boot64[s] : sys_boot[s];
     label = bits == 64 ? sys_label64[s] : sys_label[s];
     if (mb <= 0) mb = sys_mb[s];
-    // Linux on OpenRISC 1000: the host's (libjs's) alone, its files in memory
-    // (no disk of its own), one CPU (jor1k's asm.js core)
+    // Linux on OpenRISC 1000: the hypervisor's own (libjs's, or c4pc's from
+    // its CD), its files in memory (no disk of its own), one CPU
     if (s == SYS_OR1K) {
-        if (!host_images()) { ufprintf(STDERR, "vm: %s: only libjs's hypervisor (the page's C4PC hypervisor) runs it\n", sys_name[s]); return 1; }
-        if (dmb > 0) { uprintf("vm: %s has no disk of its own (its files are the host's, kept in memory): none made\n", sys_name[s]); dmb = 0; }
+        if (!host_or1k()) { ufprintf(STDERR, "vm: %s: this hypervisor does not run it (libjs's does, and c4pc's with the C4PC disc in a drive)\n", sys_name[s]); return 1; }
+        // its /home (plan B, B7): a disk of its own on c4pc's hypervisor,
+        // DISK_MB of it (OR1K_HOME_MB when 0); libjs's keeps none
+        if (host_images() && dmb > 0) { uprintf("vm: %s has no disk of its own on this hypervisor (its files are the host's, kept in memory): none made\n", sys_name[s]); dmb = 0; }
+        else if (!host_images() && dmb <= 0) dmb = OR1K_HOME_MB;
         cpus = 1;
     }
     // the name, taken: none of the hypervisor's machines has it, and
@@ -977,20 +1072,20 @@ static int create(char *name, int mb, int dmb, char *system, int cpus, int autos
         return 1;
     }
     // its system's files, from the disc if they are not here yet (none: the host's)
-    if (!host_images()) {
+    if (!host_images() && s != SYS_OR1K) {
         upathjoin(from_buf, 256, "/vm/images", kern);
         if (file_size(from_buf) <= 0 && images()) { create_undo(dir); return 1; }
         upathjoin(from_buf, 256, "/vm/images", boot);
         if (file_size(from_buf) <= 0 && images()) { create_undo(dir); return 1; }
     }
-    upathjoin(disk, 128, dir, "disk0.img");
+    upathjoin(disk, 128, dir, s == SYS_OR1K ? "home.img" : "disk0.img");
     if (dmb > 0 && mkdisk(disk, dmb)) { create_undo(dir); return 1; }
     upathjoin(path_buf, 256, dir, "vm.cfg");
     if ((fd = uopen(path_buf, O_WR + O_CREATE + O_TRUNCATE)) < 0) { ufprintf(STDERR, "vm: cannot write %s\n", path_buf); create_undo(dir); return 1; }
     ufprintf(fd, "# %s: %s. vm up %s starts it (docs/c4pc-hypervisor.md)\n", name, label, name);
     if (dmb > 0 && s < 2)
         ufprintf(fd, "# c4si, in it, puts C4IX on hd0; then boot -, args --root hd0p1 --desktop --no-top\n");
-    if (host_images()) ufprintf(fd, "system %s\nkernel host:%s\nboot host:%s\nmb %d\nmmu yes\n", sys_name[s], sys_hostk[s], sys_hostb[s], mb);
+    if (host_images() || s == SYS_OR1K) ufprintf(fd, "system %s\nkernel host:%s\nboot host:%s\nmb %d\nmmu yes\n", sys_name[s], sys_hostk[s], sys_hostb[s], mb);
     else ufprintf(fd, "system %s\nkernel /vm/images/%s\nboot /vm/images/%s\nmb %d\nmmu yes\n", sys_name[s], kern, boot, mb);
     if (dmb > 0) ufprintf(fd, "disk %s\n", disk);
     if (iso) ufprintf(fd, "cdrom %s\n", iso);
@@ -1019,14 +1114,15 @@ static int show_log() {
 // no chunk of zeros, so this gives its storage back): 0, or 1
 static int zero_file(char *path) {
     int fd, size, done, k, w;
-    if ((size = file_size(path)) <= 0) return 0;
+    // in sectors, and CHUNK's at a time: past 2 GB too
+    if ((size = file_sectors(path)) <= 0) return 0;
     k = 0;
     while (k < CHUNK) { zeros[k] = 0; ++k; }      // copy_file uses it as its buffer
     if ((fd = uopen(path, O_WR)) < 0) return 1;
     done = 0;
     while (done < size) {
-        w = size - done > CHUNK ? CHUNK : size - done;
-        if (write(fd, zeros, w) != w) break;
+        w = size - done > CHUNK / 512 ? CHUNK / 512 : size - done;
+        if (write(fd, zeros, w * 512) != w * 512) break;
         done = done + w;
     }
     uclose(fd);

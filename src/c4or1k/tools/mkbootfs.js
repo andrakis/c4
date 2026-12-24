@@ -67,8 +67,9 @@
 //
 // --remove PATH (any number, before the outputs): the file or symlink at PATH
 // (from the root) taken out of the set after the manifests, before the
-// --trees: files of the sysroot that c4pc's own build replaces under other
-// names. A PATH that is not there is an error.
+// --trees: files of the sysroot that c4pc's own builds replace under other
+// names, or leave out. A directory only when the removals before it emptied
+// it. A PATH that is not there is an error.
 
 "use strict";
 
@@ -271,7 +272,8 @@ for (const r of removes) {
     const parts = r.split("/").filter(x => x);
     let f = 0;
     for (const p of parts) { f = f === -1 ? -1 : search(f, p); }
-    if (f <= 0 || (inodes[f].mode & 0xF000) === S_IFDIR) { console.error(`mkbootfs: --remove ${r}: no such file in the set`); process.exit(1); }
+    if (f <= 0) { console.error(`mkbootfs: --remove ${r}: not in the set`); process.exit(1); }
+    if ((inodes[f].mode & 0xF000) === S_IFDIR && inodes[f].firstid !== -1) { console.error(`mkbootfs: --remove ${r}: a directory with files in it`); process.exit(1); }
     const parent = inodes[f].parentid;
     if (inodes[parent].firstid === f) inodes[parent].firstid = inodes[f].nextid;
     else {

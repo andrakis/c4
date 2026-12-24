@@ -32,5 +32,5 @@ if [ ! -f "$C/root.tar.gz" ]; then
 fi
 rm -rf "$OUT/root" && mkdir -p "$OUT/root" || exit 1
 tar -xmzf "$C/root.tar.gz" -C "$OUT/root" || exit 1   # -m: no times (a shared folder refuses them on symlinks)
-cp "$C/files.txt" "$OUT/" && touch "$OUT/root.stamp"
+cp "$C/files.txt" "$OUT/" && echo "$C" > "$OUT/cache.txt" && touch "$OUT/root.stamp"
 echo "gcc.sh: $OUT/root is $C's ($(grep -c . "$OUT/files.txt") files and links)"

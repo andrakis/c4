@@ -244,6 +244,9 @@ FULLCHK=("send:vm send l1 bash --version\\n" "expect:vm1 l1: GNU bash" \
   "send:vm send l1 \"echo 'end program p' >> /tmp/f.f90\"\\n" "sleep:1" \
   "send:vm send l1 \"gfortran -o /tmp/f /tmp/f.f90 && /tmp/f\"\\n" "expect:6186" \
   "send:vm send l1 nmap --version\\n" "expect:vm1 l1: Nmap version" \
+  "send:vm send l1 \"coremark 0x0 0x0 0x66 1\"\\n" "expect:crcfinal" "sleep:1" \
+  "send:vm send l1 \"dfbinfo 2>&1 | head -3\"\\n" "sleep:8" \
+  "send:vm send l1 \"links -version\"\\n" "expect:vm1 l1: Links 2.8" \
   "send:vm send l1 ls /usr/share/games/frontier\\n" "expect:vm1 l1: ls: /usr/share/games/frontier")
 fullchk () {   # E T WHERE: what FULLCHK found in T.txt
   grep -aq 'vm1 l1: GNU bash' $2.txt && ok "$1, $3: bash --version ($(grep -a -m1 'vm1 l1: GNU bash' $2.txt | sed 's/^vm1 l1: //'))" || bad "$1, $3: bash"
@@ -252,6 +255,12 @@ fullchk () {   # E T WHERE: what FULLCHK found in T.txt
   grep -aq 'vm1 l1: 6167' $2.txt && ok "$1, $3: g++ compiles a C++ program (iostream) there, which runs" || bad "$1, $3: g++"
   grep -aqE 'vm1 l1: +6186' $2.txt && ok "$1, $3: gfortran compiles a Fortran program there, which runs" || bad "$1, $3: gfortran"
   grep -aq 'vm1 l1: Nmap version' $2.txt && ok "$1, $3: nmap, a C++ program of the set, runs on its libstdc++ and libgcc_s" || bad "$1, $3: nmap --version"
+  # one iteration: too short for a score ("Errors detected" says so), but its CRCs
+  # are checked: CoreMark's own known ones for the 2K performance run
+  [ "$(grep -a -c -E 'vm1 l1: (seedcrc +: 0xe9f5|\[0\]crclist +: 0xe714|\[0\]crcmatrix +: 0x1fd7|\[0\]crcstate +: 0x8e3a)$' $2.txt)" = 4 ] &&
+    ok "$1, $3: coremark (ours, 1.01) computes CoreMark's known CRCs (list e714, matrix 1fd7, state 8e3a)" || bad "$1, $3: coremark's CRCs ($(grep -a -E 'vm1 l1: .*crc' $2.txt | tr '\n' ' '))"
+  grep -aq 'vm1 l1: .*DirectFB.*1\.7\.7' $2.txt && ok "$1, $3: dfbinfo is DirectFB 1.7.7 (ours)" || bad "$1, $3: dfbinfo ($(grep -a -m1 'vm1 l1: .*DirectFB' $2.txt))"
+  grep -aq 'vm1 l1: Links 2.8' $2.txt && ok "$1, $3: links (rebuilt against DirectFB 1.7.7) starts" || bad "$1, $3: links -version"
   grep -aq 'vm1 l1: ls: /usr/share/games/frontier: No such file' $2.txt && ok "$1, $3: no Frontier (not ours to give)" || bad "$1, $3: Frontier is there"
 }
 b6 () {

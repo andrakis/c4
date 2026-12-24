@@ -109,6 +109,8 @@
 //   @net card 0|1             a network card, up
 //   @net addr IP GATEWAY      its address (0.0.0.0: none yet)
 //   @net index N URL          the repository's INDEX: N packages for this word
+//   @net newer M              source=both: M of them newer than the CD's (the
+//                             ones that come from the repository)
 //   @net ok                   all good; or @net error TEXT, why not (pkg's
 //                             reason: no route, a refused certificate and
 //                             why, a signature that is not good ...)
@@ -1042,6 +1044,7 @@ static int index_file(char *path, int net) {
 // where pkg put the repository's INDEX, checked (net_index)
 static char *NETROOT = "/tmp/c4si-net";
 static char *NETINDEX = "/tmp/c4si-net/var/lib/pkg/index/INDEX.0";
+static int net_all;                    // the repository's packages for this word
 // the source's INDEX (the CD's, the repository's, or both: a package named
 // in both is the newer one, the CD's where they are the same, as pkg takes
 // it): how many stanzas
@@ -1052,6 +1055,7 @@ static int load_index() {
     join(path, src, "pkgs/INDEX");
     if (a_src != SRC_NET && index_file(path, 0) < 0) return 0;
     if (a_src != SRC_CD && index_file(NETINDEX, 1) < 0) return 0;
+    net_all = 0; k = 0; while (k < ni) { if (i_net[k] && i_name[k][0]) ++net_all; ++k; }
     k = 0;
     while (k < ni) {
         if (i_name[k][0]) {
@@ -2207,7 +2211,8 @@ static int probe_source() {
     if (a_src == SRC_BOTH && !boot_disc()) { uprintf("@net error c4pc's boot disc (the CD) is not in a drive: both needs its packages\n"); return 1; }
     if (use_packages() || !bypkg) { uprintf("@net error %s\n", net_why[0] ? net_why : "the packages do not have every component"); return 1; }
     n = 0; k = 0; while (k < ni) { if (i_net[k] && i_name[k][0]) ++n; ++k; }
-    uprintf("@net index %d %s\n", n, a_repo);
+    uprintf("@net index %d %s\n", net_all, a_repo);
+    if (a_src == SRC_BOTH) uprintf("@net newer %d\n", n);
     uprintf("@net ok\n@pkgs 1\n");
     k = 0; while (k < ncomp) { if (!is_yes(c_hidden[k])) uprintf("@comp %s %d %d\n", c_name[k], c_kb[k], c_files[k]); ++k; }
     return 0;

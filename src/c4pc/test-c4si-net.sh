@@ -125,12 +125,12 @@ part () { awk -v a="^==$1\$" -v b="^==$2\$" '$0 ~ b {exit} f {print} $0 ~ a {f =
 for p in "p1 p2" "p2 p3" "p3 p4" "p4 p5" "p5 s" "s a" "a b" "b end"; do part $p > $W/${p%% *}.txt; done
 echo "  ---   the network check (c4si --probe-source)"
 grep -qx "@net card 1" $W/p1.txt && grep -qE "^@net addr 10\.4\.0\.[0-9]+ [0-9.]+$" $W/p1.txt && ok "the card, its address (c4pc-host's: on the LAN, no gateway needed)" || bad "the card: $(grep '^@net' $W/p1.txt | head -2 | tr '\n' '|')"
-grep -qx "@net index 2 $S/newer" $W/p1.txt && grep -qx "@net ok" $W/p1.txt && grep -qE "^@comp vi [0-9]+ " $W/p1.txt \
-  && ok "both, newer/: the INDEX signed and checked, two packages there, the sizes" || bad "both: $(grep '^@net' $W/p1.txt | tr '\n' '|')"
+grep -qx "@net index 2 $S/newer" $W/p1.txt && grep -qx "@net newer 2" $W/p1.txt && grep -qx "@net ok" $W/p1.txt && grep -qE "^@comp vi [0-9]+ " $W/p1.txt \
+  && ok "both, newer/: the INDEX signed and checked, two packages there and both newer than the CD's, the sizes" || bad "both: $(grep '^@net' $W/p1.txt | tr '\n' '|')"
 grep -q "^@net error the repository has no package for the component base" $W/p2.txt && ok "net, newer/: refused, it has no base" || bad "net newer/: $(grep '^@net' $W/p2.txt | tr '\n' '|')"
 grep -qE "^@net error .*its certificate was refused: .+" $W/p3.txt && ok "no CA: the certificate refused, and why ($(grep -m1 -o 'refused: .*' $W/p3.txt | cut -c10-70))" || bad "no CA: $(grep '^@net' $W/p3.txt | tr '\n' '|')"
 grep -qE "^@net error .*its certificate was refused: .+" $W/p4.txt && ok "an expired certificate refused ($(grep -m1 -o 'refused: .*' $W/p4.txt | cut -c10-70))" || bad "expired: $(grep '^@net' $W/p4.txt | tr '\n' '|')"
-grep -qx "@net ok" $W/p5.txt && grep -qE "^@net index [0-9]{2,} $S/full$" $W/p5.txt && ok "net, full/: good ($(grep -o '^@net index [0-9]*' $W/p5.txt | cut -d' ' -f3) packages)" || bad "net full/: $(grep '^@net' $W/p5.txt | tr '\n' '|')"
+grep -qx "@net ok" $W/p5.txt && grep -qE "^@net index [0-9]{2,} $S/full$" $W/p5.txt && ! grep -q "^@net newer" $W/p5.txt && ok "net, full/: good ($(grep -o '^@net index [0-9]*' $W/p5.txt | cut -d' ' -f3) packages)" || bad "net full/: $(grep '^@net' $W/p5.txt | tr '\n' '|')"
 echo "  ---   setup's Packages from"
 grep -qx "source=both" $W/s.txt && grep -qx "repo=$S/newer" $W/s.txt && grep -qx "ca=$CA" $W/s.txt \
   && ok "setup -k: Both checked and kept, the repository alone refused; its answers say source=both" || bad "setup's answers: '$(grep -E '^(source|repo|ca)=' $W/s.txt | tr '\n' ' ')'"

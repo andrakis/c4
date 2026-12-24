@@ -530,9 +530,16 @@ enum {
 // there for nothing; on a 32-bit build (libjs, c4pc) a long long is two
 // words and a helper call an operation, so the default there is the
 // word: files to 2 GB, and a disk's bigger one is 2 GB less a byte.
-// C4IX_WORD8 says the word is 64 bits (b4ke's $(WORD), src/c4ix/BUILD.B4K):
-// then it is on, as the Makefile has it, so that C4IX rebuilding itself on
-// the 64-bit word makes the kernel make made (docs/c4pc-64.md).
+// C4IX_WORD8 says the word is 64 bits (b4ke's $(WORD), src/c4ix/BUILD.B4K;
+// the Makefile's C4IX_CFLAGS): then it is on, as the Makefile has it, so
+// that C4IX rebuilding itself on the 64-bit word makes the kernel make made
+// (docs/c4pc-64.md). C4IX_LFS on the 64-bit word without it is refused:
+// the C4OFF_* macros below would take a c4off for two ints, each 8 bytes.
+#if defined(C4IX_LFS) && !defined(C4IX_WORD8) && defined(__c4_word__)
+#if __c4_word__ == 8
+#error "C4IX_LFS on the 64-bit word needs C4IX_WORD8 too (c4ix.h's C4OFF_*)"
+#endif
+#endif
 #ifdef C4IX_WORD8
 #ifndef C4IX_LFS
 #define C4IX_LFS 1

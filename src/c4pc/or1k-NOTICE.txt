@@ -41,6 +41,16 @@ Licences
   binutils, perl, python, ruby, git, vim, X.Org, SDL, mplayer and others.
   Their sources are the upstream releases of the versions installed (each
   program's --version says which).
+- gcc 4.9.1 (C, C++, Fortran) and binutils 2.24.51.20140817 in the full
+  set are c4's own builds, laid over jor1k-sysroot's, from the commits
+  those came from: openrisc/or1k-gcc b1a601a26d93493aa48adf087f589d1cc069ec37
+  with GMP 6.0.0, MPFR 3.1.2 and MPC 1.0.2, and openrisc/binutils-gdb
+  d2db64e9143227f9b945405ccafc40e33fc5d667, built by c4's
+  src/c4pc/or1k/gcc/build.sh; libgcc, libstdc++, libgomp, libatomic and
+  libgfortran with them. gcc and binutils: GPL version 3 or later; the
+  libraries gcc's programs use, with the GCC Runtime Library Exception;
+  GMP, MPFR and MPC (in cc1): LGPL version 3 or later. Their sources are
+  in https://github.com/andrakis/c4-or1k-sources.
 - Doom's shareware data (usr/share/games/doom/doom1.wad): id Software's
   shareware terms; unmodified copies may be given away. prboom and
   prboom.wad: GPL.

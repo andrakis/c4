@@ -58,6 +58,17 @@
 // DEST (a path from the root) after the manifests, replacing a file there
 // (its mode kept) or made new (0644) in a directory that is there: c4pc's
 // own /etc lines for its Linux guests (src/c4pc/or1k/etc).
+//
+// --tree DIR (any number, before the outputs, after the --adds): every file,
+// symlink and directory under DIR laid over the root, DIR's own layout: a
+// file or symlink there replaces the one at its path, with DIR's mode (a
+// directory there is made if missing, 0755): c4pc's own build of the guests'
+// gcc and binutils (src/c4pc/or1k/gcc).
+//
+// --remove PATH (any number, before the outputs): the file or symlink at PATH
+// (from the root) taken out of the set after the manifests, before the
+// --trees: files of the sysroot that c4pc's own build replaces under other
+// names. A PATH that is not there is an error.
 
 "use strict";
 
@@ -79,11 +90,19 @@ const RECORD_LEN = NAME_LEN + 32; // name[NAME_LEN] + 8 x int32
 let args = process.argv.slice(2);
 let packed = false;
 const adds = [];
+const trees = [];
+const removes = [];
 while (args.length && args[0].startsWith("--")) {
     if (args[0] === "--packed") { packed = true; args = args.slice(1); }
     else if (args[0] === "--add" && args.length > 1 && args[1].includes("=")) {
         const k = args[1].indexOf("=");
         adds.push({ dest: args[1].slice(0, k), src: args[1].slice(k + 1) });
+        args = args.slice(2);
+    } else if (args[0] === "--remove" && args.length > 1) {
+        removes.push(args[1]);
+        args = args.slice(2);
+    } else if (args[0] === "--tree" && args.length > 1) {
+        trees.push(args[1]);
         args = args.slice(2);
     } else { console.error(`mkbootfs: ${args[0]}?`); process.exit(1); }
 }
@@ -217,6 +236,53 @@ for (const { dest, src } of adds) {
     inodes[f].size = data.length;
     console.error(`mkbootfs: ${dest} from ${src}`);
 }
+
+// --tree: newest-first lookup means a replaced name must be replaced in
+// place, not shadowed, or a directory listing would show it twice
+function overlay(dirPath, dir) {
+    let n = 0;
+    for (const name of fs.readdirSync(dirPath).sort()) {
+        const src = path.join(dirPath, name);
+        const st = fs.lstatSync(src);
+        let f = search(dir, name);
+        if (st.isDirectory()) {
+            if (f === -1) f = pushInode({ name: name, mode: S_IFDIR | 0o755, uid: 0, gid: 0, parentid: dir, firstid: -1, nextid: -1, size: 0, data: null });
+            else if ((inodes[f].mode & 0xF000) !== S_IFDIR) { console.error(`mkbootfs: --tree ${src}: not a directory in the set`); process.exit(1); }
+            n += overlay(src, f);
+            continue;
+        }
+        if (f !== -1 && (inodes[f].mode & 0xF000) === S_IFDIR) { console.error(`mkbootfs: --tree ${src}: a directory in the set`); process.exit(1); }
+        if (f === -1) f = pushInode({ name: name, mode: 0, uid: 0, gid: 0, parentid: dir, firstid: -1, nextid: -1, size: 0, data: null });
+        if (st.isSymbolicLink()) {
+            inodes[f].mode = S_IFLNK | S_IRWXUGO;
+            inodes[f].data = Buffer.from(fs.readlinkSync(src), "utf8");
+        } else {
+            inodes[f].mode = S_IFREG | (st.mode & 0o7777);
+            inodes[f].data = fs.readFileSync(src);
+        }
+        inodes[f].size = inodes[f].data.length;
+        n++;
+    }
+    return n;
+}
+// --remove: out of its directory's child list, and no longer anyone's child,
+// so neither a walk of the list nor a scan by parent finds it
+for (const r of removes) {
+    const parts = r.split("/").filter(x => x);
+    let f = 0;
+    for (const p of parts) { f = f === -1 ? -1 : search(f, p); }
+    if (f <= 0 || (inodes[f].mode & 0xF000) === S_IFDIR) { console.error(`mkbootfs: --remove ${r}: no such file in the set`); process.exit(1); }
+    const parent = inodes[f].parentid;
+    if (inodes[parent].firstid === f) inodes[parent].firstid = inodes[f].nextid;
+    else {
+        let c = inodes[parent].firstid;
+        while (inodes[c].nextid !== f) c = inodes[c].nextid;
+        inodes[c].nextid = inodes[f].nextid;
+    }
+    Object.assign(inodes[f], { name: "", parentid: -1, nextid: -1, data: null, size: 0, mode: S_IFREG });
+}
+if (removes.length) console.error(`mkbootfs: removed ${removes.length} files`);
+for (const t of trees) console.error(`mkbootfs: --tree ${t}: ${overlay(t, 0)} files and links`);
 
 const chunks = [];
 let blobLen = 0;

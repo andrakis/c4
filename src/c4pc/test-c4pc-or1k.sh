@@ -19,7 +19,7 @@
 #       not black); keys typed there (vm keys, Machines' INPUT) reach its
 #       shell on tty1. (Its kernel has no framebuffer console: the boot is
 #       on its serial console, which the view shows until fb0 is drawn on)
-#   b6  the full set (packed; vm create's default): bash, python, gcc, no
+#   b6  the full set (packed; vm create's default): bash, python, gcc, g++, gfortran, no
 #       Frontier, from the CD; then /boot/or1k copied to VM 0's
 #       /vm/images/or1k and the same checks with no CD in the PC
 #   b7  /home on its own disk (vm create's /vm/NAME/home.img, virtio-blk):
@@ -235,11 +235,22 @@ FULLCHK=("send:vm send l1 bash --version\\n" "expect:vm1 l1: GNU bash" \
   "send:vm send l1 \"python -c 'print(6*7)'\"\\n" "expect:vm1 l1: 42" \
   "send:vm send l1 \"echo 'int main(){char s[]={103,99,99,45,111,107,10};write(1,s,7);return 0;}' > /tmp/h.c\"\\n" "sleep:1" \
   "send:vm send l1 \"gcc -o /tmp/h /tmp/h.c && /tmp/h\"\\n" "expect:vm1 l1: gcc-ok" \
+  "send:vm send l1 \"echo '#include <iostream>' > /tmp/c.cc\"\\n" "sleep:1" \
+  "send:vm send l1 \"echo 'int main() { std::cout << 7 * 881 << std::endl; return 0; }' >> /tmp/c.cc\"\\n" "sleep:1" \
+  "send:vm send l1 \"g++ -o /tmp/c /tmp/c.cc && /tmp/c\"\\n" "expect:vm1 l1: 6167" \
+  "send:vm send l1 \"echo 'program p' > /tmp/f.f90\"\\n" "sleep:1" \
+  "send:vm send l1 \"echo 'print *, 6 * 1031' >> /tmp/f.f90\"\\n" "sleep:1" \
+  "send:vm send l1 \"echo 'end program p' >> /tmp/f.f90\"\\n" "sleep:1" \
+  "send:vm send l1 \"gfortran -o /tmp/f /tmp/f.f90 && /tmp/f\"\\n" "expect:6186" \
+  "send:vm send l1 nmap --version\\n" "expect:vm1 l1: Nmap version" \
   "send:vm send l1 ls /usr/share/games/frontier\\n" "expect:vm1 l1: ls: /usr/share/games/frontier")
 fullchk () {   # E T WHERE: what FULLCHK found in T.txt
   grep -aq 'vm1 l1: GNU bash' $2.txt && ok "$1, $3: bash --version ($(grep -a -m1 'vm1 l1: GNU bash' $2.txt | sed 's/^vm1 l1: //'))" || bad "$1, $3: bash"
   grep -aq '^vm1 l1: 42' $2.txt && ok "$1, $3: python -c 'print(6*7)' says 42" || bad "$1, $3: python"
   grep -aq 'vm1 l1: gcc-ok' $2.txt && ok "$1, $3: gcc compiles a program there, which runs" || bad "$1, $3: gcc"
+  grep -aq 'vm1 l1: 6167' $2.txt && ok "$1, $3: g++ compiles a C++ program (iostream) there, which runs" || bad "$1, $3: g++"
+  grep -aqE 'vm1 l1: +6186' $2.txt && ok "$1, $3: gfortran compiles a Fortran program there, which runs" || bad "$1, $3: gfortran"
+  grep -aq 'vm1 l1: Nmap version' $2.txt && ok "$1, $3: nmap, a C++ program of the set, runs on its libstdc++ and libgcc_s" || bad "$1, $3: nmap --version"
   grep -aq 'vm1 l1: ls: /usr/share/games/frontier: No such file' $2.txt && ok "$1, $3: no Frontier (not ours to give)" || bad "$1, $3: Frontier is there"
 }
 b6 () {

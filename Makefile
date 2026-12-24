@@ -3546,7 +3546,7 @@ C4OR1K_MODS := mem mmio uart console bootfs virtio virtio9p eth net fpu cpu boot
 # hooks in cpu.c/mem.c/main.c -- without the define those compile to
 # exactly the M12 code, so the default and -mcisc images pay nothing.
 C4OR1K_JIT_MODS := mem mmio uart console bootfs virtio virtio9p eth net fpu jit cpu boot main
-C4OR1K_HDRS := $(C4OR1K_SRC)/cpu.h $(C4OR1K_SRC)/mem.h $(C4OR1K_SRC)/jit.h $(C4OR1K_SRC)/fpu.h
+C4OR1K_HDRS := $(C4OR1K_SRC)/cpu.h $(C4OR1K_SRC)/mem.h $(C4OR1K_SRC)/jit.h $(C4OR1K_SRC)/fpu.h $(C4OR1K_SRC)/or1k_word.h
 # -O (M7): ~4% faster on a real boot workload, byte-for-byte identical
 # output on the full M1-M4 regression suite and a real boot -- a small
 # but real, zero-cost win worth keeping on by default given how many
@@ -3585,7 +3585,7 @@ c4or1k-m1: c4m c4or1k.c4r src/c4or1k/tests/m1_test.bin
 # on the same test program: every register, SR_F/SR_CY/SR_OV, and the
 # RAM window every test result is written into must match exactly.
 # (No process substitution: plain sh, not bash, runs make recipes here.)
-c4or1k-m1-check: c4m c4or1k.c4r c4or1k-jit.c4r c4or1k-native src/c4or1k/tests/m1_test.bin
+c4or1k-m1-check: c4m c4or1k.c4r c4or1k-jit.c4r c4or1k-native c4or1k-native32 src/c4or1k/tests/m1_test.bin
 	./c4m load-c4r.c -- c4or1k.c4r src/c4or1k/tests/m1_test.bin | grep -v '^c4or1k:' | grep -v 'guest instructions/sec' > .c4or1k_m1_c.txt
 	node src/c4or1k/tools/or1k-oracle.js src/c4or1k/tests/m1_test.bin | grep -v '^c4or1k-oracle:' > .c4or1k_m1_js.txt
 	diff .c4or1k_m1_c.txt .c4or1k_m1_js.txt && echo "c4or1k-m1-check: OK (bit-for-bit match against jor1k)"
@@ -3593,6 +3593,8 @@ c4or1k-m1-check: c4m c4or1k.c4r c4or1k-jit.c4r c4or1k-native src/c4or1k/tests/m1
 	diff .c4or1k_m1_c.txt .c4or1k_m1_js.txt && echo "c4or1k-m1-check: OK (bit-for-bit match against jor1k, -jit)"
 	./c4or1k-native src/c4or1k/tests/m1_test.bin | grep -v '^c4or1k:' | grep -v 'guest instructions/sec' > .c4or1k_m1_c.txt
 	diff .c4or1k_m1_c.txt .c4or1k_m1_js.txt && echo "c4or1k-m1-check: OK (bit-for-bit match against jor1k, native)"
+	./c4or1k-native32 src/c4or1k/tests/m1_test.bin | grep -v '^c4or1k:' | grep -v 'guest instructions/sec' > .c4or1k_m1_c.txt
+	diff .c4or1k_m1_c.txt .c4or1k_m1_js.txt && echo "c4or1k-m1-check: OK (bit-for-bit match against jor1k, native32)"
 	rm -f .c4or1k_m1_c.txt .c4or1k_m1_js.txt
 # M2's cross-checked test program: SPRs, SR flags, EXCEPT_SYSCALL/
 # EXCEPT_TRAP/EXCEPT_DTLBMISS delivery, l.rfe.
@@ -3600,7 +3602,7 @@ src/c4or1k/tests/m2_test.bin: src/c4or1k/tests/m2_test.s src/c4or1k/tools/asm.py
 	python3 src/c4or1k/tools/asm.py src/c4or1k/tests/m2_test.s bin > src/c4or1k/tests/m2_test.bin
 c4or1k-m2: c4m c4or1k.c4r src/c4or1k/tests/m2_test.bin
 	./c4m load-c4r.c -- c4or1k.c4r src/c4or1k/tests/m2_test.bin
-c4or1k-m2-check: c4m c4or1k.c4r c4or1k-jit.c4r c4or1k-native src/c4or1k/tests/m2_test.bin
+c4or1k-m2-check: c4m c4or1k.c4r c4or1k-jit.c4r c4or1k-native c4or1k-native32 src/c4or1k/tests/m2_test.bin
 	./c4m load-c4r.c -- c4or1k.c4r src/c4or1k/tests/m2_test.bin | grep -v '^c4or1k:' | grep -v 'guest instructions/sec' > .c4or1k_m2_c.txt
 	node src/c4or1k/tools/or1k-oracle.js src/c4or1k/tests/m2_test.bin | grep -v '^c4or1k-oracle:' > .c4or1k_m2_js.txt
 	diff .c4or1k_m2_c.txt .c4or1k_m2_js.txt && echo "c4or1k-m2-check: OK (bit-for-bit match against jor1k)"
@@ -3608,6 +3610,8 @@ c4or1k-m2-check: c4m c4or1k.c4r c4or1k-jit.c4r c4or1k-native src/c4or1k/tests/m2
 	diff .c4or1k_m2_c.txt .c4or1k_m2_js.txt && echo "c4or1k-m2-check: OK (bit-for-bit match against jor1k, -jit)"
 	./c4or1k-native src/c4or1k/tests/m2_test.bin | grep -v '^c4or1k:' | grep -v 'guest instructions/sec' > .c4or1k_m2_c.txt
 	diff .c4or1k_m2_c.txt .c4or1k_m2_js.txt && echo "c4or1k-m2-check: OK (bit-for-bit match against jor1k, native)"
+	./c4or1k-native32 src/c4or1k/tests/m2_test.bin | grep -v '^c4or1k:' | grep -v 'guest instructions/sec' > .c4or1k_m2_c.txt
+	diff .c4or1k_m2_c.txt .c4or1k_m2_js.txt && echo "c4or1k-m2-check: OK (bit-for-bit match against jor1k, native32)"
 	rm -f .c4or1k_m2_c.txt .c4or1k_m2_js.txt
 # M3: UART + console I/O. tests/m3_echo.s polls LSR and echoes every
 # received byte back out through TXBUF, halting on Ctrl-D (0x04).
@@ -3694,11 +3698,20 @@ c4or1k-boot-jit: c4mp c4or1k-jit.c4r src/c4or1k/images/bootfs.idx src/c4or1k/ima
 # dialect onto the host, exactly c4.c's own `#define int long` trick).
 # No c4m, no c4mp, no JIT: this measures the emulator alone, with the
 # interpretation tax at zero. Same argv contract as the hosted builds.
+# B0: no `#define int long` any more (or1k_word.h), so the same sources
+# build at -m32 too, as c4pc.elf (i486) will run them; -fwrapv because a
+# guest register is a real 32-bit int that must wrap.
+C4OR1K_NATIVE_CFLAGS := -O2 -w -fwrapv -fno-strict-aliasing
 c4or1k-native: $(patsubst %,$(C4OR1K_SRC)/%.c,$(C4OR1K_MODS)) $(C4OR1K_HDRS) $(C4OR1K_SRC)/native.h
-	gcc -O2 -w -include $(C4OR1K_SRC)/native.h \
+	gcc $(C4OR1K_NATIVE_CFLAGS) -include $(C4OR1K_SRC)/native.h \
 		$(patsubst %,$(C4OR1K_SRC)/%.c,$(C4OR1K_MODS)) -o c4or1k-native
+c4or1k-native32: $(patsubst %,$(C4OR1K_SRC)/%.c,$(C4OR1K_MODS)) $(C4OR1K_HDRS) $(C4OR1K_SRC)/native.h
+	gcc -m32 $(C4OR1K_NATIVE_CFLAGS) -include $(C4OR1K_SRC)/native.h \
+		$(patsubst %,$(C4OR1K_SRC)/%.c,$(C4OR1K_MODS)) -o c4or1k-native32
 c4or1k-boot-native: c4or1k-native src/c4or1k/images/bootfs.idx src/c4or1k/images/bootfs.blob
 	./c4or1k-native $(VMLINUX) -b $(N) src/c4or1k/images/bootfs.idx src/c4or1k/images/bootfs.blob
+c4or1k-boot-native32: c4or1k-native32 src/c4or1k/images/bootfs.idx src/c4or1k/images/bootfs.blob
+	./c4or1k-native32 $(VMLINUX) -b $(N) src/c4or1k/images/bootfs.idx src/c4or1k/images/bootfs.blob
 # The extended-filesystem boot -- NATIVE ONLY (see the bootfs-ext rule).
 # The full userland reaches an interactive shell with real bash, perl,
 # man, vi, etc. instead of just busybox. Same emulator, larger backing.

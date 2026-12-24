@@ -31,6 +31,8 @@
 // uses the shift/truncate idiom, because that idiom is silently wrong
 // under c4lc's 64-bit `int`.
 
+#include "or1k_word.h"
+
 enum { NREGS = 32 };
 
 // SPR indices (safecpu.js's SPR_* constants).
@@ -63,10 +65,10 @@ enum {
 
 // Registers, flags, and SPR-backing state -- declared here so main.c's
 // test harness can read them for register-dump output.
-extern int r[NREGS];
-extern int pc, nextpc;
+extern i32 r[NREGS];
+extern i32 pc, nextpc;
 extern int delayedins; // was the instruction about to run reached via a taken branch/jump?
-extern int EA;          // reservation address for l.lwa/l.swa
+extern i32 EA;          // reservation address for l.lwa/l.swa
 
 // SR_* flags, decomposed (SetFlags/GetFlags pack/unpack these to/from
 // a single SPR_SR value exactly as safecpu.js does).
@@ -74,11 +76,11 @@ extern int SR_SM, SR_TEE, SR_IEE, SR_DCE, SR_ICE, SR_DME, SR_IME;
 extern int SR_LEE, SR_CE, SR_F, SR_CY, SR_OV, SR_OVE, SR_DSX, SR_EPH;
 extern int SR_FO, SR_SUMRA, SR_CID;
 
-extern int group0[2048]; // general SPRs (group 0): SR, MMU/cache config, UPR/VR, EEAR/EPCR/ESR
-extern int group1[2048]; // DTLB match (0x200|set) / translate (0x280|set) registers
-extern int group2[2048]; // ITLB match (0x200|set) / translate (0x280|set) registers
-extern int TTMR, TTCR;     // tick timer mode/count (SPR group 10)
-extern int PICMR, PICSR;   // interrupt controller mask/status (SPR group 9)
+extern i32 group0[2048]; // general SPRs (group 0): SR, MMU/cache config, UPR/VR, EEAR/EPCR/ESR
+extern i32 group1[2048]; // DTLB match (0x200|set) / translate (0x280|set) registers
+extern i32 group2[2048]; // ITLB match (0x200|set) / translate (0x280|set) registers
+extern i32 TTMR, TTCR;     // tick timer mode/count (SPR group 10)
+extern i32 PICMR, PICSR;   // interrupt controller mask/status (SPR group 9)
 
 // M8/M9: single-entry same-page translation cache for dtlb_lookup
 // (ported from fastcpu.js's read32tlblookup idea, see
@@ -106,7 +108,7 @@ extern int PICMR, PICSR;   // interrupt controller mask/status (SPR group 9)
 // itlb_cache_* applies to instruction fetch, applied here to data
 // access. dtlb_lookup is now the cold path only, called on an actual
 // miss (new page, new mode, or invalidation).
-extern int dtlb_cache_vpage, dtlb_cache_sm, dtlb_cache_phys, dtlb_cache_rok, dtlb_cache_wok;
+extern i32 dtlb_cache_vpage, dtlb_cache_sm, dtlb_cache_phys, dtlb_cache_rok, dtlb_cache_wok;
 
 // M9: itlb_cache_* is the M8 idea taken one step further for the one
 // path that runs on literally every instruction. M8 still called
@@ -124,15 +126,16 @@ extern int dtlb_cache_vpage, dtlb_cache_sm, dtlb_cache_phys, dtlb_cache_rok, dtl
 // skipping the per-instruction function CALL (not just the tag-check
 // logic inside it) is where the win is -- see docs/c4or1k-design.md's
 // M9 section. -1 (itlb_cache_vpage) means empty.
-extern int itlb_cache_vpage, itlb_cache_sm, itlb_cache_phys, itlb_cache_xok;
+extern i32 itlb_cache_vpage, itlb_cache_sm, itlb_cache_phys, itlb_cache_xok;
 
-int sext(int v, int bits);
+i32 sext(i32 v, int bits);
+u32 uval(i32 v);
 
-void cpu_set_flags(int x);
-int cpu_get_flags();
-int cpu_get_spr(int idx);
-void cpu_set_spr(int idx, int val);
-void cpu_exception(int excepttype, int addr);
+void cpu_set_flags(i32 x);
+i32 cpu_get_flags();
+i32 cpu_get_spr(i32 idx);
+void cpu_set_spr(i32 idx, i32 val);
+void cpu_exception(int excepttype, i32 addr);
 void cpu_check_for_interrupt();
 void cpu_raise_interrupt(int line);
 void cpu_clear_interrupt(int line);
@@ -185,7 +188,7 @@ extern int cpu_dozed;
 // con_poll_and_feed/cpu_tick_check between batches) is unchanged from
 // before batching -- main.c passes 64, matching the cadence that
 // already governed tick/poll timing pre-M9.
-int cpu_run_batch(int halt_pc, int max_batch, int *ran);
+int cpu_run_batch(i32 halt_pc, int max_batch, int *ran);
 
 void cpu_reset();
 void cpu_dump();

@@ -25,9 +25,9 @@ int msize;
 
 void virtio9p_init() {
     int i;
-    fid_inodeid = malloc(MAX_FIDS * 8);
-    fid_type = malloc(MAX_FIDS * 8);
-    fid_uid = malloc(MAX_FIDS * 8);
+    fid_inodeid = malloc(MAX_FIDS * sizeof(int));
+    fid_type = malloc(MAX_FIDS * sizeof(int));
+    fid_uid = malloc(MAX_FIDS * sizeof(int));
     for (i = 0; i < MAX_FIDS; ++i) { fid_inodeid[i] = -1; fid_type[i] = FID_NONE; fid_uid[i] = 0; }
     replybuffer = malloc(MSIZE_MAX * 2);
     replybuffersize = 0;

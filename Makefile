@@ -477,20 +477,34 @@ C4KE_KIT_SRCS := $(foreach p,$(C4KE_KIT),$(firstword $(subst :, ,$(p))))
 # src/c4ix spelled out rather than $(C4IX_SRC): both it and C4IX_MODS
 # are defined further down, and := expands now. The Makefile already
 # carries one bug of exactly this shape (see c4rlink.c's note on $(U0)).
-# The modules and c4ix.h, which is all they include. It carried include/
-# and include/c4ke/ too, 36 headers nothing read, and IX.BAT unpacks the
-# kit onto C4DOS's RAM disk, which holds 64 files: the sources and the
-# objects stopped fitting there at the twelfth object (2026-12-07).
-# `make c4dos-c4ix32` checks the modules against C4IX_MODS.
+# The modules and the headers they include: c4ix.h, and loader.c's
+# include/c4ix_accel.h. It carried include/ and include/c4ke/ too, 36
+# headers nothing read, and IX.BAT unpacks the kit onto C4DOS's RAM disk,
+# which holds 64 files: the sources and the objects stopped fitting there
+# at the twelfth object (2026-12-07). `make c4dos-c4ix32` checks the
+# modules against C4IX_MODS, and the archive's own rule checks that
+# every header they include is in it.
 C4IX_KIT := $(foreach m,boot console va host sl4b task sched vfs sys c4ke loader mmu mmap blk ext2 net init,\
               src/c4ix/$(m).c:src/c4ix/$(m).c) \
-            src/c4ix/c4ix.h:src/c4ix/c4ix.h
+            src/c4ix/c4ix.h:src/c4ix/c4ix.h \
+            src/c4ix/include/c4ix_accel.h:src/c4ix/include/c4ix_accel.h
 C4IX_KIT_SRCS := $(foreach p,$(C4IX_KIT),$(firstword $(subst :, ,$(p))))
 # The kit's list as a file, rewritten only when the list changes, so a
 # changed kit makes a new archive: the files alone said the old one, 53
 # files, was up to date when the headers left (2026-12-07).
 $(shell echo '$(C4IX_KIT)' | cmp -s - .c4ix-kit.lst || echo '$(C4IX_KIT)' > .c4ix-kit.lst)
+# Every header a module includes travels with it: the climb compiles
+# C4IX from this archive alone. loader.c's include/c4ix_accel.h did not
+# (7d2f4937, 2026-12-19), so the shard building loader.c failed every
+# climb from then on -- unseen, because test-climb's mmu.c timeout came
+# first (2026-12-23).
 c4ix-src.tar: $(C4IX_KIT_SRCS) .c4ix-kit.lst
+	@for f in $(C4IX_KIT_SRCS); do \
+	  for h in $$(sed -n 's/^[[:space:]]*#[[:space:]]*include[[:space:]]*"\([^"]*\)".*/\1/p' $$f); do \
+	    case " $(C4IX_KIT_SRCS) " in *" src/c4ix/$$h "*) ;; \
+	      *) echo "c4ix-src.tar: $$f includes $$h, which C4IX_KIT does not carry" >&2; exit 1 ;; esac; \
+	  done; \
+	done
 	$(call c4tar_build,c4ix-src.tar,$(C4IX_KIT))
 
 c4ke-src.tar: $(C4KE_KIT_SRCS)

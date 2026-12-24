@@ -2,7 +2,7 @@
  * ext2.md 1), for C4IX's own filesystem: every ATA disk on the two
  * channels (1F0h and 170h, master and slave) but the store's (store.c),
  * read and written by PIO, LBA28, and LBA48 where the disk is bigger
- * than LBA28 reaches (128 GB). A SATA disk is not spoken to (AHCI).
+ * than LBA28 reaches (128 GB). A SATA disk is ahci.c's.
  *
  * Under a hypervisor a port read is a trip out to it, and an emulated
  * disk does a request's worth of work per DRQ block: a sector, unless

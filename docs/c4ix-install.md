@@ -570,8 +570,9 @@ its partitions again. c4si is its user.
 
 ## Not yet
 
-- SATA (AHCI) disks: C4IX sees IDE ones (pc/ata.c). A VM's disk must be
-  on an IDE controller (VMware's default for some guest types is SCSI).
+- SCSI and NVMe disks: C4IX sees IDE ones (pc/ata.c) and SATA ones (an
+  AHCI controller's, pc/ahci.c). A VM's disk must be on one of those
+  (VMware's default for some guest types is SCSI); its CD drive on IDE.
 - A disk bigger than 2 TB (the MBR's limit), or a UEFI PC.
 - Both systems, 32- and 64-bit, on one disk (plan-installer.md I6,
   deferred).

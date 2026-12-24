@@ -1,0 +1,297 @@
+/* ahci.c -- the PC's SATA disks as block devices (dev.c BLK_*), beside
+ * ata.c's IDE ones (~/gate/plans/plan-fastdisk.md D2): an AHCI controller
+ * (PCI class 1.6, interface 1), the default disk controller of new
+ * VirtualBox and VMware VMs and of QEMU's q35, where c4pc found no disk
+ * before. Every port with an ATA disk on it (its signature 101h), read and
+ * written by READ/WRITE DMA (EXT), FLUSH CACHE (EXT) on flush; an ATAPI
+ * drive (a CD) on one is not spoken to (cdrom.c's are IDE's).
+ *
+ * As e1000.c: the controller's registers at BAR5 (below 4 GB, which c4pc
+ * maps to itself), no interrupt, polled. A port has one command slot in
+ * use, its list, received-FIS area and command table in memory of its
+ * own, and a buffer of 128 KB (BLK_MAX_RUN) the controller moves sectors
+ * to and from: a caller's buffer may be anywhere and of any alignment, and
+ * a copy is cheap beside a command's trip out to the hypervisor.
+ *
+ * start/poll as ata.c's: a command started and left to the controller
+ * while the processor goes back to its machines (dev.c's queue, one at a
+ * time); a failed one is done again by rw once the port is restarted. */
+#include "../c4pc.h"
+#include "../clib.h"
+
+static inline void outl(u32 p, u32 v) { __asm__ volatile("outl %0,%w1" : : "a"(v), "Nd"(p)); }
+static inline u32 inl(u32 p) { u32 v; __asm__ volatile("inl %w1,%0" : "=a"(v) : "Nd"(p)); return v; }
+static u32 pci_rd(u32 bus, u32 dev, u32 fn, u32 off) {
+  outl(0xCF8, 0x80000000u | bus << 16 | dev << 11 | fn << 8 | (off & 0xfc));
+  return inl(0xCFC);
+}
+static void pci_wr(u32 bus, u32 dev, u32 fn, u32 off, u32 v) {
+  outl(0xCF8, 0x80000000u | bus << 16 | dev << 11 | fn << 8 | (off & 0xfc));
+  outl(0xCFC, v);
+}
+
+/* the controller's registers, and a port's (at 100h + 80h each) */
+enum { CAP = 0x00, GHC = 0x04, HIS = 0x08, PI = 0x0C, CAP2 = 0x24, BOHC = 0x28 };
+enum { PCLB = 0x00, PCLBU = 0x04, PFB = 0x08, PFBU = 0x0C, PIS = 0x10, PIE = 0x14, PCMD = 0x18,
+       PTFD = 0x20, PSIG = 0x24, PSSTS = 0x28, PSCTL = 0x2C, PSERR = 0x30, PCI_ = 0x38 };
+enum { CMD_ST = 1, CMD_SUD = 2, CMD_FRE = 1 << 4, CMD_FR = 1 << 14, CMD_CR = 1 << 15 };
+/* a task file error; and the errors that stop a port (host bus fatal and data, interface
+ * fatal and non-fatal, overflow, an unknown FIS) */
+enum { IS_TFES = 1u << 30, IS_ERRS = 0x3d000010u };
+#define AHCI_BUF 131072u                                     /* BLK_MAX_RUN's 256 sectors */
+
+static volatile u8 *R;                                       /* the controller's registers */
+static u32 cap;
+#define HR(o) (*(volatile u32 *)(R + (o)))
+
+typedef struct sata {
+  blkdev b;
+  volatile u8 *p;                                            /* its port's registers */
+  int port, lba48, busy, write;
+  u32 *clist;                                                /* 32 headers of 32 bytes: slot 0's ours */
+  u8 *fis, *tab, *buf;                                       /* received FISes, the command table, the buffer */
+  u8 *dst; u32 lba, n, polls; i64 t0;                        /* the command started (start, poll) */
+} sata;
+#define PR(d, o) (*(volatile u32 *)((d)->p + (o)))
+
+/* memory the controller reads and writes: N bytes at an address that is a
+ * multiple of ALIGN, below 4 GB (xmalloc's are, and zeroed); 0 if not */
+static u8 *dma_mem(u32 n, u32 align) {
+  u8 *raw = xmalloc(n + align);
+  uintptr_t a = ((uintptr_t)raw + align - 1) & ~(uintptr_t)(align - 1);
+  return (uint64_t)a + n > 0xFFFFFFFFull ? 0 : (u8 *)a;
+}
+static void io_pause(void) { for (int i = 0; i < 64; i++) __asm__ volatile("pause"); }
+/* until (REG & MASK) == WANT, MS at most: 0, or -1 */
+static int until(volatile u32 *reg, u32 mask, u32 want, i64 ms) {
+  i64 t0 = plat_now_ms();
+  for (u32 k = 1;; k++) {
+    if ((*reg & mask) == want) return 0;
+    if (!(k & 63) && plat_now_ms() - t0 > ms) return -1;
+    io_pause();
+  }
+}
+
+/* the port stopped (its command list and FIS receive), and started again
+ * on our memory, its errors cleared; a drive still busy after an error
+ * reset (COMRESET). 0, or -1 if it does not come back */
+static int port_stop(sata *d) {
+  PR(d, PCMD) &= ~(u32)CMD_ST;
+  if (until(&PR(d, PCMD), CMD_CR, 0, 500)) return -1;
+  PR(d, PCMD) &= ~(u32)CMD_FRE;
+  return until(&PR(d, PCMD), CMD_FR, 0, 500);
+}
+static int port_start(sata *d) {
+  if (port_stop(d)) return -1;
+  PR(d, PCLB) = (u32)(uintptr_t)d->clist; PR(d, PCLBU) = 0;
+  PR(d, PFB) = (u32)(uintptr_t)d->fis; PR(d, PFBU) = 0;
+  PR(d, PSERR) = 0xFFFFFFFFu; PR(d, PIS) = 0xFFFFFFFFu; PR(d, PIE) = 0;
+  PR(d, PCMD) |= CMD_FRE | ((cap & (1u << 27)) ? CMD_SUD : 0);   /* spun up, where it staggers */
+  if (until(&PR(d, PTFD), 0x88, 0, 1000)) {                  /* BSY or DRQ still: reset the link */
+    PR(d, PSCTL) = (PR(d, PSCTL) & ~0xFu) | 1;
+    i64 t0 = plat_now_ms(); while (plat_now_ms() - t0 < 2) io_pause();
+    PR(d, PSCTL) &= ~0xFu;
+    if (until(&PR(d, PSSTS), 0xF, 3, 1000)) return -1;
+    PR(d, PSERR) = 0xFFFFFFFFu;
+    if (until(&PR(d, PTFD), 0x88, 0, 5000)) return -1;
+  }
+  PR(d, PCMD) |= CMD_ST;
+  return 0;
+}
+
+/* slot 0's command: CMD (an ATA command) at LBA, N sectors (0: none), to or
+ * from the port's buffer; issued, not waited for */
+static void issue(sata *d, u8 cmd, int write, u32 lba, u32 n, u32 bytes) {
+  u8 *f = d->tab;                                            /* the command FIS: a host to device register FIS */
+  for (int i = 0; i < 64; i++) f[i] = 0;
+  f[0] = 0x27; f[1] = 0x80; f[2] = cmd;
+  f[4] = (u8)lba; f[5] = (u8)(lba >> 8); f[6] = (u8)(lba >> 16);
+  if (n) f[7] = d->lba48 ? 0x40 : (u8)(0x40 | ((lba >> 24) & 15));   /* LBA mode (IDENTIFY, FLUSH: 0) */
+  f[8] = d->lba48 ? (u8)(lba >> 24) : 0;
+  f[12] = (u8)n; f[13] = d->lba48 ? (u8)(n >> 8) : 0;
+  u32 *prd = (u32 *)(d->tab + 0x80);
+  prd[0] = (u32)(uintptr_t)d->buf; prd[1] = 0; prd[2] = 0;
+  prd[3] = bytes ? bytes - 1 : 0;                            /* its bytes less one (even bytes, so odd) */
+  d->clist[0] = 5 | (write ? 1u << 6 : 0) | (bytes ? 1u << 16 : 0);   /* 5 words of FIS, a PRD entry */
+  d->clist[1] = 0;
+  d->clist[2] = (u32)(uintptr_t)d->tab; d->clist[3] = 0;
+  __asm__ volatile("" ::: "memory");
+  PR(d, PIS) = 0xFFFFFFFFu;
+  PR(d, PCI_) = 1;
+}
+/* the command issued looked at (WAIT: until it ends): 0 while it runs, 1
+ * done, -1 failed (or 10 s gone) */
+static int look(sata *d, int wait) {
+  for (;;) {
+    u32 is = PR(d, PIS);
+    if (is & (IS_TFES | IS_ERRS)) return -1;
+    if (!(PR(d, PCI_) & 1)) return (PR(d, PTFD) & 0x21) ? -1 : 1;   /* ERR, DF */
+    if (!(++d->polls & 63) && plat_now_ms() - d->t0 > 10000) return -1;
+    if (!wait) return 0;
+    io_pause();
+  }
+}
+/* one command, waited for: 0, or -1 (the port restarted) */
+static int run(sata *d, u8 cmd, int write, u32 lba, u32 n, u32 bytes) {
+  d->t0 = plat_now_ms();
+  issue(d, cmd, write, lba, n, bytes);
+  if (look(d, 1) == 1) return 0;
+  port_start(d);
+  return -1;
+}
+static u8 rw_cmd(sata *d, int write) {
+  return d->lba48 ? (write ? 0x35 : 0x25) : (write ? 0xCA : 0xC8);   /* WRITE / READ DMA (EXT) */
+}
+
+extern unsigned long long ata_io_rd, ata_io_wr;              /* ata.c: HOST's io, every disk's */
+static void counted(blkdev *b, int write, u32 n) {
+  unsigned long long by = (unsigned long long)n * 512;
+  if (write) { b->io_wr += by; ata_io_wr += by; } else { b->io_rd += by; ata_io_rd += by; }
+}
+static int rw(blkdev *b, int write, u32 lba, u32 n, u8 *buf) {
+  sata *d = (sata *)b;
+  if (d->busy) return -1;
+  while (n) {
+    u32 k = n > AHCI_BUF / 512 ? AHCI_BUF / 512 : n;
+    if (!d->lba48 && k > 255) k = 255;                       /* LBA28's count: 0 is 256, kept clear of */
+    int r = -1;
+    for (int tries = 0; tries < 2 && r; tries++) {
+      if (write) memcpy(d->buf, buf, k * 512);
+      r = run(d, rw_cmd(d, write), write, lba, k, k * 512);
+    }
+    if (r) return -1;
+    if (!write) memcpy(buf, d->buf, k * 512);
+    counted(b, write, k);
+    lba += k; n -= k; buf += k * 512;
+  }
+  return 0;
+}
+/* dev.c's queue runs one command at a time, on every device: the one
+ * started is the one poll looks at, whichever device it is asked of */
+static sata *running;
+static int start(blkdev *b, int write, u32 lba, u32 n, u8 *buf) {
+  sata *d = (sata *)b;
+  if (running || d->busy || !n || n > AHCI_BUF / 512 || (!d->lba48 && n > 255)) return -1;
+  if (write) memcpy(d->buf, buf, n * 512);
+  d->busy = 1; d->write = write; d->dst = buf; d->lba = lba; d->n = n; d->t0 = plat_now_ms();
+  issue(d, rw_cmd(d, write), write, lba, n, n * 512);
+  running = d;
+  return 0;
+}
+static int poll(blkdev *b, int block) {
+  sata *d = running;
+  (void)b;
+  if (!d) return -1;
+  int r = look(d, block);
+  if (!r) return 0;
+  d->busy = 0; running = 0;
+  if (r < 0) {
+    port_start(d);
+    return rw(&d->b, d->write, d->lba, d->n, d->write ? d->buf : d->dst) ? -1 : 1;
+  }
+  if (!d->write) memcpy(d->dst, d->buf, d->n * 512);
+  counted(&d->b, d->write, d->n);
+  return 1;
+}
+static int flush(blkdev *b) {
+  sata *d = (sata *)b;
+  if (d->busy) return -1;
+  return run(d, d->lba48 ? 0xEA : 0xE7, 0, 0, 0, 0);         /* FLUSH CACHE (EXT) */
+}
+
+/* port PORT's drive: a block device if it is an ATA disk, else 0 */
+static sata *port_disk(int port) {
+  volatile u8 *p = R + 0x100 + 0x80 * port;
+  u32 ssts = *(volatile u32 *)(p + PSSTS);
+  if ((ssts & 0xF) != 3) return 0;                           /* no device, or no link */
+  sata *d = xmalloc(sizeof *d);
+  d->p = p; d->port = port;
+  d->clist = (u32 *)dma_mem(1024, 1024);
+  d->fis = dma_mem(256, 256);
+  d->tab = dma_mem(256, 128);
+  d->buf = dma_mem(AHCI_BUF, 4096);
+  if (!d->clist || !d->fis || !d->tab || !d->buf || port_start(d)) goto none;
+  if (PR(d, PSIG) != 0x00000101u) goto none;                 /* ATAPI (EB140101h), a port multiplier... */
+  /* IDENTIFY DEVICE: 512 bytes in, by PIO, into the buffer */
+  d->lba48 = 0;
+  if (run(d, 0xEC, 0, 0, 0, 512)) goto none;
+  u16 *id = (u16 *)d->buf;
+  u32 s28 = (u32)id[60] | (u32)id[61] << 16;
+  uint64_t s48 = (uint64_t)id[100] | (uint64_t)id[101] << 16 | (uint64_t)id[102] << 32;
+  d->lba48 = (id[83] & (1u << 10)) && s48 >= s28;
+  uint64_t s = d->lba48 ? s48 : s28;
+  d->b.sectors = s > 0xFFFFFFFFull ? 0xFFFFFFFFu : (u32)s;    /* 2 TB at most */
+  if (!d->b.sectors) goto none;
+  char *w = d->b.what; int k = 0;
+  const char *pos = "SATA port ";
+  while (*pos) w[k++] = *pos++;
+  if (port >= 10) w[k++] = (char)('0' + port / 10);
+  w[k++] = (char)('0' + port % 10); w[k++] = ','; w[k++] = ' ';
+  for (int i = 0; i < 20 && k < 46; i++) {                   /* the model, its words byte-swapped */
+    char a = (char)(id[27 + i] >> 8), c = (char)id[27 + i];
+    if (a != ' ' || (k && w[k - 1] != ' ')) w[k++] = a;
+    if (k < 46 && (c != ' ' || w[k - 1] != ' ')) w[k++] = c;
+  }
+  while (k && w[k - 1] == ' ') k--;
+  w[k] = 0;
+  d->b.rw = rw; d->b.flush = flush; d->b.start = start; d->b.poll = poll; d->b.ctx = d;
+  return d;
+none:
+  port_stop(d);
+  return 0;                                                  /* its memory kept: a few KB, once */
+}
+
+/* the first AHCI controller's ATA disks, as block devices into blks[*n]
+ * on, at most max; how many. SAY: what is found, for the console */
+int ahci_find(blkdev **blks, int *n, int max, void (*say)(const char *)) {
+  u32 bus, dev, fn = 0, found = 0;
+  for (bus = 0; bus < 8 && !found; bus++)
+    for (dev = 0; dev < 32 && !found; dev++)
+      for (fn = 0; fn < 8; fn++) {
+        u32 id = pci_rd(bus, dev, fn, 0);
+        if ((id & 0xffff) == 0xffff) { if (fn == 0) break; continue; }
+        if ((pci_rd(bus, dev, fn, 8) >> 8) == 0x010601) { found = id; break; }
+        if (fn == 0 && !(pci_rd(bus, dev, 0, 0x0C) & 0x800000)) break;   /* one function */
+      }
+  if (!found) return 0;
+  bus--; dev--;
+  u32 bar = pci_rd(bus, dev, fn, 0x24);
+  if ((bar & 1) || ((bar & 6) == 4 && pci_rd(bus, dev, fn, 0x28)) || !(bar & ~0xfu)) {
+    if (say) say("c4pc: an AHCI controller, its registers not memory below 4 GB: its disks not used\n");
+    return 0;
+  }
+  R = (volatile u8 *)(uintptr_t)(bar & ~0xfu);
+  pci_wr(bus, dev, fn, 4, pci_rd(bus, dev, fn, 4) | 6);     /* memory space, bus master */
+  HR(GHC) |= 1u << 31;                                       /* AHCI mode */
+  cap = HR(CAP);
+  /* the firmware's hold given up, where it says it has one (BIOS/OS handoff) */
+  if (HR(CAP2) & 1) {
+    HR(BOHC) |= 2;
+    if (!until((volatile u32 *)(R + BOHC), 1, 0, 25) && (HR(BOHC) & 0x10)) until((volatile u32 *)(R + BOHC), 0x10, 0, 2000);
+  }
+  HR(GHC) &= ~2u;                                            /* no interrupts: polled */
+  u32 pi = HR(PI);
+  int got = 0;
+  for (int port = 0; port < 32 && *n < max; port++) {
+    if (!(pi & (1u << port))) continue;
+    sata *d = port_disk(port);
+    if (!d) continue;
+    blks[(*n)++] = &d->b;
+    got++;
+  }
+  HR(HIS) = 0xFFFFFFFFu;
+  if (say) {
+    static const char hx[] = "0123456789abcdef";
+    char t[96]; int k = 0;
+    const char *s = "c4pc: an AHCI controller, ";
+    while (*s) t[k++] = *s++;
+    for (int i = 3; i >= 0; i--) t[k++] = hx[(found >> (4 * i)) & 15];
+    t[k++] = ':';
+    for (int i = 7; i >= 4; i--) t[k++] = hx[(found >> (4 * i)) & 15];
+    s = got ? ", its disks by DMA\n" : ", no disk on it\n";
+    while (*s) t[k++] = *s++;
+    t[k] = 0;
+    say(t);
+  }
+  return got;
+}

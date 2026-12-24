@@ -1213,13 +1213,15 @@ void pc_main(u32 magic, struct mb_info *mb) {
       con_puts("c4pc: drive "); con_dec(nd - 1); con_puts(": VMware's, its shared folders (hgfs/) and clipboard\n");
     }
   }
-  /* the IDE disks but the store's, as block devices (ata.c), for C4IX's
-   * own filesystem (docs/c4ix-ext2.md) */
+  /* the IDE disks but the store's, as block devices (ata.c), then the
+   * SATA ones (ahci.c), for C4IX's own filesystem (docs/c4ix-ext2.md) */
   static blkdev *blks[8]; int nblk = 0;
   {
     extern int ata_find(blkdev **, int *, int, u32, int);
+    extern int ahci_find(blkdev **, int *, int, void (*)(const char *));
     extern u32 store_io; extern int store_slave;
     ata_find(blks, &nblk, 8, store_io, store_slave);
+    ahci_find(blks, &nblk, 8, con_puts);
     for (int i = 0; i < nblk; i++) {
       con_puts("c4pc: block device "); con_dec(i); con_puts(": "); con_puts(blks[i]->what);
       con_puts(", "); con_dec(blks[i]->sectors / 2048); con_puts(" MB\n");

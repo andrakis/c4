@@ -103,10 +103,10 @@ def tree(disk, modes=None):
             # (an entry whose file this disk has not -- the 64-bit disk's
             # wide splash -- is nothing C4IX could read there)
             t[path] = ('file', os.path.join(disk, val or name))
-    # the minimal root archive (ARCHIVES), and the whole tree init --dev
-    # boots with (DEV_ARCHIVES, plan-minroot): its members are the same
-    # files and the rest, the sources and /build the src, devel and build
-    # packages are cut from
+    # the minimal root archive (ARCHIVES), and what init --dev boots with
+    # besides (DEV_ARCHIVES, plan-minroot, plan-devarch): c4ix-dev.tar,
+    # /build, which the build package is cut from (the src and devel
+    # packages are the disk's usr/, above, and the root archive's)
     for a in v.get('ARCHIVES', []) + v.get('DEV_ARCHIVES', []):
         ap = os.path.join(disk, a)
         if os.path.isfile(ap):

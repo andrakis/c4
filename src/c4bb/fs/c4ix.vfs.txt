@@ -49,10 +49,13 @@ BUSYBOX_MMU = ar ash awk basename cmp comm cut diff dirname egrep env expr fgrep
 # build-images.sh. The rest -- the repo's sources and docs under /usr,
 # and /build -- is in packages (src, build: docs/c4ix-packages.md).
 ARCHIVES = c4ix-root.tgz
-# init --dev (vfsload -d): this instead, the whole tree -- the minimal
-# archive and the repo's sources, docs and /build -- for a build inside
-# C4IX that starts up to date (the tests that rebuild C4IX)
-DEV_ARCHIVES = c4ix-dev.tgz
+# init --dev (vfsload -d): these instead, the whole tree, for a build
+# inside C4IX that starts up to date (the tests that rebuild C4IX): the
+# minimal archive, then c4ix-dev.tar, what the disk's lazy usr/ below has
+# not -- /build (on c4pc's 64-bit disk, which has no usr/, /usr). A plain
+# tar: persist reads each of its files from its span of it, where it is,
+# and unpacks nothing (plan-devarch)
+DEV_ARCHIVES = c4ix-root.tgz c4ix-dev.tar
 
 /: root
 	bin/:

@@ -559,9 +559,8 @@ static const uint16_t suites[] = {
 // BearSSL's C for this word size (tlsaccel.c, TLSA_C_*): at 32 bits the
 // 15-bit integer and curve code (no 64-bit products, which c4lc makes from
 // 16-bit limbs), at 64 bits the 31-bit code (one product an instruction)
-static void pick(struct tls *t) {
-    br_ssl_engine_context *e = &t->cc.eng;
-    br_x509_minimal_context *m = &t->x.mini;
+static void pick(br_ssl_client_context *cc, br_x509_minimal_context *m) {
+    br_ssl_engine_context *e = &cc->eng;
     static const br_hash_class *hashes[] = {
         &br_sha224_vtable, &br_sha256_vtable, &br_sha384_vtable, &br_sha512_vtable
     };
@@ -584,7 +583,7 @@ static void pick(struct tls *t) {
     br_ssl_engine_set_ec(e, &tlsa_ec);
     br_ssl_engine_set_rsavrfy(e, &tlsa_rsa_vrfy);
     br_ssl_engine_set_ecdsa(e, &tlsa_ecdsa_vrfy);
-    br_ssl_client_set_rsapub(&t->cc, &TLSA_C_RSA_PUBLIC);
+    br_ssl_client_set_rsapub(cc, &TLSA_C_RSA_PUBLIC);
     br_x509_minimal_set_rsa(m, br_ssl_engine_get_rsavrfy(e));
     br_x509_minimal_set_ecdsa(m, br_ssl_engine_get_ec(e), br_ssl_engine_get_ecdsa(e));
 }
@@ -674,56 +673,69 @@ static int random_source(void) {
     return randomness;
 }
 
-int tls_connect_socket(struct tls *t, int fd, const char *servername) {
-    struct tls_config *c = t->cfg;
+// A client context as libtls makes one, for tls_connect_socket and for a
+// program that runs the engine itself (tls_c4_client_setup): TLS 1.2,
+// libtls's suites and primitives, X (zeroed or after tls_c4_x509_free)
+// checking the chain against C's roots, the machine's date, the I/O
+// buffer BUF, and the entropy. C's roots are loaded already. 0, or -1 with ERR set
+static int client_setup(br_ssl_client_context *cc, struct xw *x, struct tls_config *c, int flags,
+                        unsigned char *buf, size_t len, char *err) {
     unsigned char seed[32];
     struct timespec ts;
-    int i, rs;
+    int rs = random_source();
 
-    if (!c) { seterr(t->err, "tls_connect: not configured", 0); return -1; }
-    if (!servername || strlen(servername) >= NAMELEN) { seterr(t->err, "tls_connect: no server name", 0); return -1; }
-    rs = random_source();
-    if (rs == 3) { seterr(t->err, "tls: no source of random numbers on this machine", 0); return -1; }
+    if (rs == 3) { seterr(err, "tls: no source of random numbers on this machine", 0); return -1; }
     if (rs == 2 && !warned_weak) {
         warned_weak = 1;
         fprintf(stderr, "tls: random numbers from a weak source (/proc/random)\n");
     }
     if (getrandom(seed, sizeof seed, 0) != (ssize_t)sizeof seed) {
-        seterr(t->err, "tls: getrandom failed", 0);
+        seterr(err, "tls: getrandom failed", 0);
         return -1;
     }
+
+    br_ssl_client_zero(cc);
+    br_ssl_engine_set_versions(&cc->eng, BR_TLS12, BR_TLS12);
+    br_ssl_engine_set_suites(&cc->eng, suites, sizeof suites / sizeof suites[0]);
+    br_x509_minimal_init(&x->mini, &br_sha256_vtable, c->ta, c->nta);
+    x->vtable = &xw_vtable;
+    x->cfg = c;
+    x->nocert = c->noverifycert || (flags & TLS_C4_NOVERIFYCERT);
+    x->noname = c->noverifyname || (flags & TLS_C4_NOVERIFYNAME);
+    x->notime = c->noverifytime || (flags & TLS_C4_NOVERIFYTIME);
+    x->why = 0;
+    pick(cc, &x->mini);
+    br_ssl_engine_set_x509(&cc->eng, &x->vtable);
+
+    // the date
+    x->nodate = 1;
+    if (clock_gettime(CLOCK_REALTIME, &ts) == 0 && (unsigned long)ts.tv_sec >= TLS_DATE_FLOOR) {
+        unsigned long s = (unsigned long)ts.tv_sec;
+        x->nodate = 0;
+        x->days = (uint32_t)(s / 86400) + UNIX_EPOCH_DAYS;
+        x->secs = (uint32_t)(s % 86400);
+    }
+    br_x509_minimal_set_time_callback(&x->mini, x, xw_time);
+
+    br_ssl_engine_set_buffer(&cc->eng, buf, len, 1);
+    br_ssl_engine_inject_entropy(&cc->eng, seed, sizeof seed);
+    memset(seed, 0, sizeof seed);
+    return 0;
+}
+
+int tls_connect_socket(struct tls *t, int fd, const char *servername) {
+    struct tls_config *c = t->cfg;
+    int i;
+
+    if (!c) { seterr(t->err, "tls_connect: not configured", 0); return -1; }
+    if (!servername || strlen(servername) >= NAMELEN) { seterr(t->err, "tls_connect: no server name", 0); return -1; }
+    if (client_setup(&t->cc, &t->x, c, 0, t->iobuf, sizeof t->iobuf, t->err) < 0) return -1;
 
     t->fd = fd;
     strcpy(t->name, servername);
     t->err[0] = 0;
     t->refusal = 0;
     t->resumed = t->offered = 0;
-
-    br_ssl_client_zero(&t->cc);
-    br_ssl_engine_set_versions(&t->cc.eng, BR_TLS12, BR_TLS12);
-    br_ssl_engine_set_suites(&t->cc.eng, suites, sizeof suites / sizeof suites[0]);
-    br_x509_minimal_init(&t->x.mini, &br_sha256_vtable, c->ta, c->nta);
-    t->x.vtable = &xw_vtable;
-    t->x.cfg = c;
-    t->x.nocert = c->noverifycert;
-    t->x.noname = c->noverifyname;
-    t->x.notime = c->noverifytime;
-    pick(t);
-    br_ssl_engine_set_x509(&t->cc.eng, &t->x.vtable);
-
-    // the date
-    t->x.nodate = 1;
-    if (clock_gettime(CLOCK_REALTIME, &ts) == 0 && (unsigned long)ts.tv_sec >= TLS_DATE_FLOOR) {
-        unsigned long s = (unsigned long)ts.tv_sec;
-        t->x.nodate = 0;
-        t->x.days = (uint32_t)(s / 86400) + UNIX_EPOCH_DAYS;
-        t->x.secs = (uint32_t)(s % 86400);
-    }
-    br_x509_minimal_set_time_callback(&t->x.mini, &t->x, xw_time);
-
-    br_ssl_engine_set_buffer(&t->cc.eng, t->iobuf, sizeof t->iobuf, 1);
-    br_ssl_engine_inject_entropy(&t->cc.eng, seed, sizeof seed);
-    memset(seed, 0, sizeof seed);
 
     // a session to resume
     for (i = 0; i < NSESSION; i++)
@@ -780,9 +792,9 @@ int tls_connect(struct tls *t, const char *host, const char *port) {
 
 // ----------------------------------------------------------- the engine
 
-static const char *x509_refusal(struct tls *t, int err) {
+static const char *x509_refusal(struct xw *x, int err) {
     switch (err) {
-    case BR_ERR_X509_EXPIRED: return t->x.why ? t->x.why : "expired";
+    case BR_ERR_X509_EXPIRED: return x->why ? x->why : "expired";
     case BR_ERR_X509_TIME_UNKNOWN: return "no-date";
     case BR_ERR_X509_BAD_SERVER_NAME: return "wrong-host";
     case BR_ERR_X509_NOT_TRUSTED: return "unknown-issuer";
@@ -791,12 +803,35 @@ static const char *x509_refusal(struct tls *t, int err) {
     return "bad-certificate";
 }
 
+// ---------------------------- for a program that runs the engine itself
+
+size_t tls_c4_x509_size(void) { return sizeof(struct xw); }
+
+int tls_c4_client_setup(br_ssl_client_context *cc, struct tls_c4_x509 *x, struct tls_config *c,
+                        int flags, unsigned char *buf, size_t len) {
+    if (load_anchors(c) < 0) return -1;
+    return client_setup(cc, (struct xw *)(void *)x, c, flags, buf, len, c->err);
+}
+
+void tls_c4_client_started(br_ssl_client_context *cc) { x25519_first(&cc->eng); }
+
+const char *tls_c4_refusal(struct tls_c4_x509 *x, int err) {
+    if (err < BR_ERR_X509_OK || err >= BR_ERR_X509_OK + 32) return 0;
+    return x509_refusal((struct xw *)(void *)x, err);
+}
+
+void tls_c4_x509_free(struct tls_c4_x509 *x) {
+    struct xw *w = (struct xw *)(void *)x;
+    free(w->cert.p);
+    memset(&w->cert, 0, sizeof w->cert);
+}
+
 static void engine_error(struct tls *t) {
     int err = br_ssl_engine_last_error(&t->cc.eng);
     const char *what = 0;
 
     if (err >= BR_ERR_X509_OK && err < BR_ERR_X509_OK + 32) {
-        t->refusal = x509_refusal(t, err);
+        t->refusal = x509_refusal(&t->x, err);
         if (strcmp(t->refusal, "no-date") == 0)
             snprintf(t->err, ERRLEN, "%s: no date on this machine: can't check the certificate's dates", t->name);
         else

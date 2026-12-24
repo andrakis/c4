@@ -28,12 +28,22 @@
 //   - a desktop boot whose root archive is damaged has no desktop, and
 //     says the archive could not be read
 //   - a desktop boot that does not fit has no desktop, and says it ran out of memory
+//   - init --dev: /build (c4ix-dev.tar) is read where it is on the disk,
+//     nothing of it unpacked into RAM, and b4ke finds it as up to date as
+//     the whole tree unpacked into RAM (plan-devarch)
+//
+// The tree these boots read is the whole one, /build too, as the root
+// archive: the disk's c4ix-root.tgz and c4ix-dev.tar made into one
+// gzipped tar here, which stands in for the disk's c4ix-root.tgz (WHOLE),
+// so that the heap with it in RAM and without it can be told apart. (Until
+// 2026-12-24 init --dev inflated it so, as c4ix-dev.tgz.)
 //
 //   node libjs/tests/test-lazy-root.mjs
 
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { gunzipSync, crc32 } from 'node:zlib';
+import { gunzipSync, gzipSync, crc32 } from 'node:zlib';
+import { createHash } from 'node:crypto';
 import { createMachine, boot } from '../boot.js';
 import { STOP } from '../c4m.js';
 import { GuiDevice } from '../gui-device.js';
@@ -48,23 +58,36 @@ const check = (cond, what, extra = '') => {
   if (!cond) fail = 1;
   return cond;
 };
-if (!existsSync(join(DISK, 'c4ix-dev.tgz')) || !existsSync(join(DISK, 'index.json'))) {
-  console.log('test-lazy-root: SKIPPED, no c4ix-dev.tgz (make c4bb-images builds it)');
+if (!existsSync(join(DISK, 'c4ix-dev.tar')) || !existsSync(join(DISK, 'index.json'))) {
+  console.log('test-lazy-root: SKIPPED, no c4ix-dev.tar (make c4bb-images builds it)');
   process.exit(0);
 }
 
 // the archive's files, as the machine should read them
-const tar = gunzipSync(readFileSync(join(DISK, 'c4ix-dev.tgz')));
-const want = new Map();
-for (let pos = 0; pos + 512 <= tar.length && tar[pos]; ) {
-  const h = tar.subarray(pos, pos + 512), str = (a, n) => h.subarray(a, a + n).toString('latin1').replace(/\0.*$/s, '');
-  const name = (h[345] ? str(345, 155) + '/' : '') + str(0, 100), size = parseInt(str(124, 12).trim() || '0', 8);
-  if (h[156] === 48 || h[156] === 0) want.set('/' + name.replace(/^\.\//, ''), tar.subarray(pos + 512, pos + 512 + size));
-  pos += 512 + Math.ceil(size / 512) * 512;
-}
+// A tar's files, path -> bytes; and where its end blocks begin
+const members = tar => {
+  const m = new Map();
+  let pos = 0;
+  for (; pos + 512 <= tar.length && tar[pos]; ) {
+    const h = tar.subarray(pos, pos + 512), str = (a, n) => h.subarray(a, a + n).toString('latin1').replace(/\0.*$/s, '');
+    const name = (h[345] ? str(345, 155) + '/' : '') + str(0, 100), size = parseInt(str(124, 12).trim() || '0', 8);
+    if (h[156] === 48 || h[156] === 0) m.set('/' + name.replace(/^\.\//, ''), tar.subarray(pos + 512, pos + 512 + size));
+    pos += 512 + Math.ceil(size / 512) * 512;
+  }
+  return [m, pos];
+};
+const rootTar = gunzipSync(readFileSync(join(DISK, 'c4ix-root.tgz')));
+const devTar = readFileSync(join(DISK, 'c4ix-dev.tar'));
+const [devWant] = members(devTar);
+// the whole tree as one tar: the root archive's, its end blocks off, then /build's
+const tar = Buffer.concat([rootTar.subarray(0, members(rootTar)[1]), devTar]);
+const [want] = members(tar);
+const wholeTgz = new Uint8Array(gzipSync(tar));
+// /usr/BUILD.B4K is the disk's lazy usr/ (hostdir), on every boot
+want.set('/usr/BUILD.B4K', readFileSync(join(DISK, 'usr/BUILD.B4K')));
 const hex = b => (crc32(b) >>> 0).toString(16).padStart(8, '0');
-const small = [...want].filter(([n, b]) => b.length > 0 && b.length <= 65536 && n.startsWith('/usr/src/c4ix/')).slice(0, 24).map(([n]) => n);
-const big = [...want].filter(([n, b]) => b.length > 65536).map(([n]) => n).slice(0, 3);
+const small = [...want].filter(([n, b]) => b.length > 0 && b.length <= 65536 && /^\/(usr\/include|build)\//.test(n)).slice(0, 24).map(([n]) => n);
+const big = [...want].filter(([n, b]) => b.length > 65536 && n !== '/usr/BUILD.B4K').map(([n]) => n).slice(0, 3);
 const prog = '/build/bin/c4ix-echo.c4r';
 const files = [...small, ...big, '/usr/BUILD.B4K'];
 // one a line: the shell's lines are not long enough for them all
@@ -84,20 +107,32 @@ class LazyDisk extends Map {
   }
 }
 const disk = new LazyDisk();
+// ... and the disk with the whole tree as its root archive (its id and its
+// size line too, so that persist keeps it apart from the real one's copy)
+function wholeDisk() {
+  const d = new LazyDisk();
+  d.set('c4ix-root.tgz', wholeTgz);
+  d.set('c4ix-root.tgz.id', Buffer.from(createHash('sha256').update(wholeTgz).digest('hex').slice(0, 16) + '\n'));
+  d.set('c4ix.sizes', Buffer.from(Buffer.from(d.get('c4ix.sizes')).toString('latin1').replace(/^\d+ c4ix-root\.tgz$/m, `${wholeTgz.length} c4ix-root.tgz`), 'latin1'));
+  return d;
+}
+const whole = wholeDisk();
 
 // C4IX on the console, drive 1 kept in STORE (none: no drive 1;
 // SINKLESS: a drive 1 that takes nothing written, devices.js's read-only),
-// drive 0 DRIVE0 (the boot disk); DEV: the whole tree (init --dev,
-// c4ix-dev.tgz), whose files this holds the machine to, else the minimal
-// root archive every other boot unpacks (plan-minroot)
-function machine({ mb = 64, store = null, mmu = true, desktop = false, sinkless = false, drive0 = disk, dev = true } = {}) {
+// drive 0 DRIVE0 (the boot disk), else by TREE: 'whole', the whole tree as
+// the root archive (above), whose files this holds the machine to; 'dev',
+// the disk as it is, booted with init --dev (c4ix-dev.tar read where it
+// is); 'min', the disk as it is, the minimal root archive every other boot
+// unpacks (plan-minroot)
+function machine({ mb = 64, store = null, mmu = true, desktop = false, sinkless = false, drive0 = null, tree = 'whole' } = {}) {
   const out = [];
-  const drives = [{ files: drive0, writable: false, sink: null }];
+  const drives = [{ files: drive0 || (tree === 'whole' ? whole : disk), writable: false, sink: null }];
   if (store) drives.push({ files: new Map(store), writable: true, sink: (n, b) => store.set(n, b), remove: n => store.delete(n) });
   else if (sinkless) drives.push({ files: new Map(), writable: true, sink: null, remove: () => {} });
   const gui = desktop ? new GuiDevice({ w: 640, h: 480 }) : null;
   const vm = createMachine({ arenaMb: mb, mmu, gui, drives, onByte: b => out.push(b) });
-  boot(vm, new Uint8Array(readFileSync(join(ROOT, 'c4ix32.c4r'))), ['c4ix32.c4r', ...(desktop ? ['--desktop'] : []), ...(dev ? ['--dev'] : [])]);
+  boot(vm, new Uint8Array(readFileSync(join(ROOT, 'c4ix32.c4r'))), ['c4ix32.c4r', ...(desktop ? ['--desktop'] : []), ...(tree === 'dev' ? ['--dev'] : [])]);
   let halted = false;
   const text = (from = 0) => Buffer.from(out.slice(from)).toString('latin1');
   const run = () => { if (vm.run(2e6) === STOP.HALT) halted = true; if (gui) gui.drain(); };
@@ -159,7 +194,7 @@ const ramB4ke = ramOut.split('\n').filter(l => /^b4ke|RUN|would/.test(l)).join('
 const store = new Map();
 const first = machine({ store });
 let t = first.sh('wait 4\ncat /proc/cache');
-check(/persist: c4ix-dev\.tgz: \d+ files, unpacked onto drive 1 and read from there/.test(t) &&
+check(/persist: c4ix-root\.tgz: \d+ files, unpacked onto drive 1 and read from there/.test(t) &&
   store.has('c4ix-base.tar') && store.get('c4ix-base.tar').length === tar.length,
   'the first boot inflates the archive onto drive 1 and reads it from there', t.split('\n').filter(l => /persist|vfsload/.test(l)).join(' | '));
 let c = cache(t);
@@ -171,7 +206,7 @@ check(ramUsed - firstUsed > 12 << 20, `the heap after boot: ${kb(firstUsed)} KB,
 // ---- the second: the copy kept ----
 const kept = machine({ store });
 t = kept.sh('wait 4\ncat /proc/meminfo\n' + crcs(files) + `\n${prog} lazy-run-ok\nb4ke -n -C /usr\ncat /proc/cache`);
-check(/persist: c4ix-dev\.tgz: \d+ files from the copy kept on drive 1, read from there/.test(t),
+check(/persist: c4ix-root\.tgz: \d+ files from the copy kept on drive 1, read from there/.test(t),
   'the next boot reads the copy kept on drive 1', t.split('\n').filter(l => /persist/.test(l)).join(' | '));
 const km = meminfo(t);
 check(km.files < RAM_FILES_KB, `and after it ${km.files} KB is in ${km.nfiles} RAM files, under ${RAM_FILES_KB} KB: the tree's ${kb(tar.length)} KB is not in RAM`,
@@ -206,6 +241,27 @@ check(/^  \/usr\/BUILD\.B4K$/m.test(t), 'and persist status has it as a change t
 const nommu = machine({ store, mmu: false });
 t = nommu.sh('wait 4\n' + crcs(files));
 check(/read from there/.test(t) && crcLines(t, files).join('\n') === wanted(files).join('\n'), 'without the MMU too', crcLines(t, files).join('\n'));
+
+// ---- init --dev: /build read where it is on the disk (plan-devarch) ----
+// The minimal root archive unpacked, as at every boot, and c4ix-dev.tar's
+// files made lazy files on their spans of it, on drive 0: nothing of /build
+// in RAM, its bytes the tar's, and b4ke finds it as up to date as with the
+// whole tree unpacked into RAM (each file takes the next stamp in the
+// tar's order, after the disk's lazy usr/, stamped 0)
+{
+  const dev = machine({ tree: 'dev' });
+  const bf = [...devWant].filter(([, b]) => b.length > 0).map(([n]) => n).filter((n, k, a) => k < 6 || k === a.length - 1);
+  t = dev.sh('wait 4\ncat /proc/meminfo\n' + crcs(bf) + `\n${prog} dev-run-ok\nb4ke -n -C /usr`);
+  const dm = meminfo(t);
+  check(/\[4\] done \(0\)/.test(t) && dm.files < RAM_FILES_KB,
+    `init --dev reads c4ix-dev.tar's ${devWant.size} files where they are: ${dm.files} KB in RAM files, under ${RAM_FILES_KB} KB, not its ${kb(devTar.length)} KB`,
+    t.split('\n').filter(l => /persist|vfsload/.test(l)).join(' | ') + ' ' + JSON.stringify(dm));
+  check(crcLines(t, bf).join('\n') === bf.map(n => `${hex(devWant.get(n))} ${devWant.get(n).length} ${n}`).join('\n'), `and ${bf.length} of them are the tar's, byte for byte`,
+    crcLines(t, bf).join('\n'));
+  check(/^dev-run-ok$/m.test(t), 'and a program of /build runs from there');
+  const devB4ke = t.split('\n').filter(l => /^b4ke|RUN|would/.test(l)).join('\n');
+  check(devB4ke === ramB4ke && ramB4ke.length > 0, 'and b4ke finds /build as up to date as with the whole tree in RAM', `--dev:\n${devB4ke}\nRAM:\n${ramB4ke}`);
+}
 
 // ---- what a save keeps is the drive's again, and the next boot's ----
 // A file written is RAM's. Saved, a big one is read from its span of the
@@ -269,10 +325,10 @@ check(/read from there/.test(t) && crcLines(t, files).join('\n') === wanted(file
 {
   // the minimal archive's copy, kept on a drive by a boot of it
   const minStore = new Map();
-  machine({ store: minStore, dev: false }).sh('wait 4');
+  machine({ store: minStore, tree: 'min' }).sh('wait 4');
   const base = new Map([...minStore].filter(([n]) => /^c4ix-base\./.test(n)));
   for (const [mb, mmu, fromKept] of SMALLEST) {
-    const m = machine({ mb, mmu, store: fromKept ? new Map(base) : new Map(), desktop: true, dev: false });
+    const m = machine({ mb, mmu, store: fromKept ? new Map(base) : new Map(), desktop: true, tree: 'min' });
     m.until(() => m.halted() || /desktop: running on the display|out of memory/.test(m.text()), 4000);
     const t = m.text();
     check(/desktop: running on the display/.test(t) && /read from there/.test(t) && !/out of memory|Trap type|store to/i.test(t),
@@ -303,15 +359,15 @@ for (const [mb, mmu] of [[5, true], [5, false]]) {
 // docs/c4ix-design.md: a desktop on no tree looks like one, and then
 // every program on it fails)
 {
-  const bad = new LazyDisk();
-  const tgz = Uint8Array.from(bad.get('c4ix-dev.tgz'));
+  const bad = wholeDisk();
+  const tgz = Uint8Array.from(bad.get('c4ix-root.tgz'));
   for (let k = 0; k < 64; k++) tgz[(tgz.length >> 1) + k] ^= 0x5a;
-  bad.set('c4ix-dev.tgz', tgz);
+  bad.set('c4ix-root.tgz', tgz);
   const dstore = new Map();
   const dm = machine({ store: dstore, desktop: true, drive0: bad });
   dm.until(() => dm.halted() || /desktop: running on the display|boot stops here/.test(dm.text()), 4000);
   t = dm.text();
-  check(/persist: c4ix-dev[.]tgz: /.test(t) && /root archive could not be read/.test(t) && !/desktop: running/.test(t) &&
+  check(/persist: c4ix-root[.]tgz: /.test(t) && /root archive could not be read/.test(t) && !/desktop: running/.test(t) &&
     !/out of memory|store to|Trap type/i.test(t) && !(dstore.get('c4ix-base.id') || []).length,
     'a desktop boot whose root archive is damaged has no desktop, saying the archive could not be read',
     t.split('\n').filter(l => /persist|vfsload|c4ix:|desktop/.test(l)).join(' | '));

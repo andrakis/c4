@@ -4066,8 +4066,8 @@ BR_SRCS := third_party/bearssl/FILES $(shell find third_party/bearssl/src third_
                   $(SFTP_SRCS) tools/sftp-build.sh $(BR_SRCS) $(CA_ROOTS) $(wildcard ports/*/c4-images.sh ports/*/*.[ch]) \
                   third_party/busybox/FILES $(wildcard third_party/busybox/*/*.[ch] third_party/busybox/*/*/*.[ch])
 	bash $(C4PC_SRC)/disk64.sh
-	@# not c4ix-dev.tgz, the whole tree for init --dev, as .c4pc/disk.tar has not
-	tar --format=ustar --sort=name --exclude=./c4ix-dev.tgz --exclude=./c4ix-dev.tgz.id --exclude=./c4ix-dev.tgz.date \
+	@# not c4ix-dev.tar, /usr for init --dev, as .c4pc/disk.tar has not
+	tar --format=ustar --sort=name --exclude=./c4ix-dev.tar \
 	    -C .c4pc/disk64 -cf $@ .
 
 # The DOS loader (src/c4pc/dos): boots c4pc.elf from DOS, for DOSBox.
@@ -4186,7 +4186,9 @@ BB_SRCS := third_party/busybox/FILES $(wildcard third_party/busybox/*/*.[ch] thi
 C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu mmap blk ext2 net init
 .c4pc/kernel/c4ix32.c4r: .c4pc/cc32.id $(patsubst %,$(SRCS)/c4ix/%.c,$(C4PC_IX_MODS)) $(SRCS)/c4ix/c4ix.h
 	mkdir -p .c4pc/kernel
-	for m in $(C4PC_IX_MODS); do ./c4sc-host32 -c 400000 compile -O -c -I $(SRCS)/c4ix $(SRCS)/c4ix/$$m.c .c4pc/kernel/$$m.c4o > /dev/null || exit 1; done
+	@# C4IX_LFS: a disk's files past 2 GB (docs/c4ix-lfs.md): a guest's disk
+	@# image is one (plan-2gb A2). libjs's kernel (build-images.sh) has not
+	for m in $(C4PC_IX_MODS); do ./c4sc-host32 -c 400000 compile -O -D C4IX_LFS -c -I $(SRCS)/c4ix $(SRCS)/c4ix/$$m.c .c4pc/kernel/$$m.c4o > /dev/null || exit 1; done
 	./c4rlink32 $(patsubst %,.c4pc/kernel/%.c4o,$(C4PC_IX_MODS)) -o $@ > /dev/null
 # The boot disk as one archive, for a loader to hand c4pc as a module
 .c4pc/disk.tar: $(C4PC_IMAGES_DEP) $(patsubst %,.c4pc/bin/c4ix-%.c4r,$(C4PC_IX_NEW)) .c4pc/bin/c4ix-vmd.c4r .c4pc/bin/c4ix-desktop.c4r .c4pc/bin/c4ix-pkg.c4r .c4pc/lib/libc4ix.c4s \
@@ -4222,10 +4224,10 @@ C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu mma
 	@# the images' files, but those .c4pc/add has: each once, since a PC that
 	@# boots this holds all of it in memory, and swaps in what is left over
 	cd .c4pc/add && find . -type f > ../add.lst
-	@# nor the whole tree, c4ix-dev.tgz (init --dev, plan-minroot): 8 MB more of
+	@# nor /build, c4ix-dev.tar (init --dev, plan-devarch): 17 MB more of
 	@# the PC's memory for what only a build inside C4IX uses; the CD has its
 	@# packages (src, build)
-	printf '%s\n' ./c4ix-dev.tgz ./c4ix-dev.tgz.id ./c4ix-dev.tgz.date >> .c4pc/add.lst
+	printf '%s\n' ./c4ix-dev.tar >> .c4pc/add.lst
 	@# nor /usr's sources as lazy files (the disk's usr/, hostdir(usr/)): 17 MB
 	@# more of the PC's memory; `pkg install src` from the CD. Their sizes
 	@# lines go too, so that C4IX lists no usr/ it cannot read
@@ -4388,8 +4390,8 @@ PHONY += test-dropbear
 # (TLS_KAT=all: every one libtls uses, hours at 32 bits); libtls's
 # accelerators against BearSSL's C (tlskat). Needs openssl, python3, node,
 # nc and qemu-system-x86_64 (~/opt/pctools/env.sh on helios)
-test-tls: c4pc-host c4pc-host64w .c4pc/disk64.tar $(C4PC_IMAGES_DEP) c4sc-host32 c4sc-host c4rlink32 c4rlink
-	IMAGES=$(C4PC_IMAGES) bash $(C4PC_SRC)/test-tls.sh
+test-tls: c4pc-host c4pc-host64w .c4pc/disk64.tar $(C4PC_IMAGES_DEP) c4sc-host32 c4sc-host c4rlink32 c4rlink $(CURL_TLS_DEPS)
+	IMAGES=$(C4PC_IMAGES) CURL_CFLAGS='$(if $(CURL_TLS_DEPS),$(CURL_CFLAGS))' bash $(C4PC_SRC)/test-tls.sh
 PHONY += test-tls
 # ... and from real servers, by hand: never in the gate
 test-tls-internet: c4pc-host c4pc-host64w .c4pc/disk64.tar $(C4PC_IMAGES_DEP)
@@ -4533,6 +4535,12 @@ PHONY += test-c4ix-times
 test-c4ix-tail: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-tail.sh
 PHONY += test-c4ix-tail
+# A disk's files past 2 and 4 GB (test-c4ix-lfs.sh, which test-c4pc runs
+# too; plan-2gb A2): c4pc's 32-bit kernel and the 64-bit one, a sparse 5 GB
+# file read, written and checked by the host's e2fsck; libjs's kernel refuses
+test-c4ix-lfs: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar .c4pc/kernel/c4ix32.c4r .c4pc/lib/libc4ix.c4s libc4ix.c4s
+	bash $(C4PC_SRC)/test-c4ix-lfs.sh
+PHONY += test-c4ix-lfs
 # Busybox's ash and the configure tools of the MMU Busybox (test-c4ix-ash.sh,
 # which test-c4pc runs too; configure-investigation): one script, run by
 # ash on C4IX and the host's sh here, the same lines; ksh; 32 and 64 bits

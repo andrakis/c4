@@ -267,6 +267,14 @@ static c4off i_fsize(char *ib) {
     return rd32(ib + 4);
 #endif
 }
+// the size, where it is under 2 GB (no high word, the low one not past
+// 2^31 - 1), as i_fsize has it; else -1. Words alone: no long long helper
+static int i_small(char *ib) {
+    int lo;
+    lo = rd32(ib + 4);
+    if (lo < 0 || ((i_mode(ib) & S_IFMT) == S_IFREG && rd32(ib + 108))) return 0 - 1;
+    return lo;
+}
 static int i_links(char *ib) { return rd16(ib + 26); }
 // the file type a directory entry gives inode IB (filetype's: 1 a file,
 // 2 a directory, 7 a symbolic link), as e2fsck checks it
@@ -472,52 +480,64 @@ static void trunc_blocks(struct e2fs *fs, char *ib, int from) {
 
 // ---- reading and writing a file's bytes ----
 
-static int ext2_read_via(struct e2fs *fs, int ino, char *ib, char *buf, c4off pos, int len, char *blk, int cap);
+static int ext2_read_blocks(struct e2fs *fs, int ino, char *ib, char *buf, int lbn0, int off0, int len);
 // LEN bytes of inode INO from POS into BUF; the count, -1 where the disk
-// refused, or -12 (ENOMEM) with no memory to read it through. BUF may be a
-// user task's (a read, under the MMU: its address is not memory's), so the
-// disk is read into the kernel's own buffer, a run of up to 16 blocks at a
-// time, and copied from there. That buffer is what LEN needs, to 128 KB, or
-// less where the kernel has not so much in one piece -- half, and half
-// again, down to one block, as ext2_pwrite's. It was 128 KB for every read:
-// a map's page, 4 KB read at its fault (mmap.c mm_pgfill), went unread for
-// want of 128 KB in one run when swap was full (test-c4ix-mmapswap, 64 bits,
-// 2 processors, 2026-12-24), and the map had zeros there.
+// refused, or -12 (ENOMEM) with no memory to read it through (ext2_read_blocks)
 int ext2_read(struct e2fs *fs, int ino, char *buf, c4off pos, int len) {
     char ib[256];
-    char *blk;
-    int k, cap;
+    c4off size;
+    // a place under 2 GB: in ints (C4OFF_SMALL), no long long passed on
+    if (C4OFF_SMALL(pos)) return ext2_read32(fs, ino, buf, C4OFF_LO(pos), len);
+    // past it: the file's size and the place in 64 bits
     if (iget(fs, ino, ib) < 0) return 0 - 1;
+    size = i_fsize(ib);
+    if (pos >= size) return 0;
+    if (len > size - pos) len = (int)(size - pos);
+    return ext2_read_blocks(fs, ino, ib, buf, (int)(pos / fs->bsize), (int)(pos % fs->bsize), len);
+}
+// ext2_read at POS, an int: a file's place under 2 GB (vfs_pread's, and
+// ext2_read's there), its sizes in ints where the file is under 2 GB too
+int ext2_read32(struct e2fs *fs, int ino, char *buf, int pos, int len) {
+    char ib[256];
+    c4off size;
+    int s;
+    if (iget(fs, ino, ib) < 0) return 0 - 1;
+    if ((s = i_small(ib)) >= 0) {
+        if (pos >= s) return 0;
+        if (len > s - pos) len = s - pos;
+        if (fast_link(fs, ib) && s < 60) { memcpy(buf, ib + 40 + pos, len); return len; }
+    } else {
+        size = i_fsize(ib);
+        if (len > size - pos) len = (int)(size - pos);
+    }
+    return ext2_read_blocks(fs, ino, ib, buf, pos / fs->bsize, pos % fs->bsize, len);
+}
+// LEN bytes (all inside the file) from block LBN0's byte OFF0 into BUF.
+// BUF may be a user task's (a read, under the MMU: its address is not
+// memory's), so the disk is read into the kernel's own buffer, a run of up
+// to 16 blocks at a time, and copied from there. That buffer is what LEN
+// needs, to 128 KB, or less where the kernel has not so much in one piece
+// -- half, and half again, down to one block, as ext2_pwrite's. It was
+// 128 KB for every read: a map's page, 4 KB read at its fault (mmap.c
+// mm_pgfill), went unread for want of 128 KB in one run when swap was full
+// (test-c4ix-mmapswap, 64 bits, 2 processors, 2026-12-24), and the map had
+// zeros there. The count, -1 where the disk refused, or -12 (ENOMEM)
+static int ext2_read_blocks(struct e2fs *fs, int ino, char *ib, char *buf, int lbn0, int off0, int len) {
+    char *blk;
+    int done, lbn, off, n, b, run, b0, cap;
+    if (len <= 0) return 0;
     cap = E2_RUN_BYTES;
-    if (len >= 0 && len < cap) cap = (len + fs->bsize - 1) / fs->bsize * fs->bsize;
+    if (len < cap) cap = (len + fs->bsize - 1) / fs->bsize * fs->bsize;
     if (cap < fs->bsize) cap = fs->bsize;
     while (!(blk = vfs_malloc(cap))) {
         if (cap <= fs->bsize) return 0 - 12;
         cap = cap / 2;
         if (cap < fs->bsize) cap = fs->bsize;
     }
-    k = ext2_read_via(fs, ino, ib, buf, pos, len, blk, cap);
-    free(blk);
-    return k;
-}
-static int ext2_read_via(struct e2fs *fs, int ino, char *ib, char *buf, c4off pos, int len, char *blk, int cap) {
-    c4off size;
-    int done, lbn, off, n, b, run, b0;
-    size = i_fsize(ib);
-    if (fast_link(fs, ib) && size < 60) {
-        // a fast symlink: its target is in the block pointers
-        if (pos >= size) return 0;
-        if (len > size - pos) len = (int)(size - pos);
-        memcpy(buf, ib + 40 + (int)pos, len);
-        return len;
-    }
-    if (pos >= size) return 0;
-    if (len > size - pos) len = (int)(size - pos);
     done = 0;
     while (done < len) {
-        // the block and the offset in it (from a 64-bit position, with C4IX_LFS)
-        lbn = (int)((pos + done) / fs->bsize);
-        off = (int)((pos + done) % fs->bsize);
+        lbn = lbn0 + (off0 + done) / fs->bsize;
+        off = (off0 + done) % fs->bsize;
         b = bmap(fs, ino, ib, lbn, 0);
         n = fs->bsize - off;
         if (n > len - done) n = len - done;
@@ -527,15 +547,16 @@ static int ext2_read_via(struct e2fs *fs, int ino, char *ib, char *buf, c4off po
             run = 1;
             b0 = b;
             while (run < cap / fs->bsize && done + (run + 1) * fs->bsize <= len && bmap(fs, ino, ib, lbn + run, 0) == b0 + run) ++run;
-            if (bread_to(fs, b0, run, blk) < 0) return 0 - 1;
+            if (bread_to(fs, b0, run, blk) < 0) { free(blk); return 0 - 1; }
             memcpy(buf + done, blk, run * fs->bsize);
             done = done + run * fs->bsize;
             continue;
         }
-        if (bread_to(fs, b, 1, blk) < 0) return 0 - 1;
+        if (bread_to(fs, b, 1, blk) < 0) { free(blk); return 0 - 1; }
         memcpy(buf + done, blk + off, n);
         done = done + n;
     }
+    free(blk);
     return done;
 }
 
@@ -549,16 +570,24 @@ static int ext2_read_via(struct e2fs *fs, int ino, char *ib, char *buf, c4off po
 int ext2_aread(struct e2fs *fs, int ino, char *buf, c4off pos, int len, int *slot) {
     char ib[256];
     c4off size;
-    int lbn, off, b, n, run, i;
+    int lbn, off, b, n, run, i, p, s;
     *slot = 0 - 1;
     if (iget(fs, ino, ib) < 0) return 0 - 1;
     if ((i_mode(ib) & S_IFMT) == S_IFLNK) return ext2_read(fs, ino, buf, pos, len);
-    size = i_fsize(ib);
-    if (pos >= size) return 0;
-    if (len > size - pos) len = (int)(size - pos);
+    if (C4OFF_SMALL(pos) && (s = i_small(ib)) >= 0) {
+        p = C4OFF_LO(pos);
+        if (p >= s) return 0;
+        if (len > s - p) len = s - p;
+        lbn = p / fs->bsize;
+        off = p % fs->bsize;
+    } else {
+        size = i_fsize(ib);
+        if (pos >= size) return 0;
+        if (len > size - pos) len = (int)(size - pos);
+        lbn = (int)(pos / fs->bsize);
+        off = (int)(pos % fs->bsize);
+    }
     if (len > E2_RUN_BYTES) len = E2_RUN_BYTES;
-    lbn = (int)(pos / fs->bsize);
-    off = (int)(pos % fs->bsize);
     b = bmap(fs, ino, ib, lbn, 0);
     n = fs->bsize - off;
     if (n > len) n = len;
@@ -596,7 +625,7 @@ int ext2_pwrite(struct e2fs *fs, int ino, char *buf, c4off pos, int len) {
     char ib[256];
     char *blk;
     c4off end;
-    int done, lbn, off, n, b, run, b0, had, cap;
+    int done, lbn, off, n, b, run, b0, had, cap, small, lbn0, off0, s;
     if (fs->ro || len < 0) return 0 - 1;
     if (iget(fs, ino, ib) < 0) return 0 - 1;
     cap = E2_RUN_BYTES;
@@ -605,10 +634,15 @@ int ext2_pwrite(struct e2fs *fs, int ino, char *buf, c4off pos, int len) {
         cap = cap / 2;
         if (cap < fs->bsize) cap = fs->bsize;
     }
+    // the first block and the offset in it: from the position's words where
+    // it is under 2 GB (C4OFF_SMALL), else from its 64 bits
+    small = C4OFF_SMALL(pos) && C4OFF_LO(pos) <= 0x7FFFFFFF - len;
+    if (small) { lbn0 = C4OFF_LO(pos) / fs->bsize; off0 = C4OFF_LO(pos) % fs->bsize; }
+    else { lbn0 = (int)(pos / fs->bsize); off0 = (int)(pos % fs->bsize); }
     done = 0;
     while (done < len) {
-        lbn = (int)((pos + done) / fs->bsize);
-        off = (int)((pos + done) % fs->bsize);
+        lbn = lbn0 + (off0 + done) / fs->bsize;
+        off = (off0 + done) % fs->bsize;
         n = fs->bsize - off;
         if (n > len - done) n = len - done;
         if (off == 0 && n == fs->bsize) {
@@ -632,8 +666,10 @@ int ext2_pwrite(struct e2fs *fs, int ino, char *buf, c4off pos, int len) {
         done = done + n;
     }
     free(blk);
-    end = pos + done;
-    if (end > i_fsize(ib)) {
+    // the size grown: in ints where both are under 2 GB
+    if (small && (s = i_small(ib)) >= 0) {
+        if (C4OFF_LO(pos) + done > s) { wr32(ib + 4, C4OFF_LO(pos) + done); wr32(ib + 108, 0); }
+    } else if ((end = pos + done) > i_fsize(ib)) {
 #ifdef C4IX_LFS
         wr32(ib + 4, (int)(end & 0xFFFFFFFFll));
         wr32(ib + 108, (int)(end >> 32));

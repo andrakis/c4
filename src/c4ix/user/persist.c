@@ -721,15 +721,22 @@ static void boot_rc() {
     if (spawn(av[0], 2, av) < 0) ufprintf(STDERR, "persist: cannot run /etc/rc\n");
 }
 
+// is NAME a plain tar by its name, NAME.tar?
+static int plain_tar(char *name) {
+    int n;
+    n = ustrlen(name);
+    return n > 4 && same(name + n - 4, ".tar");
+}
+
 static int boot(int argc, char **argv) {
     int i, n, rc;
     char *id;
     i = 2;
     rc = 0;
-    // the root archive alone, and a drive: the copy kept from the boot
-    // before, or the archive inflated onto the drive for this boot and
-    // the next; either way its files are read from there
-    if (argc == 3 && have_drive()) {
+    // the root archive (the first), and a drive: the copy kept from the
+    // boot before, or the archive inflated onto the drive for this boot
+    // and the next; either way its files are read from there
+    if (argc >= 3 && have_drive()) {
         id = archive_id(argv[2]);
         nomem = 0;
         arc_error = 0;
@@ -739,11 +746,28 @@ static int boot(int argc, char **argv) {
         else if ((n = unpack_keep(argv[2], id)) < 0) rc = failed(argv[2], 1);
         if (id) free(id);
         if (rc) return rc;
-        i = argc;
+        i = 3;
     }
     while (i < argc) {
         nomem = 0;
         arc_error = 0;
+        // After the root archive, a plain tar (init --dev's c4ix-dev.tar,
+        // plan-devarch) is not unpacked: its files are made lazy files on
+        // their spans of it, where it is on the disk, as the kept copy's
+        // are on drive 1, so nothing is inflated or held in RAM, however
+        // big it is. Each takes the next modification stamp, in the tar's
+        // order, after the root archive's and the disk's own lazy files
+        // (stamped 0): b4ke finds /build as up to date as unpacked. A
+        // NAME.tgz, or a .tar lazy_tar does not read (not ustar: -1, and
+        // nothing made), is unpacked as before. Nothing is said, as when
+        // the root archive unpacks with no drive 1: on a console boot this
+        // is a background task, done within some 50 runs, and a line then
+        // lands in the middle of what the shell's first program prints.
+        if (i > 2 && plain_tar(argv[i]) && (n = lazy_tar(argv[i])) >= 0) {
+            ++i;
+            continue;
+        }
+        if (nomem) { if ((rc = failed(argv[i], 0))) return rc; ++i; continue; }
         n = i == 2 ? unpack_root(argv[i]) : arc_extract(argv[i], "/", ARC_EXTRACT, 0);
         if (n < 0) {
             if (!arc_error) nomem = 1;

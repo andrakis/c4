@@ -3208,6 +3208,13 @@ test-dbg-c4pc: c4bb-images $(LC32_BIN) c4pc-host
 test-dbg-c4ix: c4bb-images c4pc-host
 	node libjs/tests/test-dbg-c4ix.mjs
 
+# ... on the bare PC (D7): c4pc.elf in QEMU (KVM), its debugger on COM2
+# as a TCP port (--debug com2): test-dbg-c4ix's session there and on
+# c4pc-host, read the same, and a kernel watchpoint
+test-dbg-bare: c4bb-images c4pc-host c4pc.elf
+	node libjs/tests/test-dbg-c4ix.mjs --bare
+PHONY += test-dbg-bare
+
 # ... on several CPUs (D4): every CPU stops when one does, and a step runs
 # one CPU while the others stay. C4IX on 4 CPUs: in process on smp.js's
 # round robin (the run, stopped and stepped, is the plain run to the

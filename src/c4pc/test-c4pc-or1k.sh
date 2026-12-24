@@ -74,9 +74,9 @@ b2 () {
   for f in .c4pc/kernel/c4ix32.c4r .c4pc/disk.tar; do [ -f $f ] || { bad "b2: $f is not built (make .c4pc/disk.tar .c4pc/kernel/c4ix32.c4r)"; return; }; done
   [ -f ~/opt/pctools/env.sh ] && . ~/opt/pctools/env.sh
   command -v xorrisofs > /dev/null || { bad "b2: no xorrisofs (~/opt/pctools)"; return; }
-  # a CD of the C4PC disc's /boot/or1k alone (c4pc.iso has it too)
-  rm -rf $W/cd && mkdir -p $W/cd/boot/or1k
-  cp $VMLINUX $W/cd/boot/or1k/vmlinux.bin && cp $IDX $W/cd/boot/or1k/base.idx && cp $BLOB $W/cd/boot/or1k/base.blob
+  # a CD of the C4PC disc's /boot/or1k alone (make or1k-set; c4pc.iso has it too)
+  [ -f .c4pc/or1kset/boot/or1k/base.blob ] || { bad "b2: no .c4pc/or1kset (make or1k-set)"; return; }
+  rm -rf $W/cd && mkdir -p $W/cd/boot && cp -r .c4pc/or1kset/boot/or1k $W/cd/boot/
   xorrisofs -quiet -R -V C4PC -o $W/or1k-cd.iso $W/cd 2> /dev/null || { bad "b2: the CD was not made"; return; }
   local e smp
   for run in "c4pc.elf 4" "c4pc.elf 1" "c4pc64.elf 4"; do

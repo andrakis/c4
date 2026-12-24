@@ -10,7 +10,7 @@ sources (https://github.com/andrakis/c4, src/c4or1k and src/c4pc/pc/hvor1k.c).
 What is here
 ------------
 
-  vmlinux.gz            Linux 4.1.0-rc6 for OpenRISC 1000 (gzip)
+  vmlinux.gz            Linux 5.8 for OpenRISC 1000 (gzip)
   base.idx, base.blob   the base files: busybox and /etc
   full.idx, full.blob   the full root filesystem: the base files, then
                         bash, gcc, binutils, perl, python, ruby, git, vim,
@@ -29,16 +29,28 @@ Licences
 --------
 
 - jor1k-sysroot's layout and scripts: MIT, (c) 2014 Sebastian Macke.
-- The Linux kernel: GNU GPL version 2. It is the binary jor1k-sysroot
-  ships, built from Sebastian Macke's OpenRISC Linux tree
-  (4.1.0-rc6-00213-gcb3a9bd-dirty). The upstream sources are at
-  https://github.com/openrisc/linux and in jor1k's own repositories;
-  "-dirty" means that build had local changes which we cannot name.
+- The Linux kernel: GNU GPL version 2. It is mainline Linux 5.8
+  (kernel.org's linux-5.8.tar.xz, sha256 e7f75186aa0642114af8f19d99559937300ca27acaf7451b36d4f9b0f85cf1f5),
+  configured and patched by jor1k's own 2020 recipe: its config, device
+  tree, OpenCores keyboard driver and four patches, unchanged. c4's
+  src/c4pc/or1k/kernel has those files and build.sh, which builds it
+  with the or1k-linux-musl gcc 4.9.1 toolchain; two builds give the same
+  bytes. Its sources are in https://github.com/andrakis/c4-or1k-sources.
 - The userland, built for or1k-linux-musl, is under its projects' own
   licences, much of it the GNU GPL or LGPL: busybox, bash, gcc and
   binutils, perl, python, ruby, git, vim, X.Org, SDL, mplayer and others.
   Their sources are the upstream releases of the versions installed (each
   program's --version says which).
+- gcc 4.9.1 (C, C++, Fortran) and binutils 2.24.51.20140817 in the full
+  set are c4's own builds, laid over jor1k-sysroot's, from the commits
+  those came from: openrisc/or1k-gcc b1a601a26d93493aa48adf087f589d1cc069ec37
+  with GMP 6.0.0, MPFR 3.1.2 and MPC 1.0.2, and openrisc/binutils-gdb
+  d2db64e9143227f9b945405ccafc40e33fc5d667, built by c4's
+  src/c4pc/or1k/gcc/build.sh; libgcc, libstdc++, libgomp, libatomic and
+  libgfortran with them. gcc and binutils: GPL version 3 or later; the
+  libraries gcc's programs use, with the GCC Runtime Library Exception;
+  GMP, MPFR and MPC (in cc1): LGPL version 3 or later. Their sources are
+  in https://github.com/andrakis/c4-or1k-sources.
 - Doom's shareware data (usr/share/games/doom/doom1.wad): id Software's
   shareware terms; unmodified copies may be given away. prboom and
   prboom.wad: GPL.
@@ -52,6 +64,6 @@ For three years from the date this disc was made, anyone who asks may
 have, for no more than the cost of making and sending a copy, the
 complete corresponding source code of the GPL- and LGPL-licensed
 programs in this directory, as far as we hold it: the upstream releases
-of the versions installed, and for the kernel the nearest source we can
-find (the exact tree of a "-dirty" build is not in our hands). Ask by
+of the versions installed, and for the kernel the tarball and recipe
+named above. Ask by
 opening an issue at https://github.com/andrakis/c4/issues.

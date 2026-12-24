@@ -19,7 +19,7 @@
 #       not black); keys typed there (vm keys, Machines' INPUT) reach its
 #       shell on tty1. (Its kernel has no framebuffer console: the boot is
 #       on its serial console, which the view shows until fb0 is drawn on)
-#   b6  the full set (packed; vm create's default): bash, python, gcc, no
+#   b6  the full set (packed; vm create's default): bash, python, gcc, g++, gfortran, no
 #       Frontier, from the CD; then /boot/or1k copied to VM 0's
 #       /vm/images/or1k and the same checks with no CD in the PC
 #   b7  /home on its own disk (vm create's /vm/NAME/home.img, virtio-blk):
@@ -27,7 +27,10 @@
 # Each step drives the serial line with or1k-expect.py: it waits for the
 # shell's prompt, types a command at each one, and says when the first came.
 #   QEMU=path    qemu-system-x86_64 (default: on PATH, or ~/opt/pctools/bin)
-#   VMLINUX=...  the kernel (the Makefile's: ../jorconsole/jor1k-sysroot/or1k/vmlinux.bin)
+#   VMLINUX=...  b1's kernel (the Makefile's: its C4OR1K_KERNEL, by default ours,
+#                .c4pc/or1kkernel/vmlinux.bin; with C4OR1K_KERNEL=jor1k,
+#                ../jorconsole/jor1k-sysroot/or1k/vmlinux.bin); b2-b7's is the or1k set's. uname -a must
+#                say the version each kernel's own banner gives
 set -u
 . src/c4pc/skip.sh
 W=.c4pc/or1k
@@ -36,11 +39,14 @@ fail=0
 ok () { echo "  ok    $*"; }
 bad () { echo "  FAIL  $*"; fail=1; }
 Q=${QEMU:-$(command -v qemu-system-x86_64 || echo ~/opt/pctools/bin/qemu-system-x86_64)}
-VMLINUX=${VMLINUX:-../jorconsole/jor1k-sysroot/or1k/vmlinux.bin}
+VMLINUX=${VMLINUX:-.c4pc/or1kkernel/vmlinux.bin}
 IDX=src/c4or1k/images/bootfs.idx BLOB=src/c4or1k/images/bootfs.blob
 [ -x "$Q" ] && [ -w /dev/kvm ] || skip_all "Linux on OpenRISC in QEMU (no qemu-system-x86_64 with KVM)"
-[ -f "$VMLINUX" ] && [ -f $IDX ] || skip_all "Linux on OpenRISC (no $VMLINUX: ~/git/jorconsole)"
+[ -f "$VMLINUX" ] && [ -f $IDX ] || skip_all "Linux on OpenRISC (no $VMLINUX: make or1k-kernel)"
 STEPS=${*:-b1 b2 b3 b4 b5 b6 b7}
+# a kernel's release, from its "Linux version R (...)" banner (FILE, or stdin)
+kver () { strings -a "$@" | sed -n 's/^Linux version \([^ ]*\) .*/\1/p' | head -1; }
+KVER=$(kver $VMLINUX)
 X=src/c4pc/or1k-expect.py
 PROMPT='[#$] $'
 
@@ -61,7 +67,7 @@ b1 () {
     t=$(sed -n 's/^\[expect\] first prompt after \([0-9.]*\) s.*/\1/p' $log)
     [ $st = 0 ] && ok "$e: the shell's prompt on COM1 after ${t:-?} s (QEMU's start included; the plan: 4 to 6 s)" ||
       { bad "$e: no shell (or1k-expect.py: $(grep -a '\[expect\]' $log | tail -1))"; tail -5 $log | sed 's/^/        /'; continue; }
-    grep -aq 'Linux openrisc 4.1.0' $log && ok "$e: uname -a says Linux openrisc 4.1.0" || bad "$e: uname -a"
+    grep -aqF "Linux openrisc $KVER " $log && ok "$e: uname -a says Linux openrisc $KVER" || bad "$e: uname -a (not Linux openrisc $KVER)"
     grep -aq '^B1-42' $log && ok "$e: the shell runs a command (B1-42)" || bad "$e: echo B1-\$((6*7))"
     awk -v t="${t:-99}" 'BEGIN { exit !(t < 10) }' && ok "$e: under 10 s to the prompt" || bad "$e: ${t:-?} s to the prompt (10 at most)"
   done
@@ -79,6 +85,7 @@ b2 () {
   # a CD of the C4PC disc's /boot/or1k alone (make or1k-set; c4pc.iso has it too)
   [ -f .c4pc/or1kset/boot/or1k/full.blob ] || { bad "b2: no .c4pc/or1kset (make or1k-set)"; return; }
   rm -rf $W/cd && mkdir -p $W/cd/boot && cp -r .c4pc/or1kset/boot/or1k $W/cd/boot/
+  SVER=$(zcat .c4pc/or1kset/boot/or1k/vmlinux.gz | kver)
   xorrisofs -quiet -R -V C4PC -o $W/or1k-cd.iso $W/cd 2> /dev/null || { bad "b2: the CD was not made"; return; }
   local e smp
   for run in "c4pc.elf 4" "c4pc.elf 1" "c4pc64.elf 4"; do
@@ -111,7 +118,7 @@ b2 () {
     local where="its own processor"; [ $smp = 1 ] && where="in turns with VM 0"
     local s=$(secs $t.t0 $t.t1)
     ok "$e, $smp processors: vm up to l1's shell in $s s ($where; the plan: $([ $smp = 1 ] && echo 10 to 15 || echo 5 to 8) s)"
-    grep -aq 'vm1 l1: Linux openrisc 4.1.0' $t.txt && ok "$e: vm send l1 uname -a: Linux openrisc" || bad "$e: uname -a"
+    grep -aqF "vm1 l1: Linux openrisc $SVER " $t.txt && ok "$e: vm send l1 uname -a: Linux openrisc $SVER" || bad "$e: uname -a (not Linux openrisc $SVER)"
     local ci=$(grep -a -m1 'vm1 l1: cpu[[:space:]]*: ' $t.txt | sed 's/^vm1 l1: cpu[[:space:]]*: //')
     case "$ci" in OpenRISC*) ok "$e: /proc/cpuinfo's cpu: $ci";; *) bad "$e: /proc/cpuinfo's cpu: '$ci'";; esac
     [ "$(grep -ac 'vm1 l1 halted' $t.txt)" -ge 2 ] && grep -aq 'vm1 l1: again-AB' $t.txt && ok "$e: stopped, up again, and it answers" ||
@@ -181,7 +188,8 @@ b4 () {
       "send:vm send l1 busybox ping -c 2 10.4.0.1\\n" "expect:vm1 l1: 2 packets transmitted" \
       "send:httpd -d /\\n" "expect:serving / on TCP port 80" "sleep:1" \
       "send:vm send l1 busybox wget -O - http://10.4.0.1/bin/\\n" "expect:vm1 l1: </ul>" "sleep:1" \
-      "send:vm send l1 busybox wget -O /tmp/sh http://10.4.0.1/bin/sh\\n" "sleep:4" "send:vm send l1 ls -l /tmp/sh\\n" "expect:vm1 l1: -rw" \
+      "send:vm send l1 \"busybox wget -q -O /tmp/sh http://10.4.0.1/bin/sh && echo wget-done\"\\n" "expect:vm1 l1: wget-done" \
+      "send:vm send l1 ls -l /tmp/sh\\n" "expect:vm1 l1: -rw" \
       "send:ls -l /bin/sh\\n" "sleep:1" "send:vm info l1\\n" "expect:netip" \
       "send:vm stop l1\\n" "expect:vm1 l1 halted"
     local st=$?
@@ -228,11 +236,22 @@ FULLCHK=("send:vm send l1 bash --version\\n" "expect:vm1 l1: GNU bash" \
   "send:vm send l1 \"python -c 'print(6*7)'\"\\n" "expect:vm1 l1: 42" \
   "send:vm send l1 \"echo 'int main(){char s[]={103,99,99,45,111,107,10};write(1,s,7);return 0;}' > /tmp/h.c\"\\n" "sleep:1" \
   "send:vm send l1 \"gcc -o /tmp/h /tmp/h.c && /tmp/h\"\\n" "expect:vm1 l1: gcc-ok" \
+  "send:vm send l1 \"echo '#include <iostream>' > /tmp/c.cc\"\\n" "sleep:1" \
+  "send:vm send l1 \"echo 'int main() { std::cout << 7 * 881 << std::endl; return 0; }' >> /tmp/c.cc\"\\n" "sleep:1" \
+  "send:vm send l1 \"g++ -o /tmp/c /tmp/c.cc && /tmp/c\"\\n" "expect:vm1 l1: 6167" \
+  "send:vm send l1 \"echo 'program p' > /tmp/f.f90\"\\n" "sleep:1" \
+  "send:vm send l1 \"echo 'print *, 6 * 1031' >> /tmp/f.f90\"\\n" "sleep:1" \
+  "send:vm send l1 \"echo 'end program p' >> /tmp/f.f90\"\\n" "sleep:1" \
+  "send:vm send l1 \"gfortran -o /tmp/f /tmp/f.f90 && /tmp/f\"\\n" "expect:6186" \
+  "send:vm send l1 nmap --version\\n" "expect:vm1 l1: Nmap version" \
   "send:vm send l1 ls /usr/share/games/frontier\\n" "expect:vm1 l1: ls: /usr/share/games/frontier")
 fullchk () {   # E T WHERE: what FULLCHK found in T.txt
   grep -aq 'vm1 l1: GNU bash' $2.txt && ok "$1, $3: bash --version ($(grep -a -m1 'vm1 l1: GNU bash' $2.txt | sed 's/^vm1 l1: //'))" || bad "$1, $3: bash"
   grep -aq '^vm1 l1: 42' $2.txt && ok "$1, $3: python -c 'print(6*7)' says 42" || bad "$1, $3: python"
   grep -aq 'vm1 l1: gcc-ok' $2.txt && ok "$1, $3: gcc compiles a program there, which runs" || bad "$1, $3: gcc"
+  grep -aq 'vm1 l1: 6167' $2.txt && ok "$1, $3: g++ compiles a C++ program (iostream) there, which runs" || bad "$1, $3: g++"
+  grep -aqE 'vm1 l1: +6186' $2.txt && ok "$1, $3: gfortran compiles a Fortran program there, which runs" || bad "$1, $3: gfortran"
+  grep -aq 'vm1 l1: Nmap version' $2.txt && ok "$1, $3: nmap, a C++ program of the set, runs on its libstdc++ and libgcc_s" || bad "$1, $3: nmap --version"
   grep -aq 'vm1 l1: ls: /usr/share/games/frontier: No such file' $2.txt && ok "$1, $3: no Frontier (not ours to give)" || bad "$1, $3: Frontier is there"
 }
 b6 () {

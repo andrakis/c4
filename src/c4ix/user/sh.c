@@ -4805,20 +4805,20 @@ static void sh_desktop_login() {
     if (!interactive) return;
     if (ugeteuid() != 0) return;                   // a root login only
     if (uptykind(0) != 0) return;                  // the console, not a pty (SSH/su is 1 or 2)
-    if (ulstat2("/tmp/c4ix-desktop", st, ST_WORDS) < 0) return;   // not a desktop boot
-    // the marker init leaves is a real file. /tmp is world-writable, so a
-    // user could leave a symbolic link here to a root-owned file and have a
-    // root login follow it; ulstat2 does not follow, so refuse a link (its
-    // uid and mode are the link's own, which the checks below would reject
-    // too -- a user made it, and a link is mode 0777).
-    if (st[ST_TYPE] == 4) return;   // a symbolic link (ulstat2 reports ST_TYPE 4), not the marker
-    if (st[ST_UID] != 0 || (st[ST_MODE] & 18)) return;   // root's, not writable by others (0022)
+    // The marker init leaves is a real root-owned file. /tmp is world-
+    // writable, so a user could drop a symbolic link of this name to a
+    // root-owned file and have the root login follow it. Open it with
+    // O_NOFOLLOW -- the kernel refuses a trailing symbolic link with ELOOP
+    // in one atomic step, with no lstat-then-open race -- then judge the
+    // marker by the opened descriptor's own stat (ufstat), never a name
+    // looked up a second time.
+    if ((fd = uopen("/tmp/c4ix-desktop", O_RD | O_NOFOLLOW)) < 0) return;   // no marker, or a link
+    if (ufstat(fd, st, ST_WORDS) < 0 || st[ST_TYPE] != 2 ||
+        st[ST_UID] != 0 || (st[ST_MODE] & 18)) { uclose(fd); return; }   // root's real file, not others' to write (0022)
     notop = 0;
-    if ((fd = uopen("/tmp/c4ix-desktop", O_RD)) >= 0) {
-        n = uread(fd, buf, 15);
-        uclose(fd);
-        if (n > 0) { buf[n] = 0; if (ustarts(buf, "notop")) notop = 1; }
-    }
+    n = uread(fd, buf, 15);
+    uclose(fd);
+    if (n > 0) { buf[n] = 0; if (ustarts(buf, "notop")) notop = 1; }
     sh_text("persist -d 60 &", "-desktop");
     sh_text("desktop &", "-desktop");
     if (!notop) sh_text("top", "-desktop");

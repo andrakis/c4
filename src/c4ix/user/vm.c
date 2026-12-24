@@ -159,7 +159,7 @@ enum { SYS_OR1K = 4 };
 // its /home's disk when vm create says 0: every block is written (no sparse
 // images yet), so less than the plan's 1024 MB
 enum { OR1K_HOME_MB = 128 };
-enum { FMAP_RUN = 0x40000000, SYS_SYNC = 252, SYS_FMAP = 257, C4I_MMU = 0x80000, C4I_HV = 0x400000, CHUNK = 1048576, ARGW = 256 };
+enum { FMAP_RUN = 0x40000000, SYS_STATFS = 251, SYS_SYNC = 252, SYS_FMAP = 257, C4I_MMU = 0x80000, C4I_HV = 0x400000, CHUNK = 1048576, ARGW = 256 };
 
 // a system call by number (c4si.c's)
 static int ksys(int num, int a, int b, int c) { return __c4_opcode(c, b, a, num); }
@@ -345,6 +345,30 @@ static int *extents(char *image, int *n, int *sectors) {
     return t;
 }
 
+// NAME's disk image (vm.cfg's disk): its size, and what of it VM 0's disk
+// holds -- a sparse one's MBs its guest has written (plan-2gb A5) -- and
+// how much VM 0's disk has free, a line
+static int cfg_get(char *key, char *out, int w);
+static void disk_use(char *name) {
+    char dk[128];
+    int *t, n, sectors, used, k, st[8];
+    if (name[0] >= '0' && name[0] <= '9') return;
+    upathjoin(path_buf, 256, "/vm", name);
+    upathjoin(path_buf, 256, path_buf, "vm.cfg");
+    if ((k = uslurp(path_buf, cfg, sizeof cfg - 1)) <= 0) return;
+    cfg[k] = 0;
+    if (!cfg_get("disk", dk, 128)) return;
+    map_quiet = 1;
+    t = extents(dk, &n, &sectors);
+    map_quiet = 0;
+    if (!t) return;
+    used = 0; k = 0;
+    while (k < n) { used = used + t[4 * k + 3]; ++k; }
+    used = (used + 2047) / 2048;                  // sectors to MB, a part one counted
+    uprintf("disk %s %d MB, %d MB of it on VM 0's disk%s", dk, sectors / 2048, used, used < sectors / 2048 ? " (sparse)" : "");
+    if (ksys(SYS_STATFS, (int)dk, (int)st, 0) >= 0 && st[0] > 0) uprintf(", %d MB free there", st[2] / (1048576 / st[0]));
+    uprintf("\n");
+}
 static void show(int id) {
     int k;
     if (hv(C_INFO, id, (int)info_buf, sizeof info_buf, 0) < 0) return;
@@ -2214,7 +2238,7 @@ int main(int argc, char **argv) {
         if (k < 0) { ufprintf(STDERR, "vm: place %d: no -- not running, its CPUs on processors of their own, or %s is not 0 or one of the machines' processors free for it\n", id, argv[3]); return 1; }
         return 0;
     }
-    else if (!ustrcmp(cmd, "info")) { show(id); return 0; }
+    else if (!ustrcmp(cmd, "info")) { show(id); disk_use(argv[2]); return 0; }
     else return usage();
     if (k < 0) { ufprintf(STDERR, "vm: %s %d: no (%d)\n", cmd, id, k); return 1; }
     return 0;

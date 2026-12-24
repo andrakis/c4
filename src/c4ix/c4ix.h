@@ -449,6 +449,7 @@ int  sys_getcwd(char *buf, int len);
 int  sys_readdir(char *path, int index, char *name);  // <0 end, else isdir
 void sys_pmviolation(int op, int *sp, int *returnpc, int *a);
 void sys_display_drop(int id);
+void sys_display_freed(int lo, int hi);   // without the MMU: a put-away screen's ring there is gone
 void sys_display_tick();               // each ms, while disp_armed (sched_tick): Alt+Tab
 extern int disp_armed;
 

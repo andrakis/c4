@@ -1177,6 +1177,15 @@ static int disp_shown;                              // the screen the display sh
 static int disp_caps;                               // 1 it keeps screens, -1 not, 0 not yet asked
 int disp_armed;                                     // GUI_SWITCH armed: sched_tick looks
 static int disp_snd = 0 - 1;                        // the master before a park muted it, or -1
+// The event ring each screen put away had, and whether its block has been
+// freed since (sys_display_freed). With the MMU the display looks for
+// itself, as it brings a screen back, that the ring is still its program's
+// where it was (gui.c, gui-device.js); without it, it cannot, and a
+// program that freed its ring while its screen was away -- the desktop
+// under a game -- had events written into memory that was somebody
+// else's. Such a ring is dropped as its screen is shown again.
+static int disp_sring[DISP_NSCR];
+static int disp_sgone[DISP_NSCR];
 
 static int disp_screens() {
     if (!disp_caps) disp_caps = host_has(C4IX_I_GUI) && (*(int *)C4IX_GUI_CAPS & C4IX_GUI_CAP_SCREENS) ? 1 : 0 - 1;
@@ -1184,12 +1193,30 @@ static int disp_screens() {
 }
 // screen S on the display, and S forgotten (not the one shown)
 static void disp_show(int s) {
-    if (!disp_screens() || s == disp_shown) return;
+    if (!disp_screens() || s == disp_shown || s < 0 || s >= DISP_NSCR) return;
+    disp_sring[disp_shown] = *(int *)C4IX_GUI_RING;
+    disp_sgone[disp_shown] = 0;
     *(int *)C4IX_GUI_SCREEN = s;
     disp_shown = s;
+    if (disp_sgone[s]) *(int *)C4IX_GUI_RING = 0;
+    disp_sring[s] = 0;
+    disp_sgone[s] = 0;
 }
 static void disp_forget(int s) {
-    if (disp_screens() && s != disp_shown) *(int *)C4IX_GUI_SCRDROP = s;
+    if (disp_screens() && s != disp_shown) {
+        *(int *)C4IX_GUI_SCRDROP = s;
+        if (s >= 0 && s < DISP_NSCR) { disp_sring[s] = 0; disp_sgone[s] = 0; }
+    }
+}
+// Without the MMU, a task's block at LO, below HI, was freed (task.c): a
+// screen put away whose ring was in it has it dropped when shown again
+void sys_display_freed(int lo, int hi) {
+    int s;
+    s = 0;
+    while (s < DISP_NSCR) {
+        if (s != disp_shown && disp_sring[s] && disp_sring[s] >= lo && disp_sring[s] < hi) disp_sgone[s] = 1;
+        ++s;
+    }
 }
 // The sound muted while a game is parked; back as it was when none is,
 // unless something else set the master since

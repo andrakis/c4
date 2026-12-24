@@ -84,6 +84,7 @@ typedef struct vm {
   u8 *okern, *oidx, *oblob;            /* K_OR1K: its kernel and 9p root's two files, read from the CD at start */
   u32 okern_n, oidx_n, oblob_n;
   u8 kq[512]; volatile u32 kq_h, kq_t; /* K_OR1K: bytes typed at it (vm send), given it on its own processor */
+  struct netport *port;                /* K_OR1K: its ethoc's port on the switch (net_attach_id) */
 } vm;
 static vm vms[HV_MAX];                 /* [0]: the control machine, VM 0 */
 static machine *ctl;
@@ -486,8 +487,13 @@ static int start_or1k(int id) {
   v->vt.reply = vt_answer; v->vt.ctx = v;
   v->m = 0; v->on = -1; v->nap_until = 0; v->ll = 0; v->fin = 0; v->slept_at = 0; v->idle_ms = 0; v->rep_cyc = 0; v->rep_frames = 0;
   v->stop_req = 0; v->kq_h = v->kq_t = 0; v->par = 0;
-  or1kg_cfg c = { mb, v->okern, v->okern_n, v->oidx, v->oidx_n, v->oblob, v->oblob_n, or1k_out, or1k_log, v };
-  if (or1kg_boot(&c)) { or1k_files_free(v); hv_out("c4pc: hv: vm"); outn(id); hv_out(" did not boot\n"); return -3; }
+  or1kg_cfg c = { mb, v->okern, v->okern_n, v->oidx, v->oidx_n, v->oblob, v->oblob_n, or1k_out, or1k_log, v, 0, {0} };
+  /* its ethoc on the switch, as a c4 machine's card (net_attach): nat by
+   * default, vm net's; its lease asks as its name */
+  v->port = c.net = net_attach_id(id, v->name, c.mac);
+  v->host[0] = 0;
+  dhcp_rename(id, v->name);
+  if (or1kg_boot(&c)) { net_detach_port(v->port); v->port = 0; or1k_files_free(v); hv_out("c4pc: hv: vm"); outn(id); hv_out(" did not boot\n"); return -3; }
   v->cpu = pick_cpu(id);
   __atomic_thread_fence(__ATOMIC_SEQ_CST);
   __atomic_store_n(&v->state, S_RUN, __ATOMIC_RELEASE);
@@ -505,6 +511,7 @@ static int or1k_turn(vm *v) {
   while (v->kq_h != __atomic_load_n(&v->kq_t, __ATOMIC_ACQUIRE)) { or1kg_key(v->kq[v->kq_h % sizeof v->kq]); v->kq_h++; }
   i64 wake_ms = 0;
   int r = or1kg_slice(4, &wake_ms);
+  if (r == STOP_SLEEP && or1kg_net_waiting()) r = STOP_BUDGET;          /* a frame came meanwhile */
   if (r == STOP_SLEEP) { v->nap_until = wake_ms; v->slept_at = plat_now_ms(); }
   else v->nap_until = 0;
   return r;
@@ -513,6 +520,7 @@ static int or1k_turn(vm *v) {
 static void or1k_halted(int id) {
   vm *v = &vms[id];
   or1kg_stop();
+  net_detach_port(v->port); v->port = 0;
   or1k_files_free(v);
   v->state = S_HALT; v->status = 0; v->stop_req = 0;
   if (v->ll) vm_byte(id, '\n');
@@ -835,6 +843,12 @@ static i32 info(int id, u32 addr, u32 len) {
   if (id && v->m) { PUT("\ncycles "); NUM((uint64_t)v->m->cycle); }
   if (id && v->kind == K_OR1K) {
     PUT("\nsystem linux-openrisc1000");
+    if (v->port) {
+      unsigned long long c[5]; u32 ip = net_port_ip(v->port);
+      net_port_counts(v->port, c);
+      PUT("\nnet "); NUM(c[0]); PUT(" "); NUM(c[1]); PUT(" "); NUM(c[2]); PUT(" "); NUM(c[3]); PUT(" "); NUM(c[4]);
+      PUT("\nnetip "); NUM(ip >> 24); PUT("."); NUM(ip >> 16 & 255); PUT("."); NUM(ip >> 8 & 255); PUT("."); NUM(ip & 255);
+    }
     if (v->state == S_RUN) { PUT("\ncycles "); NUM(or1kg_instructions()); PUT("\ncpu0 "); NUM(or1kg_instructions());
       PUT("\nidle0 "); NUM(v->idle_ms + (v->slept_at ? plat_now_ms() - v->slept_at : 0)); }
   }

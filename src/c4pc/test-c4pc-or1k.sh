@@ -92,7 +92,7 @@ b2 () {
       "send:vm send l1 echo again-AB\\n" "expect:vm1 l1: again-AB" \
       "send:vm create l2 0 0 linux-openrisc1000\\n" "expect:vm up l2 starts it" \
       "send:vm up l2\\n" "expect:one Linux on OpenRISC at a time" \
-      "send:vm stop l1\\n" "expect:vm1 l1 halted" > /dev/null 2>&1
+      "send:vm stop l1\\n" "expect:vm1 l1 halted" "send:exit\\n" > /dev/null 2>&1
     local st=$?
     kill $q 2>/dev/null; wait $q 2>/dev/null
     tr -d '\r' < $t.log > $t.txt
@@ -111,13 +111,15 @@ b2 () {
 }
 
 # hvrun T ELF SMP STEP...: QEMU's PC (SMP processors) with c4pc ELF --hv,
-# VM 0 from the modules, the CD $W/or1k-cd.iso (b2 makes it); l1, a
+# VM 0 from the modules, the CD $W/or1k-cd.iso (b2 makes it), QEMU's
+# network card (c4pc's router is on only with a card of the PC's); l1, a
 # linux-openrisc1000, made and up to its shell; then qser.py's STEPs.
-# The log in T.txt; its status qser.py's
+# The log in T.txt; its status qser.py's. VM 0's shell exits at the end:
+# C4IX shuts down and the PC powers off, so qser.py's line closes
 hvrun () {
   local t=$1 e=$2 smp=$3; shift 3
   rm -f $t.*; truncate -s 64M $t.hd
-  timeout 300 "$Q" -accel kvm -cpu host -smp $smp -m 1024 -machine pc,vmport=off -display none -no-reboot -nic none \
+  timeout 300 "$Q" -accel kvm -cpu host -smp $smp -m 1024 -machine pc,vmport=off -display none -no-reboot \
     -serial unix:$t.sock,server=on,wait=off \
     -drive file=$t.hd,format=raw,if=ide,index=0 -drive file=$W/or1k-cd.iso,media=cdrom,if=ide,index=2 \
     -kernel $e -append "--hv --mmu --no-store --gui 1024x768 -- --no-top" -initrd ".c4pc/kernel/c4ix32.c4r,.c4pc/disk.tar drive" 2> $t.err &
@@ -126,7 +128,7 @@ hvrun () {
   QSER_T=90 python3 src/c4pc/qser.py $t.sock $t.log "expect:c4ix-sh" "sleep:2" \
     "send:mkfs hd0\\n" "sleep:2" "send:mkdir /vm\\n" "send:mount hd0 /vm\\n" "sleep:1" \
     "send:vm create l1 0 0 linux-openrisc1000\\n" "expect:vm up l1 starts it" \
-    "send:vm up l1\\n" "expect:vm1 l1: Note, you can exit" "sleep:1" "$@" > /dev/null 2>&1
+    "send:vm up l1\\n" "expect:vm1 l1: Note, you can exit" "sleep:1" "$@" "send:exit\\n" > /dev/null 2>&1
   local st=$?
   kill $q 2>/dev/null; wait $q 2>/dev/null
   tr -d '\r' < $t.log > $t.txt
@@ -159,13 +161,13 @@ b4 () {
   [ -f $W/or1k-cd.iso ] || { bad "b4: no $W/or1k-cd.iso (b2 makes it)"; return; }
   for run in "c4pc.elf 4" "c4pc64.elf 4"; do
     set -- $run; local e=$1 smp=$2 t=$W/b4-$1-$2
-    hvrun $t $e $smp "send:vm send l1 ifconfig eth0\\n" "expect:vm1 l1:           inet addr" \
-      "send:vm send l1 ping -c 2 10.4.0.254\\n" "expect:vm1 l1: 2 packets transmitted" \
+    hvrun $t $e $smp "send:vm send l1 busybox ifconfig eth0\\n" "expect:vm1 l1:           inet addr" \
+      "send:vm send l1 busybox ping -c 2 10.4.0.254\\n" "expect:vm1 l1: 2 packets transmitted" \
       "send:ping -c 2 10.4.0.2\\n" "expect:packet loss" \
-      "send:vm send l1 ping -c 2 10.4.0.1\\n" "expect:vm1 l1: 2 packets transmitted" \
+      "send:vm send l1 busybox ping -c 2 10.4.0.1\\n" "expect:vm1 l1: 2 packets transmitted" \
       "send:httpd -d /\\n" "expect:serving / on TCP port 80" "sleep:1" \
-      "send:vm send l1 wget -O - http://10.4.0.1/bin/ | grep -c href\\n" "expect:vm1 l1: " "sleep:3" \
-      "send:vm send l1 wget -O /tmp/sh http://10.4.0.1/bin/sh\\n" "sleep:4" "send:vm send l1 ls -l /tmp/sh\\n" "expect:vm1 l1: -rw" \
+      "send:vm send l1 busybox wget -O - http://10.4.0.1/bin/\\n" "expect:vm1 l1: </ul>" "sleep:1" \
+      "send:vm send l1 busybox wget -O /tmp/sh http://10.4.0.1/bin/sh\\n" "sleep:4" "send:vm send l1 ls -l /tmp/sh\\n" "expect:vm1 l1: -rw" \
       "send:ls -l /bin/sh\\n" "sleep:1" "send:vm info l1\\n" "expect:netip" \
       "send:vm stop l1\\n" "expect:vm1 l1 halted"
     local st=$?
@@ -176,8 +178,8 @@ b4 () {
       bad "$e: its pings: $(grep -a 'vm1 l1: 2 packets transmitted' $t.txt | tr '\n' ';')"
     grep -aq ' 0% packet loss' $t.txt && ok "$e: VM 0 pings it" || bad "$e: VM 0's ping: $(grep -a 'packet loss' $t.txt | grep -v 'vm1' | head -1)"
     local want got
-    want=$(grep -a -A1 '^c4ix.*ls -l /bin/sh' $t.txt | tail -1 | awk '{print $5}')
-    got=$(grep -a 'vm1 l1: -rw.*/tmp/sh' $t.txt | awk '{print $6}')
+    want=$(grep -a '^-r.* /bin/sh$' $t.txt | tail -1 | awk '{print $5}')
+    got=$(grep -a 'vm1 l1: -rw.*/tmp/sh' $t.txt | tail -1 | awk '{print $7}')
     [ -n "$got" ] && [ "$got" = "$want" ] && ok "$e: wget of VM 0's /bin/sh from its httpd: $got bytes, as VM 0's ls says" ||
       bad "$e: wget /bin/sh: $got bytes against VM 0's $want"
   done

@@ -42,6 +42,13 @@ extern int or1k_SR_IEE, or1k_SR_TEE, or1k_cpu_dozed;
 extern void or1k_cpu_tick_check(int clockspeed);
 extern int or1k_cpu_run_batch(int32_t halt_pc, int max_batch, int *ran);
 extern void or1k_uart_receive_char(int c);
+extern void or1k_peer_net_reset(void);
+extern void or1k_peer_net_poll(void);
+extern void or1k_peer_net_tx(char *f, int len);
+extern void or1k_eth_rx(char *f, int len);
+extern void or1k_eth_poll(void);
+extern int32_t or1k_e_MAC_ADDR0, or1k_e_MAC_ADDR1;
+extern int or1k_eth_mac[6];
 
 enum { HZ_KHZ = 20000 };               /* the tick timer's rate: 20 MHz, jor1k's */
 enum { NAP_MAX_MS = 100 };
@@ -144,6 +151,25 @@ long or1k_hv_time_ms(void) { return (long)plat_now_ms(); }
 static long cyc;
 long or1k_hv_cycles(void) { return cyc += 10000; }
 
+/* ---- its network: ethoc's frames onto c4pc's switch (cfg.net), or
+ * c4or1k's own LAN peer (net.c, peer_net_*) where it has none ---- */
+static u8 rxf[1536];
+void or1k_net_reset(void) { or1k_peer_net_reset(); }
+void or1k_net_tx(char *f, int len) {
+  if (cfg.net) net_port_send(cfg.net, (const u8 *)f, (u32)len);
+  else or1k_peer_net_tx(f, len);
+}
+/* between batches: what the switch has for it (a few frames a batch), and the IRQ line */
+void or1k_net_poll(void) {
+  if (!cfg.net) { or1k_peer_net_poll(); return; }
+  for (int k = 0; k < 4 && net_port_waiting(cfg.net); k++) {
+    u32 n = net_port_recv(cfg.net, rxf, sizeof rxf);
+    if (n) or1k_eth_rx((char *)rxf, (int)n);
+  }
+  or1k_eth_poll();
+}
+int or1kg_net_waiting(void) { return booted && cfg.net && net_port_waiting(cfg.net); }
+
 /* ---- the machine ---- */
 int or1kg_on(void) { return booted && !halted; }
 uint64_t or1kg_instructions(void) { return ninstr; }
@@ -160,6 +186,11 @@ int or1kg_boot(const or1kg_cfg *c) {
   or1k_uart_reset();
   or1k_con_init();
   or1k_eth_reset();
+  if (cfg.net) {                       /* its card's MAC, its port's (so the switch and c4pc's DHCP know it) */
+    for (int k = 0; k < 6; k++) or1k_eth_mac[k] = cfg.mac[k];
+    or1k_e_MAC_ADDR1 = (int32_t)((u32)cfg.mac[0] << 8 | cfg.mac[1]);
+    or1k_e_MAC_ADDR0 = (int32_t)((u32)cfg.mac[2] << 24 | (u32)cfg.mac[3] << 16 | (u32)cfg.mac[4] << 8 | cfg.mac[5]);
+  }
   or1k_net_reset();
   or1k_virtio_reset();
   or1k_virtio9p_init();

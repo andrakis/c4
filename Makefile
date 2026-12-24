@@ -3988,13 +3988,16 @@ pkg-publish: c4ix-pkgs
 # Linux on OpenRISC (plan B, pc/hvor1k.c): c4or1k's modules (its main.c
 # aside) for the kernels, with pc/or1kshim.h in native.h's place, linked
 # into one object whose every symbol objcopy prefixes or1k_ -- the ones it
-# defines and the C library it calls, which pc/hvor1k.c then defines
+# defines and the C library it calls, which pc/hvor1k.c then defines. Its
+# net.c (the LAN peer of its own) is peer_net_*: hvor1k.c's net_* choose it
+# or c4pc's switch (B4)
 C4OR1K_PC_MODS := mem mmio uart console bootfs virtio virtio9p eth net fpu cpu boot
 C4OR1K_PC_DEPS := $(patsubst %,$(C4OR1K_SRC)/%.c,$(C4OR1K_PC_MODS)) $(wildcard $(C4OR1K_SRC)/*.h) $(C4PC_SRC)/pc/or1kshim.h
 define c4or1k_pc_obj
 	@mkdir -p $(1)
 	for m in $(C4OR1K_PC_MODS); do \
-	  gcc $(2) -w -include $(C4PC_SRC)/pc/or1kshim.h -c $(C4OR1K_SRC)/$$m.c -o $(1)/$$m.o || exit 1; done
+	  d=""; [ $$m = net ] && d="-Dnet_tx=peer_net_tx -Dnet_poll=peer_net_poll -Dnet_reset=peer_net_reset"; \
+	  gcc $(2) -w $$d -include $(C4PC_SRC)/pc/or1kshim.h -c $(C4OR1K_SRC)/$$m.c -o $(1)/$$m.o || exit 1; done
 	ld $(3) -r -o $(1)/all.o $(patsubst %,$(1)/%.o,$(C4OR1K_PC_MODS))
 	objcopy --prefix-symbols=or1k_ $(1)/all.o $@
 endef

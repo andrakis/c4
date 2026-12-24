@@ -50,7 +50,9 @@ mkdir -p $W/old
 git archive 9acaecfc src/c4ix/libc/include | tar -x -C $W/old
 for h in new old; do
   inc=src/c4ix/libc/include; [ $h = old ] && inc=$W/old/src/c4ix/libc/include
-  ./c4sc-host32 -c 400000 compile -O -c -I $inc -I src/c4ix/libc src/c4ix/tests/oldabi.c $W/abi-$h.c4o > /dev/null ||
+  # -fno-builtin, as libc's programs are: else printf is c4m's PRTF, whose formatter
+  # (c4ix_fmt.h) reads %lld as one word at 32 bits, and says abi 1 1073741824
+  ./c4sc-host32 -c 400000 compile -O -fno-builtin -c -I $inc -I src/c4ix/libc src/c4ix/tests/oldabi.c $W/abi-$h.c4o > /dev/null ||
     { echo "  FAIL  lfs: oldabi.c did not compile against the $h headers"; exit 1; }
 done
 ./c4rlink32 $W/abi-new.c4o -l .c4pc/lib/libc.c4s -o $W/src/abi.c4r > /dev/null ||

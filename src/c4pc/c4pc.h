@@ -159,6 +159,14 @@ struct netport; struct machine;
 void net_attach(struct machine *m, int id, const char *name);
 void net_detach(struct machine *m);
 int net_waiting(struct machine *m);
+/* ... a port for a machine that is no c4 machine (pc/hvor1k.c) */
+struct netport *net_attach_id(int id, const char *name, u8 *mac);
+void net_detach_port(struct netport *p);
+int net_port_waiting(struct netport *p);
+void net_port_send(struct netport *p, const u8 *f, u32 len);
+u32 net_port_recv(struct netport *p, u8 *buf, u32 max);
+void net_port_counts(struct netport *p, unsigned long long *c);
+u32 net_port_ip(struct netport *p);
 void net_counts(struct machine *m, unsigned long long *c);
 i32 net_rd(struct machine *m, u32 a);
 void net_wr(struct machine *m, u32 a, i32 v);
@@ -767,6 +775,8 @@ int plat_random(u32 *v);               /* 32 random bits: 2 from a cryptographic
 
 /* ---- the display (gui.c) ---- */
 gui *gui_new(machine *m, int w, int h);
+int gui_put565(gui *g, const u8 *p, int w, int h);   /* a frame of RGB565, big-endian (pc/hvor1k.c) */
+void gui_release(gui *g);                            /* its canvas and itself freed (a halted guest) */
 i32 gui_read32(gui *g, u32 a);
 void gui_write32(gui *g, u32 a, i32 v);
 i32 gui_rd(gui *g, machine *m, u32 a);          /* ... as machine M's CPU, whose task's space the device reaches */

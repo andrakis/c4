@@ -1,0 +1,57 @@
+Linux on OpenRISC 1000 on the C4PC disc (/boot/or1k)
+====================================================
+
+The hypervisor's linux-openrisc1000 machines (vm create NAME 64 1024
+linux-openrisc1000) boot what is in this directory, on c4or1k: an
+emulator of the OpenRISC 1000, a C port of Sebastian Macke's jor1k
+(https://github.com/s-macke/jor1k, Simplified BSD licence), in c4's own
+sources (https://github.com/andrakis/c4, src/c4or1k and src/c4pc/pc/hvor1k.c).
+
+What is here
+------------
+
+  vmlinux.gz            Linux 4.1.0-rc6 for OpenRISC 1000 (gzip)
+  base.idx, base.blob   the base files: busybox and /etc
+  full.idx, full.blob   the full root filesystem: the base files, then
+                        bash, gcc, binutils, perl, python, ruby, git, vim,
+                        X.Org, SDL, the games, ...
+  NOTICE                this file
+
+The .idx/.blob pairs are made by src/c4or1k/tools/mkbootfs.js --packed
+from andrakis/c4-or1k-sysroot, each file gzipped on its own. That is a
+copy of Sebastian Macke's jor1k-sysroot (https://github.com/s-macke/jor1k-sysroot,
+MIT licence), less what is not ours to give: the data of Frontier: Elite
+II, the Monkey Island VGA demo for the Amiga (and its entry in
+home/user/scummvmrc), and 21 tracker modules under their authors' own
+terms. None of the programs is modified.
+
+Licences
+--------
+
+- jor1k-sysroot's layout and scripts: MIT, (c) 2014 Sebastian Macke.
+- The Linux kernel: GNU GPL version 2. It is the binary jor1k-sysroot
+  ships, built from Sebastian Macke's OpenRISC Linux tree
+  (4.1.0-rc6-00213-gcb3a9bd-dirty). The upstream sources are at
+  https://github.com/openrisc/linux and in jor1k's own repositories;
+  "-dirty" means that build had local changes which we cannot name.
+- The userland, built for or1k-linux-musl, is under its projects' own
+  licences, much of it the GNU GPL or LGPL: busybox, bash, gcc and
+  binutils, perl, python, ruby, git, vim, X.Org, SDL, mplayer and others.
+  Their sources are the upstream releases of the versions installed (each
+  program's --version says which).
+- Doom's shareware data (usr/share/games/doom/doom1.wad): id Software's
+  shareware terms; unmodified copies may be given away. prboom and
+  prboom.wad: GPL.
+- "9:05" (usr/share/frotz/905.z5), by Adam Cadre: freeware.
+- toppler and Frodo: GPL. No C64 ROMs are included.
+
+A written offer for the sources
+-------------------------------
+
+For three years from the date this disc was made, anyone who asks may
+have, for no more than the cost of making and sending a copy, the
+complete corresponding source code of the GPL- and LGPL-licensed
+programs in this directory, as far as we hold it: the upstream releases
+of the versions installed, and for the kernel the nearest source we can
+find (the exact tree of a "-dirty" build is not in our hands). Ask by
+opening an issue at https://github.com/andrakis/c4/issues.

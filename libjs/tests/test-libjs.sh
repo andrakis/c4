@@ -160,6 +160,7 @@ part_c4ix () {
 mjs libjs/tests/test-c4ix-zombie.mjs || fail=1
 mjs libjs/tests/test-lazy-src.mjs || fail=1     # the games' sources: lazy in /usr/games, fetched once, then from the cache
 mjs libjs/tests/test-lazy-root.mjs || fail=1    # C4IX's root archive read from drive 1, cached, dropped when short
+mjs libjs/tests/test-pgup.mjs || fail=1         # saved files across a new system: kept, the upgrade said, a stale archive caught
 mjs libjs/tests/test-c4ix-cpu.mjs || fail=1
 mjs libjs/tests/test-c4ix-sigh.mjs || fail=1
 mjs libjs/tests/test-c4ix-noecho.mjs || fail=1   # a password typed at passwd and cryptpw is not shown

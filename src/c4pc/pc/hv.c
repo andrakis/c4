@@ -28,6 +28,7 @@
 #include "../clib.h"
 #include "vterm.h"
 #include "../snd.h"
+#include "hvor1k.h"
 
 extern u32 pc_heap_free_bytes;
 int pc_room(u32 bytes, u32 spare);      /* pc/libc.c: above 4 GB, or below with SPARE left */
@@ -38,9 +39,15 @@ enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_A
        C_STATE = 9, C_INFO = 10, C_DELETE = 11, C_DISK = 12, C_ATTACHED = 13, C_CDROM = 14, C_SEND = 15,
        C_THUMB = 16, C_LOG = 17, C_PAUSE = 18, C_RESUME = 19, C_SWAP = 20, C_HOST = 21, C_PLACE = 22,
        C_FORWARD = 23, C_NETMODE = 24, C_BOOTMAP = 25, C_NETDEF = 26, C_NETDEL = 27, C_NETINFO = 28,
-       C_MYNAME = 30,                   /* 29 is HOSTSYS, libjs's alone */
-       C_RENAME = 31, C_SETHOST = 32, C_INPUT = 33, C_VIEW = 34, C_VIEWREQ = 35, C_BOOTDEV = 36 };
+       C_HOSTSYS = 29,                  /* the hypervisor's own system: here Linux on OpenRISC alone (pc/hvor1k.c) */
+       C_MYNAME = 30,
+       C_RENAME = 31, C_SETHOST = 32, C_INPUT = 33, C_VIEW = 34, C_VIEWREQ = 35, C_BOOTDEV = 36,
+       C_OR1KMAP = 37 };                /* a Linux on OpenRISC's file on VM 0's disk, by its extents */
 enum { S_FREE, S_MADE, S_RUN, S_HALT, S_PAUSE };
+/* what a machine is: c4m's (K_C4), or Linux on OpenRISC 1000 (K_OR1K, plan
+ * B: pc/hvor1k.c's c4or1k; it has no machine, m is 0). One K_OR1K runs at a
+ * time: c4or1k's state is its files' globals */
+enum { K_C4, K_OR1K };
 static const char *STATE_NAME[] = { "free", "made", "running", "halted", "paused" };
 
 typedef struct vm {
@@ -73,14 +80,27 @@ typedef struct vm {
   u32 last_seq;                        /* its frame count at that keep */
   i64 slept_at, idle_ms;               /* napping since (0: not), and its naps' time all told (INFO's idleN) */
                                        /* (its window's arguments: wins, by its CPU) */
+  int kind;                            /* K_C4, K_OR1K */
+  int stop_req;                        /* K_OR1K: vm stop asked; its next turn ends it */
+  u8 *okern, *oidx, *oblob;            /* K_OR1K: its kernel and 9p root's index, read from the CD at start; */
+  u32 okern_n, oidx_n, oblob_n;        /* (oblob 0: a packed set's blob, read when Linux opens a file:) */
+  drive *ocd; u32 oblob_where, oblob_size;   /* ... on the CD drive ocd, or */
+  struct xmap *omap[3]; u32 omap_len[3];     /* ... a copy on VM 0's disk (vm images' /vm/images/or1k): kernel, index, blob */
+  u8 kq[512]; volatile u32 kq_h, kq_t; /* K_OR1K: bytes typed at it (vm send), given it on its own processor */
+  struct netport *port;                /* K_OR1K: its ethoc's port on the switch (net_attach_id) */
+  gui *og;                             /* K_OR1K: its display (no ring: its framebuffer, gui_put565) */
+  i64 fb_at;                           /* ... drawn last */
+  u8 sq[256]; volatile u32 sq_h, sq_t; /* K_OR1K: key codes for its keyboard (Machines' view), as kq */
 } vm;
 static vm vms[HV_MAX];                 /* [0]: the control machine, VM 0 */
+/* a guest's display: its machine's, or a Linux on OpenRISC's own */
+static gui *vgui(vm *v) { return v->m ? v->m->gui : v->og; }
 static machine *ctl;
 static int attached, hv_mmu, hv_w, hv_h;
 static double hv_mhz;
 static char pend_name[32], pend_args[256];
 static u32 pend_mb = 64;
-static int pend_mmu, pend_cpus = 1;
+static int pend_mmu, pend_cpus = 1, pend_kind;
 static int stopping;                   /* hv_stop_all: a guest that asks to restart halts instead */
 /* The PC's processors the machines run on (hv_pool, from pc.c): pool_lo
  * to pool_hi - 1, a worker on each (guest_ap) running the guests given it
@@ -109,18 +129,20 @@ static void glog(vm *v, const char *s) { while (*s) { v->log[v->logn % sizeof v-
 static void vput(vm *v, int c) { vt_put(&v->vt, c); v->tseq++; }
 /* what its text screen says back (ESC [ 6 n): typed, to the guest's program */
 static void vt_answer(void *ctx, const char *s, int n) { vm *v = (vm *)ctx; while (v->m && n-- > 0) kbd_push(v->m, (u8)*s++); }
-static void guest_byte(machine *m, int b) {
-  vm *v = &vms[vm_of(m)];
+static void vm_byte(int id, int b) {
+  vm *v = &vms[id];
   vput(v, b);
   if (b == '\r') return;
   v->log[v->logn % sizeof v->log] = (char)b; v->logn++;
   if (b != '\n' && v->ll < (int)sizeof v->line - 1) { v->line[v->ll++] = (char)b; return; }
   v->line[v->ll] = 0;
   { void (*o)(const char *) = hv_out_quiet;
-    o("vm"); { char d[8]; int k = 0, x = vm_of(m); do d[k++] = (char)('0' + x % 10); while (x /= 10); char e[8]; int j = 0; while (k) e[j++] = d[--k]; e[j] = 0; o(e); }
+    o("vm"); { char d[8]; int k = 0, x = id; do d[k++] = (char)('0' + x % 10); while (x /= 10); char e[8]; int j = 0; while (k) e[j++] = d[--k]; e[j] = 0; o(e); }
     o(" "); o(v->name); o(": "); o(v->line); o("\n"); }
   v->ll = 0;
 }
+
+static void guest_byte(machine *m, int b) { vm_byte(vm_of(m), b); }
 
 static i32 hv_rd(machine *m, u32 a);
 static void hv_wr(machine *m, u32 a, i32 val);
@@ -271,8 +293,10 @@ static int slice_take(vm *v, int k, int any) {
   if (!__atomic_compare_exchange_n(&v->on, &none, k, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) { slices_waited++; return 0; }
   if (!any && v->cpu != k) { __atomic_store_n(&v->on, -1, __ATOMIC_RELEASE); return 0; }
   machine *m = v->m;
-  m->acc_k = k;
-  if (m->smp && !v->par) for (int i = 0; i < m->smp->n; i++) m->smp->cpu[i]->acc_k = k;
+  if (m) {
+    m->acc_k = k;
+    if (m->smp && !v->par) for (int i = 0; i < m->smp->n; i++) m->smp->cpu[i]->acc_k = k;
+  }
   return 1;
 }
 static void slice_done(vm *v) { __atomic_store_n(&v->on, -1, __ATOMIC_RELEASE); }
@@ -410,9 +434,232 @@ static void bootq_put(const char *name, int dev, const char *root) {
   bootq[k].dev = dev;
 }
 
+/* ---- Linux on OpenRISC 1000 (plan B, pc/hvor1k.c): a guest with no
+ * machine. Its kernel and 9p root (the base set) are read whole from VM 0's
+ * CD drive at its start, /boot/or1k on the C4PC disc; its console is a
+ * guest's (vm_byte); bytes typed at it wait in kq for its own processor ---- */
+void hv_attach(int id);
+static void kq_push(vm *v, int c) {
+  u32 t = v->kq_t;
+  if (t - v->kq_h >= sizeof v->kq) return;
+  v->kq[t % sizeof v->kq] = (u8)c;
+  __atomic_store_n(&v->kq_t, t + 1, __ATOMIC_RELEASE);
+}
+static int view_id;                    /* (a tentative definition: the guest Machines drew last, below) */
+static void sq_push(vm *v, int c) {
+  u32 t = v->sq_t;
+  if (t - v->sq_h >= sizeof v->sq) return;
+  v->sq[t % sizeof v->sq] = (u8)c;
+  __atomic_store_n(&v->sq_t, t + 1, __ATOMIC_RELEASE);
+}
+/* a DOM key code (Machines' INPUT) as a Linux key code: jor1k's
+ * dev/keyboard.js kc2kc, which its kernel's keyboard driver reads */
+static const u8 KC2KC[230] = {
+  0, 0, 0, 0, 0, 0, 0, 0, 14, 15, 0, 0, 0, 28, 0, 0,
+  42, 29, 56, 119, 58, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0,
+  57, 104, 109, 107, 102, 105, 103, 106, 108, 0, 0, 0, 0, 110, 111, 0,
+  11, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0, 39, 0, 13, 0, 0,
+  0, 30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24,
+  25, 16, 19, 31, 20, 22, 47, 17, 45, 21, 44, 0, 0, 0, 0, 0,
+  82, 79, 80, 81, 75, 76, 77, 71, 72, 73, 55, 77, 0, 12, 83, 181,
+  59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 87, 88, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  69, 70, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 39, 13, 51, 12, 52, 53,
+  40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 26, 43, 27, 40, 0,
+  0, 0, 0, 0, 0, 0,
+};
+static void or1k_files_free(vm *v) {
+  xfree(v->okern); xfree(v->oidx); xfree(v->oblob);
+  v->okern = v->oidx = v->oblob = 0; v->okern_n = v->oidx_n = v->oblob_n = 0;
+}
+static void or1k_out(void *ctx, int c) { vm *v = ctx; lk(1); vm_byte((int)(v - vms), c); lk(-1); }
+static void or1k_log(void *ctx, const char *s) {
+  vm *v = ctx;
+  hv_out("c4pc: hv: vm"); outn((int)(v - vms)); hv_out(" "); hv_out(v->name); hv_out(": or1k: "); hv_out(s);
+}
+/* N bytes at OFF of file K of guest V's copy on VM 0's disk (omap[K]),
+ * the disks' lock taken a chunk at a time (as C_BOOTMAP) */
+static int omap_read(vm *v, int k, u32 off, u32 n, u8 *dst) {
+  struct xmap *x = v->omap[k];
+  if (!x || off > v->omap_len[k] || n > v->omap_len[k] - off) return -1;
+  u8 *s = xmalloc(128 * 512);
+  int bad = 0;
+  while (n && !bad) {
+    u32 lba = off / 512, skip = off % 512, c = n > 128 * 512 - skip ? 128 * 512 - skip : n;
+    u32 ns = (skip + c + 511) / 512;
+    dev_blk_hold(1);
+    bad = xmap_rw(x, 0, lba, ns, s);
+    dev_blk_hold(0);
+    memcpy(dst, s + skip, c);
+    dst += c; off += c; n -= c;
+  }
+  xfree(s);
+  return bad ? -1 : 0;
+}
+static void omap_free(vm *v) {
+  for (int k = 0; k < 3; k++) if (v->omap[k]) { xfree(v->omap[k]->e); xfree(v->omap[k]); v->omap[k] = 0; }
+}
+/* N bytes at OFF of guest CTX's blob, from the CD, 64 KB at a time with
+ * the device lock taken for each (the drive is VM 0's too); or from its
+ * copy on VM 0's disk */
+static int or1k_cd_blob(void *ctx, u32 off, u32 n, u8 *dst) {
+  vm *v = ctx;
+  if (v->omap[2]) return omap_read(v, 2, off, n, dst);
+  if (!v->ocd || off > v->oblob_size || n > v->oblob_size - off) return -1;
+  for (u32 k = 0; k < n;) {
+    u32 c = n - k > 65536 ? 65536 : n - k;
+    lk(1);
+    u32 got = v->ocd->pread(v->ocd, v->oblob_where, off + k, dst + k, c);
+    lk(-1);
+    if (got != c) return -1;
+    k += c;
+  }
+  return 0;
+}
+/* guest CTX's disk (C_DISK's, vm.cfg's disk: its /home), N sectors at
+ * LBA, the disks' lock taken a piece at a time; WRITE 2 flushes it */
+static int or1k_disk_rw(void *ctx, int write, u32 lba, u32 n, u8 *buf) {
+  vm *v = ctx;
+  blkdev *b = v->disk;
+  if (!b) return -1;
+  if (write == 2) { dev_blk_hold(1); int r = b->flush ? b->flush(b) : 0; dev_blk_hold(0); return r; }
+  while (n) {
+    u32 c = n > 128 ? 128 : n;
+    dev_blk_hold(1);
+    int r = b->rw(b, write, lba, c, buf);
+    dev_blk_hold(0);
+    if (r) return -1;
+    lba += c; n -= c; buf += (size_t)c * 512;
+  }
+  return 0;
+}
+/* NAME on drive D, whole: 0, or -1 not there, -2 not read */
+static int cd_whole(drive *d, const char *name, u8 **out, u32 *n) {
+  u32 size, where;
+  if (!d->find || !d->pread || d->find(d, name, &size, &where)) return -1;
+  u8 *b = xmalloc(size ? size : 1);
+  for (u32 off = 0; off < size;) {
+    u32 k = size - off > 65536 ? 65536 : size - off;
+    if (d->pread(d, where, off, b + off, k) != k) { xfree(b); return -2; }
+    off += k;
+  }
+  *out = b; *n = size;
+  return 0;
+}
+static int start_or1k(int id) {
+  vm *v = &vms[id];
+  for (int j = 1; j < HV_MAX; j++)
+    if (j != id && vms[j].kind == K_OR1K && (vms[j].state == S_RUN || vms[j].state == S_PAUSE)) {
+      hv_out("c4pc: hv: vm"); outn(id); hv_out(" "); hv_out(v->name); hv_out(": one Linux on OpenRISC at a time for now ("); hv_out(vms[j].name); hv_out(" runs)\n");
+      return -4;
+    }
+  /* its memory: a power of two, 32 to 256 MB */
+  u32 mb = 32;
+  while (mb < v->mb && mb < 256) mb <<= 1;
+  if (pc_heap_free_bytes < ((mb + 48) << 20)) { hv_out("c4pc: hv: no room for vm"); outn(id); hv_out("'s memory\n"); return -2; }
+  drive *cd = 0;
+  for (int k = 0; k < ctl->dv->ndrives && !cd; k++) {
+    drive *d = ctl->dv->drives[k]; u32 sz, wh;
+    if (d->rescan && d->find && !d->find(d, "boot/or1k/vmlinux.gz", &sz, &wh)) cd = d;
+  }
+  if (!cd && !v->omap[0]) { hv_out("c4pc: hv: vm"); outn(id); hv_out(" "); hv_out(v->name); hv_out(": no C4PC disc with Linux on OpenRISC (/boot/or1k) in a CD drive, and no copy in /vm/images/or1k (vm images)\n"); return -5; }
+  or1k_files_free(v);
+  /* its set: the full one (bash, gcc, python, X ...), or with args
+   * fs=base busybox and /etc alone; packed (mkbootfs.js --packed), so the
+   * blob stays on the CD and a file is read when Linux first opens it */
+  const char *set = "full";
+  for (const char *q = v->args; *q; q++) if (!strncmp(q, "fs=base", 7)) set = "base";
+  char ip[40], bp[40];
+  memcpy(ip, "boot/or1k/", 10); memcpy(ip + 10, set, 4); memcpy(ip + 14, ".idx", 5);
+  memcpy(bp, "boot/or1k/", 10); memcpy(bp + 10, set, 4); memcpy(bp + 14, ".blob", 6);
+  v->ocd = cd;
+  int from_disk = v->omap[0] && v->omap[1] && v->omap[2];
+  if (from_disk) {
+    /* the copy on VM 0's disk (vm up gave its extents): the kernel and the index whole */
+    v->okern_n = v->omap_len[0]; v->oidx_n = v->omap_len[1];
+    v->okern = xmalloc(v->okern_n ? v->okern_n : 1); v->oidx = xmalloc(v->oidx_n ? v->oidx_n : 1);
+    if (omap_read(v, 0, 0, v->okern_n, v->okern) || omap_read(v, 1, 0, v->oidx_n, v->oidx)) {
+      or1k_files_free(v);
+      hv_out("c4pc: hv: vm"); outn(id); hv_out(" "); hv_out(v->name); hv_out(": /vm/images/or1k did not read whole\n");
+      return -5;
+    }
+  } else if (!cd || cd_whole(cd, "boot/or1k/vmlinux.gz", &v->okern, &v->okern_n) || cd_whole(cd, ip, &v->oidx, &v->oidx_n) ||
+      !cd->find || cd->find(cd, bp, &v->oblob_size, &v->oblob_where)) {
+    or1k_files_free(v);
+    hv_out("c4pc: hv: vm"); outn(id); hv_out(" "); hv_out(v->name); hv_out(": /boot/or1k on the CD did not read whole\n");
+    return -5;
+  }
+  vt_init(&v->vt, 0);
+  v->vt.reply = vt_answer; v->vt.ctx = v;
+  v->m = 0; v->on = -1; v->nap_until = 0; v->ll = 0; v->fin = 0; v->slept_at = 0; v->idle_ms = 0; v->rep_cyc = 0; v->rep_frames = 0;
+  v->stop_req = 0; v->kq_h = v->kq_t = 0; v->sq_h = v->sq_t = 0; v->par = 0;
+  if (!v->og) v->og = gui_new(0, 640, 400);   /* black until its framebuffer is drawn: its text screen shows */
+  v->fb_at = 0;
+  or1kg_cfg c = { mb, v->okern, v->okern_n, v->oidx, v->oidx_n, 0, 0, or1k_cd_blob, or1k_out, or1k_log, v, 0, {0} };
+  /* its ethoc on the switch, as a c4 machine's card (net_attach): nat by
+   * default, vm net's; its lease asks as its name */
+  v->port = c.net = net_attach_id(id, v->name, c.mac);
+  if (v->disk) { c.blk_sectors = v->disk->sectors; c.blk_rw = or1k_disk_rw; }
+  v->host[0] = 0;
+  dhcp_rename(id, v->name);
+  if (or1kg_boot(&c)) { net_detach_port(v->port); v->port = 0; or1k_files_free(v); hv_out("c4pc: hv: vm"); outn(id); hv_out(" did not boot\n"); return -3; }
+  v->cpu = pick_cpu(id);
+  __atomic_thread_fence(__ATOMIC_SEQ_CST);
+  __atomic_store_n(&v->state, S_RUN, __ATOMIC_RELEASE);
+  glog(v, "c4pc: started\n");
+  hv_out("c4pc: hv: vm"); outn(id); hv_out(" "); hv_out(v->name); hv_out(" started, Linux on OpenRISC 1000, "); outn(mb); hv_out(" MB, its ");
+  hv_out(set); hv_out(from_disk ? " set from VM 0's disk (/vm/images/or1k)" : " set from the CD");
+  if (v->disk) { hv_out(", its /home on a disk of "); outn(v->disk->sectors / 2048); hv_out(" MB"); }
+  if (v->cpu) { hv_out(", on processor "); outn(v->cpu); }
+  else if (pool_hi > pool_lo) hv_out(", on processor 0 in turn with VM 0");
+  hv_out("\n");
+  wake(v->cpu);
+  return 0;
+}
+/* one turn of the OpenRISC guest V, on its processor, no lock held */
+static int or1k_turn(vm *v) {
+  if (v->stop_req) return STOP_HALT;
+  while (v->kq_h != __atomic_load_n(&v->kq_t, __ATOMIC_ACQUIRE)) { or1kg_key(v->kq[v->kq_h % sizeof v->kq]); v->kq_h++; }
+  while (v->sq_h != __atomic_load_n(&v->sq_t, __ATOMIC_ACQUIRE)) { or1kg_scancode(v->sq[v->sq_h % sizeof v->sq]); v->sq_h++; }
+  /* its framebuffer onto its display: 20 times a second while Machines
+   * shows it, else each second (the thumbnail) */
+  { i64 now = plat_now_ms(); int id = (int)(v - vms);
+    if (now - v->fb_at >= (view_id == id || attached == id ? 50 : 1000)) {
+      int w, h; const u8 *fb = or1kg_fb(&w, &h);
+      v->fb_at = now;
+      if (fb && v->og) { lk(1); gui_put565(v->og, fb, w, h); lk(-1); }
+    } }
+  i64 wake_ms = 0;
+  int r = or1kg_slice(4, &wake_ms);
+  if (r == STOP_SLEEP && or1kg_net_waiting()) r = STOP_BUDGET;          /* a frame came meanwhile */
+  if (r == STOP_SLEEP) { v->nap_until = wake_ms; v->slept_at = plat_now_ms(); }
+  else v->nap_until = 0;
+  return r;
+}
+/* its end, on processor 0 (hv_run_) */
+static void or1k_halted(int id) {
+  vm *v = &vms[id];
+  or1kg_stop();
+  /* what it wrote is on the disk, however it ended */
+  if (v->disk && v->disk->flush) { dev_blk_hold(1); if (v->disk->flush(v->disk)) { hv_out("c4pc: hv: "); hv_out(v->name); hv_out("'s disk could not be flushed\n"); } dev_blk_hold(0); }
+  net_detach_port(v->port); v->port = 0;
+  or1k_files_free(v);
+  if (v->og) { gui_release(v->og); v->og = 0; }   /* its screen kept (keep_frames' last) */
+  v->state = S_HALT; v->status = 0; v->stop_req = 0;
+  if (v->ll) vm_byte(id, '\n');
+  hv_out("c4pc: hv: vm"); outn(id); hv_out(" "); hv_out(v->name); hv_out(" halted\n");
+  glog(v, "c4pc: halted\n");
+  if (attached == id) hv_attach(0);
+  unclaim(id);
+}
+
 static int start(int id) {
   vm *v = &vms[id];
   if (v->state != S_MADE && v->state != S_HALT) return -1;
+  if (v->kind == K_OR1K) return start_or1k(id);
   /* its arena (a power of two: machine_new) above 4 GB, where the PC has
    * memory there (c4pc64), or below with 48 MB left for c4pc */
   u32 need = 1u << 20;
@@ -565,7 +812,7 @@ machine *hv_shown(machine *m0) {
  * nothing flipped) */
 int gui_ring(gui *g);
 u32 gui_flips(gui *g);
-static int text_shown(vm *v) { return v->m && v->m->gui && !gui_ring(v->m->gui) && !gui_flips(v->m->gui); }
+static int text_shown(vm *v) { gui *g = vgui(v); return g && !gui_ring(g) && !gui_flips(g); }
 const u16 *hv_text(machine *m, int *cur) {
   int id = vm_of(m);
   if (!id || !ctl || m == ctl || vms[id].state != S_RUN || !text_shown(&vms[id])) return 0;
@@ -592,6 +839,7 @@ static int hv_key_(int c) {
 static int text_key(vm *v, int c) {
   machine *g = v->m;
   v->nap_until = 0;
+  if (v->kind == K_OR1K) { kq_push(v, c); return 1; }
   if (g->raw_kbd > 0) { kbd_push(g, c); return 1; }
   if (c == 4) { g->rx_eof = 1; return 1; }
   if (c == 3) { if (g->sigh[2]) g->pending_signal = 2; return 1; }
@@ -616,8 +864,8 @@ static int text_key(vm *v, int c) {
  * once it has halted (THUMB) ---- */
 static u32 frame_count(vm *v) {
   u32 c, pr, ev, fl;
-  if (!v->m || !v->m->gui) return v->tseq;
-  gui_stats(v->m->gui, &c, &pr, &ev, &fl);
+  if (!vgui(v)) return v->tseq;
+  gui_stats(vgui(v), &c, &pr, &ev, &fl);
   return pr + fl + v->tseq;
 }
 /* guest ID's text screen as pixels, 640 x 400, drawn again only when it changed */
@@ -638,10 +886,10 @@ static int view_id, view_x, view_y, view_w, view_h; static u32 view_frames;
 static int guest_pixels(gui *g, int id, int x, int y, int w, int h, const u32 **px, int *pw, int *ph) {
   if (!ctl || g != ctl->gui || id <= 0 || id >= HV_MAX) return -1;
   vm *v = &vms[id];
-  if ((v->state != S_RUN && v->state != S_PAUSE) || !v->m || !v->m->gui) return -1;
+  if ((v->state != S_RUN && v->state != S_PAUSE) || !vgui(v)) return -1;
   view_id = id; view_x = x; view_y = y; view_w = w; view_h = h; view_frames++;
   if (text_shown(v)) { *px = text_pixels(id); *pw = 640; *ph = 400; return 0; }
-  *px = gui_front(v->m->gui, pw, ph);
+  *px = gui_front(vgui(v), pw, ph);
   return *px && *pw > 0 && *ph > 0 ? 0 : -1;
 }
 /* every 2 s, each running guest's screen, if it changed and is not one
@@ -656,13 +904,13 @@ static void keep_frames(void) {
   at = now;
   for (int id = 1; id < HV_MAX; id++) {
     vm *v = &vms[id];
-    if (v->state != S_RUN || !v->m || !v->m->gui) continue;
+    if (v->state != S_RUN || !vgui(v)) continue;
     u32 seq = frame_count(v);
     if (v->last && seq == v->last_seq) continue;
     v->last_seq = seq;
     int sw, sh; const u32 *src;
     if (text_shown(v)) { src = text_pixels(id); sw = 640; sh = 400; }
-    else src = gui_front(v->m->gui, &sw, &sh);
+    else src = gui_front(vgui(v), &sw, &sh);
     if (!src || sw <= 0 || sh <= 0) continue;
     int w = KEEP_W, h = (int)((i64)KEEP_W * sh / sw);
     if (h > KEEP_H) { h = KEEP_H; w = (int)((i64)KEEP_H * sw / sh); }
@@ -719,6 +967,17 @@ static i32 info(int id, u32 addr, u32 len) {
   PUT("id "); NUM(id); PUT("\nname "); PUT(id ? v->name : "control"); PUT("\nstate "); PUT(id ? STATE_NAME[v->state] : "running");
   PUT("\nmb "); NUM(id ? v->mb : ctl->size >> 20);
   if (id && v->m) { PUT("\ncycles "); NUM((uint64_t)v->m->cycle); }
+  if (id && v->kind == K_OR1K) {
+    PUT("\nsystem linux-openrisc1000");
+    if (v->port) {
+      unsigned long long c[5]; u32 ip = net_port_ip(v->port);
+      net_port_counts(v->port, c);
+      PUT("\nnet "); NUM(c[0]); PUT(" "); NUM(c[1]); PUT(" "); NUM(c[2]); PUT(" "); NUM(c[3]); PUT(" "); NUM(c[4]);
+      PUT("\nnetip "); NUM(ip >> 24); PUT("."); NUM(ip >> 16 & 255); PUT("."); NUM(ip >> 8 & 255); PUT("."); NUM(ip & 255);
+    }
+    if (v->state == S_RUN) { PUT("\ncycles "); NUM(or1kg_instructions()); PUT("\ncpu0 "); NUM(or1kg_instructions());
+      PUT("\nidle0 "); NUM(v->idle_ms + (v->slept_at ? plat_now_ms() - v->slept_at : 0)); }
+  }
   if (id && (v->state == S_RUN || v->state == S_PAUSE)) {
     PUT("\nprocessor "); NUM(v->cpu);
     /* each CPU's: its own (par), or all on the one */
@@ -868,13 +1127,38 @@ static i32 command(machine *m, i32 c) {
     case C_MB: pend_mb = a[0] < 4 ? 4 : (u32)a[0] > 1024 ? 1024 : (u32)a[0]; pend_mmu = a[1] == 1 || a[1] == 2 ? a[1] : 0;
       pend_cpus = a[2] < 1 ? 1 : a[2] > 8 ? 8 : a[2]; return 0;
     case C_ARGS: ctl_string((u32)a[0], pend_args, sizeof pend_args); return 0;
+    /* vm.cfg's kernel host:SYSTEM (and boot host:...): the next C_NEW's
+     * system is the hypervisor's own -- here linux-openrisc1000 alone */
+    /* a Linux on OpenRISC machine's file A0's byte 1 (0 its kernel, 1 its
+     * index, 2 its blob) on VM 0's disk: guest A0's byte 0, A2 extents at
+     * A1 (C_DISK's table), A3 bytes. Read at its start (the blob as Linux
+     * opens files) in place of the CD's */
+    case C_OR1KMAP: {
+      int id = a[0] & 255, k = a[0] >> 8 & 255;
+      if (id <= 0 || id >= HV_MAX || k > 2 || vms[id].kind != K_OR1K || vms[id].state == S_RUN || vms[id].state == S_FREE) return -1;
+      struct xmap *x = xmap_new((u32)a[1], (u32)a[2], ((u32)a[3] + 511) / 512);
+      if (!x) return -2;
+      vm *g = &vms[id];
+      if (g->omap[k]) { xfree(g->omap[k]->e); xfree(g->omap[k]); }
+      g->omap[k] = x; g->omap_len[k] = (u32)a[3];
+      return 0;
+    }
+    case C_HOSTSYS: {
+      char k[32];
+      k[0] = 0;
+      if (a[0]) ctl_string((u32)a[0], k, sizeof k);
+      if (strcmp(k, "linux-openrisc1000")) return -1;
+      pend_kind = K_OR1K;
+      return 0;
+    }
     case C_NEW: {
       int id = 1;
       while (id < HV_MAX && vms[id].state != S_FREE) id++;
       if (id == HV_MAX) return -1;
       vm *g = &vms[id];
       memset(g, 0, sizeof *g);
-      if (!(g->img = ctl_copy((u32)a[0], (u32)a[1]))) return -2;
+      g->kind = pend_kind;
+      if (g->kind != K_OR1K && !(g->img = ctl_copy((u32)a[0], (u32)a[1]))) return -2;
       if (a[3] && !(g->tar = ctl_copy((u32)a[2], (u32)a[3]))) { xfree(g->img); g->img = 0; return -2; }
       g->img_len = (u32)a[1]; g->tar_len = (u32)a[3];
       memcpy(g->name, pend_name[0] ? pend_name : "guest", sizeof g->name);
@@ -882,7 +1166,8 @@ static i32 command(machine *m, i32 c) {
       memcpy(g->args, pend_args, sizeof g->args);
       g->mb = pend_mb; g->mmu = pend_mmu; g->cpus = pend_cpus;
       g->state = S_MADE;
-      pend_name[0] = 0; pend_args[0] = 0; pend_mb = 64; pend_mmu = 0; pend_cpus = 1;
+      if (g->kind == K_OR1K) g->cpus = 1;
+      pend_name[0] = 0; pend_args[0] = 0; pend_mb = 64; pend_mmu = 0; pend_cpus = 1; pend_kind = K_C4;
       hv_out("c4pc: hv: vm"); outn(id); hv_out(" "); hv_out(g->name); hv_out(" made\n");
       return id;
     }
@@ -908,13 +1193,15 @@ static i32 command(machine *m, i32 c) {
       if (a[0] <= 0 || a[0] >= HV_MAX || vms[a[0]].state != S_RUN || a[2] < 0 || a[2] > 4096) return -1;
       char b[4096];
       if (dev_dma_read(cm ? cm : ctl, (u32)a[1], (u32)a[2], (u8 *)b) != (u32)a[2]) return -1;
-      for (i32 k = 0; k < a[2]; k++) kbd_push(vms[a[0]].m, (u8)b[k]);
+      if (vms[a[0]].kind == K_OR1K) for (i32 k = 0; k < a[2]; k++) kq_push(&vms[a[0]], (u8)b[k]);
+      else for (i32 k = 0; k < a[2]; k++) kbd_push(vms[a[0]].m, (u8)b[k]);
       vms[a[0]].nap_until = 0;
       wake(vms[a[0]].cpu);
       return a[2];
     }
     case C_STOP: {
       if (a[0] <= 0 || a[0] >= HV_MAX || (vms[a[0]].state != S_RUN && vms[a[0]].state != S_PAUSE)) return -1;
+      if (vms[a[0]].kind == K_OR1K) { vms[a[0]].stop_req = 1; vms[a[0]].nap_until = 0; wake(vms[a[0]].cpu); return 0; }
       if (vms[a[0]].state == S_PAUSE) resume(a[0]);
       machine *g = vms[a[0]].m;
       /* SIGTERM, as the power button: C4IX shuts down; or at once (A1) */
@@ -924,7 +1211,13 @@ static i32 command(machine *m, i32 c) {
       wake(vms[a[0]].cpu);
       return 0;
     }
-    case C_ATTACH: hv_attach(a[0]); return attached == a[0] ? 0 : -1;
+    case C_ATTACH:
+      /* Linux on OpenRISC has its window in Machines, not the PC's screen (yet) */
+      if (a[0] > 0 && a[0] < HV_MAX && vms[a[0]].kind == K_OR1K) {
+        hv_out("c4pc: hv: vm"); outn(a[0]); hv_out(" "); hv_out(vms[a[0]].name); hv_out(": Linux on OpenRISC is shown in Machines' window, not attached\n");
+        return -1;
+      }
+      hv_attach(a[0]); return attached == a[0] ? 0 : -1;
     /* guest A0 onto processor A1 (hv_move) */
     case C_PLACE:
       if (a[0] == 0) {
@@ -1011,7 +1304,7 @@ static i32 command(machine *m, i32 c) {
     case C_THUMB: {
       /* (a machine not running: its kept screen, if it has one, and RES 1) */
       int kept = a[0] > 0 && a[0] < HV_MAX && vms[a[0]].state != S_RUN && vms[a[0]].state != S_PAUSE && vms[a[0]].last;
-      if (!kept && (a[0] == 0 ? !ctl->gui : (a[0] < 0 || a[0] >= HV_MAX || (vms[a[0]].state != S_RUN && vms[a[0]].state != S_PAUSE) || !vms[a[0]].m || !vms[a[0]].m->gui))) return -1;
+      if (!kept && (a[0] == 0 ? !ctl->gui : (a[0] < 0 || a[0] >= HV_MAX || (vms[a[0]].state != S_RUN && vms[a[0]].state != S_PAUSE) || !vgui(&vms[a[0]])))) return -1;
       if (a[2] <= 0 || a[3] <= 0 || a[2] > 640 || a[3] > 480) return -1;
       u32 n = (u32)a[2] * (u32)a[3];
       u32 *px = xmalloc((size_t)n * 4);
@@ -1027,7 +1320,7 @@ static i32 command(machine *m, i32 c) {
         for (i32 y = 0; y < a[3]; y++) for (i32 x = 0; x < a[2]; x++)
           px[(u32)y * (u32)a[2] + (u32)x] = t[(u32)(y * 400 / a[3]) * 640 + (u32)(x * 640 / a[2])];
         xfree(t);
-      } else if (gui_thumb(a[0] ? vms[a[0]].m->gui : ctl->gui, px, a[2], a[3]) < 0) { xfree(px); return -1; }
+      } else if (gui_thumb(a[0] ? vgui(&vms[a[0]]) : ctl->gui, px, a[2], a[3]) < 0) { xfree(px); return -1; }
 #if WB == 4
       u32 got = dev_dma_write(cm ? cm : ctl, (u32)a[1], (const u8 *)px, n * 4);
 #else
@@ -1051,8 +1344,25 @@ static i32 command(machine *m, i32 c) {
     case C_INPUT: {
       if (a[0] <= 0 || a[0] >= HV_MAX) return -1;
       vm *g = &vms[a[0]];
-      if (g->state != S_RUN || !g->m || !g->m->gui) return -1;
-      gui *gg = g->m->gui;
+      if (g->state != S_RUN || !vgui(g)) return -1;
+      gui *gg = vgui(g);
+      /* Linux on OpenRISC: its text console, or its keyboard (Linux key
+       * codes, jor1k's table); no mouse */
+      if (g->kind == K_OR1K) {
+        if (a[1] == 1 || a[1] == 2) {
+          int code = a[2] & 0xffff, mods = (a[2] >> 16) & 0xff;
+          if (text_shown(g)) { if (a[1] == 1) text_input(g, code, a[3], mods); }
+          else if (code < (int)sizeof KC2KC && KC2KC[code]) {
+            /* a shifted character (mods 1) with its Shift around it, unless it is Shift */
+            int sh = (mods & 1) && code != 16;
+            if (a[1] == 1) { if (sh) sq_push(g, 42); sq_push(g, KC2KC[code]); }
+            else { sq_push(g, KC2KC[code] | 0x80); if (sh) sq_push(g, 42 | 0x80); }
+          }
+        }
+        g->nap_until = 0;
+        wake(g->cpu);
+        return 0;
+      }
       if (a[1] == 1 || a[1] == 2) {
         int code = a[2] & 0xffff, mods = (a[2] >> 16) & 0xff;
         if (text_shown(g)) { if (a[1] == 1) text_input(g, code, a[3], mods); }
@@ -1075,12 +1385,12 @@ static i32 command(machine *m, i32 c) {
     case C_VIEW: {
       if (a[0] <= 0 || a[0] >= HV_MAX) return -1;
       vm *g = &vms[a[0]];
-      int live = (g->state == S_RUN || g->state == S_PAUSE) && g->m && g->m->gui;
+      int live = (g->state == S_RUN || g->state == S_PAUSE) && vgui(g);
       if (a[1]) {
         i32 o[4] = {0, 0, 0, 0};
         if (live) {
           if (text_shown(g)) { o[0] = 640; o[1] = 400; o[2] = 1; }
-          else { int w, h; gui_size(g->m->gui, &w, &h); o[0] = w; o[1] = h; if (gui_locked(g->m->gui)) o[2] |= 4; }
+          else { int w, h; gui_size(vgui(g), &w, &h); o[0] = w; o[1] = h; if (gui_locked(vgui(g))) o[2] |= 4; }
           if (g->state == S_PAUSE) o[2] |= 8;
         } else if (g->last) { o[0] = g->last_w; o[1] = g->last_h; o[2] = 2; }
         put_words((u32)a[1], o, 4);
@@ -1143,7 +1453,7 @@ static i32 command(machine *m, i32 c) {
     /* a running guest paused: it runs no more, its clock stopped, until
      * resumed; its memory and screen are kept (not yet onto a disk) */
     case C_PAUSE: {
-      if (a[0] <= 0 || a[0] >= HV_MAX || vms[a[0]].state != S_RUN) return -1;
+      if (a[0] <= 0 || a[0] >= HV_MAX || vms[a[0]].state != S_RUN || vms[a[0]].kind == K_OR1K) return -1;
       vms[a[0]].state = S_PAUSE; vms[a[0]].paused_at = plat_now_ms();
       if (vms[a[0]].par) par_pause(vms[a[0]].m->smp, 1);
       if (attached == a[0]) hv_attach(0);
@@ -1162,6 +1472,9 @@ static i32 command(machine *m, i32 c) {
       u32 max = (u32)a[1] > 4096 ? 4096 : (u32)a[1];
       char *b = xmalloc(max);
       u32 n = pc_host_info(b, max);
+      /* Linux on OpenRISC, its kernel and files on the C4PC disc (vm create's) */
+      if (n && b[n - 1] != '\n' && n + 1 < max) b[n++] = '\n';
+      if (n + 8 < max) { memcpy(b + n, "or1k cd\n", 8); n += 8; b[n] = 0; }
       dev_dma_write(cm ? cm : ctl, (u32)a[0], (const u8 *)b, n + 1);
       xfree(b);
       return (i32)n;
@@ -1170,6 +1483,8 @@ static i32 command(machine *m, i32 c) {
       if (a[0] <= 0 || a[0] >= HV_MAX || vms[a[0]].state == S_RUN || vms[a[0]].state == S_PAUSE) return -1;
       vm *g = &vms[a[0]];
       release(g);
+      or1k_files_free(g);
+      omap_free(g);
       if (g->last) { xfree(g->last); g->last = 0; }
       xfree(g->img); xfree(g->tar);
       g->img = g->tar = 0; g->m = 0;     /* (its machine, halted, is not freed: the engine has no free) */
@@ -1288,6 +1603,17 @@ static void guest_ap(int k) {
     for (int id = 1; id < HV_MAX; id++) {
       vm *v = &vms[id];
       if (v->cpu != k || __atomic_load_n(&v->state, __ATOMIC_ACQUIRE) != S_RUN || v->fin) continue;
+      if (v->kind == K_OR1K) {
+        if (v->nap_until > now && !v->stop_req && v->kq_h == v->kq_t) { if (v->nap_until < soon) soon = v->nap_until; continue; }
+        if (!slice_take(v, k, 0)) continue;
+        if (v->slept_at) { v->idle_ms += now - v->slept_at; v->slept_at = 0; }
+        int r = or1k_turn(v);
+        ran = 1;
+        if (r == STOP_HALT) { lk(1); v->fin = 1; lk(-1); }       /* hv_run finishes it */
+        slice_done(v);
+        now = plat_now_ms();
+        continue;
+      }
       machine *m = v->m;
       if (!m->halted && v->nap_until > now) { if (v->nap_until < soon) soon = v->nap_until; continue; }
       if (!slice_take(v, k, 0)) continue;
@@ -1432,6 +1758,19 @@ static int hv_run_(void) {
   for (int id = 1; id < HV_MAX; id++) {
     vm *v = &vms[id];
     if (v->state != S_RUN) continue;
+    if (v->kind == K_OR1K) {
+      if (v->cpu) { if (!v->fin || !slice_take(v, 0, 1)) continue; v->fin = 0; or1k_halted(id); continue; }
+      if (v->nap_until > now && !v->stop_req && v->kq_h == v->kq_t) continue;
+      if (!slice_take(v, 0, 0)) continue;
+      if (v->slept_at) { v->idle_ms += now - v->slept_at; v->slept_at = 0; }
+      int d = eng_lock_mark(); eng_lock_back(0);
+      int r = or1k_turn(v);
+      while (eng_lock_mark() < d) lk(1);
+      busy = 1;
+      if (r == STOP_HALT) { or1k_halted(id); continue; }
+      slice_done(v);
+      continue;
+    }
     machine *m = v->m;
     /* on a processor of its own: here only to be finished, once halted */
     if (v->cpu) { if (!v->fin || !slice_take(v, 0, 1)) continue; v->fin = 0; m->halted = 1; }
@@ -1496,7 +1835,8 @@ int hv_stop_all(void) {
     vm *v = &vms[id];
     if (v->state == S_PAUSE) resume(id);
     if (v->state != S_RUN) continue;
-    if (v->m->sigh[15]) v->m->pending_signal = 15; else { v->m->halted = 1; v->m->status = 0; }
+    if (v->kind == K_OR1K) v->stop_req = 1;
+    else if (v->m->sigh[15]) v->m->pending_signal = 15; else { v->m->halted = 1; v->m->status = 0; }
     v->nap_until = 0;
     wake(v->cpu);
     n++;
@@ -1520,7 +1860,8 @@ int hv_running(char *names, int len) {
 /* those that did not halt in time: stopped at once */
 void hv_stop_rest(void) {
   for (int id = 1; id < HV_MAX; id++)
-    if (vms[id].state == S_RUN) { vms[id].m->halted = 1; vms[id].m->status = 0; }
+    if (vms[id].state == S_RUN && vms[id].kind == K_OR1K) { vms[id].stop_req = 1; vms[id].nap_until = 0; }
+    else if (vms[id].state == S_RUN) { vms[id].m->halted = 1; vms[id].m->status = 0; }
   hv_run();
 }
 

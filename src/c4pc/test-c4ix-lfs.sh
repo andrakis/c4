@@ -17,6 +17,10 @@
 # indirect blocks reach at 4 KB: a triple indirect one), and past its end
 # at 5200 MB; the disk mounted again, all of it read back; then the
 # host's e2fsck finds the disk clean and debugfs gives the size C4IX said.
+# First each session reads /proc/disks, which must list the disk: a /proc
+# file is made when it is read from its start, a test of an open file's
+# position as c4ix.h's C4OFF_* read it (at 64 bits without C4IX_WORD8 they
+# read past it, and c4si found no disk to install onto).
 set -u
 W=.c4pc/lfs
 IMAGES=${LFS_IMAGES:-src/c4bb/images}
@@ -48,6 +52,7 @@ mke2fs -q -t ext2 -b 4096 -d $W/src $W/disk0.img 6G
 session () {
   local bits=$1 kind=$2 p=/mnt/a/p$1.c4r f=/mnt/a/big
   {
+    echo "cat /proc/disks"
     echo "mount hd0 /mnt/a"
     echo "$p $f size"
     echo "$p $f read 0 5"
@@ -92,6 +97,12 @@ want_lfs () {
 }
 check () {   # check NAME BITS: the answers, then the host's look at the disk
   local n=$1 bits=$2
+  if tr -d '\r' < $W/$n.txt | grep -qx "hd0 $(( 6 << 21 )) rw"; then
+    echo "  ok    ($bits-bit) lfs: /proc/disks lists the disk, hd0 $(( 6 << 21 )) rw"
+  else
+    echo "  FAIL  ($bits-bit) lfs: /proc/disks does not list hd0 (a /proc file never made: c4ix.h's C4OFF_* at this word?)"
+    fail=1
+  fi
   if want_lfs | cmp -s - $W/$n.got; then
     echo "  ok    ($bits-bit) lfs: a 5 GB file read past 2 and 4 GB, written into its holes there and past its end, read back"
   else

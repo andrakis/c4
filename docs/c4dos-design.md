@@ -340,6 +340,7 @@ words.
 | 39 | `idle()` | every idle hook run once; the least ms they can wait, -1 when none minds or there are none (so grin naps as it would with no driver) |
 | 40 | `unload_add(fn)` | 0, or -1: `fn(handle)` before any other image is unloaded (4 at most) |
 | 41, 42 | *data* | C4DOS's own version: 1 and 1 |
+| 43 | `nap_set(fn)` | 0, or -1: `fn(ms)` waits about ms; DOS's nap between looks at the console, lent by a driver (NET.SYS lends one) |
 
 **Drivers that load.** A `DEVICE=` line naming none of the built-in
 drivers names a file: a `.c4r` image, as DOS 6's `DEVICE=C:\DOS\HIMEM.SYS`
@@ -368,11 +369,15 @@ place, the console.
   keyboard queue and line discipline as fd 0, but with no line yet a read
   answers -1 at once, and the end of input still answers 0.
 - Between looks DOS runs the hooks, each as its own image in its own
-  generation, and naps (`USLP`) for the least they can wait, 10 ms at
-  most. So a key is seen within 10 ms and NET.SYS answers a ping while
-  `A:\>` waits.
+  generation, and naps for the least they can wait, 10 ms at most. So a
+  key is seen within 10 ms and NET.SYS answers a ping while `A:\>` waits.
+- The nap is lent (slot 43). `USLP` is above DOS's own rung, stock c4 plus
+  a clock (test-c4bb-rungs), so DOS has no wait of its own: the driver
+  that gives it idle work lends one, and NET.SYS does. With hooks and no
+  nap lent, DOS looks again at once.
 - Hooks never run inside a hook.
-- The nap is the clock builds', so the clockless build has no idle loop.
+- The nonblocking console is the clock builds', so the clockless build
+  has no idle loop.
   It reads fd 0 as it always did, and is still pure (opcodes up to `EXIT`).
 - Without a hook, nothing changes: `read(0)`.
 

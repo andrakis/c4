@@ -2414,6 +2414,14 @@ function or global it must name. It is the name, a string, there too
 (`p:init`). A program without one compiles as it did: a bare
 `__PRETTY_FUNCTION__` in an initializer was an error before.
 
+**A parameter of a char array typedef's type**, `void f(const symbol_t
+s)` with `typedef char symbol_t[8]` (libcss's list markers, which drew
+garbage for `1.`), is a pointer to char, as `char s[8]` is. The parser made
+it a pointer to the whole row: `p:arraysize/t` keeps a row's element in
+`p:rowelem` for `p:elemty`, which took it for none when it was false, and
+char is type 0. It tests for nil now, in K&R parameters and locals too
+(test-netsurf found it; c4lc_nsgaps.c's `charrows`).
+
 A program that uses none of these compiles to the bytes it did. The old
 compiler and the new one each compiled the tree's C files that compile
 alone (143, at both sizes, with and without `-O`) and 595 of NetSurf's

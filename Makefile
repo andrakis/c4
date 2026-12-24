@@ -3782,7 +3782,7 @@ test-c4mp: c4m c4mp c4mp.c4r c4mp-smp0.c4r c4mp-smp1.c4r c4mp-deadlock.c4r $(TES
 C4PC_SRC  := src/c4pc
 C4PC_MODS := engine dbg mmu smp par accel cxcrypt cxpub dev cdrom gui font heap fmt fpu drive util inflate snd opl net nat dhcp \
 	games/blood games/doom games/duke3d games/quake games/rott games/sbk games/sw games/tyrian games/wolf3d
-C4PC_HDRS := $(C4PC_SRC)/c4pc.h $(C4PC_SRC)/clib.h $(C4PC_SRC)/font.h $(C4PC_SRC)/accel.h $(C4PC_SRC)/snd.h $(C4PC_SRC)/pc/vterm.h
+C4PC_HDRS := $(C4PC_SRC)/c4pc.h $(C4PC_SRC)/clib.h $(C4PC_SRC)/font.h $(C4PC_SRC)/accel.h $(C4PC_SRC)/snd.h $(C4PC_SRC)/pc/vterm.h $(C4PC_SRC)/pc/tiles.h
 # The display's faces (font.c), as tables mkfont.py makes from the system's
 # free fonts (fonttools): DejaVu and Liberation, in gui.c's FONTMAP order
 C4PC_FONTDIR ?= /usr/share/fonts/truetype
@@ -4873,6 +4873,17 @@ PHONY += test-hvweb-host
 test-hvweb-auth: test-hvweb-host c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-hvweb.sh
 PHONY += test-hvweb-auth
+# SCREEN's tiles (plan-hvweb W2, pc/tiles.h): packed and unpacked on Linux
+# (test-tiles.c, seconds), then hv.c's SCREEN in QEMU: VM 0's own display
+# and a text guest, unpacked by hvweb screen and checked against THUMB
+test-c4pc-tiles: $(C4PC_SRC)/test-tiles.c $(C4PC_SRC)/pc/tiles.h
+	mkdir -p .c4pc
+	gcc -O2 -Wall -I $(C4PC_SRC) $(C4PC_SRC)/test-tiles.c -o .c4pc/test-tiles
+	.c4pc/test-tiles
+PHONY += test-c4pc-tiles
+test-c4pc-screen: test-c4pc-tiles c4pc.elf c4pc.iso
+	bash $(C4PC_SRC)/test-c4pc-screen.sh
+PHONY += test-c4pc-screen
 # TCP over a long round trip (docs/c4pc-network.md, "Long round trips"):
 # two PCs in QEMU joined by rttrelay.py, 376 ms apart, a file of 8 MB by
 # HTTP with no loss and with 1% lost each way: its rate and its crc32

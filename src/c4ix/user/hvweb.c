@@ -11,6 +11,9 @@
 //   hvweb allow [-|ADDR[/N]...]  who may connect: anyone (-), or only these
 //   hvweb -d                  serve in the background (the boot script's line)
 //   hvweb -f                  serve, in the foreground
+//   hvweb screen ID [-k]      machine ID's screen as SCREEN packs it for the view
+//                             (0: VM 0's own), unpacked and checked against
+//                             THUMB; -k: what changed since the last ask
 //
 // Two halves (plan-hvweb section 4.4). hvweb -f starts as root: it takes
 // the port, makes a socketpair, adds `vm forward tcp PORT 0:PORT` (the PC's
@@ -984,6 +987,128 @@ static int serve_web(int lfd, int pair) {
     }
 }
 
+// ---- the hypervisor's window (the root's alone) -------------------------------------------
+
+#ifndef HVWEB_HOST
+enum { R_A0 = 0x564, R_A1 = 0x568, R_A2 = 0x56c, R_A3 = 0x570, R_CMD = 0x574, R_RES = 0x578,
+       C_THUMB = 16, C_SCREEN = 38 };
+// a command: its arguments, then CMD, then RES (vm.c's way)
+static int hv(int c, int a0, int a1, int a2, int a3) {
+    *(int *)R_A0 = a0; *(int *)R_A1 = a1; *(int *)R_A2 = a2; *(int *)R_A3 = a3;
+    *(int *)R_CMD = c;
+    return *(int *)R_RES;
+}
+static unsigned g16(unsigned char *p) { return p[0] | p[1] << 8; }
+static unsigned g32(unsigned char *p) { return g16(p) | g16(p + 2) << 16; }
+
+// a SCREEN message applied to SCR (W x H): the tiles in it, the kinds
+// counted, the rows and columns they were at; -1 if it is not well formed
+static int unpack(unsigned char *m, int len, int *scr, int w, int h, int *kinds, int *box) {
+    int pos, n, t, x, y, tw, th, kind, i, j, k, np, nc, ix, l, bits, rowb, b;
+    int pal[16];
+    pos = 16;
+    n = g16(m + 12);
+    for (t = 0; t < n; t++) {
+        if (pos + 7 > len) return -1;
+        x = g16(m + pos); y = g16(m + pos + 2); tw = m[pos + 4]; th = m[pos + 5]; kind = m[pos + 6];
+        pos = pos + 7;
+        if (tw < 1 || th < 1 || tw > 16 || th > 16 || x + tw > w || y + th > h || kind > 3) return -1;
+        if (x < box[0]) box[0] = x;
+        if (y < box[1]) box[1] = y;
+        if (x + tw > box[2]) box[2] = x + tw;
+        if (y + th > box[3]) box[3] = y + th;
+        kinds[kind]++;
+        np = tw * th;
+        if (kind == 0) {
+            for (j = 0; j < th; j++) for (i = 0; i < tw; i++) scr[(y + j) * w + x + i] = m[pos] << 16 | m[pos + 1] << 8 | m[pos + 2];
+            pos = pos + 3;
+        } else if (kind == 3) {
+            for (k = 0; k < np; k++) { scr[(y + k / tw) * w + x + k % tw] = m[pos] << 16 | m[pos + 1] << 8 | m[pos + 2]; pos = pos + 3; }
+        } else {
+            nc = m[pos++];
+            if (nc < 2 || nc > 16) return -1;
+            for (k = 0; k < nc; k++) { pal[k] = m[pos] << 16 | m[pos + 1] << 8 | m[pos + 2]; pos = pos + 3; }
+            if (kind == 2) {
+                k = 0;
+                while (k < np) {
+                    ix = m[pos] & 15; l = (m[pos] >> 4) + 1;
+                    ++pos;
+                    if (ix >= nc || k + l > np) return -1;
+                    while (l > 0) { scr[(y + k / tw) * w + x + k % tw] = pal[ix]; ++k; --l; }
+                }
+            } else {
+                bits = nc <= 2 ? 1 : nc <= 4 ? 2 : 4;
+                rowb = (tw * bits + 7) / 8;
+                for (j = 0; j < th; j++) {
+                    for (i = 0; i < tw; i++) {
+                        b = i * bits;
+                        ix = (m[pos + (b >> 3)] >> (8 - bits - (b & 7))) & ((1 << bits) - 1);
+                        if (ix >= nc) return -1;
+                        scr[(y + j) * w + x + i] = pal[ix];
+                    }
+                    pos = pos + rowb;
+                }
+            }
+        }
+        if (pos > len) return -1;
+    }
+    return pos == len ? n : -1;
+}
+
+// hvweb screen ID [-k]: what SCREEN gives of machine ID (0 VM 0's own
+// display), unpacked here: its tiles, kinds and bytes, the screen they make
+// against THUMB's 160 x 120 of it, and a second ask at once (nothing new).
+// -k: what changed since the last ask, where (plan-hvweb W2, test-c4pc-screen)
+static int screen_cmd(int id, int keep) {
+    unsigned char *m;
+    int *scr, *th, n, w, h, asks, tiles, bytes, kinds[4], box[4], k, x, y, good, flags, first;
+    long long t0;
+    m = malloc(1 << 20);
+    th = malloc(160 * 120 * sizeof(int));
+    if (!m || !th) { fprintf(stderr, "%s: no memory\n", me); return 1; }
+    __c4ix_sys(K_IOPERM, 2, 0, 0);
+    scr = 0; w = h = 0; asks = tiles = bytes = flags = 0;
+    for (k = 0; k < 4; k++) kinds[k] = 0;
+    box[0] = box[1] = 1 << 20; box[2] = box[3] = 0;
+    t0 = now_ms();
+    first = 1;
+    while (1) {
+        n = hv(C_SCREEN, id, 3 | (first && !keep ? 0x100 : 0), (int)m, 1 << 20);
+        first = 0;
+        if (n < 16 || g32(m) != 0x31535648) { fprintf(stderr, "%s: screen %d: no screen (%d)\n", me, id, n); return 1; }
+        if (!scr) {
+            w = g16(m + 4); h = g16(m + 6);
+            if (!(scr = calloc(w * h, sizeof(int)))) { fprintf(stderr, "%s: no memory\n", me); return 1; }
+        }
+        k = unpack(m, n, scr, w, h, kinds, box);
+        if (k < 0) { fprintf(stderr, "%s: screen %d: a message not well formed (ask %d)\n", me, id, asks + 1); return 1; }
+        tiles = tiles + k; bytes = bytes + n; flags = flags | m[14]; ++asks;
+        if (!(m[14] & 1) || asks >= 1000) break;
+    }
+    if (keep) {
+        if (tiles) printf("%s: screen %d since: %d tiles, x %d-%d, y %d-%d, %d bytes\n", me, id, tiles, box[0], box[2], box[1], box[3], bytes);
+        else printf("%s: screen %d since: 0 tiles, %d bytes\n", me, id, bytes);
+        return 0;
+    }
+    printf("%s: screen %d: %dx%d%s, frame %u: %d tiles (solid %d, palette %d, runs %d, raw %d), %d bytes in %d asks, %d ms%s\n",
+           me, id, w, h, flags & 2 ? " (text)" : "", g32(m + 8), tiles, kinds[0], kinds[1], kinds[2], kinds[3], bytes, asks,
+           (int)(now_ms() - t0), flags & 4 ? ", anew" : "");
+    if (hv(C_THUMB, id, (int)th, 160, 120) < 0) printf("%s: screen %d: no thumbnail\n", me, id);
+    else {
+        good = 0;
+        for (y = 0; y < 120; y++)
+            for (x = 0; x < 160; x++)
+                if ((th[y * 160 + x] & 0xffffff) == (scr[(y * h / 120) * w + x * w / 160] & 0xffffff)) ++good;
+        printf("%s: screen %d: the thumbnail and the tiles agree at %d of 19200 pixels\n", me, id, good);
+    }
+    n = hv(C_SCREEN, id, 3, (int)m, 1 << 20);
+    printf("%s: screen %d again: %d tiles, %d bytes\n", me, id, n >= 16 ? (int)g16(m + 12) : -1, n);
+    return 0;
+}
+#else
+static int screen_cmd(int id, int keep) { fprintf(stderr, "%s: no hypervisor here\n", me); return 1; }
+#endif
+
 // ---- on, off, and whether it is ------------------------------------------------------
 
 static int alive(int pid) { return pid > 0 && kill(pid, 0) == 0; }
@@ -1089,6 +1214,7 @@ static int usage() {
     fprintf(stderr, "       hvweb password [WORD]       a new password; every session ends\n");
     fprintf(stderr, "       hvweb allow [-|ADDR[/N]...] who may connect: anyone, or only these\n");
     fprintf(stderr, "       hvweb -d | -f               serve, in the background or the foreground\n");
+    fprintf(stderr, "       hvweb screen ID [-k]        machine ID's screen as the view gets it (0 this one's)\n");
     return 2;
 }
 
@@ -1170,6 +1296,10 @@ int main(int argc, char **argv) {
         printf("%s: a new password (hvweb status shows it)\n", me);
         restart_if_running("every session ended");
         return 0;
+    }
+    if (!strcmp(argv[1], "screen") && (argc == 3 || (argc == 4 && !strcmp(argv[3], "-k")))) {
+        if (!root_only("read a screen")) return 1;
+        return screen_cmd(atoi(argv[2]), argc == 4);
     }
     if (!strcmp(argv[1], "allow")) {
         if (!root_only("say who may connect")) return 1;

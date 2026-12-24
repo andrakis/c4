@@ -113,6 +113,45 @@ With `sshd on` in VM 0: `ssh -L 8080:127.0.0.1:8080 root@PC` (or PuTTY's
 tunnel), then `http://localhost:8080/`. Browsers count localhost as a secure
 context, and SSH encrypts it.
 
+## The screen (SCREEN, for the view)
+
+The view (W3) gets a machine's screen from the hypervisor's window command
+SCREEN (38), in `src/c4pc/pc/hv.c`, packed natively by `src/c4pc/pc/tiles.h`:
+"machine A0's screen as viewer A1 was last sent it, its changed tiles packed
+into A3 bytes at A2 of VM 0's memory". Only VM 0 may ask.
+
+- A0: the machine; 0 is VM 0's own display.
+- A1: the viewer, 0-3 (each has the last frame it was sent); `| 0x100` starts it
+  anew (everything sent).
+- RES: the message's length, or -1 (no screen running there, a viewer or a
+  size out of range).
+
+A message is 16 bytes of head (`HVS1`, width, height, the frame count, the
+tiles in it, flags: 1 more changed than fit, 2 a text screen, 4 anew), then the
+tiles: x, y, width and height (16, less at the edges), a kind, and its bytes:
+
+| Kind | Bytes |
+|---|---|
+| 0 solid | one colour, R G B |
+| 1 palette | 2-16 colours, then each pixel's index at 1, 2 or 4 bits, a row ending on a byte |
+| 2 runs | the colours as 1, then a byte a run: the index in the low 4 bits, the length less one (1-16) in the high 4 |
+| 3 raw | each pixel's R G B |
+
+Each tile is packed the shortest way. When the room runs out the message says
+so and stops at a tile; the next ask starts there, so every part of the screen
+gets its turn. A text screen (a guest at its console) is drawn at 640x400 and
+packed the same way (W8 will send its characters instead).
+
+What it costs: a whole 1024x768 desktop is about 200 KB (test-c4pc-tiles'
+made-up one: 2032 solid tiles, 880 palette or runs, 160 raw); a window
+dragged 40 pixels, about 4 KB. The ask runs under the device lock (every
+machine's devices wait for it): INFO 0's `screenpack` line gives the asks,
+tiles and bytes so far, and the last and longest ask's time in microseconds.
+
+`hvweb screen ID` (root, in VM 0) asks it for machine ID as viewer 3, unpacks
+what comes, and checks the screen against THUMB's 160 x 120; `hvweb screen ID
+-k` says what changed since the last ask, and where.
+
 ## How it is built
 
 `/bin/hvweb` (`src/c4ix/user/hvweb.c`, against libc) is two tasks:
@@ -138,3 +177,9 @@ pages built in.
   the PC's 8080 through hvweb's own forward; then the log (the web half is
   nobody and was refused the window) and the console (the password only where
   `hvweb status` printed it).
+- `make test-c4pc-tiles`: tiles.h on Linux (`src/c4pc/test-tiles.c`): screens
+  packed, every message unpacked and compared; nothing changed gives no tiles, a
+  moved window exactly its tiles, a small message the rest over the next asks.
+- `make test-c4pc-screen`: SCREEN in QEMU through `hvweb screen`: VM 0's display
+  and a text guest's, each against THUMB, again at once (nothing), a line echoed
+  in the guest (only its rows), and INFO 0's `screenpack`.

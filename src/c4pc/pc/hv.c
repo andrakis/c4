@@ -29,6 +29,7 @@
 #include "vterm.h"
 #include "../snd.h"
 #include "hvor1k.h"
+#include "tiles.h"
 
 extern u32 pc_heap_free_bytes;
 int pc_room(u32 bytes, u32 spare);      /* pc/libc.c: above 4 GB, or below with SPARE left */
@@ -42,7 +43,8 @@ enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_A
        C_HOSTSYS = 29,                  /* the hypervisor's own system: here Linux on OpenRISC alone (pc/hvor1k.c) */
        C_MYNAME = 30,
        C_RENAME = 31, C_SETHOST = 32, C_INPUT = 33, C_VIEW = 34, C_VIEWREQ = 35, C_BOOTDEV = 36,
-       C_OR1KMAP = 37 };                /* a Linux on OpenRISC's file on VM 0's disk, by its extents */
+       C_OR1KMAP = 37,                  /* a Linux on OpenRISC's file on VM 0's disk, by its extents */
+       C_SCREEN = 38 };                 /* a screen's changes as tiles, for hvweb's view (tiles.h) */
 enum { S_FREE, S_MADE, S_RUN, S_HALT, S_PAUSE };
 /* what a machine is: c4m's (K_C4), or Linux on OpenRISC 1000 (K_OR1K, plan
  * B: pc/hvor1k.c's c4or1k; it has no machine, m is 0). One K_OR1K runs at a
@@ -883,6 +885,12 @@ static const u32 *text_pixels(int id) {
  * last showed (running or paused), and its size; the rectangle it is drawn
  * into kept for INFO 0's "view" (make test-c4pc-view) */
 static int view_id, view_x, view_y, view_w, view_h; static u32 view_frames;
+/* hvweb's viewers (SCREEN, tiles.h): what each was last sent; the buffer a
+ * message is packed in before it goes to VM 0; what packing costs */
+enum { NVIEW = 4 };
+static tview tviews[NVIEW];
+static u8 *sbuf; static u32 sbuf_len;
+static u32 screen_last_us, screen_max_us;
 static int guest_pixels(gui *g, int id, int x, int y, int w, int h, const u32 **px, int *pw, int *ph) {
   if (!ctl || g != ctl->gui || id <= 0 || id >= HV_MAX) return -1;
   vm *v = &vms[id];
@@ -994,6 +1002,10 @@ static i32 info(int id, u32 addr, u32 len) {
     /* the last guest's screen VM 0's display drew (Machines' view), where, and how many times */
     if (view_id) { PUT("\nview "); NUM(view_id); PUT(" "); NUM((u32)view_x); PUT(" "); NUM((u32)view_y); PUT(" "); NUM((u32)view_w); PUT(" "); NUM((u32)view_h); }
     PUT("\nviewframes "); NUM(view_frames);
+    /* SCREEN (hvweb's view): asks, tiles, bytes, and the last and longest ask's time under the lock, in us */
+    { u32 c = 0, t = 0; u64 by = 0;
+      for (int k = 0; k < NVIEW; k++) { c += tviews[k].calls; t += tviews[k].tiles; by += tviews[k].bytes; }
+      PUT("\nscreenpack "); NUM(c); PUT(" "); NUM(t); PUT(" "); NUM(by); PUT(" "); NUM(screen_last_us); PUT(" "); NUM(screen_max_us); }
   }
   if (id && v->last) { PUT("\nkept "); NUM((u32)v->last_w); PUT(" "); NUM((u32)v->last_h); }
   if (id && v->state == S_RUN) { PUT("\nscreen "); PUT(text_shown(v) ? "text" : "display"); }
@@ -1396,6 +1408,39 @@ static i32 command(machine *m, i32 c) {
         put_words((u32)a[1], o, 4);
       }
       return live ? (i32)(frame_count(g) & 0x7fffffff) : -1;
+    }
+    /* hvweb's view (plan-hvweb W2, tiles.h): machine A0's screen (0 VM 0's
+     * own display) as viewer A1 (0-3; | 0x100, anew) was last sent it: the
+     * tiles that changed, packed into A3 bytes at A2 of VM 0's memory. The
+     * message's length, or -1 (no screen, a viewer or a size out of range).
+     * It runs under the device lock: its time is INFO 0's screenpack */
+    case C_SCREEN: {
+      int slot = a[1] & 0xff, id = a[0], w = 0, h = 0, text = 0;
+      const u32 *px = 0;
+      u32 frame, n, c0, pr, ev, fl;
+      if (slot >= NVIEW || (a[1] & ~0x1ff) || id < 0 || id >= HV_MAX || a[3] < T_HEAD || a[3] > (4 << 20)) return -1;
+      tview *tv = &tviews[slot];
+      if (a[1] & 0x100) { if (tv->last) xfree(tv->last); tv->last = 0; tv->id = -1; }
+      if (id == 0) {
+        if (!ctl->gui) return -1;
+        px = gui_front(ctl->gui, &w, &h);
+        gui_stats(ctl->gui, &c0, &pr, &ev, &fl);
+        frame = pr + fl;
+      } else {
+        vm *g = &vms[id];
+        if ((g->state != S_RUN && g->state != S_PAUSE) || !vgui(g)) return -1;
+        if (text_shown(g)) { px = text_pixels(id); w = 640; h = 400; text = 1; }
+        else px = gui_front(vgui(g), &w, &h);
+        frame = frame_count(g);
+      }
+      if (!px || w <= 0 || h <= 0) return -1;
+      double t0 = plat_now_us();
+      if (sbuf_len < (u32)a[3]) { if (sbuf) xfree(sbuf); sbuf = xmalloc((size_t)a[3]); sbuf_len = (u32)a[3]; }
+      n = tiles_pack(tv, id, px, w, h, text, frame, sbuf, (u32)a[3], xmalloc, xfree);
+      screen_last_us = (u32)(plat_now_us() - t0);
+      if (screen_last_us > screen_max_us) screen_max_us = screen_last_us;
+      if (!n) return -1;
+      return dev_dma_write(cm ? cm : ctl, (u32)a[2], sbuf, n) == n ? (i32)n : -1;
     }
     /* `vm view NAME` (A1 1: the name at A0) asks Machines to show a
      * machine; Machines takes the ask (A1 0: into A0, A2 bytes at most;

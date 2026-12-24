@@ -1071,7 +1071,7 @@ static int cfield_ok(struct machines *t, int f) {
     }
     if (f == CF_ISO) return t->csys.sel != sysv_iso || (ustat(cv(t, f), st) >= 0 && st[0] == 2);
     if (f == CF_MB) return ui_num_ok(cv(t, f), 16, 1024);
-    if (f == CF_DISK) return ui_num_ok(cv(t, f), 0, 2047);
+    if (f == CF_DISK) return ui_num_ok(cv(t, f), 0, 1048575);    // vm says no past what its kernel and disk take
     if (f == CF_SWAP) return ui_num_ok(cv(t, f), 0, 2048);
     return 1;
 }
@@ -2034,7 +2034,7 @@ static char *cf_hint(struct machines *t, int f) {
     if (f == CF_SYS) return "what it runs";
     if (f == CF_MB) return "16 to 1024 MB";
     if (f == CF_CPUS) return "processors it has";
-    if (f == CF_DISK) return "0 to 2047 MB: 512 or more to install C4IX on it";
+    if (f == CF_DISK) return "0 to 1048575 MB (1 TB): 512 or more to install C4IX on it";
     if (f == CF_SWAP) return "0 to 2048 MB: where C4IX's MMU puts pages";
     return "";
 }

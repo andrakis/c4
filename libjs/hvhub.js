@@ -159,9 +159,10 @@ export class HvHub {
 
   // Linux on OpenRISC 1000 (or1k.js): one CPU, jor1k's asm.js core; its
   // RAM the machine's MB (a power of two); no disk of its own (its files are
-  // the sysroot's, in memory); its card on the relay (bridged, vm.c's
-  // default for it) or on the switch (NAT, its address written into its
-  // /etc); it writes its slot as worker.js's guests do (hv.js HvGuest)
+  // the sysroot's, in memory); its card on the switch (nat, vm.c's default
+  // for it as for the others: its port there, its address and names written
+  // into its /etc) or on the relay (bridged, vm net NAME lan); it writes its
+  // slot as worker.js's guests do (hv.js HvGuest)
   async startOr1k(m, ks, canvas, term) {
     const { Or1kMachine } = await import('./or1k.js');
     const vm = new Or1kMachine({ display: canvas, terminal: term });

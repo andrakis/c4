@@ -418,6 +418,46 @@ These come once maps are everywhere (S7), each small:
   image lazily, from its file, only when it kills a task;
 - `prof-c4ix.mjs USERIMGS=` charges cycles by line as well as by function.
 
+### 2.6 The SVAR chunk: parameters and locals
+
+Each mapped function's parameters and locals, by name, for the debugger
+(~/gate/plans/plan-debugger.md D10, 2026-12-24). c4lc writes it with
+`-g`, before SMAP, which stays the last chunk. Its payload is bytes and
+LEB128 numbers, as SMAP's are:
+
+```
+u8   version (1)
+u    nfuncs
+     per func:   u start (delta from the previous start, in words, at a
+                 function SMAP lists), u nvars
+     per var:    u namelen, name bytes, s offset (words from bp: LEA's
+                 operand), u kind (0 parameter, 1 local, 2 a block's
+                 local), u typelen, type bytes, u bytes (0: one word)
+```
+
+- **The type** is C's spelling as far as the generator knows it: `int`,
+  `char**`, `unsigned short`, `struct grid*`, `char[256]`, `long long`.
+  A typedef's name is not kept, only what it stands for.
+- **The offset** is the word the variable's lowest byte is in: an array
+  or a struct starts there and goes up. A frame's bp is its ENT's;
+  before ENT a function has no frame, and its parameters are at sp, one
+  word less.
+- **A block's local** may share its word with another block's: both are
+  listed.
+- c4lc collects them as it lays the frame out (`g:function`,
+  `g:declstmts`), beside the code: an image is the same bytes with them.
+  A function T3 inlined away has no code, and no entry.
+- **c4rlink** merges the objects' as it merges their maps: each start
+  moved by its object's place, and when it drops the functions nothing
+  reaches, only the live ones' kept, moved with their code. `-s` and
+  `-g0` drop it with the map. c4opt drops it, being upper case, and
+  c4opt-run does not carry it.
+- **Readers**: `libjs/c4r.js` (`readSvar`) and the debugger's client
+  (`info args`, `info locals`, a name in `print`, VS Code's Arguments and
+  Locals, the page's panel). load-c4r.c reads it only for c4rlink
+  (`LOADC4R_SVAR`), so every other program's loader is as it was.
+- c4fc writes no map yet (S4), and no SVAR with it; c4cc neither (S5).
+
 ## 3. Code Explorer (track E)
 
 **E0, a library and a text explorer.** There is a library of C4R

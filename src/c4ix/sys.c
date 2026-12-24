@@ -654,6 +654,14 @@ int sys_open2(char *path, int flags, int mode) {
     // /dev/stdin on the console: the host's, as it was (C4KE's programs read
     // their keys there without waiting), not the console's fd again
     if (sys_same(path, "/dev/stdin")) return sys_hostopen(t, path, flags);
+    // O_NOFOLLOW: a symbolic link as the LAST path component is refused with
+    // ELOOP (40), as Linux does -- intermediate links are still followed.
+    // vfs_lookup2 resolves the path without following a final link, so a
+    // trailing link (even a dangling one) comes back as a VN_SYMLINK; this
+    // look and the open below are one trap with no blocking call between, so
+    // nothing can swap the entry in the meantime (the guarantee O_EXCL above
+    // relies on). This closes the lstat-then-open race a caller would run.
+    if ((flags & C4IX_O_NOFOLLOW) && (vn = vfs_lookup2(path)) && vn->type == VN_SYMLINK) return 0 - 40;
     if ((vn = vfs_lookup(path))) {
         if (vn->type == VN_FDREF) return sys_fdreopen(t, vn->host, flags);
         // the task may read or write it (U2): EACCES

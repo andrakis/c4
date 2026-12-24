@@ -13,7 +13,7 @@ rename: a bare name is here 0 aitch, not there -1, in place 0 aitch, a file over
 symlink: made 0, readlink 1 f, through it target, lstat a link 1 size 1, stat a file 1
 symlink: to a directory, a file made through it inside, a chain inside, cd through it /tmp/us/dir
 symlink: naming nothing 0, stat -1 ENOENT, lstat 0, a loop -1 ELOOP, over a file -1 EEXIST
-symlink: O_NOFOLLOW -1 ELOOP, O_EXCL on a link -1 EEXIST, O_CREAT through one made made
+symlink: O_NOFOLLOW link -1 ELOOP plain ok, O_EXCL on a link -1 EEXIST, O_CREAT through one made made
 symlink: renamed f, unlinked 0, its file kept target, realpath /tmp/us/dir/in /tmp/us/f
 symlink: readdir abs DT_LNK, dir DT_DIR, f DT_REG
 modes: umask 22, open 600, fchmod 640, fchown 3 4, chown -1 9: 3 9, mkdir 700, umask then 77

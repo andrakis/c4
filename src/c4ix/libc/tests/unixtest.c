@@ -256,7 +256,7 @@ static void test_symlink() {
     char *rp1, *rp2;
     DIR *d;
     struct dirent *e;
-    int r, r2, n, e1, e2, fd, ta, td, tf;
+    int r, r2, n, e1, e2, fd, fok, ta, td, tf;
     mkdir("/tmp/us", 493);
     mkdir("/tmp/us/dir", 493);
     put("/tmp/us/f", "target");
@@ -283,11 +283,14 @@ static void test_symlink() {
     r = open("/tmp/us/loop1", O_RDONLY); e1 = errno;
     r2 = symlink("x", "/tmp/us/f"); e2 = errno;
     printf(", a loop %d %s, over a file %d %s\n", r, e1 == ELOOP ? "ELOOP" : "?", r2, e2 == EEXIST ? "EEXIST" : "?");
-    r = open("/tmp/us/rel", O_RDONLY | O_NOFOLLOW); e1 = errno;
+    r = open("/tmp/us/rel", O_RDONLY | O_NOFOLLOW); e1 = errno;   // a link at the end: ELOOP
+    fok = open("/tmp/us/f", O_RDONLY | O_NOFOLLOW);               // a plain file: opens
+    if (fok >= 0) close(fok);
     r2 = open("/tmp/us/dang", O_WRONLY | O_CREAT | O_EXCL, 420); e2 = errno;
     if ((fd = open("/tmp/us/dang", O_WRONLY | O_CREAT, 420)) >= 0) { write(fd, "made", 4); close(fd); }
-    printf("symlink: O_NOFOLLOW %d %s, O_EXCL on a link %d %s, O_CREAT through one made %s\n",
-           r, e1 == ELOOP ? "ELOOP" : "?", r2, e2 == EEXIST ? "EEXIST" : "?", slurp("/tmp/us/nothing"));
+    printf("symlink: O_NOFOLLOW link %d %s plain %s, O_EXCL on a link %d %s, O_CREAT through one made %s\n",
+           r, e1 == ELOOP ? "ELOOP" : "?", fok >= 0 ? "ok" : "?",
+           r2, e2 == EEXIST ? "EEXIST" : "?", slurp("/tmp/us/nothing"));
     rename("/tmp/us/rel", "/tmp/us/rel2");
     n = readlink("/tmp/us/rel2", buf, 63);
     buf[n > 0 ? n : 0] = 0;

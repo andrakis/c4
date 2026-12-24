@@ -3376,6 +3376,11 @@ test-dbg-dap: c4bb-images $(LC32_BIN) c4pc-host
 	$(call lc32,) -g src/tests/factorial.c .dbg/fact32.c4r > /dev/null
 	node libjs/tests/test-dbg-dap.mjs .dbg/fact32.c4r
 PHONY += test-dbg-dap
+# ... the variables (D10): c4lc -g's SVAR chunk, its reader, and
+# c4rlink's merge at 32 and 64 bits
+test-svar: c4sc-host c4sc-host32 c4rlink c4rlink32
+	node libjs/tests/test-svar.mjs
+PHONY += test-svar
 
 # ... on several CPUs (D4): every CPU stops when one does, and a step runs
 # one CPU while the others stay. C4IX on 4 CPUs: in process on smp.js's

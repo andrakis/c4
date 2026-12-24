@@ -37,7 +37,7 @@
 # plan-pkghistory.md section 3). STAMP is the time of the tree's last commit,
 # so that the same tree still gives the same bytes, and a set made from a
 # later commit of c4pc is always later; --serial gives another.
-import argparse, fnmatch, gzip, hashlib, io, os, re, shutil, subprocess, sys, tarfile, time
+import argparse, fnmatch, gzip, hashlib, io, os, re, shutil, subprocess, sys, tarfile, time, zlib
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--disk32', required=True)
@@ -695,6 +695,34 @@ def is_program(src):
     head = src_bytes(src)[:3] if isinstance(src, tuple) else open(src, 'rb').read(3)
     return head == b'C4R' or head[:2] == b'#!'
 
+# Compressing was most of mkpkg's time (168 s of 200, 2026-12-24), and most of
+# it was done before: the public repository's packages are --out's again, and
+# a package nothing went into since the last run is the same tar as then. A
+# package whose tar is byte for byte one made already -- earlier in this run,
+# or by the last, whose repository write_repo keeps aside as ARCH.was until it
+# is done -- takes that one's gzip. The same tar gives the same gzip (time 0,
+# level 9, this zlib), so the bytes are what compressing it anew would give.
+gz_made = {}    # the SHA-256 of a package's tar -> its .pkg, made this run
+
+def gz_of(raw, sub, fn):
+    h = hashlib.sha256(raw).digest()
+    if h in gz_made and os.path.isfile(gz_made[h]):
+        with open(gz_made[h], 'rb') as f:
+            return f.read()
+    was = os.path.join(sub + '.was', fn)
+    if os.path.isfile(was):
+        with open(was, 'rb') as f:
+            data = f.read()
+        try:
+            if gzip.decompress(data) == raw:
+                return data
+        except (OSError, EOFError, zlib.error):
+            pass
+    gz = io.BytesIO()
+    with gzip.GzipFile(filename='', fileobj=gz, mode='wb', compresslevel=9, mtime=0) as z:
+        z.write(raw)
+    return gz.getvalue()
+
 def write_pkg(p, outdir):
     files = sorted(p.files)
     sums = {f: src_sha(p.files[f]) for f in files}
@@ -718,14 +746,12 @@ def write_pkg(p, outdir):
             else:
                 with open(p.files[f], 'rb') as fh:
                     t.addfile(tarinfo(f.lstrip('/'), sizes[f], p.mtime, mode), fh)
-    gz = io.BytesIO()
-    with gzip.GzipFile(filename='', fileobj=gz, mode='wb', compresslevel=9, mtime=0) as z:
-        z.write(raw.getvalue())
-    data = gz.getvalue()
+    data = gz_of(raw.getvalue(), sub, fn)
     tmp = os.path.join(sub, fn + '.tmp')
     with open(tmp, 'wb') as f:
         f.write(data)
     os.replace(tmp, os.path.join(sub, fn))
+    gz_made[hashlib.sha256(raw.getvalue()).digest()] = os.path.join(sub, fn)
     same = b''.join(l for l in man.splitlines(True) if not l.startswith(b'version: ')) + flist + links + appl
     stanza = man.decode() + f'kb: {(total + 1023) // 1024}\ncontent: {hashlib.sha256(same).hexdigest()}\nfile: {p.arch}/{fn}\n' \
              f'sha256: {hashlib.sha256(data).hexdigest()}\n'
@@ -749,9 +775,15 @@ def sign(path):
     return f'ed25519 {keyid(pubkey(args.sign))} {raw.hex()}\n'
 
 def write_repo(outdir, sel):
-    if os.path.isdir(outdir):
-        for a in ('ix32', 'ix64', 'all'):
-            shutil.rmtree(os.path.join(outdir, a), ignore_errors=True)
+    # the last run's packages, aside until this one's are made (gz_of). A run
+    # that stopped half way left ARCH.was, or ARCH half made, and either is as
+    # good: each package in them was written whole
+    arches = ('ix32', 'ix64', 'all')
+    for a in arches:
+        d = os.path.join(outdir, a)
+        if os.path.isdir(d):
+            shutil.rmtree(d + '.was', ignore_errors=True)
+            os.replace(d, d + '.was')
     os.makedirs(outdir, exist_ok=True)
     stanzas = []
     for p in sorted(sel, key=lambda p: (p.name, p.arch)):
@@ -774,6 +806,8 @@ def write_repo(outdir, sel):
         os.replace(sig + '.tmp', sig)
     elif os.path.exists(sig):
         os.remove(sig)
+    for a in arches:
+        shutil.rmtree(os.path.join(outdir, a + '.was'), ignore_errors=True)
     print(f'mkpkg: {len(stanzas)} packages in {outdir}, serial {serial}' + (' (INDEX signed)' if args.sign else ''))
 
 write_repo(args.out, pkgs)

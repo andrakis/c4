@@ -2,13 +2,15 @@
 // disks, asking which, what to put there and how it boots, on c4tui's
 // screens (~/gate/plans/plan-installer.md 2.2; docs/c4ix-install.md).
 //
-//   setup [-u] [-n] [-k KEYS] [-o ANSWERS]
+//   setup [-u] [-n] [-k KEYS] [-o ANSWERS] [-r URL] [-c CAFILE]
 //     -u   upgrade: the disk with this system's C4IX on it chosen first,
 //          Upgrade its choice (the CD's Upgrade entry runs setup -u)
 //     -n   a dry run: c4si plans it all and writes nothing
 //     -k   the keys as if typed, '^' ESC, '|' Enter, '~' Tab (c4tui's
 //          tui_feed): the terminal is left as it is
 //     -o   where the answers go (/tmp/setup.answers)
+//     -r   the internet repository (https://pkgs.jaithe.dev/), -c the CA
+//          its certificate leads to (a LAN repository's: the tests')
 //
 // setup only asks: c4si, the engine, does it. setup reads what there is to install
 // onto and from in c4si --probe's lines, the components' and versions'
@@ -18,7 +20,10 @@
 // the same engine, and nothing but c4si writes a disk.
 //
 // The screens: Welcome; 1 the disk (Upgrade or Reinstall where C4IX is
-// there already); 2 what to install, and the servers on at boot; 3 the
+// there already); 2 what to install, and the servers on at boot, and
+// (where the CD has packages) where they come from: this CD, the internet
+// repository, or both, the newer of each -- the network checked first
+// (c4si --probe-source), and the CD's again where it cannot be used; 3 the
 // boot menu's entries, its default, the desktop's screen size and how long
 // the menu waits; 4 a summary, checked by c4si --dry-run, where the
 // disk's name is typed before an install erases it; the progress; the end,
@@ -42,6 +47,7 @@ static int ox, oy;                    // where the 80 x 25 is, on a bigger termi
 static char line[LN], msg[LN], tmp[LN], perr[LN];
 static int dry, start_up;             // -n; -u
 static char *answers_path;
+static char *repo_url, *repo_ca;      // -r, -c: 0 for c4si's own (the public repository)
 
 // ---- the engine, run as a child, its lines through a pipe ----
 static int cfd = 0 - 1, cpid = 0 - 1, ceof;
@@ -153,7 +159,7 @@ static char comptxt[TXT], vertxt[VTXT];
 static int ncomp, nver;
 static char *c_name[MAXC], *c_group[MAXC], *c_summary[MAXC], *c_desc[MAXC], *c_required[MAXC];
 static char *c_default[MAXC], *c_depends[MAXC], *c_service[MAXC], *c_hidden[MAXC];
-static int c_kb[MAXC], c_here[MAXC], c_row[MAXC], c_svcrow[MAXC];
+static int c_kb[MAXC], c_here[MAXC], c_row[MAXC], c_svcrow[MAXC], c_cdkb[MAXC];
 static char c_size[MAXC * 12];
 static char *v_id[MAXV], *v_title[MAXV], *v_word[MAXV], *v_longmode[MAXV], *v_screen[MAXV];
 static char *v_offer[MAXV], *v_hv[MAXV], *v_bridged[MAXV], *v_summary[MAXV], *v_desc[MAXV];
@@ -398,7 +404,7 @@ static int probe() {
         }
         else if (!ustrncmp(plines, "@comp ", 6)) {
             word_of(plines, 1, line, LN);
-            if ((k = comp_of(line)) >= 0) { word_of(plines, 2, t, 32); c_kb[k] = uatoi(t); c_here[k] = 1; }
+            if ((k = comp_of(line)) >= 0) { word_of(plines, 2, t, 32); c_kb[k] = uatoi(t); c_cdkb[k] = c_kb[k]; c_here[k] = 1; }
         }
         else if (!ustrncmp(plines, "@version ", 9)) {
             word_of(plines, 1, line, LN);
@@ -694,18 +700,93 @@ static void deps(int *was) {
     }
     tui_cl_sync(cl_c);
 }
-static int screen_comps() {
-    int k, r, sel, c, kb, was[MAXC], sx, dk;
-    char *o;
-    if (!cl_c) { build_comps(); src_touched = 0; }
-    msg[0] = 0;
+// ---- where the packages come from (2.9): the CD, the repository, both ----
+// (Both before the repository alone: Right goes from the CD to Both, which
+// needs only the repository's INDEX checked, then to the repository alone,
+// which needs a package there for every component)
+enum { S_CD = 0, S_BOTH = 1, S_NET = 2 };
+static int ch_src;
+static char *srcs[3] = { "This CD", "Both: the newer of each", "The internet repository" };
+static char *srcw[3] = { "cd", "both", "net" };
+static int c_save[MAXC];
+static char src_note[LN];             // what the check found
+static int net_pkgs;
+// the components' sizes as they stand (C's KB) in the rows
+static void sizes_sync() {
+    int c;
+    c = 0;
+    while (c < ncomp) {
+        if (c_row[c] >= 0 && ch_mode != M_UPGRADE) { cpy(c_size + c * 12, "", 12); kbs(c_size + c * 12, c_kb[c]); tui_cl_put(cl_c, TUI_CL_RIGHT, c_row[c], (int)(c_size + c * 12)); }
+        ++c;
+    }
+}
+// source S chosen: the network checked (c4si --probe-source), the sizes
+// from there. 1, or 0 with why in msg (the sizes as they were then)
+static int check_source(int s) {
+    char *av[8], t[32], *e;
+    int r, n, k, ok, blk, x, y;
+    if (s == S_CD) { k = 0; while (k < ncomp) { c_kb[k] = c_cdkb[k]; ++k; } src_note[0] = 0; return 1; }
+    k = 0; while (k < ncomp) { c_save[k] = c_kb[k]; ++k; }
+    x = ox + 12; y = oy + 9;
+    blk = tui_save(x, y, 57, 6);
+    tui_window(x, y, 56, 5, "The internet repository", A_WIN);
+    tui_shadow(x, y, 56, 5);
+    tui_text(x + 2, y + 2, "Checking the network and the repository ...", A_WIN);
+    tui_flush();
+    n = 0;
+    av[n++] = "c4si"; av[n++] = "--probe-source"; av[n++] = srcw[s];
+    if (repo_url) { av[n++] = "--repo"; av[n++] = repo_url; }
+    if (repo_ca) { av[n++] = "--ca"; av[n++] = repo_ca; }
+    av[n] = 0;
+    msg[0] = 0; ok = 0; net_pkgs = 0;
+    if (child_start(av, n) < 0) { cpy(msg, "/bin/c4si could not be started", LN); tui_restore(blk); return 0; }
     while (1) {
-        frame("2. What to install", "Space: tick  Left/Right: fold/open  +/-: all/none  a-z: jump  Enter: next");
-        tui_cl_draw(cl_c, ox + SX + 1, oy + SY + 1, SW - 2, 13, 1, A_WIN, A_SEL, A_DIM);
+        r = child_line(line, LN);
+        if (r < 0) break;
+        if (r == 0) { tui_idle(); continue; }
+        if (!ustrncmp(line, "@net ok", 7)) ok = 1;
+        else if (!ustrncmp(line, "@net error ", 11)) cpy(msg, line + 11, LN);
+        else if (!ustrncmp(line, "@net index ", 11)) { word_of(line, 2, t, 32); net_pkgs = uatoi(t); }
+        else if (!ustrncmp(line, "@comp ", 6)) {
+            word_of(line, 1, tmp, LN);
+            if ((k = comp_of(tmp)) >= 0) { word_of(line, 2, t, 32); c_kb[k] = uatoi(t); }
+        }
+    }
+    r = child_end();
+    tui_restore(blk);
+    if (!ok || r != 0) {
+        if (!msg[0]) cpy(msg, "c4si's check of the repository failed", LN);
+        k = 0; while (k < ncomp) { c_kb[k] = c_save[k]; ++k; }
+        return 0;
+    }
+    e = src_note;
+    e = num(e, net_pkgs); e = ustpcpy(e, " packages there, its INDEX signed and checked");
+    if (s == S_BOTH) e = ustpcpy(e, "; each comes from wherever it is newer");
+    *e = 0;
+    return 1;
+}
+static int screen_comps() {
+    int k, r, sel, c, kb, was[MAXC], sx, dk, foc, ly, lh, ns;
+    char *o;
+    if (!cl_c) { build_comps(); src_touched = 0; if (ch_src != S_CD) sizes_sync(); }
+    msg[0] = 0;
+    // the source's line: where the CD has packages, and not in a guest
+    ns = p_pkgs && !p_guest;
+    ly = ns ? 2 : 1; lh = ns ? 12 : 13;
+    foc = 0;
+    while (1) {
+        frame("2. What to install", foc ? "Left/Right: where from   Tab: the list   Enter: next   F1: keys" : (ns ? "Space: tick  Left/Right: fold/open  +/-: all/none  a-z: jump  Tab: from  Enter: next" : "Space: tick  Left/Right: fold/open  +/-: all/none  a-z: jump  Enter: next"));
+        if (ns) {
+            at(2, 1, "Packages from:", A_HEAD);
+            tui_choice(ox + SX + 17, oy + SY + 1, 28, srcs[ch_src], foc ? A_SEL : A_WIN);
+            if (src_note[0] && ch_src != S_CD) { cpy(tmp, src_note, 30); at(47, 1, tmp, A_DIM); }
+        }
+        tui_cl_draw(cl_c, ox + SX + 1, oy + SY + ly, SW - 2, lh, !foc, A_WIN, A_SEL, A_DIM);
         rule(14);
         sel = ((int *)cl_c)[TUI_CL_SEL];
         if (msg[0]) wrap(3, 15, 72, 1, msg, A_WARN);
-        wrap(3, msg[0] ? 16 : 15, 72, msg[0] ? 4 : 5, row_desc[sel] ? row_desc[sel] : "", A_WIN);
+        if (foc) wrap(3, msg[0] ? 16 : 15, 72, msg[0] ? 4 : 5, ch_src == S_CD ? "From this CD: nothing comes over the network. The internet repository (https://pkgs.jaithe.dev/, its INDEX signed) may have newer packages; Both takes each from wherever it is newer. The network is checked first: a DHCP address, the repository answering, its signature good." : (src_note[0] ? src_note : ""), A_WIN);
+        else wrap(3, msg[0] ? 16 : 15, 72, msg[0] ? 4 : 5, row_desc[sel] ? row_desc[sel] : "", A_WIN);
         // the total, against the disk
         kb = kb_chosen();
         o = tmp; o = ustpcpy(o, " Total "); o = kbs(o, kb); o = ustpcpy(o, " of "); o = mb(o, d_sect[ch_disk] / 2048); o = ustpcpy(o, " ");
@@ -716,10 +797,30 @@ static int screen_comps() {
         tui_flush();
         k = tui_key();
         if (k == TUI_ESC) return GO_BACK;
-        if (k == TUI_F1) { help("Up and Down move; Space ticks or unticks (on a group's box: all of it). Left folds a group away, Right opens it. + ticks everything, - unticks all that can be; a letter goes to the next line starting with it. What a component needs is ticked with it. Enter goes on to the boot menu; Esc goes back to the disks."); continue; }
+        if (k == TUI_F1) { help("Up and Down move; Space ticks or unticks (on a group's box: all of it). Left folds a group away, Right opens it. + ticks everything, - unticks all that can be; a letter goes to the next line starting with it. What a component needs is ticked with it. Tab moves to Packages from (this CD, the internet repository or both), which Left and Right change. Enter goes on to the boot menu; Esc goes back to the disks."); continue; }
         if (tui_isenter(k)) {
             dk = 0; c = 0; while (c < ncomp) { if (on(c)) ++dk; ++c; }
             return GO_NEXT;
+        }
+        if (k == TUI_TAB && ns) { foc = !foc; continue; }
+        if (foc) {
+            // where from: checked before it is taken; the CD's again otherwise
+            r = ch_src;
+            if (k == TUI_LEFT && ch_src > 0) --ch_src;
+            if (k == TUI_RIGHT && ch_src < S_NET) ++ch_src;
+            if (ch_src != r) {
+                msg[0] = 0;
+                if (!check_source(ch_src)) {
+                    // the choice stays what it was, which passed its check
+                    cpy(tmp, msg, LN);
+                    cpy(msg, "The repository cannot be used for that: ", LN); ustrcat(msg, tmp);
+                    notice(r == S_CD ? "Packages from this CD" : "Packages as they were", msg);
+                    ch_src = r;
+                    cpy(msg, r == S_CD ? "The internet repository could not be used: the packages come from this CD." : "The internet repository alone could not be used: as before, the newer of each.", LN);
+                }
+                sizes_sync();
+            }
+            continue;
         }
         c = 0; while (c < ncomp) { was[c] = on(c); ++c; }
         if (k == '+' || k == '-') {
@@ -744,7 +845,7 @@ static int screen_comps() {
             msg[0] = 0;
             continue;
         }
-        r = tui_cl_key(cl_c, k, 13);
+        r = tui_cl_key(cl_c, k, lh);
         if (r == TUI_CL_TOGGLED) {
             msg[0] = 0;
             c = row_comp[sel];
@@ -972,6 +1073,11 @@ static int write_answers(int fsize) {
         o = ustpcpy(o, "\ntimeout="); o = num(o, waits[ch_wait]);
     }
     if (ch_host[0] && ch_mode != M_UPGRADE) { o = ustpcpy(o, "\nhostname="); o = ustpcpy(o, ch_host); }
+    if (ch_src != S_CD) {
+        o = ustpcpy(o, "\nsource="); o = ustpcpy(o, srcw[ch_src]);
+        if (repo_url) { o = ustpcpy(o, "\nrepo="); o = ustpcpy(o, repo_url); }
+        if (repo_ca) { o = ustpcpy(o, "\nca="); o = ustpcpy(o, repo_ca); }
+    }
     o = ustpcpy(o, "\neject="); o = num(o, ch_eject && !p_guest && !dry);
     *o = 10; ++o; *o = 0;
     uunlink(answers_path);
@@ -1072,7 +1178,10 @@ static int screen_summary() {
         } else o = ustpcpy(o, "-");
         *o = 0;
         at(17, y, msg, A_WIN); ++y;
-        at(3, y, "Components:", A_HEAD); o = list_of(msg, 0, 300); o = ustpcpy(o, ": "); o = kbs(o, kb_chosen()); *o = 0;
+        at(3, y, "Components:", A_HEAD); o = list_of(msg, 0, 300); o = ustpcpy(o, ": "); o = kbs(o, kb_chosen());
+        if (ch_src == S_NET) o = ustpcpy(o, ", from the internet repository");
+        if (ch_src == S_BOTH) o = ustpcpy(o, ", from this CD and the internet repository, the newer of each");
+        *o = 0;
         wrap(17, y, 58, 3, msg, A_WIN); y = y + 3;
         o = msg; n = 0; r = 0;
         while (r < ncomp) { if (going(r)) { if (n) o = ustpcpy(o, ", "); if (n < 5) o = ustpcpy(o, c_summary[r]); else if (n == 5) o = ustpcpy(o, "and more"); ++n; } ++r; }
@@ -1170,14 +1279,14 @@ static char *st_name[12], *st_label[12];
 static int nst, cur_st, done_kb, all_kb, files, n_warn, ejected, t0, booted_disk, repo_pub;
 // a guest's last words (c4si's @boots and @repo): how it boots from now
 // on, and where pkg finds packages
-static char gdone[480];
+static char gdone[480], repo_said[200];
 static char *guest_done() {
     char *o;
     o = gdone;
     if (booted_disk == 1) o = ustpcpy(o, "It boots from its disk from its next start (c4si asked the hypervisor): restart it. / is the disk's, every change kept. If the hypervisor restarts before this machine does, set Boots from: disk in Machines.");
     else if (booted_disk == 2) o = ustpcpy(o, "That disk is not this machine's own: the hypervisor boots its hd0. Give it to a machine as its disk (Machines' Hardware) to boot it.");
     else o = ustpcpy(o, "Shut this machine down. In the control's Machines, its Options: Boots from, disk. It starts from the disk then.");
-    if (repo_pub) o = ustpcpy(o, " Packages: pkg asks https://pkgs.jaithe.dev/ first (/etc/pkg.conf).");
+    if (repo_pub) { o = ustpcpy(o, " Packages: pkg asks "); o = ustpcpy(o, repo_said); o = ustpcpy(o, " first (/etc/pkg.conf)."); }
     *o = 0;
     return gdone;
 }
@@ -1191,7 +1300,7 @@ static void steps_init() {
         st_name[nst] = "prepare"; st_label[nst] = "Partition table and GRUB"; ++nst;
         st_name[nst] = "mkfs"; st_label[nst] = "ext2 filesystem on partition 1"; ++nst;
     }
-    st_name[nst] = "copy"; st_label[nst] = "Copying the components"; ++nst;
+    st_name[nst] = "copy"; st_label[nst] = ch_src == S_CD ? "Copying the components" : "Fetching and installing the components"; ++nst;
     st_name[nst] = "configure"; st_label[nst] = "GRUB's menu, the boot script, the records"; ++nst;
     st_name[nst] = "finish"; st_label[nst] = "Finishing: written out, unmounted"; ++nst;
     cur_st = 0 - 1;
@@ -1249,7 +1358,7 @@ static void o_state() {
     else ustpcpy(o, " The disk is not a system that boots: run setup again (Reinstall) to mend it.");
 }
 static int run_install() {
-    char *av[6];
+    char *av[6], *o;
     int r, i, k, last;
     steps_init();
     done_kb = 0; all_kb = kb_chosen(); files = 0; n_warn = 0; ejected = 0 - 1; booted_disk = 0; repo_pub = 0; err[0] = 0; done_disk[0] = 0;
@@ -1270,6 +1379,11 @@ static int run_install() {
             if (i < nst) cur_st = i; else cpy(cur_path, after(line, 2), LN);
         }
         else if (!ustrncmp(line, "@comp ", 6)) { word_of(line, 1, tmp, 64); k = comp_of(tmp); cpy(cur_comp, k >= 0 ? c_summary[k] : tmp, 64); }
+        else if (!ustrncmp(line, "@fetch ", 7)) {
+            // @fetch NAME KB: a package coming from the repository
+            word_of(line, 1, tmp, 64);
+            o = cur_path; o = ustpcpy(o, "fetching "); o = ustpcpy(o, tmp); o = ustpcpy(o, " ("); word_of(line, 2, tmp, 32); o = kbs(o, uatoi(tmp)); o = ustpcpy(o, ")"); *o = 0;
+        }
         else if (!ustrncmp(line, "@progress ", 10)) {
             word_of(line, 1, tmp, 32); done_kb = uatoi(tmp);
             word_of(line, 2, tmp, 32); all_kb = uatoi(tmp);
@@ -1283,7 +1397,7 @@ static int run_install() {
         }
         else if (!ustrncmp(line, "@eject ", 7)) ejected = !ustrcmp(line + 7, "ok");
         else if (!ustrncmp(line, "@boots ", 7)) booted_disk = !ustrcmp(line + 7, "disk") ? 1 : !ustrcmp(line + 7, "other") ? 2 : 0;
-        else if (!ustrncmp(line, "@repo ", 6)) repo_pub = 1;
+        else if (!ustrncmp(line, "@repo ", 6)) { repo_pub = 1; cpy(repo_said, line + 6, 200); }
         else if (!ustrncmp(line, "@done ", 6)) {
             word_of(line, 1, tmp, 32); done_kb = uatoi(tmp);
             word_of(line, 2, tmp, 32); files = uatoi(tmp);
@@ -1336,6 +1450,7 @@ static int screen_done() {
             o = ustpcpy(o, done_disk); o = ustpcpy(o, " first in the BIOS's (the VM's) boot order.");
             *o = 0;
             wrap(3, 8, 72, 4, msg, A_WIN);
+            if (repo_pub) { o = msg; o = ustpcpy(o, "Packages: pkg asks "); o = ustpcpy(o, repo_said); o = ustpcpy(o, " first (/etc/pkg.conf), so pkg upgrade brings what is newer there."); *o = 0; wrap(3, 13, 72, 2, msg, A_WIN); }
         } else if (!dry) wrap(3, 6, 72, 6, guest_done(), A_WIN);
         buttons(SH - 4, names, dry || p_guest ? 1 : 2, sel, 0);
         tui_flush();
@@ -1357,7 +1472,9 @@ int main(int argc, char **argv) {
         else if (!ustrcmp(argv[k], "-n")) dry = 1;
         else if (!ustrcmp(argv[k], "-k") && k + 1 < argc) { ++k; keys = argv[k]; }
         else if (!ustrcmp(argv[k], "-o") && k + 1 < argc) { ++k; answers_path = argv[k]; }
-        else { ufprintf(STDERR, "usage: setup [-u] [-n] [-k KEYS] [-o ANSWERS]   (the text installer: docs/c4ix-install.md)\n"); return 1; }
+        else if (!ustrcmp(argv[k], "-r") && k + 1 < argc) { ++k; repo_url = argv[k]; }
+        else if (!ustrcmp(argv[k], "-c") && k + 1 < argc) { ++k; repo_ca = argv[k]; }
+        else { ufprintf(STDERR, "usage: setup [-u] [-n] [-k KEYS] [-o ANSWERS] [-r REPO-URL] [-c CA-FILE]   (the text installer: docs/c4ix-install.md)\n"); return 1; }
         ++k;
     }
     if (!uroot("setup", "install C4IX on a disk")) return 1;

@@ -477,20 +477,34 @@ C4KE_KIT_SRCS := $(foreach p,$(C4KE_KIT),$(firstword $(subst :, ,$(p))))
 # src/c4ix spelled out rather than $(C4IX_SRC): both it and C4IX_MODS
 # are defined further down, and := expands now. The Makefile already
 # carries one bug of exactly this shape (see c4rlink.c's note on $(U0)).
-# The modules and c4ix.h, which is all they include. It carried include/
-# and include/c4ke/ too, 36 headers nothing read, and IX.BAT unpacks the
-# kit onto C4DOS's RAM disk, which holds 64 files: the sources and the
-# objects stopped fitting there at the twelfth object (2026-12-07).
-# `make c4dos-c4ix32` checks the modules against C4IX_MODS.
+# The modules and the headers they include: c4ix.h, and loader.c's
+# include/c4ix_accel.h. It carried include/ and include/c4ke/ too, 36
+# headers nothing read, and IX.BAT unpacks the kit onto C4DOS's RAM disk,
+# which holds 64 files: the sources and the objects stopped fitting there
+# at the twelfth object (2026-12-07). `make c4dos-c4ix32` checks the
+# modules against C4IX_MODS, and the archive's own rule checks that
+# every header they include is in it.
 C4IX_KIT := $(foreach m,boot console va host sl4b task sched vfs sys c4ke loader mmu mmap blk ext2 net init,\
               src/c4ix/$(m).c:src/c4ix/$(m).c) \
-            src/c4ix/c4ix.h:src/c4ix/c4ix.h
+            src/c4ix/c4ix.h:src/c4ix/c4ix.h \
+            src/c4ix/include/c4ix_accel.h:src/c4ix/include/c4ix_accel.h
 C4IX_KIT_SRCS := $(foreach p,$(C4IX_KIT),$(firstword $(subst :, ,$(p))))
 # The kit's list as a file, rewritten only when the list changes, so a
 # changed kit makes a new archive: the files alone said the old one, 53
 # files, was up to date when the headers left (2026-12-07).
 $(shell echo '$(C4IX_KIT)' | cmp -s - .c4ix-kit.lst || echo '$(C4IX_KIT)' > .c4ix-kit.lst)
+# Every header a module includes travels with it: the climb compiles
+# C4IX from this archive alone. loader.c's include/c4ix_accel.h did not
+# (7d2f4937, 2026-12-19), so the shard building loader.c failed every
+# climb from then on -- unseen, because test-climb's mmu.c timeout came
+# first (2026-12-23).
 c4ix-src.tar: $(C4IX_KIT_SRCS) .c4ix-kit.lst
+	@for f in $(C4IX_KIT_SRCS); do \
+	  for h in $$(sed -n 's/^[[:space:]]*#[[:space:]]*include[[:space:]]*"\([^"]*\)".*/\1/p' $$f); do \
+	    case " $(C4IX_KIT_SRCS) " in *" src/c4ix/$$h "*) ;; \
+	      *) echo "c4ix-src.tar: $$f includes $$h, which C4IX_KIT does not carry" >&2; exit 1 ;; esac; \
+	  done; \
+	done
 	$(call c4tar_build,c4ix-src.tar,$(C4IX_KIT))
 
 c4ke-src.tar: $(C4KE_KIT_SRCS)
@@ -2916,7 +2930,7 @@ BSD_HOST_CC := $(subst -m32 , ,$(BSD_HOST_CC))
 PDC_HOST_CC := $(subst -m32 , ,$(PDC_HOST_CC))
 endif
 GAMES_ALL  :=wolf3d doom tyrian rott quake duke3d sw blood frotz advent puzzles ace sbk pdcurses bsdgames
-PORTS_ALL  :=neatvi nano vim glib mc
+PORTS_ALL  :=neatvi nano vim glib mc zlib
 c4bb-images: libc-bare-objs grin-objs grin-apps grin-netapps dosnet32 $(GAME_OBJS) $(PORT_OBJS)
 $(filter-out $(GAME_TESTS),$(GAMES_ALL:%=test-%)):
 	@echo "$@: skipped, games/$(@:test-%=%) is not here (games/README.md)"
@@ -3288,6 +3302,19 @@ test-quick:
 test-libjs-ladder: c4bb-images
 	node libjs/tests/test-c4dos-ladder.mjs
 
+# The hypervisor's switch in libjs (docs/c4pc-network.md, "libjs's
+# switch"): net.js's table and ports, hvnet.js's cards and router on it,
+# the hub without a table. Node alone, no images, seconds.
+test-libjs-switch:
+	node libjs/tests/test-switch.mjs
+
+# Linux on OpenRISC 1000 on the page's nat, under node (libjs/or1k/README.md):
+# or1k.js's machine a port on hvnet.js's switch, behind its router, a peer
+# and a bystander beside it. The sysroot is outside the tree: OR1K_SYSROOT,
+# libjs/or1k/sysroot or ~/git/c4-or1k-sysroot. About a minute
+test-libjs-or1k-nat:
+	node libjs/tests/test-or1k-nat.mjs
+
 # The debugger in libjs (~/gate/plans/plan-debugger.md D0): breakpoints,
 # their conditions and stepping on factorial, compiled -g here, and
 # C4IX without the MMU run to the same cycle with breakpoints set
@@ -3326,6 +3353,13 @@ test-dbg-c4pc: c4bb-images $(LC32_BIN) c4pc-host
 # over cat's read(); on libjs and c4pc-host, the two transcripts the same
 test-dbg-c4ix: c4bb-images c4pc-host
 	node libjs/tests/test-dbg-c4ix.mjs
+
+# ... on the bare PC (D7): c4pc.elf in QEMU (KVM), its debugger on COM2
+# as a TCP port (--debug com2): test-dbg-c4ix's session there and on
+# c4pc-host, read the same, and a kernel watchpoint
+test-dbg-bare: c4bb-images c4pc-host c4pc.elf
+	node libjs/tests/test-dbg-c4ix.mjs --bare
+PHONY += test-dbg-bare
 
 # ... on several CPUs (D4): every CPU stops when one does, and a step runs
 # one CPU while the others stay. C4IX on 4 CPUs: in process on smp.js's
@@ -3804,13 +3838,16 @@ PKG_DENY ?= $(wildcard $(HOME)/.config/c4pkg/private.sha256)
 # (helios: ~/.config/c4pkg/signing.pem, mode 600); its public half is
 # src/c4ix/pkg-keys/c4pkg.pub, /etc/pkg/keys on every disk
 PKG_SIGN ?= $(wildcard $(HOME)/.config/c4pkg/signing.pem)
+# PKG_SERIAL: INDEX's serial (docs/c4ix-packages.md, "Serials"), the time of
+# the tree's last commit when empty
+PKG_SERIAL ?=
 # what kernel-32 and kernel-64 hold: an installed disk's /boot, the CD's files
 PKG_BOOT32 = c4pc.elf c4pc64.elf .c4pc/kernel/c4ix32.c4r
 PKG_BOOT64 = c4pcw64.elf .c4pc/disk64/c4ix.c4r=c4ix64.c4r
 PKG_ARGS = --disk32 $(C4PC_IMAGES)/disk --disk64 .c4pc/disk64 --out .c4pc/pkgs --public .c4pc/pkgs-public \
 	$(PKG_BOOT32:%=--boot32 %) $(PKG_BOOT64:%=--boot64 %) \
 	--list .c4pc/pkgs-lists --disk-repo .c4pc/pkgs-disk \
-	--deny-names pkgs/deny-names.txt $(PKG_DENY:%=--deny-hashes %) $(PKG_SIGN:%=--sign %) $(sort $(wildcard pkgs/*.txt))
+	--deny-names pkgs/deny-names.txt $(PKG_DENY:%=--deny-hashes %) $(PKG_SIGN:%=--sign %) $(PKG_SERIAL:%=--serial %) $(sort $(wildcard pkgs/*.txt))
 c4ix-pkgs: $(C4PC_IMAGES_DEP) .c4pc/disk64.tar .c4pc/images.from $(PKG_BOOT32) c4pcw64.elf
 	python3 -I tools/mkpkg.py $(PKG_ARGS)
 # The libjs disk's own package repository (plan-minroot): what a boot of the
@@ -3829,11 +3866,12 @@ test-pkgs-build: c4ix-pkgs
 # pkgs/base-symbols.list, the table mkpkg gives each package its needs-base:
 # from (tools/pkgabi.py; docs/c4ix-packages.md, "The base a package needs"):
 # each symbol base's libraries export, with the oldest base known to have it.
-# PKG_ABI_BASES: the base packages to learn from, the sets kept in ~/c4pkgs.
+# PKG_ABI_BASES: the base packages to learn from, the sets kept in ~/c4pkgs
+# (the repository's pool, and copies from before it).
 # What the table has already is kept. Run after a publish, and commit it: a
 # symbol it has not is taken as new in the base being built, which is never
 # too little, only more than may be needed
-PKG_ABI_BASES ?= $(wildcard $(HOME)/c4pkgs/2*Z-*/ix*/base-*.pkg)
+PKG_ABI_BASES ?= $(wildcard $(HOME)/c4pkgs/repo/ix*/base-*.pkg $(HOME)/c4pkgs/2*Z-*/ix*/base-*.pkg)
 pkg-abi-table:
 	python3 -I tools/pkgabi.py table --keep pkgs/base-symbols.list pkgs/base-symbols.list $(PKG_ABI_BASES)
 .PHONY: pkg-abi-table
@@ -3861,36 +3899,65 @@ test-pkg-kernel: c4ix-pkgs c4pc-host c4pc-host64w c4pc.elf c4pcw64.elf c4pc.iso 
 	bash $(C4PC_SRC)/test-pkg-kernel.sh
 test-pkg-net: c4ix-pkgs c4pc-host .c4pc/bin/c4ix-pkg.c4r
 	bash $(C4PC_SRC)/test-pkg-net.sh
-# The LAN repository (docs/c4ix-packages.md): .c4pc/pkgs copied whole to
-# PKG_REPO/NEW, then PKG_REPO/current turned to it in one rename, so that
-# its server (helios: the user unit c4pkgs-http, port 8790) never serves half
-# of one; the two before it are kept, older ones removed
+# ... and the sets a repository keeps (src/c4pc/test-pkg-hist.sh): the layout
+# tools/pkgsets.py makes, served over HTTP, which this pkg and the older
+# ones (PKG_OLD_BASES: their base packages, the sets kept in ~/c4pkgs)
+# install and upgrade from; and INDEX's serial, an older one refused, at 32
+# bits and at 64
+PKG_OLD_BASES ?= $(wildcard $(HOME)/c4pkgs/repo/ix32/base-32_*.pkg $(HOME)/c4pkgs/2*Z-*/ix32/base-32_*.pkg)
+test-pkg-hist: c4ix-pkgs c4pc-host c4pc-host64w .c4pc/bin/c4ix-pkg.c4r .c4pc/disk64.tar
+	PKG_OLD_BASES="$(PKG_OLD_BASES)" bash $(C4PC_SRC)/test-pkg-hist.sh
+# tools/pkgsets.py and tools/pkg-publish.sh by themselves (tools/test-pkgsets.py),
+# on sets made up here: two publishes to a directory, the prune, a clash
+# refused, sets from before the layout taken in
+test-pkgsets:
+	python3 -I tools/test-pkgsets.py
+# The installers' internet source (src/c4pc/test-c4si-net.sh, plan-installer.md
+# T8): c4si --probe-source and installs from https repositories on c4pc-host
+# with the CD in, setup's Packages from
+test-c4si-net: c4ix-pkgs c4pc-host c4pc.iso
+	bash $(C4PC_SRC)/test-c4si-net.sh
+# The LAN repository (docs/c4ix-packages.md): PKG_REPO/repo, in the layout
+# tools/pkgsets.py keeps (every set, its INDEX under sets/, the newest as
+# INDEX), with .c4pc/pkgs added as the set STAMP-COMMIT; PKG_REPO/current
+# points at it, which its server (helios: the user unit c4pkgs-http, port
+# 8790) serves. The copies of sets from before it (PKG_REPO/STAMP-COMMIT)
+# are taken in, and removed once the repository has them whole.
+# PKG_KEEP: the newest N sets kept, 0 (all) by default
 PKG_REPO ?= $(HOME)/c4pkgs
+PKG_KEEP ?= 0
 pkg-repo: c4ix-pkgs
-	@mkdir -p $(PKG_REPO)
-	d=$$(date -u +%Y%m%dT%H%M%SZ)-$$(git rev-parse --short HEAD); \
-	cp -a .c4pc/pkgs $(PKG_REPO)/$$d.part && mv $(PKG_REPO)/$$d.part $(PKG_REPO)/$$d && \
-	ln -sfn $$d $(PKG_REPO)/current.new && mv -T $(PKG_REPO)/current.new $(PKG_REPO)/current && \
-	echo "pkg-repo: $(PKG_REPO)/current is $$d ($$(grep -c '^name: ' $(PKG_REPO)/$$d/INDEX) packages)"
-	@cd $(PKG_REPO) && ls -d 2*Z-* | sort | head -n -3 | xargs -r rm -rf
-# The public repository (plan-packages.md P3b; Lodestar, http://pkgs.jaithe.dev/,
+	@mkdir -p $(PKG_REPO)/repo
+	@old=$$(cd $(PKG_REPO) && ls -d 2*Z-* 2> /dev/null | sort); \
+	[ -z "$$old" ] || python3 -I tools/pkgsets.py import $(PKG_REPO)/repo $$(for d in $$old; do echo $(PKG_REPO)/$$d; done)
+	python3 -I tools/pkgsets.py add $(PKG_REPO)/repo .c4pc/pkgs --commit $$(git rev-parse --short=8 HEAD) --keep $(PKG_KEEP)
+	python3 -I tools/pkgsets.py check $(PKG_REPO)/repo $(if $(PKG_SIGN),--key src/c4ix/pkg-keys/c4pkg.pub)
+	ln -sfn repo $(PKG_REPO)/current.new && mv -T $(PKG_REPO)/current.new $(PKG_REPO)/current
+	@old=$$(cd $(PKG_REPO) && ls -d 2*Z-* 2> /dev/null | sort); \
+	[ -z "$$old" ] || python3 -I tools/pkgsets.py retire $(PKG_REPO)/repo $$(for d in $$old; do echo $(PKG_REPO)/$$d; done)
+	@echo "pkg-repo: $(PKG_REPO)/current is repo: $$(grep -c '^name: ' $(PKG_REPO)/repo/INDEX) packages, $$(wc -l < $(PKG_REPO)/repo/sets/LIST) sets"
+# The public repository (plan-packages.md P3b; Lodestar, https://pkgs.jaithe.dev/,
 # ~/gate/pkg/lodestar-setup.md): the publish: yes packages, INDEX signed,
-# the licence checks made again, sent with rsync to DEST (an rsync-only
-# account: rrsync) -- the new packages first, then INDEX.sig and INDEX, then
-# what no INDEX names taken away -- so that a reader never sees an INDEX
+# the licence checks made again, added as a set to PKG_PUBLIC (the whole
+# public repository, every set, kept here), which tools/pkg-publish.sh then
+# sends with rsync to DEST (an rsync-only account: rrsync) -- the package
+# files first, then sets/, then INDEX.sig and INDEX, then LIST, then what
+# PKG_PUBLIC has not taken away -- so that a reader never sees an INDEX
 # naming a package not there yet. Only on the user's word, as a push is.
 # only that key is offered (IdentitiesOnly): another the agent or ssh_config
-# offers first, such as the git mirror's, could log in to something else
+# offers first, such as the git mirror's, could log in to something else.
+# PKG_PUBLIC_KEEP: the newest N sets kept there, 0 (all: plan-pkghistory.md,
+# until the archive) by default
 PKG_SSH ?= $(HOME)/.ssh/c4pkgs_lodestar
+PKG_PUBLIC ?= $(HOME)/c4pkgs/public
+PKG_PUBLIC_KEEP ?= 0
 pkg-publish: c4ix-pkgs
 	@[ -n "$(DEST)" ] || { echo "pkg-publish: DEST=USER@HOST:"; exit 1; }
 	@[ -n "$(PKG_SIGN)" ] && [ -f .c4pc/pkgs-public/INDEX.sig ] || { echo "pkg-publish: the INDEX is not signed (PKG_SIGN)"; exit 1; }
 	python3 -I tools/test-mkpkg.py $(PKG_ARGS) | tail -3
-	rsync -a -e 'ssh -i $(PKG_SSH) -o IdentitiesOnly=yes' --exclude /INDEX --exclude /INDEX.sig .c4pc/pkgs-public/ $(DEST)
-	rsync -a -e 'ssh -i $(PKG_SSH) -o IdentitiesOnly=yes' .c4pc/pkgs-public/INDEX.sig .c4pc/pkgs-public/INDEX $(DEST)
-	rsync -a -e 'ssh -i $(PKG_SSH) -o IdentitiesOnly=yes' --delete .c4pc/pkgs-public/ $(DEST)
-	@echo "pkg-publish: $(DEST) has $$(grep -c '^name: ' .c4pc/pkgs-public/INDEX) packages"
-.PHONY: c4ix-pkgs test-pkgs-build test-pkg test-pkg-keep test-pkg-boot test-pkg-kernel test-pkg-net pkg-repo pkg-publish
+	PKG_RSH='ssh -i $(PKG_SSH) -o IdentitiesOnly=yes' PKG_KEY=src/c4ix/pkg-keys/c4pkg.pub bash tools/pkg-publish.sh $(PKG_PUBLIC) .c4pc/pkgs-public \
+	  $$(git rev-parse --short=8 HEAD) $(DEST) $(PKG_PUBLIC_KEEP)
+.PHONY: c4ix-pkgs test-pkgs-build test-pkg test-pkg-keep test-pkg-boot test-pkg-kernel test-pkg-net test-pkg-hist test-pkgsets test-c4si-net pkg-repo pkg-publish
 c4pc.elf: $(patsubst %,$(C4PC_SRC)/%.c,$(C4PC_MODS)) $(C4PC_SRC)/pc/pc.c $(C4PC_SRC)/pc/screen.c $(C4PC_SRC)/pc/sb16.c $(C4PC_SRC)/pc/hda.c $(C4PC_SRC)/pc/es137x.c $(C4PC_SRC)/pc/e1000.c $(C4PC_SRC)/pc/store.c $(C4PC_SRC)/pc/ata.c $(C4PC_SRC)/pc/acpi.c $(C4PC_SRC)/pc/ap.c $(C4PC_SRC)/pc/vmware.c $(C4PC_SRC)/pc/vbox.c $(C4PC_SRC)/pc/hv.c $(C4PC_SRC)/pc/aptramp.S $(C4PC_SRC)/pc/libc.c \
 		$(C4PC_SRC)/pc/boot.S $(C4PC_SRC)/pc/link.ld $(C4PC_HDRS) .c4pc/fontdata.c .c4pc/opltables.c
 	gcc $(C4PC_BARE_CFLAGS) -nostdlib -no-pie -Wl,-T,$(C4PC_SRC)/pc/link.ld -Wl,--build-id=none \
@@ -5846,7 +5913,7 @@ c4rs: pre
 
 # Marking the below rules as PHONY using singular .PHONY rule
 PHONY  = pre all clean-c4rs clean
-PHONY += test-libjs test-quick test-libjs-ladder test-dbg-core test-dbg-cli test-dbg-c4pc test-dbg-c4ix test-dbg-smp test-dbg-watch test-dbg-time test-c4ix-smp serve-libjs pages test-libjs-web test-c4tui test-c4th-bb run-c4dos-c4fc test-c4dos-c4fc
+PHONY += test-libjs test-quick test-libjs-ladder test-libjs-switch test-libjs-or1k-nat test-dbg-core test-dbg-cli test-dbg-c4pc test-dbg-c4ix test-dbg-smp test-dbg-watch test-dbg-time test-c4ix-smp serve-libjs pages test-libjs-web test-c4tui test-c4th-bb run-c4dos-c4fc test-c4dos-c4fc
 PHONY += run-c4dos-build32 test-c4dos-build32 run-c4dos-c4ix32 test-c4dos-c4ix32 test-c4cc-for test-respfile test-b4ke test-c4bb-storage test-c4bb-baseops test-c4bb-rungs test-c4bb-install test-c4bb-climb test-c4bb-web test-c4bb-firmware
 PHONY += test-c4sc test-c4sc-run test-c4sc-lex test-c4sc-front test-c4sc-back test-c4sc-chain
 PHONY += test-c4sc-image test-c4sc-self test-c4sc-board

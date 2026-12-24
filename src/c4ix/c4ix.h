@@ -533,11 +533,14 @@ enum {
 // C4IX_WORD8 says the word is 64 bits (b4ke's $(WORD), src/c4ix/BUILD.B4K;
 // the Makefile's C4IX_CFLAGS): then it is on, as the Makefile has it, so
 // that C4IX rebuilding itself on the 64-bit word makes the kernel make made
-// (docs/c4pc-64.md). C4IX_LFS on the 64-bit word without it is refused:
-// the C4OFF_* macros below would take a c4off for two ints, each 8 bytes.
+// (docs/c4pc-64.md). Where the compiler says its word is 64 bits
+// (__c4_word__, c4lc's and c4sc's), C4IX_LFS means C4IX_WORD8 whether the
+// build said so or not: else the C4OFF_* macros below would take a c4off
+// for two ints, each 8 bytes (an open file's position read with the field
+// after it: no /proc file was made, and c4si found no disk).
 #if defined(C4IX_LFS) && !defined(C4IX_WORD8) && defined(__c4_word__)
 #if __c4_word__ == 8
-#error "C4IX_LFS on the 64-bit word needs C4IX_WORD8 too (c4ix.h's C4OFF_*)"
+#define C4IX_WORD8 1
 #endif
 #endif
 #ifdef C4IX_WORD8

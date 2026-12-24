@@ -448,7 +448,9 @@ int  sys_mkdir(char *path);
 int  sys_getcwd(char *buf, int len);
 int  sys_readdir(char *path, int index, char *name);  // <0 end, else isdir
 void sys_pmviolation(int op, int *sp, int *returnpc, int *a);
+int  sys_waittask(struct task *t, int id);   // T waits for task ID: SYS_WAIT's, C4KE's CK_AWAIT_PID's
 void sys_display_drop(int id);
+void sys_display_freed(int lo, int hi);   // without the MMU: a put-away screen's ring there is gone
 void sys_display_tick();               // each ms, while disp_armed (sched_tick): Alt+Tab
 extern int disp_armed;
 
@@ -976,6 +978,9 @@ int  tty_sigsession(int sid, int sig);
 void tty_task_gone(struct task *t);                      // it is dying (task_zombify)
 int kputs(char *s);
 int kprintf(char *fmt, ...);
+// a task's printf (sys.c's sys_vprintf), with the formatter kprintf has:
+// FLEN bytes of FMT, ARGC words of ARGV, out to FD
+int kformat_fd(int fd, char *fmt, int flen, int *argv, int argc);
 // The kernel log (console.c): every line the kernel says, stamped with
 // the machine's time, in a ring that dmesg reads through /proc/kmsg.
 // klog's lines go there, and to the console too while the boot goes on

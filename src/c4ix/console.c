@@ -562,124 +562,72 @@ int kputs(char *s) {
     return n;
 }
 
-// Digits of v in base: decimal signed, with a minus sign; base 0 is
-// decimal unsigned, as printf's %u; hex unsigned,
-// as printf's %x (the shift's top nibble masked, as kputptr does, so a
-// word above 0x80000000 is its digits, not a minus sign). WIDTH pads to
-// that many characters: with zeros after the sign when ZERO, with spaces
-// on the right when LEFT, else spaces on the left. Returns the character
-// count. (Most-negative int wraps on negation; kernel prints don't go
-// there.)
-static int kputnum(int v, int base, int width, int zero, int left) {
-    char buf[24];
-    char *digits;
-    int i, n, neg, mask;
+// ---- printf: the kernel's, and a task's (include/c4ix_fmt.h) ----
+//
+// The formatter is libc4ix's too, so the kernel's lines, a program's
+// uprintf and a program's PRTF behind protected mode follow one set of
+// rules. TO says where its characters go: the console, or the buffer a
+// task's printf fills (kformat_fd) and writes to its descriptor in one
+// write -- through the fd layer that may be a pipe or a RAM file, and a
+// byte at a time would be absurd. A task's %s is followed no further than
+// its own memory: one that runs out of it prints (efault), as Linux's
+// kernel has it.
+enum { KFMT_CON = 0, KFMT_FD = 1, KFMT_BUF = 512, KFMT_HIGH = 480 };
 
-    digits = "0123456789abcdef";
-    i = 0;
-    neg = 0;
-    if (base == 16) {
-        mask = ~(15 << (sizeof(int) * 8 - 4));
-        if (v == 0) { buf[i] = '0'; ++i; }
-        while (v) { buf[i] = digits[v & 15]; ++i; v = (v >> 4) & mask; }
-    } else {
-        // %u of a word with its top bit set: its last digit and the
-        // rest, with no unsigned type. (v >> 1, top bit cleared) / 5
-        // is the word's unsigned value / 10, which is positive, and
-        // v - q * 10 wraps back to the digit.
-        if (base == 0) {
-            base = 10;
-            if (v < 0) {
-                mask = (v >> 1) & ~(1 << (sizeof(int) * 8 - 1));
-                buf[i] = digits[v - (mask / 5) * 10]; ++i;
-                v = mask / 5;
-            }
-        } else if (v < 0) { neg = 1; v = -v; }
-        if (v == 0) { buf[i] = '0'; ++i; }
-        while (v) {
-            buf[i] = digits[v % base]; ++i;
-            v = v / base;
-        }
-    }
-    n = i + neg;
-    if (!left && !zero) while (n < width) { con_out(' '); ++n; }
-    if (neg) con_out('-');
-    if (!left && zero) while (n < width) { con_out('0'); ++n; }
-    while (i) { --i; con_out(buf[i]); }
-    if (left) while (n < width) { con_out(' '); ++n; }
+static char kfmt_buf[KFMT_BUF];
+static int  kfmt_n;
+static int  kfmt_fd;
+
+static void kfmt_flush() {
+    if (kfmt_n) { sys_write(kfmt_fd, kfmt_buf, kfmt_n); kfmt_n = 0; }
+}
+
+static void fmt_put(int to, int c) {
+    if (to == KFMT_CON) { con_out(c); return; }
+    kfmt_buf[kfmt_n] = c;
+    ++kfmt_n;
+    if (kfmt_n >= KFMT_HIGH) kfmt_flush();
+}
+
+static int fmt_slen(int to, char *s, int max) {
+    int n;
+    if (to == KFMT_FD) return ustrnlen(s, max);
+    n = 0;
+    while (n < max && s[n]) ++n;
     return n;
 }
 
-// s, padded to WIDTH with spaces, on the right when LEFT
-static int kputpad(char *s, int width, int left) {
-    int n, len;
-    len = 0;
-    while (s[len]) ++len;
-    n = len;
-    if (!left) while (n < width) { con_out(' '); ++n; }
-    kputs(s);
-    if (left) while (n < width) { con_out(' '); ++n; }
+#include "include/c4ix_fmt.h"
+
+// A task's printf: FMT is FLEN bytes, which the caller has checked are the
+// task's, and no more are read, whatever another thread makes of them
+// meanwhile; ARGV holds ARGC words. Out to FD in one write, or a few for a
+// long line; returns the characters written.
+int kformat_fd(int fd, char *fmt, int flen, int *argv, int argc) {
+    int n;
+    kfmt_fd = fd;
+    kfmt_n = 0;
+    n = fmt_format(KFMT_FD, fmt, fmt + flen, argv, argc);
+    kfmt_flush();
     return n;
 }
 
-// A pointer, as glibc's %p prints it and c4m's PRTF with it: 0x and
-// its hex digits, unsigned, or (nil). The shift's top nibble is masked
-// off so a pointer above 0x80000000 does not sign-extend forever.
-static int kputptr(int v) {
-    char buf[24];
-    char *digits;
-    int i, n, mask;
-
-    if (!v) return kputs("(nil)");
-    digits = "0123456789abcdef";
-    mask = ~(15 << (sizeof(int) * 8 - 4));
-    i = 0;
-    while (v) { buf[i] = digits[v & 15]; ++i; v = (v >> 4) & mask; }
-    con_out('0'); con_out('x');
-    n = i + 2;
-    while (i) { --i; con_out(buf[i]); }
-    return n;
-}
-
-// %d %u %x %p %s %c %%, with printf's width and its 0 and - flags on
-// %d, %u, %x and %s: "0x%08x" is eight hex digits, zeros first; "%-12s" a name
-// in twelve columns. Anything else prints verbatim. Returns characters
-// written, printf-style.
+// The kernel's own, onto the console. The kernel says only %d, %u, %x,
+// %08x and %s.
 //
 // va_end must see ap exactly where va_start left it -- it re-reads
-// the count slot from there to pop the va area. So the format loop
-// walks a copy and ap itself never moves.
+// the count slot from there to pop the va area. So the caller passes a
+// copy and ap itself never moves. The word before the arguments is how
+// many there are (va.c), so a format that asks for more gets 0s, not
+// what lies past them.
 //
 // The body runs under sched_lock: a line is atomic against
 // preemption, so no cycle interrupt can interleave two tasks' lines.
 static int kformat(char *fmt, int *walk) {
-    int n, c, width, zero, left;
-
-    n = 0;
-    while (*fmt) {
-        c = *fmt; ++fmt;
-        if (c != '%') { con_out(c); ++n; }
-        else if (*fmt == 0) { con_out('%'); ++n; }
-        else {
-            // flags and a width: %08x, %-12s
-            zero = 0; left = 0; width = 0;
-            while (*fmt == '0' || *fmt == '-') { if (*fmt == '0') zero = 1; else left = 1; ++fmt; }
-            while (*fmt >= '0' && *fmt <= '9') { width = width * 10 + (*fmt - '0'); ++fmt; }
-            if (left) zero = 0;
-            c = *fmt;
-            if (c) ++fmt;
-            if (c == 'd')      n = n + kputnum(va_arg(walk, int), 10, width, zero, left);
-            else if (c == 'u') n = n + kputnum(va_arg(walk, int), 0, width, zero, left);
-            else if (c == 'x') n = n + kputnum(va_arg(walk, int), 16, width, zero, left);
-            else if (c == 'p') n = n + kputptr(va_arg(walk, int));
-            else if (c == 's') n = n + kputpad(va_arg(walk, char *), width, left);
-            else if (c == 'c') { con_out(va_arg(walk, int)); ++n; }
-            else if (c == '%') { con_out('%'); ++n; }
-            else if (c) { con_out('%'); con_out(c); n = n + 2; }
-            else { con_out('%'); ++n; }
-        }
-    }
-    return n;
+    char *fe;
+    fe = fmt;
+    while (*fe) ++fe;
+    return fmt_format(KFMT_CON, fmt, fe, walk, walk[-1]);
 }
 
 int kprintf(char *fmt, ...) {

@@ -575,6 +575,8 @@ void task_ufree(int p) {
     // the display's ring in it, as task_ufree_all has it: the host would go
     // on writing events into memory that is somebody else's next
     if (host_has(C4IX_I_GUI) && *(int *)C4IX_GUI_RING >= p && *(int *)C4IX_GUI_RING < p + h[2]) *(int *)C4IX_GUI_RING = 0;
+    // ... and a screen's put away (sys_display_freed)
+    if (host_has(C4IX_I_GUI)) sys_display_freed(p, p + h[2]);
     klock_drop(umem_lock);
     sched_unlock();
     free(h);
@@ -603,9 +605,10 @@ int task_urealloc(struct task *t, int p, int bytes) {
 
 static void task_ufree_all(struct task *t) {
     int *h, *n;
-    int ring;
+    int ring, gui;
     if (mmu_on) { umem_free_all(t, 0); return; }
-    ring = host_has(C4IX_I_GUI) ? *(int *)C4IX_GUI_RING : 0;
+    gui = host_has(C4IX_I_GUI);
+    ring = gui ? *(int *)C4IX_GUI_RING : 0;
     klock_take(umem_lock);
     h = (int *)t->ublocks;
     t->ublocks = 0;
@@ -615,6 +618,7 @@ static void task_ufree_all(struct task *t) {
             *(int *)C4IX_GUI_RING = 0;
             ring = 0;
         }
+        if (gui) sys_display_freed((int)(h + UBLOCK_WORDS), (int)(h + UBLOCK_WORDS) + h[2]);
         h[3] = 0;
         free(h);
         h = n;

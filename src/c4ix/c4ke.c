@@ -761,27 +761,12 @@ int ck_dispatch(int num, int *args) {
         if (ck_vec) { free((char *)ck_vec); ck_vec = 0; }
         return code;
 
-    // Byte for byte the SYS_WAIT in-trap path: park, and task_zombify
-    // completes the wait, writing the exit code into sv_a -- which is
-    // the accumulator this opcode returns in.
+    // SYS_WAIT's own (sys.c's sys_waittask): this runs in the trap, so
+    // the caller parks, and task_zombify completes the wait, writing the
+    // exit code into sv_a -- which is the accumulator this opcode returns in.
     case CK_AWAIT_PID:
         if (!t) return -1;
-        if (!(s = task_get(args[0]))) {
-            // Swept by the idle reaper before we asked; its status
-            // outlived it.
-            if (task_ghost(args[0], &code)) return code;
-            return -1;
-        }
-        if (!task_maywait(t, s)) return -1;      // as SYS_WAIT (sys.c)
-        if (s->state == TS_ZOMBIE) {
-            code = s->exitcode;
-            task_release(s);
-            return code;
-        }
-        t->wait_for = s->id;
-        t->wait_posix = 0;
-        task_state(t, TS_WAITING);
-        return 0;
+        return sys_waittask(t, args[0]);
 
     // the kernel RAM filesystem (vfs.c): C4KE's argument order, name first
     // Under the MMU what these hand back is a copy in the program's own

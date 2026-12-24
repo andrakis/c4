@@ -4797,6 +4797,12 @@ test-c4pc-tulip-rings: $(C4PC_SRC)/test-tulip.c $(C4PC_SRC)/pc/tulip.c $(C4PC_HD
 	gcc -m32 -O2 -Wall -I $(C4PC_SRC) $(C4PC_SRC)/test-tulip.c -o .c4pc/test-tulip
 	.c4pc/test-tulip
 PHONY += test-c4pc-tulip-rings
+# the tulip in QEMU (-device tulip, a 21143): test-c4pc-outside's checks
+# and test-c4pc-bridge's with it as the PC's card
+test-c4pc-tulip: test-c4pc-tulip-rings c4pc.elf c4pc.iso
+	MODELS=tulip bash $(C4PC_SRC)/test-c4pc-outside.sh
+	NIC=tulip bash $(C4PC_SRC)/test-c4pc-bridge.sh
+PHONY += test-c4pc-tulip
 # TCP over a long round trip (docs/c4pc-network.md, "Long round trips"):
 # two PCs in QEMU joined by rttrelay.py, 376 ms apart, a file of 8 MB by
 # HTTP with no loss and with 1% lost each way: its rate and its crc32

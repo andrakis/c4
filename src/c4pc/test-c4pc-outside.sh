@@ -26,13 +26,15 @@
 #     again after date -s moved it
 #   - the e1000e (82574L) and e1000-82545em cards: the lease, ping and the
 #     file, VM 0 alone
+#   - MODELS=tulip (make test-c4pc-tulip): every check on the DEC 21143,
+#     QEMU's tulip (pc/tulip.c, Hyper-V Gen 1's legacy card's family)
 # Needs c4pc.elf, c4pc.iso, .c4pc/kernel/c4ix32.c4r and .c4pc/disk.tar
 # (make c4pc.iso), QEMU with KVM (~/opt/pctools), python3 and curl.
 #   QEMU=path    the emulator   SMP=N   the PC's processors (default 4)
 #   PORT=N       the host's ports N (HTTP), N+1 (the raw file), N+2
 #                (forwarded to the PC's 8080); default 18000 + PID % 2000
 #   MODELS=...   the cards (default "e1000 e1000e e1000-82545em"; the
-#                first gets every check)
+#                first gets every check; tulip too)
 set -u
 cd "$(dirname "$0")/../.."
 [ -f ~/opt/pctools/env.sh ] && . ~/opt/pctools/env.sh
@@ -119,7 +121,7 @@ run () {
 has () { grep -qaF -- "$2" $L && ok "$1" || bad "$1 ('$2')"; }
 own () { grep -qa -- "^$2" $L && ok "$1" || bad "$1 ('$2')"; }
 lease () {
-  has "$1: c4pc found the card" "c4pc: net: $2, 52:54:00:12:34:56, link up"
+  has "$1: c4pc found the card" "c4pc: net: $2, 52:54:00:12:34:56${3-, link up}"
   has "$1: DHCP's lease" "c4pc: net: DHCP: 10.0.2.15/24 via 10.0.2.2, DNS 10.0.2.3"
   has "$1: VM 0 given the router" "net0: gateway and DNS 10.4.0.254 (the switch's router)"
   own "$1: VM 0 pings the host: 3 replies" "3 packets transmitted, 3 received, 0% packet loss"
@@ -186,7 +188,7 @@ run $m "expect:c4ix-sh" "sleep:2" \
   "send:vm network\\n" "expect:MACHINES" "sleep:1" \
   "send:shutdown\\n" "sleep:30"
 kill $cp 2> /dev/null; wait $cp 2> /dev/null
-lease $m "e1000 8086:100e"
+if [ $m = tulip ]; then lease $m "tulip 1011:0019" " (21143)"; else lease $m "e1000 8086:100e"; fi
 own "$m: VM 0's ifconfig: the gateway" "        gateway 10.4.0.254  dns 10.4.0.254"
 own "$m: VM 0 looks up localhost through the router" "Address: 127.0.0.1"
 if [ -n "$public" ]; then
@@ -243,12 +245,13 @@ own "networks: no forward into a host-only network" "vm: forward tcp 8082: no --
 own "networks: lab listed host-only" "lab       nat      10.3.0.0/24       10.3.0.254       host-only  b"
 grep -aqE "panic|c4ix: task [0-9]+ .*(fault|killing)" $L && { bad "$m: a panic or a fault:"; grep -aE "panic|fault|killing" $L | head -5; }
 for m in "$@"; do
-  case $m in e1000e) card="e1000e 8086:10d3";; e1000-82545em) card="e1000 8086:100f";; *) card="e1000 8086:";; esac
+  suffix=", link up"
+  case $m in e1000e) card="e1000e 8086:10d3";; e1000-82545em) card="e1000 8086:100f";; tulip) card="tulip 1011:0019"; suffix=" (21143)";; *) card="e1000 8086:";; esac
   run $m "expect:c4ix-sh" "sleep:2" \
     "send:ping -c 3 10.0.2.2\\n" "expect:rtt min" \
     "send:echo x | nc 10.0.2.2 $RP > /raw0\\n" "sleep:3" "cmd:crc32 /raw0" \
     "send:shutdown\\n" "sleep:15"
-  lease $m "$card"
+  lease $m "$card" "$suffix"
   grep -aqE "panic|c4ix: task [0-9]+ .*(fault|killing)" $L && { bad "$m: a panic or a fault:"; grep -aE "panic|fault|killing" $L | head -5; }
 done
 [ $fail = 0 ] && echo "test-c4pc-outside: passed" || echo "test-c4pc-outside: FAILED (the serial logs: $W/s-*.lf)"

@@ -182,6 +182,18 @@ page's worker (worker.js), its wire the page's messages; the panel
   backtrace and line (`thread N`).
 - A box for gdb's commands, as c4dbg reads them, and what they print.
 
+`?debug=ws` gives the page's machine to c4dbg or VS Code instead of the
+panel: the page's server (serve.mjs, `/dbg`, libjs/wsdbg.mjs) opens a
+port on 127.0.0.1 of its host for it, `&dbgport=N` or any, and the bar
+says which. Attach as to cli.js's `--debug PORT`, on the server's host:
+
+    node tools/c4dbg.mjs --port PORT --image src/c4bb/images/c4ix32.c4r
+
+(`--image`, since the page booted its image by URL), or VS Code's
+`attach` with that port. One client at a time; when it goes, its
+breakpoints go and the machine runs on, as with cli.js. A static host
+(GitHub Pages) has no `/dbg`, and the bar says so.
+
 The programs' images are fetched from the disk as a stop needs them
 (`/bin/ls` is `c4ix-ls.c4r`), the sources from the page's server by the
 paths the maps give. Serve the page from the tree (`node libjs/serve.mjs
@@ -398,8 +410,10 @@ packet with the watchpoint's fields and `bt:RET,...;`.
   Chrome (`CDP_URL`), the page served on `DBG_PAGE_PORT` through the https
   proxy, where that Chrome is signed in. Then the same on two CPUs on
   threads (`?cpus=2&parallel`): the stop on the CPU that ran ls, named; a
-  click on the other CPU and back; ls finishing. Screenshots in
-  `.dbg/page/`.
+  click on the other CPU and back; ls finishing. Then `?debug=ws`: no
+  panel, the bar giving the port; c4dbg attached there sets a breakpoint
+  that waits for ls, `ls /` typed in the page stops it, `bt`; c4dbg
+  leaves, and ls finishes. Screenshots in `.dbg/page/`.
 - `test-dbg-dap`: the adapter, spoken to as VS Code speaks it, against
   `src/tests/factorial.c` on both engines: initialize, launch, a line and
   a function breakpoint, configurationDone and the stop; threads,

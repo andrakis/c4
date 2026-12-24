@@ -97,7 +97,7 @@ void (*net_kick_fn)(int id);           /* hv.c: a frame for machine ID, napping 
  * the switch, as a machine's would be but for the uplink itself. Inside's. */
 void (*net_uplink_fn)(const u8 *f, u32 len);
 unsigned long long net_up_counts[4];   /* frames out, in; bytes out, in */
-/* The PC's own card (pc.c, e1000.c), the LAN's way out: a frame out, its
+/* The PC's own card (pc.c; e1000.c or tulip.c), the LAN's way out: a frame out, its
  * MAC, and its promiscuous mode, on while a port is bridged (frames for
  * the bridged machines' MACs are not the card's own) */
 void (*net_card_fn)(const u8 *f, u32 len);
@@ -468,8 +468,8 @@ int net_port_addr(int id, u32 *ip, int *seg) {
  *   network I NAME nat BASE/BITS gw G outside|hostonly frames F bytes B rout O rin I hostonly H other X
  *   network 1 lan bridge card yes|no frames F bytes B
  *   port ID NAME net I|none ip A up|down rx R tx T rxbytes RB txbytes TB drops D
- *   card e1000 rx R tx T rxbytes RB txbytes TB txfull F missed M overruns O
- *     ringfull G rxbad X rxstuck S txstuck U resets Z  (the PC's card, e1000_info)
+ *   card e1000|tulip rx R tx T rxbytes RB txbytes TB txfull F missed M overruns O
+ *     ringfull G rxbad X rxstuck S txstuck U resets Z  (the PC's card, its info)
  * counts at 32 bits (they wrap), the card's whole */
 int net_info_all(char *s, int max) {
   unsigned long long rc[NNET][4];

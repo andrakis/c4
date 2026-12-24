@@ -234,7 +234,7 @@ static void power_off(int status) {
    * on) hung VMware Workstation itself, which then took no power
    * command. The card stopped; the other processors parked (ap.c); this
    * one's interrupts off, the PICs masked */
-  { extern void e1000_stop(void); e1000_stop(); }
+  if (netcard) netcard->stop();
   {
     extern int ap_park_all(void), ap_count(void);
     int n = ap_count();
@@ -540,12 +540,14 @@ static void ctl_parse(const char *s) {
   ctl_ip = nic_ip; ctl_bits = nic_bits; ctl_gw = nic_gw; ctl_dns = nic_dns;
   nic_ip = ip0; nic_bits = nb0; nic_gw = gw0; nic_dns = dns0;
 }
-static void nic_out(const u8 *f, u32 len) { e1000_send(f, len); }
-/* the card watched (e1000_watch: reset when a ring stops), from any processor */
+/* the PC's card (e1000.c, tulip.c): the first that pc_main's init finds */
+const struct netcard *netcard;
+static void nic_out(const u8 *f, u32 len) { netcard->send(f, len); }
+/* the card watched (its watch: reset when a ring stops), from any processor */
 static void nic_watch(i64 n) {
-  if (e1000_watch(n)) {
-    con_puts("c4pc: net: e1000: "); con_puts(e1000_reason); con_puts(": the card reset (");
-    con_dec((i64)e1000_counts[E1000_RESETS]); con_puts(" since the boot)\n");
+  if (netcard->watch(n)) {
+    con_puts("c4pc: net: "); con_puts(netcard->name); con_puts(": "); con_puts(*netcard->reason); con_puts(": the card reset (");
+    con_dec((i64)netcard->counts[CARD_RESETS]); con_puts(" since the boot)\n");
   }
 }
 /* the card looked at by a machine's processor (net.c, as it reads its
@@ -554,7 +556,7 @@ static void nic_watch(i64 n) {
  * 127 frames of 60,000 */
 static int nic_take(void) {
   if (!router_on) return 0;
-  int n = e1000_poll(net_lan_in);
+  int n = netcard->poll(net_lan_in);
   nic_watch(plat_now_ms());
   return n;
 }
@@ -562,7 +564,7 @@ static int nic_take(void) {
 static void nic_poll(void) {
   static i64 t;
   if (!router_on) return;
-  e1000_poll(net_lan_in);
+  netcard->poll(net_lan_in);
   i64 n = plat_now_ms();
   if (n != t) { t = n; router_tick(n); dhcp_tick(n); nic_watch(n); }
 }                     /* the hypervisor's messages on the screen too (its guests shutting down) */
@@ -1350,32 +1352,38 @@ void pc_main(u32 magic, struct mb_info *mb) {
       con_puts("; "); con_puts(es137x_why); con_puts("\n");
     }
   }
-  /* the PC's own network card (e1000.c) behind the router (nat.c): the
-   * hypervisor's machines' way out (docs/c4pc-network.md, N4) */
+  /* the PC's own network card (e1000.c; else tulip.c, Hyper-V's legacy
+   * one) behind the router (nat.c): the hypervisor's machines' way out
+   * (docs/c4pc-network.md, N4) */
   if (hv && !no_nic) {
-    const char *how = e1000_init();
+    static const struct netcard *const cards[] = { &e1000_card, &tulip_card };
+    const char *how = 0;
+    for (int k = 0; k < 2 && !how; k++) if ((how = cards[k]->init())) netcard = cards[k];
     if (how) {
       con_puts("c4pc: net: "); con_puts(how); con_puts("\n");
       hw_str("nic "); hw_str(how); hw_str("\n");
       router_log = con_puts;
       /* the card is the LAN's way out (net.c): the router's outside and
        * the bridged machines (vm net) share it */
-      net_card_mac = e1000_mac;
+      net_card_mac = netcard->mac;
       net_card_fn = nic_out;
-      net_promisc_fn = e1000_promisc;
+      net_promisc_fn = netcard->promisc;
       net_card_poll_fn = nic_take;
-      net_card_info_fn = e1000_info;
+      net_card_info_fn = netcard->info;
       dhcp_out_fn = net_lan_from_router;
       dhcp_changed_fn = net_dhcp_changed;
       dhcp_log_fn = con_puts;
-      router_start(e1000_mac, net_lan_from_router, nic_ip, nic_bits, nic_gw, nic_dns);
+      router_start(netcard->mac, net_lan_from_router, nic_ip, nic_bits, nic_gw, nic_dns);
       if (ctl_bridge) {
         net_set_mode(0, 1, ctl_ip, ctl_bits, ctl_gw, ctl_dns, "control");
         con_puts(ctl_ip ? "c4pc: net: the control machine bridged onto the LAN, its address given\n"
                         : "c4pc: net: the control machine bridged onto the LAN, its address by DHCP\n");
       }
       par_poll_fn = nic_poll;
-    } else { con_puts("c4pc: no network card of its own: "); con_puts(e1000_why); con_puts("\n"); }
+    } else {
+      con_puts("c4pc: no network card of its own: "); con_puts(*e1000_card.why);
+      con_puts("; "); con_puts(*tulip_card.why); con_puts("\n");
+    }
   }
   /* the processors: the PC's others started (ap.c), each the machine's
    * CPU on a processor of its own (par.c); with none, the machine's CPUs

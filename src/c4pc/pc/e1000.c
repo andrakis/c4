@@ -83,7 +83,7 @@ static volatile int tx_lk, rx_lk;       /* the send ring's, the receive ring's (
 static int promisc, is_e;
 u8 e1000_mac[6];
 int e1000_on;
-unsigned long long e1000_counts[E1000_NCOUNTS];
+unsigned long long e1000_counts[CARD_NCOUNTS];
 const char *e1000_why = "no Intel 8254x or 82574 network card";
 const char *e1000_reason = "";
 
@@ -240,7 +240,7 @@ int e1000_send(const u8 *f, u32 len) {
   tx_take();
   tx_reap();
   if (tx_busy >= NTX - 1) {
-    e1000_counts[E1000_TXFULL]++;
+    e1000_counts[CARD_TXFULL]++;
     tx_give();
     return -1;
   }
@@ -253,7 +253,7 @@ int e1000_send(const u8 *f, u32 len) {
   tx_busy++;
   __atomic_thread_fence(__ATOMIC_SEQ_CST);
   R32(TDT) = tx_next;
-  e1000_counts[E1000_TX]++; e1000_counts[E1000_TXB] += len;
+  e1000_counts[CARD_TX]++; e1000_counts[CARD_TXB] += len;
   tx_give();
   return 0;
 }
@@ -273,9 +273,9 @@ int e1000_poll(void (*fn)(const u8 *f, u32 len)) {
     __atomic_thread_fence(__ATOMIC_ACQUIRE);
     u32 len = d->len;
     if ((st & 2) && !d->errors && len >= 14 && len <= BUF) {
-      e1000_counts[E1000_RX]++; e1000_counts[E1000_RXB] += len;
+      e1000_counts[CARD_RX]++; e1000_counts[CARD_RXB] += len;
       fn(rxbuf[rx_next], len);
-    } else e1000_counts[E1000_RXBAD]++;
+    } else e1000_counts[CARD_RXBAD]++;
     d->status = 0; d->errors = 0;
     last = rx_next;
     rx_next = (rx_next + 1) % NRX;
@@ -283,7 +283,7 @@ int e1000_poll(void (*fn)(const u8 *f, u32 len)) {
     if (!(n & 31)) { __atomic_thread_fence(__ATOMIC_SEQ_CST); R32(RDT) = last; last = NRX; }
   }
   if (last != NRX) { __atomic_thread_fence(__ATOMIC_SEQ_CST); R32(RDT) = last; }
-  if (n >= NRX - 1) e1000_counts[E1000_RXFULL]++;      /* every buffer had a frame: some were surely lost */
+  if (n >= NRX - 1) e1000_counts[CARD_RXFULL]++;      /* every buffer had a frame: some were surely lost */
   __atomic_store_n(&rx_lk, 0, __ATOMIC_RELEASE);
   return n;
 }
@@ -301,8 +301,8 @@ int e1000_watch(i64 now) {
   u32 was = __atomic_load_n(&at, __ATOMIC_ACQUIRE), t = (u32)now;
   if (!e1000_on || t - was < 100) return 0;
   if (!__atomic_compare_exchange_n(&at, &was, t, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return 0;   /* another processor's turn */
-  e1000_counts[E1000_MISSED] += R32(MPC);              /* (both clear when read) */
-  if (R32(ICR) & ICR_RXO) e1000_counts[E1000_OVERRUN]++;
+  e1000_counts[CARD_MISSED] += R32(MPC);              /* (both clear when read) */
+  if (R32(ICR) & ICR_RXO) e1000_counts[CARD_OVERRUN]++;
   if (__atomic_exchange_n(&rx_lk, 1, __ATOMIC_ACQUIRE)) return 0;   /* another processor taking frames: not stuck */
   /* receiving: the card has written every slot from rx_next up to RDH;
    * RDH elsewhere with nothing at rx_next, and no frame taken since the
@@ -310,9 +310,9 @@ int e1000_watch(i64 now) {
    * full, RDH == RDT, with nothing in it) */
   u32 rdh = R32(RDH) % NRX;
   int dd = *(volatile u8 *)&rx[rx_next].status & 1;
-  if (!dd && rdh != rx_next && rx_seen == e1000_counts[E1000_RX] + e1000_counts[E1000_RXBAD] && rx_seen_next == rx_next) rx_stuck++;
+  if (!dd && rdh != rx_next && rx_seen == e1000_counts[CARD_RX] + e1000_counts[CARD_RXBAD] && rx_seen_next == rx_next) rx_stuck++;
   else rx_stuck = 0;
-  rx_seen = e1000_counts[E1000_RX] + e1000_counts[E1000_RXBAD]; rx_seen_next = rx_next;
+  rx_seen = e1000_counts[CARD_RX] + e1000_counts[CARD_RXBAD]; rx_seen_next = rx_next;
   /* sending: frames waiting that the card has not taken for a second */
   tx_take();
   tx_reap();
@@ -322,14 +322,14 @@ int e1000_watch(i64 now) {
   int reset = 0;
   if (rx_stuck >= 2) {
     e1000_reason = "the receive ring stopped (the card wrote slots the driver did not see)";
-    e1000_counts[E1000_RXSTUCK]++; reset = 1;
+    e1000_counts[CARD_RXSTUCK]++; reset = 1;
   } else if (tx_stuck >= 10) {
     e1000_reason = "the send ring stopped (frames waiting a second that the card did not take)";
-    e1000_counts[E1000_TXSTUCK]++; reset = 1;
+    e1000_counts[CARD_TXSTUCK]++; reset = 1;
   }
   if (reset) {
-    e1000_counts[E1000_RESETS]++;
-    e1000_counts[E1000_TXFULL] += tx_busy;             /* those frames never went */
+    e1000_counts[CARD_RESETS]++;
+    e1000_counts[CARD_TXFULL] += tx_busy;             /* those frames never went */
     u32 lo = R32(RAL0), hi = R32(RAH0);
     card_reset();
     R32(RAL0) = lo; R32(RAH0) = hi | 0x80000000u;
@@ -343,21 +343,9 @@ int e1000_watch(i64 now) {
 }
 
 /* the counts as net.c's C_NETINFO says them (its "card" line) */
-int e1000_info(char *s, int max) {
-  static const char *names[E1000_NCOUNTS] = { "rx", "tx", "rxbytes", "txbytes", "txfull", "missed", "overruns", "ringfull", "rxbad", "rxstuck", "txstuck", "resets" };
-  int k = 0;
-  if (!e1000_on || max < 400) return 0;
-  const char *t = "card e1000";
-  while (*t) s[k++] = *t++;
-  for (int j = 0; j < E1000_NCOUNTS; j++) {
-    s[k++] = ' ';
-    for (t = names[j]; *t; ) s[k++] = *t++;
-    s[k++] = ' ';
-    char b[24]; int m = 0;
-    unsigned long long v = e1000_counts[j];
-    do b[m++] = (char)('0' + v % 10); while (v /= 10);
-    while (m) s[k++] = b[--m];
-  }
-  s[k++] = '\n'; s[k] = 0;
-  return k;
-}
+int e1000_info(char *s, int max) { return e1000_on ? card_info_line("e1000", e1000_counts, s, max) : 0; }
+
+const struct netcard e1000_card = {
+  "e1000", e1000_init, e1000_stop, e1000_send, e1000_poll, e1000_waiting, e1000_promisc, e1000_watch, e1000_info,
+  e1000_mac, e1000_counts, &e1000_reason, &e1000_why
+};

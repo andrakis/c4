@@ -546,8 +546,12 @@ int init_main(int argc, int argv) {
         if (login_on()) {
             char *lav[2];
             int mfd;
+            // O_NOFOLLOW: never write through a symbolic link left at this
+            // name. init runs before any user process in a fresh /tmp, so this
+            // is defence-in-depth -- the read side (sh_desktop_login) opens the
+            // same marker O_NOFOLLOW too.
             if (desktop && (mfd = sys_open2("/tmp/c4ix-desktop",
-                    C4IX_O_WRONLY + C4IX_O_CREAT + C4IX_O_TRUNC, 420)) >= 0) {
+                    C4IX_O_WRONLY + C4IX_O_CREAT + C4IX_O_TRUNC + C4IX_O_NOFOLLOW, 420)) >= 0) {
                 if (notop) sys_write(mfd, "notop\n", 6);
                 sys_close(mfd);
             }

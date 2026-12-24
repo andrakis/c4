@@ -21,24 +21,24 @@
 #define JCHK1
 #endif
 
-int r[NREGS];
-int pc, nextpc;
+i32 r[NREGS];
+i32 pc, nextpc;
 int delayedins;
-int EA;
+i32 EA;
 
 int SR_SM, SR_TEE, SR_IEE, SR_DCE, SR_ICE, SR_DME, SR_IME;
 int SR_LEE, SR_CE, SR_F, SR_CY, SR_OV, SR_OVE, SR_DSX, SR_EPH;
 int SR_FO, SR_SUMRA, SR_CID;
 
-int group0[2048];
-int group1[2048];
-int group2[2048];
-int TTMR, TTCR;
+i32 group0[2048];
+i32 group1[2048];
+i32 group2[2048];
+i32 TTMR, TTCR;
 int cpu_dozed; // set when the guest enters PMR doze; see cpu_should_idle (M17)
-int PICMR, PICSR;
+i32 PICMR, PICSR;
 
-int dtlb_cache_vpage, dtlb_cache_sm, dtlb_cache_phys, dtlb_cache_rok, dtlb_cache_wok;
-int itlb_cache_vpage, itlb_cache_sm, itlb_cache_phys, itlb_cache_xok;
+i32 dtlb_cache_vpage, dtlb_cache_sm, dtlb_cache_phys, dtlb_cache_rok, dtlb_cache_wok;
+i32 itlb_cache_vpage, itlb_cache_sm, itlb_cache_phys, itlb_cache_xok;
 
 // See cpu.h's header comment and docs/c4or1k-design.md: this is NOT
 // the "(v << (32-bits)) >> (32-bits)" idiom. That relies on the left
@@ -47,23 +47,29 @@ int itlb_cache_vpage, itlb_cache_sm, itlb_cache_phys, itlb_cache_xok;
 // extending it. This mask + XOR/subtract form only relies on
 // `1 << bits` for a small constant bits, so it is correct at any
 // host word width.
-// The (int)1 casts are for the NATIVE build (M13: gcc with `#define
-// int long`, see native.h): a bare literal `1` is a 32-bit C int
-// there, and `1 << 32` / `1 << 31` are undefined/negative where this
-// function needs 2^32 / +2^31. Under c4lc every literal is already
-// word-width, so the casts change nothing in the hosted builds.
-int sext(int v, int bits) {
+// B0: the gcc builds (native.h, c4pc) hold an i32 in a real 32-bit
+// int (or1k_word.h), where the idiom above IS right and the mask form
+// would shift by 32 for bits == 32; they take the idiom, through u32 so
+// that the left shift is defined.
+#ifdef __c4_inttypes__
+i32 sext(i32 v, int bits) {
     int signbit;
     v = v & (((int)1 << bits) - 1);
     signbit = (int)1 << (bits - 1);
     return (v ^ signbit) - signbit;
 }
+#else
+i32 sext(i32 v, int bits) {
+    return (i32)((u32)v << (32 - bits)) >> (32 - bits);
+}
+#endif
 
 // Recovers the nonnegative 32-bit-as-unsigned reading of a register
 // value that sext() has (possibly) sign-extended above bit 31: used
 // wherever OR1000 draws an unsigned/signed distinction c4lc's `int`
-// doesn't have (l.sfXXu, l.divu).
-int uval(int v) {
+// doesn't have (l.sfXXu, l.divu). In the gcc builds u32 is unsigned,
+// and the mask is only the conversion.
+u32 uval(i32 v) {
     return v & 0xFFFFFFFF;
 }
 
@@ -76,12 +82,12 @@ void cpu_check_for_interrupt() {
 }
 
 void cpu_raise_interrupt(int line) {
-    PICSR = PICSR | (1 << line);
+    PICSR = PICSR | ((u32)1 << line);
     cpu_check_for_interrupt();
 }
 
 void cpu_clear_interrupt(int line) {
-    PICSR = PICSR & ~(1 << line);
+    PICSR = PICSR & ~((u32)1 << line);
 }
 
 // See cpu.h: combines safecpu.js's once-per-64-instructions TTCR
@@ -124,7 +130,7 @@ void cpu_tick_check(int clockspeed) {
 // (little-endian mode, context IDs, exception prefix, delay-slot
 // exceptions) are all read straight from safecpu.js's SetFlags -- see
 // cpu.h.
-void cpu_set_flags(int x) {
+void cpu_set_flags(i32 x) {
     int old_SR_IEE;
     SR_SM = (x & (1 << 0)) ? 1 : 0;
     SR_TEE = (x & (1 << 1)) ? 1 : 0;
@@ -152,8 +158,8 @@ void cpu_set_flags(int x) {
     if (SR_IEE && !old_SR_IEE) cpu_check_for_interrupt();
 }
 
-int cpu_get_flags() {
-    int x;
+i32 cpu_get_flags() {
+    i32 x;
     x = 0;
     if (SR_SM) x = x | (1 << 0);
     if (SR_TEE) x = x | (1 << 1);
@@ -172,7 +178,7 @@ int cpu_get_flags() {
     if (SR_EPH) x = x | (1 << 14);
     if (SR_FO) x = x | (1 << 15);
     if (SR_SUMRA) x = x | (1 << 16);
-    x = x | (SR_CID << 28);
+    x = x | ((u32)SR_CID << 28);
     return sext(x, 32);
 }
 
@@ -183,7 +189,7 @@ int cpu_get_flags() {
 // isn't meaningful here, so unmatched groups just fall through
 // returning 0 / discarding the write with a diagnostic, mirroring
 // jor1k's message.Abort() intent without actually aborting the host.
-void cpu_set_spr(int idx, int val) {
+void cpu_set_spr(i32 idx, i32 val) {
     int address, group;
     address = idx & 0x7FF;
     group = (idx >> 11) & 0x1F;
@@ -222,7 +228,7 @@ void cpu_set_spr(int idx, int val) {
     }
 }
 
-int cpu_get_spr(int idx) {
+i32 cpu_get_spr(i32 idx) {
     int address, group;
     address = idx & 0x7FF;
     group = (idx >> 11) & 0x1F;
@@ -253,7 +259,7 @@ int cpu_get_spr(int idx) {
 // was itself a delay slot; EXCEPT_SYSCALL saves pc<<2 PLUS 4 instead)
 // is exactly safecpu.js's Exception() -- see cpu.h for why that
 // distinction is load-bearing and not just copied for form.
-void cpu_exception(int excepttype, int addr) {
+void cpu_exception(int excepttype, i32 addr) {
     int except_vector;
     except_vector = excepttype; // SR_EPH (exception prefix) is rejected in cpu_set_flags, so it's always 0 here
 
@@ -304,8 +310,8 @@ void cpu_exception(int excepttype, int addr) {
 // `write` asked about), since the next access to this cached page
 // might be a different direction and byproduct-caching the other
 // direction's answer is free once tlbtr is already in hand.
-int dtlb_lookup(int addr, int write) {
-    int setindex, tlmbr, tlbtr, vpage;
+i32 dtlb_lookup(i32 addr, int write) {
+    i32 setindex, tlmbr, tlbtr, vpage;
     if (!SR_DME) return addr;
     vpage = addr >> 13;
     setindex = vpage & 63;
@@ -343,8 +349,8 @@ int dtlb_lookup(int addr, int write) {
 // A tag match populates itlb_cache_phys/_xok -- the permission
 // decision is made ONCE here, not re-derived on every cache hit,
 // since it can't change while the cache entry stays valid.
-int fetch_ins(int addr) {
-    int setindex, tlmbr, tlbtr, vpage;
+i32 fetch_ins(i32 addr) {
+    i32 setindex, tlmbr, tlbtr, vpage;
     vpage = addr >> 13;
     setindex = vpage & 63;
     tlmbr = group2[0x200 | setindex];
@@ -448,8 +454,9 @@ void cpu_dump() {
 // whole batch (not just this switch), and c4lc has no labeled
 // break/goto to jump out of nested switches directly. See cpu.h for
 // why batching this way, not fastcpu.js's fence-at-jump scheme.
-int cpu_run_batch(int halt_pc, int max_batch, int *ran) {
-    int bn, fault, ins, opcode, rd, ra, rb, rA, rB, imm, simm, func, jump, i, result, addr, phys, vpage, jk, jchk, jneg1, jneg2;
+int cpu_run_batch(i32 halt_pc, int max_batch, int *ran) {
+    int bn, fault, opcode, rd, ra, rb, func, i, jk, jchk;
+    i32 ins, rA, rB, imm, simm, jump, result, addr, phys, vpage, jneg1, jneg2;
 
     // M13: jchk gates the JIT lookup. Calling jit_try on EVERY
     // instruction measured 33% SLOWER than no JIT at all -- the call
@@ -760,19 +767,19 @@ int cpu_run_batch(int halt_pc, int max_batch, int *ran) {
         case 0xf:                                        // ff1
             r[rd] = 0;
             for (i = 0; i < 32; ++i) {
-                if (rA & ((int)1 << i)) { r[rd] = i + 1; break; }
+                if (rA & ((u32)1 << i)) { r[rd] = i + 1; break; }
             }
             break;
         case 0x10f:                                       // fl1
             r[rd] = 0;
             for (i = 31; i >= 0; --i) {
-                if (rA & ((int)1 << i)) { r[rd] = i + 1; break; }
+                if (rA & ((u32)1 << i)) { r[rd] = i + 1; break; }
             }
             break;
         case 0x306:                                        // mul
             result = sext(rA * rB, 32);
-            SR_OV = (rA * rB < -2147483648 || rA * rB > 2147483647) ? 1 : 0;
-            SR_CY = (uval(rA) * uval(rB) > 4294967295) ? 1 : 0;
+            SR_OV = ((i64)rA * rB < -2147483648 || (i64)rA * rB > 2147483647) ? 1 : 0;
+            SR_CY = ((u64)uval(rA) * uval(rB) > 4294967295) ? 1 : 0;
             r[rd] = result;
             break;
         case 0x30a:                                         // divu

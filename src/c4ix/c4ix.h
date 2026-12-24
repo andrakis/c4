@@ -516,6 +516,10 @@ enum {
     C4IX_O_APPEND = 4096, C4IX_O_EXCL = 8192,
     // a terminal opened is not made the caller's controlling one (libc's too)
     C4IX_O_NOCTTY = 16384,
+    // a symbolic link as the last path component is refused (ELOOP), as
+    // Linux does; libc's value (libc.h O_NOFOLLOW). sys_open2 enforces it
+    // in the VFS so the look and the open are one atomic step.
+    C4IX_O_NOFOLLOW = 131072,
     // the fd made is closed at exec (F4: Linux's number; SYS_CLOEXEC's byte)
     C4IX_O_CLOEXEC = 524288
 };

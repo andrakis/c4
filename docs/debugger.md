@@ -40,6 +40,18 @@ registers|breakpoints|threads|tasks|sharedlibrary|line`, `x/Nx|d|b|s`,
 `quit`; and `watch`, `rwatch`, `awatch`, `trace`, `catch`, `info ring`
 (below). Ctrl-C stops a running machine.
 
+**Variables** (D10): a program compiled `-g` by c4lc carries its
+functions' parameters and locals by name, type and place (the SVAR
+chunk, docs/c4-explorer.md 2.6). `info args` and `info locals` list the
+stopped frame's with their values, `print NAME` prints one as its type
+has it (a `char[]` as a string, a pointer in hex), `watch NAME` watches
+where it is, and a name is its value in an expression (`print n - 1`,
+a watch or a hover in VS Code).
+VS Code shows them as the frame's Arguments and Locals, and the page's
+panel as its Locals (a frame's, when the backtrace's frame is clicked).
+Without them (`-g0`, c4fc, c4cc) the arguments are the words the caller
+pushed, unnamed, as before.
+
 ### Watchpoints, tracepoints, catches, the ring
 
 - `watch EXPR` stops after a write to the word there (`rwatch` a read,
@@ -160,11 +172,27 @@ page's worker (worker.js), its wire the page's messages; the panel
   a click on a marked line takes it away. A breakpoint in a program not
   yet running waits for it, as `break` does in c4dbg. A click while the
   machine runs pauses it unseen, sets the breakpoint, and lets it go on.
-- At a stop: where (the task, under C4IX), the line marked, the
-  backtrace (a frame's click shows its line), the registers, the CPUs and
-  C4IX's tasks, the breakpoints, and memory (`$sp`, a symbol, an address;
-  a user address through the stopped task's page table).
+- At a stop: where (the task, under C4IX; the CPU, with several), the
+  line marked, the backtrace (a frame's click shows its line), the
+  registers, the CPUs and C4IX's tasks, the breakpoints, and memory
+  (`$sp`, a symbol, an address; a user address through the stopped task's
+  page table). With several CPUs (`?cpus=N`, and `?parallel`, each on a
+  worker of its own) all stop together, the panel shows the one that
+  stopped, and a click on another CPU shows that one's registers,
+  backtrace and line (`thread N`).
 - A box for gdb's commands, as c4dbg reads them, and what they print.
+
+`?debug=ws` gives the page's machine to c4dbg or VS Code instead of the
+panel: the page's server (serve.mjs, `/dbg`, libjs/wsdbg.mjs) opens a
+port on 127.0.0.1 of its host for it, `&dbgport=N` or any, and the bar
+says which. Attach as to cli.js's `--debug PORT`, on the server's host:
+
+    node tools/c4dbg.mjs --port PORT --image src/c4bb/images/c4ix32.c4r
+
+(`--image`, since the page booted its image by URL), or VS Code's
+`attach` with that port. One client at a time; when it goes, its
+breakpoints go and the machine runs on, as with cli.js. A static host
+(GitHub Pages) has no `/dbg`, and the bar says so.
 
 The programs' images are fetched from the disk as a stop needs them
 (`/bin/ls` is `c4ix-ls.c4r`), the sources from the page's server by the
@@ -380,7 +408,12 @@ packet with the watchpoint's fields and `bt:RET,...;`.
   backtrace, the registers, the line marked; Next, the breakpoint clicked
   away, Continue (ls's listing), Pause. Over CDP in a tab of the user's
   Chrome (`CDP_URL`), the page served on `DBG_PAGE_PORT` through the https
-  proxy, where that Chrome is signed in. Screenshots in `.dbg/page/`.
+  proxy, where that Chrome is signed in. Then the same on two CPUs on
+  threads (`?cpus=2&parallel`): the stop on the CPU that ran ls, named; a
+  click on the other CPU and back; ls finishing. Then `?debug=ws`: no
+  panel, the bar giving the port; c4dbg attached there sets a breakpoint
+  that waits for ls, `ls /` typed in the page stops it, `bt`; c4dbg
+  leaves, and ls finishes. Screenshots in `.dbg/page/`.
 - `test-dbg-dap`: the adapter, spoken to as VS Code speaks it, against
   `src/tests/factorial.c` on both engines: initialize, launch, a line and
   a function breakpoint, configurationDone and the stop; threads,
@@ -391,3 +424,11 @@ packet with the watchpoint's fields and `bt:RET,...;`.
   output. Then C4IX on c4pc-host: a breakpoint in ls's `main` before ls
   runs, not verified until the shell starts ls (a breakpoint event), the
   stop in ls's task, `info tasks`.
+- `test-svar`: the variables. factorial.c's by name, kind, place and
+  type at 32 and 64 bits; `-g0` has no trailer and the `-g` image is the
+  `-g0` one with it; srcmap-link.sh's objects linked by c4rlink, with
+  `--no-gc` exactly their SVAR moved, and as it links by default only the
+  live functions', at the functions its map names. test-dbg-cli
+  (`info args`, `info locals`, `print n`) and test-dbg-dap (Arguments
+  and Locals by name, a watch on a parameter, ls's `argc` and `argv` in
+  its own task) read them too.

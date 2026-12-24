@@ -255,6 +255,8 @@ body.debugging #display-pane { grid-column: 3; grid-row: 1; min-height: 0; }
 .dbg-list button { padding: 0 6px; margin-left: 4px; }
 .dbg-cpu { border: 1px solid var(--edge); border-radius: 8px; padding: 0 6px; font-size: 12px; }
 .dbg-cpu.on { color: var(--yellow); border-color: var(--yellow); }
+.dbg-cpu[data-cpu]:not(.on) { cursor: pointer; }
+.dbg-cpu[data-cpu]:not(.on):hover { color: var(--cyan); border-color: var(--cyan); }
 .dbg-mem { display: flex; gap: 6px; }
 .dbg-mem input { flex: 1; }
 #dbg-memout { font-size: 11px; margin: 4px 0; }
@@ -262,3 +264,5 @@ body.debugging #display-pane { grid-column: 3; grid-row: 1; min-height: 0; }
 #dbg-out { margin: 0; height: 9em; overflow: auto; padding: 4px 10px; font-size: 12px; white-space: pre-wrap; color: var(--text); background: var(--screen); }
 #dbg-cmd { border: none; border-top: 1px solid var(--edge); background: var(--chip); color: var(--text); padding: 6px 10px; font: inherit; outline: none; }
 #debug-pane.running #dbg-code, #debug-pane.running .dbg-side { opacity: .55; }
+.dbg-list li[data-k] { cursor: pointer; }
+#dbg-vars tr.arg th { color: var(--cyan); }

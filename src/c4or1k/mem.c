@@ -3,10 +3,16 @@
 #include "jit.h"
 
 char *ram;
+int ram_size, ram_mask;
 
-void mem_init() {
-    ram = malloc(RAM_SIZE);
-    memset(ram, 0, RAM_SIZE);
+void mem_init() { mem_init_mb(RAM_SIZE / 0x100000); }
+
+// B1: c4pc's guests choose their memory, a power of two (vm.cfg's mb)
+void mem_init_mb(int mb) {
+    ram_size = mb * 0x100000;
+    ram_mask = ram_size - 1;
+    ram = malloc(ram_size);
+    memset(ram, 0, ram_size);
 }
 
 // RAM vs MMIO is decided by bit 31 of the (already physical, past any
@@ -21,15 +27,15 @@ void mem_init() {
 // actual, width-independent test, and is what MMIO_BIT below uses.
 enum { MMIO_BIT = 0x80000000 };
 
-int ram_lw(int addr) {
-    int a, b0, b1, b2, b3;
+i32 ram_lw(i32 addr) {
+    i32 a, b0, b1, b2, b3;
     if (addr & MMIO_BIT) return mmio_read32(addr);
-    a = addr & (RAM_SIZE - 1);
+    a = addr & ram_mask;
     b0 = ram[a] & 0xFF;
     b1 = ram[a + 1] & 0xFF;
     b2 = ram[a + 2] & 0xFF;
     b3 = ram[a + 3] & 0xFF;
-    return (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
+    return ((u32)b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
 }
 
 // The MMIO case composes from two 8-bit reads rather than a dedicated
@@ -39,18 +45,18 @@ int ram_lw(int addr) {
 // interpreter, unrelated to any actual out-of-bounds c4or1k access as
 // far as could be determined), while this byte-composed form -- built
 // entirely from the already-proven-correct 8-bit path -- does not.
-int ram_lh(int addr) {
-    int a, b0, b1;
+i32 ram_lh(i32 addr) {
+    i32 a, b0, b1;
     if (addr & MMIO_BIT) return (mmio_read8(addr) << 8) | mmio_read8(addr + 1);
-    a = addr & (RAM_SIZE - 1);
+    a = addr & ram_mask;
     b0 = ram[a] & 0xFF;
     b1 = ram[a + 1] & 0xFF;
     return (b0 << 8) | b1;
 }
 
-int ram_lb(int addr) {
+i32 ram_lb(i32 addr) {
     if (addr & MMIO_BIT) return mmio_read8(addr);
-    return ram[addr & (RAM_SIZE - 1)] & 0xFF;
+    return ram[addr & ram_mask] & 0xFF;
 }
 
 // M13: every RAM store bumps the JIT's per-page generation counter so
@@ -61,10 +67,10 @@ int ram_lb(int addr) {
 // it lives here unconditionally rather than behind a check: mem_init/
 // jit_init run before anything can store (main.c), so jit_pagegen is
 // always allocated by the time these run.
-void ram_sw(int addr, int val) {
-    int a;
+void ram_sw(i32 addr, i32 val) {
+    i32 a;
     if (addr & MMIO_BIT) { mmio_write32(addr, val); return; }
-    a = addr & (RAM_SIZE - 1);
+    a = addr & ram_mask;
 #ifdef C4OR1K_JIT
     ++jit_pagegen[a >> 13];
 #endif
@@ -74,10 +80,10 @@ void ram_sw(int addr, int val) {
     ram[a + 3] = val & 0xFF;
 }
 
-void ram_sh(int addr, int val) {
-    int a;
+void ram_sh(i32 addr, i32 val) {
+    i32 a;
     if (addr & MMIO_BIT) { mmio_write8(addr, (val >> 8) & 0xFF); mmio_write8(addr + 1, val & 0xFF); return; }
-    a = addr & (RAM_SIZE - 1);
+    a = addr & ram_mask;
 #ifdef C4OR1K_JIT
     ++jit_pagegen[a >> 13];
 #endif
@@ -85,10 +91,10 @@ void ram_sh(int addr, int val) {
     ram[a + 1] = val & 0xFF;
 }
 
-void ram_sb(int addr, int val) {
-    int a;
+void ram_sb(i32 addr, i32 val) {
+    i32 a;
     if (addr & MMIO_BIT) { mmio_write8(addr, val); return; }
-    a = addr & (RAM_SIZE - 1);
+    a = addr & ram_mask;
 #ifdef C4OR1K_JIT
     ++jit_pagegen[a >> 13];
 #endif

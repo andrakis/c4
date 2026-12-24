@@ -1079,6 +1079,36 @@ static int sys_execimg(struct task *t, struct task *l, char *path, char *named, 
     return 0;
 }
 
+// T waits for task ID: SYS_WAIT, and C4KE's CK_AWAIT_PID (c4ke.c), which
+// were two copies of this until 2026-12-24 (the review of 2026-12-17: the
+// cross-owner wait had to be closed in both). ID's exit code if it has
+// ended -- also when the idle reaper swept it before anyone asked, its code
+// outliving it -- and -1 if there is no such task, or it is not T's to wait
+// for: another user's child, whose ending would be taken from its parent.
+// Otherwise, in a trap, blocking is a state change, not a spin: T parks,
+// and task_zombify completes the wait when ID dies, writing the exit code
+// into the saved accumulator, which is the call's return value. Outside a
+// trap it blocks here.
+int sys_waittask(struct task *t, int id) {
+    struct task *s;
+    int code;
+    if (!(s = task_get(id))) {
+        if (task_ghost(id, &code)) return code;
+        return -1;
+    }
+    if (t && !task_maywait(t, s)) return -1;
+    if (!sched_in_trap()) return task_wait(s);
+    if (s->state == TS_ZOMBIE) {
+        code = s->exitcode;
+        task_release(s);
+        return code;
+    }
+    t->wait_for = s->id;
+    t->wait_posix = 0;
+    task_state(t, TS_WAITING);
+    return 0;
+}
+
 // waitpid(PID, ST, OPTIONS): a child that has exited, PID or (-1) any,
 // is reaped, and its id returned with ST[0] its exit code and ST[1] the
 // signal that killed it (0 if none). With C4IX_WNOHANG, 0 while none
@@ -2474,30 +2504,7 @@ int sys_dispatch(int num, int *u) {
         return -1;
     case SYS_FUTEX: return sys_futex(t, args[0], args[1], args[2]);
     case SYS_SPAWN:    return sys_spawn(t, (char *)args[0], args[1], (char **)args[2]);
-    case SYS_WAIT:
-        // The target may have been swept by the idle reaper before the
-        // parent got round to waiting; its exit code outlives it.
-        if (!(s = task_get(args[0]))) {
-            if (task_ghost(args[0], &num)) return num;
-            return -1;
-        }
-        // another user's child is not the caller's to wait for, which would
-        // take it, and how it ended, from its parent
-        if (t && !task_maywait(t, s)) return -1;
-        if (!sched_in_trap()) return task_wait(s);
-        // In trap context blocking is a state change, not a spin: park
-        // the caller, and task_zombify completes the wait when the target
-        // dies -- it writes the exit code into the saved accumulator,
-        // which is this syscall's return value.
-        if (s->state == TS_ZOMBIE) {
-            num = s->exitcode;
-            task_release(s);
-            return num;
-        }
-        t->wait_for = s->id;
-        t->wait_posix = 0;
-        task_state(t, TS_WAITING);
-        return 0;
+    case SYS_WAIT: return sys_waittask(t, args[0]);
     }
 
     kprintf("c4ix: unknown syscall %d from task %d\n", num, t ? t->id : -1);

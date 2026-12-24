@@ -74,7 +74,9 @@ with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(OUT))) as t
     r = run(os.path.join(tmp, 'a'), os.path.join(tmp, 'ap'))
     check(r.returncode == 0, 'a second mkpkg run works' + ('' if r.returncode == 0 else ': ' + r.stderr.strip()[-300:]))
     if r.returncode == 0:
-        check(tree_bytes(os.path.join(tmp, 'a')) == tree_bytes(OUT), 'two runs give the same bytes (INDEX and every package)')
+        ta, to = tree_bytes(os.path.join(tmp, 'a')), tree_bytes(OUT)
+        diff = sorted(f for f in set(ta) | set(to) if ta.get(f) != to.get(f))
+        check(not diff, 'two runs give the same bytes (INDEX and every package)' + (f': not {diff[:5]}' if diff else ''))
     # 2. planted private files stop it
     wad = os.path.join(DISK32, 'doom1.wad')
     names = os.path.join(tmp, 'deny-names.txt')
@@ -250,7 +252,10 @@ for arch, disk in (('ix32', DISK32), ('ix64', DISK64)):
     np_file = os.path.join(OUT, f'NOT-PACKAGED.{arch}')
     left = {unesc(l) for l in open(np_file).read().split('\n') if l} if os.path.exists(np_file) else set()
     tree = set(c4ixtree.tree(disk))
-    miss = sorted(tree - held - left)
+    # a directory in it (/usr/share/pkgs/, the disk's own repository) keeps
+    # out everything under it
+    dirs = tuple(x for x in left if x.endswith('/'))
+    miss = sorted(p for p in tree - held - left if not p.startswith(dirs))
     check(not miss, f'{arch}: every one of the {len(tree)} paths the disk gives C4IX is in a package, or kept out'
           + (f': not {miss[:5]}' if miss else ''))
     badleft = sorted(x for x in left if not NEVER.match(x))

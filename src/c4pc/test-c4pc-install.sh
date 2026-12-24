@@ -41,6 +41,12 @@
 #      menu, then hd1 reinstalled with the desktop and Doom alone, the short
 #      menu (the desktop entry and recovery), the menu waiting 3 s, a
 #      hostname, "I understand" ticked
+#   8. two systems on one disk (I6): the 32-bit CD's c4si puts the 64-bit
+#      system beside its own (partition 3, from the 64-bit packages, the
+#      hostname and SSH with it); one menu, both systems' entries, the
+#      64-bit ones booting partition 3; booted alone it is the 64-bit
+#      system, and the 32-bit one boots from partition 1; c4si -u upgrades
+#      both, the menu as it was
 # hd0's bytes are the same at the end as at the start.
 # Needs c4pc.elf, c4pcw64.elf, c4pc.iso, .c4pc/kernel/c4ix32.c4r,
 # .c4pc/disk.tar, .c4pc/disk64/c4ix.c4r and .c4pc/disk64.tar (make
@@ -360,6 +366,65 @@ dfs "cat /boot/grub/grub.cfg" > $W/menu7.cfg
 [ "$(entries $W/menu7.cfg)" = "$DESK32
 $REC32" ] && head -1 $W/menu7.cfg | grep -qxF "set default=\"$DESK32\"" && ok "7: the short menu: the desktop entry and recovery, exactly" || bad "7: the menu: '$(head -1 $W/menu7.cfg)', '$(entries $W/menu7.cfg | tr '\n' '|')'"
 dfs "cat /etc/hostname" | grep -qx deskone && ok "7: the hostname typed" || bad "7: /etc/hostname: '$(dfs 'cat /etc/hostname')'"
+
+# ---- 8: two systems on one disk (I6) ----
+# The 32-bit CD's c4si: --probe offers the 64-bit system beside (@other,
+# its versions); the answers tick a version of each word, the 64-bit text
+# entry first. The dry run plans partition 3; the install puts the 64-bit
+# system there from its packages, with the hostname and the users. Booted
+# alone, GRUB's default is the 64-bit system from partition 3; the 32-bit
+# one boots from partition 1 too (QEMU -kernel, --root hd0p1). Then the
+# 32-bit CD's c4si -u: both upgraded, the menu as it was
+p3 () { python3 -c 'import sys,struct; b=open(sys.argv[1],"rb").read(512); print(struct.unpack("<I", b[478+8:478+12])[0])' $B; }
+dfs3 () { debugfs -R "$1" "$B?offset=$(( $(p3) * 512 ))" 2> /dev/null; }
+TEXT64=$(vers title 64 id text64)
+mapfile -t ANS2 < <(answers /tmp/t "mode=reinstall" "disk=hd1" "components=vi ssh" "services=sshd" \
+  "versions=text recovery text64 recovery64" "default=text64" "hostname=twosys" "swap=256" "timeout=0")
+boot two cd32 "expect:c4ix-sh" "sleep:2" "send:mount cdrom\\n" "sleep:2" \
+  "send:c4si --probe\\n" "expect:@other" "sleep:2" \
+  "${ANS2[@]}" "send:c4si -a /tmp/t --dry-run\\n" "expect:@plan install hd1" "sleep:1" \
+  "send:c4si -a /tmp/t --progress\\n" "expect:@done" "sleep:2" \
+  "send:shutdown\\n" "sleep:15"
+[ "$(cat $W/two.st)" = 0 ] && ok "8: the install of two systems ran to its end" || bad "8: a step's answer never came ($(tail -2 $W/two-qser.out))"
+grep -aqE "^@other 64 [0-9]+$" $W/two.lf && grep -aqx "@version text64 1" $W/two.lf && ok "8: --probe: the 64-bit system can go beside (@other 64, its versions)" || bad "8: --probe: '$(grep -a '^@other\|^@version text64' $W/two.lf | tr '\n' '|')'"
+grep -aqE "^@plan install hd1 .* p3 [0-9]+ kb3 [0-9]+ word3 64$" $W/two.lf && ok "8: the dry run plans partition 3 ($(grep -ao 'p3 [0-9]* kb3 [0-9]*' $W/two.lf | head -1))" || bad "8: the plan: '$(grep -a '^@plan' $W/two.lf | head -1)'"
+grep -aq "^@step copy the 64-bit system beside it, " $W/two.lf && grep -aqE "^@done [0-9]+ [0-9]+ hd1$" $W/two.lf && ! grep -aq "^@error" $W/two.lf \
+  && ok "8: c4si put the 64-bit system beside it" || bad "8: the install: '$(grep -a '^@step copy\|^@error' $W/two.lf | tr '\n' '|')'"
+awk '/^@progress/ { if ($2 < last) bad = 1; last = $2 } END { exit bad }' $W/two.lf && ok "8: the progress never goes back across the two systems" || bad "8: the progress went back"
+python3 -c 'import sys; b=open(sys.argv[1],"rb").read(512); t=b[478+4]; print("ok" if t == 0x83 else "type %x" % t)' $B | grep -qx ok \
+  && ok "8: partition 3, ext2, after the swap" || bad "8: partition 3's type"
+dfs "cat /boot/grub/grub.cfg" > $W/menu8.cfg
+[ "$(entries $W/menu8.cfg)" = "$TEXT32
+$REC32
+$TEXT64
+$REC64" ] && head -1 $W/menu8.cfg | grep -qxF "set default=\"$TEXT64\"" && ok "8: one menu, both systems' entries, the 64-bit text one first" || bad "8: the menu: '$(head -1 $W/menu8.cfg)', '$(entries $W/menu8.cfg | tr '\n' '|')'"
+u3=$(dfs3 "stats" | sed -n 's/^Filesystem UUID: *//p')
+grep -qE "^  multiboot \(hd0,msdos3\)/boot/c4pcw64.elf .*--root UUID=$u3( |$)" $W/menu8.cfg && grep -qE "^  module \(hd0,msdos3\)/boot/" $W/menu8.cfg \
+  && ok "8: the 64-bit entries boot partition 3's /boot, / its uuid" || bad "8: the 64-bit entries: '$(grep -a 'msdos3' $W/menu8.cfg | head -2 | tr '\n' '|')' (p3's uuid $u3)"
+dfs "cat /etc/install.conf" | grep -qx "other=64 UUID=$u3" && ok "8: /etc/install.conf says the 64-bit system is beside it" || bad "8: /etc/install.conf: '$(dfs 'cat /etc/install.conf' | grep '^other')'"
+dfs3 "cat /usr/lib/pkg/records/base-64.files" | grep -qE '^/bin/sh [0-9]+ [0-9a-f]{64}$' && dfs3 "stat /bin/vi" | grep -q "^Inode:" && dfs3 "stat /bin/dropbear" | grep -q "^Inode:" \
+  && ok "8: partition 3: the 64-bit packages of what was chosen (vi, Dropbear)" || bad "8: partition 3's records or programs"
+dfs3 "stat /boot/c4pcw64.elf" | grep -q "^Inode:" && dfs3 "cat /etc/hostname" | grep -qx twosys && dfs3 "cat /etc/rc" | grep -qx 'dropbear -p 22' \
+  && ok "8: partition 3: its c4pc, the hostname, SSH on at boot" || bad "8: partition 3's /boot or /etc"
+has /usr/lib/pkg/records/base-32.pkg && ! has /usr/lib/pkg/records/base-64.pkg && ok "8: partition 1 the 32-bit system's alone" || bad "8: partition 1's records"
+for p in 1 3; do
+  o=$(( $([ $p = 1 ] && p1 || p3) * 512 ))
+  dd if=$B of=$W/p$p.img bs=512 skip=$((o / 512)) count=$(python3 -c 'import sys,struct; b=open(sys.argv[1],"rb").read(512); print(struct.unpack("<I", b[446+16*('$p'-1)+12:446+16*('$p'-1)+16])[0])' $B) status=none
+  e2fsck -fn $W/p$p.img > $W/fsck8-$p.txt 2>&1 && ok "8: e2fsck: partition $p clean" || bad "8: e2fsck partition $p: $(tail -2 $W/fsck8-$p.txt | tr '\n' ' ')"
+  rm -f $W/p$p.img
+done
+boot d8 disk "expect:c4ix-sh" "sleep:5" "send:cat /proc/cpuinfo\\n" "expect:word size" "sleep:1" "send:ls /usr/lib/pkg/records\\n" "sleep:2" "send:shutdown\\n" "sleep:15"
+grep -aqE "word size[^:]*: 64" $W/d8.lf && grep -aq "base-64.pkg" $W/d8.lf && ok "8: booted alone, GRUB's default: the 64-bit system, from partition 3" || bad "8: the disk's boot: '$(grep -a 'word size' $W/d8.lf | head -1)'"
+boot r8 rec "expect:c4ix-sh" "sleep:5" "send:ls /usr/lib/pkg/records\\n" "sleep:2" "send:cat /etc/hostname\\n" "sleep:1" "send:shutdown\\n" "sleep:15"
+grep -aq "base-32.pkg" $W/r8.lf && grep -aqx "twosys" $W/r8.lf && ok "8: the 32-bit system boots from partition 1 beside it" || bad "8: partition 1's boot ($(tail -2 $W/r8-qser.out))"
+boot u8 cd32 "expect:c4ix-sh" "sleep:2" "send:mount cdrom\\n" "sleep:2" \
+  "send:c4si -u -y hd1\\n" "expect:c4si: upgraded" "sleep:2" "send:shutdown\\n" "sleep:15"
+grep -aq "c4si: the 64-bit system beside it, " $W/u8.lf && grep -aq "c4si: upgraded" $W/u8.lf && ok "8: c4si -u: both systems upgraded" || bad "8: the upgrade: '$(grep -a '^c4si: ' $W/u8.lf | tail -4 | tr '\n' '|')'"
+dfs "cat /boot/grub/grub.cfg" > $W/menu8u.cfg
+[ "$(head -1 $W/menu8u.cfg)|$(entries $W/menu8u.cfg | tr '\n' '|')" = "$(head -1 $W/menu8.cfg)|$(entries $W/menu8.cfg | tr '\n' '|')" ] && grep -qE "^  multiboot \(hd0,msdos3\)/boot/c4pcw64.elf .*--root UUID=$u3( |$)" $W/menu8u.cfg \
+  && ok "8: the upgraded menu as it was: both systems, the 64-bit one first" || bad "8: the upgraded menu: '$(head -1 $W/menu8u.cfg)', '$(entries $W/menu8u.cfg | tr '\n' '|')'"
+dfs3 "cat /etc/hostname" | grep -qx twosys && ok "8: partition 3's files kept through the upgrade" || bad "8: partition 3's /etc/hostname after the upgrade"
+[ "$(md5sum < $A)" = "$sum0" ] && ok "8: hd0 is as it was" || bad "8: hd0 was written to"
 
 rm -f $A $B
 [ $fail = 0 ] && echo "test-c4pc-install: passed" || { echo "test-c4pc-install: FAILED (logs in $W)"; exit 1; }

@@ -157,7 +157,10 @@ static int nd;
 static char d_name[MAXD * 8], d_sys[MAXD * 16], d_model[MAXD * 72], d_date[MAXD * 16];
 static int d_sect[MAXD], d_ro[MAXD], d_busy[MAXD], d_store[MAXD], d_parts[MAXD], d_conf[MAXD];
 static char d_comps[MAXD * 1024], d_vers[MAXD * 256], d_def[MAXD * 32], d_screen[MAXD * 16];
-static int d_timeout[MAXD];
+static int d_timeout[MAXD], d_other[MAXD];
+// two systems (I6): the other word's, where c4si can put it beside this
+// one on partition 3 (@other WORD KB); 0 where it cannot
+static int p_other, p_otherkb;
 static char *dn(int d) { return d_name + d * 8; }
 static char *dsys(int d) { return d_sys + d * 16; }
 static char *dmodel(int d) { return d_model + d * 72; }
@@ -305,7 +308,7 @@ static int ngroups = 9;
 static int nrow, rkind[MAXROW], rref[MAXROW], rlvl[MAXROW];
 static char *rlabel[MAXROW];
 static int sel_c, top_c, sel_d, top_d;
-static int nvrow, vrow[MAXV + 2], sel_v, top_v;
+static int nvrow, vrow[MAXV + 4], sel_v, top_v;     // the versions, and up to three headings
 static int focus;                      // the part of a page with the keys
 static struct ui_drop dsize, dwait, dswap, dmenu, dnet, dsrc;
 static char row_right[MAXC * 12];
@@ -444,11 +447,16 @@ static int ver_needs(int v) {
     return 0;
 }
 static int more_v(int v) { return ustrcmp(v_offer[v], "install") && ustrcmp(v_offer[v], "no"); }
+// is V the other word's (two systems: put beside this one, partition 3)
+static int ver_other(int v) { return p_other && uatoi(v_word[v]) == p_other; }
+// the other system offered here: c4si can put it there, and on an upgrade
+// the disk has it already (only an install puts it beside)
+static int other_shown() { return p_other && (ch_mode != M_UPGRADE || d_other[ch_disk] == p_other); }
 // the one the menu starts where nothing says: the hypervisor's (NAT or
 // bridged, as ch_net), the desktop (where it is ticked), else the text console
 static int def_pick() {
     int v, c;
-    if (p_hv) { v = 0; while (v < nver && !(v_here[v] && is_yes(v_hv[v]) && is_yes(v_bridged[v]) == ch_net && (p_word == 64 || !is_yes(v_longmode[v])))) ++v; if (v < nver && !ver_needs(v)) return v; }
+    if (p_hv) { v = 0; while (v < nver && !(v_here[v] && !ver_other(v) && is_yes(v_hv[v]) && is_yes(v_bridged[v]) == ch_net && (p_word == 64 || !is_yes(v_longmode[v])))) ++v; if (v < nver && !ver_needs(v)) return v; }
     c = comp_of("desktop"); v = ver_of(p_word == 64 ? "desktop64" : "desktop");
     if (v >= 0 && v_here[v] && c >= 0 && c_on[c] && !ver_needs(v)) return v;
     v = ver_of(p_word == 64 ? "text64" : "text");
@@ -473,7 +481,7 @@ static void set_net(int b) {
 }
 static int hv_default() { return vdef >= 0 && is_yes(v_hv[vdef]); }
 // this system's recovery entry (versions.txt's recovery: yes), or -1
-static int rec_ver() { int v; v = 0; while (v < nver && !(v_here[v] && is_yes(v_recovery[v]))) ++v; return v < nver ? v : 0 - 1; }
+static int rec_ver() { int v; v = 0; while (v < nver && !(v_here[v] && !ver_other(v) && is_yes(v_recovery[v]))) ++v; return v < nver ? v : 0 - 1; }
 static void build_vers() {
     int v, adv, up, n;
     char *had, *s, *q;
@@ -484,18 +492,28 @@ static void build_vers() {
     adv = 0;
     while (adv < 2) {
         if (adv == 1) {
-            n = 0; v = 0; while (v < nver) { if (v_here[v] && more_v(v)) n = 1; ++v; }
+            n = 0; v = 0; while (v < nver) { if (v_here[v] && !ver_other(v) && more_v(v)) n = 1; ++v; }
             if (n) { vrow[nvrow] = 0 - 2; ++nvrow; }  // "More"
         }
         v = 0;
         while (v < nver) {
-            if (v_here[v] && (adv ? more_v(v) : !ustrcmp(v_offer[v], "install"))) {
+            if (v_here[v] && !ver_other(v) && (adv ? more_v(v) : !ustrcmp(v_offer[v], "install"))) {
                 v_in[v] = up && had[0] && has_word(had, v_id[v]);
                 vrow[nvrow] = v; ++nvrow;
             }
             ++v;
         }
         ++adv;
+    }
+    // the other word's system beside it (I6): its versions, none ticked
+    // but by hand (an upgrade's, as the disk's menu had them)
+    if (other_shown() && nvrow < MAXV + 3) {
+        vrow[nvrow] = 0 - 3; ++nvrow;                  // "Beside it"
+        v = 0;
+        while (v < nver && nvrow < MAXV + 4) {
+            if (v_here[v] && ver_other(v) && ustrcmp(v_offer[v], "no")) { v_in[v] = up && had[0] && has_word(had, v_id[v]); vrow[nvrow] = v; ++nvrow; }
+            ++v;
+        }
     }
     // the default: the disk's, else def_pick's; the menu: the disk's own on
     // an upgrade, else the short one
@@ -533,7 +551,7 @@ static void vers_sync() {
         r = 0;
         while (r < nvrow) {
             v = vrow[r];
-            if (v >= 0) v_in[v] = !ver_needs(v) && (v == vdef || (ch_menu == M_SHORT ? v == rec_ver() : !ustrcmp(v_offer[v], "install")));
+            if (v >= 0 && !ver_other(v)) v_in[v] = !ver_needs(v) && (v == vdef || (ch_menu == M_SHORT ? v == rec_ver() : !ustrcmp(v_offer[v], "install")));
             ++r;
         }
     }
@@ -630,6 +648,7 @@ static void probe_line(char *pl) {
     else if (!ustrncmp(pl, "@guest ", 7)) p_guest = uatoi(pl + 7);
     else if (!ustrncmp(pl, "@cd ", 4)) p_cd = uatoi(pl + 4);
     else if (!ustrncmp(pl, "@pkgs ", 6)) p_pkgs = uatoi(pl + 6);
+    else if (!ustrncmp(pl, "@other ", 7)) { word_of(pl, 1, t, 32); p_other = uatoi(t); word_of(pl, 2, t, 32); p_otherkb = uatoi(t); }
     else if (!ustrncmp(pl, "@step ", 6)) cpy(wait_note, after(pl, 2), LN);
     else if (!ustrncmp(pl, "@disk ", 6) && nd < MAXD) {
         // @disk NAME SECTORS FLAGS SYSTEM MODEL...
@@ -651,7 +670,7 @@ static void probe_line(char *pl) {
         word_of(pl, 4, dsys(d), 16);
         cpy(dmodel(d), after(pl, 5), 72);
         d_date[d * 16] = 0; d_conf[d] = 0;
-        d_comps[d * 1024] = 0; d_vers[d * 256] = 0; d_def[d * 32] = 0; d_screen[d * 16] = 0; d_timeout[d] = 0 - 1;
+        d_comps[d * 1024] = 0; d_vers[d * 256] = 0; d_def[d * 32] = 0; d_screen[d * 16] = 0; d_timeout[d] = 0 - 1; d_other[d] = 0;
         ++nd;
     }
     else if (!ustrncmp(pl, "@had ", 5)) {
@@ -664,6 +683,7 @@ static void probe_line(char *pl) {
             else if (!ustrncmp(v, "default=", 8)) cpy(d_def + d * 32, v + 8, 32);
             else if (!ustrncmp(v, "screen=", 7)) cpy(d_screen + d * 16, v + 7, 16);
             else if (!ustrncmp(v, "timeout=", 8)) d_timeout[d] = uatoi(v + 8);
+            else if (!ustrncmp(v, "other=", 6)) d_other[d] = uatoi(v + 6);
             else if (!ustrncmp(v, "installed=", 10)) cpy(d_date + d * 16, v + 10, 11);
         }
     }
@@ -1065,7 +1085,7 @@ static void page_boot(int x, int y, int w, int h, int foc) {
         r = top_v + i;
         ry = y + 24 + i * RH;
         v = vrow[r];
-        if (v < 0) { d_text(x + 6, ry + 3, C_DARK, F_BOLD, v == 0 - 1 ? "In the menu (box), and the one it starts (dot):" : "More:"); ++i; continue; }
+        if (v < 0) { d_text(x + 6, ry + 3, C_DARK, F_BOLD, v == 0 - 1 ? "In the menu (box), and the one it starts (dot):" : (v == 0 - 2 ? "More:" : (p_other == 64 ? "Beside it, the 64-bit system (partition 3):" : "Beside it, the 32-bit system (partition 3):"))); ++i; continue; }
         fg = C_DARK;
         if (r == sel_v) { d_rect(x + 2, ry, w - 20, RH, foc == 0 ? C_SEL : ui_mix(C_SEL, C_WHITE, 1, 2)); fg = C_WHITE; }
         why = ver_needs(v);
@@ -1097,6 +1117,7 @@ static void page_boot(int x, int y, int w, int h, int foc) {
     else if (foc == 2) wrap(x, ry, w, 4, "How long the menu waits before it starts its default. 0: at once (Shift or Esc at the start still shows it).", C_DARK);
     else if (foc == 4) wrap(x, ry, w, 4, "Network for the machines. NAT only: the control and the machines behind the hypervisor's router, reaching your LAN through it. Bridged: the control on your LAN with its own address from its DHCP, and machines join it (vm net NAME bridge). Bridged needs a wired adapter that passes other MACs (VirtualBox: Promiscuous Mode Allow All); not over Wi-Fi.", C_DARK);
     else if (foc == 3) wrap(x, ry, w, 4, "Which entries the menu has: the one it starts and the recovery entry (a root shell, /etc/rc not run: for when the system does not come up), every entry in the list, or as ticked. Ticking a line by hand makes it As ticked.", C_DARK);
+    else if (sel_v < nvrow && vrow[sel_v] >= 0 && ver_other(vrow[sel_v]) && !v_in[vrow[sel_v]]) wrap(x, ry, w, msg[0] ? 3 : 4, "Two systems on one disk: a version of the other word ticked puts that system beside this one, on a partition of its own (3), with the same components, users and servers. The menu has the entries of both; an upgrade upgrades both.", C_DARK);
     else wrap(x, ry, w, msg[0] ? 3 : 4, sel_v < nvrow && vrow[sel_v] >= 0 ? v_desc[vrow[sel_v]] : "Each ticked version is an entry in the disk's GRUB menu; the dot is the one it starts by itself.", C_DARK);
     d_text(x, y + h - 14, C_SHADOW, F_SANS, "Space: in the menu   D: the one it starts   Tab: the settings   Left/Right: change");
 }
@@ -1150,6 +1171,12 @@ static void page_confirm(int x, int y, int w, int h, int foc) {
         o = ustpcpy(o, dn(ch_disk)); o = ustpcpy(o, "p1 ext2 "); o = mb(o, uatoi(tmp));
         if (sw) { o = ustpcpy(o, ", "); o = ustpcpy(o, dn(ch_disk)); o = ustpcpy(o, "p2 swap "); o = num(o, sw); o = ustpcpy(o, " MB"); }
         else o = ustpcpy(o, ", no swap");
+        // ... p3 M kb3 K word3 W: the other system beside it
+        word_of(plan, 12, tmp, 16);
+        if (!ustrcmp(tmp, "p3")) {
+            word_of(plan, 13, tmp, 16); o = ustpcpy(o, ", "); o = ustpcpy(o, dn(ch_disk)); o = ustpcpy(o, "p3 ext2 "); o = mb(o, uatoi(tmp));
+            word_of(plan, 17, tmp, 16); o = ustpcpy(o, " ("); o = ustpcpy(o, tmp); o = ustpcpy(o, "-bit system)");
+        }
     } else if (plan_ok) {
         word_of(plan, 3, tmp, 16); kb = uatoi(tmp); word_of(plan, 5, tmp, 16);
         o = ustpcpy(o, "partitions as they are; "); o = kbs(o, kb); o = ustpcpy(o, " to write, "); o = kbs(o, uatoi(tmp)); o = ustpcpy(o, " free");
@@ -1446,7 +1473,7 @@ void installer_key(struct win *w, int code, int ch, int mods) {
         else if (focus == 3) { if (code == KEY_LEFT && ch_menu > 0) --ch_menu; if (code == KEY_RIGHT && ch_menu < M_TICKED) ++ch_menu; dmenu.sel = ch_menu; msg[0] = 0; }
         else if (focus == 1) { if (code == KEY_LEFT && ch_size > 0) --ch_size; if (code == KEY_RIGHT && ch_size < 11) ++ch_size; dsize.sel = ch_size; }
         else if (focus == 2) { if (code == KEY_LEFT && ch_wait > 0) --ch_wait; if (code == KEY_RIGHT && ch_wait < 4) ++ch_wait; dwait.sel = ch_wait; }
-        else if (ch == ' ') { v = vrow[sel_v]; if (v >= 0) { if (ver_needs(v)) cpy(msg, "That version cannot start here, or needs a component not ticked (its line says which).", LN); else { ch_menu = M_TICKED; v_in[v] = !v_in[v]; msg[0] = 0; } } }
+        else if (ch == ' ') { v = vrow[sel_v]; if (v >= 0) { if (ver_needs(v)) cpy(msg, "That version cannot start here, or needs a component not ticked (its line says which).", LN); else { if (!ver_other(v)) ch_menu = M_TICKED; v_in[v] = !v_in[v]; msg[0] = 0; } } }
         else if (ch == 'd' || ch == 'D') set_default(vrow[sel_v]);
         else {
             key_list(code, &sel_v, nvrow, 8);
@@ -1708,7 +1735,7 @@ int installer_start(int up, int dry_run, char *keys) {
     gname[8] = "games-text"; gtitle[8] = "Text";
     // what there was before, from the start
     ch_disk = 0 - 1; built_c = 0 - 1; built_v = 0 - 1; ch_swap = 0 - 1; ch_host[0] = 0; ch_eject = 1;
-    p_word = 0; p_lm = 0; p_hv = 0; p_bridged = 0; p_guest = 0; p_cd = 0; p_pkgs = 0; probed = 0; perr[0] = 0; nd = 0;
+    p_word = 0; p_lm = 0; p_hv = 0; p_bridged = 0; p_guest = 0; p_cd = 0; p_pkgs = 0; probed = 0; perr[0] = 0; nd = 0; p_other = 0;
     page = PG_PROBE; job = J_NONE; failed = 0; msg[0] = 0;
     lists_ok = load_lists();
     if (!lists_ok) { page = PG_WELCOME; out("no lists: ", "/usr/share/install"); }

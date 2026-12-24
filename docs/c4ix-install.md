@@ -113,7 +113,9 @@ menu is the installer's ("The boot menu", below).
    which entries the menu has ("The boot menu", below); where the one it
    starts is the hypervisor's, NAT or bridged. An entry the PC cannot
    start (an x86-64 host's on a 32-bit CPU), or one needing a component
-   not ticked (the desktop's, the hypervisor's), is dimmed.
+   not ticked (the desktop's, the hypervisor's), is dimmed. At the end,
+   where it can go there, the other word's system beside this one ("Two
+   systems on one disk", below).
 5. **Ready?**: all of it again, checked by `c4si --dry-run` (whether it
    fits, and the partitions it makes), with the hostname, the swap
    partition and whether to eject the CD afterwards. Install goes ahead
@@ -312,6 +314,36 @@ that network's (each hypervisor has the two in versions.txt, `bridged:
 yes` the LAN's): the short menu has only that one, Every entry both.
 `c4si -n nat|bridged` (`net=`) says it on the command line.
 
+### Two systems on one disk
+
+(plan-installer.md I6, 2026-12-24.) The 32-bit and the 64-bit C4IX can
+share a disk: tick a version of the other word as well, under "Beside it,
+the 64-bit system (partition 3)" at the end of the boot menu's list (the
+32-bit system under that heading from the CD's 64-bit entry). The presets
+never tick those; only a tick by hand puts the other system there. Then:
+
+- **Partition 3** holds the other system, after the swap partition. Its
+  share of the room is as its packages are of both systems', and at
+  least what they need with room to spare; the summary's Layout says it
+  (`@plan ... p3 MB kb3 KB word3 64`).
+- **Its packages** are the other word's for the same components (`pkg -R
+  /mnt/other --arch ix64`, from the source chosen), a component it has
+  none of left out of it and said. Partition 1's hostname, users and
+  passwords, `/etc/rc` (the servers on at boot), pkg's repositories and
+  `/etc/install.conf` go there too, and each user's home, empty.
+- **One menu**, partition 1's, has the entries of both. The other
+  system's boot `(hd0,msdos3)/boot/...`, with its own root
+  (`--root UUID=...`, partition 3's). The default can be either's.
+- **An upgrade** (`c4si -u` from the CD's entry of partition 1's word)
+  upgrades both: the other system's packages and `/boot` too, its own
+  files kept. `/etc/install.conf`'s `other=64 UUID=...` says the disk has
+  both.
+
+c4si offers it (`@other WORD KB` and the other word's `@version` lines in
+`--probe`) on a PC's own disk, where the packages have the other system's
+base, and for the 64-bit system where the CPU has long mode. A guest of
+the hypervisor has one system.
+
 The **recovery entry** ("C4IX recovery: text console, no boot script
 (/etc/rc)"; "C4IX 64-bit recovery: ..." on the 64-bit system) is for a
 system that does not come up: init's `--single` gives a root shell on the
@@ -486,6 +518,7 @@ refuses any disk but the one chosen.
 | 1 to 2047 | GRUB's core.img: the BIOS's disks, the MBR's partitions, ext2, multiboot, the menu's commands; its prefix `(hd0,msdos1)/boot/grub` |
 | partition 1, type 83h, active | ext2, label C4IX: the whole of `/` |
 | partition 2, type 82h | swap, where there is one |
+| partition 3, type 83h | ext2, label C4IX64 (or C4IX32): the other word's system, where two were chosen ("Two systems on one disk") |
 
 **From packages.** c4si runs `pkg -R` on the new disk for the components
 chosen (a path no component names is base's), which leaves `pkg`'s own
@@ -571,7 +604,7 @@ its partitions again. c4si is its user.
 
 | make | what |
 |---|---|
-| `test-c4pc-install` | c4si and its answers on c4pc-host: modes, a person's files through an upgrade, the menu, the dry run, `/etc/install.conf` |
+| `test-c4pc-install` | c4si and its answers in QEMU: modes, a person's files through an upgrade, the menu, the dry run, `/etc/install.conf`, setup and the desktop's installer by their keys, and two systems on one disk (each booted, both upgraded) |
 | `test-c4pc-instbr` | installs booted in QEMU: the hypervisor's disk, bridged and not |
 | `test-c4si-net` | the internet source against test repositories over https: the network check and its refusals (an unknown issuer, an expired certificate, a repository missing a package, one not there), setup's Packages from, Both and the repository alone, a repository kernel newer than the CD's, and that disk booted alone in QEMU; then in QEMU with the hypervisor, the desktop's Packages from (`desktop --install -k`), and a guest's setup and c4si installing from the repository |
 | `test-pkg`, `test-pkg-net`, `test-pkg-boot`, `test-pkg-kernel` | the package system under it (docs/c4ix-packages.md) |
@@ -581,8 +614,6 @@ its partitions again. c4si is its user.
 - SATA (AHCI) disks: C4IX sees IDE ones (pc/ata.c). A VM's disk must be
   on an IDE controller (VMware's default for some guest types is SCSI).
 - A disk bigger than 2 TB (the MBR's limit), or a UEFI PC.
-- Both systems, 32- and 64-bit, on one disk (plan-installer.md I6,
-  deferred).
 - persist's store: on a disk with `/` on it, nothing is the store, and
   `persist` (the desktop starts it) says so and keeps nothing; the disk
   keeps everything itself.

@@ -138,7 +138,7 @@ b3 () {
   [ -f $W/or1k-cd.iso ] || { bad "b3: no $W/or1k-cd.iso (b2 makes it)"; return; }
   for run in "c4pc.elf 4" "c4pc.elf 1"; do
     set -- $run; local e=$1 smp=$2 t=$W/b3-$1-$2
-    hvrun $t $e $smp "sleep:3" "send:vm info l1\\n" "expect:idle0" "send:sleep 10\\n" "sleep:11" "send:vm info l1\\n" "expect:idle0" \
+    hvrun $t $e $smp "sleep:3" "send:vm info l1\\n" "expect:idle0" "cmd:sleep 10" "send:vm info l1\\n" "expect:idle0" \
       "send:vm send l1 time sleep 5\\n" "expect:vm1 l1: real" "sleep:1" "send:vm stop l1\\n" "expect:vm1 l1 halted"
     local st=$?
     [ $st = 0 ] || { bad "$e, $smp processors: qser.py stopped (status $st)"; tail -6 $t.txt | sed 's/^/        /'; continue; }

@@ -80,7 +80,7 @@ vfsload hands to `c4ix-persist` in the background: the minimal root
 archive, the C4IX libraries in `/usr/lib` and more headers in
 `/usr/include` (`wait 4` blocks until they are there). The repo's
 sources and docs under `/usr` are lazy files of the disk's; `--dev`
-unpacks the whole tree, `c4ix-dev.tgz`, with `/build`
+adds `/build`, `c4ix-dev.tar`, read where it is on the disk
 (docs/c4ix-design.md, "The minimal root archive").
 
 That tree is enough to rebuild C4IX inside itself. `BUILD.B4K` files sit

@@ -2647,6 +2647,13 @@ before it.
 IDE's Code pane; and on 2026-11-12 a function's row at its name, and
 rows for initialised locals and a switch's dispatch (16b3644).
 
+**Variables (SVAR, 2026-12-24)**, for the debugger (plan-debugger D10):
+with `-g`, `g:function` and `g:declstmts` note each parameter's and
+local's name, frame offset, kind, type and size as they lay the frame
+out (`g:svcur`), and `c4r:encode` writes them as the SVAR chunk before
+SMAP (docs/c4-explorer.md 2.6). The code is untouched: without `-g`
+nothing is noted, and with it the image is the same up to the end of S.
+
 **Still to come**:
 - S4 and S5: c4fc and c4cc;
 - S6: maps on by default.

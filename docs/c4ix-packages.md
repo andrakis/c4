@@ -136,8 +136,8 @@ the program and its `-shareware` package.
 
 They are cut from the tree the disk gives C4IX at boot (`tools/c4ixtree.py`:
 its `c4ix.vfs.txt` with `each()`, `ilink()` and `hostdir()`, and its root
-archives unpacked over it: `c4ix-root.tgz`, and `c4ix-dev.tgz`, the whole
-tree, which holds the sources and /build):
+archives unpacked over it: `c4ix-root.tgz`, and `c4ix-dev.tar`, /build,
+init `--dev`'s; the sources are the disk's `usr/`):
 - a component takes what its `paths:` name that no game, port or source
   package has;
 - `base` takes the rest;

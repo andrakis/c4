@@ -1442,12 +1442,21 @@ heap" in what they compared.
   `/usr/src/c4ix/examples` -- 0.50 MB unpacked, 157 KB gzipped, at 32 bits
   and 64. A 64 MB machine with no MMU and no drive has 2.3 MB of its heap in
   use after the boot, where it ran out before; 32 MB boots too.
-- **`c4ix-dev.tgz` is the whole tree**, as the root archive was: the
-  minimal archive's files, the sources, docs and libjs under `/usr`, and
-  (32 bits) `/build`. The manifest names it as `DEV_ARCHIVES`; `init --dev`
-  (vfsload `-d`) unpacks it instead of `ARCHIVES`. One archive either way,
-  so that a drive 1 keeps it and reads it from there. The tests that
-  rebuild C4IX inside itself boot with it (test-c4ix-rebuild,
+- **`c4ix-dev.tar` is the rest of the tree** for `init --dev`, what the
+  disk does not already have as lazy files: `/build` at 32 bits, where
+  `/usr`'s sources, docs and libjs are the disk's lazy `usr/`, and all of
+  `/usr` on c4pc's 64-bit disk, which has no `usr/`. The manifest's
+  `DEV_ARCHIVES` is `c4ix-root.tgz c4ix-dev.tar`; `init --dev` (vfsload
+  `-d`) hands persist those instead of `ARCHIVES`. The root archive is
+  unpacked, and kept on a drive 1, as at every boot. `c4ix-dev.tar` is a
+  plain tar, and is not unpacked: each of its files is made a lazy file
+  on its span of the tar, where it is on the disk (`c4ix-dev.tar@OFF+LEN`),
+  as the kept copy's are on drive 1. Each takes the next modification
+  stamp, in the tar's order, after the disk's lazy files (stamped 0), so
+  b4ke finds `/build` as up to date as it would unpacked. Until
+  2026-12-24 (plan-devarch) `--dev` inflated the whole tree, `c4ix-dev.tgz`:
+  35 MB of RAM, and 3e9 cycles of every such boot, growing with the tree.
+  The tests that rebuild C4IX inside itself boot with it (test-c4ix-rebuild,
   test-c4ix-smp, test-libjs's ixbuild, test-lazy-root). c4pc's `disk.tar`
   and `disk64.tar` leave it out: a PC holds them whole in memory.
 - **`/usr`'s sources are lazy files on the libjs disk**: build-images.sh
@@ -2029,8 +2038,8 @@ What the profiles found that is not cheap, or not low in risk:
       --desktop          the web page's boot: the root archive unpacks first,
                          with a loading screen, then the shell runs
                          "desktop &" and "top", as if they were typed
-      --dev              the whole tree (c4ix-dev.tgz: the sources and
-                         /build), not the minimal root archive
+      --dev              the whole tree, /build too (c4ix-dev.tar,
+                         read where it is on the disk)
       -e CMD             the shell runs CMD first, as if it were typed
                          (up to four, after --desktop's own if both are given)
 

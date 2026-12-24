@@ -29,6 +29,11 @@
 #   - tlskat (src/c4ix/tls): libtls's accelerated primitives (H2) against
 #     BearSSL's C on random inputs, and against keys and signatures node
 #     made (libjs/tests/tlsvec.mjs), good and bad ones;
+#   - with ports/curl here (CURL_CFLAGS, from the Makefile): libcurl, set up
+#     by libtls (tls_c4_client_setup), through its test program curlget: the
+#     chains, 1 MB, chunked, gzip and deflate inflated, a redirect followed,
+#     a POST, HTTP 404, plain http, three at once on a multi handle, the
+#     refusals, -k, and TLS 1.1 refused;
 #   - in a boot beside it with the accelerators off (--no-osaccel), the
 #     fetches that use each primitive: BearSSL's C does the same.
 # And the page's operations (src/c4ix/accel.mjs): cxcrypt.mjs against node's
@@ -86,7 +91,14 @@ build () {
   $cc compile -O -conforming -fno-builtin -c -I src/c4ix/libc/include $HERE/tls-asuser.c $W/asuser$b.c4o > $W/asuser$b.log 2>&1 &&
     $ln $W/asuser$b.c4o -l $libc -o $W/out$b/c4ix-asuser.c4r >> $W/asuser$b.log 2>&1 || return 1
   # the objects are the disks' (.c4pc/bin's 32-bit fetch, disk64.sh's with -g)
-  [ -z "$P" ] || BR_LINK=$P G=$([ $b = 64 ] && echo "${IMG_G--g}") tools/br-build.sh $b $libc $W/out$b .c4pc/bearssl/obj$b > $W/build$b.log 2>&1
+  [ -z "$P" ] || BR_LINK=$P G=$([ $b = 64 ] && echo "${IMG_G--g}") tools/br-build.sh $b $libc $W/out$b .c4pc/bearssl/obj$b > $W/build$b.log 2>&1 || return 1
+  # ports/curl's curlget, with libcurl and libz, over libtls
+  if [ -n "${CURL_CFLAGS:-}" ] && [ -f .curl/$b/libcurl.c4l ]; then
+    $cc compile -O -conforming -fno-builtin -c -D __C4IX_UNSIGNED_SIZE_T=2 $CURL_CFLAGS -I third_party/bearssl/inc -I src/c4ix/libc/include \
+      ports/curl/c4/tests/curlget.c $W/curlget$b.c4o > $W/curlget$b.log 2>&1 &&
+      BR_LINK=curlget BR_CURLGET="$W/curlget$b.c4o .curl/$b/libcurl.c4l .zlib/$b/libz.c4l" G=$([ $b = 64 ] && echo "${IMG_G--g}") \
+        tools/br-build.sh $b $libc $W/out$b .c4pc/bearssl/obj$b >> $W/curlget$b.log 2>&1 || { tail -5 $W/curlget$b.log; return 1; }
+  fi
 }
 build 32 $IMAGES/build/lib/libc.c4s && ok "32 bits: $(ls $W/out32 | tr '\n' ' ')" || { bad "the 32-bit build"; tail -5 $W/asuser32.log $W/build32.log; }
 build 64 .c4pc/d64/lib/libc.c4s && ok "64 bits: $(ls $W/out64 | tr '\n' ' ')" || { bad "the 64-bit build"; tail -5 $W/asuser64.log $W/build64.log; }
@@ -100,6 +112,8 @@ crc () { python3 -c 'import sys, zlib; print("%08x" % (zlib.crc32(open(sys.argv[
 BIGCRC=$(crc $W/www/big.bin)
 python3 -c 'import sys; open(sys.argv[1], "wb").write(bytes(97 + i % 26 for i in range(25000)))' $W/chunked.ref
 CHCRC=$(crc $W/chunked.ref)
+python3 -c 'import sys; open(sys.argv[1], "wb").write(bytes(97 + i % 26 for i in range(100000)))' $W/gzip.ref
+GZCRC=$(crc $W/gzip.ref)
 
 # the servers: NAME GUESTPORT, each on a port of its own here (ports.sh)
 SERVERS="rsa:443 ec:8443 wild:8444 expired:8445 future:8446 untrusted:8447 selfsigned:8448 badsig:8449 http:80 tls11:8450 cbc:8451 gcm:8452 hello:8453"
@@ -252,6 +266,25 @@ script () {    # script BITS: what the machine runs
   c usage "fetch"
   c help "fetch --help"
   kats $1 | while read p t; do c $t "c4ix-$p.c4r $t"; done
+  if [ -f $W/out$1/c4ix-curlget.c4r ]; then
+    local G=c4ix-curlget.c4r
+    c curl_rsa "$G $U/hello.txt"
+    c curl_ec "$G $U:8443/hello.txt"
+    c curl_big "$G $U/big.bin"
+    c curl_chunked "$G $U/chunked/25000"
+    c curl_gzip "$G -z $U/gzip/100000"
+    c curl_deflate "$G -z $U/deflate/100000"
+    c curl_redirect "$G -L '$U/redirect/800?to=$U:8443/hello.txt'"
+    c curl_post "$G -d 'name=c4ix&tls=1' $U/echo"
+    c curl_notfound "$G $U/status/404"
+    c curl_http "$G http://tls.test/hello.txt"
+    c curl_multi "$G -m $U/hello.txt $U:8443/big.bin $U/chunked/25000"
+    c curl_expired "$G $U:8445/hello.txt"
+    c curl_wronghost "$G https://other.test/hello.txt"
+    c curl_untrusted "$G $U:8447/hello.txt"
+    c curl_insecure "$G -k $U:8448/hello.txt"
+    c curl_tls11 "$G $U:8450/hello.txt"
+  fi
   echo exit
 }
 
@@ -322,6 +355,28 @@ check () {     # check BITS
   expect $r usage 4 "usage: fetch"
   expect $r help 0 "Exit status:"
   for t in $(kats $1 | cut -d' ' -f2); do expect $r $t 0 "done."; done
+  if [ -f $W/out$1/c4ix-curlget.c4r ]; then
+    expect $r curl_rsa 0 "hello from the test server"
+    expect $r curl_rsa 0 "suite 0xcca8"             # ECDHE-RSA-CHACHA20-POLY1305
+    expect $r curl_ec 0 "suite 0xcca9"              # ECDHE-ECDSA-CHACHA20-POLY1305
+    expect $r curl_big 0 "$BIGCRC 1048576"
+    expect $r curl_chunked 0 "$CHCRC 25000"
+    expect $r curl_gzip 0 "$GZCRC 100000"
+    expect $r curl_deflate 0 "$GZCRC 100000"
+    expect $r curl_redirect 0 "hello from the test server"
+    expect $r curl_post 0 "posted 15 bytes: name=c4ix&tls=1"
+    expect $r curl_notfound 2 "HTTP 404"
+    expect $r curl_http 0 "hello from the test server"
+    expect $r curl_multi 0 "$BIGCRC 1048576"
+    expect $r curl_multi 0 "$CHCRC 25000"
+    expect $r curl_expired 3 "certificate refused: expired"
+    expect $r curl_wronghost 3 "certificate refused: wrong-host"
+    expect $r curl_untrusted 3 "certificate refused: unknown-issuer"
+    expect $r curl_insecure 0 "hello from the test server"
+    expect $r curl_tls11 1 "error 35"
+  else
+    echo "  ---   no curl checks: ports/curl is not here"
+  fi
   if [ -f $W/inx$1.txt ]; then expect x$1 brx509 0; fi
   # with the accelerators off
   secs off$1

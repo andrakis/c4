@@ -83,9 +83,10 @@ int load_program(char *path) {
     return addr >> 2;
 }
 
-// c4 has no atoi/library string routines.
-int str_to_int(char *s) {
-    int n;
+// c4 has no atoi/library string routines. B0: an i64, so that -b
+// takes budgets past 2^31 in the 32-bit build too.
+i64 str_to_int(char *s) {
+    i64 n;
     n = 0;
     while (*s >= '0' && *s <= '9') {
         n = n * 10 + (*s - '0');
@@ -94,10 +95,18 @@ int str_to_int(char *s) {
     return n;
 }
 
+// B0: an instruction count, which passes 2^31 in a long boot, printed
+// whole where printf's %d has only 32 bits (the 32-bit native build)
+void put_count(i64 n) {
+    if (n >= 1000000000) printf("%d%09d", (int)(n / 1000000000), (int)(n % 1000000000));
+    else printf("%d", (int)n);
+}
+
 int main(int argc, char **argv) {
     char *path, *bootfs_idx_path, *bootfs_blob_path;
-    int nwords, status, steps, t0, t1, dt_ms, ips, run_mode, boot_mode, maxsteps, length, batch, ran, jit_enable, ai;
-    int napped_us; // M17: total microseconds spent in idle naps, excluded from the active-rate estimate
+    int nwords, status, t0, t1, dt_ms, run_mode, boot_mode, length, batch, ran, jit_enable, ai;
+    i64 steps, maxsteps, ips;
+    i64 napped_us; // M17: total microseconds spent in idle naps, excluded from the active-rate estimate
 
     path = argc > 1 ? argv[1] : "src/c4or1k/tests/m1_test.bin";
     run_mode = (argc > 2 && argv[2][0] == '-' && argv[2][1] == 'r');
@@ -140,7 +149,7 @@ int main(int argc, char **argv) {
 
         length = load_kernel(path);
         if (length < 0) return 1;
-        patch_kernel(length, RAM_SIZE / 0x100000);
+        patch_kernel(length, ram_size / 0x100000);
         pc = 0x100 >> 2; nextpc = pc + 1; // real OR1000 reset vector, not address 0
         nwords = -1; // no natural halt address for a kernel image
         printf("c4or1k: booting %s (%d bytes) from the reset vector\n", path, length);
@@ -203,7 +212,8 @@ int main(int argc, char **argv) {
         // the core just sleeps. Console/eth input still lands via
         // con_poll/net_poll and wakes it within one nap.
         if (boot_mode && cpu_dozed && !(SR_IEE && (PICMR & PICSR))) {
-            int active, ipms, adv;
+            i64 active, ipms;
+            int adv;
             // Advance the clock by what the idle spin WOULD have run in
             // one nap, at the ACTIVE instruction rate. Measuring against
             // active time (wall time minus time already slept) is
@@ -222,7 +232,7 @@ int main(int argc, char **argv) {
             cpu_tick_check(adv);   // advance the clock over the nap; delivers a tick iff one is due
         }
         if (boot_mode && maxsteps && steps >= maxsteps) {
-            printf("c4or1k: stopped after %d instructions (-b limit)\n", steps);
+            printf("c4or1k: stopped after "); put_count(steps); printf(" instructions (-b limit)\n");
 #ifdef C4OR1K_JIT
             if (jit_enable) printf("c4or1k: jit ran %d blocks covering %d instructions\n", jit_nblocks, jit_ninstr);
 #endif
@@ -233,17 +243,17 @@ int main(int argc, char **argv) {
     if (boot_mode) con_raw_disable();   // M18: restore the terminal on every exit path
 
     if (status == 2) {
-        printf("FAULT after %d instructions\n", steps);
+        printf("FAULT after "); put_count(steps); printf(" instructions\n");
         return 1;
     }
 
     if (run_mode || boot_mode) return 0; // no register/RAM dump: neither has oracle-comparable final state
 
     dt_ms = t1 - t0;
-    printf("c4or1k: ran %d instructions from %s in %d ms\n", steps, path, dt_ms);
+    printf("c4or1k: ran "); put_count(steps); printf(" instructions from %s in %d ms\n", path, dt_ms);
     if (dt_ms > 0) {
         ips = (steps * 1000) / dt_ms;
-        printf("  guest instructions/sec: %d\n", ips);
+        printf("  guest instructions/sec: "); put_count(ips); printf("\n");
     }
 
     cpu_dump();

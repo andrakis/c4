@@ -39,6 +39,9 @@
 //   ?debug | ?debug=wait         the debugger (docs/debugger.md): its panel below the
 //                                terminal (debug.js), its server in the worker; wait: the
 //                                machine stopped before its first instruction
+//   ?debug=ws [&dbgport=N]       ... with no panel: the page's server (serve.mjs, wsdbg.mjs)
+//                                gives it a port on its host, N or any, that c4dbg or VS
+//                                Code attaches to as to cli.js's --debug PORT; the bar says it
 //
 // The Configuration button shows them all as a form (CONFIG below).
 //
@@ -387,7 +390,8 @@ const CONFIG = [
     help: 'off: when the host cannot keep up, the machine slows down instead of dropping frames' },
   { key: 'fast', label: 'Unpaced', kind: 'flag', help: 'as fast as the host can, whatever the MHz' },
   { key: 'debug', label: 'Debugger', kind: 'select', def: '0',
-    options: [['0', 'off'], ['1', 'on: its panel, below'], ['wait', 'on, the machine stopped before its first instruction']],
+    options: [['0', 'off'], ['1', 'on: its panel, below'], ['wait', 'on, the machine stopped before its first instruction'],
+      ['ws', 'on, for c4dbg or VS Code: a port on the page\'s server (serve.mjs)']],
     help: 'breakpoints in the source, stepping, the backtrace, registers, C4IX\'s tasks (docs/debugger.md)' },
   { key: 'shared', label: 'Shared display path', kind: 'onoff', def: true,
     help: 'off: the message path even when the page is cross-origin isolated' },
@@ -545,6 +549,10 @@ $('config-form').addEventListener('submit', e => {
 // the debugger (?debug): its server in the worker, its panel (debug.js)
 // below the terminal and the display; not jor1k's machine
 const debugOn = params.has('debug') && params.get('debug') !== '0' && !sys.or1k;
+// ?debug=ws: the client is not the panel but c4dbg or VS Code, through the
+// page's server (its /dbg: serve.mjs, wsdbg.mjs)
+const debugWs = debugOn && params.get('debug') === 'ws';
+const panelOn = debugOn && !debugWs;
 if (debugOn) opts.debug = { image: new URL(sys.image, location.href).href, wait: params.get('debug') === 'wait' };
 
 // Linux on OpenRISC 1000 is jor1k's machine (or1k.js), with C4M's events and calls
@@ -552,11 +560,44 @@ if (sys.or1k) opts.sysroot = OR1K_SYSROOT;
 const vm = sys.or1k ? new (await import('../or1k.js')).Or1kMachine(opts) : new C4M(opts);
 window.c4m = vm;
 // ... its panel listening before the machine boots, which says the server is there
-if (debugOn) {
+if (panelOn) {
   const { DebugPanel } = await import('./debug.js');
   $('debug-pane').hidden = false;
   document.body.classList.add('debugging');
   new DebugPanel(vm, { el: $('debug-pane'), image: sys.image, disk: sys.disk });
+}
+
+// ?debug=ws: the debugger's wire on a WebSocket to the page's server,
+// which says the port it gave it; its client coming and going told to the
+// worker (a client that goes leaves the machine running, nothing set)
+if (debugWs) {
+  const pill = document.createElement('span');
+  pill.id = 'dbg-ws';
+  pill.className = 'pill';
+  pill.textContent = 'debugger: connecting';
+  status.before(pill);
+  const u = new URL(`/dbg${params.get('dbgport') ? `?port=${Number(params.get('dbgport'))}` : ''}`, location.href);
+  u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
+  const ws = new WebSocket(u);
+  let client = false, port = 0;
+  const say = () => {
+    pill.textContent = port ? `debugger: port ${port}${client ? ', attached' : ''}` : pill.textContent;
+    pill.title = port ? `on the page's server's host: node tools/c4dbg.mjs --port ${port}, or VS Code's attach to port ${port}` : '';
+    pill.classList.toggle('live', client);
+  };
+  vm.on('dbg', d => { if (client && ws.readyState === 1) ws.send(JSON.stringify({ t: 'd', d })); });
+  ws.onmessage = e => {
+    let m;
+    try { m = JSON.parse(e.data); } catch { return; }
+    if (m.t === 'd') vm.dbgSend(m.d);
+    else if (m.t === 'port') { port = m.port; say(); }
+    else if (m.t === 'come') { client = true; vm.dbgClient(true); say(); }
+    else if (m.t === 'gone') { client = false; vm.dbgClient(false); say(); }
+    else if (m.t === 'error') pill.textContent = `debugger: ${m.message}`;
+  };
+  ws.onerror = () => { pill.textContent = 'debugger: the page\'s server has no /dbg (serve.mjs)'; };
+  ws.onclose = () => { if (client) vm.dbgClient(false); client = false; pill.classList.remove('live'); if (port) pill.textContent = 'debugger: the link to the page\'s server closed'; };
+  window.c4dbgWs = { get port() { return port; }, get client() { return client; } };
 }
 
 vm.on('loading', ({ n, of }) => { status.textContent = `loading disk ${n}/${of}`; });
@@ -641,7 +682,7 @@ splitter.addEventListener('dblclick', () => {
 // ... and with the debugger (?debug), the divider above its panel: its
 // height dragged, kept as the terminal's width is; the display refits
 // (the ResizeObserver below)
-if (debugOn) {
+if (panelOn) {
   const ds = $('dbg-splitter'), DBG_H_KEY = 'c4m.js:dbg-h';
   ds.hidden = false;
   const setDbgH = px => {

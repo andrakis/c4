@@ -17,7 +17,9 @@
 //   workspace folder); image, the program's image if not the one booted;
 //   sysroot, C4IX's programs (the image's folder's disk/)
 //
-// Threads are CPUs. A frame's scopes are its arguments and the CPU's
+// Threads are CPUs. A frame's scopes are its arguments and locals, by
+// name and type where the image has them (SVAR: c4lc -g; else the
+// arguments its caller pushed, unnamed), and for the innermost the CPU's
 // registers. The Debug Console takes c4dbg's commands (bt, info tasks,
 // x/8x $sp, watch ...); a watch or a hover, an expression ($sp, a symbol,
 // a number, +/- one). Disassembly and memory: the disassembly view and the
@@ -38,7 +40,7 @@ import { OP, hasOperand } from '../libjs/c4m.js';
 const TREE = fileURLToPath(new URL('..', import.meta.url));
 const hx = v => '0x' + (v >>> 0).toString(16).padStart(8, '0');
 const JUMPS = new Set([OP.JMP, OP.BZ, OP.BNZ, OP.JSR]);
-const SCOPE_ARGS = 1, SCOPE_REGS = 2;              // variablesReference: frame * 4 + scope
+const SCOPE_ARGS = 1, SCOPE_REGS = 2, SCOPE_LOCALS = 3;   // variablesReference: frame * 4 + scope
 
 // ---- the protocol: Content-Length framed JSON on stdio ------------------
 let seq = 1;
@@ -101,7 +103,7 @@ async function answer(req) {
 // ---- the session ---------------------------------------------------------
 const S = {
   conf: null, root: TREE, engine: null, sock: null, wire: null, t: null, p: null, s: null, os: null,
-  running: false, run: null, ended: false, bps: new Map(), fnBps: [], frames: [], cpuNo: 0,
+  running: false, run: null, ended: false, bps: new Map(), fnBps: [], frames: [], fvars: [], cpuNo: 0,
 };
 // a host path, as the image's map has it (relative to the root)
 const mapPath = p => { const r = relative(S.root, resolve(p)); return r.split(sep).join('/'); };
@@ -174,7 +176,7 @@ function ended(status) {
 // a run (continue, the steps): answered at once, the stop an event
 function go(line, reason) {
   S.running = true;
-  S.frames = [];
+  S.frames = []; S.fvars = [];
   event('continued', { threadId: S.cpuNo + 1, allThreadsContinued: true });
   S.run = (async () => {
     try { await S.s.exec(line); } catch (e) { output(`Error: ${e.message}`); }
@@ -237,6 +239,14 @@ function breakpointsMoved() {
       event('breakpoint', { reason: 'changed', breakpoint: { ...bpBody(x.no, x.line, ''), source: { path: x.path } } });
     }
   }
+}
+
+// a frame's variables (SVAR), read once a stop
+async function frameVars(k) {
+  if (S.fvars[k] !== undefined) return S.fvars[k];
+  const f = S.frames[k];
+  S.fvars[k] = f ? await S.s.frameVars(f, k === 0, await S.t.regs()) : null;
+  return S.fvars[k];
 }
 
 // ---- the requests ------------------------------------------------------------
@@ -308,6 +318,7 @@ const H = {
     const cpu = (a.threadId || 1) - 1;
     await S.t.select(cpu);
     const fr = S.frames = await S.s.backtrace(64);
+    S.fvars = [];
     const out = [];
     fr.forEach((f, k) => {
       if (f.trap) { out.push({ id: k, name: `<trap from ${f.mode ? 'user' : 'kernel'} mode>`, line: 0, column: 0, presentationHint: 'label', instructionPointerReference: hx(f.pc) }); return; }
@@ -320,16 +331,21 @@ const H = {
   },
   async scopes(a) {
     const k = a.frameId | 0, f = S.frames[k];
+    const vs = await frameVars(k);
     const scopes = [];
-    if (f && f.args) scopes.push({ name: 'Arguments', variablesReference: k * 4 + SCOPE_ARGS, presentationHint: 'arguments', expensive: false });
+    if (f && (vs || f.args)) scopes.push({ name: 'Arguments', variablesReference: k * 4 + SCOPE_ARGS, presentationHint: 'arguments', expensive: false });
+    if (vs && vs.some(v => v.kind !== 0)) scopes.push({ name: 'Locals', variablesReference: k * 4 + SCOPE_LOCALS, presentationHint: 'locals', expensive: false });
     if (k === 0) scopes.push({ name: 'Registers', variablesReference: k * 4 + SCOPE_REGS, presentationHint: 'registers', expensive: false });
     return { scopes };
   },
   async variables(a) {
     const k = a.variablesReference >> 2, which = a.variablesReference & 3;
-    if (which === SCOPE_ARGS) {
+    if (which === SCOPE_ARGS || which === SCOPE_LOCALS) {
+      const vs = await frameVars(k);
+      if (vs) return { variables: vs.filter(v => (v.kind === 0) === (which === SCOPE_ARGS)).map(v => ({
+        name: v.name, value: v.text, type: v.type, variablesReference: 0, memoryReference: hx(v.addr), ...(k === 0 ? { evaluateName: v.name } : {}) })) };
       const f = S.frames[k];
-      return { variables: (f ? f.args : []).map((v, i) => ({ name: `arg${i}`, value: `${hx(v)} (${v | 0})`, variablesReference: 0, memoryReference: hx(v) })) };
+      return { variables: which === SCOPE_LOCALS ? [] : (f ? f.args : []).map((v, i) => ({ name: `arg${i}`, value: `${hx(v)} (${v | 0})`, variablesReference: 0, memoryReference: hx(v) })) };
     }
     const r = await S.t.regs();
     return { variables: S.t.regNames.map(n => ({ name: n, value: n === 'cycle' ? String(r[n]) : `${hx(r[n])} (${r[n] | 0})`, variablesReference: 0,

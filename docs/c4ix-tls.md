@@ -377,6 +377,48 @@ test-tls's server and throwaway CA. It also checks:
 - the redirect from http to https;
 - a machine with no date.
 
+## libcurl: libtls under another's engine
+
+`ports/curl` (andrakis/c4-curl, curl 8.14.1, for NetSurf) runs BearSSL's
+engine itself, in curl's `lib/vtls/bearssl.c`: its own buffers, its own
+reads and writes through curl's connection filters, its ALPN and sessions.
+Alone, that file would set the client up with `br_ssl_client_init_full`:
+BearSSL's plain C for every primitive, and every root of the CA file
+decoded by BearSSL's PEM and X.509 interpreters at each connection. So
+libtls lends it its own setup instead (`tls.h`, under `BR_BEARSSL_H__`):
+
+- `tls_c4_client_setup(cc, x, cfg, flags, buf, len)` sets the program's
+  `br_ssl_client_context` up as `tls_connect` sets its own: TLS 1.2 with
+  libtls's suites, the accelerated primitives (`pick`), libtls's X.509
+  engine `x` (`tls_c4_x509_size()` bytes, the program's, kept as long as
+  the context) checking the chain against `cfg`'s roots, decoded when a
+  certificate names one, the name and the dates, the I/O buffer and the
+  entropy. `flags` (`TLS_C4_NOVERIFYCERT`, `NAME`, `TIME`) turns checks off
+  for this context alone: curl's `CURLOPT_SSL_VERIFYPEER` and `VERIFYHOST`.
+- `tls_c4_client_started(cc)`, after `br_ssl_client_reset`: X25519 first
+  among the ClientHello's curves, as `tls_connect` has it.
+- `tls_c4_refusal(x, err)`: the word for a refused certificate
+  (`expired`, `wrong-host`, ...), or 0.
+- `tls_c4_x509_free(x)`: the certificate it was holding.
+
+`tls_connect_socket` is built on the same code (`client_setup` in
+`tls.c`), so `fetch` and `pkg` are as they were. curl keeps one
+`tls_config` for the default roots for the whole process, and makes one of
+a connection's own for `CURLOPT_CAINFO` or `CURLOPT_CAINFO_BLOB`.
+
+### Tests
+
+In `make test-tls`, where `ports/curl` is here: `ports/curl/c4/tests/curlget.c`
+is linked with `.curl/BITS/libcurl.c4l`, `.zlib/BITS/libz.c4l`, libtls and
+BearSSL (`tools/br-build.sh`'s `curlget`, `BR_CURLGET`), and on both
+machines fetches what `fetch` fetches -- the RSA and ECDSA chains (each
+with its ChaCha20 suite), 1 MB, a chunked body, a redirect followed, HTTP
+404, plain http -- and the test server's `/gzip/N` and `/deflate/N` bodies
+inflated by curl, a `POST /echo`, and three URLs at once on one multi
+handle (`curl_multi_poll`, which curl's socketpair wakes). The expired,
+wrong-host and unknown-issuer certificates are refused in libtls's words,
+`-k` takes the self-signed one, and the TLS 1.1 server is refused.
+
 ## TLS0: the date and random numbers
 
 Before this, C4IX had neither:

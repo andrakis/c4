@@ -138,9 +138,11 @@ int open(char *path, int flags, ...) {
     }
     if (NO_PATH(path)) return fail(ENOENT);
     if ((flags & O_DIRECTORY) && stat(path, &s) == 0 && !S_ISDIR(s.st_mode)) return fail(ENOTDIR);
-    // O_NOFOLLOW: a symbolic link at the end is not opened through
-    if ((flags & O_NOFOLLOW) && ulstat2(path, st, 1) == 0 && st[0] == 4) return fail(ELOOP);
-    fd = uopen3(path, flags & (O_ACCMODE | O_CREAT | O_TRUNC | O_NONBLOCK | O_APPEND | O_EXCL | O_NOCTTY | O_CLOEXEC), mode);
+    // O_NOFOLLOW: a symbolic link at the end is refused with ELOOP. The
+    // kernel enforces it in the VFS, in one step with the open (sys_open2),
+    // so pass the bit through -- a libc lstat-then-open here would be the
+    // very race the flag exists to close.
+    fd = uopen3(path, flags & (O_ACCMODE | O_CREAT | O_TRUNC | O_NONBLOCK | O_APPEND | O_EXCL | O_NOCTTY | O_CLOEXEC | O_NOFOLLOW), mode);
     if (fd >= 0) return fd;
     // the kernel's own errno: EACCES (plan-users.md U2), ENXIO
     if (fd < -1) return fail(0 - fd);

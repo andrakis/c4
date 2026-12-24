@@ -158,6 +158,13 @@ enum {
 	C4R_LOADCOMPLETE,
 	C4R_SRCMAP,         // char *: the SMAP chunk's payload (C4ROPT_SRCMAP), or 0
 	C4R_SRCMAPLEN,      // its length in bytes
+#ifdef LOADC4R_SVAR
+	// the SVAR chunk's (plan-debugger D10: each function's parameters and
+	// locals), kept only by the tools that carry it (c4rlink): to every
+	// other program this struct, and so its code, is as it was
+	C4R_SVARS,          // char *: its payload, or 0
+	C4R_SVARSLEN,       // its length in bytes
+#endif
 	C4R__Sz
 };
 
@@ -365,7 +372,14 @@ void c4r_read_trailer (int fd, int *c4r, char *buffer, int wordbytes) {
 		if (tag == c4r__charword('S', 'M', 'A', 'P') && !c4r[C4R_SRCMAP]) {
 			c4r[C4R_SRCMAP] = (int)p;
 			c4r[C4R_SRCMAPLEN] = len;
-		} else free(p);
+		}
+#ifdef LOADC4R_SVAR
+		else if (tag == c4r__charword('S', 'V', 'A', 'R') && !c4r[C4R_SVARS]) {
+			c4r[C4R_SVARS] = (int)p;
+			c4r[C4R_SVARSLEN] = len;
+		}
+#endif
+		else free(p);
 	}
 }
 
@@ -747,6 +761,9 @@ int *c4r_load_opt_real (char *file, int options) {
 						}
 					}
 					if (c4r[C4R_SRCMAP]) free((char *)c4r[C4R_SRCMAP]);
+#ifdef LOADC4R_SVAR
+					if (c4r[C4R_SVARS]) free((char *)c4r[C4R_SVARS]);
+#endif
 					free((char *)c4r[C4R_FILENAME]);
 				} else {
 				// Success, cleanup buffer and file, return
@@ -834,6 +851,9 @@ void c4r_free (int *c4r) {
 	}
 	if (c4r[C4R_CONSTRUCTORS]) { free((int *)c4r[C4R_CONSTRUCTORS]); c4r[C4R_CONSTRUCTORS] = 0; }
 	if (c4r[C4R_SRCMAP]) { free((char *)c4r[C4R_SRCMAP]); c4r[C4R_SRCMAP] = 0; }
+#ifdef LOADC4R_SVAR
+	if (c4r[C4R_SVARS]) { free((char *)c4r[C4R_SVARS]); c4r[C4R_SVARS] = 0; }
+#endif
 	if (c4r[C4R_DESTRUCTORS]) {
 		if (c4r_debug) printf("lc4r: freeing destructors @ 0x%X\n", c4r[C4R_CONSTRUCTORS]);
 		free((int *)c4r[C4R_DESTRUCTORS]); c4r[C4R_DESTRUCTORS] = 0;

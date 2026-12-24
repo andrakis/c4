@@ -50,7 +50,8 @@ Building the blob decompresses files with the host's `bunzip2`.
 | `make c4or1k.c4r` | The hosted image, c4lc `-O`. Runs under c4m or c4mp. |
 | `make c4or1k-cisc.c4r` | Built with c4lc `-mcisc`, which emits c4mp's `LXI`/`SXI`. Runs under c4mp only. |
 | `make c4or1k-jit.c4r` | Adds `jit.c` and `-D C4OR1K_JIT=1`: translates guest code into c4m bytecode at run time. |
-| `make c4or1k-native` | `gcc -O2 -include src/c4or1k/native.h` over the same sources. |
+| `make c4or1k-native` | `gcc -O2 -fwrapv -include src/c4or1k/native.h` over the same sources. |
+| `make c4or1k-native32` | The same at `-m32`, as c4pc's i486 kernel builds it (B0). |
 
 The hosted builds compile each module separately and in parallel
 (`C4LC_JOBS`, default `nproc`), then link with c4rlink.
@@ -114,7 +115,8 @@ The test programs are `tests/*.s`, assembled by `tools/asm.py` into
 | `net.c`, `net.h` | The synthetic LAN peer: ARP, DHCP, ICMP echo, DNS. |
 | `boot.c`, `boot.h` | Loads the kernel and patches its device tree's memory size. |
 | `main.c` | Argument handling and the three modes. |
-| `native.h` | The shim force-included by the native build: libc headers, `#define int long`, `__time`, `__c4_cycles`, and termios for raw mode. |
+| `native.h` | The shim force-included by the native build: libc headers, `__time`, `__c4_cycles`, and termios for raw mode. |
+| `or1k_word.h` | The widths the code means (`oword`, `i32`/`u32`, `i64`/`u64`), chosen per build: c4lc's word, or gcc's `<stdint.h>` at 32 or 64 bits. |
 | `run-c4or1k.sh` | Puts the terminal in raw mode from outside, then runs `c4m load-c4r.c`. Used by the M3 targets. |
 | `tools/asm.py` | A two-pass OR1000 assembler for the test programs. `tools/asm_m0.py` is M0's original hand-assembler. |
 | `tools/or1k-oracle.js` | Runs a test binary through jor1k's `safecpu.js` and dumps state in `main.c`'s format. |

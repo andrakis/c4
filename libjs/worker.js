@@ -35,6 +35,7 @@
 //   peek    { id, addr, len }                     read guest memory
 //   poke    { id, addr, bytes }                   write guest memory
 //   dbg     { data }                              the debugger's client's bytes (boot's debug: { image, wait })
+//   dbg-client { come }                           a client came, or went (?debug=ws: serve.mjs's port)
 // Worker -> page
 //   out     { bytes }         console output, and the echo of what was typed
 //   kbd     { raw }           a program opened or closed /dev/tty
@@ -605,6 +606,15 @@ const onMessage = e => {
           dsrv.feed(m.data);
           if (!was && dsrv.running) { lostMs += performance.now() - dbgAt; postStatus(true); parked = false; schedule(0); }
           else if (dsrv.running && dsrv.pauseReq) schedule(0);
+        }
+        break;
+      // a client of the page's server came (acks again, as gdb begins) or
+      // went: what it set goes, and the machine runs on (cli.js's socket)
+      case 'dbg-client':
+        if (dsrv && m.come) dsrv.framer.acks = true;
+        else if (dsrv) {
+          dbg.clearAll();
+          if (!dsrv.running && !dsrv.ended) { dsrv.resumeAll(); lostMs += performance.now() - dbgAt; postStatus(true); parked = false; schedule(0); }
         }
         break;
       case 'peek': {

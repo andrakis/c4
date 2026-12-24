@@ -135,6 +135,7 @@ skip test-libjs /test-or1k: no sysroot/ Linux on OpenRISC needs its sysroot, fro
 test-libjs-ladder    full
 test-libjs-switch    quick  the page's switch (net.js, hvnet.js): node alone, seconds
 test-libjs-or1k-nat  full   needs=here  Linux on OpenRISC on the page's nat under node (or1k.js on the switch): its sysroot is ~/git/c4-or1k-sysroot, outside the tree
+test-c4pc-or1k       full   needs=kvm,here  Linux on OpenRISC in c4pc.elf's hidden --or1k, in QEMU (plan-or1k-c4pc.md B1-B7): its vmlinux is ~/git/jorconsole's, outside the tree
 test-dbg-core        quick  the debugger's core in libjs: breakpoints, stepping, the same run with them (plan-debugger D0)
 test-dbg-cli         quick  the debugger's wire and tools/c4dbg.mjs: a scripted session, ^C on a running C4IX (D1)
 test-dbg-c4pc        quick  the debugger in c4pc: the same session as libjs's, both engines stepped side by side (D2)
@@ -143,6 +144,7 @@ test-dbg-smp         quick  the debugger on 4 CPUs: all stop together, a step mo
 test-dbg-watch       quick  the debugger's watchpoints (store, memcpy, DMA, accelerator, the user window), catches, tracepoints, the ring (D5)
 test-dbg-time        quick  the debugger's time while paused: RTC_MS, the PIT, C4IX's uptime and sleep on the real clock, on both engines (D6)
 test-dbg-dap         quick  the debugger for VS Code: its adapter spoken to as VS Code does, breakpoints, steps, frames, registers, disassembly, memory, on both engines (D9)
+test-svar            quick  the debugger's variables (SVAR, c4lc -g): by name, kind, place and type; -g0 unchanged; c4rlink's merge, with and without gc; 32 and 64 bits (D10)
 test-dbg-bare        full   needs=kvm  the debugger on the bare PC: c4pc.elf in QEMU, COM2 a TCP port, test-dbg-c4ix's session read as c4pc-host's, a kernel watchpoint (D7)
 test-dbg-page        hand   the debugger's panel in the page (?debug): a breakpoint clicked in ls's source, ls run, the stop, bt, registers; a browser on CDP_URL signed in to the proxy on DBG_PAGE_PORT (D8)
 test-libjs-web       hand   a browser on CDP_URL, and a server
@@ -188,6 +190,7 @@ test-c4ix-perm       in     of=test-c4pc
 test-c4ix-priv       in     of=test-c4pc
 test-c4ix-procpid    in     of=test-c4pc
 test-c4ix-tail       in     of=test-c4pc
+test-c4ix-lfs        in     of=test-c4pc
 test-c4ix-ash        in     of=test-c4pc
 test-c4ix-c99        in     of=test-c4pc
 test-c4ix-configure  in     of=test-c4pc

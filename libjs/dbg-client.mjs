@@ -194,7 +194,13 @@ export class Program {
     this.files = this.map ? this.map.files : [];
     this.funcs = this.an.funcs;
     this.starts = new Set(this.funcs.map(f => f.start));
+    // the variables (SVAR, c4lc -g since D10): a function's start -> its
+    // parameters and locals, { name, off (words from bp), kind (0 a
+    // parameter, 1 a local, 2 a block's), type, bytes (0: a word) }
+    const sv = this.img.svar && !this.img.svar.unknown ? this.img.svar.funcs : [];
+    this.svars = new Map(sv.map(f => [f.start, f.vars]));
   }
+  varsOf(func) { return func ? this.svars.get(func.start) || null : null; }
   off(addr) { return Math.floor((addr - this.base) / this.W); }
   addr(off) { const a = this.base + off * this.W; return this.W === 4 ? a | 0 : a; }
   contains(addr) { const o = this.off(addr); return addr >= this.base && o >= 0 && o < this.code.length; }
@@ -353,6 +359,9 @@ export class Session {
     const one = async s => {
       if (s[0] === '$') { const r = await this.t.regs(); if (!(s.slice(1) in r)) throw new Error(`no register ${s}`); return r[s.slice(1)]; }
       if (/^-?(0x[0-9a-f]+|\d+)$/i.test(s)) return Number(s) | 0;
+      // a parameter or local of the innermost frame (SVAR): its value
+      const lv = await this.localVar(s);
+      if (lv && lv.value !== null) return lv.value;
       const { prog } = await this.here();
       for (const p of prog && prog !== this.p ? [prog, this.p] : [this.p]) {
         const f = p.funcNamed(s);
@@ -457,6 +466,76 @@ export class Session {
       else this.print(`${hx(r.pc)} in ${w.func.name}`);
     }
     this.lastFunc = w.func;
+  }
+
+  // ---- variables (SVAR, D10) ----
+  // A frame's parameters and locals as its image names them, with their
+  // values: [{ name, kind, type, addr, text, value }], or null when the
+  // image has none for it (not compiled -g by c4lc). FR is one of
+  // backtrace's frames, FIRST whether it is the innermost, R the
+  // registers. The innermost frame before its ENT has no frame yet: its
+  // parameters are found from sp, and its locals are not there.
+  async frameVars(fr, first, r) {
+    if (!fr || fr.trap || !fr.func || !fr.prog) return null;
+    const vs = fr.prog.varsOf(fr.func);
+    if (!vs) return null;
+    const W = this.t.W;
+    const entry = first && fr.off === fr.func.start;
+    const base = entry ? r.sp - W : fr.bp;
+    const { dir } = await this.at(fr.pc, fr.mode, r);
+    const out = [];
+    for (const v of vs) {
+      const addr = W === 4 ? (base + v.off * W) | 0 : base + v.off * W;
+      if (entry && v.kind !== 0) { out.push({ ...v, addr, text: '<not made yet: the function has not entered>', value: null }); continue; }
+      let got;
+      try { got = await this.varValue(v, addr, dir); } catch (e) { got = { text: `<${e.message}>`, value: null }; }
+      out.push({ ...v, addr, ...got });
+    }
+    return out;
+  }
+  // a variable's value, as its type has it: { text, value (a word, or null) }
+  async varValue(v, addr, dir) {
+    const W = this.t.W, ty = v.type;
+    const arr = /\[(\d+)\]$/.exec(ty);
+    const agg = !!arr || (/^struct\b/.test(ty) && !ty.endsWith('*')) || ty === 'array';
+    if (agg) {
+      const n = Math.min(v.bytes || W, 64);
+      const b = await this.read(addr, n, dir);
+      if (arr && /^(unsigned |signed )?char\[/.test(ty)) {
+        const z = b.indexOf(0);
+        const s = [...b.subarray(0, z < 0 ? b.length : z)].map(c => c >= 32 && c < 127 && c !== 34 && c !== 92 ? String.fromCharCode(c) : `\\x${c.toString(16).padStart(2, '0')}`).join('');
+        return { text: `"${s}"${z < 0 && v.bytes > n ? '...' : ''}`, value: null };
+      }
+      return { text: `{${v.bytes || W} bytes: ${[...b].map(x => x.toString(16).padStart(2, '0')).join(' ')}${v.bytes > n ? ' ...' : ''}}`, value: null };
+    }
+    if (v.bytes === 8 && W === 4) {
+      const b = await this.read(addr, 8, dir);
+      const dv = new DataView(b.buffer, b.byteOffset, 8);
+      if (ty === 'double') return { text: String(dv.getFloat64(0, true)), value: null };
+      return { text: (/^unsigned/.test(ty) ? dv.getBigUint64(0, true) : dv.getBigInt64(0, true)).toString(), value: null };
+    }
+    const w = await this.word(addr, dir);
+    if (ty.endsWith('*') || ty === 'function') return { text: hx(w), value: w };
+    if (ty === 'char' || /^(unsigned |signed )char$/.test(ty)) {
+      const c = ty === 'signed char' ? (w << 24) >> 24 : w & 255;
+      return { text: `${c} '${c >= 32 && c < 127 ? String.fromCharCode(c) : `\\x${(c & 255).toString(16).padStart(2, '0')}`}'`, value: c };
+    }
+    if (ty === 'float' && W === 4) return { text: String(new Float32Array(new Int32Array([w]).buffer)[0]), value: w };
+    if (ty === 'double') return { text: String(new Float64Array(new BigInt64Array([BigInt(w)]).buffer)[0]), value: w };
+    if (/^unsigned (int|long)$/.test(ty) || ty === 'size_t') return { text: String(W === 4 ? w >>> 0 : w), value: w };
+    if (/^(unsigned short)$/.test(ty)) return { text: String(w & 65535), value: w & 65535 };
+    if (ty === 'short') return { text: String((w << 16) >> 16), value: (w << 16) >> 16 };
+    if (ty === '_Bool') return { text: w ? 'true' : 'false', value: w };
+    return { text: String(w), value: w };
+  }
+  // the innermost frame's variable NAME, or null
+  async localVar(name) {
+    if (!/^[A-Za-z_]\w*$/.test(name)) return null;
+    const r = await this.t.regs();
+    const c = await this.at(r.pc, r.mode, r);
+    if (!c.w.func) return null;
+    const vs = await this.frameVars({ pc: r.pc, bp: r.bp, mode: r.mode, prog: c.prog, ...c.w }, true, r);
+    return vs ? vs.find(v => v.name === name) || null : null;
   }
 
   // the frames, innermost first: { pc, bp, mode, func, file, line, args },
@@ -652,7 +731,9 @@ export class Session {
           else expr.push(k);
         }
         if (!expr.length) throw new Error(`${cmd} what?`);
-        let addr = await this.value(expr.join(' ').replace(/^\*/, ''));
+        // a variable of the frame (SVAR) is watched where it is, not at its value
+        const wv = expr.length === 1 ? await this.localVar(expr[0]) : null;
+        let addr = wv ? wv.addr : await this.value(expr.join(' ').replace(/^\*/, ''));
         const r = await this.t.regs();
         let note = '', va;
         if (!phys && this.os && r.mode && r.ptbr) {
@@ -758,6 +839,14 @@ export class Session {
               this.print(`${String(no).padEnd(5)}${hx(x.addr)}  ${String(x.hits).padEnd(5)} ${desc}`);
             }
           }
+        } else if (/^(args|locals)$/.test(what)) {
+          // the innermost frame's parameters, or its locals (SVAR: c4lc -g)
+          const r = await this.t.regs(), c = await this.at(r.pc, r.mode, r);
+          const vs = c.w.func ? await this.frameVars({ pc: r.pc, bp: r.bp, mode: r.mode, prog: c.prog, ...c.w }, true, r) : null;
+          if (!vs) { this.print('No variables known here (compile it -g with c4lc).'); return true; }
+          const sel = vs.filter(v => what === 'args' ? v.kind === 0 : v.kind !== 0);
+          if (!sel.length) this.print(what === 'args' ? 'No arguments.' : 'No locals.');
+          for (const v of sel) this.print(`${v.name} = ${v.text}`);
         } else if (/^ring$/.test(what)) {
           const n = Number(rest[1]) || 16, ring = (await this.t.ring()).slice(0, n);
           const r = await this.t.regs();
@@ -803,6 +892,9 @@ export class Session {
       case 'p': case 'print': {
         const m = /^(?:\/x\s*)?(.*)$/.exec(arg);
         const { dir } = await this.here();
+        // a variable of the frame (SVAR) as its type shows it
+        const lv = await this.localVar(m[1].trim());
+        if (lv) { this.print(arg.startsWith('/x') && lv.value !== null ? hxs(lv.value) : lv.text); return true; }
         const v = await this.value(m[1].replace(/^\*/, ''));
         const val = arg.replace(/^\/x\s*/, '')[0] === '*' || (!m[1].startsWith('$') && this.p.global(m[1]) !== null) ? await this.word(v, dir) : v;
         this.print(arg.startsWith('/x') ? hxs(val) : `${val}`);

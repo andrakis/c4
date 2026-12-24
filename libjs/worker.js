@@ -93,9 +93,10 @@ let dbg = null, dsrv = null, dbgAt = 0;
 // URL; the first get() of a name fetches that one file with a
 // synchronous XHR (allowed in a worker, and the machine's OPEN is
 // synchronous anyway) and keeps it.
-function fetchSync(base, name) {
+// (V, the index's version, page.js fetchIndex: a URL of this build's)
+function fetchSync(base, name, v) {
   const x = new XMLHttpRequest();
-  x.open('GET', base + name.split('/').map(encodeURIComponent).join('/'), false);
+  x.open('GET', base + name.split('/').map(encodeURIComponent).join('/') + (v ? `?v=${v}` : ''), false);
   x.responseType = 'arraybuffer';
   x.send();
   return x.status === 200 ? new Uint8Array(x.response) : null;
@@ -195,7 +196,7 @@ function start(msg) {
   // Files arrive as Uint8Arrays or bare ArrayBuffers; the disk
   // controller wants bytes it can index.
   // A lazy disk's files with a hash go to the page to keep, as they are read.
-  const files = msg.lazy ? new LazyFiles(msg.lazy.index, name => fetchSync(msg.lazy.base, name), (name, hash, bytes) => {
+  const files = msg.lazy ? new LazyFiles(msg.lazy.index, name => fetchSync(msg.lazy.base, name, msg.lazy.v), (name, hash, bytes) => {
     cacheFiles.push([name, hash, bytes]);
     postMessage({ type: 'cache', name, hash, bytes: bytes.slice() });
   }) : new Map((msg.disk || []).map(([n, b]) => [n, b instanceof Uint8Array ? b : new Uint8Array(b)]));

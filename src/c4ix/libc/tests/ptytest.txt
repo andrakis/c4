@@ -1,5 +1,7 @@
 pair: master 1, slave /dev/pts/N 1, locked until unlockpt 1, grantpt and unlockpt 0
 pair: isatty 1 1, ttyname is ptsname 1, tcgetpgrp with no session -1
+others: the console 1 1 1, a file 1, /dev/null 1, a closed fd 1
+others: a pipe 1 1, with a size 1 1
 erase: read [ac\n] echo [ab\b \bc\r\n]
 kill: read [ok\n] echo [xyz\b \b\b \b\b \bok\r\n]
 word erase: read [one three\n] echo [one two\b \b\b \b\b \bthree\r\n]

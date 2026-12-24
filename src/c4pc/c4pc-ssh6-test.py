@@ -325,18 +325,18 @@ try:
     out = pc.cmd('sshd client', 300)
     check(out is not None and 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5' in out, 'VM 0: sshd client', f'sshd client: {out!r}')
     out = pc.cmd(f"sshd add '{PUB}'", 120)
-    check('root\'s key added' in (out or ''), 'VM 0: sshd add the host\'s key', f'sshd add: {out!r}')
+    check('the key is added to /root/.ssh/authorized_keys' in (out or ''), 'VM 0: sshd add the host\'s key', f'sshd add: {out!r}')
     out = pc.cmd(f"sshd add 'from=\"10.0.2.2\" {LPUB}'", 120)
     check('"from" is not an option this server takes' in (out or ''), 'VM 0: sshd add refuses an option Dropbear does not take (from=)',
           f'sshd add from=: {out!r}')
     out = pc.cmd(f"sshd add 'restrict {LPUB}'", 120)
-    check('root\'s key added' in (out or '') and 'with its options' in (out or ''), 'VM 0: sshd add a key with an option (restrict)',
+    check('the key is added to /root/.ssh/authorized_keys' in (out or '') and 'with its options' in (out or ''), 'VM 0: sshd add a key with an option (restrict)',
           f'sshd add restrict: {out!r}')
     out = pc.cmd(f"sshd add 'no-port-forwarding {LPUB}'", 120)
     check('its line now has these options' in (out or ''), 'VM 0: the same key with other options takes their place',
           f'sshd add no-port-forwarding: {out!r}')
     out = pc.cmd(f"sshd add 'no-port-forwarding {LPUB}'", 120)
-    check('root has that key already' in (out or ''), 'VM 0: the same key and options again: there already', f'{out!r}')
+    check('that key is already in /root/.ssh/authorized_keys' in (out or ''), 'VM 0: the same key and options again: there already', f'{out!r}')
     out = pc.cmd('cat /root/.ssh/authorized_keys', 60)
     lines = [l for l in (out or '').split('\n') if LBLOB in l]
     check(len(lines) == 1 and lines[0].startswith('no-port-forwarding ssh-ed25519 '),
@@ -347,7 +347,7 @@ try:
     out = pc.cmd('vm ssh b on -s', 600)
     times['vm ssh b on -s'] = time.time() - t
     bs = says(out, 'b')
-    check(bs.count('root\'s key added') == 3 and 'with its options, to b' in (out or ''),
+    check(bs.count('the key is added to /root/.ssh/authorized_keys') == 3 and 'with its options, to b' in (out or ''),
           'vm ssh b on -s: three keys given, the limited one with its option', f'vm ssh b on -s: {out!r}')
     check(re.search(r'sshd: on: listening on port 22 \(task \d+\), keys only', bs) is not None,
           f'vm ssh b on -s: on ({times["vm ssh b on -s"]:.1f} s)', f'vm ssh b on -s: {out!r}')

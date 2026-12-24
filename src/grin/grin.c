@@ -49,6 +49,7 @@ static void ini_defaults() {
     ini.sw = 640; ini.sh = 480; ini.scheme = 0; ini.pattern = 0; ini.saver = 0; ini.wait = 5; ini.chime = 1;
 }
 
+int ini_number(char *s) { int n; n = 0; while (*s >= '0' && *s <= '9') { n = n * 10 + (*s - '0'); ++s; } return n; }
 static int ini_num(char *s) {
     int n;
     n = 0;
@@ -63,6 +64,16 @@ static int ini_key(char *p, char *key) {
     while (key[k]) { if ((p[k] | 32) != key[k]) return 0 - 1; ++k; }
     if (p[k] != '=') return 0 - 1;
     return ini_num(p + k + 1);
+}
+
+// "key=a.b.c.d" at p: the address (as a word, so -1 means no such line --
+// 255.255.255.255 is no address one keeps), or -1
+static int ini_ipkey(char *p, char *key) {
+    int k;
+    k = 0;
+    while (key[k]) { if ((p[k] | 32) != key[k]) return 0 - 1; ++k; }
+    if (p[k] != '=') return 0 - 1;
+    return grin_ip_parse(p + k + 1);
 }
 
 static void ini_load() {
@@ -85,6 +96,11 @@ static void ini_load() {
         if ((v = ini_key(p, "saver")) >= 0 && v < saver_count()) ini.saver = v;
         if ((v = ini_key(p, "wait")) >= 1 && v <= 60) ini.wait = v;
         if ((v = ini_key(p, "chime")) >= 0 && v <= 1) ini.chime = v;
+        if ((v = ini_key(p, "netfixed")) >= 0 && v <= 1) ini.netfixed = v;
+        if ((v = ini_key(p, "netbits")) >= 8 && v <= 30) ini.netbits = v;
+        if ((v = ini_ipkey(p, "netip")) >= 0) ini.netip = v;
+        if ((v = ini_ipkey(p, "netgw")) >= 0) ini.netgw = v;
+        if ((v = ini_ipkey(p, "netdns")) >= 0) ini.netdns = v;
         while (i < n && inibuf[i] != '\n') ++i;
         ++i;
     }
@@ -99,6 +115,14 @@ static void ini_line(char *key, int v) {
     ui_ncat(inibuf, "\n", INI_MAX);
 }
 
+static void ini_ipline(char *key, int v) {
+    char a[20];
+    ui_ncat(inibuf, key, INI_MAX);
+    ui_ncat(inibuf, "=", INI_MAX);
+    ui_ncat(inibuf, grin_ip_str(v, a), INI_MAX);
+    ui_ncat(inibuf, "\n", INI_MAX);
+}
+
 void ini_save() {
     int fd;
     inibuf[0] = 0;
@@ -110,6 +134,14 @@ void ini_save() {
     ini_line("saver", ini.saver);
     ini_line("wait", ini.wait);
     ini_line("chime", ini.chime);
+    if (ini.netfixed || ini.netip) {
+        // the network's (Control Panel's Network): addresses as a person writes them
+        ini_line("netfixed", ini.netfixed);
+        ini_line("netbits", ini.netbits);
+        ini_ipline("netip", ini.netip);
+        ini_ipline("netgw", ini.netgw);
+        ini_ipline("netdns", ini.netdns);
+    }
     if ((fd = open("GRIN.INI", O_WRONLY | O_CREAT | O_TRUNC)) < 0) return;
     write(fd, inibuf, ui_len(inibuf));
     close(fd);
@@ -325,6 +357,14 @@ void grin_picture(int pic, int x, int y) {
         k = 0;
         while (k < 8) { d_rect(x + 11 + k, y + 11 - k, 1, 10 + 2 * k, C_DARK); ++k; }
         d_rect(x + 22, y + 13, 2, 6, C_SHADOW); d_rect(x + 26, y + 10, 2, 12, C_SHADOW);
+    } else if (pic == PIC_NET) {
+        // two machines and the cable between them
+        d_rect(x + 1, y + 5, 12, 9, C_DARK); d_rect(x + 2, y + 6, 10, 7, 0x0000a0);
+        d_rect(x + 5, y + 14, 4, 2, C_SHADOW);
+        d_rect(x + 19, y + 17, 12, 9, C_DARK); d_rect(x + 20, y + 18, 10, 7, 0x0000a0);
+        d_rect(x + 23, y + 26, 4, 2, C_SHADOW);
+        d_line(x + 7, y + 16, x + 7, y + 22, C_DARK); d_line(x + 7, y + 22, x + 19, y + 22, C_DARK);
+        d_line(x + 25, y + 16, x + 25, y + 10, 0x20a020); d_line(x + 25, y + 10, x + 13, y + 10, 0x20a020);
     } else if (pic == PIC_CALC) {
         d_rect(x + 5, y + 1, 22, 30, C_DARK);
         d_rect(x + 6, y + 2, 20, 28, C_FACE);
@@ -685,6 +725,7 @@ int main(int argc, char **argv) {
     wk_min_icons(1);
     saver_marquee = "grin -- C4DOS in the manner of Windows 3.1";
     wk_init(&shell);
+    grin_net_start();                 // GRIN.INI's address, where Control Panel's Network kept one
     apps_init();
     fwin_init();
     progman_open();

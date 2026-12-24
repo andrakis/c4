@@ -487,6 +487,10 @@ static void term_type() {
 // stdout, and its own messages, and Power Off's, would go into that
 // window and never reach the console. Instead what was opened is closed,
 // 0, 1 and 2 are as they were, and term_open says no shell started.
+//
+// The pipes have the window's size before the spawn: a pipe with one is a
+// terminal to what runs there (libc's isatty, sh's test -t), and one
+// without is not, so from its first instruction it sees a terminal.
 static char *sh_argv[3] = { "c4ix-sh.c4r", "-p", 0 };   // -p: the prompt on the input line
 static int start(struct term *t, char *path, int argc, char **argv) {
     int pin[2], pout[2], s0, s1, s2;
@@ -494,6 +498,8 @@ static int start(struct term *t, char *path, int argc, char **argv) {
     term_type();
     if (upipe(pin) < 0) return 0;
     if (upipe(pout) < 0) { uclose(pin[0]); uclose(pin[1]); return 0; }
+    uwinsize_set(pin[0], t->g->rows, t->g->cols);
+    uwinsize_set(pout[0], t->g->rows, t->g->cols);
     s0 = udup(STDIN); s1 = udup(STDOUT); s2 = udup(STDERR);
     if (s0 >= 0 && s1 >= 0 && s2 >= 0) {
         ucloexec(pin[1], 1); ucloexec(pout[0], 1);
@@ -530,10 +536,8 @@ int term_open(char *cmd) {
     if (!(t->g = tg_new(i))) { t->ended = 1; win_close(i); return 0 - 1; }   // no memory left for it
     t->g->apc = apc; t->g->ctx = (char *)t; t->g->reply = term_answer;
     if (cmd) ui_ncpy(t->pending, cmd, 128);
+    // its size on its pipes (start), for what runs in it to ask (regrid)
     if (!start(t, "c4ix-sh.c4r", 2, sh_argv)) { tg_say(t->g, "desktop: could not start a shell\n"); t->ended = 1; t->pid = 0 - 1; return i; }
-    // its size on its pipes, for what runs in it to ask (regrid)
-    uwinsize_set(t->in_w, TG_ROWS, TG_COLS);
-    uwinsize_set(t->out_r, TG_ROWS, TG_COLS);
     // "Terminal - task N": the id ps shows for this window's shell; then the
     // machine's name (hostname), unless it is plain c4ix
     ui_cpy(tmp, "Terminal - task ");
@@ -617,6 +621,9 @@ static void term_adopt(int pid, char *title) {
     if (upipe(pin) == 0) {
         if (upipe(pout) == 0) {
             ucloexec(pin[1], 1); ucloexec(pout[0], 1);
+            // a terminal to the program, as start's are
+            uwinsize_set(pin[0], t->g->rows, t->g->cols);
+            uwinsize_set(pout[0], t->g->rows, t->g->cols);
             ok = ufdgive(pid, pout[1], STDOUT) >= 0 && ufdgive(pid, pin[0], STDIN) >= 0;
             uclose(pout[1]);
             if (ok) t->out_r = pout[0];

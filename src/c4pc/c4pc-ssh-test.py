@@ -289,10 +289,10 @@ try:
 
     # ---- no key on VM 0: vm ssh b on asks for no password ----
     out = pc.cmd('vm ssh b on', 300)
-    check('-n asks for none' in says(out, 'b') and 'stays off' in (out or ''),
+    check('no one could log in' in says(out, 'b') and 'stays off' in (out or ''),
           'vm ssh b on, with no key to give: b refuses, asks nothing, and vm ssh says why', f'vm ssh b on: {out!r}')
     out = pc.cmd('sshd on -n', 120)
-    check('-n asks for none' in (out or ''), 'VM 0: sshd on -n refuses where it would ask', f'sshd on -n: {out!r}')
+    check('no one could log in' in (out or ''), 'VM 0: sshd on -n refuses where it would ask', f'sshd on -n: {out!r}')
     check(port_closed(P_B), 'b: still nothing on 22', 'b greets on 22')
 
     # ---- VM 0's keys: its dbclient key, and the host's ----
@@ -300,16 +300,16 @@ try:
     check(out is not None and re.search(r'^ssh-ed25519 AAAAC3NzaC1lZDI1NTE5\S+ root@\S+$', out, re.M),
           f'VM 0: sshd client makes its key for dbclient ({times["sshd client"]:.1f} s)', f'sshd client: {out!r}')
     out = pc.cmd('sshd add ' + PUB, 120)
-    check('root\'s key added' in (out or ''), 'VM 0: sshd add the host\'s key', f'sshd add: {out!r}')
+    check('the key is added to /root/.ssh/authorized_keys' in (out or ''), 'VM 0: sshd add the host\'s key', f'sshd add: {out!r}')
     out = pc.cmd('sshd add ' + PUB, 120)
-    check('root has that key already' in (out or ''), 'VM 0: sshd add the same key again: there already', f'sshd add: {out!r}')
+    check('that key is already in /root/.ssh/authorized_keys' in (out or ''), 'VM 0: sshd add the same key again: there already', f'sshd add: {out!r}')
     out = pc.cmd('sshd add ssh-rsa AAAAB3NzaC1yc2E x', 120)
     check('not an ed25519 public key' in (out or ''), 'VM 0: sshd add refuses an RSA key', f'sshd add rsa: {out!r}')
 
     # ---- vm ssh b on -s ----
     out = timed('vm ssh b on -s', lambda: pc.cmd('vm ssh b on -s', 600))
     bs = says(out, 'b')
-    check(bs.count('root\'s key added') == 2, 'vm ssh b on -s: both keys given (the host\'s, VM 0\'s dbclient\'s)', f'vm ssh b on -s: {out!r}')
+    check(bs.count('the key is added to /root/.ssh/authorized_keys') == 2, 'vm ssh b on -s: both keys given (the host\'s, VM 0\'s dbclient\'s)', f'vm ssh b on -s: {out!r}')
     check(re.search(r'sshd: on: listening on port 22 \(task \d+\), keys only', bs) is not None,
           f'vm ssh b on -s: b\'s answer printed, on, keys only ({times["vm ssh b on -s"]:.1f} s)', f'vm ssh b on -s: {out!r}')
     check('vm: b is inside (nat 10.4.0.2): dbclient root@10.4.0.2 from here' in (out or ''), 'vm ssh b on -s: says where b is', f'{out!r}')
@@ -383,7 +383,7 @@ try:
     check(fingerprint(says(out, 'b')) == fp_b, 'vm ssh b key: the key kept', f'vm ssh b key: {out!r}')
     out = pc.cmd('vm ssh b on', 600)
     bs = says(out, 'b')
-    check('root has that key already' in bs and re.search(r'sshd: on: listening on port 22 \(task \d+\), passwords and keys', bs)
+    check('that key is already in /root/.ssh/authorized_keys' in bs and re.search(r'sshd: on: listening on port 22 \(task \d+\), passwords and keys', bs)
           and 'New password' not in (out or ''),
           'vm ssh b on: passwords and keys, nothing asked (root has a key there)', f'vm ssh b on: {out!r}')
     out = pc.cmd('vm ssh b off', 300)

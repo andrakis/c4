@@ -74,7 +74,7 @@ for m in libc4ix libarc libgui libc; do cp $T/lib/$m.c4s "$OUT/c4ix-$m.c4s"; don
 # (and the 32-bit disk's C4PC_IX_NEW, the Makefile's). The hypervisor's vm,
 # vmd (vm under another name) and detach too: c4pcw64.elf --hv makes the
 # 64-bit system the control, its guests 64-bit (test-c4pc-ce)
-C4IX_USER="hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui b4ke cc dmesg free mount umount df cp mkfs chmod shutdown reboot c4si setup eject hostcp ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter ln touch sntp mkfifo c4configure vm detach"
+C4IX_USER="hello uhello echo wc cat sh ps bench cycles ls mkdir top spin pin nice fmt gui b4ke cc dmesg free mount umount df cp mkfs chmod shutdown reboot c4si setup eject hostcp ping ifconfig nc netstat httpd hload nslookup hostname date stty ftpserver sshd c4exporter ln touch sntp mkfifo c4configure vm detach console"
 C4IX_ARC_USER="tar gunzip crc32 splash persist pkg"
 say "programs: $C4IX_USER $C4IX_ARC_USER"
 par "-c -D C4IX_SHARED -I src/c4ix/include" u_ src/c4ix/user $C4IX_USER $(echo $C4IX_ARC_USER | sed 's/splash//')

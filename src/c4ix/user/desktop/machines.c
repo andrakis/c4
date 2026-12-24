@@ -2587,14 +2587,10 @@ static int form_mouse(struct win *w, struct machines *t, int ev, int x, int y, i
     if (ui_hit(x, y, fx + FLX + 100, ry, 90, 26)) { form_load(t, t->sel); say(t, "As vm.cfg has it."); return 1; }
     return 0;
 }
-// Create VM's System chosen: its memory, unless one was typed; Linux on
-// OpenRISC on lan (bridged onto the relay, as jor1k is), the others on nat
+// Create VM's System chosen: its memory, unless one was typed. Its network
+// stays as chosen (nat at first, Linux on OpenRISC too)
 static void csys_chosen(struct machines *t) {
-    int k;
     if (!t->cmb_said) { ui_num(cv(t, CF_MB), sysv_mb[t->csys.sel]); t->ccaret[CF_MB] = ui_len(cv(t, CF_MB)); }
-    k = 0;
-    while (k < t->cnet.n && !same(net_items[k], same(sysv_names[t->csys.sel], "linux-openrisc1000") ? "lan" : "nat")) ++k;
-    if (k < t->cnet.n && (same(net_items[t->cnet.sel], "nat") || same(net_items[t->cnet.sel], "lan"))) t->cnet.sel = k;
 }
 // Create VM's mouse
 static void create_mouse(struct win *w, struct machines *t, int ev, int x, int y, int cx, int cy, int cwid) {

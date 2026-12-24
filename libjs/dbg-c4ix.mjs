@@ -126,6 +126,10 @@ export class C4ix {
   }
 
   // ---- programs --------------------------------------------------------
+  // Before a program is looked up by its guest path: a host whose images
+  // come slowly makes sure it has it (prefetch, which may be async: the
+  // page fetches them, web/debug.js). The CLI's are on disk, and it sets none.
+  async need(guestPath) { if (this.prefetch && guestPath) await this.prefetch(guestPath); }
   program(guestPath, base) {
     const im = this.image(guestPath);
     if (!im) { this.missing.add(guestPath); return null; }
@@ -142,6 +146,7 @@ export class C4ix {
   async programAt(pc, taskId, dir) {
     const t = await this.taskById(taskId);
     if (t && t.exe && t.code) {
+      await this.need(t.exe);
       const p = this.program(t.exe, t.code);
       if (p && p.contains(pc)) return p;
     }
@@ -151,6 +156,7 @@ export class C4ix {
     if (pa < 0) return null;
     for (const s of await this.shlibs()) {
       if (pa >= s.code && pa < s.code + s.words * this.W) {
+        await this.need(s.path);
         const p = this.program(s.path, (pc - (pa - s.code)) | 0);
         if (p) return p;
       }
@@ -167,13 +173,14 @@ export class C4ix {
     const libs = await this.shlibs();
     for (const t of await this.tasks()) {
       if (!t.exe || !t.code) continue;
+      await this.need(t.exe);
       add(this.program(t.exe, t.code), t);
       const dir = t.vfparent ? 0 : t.mmdir;
       for (const uva of t.libs) {
         if (!uva || !dir) continue;
         const pa = await this.phys(dir, uva >>> 0);
         const s = libs.find(x => x.code === pa);
-        if (s) add(this.program(s.path, uva), t);
+        if (s) { await this.need(s.path); add(this.program(s.path, uva), t); }
       }
     }
     return out;

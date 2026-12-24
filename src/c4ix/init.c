@@ -233,6 +233,35 @@ static int init_is(char *s, char *opt) {
     return *opt == 0;
 }
 
+// U7: a line `login on` in /etc/c4ix.conf turns console logins on (the
+// `console login on` switch writes it). Absent, unreadable or `login off`:
+// off. init reads it before the console's shell, as sshd's /etc/rc line.
+static int init_starts(char *s, char *p) {
+    while (*p) { if (*s != *p) return 0; ++s; ++p; }
+    return 1;
+}
+static int login_on() {
+    char buf[512];
+    int fd, n, i, bol, j;
+    if ((fd = sys_open("/etc/c4ix.conf", C4IX_O_RDONLY)) < 0) return 0;
+    n = sys_read(fd, buf, 511);
+    sys_close(fd);
+    if (n < 0) n = 0;
+    buf[n] = 0;
+    i = 0;
+    bol = 1;
+    while (i < n) {
+        if (bol && init_starts(buf + i, "login on")) {
+            j = i + 8;
+            while (buf[j] == ' ' || buf[j] == 9 || buf[j] == 13) ++j;
+            if (buf[j] == 10 || buf[j] == 0) return 1;
+        }
+        bol = buf[i] == 10;
+        ++i;
+    }
+    return 0;
+}
+
 // The demonstrations used to be what you got for asking for nothing,
 // which had the common case behind the uncommon one -- and worse, the
 // demonstrations take their programs POSITIONALLY, so a short list
@@ -509,6 +538,34 @@ int init_main(int argc, int argv) {
         }
         // shut down while the boot went on (the power button): no shell
         if (sched_halting) return 0;
+        // U7: `login on` (/etc/c4ix.conf) -> console logins. init runs
+        // Busybox's login on the console and respawns it at each logout,
+        // as getty does, in place of the root shell. On a desktop boot a
+        // marker in /tmp (root's, 0644; /tmp is never kept, so it is fresh
+        // each boot) tells the login shell to start the desktop -- but only
+        // after a root login on the console (sh.c reads it).
+        if (login_on()) {
+            char *lav[2];
+            int mfd;
+            if (desktop && (mfd = sys_open2("/tmp/c4ix-desktop",
+                    C4IX_O_WRONLY + C4IX_O_CREAT + C4IX_O_TRUNC, 420)) >= 0) {
+                if (notop) sys_write(mfd, "notop\n", 6);
+                sys_close(mfd);
+            }
+            lav[0] = "/bin/login";
+            lav[1] = 0;
+            for (;;) {
+                if (sched_halting) return 0;
+                // the seat back to root before each login (3.5): a user who
+                // has logged out does not keep the display.
+                seat_uid = 0;
+                if (!(a = task_spawn(lav[0], 1, (int)lav))) {
+                    kprintf("init: cannot start '%s'\n", lav[0]);
+                    return 1;
+                }
+                task_wait(a);
+            }
+        }
         if (!(a = task_spawn(shargv[0], shargc, (int)shargv))) {
             kprintf("init: cannot start '%s'\n", shargv[0]);
             return 1;

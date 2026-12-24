@@ -36,6 +36,9 @@
 //   ?shared=0                    use the message display path even when the page
 //                                is cross-origin isolated (serve.mjs --isolate)
 //   ?coi=0                       no service worker to isolate the page (../coi.js)
+//   ?debug | ?debug=wait         the debugger (docs/debugger.md): its panel below the
+//                                terminal (debug.js), its server in the worker; wait: the
+//                                machine stopped before its first instruction
 //
 // The Configuration button shows them all as a form (CONFIG below).
 //
@@ -237,7 +240,8 @@ const sys = params.get('image')
 const mmuDefault = !!sys.mmu && SITE.mmu !== false;
 
 // The network card (net.js), ?net:
-//   (none)  on C4IX's systems, a card on the relay (?relay, else the
+//   (none)  on C4IX's systems and C4DOS (?system=c4dos: NET.SYS,
+//           plan-c4dos-net.md D3), a card on the relay (?relay, else the
 //           site's, else relay.jaithe.dev): jor1k's network, the internet
 //           through the relay's NAT, an address leased by DHCP; other
 //           systems none
@@ -255,7 +259,7 @@ function relayUrl() {
 function netOpt() {
   const n = params.get('net') || '';
   if (n === '0' || n === 'off') return null;
-  if (n === 'relay' || (n === '' && (/c4ix\d*\.c4r$/.test(sys.image || '') || sys.or1k))) {
+  if (n === 'relay' || (n === '' && (/c4ix\d*\.c4r$/.test(sys.image || '') || sys.or1k || sys === SYSTEMS.c4dos))) {
     try { return { relay: relayUrl() }; } catch { return null; }
   }
   if (!n) return null;
@@ -382,6 +386,9 @@ const CONFIG = [
   { key: 'realtime', label: 'Keep the wall clock', kind: 'onoff', def: true,
     help: 'off: when the host cannot keep up, the machine slows down instead of dropping frames' },
   { key: 'fast', label: 'Unpaced', kind: 'flag', help: 'as fast as the host can, whatever the MHz' },
+  { key: 'debug', label: 'Debugger', kind: 'select', def: '0',
+    options: [['0', 'off'], ['1', 'on: its panel, below'], ['wait', 'on, the machine stopped before its first instruction']],
+    help: 'breakpoints in the source, stepping, the backtrace, registers, C4IX\'s tasks (docs/debugger.md)' },
   { key: 'shared', label: 'Shared display path', kind: 'onoff', def: true,
     help: 'off: the message path even when the page is cross-origin isolated' },
   { key: 'persist', label: 'Saved files', kind: 'select', def: '',
@@ -502,6 +509,7 @@ function cfgLoad(p) {
     else input.value = p.get(c.key) ?? '';
   }
   if (p.get('image')) cfgInputs.system.value = which;
+  if (p.has('debug') && !p.get('debug')) cfgInputs.debug.value = '1';   // ?debug, as ?debug=1
   cfgPresetShow();
 }
 
@@ -534,10 +542,22 @@ $('config-form').addEventListener('submit', e => {
   if (q !== location.search.replace(/^\?/, '')) location.search = q;
 });
 
+// the debugger (?debug): its server in the worker, its panel (debug.js)
+// below the terminal and the display; not jor1k's machine
+const debugOn = params.has('debug') && params.get('debug') !== '0' && !sys.or1k;
+if (debugOn) opts.debug = { image: new URL(sys.image, location.href).href, wait: params.get('debug') === 'wait' };
+
 // Linux on OpenRISC 1000 is jor1k's machine (or1k.js), with C4M's events and calls
 if (sys.or1k) opts.sysroot = OR1K_SYSROOT;
 const vm = sys.or1k ? new (await import('../or1k.js')).Or1kMachine(opts) : new C4M(opts);
 window.c4m = vm;
+// ... its panel listening before the machine boots, which says the server is there
+if (debugOn) {
+  const { DebugPanel } = await import('./debug.js');
+  $('debug-pane').hidden = false;
+  document.body.classList.add('debugging');
+  new DebugPanel(vm, { el: $('debug-pane'), image: sys.image, disk: sys.disk });
+}
 
 vm.on('loading', ({ n, of }) => { status.textContent = `loading disk ${n}/${of}`; });
 vm.on('status', s => {
@@ -618,6 +638,38 @@ splitter.addEventListener('dblclick', () => {
   try { localStorage.removeItem(TERM_W_KEY); } catch { /* no storage */ }
   fitDisplay();
 });
+// ... and with the debugger (?debug), the divider above its panel: its
+// height dragged, kept as the terminal's width is; the display refits
+// (the ResizeObserver below)
+if (debugOn) {
+  const ds = $('dbg-splitter'), DBG_H_KEY = 'c4m.js:dbg-h';
+  ds.hidden = false;
+  const setDbgH = px => {
+    const h = Math.max(160, Math.min(panes.clientHeight - 120, Math.round(px)));
+    panes.style.setProperty('--dbg-h', h + 'px');
+    return h;
+  };
+  try { const saved = Number(localStorage.getItem(DBG_H_KEY)); if (saved) setDbgH(saved); } catch { /* no storage */ }
+  ds.addEventListener('pointerdown', e => {
+    ds.setPointerCapture(e.pointerId);
+    ds.classList.add('dragging');
+    const y0 = e.clientY, h0 = $('debug-pane').getBoundingClientRect().height;
+    const move = ev => setDbgH(h0 - (ev.clientY - y0));
+    const up = () => {
+      ds.removeEventListener('pointermove', move);
+      ds.removeEventListener('pointerup', up);
+      ds.classList.remove('dragging');
+      try { localStorage.setItem(DBG_H_KEY, String(Math.round($('debug-pane').getBoundingClientRect().height))); } catch { /* no storage */ }
+    };
+    ds.addEventListener('pointermove', move);
+    ds.addEventListener('pointerup', up);
+    e.preventDefault();
+  });
+  ds.addEventListener('dblclick', () => {
+    panes.style.removeProperty('--dbg-h');
+    try { localStorage.removeItem(DBG_H_KEY); } catch { /* no storage */ }
+  });
+}
 
 function fitDisplay() {
   const r = wrap.getBoundingClientRect();

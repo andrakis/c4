@@ -14,11 +14,16 @@
 // A machine is on one of them, or on none (unplugged: no link). The
 // networks do not reach each other.
 //
-// Each network is a BroadcastChannel (net.js ChannelPort, segChannel) that
-// its machines' cards are on -- each a thread of its own, VM 0's and each
-// guest's -- a hub where each card keeps its own MAC's frames. The router
+// Each network is a learning switch's (net.js SwitchTable, SwitchPort;
+// docs/c4pc-network.md, "libjs's switch"): its machines' cards -- each a
+// thread of its own, VM 0's and each guest's -- are its ports, and each
+// sends a frame to the one port it is for, through a table they all share
+// (a SharedArrayBuffer made here, given in cardFor's spec), or to all of
+// the network's when it is a broadcast or for no MAC learnt. The router
 // is a port on each NAT network too, on VM 0's thread, so its forwards and
-// its INFO and NETINFO lines answer at once (hv.js). A card hears where it
+// its INFO and NETINFO lines answer at once (hv.js). With no
+// SharedArrayBuffer the networks are hubs, as before the switch: every
+// frame to every card, each keeping its own MAC's. A card hears where it
 // is to be, and the other machines' names and addresses, on the control
 // channel (net.js hvCard): vm net moves a running machine at once, and vm
 // network's changes reach its machines as they happen.
@@ -56,6 +61,9 @@ export class HvNet {
     // the ports, a machine each (net.c's ports[]): its network, kept
     // across its restarts until it is deleted; bridged: its card is on the relay now
     this.ports = new Map([[0, { id: 0, name: 'control', seg: 0, bridged: false }]]);
+    // the switch's table (net.js SwitchTable), or none: hubs
+    this.sw = typeof SharedArrayBuffer !== 'undefined' ? new net.SwitchTable() : null;
+    this.table = this.sw ? this.sw.sab : null;
     this.router = new Router((f, seg) => this.toNet(seg, f), null, new Uint8Array([0x02, 0xc4, 0, 0, 0, 1]));
     this.open(0);
     this.ctl = null;
@@ -87,24 +95,35 @@ export class HvNet {
   }
 
   // ---- the switch ----
-  // the router's port on NAT network SEG
+  // the router's port on NAT network SEG: of the switch (its own channel
+  // and the network's flood), or of a hub. A switch's frames are counted by
+  // whoever sends them; a hub's here, as they pass
   open(seg) {
     const d = this.nets[seg];
-    const port = new net.ChannelPort(net.segChannel(this.channel, seg));
+    const port = this.sw ? new net.SwitchPort(this.channel, -1, seg, this.sw) : new net.ChannelPort(net.segChannel(this.channel, seg));
     port.onframe = f => {
       if (this.nets[seg] !== d) return;
-      d.frames++; d.bytes += f.length;
+      if (!this.sw) { d.frames++; d.bytes += f.length; }
       this.router.fromInside(f, seg);
     };
     d.port = port;
   }
-  // a frame of the router's onto NAT network SEG
+  // a frame of the router's onto NAT network SEG: to the machine it is for
   toNet(seg, f) {
     const d = this.nets[seg];
     if (!d || !d.port) return;
-    d.frames++; d.bytes += f.length;
+    if (!this.sw) { d.frames++; d.bytes += f.length; }
     d.port.send(f);
   }
+  // network SEG's frames and bytes: every frame on it once (the switch's),
+  // or those through the router (a hub's)
+  netCounts(seg) {
+    const d = this.nets[seg];
+    return this.sw ? this.sw.counts(seg) : [d.frames, d.bytes];
+  }
+  // machine ID has stopped (hv.js halted, a kill): its port's MACs
+  // forgotten, so what is sent to them goes to all until it is back
+  down(id) { if (this.sw) this.sw.clear(id); }
   // machine ID's address on NAT network SEG: its base + ID + 1
   addr(id, seg) { return (this.nets[seg].base + 1 + id) >>> 0; }
   port(id, name) {
@@ -149,10 +168,11 @@ export class HvNet {
     this.sendPeers();
     if (p.bridged) return { relay: this.relay };
     const t = this.tuneOf(p);
-    return { channel: this.channel, id, hv: true, name, seg: t.seg, link: t.link, ip: t.ip, route: t.route, peers: this.peers() };
+    return { channel: this.channel, id, hv: true, name, seg: t.seg, link: t.link, ip: t.ip, route: t.route, peers: this.peers(), table: this.table };
   }
   // machine ID deleted (net.c net_forget): a new machine with its id starts on nat
   forget(id) {
+    if (id) this.down(id);
     if (id && this.ports.delete(id)) this.sendPeers();
   }
 
@@ -218,7 +238,8 @@ export class HvNet {
       s += `network ${j} ${d.name}`;
       if (d.kind === NK_LAN) s += ` bridge card ${this.relay ? 'yes' : 'no'}`;
       else s += ` nat ${ipstr(d.base)}/${d.bits} gw ${ipstr(d.gw)} ${d.outside ? 'outside' : 'hostonly'}`;
-      s += ` frames ${u(d.frames)} bytes ${u(d.bytes)}`;
+      const fb = d.kind === NK_NAT ? this.netCounts(j) : [d.frames, d.bytes];
+      s += ` frames ${u(fb[0])} bytes ${u(fb[1])}`;
       if (d.kind === NK_NAT) {
         const c = this.router.netCounts(j);
         s += ` rout ${u(c[0])} rin ${u(c[1])} hostonly ${u(c[2])} other ${u(c[3])}`;
@@ -295,7 +316,11 @@ export class HvNet {
     else if (p.seg === 1) mode = 'bridge waiting';
     // the network's name only when it is not nat: "nat 10.4.0.3" as before
     else mode = `nat ${ipstr(this.addr(id, p.seg))}${p.seg ? ` net ${this.nets[p.seg].name}` : ''}`;
-    const mac = `52:54:00:c4:00:${id.toString(16).padStart(2, '0')}`;
+    // its MAC: the one it was given, or the one it chose (learnt: Linux's own)
+    let m = net.hvMac(id);
+    const L = this.sw && p.seg !== 1 ? this.sw.macs(id) : [];
+    if (L.length && !L.some(x => x.every((v, k) => v === m[k]))) m = L[0];
+    const mac = [...m].map(v => v.toString(16).padStart(2, '0')).join(':');
     return `netmode ${mode}\nnetmac ${mac}`;
   }
   routerInfo() { return this.router.info(); }

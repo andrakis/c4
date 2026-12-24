@@ -11,7 +11,10 @@ echo "  ---   users: adduser, su, passwd, login"
 if [ ! -f $IMAGES/disk/c4ix-busybox-suid.c4r ]; then echo "  skip  users (no c4ix-busybox-suid.c4r in $IMAGES/disk)"; exit 0; fi
 runs="32 nommu"
 if [ -x ./c4pc-host64w ] && [ -f .c4pc/disk64/c4ix-busybox-suid.c4r ]; then runs="32 64 nommu"; else echo "  skip  64-bit (no c4pc-host64w or .c4pc/disk64)"; fi
-for r in $runs; do USERS_IMAGES=$IMAGES timeout 900 python3 -I src/c4pc/test-c4ix-users.py $r > $W/$r.res 2>&1 < /dev/null & done
+for r in $runs; do
+  USERS_IMAGES=$IMAGES timeout 900 python3 -I src/c4pc/test-c4ix-users.py $r > $W/$r.res 2>&1 < /dev/null &
+  USERS_IMAGES=$IMAGES timeout 900 python3 -I src/c4pc/test-c4ix-login.py $r > $W/$r.login.res 2>&1 < /dev/null &
+done
 wait
 fail=0
 # a setuid file through a package: pkg sets its mode on the disk it fills
@@ -46,5 +49,6 @@ fi
 for r in $runs; do
   cat $W/$r.res
   grep -q "the machine ended cleanly" $W/$r.res && ! grep -q "FAIL\|Traceback" $W/$r.res || fail=1
+  [ -f $W/$r.login.res ] && { cat $W/$r.login.res; ! grep -q "FAIL\|Traceback" $W/$r.login.res || fail=1; }
 done
 exit $fail

@@ -141,7 +141,10 @@ class Conn:
         return st, hd, body
     def close(s): s.s.close()
 
+ASKED = ['']    # the last path get() asked for, for a FAIL that says so
+
 def get(path, method='GET', timeout=30):
+    ASKED[0] = f'{method} {path}'
     c = Conn(timeout)
     try: return c.ask(path, method, ka=False)
     finally: c.close()
@@ -281,6 +284,18 @@ def main():
         out = m.cmd('ps')
         n = len(re.findall(r'c4sp', out or ''))
         check(n == 1, 'one c4sp child left (ps)', f'ps: {out!r}')
+    except (OSError, EOFError) as e:
+        # an answer that never came (check-full on c4pc 0dd3c979, host load
+        # 11: GET /echo/after timed out, the machine idle meanwhile): say
+        # which request, whether httpd still serves a file, and what runs
+        bad(f'{ASKED[0]}: no answer ({e!r})')
+        try:
+            st, hd, body = get('/index.html', timeout=15)
+            print(f'        after it: GET /index.html {st}, {len(body)} bytes', flush=True)
+        except (OSError, EOFError) as e2:
+            print(f'        after it: GET /index.html no answer either ({e2!r})', flush=True)
+        out = m.cmd('ps', 60)
+        print('        ps: ' + (out or '(no answer)').strip().replace('\n', '\n            '), flush=True)
     finally:
         m.off()
 

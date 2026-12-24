@@ -154,6 +154,24 @@ characters again.
   cannot see, and 25 by 80 is a default there. `SYS_WINSZ`'s set on the
   console changes what it says.
 
+## What is a terminal
+
+libc's `isatty` (`posix.c`) says yes to the console, to a pty's slave or
+master, and to a pipe that has a terminal's size. Only a desktop Terminal
+gives its pipes a size, and it does that before it starts what runs there
+(`term.c`, `start` and `term_adopt`), so that program sees a terminal from
+its first instruction. Anything else gets 0 and `ENOTTY`, as on Linux: a
+file, `/dev/null`, a socket, `ssh -T`'s pipes, or a pipe a shell made
+(`ls | cat`, `$( … )`). A closed fd gets `EBADF`. sh's `test -t` asks the
+same question (`uwinsize`), and so do `tcgetattr` and `ioctl`, through
+`isatty`.
+
+Until December 2026, `isatty` said yes to fds 0 to 2, whatever they were,
+and otherwise yes only to a pty. A program whose output went to a file or a
+pipe then wrote as if to a screen: Busybox `ls` in columns, progress meters and
+colours. On the bare machine and under C4DOS, 0 to 2 are the console, and
+`isatty` (`bareu.c`) still says yes to them alone.
+
 ## `TERM` and the terminfo entry
 
 C4IX's init starts with `TERM=c4ix` in its environment (`task.c`,

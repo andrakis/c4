@@ -147,7 +147,7 @@ Components
 
 - [C4KE](src/c4ke/): the C4 Kernel Experiment. A preemptive multitasking kernel written in plain c4, with a shell, ramfs, IPC and a mailbox.
 - [C4IX](src/c4ix/): a Unix-like second OS with a VFS, pipes, redirection and protected-mode syscalls. It runs C4KE's programs unmodified and has a windowed desktop on libjs.
-- [C4DOS](src/c4dos/): a single-tasking DOS that needs no traps at all, and so runs even under plain c4. It is the ladder's first rung.
+- [C4DOS](src/c4dos/): a single-tasking DOS that needs no traps at all, and so runs even under plain c4. It is the ladder's first rung. Since 1.1 it has a network: NET.SYS, with PING, FETCH, FTP, FTPD and the rest ([docs/c4dos-net.md](docs/c4dos-net.md)).
 
 **Toolchain**
 
@@ -163,7 +163,7 @@ Components
 
 - [c4sh](src/c4sh/): C4KE's shell.
 - [c4tui](src/c4tui/): a character-cell UI library.
-- [grin](src/grin/): C4DOS's graphical shell in the manner of Windows 3.1, on the window kit ([src/winkit](src/winkit/)) it shares with C4IX's desktop.
+- [grin](src/grin/): C4DOS's graphical shell in the manner of Windows 3.1, on the window kit ([src/winkit](src/winkit/)) it shares with C4IX's desktop, with network windows (Network Status, Ping, Download, File Transfer, FTP Server), at 32 bits and 64.
 - [games/](games/README.md): the ports, each an optional submodule: Wolfenstein 3D, Doom, Rise of the Triad, Quake, Duke Nukem 3D, OpenTyrian, Super Blit Kart, Frotz with Zork, Open Adventure, Simon Tatham's Puzzles, the Ace of Penguins and the BSD games. c4lc compiles them. They run in C4IX's desktop and under C4DOS's grin.
 - [include/](include/): the headers every build shares, including `u0.h`, the C4KE user runtime.
 - [src/tests](src/tests/) and [src/bench](src/bench/): the test corpus and benchmarks.

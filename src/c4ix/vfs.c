@@ -324,6 +324,7 @@ static void vfs_proc(struct vnode *vn) {
         if (mmu_on) {
             n = vfs_kv(vn->data, n, "mapdrops ", mm_drops);
             n = vfs_kv(vn->data, n, "mapreads ", mm_reads);
+            n = vfs_kv(vn->data, n, "faultdrops ", mm_faultdrops);
         }
         n = vfs_kv(vn->data, n, "spilled ", sl4b_spilled());
         n = vfs_kv(vn->data, n, "rqlost ", sched_rqlost);

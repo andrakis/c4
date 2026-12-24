@@ -1147,7 +1147,21 @@ c4pc, the ISO, the page):
   steps check each step, and the light path's malloc and free never touch
   a map). Not where swap has room: bringing a page back from swap is a
   copy in the host's memory, reading it from the file a disk's read.
-  `/proc/meminfo` counts them (`mapdrops`; `mapreads`, the pages of shared
+  That pace is the machine's clock's, and nothing paces a task reading
+  through a map: one that reads faster fills swap, and its next fault
+  finds no frame and nothing that could go out for one. Then the fault
+  itself gives 64 back (`mm_shednow`, the hand going round every object's
+  pages twice at most), from the same place -- the task's own fault is a
+  trap from user mode, taken with the kernel lock; a device's is not, and
+  does without -- and tries again; before, the task was killed, "no memory
+  for its map's page" (test-c4ix-mmapswap at 64 bits on 2 processors,
+  2026-12-24). A page whose file cannot be read -- the disk refuses, or
+  the kernel has no memory to read it through -- is not had either, and
+  the same is done; it was left as zeros, with a sum that called them the
+  file's, and the map read wrong (ext2's reads took a 128 KB buffer, even
+  for a page: now what the read needs, halved down to a block where the
+  heap has no such run, as its writes'). `/proc/meminfo` counts them (`mapdrops`, all of them;
+  `faultdrops`, those a fault gave back; `mapreads`, the pages of shared
   file maps read from their files), and c4pc-host's `--swap MB` makes a
   machine's swap small enough to see it (`make test-c4ix-mmapswap`).
 - **A device's touch** of a map's page that is not there (a blit from a

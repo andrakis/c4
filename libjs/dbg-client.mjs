@@ -269,6 +269,7 @@ export class Session {
     const r = await this.t.regs();
     if (kind !== 'loaded') return;
     const t = await this.os.task(await this.t.word(r.sp + this.t.W));    // its argument, before its ENT
+    if (t.exe && this.os.need) await this.os.need(t.exe);
     const prog = t.exe && t.code ? this.os.program(t.exe, t.code) : null;
     if (!prog) return;
     for (const [no, b] of this.names) {

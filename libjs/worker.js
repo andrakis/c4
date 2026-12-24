@@ -34,6 +34,7 @@
 //   cache   { files: [[name, hash, bytes]] }       what the page keeps of the lazy disk (lazy.js)
 //   peek    { id, addr, len }                     read guest memory
 //   poke    { id, addr, bytes }                   write guest memory
+//   dbg     { data }                              the debugger's client's bytes (boot's debug: { image, wait })
 // Worker -> page
 //   out     { bytes }         console output, and the echo of what was typed
 //   kbd     { raw }           a program opened or closed /dev/tty
@@ -50,6 +51,8 @@
 //                             osAccel: the OS accelerators' switch (accel.js ACC_OS)
 //   exit    { status, cycles }
 //   reply   { id, ... }       for peek and poke
+//   dbg     { data }          the debugger's server's bytes (dbg-server.js; the client is web/debug.js)
+//   dbg-new { wait }          a new server, at a boot or a reset: the client begins again
 //   error   { message }
 
 import { createMachine, boot } from './boot.js';
@@ -74,6 +77,16 @@ import { HvControl, HvGuest, guestDisks, pcDisk } from './hv.js';
 // { now } is its power button, as hv.c's STOP.
 let hvc = null, hvg = null, hvNet = null;
 import { HvNet } from './hvnet.js';
+import { Debug } from './dbg.js';
+import { DbgServer } from './dbg-server.js';
+
+// The debugger (docs/debugger.md), when boot's debug asks for it: dbg.js
+// attached to the machine, and dbg-server.js's end of the wire, its bytes
+// 'dbg' messages. As cli.js's loop: stopped, the machine does not run;
+// a run that stopped for it (STOP.DEBUG), or ended with the client's
+// pause asked, stops it; the time it is stopped is lost time, which the
+// pacing does not catch up (its devices leave it out themselves: D6).
+let dbg = null, dsrv = null, dbgAt = 0;
 
 // A disk read on demand (lazy.js). The page sends an index and a base
 // URL; the first get() of a name fetches that one file with a
@@ -214,6 +227,13 @@ function start(msg) {
     };
   }
   if (netCard) { netCard.close(); netCard = null; }
+  // the machines' switch and its router, here on VM 0's thread (hvnet.js):
+  // made first, so VM 0's card is a port of its switch (its table)
+  if (msg.hv && msg.hv.control) {
+    if (hvNet) { hvNet.close(); hvNet = null; }
+    if (msg.hv.net && typeof BroadcastChannel !== 'undefined') hvNet = new HvNet(msg.hv.net.channel, msg.hv.net.relay || '', m => console.log(m));
+    if (hvNet && msg.net && msg.net.hv) msg.net = { ...msg.net, table: hvNet.table };
+  }
   if (msg.net && msg.net.relay && typeof WebSocket !== 'undefined') {
     netCard = relayCard(msg.net.relay, { log: m => console.log(m) });
     netCard.onwake = () => wake();
@@ -245,9 +265,7 @@ function start(msg) {
       disk: pc ? { sab: msg.hv.pcdisk.sab, sectors: msg.hv.pcdisk.sectors, client: pc } : null,
     });
     hvc.vm0Idle = () => Math.max(0, performance.now() - tRun - busyMs);
-    // the machines' switch and its router, here on VM 0's thread (hvnet.js)
-    if (hvNet) { hvNet.close(); hvNet = null; }
-    if (msg.hv.net && typeof BroadcastChannel !== 'undefined') hvc.net = hvNet = new HvNet(msg.hv.net.channel, msg.hv.net.relay || '', m => console.log(m));
+    if (hvNet) hvc.net = hvNet;
     postMessage({ type: 'hv-init', sab: hvc.sab });
     hv = hvc;
     // the page draws a guest's screen into VM 0's display (GUEST: Machines' view)
@@ -269,7 +287,15 @@ function start(msg) {
     // C4I_TTY. Not a guest's console, which VM 0 reads a line at a time (hv.js)
     tty: !hvg,
   });
-  boot(vm, new Uint8Array(msg.image), msg.argv || ['image.c4r'], { mbox: msg.mbox | 0 });
+  const booted = boot(vm, new Uint8Array(msg.image), msg.argv || ['image.c4r'], { mbox: msg.mbox | 0 });
+  dbg = null; dsrv = null;
+  if (msg.debug) {
+    dbg = new Debug().attach(vm);
+    dsrv = new DbgServer(dbg, data => postMessage({ type: 'dbg', data }),
+      { wait: !!msg.debug.wait, image: { path: msg.debug.image, code: booted.img.codeBase, data: booted.img.dataBase } });
+    dbgAt = performance.now();
+    postMessage({ type: 'dbg-new', wait: !!msg.debug.wait });
+  }
   par = vm.smp && vm.smp.parallel ? vm.smp : null;
   watchPar();
   paused = false; halted = false; parked = false;
@@ -293,6 +319,7 @@ function feedPaste() {
 
 // the machine has halted: the page told, and a guest's slot (hv.js)
 function exited(status) {
+  if (dsrv) dsrv.exited(status);
   postMessage({ type: 'exit', status, cycles: vm.cycle });
   if (hvg) hvg.halted(status);
 }
@@ -316,6 +343,7 @@ setInterval(() => {
 
 function tick() {
   if (!vm || paused || halted) return;
+  if (dsrv && !dsrv.running) return;        // the debugger's: it says when to go on
   if (parWaiting()) return;
   feedPaste();
   const now = performance.now();
@@ -336,10 +364,15 @@ function tick() {
     halted = true; state = 'halted';
     postMessage({ type: 'error', message: `libjs: ${e.message}` });
     if (hvg) hvg.halted(-1);
+    if (dsrv) dsrv.exited(255);
     return;
   }
   busyMs += performance.now() - t;
   flush();
+  if (dsrv && !dev.halted) {
+    if (r === STOP.DEBUG) { dsrv.stopped('bp'); dbgStopped(); return; }
+    if (dsrv.pauseReq && r !== STOP.HALT) { dsrv.stopped('pause'); dbgStopped(); return; }
+  }
   if (par && !dev.halted && r !== STOP.HALT) {
     par.service();
     if (r === STOP.PARK || r === STOP.CPUHALT || vm.cpuState !== 'run') {
@@ -423,6 +456,8 @@ function parWaiting() {
   if (!parWaitUntil) return false;
   const left = parWaitUntil - performance.now();
   if (left <= 0 || !par || !par.othersRunning()) { parWaitUntil = 0; return false; }
+  // a CPU that stopped for the debugger ends it: CPU 0 stops too (cli.js)
+  if (dsrv && par.dbgStopping()) { parWaitUntil = 0; return false; }
   if (par.ipiFor0()) { parWaitUntil = 0; wake(); return true; }
   par.sleepSync(left, 8);
   schedule(0);
@@ -456,6 +491,14 @@ function wake() {
   schedule(0);
 }
 
+// stopped for the debugger: what the machine drew and played so far shown,
+// and the page told
+function dbgStopped() {
+  dbgAt = performance.now();
+  flushDisplay(); flushSound();
+  postStatus(true);
+}
+
 function postStatus(force) {
   if (!vm) return;
   const now = performance.now();
@@ -464,7 +507,7 @@ function postStatus(force) {
   const ran = vm.cycle - vm.skipped;
   postMessage({
     type: 'status',
-    state: paused ? 'paused' : state,
+    state: paused ? 'paused' : dsrv && !dsrv.running && !halted ? 'stopped' : state,
     cycle: vm.cycle,
     ips: dt > 0 ? Math.round((ran - lastStatus.cycle) / dt * 1000) : 0,
     cpuIps: cpuIps(now),
@@ -552,6 +595,17 @@ const onMessage = e => {
         break;
       case 'resume':
         if (vm && paused) { paused = false; postStatus(true); wake(); }
+        break;
+      // the debugger's client's bytes. Going on, the stop's time is lost
+      // time; a pause asked of a machine waiting for a key, or the clock,
+      // is taken now, not when it next runs
+      case 'dbg':
+        if (dsrv) {
+          const was = dsrv.running;
+          dsrv.feed(m.data);
+          if (!was && dsrv.running) { lostMs += performance.now() - dbgAt; postStatus(true); parked = false; schedule(0); }
+          else if (dsrv.running && dsrv.pauseReq) schedule(0);
+        }
         break;
       case 'peek': {
         const a = m.addr >>> 0, n = Math.max(0, m.len | 0);

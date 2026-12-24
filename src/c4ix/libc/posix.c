@@ -349,9 +349,23 @@ enum { KT_ISTTY = 0, KT_GETATTR = 1, KT_SETATTR = 2, KT_GETWINSZ = 3, KT_SETWINS
        KT_LOCK = 6, KT_SCTTY = 7, KT_NOTTY = 8, KT_GETPGRP = 9, KT_SETPGRP = 10, KT_GETSID = 11,
        KT_FLUSH = 12, KT_SETSID = 13, KT_SETPGID = 14, KT_PGID = 15, KT_SID = 16, KT_WORDS = 38 };
 
-// 1 a pty's slave, 2 its master, 0 neither (isatty's too, unix.c)
+// 1 a pty's slave, 2 its master, 0 neither (isatty asks, below)
 int __libc_ptykind(int fd) { int r; r = __c4ix_sys(KS_TTY, KT_ISTTY, fd, 0); return r > 0 ? r : 0; }
 #define pty_kind __libc_ptykind
+
+// isatty: a terminal is what has a terminal's size (SYS_WINSZ's 0) -- the
+// console, and a desktop Terminal's pipes, which it sizes before what runs
+// there starts (term.c, start) -- or a pty's slave or master. A file,
+// /dev/null, a socket, a shell's pipe: 0 and ENOTTY, as on Linux; EBADF
+// where there is no fd. sh's test -t asks the same (sh.c). Every kernel
+// since 2026-12-09 answers both calls.
+enum { KS_WINSZ = 280 };
+int isatty(int fd) {
+    int st[ST_WORDS];
+    if (fd >= 0 && (pty_kind(fd) > 0 || __c4ix_sys(KS_WINSZ, 0, fd, 0) >= 0)) return 1;
+    errno = fd >= 0 && ufstat(fd, st, ST_WORDS) >= 0 ? ENOTTY : EBADF;
+    return 0;
+}
 
 static void tw_put(int *w, struct termios *t) {
     int k;
@@ -758,7 +772,7 @@ int getpgid(int pid) {
 // Who the task is: the kernel's ids (SYS_CRED, plan-users.md U1), a
 // child's its parent's. Root is an effective user id of 0.
 enum { KS_CRED = 300, KC_ID = 0, KC_GET = 1, KC_SETRESUID = 2, KC_SETRESGID = 3, KC_GETGROUPS = 4,
-       KC_SETGROUPS = 5, KC_NGROUPS = 32 };
+       KC_SETGROUPS = 5, KC_SEAT = 6, KC_NGROUPS = 32 };
 int getuid() { return __c4ix_sys(KS_CRED, KC_ID, 0, 0); }
 int geteuid() { return __c4ix_sys(KS_CRED, KC_ID, 1, 0); }
 int getgid() { return __c4ix_sys(KS_CRED, KC_ID, 3, 0); }
@@ -850,6 +864,15 @@ static int cred_set(int op, int r, int e, int s) {
 static void cred_get(int *w) { __c4ix_sys(KS_CRED, KC_GET, (int)w, 0); }
 int setresuid(uid_t r, uid_t e, uid_t s) { return cred_set(KC_SETRESUID, r, e, s); }
 int setresgid(gid_t r, gid_t e, gid_t s) { return cred_set(KC_SETRESGID, r, e, s); }
+// The seat (plan-users.md U7): whose the display, sound card and raw keys
+// are.  getseat() reads it; setseat() sets it and is root only, as login
+// does to the user it logs in on the console, and init does to root again
+// when that session ends.
+int getseat(void) { return __c4ix_sys(KS_CRED, KC_SEAT, 0 - 1, 0); }
+int setseat(int uid) {
+    int k = __c4ix_sys(KS_CRED, KC_SEAT, uid, 0);
+    return k < 0 ? cred_fail(k) : 0;
+}
 int getresuid(uid_t *r, uid_t *e, uid_t *s) {
     int w[6];
     cred_get(w);

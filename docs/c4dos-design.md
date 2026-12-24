@@ -340,6 +340,7 @@ words.
 | 39 | `idle()` | every idle hook run once; the least ms they can wait, -1 when none minds or there are none (so grin naps as it would with no driver) |
 | 40 | `unload_add(fn)` | 0, or -1: `fn(handle)` before any other image is unloaded (4 at most) |
 | 41, 42 | *data* | C4DOS's own version: 1 and 1 |
+| 43 | `nap_set(fn)` | 0, or -1: `fn(ms)` waits about ms; DOS's nap between looks at the console, lent by a driver (NET.SYS lends one) |
 
 **Drivers that load.** A `DEVICE=` line naming none of the built-in
 drivers names a file: a `.c4r` image, as DOS 6's `DEVICE=C:\DOS\HIMEM.SYS`
@@ -368,11 +369,15 @@ place, the console.
   keyboard queue and line discipline as fd 0, but with no line yet a read
   answers -1 at once, and the end of input still answers 0.
 - Between looks DOS runs the hooks, each as its own image in its own
-  generation, and naps (`USLP`) for the least they can wait, 10 ms at
-  most. So a key is seen within 10 ms and NET.SYS answers a ping while
-  `A:\>` waits.
+  generation, and naps for the least they can wait, 10 ms at most. So a
+  key is seen within 10 ms and NET.SYS answers a ping while `A:\>` waits.
+- The nap is lent (slot 43). `USLP` is above DOS's own rung, stock c4 plus
+  a clock (test-c4bb-rungs), so DOS has no wait of its own: the driver
+  that gives it idle work lends one, and NET.SYS does. With hooks and no
+  nap lent, DOS looks again at once.
 - Hooks never run inside a hook.
-- The nap is the clock builds', so the clockless build has no idle loop.
+- The nonblocking console is the clock builds', so the clockless build
+  has no idle loop.
   It reads fd 0 as it always did, and is still pure (opcodes up to `EXIT`).
 - Without a hook, nothing changes: `read(0)`.
 
@@ -692,6 +697,30 @@ controller resolves the prefix itself (it has since M5); `dos_open`
 looks the name up in that drive's own `c4dos.dir` when it does not open
 as typed, so case does not matter there either.
 
+### Updates: the home drive's \SYSTEM (C4DOS 1.1, N8)
+
+UPDATE (`src/c4dos/net/update.c`, [c4dos-net.md](c4dos-net.md)) keeps a
+newer system in `HOME:\SYSTEM`: its files at the system drive's paths,
+`VERSION`, and the `INDEX` they were checked against. DRIVES.SYS, once it
+knows the home, reads `VERSION` against the running version (`sys_check`):
+
+- **The same: the overlay.** A file of the system drive (A:) is read from
+  `HOME:\SYSTEM` at the same path first (`sys_open`, in `dos_open`):
+  programs, `DEVICE=` drivers and data alike, so a later
+  `DEVICE=\NET\NET.SYS` already comes from there.
+- **Newer: the chain.** After CONFIG.SYS, instead of AUTOEXEC.BAT, DOS
+  runs `A:\NET\UPDATE.C4R /BOOT` (named on the system drive, which the
+  overlay is not on for). It checks INDEX's signature and every staged
+  file's SHA-256. Only if it exits 0 does DOS run
+  `HOME:\SYSTEM\C4DOS32.C4R` (`C4DOS64.C4R` at 64 bits) with `/UPDATED`,
+  as a program of its own, and halt when it ends. A DOS started with
+  `/UPDATED` never chains again. The first DOS stays in memory beneath it
+  (about 4 MB).
+- **Older** (the system drive since updated past it): left alone.
+
+The version is `C4DOS_VMINOR` (1 by default); test-c4dos-update builds a
+1.2 with `-DC4DOS_VMINOR=2`.
+
 ### The home drive: DRIVES.SYS HOME=B:
 
 `DEVICE=DRIVES.SYS HOME=B:` names the drive files are written to (2026-10-25,
@@ -902,7 +931,7 @@ grin speaks v7 through `src/grin/disk.c` (`gd_getcwd`, `gd_chdir`):
 
 | disk | directories |
 |---|---|
-| `libjs/images/dos` (`?system=c4dos`) | `GRIN` (grin and its applications), `BIN` (`ASKLINE`, `DOSFILT`, `HELLO`), and in `GAMES` a directory for each game and its data (ACE, ADVENT, BSDGAMES, DOOM, DUKE3D, FROTZ, PDCURSES, PUZZLES, QUAKE, ROTT, SBK, TYRIAN, WOLF3D) beside `README.TXT`; at the root only `c4dos32.c4r`, `CONFIG.SYS`, `AUTOEXEC.BAT`. AUTOEXEC says `PATH \GRIN;\BIN`, names the games and starts `GRIN` |
+| `libjs/images/dos` (`?system=c4dos`) | `GRIN` (grin and its applications, the network windows among them), `BIN` (`ASKLINE`, `DOSFILT`, `HELLO`), `NET` (`NET.SYS` and its programs, [c4dos-net.md](c4dos-net.md)), and in `GAMES` a directory for each game and its data (ACE, ADVENT, BSDGAMES, DOOM, DUKE3D, FROTZ, PDCURSES, PUZZLES, QUAKE, ROTT, SBK, TYRIAN, WOLF3D) beside `README.TXT`; at the root only `c4dos32.c4r`, `CONFIG.SYS`, `AUTOEXEC.BAT`. CONFIG.SYS ends `DEVICE=\NET\NET.SYS` (with no card it says so and is not loaded); AUTOEXEC says `PATH \GRIN;\BIN;\NET`, names the games and starts `GRIN`. The page gives it a card on the relay by default. c4pc's `c4dos` disk is this one, packed |
 | `libjs/images/ladder` (`?system=c4dos-ladder`) | the same, and `BUILD` (the build kit: `BUILD`, `LADDER`, `IX`, the compilers, the archives, c4lc's Lisp, `b4ke` and what it reads), `C4KE` (C4KE's programs and their sources), `C4IX` (C4IX's userland, `c4ix.vfs.txt`, `c4ix.sizes`, its copy of Tyrian's data); `src\` as it was. AUTOEXEC says `PATH \BUILD;\GRIN;\BIN` and `APPEND \BUILD;\C4KE;\C4IX;\GRIN;\BIN` and every game's directory, so `DOOM` and `BUILD` still work from the root and C4KE and C4IX find everything they did. It does not start grin |
 
 Which game a file belongs to comes from the games disk's assembly

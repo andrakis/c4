@@ -104,6 +104,8 @@
 // same bytes as before maps.
 
 #define NO_ASMC4R_MAIN 1
+// load-c4r.c keeps a module's SVAR chunk too, for link_svar (plan-debugger D10)
+#define LOADC4R_SVAR 1
 // Also includes c4cc.c, which includes load-c4r.c
 enum { CL_DOSMAX = 1048576 };   // biggest object c4rlink reads from DOS
 
@@ -922,6 +924,81 @@ static int link_srcmap (int *master, int *c4rs, int count) {
 	return 0;
 }
 
+// ---- The variables ----
+//
+// An SVAR payload (plan-debugger D10, c4r.lisp's c4r:svar) is a version
+// (1), then the functions: each one's start (a delta from the one before,
+// in words, as the map's), how many variables, and each variable's name,
+// bp offset (signed), kind, type and size. Merged as the map's functions
+// are: modules in command-line order, each start moved by the module's
+// code offset; a module without it adds nothing. Returns 0, or 1 when out
+// of memory (the image is then written without it).
+static int svar_ok (char *p, int len) { return p && len >= 2 && (p[0] & 255) == 1; }
+// past one function's variables (cl_mat at the first), in a payload
+static void svar_skip (char *p, int nv) {
+	int j, pl;
+	j = 0;
+	while (j < nv) {
+		pl = cl_mu(p); cl_mat = cl_mat + pl;          // name
+		cl_ms(p); cl_mu(p);                           // offset, kind
+		pl = cl_mu(p); cl_mat = cl_mat + pl;          // type
+		cl_mu(p);                                     // bytes
+		++j;
+	}
+}
+static int link_svar (int *master, int *c4rs, int count) {
+	int *cl, *c4r, *funcs, *out;
+	int k, i, n, nv, len, base, start, fstart, nfuncs, have, x;
+	char *p;
+	have = 0;
+	cl = c4rs; k = 0;
+	while (k < count) {
+		c4r = (int *)cl[CL_STRUCT];
+		if (svar_ok((char *)c4r[C4R_SVARS], c4r[C4R_SVARSLEN])) have = 1;
+		cl = cl + CL__Sz; ++k;
+	}
+	if (!have) return 0;
+	cl_oom = 0;
+	funcs = sb_new();
+	nfuncs = 0; fstart = 0;
+	cl = c4rs; k = 0;
+	while (k < count && !cl_oom) {
+		c4r = (int *)cl[CL_STRUCT];
+		p = (char *)c4r[C4R_SVARS];
+		len = c4r[C4R_SVARSLEN];
+		if (svar_ok(p, len)) {
+			base = cl[CL_OFFSET_CODE];
+			cl_mat = 1;
+			n = cl_mu(p);
+			i = 0; start = 0;
+			while (i < n && cl_mat < len) {
+				start = start + cl_mu(p);
+				nv = cl_mu(p);
+				x = cl_mat;
+				svar_skip(p, nv);
+				sb_u(funcs, base + start - fstart);
+				fstart = base + start;
+				sb_u(funcs, nv);
+				sb_mem(funcs, p + x, cl_mat - x);
+				++nfuncs; ++i;
+			}
+			if (cl_mat > len)
+				printf("c4rlink: warning: '%s' has damaged variables (SVAR)\n", (char *)cl[CL_FILE]);
+		}
+		cl = cl + CL__Sz; ++k;
+	}
+	out = sb_new();
+	sb_put(out, 1);                                     // version
+	sb_u(out, nfuncs);
+	if (funcs) sb_mem(out, (char *)funcs[SB_BYTES], funcs[SB_LEN]);
+	sb_free(funcs);
+	if (cl_oom) { sb_free(out); return 1; }
+	master[C4R_SVARS] = out[SB_BYTES];
+	master[C4R_SVARSLEN] = out[SB_LEN];
+	free(out);
+	return 0;
+}
+
 // ---- Dropping the functions nothing reaches (unless --no-gc) ----
 //
 // The code is cut into regions at every function's start: a defined
@@ -1078,6 +1155,48 @@ static int gc_srcmap (int *master, int *rs, int *newpos, int nreg) {
 	free((char *)master[C4R_SRCMAP]);
 	master[C4R_SRCMAP] = out[SB_BYTES];
 	master[C4R_SRCMAPLEN] = out[SB_LEN];
+	free(out);
+	return 0;
+}
+
+// The variables, for what is left: the live functions', moved as their code
+static int gc_svar (int *master, int *rs, int *newpos, int nreg) {
+	int *funcs, *out;
+	int n, i, nv, start, nstart, kept, r, off, x, len;
+	char *p;
+	p = (char *)master[C4R_SVARS];
+	len = master[C4R_SVARSLEN];
+	if (!svar_ok(p, len)) return 0;
+	cl_oom = 0;
+	funcs = sb_new();
+	cl_mat = 1;
+	n = cl_mu(p);
+	i = 0; start = 0; nstart = 0; kept = 0;
+	while (i < n && cl_mat < len) {
+		start = start + cl_mu(p);
+		nv = cl_mu(p);
+		x = cl_mat;
+		svar_skip(p, nv);
+		r = gc_region(rs, nreg, start);
+		if (gc_live[r]) {
+			off = newpos[r] + start - rs[r];
+			sb_u(funcs, off - nstart);
+			nstart = off;
+			sb_u(funcs, nv);
+			sb_mem(funcs, p + x, cl_mat - x);
+			++kept;
+		}
+		++i;
+	}
+	out = sb_new();
+	sb_put(out, 1);
+	sb_u(out, kept);
+	if (funcs) sb_mem(out, (char *)funcs[SB_BYTES], funcs[SB_LEN]);
+	sb_free(funcs);
+	if (cl_oom) { sb_free(out); return 1; }
+	free((char *)master[C4R_SVARS]);
+	master[C4R_SVARS] = out[SB_BYTES];
+	master[C4R_SVARSLEN] = out[SB_LEN];
 	free(out);
 	return 0;
 }
@@ -1503,6 +1622,12 @@ static int gc_functions (int *master, int *c4rs, int count) {
 		master[C4R_SRCMAP] = 0;
 		master[C4R_SRCMAPLEN] = 0;
 	}
+	if (master[C4R_SVARS] && gc_svar(master, rs, newpos, nreg)) {
+		printf("c4rlink: warning: out of memory for the variables; the image has none\n");
+		free((char *)master[C4R_SVARS]);
+		master[C4R_SVARS] = 0;
+		master[C4R_SVARSLEN] = 0;
+	}
 	if (cl_verbose)
 		printf("c4rlink: gc: kept %d of %d functions, %d of %d words of code\n", kfun, nfun, words, codelen);
 	free(rs); free(newpos); free(gc_live);
@@ -1728,16 +1853,27 @@ static int c4r_write (int *c4r, char *file) {
 		sym = sym + C4R_SYMB__Sz;
 		++i;
 	}
-	// The extension trailer (docs/c4-explorer.md 2.1): 'X', the SMAP
-	// chunk's tag, length and payload padded to a word, then a 0 tag.
-	// link_srcmap made the map, or there is none and nothing follows S.
-	if (c4r[C4R_SRCMAP]) {
+	// The extension trailer (docs/c4-explorer.md 2.1): 'X', the SVAR
+	// chunk's tag, length and payload padded to a word, the SMAP chunk's
+	// the same way (the last, as c4lc writes it), then a 0 tag. link_svar
+	// made the variables and link_srcmap the map, or there are none and
+	// nothing follows S.
+	if (c4r[C4R_SRCMAP] || c4r[C4R_SVARS]) {
 		writechecked(fd, "X\0\0\0\0\0\0\0", sizeof(int));
-		tmp = c4r__charword('S', 'M', 'A', 'P'); writechecked(fd, &tmp, sizeof(int));
-		n = c4r[C4R_SRCMAPLEN];                writechecked(fd, &n, sizeof(int));
-		writechecked(fd, (char *)c4r[C4R_SRCMAP], n);
-		n = (sizeof(int) - n % sizeof(int)) % sizeof(int);
-		if (n) writechecked(fd, "\0\0\0\0\0\0\0\0", n);
+		if (c4r[C4R_SVARS]) {
+			tmp = c4r__charword('S', 'V', 'A', 'R'); writechecked(fd, &tmp, sizeof(int));
+			n = c4r[C4R_SVARSLEN];                 writechecked(fd, &n, sizeof(int));
+			writechecked(fd, (char *)c4r[C4R_SVARS], n);
+			n = (sizeof(int) - n % sizeof(int)) % sizeof(int);
+			if (n) writechecked(fd, "\0\0\0\0\0\0\0\0", n);
+		}
+		if (c4r[C4R_SRCMAP]) {
+			tmp = c4r__charword('S', 'M', 'A', 'P'); writechecked(fd, &tmp, sizeof(int));
+			n = c4r[C4R_SRCMAPLEN];                writechecked(fd, &n, sizeof(int));
+			writechecked(fd, (char *)c4r[C4R_SRCMAP], n);
+			n = (sizeof(int) - n % sizeof(int)) % sizeof(int);
+			if (n) writechecked(fd, "\0\0\0\0\0\0\0\0", n);
+		}
 		tmp = 0;                               writechecked(fd, &tmp, sizeof(int));
 	}
 
@@ -2455,6 +2591,9 @@ int main (int argc, char **argv) {
 		// c4rstrip, which is -s)
 		if (!cl_strip && !cl_nomap && link_srcmap(master, c4rs, c4r_pos))
 			printf("%s: warning: out of memory for the source map; the image has none\n", spec);
+		// ... and their variables (SVAR), the same
+		if (!cl_strip && !cl_nomap && link_svar(master, c4rs, c4r_pos))
+			printf("%s: warning: out of memory for the variables; the image has none\n", spec);
 		if (cl_stubs && !cl_striptool && stub_calls(master, c4rs, c4r_pos)) {
 			printf("%s: out of memory leaving out calls to empty functions (--no-stubs links without)\n", spec);
 			return 4;

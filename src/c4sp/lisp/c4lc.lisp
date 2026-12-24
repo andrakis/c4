@@ -268,6 +268,7 @@
 	(set! c4r:bss-extra 0)
 	(set! c4r:bss-size 0)
 	(set! c4r:srcfiles (list))
+	(set! c4r:svars (list))
 	(if (file:write OutName Out)
 		(print ";; c4lc:" In "-" (length Out) "bytes -" OutName)
 		(error "c4lc: write failed")))

@@ -40,6 +40,18 @@ registers|breakpoints|threads|tasks|sharedlibrary|line`, `x/Nx|d|b|s`,
 `quit`; and `watch`, `rwatch`, `awatch`, `trace`, `catch`, `info ring`
 (below). Ctrl-C stops a running machine.
 
+**Variables** (D10): a program compiled `-g` by c4lc carries its
+functions' parameters and locals by name, type and place (the SVAR
+chunk, docs/c4-explorer.md 2.6). `info args` and `info locals` list the
+stopped frame's with their values, `print NAME` prints one as its type
+has it (a `char[]` as a string, a pointer in hex), `watch NAME` watches
+where it is, and a name is its value in an expression (`print n - 1`,
+a watch or a hover in VS Code).
+VS Code shows them as the frame's Arguments and Locals, and the page's
+panel as its Locals (a frame's, when the backtrace's frame is clicked).
+Without them (`-g0`, c4fc, c4cc) the arguments are the words the caller
+pushed, unnamed, as before.
+
 ### Watchpoints, tracepoints, catches, the ring
 
 - `watch EXPR` stops after a write to the word there (`rwatch` a read,
@@ -391,3 +403,11 @@ packet with the watchpoint's fields and `bt:RET,...;`.
   output. Then C4IX on c4pc-host: a breakpoint in ls's `main` before ls
   runs, not verified until the shell starts ls (a breakpoint event), the
   stop in ls's task, `info tasks`.
+- `test-svar`: the variables. factorial.c's by name, kind, place and
+  type at 32 and 64 bits; `-g0` has no trailer and the `-g` image is the
+  `-g0` one with it; srcmap-link.sh's objects linked by c4rlink, with
+  `--no-gc` exactly their SVAR moved, and as it links by default only the
+  live functions', at the functions its map names. test-dbg-cli
+  (`info args`, `info locals`, `print n`) and test-dbg-dap (Arguments
+  and Locals by name, a watch on a parameter, ls's `argc` and `argv` in
+  its own task) read them too.

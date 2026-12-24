@@ -262,3 +262,5 @@ body.debugging #display-pane { grid-column: 3; grid-row: 1; min-height: 0; }
 #dbg-out { margin: 0; height: 9em; overflow: auto; padding: 4px 10px; font-size: 12px; white-space: pre-wrap; color: var(--text); background: var(--screen); }
 #dbg-cmd { border: none; border-top: 1px solid var(--edge); background: var(--chip); color: var(--text); padding: 6px 10px; font: inherit; outline: none; }
 #debug-pane.running #dbg-code, #debug-pane.running .dbg-side { opacity: .55; }
+.dbg-list li[data-k] { cursor: pointer; }
+#dbg-vars tr.arg th { color: var(--cyan); }

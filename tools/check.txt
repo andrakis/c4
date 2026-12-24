@@ -143,6 +143,7 @@ test-dbg-smp         quick  the debugger on 4 CPUs: all stop together, a step mo
 test-dbg-watch       quick  the debugger's watchpoints (store, memcpy, DMA, accelerator, the user window), catches, tracepoints, the ring (D5)
 test-dbg-time        quick  the debugger's time while paused: RTC_MS, the PIT, C4IX's uptime and sleep on the real clock, on both engines (D6)
 test-dbg-dap         quick  the debugger for VS Code: its adapter spoken to as VS Code does, breakpoints, steps, frames, registers, disassembly, memory, on both engines (D9)
+test-svar            quick  the debugger's variables (SVAR, c4lc -g): by name, kind, place and type; -g0 unchanged; c4rlink's merge, with and without gc; 32 and 64 bits (D10)
 test-dbg-bare        full   needs=kvm  the debugger on the bare PC: c4pc.elf in QEMU, COM2 a TCP port, test-dbg-c4ix's session read as c4pc-host's, a kernel watchpoint (D7)
 test-dbg-page        hand   the debugger's panel in the page (?debug): a breakpoint clicked in ls's source, ls run, the stop, bt, registers; a browser on CDP_URL signed in to the proxy on DBG_PAGE_PORT (D8)
 test-libjs-web       hand   a browser on CDP_URL, and a server

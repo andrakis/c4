@@ -116,7 +116,7 @@ for (const engine of engines) {
       'stepIn: into factorial_recursive, line 13, main under it', JSON.stringify(s.stackFrames.slice(0, 2)));
     const args = (await d.req('scopes', { frameId: 0 })).body.scopes.find(x => x.name === 'Arguments');
     const av = args ? (await d.req('variables', { variablesReference: args.variablesReference })).body.variables : [];
-    ok(av.length === 1 && /\(10\)$/.test(av[0].value), "the frame's argument: n = 10", JSON.stringify(av));
+    ok(av.length === 1 && av[0].name === 'n' && av[0].value === '10' && av[0].type === 'int', "the frame's argument by name and type (SVAR): n = 10", JSON.stringify(av));
     const ip = s.stackFrames[0].instructionPointerReference;
     const dis = (await d.req('disassemble', { memoryReference: ip, instructionOffset: -3, instructionCount: 8, resolveSymbols: true })).body.instructions;
     const here = dis.findIndex(x => x.address === ip);
@@ -137,6 +137,12 @@ for (const engine of engines) {
     st = await d.event('stopped');
     s = await top();
     ok(st.reason === 'breakpoint' && /^factorial_while\(/.test(s.stackFrames[0].name), 'continue: at the function breakpoint, factorial_while', JSON.stringify([st, s.stackFrames[0]]));
+    const sc2 = (await d.req('scopes', { frameId: 0 })).body.scopes;
+    const loc = sc2.find(x => x.name === 'Locals');
+    const lv = loc ? (await d.req('variables', { variablesReference: loc.variablesReference })).body.variables : [];
+    ok(lv.length === 1 && lv[0].name === 'acc' && lv[0].type === 'int' && lv[0].evaluateName === 'acc', 'the Locals scope: acc (SVAR)', JSON.stringify([sc2, lv]));
+    const we = await d.req('evaluate', { expression: 'n', context: 'watch' });
+    ok(we.success && /^0x0000000a \(10\)$/.test(we.body.result), 'a watch on a parameter by its name: n = 10', JSON.stringify(we.body));
     await d.req('setBreakpoints', { source: { path: SRC }, breakpoints: [] });
     await d.req('setFunctionBreakpoints', { breakpoints: [] });
     await d.req('continue', { threadId: 1 });
@@ -172,6 +178,10 @@ if (process.argv.length <= 3) {
     const fr = (await d.req('stackTrace', { threadId: 1 })).body.stackFrames;
     ok(st.reason === 'breakpoint' && /^main\(0x2, /.test(fr[0].name) && fr[0].source.path === LS && fr[0].line === 103,
       "the stop: ls's main, its two arguments, ls.c:103", JSON.stringify([st, fr[0]]));
+    const ar = (await d.req('scopes', { frameId: 0 })).body.scopes.find(x => x.name === 'Arguments');
+    const av2 = ar ? (await d.req('variables', { variablesReference: ar.variablesReference })).body.variables : [];
+    ok(av2.length === 2 && av2[0].name === 'argc' && av2[0].value === '2' && av2[1].name === 'argv' && av2[1].type === 'char**',
+      "ls's arguments by name, in its task's memory (SVAR): argc = 2, argv", JSON.stringify(av2));
     const regs = (await d.req('scopes', { frameId: 0 })).body.scopes.find(x => x.name === 'Registers');
     const v = (await d.req('variables', { variablesReference: regs.variablesReference })).body.variables;
     ok(/^0x00000001/.test(v.find(x => x.name === 'mode').value), 'the registers: user mode', JSON.stringify(v.slice(0, 6)));

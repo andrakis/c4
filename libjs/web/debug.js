@@ -77,6 +77,7 @@ export class DebugPanel {
         </div>
         <div class="dbg-side">
           <details open><summary>Backtrace</summary><ol id="dbg-bt" class="dbg-list"></ol></details>
+          <details open><summary id="dbg-vars-head">Locals</summary><table id="dbg-vars"></table></details>
           <details open><summary>Registers</summary><table id="dbg-regs"></table></details>
           <details open><summary>CPUs and tasks</summary><div id="dbg-cpus"></div><table id="dbg-tasks"></table></details>
           <details open><summary>Breakpoints</summary><ul id="dbg-bps" class="dbg-list"></ul></details>
@@ -99,8 +100,10 @@ export class DebugPanel {
       if (ln) this.toggle(this.view.file, +ln.dataset.line);
     });
     $('dbg-bt').addEventListener('click', e => {
-      const li = e.target.closest('li[data-file]');
-      if (li) this.showFile(li.dataset.file, +li.dataset.line, false);
+      const li = e.target.closest('li[data-k]');
+      if (!li) return;
+      if (li.dataset.file) this.showFile(li.dataset.file, +li.dataset.line, false);
+      if (!this.running) this.varsView(+li.dataset.k);
     });
     $('dbg-bps').addEventListener('click', e => {
       const b = e.target.closest('button[data-no]');
@@ -362,6 +365,7 @@ export class DebugPanel {
       this.$('dbg-where').textContent = h.w.func ? `${h.w.func.name} () at ${h.w.file || '??'}:${h.w.line}${task}` : `${hx(h.r.pc)} in ??${task}`;
       await this.regsView(h.r);
       await this.btView();
+      await this.varsView(0);
       await this.cpusView();
       this.bpsView();
       // the stop's program in the list (a task's: its disk name, as
@@ -394,15 +398,25 @@ export class DebugPanel {
       `<tr><th>cycle</th><td colspan="2">${r.cycle}</td></tr>`;
   }
   async btView() {
-    const frames = await this.s.backtrace(32);
-    let k = 0;
-    this.$('dbg-bt').innerHTML = frames.map(f => {
+    const frames = this.frames = await this.s.backtrace(32);
+    this.$('dbg-bt').innerHTML = frames.map((f, k) => {
       if (f.trap) return `<li class="trap dim">&lt;trap from ${f.mode ? 'user' : 'kernel'} mode at ${hx(f.pc)}&gt;</li>`;
       const args = f.args.length ? f.args.map(a => hx(a).replace(/^0x0+(?=.)/, '0x')).join(', ') : '';
       const where = f.func ? `${esc(f.func.name)} (${args})` : `${hx(f.pc)} in ??`;
       const at = f.file ? ` <span class="dim">at ${esc(f.file)}:${f.line}</span>` : '';
-      return `<li data-k="${k++}"${f.file ? ` data-file="${esc(f.file)}" data-line="${f.line}"` : ''}>${where}${at}</li>`;
+      return `<li data-k="${k}"${f.file ? ` data-file="${esc(f.file)}" data-line="${f.line}"` : ''}>${where}${at}</li>`;
     }).join('');
+  }
+  // frame K's parameters and locals, by name (SVAR: c4lc -g), with values
+  async varsView(k) {
+    const f = this.frames && this.frames[k];
+    const el = this.$('dbg-vars');
+    this.$('dbg-vars-head').textContent = f && f.func ? `Locals: ${f.func.name}` : 'Locals';
+    let vs = null;
+    try { vs = f ? await this.s.frameVars(f, k === 0, this.here.r) : null; } catch (e) { el.innerHTML = `<tr><td class="dim">${esc(e.message)}</td></tr>`; return; }
+    if (!vs) { el.innerHTML = `<tr><td class="dim">${f && f.func ? 'no names here: compile it -g with c4lc' : ''}</td></tr>`; return; }
+    el.innerHTML = vs.map(v => `<tr${v.kind === 0 ? ' class="arg"' : ''}><th>${esc(v.name)}</th><td class="dim">${esc(v.type)}</td><td>${esc(v.text)}</td></tr>`).join('')
+      || '<tr><td class="dim">none</td></tr>';
   }
   async cpusView() {
     const cpus = await this.t.threads();

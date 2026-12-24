@@ -6,6 +6,9 @@
 # one (the images', without it) as the control that must refuse.
 # Run by test-c4pc.sh, or alone (make test-c4ix-lfs).
 #
+# LFS_RUNS picks some of the three runs (k32 k64 c32); LFS_K64 and LFS_C32
+# name other kernels for the 64-bit run and the control.
+#
 # The image: ext2 of 4 KB blocks, 6 GB and sparse (a few MB of the host's
 # disk), holding a sparse file of 5 GB: START at 0, MARK3G at 3 GB, LAST at
 # 5119 MB. lfsprobe (src/c4ix/tests/lfsprobe.c, built here at both words)
@@ -115,10 +118,10 @@ check () {   # check NAME BITS: the answers, then the host's look at the disk
 # LFS_RUNS: which of the three (k32 k64 c32), all if not said
 has () { case " ${LFS_RUNS:-k32 k64 c32} " in *" $1 "*) return 0 ;; esac; return 1; }
 if has k32; then run k32 32 lfs $K32; check k32 32; fi
-if has k64; then run k64 64 lfs $D64/c4ix.c4r; check k64 64; fi
+if has k64; then run k64 64 lfs ${LFS_K64:-$D64/c4ix.c4r}; check k64 64; fi
 if has c32; then
 # the control: libjs's kernel, no 64-bit positions, says 2 GB less a byte and refuses past it
-run c32 32 none $IMAGES/c4ix32.c4r
+run c32 32 none ${LFS_C32:-$IMAGES/c4ix32.c4r}
 printf '%s\n' "size 0 7fffffff" "read 0 START" "refused seek 3072" "refused seek 5119" "refused seek 2048" "refused seek 4096" > $W/c32.want
 if cmp -s $W/c32.want $W/c32.got; then
   echo "  ok    (32-bit) lfs: a kernel without C4IX_LFS (libjs's) stops at 2 GB less a byte, as before"

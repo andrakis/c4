@@ -12,6 +12,8 @@
 #   c4ix-brx509.c4r         its X.509 suite: run it where test/x509 is
 #   c4ix-brspeed.c4r        its timings, by name
 #   c4ix-tlskat.c4r         libtls's accelerators against BearSSL's C (tlskat.c)
+#   c4ix-curlget.c4r        ports/curl's test program, when BR_LINK names it:
+#                           BR_CURLGET is its objects (test-tls.sh)
 # BITS 32 compiles with c4sc-host32 and links with c4rlink32; 64 with
 # c4sc-host and c4rlink, as tools/db-build.sh does. LIBC is libc.c4s,
 # OBJDIR where the objects are kept. JOBS compiles at once (default 3);
@@ -87,6 +89,9 @@ st=0
 want() { case " ${BR_LINK:-fetch brtc1 brtc2 brtc3 brx509 brspeed tlskat} " in *" $1 "*) return 0 ;; esac; return 1; }
 if want fetch; then link fetch $(oname $TLS/fetchcmd.c "") $(oname $TLS/fetch.c "") $(oname $TLS/tls.c "") $(oname $TLS/tlsaccel.c "") || st=1; fi
 if want tlskat; then link tlskat $(oname $TLS/tlskat.c "") $(oname $TLS/tlsaccel.c "") || st=1; fi
+# ports/curl's test program: BR_CURLGET its objects (curlget, libcurl, libz),
+# libtls under them; only when BR_LINK names it (test-tls)
+if want curlget; then link curlget ${BR_CURLGET:?no BR_CURLGET} $(oname $TLS/tls.c "") $(oname $TLS/tlsaccel.c "") || st=1; fi
 for n in 1 2 3; do
     if want brtc$n; then link brtc$n $(oname $BR/test/test_crypto.c _$n) || st=1; fi
 done

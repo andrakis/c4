@@ -1105,6 +1105,8 @@ static void init_macros (void)
 	add_builtin ("__LINE__", builtin_line);
 	add_builtin ("__FILE__", builtin_file);
 	pp_define ("__c4_inttypes__=1");
+	pp_define ("__STDC__=1");            // as c4lc and gcc -std=c99 (c4lc-design 14.32)
+	pp_define ("__STDC_VERSION__=199901L");
 	if (opt_cplusplus)
 		pp_define ("__cplusplus=199711L");
 	for (i = 0; i < cl_ndef; i++)

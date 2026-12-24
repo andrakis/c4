@@ -83,7 +83,7 @@ if echo "$out" | grep -qxF "/tmp/g/a.txt /tmp/g/b.txt /tmp/g/c.c /tmp/g/*.none" 
 else bad "wildcards expand, sorted; rm takes them, and rm -r a tree"; echo "$out" | grep -E 'tmp|rm|txt' | head -8; fi
 
 out=$(printf "wait $U\nls /usr/lib\ncat /usr/src/c4ix/user/tar.c\nexit\n" | c4ix 2000000000)
-if echo "$out" | grep -qF "unpacking c4ix-dev.tgz in the background as task $U" &&
+if echo "$out" | grep -qF "unpacking c4ix-root.tgz in the background as task $U" &&
    echo "$out" | grep -qF "[$U] done (0)" && echo "$out" | grep -qF "libarc.c4l" &&
    echo "$out" | grep -qF "list or extract a tar archive, gzipped or not"; then
     ok "the root archive unpacks"

@@ -4066,8 +4066,8 @@ BR_SRCS := third_party/bearssl/FILES $(shell find third_party/bearssl/src third_
                   $(SFTP_SRCS) tools/sftp-build.sh $(BR_SRCS) $(CA_ROOTS) $(wildcard ports/*/c4-images.sh ports/*/*.[ch]) \
                   third_party/busybox/FILES $(wildcard third_party/busybox/*/*.[ch] third_party/busybox/*/*/*.[ch])
 	bash $(C4PC_SRC)/disk64.sh
-	@# not c4ix-dev.tgz, the whole tree for init --dev, as .c4pc/disk.tar has not
-	tar --format=ustar --sort=name --exclude=./c4ix-dev.tgz --exclude=./c4ix-dev.tgz.id --exclude=./c4ix-dev.tgz.date \
+	@# not c4ix-dev.tar, /usr for init --dev, as .c4pc/disk.tar has not
+	tar --format=ustar --sort=name --exclude=./c4ix-dev.tar \
 	    -C .c4pc/disk64 -cf $@ .
 
 # The DOS loader (src/c4pc/dos): boots c4pc.elf from DOS, for DOSBox.
@@ -4222,10 +4222,10 @@ C4PC_IX_MODS := boot console va host sl4b task sched vfs sys c4ke loader mmu mma
 	@# the images' files, but those .c4pc/add has: each once, since a PC that
 	@# boots this holds all of it in memory, and swaps in what is left over
 	cd .c4pc/add && find . -type f > ../add.lst
-	@# nor the whole tree, c4ix-dev.tgz (init --dev, plan-minroot): 8 MB more of
+	@# nor /build, c4ix-dev.tar (init --dev, plan-devarch): 17 MB more of
 	@# the PC's memory for what only a build inside C4IX uses; the CD has its
 	@# packages (src, build)
-	printf '%s\n' ./c4ix-dev.tgz ./c4ix-dev.tgz.id ./c4ix-dev.tgz.date >> .c4pc/add.lst
+	printf '%s\n' ./c4ix-dev.tar >> .c4pc/add.lst
 	@# nor /usr's sources as lazy files (the disk's usr/, hostdir(usr/)): 17 MB
 	@# more of the PC's memory; `pkg install src` from the CD. Their sizes
 	@# lines go too, so that C4IX lists no usr/ it cannot read

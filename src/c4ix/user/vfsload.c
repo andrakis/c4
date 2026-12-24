@@ -812,11 +812,12 @@ int load_entries() {
 int g_wait;
 int g_damaged;
 // -d (init --dev): the manifest's DEV_ARCHIVES in place of ARCHIVES -- the
-// whole tree, c4ix-dev.tgz (the sources, the docs and /build), where
-// ARCHIVES is the minimal root archive (headers and libraries, what cc
-// needs: plan-minroot). One archive either way, so that a drive keeps it
-// and reads it from there (persist.c, boot). A manifest without
-// DEV_ARCHIVES (an older disk) gives ARCHIVES.
+// whole tree: the minimal root archive (headers and libraries, what cc
+// needs: plan-minroot), which a drive keeps and reads from there, then
+// c4ix-dev.tar, /build, which persist reads where it is on the disk and
+// does not unpack (persist.c, boot; plan-devarch). The sources are the
+// disk's lazy usr/ either way. A manifest without DEV_ARCHIVES (an older
+// disk) gives ARCHIVES.
 int g_dev;
 
 int archives_var() {

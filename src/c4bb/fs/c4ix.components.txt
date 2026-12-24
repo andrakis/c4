@@ -113,6 +113,19 @@ service: c4exporter
 default: no
 paths: /bin/c4exporter
 
+name: hvweb
+group: services
+summary: The hypervisor on the web (hvweb)
+description: The C4PC hypervisor from a browser on the LAN, port 8080: the
+ machines, their screens, networks, disks and logs, behind a password made
+ at its first start (hvweb status, or Machines' Show password, shows it).
+ Plain http: nginx in front for https (docs/c4pc-hvweb.md). hvweb turns it
+ on and off at boot.
+depends: hypervisor
+service: hvweb
+default: no
+paths: /bin/hvweb
+
 name: ce
 group: services
 summary: Code engine (ce)

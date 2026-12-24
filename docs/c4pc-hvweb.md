@@ -5,7 +5,9 @@ machine (VM 0), behind a password. It is plain HTTP on port 8080: put your
 nginx in front for HTTPS, or use an SSH forward (below). This page grows with
 the plan's steps (plan-hvweb, helios `~/gate/plans/plan-hvweb.md`): the server
 and its login (W1), the screens packed by the hypervisor (W2), the view in the
-browser (W3) and the admin pages (W5) are here so far.
+browser (W3), the admin pages (W5), and the install and Machines' Web line
+(W6). Still to come: measured costs (W4), text guests' characters (W8),
+Hyper-V's synthetic card (W9) and Gen 2 (W10).
 
 ## Turning it on
 
@@ -15,6 +17,13 @@ At VM 0's console, as root:
 hvweb on
 hvweb status
 ```
+
+**At install:** c4si (and the desktop's installer) offer it with the services,
+"The hypervisor on the web (hvweb)", when the hypervisor's tools are chosen: it
+writes `hvweb -d` into the new system's `/etc/rc` (answers: `services=hvweb`),
+and its first start makes the password. **In Machines:** c4pc's Summary has a
+**Web** line, the address and port (or off), and **Show password**, which shows
+`/etc/hvweb/password` until clicked again.
 
 `hvweb on` makes a password the first time, adds `hvweb -d` to the boot
 script (`/etc/rc`), starts the server, and keeps the change (`sync`). In NAT,
@@ -252,6 +261,8 @@ pages built in.
 
 ## Tests
 
+- `make test-c4pc-install`'s step 4b installs a hypervisor with
+  `services=hvweb`: `/bin/hvweb` there, and `hvweb -d` in its `/etc/rc`.
 - `make test-hvweb-host`: hvweb built for Linux (`gcc -D HVWEB_HOST`, its files
   under `.c4pc/hvweb-host-root`), driven by `src/c4pc/test-hvweb.py`. Seconds.
 - `make test-hvweb-auth`: the same checks against hvweb in VM 0 under QEMU, at

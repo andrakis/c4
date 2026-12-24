@@ -788,6 +788,13 @@ static int serve_root() {
     int lfd, sv[2], one, web, k, i, st, np, jw[1 + NJOB];
     if (!HOSTED && geteuid() != 0) { fprintf(stderr, "%s: only root may serve (it takes the port, and checks the password)\n", me); return 1; }
     conf_read();
+    // the first start with no password (c4si's boot line, hvweb -d): one made now
+    if (!c_hash[0]) {
+        char pw[16];
+        if (make_password(pw) == 0 && set_password(pw) == 0) logline("a password made (hvweb status shows it)");
+        memset(pw, 0, sizeof pw);
+        conf_read();
+    }
     if ((lfd = socket(AF_INET, SOCK_STREAM, 0)) < 0) { fprintf(stderr, "%s: no socket (no network in this kernel?)\n", me); return 1; }
     one = 1;
     setsockopt(lfd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);

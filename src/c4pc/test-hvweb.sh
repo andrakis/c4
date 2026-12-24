@@ -40,6 +40,12 @@ if [ "${1:-}" = host ]; then
   [ -x $B ] || { echo "test-hvweb: $B is not built (make test-hvweb-host)"; exit 1; }
   rm -rf $R; mkdir -p $R/tmp
   echo "test-hvweb: hvweb built for Linux, on port $P, its files under $R"
+  # the boot line's start (c4si's "hvweb -d"), no password yet: one made
+  mkdir -p $R/etc; echo "port $P" > $R/etc/hvweb.conf
+  HVWEB_ROOT=$R HVWEB_BIN=$B $B -d > $R/d.out 2>&1; sleep 1
+  HVWEB_ROOT=$R HVWEB_BIN=$B $B status > $R/st.out 2>&1
+  grep -qE "^hvweb: password [A-HJ-NP-Z2-9]{8}$" $R/st.out && grep -q "^hvweb: running" $R/st.out && ok "hvweb -d with no password yet (c4si's boot line): running, a password made" || bad "hvweb -d's first start: $(cat $R/st.out | tr '\n' ' ')"
+  HVWEB_ROOT=$R HVWEB_BIN=$B $B off > /dev/null 2>&1
   # (to a file: the server started holds its standard output, and a pipe would wait for it)
   HVWEB_ROOT=$R HVWEB_BIN=$B $B on -p $P > $R/on.out 2>&1; sed 's/^/  | /' $R/on.out
   python3 src/c4pc/test-hvweb.py host $B $R $P || fail=1

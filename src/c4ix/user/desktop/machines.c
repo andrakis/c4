@@ -180,6 +180,7 @@ struct machines {
 
 static struct machines *S(struct win *w) { return (struct machines *)w->st; }
 static char buf[200], info_buf[2048], host_buf[2048], cfg[2048], path[128], vmpath[96], browse[WK_PATH];
+static char nic0[64];                    // INFO 0's nic line: the PC's own address (hvweb's Web line)
 static int thumb[SW_MAX * SH_MAX];
 static int vinfo[4], kbuf[KEEP_MAX];
 static char ppm[KEEP_MAX * 3 + 64];
@@ -602,6 +603,7 @@ static void refresh(struct machines *t) {
         cpus_from_info(t, CTL, dt);
         extras_from_info(t, CTL, dt);
         net_from_info(t, CTL, dt);
+        if (!line_get(info_buf, "nic", nic0, sizeof nic0)) nic0[0] = 0;
         control_own(t);
         c = 0; i = 0; while (i < t->ncpu[CTL]) { c = c + t->ccyc[CTL * MAXC + i]; ++i; }
         t->rate[CTL] = dt > 0 && t->cyc[CTL] && c >= t->cyc[CTL] ? (int)((c - t->cyc[CTL]) / dt) : 0;
@@ -1505,10 +1507,30 @@ static void rate_text(struct machines *t, int k, char *out) {
     else { ui_num(out, t->rate[k]); ui_cat(out, " K instructions/s (idle)"); }
 }
 
+// hvweb (docs/c4pc-hvweb.md): its address, or off; its password shown on a click
+static char web_pw[80];
+static int pw_bx, pw_by, pw_show;
+static void web_line(struct machines *t, char *out) {
+    char c[512], a[40], *p, *m;
+    int port, k, n;
+    port = 8080;
+    if ((n = uslurp("/etc/hvweb.conf", c, sizeof c - 1)) > 0) {
+        c[n] = 0; p = c;
+        while (*p) { if (!memcmp(p, "port ", 5)) port = (int)num_of(p + 5); while (*p && *p != 10) ++p; if (*p) ++p; }
+    }
+    if (uslurp("/tmp/hvweb.pid", a, sizeof a - 1) <= 0) { ui_cpy(out, "off (hvweb on, at its console, turns it on)"); return; }
+    // bridged: the control machine's own address; in NAT the PC's (its forward)
+    m = t->nmode + CTL * 64;
+    p = !memcmp(m, "bridge ", 7) ? m + 7 : nic0;
+    k = 0; while (p[k] >= '0' && p[k] <= '9' || p[k] == '.') { if (k < 39) a[k] = p[k]; ++k; }
+    a[k < 39 ? k : 39] = 0;
+    ui_cpy(out, "http://"); ui_cat(out, a[0] ? a : "this PC"); ui_cat(out, ":"); ui_num(c, port); ui_cat(out, c); ui_cat(out, "/");
+}
+
 static void draw_host_summary(struct machines *t, int x, int y, int w, int h) {
-    int k, g, mbs;
+    int k, g, mbs, n;
     char *p;
-    ui_group(x, y, w, 196, "c4pc, the PC");
+    ui_group(x, y, w, 236, "c4pc, the PC");
     line_get(host_buf, "processor", buf, 80); field(x + 12, y + 22, "Processor", buf[0] ? buf : "-");
     line_get(host_buf, "processors", buf, 80); field(x + 12, y + 42, "Processors", buf[0] ? buf : "1");
     line_get(host_buf, "memory", buf, 40); field(x + 12, y + 62, "Memory", buf[0] ? buf : "-");
@@ -1519,11 +1541,20 @@ static void draw_host_summary(struct machines *t, int x, int y, int w, int h) {
     ui_num(buf, t->n - CTL - 1); field(x + 12, y + 102, "Machines", buf);
     k = CTL + 1; g = 0; while (k < t->n) { if (t->state[k] == S_RUN) ++g; ++k; }
     ui_num(buf, g); field(x + 12, y + 122, "Running", buf);
-    d_text(x + 12, y + 150, C_DARK, F_SANS, t->view ? "New VM makes a machine; the control C4IX is this one." : "Create VM makes a machine; the control C4IX is this one.");
-    d_text(x + 12, y + 168, C_DARK, F_SANS, "Hardware: what c4pc found. Load: its time busy. Log: what it said.");
-    if (h > 290) {
-        ui_group(x, y + 206, w, h - 206, "CPU 0: its time busy, %, the last minute");
-        graph(t->chist, t->nchist[0], x + 8, y + 224, w - 16, h - 232, 100, G_PCT);
+    web_line(t, buf); field(x + 12, y + 142, "Web", buf);
+    // the password: root's file, shown only when asked (never on the console)
+    if (pw_show) {
+        if ((n = uslurp("/etc/hvweb/password", web_pw, sizeof web_pw - 1)) > 0) { web_pw[n] = 0; while (n > 0 && web_pw[n - 1] == 10) web_pw[--n] = 0; }
+        else ui_cpy(web_pw, "none (hvweb on makes one; root's to read)");
+        field(x + 12, y + 162, "Password", web_pw);
+    }
+    pw_bx = x + w - 140; pw_by = y + 140;
+    ui_button(pw_bx, pw_by, 128, 22, pw_show ? "Hide password" : "Show password", 0, 0);
+    d_text(x + 12, y + 190, C_DARK, F_SANS, t->view ? "New VM makes a machine; the control C4IX is this one." : "Create VM makes a machine; the control C4IX is this one.");
+    d_text(x + 12, y + 208, C_DARK, F_SANS, "Hardware: what c4pc found. Load: its time busy. Log: what it said.");
+    if (h > 330) {
+        ui_group(x, y + 246, w, h - 246, "CPU 0: its time busy, %, the last minute");
+        graph(t->chist, t->nchist[0], x + 8, y + 264, w - 16, h - 272, 100, G_PCT);
     }
 }
 
@@ -2418,6 +2449,7 @@ static void draw_all(struct win *w, int ox, int oy, int cw, int ch, int focused)
     tabs[0] = "Summary"; tabs[1] = "Console"; tabs[2] = "Status"; tabs[3] = "Hardware"; tabs[4] = "Options"; tabs[5] = "Load"; tabs[6] = "Overview"; tabs[7] = "Log";
     d_rect(ox, oy, cw, ch, C_FACE);
     org_x = ox; org_y = oy; t->scx = 0 - 1;            // (scale_box sets it where it draws one)
+    pw_bx = 0;                                         // (draw_host_summary sets it where it draws its button)
     // the toolbar: the same buttons in both looks, VMware's words in its
     ui_button(ox + 6, oy + 5, 100, 24, t->view ? "New VM" : "Create VM", 0, 0);
     bx = ox + cw - 6 - N_TB * TB;
@@ -2719,6 +2751,11 @@ void machines_mouse(struct win *w, int ev, int x, int y, int cw, int ch) {
         ltabs[0] = "CPU"; ltabs[1] = "Disk"; ltabs[2] = "Memory"; ltabs[3] = "Network";
         k = ui_tab_hit(x, y, rx + 8, PAGE_Y + 10, ltabs, N_LTABS);
         if (k >= 0) { t->ltab = k; mark_win_dirty(w); return; }
+    }
+    if (t->sel == 0 && pw_bx && ui_hit(x, y, pw_bx - org_x, pw_by - org_y, 128, 22)) {
+        pw_show = !pw_show;
+        mark_win_dirty(w);
+        return;
     }
     if ((t->tab == T_SUM || t->tab == T_CON) && t->sel > 0 && t->scx >= 0 && ui_hit(x, y, t->scx, t->scy, 190, 16)) {
         t->anyscale = !t->anyscale;

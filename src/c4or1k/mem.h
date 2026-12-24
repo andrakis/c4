@@ -26,15 +26,17 @@
 // 32MB, matching jor1k's own default `memorysize` (index.js) -- not
 // just "plenty for hand-written test programs" from M4 on: this is
 // what a real vmlinux.bin actually needs room to boot into.
+#include "or1k_word.h"
+
 enum { RAM_SIZE = 0x2000000 };
 
 extern char *ram;
 
 void mem_init();
-int ram_lw(int addr);
-int ram_lh(int addr);
-int ram_lb(int addr);
-void ram_sw(int addr, int val);
-void ram_sh(int addr, int val);
-void ram_sb(int addr, int val);
+i32 ram_lw(i32 addr);
+i32 ram_lh(i32 addr);
+i32 ram_lb(i32 addr);
+void ram_sw(i32 addr, i32 val);
+void ram_sh(i32 addr, i32 val);
+void ram_sb(i32 addr, i32 val);
 void ram_dump(int base, int nwords);

@@ -3,7 +3,8 @@
 // editing and echo, raw bytes with VMIN and VTIME, CR and NL, the console's
 // ESC _ T modes), sessions with a controlling terminal and a foreground
 // group that Ctrl-C and Ctrl-\ signal, the size and SIGWINCH, and the
-// hang-up, and a full terminal's EAGAIN. Its output is compared with ptytest.txt (libjs/tests/
+// hang-up, and a full terminal's EAGAIN; and isatty on what is not a pty
+// (the console, a file, pipes with a size and without). Its output is compared with ptytest.txt (libjs/tests/
 // test-libjs.sh, with the MMU and without; src/c4pc/test-c4pc.sh), and
 // every line says what it checks. Children are this program again, by
 // vfork and execv, so it runs the same without the MMU:
@@ -124,6 +125,26 @@ static void test_pair() {
            m >= 0, strncmp(name, "/dev/pts/", 9) ? "?" : "/dev/pts/N", s >= 0, locked, r);
     printf("pair: isatty %d %d, ttyname is ptsname %d, tcgetpgrp with no session %d\n",
            isatty(m), isatty(s), !strcmp(ttyname(s), name), tcgetpgrp(s));
+}
+
+// isatty past the pair (docs/c4ix-terminal.md, "What is a terminal"): the
+// console this is typed at, yes; a file, a pipe, /dev/null and a closed fd,
+// no, with Linux's errno; a pipe with a terminal's size, as the desktop's
+// Terminal gives its pipes (SYS_WINSZ 1), yes, at both ends
+int __c4ix_sys(int num, int a, int b, int c);
+static int no_tty(int fd, int e) { errno = 0; return !isatty(fd) && errno == e; }
+static void test_others() {
+    int f, n, p[2], st;
+    f = open("/tmp/ptytest.f", O_RDWR | O_CREAT | O_TRUNC, 0644);
+    n = open("/dev/null", O_RDWR);
+    st = pipe(p);
+    printf("others: the console %d %d %d, a file %d, /dev/null %d, a closed fd %d\n",
+           isatty(0), isatty(1), isatty(2), no_tty(f, ENOTTY), no_tty(n, ENOTTY), no_tty(60, EBADF));
+    printf("others: a pipe %d %d", no_tty(p[0], ENOTTY), no_tty(p[1], ENOTTY));
+    if (st == 0) __c4ix_sys(280, 1, p[0], (24 << 16) | 80);
+    printf(", with a size %d %d\n", isatty(p[0]), isatty(p[1]));
+    close(f); close(n); close(p[0]); close(p[1]);
+    unlink("/tmp/ptytest.f");
 }
 
 // a line typed at the master: what the slave reads, and the master's echo
@@ -491,6 +512,7 @@ int main(int argc, char **argv) {
     if (argc > 2 && !strcmp(argv[1], "hup")) return hup(argv[2]);
     if (argc > 1 && !strcmp(argv[1], "wait")) return waitread();
     test_pair();
+    test_others();
     if (m < 0 || s < 0) { printf("ptytest: no pair\n"); return 1; }
     test_cooked();
     test_raw();

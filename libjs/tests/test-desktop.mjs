@@ -423,6 +423,12 @@ check(has(/\^C/) && inputLine() === '' && !has(/libarc\.c4l/), 'Ctrl-C drops a l
   // its programs' terminal type (term.c term_type; docs/c4ix-terminal.md)
   key('l', 2, 76); type('echo $TERM\n');
   check(until(() => termText('c4ix').length > 0 && inputLine() === ''), 'what a Terminal runs has TERM=c4ix', screen());
+  // its pipes are a terminal to what runs there, and a shell's pipe is not:
+  // libc's isatty, as Busybox's [ -t ] asks it (docs/c4ix-terminal.md, "What
+  // is a terminal")
+  key('l', 2, 76); type("/bin/ksh -c '[ -t 0 ] && [ -t 1 ] && echo on-a-tty'; echo | /bin/ksh -c '[ -t 0 ] || echo not-a-tty'\n");
+  check(until(() => termText('on-a-tty').length > 0 && termText('not-a-tty').length > 0 && inputLine() === '', 1500),
+    "a program run in a Terminal sees a terminal there (isatty), and one on a shell's pipe does not", screen());
   type('top\n');
   const hint = () => frame.find(t => t.adv === 8 && /h for help, q to quit$/.test(t.s.trimEnd()));
   check(until(() => hint() && endCol(hint()) === 78, 800), 'top fills its 80 columns', screen());

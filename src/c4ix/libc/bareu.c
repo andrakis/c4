@@ -90,6 +90,12 @@ void (*__c4ix_write_err)(int fd);
 
 // signal() and raise() are bare.c's, over the machine's own signal handler
 
-// the bare machine has no ptys (unix.c's isatty asks)
+// the bare machine has no ptys, and its 0 to 2 are its console, the
+// terminal there is (posix.c's isatty asks C4IX what an fd is)
 int __libc_ptykind(int fd) { return 0; }
+int isatty(int fd) {
+    if (fd >= 0 && fd <= 2) return 1;
+    errno = fd < 0 ? EBADF : ENOTTY;
+    return 0;
+}
 int __libc_tty_in(int fd, char *buf, int n) { return n; }

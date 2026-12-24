@@ -1,0 +1,90 @@
+#!/bin/bash
+# test-c4ix-diskspeed.sh -- how many disk commands C4IX's tools take to
+# copy and read a 16 MB file on an ext2 disk (plan-fastdisk D1), at 32 and 64 bits
+# in c4pc-host with this tree's images.
+#
+# Each read() or write() of a disk's file is disk commands of its own: a
+# write past the file's first MB about five (the data, then its inode,
+# bitmap, group descriptor and indirect block). cat read and wrote 256
+# bytes a call, so its 16 MB copy was 257,000 commands, and wc's 128-byte
+# reads were one a call. The counts are /proc/diskstats's, the same on
+# every machine and every run, so a limit on them is a fair test where a
+# time would not be. Each copy is checked by its crc32 against the host's,
+# and the disks by e2fsck afterwards. 32 and 64 bits; run by test-c4pc.sh,
+# or alone (make test-c4ix-diskspeed).
+#
+# DS_IMAGES, DS_D64: other images than this tree's; DS_W: the work folder;
+# DS_SECS: how long a run may take (600 s).
+set -u
+IMAGES=${DS_IMAGES:-src/c4bb/images}
+D64=${DS_D64:-.c4pc/disk64}
+W=${DS_W:-.c4pc/diskspeed}
+T=${DS_SECS:-600}
+fail=0
+ok () { echo "  ok    $*"; }
+bad () { echo "  FAIL  $*"; fail=1; }
+if ! command -v mke2fs > /dev/null || ! command -v e2fsck > /dev/null; then
+  echo "  skip  disk commands of cat, cp, wc and mv (no e2fsprogs)"
+  exit 0
+fi
+rm -rf $W && mkdir -p $W/src $W/src2
+echo "  ---   disk commands of cat, cp, wc and mv on a 16 MB file"
+# 16 MB of numbered lines
+seq -f "line %.0f of a file the disk tools copy" 1 500000 | head -c 16777216 > $W/src/f
+SIZE=$(stat -c %s $W/src/f)
+LINES=$(wc -l < $W/src/f)
+CRC=$(python3 -c 'import zlib,sys; print("%08x" % zlib.crc32(open(sys.argv[1],"rb").read()))' $W/src/f)
+# each step between two "== NAME" lines, each followed by the disks' counts
+printf '%s\n' "mkdir /mnt/b" "mount hd0 /mnt/a" "mount hd1 /mnt/b" \
+  "echo == start" "cat /proc/diskstats" \
+  "cat /mnt/a/f > /mnt/a/g" "echo == cat" "cat /proc/diskstats" \
+  "cp /mnt/a/f /mnt/a/h" "echo == cp" "cat /proc/diskstats" \
+  "wc < /mnt/a/f" "echo == wc" "cat /proc/diskstats" \
+  "mv /mnt/a/h /mnt/b/h" "echo == mv" "cat /proc/diskstats" \
+  "crc32 /mnt/a/g /mnt/b/h" "echo == crc" \
+  "umount /mnt/a" "umount /mnt/b" "echo == end" "exit" > $W/in.txt
+run () {   # run BITS
+  local bits=$1 o=$W/run$1.txt b="($1-bit)" prev now d f
+  mke2fs -q -t ext2 -b 4096 -d $W/src $W/disk.img 96M || { bad "$b mke2fs"; return; }
+  mke2fs -q -t ext2 -b 4096 -d $W/src2 $W/disk2.img 32M || { bad "$b mke2fs"; return; }
+  if [ $bits = 32 ]; then
+    timeout $T ./c4pc-host --mmu -m 64 -d $IMAGES/disk --disk $W/disk.img --disk $W/disk2.img $IMAGES/c4ix32.c4r < $W/in.txt 2>&1 | tr -d '\r' > $o
+  else
+    timeout $T ./c4pc-host64w -m 64 -d $D64 --disk $W/disk.img --disk $W/disk2.img $D64/c4ix.c4r < $W/in.txt 2>&1 | tr -d '\r' > $o
+  fi
+  if ! grep -qx "== end" $o; then bad "$b the session did not come to its end in $T s"; tail -5 $o; return; fi
+  # the commands (reads + writes, both disks) by the step named, from the
+  # diskstats lines after its "== NAME"
+  cmds () { sed -n "/^== $1\$/,/^== /p" $o | awk '/^hd[0-9] [0-9]+ [0-9]+ [0-9]+ [0-9]+$/ { n += $2 + $4 } END { print n + 0 }'; }
+  # no counts at all is /proc/diskstats not read, not a fast tool
+  if ! sed -n "/^== start\$/,/^== /p" $o | grep -Eq '^hd0 [0-9]+ [0-9]+ [0-9]+ [0-9]+$'; then
+    bad "$b /proc/diskstats gave no counts for hd0"; return
+  fi
+  prev=$(cmds start)
+  step () {   # step NAME LIMIT WAS: its commands at most LIMIT (WAS before D1)
+    now=$(cmds $1); d=$(( now - prev )); prev=$now
+    [ $d -le $2 ] && ok "$b $1: $d disk commands for 16 MB (at most $2; $3 before)" ||
+      bad "$b $1: $d disk commands for 16 MB, more than $2 ($3 before)"
+  }
+  # limits: 1 MB a call is 8 commands' reads and about 13 writes (eight
+  # 128 KB steps, one commit); 128 KB a read, one command or two
+  step cat 600 "257,000"
+  step cp 600 "about 2,400"
+  step wc 300 "131,000"
+  step mv 600 "about 12,000"
+  for f in /mnt/a/g /mnt/b/h; do
+    grep -qx "$CRC $SIZE $f" $o && ok "$b $f: its crc32 and size the original's" ||
+      { bad "$b $f: not the original (want $CRC $SIZE)"; grep " $f\$" $o; }
+  done
+  grep -qx "$SIZE bytes $LINES lines" $o && ok "$b wc: $SIZE bytes $LINES lines" ||
+    { bad "$b wc: want $SIZE bytes $LINES lines"; grep "bytes.*lines" $o; }
+  for f in disk disk2; do
+    e2fsck -fn $W/$f.img > $W/$f$bits.fsck 2>&1 && ok "$b $f: e2fsck clean" || { bad "$b $f: e2fsck"; tail -5 $W/$f$bits.fsck; }
+  done
+  rm -f $W/disk.img $W/disk2.img
+}
+if [ -f $IMAGES/c4ix32.c4r ]; then run 32; else echo "  skip  32-bit (no $IMAGES/c4ix32.c4r)"; fi
+if [ -x ./c4pc-host64w ] && [ -f $D64/c4ix.c4r ]; then run 64; else echo "  skip  64-bit (no c4pc-host64w or $D64)"; fi
+rm -f $W/src/f $W/disk.img $W/disk2.img
+[ $fail = 0 ] || { echo "  (C4IX's sessions: $W/run*.txt)"; exit 1; }
+exit 0

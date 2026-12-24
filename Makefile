@@ -4791,6 +4791,12 @@ PHONY += test-c4ix-fifo
 test-c4ix-dropped: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
 	bash $(C4PC_SRC)/test-c4ix-dropped.sh
 PHONY += test-c4ix-dropped
+# the disk commands cat, cp, wc and mv take for a 16 MB file on an ext2 disk
+# (test-c4ix-diskspeed.sh, which test-c4pc runs too; plan-fastdisk D1): each
+# at most a limit, the copies' crc32 the original's, e2fsck clean; 32 and 64
+test-c4ix-diskspeed: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+	bash $(C4PC_SRC)/test-c4ix-diskspeed.sh
+PHONY += test-c4ix-diskspeed
 # a gzip archive whose tar is more than memory, listed in 32 MB at 32 bits
 # (test-c4ix-bigtgz.sh, which test-c4pc runs too): libarc's CRC of it, and the
 # boot's own unpack of a root archive that does not fit, said at once

@@ -27,6 +27,17 @@
 #   c4si -a --progress, source=net, full/: @fetch lines, @repo, every package from there
 # the first disk booted alone in QEMU (KVM), by its own GRUB: the kernel it
 # runs is the repository's (release 2), not the CD's;
+# c4pc.elf --hv --gui in QEMU (KVM), its user network's host 10.0.2.2 the
+# same servers (tls.test there in /etc/hosts):
+#   the desktop's installer, a dry run, its keys typed (desktop --install
+#   -n -r -c -k): Packages from Both checked, the repository alone refused
+#   and Both kept, planned; its answers say source=both, repo=, ca=
+#   a guest of the hypervisor (vm create, its own disk), no CD: c4si
+#   --probe says a guest with no packages; --probe-source net good, both
+#   refused (no CD); setup -k there: Packages from offers this system
+#   (copied) or the repository, the repository taken, its answers
+#   source=net with no menu; c4si -a --progress source=net: every package
+#   fetched, @repo, @boots disk;
 # and a second boot of c4pc-host: source=net from a repository that is not
 # there: refused before anything is written (the disk's bytes as they were).
 set -u
@@ -43,7 +54,7 @@ PATH=$PATH:/sbin
 for t in mke2fs debugfs qemu-system-x86_64 python3 openssl ss; do
   command -v $t > /dev/null || skip_all "test-c4si-net: no $t"
 done
-for f in c4pc.iso $CDPKGS/INDEX c4pc-host; do [ -f $f ] || { echo "test-c4si-net: no $f (make c4pc.iso)"; exit 1; }; done
+for f in c4pc.iso $CDPKGS/INDEX c4pc-host c4pc.elf .c4pc/kernel/c4ix32.c4r .c4pc/disk.tar; do [ -f $f ] || { echo "test-c4si-net: no $f (make c4pc.iso)"; exit 1; }; done
 . $HERE/ports.sh
 rm -rf "${W:?}" && mkdir -p $W/www/full
 # the repositories: newer/ the two bumped; full/ the CD's and those
@@ -187,6 +198,72 @@ if [ -w /dev/kvm ]; then
     && ok "it boots the repository's kernel: release 2, kernel-32 $kv" || bad "the disk's boot: $(grep -m1 'release' $W/boot-v.txt)$(tail -1 $W/boot-qser.out)"
 elif [ "${C4_NO_SKIP:-0}" = 1 ]; then bad "not tested, and C4_NO_SKIP=1 says it must be: booting hd0 (no KVM)"
 else echo "  skip  booting hd0 (no KVM)"
+fi
+# the desktop's Packages from, and a guest of the hypervisor installing
+# from the repository: c4pc.elf --hv --gui in QEMU with KVM, its user
+# network's host (10.0.2.2) these servers. Each machine fetches a script
+# of the test's and runs it, its parts marked; the guest's lines come on
+# COM1 as "vm1 g: ..."
+echo "  ---   the desktop's Packages from; a guest of the hypervisor"
+if [ -w /dev/kvm ]; then
+  U2=http://10.0.2.2:$http
+  printf '127.0.0.1 localhost\n10.0.2.2 tls.test\n' > $W/www/hosts2
+  get="busybox wget -q -O"
+  pre=("mkdir /etc/pkg" "mkdir /etc/pkg/keys" "$get /etc/pkg/keys/test.pub $U2/test.pub" "$get /etc/hosts $U2/hosts2" "$get $CA $U2/test-ca.pem")
+  # the desktop's keys: Welcome; hd0; Tab to Packages from, Right: Both
+  # (checked, good), Right: the repository alone (refused: newer/ has no
+  # base); the boot menu as it is; Plan it (a dry run); Esc closes the
+  # window and the desktop
+  KD='||~>>|||^'
+  printf '%s\n' "${pre[@]}" 'mount cdrom' 'echo ==d' "desktop --install -n -r $S/newer -c $CA -k '$KD'" \
+    'echo ==da' 'cat /tmp/installer.answers' 'echo ==de' > $W/www/d.sh
+  # setup's in the guest: Welcome; hd0; Tab to Packages from, Right: the
+  # repository (a guest has no Both; checked, good), Enter (a guest has
+  # no boot menu); Tab to the disk's name, hd0, Tab, Plan it; Enter
+  KG='||~^[C|~hd0~||'
+  answers g.ans mode=install disk=hd0 swap=0 components=vi hostname=gnet source=net "repo=$S/full" "ca=$CA"
+  printf '%s\n' "${pre[@]}" "$get /tmp/g $U2/g.ans" \
+    'echo ==gp' 'c4si --probe' 'echo ==gn' "c4si --probe-source net --repo $S/full --ca $CA" \
+    'echo ==gb' "c4si --probe-source both --repo $S/newer --ca $CA" \
+    'echo ==gs' "setup -n -o /tmp/s.ans -r $S/full -c $CA -k '$KG' > /dev/null" 'cat /tmp/s.ans' \
+    'echo ==ga' 'c4si -a /tmp/g --progress' 'echo ==ge' > $W/www/g.sh
+  truncate -s 2G $W/t.img; truncate -s 1G $W/vm.img
+  timeout 1800 "$Q" -accel kvm -cpu host -smp 4 -m 1024 -machine pc,vmport=off -display none -no-reboot \
+    -nic user,model=e1000 -serial unix:$W/hv.sock,server=on,wait=off \
+    -drive file=$W/t.img,format=raw,if=ide,index=0 -drive file=$W/vm.img,format=raw,if=ide,index=1 \
+    -drive file=c4pc.iso,media=cdrom,if=ide,index=2,readonly=on \
+    -kernel c4pc.elf -append "--hv --mmu --no-store --gui 1024x768 -- --no-top" \
+    -initrd ".c4pc/kernel/c4ix32.c4r,.c4pc/disk.tar drive" 2> $W/hv-qemu.err &
+  q=$!
+  QSER_T=900 python3 $HERE/qser.py $W/hv.sock $W/hv.txt "expect:c4ix-sh" "sleep:3" \
+    "cmd:$get /tmp/d.sh $U2/d.sh" "send:sh /tmp/d.sh\\n" "expect:==de" "sleep:2" \
+    "send:mkfs hd1\\n" "sleep:3" "send:mkdir /vm\\n" "send:mount hd1 /vm\\n" "sleep:1" \
+    "send:vm create g 256 512 c4ix-text\\n" "expect:vm up g starts it" \
+    "send:vm up g\\n" "expect:vm1 g: c4ix@g:/$" "sleep:2" \
+    "send:vm send g $get /tmp/g.sh $U2/g.sh\\n" "sleep:5" "send:vm send g sh /tmp/g.sh\\n" "expect:vm1 g: ==ge" "sleep:2" \
+    "send:shutdown\\n" "sleep:15" > $W/hv-qser.out; st=$?
+  kill $q 2> /dev/null; wait $q 2> /dev/null
+  rm -f $W/t.img $W/vm.img
+  tr -d '\r' < $W/hv.txt > $W/hv.lf
+  [ $st = 0 ] && ok "the PC in QEMU: every step's answer came" || bad "the PC in QEMU: a step's answer never came ($(tail -1 $W/hv-qser.out))"
+  awk '$0 == "==da" { f = 1; next } $0 == "==de" { f = 0 } f' $W/hv.lf > $W/d-ans.txt
+  grep -qx "installer: source: both" $W/hv.lf && grep -q "^installer: source: The repository alone cannot be used, the choice stays as it was: .*base" $W/hv.lf \
+    && ok "desktop --install -k: Both checked and taken, the repository alone refused (no base there) and Both kept" || bad "the desktop's Packages from: $(grep '^installer: source' $W/hv.lf | tr '\n' '|')"
+  grep -q "^installer: planned on hd0" $W/hv.lf && grep -qx "source=both" $W/d-ans.txt && grep -qx "repo=$S/newer" $W/d-ans.txt && grep -qx "ca=$CA" $W/d-ans.txt \
+    && ok "the desktop's dry run planned, its answers source=both with -r's repository and -c's CA" || bad "the desktop's answers: '$(grep -E '^(source|repo|ca)=' $W/d-ans.txt | tr '\n' ' ')' $(grep -m1 '^installer: planned' $W/hv.lf)"
+  sed -n 's/^vm1 g: //p' $W/hv.lf > $W/g.lf
+  gpart () { awk -v a="==$1" -v b="==$2" '$0 == b { exit } f { print } $0 == a { f = 1 }' $W/g.lf; }
+  for p in "gp gn" "gn gb" "gb gs" "gs ga" "ga ge"; do gpart $p > $W/${p%% *}.txt; done
+  grep -qx "@guest 1" $W/gp.txt && grep -qx "@pkgs 0" $W/gp.txt && ok "the guest: c4si --probe says a guest, no packages of a CD" || bad "the guest's probe: $(grep -E '^@(guest|pkgs|cd)' $W/gp.txt | tr '\n' '|')"
+  grep -qx "@net ok" $W/gn.txt && grep -qE "^@net index [0-9]{2,} $S/full$" $W/gn.txt && ok "the guest: --probe-source net good ($(grep -o '^@net index [0-9]*' $W/gn.txt | cut -d' ' -f3) packages)" || bad "the guest's net check: $(grep '^@net' $W/gn.txt | tr '\n' '|')"
+  grep -q "^@net error c4pc's boot disc (the CD) is not in a drive" $W/gb.txt && ok "the guest: both refused, it has no CD" || bad "the guest's both: $(grep '^@net' $W/gb.txt | tr '\n' '|')"
+  grep -qx "source=net" $W/gs.txt && grep -qx "repo=$S/full" $W/gs.txt && grep -qx "ca=$CA" $W/gs.txt && ! grep -q "^versions=" $W/gs.txt \
+    && ok "the guest: setup -k, Packages from: the repository taken (no Both), its answers source=net, no menu" || bad "the guest's setup answers: '$(grep -E '^(source|repo|ca|versions)=' $W/gs.txt | tr '\n' ' ')'"
+  grep -qE "^@done [0-9]+ [0-9]+ hd0$" $W/ga.txt && grep -qE "^@fetch base-32 [0-9]+$" $W/ga.txt && grep -qE "^@fetch vi-32 [0-9]+$" $W/ga.txt \
+    && ok "the guest: c4si -a, source=net: done, base-32 and vi-32 fetched" || bad "the guest's install: $(grep -E '^@(done|error|fetch)' $W/ga.txt | head -4 | tr '\n' '|')"
+  grep -qx "@repo $S/full" $W/ga.txt && grep -qx "@boots disk" $W/ga.txt && ok "the guest: its pkg.conf asks the repository first (@repo), and it boots from its disk (@boots disk)" || bad "the guest's @repo, @boots: $(grep -E '^@(repo|boots)' $W/ga.txt | tr '\n' '|')"
+elif [ "${C4_NO_SKIP:-0}" = 1 ]; then bad "not tested, and C4_NO_SKIP=1 says it must be: the desktop and a guest in QEMU (no KVM)"
+else echo "  skip  the desktop and a guest in QEMU (no KVM)"
 fi
 # a repository that is not there: refused before anything is written
 echo "  ---   a repository that is not there"

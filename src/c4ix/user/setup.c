@@ -23,7 +23,9 @@
 // there already); 2 what to install, and the servers on at boot, and
 // (where the CD has packages) where they come from: this CD, the internet
 // repository, or both, the newer of each -- the network checked first
-// (c4si --probe-source), and the CD's again where it cannot be used; 3 the
+// (c4si --probe-source), and the CD's again where it cannot be used; in a
+// hypervisor's guest, which has no CD, this system copied or the internet
+// repository; 3 the
 // boot menu's entries, its default, the desktop's screen size and how long
 // the menu waits; 4 a summary, checked by c4si --dry-run, where the
 // disk's name is typed before an install erases it; the progress; the end,
@@ -708,6 +710,14 @@ enum { S_CD = 0, S_BOTH = 1, S_NET = 2 };
 static int ch_src;
 static char *srcs[3] = { "This CD", "Both: the newer of each", "The internet repository" };
 static char *srcw[3] = { "cd", "both", "net" };
+// a hypervisor's guest has no CD: this system copied (S_CD: c4si copies
+// where there are no packages), or the repository; Both is not offered
+static char *src_label(int s) { return p_guest && s == S_CD ? "This system, copied" : srcs[s]; }
+static int src_step(int s, int right) {
+    s = right ? (s < S_NET ? s + 1 : s) : (s > S_CD ? s - 1 : s);
+    if (p_guest && s == S_BOTH) s = right ? S_NET : S_CD;
+    return s;
+}
 static int c_save[MAXC];
 static char src_note[LN];             // what the check found
 static int net_pkgs, net_newer;
@@ -771,22 +781,24 @@ static int screen_comps() {
     char *o;
     if (!cl_c) { build_comps(); src_touched = 0; if (ch_src != S_CD) sizes_sync(); }
     msg[0] = 0;
-    // the source's line: where the CD has packages, and not in a guest
-    ns = p_pkgs && !p_guest;
+    // the source's line: where the CD has packages, and in a guest (this
+    // system copied, or the repository)
+    ns = p_pkgs || p_guest;
     ly = ns ? 2 : 1; lh = ns ? 12 : 13;
     foc = 0;
     while (1) {
         frame("2. What to install", foc ? "Left/Right: where from   Tab: the list   Enter: next   F1: keys" : (ns ? "Space: tick  Left/Right: fold/open  +/-: all/none  a-z: jump  Tab: from  Enter: next" : "Space: tick  Left/Right: fold/open  +/-: all/none  a-z: jump  Enter: next"));
         if (ns) {
             at(2, 1, "Packages from:", A_HEAD);
-            tui_choice(ox + SX + 17, oy + SY + 1, 28, srcs[ch_src], foc ? A_SEL : A_WIN);
+            tui_choice(ox + SX + 17, oy + SY + 1, 28, src_label(ch_src), foc ? A_SEL : A_WIN);
             if (src_note[0] && ch_src != S_CD) { cpy(tmp, src_note, 30); at(47, 1, tmp, A_DIM); }
         }
         tui_cl_draw(cl_c, ox + SX + 1, oy + SY + ly, SW - 2, lh, !foc, A_WIN, A_SEL, A_DIM);
         rule(14);
         sel = ((int *)cl_c)[TUI_CL_SEL];
         if (msg[0]) wrap(3, 15, 72, 1, msg, A_WARN);
-        if (foc) wrap(3, msg[0] ? 16 : 15, 72, msg[0] ? 4 : 5, ch_src == S_CD ? "From this CD: nothing comes over the network. The internet repository (https://pkgs.jaithe.dev/, its INDEX signed) may have newer packages; Both takes each from wherever it is newer. The network is checked first: a DHCP address, the repository answering, its signature good." : (src_note[0] ? src_note : ""), A_WIN);
+        if (foc && p_guest && ch_src == S_CD) wrap(3, msg[0] ? 16 : 15, 72, msg[0] ? 4 : 5, "This system, copied: its files onto the disk, nothing over the network (a guest of the hypervisor has no CD). The internet repository (https://pkgs.jaithe.dev/, its INDEX signed) has the packages, the newest of each. The network is checked first: a DHCP address, the repository answering, its signature good.", A_WIN);
+        else if (foc) wrap(3, msg[0] ? 16 : 15, 72, msg[0] ? 4 : 5, ch_src == S_CD ? "From this CD: nothing comes over the network. The internet repository (https://pkgs.jaithe.dev/, its INDEX signed) may have newer packages; Both takes each from wherever it is newer. The network is checked first: a DHCP address, the repository answering, its signature good." : (src_note[0] ? src_note : ""), A_WIN);
         else wrap(3, msg[0] ? 16 : 15, 72, msg[0] ? 4 : 5, row_desc[sel] ? row_desc[sel] : "", A_WIN);
         // the total, against the disk
         kb = kb_chosen();
@@ -798,7 +810,7 @@ static int screen_comps() {
         tui_flush();
         k = tui_key();
         if (k == TUI_ESC) return GO_BACK;
-        if (k == TUI_F1) { help("Up and Down move; Space ticks or unticks (on a group's box: all of it). Left folds a group away, Right opens it. + ticks everything, - unticks all that can be; a letter goes to the next line starting with it. What a component needs is ticked with it. Tab moves to Packages from (this CD, the internet repository or both), which Left and Right change. Enter goes on to the boot menu; Esc goes back to the disks."); continue; }
+        if (k == TUI_F1) { help("Up and Down move; Space ticks or unticks (on a group's box: all of it). Left folds a group away, Right opens it. + ticks everything, - unticks all that can be; a letter goes to the next line starting with it. What a component needs is ticked with it. Tab moves to Packages from (this CD, the internet repository or both; in a guest of the hypervisor this system copied, or the repository), which Left and Right change. Enter goes on to the boot menu; Esc goes back to the disks."); continue; }
         if (tui_isenter(k)) {
             dk = 0; c = 0; while (c < ncomp) { if (on(c)) ++dk; ++c; }
             return GO_NEXT;
@@ -807,17 +819,16 @@ static int screen_comps() {
         if (foc) {
             // where from: checked before it is taken; the CD's again otherwise
             r = ch_src;
-            if (k == TUI_LEFT && ch_src > 0) --ch_src;
-            if (k == TUI_RIGHT && ch_src < S_NET) ++ch_src;
+            if (k == TUI_LEFT || k == TUI_RIGHT) ch_src = src_step(ch_src, k == TUI_RIGHT);
             if (ch_src != r) {
                 msg[0] = 0;
                 if (!check_source(ch_src)) {
                     // the choice stays what it was, which passed its check
                     cpy(tmp, msg, LN);
                     cpy(msg, "The repository cannot be used for that: ", LN); ustrcat(msg, tmp);
-                    notice(r == S_CD ? "Packages from this CD" : "Packages as they were", msg);
+                    notice(r == S_CD ? (p_guest ? "This system, copied" : "Packages from this CD") : "Packages as they were", msg);
                     ch_src = r;
-                    cpy(msg, r == S_CD ? "The internet repository could not be used: the packages come from this CD." : "The internet repository alone could not be used: as before, the newer of each.", LN);
+                    cpy(msg, r == S_CD ? (p_guest ? "The internet repository could not be used: this system is copied." : "The internet repository could not be used: the packages come from this CD.") : "The internet repository alone could not be used: as before, the newer of each.", LN);
                 }
                 sizes_sync();
             }

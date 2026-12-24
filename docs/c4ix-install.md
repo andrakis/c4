@@ -105,6 +105,9 @@ menu is the installer's ("The boot menu", below).
    Choosing one with the repository checks the network first ("Where the
    packages come from", below); where it cannot be used a box says why,
    and the choice stays as it was. The sizes are then the chosen source's.
+   In a hypervisor's guest, which has no CD: This system, copied (its
+   files, as before there were packages), or The internet repository; no
+   Both.
 4. **How it boots**: the GRUB menu's entries (the versions), `D` the one
    it starts, the desktop's screen size, how long the menu waits, and
    which entries the menu has ("The boot menu", below); where the one it
@@ -132,6 +135,9 @@ no GRUB, so no screen 4.
     setup -r URL     # another internet repository (a LAN's, a test's)
     setup -c CAFILE  # ... and the CA its certificate leads to
     setup -k KEYS    # the keys as if typed (^ Esc, | Enter, ~ Tab): tests
+    desktop --install [-u] [-n] [-r URL] [-c CAFILE] [-k KEYS]
+                     # the graphical installer, with setup's options; -k's
+                     # keys add < > { } (the arrows) and # (Backspace)
 
 Underneath, setup runs `c4si --probe` (the disks, the components' sizes,
 the versions), writes its answers and runs `c4si -a ANSWERS --progress`.
@@ -151,7 +157,8 @@ Boot menu, Confirm, Install, Done) and Back, Next and Cancel at its foot.
   **Packages from**, a drop-down (Tab to it, then Left and Right, or the
   mouse): This CD, Both, or The internet repository, checked as setup
   checks it while the desktop runs on; a choice that cannot be used says
-  why in red and is not taken.
+  why in red and is not taken. A guest's: This system, copied, or The
+  internet repository.
 - **Boot menu**: a box for each version in the menu and a dot for the one
   it starts (`D`), with drop-downs for the screen size, the wait, the
   menu's entries, and the hypervisor's network.
@@ -223,7 +230,7 @@ answers:
 | This CD | `cd` (the default) | the CD's packages (`/pkgs`, its INDEX signed) |
 | Both | `both` | each package from the CD or the internet repository, wherever it is newer; the CD's where they are the same |
 | The internet repository | `net` | every one from the repository, which must then have one for each component chosen |
-| (none) | `copy` | no packages: every file copied from the running system (`c4si --copy`; a hypervisor guest with no CD) |
+| (none); in a guest, This system, copied | `copy` | no packages: every file copied from the running system (`c4si --copy`; a hypervisor guest with no CD, unless it chose the repository) |
 
 The internet repository is `https://pkgs.jaithe.dev/` unless `repo=`
 (setup's `-r`) says another; `ca=` (`-c`) is a file of CA certificates the
@@ -379,8 +386,9 @@ does, the ask is lost: set Boots from: disk in Machines. On a c4pc before
 2026-12-21 it says to do that by hand (`@boots ask`).
 
 A guest has no CD unless one is given it (`vm cdrom NAME pc`), so the
-components are copied from the running system (unless the answers say
-`source=net`: "Not yet", below), and the new disk's
+components are copied from the running system, or come from the internet
+repository where Packages from (`source=net`) says so; `both` is the
+repository alone there. The new disk's
 `/etc/pkg.conf` asks the public repository (`https://pkgs.jaithe.dev/`)
 first, the CD's line kept only where the machine has the CD. A pkg.conf
 of the public repository's `http://` line, from before 2026-12-23, is
@@ -565,7 +573,7 @@ its partitions again. c4si is its user.
 |---|---|
 | `test-c4pc-install` | c4si and its answers on c4pc-host: modes, a person's files through an upgrade, the menu, the dry run, `/etc/install.conf` |
 | `test-c4pc-instbr` | installs booted in QEMU: the hypervisor's disk, bridged and not |
-| `test-c4si-net` | the internet source against test repositories over https: the network check and its refusals (an unknown issuer, an expired certificate, a repository missing a package, one not there), setup's Packages from, Both and the repository alone, a repository kernel newer than the CD's, and that disk booted alone in QEMU |
+| `test-c4si-net` | the internet source against test repositories over https: the network check and its refusals (an unknown issuer, an expired certificate, a repository missing a package, one not there), setup's Packages from, Both and the repository alone, a repository kernel newer than the CD's, and that disk booted alone in QEMU; then in QEMU with the hypervisor, the desktop's Packages from (`desktop --install -k`), and a guest's setup and c4si installing from the repository |
 | `test-pkg`, `test-pkg-net`, `test-pkg-boot`, `test-pkg-kernel` | the package system under it (docs/c4ix-packages.md) |
 
 ## Not yet
@@ -578,12 +586,9 @@ its partitions again. c4si is its user.
 - persist's store: on a disk with `/` on it, nothing is the store, and
   `persist` (the desktop starts it) says so and keeps nothing; the disk
   keeps everything itself.
-- Packages from in a hypervisor's guest: its setup and Install C4IX do not
-  offer it (a guest has no CD's packages to show). `source=net` in a
-  guest's answers takes the components from the repository, but no test
-  runs it there yet.
-- Install C4IX's Packages from drop-down is tested only by building it:
-  no `desktop --install -k` test drives it yet.
+- Install C4IX in a guest: its Packages from is the same as setup's,
+  but no test drives the desktop there (test-c4si-net drives setup's in
+  a guest, and the desktop's in VM 0).
 
 ## Measured
 

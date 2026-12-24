@@ -18,6 +18,8 @@
 // types KEYS into it as each page waits ('|' Enter, '~' Tab, '^' Esc,
 // '<' '>' '{' '}' the arrows, '#' Backspace), prints what it did, and
 // leaves the desktop when the window closes: test-c4pc-install's case 7.
+// -r URL and -c CA (installer_repo) are setup's: the repository to check
+// and install from, and the CA its certificate must lead to (test-c4si-net).
 //
 // Keys: Enter is Next, Esc is Back; Up and Down move in a list, Space
 // ticks; Tab moves between a page's parts, Left and Right change a choice.
@@ -27,7 +29,8 @@
 // Choosing the repository runs c4si --probe-source first, a job as the
 // others are: the network card's address, the repository answering, its
 // INDEX's signature good; the sizes are then the repository's. Where it
-// cannot be used it says why, and the CD's stays chosen.
+// cannot be used it says why, and the CD's stays chosen. In a guest of
+// the hypervisor, which has no CD: this system copied, or the repository.
 
 #include "desktop.h"
 
@@ -279,7 +282,20 @@ static int ch_src, want_src, net_ok, net_pkgs, net_newer;
 static char *srcn[3] = { "This CD", "Both: the newer of each", "The internet repository" };
 static char *srcw[3] = { "cd", "both", "net" };
 static char src_note[LN], src_was[LN], repo_said[200];
-static int src_shown() { return p_pkgs && !p_guest; }
+static char *repo_url, *repo_ca;       // -r, -c: 0 for c4si's own (the public repository)
+// a guest has no CD: this system copied (S_CD: c4si copies where there
+// are no packages), or the repository, and no Both. The drop-down's
+// rows are then those two: src_row and row_src go between them and S_
+static char *gsrcn[2] = { "This system, copied", "The internet repository" };
+static int src_shown() { return p_pkgs || p_guest; }
+static int src_row(int s) { return p_guest ? s == S_NET : s; }
+static int row_src(int r) { return p_guest ? (r ? S_NET : S_CD) : r; }
+static int src_step(int s, int right) {
+    s = right ? (s < S_NET ? s + 1 : s) : (s > S_CD ? s - 1 : s);
+    if (p_guest && s == S_BOTH) s = right ? S_NET : S_CD;
+    return s;
+}
+void installer_repo(char *url, char *ca) { repo_url = url; repo_ca = ca; }
 static int src_h() { return src_shown() ? 30 : 0; }       // the row it takes above the list
 static char *sizes[12], *waitn[5], *swapn[3];
 static int waits[5], swaps[3];
@@ -561,7 +577,11 @@ static int write_answers() {
         o = ustpcpy(o, "\ntimeout="); o = num(o, waits[ch_wait]);
     }
     if (ch_host[0] && ch_mode != M_UPGRADE) { o = ustpcpy(o, "\nhostname="); o = ustpcpy(o, ch_host); }
-    if (ch_src != S_CD) { o = ustpcpy(o, "\nsource="); o = ustpcpy(o, srcw[ch_src]); }
+    if (ch_src != S_CD) {
+        o = ustpcpy(o, "\nsource="); o = ustpcpy(o, srcw[ch_src]);
+        if (repo_url) { o = ustpcpy(o, "\nrepo="); o = ustpcpy(o, repo_url); }
+        if (repo_ca) { o = ustpcpy(o, "\nca="); o = ustpcpy(o, repo_ca); }
+    }
     o = ustpcpy(o, "\neject="); o = num(o, ch_eject && !p_guest && !dry);
     *o = 10; ++o; *o = 0;
     uunlink(answers_path);
@@ -781,14 +801,18 @@ static void install_end(int st) {
 // Packages from: S. The repository's checked first (c4si --probe-source),
 // a job: the CD's stays chosen until it says the repository can be used
 static void start_net(int s) {
-    char *av[5];
-    int k;
+    char *av[8];
+    int k, n;
     msg[0] = 0;
-    if (s == S_CD) { ch_src = S_CD; dsrc.sel = S_CD; src_note[0] = 0; k = 0; while (k < ncomp) { c_kb[k] = c_cdkb[k]; ++k; } return; }
-    av[0] = "c4si"; av[1] = "--probe-source"; av[2] = srcw[s]; av[3] = 0;
+    if (s == S_CD) { ch_src = S_CD; dsrc.sel = src_row(S_CD); src_note[0] = 0; k = 0; while (k < ncomp) { c_kb[k] = c_cdkb[k]; ++k; } return; }
+    n = 0;
+    av[n++] = "c4si"; av[n++] = "--probe-source"; av[n++] = srcw[s];
+    if (repo_url) { av[n++] = "--repo"; av[n++] = repo_url; }
+    if (repo_ca) { av[n++] = "--ca"; av[n++] = repo_ca; }
+    av[n] = 0;
     want_src = s; net_ok = 0; net_pkgs = 0; net_newer = 0;
     k = 0; while (k < ncomp) { c_netkb[k] = c_cdkb[k]; ++k; }
-    if (child_start(av, 3) < 0) { cpy(msg, "/bin/c4si could not be started", LN); dsrc.sel = ch_src; return; }
+    if (child_start(av, n) < 0) { cpy(msg, "/bin/c4si could not be started", LN); dsrc.sel = src_row(ch_src); return; }
     cpy(src_was, src_note, LN);
     cpy(src_note, "Checking the network and the repository ...", LN);
     job = J_NET;
@@ -811,14 +835,14 @@ static void net_end(int st) {
     if (!net_ok || st != 0) {
         if (!msg[0]) cpy(msg, "c4si's check of the repository failed", LN);
         cpy(tmp, msg, LN);
-        o = msg; o = ustpcpy(o, ch_src == S_CD ? "The repository cannot be used, the packages come from this CD: " : "The repository alone cannot be used, the choice stays as it was: "); cpy(o, tmp, LN - 80);
+        o = msg; o = ustpcpy(o, ch_src == S_CD ? (p_guest ? "The repository cannot be used, this system is copied: " : "The repository cannot be used, the packages come from this CD: ") : "The repository alone cannot be used, the choice stays as it was: "); cpy(o, tmp, LN - 80);
         if (ch_src == S_CD) src_note[0] = 0;
         else cpy(src_note, src_was, LN);       // the choice kept, and what its check found
-        dsrc.sel = ch_src;
+        dsrc.sel = src_row(ch_src);
         out("source: ", msg);
         return;
     }
-    ch_src = want_src; dsrc.sel = ch_src;
+    ch_src = want_src; dsrc.sel = src_row(ch_src);
     k = 0; while (k < ncomp) { c_kb[k] = c_netkb[k]; ++k; }
     o = src_note; o = num(o, net_pkgs); o = ustpcpy(o, " packages there, the INDEX signed");
     if (ch_src == S_BOTH) { o = ustpcpy(o, ", "); o = num(o, net_newer); o = ustpcpy(o, " newer"); }
@@ -1017,7 +1041,8 @@ static void page_comps(int x, int y, int w, int h) {
     ry = y + 22 + lh + 8;
     i = 0;
     if (msg[0]) { i = wrap(x, ry, w, 2, msg, C_RED); ry = ry + LINE * i + 2; }
-    if (focus == 1) wrap(x, ry, w, 4 - i, ch_src == S_CD ? "From this CD: nothing comes over the network. The internet repository (https://pkgs.jaithe.dev/, its INDEX signed) may have newer packages; Both takes each from wherever it is newer. The network is checked first: an address from DHCP, the repository answering, its signature good." : src_note, C_DARK);
+    if (focus == 1 && p_guest && ch_src == S_CD) wrap(x, ry, w, 4 - i, "This system, copied: its files onto the disk, nothing over the network (a guest of the hypervisor has no CD). The internet repository (https://pkgs.jaithe.dev/, its INDEX signed) has the packages, the newest of each. The network is checked first: an address from DHCP, the repository answering, its signature good.", C_DARK);
+    else if (focus == 1) wrap(x, ry, w, 4 - i, ch_src == S_CD ? "From this CD: nothing comes over the network. The internet repository (https://pkgs.jaithe.dev/, its INDEX signed) may have newer packages; Both takes each from wherever it is newer. The network is checked first: an address from DHCP, the repository answering, its signature good." : src_note, C_DARK);
     else wrap(x, ry, w, 4 - i, row_desc(sel_c), C_DARK);
     kb = kb_chosen();
     o = tmp; o = ustpcpy(o, "Total "); o = kbs(o, kb); o = ustpcpy(o, " of "); o = mb(o, d_sect[ch_disk] / 2048); *o = 0;
@@ -1328,6 +1353,8 @@ static void go_next(struct win *w) {
     if (page == PG_WELCOME) { page = PG_DISK; return; }
     if (page == PG_DISK) {
         if (ch_disk != sel_d || built_c != sel_d * 4 + ch_mode) { ch_disk = sel_d; build_comps(); built_v = 0 - 1; }
+        // Packages from's rows: a guest's two, or the CD's three
+        dsrc.items = p_guest ? gsrcn : srcn; dsrc.n = p_guest ? 2 : 3; dsrc.sel = src_row(ch_src);
         page = PG_COMPS; focus = 0;
         return;
     }
@@ -1380,7 +1407,7 @@ void installer_key(struct win *w, int code, int ch, int mods) {
     int r, k, c, v;
     if (job == J_INSTALL) { mark_win_dirty(w); return; }
     if (dsize.open || dwait.open || dswap.open || dmenu.open || dnet.open || dsrc.open) {
-        if (dsrc.open) { ui_drop_key(&dsrc, code); if (!dsrc.open && job == J_NONE && dsrc.sel != ch_src) start_net(dsrc.sel); }
+        if (dsrc.open) { ui_drop_key(&dsrc, code); if (!dsrc.open && job == J_NONE && row_src(dsrc.sel) != ch_src) start_net(row_src(dsrc.sel)); }
         else if (dsize.open) { ui_drop_key(&dsize, code); ch_size = dsize.sel; }
         else if (dnet.open) { ui_drop_key(&dnet, code); set_net(dnet.sel); }
         else if (dwait.open) { ui_drop_key(&dwait, code); ch_wait = dwait.sel; }
@@ -1403,8 +1430,7 @@ void installer_key(struct win *w, int code, int ch, int mods) {
         if (code == KEY_TAB && src_shown()) focus = !focus;
         else if (focus == 1) {
             // Packages from: the repository checked before it is taken
-            if (job == J_NONE && code == KEY_LEFT && ch_src > 0) start_net(ch_src - 1);
-            else if (job == J_NONE && code == KEY_RIGHT && ch_src < S_NET) start_net(ch_src + 1);
+            if (job == J_NONE && (code == KEY_LEFT || code == KEY_RIGHT) && src_step(ch_src, code == KEY_RIGHT) != ch_src) start_net(src_step(ch_src, code == KEY_RIGHT));
         }
         else if (ch == ' ') toggle_row(sel_c);
         else if (ch == '+' || ch == '-') all_or_none(ch == '+');
@@ -1470,7 +1496,7 @@ void installer_mouse(struct win *w, int ev, int x, int y, int cw, int ch) {
     // Packages from: its list, as page_comps puts it
     if (page == PG_COMPS && src_shown() && job == J_NONE && (dsrc.open || ev == E_DOWN || ev == E_DBL)) {
         k = ui_drop_mouse(ev, x, y, px + 100, py + 22, 210, &dsrc);
-        if (k == 2 && dsrc.sel != ch_src) start_net(dsrc.sel);
+        if (k == 2 && row_src(dsrc.sel) != ch_src) start_net(row_src(dsrc.sel));
         if (k) { focus = 1; mark_win_dirty(w); return; }
     }
     // the wheel scrolls the list as far as its last row at the bottom, no

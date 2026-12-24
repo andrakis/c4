@@ -162,6 +162,10 @@ static int ck_cpms;
 static void ck_calibrate() {
     int t0, c0, ms;
 
+    // the kernel's (console.c klog_calibrate, then sched.c sched_learn),
+    // which takes out what a read of the clock costs: timed from reads
+    // alone, as below, VirtualBox and VMware came out hundreds of times slow
+    if (klog_cpms > 0) { ck_cpms = klog_cpms; return; }
     if (ck_cpms) return;
     // Wait for a tick boundary first, so the window is a whole
     // number of milliseconds rather than a partial one.

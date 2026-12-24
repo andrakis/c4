@@ -4,8 +4,8 @@
 machine (VM 0), behind a password. It is plain HTTP on port 8080: put your
 nginx in front for HTTPS, or use an SSH forward (below). This page grows with
 the plan's steps (plan-hvweb, helios `~/gate/plans/plan-hvweb.md`): the server
-and its login (W1), the screens packed by the hypervisor (W2) and the view in
-the browser (W3) are here so far. The admin pages come in W5.
+and its login (W1), the screens packed by the hypervisor (W2), the view in the
+browser (W3) and the admin pages (W5) are here so far.
 
 ## Turning it on
 
@@ -112,6 +112,53 @@ nothing else on the LAN reaches the page.
 With `sshd on` in VM 0: `ssh -L 8080:127.0.0.1:8080 root@PC` (or PuTTY's
 tunnel), then `http://localhost:8080/`. Browsers count localhost as a secure
 context, and SSH encrypts it.
+
+## The admin pages
+
+The home page has four tabs:
+
+- **Machines**: each machine's id, name, state, memory and CPUs (from INFO,
+  each 2 s). Pick one for Start (`vm up`), Shut down (`vm stop`), Stop (`vm stop
+  -f`), Pause, Resume, View, Rename and Delete (asked first; its vm.cfg and disk
+  images go too), its Settings (memory 16-1024 MB, CPUs, swap, MMU, start at
+  boot, written into its vm.cfg as Machines' Hardware and Options write them,
+  from its next start; its network through `vm net`), a line sent to its
+  console or typed as keys, and its INFO. **Create a machine**: name, system,
+  memory, disk, CPUs, swap, network, start at boot (`vm create`).
+- **Networks**: `vm network` (add one), `vm net` (each machine's), and `vm
+  forward` (the PC's card, its router and the forwards; add one).
+- **Logs**: c4pc's log, the control machine's console, or a machine's console
+  (LOG), followed each 2 s.
+- **c4pc**: HOST's lines (the PC's processors, memory, disks).
+
+The page reads every 2 s while a tab is open (the plan's "live state over
+/ws" is not there yet: polling is simpler, and costs a request a second or
+two).
+
+### The API
+
+Every call needs a session; a POST needs the page's own Origin (or none, for
+curl) and a JSON body (`Content-Type: application/json`: a plain form, which
+another site's page could send, is refused with a 415).
+
+| Call | What |
+|---|---|
+| `GET /api/machines` | `[{"id":0,"name":"control","state":"running"}, ...]` |
+| `GET /api/info?id=N` | `{"status":0,"output":"..."}`: machine N's INFO lines |
+| `GET /api/host` | HOST's lines |
+| `GET /api/log?which=W&max=N` | the last N bytes of a log: 0 c4pc's, 1 the control machine's console, ID+1 machine ID's console |
+| `POST /api/vm`, `{"args":["create","web","64","0","c4ix-text"]}` | `vm` run with these arguments: `{"status":S,"output":"..."}`, S its exit status |
+| `POST /api/set`, `{"name":"web","key":"mb","value":"128"}` | a key of `/vm/NAME/vm.cfg`: mb (16-1024), cpus (1-8), swap, mmu and autostart (yes or no) |
+
+`/api/vm` runs only `vm`'s own verbs: list (plain `vm`), up, start, stop [-f],
+pause, resume, info, delete (not asked again: the page asks), rename, keys,
+send, create, net, network (add, set, del), forward (and -d), mkdisk and mkswap
+(a file under `/vm`), cdrom (a file under `/vm`, `pc` or `none`) and place.
+The root half checks each argument again, whatever the web half sent: a
+machine's name is letters, digits, `-` and `_`; numbers are digits; a file is
+under `/vm` with no `..`; a line for send or keys is printable and has no
+newline. Anything else is a 400, and nothing is run. A job may run 5 minutes;
+four at once.
 
 ## The screen (SCREEN, for the view)
 
@@ -225,3 +272,9 @@ pages built in.
   tiles), a view closed when its session ends; then view.js's unpacker under
   node (`test-hvweb-view.js`) on the frames that came, against python's.
   test-hvweb-host runs the view's checks that need no hypervisor.
+- `make test-hvweb-admin`: the API in QEMU (`src/c4pc/test-hvweb-admin.py`): a
+  c4ix-text machine created, started, sent a line (seen on COM1 and in
+  `/api/log`), stopped, given 96 MB (INFO says so once started again), renamed,
+  moved onto a network of its own, forwarded to and back, refused deletion
+  while it runs, deleted. test-hvweb-host runs the refusals (verbs, arguments, a
+  form, another Origin, no session, settings out of range).

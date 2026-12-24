@@ -4895,6 +4895,12 @@ PHONY += test-c4pc-screen
 test-hvweb-view: test-hvweb-host c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-hvweb.sh view
 PHONY += test-hvweb-view
+# the admin pages' API (plan-hvweb W5, test-hvweb-admin.py): a machine created,
+# started, sent a line, stopped, given more memory, renamed, put on a network of
+# its own, forwarded to and deleted, through /api/vm and /api/set
+test-hvweb-admin: test-hvweb-host c4pc.elf c4pc.iso
+	bash $(C4PC_SRC)/test-hvweb.sh admin
+PHONY += test-hvweb-admin
 # TCP over a long round trip (docs/c4pc-network.md, "Long round trips"):
 # two PCs in QEMU joined by rttrelay.py, 376 ms apart, a file of 8 MB by
 # HTTP with no loss and with 1% lost each way: its rate and its crc32

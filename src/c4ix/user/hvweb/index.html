@@ -3,26 +3,64 @@
 <meta name="viewport" content="width=device-width">
 <link rel="stylesheet" href="/hvweb.css">
 </head><body class="home">
-<header><b>c4pc hypervisor</b><span class="sp"></span>
+<header><b>c4pc hypervisor</b><span class="sp"></span><span id="said"></span>
 <form method="post" action="/logout"><button>Log out</button></form></header>
+<nav>
+  <button data-tab="machines" class="on">Machines</button><button data-tab="networks">Networks</button>
+  <button data-tab="logs">Logs</button><button data-tab="host">c4pc</button>
+</nav>
 <main>
-  <h2>Machines</h2>
-  <table id="machines"><tr><th>#</th><th>Name</th><th>State</th><th></th></tr></table>
-  <p class="hint">The machines' settings, networks, disks and logs come here next (plan-hvweb W5).</p>
+<section id="machines">
+  <table id="mlist"><thead><tr><th>#</th><th>Name</th><th>State</th><th>MB</th><th>CPUs</th><th></th></tr></thead><tbody></tbody></table>
+  <details id="create"><summary>Create a machine</summary>
+    <form id="cform" class="grid">
+      <label>Name <input name="name" required pattern="[A-Za-z0-9_-]{1,31}"></label>
+      <label>System <select name="sys"><option>c4ix</option><option>c4ix-text</option><option>c4ke</option><option>c4dos</option></select></label>
+      <label>Memory (MB) <input name="mb" type="number" min="16" max="1024" value="128"></label>
+      <label>Disk (MB, 0 none) <input name="disk" type="number" min="0" value="0"></label>
+      <label>CPUs <input name="cpus" type="number" min="1" max="8" value="1"></label>
+      <label>Swap (MB) <input name="swap" type="number" min="0" value="0"></label>
+      <label>Network <input name="net" value="nat"></label>
+      <label><input name="auto" type="checkbox"> start at boot</label>
+      <button>Create</button>
+    </form>
+  </details>
+  <div id="detail" hidden>
+    <h3 id="dname"></h3>
+    <div class="row">
+      <button data-v="up">Start</button><button data-v="stop">Shut down</button><button data-v="stop -f">Stop</button>
+      <button data-v="pause">Pause</button><button data-v="resume">Resume</button>
+      <button data-a="view">View</button><button data-a="rename">Rename</button><button data-a="delete" class="danger">Delete</button>
+    </div>
+    <form id="sform" class="grid">
+      <label>Memory (MB) <input name="mb" type="number" min="16" max="1024"></label>
+      <label>CPUs <input name="cpus" type="number" min="1" max="8"></label>
+      <label>Swap (MB) <input name="swap" type="number" min="0"></label>
+      <label>MMU <select name="mmu"><option>yes</option><option>no</option></select></label>
+      <label>Start at boot <select name="autostart"><option>no</option><option>yes</option></select></label>
+      <label>Network <input name="net" placeholder="nat, lan, none or a network"></label>
+      <button>Apply (from its next start)</button>
+    </form>
+    <div class="row"><input id="line" placeholder="a line for its console" size="40"><button id="send">Send</button><button id="keys">Type as keys</button></div>
+    <pre id="info"></pre>
+  </div>
+</section>
+<section id="networks" hidden>
+  <h3>Networks</h3><pre id="netlist"></pre>
+  <form id="nform" class="row"><input name="name" placeholder="name" size="10"><input name="subnet" placeholder="10.3.0.0/24" size="14">
+    <select name="kind"><option>outside</option><option>hostonly</option></select><button>Add</button></form>
+  <h3>Each machine's network</h3><pre id="nets"></pre>
+  <h3>The PC's card, its router and the forwards</h3><pre id="fwd"></pre>
+  <form id="fform" class="row"><select name="proto"><option>tcp</option><option>udp</option></select>
+    <input name="port" placeholder="PC's port" size="8"><input name="to" placeholder="machine:port" size="14"><button>Forward</button></form>
+</section>
+<section id="logs" hidden>
+  <div class="row"><select id="which"><option value="0">c4pc</option><option value="1">the control machine's console</option></select>
+    <label><input id="follow" type="checkbox" checked> follow</label></div>
+  <pre id="log" class="log"></pre>
+</section>
+<section id="host" hidden><pre id="hostinfo"></pre></section>
+<p id="out" class="out"></p>
 </main>
-<script>
-fetch('/api/machines').then(function (r) { return r.json(); }).then(function (l) {
-  var t = document.getElementById('machines');
-  l.forEach(function (m) {
-    var r = t.insertRow(-1);
-    r.insertCell(-1).textContent = m.id;
-    r.insertCell(-1).textContent = m.name;
-    r.insertCell(-1).textContent = m.state;
-    var c = r.insertCell(-1);
-    if (m.state === 'running' || m.state === 'paused') {
-      var a = document.createElement('a'); a.href = '/view?id=' + m.id; a.textContent = 'View'; c.appendChild(a);
-    }
-  });
-});
-</script>
+<script src="/admin.js"></script>
 </body></html>

@@ -6,6 +6,8 @@
 #   test-hvweb.sh view   (make test-hvweb-view) the view (W3) in QEMU: test-hvweb-view.py
 #                        at a text guest b and VM 0's display, then view.js's
 #                        unpacker under node (test-hvweb-view.js) on its frames
+#   test-hvweb.sh admin  (make test-hvweb-admin) the admin API (W5) in QEMU:
+#                        test-hvweb-admin.py, with /vm on hd0
 #   test-hvweb.sh        (make test-hvweb-auth) c4pc.elf --hv in QEMU with KVM:
 #                        VM 0 types hvweb on, which makes its own vm forward tcp
 #                        8080 0:8080; QEMU forwards a host port to the PC's 8080.
@@ -43,6 +45,8 @@ if [ "${1:-}" = host ]; then
   python3 src/c4pc/test-hvweb.py host $B $R $P || fail=1
   echo "test-hvweb: the view's page and WebSocket (no hypervisor here: no screens)"
   python3 src/c4pc/test-hvweb-view.py host $B $R $P $R/frames || fail=1
+  echo "test-hvweb: the admin API's refusals (no vm here)"
+  python3 src/c4pc/test-hvweb-admin.py host $B $R $P || fail=1
   HVWEB_ROOT=$R HVWEB_BIN=$B $B off > $R/off.out 2>&1; sed 's/^/  | /' $R/off.out
   logchecks $R/var/log/hvweb.log
   pw=$(cat $R/etc/hvweb/password)
@@ -56,6 +60,7 @@ fi
 [ -f ~/opt/pctools/env.sh ] && . ~/opt/pctools/env.sh
 command -v node > /dev/null || { [ -f ~/.nvm/nvm.sh ] && . ~/.nvm/nvm.sh > /dev/null; }
 VIEW=; [ "${1:-}" = view ] && VIEW=1
+ADMIN=; [ "${1:-}" = admin ] && ADMIN=1
 Q=${QEMU:-$(command -v qemu-system-x86_64 || echo ~/opt/pctools/bin/qemu-system-x86_64)}
 W=.c4pc/hvweb; rm -rf $W; mkdir -p $W
 for f in c4pc.elf c4pc.iso .c4pc/kernel/c4ix32.c4r .c4pc/disk.tar; do
@@ -66,12 +71,14 @@ if [ ! -x "$Q" ] || [ ! -w /dev/kvm ]; then skip_all "hvweb in QEMU (no qemu-sys
 echo "test-hvweb: hvweb in VM 0, at http://127.0.0.1:$P/ (QEMU's forward to the PC's 8080)${VIEW:+: the view}"
 if [ -n "$VIEW" ]; then
   python3 src/c4pc/test-hvweb-view.py qemu http://127.0.0.1:$P/ $W/s.txt $W $W/frames > $W/py.out 2>&1 &
+elif [ -n "$ADMIN" ]; then
+  python3 src/c4pc/test-hvweb-admin.py qemu http://127.0.0.1:$P/ $W/s.txt $W > $W/py.out 2>&1 &
 else
   python3 src/c4pc/test-hvweb.py qemu http://127.0.0.1:$P/ $W/s.txt $W > $W/py.out 2>&1 &
 fi
 py=$!
 truncate -s 512M $W/hd.img
-timeout 1500 "$Q" -accel kvm -cpu host -smp ${SMP:-4} -m ${QEMU_MEM:-768} -machine pc,vmport=off -display none -no-reboot \
+timeout 2100 "$Q" -accel kvm -cpu host -smp ${SMP:-4} -m ${QEMU_MEM:-768} -machine pc,vmport=off -display none -no-reboot \
   -nic user,model=e1000,hostfwd=tcp:127.0.0.1:$P-:8080 \
   -serial unix:$W/ser.sock,server=on,wait=off \
   -drive file=$W/hd.img,format=raw,if=ide,index=0 -drive file=c4pc.iso,media=cdrom,if=ide,index=2 \
@@ -85,6 +92,11 @@ if [ -n "$VIEW" ]; then
     "send:vm create b 0 0 c4ix-text\\n" "expect:vm up b starts it" \
     "send:vm up b\\n" "expect:vm1 b: c4ix-sh" \
     "until:900:$W/v.done" "cmd:cat /var/log/hvweb.log" "cmd:hvweb off" > $W/qser.out
+elif [ -n "$ADMIN" ]; then
+  QSER_T=180 python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep:2" \
+    "send:mount cdrom\\n" "sleep:1" "send:mkfs hd0\\n" "sleep:2" "send:mkdir /vm\\n" "send:mount hd0 /vm\\n" "sleep:1" \
+    "cmd:hvweb on" "cmd:hvweb status" \
+    "until:1200:$W/w5.done" "cmd:vm" "cmd:hvweb off" > $W/qser.out
 else
   QSER_T=180 python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep:2" \
     "cmd:hvweb on" "cmd:hvweb status" "cmd:vm forward" \
@@ -101,7 +113,11 @@ tr -d '\r' < $W/s.txt > $W/s.lf
 L=$W/s.lf
 cat $W/py.out
 [ $st = 0 ] && ok "every step's answer came" || bad "a step's answer never came (qser: $(cat $W/qser.out))"
-[ $pst = 0 ] || bad "test-hvweb${VIEW:+-view}.py failed"
+[ $pst = 0 ] || bad "test-hvweb${VIEW:+-view}${ADMIN:+-admin}.py failed"
+if [ -n "$ADMIN" ]; then
+  [ $fail = 0 ] && echo "test-hvweb-admin: passed" || echo "test-hvweb-admin: FAILED"
+  exit $fail
+fi
 if [ -n "$VIEW" ]; then
   node src/c4pc/test-hvweb-view.js $W/frames || fail=1
   [ $fail = 0 ] && echo "test-hvweb-view: passed" || echo "test-hvweb-view: FAILED"

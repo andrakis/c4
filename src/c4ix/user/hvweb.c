@@ -90,7 +90,7 @@ enum {
     PORT = 8080, NCONN = 16, RQMAX = 8192, BODYMAX = 2048, NSESS = 16, NRATE = 64, NALLOW = 16,
     IDLE_MS = 10000, SESS_IDLE = 12 * 3600, SESS_MAX = 7 * 24 * 3600, FAILS_FREE = 5, DELAY_MAX = 900,
     CHECK_GAP_MS = 250, FILEMAX = 1048576, PWLEN = 8, NOBODY = 65534, K_IOPERM = 244,
-    ST_FREE = 0, ST_READ = 1, ST_CHECK = 2, ST_WRITE = 3, ST_WS = 4, ST_MLIST = 5,
+    ST_FREE = 0, ST_READ = 1, ST_CHECK = 2, ST_WRITE = 3, ST_WS = 4, ST_MLIST = 5, ST_JOB = 6,
     WS_IN = 4096, WS_MSG = 1024, WS_GAP_MS = 50
 };
 
@@ -335,7 +335,7 @@ static int plain_password(char *out, int max) {
 
 #ifndef HVWEB_HOST
 enum { R_A0 = 0x564, R_A1 = 0x568, R_A2 = 0x56c, R_A3 = 0x570, R_CMD = 0x574, R_RES = 0x578,
-       C_STATE = 9, C_INFO = 10, C_THUMB = 16, C_INPUT = 33, C_SCREEN = 38 };
+       C_STATE = 9, C_INFO = 10, C_THUMB = 16, C_LOG = 17, C_HOST = 21, C_INPUT = 33, C_SCREEN = 38 };
 // a command: its arguments, then CMD, then RES (vm.c's way)
 static int hv(int c, int a0, int a1, int a2, int a3) {
     *(int *)R_A0 = a0; *(int *)R_A1 = a1; *(int *)R_A2 = a2; *(int *)R_A3 = a3;
@@ -451,7 +451,7 @@ static int screen_cmd(int id, int keep) {
 }
 #else
 static int screen_cmd(int id, int keep) { fprintf(stderr, "%s: no hypervisor here\n", me); return 1; }
-enum { C_STATE = 9, C_INFO = 10, C_INPUT = 33, C_SCREEN = 38 };
+enum { C_STATE = 9, C_INFO = 10, C_LOG = 17, C_HOST = 21, C_INPUT = 33, C_SCREEN = 38 };
 static int hv(int c, int a0, int a1, int a2, int a3) { return -1; }
 static unsigned g16(unsigned char *p) { return p[0] | p[1] << 8; }
 #endif
@@ -500,8 +500,175 @@ static void machines_json(char *out, int max) {
     snprintf(out + o, max - o, "]");
 }
 
+// ---- the admin pages' work (plan-hvweb W5), the root half's ----
+// vm's verbs the page may run, and what each argument may be: a machine's
+// name, a number, a word of vm's own, a network, a forward, a file under /vm,
+// or (keys and send) a line of text. Anything else is refused, whatever the
+// web half says: the root half checks it all again.
+static int is_name(char *a) {
+    int k;
+    for (k = 0; a[k]; k++) if (!((a[k] >= 'a' && a[k] <= 'z') || (a[k] >= 'A' && a[k] <= 'Z') || (a[k] >= '0' && a[k] <= '9') || a[k] == '-' || a[k] == '_')) return 0;
+    return k > 0 && k < 32;
+}
+static int is_num(char *a) {
+    int k;
+    for (k = 0; a[k]; k++) if (a[k] < '0' || a[k] > '9') return 0;
+    return k > 0 && k < 10;
+}
+// what vm create, net and network take: nat, lan, A.B.C.D/N[,GW[,DNS]], key=value, ...
+static int is_word(char *a) {
+    int k;
+    for (k = 0; a[k]; k++) if (!((a[k] >= 'a' && a[k] <= 'z') || (a[k] >= 'A' && a[k] <= 'Z') || (a[k] >= '0' && a[k] <= '9') || a[k] == '-' || a[k] == '_' || a[k] == '.' || a[k] == '/' || a[k] == ',' || a[k] == '=' || a[k] == ':')) return 0;
+    return k > 0 && k < 64 && a[0] != '-' && a[0] != '/';
+}
+static int is_vmfile(char *a) {
+    return starts(a, "/vm/") && !strstr(a, "..") && strlen(a) < 120 && is_word(a + 1);
+}
+static int is_text(char *a) {
+    int k;
+    for (k = 0; a[k]; k++) if ((unsigned char)a[k] < 32 || (unsigned char)a[k] > 126) return 0;
+    return k > 0 && k <= 200;
+}
+static int vm_ok(int n, char **a) {
+    int k;
+    char *v;
+    if (n < 1) return 0;
+    v = a[0];
+    if (!strcmp(v, "list")) return n == 1;
+    if (!strcmp(v, "up") || !strcmp(v, "start") || !strcmp(v, "pause") || !strcmp(v, "resume") || !strcmp(v, "info"))
+        return n == 2 && is_name(a[1]);
+    if (!strcmp(v, "stop")) return (n == 2 || (n == 3 && !strcmp(a[2], "-f"))) && is_name(a[1]);
+    if (!strcmp(v, "delete")) return n == 2 && is_name(a[1]);
+    if (!strcmp(v, "rename")) return n == 3 && is_name(a[1]) && is_name(a[2]);
+    if (!strcmp(v, "keys") || !strcmp(v, "send")) return n == 3 && is_name(a[1]) && is_text(a[2]);
+    if (!strcmp(v, "create")) {
+        if (n < 4 || n > 10 || !is_name(a[1]) || !is_num(a[2]) || !is_num(a[3])) return 0;
+        for (k = 4; k < n; k++) if (!is_word(a[k]) && !is_vmfile(a[k])) return 0;
+        return 1;
+    }
+    if (!strcmp(v, "net")) return n == 1 || (n == 3 && is_name(a[1]) && is_word(a[2]));
+    if (!strcmp(v, "network")) {
+        if (n == 1) return 1;
+        if ((!strcmp(a[1], "add") || !strcmp(a[1], "set")) && n >= 3 && n <= 5 && is_name(a[2])) {
+            for (k = 3; k < n; k++) if (!is_word(a[k])) return 0;
+            return 1;
+        }
+        return n == 3 && !strcmp(a[1], "del") && is_name(a[2]);
+    }
+    if (!strcmp(v, "forward")) {
+        if (n == 1) return 1;
+        if (n == 4 && !strcmp(a[1], "-d")) return (!strcmp(a[2], "tcp") || !strcmp(a[2], "udp")) && is_num(a[3]);
+        return n == 4 && (!strcmp(a[1], "tcp") || !strcmp(a[1], "udp")) && is_num(a[2]) && is_word(a[3]) && strchr(a[3], ':');
+    }
+    if (!strcmp(v, "mkdisk") || !strcmp(v, "mkswap")) return n == 3 && is_vmfile(a[1]) && is_num(a[2]);
+    if (!strcmp(v, "cdrom")) return n == 3 && is_name(a[1]) && (is_vmfile(a[2]) || !strcmp(a[2], "pc") || !strcmp(a[2], "none"));
+    if (!strcmp(v, "place")) return (n == 2 && (!strcmp(a[1], "auto") || !strcmp(a[1], "off"))) || (n == 3 && is_name(a[1]) && is_num(a[2]));
+    return 0;
+}
+
+// the jobs: vm run for the page, its output kept (16 KB), answered when it ends
+enum { NJOB = 4, JOBOUT = 16384, JOB_S = 300 };
+struct job { int pid, fd, id, n; long long t0; char *out; };
+static struct job jobs[NJOB];
+static void job_answer(int sp, int id, int status, char *text, int n) {
+    char h[48];
+    snprintf(h, sizeof h, "J %d %d %d\n", id, status, n);
+    write(sp, h, strlen(h));
+    if (n > 0) write(sp, text, n);
+}
+static void job_start(int sp, int id, int n, char **a) {
+    char *av[14];
+    int k, j, p[2], pid;
+    for (j = 0; j < NJOB && jobs[j].pid; j++) {}
+    if (j == NJOB) { job_answer(sp, id, 503, "vm: four jobs running already\n", 30); return; }
+    // vm's own words: list is plain vm; delete is asked nothing (the page asked)
+    av[0] = "vm";
+    k = 1;
+    if (strcmp(a[0], "list")) for (k = 0; k < n; k++) av[k + 1] = a[k];
+    else k = 0;
+    k = k + 1;
+    if (!strcmp(a[0], "delete")) av[k++] = "-y";
+    av[k] = 0;
+    if (pipe(p) < 0) { job_answer(sp, id, 500, "no pipe\n", 8); return; }
+    fcntl(p[0], F_SETFD, FD_CLOEXEC);
+    pid = vfork();
+    if (pid == 0) {
+        dup2(p[1], 1); dup2(p[1], 2); close(p[1]);
+        close(0); open("/dev/null", O_RDONLY);
+        execve("/bin/vm", av, environ);
+        _exit(127);
+    }
+    close(p[1]);
+    if (pid < 0) { close(p[0]); job_answer(sp, id, 500, "no task\n", 8); return; }
+    fcntl(p[0], F_SETFL, O_NONBLOCK);
+    jobs[j].pid = pid; jobs[j].fd = p[0]; jobs[j].id = id; jobs[j].n = 0; jobs[j].t0 = now_ms();
+    jobs[j].out = malloc(JOBOUT);
+}
+// a job's output, or its end
+static void job_read(int sp, int j) {
+    char b[4096];
+    int k, st;
+    k = read(jobs[j].fd, b, sizeof b);
+    if (k > 0) {
+        if (jobs[j].out && jobs[j].n + k <= JOBOUT) { memcpy(jobs[j].out + jobs[j].n, b, k); jobs[j].n = jobs[j].n + k; }
+        return;
+    }
+    if (k < 0 && (errno == EAGAIN || errno == EINTR)) return;
+    close(jobs[j].fd);
+    st = -1;
+    if (waitpid(jobs[j].pid, &st, 0) == jobs[j].pid) st = WIFEXITED(st) ? WEXITSTATUS(st) : 128;
+    job_answer(sp, jobs[j].id, st, jobs[j].out ? jobs[j].out : "", jobs[j].out ? jobs[j].n : 0);
+    if (jobs[j].out) free(jobs[j].out);
+    memset(&jobs[j], 0, sizeof jobs[j]);
+}
+// a job past its time: stopped (its end then answered as any)
+static void job_watch() {
+    int j;
+    long long t;
+    t = now_ms();
+    for (j = 0; j < NJOB; j++) if (jobs[j].pid && t - jobs[j].t0 > JOB_S * 1000) { kill(jobs[j].pid, 9); jobs[j].t0 = t; }
+}
+// W ID NAME KEY VALUE: a key of /vm/NAME/vm.cfg, as Machines' Hardware and Options write them
+static void cfg_write(int sp, int id, char *name, char *key, char *value) {
+    char path[96], cfg[4096], out[4400], *p, *q, *o;
+    int n, done, kl;
+    if (!is_name(name) || !(((!strcmp(key, "mb") || !strcmp(key, "cpus") || !strcmp(key, "swap")) && is_num(value)) ||
+        ((!strcmp(key, "mmu") || !strcmp(key, "autostart")) && (!strcmp(value, "yes") || !strcmp(value, "no"))))) {
+        job_answer(sp, id, 400, "not a setting\n", 14); return;
+    }
+    if (!strcmp(key, "mb") && (atoi(value) < 16 || atoi(value) > 1024)) { job_answer(sp, id, 400, "mb: 16 to 1024\n", 15); return; }
+    if (!strcmp(key, "cpus") && (atoi(value) < 1 || atoi(value) > 8)) { job_answer(sp, id, 400, "cpus: 1 to 8\n", 13); return; }
+    snprintf(path, sizeof path, "/vm/%s/vm.cfg", name);
+    if ((n = slurp(path, cfg, sizeof cfg)) < 0) { job_answer(sp, id, 404, "no such machine\n", 16); return; }
+    kl = strlen(key); done = 0; o = out; p = cfg;
+    while (*p) {
+        q = p;
+        while (*q && *q != '\n') ++q;
+        if (!done && !strncmp(p, key, kl) && p[kl] == ' ') { o = o + sprintf(o, "%s %s\n", key, value); done = 1; }
+        else { memcpy(o, p, q - p); o = o + (q - p); *o++ = '\n'; }
+        p = *q ? q + 1 : q;
+    }
+    if (!done) o = o + sprintf(o, "%s %s\n", key, value);
+    if (spew(path, out, o - out, 0644) < 0) { job_answer(sp, id, 500, "cannot write vm.cfg\n", 20); return; }
+    snprintf(cfg, sizeof cfg, "%s: %s %s, from its next start\n", name, key, value);
+    job_answer(sp, id, 0, cfg, strlen(cfg));
+}
+// R ID info N | host | log WHICH MAX: the window's text, as Machines reads it
+static char *r_text;
+static void read_window(int sp, int id, char *what, int a, int b) {
+    int n;
+    if (!r_text && !(r_text = malloc(32770))) { job_answer(sp, id, 500, "no memory\n", 10); return; }
+    n = -1;
+    if (!strcmp(what, "info") && a >= 0 && a < 8) n = hv(C_INFO, a, (int)(long)r_text, 32768, 0);
+    else if (!strcmp(what, "host")) n = hv(C_HOST, (int)(long)r_text, 32768, 0, 0);
+    else if (!strcmp(what, "log") && a >= 0 && a <= 9) n = hv(C_LOG, (int)(long)r_text, b > 1 && b <= 32768 ? b + 1 : 8193, a, 0);
+    if (n < 0) { job_answer(sp, id, 404, "nothing there\n", 14); return; }
+    r_text[32768] = 0;
+    job_answer(sp, id, 0, r_text, strlen(r_text));
+}
+
 // the root half's answer to one line from the web half
-static char r_line[512];
+static char r_line[4096];
 static int r_n;
 static unsigned char *r_screen;
 enum { RSCREEN = 262144, NVIEWERS = 3 };
@@ -529,6 +696,48 @@ static void root_line(int sp, char *l) {
         vid = (int)strtol(l + 2, &p, 10); kind = (int)strtol(p, &p, 10);
         a = (int)strtoul(p, &p, 10); b = (int)strtoul(p, 0, 10);
         if (vid >= 0 && vid < 8 && kind >= 1 && kind <= 6) hv(C_INPUT, vid, kind, a, b);
+        return;
+    }
+    // V ID N HEX...: vm's verb and its arguments, each as hex; refused unless vm_ok
+    if (l[0] == 'V' && l[1] == ' ') {
+        static char args[16][201];
+        char *av[16];
+        int j, i, c;
+        a = (int)strtol(l + 2, &p, 10); n = (int)strtol(p, &p, 10);
+        if (n < 1 || n > 16) { job_answer(sp, a, 400, "vm: no such verb for the page\n", 30); return; }
+        for (j = 0; j < n; j++) {
+            while (*p == ' ') ++p;
+            i = 0;
+            while (p[0] && p[1] && p[0] != ' ' && i < 200) {
+                c = hexval(p[0]) * 16 + hexval(p[1]);
+                if (hexval(p[0]) < 0 || hexval(p[1]) < 0) break;
+                args[j][i++] = (char)c; p = p + 2;
+            }
+            args[j][i] = 0;
+            av[j] = args[j];
+        }
+        if (!vm_ok(n, av)) { job_answer(sp, a, 400, "vm: not a verb the page may run, or not its arguments\n", 54); return; }
+        job_start(sp, a, n, av);
+        return;
+    }
+    // R ID WHAT A B: the window's text (INFO, HOST, LOG)
+    if (l[0] == 'R' && l[1] == ' ') {
+        char what[8];
+        a = (int)strtol(l + 2, &p, 10);
+        while (*p == ' ') ++p;
+        k = 0; while (*p && *p != ' ' && k < 7) what[k++] = *p++;
+        what[k] = 0;
+        n = (int)strtol(p, &p, 10); b = (int)strtol(p, 0, 10);
+        read_window(sp, a, what, n, b);
+        return;
+    }
+    // W ID NAME KEY VALUE: a vm.cfg setting
+    if (l[0] == 'W' && l[1] == ' ') {
+        char nm[40], ky[16], vl[16];
+        a = (int)strtol(l + 2, &p, 10);
+        nm[0] = ky[0] = vl[0] = 0;
+        sscanf(p, " %39s %15s %15s", nm, ky, vl);
+        cfg_write(sp, a, nm, ky, vl);
         return;
     }
     // M: the machines
@@ -574,9 +783,9 @@ static int start_web(int lfd, int sp) {
 
 static int serve_root() {
     struct sockaddr_in sa;
-    struct pollfd pf[1];
+    struct pollfd pf[1 + NJOB];
     char buf[512], pt[12], fwd[16], *av[7];
-    int lfd, sv[2], one, web, k, i, st;
+    int lfd, sv[2], one, web, k, i, st, np, jw[1 + NJOB];
     if (!HOSTED && geteuid() != 0) { fprintf(stderr, "%s: only root may serve (it takes the port, and checks the password)\n", me); return 1; }
     conf_read();
     if ((lfd = socket(AF_INET, SOCK_STREAM, 0)) < 0) { fprintf(stderr, "%s: no socket (no network in this kernel?)\n", me); return 1; }
@@ -616,8 +825,12 @@ static int serve_root() {
     r_n = 0;
     while (1) {
         pf[0].fd = sv[0]; pf[0].events = POLLIN; pf[0].revents = 0;
-        if (poll(pf, 1, 5000) < 0 && errno != EINTR) break;
+        np = 1;
+        for (i = 0; i < NJOB; i++) if (jobs[i].pid) { pf[np].fd = jobs[i].fd; pf[np].events = POLLIN; pf[np].revents = 0; jw[np] = i; ++np; }
+        if (poll(pf, np, np > 1 ? 1000 : 5000) < 0 && errno != EINTR) break;
         if (waitpid(web, &st, WNOHANG) == web) { logline("the web half ended: stopping"); break; }
+        for (i = 1; i < np; i++) if (pf[i].revents) job_read(sv[0], jw[i]);
+        job_watch();
         if (!(pf[0].revents & (POLLIN | POLLHUP | POLLERR))) continue;
         k = read(sv[0], buf, sizeof buf);
         if (k <= 0) { logline("the web half closed the pair: stopping"); break; }
@@ -1178,9 +1391,129 @@ static void ws_ticks() {
     }
 }
 
+// ---- the admin pages' API (plan-hvweb W5): what the root half runs or reads ----
+
+// the string value of KEY in the JSON object at P into OUT (MAX): 1 there.
+// Strings only, with \" \\ \/ \n \t and \u00XX; nothing in them below 32
+static char *json_str(char *p, char *out, int max) {
+    int k, c;
+    if (*p != '"') return 0;
+    ++p; k = 0;
+    while (*p && *p != '"') {
+        c = *p++;
+        if (c == '\\') {
+            c = *p++;
+            if (c == 'n') c = 10; else if (c == 't') c = 9; else if (c == 'u') {
+                if (hexval(p[0]) != 0 || hexval(p[1]) != 0 || hexval(p[2]) < 0 || hexval(p[3]) < 0) return 0;
+                c = hexval(p[2]) * 16 + hexval(p[3]); p = p + 4;
+            } else if (c != '"' && c != '\\' && c != '/') return 0;
+        }
+        if ((unsigned char)c < 32 && c != 9) return 0;
+        if (k >= max - 1) return 0;
+        out[k++] = (char)c;
+    }
+    if (*p != '"') return 0;
+    out[k] = 0;
+    return p + 1;
+}
+static int json_get(char *body, char *key, char *out, int max) {
+    char want[40], *p;
+    snprintf(want, sizeof want, "\"%s\"", key);
+    if (!(p = strstr(body, want))) return 0;
+    p = p + strlen(want);
+    while (*p == ' ' || *p == ':') ++p;
+    return json_str(p, out, max) != 0;
+}
+// TEXT (N bytes) as a JSON string, into a buffer made for it
+static char *json_quote(char *text, int n) {
+    char *o, *q;
+    int k;
+    if (!(o = malloc(n * 6 + 3))) return 0;
+    q = o; *q++ = '"';
+    for (k = 0; k < n; k++) {
+        unsigned c = (unsigned char)text[k];
+        if (c == '"' || c == '\\') { *q++ = '\\'; *q++ = (char)c; }
+        else if (c == 10) { *q++ = '\\'; *q++ = 'n'; }
+        else if (c < 32 || c > 126) q = q + sprintf(q, "\\u%04x", c);
+        else *q++ = (char)c;
+    }
+    *q++ = '"'; *q = 0;
+    return o;
+}
+// the connection waiting for job ID (its serial) gets {"status":S,"output":"..."}
+static void job_got(int id, int status, char *text, int n) {
+    int k;
+    char *q, *b;
+    for (k = 0; k < NCONN; k++) if (cs[k].state == ST_JOB && cs[k].serial == id) break;
+    if (k == NCONN) return;
+    q = json_quote(text, n);
+    b = q ? malloc(strlen(q) + 48) : 0;
+    if (!b) { if (q) free(q); conn_close(k); return; }
+    sprintf(b, "{\"status\":%d,\"output\":%s}\n", status, q);
+    answer_json(k, status == 400 ? "400 Bad Request" : status == 404 ? "404 Not Found" : status == 503 ? "503 Service Unavailable" : "200 OK", b);
+    free(q); free(b);
+}
+// POST /api/vm, {"args":["create","web","64","0","c4ix-text"]}: V to the root half
+static void api_vm(int k, char *body) {
+    char a[201], *p, *l, *o;
+    int n;
+    p = strstr(body, "\"args\"");
+    if (!p || !(p = strchr(p, '['))) { answer_json(k, "400 Bad Request", "{\"error\":\"{\\\"args\\\":[...]}\"}\n"); return; }
+    if (!(l = malloc(16 * 420 + 64))) { conn_close(k); return; }
+    o = l + sprintf(l, "V %d ", cs[k].serial);
+    o = o + 3;                                  // room for N, written after
+    n = 0;
+    ++p;
+    while (1) {
+        while (*p == ' ' || *p == ',' || *p == 10 || *p == 13 || *p == 9) ++p;
+        if (*p == ']') break;
+        if (n == 16 || !(p = json_str(p, a, sizeof a)) || !a[0]) { free(l); answer_json(k, "400 Bad Request", "{\"error\":\"args: up to 16 strings of 200 characters\"}\n"); return; }
+        *o++ = ' ';
+        hexof((unsigned char *)a, strlen(a), o);
+        o = o + strlen(o);
+        ++n;
+    }
+    if (!n) { free(l); answer_json(k, "400 Bad Request", "{\"error\":\"no verb\"}\n"); return; }
+    *o++ = '\n'; *o = 0;
+    // N in its place, two digits
+    p = strchr(l + 2, ' ') + 1;
+    p[0] = (char)('0' + n / 10); p[1] = (char)('0' + n % 10); p[2] = ' ';
+    cs[k].state = ST_JOB;
+    tell_root(l);
+    free(l);
+}
+// POST /api/set, {"name":"web","key":"mb","value":"128"}: W to the root half
+static void api_set(int k, char *body) {
+    char nm[40], ky[16], vl[16], l[120];
+    if (!json_get(body, "name", nm, sizeof nm) || !json_get(body, "key", ky, sizeof ky) || !json_get(body, "value", vl, sizeof vl) ||
+        strchr(nm, ' ') || strchr(ky, ' ') || strchr(vl, ' ') || !nm[0] || !ky[0] || !vl[0]) {
+        answer_json(k, "400 Bad Request", "{\"error\":\"{\\\"name\\\":..., \\\"key\\\":..., \\\"value\\\":...}\"}\n"); return;
+    }
+    snprintf(l, sizeof l, "W %d %s %s %s\n", cs[k].serial, nm, ky, vl);
+    cs[k].state = ST_JOB;
+    tell_root(l);
+}
+// GET /api/info?id=N, /api/host, /api/log?which=N&max=M: R to the root half
+static int qnum(char *rq, char *name, int def) {
+    char want[24], *p, *e;
+    e = strchr(rq, ' ');
+    e = e ? strchr(e + 1, ' ') : 0;            // the request line's path ends at its second space
+    snprintf(want, sizeof want, "%s=", name);
+    p = strstr(rq, want);
+    if (!p || (e && p > e)) return def;
+    if (p > rq && p[-1] != '?' && p[-1] != '&') return def;
+    return atoi(p + strlen(want));
+}
+static void api_read(int k, char *what, int a, int b) {
+    char l[80];
+    snprintf(l, sizeof l, "R %d %s %d %d\n", cs[k].serial, what, a, b);
+    cs[k].state = ST_JOB;
+    tell_root(l);
+}
+
 // the request in cs[k].in, whole: answered
 static void request(int k) {
-    char *rq, *body, *q, path[256], tok[34], m[16], fw[64], pr[16], j[200];
+    char *rq, *body, *q, path[256], tok[34], m[16], fw[64], pr[40], j[200];
     int n, i, post, get;
     unsigned ip;
     rq = cs[k].in;
@@ -1236,6 +1569,16 @@ static void request(int k) {
         tell_root("M\n");
         return;
     }
+    if (!strcmp(path, "/api/vm") || !strcmp(path, "/api/set")) {
+        if (!post) { answer_text(k, "405 Method Not Allowed", "Allow: POST\r\n", "POST, JSON\n"); return; }
+        // JSON alone: a plain form (another site's page can send one) is refused
+        if (!header(rq, "Content-Type", pr, sizeof pr) || strncmp(pr, "application/json", 16)) { answer_json(k, "415 Unsupported Media Type", "{\"error\":\"application/json, please\"}\n"); return; }
+        if (path[5] == 'v') api_vm(k, body); else api_set(k, body);
+        return;
+    }
+    if (!strcmp(path, "/api/info")) { api_read(k, "info", qnum(rq, "id", 0), 0); return; }
+    if (!strcmp(path, "/api/host")) { api_read(k, "host", 0, 0); return; }
+    if (!strcmp(path, "/api/log")) { api_read(k, "log", qnum(rq, "which", 0), qnum(rq, "max", 8192)); return; }
     if (!strcmp(path, "/api/session")) {
         snprintf(j, sizeof j, "{\"ok\":true,\"sessions\":%d,\"https\":%s}\n", sess_count(), cs[k].https ? "true" : "false");
         answer_json(k, "200 OK", j);
@@ -1336,8 +1679,8 @@ static int drop() {
 
 // a line of the root half's: a check's answer, or before R the conf's
 static int w_ready;
-static unsigned char *b_buf;     // a frame from the root half, as it comes: its slot, length, bytes so far
-static int b_slot, b_need, b_got;
+static unsigned char *b_buf;     // a frame (S) or a job's output (J) from the root half, as it comes
+static int b_slot, b_need, b_got, b_job, b_status;
 // the machines for /api/machines: the connection asking longest gets them
 static void machines_got(char *json) {
     int k, best;
@@ -1364,6 +1707,14 @@ static void web_line(char *l) {
         return;
     }
     if (l[0] == 'M' && l[1] == ' ') { machines_got(l + 2); return; }
+    // J ID STATUS N, then N bytes: a job's end (b_job: the bytes are its output)
+    if (l[0] == 'J' && l[1] == ' ') {
+        b_job = (int)strtol(l + 2, &p, 10); b_status = (int)strtol(p, &p, 10); n = (int)strtol(p, 0, 10);
+        if (n <= 0) { job_got(b_job, b_status, "", 0); b_job = 0; return; }
+        b_buf = malloc(n);
+        b_slot = -1; b_need = n; b_got = 0;
+        return;
+    }
     if (l[0] == 'A' && l[1] == ' ' && c_nallow < NALLOW) {
         c_allow[c_nallow] = (unsigned)strtoul(l + 2, &p, 10);
         c_mask[c_nallow] = (unsigned)strtoul(p, 0, 10);
@@ -1387,7 +1738,10 @@ static int from_root() {
             b_got = b_got + c; n = n + c;
             if (b_got == b_need) {
                 b_need = 0;
-                if (b_buf) { delivered(b_slot, b_buf, b_got); free(b_buf); b_buf = 0; } else delivered(b_slot, 0, -1);
+                if (b_job) { job_got(b_job, b_status, b_buf ? (char *)b_buf : "", b_buf ? b_got : 0); b_job = 0; }
+                else if (b_buf) delivered(b_slot, b_buf, b_got);
+                else delivered(b_slot, 0, -1);
+                if (b_buf) { free(b_buf); b_buf = 0; }
             }
             continue;
         }
@@ -1449,7 +1803,8 @@ static int serve_web(int lfd, int pair) {
         ws_ticks();
         t = now_ms();
         for (k = 0; k < NCONN; ++k)
-            if ((cs[k].state == ST_READ || cs[k].state == ST_WRITE || cs[k].state == ST_MLIST) && t - cs[k].t > IDLE_MS) conn_close(k);
+            if (((cs[k].state == ST_READ || cs[k].state == ST_WRITE || cs[k].state == ST_MLIST) && t - cs[k].t > IDLE_MS) ||
+                (cs[k].state == ST_JOB && t - cs[k].t > 310000)) conn_close(k);
     }
 }
 

@@ -16,3 +16,16 @@ th, td { padding: 4px 14px 4px 0; text-align: left; }
 td a { color: #88c0d0; }
 .hint { color: #8a93a6; font-size: 12px; text-align: center; }
 .home .hint { text-align: left; }
+nav { display: flex; gap: 4px; padding: 6px 12px; background: #20252f; }
+nav button.on { background: #5e81ac; }
+pre { background: #11151c; padding: 8px; overflow: auto; max-height: 40vh; font: 12px ui-monospace, monospace; }
+pre.log { max-height: 70vh; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; margin: 8px 0; }
+.grid label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: #8a93a6; }
+input, select { font: inherit; padding: 4px; background: #11151c; color: #eceff4; border: 1px solid #3b4252; border-radius: 4px; }
+.row { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; align-items: center; }
+tr.sel td { background: #2e3440; }
+tbody tr { cursor: pointer; }
+button.danger { background: #bf616a; }
+.out { color: #a3be8c; font: 12px ui-monospace, monospace; white-space: pre-wrap; }
+#said { color: #8a93a6; font-size: 12px; }

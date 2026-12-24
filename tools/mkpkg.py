@@ -517,6 +517,11 @@ if not args.no_system:
             ps = {'package': st['name'], 'group': st.get('group', 'system'), 'summary': st.get('summary', st['name']),
                   'description': st.get('description', ''), 'depends': st.get('depends', ''),
                   'service': st.get('service', ''), 'calls': CALLS, 'licence': 'GPL-2.0 (C4: see /usr/LICENSE)', 'publish': 'yes'}
+            if st['name'] == 'base':
+                # what base's pkg can do that an older one cannot: pkg revert
+                # to a set whose base says none warns that it will not stay
+                # there (pkg.c, "reverting")
+                ps['pkg-has'] = 'revert'
             if st['name'] != 'base':
                 ps['depends'] = (ps['depends'] + ' base').strip()
             elif boot[arch]:
@@ -659,7 +664,7 @@ def apps_of(p):
 
 # ---- writing them ----
 KEYS = ['name', 'version', 'arch', 'group', 'summary', 'description', 'depends', 'needs-base', 'recommends', 'provides',
-        'restart', 'kernel-version', 'kernel-image', 'calls', 'size', 'licence', 'publish']
+        'restart', 'kernel-version', 'kernel-image', 'calls', 'pkg-has', 'size', 'licence', 'publish']
 
 def manifest(p, size):
     st = dict(p.st)

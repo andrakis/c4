@@ -249,6 +249,11 @@ never = {'/home/', '/root/', '/tmp/', '/proc/', '/mnt/', '/var/lib/pkg/', '/usr/
          '/usr/share/pkgs/'}
 def is_never(path):
     return any(path == n or (n.endswith('/') and path.startswith(n)) for n in never)
+# what the disk holds there is made from these packages (make disk-pkgs), so
+# its file names change with each build of them: NOT-PACKAGED names the
+# directory, not its files, and two runs on either side of an images build
+# still give the same bytes (check-full on c4pc 0dd3c979, 2026-12-24)
+DERIVED = '/usr/share/pkgs/'
 
 c4count = git_count(args.root)
 c4time = git_time(args.root)
@@ -527,7 +532,9 @@ if not args.no_system:
             if path in held:
                 continue
             if is_never(path):
-                left.append(path)
+                p = DERIVED if path.startswith(DERIVED) else path
+                if p not in left:
+                    left.append(p)
                 continue
             who = 'base'
             for st in comps:

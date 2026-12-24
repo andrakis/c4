@@ -19,7 +19,11 @@
 # host's e2fsck finds the disk clean and debugfs gives the size C4IX said.
 # Busybox (plan-2gb A4: libc's off_t 64 bits at either word, CONFIG_LFS)
 # says the same: ls -l and stat -c %s the size, head -c and tail -c (a seek
-# from the end) its first and last bytes.
+# from the end) its first and last bytes. And a program built against
+# the headers from before (oldabi.c, against 9acaecfc's: an off_t of a
+# word) does not link with today's libc, C4IX's or the bare one (C4DOS's,
+# the games'), rather than read struct stat's fields from the wrong
+# places; built against today's it says the file's size by stat and lseek.
 set -u
 W=.c4pc/lfs
 IMAGES=${LFS_IMAGES:-src/c4bb/images}
@@ -37,6 +41,31 @@ rm -rf $W && mkdir -p $W/src
 ./c4sc-host -c 400000 compile -O -c -I src/c4ix/include src/c4ix/tests/lfsprobe.c $W/p64.c4o > /dev/null &&
   ./c4rlink $W/p64.c4o -l libc4ix.c4s -o $W/src/p64.c4r > /dev/null ||
   { echo "  FAIL  lfs: lfsprobe did not build at 64 bits"; exit 1; }
+# oldabi: against today's headers (in the image), and against 9acaecfc's
+mkdir -p $W/old
+git archive 9acaecfc src/c4ix/libc/include | tar -x -C $W/old
+for h in new old; do
+  inc=src/c4ix/libc/include; [ $h = old ] && inc=$W/old/src/c4ix/libc/include
+  ./c4sc-host32 -c 400000 compile -O -c -I $inc -I src/c4ix/libc src/c4ix/tests/oldabi.c $W/abi-$h.c4o > /dev/null ||
+    { echo "  FAIL  lfs: oldabi.c did not compile against the $h headers"; exit 1; }
+done
+./c4rlink32 $W/abi-new.c4o -l .c4pc/lib/libc.c4s -o $W/src/abi.c4r > /dev/null ||
+  { echo "  FAIL  lfs: oldabi.c against today's headers did not link"; exit 1; }
+if ./c4rlink32 $W/abi-old.c4o -l .c4pc/lib/libc.c4s -o $W/abi-old.c4r > $W/abi-old.log 2>&1; then
+  echo "  FAIL  lfs: a program built against the old headers linked with today's libc (it would read struct stat wrong)"; fail=1
+else
+  echo "  ok    lfs: a program built against the old headers is refused by today's libc ($(grep -aoE 'lseek|stat' $W/abi-old.log | sort -u | tr '\n' ' '| sed 's/ $//'))"
+fi
+if ./c4rlink32 $W/abi-old.c4o --start-lib .libc-bare/libc-*.c4o -o $W/abi-oldb.c4r > $W/abi-oldb.log 2>&1; then
+  echo "  FAIL  lfs: a program built against the old headers linked with the bare libc (C4DOS's, the games')"; fail=1
+else
+  echo "  ok    lfs: ... and by the bare libc (C4DOS's, the games')"
+fi
+if ./c4rlink32 $W/abi-new.c4o --start-lib .libc-bare/libc-*.c4o -o $W/abi-newb.c4r > $W/abi-newb.log 2>&1; then
+  echo "  ok    lfs: against today's headers it links with the bare libc too"
+else
+  echo "  FAIL  lfs: against today's headers it did not link with the bare libc: $(tail -2 $W/abi-newb.log)"; fail=1
+fi
 python3 -I -c '
 import sys
 f = open(sys.argv[1], "wb")
@@ -63,6 +92,7 @@ session () {
       echo "echo == busybox"
       echo "$bb/ls -l $f"
       echo "$bb/stat -c 'stat %s' $f"
+      [ $bits = 32 ] && echo "/mnt/a/abi.c4r $f"
       echo "$bb/hush -c 'echo head \$($bb/head -c 5 $f); echo tail \$($bb/tail -c 4 $f)'"
       echo "$p $f write 2500 W2500"
       echo "$p $f write 4300 W4300"
@@ -93,7 +123,7 @@ run () {   # run NAME BITS KIND KERNEL
   fi
   grep -aE '^(size|read|wrote|at|refused|== again)' $o | tr -d '\r' > $W/$n.got
   # Busybox's lines: ls -l's size, stat's, head's and tail's
-  awk '/== busybox/ { b = 1; next } b && $NF == "/mnt/a/big" && NF >= 9 { print "ls", $5 } b && /^(stat|head|tail) / { print; if ($1 == "tail") b = 0 }' $o | tr -d '\r' > $W/$n.bb
+  awk '/== busybox/ { b = 1; next } b && $NF == "/mnt/a/big" && NF >= 9 { print "ls", $5 } b && /^(stat|head|tail|abi) / { print; if ($1 == "tail") b = 0 }' $o | tr -d '\r' > $W/$n.bb
 }
 want_lfs () {
   printf '%s\n' "size 1 40000000" "read 0 START" "read 3072 MARK3G" "read 5119 LAST" \
@@ -115,7 +145,9 @@ check () {   # check NAME BITS: the answers, then the host's look at the disk
     echo "  FAIL  ($bits-bit) lfs: e2fsck: $(grep -vE '^(e2fsck|Pass )' $W/$n.fsck | head -3 | tr '\n' ' ')"
     fail=1
   fi
-  if printf '%s\n' "ls 5368709120" "stat 5368709120" "head START" "tail END4" | cmp -s - $W/$n.bb; then
+  local abi=""
+  [ $bits = 32 ] && abi="abi 5368709120 5368709120"
+  if printf '%s\n' "ls 5368709120" "stat 5368709120" "$abi" "head START" "tail END4" | grep -v '^$' | cmp -s - $W/$n.bb; then
     echo "  ok    ($bits-bit) lfs: Busybox's ls -l, stat, head -c and tail -c see the 5 GB file whole"
   else
     echo "  FAIL  ($bits-bit) lfs: Busybox's view of the 5 GB file (ls, stat, head, tail): $(tr '\n' ' ' < $W/$n.bb)"

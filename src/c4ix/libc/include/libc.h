@@ -111,6 +111,27 @@ typedef long long off_t;
 #endif
 typedef off_t off64_t;
 typedef off_t loff_t;
+// ... and at 32 bits the calls that take one, a struct stat (its st_size)
+// or a struct flock have new names: an object compiled against the old
+// headers (a word's off_t; before plan-2gb A4, 2026-12-24) does not link
+// with this libc ("undefined: lseek"), rather than read a record's fields
+// from the wrong places. A program built before carries its old libc and
+// runs as it did. mmap's is in sys/mman.h.
+#if !(defined(__c4_word__) && __c4_word__ == 8)
+#define lseek __c4ix64_lseek
+#define pread __c4ix64_pread
+#define pwrite __c4ix64_pwrite
+#define truncate __c4ix64_truncate
+#define ftruncate __c4ix64_ftruncate
+#define lockf __c4ix64_lockf
+#define stat __c4ix64_stat
+#define lstat __c4ix64_lstat
+#define fstat __c4ix64_fstat
+#define fstatat __c4ix64_fstatat
+#define ftello __c4ix64_ftello
+#define fseeko __c4ix64_fseeko
+#define fcntl __c4ix64_fcntl
+#endif
 typedef int pid_t;
 typedef int mode_t;
 typedef long time_t;

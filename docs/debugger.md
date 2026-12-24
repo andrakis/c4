@@ -172,10 +172,14 @@ page's worker (worker.js), its wire the page's messages; the panel
   a click on a marked line takes it away. A breakpoint in a program not
   yet running waits for it, as `break` does in c4dbg. A click while the
   machine runs pauses it unseen, sets the breakpoint, and lets it go on.
-- At a stop: where (the task, under C4IX), the line marked, the
-  backtrace (a frame's click shows its line), the registers, the CPUs and
-  C4IX's tasks, the breakpoints, and memory (`$sp`, a symbol, an address;
-  a user address through the stopped task's page table).
+- At a stop: where (the task, under C4IX; the CPU, with several), the
+  line marked, the backtrace (a frame's click shows its line), the
+  registers, the CPUs and C4IX's tasks, the breakpoints, and memory
+  (`$sp`, a symbol, an address; a user address through the stopped task's
+  page table). With several CPUs (`?cpus=N`, and `?parallel`, each on a
+  worker of its own) all stop together, the panel shows the one that
+  stopped, and a click on another CPU shows that one's registers,
+  backtrace and line (`thread N`).
 - A box for gdb's commands, as c4dbg reads them, and what they print.
 
 The programs' images are fetched from the disk as a stop needs them
@@ -392,7 +396,10 @@ packet with the watchpoint's fields and `bt:RET,...;`.
   backtrace, the registers, the line marked; Next, the breakpoint clicked
   away, Continue (ls's listing), Pause. Over CDP in a tab of the user's
   Chrome (`CDP_URL`), the page served on `DBG_PAGE_PORT` through the https
-  proxy, where that Chrome is signed in. Screenshots in `.dbg/page/`.
+  proxy, where that Chrome is signed in. Then the same on two CPUs on
+  threads (`?cpus=2&parallel`): the stop on the CPU that ran ls, named; a
+  click on the other CPU and back; ls finishing. Screenshots in
+  `.dbg/page/`.
 - `test-dbg-dap`: the adapter, spoken to as VS Code speaks it, against
   `src/tests/factorial.c` on both engines: initialize, launch, a line and
   a function breakpoint, configurationDone and the stop; threads,

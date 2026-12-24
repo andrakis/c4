@@ -481,8 +481,8 @@ int dos_image (int h) {
 // dos_idle() each pass; an unload hook is told of every image that goes,
 // so a driver can let go of what it held for it. idle() answers the hooks'
 // least wait and -1 when there are none, so a shell naps as it would with
-// no driver; DOS's own prompt naps that least, 10 ms at most, for the keys
-// (docs/c4dos-design.md,
+// no driver; DOS's own prompt naps that least, 10 ms at most, for the keys,
+// with the nap a driver lends it by nap_set (slot 43) (docs/c4dos-design.md,
 // "Drivers that load"). Slots 41 and 42 are data: C4DOS's own version,
 // 1.1 for this one (slot 5 is the API's).
 enum { C4DOS_API_V9 = 9 };
@@ -493,7 +493,8 @@ enum {
   C4DOS_SLOT_IDLE      = 39,  // idle() -> every hook run once: the least ms they can wait, -1 when none minds or there are none
   C4DOS_SLOT_UNLOADADD = 40,  // unload_add(fn) -> 0, or -1: fn(handle) before any image is unloaded
   C4DOS_SLOT_VERMAJOR  = 41,  // data: C4DOS's version, major
-  C4DOS_SLOT_VERMINOR  = 42   // ... and minor
+  C4DOS_SLOT_VERMINOR  = 42,  // ... and minor
+  C4DOS_SLOT_NAPSET    = 43   // nap_set(fn) -> 0, or -1: fn(ms) is DOS's wait between looks at the console
 };
 int dos_v9 (int slot) {
   if (dos_version() < C4DOS_API_V9) return 0;
@@ -514,6 +515,12 @@ int dos_idle_add (int *fn, int ctx) {
 int dos_idle () {
   if (!dos_v9(C4DOS_SLOT_IDLE)) return 0 - 1;
   return __c4dos_call1((int *)__c4dos_api[C4DOS_SLOT_IDLE], 0);
+}
+// A driver with idle work lends DOS its wait: DOS's rung (stock c4 plus a
+// clock) has no USLP, so the prompt's nap between looks is the driver's.
+int dos_nap_set (int *fn) {
+  if (!dos_v9(C4DOS_SLOT_NAPSET)) return 0 - 1;
+  return __c4dos_call1((int *)__c4dos_api[C4DOS_SLOT_NAPSET], (int)fn);
 }
 int dos_unload_add (int *fn) {
   if (!dos_v9(C4DOS_SLOT_UNLOADADD)) return 0 - 1;

@@ -1285,10 +1285,18 @@ enum { INBUFMAX = 4096 };
 // DISK_FLAGS itself, on libjs's c4m.js and c4pc's engine.c alike, as
 // C4IX's console.c opens it): the same keyboard queue and line discipline
 // as fd 0, but a read with no line yet answers -1 at once, and the end of
-// input still answers 0. It needs the clock (the nap, USLP, is the clock
-// builds'), so the clockless build has no idle loop at all, and
-// registering a hook there changes nothing.
+// input still answers 0. It needs the clock, so the clockless build has no
+// idle loop at all, and registering a hook there changes nothing.
+//
+// The nap between looks is not DOS's own: USLP is above C4DOS's rung (stock
+// c4 plus a clock, test-c4bb-rungs), and a machine at that rung has no such
+// opcode. A driver that registers idle work lends DOS a nap with
+// nap_set(fn) (slot 43): fn(ms) waits about ms and returns. NET.SYS lends
+// one. With hooks and no nap, the prompt looks again at once.
 enum { BB_NONBLOCK = 2048 };
+int g_nap_fn;            // the lent nap's code address, 0 for none
+int g_nap_img;           // ... the image that lent it
+int g_nap_gen;           // ... that image's generation
 int *g_idle_fn;          // code address per hook, 0 free
 int *g_idle_ctx;         // ... its argument
 int *g_idle_img;         // ... the image that registered it
@@ -1322,6 +1330,20 @@ int idle_run () {
   return best;
 }
 
+// The lent nap, run as the image that lent it; none lent, no wait.
+int nap_run (int ms) {
+  int oldimg, oldgen;
+  if (!g_nap_fn) return 0;
+  oldimg = g_cur_img;
+  oldgen = gen_get();
+  g_cur_img = g_nap_img;
+  gen_set(g_nap_gen);
+  invoke1((int *)g_nap_fn, ms);
+  g_cur_img = oldimg;
+  gen_set(oldgen);
+  return 0;
+}
+
 // The console's bytes, as read(0, buf, n) gives them; with hooks waiting,
 // the nonblocking console, the hooks run while no line has come.
 int con_read (char *buf, int n) {
@@ -1334,7 +1356,7 @@ int con_read (char *buf, int n) {
       if (k == 0 - 1) {
         ms = idle_run();
         if (ms < 0 || ms > IDLE_NAP) ms = IDLE_NAP;   // the keys: seen within IDLE_NAP
-        if (ms > 0) __c4_usleep(ms * 1000);
+        if (ms > 0) nap_run(ms);
       }
     }
     return k;
@@ -1812,6 +1834,13 @@ int dos_api_idleadd (int fn, int ctx) {
   return 0;
 }
 int dos_api_idle () { return idle_run(); }
+int dos_api_napset (int fn) {
+  if (!fn) return 0 - 1;
+  g_nap_fn = fn;
+  g_nap_img = g_cur_img;
+  g_nap_gen = img_gen_of(g_cur_img);
+  return 0;
+}
 int dos_api_unloadadd (int fn) {
   int i;
   if (!fn) return 0 - 1;
@@ -1860,6 +1889,7 @@ int reg_drop (int h) {
     if (g_unl_fn[i] && g_unl_img[i] == h) g_unl_fn[i] = 0;
     ++i;
   }
+  if (g_nap_fn && g_nap_img == h) g_nap_fn = 0;
   return 0;
 }
 
@@ -3665,6 +3695,7 @@ int main (int argc, char **argv) {
   g_api[40] = (int)&dos_api_unloadadd;
   g_api[41] = VER_MAJOR;                       // data: C4DOS's version, 1.1
   g_api[42] = VER_MINOR;
+  g_api[43] = (int)&dos_api_napset;
   g_sink_w = 0;
   g_sink_r = 0;
   g_sink_ctx = 0;

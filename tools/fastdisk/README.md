@@ -34,6 +34,7 @@ hd0 (the ext2 image with dbench on it) at /mnt/a and use hd1 (a blank disk) raw.
 | `vbalp.py BUS LOG STEPS` | VirtualBox | Alpine, BUS ide/sata/nvme/virtio/lsi |
 | `vmfd.py WORD LOG STEPS` | VMware Workstation (Icarus) | a VM of its own, IDE, COM1 TCP 2326 |
 | `vmalp.py BUS LOG STEPS` | VMware | Alpine, BUS ide/sata/nvme/pvscsi |
+| `hvfd.py WORD LOG STEPS` | Hyper-V Gen 1 (Cyron) | a throwaway VM of its own ("c4fastdisk"), 1 GB, IDE, COM1 a named pipe; removed afterwards |
 | `summ.py LOG...` | any | a log's tests as a table: KB/s, disk commands, busy cycles |
 
 - On helios run them through `~/bin/c4-lock`, with `< /dev/null`.

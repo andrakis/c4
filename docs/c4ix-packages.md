@@ -144,7 +144,9 @@ tree, which holds the sources and /build):
 - no package takes `/home`, `/root`, `/etc/desktop.apps` (each package's
   lines are added and taken out by pkg), `/usr/share/pkgs` (the disk's own
   repository, below), sbk's files and Tyrian 2.1's data. They are listed in
-  `.c4pc/pkgs/NOT-PACKAGED.ix32` and `.ix64`.
+  `.c4pc/pkgs/NOT-PACKAGED.ix32` and `.ix64`; `/usr/share/pkgs/` as the
+  directory alone, since what it holds is made from these packages and its
+  names change with each build of them.
 
 **What a boot leaves out** (the minimal root archive, 2026-12-18;
 docs/c4ix-design.md). The root archive every boot unpacks holds only what

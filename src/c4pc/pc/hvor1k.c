@@ -50,6 +50,7 @@ extern void or1k_peer_net_reset(void);
 extern void or1k_peer_net_poll(void);
 extern void or1k_peer_net_tx(char *f, int len);
 extern void or1k_eth_rx(char *f, int len);
+extern int or1k_eth_rx_ready(void);
 extern void or1k_eth_poll(void);
 extern int32_t or1k_e_MAC_ADDR0, or1k_e_MAC_ADDR1;
 extern int or1k_eth_mac[6];
@@ -183,10 +184,11 @@ void or1k_net_tx(char *f, int len) {
   if (cfg.net) net_port_send(cfg.net, (const u8 *)f, (u32)len);
   else or1k_peer_net_tx(f, len);
 }
-/* between batches: what the switch has for it (a few frames a batch), and the IRQ line */
+/* between batches: what the switch has for it (a few frames a batch, while
+ * its ring has room: the rest wait in the port's queue), and the IRQ line */
 void or1k_net_poll(void) {
   if (!cfg.net) { or1k_peer_net_poll(); return; }
-  for (int k = 0; k < 4 && net_port_waiting(cfg.net); k++) {
+  for (int k = 0; k < 4 && net_port_waiting(cfg.net) && or1k_eth_rx_ready(); k++) {
     u32 n = net_port_recv(cfg.net, rxf, sizeof rxf);
     if (n) or1k_eth_rx((char *)rxf, (int)n);
   }

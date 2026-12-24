@@ -27,6 +27,11 @@ void eth_write32(int addr, int val);
 // to advance (see net.h).
 void eth_rx(char *frame, int len);
 
+// 1 when eth_rx would land a frame now (receiving, the next RX descriptor
+// empty): a backend with a queue of its own keeps the frame until then,
+// rather than lose it (eth_rx drops one with no empty descriptor, BUSY).
+int eth_rx_ready();
+
 // Reconcile the IRQ line from (INT_MASK & INT_SOURCE). Called from the
 // main loop (net_poll), which is the sanctioned place to raise/clear
 // interrupts -- the same place con_poll/cpu_tick_check do. The device

@@ -188,7 +188,8 @@ b4 () {
       "send:vm send l1 busybox ping -c 2 10.4.0.1\\n" "expect:vm1 l1: 2 packets transmitted" \
       "send:httpd -d /\\n" "expect:serving / on TCP port 80" "sleep:1" \
       "send:vm send l1 busybox wget -O - http://10.4.0.1/bin/\\n" "expect:vm1 l1: </ul>" "sleep:1" \
-      "send:vm send l1 busybox wget -O /tmp/sh http://10.4.0.1/bin/sh\\n" "sleep:4" "send:vm send l1 ls -l /tmp/sh\\n" "expect:vm1 l1: -rw" \
+      "send:vm send l1 \"busybox wget -q -O /tmp/sh http://10.4.0.1/bin/sh && echo wget-done\"\\n" "expect:vm1 l1: wget-done" \
+      "send:vm send l1 ls -l /tmp/sh\\n" "expect:vm1 l1: -rw" \
       "send:ls -l /bin/sh\\n" "sleep:1" "send:vm info l1\\n" "expect:netip" \
       "send:vm stop l1\\n" "expect:vm1 l1 halted"
     local st=$?

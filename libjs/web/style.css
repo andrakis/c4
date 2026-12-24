@@ -206,10 +206,23 @@ body.dropping #panes { outline: 2px dashed var(--cyan); outline-offset: -6px; }
    display: run control, the source with a line's click a breakpoint, the
    stop's backtrace, registers, CPUs and tasks, breakpoints, memory, and
    gdb's commands in a box */
-#debug-pane[hidden] { display: none; }
-body.debugging #panes { flex-wrap: wrap; overflow-y: auto; row-gap: 8px; }
-body.debugging #term-pane, body.debugging #display-pane, body.debugging #splitter { height: 46vh; }
-#debug-pane { flex: 1 1 100%; height: 60vh; min-height: 360px; }
+#debug-pane[hidden], #dbg-splitter[hidden] { display: none; }
+/* debugging, a grid: the terminal, its splitter and the display on top,
+   the divider (dragged: its height kept, app.js), the debugger below */
+body.debugging #panes {
+  display: grid; grid-template-columns: var(--term-w, 680px) 10px minmax(200px, 1fr);
+  grid-template-rows: minmax(100px, 1fr) 10px var(--dbg-h, 45%);
+}
+body.debugging #term-pane { grid-column: 1; grid-row: 1; min-height: 0; }
+body.debugging #splitter { grid-column: 2; grid-row: 1; }
+body.debugging #display-pane { grid-column: 3; grid-row: 1; min-height: 0; }
+#dbg-splitter { grid-column: 1 / -1; grid-row: 2; cursor: row-resize; position: relative; touch-action: none; }
+#dbg-splitter::after {
+  content: ''; position: absolute; left: 0; right: 0; top: 4px; height: 2px;
+  background: var(--edge); border-radius: 1px;
+}
+#dbg-splitter:hover::after, #dbg-splitter.dragging::after { background: var(--pink); }
+#debug-pane { grid-column: 1 / -1; grid-row: 3; min-height: 0; }
 .dbg-bar { display: flex; gap: 6px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--edge); flex-wrap: wrap; }
 .dbg-bar button:disabled { opacity: .45; cursor: default; }
 #dbg-where { margin-left: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

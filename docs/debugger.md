@@ -146,7 +146,9 @@ COM2 can be a TCP port, which c4dbg attaches to as to c4pc-host's:
 ### The page
 
 `?debug` on the page (`libjs/web/`; Configuration, Debugger) puts the
-debugger's panel below the terminal and the display; `?debug=wait` boots
+debugger's panel below the terminal and the display, under a divider
+that is dragged to share the height (kept for the next visit,
+double-click to reset); `?debug=wait` boots
 the machine stopped before its first instruction. The server runs in the
 page's worker (worker.js), its wire the page's messages; the panel
 (`libjs/web/debug.js`) is the client, on the same library as c4dbg.

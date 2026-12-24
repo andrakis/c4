@@ -1144,7 +1144,7 @@ static int net_up() {
     t = 0;
     while (1) {
         if (ksys(SYS_NETCTL, 0, (int)v, NI_WORDS) < NI_WORDS || !v[NI_UP]) {
-            ustrcpy(net_why, "this PC has no network card C4IX knows (c4pc's: an Intel e1000, or the hypervisor's)");
+            ustrcpy(net_why, "this PC has no network card C4IX knows (c4pc's: an Intel e1000 or a DEC 21140/21143, or the hypervisor's)");
             return 0;
         }
         net_card = 1;

@@ -122,7 +122,7 @@ int main(void) {
   card_tx(1 << 30);
   CHECK(tx_seen == sent && !tx_bad, "a card late by turns: %u frames tried, %u taken, %u sent, in order and whole (%u bad)",
         tries, sent, tx_seen, tx_bad);
-  CHECK(e1000_counts[E1000_TXFULL] == tries - sent, "... the rest counted dropped (%llu)", e1000_counts[E1000_TXFULL]);
+  CHECK(e1000_counts[CARD_TXFULL] == tries - sent, "... the rest counted dropped (%llu)", e1000_counts[CARD_TXFULL]);
   CHECK(REG(TDH) == REG(TDT), "... and the card has nothing left (TDH %u, TDT %u)", REG(TDH), REG(TDT));
 
   /* receiving faster than the polls take */
@@ -135,15 +135,15 @@ int main(void) {
   while (e1000_poll(take)) ;
   CHECK(got + lost == rx_seq && !got_bad && !got_order, "a flood: %u frames, %u taken, %u lost at the card (no buffer), each taken whole (%u bad) and in order (%u not)",
         rx_seq, got, lost, got_bad, got_order);
-  CHECK(e1000_counts[E1000_RX] == got && e1000_counts[E1000_RXFULL] > 0, "... counted: rx %llu, a full ring found %llu times",
-        e1000_counts[E1000_RX], e1000_counts[E1000_RXFULL]);
+  CHECK(e1000_counts[CARD_RX] == got && e1000_counts[CARD_RXFULL] > 0, "... counted: rx %llu, a full ring found %llu times",
+        e1000_counts[CARD_RX], e1000_counts[CARD_RXFULL]);
   CHECK(REG(RDT) == (rx_next + NRX - 1) % NRX && REG(RDH) == rx_next, "... the card has every slot but one (RDH %u, RDT %u, next %u)", REG(RDH), REG(RDT), rx_next);
   u32 g0 = got, l0 = lost;
   for (int k = 0; k < 2 * NRX; k++) { card_rx(100); if (k % 7 == 0) e1000_poll(take); }
   while (e1000_poll(take)) ;
   CHECK(got == g0 + 2 * NRX && lost == l0, "... and after it, every frame taken (%u of %d)", got - g0, 2 * NRX);
   for (int k = 0; k < 10; k++) { now += 100; e1000_watch(now); }
-  CHECK(!e1000_counts[E1000_RESETS], "... with no reset (%llu)", e1000_counts[E1000_RESETS]);
+  CHECK(!e1000_counts[CARD_RESETS], "... with no reset (%llu)", e1000_counts[CARD_RESETS]);
 
   /* a receive ring the driver no longer follows: the card at another slot */
   fresh();
@@ -152,8 +152,8 @@ int main(void) {
   REG(RDH) = (REG(RDH) + 3) % NRX;                            /* three slots on, unwritten */
   for (int k = 0; k < NRX; k++) card_rx(100);                 /* the ring full: the card stops */
   int polls = 0; u32 g1 = got; i64 t0 = now;
-  while (!e1000_counts[E1000_RESETS] && now - t0 < 5000) { e1000_poll(take); polls++; card_rx(100); now += 10; e1000_watch(now); }
-  CHECK(e1000_counts[E1000_RXSTUCK] == 1 && e1000_counts[E1000_RESETS] == 1 && now - t0 <= 400,
+  while (!e1000_counts[CARD_RESETS] && now - t0 < 5000) { e1000_poll(take); polls++; card_rx(100); now += 10; e1000_watch(now); }
+  CHECK(e1000_counts[CARD_RXSTUCK] == 1 && e1000_counts[CARD_RESETS] == 1 && now - t0 <= 400,
         "a receive ring out of step (the card %u slots on): found stopped and the card reset in %lld ms", 3, (long long)(now - t0));
   CHECK(!strcmp(e1000_reason, "the receive ring stopped (the card wrote slots the driver did not see)"), "... e1000_reason says so");
   CHECK(REG(RDH) == 0 && REG(RDT) == NRX - 1 && rx_next == 0 && (REG(RCTL) & RCTL_EN), "... the ring made anew (RDH %u, RDT %u)", REG(RDH), REG(RDT));
@@ -171,10 +171,10 @@ int main(void) {
   for (int k = 0; k < 20; k++) send_one();
   card_tx(5);
   t0 = now;
-  while (!e1000_counts[E1000_RESETS] && now - t0 < 5000) { now += 100; e1000_watch(now); }
-  CHECK(e1000_counts[E1000_TXSTUCK] == 1 && now - t0 >= 900 && now - t0 <= 1500,
+  while (!e1000_counts[CARD_RESETS] && now - t0 < 5000) { now += 100; e1000_watch(now); }
+  CHECK(e1000_counts[CARD_TXSTUCK] == 1 && now - t0 >= 900 && now - t0 <= 1500,
         "a card that stopped sending (15 frames waiting): reset after %lld ms", (long long)(now - t0));
-  CHECK(e1000_counts[E1000_TXFULL] == 15, "... the frames lost counted (%llu)", e1000_counts[E1000_TXFULL]);
+  CHECK(e1000_counts[CARD_TXFULL] == 15, "... the frames lost counted (%llu)", e1000_counts[CARD_TXFULL]);
   u32 s0 = tx_seen; tx_expect = sent;
   took = 0;
   for (int k = 0; k < 5; k++) took += send_one();
@@ -184,7 +184,7 @@ int main(void) {
   REG(STATUS) = 0;
   for (int k = 0; k < 5; k++) send_one();
   for (int k = 0; k < 30; k++) { now += 100; e1000_watch(now); }
-  CHECK(e1000_counts[E1000_RESETS] == 1, "... with the link down, frames waiting are not a stopped ring (%llu resets)", e1000_counts[E1000_RESETS]);
+  CHECK(e1000_counts[CARD_RESETS] == 1, "... with the link down, frames waiting are not a stopped ring (%llu resets)", e1000_counts[CARD_RESETS]);
 
   /* the counts, C_NETINFO's line */
   char line[600];

@@ -38,7 +38,8 @@ Built twice on Debian 13 (penguin), vmlinux.bin's sha256 was
 
 It boots on c4or1k to the shell in 2.6 s (natively, 64-bit host). It passes
 every step of test-c4pc-or1k (b1-b7). Its filesystems are jor1k's earlier
-kernel's, less FUSE, which this config does not build.
+kernel's, less FUSE, which this config does not build. Adding FUSE is a later
+change to CONFIG_LINUX; until then the config is the recipe's, unchanged.
 
 Its device tree is built in (`OPENRISC_BUILTIN_DTB="or1ksim"`):
 - RAM is `0x01F00000`. c4or1k's boot.c patches that cell to the machine's
@@ -57,10 +58,12 @@ make or1k-kernel        # the same, into .c4pc/or1kkernel (OR1K_LINUX_TAR, OR1K_
 The build takes about 4 minutes on 3 processors, and its tree needs about
 1.7 GB.
 
-To use the result:
-- `make or1k-set C4OR1K_KERNEL=.c4pc/or1kkernel/vmlinux.bin` puts it in the
-  guests' file set, in place of jor1k's kernel.
-- `make test-c4pc-or1k C4OR1K_KERNEL=...` tests with it.
+It is the guests' kernel: `make or1k-set` (and so the ISO) takes
+`.c4pc/or1kkernel/vmlinux.bin`, and stops if it is not there, rather than
+fall back to jor1k's prebuilt kernel, which nothing we publish carries.
+- `C4OR1K_KERNEL=jor1k` uses jor1k's kernel instead, for tests only
+  (`make test-c4pc-or1k C4OR1K_KERNEL=jor1k`).
+- `C4OR1K_KERNEL=FILE` uses another vmlinux.bin.
 
 ## Licence
 

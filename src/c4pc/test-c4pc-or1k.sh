@@ -27,8 +27,9 @@
 # Each step drives the serial line with or1k-expect.py: it waits for the
 # shell's prompt, types a command at each one, and says when the first came.
 #   QEMU=path    qemu-system-x86_64 (default: on PATH, or ~/opt/pctools/bin)
-#   VMLINUX=...  b1's kernel (the Makefile's: ../jorconsole/jor1k-sysroot/or1k/vmlinux.bin,
-#                or its C4OR1K_KERNEL); b2-b7's is the or1k set's. uname -a must
+#   VMLINUX=...  b1's kernel (the Makefile's: its C4OR1K_KERNEL, by default ours,
+#                .c4pc/or1kkernel/vmlinux.bin; with C4OR1K_KERNEL=jor1k,
+#                ../jorconsole/jor1k-sysroot/or1k/vmlinux.bin); b2-b7's is the or1k set's. uname -a must
 #                say the version each kernel's own banner gives
 set -u
 . src/c4pc/skip.sh
@@ -38,10 +39,10 @@ fail=0
 ok () { echo "  ok    $*"; }
 bad () { echo "  FAIL  $*"; fail=1; }
 Q=${QEMU:-$(command -v qemu-system-x86_64 || echo ~/opt/pctools/bin/qemu-system-x86_64)}
-VMLINUX=${VMLINUX:-../jorconsole/jor1k-sysroot/or1k/vmlinux.bin}
+VMLINUX=${VMLINUX:-.c4pc/or1kkernel/vmlinux.bin}
 IDX=src/c4or1k/images/bootfs.idx BLOB=src/c4or1k/images/bootfs.blob
 [ -x "$Q" ] && [ -w /dev/kvm ] || skip_all "Linux on OpenRISC in QEMU (no qemu-system-x86_64 with KVM)"
-[ -f "$VMLINUX" ] && [ -f $IDX ] || skip_all "Linux on OpenRISC (no $VMLINUX: ~/git/jorconsole)"
+[ -f "$VMLINUX" ] && [ -f $IDX ] || skip_all "Linux on OpenRISC (no $VMLINUX: make or1k-kernel)"
 STEPS=${*:-b1 b2 b3 b4 b5 b6 b7}
 # a kernel's release, from its "Linux version R (...)" banner (FILE, or stdin)
 kver () { strings -a "$@" | sed -n 's/^Linux version \([^ ]*\) .*/\1/p' | head -1; }

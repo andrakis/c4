@@ -4330,15 +4330,17 @@ $(C4OR1K_SET)/full.blob: $(C4OR1K_SRC)/tools/mkbootfs.js $(C4OR1K_ETC) $(C4PC_SR
 	@! strings $(C4OR1K_SET)/full.idx | grep -q -x -e frontier -e monkey || { echo "$@: frontier or monkey in the set"; exit 1; }
 	mv $(C4OR1K_SET)/full.blob.new $@
 	@du -sk $(C4OR1K_SET) | awk '{ printf "or1k-set: %d MB on the disc\n", $$1 / 1024 }'
-# The set's kernel: jor1k's (the sysroot's vmlinux.bin.bz2), or with
-# C4OR1K_KERNEL=FILE a vmlinux.bin of our own, such as or1k-kernel's
-# (src/c4pc/or1k/kernel). .c4pc/or1k-kernel.txt names the one in the set, so
-# a change of choice remakes it
-C4OR1K_KERNEL ?=
-C4OR1K_KERNEL_SRC = $(or $(C4OR1K_KERNEL),$(C4OR1K_SYSROOT)/or1k/vmlinux.bin.bz2)
+# The set's kernel: ours, or1k-kernel's Linux 5.8 (src/c4pc/or1k/kernel), which
+# must be built first: without it the set, and so the ISO, is not made. Nothing
+# we publish carries jor1k's kernel; C4OR1K_KERNEL=jor1k (the sysroot's
+# vmlinux.bin.bz2) is for tests only, and C4OR1K_KERNEL=FILE takes another
+# vmlinux.bin. .c4pc/or1k-kernel.txt names the one in the set, so a change of
+# choice remakes it
+C4OR1K_KERNEL ?= .c4pc/or1kkernel/vmlinux.bin
+C4OR1K_KERNEL_SRC = $(if $(filter jor1k,$(C4OR1K_KERNEL)),$(C4OR1K_SYSROOT)/or1k/vmlinux.bin.bz2,$(C4OR1K_KERNEL))
 $(shell mkdir -p .c4pc; [ "$$(cat .c4pc/or1k-kernel.txt 2>/dev/null)" = "$(C4OR1K_KERNEL_SRC)" ] || echo "$(C4OR1K_KERNEL_SRC)" > .c4pc/or1k-kernel.txt)
 $(C4OR1K_SET)/vmlinux.gz: $(C4OR1K_SET)/full.blob .c4pc/or1k-kernel.txt $(wildcard $(C4OR1K_KERNEL_SRC))
-	@test -f $(C4OR1K_KERNEL_SRC) || { echo "$@: no $(C4OR1K_KERNEL_SRC)"; exit 1; }
+	@test -f $(C4OR1K_KERNEL_SRC) || { echo "$@: no $(C4OR1K_KERNEL_SRC): make or1k-kernel first (src/c4pc/or1k/kernel/README.md)"; exit 1; }
 	case $(C4OR1K_KERNEL_SRC) in *.bz2) bunzip2 -c $(C4OR1K_KERNEL_SRC) ;; *) cat $(C4OR1K_KERNEL_SRC) ;; esac | gzip -9n > $@.new
 	mv $@.new $@
 	@echo "or1k-set: its kernel is $(C4OR1K_KERNEL_SRC)"
@@ -4444,7 +4446,7 @@ PHONY += test-c4pc-net
 # Linux on OpenRISC 1000 as c4pc's guest (plan B, pc/hvor1k.c): in QEMU
 # with KVM, the plan's milestones (OR1K_STEPS: b1 ...; all by default)
 test-c4pc-or1k: c4pc.elf c4pc64.elf src/c4or1k/images/bootfs.idx src/c4or1k/images/bootfs.blob .c4pc/disk.tar .c4pc/kernel/c4ix32.c4r or1k-set
-	VMLINUX=$(or $(C4OR1K_KERNEL),$(VMLINUX)) bash $(C4PC_SRC)/test-c4pc-or1k.sh $(OR1K_STEPS)
+	VMLINUX=$(if $(filter jor1k,$(C4OR1K_KERNEL)),$(VMLINUX),$(C4OR1K_KERNEL)) bash $(C4PC_SRC)/test-c4pc-or1k.sh $(OR1K_STEPS)
 PHONY += test-c4pc-or1k
 # Dropbear on C4IX (docs/c4ix-ssh.md, S0): tools/db-build.sh's dropbearmulti,
 # dbkat and dbbench at 32 and 64 bits; dbkat's known answers and an ed25519

@@ -306,8 +306,9 @@ change kept.
 ## Linux on OpenRISC 1000
 
 `vm create NAME 64 0 linux-openrisc1000` makes a machine that runs Linux
-4.1 on an OpenRISC 1000: jor1k's kernel and files (as the page's
-`?system=linux-openrisc1000` boots them), on c4or1k (`src/c4or1k`, a C
+5.8 on an OpenRISC 1000: our build of jor1k's kernel (mainline 5.8 by
+jor1k's 2020 recipe, `src/c4pc/or1k/kernel`; `make or1k-kernel`) and
+jor1k's files (as the page's `?system=linux-openrisc1000` boots them), on c4or1k (`src/c4or1k`, a C
 port of jor1k's emulator), which is compiled into c4pc.elf and c4pc64.elf
 (`pc/hvor1k.c`; plan B, 2026-12-09 to 12-24). It is not a c4m: hv.c's
 guests have a kind, and a Linux one has no machine of its own.

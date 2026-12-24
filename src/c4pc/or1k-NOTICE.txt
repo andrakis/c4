@@ -10,7 +10,7 @@ sources (https://github.com/andrakis/c4, src/c4or1k and src/c4pc/pc/hvor1k.c).
 What is here
 ------------
 
-  vmlinux.gz            Linux 4.1.0-rc6 for OpenRISC 1000 (gzip)
+  vmlinux.gz            Linux 5.8 for OpenRISC 1000 (gzip)
   base.idx, base.blob   the base files: busybox and /etc
   full.idx, full.blob   the full root filesystem: the base files, then
                         bash, gcc, binutils, perl, python, ruby, git, vim,
@@ -29,11 +29,13 @@ Licences
 --------
 
 - jor1k-sysroot's layout and scripts: MIT, (c) 2014 Sebastian Macke.
-- The Linux kernel: GNU GPL version 2. It is the binary jor1k-sysroot
-  ships, built from Sebastian Macke's OpenRISC Linux tree
-  (4.1.0-rc6-00213-gcb3a9bd-dirty). The upstream sources are at
-  https://github.com/openrisc/linux and in jor1k's own repositories;
-  "-dirty" means that build had local changes which we cannot name.
+- The Linux kernel: GNU GPL version 2. It is mainline Linux 5.8
+  (kernel.org's linux-5.8.tar.xz, sha256 e7f75186aa0642114af8f19d99559937300ca27acaf7451b36d4f9b0f85cf1f5),
+  configured and patched by jor1k's own 2020 recipe: its config, device
+  tree, OpenCores keyboard driver and four patches, unchanged. c4's
+  src/c4pc/or1k/kernel has those files and build.sh, which builds it
+  with the or1k-linux-musl gcc 4.9.1 toolchain; two builds give the same
+  bytes. Its sources are in https://github.com/andrakis/c4-or1k-sources.
 - The userland, built for or1k-linux-musl, is under its projects' own
   licences, much of it the GNU GPL or LGPL: busybox, bash, gcc and
   binutils, perl, python, ruby, git, vim, X.Org, SDL, mplayer and others.
@@ -52,6 +54,6 @@ For three years from the date this disc was made, anyone who asks may
 have, for no more than the cost of making and sending a copy, the
 complete corresponding source code of the GPL- and LGPL-licensed
 programs in this directory, as far as we hold it: the upstream releases
-of the versions installed, and for the kernel the nearest source we can
-find (the exact tree of a "-dirty" build is not in our hands). Ask by
+of the versions installed, and for the kernel the tarball and recipe
+named above. Ask by
 opening an issue at https://github.com/andrakis/c4/issues.

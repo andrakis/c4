@@ -897,8 +897,6 @@ static u8 *sbuf; static u32 sbuf_len;
 static void *screen_alloc(size_t n) { return calloc(1, n); }
 static void screen_free(void *p) { free(p); }
 static u32 screen_last_us, screen_max_us;
-static u32 th_t, th_alias, th_calls;   /* (for now) THUMB's text buffer: where, and how often it was a viewer's */
-static u32 sa_slot, sa_id, sa_px, sa_last, sa_diff, sa_n, sa_tiles, sa_flags, sa_text;   /* (for now) the last ask */
 static int guest_pixels(gui *g, int id, int x, int y, int w, int h, const u32 **px, int *pw, int *ph) {
   if (!ctl || g != ctl->gui || id <= 0 || id >= HV_MAX) return -1;
   vm *v = &vms[id];
@@ -1014,21 +1012,6 @@ static i32 info(int id, u32 addr, u32 len) {
     { u32 c = 0, t = 0; u64 by = 0;
       for (int k = 0; k < NVIEW; k++) { c += tviews[k].calls; t += tviews[k].tiles; by += tviews[k].bytes; }
       PUT("\nscreenpack "); NUM(c); PUT(" "); NUM(t); PUT(" "); NUM(by); PUT(" "); NUM(screen_last_us); PUT(" "); NUM(screen_max_us); }
-    /* (W4's check, for now) each viewer's kept screen and the text pixels' cache, as checksums */
-    for (int k = 0; k < NVIEW; k++) if (tviews[k].last) {
-      u32 sum = 0, np = (u32)tviews[k].w * (u32)tviews[k].h;
-      for (u32 i = 0; i < np; i++) sum = sum * 31 + (tviews[k].last[i] & 0xffffff);
-      PUT("\nscreenslot "); NUM((u32)k); PUT(" "); NUM((u32)tviews[k].id); PUT(" "); NUM((u32)tviews[k].w); PUT(" "); NUM((u32)tviews[k].h); PUT(" "); NUM(sum);
-      PUT(" "); NUM((u32)(size_t)tviews[k].last);
-    }
-    PUT("\nscreenthumb "); NUM(th_calls); PUT(" "); NUM(th_t); PUT(" "); NUM(th_alias);
-    PUT("\nscreenask "); NUM(sa_slot); PUT(" "); NUM(sa_id); PUT(" "); NUM(sa_text); PUT(" "); NUM(sa_px); PUT(" "); NUM(sa_last);
-    PUT(" "); NUM(sa_diff); PUT(" "); NUM(sa_n); PUT(" "); NUM(sa_tiles); PUT(" "); NUM(sa_flags);
-    if (tpix && tpix_id > 0) {
-      u32 sum = 0;
-      for (u32 i = 0; i < 640 * 400; i++) sum = sum * 31 + (tpix[i] & 0xffffff);
-      PUT("\nscreentext "); NUM((u32)tpix_id); PUT(" "); NUM(tpix_seq); PUT(" "); NUM(vms[tpix_id].tseq); PUT(" "); NUM(sum); PUT(" "); NUM((u32)(size_t)tpix);
-    }
   }
   if (id && v->last) { PUT("\nkept "); NUM((u32)v->last_w); PUT(" "); NUM((u32)v->last_h); }
   if (id && v->state == S_RUN) { PUT("\nscreen "); PUT(text_shown(v) ? "text" : "display"); }
@@ -1351,8 +1334,6 @@ static i32 command(machine *m, i32 c) {
         /* its text screen: drawn at 640 x 400, then scaled as gui_thumb scales */
         extern void screen_text_pixels(const u16 *cells, int cur, u32 *out);
         u32 *t = xmalloc((size_t)640 * 400 * 4);
-        th_t = (u32)(size_t)t; th_calls++;
-        for (int k = 0; k < NVIEW; k++) if (tviews[k].last == t) th_alias++;
         screen_text_pixels(vms[a[0]].vt.cells, vt_cursor(&vms[a[0]].vt), t);
         for (i32 y = 0; y < a[3]; y++) for (i32 x = 0; x < a[2]; x++)
           px[(u32)y * (u32)a[2] + (u32)x] = t[(u32)(y * 400 / a[3]) * 640 + (u32)(x * 640 / a[2])];
@@ -1479,16 +1460,15 @@ static i32 command(machine *m, i32 c) {
         sbuf_len = (sbuf = screen_alloc((size_t)a[3])) ? (u32)a[3] : 0;
         if (!sbuf) return -1;
       }
-      sa_slot = (u32)slot; sa_id = (u32)id; sa_px = (u32)(size_t)px; sa_last = (u32)(size_t)tv->last; sa_text = (u32)text;
-      sa_diff = 0;
-      if (tv->last && tv->id == id && tv->w == w && tv->h == h)
-        for (u32 i = 0; i < (u32)w * (u32)h; i++) if ((px[i] & 0xffffff) != tv->last[i]) sa_diff++;
       n = tiles_pack(tv, id, px, w, h, text, frame, sbuf, (u32)a[3], screen_alloc, screen_free);
-      sa_n = n; sa_tiles = n >= T_HEAD ? (u32)(sbuf[12] | sbuf[13] << 8) : 0; sa_flags = n >= T_HEAD ? sbuf[14] : 0;
       screen_last_us = (u32)(plat_now_us() - t0);
       if (screen_last_us > screen_max_us) screen_max_us = screen_last_us;
       if (!n) return -1;
-      return dev_dma_write(cm ? cm : ctl, (u32)a[2], sbuf, n) == n ? (i32)n : -1;
+      /* not written (a page of VM 0's not there yet: C4IX maps it and runs the
+       * command's store again): what was packed never reached the viewer, so it
+       * is forgotten, and the ask again sends the screen anew, not nothing */
+      if (dev_dma_write(cm ? cm : ctl, (u32)a[2], sbuf, n) != n) { screen_free(tv->last); tv->last = 0; tv->id = -1; return -1; }
+      return (i32)n;
     }
     /* `vm view NAME` (A1 1: the name at A0) asks Machines to show a
      * machine; Machines takes the ask (A1 0: into A0, A2 bytes at most;

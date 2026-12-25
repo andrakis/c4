@@ -424,6 +424,10 @@ static int screen_cmd(int id, int keep) {
     m = malloc(1 << 20);
     th = malloc(160 * 120 * sizeof(int));
     if (!m || !th) { fprintf(stderr, "%s: no memory\n", me); return 1; }
+    // their pages there before SCREEN writes into them (else C4IX maps them and the
+    // ask runs twice: hv.c then sends the screen anew)
+    memset(m, 0, 1 << 20);
+    memset(th, 0, 160 * 120 * sizeof(int));
     __c4ix_sys(K_IOPERM, 2, 0, 0);
     scr = 0; w = h = 0; asks = tiles = bytes = flags = 0;
     for (k = 0; k < 4; k++) kinds[k] = 0;
@@ -444,20 +448,10 @@ static int screen_cmd(int id, int keep) {
         if (!(m[14] & 1) || asks >= 1000) break;
     }
     if (keep) {
-        unsigned sum;
-        sum = 0;
-        if (hv(C_THUMB, id, (int)th, 160, 120) >= 0) for (k = 0; k < 160 * 120; k++) sum = (sum * 31 + (th[k] & 0xffffff)) & 0xffffffffu;
-        printf("%s: screen %d: thumbnail %08x\n", me, id, sum);
         if (tiles) printf("%s: screen %d since: %d tiles, x %d-%d, y %d-%d, %d bytes", me, id, tiles, box[0], box[2], box[1], box[3], bytes);
         else printf("%s: screen %d since: 0 tiles, %d bytes", me, id, bytes);
         printf(" (%dx%d%s, frame %u%s)\n", w, h, flags & 2 ? " text" : "", g32(m + 8), flags & 4 ? ", anew" : "");
         return 0;
-    }
-    {
-        unsigned sum;
-        sum = 0;
-        for (k = 0; k < w * h; k++) sum = (sum * 31 + (scr[k] & 0xffffff)) & 0xffffffffu;
-        printf("%s: screen %d: whole %08x\n", me, id, sum);
     }
     printf("%s: screen %d: %dx%d%s, frame %u: %d tiles (solid %d, palette %d, runs %d, raw %d), %d bytes in %d asks, %d ms%s\n",
            me, id, w, h, flags & 2 ? " (text)" : "", g32(m + 8), tiles, kinds[0], kinds[1], kinds[2], kinds[3], bytes, asks,
@@ -469,12 +463,6 @@ static int screen_cmd(int id, int keep) {
             for (x = 0; x < 160; x++)
                 if ((th[y * 160 + x] & 0xffffff) == (scr[(y * h / 120) * w + x * w / 160] & 0xffffff)) ++good;
         printf("%s: screen %d: the thumbnail and the tiles agree at %d of 19200 pixels\n", me, id, good);
-        {
-            unsigned sum;
-            sum = 0;
-            for (k = 0; k < 160 * 120; k++) sum = (sum * 31 + (th[k] & 0xffffff)) & 0xffffffffu;
-            printf("%s: screen %d: thumbnail %08x\n", me, id, sum);
-        }
     }
     n = hv(C_SCREEN, id, 3, (int)m, 1 << 20);
     printf("%s: screen %d again: %d tiles, %d bytes\n", me, id, n >= 16 ? (int)g16(m + 12) : -1, n);
@@ -726,7 +714,7 @@ static void root_line(int sp, char *l) {
         slot = (int)strtol(l + 2, &p, 10); vid = (int)strtol(p, &p, 10); a = (int)strtol(p, 0, 10);
         n = -1;
         if (slot >= 0 && slot < NVIEWERS && vid >= 0 && vid < 8) {
-            if (!r_screen) r_screen = malloc(RSCREEN);
+            if (!r_screen && (r_screen = malloc(RSCREEN))) memset(r_screen, 0, RSCREEN);   // its pages there (hv.c)
             if (r_screen) n = hv(C_SCREEN, vid, slot | (a ? 0x100 : 0), (int)(long)r_screen, RSCREEN);
         }
         if (n < 16 || n > RSCREEN) n = -1;

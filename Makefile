@@ -1943,7 +1943,7 @@ C4FC_GEN_SWEEP := hello puts reverse test_basic test_continue \
                   c4lc_m7fwd c4lc_m9 c4lc_m10 c4lc_linit c4lc_h16 c4lc_u8 \
                   c4lc_u32 c4lc_long c4lc_size c4lc_uint c4lc_wstr
 
-test-c4fc: c4th c4th.c4r $(C4M) c4sp c4mp c4 c4l.c $(C4RDUMP) test_basic.c4r
+test-c4fc: c4th c4th.c4r $(C4M) c4sp c4mp c4 c4l.c $(C4RDUMP) $(C4RLINK) test_basic.c4r
 	# -D, -U and -I spaced and joined (-DNAME, -UNAME, -IDIR) in c4lc and
 	# c4sc-host, the same image; then c4fc's -U, which must make it too
 	sh src/tests/c4lc-flags.sh

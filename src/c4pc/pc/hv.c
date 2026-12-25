@@ -1792,6 +1792,9 @@ static i32 command(machine *m, i32 c) {
         return (i32)n;
       }
       tcell_ok[slot] = 0;
+      double t_ask = plat_now_us();
+      int grown = 0;
+    look:
       if (id == 0) {
         if (!ctl->gui) return -1;
         px = gui_front(ctl->gui, &w, &h);
@@ -1805,19 +1808,34 @@ static i32 command(machine *m, i32 c) {
         frame = frame_count(g);
       }
       if (!px || w <= 0 || h <= 0) return -1;
-      double t0 = plat_now_us();
-      if (sbuf_len[slot] < (u32)a[3]) {
-        if (sbuf[slot]) screen_free(sbuf[slot]);
-        sbuf_len[slot] = (sbuf[slot] = screen_alloc((size_t)a[3])) ? (u32)a[3] : 0;
-        if (!sbuf[slot]) return -1;
-      }
-      /* the frame, copied while it is still the guest's to draw on */
       size_t need = (size_t)w * (size_t)h;
-      if (scopy_len[slot] < need) {
-        if (scopy[slot]) screen_free(scopy[slot]);
-        scopy_len[slot] = (scopy[slot] = screen_alloc(need * 4)) ? need : 0;
-        if (!scopy[slot]) return -1;
+      /* this viewer's buffers too small (its first ask, a bigger screen):
+       * made with the lock let go -- zeroing megabytes is milliseconds --
+       * then the frame looked at again, as it may have changed meanwhile */
+      if (sbuf_len[slot] < (u32)a[3] || scopy_len[slot] < need) {
+        if (grown) return -1;
+        grown = 1;
+        sbusy[slot] = 1;
+        int made = 1;
+        { int d = eng_lock_mark(); eng_lock_back(0);
+          if (sbuf_len[slot] < (u32)a[3]) {
+            if (sbuf[slot]) screen_free(sbuf[slot]);
+            sbuf_len[slot] = (sbuf[slot] = screen_alloc((size_t)a[3])) ? (u32)a[3] : 0;
+            if (!sbuf[slot]) made = 0;
+          }
+          if (made && scopy_len[slot] < need) {
+            if (scopy[slot]) screen_free(scopy[slot]);
+            scopy_len[slot] = (scopy[slot] = screen_alloc(need * 4)) ? need : 0;
+            if (!scopy[slot]) made = 0;
+          }
+          while (eng_lock_mark() < d) lk(1); }
+        sbusy[slot] = 0;
+        if (!made) return -1;
+        goto look;
       }
+      /* the frame, copied while it is still the guest's to draw on: all
+       * that is done under the lock */
+      double t0 = plat_now_us();
       memcpy(scopy[slot], px, need * 4);
       machine *dm = cm ? cm : ctl;             /* cm is the next command's once the lock is let go */
       sbusy[slot] = 1;
@@ -1829,7 +1847,7 @@ static i32 command(machine *m, i32 c) {
         n = tiles_pack(tv, id, scopy[slot], w, h, text, frame, sbuf[slot], (u32)a[3], screen_alloc, screen_free);
         while (eng_lock_mark() < d) lk(1); }
       sbusy[slot] = 0;
-      screen_last_us = (u32)(plat_now_us() - t0);
+      screen_last_us = (u32)(plat_now_us() - t_ask);
       if (screen_last_us > screen_max_us) screen_max_us = screen_last_us;
       screen_lock_sum_us += screen_lock_last_us; screen_sum_us += screen_last_us; screen_packed++;
       if (!n) return -1;

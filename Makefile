@@ -4827,7 +4827,7 @@ PHONY += test-c4ix-diskspeed
 # a disk's held-back writes (plan-fastdisk D4) on it after a power cut: 5 s
 # after them with the file still open, and at once after its close
 # (test-c4ix-writebehind.sh, which test-c4pc runs too)
-test-c4ix-writebehind: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar
+test-c4ix-writebehind: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar .c4pc/lib/libc4ix.c4s libc4ix.c4s
 	bash $(C4PC_SRC)/test-c4ix-writebehind.sh
 PHONY += test-c4ix-writebehind
 # a gzip archive whose tar is more than memory, listed in 32 MB at 32 bits

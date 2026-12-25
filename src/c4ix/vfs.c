@@ -3612,6 +3612,10 @@ void vfs_commit_file(struct file *f) {
 // and the runs that follow on from it (or land inside it) join it. A run
 // goes to the disk (wb_out) when it is full or a write lands elsewhere in
 // its file, when anything reads the file (vfs_pread, vfs_aread, vfs_fill),
+// asks for its holes or makes its blocks (SYS_FHOLE: vfs_hole_run,
+// SYS_FALLOC: vfs_falloc -- a block whose bytes wait is no hole, and the
+// hypervisor's bytes in a falloc'd one are not written over later), grows it
+// (vfs_grow64),
 // when the file is truncated, rewritten whole, unlinked or renamed over,
 // at its last writer's close, at sync, an unmount and the shutdown, and
 // within VFS_WB_MS of the first byte that waits (the user's 5 s,
@@ -3774,6 +3778,7 @@ int vfs_grow64(struct vnode *vn, c4off size) {
     if (!vn || vn->type != VN_RAMFILE || !vn->e2 || vn->mmaps || size < 0) return 0 - 1;
     sched_lock();
     if (!vn->lazy && e2_spill(vn) < 0) { sched_unlock(); return 0 - 1; }
+    if (wb_flush_vn(vn) < 0) { sched_unlock(); return 0 - 1; }     // what waits (write-behind) first
     r = 0;
     if (size > vn->e2size && (r = ext2_grow(vn->e2, vn->e2ino, size)) == 0) {
         old = vn->size;
@@ -3799,7 +3804,22 @@ int vfs_falloc(struct vnode *vn, int first, int n) {
     sched_lock();
     // not committed here: vm's helper syncs once the hypervisor has written
     // the blocks, so the disk has the data before the map that shows it
+    // what waits (write-behind), on the disk first: written later, it
+    // would go over what the hypervisor puts in the blocks made here
+    if (wb_flush_vn(vn) < 0) { sched_unlock(); return 0 - 1; }
     r = ext2_falloc(vn->e2, vn->e2ino, first, n);
+    sched_unlock();
+    return r;
+}
+// how many of VN's file blocks from LBN are a hole, MAX at most (SYS_FHOLE:
+// ext2_hole_run), what waits to be written (write-behind) on the disk
+// first: a block whose bytes wait is not a hole. -1 for no disk's file
+int vfs_hole_run(struct vnode *vn, int lbn, int max) {
+    int r;
+    if (!vn || !vn->e2) return 0 - 1;
+    sched_lock();
+    if (wb_flush_vn(vn) < 0) { sched_unlock(); return 0 - 1; }
+    r = ext2_hole_run(vn->e2, vn->e2ino, lbn, max);
     sched_unlock();
     return r;
 }

@@ -707,6 +707,7 @@ int          vfs_link(char *path, char *newpath);   // a second name for a RAM f
 int          vfs_truncate(struct vnode *vn, int len);  // a RAM file cut, or grown with zeros, to LEN
 int          vfs_grow64(struct vnode *vn, c4off size); // a disk's file grown to SIZE, a hole (SYS_FTRUNC64)
 int          vfs_falloc(struct vnode *vn, int first, int n);   // its blocks made, not written (SYS_FALLOC)
+int          vfs_hole_run(struct vnode *vn, int lbn, int max); // its holes, what waits written first (SYS_FHOLE)
 int          vfs_unlink(char *path);
 // symbolic links: PATH made a link to TARGET; the target of the link PATH
 // names; lstat; the path from "/" of what PATH names. -errno when they fail

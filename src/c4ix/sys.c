@@ -2444,7 +2444,7 @@ int sys_dispatch(int num, int *u) {
     // a disk's file's hole, how many blocks long from a block (c4ix.h; root's)
     case SYS_FHOLE:
         if (!t || !(f = fd_get(t, args[0])) || !f->vn->e2) return -1;
-        return ext2_hole_run(f->vn->e2, f->vn->e2ino, args[1], args[2]);
+        return vfs_hole_run(f->vn, args[1], args[2]);
     // a shutdown held back by this task (c4ix.h; root's), and is one under way
     case SYS_HALTHOLD:
         if (!t) return -1;

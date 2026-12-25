@@ -16,6 +16,10 @@
 #          puts it on the disk; the 64 KB after are held back. A read of
 #          m's end by m, at once, gets the new bytes, not the disk's old
 #          ones (the runs are the inode's, not the vnode's). No cut.
+#   hole   4 KB written into a hole of a disk's file and held back, the
+#          file still open: SYS_FHOLE says the block is there, not a
+#          hole, and SYS_FALLOC of it and the next finds both (wbhole,
+#          built here at both words; plan-2gb A5's calls). No cut.
 #
 # For idle and close the copy is read back from the disk image (debugfs)
 # and its crc32 is the original's. Run by test-c4pc.sh, or alone (make test-c4ix-writebehind).
@@ -33,6 +37,16 @@ if ! command -v mke2fs > /dev/null || ! command -v debugfs > /dev/null; then
   exit 0
 fi
 rm -rf $W && mkdir -p $W/src
+# the hole case's probe, at both words (as test-c4ix-e2bound builds lfsprobe)
+./c4sc-host32 -c 400000 compile -O -c -I src/c4ix/include src/c4ix/tests/wbhole.c $W/h32.c4o > /dev/null &&
+  ./c4rlink32 $W/h32.c4o -l .c4pc/lib/libc4ix.c4s -o $W/src/h32.c4r > /dev/null ||
+  { echo "  FAIL  wbhole did not build at 32 bits"; exit 1; }
+./c4sc-host -c 400000 compile -O -c -I src/c4ix/include src/c4ix/tests/wbhole.c $W/h64.c4o > /dev/null &&
+  ./c4rlink $W/h64.c4o -l libc4ix.c4s -o $W/src/h64.c4r > /dev/null ||
+  { echo "  FAIL  wbhole did not build at 64 bits"; exit 1; }
+chmod 755 $W/src/h32.c4r $W/src/h64.c4r
+# a 4 MB file of holes only (mke2fs -d keeps them)
+truncate -s 4194304 $W/src/s
 echo "  ---   held-back writes on the disk after a power cut (5 s, a close)"
 seq -f "line %.0f of what busybox writes 4 KB at a time" 1 100000 | head -c 4194304 > $W/src/f
 # the writer that keeps its file open: its stdout, which hush holds and sleep inherits
@@ -61,7 +75,10 @@ cut () {   # cut BITS CASE: the session, the power cut, the file read back
   fi
   pid=$!
   exec 3> $W/in
-  if [ $c = link ]; then
+  if [ $c = hole ]; then
+    name= mark="== holed"
+    printf '%s\n' "mount hd0 /mnt/a" "/mnt/a/h$bits.c4r /mnt/a/s 512" "echo == holed" >&3
+  elif [ $c = link ]; then
     name= mark="== linked"
     printf '%s\n' "mount hd0 /mnt/a" "busybox-mmu hush /mnt/a/keepn.sh > /mnt/a/n &" \
       "busybox-mmu hush -c 'until busybox-mmu test -s /tmp/h; do busybox-mmu sleep 1; done'" "cat /tmp/h" "echo == linked" >&3
@@ -77,6 +94,15 @@ cut () {   # cut BITS CASE: the session, the power cut, the file read back
   exec 3>&-
   rm -f $W/in
   if ! grep -aq "^$mark" $o; then bad "$b the session never said '$mark'"; tail -5 $o; return; fi
+  if [ $c = hole ]; then
+    local hb=$(sed -n "1,/^$mark\$/p" $o | tr -d '\r' | grep -aE '^(before|after|falloc) ' | tr '\n' '|')
+    case "$hb" in
+      before\ 0\|*) bad "$b block 512 of /s was no hole at the boot ('$hb'): mke2fs filled it" ;;
+      before\ [0-9]*\|after\ 0\|falloc\ 2\|) ok "$b held-back bytes in a hole: SYS_FHOLE finds the block, SYS_FALLOC both ($hb)" ;;
+      *) bad "$b wbhole gave '$hb' (want before N|after 0|falloc 2|)" ;;
+    esac
+    rm -f $W/disk.img; return
+  fi
   if [ $c = link ]; then
     local lk=$(sed -n "1,/^$mark\$/p" $o | grep -aoF -e "$MEND" -e "$OEND" | tr '\n' '|')
     [ "$lk" = "$OEND|" ] && ok "$b m read while n's writer holds its bytes back: the new ones" ||
@@ -89,7 +115,7 @@ cut () {   # cut BITS CASE: the session, the power cut, the file read back
     bad "$b /$name after the cut: $( [ -f $W/$name ] && crc $W/$name || echo none), want $WANT"
   rm -f $W/disk.img $W/$name
 }
-for c in idle close link; do
+for c in idle close link hole; do
   if [ -f $IMAGES/c4ix32.c4r ]; then cut 32 $c; else echo "  skip  32-bit (no $IMAGES/c4ix32.c4r)"; fi
   if [ -x ./c4pc-host64w ] && [ -f $D64/c4ix.c4r ]; then cut 64 $c; else echo "  skip  64-bit (no c4pc-host64w or $D64)"; fi
 done

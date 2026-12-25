@@ -365,10 +365,9 @@ it, or only nginx's.
   the text form (W8): b's screen as cells (all 2000 at first, anew), `echo
   hvweb-text-ok` typed and found as a row of them, one character typed sent
   as one cell with the cursor moved; node applies the same messages with
-  `HV.textApply` to the same cells; and headless Chrome
-  (`test-hvweb-select.py`, Playwright's shell under `~/.cache/ms-playwright`
-  or `$CHROME`) gives them to `HV.TextView`, selects the row, and reads the
-  selection back as the line.
+  `HV.textApply` to the same cells, and gives them to `HV.TextView` in a small
+  DOM of its own (no browser): the row reads as the line, and one cell is the
+  cursor. Selecting and copying in a real browser is checked by hand.
   test-hvweb-host runs the view's checks that need no hypervisor.
 - `make test-hvweb-admin`: the API in QEMU (`src/c4pc/test-hvweb-admin.py`): a
   c4ix-text machine created, started, sent a line (seen on COM1 and in

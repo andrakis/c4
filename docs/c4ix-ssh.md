@@ -597,7 +597,7 @@ Nothing waits for it: the desktop's boot waits for `persist`, not for what the b
 | `/root/.ssh/authorized_keys` | root's keys, ed25519 | yes |
 | `/etc/shadow` | root's password (`passwd`) | yes |
 | `/var/log/dropbear` | the server's log: logins, bad passwords | no (`/var/log` never is) |
-| `/tmp/dropbear.pid` | the server's task id, which `sshd off` reads | no (`/tmp` never is) |
+| `/var/run/dropbear.pid` | the server's task id, which `sshd off` reads | no (`persist` never keeps `/var/run`) |
 
 ### Root's home and the files' modes
 
@@ -625,9 +625,13 @@ An RSA key is refused, and `sshd on` names one it finds there.
 
 ### Dropbear's changes
 
-- **`localoptions.h`:** `DROPBEAR_PIDFILE` is `/tmp/dropbear.pid`, not `/var/run`, because `persist`
-  keeps `/var/run` and a pid file from another boot would name another task. `DROPBEAR_C4IX_LOG` is
-  `/var/log/dropbear`.
+- **`localoptions.h`:** `DROPBEAR_PIDFILE` is `/var/run/dropbear.pid`, in a folder only root writes.
+  `persist` does not keep `/var/run`. A disk root's `/var` is kept, so a pid file there may be from
+  another boot: `sshd` stops a task only if it is a Dropbear of root's. Until 2026-12-25 the file was
+  `/tmp/dropbear.pid`; `sshd` still reads that name for one release, if the file is root's.
+  `DROPBEAR_C4IX_LOG` is `/var/log/dropbear`.
+- **Patch `0008-c4ix-pidfile`** (`svr-main.c`): makes `/var/run` if the boot has none, and writes
+  the pid file afresh with `O_EXCL|O_NOFOLLOW`.
 - **Patch `0004-c4ix-bglog`** (`svr-main.c`): in the background, `daemon()` makes standard error
   `/dev/null`, and C4IX's syslog writes to standard error, so the log went nowhere. The log goes to
   `DROPBEAR_C4IX_LOG` instead, as `-E` writes it (`[pid] date message`).

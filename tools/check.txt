@@ -231,6 +231,7 @@ test-c4pc-outside    full   needs=kvm,python,net with=ports
 test-c4pc-tulip      full   needs=kvm,python,net with=ports
 test-c4pc-tulip-rings full  gcc -m32 only: tulip.c's rings against a card played on Linux
 test-c4pc-tiles      full   gcc only: tiles.h's packing (SCREEN) against an unpacker played on Linux
+test-vmbus           full   gcc only: c4pc's Hyper-V guest side (W9) against a Hyper-V played on Linux
 test-c4pc-screen     full   needs=kvm,python  SCREEN in QEMU through hvweb screen, against THUMB
 test-hvweb-host      full   needs=python  hvweb built for Linux (gcc, -lcrypt) and driven over HTTP: seconds
 test-hvweb-auth      full   needs=kvm,python  hvweb's login and sessions in VM 0 under QEMU (a port of its own)

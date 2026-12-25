@@ -886,6 +886,7 @@ static struct vnode *vn_alloc(int type) {
     vn->refs = 0;
     vfs_ino = vfs_ino + 1;
     vn->ino = vfs_ino;
+    vn->ranext = 0 - 1;
     vfs_touch(vn);
     return vn;
 }
@@ -1023,6 +1024,7 @@ static void vn_unlazy(struct vnode *vn) {
     vfs_lazybytes = vfs_lazybytes - vn->size;
 }
 
+static int vfs_ra_free();
 static int vfs_short() {
     int used, size;
     if (!vfs_heapinfo) return 0;
@@ -1039,8 +1041,10 @@ static int vn_droppable(struct vnode *vn) {
 int vfs_reclaim(int want) {
     struct vnode *vn, *p;
     int freed;
-    freed = 0;
-    if (!vfs_ctail) return 0;
+    sched_lock();
+    freed = vfs_ra_free();
+    sched_unlock();
+    if (!vfs_ctail) return freed;
     sched_lock();
     vn = vfs_ctail;
     while (vn && freed < want) {
@@ -1056,6 +1060,7 @@ int vfs_trim_slow() {
     struct vnode *vn, *p;
     if (!vfs_short()) return 0;
     sched_lock();
+    vfs_ra_free();
     vn = vfs_ctail;
     while (vn && vfs_short()) {
         p = vn->cprev;
@@ -1618,6 +1623,119 @@ int vfs_fill(struct vnode *vn) {
     return 1;
 }
 
+// ---- read-ahead (plan-fastdisk D3) ----
+//
+// A disk's file not in RAM was read from the disk at each read(): busybox's
+// 4 KB reads of a 16 MB file, 4,096 disk commands. A read shorter than
+// VFS_RA that starts at the file's start, or where its last read ended,
+// now reads VFS_RA bytes from there at once into a window, and it and the
+// reads after it are served from that until they pass its end. The windows
+// are the machine's, VFS_NRA of them, the least recently used taken for a
+// new one: files read side by side, or one by two readers, keep a window
+// each. A window is known by its vnode and the vnode's number (ino: never
+// given again), so one whose vnode went is never another file's; it holds
+// while the file is still the disk's (lazy) and has not changed since it
+// was read (mtime, which every change moves: a write through to the disk,
+// a truncate, a file made the RAM's and written), and is dropped when it
+// has. It is the inode's too: whenever ext2 writes an inode's bytes
+// (ext2_pwrite, ext2_write: vfs_e2_wrote), every window of that inode
+// goes, whichever name it was read by. Two names of one file (a hard link)
+// listed from the disk are two vnodes (e2_dirlist), and a write by one
+// moves only its own mtime. Files and places under 2 GB (ints); none when memory is short
+// (vfs_short), and vfs_reclaim and vfs_trim_slow let them all go, but the
+// one being read into.
+enum { VFS_RA = 131072, VFS_NRA = 4 };
+static struct vnode *ra_vn[VFS_NRA];
+static struct e2fs *ra_fs[VFS_NRA];     // the inode's disk and number (ra_eino)
+static int ra_eino[VFS_NRA];
+static int ra_ino[VFS_NRA], ra_mt[VFS_NRA], ra_pos[VFS_NRA], ra_len[VFS_NRA], ra_use[VFS_NRA];
+static char *ra_buf[VFS_NRA];
+static int ra_clock, ra_filling = 0 - 1, ra_spoilt;   // ra_spoilt: the inode being read into was written meanwhile
+static void ra_drop(int i) {
+    if (ra_buf[i]) free(ra_buf[i]);
+    ra_buf[i] = 0;
+    ra_vn[i] = 0;
+}
+// inode INO of FS written (ext2.c, as it writes it): its windows dropped,
+// whatever name they were read by
+void vfs_e2_wrote(struct e2fs *fs, int ino) {
+    int i;
+    for (i = 0; i < VFS_NRA; i++) if (ra_buf[i] && ra_vn[i] && ra_fs[i] == fs && ra_eino[i] == ino) ra_drop(i);
+    if (ra_filling >= 0 && ra_fs[ra_filling] == fs && ra_eino[ra_filling] == ino) ra_spoilt = 1;
+}
+// every window let go but the one being read into: the bytes freed
+static int vfs_ra_free() {
+    int i, n;
+    n = 0;
+    for (i = 0; i < VFS_NRA; i++) if (ra_buf[i] && i != ra_filling) { ra_drop(i); n = n + VFS_RA; }
+    return n;
+}
+// what a window of VN has at P, up to N bytes, into BUF: the count, 0 none
+static int ra_take(struct vnode *vn, char *buf, int p, int n) {
+    int i, k;
+    for (i = 0; i < VFS_NRA; i++) {
+        if (!ra_buf[i] || ra_vn[i] != vn || ra_ino[i] != vn->ino || ra_fs[i] != vn->e2 || ra_eino[i] != vn->e2ino) continue;
+        if (ra_mt[i] != vn->mtime) { ra_drop(i); continue; }
+        if (p < ra_pos[i] || p >= ra_pos[i] + ra_len[i]) continue;
+        k = ra_pos[i] + ra_len[i] - p;
+        if (k > n) k = n;
+        memcpy(buf, ra_buf[i] + (p - ra_pos[i]), k);
+        ra_clock = ra_clock + 1;
+        ra_use[i] = ra_clock;
+        return k;
+    }
+    return 0;
+}
+// a window of VN read from P's 4 KB (to E, the file's end): 1 when it has P,
+// 0 when there is none (no memory, or the disk refused: read as before)
+static int ra_fill(struct vnode *vn, int p, int e) {
+    int i, w, p0, k, r;
+    if (vfs_short()) return 0;
+    w = 0;
+    for (i = 0; i < VFS_NRA; i++) {
+        if (!ra_buf[i]) { w = i; break; }
+        if (ra_use[i] < ra_use[w]) w = i;
+    }
+    ra_vn[w] = 0;
+    if (!ra_buf[w] && !(ra_buf[w] = vfs_malloc(VFS_RA))) return 0;
+    p0 = p - p % 4096;
+    k = e - p0 < VFS_RA ? e - p0 : VFS_RA;
+    // known by its inode and mtime before the read: a write while the disk
+    // reads (another task's, by either name) spoils it
+    ra_fs[w] = vn->e2;
+    ra_eino[w] = vn->e2ino;
+    ra_mt[w] = vn->mtime;
+    ra_spoilt = 0;
+    ra_filling = w;
+    r = ext2_read32(vn->e2, vn->e2ino, ra_buf[w], p0, k);
+    ra_filling = 0 - 1;
+    if (r <= p - p0 || ra_spoilt) { ra_drop(w); return 0; }
+    ra_vn[w] = vn;
+    ra_ino[w] = vn->ino;
+    ra_pos[w] = p0;
+    ra_len[w] = r;
+    ra_clock = ra_clock + 1;
+    ra_use[w] = ra_clock;
+    return 1;
+}
+// ext2_read32's N bytes of VN at P (inside the file, which ends at E), by
+// way of the windows: the count, or what ext2_read32 says went wrong
+static int vfs_raread(struct vnode *vn, char *buf, int p, int n, int e) {
+    int done, r;
+    done = 0;
+    while (done < n) {
+        r = ra_take(vn, buf + done, p + done, n - done);
+        if (r > 0) { done = done + r; vn->ranext = p + done; continue; }
+        if (n - done < VFS_RA && (p + done == 0 || p + done == vn->ranext) && ra_fill(vn, p + done, e)) continue;
+        r = ext2_read32(vn->e2, vn->e2ino, buf + done, p + done, n - done);
+        if (r < 0) return done ? done : r;
+        done = done + r;
+        break;
+    }
+    vn->ranext = p + done;
+    return done;
+}
+
 // LEN bytes of a RAM file from POS, into BUF: from RAM, or from the host
 // where it is still there and the host reads spans. Fewer at the end;
 // -1 when they cannot be had, and vfs_preaderr() why: ENOMEM or EIO.
@@ -1633,7 +1751,7 @@ int vfs_pread(struct vnode *vn, char *buf, c4off pos, int len) {
         p = C4OFF_LO(pos);
         e = C4OFF_LO(vn->e2size);
         n = p >= e ? 0 : e - p < len ? e - p : len;
-        if (n > 0) n = ext2_read32(vn->e2, vn->e2ino, buf, p, n);
+        if (n > 0) n = vfs_raread(vn, buf, p, n, e);
         if (n < 0) { if (n == 0 - VE_NOMEM) vfs_prerr = VE_NOMEM; n = 0 - 1; }
         sched_unlock();
         return n;

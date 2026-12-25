@@ -825,6 +825,8 @@ void isr(struct regs *r) {
   /* the other processors' wake-up IPI (ap.c), and the local APIC's spurious one */
   if (r->vec == 240) { extern void lapic_eoi(void); lapic_eoi(); return; }
   if (r->vec == 255) return;
+  /* Hyper-V's SINT2 (VMBus, pc/hyperv.c): auto-EOI, and its messages are polled */
+  if (r->vec == 241) return;
   u32 irq = (u32)r->vec - 32;
   if (irq == 0) { extern void ap_tick(void), pc_lock_sample(void); ticks++; pc_lock_sample(); ap_tick(); }
   else if (irq == 1) kbd_irq();
@@ -850,7 +852,7 @@ static void idt_set(int n, void (*f)(void)) {
 }
 
 #define STUBS(X) X(0) X(1) X(2) X(3) X(4) X(5) X(6) X(7) X(8) X(9) X(10) X(11) X(12) X(13) X(14) X(15) X(16) X(17) X(18) X(19) \
-  X(32) X(33) X(34) X(35) X(36) X(37) X(38) X(39) X(40) X(41) X(42) X(43) X(44) X(45) X(46) X(47) X(240) X(255)
+  X(32) X(33) X(34) X(35) X(36) X(37) X(38) X(39) X(40) X(41) X(42) X(43) X(44) X(45) X(46) X(47) X(240) X(241) X(255)
 #define DECL(n) void isr##n(void);
 STUBS(DECL)
 
@@ -1355,12 +1357,13 @@ void pc_main(u32 magic, struct mb_info *mb) {
     }
   }
   /* the PC's own network card (e1000.c; else tulip.c, Hyper-V's legacy
-   * one) behind the router (nat.c): the hypervisor's machines' way out
+   * one; else netvsc.c, Hyper-V's synthetic one over VMBus) behind the
+   * router (nat.c): the hypervisor's machines' way out
    * (docs/c4pc-network.md, N4) */
   if (hv && !no_nic) {
-    static const struct netcard *const cards[] = { &e1000_card, &tulip_card };
+    static const struct netcard *const cards[] = { &e1000_card, &tulip_card, &netvsc_card };
     const char *how = 0;
-    for (int k = 0; k < 2 && !how; k++) if ((how = cards[k]->init())) netcard = cards[k];
+    for (int k = 0; k < 3 && !how; k++) if ((how = cards[k]->init())) netcard = cards[k];
     if (how) {
       con_puts("c4pc: net: "); con_puts(how); con_puts("\n");
       hw_str("nic "); hw_str(how); hw_str("\n");
@@ -1384,7 +1387,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
       par_poll_fn = nic_poll;
     } else {
       con_puts("c4pc: no network card of its own: "); con_puts(*e1000_card.why);
-      con_puts("; "); con_puts(*tulip_card.why); con_puts("\n");
+      con_puts("; "); con_puts(*tulip_card.why); con_puts("; "); con_puts(*netvsc_card.why); con_puts("\n");
     }
   }
   /* the processors: the PC's others started (ap.c), each the machine's

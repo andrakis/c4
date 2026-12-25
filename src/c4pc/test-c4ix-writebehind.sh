@@ -29,8 +29,8 @@ fi
 rm -rf $W && mkdir -p $W/src
 echo "  ---   held-back writes on the disk after a power cut (5 s, a close)"
 seq -f "line %.0f of what busybox writes 4 KB at a time" 1 100000 | head -c 4194304 > $W/src/f
-# the writer that keeps its file open: its stdout, which sleep inherits
-printf '%s\n' "busybox-mmu cat /mnt/a/f" "exec busybox-mmu sleep 600" > $W/src/keep.sh
+# the writer that keeps its file open: its stdout, which hush holds and sleep inherits
+printf '%s\n' "busybox-mmu cat /mnt/a/f" "busybox-mmu sleep 600" > $W/src/keep.sh
 crc () { python3 -c 'import zlib,sys; d=open(sys.argv[1],"rb").read(); print("%08x %d" % (zlib.crc32(d), len(d)))' "$1"; }
 WANT=$(crc $W/src/f)
 
@@ -48,7 +48,7 @@ cut () {   # cut BITS CASE: the session, the power cut, the file read back
   exec 3> $W/in
   if [ $c = idle ]; then
     name=x mark="== waited"
-    printf '%s\n' "mount hd0 /mnt/a" "busybox-mmu sh /mnt/a/keep.sh > /mnt/a/x &" "busybox-mmu sleep 9" "echo == waited" >&3
+    printf '%s\n' "mount hd0 /mnt/a" "busybox-mmu hush /mnt/a/keep.sh > /mnt/a/x &" "busybox-mmu sleep 9" "echo == waited" >&3
   else
     name=y mark="== closed"
     printf '%s\n' "mount hd0 /mnt/a" "busybox-mmu cat /mnt/a/f > /mnt/a/y" "echo == closed" >&3

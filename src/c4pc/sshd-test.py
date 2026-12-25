@@ -389,8 +389,10 @@ def main():
         # kills the task it names nor fails
         m.cmd('adduser -D mallory')
         m.cmd('su mallory -c "echo 1 > /tmp/dropbear.pid"')
-        out = m.cmd('su mallory -c "echo 1 > /var/run/dropbear.pid"; busybox ls /var/run')
-        check(out is not None and 'dropbear.pid' not in out, 'a user cannot write in /var/run', f'ls /var/run: {out!r}')
+        out = m.cmd('su mallory -c "echo 1 > /var/run/dropbear.pid"')
+        ls = m.cmd('busybox ls /var/run')
+        check(out is not None and 'cannot create' in out and ls is not None and 'dropbear.pid' not in ls,
+              'a user cannot write in /var/run', f'write: {out!r}, ls /var/run: {ls!r}')
         out = m.cmd('sshd')
         check(out is not None and 'not running' in out, 'a user\'s /tmp/dropbear.pid saying 1: not running', f'sshd: {out!r}')
         out = m.cmd('sshd off && echo off-ok', 300)

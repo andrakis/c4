@@ -380,8 +380,10 @@ def main():
         # nor a server already running
         m.cmd('adduser -D mallory')
         m.cmd('su mallory -c "echo 1 > /tmp/c4exporter.pid"')
-        out = m.cmd('su mallory -c "echo 1 > /var/run/c4exporter.pid"; busybox ls /var/run')
-        check(out is not None and 'c4exporter.pid' not in out, 'a user cannot write in /var/run', f'ls /var/run: {out!r}')
+        out = m.cmd('su mallory -c "echo 1 > /var/run/c4exporter.pid"')
+        ls = m.cmd('busybox ls /var/run')
+        check(out is not None and 'cannot create' in out and ls is not None and 'c4exporter.pid' not in ls,
+              'a user cannot write in /var/run', f'write: {out!r}, ls /var/run: {ls!r}')
         out = m.cmd('c4exporter')
         check(out is not None and 'not running' in out, 'a user\'s /tmp/c4exporter.pid saying 1: not running', f'c4exporter: {out!r}')
         out = m.cmd('c4exporter off', 300)

@@ -40,7 +40,7 @@ timeout 900 "$Q" -accel kvm -cpu host -smp 2 -m 1024 -machine pc,vmport=off -dis
   -drive file=$W/hd.img,format=raw,if=ide,index=0 -drive file=c4pc.iso,media=cdrom,if=ide,index=2 2> $W/qemu.err &
 q=$!
 QSER_T=240 python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:automatically" "sleep:1" \
-  "send:\\d" "sleep:1" "send:\\r" "sleep:2" "send:\\r" \
+  "send:\\N" "sleep:1" "send:\\r" "sleep:2" "send:\\r" \
   "expect:c4ix-sh" "sleep:3" \
   "cmd:ifconfig" \
   "send:ping -c 3 10.0.2.2\\n" "expect:rtt min" \

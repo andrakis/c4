@@ -11,6 +11,20 @@ main { padding: 12px; }
 .view main { display: flex; justify-content: center; }
 canvas { max-width: 100%; height: auto; image-rendering: pixelated; outline: 1px solid #3b4252; background: #000; cursor: default; }
 canvas:focus { outline: 2px solid #5e81ac; }
+/* a text screen (W8): its cells as text, the VGA's 16 colours */
+.text { background: #000; font: 16px/1.15 ui-monospace, "DejaVu Sans Mono", Consolas, monospace; white-space: pre; outline: 1px solid #3b4252; padding: 4px; cursor: text; user-select: text; }
+.text:focus { outline: 2px solid #5e81ac; }
+.text .tr { height: 1.15em; }
+.text .cur { animation: hvblink 1s steps(1) infinite; }
+@keyframes hvblink { 50% { filter: invert(1); } }
+.f0 { color: #000000; } .f1 { color: #0000aa; } .f2 { color: #00aa00; } .f3 { color: #00aaaa; }
+.f4 { color: #aa0000; } .f5 { color: #aa00aa; } .f6 { color: #aa5500; } .f7 { color: #aaaaaa; }
+.f8 { color: #555555; } .f9 { color: #5555ff; } .f10 { color: #55ff55; } .f11 { color: #55ffff; }
+.f12 { color: #ff5555; } .f13 { color: #ff55ff; } .f14 { color: #ffff55; } .f15 { color: #ffffff; }
+.b0 { background: #000000; } .b1 { background: #0000aa; } .b2 { background: #00aa00; } .b3 { background: #00aaaa; }
+.b4 { background: #aa0000; } .b5 { background: #aa00aa; } .b6 { background: #aa5500; } .b7 { background: #aaaaaa; }
+.b8 { background: #555555; } .b9 { background: #5555ff; } .b10 { background: #55ff55; } .b11 { background: #55ffff; }
+.b12 { background: #ff5555; } .b13 { background: #ff55ff; } .b14 { background: #ffff55; } .b15 { background: #ffffff; }
 table { border-collapse: collapse; }
 th, td { padding: 4px 14px 4px 0; text-align: left; }
 td a { color: #88c0d0; }

@@ -14,6 +14,22 @@ const crc = (img) => {
   for (let k = 0; k < img.length; k += 4) { b[k] = img[k + 2]; b[k + 1] = img[k + 1]; b[k + 2] = img[k]; b[k + 3] = 0; }
   return (zlib.crc32(b) >>> 0).toString(16).padStart(8, '0');
 };
+// the text form's messages (W8): text-0.bin ... text-(N-1).bin applied in
+// order by HV.textApply, the cells' sum against the python one's (text-sums.txt: "N CRC")
+const ts = path.join(out, 'text-sums.txt');
+if (fs.existsSync(ts)) {
+  const [n, want] = fs.readFileSync(ts, 'utf8').trim().split(' ');
+  const cells = new Array(2000).fill(0x0720);
+  let good = true;
+  for (let k = 0; k < +n; k++) {
+    const f = path.join(out, `text-${k}.bin`);
+    if (fs.existsSync(f) && !HV.textApply(new Uint8Array(fs.readFileSync(f)), cells)) good = false;
+  }
+  const b = Buffer.alloc(4000);
+  cells.forEach((v, i) => b.writeUInt16LE(v & 0xffff, 2 * i));
+  const got = (zlib.crc32(b) >>> 0).toString(16).padStart(8, '0');
+  ok(good && got === want, `view.js applies the ${n} text messages to the same cells: ${got} (python's ${want})`);
+}
 const lines = fs.readFileSync(path.join(out, 'sums.txt'), 'utf8').split('\n').filter(Boolean);
 if (!lines.length) { console.log('  ok    (no frames to unpack: none came)'); process.exit(0); }
 for (const l of lines) {

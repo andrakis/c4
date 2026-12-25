@@ -195,7 +195,8 @@ into A3 bytes at A2 of VM 0's memory". Only VM 0 may ask.
 
 - A0: the machine; 0 is VM 0's own display.
 - A1: the viewer, 0-3 (each has the last frame it was sent); `| 0x100` starts it
-  anew (everything sent).
+  anew (everything sent); `| 0x200` asks a guest at its text screen for its
+  cells (the text form, below) instead of pixels.
 - RES: the message's length, or -1 (no screen running there, a viewer or a
   size out of range).
 
@@ -213,7 +214,18 @@ tiles: x, y, width and height (16, less at the edges), a kind, and its bytes:
 Each tile is packed the shortest way. When the room runs out the message says
 so and stops at a tile; the next ask starts there, so every part of the screen
 gets its turn. A text screen (a guest at its console) is drawn at 640x400 and
-packed the same way (W8 will send its characters instead).
+packed the same way, unless the viewer asks for its text form.
+
+**The text form** (W8, A1 `| 0x200`): a guest showing its text screen answers
+with its cells, the ones that changed since the viewer's last, in 20 bytes of
+head (`HVT1`, columns, rows, the frame count, the runs, flags: 2 text, 4 anew,
+8 the cursor moved; then the cursor's cell, 2000 when it is hidden) and then
+runs: a row, a column, a count (1-80), and that many cells of 2 bytes, the
+character (CP437, as the text screen keeps it) and its colours (foreground |
+background << 4). A run takes in gaps of 3 cells or fewer between changed
+ones. A whole 80x25 screen is about 4 KB; a character typed is one cell, 26
+bytes. A guest that starts showing pixels (a program takes its display)
+answers tiles again, anew, and goes back to cells when it shows text again.
 
 What it costs: a whole 1024x768 desktop is about 200 KB (test-c4pc-tiles'
 made-up one: 2032 solid tiles, 880 palette or runs, 160 raw); a window
@@ -245,6 +257,12 @@ canvas the page draws from a WebSocket, `/ws?id=N`:
 - **Paste** (Ctrl+V on the screen) types the clipboard's text as keys, 4 KB at
   most. Copying out of a machine is not there (it needs a channel in the guest).
 - **Three views** at once at most (SCREEN's fourth viewer is `hvweb screen`'s).
+- **A text screen comes as text** (W8): the page asks `/ws?id=N&text=1`, and
+  a guest at its console comes as rows of characters in the VGA's colours,
+  drawn with the browser's own monospace font at whatever size the page is.
+  Select it to copy it (an ordinary selection, Ctrl+C: no secure context
+  needed); Ctrl+C with nothing selected goes to the guest. When the guest
+  shows pixels (a program has its display), the view goes back to the canvas.
 - The WebSocket needs a session and the page's own `Origin`: another site's page
   cannot open one. A view closes within a second of its session ending.
 - The control machine's own display takes keys and the mouse too (INPUT for
@@ -316,7 +334,14 @@ it, or only nginx's.
   view and printed by the guest, the frames after it (what changed, none
   anew), VM 0's display (all 3072
   tiles), a view closed when its session ends; then view.js's unpacker under
-  node (`test-hvweb-view.js`) on the frames that came, against python's.
+  node (`test-hvweb-view.js`) on the frames that came, against python's. Then
+  the text form (W8): b's screen as cells (all 2000 at first, anew), `echo
+  hvweb-text-ok` typed and found as a row of them, one character typed sent
+  as one cell with the cursor moved; node applies the same messages with
+  `HV.textApply` to the same cells; and headless Chrome
+  (`test-hvweb-select.py`, Playwright's shell under `~/.cache/ms-playwright`
+  or `$CHROME`) gives them to `HV.TextView`, selects the row, and reads the
+  selection back as the line.
   test-hvweb-host runs the view's checks that need no hypervisor.
 - `make test-hvweb-admin`: the API in QEMU (`src/c4pc/test-hvweb-admin.py`): a
   c4ix-text machine created, started, sent a line (seen on COM1 and in

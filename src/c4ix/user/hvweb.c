@@ -710,13 +710,14 @@ static void root_line(int sp, char *l) {
     int k, n, a, b, ok, slot, vid, kind;
     long long t0;
     if (l[0] == 'L' && l[1] == ' ') { logline(l + 2); return; }
-    // S SLOT ID ANEW: viewer SLOT's message of machine ID's screen: "S SLOT N\n", then its N bytes
+    // S SLOT ID ANEW [TEXT]: viewer SLOT's message of machine ID's screen: "S SLOT N\n",
+    // then its N bytes; TEXT 1: a text screen as its cells (SCREEN's text form, W8)
     if (l[0] == 'S' && l[1] == ' ') {
-        slot = (int)strtol(l + 2, &p, 10); vid = (int)strtol(p, &p, 10); a = (int)strtol(p, 0, 10);
+        slot = (int)strtol(l + 2, &p, 10); vid = (int)strtol(p, &p, 10); a = (int)strtol(p, &p, 10); b = (int)strtol(p, 0, 10);
         n = -1;
         if (slot >= 0 && slot < NVIEWERS && vid >= 0 && vid < 8) {
             if (!r_screen && (r_screen = malloc(RSCREEN))) memset(r_screen, 0, RSCREEN);   // its pages there (hv.c)
-            if (r_screen) n = hv(C_SCREEN, vid, slot | (a ? 0x100 : 0), (int)(long)r_screen, RSCREEN);
+            if (r_screen) n = hv(C_SCREEN, vid, slot | (a ? 0x100 : 0) | (b == 1 ? 0x200 : 0), (int)(long)r_screen, RSCREEN);
         }
         if (n < 16 || n > RSCREEN) n = -1;
         snprintf(out, sizeof out, "S %d %d\n", slot, n);
@@ -894,7 +895,7 @@ struct conn {
     // a view's WebSocket (ST_WS): its viewer slot and machine, whether the
     // browser has taken the last frame, a frame asked of the root half, the
     // next ask to start anew; its input as it comes; its session's token
-    int slot, vid, acked, pending, anew, closing, wn, noscr;
+    int slot, vid, acked, pending, anew, closing, wn, noscr, text;
     long long tick;
     char tok[33];
 };
@@ -1354,6 +1355,7 @@ static void ws_open(int k, char *rq, char *tok) {
     cs[k].state = ST_WS;
     cs[k].slot = sl; cs[k].vid = vid; cs[k].acked = 1; cs[k].pending = 0; cs[k].anew = 1; cs[k].closing = 0;
     cs[k].tick = 0; cs[k].noscr = 0;
+    cs[k].text = vid > 0 && strstr(rq, "text=1") && strstr(rq, "text=1") < strchr(rq, '\n');
     strcpy(cs[k].tok, tok);
 }
 
@@ -1421,7 +1423,7 @@ static void delivered(int slot, unsigned char *m, int n) {
         return;
     }
     if (cs[k].noscr) { cs[k].noscr = 0; cs[k].anew = 1; }
-    if (g16(m + 12) || (m[14] & 4)) { ws_send(k, 2, (char *)m, n); cs[k].acked = 0; }
+    if (g16(m + 12) || (m[14] & 4) || (m[14] & 8)) { ws_send(k, 2, (char *)m, n); cs[k].acked = 0; }
 }
 // each view's next ask, when the last frame has been drawn and sent, 20 a second at most
 static void ws_ticks() {
@@ -1437,7 +1439,7 @@ static void ws_ticks() {
             if (sess_find(cs[k].tok) < 0) { ws_send(k, 8, 0, 0); cs[k].closing = 1; continue; }
         }
         if (!cs[k].acked || cs[k].pending || cs[k].oo < cs[k].on || t - cs[k].tick < WS_GAP_MS) continue;
-        snprintf(l, sizeof l, "S %d %d %d\n", cs[k].slot, cs[k].vid, cs[k].anew);
+        snprintf(l, sizeof l, "S %d %d %d %d\n", cs[k].slot, cs[k].vid, cs[k].anew, cs[k].text);
         tell_root(l);
         cs[k].pending = 1;
         cs[k].anew = 0;

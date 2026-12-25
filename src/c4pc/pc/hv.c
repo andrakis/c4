@@ -893,6 +893,49 @@ static int view_id, view_x, view_y, view_w, view_h; static u32 view_frames;
 enum { NVIEW = 4 };
 static tview tviews[NVIEW];
 static u8 *sbuf; static u32 sbuf_len;
+/* SCREEN's text form (W8, A1 | 0x200): each viewer's last cells sent, whose
+ * machine's, and its cursor; ok 0 sends them all again */
+static u16 tcells[NVIEW][VT_CELLS]; static int tcell_ok[NVIEW], tcell_id[NVIEW], tcell_cur[NVIEW];
+/* a text screen's message for viewer SLOT: the head "HVT1", columns, rows,
+ * frame, runs, flags (1 more: never; 2 text; 4 anew; 8 the cursor moved),
+ * then the cursor (its cell, VT_CELLS hidden) and 0; then each run: row,
+ * column, cells (1-80), and its cells, 2 bytes each (the character, CP437,
+ * then its colours, foreground | background << 4). Its length, 0 no room. The
+ * cells are kept as sent only once it reached the viewer (*commit) */
+enum { TX_HEAD = 20 };
+static u32 text_pack(int slot, int id, const u16 *cells, int cur, u32 frame, u8 *out, u32 max, u16 *keep) {
+  int anew = !tcell_ok[slot] || tcell_id[slot] != id, runs = 0, r, c;
+  u32 pos = TX_HEAD;
+  if (max < TX_HEAD) return 0;
+  for (r = 0; r < VT_ROWS; r++) {
+    const u16 *row = cells + r * VT_COLS, *old = tcells[slot] + r * VT_COLS;
+    for (c = 0; c < VT_COLS; ) {
+      if (!anew && row[c] == old[c]) { c++; continue; }
+      /* a run: the cells that differ, and gaps of 3 or fewer between them */
+      int e = c + 1, same = 0;
+      while (e < VT_COLS) {
+        if (anew || row[e] != old[e]) { same = 0; e++; continue; }
+        if (++same > 3) break;
+        e++;
+      }
+      e -= same > 3 ? 3 : same;
+      int n = e - c;
+      if (pos + 3 + 2 * (u32)n > max) return 0;
+      out[pos++] = (u8)r; out[pos++] = (u8)c; out[pos++] = (u8)n;
+      for (int k = 0; k < n; k++) { out[pos++] = (u8)(row[c + k] & 255); out[pos++] = (u8)(row[c + k] >> 8); }
+      runs++;
+      c = e;
+    }
+  }
+  memcpy(out, "HVT1", 4);
+  out[4] = VT_COLS; out[5] = 0; out[6] = VT_ROWS; out[7] = 0;
+  out[8] = (u8)frame; out[9] = (u8)(frame >> 8); out[10] = (u8)(frame >> 16); out[11] = (u8)(frame >> 24);
+  out[12] = (u8)runs; out[13] = (u8)(runs >> 8);
+  out[14] = (u8)(2 | (anew ? 4 : 0) | (anew || cur != tcell_cur[slot] ? 8 : 0)); out[15] = 0;
+  out[16] = (u8)cur; out[17] = (u8)(cur >> 8); out[18] = out[19] = 0;
+  memcpy(keep, cells, sizeof tcells[0]);
+  return pos;
+}
 /* SCREEN's memory: none is no screen (-1), never c4pc's end (xmalloc's) */
 static void *screen_alloc(size_t n) { return calloc(1, n); }
 static void screen_free(void *p) { free(p); }
@@ -1466,9 +1509,24 @@ static i32 command(machine *m, i32 c) {
       int slot = a[1] & 0xff, id = a[0], w = 0, h = 0, text = 0;
       const u32 *px = 0;
       u32 frame, n, c0, pr, ev, fl;
-      if (slot >= NVIEW || (a[1] & ~0x1ff) || id < 0 || id >= HV_MAX || a[3] < T_HEAD || a[3] > (4 << 20)) return -1;
+      if (slot >= NVIEW || (a[1] & ~0x3ff) || id < 0 || id >= HV_MAX || a[3] < T_HEAD || a[3] > (4 << 20)) return -1;
       tview *tv = &tviews[slot];
-      if (a[1] & 0x100) { if (tv->last) screen_free(tv->last); tv->last = 0; tv->id = -1; }
+      if (a[1] & 0x100) { if (tv->last) screen_free(tv->last); tv->last = 0; tv->id = -1; tcell_ok[slot] = 0; }
+      /* the text form (W8): a guest at its text screen, as cells */
+      if ((a[1] & 0x200) && id > 0 && (vms[id].state == S_RUN || vms[id].state == S_PAUSE) && vgui(&vms[id]) && text_shown(&vms[id])) {
+        static u16 keep[VT_CELLS];
+        static u8 tb[TX_HEAD + VT_ROWS * (3 + 2 * VT_COLS)];
+        int cur = vt_cursor(&vms[id].vt);
+        /* the pixels' view of this slot sends anew when it is asked for again */
+        if (tv->last) { screen_free(tv->last); tv->last = 0; tv->id = -1; }
+        u32 n = text_pack(slot, id, vms[id].vt.cells, cur, frame_count(&vms[id]), tb, (u32)a[3] < sizeof tb ? (u32)a[3] : sizeof tb, keep);
+        if (!n || dev_dma_write(cm ? cm : ctl, (u32)a[2], tb, n) != n) { tcell_ok[slot] = 0; return -1; }
+        memcpy(tcells[slot], keep, sizeof keep);
+        tcell_ok[slot] = 1; tcell_id[slot] = id; tcell_cur[slot] = cur;
+        tv->calls++; tv->bytes += n;
+        return (i32)n;
+      }
+      tcell_ok[slot] = 0;
       if (id == 0) {
         if (!ctl->gui) return -1;
         px = gui_front(ctl->gui, &w, &h);

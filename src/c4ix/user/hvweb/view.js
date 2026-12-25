@@ -89,12 +89,98 @@ HV.codeOf = function (c) {
   return p[c] || 0;
 };
 
+
+// ---- a text screen as its cells (SCREEN's text form, W8: hv.c text_pack) ----
+// CP437, as C4IX's text screen keeps its characters, as Unicode
+HV.CP437 = ' ☺☻♥♦♣♠•◘○◙♂♀♪♫☼' +
+  '►◄↕‼¶§▬↨↑↓→←∟↔▲▼' +
+  ' !"#$%&\'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~⌂' +
+  'ÇüéâäàåçêëèïîìÄÅ' +
+  'ÉæÆôöòûùÿÖÜ¢£¥₧ƒ' +
+  'áíóúñÑªº¿⌐¬½¼¡«»' +
+  '░▒▓│┤╡╢╖╕╣║╗╝╜╛┐' +
+  '└┴┬├─┼╞╟╚╔╩╦╠═╬╧' +
+  '╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀' +
+  'αßΓπΣσµτΦΘΩδ∞φε∩' +
+  '≡±≥≤⌠⌡÷≈°∙·√ⁿ²■ ';
+// a text message (Uint8Array) applied to CELLS (an array of cols*rows: the
+// character | its colours << 8): its head, with the rows it changed, or null
+HV.textApply = function (m, cells) {
+  if (m.length < 20 || m[0] !== 0x48 || m[1] !== 0x56 || m[2] !== 0x54 || m[3] !== 0x31) return null;
+  var cols = m[4] | m[5] << 8, rows = m[6] | m[7] << 8, n = m[12] | m[13] << 8;
+  var head = { cols: cols, rows: rows, frame: (m[8] | m[9] << 8 | m[10] << 16) + m[11] * 16777216, runs: n,
+               anew: !!(m[14] & 4), moved: !!(m[14] & 8), cur: m[16] | m[17] << 8, cells: 0, changed: {} };
+  if (cols < 1 || cols > 255 || rows < 1 || rows > 255) return null;
+  var pos = 20;
+  for (var t = 0; t < n; t++) {
+    if (pos + 3 > m.length) return null;
+    var r = m[pos], c = m[pos + 1], k = m[pos + 2];
+    pos += 3;
+    if (r >= rows || c + k > cols || k < 1 || pos + 2 * k > m.length) return null;
+    for (var i = 0; i < k; i++, pos += 2) cells[r * cols + c + i] = m[pos] | m[pos + 1] << 8;
+    head.changed[r] = 1; head.cells += k;
+  }
+  return pos === m.length ? head : null;
+};
+// row R of CELLS as runs of one colour: [[text, colours, the cursor's]], for spans
+HV.textRow = function (cells, cols, r, cur) {
+  var out = [], s = '', at = -1, prev = false;
+  for (var i = 0; i < cols; i++) {
+    var v = cells[r * cols + i] | 0, a = v >> 8 & 255, ch = v & 255, here = r * cols + i === cur;
+    if (s && (a !== at || here || prev)) { out.push([s, at, prev]); s = ''; }
+    at = a; prev = here;
+    s += ch === 0xff ? ' ' : HV.CP437.charAt(ch);
+  }
+  if (s) out.push([s, at, prev]);
+  return out;
+};
+// a text view in element EL: rows of spans, the cursor's cell marked;
+// apply(m) takes a message (1 applied, 0 not a text one, -1 not well formed)
+HV.TextView = function (el) {
+  var v = { el: el, cols: 0, rows: 0, cells: null, cur: -1, rowEls: [] };
+  function draw(r) {
+    var d = v.rowEls[r];
+    while (d.firstChild) d.removeChild(d.firstChild);
+    HV.textRow(v.cells, v.cols, r, v.cur).forEach(function (p) {
+      var s = document.createElement('span');
+      s.className = 'f' + (p[1] & 15) + ' b' + (p[1] >> 4 & 15) + (p[2] ? ' cur' : '');
+      s.textContent = p[0];
+      d.appendChild(s);
+    });
+  }
+  v.apply = function (m) {
+    if (m.length < 4 || m[2] !== 0x54) return 0;
+    var cols = m[4] | m[5] << 8, rows = m[6] | m[7] << 8;
+    if (!v.cells || cols !== v.cols || rows !== v.rows) {
+      v.cols = cols; v.rows = rows; v.cells = new Array(cols * rows).fill(0x0720);
+      while (el.firstChild) el.removeChild(el.firstChild);
+      v.rowEls = [];
+      for (var r = 0; r < rows; r++) { var d = document.createElement('div'); d.className = 'tr'; el.appendChild(d); v.rowEls.push(d); }
+    }
+    var old = v.cur, h = HV.textApply(m, v.cells);
+    if (!h) return -1;
+    v.cur = h.cur;
+    for (var r2 = 0; r2 < rows; r2++)
+      if (h.anew || h.changed[r2] || (old >= 0 && (old / cols | 0) === r2) || (h.cur / cols | 0) === r2) draw(r2);
+    return 1;
+  };
+  v.text = function (r) { return v.rowEls[r] ? v.rowEls[r].textContent : ''; };
+  return v;
+};
+
 if (typeof module !== 'undefined') module.exports = HV;
 
-// ---- the page ----
-if (typeof document !== 'undefined') (function () {
+// ---- the page (view.html: its #screen) ----
+if (typeof document !== 'undefined' && document.getElementById('screen')) (function () {
   var id = +(new URLSearchParams(location.search).get('id') || 0);
   var cv = document.getElementById('screen'), cx = cv.getContext('2d');
+  var tx = document.getElementById('text'), tv = HV.TextView(tx), textOn = false;
+  // a text guest's screen comes as text (W8) when it shows one; pixels when not
+  function show(text) {
+    if (text === textOn) return;
+    textOn = text; cv.hidden = text; tx.hidden = !text;
+    (text ? tx : cv).focus();
+  }
   var st = document.getElementById('status'), img = null, ws = null, locked = false, buttons = 0;
   var frames = 0, bytes = 0, shown = 0, pendingMove = null;
   document.getElementById('name').textContent = id ? 'machine ' + id : 'the control machine';
@@ -104,12 +190,21 @@ if (typeof document !== 'undefined') (function () {
 
   function send(b) { if (ws && ws.readyState === 1) ws.send(b); }
   function open() {
-    ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws?id=' + id);
+    ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws?id=' + id + '&text=1');
     ws.binaryType = 'arraybuffer';
     st.textContent = 'connecting';
     ws.onmessage = function (e) {
       if (typeof e.data === 'string') { st.textContent = 'no screen: the machine is not running'; return; }
-      var m = new Uint8Array(e.data), h = HV.unpack(m, null, 0);
+      var m = new Uint8Array(e.data);
+      if (m.length >= 20 && m[2] === 0x54) {
+        show(true);
+        if (tv.apply(m) < 0) send(HV.ANEW);
+        frames++; bytes += m.length;
+        send(HV.TAKEN);
+        return;
+      }
+      show(false);
+      var h = HV.unpack(m, null, 0);
       if (!h) return;
       if (!img || img.width !== h.w || img.height !== h.h) {
         cv.width = h.w; cv.height = h.h;
@@ -128,16 +223,26 @@ if (typeof document !== 'undefined') (function () {
   document.getElementById('again').onclick = function () { open(); };
   setInterval(function () {
     var now = Date.now();
-    if (ws && ws.readyState === 1) st.textContent = frames + ' frames/s, ' + (bytes / 1024).toFixed(1) + ' KB/s' + (img ? ', ' + img.width + 'x' + img.height : '');
+    if (ws && ws.readyState === 1) st.textContent = frames + ' frames/s, ' + (bytes / 1024).toFixed(1) + ' KB/s' +
+      (textOn ? ', text ' + tv.cols + 'x' + tv.rows : img ? ', ' + img.width + 'x' + img.height : '');
     frames = 0; bytes = 0; shown = now;
   }, 1000);
 
   function mods(e) { return (e.shiftKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.altKey ? 4 : 0); }
   function chOf(e) { return e.key.length === 1 ? e.key.codePointAt(0) : e.key === 'Enter' ? 13 : e.key === 'Backspace' ? 8 : e.key === 'Tab' ? 9 : e.key === 'Escape' ? 27 : 0; }
-  cv.addEventListener('keydown', function (e) { e.preventDefault(); send(HV.key(1, e.keyCode, mods(e), chOf(e))); });
-  cv.addEventListener('keyup', function (e) { e.preventDefault(); send(HV.key(0, e.keyCode, mods(e), chOf(e))); });
-  cv.addEventListener('focus', function () { send(HV.focus(1)); });
-  cv.addEventListener('blur', function () { send(HV.focus(0)); });
+  [cv, tx].forEach(function (el) {
+    el.addEventListener('keydown', function (e) {
+      // Ctrl+C with text selected copies it (the browser's own); else a key for the guest
+      if (el === tx && e.ctrlKey && (e.key === 'c' || e.key === 'C') && String(window.getSelection())) return;
+      e.preventDefault(); send(HV.key(1, e.keyCode, mods(e), chOf(e)));
+    });
+    el.addEventListener('keyup', function (e) {
+      if (el === tx && e.ctrlKey && (e.key === 'c' || e.key === 'C')) return;
+      e.preventDefault(); send(HV.key(0, e.keyCode, mods(e), chOf(e)));
+    });
+    el.addEventListener('focus', function () { send(HV.focus(1)); });
+    el.addEventListener('blur', function () { send(HV.focus(0)); });
+  });
   function at(e) {
     var r = cv.getBoundingClientRect();
     return [Math.max(0, Math.min(cv.width - 1, Math.floor((e.clientX - r.left) * cv.width / r.width))),
@@ -174,7 +279,7 @@ if (typeof document !== 'undefined') (function () {
   document.getElementById('esc').onclick = function () { chord([27]); };
   // a paste typed as keys, 4 KB at most
   document.addEventListener('paste', function (e) {
-    if (document.activeElement !== cv) return;
+    if (document.activeElement !== cv && document.activeElement !== tx) return;
     e.preventDefault();
     var t = (e.clipboardData || window.clipboardData).getData('text').slice(0, 4096);
     for (var i = 0; i < t.length; i++) {

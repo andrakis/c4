@@ -4,8 +4,10 @@
 #   test-hvweb.sh host   hvweb built for Linux (make test-hvweb-host:
 #                        .c4pc/hvweb-host), its files under .c4pc/hvweb-host-root
 #   test-hvweb.sh view   (make test-hvweb-view) the view (W3) in QEMU: test-hvweb-view.py
-#                        at a text guest b and VM 0's display, then view.js's
-#                        unpacker under node (test-hvweb-view.js) on its frames
+#                        at a text guest b (its pixels, then its cells: W8) and VM 0's
+#                        display, then view.js under node (test-hvweb-view.js) on its
+#                        frames, and the text view's selection in headless Chrome
+#                        (test-hvweb-select.py)
 #   test-hvweb.sh admin  (make test-hvweb-admin) the admin API (W5) in QEMU:
 #                        test-hvweb-admin.py, with /vm on hd0
 #   test-hvweb.sh measure  (make test-hvweb-measure) what the view costs (W4):
@@ -164,6 +166,11 @@ if [ -n "$MEASURE" ]; then
 fi
 if [ -n "$VIEW" ]; then
   node src/c4pc/test-hvweb-view.js $W/frames || fail=1
+  # the text view (W8) in a real browser: the line selected, read back
+  python3 src/c4pc/test-hvweb-select.py $W/frames; r=$?
+  if [ $r = 2 ]; then
+    [ "${C4_NO_SKIP:-0}" = 1 ] && bad "the text view's selection: not tested (no headless Chrome), and C4_NO_SKIP=1 says it must be" || echo "  skip  the text view's selection (no headless Chrome)"
+  elif [ $r != 0 ]; then fail=1; fi
   [ $fail = 0 ] && echo "test-hvweb-view: passed" || echo "test-hvweb-view: FAILED"
   exit $fail
 fi

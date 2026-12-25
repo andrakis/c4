@@ -57,19 +57,28 @@ static inline u32 inl_(u32 p) { u32 v; __asm__ volatile("inl %w1,%0" : "=a"(v) :
 static inline uint64_t rdmsr_(u32 r) { u32 lo, hi; __asm__ volatile("rdmsr" : "=a"(lo), "=d"(hi) : "c"(r)); return (uint64_t)hi << 32 | lo; }
 
 /* ---- the console: COM1 and the VGA text screen ---- */
-static int have_com1;
+static int have_com1, com1_fifo;
+/* bytes COM1's receiver lost, overrun (LSR's OE: one came before the last
+ * was read), and bytes taken; said by the run loop (com1_said) */
+static volatile u32 com1_overruns, com1_bytes;
 static void com1_init(void) {
   outb(0x3F9, 0x00);                 /* no interrupts while set up */
   outb(0x3FB, 0x80); outb(0x3F8, 1); outb(0x3F9, 0);   /* 115200 */
   outb(0x3FB, 0x03);                 /* 8N1 */
   outb(0x3FA, 0xC7);                 /* FIFOs */
+  com1_fifo = (inb(0x3FA) & 0xC0) == 0xC0;   /* IIR: a 16550A's FIFOs on (a 16450 has none: one byte held) */
   outb(0x3FC, 0x0B);                 /* DTR, RTS, OUT2 (the IRQ line) */
   have_com1 = inb(0x3FD) != 0xFF;
   if (have_com1) outb(0x3F9, 0x01);  /* an interrupt when a byte comes in */
 }
+static u8 com1_lsr(void) { u8 l = inb(0x3FD); if (l != 0xff && (l & 2)) com1_overruns++; return l; }
+static void com1_rx(void);
 static void com1_put(int c) {
   if (!have_com1) return;
-  for (int n = 0; n < 100000 && !(inb(0x3FD) & 0x20); n++) ;
+  /* what comes in meanwhile read now: with one byte held (no FIFO) and a
+   * burst going out, a key typed then was lost to the next (Cyron's
+   * Hyper-V, Gen 1 and 2: "m create b" for "vm create b") */
+  for (int n = 0; n < 100000; n++) { u8 l = com1_lsr(); if (l & 1) com1_rx(); if (l & 0x20) break; }
   outb(0x3F8, (u8)c);
 }
 
@@ -553,6 +562,24 @@ static void inq_push(int c) {
   inq[t % sizeof inq] = (u8)c;
   inq_tail = t + 1;
 }
+/* COM1's bytes into the queue: from its interrupt (CPU 0), the local APIC's
+ * tick (no 8259s), and com1_put on any processor while it waits to send.
+ * One at a time (the lock), with interrupts off so that CPU 0's own
+ * interrupt never finds it held by the code it interrupted */
+static volatile int com1_rx_lk;
+static void com1_rx(void) {
+  uintptr_t fl;
+  __asm__ volatile("pushf; pop %0; cli" : "=r"(fl) : : "memory");
+  while (__atomic_exchange_n(&com1_rx_lk, 1, __ATOMIC_ACQUIRE)) __builtin_ia32_pause();
+  u8 l;
+  for (int n = 0; n < 64 && (l = com1_lsr()) != 0xff && (l & 1); n++) {
+    int c = inb(0x3F8);
+    com1_bytes++;
+    inq_push(c == '\r' ? '\n' : c);
+  }
+  __atomic_store_n(&com1_rx_lk, 0, __ATOMIC_RELEASE);
+  if (fl & 0x200) __asm__ volatile("sti" : : : "memory");
+}
 
 /* scancode set 1 to ASCII, unshifted and shifted; Backspace is DEL, as an
  * xterm's is (the c4ix terminfo entry's kbs) */
@@ -904,8 +931,7 @@ void isr(struct regs *r) {
   if (r->vec == 32 && apic_ticks) {
     extern void ap_tick(void), pc_lock_sample(void); extern void lapic_eoi(void);
     ticks++; pc_lock_sample(); ap_tick();
-    u8 l;
-    for (int n = 0; n < 64 && (l = inb(0x3FD)) != 0xff && (l & 1); n++) { int c = inb(0x3F8); inq_push(c == '\r' ? '\n' : c); }
+    if (have_com1) com1_rx();
     lapic_eoi();
     return;
   }
@@ -915,7 +941,7 @@ void isr(struct regs *r) {
   if (irq == 0) { extern void ap_tick(void), pc_lock_sample(void); ticks++; pc_lock_sample(); ap_tick(); }
   else if (irq == 1) kbd_irq();
   else if (irq == 12) { u8 st = inb(0x64); if (st & 1) { u8 b = inb(0x60); if (st & 0x20) mouse_byte(b); } }
-  else if (irq == 4) { while (inb(0x3FD) & 1) { int c = inb(0x3F8); inq_push(c == '\r' ? '\n' : c); } }
+  else if (irq == 4) com1_rx();
   else if (irq == 3 && have_com2) com2_rx();   /* the debugger's line */
   else if ((int)irq == acpi_irq) acpi_sci();   /* ACPI's: the power button (acpi.c) */
   else if (irq == 7 || irq == 15) {       /* spurious: no EOI for the one that did not happen */
@@ -1244,6 +1270,7 @@ void pc_main(u32 magic, struct mb_info *mb) {
   }
 
   if (acpi) acpi_init(con_puts);       /* the power button's and off's registers (acpi.c) */
+  if (have_com1) con_puts(com1_fifo ? "c4pc: COM1: a 16550A, its FIFOs on\n" : "c4pc: COM1: no FIFO (one byte held, a 16450's): a byte typed while c4pc is busy may be lost; overruns are counted\n");
   int pit_ok = !no_pit && pit_counts();
   con_puts(no_pit ? "c4pc: the PIT: not used (--no-pit)\n" : pit_ok ? "c4pc: the PIT: counting\n" : "c4pc: the PIT: not counting (none there?)\n");
   { const char *how = pit_ok ? clock_init(clock_want == 2 ? -1 : clock_want) : apic_clock();
@@ -1610,6 +1637,14 @@ void pc_main(u32 magic, struct mb_info *mb) {
   i64 limit = maxc < 0 ? INT64_MAX : maxc;
   int status;
   for (;;) {
+    /* COM1's receiver overrun (a byte lost): said once, then at most every 10 s */
+    { static u32 said; static i64 said_at;
+      u32 o = com1_overruns;
+      if (o != said && (!said || plat_now_ms() - said_at > 10000)) {
+        said = o; said_at = plat_now_ms();
+        con_puts("c4pc: COM1: "); con_dec(o); con_puts(o == 1 ? " byte" : " bytes"); con_puts(" lost so far (the receiver overrun: one came before the last was read), of ");
+        con_dec(com1_bytes); con_puts(" taken\n");
+      } }
     /* what the keyboard and COM1 brought: cooked as a terminal would,
      * unless a program has the raw keyboard open (cli.js -i) */
     while (inq_head != inq_tail) {

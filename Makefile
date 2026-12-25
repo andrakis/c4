@@ -5030,6 +5030,11 @@ c4pc-menu-%.iso: c4pc.iso tools/isomenu.sh
 test-c4pc-menudef: c4pc-menu-1.0.iso
 	bash $(C4PC_SRC)/test-c4pc-uefi.sh menu
 PHONY += test-c4pc-menudef
+# keys typed at C4IX's prompt as it appears, while a guest prints (Cyron:
+# the first key of a command lost): every command back whole, 32- and 64-bit
+test-c4pc-typeahead: c4pc.iso c4pc64.elf
+	bash $(C4PC_SRC)/test-c4pc-typeahead.sh
+PHONY += test-c4pc-typeahead
 # no PIT (Hyper-V Generation 2; plan-hvweb W10.3): --no-pit, the local APIC timer
 # the tick, timed by Hyper-V frequency MSRs (32-bit) and the ACPI PM timer (64-bit)
 test-c4pc-nopit: c4pc.iso c4pc64.elf

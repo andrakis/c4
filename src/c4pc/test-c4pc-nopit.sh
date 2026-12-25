@@ -5,7 +5,8 @@
 # The local APIC's timer is the tick, the TSC the clock:
 #   - c4pc.elf (32-bit) with QEMU's Hyper-V enlightenments (hv-frequencies):
 #     timed by Hyper-V's frequency MSRs, as on Generation 2
-#   - c4pc64.elf (64-bit), plain KVM: timed by the ACPI PM timer
+#   - c4pc64.elf (64-bit), plain KVM: timed by the ACPI PM timer, and
+#     no 8042 (i8042=off), as Generation 2: no keyboard or mouse there
 # Each: the clock's line; C4IX's shell; a ping of the host and 1 MB from it
 # over HTTP whole (the network's waits on the tick); a machine started; and
 # C4IX's ping -c 11 (1 s apart: 10 s) against the host's clock (9-11 s: the tick and the TSC
@@ -29,12 +30,12 @@ head -c 1048576 /dev/urandom > $W/www/m1.bin
 want=$(python3 -c "import zlib,sys;print('%08x' % (zlib.crc32(open(sys.argv[1],'rb').read()) & 0xffffffff))" $W/www/m1.bin)
 python3 -m http.server $HP --bind 127.0.0.1 --directory $W/www > $W/http.log 2>&1 &
 hs=$!
-run () {   # NAME KERNEL CPU SOURCE
-  local n=$1 k=$2 cpu=$3 src=$4 d=$W/$1
+run () {   # NAME KERNEL CPU SOURCE [MACHINE]
+  local n=$1 k=$2 cpu=$3 src=$4 mach=${5:-pc,vmport=off} d=$W/$1
   mkdir -p $d
   truncate -s 512M $d/hd.img
-  echo "test-c4pc-nopit: $k --no-pit, -cpu $cpu"
-  timeout 900 "$Q" -accel kvm -cpu $cpu -smp 2 -m 768 -machine pc,vmport=off -display none -no-reboot \
+  echo "test-c4pc-nopit: $k --no-pit, -cpu $cpu, -machine $mach"
+  timeout 900 "$Q" -accel kvm -cpu $cpu -smp 2 -m 768 -machine $mach -display none -no-reboot \
     -nic user,model=e1000 -serial unix:$d/ser.sock,server=on,wait=off \
     -drive file=$d/hd.img,format=raw,if=ide,index=0 -drive file=c4pc.iso,media=cdrom,if=ide,index=2 \
     -kernel $k -append "--hv --mmu --no-store --gui 1024x768 --no-pit -- --no-top" \
@@ -72,7 +73,7 @@ run () {   # NAME KERNEL CPU SOURCE
   grep -aq "vm1 b: c4ix-sh" $L && ok "($n) a machine (b) started, its shell" || bad "($n) machine b never reached its shell"
 }
 run hv32 c4pc.elf host,hv-relaxed,hv-vpindex,hv-time,hv-frequencies "Hyper-V's frequency MSRs"
-run pm64 c4pc64.elf host "the ACPI PM timer"
+run pm64 c4pc64.elf host "the ACPI PM timer" pc,vmport=off,i8042=off
 kill $hs 2> /dev/null; wait $hs 2> /dev/null
 [ $fail = 0 ] && echo "test-c4pc-nopit: passed" || echo "test-c4pc-nopit: FAILED"
 exit $fail

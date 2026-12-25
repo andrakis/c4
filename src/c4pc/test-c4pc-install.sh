@@ -15,6 +15,10 @@
 #   2. hd1 booted ALONE (its number hd0 now: the root found by its uuid):
 #      the text entry its menu starts, the hostname, the components; a file
 #      of the person's in /home and root's password are kept by ...
+#   2u. hd1 booted alone by UEFI (OVMF), as Hyper-V's Generation 2 boots
+#      it: its partition 4 the EFI system partition (0xEF, the disc's
+#      /boot/efi.img), GRUB's x86_64-efi build finding grub-efi.cfg on
+#      partition 1, c4pc started by multiboot2; the same root and hostname
 #   2b. hd1's recovery entry's boot (init --single): a root shell, /etc/rc
 #      and so SSH not run
 #   3. ... the 32-bit CD's c4si -u -y hd1: the upgrade keeps them, the
@@ -98,10 +102,14 @@ boot () {
              -drive file=c4pc.iso,media=cdrom,if=ide,index=2,readonly=on -kernel c4pc.elf
              -append "--gui 1024x768 --mmu --no-store -- --no-top" -initrd ".c4pc/kernel/c4ix32.c4r,.c4pc/disk.tar drive") ;;
     disk) k=(-drive file=$B,format=raw,if=ide,index=0 -boot c) ;;
+    diskefi) cp "$OVMF_VARS_" $W/vars.fd
+             k=(-drive if=pflash,format=raw,readonly=on,file=$OVMF_CODE_ -drive if=pflash,format=raw,file=$W/vars.fd
+                -drive file=$B,format=raw,if=ide,index=0) ;;
     rec) k=(-drive file=$B,format=raw,if=ide,index=0 -kernel c4pc.elf -append "--mmu -- --root hd0p1 --single" -initrd .c4pc/kernel/c4ix32.c4r) ;;
   esac
   rm -f $W/$n.sock $W/$n.txt
-  timeout 1500 "$Q" -accel kvm -cpu host -smp 2 -m ${QEMU_MEM:-384} -machine pc,vmport=off -display none -no-reboot \
+  local mem=${QEMU_MEM:-384}; [ $how = diskefi ] && mem=768
+  timeout 1500 "$Q" -accel kvm -cpu host -smp 2 -m $mem -machine pc,vmport=off -display none -no-reboot \
     -nic user,model=e1000 -serial unix:$W/$n.sock,server=on,wait=off "${k[@]}" 2> $W/$n-qemu.err &
   local q=$!
   QSER_T=${QSER_T:-600} python3 src/c4pc/qser.py $W/$n.sock $W/$n.txt "$@" > $W/$n-qser.out
@@ -202,6 +210,27 @@ boot d32 disk "expect:c4ix-sh" "sleep:5" \
   "send:chmod 644 /etc/shadow\\n" "sleep:1" "send:chmod 755 /root\\n" "sleep:1" "send:sync\\n" "sleep:3" \
   "send:shutdown\\n" "sleep:15"
 [ "$(cat $W/d32.st)" = 0 ] && ok "2: hd1, booted alone as hd0, is its root (found by its uuid), with its hostname" || bad "2: a step's answer never came ($(tail -2 $W/d32-qser.out))"
+
+# ---- 2u: hd1 alone by UEFI (OVMF): partition 4, GRUB's EFI build ----
+t4=$(python3 -c 'import sys,struct; b=open(sys.argv[1],"rb").read(512); e=b[494:510]; print("%02x %d %d" % (e[4], struct.unpack("<I", e[8:12])[0], struct.unpack("<I", e[12:16])[0]))' $B)
+read t4type t4at t4len <<< "$t4"
+if [ "$t4type" = ef ] && [ -f .c4pc/efi/efiboot.img ]; then
+  n=$(stat -c %s .c4pc/efi/efiboot.img)
+  cmp -s -n $n .c4pc/efi/efiboot.img <(tail -c +$(( t4at * 512 + 1 )) $B) && ok "2u: partition 4 the EFI system partition (0xEF, $(( t4len / 2048 )) MB at sector $t4at): the disc's efi.img in it" || bad "2u: partition 4 is not the disc's efi.img"
+else bad "2u: partition 4 not an EFI system partition ('$t4')"; fi
+dfs "cat /boot/grub/grub-efi.cfg" > $W/grub-efi.cfg
+grep -q "^ *multiboot2 " $W/grub-efi.cfg && ! grep -q "^ *multiboot " $W/grub-efi.cfg && grep -q "^ *module2 " $W/grub-efi.cfg && ok "2u: /boot/grub/grub-efi.cfg: grub.cfg with multiboot2 and module2" || bad "2u: grub-efi.cfg: $(grep -c . $W/grub-efi.cfg) lines, multiboot2 $(grep -c 'multiboot2 ' $W/grub-efi.cfg)"
+OVMF_CODE_=${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.fd} OVMF_VARS_=${OVMF_VARS:-/usr/share/OVMF/OVMF_VARS_4M.fd}
+if [ -f "$OVMF_CODE_" ] && [ -f "$OVMF_VARS_" ]; then
+  boot e32 diskefi "expect:c4ix-sh" "sleep:5" \
+    "send:cat /etc/hostname\\n" "expect:instone" "sleep:1" \
+    "send:cat /proc/mounts\\n" "expect:hd0p1 / ext2" "sleep:1" "send:shutdown\\n" "sleep:15"
+  [ "$(cat $W/e32.st)" = 0 ] && ok "2u: hd1 alone by UEFI: its root by its uuid, its hostname" || bad "2u: the UEFI boot: ($(tail -2 $W/e32-qser.out); $(grep -a '^c4pc:' $W/e32.lf | head -2 | tr '\n' ' '))"
+  grep -aq "^c4pc: started by multiboot2, on UEFI" $W/e32.lf && ok "2u: ... started by multiboot2, on UEFI" || bad "2u: not started by multiboot2 on UEFI"
+  rm -f $W/vars.fd
+else
+  bad "2u: no OVMF ($OVMF_CODE_, $OVMF_VARS_): the UEFI boot not tried"
+fi
 
 # ---- 2b: the recovery entry's boot: init --single ----
 boot r32 rec "expect:init: recovery (--single)" "expect:c4ix-sh" "sleep:5" \

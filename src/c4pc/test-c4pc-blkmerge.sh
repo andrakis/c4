@@ -49,13 +49,15 @@ chmod 755 $W/src/*.c4r 2> /dev/null
 # one boot: NAME BITS EXTRA (c4pc's options, before --), then qser's steps; the log $W/NAME.lf.
 # qser's last step ends it: QEMU is killed then (the power cut, where nothing shut it down)
 boot () {
-  local n=$1 bits=$2 extra=$3 elf kern tar; shift 3
-  if [ $bits = 32 ]; then elf=c4pc.elf kern=.c4pc/kernel/c4ix32.c4r tar=.c4pc/disk.tar
+  local n=$1 bits=$2 extra=$3 elf kern tar mem=${QEMU_MEM:-384}; shift 3
+  # (32 bits: 768 MB, so c4pc has the 128 MB free that its 1 MB disk buffers want
+  # beside the 330 MB root; at 384 it keeps 128 KB ones, and nothing merges)
+  if [ $bits = 32 ]; then elf=c4pc.elf kern=.c4pc/kernel/c4ix32.c4r tar=.c4pc/disk.tar mem=${QEMU_MEM:-768}
   else elf=c4pcw64.elf kern=.c4pc/disk64/c4ix.c4r tar=.c4pc/disk64.tar; fi
   rm -f $W/$n.sock $W/$n.txt $W/$n-i.img $W/$n-s.img $W/$n-p.img
   mke2fs -q -t ext2 -b 4096 $W/$n-i.img 64M && mke2fs -q -t ext2 -b 4096 $W/$n-s.img 64M &&
     mke2fs -q -t ext2 -b 4096 -d $W/src $W/$n-p.img 32M || { bad "$n: mke2fs"; return 1; }
-  timeout ${BLKMERGE_SECS:-900} "$Q" -accel kvm -cpu host -smp 2 -m ${QEMU_MEM:-384} -display none -no-reboot \
+  timeout ${BLKMERGE_SECS:-900} "$Q" -accel kvm -cpu host -smp 2 -m $mem -display none -no-reboot \
     -serial unix:$W/$n.sock,server=on,wait=off -machine pc,vmport=off -device ahci,id=sata \
     -drive if=none,id=i,file=$W/$n-i.img,format=raw -device ide-hd,drive=i,bus=ide.0,unit=0 \
     -drive if=none,id=s,file=$W/$n-s.img,format=raw -device ide-hd,drive=s,bus=sata.0 \

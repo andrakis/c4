@@ -650,6 +650,7 @@ struct vnode {
     // with host the process's id (and rpos an fd/N's N); 0 anything else
     int procx;
     int mmaps;                  // shared maps of it (mmap.c): its reads and writes look at them
+    int ranext;                 // a disk's file: where its last read ended (vfs.c's read-ahead), -1 none
 };
 enum { PX_PIDDIR = 1, PX_FDDIR = 2, PX_STAT = 3, PX_STATUS = 4, PX_CMDLINE = 5,
        PX_EXE = 6, PX_CWD = 7, PX_FD = 8, PX_SELF = 9, PX_MAPS = 10 };

@@ -3792,7 +3792,7 @@ test-c4mp: c4m c4mp c4mp.c4r c4mp-smp0.c4r c4mp-smp1.c4r c4mp-deadlock.c4r $(TES
 C4PC_SRC  := src/c4pc
 C4PC_MODS := engine dbg mmu smp par accel cxcrypt cxpub dev cdrom gui font heap fmt fpu drive util inflate snd opl net nat dhcp \
 	games/blood games/doom games/duke3d games/quake games/rott games/sbk games/sw games/tyrian games/wolf3d
-C4PC_HDRS := $(C4PC_SRC)/c4pc.h $(C4PC_SRC)/clib.h $(C4PC_SRC)/font.h $(C4PC_SRC)/accel.h $(C4PC_SRC)/snd.h $(C4PC_SRC)/pc/vterm.h $(C4PC_SRC)/pc/tiles.h $(C4PC_SRC)/pc/hyperv.h $(C4PC_SRC)/pc/vmbus.h
+C4PC_HDRS := $(C4PC_SRC)/pc/mb2.h $(C4PC_SRC)/c4pc.h $(C4PC_SRC)/clib.h $(C4PC_SRC)/font.h $(C4PC_SRC)/accel.h $(C4PC_SRC)/snd.h $(C4PC_SRC)/pc/vterm.h $(C4PC_SRC)/pc/tiles.h $(C4PC_SRC)/pc/hyperv.h $(C4PC_SRC)/pc/vmbus.h
 # The display's faces (font.c), as tables mkfont.py makes from the system's
 # free fonts (fonttools): DejaVu and Liberation, in gui.c's FONTMAP order
 C4PC_FONTDIR ?= /usr/share/fonts/truetype
@@ -4402,7 +4402,7 @@ OR1K_USER_FILES := $(filter-out %/README.md %/remove.txt,$(wildcard $(C4PC_SRC)/
 	bash $(C4PC_SRC)/or1k/userland/user.sh $(OR1K_DL) .c4pc/or1kgcc $(C4OR1K_SYSROOT) .c4pc/or1kuser
 or1k-user: .c4pc/or1kuser/root.stamp
 PHONY += or1k-user
-c4pc.iso: c4pc.elf c4pc64.elf .c4pc/diskz.tar .c4pc/kernel/c4ix32.c4r $(C4PC_IMAGES_DEP) $(C4PC_SRC)/pc/grub.cfg tools/mkpkg.py $(wildcard pkgs/*.txt) \
+c4pc.iso: $(wildcard .c4pc/efi/efiboot.img) c4pc.elf c4pc64.elf .c4pc/diskz.tar .c4pc/kernel/c4ix32.c4r $(C4PC_IMAGES_DEP) $(C4PC_SRC)/pc/grub.cfg tools/mkpkg.py $(wildcard pkgs/*.txt) \
           .c4pc/grub/c4pc-core.img $(C4PC_SRC)/pc/grub-disk.cfg $(C4PC_ISO64) .c4pc/c4dos.tar \
           c4ke.c4r c4dos-clock.c4r .c4pc/c4ke64.tar .c4pc/c4dos64.tar $(C4PC_OR1K_DEP) | c4ix-pkgs
 	rm -rf .c4pc/iso && mkdir -p .c4pc/iso/boot/grub .c4pc/iso/boot/images
@@ -4421,6 +4421,12 @@ c4pc.iso: c4pc.elf c4pc64.elf .c4pc/diskz.tar .c4pc/kernel/c4ix32.c4r $(C4PC_IMA
 	@# ... and the menu c4si writes for it where the word is 64 bits (c4si.c)
 	cp $(C4PC_SRC)/pc/grub-disk64.cfg .c4pc/iso/boot/grub/disk64.cfg
 	cp $(C4PC_SRC)/pc/grub.cfg .c4pc/iso/boot/grub/
+	@# UEFI's boot (make c4pc-efi, plan-hvweb W10.1): its image, and the menu
+	@# with multiboot2's commands (GRUB's x86_64-efi takes c4pc by multiboot2)
+	@if [ -f .c4pc/efi/efiboot.img ]; then cp .c4pc/efi/efiboot.img .c4pc/iso/boot/efi.img; \
+	  sed -e 's/^\([[:space:]]*\)multiboot /\1multiboot2 /' -e 's/^\([[:space:]]*\)module /\1module2 /' $(C4PC_SRC)/pc/grub.cfg > .c4pc/iso/boot/grub/grub-efi.cfg; \
+	  echo "c4pc.iso: BIOS and UEFI (.c4pc/efi/efiboot.img)"; \
+	else echo "c4pc.iso: BIOS alone (no .c4pc/efi/efiboot.img: make c4pc-efi where GRUB's x86_64-efi modules are)"; fi
 	cp .c4pc/grub/c4pc-boot.img .c4pc/grub/c4pc-core.img .c4pc/iso/boot/grub/
 	cp $(C4PC_SRC)/pc/grub-disk.cfg .c4pc/iso/boot/grub/disk.cfg
 	@# the installer's versions (versions.txt, on each system's disk) make the
@@ -4435,7 +4441,26 @@ c4pc.iso: c4pc.elf c4pc64.elf .c4pc/diskz.tar .c4pc/kernel/c4ix32.c4r $(C4PC_IMA
 	@# root's base set, which vm create's linux-openrisc1000 reads from here
 	@if [ -n "$(C4PC_OR1K_DEP)" ]; then mkdir -p .c4pc/iso/boot/or1k && cp $(C4OR1K_SET)/* .c4pc/iso/boot/or1k/; \
 	else echo "c4pc.iso: no $(C4OR1K_SYSROOT) (andrakis/c4-or1k-sysroot): no Linux on OpenRISC on it"; fi
-	$(GRUB_MKRESCUE) -o $@ .c4pc/iso -volid C4PC
+	@# the UEFI image a second El Torito entry (xorriso's own commands, after --)
+	if [ -f .c4pc/iso/boot/efi.img ]; then $(GRUB_MKRESCUE) -o $@ .c4pc/iso -volid C4PC -- -boot_image any next -boot_image any efi_path=/boot/efi.img; \
+	else $(GRUB_MKRESCUE) -o $@ .c4pc/iso -volid C4PC; fi
+# UEFI's boot for c4pc.iso (plan-hvweb W10.1, ~/gate/plans/plan-hvweb-w10.md):
+# GRUB's x86_64-efi build as BOOTX64.EFI (pc/grub-efi-early.cfg, which may
+# hold no comments, finds the CD and its grub-efi.cfg) in a FAT image (tools/efiimg.py, no mtools) that the
+# ISO's second El Torito entry names. A step of its own, wherever GRUB's
+# x86_64-efi modules are (grub-efi-amd64-bin: on helios; on penguin when it
+# has them): the BIOS boot stays GRUB_MKRESCUE's i386-pc, each image of one
+# GRUB. make c4pc-efi, then make c4pc.iso takes it (and builds without it)
+GRUB_EFI_DIR ?= /usr/lib/grub/x86_64-efi
+GRUB_EFI_MKIMAGE ?= grub-mkimage
+GRUB_EFI_MODS := part_gpt part_msdos iso9660 fat normal configfile multiboot2 serial terminal all_video efi_gop gfxterm echo test search search_fs_file
+.c4pc/efi/efiboot.img: $(C4PC_SRC)/pc/grub-efi-early.cfg tools/efiimg.py
+	@if [ ! -f $(GRUB_EFI_DIR)/kernel.img ]; then echo "c4pc-efi: no GRUB x86_64-efi modules in $(GRUB_EFI_DIR) (the package grub-efi-amd64-bin, or GRUB_EFI_DIR=): make it where they are (helios)"; exit 1; fi
+	mkdir -p .c4pc/efi
+	$(GRUB_EFI_MKIMAGE) -O x86_64-efi -d $(GRUB_EFI_DIR) -p /boot/grub -c $(C4PC_SRC)/pc/grub-efi-early.cfg -o .c4pc/efi/BOOTX64.EFI $(GRUB_EFI_MODS)
+	python3 -I tools/efiimg.py .c4pc/efi/BOOTX64.EFI $@
+c4pc-efi: .c4pc/efi/efiboot.img
+PHONY += c4pc-efi
 # GRUB for a disk C4IX is installed on (src/c4ix/user/c4si.c,
 # docs/c4ix-install.md), on the ISO for c4si to write: boot.img for
 # the MBR, and core.img for the sectors from 1, with the BIOS's disks,
@@ -4971,6 +4996,24 @@ test-vmbus: $(C4PC_SRC)/test-vmbus.c $(HV_GUEST_SRC) $(C4PC_SRC)/pc/hyperv.h $(C
 	gcc -O2 -Wall -Wextra -Wno-unused-parameter -D HV_PLAYED -I $(C4PC_SRC) $(C4PC_SRC)/test-vmbus.c $(HV_GUEST_SRC) -o .c4pc/test-vmbus
 	.c4pc/test-vmbus
 PHONY += test-vmbus
+# multiboot2's information read as v1's (plan-hvweb W10.1, pc/mb2.h): a
+# made-up block of GRUB's tags, on Linux (test-mb2.c). Seconds
+test-mb2: $(C4PC_SRC)/test-mb2.c $(C4PC_SRC)/pc/mb2.h
+	mkdir -p .c4pc
+	gcc -O2 -Wall -Wextra -fno-pie -no-pie -I $(C4PC_SRC) $(C4PC_SRC)/test-mb2.c -o .c4pc/test-mb2
+	.c4pc/test-mb2
+PHONY += test-mb2
+# c4pc.iso started by UEFI (plan-hvweb W10.1, test-c4pc-uefi.sh): QEMU with
+# OVMF, GRUB's x86_64-efi menu to the hypervisor, multiboot2's information,
+# ACPI, the display, the network, a machine
+test-c4pc-uefi: c4pc.iso
+	bash $(C4PC_SRC)/test-c4pc-uefi.sh
+PHONY += test-c4pc-uefi
+# the same ISO, its UEFI entry on it, booted by the BIOS (SeaBIOS, from the
+# CD: GRUB's i386-pc menu over COM1): multiboot v1 as before, the same checks
+test-c4pc-isoboot: c4pc.iso
+	bash $(C4PC_SRC)/test-c4pc-uefi.sh bios
+PHONY += test-c4pc-isoboot
 test-c4pc-screen: test-c4pc-tiles c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-screen.sh
 PHONY += test-c4pc-screen

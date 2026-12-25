@@ -46,8 +46,10 @@ def pump():
     seen += d
     return True
 
+# \n \r, \e escape, \d the down arrow, \N Ctrl-N (GRUB's own down: its
+# x86_64-efi build over a serial line takes no arrow's escape sequence)
 def unesc(t):
-    return t.replace("\\n", "\n").replace("\\r", "\r").replace("\\e", "\x1b").replace("\\d", "\x1b[B").encode()
+    return t.replace("\\n", "\n").replace("\\r", "\r").replace("\\e", "\x1b").replace("\\d", "\x1b[B").replace("\\N", "\x0e").encode()
 
 for step in sys.argv[3:]:
     kind, _, arg = step.partition(":")

@@ -220,6 +220,18 @@ static struct xmap *xmap_new(u32 table, u32 n, u32 sectors) {
         x->e[4 * k + 2] + x->e[4 * k + 3] > ctl->blk[x->e[4 * k + 1]]->sectors) { xfree(x->e); xfree(x); return 0; }
   return x;
 }
+/* guest V paused now, by what its sparse disk holds (a write's own call, or
+ * VM 0's answer): its next slice (4 ms at most from now) is not run. sp_tick
+ * would come too late -- it runs on processor 0, VM 0's, which may be busy
+ * a second or more, while a guest on its own processor fills its buffers at
+ * the speed of memory. A guest of several CPUs is left to sp_tick (par_pause) */
+static void sp_pause_now(vm *v) {
+  v->sp_req = 1;
+  if (v->par || v->kind != K_C4 || __atomic_load_n(&v->state, __ATOMIC_ACQUIRE) != S_RUN) return;
+  v->paused_at = plat_now_ms();
+  if (!v->sp_pause) v->sp_pause = 1;
+  __atomic_store_n(&v->state, S_PAUSE, __ATOMIC_RELEASE);
+}
 /* sparse: MB's held slot, or -1 */
 static int sp_find(struct xmap *x, u32 mb) {
   for (int k = 0; k < SP_HARD; k++) if (x->pend[k].st != SP_FREE && x->pend[k].mb == mb) return k;
@@ -242,7 +254,7 @@ static int sp_take(struct xmap *x, u32 mb) {
   x->pend[k].buf = b;
   x->pend[k].mb = mb; x->pend[k].st = SP_WANT;
   ++sp_all;
-  if (++x->held >= SP_SOFT || sp_all >= SP_ALL_SOFT) vms[x->id].sp_req = 1;
+  if (++x->held >= SP_SOFT || sp_all >= SP_ALL_SOFT) sp_pause_now(&vms[x->id]);
   return k;
 }
 /* N bytes at P all zero: 1 */
@@ -289,7 +301,7 @@ static int xblk_rw(blkdev *b, int write, u32 lba, u32 n, u8 *buf) { return xmap_
  * 2026-12-18 there was none, and it was told its writes were safe */
 static int xblk_flush(blkdev *b) {
   struct xmap *x = ((xblk *)b)->x;
-  if (x->held) { x->flushing = 1; vms[x->id].sp_req = 1; }   /* sparse: its held MBs first (sp_tick) */
+  if (x->held) { x->flushing = 1; sp_pause_now(&vms[x->id]); }   /* sparse: its held MBs first (sp_tick resumes it) */
   u32 done = 0; int r = 0;
   for (u32 k = 0; k < x->n; k++) {
     u32 d = x->e[4 * k + 1];
@@ -1272,7 +1284,7 @@ static i32 sp_call(i32 c, i32 *a) {
     x->pend[s].st = SP_FULL;
     dev_blk_hold(0);
     if (v->sp_pause != 2) {
-      v->sp_pause = 2; v->sp_req = 1;
+      v->sp_pause = 2; sp_pause_now(v);
       hv_out("vm"); outn(a[0]); hv_out(" "); hv_out(v->name);
       if (a[3] == -28) { hv_out(": paused, VM 0's disk is full (28): vm resume "); hv_out(v->name); hv_out(" once there is room\n"); }
       else { hv_out(": paused, VM 0 could not make its disk's blocks (error "); outn(-a[3]); hv_out("): vm resume "); hv_out(v->name); hv_out(" to try again\n"); }

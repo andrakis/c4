@@ -1354,14 +1354,20 @@ static void icon(int x, int y, int st) {
 enum { MS_FMAP = 257, MS_FHOLE = 306, MS_STATFS = 251, MS_FMAP_RUN = 0x40000000 };
 static int msys(int num, int a, int b, int c) { return __c4_opcode(c, b, a, num); }
 // IMAGE's MB, the MB of it on VM 0's disk (its blocks), and VM 0's free MB
-// there, as "16 of 16 MB, 939 MB free" into OUT; 0, or -1 (not a disk's file)
+// there, as "16 of 16 MB on VM 0's disk, 939 MB free" into OUT (where no disk
+// of VM 0's holds it, "16 MB, not on a disk of VM 0's"); 0, or -1 (no file)
 static int disk_use(char *image, char *out) {
     int fd, r, lbn, nb, spb, run, st[16], fs[8], used, k;
     long long size;
     if (ustat2(image, st, 15) < 0) return 0 - 1;
     size = sizeof(int) == 4 ? ((long long)st[9] << 32) | ((long long)st[8] & 0xFFFFFFFFll) : (long long)st[1];
     if ((fd = uopen(image, 0)) < 0) return 0 - 1;
-    if (msys(MS_FMAP, fd, 0, (int)fs) < 0 || (spb = fs[2]) < 1) { uclose(fd); return 0 - 1; }
+    // a file no disk of VM 0's holds (the browser's hypervisor keeps /vm in memory): its size alone
+    if (msys(MS_FMAP, fd, 0, (int)fs) < 0 || (spb = fs[2]) < 1) {
+        uclose(fd);
+        ui_num(out, (int)((size + 1048575) / 1048576)); ui_cat(out, " MB, not on a disk of VM 0's");
+        return 0;
+    }
     nb = (int)((size / 512 + spb - 1) / spb);
     used = 0; lbn = 0;
     while (lbn < nb) {
@@ -1375,7 +1381,7 @@ static int disk_use(char *image, char *out) {
     uclose(fd);
     // blocks to MB: SPB sectors a block, 2048 an MB
     ui_num(out, (int)(((long long)used * spb + 2047) / 2048)); ui_cat(out, " of ");
-    ui_num(out + ui_len(out), (int)((size + 1048575) / 1048576)); ui_cat(out, " MB");
+    ui_num(out + ui_len(out), (int)((size + 1048575) / 1048576)); ui_cat(out, " MB on VM 0's disk");
     if (msys(MS_STATFS, (int)image, (int)fs, 0) >= 0 && fs[0] > 0 && fs[0] <= 1048576) {
         ui_cat(out, ", "); ui_num(out + ui_len(out), fs[2] / (1048576 / fs[0])); ui_cat(out, " MB free");
     }
@@ -1636,7 +1642,7 @@ static void draw_status(struct machines *t, int x, int y, int w, int h) {
             t->dk = k; t->dn = 0; t->duse[0] = 0;
             if (line_get(cfg, "disk", buf, 128) && buf[0] && disk_use(buf, t->duse) < 0) t->duse[0] = 0;
         }
-        if (t->duse[0]) field(cx, y + 100, "On VM 0's disk", t->duse);
+        if (t->duse[0]) field(cx, y + 100, "Its image", t->duse);
     } else d_text(cx, y + 20, C_DARK, F_SANS, "made by vm new: no vm.cfg");
     gh = h > 260 ? 200 : 112;
     ui_group(x + w - gw, y, gw, gh, "CPU, a second");

@@ -897,6 +897,7 @@ static u8 *sbuf; static u32 sbuf_len;
 static void *screen_alloc(size_t n) { return calloc(1, n); }
 static void screen_free(void *p) { free(p); }
 static u32 screen_last_us, screen_max_us;
+static u32 th_t, th_alias, th_calls;   /* (for now) THUMB's text buffer: where, and how often it was a viewer's */
 static u32 sa_slot, sa_id, sa_px, sa_last, sa_diff, sa_n, sa_tiles, sa_flags, sa_text;   /* (for now) the last ask */
 static int guest_pixels(gui *g, int id, int x, int y, int w, int h, const u32 **px, int *pw, int *ph) {
   if (!ctl || g != ctl->gui || id <= 0 || id >= HV_MAX) return -1;
@@ -1020,6 +1021,7 @@ static i32 info(int id, u32 addr, u32 len) {
       PUT("\nscreenslot "); NUM((u32)k); PUT(" "); NUM((u32)tviews[k].id); PUT(" "); NUM((u32)tviews[k].w); PUT(" "); NUM((u32)tviews[k].h); PUT(" "); NUM(sum);
       PUT(" "); NUM((u32)(size_t)tviews[k].last);
     }
+    PUT("\nscreenthumb "); NUM(th_calls); PUT(" "); NUM(th_t); PUT(" "); NUM(th_alias);
     PUT("\nscreenask "); NUM(sa_slot); PUT(" "); NUM(sa_id); PUT(" "); NUM(sa_text); PUT(" "); NUM(sa_px); PUT(" "); NUM(sa_last);
     PUT(" "); NUM(sa_diff); PUT(" "); NUM(sa_n); PUT(" "); NUM(sa_tiles); PUT(" "); NUM(sa_flags);
     if (tpix && tpix_id > 0) {
@@ -1349,6 +1351,8 @@ static i32 command(machine *m, i32 c) {
         /* its text screen: drawn at 640 x 400, then scaled as gui_thumb scales */
         extern void screen_text_pixels(const u16 *cells, int cur, u32 *out);
         u32 *t = xmalloc((size_t)640 * 400 * 4);
+        th_t = (u32)(size_t)t; th_calls++;
+        for (int k = 0; k < NVIEW; k++) if (tviews[k].last == t) th_alias++;
         screen_text_pixels(vms[a[0]].vt.cells, vt_cursor(&vms[a[0]].vt), t);
         for (i32 y = 0; y < a[3]; y++) for (i32 x = 0; x < a[2]; x++)
           px[(u32)y * (u32)a[2] + (u32)x] = t[(u32)(y * 400 / a[3]) * 640 + (u32)(x * 640 / a[2])];

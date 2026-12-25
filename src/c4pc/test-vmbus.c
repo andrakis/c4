@@ -33,7 +33,13 @@
  *
  * W10.5: the synthetic keyboard. Its protocol asked (1.0) and answered, or
  * refused, or not answered; keystrokes made the 8042's bytes: a press and a
- * release, E0's and E1's; a character (unicode) not a key. */
+ * release, E0's and E1's; a character (unicode) not a key.
+ *
+ * The synthetic mouse: its protocol asked (2.0), the device's information
+ * and HID descriptor taken and acknowledged; the report's layout read from
+ * the descriptor (Hyper-V's, one with a report ID and 12-bit axes, one with
+ * no X: assumed); reports made the display's position and buttons, the
+ * wheel's clicks summed; refused, no information, no answer. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -138,6 +144,8 @@ struct hchan { uint32_t relid, conn; uint8_t *out, *in; uint32_t out_size, in_si
 static struct hchan hc[8]; static int nhc;
 static int offers_on = 1;
 static int kbd_offer;                    /* W10.5's: the synthetic keyboard offered too */
+static int mouse_offer;                  /* ... and the synthetic mouse */
+static const uint8_t MOUSECLASS[16] = { 0x9e, 0xb6, 0xa8, 0xcf, 0x4a, 0x5b, 0xc0, 0x4c, 0xb9, 0x8b, 0x8b, 0xa1, 0xa1, 0xf3, 0xf9, 0x5a };
 static const uint8_t KBDCLASS[16] = { 0x6d, 0xad, 0x12, 0xf9, 0x17, 0x2b, 0xea, 0x48, 0xbd, 0x65, 0xf9, 0x27, 0xa6, 0x1c, 0x76, 0x84 };
 static void host_msg(uint32_t type, const uint8_t *body, int len) {
   uint8_t m[240];
@@ -173,6 +181,7 @@ void host_vmbus(uint32_t conn, const uint8_t *m, uint32_t len) {
       host_offer(STORVSC, 15, 0x100f, 1);
       host_offer(NETVSC, 16, 0x1010, 1);
       if (kbd_offer) host_offer(KBDCLASS, 17, 0x1011, 1);
+      if (mouse_offer) host_offer(MOUSECLASS, 18, 0x1012, 1);
     }
     host_msg(CM_ALLOFFERS, (const uint8_t *)"", 0);
   } else if (t == CM_GPADL_HEADER) {
@@ -467,6 +476,8 @@ static int host_auto;                    /* W9.3's: the host reads its ring when
 static int s_auto;                       /* W10.4's: the storvsc host reads its ring when told */
 static int k_auto;                       /* W10.5's: the keyboard's host */
 static void host_kbd(struct hchan *c);
+static int m_auto;                       /* ... the mouse's */
+static void host_mouse(struct hchan *c);
 static void host_vstor(struct hchan *c);
 void host_signal(uint32_t conn) {
   struct hchan *c = hchan_of(14);
@@ -475,6 +486,8 @@ void host_signal(uint32_t conn) {
   if (s_auto && conn == 0x100f && s && s->open) host_vstor(s);
   struct hchan *k = hchan_of(17);
   if (k_auto && conn == 0x1011 && k && k->open) host_kbd(k);
+  struct hchan *mo = hchan_of(18);
+  if (m_auto && conn == 0x1012 && mo && mo->open) host_mouse(mo);
 }
 static void host_release(void) {
   struct hchan *c = hchan_of(14);
@@ -492,7 +505,7 @@ static void take_frame(const u8 *f, u32 n) { if (n_got < 8 && n <= 1600) { memcp
 /* the router's way: a frame answered from inside the poll (ARP, DHCP) */
 static int answered_in_poll;
 static void answer_frame(const u8 *f, u32 n) { take_frame(f, n); if (netvsc_card.send(f, n) == 0) answered_in_poll++; }
-int host_auto_off(void) { s_auto = k_auto = 0; return host_auto = 0; }
+int host_auto_off(void) { s_auto = k_auto = m_auto = 0; return host_auto = 0; }
 static void nreset(void) {
   netvsc_forget(); vreset(); host_auto = 1;
   host_nvsp_max = 0x60001; n_nvsp = 0; short_nvsp = 0; h_mtu = h_ndis = h_filter = 0; n_rndis = 0; n_hframes = 0; h_hold = n_held = 0; comps_seen = 0; n_got = 0;
@@ -793,6 +806,114 @@ static void w105(void) {
   kbd_offer = 0;
 }
 
+/* ---- the played host's synthetic mouse (W10, the mouse) ---- */
+extern int hvmouse_init(void), hvmouse_poll(void), hvmouse_on, hvmouse_layout_read;
+extern int hvmouse_take(int *, int *, int *, int *);
+extern const char *hvmouse_why;
+extern unsigned long long hvmouse_reports;
+void hvmouse_forget(void);
+int hvmouse_layout(int *v);
+static int m_refuse, m_mute, m_noinfo, m_reqs, m_acks, m_reqflags; static uint32_t m_reqver;
+static const uint8_t *m_desc; static uint32_t m_desc_len;
+/* Hyper-V's own: 5 buttons and padding, X and Y absolute 0-32767, a wheel */
+static const uint8_t HV_DESC[] = { 0x05,0x01,0x09,0x02,0xa1,0x01,0x09,0x01,0xa1,0x00,0x05,0x09,0x19,0x01,0x29,0x05,0x15,0x00,0x25,0x01,
+  0x95,0x05,0x75,0x01,0x81,0x02,0x95,0x01,0x75,0x03,0x81,0x01,0x05,0x01,0x09,0x30,0x09,0x31,0x15,0x00,0x26,0xff,0x7f,0x95,0x02,
+  0x75,0x10,0x81,0x02,0x05,0x01,0x09,0x38,0x15,0x81,0x25,0x7f,0x75,0x08,0x95,0x01,0x81,0x06,0xc0,0xc0 };
+/* another: report 2, 3 buttons and padding, X and Y of 12 bits (0-4095), no wheel */
+static const uint8_t ID_DESC[] = { 0x05,0x01,0x09,0x02,0xa1,0x01,0x85,0x02,0x05,0x09,0x19,0x01,0x29,0x03,0x15,0x00,0x25,0x01,0x95,0x03,0x75,0x01,0x81,0x02,
+  0x95,0x01,0x75,0x05,0x81,0x01,0x05,0x01,0x09,0x30,0x09,0x31,0x15,0x00,0x26,0xff,0x0f,0x75,0x0c,0x95,0x02,0x81,0x02,0xc0 };
+/* one with no X: the layout assumed */
+static const uint8_t BAD_DESC[] = { 0x05,0x01,0x09,0x02,0xa1,0x01,0x05,0x09,0x19,0x01,0x29,0x03,0x95,0x03,0x75,0x01,0x81,0x02,0xc0 };
+/* a synthetic HID message to the guest: TYPE, BODY of N, in a pipe's header */
+static void m_send(struct hchan *c, uint32_t type, const uint8_t *body, uint32_t n) {
+  uint8_t b[512];
+  p32(b, 1); p32(b + 4, 8 + n); p32(b + 8, type); p32(b + 12, n); memcpy(b + 16, body, n);
+  host_write2(c, VMPKT_INBAND, 0, 0, 0, b, 16 + n);
+}
+static void m_info(struct hchan *c) {
+  uint8_t b[300];
+  memset(b, 0, sizeof b);
+  p32(b, 32); b[4] = 0x5e; b[5] = 0x04; b[6] = 0x21; b[7] = 0x06;       /* hv_input_dev_info: size, vendor, product */
+  uint8_t *hd = b + 32;                                                 /* the HID descriptor, then the report's */
+  hd[0] = 9; hd[1] = 0x21; hd[2] = 0x01; hd[3] = 0x01; hd[4] = 0; hd[5] = 1; hd[6] = 0x22; hd[7] = (uint8_t)m_desc_len; hd[8] = (uint8_t)(m_desc_len >> 8);
+  memcpy(hd + 9, m_desc, m_desc_len);
+  m_send(c, 2, b, 32 + 9 + m_desc_len);
+}
+static void host_mouse(struct hchan *c) {
+  uint8_t buf[512]; uint64_t tr; int n;
+  while ((n = host_read(c, buf, &tr)) > 0) {
+    uint32_t off = (buf[2] | buf[3] << 8) * 8;
+    if (g32(buf + off) != 1) continue;                                  /* a pipe's data */
+    uint32_t t = g32(buf + off + 8);
+    if (t == 0) {                                                       /* the protocol asked */
+      m_reqs++; m_reqver = g32(buf + off + 16); m_reqflags = buf[6] | buf[7] << 8;
+      if (m_mute) continue;
+      uint8_t r[5]; p32(r, m_reqver); r[4] = m_refuse ? 0 : 1;
+      m_send(c, 1, r, 5);
+      if (!m_refuse && !m_noinfo) m_info(c);
+    } else if (t == 3 && g32(buf + off + 12) == 1) m_acks++;
+  }
+}
+/* a report: the buttons byte, X, Y, the wheel (Hyper-V's layout) */
+static void m_report(struct hchan *c, int b, int x, int y, int w) {
+  uint8_t r[6] = { (uint8_t)b, (uint8_t)x, (uint8_t)(x >> 8), (uint8_t)y, (uint8_t)(y >> 8), (uint8_t)w };
+  m_send(c, 4, r, 6);
+}
+static void mreset(const uint8_t *d, uint32_t n) {
+  hvmouse_forget(); vreset(); m_auto = 1; m_refuse = m_mute = m_noinfo = 0; m_reqs = m_acks = m_reqflags = 0; m_reqver = 0;
+  m_desc = d; m_desc_len = n; mouse_offer = 1;
+}
+static void w106(void) {
+  int x, y, b, z, v[10];
+  printf("test-vmbus: the synthetic mouse (hvmouse.c)\n");
+  reset(); mreset(HV_DESC, sizeof HV_DESC);
+  { int r = hvmouse_init();
+    ok(r == 1 && hvmouse_on && hvmouse_layout_read && strstr(hvmouse_why, "synthetic mouse (hvmouse), version 2.0"), hvmouse_why); }
+  ok(m_reqs == 1 && m_reqver == 0x00020000 && (m_reqflags & 1), "... its protocol asked once: version 2.0, a completion asked for");
+  ok(m_acks == 1, "... the device's information acknowledged");
+  hvmouse_layout(v);
+  ok(!v[0] && v[1] == 0 && v[2] == 5 && v[3] == 8 && v[4] == 16 && v[5] == 24 && v[6] == 16 && v[7] == 40 && v[8] == 8 && v[9] == 32767,
+     "... its report's layout read from the descriptor: 5 buttons, X at bit 8 and Y at 24 (16 bits, 0-32767), the wheel at 40");
+  struct hchan *c = hchan_of(18);
+  ok(!hvmouse_take(&x, &y, &b, &z), "no report yet: nothing to take");
+  m_report(c, 1, 16384, 8192, 0);
+  ok(hvmouse_poll() == 1 && hvmouse_take(&x, &y, &b, &z) && x == 32768 && y == 16384 && b == 1 && z == 0,
+     "a report: X 16384 and Y 8192 of 32767, the left button: 32768 and 16384 of 65535, the display's left");
+  ok(!hvmouse_take(&x, &y, &b, &z), "... taken: nothing new after");
+  m_report(c, 2, 32767, 0, 0); hvmouse_poll(); hvmouse_take(&x, &y, &b, &z);
+  int right = b, ex = x, ey = y;
+  m_report(c, 4, 0, 32767, 0); hvmouse_poll(); hvmouse_take(&x, &y, &b, &z);
+  ok(right == 4 && b == 2 && ex == 65535 && ey == 0 && x == 0 && y == 65535, "the right button the display's 4, the middle its 2; the corners 0 and 65535");
+  m_report(c, 0, 100, 100, 1); m_report(c, 0, 200, 200, 1); m_report(c, 0, 300, 300, 0xff);
+  ok(hvmouse_poll() == 3 && hvmouse_take(&x, &y, &b, &z) && z == 1 && x == 300 * 65535 / 32767, "three reports before a take: the last place, the wheel's clicks summed (+1 +1 -1)");
+  ok(hvmouse_reports == 6, "... six reports counted");
+  /* a report ID and 12-bit axes */
+  reset(); mreset(ID_DESC, sizeof ID_DESC);
+  ok(hvmouse_init() == 1 && hvmouse_layout_read, "a descriptor with report 2 and 12-bit X and Y: taken");
+  hvmouse_layout(v);
+  ok(v[0] == 2 && v[1] == 8 && v[2] == 3 && v[3] == 16 && v[4] == 12 && v[5] == 28 && v[6] == 12 && v[8] == 0 && v[9] == 4095,
+     "... its layout: report 2, 3 buttons at bit 8, X at 16 and Y at 28 (12 bits, 0-4095), no wheel");
+  c = hchan_of(18);
+  { uint8_t r[5] = { 2, 1, 0xff, 0xff, 0x7f };                         /* X 4095, Y 2047, the left button */
+    m_send(c, 4, r, 5); hvmouse_poll();
+    ok(hvmouse_take(&x, &y, &b, &z) && x == 65535 && y == 2047 * 65535 / 4095 && b == 1, "... a report 2: X 4095 the right edge, Y 2047 the middle, the left button");
+    r[0] = 3; m_send(c, 4, r, 5); hvmouse_poll();
+    ok(!hvmouse_take(&x, &y, &b, &z), "... a report 3 (not the pointer's) let be"); }
+  reset(); mreset(BAD_DESC, sizeof BAD_DESC);
+  ok(hvmouse_init() == 1 && !hvmouse_layout_read && strstr(hvmouse_why, "layout assumed"), "a descriptor with no X: Hyper-V's layout assumed, said so");
+  reset(); mreset(HV_DESC, sizeof HV_DESC); m_refuse = 1;
+  ok(hvmouse_init() == -1 && strstr(hvmouse_why, "refused"), "the host refusing 2.0: no mouse, said why");
+  reset(); mreset(HV_DESC, sizeof HV_DESC); m_noinfo = 1;
+  ok(hvmouse_init() == -1 && strstr(hvmouse_why, "information never came"), "no device information: no mouse, said why");
+  reset(); mreset(HV_DESC, sizeof HV_DESC); m_mute = 1;
+  ok(hvmouse_init() == -1 && strstr(hvmouse_why, "no answer"), "the host never answering: no mouse, said why");
+  reset(); mreset(HV_DESC, sizeof HV_DESC); mouse_offer = 0;
+  ok(hvmouse_init() == 0 && strstr(hvmouse_why, "no synthetic mouse"), "Hyper-V offering no mouse: none, said why");
+  reset(); mreset(HV_DESC, sizeof HV_DESC); is_hyperv = 0;
+  ok(hvmouse_init() == 0, "not Hyper-V: none");
+  mouse_offer = 0;
+}
+
 int main(void) {
   char m[100];
   printf("test-vmbus: c4pc's Hyper-V side against a played Hyper-V (W9.1: hyperv.c)\n");
@@ -839,6 +960,7 @@ int main(void) {
   w93();
   w104();
   w105();
+  w106();
   printf("test-vmbus: %d ok, %s\n", oks, fail ? "FAILED" : "passed");
   return fail ? 1 : 0;
 }

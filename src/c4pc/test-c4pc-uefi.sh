@@ -8,34 +8,40 @@
 #   - C4IX's shell; DHCP through QEMU's e1000 and the hypervisor's router, a
 #     ping of the host, a file of 1 MB from the host over HTTP whole
 #   - a machine (C4IX's text one) started on hd0's /vm, and its shell
+#   test-c4pc-uefi.sh bios (make test-c4pc-isoboot): the same ISO, its UEFI
+#   entry on it, booted by the BIOS instead (QEMU's SeaBIOS, from the CD:
+#   GRUB's i386-pc): multiboot v1, as before; the same checks after.
 # Needs c4pc.iso with its UEFI entry (make c4pc-efi, then make c4pc.iso),
 # QEMU with KVM, OVMF (OVMF_CODE, OVMF_VARS: /usr/share/OVMF's 4 MB pair).
 set -u
+BIOS=; [ "${1:-}" = bios ] && BIOS=1
 cd "$(dirname "$0")/../.."
 [ -f ~/opt/pctools/env.sh ] && . ~/opt/pctools/env.sh
 Q=${QEMU:-$(command -v qemu-system-x86_64 || echo ~/opt/pctools/bin/qemu-system-x86_64)}
 CODE=${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.fd}
 VARS=${OVMF_VARS:-/usr/share/OVMF/OVMF_VARS_4M.fd}
-W=.c4pc/uefi; rm -rf $W; mkdir -p $W/www
+W=.c4pc/uefi${BIOS:+-bios}; rm -rf $W; mkdir -p $W/www
 fail=0
 ok () { echo "  ok    $*"; }
 bad () { echo "  FAIL  $*"; fail=1; }
 . src/c4pc/skip.sh
 [ -f c4pc.iso ] || { echo "test-c4pc-uefi: c4pc.iso is not built (make c4pc-efi, then make c4pc.iso)"; exit 1; }
 if [ ! -x "$Q" ] || [ ! -w /dev/kvm ]; then skip_all "c4pc by UEFI (no qemu-system-x86_64 with KVM)"; fi
-if [ ! -f "$CODE" ] || [ ! -f "$VARS" ]; then skip_all "c4pc by UEFI (no OVMF: $CODE, $VARS; the package ovmf)"; fi
+if [ -z "$BIOS" ] && { [ ! -f "$CODE" ] || [ ! -f "$VARS" ]; }; then skip_all "c4pc by UEFI (no OVMF: $CODE, $VARS; the package ovmf)"; fi
 command -v xorriso > /dev/null && ! xorriso -indev c4pc.iso -report_el_torito plain 2> /dev/null | grep -q "UEFI" &&
   { bad "c4pc.iso has no UEFI boot entry (make c4pc-efi where GRUB's x86_64-efi is, then make c4pc.iso)"; echo "test-c4pc-uefi: FAILED"; exit 1; }
-cp "$VARS" $W/vars.fd
+command -v xorriso > /dev/null && xorriso -indev c4pc.iso -report_el_torito plain 2> /dev/null | grep -q "BIOS" &&
+  ok "c4pc.iso's El Torito entries: $(xorriso -indev c4pc.iso -report_el_torito plain 2> /dev/null | grep -c 'boot img') ($(xorriso -indev c4pc.iso -report_el_torito plain 2> /dev/null | grep 'boot img' | awk '{print $5}' | tr '\n' ' '))"
+if [ -n "$BIOS" ]; then FW="-boot d"; else cp "$VARS" $W/vars.fd; FW="-drive if=pflash,format=raw,readonly=on,file=$CODE -drive if=pflash,format=raw,file=$W/vars.fd"; fi
 HP=${PORT:-$((19500 + $$ % 400))}
 head -c 1048576 /dev/urandom > $W/www/m1.bin
 want=$(python3 -c "import zlib,sys;print('%08x' % (zlib.crc32(open(sys.argv[1],'rb').read()) & 0xffffffff))" $W/www/m1.bin)
 python3 -m http.server $HP --bind 127.0.0.1 --directory $W/www > $W/http.log 2>&1 &
 hs=$!
 truncate -s 512M $W/hd.img
-echo "test-c4pc-uefi: c4pc.iso by UEFI (OVMF), the hypervisor's NAT entry"
+echo "test-c4pc-uefi: c4pc.iso by ${BIOS:+the BIOS (its UEFI entry on it too)}${BIOS:-UEFI (OVMF)}, the hypervisor's NAT entry"
 timeout 900 "$Q" -accel kvm -cpu host -smp 2 -m 1024 -machine pc,vmport=off -display none -no-reboot \
-  -drive if=pflash,format=raw,readonly=on,file="$CODE" -drive if=pflash,format=raw,file=$W/vars.fd \
+  $FW \
   -nic user,model=e1000 -serial unix:$W/ser.sock,server=on,wait=off \
   -drive file=$W/hd.img,format=raw,if=ide,index=0 -drive file=c4pc.iso,media=cdrom,if=ide,index=2 2> $W/qemu.err &
 q=$!
@@ -55,12 +61,19 @@ rm -f $W/hd.img $W/vars.fd
 tr -d '\r' < $W/s.txt > $W/s.lf
 L=$W/s.lf
 [ $st = 0 ] && ok "every step's answer came" || bad "a step's answer never came (qser: $(cat $W/qser.out))"
-grep -aq "^c4pc: started by multiboot2, on UEFI" $L && ok "c4pc started by multiboot2, on UEFI (GRUB's x86_64-efi build)" || bad "no 'started by multiboot2, on UEFI' line ($(grep -a '^c4pc:' $L | head -3 | tr '\n' ' '))"
-grep -aq "^c4pc: no ACPI" $L && bad "no ACPI found (multiboot2's RSDP)" || ok "ACPI found: multiboot2's RSDP (none in the BIOS's places on UEFI)"
+if [ -n "$BIOS" ]; then
+  grep -aq "^c4pc: started by multiboot2" $L && bad "the BIOS's GRUB started it by multiboot2" || ok "the BIOS's GRUB (i386-pc) started c4pc by multiboot v1, as before"
+  grep -aq "GNU GRUB" $L && ok "GRUB's menu over COM1" || bad "no GRUB menu seen"
+else
+  grep -aq "^c4pc: started by multiboot2, on UEFI" $L && ok "c4pc started by multiboot2, on UEFI (GRUB's x86_64-efi build)" || bad "no 'started by multiboot2, on UEFI' line ($(grep -a '^c4pc:' $L | head -3 | tr '\n' ' '))"
+fi
+if [ -n "$BIOS" ]; then where=" (the BIOS area)"; else where=": multiboot2's RSDP (none in the BIOS area on UEFI)"; fi
+grep -aq "^c4pc: no ACPI" $L && bad "no ACPI found" || ok "ACPI found$where"
 grep -aqE "^c4pc: a display of [0-9]+ x [0-9]+" $L && ok "the display: $(grep -aoE 'a display of [0-9]+ x [0-9]+' $L | head -1) (GOP's framebuffer)" || bad "no display line"
 grep -aqE "^c4pc: net: " $L && ok "the card: $(grep -a '^c4pc: net: ' $L | head -1 | cut -c12-80)" || bad "no network card"
 grep -aq "rtt min" $L && ok "a ping of the host through the router" || bad "no ping"
 grep -aq "$want" $L && ok "1 MB from the host over HTTP, whole (crc32 $want)" || bad "the 1 MB file's crc32 ($want) not seen"
 grep -aq "vm1 b: c4ix-sh" $L && ok "a machine (b, C4IX's text one) started, its shell" || bad "machine b never reached its shell"
-[ $fail = 0 ] && echo "test-c4pc-uefi: passed" || echo "test-c4pc-uefi: FAILED"
+T=test-c4pc-uefi; [ -n "$BIOS" ] && T=test-c4pc-isoboot
+[ $fail = 0 ] && echo "$T: passed" || echo "$T: FAILED"
 exit $fail

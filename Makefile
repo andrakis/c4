@@ -5008,6 +5008,11 @@ PHONY += test-mb2
 test-c4pc-uefi: c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-uefi.sh
 PHONY += test-c4pc-uefi
+# the same ISO, its UEFI entry on it, booted by the BIOS (SeaBIOS, from the
+# CD: GRUB's i386-pc menu over COM1): multiboot v1 as before, the same checks
+test-c4pc-isoboot: c4pc.iso
+	bash $(C4PC_SRC)/test-c4pc-uefi.sh bios
+PHONY += test-c4pc-isoboot
 test-c4pc-screen: test-c4pc-tiles c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-screen.sh
 PHONY += test-c4pc-screen

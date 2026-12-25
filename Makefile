@@ -4923,6 +4923,11 @@ PHONY += test-c4pc-ahci
 test-c4pc-blkmerge: c4pc.elf c4pcw64.elf c4pc.iso .c4pc/lib/libc4ix.c4s libc4ix.c4s
 	bash $(C4PC_SRC)/test-c4pc-blkmerge.sh
 PHONY += test-c4pc-blkmerge
+# several commands in flight on a SATA disk (NCQ): the queue's own test, two writers and a
+# power cut, a queue error mid-queue, the measure (plan-fastdisk, after D5)
+test-c4pc-ncq: c4pc-host c4pc.elf c4pcw64.elf c4pc.iso .c4pc/lib/libc4ix.c4s libc4ix.c4s
+	bash $(C4PC_SRC)/test-c4pc-ncq.sh
+PHONY += test-c4pc-ncq
 # a disk written by many programs at once, on four processors and one, in a
 # machine short of memory (test-c4ix-diskload.sh): every file what was written
 test-c4ix-diskload: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar

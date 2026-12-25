@@ -16,6 +16,7 @@
  * start/poll as ata.c's: a command started and left to the controller
  * while the processor goes back to its machines (dev.c's queue, one at a
  * time); a failed one is done again by rw once the port is restarted.
+ * A disk with NCQ has up to 31 at once instead (qstart, qpoll: below).
  *
  * The first AHCI controller on PCI buses 0-7 is the one used: a VM has
  * one, on bus 0. A PC with more has the others' disks unused, and so does
@@ -37,7 +38,7 @@ static void pci_wr(u32 bus, u32 dev, u32 fn, u32 off, u32 v) {
 /* the controller's registers, and a port's (at 100h + 80h each) */
 enum { CAP = 0x00, GHC = 0x04, HIS = 0x08, PI = 0x0C, CAP2 = 0x24, BOHC = 0x28 };
 enum { PCLB = 0x00, PCLBU = 0x04, PFB = 0x08, PFBU = 0x0C, PIS = 0x10, PIE = 0x14, PCMD = 0x18,
-       PTFD = 0x20, PSIG = 0x24, PSSTS = 0x28, PSCTL = 0x2C, PSERR = 0x30, PCI_ = 0x38 };
+       PTFD = 0x20, PSIG = 0x24, PSSTS = 0x28, PSCTL = 0x2C, PSERR = 0x30, PSACT = 0x34, PCI_ = 0x38 };
 enum { CMD_ST = 1, CMD_SUD = 2, CMD_FRE = 1 << 4, CMD_FR = 1 << 14, CMD_CR = 1 << 15 };
 /* a task file error; and the errors that stop a port (host bus fatal and data, interface
  * fatal and non-fatal, overflow, an unknown FIS) */
@@ -56,6 +57,9 @@ typedef struct sata {
   u8 *fis, *tab, *buf;                                       /* received FISes, the command table, the buffer */
   u8 *dst; u32 lba, n, polls; i64 t0;                        /* the command started (start, poll) */
   u32 bufn;                                                  /* buf's sectors: AHCI_BUF's, or 256 where memory is short */
+  u32 depth, qact, qpoison;                                  /* NCQ: tags at most, those in flight, a test's bad one's */
+  u8 *tabs;                                                  /* ... a command table a tag (256 bytes) */
+  struct { int write; u32 lba, n; u8 *buf; } qt[32];         /* ... each tag's command */
 } sata;
 #define PR(d, o) (*(volatile u32 *)((d)->p + (o)))
 
@@ -164,7 +168,7 @@ static void counted(blkdev *b, int write, u32 n) {
 }
 static int rw(blkdev *b, int write, u32 lba, u32 n, u8 *buf) {
   sata *d = (sata *)b;
-  if (d->busy) return -1;
+  if (d->busy || d->qact) return -1;
   while (n) {
     u32 k = n > d->bufn ? d->bufn : n;
     if (!d->lba48 && k > 255) k = 255;                       /* LBA28's count: 0 is 256, kept clear of */
@@ -185,7 +189,7 @@ static int rw(blkdev *b, int write, u32 lba, u32 n, u8 *buf) {
 static sata *running;
 static int start(blkdev *b, int write, u32 lba, u32 n, u8 *buf) {
   sata *d = (sata *)b;
-  if (running || d->busy || !n || n > d->bufn || (!d->lba48 && n > 255)) return -1;
+  if (running || d->busy || d->qact || !n || n > d->bufn || (!d->lba48 && n > 255)) return -1;
   if (write) memcpy(d->buf, buf, n * 512);
   d->busy = 1; d->write = write; d->dst = buf; d->lba = lba; d->n = n; d->t0 = plat_now_ms();
   issue(d, rw_cmd(d, write), write, lba, n, n * 512);
@@ -209,8 +213,109 @@ static int poll(blkdev *b, int block) {
 }
 static int flush(blkdev *b) {
   sata *d = (sata *)b;
-  if (d->busy) return -1;
+  if (d->busy || d->qact) return -1;
   return run(d, d->lba48 ? 0xEA : 0xE7, 0, 0, 0, 0);         /* FLUSH CACHE (EXT) */
+}
+
+/* ---- NCQ (plan-fastdisk, after D5) ----
+ * A disk that has it (IDENTIFY word 76 bit 8) on a controller that has it
+ * (CAP.SNCQ) takes up to depth commands at once (dev.c's queue: qstart,
+ * qpoll): READ/WRITE FPDMA QUEUED, each in the command slot of its tag
+ * with a command table of its own, the sectors moved straight to or from
+ * the queue's buffer (xmalloc's: below 4 GB). The disk ends them in its own
+ * order and says so by a Set Device Bits FIS: done are the tags issued
+ * whose PxSACT and PxCI bits have gone (looked for in our memory first, the
+ * port's registers read every 256th look, as look()). On a failed one (a
+ * task file error: the disk gives up the rest) or 10 s without one done,
+ * the port is reset (COMRESET: the disk's queue gone) and every tag in
+ * flight done again alone by rw, the reads read again and the writes
+ * written again (dev.c never has two on a sector in flight, so their order
+ * does not matter); those that fail again are told. qstart counts for
+ * itself any command it is given on a sector one in flight has
+ * (blk_merges[5]: 0). A slot is kept spare: --blk-fail-ncq N's Nth command
+ * started beside another brings a read past the disk's end with it, on
+ * that slot, so that the disk fails it and the rest are done again */
+extern unsigned long long blk_merges[];
+u32 ahci_fail_ncq;                                           /* pc.c --blk-fail-ncq N */
+static u32 ncq_beside;
+static void qfis(sata *d, int tag, int write, u32 lba, u32 n, u8 *buf) {
+  u8 *f = d->tabs + tag * 256;
+  for (int i = 0; i < 64; i++) f[i] = 0;
+  f[0] = 0x27; f[1] = 0x80; f[2] = write ? 0x61 : 0x60;     /* WRITE / READ FPDMA QUEUED */
+  f[3] = (u8)n; f[11] = (u8)(n >> 8);                         /* the count in the features */
+  f[4] = (u8)lba; f[5] = (u8)(lba >> 8); f[6] = (u8)(lba >> 16); f[7] = 0x40; f[8] = (u8)(lba >> 24);
+  f[12] = (u8)(tag << 3);                                     /* the tag in the count */
+  u32 *prd = (u32 *)(f + 0x80);
+  prd[0] = (u32)(uintptr_t)buf; prd[1] = 0; prd[2] = 0; prd[3] = n * 512 - 1;
+  u32 *h = d->clist + tag * 8;
+  h[0] = 5 | (write ? 1u << 6 : 0) | 1u << 16; h[1] = 0; h[2] = (u32)(uintptr_t)f; h[3] = 0;
+  __asm__ volatile("" ::: "memory");
+  PR(d, PSACT) = 1u << tag;
+  PR(d, PCI_) = 1u << tag;
+}
+static int qstart(blkdev *b, int tag, int write, u32 lba, u32 n, u8 *buf) {
+  sata *d = (sata *)b;
+  if (d->busy || running || tag < 0 || (u32)tag >= d->depth || (d->qact >> tag & 1) || !n || n > 65535 ||
+      ((uintptr_t)buf & 1) || (uint64_t)(uintptr_t)buf + n * 512ull > 0xFFFFFFFFull) return -1;
+  for (u32 t = 0; t < d->depth; t++)
+    if ((d->qact >> t & 1) && d->qt[t].lba < lba + n && lba < d->qt[t].lba + d->qt[t].n) blk_merges[5]++;
+  int beside = d->qact != 0;
+  if (!beside) { d->t0 = plat_now_ms(); PR(d, PIS) = 0xFFFFFFFFu; }
+  d->qt[tag].write = write; d->qt[tag].lba = lba; d->qt[tag].n = n; d->qt[tag].buf = buf;
+  d->qact |= 1u << tag;
+  qfis(d, tag, write, lba, n, buf);
+  if (beside && ahci_fail_ncq && ++ncq_beside == ahci_fail_ncq && !d->qpoison) {
+    d->qpoison = 1u << d->depth;
+    qfis(d, (int)d->depth, 0, d->b.sectors, 1, d->buf);
+  }
+  return 0;
+}
+/* the port reset (COMRESET) and started again, its commands gone */
+static void port_reset(sata *d) {
+  PR(d, PCMD) &= ~(u32)CMD_ST;
+  until(&PR(d, PCMD), CMD_CR, 0, 500);
+  PR(d, PSCTL) = (PR(d, PSCTL) & ~0xFu) | 1;
+  i64 t0 = plat_now_ms(); while (plat_now_ms() - t0 < 2) io_pause();
+  PR(d, PSCTL) &= ~0xFu;
+  until(&PR(d, PSSTS), 0xF, 3, 1000);
+  PR(d, PSERR) = 0xFFFFFFFFu;
+  until(&PR(d, PTFD), 0x88, 0, 5000);
+  port_start(d);
+}
+static u32 qagain(sata *d, u32 *failed) {
+  u32 all = d->qact;
+  blk_merges[6]++;
+  d->qact = 0; d->qpoison = 0;
+  port_reset(d);
+  for (int t = 0; t < 32; t++)
+    if (all >> t & 1) {
+      blk_merges[7]++;
+      if (rw(&d->b, d->qt[t].write, d->qt[t].lba, d->qt[t].n, d->qt[t].buf)) *failed |= 1u << t;
+    }
+  return all;
+}
+static u32 qpoll(blkdev *b, int wait, u32 *failed) {
+  sata *d = (sata *)b;
+  *failed = 0;
+  if (!d->qact) return 0;
+  for (;;) {
+    if (*(volatile u8 *)&d->fis[0x58] != 0xA1 && (++d->polls & 255)) {
+      if (!wait) return 0;
+      io_pause(); continue;
+    }
+    d->fis[0x58] = 0;                                        /* the Set Device Bits FIS's type: 0xA1 when the next comes */
+    __asm__ volatile("" ::: "memory");
+    if (PR(d, PIS) & (IS_TFES | IS_ERRS)) return qagain(d, failed);
+    u32 out = PR(d, PSACT) | PR(d, PCI_), done = d->qact & ~out;
+    if (done) {
+      d->qact &= ~done; d->t0 = plat_now_ms();
+      for (int t = 0; t < 32; t++) if (done >> t & 1) counted(&d->b, d->qt[t].write, d->qt[t].n);
+      return done;
+    }
+    if (plat_now_ms() - d->t0 > 10000) return qagain(d, failed);
+    if (!wait) return 0;
+    io_pause();
+  }
 }
 
 /* port PORT's drive: a block device if it is an ATA disk, else 0 */
@@ -252,6 +357,13 @@ static sata *port_disk(int port) {
   }
   while (k && w[k - 1] == ' ') k--;
   w[k] = 0;
+  /* NCQ: the disk's depth (word 75) and the controller's slots, one kept spare */
+  u32 slots = ((cap >> 8) & 31) + 1, qd = (u32)(id[75] & 31) + 1;
+  d->tabs = dma_mem(256 * 32, 128);
+  if ((cap & (1u << 30)) && (id[76] & (1u << 8)) && d->lba48 && d->tabs && slots >= 3) {
+    d->depth = qd < slots - 1 ? qd : slots - 1;
+    if (d->depth > 1) { d->b.depth = d->depth; d->b.qstart = qstart; d->b.qpoll = qpoll; }
+  }
   d->b.rw = rw; d->b.flush = flush; d->b.start = start; d->b.poll = poll; d->b.ctx = d;
   return d;
 none:

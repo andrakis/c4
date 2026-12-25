@@ -303,6 +303,13 @@ typedef struct blkdev {
   u32 most;                            /* the sectors one start takes at most (dev.c's merged writes); 0: BLK_MAX_RUN */
   unsigned long long rd, wr;           /* bytes read and written by a machine's BLK commands (INFO's blkN) */
   unsigned long long io_rd, io_wr;     /* ... by the PC's own driver (ata.c: HOST's diskioN) */
+  /* several commands at once (NCQ, ahci.c): up to DEPTH in flight, each
+   * by its tag (0 to depth - 1): qstart as start, and qpoll the tags it
+   * finds done (WAIT: until one is), FAILED those of them that failed, a
+   * read's sectors in its buf. depth 0 or 1: start and poll alone */
+  u32 depth;
+  int (*qstart)(struct blkdev *, int tag, int write, u32 lba, u32 n, u8 *buf);
+  u32 (*qpoll)(struct blkdev *, int wait, u32 *failed);
 } blkdev;
 
 /* ---- the MMU's registers, a window at 0x500 (mmu.c, libjs/mmu.js) ---- */

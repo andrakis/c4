@@ -1251,11 +1251,17 @@ void pc_main(u32 magic, struct mb_info *mb) {
     /* the disks' merged writes (dev.c): SECTORS a command at most, 0 none
      * merged (plan-fastdisk D5's measure); and a test's failed one, the Nth */
     /* ... and --blk-plug MS: a write that more could join waits up to MS for them */
-    else if ((!strcmp(args[a], "--blk-merge") || !strcmp(args[a], "--blk-fail-merge") || !strcmp(args[a], "--blk-plug")) && a + 1 < nargs) {
-      extern u32 blk_merge_most, blk_fail_merge, blk_plug_ms;
-      int k = !strcmp(args[a], "--blk-fail-merge") ? 1 : !strcmp(args[a], "--blk-plug") ? 2 : 0;
+    /* ... --blk-ncq N: N commands in flight on a disk at most (1, the default:
+     * one at a time; NCQ, ahci.c: 8), and --blk-fail-ncq N: a test's queue error, by the
+     * Nth command started beside another */
+    else if ((!strcmp(args[a], "--blk-merge") || !strcmp(args[a], "--blk-fail-merge") || !strcmp(args[a], "--blk-plug") ||
+              !strcmp(args[a], "--blk-ncq") || !strcmp(args[a], "--blk-fail-ncq")) && a + 1 < nargs) {
+      extern u32 blk_merge_most, blk_fail_merge, blk_plug_ms, blk_ncq_most, ahci_fail_ncq;
+      int k = !strcmp(args[a], "--blk-fail-merge") ? 1 : !strcmp(args[a], "--blk-plug") ? 2 :
+              !strcmp(args[a], "--blk-ncq") ? 3 : !strcmp(args[a], "--blk-fail-ncq") ? 4 : 0;
       u32 v = 0; for (char *p = args[++a]; *p >= '0' && *p <= '9'; p++) v = v * 10 + (u32)(*p - '0');
-      if (k == 1) blk_fail_merge = v; else if (k == 2) blk_plug_ms = v; else blk_merge_most = v;
+      if (k == 1) blk_fail_merge = v; else if (k == 2) blk_plug_ms = v; else if (k == 3) blk_ncq_most = v;
+      else if (k == 4) ahci_fail_ncq = v; else blk_merge_most = v;
     }
     else if (!strcmp(args[a], "--no-cdrom")) cdrom = 0;      /* the CD drives left be (cdrom.c): a session libjs can match */
     else if (!strcmp(args[a], "--hv")) hv = 1;                  /* the hypervisor: this machine VM 0 (hv.c) */

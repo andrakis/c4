@@ -233,6 +233,31 @@ dragged 40 pixels, about 4 KB. The ask runs under the device lock (every
 machine's devices wait for it): INFO 0's `screenpack` line gives the asks,
 tiles and bytes so far, and the last and longest ask's time in microseconds.
 
+**Measured** (W4, `make test-hvweb-measure`: QEMU with KVM on a busy build
+host, VM 0 at its desktop over its wallpaper, Machines showing a text guest;
+numbers to compare, not a PC's):
+
+| Case | Frames | Bytes | SCREEN under the device lock |
+|---|---|---|---|
+| The whole 1024x768 desktop, anew | 1 (2 asks: 256 KB, the root half's buffer, is reached) | 256 KB, 2031 tiles; 115 ms from the view's open | 4 ms the last ask, 44 ms the longest |
+| The desktop left alone, 3 s | 5 | 142 KB (the clock and the panel) | |
+| Machines' window dragged 2 s, 40 moves of 8 px | 26: 12.5 a second | 5.3 MB: 2.7 MB a second, the largest frame 222 KB, ~1400 tiles a frame | 44 ms at most |
+| 16 keys typed at a text guest's screen as pixels | 17 | 267 KB: 17 KB a key (each line scrolls the screen) | |
+
+What they say (the plan's W4 question, whether to pack better):
+
+- Typing at a text screen as pixels is the one case that costs too much, and
+  the text form (W8, below) answers it: a key is one cell, 26 bytes.
+- A dragged window over a picture is 2.7 MB a second at 12.5 frames: fine on
+  a LAN, heavy over a slow link. Deflate on whole messages (`deflate-raw`) or
+  JPEG for picture tiles would cut it; neither is in, as the plan says, since
+  the case is not too slow on the LAN it is for, and either is a download (a
+  compressor) or a large encoder of our own.
+- The cost worth cutting next is the time SCREEN holds the device lock: up to
+  44 ms an ask, when every machine's devices wait. Packing from a copy of the
+  screen outside the lock would bring that to the copy's time. Not in W4: a
+  change to how hv.c takes the lock, for its own step.
+
 `hvweb screen ID` (root, in VM 0) asks it for machine ID as viewer 3, unpacks
 what comes, and checks the screen against THUMB's 160 x 120; `hvweb screen ID
 -k` says what changed since the last ask, and where.
@@ -323,6 +348,8 @@ it, or only nginx's.
 - `make test-c4pc-tiles`: tiles.h on Linux (`src/c4pc/test-tiles.c`): screens
   packed, every message unpacked and compared; nothing changed gives no tiles, a
   moved window exactly its tiles, a small message the rest over the next asks.
+- `make test-hvweb-measure` (W4): the table above, in QEMU; it checks only that
+  the frames came and the window was found and moved.
 - `make test-c4pc-screen`: SCREEN in QEMU through `hvweb screen`: VM 0's display
   and a text guest's, each against THUMB, again at once (nothing), a line echoed
   on the guest's screen (`vm keys`: not all 1000 tiles; a full screen

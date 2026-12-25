@@ -4956,6 +4956,15 @@ test-c4pc-tiles: $(C4PC_SRC)/test-tiles.c $(C4PC_SRC)/pc/tiles.h
 	gcc -O2 -Wall -I $(C4PC_SRC) $(C4PC_SRC)/test-tiles.c -o .c4pc/test-tiles
 	.c4pc/test-tiles
 PHONY += test-c4pc-tiles
+# c4pc's Hyper-V guest side (plan-hvweb W9, ~/gate/plans/plan-hvweb-w9.md):
+# pc/hyperv.c (and vmbus.c, netvsc.c as they come) against a Hyper-V played
+# on Linux (test-vmbus.c), built with HV_PLAYED. Seconds
+HV_GUEST_SRC := $(C4PC_SRC)/pc/hyperv.c
+test-vmbus: $(C4PC_SRC)/test-vmbus.c $(HV_GUEST_SRC) $(C4PC_SRC)/pc/hyperv.h
+	mkdir -p .c4pc
+	gcc -O2 -Wall -Wextra -Wno-unused-parameter -D HV_PLAYED -I $(C4PC_SRC) $(C4PC_SRC)/test-vmbus.c $(HV_GUEST_SRC) -o .c4pc/test-vmbus
+	.c4pc/test-vmbus
+PHONY += test-vmbus
 test-c4pc-screen: test-c4pc-tiles c4pc.elf c4pc.iso
 	bash $(C4PC_SRC)/test-c4pc-screen.sh
 PHONY += test-c4pc-screen

@@ -825,6 +825,8 @@ void isr(struct regs *r) {
   /* the other processors' wake-up IPI (ap.c), and the local APIC's spurious one */
   if (r->vec == 240) { extern void lapic_eoi(void); lapic_eoi(); return; }
   if (r->vec == 255) return;
+  /* Hyper-V's SINT2 (VMBus, pc/hyperv.c): auto-EOI, and its messages are polled */
+  if (r->vec == 241) return;
   u32 irq = (u32)r->vec - 32;
   if (irq == 0) { extern void ap_tick(void), pc_lock_sample(void); ticks++; pc_lock_sample(); ap_tick(); }
   else if (irq == 1) kbd_irq();
@@ -850,7 +852,7 @@ static void idt_set(int n, void (*f)(void)) {
 }
 
 #define STUBS(X) X(0) X(1) X(2) X(3) X(4) X(5) X(6) X(7) X(8) X(9) X(10) X(11) X(12) X(13) X(14) X(15) X(16) X(17) X(18) X(19) \
-  X(32) X(33) X(34) X(35) X(36) X(37) X(38) X(39) X(40) X(41) X(42) X(43) X(44) X(45) X(46) X(47) X(240) X(255)
+  X(32) X(33) X(34) X(35) X(36) X(37) X(38) X(39) X(40) X(41) X(42) X(43) X(44) X(45) X(46) X(47) X(240) X(241) X(255)
 #define DECL(n) void isr##n(void);
 STUBS(DECL)
 

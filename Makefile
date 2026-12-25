@@ -4328,14 +4328,16 @@ C4OR1K_SET := .c4pc/or1kset/boot/or1k
 C4OR1K_ETC := $(shell find $(C4PC_SRC)/or1k/etc -type f 2>/dev/null)
 C4OR1K_ADD := $(foreach f,$(C4OR1K_ETC),--add $(patsubst $(C4PC_SRC)/or1k/%,%,$(f))=$(f))
 # The full set's gcc and binutils are ours (src/c4pc/or1k/gcc, make or1k-gcc),
-# laid over the sysroot's; remove.txt takes out what ours has under other names
-C4OR1K_GCC_RM := $(foreach f,$(shell cat $(C4PC_SRC)/or1k/gcc/remove.txt 2>/dev/null),--remove $(f))
-$(C4OR1K_SET)/full.blob: $(C4OR1K_SRC)/tools/mkbootfs.js $(C4OR1K_ETC) $(C4PC_SRC)/or1k-NOTICE.txt $(wildcard $(C4OR1K_SYSROOT)/fs.json) .c4pc/or1kgcc/root.stamp $(C4PC_SRC)/or1k/gcc/remove.txt
+# and so are the programs whose shipped sources are gone (src/c4pc/or1k/userland,
+# make or1k-user: DirectFB, coremark), laid over the sysroot's; each remove.txt
+# takes out what they replace under other names, or leave out (Frodo)
+C4OR1K_GCC_RM := $(foreach f,$(shell cat $(C4PC_SRC)/or1k/gcc/remove.txt $(C4PC_SRC)/or1k/userland/remove.txt 2>/dev/null),--remove $(f))
+$(C4OR1K_SET)/full.blob: $(C4OR1K_SRC)/tools/mkbootfs.js $(C4OR1K_ETC) $(C4PC_SRC)/or1k-NOTICE.txt $(wildcard $(C4OR1K_SYSROOT)/fs.json) .c4pc/or1kgcc/root.stamp $(C4PC_SRC)/or1k/gcc/remove.txt .c4pc/or1kuser/root.stamp $(C4PC_SRC)/or1k/userland/remove.txt
 	@test -f $(C4OR1K_SYSROOT)/fs.json || { echo "$@: no $(C4OR1K_SYSROOT) (andrakis/c4-or1k-sysroot)"; exit 1; }
 	rm -rf $(C4OR1K_SET) && mkdir -p $(C4OR1K_SET)
 	node $(C4OR1K_SRC)/tools/mkbootfs.js --packed $(C4OR1K_ADD) $(C4OR1K_SET)/base.idx $(C4OR1K_SET)/base.blob \
 		$(C4OR1K_SYSROOT)/or1k/basefs.json $(C4OR1K_SYSROOT)/or1k/basefs
-	node $(C4OR1K_SRC)/tools/mkbootfs.js --packed $(C4OR1K_ADD) $(C4OR1K_GCC_RM) --tree .c4pc/or1kgcc/root $(C4OR1K_SET)/full.idx $(C4OR1K_SET)/full.blob.new \
+	node $(C4OR1K_SRC)/tools/mkbootfs.js --packed $(C4OR1K_ADD) $(C4OR1K_GCC_RM) --tree .c4pc/or1kgcc/root --tree .c4pc/or1kuser/root $(C4OR1K_SET)/full.idx $(C4OR1K_SET)/full.blob.new \
 		$(C4OR1K_SYSROOT)/or1k/basefs.json $(C4OR1K_SYSROOT)/or1k/basefs $(C4OR1K_SYSROOT)/fs.json $(C4OR1K_SYSROOT)/fs
 	cp $(C4PC_SRC)/or1k-NOTICE.txt $(C4OR1K_SET)/NOTICE
 	@# what is not ours to give is not in it (andrakis/c4-or1k-sysroot's README)
@@ -4379,6 +4381,14 @@ OR1K_GCC_FILES := $(filter-out %/README.md,$(wildcard $(C4PC_SRC)/or1k/gcc/*))
 	bash $(C4PC_SRC)/or1k/gcc/gcc.sh $(OR1K_DL) .c4pc/or1kgcc
 or1k-gcc: .c4pc/or1kgcc/root.stamp
 PHONY += or1k-gcc
+# The guests' programs whose shipped sources are gone, rebuilt from the nearest
+# ones with or1k-gcc's cross gcc (src/c4pc/or1k/userland/README.md), cached like
+# the rest (user.sh; a recipe not in the cache builds in about 10 minutes)
+OR1K_USER_FILES := $(filter-out %/README.md %/remove.txt,$(wildcard $(C4PC_SRC)/or1k/userland/*))
+.c4pc/or1kuser/root.stamp: $(OR1K_USER_FILES) .c4pc/or1kgcc/root.stamp
+	bash $(C4PC_SRC)/or1k/userland/user.sh $(OR1K_DL) .c4pc/or1kgcc $(C4OR1K_SYSROOT) .c4pc/or1kuser
+or1k-user: .c4pc/or1kuser/root.stamp
+PHONY += or1k-user
 c4pc.iso: c4pc.elf c4pc64.elf .c4pc/diskz.tar .c4pc/kernel/c4ix32.c4r $(C4PC_IMAGES_DEP) $(C4PC_SRC)/pc/grub.cfg tools/mkpkg.py $(wildcard pkgs/*.txt) \
           .c4pc/grub/c4pc-core.img $(C4PC_SRC)/pc/grub-disk.cfg $(C4PC_ISO64) .c4pc/c4dos.tar \
           c4ke.c4r c4dos-clock.c4r .c4pc/c4ke64.tar .c4pc/c4dos64.tar $(C4PC_OR1K_DEP) | c4ix-pkgs

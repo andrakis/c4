@@ -1335,10 +1335,14 @@ static int slot_free() {
 static void ws_open(int k, char *rq, char *tok) {
     char key[64], acc[80], up[32], kg[128], *q, head[300];
     unsigned char dig[20];
-    int vid, sl;
+    int vid, sl, text;
     q = strstr(rq, "id=");
     vid = q && q < strchr(rq, '\n') ? atoi(q + 3) : -1;
     if (vid < 0 || vid > 7) { answer_text(k, "400 Bad Request", "", "/ws?id=MACHINE\n"); return; }
+    // text=1 on the request line: a text screen as its cells (W8). Read now:
+    // the request's buffer is the WebSocket's input's below
+    q = strstr(rq, "text=1");
+    text = vid > 0 && q && q < strchr(rq, '\n');
     if (!header(rq, "Upgrade", up, sizeof up) || strcasecmp(up, "websocket") || !header(rq, "Sec-WebSocket-Key", key, sizeof key) || strlen(key) > 40) {
         answer_text(k, "400 Bad Request", "", "a WebSocket, please\n"); return;
     }
@@ -1355,7 +1359,7 @@ static void ws_open(int k, char *rq, char *tok) {
     cs[k].state = ST_WS;
     cs[k].slot = sl; cs[k].vid = vid; cs[k].acked = 1; cs[k].pending = 0; cs[k].anew = 1; cs[k].closing = 0;
     cs[k].tick = 0; cs[k].noscr = 0;
-    cs[k].text = vid > 0 && strstr(rq, "text=1") && strstr(rq, "text=1") < strchr(rq, '\n');
+    cs[k].text = text;
     strcpy(cs[k].tok, tok);
 }
 

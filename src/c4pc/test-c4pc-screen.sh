@@ -36,8 +36,8 @@ QSER_T=180 python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep
   "send:mount cdrom\\n" "sleep:1" "send:mkfs hd0\\n" "sleep:2" "send:mkdir /vm\\n" "send:mount hd0 /vm\\n" "sleep:1" \
   "send:vm create b 0 0 c4ix-text\\n" "expect:vm up b starts it" \
   "send:vm up b\\n" "expect:vm1 b: c4ix-sh" "sleep:4" \
-  "cmd:hvweb screen 1" \
-  "send:vm keys b echo screen-check-line\\n" "expect:vm1 b: screen-check-line" "sleep:3" \
+  "cmd:hvweb screen 1" "cmd:vm info control" \
+  "send:vm keys b echo screen-check-line\\n" "expect:vm1 b: screen-check-line" "sleep:3" "cmd:vm info control" \
   "cmd:hvweb screen 1 -k" "cmd:vm info b" "send:vm keys b echo screen-check-two\\n" "expect:vm1 b: screen-check-two" "sleep:3" "cmd:hvweb screen 1 -k" \
   "cmd:vm info control" > $W/qser.out
 st=$?
@@ -48,6 +48,7 @@ L=$W/s.lf
 [ $st = 0 ] && ok "every step's answer came" || bad "a step's answer never came (qser: $(cat $W/qser.out))"
 grep -a "^hvweb: screen" $L | sed 's/^/  | /'
 grep -a "^vm1 b: screen-check" $L | sed 's/^/  | /'
+grep -a "^screenslot\|^screentext" $L | sed "s/^/  | /"
 # hvweb: screen 0: 1024x768, frame N: T tiles (solid ...), B bytes in A asks, M ms, anew
 l=$(grep -aE "^hvweb: screen 0: 1024x768, frame [0-9]+: [0-9]+ tiles" $L | head -1)
 t=$(echo "$l" | sed -E 's/.*frame [0-9]+: ([0-9]+) tiles.*/\1/')

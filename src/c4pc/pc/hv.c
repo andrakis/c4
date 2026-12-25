@@ -1012,6 +1012,18 @@ static i32 info(int id, u32 addr, u32 len) {
     { u32 c = 0, t = 0; u64 by = 0;
       for (int k = 0; k < NVIEW; k++) { c += tviews[k].calls; t += tviews[k].tiles; by += tviews[k].bytes; }
       PUT("\nscreenpack "); NUM(c); PUT(" "); NUM(t); PUT(" "); NUM(by); PUT(" "); NUM(screen_last_us); PUT(" "); NUM(screen_max_us); }
+    /* (W4's check, for now) each viewer's kept screen and the text pixels' cache, as checksums */
+    for (int k = 0; k < NVIEW; k++) if (tviews[k].last) {
+      u32 sum = 0, n = (u32)tviews[k].w * (u32)tviews[k].h;
+      for (u32 i = 0; i < n; i++) sum = sum * 31 + (tviews[k].last[i] & 0xffffff);
+      PUT("\nscreenslot "); NUM((u32)k); PUT(" "); NUM((u32)tviews[k].id); PUT(" "); NUM((u32)tviews[k].w); PUT(" "); NUM((u32)tviews[k].h); PUT(" "); NUM(sum);
+      PUT(" "); NUM((u32)(size_t)tviews[k].last);
+    }
+    if (tpix && tpix_id > 0) {
+      u32 sum = 0;
+      for (u32 i = 0; i < 640 * 400; i++) sum = sum * 31 + (tpix[i] & 0xffffff);
+      PUT("\nscreentext "); NUM((u32)tpix_id); PUT(" "); NUM(tpix_seq); PUT(" "); NUM(vms[tpix_id].tseq); PUT(" "); NUM(sum); PUT(" "); NUM((u32)(size_t)tpix);
+    }
   }
   if (id && v->last) { PUT("\nkept "); NUM((u32)v->last_w); PUT(" "); NUM((u32)v->last_h); }
   if (id && v->state == S_RUN) { PUT("\nscreen "); PUT(text_shown(v) ? "text" : "display"); }

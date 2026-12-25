@@ -27,7 +27,14 @@ are the plan.
   then CMD; RES answers. VM 0 alone makes, starts, stops and attaches;
   any machine may ask its id and name (MYNAME), say its hostname
   (SETHOST), say how it boots from its next start (BOOTDEV: its own,
-  never another's) and detach.
+  never another's) and detach. A command that writes an answer into the asker's memory
+  (INFO, LOG, HOST, THUMB, SCREEN, ...) has its buffer, as large as the
+  asker says it is, checked first (pc/hv.c answer_buf, dev.c
+  dev_dma_probe): a page of a user task's not there yet is its page fault
+  before the command does anything, and C4IX runs the store again once the
+  page is mapped. A fault halfway, after the command acted, ran it twice
+  (SCREEN sent nothing the second time; LOG, HOST and THUMB leaked their
+  buffers), so a new command that answers says so in answer_buf.
 
 | CMD | | |
 |---|---|---|

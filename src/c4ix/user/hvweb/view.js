@@ -1,0 +1,291 @@
+// view.js -- hvweb's view of a machine (plan-hvweb W3, docs/c4pc-hvweb.md):
+// its screen from /ws?id=N as SCREEN's tiles (src/c4pc/pc/tiles.h), drawn on
+// a canvas; the keys and the mouse sent back as INPUT's. node loads it too
+// (test-hvweb-view.js): HV.unpack is the part that needs no page.
+'use strict';
+var HV = {};
+
+// a SCREEN message (a Uint8Array) applied to IMG (RGBA, W x H): its head and
+// the box of what it changed, or null if it is not one
+HV.unpack = function (m, img, iw) {
+  if (m.length < 16 || m[0] !== 0x48 || m[1] !== 0x56 || m[2] !== 0x53 || m[3] !== 0x31) return null;
+  var w = m[4] | m[5] << 8, h = m[6] | m[7] << 8;
+  var head = { w: w, h: h, frame: (m[8] | m[9] << 8 | m[10] << 16) + m[11] * 16777216, tiles: m[12] | m[13] << 8,
+               more: !!(m[14] & 1), text: !!(m[14] & 2), anew: !!(m[14] & 4), x0: 1e9, y0: 1e9, x1: 0, y1: 0 };
+  if (!img) return head;
+  var pos = 16, pal = new Array(16);
+  for (var t = 0; t < head.tiles; t++) {
+    if (pos + 7 > m.length) return null;
+    var x = m[pos] | m[pos + 1] << 8, y = m[pos + 2] | m[pos + 3] << 8, tw = m[pos + 4], th = m[pos + 5], kind = m[pos + 6];
+    pos += 7;
+    if (tw < 1 || th < 1 || tw > 16 || th > 16 || x + tw > w || y + th > h || kind > 3) return null;
+    if (x < head.x0) head.x0 = x;
+    if (y < head.y0) head.y0 = y;
+    if (x + tw > head.x1) head.x1 = x + tw;
+    if (y + th > head.y1) head.y1 = y + th;
+    var np = tw * th, k, o, i, j;
+    if (kind === 0) {
+      var r = m[pos], g = m[pos + 1], b = m[pos + 2];
+      pos += 3;
+      for (j = 0; j < th; j++) for (i = 0, o = ((y + j) * iw + x) * 4; i < tw; i++, o += 4) { img[o] = r; img[o + 1] = g; img[o + 2] = b; img[o + 3] = 255; }
+    } else if (kind === 3) {
+      for (k = 0; k < np; k++, pos += 3) {
+        o = ((y + (k / tw | 0)) * iw + x + k % tw) * 4;
+        img[o] = m[pos]; img[o + 1] = m[pos + 1]; img[o + 2] = m[pos + 2]; img[o + 3] = 255;
+      }
+    } else {
+      var nc = m[pos++];
+      if (nc < 2 || nc > 16) return null;
+      for (k = 0; k < nc; k++, pos += 3) pal[k] = [m[pos], m[pos + 1], m[pos + 2]];
+      var put = function (k, ix) {
+        var c = pal[ix], o = ((y + (k / tw | 0)) * iw + x + k % tw) * 4;
+        img[o] = c[0]; img[o + 1] = c[1]; img[o + 2] = c[2]; img[o + 3] = 255;
+      };
+      if (kind === 2) {
+        for (k = 0; k < np; ) {
+          var ix = m[pos] & 15, l = (m[pos] >> 4) + 1;
+          pos++;
+          if (ix >= nc || k + l > np) return null;
+          while (l--) put(k++, ix);
+        }
+      } else {
+        var bits = nc <= 2 ? 1 : nc <= 4 ? 2 : 4, rowb = (tw * bits + 7) >> 3, mask = (1 << bits) - 1;
+        for (j = 0; j < th; j++, pos += rowb)
+          for (i = 0; i < tw; i++) {
+            var bi = i * bits, v = (m[pos + (bi >> 3)] >> (8 - bits - (bi & 7))) & mask;
+            if (v >= nc) return null;
+            put(j * tw + i, v);
+          }
+      }
+    }
+    if (pos > m.length) return null;
+  }
+  return pos === m.length ? head : null;
+};
+
+// the messages the view sends (hvweb.c ws_input): little-endian
+HV.key = function (down, code, mods, ch) {
+  var b = new Uint8Array(8);
+  b[0] = down ? 1 : 2; b[1] = code & 255; b[2] = code >> 8 & 255; b[3] = mods;
+  b[4] = ch & 255; b[5] = ch >> 8 & 255; b[6] = ch >> 16 & 255; b[7] = ch >> 24 & 255;
+  return b;
+};
+HV.mouse = function (x, y, buttons) { return new Uint8Array([3, x & 255, x >> 8 & 255, y & 255, y >> 8 & 255, buttons & 7]); };
+HV.wheel = function (dir, buttons) { return new Uint8Array([4, dir > 0 ? 1 : 255, buttons & 7]); };
+HV.motion = function (dx, dy, buttons) { return new Uint8Array([5, dx & 255, dx >> 8 & 255, dy & 255, dy >> 8 & 255, buttons & 7]); };
+HV.focus = function (on) { return new Uint8Array([6, on ? 1 : 0]); };
+HV.TAKEN = new Uint8Array([7]);
+HV.ANEW = new Uint8Array([8]);
+
+// a character typed as keys: the DOM key code a keyboard would give it
+HV.codeOf = function (c) {
+  var u = c.toUpperCase().charCodeAt(0);
+  if (u >= 65 && u <= 90) return u;
+  if (c >= '0' && c <= '9') return c.charCodeAt(0);
+  if (c === ' ') return 32;
+  if (c === '\n' || c === '\r') return 13;
+  if (c === '\t') return 9;
+  var p = { '-': 189, '=': 187, '[': 219, ']': 221, '\\': 220, ';': 186, "'": 222, ',': 188, '.': 190, '/': 191, '`': 192 };
+  return p[c] || 0;
+};
+
+
+// ---- a text screen as its cells (SCREEN's text form, W8: hv.c text_pack) ----
+// CP437, as C4IX's text screen keeps its characters, as Unicode
+HV.CP437 = ' ☺☻♥♦♣♠•◘○◙♂♀♪♫☼' +
+  '►◄↕‼¶§▬↨↑↓→←∟↔▲▼' +
+  ' !"#$%&\'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~⌂' +
+  'ÇüéâäàåçêëèïîìÄÅ' +
+  'ÉæÆôöòûùÿÖÜ¢£¥₧ƒ' +
+  'áíóúñÑªº¿⌐¬½¼¡«»' +
+  '░▒▓│┤╡╢╖╕╣║╗╝╜╛┐' +
+  '└┴┬├─┼╞╟╚╔╩╦╠═╬╧' +
+  '╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀' +
+  'αßΓπΣσµτΦΘΩδ∞φε∩' +
+  '≡±≥≤⌠⌡÷≈°∙·√ⁿ²■ ';
+// a text message (Uint8Array) applied to CELLS (an array of cols*rows: the
+// character | its colours << 8): its head, with the rows it changed, or null
+HV.textApply = function (m, cells) {
+  if (m.length < 20 || m[0] !== 0x48 || m[1] !== 0x56 || m[2] !== 0x54 || m[3] !== 0x31) return null;
+  var cols = m[4] | m[5] << 8, rows = m[6] | m[7] << 8, n = m[12] | m[13] << 8;
+  var head = { cols: cols, rows: rows, frame: (m[8] | m[9] << 8 | m[10] << 16) + m[11] * 16777216, runs: n,
+               anew: !!(m[14] & 4), moved: !!(m[14] & 8), cur: m[16] | m[17] << 8, cells: 0, changed: {} };
+  if (cols < 1 || cols > 255 || rows < 1 || rows > 255) return null;
+  var pos = 20;
+  for (var t = 0; t < n; t++) {
+    if (pos + 3 > m.length) return null;
+    var r = m[pos], c = m[pos + 1], k = m[pos + 2];
+    pos += 3;
+    if (r >= rows || c + k > cols || k < 1 || pos + 2 * k > m.length) return null;
+    for (var i = 0; i < k; i++, pos += 2) cells[r * cols + c + i] = m[pos] | m[pos + 1] << 8;
+    head.changed[r] = 1; head.cells += k;
+  }
+  return pos === m.length ? head : null;
+};
+// row R of CELLS as runs of one colour: [[text, colours, the cursor's]], for spans
+HV.textRow = function (cells, cols, r, cur) {
+  var out = [], s = '', at = -1, prev = false;
+  for (var i = 0; i < cols; i++) {
+    var v = cells[r * cols + i] | 0, a = v >> 8 & 255, ch = v & 255, here = r * cols + i === cur;
+    if (s && (a !== at || here || prev)) { out.push([s, at, prev]); s = ''; }
+    at = a; prev = here;
+    s += ch === 0xff ? ' ' : HV.CP437.charAt(ch);
+  }
+  if (s) out.push([s, at, prev]);
+  return out;
+};
+// a text view in element EL: rows of spans, the cursor's cell marked;
+// apply(m) takes a message (1 applied, 0 not a text one, -1 not well formed)
+HV.TextView = function (el) {
+  var v = { el: el, cols: 0, rows: 0, cells: null, cur: -1, rowEls: [] };
+  function draw(r) {
+    var d = v.rowEls[r];
+    while (d.firstChild) d.removeChild(d.firstChild);
+    HV.textRow(v.cells, v.cols, r, v.cur).forEach(function (p) {
+      var s = document.createElement('span');
+      s.className = 'f' + (p[1] & 15) + ' b' + (p[1] >> 4 & 15) + (p[2] ? ' cur' : '');
+      s.textContent = p[0];
+      d.appendChild(s);
+    });
+  }
+  v.apply = function (m) {
+    if (m.length < 4 || m[2] !== 0x54) return 0;
+    var cols = m[4] | m[5] << 8, rows = m[6] | m[7] << 8;
+    if (!v.cells || cols !== v.cols || rows !== v.rows) {
+      v.cols = cols; v.rows = rows; v.cells = new Array(cols * rows).fill(0x0720);
+      while (el.firstChild) el.removeChild(el.firstChild);
+      v.rowEls = [];
+      for (var r = 0; r < rows; r++) { var d = document.createElement('div'); d.className = 'tr'; el.appendChild(d); v.rowEls.push(d); }
+    }
+    var old = v.cur, h = HV.textApply(m, v.cells);
+    if (!h) return -1;
+    v.cur = h.cur;
+    for (var r2 = 0; r2 < rows; r2++)
+      if (h.anew || h.changed[r2] || (old >= 0 && (old / cols | 0) === r2) || (h.cur / cols | 0) === r2) draw(r2);
+    return 1;
+  };
+  v.text = function (r) { return v.rowEls[r] ? v.rowEls[r].textContent : ''; };
+  return v;
+};
+
+if (typeof module !== 'undefined') module.exports = HV;
+
+// ---- the page (view.html: its #screen) ----
+if (typeof document !== 'undefined' && document.getElementById('screen')) (function () {
+  var id = +(new URLSearchParams(location.search).get('id') || 0);
+  var cv = document.getElementById('screen'), cx = cv.getContext('2d');
+  var tx = document.getElementById('text'), tv = HV.TextView(tx), textOn = false;
+  // a text guest's screen comes as text (W8) when it shows one; pixels when not
+  function show(text) {
+    if (text === textOn) return;
+    textOn = text; cv.hidden = text; tx.hidden = !text;
+    (text ? tx : cv).focus();
+  }
+  var st = document.getElementById('status'), img = null, ws = null, locked = false, buttons = 0;
+  var frames = 0, bytes = 0, shown = 0, pendingMove = null;
+  document.getElementById('name').textContent = id ? 'machine ' + id : 'the control machine';
+  fetch('/api/machines').then(function (r) { return r.json(); }).then(function (l) {
+    l.forEach(function (m) { if (m.id === id) document.getElementById('name').textContent = m.name + ' (' + m.state + ')'; });
+  }).catch(function () {});
+
+  function send(b) { if (ws && ws.readyState === 1) ws.send(b); }
+  function open() {
+    ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws?id=' + id + '&text=1');
+    ws.binaryType = 'arraybuffer';
+    st.textContent = 'connecting';
+    ws.onmessage = function (e) {
+      if (typeof e.data === 'string') { st.textContent = 'no screen: the machine is not running'; return; }
+      var m = new Uint8Array(e.data);
+      if (m.length >= 20 && m[2] === 0x54) {
+        show(true);
+        if (tv.apply(m) < 0) send(HV.ANEW);
+        frames++; bytes += m.length;
+        send(HV.TAKEN);
+        return;
+      }
+      show(false);
+      var h = HV.unpack(m, null, 0);
+      if (!h) return;
+      if (!img || img.width !== h.w || img.height !== h.h) {
+        cv.width = h.w; cv.height = h.h;
+        img = cx.createImageData(h.w, h.h);
+        if (!h.anew) send(HV.ANEW);
+      }
+      h = HV.unpack(m, img.data, h.w);
+      if (h && h.tiles) cx.putImageData(img, 0, 0, h.x0, h.y0, h.x1 - h.x0, h.y1 - h.y0);
+      frames++; bytes += m.length;
+      send(HV.TAKEN);
+    };
+    ws.onclose = function () { st.textContent = 'disconnected'; document.getElementById('again').hidden = false; };
+    ws.onopen = function () { st.textContent = 'connected'; document.getElementById('again').hidden = true; };
+  }
+  open();
+  document.getElementById('again').onclick = function () { open(); };
+  setInterval(function () {
+    var now = Date.now();
+    if (ws && ws.readyState === 1) st.textContent = frames + ' frames/s, ' + (bytes / 1024).toFixed(1) + ' KB/s' +
+      (textOn ? ', text ' + tv.cols + 'x' + tv.rows : img ? ', ' + img.width + 'x' + img.height : '');
+    frames = 0; bytes = 0; shown = now;
+  }, 1000);
+
+  function mods(e) { return (e.shiftKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.altKey ? 4 : 0); }
+  function chOf(e) { return e.key.length === 1 ? e.key.codePointAt(0) : e.key === 'Enter' ? 13 : e.key === 'Backspace' ? 8 : e.key === 'Tab' ? 9 : e.key === 'Escape' ? 27 : 0; }
+  [cv, tx].forEach(function (el) {
+    el.addEventListener('keydown', function (e) {
+      // Ctrl+C with text selected copies it (the browser's own); else a key for the guest
+      if (el === tx && e.ctrlKey && (e.key === 'c' || e.key === 'C') && String(window.getSelection())) return;
+      e.preventDefault(); send(HV.key(1, e.keyCode, mods(e), chOf(e)));
+    });
+    el.addEventListener('keyup', function (e) {
+      if (el === tx && e.ctrlKey && (e.key === 'c' || e.key === 'C')) return;
+      e.preventDefault(); send(HV.key(0, e.keyCode, mods(e), chOf(e)));
+    });
+    el.addEventListener('focus', function () { send(HV.focus(1)); });
+    el.addEventListener('blur', function () { send(HV.focus(0)); });
+  });
+  function at(e) {
+    var r = cv.getBoundingClientRect();
+    return [Math.max(0, Math.min(cv.width - 1, Math.floor((e.clientX - r.left) * cv.width / r.width))),
+            Math.max(0, Math.min(cv.height - 1, Math.floor((e.clientY - r.top) * cv.height / r.height)))];
+  }
+  function btn(e) { return (e.buttons & 1 ? 1 : 0) | (e.buttons & 2 ? 2 : 0) | (e.buttons & 4 ? 4 : 0); }
+  function mouse(e) {
+    buttons = btn(e);
+    if (locked) { send(HV.motion(e.movementX, e.movementY, buttons)); return; }
+    var p = at(e);
+    pendingMove = HV.mouse(p[0], p[1], buttons);
+  }
+  // moves at most once a frame of the page; presses at once
+  (function flush() { if (pendingMove) { send(pendingMove); pendingMove = null; } requestAnimationFrame(flush); })();
+  cv.addEventListener('mousemove', mouse);
+  cv.addEventListener('mousedown', function (e) { cv.focus(); mouse(e); send(pendingMove || HV.motion(0, 0, buttons)); pendingMove = null; e.preventDefault(); });
+  cv.addEventListener('mouseup', function (e) { mouse(e); send(pendingMove || HV.motion(0, 0, buttons)); pendingMove = null; });
+  cv.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  cv.addEventListener('wheel', function (e) { e.preventDefault(); send(HV.wheel(e.deltaY > 0 ? 1 : -1, btn(e))); }, { passive: false });
+  document.addEventListener('pointerlockchange', function () { locked = document.pointerLockElement === cv; });
+  document.getElementById('lock').onclick = function () { cv.requestPointerLock(); };
+  document.getElementById('full').onclick = function () {
+    cv.requestFullscreen().then(function () { if (navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock().catch(function () {}); }).catch(function () {});
+  };
+  // keys the browser keeps for itself
+  function chord(codes) {
+    codes.forEach(function (c) { send(HV.key(1, c, 0, 0)); });
+    codes.slice().reverse().forEach(function (c) { send(HV.key(0, c, 0, 0)); });
+    cv.focus();
+  }
+  document.getElementById('cad').onclick = function () { chord([17, 18, 46]); };
+  document.getElementById('alttab').onclick = function () { chord([18, 9]); };
+  document.getElementById('ctrlw').onclick = function () { chord([17, 87]); };
+  document.getElementById('esc').onclick = function () { chord([27]); };
+  // a paste typed as keys, 4 KB at most
+  document.addEventListener('paste', function (e) {
+    if (document.activeElement !== cv && document.activeElement !== tx) return;
+    e.preventDefault();
+    var t = (e.clipboardData || window.clipboardData).getData('text').slice(0, 4096);
+    for (var i = 0; i < t.length; i++) {
+      var c = t[i], code = HV.codeOf(c), ch = c === '\n' ? 13 : c.codePointAt(0), sh = c !== c.toLowerCase() || '~!@#$%^&*()_+{}|:"<>?'.indexOf(c) >= 0;
+      send(HV.key(1, code, sh ? 1 : 0, ch)); send(HV.key(0, code, sh ? 1 : 0, ch));
+    }
+  });
+  cv.focus();
+})();

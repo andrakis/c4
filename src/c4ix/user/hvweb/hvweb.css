@@ -1,0 +1,45 @@
+/* hvweb's page: Machines' dark "Hypervisor" look */
+body { background: #1b1f27; color: #d8dee9; font: 14px system-ui, sans-serif; margin: 0; }
+header { display: flex; align-items: center; gap: 8px; padding: 6px 12px; background: #262c38; border-bottom: 1px solid #3b4252; }
+header a { color: #88c0d0; text-decoration: none; font-weight: bold; }
+header form { margin: 0; }
+.sp { flex: 1; }
+button { font: inherit; padding: 4px 10px; background: #3b4252; color: #eceff4; border: 1px solid #4c566a; border-radius: 4px; cursor: pointer; }
+button:hover { background: #434c5e; }
+#status { color: #8a93a6; font-size: 12px; min-width: 14em; text-align: right; }
+main { padding: 12px; }
+.view main { display: flex; justify-content: center; }
+canvas { max-width: 100%; height: auto; image-rendering: pixelated; outline: 1px solid #3b4252; background: #000; cursor: default; }
+canvas:focus { outline: 2px solid #5e81ac; }
+/* a text screen (W8): its cells as text, the VGA's 16 colours */
+.text { background: #000; font: 16px/1.15 ui-monospace, "DejaVu Sans Mono", Consolas, monospace; white-space: pre; outline: 1px solid #3b4252; padding: 4px; cursor: text; user-select: text; }
+.text:focus { outline: 2px solid #5e81ac; }
+.text .tr { height: 1.15em; }
+.text .cur { animation: hvblink 1s steps(1) infinite; }
+@keyframes hvblink { 50% { filter: invert(1); } }
+.f0 { color: #000000; } .f1 { color: #0000aa; } .f2 { color: #00aa00; } .f3 { color: #00aaaa; }
+.f4 { color: #aa0000; } .f5 { color: #aa00aa; } .f6 { color: #aa5500; } .f7 { color: #aaaaaa; }
+.f8 { color: #555555; } .f9 { color: #5555ff; } .f10 { color: #55ff55; } .f11 { color: #55ffff; }
+.f12 { color: #ff5555; } .f13 { color: #ff55ff; } .f14 { color: #ffff55; } .f15 { color: #ffffff; }
+.b0 { background: #000000; } .b1 { background: #0000aa; } .b2 { background: #00aa00; } .b3 { background: #00aaaa; }
+.b4 { background: #aa0000; } .b5 { background: #aa00aa; } .b6 { background: #aa5500; } .b7 { background: #aaaaaa; }
+.b8 { background: #555555; } .b9 { background: #5555ff; } .b10 { background: #55ff55; } .b11 { background: #55ffff; }
+.b12 { background: #ff5555; } .b13 { background: #ff55ff; } .b14 { background: #ffff55; } .b15 { background: #ffffff; }
+table { border-collapse: collapse; }
+th, td { padding: 4px 14px 4px 0; text-align: left; }
+td a { color: #88c0d0; }
+.hint { color: #8a93a6; font-size: 12px; text-align: center; }
+.home .hint { text-align: left; }
+nav { display: flex; gap: 4px; padding: 6px 12px; background: #20252f; }
+nav button.on { background: #5e81ac; }
+pre { background: #11151c; padding: 8px; overflow: auto; max-height: 40vh; font: 12px ui-monospace, monospace; }
+pre.log { max-height: 70vh; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; margin: 8px 0; }
+.grid label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: #8a93a6; }
+input, select { font: inherit; padding: 4px; background: #11151c; color: #eceff4; border: 1px solid #3b4252; border-radius: 4px; }
+.row { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; align-items: center; }
+tr.sel td { background: #2e3440; }
+tbody tr { cursor: pointer; }
+button.danger { background: #bf616a; }
+.out { color: #a3be8c; font: 12px ui-monospace, monospace; white-space: pre-wrap; }
+#said { color: #8a93a6; font-size: 12px; }

@@ -824,6 +824,7 @@ u32 gui_switches(gui *g);
 i64 dev_dma(machine *m, u32 addr, i32 len, int write, int pin);
 u32 dev_dma_read(machine *m, u32 addr, u32 len, u8 *out);
 u32 dev_dma_write(machine *m, u32 addr, const u8 *b, u32 len);
+int dev_dma_probe(machine *m, u32 addr, u32 len, int write);   /* a user task's: its page fault now */
 i64 mmu_dma_space(machine *m, u32 ptbr, u32 addr, i32 len, int write);
 word mmu_ptbr(mmu *u);
 void plat_fatal(const char *msg);      /* never returns */

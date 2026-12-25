@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>c4pc: view</title>
+<meta name="viewport" content="width=device-width">
+<link rel="stylesheet" href="/hvweb.css">
+</head><body class="view">
+<header>
+  <a href="/">c4pc</a> <span id="name"></span>
+  <span class="sp"></span>
+  <button id="cad" title="Ctrl+Alt+Del">Ctrl+Alt+Del</button>
+  <button id="alttab" title="Alt+Tab">Alt+Tab</button>
+  <button id="ctrlw" title="Ctrl+W">Ctrl+W</button>
+  <button id="esc" title="Esc">Esc</button>
+  <button id="lock" title="for programs that hold the pointer">Lock pointer</button>
+  <button id="full">Full screen</button>
+  <button id="again" hidden>Connect again</button>
+  <span id="status"></span>
+</header>
+<main><canvas id="screen" tabindex="0" width="640" height="400"></canvas><div id="text" class="text" tabindex="0" hidden></div></main>
+<p class="hint">Click the screen to type at it. Paste (Ctrl+V) types the clipboard's text. A text screen comes as text: select it to copy it.</p>
+<script src="/view.js"></script>
+</body></html>

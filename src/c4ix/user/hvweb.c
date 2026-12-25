@@ -445,19 +445,9 @@ static int screen_cmd(int id, int keep) {
     }
     if (keep) {
         unsigned sum;
-        int k2;
         sum = 0;
         if (hv(C_THUMB, id, (int)th, 160, 120) >= 0) for (k = 0; k < 160 * 120; k++) sum = (sum * 31 + (th[k] & 0xffffff)) & 0xffffffffu;
         printf("%s: screen %d: thumbnail %08x\n", me, id, sum);
-        // SCREEN's screen whole, asked anew now (slot 3 then knows it all again)
-        n = hv(C_SCREEN, id, 3 | 0x100, (int)m, 1 << 20);
-        if (n >= 16 && g16(m + 4) == w && g16(m + 6) == h) {
-            for (k = 0; k < 4; k++) kinds[k] = 0;
-            k2 = unpack(m, n, scr, w, h, kinds, box);
-            sum = 0;
-            for (k = 0; k < w * h; k++) sum = (sum * 31 + (scr[k] & 0xffffff)) & 0xffffffffu;
-            printf("%s: screen %d: anew %08x (%d tiles)\n", me, id, sum, k2);
-        }
         if (tiles) printf("%s: screen %d since: %d tiles, x %d-%d, y %d-%d, %d bytes", me, id, tiles, box[0], box[2], box[1], box[3], bytes);
         else printf("%s: screen %d since: 0 tiles, %d bytes", me, id, bytes);
         printf(" (%dx%d%s, frame %u%s)\n", w, h, flags & 2 ? " text" : "", g32(m + 8), flags & 4 ? ", anew" : "");

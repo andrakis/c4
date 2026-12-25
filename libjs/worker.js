@@ -395,6 +395,7 @@ function tick() {
       // time, so the page's messages are taken between
       state = 'parked';
       par.parkSync(8);
+      if (vm.cpuState === 'run') parStuck = 0;        // woken: it goes on, and its 3 s start again
       schedule(0);
       return;
     }

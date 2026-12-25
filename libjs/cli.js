@@ -507,6 +507,7 @@ async function main(argv) {
         stuck = par.allParked() ? stuck || now : 0;
         if (stuck && now - stuck >= 3000) { par.deadlock(); flush(); status = dev.status; break; }
         par.parkSync(10);
+        if (machine.cpuState === 'run') stuck = 0;      // woken: it goes on, and its 3 s start again
         flush();
         await new Promise(res => setImmediate(res));   // stdin, timers
         continue;

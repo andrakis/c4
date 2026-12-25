@@ -510,15 +510,33 @@ export class ParHost extends ParCore {
     p.then(() => { this.watching = false; this.service(); if (onAsk) onAsk(); });
   }
 
-  // CPU 0 and every other CPU parked or halted, some parked: if it stays
-  // so, nothing can wake them
+  // CPU K, parked, its wait over already, though it has not run since to
+  // see so: an IPI for it, a CWAK for CPU 0's word, or the word it parked
+  // on moved on
+  waitOver(k) {
+    const ctl = this.ctl;
+    if (Atomics.load(ctl, word(k, K.IPI))) return true;
+    if (k === 0) return Atomics.load(ctl, word(0, K.WOKE)) !== 0 ||
+      (this.m0.cpuState === 'wait' && Atomics.load(this.ai32, this.m0.waitAddr >> 2) !== this.m0.waitVal);
+    const wa = Atomics.load(ctl, word(k, K.WAITADDR));
+    return wa !== 0 && Atomics.load(this.ai32, wa >> 2) !== Atomics.load(ctl, word(k, K.WAITVAL));
+  }
+
+  // CPU 0 and every other CPU parked or halted, some parked, and none of
+  // them about to run: if it stays so, nothing can wake them. A parked one
+  // whose wait is over is about to: CPU 0 sees so only in parkSync, after
+  // the caller's look here, and another CPU's state is S.WAIT until its
+  // own thread runs. Counted parked, c4pc's copy of this (par.c) declared
+  // VM 0 deadlocked with its kernel lock free and CPU 0 woken for it, and
+  // halted it (2026-12-25, test-c4pc-sparse, 1 run in 3; c4pc 6fc54295)
   allParked() {
     if (this.m0.cpuState !== 'wait' && this.m0.cpuState !== 'halt') return false;
     let waiting = this.m0.cpuState === 'wait';
+    if (waiting && this.waitOver(0)) return false;
     for (let k = 1; k < this.n; k++) {
       const s = this.state(k);
       if (s === S.RUN) return false;
-      if (s === S.WAIT) waiting = true;
+      if (s === S.WAIT) { if (this.waitOver(k)) return false; waiting = true; }
     }
     for (let k = 1; k < this.n; k++) if (Atomics.load(this.ctl, word(k, K.REQ)) === R.ASK) return false;
     return waiting;

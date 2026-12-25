@@ -1652,6 +1652,10 @@ void pc_main(u32 magic, struct mb_info *mb) {
   i64 limit = maxc < 0 ? INT64_MAX : maxc;
   int status;
   for (;;) {
+    /* Hyper-V's synthetic keyboard: its first keys said once (where they go,
+     * the desktop or a text screen, the serial line does not show) */
+    { extern unsigned long long hvkbd_keys; static int said;
+      if (!said && hvkbd_keys) { said = 1; con_puts("c4pc: keyboard: the first keys came from Hyper-V's synthetic keyboard\n"); } }
     /* COM1's receiver overrun (a byte lost): said once, then at most every 10 s */
     { static u32 said; static i64 said_at;
       u32 o = com1_overruns;

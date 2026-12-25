@@ -28,6 +28,10 @@
 #       VM 0's ping has no answer and a line sent waits; resumed, the line
 #       comes, its uptime went on by less than VM 0's less the pause (its
 #       clock stopped), ping answers; a paused one stopped halts
+#   b9  a sparse /home (plan or1k-sparse P2): little of it on VM 0's disk
+#       made, and after Linux's mke2fs; 40 MB written into it with VM 0
+#       20 MB from full: paused with the line, the ballast deleted, vm
+#       resume, the file whole (md5sum); no I/O error; e2fsck of home.img
 # Each step drives the serial line with or1k-expect.py: it waits for the
 # shell's prompt, types a command at each one, and says when the first came.
 #   QEMU=path    qemu-system-x86_64 (default: on PATH, or ~/opt/pctools/bin)
@@ -47,7 +51,7 @@ VMLINUX=${VMLINUX:-.c4pc/or1kkernel/vmlinux.bin}
 IDX=src/c4or1k/images/bootfs.idx BLOB=src/c4or1k/images/bootfs.blob
 [ -x "$Q" ] && [ -w /dev/kvm ] || skip_all "Linux on OpenRISC in QEMU (no qemu-system-x86_64 with KVM)"
 [ -f "$VMLINUX" ] && [ -f $IDX ] || skip_all "Linux on OpenRISC (no $VMLINUX: make or1k-kernel)"
-STEPS=${*:-b1 b2 b3 b4 b5 b6 b7 b8}
+STEPS=${*:-b1 b2 b3 b4 b5 b6 b7 b8 b9}
 # a kernel's release, from its "Linux version R (...)" banner (FILE, or stdin)
 kver () { strings -a "$@" | sed -n 's/^Linux version \([^ ]*\) .*/\1/p' | head -1; }
 KVER=$(kver $VMLINUX)
@@ -357,6 +361,51 @@ b8 () {
     [ "$(grep -a 'packets transmitted' $t.txt | sed -n 3p | grep -c -E '2 packets transmitted, 2 (packets )?received')" = 1 ] && ok "$e, $smp processors: ping answers once it is resumed" ||
       bad "$e, $smp processors: ping after resume: $(grep -a 'packets transmitted' $t.txt | sed -n 3p)"
     grep -aq 'vm1 l1 halted' $t.txt && ok "$e, $smp processors: vm stop of a paused one: halted" || bad "$e, $smp processors: a paused one stopped did not halt"
+    rm -f $t.hd
+  done
+}
+
+# MB of home.img on VM 0's disk, from vm info's Nth disk line ("disk /vm/l1/home.img 128 MB, U MB of it ...")
+home_used () { grep -a '^disk /vm/l1/home.img' $1 | sed -n ${2}p | sed -n 's/.* MB, \([0-9]*\) MB of it.*/\1/p'; }
+b9 () {
+  echo "  ---   b9: a sparse /home: VM 0's disk gives it what it writes; paused when VM 0 is full, resumed, its file whole"
+  [ -f $W/or1k-cd.iso ] || { bad "b9: no $W/or1k-cd.iso (b2 makes it)"; return; }
+  local n=41943040 want
+  want=$(yes abcdefgh | head -c $n | md5sum | cut -d' ' -f1)
+  for e in c4pc.elf c4pc64.elf; do
+    local t=$W/b9-$e
+    # vm info after vm up's first start (its mke2fs), then the ballast: VM 0 left 20 MB
+    QSER_T=300 HV_T=900 hvrun $t $e 4 "send:vm info l1\\n" "expect:disk /vm/l1/home.img" "sleep:1" \
+      "send:df\\n" "sleep:1" \
+      "send:echo 'f=\$(df | busybox-mmu awk /hd0/{print\\\$5})' > /tmp/b.sh\\n" \
+      "send:echo 'vm mkdisk /vm/ballast \$((f / 1024 - 20))' >> /tmp/b.sh\\n" \
+      "send:ash /tmp/b.sh; echo bal-''done\\n" "expect:bal-done" "send:df\\n" "sleep:2" \
+      "send:vm send l1 \"yes abcdefgh | head -c $n > /home/user/f; sync; echo w-''done\"\\n" \
+      "expect:VM 0's disk is full" "sleep:2" "send:vm info l1\\n" "expect:state" \
+      "send:rm /vm/ballast\\n" "send:sync\\n" "sleep:2" "send:vm resume l1\\n" "expect:vm1 l1: w-done" \
+      "send:vm send l1 \"busybox md5sum /home/user/f; echo m-''done\"\\n" "expect:vm1 l1: m-done" \
+      "send:vm stop l1\\n" "expect:vm1 l1 halted" "sleep:3" "send:vm info l1\\n" "expect:disk /vm/l1/home.img" "send:sync\\n" "sleep:3"
+    local st=$?
+    [ $st = 0 ] || { bad "$e: qser.py stopped (status $st)"; tail -10 $t.txt | sed 's/^/        /'; continue; }
+    grep -a 'vm: /vm/l1/home.img' $t.txt | head -2 | sed 's/^/        /'
+    local u1 u2
+    u1=$(home_used $t.txt 1); u2=$(home_used $t.txt 2)
+    [ -n "$u1" ] && [ "$u1" -lt 16 ] && ok "$e: its 128 MB /home sparse, $u1 MB of it on VM 0's disk after Linux made its ext2" ||
+      bad "$e: /home on VM 0's disk after its first start: '$u1' MB ($(grep -a '^disk /vm/l1/home.img' $t.txt | head -1))"
+    grep -aq "vm1 l1: paused, VM 0's disk is full (28)" $t.txt && ok "$e: VM 0's disk full: it paused, the line says so" || bad "$e: no pause when VM 0's disk filled"
+    grep -aq '^state paused' $t.txt && ok "$e: vm info says paused" || bad "$e: vm info while full: $(grep -a '^state' $t.txt | head -1)"
+    grep -aq '^vm1 l1: w-done' $t.txt && ok "$e: resumed with room, its write and sync finished" || bad "$e: its write did not finish"
+    grep -aq "^vm1 l1: $want  /home/user/f" $t.txt && ok "$e: its 40 MB file whole (md5sum $want)" ||
+      bad "$e: md5sum: $(grep -a 'vm1 l1: .*/home/user/f' $t.txt | tail -1), not $want"
+    [ -n "$u2" ] && [ "$u2" -ge 40 ] && [ "$u2" -lt 64 ] && ok "$e: then $u2 MB of it on VM 0's disk" || bad "$e: then '$u2' MB on VM 0's disk"
+    grep -aiE 'vm1 l1: .*(I/O error|EXT[24]-fs error|blk_update_request)' $t.txt | head -3 > $t.ioerr
+    [ ! -s $t.ioerr ] && ok "$e: no I/O error in the guest" || { bad "$e: the guest saw errors:"; sed 's/^/        /' $t.ioerr; }
+    if command -v debugfs > /dev/null && command -v e2fsck > /dev/null; then
+      rm -f $t.home; debugfs -R "dump /l1/home.img $t.home" $t.hd 2> /dev/null
+      [ -s $t.home ] && e2fsck -fn $t.home > $t.fsck 2>&1 && ok "$e: e2fsck of home.img: clean" || { bad "$e: e2fsck of home.img"; tail -5 $t.fsck | sed 's/^/        /'; }
+      rm -f $t.home
+    fi
+    rm -f $t.hd
   done
 }
 

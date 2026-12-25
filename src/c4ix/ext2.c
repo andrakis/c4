@@ -373,6 +373,7 @@ static int ialloc(struct e2fs *fs, int goal, int isdir) {
 static void ifree(struct e2fs *fs, int ino, int isdir) {
     int g, n, b0;
     char *bm;
+    vfs_e2_wrote(fs, ino);     // its number may come back (ext2_create): read-ahead of it dropped
     g = (ino - 1) / fs->ipg;
     n = (ino - 1) % fs->ipg;
     b0 = rd32(gd(fs, g) + 4);
@@ -638,6 +639,7 @@ int ext2_pwrite(struct e2fs *fs, int ino, char *buf, c4off pos, int len) {
     char *blk;
     c4off end;
     int done, lbn, off, n, b, run, b0, had, cap, small, lbn0, off0, s;
+    vfs_e2_wrote(fs, ino);     // what vfs.c's read-ahead has of it, dropped
     if (fs->ro || len < 0 || pos < 0) return 0 - 1;
     // past the longest file its blocks can map: EFBIG, nothing written
     if (len > 0 && (pos + len - 1) / fs->bsize >= e2_maxblk(fs)) return 0 - 27;
@@ -705,6 +707,7 @@ int ext2_write(struct e2fs *fs, int ino, char *buf, int len) {
     char ib[256];
     char *tail;
     int nb, lbn, b, run, b0, rest;
+    vfs_e2_wrote(fs, ino);     // what vfs.c's read-ahead has of it, dropped
     if (fs->ro) return 0 - 1;
     if (iget(fs, ino, ib) < 0) return 0 - 1;
     nb = (len + fs->bsize - 1) / fs->bsize;

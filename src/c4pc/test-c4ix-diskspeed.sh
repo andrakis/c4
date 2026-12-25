@@ -1,14 +1,18 @@
 #!/bin/bash
 # test-c4ix-diskspeed.sh -- how many disk commands C4IX's tools take to
-# copy and read a 16 MB file on an ext2 disk (plan-fastdisk D1), at 32 and 64 bits
+# copy and read a 16 MB file on an ext2 disk (plan-fastdisk D1, D3), at 32 and 64 bits
 # in c4pc-host with this tree's images.
 #
 # Each read() or write() of a disk's file is disk commands of its own: a
 # write past the file's first MB about five (the data, then its inode,
 # bitmap, group descriptor and indirect block). cat read and wrote 256
 # bytes a call, so its 16 MB copy was 257,000 commands, and wc's 128-byte
-# reads were one a call. The counts are /proc/diskstats's, the same on
-# every machine and every run, so a limit on them is a fair test where a
+# reads were one a call. busybox's cat reads 4 KB a call, one command each
+# until the read-ahead (D3) read 128 KB at once and served the next 31 from
+# it; a file rewritten after a read is read anew, not from the window, and
+# so is one rewritten by another of its names (a hard link the disk had
+# at the boot, so each name its own vnode).
+# The counts are /proc/diskstats's, the same on every machine and every run, so a limit on them is a fair test where a
 # time would not be. Each copy is checked by its crc32 against the host's,
 # and the disks by e2fsck afterwards. 32 and 64 bits; run by test-c4pc.sh,
 # or alone (make test-c4ix-diskspeed).
@@ -31,21 +35,34 @@ rm -rf $W && mkdir -p $W/src $W/src2
 echo "  ---   disk commands of cat, cp, wc and mv on a 16 MB file"
 # 16 MB of numbered lines
 seq -f "line %.0f of a file the disk tools copy" 1 500000 | head -c 16777216 > $W/src/f
+# another, as big, that a copy puts over one already read (the read-ahead's windows)
+seq -f "other %.0f, not the first file" 1 600000 | head -c 16777216 > $W/src/e
+FHEAD=$(head -c 20 $W/src/f); EHEAD=$(head -c 20 $W/src/e)   # each inside its first line
+# a 512 KB file that will have a second name (n), and another of its size
+seq -f "linked %.0f, the file m and n name" 1 20000 | head -c 524288 > $W/src/m
+seq -f "other %.0f, put over it by its name n" 1 20000 | head -c 524288 > $W/src/o
+MHEAD=$(head -c 20 $W/src/m); OHEAD=$(head -c 20 $W/src/o)
 SIZE=$(stat -c %s $W/src/f)
 LINES=$(wc -l < $W/src/f)
 CRC=$(python3 -c 'import zlib,sys; print("%08x" % zlib.crc32(open(sys.argv[1],"rb").read()))' $W/src/f)
 # each step between two "== NAME" lines, each followed by the disks' counts
 printf '%s\n' "mkdir /mnt/b" "mount hd0 /mnt/a" "mount hd1 /mnt/b" \
+  "busybox-mmu head -c 20 /mnt/a/m" "echo" "cp /mnt/a/o /mnt/a/n" "busybox-mmu head -c 20 /mnt/a/m" "echo" "echo == link" \
   "echo == start" "cat /proc/diskstats" \
   "cat /mnt/a/f > /mnt/a/g" "echo == cat" "cat /proc/diskstats" \
   "cp /mnt/a/f /mnt/a/h" "echo == cp" "cat /proc/diskstats" \
   "wc < /mnt/a/f" "echo == wc" "cat /proc/diskstats" \
   "mv /mnt/a/h /mnt/b/h" "echo == mv" "cat /proc/diskstats" \
-  "crc32 /mnt/a/g /mnt/b/h" "echo == crc" \
+  "crc32 /mnt/a/g /mnt/b/h" "echo == crc" "cat /proc/diskstats" \
+  "busybox-mmu cat /mnt/a/f > /dev/null" "echo == bbcat" "cat /proc/diskstats" \
+  "busybox-mmu head -c 20 /mnt/a/g" "echo" "cp /mnt/a/e /mnt/a/g" "busybox-mmu head -c 20 /mnt/a/g" "echo" "echo == coh" \
   "umount /mnt/a" "umount /mnt/b" "echo == end" "exit" > $W/in.txt
 run () {   # run BITS
   local bits=$1 o=$W/run$1.txt b="($1-bit)" prev now d f
-  mke2fs -q -t ext2 -b 4096 -d $W/src $W/disk.img 96M || { bad "$b mke2fs"; return; }
+  mke2fs -q -t ext2 -b 4096 -d $W/src $W/disk.img 128M || { bad "$b mke2fs"; return; }
+  # m's second name, n: on the disk before the boot
+  debugfs -w -R "ln /m /n" $W/disk.img > /dev/null 2>&1 && debugfs -w -R "sif /m links_count 2" $W/disk.img > /dev/null 2>&1 ||
+    { bad "$b debugfs: the link"; return; }
   mke2fs -q -t ext2 -b 4096 -d $W/src2 $W/disk2.img 32M || { bad "$b mke2fs"; return; }
   if [ $bits = 32 ]; then
     timeout $T ./c4pc-host --mmu -m 64 -d $IMAGES/disk --disk $W/disk.img --disk $W/disk2.img $IMAGES/c4ix32.c4r < $W/in.txt 2>&1 | tr -d '\r' > $o
@@ -72,6 +89,14 @@ run () {   # run BITS
   step cp 600 "about 2,400"
   step wc 300 "131,000"
   step mv 600 "about 12,000"
+  prev=$(cmds crc)   # after crc32, which reads too
+  step bbcat 300 "4,096"
+  local coh=$(sed -n '/^== crc$/,/^== coh$/p' $o | grep -aoF -e "$FHEAD" -e "$EHEAD" | tr '\n' '|')
+  [ "$coh" = "$FHEAD|$EHEAD|" ] && ok "$b a file copied over after a read: read anew, not from the read-ahead" ||
+    bad "$b after cp over /mnt/a/g, head gave '$coh' (want '$FHEAD|$EHEAD|')"
+  local lk=$(sed -n '1,/^== link$/p' $o | grep -aoF -e "$MHEAD" -e "$OHEAD" | tr '\n' '|')
+  [ "$lk" = "$MHEAD|$OHEAD|" ] && ok "$b a file rewritten by its other name: read anew by this one" ||
+    bad "$b m after cp over its other name n, head gave '$lk' (want '$MHEAD|$OHEAD|')"
   for f in /mnt/a/g /mnt/b/h; do
     grep -qx "$CRC $SIZE $f" $o && ok "$b $f: its crc32 and size the original's" ||
       { bad "$b $f: not the original (want $CRC $SIZE)"; grep " $f\$" $o; }

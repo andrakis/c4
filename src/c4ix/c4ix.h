@@ -672,6 +672,7 @@ struct vnode {
     // with host the process's id (and rpos an fd/N's N); 0 anything else
     int procx;
     int mmaps;                  // shared maps of it (mmap.c): its reads and writes look at them
+    int ranext;                 // a disk's file: where its last read ended (vfs.c's read-ahead), -1 none
 };
 enum { PX_PIDDIR = 1, PX_FDDIR = 2, PX_STAT = 3, PX_STATUS = 4, PX_CMDLINE = 5,
        PX_EXE = 6, PX_CWD = 7, PX_FD = 8, PX_SELF = 9, PX_MAPS = 10 };
@@ -935,6 +936,7 @@ extern int ext2_awrite;      // ext2_pwrite's runs as commands that do not wait 
 c4off ext2_size(struct e2fs *fs, int ino);   // a file's whole size: past 4 GB with C4IX_LFS
 int  ext2_pwrite(struct e2fs *fs, int ino, char *buf, c4off pos, int len);   // LEN bytes at POS, on the disk
 int  ext2_write(struct e2fs *fs, int ino, char *buf, int len);      // the whole file
+void vfs_e2_wrote(struct e2fs *fs, int ino);   // ext2 writes INO's bytes: vfs.c's read-ahead windows of it go
 int  ext2_room(struct e2fs *fs, int ino, int bytes);   // 1 if the disk has the blocks for INO to be BYTES long
 int  ext2_grow(struct e2fs *fs, int ino, c4off size);   // its size made SIZE where more, no block written
 int  ext2_falloc(struct e2fs *fs, int ino, int lbn, int n);   // blocks LBN.. made, not written: how many, -28 full

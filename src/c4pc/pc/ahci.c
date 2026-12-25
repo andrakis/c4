@@ -15,7 +15,11 @@
  *
  * start/poll as ata.c's: a command started and left to the controller
  * while the processor goes back to its machines (dev.c's queue, one at a
- * time); a failed one is done again by rw once the port is restarted. */
+ * time); a failed one is done again by rw once the port is restarted.
+ *
+ * The first AHCI controller on PCI buses 0-7 is the one used: a VM has
+ * one, on bus 0. A PC with more has the others' disks unused, and so does
+ * one whose controller is behind a bridge past bus 7. */
 #include "../c4pc.h"
 #include "../clib.h"
 
@@ -280,6 +284,23 @@ int ahci_find(blkdev **blks, int *n, int max, void (*say)(const char *)) {
   }
   HR(GHC) &= ~2u;                                            /* no interrupts: polled */
   u32 pi = HR(PI);
+  /* Staggered spin-up (CAP.SSS, real controllers mostly): a port's link
+   * is not up until it is spun up, so its disk would be missed. Every
+   * port spun up first, then a wait for the links: while a port has a
+   * device but no link yet (DET 1), 1 s at most */
+  if (cap & (1u << 27)) {
+    for (int port = 0; port < 32; port++)
+      if (pi & (1u << port)) *(volatile u32 *)(R + 0x100 + 0x80 * port + PCMD) |= CMD_SUD;
+    i64 t0 = plat_now_ms();
+    for (;;) {
+      int coming = 0;
+      for (int port = 0; port < 32; port++)
+        if ((pi & (1u << port)) && (*(volatile u32 *)(R + 0x100 + 0x80 * port + PSSTS) & 0xF) == 1) coming = 1;
+      i64 t = plat_now_ms() - t0;
+      if (t > 1000 || (t >= 20 && !coming)) break;
+      io_pause();
+    }
+  }
   int got = 0;
   for (int port = 0; port < 32 && *n < max; port++) {
     if (!(pi & (1u << port))) continue;

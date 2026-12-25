@@ -5,7 +5,7 @@
  * protocol gives, little-endian, so nothing depends on a compiler's layout. */
 #include "vmbus.h"
 #include "hyperv.h"
-#include <string.h>
+#include "../clib.h"     /* not <string.h>: a fortified one (Ubuntu gcc's _FORTIFY_SOURCE) calls __memcpy_chk, which the bare libc has not */
 
 struct vmbus_chan vmbus_chans[VMBUS_MAXCHAN];
 int vmbus_nchan;

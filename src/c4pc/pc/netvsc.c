@@ -13,7 +13,7 @@
 #include "../c4pc.h"
 #include "hyperv.h"
 #include "vmbus.h"
-#include <string.h>
+#include "../clib.h"     /* not <string.h>: a fortified one (Ubuntu gcc's _FORTIFY_SOURCE) calls __memcpy_chk, which the bare libc has not */
 
 /* netvsc's class: f8615163-df3e-46c5-913f-f2d2f965ed0e, as the wire has it */
 static const u8 NETVSC_TYPE[16] = { 0x63, 0x51, 0x61, 0xf8, 0x3e, 0xdf, 0xc5, 0x46, 0x91, 0x3f, 0xf2, 0xd2, 0xf9, 0x65, 0xed, 0x0e };

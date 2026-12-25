@@ -81,7 +81,7 @@ cut () {   # cut BITS CASE: the session, the power cut, the file read back
   elif [ $c = link ]; then
     name= mark="== linked"
     printf '%s\n' "mount hd0 /mnt/a" "busybox-mmu hush /mnt/a/keepn.sh > /mnt/a/n &" \
-      "busybox-mmu hush -c 'until busybox-mmu test -s /tmp/h; do busybox-mmu sleep 1; done'" "cat /tmp/h" "echo == linked" >&3
+      "busybox-mmu hush -c 'until test -s /tmp/h; do busybox-mmu sleep 1; done'" "cat /tmp/h" "echo == linked" >&3
   elif [ $c = idle ]; then
     name=x mark="== waited"
     printf '%s\n' "mount hd0 /mnt/a" "busybox-mmu hush /mnt/a/keep.sh > /mnt/a/x &" "busybox-mmu sleep 9" "echo == waited" >&3

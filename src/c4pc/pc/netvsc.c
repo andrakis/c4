@@ -21,6 +21,8 @@ static const u8 NETVSC_TYPE[16] = { 0x63, 0x51, 0x61, 0xf8, 0x3e, 0xdf, 0xc5, 0x
 enum {
   RING_OUT = 16 * HV_PAGE, RING_IN = 16 * HV_PAGE,
   RECV_BYTES = 512 * HV_PAGE, RECV_ID = 0xcafe,
+  /* an NVSP message is sent at its union's whole size, 40 bytes, whatever it holds
+   * (Linux's driver does; the host may want no less, Cyron 2026-12-25) */
   NSLOT = 32, SLOT = 2048, NVSP_LEN = 40, MAXFRAME = 1514,
   /* NVSP */
   NVSP_INIT = 1, NVSP_INIT_DONE = 2, NVSP_NDIS_VER = 100, NVSP_RECV_BUF = 101, NVSP_RECV_BUF_DONE = 102,
@@ -63,20 +65,23 @@ static u8 answer[NVSP_RECV_BUF_DONE + 1][64];  /* an NVSP completion, by its typ
 static int answered[NVSP_RECV_BUF_DONE + 1];
 static u8 rn_answer[256];                /* the RNDIS completion of the request asked */
 static u32 rn_waiting, rn_got;
+static u32 seen_pk, seen_xfer, seen_comp, seen_rn, rn_last;   /* what came: packets, of each kind, RNDIS messages (the last's type) */
 /* transfer-page packets not completed yet (the ring was full) */
 static uint64_t owed[64];
 static int nowed;
 
 static void pay_debts(void) {
-  u8 m[8];
+  u8 m[NVSP_LEN];
+  memset(m, 0, sizeof m);
   put32(m, NVSP_RNDIS_DONE); put32(m + 4, NVSP_OK);
-  while (nowed && vmbus_send(ch, VMPKT_COMP, 0, owed[nowed - 1], 0, 0, m, 8) == 0) nowed--;
+  while (nowed && vmbus_send(ch, VMPKT_COMP, 0, owed[nowed - 1], 0, 0, m, NVSP_LEN) == 0) nowed--;
 }
 /* one RNDIS message from the host (N bytes at M): a frame for FN, an answer, the link */
 static int rndis_in(const u8 *m, u32 n, void (*fn)(const u8 *f, u32 len)) {
   u32 t, len;
   if (n < 8) return 0;
   t = get32(m); len = get32(m + 4);
+  seen_rn++; rn_last = t;
   if (len > n) { netvsc_counts[CARD_RXBAD]++; return 0; }
   if (t == RN_PACKET && len >= RN_HEAD) {
     u32 off = 8 + get32(m + 8), dl = get32(m + 12);
@@ -101,6 +106,9 @@ static int rndis_in(const u8 *m, u32 n, void (*fn)(const u8 *f, u32 len)) {
 static int packet_in(const u8 *p, int n, void (*fn)(const u8 *f, u32 len)) {
   u32 type = get16(p), off = get16(p + 2) * 8;
   int frames = 0;
+  seen_pk++;
+  if (type == VMPKT_COMP) seen_comp++;
+  if (type == VMPKT_XFER_PAGES) seen_xfer++;
   if (n < 16 || off > (u32)n) return 0;
   if (type == VMPKT_COMP && off + 4 <= (u32)n) {
     u32 t = get32(p + off);
@@ -159,12 +167,13 @@ static int slot_free(void) {
 }
 /* slot S's N bytes to the host as RNDIS on channel KIND (0 data, 1 control): 0, -1 */
 static int slot_send(int s, u32 n, u32 kind) {
-  u8 ex[24], m[16];
+  u8 ex[24], m[NVSP_LEN];
   uint64_t a = hv_addr(slots[s]);
   put32(ex, 0); put32(ex + 4, 1);                       /* one range */
   put32(ex + 8, n); put32(ex + 12, (u32)(a & 0xfff)); put64(ex + 16, a >> 12);
+  memset(m, 0, sizeof m);
   put32(m, NVSP_RNDIS); put32(m + 4, kind); put32(m + 8, 0xffffffffu); put32(m + 12, 0);
-  if (vmbus_send(ch, VMPKT_GPA_DIRECT, VMPKT_COMPLETION_REQUESTED, (uint64_t)s + 1, ex, 24, m, 16)) { busy[s] = 0; return -1; }
+  if (vmbus_send(ch, VMPKT_GPA_DIRECT, VMPKT_COMPLETION_REQUESTED, (uint64_t)s + 1, ex, 24, m, NVSP_LEN)) { busy[s] = 0; return -1; }
   return 0;
 }
 /* an RNDIS request (TYPE, then BODY of N bytes after its id) and its answer: the answer's status, or -1 */
@@ -237,7 +246,33 @@ static const char *netvsc_init(void) {
   recv_sections = get32(answer[NVSP_RECV_BUF_DONE] + 8);
   /* RNDIS: initialized, its MAC, its filter */
   put32(b, 1); put32(b + 4, 0); put32(b + 8, 0x4000);  /* 1.0, 16 KB a transfer */
-  if (request(RN_INIT, b, 12) != 0) { netvsc_why = "netvsc: RNDIS would not initialize"; return 0; }
+  seen_pk = seen_xfer = seen_comp = seen_rn = 0;
+  if ((r = request(RN_INIT, b, 12)) != 0) {
+    /* what came back says where it stopped (Cyron) */
+    static char why[200];
+    char *o = why;
+    for (const char *t = r < 0 && !rn_got ? "netvsc: RNDIS would not initialize: no answer (packets " : "netvsc: RNDIS would not initialize: status 0x"; *t; ) *o++ = *t++;
+    if (r < 0 && !rn_got) {
+      o = num(o, seen_pk);
+      for (const char *t = ", completions "; *t; ) *o++ = *t++;
+      o = num(o, seen_comp);
+      for (const char *t = ", transfers "; *t; ) *o++ = *t++;
+      o = num(o, seen_xfer);
+      for (const char *t = ", RNDIS messages "; *t; ) *o++ = *t++;
+      o = num(o, seen_rn);
+      for (const char *t = ", NVSP "; *t; ) *o++ = *t++;
+      o = num(o, nvsp_ver >> 16); *o++ = '.'; o = num(o, nvsp_ver & 0xffff);
+      for (const char *t = ", sections "; *t; ) *o++ = *t++;
+      o = num(o, recv_sections);
+      *o++ = ')';
+    } else {
+      static const char *hx = "0123456789abcdef";
+      for (int k = 28; k >= 0; k -= 4) *o++ = hx[((u32)r >> k) & 15];
+    }
+    *o = 0;
+    netvsc_why = why;
+    return 0;
+  }
   u8 q[16];
   put32(q, OID_MAC); put32(q + 4, 0); put32(q + 8, 20); put32(q + 12, 0);
   if (request(RN_QUERY, q, 16) != 0 || get32(rn_answer + 16) < 6) { netvsc_why = "netvsc: no MAC"; return 0; }

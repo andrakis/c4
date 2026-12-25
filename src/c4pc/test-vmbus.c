@@ -349,7 +349,7 @@ static uint32_t host_nvsp_max = 0x60001, nvsp_tried[8], n_nvsp, h_mtu, h_ndis, h
 static uint8_t *h_recv; static uint32_t h_recv_bytes, h_recv_at;
 static uint8_t h_frames[40][1600]; static int h_flen[40], n_hframes;
 static int h_hold, n_held; static uint64_t held[64];
-static int comps_seen; static uint64_t comp_trans[64];
+static int comps_seen, short_nvsp; static uint64_t comp_trans[64];
 static const uint8_t HMAC[6] = { 0x00, 0x15, 0x5d, 0xc4, 0x01, 0x02 };
 static int host_write2(struct hchan *c, uint16_t type, uint64_t trans, const uint8_t *ex, uint32_t elen, const uint8_t *data, uint32_t n) {
   uint32_t hl = 16 + elen, len = (hl + n + 7) & ~7u, w = RD(c->in, 0), r = RD(c->in, 1), room = r > w ? r - w : c->in_size - w + r;
@@ -416,6 +416,8 @@ static void host_process(struct hchan *c) {
     uint32_t t = g32(nv);
     uint8_t r[16];
     memset(r, 0, sizeof r);
+    /* NVSP's messages at the union's whole size, 40 bytes, as Hyper-V is sent them */
+    if (n - (int)off < 40) { short_nvsp++; continue; }
     if (type == VMPKT_COMP) { if (comps_seen < 64) comp_trans[comps_seen] = trans; comps_seen++; continue; }
     if (type == VMPKT_INBAND && t == 1) {
       uint32_t v = g32(nv + 4);
@@ -468,7 +470,7 @@ static void take_frame(const u8 *f, u32 n) { if (n_got < 8 && n <= 1600) { memcp
 int host_auto_off(void) { return host_auto = 0; }
 static void nreset(void) {
   netvsc_forget(); vreset(); host_auto = 1;
-  host_nvsp_max = 0x60001; n_nvsp = 0; h_mtu = h_ndis = h_filter = 0; n_rndis = 0; n_hframes = 0; h_hold = n_held = 0; comps_seen = 0; n_got = 0;
+  host_nvsp_max = 0x60001; n_nvsp = 0; short_nvsp = 0; h_mtu = h_ndis = h_filter = 0; n_rndis = 0; n_hframes = 0; h_hold = n_held = 0; comps_seen = 0; n_got = 0;
 }
 
 static void w93(void) {
@@ -480,6 +482,7 @@ static void w93(void) {
   ok(!memcmp(netvsc_mac, HMAC, 6) && netvsc_card.mac == netvsc_mac, "... its MAC, the host's (RNDIS's permanent address)");
   ok(n_nvsp == 1 && nvsp_tried[0] == 0x60001 && h_mtu == 1514 && h_ndis == (6u << 16 | 30), "... NVSP 6.1 at once; NDIS's config (1514) and version 6.30");
   ok(h_recv && h_recv_bytes == 512 * 4096, "... the receive buffer: 2 MB, a GPADL of 512 pages");
+  ok(short_nvsp == 0, "... every NVSP message 40 bytes (the union's size)");
   ok(n_rndis == 3 && h_rndis[0] == 2 && h_rndis[1] == 4 && h_rndis[2] == 5 && h_filter == (1 | 4 | 8),
      "... RNDIS: initialized, the MAC asked, the filter set (directed, all-multicast, broadcast)");
   /* a frame out */

@@ -23,7 +23,8 @@ boot of any image serves nothing.
 script, `/etc/rc`, starts the server, and saves the change with `sync`.
 `/etc/rc` is the same script that `sshd on` writes its line into (docs/c4ix-ssh.md, S3).
 Each program adds or removes only its own line. `-d` starts a copy in
-the background and writes its task id to `/tmp/c4exporter.pid`. `-f`
+the background and writes its task id to `/var/run/c4exporter.pid` (`/var/run` is root's, 0755,
+and never kept by `persist`). `-f`
 serves in the foreground.
 
 Anyone who can reach the port can read the numbers. Nothing in them is

@@ -41,7 +41,7 @@
 // keys, on the drive persist keeps the machine's changes on (sshd on and
 // off save them: sync), or on the machine's own disk if it boots from one
 // (--root). The server's log is /var/log/dropbear, which is not kept;
-// its pid is /tmp/dropbear.pid.
+// its pid is /var/run/dropbear.pid, which Dropbear writes (localoptions.h).
 
 #include "c4ix_user.h"
 
@@ -51,7 +51,12 @@ static char *me = "sshd";
 static char *KEYDIR = "/etc/dropbear";
 static char *KEY = "/etc/dropbear/dropbear_ed25519_host_key";
 static char *RC = "/etc/rc";
-static char *PIDF = "/tmp/dropbear.pid";
+static char *RUNDIR = "/var/run";
+static char *PIDF = "/var/run/dropbear.pid";
+// where a Dropbear before 2026-12-25 wrote it: read, so `sshd off` still
+// stops one running, but only if root wrote the file and the task it names
+// is a Dropbear of root's. /tmp is anyone's; never written here
+static char *OLDPIDF = "/tmp/dropbear.pid";
 static char *LOG = "/var/log/dropbear";
 static char *AUTH = "/root/.ssh/authorized_keys";
 static char *CKEY = "/root/.ssh/id_dropbear";
@@ -76,22 +81,56 @@ static int exists(char *path) {
     return ustat(path, st) == 0 && st[0] == 2;
 }
 
-// task PID there and not ended, and a Dropbear: a pid file is this boot's
-// (/tmp is never kept), but be sure of what is stopped
+// task PID there and not ended, a Dropbear (its program's name) and root's:
+// a pid file may be an old boot's (a disk's /var/run is kept) or, the old
+// one, anyone's, so be sure of what is stopped
 static int alive(int pid) {
     int info[TASKINFO_WORDS], i;
-    char *name;
+    char *name, *base;
+    if (pid <= 1) return 0;
     i = 0;
     while (utaskinfo(i, info)) {
         if (info[0] == pid) {
-            if (info[2] == TS_ZOMBIE) return 0;
+            if (info[2] == TS_ZOMBIE || info[TI_UID] != 0) return 0;
             name = (char *)(info + 8);
-            while (*name) { if (ustarts(name, "dropbear")) return 1; ++name; }
-            return 0;
+            base = name;
+            while (*name) { if (*name == '/') base = name + 1; ++name; }
+            return !ustrcmp(base, "dropbear");
         }
         ++i;
     }
     return 0;
+}
+
+// the number in pid file PATH, if root wrote it: a file, not a link,
+// root's and no one else's to write (as sh judges /tmp/c4ix-desktop); else 0
+static int pidin(char *path) {
+    char buf[32];
+    int fd, n, st[ST_WORDS];
+    if ((fd = uopen(path, O_RD | O_NOFOLLOW)) < 0) return 0;
+    if (ufstat(fd, st, ST_WORDS) < 0 || st[ST_TYPE] != 2 ||
+        st[ST_UID] != 0 || (st[ST_MODE] & 18)) { uclose(fd); return 0; }
+    n = uread(fd, buf, 31);
+    uclose(fd);
+    if (n <= 0) return 0;
+    buf[n] = 0;
+    return uatoi(buf);
+}
+
+// /var/run, made if none (Dropbear makes it too): 1 if it is a folder of
+// root's only root writes
+static int rundir() {
+    int st[ST_WORDS];
+    umkdir("/var");
+    umkdir2(RUNDIR, 493 | UMODE_GIVEN);
+    return ulstat2(RUNDIR, st, ST_WORDS) == 0 && st[ST_TYPE] == 1 &&
+           st[ST_UID] == 0 && !(st[ST_MODE] & 18);
+}
+
+// the pid files gone: the old one only if root's (someone else's is left be)
+static void unpid() {
+    uunlink(PIDF);
+    if (pidin(OLDPIDF)) uunlink(OLDPIDF);
 }
 
 // task PID still in the task table, a zombie too
@@ -107,11 +146,10 @@ static int listed(int pid) {
 
 // the server's task id, or 0 if none is running
 static int running() {
-    char buf[32];
     int pid;
-    if (uslurp(PIDF, buf, 32) <= 0) return 0;
-    pid = uatoi(buf);
-    return pid > 0 && alive(pid) ? pid : 0;
+    if ((pid = pidin(PIDF)) && alive(pid)) return pid;
+    if ((pid = pidin(OLDPIDF)) && alive(pid)) return pid;
+    return 0;
 }
 
 // root's line in /etc/shadow: 0 a password set, 1 locked (no login), 2
@@ -244,7 +282,7 @@ static void keep() {
 // the server stopped: 1 if one was running
 static int stop() {
     int pid, k;
-    if (!(pid = running())) { uunlink(PIDF); return 0; }
+    if (!(pid = running())) { unpid(); return 0; }
     ukill(pid, SIGTERM);
     k = 0;
     while (k < 100 && alive(pid)) { umsleep(50); ++k; }
@@ -257,7 +295,7 @@ static int stop() {
     // found it taken. The idle task reaps it, as we sleep here
     k = 0;
     while (k < 100 && listed(pid)) { umsleep(50); ++k; }
-    uunlink(PIDF);
+    unpid();
     uprintf("%s: stopped the server (task %d); logins already open go on until they end\n", me, pid);
     return 1;
 }
@@ -282,6 +320,9 @@ static void run_tail() {
 static int start(int keysonly) {
     char *av[6];
     int ac, pid, fd, k, s0, s1, s2, rc;
+    // its pid file is root's folder's, or none started: one that could
+    // not be stopped
+    if (!rundir()) { ufprintf(STDERR, "%s: %s is not a folder only root writes\n", me, RUNDIR); return 0; }
     ac = 0;
     av[ac++] = "dropbear"; av[ac++] = "-p"; av[ac++] = "22";
     if (keysonly) av[ac++] = "-s";

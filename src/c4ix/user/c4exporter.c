@@ -8,7 +8,7 @@
 //   c4exporter                whether it is on, and running
 //   c4exporter -d [-p PORT]   serve in the background (the boot script's
 //                             line): a copy started, its task id in
-//                             /tmp/c4exporter.pid, and this one done
+//                             /var/run/c4exporter.pid, and this one done
 //   c4exporter -f [-p PORT]   serve, in the foreground
 //   c4exporter -1             the metrics once, on standard output
 //
@@ -30,13 +30,18 @@
 
 enum {
     PORT = 9110, OBMAX = 65536, RQ = 2048, TIMEOUT = 5000,
-    O_NONBLOCK = 2048, CR = 13, SIGTERM = 15, SIGKILL = 9,
+    O_NONBLOCK = 2048, C4X_O_EXCL = 8192, CR = 13, SIGTERM = 15, SIGKILL = 9,
     SYS_STATFS = 251, MAXS = 64, PBUF = 4096
 };
 
 static char *me = "c4exporter";
 static char *RC = "/etc/rc";
-static char *PIDF = "/tmp/c4exporter.pid";
+static char *RUNDIR = "/var/run";
+static char *PIDF = "/var/run/c4exporter.pid";
+// where a c4exporter before 2026-12-25 wrote it: read, so `off` still stops
+// one running, but only if root wrote the file and the task it names is a
+// c4exporter of root's. /tmp is anyone's; never written here
+static char *OLDPIDF = "/tmp/c4exporter.pid";
 static char *BIN = "/bin/c4exporter";
 
 static int ksys(int num, int a, int b, int c) { return __c4_opcode(c, b, a, num); }
@@ -647,36 +652,72 @@ static int exists(char *path) {
     int st[4];
     return ustat(path, st) == 0 && st[0] == 2;
 }
-// task PID there, not ended, and a c4exporter (by its name, the program's)
+// task PID there, not ended, a c4exporter (its program's name) and root's:
+// a pid file may be an old boot's (a disk's /var/run is kept) or, the old
+// one, anyone's, so be sure of what is stopped
 static int alive(int pid) {
     int info[TASKINFO_WORDS], i;
-    char *name;
+    char *name, *base;
+    if (pid <= 1) return 0;
     i = 0;
     while (utaskinfo(i, info)) {
         if (info[0] == pid) {
-            if (info[2] == TS_ZOMBIE) return 0;
+            if (info[2] == TS_ZOMBIE || info[TI_UID] != 0) return 0;
             name = (char *)(info + 8);
-            while (*name) { if (ustarts(name, "c4exporter")) return 1; ++name; }
-            return 0;
+            base = name;
+            while (*name) { if (*name == '/') base = name + 1; ++name; }
+            return !ustrcmp(base, "c4exporter");
         }
         ++i;
     }
     return 0;
 }
-static int running() {
+// the number in pid file PATH, if root wrote it: a file, not a link,
+// root's and no one else's to write (as sh judges /tmp/c4ix-desktop); else 0
+static int pidin(char *path) {
     char buf[32];
+    int fd, n, st[ST_WORDS];
+    if ((fd = uopen(path, O_RD | O_NOFOLLOW)) < 0) return 0;
+    if (ufstat(fd, st, ST_WORDS) < 0 || st[ST_TYPE] != 2 ||
+        st[ST_UID] != 0 || (st[ST_MODE] & 18)) { uclose(fd); return 0; }
+    n = uread(fd, buf, 31);
+    uclose(fd);
+    if (n <= 0) return 0;
+    buf[n] = 0;
+    return uatoi(buf);
+}
+// the pid files gone: the old one only if root's (someone else's is left be)
+static void unpid() {
+    uunlink(PIDF);
+    if (pidin(OLDPIDF)) uunlink(OLDPIDF);
+}
+static int running() {
     int pid;
-    if (uslurp(PIDF, buf, 32) <= 0) return 0;
-    pid = uatoi(buf);
-    return pid > 0 && alive(pid) ? pid : 0;
+    if ((pid = pidin(PIDF)) && alive(pid)) return pid;
+    if ((pid = pidin(OLDPIDF)) && alive(pid)) return pid;
+    return 0;
+}
+// /var/run, made if none: 1 if it is a folder of root's only root writes
+static int rundir() {
+    int st[ST_WORDS];
+    umkdir("/var");
+    umkdir2(RUNDIR, 493 | UMODE_GIVEN);
+    return ulstat2(RUNDIR, st, ST_WORDS) == 0 && st[ST_TYPE] == 1 &&
+           st[ST_UID] == 0 && !(st[ST_MODE] & 18);
 }
 // a copy serving in the background, its id in the pid file: the id, or 0
 static int start(int port) {
     char *av[4], pt[12];
     int pid, fd;
+    // the pid file is root's folder's, or none started: one that could not
+    // be stopped
+    if (!rundir()) { ufprintf(STDERR, "%s: %s is not a folder only root writes\n", me, RUNDIR); return 0; }
     av[0] = "c4exporter"; av[1] = "-f"; av[2] = "-p"; av[3] = uitoa(port, pt);
     if ((pid = spawn(BIN, 4, av)) < 0) { ufprintf(STDERR, "%s: cannot start %s\n", me, BIN); return 0; }
-    if ((fd = uopen(PIDF, O_WR | O_CREATE | O_TRUNCATE)) >= 0) {
+    // written afresh: never through a link, nor into a file left there (an
+    // old boot's is unlinked first, then O_EXCL)
+    uunlink(PIDF);
+    if ((fd = uopen3(PIDF, O_WR | O_CREATE | C4X_O_EXCL | O_NOFOLLOW, 420 | UMODE_GIVEN)) >= 0) {
         uitoa(pid, pt);
         write(fd, pt, ustrlen(pt));
         write(fd, "\n", 1);
@@ -686,12 +727,12 @@ static int start(int port) {
 }
 static int stop() {
     int pid, k;
-    if (!(pid = running())) { uunlink(PIDF); return 0; }
+    if (!(pid = running())) { unpid(); return 0; }
     ukill(pid, SIGTERM);
     k = 0;
     while (k < 100 && alive(pid)) { umsleep(50); ++k; }
     if (alive(pid)) ukill(pid, SIGKILL);
-    uunlink(PIDF);
+    unpid();
     uprintf("%s: stopped (task %d)\n", me, pid);
     return 1;
 }

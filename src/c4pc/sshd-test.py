@@ -367,12 +367,40 @@ def main():
         out = m.cmd('cat /var/log/dropbear')
         check(out is not None and 'not writable by group or others' in out,
               '... and the log says why ("... not writable by group or others")', f'the log: {(out or "")[-400:]!r}')
+        # its pid file: /var/run's (Dropbear made the folder at boot),
+        # root's 0644; none in /tmp
+        out = m.cmd('busybox ls -l /var/run/dropbear.pid; busybox ls -ld /var/run; busybox ls /tmp')
+        check(out is not None and re.search(r'^-rw-r--r--\s+\d+\s+root\s+root\b.*dropbear\.pid', out, re.M)
+              and re.search(r'^drwxr-xr-x\s+\d+\s+root\s+root\b', out, re.M) and 'dropbear.pid' not in out.split('/var/run')[-1],
+              'the pid file is /var/run/dropbear.pid, root\'s 0644, in root\'s 0755 /var/run; none in /tmp', f'ls: {out!r}')
+        # a server an older Dropbear started: its pid file in /tmp, root's
+        m.cmd('busybox mv /var/run/dropbear.pid /tmp/dropbear.pid')
+        out = m.cmd('sshd')
+        check(out is not None and 'running, task' in out, 'the old pid file (/tmp, root\'s): still running', f'sshd: {out!r}')
         out = m.cmd('sshd off', 300)
         check(out is not None and 'stopped the server' in out and 'the host key is kept' in out, 'sshd off: stopped, the key kept',
               f'sshd off: {out!r}')
         out = m.cmd('netstat')
         check(out is not None and not listens_22(out), 'netstat: nothing listens on 22', f'netstat: {out!r}')
         check(port_closed(), '... and nothing answers there from outside', 'something answered on 22')
+        out = m.cmd('busybox ls /tmp')
+        check(out is not None and 'dropbear.pid' not in out, '... the old pid file gone', f'ls /tmp: {out!r}')
+        # a pid file someone else wrote is not believed: sshd off neither
+        # kills the task it names nor fails
+        m.cmd('adduser -D mallory')
+        m.cmd('su mallory -c "echo 1 > /tmp/dropbear.pid"')
+        out = m.cmd('su mallory -c "echo 1 > /var/run/dropbear.pid"')
+        ls = m.cmd('busybox ls /var/run')
+        check(out is not None and 'cannot create' in out and ls is not None and 'dropbear.pid' not in ls,
+              'a user cannot write in /var/run', f'write: {out!r}, ls /var/run: {ls!r}')
+        out = m.cmd('sshd')
+        check(out is not None and 'not running' in out, 'a user\'s /tmp/dropbear.pid saying 1: not running', f'sshd: {out!r}')
+        out = m.cmd('sshd off && echo off-ok', 300)
+        check(out is not None and 'stopped the server' not in out and 'it was off' in out and re.search(r'^off-ok$', out, re.M),
+              '... sshd off: "it was off", nothing stopped, no failure', f'sshd off: {out!r}')
+        out = m.cmd('busybox ls -d /proc/1; busybox ls -l /tmp/dropbear.pid')
+        check(out is not None and re.search(r'^/proc/1$', out, re.M) and re.search(r'\bmallory\b', out),
+              '... task 1 still there, and mallory\'s file left be', f'ls: {out!r}')
         out = m.cmd('sshd key')
         check(fingerprint(out) == fp_a, 'the host key is still there (sshd key)', f'sshd key: {out!r}')
         out = m.cmd('sshd')

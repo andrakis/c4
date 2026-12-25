@@ -43,7 +43,7 @@
 // Files go in the order they were changed, so b4ke still sees an object
 // newer than its source when they come back.
 //
-// /tmp, /proc, /dev, /var/log and /var/persist are never kept.
+// /tmp, /proc, /dev, /var/log, /var/run and /var/persist are never kept.
 //
 // Each file's modification time (ST_WTIME, F2) goes in its tar header's
 // mtime and comes back at boot (uutime), where it is known; 0, not.
@@ -328,6 +328,7 @@ static int same(char *a, char *b) { return !ustrcmp(a, b); }
 static int excluded(char *path) {
     return same(path, "/tmp") || ustarts(path, "/tmp/") ||
            same(path, "/var/log") || ustarts(path, "/var/log/") ||
+           same(path, "/var/run") || ustarts(path, "/var/run/") ||
            same(path, "/proc") || ustarts(path, "/proc/") ||
            same(path, "/dev") || ustarts(path, "/dev/") ||
            same(path, "/var/persist") || ustarts(path, "/var/persist/");

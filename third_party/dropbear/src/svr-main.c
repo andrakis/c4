@@ -234,7 +234,26 @@ static void main_noinetd(int argc, char ** argv, const char* multipath) {
 	}
 
 	/* create a PID file so that we can be killed easily */
+#ifdef __c4__
+	/* C4IX: the file is /var/run's (localoptions.h), a folder only root
+	   writes, made here if the boot has none (a RAM root has no /var/run).
+	   Written afresh, never through a link nor into a file someone else
+	   left: what was there unlinked, then made with O_EXCL. sshd off kills
+	   the task it names. */
+	{
+		int pfd;
+		mkdir("/var", 0755);
+		mkdir("/var/run", 0755);
+		unlink(svr_opts.pidfile);
+		pfd = open(svr_opts.pidfile, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0644);
+		pidfile = pfd >= 0 ? fdopen(pfd, "w") : NULL;
+		if (pfd >= 0 && !pidfile) {
+			close(pfd);
+		}
+	}
+#else
 	pidfile = fopen(svr_opts.pidfile, "w");
+#endif
 	if (pidfile) {
 		fprintf(pidfile, "%d\n", getpid());
 		fclose(pidfile);

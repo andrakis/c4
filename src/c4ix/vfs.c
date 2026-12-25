@@ -3623,32 +3623,35 @@ void vfs_commit_file(struct file *f) {
 // A run is not made for a write the disk has no room for (ext2_room: the
 // write says so, not a flush later), nor when memory is short. VFS_NWB
 // runs for the machine, the least recently used written out for a new
-// one; each known by its vnode and the vnode's number. Places under 2 GB.
+// one; each known by its disk and inode, not its vnode: two names of one
+// file listed from the disk are two vnodes (e2_dirlist), and a read by
+// either writes out what the other's writes left waiting. Places under 2 GB.
 enum { VFS_WB = 131072, VFS_NWB = 4, VFS_WB_MS = 5000 };
-static struct vnode *wb_vn[VFS_NWB];
+static struct vnode *wb_vn[VFS_NWB];     // set while the run has bytes (the writer's, for nothing else)
+static struct e2fs *wb_fs[VFS_NWB];      // the run's disk and inode
+static int wb_eino[VFS_NWB];
 static int wb_ino[VFS_NWB], wb_pos[VFS_NWB], wb_len[VFS_NWB], wb_use[VFS_NWB];
 static char *wb_buf[VFS_NWB];
 static int wb_clock, wb_owed, wb_writing = 0 - 1;
 int vfs_wb_due;                 // the ms by which what waits must be on the disk; 0: nothing waits
 static int wb_slot(struct vnode *vn) {
     int i;
-    for (i = 0; i < VFS_NWB; i++) if (wb_vn[i] == vn && wb_ino[i] == vn->ino) return i;
+    for (i = 0; i < VFS_NWB; i++) if (wb_vn[i] && wb_fs[i] == vn->e2 && wb_eino[i] == vn->e2ino) return i;
     return 0 - 1;
 }
 // run I to the disk, its metadata left for the commit: 0, or -1
 static int wb_out(int i) {
-    struct vnode *vn;
-    int n, len;
-    vn = wb_vn[i];
+    int n, len, had;
+    had = wb_vn[i] != 0;
     len = wb_len[i];
     wb_vn[i] = 0;
     wb_len[i] = 0;
-    if (!vn || len <= 0) return 0;
+    if (!had || len <= 0) return 0;
     wb_writing = i;
-    n = ext2_pwrite(vn->e2, vn->e2ino, wb_buf[i], wb_pos[i], len);
+    n = ext2_pwrite(wb_fs[i], wb_eino[i], wb_buf[i], wb_pos[i], len);
     wb_writing = 0 - 1;
     wb_owed = 1;
-    if (n != len) { kprintf("c4ix: a file's delayed write failed (inode %d)\n", vn->e2ino); return 0 - 1; }
+    if (n != len) { kprintf("c4ix: a file's delayed write failed (inode %d)\n", wb_eino[i]); return 0 - 1; }
     return 0;
 }
 static int wb_flush_vn(struct vnode *vn) {
@@ -3710,6 +3713,8 @@ static int wb_put(struct vnode *vn, c4off pos, char *buf, int len) {
         memcpy(wb_buf[w], buf, len);
         wb_vn[w] = vn;
         wb_ino[w] = vn->ino;
+        wb_fs[w] = vn->e2;
+        wb_eino[w] = vn->e2ino;
         wb_pos[w] = p;
         wb_len[w] = len;
         i = w;

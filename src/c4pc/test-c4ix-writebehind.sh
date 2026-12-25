@@ -10,9 +10,13 @@
 #          5 s are up, so all of it is on the disk (the idle loop's look)
 #   close  the writer ends (its last close); cut at once, well inside 5 s:
 #          all of it is on the disk (the close writes it, and its metadata)
+#   link   a file with two names on the disk at the boot (m and n, so two
+#          vnodes): a writer puts 64 KB over it by n and keeps n open, its
+#          bytes all held; a read by m 2 s later gets them, not the disk's
+#          old ones (the runs are the inode's, not the vnode's). No cut.
 #
-# The copy is read back from the disk image (debugfs) and its crc32 is the
-# original's. Run by test-c4pc.sh, or alone (make test-c4ix-writebehind).
+# For idle and close the copy is read back from the disk image (debugfs)
+# and its crc32 is the original's. Run by test-c4pc.sh, or alone (make test-c4ix-writebehind).
 #
 # WB_IMAGES, WB_D64: other images than this tree's; WB_W: the work folder.
 set -u
@@ -31,6 +35,12 @@ echo "  ---   held-back writes on the disk after a power cut (5 s, a close)"
 seq -f "line %.0f of what busybox writes 4 KB at a time" 1 100000 | head -c 4194304 > $W/src/f
 # the writer that keeps its file open: its stdout, which hush holds and sleep inherits
 printf '%s\n' "busybox-mmu cat /mnt/a/f" "busybox-mmu sleep 600" > $W/src/keep.sh
+# m, its second name n made on the disk image, and what the writer puts over it by n
+seq -f "linked %.0f, the file m and n name" 1 3000 | head -c 65536 > $W/src/m
+seq -f "other %.0f, put over it by its name n" 1 3000 | head -c 65536 > $W/o
+MHEAD=$(head -c 20 $W/src/m); OHEAD=$(head -c 20 $W/o)
+mv $W/o $W/src/o
+printf '%s\n' "busybox-mmu cat /mnt/a/o" "busybox-mmu head -c 20 /mnt/a/m > /tmp/h" "busybox-mmu sleep 600" > $W/src/keepn.sh
 crc () { python3 -c 'import zlib,sys; d=open(sys.argv[1],"rb").read(); print("%08x %d" % (zlib.crc32(d), len(d)))' "$1"; }
 WANT=$(crc $W/src/f)
 
@@ -38,6 +48,8 @@ cut () {   # cut BITS CASE: the session, the power cut, the file read back
   local bits=$1 c=$2 b="($1-bit, $2)" o=$W/$1-$2.txt pid i name mark
   rm -f $W/disk.img $W/in
   mke2fs -q -t ext2 -b 4096 -d $W/src $W/disk.img 32M || { bad "$b mke2fs"; return; }
+  debugfs -w -R "ln /m /n" $W/disk.img > /dev/null 2>&1 && debugfs -w -R "sif /m links_count 2" $W/disk.img > /dev/null 2>&1 ||
+    { bad "$b debugfs: the link"; return; }
   mkfifo $W/in
   if [ $bits = 32 ]; then
     ./c4pc-host --mmu -m 64 -d $IMAGES/disk --disk $W/disk.img $IMAGES/c4ix32.c4r < $W/in > $o 2>&1 &
@@ -46,7 +58,10 @@ cut () {   # cut BITS CASE: the session, the power cut, the file read back
   fi
   pid=$!
   exec 3> $W/in
-  if [ $c = idle ]; then
+  if [ $c = link ]; then
+    name= mark="== linked"
+    printf '%s\n' "mount hd0 /mnt/a" "busybox-mmu hush /mnt/a/keepn.sh > /mnt/a/n &" "busybox-mmu sleep 2" "cat /tmp/h" "echo" "echo == linked" >&3
+  elif [ $c = idle ]; then
     name=x mark="== waited"
     printf '%s\n' "mount hd0 /mnt/a" "busybox-mmu hush /mnt/a/keep.sh > /mnt/a/x &" "busybox-mmu sleep 9" "echo == waited" >&3
   else
@@ -58,13 +73,19 @@ cut () {   # cut BITS CASE: the session, the power cut, the file read back
   exec 3>&-
   rm -f $W/in
   if ! grep -aq "^$mark" $o; then bad "$b the session never said '$mark'"; tail -5 $o; return; fi
+  if [ $c = link ]; then
+    local lk=$(sed -n "1,/^$mark\$/p" $o | grep -aoF -e "$MHEAD" -e "$OHEAD" | tr '\n' '|')
+    [ "$lk" = "$OHEAD|" ] && ok "$b m read while n's writer holds its bytes back: the new ones" ||
+      bad "$b m read by its other name gave '$lk' (want '$OHEAD|')"
+    rm -f $W/disk.img; return
+  fi
   rm -f $W/$name
   debugfs -R "dump /$name $W/$name" $W/disk.img > /dev/null 2>&1
   [ -f $W/$name ] && [ "$(crc $W/$name)" = "$WANT" ] && ok "$b /$name whole on the disk after the cut ($WANT)" ||
     bad "$b /$name after the cut: $( [ -f $W/$name ] && crc $W/$name || echo none), want $WANT"
   rm -f $W/disk.img $W/$name
 }
-for c in idle close; do
+for c in idle close link; do
   if [ -f $IMAGES/c4ix32.c4r ]; then cut 32 $c; else echo "  skip  32-bit (no $IMAGES/c4ix32.c4r)"; fi
   if [ -x ./c4pc-host64w ] && [ -f $D64/c4ix.c4r ]; then cut 64 $c; else echo "  skip  64-bit (no c4pc-host64w or $D64)"; fi
 done

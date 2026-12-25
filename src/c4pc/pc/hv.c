@@ -1014,8 +1014,8 @@ static i32 info(int id, u32 addr, u32 len) {
       PUT("\nscreenpack "); NUM(c); PUT(" "); NUM(t); PUT(" "); NUM(by); PUT(" "); NUM(screen_last_us); PUT(" "); NUM(screen_max_us); }
     /* (W4's check, for now) each viewer's kept screen and the text pixels' cache, as checksums */
     for (int k = 0; k < NVIEW; k++) if (tviews[k].last) {
-      u32 sum = 0, n = (u32)tviews[k].w * (u32)tviews[k].h;
-      for (u32 i = 0; i < n; i++) sum = sum * 31 + (tviews[k].last[i] & 0xffffff);
+      u32 sum = 0, np = (u32)tviews[k].w * (u32)tviews[k].h;
+      for (u32 i = 0; i < np; i++) sum = sum * 31 + (tviews[k].last[i] & 0xffffff);
       PUT("\nscreenslot "); NUM((u32)k); PUT(" "); NUM((u32)tviews[k].id); PUT(" "); NUM((u32)tviews[k].w); PUT(" "); NUM((u32)tviews[k].h); PUT(" "); NUM(sum);
       PUT(" "); NUM((u32)(size_t)tviews[k].last);
     }

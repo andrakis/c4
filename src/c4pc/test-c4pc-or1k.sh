@@ -133,10 +133,11 @@ b2 () {
 # linux-openrisc1000, made and up to its shell; then qser.py's STEPs.
 # The log in T.txt; its status qser.py's. VM 0's shell exits at the end:
 # C4IX shuts down and the PC powers off, so qser.py's line closes
+# HV_T: QEMU's limit, seconds (300; b6's copy of the full set wants more)
 hvrun () {
   local t=$1 e=$2 smp=$3; shift 3
   rm -f $t.*; truncate -s 512M $t.hd
-  timeout 300 "$Q" -accel kvm -cpu host -smp $smp -m 1024 -machine pc,vmport=off -display none -no-reboot \
+  timeout ${HV_T:-300} "$Q" -accel kvm -cpu host -smp $smp -m 1024 -machine pc,vmport=off -display none -no-reboot \
     -serial unix:$t.sock,server=on,wait=off \
     -drive file=$t.hd,format=raw,if=ide,index=0 -drive file=$W/or1k-cd.iso,media=cdrom,if=ide,index=2 \
     -kernel $e -append "--hv --mmu --no-store --gui 1024x768 -- --no-top" -initrd ".c4pc/kernel/c4ix32.c4r,.c4pc/disk.tar drive" 2> $t.err &
@@ -267,7 +268,9 @@ b6 () {
   echo "  ---   b6: the full set, packed, from the CD; then from VM 0's disk with no CD"
   [ -f $W/or1k-cd.iso ] || { bad "b6: no $W/or1k-cd.iso (b2 makes it)"; return; }
   local e=c4pc.elf t=$W/b6
-  QSER_T=900 hvrun $t $e 4 "${FULLCHK[@]}" \
+  # its full set copied to VM 0's disk (111 MB): about 4 minutes idle, far more
+  # at check-full's load of 10-15; a whole run took over 300 s at load 3
+  HV_T=2400 QSER_T=1800 hvrun $t $e 4 "${FULLCHK[@]}" \
     "cmd:mount cdrom" "cmd:mkdir /vm/images" "cmd:mkdir /vm/images/or1k" \
     "cmd:cp /mnt/cdrom/boot/or1k/vmlinux.gz /vm/images/or1k/vmlinux.gz" "cmd:cp /mnt/cdrom/boot/or1k/full.idx /vm/images/or1k/full.idx" \
     "cmd:cp /mnt/cdrom/boot/or1k/full.blob /vm/images/or1k/full.blob" "cmd:sync" \
@@ -279,7 +282,7 @@ b6 () {
   # the same disk, booted again with no CD: its copy in /vm/images/or1k
   local t2=$W/b6-disk
   rm -f $t2.*
-  timeout 600 "$Q" -accel kvm -cpu host -smp 4 -m 1024 -machine pc,vmport=off -display none -no-reboot \
+  timeout 1200 "$Q" -accel kvm -cpu host -smp 4 -m 1024 -machine pc,vmport=off -display none -no-reboot \
     -serial unix:$t2.sock,server=on,wait=off -drive file=$t.hd,format=raw,if=ide,index=0 \
     -kernel $e -append "--hv --mmu --no-store --gui 1024x768 -- --no-top" -initrd ".c4pc/kernel/c4ix32.c4r,.c4pc/disk.tar drive" 2> $t2.err &
   local q=$!

@@ -1,0 +1,14 @@
+from: ports/netsurf
+package: netsurf
+arch: ix32
+files: *
+version: 3.11
+group: desktop
+summary: NetSurf, the web browser
+description: NetSurf 3.11 as /bin/netsurf, in a window of its own on the
+ desktop: web pages over http and https, HTML and CSS, GIF, BMP and SVG
+ images, no JavaScript; its messages, style sheets and pages,
+ /usr/share/netsurf. curl, zlib and TLS (BearSSL) are built into it, and
+ the certificates it trusts are the system's.
+licence: GPL-2.0-only; in it its libraries, MIT, curl, curl, zlib, Zlib, and BearSSL, MIT
+publish: yes

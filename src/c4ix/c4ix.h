@@ -713,6 +713,8 @@ int          vfs_link(char *path, char *newpath);   // a second name for a RAM f
 int          vfs_truncate(struct vnode *vn, int len);  // a RAM file cut, or grown with zeros, to LEN
 int          vfs_grow64(struct vnode *vn, c4off size); // a disk's file grown to SIZE, a hole (SYS_FTRUNC64)
 int          vfs_falloc(struct vnode *vn, int first, int n);   // its blocks made, not written (SYS_FALLOC)
+int          vfs_hole_run(struct vnode *vn, int lbn, int max); // its holes, what waits written first (SYS_FHOLE)
+int          vfs_wb_held(struct e2fs *fs);   // the blocks FS's write-behind runs keep back (balloc, ext2_room)
 int          vfs_unlink(char *path);
 // symbolic links: PATH made a link to TARGET; the target of the link PATH
 // names; lstat; the path from "/" of what PATH names. -errno when they fail
@@ -976,6 +978,8 @@ extern int vfs_rootdev;
 int  vfs_umount(char *path);
 int  vfs_statfs(char *path, int *out);    // ext2_statfs's, and the device; -1 if not on a disk
 int  vfs_sync();
+extern int vfs_wb_due;         // the ms by which writes held back (vfs.c's write-behind) must be on the disk; 0 none
+void vfs_wb_tick();            // ... written now, and committed
 void vfs_umount_all();                 // at shutdown: every disk written and marked clean
 int  vfs_chmod(char *path, int mode);
 char *host_name();

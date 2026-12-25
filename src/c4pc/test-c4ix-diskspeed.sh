@@ -1,6 +1,6 @@
 #!/bin/bash
 # test-c4ix-diskspeed.sh -- how many disk commands C4IX's tools take to
-# copy and read a 16 MB file on an ext2 disk (plan-fastdisk D1, D3), at 32 and 64 bits
+# copy and read a 16 MB file on an ext2 disk (plan-fastdisk D1, D3, D4), at 32 and 64 bits
 # in c4pc-host with this tree's images.
 #
 # Each read() or write() of a disk's file is disk commands of its own: a
@@ -12,6 +12,8 @@
 # it; a file rewritten after a read is read anew, not from the window, and
 # so is one rewritten by another of its names (a hard link the disk had
 # at the boot).
+# Its 4 KB writes were five commands each (19,000 for 16 MB) until they
+# were held back (D4) in runs of 128 KB, the metadata written at the close.
 #
 # Two names, one file: three files have two names on the disk before the
 # boot (debugfs ln), m and n in one directory and two pairs across two
@@ -69,6 +71,7 @@ printf '%s\n' "mkdir /mnt/b" "mount hd0 /mnt/a" "mount hd1 /mnt/b" \
   "mv /mnt/a/h /mnt/b/h" "echo == mv" "cat /proc/diskstats" \
   "crc32 /mnt/a/g /mnt/b/h" "echo == crc" "cat /proc/diskstats" \
   "busybox-mmu cat /mnt/a/f > /dev/null" "echo == bbcat" "cat /proc/diskstats" \
+  "busybox-mmu cat /mnt/a/f > /mnt/a/k" "echo == bbcp" "cat /proc/diskstats" "crc32 /mnt/a/k" \
   "busybox-mmu head -c 20 /mnt/a/g" "echo" "cp /mnt/a/e /mnt/a/g" "busybox-mmu head -c 20 /mnt/a/g" "echo" "echo == coh" \
   "umount /mnt/a" "umount /mnt/b" "echo == end" "exit" > $W/in.txt
 run () {   # run BITS
@@ -105,6 +108,9 @@ run () {   # run BITS
   step mv 600 "about 12,000"
   prev=$(cmds crc)   # after crc32, which reads too
   step bbcat 300 "4,096"
+  step bbcp 400 "about 23,000"
+  grep -qx "$CRC $SIZE /mnt/a/k" $o && ok "$b /mnt/a/k (busybox's copy): its crc32 and size the original's" ||
+    { bad "$b /mnt/a/k: not the original (want $CRC $SIZE)"; grep " /mnt/a/k\$" $o; }
   local coh=$(sed -n '/^== crc$/,/^== coh$/p' $o | grep -aoF -e "$FHEAD" -e "$EHEAD" | tr '\n' '|')
   [ "$coh" = "$FHEAD|$EHEAD|" ] && ok "$b a file copied over after a read: read anew, not from the read-ahead" ||
     bad "$b after cp over /mnt/a/g, head gave '$coh' (want '$FHEAD|$EHEAD|')"

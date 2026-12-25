@@ -297,6 +297,9 @@ static int fast_link(struct e2fs *fs, char *ib) {
 static int balloc(struct e2fs *fs, int goal) {
     int g, k, n, bit, byte, b0, nb, from, h, wrapped;
     char *bm;
+    // the blocks the write-behind's runs keep back are theirs: a write
+    // they held has been told it is done (vfs.c, vfs_wb_held)
+    if (rd32(fs->sb + 12) <= vfs_wb_held(fs)) return 0;
     // the group of the block after the last one made, where it has room
     // (a file being written: its next block beside its last), else GOAL's
     h = fs->hint - fs->first_data;
@@ -1121,7 +1124,8 @@ int ext2_room(struct e2fs *fs, int ino, int bytes) {
     need = n;
     if (n > E2_NDIR) need = need + 2 * (n / (fs->bsize / 4)) + 3;
     have = rd32(ib + 28) / fs->spb - (i_eablk(ib) ? 1 : 0);
-    return need - have <= rd32(fs->sb + 12);
+    // what the write-behind's runs keep back is not free (vfs.c, vfs_wb_held)
+    return need - have <= rd32(fs->sb + 12) - vfs_wb_held(fs);
 }
 void ext2_statfs(struct e2fs *fs, int *out) {
     out[0] = fs->bsize; out[1] = fs->blocks; out[2] = rd32(fs->sb + 12);

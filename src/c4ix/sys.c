@@ -2105,6 +2105,8 @@ int sys_dispatch(int num, int *u) {
 
     if ((t = sched_current())) ++t->nsyscalls;
     args = u;
+    // writes held back 5 s (vfs.c's write-behind) go now: a busy machine's look
+    if (vfs_wb_due && __time() - vfs_wb_due >= 0) vfs_wb_tick();
     if (mmu_on && t && t->privs == PRIV_USER) {
         if ((nr = sys_argsin(num, u, k))) return nr;
         args = k;
@@ -2442,7 +2444,7 @@ int sys_dispatch(int num, int *u) {
     // a disk's file's hole, how many blocks long from a block (c4ix.h; root's)
     case SYS_FHOLE:
         if (!t || !(f = fd_get(t, args[0])) || !f->vn->e2) return -1;
-        return ext2_hole_run(f->vn->e2, f->vn->e2ino, args[1], args[2]);
+        return vfs_hole_run(f->vn, args[1], args[2]);
     // a shutdown held back by this task (c4ix.h; root's), and is one under way
     case SYS_HALTHOLD:
         if (!t) return -1;

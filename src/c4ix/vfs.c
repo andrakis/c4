@@ -1026,6 +1026,10 @@ static void vn_unlazy(struct vnode *vn) {
 }
 
 static int vfs_ra_free();
+static int wb_flush_vn(struct vnode *vn);
+static int wb_flush_all();
+static void wb_commit();
+static int wb_free();
 static int vfs_short() {
     int used, size;
     if (!vfs_heapinfo) return 0;
@@ -1043,7 +1047,7 @@ int vfs_reclaim(int want) {
     struct vnode *vn, *p;
     int freed;
     sched_lock();
-    freed = vfs_ra_free();
+    freed = vfs_ra_free() + wb_free();
     sched_unlock();
     if (!vfs_ctail) return freed;
     sched_lock();
@@ -1715,6 +1719,7 @@ int vfs_fill(struct vnode *vn) {
     int fd, n, size, got;
     char *nd;
     if (!vn || !vn->lazy) return 1;
+    if (vn->e2) wb_flush_vn(vn);     // what waits to be written (write-behind), on the disk first
     size = vn->size;
     if (vn->e2 && vn->e2size > size) return 0;    // more than a word's worth: never in RAM whole
     if (!(nd = vfs_malloc(size + 1))) return 0;
@@ -1868,6 +1873,8 @@ int vfs_pread(struct vnode *vn, char *buf, c4off pos, int len) {
     if (len < 0) return -1;
     sched_lock();
     vfs_prerr = 5;
+    // what waits to be written (write-behind) on the disk first
+    if (vn->lazy && vn->e2 && wb_flush_vn(vn) < 0) { sched_unlock(); return -1; }
     // a disk's file and a place under 2 GB: in ints (C4OFF_SMALL)
     if (vn->lazy && vn->e2 && C4OFF_SMALL(pos) && C4OFF_SMALL(vn->e2size)) {
         p = C4OFF_LO(pos);
@@ -2697,6 +2704,7 @@ int vfs_truncate(struct vnode *vn, int len) {
     if (!vn || vn->type != VN_RAMFILE || len < 0) return -1;
     sched_lock();
     if ((vn->mode & 3072) && cred_uid(vfs_cred())) vn_killsuid(vn);
+    if (vn->e2) wb_flush_vn(vn);
     // emptied: the host's bytes are not wanted
     if (vn->lazy && !len) { vn_unlazy(vn); vn->size = 0; }
     if (vn->lazy && !vfs_fill(vn)) { sched_unlock(); return -1; }
@@ -2744,6 +2752,7 @@ int vfs_put(char *path, char *buf, int len) {
     // (one that was there: the task's to write, as open's -- U2)
     if (!vn || vn->type != VN_RAMFILE || !vfs_may(vn, ACC_W)) { sched_unlock(); return -1; }
     if ((vn->mode & 3072) && cred_uid(vfs_cred())) vn_killsuid(vn);
+    if (vn->e2) wb_flush_vn(vn);
     vn_unlazy(vn);
     vn->size = 0;
     if (!vn_grow(vn, len + 1)) { sched_unlock(); return -1; }
@@ -2917,6 +2926,7 @@ int vfs_unlink(char *path) {
     // an entry on a disk goes from the disk first (an open file there
     // stays, as the VFS's does)
     if (vn->parent->e2) {
+        wb_flush_vn(vn_res(vn));     // what waits for it, before its inode goes
         if (ext2_unlink(vn->parent->e2, vn->parent->e2ino, vn->name) < 0) { sched_unlock(); return -1; }
         ext2_commit(vn->parent->e2);
         // the file's last name: what RAM has of it is no longer the disk's
@@ -3011,6 +3021,7 @@ int vfs_rename(char *path, char *newpath) {
     }
     if (fs) {
         // the disk's first: it moves a directory's ".." and the link counts
+        if (t) wb_flush_vn(vn_res(t));
         if (ext2_rename(fs, vn->parent->e2ino, vn->name, d->e2ino, name) < 0) {
             ext2_commit(fs);
             sched_unlock();
@@ -3219,6 +3230,7 @@ int vfs_umount(char *path) {
     if (i == VFS_MOUNTS || dir == rootdir || e2_busy(dir) || e2_ixbusy(vfs_mfs[i])) { sched_unlock(); return 0 - 1; }
     // files the disk could not take (it is full): kept, and the mount with
     // them, until there is room or they are removed -- not dropped unsaid
+    wb_flush_all();
     if (e2_flush_tree(dir) + e2_ixflush(vfs_mfs[i])) { sched_unlock(); return 0 - 2; }
     e2_ixforget(vfs_mfs[i]);      // (before the tree's vnodes go)
     e2_forget(dir);
@@ -3267,6 +3279,7 @@ void vfs_umount_all() {
     i = 0;
     while (i < VFS_MOUNTS) {
         if (vfs_mpt[i]) {
+            wb_flush_all();
             e2_flush_tree(vfs_mpt[i]);
             e2_ixflush(vfs_mfs[i]);
             ext2_umount(vfs_mfs[i]);
@@ -3295,6 +3308,9 @@ int vfs_sync() {
     // what the maps changed, written to their files first (mmap.c)
     bad = mm_sync() ? 1 : 0;
     sched_lock();
+    if (wb_flush_all() < 0) bad = bad + 1;
+    wb_commit();
+    vfs_wb_due = 0;
     i = 0;
     while (i < VFS_MOUNTS) {
         if (vfs_mpt[i]) { bad = bad + e2_flush_tree(vfs_mpt[i]) + e2_ixflush(vfs_mfs[i]); ext2_sync(vfs_mfs[i]); }
@@ -3716,6 +3732,7 @@ int vfs_aread(struct file *f, char *buf, int len, int *slot) {
     sched_lock();
     vn = f->vn;
     if (!vn->lazy || !vn->e2 || f->pos >= VN_END(vn)) { sched_unlock(); return 0; }
+    if (wb_flush_vn(vn) < 0) { sched_unlock(); return -1; }
     n = ext2_aread(vn->e2, vn->e2ino, buf, f->pos, len, slot);
     if (n > 0) C4OFF_ADD(f->pos, n);
     sched_unlock();
@@ -3728,10 +3745,205 @@ void vfs_commit_file(struct file *f) {
 }
 
 // VN's LEN bytes at F's position, on the disk: the count, or -1
+// ---- write-behind (plan-fastdisk D4) ----
+//
+// A disk's file not in RAM was written to the disk at each write(), and
+// its metadata (inode, bitmaps, group descriptors, indirect blocks)
+// committed after each: busybox's 4 KB writes of 16 MB, 19,000 commands.
+// A write shorter than VFS_WB is now held in a run of the file's bytes,
+// and the runs that follow on from it (or land inside it) join it. A run
+// goes to the disk (wb_out) when it is full or a write lands elsewhere in
+// its file, when anything reads the file (vfs_pread, vfs_aread, vfs_fill),
+// asks for its holes or makes its blocks (SYS_FHOLE: vfs_hole_run,
+// SYS_FALLOC: vfs_falloc -- a block whose bytes wait is no hole, and the
+// hypervisor's bytes in a falloc'd one are not written over later), grows it
+// (vfs_grow64),
+// when the file is truncated, rewritten whole, unlinked or renamed over,
+// at its last writer's close, at sync, an unmount and the shutdown, and
+// within VFS_WB_MS of the first byte that waits (the user's 5 s,
+// 2026-12-24): vfs_wb_due, which the idle loop naps to (sched.c) and each
+// syscall looks at (sys.c). The metadata of what runs wrote is committed
+// at the close, sync, or the 5 s; a run written for room or for a reader
+// leaves it to them (wb_owed). Writes of VFS_WB or more, and a write's
+// steps (ext2_awrite), go to the disk as they did, this file's run first.
+// A held write's blocks are the run's before the write returns: each run
+// counts the blocks its bytes may need made (wb_need: those the disk does
+// not have, a hole inside the file as much as past its end, ext2_hole_run;
+// with room for indirect blocks, wb_res), and balloc and ext2_room leave
+// what the runs count to them (vfs_wb_held). A write the free blocks less
+// that cannot cover is not held: it goes through as before, and a full
+// disk is its own ENOSPC, not a later write-out's kprintf. Nor is a write
+// held when memory is short. VFS_NWB
+// runs for the machine, the least recently used written out for a new
+// one; each known by its disk and inode, which is what ext2 writes. Since
+// one vnode is an inode (e2_backed, 2026-12-25) every name of a file is
+// that one vnode, and the vnode alone would find its run as well; the
+// inode is kept as the key all the same, the run named as ext2 names
+// what it writes. Places under 2 GB.
+enum { VFS_WB = 131072, VFS_NWB = 4, VFS_WB_MS = 5000 };
+static struct vnode *wb_vn[VFS_NWB];     // set while the run has bytes: its file's vnode (found by wb_fs, wb_eino)
+static struct e2fs *wb_fs[VFS_NWB];      // the run's disk and inode
+static int wb_eino[VFS_NWB];
+static int wb_ino[VFS_NWB], wb_pos[VFS_NWB], wb_len[VFS_NWB], wb_use[VFS_NWB];
+static char *wb_buf[VFS_NWB];
+static int wb_need[VFS_NWB];             // the data blocks the run's bytes may need made
+static int wb_clock, wb_owed, wb_writing = 0 - 1;
+int vfs_wb_due;                 // the ms by which what waits must be on the disk; 0: nothing waits
+// what a run of NEED data blocks keeps back: those, and its indirect
+// blocks, generously (one a block's worth of block numbers, and three)
+static int wb_res(struct e2fs *fs, int need) {
+    int st[6];
+    if (need <= 0) return 0;
+    ext2_statfs(fs, st);
+    return need + need / (st[0] / 4) + 3;
+}
+// the blocks the runs on FS keep back, all but the one being written
+// out (it is making them now): ext2.c's balloc and ext2_room leave them
+int vfs_wb_held(struct e2fs *fs) {
+    int i, n;
+    n = 0;
+    for (i = 0; i < VFS_NWB; i++)
+        if (wb_vn[i] && wb_fs[i] == fs && i != wb_writing) n = n + wb_res(fs, wb_need[i]);
+    return n;
+}
+// the data blocks LEN bytes at P of VN's file may need made: those of
+// its blocks the disk does not have. -1 where the disk cannot say
+static int wb_blocks(struct vnode *vn, int p, int len) {
+    int st[6], bs, l, b1, h, n;
+    ext2_statfs(vn->e2, st);
+    bs = st[0];
+    l = p / bs;
+    b1 = (p + len - 1) / bs;
+    n = 0;
+    while (l <= b1) {
+        h = ext2_hole_run(vn->e2, vn->e2ino, l, b1 - l + 1);
+        if (h < 0) return 0 - 1;
+        if (h > 0) { n = n + h; l = l + h; } else l = l + 1;
+    }
+    return n;
+}
+// could a run on VN's disk keep back NEED data blocks, the run I (-1:
+// none) not counted as it is now: 1 or 0
+static int wb_fits(struct vnode *vn, int i, int need) {
+    int st[6], held;
+    ext2_statfs(vn->e2, st);
+    held = vfs_wb_held(vn->e2);
+    if (i >= 0 && wb_vn[i]) held = held - wb_res(vn->e2, wb_need[i]);
+    return held + wb_res(vn->e2, need) <= st[2];
+}
+static int wb_slot(struct vnode *vn) {
+    int i;
+    for (i = 0; i < VFS_NWB; i++) if (wb_vn[i] && wb_fs[i] == vn->e2 && wb_eino[i] == vn->e2ino) return i;
+    return 0 - 1;
+}
+// run I to the disk, its metadata left for the commit: 0, or -1
+static int wb_out(int i) {
+    int n, len, had;
+    had = wb_vn[i] != 0;
+    len = wb_len[i];
+    if (i == wb_writing) return 0;                  // (being written: never twice)
+    if (!had || len <= 0) { wb_vn[i] = 0; wb_len[i] = 0; wb_need[i] = 0; return 0; }
+    // the run still counted while it writes, but by nobody else's balloc:
+    // wb_writing leaves it out of vfs_wb_held, so its blocks are its own
+    wb_writing = i;
+    n = ext2_pwrite(wb_fs[i], wb_eino[i], wb_buf[i], wb_pos[i], len);
+    wb_writing = 0 - 1;
+    wb_vn[i] = 0;
+    wb_len[i] = 0;
+    wb_need[i] = 0;
+    wb_owed = 1;
+    if (n != len) { kprintf("c4ix: a file's delayed write failed (inode %d)\n", wb_eino[i]); return 0 - 1; }
+    return 0;
+}
+static int wb_flush_vn(struct vnode *vn) {
+    int i;
+    if ((i = wb_slot(vn)) < 0) return 0;
+    return wb_out(i);
+}
+static int wb_flush_all() {
+    int i, bad;
+    bad = 0;
+    for (i = 0; i < VFS_NWB; i++) if (wb_vn[i] && wb_out(i) < 0) bad = 1;
+    return bad ? 0 - 1 : 0;
+}
+// what the runs wrote, committed on every disk
+static void wb_commit() {
+    int i;
+    if (!wb_owed) return;
+    wb_owed = 0;
+    for (i = 0; i < VFS_MOUNTS; i++) if (vfs_mfs[i]) ext2_commit(vfs_mfs[i]);
+}
+// the runs' buffers not in use, given back (memory short: vfs_reclaim)
+static int wb_free() {
+    int i, n;
+    n = 0;
+    for (i = 0; i < VFS_NWB; i++)
+        if (wb_buf[i] && !wb_vn[i] && i != wb_writing) { free(wb_buf[i]); wb_buf[i] = 0; n = n + VFS_WB; }
+    return n;
+}
+// everything waiting, to the disk now and committed: the 5 s are up
+void vfs_wb_tick() {
+    sched_lock();
+    wb_flush_all();
+    wb_commit();
+    vfs_wb_due = 0;
+    sched_unlock();
+}
+// LEN bytes of BUF at POS of VN held in a run: 1 held, 0 not (written as
+// before), -1 where this file's run could not be written out for it
+static int wb_put(struct vnode *vn, c4off pos, char *buf, int len) {
+    int i, w, p, k;
+    if (ext2_awrite || len <= 0 || len >= VFS_WB || !C4OFF_SMALL(pos) || C4OFF_LO(pos) > 0x7FFFFFFF - VFS_WB) return 0;
+    p = C4OFF_LO(pos);
+    i = wb_slot(vn);
+    if (i >= 0 && p >= wb_pos[i] && p <= wb_pos[i] + wb_len[i] && p + len - wb_pos[i] <= VFS_WB) {
+        // the blocks it may need, from the disk: those under the run's
+        // bytes are counted again (the run's count already has them), more
+        // than it needs, never less
+        if ((k = wb_blocks(vn, p, len)) < 0 || !wb_fits(vn, i, wb_need[i] + k)) return 0;
+        wb_need[i] = wb_need[i] + k;
+        memcpy(wb_buf[i] + (p - wb_pos[i]), buf, len);
+        if (p + len - wb_pos[i] > wb_len[i]) wb_len[i] = p + len - wb_pos[i];
+    } else {
+        if (i >= 0 && wb_out(i) < 0) return 0 - 1;
+        if (vfs_short()) return 0;
+        w = 0;
+        for (i = 0; i < VFS_NWB; i++) {
+            if (!wb_vn[i]) { w = i; break; }
+            if (wb_use[i] < wb_use[w]) w = i;
+        }
+        if (wb_vn[w]) wb_out(w);
+        // the file's own run out first (above), so the disk says it all
+        if ((k = wb_blocks(vn, p, len)) < 0 || !wb_fits(vn, 0 - 1, k)) return 0;
+        if (!wb_buf[w] && !(wb_buf[w] = vfs_malloc(VFS_WB))) return 0;
+        memcpy(wb_buf[w], buf, len);
+        wb_need[w] = k;
+        wb_vn[w] = vn;
+        wb_ino[w] = vn->ino;
+        wb_fs[w] = vn->e2;
+        wb_eino[w] = vn->e2ino;
+        wb_pos[w] = p;
+        wb_len[w] = len;
+        i = w;
+    }
+    wb_clock = wb_clock + 1;
+    wb_use[i] = wb_clock;
+    if (!vfs_wb_due) { vfs_wb_due = __time() + VFS_WB_MS; if (!vfs_wb_due) vfs_wb_due = 1; }
+    return 1;
+}
+
 static int e2_write_through(struct vnode *vn, struct file *f, char *buf, int len) {
-    int n, old;
+    int n, old, held;
     if (f->flags & C4IX_O_APPEND) f->pos = vn->e2size;
-    n = ext2_pwrite(vn->e2, vn->e2ino, buf, f->pos, len);
+    // (a run holds places under 2 GB, far inside the longest file: EFBIG
+    // comes only from the write as it was)
+    held = wb_put(vn, f->pos, buf, len);
+    if (held < 0) return 0 - 1;
+    if (held) n = len;
+    else {
+        if (wb_flush_vn(vn) < 0) return 0 - 1;
+        n = ext2_pwrite(vn->e2, vn->e2ino, buf, f->pos, len);
+    }
     if (n < 0) return n == 0 - 27 ? n : 0 - 1;       // EFBIG: past the longest file the disk maps
     C4OFF_ADD(f->pos, n);
     if (C4OFF_SMALL(f->pos) && C4OFF_SMALL(vn->e2size) ? C4OFF_LO(f->pos) > C4OFF_LO(vn->e2size) : f->pos > vn->e2size) {
@@ -3745,7 +3957,7 @@ static int e2_write_through(struct vnode *vn, struct file *f, char *buf, int len
     vn->wsec = vfs_now();
     vn->csec = vn->wsec;
     vn->sig = 0;
-    if (!vfs_nocommit) ext2_commit(vn->e2);
+    if (!held && !vfs_nocommit) ext2_commit(vn->e2);
     return n;
 }
 // VN, a disk's file in RAM, written to the disk and its RAM let go of:
@@ -3769,6 +3981,7 @@ int vfs_grow64(struct vnode *vn, c4off size) {
     if (!vn || vn->type != VN_RAMFILE || !vn->e2 || vn->mmaps || size < 0) return 0 - 1;
     sched_lock();
     if (!vn->lazy && e2_spill(vn) < 0) { sched_unlock(); return 0 - 1; }
+    if (wb_flush_vn(vn) < 0) { sched_unlock(); return 0 - 1; }     // what waits (write-behind) first
     r = 0;
     if (size > vn->e2size && (r = ext2_grow(vn->e2, vn->e2ino, size)) == 0) {
         old = vn->size;
@@ -3794,7 +4007,22 @@ int vfs_falloc(struct vnode *vn, int first, int n) {
     sched_lock();
     // not committed here: vm's helper syncs once the hypervisor has written
     // the blocks, so the disk has the data before the map that shows it
+    // what waits (write-behind), on the disk first: written later, it
+    // would go over what the hypervisor puts in the blocks made here
+    if (wb_flush_vn(vn) < 0) { sched_unlock(); return 0 - 1; }
     r = ext2_falloc(vn->e2, vn->e2ino, first, n);
+    sched_unlock();
+    return r;
+}
+// how many of VN's file blocks from LBN are a hole, MAX at most (SYS_FHOLE:
+// ext2_hole_run), what waits to be written (write-behind) on the disk
+// first: a block whose bytes wait is not a hole. -1 for no disk's file
+int vfs_hole_run(struct vnode *vn, int lbn, int max) {
+    int r;
+    if (!vn || !vn->e2) return 0 - 1;
+    sched_lock();
+    if (wb_flush_vn(vn) < 0) { sched_unlock(); return 0 - 1; }
+    r = ext2_hole_run(vn->e2, vn->e2ino, lbn, max);
     sched_unlock();
     return r;
 }
@@ -3931,6 +4159,8 @@ static int file_unref(struct file *f) {
         sched_wake = 1;
         if (!f->vn->writers && f->vn->type == VN_PIPE) sched_pipewake(f->vn);
         if (!f->vn->writers && f->vn->e2dirty) r = e2_flush(f->vn);   // on a disk: written back
+        // ... and what waits for it (write-behind), with its metadata
+        if (!f->vn->writers && f->vn->e2) { if (wb_flush_vn(f->vn) < 0) r = 0 - 1; wb_commit(); }
         // ... and in RAM, what its buffer holds past it given back, when
         // this was the last description of it (vn_trim)
         if (!f->vn->writers && f->vn->refs == 1) vn_trim(f->vn);

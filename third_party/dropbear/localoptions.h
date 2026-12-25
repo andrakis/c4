@@ -114,12 +114,13 @@ typedef unsigned long u_long;
 #endif
 
 /* `sshd on` (docs/c4ix-ssh.md, S3) starts `dropbear -p 22`, which forks
- * into the background. Its pid goes in /tmp, which is never kept from one
- * boot to the next (persist.c), so a pid file is always this boot's: `sshd
- * off` reads it. Its log goes to a file (patch 0004): C4IX's syslog is
- * standard error, which daemon() makes /dev/null. /var/log is not kept
- * either. */
-#define DROPBEAR_PIDFILE "/tmp/dropbear.pid"
+ * into the background. Its pid goes in /var/run, a folder only root writes
+ * (patch 0008 makes it, and writes the file afresh): `sshd off` reads it and
+ * kills that task. A RAM root's /var/run is never kept from one boot to the
+ * next (persist.c); a disk's may be, and sshd checks the task is a Dropbear
+ * of root's. Its log goes to a file (patch 0004): C4IX's syslog is standard
+ * error, which daemon() makes /dev/null. /var/log is not kept either. */
+#define DROPBEAR_PIDFILE "/var/run/dropbear.pid"
 #define DROPBEAR_C4IX_LOG "/var/log/dropbear"
 
 /* A slow password check makes a cheap denial of service (plan section 5) */

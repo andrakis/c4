@@ -1,0 +1,75 @@
+# diskspeed-links.hush -- test-c4ix-diskspeed.sh's two-names case, run by
+# busybox-mmu's hush inside C4IX on the disk mounted at /mnt/a. Three
+# files have two names each on the disk before the boot (debugfs ln):
+# m and n in one directory, d1/p and d2/q, and d3/s and d4/u, each pair in
+# two directories. Each step changes the file by one name and reads it by
+# the other: by a descriptor opened before the change, and by a new open.
+# A descriptor stays open for a { ... } group's commands (this hush has no
+# exec), so the groups nest where one must open after another. Each check
+# says "ck NAME ok" or "ck NAME bad"; the "nl-" and "size-" lines are stat's.
+# r/ has what each step should leave (made on the host).
+A=/mnt/a
+R=/mnt/a/r
+b=busybox-mmu
+echo "nl-start $($b stat -c %h $A/m) $($b stat -c %h $A/n)"
+[ "$($b stat -c %i $A/m)" = "$($b stat -c %i $A/n)" ] && echo "ck ino ok" || echo "ck ino bad"
+# grown by n; m read
+{
+  $b cat $R/add1 >> $A/n
+  $b cmp -s - $R/g <&3 && echo "ck grow-open ok" || echo "ck grow-open bad"
+  $b cmp -s $A/m $R/g && echo "ck grow-new ok" || echo "ck grow-new bad"
+} 3< $A/m
+echo "size-grow $($b stat -c %s $A/m)"
+# grown by n, its writer still open (the new bytes RAM's until its close)
+{
+  $b cat $R/add2 >&4
+  $b cmp -s $A/m $R/g2 && echo "ck held-new ok" || echo "ck held-new bad"
+} 4>> $A/n
+$b cmp -s $A/m $R/g2 && echo "ck held-closed ok" || echo "ck held-closed bad"
+# cut short by m (O_TRUNC, then 1000 bytes), its writer open; n read
+{
+  {
+    $b cat $R/t >&4
+    $b cmp -s $A/n $R/t && echo "ck trunc-new ok" || echo "ck trunc-new bad"
+  } 4> $A/m
+  $b cmp -s - $R/t <&3 && echo "ck trunc-open ok" || echo "ck trunc-open bad"
+  $b cmp -s $A/n $R/t && echo "ck trunc-closed ok" || echo "ck trunc-closed bad"
+} 3< $A/n
+echo "size-trunc $($b stat -c %s $A/n)"
+# rewritten by n, 1.5 MB by one writer: past E2_SPILL, the disk's from there
+{
+  {
+    $b cat $R/biga >&4
+    $b cmp -s $A/m $R/biga && echo "ck rw-part ok" || echo "ck rw-part bad"
+    $b cat $R/bigb >&4
+    $b cmp -s $A/m $R/big && echo "ck rw-held ok" || echo "ck rw-held bad"
+  } 4> $A/n
+  $b cmp -s - $R/big <&3 && echo "ck rw-open ok" || echo "ck rw-open bad"
+  $b cmp -s $A/m $R/big && echo "ck rw-new ok" || echo "ck rw-new bad"
+} 3< $A/m
+echo "size-rw $($b stat -c %s $A/m) $($b stat -c %s $A/n)"
+# n unlinked while m is open
+{
+  $b rm $A/n && echo "ck rm-n ok" || echo "ck rm-n bad"
+  $b cmp -s - $R/big <&3 && echo "ck rm-open ok" || echo "ck rm-open bad"
+  $b cmp -s $A/m $R/big && echo "ck rm-new ok" || echo "ck rm-new bad"
+} 3< $A/m
+echo "nl-m $($b stat -c %h $A/m)"
+# d1/p unlinked while it is open, d2 not looked in yet: the file has no
+# name listed, and then q (d2 listed) is the same file
+echo "nl-p $($b stat -c %h $A/d1/p)"
+{
+  $b rm $A/d1/p && echo "ck rm-p ok" || echo "ck rm-p bad"
+  $b cat $R/add1 >> $A/d2/q
+  $b cmp -s - $R/pa <&3 && echo "ck nameless-open ok" || echo "ck nameless-open bad"
+  $b cmp -s $A/d2/q $R/pa && echo "ck nameless-new ok" || echo "ck nameless-new bad"
+} 3< $A/d1/p
+echo "nl-q $($b stat -c %h $A/d2/q)"
+# d3/s unlinked while a writer has it open, written, closed; then d4/u
+{
+  $b rm $A/d3/s && echo "ck rm-s ok" || echo "ck rm-s bad"
+  $b cat $R/add1 >&4
+} 4>> $A/d3/s
+$b cmp -s $A/d4/u $R/sa && echo "ck nameless-closed ok" || echo "ck nameless-closed bad"
+echo "nl-u $($b stat -c %h $A/d4/u)"
+echo "links done"

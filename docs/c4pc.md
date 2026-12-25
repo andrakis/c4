@@ -1179,6 +1179,26 @@ GRUB's: the BIOS's GRUB_MKRESCUE's i386-pc, the UEFI's its own x86_64-efi.
 `make test-c4pc-uefi`: the ISO by OVMF in QEMU, its menu over COM1 to the
 hypervisor, then the network and a machine. Secure Boot stays off.
 
+**Hyper-V's Generation 2** (plan-hvweb W10.3, W10.4) has none of a PC's old
+devices: no PIT, no 8259s, no 8042, no IDE. Where the PIT does not count
+(or with `--no-pit`), the local APIC's timer is the 1 kHz tick (vector 32,
+its own EOI) and the TSC the clock, both timed by Hyper-V's frequency MSRs
+(else a hypervisor's CPUID 0x40000010, else the ACPI PM timer): `c4pc: the
+clock: the TSC, and the local APIC's timer the tick (no PIT): timed by ...`.
+The 8259s are masked and COM1 read each tick; with no 8042 (its status port
+reads 0xff) there is no keyboard or mouse. The disks and the DVD drive are on
+Hyper-V's synthetic SCSI controller (`pc/storvsc.c`, over VMBus as netvsc
+is): vstor's newest version the host takes, each LUN asked what it is, a
+disk (512-byte sectors) a block device, the DVD drive a CD drive (`mount
+cdrom`), each command's data by its pages from a 64 KB bounce buffer:
+`c4pc: storvsc LUN 0: a disk, 1024 MB`. `make test-c4pc-nopit` (QEMU,
+`--no-pit`, and the 64-bit run with no 8042) and `make test-vmbus` (a played
+Hyper-V) test them here; Cyron's Generation 2 VM is where they meet it.
+`make c4pc-menu-1.1.iso` is c4pc.iso whose menus start their `1>1` entry
+(the hypervisor, bridged) by themselves after 1 s (`tools/isomenu.sh`), for a
+VM driven over its serial line; `make test-c4pc-menudef` boots
+`c4pc-menu-1.0.iso` by UEFI without a key.
+
 **Bochs** boots the same ISO. Its build here has the debugger, so it
 needs `-rc` with a `c` in it, and its display wants `rfb` or `sdl2` (there
 is no `nogui`); BIOS-bochs-latest triple-faults in its rombios32 with this

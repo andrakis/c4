@@ -128,6 +128,9 @@ static int acpi_mode(void) {
 /* the RSDP the loader gave (multiboot2's ACPI tag, pc.c): UEFI's firmware
  * has it in its own tables, not in the BIOS's places searched below */
 const u8 *acpi_rsdp_given;
+/* the PM timer (FADT's PM_TMR_BLK, 3579545 Hz; 32 bits when TMR_VAL_EXT): pc.c
+ * times the local APIC by it where there is no PIT (W10.3) */
+u32 acpi_pm_port; int acpi_pm_32;
 void acpi_init(void (*log)(const char *)) {
   const u8 *rsdp = acpi_rsdp_given;
   /* the BIOS data area's word at 0x40E: the EBDA's segment (the address
@@ -153,6 +156,7 @@ void acpi_init(void (*log)(const char *)) {
   const u8 *f = table(rsdp, "FACP");
   if (!f) { log("c4pc: ACPI without a FADT\n"); return; }
   u32 flen = rd32(f + 4);
+  if (flen >= 80) { acpi_pm_port = rd32(f + 76) & 0xffff; acpi_pm_32 = flen >= 116 && (rd32(f + 112) & (1u << 8)); }
   /* the legacy devices, as ACPI says them (a UEFI machine may have none):
    * the MADT's PC-AT flag (the 8259s there), the FADT's IA-PC boot flags
    * (ACPI 2+, byte 109: 1 legacy devices, 2 an 8042, 4 no VGA, 0x20 no CMOS

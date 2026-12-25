@@ -318,6 +318,9 @@ bash src/c4pc/test-c4ix-dropped.sh || fail=1
 # The disk commands of cat, cp, wc and mv for a 16 MB file
 # (test-c4ix-diskspeed.sh, plan-fastdisk D1): 32 and 64 bits
 bash src/c4pc/test-c4ix-diskspeed.sh || fail=1
+# a disk's held-back writes on it after a power cut, 5 s on and at a close
+# (test-c4ix-writebehind.sh, plan-fastdisk D4): 32 and 64 bits
+bash src/c4pc/test-c4ix-writebehind.sh || fail=1
 # A gzip archive bigger than memory, and a root archive that does not fit
 # (test-c4ix-bigtgz.sh): 32 bits
 bash src/c4pc/test-c4ix-bigtgz.sh || fail=1

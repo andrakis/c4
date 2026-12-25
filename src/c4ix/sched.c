@@ -2707,6 +2707,21 @@ static int sched_idle(int argc, int argv) {
         // parent never waits -- innerbench spawns several benches and
         // can only wait on one.
         if (sched_nzombies) task_reap_orphans();
+        // writes held back (vfs.c's write-behind) go when their 5 s are up:
+        // an idle machine's look, the nap below ending in time for it.
+        // Here, CPU 0's idle task holds no lock (its own sched_lock is
+        // further down), and vfs_wb_tick takes the kernel's lock as
+        // task_reap_orphans above does, then under it what a syscall's
+        // disk write takes: blk.c's blk_lk, around one synchronous command
+        // to the machine at a time (disk_io; D2's queued ones are drained
+        // by the machine, not waited for here). Nothing on that path
+        // sleeps, yields or waits for another task: no ext2_awrite (a run
+        // is never made while it is on), vfs_malloc's reclaim only frees,
+        // and the cycle interrupt is off while the lock is held
+        // (sched_lock_slow). The order is a syscall's, the kernel's lock
+        // then blk_lk, and nothing holding blk_lk takes the kernel's lock,
+        // so it adds no order another CPU could invert, at any count.
+        if (vfs_wb_due && __time() - vfs_wb_due >= 0) vfs_wb_tick();
         // Under SMP the idle task looks at the kernel under its lock, as
         // the other CPUs' idle tasks do, and says it idles (smp_kick)
         // -- and does not nap when there is work after all: the IPI that
@@ -2743,6 +2758,11 @@ static int sched_idle(int argc, int argv) {
         // nap. Milliseconds in, microseconds out.
         if (sched_sleep_due(&due)) {
             budget = (due - __time()) * 1000;
+            if (budget < 0) budget = 0;
+            if (budget < nap) nap = budget;
+        }
+        if (vfs_wb_due) {
+            budget = (vfs_wb_due - __time()) * 1000;
             if (budget < 0) budget = 0;
             if (budget < nap) nap = budget;
         }

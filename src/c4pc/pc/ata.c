@@ -73,6 +73,16 @@ const char *ide_pci_init(void) {
 
 /* a microsecond without touching a port: the emulator's to use */
 static void io_pause(void) { for (int i = 0; i < 64; i++) __asm__ volatile("pause"); }
+/* D's drive selected, before a command's first look at the status: the
+ * status port answers for whichever drive was selected last, and
+ * ata_find's look for a slave that is not there leaves that one. QEMU and
+ * VirtualBox answer 0 for it, which passes; Hyper-V Gen 1 does not, and
+ * every command on a master alone failed. Four reads of the alternate
+ * status are the 400 ns a drive is given to answer */
+static void sel(ata *d) {
+  outb(d->io + 6, (u8)((d->lba48 ? 0x40 : 0xE0) | d->slave << 4));
+  for (int i = 0; i < 4; i++) inb(d->ctl);
+}
 /* The clock is looked at every 64th poll, not each: it is the TSC, and
  * VirtualBox emulates rdtsc, a trip out to it each, as the port read is */
 static int wait(ata *d, int drq) {
@@ -117,6 +127,7 @@ static void dma_cmd(ata *d, u32 lba, u32 k, int write) {
 /* K sectors (to 128) at LBA by DMA: 0, or -1 */
 static int rw_dma(ata *d, int write, u32 lba, u32 k, u8 *buf) {
   int ch = d->io == 0x170 ? 1 : 0;
+  sel(d);
   if (wait(d, 0)) return -1;
   if (write) memcpy(ide_dma_buf, buf, k * 512);
   ide_dma_arm(ch, k * 512, !write);
@@ -147,6 +158,7 @@ static int rw_(blkdev *b, int write, u32 lba, u32 n, u8 *buf) {
   }
   while (n) {
     u32 k = n > 128 ? 128 : n;
+    sel(d);
     if (wait(d, 0)) return -1;
     cmd(d, lba, k, write);
     for (u32 i = 0; i < k; ) {
@@ -172,6 +184,7 @@ static int start(blkdev *b, int write, u32 lba, u32 n, u8 *buf) {
   ata *d = (ata *)b;
   u32 bm = ide_bm[d->io == 0x170 ? 1 : 0], len = n * 512;
   if (!d->dma || !a_buf || !bm || !n || n > 256 || a_d) return -1;
+  sel(d);
   if (wait(d, 0)) return -1;
   if (write) memcpy(a_buf, buf, len);
   a_prd[0] = (u32)(uintptr_t)a_buf;
@@ -217,6 +230,7 @@ static int poll(blkdev *b, int block) {
 
 static int flush(blkdev *b) {
   ata *d = (ata *)b;
+  sel(d);
   if (wait(d, 0)) return -1;
   outb(d->io + 6, (u8)(0xA0 | d->slave << 4));
   outb(d->io + 7, d->lba48 ? 0xEA : 0xE7);               /* FLUSH CACHE (EXT) */

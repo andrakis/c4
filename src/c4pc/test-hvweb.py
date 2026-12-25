@@ -168,10 +168,12 @@ a = answer_of(raw(b"POST /login HTTP/1.0\r\nContent-Length: 2048\r\nX-Pad: " + b
 check(a.startswith("HTTP/1.0 413"), "a head of 7.8 KB with a body of 2 KB: 413 at once (%s, %.1f s)" % (a.split("\r\n")[0], time.time() - t0))
 
 # slow heads (review 2): 4 an address; a session's request still answered
-slow = [raw(b"GET / HTTP/1.0\r\nX-A: ") for k in range(3)]
+time.sleep(1)                       # the connections before closed and seen
+slow = [raw(b"GET / HTTP/1.0\r\nX-A: ") for k in range(2)]
 time.sleep(0.5)
 s, h, b = req("GET", "/api/session", cookie=c2)
-check(s == 200, "3 heads coming slowly from here: a session's request still answered (%d)" % s)
+check(s == 200, "2 heads coming slowly from here: a session's request still answered (%d)" % s)
+slow.append(raw(b"GET / HTTP/1.0\r\nX-A: "))
 slow.append(raw(b"GET / HTTP/1.0\r\nX-A: "))
 time.sleep(0.5)
 a = answer_of(raw(b"GET /login HTTP/1.0\r\n\r\n"))

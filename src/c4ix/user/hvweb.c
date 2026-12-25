@@ -444,6 +444,10 @@ static int screen_cmd(int id, int keep) {
         if (!(m[14] & 1) || asks >= 1000) break;
     }
     if (keep) {
+        unsigned sum;
+        sum = 0;
+        if (hv(C_THUMB, id, (int)th, 160, 120) >= 0) for (k = 0; k < 160 * 120; k++) sum = (sum * 31 + (th[k] & 0xffffff)) & 0xffffffffu;
+        printf("%s: screen %d: thumbnail %08x\n", me, id, sum);
         if (tiles) printf("%s: screen %d since: %d tiles, x %d-%d, y %d-%d, %d bytes", me, id, tiles, box[0], box[2], box[1], box[3], bytes);
         else printf("%s: screen %d since: 0 tiles, %d bytes", me, id, bytes);
         printf(" (%dx%d%s, frame %u%s)\n", w, h, flags & 2 ? " text" : "", g32(m + 8), flags & 4 ? ", anew" : "");
@@ -459,6 +463,12 @@ static int screen_cmd(int id, int keep) {
             for (x = 0; x < 160; x++)
                 if ((th[y * 160 + x] & 0xffffff) == (scr[(y * h / 120) * w + x * w / 160] & 0xffffff)) ++good;
         printf("%s: screen %d: the thumbnail and the tiles agree at %d of 19200 pixels\n", me, id, good);
+        {
+            unsigned sum;
+            sum = 0;
+            for (k = 0; k < 160 * 120; k++) sum = (sum * 31 + (th[k] & 0xffffff)) & 0xffffffffu;
+            printf("%s: screen %d: thumbnail %08x\n", me, id, sum);
+        }
     }
     n = hv(C_SCREEN, id, 3, (int)m, 1 << 20);
     printf("%s: screen %d again: %d tiles, %d bytes\n", me, id, n >= 16 ? (int)g16(m + 12) : -1, n);

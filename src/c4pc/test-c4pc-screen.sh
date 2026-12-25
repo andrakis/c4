@@ -47,6 +47,7 @@ tr -d '\r' < $W/s.txt > $W/s.lf
 L=$W/s.lf
 [ $st = 0 ] && ok "every step's answer came" || bad "a step's answer never came (qser: $(cat $W/qser.out))"
 grep -a "^hvweb: screen" $L | sed 's/^/  | /'
+grep -a "^vm1 b: screen-check" $L | sed 's/^/  | /'
 # hvweb: screen 0: 1024x768, frame N: T tiles (solid ...), B bytes in A asks, M ms, anew
 l=$(grep -aE "^hvweb: screen 0: 1024x768, frame [0-9]+: [0-9]+ tiles" $L | head -1)
 t=$(echo "$l" | sed -E 's/.*frame [0-9]+: ([0-9]+) tiles.*/\1/')

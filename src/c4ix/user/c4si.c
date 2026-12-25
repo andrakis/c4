@@ -1774,11 +1774,12 @@ static char *svc_line(char *s) {
     if (!ustrcmp(s, "ftpserver")) return "ftpserver";
     if (!ustrcmp(s, "httpd")) return "httpd -d -q /var/www";
     if (!ustrcmp(s, "ce")) return "ce start";
+    if (!ustrcmp(s, "hvweb")) return "hvweb -d";      // its password made at its first start
     return 0;
 }
 static int svc_owns(char *ln) {
     return ustarts(ln, "dropbear ") || ustarts(ln, "c4exporter ") || line_is(ln, "ftpserver") || ustarts(ln, "ftpserver ") || ustarts(ln, "httpd ") ||
-           ustarts(ln, "ce ");
+           ustarts(ln, "ce ") || ustarts(ln, "hvweb ");
 }
 // whether service S is chosen, and its component installed
 static int svc_chosen(char *s) {

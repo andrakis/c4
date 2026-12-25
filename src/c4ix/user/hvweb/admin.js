@@ -1,0 +1,102 @@
+// admin.js -- hvweb's admin pages (plan-hvweb W5, docs/c4pc-hvweb.md): the
+// machines (vm's verbs through /api/vm, vm.cfg through /api/set), networks
+// and forwards, logs, and the PC's own numbers (/api/host)
+'use strict';
+(function () {
+  var $ = function (s) { return document.querySelector(s); };
+  var sel = null, machines = [];
+  function vm(args) {
+    return fetch('/api/vm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ args: args }) })
+      .then(function (r) { return r.json(); });
+  }
+  function say(t) { $('#out').textContent = t; }
+  function run(args, then) {
+    say('vm ' + args.join(' ') + ' ...');
+    return vm(args).then(function (r) { say('vm ' + args.join(' ') + ': ' + (r.output || '(done)').trim() + (r.status ? ' [' + r.status + ']' : '')); if (then) then(r); refresh(); return r; });
+  }
+  function infoKV(text) { var o = {}; text.split('\n').forEach(function (l) { var i = l.indexOf(' '); if (i > 0) o[l.slice(0, i)] = l.slice(i + 1); }); return o; }
+  // tabs
+  document.querySelectorAll('nav button').forEach(function (b) {
+    b.onclick = function () {
+      document.querySelectorAll('nav button').forEach(function (x) { x.classList.toggle('on', x === b); });
+      document.querySelectorAll('main section').forEach(function (s) { s.hidden = s.id !== b.dataset.tab; });
+      if (b.dataset.tab === 'networks') networks();
+      if (b.dataset.tab === 'host') host();
+      if (b.dataset.tab === 'logs') logs();
+    };
+  });
+  // the machines, each 2 s
+  function refresh() {
+    fetch('/api/machines').then(function (r) { return r.json(); }).then(function (l) {
+      machines = l;
+      var tb = $('#mlist tbody');
+      tb.textContent = '';
+      l.forEach(function (m) {
+        var r = tb.insertRow(-1);
+        r.className = sel === m.name ? 'sel' : '';
+        [m.id, m.name, m.state, '', ''].forEach(function (v) { r.insertCell(-1).textContent = v; });
+        var c = r.insertCell(-1);
+        if (m.state === 'running' || m.state === 'paused') { var a = document.createElement('a'); a.href = '/view?id=' + m.id; a.textContent = 'View'; c.appendChild(a); }
+        r.onclick = function (e) { if (e.target.tagName !== 'A') pick(m.name); };
+        fetch('/api/info?id=' + m.id).then(function (x) { return x.json(); }).then(function (x) {
+          var kv = infoKV(x.output || ''); r.cells[3].textContent = kv.mb || ''; r.cells[4].textContent = kv.cpus || '';
+          if (sel === m.name) $('#info').textContent = x.output;
+        });
+        var o = $('#which');
+        if (m.id && !o.querySelector('option[value="' + (m.id + 1) + '"]')) { var op = document.createElement('option'); op.value = m.id + 1; op.textContent = m.name + "'s console"; o.appendChild(op); }
+      });
+    });
+  }
+  function pick(name) { sel = name; $('#detail').hidden = name === 'control'; $('#dname').textContent = name; refresh(); }
+  setInterval(function () { if (!$('#machines').hidden) refresh(); }, 2000);
+  refresh();
+  document.querySelectorAll('#detail button[data-v]').forEach(function (b) {
+    b.onclick = function () { var v = b.dataset.v.split(' '); run([v[0], sel].concat(v.slice(1))); };
+  });
+  $('#detail button[data-a="view"]').onclick = function () { var m = machines.filter(function (m) { return m.name === sel; })[0]; if (m) location.href = '/view?id=' + m.id; };
+  $('#detail button[data-a="rename"]').onclick = function () { var n = prompt('New name for ' + sel); if (n) run(['rename', sel, n], function (r) { if (!r.status) sel = n; }); };
+  $('#detail button[data-a="delete"]').onclick = function () { if (confirm('Delete ' + sel + ', its vm.cfg and its disk images?')) run(['delete', sel], function () { sel = null; $('#detail').hidden = true; }); };
+  $('#send').onclick = function () { if ($('#line').value) run(['send', sel, $('#line').value]); };
+  $('#keys').onclick = function () { if ($('#line').value) run(['keys', sel, $('#line').value]); };
+  $('#sform').onsubmit = function (e) {
+    e.preventDefault();
+    var f = e.target, keys = ['mb', 'cpus', 'swap', 'mmu', 'autostart'], done = [];
+    var p = Promise.resolve();
+    keys.forEach(function (k) {
+      if (f[k].value) p = p.then(function () {
+        return fetch('/api/set', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: sel, key: k, value: f[k].value }) })
+          .then(function (r) { return r.json(); }).then(function (r) { done.push((r.output || '').trim()); });
+      });
+    });
+    if (f.net.value) p = p.then(function () { return vm(['net', sel, f.net.value]).then(function (r) { done.push((r.output || '').trim()); }); });
+    p.then(function () { say(done.join('; ')); });
+  };
+  $('#cform').onsubmit = function (e) {
+    e.preventDefault();
+    var f = e.target, a = ['create', f.name.value, f.mb.value, f.disk.value, f.sys.value];
+    if (+f.cpus.value > 1) a.push('cpus=' + f.cpus.value);
+    if (+f.swap.value) a.push('swap=' + f.swap.value);
+    if (f.net.value && f.net.value !== 'nat') a.push('net=' + f.net.value);
+    if (f.auto.checked) a.push('autostart');
+    run(a);
+  };
+  // networks and forwards
+  function networks() {
+    vm(['network']).then(function (r) { $('#netlist').textContent = r.output; });
+    vm(['net']).then(function (r) { $('#nets').textContent = r.output; });
+    vm(['forward']).then(function (r) { $('#fwd').textContent = r.output; });
+  }
+  $('#nform').onsubmit = function (e) { e.preventDefault(); var f = e.target; run(['network', 'add', f.name.value, f.subnet.value, f.kind.value], networks); };
+  $('#fform').onsubmit = function (e) { e.preventDefault(); var f = e.target; run(['forward', f.proto.value, f.port.value, f.to.value], networks); };
+  // logs, followed each 2 s
+  function logs() {
+    fetch('/api/log?which=' + $('#which').value + '&max=16384').then(function (r) { return r.json(); }).then(function (r) {
+      var el = $('#log'), end = el.scrollTop + el.clientHeight >= el.scrollHeight - 8;
+      el.textContent = r.output;
+      if (end) el.scrollTop = el.scrollHeight;
+    });
+  }
+  $('#which').onchange = logs;
+  setInterval(function () { if (!$('#logs').hidden && $('#follow').checked) logs(); }, 2000);
+  function host() { fetch('/api/host').then(function (r) { return r.json(); }).then(function (r) { $('#hostinfo').textContent = r.output; }); }
+})();

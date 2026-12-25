@@ -29,6 +29,7 @@
 #include "vterm.h"
 #include "../snd.h"
 #include "hvor1k.h"
+#include "tiles.h"
 
 extern u32 pc_heap_free_bytes;
 int pc_room(u32 bytes, u32 spare);      /* pc/libc.c: above 4 GB, or below with SPARE left */
@@ -42,7 +43,8 @@ enum { C_NAME = 1, C_MB = 2, C_ARGS = 3, C_NEW = 4, C_START = 5, C_STOP = 6, C_A
        C_HOSTSYS = 29,                  /* the hypervisor's own system: here Linux on OpenRISC alone (pc/hvor1k.c) */
        C_MYNAME = 30,
        C_RENAME = 31, C_SETHOST = 32, C_INPUT = 33, C_VIEW = 34, C_VIEWREQ = 35, C_BOOTDEV = 36,
-       C_OR1KMAP = 37 };                /* a Linux on OpenRISC's file on VM 0's disk, by its extents */
+       C_OR1KMAP = 37,                  /* a Linux on OpenRISC's file on VM 0's disk, by its extents */
+       C_SCREEN = 38 };                 /* a screen's changes as tiles, for hvweb's view (tiles.h) */
 enum { S_FREE, S_MADE, S_RUN, S_HALT, S_PAUSE };
 /* what a machine is: c4m's (K_C4), or Linux on OpenRISC 1000 (K_OR1K, plan
  * B: pc/hvor1k.c's c4or1k; it has no machine, m is 0). One K_OR1K runs at a
@@ -873,9 +875,12 @@ static u32 *tpix; static int tpix_id = -1; static u32 tpix_seq;
 static const u32 *text_pixels(int id) {
   extern void screen_text_pixels(const u16 *cells, int cur, u32 *out);
   if (!tpix) tpix = xmalloc((size_t)640 * 400 * 4);
-  if (tpix_id != id || tpix_seq != vms[id].tseq) {
+  /* the count read before the drawing: a character put meanwhile (the guest
+   * on its own processor) leaves the count ahead, so the next ask draws again */
+  u32 seq = vms[id].tseq;
+  if (tpix_id != id || tpix_seq != seq) {
     screen_text_pixels(vms[id].vt.cells, vt_cursor(&vms[id].vt), tpix);
-    tpix_id = id; tpix_seq = vms[id].tseq;
+    tpix_id = id; tpix_seq = seq;
   }
   return tpix;
 }
@@ -883,6 +888,15 @@ static const u32 *text_pixels(int id) {
  * last showed (running or paused), and its size; the rectangle it is drawn
  * into kept for INFO 0's "view" (make test-c4pc-view) */
 static int view_id, view_x, view_y, view_w, view_h; static u32 view_frames;
+/* hvweb's viewers (SCREEN, tiles.h): what each was last sent; the buffer a
+ * message is packed in before it goes to VM 0; what packing costs */
+enum { NVIEW = 4 };
+static tview tviews[NVIEW];
+static u8 *sbuf; static u32 sbuf_len;
+/* SCREEN's memory: none is no screen (-1), never c4pc's end (xmalloc's) */
+static void *screen_alloc(size_t n) { return calloc(1, n); }
+static void screen_free(void *p) { free(p); }
+static u32 screen_last_us, screen_max_us;
 static int guest_pixels(gui *g, int id, int x, int y, int w, int h, const u32 **px, int *pw, int *ph) {
   if (!ctl || g != ctl->gui || id <= 0 || id >= HV_MAX) return -1;
   vm *v = &vms[id];
@@ -994,6 +1008,10 @@ static i32 info(int id, u32 addr, u32 len) {
     /* the last guest's screen VM 0's display drew (Machines' view), where, and how many times */
     if (view_id) { PUT("\nview "); NUM(view_id); PUT(" "); NUM((u32)view_x); PUT(" "); NUM((u32)view_y); PUT(" "); NUM((u32)view_w); PUT(" "); NUM((u32)view_h); }
     PUT("\nviewframes "); NUM(view_frames);
+    /* SCREEN (hvweb's view): asks, tiles, bytes, and the last and longest ask's time under the lock, in us */
+    { u32 c = 0, t = 0; u64 by = 0;
+      for (int k = 0; k < NVIEW; k++) { c += tviews[k].calls; t += tviews[k].tiles; by += tviews[k].bytes; }
+      PUT("\nscreenpack "); NUM(c); PUT(" "); NUM(t); PUT(" "); NUM(by); PUT(" "); NUM(screen_last_us); PUT(" "); NUM(screen_max_us); }
   }
   if (id && v->last) { PUT("\nkept "); NUM((u32)v->last_w); PUT(" "); NUM((u32)v->last_h); }
   if (id && v->state == S_RUN) { PUT("\nscreen "); PUT(text_shown(v) ? "text" : "display"); }
@@ -1067,12 +1085,40 @@ static void resume(int id) {
 static i32 wins[HV_MAX][32][5];
 static i32 *win(machine *m) { return wins[vm_of(m)][m->cpu_id & 31]; }
 static i32 win_args[4];
+/* the answer buffer command C writes into (its address and the size its
+ * caller says it has, capped as the command caps it): 1, or 0 if it writes
+ * none. command() probes it before anything else, so a page of the asker's
+ * not there yet faults before the command acts: C4IX maps it and runs the
+ * store again, and the command runs once. A command that writes an answer
+ * says so here */
+static int answer_buf(i32 c, const i32 *a, int me, u32 *addr, u32 *len) {
+  u32 n = 0, at = 0;
+  switch (c) {
+    case C_MYNAME: at = (u32)a[0]; n = (u32)a[1]; break;
+    case C_INFO: at = (u32)a[1]; n = (u32)a[2]; break;
+    case C_NETINFO: at = (u32)a[0]; n = (u32)a[1] > 4096 ? 4096 : (u32)a[1]; break;
+    case C_LOG: at = (u32)a[0]; n = (u32)a[1] > 32769 ? 32769 : (u32)a[1]; break;
+    case C_HOST: at = (u32)a[0]; n = (u32)a[1] > 4096 ? 4096 : (u32)a[1]; break;
+    case C_THUMB:
+      if (a[2] <= 0 || a[3] <= 0 || a[2] > 640 || a[3] > 480) return 0;
+      at = (u32)a[1]; n = (u32)a[2] * (u32)a[3] * WB; break;
+    case C_VIEW: if (!a[1]) return 0; at = (u32)a[1]; n = 4 * WB; break;
+    case C_SCREEN: at = (u32)a[2]; n = a[3] < 0 ? 0 : (u32)a[3] > (4u << 20) ? 4u << 20 : (u32)a[3]; break;
+    case C_BOOTDEV: if (me != 0) return 0; at = (u32)a[0]; n = (u32)a[1] > 64 ? 64 : (u32)a[1]; break;
+    case C_VIEWREQ: if (a[1]) return 0; at = (u32)a[0]; n = (u32)a[2] > 64 ? 64 : (u32)a[2]; break;
+    default: return 0;
+  }
+  *addr = at; *len = n;
+  return n > 0;
+}
 static i32 command(machine *m, i32 c) {
   int me = vm_of(m);
   cm = m;
   vm *v = &vms[me]; (void)v;
   i32 *a = win_args;
   memcpy(a, win(m), sizeof win_args);
+  /* its answer's pages first: a fault now, not after it acted (answer_buf) */
+  { u32 at, n; if (answer_buf(c, a, me, &at, &n)) dev_dma_probe(m, at, n, 1); }
   if (c == C_DETACH) { hv_attach(0); return 0; }
   if (c == C_ATTACHED) return attached;
   /* the asker's name (vm create's; VM 0 "control"), NUL and all, at A0 of
@@ -1342,6 +1388,20 @@ static i32 command(machine *m, i32 c) {
      * go, every key and button it held is let go. A guest at its text
      * screen takes the keys as a terminal (text_key) */
     case C_INPUT: {
+      /* VM 0's own display, from hvweb's view (plan-hvweb W3): its keys and
+       * mouse as the PC's own give them (pc.c key_event, mouse_poll). Only
+       * VM 0 asks anything here, so no guest types at VM 0 */
+      if (a[0] == 0) {
+        gui *gg = ctl->gui;
+        if (!gg) return -1;
+        if (a[1] == 1 || a[1] == 2) gui_key(gg, a[1] == 1, a[2] & 0xffff, a[3], (a[2] >> 16) & 0xff);
+        else if (a[1] == 3) gui_mouse_at(gg, a[2] & 0xffff, (a[2] >> 16) & 0xffff, a[3] & 7);
+        else if (a[1] == 4) gui_mouse(gg, 0, 0, a[3] & 7, a[2] > 0 ? 1 : -1);
+        else if (a[1] == 5) gui_mouse(gg, (int)(int16_t)(a[2] & 0xffff) * 256, (int)(int16_t)((u32)a[2] >> 16) * 256, a[3] & 7, 0);
+        else if (a[1] == 6) { if (!a[2]) gui_let_go(gg); gui_focus(gg, a[2] != 0); }
+        else return -1;
+        return 0;
+      }
       if (a[0] <= 0 || a[0] >= HV_MAX) return -1;
       vm *g = &vms[a[0]];
       if (g->state != S_RUN || !vgui(g)) return -1;
@@ -1396,6 +1456,47 @@ static i32 command(machine *m, i32 c) {
         put_words((u32)a[1], o, 4);
       }
       return live ? (i32)(frame_count(g) & 0x7fffffff) : -1;
+    }
+    /* hvweb's view (plan-hvweb W2, tiles.h): machine A0's screen (0 VM 0's
+     * own display) as viewer A1 (0-3; | 0x100, anew) was last sent it: the
+     * tiles that changed, packed into A3 bytes at A2 of VM 0's memory. The
+     * message's length, or -1 (no screen, a viewer or a size out of range).
+     * It runs under the device lock: its time is INFO 0's screenpack */
+    case C_SCREEN: {
+      int slot = a[1] & 0xff, id = a[0], w = 0, h = 0, text = 0;
+      const u32 *px = 0;
+      u32 frame, n, c0, pr, ev, fl;
+      if (slot >= NVIEW || (a[1] & ~0x1ff) || id < 0 || id >= HV_MAX || a[3] < T_HEAD || a[3] > (4 << 20)) return -1;
+      tview *tv = &tviews[slot];
+      if (a[1] & 0x100) { if (tv->last) screen_free(tv->last); tv->last = 0; tv->id = -1; }
+      if (id == 0) {
+        if (!ctl->gui) return -1;
+        px = gui_front(ctl->gui, &w, &h);
+        gui_stats(ctl->gui, &c0, &pr, &ev, &fl);
+        frame = pr + fl;
+      } else {
+        vm *g = &vms[id];
+        if ((g->state != S_RUN && g->state != S_PAUSE) || !vgui(g)) return -1;
+        if (text_shown(g)) { px = text_pixels(id); w = 640; h = 400; text = 1; }
+        else px = gui_front(vgui(g), &w, &h);
+        frame = frame_count(g);
+      }
+      if (!px || w <= 0 || h <= 0) return -1;
+      double t0 = plat_now_us();
+      if (sbuf_len < (u32)a[3]) {
+        if (sbuf) screen_free(sbuf);
+        sbuf_len = (sbuf = screen_alloc((size_t)a[3])) ? (u32)a[3] : 0;
+        if (!sbuf) return -1;
+      }
+      n = tiles_pack(tv, id, px, w, h, text, frame, sbuf, (u32)a[3], screen_alloc, screen_free);
+      screen_last_us = (u32)(plat_now_us() - t0);
+      if (screen_last_us > screen_max_us) screen_max_us = screen_last_us;
+      if (!n) return -1;
+      /* not written (a page of VM 0's not there yet: C4IX maps it and runs the
+       * command's store again): what was packed never reached the viewer, so it
+       * is forgotten, and the ask again sends the screen anew, not nothing */
+      if (dev_dma_write(cm ? cm : ctl, (u32)a[2], sbuf, n) != n) { screen_free(tv->last); tv->last = 0; tv->id = -1; return -1; }
+      return (i32)n;
     }
     /* `vm view NAME` (A1 1: the name at A0) asks Machines to show a
      * machine; Machines takes the ask (A1 0: into A0, A2 bytes at most;

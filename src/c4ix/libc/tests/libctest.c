@@ -210,11 +210,11 @@ int main(int argc, char **argv) {
     pos = sb.st_size;
     back = 15;
     pos -= back * 65536;
-    printf("unix: lseek %d %s fstat %d %o nlink %d", n, buf, sb.st_size, sb.st_mode, sb.st_nlink);
+    printf("unix: lseek %d %s fstat %d %o nlink %d", n, buf, (int)sb.st_size, sb.st_mode, sb.st_nlink);
     ftruncate(fd, 5);
     fstat(fd, &sb);
     close(fd);
-    printf(" ftruncate %d", sb.st_size);
+    printf(" ftruncate %d", (int)sb.st_size);
     link("/tmp/libctest.u", "/tmp/libctest.v");
     stat("/tmp/libctest.u", &sb);
     printf(" link nlink %d", sb.st_nlink);

@@ -53,6 +53,10 @@
 #define MCL_CURRENT 1
 #define MCL_FUTURE 2
 
+// its OFFSET an off_t: a new name at 32 bits, as libc.h's lseek's (plan-2gb A4)
+#if !(defined(__c4_word__) && __c4_word__ == 8)
+#define mmap __c4ix64_mmap
+#endif
 void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off);
 int   munmap(void *addr, size_t len);
 int   mprotect(void *addr, size_t len, int prot);

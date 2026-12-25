@@ -5,8 +5,9 @@
 // The same CRC gzip uses (IEEE), so a host can check what a build
 // inside the machine made: python3 -c 'import zlib,sys;
 // print("%08x" % zlib.crc32(open(sys.argv[1],"rb").read()))' FILE.
-// Links libarc for arc_crc32. A file is read 64 KB at a time (it was read
-// whole: a 44 MB one beside three others in RAM stalled the machine).
+// Links libarc for arc_crc32. A file is read 128 KB at a time, one kernel
+// step (it was read whole: a 44 MB one beside three others in RAM stalled
+// the machine).
 
 #include "c4ix_user.h"
 #include "archive.h"
@@ -25,7 +26,7 @@ static void hex8(int v) {
     uprintf("%s", out);
 }
 
-enum { CHUNK = 65536 };
+enum { CHUNK = 131072 };
 
 int main(int argc, char **argv) {
     char *buf;

@@ -1,0 +1,10 @@
+expect:login:
+send:root\n
+expect::~# 
+cmd:cat /proc/partitions
+cmd:D=$(ls /dev/nvme0n1 /dev/vda /dev/sda 2>/dev/null | head -1); echo DISK $D; ls /sys/block
+cmd:dd if=/dev/zero of=$D bs=131072 count=512 oflag=direct 2>&1 | tail -1 | sed 's/^/AL w128k /'
+cmd:dd if=$D of=/dev/null bs=131072 count=512 iflag=direct 2>&1 | tail -1 | sed 's/^/AL r128k /'
+cmd:dd if=/dev/zero of=$D bs=4096 count=8192 oflag=direct 2>&1 | tail -1 | sed 's/^/AL w4k /'
+cmd:dd if=$D of=/dev/null bs=4096 count=8192 iflag=direct 2>&1 | tail -1 | sed 's/^/AL r4k /'
+cmd:dd if=/dev/zero of=$D bs=1048576 count=256 oflag=direct 2>&1 | tail -1 | sed 's/^/AL w1m /'

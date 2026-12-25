@@ -86,7 +86,10 @@ static void output_ar_header(archive_handle_t *handle)
 	}
 
 	/* Careful! The widths should be exact. Fields must be separated */
-	if (sizeof(off_t) > 4 && fh->size > (off_t)MAX10CHARS) {
+	/* c4ix: the limit as a long long. An enum constant is an int (C99
+	 * 6.7.2.2), and MAX10CHARS's UINT_MAX-1 is -2 as one (gcc makes it
+	 * unsigned) */
+	if (sizeof(off_t) > 4 && fh->size > (off_t)(UINT_MAX > 0xffffffff ? 9999999999LL : 4294967294LL)) {
 		bb_error_msg_and_die("'%s' is bigger than ar can handle", fh->name);
 	}
 	fdprintf(handle->src_fd, "%-16.16s%-12lu%-6u%-6u%-8o%-10"OFF_FMT"u`\n",

@@ -994,7 +994,12 @@ static int view_id, view_x, view_y, view_w, view_h; static u32 view_frames;
  * message is packed in before it goes to VM 0; what packing costs */
 enum { NVIEW = 4 };
 static tview tviews[NVIEW];
-static u8 *sbuf; static u32 sbuf_len;
+/* each viewer's own: the frame copied under the device lock, and the
+ * message packed from it after (plan-hvweb risk 2); busy while it packs,
+ * the lock let go: a second ask of the same viewer meanwhile is refused */
+static u8 *sbuf[NVIEW]; static u32 sbuf_len[NVIEW];
+static u32 *scopy[NVIEW]; static size_t scopy_len[NVIEW];
+static volatile int sbusy[NVIEW];
 /* SCREEN's text form (W8, A1 | 0x200): each viewer's last cells sent, whose
  * machine's, and its cursor; ok 0 sends them all again */
 static u16 tcells[NVIEW][VT_CELLS]; static int tcell_ok[NVIEW], tcell_id[NVIEW], tcell_cur[NVIEW];
@@ -1042,6 +1047,7 @@ static u32 text_pack(int slot, int id, const u16 *cells, int cur, u32 frame, u8 
 static void *screen_alloc(size_t n) { return calloc(1, n); }
 static void screen_free(void *p) { free(p); }
 static u32 screen_last_us, screen_max_us;
+static u32 screen_lock_last_us, screen_lock_max_us;   /* ... of it, under the device lock (the copy) */
 static int guest_pixels(gui *g, int id, int x, int y, int w, int h, const u32 **px, int *pw, int *ph) {
   if (!ctl || g != ctl->gui || id <= 0 || id >= HV_MAX) return -1;
   vm *v = &vms[id];
@@ -1156,7 +1162,8 @@ static i32 info(int id, u32 addr, u32 len) {
     /* SCREEN (hvweb's view): asks, tiles, bytes, and the last and longest ask's time under the lock, in us */
     { u32 c = 0, t = 0; u64 by = 0;
       for (int k = 0; k < NVIEW; k++) { c += tviews[k].calls; t += tviews[k].tiles; by += tviews[k].bytes; }
-      PUT("\nscreenpack "); NUM(c); PUT(" "); NUM(t); PUT(" "); NUM(by); PUT(" "); NUM(screen_last_us); PUT(" "); NUM(screen_max_us); }
+      PUT("\nscreenpack "); NUM(c); PUT(" "); NUM(t); PUT(" "); NUM(by); PUT(" "); NUM(screen_last_us); PUT(" "); NUM(screen_max_us);
+      PUT("\nscreenlock "); NUM(screen_lock_last_us); PUT(" "); NUM(screen_lock_max_us); }
   }
   if (id && v->last) { PUT("\nkept "); NUM((u32)v->last_w); PUT(" "); NUM((u32)v->last_h); }
   if (id && v->state == S_RUN) { PUT("\nscreen "); PUT(text_shown(v) ? "text" : "display"); }
@@ -1756,12 +1763,15 @@ static i32 command(machine *m, i32 c) {
      * own display) as viewer A1 (0-3; | 0x100, anew) was last sent it: the
      * tiles that changed, packed into A3 bytes at A2 of VM 0's memory. The
      * message's length, or -1 (no screen, a viewer or a size out of range).
-     * It runs under the device lock: its time is INFO 0's screenpack */
+     * The frame is copied under the device lock, then compared and packed
+     * after letting it go (risk 2: 44 ms held, W4): INFO 0's screenpack is
+     * an ask's whole time, screenlock the part held */
     case C_SCREEN: {
       int slot = a[1] & 0xff, id = a[0], w = 0, h = 0, text = 0;
       const u32 *px = 0;
       u32 frame, n, c0, pr, ev, fl;
       if (slot >= NVIEW || (a[1] & ~0x3ff) || id < 0 || id >= HV_MAX || a[3] < T_HEAD || a[3] > (4 << 20)) return -1;
+      if (sbusy[slot]) return -1;              /* this viewer's last ask still packing */
       tview *tv = &tviews[slot];
       if (a[1] & 0x100) { if (tv->last) screen_free(tv->last); tv->last = 0; tv->id = -1; tcell_ok[slot] = 0; }
       /* the text form (W8): a guest at its text screen, as cells */
@@ -1793,19 +1803,36 @@ static i32 command(machine *m, i32 c) {
       }
       if (!px || w <= 0 || h <= 0) return -1;
       double t0 = plat_now_us();
-      if (sbuf_len < (u32)a[3]) {
-        if (sbuf) screen_free(sbuf);
-        sbuf_len = (sbuf = screen_alloc((size_t)a[3])) ? (u32)a[3] : 0;
-        if (!sbuf) return -1;
+      if (sbuf_len[slot] < (u32)a[3]) {
+        if (sbuf[slot]) screen_free(sbuf[slot]);
+        sbuf_len[slot] = (sbuf[slot] = screen_alloc((size_t)a[3])) ? (u32)a[3] : 0;
+        if (!sbuf[slot]) return -1;
       }
-      n = tiles_pack(tv, id, px, w, h, text, frame, sbuf, (u32)a[3], screen_alloc, screen_free);
+      /* the frame, copied while it is still the guest's to draw on */
+      size_t need = (size_t)w * (size_t)h;
+      if (scopy_len[slot] < need) {
+        if (scopy[slot]) screen_free(scopy[slot]);
+        scopy_len[slot] = (scopy[slot] = screen_alloc(need * 4)) ? need : 0;
+        if (!scopy[slot]) return -1;
+      }
+      memcpy(scopy[slot], px, need * 4);
+      machine *dm = cm ? cm : ctl;             /* cm is the next command's once the lock is let go */
+      sbusy[slot] = 1;
+      screen_lock_last_us = (u32)(plat_now_us() - t0);
+      if (screen_lock_last_us > screen_lock_max_us) screen_lock_max_us = screen_lock_last_us;
+      /* compared and packed with the lock let go: every other machine's
+       * devices go on meanwhile */
+      { int d = eng_lock_mark(); eng_lock_back(0);
+        n = tiles_pack(tv, id, scopy[slot], w, h, text, frame, sbuf[slot], (u32)a[3], screen_alloc, screen_free);
+        while (eng_lock_mark() < d) lk(1); }
+      sbusy[slot] = 0;
       screen_last_us = (u32)(plat_now_us() - t0);
       if (screen_last_us > screen_max_us) screen_max_us = screen_last_us;
       if (!n) return -1;
       /* not written (a page of VM 0's not there yet: C4IX maps it and runs the
        * command's store again): what was packed never reached the viewer, so it
        * is forgotten, and the ask again sends the screen anew, not nothing */
-      if (dev_dma_write(cm ? cm : ctl, (u32)a[2], sbuf, n) != n) { screen_free(tv->last); tv->last = 0; tv->id = -1; return -1; }
+      if (dev_dma_write(dm, (u32)a[2], sbuf[slot], n) != n) { screen_free(tv->last); tv->last = 0; tv->id = -1; return -1; }
       return (i32)n;
     }
     /* `vm view NAME` (A1 1: the name at A0) asks Machines to show a

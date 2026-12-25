@@ -123,8 +123,12 @@ def view_box(ck):
     m = re.search(r"^view (\d+) (\d+) (\d+) (\d+) (\d+)$", info0(ck), re.M)
     return tuple(int(v) for v in m.groups()) if m else None
 def screenpack(ck):
-    m = re.search(r"^screenpack (\d+) (\d+) (\d+) (\d+) (\d+)$", info0(ck), re.M)
-    return tuple(int(v) for v in m.groups()) if m else None
+    i = info0(ck)
+    m = re.search(r"^screenpack (\d+) (\d+) (\d+) (\d+) (\d+)$", i, re.M)
+    if not m: return None
+    l = re.search(r"^screenlock (\d+) (\d+)$", i, re.M)
+    # (asks, tiles, bytes, the last's time, the longest; then the time held under the device lock, last and longest)
+    return tuple(int(v) for v in m.groups()) + ((int(l.group(1)), int(l.group(2))) if l else (int(m.group(4)), int(m.group(5))))
 
 # up, logged in, a at its shell and in Machines' view
 if not wait_for(lambda: req("GET", "/login", timeout=5)[0] == 200, 600, "the server answered at " + ME): sys.exit(1)
@@ -151,7 +155,7 @@ check(op == 2 and hd and hd["flags"] & 4, "VM 0's first frame: anew (%s)" % hd)
 w.send(TAKEN)
 say("the whole desktop: %dx%d, %d tiles, %.1f KB, %.0f ms from the view's open to its frame" % (hd["w"], hd["h"], hd["tiles"], len(d) / 1024, took * 1000))
 sp = screenpack(ck)
-if sp: say("SCREEN after it: %d asks, the last %d us, the longest %d us under the device lock" % (sp[0], sp[3], sp[4]))
+if sp: say("SCREEN after it: %d asks, the last %d us (%d us under the device lock), the longest %d us (%d us under the lock)" % (sp[0], sp[3], sp[5], sp[4], sp[6]))
 
 # 2. left alone
 g = frames_for(w, 3)
@@ -194,7 +198,7 @@ if ty is not None:
         (len(g), n / secs, kb, kb / secs, big, tiles))
     check(len(g) >= 8, "the drag's frames came: %d in 2.5 s" % len(g))
     sp = screenpack(ck)
-    if sp: say("SCREEN after the drag: %d asks, the longest %d us under the device lock" % (sp[0], sp[4]))
+    if sp: say("SCREEN after the drag: %d asks, the longest %d us, of it %d us under the device lock" % (sp[0], sp[4], sp[6]))
 w.close()
 
 # 4. keys in a's own view

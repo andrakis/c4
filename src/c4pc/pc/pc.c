@@ -938,6 +938,7 @@ void isr(struct regs *r) {
     extern int hvkbd_on, hvkbd_poll(void);
     ticks++; pc_lock_sample(); ap_tick();
     if (hvkbd_on) hvkbd_poll();            /* Hyper-V's synthetic keyboard (W10.5) */
+    { extern int hvmouse_on, hvmouse_poll(void); if (hvmouse_on) hvmouse_poll(); }   /* ... and mouse */
     if (have_com1) com1_rx();
     lapic_eoi();
     return;
@@ -945,7 +946,7 @@ void isr(struct regs *r) {
   /* Hyper-V's SINT2 (VMBus, pc/hyperv.c): auto-EOI, and its messages are polled */
   if (r->vec == 241) return;
   u32 irq = (u32)r->vec - 32;
-  if (irq == 0) { extern void ap_tick(void), pc_lock_sample(void); extern int hvkbd_on, hvkbd_poll(void); ticks++; pc_lock_sample(); ap_tick(); if (hvkbd_on) hvkbd_poll(); }
+  if (irq == 0) { extern void ap_tick(void), pc_lock_sample(void); extern int hvkbd_on, hvkbd_poll(void); ticks++; pc_lock_sample(); ap_tick(); if (hvkbd_on) hvkbd_poll(); { extern int hvmouse_on, hvmouse_poll(void); if (hvmouse_on) hvmouse_poll(); } }
   else if (irq == 1) kbd_irq();
   else if (irq == 12) { u8 st = inb(0x64); if (st & 1) { u8 b = inb(0x60); if (st & 0x20) mouse_byte(b); } }
   else if (irq == 4) com1_rx();
@@ -1366,6 +1367,9 @@ void pc_main(u32 magic, struct mb_info *mb) {
     hvkbd_sink = kbd_sc;
     int r = hvkbd_init();
     if (r != 0) { con_puts("c4pc: keyboard: "); con_puts(hvkbd_why); con_puts("\n"); }
+    /* ... and its synthetic mouse (pc/hvmouse.c): Generation 2's pointer */
+    { extern int hvmouse_init(void); extern const char *hvmouse_why;
+      if (hvmouse_init() != 0) { con_puts("c4pc: mouse: "); con_puts(hvmouse_why); con_puts("\n"); } }
   }
   {
     drive *cds[4]; int nc = 0;
@@ -1674,6 +1678,18 @@ void pc_main(u32 magic, struct mb_info *mb) {
         con_puts("c4pc: keyboard: "); con_dec((i64)hvkbd_packets[3]); con_puts(" keystrokes ("); con_dec((i64)hvkbd_unicode);
         con_puts(" characters), "); con_dec((i64)(hvkbd_packets[0] + hvkbd_packets[1] + hvkbd_packets[2])); con_puts(" other packets; ");
         con_dec((i64)hvkbd_keys); con_puts(" keys given on; the last: code "); con_hex(hvkbd_last_code); con_puts(", info "); con_hex(hvkbd_last_info); con_puts("\n");
+      } }
+    /* Hyper-V's synthetic mouse: its first reports said once, then where the
+     * pointer is when that changes (at most every 5 s) */
+    { extern int hvmouse_on; extern unsigned long long hvmouse_reports; extern void hvmouse_peek(int *, int *, int *);
+      static unsigned long long seen; static i64 seen_at;
+      if (hvmouse_on && hvmouse_reports != seen && plat_now_ms() - seen_at > 5000) {
+        int x, y, b;
+        if (!seen) con_puts("c4pc: mouse: the first reports came from Hyper-V's synthetic mouse\n");
+        seen = hvmouse_reports; seen_at = plat_now_ms();
+        hvmouse_peek(&x, &y, &b);
+        con_puts("c4pc: mouse: "); con_dec((i64)seen); con_puts(" reports; the pointer at "); con_dec(x); con_puts(" "); con_dec(y);
+        con_puts(" (of 65535), buttons "); con_dec(b); con_puts("\n");
       } }
     /* COM1's receiver overrun (a byte lost): said once, then at most every 10 s */
     { static u32 said; static i64 said_at;

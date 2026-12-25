@@ -150,6 +150,9 @@ print("ok")' "$1"
 }
 raw () {   # raw BITS
   local bits=$1 b="4 ($1-bit)" elf kern tar n=raw$1
+  # (32 bits: 768 MB, the 128 MB free the 1 MB disk buffers want beside the 330 MB
+  # root; at 384 the disks keep 128 KB commands and a 1 MB one is refused)
+  local QEMU_MEM=${QEMU_MEM:-384}; [ $bits = 32 ] && QEMU_MEM=768
   [ -f $W/src4/rr$bits.c4r ] || return
   truncate -s 32M $W/$n-i.img $W/$n-s.img; rm -f $W/$n-p.img
   mke2fs -q -t ext2 -b 4096 -d $W/src4 $W/$n-p.img 8M || { bad "$b mke2fs"; return; }

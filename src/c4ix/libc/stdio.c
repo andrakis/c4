@@ -297,8 +297,9 @@ static int fread__u(char *p, int size, int n, FILE *f) {
 }
 
 // The descriptor's place, less what was read ahead, or plus what waits
-static long ftell__u(FILE *f) {
-    int at;
+// (an off_t: past 2 GB too; ftell's long says -1 there, EOVERFLOW)
+static off_t ftell__u(FILE *f) {
+    off_t at;
     if ((at = lseek(f->fd, 0, SEEK_CUR)) < 0) return -1;
     if (f->flags & __F_DIRTY) return at + f->pos;
     at = at - (f->len - f->pos);
@@ -306,7 +307,7 @@ static long ftell__u(FILE *f) {
     return at;
 }
 
-static int fseek__u(FILE *f, long off, int whence) {
+static int fseek__u(FILE *f, off_t off, int whence) {
     if (fflush(f) == EOF) return -1;
     if (whence == SEEK_CUR) {
         off = off - (f->len - f->pos);
@@ -814,7 +815,8 @@ static int fmt_core(struct sink *k, char *fmt, int *ap) {
         // pushes it (c4lc-design 14.7)
         ll = 0;
         while (*fmt == 'h' || *fmt == 'l' || *fmt == 'z' || *fmt == 'j' || *fmt == 't' || *fmt == 'L' || *fmt == 'q') {
-            if (*fmt == 'q' || (*fmt == 'l' && fmt[1] == 'l')) ll = sizeof(int) == 4;
+            // ll, q, and j (an intmax_t is a long long): two words at 32 bits
+            if (*fmt == 'q' || *fmt == 'j' || (*fmt == 'l' && fmt[1] == 'l')) ll = sizeof(int) == 4;
             ++fmt;
         }
         c = *fmt++;
@@ -1071,11 +1073,12 @@ int fread(char *p, int size, int n, FILE *f) {
 }
 
 long ftell(FILE *f) {
-    long r;
+    off_t r;
     stdio_lock(f);
     r = ftell__u(f);
     stdio_unlock(f);
-    return r;
+    if (r > 0x7FFFFFFF && sizeof(long) == 4) { errno = EOVERFLOW; return -1; }
+    return (long)r;
 }
 
 int fseek(FILE *f, long off, int whence) {
@@ -1085,9 +1088,21 @@ int fseek(FILE *f, long off, int whence) {
     stdio_unlock(f);
     return r;
 }
-// an off_t is a word, as a long is
-off_t ftello(FILE *f) { return ftell(f); }
-int fseeko(FILE *f, off_t off, int whence) { return fseek(f, off, whence); }
+// the same with an off_t: 64 bits at either word (plan-2gb A4)
+off_t ftello(FILE *f) {
+    off_t r;
+    stdio_lock(f);
+    r = ftell__u(f);
+    stdio_unlock(f);
+    return r;
+}
+int fseeko(FILE *f, off_t off, int whence) {
+    int r;
+    stdio_lock(f);
+    r = fseek__u(f, off, whence);
+    stdio_unlock(f);
+    return r;
+}
 
 void rewind(FILE *f) {
     stdio_lock(f);

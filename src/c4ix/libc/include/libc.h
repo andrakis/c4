@@ -101,7 +101,37 @@ typedef unsigned long size_t;
 #endif
 typedef long ptrdiff_t;
 typedef long ssize_t;
+// a file's size and place: 64 bits at either word (plan-2gb A4), two words
+// at 32 bits, so that a disk's file past 2 GB (c4pc's kernels have
+// C4IX_LFS) is seen whole; libjs's kernel, without it, answers to 2 GB
+#if defined(__c4_word__) && __c4_word__ == 8
 typedef long off_t;
+#else
+typedef long long off_t;
+#endif
+typedef off_t off64_t;
+typedef off_t loff_t;
+// ... and at 32 bits the calls that take one, a struct stat (its st_size)
+// or a struct flock have new names: an object compiled against the old
+// headers (a word's off_t; before plan-2gb A4, 2026-12-24) does not link
+// with this libc ("undefined: lseek"), rather than read a record's fields
+// from the wrong places. A program built before carries its old libc and
+// runs as it did. mmap's is in sys/mman.h.
+#if !(defined(__c4_word__) && __c4_word__ == 8)
+#define lseek __c4ix64_lseek
+#define pread __c4ix64_pread
+#define pwrite __c4ix64_pwrite
+#define truncate __c4ix64_truncate
+#define ftruncate __c4ix64_ftruncate
+#define lockf __c4ix64_lockf
+#define stat __c4ix64_stat
+#define lstat __c4ix64_lstat
+#define fstat __c4ix64_fstat
+#define fstatat __c4ix64_fstatat
+#define ftello __c4ix64_ftello
+#define fseeko __c4ix64_fseeko
+#define fcntl __c4ix64_fcntl
+#endif
 typedef int pid_t;
 typedef int mode_t;
 typedef long time_t;
@@ -748,7 +778,7 @@ int   getline(char **line, int *cap, FILE *f);
 int   getdelim(char **line, int *cap, int delim, FILE *f);
 long  ftell(FILE *f);
 int   fseek(FILE *f, long off, int whence);
-off_t ftello(FILE *f);          // ftell and fseek: an off_t is a word, as a long is
+off_t ftello(FILE *f);          // ftell and fseek with an off_t: past 2 GB too (ftell's long says -1 there)
 int   fseeko(FILE *f, off_t off, int whence);
 void  rewind(FILE *f);
 int   sscanf(char *s, char *fmt, ...);

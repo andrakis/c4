@@ -179,8 +179,13 @@ void __attribute__((constructor)) __unix_write_err() { __c4ix_write_err = write_
 
 // A RAM file seeks; anything else is a pipe, the console or a host file
 off_t lseek(int fd, off_t off, int whence) {
-    int r, st[ST_WORDS];
-    if ((r = ulseek(fd, off, whence)) >= 0) return r;
+    int r, st[ST_WORDS], pos[2];
+    if (sizeof(int) == 4) {
+        // two words: SYS_LSEEK64 (docs/c4ix-lfs.md), which a kernel without
+        // C4IX_LFS answers too, to 2 GB less a byte
+        pos[0] = (int)off; pos[1] = (int)(off >> 32);
+        if (ulseek64(fd, pos, whence) >= 0) return ((off_t)pos[1] << 32) | ((off_t)pos[0] & 0xFFFFFFFFll);
+    } else if ((r = ulseek(fd, off, whence)) >= 0) return r;
     if (ufstat(fd, st, ST_WORDS) < 0) return fail(EBADF);
     return fail(st[ST_TYPE] == 2 ? EINVAL : ESPIPE);
 }
@@ -222,6 +227,8 @@ int link(char *path, char *newpath) {
 
 int ftruncate(int fd, off_t len) {
     if (len < 0) return fail(EINVAL);
+    // the kernel's call takes a word: past 2 GB, not yet (plan-2gb A5)
+    if (len > 0x7FFFFFFF) return fail(EFBIG);
     return uftruncate(fd, len) < 0 ? fail(EINVAL) : 0;
 }
 
@@ -371,7 +378,10 @@ int access(char *path, int mode) {
 static void stat_fill(struct stat *s, int *st) {
     memset((char *)s, 0, sizeof(struct stat));
     s->st_mode = st[ST_MODE];
-    s->st_size = st[ST_SIZE];
+    // the size whole, from its two words (ST_SIZE_LO, ST_SIZE_HI): past 2 GB
+    // on a disk of a kernel with C4IX_LFS
+    if (sizeof(int) == 4) s->st_size = ((off_t)st[ST_SIZE_HI] << 32) | ((off_t)st[ST_SIZE_LO] & 0xFFFFFFFFll);
+    else s->st_size = st[ST_SIZE];
     // its times, to the second (memset: no nanoseconds). Where the kernel
     // knows none (a host's file, a machine with no date), the order of
     // changes stands in, as it did before C4IX kept times: a program that

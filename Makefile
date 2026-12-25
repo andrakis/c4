@@ -4641,7 +4641,7 @@ PHONY += test-c4ix-tail
 # A disk's files past 2 and 4 GB (test-c4ix-lfs.sh, which test-c4pc runs
 # too; plan-2gb A2): c4pc's 32-bit kernel and the 64-bit one, a sparse 5 GB
 # file read, written and checked by the host's e2fsck; libjs's kernel refuses
-test-c4ix-lfs: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar .c4pc/kernel/c4ix32.c4r .c4pc/lib/libc4ix.c4s libc4ix.c4s
+test-c4ix-lfs: c4pc-host c4pc-host64w c4bb-images .c4pc/disk64.tar .c4pc/kernel/c4ix32.c4r .c4pc/lib/libc4ix.c4s libc4ix.c4s .c4pc/lib/libc.c4s libc-bare-objs
 	bash $(C4PC_SRC)/test-c4ix-lfs.sh
 PHONY += test-c4ix-lfs
 # Busybox's ash and the configure tools of the MMU Busybox (test-c4ix-ash.sh,

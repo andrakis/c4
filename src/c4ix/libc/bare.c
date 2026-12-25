@@ -200,6 +200,16 @@ int uread(int fd, char *buf, int len) {
     return n;
 }
 
+// SYS_LSEEK64's two words (libc's lseek at 32 bits, plan-2gb A4): a
+// position a word holds, through ulseek below; past it, no
+int ulseek(int fd, int off, int whence);
+int ulseek64(int fd, int *pos, int whence) {
+    int r;
+    if (pos[1] != (pos[0] < 0 ? 0 - 1 : 0)) return 0 - 1;
+    if ((r = ulseek(fd, pos[0], whence)) < 0) return r;
+    pos[0] = r; pos[1] = 0;
+    return 0;
+}
 // A file being written goes one way, so lseek there only says where it
 // has got to (or goes nowhere): enough for ftell, which Doom pads its
 // saves by. Without it ftell said -1, every pad was a byte, and no save
@@ -480,6 +490,7 @@ int ustat2(char *path, int *out, int n) {
     while (i < n) { out[i] = 0; ++i; }
     if (n > 0) out[0] = type;
     if (n > 1) out[1] = size;            // ST_SIZE
+    if (n > 8) out[8] = size;            // ST_SIZE_LO (ST_SIZE_HI 0): libc's stat reads these at 32 bits
     if (n > 6) out[6] = type == 2 ? 33188 : 16877;   // ST_MODE: S_IFREG|0644, S_IFDIR|0755, as C4IX's (vfs.c)
     if (n > 5) out[5] = type == 2 ? 1 : 2;       // ST_NLINK
     return 0;
@@ -524,6 +535,7 @@ int ufstat(int fd, int *out, int n) {
     if (n > 0) out[0] = fd < 3 ? 3 : 2;  // the console, or a file
     if (n > 1 && fd >= 3 && fd_kind[fd] == F_MEM) out[1] = fd_len[fd];
     if (n > 1 && fd >= 3 && fd_kind[fd] != F_MEM) out[1] = fd_pos[fd];
+    if (n > 8) out[8] = out[1];          // ST_SIZE_LO, as ustat2's
     return 0;
 }
 

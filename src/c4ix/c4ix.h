@@ -942,6 +942,8 @@ extern int vfs_rootdev;
 int  vfs_umount(char *path);
 int  vfs_statfs(char *path, int *out);    // ext2_statfs's, and the device; -1 if not on a disk
 int  vfs_sync();
+extern int vfs_wb_due;         // the ms by which writes held back (vfs.c's write-behind) must be on the disk; 0 none
+void vfs_wb_tick();            // ... written now, and committed
 void vfs_umount_all();                 // at shutdown: every disk written and marked clean
 int  vfs_chmod(char *path, int mode);
 char *host_name();

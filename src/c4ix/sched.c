@@ -2699,6 +2699,9 @@ static int sched_idle(int argc, int argv) {
         // parent never waits -- innerbench spawns several benches and
         // can only wait on one.
         if (sched_nzombies) task_reap_orphans();
+        // writes held back (vfs.c's write-behind) go when their 5 s are up:
+        // an idle machine's look, the nap below ending in time for it
+        if (vfs_wb_due && __time() - vfs_wb_due >= 0) vfs_wb_tick();
         // Under SMP the idle task looks at the kernel under its lock, as
         // the other CPUs' idle tasks do, and says it idles (smp_kick)
         // -- and does not nap when there is work after all: the IPI that
@@ -2735,6 +2738,11 @@ static int sched_idle(int argc, int argv) {
         // nap. Milliseconds in, microseconds out.
         if (sched_sleep_due(&due)) {
             budget = (due - __time()) * 1000;
+            if (budget < 0) budget = 0;
+            if (budget < nap) nap = budget;
+        }
+        if (vfs_wb_due) {
+            budget = (vfs_wb_due - __time()) * 1000;
             if (budget < 0) budget = 0;
             if (budget < nap) nap = budget;
         }

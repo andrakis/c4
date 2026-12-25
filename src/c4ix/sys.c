@@ -2103,6 +2103,8 @@ int sys_dispatch(int num, int *u) {
 
     if ((t = sched_current())) ++t->nsyscalls;
     args = u;
+    // writes held back 5 s (vfs.c's write-behind) go now: a busy machine's look
+    if (vfs_wb_due && __time() - vfs_wb_due >= 0) vfs_wb_tick();
     if (mmu_on && t && t->privs == PRIV_USER) {
         if ((nr = sys_argsin(num, u, k))) return nr;
         args = k;

@@ -1373,9 +1373,11 @@ static i32 command(machine *m, i32 c) {
       if (!g->host[0]) dhcp_rename(a[0], g->name);
       return 0;
     }
-    /* bytes typed at a running guest's console (`vm send`) */
+    /* bytes typed at a running guest's console (`vm send`), or a paused
+     * one's, which has them when it runs again (a sparse disk's guest is
+     * paused a moment while VM 0 catches up: plan-2gb A5) */
     case C_SEND: {
-      if (a[0] <= 0 || a[0] >= HV_MAX || vms[a[0]].state != S_RUN || a[2] < 0 || a[2] > 4096) return -1;
+      if (a[0] <= 0 || a[0] >= HV_MAX || (vms[a[0]].state != S_RUN && vms[a[0]].state != S_PAUSE) || a[2] < 0 || a[2] > 4096) return -1;
       char b[4096];
       if (dev_dma_read(cm ? cm : ctl, (u32)a[1], (u32)a[2], (u8 *)b) != (u32)a[2]) return -1;
       if (vms[a[0]].kind == K_OR1K) for (i32 k = 0; k < a[2]; k++) kq_push(&vms[a[0]], (u8)b[k]);

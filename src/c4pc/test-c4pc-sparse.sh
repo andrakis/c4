@@ -59,7 +59,11 @@ QSER_T=400 python3 src/c4pc/qser.py $W/ser.sock $W/s.txt "expect:c4ix-sh" "sleep
   "send:vm send sp echo s2-''ok\\n" "expect:vm1 sp: s2-ok" "send:df\\n" "sleep:2" \
   "send:vm send sp 'busybox-mmu head -c 20971520 /dev/zero > /mnt/a/z'\\n" "send:vm send sp sync\\n" \
   "send:vm send sp echo s3-''ok\\n" "expect:vm1 sp: s3-ok" "send:vm info sp\\n" "sleep:2" \
-  "send:vm send sp umount /mnt/a\\n" "sleep:2" "send:vm stop sp\\n" "sleep:20" "send:sync\\n" "sleep:3" \
+  "send:vm send sp umount /mnt/a\\n" "sleep:2" "send:vm stop sp\\n" "sleep:20" \
+  "send:vm create big 32 100000 c4ix-text\\n" "expect:vm up big starts it" "send:vm up big\\n" "expect:big up" \
+  "send:vm info big\\n" "expect:disk /vm/big/disk0.img 100000 MB" "sleep:2" "send:vm stop big -f\\n" "sleep:5" \
+  "send:vm delete big -y\\n" "expect:big deleted" \
+  "send:sync\\n" "sleep:3" \
   "send:shutdown\\n" "expect:processors parked" "sleep:3" > $W/qser.out
 st=$?
 kill $q 2> /dev/null; wait $q 2> /dev/null
@@ -71,6 +75,7 @@ grep -qE "^-rw.* 209715200 .*disk0.img" $W/s2.txt && ok "its size: 209715200 byt
 grep -q "paused, VM 0's disk is full" $W/s2.txt && ok "VM 0's disk full: the guest paused, and the line says so" || bad "no pause when VM 0's disk filled"
 if grep -E "^vm1 sp: .*(I/O|error|rror |failed|No space)" $W/s2.txt | grep -v "mkfs" > $W/err.txt; then bad "the guest saw an error: $(head -2 $W/err.txt)"; else ok "the guest saw no disk error"; fi
 grep -qE "^vm1 sp: .* 41943040 .*fill" $W/s2.txt && ok "after vm resume its 40 MB written whole (ls -l in the guest)" || bad "the 40 MB write did not end"
+grep -qE "^disk /vm/big/disk0.img 100000 MB, 0 MB of it on VM 0's disk \(sparse\)" $W/s2.txt && ok "a 100 GB image, nothing written: up and mapped at once (SYS_FHOLE), none of VM 0's disk" || bad "the 100 GB image: $(grep "/vm/big/disk0.img" $W/s2.txt | tail -1)"
 grep -qx "vm1 sp: cmp-same" $W/s2.txt && ok "the guest's copy of busybox the same as its /bin/busybox (cmp)" || bad "the guest's copy: cmp did not say the same"
 if command -v debugfs > /dev/null; then
   e2fsck -fn $W/hd.img > $W/fsck0.txt 2>&1 && ok "e2fsck finds VM 0's disk clean" || { bad "e2fsck on VM 0's disk"; tail -4 $W/fsck0.txt; }

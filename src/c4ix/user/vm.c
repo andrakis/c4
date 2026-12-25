@@ -303,8 +303,9 @@ static char *read_whole(char *path, int *n) {
 // A call a run of blocks (SYS_FMAP's FMAP_RUN), not a block. map_quiet:
 // a file on no disk is no error (up's boot archive, read the old way)
 static int map_quiet;
+static int fhole_ok = 1;                // the kernel has SYS_FHOLE (till it says no)
 static int *extents(char *image, int *n, int *sectors) {
-    int fd, size, lbn, nb, r, ne, cap, *t, out[3], spb, img, run;
+    int fd, size, lbn, nb, r, ne, cap, *t, out[3], spb, img, run, k;
     // its size in sectors: an image past 2 GB has more than an int's bytes
     if ((size = file_sectors(image)) <= 0) { ufprintf(STDERR, "vm: no file %s\n", image); return 0; }
     if ((fd = uopen(image, O_RD)) < 0) { ufprintf(STDERR, "vm: cannot open %s\n", image); return 0; }
@@ -319,6 +320,8 @@ static int *extents(char *image, int *n, int *sectors) {
         r = ksys(SYS_FMAP, fd, lbn | FMAP_RUN, (int)out);
         if (r < 0) { uclose(fd); ufprintf(STDERR, "vm: %s: its block %d cannot be found\n", image, lbn); return 0; }
         run = r > 0 ? r : 1;
+        // a hole: how long, at once (SYS_FHOLE; a kernel without it: a block a call)
+        if (!r && fhole_ok) { k = ksys(SYS_FHOLE, fd, lbn, nb - lbn); if (k > 0) run = k; else if (k < 0) fhole_ok = 0; }
         if (run > nb - lbn) run = nb - lbn;
         if (r > 0) {
             img = lbn * spb;
@@ -413,9 +416,9 @@ static int mkimage(char *path, int mb, int short_) {
     k = 0;
     while (k < n) {
         w = k == n - 1 ? CHUNK - short_ : CHUNK;
-        if (write(fd, zeros, w) != w) { uclose(fd); ufprintf(STDERR, "vm: %s: the disk is full at %d MB\n", path, k * CHUNK / 1048576); return 1; }
+        if (write(fd, zeros, w) != w) { uclose(fd); ufprintf(STDERR, "vm: %s: the disk is full at %d MB\n", path, k * (CHUNK / 1024) / 1024); return 1; }
         ++k;
-        if (k % (64 * 1048576 / CHUNK) == 0) uprintf("vm: %s: %d of %d MB\n", path, k * CHUNK / 1048576, mb);
+        if (k % (64 * 1048576 / CHUNK) == 0) uprintf("vm: %s: %d of %d MB\n", path, k * (CHUNK / 1024) / 1024, mb);
     }
     uclose(fd);
     ksys(SYS_SYNC, 0, 0, 0);
@@ -1340,7 +1343,10 @@ static int delete(char *name, int yes) {
     while (ureaddir(dir, 0, file) >= 0 && n < 1000) {
         upathjoin(path_buf, 256, dir, file);
         if (host_images()) zero_file(path_buf);
-        if (uunlink(path_buf) < 0) { ufprintf(STDERR, "vm: %s could not be removed\n", path_buf); return 1; }
+        // (a sparse disk's helper, just stopped, may have it open a moment yet)
+        k = 0;
+        while (k < 30 && uunlink(path_buf) < 0) { umsleep(100); ++k; }
+        if (k == 30) { ufprintf(STDERR, "vm: %s could not be removed\n", path_buf); return 1; }
         ++n;
     }
     uunlink(dir);

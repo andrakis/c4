@@ -1133,6 +1133,46 @@ int ext2_grow(struct e2fs *fs, int ino, c4off size) {
     return iput(fs, ino, ib) < 0 ? 0 - 1 : 0;
 }
 
+// how far the hole at file block L goes at least, from what IB's tree
+// has: to the end of the indirect block that is missing, where one is;
+// else 1 (L is a hole in an indirect block that is there, or a direct one)
+static int hole_span(struct e2fs *fs, char *ib, int l) {
+    int ppb, b, i;
+    char *p;
+    ppb = fs->ppb;
+    if (l < E2_NDIR) return 1;
+    l = l - E2_NDIR;
+    if (l < ppb) return rd32(ib + 40 + 12 * 4) ? 1 : ppb - l;
+    l = l - ppb;
+    if (l < ppb * ppb) {
+        if (!(b = rd32(ib + 40 + 13 * 4))) return ppb * ppb - l;
+        if (!(p = bget(fs, b))) return 1;
+        return rd32(p + (l / ppb) * 4) ? 1 : ppb - l % ppb;
+    }
+    l = l - ppb * ppb;
+    if (!(b = rd32(ib + 40 + 14 * 4))) return 1 << 30;   // the rest of the file, as much as an int says
+    if (!(p = bget(fs, b))) return 1;
+    i = l / (ppb * ppb);
+    if (!(b = rd32(p + i * 4))) return ppb * ppb - l % (ppb * ppb);
+    if (!(p = bget(fs, b))) return 1;
+    return rd32(p + ((l / ppb) % ppb) * 4) ? 1 : ppb - l % ppb;
+}
+// how many of inode INO's file blocks from LBN are a hole, one after
+// another, MAX at most (0: LBN is there; SYS_FHOLE), or -1
+int ext2_hole_run(struct e2fs *fs, int ino, int lbn, int max) {
+    char ib[256];
+    int n, s;
+    if (lbn < 0 || max < 1) return 0 - 1;
+    if (iget(fs, ino, ib) < 0) return 0 - 1;
+    n = 0;
+    while (n < max && !bmap(fs, ino, ib, lbn + n, 0)) {
+        s = hole_span(fs, ib, lbn + n);
+        if (s > max - n) s = max - n;
+        n = n + s;
+    }
+    return n;
+}
+
 // file blocks LBN to LBN + N - 1 of inode INO made where it has none, and
 // their bytes NOT written: what the disk had stays in them until the
 // caller writes them (the hypervisor, the MB of a sparse guest image a

@@ -4,7 +4,8 @@
 # dynamic VDI, the CD c4pc.iso, COM1 a TCP server on 2325; then
 # vbox-big.py's steps; then everything deleted.
 #
-#   vbfd.py CTRL WORD LOG STEPSFILE      CTRL PIIX3 | PIIX4 | ICH6
+#   vbfd.py CTRL WORD LOG STEPSFILE      CTRL PIIX3 | PIIX4 | ICH6 | AHCI
+#   (AHCI: the disks on an IntelAhci SATA controller's ports 0 and 1, the CD alone on IDE)
 import os, subprocess, sys, time
 
 VBM = r"C:\Program Files\Oracle\VirtualBox\VBoxManage.exe"
@@ -47,12 +48,16 @@ def main():
         "--nic1", "none", "--audio-enabled", "off", "--usb", "off",
         "--boot1", "dvd", "--boot2", "none", "--boot3", "none", "--boot4", "none",
         "--uart1", "0x3F8", 4, "--uart-mode1", "tcpserver", 2325)
-    vbm("storagectl", NAME, "--name", "IDE", "--add", "ide", "--controller", ctrl)
+    sata = ctrl == "AHCI"
+    vbm("storagectl", NAME, "--name", "IDE", "--add", "ide", "--controller", "PIIX4" if sata else ctrl)
+    if sata:
+        vbm("storagectl", NAME, "--name", "SATA", "--add", "sata", "--controller", "IntelAhci", "--portcount", 2)
+    dc, d0, d1 = ("SATA", (0, 0), (1, 0)) if sata else ("IDE", (0, 0), (0, 1))
     fs = os.path.join(d, "fs.vdi"); raw = os.path.join(d, "raw.vdi")
     vbm("convertfromraw", os.path.join(BASE, "fsv.img"), fs, "--format", "VDI")
     vbm("createmedium", "disk", "--filename", raw, "--size", 1024, "--variant", "Standard")
-    vbm("storageattach", NAME, "--storagectl", "IDE", "--port", 0, "--device", 0, "--type", "hdd", "--medium", fs)
-    vbm("storageattach", NAME, "--storagectl", "IDE", "--port", 0, "--device", 1, "--type", "hdd", "--medium", raw)
+    vbm("storageattach", NAME, "--storagectl", dc, "--port", d0[0], "--device", d0[1], "--type", "hdd", "--medium", fs)
+    vbm("storageattach", NAME, "--storagectl", dc, "--port", d1[0], "--device", d1[1], "--type", "hdd", "--medium", raw)
     vbm("storageattach", NAME, "--storagectl", "IDE", "--port", 1, "--device", 0, "--type", "dvddrive",
         "--medium", os.path.join(BASE, "c4pc.iso"))
     menu = "menu:3:2" if word == "64" else "menu:3:3"
@@ -63,7 +68,7 @@ def main():
     print("run exit %d after %.0f s" % (r.returncode, time.time() - t0))
     with open(log + ".vboxlog", "w") as o:
         for ln in open(os.path.join(d, "Logs", "VBox.log"), errors="replace"):
-            if any(k in ln for k in ("TSC", "PIIX", "ATA", "BM-DMA", "IDE", "HM:", "NEM", "VT-x", "AMD-V", "Execution")):
+            if any(k in ln for k in ("TSC", "PIIX", "ATA", "BM-DMA", "IDE", "AHCI", "HM:", "NEM", "VT-x", "AMD-V", "Execution")):
                 o.write(ln)
     drop()
 

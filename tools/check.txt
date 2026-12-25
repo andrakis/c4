@@ -226,6 +226,7 @@ test-pi              hand   the cross compiler for the Pi (docs/c4ix-pi.md)
 test-c4pc-flush      full   needs=kvm,e2fsprogs,python with=ports
 test-c4pc-sparse     full   needs=kvm,e2fsprogs,python with=ports   a sparse guest image: VM 0 makes what it writes, a full disk pauses it (plan-2gb A5)
 test-c4pc-ahci       full   needs=kvm,e2fsprogs,python with=ports
+test-c4pc-blkmerge   full   needs=kvm,e2fsprogs,python with=ports
 test-c4pc-net        full   needs=kvm,python with=ports
 test-c4pc-hostnet    full   needs=net with=ports
 test-c4pc-bridge     full   needs=kvm,python with=ports

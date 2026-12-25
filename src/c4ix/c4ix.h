@@ -917,13 +917,14 @@ int  blk_user(int dev, int lba, int count, char *buf, int write);   // SYS_BLKIO
 // T's: the done ones freed, how many are busy still
 int  blk_async();
 int  blk_astart(int dev, int lba, int n, char *buf, int write, int max);
+int  blk_run(int dev);                // the sectors one command may move there: 256, or 2048 (1 MB)
 int  blk_adone(int slot, int wait);
 int  blk_aheld(int t, int wait, int *failed);
 char *blk_name(int dev, char *out);   // hd0, hd0p1
 char *blk_nm(int dev);                // ... in a buffer of its own
 // /proc/diskstats' text into P, BLK_STAT_MAX bytes at most: a disk a line,
 // "hd0 READS SECTORS WRITES SECTORS", the commands each way since boot
-enum { BLK_STAT_MAX = 8 * 100 + 1 };
+enum { BLK_STAT_MAX = 8 * 100 + 100 };
 int  blk_stat_text(char *p);
 int  blk_parse(char *name);           // hd0, hd0p1: the number, or -1
 void blk_banner();

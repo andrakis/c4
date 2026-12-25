@@ -37,7 +37,7 @@
 
 enum {
     E2_MAGIC = 0xEF53, E2_ROOT = 2, E2_NDIR = 12, E2_MAXFS = 4, E2_CACHE = 48,
-    E2_RUN_BYTES = 131072,     // ext2_pwrite's runs: a block device command's most (blk.c's BLK_RUN sectors)
+    E2_RUN_BYTES = 1048576,    // a run's most: a block device command's (blk_run's 2048 sectors; 256 on an older machine)
     E2_INCOMPAT_FILETYPE = 2, E2_INCOMPAT_KNOWN = 2,
     E2_RO_SPARSE = 1, E2_RO_LARGE = 2, E2_RO_BTREE = 4, E2_RO_KNOWN = 7,
     E2_COMPAT_JOURNAL = 4,
@@ -109,6 +109,15 @@ static int bread_to(struct e2fs *fs, int b, int n, char *buf) {
 static int bwrite_from(struct e2fs *fs, int b, int n, char *buf) {
     if (fs->ro) return 0 - 1;
     return blk_write(fs->dev, b * fs->spb, n * fs->spb, buf);
+}
+// the bytes of a run on FS's disk at most, in whole blocks: one command's
+// there (blk_run: 1 MB, or 128 KB on a machine of before), to E2_RUN_BYTES
+static int e2_run(struct e2fs *fs) {
+    int n;
+    n = blk_run(fs->dev) * 512;
+    if (n > E2_RUN_BYTES) n = E2_RUN_BYTES;
+    n = n / fs->bsize * fs->bsize;
+    return n < fs->bsize ? fs->bsize : n;
 }
 // cache slot I made free for another block: what it holds written first
 // if it changed. 1, or 0 if the disk refused it
@@ -531,8 +540,9 @@ int ext2_read32(struct e2fs *fs, int ino, char *buf, int pos, int len) {
 // LEN bytes (all inside the file) from block LBN0's byte OFF0 into BUF.
 // BUF may be a user task's (a read, under the MMU: its address is not
 // memory's), so the disk is read into the kernel's own buffer, a run of up
-// to 16 blocks at a time, and copied from there. That buffer is what LEN
-// needs, to 128 KB, or less where the kernel has not so much in one piece
+// to a command's worth at a time (e2_run: 1 MB, 128 KB on a machine of
+// before), and copied from there. That buffer is what LEN
+// needs, to e2_run's, or less where the kernel has not so much in one piece
 // -- half, and half again, down to one block, as ext2_pwrite's. It was
 // 128 KB for every read: a map's page, 4 KB read at its fault (mmap.c
 // mm_pgfill), went unread for want of 128 KB in one run when swap was full
@@ -542,7 +552,7 @@ static int ext2_read_blocks(struct e2fs *fs, int ino, char *ib, char *buf, int l
     char *blk;
     int done, lbn, off, n, b, run, b0, cap;
     if (len <= 0) return 0;
-    cap = E2_RUN_BYTES;
+    cap = e2_run(fs);
     if (len < cap) cap = (len + fs->bsize - 1) / fs->bsize * fs->bsize;
     if (cap < fs->bsize) cap = fs->bsize;
     while (!(blk = vfs_malloc(cap))) {
@@ -603,7 +613,7 @@ int ext2_aread(struct e2fs *fs, int ino, char *buf, c4off pos, int len, int *slo
         lbn = (int)(pos / fs->bsize);
         off = (int)(pos % fs->bsize);
     }
-    if (len > E2_RUN_BYTES) len = E2_RUN_BYTES;
+    if (len > e2_run(fs)) len = e2_run(fs);
     b = bmap(fs, ino, ib, lbn, 0);
     n = fs->bsize - off;
     if (n > len) n = len;
@@ -622,8 +632,9 @@ int ext2_aread(struct e2fs *fs, int ino, char *buf, c4off pos, int len, int *slo
     return run * fs->bsize;
 }
 
-// ext2_pwrite's runs of whole blocks as commands that do not wait, two of
-// the writer's at a time (blk_astart), their sectors copied as they start:
+// ext2_pwrite's runs of whole blocks as commands that do not wait, eight of
+// the writer's at a time (blk_astart; c4pc merges those that go on from
+// each other: plan-fastdisk D5), their sectors copied as they start:
 // set by a write's steps (sys.c), whose last waits for them
 int ext2_awrite;
 
@@ -632,7 +643,9 @@ int ext2_awrite;
 // there were none -- a part of one the rest zeros -- and its size grown to
 // the end of them if that is past it. BUF may be a user task's (under the
 // MMU, not memory's), so the disk is written from the kernel's own buffer,
-// a run of up to 16 adjacent blocks at a time. That buffer is 128 KB, or
+// a run of adjacent blocks at a time, a command's worth at most (e2_run:
+// 1 MB, 128 KB on a machine of before). That buffer is what LEN needs, to
+// that (a 4 KB write took 128 KB for it), or
 // less where the kernel has not so much in one piece -- half, and half
 // again, down to one block -- as with a big root archive in a small PC
 // (384 MB, 25 of it free): a write of a MB stepped at 128 KB (sys.c) failed
@@ -647,7 +660,9 @@ int ext2_pwrite(struct e2fs *fs, int ino, char *buf, c4off pos, int len) {
     // past the longest file its blocks can map: EFBIG, nothing written
     if (len > 0 && (pos + len - 1) / fs->bsize >= e2_maxblk(fs)) return 0 - 27;
     if (iget(fs, ino, ib) < 0) return 0 - 1;
-    cap = E2_RUN_BYTES;
+    cap = e2_run(fs);
+    if (len < cap) cap = (len + fs->bsize - 1) / fs->bsize * fs->bsize;
+    if (cap < fs->bsize) cap = fs->bsize;
     while (!(blk = vfs_malloc(cap))) {
         if (cap <= fs->bsize) return 0 - 1;
         cap = cap / 2;
@@ -670,7 +685,7 @@ int ext2_pwrite(struct e2fs *fs, int ino, char *buf, c4off pos, int len) {
             run = 1;
             while (run < cap / fs->bsize && done + (run + 1) * fs->bsize <= len && bmap(fs, ino, ib, lbn + run, 1) == b0 + run) ++run;
             memcpy(blk, buf + done, run * fs->bsize);
-            if (!(ext2_awrite && !fs->ro && blk_astart(fs->dev, b0 * fs->spb, run * fs->spb, blk, 1, 2) >= 0) &&
+            if (!(ext2_awrite && !fs->ro && blk_astart(fs->dev, b0 * fs->spb, run * fs->spb, blk, 1, 8) >= 0) &&
                 bwrite_from(fs, b0, run, blk) < 0) break;
             done = done + run * fs->bsize;
             continue;

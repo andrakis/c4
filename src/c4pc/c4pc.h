@@ -300,6 +300,7 @@ typedef struct blkdev {
   int (*poll)(struct blkdev *, int wait);
   void *ctx;
   char what[48];                       /* for the console */
+  u32 most;                            /* the sectors one start takes at most (dev.c's merged writes); 0: BLK_MAX_RUN */
   unsigned long long rd, wr;           /* bytes read and written by a machine's BLK commands (INFO's blkN) */
   unsigned long long io_rd, io_wr;     /* ... by the PC's own driver (ata.c: HOST's diskioN) */
 } blkdev;

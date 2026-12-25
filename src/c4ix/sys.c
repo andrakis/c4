@@ -430,8 +430,9 @@ static int sys_steps(struct task *t, int *args, int *u, int wr) {
         return sys_rsteps(t, f, args, u);
     if (n > SYS_STEP && t && sched_in_trap() && (f = fd_get(t, args[0])) && (wr ? vfs_on_disk(f) : vfs_from_device(f))) {
         if (wr) {
-            if (blk_aheld((int)t, 0, &fail) >= 2) {
-                // the disk has two of this one's still: a ms, and again
+            if (blk_aheld((int)t, 0, &fail) >= 8) {
+                // the disk has eight of this one's still (which c4pc's queue
+                // merges, plan-fastdisk D5): a ms, and again
                 if (fail) t->stepfail = 1;
                 sys_nap(1);
                 return sys_again(t, args, u);
@@ -2013,7 +2014,7 @@ static int sys_argsin(int num, int *u, int *k) {
         return k[0] == 2 ? uarg_str(k + 1, 0) : 0;
     // read and written
     case SYS_EVWAIT:   return UOK(!k[1] || uaccess(k[1], 3 * sizeof(int), 0));
-    case SYS_BLKIO:    return UOK(uaccess(k[2], (((k[0] >> 16) & 255) + 1) * 512, (k[0] & 256) ? 0 : 1));
+    case SYS_BLKIO:    return UOK(uaccess(k[2], (((k[0] >> 16) & 2047) + 1) * 512, (k[0] & 256) ? 0 : 1));
     case SYS_POLL:     return k[1] < 0 || k[1] > POLL_MAX ? 0 : UOK(uaccess(k[0], k[1] * 3 * sizeof(int), 1));
     case SYS_FCNTL:    return k[1] >= 5 && k[1] <= 7 && !uaccess(k[2], 5 * sizeof(int), 1) ? 0 - 14 : 0;
     case SYS_TTY:      return k[0] != TTY_GETATTR && k[0] != TTY_SETATTR ? 0 : UOK(uaccess(k[2], TW_WORDS * sizeof(int), k[0] == TTY_GETATTR));
@@ -2134,7 +2135,8 @@ int sys_dispatch(int num, int *u) {
     case SYS_SHUTDOWN: vfs_sync(); return sched_halt(args[0] ? 1 : 0, "shutdown");
     // sectors of a device to (args[0] + 256) or from a buffer: c4si.c's
     // MBR, boot loader and system partition
-    case SYS_BLKIO:    return blk_user(args[0] & 255, args[1], ((args[0] >> 16) & 255) + 1, (char *)args[2], (args[0] & 256) ? 1 : 0);
+    // (the count less one in bits 16-26: to 2048 sectors where the disk takes them, blk_run)
+    case SYS_BLKIO:    return blk_user(args[0] & 255, args[1], ((args[0] >> 16) & 2047) + 1, (char *)args[2], (args[0] & 256) ? 1 : 0);
     // args[2]: a mode for what O_CREAT makes, with C4IX_MODE_GIVEN (F3)
     // ... and C4IX_O_CLOEXEC, the fd made closed at exec (F4)
     case SYS_OPEN:

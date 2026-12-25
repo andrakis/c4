@@ -1247,6 +1247,15 @@ void pc_main(u32 magic, struct mb_info *mb) {
     }
     else if (!strcmp(args[a], "--store")) store_create = 1;      /* a blank ATA disk may become the store */
     else if (!strcmp(args[a], "--no-store")) store = 0;
+    /* the disks' merged writes (dev.c): SECTORS a command at most, 0 none
+     * merged (plan-fastdisk D5's measure); and a test's failed one, the Nth */
+    /* ... and --blk-plug MS: a write that more could join waits up to MS for them */
+    else if ((!strcmp(args[a], "--blk-merge") || !strcmp(args[a], "--blk-fail-merge") || !strcmp(args[a], "--blk-plug")) && a + 1 < nargs) {
+      extern u32 blk_merge_most, blk_fail_merge, blk_plug_ms;
+      int k = !strcmp(args[a], "--blk-fail-merge") ? 1 : !strcmp(args[a], "--blk-plug") ? 2 : 0;
+      u32 v = 0; for (char *p = args[++a]; *p >= '0' && *p <= '9'; p++) v = v * 10 + (u32)(*p - '0');
+      if (k == 1) blk_fail_merge = v; else if (k == 2) blk_plug_ms = v; else blk_merge_most = v;
+    }
     else if (!strcmp(args[a], "--no-cdrom")) cdrom = 0;      /* the CD drives left be (cdrom.c): a session libjs can match */
     else if (!strcmp(args[a], "--hv")) hv = 1;                  /* the hypervisor: this machine VM 0 (hv.c) */
     else if (!strcmp(args[a], "--or1k")) or1k_solo = 1;         /* (hidden) Linux on OpenRISC, the modules' or1k-* */

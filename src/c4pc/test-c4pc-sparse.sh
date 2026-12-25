@@ -5,7 +5,8 @@
 #   - vm create makes a 200 MB image sparse: its size, next to none of VM 0's
 #     disk. At 4 KB blocks an empty 100 GB one comes up at once (its holes a
 #     run a call: SYS_FHOLE); at 1 KB a 20000 MB one is refused (past the
-#     longest file 1 KB blocks map)
+#     longest file 1 KB blocks map), and so is a --full one, before a zero
+#     is written
 #   - a ballast leaves VM 0 30 MB (vm create copied its systems first)
 #   - the guest makes a filesystem, copies /bin/busybox, writes 1 MB of
 #     random and 8 MB of it; mounted again, its cmp of the copy reads the disk
@@ -44,7 +45,8 @@ session () {
          "send:vm info big\\n" "expect:disk /vm/big/disk0.img 100000 MB" "sleep:2" "send:vm stop big -f\\n" "sleep:5"
          "send:vm delete big -y\\n" "expect:big deleted")
   else
-    big=("send:vm create huge 32 20000 c4ix-text\\n" "expect:is longer than a file on VM 0's disk can be" "sleep:2")
+    big=("send:vm create huge 32 20000 c4ix-text\\n" "expect:is longer than a file on VM 0's disk can be" "sleep:2"
+         "send:vm create huge2 32 20000 c4ix-text --full\\n" "expect:MB with its blocks)" "sleep:2" "send:busybox-mmu ls /vm\\n" "sleep:2")
   fi
   rm -f $W/hd.img $W/ser.sock $W/s.txt; truncate -s ${mb}M $W/hd.img
   timeout 1500 "$Q" -accel kvm -cpu host -smp ${SMP:-4} -m ${QEMU_MEM:-1024} -machine pc,vmport=off -display none -no-reboot \
@@ -90,6 +92,8 @@ session () {
     grep -qE "^disk /vm/big/disk0.img 100000 MB, 0 MB of it on VM 0's disk \(sparse\)" $T && ok "$L an empty 100 GB image: up and mapped at once, none of VM 0's disk" || bad "$L the 100 GB image: $(grep /vm/big/disk0.img $T | tail -1)"
   else
     grep -q "is longer than a file on VM 0's disk can be" $T && ! grep -q "/vm/huge/disk0.img: 20000 MB, sparse" $T && ok "$L a 20000 MB image refused: longer than 1 KB blocks map" || bad "$L the 20000 MB image: $(grep /vm/huge $T | head -1)"
+    grep -q "/vm/huge2/disk0.img: 20000 MB is longer than a file on VM 0's disk can be (16448 MB with its blocks)" $T && ! grep -q "/vm/huge2/disk0.img: 64 of" $T &&
+      ok "$L --full: refused too, up front (16448 MB at 1 KB blocks), no zero written" || bad "$L --full 20000 MB: $(grep /vm/huge2 $T | head -2 | tr '\n' ' ')"
   fi
   grep -qx "vm1 sp: cmp-same" $T && ok "$L the guest's cmp of its copy, the disk mounted again: the same" || bad "$L the guest's cmp: not the same"
   grep -q "paused, VM 0's disk is full (28)" $T && ok "$L VM 0's disk full: the guest paused, the line says so" || bad "$L no pause when VM 0's disk filled"

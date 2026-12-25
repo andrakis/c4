@@ -123,6 +123,7 @@ struct machines {
     int ccaret[N_CF], cfocus;
     struct ui_drop csys, ccpus, cnet;
     int cauto, cmb_said;                 // Start at boot; the memory typed (not the system's)
+    int dk, dn; char duse[64];           // Status's disk use: whose, its age in draws, what it says
     int csparse;                         // its disk image sparse (vm create's default; off: --full)
     // the look (View): 0 Proxmox's tree and tabs, 1 VMware's library and machine;
     // VMware's page: 0 the machine, 1 its settings (Hardware), 2 (Options)
@@ -1349,6 +1350,37 @@ static void icon(int x, int y, int st) {
     d_rect(x + 3, y + 14, 10, 1, C_SHADOW);
 }
 
+// ---- a disk image's use (plan-2gb A5): what vm info says ----
+enum { MS_FMAP = 257, MS_FHOLE = 306, MS_STATFS = 251, MS_FMAP_RUN = 0x40000000 };
+static int msys(int num, int a, int b, int c) { return __c4_opcode(c, b, a, num); }
+// IMAGE's MB, the MB of it on VM 0's disk (its blocks), and VM 0's free MB
+// there, as "16 of 16 MB, 939 MB free" into OUT; 0, or -1 (not a disk's file)
+static int disk_use(char *image, char *out) {
+    int fd, r, lbn, nb, spb, run, st[16], fs[8], used, k;
+    long long size;
+    if (ustat2(image, st, 15) < 0) return 0 - 1;
+    size = sizeof(int) == 4 ? ((long long)st[9] << 32) | ((long long)st[8] & 0xFFFFFFFFll) : (long long)st[1];
+    if ((fd = uopen(image, 0)) < 0) return 0 - 1;
+    if (msys(MS_FMAP, fd, 0, (int)fs) < 0 || (spb = fs[2]) < 1) { uclose(fd); return 0 - 1; }
+    nb = (int)((size / 512 + spb - 1) / spb);
+    used = 0; lbn = 0;
+    while (lbn < nb) {
+        if ((r = msys(MS_FMAP, fd, lbn | MS_FMAP_RUN, (int)fs)) < 0) break;
+        run = r > 0 ? r : 1;
+        if (!r && (k = msys(MS_FHOLE, fd, lbn, nb - lbn)) > 0) run = k;   // a hole, at once (an older kernel: a block a call)
+        if (run > nb - lbn) run = nb - lbn;
+        if (r > 0) used = used + run;
+        lbn = lbn + run;
+    }
+    uclose(fd);
+    // blocks to MB: SPB sectors a block, 2048 an MB
+    ui_num(out, (int)(((long long)used * spb + 2047) / 2048)); ui_cat(out, " of ");
+    ui_num(out + ui_len(out), (int)((size + 1048575) / 1048576)); ui_cat(out, " MB");
+    if (msys(MS_STATFS, (int)image, (int)fs, 0) >= 0 && fs[0] > 0 && fs[0] <= 1048576) {
+        ui_cat(out, ", "); ui_num(out + ui_len(out), fs[2] / (1048576 / fs[0])); ui_cat(out, " MB free");
+    }
+    return 0;
+}
 static void field(int x, int y, char *label, char *value) {
     d_text(x, y, C_DARK, F_SANS, label);
     d_text(x + 104, y, C_DARK, F_BOLD, value);
@@ -1583,7 +1615,7 @@ static void draw_status(struct machines *t, int x, int y, int w, int h) {
     k = t->sel;
     if (k == 0) { draw_host_summary(t, x, y, w, h); return; }
     gw = w / 3;
-    ui_group(x, y, w - gw - 8, 112, "Status");
+    ui_group(x, y, w - gw - 8, 132, "Status");
     state_text(t, k, buf); field(x + 10, y + 20, "State", buf);
     buf[0] = 0; if (k == CTL) ui_cpy(buf, "0"); else if (t->id[k]) ui_num(buf, t->id[k]); else ui_cpy(buf, "-");
     field(x + 10, y + 40, "ID", buf);
@@ -1599,6 +1631,12 @@ static void draw_status(struct machines *t, int x, int y, int w, int h) {
         line_get(cfg, "disk", buf, 60); field(cx, y + 40, "Hard disk", buf[0] ? ui_base(buf) : "none");
         line_get(cfg, "cdrom", buf, 60); field(cx, y + 60, "CD/DVD", !buf[0] ? "none" : same(buf, "pc") ? "the PC's drive" : ui_base(buf));
         line_get(cfg, "autostart", buf, 8); field(cx, y + 80, "Start at boot", same(buf, "yes") ? "yes" : "no");
+        // what its image takes of VM 0's disk (a sparse one: what its guest has written), now and then
+        if (t->dk != k || ++t->dn >= 10) {
+            t->dk = k; t->dn = 0; t->duse[0] = 0;
+            if (line_get(cfg, "disk", buf, 128) && buf[0] && disk_use(buf, t->duse) < 0) t->duse[0] = 0;
+        }
+        if (t->duse[0]) field(cx, y + 100, "On VM 0's disk", t->duse);
     } else d_text(cx, y + 20, C_DARK, F_SANS, "made by vm new: no vm.cfg");
     gh = h > 260 ? 200 : 112;
     ui_group(x + w - gw, y, gw, gh, "CPU, a second");

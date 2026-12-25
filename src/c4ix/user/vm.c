@@ -589,11 +589,32 @@ static void sp_start(int id, char *name, char *image, int *t, int n, int sectors
     if ((fd = uopen(pf, O_WR + O_CREATE + O_TRUNCATE)) >= 0) { write(fd, b, ustrlen(b)); write(fd, "\n", 1); uclose(fd); }
 }
 
+// the longest file the disk holding PATH can have, in MB, from its block
+// size (ext2's direct, single, double and triple indirect blocks, as
+// e2_maxblk): 16448 at 1 KB blocks, 4198404 at 4 KB; 0 if not said
+static int max_file_mb(char *path) {
+    char dir[128];
+    int st[8], k, p, bs;
+    ustrcpy(dir, path);
+    k = ustrlen(dir);
+    while (k > 0 && dir[k - 1] != '/') --k;
+    if (k > 1) dir[k - 1] = 0; else ustrcpy(dir, k ? "/" : ".");
+    if (ksys(SYS_STATFS, (int)dir, (int)st, 0) < 0 || (bs = st[0]) < 1024 || bs > 1048576) return 0;
+    p = bs / 4;
+    if (p > 1024) return 0;
+    return (12 + p + p * p + p * p * p) / (1048576 / bs);
+}
 static int mkdisk(char *path, int mb) {
+    int k;
     if (mb < 1) { ufprintf(STDERR, "vm: mkdisk FILE MB\n"); return 1; }
     // past 2047 MB only where the kernel has 64-bit file positions
     // (mkimage asks it); 1 TB at most, the sectors an int holds
     if (mb > 1048575) { ufprintf(STDERR, "vm: a disk image is 1048575 MB (1 TB) at most\n"); return 1; }
+    // past what VM 0's disk can hold in a file: said now, not GBs of zeros later
+    if ((k = max_file_mb(path)) > 0 && mb > k) {
+        ufprintf(STDERR, "vm: %s: %d MB is longer than a file on VM 0's disk can be (%d MB with its blocks)\n", path, mb, k);
+        return 1;
+    }
     return mkimage(path, mb, 0);
 }
 

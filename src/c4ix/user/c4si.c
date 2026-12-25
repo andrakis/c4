@@ -156,6 +156,13 @@
 //                   with --root UUID=its uuid: nothing unpacked, every
 //                   change kept, whichever number the disk has then
 //   hdNp2, 0x82     swap, where there is room for it
+//   hdNp4, 0xEF     an EFI system partition, 2 MB at the disk's end: the
+//                   boot disc's /boot/efi.img (FAT: GRUB's x86_64-efi build,
+//                   /EFI/BOOT/BOOTX64.EFI), which finds partition 1's
+//                   /boot/grub/grub-efi.cfg (grub.cfg with multiboot2 and
+//                   module2), so the disk boots by UEFI too (Hyper-V's
+//                   Generation 2); where the disc has the image, and not
+//                   for a hypervisor's guest (no GRUB at all)
 //   hdNp3, 0x83     ext2, "C4IX64" (or "C4IX32"): the other word's system,
 //                   where versions= names any of its versions (two
 //                   systems, plan-installer.md I6): its packages for the
@@ -213,6 +220,21 @@ static int ksys(int num, int a, int b, int c) { return __c4_opcode(c, b, a, num)
 // COUNT sectors (to 64) at LBA of device DEV, from (WRITE) or into BUF.
 // A write to any disk but the one chosen (TARGET) is refused: the safety
 // every other part of c4si leans on
+// the EFI system partition (partition 4): where it starts, 0 none
+enum { ESP_MIN = 4096 };
+static int esp_at;
+static char esp_path[PATHW];
+// where the system's partitions must end on a disk of SECTORS: before the
+// EFI system partition, where there is one (the disc's /boot/efi.img; a
+// guest has none). Sets esp_at
+static int parts_end(int sectors, int guest) {
+    int size;
+    esp_at = 0;
+    ustrcpy(esp_path, src); ustrcat(esp_path, "/boot/efi.img");
+    if (guest || !is_file(esp_path, &size) || size <= 0 || size > (ESP_MIN - 1) * 512) return sectors;
+    esp_at = (sectors - ESP_MIN) / 2048 * 2048;
+    return esp_at;
+}
 static int blkio(int dev, int lba, int count, char *b, int write) {
     if (write && dev != target) { ufprintf(STDERR, "c4si: refused: a write to disk %d, not the one chosen\n", dev); return 0 - 1; }
     if (write && dry) return 0;
@@ -2104,6 +2126,9 @@ static int put_system1(char *disk, int d, int p1, char *dev1, int guest) {
         }
         k = make_menu();
         if (write_file("/mnt/install/boot/grub/grub.cfg", cfg, k) < 0) return fail("/boot/grub/grub.cfg cannot be made");
+        // ... and UEFI's GRUB's (partition 4 finds it), multiboot2's
+        if ((k = efi_menu(cfg, k, cfg2, CFGMAX + 4096)) < 0 || write_file("/mnt/install/boot/grub/grub-efi.cfg", cfg2, k) < 0)
+            return fail("/boot/grub/grub-efi.cfg cannot be made");
         if (!progress) {
             if (vdef >= 0) uprintf("c4si:   /boot/grub/grub.cfg (first: %s)\n", v_title[vdef]);
             else uprintf("c4si:   /boot/grub/grub.cfg\n");
@@ -2185,6 +2210,46 @@ static int put_grub(int d, int coresz, char *sec0) {
     }
     if (blkio(d, 0, 1, sec0, 1) < 0) return fail("the disk's first sector could not be written");
     return 0;
+}
+// the boot disc's /boot/efi.img into partition 4 (esp_at), a run at a time
+static int put_esp(int d) {
+    int fd, got, r, lba, n, i;
+    ustrcpy(line, src); ustrcat(line, "/boot/efi.img");
+    if ((fd = uopen(line, O_RD)) < 0) return fail("the boot disc's /boot/efi.img cannot be read");
+    lba = esp_at;
+    while (1) {
+        got = 0;
+        while (got < RUN * 512 && (r = uread(fd, buf + got, RUN * 512 - got)) > 0) got = got + r;
+        if (got <= 0) break;
+        n = (got + 511) / 512;
+        i = got; while (i < n * 512) { buf[i] = 0; ++i; }
+        if (blkio(d, lba, n, buf, 1) < 0) { uclose(fd); return fail("the EFI system partition could not be written"); }
+        lba = lba + n;
+        if (got < RUN * 512) break;
+    }
+    uclose(fd);
+    return 0;
+}
+static char cfg2[CFGMAX + 4096];
+// grub.cfg's text (N bytes at CFG) as UEFI's GRUB boots it: multiboot2 and
+// module2 for multiboot and module (the boot disc's grub-efi.cfg is made so
+// too: Makefile, c4pc.iso), into TO (MAX): its length, or -1
+static int efi_menu(char *from, int n, char *to, int max) {
+    int i, k, s;
+    i = 0; k = 0;
+    while (i < n) {
+        s = i;
+        while (i < n && (from[i] == ' ' || from[i] == 9)) ++i;
+        while (s < i) { if (k >= max) return 0 - 1; to[k] = from[s]; ++k; ++s; }
+        if (!ustrncmp(from + i, "multiboot ", 10) || !ustrncmp(from + i, "module ", 7)) {
+            while (from[i] != ' ') { if (k >= max) return 0 - 1; to[k] = from[i]; ++k; ++i; }
+            if (k >= max) return 0 - 1;
+            to[k] = '2'; ++k;
+        }
+        while (i < n && from[i] != 10) { if (k >= max) return 0 - 1; to[k] = from[i]; ++k; ++i; }
+        if (i < n) { if (k >= max) return 0 - 1; to[k] = 10; ++k; ++i; }
+    }
+    return k;
 }
 static int ask_yes(char *what) {
     char *p;
@@ -2558,7 +2623,7 @@ int main(int argc, char **argv) {
     sw = swmb;
     swmb = swap_fit(sectors, swmb);
     if (answered && a_swap > 0 && swmb != sw) return fail("that swap partition leaves too little room for the system: nothing was written");
-    p1 = (sectors - START - swmb * 2048) / 2048 * 2048;
+    p1 = (parts_end(sectors, guest) - START - swmb * 2048) / 2048 * 2048;
     p3len = 0;
     if (two) {
         p3len = split(p1);
@@ -2613,7 +2678,7 @@ int main(int argc, char **argv) {
             if (k != 0 && k != 256 && k != 512) { uprintf("c4si: stopped: 0, 256 or 512; %s is as it was\n", disk); return 1; }
             if (swap_fit(sectors, k) != k) { uprintf("c4si: %d MB of swap leaves too little room for the system; %s is as it was\n", k, disk); return 1; }
             swmb = k;
-            p1 = (sectors - START - swmb * 2048) / 2048 * 2048;
+            p1 = (parts_end(sectors, guest) - START - swmb * 2048) / 2048 * 2048;
             if (two) { p3len = split(p1); p1 = p1 - p3len; p3start = START + p1 + swmb * 2048; }
             uprintf("  ext2 %d MB, swap %d MB.\n", p1 / 2048, swmb);
         }
@@ -2628,7 +2693,7 @@ int main(int argc, char **argv) {
         *(int *)DISK_EJECT = 1;
         if ((k = disk_size(disk, &ro)) < 0) return fail("the store's disk was not given up as a disk (dmesg, and c4pc's log, say why)");
         sectors = k;
-        p1 = (sectors - START - swmb * 2048) / 2048 * 2048;
+        p1 = (parts_end(sectors, guest) - START - swmb * 2048) / 2048 * 2048;
         if (two) { p3len = split(p1); p1 = p1 - p3len; p3start = START + p1 + swmb * 2048; }
         if (!progress) uprintf("c4si: the store's disk is %s now, %d MB\n", disk, sectors / 2048);
     }
@@ -2664,8 +2729,15 @@ int main(int argc, char **argv) {
         p[0] = 0; p[1] = 0xFE; p[2] = 0xFF; p[3] = 0xFF; p[4] = 0x83; p[5] = 0xFE; p[6] = 0xFF; p[7] = 0xFF;
         put32(p + 8, p3start); put32(p + 12, p3len);
     }
+    // partition 4, the EFI system partition, at the disk's end
+    if (esp_at) {
+        p = buf + 494;
+        p[0] = 0; p[1] = 0xFE; p[2] = 0xFF; p[3] = 0xFF; p[4] = 0xEF; p[5] = 0xFE; p[6] = 0xFF; p[7] = 0xFF;
+        put32(p + 8, esp_at); put32(p + 12, sectors - esp_at);
+    }
     buf[510] = 0x55; buf[511] = 0xAA;
     if (put_grub(d, coresz, buf)) return 1;
+    if (esp_at && put_esp(d)) return 1;
     ustrcpy(dev1, disk); ustrcpy(dev1 + 3, "p1");
     step("mkfs", "an ext2 filesystem on partition 1");
     if (ksys(SYS_MKFS, 8 + d * 4, 0, (int)"C4IX") < 0) return fail("partition 1 could not be made ext2 (dmesg says why)");

@@ -4453,7 +4453,7 @@ c4pc.iso: $(wildcard .c4pc/efi/efiboot.img) c4pc.elf c4pc64.elf .c4pc/diskz.tar 
 # GRUB. make c4pc-efi, then make c4pc.iso takes it (and builds without it)
 GRUB_EFI_DIR ?= /usr/lib/grub/x86_64-efi
 GRUB_EFI_MKIMAGE ?= grub-mkimage
-GRUB_EFI_MODS := part_gpt part_msdos iso9660 fat normal configfile multiboot2 serial terminal all_video efi_gop gfxterm echo test search search_fs_file
+GRUB_EFI_MODS := part_gpt part_msdos iso9660 fat ext2 normal configfile multiboot2 serial terminal all_video efi_gop gfxterm echo test search search_fs_file
 .c4pc/efi/efiboot.img: $(C4PC_SRC)/pc/grub-efi-early.cfg tools/efiimg.py
 	@if [ ! -f $(GRUB_EFI_DIR)/kernel.img ]; then echo "c4pc-efi: no GRUB x86_64-efi modules in $(GRUB_EFI_DIR) (the package grub-efi-amd64-bin, or GRUB_EFI_DIR=): make it where they are (helios)"; exit 1; fi
 	mkdir -p .c4pc/efi
